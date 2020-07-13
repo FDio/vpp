@@ -166,7 +166,7 @@ ipsec_sa_config_add (ipsec_sa_config_t *c)
     }
 
   rv = ipsec_sa_add_and_lock (c->id, c->spi, c->protocol, c->crypto_alg, &ck, c->integ_alg, &ik,
-			      flags, clib_host_to_net_u32 (c->salt), c->udp_src_port,
+			      flags, NULL, clib_host_to_net_u32 (c->salt), c->udp_src_port,
 			      c->udp_dst_port, c->anti_replay_size, &tun, &sai);
   if (rv)
     return clib_error_return (0, "failed to add the SA: %U", format_vnet_api_errno, rv);
