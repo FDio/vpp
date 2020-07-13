@@ -14,6 +14,7 @@
 #include <vnet/ip/cli_types.h>
 #include <vnet/ipsec/ipsec.h>
 #include <vnet/ipsec/ipsec_tun.h>
+#include <vnet/ipsec/iptfs/ipsec_iptfs_calls.h>
 
 static clib_error_t *
 set_interface_spd_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
@@ -103,6 +104,7 @@ ipsec_sa_add_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   tunnel_t tun = {};
   u32 id, sai;
   int rv;
+  void *tfs_config = 0;
 
   id = cli_u64 (ctx, "id", 0);
 
@@ -153,11 +155,19 @@ ipsec_sa_add_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 	flags |= IPSEC_SA_FLAG_IS_TUNNEL_V6;
     }
 
+  if (cli_flag (ctx, "tfs"))
+    {
+      tfs_config = iptfs_alloc_config_from_cli (ctx);
+    }
+
   rv = ipsec_sa_add_and_lock (id, cli_u64 (ctx, "spi", 0), proto, crypto_alg, &ck, integ_alg, &ik,
-			      flags, clib_host_to_net_u32 (cli_u64 (ctx, "salt", 0)), udp_src,
-			      udp_dst, anti_replay_window_size, &tun, &sai);
+			      flags, tfs_config, clib_host_to_net_u32 (cli_u64 (ctx, "salt", 0)),
+			      udp_src, udp_dst, anti_replay_window_size, &tun, &sai);
   if (rv)
-    return clib_error_return (0, "failed: %d", rv);
+    {
+      vec_free (tfs_config);
+      return clib_error_return (0, "failed: %d", rv);
+    }
 
   return 0;
 }
@@ -176,6 +186,43 @@ VLIB_CLI_COMMAND (ipsec_sa_add_command, static) = {
     CLI_OPT_KEYWORD ("integ-alg", cli_type_enum, .choices = ipsec_integ_alg_choices,
 		     .help = "integrity algorithm"),
     CLI_OPT_KEYWORD ("integ-key", cli_type_ipsec_key),
+    CLI_GROUP (
+      "tfs", "tfs parameters",
+
+      /*
+       * Congestion control: pick at most one
+       */
+      CLI_FLAG ("iptfs-nocc", .help = "no congestion control", .excludes = "iptfs-cc,iptfs-cc-v1"),
+      CLI_FLAG ("iptfs-cc-v1", .help = "v1 congestion control", .excludes = "iptfs-nocc,iptfs-cc"),
+      CLI_FLAG ("iptfs-cc", .help = "v1 congestion control", .excludes = "iptfs-nocc,iptfs-cc-v1",
+		.deprecated = "use iptfs-cc-v1"),
+
+      CLI_OPT_KEYWORD ("iptfs-max-delay-us", cli_type_u64),
+
+      CLI_OPT_KEYWORD ("iptfs-ethernet-bitrate", cli_type_base10, .excludes = "iptfs-bitrate"),
+      CLI_OPT_KEYWORD ("iptfs-bitrate", cli_type_base10, .excludes = "iptfs-ethernet-bitrate"),
+
+      CLI_OPT_KEYWORD ("iptfs-packet-size", cli_type_u32),
+      CLI_OPT_KEYWORD ("iptfs-mtu", cli_type_u32, .deprecated = "use iptfs-packet-size"),
+      CLI_OPT_KEYWORD ("iptfs-inbound-sa-id", cli_type_u32),
+      CLI_OPT_KEYWORD ("iptfs-reorder-window", cli_type_u32),
+      CLI_OPT_KEYWORD ("iptfs-output-worker", cli_type_u32),
+      CLI_OPT_KEYWORD ("iptfs-worker", cli_type_u32, .deprecated = "use iptfs-output-worker"),
+      CLI_OPT_KEYWORD ("iptfs-decap-worker", cli_type_u32),
+      CLI_OPT_KEYWORD ("iptfs-decrypt-worker", cli_type_u32),
+      CLI_OPT_KEYWORD ("iptfs-encap-worker", cli_type_u32),
+      CLI_OPT_KEYWORD ("iptfs-output-zpool-worker", cli_type_u32),
+      CLI_OPT_KEYWORD ("iptfs-zpool-worker", cli_type_u32,
+		       .deprecated = "use iptfs-output-zpool-worker"),
+      CLI_OPT_KEYWORD ("iptfs-encap-zpool-worker", cli_type_u32), CLI_FLAG ("iptfs-no-pad-only"),
+      CLI_FLAG ("iptfs-dont-fragment"), CLI_FLAG ("iptfs-use-chaining"),
+      CLI_FLAG ("iptfs-encap-chaining"), CLI_FLAG ("iptfs-decap-chaining"),
+      CLI_FLAG ("iptfs-no-pad-trace"),
+      CLI_OPT_KEYWORD ("iptfs-mode", cli_type_enum, .help = "transmit timing mode",
+		       .choices = (const cli_choice_t[]) { { "fixed-rate", "fixed rate", 'f' },
+							   { "encap-only", "no rate control", 'e' },
+							   { "min-rate", "minimum rate", 'm' },
+							   {} })),
     CLI_GROUP_REQUIRES (
       "tunnel", "tunnel mode SA", "src,dst",
       CLI_OPT_KEYWORD ("src", cli_type_ip_address, .help = "tunnel source address"),
