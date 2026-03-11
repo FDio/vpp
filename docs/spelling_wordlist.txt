@@ -378,6 +378,7 @@ extranet
 Extranets
 failover
 fallback
+fallbacks
 fateshare
 favour
 favoured
@@ -549,6 +550,8 @@ Interoperation
 interworkings
 intfc
 intfcs
+invariant
+invariants
 io
 ioam
 iOAM
@@ -1447,6 +1450,7 @@ wi
 wiki
 Wiki
 Wikipedia
+Wildcarding
 wireguard
 Wireguard
 wireshark
