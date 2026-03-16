@@ -6,6 +6,7 @@
 
 #include <vlib/vlib.h>
 #include <vxlan/vxlan.h>
+#include <vnet/l2/l2_remote.h>
 #include <vnet/udp/udp_local.h>
 
 #ifndef CLIB_MARCH_VARIANT
@@ -19,6 +20,8 @@ typedef struct
   u32 tunnel_index;
   u32 error;
   u32 vni;
+  u32 remote_index;   /* ~0 if not P2MP */
+  ip46_address_t src; /* P2MP only */
 } vxlan_rx_trace_t;
 
 static u8 *
@@ -31,6 +34,10 @@ format_vxlan_rx_trace (u8 * s, va_list * args)
   if (t->tunnel_index == ~0)
     return format (s, "VXLAN decap error - tunnel for vni %d does not exist",
 		   t->vni);
+  if (t->remote_index != ~0)
+    return format (s, "VXLAN P2MP decap from vxlan_tunnel%d@%u vni %d src %U next %d error %d",
+		   t->tunnel_index, t->remote_index, t->vni, format_ip46_address, &t->src,
+		   IP46_TYPE_ANY, t->next_index, t->error);
   return format (s, "VXLAN decap from vxlan_tunnel%d vni %d next %d error %d",
 		 t->tunnel_index, t->vni, t->next_index, t->error);
 }
@@ -139,7 +146,9 @@ vxlan6_find_tunnel (vxlan_main_t * vxm, last_tunnel_cache6 * cache,
 
       *cache = key6;
     }
-  vxlan_tunnel_t *t0 = pool_elt_at_index (vxm->tunnels, cache->value);
+  /* the upper half is remote_index + 1 for a P2MP tunnel, else 0 */
+  vxlan_tunnel_t *t0 = pool_elt_at_index (vxm->tunnels, (u32) cache->value);
+  u32 remote0 = cache->value >> 32;
 
   /* Validate VXLAN tunnel SIP against packet DIP */
   if (PREDICT_TRUE (ip6_address_is_equal (&ip6_0->dst_address, &t0->src.ip6)))
@@ -158,7 +167,7 @@ vxlan6_find_tunnel (vxlan_main_t * vxm, last_tunnel_cache6 * cache,
       if (PREDICT_FALSE (rv != 0))
 	return decap_not_found;
 
-      vxlan_tunnel_t *mcast_t0 = pool_elt_at_index (vxm->tunnels, key6.value);
+      vxlan_tunnel_t *mcast_t0 = pool_elt_at_index (vxm->tunnels, (u32) key6.value);
       *stats_sw_if_index = mcast_t0->sw_if_index;
     }
 
@@ -166,7 +175,41 @@ vxlan6_find_tunnel (vxlan_main_t * vxm, last_tunnel_cache6 * cache,
     .sw_if_index = t0->sw_if_index,
     .next_index = t0->decap_next_index,
   };
+  if (PREDICT_FALSE (remote0))
+    {
+      di.remote_index = remote0 - 1;
+      di.is_p2mp = 1;
+    }
   return di;
+}
+
+/* P2MP: tell l2-learn which remote VTEP sent the frame, and from here on use
+ * the sw_if_index of the tunnel */
+always_inline void
+vxlan_decap_p2mp (vlib_buffer_t *b, vxlan_decap_info_t *di, u32 *stats_sw_if_index)
+{
+  u32 remote_index = di->remote_index;
+
+  vnet_buffer (b)->l2.remote = remote_index;
+  b->flags |= VNET_BUFFER_F_L2_REMOTE_RX;
+  di->sw_if_index = *stats_sw_if_index = l2_remote_get (remote_index)->sw_if_index;
+}
+
+static_always_inline void
+vxlan_rx_trace_p2mp (vxlan_rx_trace_t *tr, vlib_buffer_t *b, const vxlan_decap_info_t *di,
+		     void *vxlan, u32 is_ip4)
+{
+  void *udp = vxlan - sizeof (udp_header_t);
+
+  tr->remote_index = ~0;
+  if (!di->is_p2mp)
+    return;
+
+  tr->remote_index = vnet_buffer (b)->l2.remote;
+  if (is_ip4)
+    ip46_address_set_ip4 (&tr->src, &((ip4_header_t *) udp - 1)->src_address);
+  else
+    ip46_address_set_ip6 (&tr->src, &((ip6_header_t *) udp - 1)->src_address);
 }
 
 always_inline uword
@@ -237,6 +280,11 @@ vxlan_input (vlib_main_t * vm,
 	vxlan4_find_tunnel (vxm, &last4, fi1, ip4_1, vxlan1, &stats_if1) :
 	vxlan6_find_tunnel (vxm, &last6, fi1, ip6_1, vxlan1, &stats_if1);
 
+      if (PREDICT_FALSE (di0.is_p2mp))
+	vxlan_decap_p2mp (b[0], &di0, &stats_if0);
+      if (PREDICT_FALSE (di1.is_p2mp))
+	vxlan_decap_p2mp (b[1], &di1, &stats_if1);
+
       /* Prefetch next iteration. */
       clib_prefetch_load (b[2]->data);
       clib_prefetch_load (b[3]->data);
@@ -299,6 +347,7 @@ vxlan_input (vlib_main_t * vm,
 	  tr->tunnel_index = di0.sw_if_index == ~0 ?
 	    ~0 : vxm->tunnel_index_by_sw_if_index[di0.sw_if_index];
 	  tr->vni = vnet_get_vni (vxlan0);
+	  vxlan_rx_trace_p2mp (tr, b[0], &di0, vxlan0, is_ip4);
 	}
       if (PREDICT_FALSE (b[1]->flags & VLIB_BUFFER_IS_TRACED))
 	{
@@ -309,6 +358,7 @@ vxlan_input (vlib_main_t * vm,
 	  tr->tunnel_index = di1.sw_if_index == ~0 ?
 	    ~0 : vxm->tunnel_index_by_sw_if_index[di1.sw_if_index];
 	  tr->vni = vnet_get_vni (vxlan1);
+	  vxlan_rx_trace_p2mp (tr, b[1], &di1, vxlan1, is_ip4);
 	}
       b += 2;
       next += 2;
@@ -335,6 +385,9 @@ vxlan_input (vlib_main_t * vm,
       vxlan_decap_info_t di0 = is_ip4 ?
 	vxlan4_find_tunnel (vxm, &last4, fi0, ip4_0, vxlan0, &stats_if0) :
 	vxlan6_find_tunnel (vxm, &last6, fi0, ip6_0, vxlan0, &stats_if0);
+
+      if (PREDICT_FALSE (di0.is_p2mp))
+	vxlan_decap_p2mp (b[0], &di0, &stats_if0);
 
       uword len0 = vlib_buffer_length_in_chain (vm, b[0]);
 
@@ -367,6 +420,7 @@ vxlan_input (vlib_main_t * vm,
 	  tr->tunnel_index = di0.sw_if_index == ~0 ?
 	    ~0 : vxm->tunnel_index_by_sw_if_index[di0.sw_if_index];
 	  tr->vni = vnet_get_vni (vxlan0);
+	  vxlan_rx_trace_p2mp (tr, b[0], &di0, vxlan0, is_ip4);
 	}
       b += 1;
       next += 1;
