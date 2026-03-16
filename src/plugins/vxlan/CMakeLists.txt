@@ -14,16 +14,20 @@
 add_vpp_plugin(vxlan
   SOURCES
   vxlan.c
+  vxlan_p2mp.c
   encap.c
+  encap_p2mp.c
   decap.c
   vxlan_api.c
   config.c
   plugin.c
   vxlan.h
+  vxlan_p2mp.h
   vxlan_packet.h
 
   MULTIARCH_SOURCES
   encap.c
+  encap_p2mp.c
 
   API_FILES
   vxlan.api
