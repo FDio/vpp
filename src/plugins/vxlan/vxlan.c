@@ -70,26 +70,45 @@ format_vxlan_tunnel (u8 * s, va_list * args)
 {
   vxlan_tunnel_t *t = va_arg (*args, vxlan_tunnel_t *);
   u32 *flow_index;
+  vxlan_main_t *vxm = &vxlan_main;
+  vxlan_endpoint_t *ep0 = NULL;
 
-  s = format (s,
-	      "[%d] instance %d src %U dst %U src_port %d dst_port %d vni %d "
-	      "fib-idx %d sw-if-idx %d ",
-	      t->dev_instance, t->user_instance, format_ip46_address, &t->src,
-	      IP46_TYPE_ANY, format_ip46_address, &t->dst, IP46_TYPE_ANY,
-	      t->src_port, t->dst_port, t->vni, t->encap_fib_index,
-	      t->sw_if_index);
+  s = format (s, "[%d] instance %d src %U ", t->dev_instance, t->user_instance, format_ip46_address,
+	      &t->src, IP46_TYPE_ANY);
+  if (t->is_p2mp)
+    s = format (s, "p2mp ");
+  else
+    {
+      ep0 = pool_elt_at_index (vxm->endpoint_pool, t->endpoint_indices[0]);
+      s = format (s, "dst %U ", format_ip46_address, &ep0->dst, IP46_TYPE_ANY);
+    }
+  s = format (s, "src_port %d dst_port %d vni %d fib-idx %d sw-if-idx %d ", t->src_port,
+	      t->dst_port, t->vni, t->encap_fib_index, t->sw_if_index);
 
-  s = format (s, "encap-dpo-idx %d ", t->next_dpo.dpoi_index);
+  if (ep0)
+    s = format (s, "encap-dpo-idx %d ", ep0->next_dpo.dpoi_index);
 
   if (PREDICT_FALSE (t->decap_next_index != VXLAN_INPUT_NEXT_L2_INPUT))
     s = format (s, "decap-next-%U ", format_decap_next, t->decap_next_index);
 
-  if (PREDICT_FALSE (ip46_address_is_multicast (&t->dst)))
+  if (!t->is_p2mp && ep0 && PREDICT_FALSE (ip46_address_is_multicast (&ep0->dst)))
     s = format (s, "mcast-sw-if-idx %d ", t->mcast_sw_if_index);
 
   vec_foreach (flow_index, t->flow_index_by_hw_if_index)
     if (*flow_index != ~0)
       s = format (s, "flow-index %d [%U] ", *flow_index, format_flow_enabled_hw, *flow_index);
+
+  if (t->is_p2mp)
+    {
+      u32 *ep_idx;
+      s = format (s, "p2mp endpoints %u", vec_len (t->endpoint_indices));
+      vec_foreach (ep_idx, t->endpoint_indices)
+	{
+	  vxlan_endpoint_t *ep = pool_elt_at_index (vxm->endpoint_pool, *ep_idx);
+	  s = format (s, "\n    dst %U encap-dpo-idx %d", format_ip46_address, &ep->dst,
+		      IP46_TYPE_ANY, ep->next_dpo.dpoi_index);
+	}
+    }
 
   return s;
 }
@@ -144,15 +163,18 @@ VNET_HW_INTERFACE_CLASS (vxlan_hw_class) = {
   .build_rewrite = default_build_rewrite,
 };
 
+/* FIB node type of vxlan endpoints, registered in vxlan_init */
+static fib_node_type_t vxlan_endpoint_fib_node_type;
+
 static void
-vxlan_tunnel_restack_dpo (vxlan_tunnel_t * t)
+vxlan_endpoint_restack_dpo (vxlan_endpoint_t *ep)
 {
-  u8 is_ip4 = ip46_address_is_ip4 (&t->dst);
+  u8 is_ip4 = ip46_address_is_ip4 (&ep->dst);
   dpo_id_t dpo = DPO_INVALID;
   fib_forward_chain_type_t forw_type = is_ip4 ?
     FIB_FORW_CHAIN_TYPE_UNICAST_IP4 : FIB_FORW_CHAIN_TYPE_UNICAST_IP6;
 
-  fib_entry_contribute_forwarding (t->fib_entry_index, forw_type, &dpo);
+  fib_entry_contribute_forwarding (ep->fib_entry_index, forw_type, &dpo);
 
   /* vxlan uses the payload hash as the udp source port
    * hence the packet's hash is unknown
@@ -174,18 +196,18 @@ vxlan_tunnel_restack_dpo (vxlan_tunnel_t * t)
 	dpo_copy (&dpo, choice);
     }
 
-  u32 encap_index = is_ip4 ?
-    vxlan4_encap_node.index : vxlan6_encap_node.index;
-  dpo_stack_from_node (encap_index, &t->next_dpo, &dpo);
+  vxlan_main_t *vxm = &vxlan_main;
+  vxlan_tunnel_t *t = pool_elt_at_index (vxm->tunnels, ep->tunnel_index);
+  u32 encap_index = is_ip4 ? (t->is_p2mp ? vxlan4_p2mp_encap_node.index : vxlan4_encap_node.index) :
+			     (t->is_p2mp ? vxlan6_p2mp_encap_node.index : vxlan6_encap_node.index);
+  dpo_stack_from_node (encap_index, &ep->next_dpo, &dpo);
   dpo_reset (&dpo);
 }
 
-static vxlan_tunnel_t *
-vxlan_tunnel_from_fib_node (fib_node_t * node)
+static vxlan_endpoint_t *
+vxlan_endpoint_from_fib_node (fib_node_t *node)
 {
-  ASSERT (FIB_NODE_TYPE_VXLAN_TUNNEL == node->fn_type);
-  return ((vxlan_tunnel_t *) (((char *) node) -
-			      STRUCT_OFFSET_OF (vxlan_tunnel_t, node)));
+  return ((vxlan_endpoint_t *) (((char *) node) - STRUCT_OFFSET_OF (vxlan_endpoint_t, node)));
 }
 
 /**
@@ -193,61 +215,59 @@ vxlan_tunnel_from_fib_node (fib_node_t * node)
  * Here we will restack the new dpo of VXLAN DIP to encap node.
  */
 static fib_node_back_walk_rc_t
-vxlan_tunnel_back_walk (fib_node_t * node, fib_node_back_walk_ctx_t * ctx)
+vxlan_endpoint_back_walk (fib_node_t *node, fib_node_back_walk_ctx_t *ctx)
 {
-  vxlan_tunnel_restack_dpo (vxlan_tunnel_from_fib_node (node));
+  vxlan_endpoint_restack_dpo (vxlan_endpoint_from_fib_node (node));
   return (FIB_NODE_BACK_WALK_CONTINUE);
 }
 
 /**
- * Function definition to get a FIB node from its index
+ * Function definition to get a FIB node from its index.
+ * index == pool index into vxlan_main.endpoint_pool.
+ * Pool elements never move so the fib_node_t pointer is always valid.
  */
 static fib_node_t *
-vxlan_tunnel_fib_node_get (fib_node_index_t index)
+vxlan_endpoint_fib_node_get (fib_node_index_t index)
 {
-  vxlan_tunnel_t *t;
   vxlan_main_t *vxm = &vxlan_main;
-
-  t = pool_elt_at_index (vxm->tunnels, index);
-
-  return (&t->node);
+  vxlan_endpoint_t *ep = pool_elt_at_index (vxm->endpoint_pool, index);
+  return (&ep->node);
 }
 
 /**
  * Function definition to inform the FIB node that its last lock has gone.
  */
 static void
-vxlan_tunnel_last_lock_gone (fib_node_t * node)
+vxlan_endpoint_last_lock_gone (fib_node_t *node)
 {
   /*
-   * The VXLAN tunnel is a root of the graph. As such
-   * it never has children and thus is never locked.
+   * VXLAN endpoints are roots of the graph. As such they never have
+   * children and thus are never locked.
    */
   ASSERT (0);
 }
 
 /*
- * Virtual function table registered by VXLAN tunnels
+ * Virtual function table registered by VXLAN endpoints
  * for participation in the FIB object graph.
  */
-const static fib_node_vft_t vxlan_vft = {
-  .fnv_get = vxlan_tunnel_fib_node_get,
-  .fnv_last_lock = vxlan_tunnel_last_lock_gone,
-  .fnv_back_walk = vxlan_tunnel_back_walk,
+const static fib_node_vft_t vxlan_endpoint_vft = {
+  .fnv_get = vxlan_endpoint_fib_node_get,
+  .fnv_last_lock = vxlan_endpoint_last_lock_gone,
+  .fnv_back_walk = vxlan_endpoint_back_walk,
 };
 
-#define foreach_copy_field                                                    \
-  _ (vni)                                                                     \
-  _ (mcast_sw_if_index)                                                       \
-  _ (encap_fib_index)                                                         \
-  _ (decap_next_index)                                                        \
-  _ (src)                                                                     \
-  _ (dst)                                                                     \
-  _ (src_port)                                                                \
+#define foreach_copy_field                                                                         \
+  _ (vni)                                                                                          \
+  _ (mcast_sw_if_index)                                                                            \
+  _ (encap_fib_index)                                                                              \
+  _ (decap_next_index)                                                                             \
+  _ (src)                                                                                          \
+  _ (src_port)                                                                                     \
   _ (dst_port)
 
 static void
-vxlan_rewrite (vxlan_tunnel_t * t, bool is_ip6)
+vxlan_rewrite (vxlan_tunnel_t *t, vxlan_endpoint_t *ep, bool is_ip6)
 {
   union
   {
@@ -270,7 +290,7 @@ vxlan_rewrite (vxlan_tunnel_t * t, bool is_ip6)
       ip->protocol = IP_PROTOCOL_UDP;
 
       ip->src_address = t->src.ip4;
-      ip->dst_address = t->dst.ip4;
+      ip->dst_address = ep->dst.ip4;
 
       /* we fix up the ip4 header length and checksum after-the-fact */
       ip->checksum = ip4_header_checksum (ip);
@@ -285,7 +305,7 @@ vxlan_rewrite (vxlan_tunnel_t * t, bool is_ip6)
       ip->protocol = IP_PROTOCOL_UDP;
 
       ip->src_address = t->src.ip6;
-      ip->dst_address = t->dst.ip6;
+      ip->dst_address = ep->dst.ip6;
     }
 
   /* UDP header, randomize src port on something, maybe? */
@@ -294,7 +314,7 @@ vxlan_rewrite (vxlan_tunnel_t * t, bool is_ip6)
 
   /* VXLAN header */
   vnet_set_vni_and_flags (vxlan, t->vni);
-  vnet_rewrite_set_data (*t, &h, len);
+  vnet_rewrite_set_data (*ep, &h, len);
 }
 
 static bool
@@ -351,12 +371,71 @@ mcast_shared_remove (ip46_address_t * dst)
   hash_unset_mem_free (&vxlan_main.mcast_shared, dst);
 }
 
+/*
+ * Add or remove the decap hash entry that accepts packets from one remote
+ * VTEP of a P2MP tunnel. The key is the same as that of a P2P tunnel to
+ * that VTEP, so a P2P tunnel and a P2MP endpoint cannot share a VTEP.
+ */
+static int
+vxlan_endpoint_decap_add_del (vxlan_tunnel_t *t, vxlan_endpoint_t *ep, int is_add)
+{
+  vxlan_main_t *vxm = &vxlan_main;
+
+  if (ip46_address_is_ip4 (&t->src))
+    {
+      vxlan_decap_info_t di = { .sw_if_index = t->sw_if_index, .next_index = t->decap_next_index };
+      vxlan4_tunnel_key_t key4 = {
+	.key[0] = ep->dst.ip4.as_u32 | (((u64) t->src.ip4.as_u32) << 32),
+	.key[1] = ((u64) clib_host_to_net_u16 (t->src_port) << 48) |
+		  (((u64) t->encap_fib_index) << 32) | clib_host_to_net_u32 (t->vni << 8),
+	.value = di.as_u64,
+      };
+      if (is_add && !clib_bihash_search_16_8 (&vxm->vxlan4_tunnel_by_key, &key4, &key4))
+	return VNET_API_ERROR_TUNNEL_EXIST;
+      return clib_bihash_add_del_16_8 (&vxm->vxlan4_tunnel_by_key, &key4, is_add);
+    }
+
+  vxlan6_tunnel_key_t key6 = {
+    .key[0] = ep->dst.ip6.as_u64[0],
+    .key[1] = ep->dst.ip6.as_u64[1],
+    .key[2] =
+      (((u64) clib_host_to_net_u16 (t->src_port) << 48) | ((u64) t->encap_fib_index) << 32) |
+      clib_host_to_net_u32 (t->vni << 8),
+    .value = t->dev_instance,
+  };
+  if (is_add && !clib_bihash_search_24_8 (&vxm->vxlan6_tunnel_by_key, &key6, &key6))
+    return VNET_API_ERROR_TUNNEL_EXIST;
+  return clib_bihash_add_del_24_8 (&vxm->vxlan6_tunnel_by_key, &key6, is_add);
+}
+
+/* Release one endpoint: its decap entry (P2MP), FIB tracking and pool slot */
+static void
+vxlan_endpoint_free (vxlan_tunnel_t *t, u32 ep_pool_index)
+{
+  vxlan_main_t *vxm = &vxlan_main;
+  vxlan_endpoint_t *ep = pool_elt_at_index (vxm->endpoint_pool, ep_pool_index);
+
+  if (t->is_p2mp)
+    vxlan_endpoint_decap_add_del (t, ep, 0 /* del */);
+
+  if (!ip46_address_is_multicast (&ep->dst))
+    {
+      vtep_addr_unref (&vxm->vtep_table, t->encap_fib_index, &t->src);
+      fib_entry_untrack (ep->fib_entry_index, ep->sibling_index);
+    }
+  else if (vtep_addr_unref (&vxm->vtep_table, t->encap_fib_index, &ep->dst) == 0)
+    mcast_shared_remove (&ep->dst);
+
+  dpo_reset (&ep->next_dpo);
+  fib_node_deinit (&ep->node);
+  pool_put (vxm->endpoint_pool, ep);
+}
+
 int vnet_vxlan_add_del_tunnel
   (vnet_vxlan_add_del_tunnel_args_t * a, u32 * sw_if_indexp)
 {
   vxlan_main_t *vxm = &vxlan_main;
   vnet_main_t *vnm = vxm->vnet_main;
-  const dpo_id_t dpo_invalid = DPO_INVALID;
   vxlan_decap_info_t *p;
   u32 sw_if_index = ~0;
   u32 *flow_index;
@@ -421,15 +500,28 @@ int vnet_vxlan_add_del_tunnel
       vxlan_tunnel_t *t;
       pool_get_aligned (vxm->tunnels, t, CLIB_CACHE_LINE_BYTES);
       clib_memset (t, 0, sizeof (*t));
-      t->next_dpo = dpo_invalid;
       dev_instance = t - vxm->tunnels;
 
       /* copy from arg structure */
 #define _(x) t->x = a->x;
       foreach_copy_field;
 #undef _
+      t->is_p2mp = a->is_p2mp;
 
-      vxlan_rewrite (t, is_ip6);
+      /* For P2P: allocate the initial endpoint from the global pool.
+       * For P2MP: start with no endpoints; they are added via
+       * vnet_vxlan_add_del_endpoint. */
+      vxlan_endpoint_t *ep = NULL;
+      u32 ep_pool_index = ~0;
+      if (!a->is_p2mp)
+	{
+	  pool_get_zero (vxm->endpoint_pool, ep);
+	  ep_pool_index = ep - vxm->endpoint_pool;
+	  ep->dst = a->dst;
+	  ep->tunnel_index = dev_instance;
+	  vxlan_rewrite (t, ep, is_ip6);
+	}
+
       /*
        * Reconcile the real dev_instance and a possible requested instance.
        */
@@ -438,6 +530,8 @@ int vnet_vxlan_add_del_tunnel
 	user_instance = dev_instance;
       if (hash_get (vxm->instance_used, user_instance))
 	{
+	  if (!a->is_p2mp)
+	    pool_put (vxm->endpoint_pool, ep);
 	  pool_put (vxm->tunnels, t);
 	  return VNET_API_ERROR_INSTANCE_IN_USE;
 	}
@@ -475,7 +569,8 @@ int vnet_vxlan_add_del_tunnel
 
       /* Set vxlan tunnel output node */
       u32 encap_index = !is_ip6 ?
-	vxlan4_encap_node.index : vxlan6_encap_node.index;
+			  (a->is_p2mp ? vxlan4_p2mp_encap_node.index : vxlan4_encap_node.index) :
+			  (a->is_p2mp ? vxlan6_p2mp_encap_node.index : vxlan6_encap_node.index);
       vnet_set_interface_output_node (vnm, t->hw_if_index, encap_index);
 
       t->sw_if_index = sw_if_index = hi->sw_if_index;
@@ -491,10 +586,13 @@ int vnet_vxlan_add_del_tunnel
       else
 	{
 	  vxlan_decap_info_t di = {.sw_if_index = t->sw_if_index, };
-	  if (ip46_address_is_multicast (&t->dst))
-	    di.local_ip = t->src.ip4;
-	  else
-	    di.next_index = t->decap_next_index;
+	  if (!a->is_p2mp)
+	    {
+	      if (ip46_address_is_multicast (&ep->dst))
+		di.local_ip = t->src.ip4;
+	      else
+		di.next_index = t->decap_next_index;
+	    }
 	  key4.value = di.as_u64;
 	  add_failed = clib_bihash_add_del_16_8 (&vxm->vxlan4_tunnel_by_key,
 						 &key4, 1 /*add */ );
@@ -507,9 +605,15 @@ int vnet_vxlan_add_del_tunnel
 	  else
 	    ethernet_delete_interface (vnm, t->hw_if_index);
 	  hash_unset (vxm->instance_used, t->user_instance);
+	  if (!a->is_p2mp)
+	    pool_put (vxm->endpoint_pool, ep);
 	  pool_put (vxm->tunnels, t);
 	  return VNET_API_ERROR_INVALID_REGISTRATION;
 	}
+
+      /* For P2P: commit the initial endpoint. For P2MP: leave vec empty. */
+      if (!a->is_p2mp)
+	vec_add1 (t->endpoint_indices, ep_pool_index);
 
       vec_validate_init_empty (vxm->tunnel_index_by_sw_if_index, sw_if_index,
 			       ~0);
@@ -525,94 +629,88 @@ int vnet_vxlan_add_del_tunnel
       vnet_error_report (
 	vnet_sw_interface_set_flags (vnm, sw_if_index, VNET_SW_INTERFACE_FLAG_ADMIN_UP));
 
-      fib_node_init (&t->node, FIB_NODE_TYPE_VXLAN_TUNNEL);
-      fib_prefix_t tun_dst_pfx;
       vnet_flood_class_t flood_class = VNET_FLOOD_CLASS_TUNNEL_NORMAL;
-
-      fib_protocol_t fp = fib_ip_proto (is_ip6);
-      fib_prefix_from_ip46_addr (fp, &t->dst, &tun_dst_pfx);
-      if (!ip46_address_is_multicast (&t->dst))
+      if (!a->is_p2mp)
 	{
-	  /* Unicast tunnel -
-	   * source the FIB entry for the tunnel's destination
-	   * and become a child thereof. The tunnel will then get poked
-	   * when the forwarding for the entry updates, and the tunnel can
-	   * re-stack accordingly
-	   */
-	  vtep_addr_ref (&vxm->vtep_table, t->encap_fib_index, &t->src);
-	  t->fib_entry_index = fib_entry_track (t->encap_fib_index,
-						&tun_dst_pfx,
-						FIB_NODE_TYPE_VXLAN_TUNNEL,
-						dev_instance,
-						&t->sibling_index);
-	  vxlan_tunnel_restack_dpo (t);
-	}
-      else
-	{
-	  /* Multicast tunnel -
-	   * as the same mcast group can be used for multiple mcast tunnels
-	   * with different VNIs, create the output fib adjacency only if
-	   * it does not already exist
-	   */
-	  if (vtep_addr_ref (&vxm->vtep_table,
-			     t->encap_fib_index, &t->dst) == 1)
+	  fib_node_init (&ep->node, vxlan_endpoint_fib_node_type);
+	  fib_prefix_t tun_dst_pfx;
+	  fib_protocol_t fp = fib_ip_proto (is_ip6);
+	  fib_prefix_from_ip46_addr (fp, &ep->dst, &tun_dst_pfx);
+	  if (!ip46_address_is_multicast (&ep->dst))
 	    {
-	      fib_node_index_t mfei;
-	      adj_index_t ai;
-	      fib_route_path_t path = {
-		.frp_proto = fib_proto_to_dpo (fp),
-		.frp_addr = zero_addr,
-		.frp_sw_if_index = 0xffffffff,
-		.frp_fib_index = ~0,
-		.frp_weight = 1,
-		.frp_flags = FIB_ROUTE_PATH_LOCAL,
-		.frp_mitf_flags = MFIB_ITF_FLAG_FORWARD,
-	      };
-	      const mfib_prefix_t mpfx = {
-		.fp_proto = fp,
-		.fp_len = (is_ip6 ? 128 : 32),
-		.fp_grp_addr = tun_dst_pfx.fp_addr,
-	      };
-
-	      /*
-	       * Setup the (*,G) to receive traffic on the mcast group
-	       *  - the forwarding interface is for-us
-	       *  - the accepting interface is that from the API
+	      /* Unicast tunnel -
+	       * source the FIB entry for the tunnel's destination
+	       * and become a child thereof. The tunnel will then get poked
+	       * when the forwarding for the entry updates, and the tunnel can
+	       * re-stack accordingly
 	       */
-	      mfib_table_entry_path_update (t->encap_fib_index, &mpfx,
-					    MFIB_SOURCE_VXLAN,
-					    MFIB_ENTRY_FLAG_NONE, &path);
-
-	      path.frp_sw_if_index = a->mcast_sw_if_index;
-	      path.frp_flags = FIB_ROUTE_PATH_FLAG_NONE;
-	      path.frp_mitf_flags = MFIB_ITF_FLAG_ACCEPT;
-	      mfei = mfib_table_entry_path_update (
-		t->encap_fib_index, &mpfx, MFIB_SOURCE_VXLAN,
-		MFIB_ENTRY_FLAG_NONE, &path);
-
-	      /*
-	       * Create the mcast adjacency to send traffic to the group
-	       */
-	      ai = adj_mcast_add_or_lock (fp,
-					  fib_proto_to_link (fp),
-					  a->mcast_sw_if_index);
-
-	      /*
-	       * create a new end-point
-	       */
-	      mcast_shared_add (&t->dst, mfei, ai);
+	      vtep_addr_ref (&vxm->vtep_table, t->encap_fib_index, &t->src);
+	      ep->fib_entry_index =
+		fib_entry_track (t->encap_fib_index, &tun_dst_pfx, vxlan_endpoint_fib_node_type,
+				 ep_pool_index, &ep->sibling_index);
+	      vxlan_endpoint_restack_dpo (ep);
 	    }
+	  else
+	    {
+	      /* Multicast tunnel -
+	       * as the same mcast group can be used for multiple mcast tunnels
+	       * with different VNIs, create the output fib adjacency only if
+	       * it does not already exist
+	       */
+	      if (vtep_addr_ref (&vxm->vtep_table, t->encap_fib_index, &ep->dst) == 1)
+		{
+		  fib_node_index_t mfei;
+		  adj_index_t ai;
+		  fib_route_path_t path = {
+		    .frp_proto = fib_proto_to_dpo (fp),
+		    .frp_addr = zero_addr,
+		    .frp_sw_if_index = 0xffffffff,
+		    .frp_fib_index = ~0,
+		    .frp_weight = 1,
+		    .frp_flags = FIB_ROUTE_PATH_LOCAL,
+		    .frp_mitf_flags = MFIB_ITF_FLAG_FORWARD,
+		  };
+		  const mfib_prefix_t mpfx = {
+		    .fp_proto = fp,
+		    .fp_len = (is_ip6 ? 128 : 32),
+		    .fp_grp_addr = tun_dst_pfx.fp_addr,
+		  };
 
-	  dpo_id_t dpo = DPO_INVALID;
-	  mcast_shared_t ep = mcast_shared_get (&t->dst);
+		  /*
+		   * Setup the (*,G) to receive traffic on the mcast group
+		   *  - the forwarding interface is for-us
+		   *  - the accepting interface is that from the API
+		   */
+		  mfib_table_entry_path_update (t->encap_fib_index, &mpfx, MFIB_SOURCE_VXLAN,
+						MFIB_ENTRY_FLAG_NONE, &path);
 
-	  /* Stack shared mcast dst mac addr rewrite on encap */
-	  dpo_set (&dpo, DPO_ADJACENCY_MCAST,
-		   fib_proto_to_dpo (fp), ep.mcast_adj_index);
+		  path.frp_sw_if_index = a->mcast_sw_if_index;
+		  path.frp_flags = FIB_ROUTE_PATH_FLAG_NONE;
+		  path.frp_mitf_flags = MFIB_ITF_FLAG_ACCEPT;
+		  mfei = mfib_table_entry_path_update (t->encap_fib_index, &mpfx, MFIB_SOURCE_VXLAN,
+						       MFIB_ENTRY_FLAG_NONE, &path);
 
-	  dpo_stack_from_node (encap_index, &t->next_dpo, &dpo);
-	  dpo_reset (&dpo);
-	  flood_class = VNET_FLOOD_CLASS_TUNNEL_MASTER;
+		  /*
+		   * Create the mcast adjacency to send traffic to the group
+		   */
+		  ai = adj_mcast_add_or_lock (fp, fib_proto_to_link (fp), a->mcast_sw_if_index);
+
+		  /*
+		   * create a new end-point
+		   */
+		  mcast_shared_add (&ep->dst, mfei, ai);
+		}
+
+	      dpo_id_t dpo = DPO_INVALID;
+	      mcast_shared_t ms = mcast_shared_get (&ep->dst);
+
+	      /* Stack shared mcast dst mac addr rewrite on encap */
+	      dpo_set (&dpo, DPO_ADJACENCY_MCAST, fib_proto_to_dpo (fp), ms.mcast_adj_index);
+
+	      dpo_stack_from_node (encap_index, &ep->next_dpo, &dpo);
+	      dpo_reset (&dpo);
+	      flood_class = VNET_FLOOD_CLASS_TUNNEL_MASTER;
+	    }
 	}
 
       vnet_get_sw_interface (vnet_get_main (), sw_if_index)->flood_class =
@@ -640,21 +738,15 @@ int vnet_vxlan_add_del_tunnel
 	clib_bihash_add_del_24_8 (&vxm->vxlan6_tunnel_by_key, &key6,
 				  0 /*del */ );
 
-      if (!ip46_address_is_multicast (&t->dst))
-	{
-	  vec_foreach (flow_index, t->flow_index_by_hw_if_index)
-	    if (*flow_index != ~0)
-	      vnet_flow_del (vnm, *flow_index);
-	  vec_free (t->flow_index_by_hw_if_index);
+      vec_foreach (flow_index, t->flow_index_by_hw_if_index)
+	if (*flow_index != ~0)
+	  vnet_flow_del (vnm, *flow_index);
+      vec_free (t->flow_index_by_hw_if_index);
 
-	  vtep_addr_unref (&vxm->vtep_table, t->encap_fib_index, &t->src);
-	  fib_entry_untrack (t->fib_entry_index, t->sibling_index);
-	}
-      else if (vtep_addr_unref (&vxm->vtep_table,
-				t->encap_fib_index, &t->dst) == 0)
-	{
-	  mcast_shared_remove (&t->dst);
-	}
+      u32 *ep_idxp;
+      vec_foreach (ep_idxp, t->endpoint_indices)
+	vxlan_endpoint_free (t, *ep_idxp);
+      vec_free (t->endpoint_indices);
 
       vnet_hw_interface_t *hw = vnet_get_hw_interface (vnm, t->hw_if_index);
       if (hw->dev_class_index == vxlan_device_class.index)
@@ -663,8 +755,6 @@ int vnet_vxlan_add_del_tunnel
 	ethernet_delete_interface (vnm, t->hw_if_index);
       hash_unset (vxm->instance_used, t->user_instance);
 
-      fib_node_deinit (&t->node);
-      dpo_reset (&t->next_dpo);
       pool_put (vxm->tunnels, t);
     }
 
@@ -770,6 +860,7 @@ vxlan_add_del_tunnel_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
     .is_add = !cli_flag (ctx, "del"),
     .is_ip6 = is_ip6,
     .is_l3 = cli_flag (ctx, "l3"),
+    .is_p2mp = cli_flag (ctx, "p2mp"),
     .instance = cli_u64 (ctx, "instance", ~0),
     .mcast_sw_if_index = ~0,
     .decap_next_index = VXLAN_INPUT_NEXT_L2_INPUT,
@@ -783,20 +874,23 @@ vxlan_add_del_tunnel_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   if (vgrp)
     vdst = vgrp;
 
-  if (vdst->prefix.is_ip6 != is_ip6)
-    return clib_error_return (0, "both IPv4 and IPv6 addresses specified");
-
   vxlan_cli_address (vsrc, &a.src);
-  vxlan_cli_address (vdst, &a.dst);
+  if (!a.is_p2mp)
+    {
+      if (vdst->prefix.is_ip6 != is_ip6)
+	return clib_error_return (0, "both IPv4 and IPv6 addresses specified");
 
-  if (vgrp && !ip46_address_is_multicast (&a.dst))
-    return clib_error_return (0, "tunnel group address not multicast");
+      vxlan_cli_address (vdst, &a.dst);
 
-  if (vgrp == 0 && ip46_address_is_multicast (&a.dst))
-    return clib_error_return (0, "dst address must be unicast");
+      if (vgrp && !ip46_address_is_multicast (&a.dst))
+	return clib_error_return (0, "tunnel group address not multicast");
 
-  if (ip46_address_cmp (&a.src, &a.dst) == 0)
-    return clib_error_return (0, "src and dst addresses are identical");
+      if (vgrp == 0 && ip46_address_is_multicast (&a.dst))
+	return clib_error_return (0, "dst address must be unicast");
+
+      if (ip46_address_cmp (&a.src, &a.dst) == 0)
+	return clib_error_return (0, "src and dst addresses are identical");
+    }
 
   if (vgrp)
     a.mcast_sw_if_index = cli_index (ctx, "mcast-interface");
@@ -882,7 +976,8 @@ VLIB_CLI_COMMAND (create_vxlan_tunnel_command, static) = {
 	       CLI_SEQ_LEAD (CLI_KEYWORD ("group", cli_type_ip_address,
 					  .help = "multicast group of the remote VTEPs"),
 			     CLI_VALUE ("mcast-interface", cli_type_sw_interface,
-					.help = "interface of the multicast group"))),
+					.help = "interface of the multicast group")),
+	       CLI_FLAG ("p2mp", .help = "point-to-multipoint, remote VTEPs added later")),
     CLI_KEYWORD ("vni", cli_type_u32, .min = 1, .max = (1 << 24) - 1,
 		 .help = "VXLAN network identifier"),
     CLI_OPT_KEYWORD ("instance", cli_type_u32, .max = CLIB_U32_MAX - 1,
@@ -1106,6 +1201,10 @@ vnet_vxlan_add_del_rx_flow (u32 hw_if_index, u32 t_index, int is_add)
   u32 flow_index;
   int rv;
 
+  /* flows match a single remote VTEP */
+  if (t->is_p2mp)
+    return VNET_API_ERROR_UNSUPPORTED;
+
   if (is_add)
     {
       vec_validate_init_empty (t->flow_index_by_hw_if_index, hw_if_index, ~0);
@@ -1113,6 +1212,7 @@ vnet_vxlan_add_del_rx_flow (u32 hw_if_index, u32 t_index, int is_add)
       if (flow_index == ~0)
 	{
 	  vxlan_main_t *vxm = &vxlan_main;
+	  vxlan_endpoint_t *ep0 = pool_elt_at_index (vxm->endpoint_pool, t->endpoint_indices[0]);
 	  vnet_flow_t flow = {
 	    .actions =
 	      VNET_FLOW_ACTION_REDIRECT_TO_NODE | VNET_FLOW_ACTION_MARK |
@@ -1123,7 +1223,7 @@ vnet_vxlan_add_del_rx_flow (u32 hw_if_index, u32 t_index, int is_add)
 	    .type = VNET_FLOW_TYPE_IP4_VXLAN,
 	    .pattern.ip4_vxlan = {
 			  .protocol.prot = IP_PROTOCOL_UDP,
-			  .src_addr.addr = t->dst.ip4,
+			  .src_addr.addr = ep0->dst.ip4,
 			  .dst_addr.addr = t->src.ip4,
 			  .src_addr.mask.as_u32 = ~0,
 			  .dst_addr.mask.as_u32 = ~0,
@@ -1165,6 +1265,163 @@ vnet_vxlan_get_tunnel_index (u32 sw_if_index)
   return vxm->tunnel_index_by_sw_if_index[sw_if_index];
 }
 
+static vxlan_tunnel_t *
+vxlan_p2mp_tunnel_get (u32 sw_if_index)
+{
+  vxlan_main_t *vxm = &vxlan_main;
+  u32 t_index = vnet_vxlan_get_tunnel_index (sw_if_index);
+
+  if (t_index == ~0)
+    return 0;
+  vxlan_tunnel_t *t = pool_elt_at_index (vxm->tunnels, t_index);
+  return t->is_p2mp ? t : 0;
+}
+
+/* Position of the endpoint with this dst in t->endpoint_indices, or ~0 */
+static u32
+vxlan_endpoint_find (vxlan_tunnel_t *t, const ip46_address_t *dst)
+{
+  vxlan_main_t *vxm = &vxlan_main;
+  u32 *ep_idxp;
+
+  vec_foreach (ep_idxp, t->endpoint_indices)
+    if (ip46_address_cmp (&pool_elt_at_index (vxm->endpoint_pool, *ep_idxp)->dst, dst) == 0)
+      return ep_idxp - t->endpoint_indices;
+  return ~0;
+}
+
+int
+vnet_vxlan_add_del_endpoint (u32 sw_if_index, const ip46_address_t *dst, bool is_add)
+{
+  vxlan_main_t *vxm = &vxlan_main;
+  vxlan_tunnel_t *t = vxlan_p2mp_tunnel_get (sw_if_index);
+  vxlan_endpoint_t *ep;
+  u32 ep_pool_index, pos;
+  int rv;
+
+  if (!t)
+    return VNET_API_ERROR_INVALID_SW_IF_INDEX;
+
+  u8 is_ip6 = !ip46_address_is_ip4 (&t->src);
+  if (is_ip6 != !ip46_address_is_ip4 (dst))
+    return VNET_API_ERROR_INVALID_ADDRESS_FAMILY;
+
+  pos = vxlan_endpoint_find (t, dst);
+
+  if (!is_add)
+    {
+      if (pos == ~0)
+	return VNET_API_ERROR_NO_SUCH_ENTRY;
+      vxlan_endpoint_free (t, t->endpoint_indices[pos]);
+      vec_del1 (t->endpoint_indices, pos);
+      return 0;
+    }
+
+  if (pos != ~0)
+    return VNET_API_ERROR_ENTRY_ALREADY_EXISTS;
+  if (ip46_address_is_multicast (dst) || ip46_address_is_zero (dst) ||
+      ip46_address_cmp (dst, &t->src) == 0)
+    return VNET_API_ERROR_INVALID_DST_ADDRESS;
+
+  pool_get_zero (vxm->endpoint_pool, ep);
+  ep_pool_index = ep - vxm->endpoint_pool;
+  ep->dst = *dst;
+  ep->next_dpo = (dpo_id_t) DPO_INVALID;
+  ep->tunnel_index = t - vxm->tunnels;
+
+  if ((rv = vxlan_endpoint_decap_add_del (t, ep, 1 /* add */)))
+    {
+      pool_put (vxm->endpoint_pool, ep);
+      return rv;
+    }
+
+  vxlan_rewrite (t, ep, is_ip6);
+
+  /* Track the FIB entry for dst so that route changes restack this endpoint */
+  fib_prefix_t dst_pfx;
+  fib_prefix_from_ip46_addr (fib_ip_proto (is_ip6), dst, &dst_pfx);
+  vtep_addr_ref (&vxm->vtep_table, t->encap_fib_index, &t->src);
+  fib_node_init (&ep->node, vxlan_endpoint_fib_node_type);
+  ep->fib_entry_index = fib_entry_track (t->encap_fib_index, &dst_pfx, vxlan_endpoint_fib_node_type,
+					 ep_pool_index, &ep->sibling_index);
+  vxlan_endpoint_restack_dpo (ep);
+
+  vec_add1 (t->endpoint_indices, ep_pool_index);
+  return 0;
+}
+
+int
+vnet_vxlan_flush_endpoints (u32 sw_if_index)
+{
+  vxlan_tunnel_t *t = vxlan_p2mp_tunnel_get (sw_if_index);
+  u32 *ep_idxp;
+
+  if (!t)
+    return VNET_API_ERROR_INVALID_SW_IF_INDEX;
+
+  vec_foreach (ep_idxp, t->endpoint_indices)
+    vxlan_endpoint_free (t, *ep_idxp);
+  vec_reset_length (t->endpoint_indices);
+  return 0;
+}
+
+static clib_error_t *
+vxlan_tunnel_endpoint_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  u32 sw_if_index = cli_index (ctx, "interface");
+  cli_value_t *vdst = cli_get (ctx, "dst");
+  ip46_address_t dst = ip46_address_initializer;
+  int rv;
+
+  if (cli_flag (ctx, "flush"))
+    rv = vnet_vxlan_flush_endpoints (sw_if_index);
+  else
+    {
+      vxlan_cli_address (vdst, &dst);
+      rv = vnet_vxlan_add_del_endpoint (sw_if_index, &dst, !cli_flag (ctx, "del"));
+    }
+
+  switch (rv)
+    {
+    case 0:
+      return 0;
+    case VNET_API_ERROR_INVALID_SW_IF_INDEX:
+      return clib_error_return (0, "not a P2MP VXLAN tunnel");
+    case VNET_API_ERROR_NO_SUCH_ENTRY:
+      return clib_error_return (0, "endpoint does not exist");
+    case VNET_API_ERROR_ENTRY_ALREADY_EXISTS:
+      return clib_error_return (0, "endpoint already exists");
+    case VNET_API_ERROR_TUNNEL_EXIST:
+      return clib_error_return (0, "a tunnel to this VTEP already exists");
+    case VNET_API_ERROR_INVALID_ADDRESS_FAMILY:
+      return clib_error_return (0, "dst address family does not match the tunnel src");
+    case VNET_API_ERROR_INVALID_DST_ADDRESS:
+      return clib_error_return (0, "dst must be a unicast address other than src");
+    default:
+      return clib_error_return (0, "error %d", rv);
+    }
+}
+
+/*?
+ * Add, delete or flush the remote VTEPs of a P2MP VXLAN tunnel.
+ *
+ * @cliexpar
+ * @cliexcmd{create vxlan tunnel src 10.0.3.1 p2mp vni 13}
+ * @cliexcmd{vxlan tunnel endpoint vxlan_tunnel0 dst 10.0.3.3}
+ * @cliexcmd{vxlan tunnel endpoint vxlan_tunnel0 dst 10.0.3.3 del}
+ * @cliexcmd{vxlan tunnel endpoint vxlan_tunnel0 flush}
+ ?*/
+VLIB_CLI_COMMAND (vxlan_tunnel_endpoint_command, static) = {
+  .path = "vxlan tunnel endpoint",
+  .short_help = "Add, delete or flush the remote VTEPs of a P2MP VXLAN tunnel",
+  .args = CLI_ARGS (
+    CLI_VALUE ("interface", cli_type_sw_interface, .help = "the P2MP VXLAN tunnel"),
+    CLI_ONEOF ("what", 0, CLI_KEYWORD ("dst", cli_type_ip_address, .help = "remote VTEP address"),
+	       CLI_FLAG ("flush", .help = "delete all remote VTEPs")),
+    CLI_FLAG ("del", .help = "delete the remote VTEP")),
+  .handler = vxlan_tunnel_endpoint_command_fn,
+};
+
 static clib_error_t *
 vxlan_offload_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
@@ -1182,7 +1439,8 @@ vxlan_offload_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   vxlan_main_t *vxm = &vxlan_main;
   vxlan_tunnel_t *t = pool_elt_at_index (vxm->tunnels, t_index);
 
-  if (!ip46_address_is_ip4 (&t->dst))
+  vxlan_endpoint_t *ep0_ = pool_elt_at_index (vxm->endpoint_pool, t->endpoint_indices[0]);
+  if (!ip46_address_is_ip4 (&ep0_->dst))
     return clib_error_return (0, "currently only IPV4 tunnels are supported");
 
   vnet_hw_interface_t *hw_if = vnet_get_hw_interface (vnm, hw_if_index);
@@ -1236,7 +1494,7 @@ vxlan_init (vlib_main_t * vm)
 				       sizeof (ip46_address_t),
 				       sizeof (mcast_shared_t));
 
-  fib_node_register_type (FIB_NODE_TYPE_VXLAN_TUNNEL, &vxlan_vft);
+  vxlan_endpoint_fib_node_type = fib_node_register_new_type ("vxlan-endpoint", &vxlan_endpoint_vft);
 
   return 0;
 }

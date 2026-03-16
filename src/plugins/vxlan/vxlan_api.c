@@ -48,7 +48,7 @@ vl_api_vxlan_offload_rx_t_handler (vl_api_vxlan_offload_rx_t * mp)
 
   vxlan_main_t *vxm = &vxlan_main;
   vxlan_tunnel_t *t = pool_elt_at_index (vxm->tunnels, t_index);
-  if (!ip46_address_is_ip4 (&t->dst))
+  if (!ip46_address_is_ip4 (&t->src))
     {
       rv = VNET_API_ERROR_INVALID_ADDRESS_FAMILY;
       goto err;
@@ -214,15 +214,21 @@ static void send_vxlan_tunnel_details
   vl_api_vxlan_tunnel_details_t *rmp;
   ip4_main_t *im4 = &ip4_main;
   ip6_main_t *im6 = &ip6_main;
+  vxlan_main_t *vxm = &vxlan_main;
+
+  /* P2MP tunnels have no single dst; see vxlan_tunnel_v2_dump */
+  if (t->is_p2mp)
+    return;
+  vxlan_endpoint_t *ep0 = pool_elt_at_index (vxm->endpoint_pool, t->endpoint_indices[0]);
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
   rmp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_VXLAN_TUNNEL_DETAILS;
 
   ip_address_encode (&t->src, IP46_TYPE_ANY, &rmp->src_address);
-  ip_address_encode (&t->dst, IP46_TYPE_ANY, &rmp->dst_address);
+  ip_address_encode (&ep0->dst, IP46_TYPE_ANY, &rmp->dst_address);
 
-  if (ip46_address_is_ip4 (&t->dst))
+  if (ip46_address_is_ip4 (&t->src))
     rmp->encap_vrf_id = im4->fibs[t->encap_fib_index].ft_table_id;
   else
     rmp->encap_vrf_id = im6->fibs[t->encap_fib_index].ft_table_id;
@@ -275,17 +281,22 @@ send_vxlan_tunnel_v2_details (vxlan_tunnel_t *t, vl_api_registration_t *reg,
   vl_api_vxlan_tunnel_v2_details_t *rmp;
   ip4_main_t *im4 = &ip4_main;
   ip6_main_t *im6 = &ip6_main;
+  vxlan_main_t *vxm = &vxlan_main;
+  /* P2MP tunnels report an all-zero dst, their VTEPs are in the endpoint dump */
+  ip46_address_t dst = ip46_address_initializer;
+  if (!t->is_p2mp)
+    dst = pool_elt_at_index (vxm->endpoint_pool, t->endpoint_indices[0])->dst;
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
   rmp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_VXLAN_TUNNEL_V2_DETAILS;
 
   ip_address_encode (&t->src, IP46_TYPE_ANY, &rmp->src_address);
-  ip_address_encode (&t->dst, IP46_TYPE_ANY, &rmp->dst_address);
+  ip_address_encode (&dst, IP46_TYPE_ANY, &rmp->dst_address);
   rmp->src_port = t->src_port;
   rmp->dst_port = t->dst_port;
 
-  if (ip46_address_is_ip4 (&t->dst))
+  if (ip46_address_is_ip4 (&t->src))
     rmp->encap_vrf_id = im4->fibs[t->encap_fib_index].ft_table_id;
   else
     rmp->encap_vrf_id = im6->fibs[t->encap_fib_index].ft_table_id;
@@ -329,6 +340,114 @@ vl_api_vxlan_tunnel_v2_dump_t_handler (vl_api_vxlan_tunnel_v2_dump_t *mp)
       t = &vxm->tunnels[vxm->tunnel_index_by_sw_if_index[sw_if_index]];
       send_vxlan_tunnel_v2_details (t, reg, mp->context);
     }
+}
+
+static void
+send_vxlan_tunnel_endpoint_details (vxlan_tunnel_t *t, vl_api_registration_t *reg, u32 context)
+{
+  vxlan_main_t *vxm = &vxlan_main;
+  vl_api_vxlan_tunnel_endpoint_details_t *rmp;
+  u32 *ep_idx;
+
+  vec_foreach (ep_idx, t->endpoint_indices)
+    {
+      vxlan_endpoint_t *ep = pool_elt_at_index (vxm->endpoint_pool, *ep_idx);
+
+      rmp = vl_msg_api_alloc_zero (sizeof (*rmp));
+      rmp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_VXLAN_TUNNEL_ENDPOINT_DETAILS;
+      rmp->context = context;
+      rmp->sw_if_index = t->sw_if_index;
+      ip_address_encode (&ep->dst, IP46_TYPE_ANY, &rmp->dst);
+      vl_api_send_msg_end (reg, rmp);
+    }
+}
+
+static void
+vl_api_vxlan_tunnel_endpoint_dump_t_handler (vl_api_vxlan_tunnel_endpoint_dump_t *mp)
+{
+  vxlan_main_t *vxm = &vxlan_main;
+  vl_api_registration_t *reg;
+  vxlan_tunnel_t *t;
+
+  reg = vl_api_client_index_to_registration (mp->client_index);
+  if (!reg)
+    return;
+
+  if (mp->sw_if_index == ~0)
+    {
+      pool_foreach (t, vxm->tunnels)
+	if (t->is_p2mp)
+	  send_vxlan_tunnel_endpoint_details (t, reg, mp->context);
+      return;
+    }
+
+  u32 t_index = vnet_vxlan_get_tunnel_index (mp->sw_if_index);
+  if (t_index != ~0)
+    send_vxlan_tunnel_endpoint_details (pool_elt_at_index (vxm->tunnels, t_index), reg,
+					mp->context);
+}
+
+static void
+vl_api_vxlan_add_del_tunnel_endpoint_t_handler (vl_api_vxlan_add_del_tunnel_endpoint_t *mp)
+{
+  vl_api_vxlan_add_del_tunnel_endpoint_reply_t *rmp;
+  ip46_address_t dst;
+  int rv;
+
+  ip_address_decode (&mp->dst, &dst);
+  rv = vnet_vxlan_add_del_endpoint (mp->sw_if_index, &dst, mp->is_add);
+
+  REPLY_MACRO_END (VL_API_VXLAN_ADD_DEL_TUNNEL_ENDPOINT_REPLY);
+}
+
+static void
+vl_api_vxlan_tunnel_endpoint_flush_t_handler (vl_api_vxlan_tunnel_endpoint_flush_t *mp)
+{
+  vl_api_vxlan_tunnel_endpoint_flush_reply_t *rmp;
+  int rv;
+
+  rv = vnet_vxlan_flush_endpoints (mp->sw_if_index);
+
+  REPLY_MACRO_END (VL_API_VXLAN_TUNNEL_ENDPOINT_FLUSH_REPLY);
+}
+
+static void
+vl_api_vxlan_add_del_tunnel_v4_t_handler (vl_api_vxlan_add_del_tunnel_v4_t *mp)
+{
+  vl_api_vxlan_add_del_tunnel_v4_reply_t *rmp;
+  u32 sw_if_index = ~0;
+  int rv = 0;
+
+  vnet_vxlan_add_del_tunnel_args_t a = {
+    .is_add = mp->is_add,
+    .instance = mp->instance,
+    .mcast_sw_if_index = mp->mcast_sw_if_index,
+    .decap_next_index = mp->decap_next_index,
+    .vni = mp->vni,
+    .dst_port = mp->dst_port,
+    .src_port = mp->src_port,
+    .is_l3 = mp->is_l3,
+    .is_p2mp = mp->is_p2mp,
+  };
+
+  ip_address_decode (&mp->src_address, &a.src);
+  if (mp->is_p2mp)
+    {
+      a.is_ip6 = !ip46_address_is_ip4 (&a.src);
+      a.encap_fib_index = fib_table_find (fib_ip_proto (a.is_ip6), mp->encap_vrf_id);
+      if (a.encap_fib_index == ~0)
+	rv = VNET_API_ERROR_NO_SUCH_FIB;
+    }
+  else
+    {
+      ip_address_decode (&mp->dst_address, &a.dst);
+      rv = vxlan_add_del_tunnel_clean_input (&a, mp->encap_vrf_id);
+    }
+
+  if (!rv)
+    rv = vnet_vxlan_add_del_tunnel (&a, &sw_if_index);
+
+  REPLY_MACRO2_END (VL_API_VXLAN_ADD_DEL_TUNNEL_V4_REPLY, ({ rmp->sw_if_index = sw_if_index; }));
 }
 
 #include <vxlan/vxlan.api.c>
