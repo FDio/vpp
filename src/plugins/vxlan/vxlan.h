@@ -124,6 +124,14 @@ typedef struct
   u32 user_instance;		/* Instance name being shown to user */
 
   VNET_DECLARE_REWRITE;
+
+  /* P2MP only: the tunnel has no dst, next_dpo or rewrite of its own */
+  u8 is_p2mp;
+
+  /* P2MP only: indices into vxlan_p2mp_main.endpoint_pool, one per remote
+   * VTEP. Workers read this vector, so it is replaced and never changed in
+   * place, see vxlan_p2mp.c */
+  u32 *endpoint_indices;
 } vxlan_tunnel_t;
 
 #define foreach_vxlan_input_next        \
@@ -202,6 +210,8 @@ typedef struct
    * structure, this seems less of a breaking change */
   u8 is_ip6;
   u8 is_l3;
+  /* if set, create a P2MP tunnel; dst is ignored and VTEPs are added later */
+  u8 is_p2mp;
   u32 instance;
   ip46_address_t src, dst;
   u32 mcast_sw_if_index;
@@ -214,6 +224,12 @@ typedef struct
 
 int vnet_vxlan_add_del_tunnel
   (vnet_vxlan_add_del_tunnel_args_t * a, u32 * sw_if_indexp);
+
+/* shared with vxlan_p2mp.c */
+void vxlan_restack_dpo (fib_node_index_t fib_entry_index, const ip46_address_t *dst,
+			u32 encap_index, dpo_id_t *next_dpo);
+void vxlan_rewrite (vxlan_tunnel_t *t, const ip46_address_t *dst, vnet_rewrite_header_t *rw,
+		    bool is_ip6);
 
 void vnet_int_vxlan_bypass_mode (u32 sw_if_index, u8 is_ip6, u8 is_enable);
 

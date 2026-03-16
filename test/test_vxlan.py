@@ -17,7 +17,7 @@ from scapy.contrib.mpls import MPLS
 
 import util
 from vpp_ip_route import VppIpRoute, VppRoutePath, VppIpTable, FibPathType, find_route
-from vpp_vxlan_tunnel import VppVxlanTunnel
+from vpp_vxlan_tunnel import VppVxlanTunnel, find_vxlan_tunnel_endpoints
 from vpp_ip import INVALID_INDEX
 from vpp_neighbor import VppNeighbor
 from config import config
@@ -748,6 +748,206 @@ interfaces:
         features = self.vapi.cli("show interface features lo0")
         self.assertIn("ip4-vxlan-bypass", features)
         self.assertNotIn("ip6-vxlan-bypass", features)
+
+
+@unittest.skipIf("vxlan" in config.excluded_plugins, "Exclude VXLAN plugin tests")
+class TestVxlanP2MP(VppTestCase):
+    """VXLAN P2MP Test Case"""
+
+    # a small endpoint pool, so that the tests also grow it
+    extra_vpp_config = ["vxlan", "{", "endpoints", "2", "}"]
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.create_pg_interfaces(range(3))
+        for pg in cls.pg_interfaces:
+            pg.admin_up()
+        cls.pg0.config_ip4()
+        cls.pg0.resolve_arp()
+        cls.pg2.config_ip4()
+        cls.pg2.resolve_arp()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.pg0.unconfig_ip4()
+        cls.pg2.unconfig_ip4()
+        for pg in cls.pg_interfaces:
+            pg.admin_down()
+        super().tearDownClass()
+
+    def route_via_pg0(self, dst):
+        r = VppIpRoute(
+            self, dst, 32, [VppRoutePath(self.pg0.remote_ip4, self.pg0.sw_if_index)]
+        )
+        r.add_vpp_config()
+        return r
+
+    def p2mp_tunnel(self, vni, bd_id, remotes):
+        t = VppVxlanTunnel(
+            self, src=self.pg0.local_ip4, dst=None, vni=vni, is_p2mp=True
+        )
+        t.add_vpp_config()
+        t.admin_up()
+        for r in remotes:
+            self.add_endpoint(t, r)
+        self.vapi.sw_interface_set_l2_bridge(rx_sw_if_index=t.sw_if_index, bd_id=bd_id)
+        self.vapi.sw_interface_set_l2_bridge(
+            rx_sw_if_index=self.pg1.sw_if_index, bd_id=bd_id
+        )
+        return t
+
+    def add_endpoint(self, t, dst, is_add=True):
+        self.vapi.vxlan_add_del_tunnel_endpoint(
+            sw_if_index=t.sw_if_index, is_add=is_add, dst=dst
+        )
+
+    def endpoints(self, t):
+        return sorted(
+            str(e.dst) for e in find_vxlan_tunnel_endpoints(self, t.sw_if_index)
+        )
+
+    def vxlan_from(self, src_vtep, vni):
+        return (
+            Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+            / IP(src=src_vtep, dst=self.pg0.local_ip4)
+            / UDP(sport=4789, dport=4789, chksum=0)
+            / VXLAN(vni=vni, flags=0x8)
+            / Ether(src="00:11:22:33:44:55", dst="00:00:00:11:22:33")
+            / IP(src="10.0.0.1", dst="10.0.0.2")
+            / UDP(sport=1000, dport=2000)
+            / Raw(b"\xab" * 64)
+        )
+
+    def bcast(self):
+        return (
+            Ether(src="00:11:22:33:44:55", dst="ff:ff:ff:ff:ff:ff")
+            / IP(src="10.0.0.1", dst="10.0.0.255")
+            / Raw(b"\xab" * 64)
+        )
+
+    def test_p2mp_decap(self):
+        """P2MP: packets from each remote VTEP decap to the same tunnel"""
+        remote1, remote2 = self.pg0.remote_ip4, "192.0.2.1"
+        self.route_via_pg0(remote2)
+        t = self.p2mp_tunnel(100, 1, [remote1, remote2])
+
+        for remote in (remote1, remote2):
+            rx = self.send_and_expect(
+                self.pg0, [self.vxlan_from(remote, 100)], self.pg1
+            )
+            self.assertEqual(rx[0][Ether].src, "00:11:22:33:44:55")
+
+        # unknown VTEPs and deleted VTEPs are not accepted
+        self.send_and_assert_no_replies(self.pg0, [self.vxlan_from("192.0.2.99", 100)])
+        self.add_endpoint(t, remote2, is_add=False)
+        self.send_and_assert_no_replies(self.pg0, [self.vxlan_from(remote2, 100)])
+
+    def test_p2mp_encap_flood(self):
+        """P2MP: every frame is replicated to all remote VTEPs"""
+        remote1, remote2 = self.pg0.remote_ip4, "192.0.2.9"
+        self.route_via_pg0(remote2)
+        t = self.p2mp_tunnel(900, 9, [])
+
+        # no remote VTEPs: nothing leaves
+        self.send_and_assert_no_replies(self.pg1, [self.bcast()])
+
+        self.add_endpoint(t, remote1)
+        self.add_endpoint(t, remote2)
+        rx = self.send_and_expect(self.pg1, [self.bcast()], self.pg0, n_rx=2)
+        self.assertEqual(sorted(p[IP].dst for p in rx), sorted([remote1, remote2]))
+        for p in rx:
+            self.assertEqual(p[IP].src, self.pg0.local_ip4)
+            self.assertEqual(p[VXLAN].vni, 900)
+
+    def test_p2mp_pool_grow(self):
+        """P2MP: the endpoint pool grows past its startup size"""
+        remotes = [f"192.0.2.{i}" for i in range(41, 46)]
+        for r in remotes:
+            self.route_via_pg0(r)
+        t = self.p2mp_tunnel(400, 4, remotes)
+        self.assertEqual(sorted(self.endpoints(t)), sorted(remotes))
+        rx = self.send_and_expect(self.pg1, [self.bcast()], self.pg0, n_rx=len(remotes))
+        self.assertEqual(sorted(p[IP].dst for p in rx), sorted(remotes))
+
+    def test_p2mp_dump_flush(self):
+        """P2MP: add, delete, dump and flush remote VTEPs"""
+        remotes = ["192.0.2.31", "192.0.2.32", "192.0.2.33"]
+        for r in remotes:
+            self.route_via_pg0(r)
+        t = self.p2mp_tunnel(500, 5, remotes)
+        self.assertEqual(self.endpoints(t), remotes)
+
+        self.add_endpoint(t, remotes[1], is_add=False)
+        self.assertEqual(self.endpoints(t), [remotes[0], remotes[2]])
+
+        # the tunnel dumps report no single dst for a P2MP tunnel
+        v2 = list(self.vapi.vxlan_tunnel_v2_dump(sw_if_index=t.sw_if_index))
+        self.assertEqual(str(v2[0].dst_address), "0.0.0.0")
+        self.assertIn("endpoints 2", self.vapi.cli("show vxlan tunnel"))
+
+        self.vapi.vxlan_tunnel_endpoint_flush(sw_if_index=t.sw_if_index)
+        self.assertEqual(self.endpoints(t), [])
+        self.send_and_assert_no_replies(self.pg1, [self.bcast()])
+        self.send_and_assert_no_replies(self.pg0, [self.vxlan_from(remotes[0], 500)])
+
+        # the CLI does the same
+        self.vapi.cli(f"vxlan tunnel endpoint {t.name} dst {remotes[0]}")
+        self.assertEqual(self.endpoints(t), [remotes[0]])
+        self.vapi.cli(f"vxlan tunnel endpoint {t.name} flush")
+        self.assertEqual(self.endpoints(t), [])
+
+    def test_p2mp_errors(self):
+        """P2MP: invalid remote VTEPs are refused"""
+        remote = self.pg0.remote_ip4
+        t = self.p2mp_tunnel(1000, 10, [remote])
+        p2p = VppVxlanTunnel(self, src=self.pg0.local_ip4, dst="192.0.2.101", vni=1000)
+        p2p.add_vpp_config()
+
+        with self.vapi.assert_negative_api_retval():
+            self.add_endpoint(t, remote)  # duplicate
+        with self.vapi.assert_negative_api_retval():
+            self.add_endpoint(t, "192.0.2.102", is_add=False)  # unknown
+        with self.vapi.assert_negative_api_retval():
+            self.add_endpoint(t, "239.1.1.1")  # multicast
+        with self.vapi.assert_negative_api_retval():
+            self.add_endpoint(t, self.pg0.local_ip4)  # our own address
+        with self.vapi.assert_negative_api_retval():
+            self.add_endpoint(t, "fd00::1")  # address family
+        with self.vapi.assert_negative_api_retval():
+            self.add_endpoint(t, "192.0.2.101")  # VTEP of the P2P tunnel
+        with self.vapi.assert_negative_api_retval():
+            self.add_endpoint(p2p, "192.0.2.102")  # not a P2MP tunnel
+        with self.vapi.assert_negative_api_retval():
+            self.vapi.vxlan_tunnel_endpoint_flush(sw_if_index=p2p.sw_if_index)
+        self.assertEqual(self.endpoints(t), [remote])
+
+    def test_p2mp_route_change(self):
+        """P2MP: each remote VTEP follows its own route"""
+        remote1, remote2 = "192.0.2.71", "192.0.2.72"
+        r1 = self.route_via_pg0(remote1)
+        r2 = self.route_via_pg0(remote2)
+        self.p2mp_tunnel(700, 7, [remote1, remote2])
+
+        rx = self.send_and_expect(self.pg1, [self.bcast()], self.pg0, n_rx=2)
+        self.assertEqual(sorted(p[IP].dst for p in rx), [remote1, remote2])
+
+        # withdraw remote2: only its copy is dropped
+        r2.remove_vpp_config()
+        rx = self.send_and_expect(self.pg1, [self.bcast()], self.pg0)
+        self.assertEqual([p[IP].dst for p in rx], [remote1])
+
+        # move remote1 to pg2: its copy follows the route
+        r1.remove_vpp_config()
+        VppIpRoute(
+            self, remote1, 32, [VppRoutePath(self.pg2.remote_ip4, self.pg2.sw_if_index)]
+        ).add_vpp_config()
+        rx = self.send_and_expect(self.pg1, [self.bcast()], self.pg2)
+        self.assertEqual(rx[0][IP].dst, remote1)
+
+        # restore remote2
+        r2.add_vpp_config()
+        self.send_and_expect(self.pg1, [self.bcast()], self.pg0)
 
 
 if __name__ == "__main__":
