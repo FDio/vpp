@@ -319,17 +319,24 @@ adj_nbr_midchain_stack_on_fib_entry (adj_index_t ai,
                  * as far a recursive paths.
                  */
                 const dpo_id_t *choice;
+                u16 rw_len = adj->rewrite_header.data_bytes;
                 int hash;
 
                 if (FIB_FORW_CHAIN_TYPE_UNICAST_IP4 == fct)
                 {
-                    hash = ip4_compute_flow_hash ((ip4_header_t *) adj_get_rewrite (ai),
-                                                  lb->lb_hash_config);
+                    if (rw_len >= sizeof (ip4_header_t))
+                        hash = ip4_compute_flow_hash ((ip4_header_t *) adj_get_rewrite (ai),
+                                                      lb->lb_hash_config, rw_len);
+                    else
+                        hash = 0;
                 }
                 else if (FIB_FORW_CHAIN_TYPE_UNICAST_IP6 == fct)
                 {
-                    hash = ip6_compute_flow_hash ((ip6_header_t *) adj_get_rewrite (ai),
-                                                  lb->lb_hash_config);
+                    if (rw_len >= sizeof (ip6_header_t))
+                        hash = ip6_compute_flow_hash ((ip6_header_t *) adj_get_rewrite (ai),
+                                                      lb->lb_hash_config, rw_len);
+                    else
+                        hash = 0;
                 }
                 else
                 {
