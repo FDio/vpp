@@ -136,6 +136,9 @@ tcp_connection_bind (u32 session_index, transport_endpoint_cfg_t *lcl)
   listener->state = TCP_STATE_LISTEN;
   listener->cc_algo = tcp_cc_algo_get (tcp_cfg.cc_algo);
 
+  if (tcp_cfg.enable_fast_open)
+    listener->cfg_flags |= TCP_CFG_F_TFO;
+
   tcp_connection_timers_init (listener);
 
   if (!ip_is_zero (&lcl->ip, lcl->is_ip4))
@@ -281,6 +284,9 @@ tcp_connection_cleanup (tcp_connection_t * tc)
 
       if (tc->cfg_flags & TCP_CFG_F_BYTE_TRACKER)
 	tcp_bt_cleanup (tc);
+
+      /* Release a pending TFO reservation if the handshake never completed. */
+      tcp_tfo_connection_cleanup (tc);
 
       tcp_connection_free (tc);
     }
@@ -889,6 +895,10 @@ tcp_session_open (transport_endpoint_cfg_t * rmt)
     tc->sw_if_index = rmt->peer.sw_if_index;
   tc->next_node_index = rmt->next_node_index;
   tc->next_node_opaque = rmt->next_node_opaque;
+
+  /* RFC 7413: Enable TFO on client connection if globally enabled. */
+  if (tcp_cfg.enable_fast_open)
+    tc->cfg_flags |= TCP_CFG_F_TFO;
 
   TCP_EVT (TCP_EVT_OPEN, tc);
   tc->state = TCP_STATE_SYN_SENT;
@@ -1582,13 +1592,14 @@ tcp_main_enable (vlib_main_t * vm)
   tm->bytes_per_buffer = vlib_buffer_get_default_data_size (vm);
   tm->cc_last_type = TCP_CC_LAST;
 
+  tcp_fastopen_init (vm);
   tcp_counters_init (tm);
 
   return error;
 }
 
 clib_error_t *
-vnet_tcp_enable_disable (vlib_main_t * vm, u8 is_en)
+vnet_tcp_enable_disable (vlib_main_t *vm, u8 is_en)
 {
   if (is_en)
     {

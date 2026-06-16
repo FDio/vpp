@@ -88,7 +88,7 @@ tcp_initial_wnd_unscaled (tcp_connection_t *tc)
    * open sends the SYN before fifos are allocated, so advertise the smallest fifo size. The peer
    * learns the real window from the ACK that completes the handshake, before it sends any data. */
   if (tc->state == TCP_STATE_SYN_RCVD)
-    return transport_rx_fifo_size (&tc->connection);
+    return transport_max_rx_enqueue (&tc->connection);
   return tcp_cfg.min_rx_fifo;
 }
 
@@ -483,9 +483,17 @@ tcp_make_wnd_probe (tcp_connection_t *tc, vlib_buffer_t *b)
 
 /**
  * Convert buffer to SYN
+ *
+ * @param tc            connection
+ * @param b             buffer to fill (data, if any, already at b->data)
+ * @param tfo_cookie    cookie bytes to include in TFO option, NULL for
+ *                      cookie request (empty TFO option)
+ * @param tfo_cookie_len length of @p tfo_cookie (0 => cookie request)
+ * @param tfo_request   nonzero to include TFO option in the SYN
  */
 void
-tcp_make_syn (tcp_connection_t * tc, vlib_buffer_t * b)
+tcp_make_syn (tcp_connection_t *tc, vlib_buffer_t *b, const u8 *tfo_cookie, u8 tfo_cookie_len,
+	      u8 tfo_request)
 {
   u8 tcp_hdr_opts_len, tcp_opts_len;
   tcp_header_t *th;
@@ -497,6 +505,20 @@ tcp_make_syn (tcp_connection_t * tc, vlib_buffer_t * b)
   /* Make and write options */
   clib_memset (&snd_opts, 0, sizeof (snd_opts));
   tcp_opts_len = tcp_make_syn_options (tc, &snd_opts);
+
+  /* RFC 7413: append TFO option (cookie request or cached
+   * cookie) on first SYN attempt only. When tfo_cookie_len == 0
+   * but tfo_request is set, we send an empty TFO option (Kind=34,
+   * Length=2) as a cookie request per RFC 7413 Sec 4.1.1. */
+  if (PREDICT_FALSE (tfo_request))
+    {
+      snd_opts.flags |= TCP_OPTS_FLAG_TFO;
+      snd_opts.tfo_cookie_len = tfo_cookie_len;
+      snd_opts.tfo_cookie = tfo_cookie_len ? tfo_cookie : NULL;
+      tcp_opts_len += TCP_OPTION_LEN_FAST_OPEN (tfo_cookie_len);
+      /* Realign after adding the variable-length TFO option. */
+      tcp_opts_len += (TCP_OPTS_ALIGN - tcp_opts_len % TCP_OPTS_ALIGN) % TCP_OPTS_ALIGN;
+    }
   tcp_hdr_opts_len = tcp_opts_len + sizeof (tcp_header_t);
 
   th = vlib_buffer_push_tcp (b, tc->c_lcl_port, tc->c_rmt_port, tc->iss,
@@ -514,6 +536,7 @@ static void
 tcp_make_synack (tcp_connection_t * tc, vlib_buffer_t * b)
 {
   tcp_options_t _snd_opts, *snd_opts = &_snd_opts;
+  u8 tfo_cookie[TCP_TFO_COOKIE_LEN_MAX];
   u8 tcp_opts_len, tcp_hdr_opts_len;
   tcp_header_t *th;
   u16 initial_wnd;
@@ -521,6 +544,11 @@ tcp_make_synack (tcp_connection_t * tc, vlib_buffer_t * b)
   clib_memset (snd_opts, 0, sizeof (*snd_opts));
   initial_wnd = tcp_initial_window_to_advertise (tc);
   tcp_opts_len = tcp_make_synack_options (tc, snd_opts);
+
+  /* RFC 7413: append TFO cookie option if peer sent a TFO option in the
+   * SYN. The OPT_RCVD sticky bit survives SYN-ACK retransmits. */
+  tcp_tfo_synack_options (tc, snd_opts, tfo_cookie, &tcp_opts_len);
+
   tcp_hdr_opts_len = tcp_opts_len + sizeof (tcp_header_t);
 
   th = vlib_buffer_push_tcp (b, tc->c_lcl_port, tc->c_rmt_port, tc->iss,
@@ -773,6 +801,9 @@ tcp_send_syn (tcp_connection_t * tc)
   vlib_main_t *vm = wrk->vm;
   vlib_buffer_t *b;
   u32 bi;
+  u8 tfo_cookie[TCP_TFO_COOKIE_LEN_MAX];
+  u8 tfo_cookie_len = 0;
+  u8 tfo_request;
 
   /*
    * Setup retransmit and establish timers before requesting buffer
@@ -791,7 +822,11 @@ tcp_send_syn (tcp_connection_t * tc)
 
   b = vlib_get_buffer (vm, bi);
   tcp_init_buffer (vm, b);
-  tcp_make_syn (tc, b);
+
+  /* Request or present a cookie on the first SYN. Application data is sent after connect. */
+  tfo_request = tcp_tfo_prepare_send_syn (tc, vm, tfo_cookie, &tfo_cookie_len);
+
+  tcp_make_syn (tc, b, tfo_cookie, tfo_cookie_len, tfo_request);
 
   /* Measure RTT with this. tcp_init_snd_vars updated the clock */
   tc->rtt_ts = tcp_time_now_us (tc->c_thread_index);
@@ -1905,9 +1940,16 @@ tcp_timer_retransmit_syn_handler (tcp_connection_t * tc)
   if (tc->rto_boff > TCP_RTO_SYN_RETRIES)
     tc->rto = clib_min (tc->rto << 1, TCP_RTO_MAX);
 
+  /* RFC 7413: (blackhole detection) if first retransmit of a TFO SYN
+   * (rto_boff transitions 0->1), record a failure for the destination
+   * iff the original SYN actually included a TFO option. */
+  if (tc->rto_boff == 1 && tcp_tfo_enabled (tc))
+    tcp_tfo_syn_retransmit_cleanup (tc);
+
   b = vlib_get_buffer (vm, bi);
   tcp_init_buffer (vm, b);
-  tcp_make_syn (tc, b);
+  /* RFC 7413: Never include TFO option in retransmits (Sec 4.1.3) */
+  tcp_make_syn (tc, b, NULL, 0, 0);
 
   TCP_EVT (TCP_EVT_SYN_RXT, tc, 0);
 

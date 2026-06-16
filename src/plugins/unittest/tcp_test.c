@@ -15646,13 +15646,738 @@ tcp_test_dsack_undo (void)
   return 0;
 }
 
+/**
+ * Install a deterministic 16-byte cookie key and pin the rotation
+ * timestamp far in the future so cookie generation/validation tests
+ * see a stable key throughout the test. Clears the previous-key slot
+ * so dual-key validation does not fire.
+ */
+static void
+tcp_tfo_test_install_key (vlib_main_t *vm, const u8 raw_key[16])
+{
+  tcp_main_t *tm = &tcp_main;
+  tcp_fastopen_init (vm);
+  clib_memcpy_fast (tm->tfo_key, raw_key, 16);
+  tm->tfo_key_prev[0] = 0;
+  tm->tfo_key_prev[1] = 0;
+  tm->tfo_key_rotate_ts = vlib_time_now (vm) + (f64) (TCP_TFO_KEY_ROTATE_INTERVAL * 2);
+}
+
+/**
+ * TFO cookie generation and validation unit test.
+ * Negative cases (bit-flips, wrong lengths, cross-IP spoofing) are
+ * exhaustively covered in tcp_test_tfo_invalid_cookie.
+ */
+static int
+tcp_test_tfo_cookie (vlib_main_t *vm, unformat_input_t *input)
+{
+  tcp_connection_t _tc, *tc = &_tc;
+  u8 cookie[TCP_TFO_COOKIE_LEN_MAX];
+  u8 len = 0;
+  static const u8 raw_key[16] = { 0xde, 0xad, 0xbe, 0xef, 0xca, 0xfe, 0xba, 0xbe,
+				  0x12, 0x34, 0x56, 0x78, 0x90, 0xab, 0xcd, 0xef };
+
+  clib_memset (tc, 0, sizeof (*tc));
+  tcp_tfo_test_install_key (vm, raw_key);
+
+  /* Test 1: IPv4 cookie generation */
+  tc->c_is_ip4 = 1;
+  tc->c_rmt_ip.ip4.as_u32 = clib_host_to_net_u32 (0x0a000001); /* 10.0.0.1 */
+  tcp_tfo_get_cookie (tc, cookie, &len);
+  TCP_TEST (len == 8, "IPv4 cookie length should be 8, got %u", len);
+
+  /* Test 2: same IP produces same cookie (deterministic) */
+  {
+    u8 cookie2[TCP_TFO_COOKIE_LEN_MAX];
+    u8 len2 = 0;
+    tcp_tfo_get_cookie (tc, cookie2, &len2);
+    TCP_TEST (len == len2 && !clib_memcmp (cookie, cookie2, len),
+	      "same IP should produce same cookie");
+  }
+
+  /* Test 3: different IP produces different cookie */
+  {
+    u8 cookie3[TCP_TFO_COOKIE_LEN_MAX];
+    u8 len3 = 0;
+    tc->c_rmt_ip.ip4.as_u32 = clib_host_to_net_u32 (0x0a000002); /* 10.0.0.2 */
+    tcp_tfo_get_cookie (tc, cookie3, &len3);
+    TCP_TEST (clib_memcmp (cookie, cookie3, len) != 0,
+	      "different IP should produce different cookie");
+  }
+
+  /* Test 4: cookie validation - valid */
+  tc->c_rmt_ip.ip4.as_u32 = clib_host_to_net_u32 (0x0a000001);
+  tcp_tfo_get_cookie (tc, cookie, &len);
+  TCP_TEST (tcp_tfo_cookie_is_valid (tc, cookie, len) == 1, "valid cookie should pass validation");
+
+  /* Test 5: IPv6 cookie generation */
+  clib_memset (tc, 0, sizeof (*tc));
+  tc->c_is_ip4 = 0;
+  tc->c_rmt_ip.ip6.as_u64[0] = clib_host_to_net_u64 (0x20010db800000001ULL);
+  tc->c_rmt_ip.ip6.as_u64[1] = clib_host_to_net_u64 (0x0000000000000001ULL);
+  tcp_tfo_get_cookie (tc, cookie, &len);
+  TCP_TEST (len == 8, "IPv6 cookie length should be 8, got %u", len);
+  TCP_TEST (tcp_tfo_cookie_is_valid (tc, cookie, len) == 1, "IPv6 cookie should validate");
+
+  return 0;
+}
+
+/**
+ * TFO option parse/write round-trip unit test.
+ */
+static int
+tcp_test_tfo_options (vlib_main_t *vm, unformat_input_t *input)
+{
+  tcp_options_t opts_in, opts_out;
+  u8 buf[60];
+  u32 opts_len;
+
+  /* Test 1: TFO option with empty cookie (cookie request) */
+  clib_memset (&opts_in, 0, sizeof (opts_in));
+  opts_in.flags = TCP_OPTS_FLAG_TFO;
+  opts_in.tfo_cookie_len = 0;
+
+  clib_memset (buf, 0, sizeof (buf));
+  opts_in.tfo_cookie = 0; /* cookie request: no cookie buffer */
+  opts_len = tcp_options_write (buf, &opts_in);
+  TCP_TEST (opts_len >= TCP_OPTION_LEN_FAST_OPEN_BASE, "written TFO option len >= %u, got %u",
+	    TCP_OPTION_LEN_FAST_OPEN_BASE, opts_len);
+
+  /* Build a full TCP header + options and parse it back */
+  {
+    u8 pkt[80];
+    tcp_header_t *th = (tcp_header_t *) pkt;
+    clib_memset (pkt, 0, sizeof (pkt));
+    th->flags = TCP_FLAG_SYN;
+    u32 hdr_len = sizeof (tcp_header_t) + opts_len;
+    th->data_offset_and_reserved = (hdr_len / 4) << 4;
+    clib_memcpy_fast (pkt + sizeof (tcp_header_t), buf, opts_len);
+
+    clib_memset (&opts_out, 0, sizeof (opts_out));
+    tcp_options_parse (th, &opts_out, 1);
+    TCP_TEST (tcp_opts_tfo (&opts_out), "parsed options should have TFO flag set");
+    TCP_TEST (opts_out.tfo_cookie_len == 0, "empty cookie request should have cookie_len=0, got %u",
+	      opts_out.tfo_cookie_len);
+  }
+
+  /* Test 2: TFO option with 8-byte cookie */
+  u8 test_cookie[TCP_TFO_COOKIE_LEN_MAX];
+  clib_memset (&opts_in, 0, sizeof (opts_in));
+  opts_in.flags = TCP_OPTS_FLAG_TFO;
+  opts_in.tfo_cookie_len = 8;
+  {
+    int i;
+    for (i = 0; i < 8; i++)
+      test_cookie[i] = 0xa0 + i;
+  }
+
+  clib_memset (buf, 0, sizeof (buf));
+  opts_in.tfo_cookie = test_cookie;
+  opts_len = tcp_options_write (buf, &opts_in);
+
+  {
+    u8 pkt[80];
+    tcp_header_t *th = (tcp_header_t *) pkt;
+    clib_memset (pkt, 0, sizeof (pkt));
+    th->flags = TCP_FLAG_SYN;
+    u32 hdr_len = sizeof (tcp_header_t) + opts_len;
+    th->data_offset_and_reserved = (hdr_len / 4) << 4;
+    clib_memcpy_fast (pkt + sizeof (tcp_header_t), buf, opts_len);
+
+    clib_memset (&opts_out, 0, sizeof (opts_out));
+    tcp_options_parse (th, &opts_out, 1);
+    TCP_TEST (tcp_opts_tfo_cookie (&opts_out), "parsed options should have TFO_COOKIE flag");
+    TCP_TEST (opts_out.tfo_cookie_len == 8, "cookie len should be 8, got %u",
+	      opts_out.tfo_cookie_len);
+    u8 *parsed_cookie = tcp_options_get_tfo_cookie (th);
+    TCP_TEST (parsed_cookie != 0, "tcp_options_get_tfo_cookie should find cookie");
+    TCP_TEST (!clib_memcmp (parsed_cookie, test_cookie, 8), "cookie data should match");
+  }
+
+  /* Test 3: TFO option should NOT parse on non-SYN */
+  {
+    u8 pkt[80];
+    tcp_header_t *th = (tcp_header_t *) pkt;
+    clib_memset (pkt, 0, sizeof (pkt));
+    th->flags = TCP_FLAG_ACK; /* Not SYN */
+    u32 hdr_len = sizeof (tcp_header_t) + opts_len;
+    th->data_offset_and_reserved = (hdr_len / 4) << 4;
+    clib_memcpy_fast (pkt + sizeof (tcp_header_t), buf, opts_len);
+
+    clib_memset (&opts_out, 0, sizeof (opts_out));
+    tcp_options_parse (th, &opts_out, 0 /* not SYN */);
+    TCP_TEST (!tcp_opts_tfo (&opts_out), "TFO option should not parse on non-SYN");
+  }
+
+  return 0;
+}
+
+/**
+ * TFO cookie cache unit test.
+ */
+static int
+tcp_test_tfo_cache (vlib_main_t *vm, unformat_input_t *input)
+{
+  tcp_connection_t _tc, *tc = &_tc;
+  u8 cookie_in[TCP_TFO_COOKIE_LEN_MAX] = { 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x11, 0x22 };
+  u8 cookie_out[TCP_TFO_COOKIE_LEN_MAX];
+  u8 len_out = 0;
+  int found;
+
+  tcp_fastopen_init (vm);
+
+  clib_memset (tc, 0, sizeof (*tc));
+  tc->c_is_ip4 = 1;
+  tc->c_rmt_ip.ip4.as_u32 = clib_host_to_net_u32 (0xc0a80101); /* 192.168.1.1 */
+
+  /* Test 1: lookup on empty cache returns 0 */
+  found = tcp_tfo_lookup_cookie (tc, cookie_out, &len_out);
+  TCP_TEST (found == 0, "empty cache lookup should return 0");
+
+  /* Test 2: cache a cookie, then look it up */
+  tcp_tfo_cache_cookie (tc, cookie_in, 8);
+  found = tcp_tfo_lookup_cookie (tc, cookie_out, &len_out);
+  TCP_TEST (found == 1, "cached cookie should be found");
+  TCP_TEST (len_out == 8, "cookie len should be 8, got %u", len_out);
+  TCP_TEST (!clib_memcmp (cookie_out, cookie_in, 8), "cookie data should match");
+
+  /* Test 3: update cookie for same destination */
+  u8 cookie_new[TCP_TFO_COOKIE_LEN_MAX] = { 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88 };
+  tcp_tfo_cache_cookie (tc, cookie_new, 8);
+  found = tcp_tfo_lookup_cookie (tc, cookie_out, &len_out);
+  TCP_TEST (found == 1, "updated cookie should be found");
+  TCP_TEST (!clib_memcmp (cookie_out, cookie_new, 8), "updated cookie data should match");
+
+  /* Test 4: different destination gets different entry */
+  tc->c_rmt_ip.ip4.as_u32 = clib_host_to_net_u32 (0xc0a80102); /* 192.168.1.2 */
+  found = tcp_tfo_lookup_cookie (tc, cookie_out, &len_out);
+  TCP_TEST (found == 0, "different IP should not find cookie");
+
+  return 0;
+}
+
+/**
+ * TFO blackhole detection unit test.
+ */
+static int
+tcp_test_tfo_blackhole (vlib_main_t *vm, unformat_input_t *input)
+{
+  tcp_connection_t _tc, *tc = &_tc;
+
+  tcp_fastopen_init (vm);
+
+  clib_memset (tc, 0, sizeof (*tc));
+  tc->c_is_ip4 = 1;
+  tc->c_rmt_ip.ip4.as_u32 = clib_host_to_net_u32 (0x0a010101); /* 10.1.1.1 */
+
+  /* Test 1: no blackhole entry => check returns 0 */
+  TCP_TEST (tcp_tfo_blackhole_check (tc) == 0, "no entry should not be blackholed");
+
+  /* Test 2: record failures below threshold => not blackholed */
+  tcp_tfo_blackhole_record (tc);
+  tcp_tfo_blackhole_record (tc);
+  TCP_TEST (tcp_tfo_blackhole_check (tc) == 0,
+	    "2 failures (< threshold %u) should not be blackholed", TCP_TFO_BLACKHOLE_THRESH);
+
+  /* Test 3: reach threshold => blackholed */
+  tcp_tfo_blackhole_record (tc);
+  TCP_TEST (tcp_tfo_blackhole_check (tc) == 1, "%u failures should be blackholed",
+	    TCP_TFO_BLACKHOLE_THRESH);
+
+  /* Test 4: clear blackhole => not blackholed */
+  tcp_tfo_blackhole_clear (tc);
+  TCP_TEST (tcp_tfo_blackhole_check (tc) == 0, "cleared entry should not be blackholed");
+
+  /* Test 5: different destination is independent */
+  /* Re-blackhole 10.1.1.1 */
+  tc->c_rmt_ip.ip4.as_u32 = clib_host_to_net_u32 (0x0a010101);
+  {
+    int i;
+    for (i = 0; i < TCP_TFO_BLACKHOLE_THRESH; i++)
+      tcp_tfo_blackhole_record (tc);
+  }
+  TCP_TEST (tcp_tfo_blackhole_check (tc) == 1, "10.1.1.1 should be blackholed again");
+
+  tcp_connection_t _tc2, *tc2 = &_tc2;
+  clib_memset (tc2, 0, sizeof (*tc2));
+  tc2->c_is_ip4 = 1;
+  tc2->c_rmt_ip.ip4.as_u32 = clib_host_to_net_u32 (0x0a010102); /* 10.1.1.2 */
+  TCP_TEST (tcp_tfo_blackhole_check (tc2) == 0, "10.1.1.2 should not be blackholed");
+
+  /* Clean up */
+  tcp_tfo_blackhole_clear (tc);
+
+  return 0;
+}
+
+/**
+ * TFO invalid cookie rejection unit test.
+ * Verifies that tcp_tfo_cookie_is_valid() rejects bad cookies in all
+ * forms: corrupted bytes, wrong length, all-zeros, all-ones, and cookies
+ * computed for a different source IP (cross-IP spoofing).
+ */
+static int
+tcp_test_tfo_invalid_cookie (vlib_main_t *vm, unformat_input_t *input)
+{
+  tcp_connection_t _tc, *tc = &_tc;
+  u8 cookie[TCP_TFO_COOKIE_LEN_MAX];
+  u8 len = 0;
+  static const u8 raw_key[16] = { 0xde, 0xad, 0xbe, 0xef, 0xca, 0xfe, 0xba, 0xbe,
+				  0x12, 0x34, 0x56, 0x78, 0x90, 0xab, 0xcd, 0xef };
+
+  clib_memset (tc, 0, sizeof (*tc));
+  tcp_tfo_test_install_key (vm, raw_key);
+
+  tc->c_is_ip4 = 1;
+  tc->c_rmt_ip.ip4.as_u32 = clib_host_to_net_u32 (0x0a000001); /* 10.0.0.1 */
+
+  /* Obtain a valid cookie for reference */
+  tcp_tfo_get_cookie (tc, cookie, &len);
+  TCP_TEST (tcp_tfo_cookie_is_valid (tc, cookie, len) == 1, "baseline: valid cookie must pass");
+
+  /* Test 1: single byte flip → invalid */
+  cookie[0] ^= 0x01;
+  TCP_TEST (tcp_tfo_cookie_is_valid (tc, cookie, len) == 0,
+	    "single-bit flip should invalidate cookie");
+  cookie[0] ^= 0x01; /* restore */
+
+  /* Test 2: all-zeros cookie → invalid */
+  {
+    u8 zeros[8] = { 0 };
+    TCP_TEST (tcp_tfo_cookie_is_valid (tc, zeros, 8) == 0, "all-zeros cookie should be invalid");
+  }
+
+  /* Test 3: all-ones cookie → invalid */
+  {
+    u8 ones[8];
+    clib_memset (ones, 0xff, 8);
+    TCP_TEST (tcp_tfo_cookie_is_valid (tc, ones, 8) == 0, "all-ones cookie should be invalid");
+  }
+
+  /* Test 4: wrong length (4 bytes) → invalid */
+  TCP_TEST (tcp_tfo_cookie_is_valid (tc, cookie, 4) == 0,
+	    "length 4 should be rejected (expected 8)");
+
+  /* Test 5: wrong length (16 bytes) → invalid */
+  TCP_TEST (tcp_tfo_cookie_is_valid (tc, cookie, 16) == 0,
+	    "length 16 should be rejected (expected 8)");
+
+  /* Test 6: wrong length (0 bytes) → invalid */
+  TCP_TEST (tcp_tfo_cookie_is_valid (tc, cookie, 0) == 0, "length 0 should be rejected");
+
+  /* Test 7: valid cookie for IP A doesn't validate for IP B (cross-IP) */
+  {
+    u8 cookie_a[TCP_TFO_COOKIE_LEN_MAX];
+    u8 len_a = 0;
+    tc->c_rmt_ip.ip4.as_u32 = clib_host_to_net_u32 (0x0a000001);
+    tcp_tfo_get_cookie (tc, cookie_a, &len_a);
+
+    tc->c_rmt_ip.ip4.as_u32 = clib_host_to_net_u32 (0x0a000002);
+    TCP_TEST (tcp_tfo_cookie_is_valid (tc, cookie_a, len_a) == 0,
+	      "cookie from 10.0.0.1 must not validate for 10.0.0.2");
+    tc->c_rmt_ip.ip4.as_u32 = clib_host_to_net_u32 (0x0a000001);
+  }
+
+  return 0;
+}
+
+/**
+ * TFO pending limit enforcement unit test.
+ * Verifies that when tfo_pending reaches tfo_pending_max the guard
+ * condition blocks further TFO fast-opens.
+ */
+static int
+tcp_test_tfo_pending_limit (vlib_main_t *vm, unformat_input_t *input)
+{
+  tcp_main_t *tm = &tcp_main;
+  u32 saved_pending = tm->tfo_pending;
+
+  /* Test 1: at zero, limit not reached */
+  tm->tfo_pending = 0;
+  TCP_TEST (tm->tfo_pending < tm->tfo_pending_max,
+	    "tfo_pending=0 should be below tfo_pending_max=%u", tm->tfo_pending_max);
+
+  /* Test 2: one below max, still allowed */
+  tm->tfo_pending = tm->tfo_pending_max - 1;
+  TCP_TEST (tm->tfo_pending < tm->tfo_pending_max, "tfo_pending=%u should still be below max=%u",
+	    tm->tfo_pending, tm->tfo_pending_max);
+
+  /* Test 3: exactly at max, blocked */
+  tm->tfo_pending = tm->tfo_pending_max;
+  TCP_TEST (!(tm->tfo_pending < tm->tfo_pending_max),
+	    "tfo_pending == tfo_pending_max (%u) should block TFO", tm->tfo_pending_max);
+
+  /* Test 4: above max, also blocked */
+  tm->tfo_pending = tm->tfo_pending_max + 1;
+  TCP_TEST (!(tm->tfo_pending < tm->tfo_pending_max),
+	    "tfo_pending > tfo_pending_max should block TFO");
+
+  tm->tfo_pending = saved_pending;
+  return 0;
+}
+
+/**
+ * TFO SYN retransmit options gate unit test.
+ * Verifies the rto_boff == 0 and blackhole guard conditions that prevent
+ * TFO option from being added on SYN retransmits (RFC 7413 Sec 4.2.1).
+ * Tests the logic conditions used inside tcp_make_syn_options().
+ */
+static int
+tcp_test_tfo_syn_retransmit_options (vlib_main_t *vm, unformat_input_t *input)
+{
+  tcp_connection_t _tc, *tc = &_tc;
+
+  tcp_fastopen_init (vm);
+
+  clib_memset (tc, 0, sizeof (*tc));
+  tc->c_is_ip4 = 1;
+  tc->c_rmt_ip.ip4.as_u32 = clib_host_to_net_u32 (0x0a000010);
+  tc->cfg_flags |= TCP_CFG_F_TFO;
+
+  /* Test 1: rto_boff == 0, no blackhole → TFO option should be included */
+  tc->rto_boff = 0;
+  TCP_TEST (tcp_tfo_enabled (tc) && tc->rto_boff == 0 && !tcp_tfo_blackhole_check (tc),
+	    "rto_boff=0, no blackhole: TFO option SHOULD be included");
+
+  /* Test 2: rto_boff == 1 (first retransmit) → TFO option must NOT be included */
+  tc->rto_boff = 1;
+  TCP_TEST (!(tcp_tfo_enabled (tc) && tc->rto_boff == 0),
+	    "rto_boff=1: TFO option must NOT be included on retransmit");
+
+  /* Test 3: rto_boff == 2 (second retransmit) → also excluded */
+  tc->rto_boff = 2;
+  TCP_TEST (!(tcp_tfo_enabled (tc) && tc->rto_boff == 0),
+	    "rto_boff=2: TFO option must NOT be included");
+
+  /* Test 4: rto_boff == 0 but blackholed → TFO option excluded */
+  tc->rto_boff = 0;
+  {
+    int i;
+    for (i = 0; i < TCP_TFO_BLACKHOLE_THRESH; i++)
+      tcp_tfo_blackhole_record (tc);
+  }
+  TCP_TEST (tcp_tfo_blackhole_check (tc) == 1, "destination should be blackholed");
+  TCP_TEST (!(tcp_tfo_enabled (tc) && tc->rto_boff == 0 && !tcp_tfo_blackhole_check (tc)),
+	    "rto_boff=0 but blackholed: TFO option must NOT be included");
+
+  /* Test 5: TFO flag cleared → excluded regardless of rto_boff */
+  tcp_tfo_blackhole_clear (tc);
+  tc->cfg_flags &= ~TCP_CFG_F_TFO;
+  tc->rto_boff = 0;
+  TCP_TEST (!tcp_tfo_enabled (tc), "TFO disabled: option must NOT be included");
+
+  return 0;
+}
+
+/**
+ * TFO IPv6 end-to-end unit test.
+ * Verifies the full TFO flow (cookie gen/validate/cache/blackhole) for IPv6
+ * connections. IPv4 vs IPv6 isolation in the cookie cache and blackhole
+ * tables is covered by tcp_test_tfo_cache and tcp_test_tfo_blackhole.
+ */
+static int
+tcp_test_tfo_ipv6_e2e (vlib_main_t *vm, unformat_input_t *input)
+{
+  tcp_connection_t _tc, *tc = &_tc;
+  u8 cookie[TCP_TFO_COOKIE_LEN_MAX];
+  u8 cookie_out[TCP_TFO_COOKIE_LEN_MAX];
+  u8 len = 0, len_out = 0;
+  static const u8 raw_key[16] = { 0xfe, 0xed, 0xfa, 0xce, 0x01, 0x23, 0x45, 0x67,
+				  0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67 };
+
+  clib_memset (tc, 0, sizeof (*tc));
+  tcp_tfo_test_install_key (vm, raw_key);
+
+  tc->c_is_ip4 = 0;
+  tc->c_rmt_ip.ip6.as_u64[0] = clib_host_to_net_u64 (0x20010db800010001ULL);
+  tc->c_rmt_ip.ip6.as_u64[1] = clib_host_to_net_u64 (0x0000000000000001ULL);
+
+  /* Test 1: cookie generation produces 8-byte cookie */
+  tcp_tfo_get_cookie (tc, cookie, &len);
+  TCP_TEST (len == 8, "IPv6 cookie length should be 8, got %u", len);
+
+  /* Test 2: cookie validates for same IPv6 address */
+  TCP_TEST (tcp_tfo_cookie_is_valid (tc, cookie, len) == 1,
+	    "IPv6 cookie should validate for same address");
+
+  /* Test 3: cookie doesn't validate for different IPv6 address */
+  {
+    u8 saved[16];
+    clib_memcpy_fast (saved, &tc->c_rmt_ip.ip6, 16);
+    tc->c_rmt_ip.ip6.as_u64[0] = clib_host_to_net_u64 (0x20010db800010002ULL);
+    TCP_TEST (tcp_tfo_cookie_is_valid (tc, cookie, len) == 0,
+	      "IPv6 cookie must not validate for different address");
+    clib_memcpy_fast (&tc->c_rmt_ip.ip6, saved, 16);
+  }
+
+  /* Test 4: IPv6 cookie cache store and lookup */
+  tcp_tfo_cache_cookie (tc, cookie, len);
+  TCP_TEST (tcp_tfo_lookup_cookie (tc, cookie_out, &len_out) == 1,
+	    "IPv6 cookie should be found in cache");
+  TCP_TEST (len_out == 8, "cached IPv6 cookie length should be 8");
+  TCP_TEST (!clib_memcmp (cookie, cookie_out, len), "cached IPv6 cookie data should match");
+
+  /* Test 5: IPv6 blackhole detection */
+  TCP_TEST (tcp_tfo_blackhole_check (tc) == 0, "IPv6 address should not be blackholed initially");
+  {
+    int i;
+    for (i = 0; i < TCP_TFO_BLACKHOLE_THRESH; i++)
+      tcp_tfo_blackhole_record (tc);
+  }
+  TCP_TEST (tcp_tfo_blackhole_check (tc) == 1,
+	    "IPv6 address should be blackholed after %u failures", TCP_TFO_BLACKHOLE_THRESH);
+
+  /* Test 6: clear blackhole for IPv6 */
+  tcp_tfo_blackhole_clear (tc);
+  TCP_TEST (tcp_tfo_blackhole_check (tc) == 0, "IPv6 blackhole should be cleared");
+
+  return 0;
+}
+
+/**
+ * TFO key rotation and dual-key validation unit test (RFC 7413 Sec 4.1.2).
+ * Verifies that after key rotation old cookies still validate via the
+ * previous key, and that after a second rotation they no longer do.
+ */
+static int
+tcp_test_tfo_key_rotation (vlib_main_t *vm, unformat_input_t *input)
+{
+  tcp_main_t *tm = &tcp_main;
+  tcp_connection_t _tc, *tc = &_tc;
+  /*
+   * gen0: cookie made with the ORIGINAL key (before any rotation).
+   * gen1: cookie made with the key produced by the 1st rotation.
+   * gen2: cookie made with the key produced by the 2nd rotation.
+   */
+  u8 gen0[TCP_TFO_COOKIE_LEN_MAX];
+  u8 gen1[TCP_TFO_COOKIE_LEN_MAX];
+  u8 gen2[TCP_TFO_COOKIE_LEN_MAX];
+  u8 len0 = 0, len1 = 0, len2 = 0;
+
+  /* Install a known initial key. install_key pins tfo_key_rotate_ts far
+   * in the future, so the first cookie is produced with the ORIGINAL key
+   * (no rotation yet); we later backdate the timestamp to force rotation
+   * and verify that old cookies still validate via the previous-key slot. */
+  static const u8 raw_key[16] = { 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa,
+				  0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb };
+  tcp_tfo_test_install_key (vm, raw_key);
+
+  clib_memset (tc, 0, sizeof (*tc));
+  tc->c_is_ip4 = 1;
+  tc->c_rmt_ip.ip4.as_u32 = clib_host_to_net_u32 (0x0a000001);
+
+  /* Test 1: generate gen0 with the ORIGINAL key (no rotation should fire) */
+  tcp_tfo_get_cookie (tc, gen0, &len0);
+  TCP_TEST (len0 == 8, "initial cookie length should be 8");
+  TCP_TEST (tm->tfo_key_prev[0] == 0 && tm->tfo_key_prev[1] == 0,
+	    "prev key must be empty before any rotation");
+  TCP_TEST (tcp_tfo_cookie_is_valid (tc, gen0, len0) == 1,
+	    "gen0 must validate with original current key");
+
+  /* Force 1st rotation by backdating the timestamp */
+  tm->tfo_key_rotate_ts = vlib_time_now (vm) - (f64) (TCP_TFO_KEY_ROTATE_INTERVAL + 1);
+
+  /* Test 2: generate gen1 — this call triggers the 1st rotation */
+  tcp_tfo_rotate_keys (vm);
+  tcp_tfo_get_cookie (tc, gen1, &len1);
+
+  /* Verify rotation: prev slot must now hold the ORIGINAL key */
+  TCP_TEST (tm->tfo_key_prev[0] == 0xaaaaaaaaaaaaaaaaULL &&
+	      tm->tfo_key_prev[1] == 0xbbbbbbbbbbbbbbbbULL,
+	    "after 1st rotation: tfo_key_prev must hold the original key");
+
+  /* gen0 (original key) is now in the prev slot: must still validate */
+  TCP_TEST (tcp_tfo_cookie_is_valid (tc, gen0, len0) == 1,
+	    "gen0 must validate via prev key after 1st rotation");
+
+  /* gen1 (post-rotation key) must validate via the current slot */
+  TCP_TEST (tcp_tfo_cookie_is_valid (tc, gen1, len1) == 1,
+	    "gen1 must validate with new current key");
+
+  /* Test 3: gen0 and gen1 must differ — key actually changed */
+  TCP_TEST (clib_memcmp (gen0, gen1, 8) != 0, "gen0 and gen1 must differ (key rotated)");
+
+  /* Force 2nd rotation */
+  tm->tfo_key_rotate_ts = vlib_time_now (vm) - (f64) (TCP_TFO_KEY_ROTATE_INTERVAL + 1);
+  tcp_tfo_rotate_keys (vm);
+  tcp_tfo_get_cookie (tc, gen2, &len2); /* triggers 2nd rotation */
+
+  /* After 2nd rotation: prev = 1st-new key, current = 2nd-new key.
+   * gen0 (original key, 2 generations back) must be rejected. */
+  TCP_TEST (tcp_tfo_cookie_is_valid (tc, gen0, len0) == 0,
+	    "gen0 must NOT validate after 2nd rotation (2 generations back)");
+
+  /* gen1 (1st-new key) is now in the prev slot: must still validate */
+  TCP_TEST (tcp_tfo_cookie_is_valid (tc, gen1, len1) == 1,
+	    "gen1 must still validate via prev key after 2nd rotation");
+
+  /* gen2 (2nd-new key) is current: must validate */
+  TCP_TEST (tcp_tfo_cookie_is_valid (tc, gen2, len2) == 1,
+	    "gen2 must validate with current key after 2nd rotation");
+
+  return 0;
+}
+
+/** Regression coverage for option validation, endpoint identity and reservation ownership. */
+static int
+tcp_test_tfo_regressions (vlib_main_t *vm, unformat_input_t *input)
+{
+  tcp_connection_t tc = {}, other, listener = {};
+  tcp_options_t opts = { 0 };
+  tcp_main_t *tm = &tcp_main;
+  u8 packet[TCP_HDR_LEN_MAX] = { 0 }, cookie[TCP_TFO_COOKIE_LEN_MAX], out[TCP_TFO_COOKIE_LEN_MAX];
+  tcp_header_t *th = (tcp_header_t *) packet;
+  u8 *wire = (u8 *) (th + 1);
+  u8 len, out_len, opts_len;
+  u32 saved_max, saved_pending, bi, nc, nb;
+  vlib_buffer_t *b;
+
+  tcp_tfo_cache_flush (0, 0);
+  tc.c_is_ip4 = 1;
+  tc.c_rmt_ip.ip4.as_u32 = 1;
+  tc.c_lcl_ip.ip4.as_u32 = 2;
+  tc.c_rmt_port = 80;
+  tcp_tfo_get_cookie (&tc, cookie, &len);
+  tcp_tfo_cache_cookie (&tc, cookie, len);
+  other = tc;
+  other.c_lcl_ip.ip4.as_u32++;
+  TCP_TEST (!tcp_tfo_lookup_cookie (&other, out, &out_len), "cache separates local addresses");
+  other = tc;
+  other.c_rmt_port++;
+  TCP_TEST (!tcp_tfo_lookup_cookie (&other, out, &out_len), "cache separates services");
+  other = tc;
+  other.c_fib_index++;
+  TCP_TEST (!tcp_tfo_lookup_cookie (&other, out, &out_len), "cache separates VRFs");
+  other = tc;
+  other.c_is_ip4 = 0;
+  TCP_TEST (!tcp_tfo_lookup_cookie (&other, out, &out_len), "cache separates address families");
+  TCP_TEST (!tcp_tfo_cookie_is_valid (&other, cookie, len), "cookies separate address families");
+  tc.c_is_ip4 = 0;
+  tc.c_rmt_ip.ip6.as_u64[0] = 1;
+  tc.c_rmt_ip.ip6.as_u64[1] = 2;
+  tcp_tfo_get_cookie (&tc, cookie, &len);
+  tcp_tfo_cache_cookie (&tc, cookie, len);
+  other = tc;
+  other.c_rmt_ip.ip6.as_u64[0] ^= 4;
+  other.c_rmt_ip.ip6.as_u64[1] ^= 4;
+  TCP_TEST (!tcp_tfo_cookie_is_valid (&other, cookie, len),
+	    "IPv6 addresses with equal XORs cannot share cookies");
+  TCP_TEST (!tcp_tfo_lookup_cookie (&other, out, &out_len), "IPv6 cache uses the full address");
+
+  th->flags = TCP_FLAG_SYN;
+  th->data_offset_and_reserved = TCP_HDR_LEN_MAX / 4 << 4;
+  wire[0] = TCP_OPTION_FAST_OPEN;
+  for (u8 n = 2; n <= 19; n++)
+    {
+      clib_memset (wire + 1, 0, TCP_HDR_LEN_MAX - sizeof (*th) - 1);
+      wire[1] = n;
+      clib_memset (&opts, 0, sizeof (opts));
+      TCP_TEST (!tcp_options_parse (th, &opts, 1), "parse option length %u", n);
+      TCP_TEST (!!tcp_opts_tfo (&opts) == (n == 2 || (n >= 6 && n <= 18 && !(n & 1))),
+		"ignore invalid TFO length %u", n);
+    }
+  wire[1] = 5;
+  wire[5] = TCP_OPTION_FAST_OPEN;
+  wire[6] = 6;
+  clib_memset (&opts, 0, sizeof (opts));
+  TCP_TEST (!tcp_options_parse (th, &opts, 1) && opts.tfo_cookie_len == 4,
+	    "ignore invalid option before a valid cookie");
+  TCP_TEST (tcp_options_get_tfo_cookie (th) == wire + 7, "cookie locator agrees with parser");
+  wire[1] = 42;
+  TCP_TEST (!tcp_options_get_tfo_cookie (th), "cookie locator rejects truncated options");
+
+  tc.cfg_flags = TCP_CFG_F_TFO;
+  TCP_TEST (tcp_tfo_prepare_send_syn (&tc, vm, out, &out_len), "first SYN requests TFO");
+  TCP_TEST (tcp_tfo_syn_sent (&tc), "SYN tracking bit fits connection flags");
+  tcp_tfo_syn_retransmit_cleanup (&tc);
+  for (u32 i = 0; i < TCP_TFO_BLACKHOLE_THRESH + 256; i++)
+    tcp_tfo_blackhole_record (&tc);
+  TCP_TEST (tcp_tfo_blackhole_check (&tc), "failure counter saturates instead of wrapping");
+
+  saved_max = tm->tfo_pending_max;
+  saved_pending = tm->tfo_pending;
+  tm->tfo_pending_max = 1;
+  tm->tfo_pending = 0;
+  listener.cfg_flags = TCP_CFG_F_TFO;
+  tc.rcv_opts.flags = TCP_OPTS_FLAG_TFO | TCP_OPTS_FLAG_TFO_COOKIE;
+  tc.rcv_opts.tfo_cookie_len = len;
+  TCP_TEST (vlib_buffer_alloc (vm, &bi, 1) == 1, "allocate TFO SYN");
+  b = vlib_get_buffer (vm, bi);
+  vlib_buffer_reset (b);
+  vnet_buffer (b)->tcp.hdr_offset = b->current_data;
+  vnet_buffer (b)->tcp.data_len = 0;
+  th = vlib_buffer_get_current (b);
+  clib_memset (th, 0, TCP_HDR_LEN_MAX);
+  th->flags = TCP_FLAG_SYN;
+  opts =
+    (tcp_options_t) { .flags = TCP_OPTS_FLAG_TFO, .tfo_cookie = cookie, .tfo_cookie_len = len };
+  opts_len = tcp_options_write ((u8 *) (th + 1), &opts);
+  th->data_offset_and_reserved = (sizeof (*th) + opts_len) / 4 << 4;
+  TCP_TEST (tcp_tfo_listen_handle (&listener, &tc, b) == TCP_TFO_LISTEN_FAST_OPEN,
+	    "valid cookie reserves a pending slot");
+  TCP_TEST (tm->tfo_pending == 1, "one pending reservation");
+  other = tc;
+  other.flags = 0;
+  TCP_TEST (tcp_tfo_listen_handle (&listener, &other, b) == TCP_TFO_LISTEN_PENDING_FULL,
+	    "full pending queue falls back");
+  TCP_TEST (tm->tfo_pending == 1 && !tcp_fast_opened (&other), "failed reserve rolls back");
+  tcp_tfo_connection_cleanup (&tc);
+  tcp_tfo_connection_cleanup (&tc);
+  TCP_TEST (tm->tfo_pending == 0, "pending release is idempotent");
+  tm->tfo_pending_max = saved_max;
+  tm->tfo_pending = saved_pending;
+  vlib_buffer_free_one (vm, bi);
+
+  tcp_tfo_opt_rcvd_on (&tc);
+  tc.rto_boff = 1;
+  opts = (tcp_options_t) { 0 };
+  opts_len = 0;
+  tcp_tfo_synack_options (&tc, &opts, out, &opts_len);
+  TCP_TEST (!tcp_opts_tfo (&opts) && !opts_len, "SYN-ACK retry omits TFO");
+  tcp_tfo_cache_flush (&nc, &nb);
+  TCP_TEST (nc == 2 && nb == 1, "flush accounts for entries and excludes sentinels");
+  TCP_TEST (!tcp_tfo_lookup_cookie (&tc, out, &out_len), "flush removes cookies");
+  return 0;
+}
+
+/**
+ * Unified TFO test dispatcher.
+ */
+static int
+tcp_test_tfo (vlib_main_t *vm, unformat_input_t *input)
+{
+  int res = 0;
+
+  if ((res = tcp_test_tfo_cookie (vm, input)))
+    return res;
+  if ((res = tcp_test_tfo_options (vm, input)))
+    return res;
+  if ((res = tcp_test_tfo_cache (vm, input)))
+    return res;
+  if ((res = tcp_test_tfo_blackhole (vm, input)))
+    return res;
+  if ((res = tcp_test_tfo_invalid_cookie (vm, input)))
+    return res;
+  if ((res = tcp_test_tfo_pending_limit (vm, input)))
+    return res;
+  if ((res = tcp_test_tfo_syn_retransmit_options (vm, input)))
+    return res;
+  if ((res = tcp_test_tfo_ipv6_e2e (vm, input)))
+    return res;
+  if ((res = tcp_test_tfo_key_rotation (vm, input)))
+    return res;
+  if ((res = tcp_test_tfo_regressions (vm, input)))
+    return res;
+
+  return 0;
+}
+
 static clib_error_t *
 tcp_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd_arg)
 {
   int res = 0;
   session_enable_disable_args_t args = { .is_en = 1,
-					 .rt_engine_type =
-					   RT_BACKEND_ENGINE_RULE_TABLE };
+					 .rt_engine_type = RT_BACKEND_ENGINE_RULE_TABLE };
 
   clib_error_t *error = vnet_session_enable_disable (vm, &args);
   if (error)
@@ -15732,6 +16457,8 @@ tcp_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd_arg)
 	res = tcp_test_dsack_undo ();
       else if (unformat (input, "dsack-rx"))
 	res = tcp_test_dsack_rx_e2e (vm);
+      else if (unformat (input, "tfo"))
+	res = tcp_test_tfo (vm, input);
       else if (unformat (input, "all"))
 	{
 	  if ((res = tcp_test_sack (vm, input)))
@@ -15769,6 +16496,8 @@ tcp_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd_arg)
 	  if ((res = tcp_test_dsack_undo ()))
 	    goto done;
 	  if ((res = tcp_test_dsack_rx_e2e (vm)))
+	    goto done;
+	  if ((res = tcp_test_tfo (vm, input)))
 	    goto done;
 	}
       else

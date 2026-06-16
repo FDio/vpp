@@ -91,7 +91,8 @@ typedef enum _tcp_timers
   _ (TSO, "TSO")                                                                                   \
   _ (NO_ENDPOINT, "No endpoint")                                                                   \
   _ (TRACKED, "Tracked connection")                                                                \
-  _ (RACK, "RACK")
+  _ (RACK, "RACK")                                                                                 \
+  _ (TFO, "TCP Fast Open")
 
 typedef enum tcp_cfg_flag_bits_
 {
@@ -124,7 +125,10 @@ typedef enum tcp_cfg_flag_
   _ (PSH_PENDING, "PSH pending")                                                                   \
   _ (FINRCVD, "FIN received")                                                                      \
   _ (SMALL_RWND_SENT, "Small RWND sent")                                                           \
-  _ (TLP_PENDING, "TLP outcome pending")
+  _ (TLP_PENDING, "TLP outcome pending")                                                           \
+  _ (FAST_OPENED, "TFO fast opened")                                                               \
+  _ (TFO_OPT_RCVD, "TFO option received in SYN")                                                   \
+  _ (TFO_SYN_SENT, "TFO option sent in SYN")
 
 typedef enum tcp_connection_flag_bits_
 {
@@ -141,6 +145,8 @@ typedef enum tcp_connection_flag_
 #undef _
   TCP_CONN_N_FLAGS
 } tcp_connection_flags_e;
+
+STATIC_ASSERT (TCP_CONN_N_FLAG_BITS <= 32, "TCP connection flags must fit u32");
 
 #define TCP_SCOREBOARD_TRACE	    (0)
 /* snd_sacks layout: the pending dsack, the kept blocks newest first and the block that held the
@@ -427,7 +433,7 @@ typedef struct _tcp_connection
 
   u8 state;			/**< TCP state as per tcp_state_t */
   u8 cfg_flags;			/**< Connection configuration flags */
-  u16 flags;			/**< Connection flags (see tcp_conn_flags_e) */
+  u32 flags;			/**< Connection flags (see tcp_conn_flags_e) */
   u32 timers[TCP_N_TIMERS];	/**< Timer handles into timer wheel */
   u32 pending_timers;		/**< Expired timers not yet handled */
 
