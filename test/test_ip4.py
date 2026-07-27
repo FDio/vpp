@@ -2714,6 +2714,48 @@ class TestIPv4Frag(VppTestCase):
     def tearDownClass(cls):
         super(TestIPv4Frag, cls).tearDownClass()
 
+    @unittest.skipIf("unittest" in config.excluded_plugins, "requires unittest plugin")
+    def test_frag_df_icmp(self):
+        """ip4-frag must report the MTU even when no aligned payload fits."""
+        src = self.src_if
+        dst = self.dst_if.remote_ip4
+        inject = f"test ip4 fragment {src.name} {src.remote_ip4} {dst}"
+        header = len(IP())
+        alignment = 8
+        short_mtu = header + alignment - 1
+        df_error = "/err/ip4-frag/dont_fragment_set"
+        header_error = "/err/ip4-frag/cant_fragment_header"
+
+        for mtu in (header, short_mtu, header + alignment):
+            with self.subTest(mtu=mtu):
+                before = self.statistics.get_err_counter(df_error)
+                src.enable_capture()
+                self.vapi.cli(f"{inject} {mtu} df")
+                reply = src.get_capture(1, timeout=1)[0]
+                self.assertGreater(self.statistics.get_err_counter(df_error), before)
+                self.assertEqual(reply[IP].dst, src.remote_ip4)
+                self.assert_icmp_checksum_valid(reply)
+                icmp = reply[ICMP]
+                self.assertEqual(icmptypes[icmp.type], "dest-unreach")
+                self.assertEqual(
+                    icmpcodes[icmp.type][icmp.code], "fragmentation-needed"
+                )
+                self.assertEqual(icmp.nexthopmtu, mtu)
+                self.assertEqual(icmp.payload.src, src.remote_ip4)
+                self.assertEqual(icmp.payload.dst, dst)
+                self.assertTrue(icmp.payload.flags.DF)
+
+        # Keep the minimum header check and reject zero capacity without DF.
+        for args in (f"{header - 1} df", str(short_mtu)):
+            with self.subTest(args=args):
+                before = self.statistics.get_err_counter(header_error)
+                src.enable_capture()
+                self.vapi.cli(f"{inject} {args}")
+                src.assert_nothing_captured()
+                self.assertGreater(
+                    self.statistics.get_err_counter(header_error), before
+                )
+
     def test_frag_large_packets(self):
         """Fragmentation of large packets"""
 
