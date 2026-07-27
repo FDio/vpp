@@ -41,6 +41,7 @@ add_vpp_plugin(unittest
   gso_test.c
   hash_test.c
   interface_test.c
+  ip_frag_test.c
   ipsec_test.c
   ip_psh_cksum_test.c
   l2fib_test.c
