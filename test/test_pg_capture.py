@@ -11,6 +11,7 @@ from scapy.layers.inet import IP, UDP
 from scapy.layers.l2 import Ether
 from scapy.packet import Raw
 from scapy.plist import PacketList
+from scapy.utils import wrpcap
 
 from framework import VppTestCase
 from asfframework import VppTestRunner
@@ -80,6 +81,29 @@ class TestPgCapture(VppTestCase):
         self.pg_enable_capture(self.pg_interfaces)
         self.pg_start()
         self.pg1.assert_nothing_captured()
+
+    def test_first_capture_packet_pending_handoff(self):
+        """An absent PCAP must not hide a packet still queued for handoff."""
+        self.pg1.enable_capture()
+        replies = iter((1, 0, 0))
+
+        def handoff_snapshot(command):
+            self.assertEqual(command, "show handoff pending")
+            pending = next(replies)
+            if pending:
+                # Model the worker writing the first packet after the
+                # barrier releases, before the next queue snapshot.
+                wrpcap(self.pg1.out_path, self._make_pkts(1))
+            return f"Pending handoff queue elements: {pending}"
+
+        with (
+            patch.object(self.pg1.test, "get_vpp_worker_count", return_value=1),
+            patch.object(self.pg1, "wait_for_pg_stop"),
+            patch.object(self.vapi, "cli", side_effect=handoff_snapshot) as cli,
+            self.assertRaises(UnexpectedPacketError),
+        ):
+            self.pg1.assert_nothing_captured()
+        self.assertEqual(cli.call_count, 3)
 
     def test_capture_timeout_error(self):
         """CaptureTimeoutError raised when expected packets never arrive"""
