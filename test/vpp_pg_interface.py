@@ -1,6 +1,7 @@
 from collections.abc import Iterable, Sequence
 import ctypes
 import os
+import re
 from select import select
 import shutil
 import socket
@@ -321,18 +322,9 @@ class VppPGInterface(VppInterface):
         try:
             if wait_for_pg:
                 self.wait_for_pg_stop()
-            # "show packet-generator" CLI is not mp_safe, so VPP parks all
-            # worker threads at a barrier before executing it. By the time
-            # the CLI returns "stopped", every packet that was injected by
-            # the packet-generator has fully traversed the graph (run to
-            # completion). If any of those packets reached a pg output
-            # interface, VPP's pg_output node has already called
-            # pcap_write() which issues a write() syscall — making the
-            # capture file visible in the kernel VFS immediately (no fsync
-            # needed; stat() checks the dentry cache, not the block
-            # device). Therefore a single os.path.isfile() after pg stop
-            # is sufficient: the file is either here now or no packets
-            # were captured.
+                self.wait_for_cross_thread_handoff_drain()
+            # PG output writes directly to the capture file. Check for the
+            # file only after queued handoffs have had a chance to egress.
             if not os.path.isfile(self.out_path):
                 self.test.logger.debug(
                     "Capture file %s not found after pg stop" % self.out_path
@@ -387,6 +379,7 @@ class VppPGInterface(VppInterface):
             % (expected_count, based_on, name)
         )
         self.wait_for_pg_stop()
+        self.wait_for_cross_thread_handoff_drain()
         first_attempt = True
         previous_file_state = None
         while remaining_time is None or remaining_time > 0:
@@ -547,6 +540,36 @@ class VppPGInterface(VppInterface):
             if time.time() > deadline:
                 self.test.logger.debug("Timeout waiting for pg to stop")
                 break
+
+    def wait_for_cross_thread_handoff_drain(self):
+        """Wait until cross-thread handoff queues have drained.
+
+        "show packet-generator" is not mp-safe: VPP parks the workers at a
+        barrier while it runs. VPP moves buffers across threads through
+        per-thread handoff frame queues (for example, IP reassembly hands
+        fragments of a flow to the thread that owns its reassembly context).
+        The barrier does not drain those queues. Workers resume when the
+        CLI returns, so poll until two consecutive snapshots are empty.
+        Check once per capture request, before looking for the PCAP: the
+        first packet may still be queued even if the file does not exist.
+        """
+        if self.test.get_vpp_worker_count() == 0:
+            return
+        deadline = time.monotonic() + 1.0
+        zero_polls = 0
+        while time.monotonic() < deadline:
+            reply = self.test.vapi.cli("show handoff pending")
+            m = re.search(r"Pending handoff queue elements: (\d+)", reply)
+            if m and int(m.group(1)) == 0:
+                zero_polls += 1
+                if zero_polls >= 2:
+                    return
+            else:
+                zero_polls = 0
+        self.test.logger.debug(
+            "Cross-thread handoff queues still non-empty after 1s, "
+            "reading the capture anyway"
+        )
 
     def verify_enough_packet_data_in_pcap(self):
         """
