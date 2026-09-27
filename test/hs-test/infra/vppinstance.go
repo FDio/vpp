@@ -78,6 +78,7 @@ plugins {
   plugin mactime_plugin.so { enable }
   plugin arping_plugin.so { enable }
   plugin tap_plugin.so { enable }
+  plugin ddos_filter_plugin.so { enable }
 }
 
 logging {

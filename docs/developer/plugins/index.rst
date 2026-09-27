@@ -19,6 +19,7 @@ For more on plugins please refer to :ref:`add_plugin`.
 
     quic
     cnat
+    ddos_filter
     npol
     lcp
     srv6/index
