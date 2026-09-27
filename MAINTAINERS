@@ -1012,6 +1012,12 @@ M:	Ole Troan <otroan@employees.org>
 M:	Mohammed Hawari <momohawari@gmail.com>
 F:	src/plugins/sasc/
 
+Plugin - DDoS Filter
+I:	ddos_filter
+M:	Denys Haryachyy <garyachy@gmail.com>
+F:	src/plugins/ddos_filter/
+Y:	src/plugins/ddos_filter/FEATURE.yaml
+
 GitHub Actions
 I: gha
 M:	Dave Wallace <dwallacelf@gmail.com>
