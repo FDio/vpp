@@ -422,7 +422,8 @@ int dpdk_port_state_callback (dpdk_portid_t port_id,
   _ (E, PACKETS, IP_CHECKSUM_ERROR, "Rx ip checksum errors")                                       \
   _ (E, ALLOCS, RX_ALLOC_FAIL, "rx buf alloc from free list failed")                               \
   _ (E, ALLOCS, RX_ALLOC_NO_PHYSMEM, "rx buf alloc failed no physmem")                             \
-  _ (E, PACKETS, RX_ALLOC_DROP_PKTS, "rx packets dropped due to alloc error")
+  _ (E, PACKETS, RX_ALLOC_DROP_PKTS, "rx packets dropped due to alloc error")                      \
+  _ (E, PACKETS, RX_MULTISEG_DROP, "rx multi-segment packets dropped (multi-seg disabled)")
 
 VLIB_NODE_COUNTERS_ENUM (DPDK_ERROR, dpdk_errors);
 
