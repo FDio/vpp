@@ -22,6 +22,7 @@ add_vpp_library(svm
   svm.c
   ssvm.c
   svm_fifo.c
+  svm_fifo_async.c
 
   MULTIARCH_SOURCES
   svm_fifo.c
