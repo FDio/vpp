@@ -1332,6 +1332,13 @@ session_config_fn (vlib_main_t *vm, unformat_input_t *input)
       else if (unformat (input, "initial-sessions-per-worker %u",
 			 &smm->initial_sessions_per_worker))
 	;
+      else if (unformat (input, "deferred-rx-max-segs %u", &nitems))
+	{
+	  if (!nitems)
+	    return clib_error_return (0, "deferred-rx-max-segs must be at least 1");
+
+	  smm->dio_rx_max_segs = nitems;
+	}
       else if (unformat (input, "v4-session-table-buckets %d",
 			 &smm->configured_v4_session_table_buckets))
 	;
