@@ -29,6 +29,7 @@
   _ (E, PACKETS, TIME_EXPIRED, "ip6 ttl <= 1")                                                     \
   /* Errors signalled by ip6-rewrite. */                                                           \
   _ (E, PACKETS, MTU_EXCEEDED, "ip6 MTU exceeded")                                                 \
+  _ (E, PACKETS, NO_SPACE, "ip6 rewrite with insufficient headroom")                               \
   _ (E, PACKETS, DST_LOOKUP_MISS, "ip6 destination lookup miss")                                   \
   _ (E, PACKETS, SRC_LOOKUP_MISS, "ip6 source lookup miss")                                        \
   _ (E, PACKETS, DROP, "ip6 drop")                                                                 \

@@ -21,6 +21,7 @@
   _ (I, PACKETS, PKTS_DECAP, "MPLS input packets decapsulated")                                    \
   _ (I, PACKETS, PKTS_ENCAP, "MPLS output packets encapsulated")                                   \
   _ (I, PACKETS, PKTS_NEED_FRAG, "MPLS output packets needs fragmentation")                        \
+  _ (E, PACKETS, NO_SPACE, "MPLS rewrite with insufficient headroom")                              \
   _ (E, PACKETS, NO_LABEL, "MPLS no label for fib/dst")                                            \
   _ (E, PACKETS, TTL_EXPIRED, "MPLS ttl expired")                                                  \
   _ (E, PACKETS, S_NOT_SET, "MPLS s-bit not set")                                                  \

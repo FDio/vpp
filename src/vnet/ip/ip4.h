@@ -36,6 +36,7 @@
   _ (E, PACKETS, DROP, "ip4 drop")                                                                 \
   _ (E, PACKETS, PUNT, "ip4 punt")                                                                 \
   _ (E, PACKETS, SAME_INTERFACE, "ip4 egress interface same as ingress")                           \
+  _ (E, PACKETS, NO_SPACE, "ip4 rewrite with insufficient headroom")                               \
   /* errors signalled by ip4-local. */                                                             \
   _ (E, PACKETS, UNKNOWN_PROTOCOL, "unknown ip protocol")                                          \
   _ (E, PACKETS, TCP_CHECKSUM, "bad tcp checksum")                                                 \
