@@ -1305,6 +1305,20 @@ svm_fifo_peek (svm_fifo_t * f, u32 offset, u32 len, u8 * dst)
   return len;
 }
 
+void
+svm_fifo_peek_chunks (svm_fifo_t *f, u32 pos, u32 len, u8 *dst)
+{
+  fs_sptr_t last = F_INVALID_CPTR;
+
+  clib_mem_unpoison (f->ooo_deq, sizeof (*f->ooo_deq));
+  if (!f->ooo_deq || !f_chunk_includes_pos (f->ooo_deq, pos))
+    f_update_ooo_deq (f, pos, pos + len);
+
+  svm_fifo_copy_from_chunk (f, f->ooo_deq, pos, dst, len, &last);
+  if (last != F_INVALID_CPTR)
+    f->ooo_deq = f_cptr (f, last);
+}
+
 int
 svm_fifo_dequeue_drop (svm_fifo_t * f, u32 len)
 {

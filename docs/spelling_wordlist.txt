@@ -291,6 +291,7 @@ dhcpserver
 dhcpv
 Diffie
 Diffs
+dio
 dir
 dirN
 disp
