@@ -25,6 +25,73 @@ from vpp_yaml_testcase import VppYamlTestCase
 
 
 @unittest.skipIf("vxlan" in config.excluded_plugins, "Exclude VXLAN plugin tests")
+class TestVxlanEncapHeadroom(VppTestCase):
+    """VXLAN Encapsulation Headroom Test Case"""
+
+    def setUp(self):
+        super(TestVxlanEncapHeadroom, self).setUp()
+        self.create_pg_interfaces(range(2))
+        for pg in self.pg_interfaces:
+            pg.admin_up()
+            pg.config_ip4()
+            pg.resolve_arp()
+        self.routes = []
+
+    def tearDown(self):
+        # Remove routes before the tunnels they resolve via are removed.
+        for route in self.routes:
+            if route.query_vpp_config():
+                route.remove_vpp_config()
+        super(TestVxlanEncapHeadroom, self).tearDown()
+
+    def add_route(self, prefix, next_hop, sw_if_index):
+        route = VppIpRoute(
+            self, prefix, 32, [VppRoutePath(next_hop, sw_if_index)], register=False
+        )
+        route.add_vpp_config()
+        self.routes.append(route)
+
+    def test_no_headroom(self):
+        """VXLAN encapsulates itself until pre-data headroom is exhausted"""
+        dst = "172.16.1.10"
+        tunnel = VppVxlanTunnel(
+            self, src=self.pg1.local_ip4, dst=dst, vni=100, is_l3=True
+        )
+        tunnel.add_vpp_config()
+        tunnel.admin_up()
+        VppNeighbor(
+            self,
+            tunnel.sw_if_index,
+            "00:00:00:00:00:01",
+            "10.99.0.1",
+            is_static=True,
+        ).add_vpp_config()
+
+        # Resolve both the inner destination and the tunnel's own destination
+        # through the tunnel, so every encapsulation triggers another one.
+        self.add_route(dst, "10.99.0.1", tunnel.sw_if_index)
+        self.add_route("10.88.88.88", "10.99.0.1", tunnel.sw_if_index)
+
+        packet = (
+            Ether(dst=self.pg0.local_mac, src=self.pg0.remote_mac)
+            / IP(src=self.pg0.remote_ip4, dst="10.88.88.88")
+            / UDP(sport=1234, dport=5678)
+            / Raw(b"\xaa" * 64)
+        )
+
+        err = "/err/vxlan4-encap/insufficient headroom for vxlan encap"
+        good = "/err/vxlan4-encap/good packets encapsulated"
+        before_err = self.statistics.get_err_counter(err)
+        before_good = self.statistics.get_err_counter(good)
+        self.pg1.enable_capture()
+        self.pg0.add_stream([packet])
+        self.pg_start()
+        self.pg1.assert_nothing_captured(timeout=0.2)
+        self.assertEqual(self.statistics.get_err_counter(err), before_err + 1)
+        self.assertEqual(self.statistics.get_err_counter(good), before_good + 3)
+
+
+@unittest.skipIf("vxlan" in config.excluded_plugins, "Exclude VXLAN plugin tests")
 class TestVxlan(BridgeDomain, VppTestCase):
     """VXLAN Test Case"""
 
