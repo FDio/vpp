@@ -79,6 +79,16 @@ class TestNDPROXY(VppTestCase):
         ident = zlib.crc32(self._testMethodName.encode()) & 0xFFFF
         return f"2001:db8:99:{ident:x}::{case + 1:x}"
 
+    def _assert_mirror_enabled(self, enabled: bool) -> None:
+        """Check mirror-proxy membership on both feature arcs."""
+        for arc in ["ip6-unicast", "ip6-multicast"]:
+            reply = self.vapi.feature_is_enabled(
+                arc_name=arc,
+                feature_name=f"{arc}-nd-proxy",
+                sw_if_index=self.pg1.sw_if_index,
+            )
+            self.assertEqual(reply.is_enabled, enabled, arc)
+
     def _na_packet(
         self, target: str, destination: str | None = None, **fields: int | str
     ) -> Packet:
@@ -97,6 +107,171 @@ class TestNDPROXY(VppTestCase):
             layer, name = field.split(".")
             setattr(packet.getlayer(layer), name, value)
         return packet
+
+    def _setup_unnumbered_mirror_topology(self) -> tuple[str, bytes, str]:
+        """Configure the mirror topology and return the uplink ND addresses."""
+        addr = self.pg0.remote_ip6
+        nsma = in6_getnsma(inet_pton(AF_INET6, addr))
+        d = inet_ntop(AF_INET6, nsma)
+
+        self._set_unnumbered()
+
+        return addr, nsma, d
+
+    def _build_unicast_nd_req_from_host(self) -> Packet:
+        """Build a host solicitation for the uplink peer."""
+        return (
+            Ether(src=self.pg1.remote_mac, dst=self.pg1.local_mac)
+            / IPv6(dst=self.pg0.remote_ip6, src=self.pg1.remote_ip6_ll)
+            / ICMPv6ND_NS(tgt=self.pg0.remote_ip6)
+            / ICMPv6NDOptSrcLLAddr(lladdr=self.pg1.remote_mac)
+        )
+
+    def test_nd_mirror_proxy_v2_default_flags(self) -> None:
+        """Interface (Mirror) Proxy ND v2 keeps default filtering behavior"""
+
+        # Verify Interface (Mirror) Proxy ND v2 rejects unsupported flags
+        with self.vapi.assert_negative_api_retval():
+            self.vapi.ip6nd_proxy_enable_disable_v2(
+                sw_if_index=self.pg1.sw_if_index, is_enable=1, flags=0x80
+            )
+
+        addr, nsma, d = self._setup_unnumbered_mirror_topology()
+
+        self.vapi.ip6nd_proxy_enable_disable_v2(
+            sw_if_index=self.pg1.sw_if_index, is_enable=1, flags=0
+        )
+        self.addCleanup(
+            self.vapi.ip6nd_proxy_enable_disable_v2,
+            sw_if_index=self.pg1.sw_if_index,
+            is_enable=0,
+            flags=0,
+        )
+
+        unicast_nd_req_from_host = self._build_unicast_nd_req_from_host()
+        rx = self.send_and_expect(self.pg1, [unicast_nd_req_from_host], self.pg0)
+
+        self.assertEqual(rx[0][Ether].src, self.pg0.local_mac)
+        self.assertEqual(rx[0][Ether].dst, in6_getnsmac(nsma))
+        self.assertEqual(rx[0][IPv6].src, self.pg0.local_ip6_ll)
+        self.assertEqual(rx[0][IPv6].dst, d)
+        self.assertEqual(ipv6nh[rx[0][IPv6].nh], "ICMPv6")
+        self.assertEqual(rx[0][ICMPv6ND_NS].tgt, addr)
+        self.assertTrue(rx[0].haslayer(ICMPv6NDOptSrcLLAddr))
+        self.assertEqual(rx[0][ICMPv6NDOptSrcLLAddr].lladdr, self.pg0.local_mac)
+
+        self.vapi.ip6nd_proxy_enable_disable_v2(
+            sw_if_index=self.pg1.sw_if_index, is_enable=0, flags=0
+        )
+
+    def test_nd_mirror_proxy_v2_all_dst(self) -> None:
+        """All-dst handles NS/NA without destination routes and retains validation."""
+        self._setup_unnumbered_mirror_topology()
+        self._enable_mirror()
+        destination = "2001:db8:ffff::1"
+        target = self._na_target()
+        advertisement = self._na_packet(target, destination=destination)
+        self.send_and_assert_no_replies(self.pg1, advertisement)
+        self.assertFalse(find_nbr(self, self.pg1.sw_if_index, target))
+
+        self.vapi.ip6nd_proxy_enable_disable_v2(
+            sw_if_index=self.pg1.sw_if_index, is_enable=1, flags=1
+        )
+
+        unicast_nd_req_from_host = self._build_unicast_nd_req_from_host()
+        unicast_nd_req_from_host[IPv6].dst = destination
+        rx = self.send_and_expect(self.pg1, [unicast_nd_req_from_host], self.pg1)
+        self.assertEqual(rx[0][Ether].src, self.pg1.local_mac)
+        self.assertEqual(rx[0][Ether].dst, self.pg1.remote_mac)
+        self.assertEqual(rx[0][IPv6].src, self.pg0.remote_ip6)
+        self.assertEqual(in6_ptop(rx[0][IPv6].dst), in6_ptop(self.pg1.remote_ip6_ll))
+        self.assertEqual(ipv6nh[rx[0][IPv6].nh], "ICMPv6")
+        self.assertEqual(rx[0][ICMPv6ND_NA].tgt, self.pg0.remote_ip6)
+        self.assertEqual(rx[0][ICMPv6ND_NA].O, 0)
+        self.assertTrue(rx[0].haslayer(ICMPv6NDOptDstLLAddr))
+        self.assertEqual(rx[0][ICMPv6NDOptDstLLAddr].lladdr, self.pg1.local_mac)
+        self._assert_na_checksum(rx[0])
+
+        self.send_and_assert_no_replies(self.pg1, advertisement)
+        self.assertTrue(find_nbr(self, self.pg1.sw_if_index, target))
+        self.assertFalse(find_route(self, target, 128))
+
+        source = self._na_target(1)
+        invalid_ns = self._ns_packet(self.pg0.remote_ip6, source=source)
+        invalid_ns[IPv6].dst = destination
+        invalid_ns[IPv6].hlim = 64
+        self.send_and_assert_no_replies(self.pg1, invalid_ns)
+        self.assertFalse(find_nbr(self, self.pg1.sw_if_index, source))
+
+        target = self._na_target(2)
+        invalid_na = self._na_packet(target, destination=destination)
+        invalid_na[ICMPv6ND_NA].cksum = 0
+        self.send_and_assert_no_replies(self.pg1, invalid_na)
+        self.assertFalse(find_nbr(self, self.pg1.sw_if_index, target))
+
+    def test_nd_mirror_proxy_configuration(self) -> None:
+        """API/CLI mode updates are idempotent and invalid CLI leaves state intact."""
+        self._enable_mirror()
+        destination = "2001:db8:ffff::1"
+        for index, flags in enumerate([1, 1, 0]):
+            with self.subTest(flags=flags):
+                self.vapi.ip6nd_proxy_enable_disable_v2(
+                    sw_if_index=self.pg1.sw_if_index, is_enable=1, flags=flags
+                )
+                self._assert_mirror_enabled(True)
+                target = self._na_target(index)
+                self.send_and_assert_no_replies(
+                    self.pg1, self._na_packet(target, destination=destination)
+                )
+                self.assertEqual(
+                    find_nbr(self, self.pg1.sw_if_index, target), bool(flags)
+                )
+        self.vapi.ip6nd_proxy_enable_disable(
+            sw_if_index=self.pg1.sw_if_index, is_enable=0
+        )
+        self._assert_mirror_enabled(False)
+
+        command = f"set interface ip6-nd proxy {self.pg1.name}"
+        self.vapi.cli(f"{command} all-dst enable")
+        for suffix, error in [
+            ("", "specify enable or disable"),
+            ("all-dst", "specify enable or disable"),
+            ("enable all-dst invalid", "unknown input"),
+        ]:
+            with self.subTest(suffix=suffix):
+                reply = self.vapi.cli_return_response(f"{command} {suffix}")
+                self.assertNotEqual(reply.retval, 0)
+                self.assertIn(error, reply.reply)
+                self._assert_mirror_enabled(True)
+        target = self._na_target(3)
+        self.send_and_assert_no_replies(
+            self.pg1, self._na_packet(target, destination=destination)
+        )
+        self.assertTrue(find_nbr(self, self.pg1.sw_if_index, target))
+        self.vapi.cli(f"{command} enable")
+        target = self._na_target(4)
+        self.send_and_assert_no_replies(
+            self.pg1, self._na_packet(target, destination=destination)
+        )
+        self.assertFalse(find_nbr(self, self.pg1.sw_if_index, target))
+        self.vapi.cli(f"{command} enable all-dst")
+        self.send_and_assert_no_replies(
+            self.pg1, self._na_packet(target, destination=destination)
+        )
+        self.assertTrue(find_nbr(self, self.pg1.sw_if_index, target))
+        self.vapi.cli(f"{command} disable all-dst")
+        self._assert_mirror_enabled(False)
+        self.vapi.cli(f"{command} disable")
+        self._assert_mirror_enabled(False)
+
+        for _ in range(2):
+            self.vapi.ip6nd_proxy_enable_disable(
+                sw_if_index=self.pg1.sw_if_index, is_enable=1
+            )
+        self.vapi.ip6nd_proxy_enable_disable(
+            sw_if_index=self.pg1.sw_if_index, is_enable=0
+        )
+        self._assert_mirror_enabled(False)
 
     def test_nd_mirror_proxy(self):
         """Interface (Mirror) Proxy ND"""

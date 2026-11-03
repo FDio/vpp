@@ -450,6 +450,7 @@ ip6_nd_init (vlib_main_t *vm)
     return error;
 
   i6ndm->ip6_nd_pool = NULL;
+  i6ndm->flags_by_sw_if_indices = NULL;
 
   icmp6_register_type (vm, ICMP6_neighbor_solicitation,
 		       ip6_icmp_neighbor_solicitation_node.index);

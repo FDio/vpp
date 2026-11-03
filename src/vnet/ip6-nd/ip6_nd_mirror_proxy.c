@@ -13,6 +13,7 @@
 #include <vnet/ip-neighbor/ip_neighbor.h>
 #include <vnet/ip-neighbor/ip_neighbor_dp.h>
 #include <vnet/ip6-nd/ip6_nd_inline.h>
+#include <vnet/ip6-nd/ip6_nd.h>
 #include <vnet/fib/ip6_fib.h>
 #include <vnet/ip/ip6_forward.h>
 #include <vnet/ip/ip6_ll_table.h>
@@ -20,61 +21,73 @@
 #include <vppinfra/error.h>
 
 int
-ip6_nd_proxy_enable_disable (u32 sw_if_index, u8 enable)
+ip6_nd_proxy_enable_disable (u32 sw_if_index, u8 enable, ip6_nd_proxy_if_flags_t flags)
 {
+  ip6_nd_main_t *i6ndm = &ip6_nd_main;
+  bool unicast_enabled =
+    vnet_feature_is_enabled ("ip6-unicast", "ip6-unicast-nd-proxy", sw_if_index) > 0;
+  bool multicast_enabled =
+    vnet_feature_is_enabled ("ip6-multicast", "ip6-multicast-nd-proxy", sw_if_index) > 0;
+
+  vec_validate_init_empty (i6ndm->flags_by_sw_if_indices, sw_if_index, IP6_ND_PROXY_IF_FLAG_NONE);
 
   if (enable)
     {
-      vnet_feature_enable_disable ("ip6-unicast", "ip6-unicast-nd-proxy",
-				   sw_if_index, 1, NULL, 0);
-      vnet_feature_enable_disable ("ip6-multicast", "ip6-multicast-nd-proxy",
-				   sw_if_index, 1, NULL, 0);
+      if (!unicast_enabled)
+	vnet_feature_enable_disable ("ip6-unicast", "ip6-unicast-nd-proxy", sw_if_index, 1, NULL,
+				     0);
+      if (!multicast_enabled)
+	vnet_feature_enable_disable ("ip6-multicast", "ip6-multicast-nd-proxy", sw_if_index, 1,
+				     NULL, 0);
     }
   else
     {
-      vnet_feature_enable_disable ("ip6-unicast", "ip6-unicast-nd-proxy",
-				   sw_if_index, 0, NULL, 0);
-      vnet_feature_enable_disable ("ip6-multicast", "ip6-multicast-nd-proxy",
-				   sw_if_index, 0, NULL, 0);
+      if (unicast_enabled)
+	vnet_feature_enable_disable ("ip6-unicast", "ip6-unicast-nd-proxy", sw_if_index, 0, NULL,
+				     0);
+      if (multicast_enabled)
+	vnet_feature_enable_disable ("ip6-multicast", "ip6-multicast-nd-proxy", sw_if_index, 0,
+				     NULL, 0);
     }
+  i6ndm->flags_by_sw_if_indices[sw_if_index] = enable ? flags : IP6_ND_PROXY_IF_FLAG_NONE;
   return 0;
 }
 
 static clib_error_t *
-set_int_ip6_nd_proxy_command_fn (vlib_main_t *vm, unformat_input_t *input,
-				 vlib_cli_command_t *cmd)
+set_int_ip6_nd_proxy_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
 {
+  ip6_nd_proxy_if_flags_t flags = IP6_ND_PROXY_IF_FLAG_NONE;
   vnet_main_t *vnm = vnet_get_main ();
-  u32 sw_if_index;
-  int enable = 0;
-
-  sw_if_index = ~0;
+  u32 sw_if_index = ~0;
+  int enable = -1;
 
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     {
-      if (unformat (input, "%U", unformat_vnet_sw_interface, vnm,
-		    &sw_if_index))
+      if (unformat (input, "%U", unformat_vnet_sw_interface, vnm, &sw_if_index))
 	;
       else if (unformat (input, "enable"))
 	enable = 1;
       else if (unformat (input, "disable"))
 	enable = 0;
+      else if (unformat (input, "all-dst"))
+	flags |= IP6_ND_PROXY_IF_FLAG_NO_DST_FILTER;
       else
-	break;
+	return clib_error_return (0, "unknown input '%U'", format_unformat_error, input);
     }
 
   if (~0 == sw_if_index)
-    return clib_error_return (0, "unknown input '%U'", format_unformat_error,
-			      input);
+    return clib_error_return (0, "unknown input '%U'", format_unformat_error, input);
+  if (enable == -1)
+    return clib_error_return (0, "specify enable or disable");
 
-  ip6_nd_proxy_enable_disable (sw_if_index, enable);
+  ip6_nd_proxy_enable_disable (sw_if_index, enable, flags);
 
   return 0;
 }
 
 VLIB_CLI_COMMAND (set_int_ip6_nd_proxy_enable_command, static) = {
   .path = "set interface ip6-nd proxy",
-  .short_help = "set interface ip6-nd proxy <intfc> [enable|disable]",
+  .short_help = "set interface ip6-nd proxy <intfc> <enable|disable> [all-dst]",
   .function = set_int_ip6_nd_proxy_command_fn,
 };
 
@@ -94,11 +107,11 @@ format_ip6_nd_proxy_trace (u8 *s, va_list *args)
   u32 indent = format_get_indent (s);
 
   if (t->is_multicast)
-    s = format (s, "%U %U multicast ", format_white_space, indent,
-		format_vnet_sw_if_index_name, vnm, t->sw_if_index);
+    s = format (s, "%U %U multicast ", format_white_space, indent, format_vnet_sw_if_index_name,
+		vnm, t->sw_if_index);
   else
-    s = format (s, "%U %U unicast ", format_white_space, indent,
-		format_vnet_sw_if_index_name, vnm, t->sw_if_index);
+    s = format (s, "%U %U unicast ", format_white_space, indent, format_vnet_sw_if_index_name, vnm,
+		t->sw_if_index);
 
   return s;
 }
@@ -415,27 +428,34 @@ drop:
   *next = ICMP6_NEIGHBOR_SOLICITATION_NEXT_DROP;
 }
 
-static fib_node_index_t
-ip6_nd_proxy_unicast_lookup (u32 sw_if_index, const ip6_header_t *ip6, u32 *next)
+static bool
+ip6_nd_proxy_unicast_is_valid (u32 sw_if_index, const ip6_header_t *ip6, u32 *next)
 {
-  u32 fib_index = ip6_fib_table_get_index_for_sw_if_index (sw_if_index);
+  ip6_nd_main_t *i6ndm = &ip6_nd_main;
+  u32 fib_index;
 
+  if (PREDICT_FALSE (sw_if_index >= vec_len (i6ndm->flags_by_sw_if_indices)))
+    return false;
+  if (i6ndm->flags_by_sw_if_indices[sw_if_index] & IP6_ND_PROXY_IF_FLAG_NO_DST_FILTER)
+    return true;
+
+  fib_index = ip6_fib_table_get_index_for_sw_if_index (sw_if_index);
   if (fib_index == ~0)
     {
       *next = ICMP6_NEIGHBOR_SOLICITATION_NEXT_DROP;
-      return FIB_NODE_INDEX_INVALID;
+      return false;
     }
   if (ip6_address_is_link_local_unicast (&ip6->dst_address))
     fib_index = ip6_ll_fib_get (sw_if_index);
-  return fib_index == ~0 ? FIB_NODE_INDEX_INVALID :
-			   ip6_fib_table_lookup_exact_match (fib_index, &ip6->dst_address, 128);
+  return fib_index != ~0 && ip6_fib_table_lookup_exact_match (fib_index, &ip6->dst_address, 128) !=
+			      FIB_NODE_INDEX_INVALID;
 }
 
 static_always_inline void
 ip6_nd_proxy_unicast (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_buffer_t *b0,
 		      ip6_header_t *ip6, u32 *next0)
 {
-  ip6_nd_proxy_packet_t na = { 0 };
+  ip6_nd_proxy_packet_t nd = { 0 };
   u32 sw_if_index0 = vnet_buffer (b0)->sw_if_index[VLIB_RX];
   u8 type0;
 
@@ -448,31 +468,30 @@ ip6_nd_proxy_unicast (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_buffer_t 
     }
   if (type0 != ICMP6_neighbor_solicitation && type0 != ICMP6_neighbor_advertisement)
     return;
-  if (!ip6_nd_proxy_parse (vm, b0, ip6, &na, type0 == ICMP6_neighbor_solicitation))
+  if (!ip6_nd_proxy_parse (vm, b0, ip6, &nd, type0 == ICMP6_neighbor_solicitation))
     {
       *next0 = ICMP6_NEIGHBOR_SOLICITATION_NEXT_DROP;
       return;
-    }
-  if (ip6_nd_proxy_unicast_lookup (sw_if_index0, ip6, next0) != FIB_NODE_INDEX_INVALID)
-    {
-      if (type0 == ICMP6_neighbor_solicitation)
-	{
-	  ip6_nd_proxy_ns_learn (sw_if_index0, ip6, &na);
-	  *next0 = ip6_nd_proxy_ns_reply (vm, b0, ip6, &na, sw_if_index0) ?
-		     ICMP6_NEIGHBOR_SOLICITATION_NEXT_REPLY :
-		     ICMP6_NEIGHBOR_SOLICITATION_NEXT_DROP;
-	}
-      else
-	{
-	  ip6_nd_proxy_na_learn (sw_if_index0, &na);
-	  ip6_nd_proxy_na_forward (vm, b0, ip6, sw_if_index0, next0);
-	}
     }
   if (b0->flags & VLIB_BUFFER_IS_TRACED)
     {
       vnet_ip6_nd_proxy_trace_t *t = vlib_add_trace (vm, node, b0, sizeof (*t));
       t->sw_if_index = sw_if_index0;
       t->is_multicast = 0;
+    }
+  if (!ip6_nd_proxy_unicast_is_valid (sw_if_index0, ip6, next0))
+    return;
+  if (type0 == ICMP6_neighbor_solicitation)
+    {
+      ip6_nd_proxy_ns_learn (sw_if_index0, ip6, &nd);
+      *next0 = ip6_nd_proxy_ns_reply (vm, b0, ip6, &nd, sw_if_index0) ?
+		 ICMP6_NEIGHBOR_SOLICITATION_NEXT_REPLY :
+		 ICMP6_NEIGHBOR_SOLICITATION_NEXT_DROP;
+    }
+  else
+    {
+      ip6_nd_proxy_na_learn (sw_if_index0, &nd);
+      ip6_nd_proxy_na_forward (vm, b0, ip6, sw_if_index0, next0);
     }
 }
 
@@ -521,8 +540,8 @@ drop:
 }
 
 static_always_inline uword
-ip6_nd_proxy_node_inline (vlib_main_t *vm, vlib_node_runtime_t *node,
-			  vlib_frame_t *frame, u8 is_multicast)
+ip6_nd_proxy_node_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame,
+			  u8 is_multicast)
 {
   u32 n_left_from, *from, *to_next;
   u32 next_index, n_left_to_next;
@@ -577,9 +596,8 @@ ip6_nd_proxy_node_inline (vlib_main_t *vm, vlib_node_runtime_t *node,
 	      ip6_nd_proxy_unicast (vm, node, b[0], ip6_0, &next0);
 	      ip6_nd_proxy_unicast (vm, node, b[1], ip6_1, &next1);
 	    }
-	  vlib_validate_buffer_enqueue_x2 (vm, node, next_index, to_next,
-					   n_left_to_next, bi0, bi1, next0,
-					   next1);
+	  vlib_validate_buffer_enqueue_x2 (vm, node, next_index, to_next, n_left_to_next, bi0, bi1,
+					   next0, next1);
 
 	  b += 2;
 	  from += 2;
@@ -604,8 +622,8 @@ ip6_nd_proxy_node_inline (vlib_main_t *vm, vlib_node_runtime_t *node,
 	  else
 	    ip6_nd_proxy_unicast (vm, node, b[0], ip6_0, &next0);
 
-	  vlib_validate_buffer_enqueue_x1 (vm, node, next_index, to_next,
-					   n_left_to_next, bi0, next0);
+	  vlib_validate_buffer_enqueue_x1 (vm, node, next_index, to_next, n_left_to_next, bi0,
+					   next0);
 	  b += 1;
 	  from += 1;
 	  n_left_from -= 1;
