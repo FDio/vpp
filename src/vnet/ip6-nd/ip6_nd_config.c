@@ -41,7 +41,7 @@ ip6_nd_proxy_config_apply (vlib_main_t *vm, u32 sw_if_index, void *data)
 				  format_vnet_api_errno, rv);
     }
 
-  ip6_nd_proxy_enable_disable (sw_if_index, 1);
+  ip6_nd_proxy_enable_disable (sw_if_index, 1, IP6_ND_PROXY_IF_FLAG_NONE);
   return 0;
 }
 
