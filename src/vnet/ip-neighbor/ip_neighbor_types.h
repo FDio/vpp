@@ -89,6 +89,12 @@ typedef struct ip_neighbor_learn_t_
   ip_address_t ip;
   mac_address_t mac;
   u32 sw_if_index;
+  /* Optional policy for new entries; other callers default to zero. */
+  ip_neighbor_flags_t flags;
+  bool is_na;
+  bool override;
+  /* Apply NO_FIB_ENTRY policy to existing dynamic entries as well. */
+  bool update_fib;
 } ip_neighbor_learn_t;
 
 

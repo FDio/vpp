@@ -40,10 +40,14 @@ static ip6_link_delegate_id_t ip6_nd_delegate_id;
 static ip6_nd_t *ip6_nd_pool;
 
 static_always_inline void
-ip6_nd_learn (u32 sw_if_index, const ip6_address_t *ip, const u8 *ethernet_address)
+ip6_nd_learn (u32 sw_if_index, const ip6_address_t *ip, const u8 *ethernet_address, bool is_na,
+	      u32 advertisement_flags)
 {
   ip_neighbor_learn_t learn = {
     .sw_if_index = sw_if_index,
+    .is_na = is_na,
+    .override = !!(advertisement_flags &
+                   clib_host_to_net_u32 (ICMP6_NEIGHBOR_ADVERTISEMENT_FLAG_OVERRIDE)),
     .ip = {
       .version = AF_IP6,
       .ip.ip6 = *ip,
@@ -52,33 +56,6 @@ ip6_nd_learn (u32 sw_if_index, const ip6_address_t *ip, const u8 *ethernet_addre
 
   mac_address_from_bytes (&learn.mac, ethernet_address);
   ip_neighbor_learn_dp (&learn);
-}
-
-/**
- * @brief Is the address local in the receiving interface's scope?
- *
- * True if the address matches a local (receive) entry in the interface's
- * IPv6 FIB, or in its interface-specific link-local table.
- */
-static_always_inline int
-ip6_nd_addr_is_local (u32 sw_if_index, const ip6_address_t *addr)
-{
-  fib_node_index_t fei = FIB_NODE_INDEX_INVALID;
-  u32 fib_index;
-
-  if (ip6_address_is_link_local_unicast (addr))
-    fib_index = ip6_ll_fib_get (sw_if_index);
-  else
-    fib_index = ip6_fib_table_get_index_for_sw_if_index (sw_if_index);
-
-  if (~0 != fib_index)
-    fei = ip6_fib_table_lookup_exact_match (fib_index, addr, 128);
-
-  if (FIB_NODE_INDEX_INVALID == fei)
-    return 0;
-
-  return (0 != (FIB_ENTRY_FLAG_LOCAL & (fib_entry_get_flags_for_source (fei, FIB_SOURCE_INTERFACE) |
-					fib_entry_get_flags_for_source (fei, FIB_SOURCE_IP6_ND))));
 }
 
 static_always_inline uword
@@ -188,7 +165,8 @@ icmp6_neighbor_solicitation_or_advertisement (vlib_main_t *vm, vlib_node_runtime
 		  if (PREDICT_FALSE (ip6_nd_addr_is_local (sw_if_index0, &h0->target_address)))
 		    n_target_local++;
 		  else
-		    ip6_nd_learn (sw_if_index0, &h0->target_address, o0->ethernet_address);
+		    ip6_nd_learn (sw_if_index0, &h0->target_address, o0->ethernet_address, true,
+				  h0->advertisement_flags);
 		}
 	      /* Check if this NA conflicts with an ongoing DAD */
 	      ip6_dad_na_received_dp (sw_if_index0, &h0->target_address);
@@ -275,7 +253,7 @@ icmp6_neighbor_solicitation_or_advertisement (vlib_main_t *vm, vlib_node_runtime
 	      /* Learn from a valid NS, but never learn one of our own addresses. */
 	      if (PREDICT_TRUE (error0 == ICMP6_ERROR_NONE && o0 != 0 && !ip6_sadd_unspecified) &&
 		  !ip6_nd_addr_is_local (sw_if_index0, &ip0->src_address))
-		ip6_nd_learn (sw_if_index0, &ip0->src_address, o0->ethernet_address);
+		ip6_nd_learn (sw_if_index0, &ip0->src_address, o0->ethernet_address, false, 0);
 	    }
 
 	  if (is_solicitation)

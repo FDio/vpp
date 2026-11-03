@@ -8,10 +8,34 @@
 #define __IP6_ND_INLINE_H__
 
 #include <vnet/ethernet/ethernet.h>
+#include <vnet/fib/ip6_fib.h>
 #include <vnet/ip/icmp46_packet.h>
 #include <vnet/ip/ip6.h>
+#include <vnet/ip/ip6_ll_table.h>
 #include <vnet/ip-neighbor/ip_neighbor_types.h>
 #include <vnet/ip6-nd/ip6_ra.h>
+
+/** Is the address a local receive entry in the receiving interface's scope? */
+static_always_inline int
+ip6_nd_addr_is_local (u32 sw_if_index, const ip6_address_t *addr)
+{
+  fib_node_index_t fei = FIB_NODE_INDEX_INVALID;
+  u32 fib_index;
+
+  if (ip6_address_is_link_local_unicast (addr))
+    fib_index = ip6_ll_fib_get (sw_if_index);
+  else
+    fib_index = ip6_fib_table_get_index_for_sw_if_index (sw_if_index);
+
+  if (~0 != fib_index)
+    fei = ip6_fib_table_lookup_exact_match (fib_index, addr, 128);
+
+  if (FIB_NODE_INDEX_INVALID == fei)
+    return 0;
+
+  return (0 != (FIB_ENTRY_FLAG_LOCAL & (fib_entry_get_flags_for_source (fei, FIB_SOURCE_INTERFACE) |
+					fib_entry_get_flags_for_source (fei, FIB_SOURCE_IP6_ND))));
+}
 
 typedef enum
 {
@@ -32,6 +56,7 @@ icmp6_send_neighbor_advertisement (
   vnet_sw_interface_t *sw_if;
   ethernet_interface_t *eth_if;
   ethernet_header_t *eth;
+  bool is_dad = ip6_address_is_unspecified (&ip6_h->src_address);
   int bogus_length;
 
   /* dst address is either source address or the all-nodes mcast addr */
@@ -57,8 +82,8 @@ icmp6_send_neighbor_advertisement (
     }
 
   icmp6_nsa->advertisement_flags =
-    clib_host_to_net_u32 (ICMP6_NEIGHBOR_ADVERTISEMENT_FLAG_SOLICITED |
-			  ICMP6_NEIGHBOR_ADVERTISEMENT_FLAG_OVERRIDE);
+    clib_host_to_net_u32 (ICMP6_NEIGHBOR_ADVERTISEMENT_FLAG_OVERRIDE |
+			  (is_dad ? 0 : ICMP6_NEIGHBOR_ADVERTISEMENT_FLAG_SOLICITED));
 
   /* if sending RAs is enabled, the "router" flag should be set,
    * otherwise, neighbors may believe we have changed from a router
@@ -76,7 +101,10 @@ icmp6_send_neighbor_advertisement (
    * interface MAC to SMAC */
   vlib_buffer_advance (b, -ethernet_buffer_header_size (b));
   eth = vlib_buffer_get_current (b);
-  clib_memcpy (eth->dst_address, eth->src_address, 6);
+  if (is_dad)
+    ip6_multicast_ethernet_address (eth->dst_address, IP6_MULTICAST_GROUP_ID_all_hosts);
+  else
+    clib_memcpy (eth->dst_address, eth->src_address, 6);
   if (eth_if)
     clib_memcpy (eth->src_address, &eth_if->address, 6);
 
