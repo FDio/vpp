@@ -14,6 +14,7 @@
 #include <vnet/fib/ip6_fib.h>
 #include <vnet/ip/ip6_link.h>
 #include <vnet/ip/ip6_ll_table.h>
+#include <vnet/ip/punt.h>
 
 /**
  * @file
@@ -26,18 +27,8 @@
 #define DEF_MAX_RADV_INTERVAL 200
 #define DEF_MIN_RADV_INTERVAL .75 * DEF_MAX_RADV_INTERVAL
 
-typedef struct ip6_nd_t_
-{
-  /* local information */
-  u32 sw_if_index;
-
-  /* stats */
-  u32 n_solicitations_rcvd;
-  u32 n_solicitations_dropped;
-} ip6_nd_t;
-
 static ip6_link_delegate_id_t ip6_nd_delegate_id;
-static ip6_nd_t *ip6_nd_pool;
+ip6_nd_main_t ip6_nd_main;
 
 static_always_inline void
 ip6_nd_learn (u32 sw_if_index, const ip6_address_t *ip, const u8 *ethernet_address, bool is_na,
@@ -62,6 +53,7 @@ static_always_inline uword
 icmp6_neighbor_solicitation_or_advertisement (vlib_main_t *vm, vlib_node_runtime_t *node,
 					      vlib_frame_t *frame, uword is_solicitation)
 {
+  ip6_nd_main_t *indm = &ip6_nd_main;
   ip6_main_t *im = &ip6_main;
   uword n_packets = frame->n_vectors;
   u32 *from, *to_next;
@@ -265,7 +257,8 @@ icmp6_neighbor_solicitation_or_advertisement (vlib_main_t *vm, vlib_node_runtime
 	    }
 	  else
 	    {
-	      next0 = 0;
+	      next0 = ICMP6_NEIGHBOR_ADVERTISEMENT_NEXT_PUNT;
+	      p0->punt_reason = indm->ip6nd_punt_reason[IP6_ND_PUNT_NA];
 	      error0 = error0 == ICMP6_ERROR_NONE ?
 		ICMP6_ERROR_NEIGHBOR_ADVERTISEMENTS_RX : error0;
 	      c_type = IP_NEIGHBOR_CTR_REPLY;
@@ -324,6 +317,7 @@ static void
 ip6_nd_link_enable (u32 sw_if_index)
 {
   const ethernet_interface_t *eth;
+  ip6_nd_main_t *i6ndm = &ip6_nd_main;
   ip6_nd_t *ind;
 
   eth = ip6_nd_get_eth_itf (sw_if_index);
@@ -331,25 +325,24 @@ ip6_nd_link_enable (u32 sw_if_index)
   if (NULL == eth)
     return;
 
-  ASSERT (INDEX_INVALID == ip6_link_delegate_get (sw_if_index,
-						  ip6_nd_delegate_id));
+  ASSERT (INDEX_INVALID == ip6_link_delegate_get (sw_if_index, ip6_nd_delegate_id));
 
-  pool_get_zero (ip6_nd_pool, ind);
+  pool_get_zero (i6ndm->ip6_nd_pool, ind);
 
   ind->sw_if_index = sw_if_index;
 
-  ip6_link_delegate_update (sw_if_index, ip6_nd_delegate_id,
-			    ind - ip6_nd_pool);
+  ip6_link_delegate_update (sw_if_index, ip6_nd_delegate_id, ind - i6ndm->ip6_nd_pool);
 }
 
 static void
 ip6_nd_delegate_disable (index_t indi)
 {
+  ip6_nd_main_t *i6ndm = &ip6_nd_main;
   ip6_nd_t *ind;
 
-  ind = pool_elt_at_index (ip6_nd_pool, indi);
+  ind = pool_elt_at_index (i6ndm->ip6_nd_pool, indi);
 
-  pool_put (ip6_nd_pool, ind);
+  pool_put (i6ndm->ip6_nd_pool, ind);
 }
 
 static uword
@@ -396,9 +389,10 @@ VLIB_REGISTER_NODE (ip6_icmp_neighbor_advertisement_node,static) =
 
   .format_trace = format_icmp6_input_trace,
 
-  .n_next_nodes = 1,
+  .n_next_nodes = ICMP6_NEIGHBOR_ADVERTISEMENT_N_NEXT,
   .next_nodes = {
-    [0] = "ip6-punt",
+    [ICMP6_NEIGHBOR_ADVERTISEMENT_NEXT_DROP] = "ip6-drop",
+    [ICMP6_NEIGHBOR_ADVERTISEMENT_NEXT_PUNT] = "punt-dispatch",
   },
 };
 
@@ -439,14 +433,42 @@ const static ip6_link_delegate_vft_t ip6_nd_delegate_vft = {
 };
 
 static clib_error_t *
-ip6_nd_init (vlib_main_t * vm)
+ip6_nd_init (vlib_main_t *vm)
 {
+  ip6_nd_main_t *i6ndm = &ip6_nd_main;
+  clib_error_t *error;
+  punt_reg_t pr = {
+    .type = PUNT_TYPE_EXCEPTION,
+    .punt = {
+      .exception = {
+	.reason = PUNT_N_REASONS,
+      },
+    },
+  };
+
+  if ((error = vlib_call_init_function (vm, ip_punt_init)))
+    return error;
+
+  i6ndm->ip6_nd_pool = NULL;
+
   icmp6_register_type (vm, ICMP6_neighbor_solicitation,
 		       ip6_icmp_neighbor_solicitation_node.index);
   icmp6_register_type (vm, ICMP6_neighbor_advertisement,
 		       ip6_icmp_neighbor_advertisement_node.index);
 
   ip_neighbor_register (AF_IP6, &ip6_nd_impl_vft);
+
+  i6ndm->i6nd_punt_client = vlib_punt_client_register ("ip6-nd");
+  if (vlib_punt_reason_alloc (i6ndm->i6nd_punt_client, "ip6-nd-neigh-adv", NULL, NULL,
+			      &i6ndm->ip6nd_punt_reason[IP6_ND_PUNT_NA],
+			      VNET_PUNT_REASON_F_IP6_PACKET, format_vnet_punt_reason_flags))
+    return clib_error_return (0, "failed to allocate punt reason for NA");
+
+  /* Punt NAs by default while allowing users to switch to drop via:
+   *   set punt del reason ip6-nd-neigh-adv */
+  pr.punt.exception.reason = i6ndm->ip6nd_punt_reason[IP6_ND_PUNT_NA];
+  if ((error = vnet_punt_add_del (vm, &pr, 1)))
+    return error;
 
   ip6_nd_delegate_id = ip6_link_delegate_register (&ip6_nd_delegate_vft);
 
