@@ -14,6 +14,7 @@
 #include <vnet/ip-neighbor/ip_neighbor_dp.h>
 #include <vnet/ip6-nd/ip6_nd_inline.h>
 #include <vnet/fib/ip6_fib.h>
+#include <vnet/ip/ip6_forward.h>
 #include <vnet/ip/ip6_ll_table.h>
 
 #include <vppinfra/error.h>
@@ -102,151 +103,421 @@ format_ip6_nd_proxy_trace (u8 *s, va_list *args)
   return s;
 }
 
-static_always_inline void
-ip6_nd_proxy_unicast (vlib_main_t *vm, vlib_node_runtime_t *node,
-		      vlib_buffer_t *b0, ip6_header_t *ip6, u32 *next0)
+typedef struct
 {
-  if (PREDICT_FALSE (ip6->protocol == IP_PROTOCOL_ICMP6))
+  icmp6_neighbor_solicitation_or_advertisement_header_t header;
+  icmp6_neighbor_discovery_ethernet_link_layer_address_option_t ll;
+  u32 ll_offset;
+} ip6_nd_proxy_packet_t;
+
+/* Options may cross buffer boundaries; offsets are relative to the IPv6 header. */
+static bool
+ip6_nd_proxy_buffer_access (vlib_main_t *vm, vlib_buffer_t *b, u32 offset, void *data, u32 length,
+			    bool write)
+{
+  u8 *bytes = data;
+
+  while (length)
     {
-      icmp46_header_t *icmp0;
-      icmp6_type_t type0;
-
-      icmp0 = ip6_next_header (ip6);
-      type0 = icmp0->type;
-      if (type0 == ICMP6_neighbor_solicitation ||
-	  type0 == ICMP6_neighbor_advertisement)
+      if (offset < b->current_length)
 	{
-	  icmp6_neighbor_solicitation_or_advertisement_header_t *icmp6_nsa;
-	  icmp6_neighbor_discovery_ethernet_link_layer_address_option_t
-	    *icmp6_nd_ell_addr;
-	  u32 sw_if_index0;
-
-	  icmp6_nsa = (void *) icmp0;
-	  icmp6_nd_ell_addr = (void *) (icmp6_nsa + 1);
-
-	  sw_if_index0 = vnet_buffer (b0)->sw_if_index[VLIB_RX];
-
-	  /* unicast neighbor solicitation */
-	  fib_node_index_t fei;
-	  u32 fib_index;
-
-	  fib_index = ip6_fib_table_get_index_for_sw_if_index (sw_if_index0);
-
-	  if (~0 == fib_index)
-	    {
-	      *next0 = ICMP6_NEIGHBOR_SOLICITATION_NEXT_DROP;
-	    }
+	  u32 n = clib_min (length, b->current_length - offset);
+	  u8 *packet = (u8 *) vlib_buffer_get_current (b) + offset;
+	  if (write)
+	    clib_memcpy_fast (packet, bytes, n);
 	  else
-	    {
-	      if (ip6_address_is_link_local_unicast (&ip6->dst_address))
-		{
-		  fei = ip6_fib_table_lookup_exact_match (
-		    ip6_ll_fib_get (sw_if_index0), &ip6->dst_address, 128);
-		}
-	      else
-		{
-		  fei = ip6_fib_table_lookup_exact_match (
-		    fib_index, &ip6->dst_address, 128);
-		}
+	    clib_memcpy_fast (bytes, packet, n);
+	  bytes += n;
+	  length -= n;
+	  offset += n;
+	  if (!length)
+	    return true;
+	}
+      offset -= b->current_length;
+      if (!(b->flags & VLIB_BUFFER_NEXT_PRESENT))
+	return false;
+      b = vlib_get_buffer (vm, b->next_buffer);
+    }
+  return true;
+}
 
-	      if (FIB_NODE_INDEX_INVALID != fei)
-		{
-		  *next0 = ICMP6_NEIGHBOR_SOLICITATION_NEXT_REPLY;
-		  icmp6_send_neighbor_advertisement (
-		    vm, b0, ip6, icmp6_nsa, icmp6_nd_ell_addr, sw_if_index0);
-		}
-	    }
-	  if (b0->flags & VLIB_BUFFER_IS_TRACED)
+/* The mirror runs before ip6-local and ip6-icmp-input validation. */
+static bool
+ip6_nd_proxy_parse (vlib_main_t *vm, vlib_buffer_t *b, ip6_header_t *ip6, ip6_nd_proxy_packet_t *nd,
+		    bool is_ns)
+{
+  u32 payload = clib_net_to_host_u16 (ip6->payload_length);
+  u32 offset = sizeof (*ip6) + sizeof (nd->header);
+  u32 end = sizeof (*ip6) + payload;
+  u8 ll_type = is_ns ? ICMP6_NEIGHBOR_DISCOVERY_OPTION_source_link_layer_address :
+		       ICMP6_NEIGHBOR_DISCOVERY_OPTION_target_link_layer_address;
+  bool unspecified = ip6_address_is_unspecified (&ip6->src_address);
+  int bogus_length;
+
+  if (payload < sizeof (nd->header) || end > vlib_buffer_length_in_chain (vm, b) ||
+      ip6->hop_limit != 255 || ip6_address_is_multicast (&ip6->src_address) ||
+      (!is_ns && unspecified) ||
+      !ip6_nd_proxy_buffer_access (vm, b, sizeof (*ip6), &nd->header, sizeof (nd->header), false))
+    return false;
+  if (nd->header.icmp.code || ip6_address_is_unspecified (&nd->header.target_address) ||
+      ip6_address_is_multicast (&nd->header.target_address))
+    return false;
+  if (is_ns)
+    {
+      if (unspecified && !ip6_is_solicited_node_multicast_address (&ip6->dst_address))
+	return false;
+      if (ip6_address_is_multicast (&ip6->dst_address) &&
+	  (!ip6_is_solicited_node_multicast_address (&ip6->dst_address) ||
+	   (ip6->dst_address.as_u32[3] & clib_host_to_net_u32 (0x00ffffff)) !=
+	     (nd->header.target_address.as_u32[3] & clib_host_to_net_u32 (0x00ffffff))))
+	return false;
+    }
+  else if (ip6_address_is_multicast (&ip6->dst_address) &&
+	   (nd->header.advertisement_flags &
+	    clib_host_to_net_u32 (ICMP6_NEIGHBOR_ADVERTISEMENT_FLAG_SOLICITED)))
+    return false;
+  if (ip6_tcp_udp_icmp_compute_checksum (vm, b, ip6, &bogus_length) || bogus_length)
+    return false;
+
+  while (offset < end)
+    {
+      icmp6_neighbor_discovery_option_header_t option;
+      u32 length;
+
+      if (end - offset < sizeof (option) ||
+	  !ip6_nd_proxy_buffer_access (vm, b, offset, &option, sizeof (option), false))
+	return false;
+      length = (u32) option.n_data_u64s * 8;
+      if (!length || length > end - offset)
+	return false;
+      if (option.type == ll_type)
+	{
+	  if (length != sizeof (nd->ll) || (is_ns && unspecified))
+	    return false;
+	  if (!nd->ll_offset)
 	    {
-	      vnet_ip6_nd_proxy_trace_t *t;
-	      t = vlib_add_trace (vm, node, b0, sizeof (t[0]));
-	      t->sw_if_index = sw_if_index0;
-	      t->is_multicast = 0;
+	      nd->ll_offset = offset;
+	      if (!ip6_nd_proxy_buffer_access (vm, b, offset, &nd->ll, sizeof (nd->ll), false))
+		return false;
 	    }
 	}
+      offset += length;
+    }
+  return true;
+}
+
+/* Only independent attachment can authorize a new adjacency FIB entry. */
+static bool
+ip6_nd_proxy_na_is_attached (u32 sw_if_index, const ip6_address_t *addr)
+{
+  u32 fib_index = ip6_fib_table_get_index_for_sw_if_index (sw_if_index);
+  fib_node_index_t fei;
+  fib_source_t source;
+  fib_entry_flag_t flags;
+  u32 resolved;
+  const vnet_sw_interface_t *si;
+
+  if (ip6_address_is_link_local_unicast (addr))
+    return true;
+  if (fib_index == ~0)
+    return false;
+  fei = ip6_fib_table_lookup (fib_index, addr, 128);
+  if (fei == FIB_NODE_INDEX_INVALID)
+    return false;
+  source = fib_entry_get_best_source (fei);
+  /* Our own ADJ entry is not attachment evidence; inspect its cover. */
+  if (source == FIB_SOURCE_ADJ &&
+      fib_entry_get_resolving_interface_for_source (fei, source) == sw_if_index)
+    {
+      const fib_prefix_t *prefix = fib_entry_get_prefix (fei);
+      if (!prefix->fp_len)
+	return false;
+      fei = ip6_fib_table_lookup (fib_index, addr, prefix->fp_len - 1);
+      if (fei == FIB_NODE_INDEX_INVALID)
+	return false;
+      source = fib_entry_get_best_source (fei);
+    }
+  flags = fib_entry_get_flags_for_source (fei, source);
+  if (source == FIB_SOURCE_ADJ || (flags & FIB_ENTRY_FLAG_LOCAL) ||
+      (!(flags & (FIB_ENTRY_FLAG_ATTACHED | FIB_ENTRY_FLAG_CONNECTED)) &&
+       source != FIB_SOURCE_IP6_ND_PROXY))
+    return false;
+  resolved = fib_entry_get_resolving_interface_for_source (fei, source);
+  si = vnet_get_sw_interface (vnet_get_main (), sw_if_index);
+  return resolved == sw_if_index || ((si->flags & VNET_SW_INTERFACE_FLAG_UNNUMBERED) &&
+				     si->unnumbered_sw_if_index == resolved);
+}
+
+static void
+ip6_nd_proxy_na_learn (u32 sw_if_index, const ip6_nd_proxy_packet_t *na)
+{
+  ip_neighbor_learn_t learn = {
+    .sw_if_index = sw_if_index,
+    .ip = { .version = AF_IP6, .ip.ip6 = na->header.target_address },
+    .is_na = true,
+    .update_fib = true,
+    .override = !!(na->header.advertisement_flags &
+		   clib_host_to_net_u32 (ICMP6_NEIGHBOR_ADVERTISEMENT_FLAG_OVERRIDE)),
+  };
+
+  if (!na->ll_offset || ip6_nd_addr_is_local (sw_if_index, &na->header.target_address))
+    return;
+  if (!ip6_nd_proxy_na_is_attached (sw_if_index, &na->header.target_address))
+    learn.flags = IP_NEIGHBOR_FLAG_NO_FIB_ENTRY;
+  mac_address_from_bytes (&learn.mac, na->ll.ethernet_address);
+  ip_neighbor_learn_dp (&learn);
+}
+
+static void
+ip6_nd_proxy_ns_learn (u32 sw_if_index, const ip6_header_t *ip6, const ip6_nd_proxy_packet_t *nd)
+{
+  ip_neighbor_learn_t learn = {
+    .sw_if_index = sw_if_index,
+    .ip = { .version = AF_IP6, .ip.ip6 = ip6->src_address },
+    .update_fib = true,
+  };
+
+  if (!nd->ll_offset || ip6_address_is_unspecified (&ip6->src_address) ||
+      (ip6_address_is_link_local_unicast (&ip6->src_address) &&
+       ip6_nd_addr_is_local (sw_if_index, &ip6->src_address)))
+    return;
+  /* The host may share our global address; keep that mapping cache-only. */
+  if (!ip6_nd_proxy_na_is_attached (sw_if_index, &ip6->src_address))
+    learn.flags = IP_NEIGHBOR_FLAG_NO_FIB_ENTRY;
+  mac_address_from_bytes (&learn.mac, nd->ll.ethernet_address);
+  ip_neighbor_learn_dp (&learn);
+}
+
+/* Construct a fresh NA: request options may be absent or span buffer chains. */
+static bool
+ip6_nd_proxy_ns_reply (vlib_main_t *vm, vlib_buffer_t *b, ip6_header_t *ip6,
+		       const ip6_nd_proxy_packet_t *nd, u32 sw_if_index)
+{
+  const ethernet_interface_t *eth_if = ethernet_get_interface (
+    &ethernet_main, vnet_get_sup_hw_interface (vnet_get_main (), sw_if_index)->hw_if_index);
+  icmp6_neighbor_solicitation_or_advertisement_header_t *header = ip6_next_header (ip6);
+  icmp6_neighbor_discovery_ethernet_link_layer_address_option_t *ll = (void *) (header + 1);
+  ethernet_header_t *eth;
+  u32 length = sizeof (*ip6) + sizeof (*header) + sizeof (*ll);
+  int bogus_length;
+
+  if (!eth_if || ip6_address_is_unspecified (&ip6->src_address) ||
+      length > b->current_length + vlib_buffer_space_left_at_end (vm, b))
+    return false;
+  if (b->flags & VLIB_BUFFER_NEXT_PRESENT)
+    {
+      vlib_buffer_free_one (vm, b->next_buffer);
+      b->flags &= ~VLIB_BUFFER_NEXT_PRESENT;
+    }
+  b->current_length = length;
+  b->total_length_not_including_first_buffer = 0;
+  b->flags &= ~(VLIB_BUFFER_TOTAL_LENGTH_VALID | VNET_BUFFER_F_L4_CHECKSUM_COMPUTED |
+		VNET_BUFFER_F_L4_CHECKSUM_CORRECT);
+  *header = nd->header;
+  clib_memset (ll, 0, sizeof (*ll));
+  ll->header.type = ICMP6_NEIGHBOR_DISCOVERY_OPTION_target_link_layer_address;
+  ll->header.n_data_u64s = sizeof (*ll) / 8;
+  mac_address_to_bytes (&eth_if->address.mac, ll->ethernet_address);
+  ip6->dst_address = ip6->src_address;
+  ip6->src_address = nd->header.target_address;
+  ip6->hop_limit = 255;
+  ip6->payload_length = clib_host_to_net_u16 (sizeof (*header) + sizeof (*ll));
+  header->icmp.type = ICMP6_neighbor_advertisement;
+  header->advertisement_flags = clib_host_to_net_u32 (ICMP6_NEIGHBOR_ADVERTISEMENT_FLAG_SOLICITED);
+  if (ip6_nd_addr_is_local (sw_if_index, &nd->header.target_address))
+    header->advertisement_flags |=
+      clib_host_to_net_u32 (ICMP6_NEIGHBOR_ADVERTISEMENT_FLAG_OVERRIDE);
+  if (ip6_ra_adv_enabled (sw_if_index))
+    header->advertisement_flags |= clib_host_to_net_u32 (ICMP6_NEIGHBOR_ADVERTISEMENT_FLAG_ROUTER);
+  header->icmp.checksum = 0;
+  header->icmp.checksum = ip6_tcp_udp_icmp_compute_checksum (vm, b, ip6, &bogus_length);
+  ASSERT (!bogus_length);
+  vlib_buffer_advance (b, -ethernet_buffer_header_size (b));
+  eth = vlib_buffer_get_current (b);
+  clib_memcpy_fast (eth->dst_address, eth->src_address, sizeof (eth->dst_address));
+  mac_address_to_bytes (&eth_if->address.mac, eth->src_address);
+  vnet_buffer (b)->sw_if_index[VLIB_TX] = sw_if_index;
+  vnet_buffer (b)->sw_if_index[VLIB_RX] = vnet_get_main ()->local_interface_sw_if_index;
+  vlib_increment_simple_counter (&ip_neighbor_counters[AF_IP6].ipnc[VLIB_TX][IP_NEIGHBOR_CTR_REPLY],
+				 vm->thread_index, sw_if_index, 1);
+  return true;
+}
+
+/* Local delivery remains ordinary ND; Ethernet relay must stay at Hop Limit 255. */
+static void
+ip6_nd_proxy_na_forward (vlib_main_t *vm, vlib_buffer_t *b, ip6_header_t *ip6, u32 sw_if_index,
+			 u32 *next)
+{
+  const load_balance_t *lb;
+  const dpo_id_t *dpo;
+  const ip_adjacency_t *adj;
+  const ethernet_interface_t *eth;
+  u32 lbi, hash;
+  u32 fib_index;
+  u32 offset = sizeof (*ip6) + sizeof (icmp6_neighbor_solicitation_or_advertisement_header_t);
+  u32 end = sizeof (*ip6) + clib_net_to_host_u16 (ip6->payload_length);
+  u16 checksum = 0;
+  int bogus_length;
+
+  ip_lookup_set_buffer_fib_index (ip6_main.fib_index_by_sw_if_index, b);
+  fib_index = ip6_address_is_link_local_unicast (&ip6->dst_address) ? ip6_ll_fib_get (sw_if_index) :
+								      vnet_buffer (b)->ip.fib_index;
+  if (fib_index == ~0)
+    goto drop;
+  lbi = ip6_fib_table_fwding_lookup (fib_index, &ip6->dst_address);
+  lb = load_balance_get (lbi);
+  hash = lb->lb_n_buckets == 1 ? 0 : ip6_compute_flow_hash (ip6, lb->lb_hash_config);
+  dpo = load_balance_get_fwd_bucket (lb, hash & lb->lb_n_buckets_minus_1);
+  if (dpo->dpoi_type == DPO_RECEIVE || dpo->dpoi_type == DPO_DROP || dpo->dpoi_type == DPO_PUNT)
+    return;
+  if (dpo->dpoi_type != DPO_ADJACENCY && dpo->dpoi_type != DPO_ADJACENCY_INCOMPLETE)
+    goto drop;
+  adj = adj_get (dpo->dpoi_index);
+  if (adj->rewrite_header.sw_if_index == sw_if_index)
+    {
+      *next = ICMP6_NEIGHBOR_SOLICITATION_NEXT_DROP;
+      return;
+    }
+  eth = ethernet_get_interface (
+    &ethernet_main,
+    vnet_get_sup_hw_interface (vnet_get_main (), adj->rewrite_header.sw_if_index)->hw_if_index);
+  if (!eth)
+    goto drop;
+  while (offset < end)
+    {
+      icmp6_neighbor_discovery_option_header_t option;
+      if (!ip6_nd_proxy_buffer_access (vm, b, offset, &option, sizeof (option), false))
+	goto drop;
+      if (option.type == ICMP6_NEIGHBOR_DISCOVERY_OPTION_target_link_layer_address &&
+	  !ip6_nd_proxy_buffer_access (
+	    vm, b,
+	    offset +
+	      STRUCT_OFFSET_OF (icmp6_neighbor_discovery_ethernet_link_layer_address_option_t,
+				ethernet_address),
+	    (void *) &eth->address.mac, sizeof (eth->address.mac), true))
+	goto drop;
+      offset += (u32) option.n_data_u64s * 8;
+    }
+  if (!ip6_nd_proxy_buffer_access (vm, b,
+				   sizeof (*ip6) + STRUCT_OFFSET_OF (icmp46_header_t, checksum),
+				   &checksum, sizeof (checksum), true))
+    goto drop;
+  checksum = ip6_tcp_udp_icmp_compute_checksum (vm, b, ip6, &bogus_length);
+  if (bogus_length || !ip6_nd_proxy_buffer_access (
+			vm, b, sizeof (*ip6) + STRUCT_OFFSET_OF (icmp46_header_t, checksum),
+			&checksum, sizeof (checksum), true))
+    goto drop;
+  b->flags |= VNET_BUFFER_F_LOCALLY_ORIGINATED;
+  b->flags &= ~(VNET_BUFFER_F_L4_CHECKSUM_COMPUTED | VNET_BUFFER_F_L4_CHECKSUM_CORRECT);
+  return;
+
+drop:
+  *next = ICMP6_NEIGHBOR_SOLICITATION_NEXT_DROP;
+}
+
+static fib_node_index_t
+ip6_nd_proxy_unicast_lookup (u32 sw_if_index, const ip6_header_t *ip6, u32 *next)
+{
+  u32 fib_index = ip6_fib_table_get_index_for_sw_if_index (sw_if_index);
+
+  if (fib_index == ~0)
+    {
+      *next = ICMP6_NEIGHBOR_SOLICITATION_NEXT_DROP;
+      return FIB_NODE_INDEX_INVALID;
+    }
+  if (ip6_address_is_link_local_unicast (&ip6->dst_address))
+    fib_index = ip6_ll_fib_get (sw_if_index);
+  return fib_index == ~0 ? FIB_NODE_INDEX_INVALID :
+			   ip6_fib_table_lookup_exact_match (fib_index, &ip6->dst_address, 128);
+}
+
+static_always_inline void
+ip6_nd_proxy_unicast (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_buffer_t *b0,
+		      ip6_header_t *ip6, u32 *next0)
+{
+  ip6_nd_proxy_packet_t na = { 0 };
+  u32 sw_if_index0 = vnet_buffer (b0)->sw_if_index[VLIB_RX];
+  u8 type0;
+
+  if (ip6->protocol != IP_PROTOCOL_ICMP6)
+    return;
+  if (!ip6_nd_proxy_buffer_access (vm, b0, sizeof (*ip6), &type0, sizeof (type0), false))
+    {
+      *next0 = ICMP6_NEIGHBOR_SOLICITATION_NEXT_DROP;
+      return;
+    }
+  if (type0 != ICMP6_neighbor_solicitation && type0 != ICMP6_neighbor_advertisement)
+    return;
+  if (!ip6_nd_proxy_parse (vm, b0, ip6, &na, type0 == ICMP6_neighbor_solicitation))
+    {
+      *next0 = ICMP6_NEIGHBOR_SOLICITATION_NEXT_DROP;
+      return;
+    }
+  if (ip6_nd_proxy_unicast_lookup (sw_if_index0, ip6, next0) != FIB_NODE_INDEX_INVALID)
+    {
+      if (type0 == ICMP6_neighbor_solicitation)
+	{
+	  ip6_nd_proxy_ns_learn (sw_if_index0, ip6, &na);
+	  *next0 = ip6_nd_proxy_ns_reply (vm, b0, ip6, &na, sw_if_index0) ?
+		     ICMP6_NEIGHBOR_SOLICITATION_NEXT_REPLY :
+		     ICMP6_NEIGHBOR_SOLICITATION_NEXT_DROP;
+	}
+      else
+	{
+	  ip6_nd_proxy_na_learn (sw_if_index0, &na);
+	  ip6_nd_proxy_na_forward (vm, b0, ip6, sw_if_index0, next0);
+	}
+    }
+  if (b0->flags & VLIB_BUFFER_IS_TRACED)
+    {
+      vnet_ip6_nd_proxy_trace_t *t = vlib_add_trace (vm, node, b0, sizeof (*t));
+      t->sw_if_index = sw_if_index0;
+      t->is_multicast = 0;
     }
 }
 
 static_always_inline void
-ip6_nd_proxy_multicast (vlib_main_t *vm, vlib_node_runtime_t *node,
-			vlib_buffer_t *b0, ip6_header_t *ip6, u32 *next0)
+ip6_nd_proxy_multicast (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_buffer_t *b0,
+			ip6_header_t *ip6, u32 *next0)
 {
-  if (PREDICT_FALSE (ip6->protocol == IP_PROTOCOL_ICMP6))
+  ip6_nd_proxy_packet_t nd = { 0 };
+  u32 sw_if_index = vnet_buffer (b0)->sw_if_index[VLIB_RX];
+  u8 type;
+
+  if (ip6->protocol != IP_PROTOCOL_ICMP6)
+    return;
+  if (!ip6_nd_proxy_buffer_access (vm, b0, sizeof (*ip6), &type, sizeof (type), false))
+    goto drop;
+  if (type != ICMP6_neighbor_solicitation && type != ICMP6_neighbor_advertisement)
+    return;
+  if (!ip6_nd_proxy_parse (vm, b0, ip6, &nd, type == ICMP6_neighbor_solicitation))
+    goto drop;
+  if (nd.ll_offset && !ip6_address_is_unspecified (&ip6->src_address) &&
+      !ip6_address_is_link_local_unicast (&ip6->src_address))
     {
-      icmp46_header_t *icmp0;
-      icmp6_type_t type0;
-
-      icmp0 = ip6_next_header (ip6);
-      type0 = icmp0->type;
-      if (type0 == ICMP6_neighbor_solicitation ||
-	  type0 == ICMP6_neighbor_advertisement)
+      if (type == ICMP6_neighbor_solicitation)
 	{
-	  icmp6_neighbor_solicitation_or_advertisement_header_t *icmp6_nsa;
-	  icmp6_neighbor_discovery_ethernet_link_layer_address_option_t
-	    *icmp6_nd_ell_addr;
-	  u32 sw_if_index0;
-
-	  icmp6_nsa = (void *) icmp0;
-	  icmp6_nd_ell_addr = (void *) (icmp6_nsa + 1);
-
-	  sw_if_index0 = vnet_buffer (b0)->sw_if_index[VLIB_RX];
-	  if (type0 == ICMP6_neighbor_solicitation)
-	    {
-	      if (
-		(icmp6_nd_ell_addr->header.type ==
-		 ICMP6_NEIGHBOR_DISCOVERY_OPTION_source_link_layer_address) &&
-		(!ip6_address_is_unspecified (&ip6->src_address)) &&
-		(!ip6_address_is_link_local_unicast (&ip6->src_address)))
-		{
-		  ip_neighbor_learn_t learn = { .sw_if_index = sw_if_index0,
-						.ip = {
-						  .version = AF_IP6,
-						  .ip.ip6 = ip6->src_address,
-						} };
-		  clib_memcpy (&learn.mac, icmp6_nd_ell_addr->ethernet_address,
-			       sizeof (learn.mac));
-		  ip_neighbor_learn_dp (&learn);
-
-		  *next0 = ICMP6_NEIGHBOR_SOLICITATION_NEXT_REPLY;
-		  icmp6_send_neighbor_advertisement (
-		    vm, b0, ip6, icmp6_nsa, icmp6_nd_ell_addr, sw_if_index0);
-		}
-	    }
-	  else // type0 = ICMP6_neighbor_advertisement
-	    {
-	      icmp6_neighbor_solicitation_or_advertisement_header_t
-		*icmp6_nsa = (void *) icmp0;
-	      icmp6_neighbor_discovery_ethernet_link_layer_address_option_t
-		*icmp6_nd_ell_addr = (void *) (icmp6_nsa + 1);
-	      if (
-		(icmp6_nd_ell_addr->header.type ==
-		 ICMP6_NEIGHBOR_DISCOVERY_OPTION_target_link_layer_address) &&
-		(!ip6_address_is_unspecified (&ip6->src_address)) &&
-		(!ip6_address_is_link_local_unicast (&ip6->src_address)))
-		{
-		  ip_neighbor_learn_t learn = { .sw_if_index = sw_if_index0,
-						.ip = {
-						  .version = AF_IP6,
-						  .ip.ip6 =
-						    icmp6_nsa->target_address,
-						} };
-		  clib_memcpy (&learn.mac, icmp6_nd_ell_addr->ethernet_address,
-			       sizeof (learn.mac));
-		  ip_neighbor_learn_dp (&learn);
-
-		  *next0 = ICMP6_NEIGHBOR_SOLICITATION_NEXT_DROP;
-		}
-	    }
-
-	  if (b0->flags & VLIB_BUFFER_IS_TRACED)
-	    {
-	      vnet_ip6_nd_proxy_trace_t *t;
-	      t = vlib_add_trace (vm, node, b0, sizeof (t[0]));
-	      t->sw_if_index = sw_if_index0;
-	      t->is_multicast = 1;
-	    }
+	  ip6_nd_proxy_ns_learn (sw_if_index, ip6, &nd);
+	  *next0 = ip6_nd_proxy_ns_reply (vm, b0, ip6, &nd, sw_if_index) ?
+		     ICMP6_NEIGHBOR_SOLICITATION_NEXT_REPLY :
+		     ICMP6_NEIGHBOR_SOLICITATION_NEXT_DROP;
+	}
+      else
+	{
+	  ip6_nd_proxy_na_learn (sw_if_index, &nd);
+	  *next0 = ICMP6_NEIGHBOR_SOLICITATION_NEXT_DROP;
 	}
     }
+  if (b0->flags & VLIB_BUFFER_IS_TRACED)
+    {
+      vnet_ip6_nd_proxy_trace_t *t = vlib_add_trace (vm, node, b0, sizeof (*t));
+      t->sw_if_index = sw_if_index;
+      t->is_multicast = 1;
+    }
+  return;
+
+drop:
+  *next0 = ICMP6_NEIGHBOR_SOLICITATION_NEXT_DROP;
 }
 
 static_always_inline uword

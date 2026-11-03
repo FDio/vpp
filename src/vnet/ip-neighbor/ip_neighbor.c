@@ -785,8 +785,41 @@ ip_neighbor_update (vnet_main_t * vnm, adj_index_t ai)
 void
 ip_neighbor_learn (const ip_neighbor_learn_t * l)
 {
-  ip_neighbor_add (&l->ip, &l->mac, l->sw_if_index,
-		   IP_NEIGHBOR_FLAG_DYNAMIC, NULL);
+  const ip_neighbor_key_t key = {
+    .ipnk_ip = l->ip,
+    .ipnk_sw_if_index = l->sw_if_index,
+  };
+  ip_neighbor_t *ipn = ip_neighbor_db_find (&key);
+
+  if (l->is_na && !l->override)
+    {
+      /* RFC 4861 section 7.2.5: O=0 cannot replace a resolved MAC. */
+      if (ipn && mac_address_cmp (&ipn->ipn_mac, &l->mac))
+	return;
+    }
+  if (ip_neighbor_add (&l->ip, &l->mac, l->sw_if_index, IP_NEIGHBOR_FLAG_DYNAMIC | l->flags,
+		       NULL) ||
+      !l->update_fib)
+    return;
+  ipn = ip_neighbor_db_find (&key);
+  if (ipn && ip_neighbor_is_dynamic (ipn) &&
+      ((ipn->ipn_flags ^ l->flags) & IP_NEIGHBOR_FLAG_NO_FIB_ENTRY))
+    {
+      u32 fib_index = fib_table_get_index_for_sw_if_index (
+	ip_address_family_to_fib_proto (ip_addr_version (&l->ip)), l->sw_if_index);
+
+      if (l->flags & IP_NEIGHBOR_FLAG_NO_FIB_ENTRY)
+	{
+	  ip_neighbor_adj_fib_remove (ipn, fib_index);
+	  ipn->ipn_fib_entry_index = FIB_NODE_INDEX_INVALID;
+	  ipn->ipn_flags |= IP_NEIGHBOR_FLAG_NO_FIB_ENTRY;
+	}
+      else
+	{
+	  ipn->ipn_flags &= ~IP_NEIGHBOR_FLAG_NO_FIB_ENTRY;
+	  ip_neighbor_adj_fib_add (ipn, fib_index);
+	}
+    }
 }
 
 static clib_error_t *
@@ -1524,7 +1557,9 @@ ip_neighbor_walk_table_bind (index_t ipni, void *arg)
 
   ipn = ip_neighbor_get (ipni);
   ip_neighbor_adj_fib_remove (ipn, ctx->old_fib_index);
-  ip_neighbor_adj_fib_add (ipn, ctx->new_fib_index);
+  ipn->ipn_fib_entry_index = FIB_NODE_INDEX_INVALID;
+  if (!(ipn->ipn_flags & IP_NEIGHBOR_FLAG_NO_FIB_ENTRY))
+    ip_neighbor_adj_fib_add (ipn, ctx->new_fib_index);
 
   return (WALK_CONTINUE);
 }
