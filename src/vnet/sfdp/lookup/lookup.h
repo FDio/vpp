@@ -13,7 +13,16 @@
   _ (COLLISION, "hash add collision")                                                              \
   _ (CON_DROP, "handoff drop")                                                                     \
   _ (TABLE_OVERFLOW, "table overflow")                                                             \
-  _ (PRE_FILTERED, "pre-filter refused session creation")
+  _ (PRE_FILTERED, "pre-filter refused session creation")                                          \
+  _ (FIRST_PACKET_NON_TCP, "first packet non-tcp")                                                 \
+  _ (FIRST_PACKET_TCP_SYN, "first packet tcp syn")                                                 \
+  _ (FIRST_PACKET_TCP_SYN_ACK, "first packet tcp syn-ack")                                         \
+  _ (FIRST_PACKET_TCP_FIN, "first packet tcp fin")                                                 \
+  _ (FIRST_PACKET_TCP_FIN_ACK, "first packet tcp fin-ack")                                         \
+  _ (FIRST_PACKET_TCP_RST, "first packet tcp rst")                                                 \
+  _ (FIRST_PACKET_TCP_RST_ACK, "first packet tcp rst-ack")                                         \
+  _ (FIRST_PACKET_TCP_ACK, "first packet tcp ack")                                                 \
+  _ (FIRST_PACKET_TCP_OTHER, "first packet tcp other")
 
 typedef enum
 {
