@@ -31,7 +31,8 @@ extern vlib_log_class_t lcp_itf_pair_logger;
 
 #define foreach_lcp_itf_pair_flag                                                                  \
   _ (STALE, 0, "stale")                                                                            \
-  _ (FLUSH_PATHS, 1, "flush-paths")
+  _ (FLUSH_PATHS, 1, "flush-paths")                                                                \
+  _ (LINUX_ORIGIN, 2, "linux-origin")
 
 typedef enum lip_flag_t_
 {
@@ -95,9 +96,8 @@ extern index_t lcp_itf_pair_find_by_vif (u32 vif_index);
  *
  * @return error code
  */
-extern int lcp_itf_pair_add (u32 host_sw_if_index, u32 phy_sw_if_index,
-			     u8 *host_name, u32 host_index,
-			     lip_host_type_t host_type, u8 *ns);
+extern int lcp_itf_pair_add (u32 host_sw_if_index, u32 phy_sw_if_index, u8 *host_name,
+			     u32 host_index, lip_host_type_t host_type, lip_flag_t flags, u8 *ns);
 extern int lcp_itf_pair_del (u32 phy_sw_if_index);
 
 /**

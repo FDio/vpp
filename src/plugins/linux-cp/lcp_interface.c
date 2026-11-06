@@ -230,8 +230,8 @@ lcp_itf_set_adjs (lcp_itf_pair_t *lip)
 }
 
 int
-lcp_itf_pair_add (u32 host_sw_if_index, u32 phy_sw_if_index, u8 *host_name,
-		  u32 host_index, lip_host_type_t host_type, u8 *ns)
+lcp_itf_pair_add (u32 host_sw_if_index, u32 phy_sw_if_index, u8 *host_name, u32 host_index,
+		  lip_host_type_t host_type, lip_flag_t flags, u8 *ns)
 {
   index_t lipi;
   lcp_itf_pair_t *lip;
@@ -277,6 +277,7 @@ lcp_itf_pair_add (u32 host_sw_if_index, u32 phy_sw_if_index, u8 *host_name,
   lip->lip_host_name = vec_dup (host_name);
   lip->lip_host_type = host_type;
   lip->lip_vif_index = host_index;
+  lip->lip_flags = flags;
   lip->lip_namespace = vec_dup (ns);
 
   /*
@@ -502,10 +503,12 @@ lcp_itf_pair_delete_by_index (index_t lipi)
 {
   u32 host_sw_if_index;
   lcp_itf_pair_t *lip;
+  bool del_linux_subif;
   u8 *host_name, *ns;
 
   lip = lcp_itf_pair_get (lipi);
 
+  del_linux_subif = !(lip->lip_flags & LIP_FLAG_LINUX_ORIGIN);
   host_name = vec_dup (lip->lip_host_name);
   host_sw_if_index = lip->lip_host_sw_if_index;
   ns = vec_dup (lip->lip_namespace);
@@ -514,24 +517,28 @@ lcp_itf_pair_delete_by_index (index_t lipi)
 
   if (vnet_sw_interface_is_sub (vnet_get_main (), host_sw_if_index))
     {
-      int curr_ns_fd = -1;
-      int vif_ns_fd = -1;
-      if (ns)
+      if (del_linux_subif)
 	{
-	  curr_ns_fd = clib_netns_open (NULL /* self */);
-	  vif_ns_fd = clib_netns_open ((u8 *) ns);
+	  int curr_ns_fd = -1;
+	  int vif_ns_fd = -1;
+
+	  if (ns)
+	    {
+	      curr_ns_fd = clib_netns_open (NULL /* self */);
+	      vif_ns_fd = clib_netns_open (ns);
+	      if (vif_ns_fd != -1)
+		clib_setns (vif_ns_fd);
+	    }
+
+	  vnet_error_report (lcp_netlink_del_link ((const char *) host_name));
 	  if (vif_ns_fd != -1)
-	    clib_setns (vif_ns_fd);
-	}
+	    close (vif_ns_fd);
 
-      vnet_error_report (lcp_netlink_del_link ((const char *) host_name));
-      if (vif_ns_fd != -1)
-	close (vif_ns_fd);
-
-      if (curr_ns_fd != -1)
-	{
-	  clib_setns (curr_ns_fd);
-	  close (curr_ns_fd);
+	  if (curr_ns_fd != -1)
+	    {
+	      clib_setns (curr_ns_fd);
+	      close (curr_ns_fd);
+	    }
 	}
 
       vnet_delete_sub_interface (host_sw_if_index);
@@ -1129,8 +1136,8 @@ lcp_itf_pair_create (u32 phy_sw_if_index, u8 *host_if_name,
 		     vnet_get_main (), phy_sw_if_index,
 		     format_vnet_sw_if_index_name, vnet_get_main (),
 		     host_sw_if_index, host_if_name);
-  lcp_itf_pair_add (host_sw_if_index, phy_sw_if_index, host_if_name, vif_index,
-		    host_if_type, ns);
+  lcp_itf_pair_add (host_sw_if_index, phy_sw_if_index, host_if_name, vif_index, host_if_type, 0,
+		    ns);
 
   /*
    * Copy the link state from VPP into the host side.

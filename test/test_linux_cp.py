@@ -53,6 +53,7 @@ from vpp_qemu_utils import (
     add_namespace_vlan,
     add_namespace_qinq,
     del_namespace_link,
+    exec_namespace_batch,
     NextHop,
     create_namespace,
     delete_all_namespaces,
@@ -1810,6 +1811,7 @@ class TestLinuxCPLinuxToVPP(TestLinuxCPNetNSBase):
                 True,
             )
 
+        finally:
             # Delete the QinQ link
             del_namespace_link(self.ns_name, "hloop0.100.200")
             self.poll_for(
@@ -1829,7 +1831,59 @@ class TestLinuxCPLinuxToVPP(TestLinuxCPNetNSBase):
                 ),
                 True,
             )
+            self.vapi.cli("lcp lcp-auto-subint off")
+
+    def test_linux_to_vpp_vlan_batch(self):
+        """Linux batch of ip commands sync to VPP sub-interfaces"""
+        lo0 = self.lo_interfaces[0]
+        intf_flags = VppEnum.vl_api_if_status_flags_t
+
+        # Enable auto sub-interface creation and create the parent pair
+        self.vapi.cli("lcp lcp-auto-subint on")
+        try:
+            # Create a VLAN link and bring it up - all in one
+            # 'ip -batch' run, so the notifications are drained by VPP
+            # in a single batch
+            exec_namespace_batch(
+                self.ns_name,
+                [
+                    "link set hloop0 up",
+                    f"link add link hloop0 name hloop0.100 " f"type vlan id 100",
+                    f"link set hloop0.100 up",
+                ],
+            )
+
+            # The vlan sub-interface must exist in VPP and be admin up
+            self.poll_for(
+                f"loop0.100 single-tag sub-interface in VPP",
+                lambda: self._subif_matches("loop0.100", 1, 100, 0, lo0.sw_if_index),
+                True,
+            )
+
+            def vlan_admin_up():
+                dump = self.vapi.sw_interface_dump(
+                    name_filter_valid=True, name_filter="loop0.100"
+                )
+                if not dump:
+                    return 0
+                return dump[0].flags & intf_flags.IF_STATUS_API_FLAG_ADMIN_UP
+
+            self.poll_for(
+                f"loop0.100 admin up in VPP",
+                vlan_admin_up,
+                intf_flags.IF_STATUS_API_FLAG_ADMIN_UP,
+            )
+
         finally:
+            # Delete the VLAN link
+            del_namespace_link(self.ns_name, "hloop0.100")
+            self.poll_for(
+                f"loop0.100 sub-interface removed from VPP",
+                lambda: not self.vapi.sw_interface_dump(
+                    name_filter_valid=True, name_filter="loop0.100"
+                ),
+                True,
+            )
             self.vapi.cli("lcp lcp-auto-subint off")
 
 
@@ -2055,6 +2109,33 @@ class TestLinuxCPPairManagement(TestLinuxCPNetNSBase):
         # Clean up
         self.vapi.delete_subif(sub_sw_if_index)
         self.vapi.cli(f"lcp delete {pg.name}")
+
+    def test_preserve_linux_vlan_on_vpp_delete(self):
+        """Deleting a VPP sub-interface preserves the VLAN created in Linux."""
+        self.create_loopback_interfaces(1)
+        lo = self.lo_interfaces[0]
+        vlan_name = "hloop0.100"
+        self.vapi.cli(f"lcp create {lo.name} host-if hloop0 netns {self.ns_name}")
+        self.addCleanup(self.vapi.cli, f"lcp delete {lo.name}")
+        self.vapi.cli("lcp lcp-auto-subint on")
+        self.addCleanup(self.vapi.cli, "lcp lcp-auto-subint off")
+
+        try:
+            add_namespace_vlan(self.ns_name, "hloop0", vlan_name, 100)
+            self.poll_for(
+                "VLAN LCP pair created",
+                lambda: any(p.host_if_name == vlan_name for p in self._get_lcp_pairs()),
+                True,
+            )
+            pair = next(p for p in self._get_lcp_pairs() if p.host_if_name == vlan_name)
+
+            self.vapi.delete_subif(pair.phy_sw_if_index)
+
+            self.assertIsNone(self._find_lcp_pair(pair.phy_sw_if_index))
+            self.assertTrue(interface_exists(self.ns_name, vlan_name))
+        finally:
+            if interface_exists(self.ns_name, vlan_name):
+                del_namespace_link(self.ns_name, vlan_name)
 
     def test_pair_auto_subinterface(self):
         """lcp-auto-subint creates pairs automatically for new sub-interfaces"""
