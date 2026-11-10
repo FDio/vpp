@@ -178,6 +178,9 @@ typedef struct
 
 typedef struct
 {
+  /* ID of the request that opened a locally initiated rekey; its response is
+     matched to it */
+  u32 msg_id;
   u16 notify_type;
   u8 kex;
   /* N(USE_TRANSPORT_MODE) received in CREATE_CHILD_SA: in the request on the
