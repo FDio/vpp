@@ -1775,6 +1775,8 @@ ikev2_process_create_child_sa_req (vlib_main_t *vm, ikev2_sa_t *sa, ike_header_t
   ikev2_ts_t *tsr = 0;
   ikev2_sa_proposal_t *proposal = 0;
   ikev2_child_sa_t *child_sa;
+  int handled = 0;
+  u8 error_notify = 0;
   u32 dlen = 0;
   u16 plen;
   const u8 *nonce = 0;
@@ -1843,6 +1845,9 @@ ikev2_process_create_child_sa_req (vlib_main_t *vm, ikev2_sa_t *sa, ike_header_t
 	    {
 	      if (n0->msg_type == IKEV2_NOTIFY_MSG_USE_TRANSPORT_MODE)
 		use_transport_mode = 1;
+	      /* RFC 7296 section 3.10.1: types 1-16383 are errors */
+	      if (n0->msg_type && n0->msg_type < 16384)
+		error_notify = 1;
 	      ikev2_notify_free (&n0);
 	    }
 	}
@@ -1884,7 +1889,23 @@ ikev2_process_create_child_sa_req (vlib_main_t *vm, ikev2_sa_t *sa, ike_header_t
   if (!proposal || !nonce ||
       (proposal->protocol_id != IKEV2_PROTOCOL_ESP &&
        proposal->protocol_id != IKEV2_PROTOCOL_IKE))
-    goto cleanup_and_exit;
+    {
+      /* An error response to a locally initiated rekey carries no SA payload.
+	 That exchange is over: stop reporting a rekey in progress, or every
+	 later request from the peer is refused with TEMPORARY_FAILURE. The
+	 response is matched by message ID to the request that opened the
+	 record: liveness probes use IDs of their own, and a late answer to an
+	 earlier attempt must not discard the record of a retry. A valid error
+	 Notify is a handled response, not a malformed packet, and needs no
+	 reply. */
+      if (ike_hdr_is_response (ike) && sa->is_initiator)
+	{
+	  if (vec_len (sa->rekey) && clib_net_to_host_u32 (ike->msgid) == sa->rekey[0].msg_id)
+	    vec_reset_length (sa->rekey);
+	  handled = error_notify ? 2 : 0;
+	}
+      goto cleanup_and_exit;
+    }
 
   use_transport_mode &= ikev2_transport_mode_capable (sa);
 
@@ -2089,7 +2110,7 @@ cleanup_and_exit:
   vec_free (tsr);
   vec_free (tsi);
   ikev2_sa_free_all_vec (&sar);
-  return 0;
+  return handled;
 }
 
 static u8 *
@@ -4272,6 +4293,12 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 		  slen = ~0;
 		  goto dispatch0;
 		}
+	      /* 2: an error response that is fully handled; nothing to install or send */
+	      if (res == 2)
+		{
+		  slen = ~0;
+		  goto dispatch0;
+		}
 
 	      ikev2_rekey_t *rekey =
 		peer.child.protocol_id ? &peer.child : (vec_len (sa0->rekey) ? sa0->rekey : 0);
@@ -5841,6 +5868,7 @@ ikev2_rekey_child_sa_internal (vlib_main_t * vm, ikev2_sa_t * sa,
   vec_reset_length (sa->rekey);
   vec_add2 (sa->rekey, rekey, 1);
   rekey->kex = 0;
+  rekey->msg_id = clib_net_to_host_u32 (ike0->msgid);
   ikev2_sa_proposal_t *proposals = vec_dup (csa->i_proposals);
 
   /*need new ispi */
@@ -5888,6 +5916,11 @@ ikev2_initiate_rekey_child_sa (vlib_main_t * vm, u32 ispi)
     {
       if (vec_len (fsa->childs) != 1)
 	return clib_error_return (0, "Additional Child SA is pending Delete");
+      /* The previous rekey still holds its old inbound SA for the grace
+	 period; a second rekey would overwrite that record and leave the SA
+	 locked. */
+      if (fsa->old_remote_id_present)
+	return clib_error_return (0, "Previous Child SA rekey is in its grace period");
       ikev2_rekey_child_sa_internal (vm, fsa, fchild);
     }
 
@@ -6088,6 +6121,10 @@ ikev2_mngr_process_child_sa (vlib_main_t *vm, ikev2_sa_t *sa, ikev2_child_sa_t *
 	}
       if (!csa->is_expired || csa->rekey_retries > 0)
 	{
+	  /* Wait for the previous rekey's grace period; see
+	     ikev2_initiate_rekey_child_sa (). */
+	  if (sa->old_remote_id_present)
+	    return res;
 	  ikev2_rekey_child_sa_internal (vm, sa, csa);
 	  csa->time_to_expiration = now + p->handover;
 	  csa->is_expired = 1;
@@ -6109,6 +6146,8 @@ ikev2_mngr_process_child_sa (vlib_main_t *vm, ikev2_sa_t *sa, ikev2_child_sa_t *
 	}
       else
 	{
+	  /* The rekey got no usable answer; it is no longer in progress. */
+	  vec_reset_length (sa->rekey);
 	  /* The callee logs a failure; the expired Child is retried next tick. */
 	  ikev2_delete_child_sa_internal (vm, sa, csa);
 	  res |= 1;
