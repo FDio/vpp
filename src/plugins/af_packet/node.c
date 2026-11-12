@@ -146,7 +146,7 @@ fill_gso_offload (vlib_buffer_t *b, u32 gso_size, u8 l4_hdr_sz)
 }
 
 static_always_inline void
-fill_cksum_offload (vlib_buffer_t *b, u8 *l4_hdr_sz, u8 is_ip)
+fill_cksum_offload (vlib_buffer_t *b, u8 *l4_hdr_sz, u8 is_ip, u8 gso_type)
 {
   vnet_buffer_oflags_t oflags = 0;
   u16 l2hdr_sz = 0;
@@ -192,6 +192,8 @@ fill_cksum_offload (vlib_buffer_t *b, u8 *l4_hdr_sz, u8 is_ip)
     {
       ip4_header_t *ip4 = (ip4_header_t *) (b->data + l2hdr_sz);
       vnet_buffer (b)->l4_hdr_offset = l2hdr_sz + ip4_header_bytes (ip4);
+      if ((gso_type & ~VIRTIO_NET_HDR_GSO_ECN) == VIRTIO_NET_HDR_GSO_TCPV4)
+	oflags |= VNET_BUFFER_OFFLOAD_F_IP_CKSUM;
       b->flags |= (VNET_BUFFER_F_IS_IP4 | VNET_BUFFER_F_L2_HDR_OFFSET_VALID |
 		   VNET_BUFFER_F_L3_HDR_OFFSET_VALID |
 		   VNET_BUFFER_F_L4_HDR_OFFSET_VALID);
@@ -405,7 +407,7 @@ af_packet_v3_device_input_fn (vlib_main_t *vm, vlib_node_runtime_t *node,
 		      if (is_cksum_gso_enabled)
 			{
 			  if (vnet_hdr->flags & VIRTIO_NET_HDR_F_NEEDS_CSUM)
-			    fill_cksum_offload (first_b0, &l4_hdr_sz, is_ip);
+			    fill_cksum_offload (first_b0, &l4_hdr_sz, is_ip, vnet_hdr->gso_type);
 			  if (vnet_hdr->gso_type & (VIRTIO_NET_HDR_GSO_TCPV4 |
 						    VIRTIO_NET_HDR_GSO_TCPV6))
 			    fill_gso_offload (first_b0, vnet_hdr->gso_size,
@@ -659,7 +661,7 @@ af_packet_v2_device_input_fn (vlib_main_t *vm, vlib_node_runtime_t *node,
 		  if (is_cksum_gso_enabled)
 		    {
 		      if (vnet_hdr->flags & VIRTIO_NET_HDR_F_NEEDS_CSUM)
-			fill_cksum_offload (first_b0, &l4_hdr_sz, is_ip);
+			fill_cksum_offload (first_b0, &l4_hdr_sz, is_ip, vnet_hdr->gso_type);
 		      if (vnet_hdr->gso_type & (VIRTIO_NET_HDR_GSO_TCPV4 |
 						VIRTIO_NET_HDR_GSO_TCPV6))
 			fill_gso_offload (first_b0, vnet_hdr->gso_size,
