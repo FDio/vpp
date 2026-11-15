@@ -54,6 +54,8 @@ typedef struct vrrp_input_process_args
   ip46_address_t src_addr;
   u8 priority;
   u16 max_adv_int;
+  u8 auth_verified; /* trailer verified; check auth_seq for replay */
+  u64 auth_seq;
 } vrrp_input_process_args_t;
 
 #endif /* __included_vrrp_packet_h__ */

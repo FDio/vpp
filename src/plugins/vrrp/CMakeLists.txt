@@ -8,6 +8,7 @@ add_vpp_plugin(vrrp
   SOURCES
   vrrp.c 
   vrrp_api.c
+  vrrp_auth.c
   vrrp_cli.c
   config.c
   vrrp_format.c

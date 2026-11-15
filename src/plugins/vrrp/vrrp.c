@@ -69,6 +69,17 @@ vlib_simple_counter_main_t vrrp_errs[] = {
     .name = "PACKET_LEN_ERRS",
     .stat_segment_name = "/net/vrrp/packet-len-errs",
   },
+  /* Number of packets dropped by authentication: bad, missing or from a
+   * source that is not a configured unicast peer */
+  {
+    .name = "AUTH_ERRS",
+    .stat_segment_name = "/net/vrrp/auth-errs",
+  },
+  /* Number of authenticated packets dropped as replays */
+  {
+    .name = "REPLAY_ERRS",
+    .stat_segment_name = "/net/vrrp/replay-errs",
+  },
 };
 
 void
@@ -833,6 +844,7 @@ vrrp_vr_del_common (vrrp_vr_t *vr, vrrp_vr_key_t *key)
   vec_free (vr->config.peer_addrs);
   vec_free (vr->config.vr_addrs);
   vec_free (vr->tracking.interfaces);
+  vrrp_vr_auth_free (vr);
   pool_put (vrm->vrs, vr);
 }
 

@@ -13,6 +13,7 @@
 #include <vnet/vnet.h>
 #include <vnet/ip/ip.h>
 #include <vnet/ethernet/ethernet.h>
+#include <vnet/crypto/crypto.h>
 
 #include <vppinfra/hash.h>
 #include <vppinfra/error.h>
@@ -98,12 +99,63 @@ typedef struct vrrp_vr_runtime
   u32 timer_index;
 } vrrp_vr_runtime_t;
 
+/* VRRPv3 authentication (draft-cassen-vrrp-auth-hmac) */
+#define foreach_vrrp_auth_mode                                                                     \
+  _ (0, OFF, "off")                                                                                \
+  _ (1, RECEIVE_ONLY, "receive-only")                                                              \
+  _ (2, PERMISSIVE, "permissive")                                                                  \
+  _ (3, ENFORCE, "enforce")
+
+typedef enum vrrp_auth_mode
+{
+#define _(v, f, n) VRRP_AUTH_MODE_##f = v,
+  foreach_vrrp_auth_mode
+#undef _
+} vrrp_auth_mode_t;
+
+#define VRRP_AUTH_KEY_MINLEN 32
+#define VRRP_AUTH_KEY_MAXLEN 64
+#define VRRP_AUTH_MAX_KEYS   4
+#define VRRP_AUTH_MAX_PEERS  4
+/* freshness window, seconds: default 3 x advertisement interval, at least 5 */
+#define VRRP_AUTH_WINDOW_MIN   1
+#define VRRP_AUTH_WINDOW_MAX   300
+#define VRRP_AUTH_WINDOW_FLOOR 5
+
+typedef struct vrrp_auth_key
+{
+  u8 id; /* 0 = unused slot */
+  u8 len;
+  u8 key[VRRP_AUTH_KEY_MAXLEN];
+  vnet_crypto_ctx_t *ctx;
+} vrrp_auth_key_t;
+
+typedef struct vrrp_auth_peer
+{
+  u8 addr[16];
+  u64 hwm; /* highest accepted sequence */
+  u32 used;
+  u8 valid;
+} vrrp_auth_peer_t;
+
+typedef struct vrrp_vr_auth
+{
+  vrrp_auth_mode_t mode;
+  u8 tx_key_id; /* 0 = none */
+  u16 window;	/* freshness window, seconds; 0 = default */
+  u64 tx_seq;
+  u32 clock;
+  vrrp_auth_key_t keys[VRRP_AUTH_MAX_KEYS];
+  vrrp_auth_peer_t peers[VRRP_AUTH_MAX_PEERS];
+} vrrp_vr_auth_t;
+
 /* Per-VR data */
 typedef struct vrrp_vr
 {
   vrrp_vr_config_t config;
   vrrp_vr_runtime_t runtime;
   vrrp_vr_tracking_t tracking;
+  vrrp_vr_auth_t auth;
   u32 stat_index;
 } vrrp_vr_t;
 
@@ -190,13 +242,15 @@ extern vlib_node_registration_t vrrp_periodic_node;
 #define VRRP_EVENT_PERIODIC_ENABLE_DISABLE 3
 
 /* global error counter types */
-#define foreach_vrrp_err_counter                                              \
-  _ (CHKSUM, 0)                                                               \
-  _ (VERSION, 1)                                                              \
-  _ (VRID, 2)                                                                 \
-  _ (TTL, 3)                                                                  \
-  _ (ADDR_LIST, 4)                                                            \
-  _ (PKT_LEN, 5)
+#define foreach_vrrp_err_counter                                                                   \
+  _ (CHKSUM, 0)                                                                                    \
+  _ (VERSION, 1)                                                                                   \
+  _ (VRID, 2)                                                                                      \
+  _ (TTL, 3)                                                                                       \
+  _ (ADDR_LIST, 4)                                                                                 \
+  _ (PKT_LEN, 5)                                                                                   \
+  _ (AUTH, 6)                                                                                      \
+  _ (REPLAY, 7)
 
 typedef enum vrrp_err_counter_
 {
@@ -205,7 +259,7 @@ typedef enum vrrp_err_counter_
 #undef _
 } vrrp_err_counter_t;
 
-#define VRRP_ERR_COUNTER_MAX 6
+#define VRRP_ERR_COUNTER_MAX 8
 
 /* per-instance stats */
 #define foreach_vrrp_stat_counter                                                                  \
@@ -241,6 +295,12 @@ void vrrp_vr_timer_cancel (vrrp_vr_t * vr);
 void vrrp_vr_transition (vrrp_vr_t * vr, vrrp_vr_state_t new_state,
 			 void *data);
 int vrrp_vr_set_peers (vrrp_vr_key_t * key, ip46_address_t * peers);
+int vrrp_vr_auth_set (vrrp_vr_key_t *key, vrrp_auth_mode_t mode, u8 tx_key_id, u16 window);
+int vrrp_vr_auth_key_add_del (vrrp_vr_key_t *key, u8 is_add, u8 key_id, const u8 *key_data,
+			      u8 key_len);
+void vrrp_vr_auth_free (vrrp_vr_t *vr);
+format_function_t format_vrrp_auth_mode;
+unformat_function_t unformat_vrrp_auth_mode;
 int vrrp_vr_multicast_group_join (vrrp_vr_t * vr);
 int vrrp_adv_send (vrrp_vr_t * vr, int shutdown);
 int vrrp_garp_or_na_send (vrrp_vr_t * vr);
