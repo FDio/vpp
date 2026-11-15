@@ -18,6 +18,9 @@ features:
       - Allows a virtual router's priority to be adjusted based on the state
         of an upstream interface. Mentioned as a configuration option to
         "track interfaces or networks" in RFC 8347.
+      - Authenticated advertisements (draft-provost-rtgwg-vrrp-auth):
+        HMAC-SHA-256 trailer with key id rollover and replay protection,
+        in off, receive-only, permissive and enforce modes
 description: "Virtual Router Redundancy Protocol implementation (VRRPv3)"
 state: production
 properties: [API, CLI, STATS, MULTITHREAD]
