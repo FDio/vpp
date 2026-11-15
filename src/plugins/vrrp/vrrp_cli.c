@@ -490,3 +490,159 @@ VLIB_CLI_COMMAND (vrrp_vr_track_if_command, static) = {
     "[ipv6] track-index <n> priority <n> [ track-index <n> priority <n> ...]",
   .function = vrrp_vr_track_if_command_fn,
 };
+
+static clib_error_t *
+vrrp_auth_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
+{
+  vrrp_main_t *vmp = &vrrp_main;
+  vrrp_vr_key_t vr_key;
+  vrrp_auth_mode_t mode = VRRP_AUTH_MODE_OFF;
+  u32 sw_if_index = ~0, vr_id = 0, tx_key_id = 0, window = 0;
+  u8 is_ipv6 = 0, have_mode = 0;
+  int rv;
+
+  while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
+    {
+      if (unformat (input, "%U", unformat_vnet_sw_interface, vmp->vnet_main, &sw_if_index))
+	;
+      else if (unformat (input, "sw_if_index %u", &sw_if_index))
+	;
+      else if (unformat (input, "vr_id %u", &vr_id))
+	;
+      else if (unformat (input, "ipv6"))
+	is_ipv6 = 1;
+      else if (unformat (input, "mode %U", unformat_vrrp_auth_mode, &mode))
+	have_mode = 1;
+      else if (unformat (input, "tx-key-id %u", &tx_key_id))
+	;
+      else if (unformat (input, "window %u", &window))
+	;
+      else
+	return clib_error_return (0, "unknown input `%U'", format_unformat_error, input);
+    }
+
+  if (sw_if_index == ~0)
+    return clib_error_return (0, "Please specify an interface");
+  if (!vr_id || vr_id > 255)
+    return clib_error_return (0, "Invalid VR ID");
+  if (!have_mode)
+    return clib_error_return (0, "Please specify a mode");
+  if (tx_key_id > 255)
+    return clib_error_return (0, "Invalid key id");
+  if (window && (window < VRRP_AUTH_WINDOW_MIN || window > VRRP_AUTH_WINDOW_MAX))
+    return clib_error_return (0, "Window must be %u to %u seconds", VRRP_AUTH_WINDOW_MIN,
+			      VRRP_AUTH_WINDOW_MAX);
+
+  clib_memset (&vr_key, 0, sizeof (vr_key));
+  vr_key.sw_if_index = sw_if_index;
+  vr_key.vr_id = vr_id;
+  vr_key.is_ipv6 = is_ipv6;
+
+  rv = vrrp_vr_auth_set (&vr_key, mode, tx_key_id, window);
+  switch (rv)
+    {
+    case 0:
+      return 0;
+    case VNET_API_ERROR_NO_SUCH_ENTRY:
+      return clib_error_return (0, "VR not found");
+    case VNET_API_ERROR_INVALID_VALUE_3:
+      return clib_error_return (0, "Key %u is not configured", tx_key_id);
+    case VNET_API_ERROR_INVALID_VALUE_2:
+      return clib_error_return (0, "Mode %U signs, so it needs tx-key-id", format_vrrp_auth_mode,
+				mode);
+    default:
+      return clib_error_return (0, "vrrp_vr_auth_set returned %d", rv);
+    }
+}
+
+VLIB_CLI_COMMAND (vrrp_auth_command, static) = {
+  .path = "vrrp auth set",
+  .short_help = "vrrp auth set (<intf_name>|sw_if_index <n>) vr_id <n> [ipv6] "
+		"mode (off|receive-only|permissive|enforce) [tx-key-id <n>] [window <secs>]",
+  .function = vrrp_auth_command_fn,
+};
+
+static clib_error_t *
+vrrp_auth_key_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
+{
+  vrrp_main_t *vmp = &vrrp_main;
+  vrrp_vr_key_t vr_key;
+  u32 sw_if_index = ~0, vr_id = 0, key_id = 0;
+  u8 is_ipv6 = 0, is_add = 1, *key = 0;
+  clib_error_t *ret = 0;
+  int rv;
+
+  while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
+    {
+      if (unformat (input, "add"))
+	is_add = 1;
+      else if (unformat (input, "del"))
+	is_add = 0;
+      else if (unformat (input, "%U", unformat_vnet_sw_interface, vmp->vnet_main, &sw_if_index))
+	;
+      else if (unformat (input, "sw_if_index %u", &sw_if_index))
+	;
+      else if (unformat (input, "vr_id %u", &vr_id))
+	;
+      else if (unformat (input, "ipv6"))
+	is_ipv6 = 1;
+      else if (unformat (input, "key-id %u", &key_id))
+	;
+      else if (unformat (input, "key %U", unformat_hex_string, &key))
+	;
+      else
+	{
+	  ret = clib_error_return (0, "unknown input `%U'", format_unformat_error, input);
+	  goto done;
+	}
+    }
+
+  if (sw_if_index == ~0)
+    ret = clib_error_return (0, "Please specify an interface");
+  else if (!vr_id || vr_id > 255)
+    ret = clib_error_return (0, "Invalid VR ID");
+  else if (!key_id || key_id > 255)
+    ret = clib_error_return (0, "Invalid key id");
+  else if (is_add && (vec_len (key) < VRRP_AUTH_KEY_MINLEN || vec_len (key) > VRRP_AUTH_KEY_MAXLEN))
+    ret = clib_error_return (0, "Key must be %u to %u octets of hex", VRRP_AUTH_KEY_MINLEN,
+			     VRRP_AUTH_KEY_MAXLEN);
+  if (ret)
+    goto done;
+
+  clib_memset (&vr_key, 0, sizeof (vr_key));
+  vr_key.sw_if_index = sw_if_index;
+  vr_key.vr_id = vr_id;
+  vr_key.is_ipv6 = is_ipv6;
+
+  rv = vrrp_vr_auth_key_add_del (&vr_key, is_add, key_id, key, vec_len (key));
+  switch (rv)
+    {
+    case 0:
+      break;
+    case VNET_API_ERROR_NO_SUCH_ENTRY:
+      ret = clib_error_return (0, "VR or key not found");
+      break;
+    case VNET_API_ERROR_RSRC_IN_USE:
+      ret = clib_error_return (0, "Key %u signs for this VR; select another first", key_id);
+      break;
+    case VNET_API_ERROR_TABLE_TOO_BIG:
+      ret = clib_error_return (0, "At most %u keys per VR", VRRP_AUTH_MAX_KEYS);
+      break;
+    default:
+      ret = clib_error_return (0, "vrrp_vr_auth_key_add_del returned %d", rv);
+      break;
+    }
+
+done:
+  if (key)
+    clib_memset (key, 0, vec_len (key));
+  vec_free (key);
+  return ret;
+}
+
+VLIB_CLI_COMMAND (vrrp_auth_key_command, static) = {
+  .path = "vrrp auth key",
+  .short_help = "vrrp auth key [add|del] (<intf_name>|sw_if_index <n>) vr_id <n> [ipv6] "
+		"key-id <n> [key <hex, 32-64 octets>]",
+  .function = vrrp_auth_key_command_fn,
+};

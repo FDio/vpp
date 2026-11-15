@@ -21,6 +21,7 @@
 
 #include <vrrp/vrrp.h>
 #include <vrrp/vrrp_packet.h>
+#include <vrrp/vrrp_auth.h>
 
 #include <vpp/app/version.h>
 
@@ -95,6 +96,13 @@ vrrp_adv_payload_len (vrrp_vr_t * vr)
   return sizeof (vrrp_header_t) + (vec_len (vr->config.vr_addrs) * addr_len);
 }
 
+/* VRRP message plus the authentication trailer, if this VR signs */
+always_inline u16
+vrrp_adv_wire_len (vrrp_vr_t *vr)
+{
+  return vrrp_adv_payload_len (vr) + vrrp_auth_trailer_len (vr);
+}
+
 static int
 vrrp_adv_l3_build (vrrp_vr_t * vr, vlib_buffer_t * b,
 		   const ip46_address_t * dst)
@@ -120,8 +128,7 @@ vrrp_adv_l3_build (vrrp_vr_t * vr, vlib_buffer_t * b,
 	  return -1;
 	}
       ip4->src_address.as_u32 = src4->as_u32;
-      ip4->length = clib_host_to_net_u16 (sizeof (*ip4) +
-					  vrrp_adv_payload_len (vr));
+      ip4->length = clib_host_to_net_u16 (sizeof (*ip4) + vrrp_adv_wire_len (vr));
       ip4->checksum = ip4_header_checksum (ip4);
 
       vlib_buffer_chain_increase_length (b, b, sizeof (*ip4));
@@ -140,7 +147,7 @@ vrrp_adv_l3_build (vrrp_vr_t * vr, vlib_buffer_t * b,
       clib_memcpy (&ip6->dst_address, &dst->ip6, sizeof (dst->ip6));
       ip6_address_copy (&ip6->src_address,
 			ip6_get_link_local_address (vr->config.sw_if_index));
-      ip6->payload_length = clib_host_to_net_u16 (vrrp_adv_payload_len (vr));
+      ip6->payload_length = clib_host_to_net_u16 (vrrp_adv_wire_len (vr));
 
       vlib_buffer_chain_increase_length (b, b, sizeof (*ip6));
       vlib_buffer_advance (b, sizeof (*ip6));
@@ -201,7 +208,7 @@ vrrp_adv_payload_build (vrrp_vr_t * vr, vlib_buffer_t * b, int shutdown)
   void *hdr_addr;
   u8 is_ipv6;
   u8 n_addrs;
-  int len;
+  int len, msglen;
 
   n_addrs = vec_len (vr->config.vr_addrs);
   is_ipv6 = vrrp_vr_is_ipv6 (vr);
@@ -213,7 +220,7 @@ vrrp_adv_payload_build (vrrp_vr_t * vr, vlib_buffer_t * b, int shutdown)
       len = sizeof (*vrrp) + n_addrs * sizeof (ip6_address_t);;
       l3_hdr = vlib_buffer_get_current (b) - sizeof (ip6_header_t);
       ip6 = l3_hdr;
-      ip6->payload_length = clib_host_to_net_u16 (len);
+      ip6->payload_length = clib_host_to_net_u16 (len + vrrp_auth_trailer_len (vr));
     }
   else
     {
@@ -244,10 +251,24 @@ vrrp_adv_payload_build (vrrp_vr_t * vr, vlib_buffer_t * b, int shutdown)
       }
   }
 
-  vlib_buffer_chain_increase_length (b, b, vrrp_adv_payload_len (vr));
+  msglen = len;
 
-  vrrp->checksum =
-    vrrp_adv_csum (l3_hdr, vrrp, is_ipv6, vrrp_adv_payload_len (vr));
+  if (vrrp_auth_signs (vr))
+    {
+      void *src = is_ipv6 ? (void *) &((ip6_header_t *) l3_hdr)->src_address :
+			    (void *) &((ip4_header_t *) l3_hdr)->src_address;
+
+      /* checksum is still zero here, as the HMAC requires */
+      if (vrrp_auth_sign (vlib_get_main (), vr, vrrp, len, src, is_ipv6))
+	return -1;
+      len += VRRP_AUTH_TRAILER_LEN;
+    }
+
+  vlib_buffer_chain_increase_length (b, b, len);
+
+  /* computed last; for IPv6 it covers the trailer, for IPv4 the VRRP
+   * message only (draft-cassen-vrrp-auth-hmac) */
+  vrrp->checksum = vrrp_adv_csum (l3_hdr, vrrp, is_ipv6, is_ipv6 ? len : msglen);
 
   return len;
 }
@@ -340,7 +361,14 @@ vrrp_adv_send (vrrp_vr_t * vr, int shutdown)
 	  vlib_buffer_free (vm, bi, n_buffers);
 	  return -1;
 	}
-      vrrp_adv_payload_build (vr, b, shutdown);
+      if (vrrp_adv_payload_build (vr, b, shutdown) < 0)
+	{
+	  vrrp_log_warn ("Failed to sign advertisement for %U", format_vrrp_vr_key, vr);
+	  vlib_frame_free (vm, to_frame);
+	  vlib_buffer_free (vm, bi, n_buffers);
+	  vec_free (bi);
+	  return -1;
+	}
 
       vlib_buffer_reset (b);
 
