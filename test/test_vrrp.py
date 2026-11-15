@@ -9,11 +9,14 @@
 import unittest
 import time
 import socket
+import hashlib
+import hmac
+import struct
 from socket import inet_pton, inet_ntop
 
 from vpp_object import VppObject
 
-from scapy.packet import raw
+from scapy.packet import raw, Raw
 from scapy.layers.l2 import Ether, ARP
 from scapy.layers.inet import IP, ICMP, icmptypes
 from scapy.layers.inet6 import (
@@ -56,6 +59,55 @@ def is_non_arp(p):
         return False
 
     return True
+
+
+# VRRPv3 authentication (draft-provost-rtgwg-vrrp-auth)
+VRRP_AUTH_MODE_OFF = 0
+VRRP_AUTH_MODE_RECEIVE_ONLY = 1
+VRRP_AUTH_MODE_PERMISSIVE = 2
+VRRP_AUTH_MODE_ENFORCE = 3
+VRRP_AUTH_TRAILER_LEN = 28
+
+
+def _csum16(data):
+    if len(data) % 2:
+        data += b"\0"
+    s = sum(struct.unpack("!%dH" % (len(data) // 2), data))
+    while s >> 16:
+        s = (s & 0xFFFF) + (s >> 16)
+    return (~s) & 0xFFFF
+
+
+def vrrp4_auth_payload(
+    vrid, prio, adv, vips, src, key, key_id, seq, sign=True, dst="224.0.0.18"
+):
+    """VRRPv3 IPv4 advertisement payload, signed unless sign is False"""
+    src_b = inet_pton(socket.AF_INET, src)
+    dst_b = inet_pton(socket.AF_INET, dst)
+    msg = struct.pack("!BBBBHH", 0x31, vrid, prio, len(vips), adv & 0x0FFF, 0)
+    msg += b"".join(inet_pton(socket.AF_INET, a) for a in vips)
+    if sign:
+        trailer = struct.pack("!BBHQ", 1, key_id, 0, seq)
+        pseudo = bytes([4, 3, vrid, 0]) + src_b + b"\0" * 12
+        mac = hmac.new(key, pseudo + msg + trailer + b"\0" * 16, hashlib.sha256)
+        msg += trailer + mac.digest()[:16]
+    phdr = src_b + dst_b + bytes([0, IPPROTO_VRRP]) + struct.pack("!H", len(msg))
+    return msg[:6] + struct.pack("!H", _csum16(phdr + msg)) + msg[8:]
+
+
+def vrrp4_auth_verify(src, payload, key):
+    """Return the sequence number of a validly signed payload, else None"""
+    n_addrs = payload[3]
+    msglen = 8 + 4 * n_addrs
+    if len(payload) != msglen + VRRP_AUTH_TRAILER_LEN:
+        return None
+    msg = payload[:6] + b"\0\0" + payload[8:msglen]
+    trailer = payload[msglen : msglen + 12]
+    pseudo = bytes([4, 3, payload[1], 0]) + inet_pton(socket.AF_INET, src) + b"\0" * 12
+    mac = hmac.new(key, pseudo + msg + trailer + b"\0" * 16, hashlib.sha256)
+    if not hmac.compare_digest(mac.digest()[:16], payload[msglen + 12 :]):
+        return None
+    return struct.unpack("!Q", trailer[4:12])[0]
 
 
 def is_not_adv(p):
@@ -1711,6 +1763,292 @@ class TestVRRPYamlConfigErrors(VppYamlBadConfigTestCase):
         ]
         for text, marker in cases:
             self.assertIn(marker, self.start_until(text, marker, plugins=["vrrp"]))
+
+
+@unittest.skipIf("vrrp" in config.excluded_plugins, "Exclude VRRP plugin tests")
+class TestVRRPAuth4(VppTestCase):
+    """IPv4 VRRP Authentication Test Case"""
+
+    KEY = bytes(range(32))
+
+    @classmethod
+    def setUpClass(cls):
+        super(TestVRRPAuth4, cls).setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super(TestVRRPAuth4, cls).tearDownClass()
+
+    def setUp(self):
+        super(TestVRRPAuth4, self).setUp()
+
+        self.create_pg_interfaces(range(1))
+        for i in self.pg_interfaces:
+            i.admin_up()
+            i.config_ip4()
+            i.generate_remote_hosts(2)
+            i.configure_ipv4_neighbors()
+
+        self._vrs = []
+        self._seq = int(time.time()) << 32
+
+    def tearDown(self):
+        for vr in self._vrs:
+            try:
+                vr_api = vr.query_vpp_config()
+                if vr_api.runtime.state != VRRP_VR_STATE_INIT:
+                    vr.start_stop(is_start=0)
+                vr.remove_vpp_config()
+            except:
+                self.logger.error("Error cleaning up")
+
+        for i in self.pg_interfaces:
+            i.admin_down()
+            i.unconfig_ip4()
+
+        self._vrs = []
+        super(TestVRRPAuth4, self).tearDown()
+
+    def stat(self, name):
+        return sum(sum(t) for t in self.statistics.get_counter(name))
+
+    def add_vr(self, prio, vips, mode=VRRP_AUTH_MODE_ENFORCE, key=None):
+        vr = VppVRRPVirtualRouter(
+            self,
+            self.pg0,
+            100,
+            prio=prio,
+            intvl=100,
+            flags=VRRP_VR_FLAG_PREEMPT,
+            vips=vips,
+        )
+        self._vrs.append(vr)
+        vr.add_vpp_config()
+        key = self.KEY if key is None else key
+        self.vapi.vrrp_vr_auth_key_add_del(
+            sw_if_index=self.pg0.sw_if_index,
+            vr_id=vr.vr_id(),
+            is_ipv6=0,
+            is_add=1,
+            key_id=1,
+            key_len=len(key),
+            key=key.ljust(64, b"\0"),
+        )
+        self.vapi.vrrp_vr_set_auth(
+            sw_if_index=self.pg0.sw_if_index,
+            vr_id=vr.vr_id(),
+            is_ipv6=0,
+            mode=mode,
+            tx_key_id=1 if mode >= VRRP_AUTH_MODE_PERMISSIVE else 0,
+        )
+        return vr
+
+    def adv(self, vr, prio, key_id=1, key=None, sign=True, seq=None, tamper=False):
+        if seq is None:
+            self._seq += 1
+            seq = self._seq
+        src = self.pg0.remote_ip4
+        payload = bytearray(
+            vrrp4_auth_payload(
+                vr.vr_id(),
+                prio,
+                vr.adv_interval(),
+                vr.virtual_ips(),
+                src,
+                self.KEY if key is None else key,
+                key_id,
+                seq,
+                sign,
+            )
+        )
+        if tamper:
+            # change the priority after signing and fix the checksum, so
+            # only the HMAC is wrong
+            payload[2] ^= 1
+            payload[6:8] = b"\0\0"
+            phdr = inet_pton(socket.AF_INET, src) + inet_pton(
+                socket.AF_INET, "224.0.0.18"
+            )
+            phdr += bytes([0, IPPROTO_VRRP]) + struct.pack("!H", len(payload))
+            payload[6:8] = struct.pack("!H", _csum16(phdr + bytes(payload)))
+        return (
+            Ether(dst=vr.adv_dest_mac(), src=self.pg0.remote_mac)
+            / IP(src=src, dst="224.0.0.18", proto=IPPROTO_VRRP, ttl=255)
+            / Raw(bytes(payload))
+        )
+
+    def test_vrrp4_auth_master_signs(self):
+        """IPv4 VRRP master signs its advertisements"""
+        vr = self.add_vr(255, [self.pg0.local_ip4])
+
+        self.pg0.enable_capture()
+        self.pg_start()
+        vr.start_stop(is_start=1)
+        vr.assert_state_equals(VRRP_VR_STATE_MASTER)
+
+        rx = self.pg0.wait_for_packet(timeout=1, filter_out_fn=is_not_adv)
+        seq1 = vrrp4_auth_verify(self.pg0.local_ip4, raw(rx[IP].payload), self.KEY)
+        self.assertIsNotNone(seq1)
+        rx = self.pg0.wait_for_packet(timeout=2, filter_out_fn=is_not_adv)
+        seq2 = vrrp4_auth_verify(self.pg0.local_ip4, raw(rx[IP].payload), self.KEY)
+        self.assertIsNotNone(seq2)
+        self.assertGreater(seq2, seq1)
+
+    def test_vrrp4_auth_backup_enforce(self):
+        """IPv4 VRRP backup in enforce mode checks advertisements"""
+        vr = self.add_vr(100, [self.pg0.remote_ip4])
+        self.pg_start()
+        vr.start_stop(is_start=1)
+        vr.assert_state_equals(VRRP_VR_STATE_BACKUP)
+
+        rcvd = self.stat("/net/vrrp/adv-rcvd")
+        auth = self.stat("/net/vrrp/auth-errs")
+        replay = self.stat("/net/vrrp/replay-errs")
+
+        good = self.adv(vr, 200)
+        self.send_and_assert_no_replies(self.pg0, [good], timeout=0.2)
+        self.assertEqual(self.stat("/net/vrrp/adv-rcvd"), rcvd + 1)
+
+        # the same advertisement again is a replay
+        self.send_and_assert_no_replies(self.pg0, [good], timeout=0.2)
+        self.assertEqual(self.stat("/net/vrrp/replay-errs"), replay + 1)
+
+        bad = [
+            self.adv(vr, 200, sign=False),
+            self.adv(vr, 200, tamper=True),
+            self.adv(vr, 200, key=bytes(range(32, 64))),
+            self.adv(vr, 200, key_id=9),
+        ]
+        self.send_and_assert_no_replies(self.pg0, bad, timeout=0.2)
+        self.assertEqual(self.stat("/net/vrrp/auth-errs"), auth + len(bad))
+        self.assertEqual(self.stat("/net/vrrp/adv-rcvd"), rcvd + 1)
+        vr.assert_state_equals(VRRP_VR_STATE_BACKUP)
+
+    def test_vrrp4_auth_off_accepts_signed(self):
+        """IPv4 VRRP with authentication off accepts signed advertisements"""
+        vr = self.add_vr(100, [self.pg0.remote_ip4], mode=VRRP_AUTH_MODE_OFF)
+        self.pg_start()
+        vr.start_stop(is_start=1)
+        vr.assert_state_equals(VRRP_VR_STATE_BACKUP)
+
+        rcvd = self.stat("/net/vrrp/adv-rcvd")
+        self.send_and_assert_no_replies(self.pg0, [self.adv(vr, 200)], timeout=0.2)
+        self.assertEqual(self.stat("/net/vrrp/adv-rcvd"), rcvd + 1)
+
+    def test_vrrp4_auth_permissive_accepts_unsigned(self):
+        """IPv4 VRRP in permissive mode accepts unsigned advertisements"""
+        vr = self.add_vr(100, [self.pg0.remote_ip4], mode=VRRP_AUTH_MODE_PERMISSIVE)
+        self.pg_start()
+        vr.start_stop(is_start=1)
+
+        rcvd = self.stat("/net/vrrp/adv-rcvd")
+        auth = self.stat("/net/vrrp/auth-errs")
+        pkts = [self.adv(vr, 200, sign=False), self.adv(vr, 200, tamper=True)]
+        self.send_and_assert_no_replies(self.pg0, pkts, timeout=0.2)
+        # unsigned is accepted, a bad signature never is
+        self.assertEqual(self.stat("/net/vrrp/adv-rcvd"), rcvd + 1)
+        self.assertEqual(self.stat("/net/vrrp/auth-errs"), auth + 1)
+
+    def test_vrrp4_auth_unicast(self):
+        """IPv4 unicast VRRP in enforce mode: peers only, routed TTL allowed"""
+        peer = self.pg0.remote_hosts[0].ip4
+        other = self.pg0.remote_hosts[1].ip4
+        vr = VppVRRPVirtualRouter(
+            self,
+            self.pg0,
+            100,
+            prio=100,
+            intvl=100,
+            flags=VRRP_VR_FLAG_PREEMPT | VRRP_VR_FLAG_UNICAST,
+            vips=[self.pg0.local_ip4],
+        )
+        self._vrs.append(vr)
+        vr.add_vpp_config()
+        vr.set_unicast_peers([peer])
+        self.vapi.vrrp_vr_auth_key_add_del(
+            sw_if_index=self.pg0.sw_if_index,
+            vr_id=100,
+            is_add=1,
+            key_id=1,
+            key_len=len(self.KEY),
+            key=self.KEY.ljust(64, b"\0"),
+        )
+        self.vapi.vrrp_vr_set_auth(
+            sw_if_index=self.pg0.sw_if_index,
+            vr_id=100,
+            mode=VRRP_AUTH_MODE_ENFORCE,
+            tx_key_id=1,
+        )
+        self.pg_start()
+        vr.start_stop(is_start=1)
+        vr.assert_state_equals(VRRP_VR_STATE_BACKUP)
+
+        def unicast_adv(src, ttl):
+            self._seq += 1
+            payload = vrrp4_auth_payload(
+                100,
+                200,
+                100,
+                [self.pg0.local_ip4],
+                src,
+                self.KEY,
+                1,
+                self._seq,
+                dst=self.pg0.local_ip4,
+            )
+            return (
+                Ether(dst=self.pg0.local_mac, src=self.pg0.remote_mac)
+                / IP(src=src, dst=self.pg0.local_ip4, proto=IPPROTO_VRRP, ttl=ttl)
+                / Raw(payload)
+            )
+
+        rcvd = self.stat("/net/vrrp/adv-rcvd")
+        auth = self.stat("/net/vrrp/auth-errs")
+
+        # signed, from the peer, across a routed path: accepted
+        self.send_and_assert_no_replies(self.pg0, [unicast_adv(peer, 64)], timeout=0.2)
+        self.assertEqual(self.stat("/net/vrrp/adv-rcvd"), rcvd + 1)
+
+        # validly signed but from a host that is not a peer: dropped
+        self.send_and_assert_no_replies(
+            self.pg0, [unicast_adv(other, 255)], timeout=0.2
+        )
+        self.assertEqual(self.stat("/net/vrrp/auth-errs"), auth + 1)
+        self.assertEqual(self.stat("/net/vrrp/adv-rcvd"), rcvd + 1)
+
+    def test_vrrp4_auth_config(self):
+        """IPv4 VRRP authentication configuration rules"""
+        vr = self.add_vr(100, [self.pg0.remote_ip4])
+
+        # the signing key cannot be removed while signing
+        with self.vapi.assert_negative_api_retval():
+            self.vapi.vrrp_vr_auth_key_add_del(
+                sw_if_index=self.pg0.sw_if_index, vr_id=vr.vr_id(), is_add=0, key_id=1
+            )
+        # a signing mode needs a key
+        with self.vapi.assert_negative_api_retval():
+            self.vapi.vrrp_vr_set_auth(
+                sw_if_index=self.pg0.sw_if_index,
+                vr_id=vr.vr_id(),
+                mode=VRRP_AUTH_MODE_ENFORCE,
+                tx_key_id=0,
+            )
+        # keys must be 32 to 64 octets
+        with self.vapi.assert_negative_api_retval():
+            self.vapi.vrrp_vr_auth_key_add_del(
+                sw_if_index=self.pg0.sw_if_index,
+                vr_id=vr.vr_id(),
+                is_add=1,
+                key_id=2,
+                key_len=16,
+                key=b"\x01" * 64,
+            )
+
+        dump = self.vapi.vrrp_vr_auth_dump(sw_if_index=self.pg0.sw_if_index)
+        self.assertEqual(len(dump), 1)
+        self.assertEqual(dump[0].mode, VRRP_AUTH_MODE_ENFORCE)
+        self.assertEqual(dump[0].tx_key_id, 1)
+        self.assertEqual(list(dump[0].key_ids[: dump[0].n_key_ids]), [1])
 
 
 if __name__ == "__main__":

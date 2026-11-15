@@ -615,6 +615,93 @@ vrrp_vr_event (vrrp_vr_t * vr, vrrp_vr_state_t new_state)
 
 pub_sub_handler (vrrp_vr_events, VRRP_VR_EVENTS);
 
+static void
+vl_api_vrrp_vr_set_auth_t_handler (vl_api_vrrp_vr_set_auth_t *mp)
+{
+  vl_api_vrrp_vr_set_auth_reply_t *rmp;
+  vrrp_vr_key_t vr_key;
+  int rv;
+
+  clib_memset (&vr_key, 0, sizeof (vr_key));
+  vr_key.sw_if_index = mp->sw_if_index;
+  vr_key.vr_id = mp->vr_id;
+  vr_key.is_ipv6 = (mp->is_ipv6 != 0);
+
+  rv = vrrp_vr_auth_set (&vr_key, (vrrp_auth_mode_t) mp->mode, mp->tx_key_id);
+
+  REPLY_MACRO_END (VL_API_VRRP_VR_SET_AUTH_REPLY);
+}
+
+static void
+vl_api_vrrp_vr_auth_key_add_del_t_handler (vl_api_vrrp_vr_auth_key_add_del_t *mp)
+{
+  vl_api_vrrp_vr_auth_key_add_del_reply_t *rmp;
+  vrrp_vr_key_t vr_key;
+  int rv;
+
+  clib_memset (&vr_key, 0, sizeof (vr_key));
+  vr_key.sw_if_index = mp->sw_if_index;
+  vr_key.vr_id = mp->vr_id;
+  vr_key.is_ipv6 = (mp->is_ipv6 != 0);
+
+  if (mp->is_add && mp->key_len > sizeof (mp->key))
+    rv = VNET_API_ERROR_INVALID_VALUE_2;
+  else
+    rv = vrrp_vr_auth_key_add_del (&vr_key, mp->is_add != 0, mp->key_id, mp->key, mp->key_len);
+
+  /* do not leave key material in the message buffer */
+  clib_memset (mp->key, 0, sizeof (mp->key));
+
+  REPLY_MACRO_END (VL_API_VRRP_VR_AUTH_KEY_ADD_DEL_REPLY);
+}
+
+static void
+send_vrrp_vr_auth_details (vrrp_vr_t *vr, vl_api_registration_t *reg, u32 context)
+{
+  vrrp_main_t *vmp = &vrrp_main;
+  vl_api_vrrp_vr_auth_details_t *mp;
+  int i;
+
+  mp = vl_msg_api_alloc (sizeof (*mp));
+  if (!mp)
+    return;
+  clib_memset (mp, 0, sizeof (*mp));
+  mp->_vl_msg_id = VL_API_VRRP_VR_AUTH_DETAILS + vmp->msg_id_base;
+  mp->context = context;
+  mp->sw_if_index = vr->config.sw_if_index;
+  mp->vr_id = vr->config.vr_id;
+  mp->is_ipv6 = vrrp_vr_is_ipv6 (vr);
+  mp->mode = (vl_api_vrrp_auth_mode_t) vr->auth.mode;
+  mp->tx_key_id = vr->auth.tx_key_id;
+  for (i = 0; i < VRRP_AUTH_MAX_KEYS; i++)
+    if (vr->auth.keys[i].id)
+      mp->key_ids[mp->n_key_ids++] = vr->auth.keys[i].id;
+
+  vl_api_send_msg_end (reg, mp);
+}
+
+static void
+vl_api_vrrp_vr_auth_dump_t_handler (vl_api_vrrp_vr_auth_dump_t *mp)
+{
+  vrrp_main_t *vmp = &vrrp_main;
+  vl_api_registration_t *reg;
+  vrrp_vr_t *vr;
+  u32 sw_if_index;
+
+  reg = vl_api_client_index_to_registration (mp->client_index);
+  if (!reg)
+    return;
+
+  sw_if_index = mp->sw_if_index;
+
+  pool_foreach (vr, vmp->vrs)
+    {
+      if (sw_if_index && (sw_if_index != ~0) && (sw_if_index != vr->config.sw_if_index))
+	continue;
+      send_vrrp_vr_auth_details (vr, reg, mp->context);
+    }
+}
+
 /* Set up the API message handling tables */
 #include <vrrp/vrrp.api.c>
 clib_error_t *

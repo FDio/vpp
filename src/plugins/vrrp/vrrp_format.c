@@ -115,6 +115,17 @@ format_vrrp_vr (u8 * s, va_list * args)
 
   s = format (s, "   tracked interfaces %U\n", format_vrrp_vr_track_ifs,
 	      vr->tracking.interfaces);
+  if (vr->auth.mode != VRRP_AUTH_MODE_OFF || vr->auth.tx_key_id)
+    {
+      int k;
+
+      s = format (s, "   authentication %U tx-key-id %u keys", format_vrrp_auth_mode, vr->auth.mode,
+		  vr->auth.tx_key_id);
+      for (k = 0; k < VRRP_AUTH_MAX_KEYS; k++)
+	if (vr->auth.keys[k].id)
+	  s = format (s, " %u", vr->auth.keys[k].id);
+      s = format (s, "\n");
+    }
 
   return s;
 }
