@@ -22,7 +22,8 @@ VLIB_NODE_COUNTERS_ENUM (AH_ENCRYPT_ERROR, ah_encrypt_errors);
   _ (E, PACKETS, INTEG_ERROR, "Integrity check failed")                                            \
   _ (E, PACKETS, NO_TAIL_SPACE, "not enough buffer tail space (dropped)")                          \
   _ (E, PACKETS, DROP_FRAGMENTS, "IP fragments drop")                                              \
-  _ (E, PACKETS, REPLAY, "SA replayed packet")
+  _ (E, PACKETS, REPLAY, "SA replayed packet")                                                     \
+  _ (E, PACKETS, MALFORMED, "AH header malformed, packet dropped")
 
 VLIB_NODE_COUNTERS_ENUM (AH_DECRYPT_ERROR, ah_decrypt_errors);
 
