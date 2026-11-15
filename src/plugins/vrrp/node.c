@@ -16,6 +16,7 @@
 #include <vppinfra/error.h>
 #include <vrrp/vrrp.h>
 #include <vrrp/vrrp_packet.h>
+#include <vrrp/vrrp_auth.h>
 
 typedef struct
 {
@@ -67,14 +68,16 @@ extern vlib_node_registration_t vrrp6_input_node;
 extern vlib_node_registration_t vrrp4_arp_input_node;
 extern vlib_node_registration_t vrrp6_nd_input_node;
 
-#define foreach_vrrp_error					  \
-_(RECEIVED, "VRRP packets processed")				  \
-_(BAD_TTL, "VRRP advertisement TTL is not 255")			  \
-_(NOT_VERSION_3, "VRRP version is not 3")			  \
-_(INCOMPLETE_PKT, "VRRP packet has wrong size")			  \
-_(BAD_CHECKSUM, "VRRP checksum is invalid")			  \
-_(UNKNOWN_VR, "VRRP message does not match known VRs")		  \
-_(ADDR_MISMATCH, "VR addrs do not match configuration")
+#define foreach_vrrp_error                                                                         \
+  _ (RECEIVED, "VRRP packets processed")                                                           \
+  _ (BAD_TTL, "VRRP advertisement TTL is not 255")                                                 \
+  _ (NOT_VERSION_3, "VRRP version is not 3")                                                       \
+  _ (INCOMPLETE_PKT, "VRRP packet has wrong size")                                                 \
+  _ (BAD_CHECKSUM, "VRRP checksum is invalid")                                                     \
+  _ (UNKNOWN_VR, "VRRP message does not match known VRs")                                          \
+  _ (ADDR_MISMATCH, "VR addrs do not match configuration")                                         \
+  _ (AUTH_FAIL, "VRRP authentication failed")                                                      \
+  _ (NOT_PEER, "VRRP unicast source is not a configured peer")
 
 typedef enum
 {
@@ -211,6 +214,15 @@ vrrp_input_process (vrrp_input_process_args_t * args)
   if (!vr)
     {
       vrrp_log_err ("Error retrieving VR with index %u", args->vr_index);
+      return;
+    }
+
+  /* replay check runs here, single threaded, after the worker verified
+   * the HMAC */
+  if (args->auth_verified &&
+      !vrrp_auth_replay_ok (vr, &args->src_addr, vrrp_vr_is_ipv6 (vr), args->auth_seq))
+    {
+      vrrp_incr_err_counter (VRRP_ERR_COUNTER_REPLAY);
       return;
     }
 
@@ -573,7 +585,7 @@ vrrp_input_inline (vlib_main_t * vm, vlib_node_runtime_t * node,
       vrrp_input_process_args_t args0;
       u8 *ttl0;
       u16 rx_csum0;
-      u16 payload_len0;
+      u16 payload_len0, csum_len0;
       int addr_len;
 
       bi0 = from[0];
@@ -614,12 +626,21 @@ vrrp_input_inline (vlib_main_t * vm, vlib_node_runtime_t * node,
       rx_csum0 = vrrp0->checksum;
       vrrp0->checksum = 0;
 
-      /* Mandatory - TTL/hop limit must be 255 */
+      args0.auth_verified = 0;
+
+      /* Mandatory - TTL/hop limit must be 255, except for a unicast VR
+       * that enforces authentication: it may run over a routed path
+       * (cloud networks), where the HMAC rejects off-link senders.
+       */
       if (*ttl0 != 255)
 	{
-	  error0 = VRRP_ERROR_BAD_TTL;
-	  vrrp_incr_err_counter (VRRP_ERR_COUNTER_TTL);
-	  goto trace;
+	  vr0 = vrrp_vr_lookup (vnet_buffer (b0)->sw_if_index[VLIB_RX], vrrp0->vr_id, is_ipv6);
+	  if (!vr0 || !vrrp_vr_is_unicast (vr0) || vr0->auth.mode != VRRP_AUTH_MODE_ENFORCE)
+	    {
+	      error0 = VRRP_ERROR_BAD_TTL;
+	      vrrp_incr_err_counter (VRRP_ERR_COUNTER_TTL);
+	      goto trace;
+	    }
 	}
 
       /* Mandatory - VRRP version must be 3 */
@@ -639,8 +660,14 @@ vrrp_input_inline (vlib_main_t * vm, vlib_node_runtime_t * node,
 	  goto trace;
 	}
 
-      /* Mandatory - checksum must be correct */
-      if (rx_csum0 != vrrp_adv_csum (ip0, vrrp0, is_ipv6, payload_len0))
+      /* Mandatory - checksum must be correct. For IPv6 it covers the
+       * whole payload, an authentication trailer included. For IPv4 it
+       * covers the VRRP message only (draft-cassen-vrrp-auth-hmac).
+       */
+      csum_len0 = payload_len0;
+      if (!is_ipv6)
+	csum_len0 = clib_min (payload_len0, sizeof (*vrrp0) + ((u32) vrrp0->n_addrs) * addr_len);
+      if (rx_csum0 != vrrp_adv_csum (ip0, vrrp0, is_ipv6, csum_len0))
 	{
 	  error0 = VRRP_ERROR_BAD_CHECKSUM;
 	  vrrp_incr_err_counter (VRRP_ERR_COUNTER_CHKSUM);
@@ -664,6 +691,51 @@ vrrp_input_inline (vlib_main_t * vm, vlib_node_runtime_t * node,
 	  error0 = VRRP_ERROR_ADDR_MISMATCH;
 	  vrrp_incr_err_counter (VRRP_ERR_COUNTER_ADDR_LIST);
 	  goto trace;
+	}
+
+      /* Authentication (draft-cassen-vrrp-auth-hmac) */
+      if (vr0->auth.mode != VRRP_AUTH_MODE_OFF)
+	{
+	  vrrp_auth_result_t ar;
+	  u64 seq0 = 0;
+
+	  /* a unicast VR only listens to its configured peers */
+	  if (vrrp_vr_is_unicast (vr0))
+	    {
+	      ip46_address_t *peer;
+	      u8 found = 0;
+
+	      vec_foreach (peer, vr0->config.peer_addrs)
+		if (is_ipv6 ? ip6_address_is_equal (&peer->ip6, &args0.src_addr.ip6) :
+			      ip4_address_is_equal (&peer->ip4, &args0.src_addr.ip4))
+		  found = 1;
+	      if (!found)
+		{
+		  error0 = VRRP_ERROR_NOT_PEER;
+		  vrrp_incr_err_counter (VRRP_ERR_COUNTER_AUTH);
+		  goto trace;
+		}
+	    }
+
+	  if (b0->current_length < payload_len0)
+	    ar = VRRP_AUTH_LEN;
+	  else
+	    ar = vrrp_auth_verify (vm, vr0, vrrp0, payload_len0,
+				   is_ipv6 ? (void *) &args0.src_addr.ip6 :
+					     (void *) &args0.src_addr.ip4,
+				   is_ipv6, &seq0);
+
+	  if (ar == VRRP_AUTH_OK)
+	    {
+	      args0.auth_verified = 1;
+	      args0.auth_seq = seq0;
+	    }
+	  else if (ar != VRRP_AUTH_NONE || vr0->auth.mode == VRRP_AUTH_MODE_ENFORCE)
+	    {
+	      error0 = VRRP_ERROR_AUTH_FAIL;
+	      vrrp_incr_err_counter (VRRP_ERR_COUNTER_AUTH);
+	      goto trace;
+	    }
 	}
 
       /* signal main thread to process contents of packet */

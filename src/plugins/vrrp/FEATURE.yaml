@@ -18,6 +18,10 @@ features:
       - Allows a virtual router's priority to be adjusted based on the state
         of an upstream interface. Mentioned as a configuration option to
         "track interfaces or networks" in RFC 8347.
+      - "Authenticated advertisements (draft-cassen-vrrp-auth-hmac):
+        HMAC-SHA-256 trailer with key id rollover, replay protection and
+        a freshness window, in off, receive-only, permissive and enforce
+        modes"
 description: "Virtual Router Redundancy Protocol implementation (VRRPv3)"
 state: production
 properties: [API, CLI, STATS, MULTITHREAD]

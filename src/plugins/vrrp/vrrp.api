@@ -5,7 +5,7 @@
  *
  */
 
-option version = "1.1.1";
+option version = "1.2.0";
 
 import "vnet/interface_types.api";
 import "vnet/ip/ip_types.api";
@@ -325,4 +325,101 @@ autoreply define want_vrrp_vr_events
   u32 context;
   bool enable_disable;
   u32 pid;
+};
+
+/** \brief VRRP authentication mode (draft-cassen-vrrp-auth-hmac)
+    OFF: RFC 9568 behaviour. RECEIVE_ONLY: verify a trailer if present,
+    accept unsigned, send unsigned. PERMISSIVE: sign, accept unsigned.
+    ENFORCE: sign, drop anything without a valid trailer.
+*/
+enum vrrp_auth_mode : u8
+{
+  VRRP_API_AUTH_MODE_OFF = 0,
+  VRRP_API_AUTH_MODE_RECEIVE_ONLY,
+  VRRP_API_AUTH_MODE_PERMISSIVE,
+  VRRP_API_AUTH_MODE_ENFORCE,
+};
+
+/** \brief VRRP: set the authentication mode and signing key of a VR
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param sw_if_index - interface backed up by this VR
+    @param vr_id - the VR ID
+    @param is_ipv6 - 1 for IPv6, 0 for IPv4
+    @param mode - authentication mode
+    @param tx_key_id - key used to sign, 0 for none; required to sign
+    @param window - freshness window in seconds, 1 to 300; 0 for the
+                    default, 3 x the advertisement interval and at least 5
+*/
+autoreply define vrrp_vr_set_auth {
+  option in_progress;
+  u32 client_index;
+  u32 context;
+  vl_api_interface_index_t sw_if_index;
+  u8 vr_id;
+  bool is_ipv6;
+  vl_api_vrrp_auth_mode_t mode;
+  u8 tx_key_id;
+  u16 window;
+};
+
+/** \brief VRRP: add, replace or delete an authentication key of a VR
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param sw_if_index - interface backed up by this VR
+    @param vr_id - the VR ID
+    @param is_ipv6 - 1 for IPv6, 0 for IPv4
+    @param is_add - 1 to add or replace, 0 to delete
+    @param key_id - key id, 1 to 255
+    @param key_len - key length, 32 to 64 octets; ignored on delete
+    @param key - key material, random or derived with a KDF
+*/
+autoreply define vrrp_vr_auth_key_add_del {
+  option in_progress;
+  u32 client_index;
+  u32 context;
+  vl_api_interface_index_t sw_if_index;
+  u8 vr_id;
+  bool is_ipv6;
+  bool is_add;
+  u8 key_id;
+  u8 key_len;
+  u8 key[64];
+};
+
+/** \brief VRRP: dump the authentication state of VRs (key material is
+    never returned)
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param sw_if_index - interface to use as filter (0,~0 == "all")
+*/
+define vrrp_vr_auth_dump {
+  option in_progress;
+  u32 client_index;
+  u32 context;
+  vl_api_interface_index_t sw_if_index;
+};
+
+/** \brief VRRP: VR authentication state
+    @param context - sender context which was passed in the request
+    @param sw_if_index - interface backed up by this VR
+    @param vr_id - the VR ID
+    @param is_ipv6 - 1 for IPv6, 0 for IPv4
+    @param mode - authentication mode
+    @param tx_key_id - key used to sign, 0 for none
+    @param window - configured freshness window in seconds, 0 for the default
+    @param n_key_ids - number of configured keys
+    @param key_ids - configured key ids
+*/
+define vrrp_vr_auth_details {
+  option in_progress;
+  u32 context;
+  vl_api_interface_index_t sw_if_index;
+  u8 vr_id;
+  bool is_ipv6;
+  vl_api_vrrp_auth_mode_t mode;
+  u8 tx_key_id;
+  u16 window;
+  u8 n_key_ids;
+  u8 key_ids[4];
 };
