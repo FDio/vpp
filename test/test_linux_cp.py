@@ -1166,6 +1166,13 @@ class TestLinuxCPSync(TestLinuxCPNetNSBase):
     # State applied to loop0 in the lcp-sync toggle test.
     loop0_toggle_prefix_v4 = "10.30.1.2/24"
     loop0_toggle_mtu = 3000
+    # State applied to loop1 while its pair is deleted and recreated.
+    loop1_recreate_prefix_v4 = "10.40.1.2/24"
+    loop1_recreate_prefix_v6 = "2001:db8:40::2/64"
+    loop1_recreate_mtu = 2000
+    # MTUs of pg0 and its sub-interface pg0.100 in the sub-interface test.
+    pg0_parent_mtu = 9000
+    pg0_sub_mtu = 1500
 
     @classmethod
     def setUpClass(cls):
@@ -1415,6 +1422,99 @@ class TestLinuxCPSync(TestLinuxCPNetNSBase):
             loop0.admin_down()
         finally:
             self.vapi.cli("lcp lcp-sync on")
+
+    def test_lcp_sync_pair_recreate(self):
+        """Recreating an LCP pair syncs link state, MTU and addresses"""
+        loop1 = self.lo_interfaces[1]
+        prefix_v4 = self.loop1_recreate_prefix_v4
+        prefix_v6 = self.loop1_recreate_prefix_v6
+        mtu = self.loop1_recreate_mtu
+        orig_mtu = get_interface_mtu(self.ns_name, "hloop1")
+
+        # Remove the pair, then configure loop1 while it has no host side
+        self.vapi.cli(f"lcp delete {loop1.name}")
+        self.poll_for(
+            "hloop1 gone from namespace",
+            lambda: interface_exists(self.ns_name, "hloop1"),
+            False,
+        )
+        loop1.admin_up()
+        loop1.set_l3_mtu(mtu)
+        self._add_addr(loop1.sw_if_index, prefix_v4)
+        self._add_addr(loop1.sw_if_index, prefix_v6)
+
+        try:
+            # Recreate the pair: the new host interface must get all of
+            # loop1's state, without toggling lcp-sync
+            self.vapi.cli(
+                f"lcp create {loop1.name} host-if hloop1 netns {self.ns_name}"
+            )
+            self.poll_for(
+                "hloop1 up after pair create",
+                lambda: is_interface_up(self.ns_name, "hloop1"),
+                True,
+            )
+            self.poll_for(
+                f"hloop1 mtu {mtu} after pair create",
+                lambda: get_interface_mtu(self.ns_name, "hloop1"),
+                mtu,
+            )
+            self.poll_for(
+                f"hloop1 has {prefix_v4} after pair create",
+                lambda: get_interface_addresses(self.ns_name, "hloop1", family="inet"),
+                [_prefix_tuple(prefix_v4)],
+            )
+            self.poll_for(
+                f"hloop1 has {prefix_v6} after pair create",
+                lambda: self._get_ipv6_global_addresses("hloop1"),
+                [_prefix_tuple(prefix_v6)],
+            )
+        finally:
+            # Cleanup VPP state, the pair stays in place for other tests
+            self._del_addr(loop1.sw_if_index, prefix_v4)
+            self._del_addr(loop1.sw_if_index, prefix_v6)
+            loop1.set_l3_mtu(orig_mtu)
+            loop1.admin_down()
+
+    def test_lcp_sync_pair_create_subint_mtu(self):
+        """Creating an LCP pair on a sub-interface syncs its own MTU"""
+        self.create_pg_interfaces(range(1))
+        pg = self.pg_interfaces[0]
+        parent_mtu = self.pg0_parent_mtu
+        sub_mtu = self.pg0_sub_mtu
+
+        # Parent pair with a large MTU
+        pg.set_l3_mtu(parent_mtu)
+        pg.admin_up()
+        self.vapi.cli(f"lcp create {pg.name} host-if hpg0 netns {self.ns_name}")
+        self.poll_for(
+            f"hpg0 mtu {parent_mtu}",
+            lambda: get_interface_mtu(self.ns_name, "hpg0"),
+            parent_mtu,
+        )
+
+        # Sub-interface with a smaller MTU than its parent
+        r = self.vapi.create_vlan_subif(pg.sw_if_index, 100)
+        sub_sw_if_index = r.sw_if_index
+        try:
+            self.vapi.sw_interface_set_mtu(sub_sw_if_index, [sub_mtu, 0, 0, 0])
+            self.vapi.sw_interface_set_flags(sw_if_index=sub_sw_if_index, flags=1)
+
+            # Linux creates the VLAN with its parent's MTU, the pair create
+            # must reconcile it to the sub-interface's own MTU
+            self.vapi.cli(
+                f"lcp create {pg.name}.100 host-if hpg0.100 netns {self.ns_name}"
+            )
+            self.poll_for(
+                f"hpg0.100 mtu {sub_mtu} after pair create",
+                lambda: get_interface_mtu(self.ns_name, "hpg0.100"),
+                sub_mtu,
+            )
+        finally:
+            self.vapi.cli(f"lcp delete {pg.name}.100")
+            self.vapi.delete_subif(sub_sw_if_index)
+            self.vapi.cli(f"lcp delete {pg.name}")
+            pg.admin_down()
 
 
 @unittest.skipIf(config.skip_netns_tests, "netns not available or disabled from cli")
