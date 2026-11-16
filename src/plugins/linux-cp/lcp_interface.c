@@ -836,7 +836,7 @@ lcp_itf_pair_create (u32 phy_sw_if_index, u8 *host_if_name,
   u32 vif_index = 0, host_sw_if_index = ~0;
   const vnet_sw_interface_t *sw;
   const vnet_hw_interface_t *hw;
-  const lcp_itf_pair_t *lip;
+  lcp_itf_pair_t *lip;
   index_t lipi;
 
   lipi = lcp_itf_pair_find_by_phy (phy_sw_if_index);
@@ -1143,6 +1143,7 @@ lcp_itf_pair_create (u32 phy_sw_if_index, u8 *host_if_name,
 		     format_lcp_itf_pair, lip, sw->flags, hw->flags);
   vnet_sw_interface_admin_up (vnm, host_sw_if_index);
   lcp_itf_set_link_state (lip, sw->flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP);
+  lcp_itf_pair_sync_state (lip);
 
   /*
    * Reflect current link state and link speed of the hardware interface on the
