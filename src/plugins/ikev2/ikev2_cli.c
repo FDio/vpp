@@ -481,6 +481,10 @@ ikev2_profile_set_auth (vlib_main_t *vm, cli_ctx_t *ctx, u8 *name)
     return ikev2_set_profile_auth (vm, name, IKEV2_AUTH_METHOD_RSA_SIG,
 				   cli_get (ctx, "cert-file")->str, 0);
 
+  if (cli_flag (ctx, "digital-signature"))
+    return ikev2_set_profile_auth (vm, name, IKEV2_AUTH_METHOD_DIGITAL_SIGNATURE,
+				   cli_get (ctx, "cert-file")->str, 0);
+
   key = cli_get (ctx, "string");
   if (!key)
     {
@@ -600,15 +604,17 @@ VLIB_CLI_COMMAND (ikev2_profile_set_command, static) = {
     CLI_VALUE ("profile", cli_type_ikev2_profile),
     CLI_ONEOF (
       "setting", 0,
-      CLI_SEQ_LEAD (CLI_FLAG ("auth", .help = "authentication method and credentials"),
-		    CLI_ONEOF ("auth-method", 0,
-			       CLI_SEQ_LEAD (CLI_FLAG ("rsa-sig", .help = "RSA signature"),
-					     CLI_KEYWORD ("cert-file", cli_type_file,
-							  .help = "certificate file")),
-			       CLI_SEQ_LEAD (CLI_FLAG ("shared-key-mic", .help = "pre-shared key"),
-					     CLI_ONEOF ("key", 0,
-							CLI_KEYWORD ("string", cli_type_string),
-							CLI_KEYWORD ("hex", cli_type_hex))))),
+      CLI_SEQ_LEAD (
+	CLI_FLAG ("auth", .help = "authentication method and credentials"),
+	CLI_ONEOF (
+	  "auth-method", 0,
+	  CLI_SEQ_LEAD (CLI_FLAG ("rsa-sig", .help = "RSA signature"),
+			CLI_KEYWORD ("cert-file", cli_type_file, .help = "certificate file")),
+	  CLI_SEQ_LEAD (CLI_FLAG ("digital-signature", .help = "RFC 7427 digital signature"),
+			CLI_KEYWORD ("cert-file", cli_type_file, .help = "certificate file")),
+	  CLI_SEQ_LEAD (CLI_FLAG ("shared-key-mic", .help = "pre-shared key"),
+			CLI_ONEOF ("key", 0, CLI_KEYWORD ("string", cli_type_string),
+				   CLI_KEYWORD ("hex", cli_type_hex))))),
       CLI_SEQ_LEAD (CLI_FLAG ("id", .help = "local or remote identity"),
 		    CLI_VALUE ("id-direction", cli_type_enum, .choices = ikev2_direction_choices),
 		    CLI_VALUE ("id-type", cli_type_enum, .choices = ikev2_id_type_choices),
