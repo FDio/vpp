@@ -127,7 +127,14 @@ def _namespace_route(op, what, ns, prefix, gw_ip, dev, route_type, check, nh_id=
 
 
 def add_namespace_route(
-    ns, prefix, gw_ip=None, dev=None, route_type=None, check=True, nh_id=None
+    ns,
+    prefix,
+    gw_ip=None,
+    dev=None,
+    route_type=None,
+    check=True,
+    nh_id=None,
+    replace=False,
 ):
     """Add a route to a namespace.
     arguments:
@@ -137,9 +144,18 @@ def add_namespace_route(
     dev -- Output Device
     route_type -- Route type (e.g. "blackhole", "unreachable", "prohibit")
     nh_id -- id of a nexthop object
+    replace -- replace the route to the prefix if there is one
     """
     _namespace_route(
-        "add", "adding route to", ns, prefix, gw_ip, dev, route_type, check, nh_id
+        "replace" if replace else "add",
+        "adding route to",
+        ns,
+        prefix,
+        gw_ip,
+        dev,
+        route_type,
+        check,
+        nh_id,
     )
 
 
