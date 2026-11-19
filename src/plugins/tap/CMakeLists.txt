@@ -14,6 +14,7 @@ add_vpp_plugin(tap
     rx_node.c
     tapv2_api.c
     config.c
+    vdpa.c
 
   MULTIARCH_SOURCES
     rx_node.c
