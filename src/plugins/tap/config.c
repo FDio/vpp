@@ -23,6 +23,7 @@ typedef struct
   u32 num_rx_queues, num_tx_queues, rx_queue_size, tx_queue_size;
   u32 *flags;
   tap_host_config_t host;
+  u8 *vdpa;
 } tap_interface_config_t;
 
 static clib_config_choice_t tap_config_flag_choices[] = {
@@ -86,8 +87,12 @@ static clib_config_field_t tun_host_config_fields[] =
     CLIB_CONFIG_SECTION ("host", tap_interface_config_t, host, host_fields,                        \
 			 .help = "the interface on the host side")
 
-static clib_config_field_t tap_interface_config_fields[] =
-  CLIB_CONFIG_FIELDS (TAP_INTERFACE_CONFIG_FIELDS (tap_host_config_fields));
+/* vhost-vdpa has no tun mode */
+static clib_config_field_t tap_interface_config_fields[] = CLIB_CONFIG_FIELDS (
+  TAP_INTERFACE_CONFIG_FIELDS (tap_host_config_fields),
+  CLIB_CONFIG_VALUE ("vdpa", tap_interface_config_t, vdpa, clib_config_type_string,
+		     .help = "vhost-vdpa device used as the backend instead of vhost-net, "
+			     "e.g. /dev/vhost-vdpa-0"));
 
 static clib_config_field_t tun_interface_config_fields[] =
   CLIB_CONFIG_FIELDS (TAP_INTERFACE_CONFIG_FIELDS (tun_host_config_fields));
@@ -113,6 +118,7 @@ tap_config_create (vlib_main_t *vm, char *name, void *data, u32 tap_flags, u32 *
     .host_if_name = tap_config_cstring (h->name),
     .host_namespace = tap_config_cstring (h->namespace),
     .host_bridge = tap_config_cstring (h->bridge),
+    .vdpa_path = tap_config_cstring (c->vdpa),
     .host_mac_addr = h->mac,
     .host_mtu_set = h->mtu != 0,
     .host_mtu_size = h->mtu,
@@ -179,6 +185,7 @@ done:
   vec_free (args.host_if_name);
   vec_free (args.host_namespace);
   vec_free (args.host_bridge);
+  vec_free (args.vdpa_path);
   return err;
 }
 
