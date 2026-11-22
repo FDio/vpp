@@ -80,9 +80,6 @@ api_mactime_enable_disable (vat_main_t * vam)
   return ret;
 }
 
-#if VPP_API_TEST_BUILTIN
-extern u8 *format_bytes_with_width (u8 * s, va_list * va);
-#else
 u8 *
 format_bytes_with_width (u8 * s, va_list * va)
 {
@@ -122,7 +119,6 @@ format_bytes_with_width (u8 * s, va_list * va)
   vec_free (fmt);
   return s;
 }
-#endif
 
 static u8 *
 format_device (u8 * s, va_list * args)

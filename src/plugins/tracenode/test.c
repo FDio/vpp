@@ -44,8 +44,7 @@ api_tracenode_enable_disable (vat_main_t *vam)
 	enable = 0;
       else if (unformat (i, "pcap"))
 	is_pcap = 1;
-      else if (unformat (i, "%U", unformat_vnet_sw_interface, vnet_get_main (),
-			 &sw_if_index))
+      else if (unformat (i, "%U", api_unformat_sw_if_index, vam, &sw_if_index))
 	{
 	  if (sw_if_index == 0)
 	    {

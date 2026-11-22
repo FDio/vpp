@@ -224,7 +224,6 @@ Here's approximately what you'll see:
      MUSDK_INCLUDE_DIR                MUSDK_INCLUDE_DIR-NOTFOUND
      MUSDK_LIB                        MUSDK_LIB-NOTFOUND
      PRE_DATA_SIZE                    128
-     VPP_API_TEST_BUILTIN             ON
      VPP_BUILD_G2                     OFF
      VPP_BUILD_PERFTOOL               OFF
      VPP_BUILD_VCL_TESTS              ON
