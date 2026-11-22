@@ -37,8 +37,6 @@ install(
 ##############################################################################
 # vpp binary
 ##############################################################################
-option(VPP_API_TEST_BUILTIN "Use builtin VPP API test." ON)
-
 configure_file(
   ${CMAKE_SOURCE_DIR}/vpp/vnet/config.h.in
   ${CMAKE_CURRENT_BINARY_DIR}/vnet/config.h
@@ -79,19 +77,9 @@ set(VPP_SOURCES
   app/vpe_cli.c
   app/version.c
   api/api.c
-  api/json_format.c
+  api/binary_api.c
   api/types.c
 )
-
-if(VPP_API_TEST_BUILTIN)
-  list(APPEND VPP_SOURCES
-    api/api_format.c
-    api/api_main.c
-    api/plugin.c
-    api/types.c
-  )
-  add_definitions(-DVPP_API_TEST_BUILTIN=1)
-endif()
 
 add_vpp_executable(vpp
   ENABLE_EXPORTS

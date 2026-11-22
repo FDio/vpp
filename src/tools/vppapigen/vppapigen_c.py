@@ -526,14 +526,11 @@ def generate_c_test_boilerplate(services, defines, file_crc, module, plugin, str
     write("static void\n")
     write("setup_message_id_table (vat_main_t * vam, u16 msg_id_base) {\n")
     if len(defines) > 0:
-        # vpp has the descriptors of the files of its plugins
-        write("#if VPP_API_TEST_BUILTIN == 0\n")
         write(
             "   vl_api_desc_register (vlibapi_get_main (), &{}_api_desc, msg_id_base);\n".format(
                 module
             )
         )
-        write("#endif\n")
     for s in services:
         write(
             "   vl_msg_api_config (&(vl_msg_api_msg_config_t){{\n"

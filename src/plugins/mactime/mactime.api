@@ -80,7 +80,7 @@ autoreply define mactime_add_del_range
 {
   u32 client_index;             /**< client index, from api_main */
   u32 context;                  /**< application context */
-  bool is_add;                    /**< add=1, del=0  */
+  bool is_add [default=true];     /**< add=1, del=0  */
   bool drop;                      /**< drop flag */
   bool allow;                     /**< allow flag */
   u8 allow_quota;               /**< allow subject to quota */
