@@ -52,7 +52,6 @@
 void vl_api_set_elog_main (elog_main_t * m);
 int vl_api_set_elog_trace_api_messages (int enable);
 
-#if VPP_API_TEST_BUILTIN == 0
 #include <netdb.h>
 
 u32
@@ -86,41 +85,12 @@ vat_socket_connect (vat_main_t * vam)
   vam->client_index_invalid = 0;
   return 0;
 }
-#else /* vpp built-in case, we don't do sockets... */
-int
-vat_socket_connect (vat_main_t * vam)
-{
-  return 0;
-}
-
-int
-vl_socket_client_read (int wait)
-{
-  return -1;
-};
-
-int
-vl_socket_client_write ()
-{
-  return -1;
-};
-
-void *
-vl_socket_client_msg_alloc (int nbytes)
-{
-  return 0;
-}
-#endif
 
 
 f64
 vat_time_now (vat_main_t * vam)
 {
-#if VPP_API_TEST_BUILTIN
-  return vlib_time_now (vam->vlib_main);
-#else
   return clib_time_now (&vam->clib_time);
-#endif
 }
 
 void
@@ -136,9 +106,6 @@ errmsg (char *fmt, ...)
 
   vec_add1 (s, 0);
 
-#if VPP_API_TEST_BUILTIN
-  vlib_cli_output (vam->vlib_main, (char *) s);
-#else
   {
     if (vam->ifp != stdin)
       fformat (vam->ofp, "%s(%d): \n", vam->current_file,
@@ -147,12 +114,10 @@ errmsg (char *fmt, ...)
       fformat (vam->ofp, "%s\n", (char *) s);
     fflush (vam->ofp);
   }
-#endif
 
   vec_free (s);
 }
 
-#if VPP_API_TEST_BUILTIN == 0
 
 /* Parse an IP4 address %d.%d.%d.%d. */
 uword
@@ -375,20 +340,7 @@ format_ipsec_integ_alg (u8 * s, va_list * args)
   return format (s, "%s", t);
 }
 
-#else /* VPP_API_TEST_BUILTIN == 1 */
-static uword
-api_unformat_sw_if_index (unformat_input_t * input, va_list * args)
-{
-  vat_main_t *vam __clib_unused = va_arg (*args, vat_main_t *);
-  vnet_main_t *vnm = vnet_get_main ();
-  u32 *result = va_arg (*args, u32 *);
 
-  return unformat (input, "%U", unformat_vnet_sw_interface, vnm, result);
-}
-
-#endif /* VPP_API_TEST_BUILTIN */
-
-#if (VPP_API_TEST_BUILTIN==0)
 
 static const char *mfib_flag_names[] = MFIB_ENTRY_NAMES_SHORT;
 static const char *mfib_flag_long_names[] = MFIB_ENTRY_NAMES_LONG;
@@ -528,7 +480,6 @@ format_ethernet_address (u8 * s, va_list * args)
   return format (s, "%02x:%02x:%02x:%02x:%02x:%02x",
 		 a[0], a[1], a[2], a[3], a[4], a[5]);
 }
-#endif
 
 void
 ip_set (ip46_address_t * dst, void *src, u8 is_ip4)
@@ -931,7 +882,6 @@ typedef struct
   u16 src_port, dst_port;
 } tcpudp_header_t;
 
-#if VPP_API_TEST_BUILTIN == 0
 uword
 unformat_tcp_mask (unformat_input_t *input, va_list *args)
 {
@@ -1411,7 +1361,6 @@ unformat_classify_mask (unformat_input_t * input, va_list * args)
 
   return 0;
 }
-#endif /* VPP_API_TEST_BUILTIN */
 
 #define foreach_l2_next                         \
 _(drop, DROP)                                   \
@@ -1507,7 +1456,6 @@ out:
   return 1;
 }
 
-#if VPP_API_TEST_BUILTIN == 0
 uword
 unformat_l4_match (unformat_input_t * input, va_list * args)
 {
@@ -1891,7 +1839,6 @@ unformat_qos_source (unformat_input_t * input, va_list * args)
 
   return 1;
 }
-#endif
 
 uword
 api_unformat_classify_match (unformat_input_t * input, va_list * args)
@@ -2016,7 +1963,6 @@ _("disable",  L2_VTR_DISABLED)  \
 _("pop",  L2_VTR_POP_2)         \
 _("push",  L2_VTR_PUSH_2)
 
-#if VPP_API_TEST_BUILTIN == 0
 int
 vat_sock_init_shm (vat_main_t *vam)
 {
@@ -2062,12 +2008,10 @@ vat_sock_init_shm (vat_main_t *vam)
   return rv;
 }
 
-#endif
 
 static int
 api_sock_init_shm (vat_main_t *vam)
 {
-#if VPP_API_TEST_BUILTIN == 0
   unformat_input_t *i = vam->input;
 
   /* the size is only accepted for compatibility, vpp decides it */
@@ -2081,17 +2025,12 @@ api_sock_init_shm (vat_main_t *vam)
     }
 
   return vat_sock_init_shm (vam);
-#else
-  return -99;
-#endif
 }
 
 static int
 q_or_quit (vat_main_t * vam)
 {
-#if VPP_API_TEST_BUILTIN == 0
   longjmp (vam->jump_buf, 1);
-#endif
   return 0;			/* not so much */
 }
 
@@ -2116,7 +2055,6 @@ comment (vat_main_t * vam)
 static int
 elog_save (vat_main_t * vam)
 {
-#if VPP_API_TEST_BUILTIN == 0
   elog_main_t *em = &vam->elog_main;
   unformat_input_t *i = vam->input;
   char *file, *chroot_file;
@@ -2148,9 +2086,6 @@ elog_save (vat_main_t * vam)
 
   if (error)
     clib_error_report (error);
-#else
-  errmsg ("Use the vpp event loger...");
-#endif
 
   return 0;
 }
@@ -2158,7 +2093,6 @@ elog_save (vat_main_t * vam)
 static int
 elog_setup (vat_main_t * vam)
 {
-#if VPP_API_TEST_BUILTIN == 0
   elog_main_t *em = &vam->elog_main;
   unformat_input_t *i = vam->input;
   u32 nevents = 128 << 10;
@@ -2169,39 +2103,28 @@ elog_setup (vat_main_t * vam)
   vl_api_set_elog_main (em);
   vl_api_set_elog_trace_api_messages (1);
   errmsg ("Event logger initialized with %u events", nevents);
-#else
-  errmsg ("Use the vpp event loger...");
-#endif
   return 0;
 }
 
 static int
 elog_enable (vat_main_t * vam)
 {
-#if VPP_API_TEST_BUILTIN == 0
   elog_main_t *em = &vam->elog_main;
 
   elog_enable_disable (em, 1 /* enable */ );
   vl_api_set_elog_trace_api_messages (1);
   errmsg ("Event logger enabled...");
-#else
-  errmsg ("Use the vpp event loger...");
-#endif
   return 0;
 }
 
 static int
 elog_disable (vat_main_t * vam)
 {
-#if VPP_API_TEST_BUILTIN == 0
   elog_main_t *em = &vam->elog_main;
 
   elog_enable_disable (em, 0 /* enable */ );
   vl_api_set_elog_trace_api_messages (1);
   errmsg ("Event logger disabled...");
-#else
-  errmsg ("Use the vpp event loger...");
-#endif
   return 0;
 }
 
@@ -2470,7 +2393,6 @@ get_msg_id (vat_main_t * vam)
 static int
 script (vat_main_t * vam)
 {
-#if (VPP_API_TEST_BUILTIN==0)
   u8 *s = 0;
   char *save_current_file;
   unformat_input_t save_input;
@@ -2514,10 +2436,6 @@ script (vat_main_t * vam)
   vec_free (s);
 
   return 0;
-#else
-  clib_warning ("use the exec command...");
-  return -99;
-#endif
 }
 
 static int
@@ -2647,18 +2565,12 @@ _(sock_init_shm, "size <nnn>")						\
         }                                       \
     }
 foreach_vpe_api_reply_msg;
-#if VPP_API_TEST_BUILTIN == 0
 foreach_standalone_reply_msg;
-#endif
 #undef _
 
 /* the messages of memclnt.api have descriptors in vpp, vpp_api_test has its own */
-#if VPP_API_TEST_BUILTIN == 0
 #define VAT_DESC_REGISTER(n, id)                                                                   \
   vl_api_desc_register_msg (vlibapi_get_main (), vl_memclnt_api_desc (), #n, id)
-#else
-#define VAT_DESC_REGISTER(n, id)
-#endif
 
 void
 vat_api_hookup (vat_main_t * vam)
@@ -2673,12 +2585,9 @@ vat_api_hookup (vat_main_t * vam)
   });                                                                                              \
   VAT_DESC_REGISTER (n, VL_API_##N + 1);
   foreach_vpe_api_reply_msg;
-#if VPP_API_TEST_BUILTIN == 0
   foreach_standalone_reply_msg;
-#endif
 #undef _
 
-#if (VPP_API_TEST_BUILTIN==0)
   vl_msg_api_set_first_available_msg_id (VL_MSG_MEMCLNT_LAST + 1);
 
   vam->sw_if_index_by_interface_name = hash_create_string (0, sizeof (uword));
@@ -2686,7 +2595,6 @@ vat_api_hookup (vat_main_t * vam)
   vam->function_by_name = hash_create_string (0, sizeof (uword));
 
   vam->help_by_name = hash_create_string (0, sizeof (uword));
-#endif
 
   /* API messages we can send */
 #define _(n,h) hash_set_mem (vam->function_by_name, #n, api_##n);
@@ -2709,13 +2617,3 @@ vat_api_hookup (vat_main_t * vam)
 #undef _
 }
 
-#if VPP_API_TEST_BUILTIN
-static clib_error_t *
-vat_api_hookup_shim (vlib_main_t * vm)
-{
-  vat_api_hookup (&vat_main);
-  return 0;
-}
-
-VLIB_API_INIT_FUNCTION (vat_api_hookup_shim);
-#endif

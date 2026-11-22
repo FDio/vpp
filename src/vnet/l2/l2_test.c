@@ -180,7 +180,6 @@ increment_mac_address (u8 *mac)
 static int
 api_l2fib_add_del (vat_main_t *vam)
 {
-  vnet_main_t *vnm = vnet_get_main ();
   unformat_input_t *i = vam->input;
   vl_api_l2fib_add_del_t *mp;
   f64 timeout;
@@ -211,8 +210,7 @@ api_l2fib_add_del (vat_main_t *vam)
 	{
 	  if (unformat_check_input (i) != UNFORMAT_END_OF_INPUT)
 	    {
-	      if (unformat (i, "%U", unformat_vnet_sw_interface, vnm,
-			    &sw_if_index))
+	      if (unformat (i, "%U", api_unformat_sw_if_index, vam, &sw_if_index))
 		sw_if_index_set = 1;
 	    }
 	  else
@@ -331,7 +329,6 @@ api_l2fib_add_del (vat_main_t *vam)
 static int
 api_l2fib_flush_int (vat_main_t *vam)
 {
-  vnet_main_t *vnm = vnet_get_main ();
   unformat_input_t *i = vam->input;
   vl_api_l2fib_flush_int_t *mp;
   u32 sw_if_index = ~0;
@@ -342,8 +339,7 @@ api_l2fib_flush_int (vat_main_t *vam)
     {
       if (unformat (i, "sw_if_index %d", &sw_if_index))
 	;
-      else if (unformat (i, "%U", unformat_vnet_sw_interface, vnm,
-			 &sw_if_index))
+      else if (unformat (i, "%U", api_unformat_sw_if_index, vam, &sw_if_index))
 	;
       else
 	break;
@@ -434,7 +430,6 @@ api_want_l2_macs_events2 (vat_main_t *vam)
 static int
 api_l2_flags (vat_main_t *vam)
 {
-  vnet_main_t *vnm = vnet_get_main ();
   unformat_input_t *i = vam->input;
   vl_api_l2_flags_t *mp;
   u32 sw_if_index;
@@ -452,8 +447,7 @@ api_l2_flags (vat_main_t *vam)
 	{
 	  if (unformat_check_input (i) != UNFORMAT_END_OF_INPUT)
 	    {
-	      if (unformat (i, "%U", unformat_vnet_sw_interface, vnm,
-			    &sw_if_index))
+	      if (unformat (i, "%U", api_unformat_sw_if_index, vam, &sw_if_index))
 		sw_if_index_set = 1;
 	    }
 	  else
@@ -516,7 +510,6 @@ vl_api_l2_flags_get_reply_t_handler (vl_api_l2_flags_get_reply_t *mp)
 static int
 api_l2_flags_get (vat_main_t *vam)
 {
-  vnet_main_t *vnm = vnet_get_main ();
   unformat_input_t *i = vam->input;
   vl_api_l2_flags_get_t *mp;
   u32 sw_if_index = ~0;
@@ -526,7 +519,7 @@ api_l2_flags_get (vat_main_t *vam)
     {
       if (unformat (i, "sw_if_index %d", &sw_if_index))
 	;
-      else if (unformat (i, "%U", unformat_vnet_sw_interface, vnm, &sw_if_index))
+      else if (unformat (i, "%U", api_unformat_sw_if_index, vam, &sw_if_index))
 	;
       else
 	break;
@@ -548,7 +541,6 @@ api_l2_flags_get (vat_main_t *vam)
 static int
 api_l2_flags_set (vat_main_t *vam)
 {
-  vnet_main_t *vnm = vnet_get_main ();
   unformat_input_t *i = vam->input;
   vl_api_l2_flags_set_t *mp;
   u32 sw_if_index = ~0;
@@ -561,7 +553,7 @@ api_l2_flags_set (vat_main_t *vam)
     {
       if (unformat (i, "sw_if_index %d", &sw_if_index))
 	;
-      else if (unformat (i, "%U", unformat_vnet_sw_interface, vnm, &sw_if_index))
+      else if (unformat (i, "%U", api_unformat_sw_if_index, vam, &sw_if_index))
 	;
       else if (unformat (i, "input 0x%x", &in_bitmap))
 	;
@@ -743,7 +735,6 @@ vl_api_bridge_domain_add_del_v2_reply_t_handler (
 static int
 api_l2_interface_pbb_tag_rewrite (vat_main_t *vam)
 {
-  vnet_main_t *vnm = vnet_get_main ();
   unformat_input_t *i = vam->input;
   vl_api_l2_interface_pbb_tag_rewrite_t *mp;
   u32 sw_if_index = ~0, vtr_op = ~0;
@@ -761,7 +752,7 @@ api_l2_interface_pbb_tag_rewrite (vat_main_t *vam)
 
   while (unformat_check_input (i) != UNFORMAT_END_OF_INPUT)
     {
-      if (unformat (i, "%U", unformat_vnet_sw_interface, vnm, &sw_if_index))
+      if (unformat (i, "%U", api_unformat_sw_if_index, vam, &sw_if_index))
 	;
       else if (unformat (i, "sw_if_index %d", &sw_if_index))
 	;
@@ -828,7 +819,6 @@ api_l2_interface_pbb_tag_rewrite (vat_main_t *vam)
 static int
 api_sw_interface_set_l2_xconnect (vat_main_t *vam)
 {
-  vnet_main_t *vnm = vnet_get_main ();
   unformat_input_t *i = vam->input;
   vl_api_sw_interface_set_l2_xconnect_t *mp;
   u32 rx_sw_if_index;
@@ -849,8 +839,7 @@ api_sw_interface_set_l2_xconnect (vat_main_t *vam)
 	{
 	  if (unformat_check_input (i) != UNFORMAT_END_OF_INPUT)
 	    {
-	      if (unformat (i, "%U", unformat_vnet_sw_interface, vnm,
-			    &rx_sw_if_index))
+	      if (unformat (i, "%U", api_unformat_sw_if_index, vam, &rx_sw_if_index))
 		rx_sw_if_index_set = 1;
 	    }
 	  else
@@ -860,8 +849,7 @@ api_sw_interface_set_l2_xconnect (vat_main_t *vam)
 	{
 	  if (unformat_check_input (i) != UNFORMAT_END_OF_INPUT)
 	    {
-	      if (unformat (i, "%U", unformat_vnet_sw_interface, vnm,
-			    &tx_sw_if_index))
+	      if (unformat (i, "%U", api_unformat_sw_if_index, vam, &tx_sw_if_index))
 		tx_sw_if_index_set = 1;
 	    }
 	  else
@@ -901,7 +889,6 @@ api_sw_interface_set_l2_xconnect (vat_main_t *vam)
 static int
 api_l2_interface_efp_filter (vat_main_t *vam)
 {
-  vnet_main_t *vnm = vnet_get_main ();
   unformat_input_t *i = vam->input;
   vl_api_l2_interface_efp_filter_t *mp;
   u32 sw_if_index;
@@ -911,7 +898,7 @@ api_l2_interface_efp_filter (vat_main_t *vam)
 
   while (unformat_check_input (i) != UNFORMAT_END_OF_INPUT)
     {
-      if (unformat (i, "%U", unformat_vnet_sw_interface, vnm, &sw_if_index))
+      if (unformat (i, "%U", api_unformat_sw_if_index, vam, &sw_if_index))
 	sw_if_index_set = 1;
       else if (unformat (i, "sw_if_index %d", &sw_if_index))
 	sw_if_index_set = 1;
@@ -960,7 +947,6 @@ vl_api_bvi_create_reply_t_handler (vl_api_bvi_create_reply_t *mp)
 static int
 api_sw_interface_set_l2_bridge (vat_main_t *vam)
 {
-  vnet_main_t *vnm = vnet_get_main ();
   unformat_input_t *i = vam->input;
   vl_api_sw_interface_set_l2_bridge_t *mp;
   vl_api_l2_port_type_t port_type;
@@ -981,8 +967,7 @@ api_sw_interface_set_l2_bridge (vat_main_t *vam)
 	rx_sw_if_index_set = 1;
       else if (unformat (i, "bd_id %d", &bd_id))
 	bd_id_set = 1;
-      else if (unformat (i, "%U", unformat_vnet_sw_interface, vnm,
-			 &rx_sw_if_index))
+      else if (unformat (i, "%U", api_unformat_sw_if_index, vam, &rx_sw_if_index))
 	rx_sw_if_index_set = 1;
       else if (unformat (i, "shg %d", &shg))
 	;
@@ -1026,7 +1011,6 @@ api_sw_interface_set_l2_bridge (vat_main_t *vam)
 static int
 api_sw_interface_set_vpath (vat_main_t *vam)
 {
-  vnet_main_t *vnm = vnet_get_main ();
   unformat_input_t *i = vam->input;
   vl_api_sw_interface_set_vpath_t *mp;
   u32 sw_if_index = 0;
@@ -1037,7 +1021,7 @@ api_sw_interface_set_vpath (vat_main_t *vam)
   /* Parse args required to build the message */
   while (unformat_check_input (i) != UNFORMAT_END_OF_INPUT)
     {
-      if (unformat (i, "%U", unformat_vnet_sw_interface, vnm, &sw_if_index))
+      if (unformat (i, "%U", api_unformat_sw_if_index, vam, &sw_if_index))
 	sw_if_index_set = 1;
       else if (unformat (i, "sw_if_index %d", &sw_if_index))
 	sw_if_index_set = 1;
@@ -1072,7 +1056,6 @@ api_sw_interface_set_vpath (vat_main_t *vam)
 static int
 api_l2_patch_add_del (vat_main_t *vam)
 {
-  vnet_main_t *vnm = vnet_get_main ();
   unformat_input_t *i = vam->input;
   vl_api_l2_patch_add_del_t *mp;
   u32 rx_sw_if_index;
@@ -1093,8 +1076,7 @@ api_l2_patch_add_del (vat_main_t *vam)
 	{
 	  if (unformat_check_input (i) != UNFORMAT_END_OF_INPUT)
 	    {
-	      if (unformat (i, "%U", unformat_vnet_sw_interface, vnm,
-			    &rx_sw_if_index))
+	      if (unformat (i, "%U", api_unformat_sw_if_index, vam, &rx_sw_if_index))
 		rx_sw_if_index_set = 1;
 	    }
 	  else
@@ -1104,8 +1086,7 @@ api_l2_patch_add_del (vat_main_t *vam)
 	{
 	  if (unformat_check_input (i) != UNFORMAT_END_OF_INPUT)
 	    {
-	      if (unformat (i, "%U", unformat_vnet_sw_interface, vnm,
-			    &tx_sw_if_index))
+	      if (unformat (i, "%U", api_unformat_sw_if_index, vam, &tx_sw_if_index))
 		tx_sw_if_index_set = 1;
 	    }
 	  else
@@ -1170,7 +1151,6 @@ vl_api_bridge_flags_reply_t_handler (vl_api_bridge_flags_reply_t *mp)
 static int
 api_l2_interface_vlan_tag_rewrite (vat_main_t *vam)
 {
-  vnet_main_t *vnm = vnet_get_main ();
   unformat_input_t *i = vam->input;
   vl_api_l2_interface_vlan_tag_rewrite_t *mp;
   u32 sw_if_index;
@@ -1184,7 +1164,7 @@ api_l2_interface_vlan_tag_rewrite (vat_main_t *vam)
 
   while (unformat_check_input (i) != UNFORMAT_END_OF_INPUT)
     {
-      if (unformat (i, "%U", unformat_vnet_sw_interface, vnm, &sw_if_index))
+      if (unformat (i, "%U", api_unformat_sw_if_index, vam, &sw_if_index))
 	sw_if_index_set = 1;
       else if (unformat (i, "sw_if_index %d", &sw_if_index))
 	sw_if_index_set = 1;
@@ -1541,7 +1521,6 @@ vl_api_l2_interface_feat_flags_get_reply_t_handler (vl_api_l2_interface_feat_fla
 static int
 api_l2_interface_feat_flags_get (vat_main_t *vam)
 {
-  vnet_main_t *vnm = vnet_get_main ();
   unformat_input_t *i = vam->input;
   vl_api_l2_interface_feat_flags_get_t *mp;
   u32 sw_if_index = ~0;
@@ -1551,7 +1530,7 @@ api_l2_interface_feat_flags_get (vat_main_t *vam)
     {
       if (unformat (i, "sw_if_index %d", &sw_if_index))
 	;
-      else if (unformat (i, "%U", unformat_vnet_sw_interface, vnm, &sw_if_index))
+      else if (unformat (i, "%U", api_unformat_sw_if_index, vam, &sw_if_index))
 	;
       else
 	break;
@@ -1573,7 +1552,6 @@ api_l2_interface_feat_flags_get (vat_main_t *vam)
 static int
 api_l2_interface_feat_flags_set (vat_main_t *vam)
 {
-  vnet_main_t *vnm = vnet_get_main ();
   unformat_input_t *i = vam->input;
   vl_api_l2_interface_feat_flags_set_t *mp;
   u32 sw_if_index = ~0;
@@ -1585,7 +1563,7 @@ api_l2_interface_feat_flags_set (vat_main_t *vam)
     {
       if (unformat (i, "sw_if_index %d", &sw_if_index))
 	;
-      else if (unformat (i, "%U", unformat_vnet_sw_interface, vnm, &sw_if_index))
+      else if (unformat (i, "%U", api_unformat_sw_if_index, vam, &sw_if_index))
 	;
       else if (unformat (i, "learn"))
 	flags |= 0x01;

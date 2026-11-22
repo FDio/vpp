@@ -92,9 +92,6 @@ class TestAdl(VppAsfTestCase):
             "ip6 table 1\n",
             "ip route add 2001:db01::1/128 via drop\n",
             "ip route add table 1 2001:db01::2/128 via local\n",
-            "bin adl_interface_enable_disable loop0\n",
-            "bin adl_allowlist_enable_disable loop0 fib-id 1 ip4 ip6\n",
-            "pa en\n",
         ]
 
         for cmd in cmds:
@@ -104,6 +101,12 @@ class TestAdl(VppAsfTestCase):
                     self.logger.info(cmd + " FAIL reply " + r.reply)
                 else:
                     self.logger.info(cmd + " FAIL retval " + str(r.retval))
+
+        self.vapi.adl_interface_enable_disable(sw_if_index=1, enable_disable=True)
+        self.vapi.adl_allowlist_enable_disable(
+            sw_if_index=1, fib_id=1, ip4=True, ip6=True
+        )
+        self.vapi.cli("pa en")
 
         self.wait_for_err_counters(
             {

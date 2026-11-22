@@ -257,13 +257,8 @@ u8 *format_ethernet_address (u8 * s, va_list * args);
 int vat_socket_connect (vat_main_t * vam);
 int vat_sock_init_shm (vat_main_t *vam);
 
-#if VPP_API_TEST_BUILTIN
-#define print api_cli_output
-void api_cli_output (void *, const char *fmt, ...);
-#else
 #define print fformat_append_cr
 void fformat_append_cr (FILE *, const char *fmt, ...);
-#endif
 
 
 typedef clib_error_t *(vat_feature_function_t) (vat_main_t * vam);
@@ -289,7 +284,6 @@ static void __vlib_add_config_function_##x (void)                      \
     .function = x,						       \
    }
 
-#if VPP_API_TEST_BUILTIN == 0
 static_always_inline uword
 api_unformat_sw_if_index (unformat_input_t *input, va_list *args)
 {
@@ -307,6 +301,5 @@ api_unformat_sw_if_index (unformat_input_t *input, va_list *args)
   *result = p[0];
   return 1;
 }
-#endif /* VPP_API_TEST_BUILTIN */
 
 #endif /* __included_vat_h__ */

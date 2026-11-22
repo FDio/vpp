@@ -158,7 +158,6 @@ while (( "$#" )); do
       tests=${tests:-none}
       crypto_engines=${crypto_engines:-none}
       args+=("-DVPP_BUILD_PYTHON_API=OFF")
-      args+=("-DVPP_API_TEST_BUILTIN=OFF")
       args+=("-DVPP_BUILD_VCL=OFF")
       shift 1
       ;;
