@@ -92,43 +92,56 @@ class TestMactime(VppAsfTestCase):
     @unittest.skipUnless(config.gcov, "part of code coverage tests")
     def test_mactime_unittest(self):
         """Mactime Plugin Code Coverage Test"""
+
+        def ranges(first, last):
+            """00:00-23:59 of the days first to last of the week"""
+            return [
+                {"start": day * 86400, "end": day * 86400 + 86340}
+                for day in range(first, last + 1)
+            ]
+
+        def enable(on):
+            return lambda: self.vapi.mactime_enable_disable(
+                sw_if_index=1, enable_disable=on
+            )
+
+        def add(name, mac, days=(), **rule):
+            def call():
+                self.vapi.mactime_add_del_range(
+                    device_name=name,
+                    mac_address=mac,
+                    count=len(days),
+                    ranges=list(days),
+                    **rule,
+                )
+
+            return call
+
+        def delete_unknown():
+            with self.vapi.assert_negative_api_retval():
+                add("sallow", "00:d0:2d:5e:86:85", is_add=False, allow=True)()
+
         cmds = [
             "loopback create",
             "mactime enable-disable disable",
             "mactime enable-disable loop0",
             "mactime enable-disable loop0 disable",
             "mactime enable-disable sw_if_index 9999",
-            "bin mactime_enable_disable loop0",
-            "bin mactime_enable_disable loop0 disable",
-            "bin mactime_enable_disable sw_if_index 1",
+            enable(True),
+            enable(False),
+            enable(True),
             "set interface state loop0 up",
             "clear mactime",
             "set ip neighbor loop0 192.168.1.1 00:d0:2d:5e:86:85",
-            "bin mactime_add_del_range name sallow "
-            "mac 00:d0:2d:5e:86:85 allow-static del",
-            "bin mactime_add_del_range name sallow "
-            "mac 00:d0:2d:5e:86:85 allow-static",
-            "bin mactime_add_del_range name sallow "
-            "mac 00:d0:2d:5e:86:85 allow-static del",
-            "bin mactime_add_del_range name sallow "
-            "mac 00:d0:2d:5e:86:85 allow-static",
-            "bin mactime_add_del_range name sblock "
-            "mac 01:00:5e:7f:ff:fa drop-static",
-            "bin mactime_add_del_range name ddrop "
-            "mac c8:bc:c8:5a:ba:f3 drop-range Sun - Sat "
-            "00:00 - 23:59",
-            "bin mactime_add_del_range name dallow "
-            "mac c8:bc:c8:5a:ba:f4 allow-range Sun - Sat "
-            "00:00 - 23:59",
-            "bin mactime_add_del_range name multi "
-            "mac c8:bc:c8:f0:f0:f0 allow-range Sun - Mon "
-            "00:00 - 23:59 Tue - Sat 00:00 - 23:59",
-            "bin mactime_add_del_range bogus",
-            "bin mactime_add_del_range mac 01:00:5e:7f:f0:f0 allow-static",
-            "bin mactime_add_del_range "
-            "name tooloooooooooooooooooooooooooooooooooooooooooooooooo"
-            "nnnnnnnnnnnnnnnnnnnnnnnnnnnng mac 00:00:de:ad:be:ef "
-            "allow-static",
+            delete_unknown,
+            add("sallow", "00:d0:2d:5e:86:85", allow=True),
+            add("sallow", "00:d0:2d:5e:86:85", is_add=False, allow=True),
+            add("sallow", "00:d0:2d:5e:86:85", allow=True),
+            add("sblock", "01:00:5e:7f:ff:fa", drop=True),
+            add("ddrop", "c8:bc:c8:5a:ba:f3", ranges(0, 6), drop=True),
+            add("dallow", "c8:bc:c8:5a:ba:f4", ranges(0, 6), allow=True),
+            add("multi", "c8:bc:c8:f0:f0:f0", ranges(0, 6), allow=True),
+            add("", "01:00:5e:7f:f0:f0", allow=True),
             "packet-generator new {\n"
             " name allow\n"
             " limit 15\n"
@@ -209,6 +222,9 @@ class TestMactime(VppAsfTestCase):
         ]
 
         for cmd in cmds:
+            if callable(cmd):
+                cmd()
+                continue
             r = self.vapi.cli_return_response(cmd)
             if r.retval != 0:
                 if hasattr(r, "reply"):

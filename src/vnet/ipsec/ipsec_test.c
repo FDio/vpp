@@ -632,7 +632,6 @@ api_ipsec_sad_entry_add_del_v2 (vat_main_t *vam)
 static int
 api_ipsec_interface_add_del_spd (vat_main_t *vam)
 {
-  vnet_main_t *vnm = vnet_get_main ();
   unformat_input_t *i = vam->input;
   vl_api_ipsec_interface_add_del_spd_t *mp;
   u32 sw_if_index;
@@ -647,8 +646,7 @@ api_ipsec_interface_add_del_spd (vat_main_t *vam)
 	is_add = 0;
       else if (unformat (i, "spd_id %d", &spd_id))
 	;
-      else if (unformat (i, "%U", unformat_vnet_sw_interface, vnm,
-			 &sw_if_index))
+      else if (unformat (i, "%U", api_unformat_sw_if_index, vam, &sw_if_index))
 	sw_if_index_set = 1;
       else if (unformat (i, "sw_if_index %d", &sw_if_index))
 	sw_if_index_set = 1;

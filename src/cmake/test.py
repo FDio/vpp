@@ -125,12 +125,8 @@ def run(src, build, venv, libdir, filter_arg):
         "--api-preload",
         "--cache-vpp-output",
     ]
-    for d, opt in (
-        ("vpp_plugins", "--vpp-plugin-dir"),
-        ("vpp_api_test_plugins", "--vpp-test-plugin-dir"),
-    ):
-        if (plugdir / d).is_dir():
-            args.append(f"{opt}={plugdir / d}")
+    if (plugdir / "vpp_plugins").is_dir():
+        args.append(f"--vpp-plugin-dir={plugdir / 'vpp_plugins'}")
 
     saved = saved_options(build)
     for key, env, kind, default, _ in OPTIONS:

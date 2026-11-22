@@ -278,11 +278,11 @@ Here we see a nice use-case for the vpp debug CLI macro expander:
    $(FEATURE_IKE_RESPONDER) { set int unnum ipip0 use $(TRUNK) }
 
    comment { if using the mactime plugin, configure it }
-   $(FEATURE_MACTIME) { bin mactime_add_del_range name roku mac 00:00:01:de:ad:be allow-static }
-   $(FEATURE_MACTIME) { bin mactime_enable_disable $(INSIDE_PORT1) }
-   $(FEATURE_MACTIME) { bin mactime_enable_disable $(INSIDE_PORT2) }
-   $(FEATURE_MACTIME) { bin mactime_enable_disable $(INSIDE_PORT3) }
-   $(FEATURE_MACTIME) { bin mactime_enable_disable $(INSIDE_PORT4) }
+   $(FEATURE_MACTIME) { bin mactime_add_del_range mac_address 00:00:01:de:ad:be allow on device_name roku }
+   $(FEATURE_MACTIME) { bin mactime_enable_disable sw_if_index $(INSIDE_PORT1) enable_disable on }
+   $(FEATURE_MACTIME) { bin mactime_enable_disable sw_if_index $(INSIDE_PORT2) enable_disable on }
+   $(FEATURE_MACTIME) { bin mactime_enable_disable sw_if_index $(INSIDE_PORT3) enable_disable on }
+   $(FEATURE_MACTIME) { bin mactime_enable_disable sw_if_index $(INSIDE_PORT4) enable_disable on }
 
    $(FEATURE_MODEM_ROUTE) { ip route add 192.168.100.1/32 via $(TRUNK) }
 
@@ -534,23 +534,27 @@ NAT "inside" interfaces:
 
 .. code-block:: c
 
-   bin mactime_enable_disable GigabitEthernet0/14/0
-   bin mactime_enable_disable GigabitEthernet0/14/1
+   mactime enable-disable GigabitEthernet0/14/0
+   mactime enable-disable GigabitEthernet0/14/1
    ...
 
-Create the required src-mac-address rule database. There are 4 rule
-entry types:
+Create the required src-mac-address rule database. A rule does one of:
 
--  allow-static - pass traffic from this mac address
--  drop-static - drop traffic from this mac address
--  allow-range - pass traffic from this mac address at specific times
--  drop-range - drop traffic from this mac address at specific times
+-  ``allow`` - pass traffic from this mac address
+-  ``drop`` - drop traffic from this mac address
+-  ``allow-quota`` - pass up to ``quota`` bytes in each time range
+
+Without ``range`` a rule applies all the time. With one or more of them,
+such as ``range mon-fri/09:00-17:00``, it applies at these times only.
+``mactime del`` removes the rule of an address.
 
 Here are some examples:
 
 .. code-block:: c
 
-   bin mactime_add_del_range name alarm-system mac 00:de:ad:be:ef:00 allow-static
-   bin mactime_add_del_range name unwelcome mac 00:de:ad:be:ef:01 drop-static
-   bin mactime_add_del_range name not-during-business-hours mac <mac> drop-range Mon - Fri 7:59 - 18:01
-   bin mactime_add_del_range name monday-busines-hours mac <mac> allow-range Mon 7:59 - 18:01
+   mactime add 00:de:ad:be:ef:00 allow name alarm-system
+   mactime add 00:de:ad:be:ef:01 drop name unwelcome
+   mactime add <mac> drop range mon-fri/07:59-18:01 name not-during-business-hours
+   mactime add <mac> allow range mon/07:59-18:01 name monday-business-hours
+   mactime add <mac> allow-quota range sat/08:00-20:00 quota 500M name guest
+   mactime del <mac>
