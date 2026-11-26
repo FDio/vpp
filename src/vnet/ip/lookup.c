@@ -234,7 +234,7 @@ vnet_ip_route_cmd (vlib_main_t * vm,
     {
       clib_memset (&rpath, 0, sizeof (rpath));
 
-      if (unformat (line_input, "table %d", &table_id))
+      if (unformat (line_input, "table %u", &table_id))
 	;
       else if (unformat (line_input, "count %f", &count))
 	;
@@ -299,7 +299,7 @@ vnet_ip_route_cmd (vlib_main_t * vm,
 
       if (~0 == fib_index)
 	{
-	  error = clib_error_return (0, "Nonexistent table id %d", table_id);
+	  error = clib_error_return (0, "Nonexistent table id %u", table_id);
 	  goto done;
 	}
     }
@@ -399,7 +399,7 @@ vnet_ip_table_cmd (vlib_main_t * vm,
 
   while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
     {
-      if (unformat (line_input, "%d", &table_id))
+      if (unformat (line_input, "%u", &table_id))
 	;
       else if (unformat (line_input, "del"))
 	is_add = 0;
@@ -477,7 +477,7 @@ vnet_show_ip_table_cmd (vlib_main_t *vm, unformat_input_t *main_input,
     {
       while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
 	{
-	  if (unformat (line_input, "%d", &table_id))
+	  if (unformat (line_input, "%u", &table_id))
 	    ;
 	  else
 	    {
@@ -647,7 +647,7 @@ ip_table_bind_cmd (vlib_main_t * vm,
       goto done;
     }
 
-  if (unformat (input, "%d", &table_id))
+  if (unformat (input, "%u", &table_id))
     ;
   else
     {
@@ -667,7 +667,7 @@ ip_table_bind_cmd (vlib_main_t * vm,
     }
   else if (VNET_API_ERROR_NO_SUCH_FIB == rv)
     {
-      error = clib_error_return (0, "no such table %d", table_id);
+      error = clib_error_return (0, "no such table %u", table_id);
     }
   else if (0 != rv)
     {
@@ -774,7 +774,7 @@ vnet_ip_mroute_cmd (vlib_main_t * vm,
 
   while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
     {
-      if (unformat (line_input, "table %d", &table_id))
+      if (unformat (line_input, "table %u", &table_id))
 	;
       else if (unformat (line_input, "del"))
 	is_del = 1;
@@ -872,7 +872,7 @@ vnet_ip_mroute_cmd (vlib_main_t * vm,
 
       if (~0 == fib_index)
 	{
-	  error = clib_error_return (0, "Nonexistent table id %d", table_id);
+	  error = clib_error_return (0, "Nonexistent table id %u", table_id);
 	  goto done;
 	}
     }

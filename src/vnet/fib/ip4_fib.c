@@ -325,7 +325,8 @@ ip4_show_fib (vlib_main_t * vm,
     int verbose, matching, mtrie, memory;
     ip4_address_t matching_address;
     u32 fib_index, matching_mask = 32;
-    int i, table_id = -1, user_fib_index = ~0;
+    int i, user_fib_index = ~0;
+    u32 table_id = ~0;
     int detail = 0;
 
     verbose = 1;
@@ -354,7 +355,7 @@ ip4_show_fib (vlib_main_t * vm,
 	else if (unformat (input, "%U", unformat_ip4_address, &matching_address))
 	    matching = 1;
 
-	else if (unformat (input, "table %d", &table_id))
+	else if (unformat (input, "table %u", &table_id))
 	    ;
 	else if (unformat (input, "index %d", &user_fib_index))
 	    ;
@@ -369,7 +370,7 @@ ip4_show_fib (vlib_main_t * vm,
         fib_source_t source;
         u8 *s = NULL;
 
-	if (table_id >= 0 && table_id != (int)fib->hash.table_id)
+	if (table_id != ~0 && table_id != fib->hash.table_id)
 	    continue;
 	if (user_fib_index != ~0 && user_fib_index != fib_index)
 	    continue;

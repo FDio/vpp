@@ -621,7 +621,7 @@ mfib_table_find_or_create_and_lock_i (fib_protocol_t proto,
         }
         else
         {
-            mfib_table->mft_desc = format(NULL, "%U-VRF:%d",
+            mfib_table->mft_desc = format(NULL, "%U-VRF:%u",
                                           format_fib_protocol, proto,
                                           table_id);
         }

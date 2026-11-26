@@ -490,7 +490,8 @@ ip4_show_mfib (vlib_main_t * vm,
     ip4_address_t grp, src = {{0}};
     u32 mask = 32;
     u64 total_hash_memory;
-    int i, table_id = -1, fib_index = ~0;
+    int i, fib_index = ~0;
+    u32 table_id = ~0;
 
     verbose = 1;
     memory = matching = 0;
@@ -521,7 +522,7 @@ ip4_show_mfib (vlib_main_t * vm,
             matching = 1;
             mask = 32;
         }
-        else if (unformat (input, "table %d", &table_id))
+        else if (unformat (input, "table %u", &table_id))
             ;
         else if (unformat (input, "index %d", &fib_index))
             ;
@@ -533,7 +534,7 @@ ip4_show_mfib (vlib_main_t * vm,
      {
         ip4_mfib_t *mfib = &mfib_table->v4;
 
-        if (table_id >= 0 && table_id != (int)mfib->table_id)
+        if (table_id != ~0 && table_id != mfib->table_id)
             continue;
         if (fib_index != ~0 && fib_index != (int)mfib->index)
             continue;

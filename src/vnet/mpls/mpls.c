@@ -226,7 +226,7 @@ vnet_mpls_local_label (vlib_main_t * vm,
 
   while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
     {
-      if (unformat (line_input, "table %d", &table_id))
+      if (unformat (line_input, "table %u", &table_id))
 	;
       else if (unformat (line_input, "del"))
 	is_del = 1;
@@ -387,7 +387,7 @@ vnet_mpls_table_cmd (vlib_main_t * vm,
 
   while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
     {
-      if (unformat (line_input, "%d", &table_id))
+      if (unformat (line_input, "%u", &table_id))
 	;
       else if (unformat (line_input, "del"))
 	is_add = 0;

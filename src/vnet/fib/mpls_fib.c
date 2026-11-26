@@ -413,9 +413,9 @@ mpls_fib_show (vlib_main_t * vm,
 {
     fib_table_t * fib_table;
     mpls_label_t label;
-    int table_id;
+    u32 table_id;
 
-    table_id = -1;
+    table_id = ~0;
     label = MPLS_LABEL_INVALID;
 
     while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
@@ -426,7 +426,7 @@ mpls_fib_show (vlib_main_t * vm,
 
 	if (unformat (input, "%d", &label))
 	    continue;
-	else if (unformat (input, "table %d", &table_id))
+	else if (unformat (input, "table %u", &table_id))
 	    ;
 	else
 	    break;
@@ -437,7 +437,7 @@ mpls_fib_show (vlib_main_t * vm,
         fib_source_t source;
         u8 *s = NULL;
 
-	if (table_id >= 0 && table_id != fib_table->ft_table_id)
+	if (table_id != ~0 && table_id != fib_table->ft_table_id)
 	    continue;
 
 	s = format (s, "%v, fib_index:%d locks:[",

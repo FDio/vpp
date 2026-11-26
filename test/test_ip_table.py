@@ -7,6 +7,7 @@ import unittest
 
 from framework import VppTestCase
 from asfframework import VppTestRunner
+from vpp_papi_provider import CliFailedCommandError
 
 
 class TestIpTableCli(VppTestCase):
@@ -14,6 +15,8 @@ class TestIpTableCli(VppTestCase):
 
     IP_TABLE_ID_1 = 1
     IP_TABLE_ID_2 = 2
+    # does not fit in a signed int
+    IP_TABLE_ID_LARGE = 0xFFFFFFFE
 
     pg0 = None
 
@@ -112,6 +115,39 @@ class TestIpTableCli(VppTestCase):
             "IPv6 MFIB for a deleted table must not remain after rebinding "
             "to a no-mfib table",
         )
+
+    def test_ip_table_cli_id_above_int_max(self):
+        """CLI table ids that do not fit in a signed int are accepted.
+
+        The table id is a u32, so the CLI must parse it as unsigned, and
+        unformat rejects values that do not fit the destination type.
+        """
+        tid = self.IP_TABLE_ID_LARGE
+        self.addCleanup(self.vapi.cli, f"ip6 table del {tid}")
+        self.addCleanup(self.vapi.cli, f"ip table del {tid}")
+        self.addCleanup(self.vapi.cli, f"set interface ip6 table {self.pg0.name} 0")
+        self.addCleanup(self.vapi.cli, f"set interface ip table {self.pg0.name} 0")
+
+        for cmd in (
+            f"ip table add {tid}",
+            f"ip6 table add {tid}",
+            f"set interface ip table {self.pg0.name} {tid}",
+            f"set interface ip6 table {self.pg0.name} {tid}",
+        ):
+            r = self.vapi.cli(cmd)
+            self.assertEqual((r or "").strip(), "", msg=f"{cmd!r}: {r!r}")
+
+        self.assertIn(f"table_id:{tid}", self.vapi.cli(f"show ip table {tid}"))
+        self.assertIn(f"ipv4-VRF:{tid},", self.vapi.cli(f"show ip fib table {tid}"))
+        self.assertIn(f"ipv6-VRF:{tid},", self.vapi.cli(f"show ip6 fib table {tid}"))
+        self.assertIn(f"ipv4-VRF:{tid},", self.vapi.cli(f"show ip mfib table {tid}"))
+        self.assertIn(f"ipv6-VRF:{tid}", self.vapi.cli(f"show ip6 mfib table {tid}"))
+
+        # a table that does not exist is reported with its unsigned id
+        with self.assertRaises(CliFailedCommandError) as ctx:
+            self.vapi.cli(f"set ip flow-hash table {tid - 1} src")
+        self.assertIn(f"no such FIB table {tid - 1}", str(ctx.exception))
+        self.vapi.cli(f"set ip flow-hash table {tid} src dst")
 
 
 if __name__ == "__main__":

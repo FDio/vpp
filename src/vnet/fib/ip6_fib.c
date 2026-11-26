@@ -554,7 +554,8 @@ ip6_show_fib (vlib_main_t * vm,
     int verbose, matching;
     ip6_address_t matching_address;
     u32 mask_len  = 128;
-    int table_id = -1, fib_index = ~0;
+    int fib_index = ~0;
+    u32 table_id = ~0;
     int detail = 0;
     int hash = 0;
 
@@ -584,7 +585,7 @@ ip6_show_fib (vlib_main_t * vm,
 	else if (unformat (input, "%U", unformat_ip6_address, &matching_address))
 	    matching = 1;
 
-	else if (unformat (input, "table %d", &table_id))
+	else if (unformat (input, "table %u", &table_id))
 	    ;
 	else if (unformat (input, "index %d", &fib_index))
 	    ;
@@ -604,7 +605,7 @@ ip6_show_fib (vlib_main_t * vm,
     pool_foreach (fib_table, im6->fibs)
      {
 	fib = pool_elt_at_index(im6->v6_fibs, fib_table->ft_index);
-	if (table_id >= 0 && table_id != (int)fib->table_id)
+	if (table_id != ~0 && table_id != fib->table_id)
 	    continue;
 	if (fib_index != ~0 && fib_index != (int)fib->index)
 	    continue;
