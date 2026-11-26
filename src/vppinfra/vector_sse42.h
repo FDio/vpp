@@ -534,19 +534,27 @@ u8x16_store_partial (u8x16 r, u8 *data, uword n)
 #if defined(CLIB_HAVE_VEC256_MASK_LOAD_STORE)
   u8x16_mask_store (r, data, pow2_mask (n));
 #else
+  /* The tail element ends at data + n and is stored first. The head element,
+   * stored second, overwrites the bytes of the tail that it shares. When n is
+   * the element size the whole tail is shared and the shift count equals the
+   * element width, which C leaves undefined. The head overwrites all of the
+   * tail for that length, so any defined value will do: the 32- and 16-bit
+   * tails are shifted in a wider type, which also keeps the promoted int from
+   * overflowing, and the count of the 64-bit tail, (16 - n) * 8, is taken
+   * modulo 64, where it equals -(n * 8). No branch. */
   if (n > 7)
     {
-      *(u64u *) (data + n - 8) = ((u64x2) r)[1] << ((16 - n) * 8);
+      *(u64u *) (data + n - 8) = ((u64x2) r)[1] << (-(n * 8) & 63);
       *(u64u *) data = ((u64x2) r)[0];
     }
   else if (n > 3)
     {
-      *(u32u *) (data + n - 4) = ((u32x4) r)[1] << ((8 - n) * 8);
+      *(u32u *) (data + n - 4) = (u64) ((u32x4) r)[1] << ((8 - n) * 8);
       *(u32u *) data = ((u32x4) r)[0];
     }
   else if (n > 1)
     {
-      *(u16u *) (data + n - 2) = ((u16x8) r)[1] << ((4 - n) * 8);
+      *(u16u *) (data + n - 2) = (u32) ((u16x8) r)[1] << ((4 - n) * 8);
       *(u16u *) data = ((u16x8) r)[0];
     }
   else if (n > 0)
