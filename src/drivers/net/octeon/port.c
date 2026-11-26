@@ -53,6 +53,178 @@ oct_roc_err (vnet_dev_t *dev, int rv, char *fmt, ...)
   return VNET_DEV_ERR_INTERNAL;
 }
 
+static u32
+oct_rss_fields_flowkey (vnet_dev_rss_fields_t f)
+{
+  u32 key = 0;
+
+  if (f.src_ip || f.dst_ip)
+    key |= FLOW_KEY_TYPE_IPV4 | FLOW_KEY_TYPE_IPV6;
+  if (f.src_ip && !f.dst_ip)
+    key |= FLOW_KEY_TYPE_L3_SRC;
+  if (f.dst_ip && !f.src_ip)
+    key |= FLOW_KEY_TYPE_L3_DST;
+  if (f.src_port || f.dst_port)
+    key |= FLOW_KEY_TYPE_TCP | FLOW_KEY_TYPE_UDP | FLOW_KEY_TYPE_SCTP;
+  if (f.src_port && !f.dst_port)
+    key |= FLOW_KEY_TYPE_L4_SRC;
+  if (f.dst_port && !f.src_port)
+    key |= FLOW_KEY_TYPE_L4_DST;
+  if (f.spi)
+    key |= FLOW_KEY_TYPE_ESP;
+
+  return key;
+}
+
+/* flow key of the default rss group, the one of ipv4 */
+static u32
+oct_rss_flowkey (const vnet_dev_rss_config_t *config)
+{
+  return oct_rss_fields_flowkey (vnet_dev_rss_class_fields (config, VNET_DEV_RSS_CLASS_IP4));
+}
+
+static void
+oct_port_rss_rules_del (vnet_dev_port_t *port)
+{
+  oct_port_t *cp = vnet_dev_get_port_data (port);
+  int rrv;
+
+  vec_foreach_pointer (f, cp->rss_flows)
+    if ((rrv = roc_npc_flow_destroy (&cp->npc, f)))
+      oct_roc_err (port->dev, rrv, "roc_npc_flow_destroy() failed");
+  vec_reset_length (cp->rss_flows);
+}
+
+static const struct
+{
+  vnet_dev_rss_class_t class, parent;
+  enum roc_npc_item_type l3, l4;
+} oct_rss_rules[] = {
+  { VNET_DEV_RSS_CLASS_IP6, VNET_DEV_RSS_CLASS_IP4, ROC_NPC_ITEM_TYPE_IPV6, ROC_NPC_ITEM_TYPE_END },
+  { VNET_DEV_RSS_CLASS_IP4_TCP, VNET_DEV_RSS_CLASS_IP4, ROC_NPC_ITEM_TYPE_IPV4,
+    ROC_NPC_ITEM_TYPE_TCP },
+  { VNET_DEV_RSS_CLASS_IP4_UDP, VNET_DEV_RSS_CLASS_IP4, ROC_NPC_ITEM_TYPE_IPV4,
+    ROC_NPC_ITEM_TYPE_UDP },
+  { VNET_DEV_RSS_CLASS_IP4_SCTP, VNET_DEV_RSS_CLASS_IP4, ROC_NPC_ITEM_TYPE_IPV4,
+    ROC_NPC_ITEM_TYPE_SCTP },
+  { VNET_DEV_RSS_CLASS_IP6_TCP, VNET_DEV_RSS_CLASS_IP6, ROC_NPC_ITEM_TYPE_IPV6,
+    ROC_NPC_ITEM_TYPE_TCP },
+  { VNET_DEV_RSS_CLASS_IP6_UDP, VNET_DEV_RSS_CLASS_IP6, ROC_NPC_ITEM_TYPE_IPV6,
+    ROC_NPC_ITEM_TYPE_UDP },
+  { VNET_DEV_RSS_CLASS_IP6_SCTP, VNET_DEV_RSS_CLASS_IP6, ROC_NPC_ITEM_TYPE_IPV6,
+    ROC_NPC_ITEM_TYPE_SCTP },
+};
+
+/* The default rss group hashes with the flow key of ipv4. A class hashing differently from its
+ * parent gets npc rules on the primary mac and multicast, or on any mac in promiscuous mode. They
+ * are created with a queue action, which takes no rss group, and rewritten to rss on the default
+ * group, so all share the port lut, with the flow key algorithm of the class. */
+static vnet_dev_rv_t
+oct_port_rss_rules_add (vnet_dev_port_t *port, const vnet_dev_rss_config_t *cfg, const u8 *mac,
+			int promisc)
+{
+  oct_port_t *cp = vnet_dev_get_port_data (port);
+  struct roc_nix *nix = cp->npc.roc_nix;
+  struct roc_npc_flow_item_eth spec[2] = {}, mask[2] = {};
+  struct roc_npc_action_queue queue = {};
+  struct roc_npc_action actions[] = {
+    { .type = ROC_NPC_ACTION_TYPE_QUEUE, .conf = &queue },
+    { .type = ROC_NPC_ACTION_TYPE_END },
+  };
+  u64 default_action = 0;
+  u32 n_macs = 0;
+  int rrv;
+
+  if (!promisc)
+    {
+      clib_memcpy (spec[0].dst.addr_bytes, mac, 6);
+      clib_memset (mask[0].dst.addr_bytes, 0xff, 6);
+      spec[1].dst.addr_bytes[0] = mask[1].dst.addr_bytes[0] = 0x01;
+      n_macs = 2;
+    }
+
+  rrv = roc_npc_mcam_default_rule_action_get (&cp->npc, &default_action);
+  if (rrv)
+    return oct_roc_err (port->dev, rrv, "roc_npc_mcam_default_rule_action_get() failed");
+
+  for (u32 i = 0; i < ARRAY_LEN (oct_rss_rules); i++)
+    {
+      vnet_dev_rss_fields_t f = vnet_dev_rss_class_fields (cfg, oct_rss_rules[i].class);
+      struct roc_npc_attr attr = { .priority = OCT_FLOW_MAX_PRIORITY - 1, .ingress = 1 };
+      u8 alg;
+
+      if (f.as_u32 == vnet_dev_rss_class_fields (cfg, oct_rss_rules[i].parent).as_u32)
+	continue;
+
+      if (oct_rss_rules[i].l4 != ROC_NPC_ITEM_TYPE_END)
+	attr.priority--;
+
+      /* a non-default group without mcam index only looks the algorithm up */
+      rrv = roc_nix_rss_flowkey_set (nix, &alg, oct_rss_fields_flowkey (f),
+				     ROC_NIX_RSS_GROUP_DEFAULT + 1, -1);
+      if (rrv)
+	goto err_flowkey;
+
+      for (u32 m = 0; m < clib_max (n_macs, 1); m++)
+	{
+	  struct roc_npc_item_info items[] = {
+	    { .type = ROC_NPC_ITEM_TYPE_ETH, .size = sizeof (spec[0]) },
+	    { .type = oct_rss_rules[i].l3 },
+	    { .type = oct_rss_rules[i].l4 },
+	    { .type = ROC_NPC_ITEM_TYPE_END },
+	  };
+	  struct roc_npc_flow *flow, e;
+	  struct nix_rx_action_s *a = (struct nix_rx_action_s *) &e.npc_action;
+
+	  if (n_macs)
+	    {
+	      items[0].spec = spec + m;
+	      items[0].mask = mask + m;
+	    }
+
+	  flow = roc_npc_flow_create (&cp->npc, &attr, items, actions, cp->npc.pf_func,
+				      default_action, &rrv);
+	  if (rrv)
+	    goto err_create;
+	  vec_add1 (cp->rss_flows, flow);
+
+	  /* the flow keeps its queue action, roc_npc_flow_destroy() rejects rss on the default
+	   * group */
+	  e = *flow;
+	  a->op = NIX_RX_ACTIONOP_RSS;
+	  a->index = ROC_NIX_RSS_GROUP_DEFAULT;
+	  a->flow_key_alg = alg;
+	  e.enable = 1;
+	  rrv = roc_npc_mcam_write_entry (&cp->npc, &e);
+	  if (rrv)
+	    goto err_write;
+	}
+    }
+
+  return VNET_DEV_OK;
+
+err_flowkey:
+  oct_port_rss_rules_del (port);
+  return oct_roc_err (port->dev, rrv, "roc_nix_rss_flowkey_set() failed");
+err_create:
+  oct_port_rss_rules_del (port);
+  return oct_roc_err (port->dev, rrv, "roc_npc_flow_create() failed");
+err_write:
+  oct_port_rss_rules_del (port);
+  return oct_roc_err (port->dev, rrv, "roc_npc_mcam_write_entry() failed");
+}
+
+/* rules follow the rss config, the primary mac and promiscuous mode */
+static vnet_dev_rv_t
+oct_port_rss_rules_update (vnet_dev_port_t *port, const vnet_dev_rss_config_t *cfg, const u8 *mac,
+			   int promisc)
+{
+  oct_port_rss_rules_del (port);
+  if (!port->started)
+    return VNET_DEV_OK;
+  return oct_port_rss_rules_add (port, cfg, mac, promisc);
+}
+
 static vnet_dev_rv_t
 oct_port_rss_setup (vnet_dev_port_t *port)
 {
@@ -61,6 +233,8 @@ oct_port_rss_setup (vnet_dev_port_t *port)
   oct_port_t *cp = vnet_dev_get_port_data (port);
   struct roc_nix *nix = cd->nix;
   int rrv;
+
+  cp->rss_flowkey = oct_rss_flowkey (&port->rss_config);
 
   rrv = roc_nix_rss_default_setup (nix, cp->rss_flowkey);
   if (rrv)
@@ -305,8 +479,6 @@ oct_port_init (vlib_main_t *vm, vnet_dev_port_t *port)
       if (oct_port_is_arg_valid (port->args, "eth_pause_frame") &&
 	  clib_args_get_bool_val_by_name (port->args, "eth_pause_frame"))
 	is_pause_frame_enable = true;
-      if (oct_port_is_arg_valid (port->args, "rss_flow_key"))
-	cp->rss_flowkey = clib_args_get_uint32_val_by_name (port->args, "rss_flow_key");
       if (oct_port_is_arg_valid (port->args, "switch_header_type"))
 	cp->switch_header_type = clib_args_get_enum_val_by_name (port->args, "switch_header_type");
     }
@@ -458,6 +630,7 @@ oct_port_deinit (vlib_main_t *vm, vnet_dev_port_t *port)
 
   if (cp->npc_initialized)
     {
+      vec_free (cp->rss_flows);
       if ((rrv = roc_npc_fini (&cp->npc)))
 	oct_roc_err (dev, rrv, "roc_npc_fini() failed");
       cp->npc_initialized = 0;
@@ -674,6 +847,11 @@ oct_port_start (vlib_main_t *vm, vnet_dev_port_t *port)
 	goto done;
     }
 
+  rv =
+    oct_port_rss_rules_add (port, &port->rss_config, port->primary_hw_addr.eth_mac, port->promisc);
+  if (rv != VNET_DEV_OK)
+    goto done;
+
   rv = oct_port_link_enable (port, 1);
   if (rv != VNET_DEV_OK)
     goto done;
@@ -703,6 +881,8 @@ oct_port_stop (vlib_main_t *vm, vnet_dev_port_t *port)
   log_debug (port->dev, "port stop: port %u", port->port_id);
 
   vnet_dev_poll_port_remove (vm, port, oct_port_poll);
+
+  oct_port_rss_rules_del (port);
 
   /* Disable all the NPC entries */
   rrv = roc_npc_mcam_enable_all_entries (&cp->npc, false);
@@ -873,7 +1053,11 @@ oct_validate_config_promisc_mode (vnet_dev_port_t *port, int enable)
 vnet_dev_rv_t
 oct_op_config_promisc_mode (vlib_main_t *vm, vnet_dev_port_t *port, int enable)
 {
-  return oct_port_rx_mode_set (port, enable);
+  vnet_dev_rv_t rv = oct_port_rx_mode_set (port, enable);
+
+  if (rv == VNET_DEV_OK)
+    rv = oct_port_rss_rules_update (port, &port->rss_config, port->primary_hw_addr.eth_mac, enable);
+  return rv;
 }
 
 static vnet_dev_rv_t
@@ -912,6 +1096,10 @@ oct_port_add_del_eth_addr (vlib_main_t *vm, vnet_dev_port_t *port,
 	  rss_rv = oct_port_rss_setup (port);
 	  if (rss_rv)
 	    rv = rss_rv;
+
+	  rss_rv = oct_port_rss_rules_update (port, &port->rss_config, (u8 *) addr, port->promisc);
+	  if (rss_rv)
+	    rv = rss_rv;
 	}
     }
 
@@ -940,7 +1128,11 @@ oct_op_config_set_rss_config (vlib_main_t *vm, vnet_dev_port_t *port, vnet_dev_r
 {
   vnet_dev_t *dev = port->dev;
   oct_device_t *cd = vnet_dev_get_data (dev);
+  oct_port_t *cp = vnet_dev_get_port_data (port);
+  vnet_dev_rss_config_t merged = port->rss_config;
   vnet_dev_rv_t rv = VNET_DEV_OK;
+  u32 flowkey;
+  u8 alg_idx;
   i32 rrv;
 
   if (config->set_key)
@@ -957,6 +1149,19 @@ oct_op_config_set_rss_config (vlib_main_t *vm, vnet_dev_port_t *port, vnet_dev_r
 	}
     }
 
+  vnet_dev_rss_config_merge (&merged, config);
+  flowkey = oct_rss_flowkey (&merged);
+  if (rv == VNET_DEV_OK && flowkey != cp->rss_flowkey)
+    {
+      rrv = roc_nix_rss_flowkey_set (cd->nix, &alg_idx, flowkey, ROC_NIX_RSS_GROUP_DEFAULT, -1);
+      if (rrv)
+	rv = oct_roc_err (dev, rrv, "roc_nix_rss_flowkey_set() failed");
+      else
+	cp->rss_flowkey = flowkey;
+    }
+
+  if (rv == VNET_DEV_OK)
+    rv = oct_port_rss_rules_update (port, &merged, port->primary_hw_addr.eth_mac, port->promisc);
   return rv;
 }
 

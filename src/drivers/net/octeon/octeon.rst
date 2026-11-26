@@ -90,7 +90,7 @@ Sample ``startup.conf``:
          num-tx-queues 4
          rx-queue-size 1024
          tx-queue-size 1024
-         args 'eth_pause_frame=on rss_flow_key=0x1f'
+         args 'eth_pause_frame=on'
        }
      }
    }
@@ -137,11 +137,6 @@ create-interface``). Which arguments exist depends on the kind of function:
    * - ``eth_pause_frame`` (boolean, default off)
      - PF and VF
      - Enable Ethernet pause frame support.
-   * - ``rss_flow_key`` (hex)
-     - all
-     - RSS flow key bitmap. It selects which header fields are hashed
-       (``FLOW_KEY_TYPE_*`` bits of the ROC library). The default selects IPv4,
-       IPv6, TCP, UDP and SCTP.
    * - ``switch_header_type`` (enum, default ``none``)
      - PF
      - Type of the header added by an external switch connected to the port:
@@ -179,7 +174,14 @@ Supported features
   advertised.
 * **RSS** with a 48 byte hash key and a 256 entry lookup table, configurable at
   start (``rss-key``, ``rss-lut``) and at runtime (``device set-rss-config``).
-  The hashed fields follow ``rss_flow_key``.
+  ``ipv4`` and ``ipv6`` take any combination of ``src-ip``, ``dst-ip``,
+  ``src-port``, ``dst-port`` and ``spi``, ``ipv4-tcp``, ``ipv4-udp``,
+  ``ipv4-sctp`` and their ``ipv6`` counterparts any combination of addresses
+  and ports. The default is ``4-tuple``. The port flow key is the one of
+  ``ipv4``, every other class hashing differently from its parent gets NPC
+  rules on the primary MAC address and multicast, or on all traffic in
+  promiscuous mode, with an RSS action of its own flow key on the port LUT.
+  See :ref:`dev_rss`.
 * **Interrupt mode** for RX queues when the device provides one completion
   queue interrupt vector per RX queue. Otherwise it is disabled and a warning
   is logged.
