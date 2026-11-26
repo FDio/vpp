@@ -65,14 +65,6 @@ static clib_arg_t oct_port_args[] = {
     .default_val.boolean = false,
   },
   {
-    .name = "rss_flow_key",
-    .desc = "RSS Flow Key Bitmap",
-    .type = CLIB_ARG_TYPE_HEX32,
-    .default_val.uint32 = FLOW_KEY_TYPE_IPV4 | FLOW_KEY_TYPE_IPV6 |
-			  FLOW_KEY_TYPE_TCP | FLOW_KEY_TYPE_UDP |
-			  FLOW_KEY_TYPE_SCTP,
-  },
-  {
     .name = "switch_header_type",
     .desc = "Type of header used by underlying switch (none, edsa, higig, "
 	    "len_90b, exdsa, vlan_exdsa)",
@@ -97,26 +89,6 @@ static clib_arg_t oct_port_args_rvu_vf[] = {
     .desc = "Enable ethernet pause frame support",
     .type = CLIB_ARG_TYPE_BOOL,
     .default_val.boolean = false,
-  },
-  {
-    .name = "rss_flow_key",
-    .desc = "RSS Flow Key Bitmap",
-    .type = CLIB_ARG_TYPE_HEX32,
-    .default_val.uint32 = FLOW_KEY_TYPE_IPV4 | FLOW_KEY_TYPE_IPV6 | FLOW_KEY_TYPE_TCP |
-			  FLOW_KEY_TYPE_UDP | FLOW_KEY_TYPE_SCTP,
-  },
-  {
-    .type = CLIB_ARG_END,
-  },
-};
-
-static clib_arg_t oct_port_args_lbk_sdp[] = {
-  {
-    .name = "rss_flow_key",
-    .desc = "RSS Flow Key Bitmap",
-    .type = CLIB_ARG_TYPE_HEX32,
-    .default_val.uint32 = FLOW_KEY_TYPE_IPV4 | FLOW_KEY_TYPE_IPV6 | FLOW_KEY_TYPE_TCP |
-			  FLOW_KEY_TYPE_UDP | FLOW_KEY_TYPE_SCTP,
   },
   {
     .type = CLIB_ARG_END,
@@ -242,7 +214,7 @@ static clib_arg_t *
 oct_dev_get_port_args (oct_device_t *cd)
 {
   if (roc_nix_is_lbk (cd->nix) || roc_nix_is_sdp (cd->nix))
-    return oct_port_args_lbk_sdp;
+    return 0;
   else if (!roc_nix_is_pf (cd->nix))
     return oct_port_args_rvu_vf;
   else
@@ -333,6 +305,22 @@ oct_init_nix (vlib_main_t *vm, vnet_dev_t *dev)
 	  .ip4_cksum = 1,
 	  .tcp_cksum = 1,
 	  .udp_cksum = 1,
+	},
+	/* classes other than ipv4 with npc rules when they differ from their parent */
+	.rss_caps = {
+	  .classes = {
+	    [VNET_DEV_RSS_CLASS_IP4] = VNET_DEV_RSS_CLASS_CAPS_ANY (
+	      VNET_DEV_RSS_FIELDS_MASK & ~VNET_DEV_RSS_FIELDS_INNER, 1),
+	    [VNET_DEV_RSS_CLASS_IP6] = VNET_DEV_RSS_CLASS_CAPS_ANY (
+	      VNET_DEV_RSS_FIELDS_MASK & ~VNET_DEV_RSS_FIELDS_INNER, 1),
+	    [VNET_DEV_RSS_CLASS_IP4_TCP] = VNET_DEV_RSS_CLASS_CAPS_ANY (VNET_DEV_RSS_FIELDS_4_TUPLE, 1),
+	    [VNET_DEV_RSS_CLASS_IP4_UDP] = VNET_DEV_RSS_CLASS_CAPS_ANY (VNET_DEV_RSS_FIELDS_4_TUPLE, 1),
+	    [VNET_DEV_RSS_CLASS_IP4_SCTP] = VNET_DEV_RSS_CLASS_CAPS_ANY (VNET_DEV_RSS_FIELDS_4_TUPLE, 1),
+	    [VNET_DEV_RSS_CLASS_IP6_TCP] = VNET_DEV_RSS_CLASS_CAPS_ANY (VNET_DEV_RSS_FIELDS_4_TUPLE, 1),
+	    [VNET_DEV_RSS_CLASS_IP6_UDP] = VNET_DEV_RSS_CLASS_CAPS_ANY (VNET_DEV_RSS_FIELDS_4_TUPLE, 1),
+	    [VNET_DEV_RSS_CLASS_IP6_SCTP] = VNET_DEV_RSS_CLASS_CAPS_ANY (VNET_DEV_RSS_FIELDS_4_TUPLE, 1),
+	  },
+	  .functions = VNET_DEV_RSS_FUNCTION (TOEPLITZ),
 	},
 
       },
