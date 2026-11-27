@@ -11,6 +11,9 @@
 #define MACTIME_RANGE_TYPE_DROP 0
 #define MACTIME_RANGE_TYPE_ALLOW 1
 
+/* the API has a 64 byte string for the name, including the terminating zero */
+#define MACTIME_DEVICE_NAME_MAX_LEN 63
+
 typedef struct
 {
   u8 *device_name;
