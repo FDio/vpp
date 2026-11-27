@@ -558,7 +558,10 @@ sm_free_w_index_helper (void *arg)
 
   ASSERT (vlib_get_thread_index () == 0);
 
-  if ((sm = segment_manager_get_if_valid (sm_index)))
+  /* Workers freeing the last fifos of a detached segment manager concurrently can each request its
+   * free. Later requests may find the index reused, so only free detached managers without fifos */
+  if ((sm = segment_manager_get_if_valid (sm_index)) && segment_manager_app_detached (sm) &&
+      !segment_manager_has_fifos (sm))
     segment_manager_free (sm);
 }
 
