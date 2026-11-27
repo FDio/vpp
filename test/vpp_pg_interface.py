@@ -1,3 +1,4 @@
+from collections.abc import Iterable, Sequence
 import ctypes
 import ctypes.util
 import os
@@ -14,6 +15,7 @@ from pathlib import Path
 
 from config import config
 from scapy.utils import wrpcap, rdpcap, PcapReader
+from scapy.packet import Packet
 from scapy.plist import PacketList
 from vpp_interface import VppInterface
 from vpp_papi import VppEnum
@@ -55,6 +57,27 @@ def is_ipv6_misc(p):
             if isinstance(o, RouterAlert):
                 return True
     return False
+
+
+class CachedPcap(Sequence):
+    """Render a pcap from a sequence of packets using scapy, keeping it cached for reuse."""
+
+    def __init__(self, packets):
+        self._packets = list(packets)
+        self._pcap = None
+
+    def __len__(self):
+        return len(self._packets)
+
+    def __getitem__(self, index):
+        return self._packets[index]
+
+    def write_pcap(self, path):
+        if self._pcap is None:
+            wrpcap(path, self._packets)
+            self._pcap = Path(path).read_bytes()
+        else:
+            Path(path).write_bytes(self._pcap)
 
 
 class VppPGInterface(VppInterface):
@@ -261,17 +284,19 @@ class VppPGInterface(VppInterface):
                 raise ValueError(f"invalid maxframe value '{value}', must be >= 0")
         self._maxframe = value
 
-    def add_stream(self, pkts, nb_replays=None, worker=None):
+    def add_stream(
+        self, pkts: Iterable[Packet] | CachedPcap, nb_replays=None, worker=None
+    ):
         """
         Add a stream of packets to this packet-generator
-
-        :param pkts: iterable packets
-
         """
         in_pcap = self.get_in_path(worker)
         if os.path.isfile(in_pcap):
             self.remove_old_pcap_file(in_pcap)
-        wrpcap(in_pcap, pkts)
+        if isinstance(pkts, CachedPcap):
+            pkts.write_pcap(in_pcap)
+        else:
+            wrpcap(in_pcap, pkts)
         self.test.register_pcap(self, worker)
         # FIXME this should be an API, but no such exists atm
         self.test.vapi.cli(self.get_input_cli(nb_replays, worker))
