@@ -6,6 +6,7 @@
 
 #include <vnet/vnet.h>
 #include <vnet/interface/cli_types.h>
+#include <vnet/ethernet/cli_types.h>
 #include <vnet/plugin/plugin.h>
 #include <mactime/mactime.h>
 
@@ -232,20 +233,26 @@ mactime_send_create_entry_message (u8 * mac_address)
   vl_msg_api_send_shmem (shmem_hdr->vl_input_queue, (u8 *) & mp);
 }
 
-/** Add or delete static / dynamic accept/drop configuration for a src mac
- */
-
-static void vl_api_mactime_add_del_range_t_handler
-  (vl_api_mactime_add_del_range_t * mp)
+/* the rule of a source MAC address to add or to delete */
+typedef struct
 {
-  mactime_main_t *mm = &mactime_main;
-  vl_api_mactime_add_del_range_reply_t *rmp;
+  u8 *mac_address;
+  char *device_name;
+  clib_timebase_range_t *ranges;
+  u64 data_quota;
+  u8 is_add, drop, allow, allow_quota;
+} mactime_add_del_args_t;
+
+/** Add or delete static / dynamic accept/drop configuration for a src mac.
+ * Action function shared between message handler and debug CLI
+ */
+static int
+mactime_add_del_device (mactime_main_t *mm, mactime_add_del_args_t *a)
+{
   mactime_device_t *dp;
   clib_bihash_kv_8_8_t kv;
   int found = 1;
   clib_bihash_8_8_t *lut = &mm->lookup_table;
-  u64 data_quota;
-  int i, rv = 0;
 
   feature_init (mm);
 
@@ -257,23 +264,15 @@ static void vl_api_mactime_add_del_range_t_handler
   if (PREDICT_FALSE (mm->device_table_epoch == 0))
     mm->device_table_epoch++;
 
-  data_quota = clib_net_to_host_u64 (mp->data_quota);
-
   clib_memset (&kv, 0, sizeof (kv));
-  memcpy (&kv.key, mp->mac_address, sizeof (mp->mac_address));
+  memcpy (&kv.key, a->mac_address, 6);
 
   /* See if we have a lookup table entry for this src mac address */
   if (clib_bihash_search_8_8 (lut, &kv, &kv) < 0)
     found = 0;
 
-  if (mp->no_udp_10001)
-    clib_warning ("no_udp_10001 is deprecated and ignored");
-
-  /* Null Terminate the device name, for sure... */
-  mp->device_name[ARRAY_LEN (mp->device_name) - 1] = 0;
-
   /* Add an entry? */
-  if (mp->is_add)
+  if (a->is_add)
     {
       /* Create the device entry? */
       if (found == 0)
@@ -286,36 +285,30 @@ static void vl_api_mactime_add_del_range_t_handler
 	  vlib_validate_combined_counter (&mm->drop_counters,
 					  dp - mm->devices);
 	  vlib_zero_combined_counter (&mm->drop_counters, dp - mm->devices);
-	  dp->device_name = format (0, "%s%c", mp->device_name, 0);
-	  memcpy (dp->mac_address, mp->mac_address, sizeof (mp->mac_address));
-	  for (i = 0; i < clib_net_to_host_u32 (mp->count); i++)
-	    {
-	      clib_timebase_range_t _r, *r = &_r;
-	      r->start = mp->ranges[i].start;
-	      r->end = mp->ranges[i].end;
-	      vec_add1 (dp->ranges, r[0]);
-	    }
+	  dp->device_name = format (0, "%s%c", a->device_name, 0);
+	  memcpy (dp->mac_address, a->mac_address, sizeof (dp->mac_address));
+	  vec_append (dp->ranges, a->ranges);
 	  /* If we found some time ranges */
-	  if (i)
+	  if (vec_len (dp->ranges))
 	    {
 	      /* Set allow/drop based on msg flags */
-	      if (mp->drop)
+	      if (a->drop)
 		dp->flags = MACTIME_DEVICE_FLAG_DYNAMIC_DROP;
-	      if (mp->allow)
+	      if (a->allow)
 		dp->flags = MACTIME_DEVICE_FLAG_DYNAMIC_ALLOW;
-	      if (mp->allow_quota)
+	      if (a->allow_quota)
 		dp->flags = MACTIME_DEVICE_FLAG_DYNAMIC_ALLOW_QUOTA;
 	    }
 	  else
 	    {
 	      /* no ranges, it's a static allow/drop */
-	      if (mp->drop)
+	      if (a->drop)
 		dp->flags = MACTIME_DEVICE_FLAG_STATIC_DROP;
-	      if (mp->allow)
+	      if (a->allow)
 		dp->flags = MACTIME_DEVICE_FLAG_STATIC_ALLOW;
 	    }
 
-	  dp->data_quota = data_quota;
+	  dp->data_quota = a->data_quota;
 
 	  /* Add the hash table entry */
 	  kv.value = dp - mm->devices;
@@ -328,45 +321,35 @@ static void vl_api_mactime_add_del_range_t_handler
 	  vec_reset_length (dp->ranges);
 	  /* And the device name */
 	  vec_free (dp->device_name);
-	  dp->device_name = format (0, "%s%c", mp->device_name, 0);
-
-	  for (i = 0; i < clib_net_to_host_u32 (mp->count); i++)
-	    {
-	      clib_timebase_range_t _r, *r = &_r;
-	      r->start = mp->ranges[i].start;
-	      r->end = mp->ranges[i].end;
-	      vec_add1 (dp->ranges, r[0]);
-	    }
+	  dp->device_name = format (0, "%s%c", a->device_name, 0);
+	  vec_append (dp->ranges, a->ranges);
 
 	  if (vec_len (dp->ranges))
 	    {
 	      /* Set allow/drop based on msg flags */
-	      if (mp->drop)
+	      if (a->drop)
 		dp->flags = MACTIME_DEVICE_FLAG_DYNAMIC_DROP;
-	      if (mp->allow)
+	      if (a->allow)
 		dp->flags = MACTIME_DEVICE_FLAG_DYNAMIC_ALLOW;
-	      if (mp->allow_quota)
+	      if (a->allow_quota)
 		dp->flags = MACTIME_DEVICE_FLAG_DYNAMIC_ALLOW_QUOTA;
 	    }
 	  else
 	    {
 	      /* no ranges, it's a static allow/drop */
-	      if (mp->drop)
+	      if (a->drop)
 		dp->flags = MACTIME_DEVICE_FLAG_STATIC_DROP;
-	      if (mp->allow)
+	      if (a->allow)
 		dp->flags = MACTIME_DEVICE_FLAG_STATIC_ALLOW;
 	    }
 
-	  dp->data_quota = data_quota;
+	  dp->data_quota = a->data_quota;
 	}
     }
   else				/* delete case */
     {
       if (found == 0)
-	{
-	  rv = VNET_API_ERROR_NO_SUCH_ENTRY;
-	  goto reply;
-	}
+	return VNET_API_ERROR_NO_SUCH_ENTRY;
 
       /* find the device entry */
       dp = pool_elt_at_index (mm->devices, kv.value);
@@ -378,9 +361,119 @@ static void vl_api_mactime_add_del_range_t_handler
       pool_put (mm->devices, dp);
     }
 
-reply:
+  return 0;
+}
+
+static void
+vl_api_mactime_add_del_range_t_handler (vl_api_mactime_add_del_range_t *mp)
+{
+  mactime_main_t *mm = &mactime_main;
+  vl_api_mactime_add_del_range_reply_t *rmp;
+  mactime_add_del_args_t a = {
+    .mac_address = mp->mac_address,
+    .device_name = (char *) mp->device_name,
+    .data_quota = clib_net_to_host_u64 (mp->data_quota),
+    .is_add = mp->is_add,
+    .drop = mp->drop,
+    .allow = mp->allow,
+    .allow_quota = mp->allow_quota,
+  };
+  int rv;
+
+  if (mp->no_udp_10001)
+    clib_warning ("no_udp_10001 is deprecated and ignored");
+
+  /* Null Terminate the device name, for sure... */
+  mp->device_name[ARRAY_LEN (mp->device_name) - 1] = 0;
+
+  if (mp->is_add)
+    for (u32 i = 0; i < clib_net_to_host_u32 (mp->count); i++)
+      {
+	clib_timebase_range_t r = { .start = mp->ranges[i].start, .end = mp->ranges[i].end };
+
+	vec_add1 (a.ranges, r);
+      }
+
+  rv = mactime_add_del_device (mm, &a);
+  vec_free (a.ranges);
+
   REPLY_MACRO (VL_API_MACTIME_ADD_DEL_RANGE_REPLY);
 }
+
+static clib_error_t *
+mactime_add_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  mactime_main_t *mm = &mactime_main;
+  cli_value_t *name = cli_get (ctx, "name"), *v;
+  mactime_add_del_args_t a = {
+    .mac_address = cli_get (ctx, "mac-address")->prefix.addr,
+    .data_quota = cli_u64 (ctx, "quota", 0),
+    .is_add = 1,
+    .drop = cli_flag (ctx, "drop"),
+    .allow = cli_flag (ctx, "allow"),
+    .allow_quota = cli_flag (ctx, "allow-quota"),
+  };
+  u8 *device_name = 0;
+
+  if (name && vec_len (name->str) > MACTIME_DEVICE_NAME_MAX_LEN)
+    return clib_error_return (0, "the name is longer than %u characters",
+			      MACTIME_DEVICE_NAME_MAX_LEN);
+
+  if (name)
+    device_name = format (0, "%v%c", name->str, 0);
+  else
+    device_name = format (0, "mac %U%c", format_mac_address, a.mac_address, 0);
+
+  a.device_name = (char *) device_name;
+
+  cli_foreach (v, ctx, "range") vec_append (a.ranges, (clib_timebase_range_t *) v->str);
+
+  mactime_add_del_device (mm, &a);
+
+  vec_free (a.ranges);
+  vec_free (device_name);
+  return 0;
+}
+
+VLIB_CLI_COMMAND (mactime_add_command, static) = {
+  .path = "mactime add",
+  .short_help = "Add or replace the rule of a source MAC address",
+  .args = CLI_ARGS (
+    CLI_VALUE ("mac-address", cli_type_mac_address, .help = "source MAC address of the device"),
+    CLI_ONEOF ("rule", 0, CLI_FLAG ("allow", .help = "pass, with ranges only during them"),
+	       CLI_FLAG ("drop", .help = "drop, with ranges only during them"),
+	       CLI_FLAG ("allow-quota", .requires = "range,quota",
+			 .help = "pass up to the quota during each range, pass at other times")),
+    CLI_OPT_KEYWORD ("name", cli_type_string,
+		     .help = "device name, \"mac <mac-address>\" if not given"),
+    CLI_OPT_KEYWORD_F ("range", cli_type_time_range, CLI_F_REPEAT,
+		       .help = "when the rule applies, always if not given"),
+    CLI_OPT_KEYWORD ("quota", cli_type_size, .min = 1, .requires = "range", .excludes = "drop",
+		     .help = "bytes, e.g. 500M")),
+  .handler = mactime_add_command_fn,
+};
+
+static clib_error_t *
+mactime_del_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  mactime_main_t *mm = &mactime_main;
+  mactime_add_del_args_t a = {
+    .mac_address = cli_get (ctx, "mac-address")->prefix.addr,
+  };
+
+  if (mactime_add_del_device (mm, &a))
+    return clib_error_return (0, "no rule for %U", format_mac_address, a.mac_address);
+
+  return 0;
+}
+
+VLIB_CLI_COMMAND (mactime_del_command, static) = {
+  .path = "mactime del",
+  .short_help = "Delete the rule of a source MAC address",
+  .args = CLI_ARGS (CLI_VALUE ("mac-address", cli_type_mac_address,
+			       .help = "source MAC address of the device")),
+  .handler = mactime_del_command_fn,
+};
 
 #include <mactime/mactime.api.c>
 static clib_error_t *
@@ -500,6 +593,21 @@ mactime_ip_neighbor_copy (index_t ipni, void *ctx)
   return (WALK_CONTINUE);
 }
 
+static char *
+mactime_rule_name (u32 flags)
+{
+  if (flags & (MACTIME_DEVICE_FLAG_STATIC_DROP | MACTIME_DEVICE_FLAG_DYNAMIC_DROP))
+    return "drop";
+
+  if (flags & (MACTIME_DEVICE_FLAG_STATIC_ALLOW | MACTIME_DEVICE_FLAG_DYNAMIC_ALLOW))
+    return "allow";
+
+  if (flags & MACTIME_DEVICE_FLAG_DYNAMIC_ALLOW_QUOTA)
+    return "allow-quota";
+
+  return "none";
+}
+
 static clib_error_t *
 show_mactime_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
@@ -556,11 +664,6 @@ show_mactime_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 
 	  start0 = r->start + mm->sunday_midnight;
 	  end0 = r->end + mm->sunday_midnight;
-	  if (verbose > 1)
-	    vlib_cli_output (vm, "  Range %d: %U - %U", j,
-			     format_clib_timebase_time, start0,
-			     format_clib_timebase_time, end0);
-
 	  if (now >= start0 && now <= end0)
 	    {
 	      if (dp->flags & MACTIME_DEVICE_FLAG_DYNAMIC_ALLOW)
@@ -623,10 +726,9 @@ show_mactime_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
       vlib_get_combined_counter (&mm->allow_counters, dp - mm->devices,
 				 &allow);
       vlib_get_combined_counter (&mm->drop_counters, dp - mm->devices, &drop);
-      vlib_cli_output (vm, "%-15s %18s %14s %10lld %U %13lld",
-		       dp->device_name, macstring, status_string,
-		       allow.packets, format_bytes_with_width, allow.bytes,
-		       10, drop.packets);
+      vlib_cli_output (vm, "%-15s %18v %14s %10lld %U %13lld", dp->device_name, macstring,
+		       status_string, allow.packets, format_bytes_with_width, allow.bytes, 10,
+		       drop.packets);
       if (dp->data_quota > 0)
 	vlib_cli_output (vm, "%-54s %s%U %s%U", " ", "Quota ",
 			 format_bytes_with_width, dp->data_quota, 10,
@@ -643,6 +745,18 @@ show_mactime_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 			       ip_neighbor_get_ip (ipn), IP46_TYPE_IP4);
 	    }
 	}
+
+      if (verbose > 1)
+	{
+	  vlib_cli_output (vm, "  Name: %s", dp->device_name);
+	  vlib_cli_output (vm, "  Rule: %s, pool index %u", mactime_rule_name (dp->flags),
+			   pool_indices[i]);
+
+	  for (j = 0; j < vec_len (dp->ranges); j++)
+	    vlib_cli_output (vm, "  Range %d: %U - %U", j, format_clib_timebase_time,
+			     dp->ranges[j].start + mm->sunday_midnight, format_clib_timebase_time,
+			     dp->ranges[j].end + mm->sunday_midnight);
+	}
     }
   vec_free (macstring);
   vec_free (pool_indices);
@@ -654,7 +768,8 @@ VLIB_CLI_COMMAND (show_mactime_command, static) = {
   .path = "show mactime",
   .short_help = "Show the time-based MAC source address filter devices",
   .args = CLI_ARGS (CLI_FLAG ("verbose", .help = "show the time now and the matching time range"),
-		    CLI_FLAG ("detail", .help = "show all the time ranges of each device")),
+		    CLI_FLAG ("detail",
+			      .help = "show the rule and all the time ranges of each device")),
   .handler = show_mactime_command_fn,
 };
 

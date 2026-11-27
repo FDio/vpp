@@ -31,6 +31,64 @@ class TestMactime(VppAsfTestCase):
             self.logger.critical(error)
         self.assertNotIn("FAILED", error)
 
+    def test_mactime_cli(self):
+        """mactime add and del commands"""
+        mac = "00:de:ad:be:ef:0%u"
+
+        def add(n, args):
+            self.vapi.cli("mactime add %s %s" % (mac % n, args))
+
+        def assert_fails(cmd):
+            self.assertNotEqual(self.vapi.cli_return_response(cmd).retval, 0, cmd)
+
+        add(1, "allow name always")
+        add(2, "drop range mon-fri/09:00-17:00 name office")
+        add(
+            3,
+            "allow-quota range sat/08:00-20:00 range sun/08:00-20:00 "
+            "quota 500M name guest",
+        )
+        reply = self.vapi.cli("show mactime detail")
+        self.assertIn("Rule: allow,", reply)
+        self.assertIn("Rule: drop,", reply)
+        self.assertIn("Rule: allow-quota,", reply)
+        self.assertIn("500.000M", reply)
+        # five ranges of the office rule and two of the guest rule
+        self.assertEqual(reply.count("  Range 0:"), 2)
+        self.assertEqual(reply.count("  Range 1:"), 2)
+        self.assertEqual(reply.count("  Range 4:"), 1)
+        self.assertNotIn("  Range 5:", reply)
+
+        # adding an address again replaces its rule
+        add(2, "allow name office-open")
+        reply = self.vapi.cli("show mactime detail")
+        self.assertIn("Name: office-open", reply)
+        self.assertNotIn("Rule: drop,", reply)
+        self.assertNotIn("  Range 4:", reply)
+
+        # without a name the device is named after its address
+        add(2, "allow")
+        reply = self.vapi.cli("show mactime detail")
+        self.assertIn("Name: mac %s" % (mac % 2), reply)
+        self.assertNotIn("office-open", reply)
+
+        for args in (
+            "",
+            "allow drop",
+            "allow-quota",
+            "allow-quota range mon/09:00-17:00",
+            "allow quota 5M",
+            "drop range mon/09:00-17:00 quota 5M",
+            "allow range mon/17:00-09:00",
+            "allow name " + "n" * 64,
+        ):
+            assert_fails("mactime add %s %s" % (mac % 4, args))
+        self.assertNotIn(mac % 4, self.vapi.cli("show mactime"))
+
+        for n in (1, 2, 3):
+            self.vapi.cli("mactime del %s" % (mac % n))
+        assert_fails("mactime del %s" % (mac % 1))
+
     @unittest.skipUnless(config.gcov, "part of code coverage tests")
     def test_mactime_unittest(self):
         """Mactime Plugin Code Coverage Test"""
