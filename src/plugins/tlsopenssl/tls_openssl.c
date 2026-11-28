@@ -38,6 +38,7 @@ openssl_ctx_alloc_w_thread (clib_thread_index_t thread_index)
 
   clib_memset (*ctx, 0, sizeof (openssl_ctx_t));
   (*ctx)->ctx.c_thread_index = thread_index;
+  (*ctx)->timer_handle = TLSO_TIMER_INVALID;
   (*ctx)->ctx.tls_ctx_engine = CRYPTO_ENGINE_OPENSSL;
   (*ctx)->ctx.app_session_handle = SESSION_INVALID_HANDLE;
   (*ctx)->openssl_ctx_index = ctx - om->ctx_pool[thread_index];
@@ -59,6 +60,9 @@ static void
 openssl_ctx_free (tls_ctx_t * ctx)
 {
   openssl_ctx_t *oc = (openssl_ctx_t *) ctx;
+
+  if (ctx->tls_type == TRANSPORT_PROTO_DTLS)
+    openssl_timer_stop (oc);
 
   /* Cleanup ssl ctx unless migrated */
   if (!(ctx->flags & TLS_CONN_F_MIGRATED))
@@ -111,6 +115,10 @@ openssl_ctx_attach (clib_thread_index_t thread_index, void *ctx_ptr)
   sh = (*oc)->ctx.tls_session_handle;
   BIO_set_data ((*oc)->rbio, uword_to_pointer (sh, void *));
   BIO_set_data ((*oc)->wbio, uword_to_pointer (sh, void *));
+
+  /* Old thread stopped the retransmit timer, if any */
+  (*oc)->timer_handle = TLSO_TIMER_INVALID;
+  openssl_dtls_timer_update (*oc);
 
   return ((*oc)->openssl_ctx_index);
 }
@@ -294,6 +302,9 @@ format_openssl_alpn_proto (u8 *s, va_list *va)
 void
 openssl_handle_handshake_failure (tls_ctx_t *ctx)
 {
+  if (ctx->tls_type == TRANSPORT_PROTO_DTLS)
+    openssl_timer_stop ((openssl_ctx_t *) ctx);
+
   /* Failed to renegotiate handshake */
   if (ctx->flags & TLS_CONN_F_HS_DONE)
     {
@@ -354,6 +365,8 @@ openssl_ctx_handshake_rx (tls_ctx_t *ctx, session_t *tls_session)
       if (err != SSL_ERROR_WANT_WRITE && err != SSL_ERROR_WANT_READ)
 	break;
     }
+  if (ctx->tls_type == TRANSPORT_PROTO_DTLS)
+    openssl_dtls_timer_update (oc);
   TLS_DBG (2, "tls state for %u is %s", oc->openssl_ctx_index,
 	   SSL_state_string_long (oc->ssl));
 
@@ -1329,6 +1342,8 @@ openssl_ctx_init_client (tls_ctx_t *ctx)
       if (err != SSL_ERROR_WANT_WRITE)
 	break;
     }
+  if (ctx->tls_type == TRANSPORT_PROTO_DTLS)
+    openssl_dtls_timer_update (oc);
 
   TLS_DBG (2, "tls state for [%u]%u is %s", ctx->c_thread_index,
 	   oc->openssl_ctx_index, SSL_state_string_long (oc->ssl));
@@ -1619,6 +1634,8 @@ openssl_server_async_cert_cb (app_crypto_async_reply_t *reply)
       if (err != SSL_ERROR_WANT_WRITE)
 	break;
     }
+  if (ctx->tls_type == TRANSPORT_PROTO_DTLS)
+    openssl_dtls_timer_update (oc);
 
   return;
 
@@ -1731,6 +1748,8 @@ openssl_ctx_init_server (tls_ctx_t * ctx)
       if (err != SSL_ERROR_WANT_WRITE)
 	break;
     }
+  if (ctx->tls_type == TRANSPORT_PROTO_DTLS)
+    openssl_dtls_timer_update (oc);
 
   TLS_DBG (2, "tls state for [%u]%u is %s", ctx->c_thread_index,
 	   oc->openssl_ctx_index, SSL_state_string_long (oc->ssl));
@@ -2096,6 +2115,7 @@ tls_openssl_init (vlib_main_t * vm)
   vec_validate (om->tx_bufs, num_threads - 1);
   vec_validate (om->default_client_ssl_ctx, num_threads - 1);
   vec_validate (om->default_dtls_client_ssl_ctx, num_threads - 1);
+  vec_validate (om->timers, num_threads - 1);
 
   for (i = 0; i < num_threads; i++)
     {
