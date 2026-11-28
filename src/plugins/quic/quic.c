@@ -521,6 +521,10 @@ quic_udp_session_cleanup_callback (session_t *udp_session,
     return;
 
   ctx = quic_ctx_get (udp_session->opaque, udp_session->thread_index);
+  /* Session layer can clean up a udp session that quic did not close, e.g., on quic app detach,
+   * before its connection is accepted */
+  quic_conn_timer_stop (&quic_wrk_ctx_get (qm, ctx->c_thread_index)->timer_wheel, ctx,
+			QUIC_TIMER_ACCEPT);
   quic_conn_timer_stop (&quic_wrk_ctx_get (qm, ctx->c_thread_index)->timer_wheel, ctx,
 			QUIC_TIMER_TX);
   quic_eng_crypto_context_release (ctx->crypto_context_index,
