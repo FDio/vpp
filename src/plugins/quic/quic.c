@@ -742,6 +742,7 @@ quic_session_attribute (u32 ctx_index, clib_thread_index_t thread_index,
       break;
     case TRANSPORT_ENDPT_ATTR_TLS_PEER_CERT:
     case TRANSPORT_ENDPT_ATTR_TLS_PROFILE_INFO:
+    case TRANSPORT_ENDPT_ATTR_TLS_SERVER_NAME:
       if (quic_eng_ctx_attribute (ctx, 1 /* is_get */, attr) < 0)
 	return -1;
       break;
