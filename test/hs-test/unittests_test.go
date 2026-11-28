@@ -7,7 +7,7 @@ import (
 func init() {
 	RegisterNoTopoTests(HttpUnitTest, TcpUnitTest, UdpUnitTest, SvmUnitTest, SessionUnitTest, QuicUnitTest,
 		QuicQuiclyUnitTest)
-	RegisterNoTopoMWTests(HttpListenerMetadataMWTest)
+	RegisterNoTopoMWTests(HttpListenerMetadataMWTest, SessionListenerWorkerUpdateMWTest)
 }
 
 func runUnitTest(s *NoTopoSuite, vppCmd string) {
@@ -48,6 +48,12 @@ func UdpUnitTest(s *NoTopoSuite) {
 func SvmUnitTest(s *NoTopoSuite) {
 	s.SkipIfNotCoverage()
 	runUnitTest(s, "test svm fifo all")
+}
+
+func SessionListenerWorkerUpdateMWTest(s *NoTopoSuite) {
+	s.CpusPerVppContainer = 3
+	s.SetupTest()
+	runUnitTest(s, "test session listener-worker-update")
 }
 
 func SessionUnitTest(s *NoTopoSuite) {
