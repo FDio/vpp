@@ -686,9 +686,9 @@ session_mq_disconnected_reply_handler (void *data)
 }
 
 static void
-session_mq_worker_update_handler (void *data)
+session_mq_worker_update_handler (session_worker_t *wrk, session_evt_elt_t *elt)
 {
-  session_worker_update_msg_t *mp = (session_worker_update_msg_t *) data;
+  session_worker_update_msg_t *mp = session_evt_ctrl_data (wrk, elt);
   session_worker_update_reply_msg_t *rmp;
   svm_msg_q_msg_t _msg, *msg = &_msg;
   app_worker_t *app_wrk;
@@ -735,9 +735,17 @@ session_mq_worker_update_handler (void *data)
       return;
     }
 
+  /* Listener owner changes update app listeners, listen sessions and segment managers, all owned
+   * by main, so handle them there with the barrier */
+  if (s->session_state == SESSION_STATE_LISTENING)
+    app_check_thread_and_barrier (wrk, elt);
+
   rv = app_worker_own_session (app_wrk, s);
   if (rv)
     session_stat_error_inc (rv, 1);
+
+  /* Owning a listener allocates sessions on main, which can grow its session pool */
+  s = session_get_from_handle (mp->handle);
 
   /*
    * Send reply
@@ -768,6 +776,11 @@ session_mq_worker_update_handler (void *data)
 
   if (s->session_state >= SESSION_STATE_TRANSPORT_CLOSING)
     app_worker_close_notify (app_wrk, s);
+
+  /* Main does not run session input if there are workers, so flush the events queued while the
+   * listener moved, e.g., the add for the segment of the new owner's fifos */
+  if (!vlib_get_thread_index ())
+    app_wrk_flush_wrk_events (app_wrk, 0);
 }
 
 static void
@@ -883,6 +896,9 @@ session_wrk_handle_evts_main_rpc (void *args)
 	  break;
 	case SESSION_CTRL_EVT_CONNECT:
 	  session_mq_connect_handler (fwrk, elt);
+	  break;
+	case SESSION_CTRL_EVT_WORKER_UPDATE:
+	  session_mq_worker_update_handler (fwrk, elt);
 	  break;
 	default:
 	  clib_warning ("unhandled %u", elt->evt.event_type);
@@ -1759,7 +1775,7 @@ session_event_dispatch_ctrl (session_worker_t * wrk, session_evt_elt_t * elt)
       session_mq_reset_reply_handler (session_evt_ctrl_data (wrk, elt));
       break;
     case SESSION_CTRL_EVT_WORKER_UPDATE:
-      session_mq_worker_update_handler (session_evt_ctrl_data (wrk, elt));
+      session_mq_worker_update_handler (wrk, elt);
       break;
     case SESSION_CTRL_EVT_APP_DETACH:
       app_mq_detach_handler (wrk, elt);

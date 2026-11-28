@@ -2314,6 +2314,183 @@ test_app_send_io_evt_rx (app_worker_t *app_wrk, session_t *s)
   return 0;
 }
 
+/* Fds that come with app socket api messages */
+static u32
+session_test_sapi_n_fds (app_sapi_msg_t *msg)
+{
+  switch (msg->type)
+    {
+    case APP_SAPI_MSG_TYPE_ATTACH_REPLY:
+      return msg->attach_reply.n_fds;
+    case APP_SAPI_MSG_TYPE_ADD_DEL_WORKER_REPLY:
+      return msg->worker_add_del_reply.n_fds;
+    case APP_SAPI_MSG_TYPE_SEND_FDS:
+      return 1;
+    default:
+      return 0;
+    }
+}
+
+static int
+session_test_sapi_connect (clib_socket_t *cs)
+{
+  clib_error_t *err;
+
+  clib_memset (cs, 0, sizeof (*cs));
+  cs->config = (char *) app_namespace_get (0)->sock_name;
+  cs->flags = CLIB_SOCKET_F_IS_CLIENT | CLIB_SOCKET_F_SEQPACKET;
+  if ((err = clib_socket_init (cs)))
+    {
+      clib_error_report (err);
+      return -1;
+    }
+  return 0;
+}
+
+/* Minimal app socket api client, like vcl's. Main handles the requests, so the barrier is released
+ * until the reply comes. The test does not need the fds that come with messages, so close them */
+static int
+session_test_sapi_request (vlib_main_t *vm, clib_socket_t *cs, app_sapi_msg_t *msg,
+			   app_sapi_msg_type_e reply_type)
+{
+  clib_error_t *err;
+  int fds[16], i;
+  u32 n_fds;
+  u8 c;
+
+  if ((err = clib_socket_sendmsg (cs, msg, sizeof (*msg), 0, 0)))
+    goto error;
+
+  for (i = 0; i < 100; i++)
+    {
+      if (recv (cs->fd, &c, 1, MSG_PEEK | MSG_DONTWAIT) <= 0)
+	{
+	  vlib_worker_thread_barrier_release (vm);
+	  vlib_process_suspend (vm, 10e-3);
+	  vlib_worker_thread_barrier_sync (vm);
+	  continue;
+	}
+      if ((err = clib_socket_recvmsg (cs, msg, sizeof (*msg), fds, ARRAY_LEN (fds))))
+	goto error;
+      n_fds = clib_min (session_test_sapi_n_fds (msg), ARRAY_LEN (fds));
+      while (n_fds)
+	close (fds[--n_fds]);
+      if (msg->type == reply_type)
+	return 0;
+    }
+  return -1;
+
+error:
+  clib_error_report (err);
+  return -1;
+}
+
+static int
+session_test_listener_worker_update (vlib_main_t *vm, unformat_input_t *input)
+{
+  vnet_listen_args_t listen = { .sep_ext = SESSION_ENDPOINT_CFG_NULL };
+  clib_socket_t _app_cs, *app_cs = &_app_cs, _wrk_cs, *wrk_cs = &_wrk_cs;
+  u8 *name = format (0, "session_test_lwu"), added = 0, replied = 0;
+  u32 app_index, wrk_index, wrk_handle, i;
+  session_worker_update_reply_msg_t *rmp;
+  session_worker_update_msg_t *mp;
+  app_sapi_msg_t msg = {};
+  app_session_evt_t app_evt;
+  svm_msg_q_msg_t mq_msg;
+  app_worker_t *new_wrk;
+  session_event_t *evt;
+  session_t *ls;
+  int rv;
+
+  if (!vlib_num_workers () || !app_namespace_get (0)->sock_name)
+    {
+      vlib_cli_output (vm, "listener worker update test needs a vpp worker and app socket api");
+      return 1;
+    }
+
+  /* App with two workers, each with its own socket, like vcl apps */
+  SESSION_TEST (!session_test_sapi_connect (app_cs), "app socket connected");
+  msg.type = APP_SAPI_MSG_TYPE_ATTACH;
+  clib_memcpy (msg.attach.name, name, vec_len (name));
+  msg.attach.options[APP_OPTIONS_FLAGS] = APP_OPTIONS_FLAGS_USE_GLOBAL_SCOPE;
+  msg.attach.options[APP_OPTIONS_EVT_QUEUE_SIZE] = 128;
+  msg.attach.options[APP_OPTIONS_SEGMENT_SIZE] = 2 << 20;
+  msg.attach.options[APP_OPTIONS_ADD_SEGMENT_SIZE] = 2 << 20;
+  msg.attach.options[APP_OPTIONS_RX_FIFO_SIZE] = 4 << 10;
+  msg.attach.options[APP_OPTIONS_TX_FIFO_SIZE] = 4 << 10;
+  rv = session_test_sapi_request (vm, app_cs, &msg, APP_SAPI_MSG_TYPE_ATTACH_REPLY);
+  SESSION_TEST (!rv && !msg.attach_reply.retval, "app attached: %d", msg.attach_reply.retval);
+  app_index = msg.attach_reply.app_index;
+
+  SESSION_TEST (!session_test_sapi_connect (wrk_cs), "app worker socket connected");
+  clib_memset (&msg, 0, sizeof (msg));
+  msg.type = APP_SAPI_MSG_TYPE_ADD_DEL_WORKER;
+  msg.worker_add_del.app_index = app_index;
+  msg.worker_add_del.is_add = 1;
+  rv = session_test_sapi_request (vm, wrk_cs, &msg, APP_SAPI_MSG_TYPE_ADD_DEL_WORKER_REPLY);
+  SESSION_TEST (!rv && !msg.worker_add_del_reply.retval, "app worker added: %d",
+		msg.worker_add_del_reply.retval);
+  wrk_index = msg.worker_add_del_reply.wrk_index;
+  wrk_handle = msg.worker_add_del_reply.api_client_handle;
+
+  /* Connectionless listeners have per worker sessions and fifos allocated on main */
+  listen.app_index = app_index;
+  listen.wrk_map_index = 0;
+  listen.sep_ext.is_ip4 = 1;
+  listen.sep_ext.port = clib_host_to_net_u16 (12360);
+  listen.sep_ext.transport_proto = TRANSPORT_PROTO_UDP;
+  rv = vnet_listen (&listen);
+  SESSION_TEST (!rv, "app listening: %d", rv);
+  ls = listen_session_get_from_handle (listen.handle);
+  SESSION_TEST (ls->flags & SESSION_F_IS_CLESS, "listener is connectionless");
+
+  /* New owner asks a vpp worker to move the listener, like vcl does */
+  app_alloc_ctrl_evt_to_vpp (session_main_get_vpp_event_queue (1), &app_evt,
+			     SESSION_CTRL_EVT_WORKER_UPDATE);
+  mp = (session_worker_update_msg_t *) app_evt.evt->data;
+  mp->client_index = wrk_handle;
+  mp->wrk_index = wrk_index;
+  mp->req_wrk_index = wrk_index;
+  mp->handle = listen.handle;
+  app_send_ctrl_evt_to_vpp (session_main_get_vpp_event_queue (1), &app_evt);
+
+  for (i = 0; i < 100 && !replied; i++)
+    {
+      vlib_worker_thread_barrier_release (vm);
+      vlib_process_suspend (vm, 10e-3);
+      vlib_worker_thread_barrier_sync (vm);
+      new_wrk = application_get_worker (application_get (app_index), wrk_index);
+      while (!svm_msg_q_sub (new_wrk->event_queue, &mq_msg, SVM_Q_NOWAIT, 0))
+	{
+	  evt = svm_msg_q_msg_data (new_wrk->event_queue, &mq_msg);
+	  rmp = (session_worker_update_reply_msg_t *) evt->data;
+	  if (evt->event_type == SESSION_CTRL_EVT_APP_ADD_SEGMENT)
+	    added = 1;
+	  if (evt->event_type == SESSION_CTRL_EVT_WORKER_UPDATE_REPLY &&
+	      rmp->handle == listen.handle)
+	    replied = 1;
+	  svm_msg_q_free_msg (new_wrk->event_queue, &mq_msg);
+	}
+    }
+  SESSION_TEST (replied, "worker update reply received");
+  SESSION_TEST (added, "app told about the segment of the listener's new fifos");
+  ls = listen_session_get_from_handle (listen.handle);
+  SESSION_TEST (ls->app_wrk_index == new_wrk->wrk_index, "listener moved to new worker");
+
+  /* Closing the sockets removes the workers and, with the last, the app */
+  clib_socket_close (wrk_cs);
+  clib_socket_close (app_cs);
+  for (i = 0; i < 100 && application_lookup_name (name); i++)
+    {
+      vlib_worker_thread_barrier_release (vm);
+      vlib_process_suspend (vm, 10e-3);
+      vlib_worker_thread_barrier_sync (vm);
+    }
+  SESSION_TEST (!application_lookup_name (name), "app detached");
+  vec_free (name);
+  return 0;
+}
+
 static int
 session_test_mq_speed (vlib_main_t * vm, unformat_input_t * input)
 {
@@ -3539,6 +3716,8 @@ session_test (vlib_main_t * vm,
 	res = session_test_port_exhaust (vm, input);
       else if (unformat (input, "ct-accept-error"))
 	res = session_test_ct_accept_error (vm, input);
+      else if (unformat (input, "listener-worker-update"))
+	res = session_test_listener_worker_update (vm, input);
       else if (unformat (input, "all"))
 	{
 	  if ((res = session_test_basic (vm, input)))
