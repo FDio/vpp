@@ -763,6 +763,19 @@ app_worker_own_session (app_worker_t * app_wrk, session_t * s)
   return 0;
 }
 
+/**
+ * Queue the reply to a worker update, so it reaches the app after the notifications queued while
+ * the session moved, e.g., the add for the segment its new fifos are in
+ */
+void
+app_worker_worker_update_notify (app_worker_t *app_wrk, session_handle_t sh)
+{
+  session_event_t evt = { .event_type = SESSION_CTRL_EVT_WORKER_UPDATE_REPLY,
+			  .session_handle = sh };
+
+  app_worker_add_event_custom (app_wrk, vlib_get_thread_index (), &evt);
+}
+
 int
 app_worker_connect_session (app_worker_t *app_wrk, session_endpoint_cfg_t *sep,
 			    session_handle_t *rsh)

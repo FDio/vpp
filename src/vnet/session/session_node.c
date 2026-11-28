@@ -689,7 +689,6 @@ static void
 session_mq_worker_update_handler (session_worker_t *wrk, session_evt_elt_t *elt)
 {
   session_worker_update_msg_t *mp = session_evt_ctrl_data (wrk, elt);
-  session_worker_update_reply_msg_t *rmp;
   svm_msg_q_msg_t _msg, *msg = &_msg;
   app_worker_t *app_wrk;
   u32 owner_app_wrk_map;
@@ -747,23 +746,7 @@ session_mq_worker_update_handler (session_worker_t *wrk, session_evt_elt_t *elt)
   /* Owning a listener allocates sessions on main, which can grow its session pool */
   s = session_get_from_handle (mp->handle);
 
-  /*
-   * Send reply
-   */
-  svm_msg_q_lock_and_alloc_msg_w_ring (app_wrk->event_queue,
-				       SESSION_MQ_CTRL_EVT_RING,
-				       SVM_Q_WAIT, msg);
-  evt = svm_msg_q_msg_data (app_wrk->event_queue, msg);
-  clib_memset (evt, 0, sizeof (*evt));
-  evt->event_type = SESSION_CTRL_EVT_WORKER_UPDATE_REPLY;
-  rmp = (session_worker_update_reply_msg_t *) evt->data;
-  rmp->handle = mp->handle;
-  if (s->rx_fifo)
-    rmp->rx_fifo = fifo_segment_fifo_offset (s->rx_fifo);
-  if (s->tx_fifo)
-    rmp->tx_fifo = fifo_segment_fifo_offset (s->tx_fifo);
-  rmp->segment_handle = session_segment_handle (s);
-  svm_msg_q_add_and_unlock (app_wrk->event_queue, msg);
+  app_worker_worker_update_notify (app_wrk, mp->handle);
 
   /*
    * Retransmit messages that may have been lost

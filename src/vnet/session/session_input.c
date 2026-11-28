@@ -77,6 +77,25 @@ app_worker_del_all_events (app_worker_t *app_wrk)
     }
 }
 
+static void
+app_worker_send_worker_update_reply (app_worker_t *app_wrk, session_handle_t sh)
+{
+  session_worker_update_reply_msg_t m = { .handle = sh };
+  session_t *s;
+
+  /* Session went away after the update */
+  if (!(s = session_get_from_handle_if_valid (sh)))
+    return;
+
+  if (s->rx_fifo)
+    m.rx_fifo = fifo_segment_fifo_offset (s->rx_fifo);
+  if (s->tx_fifo)
+    m.tx_fifo = fifo_segment_fifo_offset (s->tx_fifo);
+  m.segment_handle = session_segment_handle (s);
+
+  app_wrk_send_ctrl_evt (app_wrk, SESSION_CTRL_EVT_WORKER_UPDATE_REPLY, &m, sizeof (m));
+}
+
 always_inline int
 app_worker_flush_events_inline (app_worker_t *app_wrk,
 				clib_thread_index_t thread_index,
@@ -339,6 +358,11 @@ app_worker_flush_events_inline (app_worker_t *app_wrk,
 	  break;
 	case SESSION_CTRL_EVT_RPC:
 	  ((void (*) (session_t * s)) (evt->rpc_args.fp)) (evt->rpc_args.arg);
+	  break;
+	case SESSION_CTRL_EVT_WORKER_UPDATE_REPLY:
+	  /* Only apps with an mq update workers */
+	  if (!is_builtin)
+	    app_worker_send_worker_update_reply (app_wrk, evt->session_handle);
 	  break;
 	default:
 	  clib_warning ("unexpected event: %u", evt->event_type);
