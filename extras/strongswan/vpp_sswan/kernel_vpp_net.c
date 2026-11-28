@@ -513,16 +513,14 @@ METHOD (kernel_net_t, del_ip, status_t, private_kernel_vpp_net_t *this,
   return NOT_SUPPORTED;
 }
 
-METHOD (kernel_net_t, add_route, status_t, private_kernel_vpp_net_t *this,
-	chunk_t dst_net, u_int8_t prefixlen, host_t *gateway, host_t *src_ip,
-	char *if_name)
+METHOD (kernel_net_t, add_route, status_t, private_kernel_vpp_net_t *this, chunk_t dst_net,
+	u_int8_t prefixlen, host_t *gateway, host_t *src_ip, char *if_name, bool pass)
 {
   return manage_route (this, TRUE, dst_net, prefixlen, gateway, if_name);
 }
 
-METHOD (kernel_net_t, del_route, status_t, private_kernel_vpp_net_t *this,
-	chunk_t dst_net, u_int8_t prefixlen, host_t *gateway, host_t *src_ip,
-	char *if_name)
+METHOD (kernel_net_t, del_route, status_t, private_kernel_vpp_net_t *this, chunk_t dst_net,
+	u_int8_t prefixlen, host_t *gateway, host_t *src_ip, char *if_name, bool pass)
 {
   return manage_route (this, FALSE, dst_net, prefixlen, gateway, if_name);
 }
