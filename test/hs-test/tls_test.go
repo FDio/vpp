@@ -78,8 +78,8 @@ func TlsPeerCertCloseTest(s *TlsSuite) {
 	tlsPeerCertClose(s.Containers.ServerVpp.VppInstance, s.Containers.ClientVpp.VppInstance, uri, a)
 }
 
-// Retrieve borrowed leaf and chain certificates in separate calls (leaf only for
-// QUIC), then wait for connection teardown before reusing the pools.
+// Retrieve borrowed leaf and chain certificates in separate calls and in one call
+// (leaf only for QUIC), then wait for connection teardown before reusing the pools.
 func tlsPeerCertClose(serverVpp, clientVpp *VppInstance, uri string, a TlsCrlTestArtifacts) {
 	isQuic := strings.HasPrefix(uri, "quic://")
 	cleanupTimeout := 5 * time.Second
