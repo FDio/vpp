@@ -257,6 +257,14 @@ quic_quicly_on_client_hello_ptls (ptls_on_client_hello_t *self, ptls_t *tls,
   const tls_alpn_proto_id_t *alpn_proto;
   int i, j, ret;
 
+  /* Picotls servers keep the client's SNI only if accepted here. Apps can retrieve it */
+  if (params->server_name.len)
+    {
+      ret = ptls_set_server_name (tls, (char *) params->server_name.base, params->server_name.len);
+      if (ret)
+	return ret;
+    }
+
   /* handle ALPN, both sides need to offer something */
   if (params->negotiated_protocols.count && ch_ctx->alpn_protos[0])
     {

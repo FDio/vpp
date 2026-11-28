@@ -25,6 +25,7 @@ typedef struct
   u64 received_bytes;
   u64 rx_fifo_size;
   u8 echo;
+  u8 *server_name; /* SNI of the last accepted connection */
 } tls_server_main_t;
 
 tls_server_main_t tls_server_main;
@@ -109,6 +110,13 @@ ts_ts_accept_callback (session_t *ts)
   session_transport_attribute (ts, 1 /* is_get */, &attr);
   alpn_proto = attr.tls_alpn;
   clib_warning ("ALPN selected: %U", format_tls_alpn_proto, alpn_proto);
+
+  attr.type = TRANSPORT_ENDPT_ATTR_TLS_SERVER_NAME;
+  if (!session_transport_attribute (ts, 1 /* is_get */, &attr))
+    {
+      vec_free (sm->server_name);
+      sm->server_name = attr.tls_server_name;
+    }
   sm->accepted_count++;
 
   return 0;
@@ -416,6 +424,8 @@ show_tls_server_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t
 
   vlib_cli_output (vm, "accepted connections %u", sm->accepted_count);
   vlib_cli_output (vm, "received bytes %llu", sm->received_bytes);
+  if (sm->server_name)
+    vlib_cli_output (vm, "server name %v", sm->server_name);
   return 0;
 }
 

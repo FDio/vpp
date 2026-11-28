@@ -20,7 +20,8 @@ var (
 func init() {
 	RegisterTlsTests(TlsAlpMatchTest, TlsAlpnOverlapMatchTest, TlsAlpnServerPriorityMatchTest, TlsAlpnMismatchTest,
 		TlsAlpnEmptyServerListTest, TlsAlpnEmptyClientListTest, TlsCrlRejectThenAllowTest,
-		TlsPicotlsAlpnEmptyServerListTest, TlsPicotlsAlpnEmptyClientListTest, TlsPeerCertCloseTest, TlsIpSanTest)
+		TlsPicotlsAlpnEmptyServerListTest, TlsPicotlsAlpnEmptyClientListTest, TlsPeerCertCloseTest, TlsIpSanTest,
+		TlsServerNameTest)
 	RegisterTlsTapTests(TlsFinDrainTest)
 }
 
@@ -45,6 +46,29 @@ func TlsIpSanTest(s *TlsSuite) {
 		o = clientVpp.Vppctl(client + hostname)
 		AssertContains(o, "connect error failed tls handshake")
 	}
+}
+
+func TlsServerNameTest(s *TlsSuite) {
+	uri := "tls://" + JoinHostPort(s.Interfaces.Server.Ip4AddressString(), s.Ports.Port1)
+	a := s.CreateTlsTestArtifacts("tls-server-name", tlsTestServerName, nil, []string{tlsTestServerName},
+		s.Containers.ServerVpp, s.Containers.ClientVpp)
+	tlsServerName(s.Containers.ServerVpp.VppInstance, s.Containers.ClientVpp.VppInstance, uri, a)
+}
+
+const tlsTestServerName = "sni.example.test"
+
+// The server retrieves the server name the client sent as SNI
+func tlsServerName(serverVpp, clientVpp *VppInstance, uri string, a TlsCrlTestArtifacts) {
+	o := serverVpp.Vppctl("test tls server cert " + a.ServerCert + " key " + a.ServerKey + " uri " + uri)
+	AssertContains(o, "server started")
+	o = clientVpp.Vppctl("test tls client verify hostname ca-cert " + a.CaCert + " uri " + uri +
+		" hostname " + tlsTestServerName)
+	Log(o)
+	AssertContains(o, "TLS version: 1.3")
+	o = serverVpp.Vppctl("show test tls server")
+	Log(o)
+	AssertContains(o, "accepted connections 1")
+	AssertContains(o, "server name "+tlsTestServerName)
 }
 
 func TlsPeerCertCloseTest(s *TlsSuite) {

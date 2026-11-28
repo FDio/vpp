@@ -2081,6 +2081,20 @@ quic_quicly_ctx_attribute (quic_ctx_t *ctx, u8 is_get, transport_endpt_attr_t *a
 	  }
 	return -1;
       }
+    case TRANSPORT_ENDPT_ATTR_TLS_SERVER_NAME:
+      {
+	const char *server_name;
+
+	attr->tls_server_name = 0;
+	if (quic_ctx_is_stream (ctx))
+	  ctx = quic_quicly_get_quic_ctx (ctx->quic_connection_ctx_id, ctx->c_thread_index);
+	if (!ctx->conn)
+	  return -1;
+	server_name = ptls_get_server_name (quicly_get_tls (ctx->conn));
+	if (server_name)
+	  attr->tls_server_name = format (0, "%s", server_name);
+	return 0;
+      }
     case TRANSPORT_ENDPT_ATTR_TLS_PROFILE_INFO:
       {
 	ptls_t *tls;

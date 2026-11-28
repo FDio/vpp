@@ -22,7 +22,7 @@ func init() {
 		QuicAlpnServerPriorityMatchTest, QuicAlpnMismatchTest,
 		QuicAlpnEmptyServerListTest, QuicAlpnEmptyClientListTest, QuicBuiltinVperfZeroCopyTest,
 		QuicBuiltinVperfBidirectionalZeroCopyTest, QuicBuiltinVperfTest, QuicBuiltinVperfBidirectionalTest,
-		QuicReorderTest, QuicCrlRejectThenAllowTest, QuicPeerCertCloseTest)
+		QuicReorderTest, QuicCrlRejectThenAllowTest, QuicPeerCertCloseTest, QuicServerNameTest)
 	RegisterQuicMWTests(QuicCpsMWTest, QuicEngineObjectCountMigrationMWTest)
 	RegisterNoTopoTests(QuicFailedHandshakeTest, QuicCryptoContextTest, QuicRxDatagramSizeTest,
 		QuicEngineObjectCountTest, QuicConnectFailureTest, QuicStreamCloseTest, QuicStreamResetCloseTest)
@@ -451,6 +451,13 @@ func QuicPeerCertCloseTest(s *QuicSuite) {
 	a := s.CreateTlsCrlTestArtifacts("quic-peer-cert", s.Interfaces.Server.Ip4AddressString(),
 		s.Containers.ServerVpp, s.Containers.ClientVpp)
 	tlsPeerCertClose(s.Containers.ServerVpp.VppInstance, s.Containers.ClientVpp.VppInstance, uri, a)
+}
+
+func QuicServerNameTest(s *QuicSuite) {
+	uri := "quic://" + JoinHostPort(s.Interfaces.Server.Ip4AddressString(), s.Ports.Port1)
+	a := s.CreateTlsTestArtifacts("quic-server-name", tlsTestServerName, nil, []string{tlsTestServerName},
+		s.Containers.ServerVpp, s.Containers.ClientVpp)
+	tlsServerName(s.Containers.ServerVpp.VppInstance, s.Containers.ClientVpp.VppInstance, uri, a)
 }
 
 func QuicCrlRejectThenAllowTest(s *QuicSuite) {
