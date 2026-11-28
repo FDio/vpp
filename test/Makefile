@@ -14,7 +14,9 @@ ifndef TEST_DIR
 endif
 
 export TEST_BR = $(TEST_DIR)
-FAILED_DIR=/tmp/vpp-failed-unittests/
+# Test runs keep their files in TMP_DIR, so runs with different ones don't touch each other's
+TEST_TMP_DIR=$(if $(TMP_DIR),$(TMP_DIR),/tmp)
+FAILED_DIR=$(TEST_TMP_DIR)/vpp-failed-unittests/
 VPP_TEST_DIRS=$(shell ls -d $(TEST_DIR) $(EXTERN_TESTS))
 
 FORCE_NO_WIPE=0
@@ -352,7 +354,7 @@ RUN_TESTS_ARGS=--failed-dir=$(FAILED_DIR) --verbose=$(V) --jobs=$(TEST_JOBS) --f
 RUN_SCRIPT_ARGS=--python-opts=$(PYTHON_OPTS)
 
 define retest-func
-@rc=0; scripts/run.sh $(RUN_SCRIPT_ARGS) $(RUN_TESTS_ARGS) || rc=$$?; $(VENV_PATH)/bin/python scripts/expand_ppp.py --quiet --discover --basedir=/tmp; if [ $$rc -ne 0 ]; then env FAILED_DIR=$(FAILED_DIR) COMPRESS_FAILED_TEST_LOGS=$(COMPRESS_FAILED_TEST_LOGS) scripts/compress_failed.sh; fi; exit $$rc
+@rc=0; scripts/run.sh $(RUN_SCRIPT_ARGS) $(RUN_TESTS_ARGS) || rc=$$?; $(VENV_PATH)/bin/python scripts/expand_ppp.py --quiet --discover --basedir=$(TEST_TMP_DIR); if [ $$rc -ne 0 ]; then env FAILED_DIR=$(FAILED_DIR) COMPRESS_FAILED_TEST_LOGS=$(COMPRESS_FAILED_TEST_LOGS) scripts/compress_failed.sh; fi; exit $$rc
 endef
 
 sanity: test-dep
@@ -408,7 +410,7 @@ shell: test-dep
 
 .PHONY: reset
 reset:
-	@if [ $(FORCE_NO_WIPE) -eq "0" ] ; then rm -rf /tmp/vpp-unittest-*;  fi
+	@if [ $(FORCE_NO_WIPE) -eq "0" ] ; then rm -rf $(TEST_TMP_DIR)/vpp-unittest-*;  fi
 	@rm -f /tmp/api_post_mortem.*
 	@rm -rf $(FAILED_DIR)
 	@rm -rf /tmp/vpp-vm-tests
