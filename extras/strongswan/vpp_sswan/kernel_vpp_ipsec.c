@@ -1444,6 +1444,19 @@ METHOD (kernel_ipsec_t, add_sa, status_t, private_kernel_vpp_ipsec_t *this,
   sa_t *sa;
   int key_len = data->enc_key.len;
 
+#if STRONGSWAN_VERSION_MAJOR > 6 ||                                                                \
+  (STRONGSWAN_VERSION_MAJOR == 6 &&                                                                \
+   (STRONGSWAN_VERSION_MINOR > 0 ||                                                                \
+    (STRONGSWAN_VERSION_MINOR == 0 && STRONGSWAN_VERSION_PATCH >= 2)))
+  /* strongSwan 6.0.2 added IP-TFS mode and per-CPU SAs. Refuse them rather than install SAs that
+   * do something else, e.g., IP-TFS SAs would not be in tunnel mode */
+  if (data->mode == MODE_IPTFS || data->cpu != CPU_ID_MAX)
+    {
+      DBG1 (DBG_KNL, "IP-TFS and per-CPU SAs are not supported");
+      return NOT_SUPPORTED;
+    }
+#endif
+
   if ((data->enc_alg == ENCR_AES_CTR) ||
       (data->enc_alg == ENCR_AES_GCM_ICV8) ||
       (data->enc_alg == ENCR_AES_GCM_ICV12) ||
