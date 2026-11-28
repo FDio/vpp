@@ -2390,7 +2390,7 @@ session_test_listener_worker_update (vlib_main_t *vm, unformat_input_t *input)
 {
   vnet_listen_args_t listen = { .sep_ext = SESSION_ENDPOINT_CFG_NULL };
   clib_socket_t _app_cs, *app_cs = &_app_cs, _wrk_cs, *wrk_cs = &_wrk_cs;
-  u8 *name = format (0, "session_test_lwu"), added = 0, replied = 0;
+  u8 *name = format (0, "session_test_lwu"), added = 0, replied = 0, reply_after_add = 0;
   u32 app_index, wrk_index, wrk_handle, i;
   session_worker_update_reply_msg_t *rmp;
   session_worker_update_msg_t *mp;
@@ -2468,12 +2468,16 @@ session_test_listener_worker_update (vlib_main_t *vm, unformat_input_t *input)
 	    added = 1;
 	  if (evt->event_type == SESSION_CTRL_EVT_WORKER_UPDATE_REPLY &&
 	      rmp->handle == listen.handle)
-	    replied = 1;
+	    {
+	      replied = 1;
+	      reply_after_add = added;
+	    }
 	  svm_msg_q_free_msg (new_wrk->event_queue, &mq_msg);
 	}
     }
   SESSION_TEST (replied, "worker update reply received");
   SESSION_TEST (added, "app told about the segment of the listener's new fifos");
+  SESSION_TEST (reply_after_add, "reply received after the add for the new fifos' segment");
   ls = listen_session_get_from_handle (listen.handle);
   SESSION_TEST (ls->app_wrk_index == new_wrk->wrk_index, "listener moved to new worker");
 
@@ -3672,6 +3676,129 @@ session_test_ct_accept_error (vlib_main_t *vm, unformat_input_t *input)
   return 0;
 }
 
+static int
+session_test_wrk_update_add_segment_cb (u32 app_wrk_index, u64 segment_handle)
+{
+  session_app_add_segment_msg_t msg = { .segment_handle = segment_handle };
+
+  return app_wrk_send_ctrl_evt (app_worker_get (app_wrk_index), SESSION_CTRL_EVT_APP_ADD_SEGMENT,
+				&msg, sizeof (msg));
+}
+
+/* Next event in the app's mq, or ~0 if none */
+static u8
+session_test_mq_next_evt (svm_msg_q_t *mq, u8 *data, u32 len)
+{
+  svm_msg_q_msg_t msg;
+  session_event_t *evt;
+  u8 evt_type;
+
+  if (svm_msg_q_sub (mq, &msg, SVM_Q_NOWAIT, 0))
+    return (u8) ~0;
+  evt = svm_msg_q_msg_data (mq, &msg);
+  evt_type = evt->event_type;
+  clib_memcpy (data, evt->data, len);
+  svm_msg_q_free_msg (mq, &msg);
+  return evt_type;
+}
+
+/*
+ * A worker update moves a session's fifos to the new app worker. If they land in a new segment, its
+ * add notification is queued on the thread, so the reply, which points at the new fifos, must not
+ * reach the app before it
+ */
+static int
+session_test_worker_update (vlib_main_t *vm, unformat_input_t *input)
+{
+  u64 options[APP_OPTIONS_N_OPTIONS];
+  session_cb_vft_t cbs = placeholder_session_cbs;
+  session_worker_update_reply_msg_t reply;
+  session_app_add_segment_msg_t add;
+  svm_fifo_t *rx = 0, *tx = 0;
+  app_worker_t *app_wrk;
+  segment_manager_t *sm;
+  fifo_segment_t *fs;
+  session_handle_t sh;
+  svm_msg_q_msg_t msg;
+  svm_msg_q_t *mq;
+  u32 app_index;
+  session_t *s;
+  int rv;
+
+  cbs.add_segment_callback = session_test_wrk_update_add_segment_cb;
+  clib_memset (options, 0, sizeof (options));
+  options[APP_OPTIONS_FLAGS] = APP_OPTIONS_FLAGS_IS_BUILTIN | APP_OPTIONS_FLAGS_MEMFD_FOR_BUILTIN;
+  options[APP_OPTIONS_ADD_SEGMENT_SIZE] = 2 << 20;
+  vnet_app_attach_args_t attach_args = {
+    .api_client_index = ~0,
+    .options = options,
+    .session_cb_vft = &cbs,
+    .name = format (0, "session_test_worker_update"),
+  };
+  rv = vnet_application_attach (&attach_args);
+  vec_free (attach_args.name);
+  SESSION_TEST ((rv == 0), "app attached: %U", format_session_error, rv);
+  app_index = attach_args.app_index;
+
+  app_wrk = application_get_default_worker (application_get (app_index));
+  sm = app_worker_get_connect_segment_manager (app_wrk);
+  mq = app_wrk->event_queue;
+  /* Make it look like an app with an mq */
+  app_wrk->app_is_builtin = 0;
+
+  /* Session with fifos in the app worker's first segment. It has no transport, so it looks like
+   * one whose transport was deleted to session lookups */
+  s = session_alloc (0);
+  s->app_wrk_index = app_wrk->wrk_index;
+  session_set_state (s, SESSION_STATE_TRANSPORT_DELETED);
+  rv = segment_manager_alloc_session_fifos (sm, 0, &rx, &tx);
+  SESSION_TEST ((rv == 0), "session fifos allocated");
+  s->rx_fifo = rx;
+  s->tx_fifo = tx;
+  sh = session_handle (s);
+
+  /* Hide the first segment, so the new fifos need a new segment */
+  fs = segment_manager_get_segment (sm, 0);
+  fifo_segment_flags (fs) |= FIFO_SEGMENT_F_CUSTOM_USE;
+  rv = app_worker_own_session (app_wrk, s);
+  fifo_segment_flags (segment_manager_get_segment (sm, 0)) &= ~FIFO_SEGMENT_F_CUSTOM_USE;
+  s = session_get_from_handle (sh);
+  SESSION_TEST ((rv == 0 && s->rx_fifo->segment_index != 0), "fifos moved to a new segment");
+
+  app_worker_worker_update_notify (app_wrk, sh);
+  app_wrk_flush_wrk_events (app_wrk, 0);
+
+  SESSION_TEST (
+    (session_test_mq_next_evt (mq, (u8 *) &add, sizeof (add)) == SESSION_CTRL_EVT_APP_ADD_SEGMENT),
+    "app gets the segment add first");
+  SESSION_TEST (((u32) add.segment_handle == s->rx_fifo->segment_index),
+		"add is for the new segment");
+  SESSION_TEST ((session_test_mq_next_evt (mq, (u8 *) &reply, sizeof (reply)) ==
+		 SESSION_CTRL_EVT_WORKER_UPDATE_REPLY),
+		"app gets the worker update reply after the add");
+  SESSION_TEST ((reply.handle == sh && reply.segment_handle == add.segment_handle &&
+		 reply.rx_fifo == fifo_segment_fifo_offset (s->rx_fifo)),
+		"reply points at the new fifos");
+
+  while (!svm_msg_q_sub (mq, &msg, SVM_Q_NOWAIT, 0))
+    svm_msg_q_free_msg (mq, &msg);
+  segment_manager_dealloc_fifos (s->rx_fifo, s->tx_fifo);
+  session_free (s);
+  app_wrk_flush_wrk_events (app_wrk, 0);
+  while (!svm_msg_q_sub (mq, &msg, SVM_Q_NOWAIT, 0))
+    svm_msg_q_free_msg (mq, &msg);
+  app_wrk->app_is_builtin = 1;
+
+  vnet_app_detach_args_t detach_args = {
+    .app_index = app_index,
+    .api_client_index = ~0,
+  };
+  rv = vnet_application_detach (&detach_args);
+  SESSION_TEST ((rv == 0), "app detached");
+
+  return 0;
+}
+
 static clib_error_t *
 session_test (vlib_main_t * vm,
 	      unformat_input_t * input, vlib_cli_command_t * cmd_arg)
@@ -3718,6 +3845,8 @@ session_test (vlib_main_t * vm,
 	res = session_test_ct_accept_error (vm, input);
       else if (unformat (input, "listener-worker-update"))
 	res = session_test_listener_worker_update (vm, input);
+      else if (unformat (input, "worker-update"))
+	res = session_test_worker_update (vm, input);
       else if (unformat (input, "all"))
 	{
 	  if ((res = session_test_basic (vm, input)))
@@ -3747,6 +3876,8 @@ session_test (vlib_main_t * vm,
 	  if ((res = session_test_pacer (vm, input)))
 	    goto done;
 	  if ((res = session_test_ct_accept_error (vm, input)))
+	    goto done;
+	  if ((res = session_test_worker_update (vm, input)))
 	    goto done;
 	  if ((res = session_test_enable_disable (vm, input)))
 	    goto done;
