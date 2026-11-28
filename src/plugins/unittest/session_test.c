@@ -2496,6 +2496,45 @@ session_test_listener_worker_update (vlib_main_t *vm, unformat_input_t *input)
 }
 
 static int
+session_test_cl_listen_no_fifos (vlib_main_t *vm, unformat_input_t *input)
+{
+  u64 options[APP_OPTIONS_N_OPTIONS] = { 0 };
+  vnet_listen_args_t listen = { .sep_ext = SESSION_ENDPOINT_CFG_NULL };
+  vnet_app_detach_args_t detach = { .api_client_index = ~0 };
+  app_worker_t *app_wrk;
+  int rv;
+
+  /* Without an add segment size, listener segment managers have no segments for cl fifos */
+  options[APP_OPTIONS_FLAGS] = APP_OPTIONS_FLAGS_IS_BUILTIN | APP_OPTIONS_FLAGS_USE_GLOBAL_SCOPE;
+  options[APP_OPTIONS_SEGMENT_SIZE] = 2 << 20;
+  vnet_app_attach_args_t attach = { .api_client_index = ~0,
+				    .options = options,
+				    .session_cb_vft = &placeholder_session_cbs,
+				    .name = format (0, "session_test_cl_listen") };
+  rv = vnet_application_attach (&attach);
+  vec_free (attach.name);
+  SESSION_TEST (!rv, "app attached: %d", rv);
+
+  listen.app_index = attach.app_index;
+  listen.sep_ext.is_ip4 = 1;
+  listen.sep_ext.port = clib_host_to_net_u16 (12361);
+  listen.sep_ext.transport_proto = TRANSPORT_PROTO_UDP;
+  rv = vnet_listen (&listen);
+  SESSION_TEST (rv == SESSION_E_SEG_NO_SPACE, "cl listen without fifos fails: %d", rv);
+  app_wrk = application_get_default_worker (application_get (attach.app_index));
+  SESSION_TEST (hash_elts (app_wrk->listeners_table) == 0, "failed listen leaves no listener");
+
+  /* Nothing of the failed listen is left, so a retry fails the same way */
+  rv = vnet_listen (&listen);
+  SESSION_TEST (rv == SESSION_E_SEG_NO_SPACE, "cl listen retry fails the same way: %d", rv);
+
+  detach.app_index = attach.app_index;
+  rv = vnet_application_detach (&detach);
+  SESSION_TEST (!rv, "app detached: %d", rv);
+  return 0;
+}
+
+static int
 session_test_mq_speed (vlib_main_t * vm, unformat_input_t * input)
 {
   int error, __clib_unused verbose, use_eventfd = 0;
@@ -3821,6 +3860,8 @@ session_test (vlib_main_t * vm,
 	res = session_test_proxy (vm, input);
       else if (unformat (input, "endpt-cfg"))
 	res = session_test_endpoint_cfg (vm, input);
+      else if (unformat (input, "cl-listen-no-fifos"))
+	res = session_test_cl_listen_no_fifos (vm, input);
       else if (unformat (input, "mq-speed"))
 	res = session_test_mq_speed (vm, input);
       else if (unformat (input, "mq-basic"))
@@ -3860,6 +3901,8 @@ session_test (vlib_main_t * vm,
 	  if ((res = session_test_proxy (vm, input)))
 	    goto done;
 	  if ((res = session_test_endpoint_cfg (vm, input)))
+	    goto done;
+	  if ((res = session_test_cl_listen_no_fifos (vm, input)))
 	    goto done;
 	  if ((res = session_test_mq_speed (vm, input)))
 	    goto done;
