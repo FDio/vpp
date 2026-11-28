@@ -26,7 +26,11 @@ export IMAGE_TAG=${IMAGE_TAG:-latest}
 # get current state hash and ubuntu version
 ctime_hash1=$(stat -c %Z "$VPP_BUILD_ROOT"/.mu_build_install_timestamp | sha1sum | awk '{print $1}')
 ctime_hash2=$(stat -c %Z docker/* | sha1sum | awk '{print $1}')
-current_state_hash=$ctime_hash1-$ctime_hash2-$UBUNTU_VERSION$1-$IMAGE_TAG
+go_deps_hash=$(
+    set -o pipefail
+    sha1sum go.mod go.sum | sha1sum | awk '{print $1}'
+) || exit 1
+current_state_hash=$ctime_hash1-$ctime_hash2-$go_deps_hash-$UBUNTU_VERSION$1-$IMAGE_TAG
 
 if [ -f "$LAST_STATE_FILE" ]; then
     last_state_hash=$(cat "$LAST_STATE_FILE")
