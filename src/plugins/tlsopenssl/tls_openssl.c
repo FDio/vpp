@@ -1878,7 +1878,7 @@ openssl_tls_ctx_attribute (tls_ctx_t *ctx, u8 is_get,
 		attr->tls_peer_cert.flags |= TLS_CERT_F_LEAF;
 	      }
 	  }
-	else if (requested & TLS_CERT_F_CHAIN)
+	if (requested & TLS_CERT_F_CHAIN)
 	  {
 	    STACK_OF (X509) *chain = SSL_get_peer_cert_chain (oc->ssl);
 	    if (chain && sk_X509_num (chain) > 0)

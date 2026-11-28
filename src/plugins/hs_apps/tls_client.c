@@ -83,11 +83,13 @@ tc_ts_accept_callback (session_t *ts)
 static int
 tc_check_peer_cert (session_t *s)
 {
-  u32 nrequests = session_get_transport_proto (s) == TRANSPORT_PROTO_QUIC ? 1 : 2;
+  /* Leaf, chain and both in one call. Quic only provides the leaf */
+  u32 requests[] = { TLS_CERT_F_LEAF, TLS_CERT_F_CHAIN, TLS_CERT_F_LEAF | TLS_CERT_F_CHAIN };
+  u32 nrequests = session_get_transport_proto (s) == TRANSPORT_PROTO_QUIC ? 1 : 3;
 
   for (u32 i = 0; i < nrequests; i++)
     {
-      u32 requested = i ? TLS_CERT_F_CHAIN : TLS_CERT_F_LEAF;
+      u32 requested = requests[i];
       transport_endpt_attr_t attr = {
 	.type = TRANSPORT_ENDPT_ATTR_TLS_PEER_CERT,
 	.tls_peer_cert.flags = requested,
@@ -95,9 +97,9 @@ tc_check_peer_cert (session_t *s)
       if (session_transport_attribute (s, 1 /* is_get */, &attr))
 	return -1;
 
-      void *cert =
-	requested == TLS_CERT_F_LEAF ? attr.tls_peer_cert.cert : attr.tls_peer_cert.chain;
-      if (!cert || attr.tls_peer_cert.flags != requested)
+      if (attr.tls_peer_cert.flags != requested ||
+	  ((requested & TLS_CERT_F_LEAF) && !attr.tls_peer_cert.cert) ||
+	  ((requested & TLS_CERT_F_CHAIN) && !attr.tls_peer_cert.chain))
 	return -1;
     }
   return 0;
