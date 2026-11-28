@@ -15,12 +15,19 @@
 #include <vnet/plugin/plugin.h>
 #include <vpp/app/version.h>
 #include <vnet/tls/tls.h>
+#include <vppinfra/tw_timer_2t_1w_2048sl.h>
 
 #define TLSO_CTRL_BYTES 1000
 #define TLSO_MIN_ENQ_SPACE (1 << 16)
 
 #define DTLSO_MAX_DGRAM 2000
 #define DTLSO_MAX_BUFSIZE 16 << 10
+
+/* Per thread timer wheel. Openssl caps dtls retransmit timeouts at 60s, well within it */
+#define TLSO_TIMER_TICK_US   100000
+#define TLSO_TIMER_TICK	     (TLSO_TIMER_TICK_US * 1e-6)
+#define TLSO_TIMER_MAX_TICKS 2047
+#define TLSO_TIMER_INVALID   ((u32) ~0)
 
 #define ossl_check_err_is_fatal(_ssl, _rv)                                    \
   if (PREDICT_FALSE (_rv < 0 && SSL_get_error (_ssl, _rv) == SSL_ERROR_SSL))  \
@@ -52,7 +59,15 @@ typedef struct tls_ctx_openssl_
   BIO *rbio;
   BIO *wbio;
   app_crypto_async_req_ticket_t req_ticket;
+  u32 timer_handle;
 } openssl_ctx_t;
+
+typedef struct openssl_timers_
+{
+  tw_timer_wheel_2t_1w_2048sl_t wheel;
+  u32 n_timers;
+  u8 registered; /**< update time callback registered */
+} openssl_timers_t;
 
 typedef struct tls_listen_ctx_opensl_
 {
@@ -69,6 +84,7 @@ typedef struct openssl_main_
   openssl_listen_ctx_t *lctx_pool;
   SSL_CTX **default_client_ssl_ctx;
   SSL_CTX **default_dtls_client_ssl_ctx;
+  openssl_timers_t *timers; /**< per thread */
 
   u8 **rx_bufs;
   u8 **tx_bufs;
@@ -108,6 +124,8 @@ int vpp_openssl_is_inflight (tls_ctx_t * ctx);
 int openssl_read_from_ssl_into_fifo (svm_fifo_t *f, tls_ctx_t *ctx,
 				     u32 max_len);
 void openssl_handle_handshake_failure (tls_ctx_t *ctx);
+void openssl_timer_stop (openssl_ctx_t *oc);
+void openssl_dtls_timer_update (openssl_ctx_t *oc);
 void openssl_confirm_app_close (tls_ctx_t *ctx);
 
 int tls_async_write_event_handler (void *event, void *session);
