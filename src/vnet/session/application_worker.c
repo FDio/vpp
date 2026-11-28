@@ -185,6 +185,7 @@ app_worker_alloc_wrk_cl_session (app_worker_t *app_wrk, session_t *ls)
   session_handle_t lsh;
   app_listener_t *al;
   session_t *s;
+  int rv;
 
   al = app_listener_get (ls->al_index);
   sm = app_worker_get_listen_segment_manager (app_wrk, ls);
@@ -198,8 +199,11 @@ app_worker_alloc_wrk_cl_session (app_worker_t *app_wrk, session_t *ls)
   s->session_type = ls->session_type;
   s->connection_index = ls->connection_index;
 
-  segment_manager_alloc_session_fifos (sm, s->thread_index, &rx_fifo,
-				       &tx_fifo);
+  if ((rv = segment_manager_alloc_session_fifos (sm, s->thread_index, &rx_fifo, &tx_fifo)))
+    {
+      session_free (s);
+      return rv;
+    }
 
   rx_fifo->vpp_sh = s->handle;
   tx_fifo->vpp_sh = s->handle;
@@ -326,14 +330,33 @@ app_worker_listen_sep (app_listener_t **app_listener, session_endpoint_cfg_t *se
 int
 app_worker_init_listener (app_worker_t *app_wrk, session_t *ls, segment_manager_t *sm)
 {
-  /* Keep track of the segment manager for the listener or this worker */
-  hash_set (app_wrk->listeners_table, listen_session_get_handle (ls),
-	    segment_manager_index (sm));
+  /* Allocating the cl session can grow main's session pool, so ls may not be valid afterwards */
+  session_handle_t lsh = listen_session_get_handle (ls);
+  int rv;
 
-  if (ls->flags & SESSION_F_IS_CLESS)
-    return app_worker_alloc_wrk_cl_session (app_wrk, ls);
+  /* Keep track of the segment manager for the listener or this worker */
+  hash_set (app_wrk->listeners_table, lsh, segment_manager_index (sm));
+
+  if ((ls->flags & SESSION_F_IS_CLESS) && (rv = app_worker_alloc_wrk_cl_session (app_wrk, ls)))
+    {
+      hash_unset (app_wrk->listeners_table, lsh);
+      return rv;
+    }
 
   return 0;
+}
+
+/* Undo app_worker_init_listener, if it succeeded */
+static void
+app_worker_deinit_listener (app_worker_t *app_wrk, session_t *ls)
+{
+  session_handle_t lsh = listen_session_get_handle (ls);
+
+  if (!hash_get (app_wrk->listeners_table, lsh))
+    return;
+  if (ls->flags & SESSION_F_IS_CLESS)
+    app_worker_free_wrk_cl_session (app_wrk, ls);
+  hash_unset (app_wrk->listeners_table, lsh);
 }
 
 session_error_t
@@ -369,19 +392,28 @@ app_worker_start_listen (app_worker_t *app_wrk, app_listener_t **app_listener,
     {
       ls = session_get (al->session_index, 0);
       if ((rv = app_worker_init_listener (app_wrk, ls, sm)))
-	return rv;
+	goto error;
     }
 
   if (al->local_index != SESSION_INVALID_INDEX)
     {
       ls = session_get (al->local_index, 0);
       if ((rv = app_worker_init_listener (app_wrk, ls, sm)))
-	return rv;
+	goto error;
     }
 
   al->workers = clib_bitmap_set (al->workers, app_wrk->wrk_map_index, 1);
 
   return 0;
+
+error:
+  /* Undo the listeners initialized for this worker, and free their segment manager */
+  if (al->session_index != SESSION_INVALID_INDEX)
+    app_worker_deinit_listener (app_wrk, listen_session_get (al->session_index));
+  if (al->local_index != SESSION_INVALID_INDEX)
+    app_worker_deinit_listener (app_wrk, listen_session_get (al->local_index));
+  segment_manager_init_free (sm);
+  return rv;
 }
 
 static void
