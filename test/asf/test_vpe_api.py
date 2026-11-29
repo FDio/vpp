@@ -42,6 +42,14 @@ class TestVpeApi(VppAsfTestCase):
             print("\n".join([str(v) for v in rv]))
         self.assertFalse(rv)
 
+    def test_api_trace_f64(self):
+        """the API trace shows an f64 field as it was sent"""
+        self.vapi.cli("api trace free")
+        self.vapi.cli("api trace on")
+        rv = self.vapi.get_f64_increment_by_one(f64_value=1234.5)
+        self.assertEqual(rv.f64_value, 1235.5)
+        self.assertIn("f64_value: 1234.50", self.vapi.cli("api trace dump"))
+
     def test_show_vpe_system_time(self):
         local_start_time = datetime.datetime.now()
         rv = self.vapi.show_vpe_system_time()

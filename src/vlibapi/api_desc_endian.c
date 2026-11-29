@@ -4,11 +4,11 @@
 
 /* Byte order conversion of API messages by interpreting API descriptors. It
  * does what the generated vl_api_<msg>_t_endian functions do: the integers
- * and floats of 2, 4 and 8 bytes are swapped, enums by their underlying
- * type, nested types and the elements of arrays one by one, and a union
- * which has a tag only by the arm the tag selects. Arrays of bytes, strings,
- * bools and aliases which are arrays are not touched, and client_index is
- * not converted. */
+ * of 2, 4 and 8 bytes are swapped, enums by their underlying type, nested
+ * types and the elements of arrays one by one, and a union which has a tag
+ * only by the arm the tag selects. Floats are not swapped, the API sends f64
+ * in host byte order. Arrays of bytes, strings, bools and aliases which are
+ * arrays are not touched, and client_index is not converted. */
 
 #include <vlibapi/api_desc.h>
 #include <vlibapi/api_common.h>
@@ -78,7 +78,7 @@ desc_endian_element (const vl_api_desc_file_t *df, const vl_api_desc_field_t *f,
 {
   switch (f->kind)
     {
-    case VL_API_DK_U16 ... VL_API_DK_F64:
+    case VL_API_DK_U16 ... VL_API_DK_I64:
       desc_swap (p, desc_size_of_kind (f->kind));
       break;
     case VL_API_DK_ENUM:
@@ -300,7 +300,7 @@ desc_plan_type (const vl_api_desc_file_t *df, desc_op_t **ops, const vl_api_desc
 
       switch (f->kind)
 	{
-	case VL_API_DK_U16 ... VL_API_DK_F64:
+	case VL_API_DK_U16 ... VL_API_DK_I64:
 	  size = desc_size_of_kind (f->kind);
 	  break;
 	case VL_API_DK_ENUM:
