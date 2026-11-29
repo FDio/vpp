@@ -20,22 +20,21 @@ static void
 vl_api_sfdp_tenant_add_del_t_handler (vl_api_sfdp_tenant_add_del_t *mp)
 {
   sfdp_main_t *sfdp = &sfdp_main;
-  u32 tenant_id = clib_net_to_host_u32 (mp->tenant_id);
-  u32 context_id =
-    mp->context_id == ~0 ? tenant_id : clib_net_to_host_u32 (mp->context_id);
+  u32 tenant_id = mp->tenant_id;
+  u32 context_id = mp->context_id == ~0 ? tenant_id : mp->context_id;
   u8 is_del = mp->is_del;
   clib_error_t *err =
     sfdp_tenant_add_del (sfdp, tenant_id, context_id, is_del);
   vl_api_sfdp_tenant_add_del_reply_t *rmp;
   int rv = err ? -1 : 0;
-  REPLY_MACRO (VL_API_SFDP_TENANT_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_SFDP_TENANT_ADD_DEL_REPLY);
 }
 
 static void
 vl_api_sfdp_set_services_t_handler (vl_api_sfdp_set_services_t *mp)
 {
   sfdp_main_t *sfdp = &sfdp_main;
-  u32 tenant_id = clib_net_to_host_u32 (mp->tenant_id);
+  u32 tenant_id = mp->tenant_id;
   sfdp_bitmap_t bitmap = 0;
   u8 idx = 0;
   u8 dir = sfdp_api_direction (mp->dir);
@@ -59,20 +58,20 @@ vl_api_sfdp_set_services_t_handler (vl_api_sfdp_set_services_t *mp)
   vl_api_sfdp_set_services_reply_t *rmp;
   rv = err ? -1 : 0;
 fail:
-  REPLY_MACRO (VL_API_SFDP_SET_SERVICES_REPLY);
+  REPLY_MACRO_END (VL_API_SFDP_SET_SERVICES_REPLY);
 }
 
 static void
 vl_api_sfdp_set_timeout_t_handler (vl_api_sfdp_set_timeout_t *mp)
 {
   sfdp_main_t *sfdp = &sfdp_main;
-  u32 tenant_id = clib_net_to_host_u32 (mp->tenant_id);
-  u32 timeout_idx = clib_net_to_host_u32 (mp->timeout_id);
-  u32 timeout_value = clib_net_to_host_u32 (mp->timeout_value);
+  u32 tenant_id = mp->tenant_id;
+  u32 timeout_idx = mp->timeout_id;
+  u32 timeout_value = mp->timeout_value;
   clib_error_t *err = sfdp_set_timeout (sfdp, tenant_id, timeout_idx, timeout_value);
   vl_api_sfdp_set_timeout_reply_t *rmp;
   int rv = err ? -1 : 0;
-  REPLY_MACRO (VL_API_SFDP_SET_TIMEOUT_REPLY);
+  REPLY_MACRO_END (VL_API_SFDP_SET_TIMEOUT_REPLY);
 }
 
 static void
@@ -80,13 +79,13 @@ vl_api_sfdp_set_sp_node_t_handler (vl_api_sfdp_set_sp_node_t *mp)
 {
   vl_api_sfdp_set_sp_node_reply_t *rmp;
   sfdp_main_t *sfdp = &sfdp_main;
-  u32 tenant_id = clib_net_to_host_u32 (mp->tenant_id);
+  u32 tenant_id = mp->tenant_id;
   u8 sp_node = sfdp_api_sp_node (mp->sp_node);
-  u32 node_index = clib_net_to_host_u32 (mp->node_index);
+  u32 node_index = mp->node_index;
 
   clib_error_t *err = sfdp_set_sp_node (sfdp, tenant_id, sp_node, node_index);
   int rv = err ? -1 : 0;
-  REPLY_MACRO (VL_API_SFDP_SET_SP_NODE_REPLY);
+  REPLY_MACRO_END (VL_API_SFDP_SET_SP_NODE_REPLY);
 }
 
 static void
@@ -95,14 +94,14 @@ vl_api_sfdp_set_icmp_error_node_t_handler (
 {
   vl_api_sfdp_set_icmp_error_node_reply_t *rmp;
   sfdp_main_t *sfdp = &sfdp_main;
-  u32 tenant_id = clib_net_to_host_u32 (mp->tenant_id);
+  u32 tenant_id = mp->tenant_id;
   u8 is_ip6 = mp->is_ip6;
-  u32 node_index = clib_net_to_host_u32 (mp->node_index);
+  u32 node_index = mp->node_index;
 
   clib_error_t *err =
     sfdp_set_icmp_error_node (sfdp, tenant_id, is_ip6, node_index);
   int rv = err ? -1 : 0;
-  REPLY_MACRO (VL_API_SFDP_SET_ICMP_ERROR_NODE_REPLY);
+  REPLY_MACRO_END (VL_API_SFDP_SET_ICMP_ERROR_NODE_REPLY);
 }
 
 static void
@@ -111,25 +110,25 @@ sfdp_status_reply_encode (vl_api_sfdp_status_reply_t *rmp, sfdp_main_t *sfdp, u3
   vl_api_sfdp_per_thread_data_t *rmp_ptd;
   u32 thread_index;
 
-  rmp->n_threads = clib_host_to_net_u32 (n_threads);
+  rmp->n_threads = n_threads;
   /* Initially configured capacity for tenants and sessions. */
-  rmp->tenant_capacity = clib_host_to_net_u64 (1ULL << sfdp->log2_tenants);
-  rmp->session_capacity = clib_host_to_net_u64 (sfdp_num_sessions ());
+  rmp->tenant_capacity = 1ULL << sfdp->log2_tenants;
+  rmp->session_capacity = sfdp_num_sessions ();
   /* Currently active tenants. */
-  rmp->tenant_active = clib_host_to_net_u32 (pool_elts (sfdp->tenants));
+  rmp->tenant_active = pool_elts (sfdp->tenants);
   /* Active sessions across all threads, excluding per-thread freelists. */
-  rmp->session_active = clib_host_to_net_u64 (sfdp_real_active_sessions ());
+  rmp->session_active = sfdp_real_active_sessions ();
   /* Free sessions in the global table, excluding per-thread freelists. */
-  rmp->session_global_free = clib_host_to_net_u64 (sfdp_remaining_sessions_in_pool ());
+  rmp->session_global_free = sfdp_remaining_sessions_in_pool ();
 
   vec_foreach_index (thread_index, sfdp->per_thread_data)
     {
       sfdp_per_thread_data_t *ptd = vec_elt_at_index (sfdp->per_thread_data, thread_index);
 
       rmp_ptd = &rmp->per_thread_data[thread_index];
-      rmp_ptd->thread_index = clib_host_to_net_u32 (thread_index);
-      rmp_ptd->session_active = clib_host_to_net_u32 (ptd->n_sessions);
-      rmp_ptd->session_in_freelist = clib_host_to_net_u32 (vec_len (ptd->session_freelist));
+      rmp_ptd->thread_index = thread_index;
+      rmp_ptd->session_active = ptd->n_sessions;
+      rmp_ptd->session_in_freelist = vec_len (ptd->session_freelist);
     }
 }
 
@@ -151,10 +150,10 @@ vl_api_sfdp_status_t_handler (vl_api_sfdp_status_t *mp)
   n_threads = vec_len (sfdp->per_thread_data);
 
 fail:
-  REPLY_MACRO3_ZERO (VL_API_SFDP_STATUS_REPLY, n_threads * sizeof (rmp->per_thread_data[0]), ({
-		       if (!rv)
-			 sfdp_status_reply_encode (rmp, sfdp, n_threads);
-		     }));
+  REPLY_MACRO3_ZERO_END (VL_API_SFDP_STATUS_REPLY, n_threads * sizeof (rmp->per_thread_data[0]), ({
+			   if (!rv)
+			     sfdp_status_reply_encode (rmp, sfdp, n_threads);
+			 }));
 }
 
 static vl_api_sfdp_session_state_t
@@ -192,23 +191,21 @@ sfdp_send_session_details (vl_api_registration_t *rp, u32 context,
   msg_size = sizeof (*mp) + sizeof (mp->keys[0]) * n_keys;
 
   mp = vl_msg_api_alloc_zero (msg_size);
-  mp->_vl_msg_id = ntohs (VL_API_SFDP_SESSION_DETAILS + sfdp->msg_id_base);
+  mp->_vl_msg_id = VL_API_SFDP_SESSION_DETAILS + sfdp->msg_id_base;
 
   /* fill in the message */
   mp->context = context;
-  mp->session_id = clib_host_to_net_u64 (session->session_id);
-  mp->thread_index = clib_host_to_net_u32 (thread_index);
-  mp->tenant_id = clib_host_to_net_u32 (tenant_id);
-  mp->session_idx = clib_host_to_net_u32 (session_index);
+  mp->session_id = session->session_id;
+  mp->thread_index = thread_index;
+  mp->tenant_id = tenant_id;
+  mp->session_idx = session_index;
   mp->session_type = sfdp_session_type_encode (session->type);
   mp->protocol = ip_proto_encode (session->proto);
   mp->state = sfdp_session_state_encode (session->state);
   mp->remaining_time =
     sfdp->expiry_callbacks.session_remaining_time (session, now);
-  mp->forward_bitmap =
-    clib_host_to_net_u64 (session->bitmaps[SFDP_FLOW_FORWARD]);
-  mp->reverse_bitmap =
-    clib_host_to_net_u64 (session->bitmaps[SFDP_FLOW_REVERSE]);
+  mp->forward_bitmap = session->bitmaps[SFDP_FLOW_FORWARD];
+  mp->reverse_bitmap = session->bitmaps[SFDP_FLOW_REVERSE];
   mp->n_keys = n_keys;
   for (int i = 0; i < n_keys; i++)
     {
@@ -229,7 +226,7 @@ sfdp_send_session_details (vl_api_registration_t *rp, u32 context,
 	  sfdp_session_ip46_key_encode (&skey, IP46_TYPE_IP6, &mp->keys[i]);
 	}
     }
-  vl_api_send_msg (rp, (u8 *) mp);
+  vl_api_send_msg_end (rp, mp);
 }
 
 static void
@@ -254,21 +251,21 @@ static void
 vl_api_sfdp_kill_session_t_handler (vl_api_sfdp_kill_session_t *mp)
 {
   sfdp_main_t *sfdp = &sfdp_main;
-  u32 session_index = clib_net_to_host_u32 (mp->session_index);
+  u32 session_index = mp->session_index;
   u8 is_all = mp->is_all;
   vl_api_sfdp_kill_session_reply_t *rmp;
   int rv = sfdp_kill_session (sfdp, session_index, is_all);
-  REPLY_MACRO (VL_API_SFDP_KILL_SESSION_REPLY);
+  REPLY_MACRO_END (VL_API_SFDP_KILL_SESSION_REPLY);
 }
 
 static void
 vl_api_sfdp_kill_session_batch_t_handler (vl_api_sfdp_kill_session_batch_t *mp)
 {
   sfdp_main_t *sfdp = &sfdp_main;
-  u32 max = clib_net_to_host_u32 (mp->max);
+  u32 max = mp->max;
   vl_api_sfdp_kill_session_batch_reply_t *rmp;
   int rv = sfdp_kill_session_batch (sfdp, max);
-  REPLY_MACRO (VL_API_SFDP_KILL_SESSION_BATCH_REPLY);
+  REPLY_MACRO_END (VL_API_SFDP_KILL_SESSION_BATCH_REPLY);
 }
 
 static void
@@ -283,24 +280,22 @@ sfdp_send_tenant_details (vl_api_registration_t *rp, u32 context,
   msg_size = sizeof (*mp) + SFDP_N_REGISTERED_TIMEOUTS * sizeof (mp->timeout[0]);
 
   mp = vl_msg_api_alloc_zero (msg_size);
-  mp->_vl_msg_id = ntohs (VL_API_SFDP_TENANT_DETAILS + sfdp->msg_id_base);
+  mp->_vl_msg_id = VL_API_SFDP_TENANT_DETAILS + sfdp->msg_id_base;
 
   /* fill in the message */
   mp->context = context;
-  mp->context_id = clib_host_to_net_u32 (tenant->context_id);
-  mp->index = clib_host_to_net_u32 (tenant_index);
-  mp->forward_bitmap =
-    clib_host_to_net_u64 (tenant->bitmaps[SFDP_FLOW_FORWARD]);
-  mp->reverse_bitmap =
-    clib_host_to_net_u64 (tenant->bitmaps[SFDP_FLOW_REVERSE]);
-  mp->n_timeout = clib_host_to_net_u32 (SFDP_N_REGISTERED_TIMEOUTS);
+  mp->context_id = tenant->context_id;
+  mp->index = tenant_index;
+  mp->forward_bitmap = tenant->bitmaps[SFDP_FLOW_FORWARD];
+  mp->reverse_bitmap = tenant->bitmaps[SFDP_FLOW_REVERSE];
+  mp->n_timeout = SFDP_N_REGISTERED_TIMEOUTS;
   sfdp_foreach_timeout (sfdp, timeout)
   {
     u32 idx = timeout - sfdp->timeouts;
-    mp->timeout[idx] = clib_host_to_net_u32 (tenant->timeouts[idx]);
+    mp->timeout[idx] = tenant->timeouts[idx];
   }
 
-  vl_api_send_msg (rp, (u8 *) mp);
+  vl_api_send_msg_end (rp, mp);
 }
 
 static void
@@ -329,14 +324,14 @@ sfdp_send_timeout_details (vl_api_registration_t *rp, u32 context, sfdp_tenant_t
   vl_api_sfdp_timeout_details_t *mp;
 
   mp = vl_msg_api_alloc_zero (sizeof (*mp));
-  mp->_vl_msg_id = ntohs (VL_API_SFDP_TIMEOUT_DETAILS + sfdp->msg_id_base);
+  mp->_vl_msg_id = VL_API_SFDP_TIMEOUT_DETAILS + sfdp->msg_id_base;
 
   mp->context = context;
-  mp->index = clib_host_to_net_u32 (index);
-  mp->timeout_value = clib_host_to_net_u32 (tenant ? tenant->timeouts[index] : timeout->val);
+  mp->index = index;
+  mp->timeout_value = tenant ? tenant->timeouts[index] : timeout->val;
   strncpy ((char *) mp->name, timeout->name, ARRAY_LEN (mp->name) - 1);
 
-  vl_api_send_msg (rp, (u8 *) mp);
+  vl_api_send_msg_end (rp, mp);
 }
 
 static void
@@ -345,7 +340,7 @@ vl_api_sfdp_timeout_dump_t_handler (vl_api_sfdp_timeout_dump_t *mp)
   sfdp_main_t *sfdp = &sfdp_main;
   sfdp_tenant_t *tenant = 0;
   vl_api_registration_t *rp;
-  u32 tenant_id = clib_net_to_host_u32 (mp->tenant_id);
+  u32 tenant_id = mp->tenant_id;
 
   rp = vl_api_client_index_to_registration (mp->client_index);
   if (rp == 0)
@@ -374,7 +369,7 @@ sfdp_send_service_details (vl_api_registration_t *rp, u32 context,
   vl_api_sfdp_service_details_t *mp;
 
   mp = vl_msg_api_alloc_zero (sizeof (*mp));
-  mp->_vl_msg_id = ntohs (VL_API_SFDP_SERVICE_DETAILS + sfdp->msg_id_base);
+  mp->_vl_msg_id = VL_API_SFDP_SERVICE_DETAILS + sfdp->msg_id_base;
 
   mp->context = context;
   strncpy ((char *) mp->node_name, service->node_name, ARRAY_LEN (mp->node_name) - 1);
@@ -382,7 +377,7 @@ sfdp_send_service_details (vl_api_registration_t *rp, u32 context,
   mp->index = *(service->index_in_bitmap);
   mp->is_terminal = service->is_terminal;
 
-  vl_api_send_msg (rp, (u8 *) mp);
+  vl_api_send_msg_end (rp, mp);
 }
 
 static void

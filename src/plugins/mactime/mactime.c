@@ -131,12 +131,11 @@ static void vl_api_mactime_enable_disable_t_handler
   mactime_main_t *mm = &mactime_main;
   int rv;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  rv = mactime_enable_disable (mm, ntohl (mp->sw_if_index),
-			       (int) (mp->enable_disable));
+  rv = mactime_enable_disable (mm, mp->sw_if_index, (int) (mp->enable_disable));
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_MACTIME_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_MACTIME_ENABLE_DISABLE_REPLY);
 }
 
 static void
@@ -148,7 +147,7 @@ vl_api_mactime_dump_t_handler (vl_api_mactime_dump_t * mp)
   mactime_main_t *mm = &mactime_main;
   vl_api_registration_t *rp;
   int rv = 0, i;
-  u32 his_table_epoch = clib_net_to_host_u32 (mp->my_table_epoch);
+  u32 his_table_epoch = mp->my_table_epoch;
   u32 message_size;
   u32 name_len;
   u32 nranges;
@@ -170,19 +169,18 @@ vl_api_mactime_dump_t_handler (vl_api_mactime_dump_t * mp)
 
     ep = vl_msg_api_alloc (message_size);
     memset (ep, 0, message_size);
-    ep->_vl_msg_id = clib_host_to_net_u16 (VL_API_MACTIME_DETAILS
-                                           + mm->msg_id_base);
+    ep->_vl_msg_id = VL_API_MACTIME_DETAILS + mm->msg_id_base;
     ep->context = mp->context;
     /* Index is the key for the stats segment combined counters */
-    ep->pool_index = clib_host_to_net_u32 (dev - mm->devices);
+    ep->pool_index = dev - mm->devices;
 
     clib_memcpy_fast (ep->mac_address, dev->mac_address,
                       sizeof (ep->mac_address));
-    ep->data_quota = clib_host_to_net_u64 (dev->data_quota);
-    ep->data_used_in_range = clib_host_to_net_u64 (dev->data_used_in_range);
-    ep->flags = clib_host_to_net_u32 (dev->flags);
+    ep->data_quota = dev->data_quota;
+    ep->data_used_in_range = dev->data_used_in_range;
+    ep->flags = dev->flags;
     nranges = vec_len (dev->ranges);
-    ep->nranges = clib_host_to_net_u32 (nranges);
+    ep->nranges = nranges;
 
     for (i = 0; i < vec_len (dev->ranges); i++)
       {
@@ -197,14 +195,11 @@ vl_api_mactime_dump_t_handler (vl_api_mactime_dump_t * mp)
     clib_memcpy_fast (ep->device_name, dev->device_name,
                       name_len);
     ep->device_name [ARRAY_LEN(ep->device_name) -1] = 0;
-    vl_api_send_msg (rp, (u8 *)ep);
+    vl_api_send_msg_end (rp, ep);
   }
 
  send_reply:
-  REPLY_MACRO2 (VL_API_MACTIME_DUMP_REPLY,
-  ({
-    rmp->table_epoch = clib_host_to_net_u32 (mm->device_table_epoch);
-  }));
+   REPLY_MACRO2_END (VL_API_MACTIME_DUMP_REPLY, ({ rmp->table_epoch = mm->device_table_epoch; }));
 }
 
 /** Create a lookup table entry for the indicated mac address
@@ -372,7 +367,7 @@ vl_api_mactime_add_del_range_t_handler (vl_api_mactime_add_del_range_t *mp)
   mactime_add_del_args_t a = {
     .mac_address = mp->mac_address,
     .device_name = (char *) mp->device_name,
-    .data_quota = clib_net_to_host_u64 (mp->data_quota),
+    .data_quota = mp->data_quota,
     .is_add = mp->is_add,
     .drop = mp->drop,
     .allow = mp->allow,
@@ -387,7 +382,7 @@ vl_api_mactime_add_del_range_t_handler (vl_api_mactime_add_del_range_t *mp)
   mp->device_name[ARRAY_LEN (mp->device_name) - 1] = 0;
 
   if (mp->is_add)
-    for (u32 i = 0; i < clib_net_to_host_u32 (mp->count); i++)
+    for (u32 i = 0; i < mp->count; i++)
       {
 	clib_timebase_range_t r = { .start = mp->ranges[i].start, .end = mp->ranges[i].end };
 
@@ -397,7 +392,7 @@ vl_api_mactime_add_del_range_t_handler (vl_api_mactime_add_del_range_t *mp)
   rv = mactime_add_del_device (mm, &a);
   vec_free (a.ranges);
 
-  REPLY_MACRO (VL_API_MACTIME_ADD_DEL_RANGE_REPLY);
+  REPLY_MACRO_END (VL_API_MACTIME_ADD_DEL_RANGE_REPLY);
 }
 
 static clib_error_t *

@@ -679,7 +679,11 @@ vl_msg_api_replay_handler (void *the_msg)
     }
   /* do NOT trace the message... */
   if (m->handler)
-    m->handler (the_msg);
+    {
+      if (m->is_autoendian)
+	vl_api_msg_endian (am, id, the_msg, 0 /* from network */);
+      m->handler (the_msg);
+    }
   /* do NOT free the message buffer... */
 }
 

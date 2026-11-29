@@ -21,7 +21,6 @@
 static int
 syslog_severity_decode (vl_api_syslog_severity_t v, syslog_severity_t * s)
 {
-  v = ntohl (v);
   int rv = 0;
 
   switch (v)
@@ -91,7 +90,6 @@ syslog_severity_encode (syslog_severity_t v, vl_api_syslog_severity_t * s)
       rv = VNET_API_ERROR_INVALID_VALUE;
     }
 
-  *s = htonl (*s);
   return rv;
 }
 
@@ -104,10 +102,9 @@ vl_api_syslog_set_sender_t_handler (vl_api_syslog_set_sender_t * mp)
   clib_memcpy (&collector, &mp->collector_address, sizeof (collector));
   clib_memcpy (&src, &mp->src_address, sizeof (src));
 
-  int rv = set_syslog_sender (&collector, ntohs (mp->collector_port), &src,
-			      ntohl (mp->vrf_id), ntohl (mp->max_msg_size));
+  int rv = set_syslog_sender (&collector, mp->collector_port, &src, mp->vrf_id, mp->max_msg_size);
 
-  REPLY_MACRO (VL_API_SYSLOG_SET_SENDER_REPLY);
+  REPLY_MACRO_END (VL_API_SYSLOG_SET_SENDER_REPLY);
 }
 
 static void
@@ -118,20 +115,18 @@ vl_api_syslog_get_sender_t_handler (vl_api_syslog_get_sender_t * mp)
   syslog_main_t *sm = &syslog_main;
   u32 vrf_id;
 
-  REPLY_MACRO2 (VL_API_SYSLOG_GET_SENDER_REPLY,
-  ({
-    clib_memcpy (&rmp->collector_address, &(sm->collector),
-                 sizeof(ip4_address_t));
-    clib_memcpy (&rmp->src_address, &(sm->src_address),
-                 sizeof(ip4_address_t));
-    rmp->collector_port = htons (sm->collector_port);
-    if (sm->fib_index == ~0)
-      vrf_id = ~0;
-    else
-      vrf_id = htonl (fib_table_get_table_id (sm->fib_index, FIB_PROTOCOL_IP4));
-    rmp->vrf_id = vrf_id;
-    rmp->max_msg_size = htonl (sm->max_msg_size);
-  }))
+  REPLY_MACRO2_END (VL_API_SYSLOG_GET_SENDER_REPLY, ({
+		      clib_memcpy (&rmp->collector_address, &(sm->collector),
+				   sizeof (ip4_address_t));
+		      clib_memcpy (&rmp->src_address, &(sm->src_address), sizeof (ip4_address_t));
+		      rmp->collector_port = sm->collector_port;
+		      if (sm->fib_index == ~0)
+			vrf_id = ~0;
+		      else
+			vrf_id = fib_table_get_table_id (sm->fib_index, FIB_PROTOCOL_IP4);
+		      rmp->vrf_id = vrf_id;
+		      rmp->max_msg_size = sm->max_msg_size;
+		    }))
 }
 
 static void
@@ -149,7 +144,7 @@ vl_api_syslog_set_filter_t_handler (vl_api_syslog_set_filter_t * mp)
   sm->severity_filter = s;
 
 send_reply:
-  REPLY_MACRO (VL_API_SYSLOG_SET_FILTER_REPLY);
+  REPLY_MACRO_END (VL_API_SYSLOG_SET_FILTER_REPLY);
 }
 
 static void
@@ -159,10 +154,8 @@ vl_api_syslog_get_filter_t_handler (vl_api_syslog_get_filter_t * mp)
   vl_api_syslog_get_filter_reply_t *rmp;
   syslog_main_t *sm = &syslog_main;
 
-  REPLY_MACRO2 (VL_API_SYSLOG_GET_FILTER_REPLY,
-  ({
-     rv = syslog_severity_encode (sm->severity_filter, &rmp->severity);
-  }))
+  REPLY_MACRO2_END (VL_API_SYSLOG_GET_FILTER_REPLY,
+		    ({ rv = syslog_severity_encode (sm->severity_filter, &rmp->severity); }))
 }
 
 #include <vnet/syslog/syslog.api.c>

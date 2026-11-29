@@ -49,13 +49,12 @@ vl_api_dhcp_plugin_get_version_t_handler (vl_api_dhcp_plugin_get_version_t *
 
   rmp = vl_msg_api_alloc (msg_size);
   clib_memset (rmp, 0, msg_size);
-  rmp->_vl_msg_id =
-    ntohs (VL_API_DHCP_PLUGIN_GET_VERSION_REPLY + REPLY_MSG_ID_BASE);
+  rmp->_vl_msg_id = VL_API_DHCP_PLUGIN_GET_VERSION_REPLY + REPLY_MSG_ID_BASE;
   rmp->context = mp->context;
-  rmp->major = htonl (DHCP_PLUGIN_VERSION_MAJOR);
-  rmp->minor = htonl (DHCP_PLUGIN_VERSION_MINOR);
+  rmp->major = DHCP_PLUGIN_VERSION_MAJOR;
+  rmp->minor = DHCP_PLUGIN_VERSION_MINOR;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -65,10 +64,7 @@ vl_api_dhcp_plugin_control_ping_t_handler (vl_api_dhcp_plugin_control_ping_t *
   vl_api_dhcp_plugin_control_ping_reply_t *rmp;
   int rv = 0;
 
-  REPLY_MACRO2 (VL_API_DHCP_PLUGIN_CONTROL_PING_REPLY,
-  ({
-    rmp->vpe_pid = ntohl (getpid ());
-  }));
+  REPLY_MACRO2_END (VL_API_DHCP_PLUGIN_CONTROL_PING_REPLY, ({ rmp->vpe_pid = getpid (); }));
 }
 
 static void
@@ -87,7 +83,7 @@ vl_api_dhcp6_duid_ll_set_t_handler (vl_api_dhcp6_duid_ll_set_t * mp)
   clib_memcpy (&client_duid, &duid, sizeof (client_duid));
 
 reply:
-  REPLY_MACRO (VL_API_DHCP6_DUID_LL_SET_REPLY);
+  REPLY_MACRO_END (VL_API_DHCP6_DUID_LL_SET_REPLY);
 }
 
 static void
@@ -99,13 +95,10 @@ vl_api_dhcp_proxy_set_vss_t_handler (vl_api_dhcp_proxy_set_vss_t * mp)
 
   mp->vpn_ascii_id[sizeof (mp->vpn_ascii_id) - 1] = 0;
   vpn_ascii_id = format (0, "%s", mp->vpn_ascii_id);
-  rv =
-    dhcp_proxy_set_vss ((mp->is_ipv6 ? FIB_PROTOCOL_IP6 : FIB_PROTOCOL_IP4),
-			ntohl (mp->tbl_id), ntohl (mp->vss_type),
-			vpn_ascii_id, ntohl (mp->oui), ntohl (mp->vpn_index),
-			mp->is_add == 0);
+  rv = dhcp_proxy_set_vss ((mp->is_ipv6 ? FIB_PROTOCOL_IP6 : FIB_PROTOCOL_IP4), mp->tbl_id,
+			   mp->vss_type, vpn_ascii_id, mp->oui, mp->vpn_index, mp->is_add == 0);
 
-  REPLY_MACRO (VL_API_DHCP_PROXY_SET_VSS_REPLY);
+  REPLY_MACRO_END (VL_API_DHCP_PROXY_SET_VSS_REPLY);
 }
 
 
@@ -127,23 +120,17 @@ static void vl_api_dhcp_proxy_config_t_handler
 
   if (mp->dhcp_src_address.af == ADDRESS_IP4)
     {
-      rv = dhcp4_proxy_set_server (&server,
-				   &src,
-				   (u32) ntohl (mp->rx_vrf_id),
-				   (u32) ntohl (mp->server_vrf_id),
+      rv = dhcp4_proxy_set_server (&server, &src, (u32) mp->rx_vrf_id, (u32) mp->server_vrf_id,
 				   (int) (mp->is_add == 0));
     }
   else
     {
-      rv = dhcp6_proxy_set_server (&server,
-				   &src,
-				   (u32) ntohl (mp->rx_vrf_id),
-				   (u32) ntohl (mp->server_vrf_id),
+      rv = dhcp6_proxy_set_server (&server, &src, (u32) mp->rx_vrf_id, (u32) mp->server_vrf_id,
 				   (int) (mp->is_add == 0));
     }
 
 reply:
-  REPLY_MACRO (VL_API_DHCP_PROXY_CONFIG_REPLY);
+  REPLY_MACRO_END (VL_API_DHCP_PROXY_CONFIG_REPLY);
 }
 
 static void
@@ -178,19 +165,18 @@ dhcp_send_details (fib_protocol_t proto,
   if (!mp)
     return;
   clib_memset (mp, 0, n);
-  mp->_vl_msg_id = ntohs (VL_API_DHCP_PROXY_DETAILS + REPLY_MSG_ID_BASE);
+  mp->_vl_msg_id = VL_API_DHCP_PROXY_DETAILS + REPLY_MSG_ID_BASE;
   mp->context = context;
   mp->count = count;
 
   mp->is_ipv6 = (proto == FIB_PROTOCOL_IP6);
-  mp->rx_vrf_id =
-    htonl (dhcp_proxy_rx_table_get_table_id (proto, proxy->rx_fib_index));
+  mp->rx_vrf_id = dhcp_proxy_rx_table_get_table_id (proto, proxy->rx_fib_index);
 
   vss = dhcp_get_vss_info (&dhcp_proxy_main, proxy->rx_fib_index, proto);
 
   if (vss)
     {
-      mp->vss_type = ntohl (vss->vss_type);
+      mp->vss_type = vss->vss_type;
       if (vss->vss_type == VSS_TYPE_ASCII)
 	{
 	  u32 id_len = vec_len (vss->vpn_ascii_id);
@@ -203,12 +189,13 @@ dhcp_send_details (fib_protocol_t proto,
 	  u32 fib_id = ((u32) vss->vpn_id[3] << 24) +
 	    ((u32) vss->vpn_id[4] << 16) + ((u32) vss->vpn_id[5] << 8) +
 	    ((u32) vss->vpn_id[6]);
-	  mp->vss_oui = htonl (oui);
-	  mp->vss_fib_id = htonl (fib_id);
+	  mp->vss_oui = oui;
+	  mp->vss_fib_id = fib_id;
 	}
     }
   else
-    mp->vss_type = VSS_TYPE_INVALID;
+    /* the wire has host byte order here */
+    mp->vss_type = (vl_api_vss_type_t) ntohl (VSS_TYPE_INVALID);
 
   vec_foreach_index (count, proxy->dhcp_servers)
   {
@@ -217,7 +204,7 @@ dhcp_send_details (fib_protocol_t proto,
 
     s_fib = fib_table_get (server->server_fib_index, proto);
 
-    v_server->server_vrf_id = htonl (s_fib->ft_table_id);
+    v_server->server_vrf_id = s_fib->ft_table_id;
 
     if (mp->is_ipv6)
       {
@@ -239,7 +226,7 @@ dhcp_send_details (fib_protocol_t proto,
       /* put the address in the first bytes */
       memcpy (&mp->dhcp_src_address.un, &proxy->dhcp_src_address.ip4, 4);
     }
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -250,8 +237,8 @@ dhcp_client_lease_encode (vl_api_dhcp_lease_t * lease,
   u8 i;
 
   lease->is_ipv6 = 0;		// only support IPv4 clients
-  lease->sw_if_index = ntohl (client->sw_if_index);
-  lease->state = ntohl (client->state);
+  lease->sw_if_index = client->sw_if_index;
+  lease->state = (vl_api_dhcp_client_state_t) client->state;
   len = clib_min (sizeof (lease->hostname) - 1, vec_len (client->hostname));
   clib_memcpy (&lease->hostname, client->hostname, len);
   lease->hostname[len] = 0;
@@ -279,7 +266,7 @@ dhcp_client_data_encode (vl_api_dhcp_client_t * vclient,
 {
   size_t len;
 
-  vclient->sw_if_index = ntohl (client->sw_if_index);
+  vclient->sw_if_index = client->sw_if_index;
   len = clib_min (sizeof (vclient->hostname) - 1, vec_len (client->hostname));
   clib_memcpy (&vclient->hostname, client->hostname, len);
   vclient->hostname[len] = 0;
@@ -315,9 +302,9 @@ dhcp_compl_event_callback (u32 client_index, const dhcp_client_t * client)
   mp->pid = client->pid;
   dhcp_client_lease_encode (&mp->lease, client);
 
-  mp->_vl_msg_id = ntohs (VL_API_DHCP_COMPL_EVENT + REPLY_MSG_ID_BASE);
+  mp->_vl_msg_id = VL_API_DHCP_COMPL_EVENT + REPLY_MSG_ID_BASE;
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void vl_api_dhcp_client_config_t_handler
@@ -329,9 +316,9 @@ static void vl_api_dhcp_client_config_t_handler
   ip_dscp_t dscp;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (&(mp->client));
+  VALIDATE_SW_IF_INDEX_END (&(mp->client));
 
-  sw_if_index = ntohl (mp->client.sw_if_index);
+  sw_if_index = mp->client.sw_if_index;
   dscp = ip_dscp_decode (mp->client.dscp);
 
   rv = dhcp_client_config (mp->is_add,
@@ -347,7 +334,7 @@ static void vl_api_dhcp_client_config_t_handler
 			   dscp, mp->client.pid);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_DHCP_CLIENT_CONFIG_REPLY);
+  REPLY_MACRO_END (VL_API_DHCP_CLIENT_CONFIG_REPLY);
 }
 
 typedef struct dhcp_client_send_walk_ctx_t_
@@ -373,13 +360,13 @@ send_dhcp_client_entry (const dhcp_client_t * client, void *arg)
     return 0;
   clib_memset (mp, 0, n);
 
-  mp->_vl_msg_id = ntohs (VL_API_DHCP_CLIENT_DETAILS + REPLY_MSG_ID_BASE);
+  mp->_vl_msg_id = VL_API_DHCP_CLIENT_DETAILS + REPLY_MSG_ID_BASE;
   mp->context = ctx->context;
 
   dhcp_client_data_encode (&mp->client, client);
   dhcp_client_lease_encode (&mp->lease, client);
 
-  vl_api_send_msg (ctx->reg, (u8 *) mp);
+  vl_api_send_msg_end (ctx->reg, mp);
 
   return (1);
 }
@@ -409,7 +396,7 @@ static void
 
   dhcp6_clients_enable_disable (mp->enable);
 
-  REPLY_MACRO (VL_API_DHCP6_CLIENTS_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_DHCP6_CLIENTS_ENABLE_DISABLE_REPLY);
 }
 
 void
@@ -427,7 +414,7 @@ void
     {
       if (mp->enable_disable)
 	{
-	  clib_warning ("pid %d: already enabled...", ntohl (mp->pid));
+	  clib_warning ("pid %d: already enabled...", mp->pid);
 	  rv = VNET_API_ERROR_INVALID_REGISTRATION;
 	  goto reply;
 	}
@@ -444,20 +431,20 @@ void
     }
   if (mp->enable_disable == 0)
     {
-      clib_warning ("pid %d: already disabled...", ntohl (mp->pid));
+      clib_warning ("pid %d: already disabled...", mp->pid);
       rv = VNET_API_ERROR_INVALID_REGISTRATION;
       goto reply;
     }
   pool_get (am->dhcp6_reply_events_registrations, rp);
   rp->client_index = mp->client_index;
-  rp->client_pid = ntohl (mp->pid);
+  rp->client_pid = mp->pid;
   hash_set (am->dhcp6_reply_events_registration_hash, rp->client_index,
 	    rp - am->dhcp6_reply_events_registrations);
   dhcp6_set_publisher_node (dhcp6_reply_process_node.index,
 			    DHCP6_DP_REPLY_REPORT);
 
 reply:
-  REPLY_MACRO (VL_API_WANT_DHCP6_REPLY_EVENTS_REPLY);
+  REPLY_MACRO_END (VL_API_WANT_DHCP6_REPLY_EVENTS_REPLY);
 }
 
 void
@@ -475,7 +462,7 @@ void
     {
       if (mp->enable_disable)
 	{
-	  clib_warning ("pid %d: already enabled...", ntohl (mp->pid));
+	  clib_warning ("pid %d: already enabled...", mp->pid);
 	  rv = VNET_API_ERROR_INVALID_REGISTRATION;
 	  goto reply;
 	}
@@ -493,20 +480,20 @@ void
     }
   if (mp->enable_disable == 0)
     {
-      clib_warning ("pid %d: already disabled...", ntohl (mp->pid));
+      clib_warning ("pid %d: already disabled...", mp->pid);
       rv = VNET_API_ERROR_INVALID_REGISTRATION;
       goto reply;
     }
   pool_get (am->dhcp6_pd_reply_events_registrations, rp);
   rp->client_index = mp->client_index;
-  rp->client_pid = ntohl (mp->pid);
+  rp->client_pid = mp->pid;
   hash_set (am->dhcp6_pd_reply_events_registration_hash, rp->client_index,
 	    rp - am->dhcp6_pd_reply_events_registrations);
   dhcp6_pd_set_publisher_node (dhcp6_pd_reply_process_node.index,
 			       DHCP6_PD_DP_REPLY_REPORT);
 
 reply:
-  REPLY_MACRO (VL_API_WANT_DHCP6_PD_REPLY_EVENTS_REPLY);
+  REPLY_MACRO_END (VL_API_WANT_DHCP6_PD_REPLY_EVENTS_REPLY);
 }
 
 void
@@ -520,24 +507,24 @@ void
   u32 i;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_DHCP6_SEND_CLIENT_MESSAGE_REPLY);
+  REPLY_MACRO_END (VL_API_DHCP6_SEND_CLIENT_MESSAGE_REPLY);
 
   if (rv != 0)
     return;
 
-  params.sw_if_index = ntohl (mp->sw_if_index);
-  params.server_index = ntohl (mp->server_index);
-  params.irt = ntohl (mp->irt);
-  params.mrt = ntohl (mp->mrt);
-  params.mrc = ntohl (mp->mrc);
-  params.mrd = ntohl (mp->mrd);
-  params.msg_type = ntohl (mp->msg_type);
-  params.T1 = ntohl (mp->T1);
-  params.T2 = ntohl (mp->T2);
-  n_addresses = ntohl (mp->n_addresses);
+  params.sw_if_index = mp->sw_if_index;
+  params.server_index = mp->server_index;
+  params.irt = mp->irt;
+  params.mrt = mp->mrt;
+  params.mrc = mp->mrc;
+  params.mrd = mp->mrd;
+  params.msg_type = mp->msg_type;
+  params.T1 = mp->T1;
+  params.T2 = mp->T2;
+  n_addresses = mp->n_addresses;
   /* Make sure that the number of addresses is sane */
   if (n_addresses * sizeof (params.addresses) > vl_msg_api_max_length (mp))
     {
@@ -551,12 +538,12 @@ void
     {
       vl_api_dhcp6_address_info_t *ai = &mp->addresses[i];
       dhcp6_send_client_message_params_address_t *addr = &params.addresses[i];
-      addr->preferred_lt = ntohl (ai->preferred_time);
-      addr->valid_lt = ntohl (ai->valid_time);
+      addr->preferred_lt = ai->preferred_time;
+      addr->valid_lt = ai->valid_time;
       ip6_address_decode (ai->address, &addr->address);
     }
 
-  dhcp6_send_client_message (vm, ntohl (mp->sw_if_index), mp->stop, &params);
+  dhcp6_send_client_message (vm, mp->sw_if_index, mp->stop, &params);
 }
 
 void
@@ -570,24 +557,24 @@ void
   u32 i;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_DHCP6_PD_SEND_CLIENT_MESSAGE_REPLY);
+  REPLY_MACRO_END (VL_API_DHCP6_PD_SEND_CLIENT_MESSAGE_REPLY);
 
   if (rv != 0)
     return;
 
-  params.sw_if_index = ntohl (mp->sw_if_index);
-  params.server_index = ntohl (mp->server_index);
-  params.irt = ntohl (mp->irt);
-  params.mrt = ntohl (mp->mrt);
-  params.mrc = ntohl (mp->mrc);
-  params.mrd = ntohl (mp->mrd);
-  params.msg_type = ntohl (mp->msg_type);
-  params.T1 = ntohl (mp->T1);
-  params.T2 = ntohl (mp->T2);
-  n_prefixes = ntohl (mp->n_prefixes);
+  params.sw_if_index = mp->sw_if_index;
+  params.server_index = mp->server_index;
+  params.irt = mp->irt;
+  params.mrt = mp->mrt;
+  params.mrc = mp->mrc;
+  params.mrd = mp->mrd;
+  params.msg_type = mp->msg_type;
+  params.T1 = mp->T1;
+  params.T2 = mp->T2;
+  n_prefixes = mp->n_prefixes;
 
   /* Minimal check to see that the number of prefixes is sane */
   if (n_prefixes * sizeof (params.prefixes) > vl_msg_api_max_length (mp))
@@ -604,14 +591,13 @@ void
       vl_api_dhcp6_pd_prefix_info_t *pi = &mp->prefixes[i];
       dhcp6_pd_send_client_message_params_prefix_t *pref =
 	&params.prefixes[i];
-      pref->preferred_lt = ntohl (pi->preferred_time);
-      pref->valid_lt = ntohl (pi->valid_time);
+      pref->preferred_lt = pi->preferred_time;
+      pref->valid_lt = pi->valid_time;
       ip6_address_decode (pi->prefix.address, &pref->prefix);
       pref->prefix_length = pi->prefix.len;
     }
 
-  dhcp6_pd_send_client_message (vm, ntohl (mp->sw_if_index), mp->stop,
-				&params);
+  dhcp6_pd_send_client_message (vm, mp->sw_if_index, mp->stop, &params);
 }
 
 static clib_error_t *
@@ -638,24 +624,22 @@ vl_api_dhcp_client_detect_enable_disable_t_handler (
 {
   vl_api_dhcp_client_detect_enable_disable_reply_t *rmp;
   int rv = 0;
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   if (mp->enable)
     {
-      vnet_feature_enable_disable ("ip4-unicast", "ip4-dhcp-client-detect",
-				   clib_net_to_host_u32 (mp->sw_if_index),
+      vnet_feature_enable_disable ("ip4-unicast", "ip4-dhcp-client-detect", mp->sw_if_index,
 				   1 /* enable */, 0, 0);
     }
   else
     {
-      vnet_feature_enable_disable ("ip4-unicast", "ip4-dhcp-client-detect",
-				   clib_net_to_host_u32 (mp->sw_if_index),
+      vnet_feature_enable_disable ("ip4-unicast", "ip4-dhcp-client-detect", mp->sw_if_index,
 				   0 /* disable */, 0, 0);
     }
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_DHCP_CLIENT_DETECT_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_DHCP_CLIENT_DETECT_ENABLE_DISABLE_REPLY);
 }
 static uword
 dhcp6_reply_process (vlib_main_t * vm, vlib_node_runtime_t * rt,
@@ -725,10 +709,10 @@ dhcp6_reply_process (vlib_main_t * vm, vlib_node_runtime_t * rt,
                     clib_memcpy (msg, event, event_size);
                     msg->_vl_msg_id = htons (VL_API_DHCP6_REPLY_EVENT + REPLY_MSG_ID_BASE);
                     msg->client_index = reg->client_index;
-                    msg->pid = reg->client_pid;
-                    vl_api_send_msg (vl_reg, (u8 *) msg);
-                  }
-              }
+		    msg->pid = htonl (reg->client_pid);
+		    vl_api_send_msg (vl_reg, (u8 *) msg);
+		  }
+	       }
 
 	      clib_mem_free (event);
 	    }
@@ -833,10 +817,10 @@ dhcp6_pd_reply_process (vlib_main_t * vm, vlib_node_runtime_t * rt,
                     clib_memcpy (msg, event, event_size);
                     msg->_vl_msg_id = htons (VL_API_DHCP6_PD_REPLY_EVENT + REPLY_MSG_ID_BASE);
                     msg->client_index = reg->client_index;
-                    msg->pid = reg->client_pid;
-                    vl_api_send_msg (vl_reg, (u8 *) msg);
-                  }
-              }
+		    msg->pid = htonl (reg->client_pid);
+		    vl_api_send_msg (vl_reg, (u8 *) msg);
+		  }
+	       }
 
 	      clib_mem_free (event);
 	    }

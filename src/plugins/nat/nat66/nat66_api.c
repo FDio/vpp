@@ -21,12 +21,12 @@ vl_api_nat66_plugin_enable_disable_t_handler (
 
   if (mp->enable)
     {
-      rv = nat66_plugin_enable (ntohl (mp->outside_vrf));
+      rv = nat66_plugin_enable (mp->outside_vrf);
     }
   else
     rv = nat66_plugin_disable ();
 
-  REPLY_MACRO (VL_API_NAT66_PLUGIN_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_NAT66_PLUGIN_ENABLE_DISABLE_REPLY);
 }
 
 static void
@@ -37,15 +37,13 @@ vl_api_nat66_add_del_interface_t_handler (vl_api_nat66_add_del_interface_t *
   vl_api_nat66_add_del_interface_reply_t *rmp;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  rv =
-    nat66_interface_add_del (ntohl (mp->sw_if_index),
-			     mp->flags & NAT_IS_INSIDE, mp->is_add);
+  rv = nat66_interface_add_del (mp->sw_if_index, mp->flags & NAT_IS_INSIDE, mp->is_add);
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_NAT66_ADD_DEL_INTERFACE_REPLY);
+  REPLY_MACRO_END (VL_API_NAT66_ADD_DEL_INTERFACE_REPLY);
 }
 
 static void
@@ -60,12 +58,9 @@ static void
   memcpy (&l_addr.as_u8, mp->local_ip_address, 16);
   memcpy (&e_addr.as_u8, mp->external_ip_address, 16);
 
-  rv =
-    nat66_static_mapping_add_del (&l_addr, &e_addr,
-				  clib_net_to_host_u32 (mp->vrf_id),
-				  mp->is_add);
+  rv = nat66_static_mapping_add_del (&l_addr, &e_addr, mp->vrf_id, mp->is_add);
 
-  REPLY_MACRO (VL_API_NAT66_ADD_DEL_STATIC_MAPPING_REPLY);
+  REPLY_MACRO_END (VL_API_NAT66_ADD_DEL_STATIC_MAPPING_REPLY);
 }
 
 typedef struct nat66_api_walk_ctx_t_
@@ -83,13 +78,13 @@ nat66_api_interface_walk (nat66_interface_t * i, void *arg)
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (VL_API_NAT66_INTERFACE_DETAILS + nm->msg_id_base);
-  rmp->sw_if_index = ntohl (i->sw_if_index);
+  rmp->_vl_msg_id = VL_API_NAT66_INTERFACE_DETAILS + nm->msg_id_base;
+  rmp->sw_if_index = i->sw_if_index;
   if (nat66_interface_is_inside (i))
     rmp->flags |= NAT_IS_INSIDE;
   rmp->context = ctx->context;
 
-  vl_api_send_msg (ctx->rp, (u8 *) rmp);
+  vl_api_send_msg_end (ctx->rp, rmp);
 
   return 0;
 }
@@ -132,16 +127,15 @@ nat66_api_static_mapping_walk (nat66_static_mapping_t * m, void *arg)
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id =
-    ntohs (VL_API_NAT66_STATIC_MAPPING_DETAILS + nm->msg_id_base);
+  rmp->_vl_msg_id = VL_API_NAT66_STATIC_MAPPING_DETAILS + nm->msg_id_base;
   clib_memcpy (rmp->local_ip_address, &m->l_addr, 16);
   clib_memcpy (rmp->external_ip_address, &m->e_addr, 16);
-  rmp->vrf_id = ntohl (fib->ft_table_id);
-  rmp->total_bytes = clib_host_to_net_u64 (vc.bytes);
-  rmp->total_pkts = clib_host_to_net_u64 (vc.packets);
+  rmp->vrf_id = fib->ft_table_id;
+  rmp->total_bytes = vc.bytes;
+  rmp->total_pkts = vc.packets;
   rmp->context = ctx->context;
 
-  vl_api_send_msg (ctx->rp, (u8 *) rmp);
+  vl_api_send_msg_end (ctx->rp, rmp);
 
   return 0;
 }

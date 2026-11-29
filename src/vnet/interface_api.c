@@ -85,13 +85,11 @@ vl_api_sw_interface_set_flags_t_handler (vl_api_sw_interface_set_flags_t * mp)
   clib_error_t *error;
   u16 flags;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  flags =
-    ((ntohl (mp->flags)) & IF_STATUS_API_FLAG_ADMIN_UP) ?
-    VNET_SW_INTERFACE_FLAG_ADMIN_UP : 0;
+  flags = ((mp->flags) & IF_STATUS_API_FLAG_ADMIN_UP) ? VNET_SW_INTERFACE_FLAG_ADMIN_UP : 0;
 
-  error = vnet_sw_interface_set_flags (vnm, ntohl (mp->sw_if_index), flags);
+  error = vnet_sw_interface_set_flags (vnm, mp->sw_if_index, flags);
   if (error)
     {
       rv = -1;
@@ -99,7 +97,7 @@ vl_api_sw_interface_set_flags_t_handler (vl_api_sw_interface_set_flags_t * mp)
     }
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_SW_INTERFACE_SET_FLAGS_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_SET_FLAGS_REPLY);
 }
 
 static void
@@ -114,9 +112,9 @@ vl_api_sw_interface_set_promisc_t_handler (
   vnet_sw_interface_t *swif;
   u32 flags, sw_if_index;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
   swif = vnet_get_sw_interface (vnm, sw_if_index);
   eif = ethernet_get_interface (em, swif->hw_if_index);
   if (!eif)
@@ -130,7 +128,7 @@ vl_api_sw_interface_set_promisc_t_handler (
 
 done:
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_SW_INTERFACE_SET_PROMISC_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_SET_PROMISC_REPLY);
 }
 
 static void
@@ -138,13 +136,13 @@ vl_api_hw_interface_set_mtu_t_handler (vl_api_hw_interface_set_mtu_t * mp)
 {
   vl_api_hw_interface_set_mtu_reply_t *rmp;
   vnet_main_t *vnm = vnet_get_main ();
-  u32 sw_if_index = ntohl (mp->sw_if_index);
-  u16 mtu = ntohs (mp->mtu);
+  u32 sw_if_index = mp->sw_if_index;
+  u16 mtu = mp->mtu;
   ethernet_main_t *em = &ethernet_main;
   clib_error_t *err;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   vnet_sw_interface_t *si = vnet_get_sw_interface (vnm, sw_if_index);
   if (si->type != VNET_SW_INTERFACE_TYPE_HARDWARE)
@@ -169,7 +167,7 @@ vl_api_hw_interface_set_mtu_t_handler (vl_api_hw_interface_set_mtu_t * mp)
     }
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_HW_INTERFACE_SET_MTU_REPLY);
+  REPLY_MACRO_END (VL_API_HW_INTERFACE_SET_MTU_REPLY);
 }
 
 static void
@@ -177,21 +175,21 @@ vl_api_sw_interface_set_mtu_t_handler (vl_api_sw_interface_set_mtu_t * mp)
 {
   vl_api_sw_interface_set_mtu_reply_t *rmp;
   vnet_main_t *vnm = vnet_get_main ();
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   int rv = 0;
   int i;
   u32 per_protocol_mtu[VNET_N_MTU];
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   for (i = 0; i < VNET_N_MTU; i++)
     {
-      per_protocol_mtu[i] = ntohl (mp->mtu[i]);
+      per_protocol_mtu[i] = mp->mtu[i];
     }
   vnet_sw_interface_set_protocol_mtu (vnm, sw_if_index, per_protocol_mtu);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_SW_INTERFACE_SET_MTU_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_SET_MTU_REPLY);
 }
 
 static void
@@ -199,16 +197,16 @@ static void
   (vl_api_sw_interface_set_ip_directed_broadcast_t * mp)
 {
   vl_api_sw_interface_set_ip_directed_broadcast_reply_t *rmp;
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   vnet_sw_interface_ip_directed_broadcast (vnet_get_main (),
 					   sw_if_index, mp->enable);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_SW_INTERFACE_SET_IP_DIRECTED_BROADCAST_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_SET_IP_DIRECTED_BROADCAST_REPLY);
 }
 
 static void
@@ -224,15 +222,14 @@ send_sw_interface_details (vpe_api_main_t * am,
 
   vl_api_sw_interface_details_t *mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_SW_INTERFACE_DETAILS);
-  mp->sw_if_index = ntohl (swif->sw_if_index);
-  mp->sup_sw_if_index = ntohl (swif->sup_sw_if_index);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_SW_INTERFACE_DETAILS;
+  mp->sw_if_index = swif->sw_if_index;
+  mp->sup_sw_if_index = swif->sup_sw_if_index;
 
   mp->flags |= (swif->flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP) ?
     IF_STATUS_API_FLAG_ADMIN_UP : 0;
   mp->flags |= (hi->flags & VNET_HW_INTERFACE_FLAG_LINK_UP) ?
     IF_STATUS_API_FLAG_LINK_UP : 0;
-  mp->flags = ntohl (mp->flags);
 
   switch (swif->type)
     {
@@ -248,16 +245,15 @@ send_sw_interface_details (vpe_api_main_t * am,
     default:
       mp->type = IF_API_TYPE_HARDWARE;
     }
-  mp->type = ntohl (mp->type);
 
-  mp->link_duplex = ntohl (((hi->flags & VNET_HW_INTERFACE_FLAG_DUPLEX_MASK) >>
-			    VNET_HW_INTERFACE_FLAG_DUPLEX_SHIFT));
-  mp->link_speed = ntohl (hi->link_speed);
-  mp->link_mtu = ntohs (hi->max_frame_size - hi->frame_overhead);
-  mp->mtu[VNET_MTU_L3] = ntohl (swif->mtu[VNET_MTU_L3]);
-  mp->mtu[VNET_MTU_IP4] = ntohl (swif->mtu[VNET_MTU_IP4]);
-  mp->mtu[VNET_MTU_IP6] = ntohl (swif->mtu[VNET_MTU_IP6]);
-  mp->mtu[VNET_MTU_MPLS] = ntohl (swif->mtu[VNET_MTU_MPLS]);
+  mp->link_duplex =
+    ((hi->flags & VNET_HW_INTERFACE_FLAG_DUPLEX_MASK) >> VNET_HW_INTERFACE_FLAG_DUPLEX_SHIFT);
+  mp->link_speed = hi->link_speed;
+  mp->link_mtu = hi->max_frame_size - hi->frame_overhead;
+  mp->mtu[VNET_MTU_L3] = swif->mtu[VNET_MTU_L3];
+  mp->mtu[VNET_MTU_IP4] = swif->mtu[VNET_MTU_IP4];
+  mp->mtu[VNET_MTU_IP6] = swif->mtu[VNET_MTU_IP6];
+  mp->mtu[VNET_MTU_MPLS] = swif->mtu[VNET_MTU_MPLS];
 
   mp->context = context;
 
@@ -282,13 +278,12 @@ send_sw_interface_details (vpe_api_main_t * am,
   else if (swif->sup_sw_if_index != swif->sw_if_index)
     {
       vnet_sub_interface_t *sub = &swif->sub;
-      mp->sub_id = ntohl (sub->id);
+      mp->sub_id = sub->id;
       mp->sub_number_of_tags =
 	sub->eth.flags.one_tag + sub->eth.flags.two_tags * 2;
-      mp->sub_outer_vlan_id = ntohs (sub->eth.outer_vlan_id);
-      mp->sub_inner_vlan_id = ntohs (sub->eth.inner_vlan_id);
-      mp->sub_if_flags =
-	ntohl (sub->eth.raw_flags & SUB_IF_API_FLAG_MASK_VNET);
+      mp->sub_outer_vlan_id = sub->eth.outer_vlan_id;
+      mp->sub_inner_vlan_id = sub->eth.inner_vlan_id;
+      mp->sub_if_flags = sub->eth.raw_flags & SUB_IF_API_FLAG_MASK_VNET;
     }
 
   /* vlan tag rewrite data */
@@ -299,16 +294,16 @@ send_sw_interface_details (vpe_api_main_t * am,
 		 &vtr_op, &vtr_push_dot1q, &vtr_tag1, &vtr_tag2) != 0)
     {
       // error - default to disabled
-      mp->vtr_op = ntohl (L2_VTR_DISABLED);
+      mp->vtr_op = L2_VTR_DISABLED;
       clib_warning ("cannot get vlan tag rewrite for sw_if_index %d",
 		    swif->sw_if_index);
     }
   else
     {
-      mp->vtr_op = ntohl (vtr_op);
-      mp->vtr_push_dot1q = ntohl (vtr_push_dot1q);
-      mp->vtr_tag1 = ntohl (vtr_tag1);
-      mp->vtr_tag2 = ntohl (vtr_tag2);
+      mp->vtr_op = vtr_op;
+      mp->vtr_push_dot1q = vtr_push_dot1q;
+      mp->vtr_tag1 = vtr_tag1;
+      mp->vtr_tag2 = vtr_tag2;
     }
 
   /* pbb tag rewrite data */
@@ -322,18 +317,19 @@ send_sw_interface_details (vpe_api_main_t * am,
   if (!l2pbb_get (am->vlib_main, am->vnet_main, swif->sw_if_index,
 		  &pbb_vtr_op, &outer_tag, &eth_hdr, &b_vlanid, &i_sid))
     {
-      mp->sub_if_flags |= ntohl (SUB_IF_API_FLAG_DOT1AH);
+      mp->sub_if_flags |= SUB_IF_API_FLAG_DOT1AH;
       mac_address_encode ((mac_address_t *) eth_hdr.dst_address, mp->b_dmac);
       mac_address_encode ((mac_address_t *) eth_hdr.src_address, mp->b_smac);
-      mp->b_vlanid = b_vlanid;
-      mp->i_sid = i_sid;
+      /* the wire has host byte order here */
+      mp->b_vlanid = ntohs (b_vlanid);
+      mp->i_sid = ntohl (i_sid);
     }
 
   u8 *tag = vnet_get_sw_interface_tag (vnet_get_main (), swif->sw_if_index);
   if (tag)
     strncpy ((char *) mp->tag, (char *) tag, ARRAY_LEN (mp->tag) - 1);
 
-  vl_api_send_msg (rp, (u8 *) mp);
+  vl_api_send_msg_end (rp, mp);
 }
 
 static void
@@ -354,7 +350,7 @@ vl_api_sw_interface_dump_t_handler (vl_api_sw_interface_dump_t * mp)
     }
 
   u8 *filter = 0, *name = 0;
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
 
   if (!mp->name_filter_valid && sw_if_index != ~0 && sw_if_index != 0)
     {
@@ -409,20 +405,18 @@ static void
   clib_error_t *error = 0;
   ip46_address_t address;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   is_del = mp->is_add == 0;
   vnm->api_errno = 0;
 
   if (mp->del_all)
-    ip_del_all_interface_addresses (vm, ntohl (mp->sw_if_index));
+    ip_del_all_interface_addresses (vm, mp->sw_if_index);
   else if (ip_address_decode (&mp->prefix.address, &address) == IP46_TYPE_IP6)
-    error = ip6_add_del_interface_address (vm, ntohl (mp->sw_if_index),
-					   (void *) &address.ip6,
+    error = ip6_add_del_interface_address (vm, mp->sw_if_index, (void *) &address.ip6,
 					   mp->prefix.len, is_del);
   else
-    error = ip4_add_del_interface_address (vm, ntohl (mp->sw_if_index),
-					   (void *) &address.ip4,
+    error = ip4_add_del_interface_address (vm, mp->sw_if_index, (void *) &address.ip4,
 					   mp->prefix.len, is_del);
 
   if (error)
@@ -435,18 +429,18 @@ static void
   BAD_SW_IF_INDEX_LABEL;
 
 done:
-  REPLY_MACRO (VL_API_SW_INTERFACE_ADD_DEL_ADDRESS_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_ADD_DEL_ADDRESS_REPLY);
 }
 
 static void
 vl_api_sw_interface_set_table_t_handler (vl_api_sw_interface_set_table_t * mp)
 {
   vl_api_sw_interface_set_table_reply_t *rmp;
-  u32 sw_if_index = ntohl (mp->sw_if_index);
-  u32 table_id = ntohl (mp->vrf_id);
+  u32 sw_if_index = mp->sw_if_index;
+  u32 table_id = mp->vrf_id;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   if (mp->is_ipv6)
     rv = ip_table_bind (FIB_PROTOCOL_IP6, sw_if_index, table_id);
@@ -455,7 +449,7 @@ vl_api_sw_interface_set_table_t_handler (vl_api_sw_interface_set_table_t * mp)
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_SW_INTERFACE_SET_TABLE_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_SET_TABLE_REPLY);
 }
 
 void
@@ -630,13 +624,12 @@ send_sw_interface_get_table_reply (vl_api_registration_t * reg,
 
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id =
-    ntohs (REPLY_MSG_ID_BASE + VL_API_SW_INTERFACE_GET_TABLE_REPLY);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_SW_INTERFACE_GET_TABLE_REPLY;
   mp->context = context;
-  mp->retval = htonl (retval);
-  mp->vrf_id = htonl (vrf_id);
+  mp->retval = retval;
+  mp->vrf_id = vrf_id;
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -654,9 +647,9 @@ vl_api_sw_interface_get_table_t_handler (vl_api_sw_interface_get_table_t * mp)
   if (!reg)
     return;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
 
   if (mp->is_ipv6)
     fib_proto = FIB_PROTOCOL_IP6;
@@ -679,8 +672,8 @@ static void vl_api_sw_interface_set_unnumbered_t_handler
   vl_api_sw_interface_set_unnumbered_reply_t *rmp;
   int rv = 0;
   vnet_main_t *vnm = vnet_get_main ();
-  u32 sw_if_index = ntohl (mp->sw_if_index);
-  u32 unnumbered_sw_if_index = ntohl (mp->unnumbered_sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
+  u32 unnumbered_sw_if_index = mp->unnumbered_sw_if_index;
 
   /*
    * The API message field names are backwards from
@@ -703,7 +696,7 @@ static void vl_api_sw_interface_set_unnumbered_t_handler
   rv = vnet_sw_interface_update_unnumbered (unnumbered_sw_if_index,
 					    sw_if_index, mp->is_add);
 done:
-  REPLY_MACRO (VL_API_SW_INTERFACE_SET_UNNUMBERED_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_SET_UNNUMBERED_REPLY);
 }
 
 static void
@@ -720,7 +713,7 @@ vl_api_sw_interface_clear_stats_t_handler (vl_api_sw_interface_clear_stats_t *
   int rv = 0;
 
   if (mp->sw_if_index != ~0)
-    VALIDATE_SW_IF_INDEX (mp);
+    VALIDATE_SW_IF_INDEX_END (mp);
 
   n_counters = vec_len (im->combined_sw_if_counters);
 
@@ -731,7 +724,7 @@ vl_api_sw_interface_clear_stats_t_handler (vl_api_sw_interface_clear_stats_t *
       if (mp->sw_if_index == (u32) ~ 0)
 	vlib_clear_combined_counters (cm);
       else
-	vlib_zero_combined_counter (cm, ntohl (mp->sw_if_index));
+	vlib_zero_combined_counter (cm, mp->sw_if_index);
     }
 
   n_counters = vec_len (im->sw_if_counters);
@@ -743,12 +736,12 @@ vl_api_sw_interface_clear_stats_t_handler (vl_api_sw_interface_clear_stats_t *
       if (mp->sw_if_index == (u32) ~ 0)
 	vlib_clear_simple_counters (sm);
       else
-	vlib_zero_simple_counter (sm, ntohl (mp->sw_if_index));
+	vlib_zero_simple_counter (sm, mp->sw_if_index);
     }
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_SW_INTERFACE_CLEAR_STATS_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_CLEAR_STATS_REPLY);
 }
 
 /*
@@ -777,7 +770,7 @@ send_sw_interface_event (vpe_api_main_t * am,
   mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_SW_INTERFACE_EVENT);
   mp->sw_if_index = ntohl (sw_if_index);
   mp->client_index = reg->client_index;
-  mp->pid = reg->client_pid;
+  mp->pid = htonl (reg->client_pid);
   mp->flags = 0;
   mp->flags |= (events & API_ADMIN_UP_EVENT) ?
     IF_STATUS_API_FLAG_ADMIN_UP : 0;
@@ -917,9 +910,9 @@ static void vl_api_sw_interface_tag_add_del_t_handler
   vl_api_sw_interface_tag_add_del_reply_t *rmp;
   int rv = 0;
   u8 *tag;
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   if (mp->is_add)
     {
@@ -938,7 +931,7 @@ static void vl_api_sw_interface_tag_add_del_t_handler
 
   BAD_SW_IF_INDEX_LABEL;
 out:
-  REPLY_MACRO (VL_API_SW_INTERFACE_TAG_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_TAG_ADD_DEL_REPLY);
 }
 
 static void vl_api_sw_interface_add_del_mac_address_t_handler
@@ -946,12 +939,12 @@ static void vl_api_sw_interface_add_del_mac_address_t_handler
 {
   vl_api_sw_interface_add_del_mac_address_reply_t *rmp;
   vnet_main_t *vnm = vnet_get_main ();
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   vnet_hw_interface_t *hi;
   clib_error_t *error;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   /* for subifs, the MAC should be changed on the actual hw if */
   hi = vnet_get_sup_hw_interface (vnm, sw_if_index);
@@ -966,7 +959,7 @@ static void vl_api_sw_interface_add_del_mac_address_t_handler
 
   BAD_SW_IF_INDEX_LABEL;
 out:
-  REPLY_MACRO (VL_API_SW_INTERFACE_ADD_DEL_MAC_ADDRESS_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_ADD_DEL_MAC_ADDRESS_REPLY);
 }
 
 static void vl_api_sw_interface_set_mac_address_t_handler
@@ -974,13 +967,13 @@ static void vl_api_sw_interface_set_mac_address_t_handler
 {
   vl_api_sw_interface_set_mac_address_reply_t *rmp;
   vnet_main_t *vnm = vnet_get_main ();
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   vnet_sw_interface_t *si;
   clib_error_t *error;
   int rv = 0;
   mac_address_t mac;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   si = vnet_get_sw_interface (vnm, sw_if_index);
   mac_address_decode (mp->mac_address, &mac);
@@ -995,7 +988,7 @@ static void vl_api_sw_interface_set_mac_address_t_handler
 
   BAD_SW_IF_INDEX_LABEL;
 out:
-  REPLY_MACRO (VL_API_SW_INTERFACE_SET_MAC_ADDRESS_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_SET_MAC_ADDRESS_REPLY);
 }
 
 static void vl_api_sw_interface_get_mac_address_t_handler
@@ -1004,12 +997,12 @@ static void vl_api_sw_interface_get_mac_address_t_handler
   vl_api_sw_interface_get_mac_address_reply_t *rmp;
   vl_api_registration_t *reg;
   vnet_main_t *vnm = vnet_get_main ();
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   vnet_sw_interface_t *si;
   ethernet_interface_t *eth_if = 0;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   si = vnet_get_sup_sw_interface (vnm, sw_if_index);
   if (si->type == VNET_SW_INTERFACE_TYPE_HARDWARE)
@@ -1021,13 +1014,12 @@ static void vl_api_sw_interface_get_mac_address_t_handler
   if (!reg)
     return;
   rmp = vl_msg_api_alloc (sizeof (*rmp));
-  rmp->_vl_msg_id =
-    htons (REPLY_MSG_ID_BASE + VL_API_SW_INTERFACE_GET_MAC_ADDRESS_REPLY);
+  rmp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_SW_INTERFACE_GET_MAC_ADDRESS_REPLY;
   rmp->context = mp->context;
-  rmp->retval = htonl (rv);
+  rmp->retval = rv;
   if (!rv && eth_if)
     mac_address_encode (&eth_if->address.mac, rmp->mac_address);
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -1039,9 +1031,9 @@ vl_api_sw_interface_set_interface_name_t_handler (
   clib_error_t *error;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   vnet_sw_interface_t *si = vnet_get_sw_interface (vnm, sw_if_index);
 
   if (mp->name[0] == 0)
@@ -1059,7 +1051,7 @@ vl_api_sw_interface_set_interface_name_t_handler (
 
 out:
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_SW_INTERFACE_SET_INTERFACE_NAME_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_SET_INTERFACE_NAME_REPLY);
 }
 
 static void
@@ -1071,7 +1063,7 @@ vl_api_sw_interface_set_default_rx_mode_t_handler (vl_api_sw_interface_set_defau
   vnet_hw_if_rx_mode mode;
   int rv = 0;
 
-  mode = (vnet_hw_if_rx_mode) ntohl (mp->mode);
+  mode = (vnet_hw_if_rx_mode) mp->mode;
 
   if (mode != VNET_HW_IF_RX_MODE_POLLING && mode != VNET_HW_IF_RX_MODE_INTERRUPT &&
       mode != VNET_HW_IF_RX_MODE_ADAPTIVE)
@@ -1083,7 +1075,7 @@ vl_api_sw_interface_set_default_rx_mode_t_handler (vl_api_sw_interface_set_defau
   im->default_rx_mode = mode;
 
 out:
-  REPLY_MACRO (VL_API_SW_INTERFACE_SET_DEFAULT_RX_MODE_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_SET_DEFAULT_RX_MODE_REPLY);
 }
 
 static void
@@ -1094,8 +1086,8 @@ vl_api_sw_interface_get_default_rx_mode_t_handler (vl_api_sw_interface_get_defau
   vnet_interface_main_t *im = &vnm->interface_main;
   int rv = 0;
 
-  REPLY_MACRO2 (VL_API_SW_INTERFACE_GET_DEFAULT_RX_MODE_REPLY,
-		({ rmp->mode = htonl (im->default_rx_mode); }));
+  REPLY_MACRO2_END (VL_API_SW_INTERFACE_GET_DEFAULT_RX_MODE_REPLY,
+		    ({ rmp->mode = (vl_api_rx_mode_t) im->default_rx_mode; }));
 }
 
 static void vl_api_sw_interface_set_rx_mode_t_handler
@@ -1103,13 +1095,13 @@ static void vl_api_sw_interface_set_rx_mode_t_handler
 {
   vl_api_sw_interface_set_rx_mode_reply_t *rmp;
   vnet_main_t *vnm = vnet_get_main ();
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   vnet_sw_interface_t *si;
   clib_error_t *error;
   int rv = 0;
   vnet_hw_if_rx_mode rx_mode;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   si = vnet_get_sw_interface (vnm, sw_if_index);
   if (si->type != VNET_SW_INTERFACE_TYPE_HARDWARE)
@@ -1118,10 +1110,8 @@ static void vl_api_sw_interface_set_rx_mode_t_handler
       goto bad_sw_if_index;
     }
 
-  rx_mode = (vnet_hw_if_rx_mode) ntohl (mp->mode);
-  error = set_hw_interface_change_rx_mode (vnm, si->hw_if_index,
-					   mp->queue_id_valid,
-					   ntohl (mp->queue_id),
+  rx_mode = (vnet_hw_if_rx_mode) mp->mode;
+  error = set_hw_interface_change_rx_mode (vnm, si->hw_if_index, mp->queue_id_valid, mp->queue_id,
 					   (vnet_hw_if_rx_mode) rx_mode);
 
   if (error)
@@ -1133,7 +1123,7 @@ static void vl_api_sw_interface_set_rx_mode_t_handler
 
   BAD_SW_IF_INDEX_LABEL;
 out:
-  REPLY_MACRO (VL_API_SW_INTERFACE_SET_RX_MODE_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_SET_RX_MODE_REPLY);
 }
 
 static void
@@ -1146,15 +1136,14 @@ send_interface_rx_placement_details (vpe_api_main_t * am,
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
 
-  mp->_vl_msg_id =
-    htons (REPLY_MSG_ID_BASE + VL_API_SW_INTERFACE_RX_PLACEMENT_DETAILS);
-  mp->sw_if_index = htonl (sw_if_index);
-  mp->queue_id = htonl (queue_id);
-  mp->worker_id = htonl (worker_id);
-  mp->mode = htonl (mode);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_SW_INTERFACE_RX_PLACEMENT_DETAILS;
+  mp->sw_if_index = sw_if_index;
+  mp->queue_id = queue_id;
+  mp->worker_id = worker_id;
+  mp->mode = mode;
   mp->context = context;
 
-  vl_api_send_msg (rp, (u8 *) mp);
+  vl_api_send_msg_end (rp, mp);
 }
 
 static void vl_api_sw_interface_rx_placement_dump_t_handler
@@ -1162,7 +1151,7 @@ static void vl_api_sw_interface_rx_placement_dump_t_handler
 {
   vnet_main_t *vnm = vnet_get_main ();
   vpe_api_main_t *am = &vpe_api_main;
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   vl_api_registration_t *reg;
 
   reg = vl_api_client_index_to_registration (mp->client_index);
@@ -1229,12 +1218,12 @@ static void vl_api_sw_interface_set_rx_placement_t_handler
 {
   vl_api_sw_interface_set_rx_placement_reply_t *rmp;
   vnet_main_t *vnm = vnet_get_main ();
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   vnet_sw_interface_t *si;
   clib_error_t *error = 0;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   si = vnet_get_sw_interface (vnm, sw_if_index);
   if (si->type != VNET_SW_INTERFACE_TYPE_HARDWARE)
@@ -1243,9 +1232,7 @@ static void vl_api_sw_interface_set_rx_placement_t_handler
       goto bad_sw_if_index;
     }
 
-  error = set_hw_interface_rx_placement (si->hw_if_index,
-					 ntohl (mp->queue_id),
-					 ntohl (mp->worker_id), mp->is_main);
+  error = set_hw_interface_rx_placement (si->hw_if_index, mp->queue_id, mp->worker_id, mp->is_main);
   if (error)
     {
       rv = VNET_API_ERROR_UNIMPLEMENTED;
@@ -1255,7 +1242,7 @@ static void vl_api_sw_interface_set_rx_placement_t_handler
 
   BAD_SW_IF_INDEX_LABEL;
 out:
-  REPLY_MACRO (VL_API_SW_INTERFACE_SET_RX_PLACEMENT_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_SET_RX_PLACEMENT_REPLY);
 }
 
 static void
@@ -1432,9 +1419,9 @@ vl_api_create_vlan_subif_t_handler (vl_api_create_vlan_subif_t * mp)
   vl_api_registration_t *reg;
   clib_error_t *error;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  hi = vnet_get_sup_hw_interface (vnm, ntohl (mp->sw_if_index));
+  hi = vnet_get_sup_hw_interface (vnm, mp->sw_if_index);
 
   if (hi->bond_info == VNET_HW_INTERFACE_BOND_INFO_SLAVE)
     {
@@ -1442,7 +1429,7 @@ vl_api_create_vlan_subif_t_handler (vl_api_create_vlan_subif_t * mp)
       goto out;
     }
 
-  id = ntohl (mp->vlan_id);
+  id = mp->vlan_id;
   if (id == 0 || id > 4095)
     {
       rv = VNET_API_ERROR_INVALID_VLAN;
@@ -1490,11 +1477,11 @@ out:
     return;
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
-  rmp->_vl_msg_id = htons (REPLY_MSG_ID_BASE + VL_API_CREATE_VLAN_SUBIF_REPLY);
+  rmp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_CREATE_VLAN_SUBIF_REPLY;
   rmp->context = mp->context;
-  rmp->retval = htonl (rv);
-  rmp->sw_if_index = htonl (sw_if_index);
-  vl_api_send_msg (reg, (u8 *) rmp);
+  rmp->retval = rv;
+  rmp->sw_if_index = sw_if_index;
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -1506,26 +1493,19 @@ vl_api_create_subif_t_handler (vl_api_create_subif_t * mp)
   vnet_hw_interface_t *hi;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  hi = vnet_get_sup_hw_interface (vnm, ntohl (mp->sw_if_index));
+  hi = vnet_get_sup_hw_interface (vnm, mp->sw_if_index);
 
   if (hi->bond_info == VNET_HW_INTERFACE_BOND_INFO_SLAVE)
     rv = VNET_API_ERROR_BOND_SLAVE_NOT_ALLOWED;
   else
-    rv = vnet_create_sub_interface (ntohl (mp->sw_if_index),
-				    ntohl (mp->sub_id),
-				    ntohl (mp->sub_if_flags),
-				    ntohs (mp->inner_vlan_id),
-				    ntohs (mp->outer_vlan_id),
-				    &sub_sw_if_index);
+    rv = vnet_create_sub_interface (mp->sw_if_index, mp->sub_id, mp->sub_if_flags,
+				    mp->inner_vlan_id, mp->outer_vlan_id, &sub_sw_if_index);
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO2(VL_API_CREATE_SUBIF_REPLY,
-  ({
-    rmp->sw_if_index = ntohl(sub_sw_if_index);
-  }));
+  REPLY_MACRO2_END (VL_API_CREATE_SUBIF_REPLY, ({ rmp->sw_if_index = sub_sw_if_index; }));
 }
 
 static void
@@ -1534,9 +1514,9 @@ vl_api_delete_subif_t_handler (vl_api_delete_subif_t * mp)
   vl_api_delete_subif_reply_t *rmp;
   int rv;
 
-  rv = vnet_delete_sub_interface (ntohl (mp->sw_if_index));
+  rv = vnet_delete_sub_interface (mp->sw_if_index);
 
-  REPLY_MACRO (VL_API_DELETE_SUBIF_REPLY);
+  REPLY_MACRO_END (VL_API_DELETE_SUBIF_REPLY);
 }
 
 static void
@@ -1546,14 +1526,13 @@ vl_api_interface_name_renumber_t_handler (vl_api_interface_name_renumber_t *
   vl_api_interface_name_renumber_reply_t *rmp;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  rv = vnet_interface_name_renumber
-    (ntohl (mp->sw_if_index), ntohl (mp->new_show_dev_instance));
+  rv = vnet_interface_name_renumber (mp->sw_if_index, mp->new_show_dev_instance);
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_INTERFACE_NAME_RENUMBER_REPLY);
+  REPLY_MACRO_END (VL_API_INTERFACE_NAME_RENUMBER_REPLY);
 }
 
 static void
@@ -1567,10 +1546,7 @@ vl_api_create_loopback_t_handler (vl_api_create_loopback_t * mp)
   mac_address_decode (mp->mac_address, &mac);
   rv = vnet_create_loopback_interface (&sw_if_index, (u8 *) & mac, 0, 0);
 
-  REPLY_MACRO2(VL_API_CREATE_LOOPBACK_REPLY,
-  ({
-    rmp->sw_if_index = ntohl (sw_if_index);
-  }));
+  REPLY_MACRO2_END (VL_API_CREATE_LOOPBACK_REPLY, ({ rmp->sw_if_index = sw_if_index; }));
 }
 
 static void vl_api_create_loopback_instance_t_handler
@@ -1579,7 +1555,7 @@ static void vl_api_create_loopback_instance_t_handler
   vl_api_create_loopback_instance_reply_t *rmp;
   u32 sw_if_index;
   u8 is_specified = mp->is_specified;
-  u32 user_instance = ntohl (mp->user_instance);
+  u32 user_instance = mp->user_instance;
   int rv;
   mac_address_t mac;
 
@@ -1587,10 +1563,7 @@ static void vl_api_create_loopback_instance_t_handler
   rv = vnet_create_loopback_interface (&sw_if_index, (u8 *) & mac,
 				       is_specified, user_instance);
 
-  REPLY_MACRO2(VL_API_CREATE_LOOPBACK_INSTANCE_REPLY,
-  ({
-    rmp->sw_if_index = ntohl (sw_if_index);
-  }));
+  REPLY_MACRO2_END (VL_API_CREATE_LOOPBACK_INSTANCE_REPLY, ({ rmp->sw_if_index = sw_if_index; }));
 }
 
 static void
@@ -1600,10 +1573,10 @@ vl_api_delete_loopback_t_handler (vl_api_delete_loopback_t * mp)
   u32 sw_if_index;
   int rv;
 
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
   rv = vnet_delete_loopback_interface (sw_if_index);
 
-  REPLY_MACRO (VL_API_DELETE_LOOPBACK_REPLY);
+  REPLY_MACRO_END (VL_API_DELETE_LOOPBACK_REPLY);
 }
 
 static void
@@ -1613,11 +1586,9 @@ static void
   vl_api_collect_detailed_interface_stats_reply_t *rmp;
   int rv = 0;
 
-  rv =
-    vnet_sw_interface_stats_collect_enable_disable (ntohl (mp->sw_if_index),
-						    mp->enable_disable);
+  rv = vnet_sw_interface_stats_collect_enable_disable (mp->sw_if_index, mp->enable_disable);
 
-  REPLY_MACRO (VL_API_COLLECT_DETAILED_INTERFACE_STATS_REPLY);
+  REPLY_MACRO_END (VL_API_COLLECT_DETAILED_INTERFACE_STATS_REPLY);
 }
 
 static void
@@ -1629,7 +1600,7 @@ static void
 
   ip_interface_address_mark ();
 
-  REPLY_MACRO (VL_API_SW_INTERFACE_ADDRESS_REPLACE_BEGIN_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_ADDRESS_REPLACE_BEGIN_REPLY);
 }
 
 static void
@@ -1641,7 +1612,7 @@ static void
 
   ip_interface_address_sweep ();
 
-  REPLY_MACRO (VL_API_SW_INTERFACE_ADDRESS_REPLACE_END_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_ADDRESS_REPLACE_END_REPLY);
 }
 
 static void
@@ -1668,7 +1639,7 @@ vl_api_pcap_set_filter_function_t_handler (
 done:
   unformat_free (&input);
   vec_free (filter_name);
-  REPLY_MACRO (VL_API_PCAP_SET_FILTER_FUNCTION_REPLY);
+  REPLY_MACRO_END (VL_API_PCAP_SET_FILTER_FUNCTION_REPLY);
 }
 
 static void
@@ -1687,7 +1658,7 @@ vl_api_pcap_trace_on_t_handler (vl_api_pcap_trace_on_t *mp)
       goto out;
     }
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   capture_args.rx_enable = mp->capture_rx;
   capture_args.tx_enable = mp->capture_tx;
@@ -1695,10 +1666,10 @@ vl_api_pcap_trace_on_t_handler (vl_api_pcap_trace_on_t *mp)
   capture_args.free_data = mp->free_data;
   capture_args.drop_enable = mp->capture_drop;
   capture_args.status = 0;
-  capture_args.packets_to_capture = ntohl (mp->max_packets);
-  capture_args.sw_if_index = ntohl (mp->sw_if_index);
+  capture_args.packets_to_capture = mp->max_packets;
+  capture_args.sw_if_index = mp->sw_if_index;
   capture_args.filter = mp->filter;
-  capture_args.max_bytes_per_pkt = ntohl (mp->max_bytes_per_packet);
+  capture_args.max_bytes_per_pkt = mp->max_bytes_per_packet;
   capture_args.drop_err = ~0;
 
   unformat_init_cstring (&drop_err_name, (char *) mp->error);
@@ -1713,7 +1684,7 @@ vl_api_pcap_trace_on_t_handler (vl_api_pcap_trace_on_t *mp)
 out:
   unformat_free (&filename);
 
-  REPLY_MACRO (VL_API_PCAP_TRACE_ON_REPLY);
+  REPLY_MACRO_END (VL_API_PCAP_TRACE_ON_REPLY);
 }
 
 static void
@@ -1727,7 +1698,7 @@ vl_api_pcap_trace_off_t_handler (vl_api_pcap_trace_off_t *mp)
 
   rv = vnet_pcap_dispatch_trace_configure (&capture_args);
 
-  REPLY_MACRO (VL_API_PCAP_TRACE_OFF_REPLY);
+  REPLY_MACRO_END (VL_API_PCAP_TRACE_OFF_REPLY);
 }
 
 static void
@@ -1738,10 +1709,10 @@ vl_api_sw_interface_set_link_speed_t_handler (vl_api_sw_interface_set_link_speed
   int rv = 0;
   u32 sw_if_index, link_speed;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  sw_if_index = ntohl (mp->sw_if_index);
-  link_speed = ntohl (mp->link_speed);
+  sw_if_index = mp->sw_if_index;
+  link_speed = mp->link_speed;
 
   vnet_sw_interface_t *swif = vnet_get_sw_interface (vnm, sw_if_index);
   clib_error_t *err = vnet_hw_interface_change_link_speed (vnm, swif->hw_if_index, link_speed);
@@ -1752,7 +1723,7 @@ vl_api_sw_interface_set_link_speed_t_handler (vl_api_sw_interface_set_link_speed
     }
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_SW_INTERFACE_SET_LINK_SPEED_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_SET_LINK_SPEED_REPLY);
 }
 
 static void
@@ -1765,25 +1736,25 @@ vl_api_sw_interface_get_speed_capa_t_handler (vl_api_sw_interface_get_speed_capa
   u32 speeds[15];
   u32 count = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
 
   vnet_sw_interface_t *swif = vnet_get_sw_interface (vnm, sw_if_index);
   vnet_hw_interface_t *hw = vnet_get_hw_interface (vnm, swif->hw_if_index);
 
 #define _(name, bit, mbps)                                                                         \
   if (hw->supported_link_speeds & bit)                                                             \
-    speeds[count++] = htonl ((u32) mbps * 1000);
+    speeds[count++] = (u32) mbps * 1000;
   foreach_vnet_hw_if_speed
 #undef _
 
     BAD_SW_IF_INDEX_LABEL;
   /* clang-format off */
-  REPLY_MACRO3 (VL_API_SW_INTERFACE_GET_SPEED_CAPA_REPLY,
+  REPLY_MACRO3_END (VL_API_SW_INTERFACE_GET_SPEED_CAPA_REPLY,
 		count * sizeof (u32),
   ({
-    rmp->count = htonl (count);
+    rmp->count = count;
     clib_memcpy_fast (rmp->speeds, speeds, count * sizeof (u32));
   }));
   /* clang-format on */

@@ -36,7 +36,7 @@ mfib_api_path_itf_flags_encode (mfib_itf_flags_t flags)
         out = MFIB_API_ITF_FLAG_DONT_PRESERVE;
         break;
     }
-    return (ntohl(out));
+    return (out);
 }
 
 void
@@ -52,8 +52,6 @@ static void
 mfib_api_path_itf_flags_decode (vl_api_mfib_itf_flags_t in,
                                 mfib_itf_flags_t *out)
 {
-    in = clib_net_to_host_u32(in);
-
     if (in & MFIB_API_ITF_FLAG_NEGATE_SIGNAL)
         *out |= MFIB_ITF_FLAG_NEGATE_SIGNAL;
     if (in & MFIB_API_ITF_FLAG_ACCEPT)
@@ -72,8 +70,6 @@ mfib_api_path_entry_flags_decode (vl_api_mfib_entry_flags_t in)
     mfib_entry_flags_t out;
 
     out = MFIB_ENTRY_FLAG_NONE;
-    in = clib_net_to_host_u32(in);
-
     if (in & MFIB_API_ENTRY_FLAG_SIGNAL)
         out |= MFIB_ENTRY_FLAG_SIGNAL;
     if (in & MFIB_API_ENTRY_FLAG_DROP)

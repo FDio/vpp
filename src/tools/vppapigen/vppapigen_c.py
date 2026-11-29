@@ -402,9 +402,7 @@ def generate_c_boilerplate(s, services, defines, counters, file_crc, module, str
             "   .handler = vl_api_{n}_t_handler,\n"
             "   .traced = 1,\n"
             "   .replay = 1,\n"
-            "   .is_autoendian = {auto}}};\n".format(
-                n=s.caller, ID=s.caller.upper(), auto=d.autoendian
-            )
+            "   .is_autoendian = 1}};\n".format(n=s.caller, ID=s.caller.upper())
         )
         write("   vl_msg_api_config (&c);\n")
         try:
@@ -416,9 +414,7 @@ def generate_c_boilerplate(s, services, defines, counters, file_crc, module, str
                 "  .handler = 0,\n"
                 "  .traced = 1,\n"
                 "  .replay = 1,\n"
-                "  .is_autoendian = {auto}}};\n".format(
-                    n=s.reply, ID=s.reply.upper(), auto=d.autoendian
-                )
+                "  .is_autoendian = 1}};\n".format(n=s.reply, ID=s.reply.upper())
             )
             write("   vl_msg_api_config (&c);\n")
         except KeyError:
@@ -434,10 +430,9 @@ def generate_c_boilerplate(s, services, defines, counters, file_crc, module, str
                     "  .handler = 0,\n"
                     "  .traced = 1,\n"
                     "  .replay = 1,\n"
-                    "  .is_autoendian = {auto}}};\n".format(
+                    "  .is_autoendian = 1}};\n".format(
                         n=s.stream_message,
                         ID=s.stream_message.upper(),
-                        auto=d.autoendian,
                     )
                 )
                 write("   vl_msg_api_config (&c);\n")

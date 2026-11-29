@@ -51,8 +51,8 @@ static inline void
 port_and_mask_convert (vl_api_ip_port_and_mask_t * vl_api_port,
 		       ip_port_and_mask_t * vnet_port)
 {
-  vnet_port->port = ntohs (vl_api_port->port);
-  vnet_port->mask = ntohs (vl_api_port->mask);
+  vnet_port->port = vl_api_port->port;
+  vnet_port->mask = vl_api_port->mask;
 }
 
 static inline void
@@ -123,7 +123,7 @@ ipv4_l2tpv3oip_flow_convert (vl_api_flow_ip4_l2tpv3oip_t * vl_api_flow,
   ipv4_addr_and_mask_convert (&vl_api_flow->dst_addr, &f->dst_addr);
 
   protocol_and_mask_convert (&vl_api_flow->protocol, &f->protocol);
-  f->session_id = ntohl (vl_api_flow->session_id);
+  f->session_id = vl_api_flow->session_id;
 }
 
 static inline void
@@ -134,7 +134,7 @@ ipv4_ipsec_esp_flow_convert (vl_api_flow_ip4_ipsec_esp_t * vl_api_flow,
   ipv4_addr_and_mask_convert (&vl_api_flow->dst_addr, &f->dst_addr);
 
   protocol_and_mask_convert (&vl_api_flow->protocol, &f->protocol);
-  f->spi = ntohl (vl_api_flow->spi);
+  f->spi = vl_api_flow->spi;
 }
 
 static inline void
@@ -145,7 +145,7 @@ ipv4_ipsec_ah_flow_convert (vl_api_flow_ip4_ipsec_ah_t * vl_api_flow,
   ipv4_addr_and_mask_convert (&vl_api_flow->dst_addr, &f->dst_addr);
 
   protocol_and_mask_convert (&vl_api_flow->protocol, &f->protocol);
-  f->spi = ntohl (vl_api_flow->spi);
+  f->spi = vl_api_flow->spi;
 }
 
 static inline void
@@ -159,7 +159,7 @@ ipv4_vxlan_flow_convert (vl_api_flow_ip4_vxlan_t *vl_api_flow,
   port_and_mask_convert (&vl_api_flow->src_port, &f->src_port);
   port_and_mask_convert (&vl_api_flow->dst_port, &f->dst_port);
 
-  f->vni = ntohl (vl_api_flow->vni);
+  f->vni = vl_api_flow->vni;
 }
 
 static inline void
@@ -173,7 +173,7 @@ ipv6_vxlan_flow_convert (vl_api_flow_ip6_vxlan_t *vl_api_flow,
   port_and_mask_convert (&vl_api_flow->src_port, &f->src_port);
   port_and_mask_convert (&vl_api_flow->dst_port, &f->dst_port);
 
-  f->vni = ntohl (vl_api_flow->vni);
+  f->vni = vl_api_flow->vni;
 }
 
 static inline void
@@ -187,7 +187,7 @@ ipv4_gtpu_flow_convert (vl_api_flow_ip4_gtpu_t * vl_api_flow,
   port_and_mask_convert (&vl_api_flow->dst_port, &f->dst_port);
 
   protocol_and_mask_convert (&vl_api_flow->protocol, &f->protocol);
-  f->teid = ntohl (vl_api_flow->teid);
+  f->teid = vl_api_flow->teid;
 }
 
 static inline void
@@ -201,7 +201,7 @@ ipv4_gtpc_flow_convert (vl_api_flow_ip4_gtpc_t * vl_api_flow,
   port_and_mask_convert (&vl_api_flow->dst_port, &f->dst_port);
 
   protocol_and_mask_convert (&vl_api_flow->protocol, &f->protocol);
-  f->teid = ntohl (vl_api_flow->teid);
+  f->teid = vl_api_flow->teid;
 }
 
 static void
@@ -217,14 +217,13 @@ vl_api_flow_add_t_handler (vl_api_flow_add_t * mp)
 
   memset (&flow, 0, sizeof (flow));
 
-  flow.type = ntohl (f->type);
-  flow.actions = ntohl (f->actions);
-  flow.mark_flow_id = ntohl (f->mark_flow_id);
-  flow.redirect_node_index = ntohl (f->redirect_node_index);
-  flow.redirect_device_input_next_index =
-    ntohl (f->redirect_device_input_next_index);
-  flow.redirect_queue = ntohl (f->redirect_queue);
-  flow.buffer_advance = ntohl (f->buffer_advance);
+  flow.type = (vnet_flow_type_t) f->type;
+  flow.actions = f->actions;
+  flow.mark_flow_id = f->mark_flow_id;
+  flow.redirect_node_index = f->redirect_node_index;
+  flow.redirect_device_input_next_index = f->redirect_device_input_next_index;
+  flow.redirect_queue = f->redirect_queue;
+  flow.buffer_advance = f->buffer_advance;
 
   switch (flow.type)
     {
@@ -278,27 +277,24 @@ vl_api_flow_add_t_handler (vl_api_flow_add_t * mp)
   rv = vnet_flow_add (vnm, &flow, &flow_index);
 
 out:
-  REPLY_MACRO2(VL_API_FLOW_ADD_REPLY,
-  ({
-    rmp->flow_index = ntohl (flow_index);
-  }));
+  REPLY_MACRO2_END (VL_API_FLOW_ADD_REPLY, ({ rmp->flow_index = flow_index; }));
 }
 
 static int
 flow_rule_v2_to_vnet_flow (vl_api_flow_rule_v2_t *f, vnet_flow_t *flow)
 {
   clib_memset (flow, 0, sizeof (*flow));
-  flow->type = ntohl (f->type);
-  flow->actions = ntohl (f->actions);
-  flow->mark_flow_id = ntohl (f->mark_flow_id);
-  flow->redirect_node_index = ntohl (f->redirect_node_index);
-  flow->redirect_device_input_next_index = ntohl (f->redirect_device_input_next_index);
-  flow->redirect_queue = ntohl (f->redirect_queue);
-  flow->buffer_advance = ntohl (f->buffer_advance);
-  flow->queue_index = ntohl (f->queue_index);
-  flow->queue_num = ntohl (f->queue_num);
-  flow->rss_types = clib_net_to_host_u64 (f->rss_types);
-  flow->rss_fun = ntohl (f->rss_fun);
+  flow->type = (vnet_flow_type_t) f->type;
+  flow->actions = f->actions;
+  flow->mark_flow_id = f->mark_flow_id;
+  flow->redirect_node_index = f->redirect_node_index;
+  flow->redirect_device_input_next_index = f->redirect_device_input_next_index;
+  flow->redirect_queue = f->redirect_queue;
+  flow->buffer_advance = f->buffer_advance;
+  flow->queue_index = f->queue_index;
+  flow->queue_num = f->queue_num;
+  flow->rss_types = f->rss_types;
+  flow->rss_fun = (vnet_rss_function_t) f->rss_fun;
 
   switch (flow->type)
     {
@@ -371,8 +367,7 @@ vl_api_flow_add_v2_t_handler (vl_api_flow_add_v2_t *mp)
   rv = vnet_flow_add (vnm, &flow, &flow_index);
 
 out:
-  REPLY_MACRO2 (VL_API_FLOW_ADD_V2_REPLY,
-		({ rmp->flow_index = ntohl (flow_index); }));
+  REPLY_MACRO2_END (VL_API_FLOW_ADD_V2_REPLY, ({ rmp->flow_index = flow_index; }));
 }
 
 static void
@@ -382,9 +377,9 @@ vl_api_flow_del_t_handler (vl_api_flow_del_t * mp)
   int rv = 0;
 
   vnet_main_t *vnm = vnet_get_main ();
-  rv = vnet_flow_del (vnm, ntohl (mp->flow_index));
+  rv = vnet_flow_del (vnm, mp->flow_index);
 
-  REPLY_MACRO (VL_API_FLOW_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_FLOW_DEL_REPLY);
 }
 
 static void
@@ -394,10 +389,9 @@ vl_api_flow_enable_t_handler (vl_api_flow_enable_t * mp)
   int rv = 0;
 
   vnet_main_t *vnm = vnet_get_main ();
-  rv =
-    vnet_flow_enable (vnm, ntohl (mp->flow_index), ntohl (mp->hw_if_index));
+  rv = vnet_flow_enable (vnm, mp->flow_index, mp->hw_if_index);
 
-  REPLY_MACRO (VL_API_FLOW_ENABLE_REPLY);
+  REPLY_MACRO_END (VL_API_FLOW_ENABLE_REPLY);
 }
 
 static void
@@ -407,9 +401,9 @@ vl_api_flow_disable_t_handler (vl_api_flow_disable_t *mp)
   int rv = 0;
 
   vnet_main_t *vnm = vnet_get_main ();
-  rv = vnet_flow_disable (vnm, ntohl (mp->flow_index));
+  rv = vnet_flow_disable (vnm, mp->flow_index);
 
-  REPLY_MACRO (VL_API_FLOW_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_FLOW_DISABLE_REPLY);
 }
 
 static void
@@ -419,9 +413,9 @@ vl_api_flow_disable_v2_t_handler (vl_api_flow_disable_v2_t *mp)
   int rv = 0;
 
   vnet_main_t *vnm = vnet_get_main ();
-  rv = vnet_flow_disable (vnm, ntohl (mp->flow_index));
+  rv = vnet_flow_disable (vnm, mp->flow_index);
 
-  REPLY_MACRO (VL_API_FLOW_DISABLE_V2_REPLY);
+  REPLY_MACRO_END (VL_API_FLOW_DISABLE_V2_REPLY);
 }
 
 static void
@@ -441,8 +435,7 @@ vl_api_flow_template_add_t_handler (vl_api_flow_template_add_t *mp)
   rv = vnet_flow_template_add (vnm, &flow, &template_index);
 
 out:
-  REPLY_MACRO2 (VL_API_FLOW_TEMPLATE_ADD_REPLY,
-		({ rmp->template_index = ntohl (template_index); }));
+  REPLY_MACRO2_END (VL_API_FLOW_TEMPLATE_ADD_REPLY, ({ rmp->template_index = template_index; }));
 }
 
 static void
@@ -452,9 +445,9 @@ vl_api_flow_template_del_t_handler (vl_api_flow_template_del_t *mp)
   int rv = 0;
 
   vnet_main_t *vnm = vnet_get_main ();
-  rv = vnet_flow_template_del (vnm, ntohl (mp->template_index));
+  rv = vnet_flow_template_del (vnm, mp->template_index);
 
-  REPLY_MACRO (VL_API_FLOW_TEMPLATE_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_FLOW_TEMPLATE_DEL_REPLY);
 }
 
 static void
@@ -464,10 +457,9 @@ vl_api_flow_template_enable_t_handler (vl_api_flow_template_enable_t *mp)
   int rv = 0;
 
   vnet_main_t *vnm = vnet_get_main ();
-  rv = vnet_flow_template_enable (vnm, ntohl (mp->template_index), ntohl (mp->hw_if_index),
-				  ntohl (mp->n_flows));
+  rv = vnet_flow_template_enable (vnm, mp->template_index, mp->hw_if_index, mp->n_flows);
 
-  REPLY_MACRO (VL_API_FLOW_TEMPLATE_ENABLE_REPLY);
+  REPLY_MACRO_END (VL_API_FLOW_TEMPLATE_ENABLE_REPLY);
 }
 
 static void
@@ -477,9 +469,9 @@ vl_api_flow_template_disable_t_handler (vl_api_flow_template_disable_t *mp)
   int rv = 0;
 
   vnet_main_t *vnm = vnet_get_main ();
-  rv = vnet_flow_template_disable (vnm, ntohl (mp->template_index));
+  rv = vnet_flow_template_disable (vnm, mp->template_index);
 
-  REPLY_MACRO (VL_API_FLOW_TEMPLATE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_FLOW_TEMPLATE_DISABLE_REPLY);
 }
 
 static void
@@ -488,7 +480,7 @@ vl_api_flow_async_range_enable_t_handler (vl_api_flow_async_range_enable_t *mp)
   vl_api_flow_async_range_enable_reply_t *rmp;
   int rv = 0, success = 0;
   u32 *flow_indices = 0;
-  u32 count = ntohl (mp->count);
+  u32 count = mp->count;
   int i;
 
   vnet_main_t *vnm = vnet_get_main ();
@@ -502,10 +494,9 @@ vl_api_flow_async_range_enable_t_handler (vl_api_flow_async_range_enable_t *mp)
   vec_validate (flow_indices, count - 1);
 
   vec_foreach_index (i, flow_indices)
-    flow_indices[i] = ntohl (mp->flow_indices[i]);
+    flow_indices[i] = mp->flow_indices[i];
 
-  rv = vnet_flow_async_range_enable (vnm, ntohl (mp->template_index), flow_indices,
-				     ntohl (mp->hw_if_index));
+  rv = vnet_flow_async_range_enable (vnm, mp->template_index, flow_indices, mp->hw_if_index);
   if (rv >= 0)
     {
       success = rv;
@@ -515,7 +506,7 @@ vl_api_flow_async_range_enable_t_handler (vl_api_flow_async_range_enable_t *mp)
   vec_free (flow_indices);
 
 out:
-  REPLY_MACRO2 (VL_API_FLOW_ASYNC_RANGE_ENABLE_REPLY, { rmp->n_success = htonl (success); });
+  REPLY_MACRO2_END (VL_API_FLOW_ASYNC_RANGE_ENABLE_REPLY, { rmp->n_success = success; });
 }
 
 static void
@@ -524,7 +515,7 @@ vl_api_flow_async_range_disable_t_handler (vl_api_flow_async_range_disable_t *mp
   vl_api_flow_async_range_disable_reply_t *rmp;
   int rv = 0, success = 0;
   u32 *flow_indices = 0;
-  u32 count = ntohl (mp->count);
+  u32 count = mp->count;
   int i;
 
   vnet_main_t *vnm = vnet_get_main ();
@@ -538,9 +529,9 @@ vl_api_flow_async_range_disable_t_handler (vl_api_flow_async_range_disable_t *mp
   vec_validate (flow_indices, count - 1);
 
   vec_foreach_index (i, flow_indices)
-    flow_indices[i] = ntohl (mp->flow_indices[i]);
+    flow_indices[i] = mp->flow_indices[i];
 
-  rv = vnet_flow_async_range_disable (vnm, flow_indices, ntohl (mp->hw_if_index));
+  rv = vnet_flow_async_range_disable (vnm, flow_indices, mp->hw_if_index);
   if (rv >= 0)
     {
       success = rv;
@@ -550,7 +541,7 @@ vl_api_flow_async_range_disable_t_handler (vl_api_flow_async_range_disable_t *mp
   vec_free (flow_indices);
 
 out:
-  REPLY_MACRO2 (VL_API_FLOW_ASYNC_RANGE_DISABLE_REPLY, { rmp->n_success = htonl (success); });
+  REPLY_MACRO2_END (VL_API_FLOW_ASYNC_RANGE_DISABLE_REPLY, { rmp->n_success = success; });
 }
 
 #include <vnet/flow/flow.api.c>

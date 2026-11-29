@@ -92,7 +92,7 @@ static void vl_api_cdp_enable_disable_t_handler
 
   rv = cdp_enable_disable (cm, (int) (mp->enable_disable));
 
-  REPLY_MACRO (VL_API_CDP_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_CDP_ENABLE_DISABLE_REPLY);
 }
 
 #include <cdp/cdp.api.c>

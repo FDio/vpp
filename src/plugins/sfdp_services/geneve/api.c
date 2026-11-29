@@ -25,21 +25,21 @@ vl_api_sfdp_gateway_set_geneve_output_t_handler (
   int rv;
   vl_api_sfdp_gateway_set_geneve_output_reply_t *rmp;
   gw_set_geneve_output_args_t args;
-  args.tenant_id = clib_net_to_host_u32 (mp->tenant_id);
+  args.tenant_id = mp->tenant_id;
   ASSERT (mp->src.af == ADDRESS_IP4);
   ASSERT (mp->dst.af == ADDRESS_IP4);
   ip4_address_decode (mp->src.un.ip4, &args.src_addr);
   ip4_address_decode (mp->dst.un.ip4, &args.dst_addr);
-  args.src_port = mp->src_port;
-  args.dst_port = mp->dst_port;
+  args.src_port = htons (mp->src_port);
+  args.dst_port = htons (mp->dst_port);
   args.direction = mp->dir;
   args.static_mac = mp->static_mac;
-  args.output_tenant_id = clib_net_to_host_u32 (mp->output_tenant_id);
+  args.output_tenant_id = mp->output_tenant_id;
   mac_address_decode (mp->src_mac, &args.src_mac);
   mac_address_decode (mp->dst_mac, &args.dst_mac);
   gw_set_geneve_output (&args);
   rv = args.err ? -1 : 0;
-  REPLY_MACRO (VL_API_SFDP_GATEWAY_SET_GENEVE_OUTPUT_REPLY);
+  REPLY_MACRO_END (VL_API_SFDP_GATEWAY_SET_GENEVE_OUTPUT_REPLY);
 }
 
 static void
@@ -51,10 +51,10 @@ vl_api_sfdp_gateway_geneve_input_enable_disable_t_handler (
   vl_api_sfdp_gateway_geneve_input_enable_disable_reply_t *rmp;
   gw_enable_disable_geneve_input_args_t args;
   args.enable_disable = mp->is_enable;
-  args.sw_if_index = clib_net_to_host_u32 (mp->sw_if_index);
+  args.sw_if_index = mp->sw_if_index;
   gw_enable_disable_geneve_input (&args);
   rv = args.err ? -1 : 0;
-  REPLY_MACRO (VL_API_SFDP_GATEWAY_GENEVE_INPUT_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_SFDP_GATEWAY_GENEVE_INPUT_ENABLE_DISABLE_REPLY);
 }
 
 #include <sfdp_services/geneve/gateway.api.c>

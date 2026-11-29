@@ -34,7 +34,7 @@ vl_api_bpf_trace_filter_set_t_handler (vl_api_bpf_trace_filter_set_t *mp)
     }
   vec_free (bpf_expr);
 
-  REPLY_MACRO (VL_API_BPF_TRACE_FILTER_SET_REPLY);
+  REPLY_MACRO_END (VL_API_BPF_TRACE_FILTER_SET_REPLY);
 }
 
 static void
@@ -58,7 +58,7 @@ vl_api_bpf_trace_filter_set_v2_t_handler (vl_api_bpf_trace_filter_set_v2_t *mp)
     }
   vec_free (bpf_expr);
 
-  REPLY_MACRO (VL_API_BPF_TRACE_FILTER_SET_V2_REPLY);
+  REPLY_MACRO_END (VL_API_BPF_TRACE_FILTER_SET_V2_REPLY);
 }
 
 #include <bpf_trace_filter/bpf_trace_filter.api.c>

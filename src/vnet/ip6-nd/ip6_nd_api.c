@@ -41,13 +41,13 @@ send_ip6nd_proxy_details (vl_api_registration_t * reg,
 
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (VL_API_IP6ND_PROXY_DETAILS);
+  mp->_vl_msg_id = VL_API_IP6ND_PROXY_DETAILS;
   mp->context = context;
-  mp->sw_if_index = htonl (sw_if_index);
+  mp->sw_if_index = sw_if_index;
 
   ip6_address_encode (&addr->ip6, mp->ip);
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 typedef struct api_ip6nd_proxy_fib_table_walk_ctx_t_
@@ -112,15 +112,15 @@ vl_api_ip6nd_proxy_enable_disable_t_handler (
   vl_api_ip6nd_proxy_enable_disable_reply_t *rmp;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   if (mp->is_enable)
-    rv = ip6_nd_proxy_enable_disable (ntohl (mp->sw_if_index), 1);
+    rv = ip6_nd_proxy_enable_disable (mp->sw_if_index, 1);
   else
-    rv = ip6_nd_proxy_enable_disable (ntohl (mp->sw_if_index), 0);
+    rv = ip6_nd_proxy_enable_disable (mp->sw_if_index, 0);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_IP6ND_PROXY_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_IP6ND_PROXY_ENABLE_DISABLE_REPLY);
 }
 
 static void
@@ -130,16 +130,16 @@ vl_api_ip6nd_proxy_add_del_t_handler (vl_api_ip6nd_proxy_add_del_t * mp)
   ip6_address_t ip6;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   ip6_address_decode (mp->ip, &ip6);
   if (mp->is_add)
-    rv = ip6_nd_proxy_add (ntohl (mp->sw_if_index), &ip6);
+    rv = ip6_nd_proxy_add (mp->sw_if_index, &ip6);
   else
-    rv = ip6_nd_proxy_del (ntohl (mp->sw_if_index), &ip6);
+    rv = ip6_nd_proxy_del (mp->sw_if_index, &ip6);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_IP6ND_PROXY_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_IP6ND_PROXY_ADD_DEL_REPLY);
 }
 
 static void
@@ -161,20 +161,15 @@ static void
   cease = mp->cease == 1;
   default_router = mp->default_router == 1;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  rv = ip6_ra_config (vm, ntohl (mp->sw_if_index),
-		      suppress, managed, other,
-		      ll_option, send_unicast, cease,
-		      default_router, ntohl (mp->lifetime),
-		      ntohl (mp->initial_count),
-		      ntohl (mp->initial_interval),
-		      ntohl (mp->max_interval),
-		      ntohl (mp->min_interval), is_no);
+  rv = ip6_ra_config (vm, mp->sw_if_index, suppress, managed, other, ll_option, send_unicast, cease,
+		      default_router, mp->lifetime, mp->initial_count, mp->initial_interval,
+		      mp->max_interval, mp->min_interval, is_no);
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_SW_INTERFACE_IP6ND_RA_CONFIG_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_IP6ND_RA_CONFIG_REPLY);
 }
 
 static void
@@ -187,7 +182,7 @@ static void
   int rv = 0;
   u8 is_no, use_default, no_advertise, off_link, no_autoconfig, no_onlink;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   ip_prefix_decode (&mp->prefix, &pfx);
   is_no = mp->is_no == 1;
@@ -197,15 +192,12 @@ static void
   no_autoconfig = mp->no_autoconfig == 1;
   no_onlink = mp->no_onlink == 1;
 
-  rv = ip6_ra_prefix (vm, ntohl (mp->sw_if_index),
-		      &pfx.fp_addr.ip6,
-		      pfx.fp_len, use_default,
-		      ntohl (mp->val_lifetime),
-		      ntohl (mp->pref_lifetime), no_advertise,
-		      off_link, no_autoconfig, no_onlink, is_no);
+  rv =
+    ip6_ra_prefix (vm, mp->sw_if_index, &pfx.fp_addr.ip6, pfx.fp_len, use_default, mp->val_lifetime,
+		   mp->pref_lifetime, no_advertise, off_link, no_autoconfig, no_onlink, is_no);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_SW_INTERFACE_IP6ND_RA_PREFIX_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_IP6ND_RA_PREFIX_REPLY);
 }
 
 static void
@@ -224,8 +216,8 @@ ip6_radv_prefix_encode (f64 now, const ip6_radv_prefix_t *in,
 
   out->onlink_flag = in->adv_on_link_flag;
   out->autonomous_flag = in->adv_autonomous_flag;
-  out->val_lifetime = htonl (in->adv_valid_lifetime_in_secs);
-  out->pref_lifetime = htonl (in->adv_pref_lifetime_in_secs);
+  out->val_lifetime = in->adv_valid_lifetime_in_secs;
+  out->pref_lifetime = in->adv_pref_lifetime_in_secs;
 
   if (in->adv_valid_lifetime_in_secs != ~0)
     {
@@ -259,20 +251,18 @@ send_sw_interface_ip6nd_ra_details (vl_api_registration_t *reg, u32 context,
   if (!rmp)
     return;
   clib_memset (rmp, 0, msg_size);
-  rmp->_vl_msg_id =
-    ntohs (VL_API_SW_INTERFACE_IP6ND_RA_DETAILS + REPLY_MSG_ID_BASE);
+  rmp->_vl_msg_id = VL_API_SW_INTERFACE_IP6ND_RA_DETAILS + REPLY_MSG_ID_BASE;
   rmp->context = context;
 
-  rmp->sw_if_index = htonl (radv_info->sw_if_index);
+  rmp->sw_if_index = radv_info->sw_if_index;
   rmp->cur_hop_limit = radv_info->curr_hop_limit;
   rmp->adv_managed_flag = radv_info->adv_managed_flag;
   rmp->adv_other_flag = radv_info->adv_other_flag;
-  rmp->adv_router_lifetime = htons (radv_info->adv_router_lifetime_in_sec);
-  rmp->adv_neighbor_reachable_time =
-    htonl (radv_info->adv_neighbor_reachable_time_in_msec);
-  rmp->adv_retransmit_interval = htonl (
-    radv_info->adv_time_in_msec_between_retransmitted_neighbor_solicitations);
-  rmp->adv_link_mtu = htonl (radv_info->adv_link_mtu);
+  rmp->adv_router_lifetime = radv_info->adv_router_lifetime_in_sec;
+  rmp->adv_neighbor_reachable_time = radv_info->adv_neighbor_reachable_time_in_msec;
+  rmp->adv_retransmit_interval =
+    radv_info->adv_time_in_msec_between_retransmitted_neighbor_solicitations;
+  rmp->adv_link_mtu = radv_info->adv_link_mtu;
   rmp->send_radv = radv_info->send_radv;
   rmp->cease_radv = radv_info->cease_radv;
   rmp->send_unicast = radv_info->send_unicast;
@@ -294,14 +284,14 @@ send_sw_interface_ip6nd_ra_details (vl_api_registration_t *reg, u32 context,
 	clib_host_to_net_f64 (radv_info->next_multicast_time - now);
     }
 
-  rmp->initial_adverts_count = htonl (radv_info->initial_adverts_count);
+  rmp->initial_adverts_count = radv_info->initial_adverts_count;
   rmp->initial_adverts_interval =
     clib_host_to_net_f64 (radv_info->initial_adverts_interval);
   rmp->initial_adverts_sent = (radv_info->initial_adverts_sent == 0);
-  rmp->n_advertisements_sent = htonl (radv_info->n_advertisements_sent);
-  rmp->n_solicitations_rcvd = htonl (radv_info->n_solicitations_rcvd);
-  rmp->n_solicitations_dropped = htonl (radv_info->n_solicitations_dropped);
-  rmp->n_prefixes = htonl (n_prefixes);
+  rmp->n_advertisements_sent = radv_info->n_advertisements_sent;
+  rmp->n_solicitations_rcvd = radv_info->n_solicitations_rcvd;
+  rmp->n_solicitations_dropped = radv_info->n_solicitations_dropped;
+  rmp->n_prefixes = n_prefixes;
 
   api_radv_pfx = rmp->prefixes;
   pool_foreach (radv_pfx, radv_info->adv_prefixes_pool)
@@ -311,7 +301,7 @@ send_sw_interface_ip6nd_ra_details (vl_api_registration_t *reg, u32 context,
       api_radv_pfx++;
     }
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 typedef struct
@@ -341,7 +331,7 @@ vl_api_sw_interface_ip6nd_ra_dump_t_handler (
   if (!reg)
     return;
 
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
 
   if (sw_if_index == INDEX_INVALID)
     {
@@ -386,21 +376,20 @@ static void
   vlib_main_t *vm = vlib_get_main ();
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_IP6ND_SEND_ROUTER_SOLICITATION_REPLY);
+  REPLY_MACRO_END (VL_API_IP6ND_SEND_ROUTER_SOLICITATION_REPLY);
 
   if (rv != 0)
     return;
 
-  params.irt = ntohl (mp->irt);
-  params.mrt = ntohl (mp->mrt);
-  params.mrc = ntohl (mp->mrc);
-  params.mrd = ntohl (mp->mrd);
+  params.irt = mp->irt;
+  params.mrt = mp->mrt;
+  params.mrc = mp->mrc;
+  params.mrd = mp->mrd;
 
-  icmp6_send_router_solicitation (vm, ntohl (mp->sw_if_index), mp->stop,
-				  &params);
+  icmp6_send_router_solicitation (vm, mp->sw_if_index, mp->stop, &params);
 }
 
 static void
@@ -426,37 +415,34 @@ ip6_ra_handle_report (const ip6_ra_report_t * rap)
 
         event->_vl_msg_id = htons (VL_API_IP6_RA_EVENT + REPLY_MSG_ID_BASE);
         event->client_index = rp->client_index;
-        event->pid = rp->client_pid;
-        event->sw_if_index = clib_host_to_net_u32 (rap->sw_if_index);
+	event->pid = htonl (rp->client_pid);
+	event->sw_if_index = clib_host_to_net_u32 (rap->sw_if_index);
 
-        ip6_address_encode (&rap->router_address,
-                            event->router_addr);
+	ip6_address_encode (&rap->router_address, event->router_addr);
 
-        event->current_hop_limit = rap->current_hop_limit;
-        event->flags = rap->flags;
-        event->router_lifetime_in_sec =
-          clib_host_to_net_u16 (rap->router_lifetime_in_sec);
-        event->neighbor_reachable_time_in_msec =
-          clib_host_to_net_u32 (rap->neighbor_reachable_time_in_msec);
-        event->time_in_msec_between_retransmitted_neighbor_solicitations =
-          clib_host_to_net_u32 (rap->time_in_msec_between_retransmitted_neighbor_solicitations);
-        event->n_prefixes = clib_host_to_net_u32 (vec_len (rap->prefixes));
+	event->current_hop_limit = rap->current_hop_limit;
+	event->flags = rap->flags;
+	event->router_lifetime_in_sec = clib_host_to_net_u16 (rap->router_lifetime_in_sec);
+	event->neighbor_reachable_time_in_msec =
+	  clib_host_to_net_u32 (rap->neighbor_reachable_time_in_msec);
+	event->time_in_msec_between_retransmitted_neighbor_solicitations =
+	  clib_host_to_net_u32 (rap->time_in_msec_between_retransmitted_neighbor_solicitations);
+	event->n_prefixes = clib_host_to_net_u32 (vec_len (rap->prefixes));
 
-        prefix = event->prefixes;
-          // (typeof (prefix)) event->prefixes;
-        u32 j;
-        for (j = 0; j < vec_len (rap->prefixes); j++)
-          {
-            ra_report_prefix_info_t *info = &rap->prefixes[j];
-            ip_prefix_encode(&info->prefix, &prefix->prefix);
-            prefix->flags = info->flags;
-            prefix->valid_time = clib_host_to_net_u32 (info->valid_time);
-            prefix->preferred_time =
-              clib_host_to_net_u32 (info->preferred_time);
-            prefix++;
-          }
+	prefix = event->prefixes;
+	// (typeof (prefix)) event->prefixes;
+	u32 j;
+	for (j = 0; j < vec_len (rap->prefixes); j++)
+	  {
+	    ra_report_prefix_info_t *info = &rap->prefixes[j];
+	    ip_prefix_encode (&info->prefix, &prefix->prefix);
+	    prefix->flags = info->flags;
+	    prefix->valid_time = clib_host_to_net_u32 (info->valid_time);
+	    prefix->preferred_time = clib_host_to_net_u32 (info->preferred_time);
+	    prefix++;
+	  }
 
-        vl_api_send_msg (vl_reg, (u8 *) event);
+	vl_api_send_msg (vl_reg, (u8 *) event);
       }
   }
 }
@@ -475,7 +461,7 @@ vl_api_want_ip6_ra_events_t_handler (vl_api_want_ip6_ra_events_t * mp)
     {
       if (mp->enable)
 	{
-	  clib_warning ("pid %d: already enabled...", ntohl (mp->pid));
+	  clib_warning ("pid %d: already enabled...", mp->pid);
 	  rv = VNET_API_ERROR_INVALID_REGISTRATION;
 	  goto reply;
 	}
@@ -489,13 +475,13 @@ vl_api_want_ip6_ra_events_t_handler (vl_api_want_ip6_ra_events_t * mp)
     }
   if (mp->enable == 0)
     {
-      clib_warning ("pid %d: already disabled...", ntohl (mp->pid));
+      clib_warning ("pid %d: already disabled...", mp->pid);
       rv = VNET_API_ERROR_INVALID_REGISTRATION;
       goto reply;
     }
   pool_get (am->ip6_ra_events_registrations, rp);
   rp->client_index = mp->client_index;
-  rp->client_pid = ntohl (mp->pid);
+  rp->client_pid = mp->pid;
   hash_set (am->ip6_ra_events_registration_hash, rp->client_index,
 	    rp - am->ip6_ra_events_registrations);
 
@@ -507,7 +493,7 @@ reply:
   else if (had_reg && !have_reg)
     ip6_ra_report_unregister (ip6_ra_handle_report);
 
-  REPLY_MACRO (VL_API_WANT_IP6_RA_EVENTS_REPLY);
+  REPLY_MACRO_END (VL_API_WANT_IP6_RA_EVENTS_REPLY);
 }
 
 static clib_error_t *

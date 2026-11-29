@@ -51,12 +51,12 @@ send_graph_node_reply (vl_api_registration_t * rp,
   vl_api_graph_node_get_reply_t *rmp;
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
-  rmp->_vl_msg_id = htons (VL_API_GRAPH_NODE_GET_REPLY + gmp->msg_id_base);
+  rmp->_vl_msg_id = VL_API_GRAPH_NODE_GET_REPLY + gmp->msg_id_base;
   rmp->context = context;
-  rmp->retval = clib_host_to_net_u32 (retval);
-  rmp->cursor = htonl (cursor);
+  rmp->retval = retval;
+  rmp->cursor = cursor;
 
-  vl_api_send_msg (rp, (u8 *) rmp);
+  vl_api_send_msg_end (rp, rmp);
 }
 
 
@@ -79,10 +79,10 @@ send_graph_node_details (vlib_node_main_t * nm,
 
   clib_memset (mp, 0, msg_size);
 
-  mp->_vl_msg_id = htons (VL_API_GRAPH_NODE_DETAILS + gmp->msg_id_base);
+  mp->_vl_msg_id = VL_API_GRAPH_NODE_DETAILS + gmp->msg_id_base;
   mp->context = context;
-  mp->index = htonl (n->index);
-  mp->flags = htonl (n->flags);
+  mp->index = n->index;
+  mp->flags = n->flags;
 
   clib_strncpy ((char *) mp->name, (char *) n->name,
 		MIN (sizeof (mp->name) - 1, vec_len (n->name)));
@@ -91,14 +91,14 @@ send_graph_node_details (vlib_node_main_t * nm,
     {
       int i;
 
-      mp->n_arcs = htonl (vec_len (n->next_nodes));
+      mp->n_arcs = vec_len (n->next_nodes);
       for (i = 0; i < vec_len (n->next_nodes); ++i)
 	{
-	  mp->arcs_out[i] = htonl (n->next_nodes[i]);
+	  mp->arcs_out[i] = n->next_nodes[i];
 	}
     }
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 
@@ -142,13 +142,13 @@ vl_api_graph_node_get_t_handler (vl_api_graph_node_get_t * mp)
   bool want_arcs;
 
   want_arcs = ! !mp->want_arcs;
-  cursor = ntohl (mp->cursor);
+  cursor = mp->cursor;
   n = 0;
 
   /*
    * Return details on a specific node by index?
    */
-  node_index = ntohl (mp->index);
+  node_index = mp->index;
   if (cursor == ~0 && node_index != ~0)
     {
       if (node_index < vec_len (nm->nodes))
@@ -197,7 +197,7 @@ vl_api_graph_node_get_t_handler (vl_api_graph_node_get_t * mp)
       gmp->sorted_node_vec = nodes;
     }
 
-  u32 flags = ntohl (mp->flags);
+  u32 flags = mp->flags;
   u32 first_index = (cursor == ~0) ? 0 : cursor;
 
   /* Don't overflow the existing queue space. */

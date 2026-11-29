@@ -80,13 +80,12 @@ vl_api_acl_plugin_get_version_t_handler (vl_api_acl_plugin_get_version_t * mp)
 
   rmp = vl_msg_api_alloc (msg_size);
   clib_memset (rmp, 0, msg_size);
-  rmp->_vl_msg_id =
-    ntohs (VL_API_ACL_PLUGIN_GET_VERSION_REPLY + am->msg_id_base);
+  rmp->_vl_msg_id = VL_API_ACL_PLUGIN_GET_VERSION_REPLY + am->msg_id_base;
   rmp->context = mp->context;
-  rmp->major = htonl (ACL_PLUGIN_VERSION_MAJOR);
-  rmp->minor = htonl (ACL_PLUGIN_VERSION_MINOR);
+  rmp->major = ACL_PLUGIN_VERSION_MAJOR;
+  rmp->minor = ACL_PLUGIN_VERSION_MINOR;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -97,10 +96,7 @@ vl_api_acl_plugin_control_ping_t_handler (vl_api_acl_plugin_control_ping_t *
   acl_main_t *am = &acl_main;
   int rv = 0;
 
-  REPLY_MACRO2 (VL_API_ACL_PLUGIN_CONTROL_PING_REPLY,
-  ({
-    rmp->vpe_pid = ntohl (getpid ());
-  }));
+  REPLY_MACRO2_END (VL_API_ACL_PLUGIN_CONTROL_PING_REPLY, ({ rmp->vpe_pid = getpid (); }));
 }
 
 static void
@@ -197,14 +193,11 @@ static void
 
   rmp = vl_msg_api_alloc (msg_size);
   memset (rmp, 0, msg_size);
-  rmp->_vl_msg_id =
-    ntohs (VL_API_ACL_PLUGIN_GET_CONN_TABLE_MAX_ENTRIES_REPLY +
-	   am->msg_id_base);
+  rmp->_vl_msg_id = VL_API_ACL_PLUGIN_GET_CONN_TABLE_MAX_ENTRIES_REPLY + am->msg_id_base;
   rmp->context = mp->context;
-  rmp->conn_table_max_entries =
-    clib_net_to_host_u64 (am->fa_conn_table_max_entries);
+  rmp->conn_table_max_entries = am->fa_conn_table_max_entries;
 
-  vl_api_send_msg (rp, (u8 *) rmp);
+  vl_api_send_msg_end (rp, rmp);
 }
 
 static void
@@ -328,11 +321,9 @@ acl_add_list (u32 count, vl_api_acl_rule_t rules[],
 	return VNET_API_ERROR_INVALID_DST_ADDRESS;
       if (rules[i].src_prefix.address.af != rules[i].dst_prefix.address.af)
 	return VNET_API_ERROR_INVALID_SRC_ADDRESS;
-      if (ntohs (rules[i].srcport_or_icmptype_first) >
-	  ntohs (rules[i].srcport_or_icmptype_last))
+      if (rules[i].srcport_or_icmptype_first > rules[i].srcport_or_icmptype_last)
 	return VNET_API_ERROR_INVALID_VALUE_2;
-      if (ntohs (rules[i].dstport_or_icmpcode_first) >
-	  ntohs (rules[i].dstport_or_icmpcode_last))
+      if (rules[i].dstport_or_icmpcode_first > rules[i].dstport_or_icmpcode_last)
 	return VNET_API_ERROR_INVALID_VALUE_2;
     }
 
@@ -370,10 +361,10 @@ acl_add_list (u32 count, vl_api_acl_rule_t rules[],
       r->src_prefixlen = rules[i].src_prefix.len;
       r->dst_prefixlen = rules[i].dst_prefix.len;
       r->proto = rules[i].proto;
-      r->src_port_or_type_first = ntohs (rules[i].srcport_or_icmptype_first);
-      r->src_port_or_type_last = ntohs (rules[i].srcport_or_icmptype_last);
-      r->dst_port_or_code_first = ntohs (rules[i].dstport_or_icmpcode_first);
-      r->dst_port_or_code_last = ntohs (rules[i].dstport_or_icmpcode_last);
+      r->src_port_or_type_first = rules[i].srcport_or_icmptype_first;
+      r->src_port_or_type_last = rules[i].srcport_or_icmptype_last;
+      r->dst_port_or_code_first = rules[i].dstport_or_icmpcode_first;
+      r->dst_port_or_code_last = rules[i].dstport_or_icmpcode_last;
       r->tcp_flags_value = rules[i].tcp_flags_value;
       r->tcp_flags_mask = rules[i].tcp_flags_mask;
     }
@@ -1781,8 +1772,8 @@ vl_api_acl_add_replace_t_handler (vl_api_acl_add_replace_t * mp)
   vl_api_acl_add_replace_reply_t *rmp;
   acl_main_t *am = &acl_main;
   int rv;
-  u32 acl_list_index = ntohl (mp->acl_index);
-  u32 acl_count = ntohl (mp->count);
+  u32 acl_list_index = mp->acl_index;
+  u32 acl_count = mp->count;
   u64 expected_len = sizeof (*mp) + acl_count * sizeof (mp->r[0]);
 
   if (verify_message_len (mp, expected_len, "acl_add_replace"))
@@ -1794,10 +1785,7 @@ vl_api_acl_add_replace_t_handler (vl_api_acl_add_replace_t * mp)
       rv = VNET_API_ERROR_INVALID_VALUE;
     }
 
-  REPLY_MACRO2(VL_API_ACL_ADD_REPLACE_REPLY,
-  ({
-    rmp->acl_index = htonl(acl_list_index);
-  }));
+  REPLY_MACRO2_END (VL_API_ACL_ADD_REPLACE_REPLY, ({ rmp->acl_index = acl_list_index; }));
 }
 
 static void
@@ -1807,9 +1795,9 @@ vl_api_acl_del_t_handler (vl_api_acl_del_t * mp)
   vl_api_acl_del_reply_t *rmp;
   int rv;
 
-  rv = acl_del_list (ntohl (mp->acl_index));
+  rv = acl_del_list (mp->acl_index);
 
-  REPLY_MACRO (VL_API_ACL_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_ACL_DEL_REPLY);
 }
 
 
@@ -1823,7 +1811,7 @@ static void
 
   rv = acl_stats_intf_counters_enable_disable (am, mp->enable);
 
-  REPLY_MACRO (VL_API_ACL_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_ACL_DEL_REPLY);
 }
 
 
@@ -1832,18 +1820,16 @@ vl_api_acl_interface_add_del_t_handler (vl_api_acl_interface_add_del_t * mp)
 {
   acl_main_t *am = &acl_main;
   vnet_interface_main_t *im = &am->vnet_main->interface_main;
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   vl_api_acl_interface_add_del_reply_t *rmp;
   int rv = -1;
 
   if (pool_is_free_index (im->sw_interfaces, sw_if_index))
     rv = VNET_API_ERROR_INVALID_SW_IF_INDEX;
   else
-    rv =
-      acl_interface_add_del_inout_acl (sw_if_index, mp->is_add,
-				       mp->is_input, ntohl (mp->acl_index));
+    rv = acl_interface_add_del_inout_acl (sw_if_index, mp->is_add, mp->is_input, mp->acl_index);
 
-  REPLY_MACRO (VL_API_ACL_INTERFACE_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_ACL_INTERFACE_ADD_DEL_REPLY);
 }
 
 static void
@@ -1855,7 +1841,7 @@ static void
   int rv = 0;
   int i;
   vnet_interface_main_t *im = &am->vnet_main->interface_main;
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
 
   if (pool_is_free_index (im->sw_interfaces, sw_if_index))
     rv = VNET_API_ERROR_INVALID_SW_IF_INDEX;
@@ -1864,7 +1850,7 @@ static void
       int may_clear_sessions = 1;
       for (i = 0; i < mp->count; i++)
 	{
-	  if (acl_is_not_defined (am, ntohl (mp->acls[i])))
+	  if (acl_is_not_defined (am, mp->acls[i]))
 	    {
 	      /* ACL does not exist, so we can not apply it */
 	      rv = VNET_API_ERROR_NO_SUCH_ENTRY;
@@ -1876,9 +1862,9 @@ static void
 	  u32 *out_acl_vec = 0;
 	  for (i = 0; i < mp->count; i++)
 	    if (i < mp->n_input)
-	      vec_add1 (in_acl_vec, clib_net_to_host_u32 (mp->acls[i]));
+	      vec_add1 (in_acl_vec, mp->acls[i]);
 	    else
-	      vec_add1 (out_acl_vec, clib_net_to_host_u32 (mp->acls[i]));
+	      vec_add1 (out_acl_vec, mp->acls[i]);
 
 	  rv =
 	    acl_interface_set_inout_acl_list (am, sw_if_index, 0, out_acl_vec,
@@ -1892,7 +1878,7 @@ static void
 	}
     }
 
-  REPLY_MACRO (VL_API_ACL_INTERFACE_SET_ACL_LIST_REPLY);
+  REPLY_MACRO_END (VL_API_ACL_INTERFACE_SET_ACL_LIST_REPLY);
 }
 
 static void
@@ -1906,10 +1892,10 @@ copy_acl_rule_to_api_rule (vl_api_acl_rule_t * api_rule, acl_rule_t * r)
   api_rule->src_prefix.len = r->src_prefixlen;
   api_rule->dst_prefix.len = r->dst_prefixlen;
   api_rule->proto = r->proto;
-  api_rule->srcport_or_icmptype_first = htons (r->src_port_or_type_first);
-  api_rule->srcport_or_icmptype_last = htons (r->src_port_or_type_last);
-  api_rule->dstport_or_icmpcode_first = htons (r->dst_port_or_code_first);
-  api_rule->dstport_or_icmpcode_last = htons (r->dst_port_or_code_last);
+  api_rule->srcport_or_icmptype_first = r->src_port_or_type_first;
+  api_rule->srcport_or_icmptype_last = r->src_port_or_type_last;
+  api_rule->dstport_or_icmpcode_first = r->dst_port_or_code_first;
+  api_rule->dstport_or_icmpcode_last = r->dst_port_or_code_last;
   api_rule->tcp_flags_mask = r->tcp_flags_mask;
   api_rule->tcp_flags_value = r->tcp_flags_value;
 }
@@ -1926,12 +1912,12 @@ send_acl_details (acl_main_t * am, vl_api_registration_t * reg,
 
   mp = vl_msg_api_alloc (msg_size);
   clib_memset (mp, 0, msg_size);
-  mp->_vl_msg_id = ntohs (VL_API_ACL_DETAILS + am->msg_id_base);
+  mp->_vl_msg_id = VL_API_ACL_DETAILS + am->msg_id_base;
 
   /* fill in the message */
   mp->context = context;
-  mp->count = htonl (vec_len (acl_rules));
-  mp->acl_index = htonl (acl - am->acls);
+  mp->count = vec_len (acl_rules);
+  mp->acl_index = acl - am->acls;
   snprintf ((char *) mp->tag, sizeof (mp->tag), "%s", acl->tag);
   // clib_memcpy (mp->r, acl->rules, acl->count * sizeof(acl->rules[0]));
   rules = mp->r;
@@ -1940,7 +1926,7 @@ send_acl_details (acl_main_t * am, vl_api_registration_t * reg,
       copy_acl_rule_to_api_rule (&rules[i], &acl_rules[i]);
     }
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 
@@ -1967,7 +1953,7 @@ vl_api_acl_dump_t_handler (vl_api_acl_dump_t * mp)
     }
   else
     {
-      acl_index = ntohl (mp->acl_index);
+      acl_index = mp->acl_index;
       if (!pool_is_free_index (am->acls, acl_index))
 	{
 	  acl = pool_elt_at_index (am->acls, acl_index);
@@ -2006,24 +1992,22 @@ send_acl_interface_list_details (acl_main_t * am,
 
   mp = vl_msg_api_alloc (msg_size);
   clib_memset (mp, 0, msg_size);
-  mp->_vl_msg_id =
-    ntohs (VL_API_ACL_INTERFACE_LIST_DETAILS + am->msg_id_base);
+  mp->_vl_msg_id = VL_API_ACL_INTERFACE_LIST_DETAILS + am->msg_id_base;
 
   /* fill in the message */
   mp->context = context;
-  mp->sw_if_index = htonl (sw_if_index);
+  mp->sw_if_index = sw_if_index;
   mp->count = count;
   mp->n_input = n_input;
   for (i = 0; i < n_input; i++)
     {
-      mp->acls[i] = htonl (am->input_acl_vec_by_sw_if_index[sw_if_index][i]);
+      mp->acls[i] = am->input_acl_vec_by_sw_if_index[sw_if_index][i];
     }
   for (i = 0; i < n_output; i++)
     {
-      mp->acls[n_input + i] =
-	htonl (am->output_acl_vec_by_sw_if_index[sw_if_index][i]);
+      mp->acls[n_input + i] = am->output_acl_vec_by_sw_if_index[sw_if_index][i];
     }
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -2050,7 +2034,7 @@ vl_api_acl_interface_list_dump_t_handler (vl_api_acl_interface_list_dump_t *
     }
   else
     {
-      sw_if_index = ntohl (mp->sw_if_index);
+      sw_if_index = mp->sw_if_index;
       if (!pool_is_free_index (im->sw_interfaces, sw_if_index))
 	send_acl_interface_list_details (am, reg, sw_if_index, mp->context);
     }
@@ -2065,7 +2049,7 @@ vl_api_macip_acl_add_t_handler (vl_api_macip_acl_add_t * mp)
   acl_main_t *am = &acl_main;
   int rv;
   u32 acl_list_index = ~0;
-  u32 acl_count = ntohl (mp->count);
+  u32 acl_count = mp->count;
   u64 expected_len = sizeof (*mp) + acl_count * sizeof (mp->r[0]);
 
   if (verify_message_len (mp, expected_len, "macip_acl_add"))
@@ -2077,10 +2061,7 @@ vl_api_macip_acl_add_t_handler (vl_api_macip_acl_add_t * mp)
       rv = VNET_API_ERROR_INVALID_VALUE;
     }
 
-  REPLY_MACRO2(VL_API_MACIP_ACL_ADD_REPLY,
-  ({
-    rmp->acl_index = htonl(acl_list_index);
-  }));
+  REPLY_MACRO2_END (VL_API_MACIP_ACL_ADD_REPLY, ({ rmp->acl_index = acl_list_index; }));
 }
 
 static void
@@ -2089,8 +2070,8 @@ vl_api_macip_acl_add_replace_t_handler (vl_api_macip_acl_add_replace_t * mp)
   vl_api_macip_acl_add_replace_reply_t *rmp;
   acl_main_t *am = &acl_main;
   int rv;
-  u32 acl_list_index = ntohl (mp->acl_index);
-  u32 acl_count = ntohl (mp->count);
+  u32 acl_list_index = mp->acl_index;
+  u32 acl_count = mp->count;
   u64 expected_len = sizeof (*mp) + acl_count * sizeof (mp->r[0]);
 
   if (verify_message_len (mp, expected_len, "macip_acl_add_replace"))
@@ -2102,10 +2083,7 @@ vl_api_macip_acl_add_replace_t_handler (vl_api_macip_acl_add_replace_t * mp)
       rv = VNET_API_ERROR_INVALID_VALUE;
     }
 
-  REPLY_MACRO2(VL_API_MACIP_ACL_ADD_REPLACE_REPLY,
-  ({
-    rmp->acl_index = htonl(acl_list_index);
-  }));
+  REPLY_MACRO2_END (VL_API_MACIP_ACL_ADD_REPLACE_REPLY, ({ rmp->acl_index = acl_list_index; }));
 }
 
 static void
@@ -2115,9 +2093,9 @@ vl_api_macip_acl_del_t_handler (vl_api_macip_acl_del_t * mp)
   vl_api_macip_acl_del_reply_t *rmp;
   int rv;
 
-  rv = macip_acl_del_list (ntohl (mp->acl_index));
+  rv = macip_acl_del_list (mp->acl_index);
 
-  REPLY_MACRO (VL_API_MACIP_ACL_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_MACIP_ACL_DEL_REPLY);
 }
 
 static void
@@ -2128,16 +2106,14 @@ static void
   vl_api_macip_acl_interface_add_del_reply_t *rmp;
   int rv = -1;
   vnet_interface_main_t *im = &am->vnet_main->interface_main;
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
 
   if (pool_is_free_index (im->sw_interfaces, sw_if_index))
     rv = VNET_API_ERROR_INVALID_SW_IF_INDEX;
   else
-    rv =
-      macip_acl_interface_add_del_acl (ntohl (mp->sw_if_index), mp->is_add,
-				       ntohl (mp->acl_index));
+    rv = macip_acl_interface_add_del_acl (mp->sw_if_index, mp->is_add, mp->acl_index);
 
-  REPLY_MACRO (VL_API_MACIP_ACL_INTERFACE_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_MACIP_ACL_INTERFACE_ADD_DEL_REPLY);
 }
 
 static void
@@ -2152,15 +2128,15 @@ send_macip_acl_details (acl_main_t * am, vl_api_registration_t * reg,
 
   mp = vl_msg_api_alloc (msg_size);
   clib_memset (mp, 0, msg_size);
-  mp->_vl_msg_id = ntohs (VL_API_MACIP_ACL_DETAILS + am->msg_id_base);
+  mp->_vl_msg_id = VL_API_MACIP_ACL_DETAILS + am->msg_id_base;
 
   /* fill in the message */
   mp->context = context;
   if (acl)
     {
       snprintf ((char *) mp->tag, sizeof (mp->tag), "%s", acl->tag);
-      mp->count = htonl (acl->count);
-      mp->acl_index = htonl (acl - am->macip_acls);
+      mp->count = acl->count;
+      mp->acl_index = acl - am->macip_acls;
       rules = mp->r;
       for (i = 0; i < acl->count; i++)
 	{
@@ -2183,7 +2159,7 @@ send_macip_acl_details (acl_main_t * am, vl_api_registration_t * reg,
       mp->count = 0;
     }
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 
@@ -2209,7 +2185,7 @@ vl_api_macip_acl_dump_t_handler (vl_api_macip_acl_dump_t * mp)
     }
   else
     {
-      u32 acl_index = ntohl (mp->acl_index);
+      u32 acl_index = mp->acl_index;
       if (!pool_is_free_index (am->macip_acls, acl_index))
 	{
 	  acl = pool_elt_at_index (am->macip_acls, acl_index);
@@ -2235,16 +2211,15 @@ vl_api_macip_acl_interface_get_t_handler (vl_api_macip_acl_interface_get_t *
 
   rmp = vl_msg_api_alloc (msg_size);
   clib_memset (rmp, 0, msg_size);
-  rmp->_vl_msg_id =
-    ntohs (VL_API_MACIP_ACL_INTERFACE_GET_REPLY + am->msg_id_base);
+  rmp->_vl_msg_id = VL_API_MACIP_ACL_INTERFACE_GET_REPLY + am->msg_id_base;
   rmp->context = mp->context;
-  rmp->count = htonl (count);
+  rmp->count = count;
   for (i = 0; i < count; i++)
     {
-      rmp->acls[i] = htonl (am->macip_acl_by_sw_if_index[i]);
+      rmp->acls[i] = am->macip_acl_by_sw_if_index[i];
     }
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -2259,16 +2234,15 @@ send_macip_acl_interface_list_details (acl_main_t * am,
 
   rmp = vl_msg_api_alloc (msg_size);
   clib_memset (rmp, 0, msg_size);
-  rmp->_vl_msg_id =
-    ntohs (VL_API_MACIP_ACL_INTERFACE_LIST_DETAILS + am->msg_id_base);
+  rmp->_vl_msg_id = VL_API_MACIP_ACL_INTERFACE_LIST_DETAILS + am->msg_id_base;
 
   /* fill in the message */
   rmp->context = context;
   rmp->count = 1;
-  rmp->sw_if_index = htonl (sw_if_index);
-  rmp->acls[0] = htonl (acl_index);
+  rmp->sw_if_index = sw_if_index;
+  rmp->acls[0] = acl_index;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -2277,7 +2251,7 @@ static void
 {
   vl_api_registration_t *reg;
   acl_main_t *am = &acl_main;
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
 
   reg = vl_api_client_index_to_registration (mp->client_index);
   if (!reg)
@@ -2317,7 +2291,7 @@ static void
   int rv = 0;
   int i;
   vnet_interface_main_t *im = &am->vnet_main->interface_main;
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   u16 *vec_in = 0, *vec_out = 0;
 
   if (pool_is_free_index (im->sw_interfaces, sw_if_index))
@@ -2327,14 +2301,14 @@ static void
       for (i = 0; i < mp->count; i++)
 	{
 	  if (i < mp->n_input)
-	    vec_add1 (vec_in, ntohs (mp->whitelist[i]));
+	    vec_add1 (vec_in, mp->whitelist[i]);
 	  else
-	    vec_add1 (vec_out, ntohs (mp->whitelist[i]));
+	    vec_add1 (vec_out, mp->whitelist[i]);
 	}
       rv = acl_set_etype_whitelists (am, sw_if_index, vec_in, vec_out);
     }
 
-  REPLY_MACRO (VL_API_ACL_INTERFACE_SET_ETYPE_WHITELIST_REPLY);
+  REPLY_MACRO_END (VL_API_ACL_INTERFACE_SET_ETYPE_WHITELIST_REPLY);
 }
 
 static void
@@ -2372,23 +2346,22 @@ send_acl_interface_etype_whitelist_details (acl_main_t * am,
 
   mp = vl_msg_api_alloc (msg_size);
   clib_memset (mp, 0, msg_size);
-  mp->_vl_msg_id =
-    ntohs (VL_API_ACL_INTERFACE_ETYPE_WHITELIST_DETAILS + am->msg_id_base);
+  mp->_vl_msg_id = VL_API_ACL_INTERFACE_ETYPE_WHITELIST_DETAILS + am->msg_id_base;
 
   /* fill in the message */
   mp->context = context;
-  mp->sw_if_index = htonl (sw_if_index);
+  mp->sw_if_index = sw_if_index;
   mp->count = count;
   mp->n_input = n_input;
   for (i = 0; i < n_input; i++)
     {
-      mp->whitelist[i] = htons (whitelist_in[i]);
+      mp->whitelist[i] = whitelist_in[i];
     }
   for (i = 0; i < n_output; i++)
     {
-      mp->whitelist[n_input + i] = htons (whitelist_out[i]);
+      mp->whitelist[n_input + i] = whitelist_out[i];
     }
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 
@@ -2416,7 +2389,7 @@ static void
     }
   else
     {
-      sw_if_index = ntohl (mp->sw_if_index);
+      sw_if_index = mp->sw_if_index;
       if (!pool_is_free_index (im->sw_interfaces, sw_if_index))
 	send_acl_interface_etype_whitelist_details (am, reg, sw_if_index,
 						    mp->context);
@@ -2437,7 +2410,7 @@ vl_api_acl_plugin_use_hash_lookup_set_t_handler (
     return;
 
   am->use_hash_acl_matching = mp->enable;
-  REPLY_MACRO (VL_API_ACL_PLUGIN_USE_HASH_LOOKUP_SET_REPLY);
+  REPLY_MACRO_END (VL_API_ACL_PLUGIN_USE_HASH_LOOKUP_SET_REPLY);
 }
 
 static void
@@ -2455,11 +2428,10 @@ vl_api_acl_plugin_use_hash_lookup_get_t_handler (
 
   rmp = vl_msg_api_alloc (msg_size);
   clib_memset (rmp, 0, msg_size);
-  rmp->_vl_msg_id =
-    ntohs (VL_API_ACL_PLUGIN_USE_HASH_LOOKUP_GET_REPLY + am->msg_id_base);
+  rmp->_vl_msg_id = VL_API_ACL_PLUGIN_USE_HASH_LOOKUP_GET_REPLY + am->msg_id_base;
   rmp->context = mp->context;
   rmp->enable = am->use_hash_acl_matching;
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -2912,26 +2884,26 @@ acl_set_aclplugin_acl_fn (vlib_main_t * vm,
       else if (unformat (line_input, "sport %d-%d", &port1, &port2))
 	{
 	  vec_validate_acl_rules (rules, rule_idx);
-	  rules[rule_idx].srcport_or_icmptype_first = htons (port1);
-	  rules[rule_idx].srcport_or_icmptype_last = htons (port2);
+	  rules[rule_idx].srcport_or_icmptype_first = port1;
+	  rules[rule_idx].srcport_or_icmptype_last = port2;
 	}
       else if (unformat (line_input, "sport %d", &port1))
 	{
 	  vec_validate_acl_rules (rules, rule_idx);
-	  rules[rule_idx].srcport_or_icmptype_first = htons (port1);
-	  rules[rule_idx].srcport_or_icmptype_last = htons (port1);
+	  rules[rule_idx].srcport_or_icmptype_first = port1;
+	  rules[rule_idx].srcport_or_icmptype_last = port1;
 	}
       else if (unformat (line_input, "dport %d-%d", &port1, &port2))
 	{
 	  vec_validate_acl_rules (rules, rule_idx);
-	  rules[rule_idx].dstport_or_icmpcode_first = htons (port1);
-	  rules[rule_idx].dstport_or_icmpcode_last = htons (port2);
+	  rules[rule_idx].dstport_or_icmpcode_first = port1;
+	  rules[rule_idx].dstport_or_icmpcode_last = port2;
 	}
       else if (unformat (line_input, "dport %d", &port1))
 	{
 	  vec_validate_acl_rules (rules, rule_idx);
-	  rules[rule_idx].dstport_or_icmpcode_first = htons (port1);
-	  rules[rule_idx].dstport_or_icmpcode_last = htons (port1);
+	  rules[rule_idx].dstport_or_icmpcode_first = port1;
+	  rules[rule_idx].dstport_or_icmpcode_last = port1;
 	}
       else if (unformat (line_input, "tcpflags %d %d", &tcpflags, &tcpmask))
 	{

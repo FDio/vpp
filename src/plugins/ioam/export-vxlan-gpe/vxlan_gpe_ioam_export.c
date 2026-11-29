@@ -97,7 +97,7 @@ static void vl_api_vxlan_gpe_ioam_export_enable_disable_t_handler
 					     (ip4_address_t *)
 					     mp->src_address);
 
-  REPLY_MACRO (VL_API_VXLAN_GPE_IOAM_EXPORT_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_VXLAN_GPE_IOAM_EXPORT_ENABLE_DISABLE_REPLY);
 }				/* API message handler */
 
 static clib_error_t *

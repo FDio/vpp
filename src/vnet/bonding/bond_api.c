@@ -30,14 +30,14 @@ vl_api_bond_delete_t_handler (vl_api_bond_delete_t * mp)
   vlib_main_t *vm = vlib_get_main ();
   int rv;
   vl_api_bond_delete_reply_t *rmp;
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   rv = bond_delete_if (vm, sw_if_index);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_BOND_DELETE_REPLY);
+  REPLY_MACRO_END (VL_API_BOND_DELETE_REPLY);
 }
 
 static void
@@ -49,7 +49,7 @@ vl_api_bond_create_t_handler (vl_api_bond_create_t * mp)
 
   clib_memset (ap, 0, sizeof (*ap));
 
-  ap->id = ntohl (mp->id);
+  ap->id = mp->id;
 
   if (mp->use_custom_mac)
     {
@@ -57,17 +57,14 @@ vl_api_bond_create_t_handler (vl_api_bond_create_t * mp)
       ap->hw_addr_set = 1;
     }
 
-  ap->mode = ntohl (mp->mode);
-  ap->lb = ntohl (mp->lb);
+  ap->mode = mp->mode;
+  ap->lb = mp->lb;
   ap->numa_only = mp->numa_only;
   bond_create_if (vm, ap);
 
   int rv = ap->rv;
 
-  REPLY_MACRO2(VL_API_BOND_CREATE_REPLY,
-  ({
-    rmp->sw_if_index = ntohl (ap->sw_if_index);
-  }));
+  REPLY_MACRO2_END (VL_API_BOND_CREATE_REPLY, ({ rmp->sw_if_index = ap->sw_if_index; }));
 }
 
 static void
@@ -79,7 +76,7 @@ vl_api_bond_create2_t_handler (vl_api_bond_create2_t * mp)
 
   clib_memset (ap, 0, sizeof (*ap));
 
-  ap->id = ntohl (mp->id);
+  ap->id = mp->id;
 
   if (mp->use_custom_mac)
     {
@@ -87,18 +84,15 @@ vl_api_bond_create2_t_handler (vl_api_bond_create2_t * mp)
       ap->hw_addr_set = 1;
     }
 
-  ap->mode = ntohl (mp->mode);
-  ap->lb = ntohl (mp->lb);
+  ap->mode = mp->mode;
+  ap->lb = mp->lb;
   ap->numa_only = mp->numa_only;
   ap->gso = mp->enable_gso;
   bond_create_if (vm, ap);
 
   int rv = ap->rv;
 
-  REPLY_MACRO2(VL_API_BOND_CREATE2_REPLY,
-  ({
-    rmp->sw_if_index = ntohl (ap->sw_if_index);
-  }));
+  REPLY_MACRO2_END (VL_API_BOND_CREATE2_REPLY, ({ rmp->sw_if_index = ap->sw_if_index; }));
 }
 
 static void
@@ -111,9 +105,9 @@ vl_api_bond_add_member_t_handler (vl_api_bond_add_member_t * mp)
 
   clib_memset (ap, 0, sizeof (*ap));
 
-  ap->group = ntohl (mp->bond_sw_if_index);
-  VALIDATE_SW_IF_INDEX (mp);
-  ap->member = ntohl (mp->sw_if_index);
+  ap->group = mp->bond_sw_if_index;
+  VALIDATE_SW_IF_INDEX_END (mp);
+  ap->member = mp->sw_if_index;
   ap->is_passive = mp->is_passive;
   ap->is_long_timeout = mp->is_long_timeout;
 
@@ -121,7 +115,7 @@ vl_api_bond_add_member_t_handler (vl_api_bond_add_member_t * mp)
   rv = ap->rv;
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_BOND_ADD_MEMBER_REPLY);
+  REPLY_MACRO_END (VL_API_BOND_ADD_MEMBER_REPLY);
 }
 
 static void
@@ -134,9 +128,9 @@ vl_api_bond_enslave_t_handler (vl_api_bond_enslave_t * mp)
 
   clib_memset (ap, 0, sizeof (*ap));
 
-  ap->group = ntohl (mp->bond_sw_if_index);
-  VALIDATE_SW_IF_INDEX (mp);
-  ap->member = ntohl (mp->sw_if_index);
+  ap->group = mp->bond_sw_if_index;
+  VALIDATE_SW_IF_INDEX_END (mp);
+  ap->member = mp->sw_if_index;
   ap->is_passive = mp->is_passive;
   ap->is_long_timeout = mp->is_long_timeout;
 
@@ -144,7 +138,7 @@ vl_api_bond_enslave_t_handler (vl_api_bond_enslave_t * mp)
   rv = ap->rv;
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_BOND_ENSLAVE_REPLY);
+  REPLY_MACRO_END (VL_API_BOND_ENSLAVE_REPLY);
 }
 
 static void
@@ -156,18 +150,18 @@ static void
   vl_api_sw_interface_set_bond_weight_reply_t *rmp;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   clib_memset (ap, 0, sizeof (*ap));
 
-  ap->sw_if_index = ntohl (mp->sw_if_index);
-  ap->weight = ntohl (mp->weight);
+  ap->sw_if_index = mp->sw_if_index;
+  ap->weight = mp->weight;
 
   bond_set_intf_weight (vm, ap);
   rv = ap->rv;
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_SW_INTERFACE_SET_BOND_WEIGHT_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_SET_BOND_WEIGHT_REPLY);
 }
 
 static void
@@ -178,16 +172,16 @@ vl_api_bond_detach_slave_t_handler (vl_api_bond_detach_slave_t * mp)
   bond_detach_member_args_t _a, *ap = &_a;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   clib_memset (ap, 0, sizeof (*ap));
 
-  ap->member = ntohl (mp->sw_if_index);
+  ap->member = mp->sw_if_index;
   bond_detach_member (vm, ap);
   rv = ap->rv;
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_BOND_DETACH_SLAVE_REPLY);
+  REPLY_MACRO_END (VL_API_BOND_DETACH_SLAVE_REPLY);
 }
 
 static void
@@ -198,16 +192,16 @@ vl_api_bond_detach_member_t_handler (vl_api_bond_detach_member_t * mp)
   bond_detach_member_args_t _a, *ap = &_a;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   clib_memset (ap, 0, sizeof (*ap));
 
-  ap->member = ntohl (mp->sw_if_index);
+  ap->member = mp->sw_if_index;
   bond_detach_member (vm, ap);
   rv = ap->rv;
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_BOND_DETACH_MEMBER_REPLY);
+  REPLY_MACRO_END (VL_API_BOND_DETACH_MEMBER_REPLY);
 }
 
 static void
@@ -220,21 +214,20 @@ bond_send_sw_interface_details (vpe_api_main_t * am,
 
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id =
-    htons (REPLY_MSG_ID_BASE + VL_API_SW_INTERFACE_BOND_DETAILS);
-  mp->sw_if_index = htonl (bond_if->sw_if_index);
-  mp->id = htonl (bond_if->id);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_SW_INTERFACE_BOND_DETAILS;
+  mp->sw_if_index = bond_if->sw_if_index;
+  mp->id = bond_if->id;
   clib_memcpy (mp->interface_name, bond_if->interface_name,
 	       MIN (ARRAY_LEN (mp->interface_name) - 1,
 		    strlen ((const char *) bond_if->interface_name)));
-  mp->mode = htonl (bond_if->mode);
-  mp->lb = htonl (bond_if->lb);
+  mp->mode = bond_if->mode;
+  mp->lb = bond_if->lb;
   mp->numa_only = bond_if->numa_only;
-  mp->active_slaves = htonl (bond_if->active_members);
-  mp->slaves = htonl (bond_if->members);
+  mp->active_slaves = bond_if->active_members;
+  mp->slaves = bond_if->members;
 
   mp->context = context;
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -272,21 +265,20 @@ bond_send_sw_bond_interface_details (vpe_api_main_t * am,
 
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id =
-    htons (REPLY_MSG_ID_BASE + VL_API_SW_BOND_INTERFACE_DETAILS);
-  mp->sw_if_index = htonl (bond_if->sw_if_index);
-  mp->id = htonl (bond_if->id);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_SW_BOND_INTERFACE_DETAILS;
+  mp->sw_if_index = bond_if->sw_if_index;
+  mp->id = bond_if->id;
   clib_memcpy (mp->interface_name, bond_if->interface_name,
 	       MIN (ARRAY_LEN (mp->interface_name) - 1,
 		    strlen ((const char *) bond_if->interface_name)));
-  mp->mode = htonl (bond_if->mode);
-  mp->lb = htonl (bond_if->lb);
+  mp->mode = bond_if->mode;
+  mp->lb = bond_if->lb;
   mp->numa_only = bond_if->numa_only;
-  mp->active_members = htonl (bond_if->active_members);
-  mp->members = htonl (bond_if->members);
+  mp->active_members = bond_if->active_members;
+  mp->members = bond_if->members;
 
   mp->context = context;
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -303,9 +295,9 @@ vl_api_sw_bond_interface_dump_t_handler (vl_api_sw_bond_interface_dump_t * mp)
   if (!reg)
     return;
 
-  filter_sw_if_index = htonl (mp->sw_if_index);
+  filter_sw_if_index = mp->sw_if_index;
   if (filter_sw_if_index != ~0)
-    VALIDATE_SW_IF_INDEX (mp);
+    VALIDATE_SW_IF_INDEX_END (mp);
 
   rv = bond_dump_ifs (&bondifs);
   if (rv)
@@ -332,19 +324,18 @@ bond_send_sw_member_interface_details (vpe_api_main_t * am,
 
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id =
-    htons (REPLY_MSG_ID_BASE + VL_API_SW_INTERFACE_SLAVE_DETAILS);
-  mp->sw_if_index = htonl (member_if->sw_if_index);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_SW_INTERFACE_SLAVE_DETAILS;
+  mp->sw_if_index = member_if->sw_if_index;
   clib_memcpy (mp->interface_name, member_if->interface_name,
 	       MIN (ARRAY_LEN (mp->interface_name) - 1,
 		    strlen ((const char *) member_if->interface_name)));
   mp->is_passive = member_if->is_passive;
   mp->is_long_timeout = member_if->is_long_timeout;
   mp->is_local_numa = member_if->is_local_numa;
-  mp->weight = htonl (member_if->weight);
+  mp->weight = member_if->weight;
 
   mp->context = context;
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -361,7 +352,7 @@ vl_api_sw_interface_slave_dump_t_handler (vl_api_sw_interface_slave_dump_t *
   if (!reg)
     return;
 
-  rv = bond_dump_member_ifs (&memberifs, ntohl (mp->sw_if_index));
+  rv = bond_dump_member_ifs (&memberifs, mp->sw_if_index);
   if (rv)
     return;
 
@@ -383,19 +374,18 @@ bond_send_member_interface_details (vpe_api_main_t * am,
 
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id =
-    htons (REPLY_MSG_ID_BASE + VL_API_SW_MEMBER_INTERFACE_DETAILS);
-  mp->sw_if_index = htonl (member_if->sw_if_index);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_SW_MEMBER_INTERFACE_DETAILS;
+  mp->sw_if_index = member_if->sw_if_index;
   clib_memcpy (mp->interface_name, member_if->interface_name,
 	       MIN (ARRAY_LEN (mp->interface_name) - 1,
 		    strlen ((const char *) member_if->interface_name)));
   mp->is_passive = member_if->is_passive;
   mp->is_long_timeout = member_if->is_long_timeout;
   mp->is_local_numa = member_if->is_local_numa;
-  mp->weight = htonl (member_if->weight);
+  mp->weight = member_if->weight;
 
   mp->context = context;
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -412,7 +402,7 @@ vl_api_sw_member_interface_dump_t_handler (vl_api_sw_member_interface_dump_t *
   if (!reg)
     return;
 
-  rv = bond_dump_member_ifs (&memberifs, ntohl (mp->sw_if_index));
+  rv = bond_dump_member_ifs (&memberifs, mp->sw_if_index);
   if (rv)
     return;
 

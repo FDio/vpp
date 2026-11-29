@@ -147,7 +147,7 @@ static void vl_api_ioam_cache_ip6_enable_disable_t_handler
   sr_localsid.as_u64[1] = 0;
   rv =
     ioam_cache_ip6_enable_disable (cm, &sr_localsid, (int) (mp->is_disable));
-  REPLY_MACRO (VL_API_IOAM_CACHE_IP6_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_IOAM_CACHE_IP6_ENABLE_DISABLE_REPLY);
 }
 
 static clib_error_t *

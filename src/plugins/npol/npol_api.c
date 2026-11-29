@@ -27,7 +27,7 @@ void
 npol_policy_rule_decode (const vl_api_npol_policy_item_t *in,
 			 npol_policy_rule_t *out)
 {
-  out->rule_id = clib_net_to_host_u32 (in->rule_id);
+  out->rule_id = in->rule_id;
   out->direction = in->is_inbound ? VLIB_RX : VLIB_TX;
 }
 
@@ -56,8 +56,8 @@ void
 npol_port_range_decode (const vl_api_npol_port_range_t *in,
 			npol_port_range_t *out)
 {
-  out->start = clib_net_to_host_u16 (in->start);
-  out->end = clib_net_to_host_u16 (in->end);
+  out->start = in->start;
+  out->end = in->end;
 }
 
 int
@@ -78,7 +78,10 @@ npol_rule_entry_decode (const vl_api_npol_rule_entry_t *in,
       npol_port_range_decode (&in->data.port_range, &out->data.port_range);
       return 0;
     case NPOL_PORT_IP_SET:
+      out->data.set_id = in->data.set_id.set_id;
+      return 0;
     case NPOL_IP_SET:
+      /* the union has no case for it, so the id is not converted */
       out->data.set_id = clib_net_to_host_u32 (in->data.set_id.set_id);
       return 0;
     default:
@@ -92,7 +95,7 @@ npol_rule_filter_decode (const vl_api_npol_rule_filter_t *in,
 {
   out->type = (npol_rule_filter_type_t) in->type;
   out->should_match = in->should_match;
-  out->value = clib_net_to_host_u32 (in->value);
+  out->value = in->value;
 }
 
 static void
@@ -109,12 +112,12 @@ vl_api_npol_get_version_t_handler (vl_api_npol_get_version_t *mp)
 
   rmp = vl_msg_api_alloc (msg_size);
   clib_memset (rmp, 0, msg_size);
-  rmp->_vl_msg_id = ntohs (VL_API_NPOL_GET_VERSION_REPLY + cpm->msg_id_base);
+  rmp->_vl_msg_id = VL_API_NPOL_GET_VERSION_REPLY + cpm->msg_id_base;
   rmp->context = mp->context;
-  rmp->major = htonl (NPOL_VERSION_MAJOR);
-  rmp->minor = htonl (NPOL_VERSION_MINOR);
+  rmp->major = NPOL_VERSION_MAJOR;
+  rmp->minor = NPOL_VERSION_MINOR;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 /* NAME: ipset_create */
@@ -128,8 +131,7 @@ vl_api_npol_ipset_create_t_handler (vl_api_npol_ipset_create_t *mp)
 
   id = npol_ipset_create ((npol_ipset_type_t) mp->type);
 
-  REPLY_MACRO2 (VL_API_NPOL_IPSET_CREATE_REPLY,
-		({ rmp->set_id = clib_host_to_net_u32 (id); }));
+  REPLY_MACRO2_END (VL_API_NPOL_IPSET_CREATE_REPLY, ({ rmp->set_id = id; }));
 }
 
 /* NAME: ipset_add_del_members */
@@ -143,8 +145,8 @@ vl_api_npol_ipset_add_del_members_t_handler (
   npol_ipset_type_t type;
   int rv = 0;
 
-  set_id = clib_net_to_host_u32 (mp->set_id);
-  n_members = clib_net_to_host_u32 (mp->len);
+  set_id = mp->set_id;
+  n_members = mp->len;
 
   rv = npol_ipset_get_type (set_id, &type);
   if (rv)
@@ -165,7 +167,7 @@ vl_api_npol_ipset_add_del_members_t_handler (
     }
 
 done:
-  REPLY_MACRO (VL_API_NPOL_IPSET_ADD_DEL_MEMBERS_REPLY);
+  REPLY_MACRO_END (VL_API_NPOL_IPSET_ADD_DEL_MEMBERS_REPLY);
 }
 
 /* NAME: ipset_delete */
@@ -177,10 +179,10 @@ vl_api_npol_ipset_delete_t_handler (vl_api_npol_ipset_delete_t *mp)
   u32 set_id;
   int rv;
 
-  set_id = clib_net_to_host_u32 (mp->set_id);
+  set_id = mp->set_id;
   rv = npol_ipset_delete (set_id);
 
-  REPLY_MACRO (VL_API_NPOL_IPSET_DELETE_REPLY);
+  REPLY_MACRO_END (VL_API_NPOL_IPSET_DELETE_REPLY);
 }
 
 static int
@@ -201,7 +203,7 @@ vl_api_npol_rule_update_create_handler (u32 *id, vl_api_npol_rule_t *rule)
       npol_rule_filter_decode (&rule->filters[i], filter);
     }
 
-  n_matches = clib_net_to_host_u32 (rule->num_entries);
+  n_matches = rule->num_entries;
   for (i = 0; i < n_matches; i++)
     {
       vec_add2 (entries, entry, 1);
@@ -228,8 +230,7 @@ vl_api_npol_rule_create_t_handler (vl_api_npol_rule_create_t *mp)
 
   rv = vl_api_npol_rule_update_create_handler (&id, &mp->rule);
 
-  REPLY_MACRO2 (VL_API_NPOL_RULE_CREATE_REPLY,
-		({ rmp->rule_id = clib_host_to_net_u32 (id); }));
+  REPLY_MACRO2_END (VL_API_NPOL_RULE_CREATE_REPLY, ({ rmp->rule_id = id; }));
 }
 
 /* NAME: rule_update */
@@ -241,10 +242,10 @@ vl_api_npol_rule_update_t_handler (vl_api_npol_rule_update_t *mp)
   u32 id;
   int rv;
 
-  id = clib_net_to_host_u32 (mp->rule_id);
+  id = mp->rule_id;
   rv = vl_api_npol_rule_update_create_handler (&id, &mp->rule);
 
-  REPLY_MACRO (VL_API_NPOL_RULE_UPDATE_REPLY);
+  REPLY_MACRO_END (VL_API_NPOL_RULE_UPDATE_REPLY);
 }
 
 /* NAME: rule_delete */
@@ -256,10 +257,10 @@ vl_api_npol_rule_delete_t_handler (vl_api_npol_rule_delete_t *mp)
   u32 id;
   int rv;
 
-  id = clib_net_to_host_u32 (mp->rule_id);
+  id = mp->rule_id;
   rv = npol_rule_delete (id);
 
-  REPLY_MACRO (VL_API_NPOL_RULE_DELETE_REPLY);
+  REPLY_MACRO_END (VL_API_NPOL_RULE_DELETE_REPLY);
 }
 
 static int
@@ -290,11 +291,10 @@ vl_api_npol_policy_create_t_handler (vl_api_npol_policy_create_t *mp)
   u32 id = NPOL_INVALID_INDEX, n_rules;
   int rv;
 
-  n_rules = clib_net_to_host_u32 (mp->num_items);
+  n_rules = mp->num_items;
   rv = vl_api_npol_policy_update_create_handler (&id, n_rules, mp->rules);
 
-  REPLY_MACRO2 (VL_API_NPOL_POLICY_CREATE_REPLY,
-		({ rmp->policy_id = clib_host_to_net_u32 (id); }));
+  REPLY_MACRO2_END (VL_API_NPOL_POLICY_CREATE_REPLY, ({ rmp->policy_id = id; }));
 }
 
 /* NAME: policy_update */
@@ -306,11 +306,11 @@ vl_api_npol_policy_update_t_handler (vl_api_npol_policy_update_t *mp)
   u32 id, n_rules;
   int rv;
 
-  id = clib_net_to_host_u32 (mp->policy_id);
-  n_rules = clib_net_to_host_u32 (mp->num_items);
+  id = mp->policy_id;
+  n_rules = mp->num_items;
   rv = vl_api_npol_policy_update_create_handler (&id, n_rules, mp->rules);
 
-  REPLY_MACRO (VL_API_NPOL_POLICY_UPDATE_REPLY);
+  REPLY_MACRO_END (VL_API_NPOL_POLICY_UPDATE_REPLY);
 }
 
 /* NAME: policy_delete */
@@ -322,10 +322,10 @@ vl_api_npol_policy_delete_t_handler (vl_api_npol_policy_delete_t *mp)
   u32 id;
   int rv = 0;
 
-  id = clib_net_to_host_u32 (mp->policy_id);
+  id = mp->policy_id;
   rv = npol_policy_delete (id);
 
-  REPLY_MACRO (VL_API_NPOL_POLICY_DELETE_REPLY);
+  REPLY_MACRO_END (VL_API_NPOL_POLICY_DELETE_REPLY);
 }
 
 static void
@@ -335,9 +335,9 @@ npol_interface_config_decode (const vl_api_npol_configure_policies_t *in,
   u32 num_rx_policies, num_tx_policies, total_ids, num_profiles;
   int i = 0;
 
-  num_rx_policies = clib_net_to_host_u32 (in->num_rx_policies);
-  num_tx_policies = clib_net_to_host_u32 (in->num_tx_policies);
-  total_ids = clib_net_to_host_u32 (in->total_ids);
+  num_rx_policies = in->num_rx_policies;
+  num_tx_policies = in->num_tx_policies;
+  total_ids = in->total_ids;
   num_profiles = total_ids - num_rx_policies - num_tx_policies;
 
   out->invert_rx_tx = in->invert_rx_tx;
@@ -347,15 +347,13 @@ npol_interface_config_decode (const vl_api_npol_configure_policies_t *in,
   out->profile_default_tx = in->profile_default_tx;
   vec_resize (out->rx_policies, num_rx_policies);
   for (i = 0; i < num_rx_policies; i++)
-    out->rx_policies[i] = clib_net_to_host_u32 (in->policy_ids[i]);
+    out->rx_policies[i] = in->policy_ids[i];
   vec_resize (out->tx_policies, num_tx_policies);
   for (i = 0; i < num_tx_policies; i++)
-    out->tx_policies[i] =
-      clib_net_to_host_u32 (in->policy_ids[num_rx_policies + i]);
+    out->tx_policies[i] = in->policy_ids[num_rx_policies + i];
   vec_resize (out->profiles, num_profiles);
   for (i = 0; i < num_profiles; i++)
-    out->profiles[i] = clib_net_to_host_u32 (
-      in->policy_ids[num_rx_policies + num_tx_policies + i]);
+    out->profiles[i] = in->policy_ids[num_rx_policies + num_tx_policies + i];
 }
 
 /* NAME: configure_policies */
@@ -368,12 +366,12 @@ vl_api_npol_configure_policies_t_handler (vl_api_npol_configure_policies_t *mp)
   u32 sw_if_index;
   int rv = -1;
 
-  sw_if_index = clib_net_to_host_u32 (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
   npol_interface_config_decode (mp, conf);
 
   rv = npol_configure_policies (sw_if_index, conf);
 
-  REPLY_MACRO (VL_API_NPOL_CONFIGURE_POLICIES_REPLY);
+  REPLY_MACRO_END (VL_API_NPOL_CONFIGURE_POLICIES_REPLY);
 }
 
 /* Set up the API message handling tables */

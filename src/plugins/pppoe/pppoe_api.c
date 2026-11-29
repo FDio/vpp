@@ -34,7 +34,7 @@ static void vl_api_pppoe_add_del_session_t_handler
   ip4_main_t *im = &ip4_main;
   pppoe_main_t *pem = &pppoe_main;
 
-  uword *p = hash_get (im->fib_index_by_table_id, ntohl (mp->decap_vrf_id));
+  uword *p = hash_get (im->fib_index_by_table_id, mp->decap_vrf_id);
   if (!p)
     {
       rv = VNET_API_ERROR_NO_SUCH_INNER_FIB;
@@ -45,7 +45,7 @@ static void vl_api_pppoe_add_del_session_t_handler
   vnet_pppoe_add_del_session_args_t a = {
     .is_add = mp->is_add,
     .decap_fib_index = decap_fib_index,
-    .session_id = ntohs (mp->session_id),
+    .session_id = mp->session_id,
   };
   ip_address_decode (&mp->client_ip, &a.client_ip);
   clib_memcpy (a.client_mac, mp->client_mac, 6);
@@ -53,10 +53,7 @@ static void vl_api_pppoe_add_del_session_t_handler
   rv = vnet_pppoe_add_del_session (&a, &sw_if_index);
 
 out:
-  REPLY_MACRO2(VL_API_PPPOE_ADD_DEL_SESSION_REPLY,
-  ({
-    rmp->sw_if_index = ntohl (sw_if_index);
-  }));
+  REPLY_MACRO2_END (VL_API_PPPOE_ADD_DEL_SESSION_REPLY, ({ rmp->sw_if_index = sw_if_index; }));
 }
 
 static void send_pppoe_session_details
@@ -69,26 +66,26 @@ static void send_pppoe_session_details
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (VL_API_PPPOE_SESSION_DETAILS);
+  rmp->_vl_msg_id = VL_API_PPPOE_SESSION_DETAILS;
   ip_address_encode (&t->client_ip, is_ipv6 ? IP46_TYPE_IP6 : IP46_TYPE_IP4,
 		     &rmp->client_ip);
 
   if (is_ipv6)
     {
-      rmp->decap_vrf_id = htonl (im6->fibs[t->decap_fib_index].ft_table_id);
+      rmp->decap_vrf_id = im6->fibs[t->decap_fib_index].ft_table_id;
     }
   else
     {
-      rmp->decap_vrf_id = htonl (im4->fibs[t->decap_fib_index].ft_table_id);
+      rmp->decap_vrf_id = im4->fibs[t->decap_fib_index].ft_table_id;
     }
-  rmp->session_id = htons (t->session_id);
-  rmp->encap_if_index = htonl (t->encap_if_index);
+  rmp->session_id = t->session_id;
+  rmp->encap_if_index = t->encap_if_index;
   clib_memcpy (rmp->local_mac, t->local_mac, 6);
   clib_memcpy (rmp->client_mac, t->client_mac, 6);
-  rmp->sw_if_index = htonl (t->sw_if_index);
+  rmp->sw_if_index = t->sw_if_index;
   rmp->context = context;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -103,7 +100,7 @@ vl_api_pppoe_session_dump_t_handler (vl_api_pppoe_session_dump_t * mp)
   if (!reg)
     return;
 
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
 
   if (~0 == sw_if_index)
     {
@@ -131,9 +128,9 @@ vl_api_pppoe_add_del_cp_t_handler (vl_api_pppoe_add_del_cp_t * mp)
   i32 rv = 0;
   pppoe_main_t *pem = &pppoe_main;
 
-  rv = pppoe_add_del_cp (ntohl (mp->sw_if_index), mp->is_add);
+  rv = pppoe_add_del_cp (mp->sw_if_index, mp->is_add);
 
-  REPLY_MACRO(VL_API_PPPOE_ADD_DEL_CP_REPLY);
+  REPLY_MACRO_END (VL_API_PPPOE_ADD_DEL_CP_REPLY);
 }
 
 #include <pppoe/pppoe.api.c>

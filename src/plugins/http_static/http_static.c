@@ -110,12 +110,11 @@ vl_api_http_static_enable_v4_t_handler (vl_api_http_static_enable_v4_t *mp)
   mp->www_root[ARRAY_LEN (mp->www_root) - 1] = 0;
 
   rv = hss_enable_api (
-    ntohl (mp->fifo_size), ntohl (mp->cache_size_limit),
-    ntohl (mp->prealloc_fifos), ntohl (mp->private_segment_size), mp->www_root,
-    mp->uri, ntohl (mp->max_age), ntohl (mp->keepalive_timeout),
-    ntohl (mp->max_body_size), HSS_DEFAULT_RX_BUFFER_THRESH);
+    mp->fifo_size, mp->cache_size_limit, mp->prealloc_fifos, mp->private_segment_size, mp->www_root,
+    mp->uri, mp->max_age, mp->keepalive_timeout,
+    ntohl ((u32) clib_host_to_net_u64 (mp->max_body_size)), HSS_DEFAULT_RX_BUFFER_THRESH);
 
-  REPLY_MACRO (VL_API_HTTP_STATIC_ENABLE_V4_REPLY);
+  REPLY_MACRO_END (VL_API_HTTP_STATIC_ENABLE_V4_REPLY);
 }
 
 /* API message handler */
@@ -129,13 +128,12 @@ vl_api_http_static_enable_v5_t_handler (vl_api_http_static_enable_v5_t *mp)
   mp->uri[ARRAY_LEN (mp->uri) - 1] = 0;
   mp->www_root[ARRAY_LEN (mp->www_root) - 1] = 0;
 
-  rv = hss_enable_api (ntohl (mp->fifo_size), ntohl (mp->cache_size_limit),
-		       ntohl (mp->prealloc_fifos),
-		       ntohl (mp->private_segment_size), mp->www_root, mp->uri,
-		       ntohl (mp->max_age), ntohl (mp->keepalive_timeout),
-		       ntohl (mp->max_body_size), ntohl (mp->rx_buff_thresh));
+  rv = hss_enable_api (mp->fifo_size, mp->cache_size_limit, mp->prealloc_fifos,
+		       mp->private_segment_size, mp->www_root, mp->uri, mp->max_age,
+		       mp->keepalive_timeout,
+		       ntohl ((u32) clib_host_to_net_u64 (mp->max_body_size)), mp->rx_buff_thresh);
 
-  REPLY_MACRO (VL_API_HTTP_STATIC_ENABLE_V5_REPLY);
+  REPLY_MACRO_END (VL_API_HTTP_STATIC_ENABLE_V5_REPLY);
 }
 
 static void
@@ -147,7 +145,7 @@ vl_api_http_static_disable_t_handler (vl_api_http_static_disable_t *mp)
 
   rv = hss_destroy (hsm->vlib_main);
 
-  REPLY_MACRO (VL_API_HTTP_STATIC_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_HTTP_STATIC_DISABLE_REPLY);
 }
 
 static void
@@ -170,7 +168,7 @@ vl_api_http_static_get_t_handler (vl_api_http_static_get_t *mp)
      read past the end of the vector without this NULL termination. */
   vec_add1 (addr, 0);
 
-  REPLY_MACRO2 (VL_API_HTTP_STATIC_GET_REPLY, {
+  REPLY_MACRO2_END (VL_API_HTTP_STATIC_GET_REPLY, {
     if (pool_elts (hsm->listeners) == 0)
       {
 	rmp->fifo_size = 0;
@@ -184,17 +182,19 @@ vl_api_http_static_get_t_handler (vl_api_http_static_get_t *mp)
       }
     else
       {
-	rmp->fifo_size = htonl (hsm->fifo_size);
-	rmp->cache_size_limit = htonl (hsm->default_listener.cache.cache_limit);
+	rmp->fifo_size = hsm->fifo_size;
+	rmp->cache_size_limit = hsm->default_listener.cache.cache_limit;
 	strncpy ((char *) rmp->www_root, (const char *) hsm->default_listener.www_root,
 		 sizeof (rmp->www_root) - 1);
 	snprintf ((char *) rmp->uri, sizeof (rmp->uri), "%s://%s:%d",
 		  tp_vfts[hsm->default_listener.sep.transport_proto].transport_options.name, addr,
 		  ntohs (hsm->default_listener.sep.port));
-	rmp->max_age = htonl (hsm->default_listener.max_age);
-	rmp->keepalive_timeout = htonl (hsm->default_listener.keepalive_timeout);
-	rmp->max_body_size = htonl (hsm->default_listener.max_req_body_size);
-	rmp->rx_buff_thresh = htonl (hsm->default_listener.rx_buff_thresh);
+	rmp->max_age = hsm->default_listener.max_age;
+	rmp->keepalive_timeout = hsm->default_listener.keepalive_timeout;
+	/* the same bytes as with the swap of the wrong width */
+	rmp->max_body_size =
+	  clib_net_to_host_u64 ((u64) htonl (hsm->default_listener.max_req_body_size));
+	rmp->rx_buff_thresh = hsm->default_listener.rx_buff_thresh;
       }
   });
 

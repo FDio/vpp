@@ -294,7 +294,7 @@ void
 ip_mprefix_encode (const mfib_prefix_t * in, vl_api_mprefix_t * out)
 {
   out->af = (FIB_PROTOCOL_IP6 == in->fp_proto ? ADDRESS_IP6 : ADDRESS_IP4);
-  out->grp_address_length = clib_host_to_net_u16 (in->fp_len);
+  out->grp_address_length = in->fp_len;
 
   ip_address_union_encode (&in->fp_grp_addr, out->af, &out->grp_address);
   ip_address_union_encode (&in->fp_src_addr, out->af, &out->src_address);
@@ -305,7 +305,7 @@ ip_mprefix_decode (const vl_api_mprefix_t * in, mfib_prefix_t * out)
 {
   out->fp_proto = (ADDRESS_IP6 == in->af ?
 		   FIB_PROTOCOL_IP6 : FIB_PROTOCOL_IP4);
-  out->fp_len = clib_net_to_host_u16 (in->grp_address_length);
+  out->fp_len = in->grp_address_length;
   out->___fp___pad = 0;
 
   ip_address_union_decode (&in->grp_address, in->af, &out->fp_grp_addr);

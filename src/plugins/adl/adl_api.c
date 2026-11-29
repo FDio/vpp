@@ -43,10 +43,10 @@ static void vl_api_adl_interface_enable_disable_t_handler
   adl_main_t *am = &adl_main;
   vl_api_adl_interface_enable_disable_reply_t *rmp;
   int rv;
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   int enable_disable;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   enable_disable = (int) mp->enable_disable;
 
@@ -54,7 +54,7 @@ static void vl_api_adl_interface_enable_disable_t_handler
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_ADL_INTERFACE_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_ADL_INTERFACE_ENABLE_DISABLE_REPLY);
 }
 
 /*
@@ -73,22 +73,22 @@ static void vl_api_adl_allowlist_enable_disable_t_handler
   adl_main_t *am = &adl_main;
   vl_api_adl_allowlist_enable_disable_reply_t *rmp;
   adl_allowlist_enable_disable_args_t _a, *a = &_a;
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   int rv;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   a->sw_if_index = sw_if_index;
   a->ip4 = mp->ip4;
   a->ip6 = mp->ip6;
   a->default_adl = mp->default_adl;
-  a->fib_id = ntohl (mp->fib_id);
+  a->fib_id = mp->fib_id;
 
   rv = adl_allowlist_enable_disable (a);
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_ADL_ALLOWLIST_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_ADL_ALLOWLIST_ENABLE_DISABLE_REPLY);
 }
 
 #include <adl/adl.api.c>

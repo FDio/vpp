@@ -139,20 +139,22 @@ vl_api_rdma_create_v3_t_handler (vl_api_rdma_create_v3_t *mp)
 
   args.ifname = mp->host_if;
   args.name = mp->name;
-  args.rxq_num = ntohs (mp->rxq_num);
-  args.rxq_size = ntohs (mp->rxq_size);
-  args.txq_size = ntohs (mp->txq_size);
-  args.mode = rdma_api_mode (mp->mode);
+  args.rxq_num = mp->rxq_num;
+  args.rxq_size = mp->rxq_size;
+  args.txq_size = mp->txq_size;
+  /* the wire has host byte order here */
+  args.mode = rdma_api_mode (htonl (mp->mode));
   args.disable_striding_rq = 0;
   args.no_multi_seg = mp->no_multi_seg;
-  args.max_pktlen = ntohs (mp->max_pktlen);
-  args.rss4 = rdma_api_rss4 (mp->rss4);
-  args.rss6 = rdma_api_rss6 (mp->rss6);
+  args.max_pktlen = mp->max_pktlen;
+  /* the wire has host byte order here */
+  args.rss4 = rdma_api_rss4 (htonl (mp->rss4));
+  /* the wire has host byte order here */
+  args.rss6 = rdma_api_rss6 (htonl (mp->rss6));
   rdma_create_if (vm, &args);
   rv = args.rv;
 
-  REPLY_MACRO2 (VL_API_RDMA_CREATE_V3_REPLY,
-		({ rmp->sw_if_index = ntohl (args.sw_if_index); }));
+  REPLY_MACRO2_END (VL_API_RDMA_CREATE_V3_REPLY, ({ rmp->sw_if_index = args.sw_if_index; }));
 }
 
 static void
@@ -168,18 +170,18 @@ vl_api_rdma_create_v2_t_handler (vl_api_rdma_create_v2_t * mp)
 
   args.ifname = mp->host_if;
   args.name = mp->name;
-  args.rxq_num = ntohs (mp->rxq_num);
-  args.rxq_size = ntohs (mp->rxq_size);
-  args.txq_size = ntohs (mp->txq_size);
-  args.mode = rdma_api_mode (mp->mode);
+  args.rxq_num = mp->rxq_num;
+  args.rxq_size = mp->rxq_size;
+  args.txq_size = mp->txq_size;
+  /* the wire has host byte order here */
+  args.mode = rdma_api_mode (htonl (mp->mode));
   args.disable_striding_rq = 0;
   args.no_multi_seg = mp->no_multi_seg;
-  args.max_pktlen = ntohs (mp->max_pktlen);
+  args.max_pktlen = mp->max_pktlen;
   rdma_create_if (vm, &args);
   rv = args.rv;
 
-  REPLY_MACRO2 (VL_API_RDMA_CREATE_V2_REPLY,
-		({ rmp->sw_if_index = ntohl (args.sw_if_index); }));
+  REPLY_MACRO2_END (VL_API_RDMA_CREATE_V2_REPLY, ({ rmp->sw_if_index = args.sw_if_index; }));
 }
 
 static void
@@ -195,10 +197,11 @@ vl_api_rdma_create_t_handler (vl_api_rdma_create_t * mp)
 
   args.ifname = mp->host_if;
   args.name = mp->name;
-  args.rxq_num = ntohs (mp->rxq_num);
-  args.rxq_size = ntohs (mp->rxq_size);
-  args.txq_size = ntohs (mp->txq_size);
-  args.mode = rdma_api_mode (mp->mode);
+  args.rxq_num = mp->rxq_num;
+  args.rxq_size = mp->rxq_size;
+  args.txq_size = mp->txq_size;
+  /* the wire has host byte order here */
+  args.mode = rdma_api_mode (htonl (mp->mode));
   args.disable_striding_rq = 0;
   args.no_multi_seg = 1;
   args.max_pktlen = 0;
@@ -206,8 +209,7 @@ vl_api_rdma_create_t_handler (vl_api_rdma_create_t * mp)
   rdma_create_if (vm, &args);
   rv = args.rv;
 
-  REPLY_MACRO2 (VL_API_RDMA_CREATE_REPLY,
-		({ rmp->sw_if_index = ntohl (args.sw_if_index); }));
+  REPLY_MACRO2_END (VL_API_RDMA_CREATE_REPLY, ({ rmp->sw_if_index = args.sw_if_index; }));
 }
 
 static void
@@ -221,9 +223,7 @@ vl_api_rdma_delete_t_handler (vl_api_rdma_delete_t * mp)
   vnet_hw_interface_t *hw;
   int rv = 0;
 
-  hw =
-    vnet_get_sup_hw_interface_api_visible_or_null (vnm,
-						   htonl (mp->sw_if_index));
+  hw = vnet_get_sup_hw_interface_api_visible_or_null (vnm, mp->sw_if_index);
   if (hw == NULL || rdma_device_class.index != hw->dev_class_index)
     {
       rv = VNET_API_ERROR_INVALID_INTERFACE;
@@ -235,7 +235,7 @@ vl_api_rdma_delete_t_handler (vl_api_rdma_delete_t * mp)
   rdma_delete_if (vm, rd);
 
 reply:
-  REPLY_MACRO (VL_API_RDMA_DELETE_REPLY);
+  REPLY_MACRO_END (VL_API_RDMA_DELETE_REPLY);
 }
 
 /* set tup the API message handling tables */

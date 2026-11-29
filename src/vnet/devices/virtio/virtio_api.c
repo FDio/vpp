@@ -46,7 +46,7 @@ vl_api_virtio_pci_create_t_handler (vl_api_virtio_pci_create_t * mp)
   else
     ap->checksum_offload_enabled = 0;
 
-  ap->features = clib_net_to_host_u64 (mp->features);
+  ap->features = mp->features;
 
   virtio_pci_create_if (vm, ap);
 
@@ -55,12 +55,12 @@ vl_api_virtio_pci_create_t_handler (vl_api_virtio_pci_create_t * mp)
     return;;
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
-  rmp->_vl_msg_id = htons (REPLY_MSG_ID_BASE + VL_API_VIRTIO_PCI_CREATE_REPLY);
+  rmp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_VIRTIO_PCI_CREATE_REPLY;
   rmp->context = mp->context;
-  rmp->retval = htonl (ap->rv);
-  rmp->sw_if_index = htonl (ap->sw_if_index);
+  rmp->retval = ap->rv;
+  rmp->sw_if_index = ap->sw_if_index;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -100,8 +100,8 @@ vl_api_virtio_pci_create_v2_t_handler (vl_api_virtio_pci_create_v2_t * mp)
   STATIC_ASSERT (((int) VIRTIO_API_FLAG_RSS == (int) VIRTIO_FLAG_RSS),
 		 "virtio rss api flag mismatch");
 
-  ap->virtio_flags = clib_net_to_host_u32 (mp->virtio_flags);
-  ap->features = clib_net_to_host_u64 (mp->features);
+  ap->virtio_flags = mp->virtio_flags;
+  ap->features = mp->features;
 
   if (ap->virtio_flags & VIRTIO_API_FLAG_GSO)
     ap->gso_enabled = 1;
@@ -117,13 +117,12 @@ vl_api_virtio_pci_create_v2_t_handler (vl_api_virtio_pci_create_v2_t * mp)
     return;;
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
-  rmp->_vl_msg_id =
-    htons (REPLY_MSG_ID_BASE + VL_API_VIRTIO_PCI_CREATE_V2_REPLY);
+  rmp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_VIRTIO_PCI_CREATE_V2_REPLY;
   rmp->context = mp->context;
-  rmp->retval = htonl (ap->rv);
-  rmp->sw_if_index = htonl (ap->sw_if_index);
+  rmp->retval = ap->rv;
+  rmp->sw_if_index = ap->sw_if_index;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -138,9 +137,7 @@ vl_api_virtio_pci_delete_t_handler (vl_api_virtio_pci_delete_t * mp)
   vl_api_virtio_pci_delete_reply_t *rmp;
   vl_api_registration_t *reg;
 
-  hw =
-    vnet_get_sup_hw_interface_api_visible_or_null (vnm,
-						   htonl (mp->sw_if_index));
+  hw = vnet_get_sup_hw_interface_api_visible_or_null (vnm, mp->sw_if_index);
   if (hw == NULL || virtio_device_class.index != hw->dev_class_index)
     {
       rv = VNET_API_ERROR_INVALID_SW_IF_INDEX;
@@ -157,11 +154,11 @@ reply:
     return;
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
-  rmp->_vl_msg_id = htons (REPLY_MSG_ID_BASE + VL_API_VIRTIO_PCI_DELETE_REPLY);
+  rmp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_VIRTIO_PCI_DELETE_REPLY;
   rmp->context = mp->context;
-  rmp->retval = htonl (rv);
+  rmp->retval = rv;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -174,20 +171,19 @@ virtio_pci_send_sw_interface_details (vpe_api_main_t * am,
 
   clib_memset (mp, 0, sizeof (*mp));
 
-  mp->_vl_msg_id =
-    htons (REPLY_MSG_ID_BASE + VL_API_SW_INTERFACE_VIRTIO_PCI_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_SW_INTERFACE_VIRTIO_PCI_DETAILS;
   pci_address_encode ((vlib_pci_addr_t *) & vif->pci_addr.as_u32,
 		      &mp->pci_addr);
-  mp->sw_if_index = htonl (vif->sw_if_index);
+  mp->sw_if_index = vif->sw_if_index;
   vnet_virtio_vring_t *vring = vec_elt_at_index (vif->rxq_vrings, 0);
-  mp->rx_ring_sz = htons (vring->queue_size);
+  mp->rx_ring_sz = vring->queue_size;
   vring = vec_elt_at_index (vif->txq_vrings, 0);
-  mp->tx_ring_sz = htons (vring->queue_size);
+  mp->tx_ring_sz = vring->queue_size;
   clib_memcpy (mp->mac_addr, vif->mac_addr, 6);
-  mp->features = clib_host_to_net_u64 (vif->features);
+  mp->features = vif->features;
 
   mp->context = context;
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void

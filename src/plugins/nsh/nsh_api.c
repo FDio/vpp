@@ -69,22 +69,22 @@ static void send_nsh_entry_details
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
 
-  rmp->_vl_msg_id = ntohs ((VL_API_NSH_ENTRY_DETAILS) + nm->msg_id_base);
+  rmp->_vl_msg_id = (VL_API_NSH_ENTRY_DETAILS) + nm->msg_id_base;
   rmp->ver_o_c = t->nsh_base.ver_o_c;
   rmp->ttl = (t->nsh_base.ver_o_c & NSH_TTL_H4_MASK) << 2 |
     (t->nsh_base.length & NSH_TTL_L2_MASK) >> 6;
   rmp->length = t->nsh_base.length & NSH_LEN_MASK;
   rmp->md_type = t->nsh_base.md_type;
   rmp->next_protocol = t->nsh_base.next_protocol;
-  rmp->nsp_nsi = htonl (t->nsh_base.nsp_nsi);
+  rmp->nsp_nsi = t->nsh_base.nsp_nsi;
 
   if (t->nsh_base.md_type == 1)
     {
       rmp->tlv_length = 4;
-      rmp->c1 = htonl (t->md.md1_data.c1);
-      rmp->c2 = htonl (t->md.md1_data.c2);
-      rmp->c3 = htonl (t->md.md1_data.c3);
-      rmp->c4 = htonl (t->md.md1_data.c4);
+      rmp->c1 = t->md.md1_data.c1;
+      rmp->c2 = t->md.md1_data.c2;
+      rmp->c3 = t->md.md1_data.c3;
+      rmp->c4 = t->md.md1_data.c4;
     }
   else if (t->nsh_base.md_type == 2)
     {
@@ -94,7 +94,7 @@ static void send_nsh_entry_details
 
   rmp->context = context;
 
-  vl_api_send_msg (rp, (u8 *) rmp);
+  vl_api_send_msg_end (rp, rmp);
 }
 
 static void send_nsh_map_details
@@ -106,17 +106,17 @@ static void send_nsh_map_details
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
 
-  rmp->_vl_msg_id = ntohs ((VL_API_NSH_MAP_DETAILS) + nm->msg_id_base);
-  rmp->nsp_nsi = htonl (t->nsp_nsi);
-  rmp->mapped_nsp_nsi = htonl (t->mapped_nsp_nsi);
-  rmp->nsh_action = htonl (t->nsh_action);
-  rmp->sw_if_index = htonl (t->sw_if_index);
-  rmp->rx_sw_if_index = htonl (t->rx_sw_if_index);
-  rmp->next_node = htonl (t->next_node);
+  rmp->_vl_msg_id = (VL_API_NSH_MAP_DETAILS) + nm->msg_id_base;
+  rmp->nsp_nsi = t->nsp_nsi;
+  rmp->mapped_nsp_nsi = t->mapped_nsp_nsi;
+  rmp->nsh_action = t->nsh_action;
+  rmp->sw_if_index = t->sw_if_index;
+  rmp->rx_sw_if_index = t->rx_sw_if_index;
+  rmp->next_node = t->next_node;
 
   rmp->context = context;
 
-  vl_api_send_msg (rp, (u8 *) rmp);
+  vl_api_send_msg_end (rp, rmp);
 }
 
 static void
@@ -131,7 +131,7 @@ vl_api_nsh_map_dump_t_handler (vl_api_nsh_map_dump_t * mp)
   if (rp == 0)
     return;
 
-  map_index = ntohl (mp->map_index);
+  map_index = mp->map_index;
 
   if (~0 == map_index)
     {
@@ -161,12 +161,12 @@ vl_api_nsh_add_del_map_t_handler (vl_api_nsh_add_del_map_t * mp)
   u32 map_index = ~0;
 
   a->is_add = mp->is_add;
-  a->map.nsp_nsi = ntohl (mp->nsp_nsi);
-  a->map.mapped_nsp_nsi = ntohl (mp->mapped_nsp_nsi);
-  a->map.nsh_action = ntohl (mp->nsh_action);
-  a->map.sw_if_index = ntohl (mp->sw_if_index);
-  a->map.rx_sw_if_index = ntohl (mp->rx_sw_if_index);
-  a->map.next_node = ntohl (mp->next_node);
+  a->map.nsp_nsi = mp->nsp_nsi;
+  a->map.mapped_nsp_nsi = mp->mapped_nsp_nsi;
+  a->map.nsh_action = mp->nsh_action;
+  a->map.sw_if_index = mp->sw_if_index;
+  a->map.rx_sw_if_index = mp->rx_sw_if_index;
+  a->map.next_node = mp->next_node;
 
   rv = nsh_add_del_map (a, &map_index);
 
@@ -176,12 +176,7 @@ vl_api_nsh_add_del_map_t_handler (vl_api_nsh_add_del_map_t * mp)
       rv = nsh_add_del_proxy_session (a);
     }
 
-  REPLY_MACRO2 (VL_API_NSH_ADD_DEL_MAP_REPLY, (
-						{
-						rmp->map_index =
-						htonl (map_index);
-						}
-		));
+  REPLY_MACRO2_END (VL_API_NSH_ADD_DEL_MAP_REPLY, ({ rmp->map_index = map_index; }));
 }
 
 int
@@ -550,13 +545,13 @@ static void vl_api_nsh_add_del_entry_t_handler
     (mp->length & NSH_LEN_MASK) | ((mp->ttl & 0x3) << 6);
   a->nsh_entry.nsh_base.md_type = mp->md_type;
   a->nsh_entry.nsh_base.next_protocol = mp->next_protocol;
-  a->nsh_entry.nsh_base.nsp_nsi = ntohl (mp->nsp_nsi);
+  a->nsh_entry.nsh_base.nsp_nsi = mp->nsp_nsi;
   if (mp->md_type == 1)
     {
-      a->nsh_entry.md.md1_data.c1 = ntohl (mp->c1);
-      a->nsh_entry.md.md1_data.c2 = ntohl (mp->c2);
-      a->nsh_entry.md.md1_data.c3 = ntohl (mp->c3);
-      a->nsh_entry.md.md1_data.c4 = ntohl (mp->c4);
+      a->nsh_entry.md.md1_data.c1 = mp->c1;
+      a->nsh_entry.md.md1_data.c2 = mp->c2;
+      a->nsh_entry.md.md1_data.c3 = mp->c3;
+      a->nsh_entry.md.md1_data.c4 = mp->c4;
     }
   else if (mp->md_type == 2)
     {
@@ -570,12 +565,7 @@ static void vl_api_nsh_add_del_entry_t_handler
 
   rv = nsh_add_del_entry (a, &entry_index);
 
-  REPLY_MACRO2 (VL_API_NSH_ADD_DEL_ENTRY_REPLY, (
-						  {
-						  rmp->entry_index =
-						  htonl (entry_index);
-						  }
-		));
+  REPLY_MACRO2_END (VL_API_NSH_ADD_DEL_ENTRY_REPLY, ({ rmp->entry_index = entry_index; }));
 }
 
 static void
@@ -590,7 +580,7 @@ vl_api_nsh_entry_dump_t_handler (vl_api_nsh_entry_dump_t * mp)
   if (rp == 0)
     return;
 
-  entry_index = ntohl (mp->entry_index);
+  entry_index = mp->entry_index;
 
   if (~0 == entry_index)
     {

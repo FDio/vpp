@@ -29,13 +29,13 @@ vl_api_auto_sdl_config_t_handler (vl_api_auto_sdl_config_t *mp)
       goto done;
     }
 
-  args.threshold = clib_host_to_net_u32 (mp->threshold);
-  args.remove_timeout = clib_host_to_net_u32 (mp->remove_timeout);
+  args.threshold = mp->threshold;
+  args.remove_timeout = mp->remove_timeout;
   args.enable = mp->enable;
   auto_sdl_config (&args);
 
 done:
-  REPLY_MACRO (VL_API_AUTO_SDL_CONFIG_REPLY);
+  REPLY_MACRO_END (VL_API_AUTO_SDL_CONFIG_REPLY);
 }
 
 #include <auto_sdl/auto_sdl.api.c>

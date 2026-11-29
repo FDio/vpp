@@ -71,7 +71,7 @@ vl_api_want_ping_finished_events_t_handler (
   ip_address_t dst_addr = { 0 };
   u32 sw_if_index = ~0;
   f64 ping_interval = clib_net_to_host_f64 (mp->interval);
-  u32 ping_repeat = ntohl (mp->repeat);
+  u32 ping_repeat = mp->repeat;
   u32 data_len = PING_DEFAULT_DATA_LEN;
   u32 ping_burst = 1;
   u32 verbose = 0;
@@ -81,11 +81,10 @@ vl_api_want_ping_finished_events_t_handler (
   rp = vl_api_client_index_to_registration (mp->client_index);
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
-  rmp->_vl_msg_id =
-    htons ((VL_API_WANT_PING_FINISHED_EVENTS_REPLY) + (REPLY_MSG_ID_BASE));
+  rmp->_vl_msg_id = (VL_API_WANT_PING_FINISHED_EVENTS_REPLY) + (REPLY_MSG_ID_BASE);
   rmp->context = mp->context;
-  rmp->retval = ntohl (rv);
-  vl_api_send_msg (rp, (u8 *) rmp);
+  rmp->retval = rv;
+  vl_api_send_msg_end (rp, rmp);
 
   int i;
   send_ip46_ping_result_t res = SEND_PING_OK;

@@ -42,7 +42,7 @@ ip_neighbor_flags_encode (ip_neighbor_flags_t f)
 static void
 ip_neighbor_encode (vl_api_ip_neighbor_t * api, const ip_neighbor_t * ipn)
 {
-  api->sw_if_index = htonl (ipn->ipn_key->ipnk_sw_if_index);
+  api->sw_if_index = ipn->ipn_key->ipnk_sw_if_index;
   api->flags = ip_neighbor_flags_encode (ipn->ipn_flags);
 
   ip_address_encode2 (&ipn->ipn_key->ipnk_ip, &api->ip_address);
@@ -74,14 +74,13 @@ ip_neighbor_handle_event (ip_neighbor_event_t * ipne)
 
 	  mp = vl_msg_api_alloc (sizeof (*mp));
 	  clib_memset (mp, 0, sizeof (*mp));
-	  mp->_vl_msg_id =
-	    ntohs (VL_API_IP_NEIGHBOR_EVENT + REPLY_MSG_ID_BASE);
+	  mp->_vl_msg_id = VL_API_IP_NEIGHBOR_EVENT + REPLY_MSG_ID_BASE;
 	  mp->client_index = ipne->ipne_watch.ipw_client;
 	  mp->pid = ipne->ipne_watch.ipw_pid;
 
 	  ip_neighbor_encode (&mp->neighbor, ipn);
 
-	  vl_api_send_msg (reg, (u8 *) mp);
+	  vl_api_send_msg_end (reg, mp);
 	}
       else if (2 == ipne->ipne_watch.ipw_api_version)
 	{
@@ -89,15 +88,14 @@ ip_neighbor_handle_event (ip_neighbor_event_t * ipne)
 
 	  mp = vl_msg_api_alloc (sizeof (*mp));
 	  clib_memset (mp, 0, sizeof (*mp));
-	  mp->_vl_msg_id =
-	    ntohs (VL_API_IP_NEIGHBOR_EVENT_V2 + REPLY_MSG_ID_BASE);
+	  mp->_vl_msg_id = VL_API_IP_NEIGHBOR_EVENT_V2 + REPLY_MSG_ID_BASE;
 	  mp->client_index = ipne->ipne_watch.ipw_client;
 	  mp->pid = ipne->ipne_watch.ipw_pid;
-	  mp->flags = clib_host_to_net_u32 (ipne->ipne_flags);
+	  mp->flags = (vl_api_ip_neighbor_event_flags_t) ipne->ipne_flags;
 
 	  ip_neighbor_encode (&mp->neighbor, ipn);
 
-	  vl_api_send_msg (reg, (u8 *) mp);
+	  vl_api_send_msg_end (reg, mp);
 	}
     }
   else
@@ -135,14 +133,14 @@ send_ip_neighbor_details (index_t ipni, void *arg)
   ipn = ip_neighbor_get (ipni);
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (VL_API_IP_NEIGHBOR_DETAILS + REPLY_MSG_ID_BASE);
+  mp->_vl_msg_id = VL_API_IP_NEIGHBOR_DETAILS + REPLY_MSG_ID_BASE;
   mp->context = ctx->context;
   mp->age =
     clib_host_to_net_f64 ((vlib_time_now (vlib_get_main ()) -
 			   ipn->ipn_time_last_updated));
   ip_neighbor_encode (&mp->neighbor, ipn);
 
-  vl_api_send_msg (ctx->reg, (u8 *) mp);
+  vl_api_send_msg_end (ctx->reg, mp);
 
   return (WALK_CONTINUE);
 }
@@ -158,7 +156,7 @@ vl_api_ip_neighbor_dump_t_handler (vl_api_ip_neighbor_dump_t * mp)
   if (!reg)
     return;
 
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
 
   rv = ip_address_family_decode (mp->af, &af);
 
@@ -197,7 +195,7 @@ vl_api_ip_neighbor_add_del_t_handler (vl_api_ip_neighbor_add_del_t *mp)
   mac_address_t mac;
   int rv;
 
-  VALIDATE_SW_IF_INDEX ((&mp->neighbor));
+  VALIDATE_SW_IF_INDEX_END ((&mp->neighbor));
 
   flags = ip_neighbor_flags_decode (mp->neighbor.flags);
   ip_address_decode2 (&mp->neighbor.ip_address, &ip);
@@ -214,18 +212,13 @@ vl_api_ip_neighbor_add_del_t_handler (vl_api_ip_neighbor_add_del_t *mp)
    * will come of adding bogus entries.
    */
   if (mp->is_add)
-    rv = ip_neighbor_add (&ip, &mac,
-			  ntohl (mp->neighbor.sw_if_index),
-			  flags, &stats_index);
+    rv = ip_neighbor_add (&ip, &mac, mp->neighbor.sw_if_index, flags, &stats_index);
   else
-    rv = ip_neighbor_del (&ip, ntohl (mp->neighbor.sw_if_index));
+    rv = ip_neighbor_del (&ip, mp->neighbor.sw_if_index);
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO2 (VL_API_IP_NEIGHBOR_ADD_DEL_REPLY,
-  ({
-    rmp->stats_index = htonl (stats_index);
-  }));
+  REPLY_MACRO2_END (VL_API_IP_NEIGHBOR_ADD_DEL_REPLY, ({ rmp->stats_index = stats_index; }));
 }
 
 static void
@@ -237,7 +230,7 @@ vl_api_want_ip_neighbor_events_t_handler (vl_api_want_ip_neighbor_events_t *
   int rv = 0;
 
   if (mp->sw_if_index != ~0)
-    VALIDATE_SW_IF_INDEX (mp);
+    VALIDATE_SW_IF_INDEX_END (mp);
   ip_address_decode2 (&mp->ip, &ip);
 
   ip_neighbor_watcher_t watch = {
@@ -247,12 +240,12 @@ vl_api_want_ip_neighbor_events_t_handler (vl_api_want_ip_neighbor_events_t *
   };
 
   if (mp->enable)
-    ip_neighbor_watch (&ip, ntohl (mp->sw_if_index), &watch);
+    ip_neighbor_watch (&ip, mp->sw_if_index, &watch);
   else
-    ip_neighbor_unwatch (&ip, ntohl (mp->sw_if_index), &watch);
+    ip_neighbor_unwatch (&ip, mp->sw_if_index, &watch);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_WANT_IP_NEIGHBOR_EVENTS_REPLY);
+  REPLY_MACRO_END (VL_API_WANT_IP_NEIGHBOR_EVENTS_REPLY);
 }
 
 static void
@@ -264,7 +257,7 @@ static void
   int rv = 0;
 
   if (mp->sw_if_index != ~0)
-    VALIDATE_SW_IF_INDEX (mp);
+    VALIDATE_SW_IF_INDEX_END (mp);
   ip_address_decode2 (&mp->ip, &ip);
 
   ip_neighbor_watcher_t watch = {
@@ -274,12 +267,12 @@ static void
   };
 
   if (mp->enable)
-    ip_neighbor_watch (&ip, ntohl (mp->sw_if_index), &watch);
+    ip_neighbor_watch (&ip, mp->sw_if_index, &watch);
   else
-    ip_neighbor_unwatch (&ip, ntohl (mp->sw_if_index), &watch);
+    ip_neighbor_unwatch (&ip, mp->sw_if_index, &watch);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_WANT_IP_NEIGHBOR_EVENTS_V2_REPLY);
+  REPLY_MACRO_END (VL_API_WANT_IP_NEIGHBOR_EVENTS_V2_REPLY);
 }
 
 static void
@@ -292,11 +285,9 @@ vl_api_ip_neighbor_config_t_handler (vl_api_ip_neighbor_config_t * mp)
   rv = ip_address_family_decode (mp->af, &af);
 
   if (!rv)
-    rv = ip_neighbor_config (af,
-			     ntohl (mp->max_number),
-			     ntohl (mp->max_age), mp->recycle);
+    rv = ip_neighbor_config (af, mp->max_number, mp->max_age, mp->recycle);
 
-  REPLY_MACRO (VL_API_IP_NEIGHBOR_CONFIG_REPLY);
+  REPLY_MACRO_END (VL_API_IP_NEIGHBOR_CONFIG_REPLY);
 }
 
 static void
@@ -315,11 +306,11 @@ vl_api_ip_neighbor_config_get_t_handler (vl_api_ip_neighbor_config_get_t *mp)
     rv = ip_neighbor_get_config (af, &max_number, &max_age, &recycle);
 
   // clang-format off
-  REPLY_MACRO2 (VL_API_IP_NEIGHBOR_CONFIG_GET_REPLY,
+  REPLY_MACRO2_END (VL_API_IP_NEIGHBOR_CONFIG_GET_REPLY,
   ({
     rmp->af = ip_address_family_encode (af);
-    rmp->max_number = htonl (max_number);
-    rmp->max_age = htonl (max_age);
+    rmp->max_number = max_number;
+    rmp->max_age = max_age;
     rmp->recycle = recycle;
   }));
   // clang-format on
@@ -335,7 +326,7 @@ vl_api_ip_neighbor_replace_begin_t_handler (vl_api_ip_neighbor_replace_begin_t
   ip_neighbor_mark (AF_IP4);
   ip_neighbor_mark (AF_IP6);
 
-  REPLY_MACRO (VL_API_IP_NEIGHBOR_REPLACE_BEGIN_REPLY);
+  REPLY_MACRO_END (VL_API_IP_NEIGHBOR_REPLACE_BEGIN_REPLY);
 }
 
 static void
@@ -348,7 +339,7 @@ vl_api_ip_neighbor_replace_end_t_handler (vl_api_ip_neighbor_replace_end_t *
   ip_neighbor_sweep (AF_IP4);
   ip_neighbor_sweep (AF_IP6);
 
-  REPLY_MACRO (VL_API_IP_NEIGHBOR_REPLACE_END_REPLY);
+  REPLY_MACRO_END (VL_API_IP_NEIGHBOR_REPLACE_END_REPLY);
 }
 
 static void
@@ -359,15 +350,15 @@ vl_api_ip_neighbor_flush_t_handler (vl_api_ip_neighbor_flush_t * mp)
   int rv;
 
   if (mp->sw_if_index != ~0)
-    VALIDATE_SW_IF_INDEX (mp);
+    VALIDATE_SW_IF_INDEX_END (mp);
 
   rv = ip_address_family_decode (mp->af, &af);
 
   if (!rv)
-    ip_neighbor_del_all (af, ntohl (mp->sw_if_index));
+    ip_neighbor_del_all (af, mp->sw_if_index);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_IP_NEIGHBOR_FLUSH_REPLY);
+  REPLY_MACRO_END (VL_API_IP_NEIGHBOR_FLUSH_REPLY);
 }
 
 #define vl_msg_name_crc_list

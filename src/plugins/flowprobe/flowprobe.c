@@ -705,10 +705,10 @@ void vl_api_flowprobe_tx_interface_add_del_t_handler
 {
   flowprobe_main_t *fm = &flowprobe_main;
   vl_api_flowprobe_tx_interface_add_del_reply_t *rmp;
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   if (fm->record == 0)
     {
@@ -730,7 +730,7 @@ void vl_api_flowprobe_tx_interface_add_del_t_handler
 out:
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_FLOWPROBE_TX_INTERFACE_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_FLOWPROBE_TX_INTERFACE_ADD_DEL_REPLY);
 }
 
 void
@@ -745,9 +745,9 @@ vl_api_flowprobe_interface_add_del_t_handler (
   bool is_add;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
   is_add = mp->is_add;
 
   if (mp->which == FLOWPROBE_WHICH_IP4)
@@ -815,7 +815,7 @@ vl_api_flowprobe_interface_add_del_t_handler (
 out:
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_FLOWPROBE_INTERFACE_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_FLOWPROBE_INTERFACE_ADD_DEL_REPLY);
 }
 
 static void
@@ -829,11 +829,10 @@ send_flowprobe_interface_details (u32 sw_if_index, u8 which, u8 direction,
   if (!rmp)
     return;
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id =
-    ntohs (VL_API_FLOWPROBE_INTERFACE_DETAILS + REPLY_MSG_ID_BASE);
+  rmp->_vl_msg_id = VL_API_FLOWPROBE_INTERFACE_DETAILS + REPLY_MSG_ID_BASE;
   rmp->context = context;
 
-  rmp->sw_if_index = htonl (sw_if_index);
+  rmp->sw_if_index = sw_if_index;
 
   if (which == FLOW_VARIANT_IP4)
     rmp->which = FLOWPROBE_WHICH_IP4;
@@ -853,7 +852,7 @@ send_flowprobe_interface_details (u32 sw_if_index, u8 which, u8 direction,
   else
     ASSERT (0);
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -868,7 +867,7 @@ vl_api_flowprobe_interface_dump_t_handler (
   if (!reg)
     return;
 
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
 
   if (sw_if_index == ~0)
     {
@@ -943,15 +942,11 @@ vl_api_flowprobe_params_t_handler (vl_api_flowprobe_params_t * mp)
   vl_api_flowprobe_params_reply_t *rmp;
   int rv = 0;
 
-  rv = flowprobe_params
-    (fm,
-     mp->record_flags & FLOWPROBE_RECORD_FLAG_L2,
-     mp->record_flags & FLOWPROBE_RECORD_FLAG_L3,
-     mp->record_flags & FLOWPROBE_RECORD_FLAG_L4,
-     clib_net_to_host_u32 (mp->active_timer),
-     clib_net_to_host_u32 (mp->passive_timer));
+  rv = flowprobe_params (
+    fm, mp->record_flags & FLOWPROBE_RECORD_FLAG_L2, mp->record_flags & FLOWPROBE_RECORD_FLAG_L3,
+    mp->record_flags & FLOWPROBE_RECORD_FLAG_L4, mp->active_timer, mp->passive_timer);
 
-  REPLY_MACRO (VL_API_FLOWPROBE_PARAMS_REPLY);
+  REPLY_MACRO_END (VL_API_FLOWPROBE_PARAMS_REPLY);
 }
 
 void
@@ -968,8 +963,8 @@ vl_api_flowprobe_set_params_t_handler (vl_api_flowprobe_set_params_t *mp)
   record_l3 = (mp->record_flags & FLOWPROBE_RECORD_FLAG_L3);
   record_l4 = (mp->record_flags & FLOWPROBE_RECORD_FLAG_L4);
 
-  active_timer = clib_net_to_host_u32 (mp->active_timer);
-  passive_timer = clib_net_to_host_u32 (mp->passive_timer);
+  active_timer = mp->active_timer;
+  passive_timer = mp->passive_timer;
 
   if (passive_timer > 0 && active_timer > passive_timer)
     {
@@ -985,7 +980,7 @@ vl_api_flowprobe_set_params_t_handler (vl_api_flowprobe_set_params_t *mp)
       "Cannot change params when feature is enabled on some interfaces");
 
 out:
-  REPLY_MACRO (VL_API_FLOWPROBE_SET_PARAMS_REPLY);
+  REPLY_MACRO_END (VL_API_FLOWPROBE_SET_PARAMS_REPLY);
 }
 
 void
@@ -1004,11 +999,11 @@ vl_api_flowprobe_get_params_t_handler (vl_api_flowprobe_get_params_t *mp)
     record_flags |= FLOWPROBE_RECORD_FLAG_L4;
 
   // clang-format off
-  REPLY_MACRO2 (VL_API_FLOWPROBE_GET_PARAMS_REPLY,
+  REPLY_MACRO2_END (VL_API_FLOWPROBE_GET_PARAMS_REPLY,
   ({
     rmp->record_flags = record_flags;
-    rmp->active_timer = htonl (fm->active_timer);
-    rmp->passive_timer = htonl (fm->passive_timer);
+    rmp->active_timer = fm->active_timer;
+    rmp->passive_timer = fm->passive_timer;
   }));
   // clang-format on
 }

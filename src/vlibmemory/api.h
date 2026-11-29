@@ -29,6 +29,14 @@ vl_api_send_msg (vl_api_registration_t * rp, u8 * elem)
     }
 }
 
+/* send a message whose fields, also its id, are in host byte order */
+always_inline void
+vl_api_send_msg_end (vl_api_registration_t *rp, void *msg)
+{
+  vl_api_msg_endian (vlibapi_get_main (), *(u16 *) msg, msg, 1 /* to network */);
+  vl_api_send_msg (rp, msg);
+}
+
 always_inline int
 vl_api_can_send_msg (vl_api_registration_t * rp)
 {

@@ -24,17 +24,16 @@ vl_api_pipe_create_t_handler (vl_api_pipe_create_t * mp)
   u32 pipe_sw_if_index[2];
   int rv;
   u8 is_specified = mp->is_specified;
-  u32 user_instance = ntohl (mp->user_instance);
+  u32 user_instance = mp->user_instance;
 
   rv = vnet_create_pipe_interface (is_specified, user_instance,
 				   &parent_sw_if_index, pipe_sw_if_index);
 
-  REPLY_MACRO2(VL_API_PIPE_CREATE_REPLY,
-  ({
-    rmp->sw_if_index = ntohl (parent_sw_if_index);
-    rmp->pipe_sw_if_index[0] = ntohl (pipe_sw_if_index[0]);
-    rmp->pipe_sw_if_index[1] = ntohl (pipe_sw_if_index[1]);
-  }));
+  REPLY_MACRO2_END (VL_API_PIPE_CREATE_REPLY, ({
+		      rmp->sw_if_index = parent_sw_if_index;
+		      rmp->pipe_sw_if_index[0] = pipe_sw_if_index[0];
+		      rmp->pipe_sw_if_index[1] = pipe_sw_if_index[1];
+		    }));
 }
 
 static void
@@ -43,9 +42,9 @@ vl_api_pipe_delete_t_handler (vl_api_pipe_delete_t * mp)
   vl_api_pipe_delete_reply_t *rmp;
   int rv;
 
-  rv = vnet_delete_pipe_interface (ntohl (mp->sw_if_index));
+  rv = vnet_delete_pipe_interface (mp->sw_if_index);
 
-  REPLY_MACRO (VL_API_PIPE_DELETE_REPLY);
+  REPLY_MACRO_END (VL_API_PIPE_DELETE_REPLY);
 }
 
 typedef struct pipe_dump_walk_t_
@@ -65,15 +64,15 @@ pipe_send_details (u32 parent_sw_if_index,
   if (!mp)
     return (WALK_STOP);
 
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_PIPE_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_PIPE_DETAILS;
   mp->context = ctx->context;
 
-  mp->instance = ntohl (instance);
-  mp->sw_if_index = ntohl (parent_sw_if_index);
-  mp->pipe_sw_if_index[0] = ntohl (pipe_sw_if_index[0]);
-  mp->pipe_sw_if_index[1] = ntohl (pipe_sw_if_index[1]);
+  mp->instance = instance;
+  mp->sw_if_index = parent_sw_if_index;
+  mp->pipe_sw_if_index[0] = pipe_sw_if_index[0];
+  mp->pipe_sw_if_index[1] = pipe_sw_if_index[1];
 
-  vl_api_send_msg (ctx->reg, (u8 *) mp);
+  vl_api_send_msg_end (ctx->reg, mp);
 
   return (WALK_CONTINUE);
 }

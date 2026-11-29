@@ -31,14 +31,14 @@ static void
 {
   vl_api_sw_interface_set_vxlan_gpe_bypass_reply_t *rmp;
   int rv = 0;
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   vnet_int_vxlan_gpe_bypass_mode (sw_if_index, mp->is_ipv6, mp->enable);
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_SW_INTERFACE_SET_VXLAN_GPE_BYPASS_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_SET_VXLAN_GPE_BYPASS_REPLY);
 }
 
 static void
@@ -54,7 +54,7 @@ static void
   ip4_main_t *im = &ip4_main;
   u32 sw_if_index = ~0;
 
-  p = hash_get (im->fib_index_by_table_id, ntohl (mp->encap_vrf_id));
+  p = hash_get (im->fib_index_by_table_id, mp->encap_vrf_id);
   if (!p)
     {
       rv = VNET_API_ERROR_NO_SUCH_FIB;
@@ -67,7 +67,7 @@ static void
   /* Interpret decap_vrf_id as an opaque if sending to other-than-ip4-input */
   if (protocol == VXLAN_GPE_INPUT_NEXT_IP4_INPUT)
     {
-      p = hash_get (im->fib_index_by_table_id, ntohl (mp->decap_vrf_id));
+      p = hash_get (im->fib_index_by_table_id, mp->decap_vrf_id);
       if (!p)
 	{
 	  rv = VNET_API_ERROR_NO_SUCH_INNER_FIB;
@@ -77,7 +77,7 @@ static void
     }
   else
     {
-      decap_fib_index = ntohl (mp->decap_vrf_id);
+      decap_fib_index = mp->decap_vrf_id;
     }
 
 
@@ -95,18 +95,15 @@ static void
     }
 
   a->is_ip6 = !ip46_address_is_ip4 (&a->local);
-  a->mcast_sw_if_index = ntohl (mp->mcast_sw_if_index);
+  a->mcast_sw_if_index = mp->mcast_sw_if_index;
   a->encap_fib_index = encap_fib_index;
   a->decap_fib_index = decap_fib_index;
   a->protocol = protocol;
-  a->vni = ntohl (mp->vni);
+  a->vni = mp->vni;
   rv = vnet_vxlan_gpe_add_del_tunnel (a, &sw_if_index);
 
 out:
-  REPLY_MACRO2(VL_API_VXLAN_GPE_ADD_DEL_TUNNEL_REPLY,
-  ({
-    rmp->sw_if_index = ntohl (sw_if_index);
-  }));
+  REPLY_MACRO2_END (VL_API_VXLAN_GPE_ADD_DEL_TUNNEL_REPLY, ({ rmp->sw_if_index = sw_if_index; }));
 }
 
 static void
@@ -122,7 +119,7 @@ vl_api_vxlan_gpe_add_del_tunnel_v2_t_handler (
   ip4_main_t *im = &ip4_main;
   u32 sw_if_index = ~0;
 
-  p = hash_get (im->fib_index_by_table_id, ntohl (mp->encap_vrf_id));
+  p = hash_get (im->fib_index_by_table_id, mp->encap_vrf_id);
   if (!p)
     {
       rv = VNET_API_ERROR_NO_SUCH_FIB;
@@ -135,7 +132,7 @@ vl_api_vxlan_gpe_add_del_tunnel_v2_t_handler (
   /* Interpret decap_vrf_id as an opaque if sending to other-than-ip4-input */
   if (protocol == VXLAN_GPE_INPUT_NEXT_IP4_INPUT)
     {
-      p = hash_get (im->fib_index_by_table_id, ntohl (mp->decap_vrf_id));
+      p = hash_get (im->fib_index_by_table_id, mp->decap_vrf_id);
       if (!p)
 	{
 	  rv = VNET_API_ERROR_NO_SUCH_INNER_FIB;
@@ -145,7 +142,7 @@ vl_api_vxlan_gpe_add_del_tunnel_v2_t_handler (
     }
   else
     {
-      decap_fib_index = ntohl (mp->decap_vrf_id);
+      decap_fib_index = mp->decap_vrf_id;
     }
 
   clib_memset (a, 0, sizeof (*a));
@@ -161,19 +158,19 @@ vl_api_vxlan_gpe_add_del_tunnel_v2_t_handler (
       goto out;
     }
 
-  a->local_port = ntohs (mp->local_port);
-  a->remote_port = ntohs (mp->remote_port);
+  a->local_port = mp->local_port;
+  a->remote_port = mp->remote_port;
   a->is_ip6 = !ip46_address_is_ip4 (&a->local);
-  a->mcast_sw_if_index = ntohl (mp->mcast_sw_if_index);
+  a->mcast_sw_if_index = mp->mcast_sw_if_index;
   a->encap_fib_index = encap_fib_index;
   a->decap_fib_index = decap_fib_index;
   a->protocol = protocol;
-  a->vni = ntohl (mp->vni);
+  a->vni = mp->vni;
   rv = vnet_vxlan_gpe_add_del_tunnel (a, &sw_if_index);
 
 out:
-  REPLY_MACRO2 (VL_API_VXLAN_GPE_ADD_DEL_TUNNEL_V2_REPLY,
-		({ rmp->sw_if_index = ntohl (sw_if_index); }));
+  REPLY_MACRO2_END (VL_API_VXLAN_GPE_ADD_DEL_TUNNEL_V2_REPLY,
+		    ({ rmp->sw_if_index = sw_if_index; }));
 }
 
 static void send_vxlan_gpe_tunnel_details
@@ -186,8 +183,7 @@ static void send_vxlan_gpe_tunnel_details
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id =
-    ntohs (REPLY_MSG_ID_BASE + VL_API_VXLAN_GPE_TUNNEL_DETAILS);
+  rmp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_VXLAN_GPE_TUNNEL_DETAILS;
 
   ip_address_encode (&t->local, is_ipv6 ? IP46_TYPE_IP6 : IP46_TYPE_IP4,
 		     &rmp->local);
@@ -196,21 +192,21 @@ static void send_vxlan_gpe_tunnel_details
 
   if (ip46_address_is_ip4 (&t->local))
     {
-      rmp->encap_vrf_id = htonl (im4->fibs[t->encap_fib_index].ft_table_id);
-      rmp->decap_vrf_id = htonl (im4->fibs[t->decap_fib_index].ft_table_id);
+      rmp->encap_vrf_id = im4->fibs[t->encap_fib_index].ft_table_id;
+      rmp->decap_vrf_id = im4->fibs[t->decap_fib_index].ft_table_id;
     }
   else
     {
-      rmp->encap_vrf_id = htonl (im6->fibs[t->encap_fib_index].ft_table_id);
-      rmp->decap_vrf_id = htonl (im6->fibs[t->decap_fib_index].ft_table_id);
+      rmp->encap_vrf_id = im6->fibs[t->encap_fib_index].ft_table_id;
+      rmp->decap_vrf_id = im6->fibs[t->decap_fib_index].ft_table_id;
     }
-  rmp->mcast_sw_if_index = htonl (t->mcast_sw_if_index);
-  rmp->vni = htonl (t->vni);
+  rmp->mcast_sw_if_index = t->mcast_sw_if_index;
+  rmp->vni = t->vni;
   rmp->protocol = t->protocol;
-  rmp->sw_if_index = htonl (t->sw_if_index);
+  rmp->sw_if_index = t->sw_if_index;
   rmp->context = context;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void vl_api_vxlan_gpe_tunnel_dump_t_handler
@@ -225,7 +221,7 @@ static void vl_api_vxlan_gpe_tunnel_dump_t_handler
   if (!reg)
     return;
 
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
 
   if (~0 == sw_if_index)
     {
@@ -257,33 +253,32 @@ send_vxlan_gpe_tunnel_v2_details (vxlan_gpe_tunnel_t *t,
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id =
-    ntohs (REPLY_MSG_ID_BASE + VL_API_VXLAN_GPE_TUNNEL_V2_DETAILS);
+  rmp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_VXLAN_GPE_TUNNEL_V2_DETAILS;
 
   ip_address_encode (&t->local, is_ipv6 ? IP46_TYPE_IP6 : IP46_TYPE_IP4,
 		     &rmp->local);
   ip_address_encode (&t->remote, is_ipv6 ? IP46_TYPE_IP6 : IP46_TYPE_IP4,
 		     &rmp->remote);
-  rmp->local_port = htons (t->local_port);
-  rmp->remote_port = htons (t->remote_port);
+  rmp->local_port = t->local_port;
+  rmp->remote_port = t->remote_port;
 
   if (ip46_address_is_ip4 (&t->local))
     {
-      rmp->encap_vrf_id = htonl (im4->fibs[t->encap_fib_index].ft_table_id);
-      rmp->decap_vrf_id = htonl (im4->fibs[t->decap_fib_index].ft_table_id);
+      rmp->encap_vrf_id = im4->fibs[t->encap_fib_index].ft_table_id;
+      rmp->decap_vrf_id = im4->fibs[t->decap_fib_index].ft_table_id;
     }
   else
     {
-      rmp->encap_vrf_id = htonl (im6->fibs[t->encap_fib_index].ft_table_id);
-      rmp->decap_vrf_id = htonl (im6->fibs[t->decap_fib_index].ft_table_id);
+      rmp->encap_vrf_id = im6->fibs[t->encap_fib_index].ft_table_id;
+      rmp->decap_vrf_id = im6->fibs[t->decap_fib_index].ft_table_id;
     }
-  rmp->mcast_sw_if_index = htonl (t->mcast_sw_if_index);
-  rmp->vni = htonl (t->vni);
+  rmp->mcast_sw_if_index = t->mcast_sw_if_index;
+  rmp->vni = t->vni;
   rmp->protocol = t->protocol;
-  rmp->sw_if_index = htonl (t->sw_if_index);
+  rmp->sw_if_index = t->sw_if_index;
   rmp->context = context;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -299,7 +294,7 @@ vl_api_vxlan_gpe_tunnel_v2_dump_t_handler (
   if (!reg)
     return;
 
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
 
   if (~0 == sw_if_index)
     {

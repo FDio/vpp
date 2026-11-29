@@ -56,8 +56,7 @@ vl_api_ipip_add_tunnel_t_handler (vl_api_ipip_add_tunnel_t * mp)
   if (rv)
     goto out;
 
-  fib_index = fib_table_find (fib_proto_from_ip46 (itype[0]),
-			      ntohl (mp->tunnel.table_id));
+  fib_index = fib_table_find (fib_proto_from_ip46 (itype[0]), mp->tunnel.table_id);
 
   if (~0 == fib_index)
     {
@@ -65,20 +64,13 @@ vl_api_ipip_add_tunnel_t_handler (vl_api_ipip_add_tunnel_t * mp)
     }
   else
     {
-      rv = ipip_add_tunnel ((itype[0] == IP46_TYPE_IP6 ?
-			     IPIP_TRANSPORT_IP6 :
-			     IPIP_TRANSPORT_IP4),
-			    ntohl (mp->tunnel.instance), &src, &dst,
-			    fib_index, flags,
-			    ip_dscp_decode (mp->tunnel.dscp), mode,
-			    &sw_if_index);
+      rv = ipip_add_tunnel ((itype[0] == IP46_TYPE_IP6 ? IPIP_TRANSPORT_IP6 : IPIP_TRANSPORT_IP4),
+			    mp->tunnel.instance, &src, &dst, fib_index, flags,
+			    ip_dscp_decode (mp->tunnel.dscp), mode, &sw_if_index);
     }
 
 out:
-  REPLY_MACRO2(VL_API_IPIP_ADD_TUNNEL_REPLY,
-  ({
-    rmp->sw_if_index = ntohl(sw_if_index);
-  }));
+  REPLY_MACRO2_END (VL_API_IPIP_ADD_TUNNEL_REPLY, ({ rmp->sw_if_index = sw_if_index; }));
 }
 
 static void
@@ -87,9 +79,9 @@ vl_api_ipip_del_tunnel_t_handler (vl_api_ipip_del_tunnel_t * mp)
   ipip_main_t *im = &ipip_main;
   vl_api_ipip_del_tunnel_reply_t *rmp;
 
-  int rv = ipip_del_tunnel (ntohl (mp->sw_if_index));
+  int rv = ipip_del_tunnel (mp->sw_if_index);
 
-  REPLY_MACRO (VL_API_IPIP_DEL_TUNNEL_REPLY);
+  REPLY_MACRO_END (VL_API_IPIP_DEL_TUNNEL_REPLY);
 }
 
 static vl_api_tunnel_mode_t
@@ -120,17 +112,16 @@ send_ipip_tunnel_details (ipip_tunnel_t * t, vl_api_ipip_tunnel_dump_t * mp)
   ft = fib_table_get (t->fib_index,
 		      (is_ipv6 ? FIB_PROTOCOL_IP6 : FIB_PROTOCOL_IP4));
 
-  REPLY_MACRO_DETAILS2 (
-    VL_API_IPIP_TUNNEL_DETAILS, ({
-      ip_address_encode (&t->tunnel_src, ip_type, &rmp->tunnel.src);
-      ip_address_encode (&t->tunnel_dst, ip_type, &rmp->tunnel.dst);
-      rmp->tunnel.table_id = htonl (ft->ft_table_id);
-      rmp->tunnel.instance = htonl (t->user_instance);
-      rmp->tunnel.sw_if_index = htonl (t->sw_if_index);
-      rmp->tunnel.dscp = ip_dscp_encode (t->dscp);
-      rmp->tunnel.flags = tunnel_encap_decap_flags_encode (t->flags);
-      rmp->tunnel.mode = ipip_tunnel_mode_encode (t->mode);
-    }));
+  REPLY_MACRO_DETAILS2_END (VL_API_IPIP_TUNNEL_DETAILS, ({
+			      ip_address_encode (&t->tunnel_src, ip_type, &rmp->tunnel.src);
+			      ip_address_encode (&t->tunnel_dst, ip_type, &rmp->tunnel.dst);
+			      rmp->tunnel.table_id = ft->ft_table_id;
+			      rmp->tunnel.instance = t->user_instance;
+			      rmp->tunnel.sw_if_index = t->sw_if_index;
+			      rmp->tunnel.dscp = ip_dscp_encode (t->dscp);
+			      rmp->tunnel.flags = tunnel_encap_decap_flags_encode (t->flags);
+			      rmp->tunnel.mode = ipip_tunnel_mode_encode (t->mode);
+			    }));
 }
 
 static void
@@ -140,7 +131,7 @@ vl_api_ipip_tunnel_dump_t_handler (vl_api_ipip_tunnel_dump_t * mp)
   ipip_tunnel_t *t;
   u32 sw_if_index;
 
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
 
   if (sw_if_index == ~0)
     {
@@ -166,8 +157,8 @@ vl_api_ipip_6rd_add_tunnel_t_handler (vl_api_ipip_6rd_add_tunnel_t * mp)
   int rv;
 
   sixrd_tunnel_index = ~0;
-  ip4_fib_index = fib_table_find (FIB_PROTOCOL_IP4, ntohl (mp->ip4_table_id));
-  ip6_fib_index = fib_table_find (FIB_PROTOCOL_IP6, ntohl (mp->ip6_table_id));
+  ip4_fib_index = fib_table_find (FIB_PROTOCOL_IP4, mp->ip4_table_id);
+  ip6_fib_index = fib_table_find (FIB_PROTOCOL_IP6, mp->ip6_table_id);
 
   if (~0 == ip4_fib_index || ~0 == ip6_fib_index)
 
@@ -186,10 +177,7 @@ vl_api_ipip_6rd_add_tunnel_t_handler (vl_api_ipip_6rd_add_tunnel_t * mp)
 			     &sixrd_tunnel_index);
     }
 
-  REPLY_MACRO2 (VL_API_IPIP_6RD_ADD_TUNNEL_REPLY,
-  ({
-    rmp->sw_if_index = htonl (sixrd_tunnel_index);
-  }));
+  REPLY_MACRO2_END (VL_API_IPIP_6RD_ADD_TUNNEL_REPLY, ({ rmp->sw_if_index = sixrd_tunnel_index; }));
 }
 
 static void
@@ -198,9 +186,9 @@ vl_api_ipip_6rd_del_tunnel_t_handler (vl_api_ipip_6rd_del_tunnel_t * mp)
   ipip_main_t *im = &ipip_main;
   vl_api_ipip_6rd_del_tunnel_reply_t *rmp;
 
-  int rv = sixrd_del_tunnel (ntohl (mp->sw_if_index));
+  int rv = sixrd_del_tunnel (mp->sw_if_index);
 
-  REPLY_MACRO (VL_API_IPIP_6RD_DEL_TUNNEL_REPLY);
+  REPLY_MACRO_END (VL_API_IPIP_6RD_DEL_TUNNEL_REPLY);
 }
 
 /*

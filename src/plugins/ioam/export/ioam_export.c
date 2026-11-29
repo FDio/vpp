@@ -80,7 +80,7 @@ static void vl_api_ioam_export_ip6_enable_disable_t_handler
 				       mp->collector_address,
 				       (ip4_address_t *) mp->src_address);
 
-  REPLY_MACRO (VL_API_IOAM_EXPORT_IP6_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_IOAM_EXPORT_IP6_ENABLE_DISABLE_REPLY);
 }
 
 static clib_error_t *

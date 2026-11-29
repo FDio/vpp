@@ -30,15 +30,15 @@ vl_api_vxlan_offload_rx_t_handler (vl_api_vxlan_offload_rx_t * mp)
 {
   vl_api_vxlan_offload_rx_reply_t *rmp;
   int rv = 0;
-  u32 hw_if_index = ntohl (mp->hw_if_index);
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 hw_if_index = mp->hw_if_index;
+  u32 sw_if_index = mp->sw_if_index;
 
   if (!vnet_hw_interface_is_valid (vnet_get_main (), hw_if_index))
     {
       rv = VNET_API_ERROR_NO_SUCH_ENTRY;
       goto err;
     }
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   u32 t_index = vnet_vxlan_get_tunnel_index (sw_if_index);
   if (t_index == ~0)
@@ -75,7 +75,7 @@ vl_api_vxlan_offload_rx_t_handler (vl_api_vxlan_offload_rx_t * mp)
   BAD_SW_IF_INDEX_LABEL;
 err:
 
-  REPLY_MACRO (VL_API_VXLAN_OFFLOAD_RX_REPLY);
+  REPLY_MACRO_END (VL_API_VXLAN_OFFLOAD_RX_REPLY);
 }
 
 static void
@@ -84,14 +84,14 @@ static void
 {
   vl_api_sw_interface_set_vxlan_bypass_reply_t *rmp;
   int rv = 0;
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   vnet_int_vxlan_bypass_mode (sw_if_index, mp->is_ipv6, mp->enable);
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_SW_INTERFACE_SET_VXLAN_BYPASS_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_SET_VXLAN_BYPASS_REPLY);
 }
 
 static int
@@ -133,15 +133,15 @@ vl_api_vxlan_add_del_tunnel_t_handler (vl_api_vxlan_add_del_tunnel_t *mp)
 
   vnet_vxlan_add_del_tunnel_args_t a = {
     .is_add = mp->is_add,
-    .instance = ntohl (mp->instance),
-    .mcast_sw_if_index = ntohl (mp->mcast_sw_if_index),
-    .decap_next_index = ntohl (mp->decap_next_index),
-    .vni = ntohl (mp->vni),
+    .instance = mp->instance,
+    .mcast_sw_if_index = mp->mcast_sw_if_index,
+    .decap_next_index = mp->decap_next_index,
+    .vni = mp->vni,
   };
   ip_address_decode (&mp->src_address, &a.src);
   ip_address_decode (&mp->dst_address, &a.dst);
 
-  rv = vxlan_add_del_tunnel_clean_input (&a, ntohl (mp->encap_vrf_id));
+  rv = vxlan_add_del_tunnel_clean_input (&a, mp->encap_vrf_id);
   if (rv)
     goto out;
   a.dst_port = a.is_ip6 ? UDP_DST_PORT_vxlan6 : UDP_DST_PORT_vxlan,
@@ -149,10 +149,7 @@ vl_api_vxlan_add_del_tunnel_t_handler (vl_api_vxlan_add_del_tunnel_t *mp)
   rv = vnet_vxlan_add_del_tunnel (&a, &sw_if_index);
 
 out:
-  REPLY_MACRO2(VL_API_VXLAN_ADD_DEL_TUNNEL_REPLY,
-  ({
-    rmp->sw_if_index = ntohl (sw_if_index);
-  }));
+  REPLY_MACRO2_END (VL_API_VXLAN_ADD_DEL_TUNNEL_REPLY, ({ rmp->sw_if_index = sw_if_index; }));
 }
 
 static void
@@ -164,24 +161,23 @@ vl_api_vxlan_add_del_tunnel_v2_t_handler (vl_api_vxlan_add_del_tunnel_v2_t *mp)
 
   vnet_vxlan_add_del_tunnel_args_t a = {
     .is_add = mp->is_add,
-    .instance = ntohl (mp->instance),
-    .mcast_sw_if_index = ntohl (mp->mcast_sw_if_index),
-    .decap_next_index = ntohl (mp->decap_next_index),
-    .vni = ntohl (mp->vni),
-    .dst_port = ntohs (mp->dst_port),
-    .src_port = ntohs (mp->src_port),
+    .instance = mp->instance,
+    .mcast_sw_if_index = mp->mcast_sw_if_index,
+    .decap_next_index = mp->decap_next_index,
+    .vni = mp->vni,
+    .dst_port = mp->dst_port,
+    .src_port = mp->src_port,
   };
 
   ip_address_decode (&mp->src_address, &a.src);
   ip_address_decode (&mp->dst_address, &a.dst);
 
-  rv = vxlan_add_del_tunnel_clean_input (&a, ntohl (mp->encap_vrf_id));
+  rv = vxlan_add_del_tunnel_clean_input (&a, mp->encap_vrf_id);
   if (rv)
     goto out;
   rv = vnet_vxlan_add_del_tunnel (&a, &sw_if_index);
 out:
-  REPLY_MACRO2 (VL_API_VXLAN_ADD_DEL_TUNNEL_V2_REPLY,
-		({ rmp->sw_if_index = ntohl (sw_if_index); }));
+  REPLY_MACRO2_END (VL_API_VXLAN_ADD_DEL_TUNNEL_V2_REPLY, ({ rmp->sw_if_index = sw_if_index; }));
 }
 
 static void
@@ -193,25 +189,24 @@ vl_api_vxlan_add_del_tunnel_v3_t_handler (vl_api_vxlan_add_del_tunnel_v3_t *mp)
 
   vnet_vxlan_add_del_tunnel_args_t a = {
     .is_add = mp->is_add,
-    .instance = ntohl (mp->instance),
-    .mcast_sw_if_index = ntohl (mp->mcast_sw_if_index),
-    .decap_next_index = ntohl (mp->decap_next_index),
-    .vni = ntohl (mp->vni),
-    .dst_port = ntohs (mp->dst_port),
-    .src_port = ntohs (mp->src_port),
+    .instance = mp->instance,
+    .mcast_sw_if_index = mp->mcast_sw_if_index,
+    .decap_next_index = mp->decap_next_index,
+    .vni = mp->vni,
+    .dst_port = mp->dst_port,
+    .src_port = mp->src_port,
     .is_l3 = mp->is_l3,
   };
 
   ip_address_decode (&mp->src_address, &a.src);
   ip_address_decode (&mp->dst_address, &a.dst);
 
-  rv = vxlan_add_del_tunnel_clean_input (&a, ntohl (mp->encap_vrf_id));
+  rv = vxlan_add_del_tunnel_clean_input (&a, mp->encap_vrf_id);
   if (rv)
     goto out;
   rv = vnet_vxlan_add_del_tunnel (&a, &sw_if_index);
 out:
-  REPLY_MACRO2 (VL_API_VXLAN_ADD_DEL_TUNNEL_V3_REPLY,
-		({ rmp->sw_if_index = ntohl (sw_if_index); }));
+  REPLY_MACRO2_END (VL_API_VXLAN_ADD_DEL_TUNNEL_V3_REPLY, ({ rmp->sw_if_index = sw_if_index; }));
 }
 
 static void send_vxlan_tunnel_details
@@ -223,24 +218,24 @@ static void send_vxlan_tunnel_details
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_VXLAN_TUNNEL_DETAILS);
+  rmp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_VXLAN_TUNNEL_DETAILS;
 
   ip_address_encode (&t->src, IP46_TYPE_ANY, &rmp->src_address);
   ip_address_encode (&t->dst, IP46_TYPE_ANY, &rmp->dst_address);
 
   if (ip46_address_is_ip4 (&t->dst))
-    rmp->encap_vrf_id = htonl (im4->fibs[t->encap_fib_index].ft_table_id);
+    rmp->encap_vrf_id = im4->fibs[t->encap_fib_index].ft_table_id;
   else
-    rmp->encap_vrf_id = htonl (im6->fibs[t->encap_fib_index].ft_table_id);
+    rmp->encap_vrf_id = im6->fibs[t->encap_fib_index].ft_table_id;
 
-  rmp->instance = htonl (t->user_instance);
-  rmp->mcast_sw_if_index = htonl (t->mcast_sw_if_index);
-  rmp->vni = htonl (t->vni);
-  rmp->decap_next_index = htonl (t->decap_next_index);
-  rmp->sw_if_index = htonl (t->sw_if_index);
+  rmp->instance = t->user_instance;
+  rmp->mcast_sw_if_index = t->mcast_sw_if_index;
+  rmp->vni = t->vni;
+  rmp->decap_next_index = t->decap_next_index;
+  rmp->sw_if_index = t->sw_if_index;
   rmp->context = context;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void vl_api_vxlan_tunnel_dump_t_handler
@@ -255,7 +250,7 @@ static void vl_api_vxlan_tunnel_dump_t_handler
   if (!reg)
     return;
 
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
 
   if (~0 == sw_if_index)
     {
@@ -284,26 +279,26 @@ send_vxlan_tunnel_v2_details (vxlan_tunnel_t *t, vl_api_registration_t *reg,
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_VXLAN_TUNNEL_V2_DETAILS);
+  rmp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_VXLAN_TUNNEL_V2_DETAILS;
 
   ip_address_encode (&t->src, IP46_TYPE_ANY, &rmp->src_address);
   ip_address_encode (&t->dst, IP46_TYPE_ANY, &rmp->dst_address);
-  rmp->src_port = htons (t->src_port);
-  rmp->dst_port = htons (t->dst_port);
+  rmp->src_port = t->src_port;
+  rmp->dst_port = t->dst_port;
 
   if (ip46_address_is_ip4 (&t->dst))
-    rmp->encap_vrf_id = htonl (im4->fibs[t->encap_fib_index].ft_table_id);
+    rmp->encap_vrf_id = im4->fibs[t->encap_fib_index].ft_table_id;
   else
-    rmp->encap_vrf_id = htonl (im6->fibs[t->encap_fib_index].ft_table_id);
+    rmp->encap_vrf_id = im6->fibs[t->encap_fib_index].ft_table_id;
 
-  rmp->instance = htonl (t->user_instance);
-  rmp->mcast_sw_if_index = htonl (t->mcast_sw_if_index);
-  rmp->vni = htonl (t->vni);
-  rmp->decap_next_index = htonl (t->decap_next_index);
-  rmp->sw_if_index = htonl (t->sw_if_index);
+  rmp->instance = t->user_instance;
+  rmp->mcast_sw_if_index = t->mcast_sw_if_index;
+  rmp->vni = t->vni;
+  rmp->decap_next_index = t->decap_next_index;
+  rmp->sw_if_index = t->sw_if_index;
   rmp->context = context;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -318,7 +313,7 @@ vl_api_vxlan_tunnel_v2_dump_t_handler (vl_api_vxlan_tunnel_v2_dump_t *mp)
   if (!reg)
     return;
 
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
 
   if (~0 == sw_if_index)
     {

@@ -523,22 +523,20 @@ vl_api_sockclnt_create_t_handler (vl_api_sockclnt_create_t * mp)
 
   u32 size = sizeof (*rp) + (nmsg * sizeof (vl_api_message_table_entry_t));
   rp = vl_msg_api_alloc_zero (size);
-  rp->_vl_msg_id = htons (VL_API_SOCKCLNT_CREATE_REPLY);
-  rp->index = htonl (sock_api_registration_handle (regp));
+  rp->_vl_msg_id = VL_API_SOCKCLNT_CREATE_REPLY;
+  rp->index = sock_api_registration_handle (regp);
   rp->context = mp->context;
-  rp->response = htonl (rv);
-  rp->count = htons (nmsg);
+  rp->response = rv;
+  rp->count = nmsg;
 
-  hash_foreach_pair (hp, am->msg_index_by_name_and_crc,
-  ({
-    rp->message_table[i].index = htons(hp->value[0]);
-    (void) strncpy_s((char *)rp->message_table[i].name,
-                     64 /* bytes of space at dst */,
-                     (char *)hp->key,
-                     64-1 /* chars to copy, without zero byte. */);
-    i++;
-  }));
-  vl_api_send_msg (regp, (u8 *) rp);
+  hash_foreach_pair (hp, am->msg_index_by_name_and_crc, ({
+		       rp->message_table[i].index = hp->value[0];
+		       (void) strncpy_s ((char *) rp->message_table[i].name,
+					 64 /* bytes of space at dst */, (char *) hp->key,
+					 64 - 1 /* chars to copy, without zero byte. */);
+		       i++;
+		     }));
+  vl_api_send_msg_end (regp, rp);
 }
 
 /*
@@ -554,15 +552,15 @@ vl_api_sockclnt_delete_t_handler (vl_api_sockclnt_delete_t * mp)
   if (!regp)
     return;
 
-  u32 reg_index = socket_api_registration_handle_to_index (ntohl (mp->index));
+  u32 reg_index = socket_api_registration_handle_to_index (mp->index);
   rp = vl_msg_api_alloc (sizeof (*rp));
-  rp->_vl_msg_id = htons (VL_API_SOCKCLNT_DELETE_REPLY);
+  rp->_vl_msg_id = VL_API_SOCKCLNT_DELETE_REPLY;
   rp->context = mp->context;
 
   if (!pool_is_free_index (socket_main.registration_pool, reg_index))
     {
-      rp->response = htonl (1);
-      vl_api_send_msg (regp, (u8 *) rp);
+      rp->response = 1;
+      vl_api_send_msg_end (regp, rp);
 
       vl_api_registration_del_file (regp);
       vl_socket_free_registration_index (reg_index);
@@ -570,8 +568,8 @@ vl_api_sockclnt_delete_t_handler (vl_api_sockclnt_delete_t * mp)
   else
     {
       log_warn ("sockclnt_delete: unknown socket client index %u", reg_index);
-      rp->response = htonl (-1);
-      vl_api_send_msg (regp, (u8 *) rp);
+      rp->response = -1;
+      vl_api_send_msg_end (regp, rp);
     }
 }
 
@@ -649,7 +647,8 @@ vl_api_make_shm_config (vl_api_sock_init_shm_t * mp)
       vec_validate (config, mp->nitems - 1);
       for (i = 0; i < mp->nitems; i++)
 	{
-	  cfg = mp->configs[i];
+	  /* the client sends the configuration as it is in memory */
+	  cfg = clib_host_to_net_u64 (mp->configs[i]);
 	  /* Pretty much a hack but it avoids defining our own api type
 	   * in memclnt.api */
 	  c = (vl_api_shm_elem_config_t *) & cfg;
@@ -696,7 +695,7 @@ vl_api_sock_init_shm_t_handler (vl_api_sock_init_shm_t * mp)
    * shmem data structures will be initialized
    */
   clib_memset (memfd, 0, sizeof (*memfd));
-  memfd->ssvm_size = mp->requested_size;
+  memfd->ssvm_size = clib_host_to_net_u32 (mp->requested_size);
   memfd->requested_va = 0ULL;
   memfd->is_server = 1;
   memfd->name = format (0, "%s%c", regp->name, 0);
@@ -752,16 +751,16 @@ vl_api_sock_init_shm_t_handler (vl_api_sock_init_shm_t * mp)
 reply:
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
-  rmp->_vl_msg_id = htons (VL_API_SOCK_INIT_SHM_REPLY);
+  rmp->_vl_msg_id = VL_API_SOCK_INIT_SHM_REPLY;
   rmp->context = mp->context;
-  rmp->retval = htonl (rv);
+  rmp->retval = rv;
 
   /*
    * Note: The reply message needs to make it out the back door
    * before we send the magic fd message. That's taken care of by
    * the send function.
    */
-  vl_socket_api_send (regp, (u8 *) rmp);
+  vl_api_send_msg_end (regp, rmp);
 
   if (rv != 0)
     return;
@@ -816,14 +815,15 @@ vl_sock_api_init (vlib_main_t * vm)
   if (sm->socket_name == 0)
     return 0;
 
-#define _(N, n, t)                                                            \
-  vl_msg_api_config (&(vl_msg_api_msg_config_t){                              \
-    .id = VL_API_##N,                                                         \
-    .name = #n,                                                               \
-    .handler = vl_api_##n##_t_handler,                                        \
-    .size = sizeof (vl_api_##n##_t),                                          \
-    .traced = t,                                                              \
-  });                                                                         \
+#define _(N, n, t)                                                                                 \
+  vl_msg_api_config (&(vl_msg_api_msg_config_t) {                                                  \
+    .id = VL_API_##N,                                                                              \
+    .name = #n,                                                                                    \
+    .handler = vl_api_##n##_t_handler,                                                             \
+    .size = sizeof (vl_api_##n##_t),                                                               \
+    .traced = t,                                                                                   \
+    .is_autoendian = 1,                                                                            \
+  });                                                                                              \
   am->msg_data[VL_API_##N].replay_allowed = 0;
   foreach_vlib_api_msg;
 #undef _

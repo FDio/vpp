@@ -173,16 +173,14 @@ reply:
 	      continue;
 
 	    rmp = vl_msg_api_alloc (sizeof (*rmp));
-	    rmp->_vl_msg_id =
-	      clib_host_to_net_u16 (VL_API_DNS_RESOLVE_NAME_REPLY
-				    + dm->msg_id_base);
+	    rmp->_vl_msg_id = VL_API_DNS_RESOLVE_NAME_REPLY + dm->msg_id_base;
 	    rmp->context = pr->client_context;
 	    min_ttl = ~0;
 	    rv = vnet_dns_response_to_reply (ep->dns_response, rmp, &min_ttl);
 	    if (min_ttl != ~0)
 	      ep->expiration_time = now + min_ttl;
-	    rmp->retval = clib_host_to_net_u32 (rv);
-	    vl_api_send_msg (regp, (u8 *) rmp);
+	    rmp->retval = rv;
+	    vl_api_send_msg_end (regp, rmp);
 	  }
 	  break;
 
@@ -195,16 +193,14 @@ reply:
 	      continue;
 
 	    rmp = vl_msg_api_alloc (sizeof (*rmp));
-	    rmp->_vl_msg_id =
-	      clib_host_to_net_u16 (VL_API_DNS_RESOLVE_IP_REPLY
-				    + dm->msg_id_base);
+	    rmp->_vl_msg_id = VL_API_DNS_RESOLVE_IP_REPLY + dm->msg_id_base;
 	    rmp->context = pr->client_context;
 	    min_ttl = ~0;
 	    rv = vnet_dns_response_to_name (ep->dns_response, rmp, &min_ttl);
 	    if (min_ttl != ~0)
 	      ep->expiration_time = now + min_ttl;
-	    rmp->retval = clib_host_to_net_u32 (rv);
-	    vl_api_send_msg (regp, (u8 *) rmp);
+	    rmp->retval = rv;
+	    vl_api_send_msg_end (regp, rmp);
 	  }
 	  break;
 

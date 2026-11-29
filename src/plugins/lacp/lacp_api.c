@@ -39,20 +39,20 @@ lacp_send_sw_interface_details (vl_api_registration_t * reg,
 
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = htons (VL_API_SW_INTERFACE_LACP_DETAILS + lm->msg_id_base);
-  mp->sw_if_index = htonl (lacp_if->sw_if_index);
+  mp->_vl_msg_id = VL_API_SW_INTERFACE_LACP_DETAILS + lm->msg_id_base;
+  mp->sw_if_index = lacp_if->sw_if_index;
 
   /* These fields in network order already */
-  mp->actor_system_priority = lacp_if->actor_system_priority;
-  mp->actor_key = lacp_if->actor_key;
-  mp->actor_port_priority = lacp_if->actor_port_priority;
-  mp->actor_port_number = lacp_if->actor_port_number;
+  mp->actor_system_priority = ntohs (lacp_if->actor_system_priority);
+  mp->actor_key = ntohs (lacp_if->actor_key);
+  mp->actor_port_priority = ntohs (lacp_if->actor_port_priority);
+  mp->actor_port_number = ntohs (lacp_if->actor_port_number);
   mp->actor_state = lacp_if->actor_state;
   clib_memcpy (mp->actor_system, lacp_if->actor_system, 6);
-  mp->partner_system_priority = lacp_if->partner_system_priority;
-  mp->partner_key = lacp_if->partner_key;
-  mp->partner_port_priority = lacp_if->partner_port_priority;
-  mp->partner_port_number = lacp_if->partner_port_number;
+  mp->partner_system_priority = ntohs (lacp_if->partner_system_priority);
+  mp->partner_key = ntohs (lacp_if->partner_key);
+  mp->partner_port_priority = ntohs (lacp_if->partner_port_priority);
+  mp->partner_port_number = ntohs (lacp_if->partner_port_number);
   mp->partner_state = lacp_if->partner_state;
 
   clib_memcpy (mp->partner_system, lacp_if->partner_system, 6);
@@ -62,13 +62,13 @@ lacp_send_sw_interface_details (vl_api_registration_t * reg,
   clib_memcpy (mp->bond_interface_name, lacp_if->bond_interface_name,
 	       MIN (ARRAY_LEN (mp->bond_interface_name) - 1,
 		    strlen ((const char *) lacp_if->bond_interface_name)));
-  mp->rx_state = htonl (lacp_if->rx_state);
-  mp->tx_state = htonl (lacp_if->tx_state);
-  mp->mux_state = htonl (lacp_if->mux_state);
-  mp->ptx_state = htonl (lacp_if->ptx_state);
+  mp->rx_state = lacp_if->rx_state;
+  mp->tx_state = lacp_if->tx_state;
+  mp->mux_state = lacp_if->mux_state;
+  mp->ptx_state = lacp_if->ptx_state;
 
   mp->context = context;
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 /**

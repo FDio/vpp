@@ -131,14 +131,14 @@ vl_api_tap_create_v2_t_handler (vl_api_tap_create_v2_t *mp)
 
   clib_memset (ap, 0, sizeof (*ap));
 
-  ap->id = ntohl (mp->id);
+  ap->id = mp->id;
   if (!mp->use_random_mac)
     {
       mac_address_decode (mp->mac_address, &ap->mac_addr);
       ap->mac_addr_set = 1;
     }
-  ap->rx_ring_sz = ntohs (mp->rx_ring_sz);
-  ap->tx_ring_sz = ntohs (mp->tx_ring_sz);
+  ap->rx_ring_sz = mp->rx_ring_sz;
+  ap->tx_ring_sz = mp->tx_ring_sz;
   ap->sw_if_index = (u32) ~0;
   ap->num_rx_queues = 1;
   ap->num_tx_queues = 1;
@@ -186,7 +186,7 @@ vl_api_tap_create_v2_t_handler (vl_api_tap_create_v2_t *mp)
 
   if (mp->host_mtu_set)
     {
-      ap->host_mtu_size = ntohl (mp->host_mtu_size);
+      ap->host_mtu_size = mp->host_mtu_size;
       ap->host_mtu_set = 1;
     }
 
@@ -209,7 +209,7 @@ vl_api_tap_create_v2_t_handler (vl_api_tap_create_v2_t *mp)
   STATIC_ASSERT (((int) TAP_API_FLAG_IN_ORDER == (int) TAP_FLAG_IN_ORDER),
 		 "tap in-order api flag mismatch");
 
-  ap->tap_flags = ntohl (mp->tap_flags);
+  ap->tap_flags = (tap_flag_t) mp->tap_flags;
 
   tap_create_if (vm, ap);
 
@@ -221,12 +221,12 @@ vl_api_tap_create_v2_t_handler (vl_api_tap_create_v2_t *mp)
     }
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_TAP_CREATE_V2_REPLY);
+  rmp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_TAP_CREATE_V2_REPLY;
   rmp->context = mp->context;
-  rmp->retval = ntohl (ap->rv);
-  rmp->sw_if_index = ntohl (ap->sw_if_index);
+  rmp->retval = ap->rv;
+  rmp->sw_if_index = ap->sw_if_index;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 
   vec_free (ap->host_if_name);
   vec_free (ap->host_namespace);
@@ -246,16 +246,16 @@ vl_api_tap_delete_v2_t_handler (vl_api_tap_delete_v2_t *mp)
   int rv;
   vl_api_tap_delete_v2_reply_t *rmp;
 
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
 
   rv = tap_delete_if (vm, sw_if_index);
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_TAP_DELETE_V2_REPLY);
+  rmp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_TAP_DELETE_V2_REPLY;
   rmp->context = mp->context;
-  rmp->retval = ntohl (rv);
+  rmp->retval = rv;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 
   if (!rv)
     vnet_clear_sw_interface_tag (vnm, sw_if_index);
@@ -268,16 +268,15 @@ tap_send_sw_interface_details (vpe_api_main_t *am, vl_api_registration_t *reg,
   vl_api_sw_interface_tap_v2_details_t *mp;
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id =
-    htons (REPLY_MSG_ID_BASE + VL_API_SW_INTERFACE_TAP_V2_DETAILS);
-  mp->id = htonl (tap_if->id);
-  mp->sw_if_index = htonl (tap_if->sw_if_index);
-  mp->tap_flags = htonl (tap_if->tap_flags);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_SW_INTERFACE_TAP_V2_DETAILS;
+  mp->id = tap_if->id;
+  mp->sw_if_index = tap_if->sw_if_index;
+  mp->tap_flags = tap_if->tap_flags;
   clib_memcpy (mp->dev_name, tap_if->dev_name,
 	       MIN (ARRAY_LEN (mp->dev_name) - 1,
 		    strlen ((const char *) tap_if->dev_name)));
-  mp->rx_ring_sz = htons (tap_if->rx_ring_sz);
-  mp->tx_ring_sz = htons (tap_if->tx_ring_sz);
+  mp->rx_ring_sz = tap_if->rx_ring_sz;
+  mp->tx_ring_sz = tap_if->tx_ring_sz;
   mac_address_encode (&tap_if->host_mac_addr, mp->host_mac_addr);
   clib_memcpy (mp->host_if_name, tap_if->host_if_name,
 	       MIN (ARRAY_LEN (mp->host_if_name) - 1,
@@ -288,7 +287,7 @@ tap_send_sw_interface_details (vpe_api_main_t *am, vl_api_registration_t *reg,
   clib_memcpy (mp->host_bridge, tap_if->host_bridge,
 	       MIN (ARRAY_LEN (mp->host_bridge) - 1,
 		    strlen ((const char *) tap_if->host_bridge)));
-  mp->host_mtu_size = htonl (tap_if->host_mtu_size);
+  mp->host_mtu_size = tap_if->host_mtu_size;
   mac_address_encode (&tap_if->host_mac_addr, mp->host_mac_addr);
 
   if (tap_if->host_ip4_prefix_len)
@@ -299,7 +298,7 @@ tap_send_sw_interface_details (vpe_api_main_t *am, vl_api_registration_t *reg,
   mp->host_ip6_prefix.len = tap_if->host_ip6_prefix_len;
 
   mp->context = context;
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -317,9 +316,9 @@ vl_api_sw_interface_tap_v2_dump_t_handler (
   if (!reg)
     return;
 
-  filter_sw_if_index = htonl (mp->sw_if_index);
+  filter_sw_if_index = mp->sw_if_index;
   if (mp->sw_if_index != ~0)
-    VALIDATE_SW_IF_INDEX (mp);
+    VALIDATE_SW_IF_INDEX_END (mp);
 
   rv = tap_dump_ifs (&tapifs);
   if (rv)

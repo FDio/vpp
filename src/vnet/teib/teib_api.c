@@ -31,20 +31,19 @@ vl_api_teib_entry_add_del_t_handler (vl_api_teib_entry_add_del_t * mp)
   ip_address_t peer, nh;
   int rv;
 
-  VALIDATE_SW_IF_INDEX ((&mp->entry));
+  VALIDATE_SW_IF_INDEX_END ((&mp->entry));
 
   ip_address_decode2 (&mp->entry.peer, &peer);
   ip_address_decode2 (&mp->entry.nh, &nh);
 
   if (mp->is_add)
-    rv = teib_entry_add (ntohl (mp->entry.sw_if_index),
-			 &peer, ntohl (mp->entry.nh_table_id), &nh);
+    rv = teib_entry_add (mp->entry.sw_if_index, &peer, mp->entry.nh_table_id, &nh);
   else
-    rv = teib_entry_del (ntohl (mp->entry.sw_if_index), &peer);
+    rv = teib_entry_del (mp->entry.sw_if_index, &peer);
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_TEIB_ENTRY_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_TEIB_ENTRY_ADD_DEL_REPLY);
 }
 
 typedef struct vl_api_teib_send_t_
@@ -62,7 +61,7 @@ vl_api_teib_send_one (index_t nei, void *arg)
   const fib_prefix_t *pfx;
 
   mp = vl_msg_api_alloc_zero (sizeof (*mp));
-  mp->_vl_msg_id = ntohs (VL_API_TEIB_DETAILS + REPLY_MSG_ID_BASE);
+  mp->_vl_msg_id = VL_API_TEIB_DETAILS + REPLY_MSG_ID_BASE;
   mp->context = ctx->context;
 
   ne = teib_entry_get (nei);
@@ -70,12 +69,10 @@ vl_api_teib_send_one (index_t nei, void *arg)
 
   ip_address_encode2 (teib_entry_get_peer (ne), &mp->entry.peer);
   ip_address_encode (&pfx->fp_addr, IP46_TYPE_ANY, &mp->entry.nh);
-  mp->entry.nh_table_id =
-    htonl (fib_table_get_table_id
-	   (teib_entry_get_fib_index (ne), pfx->fp_proto));
-  mp->entry.sw_if_index = htonl (teib_entry_get_sw_if_index (ne));
+  mp->entry.nh_table_id = fib_table_get_table_id (teib_entry_get_fib_index (ne), pfx->fp_proto);
+  mp->entry.sw_if_index = teib_entry_get_sw_if_index (ne);
 
-  vl_api_send_msg (ctx->reg, (u8 *) mp);
+  vl_api_send_msg_end (ctx->reg, mp);
 
   return (WALK_CONTINUE);
 }

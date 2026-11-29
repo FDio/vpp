@@ -53,9 +53,9 @@ vl_api_map_del_domain_t_handler (vl_api_map_del_domain_t * mp)
   vl_api_map_del_domain_reply_t *rmp;
   int rv = 0;
 
-  rv = map_delete_domain (ntohl (mp->index));
+  rv = map_delete_domain (mp->index);
 
-  REPLY_MACRO (VL_API_MAP_DEL_DOMAIN_REPLY);
+  REPLY_MACRO_END (VL_API_MAP_DEL_DOMAIN_REPLY);
 }
 
 static void
@@ -65,11 +65,9 @@ vl_api_map_add_del_rule_t_handler (vl_api_map_add_del_rule_t * mp)
   vl_api_map_del_domain_reply_t *rmp;
   int rv = 0;
 
-  rv =
-    map_add_del_psid (ntohl (mp->index), ntohs (mp->psid),
-		      (ip6_address_t *) & mp->ip6_dst, mp->is_add);
+  rv = map_add_del_psid (mp->index, mp->psid, (ip6_address_t *) &mp->ip6_dst, mp->is_add);
 
-  REPLY_MACRO (VL_API_MAP_ADD_DEL_RULE_REPLY);
+  REPLY_MACRO_END (VL_API_MAP_ADD_DEL_RULE_REPLY);
 }
 
 static void
@@ -84,34 +82,31 @@ send_domain_details (u32 map_domain_index, vl_api_registration_t * rp,
   map_domain_extra_t *de = 0;
   if (mm->domain_extras)
     de = vec_elt_at_index (mm->domain_extras, map_domain_index);
-  REPLY_MACRO_DETAILS4(VL_API_MAP_DOMAIN_DETAILS, rp, context,
-  ({
-    rmp->domain_index = htonl (map_domain_index);
-    clib_memcpy (&rmp->ip6_prefix.address, &d->ip6_prefix,
-		 sizeof (rmp->ip6_prefix.address));
-    clib_memcpy (&rmp->ip4_prefix.address, &d->ip4_prefix,
-		 sizeof (rmp->ip4_prefix.address));
-    clib_memcpy (&rmp->ip6_src.address, &d->ip6_src,
-		 sizeof (rmp->ip6_src.address));
-    rmp->ip6_prefix.len = d->ip6_prefix_len;
-    rmp->ip4_prefix.len = d->ip4_prefix_len;
-    rmp->ip6_src.len = d->ip6_src_len;
-    rmp->ea_bits_len = d->ea_bits_len;
-    rmp->psid_offset = d->psid_offset;
-    rmp->psid_length = d->psid_length;
-    rmp->flags = d->flags;
-    rmp->mtu = htons (d->mtu);
-    if (de)
-      {
-	int tag_len = clib_min (ARRAY_LEN (rmp->tag), vec_len (de->tag) + 1);
-	clib_memcpy (rmp->tag, de->tag, tag_len - 1);
-	rmp->tag[tag_len - 1] = '\0';
-      }
-    else
-      {
-	clib_memset (rmp->tag, 0, sizeof (rmp->tag));
-      }
-  }));
+  REPLY_MACRO_DETAILS4_END (
+    VL_API_MAP_DOMAIN_DETAILS, rp, context, ({
+      rmp->domain_index = map_domain_index;
+      clib_memcpy (&rmp->ip6_prefix.address, &d->ip6_prefix, sizeof (rmp->ip6_prefix.address));
+      clib_memcpy (&rmp->ip4_prefix.address, &d->ip4_prefix, sizeof (rmp->ip4_prefix.address));
+      clib_memcpy (&rmp->ip6_src.address, &d->ip6_src, sizeof (rmp->ip6_src.address));
+      rmp->ip6_prefix.len = d->ip6_prefix_len;
+      rmp->ip4_prefix.len = d->ip4_prefix_len;
+      rmp->ip6_src.len = d->ip6_src_len;
+      rmp->ea_bits_len = d->ea_bits_len;
+      rmp->psid_offset = d->psid_offset;
+      rmp->psid_length = d->psid_length;
+      rmp->flags = d->flags;
+      rmp->mtu = d->mtu;
+      if (de)
+	{
+	  int tag_len = clib_min (ARRAY_LEN (rmp->tag), vec_len (de->tag) + 1);
+	  clib_memcpy (rmp->tag, de->tag, tag_len - 1);
+	  rmp->tag[tag_len - 1] = '\0';
+	}
+      else
+	{
+	  clib_memset (rmp->tag, 0, sizeof (rmp->tag));
+	}
+    }));
 }
 
 static void
@@ -142,10 +137,8 @@ vl_api_map_domains_get_t_handler (vl_api_map_domains_get_t * mp)
 
   i32 rv = 0;
 
-  REPLY_AND_DETAILS_MACRO (VL_API_MAP_DOMAINS_GET_REPLY, mm->domains,
-  ({
-    send_domain_details (cursor, rp, mp->context);
-  }));
+  REPLY_AND_DETAILS_MACRO_END (VL_API_MAP_DOMAINS_GET_REPLY, mm->domains,
+			       ({ send_domain_details (cursor, rp, mp->context); }));
 }
 
 static void
@@ -156,7 +149,7 @@ vl_api_map_rule_dump_t_handler (vl_api_map_rule_dump_t * mp)
   ip6_address_t dst;
   vl_api_map_rule_details_t *rmp;
   map_main_t *mm = &map_main;
-  u32 domain_index = ntohl (mp->domain_index);
+  u32 domain_index = mp->domain_index;
   map_domain_t *d;
 
   if (pool_elts (mm->domains) == 0)
@@ -181,11 +174,11 @@ vl_api_map_rule_dump_t_handler (vl_api_map_rule_dump_t * mp)
 	}
       rmp = vl_msg_api_alloc (sizeof (*rmp));
       clib_memset (rmp, 0, sizeof (*rmp));
-      rmp->_vl_msg_id = ntohs (VL_API_MAP_RULE_DETAILS + mm->msg_id_base);
-      rmp->psid = htons (i);
+      rmp->_vl_msg_id = VL_API_MAP_RULE_DETAILS + mm->msg_id_base;
+      rmp->psid = i;
       clib_memcpy (&rmp->ip6_dst, &dst, sizeof (rmp->ip6_dst));
       rmp->context = mp->context;
-      vl_api_send_msg (reg, (u8 *) rmp);
+      vl_api_send_msg_end (reg, rmp);
     }
 }
 
@@ -206,7 +199,7 @@ vl_api_map_summary_stats_t_handler (vl_api_map_summary_stats_t * mp)
     return;
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
-  rmp->_vl_msg_id = htons (VL_API_MAP_SUMMARY_STATS_REPLY + mm->msg_id_base);
+  rmp->_vl_msg_id = VL_API_MAP_SUMMARY_STATS_REPLY + mm->msg_id_base;
   rmp->context = mp->context;
   rmp->retval = 0;
 
@@ -235,25 +228,19 @@ vl_api_map_summary_stats_t_handler (vl_api_map_summary_stats_t * mp)
   map_domain_counter_unlock (mm);
 
   /* Note: in network byte order! */
-  rmp->total_pkts[MAP_DOMAIN_COUNTER_RX] =
-    clib_host_to_net_u64 (total_pkts[MAP_DOMAIN_COUNTER_RX]);
-  rmp->total_bytes[MAP_DOMAIN_COUNTER_RX] =
-    clib_host_to_net_u64 (total_bytes[MAP_DOMAIN_COUNTER_RX]);
-  rmp->total_pkts[MAP_DOMAIN_COUNTER_TX] =
-    clib_host_to_net_u64 (total_pkts[MAP_DOMAIN_COUNTER_TX]);
-  rmp->total_bytes[MAP_DOMAIN_COUNTER_TX] =
-    clib_host_to_net_u64 (total_bytes[MAP_DOMAIN_COUNTER_TX]);
-  rmp->total_bindings = clib_host_to_net_u64 (pool_elts (mm->domains));
+  rmp->total_pkts[MAP_DOMAIN_COUNTER_RX] = total_pkts[MAP_DOMAIN_COUNTER_RX];
+  rmp->total_bytes[MAP_DOMAIN_COUNTER_RX] = total_bytes[MAP_DOMAIN_COUNTER_RX];
+  rmp->total_pkts[MAP_DOMAIN_COUNTER_TX] = total_pkts[MAP_DOMAIN_COUNTER_TX];
+  rmp->total_bytes[MAP_DOMAIN_COUNTER_TX] = total_bytes[MAP_DOMAIN_COUNTER_TX];
+  rmp->total_bindings = pool_elts (mm->domains);
   rmp->total_ip4_fragments = 0;	// Not yet implemented. Should be a simple counter.
   rmp->total_security_check[MAP_DOMAIN_COUNTER_TX] =
-    clib_host_to_net_u64 (map_error_counter_get
-			  (ip4_map_node.index, MAP_ERROR_ENCAP_SEC_CHECK));
+    map_error_counter_get (ip4_map_node.index, MAP_ERROR_ENCAP_SEC_CHECK);
   rmp->total_security_check[MAP_DOMAIN_COUNTER_RX] =
-    clib_host_to_net_u64 (map_error_counter_get
-			  (ip4_map_node.index, MAP_ERROR_DECAP_SEC_CHECK));
+    map_error_counter_get (ip4_map_node.index, MAP_ERROR_DECAP_SEC_CHECK);
 
 out:
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 
@@ -278,7 +265,7 @@ static void
 
   rv = map_param_set_fragmentation (mp->inner, mp->ignore_df);
 
-  REPLY_MACRO (VL_API_MAP_PARAM_SET_FRAGMENTATION_REPLY);
+  REPLY_MACRO_END (VL_API_MAP_PARAM_SET_FRAGMENTATION_REPLY);
 }
 
 
@@ -305,7 +292,7 @@ vl_api_map_param_set_icmp_t_handler (vl_api_map_param_set_icmp_t * mp)
 
   rv = map_param_set_icmp ((ip4_address_t *) & mp->ip4_err_relay_src);
 
-  REPLY_MACRO (VL_API_MAP_PARAM_SET_ICMP_REPLY);
+  REPLY_MACRO_END (VL_API_MAP_PARAM_SET_ICMP_REPLY);
 }
 
 
@@ -328,7 +315,7 @@ vl_api_map_param_set_icmp6_t_handler (vl_api_map_param_set_icmp6_t * mp)
 
   rv = map_param_set_icmp6 (mp->enable_unreachable);
 
-  REPLY_MACRO (VL_API_MAP_PARAM_SET_ICMP6_REPLY);
+  REPLY_MACRO_END (VL_API_MAP_PARAM_SET_ICMP6_REPLY);
 }
 
 
@@ -343,7 +330,7 @@ static void
   map_pre_resolve ((ip4_address_t *) & mp->ip4_nh_address,
 		   (ip6_address_t *) & mp->ip6_nh_address, !mp->is_add);
 
-  REPLY_MACRO (VL_API_MAP_PARAM_ADD_DEL_PRE_RESOLVE_REPLY);
+  REPLY_MACRO_END (VL_API_MAP_PARAM_ADD_DEL_PRE_RESOLVE_REPLY);
 }
 
 int
@@ -367,7 +354,7 @@ static void
 
   rv = map_param_set_security_check (mp->enable, mp->fragments);
 
-  REPLY_MACRO (VL_API_MAP_PARAM_SET_SECURITY_CHECK_REPLY);
+  REPLY_MACRO_END (VL_API_MAP_PARAM_SET_SECURITY_CHECK_REPLY);
 }
 
 
@@ -392,7 +379,7 @@ static void
 
   rv = map_param_set_traffic_class (mp->copy, mp->tc_class);
 
-  REPLY_MACRO (VL_API_MAP_PARAM_SET_TRAFFIC_CLASS_REPLY);
+  REPLY_MACRO_END (VL_API_MAP_PARAM_SET_TRAFFIC_CLASS_REPLY);
 }
 
 
@@ -414,8 +401,8 @@ vl_api_map_param_set_tcp_t_handler (vl_api_map_param_set_tcp_t * mp)
   vl_api_map_param_set_tcp_reply_t *rmp;
   int rv = 0;
 
-  map_param_set_tcp (ntohs (mp->tcp_mss));
-  REPLY_MACRO (VL_API_MAP_PARAM_SET_TCP_REPLY);
+  map_param_set_tcp (mp->tcp_mss);
+  REPLY_MACRO_END (VL_API_MAP_PARAM_SET_TCP_REPLY);
 }
 
 
@@ -431,7 +418,7 @@ vl_api_map_param_get_t_handler (vl_api_map_param_get_t * mp)
     return;
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
-  rmp->_vl_msg_id = htons (VL_API_MAP_PARAM_GET_REPLY + mm->msg_id_base);
+  rmp->_vl_msg_id = VL_API_MAP_PARAM_GET_REPLY + mm->msg_id_base;
   rmp->context = mp->context;
   rmp->retval = 0;
 
@@ -456,7 +443,7 @@ vl_api_map_param_get_t_handler (vl_api_map_param_get_t * mp)
   rmp->tc_copy = mm->tc_copy;
   rmp->tc_class = mm->tc;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 
@@ -520,14 +507,12 @@ vl_api_map_if_enable_disable_t_handler (vl_api_map_if_enable_disable_t * mp)
   vl_api_map_if_enable_disable_reply_t *rmp;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  rv =
-    map_if_enable_disable (mp->is_enable, htonl (mp->sw_if_index),
-			   mp->is_translation);
+  rv = map_if_enable_disable (mp->is_enable, mp->sw_if_index, mp->is_translation);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_MAP_IF_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_MAP_IF_ENABLE_DISABLE_REPLY);
 }
 
 /* API definitions */

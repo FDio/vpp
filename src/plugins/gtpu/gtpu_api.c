@@ -29,15 +29,15 @@ vl_api_gtpu_offload_rx_t_handler (vl_api_gtpu_offload_rx_t * mp)
   vl_api_gtpu_offload_rx_reply_t *rmp;
   int rv = 0;
   gtpu_main_t *gtm = &gtpu_main;
-  vl_api_interface_index_t hw_if_index = ntohl (mp->hw_if_index);
-  vl_api_interface_index_t sw_if_index = ntohl (mp->sw_if_index);
+  vl_api_interface_index_t hw_if_index = mp->hw_if_index;
+  vl_api_interface_index_t sw_if_index = mp->sw_if_index;
 
   if (!vnet_hw_interface_is_valid (vnet_get_main (), hw_if_index))
     {
       rv = VNET_API_ERROR_NO_SUCH_ENTRY;
       goto err;
     }
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   u32 t_index = vnet_gtpu_get_tunnel_index (sw_if_index);
   if (t_index == ~0)
@@ -79,7 +79,7 @@ vl_api_gtpu_offload_rx_t_handler (vl_api_gtpu_offload_rx_t * mp)
   BAD_SW_IF_INDEX_LABEL;
 err:
 
-  REPLY_MACRO (VL_API_GTPU_OFFLOAD_RX_REPLY);
+  REPLY_MACRO_END (VL_API_GTPU_OFFLOAD_RX_REPLY);
 }
 
 static void
@@ -88,15 +88,15 @@ static void
 {
   vl_api_sw_interface_set_gtpu_bypass_reply_t *rmp;
   int rv = 0;
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   gtpu_main_t *gtm = &gtpu_main;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   vnet_int_gtpu_bypass_mode (sw_if_index, mp->is_ipv6, mp->enable);
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_SW_INTERFACE_SET_GTPU_BYPASS_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_SET_GTPU_BYPASS_REPLY);
 }
 
 static void vl_api_gtpu_add_del_tunnel_t_handler
@@ -109,10 +109,10 @@ static void vl_api_gtpu_add_del_tunnel_t_handler
 
   vnet_gtpu_add_mod_del_tunnel_args_t a = {
     .opn = mp->is_add ? GTPU_ADD_TUNNEL : GTPU_DEL_TUNNEL,
-    .mcast_sw_if_index = ntohl (mp->mcast_sw_if_index),
-    .decap_next_index = ntohl (mp->decap_next_index),
-    .teid = ntohl (mp->teid),
-    .tteid = ntohl (mp->tteid),
+    .mcast_sw_if_index = mp->mcast_sw_if_index,
+    .decap_next_index = mp->decap_next_index,
+    .teid = mp->teid,
+    .tteid = mp->tteid,
     .pdu_extension = 0,
     .qfi = 0,
     .is_forwarding = 0,
@@ -122,8 +122,7 @@ static void vl_api_gtpu_add_del_tunnel_t_handler
   ip_address_decode (&mp->src_address, &a.src);
 
   u8 is_ipv6 = !ip46_address_is_ip4 (&a.dst);
-  a.encap_fib_index = fib_table_find (fib_ip_proto (is_ipv6),
-				      ntohl (mp->encap_vrf_id));
+  a.encap_fib_index = fib_table_find (fib_ip_proto (is_ipv6), mp->encap_vrf_id);
   if (a.encap_fib_index == ~0)
     {
       rv = VNET_API_ERROR_NO_SUCH_FIB;
@@ -146,10 +145,7 @@ static void vl_api_gtpu_add_del_tunnel_t_handler
   rv = vnet_gtpu_add_mod_del_tunnel (&a, &sw_if_index);
 
 out:
-  REPLY_MACRO2(VL_API_GTPU_ADD_DEL_TUNNEL_REPLY,
-  ({
-    rmp->sw_if_index = ntohl (sw_if_index);
-  }));
+  REPLY_MACRO2_END (VL_API_GTPU_ADD_DEL_TUNNEL_REPLY, ({ rmp->sw_if_index = sw_if_index; }));
 }
 
 static void
@@ -164,10 +160,10 @@ vl_api_gtpu_add_del_tunnel_v2_t_handler (vl_api_gtpu_add_del_tunnel_v2_t *mp)
 
   vnet_gtpu_add_mod_del_tunnel_args_t a = {
     .opn = mp->is_add ? GTPU_ADD_TUNNEL : GTPU_DEL_TUNNEL,
-    .mcast_sw_if_index = ntohl (mp->mcast_sw_if_index),
-    .decap_next_index = ntohl (mp->decap_next_index),
-    .teid = ntohl (mp->teid),
-    .tteid = ntohl (mp->tteid),
+    .mcast_sw_if_index = mp->mcast_sw_if_index,
+    .decap_next_index = mp->decap_next_index,
+    .teid = mp->teid,
+    .tteid = mp->tteid,
     .pdu_extension = mp->pdu_extension ? 1 : 0,
     .qfi = mp->qfi,
     .is_forwarding = 0,
@@ -177,8 +173,7 @@ vl_api_gtpu_add_del_tunnel_v2_t_handler (vl_api_gtpu_add_del_tunnel_v2_t *mp)
   ip_address_decode (&mp->src_address, &a.src);
 
   u8 is_ipv6 = !ip46_address_is_ip4 (&a.dst);
-  a.encap_fib_index =
-    fib_table_find (fib_ip_proto (is_ipv6), ntohl (mp->encap_vrf_id));
+  a.encap_fib_index = fib_table_find (fib_ip_proto (is_ipv6), mp->encap_vrf_id);
   if (a.encap_fib_index == ~0)
     {
       rv = VNET_API_ERROR_NO_SUCH_FIB;
@@ -202,14 +197,13 @@ vl_api_gtpu_add_del_tunnel_v2_t_handler (vl_api_gtpu_add_del_tunnel_v2_t *mp)
   get_combined_counters (sw_if_index, &result_rx, &result_tx);
 
 out:
-  REPLY_MACRO2 (
-    VL_API_GTPU_ADD_DEL_TUNNEL_V2_REPLY, ({
-      rmp->sw_if_index = ntohl (sw_if_index);
-      rmp->counters.packets_rx = clib_net_to_host_u64 (result_rx.packets);
-      rmp->counters.packets_tx = clib_net_to_host_u64 (result_tx.packets);
-      rmp->counters.bytes_rx = clib_net_to_host_u64 (result_rx.bytes);
-      rmp->counters.bytes_tx = clib_net_to_host_u64 (result_tx.bytes);
-    }));
+  REPLY_MACRO2_END (VL_API_GTPU_ADD_DEL_TUNNEL_V2_REPLY, ({
+		      rmp->sw_if_index = sw_if_index;
+		      rmp->counters.packets_rx = result_rx.packets;
+		      rmp->counters.packets_tx = result_tx.packets;
+		      rmp->counters.bytes_rx = result_rx.bytes;
+		      rmp->counters.bytes_tx = result_tx.bytes;
+		    }));
 }
 
 static void vl_api_gtpu_tunnel_update_tteid_t_handler
@@ -221,14 +215,13 @@ static void vl_api_gtpu_tunnel_update_tteid_t_handler
 
   vnet_gtpu_add_mod_del_tunnel_args_t a = {
     .opn = GTPU_UPD_TTEID,
-    .teid = ntohl (mp->teid),
-    .tteid = ntohl (mp->tteid),
+    .teid = mp->teid,
+    .tteid = mp->tteid,
   };
   ip_address_decode (&mp->dst_address, &a.dst);
 
   u8 is_ipv6 = !ip46_address_is_ip4 (&a.dst);
-  a.encap_fib_index = fib_table_find (fib_ip_proto (is_ipv6),
-				      ntohl (mp->encap_vrf_id));
+  a.encap_fib_index = fib_table_find (fib_ip_proto (is_ipv6), mp->encap_vrf_id);
   if (a.encap_fib_index == ~0)
     {
       rv = VNET_API_ERROR_NO_SUCH_FIB;
@@ -238,7 +231,7 @@ static void vl_api_gtpu_tunnel_update_tteid_t_handler
   rv = vnet_gtpu_add_mod_del_tunnel (&a, 0);
 
 out:
-  REPLY_MACRO (VL_API_GTPU_TUNNEL_UPDATE_TTEID_REPLY);
+  REPLY_MACRO_END (VL_API_GTPU_TUNNEL_UPDATE_TTEID_REPLY);
 }
 
 static void send_gtpu_tunnel_details
@@ -252,7 +245,7 @@ static void send_gtpu_tunnel_details
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (VL_API_GTPU_TUNNEL_DETAILS + gtm->msg_id_base);
+  rmp->_vl_msg_id = VL_API_GTPU_TUNNEL_DETAILS + gtm->msg_id_base;
 
   ip_address_encode (&t->src, is_ipv6 ? IP46_TYPE_IP6 : IP46_TYPE_IP4,
 		     &rmp->src_address);
@@ -260,16 +253,15 @@ static void send_gtpu_tunnel_details
 		     &rmp->dst_address);
 
   rmp->encap_vrf_id =
-    is_ipv6 ? htonl (im6->fibs[t->encap_fib_index].ft_table_id) :
-    htonl (im4->fibs[t->encap_fib_index].ft_table_id);
-  rmp->mcast_sw_if_index = htonl (t->mcast_sw_if_index);
-  rmp->teid = htonl (t->teid);
-  rmp->tteid = htonl (t->tteid);
-  rmp->decap_next_index = htonl (t->decap_next_index);
-  rmp->sw_if_index = htonl (t->sw_if_index);
+    is_ipv6 ? im6->fibs[t->encap_fib_index].ft_table_id : im4->fibs[t->encap_fib_index].ft_table_id;
+  rmp->mcast_sw_if_index = t->mcast_sw_if_index;
+  rmp->teid = t->teid;
+  rmp->tteid = t->tteid;
+  rmp->decap_next_index = t->decap_next_index;
+  rmp->sw_if_index = t->sw_if_index;
   rmp->context = context;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -284,7 +276,7 @@ vl_api_gtpu_tunnel_dump_t_handler (vl_api_gtpu_tunnel_dump_t * mp)
   if (!reg)
     return;
 
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
 
   if (~0 == sw_if_index)
     {
@@ -319,34 +311,33 @@ send_gtpu_tunnel_details_v2 (gtpu_tunnel_t *t, vl_api_registration_t *reg,
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (VL_API_GTPU_TUNNEL_V2_DETAILS + gtm->msg_id_base);
+  rmp->_vl_msg_id = VL_API_GTPU_TUNNEL_V2_DETAILS + gtm->msg_id_base;
 
   ip_address_encode (&t->src, is_ipv6 ? IP46_TYPE_IP6 : IP46_TYPE_IP4,
 		     &rmp->src_address);
   ip_address_encode (&t->dst, is_ipv6 ? IP46_TYPE_IP6 : IP46_TYPE_IP4,
 		     &rmp->dst_address);
 
-  rmp->encap_vrf_id = is_ipv6 ?
-			      htonl (im6->fibs[t->encap_fib_index].ft_table_id) :
-			      htonl (im4->fibs[t->encap_fib_index].ft_table_id);
-  rmp->mcast_sw_if_index = htonl (t->mcast_sw_if_index);
-  rmp->teid = htonl (t->teid);
-  rmp->tteid = htonl (t->tteid);
-  rmp->decap_next_index = htonl (t->decap_next_index);
-  rmp->sw_if_index = htonl (t->sw_if_index);
+  rmp->encap_vrf_id =
+    is_ipv6 ? im6->fibs[t->encap_fib_index].ft_table_id : im4->fibs[t->encap_fib_index].ft_table_id;
+  rmp->mcast_sw_if_index = t->mcast_sw_if_index;
+  rmp->teid = t->teid;
+  rmp->tteid = t->tteid;
+  rmp->decap_next_index = t->decap_next_index;
+  rmp->sw_if_index = t->sw_if_index;
   rmp->context = context;
   rmp->pdu_extension = t->pdu_extension;
   rmp->qfi = t->qfi;
   rmp->is_forwarding = t->is_forwarding;
-  rmp->forwarding_type = htonl (t->forwarding_type);
+  rmp->forwarding_type = t->forwarding_type;
 
   get_combined_counters (t->sw_if_index, &result_rx, &result_tx);
-  rmp->counters.packets_rx = clib_net_to_host_u64 (result_rx.packets);
-  rmp->counters.packets_tx = clib_net_to_host_u64 (result_tx.packets);
-  rmp->counters.bytes_rx = clib_net_to_host_u64 (result_rx.bytes);
-  rmp->counters.bytes_tx = clib_net_to_host_u64 (result_tx.bytes);
+  rmp->counters.packets_rx = result_rx.packets;
+  rmp->counters.packets_tx = result_tx.packets;
+  rmp->counters.bytes_rx = result_rx.bytes;
+  rmp->counters.bytes_tx = result_tx.bytes;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -361,7 +352,7 @@ vl_api_gtpu_tunnel_v2_dump_t_handler (vl_api_gtpu_tunnel_v2_dump_t *mp)
   if (!reg)
     return;
 
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
 
   if (~0 == sw_if_index)
     {
@@ -393,21 +384,20 @@ vl_api_gtpu_add_del_forward_t_handler (vl_api_gtpu_add_del_forward_t *mp)
   vnet_gtpu_add_mod_del_tunnel_args_t a = {
     .opn = mp->is_add ? GTPU_ADD_TUNNEL : GTPU_DEL_TUNNEL,
     .mcast_sw_if_index = 0,
-    .decap_next_index = ntohl (mp->decap_next_index),
+    .decap_next_index = mp->decap_next_index,
     .teid = 0,
     .tteid = 0,
     .pdu_extension = 0,
     .qfi = 0,
     .is_forwarding = 1,
-    .forwarding_type = ntohl (mp->forwarding_type),
+    .forwarding_type = mp->forwarding_type,
   };
   ip_address_decode (&mp->dst_address, &a.dst);
   /* Will be overwritten later */
   ip_address_decode (&mp->dst_address, &a.src);
 
   u8 is_ipv6 = !ip46_address_is_ip4 (&a.dst);
-  a.encap_fib_index =
-    fib_table_find (fib_ip_proto (is_ipv6), ntohl (mp->encap_vrf_id));
+  a.encap_fib_index = fib_table_find (fib_ip_proto (is_ipv6), mp->encap_vrf_id);
 
   if (a.encap_fib_index == ~0)
     {
@@ -425,8 +415,7 @@ vl_api_gtpu_add_del_forward_t_handler (vl_api_gtpu_add_del_forward_t *mp)
   rv = vnet_gtpu_add_del_forwarding (&a, &sw_if_index);
 
 out:
-  REPLY_MACRO2 (VL_API_GTPU_ADD_DEL_FORWARD_REPLY,
-		({ rmp->sw_if_index = ntohl (sw_if_index); }));
+  REPLY_MACRO2_END (VL_API_GTPU_ADD_DEL_FORWARD_REPLY, ({ rmp->sw_if_index = sw_if_index; }));
 }
 
 static void
@@ -440,8 +429,8 @@ vl_api_gtpu_get_transfer_counts_t_handler (
   gtpu_main_t *gtm = &gtpu_main;
   u32 count = 0;
   u32 sw_if_index;
-  u32 capacity = ntohl (mp->capacity);
-  u32 sw_if_index_start = ntohl (mp->sw_if_index_start);
+  u32 capacity = mp->capacity;
+  u32 sw_if_index_start = mp->sw_if_index_start;
   int extra_size = sizeof (rmp->tunnels[0]) * capacity;
 
   if (sw_if_index_start >= vec_len (gtm->tunnel_index_by_sw_if_index))
@@ -451,36 +440,31 @@ vl_api_gtpu_get_transfer_counts_t_handler (
     }
   sw_if_index = sw_if_index_start;
 
-  REPLY_MACRO4 (
-    VL_API_GTPU_GET_TRANSFER_COUNTS_REPLY, extra_size, ({
-      for (; count < capacity; sw_if_index++)
-	{
-	  if (sw_if_index >= vec_len (gtm->tunnel_index_by_sw_if_index))
-	    {
-	      // No more tunnels
-	      break;
-	    }
-	  if (~0 == gtm->tunnel_index_by_sw_if_index[sw_if_index])
-	    {
-	      // Skip inactive/deleted tunnel
-	      continue;
-	    }
-	  rmp->tunnels[count].sw_if_index = htonl (sw_if_index);
-	  rmp->tunnels[count].reserved = 0;
+  REPLY_MACRO4_END (VL_API_GTPU_GET_TRANSFER_COUNTS_REPLY, extra_size, ({
+		      for (; count < capacity; sw_if_index++)
+			{
+			  if (sw_if_index >= vec_len (gtm->tunnel_index_by_sw_if_index))
+			    {
+			      // No more tunnels
+			      break;
+			    }
+			  if (~0 == gtm->tunnel_index_by_sw_if_index[sw_if_index])
+			    {
+			      // Skip inactive/deleted tunnel
+			      continue;
+			    }
+			  rmp->tunnels[count].sw_if_index = sw_if_index;
+			  rmp->tunnels[count].reserved = 0;
 
-	  get_combined_counters (sw_if_index, &result_rx, &result_tx);
-	  rmp->tunnels[count].counters.packets_rx =
-	    clib_net_to_host_u64 (result_rx.packets);
-	  rmp->tunnels[count].counters.packets_tx =
-	    clib_net_to_host_u64 (result_tx.packets);
-	  rmp->tunnels[count].counters.bytes_rx =
-	    clib_net_to_host_u64 (result_rx.bytes);
-	  rmp->tunnels[count].counters.bytes_tx =
-	    clib_net_to_host_u64 (result_tx.bytes);
-	  count++;
-	}
-      rmp->count = htonl (count);
-    }));
+			  get_combined_counters (sw_if_index, &result_rx, &result_tx);
+			  rmp->tunnels[count].counters.packets_rx = result_rx.packets;
+			  rmp->tunnels[count].counters.packets_tx = result_tx.packets;
+			  rmp->tunnels[count].counters.bytes_rx = result_rx.bytes;
+			  rmp->tunnels[count].counters.bytes_tx = result_tx.bytes;
+			  count++;
+			}
+		      rmp->count = count;
+		    }));
 }
 
 #include <gtpu/gtpu.api.c>

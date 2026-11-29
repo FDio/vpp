@@ -51,15 +51,14 @@ static void
   vl_api_sw_interface_ip6_enable_disable_reply_t *rmp;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  rv = ((mp->enable == 1) ?
-	ip6_link_enable (ntohl (mp->sw_if_index), NULL) :
-	ip6_link_disable (ntohl (mp->sw_if_index)));
+  rv = ((mp->enable == 1) ? ip6_link_enable (mp->sw_if_index, NULL) :
+			    ip6_link_disable (mp->sw_if_index));
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_SW_INTERFACE_IP6_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_IP6_ENABLE_DISABLE_REPLY);
 }
 
 static void
@@ -93,15 +92,15 @@ send_ip_table_details (vpe_api_main_t * am,
   if (!mp)
     return;
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_IP_TABLE_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_IP_TABLE_DETAILS;
   mp->context = context;
 
   mp->table.is_ip6 = (table->ft_proto == FIB_PROTOCOL_IP6);
-  mp->table.table_id = htonl (table->ft_table_id);
+  mp->table.table_id = table->ft_table_id;
   memcpy (mp->table.name, table->ft_desc,
 	  clib_min (vec_len (table->ft_desc), sizeof (mp->table.name)));
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -163,17 +162,15 @@ send_ip_route_details (vpe_api_main_t * am,
   if (!mp)
     return;
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_IP_ROUTE_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_IP_ROUTE_DETAILS;
   mp->context = context;
 
   ip_prefix_encode (pfx, &mp->route.prefix);
   mp->route.table_id =
-    htonl (fib_table_get_table_id
-	   (fib_entry_get_fib_index (fib_entry_index), pfx->fp_proto));
+    fib_table_get_table_id (fib_entry_get_fib_index (fib_entry_index), pfx->fp_proto);
   mp->route.n_paths = path_count;
   mp->route.stats_index =
-    htonl (fib_table_entry_get_stats_index
-	   (fib_entry_get_fib_index (fib_entry_index), pfx));
+    fib_table_entry_get_stats_index (fib_entry_get_fib_index (fib_entry_index), pfx);
 
   fp = mp->route.paths;
   vec_foreach (rpath, rpaths)
@@ -182,7 +179,7 @@ send_ip_route_details (vpe_api_main_t * am,
     fp++;
   }
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
   vec_free (rpaths);
 }
 
@@ -205,16 +202,16 @@ send_ip_route_v2_details (vpe_api_main_t *am, vl_api_registration_t *reg,
   if (!mp)
     return;
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_IP_ROUTE_V2_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_IP_ROUTE_V2_DETAILS;
   mp->context = context;
 
   ip_prefix_encode (pfx, &mp->route.prefix);
-  mp->route.table_id = htonl (fib_table_get_table_id (
-    fib_entry_get_fib_index (fib_entry_index), pfx->fp_proto));
+  mp->route.table_id =
+    fib_table_get_table_id (fib_entry_get_fib_index (fib_entry_index), pfx->fp_proto);
   mp->route.n_paths = path_count;
   mp->route.src = fib_entry_get_best_source (fib_entry_index);
-  mp->route.stats_index = htonl (fib_table_entry_get_stats_index (
-    fib_entry_get_fib_index (fib_entry_index), pfx));
+  mp->route.stats_index =
+    fib_table_entry_get_stats_index (fib_entry_get_fib_index (fib_entry_index), pfx);
 
   fp = mp->route.paths;
   vec_foreach (rpath, rpaths)
@@ -223,7 +220,7 @@ send_ip_route_v2_details (vpe_api_main_t *am, vl_api_registration_t *reg,
       fp++;
     }
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
   vec_free (rpaths);
 }
 
@@ -250,7 +247,7 @@ vl_api_ip_route_dump_t_handler (vl_api_ip_route_dump_t * mp)
   };
 
   fproto = (mp->table.is_ip6 ? FIB_PROTOCOL_IP6 : FIB_PROTOCOL_IP4);
-  fib_index = fib_table_find (fproto, ntohl (mp->table.table_id));
+  fib_index = fib_table_find (fproto, mp->table.table_id);
 
   if (INDEX_INVALID == fib_index)
     return;
@@ -284,7 +281,7 @@ vl_api_ip_route_v2_dump_t_handler (vl_api_ip_route_v2_dump_t *mp)
   };
 
   fproto = (mp->table.is_ip6 ? FIB_PROTOCOL_IP6 : FIB_PROTOCOL_IP4);
-  fib_index = fib_table_find (fproto, ntohl (mp->table.table_id));
+  fib_index = fib_table_find (fproto, mp->table.table_id);
   src = mp->src;
 
   if (INDEX_INVALID == fib_index)
@@ -314,13 +311,13 @@ send_ip_mtable_details (vl_api_registration_t * reg,
   if (!mp)
     return;
   memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_IP_MTABLE_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_IP_MTABLE_DETAILS;
   mp->context = context;
 
-  mp->table.table_id = htonl (mfib_table->mft_table_id);
+  mp->table.table_id = mfib_table->mft_table_id;
   mp->table.is_ip6 = (FIB_PROTOCOL_IP6 == mfib_table->mft_proto);
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -378,13 +375,12 @@ send_ip_mroute_details (vpe_api_main_t * am,
   if (!mp)
     return;
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_IP_MROUTE_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_IP_MROUTE_DETAILS;
   mp->context = context;
 
   ip_mprefix_encode (pfx, &mp->route.prefix);
   mp->route.table_id =
-    htonl (mfib_table_get_table_id
-	   (mfib_entry_get_fib_index (mfib_entry_index), pfx->fp_proto));
+    mfib_table_get_table_id (mfib_entry_get_fib_index (mfib_entry_index), pfx->fp_proto);
   mp->route.n_paths = path_count;
   fp = mp->route.paths;
   vec_foreach (rpath, rpaths)
@@ -393,7 +389,7 @@ send_ip_mroute_details (vpe_api_main_t * am,
     fp++;
   }
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
   vec_free (rpaths);
 }
 
@@ -415,7 +411,7 @@ vl_api_ip_mroute_dump_t_handler (vl_api_ip_mroute_dump_t * mp)
     return;
 
   fproto = fib_ip_proto (mp->table.is_ip6);
-  fib_index = mfib_table_find (fproto, ntohl (mp->table.table_id));
+  fib_index = mfib_table_find (fproto, mp->table.table_id);
 
   if (INDEX_INVALID == fib_index)
     return;
@@ -466,14 +462,14 @@ vl_api_ip_punt_redirect_t_handler (vl_api_ip_punt_redirect_t *mp)
   u32 rx_sw_if_index;
   int rv = 0;
 
-  if (!vnet_sw_if_index_is_api_valid (ntohl (mp->punt.tx_sw_if_index)))
+  if (!vnet_sw_if_index_is_api_valid (mp->punt.tx_sw_if_index))
     goto bad_sw_if_index;
 
   ipv = ip_address_decode (&mp->punt.nh, &rpath.frp_addr);
   af = (ipv == IP46_TYPE_IP6) ? AF_IP6 : AF_IP4;
   rpath.frp_proto = (ipv == IP46_TYPE_IP6) ? DPO_PROTO_IP6 : DPO_PROTO_IP4;
-  rpath.frp_sw_if_index = ntohl (mp->punt.tx_sw_if_index);
-  rx_sw_if_index = ntohl (mp->punt.rx_sw_if_index);
+  rpath.frp_sw_if_index = mp->punt.tx_sw_if_index;
+  rx_sw_if_index = mp->punt.rx_sw_if_index;
 
   vec_add1 (rpaths, rpath);
   ip_punt_redirect_t_handler_common (mp->is_add, rx_sw_if_index, af, rpaths);
@@ -481,7 +477,7 @@ vl_api_ip_punt_redirect_t_handler (vl_api_ip_punt_redirect_t *mp)
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_IP_PUNT_REDIRECT_REPLY);
+  REPLY_MACRO_END (VL_API_IP_PUNT_REDIRECT_REPLY);
 }
 
 static void
@@ -494,8 +490,8 @@ vl_api_add_del_ip_punt_redirect_v2_t_handler (vl_api_add_del_ip_punt_redirect_v2
   u32 rx_sw_if_index, n_paths;
   int rv = 0, ii;
 
-  rx_sw_if_index = ntohl (mp->punt.rx_sw_if_index);
-  n_paths = ntohl (mp->punt.n_paths);
+  rx_sw_if_index = mp->punt.rx_sw_if_index;
+  n_paths = mp->punt.n_paths;
 
   rv = ip_address_family_decode (mp->punt.af, &af);
   if (rv != 0)
@@ -522,7 +518,7 @@ vl_api_add_del_ip_punt_redirect_v2_t_handler (vl_api_add_del_ip_punt_redirect_v2
 out:
   vec_free (rpaths);
 
-  REPLY_MACRO (VL_API_ADD_DEL_IP_PUNT_REDIRECT_V2_REPLY);
+  REPLY_MACRO_END (VL_API_ADD_DEL_IP_PUNT_REDIRECT_V2_REPLY);
 }
 
 static clib_error_t *
@@ -623,7 +619,7 @@ vl_api_ip_table_add_del_t_handler (vl_api_ip_table_add_del_t * mp)
   vl_api_ip_table_add_del_reply_t *rmp;
   fib_protocol_t fproto = (mp->table.is_ip6 ?
 			   FIB_PROTOCOL_IP6 : FIB_PROTOCOL_IP4);
-  u32 table_id = ntohl (mp->table.table_id);
+  u32 table_id = mp->table.table_id;
   int rv = 0;
 
   if (mp->is_add)
@@ -636,7 +632,7 @@ vl_api_ip_table_add_del_t_handler (vl_api_ip_table_add_del_t * mp)
       ip_table_delete (fproto, table_id, 1);
     }
 
-  REPLY_MACRO (VL_API_IP_TABLE_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_IP_TABLE_ADD_DEL_REPLY);
 }
 
 void
@@ -645,7 +641,7 @@ vl_api_ip_table_add_del_v2_t_handler (vl_api_ip_table_add_del_v2_t *mp)
   vl_api_ip_table_add_del_v2_reply_t *rmp;
   fib_protocol_t fproto =
     (mp->table.is_ip6 ? FIB_PROTOCOL_IP6 : FIB_PROTOCOL_IP4);
-  u32 table_id = ntohl (mp->table.table_id);
+  u32 table_id = mp->table.table_id;
   int rv = 0;
 
   if (mp->is_add)
@@ -658,7 +654,7 @@ vl_api_ip_table_add_del_v2_t_handler (vl_api_ip_table_add_del_v2_t *mp)
       ip_table_delete (fproto, table_id, 1);
     }
 
-  REPLY_MACRO (VL_API_IP_TABLE_ADD_DEL_V2_REPLY);
+  REPLY_MACRO_END (VL_API_IP_TABLE_ADD_DEL_V2_REPLY);
 }
 
 void
@@ -667,7 +663,7 @@ vl_api_ip_table_allocate_t_handler (vl_api_ip_table_allocate_t *mp)
   vl_api_ip_table_allocate_reply_t *rmp;
   fib_protocol_t fproto =
     (mp->table.is_ip6 ? FIB_PROTOCOL_IP6 : FIB_PROTOCOL_IP4);
-  u32 table_id = ntohl (mp->table.table_id);
+  u32 table_id = mp->table.table_id;
   int rv = 0;
 
   if (~0 == table_id)
@@ -679,9 +675,9 @@ vl_api_ip_table_allocate_t_handler (vl_api_ip_table_allocate_t *mp)
     ip_table_create (fproto, table_id, 1 /* is_api */, 1 /* create_mfib */,
 		     mp->table.name);
 
-  REPLY_MACRO2 (VL_API_IP_TABLE_ALLOCATE_REPLY, {
+  REPLY_MACRO2_END (VL_API_IP_TABLE_ALLOCATE_REPLY, {
     clib_memcpy_fast (&rmp->table, &mp->table, sizeof (mp->table));
-    rmp->table.table_id = htonl (table_id);
+    rmp->table.table_id = table_id;
   })
 }
 
@@ -698,8 +694,7 @@ ip_route_add_del_t_handler (vl_api_ip_route_add_del_t * mp, u32 * stats_index)
   entry_flags = FIB_ENTRY_FLAG_NONE;
   ip_prefix_decode (&mp->route.prefix, &pfx);
 
-  rv = fib_api_table_id_decode (pfx.fp_proto,
-				ntohl (mp->route.table_id), &fib_index);
+  rv = fib_api_table_id_decode (pfx.fp_proto, mp->route.table_id, &fib_index);
   if (0 != rv)
     goto out;
 
@@ -748,8 +743,7 @@ ip_route_add_del_v2_t_handler (vl_api_ip_route_add_del_v2_t *mp,
   entry_flags = FIB_ENTRY_FLAG_NONE;
   ip_prefix_decode (&mp->route.prefix, &pfx);
 
-  rv = fib_api_table_id_decode (pfx.fp_proto, ntohl (mp->route.table_id),
-				&fib_index);
+  rv = fib_api_table_id_decode (pfx.fp_proto, mp->route.table_id, &fib_index);
   if (0 != rv)
     goto out;
 
@@ -794,10 +788,7 @@ vl_api_ip_route_add_del_t_handler (vl_api_ip_route_add_del_t * mp)
 
   rv = ip_route_add_del_t_handler (mp, &stats_index);
 
-  REPLY_MACRO2 (VL_API_IP_ROUTE_ADD_DEL_REPLY,
-  ({
-    rmp->stats_index = htonl (stats_index);
-  }))
+  REPLY_MACRO2_END (VL_API_IP_ROUTE_ADD_DEL_REPLY, ({ rmp->stats_index = stats_index; }))
 }
 
 void
@@ -810,9 +801,9 @@ vl_api_ip_route_add_del_v2_t_handler (vl_api_ip_route_add_del_v2_t *mp)
   rv = ip_route_add_del_v2_t_handler (mp, &stats_index);
 
   /* clang-format off */
-  REPLY_MACRO2 (VL_API_IP_ROUTE_ADD_DEL_V2_REPLY,
+  REPLY_MACRO2_END (VL_API_IP_ROUTE_ADD_DEL_V2_REPLY,
   ({
-    rmp->stats_index = htonl (stats_index);
+    rmp->stats_index = stats_index;
   }))
   /* clang-format on */
 }
@@ -831,8 +822,7 @@ vl_api_ip_route_lookup_t_handler (vl_api_ip_route_lookup_t * mp)
   int rv;
 
   ip_prefix_decode (&mp->prefix, &lookup);
-  rv = fib_api_table_id_decode (lookup.fp_proto, ntohl (mp->table_id),
-				&fib_index);
+  rv = fib_api_table_id_decode (lookup.fp_proto, mp->table_id, &fib_index);
   if (PREDICT_TRUE (!rv))
     {
       if (mp->exact)
@@ -849,25 +839,23 @@ vl_api_ip_route_lookup_t_handler (vl_api_ip_route_lookup_t * mp)
 	}
     }
 
-  REPLY_MACRO3_ZERO(VL_API_IP_ROUTE_LOOKUP_REPLY,
-                    npaths * sizeof (*fp),
-  ({
-    if (!rv)
-      {
-        ip_prefix_encode (pfx, &rmp->route.prefix);
-        rmp->route.table_id = mp->table_id;
-        rmp->route.n_paths = npaths;
-        rmp->route.stats_index = fib_table_entry_get_stats_index (fib_index, pfx);
-        rmp->route.stats_index = htonl (rmp->route.stats_index);
+  REPLY_MACRO3_ZERO_END (VL_API_IP_ROUTE_LOOKUP_REPLY, npaths * sizeof (*fp), ({
+			   if (!rv)
+			     {
+			       ip_prefix_encode (pfx, &rmp->route.prefix);
+			       rmp->route.table_id = mp->table_id;
+			       rmp->route.n_paths = npaths;
+			       rmp->route.stats_index =
+				 fib_table_entry_get_stats_index (fib_index, pfx);
 
-        fp = rmp->route.paths;
-        vec_foreach (rpath, rpaths)
-          {
-            fib_api_path_encode (rpath, fp);
-            fp++;
-          }
-      }
-  }));
+			       fp = rmp->route.paths;
+			       vec_foreach (rpath, rpaths)
+				 {
+				   fib_api_path_encode (rpath, fp);
+				   fp++;
+				 }
+			     }
+			 }));
   vec_free (rpaths);
 }
 
@@ -886,8 +874,7 @@ vl_api_ip_route_lookup_v2_t_handler (vl_api_ip_route_lookup_v2_t *mp)
   int rv;
 
   ip_prefix_decode (&mp->prefix, &lookup);
-  rv = fib_api_table_id_decode (lookup.fp_proto, ntohl (mp->table_id),
-				&fib_index);
+  rv = fib_api_table_id_decode (lookup.fp_proto, mp->table_id, &fib_index);
   if (PREDICT_TRUE (!rv))
     {
       if (mp->exact)
@@ -906,7 +893,7 @@ vl_api_ip_route_lookup_v2_t_handler (vl_api_ip_route_lookup_v2_t *mp)
     }
 
   /* clang-format off */
-  REPLY_MACRO3_ZERO(VL_API_IP_ROUTE_LOOKUP_V2_REPLY,
+  REPLY_MACRO3_ZERO_END(VL_API_IP_ROUTE_LOOKUP_V2_REPLY,
                     npaths * sizeof (*fp),
   ({
     if (!rv)
@@ -916,7 +903,6 @@ vl_api_ip_route_lookup_v2_t_handler (vl_api_ip_route_lookup_v2_t *mp)
         rmp->route.n_paths = npaths;
         rmp->route.src = src;
         rmp->route.stats_index = fib_table_entry_get_stats_index (fib_index, pfx);
-        rmp->route.stats_index = htonl (rmp->route.stats_index);
 
         fp = rmp->route.paths;
         vec_foreach (rpath, rpaths)
@@ -1021,8 +1007,7 @@ api_mroute_add_del_t_handler (vl_api_ip_mroute_add_del_t * mp,
 
   ip_mprefix_decode (&mp->route.prefix, &pfx);
 
-  rv = mfib_api_table_id_decode (pfx.fp_proto,
-				 ntohl (mp->route.table_id), &fib_index);
+  rv = mfib_api_table_id_decode (pfx.fp_proto, mp->route.table_id, &fib_index);
   if (0 != rv)
     goto out;
 
@@ -1039,12 +1024,8 @@ api_mroute_add_del_t_handler (vl_api_ip_mroute_add_del_t * mp,
     }
 
   eflags = mfib_api_path_entry_flags_decode (mp->route.entry_flags);
-  mfib_entry_index = mroute_add_del_handler (mp->is_add,
-					     mp->is_add,
-					     fib_index, &pfx,
-					     eflags,
-					     ntohl (mp->route.rpf_id),
-					     rpaths);
+  mfib_entry_index = mroute_add_del_handler (mp->is_add, mp->is_add, fib_index, &pfx, eflags,
+					     mp->route.rpf_id, rpaths);
 
   if (~0 != mfib_entry_index)
     *stats_index = mfib_entry_get_stats_index (mfib_entry_index);
@@ -1062,10 +1043,7 @@ vl_api_ip_mroute_add_del_t_handler (vl_api_ip_mroute_add_del_t * mp)
 
   rv = api_mroute_add_del_t_handler (mp, &stats_index);
 
-  REPLY_MACRO2 (VL_API_IP_MROUTE_ADD_DEL_REPLY,
-  ({
-    rmp->stats_index = htonl (stats_index);
-  }));
+  REPLY_MACRO2_END (VL_API_IP_MROUTE_ADD_DEL_REPLY, ({ rmp->stats_index = stats_index; }));
 }
 
 static void
@@ -1077,13 +1055,13 @@ send_ip_details (vpe_api_main_t * am,
 
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_IP_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_IP_DETAILS;
 
-  mp->sw_if_index = ntohl (sw_if_index);
+  mp->sw_if_index = sw_if_index;
   mp->is_ipv6 = is_ipv6;
   mp->context = context;
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -1096,13 +1074,13 @@ send_ip_address_details (vpe_api_main_t * am,
 
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_IP_ADDRESS_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_IP_ADDRESS_DETAILS;
 
   ip_prefix_encode (pfx, &mp->prefix);
   mp->context = context;
-  mp->sw_if_index = htonl (sw_if_index);
+  mp->sw_if_index = sw_if_index;
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -1118,9 +1096,9 @@ vl_api_ip_address_dump_t_handler (vl_api_ip_address_dump_t * mp)
   u32 sw_if_index = ~0;
   int rv __attribute__ ((unused)) = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
 
   reg = vl_api_client_index_to_registration (mp->client_index);
   if (!reg)
@@ -1168,13 +1146,13 @@ send_ip_unnumbered_details (vpe_api_main_t * am,
 
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_IP_UNNUMBERED_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_IP_UNNUMBERED_DETAILS;
 
   mp->context = context;
-  mp->sw_if_index = htonl (sw_if_index);
-  mp->ip_sw_if_index = htonl (ip_sw_if_index);
+  mp->sw_if_index = sw_if_index;
+  mp->ip_sw_if_index = ip_sw_if_index;
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -1188,7 +1166,7 @@ vl_api_ip_unnumbered_dump_t_handler (vl_api_ip_unnumbered_dump_t * mp)
   vnet_sw_interface_t *si;
   u32 sw_if_index;
 
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
 
   reg = vl_api_client_index_to_registration (mp->client_index);
   if (!reg)
@@ -1196,9 +1174,9 @@ vl_api_ip_unnumbered_dump_t_handler (vl_api_ip_unnumbered_dump_t * mp)
 
   if (~0 != sw_if_index)
     {
-      VALIDATE_SW_IF_INDEX (mp);
+      VALIDATE_SW_IF_INDEX_END (mp);
 
-      si = vnet_get_sw_interface (vnm, ntohl (mp->sw_if_index));
+      si = vnet_get_sw_interface (vnm, mp->sw_if_index);
 
       if (si->flags & VNET_SW_INTERFACE_FLAG_UNNUMBERED)
 	{
@@ -1272,7 +1250,7 @@ vl_api_set_ip_flow_hash_t_handler (vl_api_set_ip_flow_hash_t *mp)
   u32 table_id;
   flow_hash_config_t flow_hash_config = 0;
 
-  table_id = ntohl (mp->vrf_id);
+  table_id = mp->vrf_id;
 
 #define _(a,b) if (mp->a) flow_hash_config |= b;
   foreach_flow_hash_bit_v1;
@@ -1281,7 +1259,7 @@ vl_api_set_ip_flow_hash_t_handler (vl_api_set_ip_flow_hash_t *mp)
   rv = ip_flow_hash_set ((mp->is_ipv6 ? AF_IP6 : AF_IP4), table_id,
 			 flow_hash_config);
 
-  REPLY_MACRO (VL_API_SET_IP_FLOW_HASH_REPLY);
+  REPLY_MACRO_END (VL_API_SET_IP_FLOW_HASH_REPLY);
 }
 
 static void
@@ -1294,10 +1272,9 @@ vl_api_set_ip_flow_hash_v2_t_handler (vl_api_set_ip_flow_hash_v2_t *mp)
   rv = ip_address_family_decode (mp->af, &af);
 
   if (!rv)
-    rv = ip_flow_hash_set (af, htonl (mp->table_id),
-			   htonl (mp->flow_hash_config));
+    rv = ip_flow_hash_set (af, mp->table_id, (flow_hash_config_t) mp->flow_hash_config);
 
-  REPLY_MACRO (VL_API_SET_IP_FLOW_HASH_V2_REPLY);
+  REPLY_MACRO_END (VL_API_SET_IP_FLOW_HASH_V2_REPLY);
 }
 
 static void
@@ -1310,10 +1287,9 @@ vl_api_set_ip_flow_hash_v3_t_handler (vl_api_set_ip_flow_hash_v3_t *mp)
   rv = ip_address_family_decode (mp->af, &af);
 
   if (!rv)
-    rv = ip_flow_hash_set (af, htonl (mp->table_id),
-			   htonl (mp->flow_hash_config));
+    rv = ip_flow_hash_set (af, mp->table_id, (flow_hash_config_t) mp->flow_hash_config);
 
-  REPLY_MACRO (VL_API_SET_IP_FLOW_HASH_V3_REPLY);
+  REPLY_MACRO_END (VL_API_SET_IP_FLOW_HASH_V3_REPLY);
 }
 
 static void
@@ -1323,9 +1299,9 @@ vl_api_set_ip_flow_hash_router_id_t_handler (
   vl_api_set_ip_flow_hash_router_id_reply_t *rmp;
   int rv = 0;
 
-  ip_flow_hash_router_id_set (ntohl (mp->router_id));
+  ip_flow_hash_router_id_set (mp->router_id);
 
-  REPLY_MACRO (VL_API_SET_IP_FLOW_HASH_ROUTER_ID_REPLY);
+  REPLY_MACRO_END (VL_API_SET_IP_FLOW_HASH_ROUTER_ID_REPLY);
 }
 
 void
@@ -1340,21 +1316,21 @@ vl_mfib_signal_send_one (vl_api_registration_t * reg,
   mp = vl_msg_api_alloc (sizeof (*mp));
 
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_MFIB_SIGNAL_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_MFIB_SIGNAL_DETAILS;
   mp->context = context;
 
   mfi = mfib_itf_get (mfs->mfs_itf);
   prefix = mfib_entry_get_prefix (mfs->mfs_entry);
   mfib = mfib_table_get (mfib_entry_get_fib_index (mfs->mfs_entry),
 			 prefix->fp_proto);
-  mp->table_id = ntohl (mfib->mft_table_id);
-  mp->sw_if_index = ntohl (mfi->mfi_sw_if_index);
+  mp->table_id = mfib->mft_table_id;
+  mp->sw_if_index = mfi->mfi_sw_if_index;
 
   ip_mprefix_encode (prefix, &mp->prefix);
 
   if (0 != mfs->mfs_buffer_len)
     {
-      mp->ip_packet_len = ntohs (mfs->mfs_buffer_len);
+      mp->ip_packet_len = mfs->mfs_buffer_len;
 
       memcpy (mp->ip_packet_data, mfs->mfs_buffer, mfs->mfs_buffer_len);
     }
@@ -1363,7 +1339,7 @@ vl_mfib_signal_send_one (vl_api_registration_t * reg,
       mp->ip_packet_len = 0;
     }
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -1392,7 +1368,7 @@ static void
 
   ip_prefix_decode (&mp->pfx, &args.prefix);
 
-  args.sw_if_index = clib_net_to_host_u32 (mp->sw_if_index);
+  args.sw_if_index = mp->sw_if_index;
   args.is_add = mp->is_add;
   if ((error = vnet_ip_container_proxy_add_del (&args)))
     {
@@ -1400,7 +1376,7 @@ static void
       clib_error_report (error);
     }
 
-  REPLY_MACRO (VL_API_IP_CONTAINER_PROXY_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_IP_CONTAINER_PROXY_ADD_DEL_REPLY);
 }
 
 typedef struct ip_walk_ctx_t_
@@ -1421,14 +1397,13 @@ ip_container_proxy_send_details (const fib_prefix_t * pfx, u32 sw_if_index,
     return 1;
 
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id =
-    ntohs (REPLY_MSG_ID_BASE + VL_API_IP_CONTAINER_PROXY_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_IP_CONTAINER_PROXY_DETAILS;
   mp->context = ctx->context;
 
-  mp->sw_if_index = ntohl (sw_if_index);
+  mp->sw_if_index = sw_if_index;
   ip_prefix_encode (pfx, &mp->prefix);
 
-  vl_api_send_msg (ctx->reg, (u8 *) mp);
+  vl_api_send_msg_end (ctx->reg, mp);
 
   return 1;
 }
@@ -1468,7 +1443,7 @@ vl_api_ioam_enable_t_handler (vl_api_ioam_enable_t * mp)
       rv = clib_error_get_code (error);
     }
 
-  REPLY_MACRO (VL_API_IOAM_ENABLE_REPLY);
+  REPLY_MACRO_END (VL_API_IOAM_ENABLE_REPLY);
 }
 
 static void
@@ -1485,7 +1460,7 @@ vl_api_ioam_disable_t_handler (vl_api_ioam_disable_t * mp)
       rv = clib_error_get_code (error);
     }
 
-  REPLY_MACRO (VL_API_IOAM_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_IOAM_DISABLE_REPLY);
 }
 
 static void
@@ -1519,8 +1494,9 @@ static void
 
   for (i = 0; i < num_ranges; i++)
     {
-      tmp_low = mp->low_ports[i];
-      tmp_high = mp->high_ports[i];
+      /* the wire has host byte order here */
+      tmp_low = htons (mp->low_ports[i]);
+      tmp_high = htons (mp->high_ports[i]);
       // If tmp_low <= tmp_high then only need to check tmp_low = 0
       // If tmp_low <= tmp_high then only need to check tmp_high > 65535
       if (tmp_low > tmp_high || tmp_low == 0 || tmp_high > 65535)
@@ -1532,7 +1508,7 @@ static void
       vec_add1 (high_ports, tmp_high + 1);
     }
 
-  vrf_id = ntohl (mp->vrf_id);
+  vrf_id = mp->vrf_id;
 
   if (vrf_id < 1)
     {
@@ -1561,7 +1537,7 @@ static void
 reply:
   vec_free (low_ports);
   vec_free (high_ports);
-  REPLY_MACRO (VL_API_IP_SOURCE_AND_PORT_RANGE_CHECK_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_IP_SOURCE_AND_PORT_RANGE_CHECK_ADD_DEL_REPLY);
 }
 
 static void
@@ -1578,15 +1554,10 @@ static void
   uword *p = 0;
   int i;
 
-  vrf_id[IP_SOURCE_AND_PORT_RANGE_CHECK_PROTOCOL_TCP_OUT] =
-    ntohl (mp->tcp_out_vrf_id);
-  vrf_id[IP_SOURCE_AND_PORT_RANGE_CHECK_PROTOCOL_UDP_OUT] =
-    ntohl (mp->udp_out_vrf_id);
-  vrf_id[IP_SOURCE_AND_PORT_RANGE_CHECK_PROTOCOL_TCP_IN] =
-    ntohl (mp->tcp_in_vrf_id);
-  vrf_id[IP_SOURCE_AND_PORT_RANGE_CHECK_PROTOCOL_UDP_IN] =
-    ntohl (mp->udp_in_vrf_id);
-
+  vrf_id[IP_SOURCE_AND_PORT_RANGE_CHECK_PROTOCOL_TCP_OUT] = mp->tcp_out_vrf_id;
+  vrf_id[IP_SOURCE_AND_PORT_RANGE_CHECK_PROTOCOL_UDP_OUT] = mp->udp_out_vrf_id;
+  vrf_id[IP_SOURCE_AND_PORT_RANGE_CHECK_PROTOCOL_TCP_IN] = mp->tcp_in_vrf_id;
+  vrf_id[IP_SOURCE_AND_PORT_RANGE_CHECK_PROTOCOL_UDP_IN] = mp->udp_in_vrf_id;
 
   for (i = 0; i < IP_SOURCE_AND_PORT_RANGE_CHECK_N_PROTOCOLS; i++)
     {
@@ -1605,9 +1576,9 @@ static void
       else
 	fib_index[i] = ~0;
     }
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   rv =
     set_ip_source_and_port_range_check (vm, fib_index, sw_if_index,
@@ -1616,7 +1587,7 @@ static void
   BAD_SW_IF_INDEX_LABEL;
 reply:
 
-  REPLY_MACRO (VL_API_IP_SOURCE_AND_PORT_RANGE_CHECK_INTERFACE_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_IP_SOURCE_AND_PORT_RANGE_CHECK_INTERFACE_ADD_DEL_REPLY);
 }
 
 static void
@@ -1627,14 +1598,14 @@ static void
   ip6_address_t ip;
   int rv;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   ip6_address_decode (mp->ip, &ip);
 
-  rv = ip6_link_set_local_address (ntohl (mp->sw_if_index), &ip);
+  rv = ip6_link_set_local_address (mp->sw_if_index, &ip);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_SW_INTERFACE_IP6_SET_LINK_LOCAL_ADDRESS_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_IP6_SET_LINK_LOCAL_ADDRESS_REPLY);
 }
 
 static void
@@ -1645,15 +1616,15 @@ vl_api_sw_interface_ip6_get_link_local_address_t_handler (
   const ip6_address_t *ip = NULL;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  ip = ip6_get_link_local_address (ntohl (mp->sw_if_index));
+  ip = ip6_get_link_local_address (mp->sw_if_index);
   if (NULL == ip)
     rv = VNET_API_ERROR_IP6_NOT_ENABLED;
 
   BAD_SW_IF_INDEX_LABEL;
   /* clang-format off */
-  REPLY_MACRO2 (VL_API_SW_INTERFACE_IP6_GET_LINK_LOCAL_ADDRESS_REPLY,
+  REPLY_MACRO2_END (VL_API_SW_INTERFACE_IP6_GET_LINK_LOCAL_ADDRESS_REPLY,
   ({
     if (!rv)
       ip6_address_encode (ip, rmp->ip);
@@ -1670,18 +1641,18 @@ vl_api_ip_table_replace_begin_t_handler (vl_api_ip_table_replace_begin_t * mp)
   int rv = 0;
 
   fproto = (mp->table.is_ip6 ? FIB_PROTOCOL_IP6 : FIB_PROTOCOL_IP4);
-  fib_index = fib_table_find (fproto, ntohl (mp->table.table_id));
+  fib_index = fib_table_find (fproto, mp->table.table_id);
 
   if (INDEX_INVALID == fib_index)
     rv = VNET_API_ERROR_NO_SUCH_FIB;
   else
     {
-      u32 mfib_index = mfib_table_find (fproto, ntohl (mp->table.table_id));
+      u32 mfib_index = mfib_table_find (fproto, mp->table.table_id);
       fib_table_mark (fib_index, fproto, FIB_SOURCE_API);
       if (mfib_index != INDEX_INVALID)
 	mfib_table_mark (mfib_index, fproto, MFIB_SOURCE_API);
     }
-  REPLY_MACRO (VL_API_IP_TABLE_REPLACE_BEGIN_REPLY);
+  REPLY_MACRO_END (VL_API_IP_TABLE_REPLACE_BEGIN_REPLY);
 }
 
 static void
@@ -1693,18 +1664,18 @@ vl_api_ip_table_replace_end_t_handler (vl_api_ip_table_replace_end_t * mp)
   int rv = 0;
 
   fproto = (mp->table.is_ip6 ? FIB_PROTOCOL_IP6 : FIB_PROTOCOL_IP4);
-  fib_index = fib_table_find (fproto, ntohl (mp->table.table_id));
+  fib_index = fib_table_find (fproto, mp->table.table_id);
 
   if (INDEX_INVALID == fib_index)
     rv = VNET_API_ERROR_NO_SUCH_FIB;
   else
     {
-      u32 mfib_index = mfib_table_find (fproto, ntohl (mp->table.table_id));
+      u32 mfib_index = mfib_table_find (fproto, mp->table.table_id);
       fib_table_sweep (fib_index, fproto, FIB_SOURCE_API);
       if (mfib_index != INDEX_INVALID)
 	mfib_table_sweep (mfib_index, fproto, MFIB_SOURCE_API);
     }
-  REPLY_MACRO (VL_API_IP_TABLE_REPLACE_END_REPLY);
+  REPLY_MACRO_END (VL_API_IP_TABLE_REPLACE_END_REPLY);
 }
 
 static void
@@ -1716,7 +1687,7 @@ vl_api_ip_table_flush_t_handler (vl_api_ip_table_flush_t * mp)
   int rv = 0;
 
   fproto = (mp->table.is_ip6 ? FIB_PROTOCOL_IP6 : FIB_PROTOCOL_IP4);
-  fib_index = fib_table_find (fproto, ntohl (mp->table.table_id));
+  fib_index = fib_table_find (fproto, mp->table.table_id);
 
   if (INDEX_INVALID == fib_index)
     rv = VNET_API_ERROR_NO_SUCH_FIB;
@@ -1741,12 +1712,12 @@ vl_api_ip_table_flush_t_handler (vl_api_ip_table_flush_t * mp)
 
       fib_table_flush (fib_index, fproto, FIB_SOURCE_API);
 
-      mfib_index = mfib_table_find (fproto, ntohl (mp->table.table_id));
+      mfib_index = mfib_table_find (fproto, mp->table.table_id);
       if (mfib_index != INDEX_INVALID)
 	mfib_table_flush (mfib_index, fproto, MFIB_SOURCE_API);
     }
 
-  REPLY_MACRO (VL_API_IP_TABLE_FLUSH_REPLY);
+  REPLY_MACRO_END (VL_API_IP_TABLE_FLUSH_REPLY);
 }
 
 void
@@ -1754,54 +1725,35 @@ vl_api_ip_reassembly_set_t_handler (vl_api_ip_reassembly_set_t * mp)
 {
   vl_api_ip_reassembly_set_reply_t *rmp;
   int rv = 0;
-  switch ((vl_api_ip_reass_type_t) clib_net_to_host_u32 (mp->type))
+  switch ((vl_api_ip_reass_type_t) mp->type)
     {
     case IP_REASS_TYPE_FULL:
       if (mp->is_ip6)
 	{
-	  rv = ip6_full_reass_set (clib_net_to_host_u32 (mp->timeout_ms),
-				   clib_net_to_host_u32
-				   (mp->max_reassemblies),
-				   clib_net_to_host_u32
-				   (mp->max_reassembly_length),
-				   clib_net_to_host_u32
-				   (mp->expire_walk_interval_ms));
+	  rv = ip6_full_reass_set (mp->timeout_ms, mp->max_reassemblies, mp->max_reassembly_length,
+				   mp->expire_walk_interval_ms);
 	}
       else
 	{
-	  rv = ip4_full_reass_set (clib_net_to_host_u32 (mp->timeout_ms),
-				   clib_net_to_host_u32
-				   (mp->max_reassemblies),
-				   clib_net_to_host_u32
-				   (mp->max_reassembly_length),
-				   clib_net_to_host_u32
-				   (mp->expire_walk_interval_ms));
+	  rv = ip4_full_reass_set (mp->timeout_ms, mp->max_reassemblies, mp->max_reassembly_length,
+				   mp->expire_walk_interval_ms);
 	}
       break;
     case IP_REASS_TYPE_SHALLOW_VIRTUAL:
       if (mp->is_ip6)
 	{
-	  rv =
-	    ip6_sv_reass_set (clib_net_to_host_u32 (mp->timeout_ms),
-			      clib_net_to_host_u32 (mp->max_reassemblies),
-			      clib_net_to_host_u32
-			      (mp->max_reassembly_length),
-			      clib_net_to_host_u32
-			      (mp->expire_walk_interval_ms));
+	  rv = ip6_sv_reass_set (mp->timeout_ms, mp->max_reassemblies, mp->max_reassembly_length,
+				 mp->expire_walk_interval_ms);
 	}
       else
 	{
-	  rv = ip4_sv_reass_set (clib_net_to_host_u32 (mp->timeout_ms),
-				 clib_net_to_host_u32 (mp->max_reassemblies),
-				 clib_net_to_host_u32
-				 (mp->max_reassembly_length),
-				 clib_net_to_host_u32
-				 (mp->expire_walk_interval_ms));
+	  rv = ip4_sv_reass_set (mp->timeout_ms, mp->max_reassemblies, mp->max_reassembly_length,
+				 mp->expire_walk_interval_ms);
 	}
       break;
     }
 
-  REPLY_MACRO (VL_API_IP_REASSEMBLY_SET_REPLY);
+  REPLY_MACRO_END (VL_API_IP_REASSEMBLY_SET_REPLY);
 }
 
 void
@@ -1815,14 +1767,14 @@ vl_api_ip_reassembly_get_t_handler (vl_api_ip_reassembly_get_t * mp)
 
   vl_api_ip_reassembly_get_reply_t *rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_IP_REASSEMBLY_GET_REPLY);
+  rmp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_IP_REASSEMBLY_GET_REPLY;
   rmp->context = mp->context;
   rmp->retval = 0;
   u32 timeout_ms;
   u32 max_reassemblies;
   u32 max_reassembly_length;
   u32 expire_walk_interval_ms;
-  switch ((vl_api_ip_reass_type_t) clib_net_to_host_u32 (mp->type))
+  switch ((vl_api_ip_reass_type_t) mp->type)
     {
     case IP_REASS_TYPE_FULL:
       if (mp->is_ip6)
@@ -1855,12 +1807,11 @@ vl_api_ip_reassembly_get_t_handler (vl_api_ip_reassembly_get_t * mp)
 	}
       break;
     }
-  rmp->timeout_ms = clib_host_to_net_u32 (timeout_ms);
-  rmp->max_reassemblies = clib_host_to_net_u32 (max_reassemblies);
-  rmp->max_reassembly_length = clib_host_to_net_u32 (max_reassembly_length);
-  rmp->expire_walk_interval_ms =
-    clib_host_to_net_u32 (expire_walk_interval_ms);
-  vl_api_send_msg (rp, (u8 *) rmp);
+  rmp->timeout_ms = timeout_ms;
+  rmp->max_reassemblies = max_reassemblies;
+  rmp->max_reassembly_length = max_reassembly_length;
+  rmp->expire_walk_interval_ms = expire_walk_interval_ms;
+  vl_api_send_msg_end (rp, rmp);
 }
 
 void
@@ -1869,31 +1820,23 @@ void
 {
   vl_api_ip_reassembly_enable_disable_reply_t *rmp;
   int rv = 0;
-  switch ((vl_api_ip_reass_type_t) clib_net_to_host_u32 (mp->type))
+  switch ((vl_api_ip_reass_type_t) mp->type)
     {
     case IP_REASS_TYPE_FULL:
-      rv =
-	ip4_full_reass_enable_disable (clib_net_to_host_u32 (mp->sw_if_index),
-				       mp->enable_ip4);
+      rv = ip4_full_reass_enable_disable (mp->sw_if_index, mp->enable_ip4);
       if (0 == rv)
-	rv =
-	  ip6_full_reass_enable_disable (clib_net_to_host_u32
-					 (mp->sw_if_index), mp->enable_ip6);
+	rv = ip6_full_reass_enable_disable (mp->sw_if_index, mp->enable_ip6);
       break;
     case IP_REASS_TYPE_SHALLOW_VIRTUAL:
-      rv =
-	ip4_sv_reass_enable_disable (clib_net_to_host_u32 (mp->sw_if_index),
-				     mp->enable_ip4);
+      rv = ip4_sv_reass_enable_disable (mp->sw_if_index, mp->enable_ip4);
       if (0 == rv)
 	{
-	  rv =
-	    ip6_sv_reass_enable_disable (clib_net_to_host_u32
-					 (mp->sw_if_index), mp->enable_ip6);
+	  rv = ip6_sv_reass_enable_disable (mp->sw_if_index, mp->enable_ip6);
 	}
       break;
     }
 
-  REPLY_MACRO (VL_API_IP_REASSEMBLY_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_IP_REASSEMBLY_ENABLE_DISABLE_REPLY);
 }
 
 void
@@ -1906,7 +1849,7 @@ vl_api_ip_local_reass_enable_disable_t_handler (
   ip4_local_full_reass_enable_disable (mp->enable_ip4);
   ip6_local_full_reass_enable_disable (mp->enable_ip6);
 
-  REPLY_MACRO (VL_API_IP_LOCAL_REASS_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_IP_LOCAL_REASS_ENABLE_DISABLE_REPLY);
 }
 
 void
@@ -1914,7 +1857,7 @@ vl_api_ip_local_reass_get_t_handler (vl_api_ip_local_reass_get_t *mp)
 {
   vl_api_ip_local_reass_get_reply_t *rmp;
   int rv = 0;
-  REPLY_MACRO2 (VL_API_IP_LOCAL_REASS_GET_REPLY, {
+  REPLY_MACRO2_END (VL_API_IP_LOCAL_REASS_GET_REPLY, {
     rmp->ip4_is_enabled = ip4_local_full_reass_enabled ();
     rmp->ip6_is_enabled = ip6_local_full_reass_enabled ();
   });
@@ -1935,18 +1878,18 @@ send_ip_punt_redirect_details (u32 rx_sw_if_index,
     return (WALK_STOP);;
 
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_IP_PUNT_REDIRECT_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_IP_PUNT_REDIRECT_DETAILS;
   mp->context = ctx->context;
 
   fib_path_list_walk_w_ext (ipr->pl, NULL, fib_path_encode, &path_ctx);
 
-  mp->punt.rx_sw_if_index = htonl (rx_sw_if_index);
-  mp->punt.tx_sw_if_index = htonl (path_ctx.rpaths[0].frp_sw_if_index);
+  mp->punt.rx_sw_if_index = rx_sw_if_index;
+  mp->punt.tx_sw_if_index = path_ctx.rpaths[0].frp_sw_if_index;
 
   ip_address_encode (&path_ctx.rpaths[0].frp_addr,
 		     fib_proto_to_ip46 (ipr->fproto), &mp->punt.nh);
 
-  vl_api_send_msg (ctx->reg, (u8 *) mp);
+  vl_api_send_msg_end (ctx->reg, mp);
 
   vec_free (path_ctx.rpaths);
 
@@ -1974,11 +1917,10 @@ send_ip_punt_redirect_v2_details (u32 rx_sw_if_index,
     return (WALK_STOP);
 
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id =
-    ntohs (REPLY_MSG_ID_BASE + VL_API_IP_PUNT_REDIRECT_V2_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_IP_PUNT_REDIRECT_V2_DETAILS;
   mp->context = ctx->context;
-  mp->punt.rx_sw_if_index = htonl (rx_sw_if_index);
-  mp->punt.n_paths = htonl (n_paths);
+  mp->punt.rx_sw_if_index = rx_sw_if_index;
+  mp->punt.n_paths = n_paths;
   fp = mp->punt.paths;
   vec_foreach (rpath, path_ctx.rpaths)
     {
@@ -1987,7 +1929,7 @@ send_ip_punt_redirect_v2_details (u32 rx_sw_if_index,
     }
   mp->punt.af = (ipr->fproto == FIB_PROTOCOL_IP6) ? ADDRESS_IP6 : ADDRESS_IP4;
 
-  vl_api_send_msg (ctx->reg, (u8 *) mp);
+  vl_api_send_msg_end (ctx->reg, mp);
 
   vec_free (path_ctx.rpaths);
 
@@ -2031,7 +1973,7 @@ vl_api_ip_punt_redirect_dump_t_handler (vl_api_ip_punt_redirect_dump_t * mp)
     .context = mp->context,
   };
 
-  vl_api_ip_punt_redirect_dump_common (&ctx, fproto, ntohl (mp->sw_if_index),
+  vl_api_ip_punt_redirect_dump_common (&ctx, fproto, mp->sw_if_index,
 				       send_ip_punt_redirect_details);
 }
 
@@ -2059,7 +2001,7 @@ vl_api_ip_punt_redirect_v2_dump_t_handler (
     .context = mp->context,
   };
 
-  vl_api_ip_punt_redirect_dump_common (&ctx, fproto, ntohl (mp->sw_if_index),
+  vl_api_ip_punt_redirect_dump_common (&ctx, fproto, mp->sw_if_index,
 				       send_ip_punt_redirect_v2_details);
 }
 
@@ -2072,10 +2014,9 @@ vl_api_ip_path_mtu_update_t_handler (vl_api_ip_path_mtu_update_t *mp)
 
   ip_address_decode2 (&mp->pmtu.nh, &nh);
 
-  rv = ip_path_mtu_update (&nh, ntohl (mp->pmtu.table_id),
-			   ntohs (mp->pmtu.path_mtu));
+  rv = ip_path_mtu_update (&nh, mp->pmtu.table_id, mp->pmtu.path_mtu);
 
-  REPLY_MACRO (VL_API_IP_PATH_MTU_UPDATE_REPLY);
+  REPLY_MACRO_END (VL_API_IP_PATH_MTU_UPDATE_REPLY);
 }
 
 void
@@ -2087,7 +2028,7 @@ vl_api_ip_path_mtu_replace_begin_t_handler (
 
   rv = ip_path_mtu_replace_begin ();
 
-  REPLY_MACRO (VL_API_IP_PATH_MTU_REPLACE_BEGIN_REPLY);
+  REPLY_MACRO_END (VL_API_IP_PATH_MTU_REPLACE_BEGIN_REPLY);
 }
 
 void
@@ -2098,7 +2039,7 @@ vl_api_ip_path_mtu_replace_end_t_handler (vl_api_ip_path_mtu_replace_end_t *mp)
 
   rv = ip_path_mtu_replace_end ();
 
-  REPLY_MACRO (VL_API_IP_PATH_MTU_REPLACE_END_REPLY);
+  REPLY_MACRO_END (VL_API_IP_PATH_MTU_REPLACE_END_REPLY);
 }
 
 static void
@@ -2110,13 +2051,12 @@ send_ip_path_mtu_details (index_t ipti, vl_api_registration_t *rp, u32 context)
 
   ipt = ip_path_mtu_get (ipti);
 
-  REPLY_MACRO_DETAILS4 (VL_API_IP_PATH_MTU_DETAILS, rp, context, ({
-			  ip_pmtu_get_ip (ipt, &ip);
-			  ip_address_encode2 (&ip, &rmp->pmtu.nh);
-			  rmp->pmtu.table_id =
-			    htonl (ip_pmtu_get_table_id (ipt));
-			  rmp->pmtu.path_mtu = htons (ipt->ipt_cfg_pmtu);
-			}));
+  REPLY_MACRO_DETAILS4_END (VL_API_IP_PATH_MTU_DETAILS, rp, context, ({
+			      ip_pmtu_get_ip (ipt, &ip);
+			      ip_address_encode2 (&ip, &rmp->pmtu.nh);
+			      rmp->pmtu.table_id = ip_pmtu_get_table_id (ipt);
+			      rmp->pmtu.path_mtu = ipt->ipt_cfg_pmtu;
+			    }));
 }
 
 static void
@@ -2125,9 +2065,8 @@ vl_api_ip_path_mtu_get_t_handler (vl_api_ip_path_mtu_get_t *mp)
   vl_api_ip_path_mtu_get_reply_t *rmp;
   i32 rv = 0;
 
-  REPLY_AND_DETAILS_MACRO (
-    VL_API_IP_PATH_MTU_GET_REPLY, ip_pmtu_pool,
-    ({ send_ip_path_mtu_details (cursor, rp, mp->context); }));
+  REPLY_AND_DETAILS_MACRO_END (VL_API_IP_PATH_MTU_GET_REPLY, ip_pmtu_pool,
+			       ({ send_ip_path_mtu_details (cursor, rp, mp->context); }));
 }
 
 #include <vnet/ip/ip.api.c>

@@ -44,7 +44,7 @@ void
   is_add = mp->is_add;
 
   /* socket_id */
-  socket_id = clib_net_to_host_u32 (mp->socket_id);
+  socket_id = mp->socket_id;
   if (socket_id == 0 || socket_id == ~0)
     {
       rv = VNET_API_ERROR_INVALID_ARGUMENT;
@@ -58,7 +58,7 @@ void
     is_add, socket_id, (char *) mp->socket_filename));
 
 reply:
-  REPLY_MACRO (VL_API_MEMIF_SOCKET_FILENAME_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_MEMIF_SOCKET_FILENAME_ADD_DEL_REPLY);
 }
 
 /**
@@ -76,7 +76,7 @@ vl_api_memif_socket_filename_add_del_v2_t_handler (
   int rv;
 
   /* socket_id */
-  socket_id = clib_net_to_host_u32 (mp->socket_id);
+  socket_id = mp->socket_id;
   if (socket_id == 0)
     {
       rv = VNET_API_ERROR_INVALID_ARGUMENT;
@@ -94,8 +94,8 @@ vl_api_memif_socket_filename_add_del_v2_t_handler (
   vec_free (socket_filename);
 
 reply:
-  REPLY_MACRO2 (VL_API_MEMIF_SOCKET_FILENAME_ADD_DEL_V2_REPLY,
-		({ rmp->socket_id = htonl (socket_id); }));
+  REPLY_MACRO2_END (VL_API_MEMIF_SOCKET_FILENAME_ADD_DEL_V2_REPLY,
+		    ({ rmp->socket_id = socket_id; }));
 }
 
 /**
@@ -115,10 +115,10 @@ vl_api_memif_create_t_handler (vl_api_memif_create_t * mp)
   mac_address_t mac;
 
   /* id */
-  args.id = clib_net_to_host_u32 (mp->id);
+  args.id = mp->id;
 
   /* socket-id */
-  args.socket_id = clib_net_to_host_u32 (mp->socket_id);
+  args.socket_id = mp->socket_id;
 
   /* secret */
   mp->secret[ARRAY_LEN (mp->secret) - 1] = 0;
@@ -130,10 +130,10 @@ vl_api_memif_create_t_handler (vl_api_memif_create_t * mp)
     }
 
   /* role */
-  args.is_master = (ntohl (mp->role) == MEMIF_ROLE_API_MASTER);
+  args.is_master = (mp->role == MEMIF_ROLE_API_MASTER);
 
   /* mode */
-  args.mode = ntohl (mp->mode);
+  args.mode = (memif_interface_mode_t) mp->mode;
 
   args.is_zero_copy = mp->no_zero_copy ? 0 : 1;
 
@@ -155,7 +155,7 @@ vl_api_memif_create_t_handler (vl_api_memif_create_t * mp)
   /* ring size */
   if (mp->ring_size)
     {
-      ring_size = ntohl (mp->ring_size);
+      ring_size = mp->ring_size;
     }
   if (!is_pow2 (ring_size))
     {
@@ -168,7 +168,7 @@ vl_api_memif_create_t_handler (vl_api_memif_create_t * mp)
   args.buffer_size = MEMIF_DEFAULT_BUFFER_SIZE;
   if (mp->buffer_size)
     {
-      args.buffer_size = ntohs (mp->buffer_size);
+      args.buffer_size = mp->buffer_size;
     }
 
   /* MAC address */
@@ -184,10 +184,7 @@ vl_api_memif_create_t_handler (vl_api_memif_create_t * mp)
   vec_free (args.secret);
 
 reply:
-  REPLY_MACRO2 (VL_API_MEMIF_CREATE_REPLY,
-    ({
-      rmp->sw_if_index = htonl (args.sw_if_index);
-    }));
+  REPLY_MACRO2_END (VL_API_MEMIF_CREATE_REPLY, ({ rmp->sw_if_index = args.sw_if_index; }));
 }
 
 /**
@@ -207,10 +204,10 @@ vl_api_memif_create_v2_t_handler (vl_api_memif_create_v2_t *mp)
   mac_address_t mac;
 
   /* id */
-  args.id = clib_net_to_host_u32 (mp->id);
+  args.id = mp->id;
 
   /* socket-id */
-  args.socket_id = clib_net_to_host_u32 (mp->socket_id);
+  args.socket_id = mp->socket_id;
 
   /* secret */
   mp->secret[ARRAY_LEN (mp->secret) - 1] = 0;
@@ -222,10 +219,10 @@ vl_api_memif_create_v2_t_handler (vl_api_memif_create_v2_t *mp)
     }
 
   /* role */
-  args.is_master = (ntohl (mp->role) == MEMIF_ROLE_API_MASTER);
+  args.is_master = (mp->role == MEMIF_ROLE_API_MASTER);
 
   /* mode */
-  args.mode = ntohl (mp->mode);
+  args.mode = (memif_interface_mode_t) mp->mode;
 
   args.is_zero_copy = mp->no_zero_copy ? 0 : 1;
 
@@ -249,7 +246,7 @@ vl_api_memif_create_v2_t_handler (vl_api_memif_create_v2_t *mp)
   /* ring size */
   if (mp->ring_size)
     {
-      ring_size = ntohl (mp->ring_size);
+      ring_size = mp->ring_size;
     }
   if (!is_pow2 (ring_size))
     {
@@ -262,7 +259,7 @@ vl_api_memif_create_v2_t_handler (vl_api_memif_create_v2_t *mp)
   args.buffer_size = MEMIF_DEFAULT_BUFFER_SIZE;
   if (mp->buffer_size)
     {
-      args.buffer_size = ntohs (mp->buffer_size);
+      args.buffer_size = mp->buffer_size;
     }
 
   /* MAC address */
@@ -278,8 +275,7 @@ vl_api_memif_create_v2_t_handler (vl_api_memif_create_v2_t *mp)
   vec_free (args.secret);
 
 reply:
-  REPLY_MACRO2 (VL_API_MEMIF_CREATE_V2_REPLY,
-		({ rmp->sw_if_index = htonl (args.sw_if_index); }));
+  REPLY_MACRO2_END (VL_API_MEMIF_CREATE_V2_REPLY, ({ rmp->sw_if_index = args.sw_if_index; }));
 }
 
 /**
@@ -297,9 +293,7 @@ vl_api_memif_delete_t_handler (vl_api_memif_delete_t * mp)
   memif_if_t *mif;
   int rv = 0;
 
-  hi =
-    vnet_get_sup_hw_interface_api_visible_or_null (vnm,
-						   ntohl (mp->sw_if_index));
+  hi = vnet_get_sup_hw_interface_api_visible_or_null (vnm, mp->sw_if_index);
 
   if (hi == NULL || memif_device_class.index != hi->dev_class_index)
     rv = VNET_API_ERROR_INVALID_SW_IF_INDEX;
@@ -309,7 +303,7 @@ vl_api_memif_delete_t_handler (vl_api_memif_delete_t * mp)
       rv = vnet_get_api_error_and_free (memif_delete_if (vm, mif));
     }
 
-  REPLY_MACRO (VL_API_MEMIF_DELETE_REPLY);
+  REPLY_MACRO_END (VL_API_MEMIF_DELETE_REPLY);
 }
 
 static void
@@ -329,10 +323,10 @@ send_memif_details (vl_api_registration_t * reg,
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
 
-  mp->_vl_msg_id = htons (VL_API_MEMIF_DETAILS + mm->msg_id_base);
+  mp->_vl_msg_id = VL_API_MEMIF_DETAILS + mm->msg_id_base;
   mp->context = context;
 
-  mp->sw_if_index = htonl (swif->sw_if_index);
+  mp->sw_if_index = swif->sw_if_index;
   strncpy ((char *) mp->if_name,
 	   (char *) interface_name, ARRAY_LEN (mp->if_name) - 1);
 
@@ -341,18 +335,17 @@ send_memif_details (vl_api_registration_t * reg,
       mac_address_encode ((mac_address_t *) hwif->hw_address, mp->hw_addr);
     }
 
-  mp->id = clib_host_to_net_u32 (mif->id);
+  mp->id = mif->id;
 
   msf = pool_elt_at_index (mm->socket_files, mif->socket_file_index);
-  mp->socket_id = clib_host_to_net_u32 (msf->socket_id);
+  mp->socket_id = msf->socket_id;
 
   mp->role =
     (mif->flags & MEMIF_IF_FLAG_IS_SLAVE) ? MEMIF_ROLE_API_SLAVE :
     MEMIF_ROLE_API_MASTER;
-  mp->role = htonl (mp->role);
-  mp->mode = htonl (mif->mode);
-  mp->ring_size = htonl (1 << mif->run.log2_ring_size);
-  mp->buffer_size = htons (mif->run.buffer_size);
+  mp->mode = (vl_api_memif_mode_t) mif->mode;
+  mp->ring_size = 1 << mif->run.log2_ring_size;
+  mp->buffer_size = mif->run.buffer_size;
   mp->zero_copy = (mif->flags & MEMIF_IF_FLAG_ZERO_COPY) ? 1 : 0;
 
   mp->flags = 0;
@@ -360,10 +353,8 @@ send_memif_details (vl_api_registration_t * reg,
     IF_STATUS_API_FLAG_ADMIN_UP : 0;
   mp->flags |= (hwif->flags & VNET_HW_INTERFACE_FLAG_LINK_UP) ?
     IF_STATUS_API_FLAG_LINK_UP : 0;
-  mp->flags = htonl (mp->flags);
 
-
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 /**
@@ -410,15 +401,14 @@ send_memif_socket_filename_details (vl_api_registration_t * reg,
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
 
-  mp->_vl_msg_id = htons (VL_API_MEMIF_SOCKET_FILENAME_DETAILS
-			  + mm->msg_id_base);
+  mp->_vl_msg_id = VL_API_MEMIF_SOCKET_FILENAME_DETAILS + mm->msg_id_base;
   mp->context = context;
 
-  mp->socket_id = clib_host_to_net_u32 (socket_id);
+  mp->socket_id = socket_id;
   strncpy ((char *) mp->socket_filename,
 	   (char *) socket_filename, ARRAY_LEN (mp->socket_filename) - 1);
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 /**

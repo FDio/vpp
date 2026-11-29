@@ -36,7 +36,7 @@ vl_api_proxy_arp_add_del_t_handler (vl_api_proxy_arp_add_del_t * mp)
   u32 fib_index;
   int rv;
 
-  fib_index = fib_table_find (FIB_PROTOCOL_IP4, ntohl (mp->proxy.table_id));
+  fib_index = fib_table_find (FIB_PROTOCOL_IP4, mp->proxy.table_id);
 
   if (~0 == fib_index)
     {
@@ -53,7 +53,7 @@ vl_api_proxy_arp_add_del_t_handler (vl_api_proxy_arp_add_del_t * mp)
     rv = arp_proxy_del (fib_index, &lo, &hi);
 
 out:
-  REPLY_MACRO (VL_API_PROXY_ARP_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_PROXY_ARP_ADD_DEL_REPLY);
 }
 
 typedef struct proxy_arp_walk_ctx_t_
@@ -74,15 +74,14 @@ send_proxy_arp_details (const ip4_address_t * lo_addr,
 
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (VL_API_PROXY_ARP_DETAILS + REPLY_MSG_ID_BASE);
+  mp->_vl_msg_id = VL_API_PROXY_ARP_DETAILS + REPLY_MSG_ID_BASE;
   mp->context = ctx->context;
-  mp->proxy.table_id = clib_host_to_net_u32 (
-    fib_table_get_table_id (fib_index, FIB_PROTOCOL_IP4));
+  mp->proxy.table_id = fib_table_get_table_id (fib_index, FIB_PROTOCOL_IP4);
 
   ip4_address_encode (lo_addr, mp->proxy.low);
   ip4_address_encode (hi_addr, mp->proxy.hi);
 
-  vl_api_send_msg (ctx->reg, (u8 *) mp);
+  vl_api_send_msg_end (ctx->reg, mp);
 
   return (WALK_CONTINUE);
 }
@@ -114,11 +113,11 @@ send_proxy_arp_intfc_details (u32 sw_if_index, void *data)
 
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (VL_API_PROXY_ARP_INTFC_DETAILS + REPLY_MSG_ID_BASE);
+  mp->_vl_msg_id = VL_API_PROXY_ARP_INTFC_DETAILS + REPLY_MSG_ID_BASE;
   mp->context = ctx->context;
-  mp->sw_if_index = htonl (sw_if_index);
+  mp->sw_if_index = sw_if_index;
 
-  vl_api_send_msg (ctx->reg, (u8 *) mp);
+  vl_api_send_msg_end (ctx->reg, mp);
 
   return (WALK_CONTINUE);
 }
@@ -147,16 +146,16 @@ static void
   vl_api_proxy_arp_intfc_enable_disable_reply_t *rmp;
   int rv;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   if (mp->enable)
-    rv = arp_proxy_enable (ntohl (mp->sw_if_index));
+    rv = arp_proxy_enable (mp->sw_if_index);
   else
-    rv = arp_proxy_disable (ntohl (mp->sw_if_index));
+    rv = arp_proxy_disable (mp->sw_if_index);
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_PROXY_ARP_INTFC_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_PROXY_ARP_INTFC_ENABLE_DISABLE_REPLY);
 }
 
 #include <vnet/arp/arp.api.c>

@@ -63,13 +63,6 @@ unformat_gpe_loc_pairs (void *locs, u32 rloc_num)
 }
 
 static void
-  gpe_fwd_entry_path_dump_t_net_to_host
-  (vl_api_gpe_fwd_entry_path_dump_t * mp)
-{
-  mp->fwd_entry_index = clib_net_to_host_u32 (mp->fwd_entry_index);
-}
-
-static void
 lisp_api_set_locator (vl_api_gpe_locator_t * loc,
 		      const ip_address_t * addr, u8 weight)
 {
@@ -87,7 +80,6 @@ static void
   vl_api_registration_t *reg;
   lisp_gpe_fwd_entry_t *lfe;
 
-  gpe_fwd_entry_path_dump_t_net_to_host (mp);
 
   reg = vl_api_client_index_to_registration (mp->client_index);
   if (!reg)
@@ -107,8 +99,7 @@ static void
     clib_memset (rmp, 0, sizeof (*rmp));
     const lisp_gpe_tunnel_t *lgt;
 
-    rmp->_vl_msg_id =
-      clib_host_to_net_u16 (VL_API_GPE_FWD_ENTRY_PATH_DETAILS);
+    rmp->_vl_msg_id = VL_API_GPE_FWD_ENTRY_PATH_DETAILS;
 
     const lisp_gpe_adjacency_t *ladj =
       lisp_gpe_adjacency_get (path->lisp_adj);
@@ -117,7 +108,7 @@ static void
     lisp_api_set_locator (&rmp->lcl_loc, &lgt->key->lcl, path->weight);
 
     rmp->context = mp->context;
-    vl_api_send_msg (reg, (u8 *) rmp);
+    vl_api_send_msg_end (reg, rmp);
   }
 }
 
@@ -162,35 +153,6 @@ gpe_fwd_entries_copy (vl_api_gpe_fwd_entry_t * dst,
 }
 
 static void
-gpe_fwd_entries_get_t_net_to_host (vl_api_gpe_fwd_entries_get_t * mp)
-{
-  mp->vni = clib_net_to_host_u32 (mp->vni);
-}
-
-static void
-gpe_entry_t_host_to_net (vl_api_gpe_fwd_entry_t * e)
-{
-  e->fwd_entry_index = clib_host_to_net_u32 (e->fwd_entry_index);
-  e->dp_table = clib_host_to_net_u32 (e->dp_table);
-  e->vni = clib_host_to_net_u32 (e->vni);
-}
-
-static void
-  gpe_fwd_entries_get_reply_t_host_to_net
-  (vl_api_gpe_fwd_entries_get_reply_t * mp)
-{
-  u32 i;
-  vl_api_gpe_fwd_entry_t *e;
-
-  for (i = 0; i < mp->count; i++)
-    {
-      e = &mp->entries[i];
-      gpe_entry_t_host_to_net (e);
-    }
-  mp->count = clib_host_to_net_u32 (mp->count);
-}
-
-static void
 vl_api_gpe_fwd_entry_vnis_get_t_handler (vl_api_gpe_fwd_entry_vnis_get_t * mp)
 {
   vl_api_gpe_fwd_entry_vnis_get_reply_t *rmp = 0;
@@ -201,13 +163,9 @@ vl_api_gpe_fwd_entry_vnis_get_t_handler (vl_api_gpe_fwd_entry_vnis_get_t * mp)
   u32 *vnis = vnet_lisp_gpe_get_fwd_entry_vnis ();
   u32 size = hash_elts (vnis) * sizeof (u32);
 
-  REPLY_MACRO4 (VL_API_GPE_FWD_ENTRY_VNIS_GET_REPLY, size,
-  {
-    rmp->count = clib_host_to_net_u32 (hash_elts (vnis));
-    hash_foreach_pair (p, vnis,
-    ({
-      rmp->vnis[i++] = clib_host_to_net_u32 (p->key);
-    }));
+  REPLY_MACRO4_END (VL_API_GPE_FWD_ENTRY_VNIS_GET_REPLY, size, {
+    rmp->count = hash_elts (vnis);
+    hash_foreach_pair (p, vnis, ({ rmp->vnis[i++] = p->key; }));
   });
 
   hash_free (vnis);
@@ -221,27 +179,16 @@ vl_api_gpe_fwd_entries_get_t_handler (vl_api_gpe_fwd_entries_get_t * mp)
   u32 size = 0;
   int rv = 0;
 
-  gpe_fwd_entries_get_t_net_to_host (mp);
 
   e = vnet_lisp_gpe_fwd_entries_get_by_vni (mp->vni);
   size = vec_len (e) * sizeof (vl_api_gpe_fwd_entry_t);
 
-  REPLY_MACRO4 (VL_API_GPE_FWD_ENTRIES_GET_REPLY, size,
-  {
+  REPLY_MACRO4_END (VL_API_GPE_FWD_ENTRIES_GET_REPLY, size, {
     rmp->count = vec_len (e);
     gpe_fwd_entries_copy (rmp->entries, e);
-    gpe_fwd_entries_get_reply_t_host_to_net (rmp);
   });
 
   vec_free (e);
-}
-
-static void
-gpe_add_del_fwd_entry_t_net_to_host (vl_api_gpe_add_del_fwd_entry_t * mp)
-{
-  mp->vni = clib_net_to_host_u32 (mp->vni);
-  mp->dp_table = clib_net_to_host_u32 (mp->dp_table);
-  mp->loc_num = clib_net_to_host_u32 (mp->loc_num);
 }
 
 static void
@@ -252,11 +199,11 @@ vl_api_gpe_add_del_fwd_entry_t_handler (vl_api_gpe_add_del_fwd_entry_t * mp)
   locator_pair_t *pairs = 0;
   int rv = 0;
 
-  gpe_add_del_fwd_entry_t_net_to_host (mp);
   clib_memset (a, 0, sizeof (a[0]));
 
-  rv = unformat_lisp_eid_api (&a->rmt_eid, mp->vni, &mp->rmt_eid);
-  rv |= unformat_lisp_eid_api (&a->lcl_eid, mp->vni, &mp->lcl_eid);
+  /* the VNI of the EIDs has the other byte order than the one of the entry */
+  rv = unformat_lisp_eid_api (&a->rmt_eid, htonl (mp->vni), &mp->rmt_eid);
+  rv |= unformat_lisp_eid_api (&a->lcl_eid, htonl (mp->vni), &mp->lcl_eid);
 
   if (mp->loc_num % 2 != 0)
     {
@@ -279,10 +226,8 @@ vl_api_gpe_add_del_fwd_entry_t_handler (vl_api_gpe_add_del_fwd_entry_t * mp)
   rv = vnet_lisp_gpe_add_del_fwd_entry (a, 0);
   vec_free (pairs);
 send_reply:
-  REPLY_MACRO2 (VL_API_GPE_ADD_DEL_FWD_ENTRY_REPLY,
-  {
-    rmp->fwd_entry_index = clib_host_to_net_u32 (a->fwd_entry_index);
-  });
+  REPLY_MACRO2_END (VL_API_GPE_ADD_DEL_FWD_ENTRY_REPLY,
+		    { rmp->fwd_entry_index = a->fwd_entry_index; });
 }
 
 static void
@@ -295,7 +240,7 @@ vl_api_gpe_enable_disable_t_handler (vl_api_gpe_enable_disable_t * mp)
   a->is_en = mp->is_enable;
   vnet_lisp_gpe_enable_disable (a);
 
-  REPLY_MACRO (VL_API_GPE_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_GPE_ENABLE_DISABLE_REPLY);
 }
 
 static void
@@ -305,8 +250,8 @@ vl_api_gpe_add_del_iface_t_handler (vl_api_gpe_add_del_iface_t * mp)
   int rv = 0;
   u32 vni, dp_table;
 
-  vni = clib_net_to_host_u32 (mp->vni);
-  dp_table = clib_net_to_host_u32 (mp->dp_table);
+  vni = mp->vni;
+  dp_table = mp->dp_table;
 
   if (mp->is_l2)
     {
@@ -329,7 +274,7 @@ vl_api_gpe_add_del_iface_t_handler (vl_api_gpe_add_del_iface_t * mp)
 	lisp_gpe_tenant_l3_iface_unlock (vni);
     }
 
-  REPLY_MACRO (VL_API_GPE_ADD_DEL_IFACE_REPLY);
+  REPLY_MACRO_END (VL_API_GPE_ADD_DEL_IFACE_REPLY);
 }
 
 static void
@@ -339,7 +284,7 @@ vl_api_gpe_set_encap_mode_t_handler (vl_api_gpe_set_encap_mode_t * mp)
   int rv = 0;
 
   rv = vnet_gpe_set_encap_mode (mp->is_vxlan);
-  REPLY_MACRO (VL_API_GPE_SET_ENCAP_MODE_REPLY);
+  REPLY_MACRO_END (VL_API_GPE_SET_ENCAP_MODE_REPLY);
 }
 
 static void
@@ -348,10 +293,8 @@ vl_api_gpe_get_encap_mode_t_handler (vl_api_gpe_get_encap_mode_t * mp)
   vl_api_gpe_get_encap_mode_reply_t *rmp;
   int rv = 0;
 
-  REPLY_MACRO2 (VL_API_GPE_GET_ENCAP_MODE_REPLY,
-  ({
-    rmp->encap_mode = vnet_gpe_get_encap_mode ();
-  }));
+  REPLY_MACRO2_END (VL_API_GPE_GET_ENCAP_MODE_REPLY,
+		    ({ rmp->encap_mode = vnet_gpe_get_encap_mode (); }));
 }
 
 static void
@@ -373,21 +316,19 @@ static void
 
   a->is_add = mp->is_add;
   a->rpath.frp_proto = mp->nh_addr.af ? DPO_PROTO_IP6 : DPO_PROTO_IP4;
-  a->rpath.frp_fib_index =
-    fib_table_find (dpo_proto_to_fib (a->rpath.frp_proto),
-		    clib_net_to_host_u32 (mp->table_id));
+  a->rpath.frp_fib_index = fib_table_find (dpo_proto_to_fib (a->rpath.frp_proto), mp->table_id);
   if (~0 == a->rpath.frp_fib_index)
     {
       rv = VNET_API_ERROR_INVALID_VALUE;
       goto done;
     }
 
-  a->rpath.frp_sw_if_index = clib_net_to_host_u32 (mp->nh_sw_if_index);
+  a->rpath.frp_sw_if_index = mp->nh_sw_if_index;
   a->rpath.frp_weight = 1;
 
   rv = vnet_gpe_add_del_native_fwd_rpath (a);
 done:
-  REPLY_MACRO (VL_API_GPE_ADD_DEL_NATIVE_FWD_RPATH_REPLY);
+  REPLY_MACRO_END (VL_API_GPE_ADD_DEL_NATIVE_FWD_RPATH_REPLY);
 }
 
 static void
@@ -410,28 +351,6 @@ gpe_native_fwd_rpaths_copy (vl_api_gpe_native_fwd_rpath_t * dst,
 }
 
 static void
-gpe_native_fwd_rpath_t_host_to_net (vl_api_gpe_native_fwd_rpath_t * e)
-{
-  e->fib_index = clib_host_to_net_u32 (e->fib_index);
-  e->nh_sw_if_index = clib_host_to_net_u32 (e->nh_sw_if_index);
-}
-
-static void
-  gpe_native_fwd_rpaths_get_reply_t_host_to_net
-  (vl_api_gpe_native_fwd_rpaths_get_reply_t * mp)
-{
-  u32 i;
-  vl_api_gpe_native_fwd_rpath_t *e;
-
-  for (i = 0; i < mp->count; i++)
-    {
-      e = &mp->entries[i];
-      gpe_native_fwd_rpath_t_host_to_net (e);
-    }
-  mp->count = clib_host_to_net_u32 (mp->count);
-}
-
-static void
 vl_api_gpe_native_fwd_rpaths_get_t_handler (vl_api_gpe_native_fwd_rpaths_get_t
 					    * mp)
 {
@@ -445,12 +364,10 @@ vl_api_gpe_native_fwd_rpaths_get_t_handler (vl_api_gpe_native_fwd_rpaths_get_t
   size = vec_len (lgm->native_fwd_rpath[rpath_index])
     * sizeof (vl_api_gpe_native_fwd_rpath_t);
 
-  REPLY_MACRO4 (VL_API_GPE_NATIVE_FWD_RPATHS_GET_REPLY, size,
-  {
+  REPLY_MACRO4_END (VL_API_GPE_NATIVE_FWD_RPATHS_GET_REPLY, size, {
     rmp->count = vec_len (lgm->native_fwd_rpath[rpath_index]);
     gpe_native_fwd_rpaths_copy (rmp->entries,
 				lgm->native_fwd_rpath[rpath_index]);
-    gpe_native_fwd_rpaths_get_reply_t_host_to_net (rmp);
   });
 }
 

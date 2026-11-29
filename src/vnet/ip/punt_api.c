@@ -21,8 +21,6 @@
 static int
 vl_api_punt_type_decode (vl_api_punt_type_t in, punt_type_t * out)
 {
-  in = clib_net_to_host_u32 (in);
-
   switch (in)
     {
 #define _(v, s)                                 \
@@ -51,7 +49,7 @@ vl_api_punt_type_encode (punt_type_t in)
 #undef _
     }
 
-  return (clib_host_to_net_u32 (pt));
+  return (pt);
 }
 
 static int
@@ -65,7 +63,7 @@ vl_api_punt_l4_decode (const vl_api_punt_l4_t * in, punt_l4_t * out)
   rv = ip_proto_decode (in->protocol, &out->protocol);
   if (rv < 0)
     return (rv);
-  out->port = clib_net_to_host_u16 (in->port);
+  out->port = in->port;
 
   return (rv);
 }
@@ -90,7 +88,7 @@ vl_api_punt_exception_decode (const vl_api_punt_exception_t * in,
 {
   int rv;
 
-  out->reason = clib_net_to_host_u32 (in->id);
+  out->reason = in->id;
   rv = vlib_punt_reason_validate (out->reason);
 
   return (rv);
@@ -126,7 +124,7 @@ vl_api_punt_l4_encode (const punt_l4_t * in, vl_api_punt_l4_t * out)
 {
   out->af = ip_address_family_encode (in->af);
   out->protocol = ip_proto_encode (in->protocol);
-  out->port = clib_net_to_host_u16 (in->port);
+  out->port = in->port;
 }
 
 static void
@@ -141,7 +139,7 @@ static void
 vl_api_punt_exception_encode (const punt_exception_t * in,
 			      vl_api_punt_exception_t * out)
 {
-  out->id = clib_host_to_net_u32 (in->reason);
+  out->id = in->reason;
 }
 
 static void
@@ -186,7 +184,7 @@ vl_api_set_punt_t_handler (vl_api_set_punt_t * mp)
     }
 
 out:
-  REPLY_MACRO (VL_API_SET_PUNT_REPLY);
+  REPLY_MACRO_END (VL_API_SET_PUNT_REPLY);
 }
 
 static void
@@ -203,8 +201,7 @@ vl_api_punt_socket_register_t_handler (vl_api_punt_socket_register_t * mp)
   if (rv)
     return;
 
-  error = vnet_punt_socket_add (vm, ntohl (mp->header_version),
-				&pr, (char *) mp->pathname);
+  error = vnet_punt_socket_add (vm, mp->header_version, &pr, (char *) mp->pathname);
   if (error)
     {
       rv = -1;
@@ -213,10 +210,8 @@ vl_api_punt_socket_register_t_handler (vl_api_punt_socket_register_t * mp)
 
   char *p = vnet_punt_get_server_pathname ();
 
-  REPLY_MACRO2 (VL_API_PUNT_SOCKET_REGISTER_REPLY,
-  ({
-    memcpy ((char *) rmp->pathname, p, sizeof (rmp->pathname));
-  }));
+  REPLY_MACRO2_END (VL_API_PUNT_SOCKET_REGISTER_REPLY,
+		    ({ memcpy ((char *) rmp->pathname, p, sizeof (rmp->pathname)); }));
 }
 
 typedef struct punt_socket_send_ctx_t_
@@ -236,12 +231,12 @@ vl_api_punt_socket_send_details (const punt_client_t * pc, void *args)
     return (WALK_STOP);
 
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_PUNT_SOCKET_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_PUNT_SOCKET_DETAILS;
   mp->context = ctx->context;
   vl_api_punt_encode (&pc->reg, &mp->punt);
   memcpy (mp->pathname, pc->caddr.sun_path, sizeof (pc->caddr.sun_path));
 
-  vl_api_send_msg (ctx->reg, (u8 *) mp);
+  vl_api_send_msg_end (ctx->reg, mp);
 
   return (WALK_CONTINUE);
 }
@@ -289,7 +284,7 @@ vl_api_punt_socket_deregister_t_handler (vl_api_punt_socket_deregister_t * mp)
     }
 
 out:
-  REPLY_MACRO (VL_API_PUNT_SOCKET_DEREGISTER_REPLY);
+  REPLY_MACRO_END (VL_API_PUNT_SOCKET_DEREGISTER_REPLY);
 }
 
 typedef struct punt_reason_dump_walk_ctx_t_
@@ -318,13 +313,13 @@ punt_reason_dump_walk_cb (vlib_punt_reason_t id, const u8 * name, void *args)
     return (0);
 
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_PUNT_REASON_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_PUNT_REASON_DETAILS;
 
   mp->context = ctx->context;
-  mp->reason.id = clib_host_to_net_u32 (id);
+  mp->reason.id = id;
   vl_api_vec_to_api_string (name, &mp->reason.name);
 
-  vl_api_send_msg (ctx->reg, (u8 *) mp);
+  vl_api_send_msg_end (ctx->reg, mp);
 
   return (1);
 }

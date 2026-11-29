@@ -43,12 +43,12 @@ vl_api_tracepath_dump_t_handler (vl_api_tracepath_dump_t *mp)
       clib_memset (rmp, 0, msg_size);
 
       /* TODO: Sending back the thread bitmap over API currently only support first 64 threads */
-      rmp->_vl_msg_id = ntohs (VL_API_TRACEPATH_DETAILS + tracepath_base_msg_id);
+      rmp->_vl_msg_id = VL_API_TRACEPATH_DETAILS + tracepath_base_msg_id;
       rmp->context = mp->context;
-      rmp->path_id = clib_host_to_net_u64 (p->path_id);
-      rmp->n_pkts = htonl (p->n_pkts);
-      rmp->thread_bitmap = clib_host_to_net_u64 ((p->thread_bitmap ? p->thread_bitmap[0] : 0));
-      rmp->n_nodes = htonl (n_nodes);
+      rmp->path_id = p->path_id;
+      rmp->n_pkts = p->n_pkts;
+      rmp->thread_bitmap = (p->thread_bitmap ? p->thread_bitmap[0] : 0);
+      rmp->n_nodes = n_nodes;
 
       for (u32 i = 0; i < n_nodes; i++)
 	{
@@ -57,7 +57,7 @@ vl_api_tracepath_dump_t_handler (vl_api_tracepath_dump_t *mp)
 	  clib_memcpy (rmp->nodes[i].name, node->name, name_len);
 	}
 
-      vl_api_send_msg (rp, (u8 *) rmp);
+      vl_api_send_msg_end (rp, rmp);
 
       vec_free (p->path_indices);
       clib_bitmap_free (p->thread_bitmap);

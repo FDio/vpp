@@ -138,9 +138,6 @@ fib_api_path_decode (vl_api_fib_path_t *in,
     clib_memset(&out->frp_dpo, 0, sizeof(out->frp_dpo));
 
     /* enums are u32 */
-    in->flags = ntohl (in->flags);
-    in->type = ntohl (in->type);
-    in->proto = ntohl (in->proto);
 
     /*
      * attributes that apply to all path types
@@ -171,11 +168,11 @@ fib_api_path_decode (vl_api_fib_path_t *in,
     switch (in->type)
     {
     case FIB_API_PATH_TYPE_DVR:
-        out->frp_sw_if_index = ntohl(in->sw_if_index);
+        out->frp_sw_if_index = in->sw_if_index;
         out->frp_flags |= FIB_ROUTE_PATH_DVR;
         break;
     case FIB_API_PATH_TYPE_INTERFACE_RX:
-        out->frp_sw_if_index = ntohl(in->sw_if_index);
+        out->frp_sw_if_index = in->sw_if_index;
         out->frp_flags |= FIB_ROUTE_PATH_INTF_RX;
         break;
     case FIB_API_PATH_TYPE_DROP:
@@ -184,7 +181,7 @@ fib_api_path_decode (vl_api_fib_path_t *in,
         break;
     case FIB_API_PATH_TYPE_LOCAL:
         out->frp_flags |= FIB_ROUTE_PATH_LOCAL;
-        out->frp_sw_if_index = ntohl(in->sw_if_index);
+        out->frp_sw_if_index = in->sw_if_index;
         break;
     case FIB_API_PATH_TYPE_ICMP_UNREACH:
         out->frp_flags |= FIB_ROUTE_PATH_ICMP_UNREACH;
@@ -197,19 +194,19 @@ fib_api_path_decode (vl_api_fib_path_t *in,
     case FIB_API_PATH_TYPE_CLASSIFY:
         out->frp_flags |= FIB_ROUTE_PATH_CLASSIFY;
 
-        if (pool_is_free_index (cm->tables, ntohl (in->nh.classify_table_index)))
+        if (pool_is_free_index (cm->tables, in->nh.classify_table_index))
         {
             return VNET_API_ERROR_NO_SUCH_TABLE;
         }
-        out->frp_classify_table_id = ntohl (in->nh.classify_table_index);
+        out->frp_classify_table_id = in->nh.classify_table_index;
         break;
     case FIB_API_PATH_TYPE_UDP_ENCAP:
         out->frp_flags |= FIB_ROUTE_PATH_UDP_ENCAP;
-        out->frp_udp_encap_id = ntohl(in->nh.obj_id);
+        out->frp_udp_encap_id = in->nh.obj_id;
         break;
     case FIB_API_PATH_TYPE_BIER_IMP:
         out->frp_flags |= FIB_ROUTE_PATH_BIER_IMP;
-        out->frp_bier_imp = ntohl (in->nh.obj_id);
+        out->frp_bier_imp = in->nh.obj_id;
         break;
 
     case FIB_API_PATH_TYPE_SOURCE_LOOKUP:
@@ -221,8 +218,8 @@ fib_api_path_decode (vl_api_fib_path_t *in,
         case DPO_PROTO_IP4:
         case DPO_PROTO_IP6:
             fib_api_next_hop_decode(in, &out->frp_addr);
-            out->frp_sw_if_index = ntohl(in->sw_if_index);
-            out->frp_rpf_id = ntohl(in->rpf_id);
+            out->frp_sw_if_index = in->sw_if_index;
+            out->frp_rpf_id = in->rpf_id;
 
             if (0 == out->frp_rpf_id)
             {
@@ -242,14 +239,14 @@ fib_api_path_decode (vl_api_fib_path_t *in,
                 {
                     rv = fib_api_mtable_id_decode(
                         dpo_proto_to_fib(out->frp_proto),
-                        ntohl(in->table_id),
+                        in->table_id,
                         &out->frp_fib_index);
                 }
                 else
                 {
                     rv = fib_api_table_id_decode(
                         dpo_proto_to_fib(out->frp_proto),
-                        ntohl(in->table_id),
+                        in->table_id,
                         &out->frp_fib_index);
                 }
                 if (0 != rv)
@@ -277,19 +274,19 @@ fib_api_path_decode (vl_api_fib_path_t *in,
 
             break;
         case DPO_PROTO_MPLS:
-            out->frp_local_label = ntohl (in->nh.via_label);
+            out->frp_local_label = in->nh.via_label;
             out->frp_eos = MPLS_NON_EOS;
             out->frp_sw_if_index = ~0;
             break;
         case DPO_PROTO_BIER:
-            out->frp_sw_if_index = ntohl(in->sw_if_index);
-            out->frp_rpf_id = ntohl(in->rpf_id);
+            out->frp_sw_if_index = in->sw_if_index;
+            out->frp_rpf_id = in->rpf_id;
 
             if (!(out->frp_flags & FIB_ROUTE_PATH_BIER_IMP))
             {
                 index_t bdti;
 
-                bdti = bier_disp_table_find(ntohl(in->table_id));
+                bdti = bier_disp_table_find(in->table_id);
 
                 if (INDEX_INVALID != bdti)
                 {
@@ -302,7 +299,7 @@ fib_api_path_decode (vl_api_fib_path_t *in,
             }
             break;
         case DPO_PROTO_ETHERNET:
-            out->frp_sw_if_index = ntohl(in->sw_if_index);
+            out->frp_sw_if_index = in->sw_if_index;
             break;
         case DPO_PROTO_NSH:
             break;
@@ -316,7 +313,7 @@ fib_api_path_decode (vl_api_fib_path_t *in,
         for (ii = 0; ii < n_labels; ii++)
         {
             out->frp_label_stack[ii].fml_value =
-                ntohl(in->label_stack[ii].label);
+                in->label_stack[ii].label;
             out->frp_label_stack[ii].fml_ttl =
                 in->label_stack[ii].ttl;
             out->frp_label_stack[ii].fml_exp =
@@ -339,9 +336,10 @@ fib_api_path_encode (const fib_route_path_t * rpath,
 
     out->weight = rpath->frp_weight;
     out->preference = rpath->frp_preference;
-    out->sw_if_index = htonl (rpath->frp_sw_if_index);
+    out->sw_if_index = rpath->frp_sw_if_index;
     out->proto = fib_api_path_dpo_proto_to_nh(rpath->frp_proto);
-    out->rpf_id = rpath->frp_rpf_id;
+    /* the wire has host byte order here */
+    out->rpf_id = ntohl (rpath->frp_rpf_id);
     fib_api_next_hop_encode (rpath, out);
 
     if (0 != rpath->frp_fib_index)
@@ -351,15 +349,15 @@ fib_api_path_encode (const fib_route_path_t * rpath,
         {
             if (rpath->frp_flags & FIB_ROUTE_PATH_RPF_ID)
             {
-                out->table_id = htonl (mfib_table_get_table_id(
+                out->table_id = mfib_table_get_table_id(
                                            rpath->frp_fib_index,
-                                           dpo_proto_to_fib(rpath->frp_proto)));
+                                           dpo_proto_to_fib(rpath->frp_proto));
             }
             else
             {
-                out->table_id = htonl (fib_table_get_table_id(
+                out->table_id = fib_table_get_table_id(
                                            rpath->frp_fib_index,
-                                           dpo_proto_to_fib(rpath->frp_proto)));
+                                           dpo_proto_to_fib(rpath->frp_proto));
             }
         }
     }
@@ -387,12 +385,14 @@ fib_api_path_encode (const fib_route_path_t * rpath,
     else if (rpath->frp_flags & FIB_ROUTE_PATH_UDP_ENCAP)
     {
         out->type = FIB_API_PATH_TYPE_UDP_ENCAP;
-        out->nh.obj_id = rpath->frp_udp_encap_id;
+        /* the wire has host byte order here */
+        out->nh.obj_id = ntohl (rpath->frp_udp_encap_id);
     }
     else if (rpath->frp_flags & FIB_ROUTE_PATH_BIER_IMP)
     {
         out->type = FIB_API_PATH_TYPE_BIER_IMP;
-        out->nh.obj_id = rpath->frp_bier_imp;
+        /* the wire has host byte order here */
+        out->nh.obj_id = ntohl (rpath->frp_bier_imp);
     }
     else if (rpath->frp_flags & FIB_ROUTE_PATH_INTF_RX)
     {
@@ -411,9 +411,6 @@ fib_api_path_encode (const fib_route_path_t * rpath,
         out->flags |= FIB_API_PATH_FLAG_RESOLVE_VIA_ATTACHED;
     }
 
-    out->flags = htonl (out->flags);
-    out->type = htonl (out->type);
-    out->proto = htonl (out->proto);
 
     if (rpath->frp_label_stack)
     {
@@ -422,7 +419,7 @@ fib_api_path_encode (const fib_route_path_t * rpath,
         for (ii = 0; ii < vec_len(rpath->frp_label_stack); ii++)
         {
             out->label_stack[ii].label =
-                htonl(rpath->frp_label_stack[ii].fml_value);
+                rpath->frp_label_stack[ii].fml_value;
             out->label_stack[ii].ttl =
                 rpath->frp_label_stack[ii].fml_ttl;
             out->label_stack[ii].exp =
@@ -506,8 +503,8 @@ format_vl_api_fib_path (u8 * s, va_list * args)
 {
     const vl_api_fib_path_t *path = va_arg (*args, vl_api_fib_path_t*);
 
-    s = format (s, "sw_if_index %d", ntohl (path->sw_if_index));
-    switch (clib_net_to_host_u32(path->proto))
+    s = format (s, "sw_if_index %d", path->sw_if_index);
+    switch (path->proto)
     {
     case FIB_API_PATH_NH_PROTO_IP4:
         s = format (s, " %U", format_vl_api_address_union,
@@ -522,12 +519,12 @@ format_vl_api_fib_path (u8 * s, va_list * args)
     }
     s = format (s, " weight %d", path->weight);
     s = format (s, " preference %d", path->preference);
-    s = format (s, " type %d", ntohl(path->type));
-    s = format (s, " proto %d", ntohl(path->proto));
-    s = format (s, " flags %d", ntohl(path->flags));
+    s = format (s, " type %d", path->type);
+    s = format (s, " proto %d", path->proto);
+    s = format (s, " flags %d", path->flags);
     s = format (s, " n_labels %d", ntohl(path->n_labels));
-    s = format (s, " table-id %d", ntohl(path->table_id));
-    s = format (s, " rpf-id %d", ntohl(path->rpf_id));
+    s = format (s, " table-id %d", path->table_id);
+    s = format (s, " rpf-id %d", path->rpf_id);
 
     return (s);
 }
@@ -582,7 +579,7 @@ vl_api_fib_source_add_t_handler (vl_api_fib_source_add_t * mp)
 
     vec_free(name);
 
-    REPLY_MACRO2 (VL_API_FIB_SOURCE_ADD_REPLY,
+    REPLY_MACRO2_END (VL_API_FIB_SOURCE_ADD_REPLY,
     ({
         rmp->id = src;
     }));
@@ -609,7 +606,7 @@ send_fib_source (fib_source_t id,
     if (!mp)
         return WALK_STOP;
 
-    mp->_vl_msg_id = ntohs (VL_API_FIB_SOURCE_DETAILS + REPLY_MSG_ID_BASE);
+    mp->_vl_msg_id = VL_API_FIB_SOURCE_DETAILS + REPLY_MSG_ID_BASE;
     mp->context = ctx->context;
 
     mp->src.priority = prio;
@@ -617,7 +614,7 @@ send_fib_source (fib_source_t id,
     clib_memcpy(mp->src.name, name,
                 clib_min(strlen(name), ARRAY_LEN(mp->src.name)));
 
-    vl_api_send_msg (ctx->reg, (u8 *) mp);
+    vl_api_send_msg_end (ctx->reg, mp);
 
     return (WALK_CONTINUE);
 }

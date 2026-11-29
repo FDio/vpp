@@ -42,9 +42,7 @@ vl_api_af_packet_create_t_handler (vl_api_af_packet_create_t * mp)
 
   vec_free (arg->host_if_name);
 
-  REPLY_MACRO2 (VL_API_AF_PACKET_CREATE_REPLY, ({
-		  rmp->sw_if_index = clib_host_to_net_u32 (arg->sw_if_index);
-		}));
+  REPLY_MACRO2_END (VL_API_AF_PACKET_CREATE_REPLY, ({ rmp->sw_if_index = arg->sw_if_index; }));
 }
 
 static void
@@ -62,24 +60,22 @@ vl_api_af_packet_create_v2_t_handler (vl_api_af_packet_create_v2_t *mp)
   // Default number of rx/tx queue(s)
   arg->num_rxqs = 1;
   arg->num_txqs = 1;
-  arg->rx_frame_size = clib_net_to_host_u32 (mp->rx_frame_size);
-  arg->tx_frame_size = clib_net_to_host_u32 (mp->tx_frame_size);
-  arg->rx_frames_per_block = clib_net_to_host_u32 (mp->rx_frames_per_block);
-  arg->tx_frames_per_block = clib_net_to_host_u32 (mp->tx_frames_per_block);
+  arg->rx_frame_size = mp->rx_frame_size;
+  arg->tx_frame_size = mp->tx_frame_size;
+  arg->rx_frames_per_block = mp->rx_frames_per_block;
+  arg->tx_frames_per_block = mp->tx_frames_per_block;
   arg->hw_addr = mp->use_random_hw_addr ? 0 : mp->hw_addr;
   arg->mode = AF_PACKET_IF_MODE_ETHERNET;
   // Default flags
   arg->flags = AF_PACKET_IF_FLAGS_QDISC_BYPASS | AF_PACKET_IF_FLAGS_CKSUM_GSO;
 
-  if (mp->num_rx_queues > 1)
-    arg->num_rxqs = clib_net_to_host_u16 (mp->num_rx_queues);
+  if (htons (mp->num_rx_queues) > 1)
+    arg->num_rxqs = mp->num_rx_queues;
 
   rv = af_packet_create_if (arg);
 
   vec_free (arg->host_if_name);
-  REPLY_MACRO2 (VL_API_AF_PACKET_CREATE_V2_REPLY, ({
-		  rmp->sw_if_index = clib_host_to_net_u32 (arg->sw_if_index);
-		}));
+  REPLY_MACRO2_END (VL_API_AF_PACKET_CREATE_V2_REPLY, ({ rmp->sw_if_index = arg->sw_if_index; }));
 }
 
 static void
@@ -97,13 +93,13 @@ vl_api_af_packet_create_v3_t_handler (vl_api_af_packet_create_v3_t *mp)
   // Default number of rx/tx queue(s)
   arg->num_rxqs = 1;
   arg->num_txqs = 1;
-  arg->rx_frame_size = clib_net_to_host_u32 (mp->rx_frame_size);
-  arg->tx_frame_size = clib_net_to_host_u32 (mp->tx_frame_size);
-  arg->rx_frames_per_block = clib_net_to_host_u32 (mp->rx_frames_per_block);
-  arg->tx_frames_per_block = clib_net_to_host_u32 (mp->tx_frames_per_block);
+  arg->rx_frame_size = mp->rx_frame_size;
+  arg->tx_frame_size = mp->tx_frame_size;
+  arg->rx_frames_per_block = mp->rx_frames_per_block;
+  arg->tx_frames_per_block = mp->tx_frames_per_block;
   arg->hw_addr = mp->use_random_hw_addr ? 0 : mp->hw_addr;
 
-  switch (clib_net_to_host_u32 (mp->mode))
+  switch (mp->mode)
     {
     case AF_PACKET_API_MODE_ETHERNET:
       arg->mode = AF_PACKET_IF_MODE_ETHERNET;
@@ -129,22 +125,20 @@ vl_api_af_packet_create_v3_t_handler (vl_api_af_packet_create_v3_t *mp)
     "af-packet version 2 api flag mismatch");
 
   // Default flags
-  arg->flags = clib_net_to_host_u32 (mp->flags);
+  arg->flags = (af_packet_if_flags_t) mp->flags;
 
-  if (clib_net_to_host_u16 (mp->num_rx_queues) > 1)
-    arg->num_rxqs = clib_net_to_host_u16 (mp->num_rx_queues);
+  if (mp->num_rx_queues > 1)
+    arg->num_rxqs = mp->num_rx_queues;
 
-  if (clib_net_to_host_u16 (mp->num_tx_queues) > 1)
-    arg->num_txqs = clib_net_to_host_u16 (mp->num_tx_queues);
+  if (mp->num_tx_queues > 1)
+    arg->num_txqs = mp->num_tx_queues;
 
   arg->is_v2 = (arg->flags & AF_PACKET_API_FLAG_VERSION_2) ? 1 : 0;
   rv = af_packet_create_if (arg);
 
 error:
   vec_free (arg->host_if_name);
-  REPLY_MACRO2 (VL_API_AF_PACKET_CREATE_V3_REPLY, ({
-		  rmp->sw_if_index = clib_host_to_net_u32 (arg->sw_if_index);
-		}));
+  REPLY_MACRO2_END (VL_API_AF_PACKET_CREATE_V3_REPLY, ({ rmp->sw_if_index = arg->sw_if_index; }));
 }
 
 static void
@@ -161,7 +155,7 @@ vl_api_af_packet_delete_t_handler (vl_api_af_packet_delete_t * mp)
 
   vec_free (host_if_name);
 
-  REPLY_MACRO (VL_API_AF_PACKET_DELETE_REPLY);
+  REPLY_MACRO_END (VL_API_AF_PACKET_DELETE_REPLY);
 }
 
 static void
@@ -171,8 +165,8 @@ static void
   vl_api_af_packet_delete_reply_t *rmp;
   int rv = 0;
 
-  rv = af_packet_set_l4_cksum_offload (ntohl (mp->sw_if_index), mp->set);
-  REPLY_MACRO (VL_API_AF_PACKET_SET_L4_CKSUM_OFFLOAD_REPLY);
+  rv = af_packet_set_l4_cksum_offload (mp->sw_if_index, mp->set);
+  REPLY_MACRO_END (VL_API_AF_PACKET_SET_L4_CKSUM_OFFLOAD_REPLY);
 }
 
 static void
@@ -183,14 +177,14 @@ af_packet_send_details (vpe_api_main_t * am,
   vl_api_af_packet_details_t *mp;
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = htons (REPLY_MSG_ID_BASE + VL_API_AF_PACKET_DETAILS);
-  mp->sw_if_index = htonl (af_packet_if->sw_if_index);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_AF_PACKET_DETAILS;
+  mp->sw_if_index = af_packet_if->sw_if_index;
   clib_memcpy (mp->host_if_name, af_packet_if->host_if_name,
 	       MIN (ARRAY_LEN (mp->host_if_name) - 1,
 		    strlen ((const char *) af_packet_if->host_if_name)));
 
   mp->context = context;
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 

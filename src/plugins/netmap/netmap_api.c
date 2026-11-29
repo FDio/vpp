@@ -40,7 +40,7 @@ vl_api_netmap_create_t_handler (vl_api_netmap_create_t * mp)
 
   vec_free (if_name);
 
-  REPLY_MACRO (VL_API_NETMAP_CREATE_REPLY);
+  REPLY_MACRO_END (VL_API_NETMAP_CREATE_REPLY);
 }
 
 static void
@@ -58,7 +58,7 @@ vl_api_netmap_delete_t_handler (vl_api_netmap_delete_t * mp)
 
   vec_free (if_name);
 
-  REPLY_MACRO (VL_API_NETMAP_DELETE_REPLY);
+  REPLY_MACRO_END (VL_API_NETMAP_DELETE_REPLY);
 }
 
 #include <netmap/netmap.api.c>

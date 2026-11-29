@@ -220,7 +220,7 @@ static void vl_api_mdata_enable_disable_t_handler
 
   rv = mdata_enable_disable (mmp, (int) (mp->enable_disable));
 
-  REPLY_MACRO (VL_API_MDATA_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_MDATA_ENABLE_DISABLE_REPLY);
 }
 
 /* API definitions */

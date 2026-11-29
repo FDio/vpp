@@ -76,15 +76,15 @@ vl_api_lisp_add_del_locator_set_t_handler (vl_api_lisp_add_del_locator_set_t *
   a->name = locator_name;
   a->is_add = mp->is_add;
   a->local = 1;
-  locator_num = clib_net_to_host_u32 (mp->locator_num);
+  locator_num = mp->locator_num;
 
   clib_memset (&locator, 0, sizeof (locator));
   for (i = 0; i < locator_num; i++)
     {
       ls_loc = &mp->locators[i];
-      VALIDATE_SW_IF_INDEX (ls_loc);
+      VALIDATE_SW_IF_INDEX_END (ls_loc);
 
-      locator.sw_if_index = htonl (ls_loc->sw_if_index);
+      locator.sw_if_index = ls_loc->sw_if_index;
       locator.priority = ls_loc->priority;
       locator.weight = ls_loc->weight;
       locator.local = 1;
@@ -98,10 +98,7 @@ vl_api_lisp_add_del_locator_set_t_handler (vl_api_lisp_add_del_locator_set_t *
   vec_free (locator_name);
   vec_free (a->locators);
 
-  REPLY_MACRO2 (VL_API_LISP_ADD_DEL_LOCATOR_SET_REPLY,
-  ({
-    rmp->ls_index = clib_host_to_net_u32 (ls_index);
-  }));
+  REPLY_MACRO2_END (VL_API_LISP_ADD_DEL_LOCATOR_SET_REPLY, ({ rmp->ls_index = ls_index; }));
 }
 
 static void
@@ -117,7 +114,7 @@ vl_api_lisp_add_del_locator_t_handler (vl_api_lisp_add_del_locator_t * mp)
   clib_memset (&locator, 0, sizeof (locator));
   clib_memset (a, 0, sizeof (a[0]));
 
-  locator.sw_if_index = ntohl (mp->sw_if_index);
+  locator.sw_if_index = mp->sw_if_index;
   locator.priority = mp->priority;
   locator.weight = mp->weight;
   locator.local = 1;
@@ -137,7 +134,7 @@ vl_api_lisp_add_del_locator_t_handler (vl_api_lisp_add_del_locator_t * mp)
   vec_free (locators);
   vec_free (locator_name);
 
-  REPLY_MACRO (VL_API_LISP_ADD_DEL_LOCATOR_REPLY);
+  REPLY_MACRO_END (VL_API_LISP_ADD_DEL_LOCATOR_REPLY);
 }
 
 static void
@@ -187,7 +184,7 @@ out:
   vec_free (key);
   gid_address_free (&a->eid);
 
-  REPLY_MACRO (VL_API_LISP_ADD_DEL_LOCAL_EID_REPLY);
+  REPLY_MACRO_END (VL_API_LISP_ADD_DEL_LOCAL_EID_REPLY);
 }
 
 static void
@@ -196,10 +193,9 @@ static void
 {
   vl_api_lisp_eid_table_add_del_map_reply_t *rmp;
   int rv = 0;
-  rv = vnet_lisp_eid_table_map (clib_net_to_host_u32 (mp->vni),
-				clib_net_to_host_u32 (mp->dp_table),
-				mp->is_l2, mp->is_add);
-REPLY_MACRO (VL_API_LISP_EID_TABLE_ADD_DEL_MAP_REPLY)}
+  rv = vnet_lisp_eid_table_map (mp->vni, mp->dp_table, mp->is_l2, mp->is_add);
+  REPLY_MACRO_END (VL_API_LISP_EID_TABLE_ADD_DEL_MAP_REPLY)
+}
 
 static void
 vl_api_lisp_add_del_map_server_t_handler (vl_api_lisp_add_del_map_server_t
@@ -214,7 +210,7 @@ vl_api_lisp_add_del_map_server_t_handler (vl_api_lisp_add_del_map_server_t
   ip_address_decode2 (&mp->ip_address, &addr);
   rv = vnet_lisp_add_del_map_server (&addr, mp->is_add);
 
-  REPLY_MACRO (VL_API_LISP_ADD_DEL_MAP_SERVER_REPLY);
+  REPLY_MACRO_END (VL_API_LISP_ADD_DEL_MAP_SERVER_REPLY);
 }
 
 static void
@@ -232,7 +228,7 @@ vl_api_lisp_add_del_map_resolver_t_handler (vl_api_lisp_add_del_map_resolver_t
 
   rv = vnet_lisp_add_del_map_resolver (a);
 
-  REPLY_MACRO (VL_API_LISP_ADD_DEL_MAP_RESOLVER_REPLY);
+  REPLY_MACRO_END (VL_API_LISP_ADD_DEL_MAP_RESOLVER_REPLY);
 }
 
 static void
@@ -243,7 +239,7 @@ static void
   int rv = 0;
 
   vnet_lisp_map_register_enable_disable (mp->is_enable);
-  REPLY_MACRO (VL_API_LISP_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_LISP_ENABLE_DISABLE_REPLY);
 }
 
 static void
@@ -254,7 +250,7 @@ static void
   int rv = 0;
 
   vnet_lisp_rloc_probe_enable_disable (mp->is_enable);
-  REPLY_MACRO (VL_API_LISP_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_LISP_ENABLE_DISABLE_REPLY);
 }
 
 static void
@@ -264,7 +260,7 @@ vl_api_lisp_enable_disable_t_handler (vl_api_lisp_enable_disable_t * mp)
   int rv = 0;
 
   vnet_lisp_enable_disable (mp->is_enable);
-  REPLY_MACRO (VL_API_LISP_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_LISP_ENABLE_DISABLE_REPLY);
 }
 
 static void
@@ -274,10 +270,8 @@ static void
   int rv = 0;
   vl_api_show_lisp_map_request_mode_reply_t *rmp;
 
-  REPLY_MACRO2(VL_API_SHOW_LISP_MAP_REQUEST_MODE_REPLY,
-  ({
-    rmp->is_src_dst = vnet_lisp_get_map_request_mode ();
-  }));
+  REPLY_MACRO2_END (VL_API_SHOW_LISP_MAP_REQUEST_MODE_REPLY,
+		    ({ rmp->is_src_dst = vnet_lisp_get_map_request_mode (); }));
 }
 
 static void
@@ -288,7 +282,7 @@ vl_api_lisp_map_request_mode_t_handler (vl_api_lisp_map_request_mode_t * mp)
 
   rv = vnet_lisp_set_map_request_mode (mp->is_src_dst);
 
-  REPLY_MACRO (VL_API_LISP_MAP_REQUEST_MODE_REPLY);
+  REPLY_MACRO_END (VL_API_LISP_MAP_REQUEST_MODE_REPLY);
 }
 
 static void
@@ -305,7 +299,7 @@ vl_api_lisp_pitr_set_locator_set_t_handler (vl_api_lisp_pitr_set_locator_set_t
   rv = vnet_lisp_pitr_set_locator_set (ls_name, mp->is_add);
   vec_free (ls_name);
 
-  REPLY_MACRO (VL_API_LISP_PITR_SET_LOCATOR_SET_REPLY);
+  REPLY_MACRO_END (VL_API_LISP_PITR_SET_LOCATOR_SET_REPLY);
 }
 
 static void
@@ -318,7 +312,7 @@ vl_api_lisp_use_petr_t_handler (vl_api_lisp_use_petr_t * mp)
   ip_address_decode2 (&mp->ip_address, &addr);
   rv = vnet_lisp_use_petr (&addr, mp->is_add);
 
-  REPLY_MACRO (VL_API_LISP_USE_PETR_REPLY);
+  REPLY_MACRO_END (VL_API_LISP_USE_PETR_REPLY);
 }
 
 static void
@@ -347,8 +341,7 @@ vl_api_show_lisp_use_petr_t_handler (vl_api_show_lisp_use_petr_t * mp)
 	}
     }
 
-  REPLY_MACRO2 (VL_API_SHOW_LISP_USE_PETR_REPLY,
-  {
+  REPLY_MACRO2_END (VL_API_SHOW_LISP_USE_PETR_REPLY, {
     rmp->is_petr_enable = status;
     ip_address_encode2 (&gid_address_ip (&addr), &rmp->ip_address);
   });
@@ -374,7 +367,7 @@ static void
 
   vec_free (locator_set_name);
 
-  REPLY_MACRO (VL_API_LISP_ADD_DEL_MAP_REQUEST_ITR_RLOCS_REPLY);
+  REPLY_MACRO_END (VL_API_LISP_ADD_DEL_MAP_REQUEST_ITR_RLOCS_REPLY);
 }
 
 static void
@@ -385,7 +378,7 @@ static void
   vl_api_lisp_add_del_remote_mapping_reply_t *rmp;
   int rv = 0;
   gid_address_t _eid, *eid = &_eid;
-  u32 rloc_num = clib_net_to_host_u32 (mp->rloc_num);
+  u32 rloc_num = mp->rloc_num;
 
   clib_memset (eid, 0, sizeof (eid[0]));
 
@@ -432,7 +425,7 @@ static void
 out:
   vec_free (rlocs);
 send_reply:
-  REPLY_MACRO (VL_API_LISP_ADD_DEL_REMOTE_MAPPING_REPLY);
+  REPLY_MACRO_END (VL_API_LISP_ADD_DEL_REMOTE_MAPPING_REPLY);
 }
 
 static void
@@ -454,7 +447,7 @@ vl_api_lisp_add_del_adjacency_t_handler (vl_api_lisp_add_del_adjacency_t * mp)
   rv = vnet_lisp_add_del_adjacency (a);
 
 send_reply:
-  REPLY_MACRO (VL_API_LISP_ADD_DEL_ADJACENCY_REPLY);
+  REPLY_MACRO_END (VL_API_LISP_ADD_DEL_ADJACENCY_REPLY);
 }
 
 static void
@@ -466,13 +459,13 @@ send_lisp_locator_details (lisp_cp_main_t * lcm,
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (VL_API_LISP_LOCATOR_DETAILS + REPLY_MSG_ID_BASE);
+  rmp->_vl_msg_id = VL_API_LISP_LOCATOR_DETAILS + REPLY_MSG_ID_BASE;
   rmp->context = context;
 
   rmp->local = loc->local;
   if (loc->local)
     {
-      rmp->sw_if_index = ntohl (loc->sw_if_index);
+      rmp->sw_if_index = loc->sw_if_index;
     }
   else
     {
@@ -481,7 +474,7 @@ send_lisp_locator_details (lisp_cp_main_t * lcm,
   rmp->priority = loc->priority;
   rmp->weight = loc->weight;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -500,7 +493,7 @@ vl_api_lisp_locator_dump_t_handler (vl_api_lisp_locator_dump_t * mp)
     return;
 
   if (mp->is_index_set)
-    ls_index = htonl (mp->ls_index);
+    ls_index = mp->ls_index;
   else
     {
       /* make sure we get a proper C-string */
@@ -538,11 +531,10 @@ send_lisp_locator_set_details (lisp_cp_main_t * lcm,
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id =
-    ntohs (VL_API_LISP_LOCATOR_SET_DETAILS + REPLY_MSG_ID_BASE);
+  rmp->_vl_msg_id = VL_API_LISP_LOCATOR_SET_DETAILS + REPLY_MSG_ID_BASE;
   rmp->context = context;
 
-  rmp->ls_index = htonl (ls_index);
+  rmp->ls_index = ls_index;
   if (lsit->local)
     {
       ASSERT (lsit->name != NULL);
@@ -562,7 +554,7 @@ send_lisp_locator_set_details (lisp_cp_main_t * lcm,
       vec_free (str);
     }
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -626,16 +618,16 @@ send_lisp_eid_table_details (mapping_t * mapit,
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (VL_API_LISP_EID_TABLE_DETAILS + REPLY_MSG_ID_BASE);
+  rmp->_vl_msg_id = VL_API_LISP_EID_TABLE_DETAILS + REPLY_MSG_ID_BASE;
 
   ls = pool_elt_at_index (lcm->locator_set_pool, mapit->locator_set_index);
   if (vec_len (ls->locator_indices) == 0)
     rmp->locator_set_index = ~0;
   else
-    rmp->locator_set_index = clib_host_to_net_u32 (mapit->locator_set_index);
+    rmp->locator_set_index = mapit->locator_set_index;
 
   rmp->is_local = mapit->local;
-  rmp->ttl = clib_host_to_net_u32 (mapit->ttl);
+  rmp->ttl = mapit->ttl;
   rmp->action = mapit->action;
   rmp->authoritative = mapit->authoritative;
   switch (gid_address_type (gid))
@@ -655,10 +647,10 @@ send_lisp_eid_table_details (mapping_t * mapit,
       ASSERT (0);
     }
   rmp->context = context;
-  rmp->vni = clib_host_to_net_u32 (gid_address_vni (gid));
+  rmp->vni = gid_address_vni (gid);
   rmp->key.id = clib_host_to_net_u16 (mapit->key_id);
   memcpy (rmp->key.key, mapit->key, clib_min (vec_len (mapit->key), sizeof (rmp->key.key)));
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -706,13 +698,12 @@ send_lisp_map_server_details (ip_address_t * ip, vl_api_registration_t * reg,
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id =
-    ntohs (VL_API_LISP_MAP_SERVER_DETAILS + REPLY_MSG_ID_BASE);
+  rmp->_vl_msg_id = VL_API_LISP_MAP_SERVER_DETAILS + REPLY_MSG_ID_BASE;
 
   ip_address_encode2 (ip, &rmp->ip_address);
   rmp->context = context;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -740,13 +731,12 @@ send_lisp_map_resolver_details (ip_address_t * ip,
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id =
-    ntohs (VL_API_LISP_MAP_RESOLVER_DETAILS + REPLY_MSG_ID_BASE);
+  rmp->_vl_msg_id = VL_API_LISP_MAP_RESOLVER_DETAILS + REPLY_MSG_ID_BASE;
 
   ip_address_encode2 (ip, &rmp->ip_address);
   rmp->context = context;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -774,13 +764,12 @@ send_eid_table_map_pair (hash_pair_t * p, vl_api_registration_t * reg,
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id =
-    ntohs (VL_API_LISP_EID_TABLE_MAP_DETAILS + REPLY_MSG_ID_BASE);
+  rmp->_vl_msg_id = VL_API_LISP_EID_TABLE_MAP_DETAILS + REPLY_MSG_ID_BASE;
 
-  rmp->vni = clib_host_to_net_u32 (p->key);
-  rmp->dp_table = clib_host_to_net_u32 (p->value[0]);
+  rmp->vni = p->key;
+  rmp->dp_table = p->value[0];
   rmp->context = context;
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -818,11 +807,10 @@ send_eid_table_vni (u32 vni, vl_api_registration_t * reg, u32 context)
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id =
-    ntohs (VL_API_LISP_EID_TABLE_VNI_DETAILS + REPLY_MSG_ID_BASE);
+  rmp->_vl_msg_id = VL_API_LISP_EID_TABLE_VNI_DETAILS + REPLY_MSG_ID_BASE;
   rmp->context = context;
-  rmp->vni = clib_host_to_net_u32 (vni);
-  vl_api_send_msg (reg, (u8 *) rmp);
+  rmp->vni = vni;
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -851,10 +839,8 @@ static void
   vl_api_show_lisp_rloc_probe_state_reply_t *rmp = 0;
   int rv = 0;
 
-  REPLY_MACRO2 (VL_API_SHOW_LISP_RLOC_PROBE_STATE_REPLY,
-  {
-    rmp->is_enabled = vnet_lisp_rloc_probe_state_get ();
-  });
+  REPLY_MACRO2_END (VL_API_SHOW_LISP_RLOC_PROBE_STATE_REPLY,
+		    { rmp->is_enabled = vnet_lisp_rloc_probe_state_get (); });
 }
 
 static void
@@ -864,10 +850,8 @@ static void
   vl_api_show_lisp_map_register_state_reply_t *rmp = 0;
   int rv = 0;
 
-  REPLY_MACRO2 (VL_API_SHOW_LISP_MAP_REGISTER_STATE_REPLY,
-  {
-    rmp->is_enabled = vnet_lisp_map_register_state_get ();
-  });
+  REPLY_MACRO2_END (VL_API_SHOW_LISP_MAP_REGISTER_STATE_REPLY,
+		    { rmp->is_enabled = vnet_lisp_map_register_state_get (); });
 }
 
 static void
@@ -877,14 +861,13 @@ vl_api_lisp_adjacencies_get_t_handler (vl_api_lisp_adjacencies_get_t * mp)
   lisp_adjacency_t *adjs = 0;
   int rv = 0;
   u32 size = ~0;
-  u32 vni = clib_net_to_host_u32 (mp->vni);
+  u32 vni = mp->vni;
 
   adjs = vnet_lisp_adjacencies_get_by_vni (vni);
   size = vec_len (adjs) * sizeof (vl_api_lisp_adjacency_t);
 
-  REPLY_MACRO4 (VL_API_LISP_ADJACENCIES_GET_REPLY, size,
-  {
-    rmp->count = clib_host_to_net_u32 (vec_len (adjs));
+  REPLY_MACRO4_END (VL_API_LISP_ADJACENCIES_GET_REPLY, size, {
+    rmp->count = vec_len (adjs);
     lisp_adjacency_copy (rmp->adjacencies, adjs);
   });
 
@@ -928,11 +911,10 @@ vl_api_show_lisp_status_t_handler (vl_api_show_lisp_status_t * mp)
   vl_api_show_lisp_status_reply_t *rmp = NULL;
   int rv = 0;
 
-  REPLY_MACRO2(VL_API_SHOW_LISP_STATUS_REPLY,
-  ({
-    rmp->is_gpe_enabled = vnet_lisp_gpe_enable_disable_status ();
-    rmp->is_lisp_enabled = vnet_lisp_enable_disable_status ();
-  }));
+  REPLY_MACRO2_END (VL_API_SHOW_LISP_STATUS_REPLY, ({
+		      rmp->is_gpe_enabled = vnet_lisp_gpe_enable_disable_status ();
+		      rmp->is_lisp_enabled = vnet_lisp_enable_disable_status ();
+		    }));
 }
 
 static void
@@ -956,11 +938,10 @@ static void
       tmp_str = format (0, "%s", loc_set->name);
     }
 
-  REPLY_MACRO2(VL_API_LISP_GET_MAP_REQUEST_ITR_RLOCS_REPLY,
-  ({
-    strncpy((char *) rmp->locator_set_name, (char *) tmp_str,
-            ARRAY_LEN(rmp->locator_set_name) - 1);
-  }));
+  REPLY_MACRO2_END (VL_API_LISP_GET_MAP_REQUEST_ITR_RLOCS_REPLY, ({
+		      strncpy ((char *) rmp->locator_set_name, (char *) tmp_str,
+			       ARRAY_LEN (rmp->locator_set_name) - 1);
+		    }));
 
   vec_free (tmp_str);
 }
@@ -998,12 +979,11 @@ vl_api_show_lisp_pitr_t_handler (vl_api_show_lisp_pitr_t * mp)
     }
   vec_add1 (tmp_str, 0);
 
-  REPLY_MACRO2(VL_API_SHOW_LISP_PITR_REPLY,
-  ({
-    rmp->is_enabled = lcm->flags & LISP_FLAG_PITR_MODE;
-    strncpy((char *) rmp->locator_set_name, (char *) tmp_str,
-            ARRAY_LEN(rmp->locator_set_name) - 1);
-  }));
+  REPLY_MACRO2_END (VL_API_SHOW_LISP_PITR_REPLY, ({
+		      rmp->is_enabled = lcm->flags & LISP_FLAG_PITR_MODE;
+		      strncpy ((char *) rmp->locator_set_name, (char *) tmp_str,
+			       ARRAY_LEN (rmp->locator_set_name) - 1);
+		    }));
 }
 
 /*

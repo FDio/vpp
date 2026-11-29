@@ -30,20 +30,19 @@ vl_api_vmxnet3_create_t_handler (vl_api_vmxnet3_create_t * mp)
 
   clib_memset (&args, 0, sizeof (vmxnet3_create_if_args_t));
 
-  args.enable_elog = ntohl (mp->enable_elog);
-  args.addr.as_u32 = ntohl (mp->pci_addr);
-  args.rxq_size = ntohs (mp->rxq_size);
-  args.txq_size = ntohs (mp->txq_size);
-  args.txq_num = ntohs (mp->txq_num);
-  args.rxq_num = ntohs (mp->rxq_num);
+  args.enable_elog = mp->enable_elog;
+  args.addr.as_u32 = mp->pci_addr;
+  args.rxq_size = mp->rxq_size;
+  args.txq_size = mp->txq_size;
+  args.txq_num = mp->txq_num;
+  args.rxq_num = mp->rxq_num;
   args.bind = mp->bind;
   args.enable_gso = mp->enable_gso;
 
   vmxnet3_create_if (vm, &args);
   rv = args.rv;
 
-  REPLY_MACRO2 (VL_API_VMXNET3_CREATE_REPLY,
-		({ rmp->sw_if_index = ntohl (args.sw_if_index); }));
+  REPLY_MACRO2_END (VL_API_VMXNET3_CREATE_REPLY, ({ rmp->sw_if_index = args.sw_if_index; }));
 }
 
 static void
@@ -57,9 +56,7 @@ vl_api_vmxnet3_delete_t_handler (vl_api_vmxnet3_delete_t * mp)
   vnet_hw_interface_t *hw;
   int rv = 0;
 
-  hw =
-    vnet_get_sup_hw_interface_api_visible_or_null (vnm,
-						   htonl (mp->sw_if_index));
+  hw = vnet_get_sup_hw_interface_api_visible_or_null (vnm, mp->sw_if_index);
   if (hw == NULL || vmxnet3_device_class.index != hw->dev_class_index)
     {
       rv = VNET_API_ERROR_INVALID_SW_IF_INDEX;
@@ -71,7 +68,7 @@ vl_api_vmxnet3_delete_t_handler (vl_api_vmxnet3_delete_t * mp)
   vmxnet3_delete_if (vm, vd);
 
 reply:
-  REPLY_MACRO (VL_API_VMXNET3_DELETE_REPLY);
+  REPLY_MACRO_END (VL_API_VMXNET3_DELETE_REPLY);
 }
 
 static void
@@ -91,10 +88,10 @@ send_vmxnet3_details (vl_api_registration_t * reg, vmxnet3_device_t * vd,
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
 
-  mp->_vl_msg_id = htons (VL_API_VMXNET3_DETAILS + vmxm->msg_id_base);
+  mp->_vl_msg_id = VL_API_VMXNET3_DETAILS + vmxm->msg_id_base;
   mp->context = context;
 
-  mp->sw_if_index = htonl (swif->sw_if_index);
+  mp->sw_if_index = swif->sw_if_index;
   strncpy ((char *) mp->if_name,
 	   (char *) interface_name, ARRAY_LEN (mp->if_name) - 1);
 
@@ -102,7 +99,7 @@ send_vmxnet3_details (vl_api_registration_t * reg, vmxnet3_device_t * vd,
     memcpy (mp->hw_addr, hwif->hw_address, ARRAY_LEN (mp->hw_addr));
 
   mp->version = vd->version;
-  mp->pci_addr = ntohl (vd->pci_addr.as_u32);
+  mp->pci_addr = vd->pci_addr.as_u32;
   mp->admin_up_down = (swif->flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP) ? 1 : 0;
 
   mp->rx_count = clib_min (vec_len (vd->rxqs), VMXNET3_RXQ_MAX);
@@ -112,14 +109,14 @@ send_vmxnet3_details (vl_api_registration_t * reg, vmxnet3_device_t * vd,
     vl_api_vmxnet3_rx_list_t *rx_list = &mp->rx_list[qid];
 
     ASSERT (qid < VMXNET3_RXQ_MAX);
-    rx_list->rx_qsize = htons (rxq->size);
-    rx_list->rx_next = htons (rxq->rx_comp_ring.next);
+    rx_list->rx_qsize = rxq->size;
+    rx_list->rx_next = rxq->rx_comp_ring.next;
     for (rid = 0; rid < VMXNET3_RX_RING_SIZE; rid++)
       {
 	ring = &rxq->rx_ring[rid];
-	rx_list->rx_fill[rid] = htons (ring->fill);
-	rx_list->rx_produce[rid] = htons (ring->produce);
-	rx_list->rx_consume[rid] = htons (ring->consume);
+	rx_list->rx_fill[rid] = ring->fill;
+	rx_list->rx_produce[rid] = ring->produce;
+	rx_list->rx_consume[rid] = ring->consume;
       }
   }
 
@@ -130,13 +127,13 @@ send_vmxnet3_details (vl_api_registration_t * reg, vmxnet3_device_t * vd,
     vl_api_vmxnet3_tx_list_t *tx_list = &mp->tx_list[qid];
 
     ASSERT (qid < VMXNET3_TXQ_MAX);
-    tx_list->tx_qsize = htons (txq->size);
-    tx_list->tx_next = htons (txq->tx_comp_ring.next);
-    tx_list->tx_produce = htons (txq->tx_ring.produce);
-    tx_list->tx_consume = htons (txq->tx_ring.consume);
+    tx_list->tx_qsize = txq->size;
+    tx_list->tx_next = txq->tx_comp_ring.next;
+    tx_list->tx_produce = txq->tx_ring.produce;
+    tx_list->tx_consume = txq->tx_ring.consume;
   }
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 /**
@@ -188,7 +185,7 @@ static void vl_api_sw_vmxnet3_interface_dump_t_handler
   if (!reg)
     return;
 
-  filter_sw_if_index = htonl (mp->sw_if_index);
+  filter_sw_if_index = mp->sw_if_index;
   if ((filter_sw_if_index != ~0) &&
       (vnet_sw_interface_is_api_valid (vnm, filter_sw_if_index) == 0))
     goto bad_sw_if_index;

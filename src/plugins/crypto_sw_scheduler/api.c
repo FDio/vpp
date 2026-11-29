@@ -39,12 +39,12 @@ static void
   u8 crypto_enable;
   int rv;
 
-  worker_index = ntohl (mp->worker_index);
+  worker_index = mp->worker_index;
   crypto_enable = mp->crypto_enable;
 
   rv = crypto_sw_scheduler_set_worker_crypto (worker_index, crypto_enable);
 
-  REPLY_MACRO (VL_API_CRYPTO_SW_SCHEDULER_SET_WORKER_REPLY);
+  REPLY_MACRO_END (VL_API_CRYPTO_SW_SCHEDULER_SET_WORKER_REPLY);
 }
 
 #include <crypto_sw_scheduler/crypto_sw_scheduler.api.c>

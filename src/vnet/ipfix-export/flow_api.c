@@ -110,11 +110,11 @@ vl_api_set_ipfix_exporter_t_internal (
 	}
     }
 
-  collector_port = ntohs (mp_collector_port);
+  collector_port = mp_collector_port;
   if (collector_port == (u16) ~ 0)
     collector_port = UDP_DST_PORT_ipfix;
   ip_address_decode2 (mp_src_address, &src);
-  fib_id = ntohl (mp_vrf_id);
+  fib_id = mp_vrf_id;
 
   ip4_main_t *im = &ip4_main;
   if (fib_id == ~0)
@@ -129,10 +129,10 @@ vl_api_set_ipfix_exporter_t_internal (
       fib_index = p[0];
     }
 
-  path_mtu = ntohl (mp_path_mtu);
+  path_mtu = mp_path_mtu;
   if (path_mtu == ~0)
     path_mtu = 512;		// RFC 7011 section 10.3.3.
-  template_interval = ntohl (mp_template_interval);
+  template_interval = mp_template_interval;
   if (template_interval == ~0)
     template_interval = 20;
   udp_checksum = mp_udp_checksum;
@@ -191,7 +191,7 @@ vl_api_set_ipfix_exporter_t_handler (vl_api_set_ipfix_exporter_t *mp)
     &mp->src_address, mp->vrf_id, mp->path_mtu, mp->template_interval,
     mp->udp_checksum, USE_INDEX_0, 0);
 
-  REPLY_MACRO (VL_API_SET_IPFIX_EXPORTER_REPLY);
+  REPLY_MACRO_END (VL_API_SET_IPFIX_EXPORTER_REPLY);
 }
 
 static void
@@ -205,7 +205,7 @@ vl_api_ipfix_exporter_create_delete_t_handler (
     &mp->src_address, mp->vrf_id, mp->path_mtu, mp->template_interval,
     mp->udp_checksum, USE_ANY_INDEX, mp->is_create);
 
-  REPLY_MACRO (VL_API_IPFIX_EXPORTER_CREATE_DELETE_REPLY);
+  REPLY_MACRO_END (VL_API_IPFIX_EXPORTER_CREATE_DELETE_REPLY);
 }
 
 static void
@@ -224,24 +224,23 @@ vl_api_ipfix_exporter_dump_t_handler (vl_api_ipfix_exporter_dump_t * mp)
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id =
-    ntohs ((REPLY_MSG_ID_BASE) + VL_API_IPFIX_EXPORTER_DETAILS);
+  rmp->_vl_msg_id = (REPLY_MSG_ID_BASE) + VL_API_IPFIX_EXPORTER_DETAILS;
   rmp->context = mp->context;
 
   ip_address_encode2 (&exp->ipfix_collector, &rmp->collector_address);
-  rmp->collector_port = htons (exp->collector_port);
+  rmp->collector_port = exp->collector_port;
   ip_address_encode2 (&exp->src_address, &rmp->src_address);
 
   if (exp->fib_index == ~0)
     vrf_id = ~0;
   else
     vrf_id = im->fibs[exp->fib_index].ft_table_id;
-  rmp->vrf_id = htonl (vrf_id);
-  rmp->path_mtu = htonl (exp->path_mtu);
-  rmp->template_interval = htonl (exp->template_interval);
+  rmp->vrf_id = vrf_id;
+  rmp->path_mtu = exp->path_mtu;
+  rmp->template_interval = exp->template_interval;
   rmp->udp_checksum = (exp->udp_checksum != 0);
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -252,16 +251,16 @@ ipfix_all_fill_details (vl_api_ipfix_all_exporter_details_t *rmp,
   u32 vrf_id;
 
   ip_address_encode2 (&exp->ipfix_collector, &rmp->collector_address);
-  rmp->collector_port = htons (exp->collector_port);
+  rmp->collector_port = exp->collector_port;
   ip_address_encode2 (&exp->src_address, &rmp->src_address);
 
   if (exp->fib_index == ~0)
     vrf_id = ~0;
   else
     vrf_id = im->fibs[exp->fib_index].ft_table_id;
-  rmp->vrf_id = htonl (vrf_id);
-  rmp->path_mtu = htonl (exp->path_mtu);
-  rmp->template_interval = htonl (exp->template_interval);
+  rmp->vrf_id = vrf_id;
+  rmp->path_mtu = exp->path_mtu;
+  rmp->template_interval = exp->template_interval;
   rmp->udp_checksum = (exp->udp_checksum != 0);
 }
 
@@ -273,8 +272,8 @@ ipfix_all_exporter_details (flow_report_main_t *frm, u32 index,
 
   vl_api_ipfix_all_exporter_details_t *rmp;
 
-  REPLY_MACRO_DETAILS4 (VL_API_IPFIX_ALL_EXPORTER_DETAILS, rp, context,
-			({ ipfix_all_fill_details (rmp, exp); }));
+  REPLY_MACRO_DETAILS4_END (VL_API_IPFIX_ALL_EXPORTER_DETAILS, rp, context,
+			    ({ ipfix_all_fill_details (rmp, exp); }));
 }
 
 static void
@@ -284,9 +283,8 @@ vl_api_ipfix_all_exporter_get_t_handler (vl_api_ipfix_all_exporter_get_t *mp)
   vl_api_ipfix_all_exporter_get_reply_t *rmp;
   int rv = 0;
 
-  REPLY_AND_DETAILS_MACRO (
-    VL_API_IPFIX_ALL_EXPORTER_GET_REPLY, frm->exporters,
-    ({ ipfix_all_exporter_details (frm, cursor, rp, mp->context); }));
+  REPLY_AND_DETAILS_MACRO_END (VL_API_IPFIX_ALL_EXPORTER_GET_REPLY, frm->exporters,
+			       ({ ipfix_all_exporter_details (frm, cursor, rp, mp->context); }));
 }
 
 static void
@@ -301,8 +299,8 @@ static void
   u32 src_port = UDP_DST_PORT_ipfix;
   int rv = 0;
 
-  domain_id = ntohl (mp->domain_id);
-  src_port = ntohs (mp->src_port);
+  domain_id = mp->domain_id;
+  src_port = mp->src_port;
 
   if (fcm->src_port != 0 &&
       (fcm->domain_id != domain_id || fcm->src_port != (u16) src_port))
@@ -315,7 +313,7 @@ static void
   fcm->domain_id = domain_id;
   fcm->src_port = (u16) src_port;
 
-  REPLY_MACRO (VL_API_SET_IPFIX_CLASSIFY_STREAM_REPLY);
+  REPLY_MACRO_END (VL_API_SET_IPFIX_CLASSIFY_STREAM_REPLY);
 }
 
 static void
@@ -332,12 +330,12 @@ static void
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (VL_API_IPFIX_CLASSIFY_STREAM_DETAILS);
+  rmp->_vl_msg_id = VL_API_IPFIX_CLASSIFY_STREAM_DETAILS;
   rmp->context = mp->context;
-  rmp->domain_id = htonl (fcm->domain_id);
-  rmp->src_port = htons (fcm->src_port);
+  rmp->domain_id = fcm->domain_id;
+  rmp->src_port = fcm->src_port;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -361,7 +359,7 @@ static void
   if (!reg)
     return;
 
-  classify_table_index = ntohl (mp->table_id);
+  classify_table_index = mp->table_id;
   ip_version = (mp->ip_version == ADDRESS_IP4) ? 4 : 6;
   transport_protocol = mp->transport_protocol;
   is_add = mp->is_add;
@@ -421,7 +419,7 @@ static void
     ipfix_classify_delete_table (table - fcm->tables);
 
 out:
-  REPLY_MACRO (VL_API_SET_IPFIX_CLASSIFY_STREAM_REPLY);
+  REPLY_MACRO_END (VL_API_SET_IPFIX_CLASSIFY_STREAM_REPLY);
 }
 
 static void
@@ -435,13 +433,13 @@ send_ipfix_classify_table_details (u32 table_index,
 
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (VL_API_IPFIX_CLASSIFY_TABLE_DETAILS);
+  mp->_vl_msg_id = VL_API_IPFIX_CLASSIFY_TABLE_DETAILS;
   mp->context = context;
-  mp->table_id = htonl (table->classify_table_index);
+  mp->table_id = table->classify_table_index;
   mp->ip_version = (table->ip_version == 4) ? ADDRESS_IP4 : ADDRESS_IP6;
   mp->transport_protocol = table->transport_protocol;
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -478,7 +476,7 @@ vl_api_ipfix_flush_t_handler (vl_api_ipfix_flush_t * mp)
   vlib_process_signal_event (vm, flow_report_process_node.index,
 			     1 /* type_opaque */ , 0 /* data */ );
 
-  REPLY_MACRO (VL_API_IPFIX_FLUSH_REPLY);
+  REPLY_MACRO_END (VL_API_IPFIX_FLUSH_REPLY);
 }
 
 #include <vnet/ipfix-export/ipfix_export.api.c>

@@ -38,12 +38,12 @@ send_l2_xconnect_details (vl_api_registration_t * reg, u32 context,
 
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_L2_XCONNECT_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_L2_XCONNECT_DETAILS;
   mp->context = context;
-  mp->rx_sw_if_index = htonl (rx_sw_if_index);
-  mp->tx_sw_if_index = htonl (tx_sw_if_index);
+  mp->rx_sw_if_index = rx_sw_if_index;
+  mp->tx_sw_if_index = tx_sw_if_index;
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -76,7 +76,7 @@ vl_api_l2_fib_clear_table_t_handler (vl_api_l2_fib_clear_table_t * mp)
   /* Clear all MACs including static MACs  */
   l2fib_clear_table ();
 
-  REPLY_MACRO (VL_API_L2_FIB_CLEAR_TABLE_REPLY);
+  REPLY_MACRO_END (VL_API_L2_FIB_CLEAR_TABLE_REPLY);
 }
 
 static void
@@ -89,19 +89,18 @@ send_l2fib_table_entry (vpe_api_main_t * am,
 
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_L2_FIB_TABLE_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_L2_FIB_TABLE_DETAILS;
 
-  mp->bd_id =
-    ntohl (l2input_main.bd_configs[l2fe_key->fields.bd_index].bd_id);
+  mp->bd_id = l2input_main.bd_configs[l2fe_key->fields.bd_index].bd_id;
 
   mac_address_encode ((mac_address_t *) l2fe_key->fields.mac, mp->mac);
-  mp->sw_if_index = ntohl (l2fe_res->fields.sw_if_index);
+  mp->sw_if_index = l2fe_res->fields.sw_if_index;
   mp->static_mac = (l2fib_entry_result_is_set_STATIC (l2fe_res) ? 1 : 0);
   mp->filter_mac = (l2fib_entry_result_is_set_FILTER (l2fe_res) ? 1 : 0);
   mp->bvi_mac = (l2fib_entry_result_is_set_BVI (l2fe_res) ? 1 : 0);
   mp->context = context;
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -111,7 +110,7 @@ vl_api_l2_fib_table_dump_t_handler (vl_api_l2_fib_table_dump_t * mp)
   bd_main_t *bdm = &bd_main;
   l2fib_entry_key_t *l2fe_key = NULL;
   l2fib_entry_result_t *l2fe_res = NULL;
-  u32 ni, bd_id = ntohl (mp->bd_id);
+  u32 ni, bd_id = mp->bd_id;
   u32 bd_index;
   vl_api_registration_t *reg;
   uword *p;
@@ -150,7 +149,7 @@ vl_api_l2fib_add_del_t_handler (vl_api_l2fib_add_del_t * mp)
   l2input_main_t *l2im = &l2input_main;
   vl_api_l2fib_add_del_reply_t *rmp;
   int rv = 0;
-  u32 bd_id = ntohl (mp->bd_id);
+  u32 bd_id = mp->bd_id;
   uword *p = hash_get (bdm->bd_index_by_bd_id, bd_id);
 
   if (!p)
@@ -170,8 +169,8 @@ vl_api_l2fib_add_del_t_handler (vl_api_l2fib_add_del_t * mp)
       else
 	{
 	  l2fib_entry_result_flags_t flags = L2FIB_ENTRY_RESULT_FLAG_NONE;
-	  u32 sw_if_index = ntohl (mp->sw_if_index);
-	  VALIDATE_SW_IF_INDEX (mp);
+	  u32 sw_if_index = mp->sw_if_index;
+	  VALIDATE_SW_IF_INDEX_END (mp);
 	  if (vec_len (l2im->configs) <= sw_if_index)
 	    {
 	      rv = VNET_API_ERROR_INVALID_SW_IF_INDEX;
@@ -196,14 +195,14 @@ vl_api_l2fib_add_del_t_handler (vl_api_l2fib_add_del_t * mp)
     }
   else
     {
-      u32 sw_if_index = ntohl (mp->sw_if_index);
+      u32 sw_if_index = mp->sw_if_index;
       if (l2fib_del_entry (mac.bytes, bd_index, sw_if_index))
 	rv = VNET_API_ERROR_NO_SUCH_ENTRY;
     }
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_L2FIB_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_L2FIB_ADD_DEL_REPLY);
 }
 
 static void
@@ -213,7 +212,7 @@ vl_api_want_l2_macs_events2_t_handler (vl_api_want_l2_macs_events2_t *mp)
   vl_api_want_l2_macs_events2_reply_t *rmp;
   l2learn_main_t *lm = &l2learn_main;
   l2fib_main_t *fm = &l2fib_main;
-  u32 pid = ntohl (mp->pid);
+  u32 pid = mp->pid;
 
   if (mp->enable_disable)
     {
@@ -248,7 +247,7 @@ vl_api_want_l2_macs_events2_t_handler (vl_api_want_l2_macs_events2_t *mp)
     }
 
 exit:
-  REPLY_MACRO (VL_API_WANT_L2_MACS_EVENTS2_REPLY);
+  REPLY_MACRO_END (VL_API_WANT_L2_MACS_EVENTS2_REPLY);
 }
 
 static void
@@ -258,8 +257,8 @@ vl_api_want_l2_macs_events_t_handler (vl_api_want_l2_macs_events_t *mp)
   vl_api_want_l2_macs_events_reply_t *rmp;
   l2learn_main_t *lm = &l2learn_main;
   l2fib_main_t *fm = &l2fib_main;
-  u32 pid = ntohl (mp->pid);
-  u32 learn_limit = ntohl (mp->learn_limit);
+  u32 pid = mp->pid;
+  u32 learn_limit = mp->learn_limit;
 
   if (mp->enable_disable)
     {
@@ -298,7 +297,7 @@ vl_api_want_l2_macs_events_t_handler (vl_api_want_l2_macs_events_t *mp)
     }
 
 exit:
-  REPLY_MACRO (VL_API_WANT_L2_MACS_EVENTS_REPLY);
+  REPLY_MACRO_END (VL_API_WANT_L2_MACS_EVENTS_REPLY);
 }
 
 static void
@@ -308,13 +307,13 @@ vl_api_l2fib_flush_int_t_handler (vl_api_l2fib_flush_int_t * mp)
   vlib_main_t *vm = vlib_get_main ();
   vl_api_l2fib_flush_int_reply_t *rmp;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   l2fib_flush_int_mac (vm, sw_if_index);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_L2FIB_FLUSH_INT_REPLY);
+  REPLY_MACRO_END (VL_API_L2FIB_FLUSH_INT_REPLY);
 }
 
 static void
@@ -324,7 +323,7 @@ vl_api_l2fib_flush_all_t_handler (vl_api_l2fib_flush_all_t * mp)
   vl_api_l2fib_flush_all_reply_t *rmp;
 
   l2fib_flush_all_mac (vlib_get_main ());
-  REPLY_MACRO (VL_API_L2FIB_FLUSH_ALL_REPLY);
+  REPLY_MACRO_END (VL_API_L2FIB_FLUSH_ALL_REPLY);
 }
 
 static void
@@ -335,7 +334,7 @@ vl_api_l2fib_flush_bd_t_handler (vl_api_l2fib_flush_bd_t * mp)
   bd_main_t *bdm = &bd_main;
   vl_api_l2fib_flush_bd_reply_t *rmp;
 
-  u32 bd_id = ntohl (mp->bd_id);
+  u32 bd_id = mp->bd_id;
   uword *p = hash_get (bdm->bd_index_by_bd_id, bd_id);
   if (p == 0)
     {
@@ -344,7 +343,7 @@ vl_api_l2fib_flush_bd_t_handler (vl_api_l2fib_flush_bd_t * mp)
     }
   l2fib_flush_bd_mac (vm, *p);
 out:
-  REPLY_MACRO (VL_API_L2FIB_FLUSH_BD_REPLY);
+  REPLY_MACRO_END (VL_API_L2FIB_FLUSH_BD_REPLY);
 }
 
 static void
@@ -353,7 +352,7 @@ vl_api_l2fib_set_scan_delay_t_handler (vl_api_l2fib_set_scan_delay_t *mp)
   int rv = 0;
   l2fib_main_t *fm = &l2fib_main;
   vl_api_l2fib_set_scan_delay_reply_t *rmp;
-  u16 scan_delay = ntohs (mp->scan_delay);
+  u16 scan_delay = mp->scan_delay;
 
   if (mp->scan_delay)
     {
@@ -367,7 +366,7 @@ vl_api_l2fib_set_scan_delay_t_handler (vl_api_l2fib_set_scan_delay_t *mp)
     }
 
 exit:
-  REPLY_MACRO (VL_API_L2FIB_SET_SCAN_DELAY_REPLY);
+  REPLY_MACRO_END (VL_API_L2FIB_SET_SCAN_DELAY_REPLY);
 }
 
 static void
@@ -377,10 +376,10 @@ vl_api_l2_flags_t_handler (vl_api_l2_flags_t * mp)
   int rv = 0;
   u32 rbm = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  u32 sw_if_index = ntohl (mp->sw_if_index);
-  u32 flags = ntohl (mp->feature_bitmap);
+  u32 sw_if_index = mp->sw_if_index;
+  u32 flags = mp->feature_bitmap;
   u32 bitmap = 0;
 
   if (flags & L2_LEARN)
@@ -402,10 +401,7 @@ vl_api_l2_flags_t_handler (vl_api_l2_flags_t * mp)
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO2(VL_API_L2_FLAGS_REPLY,
-  ({
-    rmp->resulting_feature_bitmap = ntohl(rbm);
-  }));
+  REPLY_MACRO2_END (VL_API_L2_FLAGS_REPLY, ({ rmp->resulting_feature_bitmap = rbm; }));
 }
 
 static void
@@ -416,9 +412,9 @@ vl_api_l2_flags_get_t_handler (vl_api_l2_flags_get_t *mp)
   u32 feature_bitmap = 0;
   u32 out_feature_bitmap = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   if (sw_if_index >= vec_len (l2input_main.configs))
     {
       rv = VNET_API_ERROR_INVALID_SW_IF_INDEX;
@@ -436,10 +432,10 @@ vl_api_l2_flags_get_t_handler (vl_api_l2_flags_get_t *mp)
       clib_atomic_load_relax_n (&l2output_main.configs[sw_if_index].feature_bitmap);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO2 (VL_API_L2_FLAGS_GET_REPLY, ({
-		  rmp->input_feature_bitmap = htonl (feature_bitmap);
-		  rmp->output_feature_bitmap = htonl (out_feature_bitmap);
-		}));
+  REPLY_MACRO2_END (VL_API_L2_FLAGS_GET_REPLY, ({
+		      rmp->input_feature_bitmap = feature_bitmap;
+		      rmp->output_feature_bitmap = out_feature_bitmap;
+		    }));
 }
 
 static void
@@ -448,9 +444,9 @@ vl_api_l2_flags_set_t_handler (vl_api_l2_flags_set_t *mp)
   vl_api_l2_flags_set_reply_t *rmp;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   if (sw_if_index >= vec_len (l2input_main.configs))
     {
       rv = VNET_API_ERROR_INVALID_SW_IF_INDEX;
@@ -463,8 +459,8 @@ vl_api_l2_flags_set_t_handler (vl_api_l2_flags_set_t *mp)
       goto bad_sw_if_index;
     }
 
-  u32 in_bitmap = ntohl (mp->input_feature_bitmap);
-  u32 out_bitmap = ntohl (mp->output_feature_bitmap);
+  u32 in_bitmap = mp->input_feature_bitmap;
+  u32 out_bitmap = mp->output_feature_bitmap;
 
   if (in_bitmap)
     {
@@ -482,7 +478,7 @@ vl_api_l2_flags_set_t_handler (vl_api_l2_flags_set_t *mp)
     }
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_L2_FLAGS_SET_REPLY);
+  REPLY_MACRO_END (VL_API_L2_FLAGS_SET_REPLY);
 }
 
 /*
@@ -539,9 +535,9 @@ vl_api_l2_interface_feat_flags_get_t_handler (vl_api_l2_interface_feat_flags_get
   int rv = 0;
   vl_api_l2_intf_feat_flags_t flags = L2_INTF_FEAT_NONE;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   if (sw_if_index >= vec_len (l2input_main.configs))
     {
       rv = VNET_API_ERROR_INVALID_SW_IF_INDEX;
@@ -556,7 +552,7 @@ vl_api_l2_interface_feat_flags_get_t_handler (vl_api_l2_interface_feat_flags_get
   flags = l2_bitmap_to_intf_feat_flags (clib_atomic_load_relax_n (&cfg->feature_bitmap));
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO2 (VL_API_L2_INTERFACE_FEAT_FLAGS_GET_REPLY, ({ rmp->flags = htonl (flags); }));
+  REPLY_MACRO2_END (VL_API_L2_INTERFACE_FEAT_FLAGS_GET_REPLY, ({ rmp->flags = flags; }));
 }
 
 static void
@@ -565,9 +561,9 @@ vl_api_l2_interface_feat_flags_set_t_handler (vl_api_l2_interface_feat_flags_set
   vl_api_l2_interface_feat_flags_set_reply_t *rmp;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   if (sw_if_index >= vec_len (l2input_main.configs))
     {
       rv = VNET_API_ERROR_INVALID_SW_IF_INDEX;
@@ -580,7 +576,7 @@ vl_api_l2_interface_feat_flags_set_t_handler (vl_api_l2_interface_feat_flags_set
       goto bad_sw_if_index;
     }
 
-  u32 bitmap = l2_intf_feat_flags_to_bitmap (ntohl (mp->flags));
+  u32 bitmap = l2_intf_feat_flags_to_bitmap (mp->flags);
   if (bitmap)
     {
       if (mp->is_set)
@@ -590,7 +586,7 @@ vl_api_l2_interface_feat_flags_set_t_handler (vl_api_l2_interface_feat_flags_set
     }
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_L2_INTERFACE_FEAT_FLAGS_SET_REPLY);
+  REPLY_MACRO_END (VL_API_L2_INTERFACE_FEAT_FLAGS_SET_REPLY);
 }
 
 static void
@@ -600,8 +596,8 @@ vl_api_bridge_domain_set_default_learn_limit_t_handler (
   vl_api_bridge_domain_set_default_learn_limit_reply_t *rmp;
   int rv = 0;
 
-  l2learn_main.bd_default_learn_limit = ntohl (mp->learn_limit);
-  REPLY_MACRO (VL_API_BRIDGE_DOMAIN_SET_DEFAULT_LEARN_LIMIT_REPLY);
+  l2learn_main.bd_default_learn_limit = mp->learn_limit;
+  REPLY_MACRO_END (VL_API_BRIDGE_DOMAIN_SET_DEFAULT_LEARN_LIMIT_REPLY);
 }
 
 static void
@@ -612,7 +608,7 @@ vl_api_bridge_domain_set_learn_limit_t_handler (
   bd_main_t *bdm = &bd_main;
   vl_api_bridge_domain_set_learn_limit_reply_t *rmp;
   int rv = 0;
-  u32 bd_id = ntohl (mp->bd_id);
+  u32 bd_id = mp->bd_id;
   uword *p;
 
   if (bd_id == 0)
@@ -627,9 +623,9 @@ vl_api_bridge_domain_set_learn_limit_t_handler (
       rv = VNET_API_ERROR_NO_SUCH_ENTRY;
       goto out;
     }
-  bd_set_learn_limit (vm, *p, ntohl (mp->learn_limit));
+  bd_set_learn_limit (vm, *p, mp->learn_limit);
 out:
-  REPLY_MACRO (VL_API_BRIDGE_DOMAIN_SET_LEARN_LIMIT_REPLY);
+  REPLY_MACRO_END (VL_API_BRIDGE_DOMAIN_SET_LEARN_LIMIT_REPLY);
 }
 
 static void
@@ -640,7 +636,7 @@ vl_api_bridge_domain_set_mac_age_t_handler (vl_api_bridge_domain_set_mac_age_t
   bd_main_t *bdm = &bd_main;
   vl_api_bridge_domain_set_mac_age_reply_t *rmp;
   int rv = 0;
-  u32 bd_id = ntohl (mp->bd_id);
+  u32 bd_id = mp->bd_id;
   uword *p;
 
   if (bd_id == 0)
@@ -657,29 +653,27 @@ vl_api_bridge_domain_set_mac_age_t_handler (vl_api_bridge_domain_set_mac_age_t
     }
   bd_set_mac_age (vm, *p, mp->mac_age);
 out:
-  REPLY_MACRO (VL_API_BRIDGE_DOMAIN_SET_MAC_AGE_REPLY);
+  REPLY_MACRO_END (VL_API_BRIDGE_DOMAIN_SET_MAC_AGE_REPLY);
 }
 
 static void
 vl_api_bridge_domain_add_del_t_handler (vl_api_bridge_domain_add_del_t * mp)
 {
-  l2_bridge_domain_add_del_args_t a = {
-    .is_add = mp->is_add,
-    .flood = mp->flood,
-    .uu_flood = mp->uu_flood,
-    .forward = mp->forward,
-    .learn = mp->learn,
-    .arp_term = mp->arp_term,
-    .arp_ufwd = mp->arp_ufwd,
-    .mac_age = mp->mac_age,
-    .bd_id = ntohl (mp->bd_id),
-    .bd_tag = mp->bd_tag
-  };
+  l2_bridge_domain_add_del_args_t a = { .is_add = mp->is_add,
+					.flood = mp->flood,
+					.uu_flood = mp->uu_flood,
+					.forward = mp->forward,
+					.learn = mp->learn,
+					.arp_term = mp->arp_term,
+					.arp_ufwd = mp->arp_ufwd,
+					.mac_age = mp->mac_age,
+					.bd_id = mp->bd_id,
+					.bd_tag = mp->bd_tag };
 
   int rv = bd_add_del (&a);
 
   vl_api_bridge_domain_add_del_reply_t *rmp;
-  REPLY_MACRO (VL_API_BRIDGE_DOMAIN_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_BRIDGE_DOMAIN_ADD_DEL_REPLY);
 }
 
 static void
@@ -687,7 +681,7 @@ vl_api_bridge_domain_add_del_v2_t_handler (
   vl_api_bridge_domain_add_del_v2_t *mp)
 {
   vl_api_bridge_domain_add_del_v2_reply_t *rmp;
-  u32 bd_id = ntohl (mp->bd_id);
+  u32 bd_id = mp->bd_id;
   int rv = 0;
 
   if ((~0 == bd_id) && (mp->is_add))
@@ -709,8 +703,7 @@ vl_api_bridge_domain_add_del_v2_t_handler (
 					    .bd_tag = mp->bd_tag };
       rv = bd_add_del (&a);
     }
-  REPLY_MACRO2 (VL_API_BRIDGE_DOMAIN_ADD_DEL_V2_REPLY,
-		({ rmp->bd_id = htonl (bd_id); }));
+  REPLY_MACRO2_END (VL_API_BRIDGE_DOMAIN_ADD_DEL_V2_REPLY, ({ rmp->bd_id = bd_id; }));
 }
 
 static void
@@ -727,16 +720,16 @@ send_bridge_domain_details (l2input_main_t * l2im,
   mp = vl_msg_api_alloc (sizeof (*mp) +
 			 (n_sw_ifs * sizeof (vl_api_bridge_domain_sw_if_t)));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_BRIDGE_DOMAIN_DETAILS);
-  mp->bd_id = ntohl (bd_config->bd_id);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_BRIDGE_DOMAIN_DETAILS;
+  mp->bd_id = bd_config->bd_id;
   mp->flood = bd_feature_flood (bd_config);
   mp->uu_flood = bd_feature_uu_flood (bd_config);
   mp->forward = bd_feature_forward (bd_config);
   mp->learn = bd_feature_learn (bd_config);
   mp->arp_term = bd_feature_arp_term (bd_config);
   mp->arp_ufwd = bd_feature_arp_ufwd (bd_config);
-  mp->bvi_sw_if_index = ntohl (bd_config->bvi_sw_if_index);
-  mp->uu_fwd_sw_if_index = ntohl (bd_config->uu_fwd_sw_if_index);
+  mp->bvi_sw_if_index = bd_config->bvi_sw_if_index;
+  mp->uu_fwd_sw_if_index = bd_config->uu_fwd_sw_if_index;
   mp->mac_age = bd_config->mac_age;
   if (bd_config->bd_tag)
     {
@@ -750,15 +743,14 @@ send_bridge_domain_details (l2input_main_t * l2im,
   sw_ifs = (vl_api_bridge_domain_sw_if_t *) mp->sw_if_details;
   vec_foreach (m, bd_config->members)
   {
-    sw_ifs->sw_if_index = ntohl (m->sw_if_index);
+    sw_ifs->sw_if_index = m->sw_if_index;
     input_cfg = vec_elt_at_index (l2im->configs, m->sw_if_index);
     sw_ifs->shg = input_cfg->shg;
     sw_ifs++;
     mp->n_sw_ifs++;
   }
-  mp->n_sw_ifs = htonl (mp->n_sw_ifs);
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -773,11 +765,11 @@ vl_api_bridge_domain_dump_t_handler (vl_api_bridge_domain_dump_t * mp)
   if (!reg)
     return;
 
-  filter_sw_if_index = ntohl (mp->sw_if_index);
+  filter_sw_if_index = mp->sw_if_index;
   if (filter_sw_if_index != ~0)
     return;			/* UNIMPLEMENTED */
 
-  bd_id = ntohl (mp->bd_id);
+  bd_id = mp->bd_id;
   if (bd_id == 0)
     return;
 
@@ -809,8 +801,6 @@ bd_flags_decode (vl_api_bd_flags_t v)
 {
   bd_flags_t f = L2_NONE;
 
-  v = ntohl (v);
-
   if (v & BRIDGE_API_FLAG_LEARN)
     f |= L2_LEARN;
   if (v & BRIDGE_API_FLAG_FWD)
@@ -837,7 +827,7 @@ vl_api_bridge_flags_t_handler (vl_api_bridge_flags_t * mp)
   int rv = 0;
 
   bd_flags_t flags = bd_flags_decode (mp->flags);
-  u32 bd_id = ntohl (mp->bd_id);
+  u32 bd_id = mp->bd_id;
   if (bd_id == 0)
     {
       rv = VNET_API_ERROR_BD_NOT_MODIFIABLE;
@@ -854,10 +844,7 @@ vl_api_bridge_flags_t_handler (vl_api_bridge_flags_t * mp)
   bitmap = bd_set_flags (vm, bd_index, flags, mp->is_set);
 
 out:
-  REPLY_MACRO2(VL_API_BRIDGE_FLAGS_REPLY,
-  ({
-    rmp->resulting_feature_bitmap = ntohl(bitmap);
-  }));
+  REPLY_MACRO2_END (VL_API_BRIDGE_FLAGS_REPLY, ({ rmp->resulting_feature_bitmap = bitmap; }));
 }
 
 static void
@@ -870,9 +857,9 @@ static void
   vlib_main_t *vm = vlib_get_main ();
   u32 vtr_op;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  vtr_op = ntohl (mp->vtr_op);
+  vtr_op = mp->vtr_op;
 
   /* The L2 code is unsuspicious */
   switch (vtr_op)
@@ -893,13 +880,11 @@ static void
       goto bad_sw_if_index;
     }
 
-  rv = l2vtr_configure (vm, vnm, ntohl (mp->sw_if_index), vtr_op,
-			ntohl (mp->push_dot1q), ntohl (mp->tag1),
-			ntohl (mp->tag2));
+  rv = l2vtr_configure (vm, vnm, mp->sw_if_index, vtr_op, mp->push_dot1q, mp->tag1, mp->tag2);
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_L2_INTERFACE_VLAN_TAG_REWRITE_REPLY);
+  REPLY_MACRO_END (VL_API_L2_INTERFACE_VLAN_TAG_REWRITE_REPLY);
 }
 
 static void
@@ -913,9 +898,9 @@ static void
   int rv = 0;
   mac_address_t b_dmac, b_smac;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  vtr_op = ntohl (mp->vtr_op);
+  vtr_op = mp->vtr_op;
 
   switch (vtr_op)
     {
@@ -933,13 +918,12 @@ static void
   mac_address_decode (mp->b_dmac, &b_dmac);
   mac_address_decode (mp->b_smac, &b_smac);
 
-  rv = l2pbb_configure (vm, vnm, ntohl (mp->sw_if_index), vtr_op,
-			b_dmac.bytes, b_smac.bytes, ntohs (mp->b_vlanid),
-			ntohl (mp->i_sid), ntohs (mp->outer_tag));
+  rv = l2pbb_configure (vm, vnm, mp->sw_if_index, vtr_op, b_dmac.bytes, b_smac.bytes, mp->b_vlanid,
+			mp->i_sid, mp->outer_tag);
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_L2_INTERFACE_PBB_TAG_REWRITE_REPLY);
+  REPLY_MACRO_END (VL_API_L2_INTERFACE_PBB_TAG_REWRITE_REPLY);
 }
 
 static void
@@ -948,16 +932,16 @@ static void
 {
   vl_api_sw_interface_set_l2_xconnect_reply_t *rmp;
   int rv = 0;
-  u32 rx_sw_if_index = ntohl (mp->rx_sw_if_index);
-  u32 tx_sw_if_index = ntohl (mp->tx_sw_if_index);
+  u32 rx_sw_if_index = mp->rx_sw_if_index;
+  u32 tx_sw_if_index = mp->tx_sw_if_index;
   vlib_main_t *vm = vlib_get_main ();
   vnet_main_t *vnm = vnet_get_main ();
 
-  VALIDATE_RX_SW_IF_INDEX (mp);
+  VALIDATE_RX_SW_IF_INDEX_END (mp);
 
   if (mp->enable)
     {
-      VALIDATE_TX_SW_IF_INDEX (mp);
+      VALIDATE_TX_SW_IF_INDEX_END (mp);
       rv = set_int_l2_mode (vm, vnm, MODE_L2_XC,
 			    rx_sw_if_index, 0,
 			    L2_BD_PORT_TYPE_NORMAL, 0, tx_sw_if_index);
@@ -982,14 +966,12 @@ static void
   BAD_RX_SW_IF_INDEX_LABEL;
   BAD_TX_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_SW_INTERFACE_SET_L2_XCONNECT_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_SET_L2_XCONNECT_REPLY);
 }
 
 static int
 l2_bd_port_type_decode (vl_api_l2_port_type_t v, l2_bd_port_type_t * l)
 {
-  v = clib_net_to_host_u32 (v);
-
   switch (v)
     {
     case L2_API_PORT_TYPE_NORMAL:
@@ -1017,16 +999,16 @@ static void
   vnet_main_t *vnm = vnet_get_main ();
   l2_bd_port_type_t pt;
 
-  VALIDATE_RX_SW_IF_INDEX (mp);
-  u32 rx_sw_if_index = ntohl (mp->rx_sw_if_index);
+  VALIDATE_RX_SW_IF_INDEX_END (mp);
+  u32 rx_sw_if_index = mp->rx_sw_if_index;
   rv = l2_bd_port_type_decode (mp->port_type, &pt);
 
   if (0 != rv)
     goto out;
   if (mp->enable)
     {
-      VALIDATE_BD_ID (mp);
-      u32 bd_id = ntohl (mp->bd_id);
+      VALIDATE_BD_ID_END (mp);
+      u32 bd_id = mp->bd_id;
       u32 bd_index = bd_find_or_add_bd_index (bdm, bd_id);
 
       rv = set_int_l2_mode (vm, vnm, MODE_L2_BRIDGE,
@@ -1052,7 +1034,7 @@ static void
   BAD_RX_SW_IF_INDEX_LABEL;
   BAD_BD_ID_LABEL;
 out:
-  REPLY_MACRO (VL_API_SW_INTERFACE_SET_L2_BRIDGE_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_SET_L2_BRIDGE_REPLY);
 }
 
 static void
@@ -1067,15 +1049,15 @@ send_bd_ip_mac_entry (vpe_api_main_t * am,
 
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_BD_IP_MAC_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_BD_IP_MAC_DETAILS;
 
   mp->context = context;
-  mp->entry.bd_id = ntohl (bd_id);
+  mp->entry.bd_id = bd_id;
 
   ip_address_encode (ip, itype, &mp->entry.ip);
   mac_address_encode (mac, mp->entry.mac);
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -1084,7 +1066,7 @@ vl_api_bd_ip_mac_dump_t_handler (vl_api_bd_ip_mac_dump_t * mp)
   vpe_api_main_t *am = &vpe_api_main;
   bd_main_t *bdm = &bd_main;
   l2_bridge_domain_t *bd_config;
-  u32 bd_id = ntohl (mp->bd_id);
+  u32 bd_id = mp->bd_id;
   u32 bd_index, start, end;
   vl_api_registration_t *reg;
   uword *p;
@@ -1159,7 +1141,7 @@ vl_api_bd_ip_mac_add_del_t_handler (vl_api_bd_ip_mac_add_del_t * mp)
   int rv = 0;
   uword *p;
 
-  bd_id = ntohl (mp->entry.bd_id);
+  bd_id = mp->entry.bd_id;
 
   if (bd_id == 0)
     {
@@ -1182,7 +1164,7 @@ vl_api_bd_ip_mac_add_del_t_handler (vl_api_bd_ip_mac_add_del_t * mp)
     rv = VNET_API_ERROR_UNSPECIFIED;
 
 out:
-  REPLY_MACRO (VL_API_BD_IP_MAC_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_BD_IP_MAC_ADD_DEL_REPLY);
 }
 
 static void
@@ -1194,7 +1176,7 @@ vl_api_bd_ip_mac_flush_t_handler (vl_api_bd_ip_mac_flush_t * mp)
   int rv = 0;
   uword *p;
 
-  bd_id = ntohl (mp->bd_id);
+  bd_id = mp->bd_id;
 
   if (bd_id == 0)
     {
@@ -1213,7 +1195,7 @@ vl_api_bd_ip_mac_flush_t_handler (vl_api_bd_ip_mac_flush_t * mp)
   bd_flush_ip_mac (bd_index);
 
 out:
-  REPLY_MACRO (VL_API_BD_IP_MAC_FLUSH_REPLY);
+  REPLY_MACRO_END (VL_API_BD_IP_MAC_FLUSH_REPLY);
 }
 
 extern void l2_efp_filter_configure (vnet_main_t * vnet_main,
@@ -1227,14 +1209,14 @@ vl_api_l2_interface_efp_filter_t_handler (vl_api_l2_interface_efp_filter_t *
   vl_api_l2_interface_efp_filter_reply_t *rmp;
   vnet_main_t *vnm = vnet_get_main ();
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   // enable/disable the feature
-  l2_efp_filter_configure (vnm, ntohl (mp->sw_if_index), mp->enable_disable);
+  l2_efp_filter_configure (vnm, mp->sw_if_index, mp->enable_disable);
   rv = vnm->api_errno;
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_L2_INTERFACE_EFP_FILTER_REPLY);
+  REPLY_MACRO_END (VL_API_L2_INTERFACE_EFP_FILTER_REPLY);
 }
 
 static void
@@ -1247,17 +1229,15 @@ vl_api_l2_patch_add_del_t_handler (vl_api_l2_patch_add_del_t * mp)
 			     int is_add);
   int rv = 0;
 
-  VALIDATE_RX_SW_IF_INDEX (mp);
-  VALIDATE_TX_SW_IF_INDEX (mp);
+  VALIDATE_RX_SW_IF_INDEX_END (mp);
+  VALIDATE_TX_SW_IF_INDEX_END (mp);
 
-  rv = vnet_l2_patch_add_del (ntohl (mp->rx_sw_if_index),
-			      ntohl (mp->tx_sw_if_index),
-			      (int) (mp->is_add != 0));
+  rv = vnet_l2_patch_add_del (mp->rx_sw_if_index, mp->tx_sw_if_index, (int) (mp->is_add != 0));
 
   BAD_RX_SW_IF_INDEX_LABEL;
   BAD_TX_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_L2_PATCH_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_L2_PATCH_ADD_DEL_REPLY);
 }
 
 static void
@@ -1265,9 +1245,9 @@ vl_api_sw_interface_set_vpath_t_handler (vl_api_sw_interface_set_vpath_t * mp)
 {
   vl_api_sw_interface_set_vpath_reply_t *rmp;
   int rv = 0;
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   l2input_intf_bitmap_enable (sw_if_index, L2INPUT_FEAT_VPATH, mp->enable);
   vnet_feature_enable_disable ("ip4-unicast", "vpath-input-ip4",
@@ -1281,7 +1261,7 @@ vl_api_sw_interface_set_vpath_t_handler (vl_api_sw_interface_set_vpath_t * mp)
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_SW_INTERFACE_SET_VPATH_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_SET_VPATH_REPLY);
 }
 
 static void
@@ -1294,12 +1274,9 @@ vl_api_bvi_create_t_handler (vl_api_bvi_create_t * mp)
 
   mac_address_decode (mp->mac, &mac);
 
-  rv = l2_bvi_create (ntohl (mp->user_instance), &mac, &sw_if_index);
+  rv = l2_bvi_create (mp->user_instance, &mac, &sw_if_index);
 
-  REPLY_MACRO2(VL_API_BVI_CREATE_REPLY,
-  ({
-    rmp->sw_if_index = ntohl (sw_if_index);
-  }));
+  REPLY_MACRO2_END (VL_API_BVI_CREATE_REPLY, ({ rmp->sw_if_index = sw_if_index; }));
 }
 
 static void
@@ -1308,9 +1285,9 @@ vl_api_bvi_delete_t_handler (vl_api_bvi_delete_t * mp)
   vl_api_bvi_delete_reply_t *rmp;
   int rv;
 
-  rv = l2_bvi_delete (ntohl (mp->sw_if_index));
+  rv = l2_bvi_delete (mp->sw_if_index);
 
-  REPLY_MACRO (VL_API_BVI_DELETE_REPLY);
+  REPLY_MACRO_END (VL_API_BVI_DELETE_REPLY);
 }
 
 static bool
@@ -1378,7 +1355,7 @@ l2_arp_term_process (vlib_main_t * vm, vlib_node_runtime_t * rt,
 		    vevent->_vl_msg_id =
 		      htons (REPLY_MSG_ID_BASE + VL_API_L2_ARP_TERM_EVENT);
 		    vevent->client_index = reg->client_index;
-		    vevent->pid = reg->client_pid;
+		    vevent->pid = htonl (reg->client_pid);
 		    ip_address_encode (&event->ip, event->type, &vevent->ip);
 		    vevent->sw_if_index = htonl (event->sw_if_index);
 		    mac_address_encode (&event->mac, vevent->mac);
@@ -1444,7 +1421,7 @@ vl_api_want_l2_arp_term_events_t_handler (vl_api_want_l2_arp_term_events_t *
   l2_arp_term_set_publisher_node (true);
 
 reply:
-  REPLY_MACRO (VL_API_WANT_L2_ARP_TERM_EVENTS_REPLY);
+  REPLY_MACRO_END (VL_API_WANT_L2_ARP_TERM_EVENTS_REPLY);
 }
 
 static clib_error_t *

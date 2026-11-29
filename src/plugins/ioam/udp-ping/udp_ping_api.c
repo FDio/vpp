@@ -42,16 +42,12 @@ vl_api_udp_ping_add_del_t_handler (vl_api_udp_ping_add_del_t * mp)
   ip_address_decode (&mp->src_ip_address, &src);
   ip_address_decode (&mp->dst_ip_address, &dst);
 
-  ip46_udp_ping_set_flow (src, dst,
-			  ntohs (mp->start_src_port),
-			  ntohs (mp->end_src_port),
-			  ntohs (mp->start_dst_port),
-			  ntohs (mp->end_dst_port),
-			  ntohs (mp->interval), mp->fault_det, mp->dis);
+  ip46_udp_ping_set_flow (src, dst, mp->start_src_port, mp->end_src_port, mp->start_dst_port,
+			  mp->end_dst_port, mp->interval, mp->fault_det, mp->dis);
   rv = 0;			//FIXME
 
 ERROROUT:
-  REPLY_MACRO (VL_API_UDP_PING_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_UDP_PING_ADD_DEL_REPLY);
 }
 
 static void
@@ -64,7 +60,7 @@ vl_api_udp_ping_export_t_handler (vl_api_udp_ping_export_t * mp)
   (void) udp_ping_flow_create (!mp->enable);
   rv = 0;			//FIXME
 
-  REPLY_MACRO (VL_API_UDP_PING_EXPORT_REPLY);
+  REPLY_MACRO_END (VL_API_UDP_PING_EXPORT_REPLY);
 }
 
 #include <ioam/udp-ping/udp_ping.api.c>

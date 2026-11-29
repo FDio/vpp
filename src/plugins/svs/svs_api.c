@@ -41,13 +41,12 @@ vl_api_svs_plugin_get_version_t_handler (vl_api_svs_plugin_get_version_t * mp)
 
   rmp = vl_msg_api_alloc (msg_size);
   clib_memset (rmp, 0, msg_size);
-  rmp->_vl_msg_id =
-    ntohs (VL_API_SVS_PLUGIN_GET_VERSION_REPLY + svs_base_msg_id);
+  rmp->_vl_msg_id = VL_API_SVS_PLUGIN_GET_VERSION_REPLY + svs_base_msg_id;
   rmp->context = mp->context;
-  rmp->major = htonl (SVS_PLUGIN_VERSION_MAJOR);
-  rmp->minor = htonl (SVS_PLUGIN_VERSION_MINOR);
+  rmp->major = SVS_PLUGIN_VERSION_MAJOR;
+  rmp->minor = SVS_PLUGIN_VERSION_MINOR;
 
-  vl_api_send_msg (rp, (u8 *) rmp);
+  vl_api_send_msg_end (rp, rmp);
 }
 
 static void
@@ -63,15 +62,15 @@ vl_api_svs_table_add_del_t_handler (vl_api_svs_table_add_del_t * mp)
 
   if (mp->is_add)
     {
-      rv = svs_table_add (fproto, ntohl (mp->table_id));
+      rv = svs_table_add (fproto, mp->table_id);
     }
   else
     {
-      rv = svs_table_delete (fproto, ntohl (mp->table_id));
+      rv = svs_table_delete (fproto, mp->table_id);
     }
 
 error:
-  REPLY_MACRO (VL_API_SVS_TABLE_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_SVS_TABLE_ADD_DEL_REPLY);
 }
 
 static void
@@ -85,15 +84,14 @@ vl_api_svs_route_add_del_t_handler (vl_api_svs_route_add_del_t * mp)
 
   if (mp->is_add)
     {
-      rv = svs_route_add (ntohl (mp->table_id), &pfx,
-			  ntohl (mp->source_table_id));
+      rv = svs_route_add (mp->table_id, &pfx, mp->source_table_id);
     }
   else
     {
-      rv = svs_route_delete (ntohl (mp->table_id), &pfx);
+      rv = svs_route_delete (mp->table_id, &pfx);
     }
 
-  REPLY_MACRO (VL_API_SVS_ROUTE_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_SVS_ROUTE_ADD_DEL_REPLY);
 }
 
 static void
@@ -103,7 +101,7 @@ vl_api_svs_enable_disable_t_handler (vl_api_svs_enable_disable_t * mp)
   fib_protocol_t fproto;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   rv = fib_proto_from_api_address_family (mp->af, &fproto);
   if (rv < 0)
@@ -111,17 +109,16 @@ vl_api_svs_enable_disable_t_handler (vl_api_svs_enable_disable_t * mp)
 
   if (mp->is_enable)
     {
-      rv = svs_enable (fproto, ntohl (mp->table_id), ntohl (mp->sw_if_index));
+      rv = svs_enable (fproto, mp->table_id, mp->sw_if_index);
     }
   else
     {
-      rv =
-	svs_disable (fproto, ntohl (mp->table_id), ntohl (mp->sw_if_index));
+      rv = svs_disable (fproto, mp->table_id, mp->sw_if_index);
     }
 
   BAD_SW_IF_INDEX_LABEL;
 error:
-  REPLY_MACRO (VL_API_SVS_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_SVS_ENABLE_DISABLE_REPLY);
 }
 
 typedef struct svs_dump_walk_ctx_t_
@@ -141,14 +138,14 @@ svs_send_details (fib_protocol_t fproto,
   ctx = args;
 
   mp = vl_msg_api_alloc (sizeof (*mp));
-  mp->_vl_msg_id = ntohs (VL_API_SVS_DETAILS + svs_base_msg_id);
+  mp->_vl_msg_id = VL_API_SVS_DETAILS + svs_base_msg_id;
 
   mp->context = ctx->context;
-  mp->sw_if_index = htonl (sw_if_index);
-  mp->table_id = htonl (table_id);
+  mp->sw_if_index = sw_if_index;
+  mp->table_id = table_id;
   mp->af = fib_proto_to_api_address_family (fproto);
 
-  vl_api_send_msg (ctx->rp, (u8 *) mp);
+  vl_api_send_msg_end (ctx->rp, mp);
 
   return (WALK_CONTINUE);
 }

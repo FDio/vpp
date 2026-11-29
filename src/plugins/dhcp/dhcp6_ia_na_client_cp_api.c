@@ -32,15 +32,15 @@ static void
   u32 sw_if_index;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
 
   rv = dhcp6_client_enable_disable (sw_if_index, mp->enable);
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_DHCP6_CLIENT_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_DHCP6_CLIENT_ENABLE_DISABLE_REPLY);
 }
 
 #define vl_msg_name_crc_list

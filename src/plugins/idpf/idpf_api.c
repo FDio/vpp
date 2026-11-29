@@ -30,20 +30,19 @@ vl_api_idpf_create_t_handler (vl_api_idpf_create_t *mp)
 
   clib_memset (&args, 0, sizeof (idpf_create_if_args_t));
 
-  args.addr.as_u32 = ntohl (mp->pci_addr);
-  args.rxq_single = ntohs (mp->rxq_single);
-  args.txq_single = ntohs (mp->txq_single);
-  args.rxq_num = ntohs (mp->rxq_num);
-  args.txq_num = ntohs (mp->txq_num);
-  args.rxq_size = ntohs (mp->rxq_size);
-  args.txq_size = ntohs (mp->txq_size);
-  args.req_vport_nb = ntohs (mp->req_vport_nb);
+  args.addr.as_u32 = mp->pci_addr;
+  args.rxq_single = mp->rxq_single;
+  args.txq_single = mp->txq_single;
+  args.rxq_num = mp->rxq_num;
+  args.txq_num = mp->txq_num;
+  args.rxq_size = mp->rxq_size;
+  args.txq_size = mp->txq_size;
+  args.req_vport_nb = mp->req_vport_nb;
 
   idpf_create_if (vm, &args);
   rv = args.rv;
 
-  REPLY_MACRO2 (VL_API_IDPF_CREATE_REPLY,
-		({ rmp->sw_if_index = ntohl (args.sw_if_index); }));
+  REPLY_MACRO2_END (VL_API_IDPF_CREATE_REPLY, ({ rmp->sw_if_index = args.sw_if_index; }));
 }
 
 static void
@@ -56,8 +55,7 @@ vl_api_idpf_delete_t_handler (vl_api_idpf_delete_t *mp)
   vnet_hw_interface_t *hw;
   int rv = 0;
 
-  hw = vnet_get_sup_hw_interface_api_visible_or_null (vnm,
-						      htonl (mp->sw_if_index));
+  hw = vnet_get_sup_hw_interface_api_visible_or_null (vnm, mp->sw_if_index);
   if (hw == NULL || idpf_device_class.index != hw->dev_class_index)
     {
       rv = VNET_API_ERROR_INVALID_INTERFACE;
@@ -68,7 +66,7 @@ vl_api_idpf_delete_t_handler (vl_api_idpf_delete_t *mp)
 			     IDPF_PROCESS_EVENT_DELETE_IF, hw->dev_instance);
 
 reply:
-  REPLY_MACRO (VL_API_IDPF_DELETE_REPLY);
+  REPLY_MACRO_END (VL_API_IDPF_DELETE_REPLY);
 }
 
 /* set tup the API message handling tables */

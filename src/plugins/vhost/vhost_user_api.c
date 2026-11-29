@@ -61,7 +61,7 @@ vl_api_create_vhost_user_if_t_handler (vl_api_create_vhost_user_if_t * mp)
   args.is_server = mp->is_server;
   args.sock_filename = (char *) mp->sock_filename;
   args.renumber = mp->renumber;
-  args.custom_dev_instance = ntohl (mp->custom_dev_instance);
+  args.custom_dev_instance = mp->custom_dev_instance;
   args.enable_gso = mp->enable_gso;
   args.enable_packed = mp->enable_packed;
   rv = vhost_user_create_if (vnm, vm, &args);
@@ -79,10 +79,7 @@ vl_api_create_vhost_user_if_t_handler (vl_api_create_vhost_user_if_t * mp)
 	}
     }
 
-  REPLY_MACRO2(VL_API_CREATE_VHOST_USER_IF_REPLY,
-  ({
-    rmp->sw_if_index = ntohl (args.sw_if_index);
-  }));
+  REPLY_MACRO2_END (VL_API_CREATE_VHOST_USER_IF_REPLY, ({ rmp->sw_if_index = args.sw_if_index; }));
 }
 
 static void
@@ -108,16 +105,16 @@ vl_api_modify_vhost_user_if_t_handler (vl_api_modify_vhost_user_if_t * mp)
   disabled_features |= VIRTIO_FEATURE (VIRTIO_RING_F_EVENT_IDX);
   args.feature_mask &= ~disabled_features;
 
-  args.sw_if_index = ntohl (mp->sw_if_index);
+  args.sw_if_index = mp->sw_if_index;
   args.sock_filename = (char *) mp->sock_filename;
   args.is_server = mp->is_server;
   args.renumber = mp->renumber;
-  args.custom_dev_instance = ntohl (mp->custom_dev_instance);
+  args.custom_dev_instance = mp->custom_dev_instance;
   args.enable_gso = mp->enable_gso;
   args.enable_packed = mp->enable_packed;
   rv = vhost_user_modify_if (vnm, vm, &args);
 
-  REPLY_MACRO (VL_API_MODIFY_VHOST_USER_IF_REPLY);
+  REPLY_MACRO_END (VL_API_MODIFY_VHOST_USER_IF_REPLY);
 }
 
 static void
@@ -158,7 +155,7 @@ vl_api_create_vhost_user_if_v2_t_handler (vl_api_create_vhost_user_if_v2_t *
   args.is_server = mp->is_server;
   args.sock_filename = (char *) mp->sock_filename;
   args.renumber = mp->renumber;
-  args.custom_dev_instance = ntohl (mp->custom_dev_instance);
+  args.custom_dev_instance = mp->custom_dev_instance;
   args.enable_gso = mp->enable_gso;
   args.enable_packed = mp->enable_packed;
   args.enable_event_idx = mp->enable_event_idx;
@@ -177,10 +174,8 @@ vl_api_create_vhost_user_if_v2_t_handler (vl_api_create_vhost_user_if_v2_t *
 	}
     }
 
-  REPLY_MACRO2(VL_API_CREATE_VHOST_USER_IF_V2_REPLY,
-  ({
-    rmp->sw_if_index = ntohl (args.sw_if_index);
-  }));
+  REPLY_MACRO2_END (VL_API_CREATE_VHOST_USER_IF_V2_REPLY,
+		    ({ rmp->sw_if_index = args.sw_if_index; }));
 }
 
 static void
@@ -207,17 +202,17 @@ vl_api_modify_vhost_user_if_v2_t_handler (vl_api_modify_vhost_user_if_v2_t *
   disabled_features |= VIRTIO_FEATURE (VIRTIO_RING_F_EVENT_IDX);
   args.feature_mask &= ~disabled_features;
 
-  args.sw_if_index = ntohl (mp->sw_if_index);
+  args.sw_if_index = mp->sw_if_index;
   args.sock_filename = (char *) mp->sock_filename;
   args.is_server = mp->is_server;
   args.renumber = mp->renumber;
-  args.custom_dev_instance = ntohl (mp->custom_dev_instance);
+  args.custom_dev_instance = mp->custom_dev_instance;
   args.enable_gso = mp->enable_gso;
   args.enable_packed = mp->enable_packed;
   args.enable_event_idx = mp->enable_event_idx;
   rv = vhost_user_modify_if (vnm, vm, &args);
 
-  REPLY_MACRO (VL_API_MODIFY_VHOST_USER_IF_V2_REPLY);
+  REPLY_MACRO_END (VL_API_MODIFY_VHOST_USER_IF_V2_REPLY);
 }
 
 static void
@@ -225,7 +220,7 @@ vl_api_delete_vhost_user_if_t_handler (vl_api_delete_vhost_user_if_t * mp)
 {
   int rv = 0;
   vl_api_delete_vhost_user_if_reply_t *rmp;
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   vl_api_registration_t *reg;
 
   vnet_main_t *vnm = vnet_get_main ();
@@ -233,7 +228,7 @@ vl_api_delete_vhost_user_if_t_handler (vl_api_delete_vhost_user_if_t * mp)
 
   rv = vhost_user_delete_if (vnm, vm, sw_if_index);
 
-  REPLY_MACRO (VL_API_DELETE_VHOST_USER_IF_REPLY);
+  REPLY_MACRO_END (VL_API_DELETE_VHOST_USER_IF_REPLY);
   if (!rv)
     {
       reg = vl_api_client_index_to_registration (mp->client_index);
@@ -247,8 +242,8 @@ vl_api_delete_vhost_user_if_t_handler (vl_api_delete_vhost_user_if_t * mp)
 static void
 vhost_user_features_encode (u64 features, u32 *first, u32 *last)
 {
-  *first = clib_net_to_host_u32 (features);
-  *last = clib_net_to_host_u32 (features >> 32);
+  *first = features;
+  *last = features >> 32;
 }
 
 static void
@@ -261,15 +256,14 @@ send_sw_interface_vhost_user_details (vpe_api_main_t * am,
 
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id =
-    ntohs (REPLY_MSG_ID_BASE + VL_API_SW_INTERFACE_VHOST_USER_DETAILS);
-  mp->sw_if_index = ntohl (vui->sw_if_index);
-  mp->virtio_net_hdr_sz = ntohl (vui->virtio_net_hdr_sz);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_SW_INTERFACE_VHOST_USER_DETAILS;
+  mp->sw_if_index = vui->sw_if_index;
+  mp->virtio_net_hdr_sz = vui->virtio_net_hdr_sz;
   vhost_user_features_encode (vui->features, (u32 *) &mp->features_first_32,
 			      (u32 *) &mp->features_last_32);
   mp->is_server = vui->is_server;
-  mp->num_regions = ntohl (vui->num_regions);
-  mp->sock_errno = ntohl (vui->sock_errno);
+  mp->num_regions = vui->num_regions;
+  mp->sock_errno = vui->sock_errno;
   mp->context = context;
 
   strncpy ((char *) mp->sock_filename,
@@ -277,7 +271,7 @@ send_sw_interface_vhost_user_details (vpe_api_main_t * am,
   strncpy ((char *) mp->interface_name,
 	   (char *) vui->if_name, ARRAY_LEN (mp->interface_name) - 1);
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -297,9 +291,9 @@ static void
   if (!reg)
     return;
 
-  filter_sw_if_index = htonl (mp->sw_if_index);
+  filter_sw_if_index = mp->sw_if_index;
   if (filter_sw_if_index != ~0)
-    VALIDATE_SW_IF_INDEX (mp);
+    VALIDATE_SW_IF_INDEX_END (mp);
 
   rv = vhost_user_dump_ifs (vnm, vm, &ifaces);
   if (rv)
