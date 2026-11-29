@@ -86,10 +86,11 @@ vl_api_desc_file_format (u8 *s, const vl_api_desc_file_t *f, const char *name, c
   return vl_api_desc_file_find (f, name, &m) ? vl_api_desc_msg_format (s, &m, msg) : s;
 }
 
-/* ---- the type of a field */
+/* ---- the type of a field or of an alias */
 
-u8 *
-format_vl_api_desc_field_type (u8 *s, va_list *args)
+/* a base type, or the type of the file which ref is one more than the index of */
+static u8 *
+desc_format_type (u8 *s, const vl_api_desc_file_t *df, u16 ref, u8 kind)
 {
   static const char *base_names[] = {
     [VL_API_DK_U8] = "u8",     [VL_API_DK_I8] = "i8",	      [VL_API_DK_U16] = "u16",
@@ -97,13 +98,29 @@ format_vl_api_desc_field_type (u8 *s, va_list *args)
     [VL_API_DK_U64] = "u64",   [VL_API_DK_I64] = "i64",	      [VL_API_DK_F64] = "f64",
     [VL_API_DK_BOOL] = "bool", [VL_API_DK_STRING] = "string", [VL_API_DK_FSTRING] = "string",
   };
+
+  if (ref)
+    return format (s, "vl_api_%s_t", df->types[ref - 1].name);
+
+  return format (s, "%s", kind < ARRAY_LEN (base_names) ? base_names[kind] : "?");
+}
+
+u8 *
+format_vl_api_desc_field_type (u8 *s, va_list *args)
+{
   const vl_api_desc_file_t *df = va_arg (*args, const vl_api_desc_file_t *);
   const vl_api_desc_field_t *f = va_arg (*args, const vl_api_desc_field_t *);
 
-  if (f->ref)
-    return format (s, "vl_api_%s_t", vl_api_desc_ref (df, f)->name);
+  return desc_format_type (s, df, f->ref, f->kind);
+}
 
-  return format (s, "%s", f->kind < ARRAY_LEN (base_names) ? base_names[f->kind] : "?");
+u8 *
+format_vl_api_desc_alias_type (u8 *s, va_list *args)
+{
+  const vl_api_desc_file_t *df = va_arg (*args, const vl_api_desc_file_t *);
+  const vl_api_desc_type_t *t = va_arg (*args, const vl_api_desc_type_t *);
+
+  return desc_format_type (s, df, t->alias_ref, t->base);
 }
 
 const vl_api_desc_msg_t *
@@ -343,7 +360,7 @@ vl_api_desc_schema_to_json (const vl_api_desc_file_t *f, clib_json_text_t *j)
 	continue;
 
       clib_json_add_object (j, "%s", t->name);
-      clib_json_add_string (j, "type", "%s", t->alias_type);
+      clib_json_add_string (j, "type", "%U", format_vl_api_desc_alias_type, f, t);
 
       if (t->alias_length)
 	clib_json_add_number (j, "length", t->alias_length);

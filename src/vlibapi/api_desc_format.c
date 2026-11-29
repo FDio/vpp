@@ -24,53 +24,39 @@ u8 *
 vl_api_desc_format_alias (u8 *s, const vl_api_desc_file_t *df, const vl_api_desc_type_t *t,
 			  const u8 *p, vl_api_desc_string_t string)
 {
-  static const struct
-  {
-    const char *name;
-    u8 kind;
-  } base[] = {
-    { "u8", VL_API_DK_U8 },	{ "i8", VL_API_DK_I8 },	  { "u16", VL_API_DK_U16 },
-    { "i16", VL_API_DK_I16 },	{ "u32", VL_API_DK_U32 }, { "i32", VL_API_DK_I32 },
-    { "u64", VL_API_DK_U64 },	{ "i64", VL_API_DK_I64 }, { "f64", VL_API_DK_F64 },
-    { "bool", VL_API_DK_BOOL },
-  };
+  u32 k = t->base;
 
   if (t->formats[string])
     return vl_api_desc_format_string (s, df, t, p, string);
 
-  if (t->alias_length && !strcmp (t->alias_type, "u8"))
+  if (t->alias_ref)
+    return format (s, "%s (print not implemented)", t->name);
+
+  if (t->alias_length && k == VL_API_DK_U8)
     return format (s, "%U", format_hex_bytes, p, t->alias_length);
 
-  for (u32 i = 0; i < ARRAY_LEN (base); i++)
-    if (!strcmp (t->alias_type, base[i].name))
-      {
-	u32 k = base[i].kind;
-
-	switch (k)
-	  {
-	  case VL_API_DK_U8:
-	  case VL_API_DK_BOOL:
-	    return format (s, desc_format_strings[k], (u32) *p);
-	  case VL_API_DK_I8:
-	    return format (s, desc_format_strings[k], (i32) (i8) *p);
-	  case VL_API_DK_U16:
-	    return format (s, desc_format_strings[k], (u32) desc_read_uint (p, k));
-	  case VL_API_DK_I16:
-	    return format (s, desc_format_strings[k], (i32) (i16) desc_read_uint (p, k));
-	  case VL_API_DK_U32:
-	    return format (s, desc_format_strings[k], (u32) desc_read_uint (p, k));
-	  case VL_API_DK_I32:
-	    return format (s, desc_format_strings[k], (long) (i32) desc_read_uint (p, k));
-	  case VL_API_DK_U64:
-	    return format (s, desc_format_strings[k], desc_read_uint (p, k));
-	  case VL_API_DK_I64:
-	    return format (s, desc_format_strings[k], (i64) desc_read_uint (p, k));
-	  default:
-	    return format (s, desc_format_strings[k], desc_read_number (p, k));
-	  }
-      }
-
-  return format (s, "%s (print not implemented)", t->name);
+  switch (k)
+    {
+    case VL_API_DK_U8:
+    case VL_API_DK_BOOL:
+      return format (s, desc_format_strings[k], (u32) *p);
+    case VL_API_DK_I8:
+      return format (s, desc_format_strings[k], (i32) (i8) *p);
+    case VL_API_DK_U16:
+      return format (s, desc_format_strings[k], (u32) desc_read_uint (p, k));
+    case VL_API_DK_I16:
+      return format (s, desc_format_strings[k], (i32) (i16) desc_read_uint (p, k));
+    case VL_API_DK_U32:
+      return format (s, desc_format_strings[k], (u32) desc_read_uint (p, k));
+    case VL_API_DK_I32:
+      return format (s, desc_format_strings[k], (long) (i32) desc_read_uint (p, k));
+    case VL_API_DK_U64:
+      return format (s, desc_format_strings[k], desc_read_uint (p, k));
+    case VL_API_DK_I64:
+      return format (s, desc_format_strings[k], (i64) desc_read_uint (p, k));
+    default:
+      return format (s, desc_format_strings[k], desc_read_number (p, k));
+    }
 }
 
 /* ---- text of messages, as the generated format functions print them */

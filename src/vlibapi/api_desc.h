@@ -200,8 +200,6 @@ typedef struct vl_api_desc_type
 {
   const char *name; /* without vl_api_ and _t */
   const char *brief;
-  /* alias of: type name as written in the .api file */
-  const char *alias_type;
   u32 alias_length; /* alias of an array, 0 if not */
   u32 crc;	    /* messages */
   u32 size;	    /* size of the fixed part of the C structure */
@@ -224,9 +222,12 @@ typedef struct vl_api_desc_type
    * vl_api_desc_string_t: one more than the index in the formats of the file,
    * 0 if it is not */
   u16 formats[VL_API_DS_N];
+  /* of an alias of a type, one more than the index of that type in the types of
+   * the file, 0 for an alias of a base type, see base */
+  u16 alias_ref;
   u8 kind;     /* vl_api_desc_type_kind_t */
   u8 flags;    /* VL_API_DTF_* */
-  u8 base;     /* enums: kind of the underlying type */
+  u8 base;     /* enums and aliases of a base type: kind of that type */
   u8 imported; /* defined in another file */
 } vl_api_desc_type_t;
 
@@ -324,6 +325,10 @@ struct api_main_t;
  * vl_api_address_t..., for the field which is the argument, arguments are the
  * file and the field. */
 format_function_t format_vl_api_desc_field_type;
+
+/* The type which an alias stands for, as it is written in the .api file,
+ * arguments are the file and the alias. */
+format_function_t format_vl_api_desc_alias_type;
 
 /* The name of the field which has the length of a variable length array. */
 static inline const char *
