@@ -137,7 +137,7 @@ desc_format_scalar (u8 *s, u32 kind, const u8 *p)
     case VL_API_DK_U32:
       return format (s, "%u", (u32) desc_read_uint (p, kind));
     case VL_API_DK_I32:
-      return format (s, "%ld", (long) (u32) desc_read_uint (p, kind));
+      return format (s, "%d", (i32) desc_read_uint (p, kind));
     case VL_API_DK_U64:
       return format (s, "%llu", desc_read_uint (p, kind));
     case VL_API_DK_I64:
