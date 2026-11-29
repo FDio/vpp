@@ -60,8 +60,6 @@ http2_send_client_preface (http_ctx_t *hc)
 #undef _
 
     http2_frame_write_settings (settings_list, &http_tx_buf (hc));
-  /* send also connection window update */
-  http2_frame_write_window_update (hc->our_window - HTTP2_INITIAL_WIN_SIZE, 0, &http_tx_buf (hc));
   /* this should not fail, it's fresh fifo with 4kB chunk */
   http_io_ts_write (hc, http_tx_buf (hc), vec_len (http_tx_buf (hc)), 0, 0);
   http_io_ts_after_write (hc, 1);
@@ -79,7 +77,7 @@ http2_conn_init (http_ctx_t *hc, u8 is_client)
 
   hc->peer_settings = http2_default_conn_settings;
   hc->peer_window = HTTP2_INITIAL_WIN_SIZE;
-  hc->our_window = HTTP2_CONNECTION_WINDOW_SIZE;
+  hc->our_window = HTTP2_INITIAL_WIN_SIZE;
   hc->settings = hm->h2_settings;
   /* adjust settings according to app rx_fifo size */
   hc->settings.max_header_list_size =
@@ -111,7 +109,7 @@ http2_conn_init (http_ctx_t *hc, u8 is_client)
   if (is_client)
     {
       http2_send_client_preface (hc);
-      hc->rx_expect = HTTP2_RX_EXPECT_SERVER_PREFACE;
+      hc->rx_expect = HTTP2_RX_EXPECT_PEER_SETTINGS;
     }
   else
     hc->rx_expect = HTTP2_RX_EXPECT_CLIENT_PREFACE;
@@ -380,6 +378,7 @@ http2_connection_error (http_ctx_t *hc, http2_error_t error, transport_send_para
     {
       HTTP_DBG (1, "http_io_ts_provision_chunks failed");
       http_stats_ts_fifo_egrow_inc (hc->c_thread_index);
+      hc->state = HTTP_CONN_STATE_CLOSED;
       session_reset (session_get_from_handle (hc->hc_tc_session_handle));
     }
 
@@ -431,13 +430,14 @@ always_inline int
 http2_tunnel_try_send_close (http_ctx_t *hc, http_ctx_t *req)
 {
   u8 fh[HTTP2_FRAME_HEADER_SIZE];
+  svm_fifo_seg_t segment = { fh, sizeof (fh) };
   http2_frame_write_data_header (0, req->stream_id, HTTP2_FRAME_FLAG_END_STREAM, fh);
-  if (PREDICT_TRUE (http_io_ts_write (hc, fh, HTTP2_FRAME_HEADER_SIZE, 0, 1)))
+  if (PREDICT_TRUE (http_io_ts_write_segs (hc, &segment, 1, 0, 1)))
     {
       http_io_ts_after_write (hc, 1);
       return 0;
     }
-  HTTP_DBG (1, "http_io_ts_write failed");
+  HTTP_DBG (1, "http_io_ts_write_segs failed");
   return 1;
 }
 
@@ -496,12 +496,13 @@ http2_try_send_rst_stream (http_ctx_t *hc, u32 error, u32 stream_id, u32 *fifo_s
     return 1;
   vec_reset_length (http_tx_buf (hc));
   http2_frame_write_rst_stream (error, stream_id, &http_tx_buf (hc));
-  if (PREDICT_TRUE (http_io_ts_write (hc, http_tx_buf (hc), vec_len (http_tx_buf (hc)), 0, 1)))
+  svm_fifo_seg_t segment = { http_tx_buf (hc), vec_len (http_tx_buf (hc)) };
+  if (PREDICT_TRUE (http_io_ts_write_segs (hc, &segment, 1, 0, 1)))
     {
       *fifo_space -= HTTP2_RST_STREAM_FRAME_SIZE;
       return 0;
     }
-  HTTP_DBG (1, "http_io_ts_write failed");
+  HTTP_DBG (1, "http_io_ts_write_segs failed");
   return 1;
 }
 
@@ -512,12 +513,13 @@ http2_try_send_window_update (http_ctx_t *hc, u32 increment, u32 stream_id, u32 
     return 1;
   vec_reset_length (http_tx_buf (hc));
   http2_frame_write_window_update (increment, stream_id, &http_tx_buf (hc));
-  if (PREDICT_TRUE (http_io_ts_write (hc, http_tx_buf (hc), vec_len (http_tx_buf (hc)), 0, 1)))
+  svm_fifo_seg_t segment = { http_tx_buf (hc), vec_len (http_tx_buf (hc)) };
+  if (PREDICT_TRUE (http_io_ts_write_segs (hc, &segment, 1, 0, 1)))
     {
       *fifo_space -= HTTP2_WINDOW_UPDATE_FRAME_SIZE;
       return 0;
     }
-  HTTP_DBG (1, "http_io_ts_write failed");
+  HTTP_DBG (1, "http_io_ts_write_segs failed");
   return 1;
 }
 
@@ -528,12 +530,30 @@ http2_try_send_ack_settings (http_ctx_t *hc, u32 *fifo_space)
     return 1;
   vec_reset_length (http_tx_buf (hc));
   http2_frame_write_settings_ack (&http_tx_buf (hc));
-  if (PREDICT_TRUE (http_io_ts_write (hc, http_tx_buf (hc), vec_len (http_tx_buf (hc)), 0, 1)))
+  svm_fifo_seg_t segment = { http_tx_buf (hc), vec_len (http_tx_buf (hc)) };
+  if (PREDICT_TRUE (http_io_ts_write_segs (hc, &segment, 1, 0, 1)))
     {
       *fifo_space -= HTTP2_FRAME_HEADER_SIZE;
       return 0;
     }
-  HTTP_DBG (1, "http_io_ts_write failed");
+  HTTP_DBG (1, "http_io_ts_write_segs failed");
+  return 1;
+}
+
+always_inline int
+http2_try_send_end_stream (http_ctx_t *hc, u32 stream_id, u32 *fifo_space)
+{
+  u8 fh[HTTP2_FRAME_HEADER_SIZE];
+  if (PREDICT_FALSE (*fifo_space < HTTP2_FRAME_HEADER_SIZE))
+    return 1;
+  http2_frame_write_data_header (0, stream_id, HTTP2_FRAME_FLAG_END_STREAM, fh);
+  svm_fifo_seg_t segment = { fh, HTTP2_FRAME_HEADER_SIZE };
+  if (PREDICT_TRUE (http_io_ts_write_segs (hc, &segment, 1, 0, 1)))
+    {
+      *fifo_space -= HTTP2_FRAME_HEADER_SIZE;
+      return 0;
+    }
+  HTTP_DBG (1, "http_io_ts_write_segs failed");
   return 1;
 }
 
@@ -544,12 +564,13 @@ http2_try_send_ping_response (http_ctx_t *hc, u8 *payload, u32 *fifo_space)
     return 1;
   vec_reset_length (http_tx_buf (hc));
   http2_frame_write_ping (1, payload, &http_tx_buf (hc));
-  if (PREDICT_TRUE (http_io_ts_write (hc, http_tx_buf (hc), vec_len (http_tx_buf (hc)), 0, 1)))
+  svm_fifo_seg_t segment = { http_tx_buf (hc), vec_len (http_tx_buf (hc)) };
+  if (PREDICT_TRUE (http_io_ts_write_segs (hc, &segment, 1, 0, 1)))
     {
       *fifo_space -= HTTP2_PING_FRAME_SIZE;
       return 0;
     }
-  HTTP_DBG (1, "http_io_ts_write failed");
+  HTTP_DBG (1, "http_io_ts_write_segs failed");
   return 1;
 }
 
@@ -590,8 +611,6 @@ http2_send_server_preface (http_ctx_t *hc)
 
     vec_reset_length (http_tx_buf (hc));
   http2_frame_write_settings (settings_list, &http_tx_buf (hc));
-  /* send also connection window update */
-  http2_frame_write_window_update (hc->our_window - HTTP2_INITIAL_WIN_SIZE, 0, &http_tx_buf (hc));
   /* this should not fail, it's fresh fifo with 4kB chunk */
   http_io_ts_write (hc, http_tx_buf (hc), vec_len (http_tx_buf (hc)), 0, 0);
   http_io_ts_after_write (hc, 1);
@@ -1622,7 +1641,6 @@ http2_sched_dispatch_ctrl_msg (http_ctrl_msg_t *ctrl_msg, http_ctx_t *hc, u32 *f
 {
   http_ctx_t *req;
   u32 increment;
-  u8 fh[HTTP2_FRAME_HEADER_SIZE];
 
   switch (ctrl_msg->msg_type)
     {
@@ -1634,14 +1652,19 @@ http2_sched_dispatch_ctrl_msg (http_ctrl_msg_t *ctrl_msg, http_ctx_t *hc, u32 *f
     case HTTP_CTRL_MSG_END_STREAM:
       /* Keep the terminator independent of response completion and request
        * reuse. Empty DATA needs no stream or connection flow-control credit. */
-      if (*fifo_space < sizeof (fh))
+      if (PREDICT_FALSE (http2_try_send_end_stream (hc, ctrl_msg->stream_id, fifo_space)))
 	return 1;
-      http2_frame_write_data_header (0, ctrl_msg->stream_id, HTTP2_FRAME_FLAG_END_STREAM, fh);
-      if (!http_io_ts_write (hc, fh, sizeof (fh), 0, 1))
-	return 1;
-      *fifo_space -= sizeof (fh);
       break;
     case HTTP_CTRL_MSG_WIN_UPDATE:
+      if (!ctrl_msg->stream_id)
+	{
+	  ASSERT (hc->flags & HTTP_CONN_F_H2_SETTINGS_ACKED);
+	  increment = HTTP2_CONNECTION_WINDOW_SIZE - hc->our_window;
+	  if (http2_try_send_window_update (hc, increment, 0, fifo_space))
+	    return 1;
+	  hc->our_window += increment;
+	  break;
+	}
       req = http2_conn_get_req (hc, ctrl_msg->stream_id);
       if (!req)
 	return 0;
@@ -2899,6 +2922,8 @@ http2_handle_data_frame (http_ctx_t *hc, http2_frame_header_t *fh)
 
   if (fh->length > req->our_stream_window)
     {
+      /* RFC 9113 section 6.9.3 permits a stream error while the peer applies
+       * a reduction in SETTINGS_INITIAL_WINDOW_SIZE. */
       HTTP_DBG (1, "error: peer violated stream flow control, stream window %lu exceeded",
 		req->our_stream_window);
       http_io_ts_drain (hc, fh->length);
@@ -3073,30 +3098,40 @@ http2_handle_settings_frame (http_ctx_t *hc, http2_frame_header_t *fh)
   http_ctx_t *req;
   u32 stream_id, req_index;
   i32 win_size_delta;
+  bool is_ack = fh->flags & HTTP2_FRAME_FLAG_ACK;
 
-  if (fh->stream_id != 0)
-    return HTTP2_ERROR_PROTOCOL_ERROR;
-
-  if (fh->flags == HTTP2_FRAME_FLAG_ACK)
+  if (fh->stream_id != 0 || (is_ack && hc->rx_expect == HTTP2_RX_EXPECT_PEER_SETTINGS))
     {
-      if (hc->flags & HTTP_CONN_F_EXPECT_SERVER_SETTINGS)
-	return HTTP2_ERROR_PROTOCOL_ERROR;
-      if (fh->length != 0)
-	return HTTP2_ERROR_FRAME_SIZE_ERROR;
-      /* TODO: we can start using non-default settings */
+      http_io_ts_drain (hc, fh->length);
+      return HTTP2_ERROR_PROTOCOL_ERROR;
+    }
+
+  if (is_ack ? fh->length != 0 : fh->length % sizeof (http2_settings_entry_t) != 0)
+    {
+      http_io_ts_drain (hc, fh->length);
+      return HTTP2_ERROR_FRAME_SIZE_ERROR;
+    }
+
+  if (is_ack)
+    {
+      if (!(hc->flags & HTTP_CONN_F_H2_SETTINGS_ACKED))
+	{
+	  hc->flags |= HTTP_CONN_F_H2_SETTINGS_ACKED;
+	  if (hc->state != HTTP_CONN_STATE_CLOSED)
+	    http2_schedule_win_update (hc, 0);
+	}
     }
   else
     {
-      if (fh->length < sizeof (http2_settings_entry_t))
-	return HTTP2_ERROR_FRAME_SIZE_ERROR;
-
-      rx_buf = http_get_rx_buf_len (hc, fh->length);
-      http_io_ts_read (hc, rx_buf, fh->length, 0);
-
       new_settings = hc->peer_settings;
-      rv = http2_frame_read_settings (&new_settings, rx_buf, fh->length);
-      if (rv != HTTP2_ERROR_NO_ERROR)
-	return rv;
+      if (fh->length)
+	{
+	  rx_buf = http_get_rx_buf_len (hc, fh->length);
+	  http_io_ts_read (hc, rx_buf, fh->length, 0);
+	  rv = http2_frame_read_settings (&new_settings, rx_buf, fh->length);
+	  if (rv != HTTP2_ERROR_NO_ERROR)
+	    return rv;
+	}
 
       /* ACK peer settings */
       http2_schedule_ack_settings (hc);
@@ -3677,13 +3712,13 @@ http2_transport_connected_callback (http_ctx_t *hc)
 }
 
 void http2_rx_expect_client_preface (http_ctx_t *hc);
-void http2_rx_expect_server_preface (http_ctx_t *hc);
+void http2_rx_expect_peer_settings (http_ctx_t *hc);
 void http2_rx_expect_default (http_ctx_t *hc);
 void http2_rx_expect_continuation (http_ctx_t *hc);
 
 static http2_rx_expect_cb http2_rx_expect_funcs[HTTP2_RX_EXPECT_STATE_NUM] = {
   http2_rx_expect_client_preface,
-  http2_rx_expect_server_preface,
+  http2_rx_expect_peer_settings,
   http2_rx_expect_continuation,
   http2_rx_expect_default,
 };
@@ -3741,14 +3776,14 @@ http2_rx_expect_client_preface (http_ctx_t *hc)
 
   http_stats_connections_accepted_inc (hc->c_thread_index);
   hc->flags &= ~HTTP_CONN_F_NO_APP_SESSION;
-  hc->rx_expect = HTTP2_RX_EXPECT_DEFAULT;
+  hc->rx_expect = HTTP2_RX_EXPECT_PEER_SETTINGS;
 
   if (to_deq != 0)
     http2_rx_expect_funcs[hc->rx_expect](hc);
 }
 
 void
-http2_rx_expect_server_preface (http_ctx_t *hc)
+http2_rx_expect_peer_settings (http_ctx_t *hc)
 {
   http2_error_t rv;
   u32 to_deq;
@@ -3772,7 +3807,7 @@ http2_rx_expect_server_preface (http_ctx_t *hc)
   http2_frame_header_read (rx_buf, &fh);
   if (PREDICT_FALSE (fh.type != HTTP2_FRAME_TYPE_SETTINGS))
     {
-      HTTP_DBG (1, "expected SETTINGS frame (server preface)");
+      HTTP_DBG (1, "expected SETTINGS frame in peer preface");
       http2_connection_error (hc, HTTP2_ERROR_PROTOCOL_ERROR, 0);
       return;
     }
@@ -3985,7 +4020,7 @@ static void
 http2_transport_rx_callback (http_ctx_t *hc)
 {
   u32 hc_index = hc->hc_hc_index;
-  u32 max_write;
+  u32 prev_window = hc->our_window;
   clib_thread_index_t thread_index = hc->c_thread_index;
 
   HTTP_DBG (1, "hc [%u]%x", hc->c_thread_index, hc->hc_hc_index);
@@ -3994,25 +4029,12 @@ http2_transport_rx_callback (http_ctx_t *hc)
   /* pool might grow, regrab connection */
   hc = http_ctx_get_w_thread (hc_index, thread_index);
 
-  /* send connection window update if more than half consumed */
-  if (hc->our_window < HTTP2_CONNECTION_WINDOW_SIZE / 2)
-    {
-      max_write = http_io_ts_max_write (hc, 0);
-      if (PREDICT_FALSE (http2_try_send_window_update (
-	    hc, HTTP2_CONNECTION_WINDOW_SIZE - hc->our_window, 0, &max_write)))
-	{
-	  HTTP_DBG (1, "transport fifo full postponing connection window update");
-	  http_stats_ts_fifo_efull_inc (hc->c_thread_index);
-	  http_io_ts_add_want_deq_ntf (hc);
-	}
-      else
-	{
-	  HTTP_DBG (1, "connection window increment %u",
-		    HTTP2_CONNECTION_WINDOW_SIZE - hc->our_window);
-	  http_io_ts_after_write (hc, 1);
-	  hc->our_window = HTTP2_CONNECTION_WINDOW_SIZE;
-	}
-    }
+  /* Schedule once when the batch crosses the threshold. The scheduler restores
+   * the window only after queuing the update. */
+  if (hc->our_window < HTTP2_CONNECTION_WINDOW_SIZE / 2 &&
+      prev_window >= HTTP2_CONNECTION_WINDOW_SIZE / 2 && hc->state != HTTP_CONN_STATE_CLOSED &&
+      (hc->flags & HTTP_CONN_F_H2_SETTINGS_ACKED))
+    http2_schedule_win_update (hc, 0);
 
   /* reset http connection expiration timer */
   http_conn_timer_update (hc);
@@ -4126,22 +4148,8 @@ static void
 http2_transport_conn_reschedule_callback (http_ctx_t *hc)
 {
   http_worker_t *wrk = http_worker_get (hc->c_thread_index);
-  u32 max_write;
 
   HTTP_DBG (1, "hc [%u]%x", hc->c_thread_index, hc->hc_hc_index);
-  ASSERT (hc->flags & HTTP_CONN_F_HAS_REQUEST);
-
-  /* maybe we need to update also connection window */
-  if ((hc->our_window < HTTP2_CONNECTION_WINDOW_SIZE / 2))
-    {
-      max_write = http_io_ts_max_write (hc, 0);
-      if (PREDICT_TRUE (!http2_try_send_window_update (
-	    hc, HTTP2_CONNECTION_WINDOW_SIZE - hc->our_window, 0, &max_write)))
-	{
-	  hc->our_window = HTTP2_CONNECTION_WINDOW_SIZE;
-	  http_io_ts_after_write (hc, 1);
-	}
-    }
 
   /* last reschedule data sending */
   if (hc->flags & HTTP_CONN_F_TS_DESCHED)
