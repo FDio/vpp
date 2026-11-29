@@ -180,6 +180,8 @@ unformat_cnat_ep_flags (unformat_input_t *input, va_list *args)
   int *a = va_arg (*args, int *);
   if (unformat (input, ":nonat"))
     *a |= CNAT_TRK_FLAG_NO_NAT;
+  if (unformat (input, ":drain"))
+    *a |= CNAT_TRK_FLAG_DRAIN;
   return 1;
 }
 
@@ -188,6 +190,7 @@ unformat_cnat_ep_tuple (unformat_input_t * input, va_list * args)
 {
   cnat_endpoint_tuple_t *a = va_arg (*args, cnat_endpoint_tuple_t *);
   int flgs = 0;
+  u32 weight = 1;
   clib_memset (a, 0, sizeof (*a));
   a->src_ep.ce_sw_if_index = INDEX_INVALID;
   a->dst_ep.ce_sw_if_index = INDEX_INVALID;
@@ -206,6 +209,12 @@ unformat_cnat_ep_tuple (unformat_input_t * input, va_list * args)
     a->ep_flags = flgs;
   else
     return 0;
+  if (unformat (input, "weight %u", &weight))
+    {
+      if (weight > 255)
+	return 0;
+    }
+  a->weight = weight ? (u8) weight : 1;
   return 1;
 }
 
@@ -325,6 +334,21 @@ cnat_lazy_init (void)
   cm->lazy_init_done = 1;
 }
 
+static int
+cnat_u32_is_prime (u32 n)
+{
+  if (n < 2)
+    return 0;
+  if (n == 2 || n == 3)
+    return 1;
+  if (n % 2 == 0 || n % 3 == 0)
+    return 0;
+  for (u32 i = 5; (u64) i * i <= n; i += 6)
+    if (n % i == 0 || n % (i + 2) == 0)
+      return 0;
+  return 1;
+}
+
 static clib_error_t *
 cnat_config (vlib_main_t * vm, unformat_input_t * input)
 {
@@ -399,6 +423,9 @@ cnat_config (vlib_main_t * vm, unformat_input_t * input)
 
   if (cm->scanner_max_time <= 0)
     return clib_error_return (0, "session-cleanup-max-time must be > 0");
+
+  if (!cnat_u32_is_prime (cm->maglev_len))
+    return clib_error_return (0, "cnat maglev-len %u must be prime >= 2", cm->maglev_len);
 
   if (session_max > CNAT_MAX_SESSIONS)
     return clib_error_return (0, "cnat session-max %u > %u", session_max, CNAT_MAX_SESSIONS);

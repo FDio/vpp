@@ -70,6 +70,8 @@ cnat_vip_feature_new_flow_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vl
   u32 ret_fib_index = (trk0->ct_ep[VLIB_RX].ce_fib_idx != INDEX_INVALID) ?
 			trk0->ct_ep[VLIB_RX].ce_fib_idx :
 			trk0->ct_fib_idx;
+  u8 use_lockless_sport = 0;
+  u8 drop_on_exhaustion = 0;
   index_t trk0_i = trk0 - cnat_ep_trk_pool;
 
   cnat_make_buffer_5tuple (b, af, &rw->tuple, 0 /* iph_offset */, 0 /* swap */);
@@ -84,20 +86,50 @@ cnat_vip_feature_new_flow_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vl
       /* We source NAT with the translation */
       do_snat = 1;
       ip46_address_copy (&rw->tuple.ip[VLIB_RX], &ip_addr_46 (&trk0->ct_ep[VLIB_RX].ce_ip));
-      if (ct->flags & CNAT_TR_FLAG_ALLOCATE_PORT)
+      rw->tuple.port[VLIB_RX] = trk0->ct_ep[VLIB_RX].ce_port ?
+				  clib_host_to_net_u16 (trk0->ct_ep[VLIB_RX].ce_port) :
+				  rw->tuple.port[VLIB_RX];
+      if (cspm->vip_policy != cspm->default_policy && (ct->flags & CNAT_TR_FLAG_ALLOCATE_PORT))
 	{
 	  rv = cspm->vip_policy (iproto, &rw->tuple.port[VLIB_RX]);
 	  if (CNAT_SOURCE_ERROR_USE_DEFAULT == rv)
-	    rv = cspm->default_policy (iproto, &rw->tuple.port[VLIB_RX]);
-	  if (rv)
+	    {
+	      use_lockless_sport = 1;
+	      drop_on_exhaustion = 1;
+	    }
+	  else if (rv)
 	    {
 	      if (CNAT_SOURCE_ERROR_EXHAUSTED_PORTS == rv)
 		vlib_node_increment_counter (vm, node->node_index, CNAT_ERROR_EXHAUSTED_PORTS, 1);
 	      rw->cts_dpoi_next_node = CNAT_NODE_VIP_NEXT_DROP;
 	      return (rw);
 	    }
-	  rw->cts_flags |=
-	    CNAT_TS_RW_FLAG_HAS_ALLOCATED_PORT | CNAT_TS_RW_FLAG_ALLOC_PORT_DEFAULT_FIB;
+	  else
+	    rw->cts_flags |=
+	      CNAT_TS_RW_FLAG_HAS_ALLOCATED_PORT | CNAT_TS_RW_FLAG_ALLOC_PORT_DEFAULT_FIB;
+	}
+      else if (trk0->ct_ep[VLIB_RX].ce_port != 0)
+	{
+	  /* Fixed non-zero src_ep port: with ALLOCATE_PORT, use it as initial
+	   * hint for lockless probing; without ALLOCATE_PORT, drop on
+	   * collision rather than overwriting an active return session. */
+	  if (ct->flags & CNAT_TR_FLAG_ALLOCATE_PORT)
+	    use_lockless_sport = 1;
+	  drop_on_exhaustion = 1;
+	}
+      else
+	{
+	  /* Lockless per-(snat_ip, backend, ret_fib) port selection via cnat_session_db
+	   * across the [1024..65535] port range. */
+	  use_lockless_sport = 1;
+	  drop_on_exhaustion = 1;
+	  if ((ct->flags & CNAT_TR_FLAG_ALLOCATE_PORT) &&
+	      clib_net_to_host_u16 (rw->tuple.port[VLIB_RX]) < 1024)
+	    {
+	      u16 hport = (u16) clib_xxhash (b->flow_id);
+	      u16 cand_port = 1024 + (hport % (65536 - 1024));
+	      rw->tuple.port[VLIB_RX] = clib_host_to_net_u16 (cand_port);
+	    }
 	}
     }
   (void) rv;
@@ -112,6 +144,8 @@ cnat_vip_feature_new_flow_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vl
   if (!(ct->flags & CNAT_TR_FLAG_NO_RETURN_SESSION))
     {
       cnat_timestamp_rewrite_t *rrw = NULL;
+      int sport_retries = 0, sport_failures = 0;
+
       rrw = &ts->cts_rewrites[CNAT_LOCATION_FIB + CNAT_IS_RETURN];
       ts->ts_rw_bm |= 1 << (CNAT_LOCATION_FIB + CNAT_IS_RETURN);
       rrw->rw_fib_index = ret_fib_index;
@@ -133,7 +167,28 @@ cnat_vip_feature_new_flow_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vl
       clib_atomic_add_fetch (&ts->ts_session_refcnt, 1);
       CLIB_MEMORY_STORE_BARRIER ();
 
-      cnat_rsession_create (rw, b->flow_id, ret_fib_index, 1 /* add client */, 0, 0, 0);
+      int rs_rv = cnat_rsession_create (rw, b->flow_id, ret_fib_index, 1 /* add client */,
+					use_lockless_sport ? &rw->tuple.port[VLIB_RX] : NULL,
+					&sport_retries, &sport_failures, drop_on_exhaustion);
+      if (PREDICT_FALSE (sport_retries > 0))
+	vlib_node_increment_counter (vm, node->node_index, CNAT_ERROR_RETRIES_PORTS, 1);
+      if (PREDICT_FALSE (sport_failures > 0))
+	vlib_node_increment_counter (vm, node->node_index, CNAT_ERROR_EXHAUSTED_PORTS, 1);
+      if (PREDICT_FALSE (rs_rv != 0))
+	{
+	  /* Port space exhausted or fixed port in use: drop new flow cleanly
+	   * instead of overwriting a live session */
+	  if (rw->cts_flags & CNAT_TS_RW_FLAG_HAS_ALLOCATED_PORT)
+	    {
+	      cnat_timestamp_rewrite_free (rw);
+	      rw->cts_flags &=
+		~(CNAT_TS_RW_FLAG_HAS_ALLOCATED_PORT | CNAT_TS_RW_FLAG_ALLOC_PORT_DEFAULT_FIB);
+	    }
+	  clib_atomic_sub_fetch (&ts->ts_session_refcnt, 1);
+	  ts->ts_rw_bm &= ~(1 << (CNAT_LOCATION_FIB + CNAT_IS_RETURN));
+	  rw->cts_dpoi_next_node = CNAT_NODE_VIP_NEXT_DROP;
+	  return (rw);
+	}
     }
 
   ts->ts_trk_index = trk0_i;
@@ -193,6 +248,18 @@ cnat_vip_node_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_buffer_t *b, 
 		{
 		  vnet_buffer2 (b)->session.state = CNAT_LOOKUP_IS_NEW;
 		  rw = cnat_vip_feature_new_flow_inline (vm, node, b, af, ts, cc, ct);
+		  if (PREDICT_FALSE (rw && rw->cts_dpoi_next_node == CNAT_NODE_VIP_NEXT_DROP))
+		    {
+		      ts->ts_rw_bm &= ~(1 << CNAT_LOCATION_FIB);
+		      if (INDEX_INVALID != ts->ts_fwd_cci)
+			{
+			  cnat_client_free_by_cci (ts->ts_fwd_cci, ts->ts_fwd_fib_index);
+			  ts->ts_fwd_cci = INDEX_INVALID;
+			}
+		      vnet_buffer2 (b)->session.state = CNAT_LOOKUP_IS_ERR;
+		      *next0 = CNAT_NODE_VIP_NEXT_DROP;
+		      rw = NULL;
+		    }
 		}
 	    }
 	}
