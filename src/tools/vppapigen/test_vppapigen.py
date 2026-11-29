@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from vppapigen import VPPAPI, Option, ParseError, Union, foldup_crcs, global_types
@@ -32,6 +34,30 @@ class TestDependencies(unittest.TestCase):
             with open(dependency_file, encoding="utf8") as f:
                 expected = f"output.h: \\\n {input_file}\n"
                 self.assertEqual(f.read(), expected)
+
+    def test_imports_of_imports(self):
+        files = {
+            "a.api": 'import "b.api"; autoreply define a { vl_api_c_t c; };',
+            "b.api": 'import "c.api";',
+            "c.api": "typedef c { u32 x; };",
+        }
+        with tempfile.TemporaryDirectory() as tmpdir:
+            for name, text in files.items():
+                with open(os.path.join(tmpdir, name), "w", encoding="utf8") as f:
+                    f.write(text)
+            dependency_file = os.path.join(tmpdir, "a.d")
+            subprocess.run(
+                [sys.executable, vppapigen.__file__, "--includedir", tmpdir]
+                + ["--input", os.path.join(tmpdir, "a.api"), "--outputdir", tmpdir]
+                + ["--output", os.path.join(tmpdir, "a.h"), "C"]
+                + ["-MF", dependency_file],
+                check=True,
+            )
+
+            with open(dependency_file, encoding="utf8") as f:
+                dependencies = f.read()
+            for name in files:
+                self.assertIn(os.path.join(tmpdir, name), dependencies)
 
 
 class TestUnion(unittest.TestCase):

@@ -1384,7 +1384,9 @@ def run_vppapigen(
         s["imported"] = parser.process(imports)
 
     if dependency_file and isinstance(output, TextIOWrapper):
-        write_dependencies(output.name, dependency_file[0], input_file, s["Import"])
+        # all the files which are imported, also by the imported ones
+        imports = list(seen_imports.values())
+        write_dependencies(output.name, dependency_file[0], input_file, imports)
 
     # Add msg_id field
     s["Define"] = add_msg_id(s["Define"])
