@@ -54,12 +54,15 @@ cnat_timestamp_get_if_exists (u32 index)
   u32 pidx = index >> log2_pool_sz;
   cnat_timestamp_t *ts = 0;
 
+  if (PREDICT_FALSE (pidx >= ctm->pool_max))
+    return 0;
   index = index & ((1 << log2_pool_sz) - 1);
 
-  clib_rwlock_reader_lock (&ctm->ts_lock);
-  if (!pool_is_free_index (vec_elt (ctm->ts_pools, pidx), index))
-    ts = pool_elt_at_index (vec_elt (ctm->ts_pools, pidx), index);
-  clib_rwlock_reader_unlock (&ctm->ts_lock);
+  clib_spinlock_lock (&ctm->ts_lock);
+  cnat_timestamp_t *pool = __atomic_load_n (&vec_elt (ctm->ts_pools, pidx), __ATOMIC_ACQUIRE);
+  if (pool && !pool_is_free_index (pool, index))
+    ts = pool_elt_at_index (pool, index);
+  clib_spinlock_unlock (&ctm->ts_lock);
 
   return ts;
 }
@@ -70,15 +73,14 @@ cnat_timestamp_get (u32 index)
   cnat_timestamp_mpool_t *ctm = &cnat_timestamps;
   u32 log2_pool_sz = ctm->log2_pool_sz;
   u32 pidx = index >> log2_pool_sz;
-  cnat_timestamp_t *ts;
 
   index = index & ((1 << log2_pool_sz) - 1);
 
-  clib_rwlock_reader_lock (&ctm->ts_lock);
-  ts = pool_elt_at_index (vec_elt (ctm->ts_pools, pidx), index);
-  clib_rwlock_reader_unlock (&ctm->ts_lock);
-
-  return ts;
+  /* ts_pools is preallocated to pool_max at init and each pool slot at pidx is
+   * published with store-release in cnat_timestamp_alloc before any bihash
+   * entry references it, so hot-path timestamp reads require zero locks. */
+  cnat_timestamp_t *pool = __atomic_load_n (&vec_elt (ctm->ts_pools, pidx), __ATOMIC_ACQUIRE);
+  return pool_elt_at_index (pool, index);
 }
 
 always_inline index_t
@@ -92,7 +94,7 @@ cnat_timestamp_alloc (u32 fib_index, bool is_v6)
   u32 index;
   u32 pidx;
 
-  clib_rwlock_writer_lock (&ctm->ts_lock);
+  clib_spinlock_lock (&ctm->ts_lock);
   if (is_v6)
     {
       if (PREDICT_FALSE (fib_index >= vec_len (ctm->sessions_per_vrf_ip6)))
@@ -110,18 +112,16 @@ cnat_timestamp_alloc (u32 fib_index, bool is_v6)
     goto err;
 
   pidx = clib_bitmap_first_set (ctm->ts_free);
-  if (PREDICT_FALSE (pidx >= vec_len (ctm->ts_pools)))
-    {
-      pidx = vec_len (ctm->ts_pools);
-      if (pidx >= ctm->pool_max)
-	goto err; /* too many sessions... */
-      /* add a new pool */
-      vec_validate (ctm->ts_pools, pidx);
-      pool_init_fixed (vec_elt (ctm->ts_pools, pidx), pool_sz);
-      ctm->ts_free = clib_bitmap_set (ctm->ts_free, pidx, 1);
-    }
+  if (PREDICT_FALSE (pidx >= ctm->pool_max))
+    goto err; /* too many sessions... */
 
   pool = vec_elt (ctm->ts_pools, pidx);
+  if (PREDICT_FALSE (!pool))
+    {
+      pool_init_fixed (pool, pool_sz);
+      __atomic_store_n (&vec_elt (ctm->ts_pools, pidx), pool, __ATOMIC_RELEASE);
+    }
+
   pool_get (pool, ts);
   index = ts - pool;
 
@@ -130,7 +130,7 @@ cnat_timestamp_alloc (u32 fib_index, bool is_v6)
 
   vec_elt (sessions_per_vrf, fib_index)--;
 
-  clib_rwlock_writer_unlock (&ctm->ts_lock);
+  clib_spinlock_unlock (&ctm->ts_lock);
 
   clib_memset_u8 (ts, 0, sizeof (*ts));
   /* (u16)~0 means "do not override next node"; 0 means drop
@@ -146,7 +146,7 @@ cnat_timestamp_alloc (u32 fib_index, bool is_v6)
   return index + (pidx << log2_pool_sz);
 
 err:
-  clib_rwlock_writer_unlock (&ctm->ts_lock);
+  clib_spinlock_unlock (&ctm->ts_lock);
   return INDEX_INVALID;
 }
 
@@ -161,12 +161,12 @@ cnat_timestamp_destroy (u32 index, bool is_v6)
 
   index = index & ((1 << log2_pool_sz) - 1);
 
-  clib_rwlock_writer_lock (&ctm->ts_lock);
+  clib_spinlock_lock (&ctm->ts_lock);
   pool = vec_elt (ctm->ts_pools, pidx);
   ts = pool_elt_at_index (pool, index);
   pool_put (pool, ts);
   ctm->ts_free = clib_bitmap_set (ctm->ts_free, pidx, 1);
-  clib_rwlock_writer_unlock (&ctm->ts_lock);
+  clib_spinlock_unlock (&ctm->ts_lock);
 }
 
 always_inline index_t

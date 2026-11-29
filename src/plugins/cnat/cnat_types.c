@@ -221,8 +221,10 @@ init_session_per_vrf_v4 (ip4_main_t *im, uword opaque, u32 sw_if_index, u32 new_
 			 u32 old_fib_index)
 {
   cnat_timestamp_mpool_t *ctm = &cnat_timestamps;
+  clib_spinlock_lock (&ctm->ts_lock);
   vec_validate_init_empty_aligned (ctm->sessions_per_vrf_ip4, new_fib_index,
 				   ctm->max_sessions_per_vrf, CLIB_CACHE_LINE_BYTES);
+  clib_spinlock_unlock (&ctm->ts_lock);
 }
 
 static void
@@ -230,8 +232,10 @@ init_session_per_vrf_v6 (ip6_main_t *im, uword opaque, u32 sw_if_index, u32 new_
 			 u32 old_fib_index)
 {
   cnat_timestamp_mpool_t *ctm = &cnat_timestamps;
+  clib_spinlock_lock (&ctm->ts_lock);
   vec_validate_init_empty_aligned (ctm->sessions_per_vrf_ip6, new_fib_index,
 				   ctm->max_sessions_per_vrf, CLIB_CACHE_LINE_BYTES);
+  clib_spinlock_unlock (&ctm->ts_lock);
 }
 
 void
@@ -243,6 +247,17 @@ cnat_lazy_init (void)
   if (cm->lazy_init_done)
     return;
 
+  if (!ctm->ts_lock)
+    clib_spinlock_init (&ctm->ts_lock);
+
+  if (ctm->pool_max > 0 && vec_len (ctm->ts_pools) < ctm->pool_max)
+    {
+      vec_validate (ctm->ts_pools, ctm->pool_max - 1);
+      clib_bitmap_alloc (ctm->ts_free, ctm->pool_max);
+      for (u32 i = 0; i < ctm->pool_max; i++)
+	ctm->ts_free = clib_bitmap_set (ctm->ts_free, i, 1);
+    }
+
   ip4_table_bind_callback_t cb4 = {
     .function = init_session_per_vrf_v4,
   };
@@ -253,7 +268,13 @@ cnat_lazy_init (void)
   };
   vec_add1 (ip6_main.table_bind_callbacks, cb6);
 
-  clib_rwlock_init (&ctm->ts_lock);
+  if (vec_len (ip4_main.fibs) > 0)
+    vec_validate_init_empty_aligned (ctm->sessions_per_vrf_ip4, vec_len (ip4_main.fibs) - 1,
+				     ctm->max_sessions_per_vrf, CLIB_CACHE_LINE_BYTES);
+  if (vec_len (ip6_main.fibs) > 0)
+    vec_validate_init_empty_aligned (ctm->sessions_per_vrf_ip6, vec_len (ip6_main.fibs) - 1,
+				     ctm->max_sessions_per_vrf, CLIB_CACHE_LINE_BYTES);
+
   cnat_ep_trk_t *eptrk;
   /* Reserve index 0 as CNAT_EP_TRK_INVALID_INDEX, mirroring the timestamp
    * pool convention. cnat_load_balance returns 0 on miss, callers check
@@ -286,6 +307,7 @@ cnat_config (vlib_main_t * vm, unformat_input_t * input)
   cm->snat_hash_buckets = CNAT_DEFAULT_SNAT_BUCKETS;
   cm->snat_if_map_length = CNAT_DEFAULT_SNAT_IF_MAP_LEN;
   cm->scanner_timeout = CNAT_DEFAULT_SCANNER_TIMEOUT;
+  cm->scanner_max_time = CNAT_DEFAULT_SCANNER_MAX_TIME;
   cm->session_max_age = CNAT_DEFAULT_SESSION_MAX_AGE;
   cm->tcp_max_age = CNAT_DEFAULT_TCP_MAX_AGE;
   cm->session_max_port_retries = CNAT_DEFAULT_SESSION_MAX_PORT_RETRIES;
@@ -316,6 +338,8 @@ cnat_config (vlib_main_t * vm, unformat_input_t * input)
       else if (unformat (input, "session-cleanup-timeout %f",
 			 &cm->scanner_timeout))
 	;
+      else if (unformat (input, "session-cleanup-max-time %f", &cm->scanner_max_time))
+	;
       else if (unformat (input, "scanner off"))
 	cm->default_scanner_state = CNAT_SCANNER_OFF;
       else if (unformat (input, "scanner on"))
@@ -338,6 +362,9 @@ cnat_config (vlib_main_t * vm, unformat_input_t * input)
 	return clib_error_return (0, "unknown input '%U'",
 				  format_unformat_error, input);
     }
+
+  if (cm->scanner_max_time <= 0)
+    return clib_error_return (0, "session-cleanup-max-time must be > 0");
 
   if (session_max > CNAT_MAX_SESSIONS)
     return clib_error_return (0, "cnat session-max %u > %u", session_max, CNAT_MAX_SESSIONS);

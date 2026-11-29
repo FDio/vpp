@@ -292,10 +292,10 @@ cnat_session_free__ (cnat_session_t *session)
    * the forward and return sessions are reaped by the scanner. */
   if (!(session->value.cs_flags & CNAT_SESSION_IS_RETURN))
     {
-      clib_rwlock_writer_lock (&ctm->ts_lock);
+      clib_spinlock_lock (&ctm->ts_lock);
       int *sessions_per_vrf = is_v6 ? ctm->sessions_per_vrf_ip6 : ctm->sessions_per_vrf_ip4;
       vec_elt (sessions_per_vrf, session->key.fib_index)++;
-      clib_rwlock_writer_unlock (&ctm->ts_lock);
+      clib_spinlock_unlock (&ctm->ts_lock);
     }
   cnat_timestamp_free (session->value.cs_session_index, is_v6);
 }
@@ -464,10 +464,11 @@ cnat_session_scan (vlib_main_t *vm, f64 start_time, int i)
   if (!h->instantiated)
     goto out;
 
+  int start_i = i;
   for ( /* caller saves starting point */ ; i < h->nbuckets; i++)
     {
-      /* allow no more than 100us without a pause */
-      if ((vlib_time_now (vm) - start_time) > 10e-5)
+      /* Limit scanner work per wakeup so cleanup remains cooperative. */
+      if (i > start_i && (vlib_time_now (vm) - start_time) > cnat_main.scanner_max_time)
 	goto out;
 
       if (i < (h->nbuckets - 3))
@@ -528,11 +529,22 @@ out:
 static void
 cnat_sessions_collect_total_fn (vlib_stats_collector_data_t *d)
 {
-  const cnat_timestamp_mpool_t *ctm = &cnat_timestamps;
+  cnat_timestamp_mpool_t *ctm = &cnat_timestamps;
   u32 total = 0;
   int i;
+  if (PREDICT_FALSE (!ctm->ts_lock))
+    {
+      d->entry->value = 0;
+      return;
+    }
+  clib_spinlock_lock (&ctm->ts_lock);
   vec_foreach_index (i, ctm->ts_pools)
-    total += pool_elts (vec_elt (ctm->ts_pools, i));
+    {
+      cnat_timestamp_t *p = vec_elt (ctm->ts_pools, i);
+      if (p)
+	total += pool_elts (p);
+    }
+  clib_spinlock_unlock (&ctm->ts_lock);
   d->entry->value = total;
 }
 
@@ -540,6 +552,17 @@ static clib_error_t *
 cnat_session_init (vlib_main_t * vm)
 {
   cnat_timestamp_mpool_t *ctm = &cnat_timestamps;
+
+  if (!ctm->ts_lock)
+    clib_spinlock_init (&ctm->ts_lock);
+
+  if (ctm->pool_max > 0 && vec_len (ctm->ts_pools) < ctm->pool_max)
+    {
+      vec_validate (ctm->ts_pools, ctm->pool_max - 1);
+      clib_bitmap_alloc (ctm->ts_free, ctm->pool_max);
+      for (u32 i = 0; i < ctm->pool_max; i++)
+	ctm->ts_free = clib_bitmap_set (ctm->ts_free, i, 1);
+    }
 
   /* 2 sessions per ts, 60% load */
   u32 session_max = 2.4 * (ctm->pool_max << ctm->log2_pool_sz);
@@ -586,6 +609,8 @@ cnat_timestamp_show (vlib_main_t * vm,
   vec_foreach_index (i, ctm->ts_pools)
     {
       cnat_timestamp_t *ts_pool = vec_elt (ctm->ts_pools, i);
+      if (!ts_pool)
+	continue;
       cnt = pool_elts (ts_pool);
       ts_cnt += cnt;
       vlib_cli_output (vm, "-- Pool %d [%d/%wd]", i, cnt, pool_max_len (ts_pool));
