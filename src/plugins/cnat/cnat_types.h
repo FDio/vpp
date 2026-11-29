@@ -82,6 +82,14 @@ typedef enum cnat_trk_flag_t_
   CNAT_TRK_FLAG_TEST_DISABLED = (1 << 7),
 } cnat_trk_flag_t;
 
+typedef enum cnat_metrics_flags_t_
+{
+  CNAT_METRICS_NONE = 0,
+  CNAT_METRICS_TRANSLATION = (1 << 0),
+  CNAT_METRICS_BACKEND = (1 << 1),
+  CNAT_METRICS_ALL = (CNAT_METRICS_TRANSLATION | CNAT_METRICS_BACKEND),
+} cnat_metrics_flags_t;
+
 typedef enum
 {
   /* Endpoint addr has been resolved */
@@ -255,6 +263,11 @@ typedef struct cnat_timestamp_t_
   index_t ts_fwd_cci;
   u32 ts_fwd_fib_index;
 
+  /* translation index & generation guards for accurate VIP/backend accounting */
+  index_t ts_cti;
+  u32 ts_ct_gen;
+  u32 ts_trk_gen;
+
   /* expire after N seconds */
   u16 lifetime;
 
@@ -262,6 +275,7 @@ typedef struct cnat_timestamp_t_
   u8 ts_session_refcnt;
 
   u8 ts_rw_bm;
+  u8 ts_metrics_counted;
   cnat_timestamp_rewrite_t cts_rewrites[VLIB_N_DIR * CNAT_N_LOCATIONS];
 
 } cnat_timestamp_t;
@@ -370,6 +384,8 @@ typedef struct cnat_main_
    * Set on first cnat_sw_interface_enable_disable.*/
   u8 feature_hook_init_done;
 
+  /* Bitmask of enabled dataplane metrics (cnat_metrics_flags_t) */
+  u8 metrics_flags;
 } cnat_main_t;
 
 cnat_main_t *cnat_get_main ();

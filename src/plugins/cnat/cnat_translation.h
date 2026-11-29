@@ -11,9 +11,23 @@
 #include <vppinfra/bihash_8_8.h>
 
 /**
- * Counters for each translation
+ * Counters and generation guards for each translation and backend tracker
  */
 extern vlib_combined_counter_main_t cnat_translation_counters;
+extern vlib_combined_counter_main_t cnat_translation_tx_counters;
+extern vlib_simple_counter_main_t cnat_translation_sessions_created;
+extern vlib_simple_counter_main_t cnat_translation_sessions_freed;
+extern vlib_simple_counter_main_t cnat_translation_drops_no_backends;
+extern vlib_simple_counter_main_t cnat_translation_drops_port_exhausted;
+extern vlib_simple_counter_main_t cnat_translation_drops_session_oom;
+
+extern vlib_combined_counter_main_t cnat_backend_rx_counters;
+extern vlib_combined_counter_main_t cnat_backend_tx_counters;
+extern vlib_simple_counter_main_t cnat_backend_sessions_created;
+extern vlib_simple_counter_main_t cnat_backend_sessions_freed;
+
+extern u32 *cnat_translation_gen_vec;
+extern u32 *cnat_ep_trk_gen_vec;
 
 typedef enum cnat_translation_flag_t_
 {
@@ -242,5 +256,57 @@ cnat_find_translation (index_t cci, u16 port, ip_protocol_t proto)
     return (pool_elt_at_index (cnat_translation_pool, bvalue.value));
 
   return (NULL);
+}
+
+static_always_inline void
+cnat_session_bind_metrics (cnat_timestamp_t *ts, index_t cti, index_t trki, u32 thread_index,
+			   const u8 metrics_flags)
+{
+  ts->ts_cti = cti;
+  ts->ts_ct_gen = cnat_translation_gen_vec[cti];
+  ts->ts_trk_index = trki;
+  ts->ts_trk_gen = (trki != CNAT_EP_TRK_INVALID_INDEX) ? cnat_ep_trk_gen_vec[trki] : 0;
+
+  if (metrics_flags & CNAT_METRICS_TRANSLATION)
+    {
+      ts->ts_metrics_counted |= CNAT_METRICS_TRANSLATION;
+      vlib_increment_simple_counter (&cnat_translation_sessions_created, thread_index, cti, 1);
+    }
+  if ((metrics_flags & CNAT_METRICS_BACKEND) && trki != CNAT_EP_TRK_INVALID_INDEX)
+    {
+      ts->ts_metrics_counted |= CNAT_METRICS_BACKEND;
+      vlib_increment_simple_counter (&cnat_backend_sessions_created, thread_index, trki, 1);
+    }
+}
+
+static_always_inline void
+cnat_account_vip_pkt (vlib_main_t *vm, const cnat_timestamp_t *ts, uword l3_bytes, bool is_return,
+		      const u8 metrics_flags)
+{
+  if (0 == metrics_flags)
+    return;
+
+  u32 thread_index = vm->thread_index;
+  if (metrics_flags & CNAT_METRICS_TRANSLATION)
+    {
+      index_t cti = ts->ts_cti;
+      if (PREDICT_TRUE (cti != INDEX_INVALID && cnat_translation_gen_vec[cti] == ts->ts_ct_gen))
+	{
+	  vlib_increment_combined_counter (is_return ? &cnat_translation_tx_counters :
+						       &cnat_translation_counters,
+					   thread_index, cti, 1, l3_bytes);
+	}
+    }
+  if (metrics_flags & CNAT_METRICS_BACKEND)
+    {
+      index_t trki = ts->ts_trk_index;
+      if (PREDICT_TRUE (trki != CNAT_EP_TRK_INVALID_INDEX &&
+			cnat_ep_trk_gen_vec[trki] == ts->ts_trk_gen))
+	{
+	  vlib_increment_combined_counter (is_return ? &cnat_backend_tx_counters :
+						       &cnat_backend_rx_counters,
+					   thread_index, trki, 1, l3_bytes);
+	}
+    }
 }
 #endif

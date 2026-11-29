@@ -26,7 +26,6 @@ static_always_inline cnat_timestamp_rewrite_t *
 cnat_input_feature_new_flow_inline (vlib_main_t *vm, vlib_buffer_t *b, ip_address_family_t af,
 				    cnat_timestamp_t *ts)
 {
-  vlib_combined_counter_main_t *cntm = &cnat_translation_counters;
   cnat_main_t *cm = &cnat_main;
   const cnat_translation_t *ct = NULL;
   cnat_timestamp_rewrite_t *rw = NULL;
@@ -65,8 +64,9 @@ cnat_input_feature_new_flow_inline (vlib_main_t *vm, vlib_buffer_t *b, ip_addres
     return NULL;
 
   cti = ct - cnat_translation_pool;
-  vlib_increment_combined_counter (cntm, vm->thread_index, cti, 1,
-				   vlib_buffer_length_in_chain (vm, b));
+  if (!(cm->metrics_flags & CNAT_METRICS_TRANSLATION))
+    vlib_increment_combined_counter (&cnat_translation_counters, vm->thread_index, cti, 1,
+				     vlib_buffer_length_in_chain (vm, b));
 
   /* add the rewrite object */
   rw = &ts->cts_rewrites[CNAT_LOCATION_INPUT];
@@ -85,9 +85,15 @@ cnat_input_feature_new_flow_inline (vlib_main_t *vm, vlib_buffer_t *b, ip_addres
   if (PREDICT_FALSE (!trk0))
     {
       /* Load balance is empty or not resolved, drop  */
+      if (cm->metrics_flags & CNAT_METRICS_TRANSLATION)
+	vlib_increment_simple_counter (&cnat_translation_drops_no_backends, vm->thread_index, cti,
+				       1);
       rw->cts_dpoi_next_node = IP_LOOKUP_NEXT_DROP;
       return (rw);
     }
+  /* Feature-arc DNAT puts the reverse rewrite in ip4/6-output (after L2
+   * rewrite), which cannot redirect packets across VRFs. Cross-VRF VIPs
+   * must use FIB DPO mode (ip4/6-cnat-tx + ip4/6-cnat-return). */
   if (PREDICT_FALSE (trk0->ct_fib_idx != fwd_fib_index &&
 		     !(ct->flags & CNAT_TR_FLAG_NO_RETURN_SESSION)))
     {
@@ -102,7 +108,7 @@ cnat_input_feature_new_flow_inline (vlib_main_t *vm, vlib_buffer_t *b, ip_addres
 			      clib_host_to_net_u16 (trk0->ct_ep[VLIB_TX].ce_port) :
 			      rw->tuple.port[VLIB_TX];
 
-  ts->ts_trk_index = trk0_i;
+  cnat_session_bind_metrics (ts, cti, trk0_i, vm->thread_index, cm->metrics_flags);
   if (!(trk0->ct_flags & CNAT_TRK_FLAG_NO_NAT) && trk0->ct_fib_idx != fwd_fib_index)
     cnat_rw_set_tx_fib_index (rw, trk0->ct_fib_idx);
   if (trk0->ct_flags & CNAT_TRK_FLAG_NO_NAT)
@@ -149,10 +155,18 @@ cnat_dnat_input_slow_path (vlib_main_t *vm, vlib_buffer_t *b, ip_address_family_
 			   cnat_timestamp_t *ts)
 {
   cnat_main_t *cm = &cnat_main;
-  cnat_input_feature_new_flow_inline (vm, b, af, ts);
+  cnat_timestamp_rewrite_t *rw = cnat_input_feature_new_flow_inline (vm, b, af, ts);
   if (ts->ts_rw_bm & (1 << CNAT_LOCATION_INPUT))
-    cnat_translation (b, af, &ts->cts_rewrites[CNAT_LOCATION_INPUT], &ts->lifetime, cm->tcp_max_age,
-		      0);
+    {
+      cnat_translation (b, af, &ts->cts_rewrites[CNAT_LOCATION_INPUT], &ts->lifetime,
+			cm->tcp_max_age, 0);
+      if (cm->metrics_flags && rw && rw->cts_dpoi_next_node != IP_LOOKUP_NEXT_DROP &&
+	  ts->ts_cti != INDEX_INVALID)
+	{
+	  cnat_account_vip_pkt (vm, ts, vlib_buffer_length_in_chain (vm, b), false /* is_return */,
+				cm->metrics_flags);
+	}
+    }
 }
 
 always_inline cnat_timestamp_rewrite_t *
@@ -165,14 +179,29 @@ cnat_input_feature_svc_chain (vlib_main_t *vm, cnat_main_t *cm, vlib_buffer_t *b
     {
       rw = &ts->cts_rewrites[CNAT_LOCATION_INPUT];
       if (ts->ts_rw_bm & (1 << CNAT_LOCATION_INPUT))
-	cnat_translation (b, af, rw, &ts->lifetime, cm->tcp_max_age, 0);
+	{
+	  cnat_translation (b, af, rw, &ts->lifetime, cm->tcp_max_age, 0);
+	  if (cm->metrics_flags && rw->cts_dpoi_next_node != IP_LOOKUP_NEXT_DROP &&
+	      ts->ts_cti != INDEX_INVALID)
+	    {
+	      cnat_account_vip_pkt (vm, ts, vlib_buffer_length_in_chain (vm, b),
+				    false /* is_return */, cm->metrics_flags);
+	    }
+	}
       return rw;
     }
   if (vnet_buffer2 (b)->session.state == CNAT_LOOKUP_IS_RETURN)
     {
       rw = &ts->cts_rewrites[CNAT_IS_RETURN + CNAT_LOCATION_INPUT];
       if (ts->ts_rw_bm & (1 << (CNAT_IS_RETURN + CNAT_LOCATION_INPUT)))
-	cnat_translation (b, af, rw, &ts->lifetime, cm->tcp_max_age, 0);
+	{
+	  cnat_translation (b, af, rw, &ts->lifetime, cm->tcp_max_age, 0);
+	  if (cm->metrics_flags && ts->ts_cti != INDEX_INVALID)
+	    {
+	      cnat_account_vip_pkt (vm, ts, vlib_buffer_length_in_chain (vm, b),
+				    true /* is_return */, cm->metrics_flags);
+	    }
+	}
       return rw;
     }
   if (vnet_buffer2 (b)->session.state == CNAT_LOOKUP_IS_NEW)
@@ -495,7 +524,15 @@ cnat_output_feature_svc_chain (vlib_main_t *vm, cnat_main_t *cm, vlib_buffer_t *
     {
       rw = &ts->cts_rewrites[CNAT_IS_RETURN + CNAT_LOCATION_OUTPUT];
       if (ts->ts_rw_bm & (1 << (CNAT_IS_RETURN + CNAT_LOCATION_OUTPUT)))
-	cnat_translation (b, af, rw, &ts->lifetime, cm->tcp_max_age, iph_offset);
+	{
+	  cnat_translation (b, af, rw, &ts->lifetime, cm->tcp_max_age, iph_offset);
+	  if (cm->metrics_flags && ts->ts_cti != INDEX_INVALID)
+	    {
+	      uword tot_len = vlib_buffer_length_in_chain (vm, b);
+	      uword l3_bytes = (tot_len > iph_offset) ? (tot_len - iph_offset) : 0;
+	      cnat_account_vip_pkt (vm, ts, l3_bytes, true /* is_return */, cm->metrics_flags);
+	    }
+	}
       return rw;
     }
   if (vnet_buffer2 (b)->session.state == CNAT_LOOKUP_IS_NEW)

@@ -28,6 +28,93 @@ vlib_combined_counter_main_t cnat_translation_counters = {
   .stat_segment_name = "/net/cnat-translation",
 };
 
+vlib_combined_counter_main_t cnat_translation_tx_counters = {
+  .name = "cnat-translation-tx",
+  .stat_segment_name = "/net/cnat-translation-tx",
+};
+
+vlib_simple_counter_main_t cnat_translation_sessions_created = {
+  .name = "cnat-translation-sessions-created",
+  .stat_segment_name = "/net/cnat-translation-sessions-created",
+};
+
+vlib_simple_counter_main_t cnat_translation_sessions_freed = {
+  .name = "cnat-translation-sessions-freed",
+  .stat_segment_name = "/net/cnat-translation-sessions-freed",
+};
+
+vlib_simple_counter_main_t cnat_translation_drops_no_backends = {
+  .name = "cnat-translation-drops-no-backends",
+  .stat_segment_name = "/net/cnat-translation-drops-no-backends",
+};
+
+vlib_simple_counter_main_t cnat_translation_drops_port_exhausted = {
+  .name = "cnat-translation-drops-port-exhausted",
+  .stat_segment_name = "/net/cnat-translation-drops-port-exhausted",
+};
+
+vlib_simple_counter_main_t cnat_translation_drops_session_oom = {
+  .name = "cnat-translation-drops-session-oom",
+  .stat_segment_name = "/net/cnat-translation-drops-session-oom",
+};
+
+vlib_combined_counter_main_t cnat_backend_rx_counters = {
+  .name = "cnat-backend-rx",
+  .stat_segment_name = "/net/cnat-backend-rx",
+};
+
+vlib_combined_counter_main_t cnat_backend_tx_counters = {
+  .name = "cnat-backend-tx",
+  .stat_segment_name = "/net/cnat-backend-tx",
+};
+
+vlib_simple_counter_main_t cnat_backend_sessions_created = {
+  .name = "cnat-backend-sessions-created",
+  .stat_segment_name = "/net/cnat-backend-sessions-created",
+};
+
+vlib_simple_counter_main_t cnat_backend_sessions_freed = {
+  .name = "cnat-backend-sessions-freed",
+  .stat_segment_name = "/net/cnat-backend-sessions-freed",
+};
+
+u32 *cnat_translation_gen_vec;
+u32 *cnat_ep_trk_gen_vec;
+
+static void
+cnat_validate_zero_translation_counters (index_t cti)
+{
+  vec_validate (cnat_translation_gen_vec, cti);
+  vlib_validate_combined_counter (&cnat_translation_counters, cti);
+  vlib_zero_combined_counter (&cnat_translation_counters, cti);
+  vlib_validate_combined_counter (&cnat_translation_tx_counters, cti);
+  vlib_zero_combined_counter (&cnat_translation_tx_counters, cti);
+  vlib_validate_simple_counter (&cnat_translation_sessions_created, cti);
+  vlib_zero_simple_counter (&cnat_translation_sessions_created, cti);
+  vlib_validate_simple_counter (&cnat_translation_sessions_freed, cti);
+  vlib_zero_simple_counter (&cnat_translation_sessions_freed, cti);
+  vlib_validate_simple_counter (&cnat_translation_drops_no_backends, cti);
+  vlib_zero_simple_counter (&cnat_translation_drops_no_backends, cti);
+  vlib_validate_simple_counter (&cnat_translation_drops_port_exhausted, cti);
+  vlib_zero_simple_counter (&cnat_translation_drops_port_exhausted, cti);
+  vlib_validate_simple_counter (&cnat_translation_drops_session_oom, cti);
+  vlib_zero_simple_counter (&cnat_translation_drops_session_oom, cti);
+}
+
+static void
+cnat_validate_zero_backend_counters (index_t trk_i)
+{
+  vec_validate (cnat_ep_trk_gen_vec, trk_i);
+  vlib_validate_combined_counter (&cnat_backend_rx_counters, trk_i);
+  vlib_zero_combined_counter (&cnat_backend_rx_counters, trk_i);
+  vlib_validate_combined_counter (&cnat_backend_tx_counters, trk_i);
+  vlib_zero_combined_counter (&cnat_backend_tx_counters, trk_i);
+  vlib_validate_simple_counter (&cnat_backend_sessions_created, trk_i);
+  vlib_zero_simple_counter (&cnat_backend_sessions_created, trk_i);
+  vlib_validate_simple_counter (&cnat_backend_sessions_freed, trk_i);
+  vlib_zero_simple_counter (&cnat_backend_sessions_freed, trk_i);
+}
+
 void
 cnat_translation_watch_addr (index_t cti, u64 opaque, cnat_endpoint_t * ep,
 			     cnat_addr_resol_type_t type)
@@ -349,12 +436,17 @@ cnat_translation_delete (u32 id, u32 fib_index)
 
   ct = pool_elt_at_index (cnat_translation_pool, id);
 
+  if (id < vec_len (cnat_translation_gen_vec))
+    cnat_translation_gen_vec[id]++;
+
   dpo_reset (&ct->ct_lb);
 
   vec_foreach (trk_index, ct->ct_paths_indexes)
     {
       trk = &cnat_ep_trk_pool[*trk_index];
 
+      if (*trk_index < vec_len (cnat_ep_trk_gen_vec))
+	cnat_ep_trk_gen_vec[*trk_index]++;
       cnat_tracker_release (trk);
       cnat_tracker_unlock_fibs (trk);
       trk->ct_flags |= CNAT_TRK_MARKED_FOR_DELETE;
@@ -429,8 +521,7 @@ cnat_translation_update (cnat_endpoint_t *vip, ip_protocol_t proto,
       ct->ct_in_db = 1;
       cnat_client_translation_added (cci);
 
-      vlib_validate_combined_counter (&cnat_translation_counters, ct->ct_index);
-      vlib_zero_combined_counter (&cnat_translation_counters, ct->ct_index);
+      cnat_validate_zero_translation_counters (ct->ct_index);
     }
   else
     {
@@ -489,6 +580,8 @@ cnat_translation_update (cnat_endpoint_t *vip, ip_protocol_t proto,
       if (found_at < 0)
 	{
 	  /* removed backend: release tracker and mark for deferred deletion */
+	  if (*trk_index < vec_len (cnat_ep_trk_gen_vec))
+	    cnat_ep_trk_gen_vec[*trk_index]++;
 	  cnat_tracker_release (trk);
 	  cnat_tracker_unlock_fibs (trk);
 	  trk->ct_flags |= CNAT_TRK_MARKED_FOR_DELETE;
@@ -529,6 +622,8 @@ cnat_translation_update (cnat_endpoint_t *vip, ip_protocol_t proto,
 	ip_address_family_to_fib_proto (ip_addr_version (&path->dst_ep.ce_ip));
       cnat_ep_trk_t *trk;
       pool_get_zero (cnat_ep_trk_pool, trk);
+      index_t trk_i = trk - cnat_ep_trk_pool;
+      cnat_validate_zero_backend_counters (trk_i);
       clib_memcpy (&trk->ct_ep[VLIB_TX], &path->dst_ep, sizeof (trk->ct_ep[VLIB_TX]));
       clib_memcpy (&trk->ct_ep[VLIB_RX], &path->src_ep, sizeof (trk->ct_ep[VLIB_RX]));
       trk->ct_flags =

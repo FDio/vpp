@@ -19,7 +19,7 @@
     used to control the ABF plugin
 */
 
-option version = "1.1.0";
+option version = "1.2.0";
 import "vnet/ip/ip_types.api";
 import "vnet/fib/fib_types.api";
 import "vnet/interface_types.api";
@@ -38,8 +38,17 @@ enum cnat_endpoint_tuple_flags:u8
   /* Dont translate said endpoint tuple but
    * still forward */
   CNAT_EPT_NO_NAT = 2,
+  /* Endpoint is active and resolved in FIB (output flag in v2 dump) */
+  CNAT_EPT_ACTIVE = 4,
   /* Drain existing sessions without scheduling new flows */
   CNAT_EPT_DRAIN = 16,
+};
+
+enum cnat_metrics_flags:u8
+{
+  CNAT_METRICS_F_NONE = 0,
+  CNAT_METRICS_F_TRANSLATION = 1,
+  CNAT_METRICS_F_BACKEND = 2,
 };
 
 
@@ -142,6 +151,7 @@ typedef cnat_endpoint_tuple_v2
 {
   vl_api_cnat_endpoint_v2_t dst_ep;
   vl_api_cnat_endpoint_v2_t src_ep;
+  u32 trk_index;
   u8 flags;
   u8 weight;
 };
@@ -333,6 +343,38 @@ autoreply define feature_cnat_enable_disable
   vl_api_interface_index_t sw_if_index;
   bool  enable_disable;
   option vat_help = "<intfc> | sw_if_index <nn> [enable | disable]";
+};
+
+/** \brief Set CNAT dataplane metrics collection bitmask
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param flags - bitmask of vl_api_cnat_metrics_flags_t (0=off, 1=translation, 2=backend, 3=all)
+*/
+autoreply define cnat_set_metrics_config
+{
+  option in_progress;
+  u32 client_index;
+  u32 context;
+  u8 flags;
+};
+
+/** \brief Get current CNAT dataplane metrics collection bitmask
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+*/
+define cnat_get_metrics_config
+{
+  option in_progress;
+  u32 client_index;
+  u32 context;
+};
+
+define cnat_get_metrics_config_reply
+{
+  option in_progress;
+  u32 context;
+  i32 retval;
+  u8 flags;
 };
 
 /*
