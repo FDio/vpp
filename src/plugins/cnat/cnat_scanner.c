@@ -45,6 +45,7 @@ cnat_scanner_process (vlib_main_t * vm,
 
       cnat_client_throttle_pool_process ();
       i = cnat_session_scan (vm, start_time, i);
+      cnat_client_reap_zombies (vm);
     }
   return 0;
 }

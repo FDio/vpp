@@ -8,7 +8,9 @@
 #include <cnat/cnat_translation.h>
 #include <cnat/cnat_src_policy.h>
 
-cnat_snat_policy_main_t cnat_snat_policy_main;
+cnat_snat_policy_main_t cnat_snat_policy_main = {
+  .snat_default_policy_index = INDEX_INVALID,
+};
 
 __clib_export cnat_snat_policy_entry_t *
 cnat_snat_policy_entry_get (ip_address_family_t af, u32 fwd_fib_index)
@@ -505,16 +507,29 @@ cnat_if_addr_add_del_snat_cb (addr_resolution_t *ar, ip_address_t *address, u8 i
 
   if (!is_del && ep->ce_flags & CNAT_EP_FLAG_RESOLVED)
     return;
+  if (is_del &&
+      (!(ep->ce_flags & CNAT_EP_FLAG_RESOLVED) || !cnat_ip_address_equal (&ep->ce_ip, address)))
+    return;
 
   if (is_del)
     {
+      ip_address_t resolved_addr;
       /* remove installed client */
       if (!(cpe->flags & CNAT_SNAT_POLICY_FLAG_NO_CLIENT))
 	cnat_client_free_by_ip (&ip_addr_46 (&ep->ce_ip), ret_fib_index, 0 /* is_session */);
       ep->ce_flags &= ~CNAT_EP_FLAG_RESOLVED;
-      /* Are there remaining addresses ? */
-      if (0 == cnat_resolve_addr (ar->sw_if_index, ar->af, address))
-	is_del = 0;
+      /* Are there remaining addresses (excluding the one being deleted)? */
+      if (0 == cnat_resolve_addr_except (ar->sw_if_index, ar->af, address, &resolved_addr))
+	{
+	  ip_address_copy (&ep->ce_ip, &resolved_addr);
+	  ep->ce_flags |= CNAT_EP_FLAG_RESOLVED;
+	  if (!(cpe->flags & CNAT_SNAT_POLICY_FLAG_NO_CLIENT))
+	    {
+	      index_t cci = cnat_client_add (&ep->ce_ip, ret_fib_index, CNAT_TR_FLAG_EXCLUSIVE);
+	      cnat_client_translation_added (cci);
+	    }
+	}
+      return;
     }
 
   if (!is_del)
@@ -522,7 +537,10 @@ cnat_if_addr_add_del_snat_cb (addr_resolution_t *ar, ip_address_t *address, u8 i
       ip_address_copy (&ep->ce_ip, address);
       ep->ce_flags |= CNAT_EP_FLAG_RESOLVED;
       if (!(cpe->flags & CNAT_SNAT_POLICY_FLAG_NO_CLIENT))
-	cnat_client_add (&ep->ce_ip, ret_fib_index, CNAT_TR_FLAG_EXCLUSIVE);
+	{
+	  index_t cci = cnat_client_add (&ep->ce_ip, ret_fib_index, CNAT_TR_FLAG_EXCLUSIVE);
+	  cnat_client_translation_added (cci);
+	}
     }
 }
 
@@ -530,6 +548,9 @@ static void
 cnat_snat_cleanup (cnat_snat_policy_main_t *cpm, cnat_snat_policy_entry_t *cpe, u32 fwd_fib_index)
 {
   u32 index = cpe - cpm->snat_policies_pool;
+
+  if (cpm->snat_default_policy_index == index)
+    cpm->snat_default_policy_index = INDEX_INVALID;
 
   if (!(cpe->flags & CNAT_SNAT_POLICY_FLAG_NO_CLIENT))
     {
@@ -575,8 +596,8 @@ cnat_set_snat (u32 fwd_fib_index, u32 ret_fib_index, const ip4_address_t *ip4, u
    *  - update only ip4
    *  - update only ip6
    *  - update both ip4 & ip4 or sw_if_index */
-  cpe4 = cnat_snat_policy_entry_get (AF_IP4, fwd_fib_index);
-  cpe6 = cnat_snat_policy_entry_get (AF_IP6, fwd_fib_index);
+  cpe4 = cnat_snat_policy_entry_get_explicit__ (AF_IP4, fwd_fib_index);
+  cpe6 = cnat_snat_policy_entry_get_explicit__ (AF_IP6, fwd_fib_index);
   ASSERT (cpe4 == cpe6 || (!sw_if_set && !(ip4_set && ip6_set)));
   cpe = cpe4 ? cpe4 : cpe6;
 
@@ -606,11 +627,18 @@ cnat_set_snat (u32 fwd_fib_index, u32 ret_fib_index, const ip4_address_t *ip4, u
       cpe->flags = flags;
       index = cpe - cpm->snat_policies_pool;
       if (flags & CNAT_SNAT_POLICY_FLAG_USE_AS_DEFAULT)
-	cpm->snat_default_policy = cpe;
+	cpm->snat_default_policy_index = index;
     }
 
   if (sw_if_set || ip4_set)
     {
+      if ((cpe->snat_ip4.ce_flags & CNAT_EP_FLAG_RESOLVED) &&
+	  !(cpe->flags & CNAT_SNAT_POLICY_FLAG_NO_CLIENT))
+	{
+	  cnat_client_free_by_ip (&ip_addr_46 (&cpe->snat_ip4.ce_ip), cpe->ret_fib_index4,
+				  0 /* is_session */);
+	  cpe->snat_ip4.ce_flags &= ~CNAT_EP_FLAG_RESOLVED;
+	}
       cpe->snat_ip4.ce_sw_if_index = sw_if_index;
       cpe->fwd_fib_index4 = fwd_fib_index;
       cpe->ret_fib_index4 = ret_fib_index;
@@ -637,14 +665,22 @@ cnat_set_snat (u32 fwd_fib_index, u32 ret_fib_index, const ip4_address_t *ip4, u
 	}
       else if (!(cpe->flags & CNAT_SNAT_POLICY_FLAG_NO_CLIENT))
 	{
-	  cnat_client_add_pfx (&cpe->snat_ip4.ce_ip, ip4_pfx_len, ret_fib_index,
-			       ~0 /* fwd_fib_index */,
-			       CNAT_TR_FLAG_EXCLUSIVE | CNAT_TR_FLAG_RETURN_ONLY);
+	  index_t cci = cnat_client_add_pfx (&cpe->snat_ip4.ce_ip, ip4_pfx_len, ret_fib_index,
+					     ~0 /* fwd_fib_index */,
+					     CNAT_TR_FLAG_EXCLUSIVE | CNAT_TR_FLAG_RETURN_ONLY);
+	  cnat_client_translation_added (cci);
 	}
     }
 
   if (sw_if_set || ip6_set)
     {
+      if ((cpe->snat_ip6.ce_flags & CNAT_EP_FLAG_RESOLVED) &&
+	  !(cpe->flags & CNAT_SNAT_POLICY_FLAG_NO_CLIENT))
+	{
+	  cnat_client_free_by_ip (&ip_addr_46 (&cpe->snat_ip6.ce_ip), cpe->ret_fib_index6,
+				  0 /* is_session */);
+	  cpe->snat_ip6.ce_flags &= ~CNAT_EP_FLAG_RESOLVED;
+	}
       cpe->snat_ip6.ce_sw_if_index = sw_if_index;
       cpe->fwd_fib_index6 = fwd_fib_index;
       cpe->ret_fib_index6 = ret_fib_index;
@@ -671,9 +707,10 @@ cnat_set_snat (u32 fwd_fib_index, u32 ret_fib_index, const ip4_address_t *ip4, u
 	}
       else if (!(cpe->flags & CNAT_SNAT_POLICY_FLAG_NO_CLIENT))
 	{
-	  cnat_client_add_pfx (&cpe->snat_ip6.ce_ip, ip6_pfx_len, ret_fib_index,
-			       ~0 /* fwd_fib_index */,
-			       CNAT_TR_FLAG_EXCLUSIVE | CNAT_TR_FLAG_RETURN_ONLY);
+	  index_t cci = cnat_client_add_pfx (&cpe->snat_ip6.ce_ip, ip6_pfx_len, ret_fib_index,
+					     ~0 /* fwd_fib_index */,
+					     CNAT_TR_FLAG_EXCLUSIVE | CNAT_TR_FLAG_RETURN_ONLY);
+	  cnat_client_translation_added (cci);
 	}
     }
 
@@ -721,8 +758,10 @@ cnat_set_snat_cli (vlib_main_t *vm, unformat_input_t *input,
 	}
     }
 
-  rv = cnat_set_snat (fwd_fib_index, ret_fib_index, &ip4, 32, &ip6, 128, sw_if_index,
-		      CNAT_SNAT_POLICY_FLAG_USE_AS_DEFAULT);
+  cnat_snat_policy_flags_t flags = CNAT_SNAT_POLICY_FLAG_NONE;
+  if (fwd_fib_index == CNAT_FIB_TABLE)
+    flags |= CNAT_SNAT_POLICY_FLAG_USE_AS_DEFAULT;
+  rv = cnat_set_snat (fwd_fib_index, ret_fib_index, &ip4, 32, &ip6, 128, sw_if_index, flags);
   if (rv)
     {
       e = clib_error_return (0, "unknown error %d", rv);

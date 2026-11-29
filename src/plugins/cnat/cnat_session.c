@@ -331,6 +331,7 @@ cnat_session_purge (void)
   vec_foreach (key, ctx.keys) cnat_session_free ((cnat_session_t *) key);
 
   vec_free (ctx.keys);
+  cnat_client_reap_zombies (vlib_get_main ());
 
   return (0);
 }

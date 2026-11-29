@@ -668,27 +668,37 @@ cnat_if_addr_add_del_translation_cb (addr_resolution_t * ar,
 				     ip_address_t * address, u8 is_del)
 {
   cnat_translation_t *ct;
+  ip_address_t resolved_addr;
+  const ip_address_t *use_addr = address;
+
   ct = cnat_translation_get (ar->cti);
   if (!is_del && ct->ct_vip.ce_flags & CNAT_EP_FLAG_RESOLVED)
+    return;
+  if (is_del && (!(ct->ct_vip.ce_flags & CNAT_EP_FLAG_RESOLVED) ||
+		 !cnat_ip_address_equal (&ct->ct_vip.ce_ip, address)))
     return;
 
   cnat_remove_translation_from_db (ct->ct_cci, &ct->ct_vip, ct->ct_proto);
 
   if (is_del)
     {
+      index_t old_cci = ct->ct_cci;
       ct->ct_vip.ce_flags &= ~CNAT_EP_FLAG_RESOLVED;
       ct->ct_cci = INDEX_INVALID;
-      cnat_client_translation_deleted (ct->ct_cci, CNAT_FIB_TABLE);
-      /* Are there remaining addresses ? */
-      if (0 == cnat_resolve_addr (ar->sw_if_index, ar->af, address))
-	is_del = 0;
+      cnat_client_translation_deleted (old_cci, CNAT_FIB_TABLE);
+      /* Are there remaining addresses (excluding the one being deleted)? */
+      if (0 == cnat_resolve_addr_except (ar->sw_if_index, ar->af, address, &resolved_addr))
+	{
+	  use_addr = &resolved_addr;
+	  is_del = 0;
+	}
     }
 
   if (!is_del)
     {
-      ct->ct_cci = cnat_client_add (address, CNAT_FIB_TABLE, ct->flags);
+      ct->ct_cci = cnat_client_add (use_addr, CNAT_FIB_TABLE, ct->flags);
       cnat_client_translation_added (ct->ct_cci);
-      ip_address_copy (&ct->ct_vip.ce_ip, address);
+      ip_address_copy (&ct->ct_vip.ce_ip, use_addr);
       ct->ct_vip.ce_flags |= CNAT_EP_FLAG_RESOLVED;
     }
 
@@ -703,6 +713,8 @@ cnat_if_addr_add_del_backend_cb (addr_resolution_t * ar,
   cnat_ep_trk_t *trk;
   index_t *trk_index;
   cnat_endpoint_t *ep;
+  ip_address_t resolved_addr;
+  const ip_address_t *use_addr = address;
 
   u8 direction = ar->opaque & 0xf;
   u32 path_idx = ar->opaque >> 32;
@@ -715,20 +727,26 @@ cnat_if_addr_add_del_backend_cb (addr_resolution_t * ar,
 
   if (!is_del && ep->ce_flags & CNAT_EP_FLAG_RESOLVED)
     return;
+  if (is_del &&
+      (!(ep->ce_flags & CNAT_EP_FLAG_RESOLVED) || !cnat_ip_address_equal (&ep->ce_ip, address)))
+    return;
 
   ASSERT (ep->ce_sw_if_index == ar->sw_if_index);
 
   if (is_del)
     {
       ep->ce_flags &= ~CNAT_EP_FLAG_RESOLVED;
-      /* Are there remaining addresses ? */
-      if (0 == cnat_resolve_addr (ar->sw_if_index, ar->af, address))
-	is_del = 0;
+      /* Are there remaining addresses (excluding the one being deleted)? */
+      if (0 == cnat_resolve_addr_except (ar->sw_if_index, ar->af, address, &resolved_addr))
+	{
+	  use_addr = &resolved_addr;
+	  is_del = 0;
+	}
     }
 
   if (!is_del)
     {
-      ip_address_copy (&ep->ce_ip, address);
+      ip_address_copy (&ep->ce_ip, use_addr);
       ep->ce_flags |= CNAT_EP_FLAG_RESOLVED;
     }
 
@@ -761,7 +779,7 @@ cnat_ip6_if_addr_add_del_callback (struct ip6_main_t *im,
 				   u32 address_length, u32 if_address_index,
 				   u32 is_del)
 {
-  ip_address_t addr;
+  ip_address_t addr = { 0 };
   ip_address_set (&addr, address, AF_IP6);
   cnat_if_addr_add_del_callback (sw_if_index, &addr, is_del);
 }
@@ -773,7 +791,7 @@ cnat_ip4_if_addr_add_del_callback (struct ip4_main_t *im,
 				   u32 address_length, u32 if_address_index,
 				   u32 is_del)
 {
-  ip_address_t addr;
+  ip_address_t addr = { 0 };
   ip_address_set (&addr, address, AF_IP4);
   cnat_if_addr_add_del_callback (sw_if_index, &addr, is_del);
 }

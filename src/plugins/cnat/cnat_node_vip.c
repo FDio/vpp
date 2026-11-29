@@ -107,6 +107,8 @@ cnat_vip_feature_new_flow_inline (vlib_main_t *vm, vlib_buffer_t *b, ip_address_
 
   /* refcnt session in current client */
   cnat_client_cnt_session (cc);
+  ts->ts_fwd_cci = cc->parent_cci;
+  ts->ts_fwd_fib_index = CNAT_FIB_TABLE;
   if (!(ct->flags & CNAT_TR_FLAG_NO_RETURN_SESSION))
     {
       cnat_timestamp_rewrite_t *rrw = NULL;
