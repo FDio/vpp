@@ -9,6 +9,7 @@
 #include <cnat/cnat_session.h>
 #include <cnat/cnat_client.h>
 #include <cnat/cnat_types.h>
+#include <cnat/cnat_translation.h>
 #include <cnat/cnat_bihash.h>
 #include "cnat_log.h"
 
@@ -134,6 +135,7 @@ cnat_timestamp_alloc (u32 fib_index, bool is_v6)
   clib_spinlock_unlock (&ctm->ts_lock);
 
   clib_memset_u8 (ts, 0, sizeof (*ts));
+  ts->ts_cti = INDEX_INVALID;
   /* (u16)~0 means "do not override next node"; 0 means drop
    * (CNAT_FEATURE_NEXT_DROP == IP_LOOKUP_NEXT_DROP == 0).
    * cnat_set_rw_next_node relies on this. */
@@ -223,6 +225,26 @@ cnat_timestamp_free (u32 index, bool is_v6)
   ASSERT (ts);
   if (0 == clib_atomic_sub_fetch (&ts->ts_session_refcnt, 1))
     {
+      u8 counted = ts->ts_metrics_counted;
+      if (counted)
+	{
+	  u32 thread_index = vlib_get_thread_index ();
+	  if ((counted & CNAT_METRICS_TRANSLATION) && ts->ts_cti != INDEX_INVALID &&
+	      ts->ts_cti < vec_len (cnat_translation_gen_vec) &&
+	      cnat_translation_gen_vec[ts->ts_cti] == ts->ts_ct_gen)
+	    {
+	      vlib_increment_simple_counter (&cnat_translation_sessions_freed, thread_index,
+					     ts->ts_cti, 1);
+	    }
+	  if ((counted & CNAT_METRICS_BACKEND) && ts->ts_trk_index != CNAT_EP_TRK_INVALID_INDEX &&
+	      ts->ts_trk_index < vec_len (cnat_ep_trk_gen_vec) &&
+	      cnat_ep_trk_gen_vec[ts->ts_trk_index] == ts->ts_trk_gen)
+	    {
+	      vlib_increment_simple_counter (&cnat_backend_sessions_freed, thread_index,
+					     ts->ts_trk_index, 1);
+	    }
+	}
+
       for (int i = 0; i < CNAT_N_LOCATIONS * VLIB_N_DIR; i++)
 	if (ts->ts_rw_bm & (1 << i))
 	  cnat_timestamp_rewrite_free (&ts->cts_rewrites[i]);
