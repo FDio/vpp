@@ -2605,6 +2605,136 @@ class TestNAT44ED(VppTestCase):
         for i in loopbacks:
             i.remove_vpp_config()
 
+    def test_vrf_metrics_and_api_toggle(self):
+        """NAT44ED per-VRF byte and session counters and API flag toggle"""
+        self.assertTrue(self.vapi.nat44_ed_get_vrf_metrics_config().enable)
+        self.vapi.nat44_ed_set_vrf_metrics_config(enable=False)
+        self.assertFalse(self.vapi.nat44_ed_get_vrf_metrics_config().enable)
+        self.vapi.nat44_ed_set_vrf_metrics_config(enable=True)
+        self.assertTrue(self.vapi.nat44_ed_get_vrf_metrics_config().enable)
+
+        self.nat_add_address(self.nat_addr)
+        self.nat_add_inside_interface(self.pg0)  # VRF 0
+        self.nat_add_inside_interface(self.pg5)  # VRF 1
+        self.nat_add_outside_interface(self.pg1)  # VRF 0
+
+        self.vapi.nat44_ed_add_del_vrf_table(table_vrf_id=0, is_add=True)
+        self.vapi.nat44_ed_add_del_vrf_route(table_vrf_id=0, vrf_id=0, is_add=True)
+        self.vapi.nat44_ed_add_del_vrf_route(table_vrf_id=0, vrf_id=1, is_add=True)
+
+        try:
+            table_map = self.statistics.get_counter("/nat44-ed/vrf-table-id")[0]
+            fib0 = table_map.index(0)
+            fib1 = table_map.index(1)
+
+            def sum_combined(path, fib_idx):
+                st = self.statistics.get_counter(path)
+                return (
+                    sum(w[fib_idx]["packets"] for w in st),
+                    sum(w[fib_idx]["bytes"] for w in st),
+                )
+
+            def sum_simple(path, fib_idx):
+                st = self.statistics.get_counter(path)
+                return sum(w[fib_idx] for w in st)
+
+            base_i2o_0 = sum_combined("/nat44-ed/vrf-in2out", fib0)
+            base_o2i_0 = sum_combined("/nat44-ed/vrf-out2in", fib0)
+            base_sc_0 = sum_simple("/nat44-ed/vrf-sessions-created", fib0)
+            base_sf_0 = sum_simple("/nat44-ed/vrf-sessions-freed", fib0)
+
+            base_i2o_1 = sum_combined("/nat44-ed/vrf-in2out", fib1)
+            base_o2i_1 = sum_combined("/nat44-ed/vrf-out2in", fib1)
+            base_sc_1 = sum_simple("/nat44-ed/vrf-sessions-created", fib1)
+            base_sf_1 = sum_simple("/nat44-ed/vrf-sessions-freed", fib1)
+
+            # VRF 0: 4 UDP packets of 100 L3 bytes (400 B) + 3 return packets of 150 L3 bytes (450 B)
+            pkts_vrf0 = [
+                Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                / IP(src=self.pg0.remote_ip4, dst=self.server_addr)
+                / UDP(sport=41111, dport=5353)
+                / Raw(b"A" * 72)
+                for _ in range(4)
+            ]
+            rxs_0 = self.send_and_expect(self.pg0, pkts_vrf0, self.pg1)
+            ext_port_0 = rxs_0[0][UDP].sport
+
+            reps_vrf0 = [
+                Ether(src=self.pg1.remote_mac, dst=self.pg1.local_mac)
+                / IP(src=self.server_addr, dst=self.nat_addr)
+                / UDP(sport=5353, dport=ext_port_0)
+                / Raw(b"B" * 122)
+                for _ in range(3)
+            ]
+            self.send_and_expect(self.pg1, reps_vrf0, self.pg0)
+
+            # VRF 1: 5 UDP packets of 120 L3 bytes (600 B) + 2 return packets of 200 L3 bytes (400 B)
+            pkts_vrf1 = [
+                Ether(src=self.pg5.remote_mac, dst=self.pg5.local_mac)
+                / IP(src=self.pg5.remote_ip4, dst=self.server_addr)
+                / UDP(sport=42222, dport=5353)
+                / Raw(b"C" * 92)
+                for _ in range(5)
+            ]
+            rxs_1 = self.send_and_expect(self.pg5, pkts_vrf1, self.pg1)
+            ext_port_1 = rxs_1[0][UDP].sport
+
+            reps_vrf1 = [
+                Ether(src=self.pg1.remote_mac, dst=self.pg1.local_mac)
+                / IP(src=self.server_addr, dst=self.nat_addr)
+                / UDP(sport=5353, dport=ext_port_1)
+                / Raw(b"D" * 172)
+                for _ in range(2)
+            ]
+            self.send_and_expect(self.pg1, reps_vrf1, self.pg5)
+
+            cur_i2o_0 = sum_combined("/nat44-ed/vrf-in2out", fib0)
+            cur_o2i_0 = sum_combined("/nat44-ed/vrf-out2in", fib0)
+            self.assertEqual(
+                (cur_i2o_0[0] - base_i2o_0[0], cur_i2o_0[1] - base_i2o_0[1]),
+                (4, 400),
+            )
+            self.assertEqual(
+                (cur_o2i_0[0] - base_o2i_0[0], cur_o2i_0[1] - base_o2i_0[1]),
+                (3, 450),
+            )
+            self.assertEqual(
+                sum_simple("/nat44-ed/vrf-sessions-created", fib0) - base_sc_0, 1
+            )
+
+            cur_i2o_1 = sum_combined("/nat44-ed/vrf-in2out", fib1)
+            cur_o2i_1 = sum_combined("/nat44-ed/vrf-out2in", fib1)
+            self.assertEqual(
+                (cur_i2o_1[0] - base_i2o_1[0], cur_i2o_1[1] - base_i2o_1[1]),
+                (5, 600),
+            )
+            self.assertEqual(
+                (cur_o2i_1[0] - base_o2i_1[0], cur_o2i_1[1] - base_o2i_1[1]),
+                (2, 400),
+            )
+            self.assertEqual(
+                sum_simple("/nat44-ed/vrf-sessions-created", fib1) - base_sc_1, 1
+            )
+
+            # Disable per-VRF metrics -> send 2 packets -> counters must not change
+            self.vapi.nat44_ed_set_vrf_metrics_config(enable=False)
+            self.send_and_expect(self.pg0, pkts_vrf0[:2], self.pg1)
+            self.assertEqual(sum_combined("/nat44-ed/vrf-in2out", fib0), cur_i2o_0)
+            self.vapi.nat44_ed_set_vrf_metrics_config(enable=True)
+
+            self.vapi.cli("clear nat44 ed sessions")
+            self.assertEqual(
+                sum_simple("/nat44-ed/vrf-sessions-freed", fib0) - base_sf_0, 1
+            )
+            self.assertEqual(
+                sum_simple("/nat44-ed/vrf-sessions-freed", fib1) - base_sf_1, 1
+            )
+        finally:
+            self.vapi.nat44_ed_set_vrf_metrics_config(enable=True)
+            self.vapi.nat44_ed_add_del_vrf_route(table_vrf_id=0, vrf_id=1, is_add=False)
+            self.vapi.nat44_ed_add_del_vrf_route(table_vrf_id=0, vrf_id=0, is_add=False)
+            self.vapi.nat44_ed_add_del_vrf_table(table_vrf_id=0, is_add=False)
+
 
 # FIXME: this test crashes VPP in the CI with 'worker thread deadlock'
 @unittest.skipUnless(config.extended, "part of extended tests")

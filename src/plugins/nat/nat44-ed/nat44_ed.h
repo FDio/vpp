@@ -158,6 +158,7 @@ format_function_t format_nat44_ed_tcp_state;
 #define SNAT_SESSION_FLAG_AFFINITY	     (1 << 6)
 #define SNAT_SESSION_FLAG_EXACT_ADDRESS	     (1 << 7)
 #define SNAT_SESSION_FLAG_HAIRPINNING	     (1 << 8)
+#define SNAT_SESSION_FLAG_VRF_METRICS_COUNTED (1 << 9)
 
 /* NAT interface flags */
 #define NAT_INTERFACE_FLAG_IS_INSIDE 1
@@ -627,6 +628,15 @@ typedef struct snat_main_s
   /* nat44 plugin enabled */
   u8 enabled;
 
+  /* Per-VRF (indexed by inside fib_index) traffic and session counters */
+  u8 vrf_metrics_enabled;
+  u32 vrf_metrics_len;
+  vlib_simple_counter_main_t vrf_table_id_map;
+  vlib_combined_counter_main_t vrf_in2out_counters;
+  vlib_combined_counter_main_t vrf_out2in_counters;
+  vlib_simple_counter_main_t vrf_sessions_created;
+  vlib_simple_counter_main_t vrf_sessions_freed;
+
   /* TCP session state machine table:
    *   first dimension is possible states
    *   second dimension is direction (in2out/out2in)
@@ -917,6 +927,9 @@ u32 nat_calc_bihash_buckets (u32 n_elts);
 void nat44_addresses_free (snat_address_t **addresses);
 
 void nat44_ed_sessions_clear ();
+
+void nat44_ed_ensure_vrf_metrics (snat_main_t *sm, u32 fib_index);
+void nat44_ed_reset_vrf_metrics (snat_main_t *sm, u32 fib_index, u32 table_id);
 
 int nat44_ed_set_handoff_queue_size (u32 handoff_queue_size);
 

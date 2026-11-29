@@ -1677,6 +1677,29 @@ vl_api_nat44_user_session_v3_dump_t_handler (
     }
 }
 
+static void
+vl_api_nat44_ed_set_vrf_metrics_config_t_handler (vl_api_nat44_ed_set_vrf_metrics_config_t *mp)
+{
+  snat_main_t *sm = &snat_main;
+  vl_api_nat44_ed_set_vrf_metrics_config_reply_t *rmp;
+  int rv = 0;
+
+  sm->vrf_metrics_enabled = mp->enable ? 1 : 0;
+
+  REPLY_MACRO (VL_API_NAT44_ED_SET_VRF_METRICS_CONFIG_REPLY);
+}
+
+static void
+vl_api_nat44_ed_get_vrf_metrics_config_t_handler (vl_api_nat44_ed_get_vrf_metrics_config_t *mp)
+{
+  snat_main_t *sm = &snat_main;
+  vl_api_nat44_ed_get_vrf_metrics_config_reply_t *rmp;
+  int rv = 0;
+
+  REPLY_MACRO2 (VL_API_NAT44_ED_GET_VRF_METRICS_CONFIG_REPLY,
+		({ rmp->enable = sm->vrf_metrics_enabled ? true : false; }));
+}
+
 /* API definitions */
 #include <vnet/format_fns.h>
 #include <nat/nat44-ed/nat44_ed.api.c>
