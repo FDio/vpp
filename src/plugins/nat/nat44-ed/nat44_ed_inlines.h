@@ -320,10 +320,21 @@ nat_ed_session_delete (snat_main_t *sm, snat_session_t *ses, u32 thread_index,
   if (ses->flags & SNAT_SESSION_FLAG_VRF_METRICS_COUNTED)
     {
       ses->flags &= ~SNAT_SESSION_FLAG_VRF_METRICS_COUNTED;
-      if (sm->vrf_metrics_enabled && PREDICT_TRUE (ses->in2out.fib_index < sm->vrf_metrics_len))
+      if (PREDICT_TRUE (ses->in2out.fib_index < sm->vrf_metrics_len))
 	{
 	  vlib_increment_simple_counter (&sm->vrf_sessions_freed, thread_index,
 					 ses->in2out.fib_index, 1);
+	}
+    }
+  if (ses->flags & SNAT_SESSION_FLAG_HOST_METRICS_COUNTED)
+    {
+      u32 hi = ses->host_stats_index;
+      ses->flags &= ~SNAT_SESSION_FLAG_HOST_METRICS_COUNTED;
+      ses->host_stats_index = ~0;
+      if (PREDICT_TRUE (hi < sm->host_metrics_allocated_capacity &&
+			ses->host_stats_gen == sm->host_stats_gen[hi]))
+	{
+	  vlib_increment_simple_counter (&sm->host_sessions_freed, thread_index, hi, 1);
 	}
     }
   pool_put (tsm->sessions, ses);
@@ -395,7 +406,7 @@ nat_ed_session_alloc (snat_main_t *sm, u32 thread_index, f64 now, u8 proto)
 
   nat_ed_lru_insert (tsm, s, now, proto);
 
-  s->ha_last_refreshed = now;
+  s->host_stats_index = ~0;
   vlib_set_simple_counter (&sm->total_sessions, thread_index, 0,
 			   pool_elts (tsm->sessions));
 #if CLIB_ASSERT_ENABLE
@@ -427,6 +438,48 @@ per_vrf_sessions_cleanup (u32 thread_index)
     }
 
   vec_free (to_free);
+}
+
+static_always_inline void
+nat44_ed_bind_session_host_metrics (snat_main_t *sm, snat_session_t *s, u32 thread_index)
+{
+  if (PREDICT_FALSE (!sm->host_pool_initialized || nat44_ed_skip_snat_metrics (s)))
+    return;
+
+  u32 fib_index = s->in2out.fib_index;
+  u8 vrf_enabled = sm->host_metrics_global_enabled;
+  u8 has_explicit = 0;
+  if (fib_index < vec_len (sm->vrf_host_cfg))
+    {
+      nat44_vrf_host_metrics_cfg_t *vcfg = &sm->vrf_host_cfg[fib_index];
+      vrf_enabled |= vcfg->enabled;
+      has_explicit = (vcfg->explicit_count > 0);
+    }
+  if (!vrf_enabled && !has_explicit)
+    return;
+
+  clib_bihash_kv_8_8_t kv;
+  kv.key = ((u64) fib_index << 32) | (u64) s->in2out.addr.as_u32;
+  u32 hi = ~0;
+  u16 gen = 0;
+
+  if (clib_bihash_search_inline_8_8 (&sm->host_stats_hash, &kv) == 0)
+    {
+      hi = (u32) kv.value;
+      gen = (u16) (kv.value >> 32);
+    }
+  else if (vrf_enabled)
+    {
+      hi = nat44_ed_alloc_host_slot_slowpath (sm, fib_index, s->in2out.addr, &gen);
+    }
+
+  if (hi != ~0)
+    {
+      s->host_stats_index = hi;
+      s->host_stats_gen = gen;
+      s->flags |= SNAT_SESSION_FLAG_HOST_METRICS_COUNTED;
+      vlib_increment_simple_counter (&sm->host_sessions_created, thread_index, hi, 1);
+    }
 }
 
 // slow path
@@ -469,13 +522,19 @@ per_vrf_sessions_register_session (snat_session_t *s, u32 thread_index)
 done:
   s->per_vrf_sessions_index = per_vrf_sessions - tsm->per_vrf_sessions_pool;
   per_vrf_sessions->ses_count++;
-  if (sm->vrf_metrics_enabled && !na44_ed_is_fwd_bypass_session (s) &&
+  if (sm->vrf_metrics_enabled && !nat44_ed_skip_snat_metrics (s) &&
       !(s->flags & SNAT_SESSION_FLAG_VRF_METRICS_COUNTED) &&
       PREDICT_TRUE (s->in2out.fib_index < sm->vrf_metrics_len))
     {
       s->flags |= SNAT_SESSION_FLAG_VRF_METRICS_COUNTED;
       vlib_increment_simple_counter (&sm->vrf_sessions_created, thread_index, s->in2out.fib_index,
 				     1);
+    }
+  if (PREDICT_FALSE (sm->host_metrics_enabled) &&
+      !(s->flags & SNAT_SESSION_FLAG_HOST_METRICS_COUNTED))
+    {
+      s->host_cfg_epoch = sm->host_cfg_epoch;
+      nat44_ed_bind_session_host_metrics (sm, s, thread_index);
     }
 }
 
@@ -829,18 +888,51 @@ nat44_session_update_counters (snat_session_t *s, f64 now, uword bytes,
 
 always_inline void
 nat44_session_update_vrf_counters (snat_main_t *sm, snat_session_t *s, uword l3_bytes,
-				   u32 thread_index, nat44_ed_dir_e dir, const u8 do_vrf_metrics)
+				   u32 thread_index, nat44_ed_dir_e dir, const u8 metrics_mode)
 {
-  if (!do_vrf_metrics)
+  if (metrics_mode == NAT44_METRICS_MODE_NONE)
     return;
-  if (PREDICT_FALSE (na44_ed_is_fwd_bypass_session (s)))
+  if (PREDICT_FALSE (nat44_ed_skip_snat_metrics (s)))
     return;
-  u32 fib_index = s->in2out.fib_index;
-  if (PREDICT_TRUE (fib_index < sm->vrf_metrics_len))
+
+  if (metrics_mode & NAT44_METRICS_MODE_VRF)
     {
-      vlib_increment_combined_counter ((dir == NAT44_ED_DIR_I2O) ? &sm->vrf_in2out_counters :
-								   &sm->vrf_out2in_counters,
-				       thread_index, fib_index, 1, l3_bytes);
+      u32 fib_index = s->in2out.fib_index;
+      if (PREDICT_TRUE (sm->vrf_metrics_enabled && fib_index < sm->vrf_metrics_len))
+	{
+	  vlib_increment_combined_counter ((dir == NAT44_ED_DIR_I2O) ? &sm->vrf_in2out_counters :
+								       &sm->vrf_out2in_counters,
+					   thread_index, fib_index, 1, l3_bytes);
+	}
+    }
+
+  if (metrics_mode == NAT44_METRICS_MODE_VRF_AND_HOST)
+    {
+      if (PREDICT_TRUE (s->flags & SNAT_SESSION_FLAG_HOST_METRICS_COUNTED))
+	{
+	  u32 hi = s->host_stats_index;
+	  if (PREDICT_TRUE (hi < sm->host_metrics_allocated_capacity &&
+			    s->host_stats_gen == sm->host_stats_gen[hi]))
+	    {
+	      vlib_increment_combined_counter (
+		(dir == NAT44_ED_DIR_I2O) ? &sm->host_in2out_counters : &sm->host_out2in_counters,
+		thread_index, hi, 1, l3_bytes);
+	      return;
+	    }
+	  s->flags &= ~SNAT_SESSION_FLAG_HOST_METRICS_COUNTED;
+	  s->host_stats_index = ~0;
+	}
+      if (PREDICT_FALSE (s->host_cfg_epoch != sm->host_cfg_epoch))
+	{
+	  s->host_cfg_epoch = sm->host_cfg_epoch;
+	  nat44_ed_bind_session_host_metrics (sm, s, thread_index);
+	  if (s->flags & SNAT_SESSION_FLAG_HOST_METRICS_COUNTED)
+	    {
+	      vlib_increment_combined_counter (
+		(dir == NAT44_ED_DIR_I2O) ? &sm->host_in2out_counters : &sm->host_out2in_counters,
+		thread_index, s->host_stats_index, 1, l3_bytes);
+	    }
+	}
     }
 }
 

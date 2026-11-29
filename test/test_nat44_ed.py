@@ -2716,11 +2716,11 @@ class TestNAT44ED(VppTestCase):
                 sum_simple("/nat44-ed/vrf-sessions-created", fib1) - base_sc_1, 1
             )
 
-            # Disable per-VRF metrics -> send 2 packets -> counters must not change
+            # Disable per-VRF metrics -> send 2 packets -> counters must not change,
+            # while clearing sessions while disabled MUST still balance vrf-sessions-freed
             self.vapi.nat44_ed_set_vrf_metrics_config(enable=False)
             self.send_and_expect(self.pg0, pkts_vrf0[:2], self.pg1)
             self.assertEqual(sum_combined("/nat44-ed/vrf-in2out", fib0), cur_i2o_0)
-            self.vapi.nat44_ed_set_vrf_metrics_config(enable=True)
 
             self.vapi.cli("clear nat44 ed sessions")
             self.assertEqual(
@@ -2729,8 +2729,197 @@ class TestNAT44ED(VppTestCase):
             self.assertEqual(
                 sum_simple("/nat44-ed/vrf-sessions-freed", fib1) - base_sf_1, 1
             )
+            self.vapi.nat44_ed_set_vrf_metrics_config(enable=True)
         finally:
             self.vapi.nat44_ed_set_vrf_metrics_config(enable=True)
+            self.vapi.nat44_ed_add_del_vrf_route(table_vrf_id=0, vrf_id=1, is_add=False)
+            self.vapi.nat44_ed_add_del_vrf_route(table_vrf_id=0, vrf_id=0, is_add=False)
+            self.vapi.nat44_ed_add_del_vrf_table(table_vrf_id=0, is_add=False)
+
+    def test_host_metrics_opt_in_and_lifecycle(self):
+        """NAT44ED opt-in per-host SNAT metrics, lazy rebind, and slot lifecycle"""
+        import ipaddress
+
+        cfg0 = self.vapi.nat44_ed_get_host_metrics_config(vrf_id=0)
+        self.assertFalse(cfg0.global_enabled)
+        self.assertFalse(cfg0.vrf_enabled)
+        self.assertEqual(cfg0.active_hosts, 0)
+
+        self.nat_add_address(self.nat_addr)
+        self.nat_add_inside_interface(self.pg0)  # VRF 0 (3 remote hosts)
+        self.nat_add_inside_interface(self.pg5)  # VRF 1
+        self.nat_add_outside_interface(self.pg1)
+
+        self.vapi.nat44_ed_add_del_vrf_table(table_vrf_id=0, is_add=True)
+        self.vapi.nat44_ed_add_del_vrf_route(table_vrf_id=0, vrf_id=0, is_add=True)
+        self.vapi.nat44_ed_add_del_vrf_route(table_vrf_id=0, vrf_id=1, is_add=True)
+
+        host0 = self.pg0.remote_hosts[0]
+        host1 = self.pg0.remote_hosts[1]
+        host2 = self.pg0.remote_hosts[2]
+
+        try:
+            # 1. Default OFF: open a session on host0; zero host slots must be created
+            pre_pkt = (
+                Ether(src=host0.mac, dst=self.pg0.local_mac)
+                / IP(src=host0.ip4, dst=self.server_addr)
+                / UDP(sport=43000, dport=5353)
+                / Raw(b"P" * 72)
+            )
+            rx_pre = self.send_and_expect(self.pg0, [pre_pkt], self.pg1)
+            ext_port_h0 = rx_pre[0][UDP].sport
+            self.assertEqual(
+                self.vapi.nat44_ed_get_host_metrics_config(vrf_id=0).active_hosts, 0
+            )
+
+            # 2. Enable per-host metrics ONLY on VRF 0 with max_hosts=2 and pg0 subnet filter
+            pfx = f"{self.pg0.local_ip4}/{self.pg0.local_ip4_prefix_len}"
+            self.vapi.nat44_ed_set_host_metrics_config(
+                vrf_id=0,
+                enable=True,
+                auto_learn=True,
+                max_hosts=2,
+                allowed_prefix=pfx,
+            )
+            self.assertTrue(
+                self.vapi.nat44_ed_get_host_metrics_config(vrf_id=0).vrf_enabled
+            )
+            self.assertFalse(
+                self.vapi.nat44_ed_get_host_metrics_config(vrf_id=1).vrf_enabled
+            )
+
+            # 3. Lazy rebind on already-open host0 session + multi-flow burst on host1
+            self.send_and_expect(self.pg0, [pre_pkt, pre_pkt], self.pg1)
+            rep_h0 = (
+                Ether(src=self.pg1.remote_mac, dst=self.pg1.local_mac)
+                / IP(src=self.server_addr, dst=self.nat_addr)
+                / UDP(sport=5353, dport=ext_port_h0)
+                / Raw(b"R" * 122)
+            )
+            self.send_and_expect(self.pg1, [rep_h0], self.pg0)
+
+            h1_pkts = [
+                Ether(src=host1.mac, dst=self.pg0.local_mac)
+                / IP(src=host1.ip4, dst=self.server_addr)
+                / UDP(sport=44000 + i, dport=5353)
+                / Raw(b"H" * 92)
+                for i in range(4)
+            ]
+            self.send_and_expect(self.pg0, h1_pkts, self.pg1)
+
+            # Traffic in untracked VRF 1 must not consume host slots
+            vrf1_pkt = (
+                Ether(src=self.pg5.remote_mac, dst=self.pg5.local_mac)
+                / IP(src=self.pg5.remote_ip4, dst=self.server_addr)
+                / UDP(sport=45000, dport=5353)
+                / Raw(b"V" * 52)
+            )
+            self.send_and_expect(self.pg5, [vrf1_pkt], self.pg1)
+
+            # 3rd host in VRF 0 exceeds max_hosts=2: traffic still passes, capacity_drops++
+            drops_before = self.vapi.nat44_ed_get_host_metrics_config(
+                vrf_id=0
+            ).capacity_drops
+            h2_pkt = (
+                Ether(src=host2.mac, dst=self.pg0.local_mac)
+                / IP(src=host2.ip4, dst=self.server_addr)
+                / UDP(sport=46000, dport=5353)
+                / Raw(b"Z" * 52)
+            )
+            self.send_and_expect(self.pg0, [h2_pkt], self.pg1)
+
+            cfg_after = self.vapi.nat44_ed_get_host_metrics_config(vrf_id=0)
+            self.assertEqual(cfg_after.active_hosts, 2)
+            self.assertEqual(cfg_after.vrf_active_hosts, 2)
+            self.assertGreater(cfg_after.capacity_drops, drops_before)
+
+            dump = list(self.vapi.nat44_ed_monitored_hosts_dump(vrf_id=0))
+            self.assertEqual(len(dump), 2)
+            idx_by_ip = {str(d.ip_address): d.stats_index for d in dump}
+            self.assertIn(host0.ip4, idx_by_ip)
+            self.assertIn(host1.ip4, idx_by_ip)
+
+            key_row0 = self.statistics.get_counter("/nat44-ed/host-key")[0]
+            expected_h0_key = (0 << 32) | int(ipaddress.IPv4Address(host0.ip4))
+            self.assertEqual(key_row0[idx_by_ip[host0.ip4]], expected_h0_key)
+
+            def host_combined(path, idx):
+                st = self.statistics.get_counter(path)
+                return (
+                    sum(w[idx]["packets"] for w in st),
+                    sum(w[idx]["bytes"] for w in st),
+                )
+
+            def host_simple(path, idx):
+                st = self.statistics.get_counter(path)
+                return sum(w[idx] for w in st)
+
+            self.assertEqual(
+                host_combined("/nat44-ed/host-in2out", idx_by_ip[host0.ip4]), (2, 200)
+            )
+            self.assertEqual(
+                host_combined("/nat44-ed/host-out2in", idx_by_ip[host0.ip4]), (1, 150)
+            )
+            self.assertEqual(
+                host_combined("/nat44-ed/host-in2out", idx_by_ip[host1.ip4]), (4, 480)
+            )
+            self.assertEqual(
+                host_simple("/nat44-ed/host-sessions-created", idx_by_ip[host1.ip4]), 4
+            )
+
+            # 4. Release host1 via API while its 4 sessions are alive -> slot unpublished (~0ULL)
+            h1_slot = idx_by_ip[host1.ip4]
+            self.vapi.nat44_ed_add_del_monitored_host(
+                is_add=False, vrf_id=0, ip_address=host1.ip4
+            )
+            self.assertEqual(
+                self.statistics.get_counter("/nat44-ed/host-key")[0][h1_slot],
+                0xFFFFFFFFFFFFFFFF,
+            )
+            self.assertEqual(
+                self.vapi.nat44_ed_get_host_metrics_config(vrf_id=0).active_hosts, 1
+            )
+
+            # Clearing sessions balances host0 created == freed, and leaves released host1 untouched
+            self.vapi.cli("clear nat44 ed sessions")
+            self.assertEqual(
+                host_simple("/nat44-ed/host-sessions-freed", idx_by_ip[host0.ip4]), 1
+            )
+            self.assertEqual(host_simple("/nat44-ed/host-sessions-freed", h1_slot), 0)
+
+            # 5. Disable VRF 0 host metrics -> active_hosts returns to 0
+            self.vapi.nat44_ed_set_host_metrics_config(
+                vrf_id=0,
+                enable=False,
+                auto_learn=False,
+                max_hosts=0,
+                allowed_prefix="0.0.0.0/0",
+            )
+            self.assertEqual(
+                self.vapi.nat44_ed_get_host_metrics_config(vrf_id=0).active_hosts, 0
+            )
+
+            # 6. Explicit-only pin: only pinned host2 gets a slot while host0 stays untracked
+            pin_rep = self.vapi.nat44_ed_add_del_monitored_host(
+                is_add=True, vrf_id=0, ip_address=host2.ip4
+            )
+            self.send_and_expect(self.pg0, [pre_pkt, h2_pkt], self.pg1)
+            dump_exp = list(self.vapi.nat44_ed_monitored_hosts_dump(vrf_id=0))
+            self.assertEqual(len(dump_exp), 1)
+            self.assertEqual(str(dump_exp[0].ip_address), host2.ip4)
+            self.assertFalse(dump_exp[0].auto_learned)
+            self.assertEqual(
+                host_combined("/nat44-ed/host-in2out", pin_rep.stats_index), (1, 80)
+            )
+        finally:
+            self.vapi.nat44_ed_set_host_metrics_config(
+                vrf_id=0xFFFFFFFF,
+                enable=False,
+                auto_learn=False,
+                max_hosts=0,
+                allowed_prefix="0.0.0.0/0",
+            )
+            self.vapi.cli("clear nat44 ed sessions")
             self.vapi.nat44_ed_add_del_vrf_route(table_vrf_id=0, vrf_id=1, is_add=False)
             self.vapi.nat44_ed_add_del_vrf_route(table_vrf_id=0, vrf_id=0, is_add=False)
             self.vapi.nat44_ed_add_del_vrf_table(table_vrf_id=0, is_add=False)

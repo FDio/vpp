@@ -1608,22 +1608,42 @@ nat44_ed_in2out_slow_path_node_fn_inline (vlib_main_t *vm, vlib_node_runtime_t *
   return frame->n_vectors;
 }
 
+static_always_inline u8
+nat44_ed_current_metrics_mode (void)
+{
+  if (PREDICT_FALSE (snat_main.host_metrics_enabled))
+    return NAT44_METRICS_MODE_VRF_AND_HOST;
+  if (PREDICT_TRUE (snat_main.vrf_metrics_enabled))
+    return NAT44_METRICS_MODE_VRF;
+  return NAT44_METRICS_MODE_NONE;
+}
+
 VLIB_NODE_FN (nat44_ed_in2out_node) (vlib_main_t * vm,
 				     vlib_node_runtime_t * node,
 				     vlib_frame_t * frame)
 {
-  const u8 do_vrf = snat_main.vrf_metrics_enabled;
+  const u8 mode = nat44_ed_current_metrics_mode ();
   if (snat_main.num_workers > 1)
     {
-      if (PREDICT_TRUE (do_vrf))
-	return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 0, 1, 1);
-      return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 0, 1, 0);
+      if (PREDICT_TRUE (mode == NAT44_METRICS_MODE_VRF))
+	return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 0, 1,
+							 NAT44_METRICS_MODE_VRF);
+      if (mode == NAT44_METRICS_MODE_VRF_AND_HOST)
+	return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 0, 1,
+							 NAT44_METRICS_MODE_VRF_AND_HOST);
+      return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 0, 1,
+						       NAT44_METRICS_MODE_NONE);
     }
   else
     {
-      if (PREDICT_TRUE (do_vrf))
-	return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 0, 0, 1);
-      return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 0, 0, 0);
+      if (PREDICT_TRUE (mode == NAT44_METRICS_MODE_VRF))
+	return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 0, 0,
+							 NAT44_METRICS_MODE_VRF);
+      if (mode == NAT44_METRICS_MODE_VRF_AND_HOST)
+	return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 0, 0,
+							 NAT44_METRICS_MODE_VRF_AND_HOST);
+      return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 0, 0,
+						       NAT44_METRICS_MODE_NONE);
     }
 }
 
@@ -1642,18 +1662,28 @@ VLIB_NODE_FN (nat44_ed_in2out_output_node) (vlib_main_t * vm,
 					    vlib_node_runtime_t * node,
 					    vlib_frame_t * frame)
 {
-  const u8 do_vrf = snat_main.vrf_metrics_enabled;
+  const u8 mode = nat44_ed_current_metrics_mode ();
   if (snat_main.num_workers > 1)
     {
-      if (PREDICT_TRUE (do_vrf))
-	return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 1, 1, 1);
-      return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 1, 1, 0);
+      if (PREDICT_TRUE (mode == NAT44_METRICS_MODE_VRF))
+	return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 1, 1,
+							 NAT44_METRICS_MODE_VRF);
+      if (mode == NAT44_METRICS_MODE_VRF_AND_HOST)
+	return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 1, 1,
+							 NAT44_METRICS_MODE_VRF_AND_HOST);
+      return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 1, 1,
+						       NAT44_METRICS_MODE_NONE);
     }
   else
     {
-      if (PREDICT_TRUE (do_vrf))
-	return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 1, 0, 1);
-      return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 1, 0, 0);
+      if (PREDICT_TRUE (mode == NAT44_METRICS_MODE_VRF))
+	return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 1, 0,
+							 NAT44_METRICS_MODE_VRF);
+      if (mode == NAT44_METRICS_MODE_VRF_AND_HOST)
+	return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 1, 0,
+							 NAT44_METRICS_MODE_VRF_AND_HOST);
+      return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 1, 0,
+						       NAT44_METRICS_MODE_NONE);
     }
 }
 
@@ -1672,18 +1702,28 @@ VLIB_NODE_FN (nat44_ed_in2out_slowpath_node) (vlib_main_t * vm,
 					      vlib_node_runtime_t *
 					      node, vlib_frame_t * frame)
 {
-  const u8 do_vrf = snat_main.vrf_metrics_enabled;
+  const u8 mode = nat44_ed_current_metrics_mode ();
   if (snat_main.num_workers > 1)
     {
-      if (PREDICT_TRUE (do_vrf))
-	return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 0, 1, 1);
-      return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 0, 1, 0);
+      if (PREDICT_TRUE (mode == NAT44_METRICS_MODE_VRF))
+	return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 0, 1,
+							 NAT44_METRICS_MODE_VRF);
+      if (mode == NAT44_METRICS_MODE_VRF_AND_HOST)
+	return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 0, 1,
+							 NAT44_METRICS_MODE_VRF_AND_HOST);
+      return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 0, 1,
+						       NAT44_METRICS_MODE_NONE);
     }
   else
     {
-      if (PREDICT_TRUE (do_vrf))
-	return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 0, 0, 1);
-      return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 0, 0, 0);
+      if (PREDICT_TRUE (mode == NAT44_METRICS_MODE_VRF))
+	return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 0, 0,
+							 NAT44_METRICS_MODE_VRF);
+      if (mode == NAT44_METRICS_MODE_VRF_AND_HOST)
+	return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 0, 0,
+							 NAT44_METRICS_MODE_VRF_AND_HOST);
+      return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 0, 0,
+						       NAT44_METRICS_MODE_NONE);
     }
 }
 
@@ -1703,18 +1743,28 @@ VLIB_NODE_FN (nat44_ed_in2out_output_slowpath_node) (vlib_main_t * vm,
 						     * node,
 						     vlib_frame_t * frame)
 {
-  const u8 do_vrf = snat_main.vrf_metrics_enabled;
+  const u8 mode = nat44_ed_current_metrics_mode ();
   if (snat_main.num_workers > 1)
     {
-      if (PREDICT_TRUE (do_vrf))
-	return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 1, 1, 1);
-      return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 1, 1, 0);
+      if (PREDICT_TRUE (mode == NAT44_METRICS_MODE_VRF))
+	return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 1, 1,
+							 NAT44_METRICS_MODE_VRF);
+      if (mode == NAT44_METRICS_MODE_VRF_AND_HOST)
+	return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 1, 1,
+							 NAT44_METRICS_MODE_VRF_AND_HOST);
+      return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 1, 1,
+						       NAT44_METRICS_MODE_NONE);
     }
   else
     {
-      if (PREDICT_TRUE (do_vrf))
-	return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 1, 0, 1);
-      return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 1, 0, 0);
+      if (PREDICT_TRUE (mode == NAT44_METRICS_MODE_VRF))
+	return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 1, 0,
+							 NAT44_METRICS_MODE_VRF);
+      if (mode == NAT44_METRICS_MODE_VRF_AND_HOST)
+	return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 1, 0,
+							 NAT44_METRICS_MODE_VRF_AND_HOST);
+      return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 1, 0,
+						       NAT44_METRICS_MODE_NONE);
     }
 }
 

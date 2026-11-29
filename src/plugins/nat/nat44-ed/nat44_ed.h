@@ -159,6 +159,16 @@ format_function_t format_nat44_ed_tcp_state;
 #define SNAT_SESSION_FLAG_EXACT_ADDRESS	     (1 << 7)
 #define SNAT_SESSION_FLAG_HAIRPINNING	     (1 << 8)
 #define SNAT_SESSION_FLAG_VRF_METRICS_COUNTED (1 << 9)
+#define SNAT_SESSION_FLAG_HOST_METRICS_COUNTED (1 << 10)
+
+#define NAT44_DEFAULT_HOST_METRICS_CAPACITY 16384
+
+typedef enum
+{
+  NAT44_METRICS_MODE_NONE = 0,
+  NAT44_METRICS_MODE_VRF = 1,
+  NAT44_METRICS_MODE_VRF_AND_HOST = 3,
+} nat44_metrics_mode_e;
 
 /* NAT interface flags */
 #define NAT_INTERFACE_FLAG_IS_INSIDE 1
@@ -304,8 +314,10 @@ typedef CLIB_PACKED(struct
   /* Last heard timer */
   f64 last_heard;
 
-  /* Last HA refresh */
-  f64 ha_last_refreshed;
+  /* Per-host metrics binding (reclaims unused f64 ha_last_refreshed: +0 B) */
+  u32 host_stats_index;
+  u16 host_stats_gen;
+  u16 host_cfg_epoch;
 
   /* Counters */
   u64 total_bytes;
@@ -637,6 +649,32 @@ typedef struct snat_main_s
   vlib_simple_counter_main_t vrf_sessions_created;
   vlib_simple_counter_main_t vrf_sessions_freed;
 
+  /* Opt-in per-host (inside IPv4 consumer) SNAT traffic & session counters */
+  u8 host_metrics_enabled;
+  u8 host_metrics_global_enabled;
+  u8 host_metrics_global_auto_learn;
+  u8 host_pool_initialized;
+  u16 host_cfg_epoch;
+  u32 host_metrics_max_capacity;
+  u32 host_metrics_allocated_capacity;
+  u32 host_metrics_active_slots;
+  u32 host_metrics_vrf_enabled_count;
+  u32 host_global_max_hosts;
+  u64 host_alloc_epoch_seq;
+  u64 host_metrics_drops_capacity;
+  struct nat44_tracked_host_ *tracked_hosts;
+  u32 *free_host_indices;
+  u16 *host_stats_gen;
+  struct nat44_vrf_host_metrics_cfg_ *vrf_host_cfg;
+  clib_bihash_8_8_t host_stats_hash;
+  clib_spinlock_t host_stats_lock;
+  vlib_simple_counter_main_t host_key_map;
+  vlib_simple_counter_main_t host_epoch_map;
+  vlib_combined_counter_main_t host_in2out_counters;
+  vlib_combined_counter_main_t host_out2in_counters;
+  vlib_simple_counter_main_t host_sessions_created;
+  vlib_simple_counter_main_t host_sessions_freed;
+
   /* TCP session state machine table:
    *   first dimension is possible states
    *   second dimension is direction (in2out/out2in)
@@ -719,6 +757,15 @@ always_inline bool
 na44_ed_is_fwd_bypass_session (snat_session_t *s)
 {
   return s->flags & SNAT_SESSION_FLAG_FWD_BYPASS;
+}
+
+/** \brief Check if NAT session should be excluded from external SNAT metrics
+    (forwarding bypass or intra-VRF hairpinning).
+*/
+always_inline bool
+nat44_ed_skip_snat_metrics (const snat_session_t *s)
+{
+  return (s->flags & (SNAT_SESSION_FLAG_FWD_BYPASS | SNAT_SESSION_FLAG_HAIRPINNING)) != 0;
 }
 
 /** \brief Check if NAT session has affinity record.
@@ -928,8 +975,37 @@ void nat44_addresses_free (snat_address_t **addresses);
 
 void nat44_ed_sessions_clear ();
 
+typedef struct nat44_tracked_host_
+{
+  ip4_address_t addr;
+  u32 fib_index;
+  u32 vrf_id;
+  u8 occupied;
+  u8 auto_learned;
+} nat44_tracked_host_t;
+
+typedef struct nat44_vrf_host_metrics_cfg_
+{
+  u32 max_hosts;
+  u32 tracked_count;
+  u32 explicit_count;
+  u32 prefix_net;
+  u32 prefix_mask;
+  u8 enabled;
+  u8 auto_learn;
+} nat44_vrf_host_metrics_cfg_t;
+
 void nat44_ed_ensure_vrf_metrics (snat_main_t *sm, u32 fib_index);
 void nat44_ed_reset_vrf_metrics (snat_main_t *sm, u32 fib_index, u32 table_id);
+
+int nat44_ed_set_host_metrics_config (u32 vrf_id, u8 enable, u8 auto_learn, u32 max_hosts,
+				      ip4_address_t prefix_addr, u8 prefix_len);
+int nat44_ed_add_del_monitored_host (u32 vrf_id, ip4_address_t addr, u8 is_add,
+				     u32 *out_stats_index);
+void nat44_ed_flush_vrf_tracked_hosts (snat_main_t *sm, u32 fib_index, u8 reset_cfg);
+void nat44_ed_flush_all_tracked_hosts (snat_main_t *sm, u8 reset_cfg);
+u32 nat44_ed_alloc_host_slot_slowpath (snat_main_t *sm, u32 fib_index, ip4_address_t addr,
+				       u16 *out_gen);
 
 int nat44_ed_set_handoff_queue_size (u32 handoff_queue_size);
 

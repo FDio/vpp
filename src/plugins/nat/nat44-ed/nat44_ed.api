@@ -13,7 +13,7 @@
  * limitations under the License.
  */
 
-option version = "5.5.0";
+option version = "5.6.0";
 import "vnet/ip/ip_types.api";
 import "vnet/interface_types.api";
 import "plugins/nat/lib/nat_types.api";
@@ -1020,4 +1020,96 @@ define nat44_ed_get_vrf_metrics_config_reply {
   u32 context;
   i32 retval;
   bool enable;
+};
+
+/** \brief Configure opt-in per-host (inside IPv4 consumer) SNAT metrics
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param vrf_id - inside IPv4 VRF table_id, or ~0 for global config/kill-switch
+    @param enable - true to enable host tracking, false to disable and release slots
+    @param auto_learn - true to auto-learn inside hosts on session creation
+    @param max_hosts - per-VRF auto-learn limit (0 = unlimited up to pool capacity)
+    @param allowed_prefix - optional CIDR filter for auto-learn (len=0 allows any IPv4)
+*/
+autoreply define nat44_ed_set_host_metrics_config {
+  option in_progress;
+  u32 client_index;
+  u32 context;
+  u32 vrf_id;
+  bool enable;
+  bool auto_learn;
+  u32 max_hosts;
+  vl_api_ip4_prefix_t allowed_prefix;
+};
+
+/** \brief Query NAT44-ED per-host SNAT metrics configuration and pool status
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param vrf_id - inside IPv4 VRF table_id, or ~0 for global query
+*/
+define nat44_ed_get_host_metrics_config {
+  option in_progress;
+  u32 client_index;
+  u32 context;
+  u32 vrf_id;
+};
+
+define nat44_ed_get_host_metrics_config_reply {
+  option in_progress;
+  u32 context;
+  i32 retval;
+  bool global_enabled;
+  bool vrf_enabled;
+  bool auto_learn;
+  u32 max_capacity;
+  u32 allocated_capacity;
+  u32 active_hosts;
+  u32 vrf_active_hosts;
+  u32 max_hosts;
+  u64 capacity_drops;
+};
+
+/** \brief Explicitly add or remove a monitored inside IPv4 host slot in NAT44-ED
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param is_add - true to allocate/pin slot, false to release slot and reset epoch
+    @param vrf_id - inside IPv4 VRF table_id
+    @param ip_address - inside IPv4 host address
+*/
+define nat44_ed_add_del_monitored_host {
+  option in_progress;
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  u32 vrf_id;
+  vl_api_ip4_address_t ip_address;
+};
+
+define nat44_ed_add_del_monitored_host_reply {
+  option in_progress;
+  u32 context;
+  i32 retval;
+  u32 stats_index;
+};
+
+/** \brief Dump active NAT44-ED monitored inside hosts
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param vrf_id - inside IPv4 VRF table_id, or ~0 for all VRFs
+*/
+define nat44_ed_monitored_hosts_dump {
+  option in_progress;
+  u32 client_index;
+  u32 context;
+  u32 vrf_id;
+};
+
+define nat44_ed_monitored_hosts_details {
+  option in_progress;
+  u32 context;
+  u32 stats_index;
+  u32 vrf_id;
+  vl_api_ip4_address_t ip_address;
+  bool auto_learned;
+  u64 epoch;
 };
