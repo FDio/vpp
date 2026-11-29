@@ -63,6 +63,12 @@ typedef enum cnat_ts_rewrite_flag_t_
    */
   CNAT_TS_RW_FLAG_HAS_ALLOCATED_PORT = (1 << 1),
 
+  /**
+   * The allocated source port came from CNAT_FIB_TABLE (default VIP
+   * allocator), while rw_fib_index holds the client ingress VRF
+   */
+  CNAT_TS_RW_FLAG_ALLOC_PORT_DEFAULT_FIB = (1 << 2),
+
   /* Do not actually translate the packet but still forward it
    * Used for Maglev, with an encap */
   CNAT_TS_RW_FLAG_NO_NAT = (1 << 3),
@@ -75,7 +81,34 @@ typedef enum cnat_ts_rewrite_flag_t_
    * that needs to be applied for the translation */
   CNAT_TS_RW_FLAG_CACHE_TS_L4 = (1 << 5),
 
+  /* cross-VRF feature backend requires NO_RETURN_SESSION; drop & count */
+  CNAT_TS_RW_FLAG_CROSS_VRF_DROP = (1 << 6),
+
+  /* union slot holds cts_tx_fib_index for ip4/6-lookup instead of cts_lbi */
+  CNAT_TS_RW_FLAG_TX_FIB = (1 << 7),
+
 } cnat_ts_rewrite_flag_t;
+
+static_always_inline void
+cnat_rw_set_tx_fib_index (cnat_timestamp_rewrite_t *rw, u32 fib_index)
+{
+  if (fib_index == INDEX_INVALID)
+    {
+      rw->cts_flags &= ~CNAT_TS_RW_FLAG_TX_FIB;
+      rw->cts_lbi = INDEX_INVALID;
+    }
+  else
+    {
+      rw->cts_flags |= CNAT_TS_RW_FLAG_TX_FIB;
+      rw->cts_tx_fib_index = fib_index;
+    }
+}
+
+static_always_inline u32
+cnat_rw_get_tx_fib_index (const cnat_timestamp_rewrite_t *rw)
+{
+  return (rw->cts_flags & CNAT_TS_RW_FLAG_TX_FIB) ? rw->cts_tx_fib_index : INDEX_INVALID;
+}
 
 typedef enum cnat_session_flag_t_
 {
@@ -152,6 +185,7 @@ extern int cnat_purge (void);
  * Free a session & update refcounts
  */
 extern void cnat_session_free (cnat_session_t * session);
+extern void cnat_reverse_session_free (cnat_session_t *session);
 
 /**
  * Hash callback for session overwrite

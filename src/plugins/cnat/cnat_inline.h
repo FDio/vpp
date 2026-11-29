@@ -141,6 +141,8 @@ cnat_timestamp_alloc (u32 fib_index, bool is_v6)
     {
       ts->cts_rewrites[i].cts_dpoi_next_node = CTS_DPOI_NEXT_UNSET;
       ts->cts_rewrites[i].cts_lbi = (u32) ~0;
+      ts->cts_rewrites[i].rw_fib_index = CNAT_FIB_INDEX_UNSET;
+      cnat_rw_set_tx_fib_index (&ts->cts_rewrites[i], INDEX_INVALID);
     }
 
   ASSERT ((u64) index + (pidx << log2_pool_sz) <= CLIB_U32_MAX);
@@ -207,7 +209,11 @@ always_inline void
 cnat_timestamp_rewrite_free (cnat_timestamp_rewrite_t *rw)
 {
   if (rw->cts_flags & CNAT_TS_RW_FLAG_HAS_ALLOCATED_PORT)
-    cnat_free_port_cb (rw->rw_fib_index, rw->tuple.port[VLIB_RX], rw->tuple.iproto);
+    {
+      u32 fib_index = (rw->cts_flags & CNAT_TS_RW_FLAG_ALLOC_PORT_DEFAULT_FIB) ? CNAT_FIB_TABLE :
+										 rw->rw_fib_index;
+      cnat_free_port_cb (fib_index, rw->tuple.port[VLIB_RX], rw->tuple.iproto);
+    }
 }
 
 always_inline void

@@ -63,6 +63,7 @@ void
 cnat_free_port (u32 fib_index, u16 port, ip_protocol_t iproto)
 {
   cnat_src_port_allocator_t *ca;
+  port = clib_net_to_host_u16 (port);
   ca = cnat_get_src_port_allocator (fib_index, iproto);
   if (!ca)
     return;
