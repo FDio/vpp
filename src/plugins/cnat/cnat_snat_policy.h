@@ -106,7 +106,7 @@ typedef struct cnat_snat_policy_main_t_
   cnat_snat_policy_entry_t *snat_policies_pool;
   u32 *snat_policy_per_fwd_fib_index4;
   u32 *snat_policy_per_fwd_fib_index6;
-  cnat_snat_policy_entry_t *snat_default_policy;
+  index_t snat_default_policy_index;
 } cnat_snat_policy_main_t;
 
 extern cnat_snat_policy_main_t cnat_snat_policy_main;
@@ -123,20 +123,43 @@ extern int cnat_snat_policy_add_del_if (u32 sw_if_index, u8 is_add,
 extern void cnat_snat_policy_entry_cleanup (cnat_snat_policy_entry_t *cpe);
 
 static_always_inline cnat_snat_policy_entry_t *
+cnat_snat_policy_entry_get_default_ptr__ (cnat_snat_policy_main_t *cpm)
+{
+  if (INDEX_INVALID == cpm->snat_default_policy_index ||
+      pool_is_free_index (cpm->snat_policies_pool, cpm->snat_default_policy_index))
+    return 0;
+  return pool_elt_at_index (cpm->snat_policies_pool, cpm->snat_default_policy_index);
+}
+
+static_always_inline cnat_snat_policy_entry_t *
 cnat_snat_policy_entry_get__ (ip_address_family_t af, u32 fwd_fib_index)
 {
   cnat_snat_policy_main_t *cpm = &cnat_snat_policy_main;
   u32 *cp_fwd_fib_index =
     AF_IP4 == af ? cpm->snat_policy_per_fwd_fib_index4 : cpm->snat_policy_per_fwd_fib_index6;
   if (fwd_fib_index >= vec_len (cp_fwd_fib_index))
-    return cpm->snat_default_policy;
+    return cnat_snat_policy_entry_get_default_ptr__ (cpm);
   u32 cpe_index = vec_elt (cp_fwd_fib_index, fwd_fib_index);
   if (~0 == cpe_index)
-    return cpm->snat_default_policy;
+    return cnat_snat_policy_entry_get_default_ptr__ (cpm);
   return pool_elt_at_index (cpm->snat_policies_pool, cpe_index);
 }
 
 cnat_snat_policy_entry_t *cnat_snat_policy_entry_get (ip_address_family_t af, u32 fwd_fib_index);
+
+static_always_inline cnat_snat_policy_entry_t *
+cnat_snat_policy_entry_get_explicit__ (ip_address_family_t af, u32 fwd_fib_index)
+{
+  cnat_snat_policy_main_t *cpm = &cnat_snat_policy_main;
+  u32 *cp_fwd_fib_index =
+    AF_IP4 == af ? cpm->snat_policy_per_fwd_fib_index4 : cpm->snat_policy_per_fwd_fib_index6;
+  if (fwd_fib_index >= vec_len (cp_fwd_fib_index))
+    return 0;
+  u32 cpe_index = vec_elt (cp_fwd_fib_index, fwd_fib_index);
+  if (cpe_index == INDEX_INVALID)
+    return 0;
+  return pool_elt_at_index (cpm->snat_policies_pool, cpe_index);
+}
 
 cnat_snat_policy_entry_t *cnat_snat_policy_entry_get_default (void);
 

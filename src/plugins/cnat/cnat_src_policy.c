@@ -41,8 +41,8 @@ cnat_get_src_port_allocator (u32 fib_index, ip_protocol_t iproto)
   else
     src_ports = vec_elt (cspm->src_ports, fib_index);
 
-  if (!src_ports->lock)
-    return 0; /* not port allocator not initialized */
+  if (!src_ports || !src_ports->lock)
+    return 0; /* port allocator not initialized */
 
   switch (iproto)
     {

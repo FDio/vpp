@@ -64,6 +64,9 @@ typedef struct cnat_client_t_
    */
   index_t parent_cci;
 
+  /* FIB index in which this client entry is installed */
+  u32 cc_fib_index;
+
   /* SNAT policy index */
   u32 fwd_fib_index;
 
@@ -73,6 +76,11 @@ typedef struct cnat_client_t_
    * Client flags
    */
   u8 flags;
+
+  /**
+   * Deferred-reap marker when last ref drops without worker barrier
+   */
+  u8 zombie;
 } cnat_client_t;
 
 typedef struct cnat_client_learn_args_t_
@@ -83,8 +91,11 @@ typedef struct cnat_client_learn_args_t_
 
 extern u8 *format_cnat_client (u8 * s, va_list * args);
 extern void cnat_client_free_by_ip (const ip46_address_t *ip, u32 fib_index, int is_session);
+extern void cnat_client_free_by_cci (index_t cci, u32 fib_index);
+extern void cnat_client_reap_zombies (vlib_main_t *vm);
 
 extern cnat_client_t *cnat_client_pool;
+extern fib_source_t cnat_fib_source;
 extern dpo_type_t cnat_client_dpo;
 
 static_always_inline cnat_client_t *
