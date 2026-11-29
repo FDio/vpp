@@ -152,6 +152,7 @@ extern int cnat_purge (void);
  * Free a session & update refcounts
  */
 extern void cnat_session_free (cnat_session_t * session);
+extern void cnat_reverse_session_free (cnat_session_t *session);
 
 /**
  * Hash callback for session overwrite

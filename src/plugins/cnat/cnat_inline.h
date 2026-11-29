@@ -109,6 +109,8 @@ cnat_timestamp_alloc (u32 fib_index, bool is_v6)
     {
       ts->cts_rewrites[i].cts_dpoi_next_node = CTS_DPOI_NEXT_UNSET;
       ts->cts_rewrites[i].cts_lbi = (u32) ~0;
+      ts->cts_rewrites[i].rw_fib_index = CNAT_FIB_INDEX_UNSET;
+      ts->cts_rewrites[i].cts_tx_fib_index = (u32) ~0;
     }
 
   ASSERT ((u64) index + (pidx << log2_pool_sz) <= CLIB_U32_MAX);

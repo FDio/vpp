@@ -54,6 +54,7 @@
 
 #define CTS_DPOI_NEXT_UNSET (u16) ~0
 #define CTS_DPOI_NEXT_DROP  0
+#define CNAT_FIB_INDEX_UNSET 0xFFFFFF
 
 typedef struct
 {
@@ -89,6 +90,7 @@ typedef struct cnat_endpoint_t_
 {
   ip_address_t ce_ip;
   u32 ce_sw_if_index;
+  u32 ce_fib_idx;
   u16 ce_port;
   u8 ce_flags;
 } cnat_endpoint_t;
@@ -126,9 +128,18 @@ typedef struct cnat_ep_trk_t_
   dpo_id_t ct_dpo;
 
   /**
+   * Backend destination FIB index and return SNAT client FIB/index
+   */
+  u32 ct_fib_idx;
+  u32 ct_ret_fib_idx;
+  index_t ct_src_cci;
+
+  /**
    * Allows to disable if not resolved yet
    */
   u8 ct_flags; /* cnat_trk_flag_t */
+  u8 ct_fib_locked;
+  u8 ct_src_fib_locked;
 } cnat_ep_trk_t;
 
 typedef struct
@@ -187,6 +198,10 @@ typedef struct cnat_timestamp_rewrite_t_
    * reconstruction via cnat_get_rsession_from_ts. */
   u32 rw_fib_index : 24;
   u32 cts_flags : 8;
+
+  /* Target FIB index passed via sw_if_index[VLIB_TX] when next node is ip4/6-lookup (~0 if unset)
+   */
+  u32 cts_tx_fib_index;
 } cnat_timestamp_rewrite_t;
 
 typedef enum cnat_session_location_t_
@@ -346,6 +361,7 @@ typedef struct cnat_main_
   /* This tells whether the default DNAT/SNAT hooks have been registered.
    * Set on first cnat_sw_interface_enable_disable.*/
   u8 feature_hook_init_done;
+
 } cnat_main_t;
 
 cnat_main_t *cnat_get_main ();

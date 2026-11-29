@@ -169,7 +169,7 @@ cnat_snat_node_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_buffer_t *b,
   cnat_translation (b, af, rw, &ts->lifetime, cm->tcp_max_age, 0 /* iph_offset */);
 
   if (!is_client)
-    cnat_set_rw_next_node (b, rw, next0);
+    cnat_set_rw_next_node (b, rw, next0, 1 /* allow_tx_fib */);
 
 trace:
   if (PREDICT_FALSE (do_trace))
@@ -206,9 +206,9 @@ cnat_snat_node (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame,
 {
   if (PREDICT_FALSE ((node->flags & VLIB_NODE_FLAG_TRACE)))
     return cnat_lookup_inline (vm, node, frame, af, 1 /* do_trace */, sub_fn, is_feature,
-			       true /* alloc_if_not_found */);
+			       true /* alloc_if_not_found */, 0 /* use_rx_if_fib */);
   return cnat_lookup_inline (vm, node, frame, af, 0 /* do_trace */, sub_fn, is_feature,
-			     true /* alloc_if_not_found */);
+			     true /* alloc_if_not_found */, 0 /* use_rx_if_fib */);
 }
 
 VLIB_NODE_FN (cnat_snat_ip4_node)
