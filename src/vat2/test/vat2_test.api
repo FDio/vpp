@@ -31,6 +31,16 @@ autoreply define test_enum {
   vl_api_test_enumflags_t flags;
 };
 
+typedef test_weekrange {
+  option json = "{start:weektime}-{end:weektime}";
+  f64 start;
+  f64 end;
+};
+
+autoreply define test_week {
+  vl_api_test_weekrange_t range;
+};
+
 typedef test_stringtype {
   string str[];
 };

@@ -9,6 +9,9 @@
  * them, or the parts of the template of a typedef. vppapigen checks that the
  * values can be parsed. */
 
+#include <stdio.h>
+#include <stdlib.h>
+
 #include <vlibapi/api_common.h>
 #include <vlibapi/api_desc.h>
 #include <vlibapi/api_desc_internal.h>
@@ -137,6 +140,138 @@ desc_parse_notation (u32 n, u8 *p, u32 size, const u8 *s, u32 len)
   return s == end ? 0 : -1;
 }
 
+/* the characters of a time of a week, vppapigen.py has the same */
+#define DESC_WEEKTIME_CHARS "0123456789abcdefghijklmnopqrstuvwxyz:/."
+
+static const char *const desc_days[] = {
+  "sun", "mon", "tue", "wed", "thu", "fri", "sat",
+};
+
+/* one or two digits of a number smaller than limit, returns -1 if there is none */
+static int
+desc_parse_time_part (const u8 **s, const u8 *end, u32 limit)
+{
+  u32 v = 0, n;
+
+  for (n = 0; n < 2 && *s < end && desc_digit (**s) < 10; n++, (*s)++)
+    v = v * 10 + desc_digit (**s);
+
+  return n && v < limit ? v : -1;
+}
+
+/* A time of a week is the seconds since Sunday 00:00, written as
+ * day/hour:minute[:second[.fraction]]. A value which can't be written so, such
+ * as one which is not within a week, is "0x" and the 16 hex digits of the f64.
+ * Returns 0 if all of the string is a time. */
+static int
+desc_parse_weektime (const u8 *s, u32 len, f64 *t)
+{
+  const u8 *end = s + len;
+  int day, hour, minute;
+  f64 second = 0;
+
+  if (len == 18 && s[0] == '0' && s[1] == 'x')
+    {
+      u64 v = 0;
+
+      for (u32 i = 2; i < len; i++)
+	{
+	  if (desc_digit (s[i]) >= 16)
+	    return -1;
+
+	  v = v << 4 | desc_digit (s[i]);
+	}
+
+      memcpy (t, &v, sizeof (v));
+      return 0;
+    }
+
+  if (len < 4 || s[3] != '/')
+    return -1;
+
+  for (day = ARRAY_LEN (desc_days) - 1; day >= 0 && memcmp (s, desc_days[day], 3); day--)
+    ;
+
+  s += 4;
+  hour = desc_parse_time_part (&s, end, 24);
+
+  if (day < 0 || hour < 0 || s == end || *s++ != ':')
+    return -1;
+
+  minute = desc_parse_time_part (&s, end, 60);
+
+  if (minute < 0)
+    return -1;
+
+  if (s < end)
+    {
+      char buf[32] = {};
+      char *last;
+
+      if (*s++ != ':' || s == end || end - s >= sizeof (buf) || desc_digit (*s) >= 10)
+	return -1;
+
+      /* only digits and "." can be in it, strtod () takes more than that */
+      for (u32 i = 0; i < end - s; i++)
+	{
+	  if (desc_digit (s[i]) >= 10 && s[i] != '.')
+	    return -1;
+
+	  buf[i] = s[i];
+	}
+
+      second = strtod (buf, &last);
+
+      if (*last || second >= 60)
+	return -1;
+    }
+
+  *t = day * 86400 + hour * 3600 + minute * 60 + second;
+  return 0;
+}
+
+static u8 *
+desc_format_weektime (u8 *s, f64 t)
+{
+  u64 bits;
+
+  if (t >= 0 && t < 7 * 86400)
+    {
+      u32 n = t;
+      f64 second = t - (n - n % 60);
+      u8 *v = format (0, "%s/%02u:%02u", desc_days[n / 86400], n / 3600 % 24, n / 60 % 60);
+      u32 len = vec_len (v);
+
+      /* the seconds with the fewest decimals which give the same value */
+      for (int decimals = 0; decimals <= 17; decimals++)
+	{
+	  f64 parsed;
+
+	  vec_set_len (v, len);
+
+	  if (second)
+	    {
+	      char buf[32];
+
+	      snprintf (buf, sizeof (buf), "%0*.*f", decimals ? decimals + 3 : 2, decimals, second);
+	      v = format (v, ":%s", buf);
+	    }
+
+	  if (!desc_parse_weektime (v, vec_len (v), &parsed) && !memcmp (&parsed, &t, sizeof (t)))
+	    {
+	      vec_append (s, v);
+	      vec_free (v);
+	      return s;
+	    }
+	}
+
+      vec_free (v);
+    }
+
+  memcpy (&bits, &t, sizeof (bits));
+  return format (s, "0x%016llx", bits);
+}
+
 /* U8, I8, U16, I16, U32, I32, U64, I64 */
 static int
 desc_is_integer (u32 kind)
@@ -178,7 +313,14 @@ vl_api_desc_format_string (u8 *s, const vl_api_desc_file_t *df, const vl_api_des
       if (part->literal)
 	vec_add (s, part->literal, strlen (part->literal));
 
-      if (part->field)
+      if (part->check == VL_API_DC_WEEKTIME)
+	{
+	  f64 t;
+
+	  memcpy (&t, p + vl_api_desc_fields (df, d)[part->field - 1].offset, sizeof (t));
+	  s = desc_format_weektime (s, t);
+	}
+      else if (part->field)
 	s = desc_format_member (s, df, d, &vl_api_desc_fields (df, d)[part->field - 1], p, string);
     }
 
@@ -332,6 +474,22 @@ desc_parse_type (desc_parser_t *dp, const vl_api_desc_type_t *t, u8 *p)
 	continue;
 
       f = &vl_api_desc_fields (df, d)[part->field - 1];
+
+      if (part->check == VL_API_DC_WEEKTIME)
+	{
+	  u32 len = 0;
+	  f64 t;
+
+	  while (dp->s + len < dp->end && dp->s[len] && strchr (DESC_WEEKTIME_CHARS, dp->s[len]))
+	    len++;
+
+	  if (desc_parse_weektime (dp->s, len, &t))
+	    return -1;
+
+	  memcpy (p + f->offset, &t, sizeof (t));
+	  dp->s += len;
+	  continue;
+	}
 
       if (desc_parse_member (dp, d, f, p))
 	return -1;

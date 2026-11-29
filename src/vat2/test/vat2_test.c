@@ -51,6 +51,20 @@ struct tests tests[] = {
   { .s = "{\"_msgname\": \"test_enum\", \"flags\": \"BLACK\"}", .rejected = 1 },
   { .s = "{\"_msgname\": \"test_enum\", \"flags\": 2}", .rejected = 1 },
   { .s = "{\"_msgname\": \"test_enum\", \"flags\": [2]}", .rejected = 1 },
+  /* times of a week */
+  { .s = "{\"_msgname\": \"test_week\", \"range\": \"sun/00:00-sat/23:59:59\"}" },
+  { .s = "{\"_msgname\": \"test_week\", \"range\": \"mon/09:00-fri/17:30:15.5\"}" },
+  { .s = "{\"_msgname\": \"test_week\", \"range\": \"wed/12:00:00.1-0x4130000000000000\"}" },
+  /* hours, minutes and seconds with one digit */
+  { .s = "{\"_msgname\": \"test_week\", \"range\": \"mon/9:5:7-tue/0:0\"}",
+    .should_fail = 1,
+    .same_as = "{\"_msgname\": \"test_week\", \"range\": \"mon/09:05:07-tue/00:00\"}" },
+  { .s = "{\"_msgname\": \"test_week\", \"range\": \"mon/24:00-tue/00:00\"}", .rejected = 1 },
+  { .s = "{\"_msgname\": \"test_week\", \"range\": \"mon/09:60-tue/00:00\"}", .rejected = 1 },
+  { .s = "{\"_msgname\": \"test_week\", \"range\": \"xyz/09:00-tue/00:00\"}", .rejected = 1 },
+  { .s = "{\"_msgname\": \"test_week\", \"range\": \"mon/09:00:60-tue/00:00\"}", .rejected = 1 },
+  { .s = "{\"_msgname\": \"test_week\", \"range\": \"mon/09:00:1e1-tue/00:00\"}", .rejected = 1 },
+  { .s = "{\"_msgname\": \"test_week\", \"range\": \"mon/09:00\"}", .rejected = 1 },
   { .s = "{\"_msgname\": \"test_string\",\"str\": {\"str\": \"Test string "
 	 "type\"}}" },
   { .s = "{\"_msgname\": \"test_string2\", \"str\": \"Test string toplevel\"}" },

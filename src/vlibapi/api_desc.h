@@ -98,11 +98,20 @@ typedef enum
   VL_API_DN_N,
 } vl_api_desc_notation_t;
 
+/* What a field of a template has, besides its type */
+typedef enum
+{
+  VL_API_DC_NONE,
+  /* an f64 with the seconds since Sunday midnight, written as day and time */
+  VL_API_DC_WEEKTIME,
+} vl_api_desc_check_t;
+
 /* A part of a template: a literal, and the field which follows it */
 typedef struct
 {
   const char *literal; /* 0 if there is none */
   u16 field;	       /* one more than the index of the field in the type, 0 for none */
+  u8 check;	       /* vl_api_desc_check_t */
 } vl_api_desc_part_t;
 
 /* How a value of a type is written as a string: the template of a typedef, or
