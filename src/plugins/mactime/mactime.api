@@ -35,11 +35,12 @@ autoreply define mactime_enable_disable
 };
 
 /** @brief a time range structure
- * times are in double-precision fp seconds since 1/1/1970,
- * which was a Thursday.
+ * times are in double-precision fp seconds since Sunday midnight,
+ * the start of the week.
  */
 typedef time_range
 {
+  option text = "{start:weektime}-{end:weektime}";
   f64 start;                    /**< start of the time range  */
   f64 end;                      /**< end of the time range */
 };
@@ -98,6 +99,7 @@ autoreply define mactime_add_del_range
 
 typedef mactime_time_range
 {
+  option text = "{start:weektime}-{end:weektime}";
   f64 start;
   f64 end;
 };
