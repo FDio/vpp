@@ -20,7 +20,8 @@ typedef struct
   vl_api_desc_field_t *fields;
   vl_api_desc_enum_val_t *values;
   const vl_api_desc_option_t *options;
-  int json; /* the definition in the JSON, 0 if none */
+  const char *alias_type; /* of an alias, as the JSON has it */
+  int json;		  /* the definition in the JSON, 0 if none */
   u8 state; /* 0 new, 1 loading, 2 loaded */
 } desc_ent_t;
 
@@ -328,7 +329,7 @@ l_field_kind (desc_load_t *l, const char *n, u8 *kind, u16 *ref)
       *kind = VL_API_DK_UNION;
       break;
     case VL_API_DT_ALIAS:
-      b = l_base (e->t->alias_type);
+      b = l_base (e->alias_type);
       *kind = (!e->t->alias_length && b >= 0) ? desc_base[b].kind : VL_API_DK_NAMED;
       break;
     default:
@@ -540,7 +541,16 @@ l_load (desc_load_t *l, desc_ent_t *e)
     case VL_API_DT_ENUMFLAG:
       break;
     case VL_API_DT_ALIAS:
-      e->t->size = l_size_of (l, e->t->alias_type) * (e->t->alias_length ? e->t->alias_length : 1);
+      e->t->size = l_size_of (l, e->alias_type) * (e->t->alias_length ? e->t->alias_length : 1);
+      if (l_base (e->alias_type) < 0)
+	{
+	  desc_ent_t *a = l_find (l, e->alias_type);
+
+	  if (a && a->t->kind != VL_API_DT_MESSAGE)
+	    e->t->alias_ref = a->t - l->tarr + 1;
+	  else
+	    l_fail (l, "bad alias '%s'", e->t->name);
+	}
       break;
     default:
       l_load_fields (l, e);
@@ -806,20 +816,17 @@ l_formats (desc_load_t *l, const vl_api_desc_file_t *f, vl_api_desc_type_t *t)
   if (t->formats[VL_API_DS_TEXT] || t->formats[VL_API_DS_JSON])
     return;
 
-  if (t->kind == VL_API_DT_ALIAS && !t->alias_length)
+  if (t->alias_ref)
     {
-      desc_ent_t *e = l_find (l, t->alias_type);
+      vl_api_desc_type_t *a = &l->tarr[t->alias_ref - 1];
 
-      if (e && e->t->kind != VL_API_DT_MESSAGE)
-	{
-	  l_formats (l, f, e->t);
-	  clib_memcpy (t->formats, e->t->formats, sizeof (t->formats));
-	}
-
+      l_formats (l, f, a);
+      clib_memcpy (t->formats, a->formats, sizeof (t->formats));
       return;
     }
 
-  if (t->kind != VL_API_DT_TYPEDEF && t->kind != VL_API_DT_ALIAS)
+  /* the other aliases which can have formats are arrays */
+  if (t->kind != VL_API_DT_TYPEDEF && !(t->kind == VL_API_DT_ALIAS && t->alias_length))
     return;
 
   for (u32 i = 0; i < t->n_options; i++)
@@ -891,14 +898,17 @@ vl_api_desc_file_from_json (clib_json_text_t *j, int value_index, const vl_api_d
 
       pool_foreach (nv, l_value (l, x)->nvpairs)
 	{
-	  int t = nv->value_index, len, o;
+	  int t = nv->value_index, len, o, b;
 
 	  e = l_new (l, l_copy (l, nv->name, vec_len (nv->name)), VL_API_DT_ALIAS, 0);
-	  e->t->alias_type = l_string (l, l_member (l, t, "type"));
+	  e->alias_type = l_string (l, l_member (l, t, "type"));
 	  len = l_member (l, t, "length");
 	  if (len >= 0)
 	    e->t->alias_length = l_value (l, len)->number;
-	  if (!e->t->alias_type)
+	  b = e->alias_type ? l_base (e->alias_type) : -1;
+	  if (b >= 0)
+	    e->t->base = desc_base[b].kind;
+	  if (!e->alias_type)
 	    l_fail (l, "bad alias '%s'", e->t->name);
 	  o = l_member (l, t, "options");
 	  if (o >= 0)

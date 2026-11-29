@@ -1710,7 +1710,7 @@ show_api_descriptor_type (vlib_main_t *vm, cli_ctx_t *ctx, api_main_t *am,
 	}
       else if (t->kind == VL_API_DT_ALIAS)
 	{
-	  clib_json_add_string (&j, "alias", "%s", t->alias_type);
+	  clib_json_add_string (&j, "alias", "%U", format_vl_api_desc_alias_type, df, t);
 	  clib_json_add_number (&j, "length", t->alias_length);
 	}
       else
@@ -1755,7 +1755,7 @@ show_api_descriptor_type (vlib_main_t *vm, cli_ctx_t *ctx, api_main_t *am,
   vlib_cli_output (vm, "  size %u%s%v", t->size, vec_len (flags) ? ", " : "", flags);
 
   if (t->kind == VL_API_DT_ALIAS)
-    vlib_cli_output (vm, "  alias of %s", t->alias_type);
+    vlib_cli_output (vm, "  alias of %U", format_vl_api_desc_alias_type, df, t);
   else if (t->kind == VL_API_DT_ENUM || t->kind == VL_API_DT_ENUMFLAG)
     {
       table_t table = {};

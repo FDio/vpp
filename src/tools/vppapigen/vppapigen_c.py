@@ -835,8 +835,9 @@ class DescBuilder:
 
         if cls == "Using":
             # make sure what it points to is available to the interpreter
+            ref = None
             if o.alias["type"] not in _DESC_BASE:
-                self.emit_type(global_types[o.alias["type"]])
+                ref = self.emit_type(global_types[o.alias["type"]])
             w(
                 'STATIC_ASSERT (sizeof (vl_api_%s_t) == %d, "API descriptor size of %s");\n'
                 % (o.name, self.size_of_obj(o), o.name)
@@ -847,7 +848,10 @@ class DescBuilder:
             sw("  .kind = VL_API_DT_ALIAS,\n")
             sw("  .flags = %s,\n" % self.type_flags(o))
             sw("  .size = %d,\n" % self.size_of_obj(o))
-            sw("  .alias_type = %s,\n" % _c_str(o.alias["type"]))
+            if ref:
+                sw("  .alias_ref = %d,\n" % ref)
+            else:
+                sw("  .base = VL_API_DK_%s,\n" % _DESC_BASE[o.alias["type"]][0])
             sw("  .alias_length = %d,\n" % o.alias.get("length", 0))
             self.emit_options(sw, o)
             self.emit_formats(sw, o)

@@ -109,7 +109,13 @@ check_type (const vl_api_desc_file_t *cf, const vl_api_desc_type_t *c, const vl_
     }
 
   if (c->kind == VL_API_DT_ALIAS)
-    return;
+    {
+      CHECK (!c->alias_ref == !l->alias_ref, "%s: alias of", c->name);
+
+      if (c->alias_ref)
+	check_type (cf, cf->types + c->alias_ref - 1, lf, lf->types + l->alias_ref - 1);
+      return;
+    }
 
   for (u32 i = 0; i < c->n_fields; i++)
     {
