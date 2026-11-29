@@ -3,6 +3,7 @@
  * Copyright (c) 2020 Cisco and/or its affiliates.
  */
 
+#include <vnet/fib/fib_table.h>
 #include <cnat/cnat_types.h>
 #include <cnat/cnat_inline.h>
 #include <cnat/cnat_feature_hook.h>
@@ -34,6 +35,8 @@ format_cnat_rewrite (u8 *s, va_list *args)
 
   s = format (s, "%U node:%u lbi:%u fl:%u fib:%u", format_cnat_5tuple, &rw->tuple,
 	      rw->cts_dpoi_next_node, rw->cts_lbi, rw->cts_flags, rw->rw_fib_index);
+  if (rw->cts_tx_fib_index != (u32) ~0)
+    s = format (s, " tx_fib:%u", rw->cts_tx_fib_index);
 
   return (s);
 }
@@ -148,6 +151,22 @@ unformat_cnat_ep (unformat_input_t * input, va_list * args)
     ;
   else
     return 0;
+
+  u32 table_id = 0;
+  if (unformat (input, "table %u", &table_id))
+    {
+      fib_protocol_t fproto = ip_address_family_to_fib_proto (a->ce_ip.version);
+      u32 fib_idx = fib_table_find (fproto, table_id);
+      if (fib_idx == (u32) ~0)
+	return 0;
+      a->ce_fib_idx = fib_idx;
+    }
+  else if (a->ce_sw_if_index != INDEX_INVALID)
+    {
+      fib_protocol_t fproto = ip_address_family_to_fib_proto (a->ce_ip.version);
+      a->ce_fib_idx = fib_table_get_index_for_sw_if_index (fproto, a->ce_sw_if_index);
+    }
+
   a->ce_port = (u16) port;
   return 1;
 }
@@ -157,7 +176,7 @@ unformat_cnat_ep_flags (unformat_input_t *input, va_list *args)
 {
   int *a = va_arg (*args, int *);
   if (unformat (input, ":nonat"))
-    *a = CNAT_TRK_FLAG_NO_NAT;
+    *a |= CNAT_TRK_FLAG_NO_NAT;
   return 1;
 }
 
@@ -166,12 +185,19 @@ unformat_cnat_ep_tuple (unformat_input_t * input, va_list * args)
 {
   cnat_endpoint_tuple_t *a = va_arg (*args, cnat_endpoint_tuple_t *);
   int flgs = 0;
+  clib_memset (a, 0, sizeof (*a));
+  a->src_ep.ce_sw_if_index = INDEX_INVALID;
+  a->dst_ep.ce_sw_if_index = INDEX_INVALID;
   if (unformat (input, "%U->%U%U", unformat_cnat_ep, &a->src_ep,
 		unformat_cnat_ep, &a->dst_ep, unformat_cnat_ep_flags, &flgs))
     a->ep_flags = flgs;
   else if (unformat (input, "->%U%U", unformat_cnat_ep, &a->dst_ep,
 		     unformat_cnat_ep_flags, &flgs))
-    a->ep_flags = flgs;
+    {
+      a->src_ep.ce_fib_idx = INDEX_INVALID;
+      a->src_ep.ce_ip.version = a->dst_ep.ce_ip.version;
+      a->ep_flags = flgs;
+    }
   else if (unformat (input, "%U->%U", unformat_cnat_ep, &a->src_ep,
 		     unformat_cnat_ep_flags, &flgs))
     a->ep_flags = flgs;
@@ -186,7 +212,11 @@ format_cnat_endpoint (u8 * s, va_list * args)
   cnat_endpoint_t *cep = va_arg (*args, cnat_endpoint_t *);
   vnet_main_t *vnm = vnet_get_main ();
   if (INDEX_INVALID == cep->ce_sw_if_index)
-    s = format (s, "%U;%d", format_ip_address, &cep->ce_ip, cep->ce_port);
+    {
+      s = format (s, "%U;%d", format_ip_address, &cep->ce_ip, cep->ce_port);
+      if (cep->ce_fib_idx != CNAT_FIB_TABLE && cep->ce_fib_idx != INDEX_INVALID)
+	s = format (s, " [fib:%u]", cep->ce_fib_idx);
+    }
   else
     {
       if (cep->ce_flags & CNAT_EP_FLAG_RESOLVED)
@@ -206,7 +236,7 @@ int
 cnat_endpoint_cmp (cnat_endpoint_t *ep1, cnat_endpoint_t *ep2)
 {
   return ip_address_cmp (&ep1->ce_ip, &ep2->ce_ip) || (ep1->ce_port != ep2->ce_port) ||
-	 (ep1->ce_sw_if_index != ep2->ce_sw_if_index);
+	 (ep1->ce_sw_if_index != ep2->ce_sw_if_index) || (ep1->ce_fib_idx != ep2->ce_fib_idx);
 }
 
 void
