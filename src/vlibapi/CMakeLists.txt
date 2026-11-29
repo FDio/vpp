@@ -23,6 +23,7 @@ add_vpp_library (vlibapi
   api_desc_format.c
   api_desc_load.c
   api_desc_endian.c
+  api_desc_text.c
 
   INSTALL_HEADERS
   api.h

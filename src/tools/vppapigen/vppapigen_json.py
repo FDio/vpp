@@ -78,6 +78,8 @@ def walk_defs(s, is_message=False):
         if is_message and t.crc:
             c["crc"] = "{0:#0{1}x}".format(t.crc, 10)
             c["options"] = t.options
+        elif not is_message and getattr(t, "options", None):
+            c["options"] = t.options
         try:
             if t.comment:
                 c["comment"] = t.comment
@@ -112,7 +114,9 @@ def run(output_dir, apifilename, s):
     j["services"] = walk_services(s["Service"])
     j["options"] = s["Option"]
     j["aliases"] = {
-        o.name: o.alias for o in s["types"] if o.__class__.__name__ == "Using"
+        o.name: dict(o.alias, options=o.options) if o.options else o.alias
+        for o in s["types"]
+        if o.__class__.__name__ == "Using"
     }
     j["vl_api_version"] = hex(s["file_crc"])
     j["imports"] = walk_imports(i for i in s["Import"])

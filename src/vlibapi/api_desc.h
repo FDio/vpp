@@ -69,15 +69,56 @@ typedef enum
 } vl_api_desc_type_kind_t;
 
 /* Type flags */
-#define VL_API_DTF_MANUAL_PRINT	 (1 << 0)
-#define VL_API_DTF_MANUAL_ENDIAN (1 << 1)
-#define VL_API_DTF_VLA		 (1 << 2) /* ends with a variable length part */
-#define VL_API_DTF_DONT_TRACE	 (1 << 3)
-#define VL_API_DTF_AUTOENDIAN	 (1 << 4)
-#define VL_API_DTF_SERVICE	 (1 << 5) /* a request, it has a reply and maybe details */
-#define VL_API_DTF_STREAM	 (1 << 6) /* the reply is a stream of details */
+#define VL_API_DTF_MANUAL_ENDIAN (1 << 0)
+#define VL_API_DTF_VLA		 (1 << 1) /* ends with a variable length part */
+#define VL_API_DTF_DONT_TRACE	 (1 << 2)
+#define VL_API_DTF_AUTOENDIAN	 (1 << 3)
+#define VL_API_DTF_SERVICE	 (1 << 4) /* a request, it has a reply and maybe details */
+#define VL_API_DTF_STREAM	 (1 << 5) /* the reply is a stream of details */
 
 struct vl_api_desc_type;
+
+/* What a value of a type can be written as a string for, see the options "text"
+ * and "json" of the types in the .api files */
+typedef enum
+{
+  VL_API_DS_TEXT, /* the API trace */
+  VL_API_DS_JSON,
+  VL_API_DS_N,
+} vl_api_desc_string_t;
+
+/* Notations of byte arrays */
+typedef enum
+{
+  VL_API_DN_NONE,
+  VL_API_DN_IP6,
+  VL_API_DN_DEC8_DOT,
+  VL_API_DN_HEX8_COLON,
+  VL_API_DN_HEX16_DOT,
+  VL_API_DN_N,
+} vl_api_desc_notation_t;
+
+/* A part of a template: a literal, and the field which follows it */
+typedef struct
+{
+  const char *literal; /* 0 if there is none */
+  u16 field;	       /* one more than the index of the field in the type, 0 for none */
+} vl_api_desc_part_t;
+
+/* How a value of a type is written as a string: the template of a typedef, or
+ * the notations of a byte array */
+typedef struct
+{
+  /* the typedef whose fields the parts name, one more than its index in the
+   * types of the file */
+  u16 type;
+  /* the template, in the parts of the file, n_parts is 0 for a byte array */
+  u16 first_part;
+  u16 n_parts;
+  /* a value is written in the first and read in any of them, VL_API_DN_NONE
+   * ends the list */
+  u8 notations[VL_API_DN_N - 1];
+} vl_api_desc_format_t;
 
 /* name and value of an option of a file or a message, the value is 0 for an
  * option which has none */
@@ -97,6 +138,17 @@ typedef enum
   VL_API_DD_STRING,
 } vl_api_desc_default_kind_t;
 
+/* The options "min" and "max" of an integer field, the smallest and the largest
+ * value which can be parsed for it */
+#define VL_API_DR_MIN (1 << 0)
+#define VL_API_DR_MAX (1 << 1)
+
+typedef struct
+{
+  i64 min, max;
+  u8 flags; /* VL_API_DR_*, which of them the field has */
+} vl_api_desc_range_t;
+
 typedef struct vl_api_desc_field
 {
   const char *name;
@@ -113,6 +165,7 @@ typedef struct vl_api_desc_field
   i64 case_value;
   /* what the comment of the message or the type says about the field */
   const char *description;
+  const vl_api_desc_range_t *range; /* 0 if the field has no "min" or "max" */
   u32 length; /* number of elements of a fixed array */
   u16 offset; /* offset in the packed C structure */
   u16 size;   /* size of one element */
@@ -147,7 +200,8 @@ typedef struct vl_api_desc_type
   /* the first of the n_fields fields of a message, a typedef or a union, or
    * of the values of an enum, in the arrays of the file */
   u16 first;
-  /* the first of the n_options options of a message in the options of the file */
+  /* the first of the n_options options of a message, a typedef or an alias in
+   * the options of the file */
   u16 first_option;
   /* of a request message, VL_API_DTF_SERVICE: the message which answers it,
    * and the message of the details of a stream or a dump. One more than their
@@ -157,6 +211,10 @@ typedef struct vl_api_desc_type
   u16 details;
   u16 n_fields;
   u16 n_options;
+  /* of a typedef or an alias which is written as a string, per
+   * vl_api_desc_string_t: one more than the index in the formats of the file,
+   * 0 if it is not */
+  u16 formats[VL_API_DS_N];
   u8 kind;     /* vl_api_desc_type_kind_t */
   u8 flags;    /* VL_API_DTF_* */
   u8 base;     /* enums: kind of the underlying type */
@@ -177,9 +235,12 @@ typedef struct vl_api_desc_file
   const vl_api_desc_field_t *fields;
   const vl_api_desc_enum_val_t *values;
   /* the first n_options are the options of the file, then the ones of the
-   * messages follow */
+   * types and of the messages follow */
   const vl_api_desc_option_t *options;
   u32 n_options;
+  /* the formats of the types, and the parts of their templates */
+  const vl_api_desc_format_t *formats;
+  const vl_api_desc_part_t *parts;
 } vl_api_desc_file_t;
 
 /* A message with the file it is in, which has what the descriptor refers to */
@@ -190,7 +251,7 @@ typedef struct vl_api_desc_msg
 } vl_api_desc_msg_t;
 
 /* The fields of a message, a typedef or a union, the values of an enum, and
- * the options of a message, of the file which the type is in. */
+ * the options of a type or a message, of the file which the type is in. */
 static inline const vl_api_desc_field_t *
 vl_api_desc_fields (const vl_api_desc_file_t *df, const vl_api_desc_type_t *t)
 {
@@ -208,6 +269,24 @@ static inline const vl_api_desc_type_t *
 vl_api_desc_ref (const vl_api_desc_file_t *df, const vl_api_desc_field_t *f)
 {
   return f->ref ? &df->types[f->ref - 1] : 0;
+}
+
+/* The smallest and the largest value of an integer field: of its options "min"
+ * and "max", or of its type. Of a signed field they are i64. */
+static inline void
+vl_api_desc_field_limits (const vl_api_desc_field_t *f, u64 *min, u64 *max)
+{
+  u64 all = ~0ULL >> (64 - 8 * f->size);
+  int is_signed = f->kind & 1;
+
+  *max = is_signed ? all >> 1 : all;
+  *min = is_signed ? ~*max : 0;
+
+  if (f->range && (f->range->flags & VL_API_DR_MIN))
+    *min = f->range->min;
+
+  if (f->range && (f->range->flags & VL_API_DR_MAX))
+    *max = f->range->max;
 }
 
 /* The message which answers a request, 0 if there is none. */
@@ -309,13 +388,19 @@ void vl_api_desc_file_endian (const vl_api_desc_file_t *f, const char *name, voi
 uword vl_api_desc_file_calc_size (const vl_api_desc_file_t *f, const char *name, const void *msg);
 u8 *vl_api_desc_file_format (u8 *s, const vl_api_desc_file_t *f, const char *name, const void *msg);
 
+/* The value of a string, as the option "text" or "json" of the type has it.
+ * Returns 0 if all of the string is a value of the type, p is the zeroed value
+ * in host byte order. Fails if the type does not have the format, see
+ * vl_api_desc_type_t.formats. */
+int vl_api_desc_parse_string (const vl_api_desc_file_t *df, const vl_api_desc_type_t *t, u8 *p,
+			      const u8 *str, u32 len, vl_api_desc_string_t string);
+
 /* Creates the descriptors of a file from its .api.json text, the JSON object
  * with the "messages", "types"... which get_api_json returns for each file.
  * It is for the programs which do not have the descriptors compiled in. The
  * descriptors are the same as the ones vppapigen creates, except for what the
- * JSON does not have: the flags of the types which tell how they are
- * converted by hand (they are set for the types which are known), which
- * types were imported and which messages use autoendian. Free the result with
+ * JSON does not have: the manual_endian flag of the types, which types were
+ * imported and which messages use autoendian. Free the result with
  * vl_api_desc_file_free (). */
 clib_error_t *vl_api_desc_file_from_json (clib_json_text_t *j, int value_index,
 					  const vl_api_desc_file_t **file);

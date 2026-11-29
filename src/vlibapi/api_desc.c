@@ -149,7 +149,8 @@ desc_add_field (clib_json_text_t *j, const vl_api_desc_file_t *df, const vl_api_
       if (f->flags & VL_API_DF_VLA)
 	clib_json_add_string (j, 0, "%s", vl_api_desc_len_field_name (df, t, f));
     }
-  else if (f->default_kind != VL_API_DD_NONE || (f->flags & (VL_API_DF_TAGGED | VL_API_DF_CASE)))
+  else if (f->default_kind != VL_API_DD_NONE || f->range ||
+	   (f->flags & (VL_API_DF_TAGGED | VL_API_DF_CASE)))
     {
       clib_json_add_object (j, 0);
 
@@ -171,6 +172,12 @@ desc_add_field (clib_json_text_t *j, const vl_api_desc_file_t *df, const vl_api_
 	  clib_json_add_string (j, "default", "%s", f->default_value.s);
 	  break;
 	}
+
+      if (f->range && (f->range->flags & VL_API_DR_MIN))
+	clib_json_add_number (j, "min", (f64) f->range->min);
+
+      if (f->range && (f->range->flags & VL_API_DR_MAX))
+	clib_json_add_number (j, "max", (f64) f->range->max);
 
       if (f->flags & VL_API_DF_TAGGED)
 	clib_json_add_string (j, "discriminator", "%s",
@@ -198,10 +205,11 @@ desc_add_def (clib_json_text_t *j, const vl_api_desc_file_t *df, const vl_api_de
   for (u32 i = 0; i < t->n_fields; i++)
     desc_add_field (j, df, t, &vl_api_desc_fields (df, t)[i]);
 
-  if (t->kind == VL_API_DT_MESSAGE)
+  if (t->kind == VL_API_DT_MESSAGE || t->n_options)
     {
       clib_json_add_object (j, 0);
-      clib_json_add_string (j, "crc", "0x%08x", t->crc);
+      if (t->kind == VL_API_DT_MESSAGE)
+	clib_json_add_string (j, "crc", "0x%08x", t->crc);
       desc_add_options (j, "options", vl_api_desc_options (df, t), t->n_options);
       clib_json_parent (j);
     }
@@ -339,6 +347,9 @@ vl_api_desc_schema_to_json (const vl_api_desc_file_t *f, clib_json_text_t *j)
 
       if (t->alias_length)
 	clib_json_add_number (j, "length", t->alias_length);
+
+      if (t->n_options)
+	desc_add_options (j, "options", vl_api_desc_options (f, t), t->n_options);
 
       clib_json_parent (j);
     }

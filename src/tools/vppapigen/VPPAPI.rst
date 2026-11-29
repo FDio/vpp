@@ -177,6 +177,90 @@ Where the new type *vl_api_address_t*
 
        typedef : TYPEDEF ID '{' block_statements_opt '}' ';'
        typedef : TYPEDEF declaration
+       typedef : TYPEDEF type_specifier ID '[' NUM ']' '[' field_options ']' ';'
+
+Types written as a string
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The API trace and the JSON of a message show a value of a type field by field,
+unless the type has an option which says how to write it as a string. The
+options do not change the message CRCs.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Option
+     - Used by
+   * - ``text``
+     - API trace and the CLI
+   * - ``json``
+     - JSON, e.g. ``vat2`` and JSON API traces
+
+For a byte array the value of an option is the name of a built-in notation:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Notation
+     - Type
+     - Example
+   * - ``dec8-dot``
+     - ``u8[N]``
+     - ``192.0.2.1``
+   * - ``hex8-colon``
+     - ``u8[N]``
+     - ``de:ad:be:ef:00:01``
+   * - ``hex16-dot``
+     - ``u8[N]``, N even
+     - ``dead.beef.0001``
+   * - ``ip6``
+     - ``u8[16]``
+     - ``2001:db8::1``
+
+In the name of a notation of groups of digits, ``dec`` or ``hex`` is the base,
+the number is the number of bits of a group, and the last part is the separator
+between the groups. When read, a group can have leading zeros, or fewer digits
+than its largest value, e.g. ``a:b:c:d:e:f``.
+
+An option can name more than one notation, separated by ``|``. A value is
+written in the first one and read in any of them.
+
+.. code-block:: c
+
+   typedef u8 mac_address[6] [text="hex16-dot|hex8-colon", json="hex8-colon|hex16-dot"];
+
+For a typedef the value is a template, in which ``{field}`` stands for the value
+of the field, written as the same option of its type says. The field is an
+integer, a type with that option, or a union with a ``discriminator`` whose arms
+all have it. An alias of a type has the options of the type.
+
+.. code-block:: c
+
+   typedef address {
+     option text = "{un}";
+     option json = "{un}";
+     vl_api_address_family_t af;
+     vl_api_address_union_t un[discriminator=af];
+   };
+
+   typedef prefix {
+     option text = "{address}/{len}";
+     option json = "{address}/{len}";
+     vl_api_address_t address;
+     u8 len [max=128];
+   };
+
+A value is parsed too, so a template has to name every field, apart from the
+discriminator of a union which it names, each field once. Two fields need a
+separator, which must not be a character that can end the first of them:
+``{address}:{port}`` is rejected, as ``:`` is a part of an IPv6 address, and
+``[{address}]:{port}`` is accepted. All of the string has to be used, and a
+number has to fit its field.
+
+An integer field can have the options ``min`` and ``max``, the smallest and the
+largest value which can be parsed for it, from a string or from a JSON number,
+e.g. ``u8 len [max=32];``. They do not change the message CRCs. A binary message
+is not checked against them, so its handler still has to check the value.
 
 Importing Definitions
 ~~~~~~~~~~~~~~~~~~~~~

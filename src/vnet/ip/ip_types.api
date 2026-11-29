@@ -15,8 +15,8 @@
  */
 
 option version = "3.0.0";
-manual_print typedef u8 ip4_address[4];
-manual_print typedef u8 ip6_address[16];
+typedef u8 ip4_address[4] [text="dec8-dot", json="dec8-dot"];
+typedef u8 ip6_address[16] [text="ip6", json="ip6"];
 
 enum address_family : u8 {
   ADDRESS_IP4 = 0,
@@ -93,14 +93,18 @@ union address_union {
   vl_api_ip6_address_t ip6[case=ADDRESS_IP6];
 };
 
-manual_print typedef address {
+typedef address {
+  option text = "{un}";
+  option json = "{un}";
   vl_api_address_family_t af;
   vl_api_address_union_t un[discriminator=af];
 };
 
-manual_print typedef prefix {
+typedef prefix {
+  option text = "{address}/{len}";
+  option json = "{address}/{len}";
   vl_api_address_t address;
-  u8 len;
+  u8 len [max=128];
 };
 
 typedef ip4_address_and_mask
@@ -122,14 +126,18 @@ typedef mprefix {
   vl_api_address_union_t src_address;
 };
 
-manual_print typedef ip6_prefix {
+typedef ip6_prefix {
+  option text = "{address}/{len}";
+  option json = "{address}/{len}";
   vl_api_ip6_address_t address;
-  u8 len;
+  u8 len [max=128];
 };
 
-manual_print typedef ip4_prefix {
+typedef ip4_prefix {
+  option text = "{address}/{len}";
+  option json = "{address}/{len}";
   vl_api_ip4_address_t address;
-  u8 len;
+  u8 len [max=32];
 };
 
 /** \brief
@@ -145,9 +153,9 @@ manual_print typedef ip4_prefix {
  *
  **/
 
-manual_print typedef vl_api_prefix_t address_with_prefix;
-manual_print typedef vl_api_ip4_prefix_t ip4_address_with_prefix;
-manual_print typedef vl_api_ip6_prefix_t ip6_address_with_prefix;
+typedef vl_api_prefix_t address_with_prefix;
+typedef vl_api_ip4_prefix_t ip4_address_with_prefix;
+typedef vl_api_ip6_prefix_t ip6_address_with_prefix;
 
 /** \brief A context for matching prefixes against.  (Think ip prefix list.)
     The meaning (exact match / want subnets) of an unset matcher is left to the implementer.

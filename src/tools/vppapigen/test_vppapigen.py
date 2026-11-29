@@ -128,6 +128,147 @@ class TestTypedef(unittest.TestCase):
         self.assertRaises(KeyError, self.parser.parse_string, test_string)
 
 
+class TestTypeFormat(unittest.TestCase):
+    types = """
+    enum af : u8 { AF_A = 0, AF_B = 1, };
+    typedef u8 a4[4] [text="dec8-dot", json="dec8-dot"];
+    typedef u8 a16[16] [text="ip6", json="ip6"];
+    union au {
+      vl_api_a4_t a[case=AF_A];
+      vl_api_a16_t b[case=AF_B];
+    };
+    typedef addr {
+      option text = "{un}";
+      option json = "{un}";
+      vl_api_af_t af;
+      vl_api_au_t un[discriminator=af];
+    };
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.parser = VPPAPI()
+
+    def parse(self, test_string):
+        vppapigen.global_types.clear()
+        return self.parser.parse_string(test_string)
+
+    def rejects(self, test_string):
+        with self.assertRaises(ValueError, msg=test_string):
+            self.parse(self.types + test_string)
+
+    def template(self, fmt, template, fields):
+        return 'typedef t {{ option {} = "{}"; {} }};'.format(fmt, template, fields)
+
+    def test_options(self):
+        r = self.parse(self.types + """
+            typedef u8 m[6] [text="hex16-dot|hex8-colon", json="hex8-colon|hex16-dot"];
+            typedef u8 esi[10] [text="hex8-colon", json="hex8-colon"];
+            typedef u8 octets[3] [json="dec8-dot"];
+            typedef p {
+              option json = "[{a}]:{port}/{len}";
+              vl_api_addr_t a;
+              u16 port;
+              u8 len;
+            };
+            typedef vl_api_p_t q;
+            typedef r { option json = "{x}-{y}"; vl_api_q_t x; i32 y; };
+            """)
+        types = {o.name: o for o in r}
+        self.assertEqual(
+            types["m"].options,
+            {"text": "hex16-dot|hex8-colon", "json": "hex8-colon|hex16-dot"},
+        )
+        for chars in types["m"].formats.values():
+            self.assertTrue({":", "."} <= chars)
+        self.assertEqual(types["p"].options, {"json": "[{a}]:{port}/{len}"})
+        self.assertNotIn("option", str(types["p"].block).lower())
+
+    def test_range(self):
+        self.parse("""
+            typedef t {
+              u8 a [max=32];
+              u16 b [min=1];
+              i8 c [min=-10, max=10, default=-1];
+              u64 d [min=1, max=100];
+            };
+            """)
+        for field in (
+            "u8 a [max=256];",
+            "u64 a [max=9007199254740992];",
+            "u8 a [min=-1];",
+            "u8 a [max=0];",
+            "u8 a [min=2, max=1];",
+            "u8 a [max=true];",
+            "u8 a [max=32, default=33];",
+            "i8 a [min=-129];",
+            "f64 a [max=1];",
+            "bool a [max=1];",
+        ):
+            self.rejects("typedef t {{ {} }};".format(field))
+
+    def test_crc(self):
+        crcs = []
+        for option, limit in (
+            ("", ""),
+            ('option text = "{a}"; option json = "{a}";', "[min=1, max=2]"),
+        ):
+            r = self.parse(
+                "typedef t {{ {} u32 a {}; }}; "
+                "autoreply define m {{ vl_api_t_t v; }};".format(option, limit)
+            )
+            s = self.parser.process(r)
+            foldup_crcs(s["Define"])
+            crcs.append([d.crc for d in s["Define"]])
+        self.assertEqual(crcs[0], crcs[1])
+
+    def test_bad_template(self):
+        for fields, template in (
+            ("u32 a;", "no field"),
+            ("u32 a;", "{b}"),
+            ("u32 a;", "{a} {"),
+            ("u32 a[2];", "{a}"),
+            ("f64 a;", "{a}"),
+            ("vl_api_af_t a;", "{a}"),
+        ):
+            for fmt in ("text", "json"):
+                self.rejects(self.template(fmt, template, fields))
+
+    def test_template_must_parse(self):
+        for fields, template in (
+            ("u32 a; u32 b;", "{a}"),
+            ("u32 a; u32 b;", "{a}{b}"),
+            ("u32 a; u32 b;", "{a}0{b}"),
+            ("u32 a; u32 b;", "{a} {b} {a}"),
+            ("vl_api_addr_t a; u16 b;", "{a}:{b}"),
+            ("vl_api_a4_t a; u16 b;", "{a}.{b}"),
+        ):
+            for fmt in ("text", "json"):
+                self.rejects(self.template(fmt, template, fields))
+
+    def test_member_without_the_format(self):
+        self.rejects(
+            'typedef s { option text = "{a}"; u32 a; }; '
+            'typedef t { option json = "{s}"; vl_api_s_t s; };'
+        )
+
+    def test_bad_options(self):
+        for test_string in (
+            'typedef t { option json = "{a}"; option other = "x"; u32 a; };',
+            'typedef u8 t[4] [text="ip6"];',
+            'typedef u8 t[6] [text="nothing"];',
+            'typedef u8 t[5] [json="hex16-dot"];',
+            'typedef u8 t[5] [json="hex8-colon|hex16-dot"];',
+            'typedef u8 t[5] [text="hex8-colon|hex16-dot"];',
+            'typedef u8 t[6] [json="hex8-colon|hex8-colon"];',
+            'typedef u8 t[6] [json="hex8-colon|"];',
+            'typedef u16 t[4] [json="dec8-dot"];',
+            'typedef u8 t[4] [json="dec8-dot", other="x"];',
+            'typedef u32 t [json="dec8-dot"];',
+        ):
+            self.rejects(test_string)
+
+
 class TestDefine(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

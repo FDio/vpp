@@ -16,4 +16,4 @@
 
 option version = "1.0.0";
 
-manual_print typedef u8 mac_address[6];
+typedef u8 mac_address[6] [text="hex16-dot|hex8-colon", json="hex8-colon|hex16-dot"];

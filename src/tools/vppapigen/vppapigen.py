@@ -6,6 +6,8 @@ import keyword
 import logging
 import binascii
 import os
+import re
+import string
 from subprocess import Popen, PIPE
 import ply.lex as lex
 import ply.yacc as yacc
@@ -206,22 +208,159 @@ class Service(Processable):
         self.events = [] if events is None else events
 
 
+#
+# The options "text" and "json" of a type say how a value of it is written in
+# the API trace and in JSON, without them it is written field by field. For a
+# byte array the option is the name of a built-in notation, or a list of them
+# separated by "|": a value is written in the first and read in any of them.
+# For a typedef the option is a template where {field} stands for the value of
+# the field, in the same format. A value is parsed too, so a template has to
+# name all the fields and has to be unambiguous: the parser takes as many
+# characters for a field as can be a part of it.
+#
+
+TYPE_FORMATS = ("text", "json")
+
+# {field} of a template
+TEMPLATE_FIELD = r"\{(\w+)\}"
+
+# name: (bytes in a group of digits, the size of the byte array if there is only
+# one, characters of a value), api_desc_text.c has the same
+NOTATIONS = {
+    "ip6": (1, 16, set(string.hexdigits + ":.")),
+    "dec8-dot": (1, None, set(string.digits + ".")),
+    "hex8-colon": (1, None, set(string.hexdigits + ":")),
+    "hex16-dot": (2, None, set(string.hexdigits + ".")),
+}
+
+FORMAT_INTEGERS = ("u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64")
+
+
+def format_chars(typename, fmt):
+    """The characters which the parser would take as a part of a value of the
+    type if they followed it, None if the type has no such format"""
+    if typename in FORMAT_INTEGERS:
+        return set(string.digits)
+    o = global_types.get(typename)
+    # an alias of a type has the formats of the type
+    if isinstance(o, Using) and "length" not in o.alias:
+        return format_chars(o.alias["type"], fmt)
+    return getattr(o, "formats", {}).get(fmt)
+
+
+def union_format_chars(typename, fmt):
+    """As format_chars (), of a union which a discriminator selects the arm of"""
+    o = global_types.get(typename)
+    if not isinstance(o, Union):
+        return None
+    chars = set()
+    for arm in o.block:
+        arm_chars = None
+        if arm.type == "Field" and arm.limit and "case" in arm.limit:
+            arm_chars = format_chars(arm.fieldtype, fmt)
+        if arm_chars is None:
+            return None
+        chars |= arm_chars
+    return chars
+
+
+def check_template(name, fmt, template, block):
+    """Check a template of a typedef, returns what format_chars () returns for
+    it"""
+
+    def error(what):
+        raise ValueError('{}: {} "{}": {}'.format(name, fmt, template, what))
+
+    if not isinstance(template, str):
+        error("not a template")
+    parts = re.split(TEMPLATE_FIELD, template)
+    literals, names = parts[0::2], parts[1::2]
+    if not names or any("{" in l or "}" in l for l in literals):
+        error("not a template")
+    fields = {b.fieldname: b for b in block}
+    covered = set()
+    for i, fieldname in enumerate(names):
+        f = fields.get(fieldname)
+        if f is None or f.type != "Field":
+            error('"{}" is not a scalar field'.format(fieldname))
+        discriminator = (f.limit or {}).get("discriminator")
+        if discriminator:
+            chars = union_format_chars(f.fieldtype, fmt)
+        else:
+            chars = format_chars(f.fieldtype, fmt)
+        if chars is None:
+            error('the type of "{}" has no {} format'.format(fieldname, fmt))
+        if fieldname in covered:
+            error('"{}" is used twice'.format(fieldname))
+        after = literals[i + 1]
+        if not after and i + 1 < len(names):
+            error('nothing separates "{}" from the next field'.format(fieldname))
+        if after and after[0] in chars:
+            error('"{}" can be a part of "{}"'.format(after[0], fieldname))
+        covered.update((fieldname, discriminator))
+    missing = [f for f in fields if f not in covered]
+    if missing:
+        error("no {}".format(", ".join(missing)))
+    return set() if literals[-1] else chars
+
+
+def typedef_formats(name, options, block):
+    """Check the options of a typedef, returns {format: format_chars ()}"""
+    if any(o not in TYPE_FORMATS for o in options):
+        raise ValueError("{}: invalid options {}".format(name, options))
+    return {f: check_template(name, f, t, block) for f, t in options.items()}
+
+
+def alias_formats(name, alias, options):
+    """Check the options of an alias, returns (options, formats)"""
+    if options is None:
+        # an alias of a scalar has other options, if any
+        options = getattr(alias, "limit", None) or {}
+        if not any(o in options for o in TYPE_FORMATS):
+            return {}, {}
+    formats = {}
+    for fmt, value in options.items():
+        notations = value.split("|") if isinstance(value, str) else [value]
+        if (
+            fmt not in TYPE_FORMATS
+            or any(n not in NOTATIONS for n in notations)
+            or len(set(notations)) != len(notations)
+        ):
+            raise ValueError("{}: invalid options {}".format(name, options))
+        formats[fmt] = set()
+        for notation in notations:
+            group, size, chars = NOTATIONS[notation]
+            if not (
+                isinstance(alias, Array)
+                and alias.fieldtype == "u8"
+                and alias.length > 0
+                and alias.length % group == 0
+                and size in (None, alias.length)
+            ):
+                raise ValueError(
+                    '{}: "{}" does not fit the type'.format(name, notation)
+                )
+            formats[fmt] |= chars
+    return options, formats
+
+
 class Typedef(Processable):
     type = "Typedef"
 
     def __init__(self, name, flags, block, comment=None):
         self.name = name
         self.flags = flags
+        # the options of a type are not part of its CRC
+        self.options = {b.option: b.value for b in block if isinstance(b, Option)}
+        block = [b for b in block if not isinstance(b, Option)]
         self.block = block
         self.crc = str(block).encode()
-        self.manual_print = False
         self.manual_endian = False
         self.comment = comment
         for f in flags:
-            if f == "manual_print":
-                self.manual_print = True
-            elif f == "manual_endian":
+            if f == "manual_endian":
                 self.manual_endian = True
+        self.formats = typedef_formats(name, self.options, block)
         global_type_add(name, self)
 
         self.vla = vla_is_last_check(name, block)
@@ -237,19 +376,15 @@ class Typedef(Processable):
 class Using(Processable):
     type = "Using"
 
-    def __init__(self, name, flags, alias):
+    def __init__(self, name, flags, alias, options=None):
         self.name = name
         self.vla = False
         self.block = []
-        self.manual_print = True
         self.manual_endian = True
 
-        self.manual_print = False
         self.manual_endian = False
         for f in flags:
-            if f == "manual_print":
-                self.manual_print = True
-            elif f == "manual_endian":
+            if f == "manual_endian":
                 self.manual_endian = True
 
         if isinstance(alias, Array):
@@ -258,6 +393,8 @@ class Using(Processable):
             a = {"type": alias.fieldtype}
         self.alias = a
         self.using = alias
+        # the options of an alias are not part of its CRC
+        self.options, self.formats = alias_formats(name, alias, options)
 
         #
         # Should have been:
@@ -278,14 +415,11 @@ class Union(Processable):
     type = "Union"
 
     def __init__(self, name, flags, block):
-        self.manual_print = False
         self.manual_endian = False
         self.name = name
 
         for f in flags:
-            if f == "manual_print":
-                self.manual_print = True
-            elif f == "manual_endian":
+            if f == "manual_endian":
                 self.manual_endian = True
 
         self.block = block
@@ -364,7 +498,6 @@ class Enum(Processable):
         self.name = name
         self.enumtype = enumtype
         self.vla = False
-        self.manual_print = False
 
         count = -1
         block2 = []
@@ -491,6 +624,35 @@ class Array(Processable):
         return str([self.fieldtype, self.fieldname, self.length, self.lengthfield])
 
 
+def check_range(fieldtype, name, options):
+    """The options "min" and "max" of an integer field are the smallest and the
+    largest value which can be parsed for it"""
+    given = [o for o in ("min", "max") if o in options]
+    if not given:
+        return
+
+    def error(what):
+        raise ValueError('field "{}": {}'.format(name, what))
+
+    if fieldtype not in FORMAT_INTEGERS:
+        error('only an integer can have "min" and "max"')
+    bits = int(fieldtype[1:])
+    low = -(1 << (bits - 1)) if fieldtype[0] == "i" else 0
+    high = low + (1 << bits) - 1
+    # a value is compared as a JSON number, which is exact below 2^53
+    exact = (1 << 53) - 1
+    low, high = max(low, -exact), min(high, exact)
+    for o in given:
+        if type(options[o]) is not int or not low <= options[o] <= high:
+            error('"{}" is not a number from {} to {}'.format(o, low, high))
+    low, high = options.get("min", low), options.get("max", high)
+    if low >= high:
+        error('"min" is not less than "max"')
+    default = options.get("default")
+    if type(default) is int and not low <= default <= high:
+        error('the default is not from "min" to "max"')
+
+
 class Field(Processable):
     type = "Field"
 
@@ -510,6 +672,7 @@ class Field(Processable):
             )
         self.fieldname = name
         self.limit = limit
+        check_range(fieldtype, name, limit or {})
 
     def __repr__(self):
         return str([self.fieldtype, self.fieldname])
@@ -833,6 +996,10 @@ class VPPAPIParser:
     def p_typedef_alias_flist(self, p):
         """typedef : flist TYPEDEF declaration"""
         p[0] = Using(p[3].fieldname, p[1], p[3])
+
+    def p_typedef_alias_options(self, p):
+        """typedef : TYPEDEF type_specifier variable_name '[' NUM ']' '[' field_options ']' ';'"""
+        p[0] = Using(p[3], [], Array(p[2], p[3], p[5]), p[8])
 
     def p_block_statements_opt(self, p):
         """block_statements_opt : block_statements"""

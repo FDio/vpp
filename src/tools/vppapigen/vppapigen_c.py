@@ -719,6 +719,10 @@ class DescBuilder:
         self.value_entries = []
         self.option_entries = []
         self.n_file_options = self.add_options(s["Option"])[1]
+        # the formats of the types and the parts of their templates
+        self.format_entries = []
+        self.part_entries = []
+        self.format_index = {}  # (id(obj), format) -> reference to it
 
     def expr(self, o):
         """The value of a reference to a message or a type, the index in the
@@ -845,6 +849,8 @@ class DescBuilder:
             sw("  .size = %d,\n" % self.size_of_obj(o))
             sw("  .alias_type = %s,\n" % _c_str(o.alias["type"]))
             sw("  .alias_length = %d,\n" % o.alias.get("length", 0))
+            self.emit_options(sw, o)
+            self.emit_formats(sw, o)
             sw("  .imported = %d,\n" % (0 if key in self.own else 1))
             self.add_struct(o, buf)
             self.emitted[key] = self.expr(o)
@@ -882,7 +888,7 @@ class DescBuilder:
             if b.type == "Field":
                 if b.limit:
                     for k in b.limit:
-                        if k not in ("default", "discriminator", "case"):
+                        if k not in ("default", "discriminator", "case", "min", "max"):
                             raise ValueError("unknown field option %s" % k)
                     default = b.limit.get("default")
                 elem = size
@@ -936,6 +942,8 @@ class DescBuilder:
                 ew("    .default_value = { %s },\n" % value)
             if limit and "case" in limit:
                 ew("    .case_name = %s,\n" % _c_str(limit["case"]))
+            if limit and ("min" in limit or "max" in limit):
+                ew("    .range = %s,\n" % self.range_c(limit))
             if ref:
                 ew("    .ref = %d,\n" % ref)
             if b.fieldname in params:
@@ -964,7 +972,6 @@ class DescBuilder:
             )
             if cls != "Union":
                 off += self.field_size(b)
-        first_option, options = self.add_options(o.options if cls == "Define" else {})
         # the reply, the details and the events of a service are messages of the file
         svc = self.svc.get(o.name) if cls == "Define" else None
         extra_flags = []
@@ -979,9 +986,6 @@ class DescBuilder:
             sw("  .kind = VL_API_DT_MESSAGE,\n")
             sw("  .id = VL_API_%s,\n" % o.name.upper())
             sw("  .crc = 0x%08x,\n" % o.crc)
-            if options:
-                sw("  .first_option = %d,\n" % first_option)
-                sw("  .n_options = %d,\n" % options)
             if svc:
                 if svc.reply != "null":
                     sw("  .reply = %d,\n" % self.msg_sym(svc.reply))
@@ -996,6 +1000,9 @@ class DescBuilder:
         if extra_flags:
             flags = " | ".join(([flags] if flags != "0" else []) + extra_flags)
         sw("  .flags = %s,\n" % flags)
+        self.emit_options(sw, o)
+        if cls == "Typedef":
+            self.emit_formats(sw, o)
         sw("  .size = %d,\n" % self.size_of_obj(o))
         sw("  .n_fields = %d,\n" % len(fields))
         sw("  .first = %d,\n" % first_field)
@@ -1005,6 +1012,16 @@ class DescBuilder:
         self.add_struct(o, buf)
         self.emitted[key] = self.expr(o)
         return self.emitted[key]
+
+    def range_c(self, options):
+        """The options "min" and "max" of a field, as the descriptor has them"""
+        members, flags = [], []
+        for o in ("min", "max"):
+            if o in options:
+                members.append(".%s = %dLL" % (o, options[o]))
+                flags.append("VL_API_DR_" + o.upper())
+        members.append(".flags = " + " | ".join(flags))
+        return "&(const vl_api_desc_range_t){ %s }" % ", ".join(members)
 
     def default_c(self, value):
         """(kind, initializer) of the default value of a field"""
@@ -1017,6 +1034,67 @@ class DescBuilder:
         if isinstance(value, str):
             return "VL_API_DD_STRING", ".s = %s" % _c_str(value)
         raise ValueError("unknown type of the default value %r" % (value,))
+
+    def emit_options(self, sw, o):
+        """The options of a message or of a type"""
+        # a union has none
+        first, n = self.add_options(getattr(o, "options", {}))
+        if n:
+            sw("  .first_option = %d,\n" % first)
+            sw("  .n_options = %d,\n" % n)
+
+    def emit_formats(self, sw, o):
+        """The formats of a typedef or an alias"""
+        for fmt in ("text", "json"):
+            ref = self.format_of(o, fmt)
+            if ref:
+                sw("  .formats[VL_API_DS_%s] = %d,\n" % (fmt.upper(), ref))
+
+    def format_of(self, o, fmt):
+        """The reference to a format of a typedef or an alias, 0 if it has none.
+        An alias of a type has the formats of the type."""
+        cls = o.__class__.__name__
+        if cls == "Using" and "length" not in o.alias:
+            target = global_types.get(o.alias["type"])
+            return self.format_of(target, fmt) if target else 0
+        if cls not in ("Using", "Typedef") or fmt not in o.options:
+            return 0
+        key = (id(o), fmt)
+        if key not in self.format_index:
+            self.format_entries.append(self.format_c(o, o.options[fmt]))
+            self.format_index[key] = len(self.format_entries)
+        return self.format_index[key]
+
+    def format_c(self, o, value):
+        """The initializer of a format: the notations of a byte array, or the
+        parts of the template of a typedef"""
+        n = len(self.format_entries)
+        if o.__class__.__name__ == "Using":
+            notations = ", ".join(
+                "VL_API_DN_" + x.upper().replace("-", "_") for x in value.split("|")
+            )
+            return "  [%d] = { .notations = { %s } },\n" % (n, notations)
+        names = [b.fieldname for b in o.block]
+        # {field}, as vppapigen.py has it
+        split = re.split(r"\{(\w+)\}", value)
+        first = len(self.part_entries)
+        # a literal, and the field which follows it
+        for literal, field in zip(split[0::2], split[1::2] + [""]):
+            if literal or field:
+                self.part_entries.append(
+                    "  [%d] = { %s, %d },\n"
+                    % (
+                        len(self.part_entries),
+                        _c_str(literal or None),
+                        names.index(field) + 1 if field else 0,
+                    )
+                )
+        return "  [%d] = { .type = %d, .first_part = %d, .n_parts = %d },\n" % (
+            n,
+            self.expr(o),
+            first,
+            len(self.part_entries) - first,
+        )
 
     def add_options(self, opts):
         """Adds options to the array of the options of the file, returns the
@@ -1044,8 +1122,6 @@ class DescBuilder:
 
     def type_flags(self, o):
         f = []
-        if getattr(o, "manual_print", False):
-            f.append("VL_API_DTF_MANUAL_PRINT")
         if getattr(o, "manual_endian", False):
             f.append("VL_API_DTF_MANUAL_ENDIAN")
         if getattr(o, "vla", False):
@@ -1069,6 +1145,8 @@ class DescBuilder:
             len(self.field_entries),
             len(self.value_entries),
             len(self.option_entries),
+            len(self.format_entries),
+            len(self.part_entries),
         ):
             if n > 0xFFFF:
                 raise ValueError("%s has too many descriptor entries" % m)
@@ -1076,6 +1154,8 @@ class DescBuilder:
             ("fields", "vl_api_desc_field_t", self.field_entries),
             ("values", "vl_api_desc_enum_val_t", self.value_entries),
             ("options", "vl_api_desc_option_t", self.option_entries),
+            ("formats", "vl_api_desc_format_t", self.format_entries),
+            ("parts", "vl_api_desc_part_t", self.part_entries),
         ):
             if entries:
                 w(
@@ -1123,6 +1203,10 @@ class DescBuilder:
         if self.option_entries:
             w("  .options = %s_desc_options,\n" % m)
         w("  .n_options = %d,\n" % self.n_file_options)
+        if self.format_entries:
+            w("  .formats = %s_desc_formats,\n" % m)
+        if self.part_entries:
+            w("  .parts = %s_desc_parts,\n" % m)
         w("};\n\n")
         return self.out.getvalue()
 

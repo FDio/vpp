@@ -87,6 +87,23 @@ desc_read_number (const u8 *p, u32 kind)
   return 0;
 }
 
+/* if a value is within the options "min" and "max" of an integer field */
+always_inline int
+desc_in_range (const vl_api_desc_field_t *f, f64 d)
+{
+  u64 min, max;
+
+  if (!f->range)
+    return 1;
+
+  vl_api_desc_field_limits (f, &min, &max);
+
+  if (f->kind & 1)
+    return d >= (f64) (i64) min && d <= (f64) (i64) max;
+
+  return d >= (f64) min && d <= (f64) max;
+}
+
 /* value of a length field of the type */
 always_inline u32
 desc_length_of (const vl_api_desc_file_t *df, const vl_api_desc_type_t *t,
@@ -97,13 +114,16 @@ desc_length_of (const vl_api_desc_file_t *df, const vl_api_desc_type_t *t,
   return desc_read_uint (base + lf->offset, lf->kind);
 }
 
-/* text of the types which are formatted by hand, *handled is 0 if t is none
- * of them. The text of a message has a MAC address as aabb.ccdd.eeff, the
- * JSON as aa:bb:cc:dd:ee:ff. */
-u8 *vl_api_desc_format_manual (u8 *s, const vl_api_desc_type_t *t, const u8 *p, int *handled,
-			       int for_text);
+/* The notation with the name, VL_API_DN_NONE if there is none which fits a byte
+ * array of the size */
+vl_api_desc_notation_t vl_api_desc_find_notation (const char *name, u32 len, u32 size);
+
+/* the string of a value of a type which has the format, see t->formats */
+u8 *vl_api_desc_format_string (u8 *s, const vl_api_desc_file_t *df, const vl_api_desc_type_t *t,
+			       const u8 *p, vl_api_desc_string_t string);
 
 /* text of an alias, as the generated format function of the alias does it */
-u8 *vl_api_desc_format_alias (u8 *s, const vl_api_desc_type_t *t, const u8 *p, int for_text);
+u8 *vl_api_desc_format_alias (u8 *s, const vl_api_desc_file_t *df, const vl_api_desc_type_t *t,
+			      const u8 *p, vl_api_desc_string_t string);
 
 #endif /* included_vlibapi_api_desc_internal_h */

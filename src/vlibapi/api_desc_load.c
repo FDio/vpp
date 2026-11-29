@@ -9,6 +9,7 @@
 
 #include <vlibapi/api_common.h>
 #include <vlibapi/api_desc.h>
+#include <vlibapi/api_desc_internal.h>
 #include <vppinfra/pool.h>
 #include <math.h>
 
@@ -33,6 +34,9 @@ typedef struct
   /* the descriptors of the types and of the messages */
   vl_api_desc_type_t *tarr, *marr;
   u32 nt, nm, n_tarr, n_marr;
+  /* vectors of the formats of the types and of the parts of their templates */
+  vl_api_desc_format_t *formats;
+  vl_api_desc_part_t *parts;
   clib_error_t *err;
 } desc_load_t;
 
@@ -52,20 +56,6 @@ static const struct
   { "i16", VL_API_DK_I16, 2 },	 { "u32", VL_API_DK_U32, 4 }, { "i32", VL_API_DK_I32, 4 },
   { "u64", VL_API_DK_U64, 8 },	 { "i64", VL_API_DK_I64, 8 }, { "f64", VL_API_DK_F64, 8 },
   { "bool", VL_API_DK_BOOL, 1 },
-};
-
-/* the types which are printed by hand */
-static const char *desc_manual_print[] = {
-  "ip4_address",
-  "ip6_address",
-  "ip4_prefix",
-  "ip6_prefix",
-  "ip4_address_with_prefix",
-  "ip6_address_with_prefix",
-  "address",
-  "prefix",
-  "address_with_prefix",
-  "mac_address",
 };
 
 static const struct
@@ -146,6 +136,41 @@ l_fail (desc_load_t *l, char *fmt, ...)
       vec_free (msg);
     }
   return l->err;
+}
+
+/* the options "min" and "max" of the field whose options are the object */
+static void
+l_range (desc_load_t *l, vl_api_desc_field_t *f, int options)
+{
+  int min = l_member (l, options, "min"), max = l_member (l, options, "max");
+  vl_api_desc_range_t *r;
+
+  if (min < 0 && max < 0)
+    return;
+
+  if (f->kind > VL_API_DK_I64 || (min >= 0 && !l_is (l, min, CLIB_JSON_VALUE_NUMBER)) ||
+      (max >= 0 && !l_is (l, max, CLIB_JSON_VALUE_NUMBER)))
+    {
+      l_fail (l, "bad range of '%s'", f->name);
+      return;
+    }
+
+  r = l_alloc (l, sizeof (*r));
+  *r = (vl_api_desc_range_t) {};
+
+  if (min >= 0)
+    {
+      r->min = l_value (l, min)->number;
+      r->flags |= VL_API_DR_MIN;
+    }
+
+  if (max >= 0)
+    {
+      r->max = l_value (l, max)->number;
+      r->flags |= VL_API_DR_MAX;
+    }
+
+  f->range = r;
 }
 
 static void
@@ -410,6 +435,8 @@ l_load_fields (desc_load_t *l, desc_ent_t *e)
 	    {
 	      if ((x = l_member (l, v[2], "default")) >= 0)
 		l_default (l, f, x);
+
+	      l_range (l, f, v[2]);
 
 	      if ((x = l_member (l, v[2], "discriminator")) >= 0)
 		{
@@ -696,6 +723,124 @@ l_services (desc_load_t *l, int obj)
     }
 }
 
+/* the parts of the template of the typedef t, as vppapigen splits it */
+static void
+l_template (desc_load_t *l, const vl_api_desc_file_t *f, const vl_api_desc_type_t *t, const char *c,
+	    vl_api_desc_format_t *fmt)
+{
+  fmt->type = t - l->tarr + 1;
+  fmt->first_part = vec_len (l->parts);
+
+  while (*c)
+    {
+      const char *open = strchr (c, '{');
+      const char *close = open ? strchr (open, '}') : 0;
+      uword n = open ? open - c : strlen (c);
+      vl_api_desc_part_t part = {};
+
+      if (open && !close)
+	break;
+
+      if (n)
+	part.literal = l_copy (l, (u8 *) c, n);
+
+      if (open)
+	{
+	  for (u32 i = 0; i < t->n_fields; i++)
+	    {
+	      const vl_api_desc_field_t *x = &vl_api_desc_fields (f, t)[i];
+
+	      if (strlen (x->name) == close - open - 1 &&
+		  !memcmp (x->name, open + 1, close - open - 1) && !(x->flags & VL_API_DF_ARRAY) &&
+		  (x->kind <= VL_API_DK_I64 || x->ref))
+		part.field = i + 1;
+	    }
+
+	  if (!part.field)
+	    break;
+
+	  c = close + 1;
+	}
+      else
+	c += n;
+
+      vec_add1 (l->parts, part);
+    }
+
+  fmt->n_parts = vec_len (l->parts) - fmt->first_part;
+  if (*c || !fmt->n_parts)
+    l_fail (l, "bad template of '%s'", t->name);
+}
+
+/* the notations of the byte array t, a list separated by "|" */
+static void
+l_notations (desc_load_t *l, const vl_api_desc_type_t *t, const char *c, vl_api_desc_format_t *fmt)
+{
+  for (u32 n = 0; n < ARRAY_LEN (fmt->notations); n++)
+    {
+      u32 len = strcspn (c, "|");
+
+      fmt->notations[n] = vl_api_desc_find_notation (c, len, t->size);
+      if (!fmt->notations[n])
+	break;
+
+      if (!c[len])
+	return;
+
+      c += len + 1;
+    }
+
+  l_fail (l, "bad notation of '%s'", t->name);
+}
+
+/* Resolves the options of a type which say how it is written as a string, an
+ * alias of a type has the formats of the type */
+static void
+l_formats (desc_load_t *l, const vl_api_desc_file_t *f, vl_api_desc_type_t *t)
+{
+  static const char *const option[VL_API_DS_N] = {
+    [VL_API_DS_TEXT] = "text",
+    [VL_API_DS_JSON] = "json",
+  };
+
+  if (t->formats[VL_API_DS_TEXT] || t->formats[VL_API_DS_JSON])
+    return;
+
+  if (t->kind == VL_API_DT_ALIAS && !t->alias_length)
+    {
+      desc_ent_t *e = l_find (l, t->alias_type);
+
+      if (e && e->t->kind != VL_API_DT_MESSAGE)
+	{
+	  l_formats (l, f, e->t);
+	  clib_memcpy (t->formats, e->t->formats, sizeof (t->formats));
+	}
+
+      return;
+    }
+
+  if (t->kind != VL_API_DT_TYPEDEF && t->kind != VL_API_DT_ALIAS)
+    return;
+
+  for (u32 i = 0; i < t->n_options; i++)
+    for (u32 s = 0; s < VL_API_DS_N; s++)
+      {
+	const vl_api_desc_option_t *o = &vl_api_desc_options (f, t)[i];
+	vl_api_desc_format_t fmt = {};
+
+	if (strcmp (o->name, option[s]) || !o->value)
+	  continue;
+
+	if (t->kind == VL_API_DT_TYPEDEF)
+	  l_template (l, f, t, o->value, &fmt);
+	else
+	  l_notations (l, t, o->value, &fmt);
+
+	vec_add1 (l->formats, fmt);
+	t->formats[s] = vec_len (l->formats);
+      }
+}
+
 clib_error_t *
 vl_api_desc_file_from_json (clib_json_text_t *j, int value_index, const vl_api_desc_file_t **file)
 {
@@ -746,7 +891,7 @@ vl_api_desc_file_from_json (clib_json_text_t *j, int value_index, const vl_api_d
 
       pool_foreach (nv, l_value (l, x)->nvpairs)
 	{
-	  int t = nv->value_index, len;
+	  int t = nv->value_index, len, o;
 
 	  e = l_new (l, l_copy (l, nv->name, vec_len (nv->name)), VL_API_DT_ALIAS, 0);
 	  e->t->alias_type = l_string (l, l_member (l, t, "type"));
@@ -755,6 +900,14 @@ vl_api_desc_file_from_json (clib_json_text_t *j, int value_index, const vl_api_d
 	    e->t->alias_length = l_value (l, len)->number;
 	  if (!e->t->alias_type)
 	    l_fail (l, "bad alias '%s'", e->t->name);
+	  o = l_member (l, t, "options");
+	  if (o >= 0)
+	    {
+	      u32 n;
+
+	      e->options = l_options (l, o, &n);
+	      e->t->n_options = n;
+	    }
 	  vec_add1 (types, e);
 	}
     }
@@ -820,10 +973,6 @@ vl_api_desc_file_from_json (clib_json_text_t *j, int value_index, const vl_api_d
 		  }
 	      }
 	  }
-
-	for (u32 i = 0; i < ARRAY_LEN (desc_manual_print); i++)
-	  if (e->t->kind != VL_API_DT_MESSAGE && !strcmp (e->t->name, desc_manual_print[i]))
-	    e->t->flags |= VL_API_DTF_MANUAL_PRINT;
       }
 
   l_services (l, l_member (l, root, "services"));
@@ -916,6 +1065,30 @@ vl_api_desc_file_from_json (clib_json_text_t *j, int value_index, const vl_api_d
   f->msgs = l->marr;
   f->n_msgs = l->nm;
 
+  for (u32 i = 0; i < l->nt; i++)
+    l_formats (l, f, &l->tarr[i]);
+
+  {
+    vl_api_desc_format_t *fa = l_alloc (l, vec_len (l->formats) * sizeof (*fa) + 1);
+    vl_api_desc_part_t *pa = l_alloc (l, vec_len (l->parts) * sizeof (*pa) + 1);
+
+    for (u32 i = 0; i < vec_len (l->formats); i++)
+      fa[i] = l->formats[i];
+
+    for (u32 i = 0; i < vec_len (l->parts); i++)
+      pa[i] = l->parts[i];
+
+    f->formats = fa;
+    f->parts = pa;
+  }
+
+  if (l->err)
+    {
+      err = l->err;
+      clib_mem_free (loaded);
+      goto done;
+    }
+
   if (!f->module || x < 0)
     {
       err = clib_error_return (0, "no module or vl_api_version");
@@ -932,6 +1105,8 @@ done:
   for (u32 i = 0; i < vec_len (l->allocs); i++)
     clib_mem_free (l->allocs[i]);
   vec_free (l->allocs);
+  vec_free (l->formats);
+  vec_free (l->parts);
   vec_free (types);
   vec_free (msgs);
   hash_free (l->types);

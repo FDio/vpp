@@ -11,8 +11,6 @@
 #include <vlibapi/api_desc_internal.h>
 #include <vlibapi/api_types.h>
 #include <vppinfra/pool.h>
-#include <vlibapi/jsonformat.h>
-#include <vnet/ip/ip_format_fns.h>
 
 /* ---- builders, the name is 0 for array elements */
 
@@ -121,7 +119,6 @@ desc_tojson_value (clib_json_text_t *j, const vl_api_desc_file_t *df, const char
 {
   const vl_api_desc_type_t *r = vl_api_desc_ref (df, f);
   u8 *s;
-  int handled;
 
   switch (f->kind)
     {
@@ -130,7 +127,7 @@ desc_tojson_value (clib_json_text_t *j, const vl_api_desc_file_t *df, const char
        * it is a bool, there it is the text of the alias */
       if (r && r->kind == VL_API_DT_ALIAS && (in_array || f->kind == VL_API_DK_BOOL))
 	{
-	  s = vl_api_desc_format_alias (0, r, p, 0);
+	  s = vl_api_desc_format_alias (0, df, r, p, VL_API_DS_JSON);
 	  put_string (j, name, s);
 	  vec_free (s);
 	}
@@ -146,18 +143,12 @@ desc_tojson_value (clib_json_text_t *j, const vl_api_desc_file_t *df, const char
       break;
     case VL_API_DK_STRUCT:
     case VL_API_DK_UNION:
-      if (r->flags & VL_API_DTF_MANUAL_PRINT)
+      if (r->formats[VL_API_DS_JSON])
 	{
-	  s = vl_api_desc_format_manual (0, r, p, &handled, 0);
-
-	  if (handled)
-	    {
-	      put_string (j, name, s);
-	      vec_free (s);
-	      break;
-	    }
-
+	  s = vl_api_desc_format_string (0, df, r, p, VL_API_DS_JSON);
+	  put_string (j, name, s);
 	  vec_free (s);
+	  break;
 	}
 
       begin_object (j, name);
@@ -165,7 +156,7 @@ desc_tojson_value (clib_json_text_t *j, const vl_api_desc_file_t *df, const char
       clib_json_parent (j);
       break;
     case VL_API_DK_NAMED:
-      s = vl_api_desc_format_alias (0, r, p, 0);
+      s = vl_api_desc_format_alias (0, df, r, p, VL_API_DS_JSON);
       put_string (j, name, s);
       vec_free (s);
       break;
@@ -364,90 +355,17 @@ desc_store_uint (u8 *p, u32 size, u64 v)
   memcpy (p, &v, size);
 }
 
-/* parse of the types which are text in JSON, returns 0 if t is not one */
+/* a value of a type which is a string in JSON */
 static int
-desc_fromjson_manual (desc_fromjson_t *c, const vl_api_desc_type_t *t, u32 off, int item, int *rv)
+desc_fromjson_string (desc_fromjson_t *c, const vl_api_desc_type_t *t, u32 off, int item)
 {
-  const char *n = t->name;
-  unformat_input_t input;
   u8 *s;
   u32 len;
-  u8 *p = c->msg + off;
-  int plen = 0;
 
-  if (strcmp (n, "ip4_address") && strcmp (n, "ip6_address") && strcmp (n, "ip4_prefix") &&
-      strcmp (n, "ip6_prefix") && strcmp (n, "address") && strcmp (n, "prefix") &&
-      strcmp (n, "mac_address") && strcmp (n, "ip4_address_with_prefix") &&
-      strcmp (n, "ip6_address_with_prefix") && strcmp (n, "address_with_prefix"))
-    return 0;
-
-  *rv = -1;
   if (desc_get_string (c, item, &s, &len) < 0)
-    return 1;
+    return -1;
 
-  unformat_init_string (&input, (char *) s, len);
-
-  if (!strcmp (n, "ip4_address"))
-    *rv = unformat (&input, "%U", unformat_ip4_address, p) ? 0 : -1;
-  else if (!strcmp (n, "ip6_address"))
-    *rv = unformat (&input, "%U", unformat_ip6_address, p) ? 0 : -1;
-  else if (!strcmp (n, "ip4_prefix") || !strcmp (n, "ip4_address_with_prefix"))
-    {
-      vl_api_ip4_prefix_t *a = (vl_api_ip4_prefix_t *) p;
-
-      if (unformat (&input, "%U/%d", unformat_ip4_address, &a->address, &plen))
-	{
-	  a->len = plen;
-	  *rv = 0;
-	}
-    }
-  else if (!strcmp (n, "ip6_prefix") || !strcmp (n, "ip6_address_with_prefix"))
-    {
-      vl_api_ip6_prefix_t *a = (vl_api_ip6_prefix_t *) p;
-
-      if (unformat (&input, "%U/%d", unformat_ip6_address, &a->address, &plen))
-	{
-	  a->len = plen;
-	  *rv = 0;
-	}
-    }
-  else if (!strcmp (n, "address"))
-    {
-      vl_api_address_t *a = (vl_api_address_t *) p;
-
-      if (unformat (&input, "%U", unformat_ip4_address, &a->un.ip4))
-	{
-	  a->af = ADDRESS_IP4;
-	  *rv = 0;
-	}
-      else if (unformat (&input, "%U", unformat_ip6_address, &a->un.ip6))
-	{
-	  a->af = ADDRESS_IP6;
-	  *rv = 0;
-	}
-    }
-  else if (!strcmp (n, "prefix") || !strcmp (n, "address_with_prefix"))
-    {
-      vl_api_prefix_t *a = (vl_api_prefix_t *) p;
-
-      if (unformat (&input, "%U/%d", unformat_ip4_address, &a->address.un.ip4, &plen))
-	{
-	  a->address.af = ADDRESS_IP4;
-	  a->len = plen;
-	  *rv = 0;
-	}
-      else if (unformat (&input, "%U/%d", unformat_ip6_address, &a->address.un.ip6, &plen))
-	{
-	  a->address.af = ADDRESS_IP6;
-	  a->len = plen;
-	  *rv = 0;
-	}
-    }
-  else if (!strcmp (n, "mac_address"))
-    *rv = unformat (&input, "%U", unformat_mac_address, p) ? 0 : -1;
-
-  unformat_free (&input);
-  return 1;
+  return vl_api_desc_parse_string (c->df, t, c->msg + off, s, len, VL_API_DS_JSON);
 }
 
 /* the value of the enum which the item names, returns -1 if it names none */
@@ -502,13 +420,19 @@ static int
 desc_fromjson_value (desc_fromjson_t *c, const vl_api_desc_field_t *f, u32 off, int item)
 {
   const vl_api_desc_type_t *r = vl_api_desc_ref (c->df, f);
-  int rv;
 
   switch (f->kind)
     {
     case VL_API_DK_U8 ... VL_API_DK_F64:
       if (clib_json_value_is_number (c->j, item))
-	desc_store_number (c->msg + off, f->kind, pool_elt_at_index (c->j->values, item)->number);
+	{
+	  f64 d = pool_elt_at_index (c->j->values, item)->number;
+
+	  if (!desc_in_range (f, d))
+	    return -1;
+
+	  desc_store_number (c->msg + off, f->kind, d);
+	}
       else if (r && r->kind == VL_API_DT_ALIAS && clib_json_value_is_string (c->j, item))
 	{
 	  /* the elements of an array of an alias are text in the JSON */
@@ -531,13 +455,13 @@ desc_fromjson_value (desc_fromjson_t *c, const vl_api_desc_field_t *f, u32 off, 
       return desc_fromjson_enum (c, r, off, item);
     case VL_API_DK_STRUCT:
     case VL_API_DK_UNION:
-      if ((r->flags & VL_API_DTF_MANUAL_PRINT) && desc_fromjson_manual (c, r, off, item, &rv))
-	return rv;
+      if (r->formats[VL_API_DS_JSON])
+	return desc_fromjson_string (c, r, off, item);
 
       return desc_fromjson_fields (c, r, off, item);
     case VL_API_DK_NAMED:
-      if (desc_fromjson_manual (c, r, off, item, &rv))
-	return rv;
+      if (r->formats[VL_API_DS_JSON])
+	return desc_fromjson_string (c, r, off, item);
 
       return 0;
     }
