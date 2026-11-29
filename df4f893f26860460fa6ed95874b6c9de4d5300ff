@@ -3,6 +3,23 @@
     {
       "unresolved": false,
       "key": {
+        "uuid": "45a717bd_312abafa",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 193
+      },
+      "writtenOn": "2026-11-29T06:34:04Z",
+      "side": 1,
+      "message": "Jerome, he\u0027s a patch that tries to fix the actual issue instead of orchestrating the test https://gerrit.fd.io/r/c/vpp/+/48344",
+      "revId": "df4f893f26860460fa6ed95874b6c9de4d5300ff",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
         "uuid": "4b8361b2_921e6a8f",
         "filename": "test/hs-test/vcl_test.go",
         "patchSetId": 2
