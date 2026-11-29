@@ -211,6 +211,7 @@ typedef struct vcl_cfg_t_
   u8 use_mq_eventfd;
   f64 app_timeout;
   f64 session_timeout;
+  f64 reattach_delay; /**< vpp api socket up time before reattaching */
   char *event_log_path;
   u8 *vpp_app_socket_api;   /**< app socket api socket file name */
   u8 *vpp_bapi_socket_name; /**< bapi socket transport socket name */
@@ -327,6 +328,10 @@ typedef struct vcl_worker_
 
   /* mq_epfd signal pipes when wrk detached from vpp */
   int detached_pipefds[2];
+
+  /** Detached, when vpp's api socket was first found up and last probed */
+  f64 vpp_api_up_time;
+  f64 vpp_api_probe_time;
 } vcl_worker_t;
 
 STATIC_ASSERT (sizeof (session_disconnected_msg_t) <= 16,
