@@ -151,6 +151,23 @@
     {
       "unresolved": true,
       "key": {
+        "uuid": "24c50d00_bd5a89db",
+        "filename": "src/plugins/http/http3/http3.c",
+        "patchSetId": 4
+      },
+      "lineNbr": 827,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-11-29T14:46:10Z",
+      "side": 1,
+      "message": "Registering HTTP/3 callback directly with QUIC breaks the transport–app contract.\nCan we expose this as transport independent tx stopped notification through the session layer? On STOP_SENDING, QUIC would notify the session layer, which would queue the event on the app worker and deliver it through session_cb_vft_t with SESSION_F_RX_READY intact. HTTP/3 could then discard the pending upload and keep reading the response through its normal RX callback. This keeps callback registration in the app/session interface and preserves the existing half-close, disconnect, and reset semantics.",
+      "revId": "0b1d5898a82c34194e06519416e12df506ccc5e0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
         "uuid": "087469fb_f28e1e1f",
         "filename": "src/plugins/http/http3/http3.c",
         "patchSetId": 4
