@@ -746,17 +746,37 @@ l_template (desc_load_t *l, const vl_api_desc_file_t *f, const vl_api_desc_type_
 
       if (open)
 	{
+	  /* {field} or {field:check} */
+	  const char *colon = memchr (open + 1, ':', close - open - 1);
+	  const char *name_end = colon ? colon : close;
+
 	  for (u32 i = 0; i < t->n_fields; i++)
 	    {
 	      const vl_api_desc_field_t *x = &vl_api_desc_fields (f, t)[i];
 
-	      if (strlen (x->name) == close - open - 1 &&
-		  !memcmp (x->name, open + 1, close - open - 1) && !(x->flags & VL_API_DF_ARRAY) &&
-		  (x->kind <= VL_API_DK_I64 || x->ref))
+	      if (strlen (x->name) == name_end - open - 1 &&
+		  !memcmp (x->name, open + 1, name_end - open - 1) &&
+		  !(x->flags & VL_API_DF_ARRAY) &&
+		  (x->kind <= VL_API_DK_I64 || x->kind == VL_API_DK_F64 || x->ref))
 		part.field = i + 1;
 	    }
 
 	  if (!part.field)
+	    break;
+
+	  u32 kind = vl_api_desc_fields (f, t)[part.field - 1].kind;
+
+	  if (colon)
+	    {
+	      uword len = close - colon - 1;
+
+	      if (len == strlen ("weektime") && !memcmp (colon + 1, "weektime", len) &&
+		  kind == VL_API_DK_F64)
+		part.check = VL_API_DC_WEEKTIME;
+	      else
+		break;
+	    }
+	  else if (kind == VL_API_DK_F64)
 	    break;
 
 	  c = close + 1;

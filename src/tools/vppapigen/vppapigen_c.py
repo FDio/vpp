@@ -1075,18 +1075,20 @@ class DescBuilder:
             )
             return "  [%d] = { .notations = { %s } },\n" % (n, notations)
         names = [b.fieldname for b in o.block]
-        # {field}, as vppapigen.py has it
-        split = re.split(r"\{(\w+)\}", value)
+        # {field} or {field:check}, as vppapigen.py has it
+        split = re.split(r"\{(\w+(?::[\w-]+)?)\}", value)
         first = len(self.part_entries)
         # a literal, and the field which follows it
         for literal, field in zip(split[0::2], split[1::2] + [""]):
+            field, _, check = field.partition(":")
             if literal or field:
                 self.part_entries.append(
-                    "  [%d] = { %s, %d },\n"
+                    "  [%d] = { %s, %d, %s },\n"
                     % (
                         len(self.part_entries),
                         _c_str(literal or None),
                         names.index(field) + 1 if field else 0,
+                        "VL_API_DC_" + check.upper().replace("-", "_") if check else 0,
                     )
                 )
         return "  [%d] = { .type = %d, .first_part = %d, .n_parts = %d },\n" % (

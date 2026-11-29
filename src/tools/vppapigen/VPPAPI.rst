@@ -231,8 +231,9 @@ written in the first one and read in any of them.
 
 For a typedef the value is a template, in which ``{field}`` stands for the value
 of the field, written as the same option of its type says. The field is an
-integer, a type with that option, or a union with a ``discriminator`` whose arms
-all have it. An alias of a type has the options of the type.
+integer, a type with that option, a union with a ``discriminator`` whose arms
+all have it, or an ``f64`` written as ``{field:weektime}``. An alias of a type
+has the options of the type.
 
 .. code-block:: c
 
@@ -261,6 +262,20 @@ An integer field can have the options ``min`` and ``max``, the smallest and the
 largest value which can be parsed for it, from a string or from a JSON number,
 e.g. ``u8 len [max=32];``. They do not change the message CRCs. A binary message
 is not checked against them, so its handler still has to check the value.
+
+``{field:weektime}`` is an ``f64`` with the seconds since Sunday midnight,
+written as ``day/hour:minute``, followed by ``:second`` if it has any, e.g.
+``mon/09:00`` or ``sat/23:59:59.5``. A value which can't be written so, such as
+one which is not within a week, is written as ``0x`` and the 16 hex digits of
+the ``f64``.
+
+.. code-block:: c
+
+   typedef time_range {
+     option text = "{start:weektime}-{end:weektime}";
+     f64 start;
+     f64 end;
+   };
 
 Importing Definitions
 ~~~~~~~~~~~~~~~~~~~~~

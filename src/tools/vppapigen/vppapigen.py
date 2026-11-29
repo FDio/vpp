@@ -216,13 +216,14 @@ class Service(Processable):
 # For a typedef the option is a template where {field} stands for the value of
 # the field, in the same format. A value is parsed too, so a template has to
 # name all the fields and has to be unambiguous: the parser takes as many
-# characters for a field as can be a part of it.
+# characters for a field as can be a part of it. {field:weektime} is an f64 with
+# the seconds since Sunday midnight, written as day and time.
 #
 
 TYPE_FORMATS = ("text", "json")
 
-# {field} of a template
-TEMPLATE_FIELD = r"\{(\w+)\}"
+# {field} or {field:check} of a template
+TEMPLATE_FIELD = r"\{(\w+(?::[\w-]+)?)\}"
 
 # name: (bytes in a group of digits, the size of the byte array if there is only
 # one, characters of a value), api_desc_text.c has the same
@@ -234,6 +235,9 @@ NOTATIONS = {
 }
 
 FORMAT_INTEGERS = ("u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64")
+
+# the characters of a time of a week, api_desc_text.c has the same
+WEEKTIME_CHARS = set(string.digits + string.ascii_lowercase + ":/.")
 
 
 def format_chars(typename, fmt):
@@ -280,16 +284,23 @@ def check_template(name, fmt, template, block):
     fields = {b.fieldname: b for b in block}
     covered = set()
     for i, fieldname in enumerate(names):
+        fieldname, _, check = fieldname.partition(":")
         f = fields.get(fieldname)
         if f is None or f.type != "Field":
             error('"{}" is not a scalar field'.format(fieldname))
         discriminator = (f.limit or {}).get("discriminator")
-        if discriminator:
+        if check == "weektime":
+            if f.fieldtype != "f64":
+                error('"{}" is not an f64'.format(fieldname))
+            chars = WEEKTIME_CHARS
+        elif discriminator:
             chars = union_format_chars(f.fieldtype, fmt)
         else:
             chars = format_chars(f.fieldtype, fmt)
         if chars is None:
             error('the type of "{}" has no {} format'.format(fieldname, fmt))
+        if check and check != "weektime":
+            error('unknown check "{}"'.format(check))
         if fieldname in covered:
             error('"{}" is used twice'.format(fieldname))
         after = literals[i + 1]

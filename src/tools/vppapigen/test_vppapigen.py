@@ -222,6 +222,21 @@ class TestTypeFormat(unittest.TestCase):
             crcs.append([d.crc for d in s["Define"]])
         self.assertEqual(crcs[0], crcs[1])
 
+    def test_weektime(self):
+        fields = "f64 a; f64 b;"
+        self.parse(
+            self.types + self.template("text", "{a:weektime}-{b:weektime}", fields)
+        )
+        for fields, template in (
+            ("u32 a;", "{a:weektime}"),
+            ("f64 a;", "{a:other}"),
+            ("f64 a; f64 b;", "{a:weektime}{b:weektime}"),
+            ("f64 a; f64 b;", "{a:weektime}:{b:weektime}"),
+            ("f64 a; f64 b;", "{a:weektime}to{b:weektime}"),
+        ):
+            for fmt in ("text", "json"):
+                self.rejects(self.template(fmt, template, fields))
+
     def test_bad_template(self):
         for fields, template in (
             ("u32 a;", "no field"),
