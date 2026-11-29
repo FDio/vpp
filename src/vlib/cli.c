@@ -247,6 +247,19 @@ unformat_vlib_cli_sub_command (unformat_input_t * i, va_list * args)
 }
 
 static int
+vlib_cli_next_word_is_sub_command (vlib_cli_command_t *c, unformat_input_t *input)
+{
+  uword index = input->index, *match;
+  int rv;
+
+  match = vlib_cli_sub_command_match (c, input);
+  rv = clib_bitmap_count_set_bits (match) == 1 && isspace (input->buffer[input->index - 1]);
+  input->index = index;
+  clib_bitmap_free (match);
+  return rv;
+}
+
+static int
 vlib_cli_cmp_strings (void *a1, void *a2)
 {
   u8 *c1 = *(u8 **) a1;
@@ -319,7 +332,7 @@ vlib_cli_complete_path (u8 *str, vlib_cli_command_t **parent, vlib_cli_command_t
 	    {
 	      vlib_cli_command_t *next = get_sub_command (vcm, c, index);
 
-	      if (next->handler)
+	      if (next->handler && !vlib_cli_next_word_is_sub_command (next, &input))
 		{
 		  u32 n = vec_len (input.buffer) - 1 - input.index;
 
