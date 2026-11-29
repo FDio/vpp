@@ -177,7 +177,8 @@ typedef struct
   _ (CONNECT_UDP_DRAFT03, "connect-udp-draft03")                                                   \
   _ (TUNNEL_RX_CLOSED, "tunnel-rx-closed")                                                         \
   _ (PENDING_LAST_CHUNK, "pending-last-chunk")                                                     \
-  _ (RX_CANCELLED, "rx-cancelled")
+  _ (RX_CANCELLED, "rx-cancelled")                                                                 \
+  _ (H2_SETTINGS_ACKED, "h2-settings-acked")
 
 typedef enum http_conn_flags_bit_
 {
@@ -311,7 +312,7 @@ typedef struct
 typedef enum
 {
   HTTP2_RX_EXPECT_CLIENT_PREFACE,
-  HTTP2_RX_EXPECT_SERVER_PREFACE,
+  HTTP2_RX_EXPECT_PEER_SETTINGS,
   HTTP2_RX_EXPECT_CONTINUATION,
   HTTP2_RX_EXPECT_DEFAULT,
   HTTP2_RX_EXPECT_STATE_NUM,

@@ -42,27 +42,31 @@ func Spec() *spec.TestGroup {
 }
 
 func VerifyWindowUpdate(conn *spec.Conn, streamID, expectedIncrement uint32) error {
-	actual, passed := conn.WaitEventByType(spec.EventWindowUpdateFrame)
-	actualStr := actual.String()
-	switch event := actual.(type) {
-	case spec.WindowUpdateFrameEvent:
+	actualStr := spec.ConnectionClosedEvent{}.String()
+	for !conn.Closed {
+		actual, _ := conn.WaitEventByType(spec.EventWindowUpdateFrame)
+		event, ok := actual.(spec.WindowUpdateFrameEvent)
+		if !ok {
+			actualStr = actual.String()
+			break
+		}
+		// Connection credit can be updated independently of stream credit.
+		if streamID != 0 && event.StreamID == 0 {
+			continue
+		}
+		if event.StreamID == streamID && event.Increment == expectedIncrement {
+			return nil
+		}
 		actualStr = fmt.Sprintf("WINDOW_UPDATE Frame (stream_id:%d, increment:%d)", event.StreamID, event.Increment)
-		passed = (event.StreamID == streamID) && (event.Increment == expectedIncrement)
-	default:
-		passed = false
+		break
 	}
 
-	if !passed {
-		expected := []string{
+	return &spec.TestError{
+		Expected: []string{
 			fmt.Sprintf("WINDOW_UPDATE Frame (stream_id:%d, increment:%d)", streamID, expectedIncrement),
-		}
-
-		return &spec.TestError{
-			Expected: expected,
-			Actual:   actualStr,
-		}
+		},
+		Actual: actualStr,
 	}
-	return nil
 }
 
 func VerifyTunnelClosed(conn *spec.Conn) error {

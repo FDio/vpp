@@ -4354,6 +4354,25 @@ done:
 static int
 http_test_h2_continuation_scheduling (vlib_main_t *vm)
 {
+  static const struct
+  {
+    const char *name;
+    http_ctrl_msg_type_t msg_type;
+    u8 frame_type;
+    u8 frame_size;
+    u8 flags;
+  } control_frames[] = {
+    { "SETTINGS ACK", HTTP_CTRL_MSG_ACK_SETTINGS, HTTP2_FRAME_TYPE_SETTINGS,
+      HTTP2_FRAME_HEADER_SIZE, HTTP2_FRAME_FLAG_ACK },
+    { "PING ACK", HTTP_CTRL_MSG_PING_RESPONSE, HTTP2_FRAME_TYPE_PING, HTTP2_PING_FRAME_SIZE,
+      HTTP2_FRAME_FLAG_ACK },
+    { "RST_STREAM", HTTP_CTRL_MSG_RST_STREAM, HTTP2_FRAME_TYPE_RST_STREAM,
+      HTTP2_RST_STREAM_FRAME_SIZE, 0 },
+    { "END_STREAM", HTTP_CTRL_MSG_END_STREAM, HTTP2_FRAME_TYPE_DATA, HTTP2_FRAME_HEADER_SIZE,
+      HTTP2_FRAME_FLAG_END_STREAM },
+    { "WINDOW_UPDATE", HTTP_CTRL_MSG_WIN_UPDATE, HTTP2_FRAME_TYPE_WINDOW_UPDATE,
+      HTTP2_WINDOW_UPDATE_FRAME_SIZE, 0 },
+  };
   session_enable_disable_args_t session_args = { .is_en = 1 };
   fifo_segment_main_t fsm = {};
   fifo_segment_create_args_t args = {
@@ -4367,8 +4386,9 @@ http_test_h2_continuation_scheduling (vlib_main_t *vm)
   http_main_t *hm;
   http_worker_t *wrk, saved_worker;
   fifo_segment_t *fs;
-  svm_fifo_t *fifo;
+  svm_fifo_t *fifo, *held_fifo, **held_fifos = 0;
   session_t *ts;
+  application_t *http_app;
   http_ctx_t *hc, *req;
   http_ctrl_msg_t *ctrl_msg;
   clib_llist_index_t new_head, old_head, hc_index;
@@ -4417,7 +4437,10 @@ http_test_h2_continuation_scheduling (vlib_main_t *vm)
   pool_get_zero (wrk->ctx_pool, req);
   hc = pool_elt_at_index (wrk->ctx_pool, hc_index);
   hc->c_thread_index = vm->thread_index;
+  hc->hc_hc_index = hc_index;
   hc->hc_tc_session_handle = session_handle (ts);
+  hc->version = HTTP_VERSION_2;
+  ts->opaque = ((http_conn_handle_t) { .version = HTTP_VERSION_2, .conn_index = hc_index }).as_u32;
   hc->flags = HTTP_CONN_F_HAS_REQUEST;
   hc->peer_settings.max_frame_size = sizeof (headers) / 2;
   hc->sched_list.next = hc->sched_list.prev = CLIB_LLIST_INVALID_INDEX;
@@ -4464,14 +4487,119 @@ http_test_h2_continuation_scheduling (vlib_main_t *vm)
 		    "PING ACK follows END_HEADERS"))
     goto done;
   read_frame_header (ping, &fh);
-  result =
-    !HTTP_TEST_I (fh.type == HTTP2_FRAME_TYPE_PING && fh.flags == HTTP2_FRAME_FLAG_ACK &&
-		    !fh.stream_id && fh.length == sizeof (ping_payload) &&
-		    !memcmp (ping + HTTP2_FRAME_HEADER_SIZE, ping_payload, sizeof (ping_payload)) &&
-		    !svm_fifo_max_dequeue (fifo),
-		  "queued PING acknowledged after the header block");
+  if (!HTTP_TEST_I (
+	fh.type == HTTP2_FRAME_TYPE_PING && fh.flags == HTTP2_FRAME_FLAG_ACK && !fh.stream_id &&
+	  fh.length == sizeof (ping_payload) &&
+	  !memcmp (ping + HTTP2_FRAME_HEADER_SIZE, ping_payload, sizeof (ping_payload)) &&
+	  !svm_fifo_max_dequeue (fifo),
+	"queued PING acknowledged after the header block"))
+    goto done;
+
+  http_app = application_get (hm->app_index);
+  const u32 conn_window_size = 10 << 20;
+  u32 remaining_credit = 65535 - 256;
+  hc->our_window = remaining_credit;
+  http_app->cb_fns.builtin_app_tx_callback (ts);
+  run_scheduler (vlib_time_now (vm), vm->thread_index);
+  if (!HTTP_TEST_I (!(hc->flags & HTTP_CONN_F_TS_DESCHED) && !svm_fifo_max_dequeue (fifo) &&
+		      hc->our_window == remaining_credit,
+		    "transport TX retry cannot grant connection credit before SETTINGS ACK"))
+    goto done;
+
+  hc->flags |= HTTP_CONN_F_H2_SETTINGS_ACKED;
+  for (uword i = 0; i < ARRAY_LEN (control_frames); i++)
+    {
+      const typeof (control_frames[0]) *test = &control_frames[i];
+      u8 frame[HTTP2_PING_FRAME_SIZE];
+      u32 expected_credit = remaining_credit;
+      u8 has_stream =
+	test->msg_type == HTTP_CTRL_MSG_RST_STREAM || test->msg_type == HTTP_CTRL_MSG_END_STREAM;
+      u32 stream_id = has_stream ? req->stream_id : 0;
+
+      /* Leave room for only a frame prefix and exhaust the segment. */
+      svm_fifo_chunk_t *chunk = f_end_cptr (fifo);
+      u32 filler_len = chunk->start_byte + chunk->length - fifo->shr->tail - test->frame_size + 1;
+      svm_fifo_enqueue_nocopy (fifo, filler_len);
+      while ((held_fifo = fifo_segment_alloc_fifo_w_slice (fs, 0, FIFO_SEGMENT_MIN_FIFO_SIZE,
+							   FIFO_SEGMENT_TX_FIFO)))
+	vec_add1 (held_fifos, held_fifo);
+      if (!HTTP_TEST_I (vec_len (held_fifos) && svm_fifo_provision_chunks (
+						  fifo, 0, 0, test->frame_size) == SVM_FIFO_EGROW,
+			"%s: FIFO chunk growth fails despite logical space", test->name))
+	goto done;
+
+      clib_llist_get (wrk->ctrl_msg_pool, ctrl_msg);
+      ctrl_msg->msg_type = test->msg_type;
+      ctrl_msg->stream_id = stream_id;
+      if (test->msg_type == HTTP_CTRL_MSG_PING_RESPONSE)
+	clib_memcpy (ctrl_msg->ping_payload, ping_payload, sizeof (ping_payload));
+      else if (test->msg_type == HTTP_CTRL_MSG_RST_STREAM)
+	ctrl_msg->error = HTTP2_ERROR_FLOW_CONTROL_ERROR;
+      http_ctrl_msg_t *ctrl_head = clib_llist_elt (wrk->ctrl_msg_pool, hc->pending_ctrl_frames);
+      clib_llist_add_tail (wrk->ctrl_msg_pool, sched_list, ctrl_msg, ctrl_head);
+      http2_conn_schedule_w_worker (wrk, hc);
+      if (!HTTP_TEST_I (clib_llist_elt_is_linked (hc, sched_list), "%s: connection scheduled",
+			test->name))
+	goto done;
+      run_scheduler (vlib_time_now (vm), vm->thread_index);
+      if (!HTTP_TEST_I (
+	    svm_fifo_max_dequeue (fifo) == filler_len && hc->our_window == remaining_credit &&
+	      (hc->flags & HTTP_CONN_F_TS_DESCHED) &&
+	      clib_llist_next (wrk->ctrl_msg_pool, sched_list, ctrl_head) == ctrl_msg,
+	    "%s: failed enqueue preserves FIFO contents, credit, and pending frame", test->name))
+	goto done;
+
+      if (test->msg_type == HTTP_CTRL_MSG_WIN_UPDATE)
+	{
+	  /* More DATA can consume credit while the update is pending. */
+	  remaining_credit -= 17;
+	  hc->our_window = remaining_credit;
+	  expected_credit = conn_window_size;
+	}
+      fifo_segment_free_fifo (fs, vec_pop (held_fifos));
+      svm_fifo_dequeue_drop_all (fifo);
+      svm_fifo_clear_deq_ntf (fifo);
+      http_app->cb_fns.builtin_app_tx_callback (ts);
+      run_scheduler (vlib_time_now (vm), vm->thread_index);
+      if (!HTTP_TEST_I (svm_fifo_dequeue (fifo, test->frame_size, frame) == test->frame_size,
+			"%s: retry queues a full frame", test->name))
+	goto done;
+      read_frame_header (frame, &fh);
+      if (!HTTP_TEST_I (fh.type == test->frame_type && fh.flags == test->flags &&
+			  fh.stream_id == stream_id &&
+			  fh.length == test->frame_size - HTTP2_FRAME_HEADER_SIZE &&
+			  hc->our_window == expected_credit && !svm_fifo_max_dequeue (fifo) &&
+			  clib_llist_is_empty (wrk->ctrl_msg_pool, sched_list, ctrl_head),
+			"%s: successful retry sends one frame and accounts for credit", test->name))
+	goto done;
+      if (test->msg_type == HTTP_CTRL_MSG_WIN_UPDATE)
+	{
+	  u32 increment =
+	    clib_net_to_host_u32 (clib_mem_unaligned (frame + HTTP2_FRAME_HEADER_SIZE, u32));
+	  if (!HTTP_TEST_I (increment == conn_window_size - remaining_credit,
+			    "WINDOW_UPDATE uses the remaining credit at dispatch"))
+	    goto done;
+	}
+      if (test->msg_type == HTTP_CTRL_MSG_PING_RESPONSE &&
+	  !HTTP_TEST_I (
+	    !memcmp (frame + HTTP2_FRAME_HEADER_SIZE, ping_payload, sizeof (ping_payload)),
+	    "retried PING ACK preserves payload"))
+	goto done;
+      if (test->msg_type == HTTP_CTRL_MSG_RST_STREAM &&
+	  !HTTP_TEST_I (clib_net_to_host_u32 (clib_mem_unaligned (
+			  frame + HTTP2_FRAME_HEADER_SIZE, u32)) == HTTP2_ERROR_FLOW_CONTROL_ERROR,
+			"retried RST_STREAM preserves error code"))
+	goto done;
+
+      svm_fifo_clear_deq_ntf (fifo);
+      http_app->cb_fns.builtin_app_tx_callback (ts);
+    }
+  result = 0;
 
 done:
+  while (vec_len (held_fifos))
+    fifo_segment_free_fifo (fs, vec_pop (held_fifos));
+  vec_free (held_fifos);
   vec_free (hc->unsent_headers);
   pool_free (wrk->ctx_pool);
   pool_free (wrk->ctrl_msg_pool);

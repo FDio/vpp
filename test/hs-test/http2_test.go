@@ -32,7 +32,7 @@ func init() {
 		Http2ClientStreamingFinalResetTest, Http2ClientKnownLengthFinalResetTest, Http2ClientStreamingBodylessTest,
 		Http2ServerStreamingBodyTest, Http2ServerStreamingPaddingTest,
 		Http2ServerStreamingMultiplexingTest, Http2ServerStreamingLengthTest,
-		Http2ServerStreamingRejectedTest, Http2ContinuationTooLargeTest,
+		Http2ServerStreamingRejectedTest, Http2ContinuationTooLargeTest, Http2InitialSettingsWindowTest,
 		Http2ClientStreamingTxTest, Http2ClientStreamingTxWindowTest,
 		Http2ClientPutStreamingTest, Http2ClientPutRedirectTest, Http2ServerStreamingTxTest,
 		Http2ServerStreamingTxWindowTest, Http2ServerStreamingTxEOFWindowTest, Http2ClientStreamingTxReplyTest,
@@ -1084,6 +1084,159 @@ func Http2ContinuationTooLargeTest(s *Http2Suite) {
 		_, err = p.control(frame)
 		AssertNil(err)
 	}
+}
+
+// Wait for the peer's SETTINGS and its ACK while withholding our ACK.
+func http2RxConnectWithoutAck(address string) *http2RxPeer {
+	conn, err := net.DialTimeout("tcp", address, 5*time.Second)
+	AssertNil(err)
+	DeferCleanup(conn.Close)
+	AssertNil(conn.SetDeadline(time.Now().Add(5 * time.Second)))
+	_, err = io.WriteString(conn, http2.ClientPreface)
+	AssertNil(err)
+	p := newHttp2RxPeer(conn)
+	AssertNil(p.framer.WriteSettings())
+
+	frame, err := p.framer.ReadFrame()
+	AssertNil(err)
+	settings, ok := frame.(*http2.SettingsFrame)
+	AssertEqual(true, ok, fmt.Sprintf("expected server SETTINGS, got %T", frame))
+	AssertEqual(false, settings.IsAck())
+	window, ok := settings.Value(http2.SettingInitialWindowSize)
+	AssertEqual(true, ok)
+	p.initialWindow = int64(window)
+
+	frame, err = p.framer.ReadFrame()
+	AssertNil(err)
+	settings, ok = frame.(*http2.SettingsFrame)
+	AssertEqual(true, ok, fmt.Sprintf("expected server SETTINGS ACK, got %T", frame))
+	AssertEqual(true, settings.IsAck())
+	return p
+}
+
+func (p *http2RxPeer) expectNextPingAck(data [8]byte, phase string) {
+	AssertNil(p.conn.SetDeadline(time.Now().Add(5 * time.Second)))
+	AssertNil(p.framer.WritePing(false, data))
+	frame, err := p.framer.ReadFrame()
+	AssertNil(err)
+	ping, ok := frame.(*http2.PingFrame)
+	AssertEqual(true, ok, fmt.Sprintf("expected PING ACK %s, got %T", phase, frame))
+	AssertEqual(true, ping.IsAck())
+	AssertEqual(data, ping.Data)
+}
+
+func Http2InitialSettingsWindowTest(s *Http2Suite) {
+	const fifoSize = 4 * 1024
+	const connWindowSize = 10 << 20
+	address := net.JoinHostPort(s.VppAddr(), s.Ports.Port1)
+	AssertEmpty(s.Containers.Vpp.VppInstance.Vppctl("http cli server fifo-size 4 uri http://" + address))
+	p := http2RxConnectWithoutAck(address)
+	AssertEqual(true, p.initialWindow > 0 && p.initialWindow < fifoSize)
+
+	// Consuming request metadata can restore stream credit up to the FIFO size.
+	AssertNil(p.conn.SetDeadline(time.Now().Add(5 * time.Second)))
+	oversized := make([]byte, fifoSize+1)
+	AssertNil(p.headers(1, http2RxRequest(address, "POST", strconv.Itoa(len(oversized)+1)), false, false))
+	AssertNil(p.framer.WriteData(1, false, oversized))
+	for {
+		frame, err := p.framer.ReadFrame()
+		AssertNil(err)
+		if update, ok := frame.(*http2.WindowUpdateFrame); ok {
+			AssertEqual(uint32(1), update.StreamID, "only stream credit may increase before SETTINGS ACK")
+			continue
+		}
+		reset, ok := frame.(*http2.RSTStreamFrame)
+		AssertEqual(true, ok, fmt.Sprintf("expected stream reset before SETTINGS ACK, got %T", frame))
+		AssertEqual(uint32(1), reset.StreamID)
+		AssertEqual(http2.ErrCodeFlowControl, reset.ErrCode)
+		break
+	}
+
+	// The PING ACK follows processing of DATA on the already reset stream.
+	AssertNil(p.conn.SetDeadline(time.Now().Add(5 * time.Second)))
+	discarded := make([]byte, 123)
+	pingData := [8]byte{1, 2, 3, 4}
+	AssertNil(p.framer.WriteData(1, false, discarded))
+	AssertNil(p.framer.WritePing(false, pingData))
+	for {
+		frame, err := p.framer.ReadFrame()
+		AssertNil(err)
+		if ping, ok := frame.(*http2.PingFrame); ok {
+			AssertEqual(true, ping.IsAck())
+			AssertEqual(pingData, ping.Data)
+			break
+		}
+		reset, ok := frame.(*http2.RSTStreamFrame)
+		AssertEqual(true, ok, fmt.Sprintf("unexpected frame before SETTINGS ACK: %T", frame))
+		AssertEqual(uint32(1), reset.StreamID)
+		AssertEqual(http2.ErrCodeStreamClosed, reset.ErrCode)
+	}
+
+	// The first PING ACK can precede a connection update queued at the end of
+	// the same receive batch. Check again while withholding SETTINGS ACK.
+	pingData[0]++
+	p.expectNextPingAck(pingData, "before SETTINGS ACK")
+
+	AssertNil(p.conn.SetDeadline(time.Now().Add(5 * time.Second)))
+	AssertNil(p.framer.WriteSettingsAck())
+	frame, err := p.framer.ReadFrame()
+	AssertNil(err)
+	update, ok := frame.(*http2.WindowUpdateFrame)
+	AssertEqual(true, ok, fmt.Sprintf("expected connection WINDOW_UPDATE, got %T", frame))
+	AssertEqual(uint32(0), update.StreamID)
+	p.window -= int64(len(oversized) + len(discarded))
+	AssertEqual(uint32(connWindowSize-p.window), update.Increment)
+	_, err = p.control(update)
+	AssertNil(err)
+
+	// Discarded DATA must also trigger replenishment after SETTINGS ACK.
+	AssertNil(p.conn.SetDeadline(time.Now().Add(5 * time.Second)))
+	consumed := connWindowSize/2 + 1
+	payload := make([]byte, p.maxFrame)
+	for left := consumed; left > 0; {
+		n := min(left, len(payload))
+		AssertNil(p.framer.WriteData(1, false, payload[:n]))
+		left -= n
+	}
+	p.window -= int64(consumed)
+	pingData[0]++
+	AssertNil(p.framer.WritePing(false, pingData))
+	for gotUpdate, gotPing := false, false; !gotUpdate || !gotPing; {
+		frame, err := p.framer.ReadFrame()
+		AssertNil(err)
+		switch f := frame.(type) {
+		case *http2.WindowUpdateFrame:
+			AssertEqual(false, gotUpdate, "duplicate connection WINDOW_UPDATE")
+			AssertEqual(uint32(0), f.StreamID)
+			AssertEqual(uint32(consumed), f.Increment)
+			_, err = p.control(f)
+			AssertNil(err)
+			gotUpdate = true
+		case *http2.PingFrame:
+			AssertEqual(true, f.IsAck())
+			AssertEqual(pingData, f.Data)
+			gotPing = true
+		case *http2.RSTStreamFrame:
+			AssertEqual(uint32(1), f.StreamID)
+			AssertEqual(http2.ErrCodeStreamClosed, f.ErrCode)
+		default:
+			AssertNil(fmt.Errorf("unexpected frame during connection replenishment: %T", frame))
+		}
+	}
+
+	// A duplicate queued after the expected update must precede this PING ACK.
+	pingData[0]++
+	p.expectNextPingAck(pingData, "after connection replenishment")
+
+	// The upload spans multiple stream windows with the same 4 KiB FIFO.
+	AssertNil(p.conn.SetDeadline(time.Now().Add(5 * time.Second)))
+	body := strings.Repeat("small fifo upload", 500)
+	AssertNil(p.headers(3, http2RxRequest(address, "POST"), false, true))
+	AssertNil(p.data(3, []byte(body), true, 0))
+	reply, status, err := p.response(3)
+	AssertNil(err)
+	AssertEqual("200", status)
+	AssertEqual(body, string(reply))
 }
 
 func Http2ClientStreamingAbortTest(s *Http2Suite) {
