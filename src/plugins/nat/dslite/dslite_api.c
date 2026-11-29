@@ -33,7 +33,7 @@ vl_api_dslite_set_aftr_addr_t_handler (vl_api_dslite_set_aftr_addr_t * mp)
   if (rv == 0)
     rv = dslite_set_aftr_ip4_addr (dm, &ip4_addr);
 
-  REPLY_MACRO (VL_API_DSLITE_SET_AFTR_ADDR_REPLY);
+  REPLY_MACRO_END (VL_API_DSLITE_SET_AFTR_ADDR_REPLY);
 }
 
 static void
@@ -43,11 +43,10 @@ vl_api_dslite_get_aftr_addr_t_handler (vl_api_dslite_get_aftr_addr_t * mp)
   dslite_main_t *dm = &dslite_main;
   int rv = 0;
 
-  REPLY_MACRO2 (VL_API_DSLITE_GET_AFTR_ADDR_REPLY,
-  ({
-    memcpy (rmp->ip4_addr, &dm->aftr_ip4_addr.as_u8, 4);
-    memcpy (rmp->ip6_addr, &dm->aftr_ip6_addr.as_u8, 16);
-  }))
+  REPLY_MACRO2_END (VL_API_DSLITE_GET_AFTR_ADDR_REPLY, ({
+		      memcpy (rmp->ip4_addr, &dm->aftr_ip4_addr.as_u8, 4);
+		      memcpy (rmp->ip6_addr, &dm->aftr_ip6_addr.as_u8, 16);
+		    }))
 }
 
 static void
@@ -66,7 +65,7 @@ vl_api_dslite_set_b4_addr_t_handler (vl_api_dslite_set_b4_addr_t * mp)
   if (rv == 0)
     rv = dslite_set_b4_ip4_addr (dm, &ip4_addr);
 
-  REPLY_MACRO (VL_API_DSLITE_SET_B4_ADDR_REPLY);
+  REPLY_MACRO_END (VL_API_DSLITE_SET_B4_ADDR_REPLY);
 }
 
 static void
@@ -76,11 +75,10 @@ vl_api_dslite_get_b4_addr_t_handler (vl_api_dslite_get_b4_addr_t * mp)
   dslite_main_t *dm = &dslite_main;
   int rv = 0;
 
-  REPLY_MACRO2 (VL_API_DSLITE_GET_B4_ADDR_REPLY,
-  ({
-    memcpy (rmp->ip4_addr, &dm->b4_ip4_addr.as_u8, 4);
-    memcpy (rmp->ip6_addr, &dm->b4_ip6_addr.as_u8, 16);
-  }))
+  REPLY_MACRO2_END (VL_API_DSLITE_GET_B4_ADDR_REPLY, ({
+		      memcpy (rmp->ip4_addr, &dm->b4_ip4_addr.as_u8, 4);
+		      memcpy (rmp->ip6_addr, &dm->b4_ip6_addr.as_u8, 16);
+		    }))
 }
 
 static void
@@ -108,7 +106,7 @@ static void
 
   rv = nat_add_del_ip4_pool_addrs (&dm->pool, this_addr, count, mp->is_add, 0);
 
-  REPLY_MACRO (VL_API_DSLITE_ADD_DEL_POOL_ADDR_RANGE_REPLY);
+  REPLY_MACRO_END (VL_API_DSLITE_ADD_DEL_POOL_ADDR_RANGE_REPLY);
 }
 
 static void
@@ -122,11 +120,11 @@ send_dslite_address_details (nat_ip4_pool_addr_t * a,
 
   clib_memset (rmp, 0, sizeof (*rmp));
 
-  rmp->_vl_msg_id = ntohs (VL_API_DSLITE_ADDRESS_DETAILS + dm->msg_id_base);
+  rmp->_vl_msg_id = VL_API_DSLITE_ADDRESS_DETAILS + dm->msg_id_base;
   clib_memcpy (rmp->ip_address, &(a->addr), 4);
   rmp->context = context;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void

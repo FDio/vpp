@@ -31,7 +31,7 @@ static void
   ip46_address_t first_address, last_address;
   ip46_type_t fa_af, la_af;
 
-  vrf_id = clib_net_to_host_u32 (mp->vrf_id);
+  vrf_id = mp->vrf_id;
 
   fa_af = ip_address_decode (&mp->first_address, &first_address);
   la_af = ip_address_decode (&mp->last_address, &last_address);
@@ -50,7 +50,7 @@ static void
       (vm, &first_address.ip4, &last_address.ip4, vrf_id);
 
 error:
-  REPLY_MACRO (VL_API_TCP_CONFIGURE_SRC_ADDRESSES_REPLY);
+  REPLY_MACRO_END (VL_API_TCP_CONFIGURE_SRC_ADDRESSES_REPLY);
 }
 
 #include <vnet/tcp/tcp.api.c>

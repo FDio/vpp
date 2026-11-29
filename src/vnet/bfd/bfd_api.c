@@ -39,20 +39,18 @@ pub_sub_handler (bfd_events, BFD_EVENTS);
 #define BFD_UDP_API_PARAM_IS_MH(mp)                                           \
   bfd_main.multihop_enabled && (mp->sw_if_index == ~0)
 
-#define BFD_UDP_API_PARAM_FROM_MP(mp)                                         \
-  BFD_UDP_API_PARAM_IS_MH (mp) ? true : false,                                \
-    BFD_UDP_API_PARAM_IS_MH (mp) ? ~0 :                                       \
-				   clib_net_to_host_u32 (mp->sw_if_index),    \
-    &local_addr, &peer_addr
+#define BFD_UDP_API_PARAM_FROM_MP(mp)                                                              \
+  BFD_UDP_API_PARAM_IS_MH (mp) ? true : false,                                                     \
+    BFD_UDP_API_PARAM_IS_MH (mp) ? ~0 : mp->sw_if_index, &local_addr, &peer_addr
 
-#define COND_VALIDATE_SW_IF_INDEX(mp)                                         \
-  do                                                                          \
-    {                                                                         \
-      if (!(bfd_main.multihop_enabled && mp->sw_if_index == ~0))              \
-	{                                                                     \
-	  VALIDATE_SW_IF_INDEX (mp)                                           \
-	}                                                                     \
-    }                                                                         \
+#define COND_VALIDATE_SW_IF_INDEX(mp)                                                              \
+  do                                                                                               \
+    {                                                                                              \
+      if (!(bfd_main.multihop_enabled && mp->sw_if_index == ~0))                                   \
+	{                                                                                          \
+	  VALIDATE_SW_IF_INDEX_END (mp)                                                            \
+	}                                                                                          \
+    }                                                                                              \
   while (0);
 
 static void
@@ -65,15 +63,11 @@ vl_api_bfd_udp_add_t_handler (vl_api_bfd_udp_add_t * mp)
 
   BFD_UDP_API_PARAM_COMMON_CODE;
 
-  rv = bfd_udp_add_session (BFD_UDP_API_PARAM_FROM_MP (mp),
-			    clib_net_to_host_u32 (mp->desired_min_tx),
-			    clib_net_to_host_u32 (mp->required_min_rx),
-			    mp->detect_mult, mp->is_authenticated,
-			    clib_net_to_host_u32 (mp->conf_key_id),
-			    mp->bfd_key_id);
+  rv = bfd_udp_add_session (BFD_UDP_API_PARAM_FROM_MP (mp), mp->desired_min_tx, mp->required_min_rx,
+			    mp->detect_mult, mp->is_authenticated, mp->conf_key_id, mp->bfd_key_id);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_BFD_UDP_ADD_REPLY);
+  REPLY_MACRO_END (VL_API_BFD_UDP_ADD_REPLY);
 }
 
 static void
@@ -86,15 +80,11 @@ vl_api_bfd_udp_upd_t_handler (vl_api_bfd_udp_add_t *mp)
 
   BFD_UDP_API_PARAM_COMMON_CODE;
 
-  rv = bfd_udp_upd_session (
-    BFD_UDP_API_PARAM_FROM_MP (mp), clib_net_to_host_u32 (mp->desired_min_tx),
-    clib_net_to_host_u32 (mp->required_min_rx), mp->detect_mult,
-    mp->is_authenticated, clib_net_to_host_u32 (mp->conf_key_id),
-    mp->bfd_key_id);
+  rv = bfd_udp_upd_session (BFD_UDP_API_PARAM_FROM_MP (mp), mp->desired_min_tx, mp->required_min_rx,
+			    mp->detect_mult, mp->is_authenticated, mp->conf_key_id, mp->bfd_key_id);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO2 (VL_API_BFD_UDP_UPD_REPLY,
-		({ rmp->stats_index = clib_host_to_net_u32 (0); }));
+  REPLY_MACRO2_END (VL_API_BFD_UDP_UPD_REPLY, ({ rmp->stats_index = 0; }));
 }
 
 static void
@@ -107,13 +97,11 @@ vl_api_bfd_udp_mod_t_handler (vl_api_bfd_udp_mod_t * mp)
 
   BFD_UDP_API_PARAM_COMMON_CODE;
 
-  rv = bfd_udp_mod_session (BFD_UDP_API_PARAM_FROM_MP (mp),
-			    clib_net_to_host_u32 (mp->desired_min_tx),
-			    clib_net_to_host_u32 (mp->required_min_rx),
+  rv = bfd_udp_mod_session (BFD_UDP_API_PARAM_FROM_MP (mp), mp->desired_min_tx, mp->required_min_rx,
 			    mp->detect_mult);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_BFD_UDP_MOD_REPLY);
+  REPLY_MACRO_END (VL_API_BFD_UDP_MOD_REPLY);
 }
 
 static void
@@ -129,7 +117,7 @@ vl_api_bfd_udp_del_t_handler (vl_api_bfd_udp_del_t * mp)
   rv = bfd_udp_del_session (BFD_UDP_API_PARAM_FROM_MP (mp));
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_BFD_UDP_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_BFD_UDP_DEL_REPLY);
 }
 
 void
@@ -144,9 +132,9 @@ send_bfd_udp_session_details (vl_api_registration_t * reg, u32 context,
 
   vl_api_bfd_udp_session_details_t *mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_BFD_UDP_SESSION_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_BFD_UDP_SESSION_DETAILS;
   mp->context = context;
-  mp->state = clib_host_to_net_u32 (bs->local_state);
+  mp->state = (vl_api_bfd_state_t) bs->local_state;
   bfd_udp_session_t *bus = &bs->udp;
   bfd_udp_key_t *key = &bus->key;
   if (bs->hop_type == BFD_HOP_TYPE_MULTI)
@@ -155,7 +143,7 @@ send_bfd_udp_session_details (vl_api_registration_t * reg, u32 context,
     }
   else
     {
-      mp->sw_if_index = clib_host_to_net_u32 (key->sw_if_index);
+      mp->sw_if_index = key->sw_if_index;
     }
   if ((!bs->auth.is_delayed && bs->auth.curr_key) ||
       (bs->auth.is_delayed && bs->auth.next_key))
@@ -165,21 +153,20 @@ send_bfd_udp_session_details (vl_api_registration_t * reg, u32 context,
   if (bs->auth.is_delayed && bs->auth.next_key)
     {
       mp->bfd_key_id = bs->auth.next_bfd_key_id;
-      mp->conf_key_id = clib_host_to_net_u32 (bs->auth.next_key->conf_key_id);
+      mp->conf_key_id = bs->auth.next_key->conf_key_id;
     }
   else if (!bs->auth.is_delayed && bs->auth.curr_key)
     {
       mp->bfd_key_id = bs->auth.curr_bfd_key_id;
-      mp->conf_key_id = clib_host_to_net_u32 (bs->auth.curr_key->conf_key_id);
+      mp->conf_key_id = bs->auth.curr_key->conf_key_id;
     }
   ip_address_encode (&key->local_addr, IP46_TYPE_ANY, &mp->local_addr);
   ip_address_encode (&key->peer_addr, IP46_TYPE_ANY, &mp->peer_addr);
 
-  mp->required_min_rx =
-    clib_host_to_net_u32 (bs->config_required_min_rx_usec);
-  mp->desired_min_tx = clib_host_to_net_u32 (bs->config_desired_min_tx_usec);
+  mp->required_min_rx = bs->config_required_min_rx_usec;
+  mp->desired_min_tx = bs->config_desired_min_tx_usec;
   mp->detect_mult = bs->local_detect_mult;
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 void
@@ -195,7 +182,7 @@ send_bfd_udp_session_event (vl_api_registration_t *reg, u32 pid,
   vl_api_bfd_udp_session_event_t *mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
   mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_BFD_UDP_SESSION_EVENT);
-  mp->pid = pid;
+  mp->pid = htonl (pid);
   mp->state = clib_host_to_net_u32 (bs->local_state);
   bfd_udp_session_t *bus = &bs->udp;
   bfd_udp_key_t *key = &bus->key;
@@ -278,31 +265,28 @@ vl_api_bfd_udp_session_set_flags_t_handler (vl_api_bfd_udp_session_set_flags_t
 
   BFD_UDP_API_PARAM_COMMON_CODE;
 
-  rv = bfd_udp_session_set_flags (vlib_get_main (),
-				  BFD_UDP_API_PARAM_FROM_MP (mp),
-				  clib_net_to_host_u32 (mp->flags) &
-				  IF_STATUS_API_FLAG_ADMIN_UP);
+  rv = bfd_udp_session_set_flags (vlib_get_main (), BFD_UDP_API_PARAM_FROM_MP (mp),
+				  mp->flags & IF_STATUS_API_FLAG_ADMIN_UP);
 
-  REPLY_MACRO (VL_API_BFD_UDP_SESSION_SET_FLAGS_REPLY);
+  REPLY_MACRO_END (VL_API_BFD_UDP_SESSION_SET_FLAGS_REPLY);
 }
 
 static void
 vl_api_bfd_auth_set_key_t_handler (vl_api_bfd_auth_set_key_t * mp)
 {
   vl_api_bfd_auth_set_key_reply_t *rmp;
-  int rv = bfd_auth_set_key (clib_net_to_host_u32 (mp->conf_key_id),
-			     mp->auth_type, mp->key_len, mp->key);
+  int rv = bfd_auth_set_key (mp->conf_key_id, mp->auth_type, mp->key_len, mp->key);
 
-  REPLY_MACRO (VL_API_BFD_AUTH_SET_KEY_REPLY);
+  REPLY_MACRO_END (VL_API_BFD_AUTH_SET_KEY_REPLY);
 }
 
 static void
 vl_api_bfd_auth_del_key_t_handler (vl_api_bfd_auth_del_key_t * mp)
 {
   vl_api_bfd_auth_del_key_reply_t *rmp;
-  int rv = bfd_auth_del_key (clib_net_to_host_u32 (mp->conf_key_id));
+  int rv = bfd_auth_del_key (mp->conf_key_id);
 
-  REPLY_MACRO (VL_API_BFD_AUTH_DEL_KEY_REPLY);
+  REPLY_MACRO_END (VL_API_BFD_AUTH_DEL_KEY_REPLY);
 }
 
 static void
@@ -320,12 +304,12 @@ vl_api_bfd_auth_keys_dump_t_handler (vl_api_bfd_auth_keys_dump_t * mp)
   pool_foreach (key, bfd_main.auth_keys)  {
     rmp = vl_msg_api_alloc (sizeof (*rmp));
     clib_memset (rmp, 0, sizeof (*rmp));
-    rmp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_BFD_AUTH_KEYS_DETAILS);
+    rmp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_BFD_AUTH_KEYS_DETAILS;
     rmp->context = mp->context;
-    rmp->conf_key_id = clib_host_to_net_u32 (key->conf_key_id);
+    rmp->conf_key_id = key->conf_key_id;
     rmp->auth_type = key->auth_type;
-    rmp->use_count = clib_host_to_net_u32 (key->use_count);
-    vl_api_send_msg (reg, (u8 *)rmp);
+    rmp->use_count = key->use_count;
+    vl_api_send_msg_end (reg, rmp);
   }
 }
 
@@ -339,12 +323,11 @@ vl_api_bfd_udp_auth_activate_t_handler (vl_api_bfd_udp_auth_activate_t * mp)
 
   BFD_UDP_API_PARAM_COMMON_CODE;
 
-  rv = bfd_udp_auth_activate (BFD_UDP_API_PARAM_FROM_MP (mp),
-			      clib_net_to_host_u32 (mp->conf_key_id),
-			      mp->bfd_key_id, mp->is_delayed);
+  rv = bfd_udp_auth_activate (BFD_UDP_API_PARAM_FROM_MP (mp), mp->conf_key_id, mp->bfd_key_id,
+			      mp->is_delayed);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_BFD_UDP_AUTH_ACTIVATE_REPLY);
+  REPLY_MACRO_END (VL_API_BFD_UDP_AUTH_ACTIVATE_REPLY);
 }
 
 static void
@@ -362,7 +345,7 @@ vl_api_bfd_udp_auth_deactivate_t_handler (vl_api_bfd_udp_auth_deactivate_t *
     bfd_udp_auth_deactivate (BFD_UDP_API_PARAM_FROM_MP (mp), mp->is_delayed);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_BFD_UDP_AUTH_DEACTIVATE_REPLY);
+  REPLY_MACRO_END (VL_API_BFD_UDP_AUTH_DEACTIVATE_REPLY);
 }
 
 static void
@@ -372,12 +355,12 @@ vl_api_bfd_udp_set_echo_source_t_handler (vl_api_bfd_udp_set_echo_source_t *
   vl_api_bfd_udp_set_echo_source_reply_t *rmp;
   int rv;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  rv = bfd_udp_set_echo_source (clib_net_to_host_u32 (mp->sw_if_index));
+  rv = bfd_udp_set_echo_source (mp->sw_if_index);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_BFD_UDP_SET_ECHO_SOURCE_REPLY);
+  REPLY_MACRO_END (VL_API_BFD_UDP_SET_ECHO_SOURCE_REPLY);
 }
 
 static void
@@ -389,7 +372,7 @@ vl_api_bfd_udp_del_echo_source_t_handler (vl_api_bfd_udp_del_echo_source_t *
 
   rv = bfd_udp_del_echo_source ();
 
-  REPLY_MACRO (VL_API_BFD_UDP_DEL_ECHO_SOURCE_REPLY);
+  REPLY_MACRO_END (VL_API_BFD_UDP_DEL_ECHO_SOURCE_REPLY);
 }
 
 static void
@@ -408,39 +391,38 @@ vl_api_bfd_udp_get_echo_source_t_handler (vl_api_bfd_udp_get_echo_source_t *
   bfd_udp_get_echo_source (&is_set, &sw_if_index, &have_usable_ip4, &ip4,
 			   &have_usable_ip6, &ip6);
 
-  REPLY_MACRO2 (VL_API_BFD_UDP_GET_ECHO_SOURCE_REPLY,
-  ({
-    rmp->sw_if_index = ntohl (sw_if_index);
-    if (is_set)
-      {
-        rmp->is_set = true;
-        rmp->sw_if_index = clib_host_to_net_u32 (sw_if_index);
-        if (have_usable_ip4)
-          {
-            rmp->have_usable_ip4 = true;
-	    ip4_address_encode(&ip4, rmp->ip4_addr);
-          }
-        else
-          {
-            rmp->have_usable_ip4 = false;
-          }
-        if (have_usable_ip6)
-          {
-            rmp->have_usable_ip6 = true;
-	    ip6_address_encode(&ip6, rmp->ip6_addr);
-          }
-        else
-          {
-            rmp->have_usable_ip6 = false;
-          }
-      }
-    else
-      {
-        rmp->is_set = false;
-        rmp->have_usable_ip4 = false;
-        rmp->have_usable_ip6 = false;
-      }
-  }))
+  REPLY_MACRO2_END (VL_API_BFD_UDP_GET_ECHO_SOURCE_REPLY, ({
+		      rmp->sw_if_index = sw_if_index;
+		      if (is_set)
+			{
+			  rmp->is_set = true;
+			  rmp->sw_if_index = sw_if_index;
+			  if (have_usable_ip4)
+			    {
+			      rmp->have_usable_ip4 = true;
+			      ip4_address_encode (&ip4, rmp->ip4_addr);
+			    }
+			  else
+			    {
+			      rmp->have_usable_ip4 = false;
+			    }
+			  if (have_usable_ip6)
+			    {
+			      rmp->have_usable_ip6 = true;
+			      ip6_address_encode (&ip6, rmp->ip6_addr);
+			    }
+			  else
+			    {
+			      rmp->have_usable_ip6 = false;
+			    }
+			}
+		      else
+			{
+			  rmp->is_set = false;
+			  rmp->have_usable_ip4 = false;
+			  rmp->have_usable_ip6 = false;
+			}
+		    }))
 }
 
 static void
@@ -451,7 +433,7 @@ vl_api_bfd_udp_enable_multihop_t_handler (vl_api_bfd_udp_enable_multihop_t *mp)
 
   bfd_main.multihop_enabled = true;
 
-  REPLY_MACRO (VL_API_BFD_UDP_ENABLE_MULTIHOP_REPLY);
+  REPLY_MACRO_END (VL_API_BFD_UDP_ENABLE_MULTIHOP_REPLY);
 }
 
 static void
@@ -462,7 +444,7 @@ vl_api_bfd_udp_set_tos_t_handler (vl_api_bfd_udp_set_tos_t *mp)
 
   bfd_main.tos = mp->tos;
 
-  REPLY_MACRO (VL_API_BFD_UDP_SET_TOS_REPLY);
+  REPLY_MACRO_END (VL_API_BFD_UDP_SET_TOS_REPLY);
 }
 
 static void
@@ -471,7 +453,7 @@ vl_api_bfd_udp_get_tos_t_handler (vl_api_bfd_udp_get_tos_t *mp)
   vl_api_bfd_udp_get_tos_reply_t *rmp;
   int rv = 0;
 
-  REPLY_MACRO2 (VL_API_BFD_UDP_GET_TOS_REPLY, ({ rmp->tos = bfd_main.tos; }));
+  REPLY_MACRO2_END (VL_API_BFD_UDP_GET_TOS_REPLY, ({ rmp->tos = bfd_main.tos; }));
 }
 
 #include <vnet/bfd/bfd.api.c>

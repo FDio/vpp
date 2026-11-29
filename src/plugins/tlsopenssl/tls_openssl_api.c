@@ -38,10 +38,11 @@ vl_api_tls_openssl_set_engine_t_handler (vl_api_tls_openssl_set_engine_t * mp)
   engine[63] = '\0';
   alg = (char *) mp->algorithm;
   alg[63] = '\0';
-  rv = openssl_engine_register (engine, alg, mp->async_enable);
-  om->async = mp->async_enable;
+  /* the wire has host byte order here */
+  rv = openssl_engine_register (engine, alg, htonl (mp->async_enable));
+  om->async = htonl (mp->async_enable);
 
-  REPLY_MACRO (VL_API_TLS_OPENSSL_SET_ENGINE_REPLY);
+  REPLY_MACRO_END (VL_API_TLS_OPENSSL_SET_ENGINE_REPLY);
 }
 
 #include <tlsopenssl/tls_openssl.api.c>

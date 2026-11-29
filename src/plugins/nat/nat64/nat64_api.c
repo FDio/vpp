@@ -24,17 +24,17 @@ static void
   int rv = 0;
   if (mp->enable)
     {
-      c.bib_buckets = ntohl (mp->bib_buckets);
-      c.bib_memory_size = ntohl (mp->bib_memory_size);
-      c.st_buckets = ntohl (mp->st_buckets);
-      c.st_memory_size = ntohl (mp->st_memory_size);
+      c.bib_buckets = mp->bib_buckets;
+      c.bib_memory_size = mp->bib_memory_size;
+      c.st_buckets = mp->st_buckets;
+      c.st_memory_size = mp->st_memory_size;
       rv = nat64_plugin_enable (c);
     }
   else
     {
       rv = nat64_plugin_disable ();
     }
-  REPLY_MACRO (VL_API_NAT64_PLUGIN_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_NAT64_PLUGIN_ENABLE_DISABLE_REPLY);
 }
 
 static void
@@ -44,12 +44,12 @@ vl_api_nat64_set_timeouts_t_handler (vl_api_nat64_set_timeouts_t * mp)
   vl_api_nat64_set_timeouts_reply_t *rmp;
   int rv = 0;
 
-  nm->udp_timeout = ntohl (mp->udp);
-  nm->tcp_est_timeout = ntohl (mp->tcp_established);
-  nm->tcp_trans_timeout = ntohl (mp->tcp_transitory);
-  nm->icmp_timeout = ntohl (mp->icmp);
+  nm->udp_timeout = mp->udp;
+  nm->tcp_est_timeout = mp->tcp_established;
+  nm->tcp_trans_timeout = mp->tcp_transitory;
+  nm->icmp_timeout = mp->icmp;
 
-  REPLY_MACRO (VL_API_NAT64_SET_TIMEOUTS_REPLY);
+  REPLY_MACRO_END (VL_API_NAT64_SET_TIMEOUTS_REPLY);
 }
 
 static void
@@ -59,13 +59,12 @@ vl_api_nat64_get_timeouts_t_handler (vl_api_nat64_get_timeouts_t * mp)
   vl_api_nat64_get_timeouts_reply_t *rmp;
   int rv = 0;
 
-  REPLY_MACRO2 (VL_API_NAT64_GET_TIMEOUTS_REPLY,
-  ({
-    rmp->udp = htonl (nm->udp_timeout);
-    rmp->tcp_established = htonl (nm->tcp_est_timeout);
-    rmp->tcp_transitory = htonl (nm->tcp_trans_timeout);
-    rmp->icmp = htonl (nm->icmp_timeout);
-  }))
+  REPLY_MACRO2_END (VL_API_NAT64_GET_TIMEOUTS_REPLY, ({
+		      rmp->udp = nm->udp_timeout;
+		      rmp->tcp_established = nm->tcp_est_timeout;
+		      rmp->tcp_transitory = nm->tcp_trans_timeout;
+		      rmp->icmp = nm->icmp_timeout;
+		    }))
 }
 
 static void
@@ -88,7 +87,7 @@ static void
 
   count = (end_host_order - start_host_order) + 1;
 
-  vrf_id = clib_host_to_net_u32 (mp->vrf_id);
+  vrf_id = mp->vrf_id;
 
   memcpy (&this_addr.as_u8, mp->start_addr, 4);
 
@@ -101,7 +100,7 @@ static void
     }
 
 send_reply:
-  REPLY_MACRO (VL_API_NAT64_ADD_DEL_POOL_ADDR_RANGE_REPLY);
+  REPLY_MACRO_END (VL_API_NAT64_ADD_DEL_POOL_ADDR_RANGE_REPLY);
 }
 
 typedef struct nat64_api_walk_ctx_t_
@@ -120,20 +119,20 @@ nat64_api_pool_walk (nat64_address_t * a, void *arg)
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (VL_API_NAT64_POOL_ADDR_DETAILS + nm->msg_id_base);
+  rmp->_vl_msg_id = VL_API_NAT64_POOL_ADDR_DETAILS + nm->msg_id_base;
   clib_memcpy (rmp->address, &(a->addr), 4);
   if (a->fib_index != ~0)
     {
       fib_table_t *fib = fib_table_get (a->fib_index, FIB_PROTOCOL_IP6);
       if (!fib)
 	return -1;
-      rmp->vrf_id = ntohl (fib->ft_table_id);
+      rmp->vrf_id = fib->ft_table_id;
     }
   else
     rmp->vrf_id = ~0;
   rmp->context = ctx->context;
 
-  vl_api_send_msg (ctx->reg, (u8 *) rmp);
+  vl_api_send_msg_end (ctx->reg, rmp);
 
   return 0;
 }
@@ -163,15 +162,13 @@ vl_api_nat64_add_del_interface_t_handler (vl_api_nat64_add_del_interface_t *
   vl_api_nat64_add_del_interface_reply_t *rmp;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  rv =
-    nat64_interface_add_del (ntohl (mp->sw_if_index),
-			     mp->flags & NAT_API_IS_INSIDE, mp->is_add);
+  rv = nat64_interface_add_del (mp->sw_if_index, mp->flags & NAT_API_IS_INSIDE, mp->is_add);
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_NAT64_ADD_DEL_INTERFACE_REPLY);
+  REPLY_MACRO_END (VL_API_NAT64_ADD_DEL_INTERFACE_REPLY);
 }
 
 static int
@@ -183,8 +180,8 @@ nat64_api_interface_walk (nat64_interface_t * i, void *arg)
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (VL_API_NAT64_INTERFACE_DETAILS + nm->msg_id_base);
-  rmp->sw_if_index = ntohl (i->sw_if_index);
+  rmp->_vl_msg_id = VL_API_NAT64_INTERFACE_DETAILS + nm->msg_id_base;
+  rmp->sw_if_index = i->sw_if_index;
 
   if (nat64_interface_is_inside (i))
     rmp->flags |= NAT_API_IS_INSIDE;
@@ -193,7 +190,7 @@ nat64_api_interface_walk (nat64_interface_t * i, void *arg)
 
   rmp->context = ctx->context;
 
-  vl_api_send_msg (ctx->reg, (u8 *) rmp);
+  vl_api_send_msg_end (ctx->reg, rmp);
 
   return 0;
 }
@@ -228,15 +225,10 @@ static void
   memcpy (&in_addr.as_u8, mp->i_addr, 16);
   memcpy (&out_addr.as_u8, mp->o_addr, 4);
 
-  rv =
-    nat64_add_del_static_bib_entry (&in_addr, &out_addr,
-				    clib_net_to_host_u16 (mp->i_port),
-				    clib_net_to_host_u16 (mp->o_port),
-				    mp->proto,
-				    clib_net_to_host_u32 (mp->vrf_id),
-				    mp->is_add);
+  rv = nat64_add_del_static_bib_entry (&in_addr, &out_addr, mp->i_port, mp->o_port, mp->proto,
+				       mp->vrf_id, mp->is_add);
 
-  REPLY_MACRO (VL_API_NAT64_ADD_DEL_STATIC_BIB_REPLY);
+  REPLY_MACRO_END (VL_API_NAT64_ADD_DEL_STATIC_BIB_REPLY);
 }
 
 static int
@@ -253,19 +245,19 @@ nat64_api_bib_walk (nat64_db_bib_entry_t * bibe, void *arg)
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (VL_API_NAT64_BIB_DETAILS + nm->msg_id_base);
+  rmp->_vl_msg_id = VL_API_NAT64_BIB_DETAILS + nm->msg_id_base;
   rmp->context = ctx->context;
   clib_memcpy (rmp->i_addr, &(bibe->in_addr), 16);
   clib_memcpy (rmp->o_addr, &(bibe->out_addr), 4);
-  rmp->i_port = bibe->in_port;
-  rmp->o_port = bibe->out_port;
-  rmp->vrf_id = ntohl (fib->ft_table_id);
+  rmp->i_port = ntohs (bibe->in_port);
+  rmp->o_port = ntohs (bibe->out_port);
+  rmp->vrf_id = fib->ft_table_id;
   rmp->proto = bibe->proto;
   if (bibe->is_static)
     rmp->flags |= NAT_API_IS_STATIC;
-  rmp->ses_num = ntohl (bibe->ses_num);
+  rmp->ses_num = bibe->ses_num;
 
-  vl_api_send_msg (ctx->reg, (u8 *) rmp);
+  vl_api_send_msg_end (ctx->reg, rmp);
 
   return 0;
 }
@@ -309,19 +301,19 @@ nat64_api_st_walk (nat64_db_st_entry_t * ste, void *arg)
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (VL_API_NAT64_ST_DETAILS + nm->msg_id_base);
+  rmp->_vl_msg_id = VL_API_NAT64_ST_DETAILS + nm->msg_id_base;
   rmp->context = ctx->context;
   clib_memcpy (rmp->il_addr, &(bibe->in_addr), 16);
   clib_memcpy (rmp->ol_addr, &(bibe->out_addr), 4);
-  rmp->il_port = bibe->in_port;
-  rmp->ol_port = bibe->out_port;
+  rmp->il_port = ntohs (bibe->in_port);
+  rmp->ol_port = ntohs (bibe->out_port);
   clib_memcpy (rmp->ir_addr, &(ste->in_r_addr), 16);
   clib_memcpy (rmp->or_addr, &(ste->out_r_addr), 4);
-  rmp->il_port = ste->r_port;
-  rmp->vrf_id = ntohl (fib->ft_table_id);
+  rmp->il_port = ntohs (ste->r_port);
+  rmp->vrf_id = fib->ft_table_id;
   rmp->proto = ste->proto;
 
-  vl_api_send_msg (ctx->reg, (u8 *) rmp);
+  vl_api_send_msg_end (ctx->reg, rmp);
 
   return 0;
 }
@@ -359,10 +351,8 @@ vl_api_nat64_add_del_prefix_t_handler (vl_api_nat64_add_del_prefix_t * mp)
 
   memcpy (&prefix.as_u8, mp->prefix.address, 16);
 
-  rv =
-    nat64_add_del_prefix (&prefix, mp->prefix.len,
-			  clib_net_to_host_u32 (mp->vrf_id), mp->is_add);
-  REPLY_MACRO (VL_API_NAT64_ADD_DEL_PREFIX_REPLY);
+  rv = nat64_add_del_prefix (&prefix, mp->prefix.len, mp->vrf_id, mp->is_add);
+  REPLY_MACRO_END (VL_API_NAT64_ADD_DEL_PREFIX_REPLY);
 }
 
 static int
@@ -374,13 +364,13 @@ nat64_api_prefix_walk (nat64_prefix_t * p, void *arg)
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (VL_API_NAT64_PREFIX_DETAILS + nm->msg_id_base);
+  rmp->_vl_msg_id = VL_API_NAT64_PREFIX_DETAILS + nm->msg_id_base;
   clib_memcpy (rmp->prefix.address, &(p->prefix), 16);
   rmp->prefix.len = p->plen;
-  rmp->vrf_id = ntohl (p->vrf_id);
+  rmp->vrf_id = p->vrf_id;
   rmp->context = ctx->context;
 
-  vl_api_send_msg (ctx->reg, (u8 *) rmp);
+  vl_api_send_msg_end (ctx->reg, rmp);
 
   return 0;
 }
@@ -408,16 +398,16 @@ static void
 {
   nat64_main_t *nm = &nat64_main;
   vl_api_nat64_add_del_interface_addr_reply_t *rmp;
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   rv = nat64_add_interface_address (sw_if_index, mp->is_add);
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_NAT64_ADD_DEL_INTERFACE_ADDR_REPLY);
+  REPLY_MACRO_END (VL_API_NAT64_ADD_DEL_INTERFACE_ADDR_REPLY);
 }
 
 /* API definitions */

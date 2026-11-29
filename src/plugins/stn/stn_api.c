@@ -33,12 +33,12 @@ vl_api_stn_add_del_rule_t_handler (vl_api_stn_add_del_rule_t * mp)
   int rv = 0;
 
   ip_address_decode (&mp->ip_address, &args.address);
-  args.sw_if_index = clib_net_to_host_u32 (mp->sw_if_index);
+  args.sw_if_index = mp->sw_if_index;
   args.del = !mp->is_add;
 
   rv = stn_rule_add_del (&args);
 
-  REPLY_MACRO (VL_API_STN_ADD_DEL_RULE_REPLY);
+  REPLY_MACRO_END (VL_API_STN_ADD_DEL_RULE_REPLY);
 }
 
 static void
@@ -49,16 +49,15 @@ send_stn_rules_details (stn_rule_t * r, vl_api_registration_t * reg,
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id =
-    clib_host_to_net_u16 (VL_API_STN_RULES_DETAILS + stn_main.msg_id_base);
+  rmp->_vl_msg_id = VL_API_STN_RULES_DETAILS + stn_main.msg_id_base;
 
   ip_address_encode (&r->address,
 		     ip46_address_is_ip4 (&r->address) ? IP46_TYPE_IP4 :
 		     IP46_TYPE_IP6, &rmp->ip_address);
   rmp->context = context;
-  rmp->sw_if_index = clib_host_to_net_u32 (r->sw_if_index);
+  rmp->sw_if_index = r->sw_if_index;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void

@@ -49,11 +49,10 @@ vl_api_ip_session_redirect_add (u32 table_index, u32 opaque_index,
   if (~0 == proto)
     proto_ = paths_[0].frp_proto;
   else
-    fib_api_path_nh_proto_to_dpo (ntohl (proto), &proto_);
+    fib_api_path_nh_proto_to_dpo (proto, &proto_);
 
   vec_add (match_, match, match_len);
-  rv = ip_session_redirect_add (vm, ntohl (table_index), ntohl (opaque_index),
-				proto_, is_punt, match_, paths_);
+  rv = ip_session_redirect_add (vm, table_index, opaque_index, proto_, is_punt, match_, paths_);
   vec_free (match_);
 
 err1:
@@ -69,7 +68,7 @@ vl_api_ip_session_redirect_add_t_handler (vl_api_ip_session_redirect_add_t *mp)
   int rv = vl_api_ip_session_redirect_add (
     mp->table_index, mp->opaque_index, ~0 /* proto */, mp->is_punt, mp->match,
     mp->match_len, mp->paths, mp->n_paths);
-  REPLY_MACRO (VL_API_IP_SESSION_REDIRECT_ADD_REPLY)
+  REPLY_MACRO_END (VL_API_IP_SESSION_REDIRECT_ADD_REPLY)
 }
 
 static void
@@ -80,7 +79,7 @@ vl_api_ip_session_redirect_add_v2_t_handler (
   int rv = vl_api_ip_session_redirect_add (
     mp->table_index, mp->opaque_index, mp->proto, mp->is_punt, mp->match,
     mp->match_len, mp->paths, mp->n_paths);
-  REPLY_MACRO (VL_API_IP_SESSION_REDIRECT_ADD_V2_REPLY)
+  REPLY_MACRO_END (VL_API_IP_SESSION_REDIRECT_ADD_V2_REPLY)
 }
 
 static void
@@ -92,10 +91,10 @@ vl_api_ip_session_redirect_del_t_handler (vl_api_ip_session_redirect_del_t *mp)
   int rv;
 
   vec_add (match, mp->match, mp->match_len);
-  rv = ip_session_redirect_del (vm, ntohl (mp->table_index), match);
+  rv = ip_session_redirect_del (vm, mp->table_index, match);
   vec_free (match);
 
-  REPLY_MACRO (VL_API_IP_SESSION_REDIRECT_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_IP_SESSION_REDIRECT_DEL_REPLY);
 }
 
 static void
@@ -123,12 +122,11 @@ send_ip_session_redirect_details (vl_api_registration_t *reg, u32 table_index,
 
 	  rmp = vl_msg_api_alloc_zero (sizeof (*rmp) +
 				       sizeof (rmp->paths[0]) * n_paths);
-	  rmp->_vl_msg_id =
-	    ntohs (REPLY_MSG_ID_BASE + VL_API_IP_SESSION_REDIRECT_DETAILS);
+	  rmp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_IP_SESSION_REDIRECT_DETAILS;
 	  rmp->context = context;
-	  rmp->opaque_index = htonl (ipr->opaque_index);
-	  rmp->table_index = htonl (ipr->table_index);
-	  rmp->match_length = htonl (match_len);
+	  rmp->opaque_index = ipr->opaque_index;
+	  rmp->table_index = ipr->table_index;
+	  rmp->match_length = match_len;
 	  rmp->is_punt = ipr->is_punt;
 	  rmp->is_ip6 = ipr->is_ip6;
 	  clib_memcpy (rmp->match, ipr->match_and_table_index, match_len);
@@ -142,7 +140,7 @@ send_ip_session_redirect_details (vl_api_registration_t *reg, u32 table_index,
 	      fp++;
 	    }
 
-	  vl_api_send_msg (reg, (u8 *) rmp);
+	  vl_api_send_msg_end (reg, rmp);
 	}
     }
 }
@@ -152,7 +150,7 @@ vl_api_ip_session_redirect_dump_t_handler (
   vl_api_ip_session_redirect_dump_t *mp)
 {
   vl_api_registration_t *reg;
-  u32 table_index = ntohl (mp->table_index);
+  u32 table_index = mp->table_index;
   reg = vl_api_client_index_to_registration (mp->client_index);
   if (reg == 0)
     return;

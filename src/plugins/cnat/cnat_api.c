@@ -75,13 +75,13 @@ vl_api_feature_cnat_enable_disable_t_handler (vl_api_feature_cnat_enable_disable
   vl_api_feature_cnat_enable_disable_reply_t *rmp;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  rv = cnat_sw_interface_enable_disable (ntohl (mp->sw_if_index), mp->enable_disable);
+  rv = cnat_sw_interface_enable_disable (mp->sw_if_index, mp->enable_disable);
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_FEATURE_CNAT_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_FEATURE_CNAT_ENABLE_DISABLE_REPLY);
 }
 
 static int
@@ -89,8 +89,8 @@ cnat_endpoint_decode (const vl_api_cnat_endpoint_t * in,
 		      cnat_endpoint_t * out)
 {
   int rv = 0;
-  out->ce_port = clib_net_to_host_u16 (in->port);
-  out->ce_sw_if_index = clib_net_to_host_u32 (in->sw_if_index);
+  out->ce_port = in->port;
+  out->ce_sw_if_index = in->sw_if_index;
   out->ce_flags = 0;
   if (out->ce_sw_if_index == INDEX_INVALID)
     ip_address_decode2 (&in->addr, &out->ce_ip);
@@ -116,8 +116,8 @@ static void
 cnat_endpoint_encode (const cnat_endpoint_t * in,
 		      vl_api_cnat_endpoint_t * out)
 {
-  out->port = clib_net_to_host_u16 (in->ce_port);
-  out->sw_if_index = clib_net_to_host_u32 (in->ce_sw_if_index);
+  out->port = in->ce_port;
+  out->sw_if_index = in->ce_sw_if_index;
   out->if_af = ip_address_family_encode (in->ce_ip.version);
   if (in->ce_flags & CNAT_EP_FLAG_RESOLVED)
     ip_address_encode2 (&in->ce_ip, &out->addr);
@@ -128,8 +128,8 @@ cnat_endpoint_encode (const cnat_endpoint_t * in,
 static void
 cnat_5tuple_encode (const cnat_5tuple_t *in, vl_api_cnat_5tuple_t *out)
 {
-  out->port[VLIB_RX] = clib_net_to_host_u16 (in->port[VLIB_RX]);
-  out->port[VLIB_TX] = clib_net_to_host_u16 (in->port[VLIB_TX]);
+  out->port[VLIB_RX] = in->port[VLIB_RX];
+  out->port[VLIB_TX] = in->port[VLIB_TX];
   ip_address_encode (&in->ip[VLIB_RX], IP46_TYPE_ANY, &out->addr[VLIB_RX]);
   ip_address_encode (&in->ip[VLIB_TX], IP46_TYPE_ANY, &out->addr[VLIB_TX]);
   out->ip_proto = ip_proto_encode (in->iproto);
@@ -155,7 +155,7 @@ vl_api_cnat_translation_update_t_handler (vl_api_cnat_translation_update_t
   if (rv)
     goto done;
 
-  n_paths = clib_net_to_host_u32 (mp->translation.n_paths);
+  n_paths = mp->translation.n_paths;
   vec_validate (paths, n_paths - 1);
 
   for (pi = 0; pi < n_paths; pi++)
@@ -175,18 +175,14 @@ vl_api_cnat_translation_update_t_handler (vl_api_cnat_translation_update_t
     flags |= CNAT_TR_FLAG_EXCLUSIVE;
 
   lb_type = (cnat_lb_type_t) mp->translation.lb_type;
-  flow_hash_config = (flow_hash_config_t) clib_net_to_host_u32 (
-    mp->translation.flow_hash_config);
+  flow_hash_config = (flow_hash_config_t) mp->translation.flow_hash_config;
   id = cnat_translation_update (&vip, ip_proto, paths, flags, lb_type,
 				flow_hash_config);
 
   vec_free (paths);
 
 done:
-  REPLY_MACRO2 (VL_API_CNAT_TRANSLATION_UPDATE_REPLY,
-  ({
-    rmp->id = htonl (id);
-  }));
+  REPLY_MACRO2_END (VL_API_CNAT_TRANSLATION_UPDATE_REPLY, ({ rmp->id = id; }));
 }
 
 static void
@@ -195,9 +191,9 @@ vl_api_cnat_translation_del_t_handler (vl_api_cnat_translation_del_t * mp)
   vl_api_cnat_translation_del_reply_t *rmp;
   int rv;
 
-  rv = cnat_translation_delete (ntohl (mp->id), CNAT_FIB_TABLE);
+  rv = cnat_translation_delete (mp->id, CNAT_FIB_TABLE);
 
-  REPLY_MACRO (VL_API_CNAT_TRANSLATION_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_CNAT_TRANSLATION_DEL_REPLY);
 }
 
 typedef struct cnat_dump_walk_ctx_t_
@@ -224,12 +220,12 @@ cnat_translation_send_details (u32 cti, void *args)
   msg_size = sizeof (*mp) + sizeof (mp->translation.paths[0]) * n_paths;
 
   mp = vl_msg_api_alloc_zero (msg_size);
-  mp->_vl_msg_id = ntohs (VL_API_CNAT_TRANSLATION_DETAILS + cnat_base_msg_id);
+  mp->_vl_msg_id = VL_API_CNAT_TRANSLATION_DETAILS + cnat_base_msg_id;
 
   /* fill in the message */
   mp->context = ctx->context;
-  mp->translation.n_paths = clib_host_to_net_u32 (n_paths);
-  mp->translation.id = clib_host_to_net_u32 (cti);
+  mp->translation.n_paths = n_paths;
+  mp->translation.id = cti;
   cnat_endpoint_encode (&ct->ct_vip, &mp->translation.vip);
   mp->translation.ip_proto = ip_proto_encode (ct->ct_proto);
   mp->translation.lb_type = (vl_api_cnat_lb_type_t) ct->lb_type;
@@ -244,7 +240,7 @@ cnat_translation_send_details (u32 cti, void *args)
       path++;
     }
 
-  vl_api_send_msg (ctx->rp, (u8 *) mp);
+  vl_api_send_msg_end (ctx->rp, mp);
 
   return (WALK_CONTINUE);
 }
@@ -275,16 +271,16 @@ cnat_session_send_details (const cnat_session_t * session, void *args)
   ctx = args;
 
   mp = vl_msg_api_alloc_zero (sizeof (*mp));
-  mp->_vl_msg_id = ntohs (VL_API_CNAT_SESSION_DETAILS + cnat_base_msg_id);
+  mp->_vl_msg_id = VL_API_CNAT_SESSION_DETAILS + cnat_base_msg_id;
 
   /* fill in the message */
   mp->context = ctx->context;
 
   cnat_5tuple_encode (&session->key.cs_5tuple, &mp->session.tuple);
-  mp->session.ts_index = clib_host_to_net_u32 (session->value.cs_session_index);
-  mp->session.flags = clib_host_to_net_u32 (session->value.cs_flags);
+  mp->session.ts_index = session->value.cs_session_index;
+  mp->session.flags = session->value.cs_flags;
 
-  vl_api_send_msg (ctx->rp, (u8 *) mp);
+  vl_api_send_msg_end (ctx->rp, mp);
 
   return (WALK_CONTINUE);
 }
@@ -314,7 +310,7 @@ vl_api_cnat_session_purge_t_handler (vl_api_cnat_session_purge_t * mp)
 
   rv = cnat_purge ();
 
-  REPLY_MACRO (VL_API_CNAT_SESSION_PURGE_REPLY);
+  REPLY_MACRO_END (VL_API_CNAT_SESSION_PURGE_REPLY);
 }
 
 static void
@@ -326,13 +322,13 @@ vl_api_cnat_get_snat_addresses_t_handler (vl_api_cnat_get_snat_addresses_t
   int rv = cpe ? 0 : VNET_API_ERROR_FEATURE_DISABLED;
 
   /* clang-format off */
-  REPLY_MACRO2 (
+  REPLY_MACRO2_END (
     VL_API_CNAT_GET_SNAT_ADDRESSES_REPLY, ({
       if (cpe)
         {
 	  ip6_address_encode (&ip_addr_v6 (&cpe->snat_ip6.ce_ip), rmp->snat_ip6);
 	  ip4_address_encode (&ip_addr_v4 (&cpe->snat_ip4.ce_ip), rmp->snat_ip4);
-	  rmp->sw_if_index = clib_host_to_net_u32 (cpe->snat_ip6.ce_sw_if_index);
+	  rmp->sw_if_index = cpe->snat_ip6.ce_sw_if_index;
 	}
     }));
   /* clang-format on */
@@ -351,7 +347,7 @@ vl_api_cnat_snat_addresses_dump_t_handler (vl_api_cnat_snat_addresses_dump_t *mp
   if (!reg)
     return;
 
-  msg_id = ntohs (VL_API_CNAT_SNAT_ADDRESSES_DETAILS + cnat_base_msg_id);
+  msg_id = VL_API_CNAT_SNAT_ADDRESSES_DETAILS + cnat_base_msg_id;
 
   pool_foreach (cpe, cpm->snat_policies_pool)
     {
@@ -362,18 +358,14 @@ vl_api_cnat_snat_addresses_dump_t_handler (vl_api_cnat_snat_addresses_dump_t *mp
 
     rmp->_vl_msg_id = msg_id;
     rmp->context = mp->context;
-    rmp->fwd_table_id4 =
-      clib_host_to_net_u32 (fib_table_get_table_id (cpe->fwd_fib_index4, FIB_PROTOCOL_IP4));
-    rmp->fwd_table_id6 =
-      clib_host_to_net_u32 (fib_table_get_table_id (cpe->fwd_fib_index6, FIB_PROTOCOL_IP6));
-    rmp->ret_table_id4 =
-      clib_host_to_net_u32 (fib_table_get_table_id (cpe->ret_fib_index4, FIB_PROTOCOL_IP4));
-    rmp->ret_table_id6 =
-      clib_host_to_net_u32 (fib_table_get_table_id (cpe->ret_fib_index6, FIB_PROTOCOL_IP6));
+    rmp->fwd_table_id4 = fib_table_get_table_id (cpe->fwd_fib_index4, FIB_PROTOCOL_IP4);
+    rmp->fwd_table_id6 = fib_table_get_table_id (cpe->fwd_fib_index6, FIB_PROTOCOL_IP6);
+    rmp->ret_table_id4 = fib_table_get_table_id (cpe->ret_fib_index4, FIB_PROTOCOL_IP4);
+    rmp->ret_table_id6 = fib_table_get_table_id (cpe->ret_fib_index6, FIB_PROTOCOL_IP6);
     ip6_address_encode (&ip_addr_v6 (&cpe->snat_ip6.ce_ip), rmp->snat_ip6);
     ip4_address_encode (&ip_addr_v4 (&cpe->snat_ip4.ce_ip), rmp->snat_ip4);
-    rmp->sw_if_index = clib_host_to_net_u32 (cpe->snat_ip6.ce_sw_if_index);
-    vl_api_send_msg (reg, (u8 *) rmp);
+    rmp->sw_if_index = cpe->snat_ip6.ce_sw_if_index;
+    vl_api_send_msg_end (reg, rmp);
     }
 }
 
@@ -381,7 +373,7 @@ static void
 vl_api_cnat_set_snat_addresses_t_handler (vl_api_cnat_set_snat_addresses_t *mp)
 {
   vl_api_cnat_set_snat_addresses_reply_t *rmp;
-  u32 sw_if_index = clib_net_to_host_u32 (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   ip4_address_t ip4;
   ip6_address_t ip6;
   int rv;
@@ -392,16 +384,16 @@ vl_api_cnat_set_snat_addresses_t_handler (vl_api_cnat_set_snat_addresses_t *mp)
   rv = cnat_set_snat (CNAT_FIB_TABLE, CNAT_FIB_TABLE, &ip4, 32, &ip6, 128, sw_if_index,
 		      CNAT_SNAT_POLICY_FLAG_NONE);
 
-  REPLY_MACRO (VL_API_CNAT_SET_SNAT_ADDRESSES_REPLY);
+  REPLY_MACRO_END (VL_API_CNAT_SET_SNAT_ADDRESSES_REPLY);
 }
 
 static void
 vl_api_cnat_set_snat_addresses_v2_t_handler (vl_api_cnat_set_snat_addresses_v2_t *mp)
 {
   vl_api_cnat_set_snat_addresses_v2_reply_t *rmp;
-  u32 sw_if_index = clib_net_to_host_u32 (mp->sw_if_index);
-  u32 fwd_fib_index = clib_net_to_host_u32 (mp->fwd_fib_index);
-  u32 ret_fib_index = clib_net_to_host_u32 (mp->ret_fib_index);
+  u32 sw_if_index = mp->sw_if_index;
+  u32 fwd_fib_index = mp->fwd_fib_index;
+  u32 ret_fib_index = mp->ret_fib_index;
   ip4_address_t ip4;
   ip6_address_t ip6;
   int rv;
@@ -412,7 +404,7 @@ vl_api_cnat_set_snat_addresses_v2_t_handler (vl_api_cnat_set_snat_addresses_v2_t
   rv = cnat_set_snat (fwd_fib_index, ret_fib_index, &ip4, 32, &ip6, 128, sw_if_index,
 		      (cnat_snat_policy_flags_t) mp->flags);
 
-  REPLY_MACRO (VL_API_CNAT_SET_SNAT_ADDRESSES_V2_REPLY);
+  REPLY_MACRO_END (VL_API_CNAT_SET_SNAT_ADDRESSES_V2_REPLY);
 }
 
 static void
@@ -428,7 +420,7 @@ vl_api_cnat_set_snat_policy_t_handler (vl_api_cnat_set_snat_policy_t *mp)
   else
     rv = cnat_set_snat_policy (cpe, policy);
 
-  REPLY_MACRO (VL_API_CNAT_SET_SNAT_POLICY_REPLY);
+  REPLY_MACRO_END (VL_API_CNAT_SET_SNAT_POLICY_REPLY);
 }
 
 static void
@@ -446,7 +438,7 @@ vl_api_cnat_snat_policy_add_del_exclude_pfx_t_handler (
   else
     rv = cnat_snat_policy_del_pfx (cpe, &pfx, 0 /* is_src */);
 
-  REPLY_MACRO (VL_API_CNAT_SNAT_POLICY_ADD_DEL_EXCLUDE_PFX_REPLY);
+  REPLY_MACRO_END (VL_API_CNAT_SNAT_POLICY_ADD_DEL_EXCLUDE_PFX_REPLY);
 }
 
 static void
@@ -454,10 +446,10 @@ vl_api_cnat_snat_policy_add_del_if_t_handler (
   vl_api_cnat_snat_policy_add_del_if_t *mp)
 {
   vl_api_cnat_snat_policy_add_del_if_reply_t *rmp;
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   cnat_snat_interface_map_type_t table =
     (cnat_snat_interface_map_type_t) mp->table;
@@ -466,7 +458,7 @@ vl_api_cnat_snat_policy_add_del_if_t_handler (
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_CNAT_SNAT_POLICY_ADD_DEL_IF_REPLY);
+  REPLY_MACRO_END (VL_API_CNAT_SNAT_POLICY_ADD_DEL_IF_REPLY);
 }
 
 #include <cnat/cnat.api.c>

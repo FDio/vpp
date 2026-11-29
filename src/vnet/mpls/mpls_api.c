@@ -60,14 +60,13 @@ vl_api_mpls_table_add_del_t_handler (vl_api_mpls_table_add_del_t * mp)
   vnm->api_errno = 0;
 
   if (mp->mt_is_add)
-    mpls_table_create (ntohl (mp->mt_table.mt_table_id),
-		       1, mp->mt_table.mt_name);
+    mpls_table_create (mp->mt_table.mt_table_id, 1, mp->mt_table.mt_name);
   else
-    mpls_table_delete (ntohl (mp->mt_table.mt_table_id), 1);
+    mpls_table_delete (mp->mt_table.mt_table_id, 1);
 
   // NB: Nothing sets rv; none of the above returns an error
 
-  REPLY_MACRO (VL_API_MPLS_TABLE_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_MPLS_TABLE_ADD_DEL_REPLY);
 }
 
 static int
@@ -77,8 +76,7 @@ mpls_ip_bind_unbind_handler (vnet_main_t * vnm,
   u32 mpls_fib_index, ip_fib_index;
   fib_prefix_t pfx;
 
-  mpls_fib_index =
-    fib_table_find (FIB_PROTOCOL_MPLS, ntohl (mp->mb_mpls_table_id));
+  mpls_fib_index = fib_table_find (FIB_PROTOCOL_MPLS, mp->mb_mpls_table_id);
 
   if (~0 == mpls_fib_index)
     {
@@ -87,16 +85,14 @@ mpls_ip_bind_unbind_handler (vnet_main_t * vnm,
 
   ip_prefix_decode (&mp->mb_prefix, &pfx);
 
-  ip_fib_index = fib_table_find (pfx.fp_proto, ntohl (mp->mb_ip_table_id));
+  ip_fib_index = fib_table_find (pfx.fp_proto, mp->mb_ip_table_id);
   if (~0 == ip_fib_index)
     return VNET_API_ERROR_NO_SUCH_FIB;
 
   if (mp->mb_is_bind)
-    fib_table_entry_local_label_add (ip_fib_index, &pfx,
-				     ntohl (mp->mb_label));
+    fib_table_entry_local_label_add (ip_fib_index, &pfx, mp->mb_label);
   else
-    fib_table_entry_local_label_remove (ip_fib_index, &pfx,
-					ntohl (mp->mb_label));
+    fib_table_entry_local_label_remove (ip_fib_index, &pfx, mp->mb_label);
 
   return (0);
 }
@@ -114,7 +110,7 @@ vl_api_mpls_ip_bind_unbind_t_handler (vl_api_mpls_ip_bind_unbind_t * mp)
   rv = mpls_ip_bind_unbind_handler (vnm, mp);
   rv = (rv == 0) ? vnm->api_errno : rv;
 
-  REPLY_MACRO (VL_API_MPLS_IP_BIND_UNBIND_REPLY);
+  REPLY_MACRO_END (VL_API_MPLS_IP_BIND_UNBIND_REPLY);
 }
 
 static int
@@ -131,7 +127,7 @@ mpls_route_add_del_t_handler (vnet_main_t * vnm,
     .fp_len = 21,
     .fp_proto = FIB_PROTOCOL_MPLS,
     .fp_eos = mp->mr_route.mr_eos,
-    .fp_label = ntohl (mp->mr_route.mr_label),
+    .fp_label = mp->mr_route.mr_label,
   };
   if (pfx.fp_eos)
     {
@@ -142,8 +138,7 @@ mpls_route_add_del_t_handler (vnet_main_t * vnm,
       pfx.fp_payload_proto = DPO_PROTO_MPLS;
     }
 
-  rv = fib_api_table_id_decode (FIB_PROTOCOL_MPLS,
-				ntohl (mp->mr_route.mr_table_id), &fib_index);
+  rv = fib_api_table_id_decode (FIB_PROTOCOL_MPLS, mp->mr_route.mr_table_id, &fib_index);
   if (0 != rv)
     goto out;
 
@@ -188,10 +183,7 @@ vl_api_mpls_route_add_del_t_handler (vl_api_mpls_route_add_del_t * mp)
 
   rv = mpls_route_add_del_t_handler (vnm, mp, &stats_index);
 
-  REPLY_MACRO2 (VL_API_MPLS_ROUTE_ADD_DEL_REPLY,
-  ({
-    rmp->stats_index = htonl (stats_index);
-  }));
+  REPLY_MACRO2_END (VL_API_MPLS_ROUTE_ADD_DEL_REPLY, ({ rmp->stats_index = stats_index; }));
 }
 
 void
@@ -233,7 +225,7 @@ vl_api_mpls_tunnel_add_del_t_handler (vl_api_mpls_tunnel_add_del_t * mp)
       if (0 != rv)
 	goto out;
     }
-  tunnel_sw_if_index = ntohl (mp->mt_tunnel.mt_sw_if_index);
+  tunnel_sw_if_index = mp->mt_tunnel.mt_sw_if_index;
 
   if (mp->mt_is_add)
     {
@@ -249,18 +241,17 @@ vl_api_mpls_tunnel_add_del_t_handler (vl_api_mpls_tunnel_add_del_t * mp)
   else
     {
       tunnel_index = vnet_mpls_tunnel_get_index (tunnel_sw_if_index);
-      tunnel_sw_if_index = ntohl (mp->mt_tunnel.mt_sw_if_index);
+      tunnel_sw_if_index = mp->mt_tunnel.mt_sw_if_index;
       if (!vnet_mpls_tunnel_path_remove (tunnel_sw_if_index, rpaths))
 	vnet_mpls_tunnel_del (tunnel_sw_if_index);
     }
 
 out:
   vec_free (rpaths);
-  REPLY_MACRO2(VL_API_MPLS_TUNNEL_ADD_DEL_REPLY,
-  ({
-    rmp->sw_if_index = ntohl(tunnel_sw_if_index);
-    rmp->tunnel_index = ntohl(tunnel_index);
-  }));
+  REPLY_MACRO2_END (VL_API_MPLS_TUNNEL_ADD_DEL_REPLY, ({
+		      rmp->sw_if_index = tunnel_sw_if_index;
+		      rmp->tunnel_index = tunnel_index;
+		    }));
 }
 
 static void
@@ -270,13 +261,12 @@ static void
   vl_api_sw_interface_set_mpls_enable_reply_t *rmp;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  rv = mpls_sw_interface_enable_disable (&mpls_main, ntohl (mp->sw_if_index),
-					 mp->enable);
+  rv = mpls_sw_interface_enable_disable (&mpls_main, mp->sw_if_index, mp->enable);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_SW_INTERFACE_SET_MPLS_ENABLE_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_SET_MPLS_ENABLE_REPLY);
 }
 
 typedef struct mpls_tunnel_send_walk_ctx_t_
@@ -311,12 +301,12 @@ send_mpls_tunnel_entry (u32 mti, void *arg)
   mp = vl_msg_api_alloc (sizeof (*mp) + n * sizeof (vl_api_fib_path_t));
   clib_memset (mp, 0, sizeof (*mp) + n * sizeof (vl_api_fib_path_t));
 
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_MPLS_TUNNEL_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_MPLS_TUNNEL_DETAILS;
   mp->context = ctx->context;
 
   mp->mt_tunnel.mt_n_paths = n;
-  mp->mt_tunnel.mt_sw_if_index = ntohl (mt->mt_sw_if_index);
-  mp->mt_tunnel.mt_tunnel_index = ntohl (mti);
+  mp->mt_tunnel.mt_sw_if_index = mt->mt_sw_if_index;
+  mp->mt_tunnel.mt_tunnel_index = mti;
   mp->mt_tunnel.mt_l2_only = ! !(MPLS_TUNNEL_FLAG_L2 & mt->mt_flags);
   mp->mt_tunnel.mt_is_multicast = ! !(MPLS_TUNNEL_FLAG_MCAST & mt->mt_flags);
   memcpy (mp->mt_tunnel.mt_tag, mt->mt_tag, sizeof (mp->mt_tunnel.mt_tag));
@@ -331,7 +321,7 @@ send_mpls_tunnel_entry (u32 mti, void *arg)
     fp++;
   }
 
-  vl_api_send_msg (ctx->reg, (u8 *) mp);
+  vl_api_send_msg_end (ctx->reg, mp);
 
   vec_free (path_ctx.rpaths);
 }
@@ -347,7 +337,7 @@ vl_api_mpls_tunnel_dump_t_handler (vl_api_mpls_tunnel_dump_t * mp)
 
   mpls_tunnel_send_walk_ctx_t ctx = {
     .reg = reg,
-    .sw_if_index = ntohl (mp->sw_if_index),
+    .sw_if_index = mp->sw_if_index,
     .context = mp->context,
   };
   mpls_tunnel_walk (send_mpls_tunnel_entry, &ctx);
@@ -362,15 +352,15 @@ send_mpls_table_details (vpe_api_main_t * am,
 
   mp = vl_msg_api_alloc (sizeof (*mp));
   memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_MPLS_TABLE_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_MPLS_TABLE_DETAILS;
   mp->context = context;
 
-  mp->mt_table.mt_table_id = htonl (table->ft_table_id);
+  mp->mt_table.mt_table_id = table->ft_table_id;
   memcpy (mp->mt_table.mt_name,
 	  table->ft_desc,
 	  clib_min (vec_len (table->ft_desc), sizeof (mp->mt_table.mt_name)));
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -398,11 +388,11 @@ send_mpls_interface_details (vpe_api_main_t *am, vl_api_registration_t *reg,
   vl_api_mpls_interface_details_t *mp;
 
   mp = vl_msg_api_alloc_zero (sizeof (*mp));
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_MPLS_INTERFACE_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_MPLS_INTERFACE_DETAILS;
   mp->context = context;
 
-  mp->sw_if_index = htonl (sw_if_index);
-  vl_api_send_msg (reg, (u8 *) mp);
+  mp->sw_if_index = sw_if_index;
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -417,7 +407,7 @@ vl_api_mpls_interface_dump_t_handler (vl_api_mpls_interface_dump_t *mp)
   reg = vl_api_client_index_to_registration (mp->client_index);
   if (!reg)
     return;
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
 
   if (sw_if_index == ~0)
     {
@@ -458,15 +448,14 @@ send_mpls_route_details (vpe_api_main_t * am,
   if (!mp)
     return;
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_MPLS_ROUTE_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_MPLS_ROUTE_DETAILS;
   mp->context = context;
 
   mp->mr_route.mr_table_id =
-    htonl (fib_table_get_table_id
-	   (fib_entry_get_fib_index (fib_entry_index), pfx->fp_proto));
+    fib_table_get_table_id (fib_entry_get_fib_index (fib_entry_index), pfx->fp_proto);
   mp->mr_route.mr_eos = pfx->fp_eos;
   mp->mr_route.mr_eos_proto = pfx->fp_payload_proto;
-  mp->mr_route.mr_label = htonl (pfx->fp_label);
+  mp->mr_route.mr_label = pfx->fp_label;
 
   mp->mr_route.mr_n_paths = path_count;
   fp = mp->mr_route.mr_paths;
@@ -477,7 +466,7 @@ send_mpls_route_details (vpe_api_main_t * am,
   }
 
   vec_free (rpaths);
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 typedef struct vl_api_mpls_route_dump_table_walk_ctx_t_
@@ -510,8 +499,7 @@ vl_api_mpls_route_dump_t_handler (vl_api_mpls_route_dump_t * mp)
   if (!reg)
     return;
 
-  fib_index = fib_table_find (FIB_PROTOCOL_MPLS,
-			      ntohl (mp->table.mt_table_id));
+  fib_index = fib_table_find (FIB_PROTOCOL_MPLS, mp->table.mt_table_id);
 
   if (INDEX_INVALID != fib_index)
     {

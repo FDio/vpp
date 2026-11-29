@@ -31,21 +31,18 @@ vl_api_pg_create_interface_t_handler (vl_api_pg_create_interface_t * mp)
   args.gso_size = 0;
   args.hw_addr_set = 0;
   args.flags = 0;
-  args.if_id = ntohl (mp->interface_id);
+  args.if_id = mp->interface_id;
 
   if (mp->gso_enabled)
     {
       args.flags = PG_INTERFACE_FLAG_GSO;
-      args.gso_size = ntohl (mp->gso_size);
+      args.gso_size = mp->gso_size;
     }
 
   pg_if_id = pg_interface_add_or_get (pg, &args);
   pg_interface_t *pi = pool_elt_at_index (pg->interfaces, pg_if_id);
 
-  REPLY_MACRO2(VL_API_PG_CREATE_INTERFACE_REPLY,
-  ({
-    rmp->sw_if_index = ntohl(pi->sw_if_index);
-  }));
+  REPLY_MACRO2_END (VL_API_PG_CREATE_INTERFACE_REPLY, ({ rmp->sw_if_index = pi->sw_if_index; }));
 }
 
 static void
@@ -63,19 +60,18 @@ vl_api_pg_create_interface_v2_t_handler (vl_api_pg_create_interface_v2_t *mp)
   args.gso_size = 0;
   args.hw_addr_set = 0;
   args.flags = 0;
-  args.if_id = ntohl (mp->interface_id);
+  args.if_id = mp->interface_id;
 
   if (mp->gso_enabled)
     {
       args.flags = PG_INTERFACE_FLAG_GSO;
-      args.gso_size = ntohl (mp->gso_size);
+      args.gso_size = mp->gso_size;
     }
 
   pg_if_id = pg_interface_add_or_get (pg, &args);
   pg_interface_t *pi = pool_elt_at_index (pg->interfaces, pg_if_id);
 
-  REPLY_MACRO2 (VL_API_PG_CREATE_INTERFACE_V2_REPLY,
-		({ rmp->sw_if_index = ntohl (pi->sw_if_index); }));
+  REPLY_MACRO2_END (VL_API_PG_CREATE_INTERFACE_V2_REPLY, ({ rmp->sw_if_index = pi->sw_if_index; }));
 }
 
 static void
@@ -116,14 +112,14 @@ vl_api_pg_delete_interface_t_handler (vl_api_pg_delete_interface_t *mp)
   u32 sw_if_index = ~0;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
 
   rv = pg_interface_delete (sw_if_index);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_PG_DELETE_INTERFACE_REPLY);
+  REPLY_MACRO_END (VL_API_PG_DELETE_INTERFACE_REPLY);
 }
 
 static void
@@ -135,9 +131,9 @@ static void
   vnet_main_t *vnm = vnet_get_main ();
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
 
   vnet_hw_interface_t *hw =
     vnet_get_sup_hw_interface_api_visible_or_null (vnm, sw_if_index);
@@ -158,7 +154,7 @@ static void
     }
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_PG_INTERFACE_ENABLE_DISABLE_COALESCE_REPLY);
+  REPLY_MACRO_END (VL_API_PG_INTERFACE_ENABLE_DISABLE_COALESCE_REPLY);
 }
 
 static void
@@ -172,7 +168,7 @@ vl_api_pg_capture_t_handler (vl_api_pg_capture_t * mp)
   vnet_interface_main_t *im = &vnm->interface_main;
   vnet_hw_interface_t *hi = 0;
 
-  u8 *intf_name = format (0, "pg%d", ntohl (mp->interface_id), 0);
+  u8 *intf_name = format (0, "pg%d", mp->interface_id, 0);
   vec_terminate_c_string (intf_name);
   u32 hw_if_index = ~0;
   uword *p = hash_get_mem (im->hw_interface_by_name, intf_name);
@@ -191,7 +187,7 @@ vl_api_pg_capture_t_handler (vl_api_pg_capture_t * mp)
       a->dev_instance = hi->dev_instance;
       a->is_enabled = mp->is_enabled;
       a->pcap_file_name = pcap_file_name;
-      a->count = ntohl (mp->count);
+      a->count = mp->count;
 
       clib_error_t *e = pg_capture (a);
       if (e)
@@ -202,7 +198,7 @@ vl_api_pg_capture_t_handler (vl_api_pg_capture_t * mp)
 
       vec_free (pcap_file_name);
     }
-  REPLY_MACRO (VL_API_PG_CAPTURE_REPLY);
+  REPLY_MACRO_END (VL_API_PG_CAPTURE_REPLY);
 }
 
 static void
@@ -227,7 +223,7 @@ vl_api_pg_enable_disable_t_handler (vl_api_pg_enable_disable_t * mp)
 
   pg_enable_disable (stream_index, is_enable);
 
-  REPLY_MACRO (VL_API_PG_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_PG_ENABLE_DISABLE_REPLY);
 }
 
 #include <vnet/pg/pg.api.c>

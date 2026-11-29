@@ -142,18 +142,15 @@ vl_api_sr_mobile_localsid_add_del_t_handler (
       switch (kind_fn)
 	{
 	case SRV6_MOBILE_LOCALSID_END_M_GTP4_E:
-	  alloc_param_srv6_end_m_gtp4_e (&ls_plugin_mem, &mp->v4src_addr,
-					 ntohl (mp->v4src_position),
-					 ntohl (mp->fib_table));
+	  alloc_param_srv6_end_m_gtp4_e (&ls_plugin_mem, &mp->v4src_addr, mp->v4src_position,
+					 mp->fib_table);
 	  break;
 	case SRV6_MOBILE_LOCALSID_END_M_GTP6_E:
-	  alloc_param_srv6_end_m_gtp6_e (&ls_plugin_mem,
-					 ntohl (mp->fib_table));
+	  alloc_param_srv6_end_m_gtp6_e (&ls_plugin_mem, mp->fib_table);
 	  break;
 	case SRV6_MOBILE_LOCALSID_END_M_GTP6_D:
-	  alloc_param_srv6_end_m_gtp6_d (
-	    &ls_plugin_mem, &mp->sr_prefix.address, mp->sr_prefix.len,
-	    (u8) ntohl (mp->nhtype), mp->drop_in, ntohl (mp->fib_table));
+	  alloc_param_srv6_end_m_gtp6_d (&ls_plugin_mem, &mp->sr_prefix.address, mp->sr_prefix.len,
+					 (u8) ntohl (mp->nhtype), mp->drop_in, mp->fib_table);
 	  break;
 	case SRV6_MOBILE_LOCALSID_END_M_GTP6_D_DI:
 	  alloc_param_srv6_end_m_gtp6_di (
@@ -163,9 +160,8 @@ vl_api_sr_mobile_localsid_add_del_t_handler (
 	case SRV6_MOBILE_LOCALSID_END_M_GTP6_D_DT4:
 	case SRV6_MOBILE_LOCALSID_END_M_GTP6_D_DT6:
 	case SRV6_MOBILE_LOCALSID_END_M_GTP6_D_DT46:
-	  alloc_param_srv6_end_m_gtp6_dt (
-	    &ls_plugin_mem, ntohl (mp->fib_table), ntohl (mp->local_fib_table),
-	    dt_type);
+	  alloc_param_srv6_end_m_gtp6_dt (&ls_plugin_mem, mp->fib_table, mp->local_fib_table,
+					  dt_type);
 	  break;
 	case SRV6_MOBILE_LOCALSID_UNKNOWN_FUNCTION:
 	default:
@@ -187,12 +183,12 @@ vl_api_sr_mobile_localsid_add_del_t_handler (
 			0, // ignore end_psp
 			behavior,
 			0, // ignore sw_if_index
-			ntohl (mp->fib_table),
+			mp->fib_table,
 			NULL, // ignore nh_addr
 			0,    // ignore usid_len
 			ls_plugin_mem);
 
-  REPLY_MACRO (VL_API_SR_MOBILE_LOCALSID_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_SR_MOBILE_LOCALSID_ADD_DEL_REPLY);
 }
 
 static void
@@ -257,21 +253,19 @@ vl_api_sr_mobile_policy_add_t_handler (vl_api_sr_mobile_policy_add_t *mp)
       switch (kind_fn)
 	{
 	case SRV6_MOBILE_POLICY_T_M_GTP4_D:
-	  alloc_param_srv6_t_m_gtp4_d (
-	    &ls_plugin_mem, &mp->v6src_prefix.address, mp->v6src_prefix.len,
-	    &mp->sr_prefix.address, mp->sr_prefix.len, ntohl (mp->fib_table),
-	    mp->nhtype, mp->drop_in);
+	  alloc_param_srv6_t_m_gtp4_d (&ls_plugin_mem, &mp->v6src_prefix.address,
+				       mp->v6src_prefix.len, &mp->sr_prefix.address,
+				       mp->sr_prefix.len, mp->fib_table, mp->nhtype, mp->drop_in);
 	  break;
 	case SRV6_MOBILE_POLICY_END_M_GTP6_D:
-	  alloc_param_srv6_end_m_gtp6_d (
-	    &ls_plugin_mem, &mp->sr_prefix.address, mp->sr_prefix.len,
-	    mp->nhtype, mp->drop_in, ntohl (mp->fib_table));
+	  alloc_param_srv6_end_m_gtp6_d (&ls_plugin_mem, &mp->sr_prefix.address, mp->sr_prefix.len,
+					 mp->nhtype, mp->drop_in, mp->fib_table);
 	  break;
 	case SRV6_MOBILE_POLICY_T_M_GTP4_DT4:
 	case SRV6_MOBILE_POLICY_T_M_GTP4_DT6:
 	case SRV6_MOBILE_POLICY_T_M_GTP4_DT46:
-	  alloc_param_srv6_t_m_gtp4_dt (&ls_plugin_mem, ntohl (mp->fib_table),
-					ntohl (mp->local_fib_table), dt_type);
+	  alloc_param_srv6_t_m_gtp4_dt (&ls_plugin_mem, mp->fib_table, mp->local_fib_table,
+					dt_type);
 	  break;
 	case SRV6_MOBILE_POLICY_UNKNOWN_FUNCTION:
 	default:
@@ -302,7 +296,7 @@ vl_api_sr_mobile_policy_add_t_handler (vl_api_sr_mobile_policy_add_t *mp)
 		      1,		      // ignore is_encap,
 		      behavior, ls_plugin_mem);
   vec_free (segments);
-  REPLY_MACRO (VL_API_SR_MOBILE_POLICY_ADD_REPLY);
+  REPLY_MACRO_END (VL_API_SR_MOBILE_POLICY_ADD_REPLY);
 }
 
 #include <srv6-mobile/sr_mobile.api.c>

@@ -41,7 +41,7 @@ static void vl_api_vxlan_gpe_ioam_enable_t_handler
       rv = clib_error_get_code (error);
     }
 
-  REPLY_MACRO (VL_API_VXLAN_GPE_IOAM_ENABLE_REPLY);
+  REPLY_MACRO_END (VL_API_VXLAN_GPE_IOAM_ENABLE_REPLY);
 }
 
 static void vl_api_vxlan_gpe_ioam_disable_t_handler
@@ -60,7 +60,7 @@ static void vl_api_vxlan_gpe_ioam_disable_t_handler
       rv = clib_error_get_code (error);
     }
 
-  REPLY_MACRO (VL_API_VXLAN_GPE_IOAM_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_VXLAN_GPE_IOAM_DISABLE_REPLY);
 }
 
 static void vl_api_vxlan_gpe_ioam_vni_enable_t_handler
@@ -82,7 +82,7 @@ static void vl_api_vxlan_gpe_ioam_vni_enable_t_handler
     {
       clib_memcpy (&key4.local, &mp->local.un.ip4, sizeof (key4.local));
       clib_memcpy (&key4.remote, &mp->remote.un.ip4, sizeof (key4.remote));
-      vni = clib_net_to_host_u32 (mp->vni);
+      vni = mp->vni;
       key4.vni = clib_host_to_net_u32 (vni << 8);
       key4.port = clib_host_to_net_u16 (UDP_DST_PORT_VXLAN_GPE);
 
@@ -109,7 +109,7 @@ static void vl_api_vxlan_gpe_ioam_vni_enable_t_handler
       rv = clib_error_get_code (error);
     }
 
-  REPLY_MACRO (VL_API_VXLAN_GPE_IOAM_VNI_ENABLE_REPLY);
+  REPLY_MACRO_END (VL_API_VXLAN_GPE_IOAM_VNI_ENABLE_REPLY);
 }
 
 
@@ -132,7 +132,7 @@ static void vl_api_vxlan_gpe_ioam_vni_disable_t_handler
     {
       clib_memcpy (&key4.local, &mp->local, sizeof (key4.local));
       clib_memcpy (&key4.remote, &mp->remote, sizeof (key4.remote));
-      vni = clib_net_to_host_u32 (mp->vni);
+      vni = mp->vni;
       key4.vni = clib_host_to_net_u32 (vni << 8);
       key4.port = clib_host_to_net_u16 (UDP_DST_PORT_VXLAN_GPE);
 
@@ -157,8 +157,7 @@ static void vl_api_vxlan_gpe_ioam_vni_disable_t_handler
       rv = clib_error_get_code (error);
     }
 
-
-  REPLY_MACRO (VL_API_VXLAN_GPE_IOAM_VNI_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_VXLAN_GPE_IOAM_VNI_DISABLE_REPLY);
 }
 
 static void vl_api_vxlan_gpe_ioam_transit_enable_t_handler
@@ -171,12 +170,10 @@ static void vl_api_vxlan_gpe_ioam_transit_enable_t_handler
 
   ip_address_decode (&mp->dst_addr, &dst_addr);
   bool is_ip6 = clib_net_to_host_u32 (mp->dst_addr.af) == ADDRESS_IP6;
-  rv = vxlan_gpe_enable_disable_ioam_for_dest (sm->vlib_main,
-					       dst_addr,
-					       ntohl (mp->outer_fib_index),
-					       is_ip6, 1 /* is_add */ );
+  rv = vxlan_gpe_enable_disable_ioam_for_dest (sm->vlib_main, dst_addr, mp->outer_fib_index, is_ip6,
+					       1 /* is_add */);
 
-  REPLY_MACRO (VL_API_VXLAN_GPE_IOAM_TRANSIT_ENABLE_REPLY);
+  REPLY_MACRO_END (VL_API_VXLAN_GPE_IOAM_TRANSIT_ENABLE_REPLY);
 }
 
 static void vl_api_vxlan_gpe_ioam_transit_disable_t_handler
@@ -189,10 +186,8 @@ static void vl_api_vxlan_gpe_ioam_transit_disable_t_handler
 
   ip_address_decode (&mp->dst_addr, &dst_addr);
   bool is_ip6 = clib_net_to_host_u32 (mp->dst_addr.af) == ADDRESS_IP6;
-  rv = vxlan_gpe_ioam_disable_for_dest (sm->vlib_main,
-					dst_addr,
-					ntohl (mp->outer_fib_index), is_ip6);
-  REPLY_MACRO (VL_API_VXLAN_GPE_IOAM_TRANSIT_DISABLE_REPLY);
+  rv = vxlan_gpe_ioam_disable_for_dest (sm->vlib_main, dst_addr, mp->outer_fib_index, is_ip6);
+  REPLY_MACRO_END (VL_API_VXLAN_GPE_IOAM_TRANSIT_DISABLE_REPLY);
 }
 
 #include <ioam/lib-vxlan-gpe/ioam_vxlan_gpe.api.c>

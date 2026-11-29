@@ -30,7 +30,7 @@ vl_api_det44_add_del_map_t_handler (vl_api_det44_add_del_map_t * mp)
   clib_memcpy (&out_addr, mp->out_addr, 4);
   rv = snat_det_add_map (&in_addr, mp->in_plen, &out_addr,
 			 mp->out_plen, mp->is_add);
-  REPLY_MACRO (VL_API_DET44_ADD_DEL_MAP_REPLY);
+  REPLY_MACRO_END (VL_API_DET44_ADD_DEL_MAP_REPLY);
 }
 
 static void
@@ -56,12 +56,11 @@ vl_api_det44_forward_t_handler (vl_api_det44_forward_t * mp)
   hi_port = lo_port + m->ports_per_host - 1;
 
 send_reply:
-  REPLY_MACRO2 (VL_API_DET44_FORWARD_REPLY,
-  ({
-    rmp->out_port_lo = ntohs (lo_port);
-    rmp->out_port_hi = ntohs (hi_port);
-    clib_memcpy (rmp->out_addr, &out_addr, 4);
-  }))
+  REPLY_MACRO2_END (VL_API_DET44_FORWARD_REPLY, ({
+		      rmp->out_port_lo = lo_port;
+		      rmp->out_port_hi = hi_port;
+		      clib_memcpy (rmp->out_addr, &out_addr, 4);
+		    }))
 }
 
 static void
@@ -82,13 +81,10 @@ vl_api_det44_reverse_t_handler (vl_api_det44_reverse_t * mp)
       goto send_reply;
     }
 
-  snat_det_reverse (m, &out_addr, htons (mp->out_port), &in_addr);
+  snat_det_reverse (m, &out_addr, mp->out_port, &in_addr);
 
 send_reply:
-  REPLY_MACRO2 (VL_API_DET44_REVERSE_REPLY,
-  ({
-    clib_memcpy (rmp->in_addr, &in_addr, 4);
-  }))
+  REPLY_MACRO2_END (VL_API_DET44_REVERSE_REPLY, ({ clib_memcpy (rmp->in_addr, &in_addr, 4); }))
 }
 
 static void
@@ -100,17 +96,17 @@ sent_det44_map_details (snat_det_map_t * m, vl_api_registration_t * reg,
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (VL_API_DET44_MAP_DETAILS + dm->msg_id_base);
+  rmp->_vl_msg_id = VL_API_DET44_MAP_DETAILS + dm->msg_id_base;
   clib_memcpy (rmp->in_addr, &m->in_addr, 4);
   rmp->in_plen = m->in_plen;
   clib_memcpy (rmp->out_addr, &m->out_addr, 4);
   rmp->out_plen = m->out_plen;
-  rmp->sharing_ratio = htonl (m->sharing_ratio);
-  rmp->ports_per_host = htons (m->ports_per_host);
-  rmp->ses_num = htonl (m->ses_num);
+  rmp->sharing_ratio = m->sharing_ratio;
+  rmp->ports_per_host = m->ports_per_host;
+  rmp->ses_num = m->ses_num;
   rmp->context = context;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -149,10 +145,10 @@ vl_api_det44_close_session_out_t_handler (vl_api_det44_close_session_out_t
       rv = VNET_API_ERROR_NO_SUCH_ENTRY;
       goto send_reply;
     }
-  snat_det_reverse (m, &ext_addr, ntohs (mp->out_port), &in_addr);
+  snat_det_reverse (m, &ext_addr, mp->out_port, &in_addr);
   key.ext_host_addr = ext_addr;
-  key.ext_host_port = mp->ext_port;
-  key.out_port = mp->out_port;
+  key.ext_host_port = htons (mp->ext_port);
+  key.out_port = htons (mp->out_port);
   ses = snat_det_get_ses_by_out (m, &in_addr, key.as_u64);
   if (!ses)
     {
@@ -162,7 +158,7 @@ vl_api_det44_close_session_out_t_handler (vl_api_det44_close_session_out_t
   snat_det_ses_close (m, ses);
 
 send_reply:
-  REPLY_MACRO (VL_API_DET44_CLOSE_SESSION_OUT_REPLY);
+  REPLY_MACRO_END (VL_API_DET44_CLOSE_SESSION_OUT_REPLY);
 }
 
 static void
@@ -186,8 +182,8 @@ vl_api_det44_close_session_in_t_handler (vl_api_det44_close_session_in_t * mp)
       goto send_reply;
     }
   key.ext_host_addr = ext_addr;
-  key.ext_host_port = mp->ext_port;
-  ses = snat_det_find_ses_by_in (m, &in_addr, mp->in_port, key);
+  key.ext_host_port = htons (mp->ext_port);
+  ses = snat_det_find_ses_by_in (m, &in_addr, htons (mp->in_port), key);
   if (!ses)
     {
       rv = VNET_API_ERROR_NO_SUCH_ENTRY;
@@ -196,7 +192,7 @@ vl_api_det44_close_session_in_t_handler (vl_api_det44_close_session_in_t * mp)
   snat_det_ses_close (m, ses);
 
 send_reply:
-  REPLY_MACRO (VL_API_DET44_CLOSE_SESSION_OUT_REPLY);
+  REPLY_MACRO_END (VL_API_DET44_CLOSE_SESSION_OUT_REPLY);
 }
 
 static void
@@ -208,16 +204,16 @@ send_det44_session_details (snat_det_session_t * s,
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (VL_API_DET44_SESSION_DETAILS + dm->msg_id_base);
-  rmp->in_port = s->in_port;
+  rmp->_vl_msg_id = VL_API_DET44_SESSION_DETAILS + dm->msg_id_base;
+  rmp->in_port = ntohs (s->in_port);
   clib_memcpy (rmp->ext_addr, &s->out.ext_host_addr, 4);
-  rmp->ext_port = s->out.ext_host_port;
-  rmp->out_port = s->out.out_port;
+  rmp->ext_port = ntohs (s->out.ext_host_port);
+  rmp->out_port = ntohs (s->out.out_port);
   rmp->state = s->state;
-  rmp->expire = ntohl (s->expire);
+  rmp->expire = s->expire;
   rmp->context = context;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -258,15 +254,15 @@ static void
   int rv = 0;
   if (mp->enable)
     {
-      c.outside_vrf_id = ntohl (mp->outside_vrf);
-      c.inside_vrf_id = ntohl (mp->inside_vrf);
+      c.outside_vrf_id = mp->outside_vrf;
+      c.inside_vrf_id = mp->inside_vrf;
       rv = det44_plugin_enable (c);
     }
   else
     {
       rv = det44_plugin_disable ();
     }
-  REPLY_MACRO (VL_API_DET44_PLUGIN_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_DET44_PLUGIN_ENABLE_DISABLE_REPLY);
 }
 
 static void
@@ -275,12 +271,12 @@ static void
 {
   det44_main_t *dm = &det44_main;
   vl_api_det44_interface_add_del_feature_reply_t *rmp;
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   int rv = 0;
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
   rv = det44_interface_add_del (sw_if_index, mp->is_inside, !mp->is_add);
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_DET44_INTERFACE_ADD_DEL_FEATURE_REPLY);
+  REPLY_MACRO_END (VL_API_DET44_INTERFACE_ADD_DEL_FEATURE_REPLY);
 }
 
 static void
@@ -292,12 +288,12 @@ det44_send_interface_details (det44_interface_t * i,
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (VL_API_DET44_INTERFACE_DETAILS + dm->msg_id_base);
-  rmp->sw_if_index = ntohl (i->sw_if_index);
+  rmp->_vl_msg_id = VL_API_DET44_INTERFACE_DETAILS + dm->msg_id_base;
+  rmp->sw_if_index = i->sw_if_index;
   rmp->is_outside = det44_interface_is_outside (i);
   rmp->is_inside = det44_interface_is_inside (i);
   rmp->context = context;
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -324,12 +320,12 @@ vl_api_det44_set_timeouts_t_handler (vl_api_det44_set_timeouts_t * mp)
   vl_api_det44_set_timeouts_reply_t *rmp;
   nat_timeouts_t timeouts;
   int rv = 0;
-  timeouts.udp = ntohl (mp->udp);
-  timeouts.tcp.established = ntohl (mp->tcp_established);
-  timeouts.tcp.transitory = ntohl (mp->tcp_transitory);
-  timeouts.icmp = ntohl (mp->icmp);
+  timeouts.udp = mp->udp;
+  timeouts.tcp.established = mp->tcp_established;
+  timeouts.tcp.transitory = mp->tcp_transitory;
+  timeouts.icmp = mp->icmp;
   rv = det44_set_timeouts (&timeouts);
-  REPLY_MACRO (VL_API_DET44_SET_TIMEOUTS_REPLY);
+  REPLY_MACRO_END (VL_API_DET44_SET_TIMEOUTS_REPLY);
 }
 
 static void
@@ -340,13 +336,12 @@ vl_api_det44_get_timeouts_t_handler (vl_api_det44_get_timeouts_t * mp)
   nat_timeouts_t timeouts;
   int rv = 0;
   timeouts = det44_get_timeouts ();
-  REPLY_MACRO2 (VL_API_DET44_GET_TIMEOUTS_REPLY,
-  ({
-    rmp->udp = htonl (timeouts.udp);
-    rmp->tcp_established = htonl (timeouts.tcp.established);
-    rmp->tcp_transitory = htonl (timeouts.tcp.transitory);
-    rmp->icmp = htonl (timeouts.icmp);
-  }))
+  REPLY_MACRO2_END (VL_API_DET44_GET_TIMEOUTS_REPLY, ({
+		      rmp->udp = timeouts.udp;
+		      rmp->tcp_established = timeouts.tcp.established;
+		      rmp->tcp_transitory = timeouts.tcp.transitory;
+		      rmp->icmp = timeouts.icmp;
+		    }))
 }
 
 /*
@@ -365,7 +360,7 @@ vl_api_nat_det_add_del_map_t_handler (vl_api_nat_det_add_del_map_t * mp)
   clib_memcpy (&out_addr, mp->out_addr, 4);
   rv = snat_det_add_map (&in_addr, mp->in_plen, &out_addr,
 			 mp->out_plen, mp->is_add);
-  REPLY_MACRO (VL_API_NAT_DET_ADD_DEL_MAP_REPLY);
+  REPLY_MACRO_END (VL_API_NAT_DET_ADD_DEL_MAP_REPLY);
 }
 
 static void
@@ -391,12 +386,11 @@ vl_api_nat_det_forward_t_handler (vl_api_nat_det_forward_t * mp)
   hi_port = lo_port + m->ports_per_host - 1;
 
 send_reply:
-  REPLY_MACRO2 (VL_API_NAT_DET_FORWARD_REPLY,
-  ({
-    rmp->out_port_lo = ntohs (lo_port);
-    rmp->out_port_hi = ntohs (hi_port);
-    clib_memcpy (rmp->out_addr, &out_addr, 4);
-  }))
+  REPLY_MACRO2_END (VL_API_NAT_DET_FORWARD_REPLY, ({
+		      rmp->out_port_lo = lo_port;
+		      rmp->out_port_hi = hi_port;
+		      clib_memcpy (rmp->out_addr, &out_addr, 4);
+		    }))
 }
 
 static void
@@ -417,13 +411,10 @@ vl_api_nat_det_reverse_t_handler (vl_api_nat_det_reverse_t * mp)
       goto send_reply;
     }
 
-  snat_det_reverse (m, &out_addr, htons (mp->out_port), &in_addr);
+  snat_det_reverse (m, &out_addr, mp->out_port, &in_addr);
 
 send_reply:
-  REPLY_MACRO2 (VL_API_NAT_DET_REVERSE_REPLY,
-  ({
-    clib_memcpy (rmp->in_addr, &in_addr, 4);
-  }))
+  REPLY_MACRO2_END (VL_API_NAT_DET_REVERSE_REPLY, ({ clib_memcpy (rmp->in_addr, &in_addr, 4); }))
 }
 
 static void
@@ -435,17 +426,17 @@ sent_nat_det_map_details (snat_det_map_t * m, vl_api_registration_t * reg,
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (VL_API_NAT_DET_MAP_DETAILS + dm->msg_id_base);
+  rmp->_vl_msg_id = VL_API_NAT_DET_MAP_DETAILS + dm->msg_id_base;
   clib_memcpy (rmp->in_addr, &m->in_addr, 4);
   rmp->in_plen = m->in_plen;
   clib_memcpy (rmp->out_addr, &m->out_addr, 4);
   rmp->out_plen = m->out_plen;
-  rmp->sharing_ratio = htonl (m->sharing_ratio);
-  rmp->ports_per_host = htons (m->ports_per_host);
-  rmp->ses_num = htonl (m->ses_num);
+  rmp->sharing_ratio = m->sharing_ratio;
+  rmp->ports_per_host = m->ports_per_host;
+  rmp->ses_num = m->ses_num;
   rmp->context = context;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -484,10 +475,10 @@ vl_api_nat_det_close_session_out_t_handler (vl_api_nat_det_close_session_out_t
       rv = VNET_API_ERROR_NO_SUCH_ENTRY;
       goto send_reply;
     }
-  snat_det_reverse (m, &ext_addr, ntohs (mp->out_port), &in_addr);
+  snat_det_reverse (m, &ext_addr, mp->out_port, &in_addr);
   key.ext_host_addr = ext_addr;
-  key.ext_host_port = mp->ext_port;
-  key.out_port = mp->out_port;
+  key.ext_host_port = htons (mp->ext_port);
+  key.out_port = htons (mp->out_port);
   ses = snat_det_get_ses_by_out (m, &in_addr, key.as_u64);
   if (!ses)
     {
@@ -497,7 +488,7 @@ vl_api_nat_det_close_session_out_t_handler (vl_api_nat_det_close_session_out_t
   snat_det_ses_close (m, ses);
 
 send_reply:
-  REPLY_MACRO (VL_API_NAT_DET_CLOSE_SESSION_OUT_REPLY);
+  REPLY_MACRO_END (VL_API_NAT_DET_CLOSE_SESSION_OUT_REPLY);
 }
 
 static void
@@ -522,8 +513,8 @@ vl_api_nat_det_close_session_in_t_handler (vl_api_nat_det_close_session_in_t *
       goto send_reply;
     }
   key.ext_host_addr = ext_addr;
-  key.ext_host_port = mp->ext_port;
-  ses = snat_det_find_ses_by_in (m, &in_addr, mp->in_port, key);
+  key.ext_host_port = htons (mp->ext_port);
+  ses = snat_det_find_ses_by_in (m, &in_addr, htons (mp->in_port), key);
   if (!ses)
     {
       rv = VNET_API_ERROR_NO_SUCH_ENTRY;
@@ -532,7 +523,7 @@ vl_api_nat_det_close_session_in_t_handler (vl_api_nat_det_close_session_in_t *
   snat_det_ses_close (m, ses);
 
 send_reply:
-  REPLY_MACRO (VL_API_NAT_DET_CLOSE_SESSION_OUT_REPLY);
+  REPLY_MACRO_END (VL_API_NAT_DET_CLOSE_SESSION_OUT_REPLY);
 }
 
 static void
@@ -544,16 +535,16 @@ send_nat_det_session_details (snat_det_session_t * s,
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (VL_API_NAT_DET_SESSION_DETAILS + dm->msg_id_base);
-  rmp->in_port = s->in_port;
+  rmp->_vl_msg_id = VL_API_NAT_DET_SESSION_DETAILS + dm->msg_id_base;
+  rmp->in_port = ntohs (s->in_port);
   clib_memcpy (rmp->ext_addr, &s->out.ext_host_addr, 4);
-  rmp->ext_port = s->out.ext_host_port;
-  rmp->out_port = s->out.out_port;
+  rmp->ext_port = ntohs (s->out.ext_host_port);
+  rmp->out_port = ntohs (s->out.out_port);
   rmp->state = s->state;
-  rmp->expire = ntohl (s->expire);
+  rmp->expire = s->expire;
   rmp->context = context;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void

@@ -584,6 +584,9 @@ vl_msg_api_process_file (vlib_main_t *vm, u8 *filename, u32 first_index, u32 las
 	    {
 	      if (!m->is_mp_safe)
 		vl_msg_api_barrier_sync ();
+	      /* the trace has the messages as they were received */
+	      if (m->is_autoendian)
+		vl_api_msg_endian (am, msg_id, tmpbuf + sizeof (uword), 0 /* from network */);
 	      m->handler (tmpbuf + sizeof (uword));
 	      if (!m->is_mp_safe)
 		vl_msg_api_barrier_release ();
@@ -804,7 +807,8 @@ vl_msg_exec_json_command (vlib_main_t *vm, clib_json_text_t *j, int o)
 	  return rv;
 	}
 
-      if (clib_arch_is_little_endian && vl_api_msg_has_endian (am, msg_id))
+      /* an autoendian handler gets the message in host byte order */
+      if (!m->is_autoendian && clib_arch_is_little_endian && vl_api_msg_has_endian (am, msg_id))
 	vl_api_msg_endian (am, msg_id, msg, 1 /* to network */);
 
       if (!m->handler)

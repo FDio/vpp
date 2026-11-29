@@ -40,14 +40,13 @@ vl_api_lldp_config_t_handler (vl_api_lldp_config_t *mp)
 
   sys_name = vl_api_from_api_to_new_vec (mp, &mp->system_name);
 
-  if (lldp_cfg_set (&sys_name, ntohl (mp->tx_hold), ntohl (mp->tx_interval)) !=
-      lldp_ok)
+  if (lldp_cfg_set (&sys_name, mp->tx_hold, mp->tx_interval) != lldp_ok)
     {
       vec_free (sys_name);
       rv = VNET_API_ERROR_INVALID_VALUE;
     }
 
-  REPLY_MACRO (VL_API_LLDP_CONFIG_REPLY);
+  REPLY_MACRO_END (VL_API_LLDP_CONFIG_REPLY);
 }
 
 static void
@@ -88,10 +87,9 @@ vl_api_sw_interface_set_lldp_t_handler (vl_api_sw_interface_set_lldp_t *mp)
       strncpy ((char *) mgmt_oid, (char *) mp->mgmt_oid, vec_len (mgmt_oid));
     }
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  if (lldp_cfg_intf_set (ntohl (mp->sw_if_index), (u8 **) &port_desc,
-			 &mgmt_ip4, &mgmt_ip6, &mgmt_oid,
+  if (lldp_cfg_intf_set (mp->sw_if_index, (u8 **) &port_desc, &mgmt_ip4, &mgmt_ip6, &mgmt_oid,
 			 mp->enable) != lldp_ok)
     {
       vec_free (port_desc);
@@ -103,7 +101,7 @@ vl_api_sw_interface_set_lldp_t_handler (vl_api_sw_interface_set_lldp_t *mp)
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_SW_INTERFACE_SET_LLDP_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_SET_LLDP_REPLY);
 }
 
 static void

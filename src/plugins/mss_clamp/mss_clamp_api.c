@@ -26,16 +26,15 @@ vl_api_mss_clamp_enable_disable_t_handler (
   int rv;
   u32 sw_if_index;
 
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  rv =
-    mssc_enable_disable (sw_if_index, mp->ipv4_direction, mp->ipv6_direction,
-			 ntohs (mp->ipv4_mss), ntohs (mp->ipv6_mss));
+  rv = mssc_enable_disable (sw_if_index, mp->ipv4_direction, mp->ipv6_direction, mp->ipv4_mss,
+			    mp->ipv6_mss);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_MSS_CLAMP_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_MSS_CLAMP_ENABLE_DISABLE_REPLY);
 }
 
 static void
@@ -54,13 +53,13 @@ send_mss_clamp_details (u32 sw_if_index, vl_api_registration_t *rp,
   if (rv == VNET_API_ERROR_FEATURE_DISABLED)
     return;
 
-  REPLY_MACRO_DETAILS4 (VL_API_MSS_CLAMP_DETAILS, rp, context, ({
-			  rmp->sw_if_index = htonl (sw_if_index);
-			  rmp->ipv4_mss = htons (mss4);
-			  rmp->ipv6_mss = htons (mss6);
-			  rmp->ipv4_direction = dir4;
-			  rmp->ipv6_direction = dir6;
-			}));
+  REPLY_MACRO_DETAILS4_END (VL_API_MSS_CLAMP_DETAILS, rp, context, ({
+			      rmp->sw_if_index = sw_if_index;
+			      rmp->ipv4_mss = mss4;
+			      rmp->ipv6_mss = mss6;
+			      rmp->ipv4_direction = dir4;
+			      rmp->ipv6_direction = dir6;
+			    }));
 }
 
 static void
@@ -69,7 +68,7 @@ vl_api_mss_clamp_get_t_handler (vl_api_mss_clamp_get_t *mp)
   mssc_main_t *cm = &mssc_main;
   vl_api_mss_clamp_get_reply_t *rmp;
   int rv = 0;
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   vl_api_registration_t *reg;
 
   reg = vl_api_client_index_to_registration (mp->client_index);
@@ -80,21 +79,20 @@ vl_api_mss_clamp_get_t_handler (vl_api_mss_clamp_get_t *mp)
     {
       if (vec_len (cm->dir_enabled4) == 0)
 	{
-	  REPLY_MACRO2 (VL_API_MSS_CLAMP_GET_REPLY, ({ rmp->cursor = ~0; }));
+	  REPLY_MACRO2_END (VL_API_MSS_CLAMP_GET_REPLY, ({ rmp->cursor = ~0; }));
 	  return;
 	}
 
-      REPLY_AND_DETAILS_VEC_MACRO (
-	VL_API_MSS_CLAMP_GET_REPLY, cm->dir_enabled4, mp, rmp, rv,
-	({ send_mss_clamp_details (cursor, reg, mp->context); }));
+      REPLY_AND_DETAILS_VEC_MACRO_END (VL_API_MSS_CLAMP_GET_REPLY, cm->dir_enabled4, mp, rmp, rv,
+				       ({ send_mss_clamp_details (cursor, reg, mp->context); }));
     }
   else
     {
-      VALIDATE_SW_IF_INDEX (mp);
+      VALIDATE_SW_IF_INDEX_END (mp);
       send_mss_clamp_details (sw_if_index, reg, mp->context);
 
       BAD_SW_IF_INDEX_LABEL;
-      REPLY_MACRO2 (VL_API_MSS_CLAMP_GET_REPLY, ({ rmp->cursor = ~0; }));
+      REPLY_MACRO2_END (VL_API_MSS_CLAMP_GET_REPLY, ({ rmp->cursor = ~0; }));
     }
 }
 

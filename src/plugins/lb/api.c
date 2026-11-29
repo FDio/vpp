@@ -61,18 +61,15 @@ vl_api_lb_conf_t_handler
   u32 sticky_buckets_per_core, flow_timeout;
   int rv = 0;
 
-  sticky_buckets_per_core = mp->sticky_buckets_per_core == ~0
-			    ? lbm->per_cpu_sticky_buckets
-			    : ntohl(mp->sticky_buckets_per_core);
-  flow_timeout = mp->flow_timeout == ~0
-		 ? lbm->flow_timeout
-		 : ntohl(mp->flow_timeout);
+  sticky_buckets_per_core =
+    mp->sticky_buckets_per_core == ~0 ? lbm->per_cpu_sticky_buckets : mp->sticky_buckets_per_core;
+  flow_timeout = mp->flow_timeout == ~0 ? lbm->flow_timeout : mp->flow_timeout;
 
   rv = lb_conf((ip4_address_t *)&mp->ip4_src_address,
 	       (ip6_address_t *)&mp->ip6_src_address,
 	       sticky_buckets_per_core, flow_timeout);
 
- REPLY_MACRO (VL_API_LB_CONF_REPLY);
+  REPLY_MACRO_END (VL_API_LB_CONF_REPLY);
 }
 
 static void
@@ -82,12 +79,12 @@ vl_api_lb_conf_get_t_handler (vl_api_lb_conf_get_t *mp)
  vl_api_lb_conf_get_reply_t *rmp;
  int rv = 0;
 
- REPLY_MACRO2 (
+ REPLY_MACRO2_END (
    VL_API_LB_CONF_GET_REPLY, ({
      clib_memcpy (rmp->ip4_src_address, &lbm->ip4_src_address, sizeof (rmp->ip4_src_address));
      clib_memcpy (rmp->ip6_src_address, &lbm->ip6_src_address, sizeof (rmp->ip6_src_address));
-     rmp->sticky_buckets_per_core = htonl (lbm->per_cpu_sticky_buckets);
-     rmp->flow_timeout = htonl (lbm->flow_timeout);
+     rmp->sticky_buckets_per_core = lbm->per_cpu_sticky_buckets;
+     rmp->flow_timeout = lbm->flow_timeout;
    }));
 }
 
@@ -111,13 +108,12 @@ vl_api_lb_add_del_vip_t_handler
 
   if (mp->is_del) {
     u32 vip_index;
-    if (!(rv =
-	    lb_vip_find_index (&(args.prefix), plen, mp->protocol, ntohs (mp->port), &vip_index)))
+    if (!(rv = lb_vip_find_index (&(args.prefix), plen, mp->protocol, mp->port, &vip_index)))
       rv = lb_vip_del(vip_index);
   } else {
     u32 vip_index;
     lb_vip_type_t type = 0;
-    u32 encap = clib_net_to_host_u32 (mp->encap);
+    u32 encap = mp->encap;
 
     if (ip46_prefix_is_ip4 (&(args.prefix), plen))
       {
@@ -142,9 +138,9 @@ vl_api_lb_add_del_vip_t_handler
 
     args.plen = plen;
     args.protocol = mp->protocol;
-    args.port = ntohs(mp->port);
+    args.port = mp->port;
     args.type = type;
-    args.new_length = ntohl(mp->new_flows_table_length);
+    args.new_length = mp->new_flows_table_length;
 
     if (encap == LB_API_ENCAP_TYPE_L3DSR)
       {
@@ -152,13 +148,14 @@ vl_api_lb_add_del_vip_t_handler
       }
     else if ((encap == LB_API_ENCAP_TYPE_NAT4) || (encap == LB_API_ENCAP_TYPE_NAT6))
       {
-	args.encap_args.srv_type = mp->type;
-	args.encap_args.target_port = ntohs (mp->target_port);
+	/* the wire has host byte order here */
+	args.encap_args.srv_type = htonl (mp->type);
+	args.encap_args.target_port = mp->target_port;
       }
 
     rv = lb_vip_add(args, &vip_index);
   }
- REPLY_MACRO (VL_API_LB_ADD_DEL_VIP_REPLY);
+  REPLY_MACRO_END (VL_API_LB_ADD_DEL_VIP_REPLY);
 }
 
 static void
@@ -181,15 +178,14 @@ vl_api_lb_add_del_vip_v2_t_handler (vl_api_lb_add_del_vip_v2_t *mp)
   if (mp->is_del)
     {
       u32 vip_index;
-      if (!(rv =
-	      lb_vip_find_index (&(args.prefix), plen, mp->protocol, ntohs (mp->port), &vip_index)))
-      rv = lb_vip_del (vip_index);
+      if (!(rv = lb_vip_find_index (&(args.prefix), plen, mp->protocol, mp->port, &vip_index)))
+	rv = lb_vip_del (vip_index);
     }
   else
     {
       u32 vip_index;
       lb_vip_type_t type = 0;
-      u32 encap = clib_net_to_host_u32 (mp->encap);
+      u32 encap = mp->encap;
 
       if (ip46_prefix_is_ip4 (&(args.prefix), plen))
       {
@@ -214,9 +210,9 @@ vl_api_lb_add_del_vip_v2_t_handler (vl_api_lb_add_del_vip_v2_t *mp)
 
       args.plen = plen;
       args.protocol = mp->protocol;
-      args.port = ntohs (mp->port);
+      args.port = mp->port;
       args.type = type;
-      args.new_length = ntohl (mp->new_flows_table_length);
+      args.new_length = mp->new_flows_table_length;
 
       if (mp->src_ip_sticky)
 	args.src_ip_sticky = 1;
@@ -227,13 +223,14 @@ vl_api_lb_add_del_vip_v2_t_handler (vl_api_lb_add_del_vip_v2_t *mp)
 	}
       else if ((encap == LB_API_ENCAP_TYPE_NAT4) || (encap == LB_API_ENCAP_TYPE_NAT6))
 	{
-	  args.encap_args.srv_type = mp->type;
-	  args.encap_args.target_port = ntohs (mp->target_port);
+	  /* the wire has host byte order here */
+	  args.encap_args.srv_type = htonl (mp->type);
+	  args.encap_args.target_port = mp->target_port;
 	}
 
       rv = lb_vip_add (args, &vip_index);
     }
-  REPLY_MACRO (VL_API_LB_ADD_DEL_VIP_V2_REPLY);
+  REPLY_MACRO_END (VL_API_LB_ADD_DEL_VIP_V2_REPLY);
 }
 
 static void
@@ -257,7 +254,7 @@ vl_api_lb_add_del_as_t_handler
 
   u8 plen = mp->pfx.len + (mp->pfx.address.af == ADDRESS_IP4 ? 96 : 0);
 
-  if ((rv = lb_vip_find_index (&vip_ip_prefix, plen, mp->protocol, ntohs (mp->port), &vip_index)))
+  if ((rv = lb_vip_find_index (&vip_ip_prefix, plen, mp->protocol, mp->port, &vip_index)))
     goto done;
 
   if (mp->is_del)
@@ -266,7 +263,7 @@ vl_api_lb_add_del_as_t_handler
     rv = lb_vip_add_ass (vip_index, &as_address, 1, 100, 0);
 
 done:
- REPLY_MACRO (VL_API_LB_ADD_DEL_AS_REPLY);
+  REPLY_MACRO_END (VL_API_LB_ADD_DEL_AS_REPLY);
 }
 
 static void
@@ -286,8 +283,8 @@ vl_api_lb_add_del_as_v2_t_handler (vl_api_lb_add_del_as_v2_t *mp)
 
  u8 plen = mp->pfx.len + (mp->pfx.address.af == ADDRESS_IP4 ? 96 : 0);
 
- if ((rv = lb_vip_find_index (&vip_ip_prefix, plen, mp->protocol, ntohs (mp->port), &vip_index)))
-    goto done;
+ if ((rv = lb_vip_find_index (&vip_ip_prefix, plen, mp->protocol, mp->port, &vip_index)))
+   goto done;
 
  if (mp->is_del)
     rv = lb_vip_del_ass (vip_index, &as_address, 1, mp->is_flush);
@@ -295,7 +292,7 @@ vl_api_lb_add_del_as_v2_t_handler (vl_api_lb_add_del_as_v2_t *mp)
     rv = lb_vip_add_ass (vip_index, &as_address, 1, mp->weight, mp->is_flush);
 
 done:
- REPLY_MACRO (VL_API_LB_ADD_DEL_AS_V2_REPLY);
+  REPLY_MACRO_END (VL_API_LB_ADD_DEL_AS_V2_REPLY);
 }
 
 static void
@@ -315,13 +312,13 @@ vl_api_lb_as_set_weight_t_handler (vl_api_lb_as_set_weight_t *mp)
 
  u8 plen = mp->pfx.len + (mp->pfx.address.af == ADDRESS_IP4 ? 96 : 0);
 
- if ((rv = lb_vip_find_index (&vip_ip_prefix, plen, mp->protocol, ntohs (mp->port), &vip_index)))
-    goto done;
+ if ((rv = lb_vip_find_index (&vip_ip_prefix, plen, mp->protocol, mp->port, &vip_index)))
+   goto done;
 
  rv = lb_vip_set_as_weight (vip_index, &as_address, mp->weight, mp->is_flush);
 
 done:
- REPLY_MACRO (VL_API_LB_AS_SET_WEIGHT_REPLY);
+  REPLY_MACRO_END (VL_API_LB_AS_SET_WEIGHT_REPLY);
 }
 
 static void
@@ -347,21 +344,22 @@ vl_api_lb_vip_dump_t_handler
 	  msg_size = sizeof (*rmp);
 	  rmp = vl_msg_api_alloc (msg_size);
 	  memset (rmp, 0, msg_size);
-	  rmp->_vl_msg_id = htons (VL_API_LB_VIP_DETAILS + lbm->msg_id_base);
+	  rmp->_vl_msg_id = VL_API_LB_VIP_DETAILS + lbm->msg_id_base;
 	  rmp->context = mp->context;
 
 	  ip_address_encode (&vip->prefix, IP46_TYPE_ANY, &rmp->vip.pfx.address);
 	  rmp->vip.pfx.len =
 	    ip46_prefix_is_ip4 (&vip->prefix, vip->plen) ? vip->plen - 96 : vip->plen;
 	  rmp->vip.protocol = vip->protocol;
-	  rmp->vip.port = htons (vip->port);
-	  rmp->encap = htonl (lb_vip_type_to_api_encap (vip->type));
+	  rmp->vip.port = vip->port;
+	  rmp->encap = lb_vip_type_to_api_encap (vip->type);
 	  rmp->dscp = vip->encap_args.dscp;
-	  rmp->srv_type = vip->encap_args.srv_type;
-	  rmp->target_port = htons (vip->encap_args.target_port);
-	  rmp->flow_table_length = htons (vip->new_flow_table_mask + 1);
+	  /* the wire has host byte order here */
+	  rmp->srv_type = (vl_api_lb_srv_type_t) ntohl (vip->encap_args.srv_type);
+	  rmp->target_port = vip->encap_args.target_port;
+	  rmp->flow_table_length = vip->new_flow_table_mask + 1;
 
-	  vl_api_send_msg (reg, (u8 *) rmp);
+	  vl_api_send_msg_end (reg, rmp);
 	}
   }
 
@@ -386,19 +384,18 @@ static void send_lb_as_details
         msg_size = sizeof (*rmp);
         rmp = vl_msg_api_alloc (msg_size);
         memset (rmp, 0, msg_size);
-        rmp->_vl_msg_id =
-          htons (VL_API_LB_AS_DETAILS + lbm->msg_id_base);
-        rmp->context = context;
-        ip_address_encode(&vip->prefix, IP46_TYPE_ANY, (vl_api_address_t *)&rmp->vip.pfx.address);
+	rmp->_vl_msg_id = VL_API_LB_AS_DETAILS + lbm->msg_id_base;
+	rmp->context = context;
+	ip_address_encode (&vip->prefix, IP46_TYPE_ANY, (vl_api_address_t *) &rmp->vip.pfx.address);
 	rmp->vip.pfx.len =
 	  ip46_prefix_is_ip4 (&vip->prefix, vip->plen) ? vip->plen - 96 : vip->plen;
 	rmp->vip.protocol = vip->protocol;
-	rmp->vip.port = htons (vip->port);
+	rmp->vip.port = vip->port;
 	ip_address_encode (&as->address, IP46_TYPE_ANY, &rmp->app_srv);
 	rmp->flags = as->flags;
-	rmp->in_use_since = htonl (as->last_used);
+	rmp->in_use_since = as->last_used;
 
-	vl_api_send_msg (reg, (u8 *) rmp);
+	vl_api_send_msg_end (reg, rmp);
       }
   }
 
@@ -427,18 +424,18 @@ send_lb_as_v2_details (vl_api_registration_t *reg, u32 context, lb_vip_t *vip)
       as = &lbm->ass[*as_index];
       rmp = vl_msg_api_alloc (sizeof (*rmp));
       clib_memset (rmp, 0, sizeof (*rmp));
-      rmp->_vl_msg_id = htons (VL_API_LB_AS_V2_DETAILS + lbm->msg_id_base);
+      rmp->_vl_msg_id = VL_API_LB_AS_V2_DETAILS + lbm->msg_id_base;
       rmp->context = context;
       ip_address_encode (&vip->prefix, IP46_TYPE_ANY, (vl_api_address_t *) &rmp->vip.pfx.address);
       rmp->vip.pfx.len = ip46_prefix_is_ip4 (&vip->prefix, vip->plen) ? vip->plen - 96 : vip->plen;
       rmp->vip.protocol = vip->protocol;
-      rmp->vip.port = htons (vip->port);
+      rmp->vip.port = vip->port;
       ip_address_encode (&as->address, IP46_TYPE_ANY, &rmp->app_srv);
       rmp->flags = as->flags;
-      rmp->in_use_since = htonl (as->last_used);
+      rmp->in_use_since = as->last_used;
       rmp->weight = as->weight;
-      rmp->num_buckets = htonl (count[*as_index]);
-      vl_api_send_msg (reg, (u8 *) rmp);
+      rmp->num_buckets = count[*as_index];
+      vl_api_send_msg_end (reg, rmp);
   }
 
   vec_free (count);
@@ -462,9 +459,9 @@ vl_api_lb_as_v2_dump_t_handler (vl_api_lb_as_v2_dump_t *mp)
 
   pool_foreach (vip, lbm->vips)
   {
-      if (dump_all || ((prefix.as_u64[0] == vip->prefix.as_u64[0]) &&
-		       (prefix.as_u64[1] == vip->prefix.as_u64[1]) &&
-		       (mp->protocol == vip->protocol) && (ntohs (mp->port) == vip->port)))
+    if (dump_all || ((prefix.as_u64[0] == vip->prefix.as_u64[0]) &&
+		     (prefix.as_u64[1] == vip->prefix.as_u64[1]) &&
+		     (mp->protocol == vip->protocol) && (mp->port == vip->port)))
       send_lb_as_v2_details (reg, mp->context, vip);
   }
 }
@@ -489,12 +486,12 @@ vl_api_lb_as_dump_t_handler
 
   pool_foreach (vip, lbm->vips)
    {
-      if (dump_all || ((prefix.as_u64[0] == vip->prefix.as_u64[0]) &&
-		       (prefix.as_u64[1] == vip->prefix.as_u64[1]) &&
-		       (mp->protocol == vip->protocol) && (ntohs (mp->port) == vip->port)))
-      {
-        send_lb_as_details(reg, mp->context, vip);
-      }
+     if (dump_all || ((prefix.as_u64[0] == vip->prefix.as_u64[0]) &&
+		      (prefix.as_u64[1] == vip->prefix.as_u64[1]) &&
+		      (mp->protocol == vip->protocol) && (mp->port == vip->port)))
+       {
+	 send_lb_as_details (reg, mp->context, vip);
+       }
   }
 }
 
@@ -516,11 +513,11 @@ vl_api_lb_flush_vip_t_handler
   ip_address_decode (&mp->pfx.address, &vip_prefix);
   u8 plen = mp->pfx.len + (mp->pfx.address.af == ADDRESS_IP4 ? 96 : 0);
 
-  rv = lb_vip_find_index (&vip_prefix, plen, mp->protocol, ntohs (mp->port), &vip_index);
+  rv = lb_vip_find_index (&vip_prefix, plen, mp->protocol, mp->port, &vip_index);
 
   rv = lb_flush_vip_as(vip_index, ~0);
 
- REPLY_MACRO (VL_API_LB_FLUSH_VIP_REPLY);
+  REPLY_MACRO_END (VL_API_LB_FLUSH_VIP_REPLY);
 }
 
 static void vl_api_lb_add_del_intf_nat4_t_handler
@@ -528,19 +525,19 @@ static void vl_api_lb_add_del_intf_nat4_t_handler
 {
   lb_main_t *lbm = &lb_main;
   vl_api_lb_add_del_intf_nat4_reply_t *rmp;
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   u8 is_del;
   int rv = 0;
 
   is_del = !mp->is_add;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   rv = lb_nat4_interface_add_del(sw_if_index, is_del);
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_LB_ADD_DEL_INTF_NAT4_REPLY);
+  REPLY_MACRO_END (VL_API_LB_ADD_DEL_INTF_NAT4_REPLY);
 }
 
 static void vl_api_lb_add_del_intf_nat6_t_handler
@@ -548,19 +545,19 @@ static void vl_api_lb_add_del_intf_nat6_t_handler
 {
   lb_main_t *lbm = &lb_main;
   vl_api_lb_add_del_intf_nat6_reply_t *rmp;
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   u8 is_del;
   int rv = 0;
 
   is_del = !mp->is_add;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   rv = lb_nat6_interface_add_del(sw_if_index, is_del);
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_LB_ADD_DEL_INTF_NAT6_REPLY);
+  REPLY_MACRO_END (VL_API_LB_ADD_DEL_INTF_NAT6_REPLY);
 }
 
 #include <lb/lb.api.c>

@@ -54,10 +54,11 @@ vl_api_cli_t_handler (vl_api_cli_t *mp)
   ;
 
   rp = vl_msg_api_alloc (sizeof (*rp));
-  rp->_vl_msg_id = ntohs (VL_API_CLI_REPLY + REPLY_MSG_ID_BASE);
+  rp->_vl_msg_id = VL_API_CLI_REPLY + REPLY_MSG_ID_BASE;
   rp->context = mp->context;
 
-  unformat_init_vector (&input, (u8 *) (uword) mp->cmd_in_shmem);
+  /* the pointers in shared memory are sent as they are */
+  unformat_init_vector (&input, (u8 *) (uword) clib_host_to_net_u64 (mp->cmd_in_shmem));
 
   vlib_cli_input (vm, &input, shmem_cli_output, (uword) &shmem_vec);
 
@@ -65,9 +66,9 @@ vl_api_cli_t_handler (vl_api_cli_t *mp)
   vec_add1 (shmem_vec, 0);
   vl_msg_pop_heap (oldheap);
 
-  rp->reply_in_shmem = (uword) shmem_vec;
+  rp->reply_in_shmem = clib_net_to_host_u64 ((uword) shmem_vec);
 
-  vl_api_send_msg (reg, (u8 *) rp);
+  vl_api_send_msg_end (reg, rp);
 }
 
 static void
@@ -107,8 +108,8 @@ vl_api_cli_inband_t_handler (vl_api_cli_inband_t *mp)
   unformat_free (&input);
 
 error:
-  REPLY_MACRO3 (VL_API_CLI_INBAND_REPLY, vec_len (out_vec),
-		({ vl_api_vec_to_api_string (out_vec, &rmp->reply); }));
+  REPLY_MACRO3_END (VL_API_CLI_INBAND_REPLY, vec_len (out_vec),
+		    ({ vl_api_vec_to_api_string (out_vec, &rmp->reply); }));
   vec_free (out_vec);
   vec_free (cmd_vec);
 }
@@ -129,8 +130,7 @@ vl_api_get_node_index_t_handler (vl_api_get_node_index_t *mp)
   else
     node_index = n->index;
 
-  REPLY_MACRO2 (VL_API_GET_NODE_INDEX_REPLY,
-		({ rmp->node_index = htonl (node_index); }));
+  REPLY_MACRO2_END (VL_API_GET_NODE_INDEX_REPLY, ({ rmp->node_index = node_index; }));
 }
 
 static void
@@ -158,24 +158,23 @@ vl_api_add_node_next_t_handler (vl_api_add_node_next_t *mp)
     next_index = vlib_node_add_next (vm, n->index, next->index);
 
 out:
-  REPLY_MACRO2 (VL_API_ADD_NODE_NEXT_REPLY,
-		({ rmp->next_index = htonl (next_index); }));
+  REPLY_MACRO2_END (VL_API_ADD_NODE_NEXT_REPLY, ({ rmp->next_index = next_index; }));
 }
 
 static void
 get_thread_data (vl_api_thread_data_t *td, int index)
 {
   vlib_worker_thread_t *w = vlib_worker_threads + index;
-  td->id = htonl (index);
+  td->id = index;
   if (w->name)
     strncpy ((char *) td->name, (char *) w->name, ARRAY_LEN (td->name) - 1);
   if (w->registration)
     strncpy ((char *) td->type, (char *) w->registration->name,
 	     ARRAY_LEN (td->type) - 1);
-  td->pid = htonl (w->lwp);
-  td->cpu_id = htonl (w->cpu_id);
-  td->core = htonl (w->core_id);
-  td->cpu_socket = htonl (w->numa_id);
+  td->pid = w->lwp;
+  td->cpu_id = w->cpu_id;
+  td->core = w->core_id;
+  td->cpu_socket = w->numa_id;
 }
 
 static void
@@ -199,9 +198,9 @@ vl_api_show_threads_t_handler (vl_api_show_threads_t *mp)
 
   rmp = vl_msg_api_alloc (msg_size);
   clib_memset (rmp, 0, msg_size);
-  rmp->_vl_msg_id = htons (VL_API_SHOW_THREADS_REPLY + REPLY_MSG_ID_BASE);
+  rmp->_vl_msg_id = VL_API_SHOW_THREADS_REPLY + REPLY_MSG_ID_BASE;
   rmp->context = mp->context;
-  rmp->count = htonl (count);
+  rmp->count = count;
   td = rmp->thread_data;
 
   for (i = 0; i < count; i++)
@@ -209,13 +208,13 @@ vl_api_show_threads_t_handler (vl_api_show_threads_t *mp)
       get_thread_data (&td[i], i);
     }
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 #else
 
   /* unimplemented support */
   rv = -9;
   clib_warning ("power pc does not support show threads api");
-  REPLY_MACRO2 (VL_API_SHOW_THREADS_REPLY, ({ rmp->count = htonl (count); }));
+  REPLY_MACRO2_END (VL_API_SHOW_THREADS_REPLY, ({ rmp->count = count; }));
 #endif
 }
 
@@ -245,8 +244,8 @@ vl_api_get_node_graph_t_handler (vl_api_get_node_graph_t *mp)
 
   vl_msg_pop_heap (oldheap);
 
-  REPLY_MACRO2 (VL_API_GET_NODE_GRAPH_REPLY,
-		({ rmp->reply_in_shmem = (uword) vector; }));
+  REPLY_MACRO2_END (VL_API_GET_NODE_GRAPH_REPLY,
+		    ({ rmp->reply_in_shmem = clib_net_to_host_u64 ((uword) vector); }));
 }
 
 static void
@@ -288,8 +287,7 @@ vl_api_get_next_index_t_handler (vl_api_get_next_index_t *mp)
     next_index = p[0];
 
 out:
-  REPLY_MACRO2 (VL_API_GET_NEXT_INDEX_REPLY,
-		({ rmp->next_index = htonl (next_index); }));
+  REPLY_MACRO2_END (VL_API_GET_NEXT_INDEX_REPLY, ({ rmp->next_index = next_index; }));
 }
 
 static void
@@ -301,8 +299,8 @@ vl_api_get_f64_endian_value_t_handler (vl_api_get_f64_endian_value_t *mp)
   if (1.0 != clib_net_to_host_f64 (mp->f64_one))
     rv = VNET_API_ERROR_API_ENDIAN_FAILED;
 
-  REPLY_MACRO2 (VL_API_GET_F64_ENDIAN_VALUE_REPLY,
-		({ rmp->f64_one_result = clib_host_to_net_f64 (one); }));
+  REPLY_MACRO2_END (VL_API_GET_F64_ENDIAN_VALUE_REPLY,
+		    ({ rmp->f64_one_result = clib_host_to_net_f64 (one); }));
 }
 
 static void
@@ -312,10 +310,9 @@ vl_api_get_f64_increment_by_one_t_handler (
   int rv = 0;
   vl_api_get_f64_increment_by_one_reply_t *rmp;
 
-  REPLY_MACRO2 (VL_API_GET_F64_INCREMENT_BY_ONE_REPLY, ({
-		  rmp->f64_value = clib_host_to_net_f64 (
-		    clib_net_to_host_f64 (mp->f64_value) + 1.0);
-		}));
+  REPLY_MACRO2_END (
+    VL_API_GET_F64_INCREMENT_BY_ONE_REPLY,
+    ({ rmp->f64_value = clib_host_to_net_f64 (clib_net_to_host_f64 (mp->f64_value) + 1.0); }));
 }
 
 #include <vlibmemory/vlib.api.c>

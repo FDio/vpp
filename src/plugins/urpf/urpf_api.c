@@ -51,7 +51,7 @@ vl_api_urpf_update_t_handler (vl_api_urpf_update_t * mp)
   urpf_mode_t mode;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   rv = urpf_mode_decode (mp->mode, &mode);
   if (rv)
@@ -61,14 +61,13 @@ vl_api_urpf_update_t_handler (vl_api_urpf_update_t * mp)
   if (rv)
     goto done;
 
-  rv = urpf_update (mode, htonl (mp->sw_if_index), af,
-		    (mp->is_input ? VLIB_RX : VLIB_TX), 0);
+  rv = urpf_update (mode, mp->sw_if_index, af, (mp->is_input ? VLIB_RX : VLIB_TX), 0);
   if (rv)
     goto done;
 
   BAD_SW_IF_INDEX_LABEL;
 done:
-  REPLY_MACRO (VL_API_URPF_UPDATE_REPLY);
+  REPLY_MACRO_END (VL_API_URPF_UPDATE_REPLY);
 }
 
 static void
@@ -79,7 +78,7 @@ vl_api_urpf_update_v2_t_handler (vl_api_urpf_update_v2_t *mp)
   urpf_mode_t mode;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   rv = urpf_mode_decode (mp->mode, &mode);
   if (rv)
@@ -90,15 +89,14 @@ vl_api_urpf_update_v2_t_handler (vl_api_urpf_update_v2_t *mp)
   if (rv)
     goto done;
 
-  rv = urpf_update (mode, htonl (mp->sw_if_index), af,
-		    (mp->is_input ? VLIB_RX : VLIB_TX), ntohl (mp->table_id));
+  rv = urpf_update (mode, mp->sw_if_index, af, (mp->is_input ? VLIB_RX : VLIB_TX), mp->table_id);
 
   if (rv)
     goto done;
 
   BAD_SW_IF_INDEX_LABEL;
 done:
-  REPLY_MACRO (VL_API_URPF_UPDATE_V2_REPLY);
+  REPLY_MACRO_END (VL_API_URPF_UPDATE_V2_REPLY);
 }
 
 static void
@@ -111,17 +109,17 @@ send_urpf_interface_details (vpe_api_main_t *am, vl_api_registration_t *reg,
   vl_api_urpf_interface_details_t *mp;
 
   mp = vl_msg_api_alloc_zero (sizeof (*mp));
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_URPF_INTERFACE_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_URPF_INTERFACE_DETAILS;
   mp->context = context;
 
-  mp->sw_if_index = htonl (sw_if_index);
-  mp->table_id = htonl (fib_table_get_table_id (
-    ud->fib_index, (af == AF_IP4 ? FIB_PROTOCOL_IP4 : FIB_PROTOCOL_IP6)));
+  mp->sw_if_index = sw_if_index;
+  mp->table_id =
+    fib_table_get_table_id (ud->fib_index, (af == AF_IP4 ? FIB_PROTOCOL_IP4 : FIB_PROTOCOL_IP6));
   mp->af = (vl_api_address_family_t) af;
   mp->mode = (vl_api_urpf_mode_t) ud->mode;
   mp->is_input = (dir == VLIB_RX);
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -156,7 +154,7 @@ vl_api_urpf_interface_dump_t_handler (vl_api_urpf_interface_dump_t *mp)
   reg = vl_api_client_index_to_registration (mp->client_index);
   if (!reg)
     return;
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
 
   if (sw_if_index == ~0)
     {
@@ -166,7 +164,7 @@ vl_api_urpf_interface_dump_t_handler (vl_api_urpf_interface_dump_t *mp)
 	}
       return;
     }
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
   send_urpf_interface (am, reg, mp->context, sw_if_index);
   BAD_SW_IF_INDEX_LABEL;
 }

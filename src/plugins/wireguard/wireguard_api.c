@@ -40,11 +40,10 @@ vl_api_wireguard_interface_create_t_handler (vl_api_wireguard_interface_create_t
   else
     clib_memcpy (private_key, mp->interface.private_key, NOISE_PUBLIC_KEY_LEN);
 
-  rv = wg_if_create (ntohl (mp->interface.user_instance), private_key, ntohs (mp->interface.port),
-		     &src, &sw_if_index);
+  rv =
+    wg_if_create (mp->interface.user_instance, private_key, mp->interface.port, &src, &sw_if_index);
 
-  REPLY_MACRO2 (VL_API_WIREGUARD_INTERFACE_CREATE_REPLY,
-		{ rmp->sw_if_index = htonl (sw_if_index); });
+  REPLY_MACRO2_END (VL_API_WIREGUARD_INTERFACE_CREATE_REPLY, { rmp->sw_if_index = sw_if_index; });
 }
 
 static void
@@ -56,13 +55,13 @@ vl_api_wireguard_interface_delete_t_handler (vl_api_wireguard_interface_delete_t
 
   wg_feature_init (wmp);
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  rv = wg_if_delete (ntohl (mp->sw_if_index));
+  rv = wg_if_delete (mp->sw_if_index);
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_WIREGUARD_INTERFACE_DELETE_REPLY);
+  REPLY_MACRO_END (VL_API_WIREGUARD_INTERFACE_DELETE_REPLY);
 }
 
 typedef struct wg_deatils_walk_t_
@@ -84,19 +83,19 @@ wireguard_if_send_details (index_t wgii, void *data)
   local = noise_local_get (wgi->local_idx);
 
   rmp = vl_msg_api_alloc_zero (sizeof (*rmp));
-  rmp->_vl_msg_id = htons (VL_API_WIREGUARD_INTERFACE_DETAILS + wg_main.msg_id_base);
+  rmp->_vl_msg_id = VL_API_WIREGUARD_INTERFACE_DETAILS + wg_main.msg_id_base;
 
   if (ctx->show_private_key)
     clib_memcpy (rmp->interface.private_key, local->l_private, NOISE_PUBLIC_KEY_LEN);
   clib_memcpy (rmp->interface.public_key, local->l_public, NOISE_PUBLIC_KEY_LEN);
-  rmp->interface.sw_if_index = htonl (wgi->sw_if_index);
-  rmp->interface.port = htons (wgi->port);
-  rmp->interface.user_instance = htonl (wgi->user_instance);
+  rmp->interface.sw_if_index = wgi->sw_if_index;
+  rmp->interface.port = wgi->port;
+  rmp->interface.user_instance = wgi->user_instance;
   ip_address_encode2 (&wgi->src_ip, &rmp->interface.src_ip);
 
   rmp->context = ctx->context;
 
-  vl_api_send_msg (ctx->reg, (u8 *) rmp);
+  vl_api_send_msg_end (ctx->reg, rmp);
 
   return (WALK_CONTINUE);
 }
@@ -119,7 +118,7 @@ vl_api_wireguard_interface_dump_t_handler (vl_api_wireguard_interface_dump_t *mp
     .show_private_key = mp->show_private_key,
   };
 
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   if (sw_if_index == ~0)
     wg_if_walk (wireguard_if_send_details, &ctx);
   else
@@ -141,7 +140,7 @@ vl_api_wireguard_peer_add_t_handler (vl_api_wireguard_peer_add_t *mp)
   ip_address_t endpoint;
   fib_prefix_t *allowed_ips = NULL;
 
-  VALIDATE_SW_IF_INDEX (&(mp->peer));
+  VALIDATE_SW_IF_INDEX_END (&(mp->peer));
 
   if (0 == mp->peer.n_allowed_ips)
     {
@@ -157,15 +156,15 @@ vl_api_wireguard_peer_add_t_handler (vl_api_wireguard_peer_add_t *mp)
   for (ii = 0; ii < mp->peer.n_allowed_ips; ii++)
     ip_prefix_decode (&mp->peer.allowed_ips[ii], &allowed_ips[ii]);
 
-  rv = wg_peer_add (ntohl (mp->peer.sw_if_index), NULL, false, mp->peer.public_key,
-		    ntohl (mp->peer.table_id), &ip_addr_46 (&endpoint), allowed_ips,
-		    ntohs (mp->peer.port), ntohs (mp->peer.persistent_keepalive), &peeri);
+  rv = wg_peer_add (mp->peer.sw_if_index, NULL, false, mp->peer.public_key, mp->peer.table_id,
+		    &ip_addr_46 (&endpoint), allowed_ips, mp->peer.port,
+		    mp->peer.persistent_keepalive, &peeri);
 
   vec_free (allowed_ips);
 done:
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO2 (VL_API_WIREGUARD_PEER_ADD_REPLY, { rmp->peer_index = ntohl (peeri); });
+  REPLY_MACRO2_END (VL_API_WIREGUARD_PEER_ADD_REPLY, { rmp->peer_index = peeri; });
 }
 
 static void
@@ -179,7 +178,7 @@ vl_api_wireguard_peer_add_v2_t_handler (vl_api_wireguard_peer_add_v2_t *mp)
   ip_address_t endpoint;
   fib_prefix_t *allowed_ips = NULL;
 
-  VALIDATE_SW_IF_INDEX (&(mp->peer));
+  VALIDATE_SW_IF_INDEX_END (&(mp->peer));
 
   if (0 == mp->peer.n_allowed_ips)
     {
@@ -195,16 +194,15 @@ vl_api_wireguard_peer_add_v2_t_handler (vl_api_wireguard_peer_add_v2_t *mp)
   for (ii = 0; ii < mp->peer.n_allowed_ips; ii++)
     ip_prefix_decode (&mp->peer.allowed_ips[ii], &allowed_ips[ii]);
 
-  rv =
-    wg_peer_add (ntohl (mp->peer.sw_if_index), mp->peer.preshared_key, mp->peer.preshared_key_set,
-		 mp->peer.public_key, ntohl (mp->peer.table_id), &ip_addr_46 (&endpoint),
-		 allowed_ips, ntohs (mp->peer.port), ntohs (mp->peer.persistent_keepalive), &peeri);
+  rv = wg_peer_add (mp->peer.sw_if_index, mp->peer.preshared_key, mp->peer.preshared_key_set,
+		    mp->peer.public_key, mp->peer.table_id, &ip_addr_46 (&endpoint), allowed_ips,
+		    mp->peer.port, mp->peer.persistent_keepalive, &peeri);
 
   vec_free (allowed_ips);
 done:
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO2 (VL_API_WIREGUARD_PEER_ADD_V2_REPLY, { rmp->peer_index = ntohl (peeri); });
+  REPLY_MACRO2_END (VL_API_WIREGUARD_PEER_ADD_V2_REPLY, { rmp->peer_index = peeri; });
 }
 
 static void
@@ -216,9 +214,9 @@ vl_api_wireguard_peer_remove_t_handler (vl_api_wireguard_peer_remove_t *mp)
 
   wg_feature_init (wmp);
 
-  rv = wg_peer_remove (ntohl (mp->peer_index));
+  rv = wg_peer_remove (mp->peer_index);
 
-  REPLY_MACRO (VL_API_WIREGUARD_PEER_REMOVE_REPLY);
+  REPLY_MACRO_END (VL_API_WIREGUARD_PEER_REMOVE_REPLY);
 }
 
 static walk_rc_t
@@ -241,18 +239,18 @@ wg_api_send_peers_details (index_t peeri, void *data)
 
   rmp = vl_msg_api_alloc_zero (ss);
 
-  rmp->_vl_msg_id = htons (VL_API_WIREGUARD_PEERS_DETAILS + wg_main.msg_id_base);
+  rmp->_vl_msg_id = VL_API_WIREGUARD_PEERS_DETAILS + wg_main.msg_id_base;
 
-  rmp->peer.peer_index = htonl (peeri);
+  rmp->peer.peer_index = peeri;
   rmp->peer.flags = peer->flags;
   clib_memcpy (rmp->peer.public_key, peer->remote.r_public, NOISE_PUBLIC_KEY_LEN);
 
   ip_address_encode (&peer->dst.addr, IP46_TYPE_ANY, &rmp->peer.endpoint);
-  rmp->peer.port = htons (peer->dst.port);
+  rmp->peer.port = peer->dst.port;
   rmp->peer.n_allowed_ips = n_allowed_ips;
-  rmp->peer.sw_if_index = htonl (peer->wg_sw_if_index);
-  rmp->peer.persistent_keepalive = htons (peer->persistent_keepalive_interval);
-  rmp->peer.table_id = htonl (peer->table_id);
+  rmp->peer.sw_if_index = peer->wg_sw_if_index;
+  rmp->peer.persistent_keepalive = peer->persistent_keepalive_interval;
+  rmp->peer.table_id = peer->table_id;
 
   int ii;
   for (ii = 0; ii < n_allowed_ips; ii++)
@@ -260,7 +258,7 @@ wg_api_send_peers_details (index_t peeri, void *data)
 
   rmp->context = ctx->context;
 
-  vl_api_send_msg (ctx->reg, (u8 *) rmp);
+  vl_api_send_msg_end (ctx->reg, rmp);
 
   return (WALK_CONTINUE);
 }
@@ -285,9 +283,9 @@ wg_api_send_peers_v2_details (index_t peeri, void *data)
 
   rmp = vl_msg_api_alloc_zero (ss);
 
-  rmp->_vl_msg_id = htons (VL_API_WIREGUARD_PEERS_V2_DETAILS + wg_main.msg_id_base);
+  rmp->_vl_msg_id = VL_API_WIREGUARD_PEERS_V2_DETAILS + wg_main.msg_id_base;
 
-  rmp->peer.peer_index = htonl (peeri);
+  rmp->peer.peer_index = peeri;
   rmp->peer.flags = peer->flags;
   clib_memcpy (rmp->peer.public_key, peer->remote.r_public, NOISE_PUBLIC_KEY_LEN);
   clib_memcpy (rmp->peer.preshared_key, peer->remote.r_psk, NOISE_SYMMETRIC_KEY_LEN);
@@ -295,11 +293,11 @@ wg_api_send_peers_v2_details (index_t peeri, void *data)
 					NOISE_SYMMETRIC_KEY_LEN) != 0;
 
   ip_address_encode (&peer->dst.addr, IP46_TYPE_ANY, &rmp->peer.endpoint);
-  rmp->peer.port = htons (peer->dst.port);
+  rmp->peer.port = peer->dst.port;
   rmp->peer.n_allowed_ips = n_allowed_ips;
-  rmp->peer.sw_if_index = htonl (peer->wg_sw_if_index);
-  rmp->peer.persistent_keepalive = htons (peer->persistent_keepalive_interval);
-  rmp->peer.table_id = htonl (peer->table_id);
+  rmp->peer.sw_if_index = peer->wg_sw_if_index;
+  rmp->peer.persistent_keepalive = peer->persistent_keepalive_interval;
+  rmp->peer.table_id = peer->table_id;
 
   int ii;
   for (ii = 0; ii < n_allowed_ips; ii++)
@@ -307,7 +305,7 @@ wg_api_send_peers_v2_details (index_t peeri, void *data)
 
   rmp->context = ctx->context;
 
-  vl_api_send_msg (ctx->reg, (u8 *) rmp);
+  vl_api_send_msg_end (ctx->reg, rmp);
 
   return (WALK_CONTINUE);
 }
@@ -332,7 +330,7 @@ vl_api_wireguard_peers_dump_t_handler (vl_api_wireguard_peers_dump_t *mp)
   if (mp->peer_index == ~0)
     wg_peer_walk (wg_api_send_peers_details, &ctx);
   else
-    wg_api_send_peers_details (ntohl (mp->peer_index), &ctx);
+    wg_api_send_peers_details (mp->peer_index, &ctx);
 }
 
 static void
@@ -355,7 +353,7 @@ vl_api_wireguard_peers_v2_dump_t_handler (vl_api_wireguard_peers_v2_dump_t *mp)
   if (mp->peer_index == ~0)
     wg_peer_walk (wg_api_send_peers_v2_details, &ctx);
   else
-    wg_api_send_peers_v2_details (ntohl (mp->peer_index), &ctx);
+    wg_api_send_peers_v2_details (mp->peer_index, &ctx);
 }
 
 static vpe_client_registration_t *
@@ -380,7 +378,7 @@ wg_api_update_peer_api_client (index_t peeri, void *data)
   vl_api_want_wireguard_peer_events_t *mp = data;
   wg_peer_t *peer = wg_peer_get (peeri);
 
-  if (ntohl (mp->sw_if_index) != ~0 && ntohl (mp->sw_if_index) != peer->wg_sw_if_index)
+  if (mp->sw_if_index != ~0 && mp->sw_if_index != peer->wg_sw_if_index)
     {
       return (WALK_CONTINUE);
     }
@@ -422,9 +420,9 @@ vl_api_want_wireguard_peer_events_t_handler (vl_api_want_wireguard_peer_events_t
   if (mp->peer_index == ~0)
     wg_peer_walk (wg_api_update_peer_api_client, mp);
   else
-    wg_api_update_peer_api_client (ntohl (mp->peer_index), mp);
+    wg_api_update_peer_api_client (mp->peer_index, mp);
 
-  REPLY_MACRO (VL_API_WANT_WIREGUARD_PEER_EVENTS_REPLY);
+  REPLY_MACRO_END (VL_API_WANT_WIREGUARD_PEER_EVENTS_REPLY);
 }
 
 static void
@@ -483,7 +481,7 @@ vl_api_wg_set_async_mode_t_handler (vl_api_wg_set_async_mode_t *mp)
 
   wg_set_async_mode (mp->async_enable);
 
-  REPLY_MACRO (VL_API_WG_SET_ASYNC_MODE_REPLY);
+  REPLY_MACRO_END (VL_API_WG_SET_ASYNC_MODE_REPLY);
 }
 
 /* set tup the API message handling tables */

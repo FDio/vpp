@@ -123,7 +123,7 @@ tunnel_decode (const vl_api_tunnel_t *in, tunnel_t *out)
   if (rv)
     return (rv);
 
-  out->t_table_id = clib_net_to_host_u32 (in->table_id);
+  out->t_table_id = in->table_id;
   out->t_fib_index = fib_table_find (
     ip_address_family_to_fib_proto (ip_addr_version (&out->t_dst)),
     out->t_table_id);
@@ -147,7 +147,7 @@ tunnel_encode (const tunnel_t *in, vl_api_tunnel_t *out)
     tunnel_encap_decap_flags_encode (in->t_encap_decap_flags);
   out->mode = tunnel_mode_encode (in->t_mode);
   out->flags = tunnel_flags_encode (in->t_flags);
-  out->table_id = clib_host_to_net_u32 (in->t_table_id);
+  out->table_id = in->t_table_id;
   out->dscp = ip_dscp_encode (in->t_dscp);
   out->hop_limit = in->t_hop_limit;
 }

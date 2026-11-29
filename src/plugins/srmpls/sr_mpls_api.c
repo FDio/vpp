@@ -34,16 +34,15 @@ vl_api_sr_mpls_policy_add_t_handler (vl_api_sr_mpls_policy_add_t * mp)
   for (i = 0; i < mp->n_segments; i++)
     {
       vec_add2 (segments, seg, 1);
-      this_address = ntohl (mp->segments[i]);
+      this_address = mp->segments[i];
       clib_memcpy (seg, &this_address, sizeof (this_address));
     }
 
   int rv = 0;
-  rv = sr_mpls_policy_add (ntohl (mp->bsid),
-			   segments, mp->is_spray, ntohl (mp->weight));
+  rv = sr_mpls_policy_add (mp->bsid, segments, mp->is_spray, mp->weight);
   vec_free (segments);
 
-  REPLY_MACRO (VL_API_SR_MPLS_POLICY_ADD_REPLY);
+  REPLY_MACRO_END (VL_API_SR_MPLS_POLICY_ADD_REPLY);
 }
 
 static void
@@ -58,16 +57,15 @@ vl_api_sr_mpls_policy_mod_t_handler (vl_api_sr_mpls_policy_mod_t * mp)
   for (i = 0; i < mp->n_segments; i++)
     {
       vec_add2 (segments, seg, 1);
-      this_address = ntohl (mp->segments[i]);
+      this_address = mp->segments[i];
       clib_memcpy (seg, &this_address, sizeof (this_address));
     }
 
   int rv = 0;
-  rv = sr_mpls_policy_mod (ntohl (mp->bsid), mp->operation, segments, ntohl (mp->sl_index),
-			   ntohl (mp->weight));
+  rv = sr_mpls_policy_mod (mp->bsid, mp->operation, segments, mp->sl_index, mp->weight);
   vec_free (segments);
 
-  REPLY_MACRO (VL_API_SR_MPLS_POLICY_MOD_REPLY);
+  REPLY_MACRO_END (VL_API_SR_MPLS_POLICY_MOD_REPLY);
 }
 
 static void
@@ -75,9 +73,9 @@ vl_api_sr_mpls_policy_del_t_handler (vl_api_sr_mpls_policy_del_t * mp)
 {
   vl_api_sr_mpls_policy_del_reply_t *rmp;
   int rv = 0;
-  rv = sr_mpls_policy_del (ntohl (mp->bsid));
+  rv = sr_mpls_policy_del (mp->bsid);
 
-  REPLY_MACRO (VL_API_SR_MPLS_POLICY_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_SR_MPLS_POLICY_DEL_REPLY);
 }
 
 static void vl_api_sr_mpls_steering_add_del_t_handler
@@ -93,26 +91,18 @@ static void vl_api_sr_mpls_steering_add_del_t_handler
 
   int rv = 0;
   if (mp->is_del)
-    rv = sr_mpls_steering_policy_del (&prefix.fp_addr,
-				      prefix.fp_len,
-				      ip46_address_is_ip4 (&prefix.fp_addr) ?
-				      SR_STEER_IPV4 : SR_STEER_IPV6,
-				      ntohl (mp->table_id),
-				      ntohl (mp->color));
+    rv = sr_mpls_steering_policy_del (&prefix.fp_addr, prefix.fp_len,
+				      ip46_address_is_ip4 (&prefix.fp_addr) ? SR_STEER_IPV4 :
+									      SR_STEER_IPV6,
+				      mp->table_id, mp->color);
   else
-    rv = sr_mpls_steering_policy_add (ntohl (mp->bsid),
-				      ntohl (mp->table_id),
-				      &prefix.fp_addr,
-				      prefix.fp_len,
-				      ip46_address_is_ip4 (&prefix.fp_addr) ?
-				      SR_STEER_IPV4 : SR_STEER_IPV6,
-				      &next_hop,
-				      ip46_address_is_ip4 (&next_hop) ?
-				      SR_STEER_IPV4 : SR_STEER_IPV6,
-				      ntohl (mp->color), mp->co_bits,
-				      ntohl (mp->vpn_label));
+    rv = sr_mpls_steering_policy_add (
+      mp->bsid, mp->table_id, &prefix.fp_addr, prefix.fp_len,
+      ip46_address_is_ip4 (&prefix.fp_addr) ? SR_STEER_IPV4 : SR_STEER_IPV6, &next_hop,
+      ip46_address_is_ip4 (&next_hop) ? SR_STEER_IPV4 : SR_STEER_IPV6, mp->color, mp->co_bits,
+      mp->vpn_label);
 
-  REPLY_MACRO (VL_API_SR_MPLS_STEERING_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_SR_MPLS_STEERING_ADD_DEL_REPLY);
 }
 
 static void vl_api_sr_mpls_policy_assign_endpoint_color_t_handler
@@ -125,13 +115,11 @@ static void vl_api_sr_mpls_policy_assign_endpoint_color_t_handler
   clib_memset (&endpoint, 0, sizeof (ip46_address_t));
   ip_address_decode (&mp->endpoint, &endpoint);
 
-  rv = sr_mpls_policy_assign_endpoint_color (ntohl (mp->bsid),
-					     &endpoint,
-					     ip46_address_is_ip4 (&endpoint) ?
-					     SR_STEER_IPV4 : SR_STEER_IPV6,
-					     ntohl (mp->color));
+  rv = sr_mpls_policy_assign_endpoint_color (
+    mp->bsid, &endpoint, ip46_address_is_ip4 (&endpoint) ? SR_STEER_IPV4 : SR_STEER_IPV6,
+    mp->color);
 
-  REPLY_MACRO (VL_API_SR_MPLS_POLICY_ASSIGN_ENDPOINT_COLOR_REPLY);
+  REPLY_MACRO_END (VL_API_SR_MPLS_POLICY_ASSIGN_ENDPOINT_COLOR_REPLY);
 }
 
 #include <plugins/srmpls/sr_mpls.api.c>

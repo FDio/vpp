@@ -67,6 +67,16 @@ api_ip_session_redirect_add_parse (vat_main_t *vam, u32 *table_index,
   return 0;
 }
 
+/* convert a request which has paths, they are encoded in host byte order */
+static void
+ip_session_redirect_to_net (void *mp)
+{
+  u16 *id = mp;
+
+  *id = ntohs (*id);
+  vl_api_msg_endian (vlibapi_get_main (), *id, mp, 1 /* to network */);
+}
+
 static int
 api_ip_session_redirect_add (vat_main_t *vam)
 {
@@ -86,14 +96,15 @@ api_ip_session_redirect_add (vat_main_t *vam)
 
   M2 (IP_SESSION_REDIRECT_ADD, mp, vec_len (paths) * sizeof (mp->paths[0]));
 
-  mp->table_index = htonl (table_index);
-  mp->opaque_index = htonl (opaque_index);
+  mp->table_index = table_index;
+  mp->opaque_index = opaque_index;
   mp->is_punt = is_punt;
   memcpy_s (mp->match, sizeof (mp->match), match, vec_len (match));
   mp->n_paths = vec_len (paths);
   vec_foreach_index (i, paths)
     fib_api_path_encode (&paths[i], &mp->paths[i]);
 
+  ip_session_redirect_to_net (mp);
   S (mp);
   W (ret);
 
@@ -122,15 +133,16 @@ api_ip_session_redirect_add_v2 (vat_main_t *vam)
 
   M2 (IP_SESSION_REDIRECT_ADD_V2, mp, vec_len (paths) * sizeof (mp->paths[0]));
 
-  mp->table_index = htonl (table_index);
-  mp->opaque_index = htonl (opaque_index);
-  mp->proto = fib_api_path_dpo_proto_to_nh (proto);
+  mp->table_index = table_index;
+  mp->opaque_index = opaque_index;
+  mp->proto = ntohl (fib_api_path_dpo_proto_to_nh (proto));
   mp->is_punt = is_punt;
   memcpy_s (mp->match, sizeof (mp->match), match, vec_len (match));
   mp->n_paths = vec_len (paths);
   vec_foreach_index (i, paths)
     fib_api_path_encode (&paths[i], &mp->paths[i]);
 
+  ip_session_redirect_to_net (mp);
   S (mp);
   W (ret);
 
@@ -218,9 +230,11 @@ vl_api_ip_session_redirect_details_t_handler (
   fib_route_path_t *paths_ = 0;
   u8 *out = 0;
 
-  table_index = ntohl (mp->table_index);
-  opaque_index = ntohl (mp->opaque_index);
-  match_len = ntohl (mp->match_length);
+  vl_api_msg_endian (vlibapi_get_main (), ntohs (mp->_vl_msg_id), mp, 0 /* from network */);
+
+  table_index = mp->table_index;
+  opaque_index = mp->opaque_index;
+  match_len = mp->match_length;
   const char *type = mp->is_punt ? "[punt]" : "[acl]";
   const char *ip = mp->is_ip6 ? "[ip6]" : "[ip4]";
   clib_memcpy (match, mp->match, match_len);

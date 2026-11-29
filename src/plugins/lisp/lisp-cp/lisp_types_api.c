@@ -26,7 +26,7 @@ unformat_lisp_eid_api (gid_address_t * dst, u32 vni, const vl_api_eid_t * eid)
       return VNET_API_ERROR_INVALID_VALUE;
     }
 
-  gid_address_vni (dst) = clib_net_to_host_u32 (vni);
+  gid_address_vni (dst) = vni;
 
   return 0;
 }

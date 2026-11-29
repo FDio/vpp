@@ -23,17 +23,17 @@ send_sr_pt_iface_details (sr_pt_iface_t *t, vl_api_registration_t *reg,
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_SR_PT_IFACE_DETAILS);
+  rmp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_SR_PT_IFACE_DETAILS;
 
-  rmp->sw_if_index = ntohl (t->iface);
-  rmp->id = ntohs (t->id);
+  rmp->sw_if_index = t->iface;
+  rmp->id = t->id;
   rmp->ingress_load = t->ingress_load;
   rmp->egress_load = t->egress_load;
   rmp->tts_template = t->tts_template;
 
   rmp->context = context;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -59,13 +59,13 @@ vl_api_sr_pt_iface_add_t_handler (vl_api_sr_pt_iface_add_t *mp)
   vl_api_sr_pt_iface_add_reply_t *rmp;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  rv = sr_pt_add_iface (ntohl (mp->sw_if_index), ntohs (mp->id),
-			mp->ingress_load, mp->egress_load, mp->tts_template);
+  rv =
+    sr_pt_add_iface (mp->sw_if_index, mp->id, mp->ingress_load, mp->egress_load, mp->tts_template);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_SR_PT_IFACE_ADD_REPLY);
+  REPLY_MACRO_END (VL_API_SR_PT_IFACE_ADD_REPLY);
 }
 
 static void
@@ -74,12 +74,12 @@ vl_api_sr_pt_iface_del_t_handler (vl_api_sr_pt_iface_del_t *mp)
   vl_api_sr_pt_iface_del_reply_t *rmp;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  rv = sr_pt_del_iface (ntohl (mp->sw_if_index));
+  rv = sr_pt_del_iface (mp->sw_if_index);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_SR_PT_IFACE_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_SR_PT_IFACE_DEL_REPLY);
 }
 
 #include <vnet/srv6/sr_pt.api.c>

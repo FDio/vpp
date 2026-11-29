@@ -11,7 +11,8 @@
 void
 pci_address_decode (const vl_api_pci_address_t * in, vlib_pci_addr_t * out)
 {
-  out->domain = in->domain;
+  /* the wire has host byte order here */
+  out->domain = clib_host_to_net_u16 (in->domain);
   out->bus = in->bus;
   out->slot = in->slot;
   out->function = in->function;
@@ -20,7 +21,8 @@ pci_address_decode (const vl_api_pci_address_t * in, vlib_pci_addr_t * out)
 void
 pci_address_encode (const vlib_pci_addr_t * in, vl_api_pci_address_t * out)
 {
-  out->domain = in->domain;
+  /* the wire has host byte order here */
+  out->domain = clib_host_to_net_u16 (in->domain);
   out->bus = in->bus;
   out->slot = in->slot;
   out->function = in->function;

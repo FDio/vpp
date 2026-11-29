@@ -22,14 +22,13 @@ vl_api_tracenode_enable_disable_t_handler (
   vl_api_tracenode_enable_disable_reply_t *rmp;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  rv = tracenode_feature_enable_disable (ntohl (mp->sw_if_index), mp->is_pcap,
-					 mp->enable);
+  rv = tracenode_feature_enable_disable (mp->sw_if_index, mp->is_pcap, mp->enable);
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_TRACENODE_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_TRACENODE_ENABLE_DISABLE_REPLY);
 }
 
 #include <tracenode/tracenode.api.c>

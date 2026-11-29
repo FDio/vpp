@@ -17,7 +17,7 @@
 static u32
 sfdp_tcp_check_session_flags_encode (u32 x)
 {
-  return clib_host_to_net_u32 (x);
+  return x;
 };
 
 static void
@@ -39,14 +39,14 @@ sfdp_tcp_send_session_details (vl_api_registration_t *rp, u32 context,
   msg_size = sizeof (*mp) + sizeof (mp->keys[0]) * n_keys;
 
   mp = vl_msg_api_alloc_zero (msg_size);
-  mp->_vl_msg_id = ntohs (VL_API_SFDP_TCP_SESSION_DETAILS + tcp->msg_id_base);
+  mp->_vl_msg_id = VL_API_SFDP_TCP_SESSION_DETAILS + tcp->msg_id_base;
 
   /* fill in the message */
   mp->context = context;
-  mp->session_id = clib_host_to_net_u64 (session->session_id);
-  mp->thread_index = clib_host_to_net_u32 (thread_index);
-  mp->tenant_id = clib_host_to_net_u32 (tenant_id);
-  mp->session_idx = clib_host_to_net_u32 (session_index);
+  mp->session_id = session->session_id;
+  mp->thread_index = thread_index;
+  mp->tenant_id = tenant_id;
+  mp->session_idx = session_index;
   mp->session_type = sfdp_session_type_encode (session->type);
   mp->flags = sfdp_tcp_check_session_flags_encode (tcp_session->flags);
   mp->n_keys = n_keys;
@@ -69,7 +69,7 @@ sfdp_tcp_send_session_details (vl_api_registration_t *rp, u32 context,
 	  sfdp_session_ip46_key_encode (&skey, IP46_TYPE_IP6, &mp->keys[i]);
 	}
     }
-  vl_api_send_msg (rp, (u8 *) mp);
+  vl_api_send_msg_end (rp, mp);
 }
 
 static void

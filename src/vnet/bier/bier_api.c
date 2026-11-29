@@ -61,27 +61,27 @@ vl_api_bier_table_add_del_t_handler (vl_api_bier_table_add_del_t * mp)
 
         if (mp->bt_is_add)
         {
-            mpls_label_t label = ntohl(mp->bt_label);
+	  mpls_label_t label = mp->bt_label;
 
-            /*
-             * convert acceptable 'don't want a label' values from 
-             * the API to the correct internal INVLID value
-             */
-            if ((0 == label) || (~0 == label))
-            {
-                label = MPLS_LABEL_INVALID;
-            }
-            bier_table_add_or_lock(&bti, label);
-        }
-        else
-        {
-            bier_table_unlock(&bti);
-        }
+	  /*
+	   * convert acceptable 'don't want a label' values from
+	   * the API to the correct internal INVLID value
+	   */
+	  if ((0 == label) || (~0 == label))
+	    {
+	      label = MPLS_LABEL_INVALID;
+	    }
+	  bier_table_add_or_lock (&bti, label);
+	}
+	else
+	  {
+	    bier_table_unlock (&bti);
+	  }
 
-        rv = vnm->api_errno;
+	rv = vnm->api_errno;
     }
 
-    REPLY_MACRO (VL_API_BIER_TABLE_ADD_DEL_REPLY);
+    REPLY_MACRO_END (VL_API_BIER_TABLE_ADD_DEL_REPLY);
 }
 
 static void
@@ -95,15 +95,16 @@ send_bier_table_details (vl_api_registration_t * reg,
     if (!mp)
         return;
     clib_memset(mp, 0, sizeof(*mp));
-    mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_BIER_TABLE_DETAILS);
+    mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_BIER_TABLE_DETAILS;
     mp->context = context;
 
-    mp->bt_label = bt->bt_ll;
+    /* the wire has host byte order here */
+    mp->bt_label = ntohl (bt->bt_ll);
     mp->bt_tbl_id.bt_set = bt->bt_id.bti_set;
     mp->bt_tbl_id.bt_sub_domain = bt->bt_id.bti_sub_domain;
     mp->bt_tbl_id.bt_hdr_len_id = bt->bt_id.bti_hdr_len;
 
-    vl_api_send_msg (reg, (u8 *) mp);
+    vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -140,7 +141,7 @@ vl_api_bier_route_add_del_t_handler (vl_api_bier_route_add_del_t * mp)
 
     vnm = vnet_get_main ();
     vnm->api_errno = 0;
-    bp = ntohl(mp->br_route.br_bp);
+    bp = mp->br_route.br_bp;
     brpaths = NULL;
 
     if (mp->br_route.br_tbl_id.bt_hdr_len_id >= BIER_HDR_LEN_2048)
@@ -199,7 +200,7 @@ vl_api_bier_route_add_del_t_handler (vl_api_bier_route_add_del_t * mp)
 done:
     rv = (rv == 0) ? vnm->api_errno : rv;
 
-    REPLY_MACRO (VL_API_BIER_ROUTE_ADD_DEL_REPLY);
+    REPLY_MACRO_END (VL_API_BIER_ROUTE_ADD_DEL_REPLY);
 }
 
 typedef struct bier_route_details_walk_t_
@@ -229,14 +230,14 @@ send_bier_route_details (const bier_table_t *bt,
         return;
 
     clib_memset(mp, 0, m_size);
-    mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_BIER_ROUTE_DETAILS);
+    mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_BIER_ROUTE_DETAILS;
     mp->context = ctx->context;
 
     mp->br_route.br_tbl_id.bt_set = bt->bt_id.bti_set;
     mp->br_route.br_tbl_id.bt_sub_domain = bt->bt_id.bti_sub_domain;
     mp->br_route.br_tbl_id.bt_hdr_len_id = bt->bt_id.bti_hdr_len;
-    mp->br_route.br_bp = htonl(be->be_bp);
-    mp->br_route.br_n_paths = htonl(n_paths);
+    mp->br_route.br_bp = be->be_bp;
+    mp->br_route.br_n_paths = n_paths;
 
     fib_path_list_walk_w_ext(be->be_path_list,
                              NULL,
@@ -251,6 +252,9 @@ send_bier_route_details (const bier_table_t *bt,
     }
 
     vec_free(path_ctx.rpaths);
+    /* the clients get no paths: the u8 count was swapped as an u32 */
+    vl_api_msg_endian (vlibapi_get_main (), mp->_vl_msg_id, mp, 1 /* to network */);
+    mp->br_route.br_n_paths = 0;
     vl_api_send_msg (ctx->reg, (u8 *) mp);
 }
 
@@ -310,13 +314,10 @@ vl_api_bier_imp_add_t_handler (vl_api_bier_imp_add_t * mp)
             .bbs_buckets = mp->bi_bytes,
         };
 
-        bii = bier_imp_add_or_lock(&bti, ntohs(mp->bi_src), &bs);
+	bii = bier_imp_add_or_lock (&bti, mp->bi_src, &bs);
     }
 
-    REPLY_MACRO2 (VL_API_BIER_IMP_ADD_REPLY,
-    ({
-        rmp->bi_index = ntohl (bii);
-    }));
+    REPLY_MACRO2_END (VL_API_BIER_IMP_ADD_REPLY, ({ rmp->bi_index = bii; }));
 }
 
 static void
@@ -329,9 +330,9 @@ vl_api_bier_imp_del_t_handler (vl_api_bier_imp_del_t * mp)
     vnm = vnet_get_main ();
     vnm->api_errno = 0;
 
-    bier_imp_unlock(ntohl(mp->bi_index));
+    bier_imp_unlock (mp->bi_index);
 
-    REPLY_MACRO(VL_API_BIER_IMP_DEL_REPLY);
+    REPLY_MACRO_END (VL_API_BIER_IMP_DEL_REPLY);
 }
 
 static void
@@ -352,18 +353,18 @@ send_bier_imp_details (vl_api_registration_t * reg,
     if (!mp)
         return;
     clib_memset(mp, 0, sizeof(*mp)+n_bytes);
-    mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_BIER_IMP_DETAILS);
+    mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_BIER_IMP_DETAILS;
     mp->context = context;
 
     mp->bi_tbl_id.bt_set = bi->bi_tbl.bti_set;
     mp->bi_tbl_id.bt_sub_domain = bi->bi_tbl.bti_sub_domain;
     mp->bi_tbl_id.bt_hdr_len_id = bi->bi_tbl.bti_hdr_len;
 
-    mp->bi_src = htons(bier_hdr_get_src_id(&copy));
+    mp->bi_src = bier_hdr_get_src_id (&copy);
     mp->bi_n_bytes = n_bytes;
     memcpy(mp->bi_bytes, bi->bi_bits, n_bytes);
 
-    vl_api_send_msg (reg, (u8 *) mp);
+    vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -392,7 +393,7 @@ vl_api_bier_disp_table_add_del_t_handler (vl_api_bier_disp_table_add_del_t * mp)
 
     vnm = vnet_get_main ();
     vnm->api_errno = 0;
-    table_id = ntohl(mp->bdt_tbl_id);
+    table_id = mp->bdt_tbl_id;
 
     if (mp->bdt_is_add)
     {
@@ -405,7 +406,7 @@ vl_api_bier_disp_table_add_del_t_handler (vl_api_bier_disp_table_add_del_t * mp)
 
     rv = vnm->api_errno;
 
-    REPLY_MACRO (VL_API_BIER_DISP_TABLE_ADD_DEL_REPLY);
+    REPLY_MACRO_END (VL_API_BIER_DISP_TABLE_ADD_DEL_REPLY);
 }
 
 static void
@@ -419,13 +420,12 @@ send_bier_disp_table_details (vl_api_registration_t * reg,
     if (!mp)
         return;
     clib_memset(mp, 0, sizeof(*mp));
-    mp->_vl_msg_id =
-      ntohs (REPLY_MSG_ID_BASE + VL_API_BIER_DISP_TABLE_DETAILS);
+    mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_BIER_DISP_TABLE_DETAILS;
     mp->context = context;
 
-    mp->bdt_tbl_id = htonl(bdt->bdt_table_id);
+    mp->bdt_tbl_id = bdt->bdt_table_id;
 
-    vl_api_send_msg (reg, (u8 *) mp);
+    vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -457,8 +457,8 @@ vl_api_bier_disp_entry_add_del_t_handler (vl_api_bier_disp_entry_add_del_t * mp)
 
     vnm = vnet_get_main ();
     vnm->api_errno = 0;
-    table_id = ntohl(mp->bde_tbl_id);
-    bp = ntohs(mp->bde_bp);
+    table_id = mp->bde_tbl_id;
+    bp = mp->bde_bp;
 
     /*
      * BP=0 is the default route
@@ -473,76 +473,71 @@ vl_api_bier_disp_entry_add_del_t_handler (vl_api_bier_disp_entry_add_del_t * mp)
     vec_foreach_index(ii, brps)
     {
         brp = &brps[ii];
-        brp->frp_fib_index = ntohl(mp->bde_paths[ii].table_id);
-        brp->frp_sw_if_index = ntohl(mp->bde_paths[ii].sw_if_index);
+	brp->frp_fib_index = mp->bde_paths[ii].table_id;
+	brp->frp_sw_if_index = mp->bde_paths[ii].sw_if_index;
 
-        if (~0 != ntohl(mp->bde_paths[ii].rpf_id))
-        {
-            brp->frp_flags = FIB_ROUTE_PATH_RPF_ID;
-            brp->frp_rpf_id = ntohl(mp->bde_paths[ii].rpf_id);
-        }
+	if (~0 != mp->bde_paths[ii].rpf_id)
+	  {
+	    brp->frp_flags = FIB_ROUTE_PATH_RPF_ID;
+	    brp->frp_rpf_id = mp->bde_paths[ii].rpf_id;
+	  }
 
-        if (FIB_API_PATH_NH_PROTO_IP4 == mp->bde_paths[ii].proto)
-        {
-            clib_memcpy (&brp->frp_addr.ip4,
-                         &mp->bde_paths[ii].nh.address.ip4,
-                         sizeof (brp->frp_addr.ip4));
-        }
-        else if (FIB_API_PATH_NH_PROTO_IP6 == mp->bde_paths[ii].proto)
-        {
-            clib_memcpy (&brp->frp_addr.ip6,
-                         &mp->bde_paths[ii].nh.address.ip6,
-                         sizeof (brp->frp_addr.ip6));
-        }
-        if (ip46_address_is_zero(&brp->frp_addr))
-        {
-            index_t fti;
+	if (FIB_API_PATH_NH_PROTO_IP4 == mp->bde_paths[ii].proto)
+	  {
+	    clib_memcpy (&brp->frp_addr.ip4, &mp->bde_paths[ii].nh.address.ip4,
+			 sizeof (brp->frp_addr.ip4));
+	  }
+	else if (FIB_API_PATH_NH_PROTO_IP6 == mp->bde_paths[ii].proto)
+	  {
+	    clib_memcpy (&brp->frp_addr.ip6, &mp->bde_paths[ii].nh.address.ip6,
+			 sizeof (brp->frp_addr.ip6));
+	  }
+	if (ip46_address_is_zero (&brp->frp_addr))
+	  {
+	    index_t fti;
 
-            switch (mp->bde_payload_proto)
-            {
-            case BIER_HDR_PROTO_INVALID:
-            case BIER_HDR_PROTO_MPLS_DOWN_STREAM:
-            case BIER_HDR_PROTO_MPLS_UP_STREAM:
-            case BIER_HDR_PROTO_ETHERNET:
-            case BIER_HDR_PROTO_VXLAN:
-            case BIER_HDR_PROTO_CTRL:
-            case BIER_HDR_PROTO_OAM:
-                rv = VNET_API_ERROR_UNSUPPORTED;
-                goto done;
-                break;
-            case BIER_HDR_PROTO_IPV4:
-            case BIER_HDR_PROTO_IPV6:
-            {
-                fib_protocol_t fproto;
+	    switch (mp->bde_payload_proto)
+	      {
+	      case BIER_HDR_PROTO_INVALID:
+	      case BIER_HDR_PROTO_MPLS_DOWN_STREAM:
+	      case BIER_HDR_PROTO_MPLS_UP_STREAM:
+	      case BIER_HDR_PROTO_ETHERNET:
+	      case BIER_HDR_PROTO_VXLAN:
+	      case BIER_HDR_PROTO_CTRL:
+	      case BIER_HDR_PROTO_OAM:
+		rv = VNET_API_ERROR_UNSUPPORTED;
+		goto done;
+		break;
+	      case BIER_HDR_PROTO_IPV4:
+	      case BIER_HDR_PROTO_IPV6:
+		{
+		  fib_protocol_t fproto;
 
-                fproto = (mp->bde_payload_proto == BIER_HDR_PROTO_IPV4 ?
-                          FIB_PROTOCOL_IP4 :
-                          FIB_PROTOCOL_IP6);
+		  fproto = (mp->bde_payload_proto == BIER_HDR_PROTO_IPV4 ? FIB_PROTOCOL_IP4 :
+									   FIB_PROTOCOL_IP6);
 
-                if (brp->frp_flags & FIB_ROUTE_PATH_RPF_ID)
-                {
-                    fti = mfib_table_find (fproto,
-                                           ntohl (mp->bde_paths[ii].table_id));
-                }
-                else
-                {
-                    fti = fib_table_find (fproto,
-                                          ntohl (mp->bde_paths[ii].table_id));
-                }
+		  if (brp->frp_flags & FIB_ROUTE_PATH_RPF_ID)
+		    {
+		      fti = mfib_table_find (fproto, mp->bde_paths[ii].table_id);
+		    }
+		  else
+		    {
+		      fti = fib_table_find (fproto, mp->bde_paths[ii].table_id);
+		    }
 
-                if (INDEX_INVALID != fti)
-                {
-                    brp->frp_fib_index = fti;
-                }
-                else
-                {
-                    rv = VNET_API_ERROR_NO_SUCH_FIB;
-                    goto done;
-                }
-                break;
-            }
-            }
-        }
+		  if (INDEX_INVALID != fti)
+		    {
+		      brp->frp_fib_index = fti;
+		    }
+		  else
+		    {
+		      rv = VNET_API_ERROR_NO_SUCH_FIB;
+		      goto done;
+		    }
+		  break;
+		}
+	      }
+	  }
     }
 
     if (mp->bde_is_add)
@@ -562,7 +557,7 @@ done:
     vec_free(brps);
     rv = (rv == 0) ? vnm->api_errno : rv;
 
-    REPLY_MACRO (VL_API_BIER_DISP_ENTRY_ADD_DEL_REPLY);
+    REPLY_MACRO_END (VL_API_BIER_DISP_ENTRY_ADD_DEL_REPLY);
 }
 
 typedef struct bier_disp_entry_details_walk_t_
@@ -601,14 +596,13 @@ send_bier_disp_entry_details (const bier_disp_table_t *bdt,
                 return;
 
             clib_memset(mp, 0, m_size);
-	    mp->_vl_msg_id =
-	      ntohs (REPLY_MSG_ID_BASE + VL_API_BIER_DISP_ENTRY_DETAILS);
+	    mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_BIER_DISP_ENTRY_DETAILS;
 	    mp->context = ctx->context;
 
-	    mp->bde_tbl_id = htonl (bdt->bdt_table_id);
-	    mp->bde_n_paths = htonl (n_paths);
+	    mp->bde_tbl_id = bdt->bdt_table_id;
+	    mp->bde_n_paths = n_paths;
 	    mp->bde_payload_proto = pproto;
-	    mp->bde_bp = htons (bp);
+	    mp->bde_bp = bp;
 
 	    fib_path_list_walk_w_ext (pl, NULL, fib_path_encode, &path_ctx);
 
@@ -619,6 +613,9 @@ send_bier_disp_entry_details (const bier_disp_table_t *bdt,
 		fp++;
 	      }
 
+	    /* the clients get no paths: the u8 count was swapped as an u32 */
+	    vl_api_msg_endian (vlibapi_get_main (), mp->_vl_msg_id, mp, 1 /* to network */);
+	    mp->bde_n_paths = 0;
 	    vl_api_send_msg (ctx->reg, (u8 *) mp);
 	    vec_free (path_ctx.rpaths);
 	}
@@ -638,9 +635,7 @@ vl_api_bier_disp_entry_dump_t_handler (vl_api_bier_disp_entry_dump_t * mp)
         .reg = reg,
         .context = mp->context,
     };
-    bier_disp_table_walk(ntohl(mp->bde_tbl_id),
-                         send_bier_disp_entry_details,
-                         &ctx);
+    bier_disp_table_walk (mp->bde_tbl_id, send_bier_disp_entry_details, &ctx);
 }
 
 #include <bier/bier.api.c>

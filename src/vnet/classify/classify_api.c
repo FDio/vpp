@@ -52,10 +52,10 @@ static void vl_api_classify_pcap_lookup_table_t_handler
   if (!reg)
     return;
 
-  u32 n_skip = ntohl (mp->skip_n_vectors);
-  u32 n_match = ntohl (mp->match_n_vectors);
-  u32 mask_len = ntohl (mp->mask_len);
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 n_skip = mp->skip_n_vectors;
+  u32 n_match = mp->match_n_vectors;
+  u32 mask_len = mp->mask_len;
+  u32 sw_if_index = mp->sw_if_index;
 
   if (n_skip > 5 || n_match == 0 || n_match > 5 ||
       mask_len != n_match * sizeof (u32x4) || sw_if_index == ~0 ||
@@ -80,13 +80,12 @@ static void vl_api_classify_pcap_lookup_table_t_handler
 
 out:
   rmp = vl_msg_api_alloc (sizeof (*rmp));
-  rmp->_vl_msg_id =
-    ntohs (REPLY_MSG_ID_BASE + VL_API_CLASSIFY_PCAP_LOOKUP_TABLE_REPLY);
+  rmp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_CLASSIFY_PCAP_LOOKUP_TABLE_REPLY;
   rmp->context = mp->context;
-  rmp->retval = ntohl (rv);
-  rmp->table_index = htonl (table_index);
+  rmp->retval = rv;
+  rmp->table_index = table_index;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void vl_api_classify_pcap_set_table_t_handler
@@ -101,8 +100,8 @@ static void vl_api_classify_pcap_set_table_t_handler
   if (!reg)
     return;
 
-  u32 table_index = ntohl (mp->table_index);
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 table_index = mp->table_index;
+  u32 sw_if_index = mp->sw_if_index;
 
   if (sw_if_index == ~0 ||
       (table_index != ~0 && pool_is_free_index (cm->tables, table_index)))
@@ -121,13 +120,12 @@ static void vl_api_classify_pcap_set_table_t_handler
 
 out:
   rmp = vl_msg_api_alloc (sizeof (*rmp));
-  rmp->_vl_msg_id =
-    ntohs (REPLY_MSG_ID_BASE + VL_API_CLASSIFY_PCAP_SET_TABLE_REPLY);
+  rmp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_CLASSIFY_PCAP_SET_TABLE_REPLY;
   rmp->context = mp->context;
-  rmp->retval = ntohl (rv);
-  rmp->table_index = htonl (table_index);
+  rmp->retval = rv;
+  rmp->table_index = table_index;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void vl_api_classify_pcap_get_tables_t_handler
@@ -144,7 +142,7 @@ static void vl_api_classify_pcap_get_tables_t_handler
   if (!reg)
     return;
 
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   if (sw_if_index == ~0
       || sw_if_index >= vec_len (cm->classify_table_index_by_sw_if_index))
     {
@@ -171,20 +169,19 @@ static void vl_api_classify_pcap_get_tables_t_handler
 out:
   count = vec_len (tables);
   rmp = vl_msg_api_alloc_as_if_client (sizeof (*rmp) + count * sizeof (u32));
-  rmp->_vl_msg_id =
-    ntohs (REPLY_MSG_ID_BASE + VL_API_CLASSIFY_PCAP_GET_TABLES_REPLY);
+  rmp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_CLASSIFY_PCAP_GET_TABLES_REPLY;
   rmp->context = mp->context;
-  rmp->retval = ntohl (rv);
-  rmp->count = htonl (count);
+  rmp->retval = rv;
+  rmp->count = count;
 
   for (i = 0; i < count; ++i)
     {
-      rmp->indices[i] = htonl (tables[i]);
+      rmp->indices[i] = tables[i];
     }
 
   vec_free (tables);
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 
@@ -200,9 +197,9 @@ static void vl_api_classify_trace_lookup_table_t_handler
   if (!reg)
     return;
 
-  u32 n_skip = ntohl (mp->skip_n_vectors);
-  u32 n_match = ntohl (mp->match_n_vectors);
-  u32 mask_len = ntohl (mp->mask_len);
+  u32 n_skip = mp->skip_n_vectors;
+  u32 n_match = mp->match_n_vectors;
+  u32 mask_len = mp->mask_len;
   if (n_skip > 5
       || n_match == 0 || n_match > 5 || mask_len != n_match * sizeof (u32x4))
     {
@@ -224,13 +221,12 @@ static void vl_api_classify_trace_lookup_table_t_handler
 
 out:
   rmp = vl_msg_api_alloc (sizeof (*rmp));
-  rmp->_vl_msg_id =
-    ntohs ((REPLY_MSG_ID_BASE + VL_API_CLASSIFY_TRACE_LOOKUP_TABLE_REPLY));
+  rmp->_vl_msg_id = (REPLY_MSG_ID_BASE + VL_API_CLASSIFY_TRACE_LOOKUP_TABLE_REPLY);
   rmp->context = mp->context;
-  rmp->retval = ntohl (rv);
-  rmp->table_index = htonl (table_index);
+  rmp->retval = rv;
+  rmp->table_index = table_index;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void vl_api_classify_trace_set_table_t_handler
@@ -245,7 +241,7 @@ static void vl_api_classify_trace_set_table_t_handler
   if (!reg)
     return;
 
-  u32 table_index = ntohl (mp->table_index);
+  u32 table_index = mp->table_index;
   if (table_index != ~0 && pool_is_free_index (cm->tables, table_index))
     {
       rv = VNET_API_ERROR_INVALID_VALUE;
@@ -262,13 +258,12 @@ static void vl_api_classify_trace_set_table_t_handler
 
 out:
   rmp = vl_msg_api_alloc (sizeof (*rmp));
-  rmp->_vl_msg_id =
-    ntohs ((REPLY_MSG_ID_BASE + VL_API_CLASSIFY_TRACE_SET_TABLE_REPLY));
+  rmp->_vl_msg_id = (REPLY_MSG_ID_BASE + VL_API_CLASSIFY_TRACE_SET_TABLE_REPLY);
   rmp->context = mp->context;
-  rmp->retval = ntohl (rv);
-  rmp->table_index = htonl (table_index);
+  rmp->retval = rv;
+  rmp->table_index = table_index;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void vl_api_classify_trace_get_tables_t_handler
@@ -304,20 +299,19 @@ static void vl_api_classify_trace_get_tables_t_handler
 out:
   count = vec_len (tables);
   rmp = vl_msg_api_alloc_as_if_client (sizeof (*rmp) + count * sizeof (u32));
-  rmp->_vl_msg_id =
-    ntohs (REPLY_MSG_ID_BASE + VL_API_CLASSIFY_TRACE_GET_TABLES_REPLY);
+  rmp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_CLASSIFY_TRACE_GET_TABLES_REPLY;
   rmp->context = mp->context;
-  rmp->retval = ntohl (rv);
-  rmp->count = htonl (count);
+  rmp->retval = rv;
+  rmp->count = count;
 
   for (i = 0; i < count; ++i)
     {
-      rmp->indices[i] = htonl (tables[i]);
+      rmp->indices[i] = tables[i];
     }
 
   vec_free (tables);
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 
@@ -333,7 +327,7 @@ static void vl_api_classify_add_del_table_t_handler
   foreach_classify_add_del_table_field;
 #undef _
 
-#define _(a) a = ntohl(mp->a);
+#define _(a) a = mp->a;
   foreach_classify_add_del_table_field;
 #undef _
 
@@ -359,7 +353,7 @@ static void vl_api_classify_add_del_table_t_handler
     }
 
   u8 current_data_flag = mp->current_data_flag;
-  i16 current_data_offset = clib_net_to_host_i16 (mp->current_data_offset);
+  i16 current_data_offset = mp->current_data_offset;
 
   rv = vnet_classify_add_del_table
     (cm, mp->mask, nbuckets, memory_size,
@@ -368,22 +362,21 @@ static void vl_api_classify_add_del_table_t_handler
      current_data_flag, current_data_offset, mp->is_add, mp->del_chain);
 
 out:
-  REPLY_MACRO2(VL_API_CLASSIFY_ADD_DEL_TABLE_REPLY,
-  ({
-    if (rv == 0 && mp->is_add)
-      {
-        t = pool_elt_at_index (cm->tables, table_index);
-        rmp->skip_n_vectors = htonl(t->skip_n_vectors);
-        rmp->match_n_vectors = htonl(t->match_n_vectors);
-        rmp->new_table_index = htonl(table_index);
-      }
-    else
-      {
-        rmp->skip_n_vectors = ~0;
-        rmp->match_n_vectors = ~0;
-        rmp->new_table_index = ~0;
-      }
-  }));
+  REPLY_MACRO2_END (VL_API_CLASSIFY_ADD_DEL_TABLE_REPLY, ({
+		      if (rv == 0 && mp->is_add)
+			{
+			  t = pool_elt_at_index (cm->tables, table_index);
+			  rmp->skip_n_vectors = t->skip_n_vectors;
+			  rmp->match_n_vectors = t->match_n_vectors;
+			  rmp->new_table_index = table_index;
+			}
+		      else
+			{
+			  rmp->skip_n_vectors = ~0;
+			  rmp->match_n_vectors = ~0;
+			  rmp->new_table_index = ~0;
+			}
+		    }));
 }
 
 static void vl_api_classify_add_del_session_t_handler
@@ -397,13 +390,13 @@ static void vl_api_classify_add_del_session_t_handler
   u8 action;
   vnet_classify_table_t *t;
 
-  table_index = ntohl (mp->table_index);
-  hit_next_index = ntohl (mp->hit_next_index);
-  opaque_index = ntohl (mp->opaque_index);
-  advance = ntohl (mp->advance);
+  table_index = mp->table_index;
+  hit_next_index = mp->hit_next_index;
+  opaque_index = mp->opaque_index;
+  advance = mp->advance;
   action = mp->action;
-  metadata = ntohl (mp->metadata);
-  match_len = ntohl (mp->match_len);
+  metadata = mp->metadata;
+  match_len = mp->match_len;
 
   if (pool_is_free_index (cm->tables, table_index))
     {
@@ -430,7 +423,7 @@ static void vl_api_classify_add_del_session_t_handler
      advance, action, metadata, mp->is_add);
 
 out:
-  REPLY_MACRO (VL_API_CLASSIFY_ADD_DEL_SESSION_REPLY);
+  REPLY_MACRO_END (VL_API_CLASSIFY_ADD_DEL_SESSION_REPLY);
 }
 
 static void
@@ -442,12 +435,12 @@ static void
   int rv;
   u32 sw_if_index, ip4_table_index, ip6_table_index, l2_table_index;
 
-  ip4_table_index = ntohl (mp->ip4_table_index);
-  ip6_table_index = ntohl (mp->ip6_table_index);
-  l2_table_index = ntohl (mp->l2_table_index);
-  sw_if_index = ntohl (mp->sw_if_index);
+  ip4_table_index = mp->ip4_table_index;
+  ip6_table_index = mp->ip6_table_index;
+  l2_table_index = mp->l2_table_index;
+  sw_if_index = mp->sw_if_index;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   rv = vnet_set_policer_classify_intfc (vm, sw_if_index, ip4_table_index,
 					ip6_table_index, l2_table_index,
@@ -455,7 +448,7 @@ static void
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_POLICER_CLASSIFY_SET_INTERFACE_REPLY);
+  REPLY_MACRO_END (VL_API_POLICER_CLASSIFY_SET_INTERFACE_REPLY);
 }
 
 static void
@@ -467,12 +460,12 @@ send_policer_classify_details (u32 sw_if_index,
 
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_POLICER_CLASSIFY_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_POLICER_CLASSIFY_DETAILS;
   mp->context = context;
-  mp->sw_if_index = htonl (sw_if_index);
-  mp->table_index = htonl (table_index);
+  mp->sw_if_index = sw_if_index;
+  mp->table_index = table_index;
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -488,7 +481,7 @@ vl_api_policer_classify_dump_t_handler (vl_api_policer_classify_dump_t * mp)
   if (!reg)
     return;
 
-  filter_sw_if_index = ntohl (mp->sw_if_index);
+  filter_sw_if_index = mp->sw_if_index;
   if (filter_sw_if_index
       >= vec_len (pcm->classify_table_index_by_sw_if_index[mp->type]))
     return;
@@ -528,20 +521,19 @@ vl_api_classify_table_ids_t_handler (vl_api_classify_table_ids_t * mp)
 
    pool_foreach (t, cm->tables)
     {
-     vec_add1 (table_ids, ntohl(t - cm->tables));
+      vec_add1 (table_ids, t - cm->tables);
    }
   count = vec_len (table_ids);
 
   vl_api_classify_table_ids_reply_t *rmp;
   rmp = vl_msg_api_alloc_as_if_client (sizeof (*rmp) + count * sizeof (u32));
-  rmp->_vl_msg_id =
-    ntohs (REPLY_MSG_ID_BASE + VL_API_CLASSIFY_TABLE_IDS_REPLY);
+  rmp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_CLASSIFY_TABLE_IDS_REPLY;
   rmp->context = mp->context;
-  rmp->count = ntohl (count);
+  rmp->count = count;
   clib_memcpy (rmp->ids, table_ids, count * sizeof (u32));
   rmp->retval = 0;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 
   vec_free (table_ids);
 }
@@ -553,13 +545,13 @@ static void
   vl_api_classify_table_by_interface_reply_t *rmp;
   int rv = 0;
 
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   u32 *acl = 0;
 
   vec_validate (acl, IN_OUT_ACL_N_TABLES - 1);
   vec_set (acl, ~0);
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   in_out_acl_main_t *am = &in_out_acl_main;
 
@@ -586,13 +578,12 @@ static void
 
   BAD_SW_IF_INDEX_LABEL;
 
-   REPLY_MACRO2(VL_API_CLASSIFY_TABLE_BY_INTERFACE_REPLY,
-   ({
-     rmp->sw_if_index = ntohl(sw_if_index);
-     rmp->l2_table_id = ntohl(acl[IN_OUT_ACL_TABLE_L2]);
-     rmp->ip4_table_id = ntohl(acl[IN_OUT_ACL_TABLE_IP4]);
-     rmp->ip6_table_id = ntohl(acl[IN_OUT_ACL_TABLE_IP6]);
-   }));
+  REPLY_MACRO2_END (VL_API_CLASSIFY_TABLE_BY_INTERFACE_REPLY, ({
+		      rmp->sw_if_index = sw_if_index;
+		      rmp->l2_table_id = acl[IN_OUT_ACL_TABLE_L2];
+		      rmp->ip4_table_id = acl[IN_OUT_ACL_TABLE_IP4];
+		      rmp->ip6_table_id = acl[IN_OUT_ACL_TABLE_IP6];
+		    }));
   vec_free (acl);
 }
 
@@ -608,7 +599,7 @@ vl_api_classify_table_info_t_handler (vl_api_classify_table_info_t * mp)
   vl_api_classify_table_info_reply_t *rmp = 0;
 
   vnet_classify_main_t *cm = &vnet_classify_main;
-  u32 table_id = ntohl (mp->table_id);
+  u32 table_id = mp->table_id;
   vnet_classify_table_t *t;
 
   pool_foreach (t, cm->tables)
@@ -617,17 +608,16 @@ vl_api_classify_table_info_t_handler (vl_api_classify_table_info_t * mp)
 	{
 	  rmp = vl_msg_api_alloc_as_if_client (
 	    sizeof (*rmp) + t->match_n_vectors * sizeof (u32x4));
-	  rmp->_vl_msg_id =
-	    ntohs (REPLY_MSG_ID_BASE + VL_API_CLASSIFY_TABLE_INFO_REPLY);
+	  rmp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_CLASSIFY_TABLE_INFO_REPLY;
 	  rmp->context = mp->context;
-	  rmp->table_id = ntohl (table_id);
-	  rmp->nbuckets = ntohl (t->nbuckets);
-	  rmp->match_n_vectors = ntohl (t->match_n_vectors);
-	  rmp->skip_n_vectors = ntohl (t->skip_n_vectors);
-	  rmp->active_sessions = ntohl (t->active_elements);
-	  rmp->next_table_index = ntohl (t->next_table_index);
-	  rmp->miss_next_index = ntohl (t->miss_next_index);
-	  rmp->mask_length = ntohl (t->match_n_vectors * sizeof (u32x4));
+	  rmp->table_id = table_id;
+	  rmp->nbuckets = t->nbuckets;
+	  rmp->match_n_vectors = t->match_n_vectors;
+	  rmp->skip_n_vectors = t->skip_n_vectors;
+	  rmp->active_sessions = t->active_elements;
+	  rmp->next_table_index = t->next_table_index;
+	  rmp->miss_next_index = t->miss_next_index;
+	  rmp->mask_length = t->match_n_vectors * sizeof (u32x4);
 	  clib_memcpy (rmp->mask, t->mask,
 		       t->match_n_vectors * sizeof (u32x4));
 	  rmp->retval = 0;
@@ -638,13 +628,12 @@ vl_api_classify_table_info_t_handler (vl_api_classify_table_info_t * mp)
   if (rmp == 0)
     {
       rmp = vl_msg_api_alloc (sizeof (*rmp));
-      rmp->_vl_msg_id =
-	ntohs (REPLY_MSG_ID_BASE + VL_API_CLASSIFY_TABLE_INFO_REPLY);
+      rmp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_CLASSIFY_TABLE_INFO_REPLY;
       rmp->context = mp->context;
-      rmp->retval = ntohl (VNET_API_ERROR_CLASSIFY_TABLE_NOT_FOUND);
+      rmp->retval = VNET_API_ERROR_CLASSIFY_TABLE_NOT_FOUND;
     }
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -657,17 +646,16 @@ send_classify_session_details (vl_api_registration_t * reg,
 
   rmp = vl_msg_api_alloc (sizeof (*rmp) + match_length);
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id =
-    ntohs (REPLY_MSG_ID_BASE + VL_API_CLASSIFY_SESSION_DETAILS);
+  rmp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_CLASSIFY_SESSION_DETAILS;
   rmp->context = context;
-  rmp->table_id = ntohl (table_id);
-  rmp->hit_next_index = ntohl (e->next_index);
-  rmp->advance = ntohl (e->advance);
-  rmp->opaque_index = ntohl (e->opaque_index);
-  rmp->match_length = ntohl (match_length);
+  rmp->table_id = table_id;
+  rmp->hit_next_index = e->next_index;
+  rmp->advance = e->advance;
+  rmp->opaque_index = e->opaque_index;
+  rmp->match_length = match_length;
   clib_memcpy (rmp->match, e->key, match_length);
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -676,7 +664,7 @@ vl_api_classify_session_dump_t_handler (vl_api_classify_session_dump_t * mp)
   vnet_classify_main_t *cm = &vnet_classify_main;
   vl_api_registration_t *reg;
 
-  u32 table_id = ntohl (mp->table_id);
+  u32 table_id = mp->table_id;
   vnet_classify_table_t *t;
 
   reg = vl_api_client_index_to_registration (mp->client_index);
@@ -727,18 +715,18 @@ static void
   int rv;
   u32 sw_if_index, ip4_table_index, ip6_table_index;
 
-  ip4_table_index = ntohl (mp->ip4_table_index);
-  ip6_table_index = ntohl (mp->ip6_table_index);
-  sw_if_index = ntohl (mp->sw_if_index);
+  ip4_table_index = mp->ip4_table_index;
+  ip6_table_index = mp->ip6_table_index;
+  sw_if_index = mp->sw_if_index;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   rv = vnet_set_flow_classify_intfc (vm, sw_if_index, ip4_table_index,
 				     ip6_table_index, mp->is_add);
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_FLOW_CLASSIFY_SET_INTERFACE_REPLY);
+  REPLY_MACRO_END (VL_API_FLOW_CLASSIFY_SET_INTERFACE_REPLY);
 }
 
 static void
@@ -750,12 +738,12 @@ send_flow_classify_details (u32 sw_if_index,
 
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_FLOW_CLASSIFY_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_FLOW_CLASSIFY_DETAILS;
   mp->context = context;
-  mp->sw_if_index = htonl (sw_if_index);
-  mp->table_index = htonl (table_index);
+  mp->sw_if_index = sw_if_index;
+  mp->table_index = table_index;
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -771,7 +759,7 @@ vl_api_flow_classify_dump_t_handler (vl_api_flow_classify_dump_t * mp)
   if (!reg)
     return;
 
-  filter_sw_if_index = ntohl (mp->sw_if_index);
+  filter_sw_if_index = mp->sw_if_index;
   if (filter_sw_if_index
       >= vec_len (pcm->classify_table_index_by_sw_if_index[mp->type]))
     return;
@@ -802,10 +790,10 @@ static void vl_api_classify_set_interface_ip_table_t_handler
   vl_api_classify_set_interface_ip_table_reply_t *rmp;
   int rv;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  u32 table_index = ntohl (mp->table_index);
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 table_index = mp->table_index;
+  u32 sw_if_index = mp->sw_if_index;
 
   if (mp->is_ipv6)
     rv = vnet_set_ip6_classify_intfc (vm, sw_if_index, table_index);
@@ -814,7 +802,7 @@ static void vl_api_classify_set_interface_ip_table_t_handler
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_CLASSIFY_SET_INTERFACE_IP_TABLE_REPLY);
+  REPLY_MACRO_END (VL_API_CLASSIFY_SET_INTERFACE_IP_TABLE_REPLY);
 }
 
 static void vl_api_classify_set_interface_l2_tables_t_handler
@@ -825,12 +813,12 @@ static void vl_api_classify_set_interface_l2_tables_t_handler
   u32 sw_if_index, ip4_table_index, ip6_table_index, other_table_index;
   int enable;
 
-  ip4_table_index = ntohl (mp->ip4_table_index);
-  ip6_table_index = ntohl (mp->ip6_table_index);
-  other_table_index = ntohl (mp->other_table_index);
-  sw_if_index = ntohl (mp->sw_if_index);
+  ip4_table_index = mp->ip4_table_index;
+  ip6_table_index = mp->ip6_table_index;
+  other_table_index = mp->other_table_index;
+  sw_if_index = mp->sw_if_index;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   if (mp->is_input)
     rv = vnet_l2_input_classify_set_tables (sw_if_index, ip4_table_index,
@@ -857,7 +845,7 @@ static void vl_api_classify_set_interface_l2_tables_t_handler
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_CLASSIFY_SET_INTERFACE_L2_TABLES_REPLY);
+  REPLY_MACRO_END (VL_API_CLASSIFY_SET_INTERFACE_L2_TABLES_REPLY);
 }
 
 static void vl_api_input_acl_set_interface_t_handler
@@ -867,19 +855,19 @@ static void vl_api_input_acl_set_interface_t_handler
   vl_api_input_acl_set_interface_reply_t *rmp;
   int rv;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  u32 ip4_table_index = ntohl (mp->ip4_table_index);
-  u32 ip6_table_index = ntohl (mp->ip6_table_index);
-  u32 l2_table_index = ntohl (mp->l2_table_index);
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 ip4_table_index = mp->ip4_table_index;
+  u32 ip6_table_index = mp->ip6_table_index;
+  u32 l2_table_index = mp->l2_table_index;
+  u32 sw_if_index = mp->sw_if_index;
 
   rv = vnet_set_input_acl_intfc (vm, sw_if_index, ip4_table_index,
 				 ip6_table_index, l2_table_index, mp->is_add);
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_INPUT_ACL_SET_INTERFACE_REPLY);
+  REPLY_MACRO_END (VL_API_INPUT_ACL_SET_INTERFACE_REPLY);
 }
 
 static void
@@ -889,13 +877,12 @@ vl_api_punt_acl_add_del_t_handler (vl_api_punt_acl_add_del_t *mp)
   vl_api_punt_acl_add_del_reply_t *rmp;
   int rv;
 
-  rv = vnet_set_in_out_acl_intfc (
-    vm, 0 /* sw_if_index */, ~0 /* ip4_table_index */,
-    ~0 /* ip6_table_index */, ~0 /* l2_table_index */,
-    ntohl (mp->ip4_table_index), ntohl (mp->ip6_table_index), mp->is_add,
-    0 /* is_output */);
+  rv = vnet_set_in_out_acl_intfc (vm, 0 /* sw_if_index */, ~0 /* ip4_table_index */,
+				  ~0 /* ip6_table_index */, ~0 /* l2_table_index */,
+				  mp->ip4_table_index, mp->ip6_table_index, mp->is_add,
+				  0 /* is_output */);
 
-  REPLY_MACRO (VL_API_PUNT_ACL_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_PUNT_ACL_ADD_DEL_REPLY);
 }
 
 static void
@@ -913,10 +900,10 @@ vl_api_punt_acl_get_t_handler (vl_api_punt_acl_get_t *mp)
   const u32 ip4_table_index = vec_len (ip4_table) ? ip4_table[0] : ~0;
   const u32 ip6_table_index = vec_len (ip6_table) ? ip6_table[0] : ~0;
 
-  REPLY_MACRO2 (VL_API_PUNT_ACL_GET_REPLY, ({
-		  rmp->ip4_table_index = ntohl (ip4_table_index);
-		  rmp->ip6_table_index = ntohl (ip6_table_index);
-		}));
+  REPLY_MACRO2_END (VL_API_PUNT_ACL_GET_REPLY, ({
+		      rmp->ip4_table_index = ip4_table_index;
+		      rmp->ip6_table_index = ip6_table_index;
+		    }));
 }
 
 static void vl_api_output_acl_set_interface_t_handler
@@ -926,12 +913,12 @@ static void vl_api_output_acl_set_interface_t_handler
   vl_api_output_acl_set_interface_reply_t *rmp;
   int rv;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  u32 ip4_table_index = ntohl (mp->ip4_table_index);
-  u32 ip6_table_index = ntohl (mp->ip6_table_index);
-  u32 l2_table_index = ntohl (mp->l2_table_index);
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 ip4_table_index = mp->ip4_table_index;
+  u32 ip6_table_index = mp->ip6_table_index;
+  u32 l2_table_index = mp->l2_table_index;
+  u32 sw_if_index = mp->sw_if_index;
 
   rv = vnet_set_output_acl_intfc (vm, sw_if_index, ip4_table_index,
 				  ip6_table_index, l2_table_index,
@@ -939,7 +926,7 @@ static void vl_api_output_acl_set_interface_t_handler
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_OUTPUT_ACL_SET_INTERFACE_REPLY);
+  REPLY_MACRO_END (VL_API_OUTPUT_ACL_SET_INTERFACE_REPLY);
 }
 
 #include <classify/classify.api.c>

@@ -44,16 +44,15 @@ send_sw_if_l2tpv3_tunnel_details (vpe_api_main_t * am,
 
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id =
-    ntohs (VL_API_SW_IF_L2TPV3_TUNNEL_DETAILS + REPLY_MSG_ID_BASE);
+  mp->_vl_msg_id = VL_API_SW_IF_L2TPV3_TUNNEL_DETAILS + REPLY_MSG_ID_BASE;
   strncpy ((char *) mp->interface_name, (char *) if_name,
 	   ARRAY_LEN (mp->interface_name) - 1);
-  mp->sw_if_index = ntohl (si->sw_if_index);
-  mp->local_session_id = s->local_session_id;
-  mp->remote_session_id = s->remote_session_id;
-  mp->local_cookie[0] = s->local_cookie[0];
-  mp->local_cookie[1] = s->local_cookie[1];
-  mp->remote_cookie = s->remote_cookie;
+  mp->sw_if_index = si->sw_if_index;
+  mp->local_session_id = ntohl (s->local_session_id);
+  mp->remote_session_id = ntohl (s->remote_session_id);
+  mp->local_cookie[0] = clib_net_to_host_u64 (s->local_cookie[0]);
+  mp->local_cookie[1] = clib_net_to_host_u64 (s->local_cookie[1]);
+  mp->remote_cookie = clib_net_to_host_u64 (s->remote_cookie);
   ip_address_encode ((ip46_address_t *) & s->client_address, IP46_TYPE_IP6,
 		     &mp->client_address);
   ip_address_encode ((ip46_address_t *) & s->our_address, IP46_TYPE_IP6,
@@ -61,7 +60,7 @@ send_sw_if_l2tpv3_tunnel_details (vpe_api_main_t * am,
   mp->l2_sublayer_present = s->l2_sublayer_present;
   mp->context = context;
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 
@@ -105,9 +104,7 @@ static void vl_api_l2tpv3_create_tunnel_t_handler
     {
       uword *p;
       ip6_main_t *im = &ip6_main;
-      if (!
-	  (p =
-	   hash_get (im->fib_index_by_table_id, ntohl (mp->encap_vrf_id))))
+      if (!(p = hash_get (im->fib_index_by_table_id, mp->encap_vrf_id)))
 	{
 	  rv = VNET_API_ERROR_NO_SUCH_FIB;
 	  goto out;
@@ -122,21 +119,12 @@ static void vl_api_l2tpv3_create_tunnel_t_handler
   ip_address_decode (&mp->client_address, &client);
   ip_address_decode (&mp->our_address, &our);
 
-  rv = create_l2tpv3_ipv6_tunnel (lm,
-				  &client.ip6,
-				  &our.ip6,
-				  ntohl (mp->local_session_id),
-				  ntohl (mp->remote_session_id),
-				  clib_net_to_host_u64 (mp->local_cookie),
-				  clib_net_to_host_u64 (mp->remote_cookie),
-				  mp->l2_sublayer_present,
-				  encap_fib_index, &sw_if_index);
+  rv = create_l2tpv3_ipv6_tunnel (lm, &client.ip6, &our.ip6, mp->local_session_id,
+				  mp->remote_session_id, mp->local_cookie, mp->remote_cookie,
+				  mp->l2_sublayer_present, encap_fib_index, &sw_if_index);
 
 out:
-  REPLY_MACRO2(VL_API_L2TPV3_CREATE_TUNNEL_REPLY,
-  ({
-    rmp->sw_if_index = ntohl (sw_if_index);
-  }));
+  REPLY_MACRO2_END (VL_API_L2TPV3_CREATE_TUNNEL_REPLY, ({ rmp->sw_if_index = sw_if_index; }));
 }
 
 static void vl_api_l2tpv3_set_tunnel_cookies_t_handler
@@ -146,16 +134,13 @@ static void vl_api_l2tpv3_set_tunnel_cookies_t_handler
   l2t_main_t *lm = &l2t_main;
   int rv;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  rv = l2tpv3_set_tunnel_cookies (lm, ntohl (mp->sw_if_index),
-				  clib_net_to_host_u64 (mp->new_local_cookie),
-				  clib_net_to_host_u64
-				  (mp->new_remote_cookie));
+  rv = l2tpv3_set_tunnel_cookies (lm, mp->sw_if_index, mp->new_local_cookie, mp->new_remote_cookie);
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_L2TPV3_SET_TUNNEL_COOKIES_REPLY);
+  REPLY_MACRO_END (VL_API_L2TPV3_SET_TUNNEL_COOKIES_REPLY);
 }
 
 static void vl_api_l2tpv3_interface_enable_disable_t_handler
@@ -165,14 +150,13 @@ static void vl_api_l2tpv3_interface_enable_disable_t_handler
   vnet_main_t *vnm = vnet_get_main ();
   vl_api_l2tpv3_interface_enable_disable_reply_t *rmp;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  rv = l2tpv3_interface_enable_disable
-    (vnm, ntohl (mp->sw_if_index), mp->enable_disable);
+  rv = l2tpv3_interface_enable_disable (vnm, mp->sw_if_index, mp->enable_disable);
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_L2TPV3_INTERFACE_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_L2TPV3_INTERFACE_ENABLE_DISABLE_REPLY);
 }
 
 static void vl_api_l2tpv3_set_lookup_key_t_handler
@@ -191,7 +175,7 @@ static void vl_api_l2tpv3_set_lookup_key_t_handler
   lm->lookup_type = (ip6_to_l2_lookup_t) mp->key;
 
 out:
-  REPLY_MACRO (VL_API_L2TPV3_SET_LOOKUP_KEY_REPLY);
+  REPLY_MACRO_END (VL_API_L2TPV3_SET_LOOKUP_KEY_REPLY);
 }
 
 /*

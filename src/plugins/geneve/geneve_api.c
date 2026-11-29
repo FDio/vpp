@@ -32,14 +32,14 @@ static void
 {
   vl_api_sw_interface_set_geneve_bypass_reply_t *rmp;
   int rv = 0;
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   vnet_int_geneve_bypass_mode (sw_if_index, mp->is_ipv6, mp->enable);
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_SW_INTERFACE_SET_GENEVE_BYPASS_REPLY);
+  REPLY_MACRO_END (VL_API_SW_INTERFACE_SET_GENEVE_BYPASS_REPLY);
 }
 
 static void vl_api_geneve_add_del_tunnel_t_handler
@@ -50,7 +50,7 @@ static void vl_api_geneve_add_del_tunnel_t_handler
   u32 sw_if_index = ~0;
   ip4_main_t *im = &ip4_main;
 
-  uword *p = hash_get (im->fib_index_by_table_id, ntohl (mp->encap_vrf_id));
+  uword *p = hash_get (im->fib_index_by_table_id, mp->encap_vrf_id);
   if (!p)
     {
       rv = VNET_API_ERROR_NO_SUCH_FIB;
@@ -60,10 +60,10 @@ static void vl_api_geneve_add_del_tunnel_t_handler
   vnet_geneve_add_del_tunnel_args_t a = {
     .is_add = mp->is_add,
     .is_ip6 = mp->remote_address.af,
-    .mcast_sw_if_index = ntohl (mp->mcast_sw_if_index),
+    .mcast_sw_if_index = mp->mcast_sw_if_index,
     .encap_fib_index = p[0],
-    .decap_next_index = ntohl (mp->decap_next_index),
-    .vni = ntohl (mp->vni),
+    .decap_next_index = mp->decap_next_index,
+    .vni = mp->vni,
   };
 
   ip_address_decode (&mp->remote_address, &a.remote);
@@ -85,10 +85,7 @@ static void vl_api_geneve_add_del_tunnel_t_handler
   rv = vnet_geneve_add_del_tunnel (&a, &sw_if_index);
 
 out:
-  REPLY_MACRO2(VL_API_GENEVE_ADD_DEL_TUNNEL_REPLY,
-  ({
-    rmp->sw_if_index = ntohl (sw_if_index);
-  }));
+  REPLY_MACRO2_END (VL_API_GENEVE_ADD_DEL_TUNNEL_REPLY, ({ rmp->sw_if_index = sw_if_index; }));
 }
 
 static void vl_api_geneve_add_del_tunnel2_t_handler
@@ -99,7 +96,7 @@ static void vl_api_geneve_add_del_tunnel2_t_handler
   u32 sw_if_index = ~0;
   ip4_main_t *im = &ip4_main;
 
-  uword *p = hash_get (im->fib_index_by_table_id, ntohl (mp->encap_vrf_id));
+  uword *p = hash_get (im->fib_index_by_table_id, mp->encap_vrf_id);
   if (!p)
     {
       rv = VNET_API_ERROR_NO_SUCH_FIB;
@@ -109,10 +106,10 @@ static void vl_api_geneve_add_del_tunnel2_t_handler
   vnet_geneve_add_del_tunnel_args_t a = {
     .is_add = mp->is_add,
     .is_ip6 = mp->remote_address.af,
-    .mcast_sw_if_index = ntohl (mp->mcast_sw_if_index),
+    .mcast_sw_if_index = mp->mcast_sw_if_index,
     .encap_fib_index = p[0],
-    .decap_next_index = ntohl (mp->decap_next_index),
-    .vni = ntohl (mp->vni),
+    .decap_next_index = mp->decap_next_index,
+    .vni = mp->vni,
     .l3_mode = mp->l3_mode,
   };
 
@@ -135,10 +132,7 @@ static void vl_api_geneve_add_del_tunnel2_t_handler
   rv = vnet_geneve_add_del_tunnel (&a, &sw_if_index);
 
 out:
-  REPLY_MACRO2(VL_API_GENEVE_ADD_DEL_TUNNEL2_REPLY,
-  ({
-    rmp->sw_if_index = ntohl (sw_if_index);
-  }));
+  REPLY_MACRO2_END (VL_API_GENEVE_ADD_DEL_TUNNEL2_REPLY, ({ rmp->sw_if_index = sw_if_index; }));
 }
 
 static void send_geneve_tunnel_details
@@ -151,22 +145,21 @@ static void send_geneve_tunnel_details
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (VL_API_GENEVE_TUNNEL_DETAILS + REPLY_MSG_ID_BASE);
+  rmp->_vl_msg_id = VL_API_GENEVE_TUNNEL_DETAILS + REPLY_MSG_ID_BASE;
   ip_address_encode (&t->local, is_ipv6 ? IP46_TYPE_IP6 : IP46_TYPE_IP4,
 		     &rmp->src_address);
   ip_address_encode (&t->remote, is_ipv6 ? IP46_TYPE_IP6 : IP46_TYPE_IP4,
 		     &rmp->dst_address);
   rmp->encap_vrf_id =
-    htonl (is_ipv6 ? im6->fibs[t->encap_fib_index].
-	   ft_table_id : im4->fibs[t->encap_fib_index].ft_table_id);
+    is_ipv6 ? im6->fibs[t->encap_fib_index].ft_table_id : im4->fibs[t->encap_fib_index].ft_table_id;
 
-  rmp->mcast_sw_if_index = htonl (t->mcast_sw_if_index);
-  rmp->vni = htonl (t->vni);
-  rmp->decap_next_index = htonl (t->decap_next_index);
-  rmp->sw_if_index = htonl (t->sw_if_index);
+  rmp->mcast_sw_if_index = t->mcast_sw_if_index;
+  rmp->vni = t->vni;
+  rmp->decap_next_index = t->decap_next_index;
+  rmp->sw_if_index = t->sw_if_index;
   rmp->context = context;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void vl_api_geneve_tunnel_dump_t_handler
@@ -181,7 +174,7 @@ static void vl_api_geneve_tunnel_dump_t_handler
   if (!reg)
     return;
 
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
 
   if (~0 == sw_if_index)
     {

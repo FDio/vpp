@@ -21,14 +21,14 @@ vl_api_sfdp_interface_input_set_t_handler (
   vl_api_sfdp_interface_input_set_t *mp)
 {
   sfdp_interface_input_main_t *vim = &sfdp_interface_input_main;
-  u32 sw_if_index = clib_net_to_host_u32 (mp->sw_if_index);
-  u32 tenant_id = clib_net_to_host_u32 (mp->tenant_id);
+  u32 sw_if_index = mp->sw_if_index;
+  u32 tenant_id = mp->tenant_id;
   u8 unset = mp->is_disable;
   u8 is_ip6 = mp->is_ip6;
   clib_error_t *err = sfdp_interface_input_set_tenant (vim, sw_if_index, tenant_id, is_ip6, unset);
   int rv = err ? -1 : 0;
   vl_api_sfdp_interface_input_set_reply_t *rmp;
-  REPLY_MACRO (VL_API_SFDP_INTERFACE_INPUT_SET_REPLY);
+  REPLY_MACRO_END (VL_API_SFDP_INTERFACE_INPUT_SET_REPLY);
 }
 
 #include <sfdp_services/base/interface_input/interface_input.api.c>

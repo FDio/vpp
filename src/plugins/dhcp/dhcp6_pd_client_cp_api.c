@@ -30,16 +30,16 @@ static void
   u32 sw_if_index;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
 
   rv = dhcp6_pd_client_enable_disable (sw_if_index,
 				       mp->prefix_group, mp->enable);
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_DHCP6_PD_CLIENT_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_DHCP6_PD_CLIENT_ENABLE_DISABLE_REPLY);
 }
 
 static void
@@ -52,9 +52,9 @@ static void
   u8 prefix_length;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
 
   ip6_address_decode (mp->address_with_prefix.address, &address);
   prefix_length = mp->address_with_prefix.len;
@@ -64,7 +64,7 @@ static void
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_IP6_ADD_DEL_ADDRESS_USING_PREFIX_REPLY);
+  REPLY_MACRO_END (VL_API_IP6_ADD_DEL_ADDRESS_USING_PREFIX_REPLY);
 }
 
 #define vl_msg_name_crc_list

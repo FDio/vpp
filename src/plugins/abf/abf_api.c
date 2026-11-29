@@ -42,13 +42,12 @@ vl_api_abf_plugin_get_version_t_handler (vl_api_abf_plugin_get_version_t * mp)
     return;
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
-  rmp->_vl_msg_id =
-    ntohs (VL_API_ABF_PLUGIN_GET_VERSION_REPLY + abf_base_msg_id);
+  rmp->_vl_msg_id = VL_API_ABF_PLUGIN_GET_VERSION_REPLY + abf_base_msg_id;
   rmp->context = mp->context;
-  rmp->major = htonl (ABF_PLUGIN_VERSION_MAJOR);
-  rmp->minor = htonl (ABF_PLUGIN_VERSION_MINOR);
+  rmp->major = ABF_PLUGIN_VERSION_MAJOR;
+  rmp->minor = ABF_PLUGIN_VERSION_MINOR;
 
-  vl_api_send_msg (rp, (u8 *) rmp);
+  vl_api_send_msg_end (rp, rmp);
 }
 
 static void
@@ -80,17 +79,16 @@ vl_api_abf_policy_add_del_t_handler (vl_api_abf_policy_add_del_t * mp)
 
   if (mp->is_add)
     {
-      rv = abf_policy_update (ntohl (mp->policy.policy_id),
-			      ntohl (mp->policy.acl_index), paths);
+      rv = abf_policy_update (mp->policy.policy_id, mp->policy.acl_index, paths);
     }
   else
     {
-      rv = abf_policy_delete (ntohl (mp->policy.policy_id), paths);
+      rv = abf_policy_delete (mp->policy.policy_id, paths);
     }
 done:
   vec_free (paths);
 
-  REPLY_MACRO (VL_API_ABF_POLICY_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_ABF_POLICY_ADD_DEL_REPLY);
 }
 
 static void
@@ -103,17 +101,15 @@ vl_api_abf_itf_attach_add_del_t_handler (vl_api_abf_itf_attach_add_del_t * mp)
 
   if (mp->is_add)
     {
-      rv = abf_itf_attach (fproto, ntohl (mp->attach.policy_id),
-			   ntohl (mp->attach.priority),
-			   ntohl (mp->attach.sw_if_index));
+      rv =
+	abf_itf_attach (fproto, mp->attach.policy_id, mp->attach.priority, mp->attach.sw_if_index);
     }
   else
     {
-      rv = abf_itf_detach (fproto, ntohl (mp->attach.policy_id),
-			   ntohl (mp->attach.sw_if_index));
+      rv = abf_itf_detach (fproto, mp->attach.policy_id, mp->attach.sw_if_index);
     }
 
-  REPLY_MACRO (VL_API_ABF_ITF_ATTACH_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_ABF_ITF_ATTACH_ADD_DEL_REPLY);
 }
 
 typedef struct abf_dump_walk_ctx_t_
@@ -143,13 +139,13 @@ abf_policy_send_details (u32 api, void *args)
 
   mp = vl_msg_api_alloc (msg_size);
   clib_memset (mp, 0, msg_size);
-  mp->_vl_msg_id = ntohs (VL_API_ABF_POLICY_DETAILS + abf_base_msg_id);
+  mp->_vl_msg_id = VL_API_ABF_POLICY_DETAILS + abf_base_msg_id;
 
   /* fill in the message */
   mp->context = ctx->context;
   mp->policy.n_paths = n_paths;
-  mp->policy.acl_index = htonl (ap->ap_acl);
-  mp->policy.policy_id = htonl (ap->ap_id);
+  mp->policy.acl_index = ap->ap_acl;
+  mp->policy.policy_id = ap->ap_id;
 
   fib_path_list_walk_w_ext (ap->ap_pl, NULL, fib_path_encode, &walk_ctx);
 
@@ -160,7 +156,7 @@ abf_policy_send_details (u32 api, void *args)
     fp++;
   }
 
-  vl_api_send_msg (ctx->rp, (u8 *) mp);
+  vl_api_send_msg_end (ctx->rp, mp);
 
   vec_free (walk_ctx.rpaths);
 
@@ -197,15 +193,15 @@ abf_itf_attach_send_details (u32 aiai, void *args)
   ap = abf_policy_get (aia->aia_abf);
 
   mp = vl_msg_api_alloc (sizeof (*mp));
-  mp->_vl_msg_id = ntohs (VL_API_ABF_ITF_ATTACH_DETAILS + abf_base_msg_id);
+  mp->_vl_msg_id = VL_API_ABF_ITF_ATTACH_DETAILS + abf_base_msg_id;
 
   mp->context = ctx->context;
-  mp->attach.policy_id = htonl (ap->ap_id);
-  mp->attach.sw_if_index = htonl (aia->aia_sw_if_index);
-  mp->attach.priority = htonl (aia->aia_prio);
+  mp->attach.policy_id = ap->ap_id;
+  mp->attach.sw_if_index = aia->aia_sw_if_index;
+  mp->attach.priority = aia->aia_prio;
   mp->attach.is_ipv6 = (aia->aia_proto == FIB_PROTOCOL_IP6);
 
-  vl_api_send_msg (ctx->rp, (u8 *) mp);
+  vl_api_send_msg_end (ctx->rp, mp);
 
   return (1);
 }

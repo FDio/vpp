@@ -477,8 +477,8 @@ static void vl_api_nsim_cross_connect_enable_disable_t_handler
   int rv;
   u32 sw_if_index0, sw_if_index1;
 
-  sw_if_index0 = clib_net_to_host_u32 (mp->sw_if_index0);
-  sw_if_index1 = clib_net_to_host_u32 (mp->sw_if_index1);
+  sw_if_index0 = mp->sw_if_index0;
+  sw_if_index1 = mp->sw_if_index1;
 
   if (!vnet_sw_if_index_is_api_valid (sw_if_index0))
     {
@@ -495,7 +495,7 @@ static void vl_api_nsim_cross_connect_enable_disable_t_handler
 					  (int) (mp->enable_disable));
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_NSIM_CROSS_CONNECT_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_NSIM_CROSS_CONNECT_ENABLE_DISABLE_REPLY);
 }
 
 /* API message handler */
@@ -505,13 +505,12 @@ static void vl_api_nsim_output_feature_enable_disable_t_handler
   vl_api_nsim_output_feature_enable_disable_reply_t *rmp;
   nsim_main_t *nsm = &nsim_main;
   int rv;
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  rv = nsim_output_feature_enable_disable (nsm, ntohl (mp->sw_if_index),
-					   (int) (mp->enable_disable));
+  rv = nsim_output_feature_enable_disable (nsm, mp->sw_if_index, (int) (mp->enable_disable));
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_NSIM_OUTPUT_FEATURE_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_NSIM_OUTPUT_FEATURE_ENABLE_DISABLE_REPLY);
 }
 
 /* API message handler */
@@ -527,11 +526,11 @@ vl_api_nsim_configure_t_handler (vl_api_nsim_configure_t *mp)
   u32 packet_size, packets_per_drop;
   int rv;
 
-  delay = ((f64) (ntohl (mp->delay_in_usec))) * 1e-6;
-  bandwidth = (f64) (clib_net_to_host_u64 (mp->bandwidth_in_bits_per_second));
-  packet_size = ntohl (mp->average_packet_size);
+  delay = ((f64) (mp->delay_in_usec)) * 1e-6;
+  bandwidth = (f64) (mp->bandwidth_in_bits_per_second);
+  packet_size = mp->average_packet_size;
 
-  packets_per_drop = ntohl (mp->packets_per_drop);
+  packets_per_drop = mp->packets_per_drop;
   if (packets_per_drop > 0)
     drop_fraction = 1.0 / (f64) (packets_per_drop);
 
@@ -540,7 +539,7 @@ vl_api_nsim_configure_t_handler (vl_api_nsim_configure_t *mp)
   rv = nsim_configure (nsm, bandwidth, delay, packet_size, &loss, reorder_rate,
 		       reorder_rate > 0.0 ? delay : 0.0, &model, nsm->seed, nsm->poll_main_thread);
 
-  REPLY_MACRO (VL_API_NSIM_CONFIGURE_REPLY);
+  REPLY_MACRO_END (VL_API_NSIM_CONFIGURE_REPLY);
 }
 
 static void
@@ -555,15 +554,15 @@ vl_api_nsim_configure2_t_handler (vl_api_nsim_configure2_t *mp)
   u32 packet_size, packets_per_drop, packets_per_reorder;
   int rv;
 
-  delay = ((f64) (ntohl (mp->delay_in_usec))) * 1e-6;
-  bandwidth = (f64) (clib_net_to_host_u64 (mp->bandwidth_in_bits_per_second));
-  packet_size = ntohl (mp->average_packet_size);
+  delay = ((f64) (mp->delay_in_usec)) * 1e-6;
+  bandwidth = (f64) (mp->bandwidth_in_bits_per_second);
+  packet_size = mp->average_packet_size;
 
-  packets_per_drop = ntohl (mp->packets_per_drop);
+  packets_per_drop = mp->packets_per_drop;
   if (packets_per_drop > 0)
     drop_fraction = 1.0 / (f64) (packets_per_drop);
 
-  packets_per_reorder = ntohl (mp->packets_per_reorder);
+  packets_per_reorder = mp->packets_per_reorder;
   if (packets_per_reorder > 0)
     reorder_rate = 1.0 / (f64) packets_per_reorder;
 
@@ -572,7 +571,7 @@ vl_api_nsim_configure2_t_handler (vl_api_nsim_configure2_t *mp)
   rv = nsim_configure (nsm, bandwidth, delay, packet_size, &loss, reorder_rate,
 		       reorder_rate > 0.0 ? delay : 0.0, &model, nsm->seed, nsm->poll_main_thread);
 
-  REPLY_MACRO (VL_API_NSIM_CONFIGURE2_REPLY);
+  REPLY_MACRO_END (VL_API_NSIM_CONFIGURE2_REPLY);
 }
 
 /*

@@ -28,9 +28,9 @@ vl_api_trace_set_filters_t_handler (vl_api_trace_set_filters_t * mp)
 {
   vlib_main_t *vm = vlib_get_main ();
   tracedump_main_t *tdmp = &tracedump_main;
-  u32 node_index = clib_net_to_host_u32 (mp->node_index);
-  u32 flag = clib_net_to_host_u32 (mp->flag);
-  u32 count = clib_net_to_host_u32 (mp->count);
+  u32 node_index = mp->node_index;
+  u32 flag = mp->flag;
+  u32 count = mp->count;
   vl_api_trace_set_filters_reply_t *rmp;
   int rv = 0;
 
@@ -55,7 +55,7 @@ vl_api_trace_set_filters_t_handler (vl_api_trace_set_filters_t * mp)
   trace_filter_set (node_index, flag, count);
 
 done:
-  REPLY_MACRO (VL_API_TRACE_SET_FILTERS_REPLY);
+  REPLY_MACRO_END (VL_API_TRACE_SET_FILTERS_REPLY);
 }
 
 
@@ -64,8 +64,8 @@ vl_api_trace_capture_packets_t_handler (vl_api_trace_capture_packets_t * mp)
 {
   vlib_main_t *vm = vlib_get_main ();
   tracedump_main_t *tdmp = &tracedump_main;
-  u32 add = clib_net_to_host_u32 (mp->max_packets);
-  u32 node_index = clib_net_to_host_u32 (mp->node_index);
+  u32 add = mp->max_packets;
+  u32 node_index = mp->node_index;
   u8 filter = mp->use_filter;
   u8 verbose = mp->verbose;
   u8 pre_clear = mp->pre_capture_clear;
@@ -97,7 +97,7 @@ vl_api_trace_capture_packets_t_handler (vl_api_trace_capture_packets_t * mp)
   trace_update_capture_options (add, node_index, filter, verbose);
 
 done:
-  REPLY_MACRO (VL_API_TRACE_CAPTURE_PACKETS_REPLY);
+  REPLY_MACRO_END (VL_API_TRACE_CAPTURE_PACKETS_REPLY);
 }
 
 
@@ -110,7 +110,7 @@ vl_api_trace_clear_capture_t_handler (vl_api_trace_clear_capture_t * mp)
   vlib_trace_stop_and_clear ();
 
   int rv = 0;
-  REPLY_MACRO (VL_API_TRACE_CLEAR_CAPTURE_REPLY);
+  REPLY_MACRO_END (VL_API_TRACE_CLEAR_CAPTURE_REPLY);
 }
 
 
@@ -198,9 +198,9 @@ vl_api_trace_dump_t_handler (vl_api_trace_dump_t * mp)
     }
 
   /* Now, where were we? */
-  iterator_thread_id = clib_net_to_host_u32 (mp->thread_id);
-  iterator_position = clib_net_to_host_u32 (mp->position);
-  max_records = clib_net_to_host_u32 (mp->max_records);
+  iterator_thread_id = mp->thread_id;
+  iterator_position = mp->position;
+  max_records = mp->max_records;
 
   /* Don't overflow the existing queue space for shared memory API clients. */
   if (rp->vl_input_queue)
@@ -262,13 +262,12 @@ vl_api_trace_dump_t_handler (vl_api_trace_dump_t * mp)
 	    format (s, "%U", format_vlib_trace, vlib_get_first_main (), th[0]);
 
 	  dmp = vl_msg_api_alloc (sizeof (*dmp) + vec_len (s));
-	  dmp->_vl_msg_id =
-	    htons (VL_API_TRACE_DETAILS + (tdmp->msg_id_base));
+	  dmp->_vl_msg_id = VL_API_TRACE_DETAILS + (tdmp->msg_id_base);
 	  dmp->context = mp->context;
-	  last_thread_id = dmp->thread_id = ntohl (i);
-	  last_position = dmp->position = ntohl (j);
+	  last_thread_id = dmp->thread_id = i;
+	  last_position = dmp->position = j;
 	  vl_api_vec_to_api_string (s, &dmp->trace_data);
-	  dmp->packet_number = htonl (j);
+	  dmp->packet_number = j;
 	  dmp->more_threads = 0;
 	  dmp->more_this_thread = 0;
 
@@ -289,11 +288,11 @@ vl_api_trace_dump_t_handler (vl_api_trace_dump_t * mp)
 	      last_done = dmp->done = 1;
 	      last_more_threads = dmp->more_threads = 0;
 	      last_more_this_thread = dmp->more_this_thread = 0;
-	      vl_api_send_msg (rp, (u8 *) dmp);
+	      vl_api_send_msg_end (rp, dmp);
 	      goto doublebreak;
 	    }
 	  last_done = dmp->done;
-	  vl_api_send_msg (rp, (u8 *) dmp);
+	  vl_api_send_msg_end (rp, dmp);
 
 	  max_records--;
 	}
@@ -303,9 +302,9 @@ vl_api_trace_dump_t_handler (vl_api_trace_dump_t * mp)
 doublebreak:;
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
-  rmp->_vl_msg_id = htons (VL_API_TRACE_DUMP_REPLY + (tdmp->msg_id_base));
+  rmp->_vl_msg_id = VL_API_TRACE_DUMP_REPLY + (tdmp->msg_id_base);
   rmp->context = mp->context;
-  rmp->retval = clib_host_to_net_u32 (retval);
+  rmp->retval = retval;
   rmp->last_thread_id = last_thread_id;
   rmp->last_position = last_position;
   rmp->done = last_done;
@@ -319,7 +318,7 @@ doublebreak:;
       rmp->done = 1;
       rmp->flush_only = 1;
     }
-  vl_api_send_msg (rp, (u8 *) rmp);
+  vl_api_send_msg_end (rp, rmp);
 
   vec_free (s);
 }
@@ -355,9 +354,9 @@ vl_api_trace_v2_dump_t_handler (vl_api_trace_v2_dump_t *mp)
     }
 
   /* Now, where were we? */
-  first_thread_id = last_thread_id = clib_net_to_host_u32 (mp->thread_id);
-  first_position = clib_net_to_host_u32 (mp->position);
-  max = clib_net_to_host_u32 (mp->max);
+  first_thread_id = last_thread_id = mp->thread_id;
+  first_position = mp->position;
+  max = mp->max;
 
   if (first_thread_id == ~0)
     {
@@ -425,15 +424,14 @@ vl_api_trace_v2_dump_t_handler (vl_api_trace_v2_dump_t *mp)
 	    format (s, "%U", format_vlib_trace, vlib_get_first_main (), th[0]);
 
 	  dmp = vl_msg_api_alloc (sizeof (*dmp) + vec_len (s));
-	  dmp->_vl_msg_id =
-	    htons (VL_API_TRACE_V2_DETAILS + (tdmp->msg_id_base));
+	  dmp->_vl_msg_id = VL_API_TRACE_V2_DETAILS + (tdmp->msg_id_base);
 	  dmp->context = mp->context;
-	  dmp->thread_id = ntohl (i);
-	  dmp->position = ntohl (j);
+	  dmp->thread_id = i;
+	  dmp->position = j;
 	  dmp->more = j < vec_len (client_trace_cache[i]) - 1;
 	  vl_api_vec_to_api_string (s, &dmp->trace_data);
 
-	  vl_api_send_msg (rp, (u8 *) dmp);
+	  vl_api_send_msg_end (rp, dmp);
 	}
     }
 
@@ -459,7 +457,7 @@ vl_api_trace_clear_cache_t_handler (vl_api_trace_clear_cache_t *mp)
   toss_client_cache (tdmp, client_index, client_trace_cache);
 
   int rv = 0;
-  REPLY_MACRO (VL_API_TRACE_CLEAR_CACHE_REPLY);
+  REPLY_MACRO_END (VL_API_TRACE_CLEAR_CACHE_REPLY);
 }
 
 static void
@@ -483,7 +481,7 @@ vl_api_trace_set_filter_function_t_handler (
 done:
   unformat_free (&input);
   vec_free (filter_name);
-  REPLY_MACRO (VL_API_TRACE_SET_FILTER_FUNCTION_REPLY);
+  REPLY_MACRO_END (VL_API_TRACE_SET_FILTER_FUNCTION_REPLY);
 }
 
 static void
@@ -507,12 +505,11 @@ vl_api_trace_filter_function_dump_t_handler (
   while (reg)
     {
       dmp = vl_msg_api_alloc (sizeof (*dmp) + strlen (reg->name));
-      dmp->_vl_msg_id =
-	htons (VL_API_TRACE_FILTER_FUNCTION_DETAILS + (tdmp->msg_id_base));
+      dmp->_vl_msg_id = VL_API_TRACE_FILTER_FUNCTION_DETAILS + (tdmp->msg_id_base);
       dmp->context = mp->context;
       vl_api_c_string_to_api_string (reg->name, &dmp->name);
       dmp->selected = current == reg->function;
-      vl_api_send_msg (rp, (u8 *) dmp);
+      vl_api_send_msg_end (rp, dmp);
       reg = reg->next;
     }
 }

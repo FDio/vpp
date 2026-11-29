@@ -125,7 +125,7 @@ vl_api_af_xdp_delete_t_handler (vl_api_af_xdp_delete_t *mp)
   vnet_hw_interface_t *hw;
   int rv = 0;
 
-  hw = vnet_get_sup_hw_interface_api_visible_or_null (vnm, htonl (mp->sw_if_index));
+  hw = vnet_get_sup_hw_interface_api_visible_or_null (vnm, mp->sw_if_index);
   if (hw == NULL || af_xdp_device_class.index != hw->dev_class_index)
     {
       rv = VNET_API_ERROR_INVALID_INTERFACE;
@@ -137,7 +137,7 @@ vl_api_af_xdp_delete_t_handler (vl_api_af_xdp_delete_t *mp)
   rv = af_xdp_delete_if (vm, rd);
 
 reply:
-  REPLY_MACRO (VL_API_AF_XDP_DELETE_REPLY);
+  REPLY_MACRO_END (VL_API_AF_XDP_DELETE_REPLY);
 }
 
 /* set tup the API message handling tables */

@@ -98,16 +98,15 @@ vl_api_show_version_t_handler (vl_api_show_version_t * mp)
   char *vpe_api_get_version (void);
   char *vpe_api_get_build_date (void);
 
-  REPLY_MACRO2(VL_API_SHOW_VERSION_REPLY,
-  ({
-    strncpy ((char *) rmp->program, "vpe", ARRAY_LEN(rmp->program)-1);
-    strncpy ((char *) rmp->build_directory, vpe_api_get_build_directory(),
-             ARRAY_LEN(rmp->build_directory)-1);
-    strncpy ((char *) rmp->version, vpe_api_get_version(),
-             ARRAY_LEN(rmp->version)-1);
-    strncpy ((char *) rmp->build_date, vpe_api_get_build_date(),
-             ARRAY_LEN(rmp->build_date)-1);
-  }));
+  REPLY_MACRO2_END (VL_API_SHOW_VERSION_REPLY, ({
+		      strncpy ((char *) rmp->program, "vpe", ARRAY_LEN (rmp->program) - 1);
+		      strncpy ((char *) rmp->build_directory, vpe_api_get_build_directory (),
+			       ARRAY_LEN (rmp->build_directory) - 1);
+		      strncpy ((char *) rmp->version, vpe_api_get_version (),
+			       ARRAY_LEN (rmp->version) - 1);
+		      strncpy ((char *) rmp->build_date, vpe_api_get_build_date (),
+			       ARRAY_LEN (rmp->build_date) - 1);
+		    }));
 }
 
 static void
@@ -115,9 +114,8 @@ vl_api_show_vpe_system_time_t_handler (vl_api_show_vpe_system_time_t *mp)
 {
   int rv = 0;
   vl_api_show_vpe_system_time_reply_t *rmp;
-  REPLY_MACRO2 (
-    VL_API_SHOW_VPE_SYSTEM_TIME_REPLY,
-    ({ rmp->vpe_system_time = clib_host_to_net_f64 (unix_time_now ()); }));
+  REPLY_MACRO2_END (VL_API_SHOW_VPE_SYSTEM_TIME_REPLY,
+		    ({ rmp->vpe_system_time = clib_host_to_net_f64 (unix_time_now ()); }));
 }
 
 static void
@@ -136,11 +134,11 @@ show_log_details (vl_api_registration_t * reg, u32 context,
 
   rmp = vl_msg_api_alloc (msg_size);
   clib_memset (rmp, 0, msg_size);
-  rmp->_vl_msg_id = ntohs (VL_API_LOG_DETAILS + msg_id_base);
+  rmp->_vl_msg_id = VL_API_LOG_DETAILS + msg_id_base;
 
   rmp->context = context;
   rmp->timestamp = clib_host_to_net_f64 (timestamp);
-  rmp->level = htonl (*level);
+  rmp->level = *level;
 
   memcpy (rmp->msg_class, msg_class, class_len - 1);
   memcpy (rmp->message, message, message_len - 1);
@@ -148,7 +146,7 @@ show_log_details (vl_api_registration_t * reg, u32 context,
   ASSERT (0 == rmp->msg_class[class_len - 1]);
   ASSERT (0 == rmp->message[message_len - 1]);
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void

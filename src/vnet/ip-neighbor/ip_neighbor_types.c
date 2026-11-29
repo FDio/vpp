@@ -49,8 +49,7 @@ format_ip_neighbor_watcher (u8 * s, va_list * va)
 {
   ip_neighbor_watcher_t *watcher = va_arg (*va, ip_neighbor_watcher_t *);
 
-  return (format (s, "[pid:%d, client:%d]",
-		  clib_host_to_net_u32 (watcher->ipw_pid),
+  return (format (s, "[pid:%d, client:%d]", watcher->ipw_pid,
 		  clib_host_to_net_u32 (watcher->ipw_client)));
 }
 

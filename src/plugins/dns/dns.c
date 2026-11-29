@@ -125,7 +125,7 @@ static void vl_api_dns_enable_disable_t_handler
 
   rv = dns_enable_disable (vm, dm, mp->enable);
 
-  REPLY_MACRO (VL_API_DNS_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_DNS_ENABLE_DISABLE_REPLY);
 }
 
 static int
@@ -212,7 +212,7 @@ static void vl_api_dns_name_server_add_del_t_handler
   else
     rv = dns4_name_server_add_del (dm, mp->server_address, mp->is_add);
 
-  REPLY_MACRO (VL_API_DNS_NAME_SERVER_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_DNS_NAME_SERVER_ADD_DEL_REPLY);
 }
 
 void
@@ -1444,7 +1444,7 @@ vl_api_dns_resolve_name_t_handler (vl_api_dns_resolve_name_t * mp)
   /* Error, e.g. not enabled? Tell the user */
   if (rv < 0)
     {
-      REPLY_MACRO (VL_API_DNS_RESOLVE_NAME_REPLY);
+      REPLY_MACRO_END (VL_API_DNS_RESOLVE_NAME_REPLY);
       return;
     }
 
@@ -1452,13 +1452,13 @@ vl_api_dns_resolve_name_t_handler (vl_api_dns_resolve_name_t * mp)
   if (ep == 0)
     return;
 
-  REPLY_MACRO2 (VL_API_DNS_RESOLVE_NAME_REPLY, ({
-		  ip_address_copy_addr (rmp->ip4_address, &rn.address);
-		  if (ip_addr_version (&rn.address) == AF_IP4)
-		    rmp->ip4_set = 1;
-		  else
-		    rmp->ip6_set = 1;
-		}));
+  REPLY_MACRO2_END (VL_API_DNS_RESOLVE_NAME_REPLY, ({
+		      ip_address_copy_addr (rmp->ip4_address, &rn.address);
+		      if (ip_addr_version (&rn.address) == AF_IP4)
+			rmp->ip4_set = 1;
+		      else
+			rmp->ip6_set = 1;
+		    }));
 }
 
 static void
@@ -1519,7 +1519,7 @@ vl_api_dns_resolve_ip_t_handler (vl_api_dns_resolve_ip_t * mp)
   /* Error, e.g. not enabled? Tell the user */
   if (rv < 0)
     {
-      REPLY_MACRO (VL_API_DNS_RESOLVE_IP_REPLY);
+      REPLY_MACRO_END (VL_API_DNS_RESOLVE_IP_REPLY);
       return;
     }
 
@@ -1527,11 +1527,10 @@ vl_api_dns_resolve_ip_t_handler (vl_api_dns_resolve_ip_t * mp)
   if (ep == 0)
     return;
 
-  REPLY_MACRO2(VL_API_DNS_RESOLVE_IP_REPLY,
-  ({
-    rv = vnet_dns_response_to_name (ep->dns_response, rmp, 0 /* ttl-ptr */);
-    rmp->retval = clib_host_to_net_u32 (rv);
-  }));
+  REPLY_MACRO2_END (VL_API_DNS_RESOLVE_IP_REPLY, ({
+		      rv = vnet_dns_response_to_name (ep->dns_response, rmp, 0 /* ttl-ptr */);
+		      rmp->retval = rv;
+		    }));
 }
 
 static clib_error_t *

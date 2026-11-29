@@ -34,16 +34,16 @@ vl_api_vrrp_vr_update_t_handler (vl_api_vrrp_vr_update_t *mp)
   ip46_address_t *addrs = 0;
   int rv;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  api_flags = htonl (mp->flags);
+  api_flags = mp->flags;
 
   clib_memset (&vr_conf, 0, sizeof (vr_conf));
 
-  vr_conf.sw_if_index = ntohl (mp->sw_if_index);
+  vr_conf.sw_if_index = mp->sw_if_index;
   vr_conf.vr_id = mp->vr_id;
   vr_conf.priority = mp->priority;
-  vr_conf.adv_interval = ntohs (mp->interval);
+  vr_conf.adv_interval = mp->interval;
 
   if (api_flags & VRRP_API_VR_PREEMPT)
     vr_conf.flags |= VRRP_VR_PREEMPT;
@@ -101,7 +101,7 @@ vl_api_vrrp_vr_update_t_handler (vl_api_vrrp_vr_update_t *mp)
     }
   else
     {
-      vrrp_index = ntohl (mp->vrrp_index);
+      vrrp_index = mp->vrrp_index;
       rv = vrrp_vr_update (&vrrp_index, &vr_conf);
     }
 
@@ -109,9 +109,9 @@ vl_api_vrrp_vr_update_t_handler (vl_api_vrrp_vr_update_t *mp)
 
   BAD_SW_IF_INDEX_LABEL;
   // clang-format off
-  REPLY_MACRO2 (VL_API_VRRP_VR_UPDATE_REPLY,
+  REPLY_MACRO2_END (VL_API_VRRP_VR_UPDATE_REPLY,
   ({
-    rmp->vrrp_index = htonl (vrrp_index);
+    rmp->vrrp_index = vrrp_index;
   }));
   // clang-format on
 }
@@ -122,9 +122,9 @@ vl_api_vrrp_vr_del_t_handler (vl_api_vrrp_vr_del_t *mp)
   vl_api_vrrp_vr_del_reply_t *rmp;
   int rv;
 
-  rv = vrrp_vr_del (ntohl (mp->vrrp_index));
+  rv = vrrp_vr_del (mp->vrrp_index);
 
-  REPLY_MACRO (VL_API_VRRP_VR_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_VRRP_VR_DEL_REPLY);
 }
 
 static void
@@ -136,16 +136,16 @@ vl_api_vrrp_vr_add_del_t_handler (vl_api_vrrp_vr_add_del_t * mp)
   ip46_address_t *addrs = 0;
   int rv;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  api_flags = htonl (mp->flags);
+  api_flags = mp->flags;
 
   clib_memset (&vr_conf, 0, sizeof (vr_conf));
 
-  vr_conf.sw_if_index = ntohl (mp->sw_if_index);
+  vr_conf.sw_if_index = mp->sw_if_index;
   vr_conf.vr_id = mp->vr_id;
   vr_conf.priority = mp->priority;
-  vr_conf.adv_interval = ntohs (mp->interval);
+  vr_conf.adv_interval = mp->interval;
 
   if (api_flags & VRRP_API_VR_PREEMPT)
     vr_conf.flags |= VRRP_VR_PREEMPT;
@@ -211,7 +211,7 @@ vl_api_vrrp_vr_add_del_t_handler (vl_api_vrrp_vr_add_del_t * mp)
   vec_free (addrs);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_VRRP_VR_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_VRRP_VR_ADD_DEL_REPLY);
 }
 
 static vl_api_vrrp_vr_state_t
@@ -244,14 +244,14 @@ send_vrrp_vr_details (vrrp_vr_t * vr, vl_api_registration_t * reg,
   if (!mp)
     return;
   clib_memset (mp, 0, msg_size);
-  mp->_vl_msg_id = htons (VL_API_VRRP_VR_DETAILS + vmp->msg_id_base);
+  mp->_vl_msg_id = VL_API_VRRP_VR_DETAILS + vmp->msg_id_base;
   mp->context = context;
 
   /* config */
-  mp->config.sw_if_index = htonl (vr->config.sw_if_index);
+  mp->config.sw_if_index = vr->config.sw_if_index;
   mp->config.vr_id = vr->config.vr_id;
   mp->config.priority = vr->config.priority;
-  mp->config.interval = htons (vr->config.adv_interval);
+  mp->config.interval = vr->config.adv_interval;
 
   if (vr->config.flags & VRRP_VR_PREEMPT)
     api_flags |= VRRP_API_VR_PREEMPT;
@@ -262,17 +262,17 @@ send_vrrp_vr_details (vrrp_vr_t * vr, vl_api_registration_t * reg,
   if (vrrp_vr_is_ipv6 (vr))
     api_flags |= VRRP_API_VR_IPV6;
 
-  mp->config.flags = htonl (api_flags);
+  mp->config.flags = api_flags;
 
   /* runtime */
-  mp->runtime.state = htonl (vrrp_vr_state_encode (vr->runtime.state));
+  mp->runtime.state = vrrp_vr_state_encode (vr->runtime.state);
 
-  mp->runtime.master_adv_int = htons (vr->runtime.master_adv_int);
-  mp->runtime.skew = htons (vr->runtime.skew);
-  mp->runtime.master_down_int = htons (vr->runtime.master_down_int);
+  mp->runtime.master_adv_int = vr->runtime.master_adv_int;
+  mp->runtime.skew = vr->runtime.skew;
+  mp->runtime.master_down_int = vr->runtime.master_down_int;
   clib_memcpy (&mp->runtime.mac, &vr->runtime.mac, sizeof (vr->runtime.mac));
 
-  mp->runtime.tracking.interfaces_dec = htonl (vr->tracking.interfaces_dec);
+  mp->runtime.tracking.interfaces_dec = vr->tracking.interfaces_dec;
   mp->runtime.tracking.priority = vrrp_vr_priority (vr);
 
   /* addrs */
@@ -301,7 +301,7 @@ send_vrrp_vr_details (vrrp_vr_t * vr, vl_api_registration_t * reg,
     api_addr++;
   }
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -316,7 +316,7 @@ vl_api_vrrp_vr_dump_t_handler (vl_api_vrrp_vr_dump_t * mp)
   if (!reg)
     return;
 
-  sw_if_index = htonl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
 
   pool_foreach (vr, vmp->vrs)  {
 
@@ -337,13 +337,13 @@ vl_api_vrrp_vr_start_stop_t_handler (vl_api_vrrp_vr_start_stop_t * mp)
 
   clib_memset (&vr_key, 0, sizeof (vr_key));
 
-  vr_key.sw_if_index = ntohl (mp->sw_if_index);
+  vr_key.sw_if_index = mp->sw_if_index;
   vr_key.vr_id = mp->vr_id;
   vr_key.is_ipv6 = (mp->is_ipv6 != 0);
 
   rv = vrrp_vr_start_stop ((mp->is_start != 0), &vr_key);
 
-  REPLY_MACRO (VL_API_VRRP_VR_START_STOP_REPLY);
+  REPLY_MACRO_END (VL_API_VRRP_VR_START_STOP_REPLY);
 }
 
 static void
@@ -357,7 +357,7 @@ vl_api_vrrp_vr_set_peers_t_handler (vl_api_vrrp_vr_set_peers_t * mp)
 
   clib_memset (&vr_key, 0, sizeof (vr_key));
 
-  vr_key.sw_if_index = ntohl (mp->sw_if_index);
+  vr_key.sw_if_index = mp->sw_if_index;
   vr_key.vr_id = mp->vr_id;
   vr_key.is_ipv6 = (mp->is_ipv6 != 0);
 
@@ -376,7 +376,7 @@ vl_api_vrrp_vr_set_peers_t_handler (vl_api_vrrp_vr_set_peers_t * mp)
   rv = vrrp_vr_set_peers (&vr_key, peer_addrs);
 
   vec_free (peer_addrs);
-  REPLY_MACRO (VL_API_VRRP_VR_SET_PEERS_REPLY);
+  REPLY_MACRO_END (VL_API_VRRP_VR_SET_PEERS_REPLY);
 }
 
 static void
@@ -395,10 +395,10 @@ send_vrrp_vr_peer_details (vrrp_vr_t * vr, vl_api_registration_t * reg,
   if (!mp)
     return;
   clib_memset (mp, 0, msg_size);
-  mp->_vl_msg_id = htons (VL_API_VRRP_VR_PEER_DETAILS + vmp->msg_id_base);
+  mp->_vl_msg_id = VL_API_VRRP_VR_PEER_DETAILS + vmp->msg_id_base;
   mp->context = context;
 
-  mp->sw_if_index = htonl (vr->config.sw_if_index);
+  mp->sw_if_index = vr->config.sw_if_index;
   mp->vr_id = vr->config.vr_id;
   mp->is_ipv6 = vrrp_vr_is_ipv6 (vr);
 
@@ -428,7 +428,7 @@ send_vrrp_vr_peer_details (vrrp_vr_t * vr, vl_api_registration_t * reg,
     api_addr++;
   }
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -443,7 +443,7 @@ vl_api_vrrp_vr_peer_dump_t_handler (vl_api_vrrp_vr_peer_dump_t * mp)
   if (!reg)
     return;
 
-  vr_key.sw_if_index = ntohl (mp->sw_if_index);
+  vr_key.sw_if_index = mp->sw_if_index;
 
   if (vr_key.sw_if_index && (vr_key.sw_if_index != ~0))
     {
@@ -484,8 +484,7 @@ static void
   int rv = 0, i;
 
   /* lookup VR and return error if it does not exist */
-  vr =
-    vrrp_vr_lookup (ntohl (mp->sw_if_index), mp->vr_id, (mp->is_ipv6 != 0));
+  vr = vrrp_vr_lookup (mp->sw_if_index, mp->vr_id, (mp->is_ipv6 != 0));
   if (!vr)
     {
       rv = VNET_API_ERROR_INVALID_VALUE;
@@ -497,7 +496,7 @@ static void
       vl_api_vrrp_vr_track_if_t *api_track_if = &mp->ifs[i];
 
       vec_add2 (track_ifs, track_if, 1);
-      track_if->sw_if_index = ntohl (api_track_if->sw_if_index);
+      track_if->sw_if_index = api_track_if->sw_if_index;
       track_if->priority = api_track_if->priority;
     }
 
@@ -505,7 +504,7 @@ static void
 
 done:
   vec_free (track_ifs);
-  REPLY_MACRO (VL_API_VRRP_VR_TRACK_IF_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_VRRP_VR_TRACK_IF_ADD_DEL_REPLY);
 }
 
 static void
@@ -527,10 +526,10 @@ send_vrrp_vr_track_if_details (vrrp_vr_t * vr, vl_api_registration_t * reg,
   if (!mp)
     return;
   clib_memset (mp, 0, msg_size);
-  mp->_vl_msg_id = htons (VL_API_VRRP_VR_TRACK_IF_DETAILS + vmp->msg_id_base);
+  mp->_vl_msg_id = VL_API_VRRP_VR_TRACK_IF_DETAILS + vmp->msg_id_base;
   mp->context = context;
 
-  mp->sw_if_index = htonl (vr->config.sw_if_index);
+  mp->sw_if_index = vr->config.sw_if_index;
   mp->vr_id = vr->config.vr_id;
   mp->is_ipv6 = vrrp_vr_is_ipv6 (vr);
 
@@ -539,12 +538,12 @@ send_vrrp_vr_track_if_details (vrrp_vr_t * vr, vl_api_registration_t * reg,
   api_track_if = mp->ifs;
   vec_foreach (track_if, vr->tracking.interfaces)
   {
-    api_track_if->sw_if_index = htonl (track_if->sw_if_index);
+    api_track_if->sw_if_index = track_if->sw_if_index;
     api_track_if->priority = track_if->priority;
     api_track_if += 1;
   }
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -560,7 +559,7 @@ vl_api_vrrp_vr_track_if_dump_t_handler (vl_api_vrrp_vr_track_if_dump_t * mp)
 
   if (!mp->dump_all)
     {
-      vr = vrrp_vr_lookup (ntohl (mp->sw_if_index), mp->vr_id, mp->is_ipv6);
+      vr = vrrp_vr_lookup (mp->sw_if_index, mp->vr_id, mp->is_ipv6);
       send_vrrp_vr_track_if_details (vr, reg, mp->context);
 
       return;
@@ -589,7 +588,7 @@ send_vrrp_vr_event (vpe_client_registration_t * reg,
   clib_memset (mp, 0, sizeof (*mp));
   mp->_vl_msg_id = ntohs (VL_API_VRRP_VR_EVENT + vmp->msg_id_base);
   mp->client_index = reg->client_index;
-  mp->pid = reg->client_pid;
+  mp->pid = htonl (reg->client_pid);
   mp->vr.sw_if_index = ntohl (vr->config.sw_if_index);
   mp->vr.vr_id = vr->config.vr_id;
   mp->vr.is_ipv6 = ((vr->config.flags & VRRP_VR_IPV6) != 0);

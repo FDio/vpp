@@ -326,7 +326,6 @@ send_sa (ikev2_sa_t *sa, vl_api_ikev2_sa_dump_t *mp, u32 api_sa_index)
 
   REPLY_MACRO2_ZERO_END (VL_API_IKEV2_SA_DETAILS, {
     vl_api_ikev2_sa_t *rsa = &rmp->sa;
-    rsa->profile_index = rsa->profile_index;
     rsa->sa_index = api_sa_index;
 
     rsa->ispi = sa->ispi;
@@ -559,7 +558,7 @@ vl_api_ikev2_nonce_get_t_handler (vl_api_ikev2_nonce_get_t * mp)
 {
   ikev2_main_t *im = &ikev2_main;
   ikev2_sa_t *sa;
-  u32 sai = clib_net_to_host_u32 (mp->sa_index);
+  u32 sai = mp->sa_index;
   vl_api_ikev2_nonce_get_reply_t *rmp = 0;
   u8 *nonce = 0;
   int rv = 0;
@@ -574,9 +573,8 @@ vl_api_ikev2_nonce_get_t_handler (vl_api_ikev2_nonce_get_t * mp)
 
   int data_len = vec_len (nonce);
 
-  REPLY_MACRO3_ZERO (VL_API_IKEV2_NONCE_GET_REPLY, data_len,
-  {
-    rmp->data_len = clib_host_to_net_u32 (data_len);
+  REPLY_MACRO3_ZERO_END (VL_API_IKEV2_NONCE_GET_REPLY, data_len, {
+    rmp->data_len = data_len;
     clib_memcpy (rmp->nonce, nonce, data_len);
   });
 }
@@ -596,13 +594,12 @@ vl_api_ikev2_plugin_get_version_t_handler (vl_api_ikev2_plugin_get_version_t *
 
   rmp = vl_msg_api_alloc (msg_size);
   clib_memset (rmp, 0, msg_size);
-  rmp->_vl_msg_id =
-    ntohs (VL_API_IKEV2_PLUGIN_GET_VERSION_REPLY + im->msg_id_base);
+  rmp->_vl_msg_id = VL_API_IKEV2_PLUGIN_GET_VERSION_REPLY + im->msg_id_base;
   rmp->context = mp->context;
-  rmp->major = htonl (IKEV2_PLUGIN_VERSION_MAJOR);
-  rmp->minor = htonl (IKEV2_PLUGIN_VERSION_MINOR);
+  rmp->major = IKEV2_PLUGIN_VERSION_MAJOR;
+  rmp->minor = IKEV2_PLUGIN_VERSION_MINOR;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -612,15 +609,14 @@ static void
   vl_api_ikev2_profile_set_liveness_reply_t *rmp;
   int rv = 0;
   clib_error_t *error;
-  error = ikev2_set_liveness_params (clib_net_to_host_u32 (mp->period),
-				     clib_net_to_host_u32 (mp->max_retries));
+  error = ikev2_set_liveness_params (mp->period, mp->max_retries);
   if (error)
     {
     log_err ("%U", format_clib_error, error);
     clib_error_free (error);
     rv = VNET_API_ERROR_UNSPECIFIED;
     }
-  REPLY_MACRO (VL_API_IKEV2_PROFILE_SET_LIVENESS_REPLY);
+  REPLY_MACRO_END (VL_API_IKEV2_PROFILE_SET_LIVENESS_REPLY);
 }
 
 static void
@@ -638,7 +634,7 @@ vl_api_ikev2_plugin_set_sleep_interval_t_handler (
     clib_error_free (error);
     rv = VNET_API_ERROR_UNSPECIFIED;
     }
-  REPLY_MACRO (VL_API_IKEV2_PLUGIN_SET_SLEEP_INTERVAL_REPLY);
+  REPLY_MACRO_END (VL_API_IKEV2_PLUGIN_SET_SLEEP_INTERVAL_REPLY);
 }
 
 static void
@@ -650,9 +646,8 @@ vl_api_ikev2_get_sleep_interval_t_handler (
 
   f64 sleep_interval = ikev2_get_sleep_interval ();
 
-  REPLY_MACRO2 (VL_API_IKEV2_GET_SLEEP_INTERVAL_REPLY, ({
-		  rmp->sleep_interval = clib_host_to_net_f64 (sleep_interval);
-		}));
+  REPLY_MACRO2_END (VL_API_IKEV2_GET_SLEEP_INTERVAL_REPLY,
+		    ({ rmp->sleep_interval = clib_host_to_net_f64 (sleep_interval); }));
 }
 
 static void
@@ -671,7 +666,7 @@ vl_api_ikev2_profile_add_del_t_handler (vl_api_ikev2_profile_add_del_t * mp)
     clib_error_free (error);
     rv = VNET_API_ERROR_UNSPECIFIED;
     }
-  REPLY_MACRO (VL_API_IKEV2_PROFILE_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_IKEV2_PROFILE_ADD_DEL_REPLY);
 }
 
 static void
@@ -682,7 +677,7 @@ static void
   int rv = 0;
   vlib_main_t *vm = vlib_get_main ();
   clib_error_t *error;
-  int data_len = ntohl (mp->data_len);
+  int data_len = mp->data_len;
   if (data_len > 0 && data_len <= IKEV2_MAX_DATA_LEN)
     {
       u8 *tmp = format (0, "%s", mp->name);
@@ -701,7 +696,7 @@ static void
     }
   else
     rv = VNET_API_ERROR_INVALID_VALUE;
-  REPLY_MACRO (VL_API_IKEV2_PROFILE_SET_AUTH_REPLY);
+  REPLY_MACRO_END (VL_API_IKEV2_PROFILE_SET_AUTH_REPLY);
 }
 
 static void
@@ -712,7 +707,7 @@ vl_api_ikev2_profile_set_id_t_handler (vl_api_ikev2_profile_set_id_t * mp)
   vlib_main_t *vm = vlib_get_main ();
   clib_error_t *error;
   u8 *tmp = format (0, "%s", mp->name);
-  int data_len = ntohl (mp->data_len);
+  int data_len = mp->data_len;
   if (data_len > 0 && data_len <= IKEV2_MAX_DATA_LEN)
     {
       u8 *data = vec_new (u8, data_len);
@@ -730,7 +725,7 @@ vl_api_ikev2_profile_set_id_t_handler (vl_api_ikev2_profile_set_id_t * mp)
   else
     rv = VNET_API_ERROR_INVALID_VALUE;
 
-  REPLY_MACRO (VL_API_IKEV2_PROFILE_SET_ID_REPLY);
+  REPLY_MACRO_END (VL_API_IKEV2_PROFILE_SET_ID_REPLY);
 }
 
 static void
@@ -750,7 +745,7 @@ static void
       clib_error_free (error);
       rv = VNET_API_ERROR_UNSPECIFIED;
     }
-  REPLY_MACRO (VL_API_IKEV2_PROFILE_SET_UDP_ENCAP_REPLY);
+  REPLY_MACRO_END (VL_API_IKEV2_PROFILE_SET_UDP_ENCAP_REPLY);
 }
 
 static void
@@ -764,11 +759,8 @@ vl_api_ikev2_profile_set_ts_t_handler (vl_api_ikev2_profile_set_ts_t * mp)
   ip_address_t start_addr, end_addr;
   ip_address_decode2 (&mp->ts.start_addr, &start_addr);
   ip_address_decode2 (&mp->ts.end_addr, &end_addr);
-  error =
-    ikev2_set_profile_ts (vm, tmp, mp->ts.protocol_id,
-			  clib_net_to_host_u16 (mp->ts.start_port),
-			  clib_net_to_host_u16 (mp->ts.end_port),
-			  start_addr, end_addr, mp->ts.is_local);
+  error = ikev2_set_profile_ts (vm, tmp, mp->ts.protocol_id, mp->ts.start_port, mp->ts.end_port,
+				start_addr, end_addr, mp->ts.is_local);
   vec_free (tmp);
   if (error)
     {
@@ -776,7 +768,7 @@ vl_api_ikev2_profile_set_ts_t_handler (vl_api_ikev2_profile_set_ts_t * mp)
       clib_error_free (error);
       rv = VNET_API_ERROR_UNSPECIFIED;
     }
-  REPLY_MACRO (VL_API_IKEV2_PROFILE_SET_TS_REPLY);
+  REPLY_MACRO_END (VL_API_IKEV2_PROFILE_SET_TS_REPLY);
 }
 
 static void
@@ -794,7 +786,7 @@ vl_api_ikev2_set_local_key_t_handler (vl_api_ikev2_set_local_key_t * mp)
       clib_error_free (error);
       rv = VNET_API_ERROR_UNSPECIFIED;
     }
-  REPLY_MACRO (VL_API_IKEV2_SET_LOCAL_KEY_REPLY);
+  REPLY_MACRO_END (VL_API_IKEV2_SET_LOCAL_KEY_REPLY);
 }
 
 static void
@@ -808,7 +800,7 @@ vl_api_ikev2_set_responder_hostname_t_handler (
 
   u8 *tmp = format (0, "%s", mp->name);
   u8 *hn = format (0, "%s", mp->hostname);
-  u32 sw_if_index = clib_net_to_host_u32 (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
 
   error = ikev2_set_profile_responder_hostname (vm, tmp, hn, sw_if_index);
   vec_free (tmp);
@@ -820,7 +812,7 @@ vl_api_ikev2_set_responder_hostname_t_handler (
       clib_error_free (error);
       rv = VNET_API_ERROR_UNSPECIFIED;
     }
-  REPLY_MACRO (VL_API_IKEV2_SET_RESPONDER_HOSTNAME_REPLY);
+  REPLY_MACRO_END (VL_API_IKEV2_SET_RESPONDER_HOSTNAME_REPLY);
 }
 
 static void
@@ -834,7 +826,7 @@ vl_api_ikev2_set_responder_t_handler (vl_api_ikev2_set_responder_t * mp)
   u8 *tmp = format (0, "%s", mp->name);
   ip_address_t ip;
   ip_address_decode2 (&mp->responder.addr, &ip);
-  u32 sw_if_index = clib_net_to_host_u32 (mp->responder.sw_if_index);
+  u32 sw_if_index = mp->responder.sw_if_index;
 
   error = ikev2_set_profile_responder (vm, tmp, sw_if_index, ip);
   vec_free (tmp);
@@ -844,7 +836,7 @@ vl_api_ikev2_set_responder_t_handler (vl_api_ikev2_set_responder_t * mp)
       clib_error_free (error);
       rv = VNET_API_ERROR_UNSPECIFIED;
     }
-  REPLY_MACRO (VL_API_IKEV2_SET_RESPONDER_REPLY);
+  REPLY_MACRO_END (VL_API_IKEV2_SET_RESPONDER_REPLY);
 }
 
 static void
@@ -860,7 +852,7 @@ vl_api_ikev2_set_ike_transforms_t_handler (vl_api_ikev2_set_ike_transforms_t *
 
   error =
     ikev2_set_profile_ike_transforms (vm, tmp, mp->tr.crypto_alg, mp->tr.integ_alg, mp->tr.prf_alg,
-				      mp->tr.dh_group, ntohl (mp->tr.crypto_key_size));
+				      mp->tr.dh_group, mp->tr.crypto_key_size);
   vec_free (tmp);
   if (error)
     {
@@ -868,7 +860,7 @@ vl_api_ikev2_set_ike_transforms_t_handler (vl_api_ikev2_set_ike_transforms_t *
       clib_error_free (error);
       rv = VNET_API_ERROR_UNSPECIFIED;
     }
-  REPLY_MACRO (VL_API_IKEV2_SET_IKE_TRANSFORMS_REPLY);
+  REPLY_MACRO_END (VL_API_IKEV2_SET_IKE_TRANSFORMS_REPLY);
 }
 
 static void
@@ -882,10 +874,8 @@ vl_api_ikev2_set_esp_transforms_t_handler (vl_api_ikev2_set_esp_transforms_t *
 
   u8 *tmp = format (0, "%s", mp->name);
 
-  error =
-    ikev2_set_profile_esp_transforms (vm, tmp, mp->tr.crypto_alg,
-				      mp->tr.integ_alg,
-				      ntohl (mp->tr.crypto_key_size));
+  error = ikev2_set_profile_esp_transforms (vm, tmp, mp->tr.crypto_alg, mp->tr.integ_alg,
+					    mp->tr.crypto_key_size);
   vec_free (tmp);
   if (error)
     {
@@ -893,7 +883,7 @@ vl_api_ikev2_set_esp_transforms_t_handler (vl_api_ikev2_set_esp_transforms_t *
       clib_error_free (error);
       rv = VNET_API_ERROR_UNSPECIFIED;
     }
-  REPLY_MACRO (VL_API_IKEV2_SET_ESP_TRANSFORMS_REPLY);
+  REPLY_MACRO_END (VL_API_IKEV2_SET_ESP_TRANSFORMS_REPLY);
 }
 
 static void
@@ -906,13 +896,8 @@ vl_api_ikev2_set_sa_lifetime_t_handler (vl_api_ikev2_set_sa_lifetime_t * mp)
 
   u8 *tmp = format (0, "%s", mp->name);
 
-  error =
-    ikev2_set_profile_sa_lifetime (vm, tmp,
-				   clib_net_to_host_u64 (mp->lifetime),
-				   ntohl (mp->lifetime_jitter),
-				   ntohl (mp->handover),
-				   clib_net_to_host_u64
-				   (mp->lifetime_maxdata));
+  error = ikev2_set_profile_sa_lifetime (vm, tmp, mp->lifetime, mp->lifetime_jitter, mp->handover,
+					 mp->lifetime_maxdata);
   vec_free (tmp);
   if (error)
     {
@@ -920,7 +905,7 @@ vl_api_ikev2_set_sa_lifetime_t_handler (vl_api_ikev2_set_sa_lifetime_t * mp)
       clib_error_free (error);
       rv = VNET_API_ERROR_UNSPECIFIED;
     }
-  REPLY_MACRO (VL_API_IKEV2_SET_SA_LIFETIME_REPLY);
+  REPLY_MACRO_END (VL_API_IKEV2_SET_SA_LIFETIME_REPLY);
 }
 
 static void
@@ -933,12 +918,9 @@ static void
 
   u8 *tmp = format (0, "%s", mp->name);
 
-  rv =
-    ikev2_set_profile_ipsec_udp_port (vm, tmp,
-				      clib_net_to_host_u16 (mp->port),
-				      mp->is_set);
+  rv = ikev2_set_profile_ipsec_udp_port (vm, tmp, mp->port, mp->is_set);
   vec_free (tmp);
-  REPLY_MACRO (VL_API_IKEV2_PROFILE_SET_IPSEC_UDP_PORT_REPLY);
+  REPLY_MACRO_END (VL_API_IKEV2_PROFILE_SET_IPSEC_UDP_PORT_REPLY);
 }
 
 static void
@@ -948,13 +930,12 @@ static void
   vl_api_ikev2_set_tunnel_interface_reply_t *rmp;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   u8 *tmp = format (0, "%s", mp->name);
   clib_error_t *error;
 
-  error = ikev2_set_profile_tunnel_interface (vlib_get_main (), tmp,
-					      ntohl (mp->sw_if_index));
+  error = ikev2_set_profile_tunnel_interface (vlib_get_main (), tmp, mp->sw_if_index);
 
   if (error)
     {
@@ -964,7 +945,7 @@ static void
     }
   vec_free (tmp);
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_IKEV2_SET_TUNNEL_INTERFACE_REPLY);
+  REPLY_MACRO_END (VL_API_IKEV2_SET_TUNNEL_INTERFACE_REPLY);
 }
 
 static void
@@ -985,7 +966,7 @@ vl_api_ikev2_initiate_sa_init_t_handler (vl_api_ikev2_initiate_sa_init_t * mp)
       clib_error_free (error);
       rv = VNET_API_ERROR_UNSPECIFIED;
     }
-  REPLY_MACRO (VL_API_IKEV2_INITIATE_SA_INIT_REPLY);
+  REPLY_MACRO_END (VL_API_IKEV2_INITIATE_SA_INIT_REPLY);
 }
 
 static void
@@ -997,14 +978,15 @@ vl_api_ikev2_initiate_del_ike_sa_t_handler (vl_api_ikev2_initiate_del_ike_sa_t
   vlib_main_t *vm = vlib_get_main ();
   clib_error_t *error;
 
-  error = ikev2_initiate_delete_ike_sa (vm, mp->ispi);
+  /* the wire has host byte order here */
+  error = ikev2_initiate_delete_ike_sa (vm, clib_host_to_net_u64 (mp->ispi));
   if (error)
     {
       log_err ("%U", format_clib_error, error);
       clib_error_free (error);
       rv = VNET_API_ERROR_UNSPECIFIED;
     }
-  REPLY_MACRO (VL_API_IKEV2_INITIATE_DEL_IKE_SA_REPLY);
+  REPLY_MACRO_END (VL_API_IKEV2_INITIATE_DEL_IKE_SA_REPLY);
 }
 
 static void
@@ -1016,14 +998,15 @@ static void
   vlib_main_t *vm = vlib_get_main ();
   clib_error_t *error;
 
-  error = ikev2_initiate_delete_child_sa (vm, mp->ispi);
+  /* the wire has host byte order here */
+  error = ikev2_initiate_delete_child_sa (vm, clib_host_to_net_u32 (mp->ispi));
   if (error)
     {
       log_err ("%U", format_clib_error, error);
       clib_error_free (error);
       rv = VNET_API_ERROR_UNSPECIFIED;
     }
-  REPLY_MACRO (VL_API_IKEV2_INITIATE_DEL_CHILD_SA_REPLY);
+  REPLY_MACRO_END (VL_API_IKEV2_INITIATE_DEL_CHILD_SA_REPLY);
 }
 
 static void
@@ -1043,7 +1026,7 @@ static void
       clib_error_free (error);
       rv = VNET_API_ERROR_UNSPECIFIED;
     }
-  REPLY_MACRO (VL_API_IKEV2_PROFILE_DISABLE_NATT_REPLY);
+  REPLY_MACRO_END (VL_API_IKEV2_PROFILE_DISABLE_NATT_REPLY);
 }
 
 static void
@@ -1055,14 +1038,15 @@ static void
   vlib_main_t *vm = vlib_get_main ();
   clib_error_t *error;
 
-  error = ikev2_initiate_rekey_child_sa (vm, mp->ispi);
+  /* the wire has host byte order here */
+  error = ikev2_initiate_rekey_child_sa (vm, clib_host_to_net_u32 (mp->ispi));
   if (error)
     {
       log_err ("%U", format_clib_error, error);
       clib_error_free (error);
       rv = VNET_API_ERROR_UNSPECIFIED;
     }
-  REPLY_MACRO (VL_API_IKEV2_INITIATE_REKEY_CHILD_SA_REPLY);
+  REPLY_MACRO_END (VL_API_IKEV2_INITIATE_REKEY_CHILD_SA_REPLY);
 }
 
 #include <ikev2/ikev2.api.c>

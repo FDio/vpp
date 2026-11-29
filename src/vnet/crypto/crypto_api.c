@@ -36,7 +36,7 @@ vl_api_crypto_set_async_dispatch_t_handler (vl_api_crypto_set_async_dispatch_t
   vl_api_crypto_set_async_dispatch_reply_t *rmp;
   int rv = VNET_API_ERROR_UNSUPPORTED;
 
-  REPLY_MACRO (VL_API_CRYPTO_SET_ASYNC_DISPATCH_REPLY);
+  REPLY_MACRO_END (VL_API_CRYPTO_SET_ASYNC_DISPATCH_REPLY);
 }
 
 static void
@@ -46,7 +46,7 @@ vl_api_crypto_set_async_dispatch_v2_t_handler (
   vl_api_crypto_set_async_dispatch_v2_reply_t *rmp;
   int rv = VNET_API_ERROR_UNSUPPORTED;
 
-  REPLY_MACRO (VL_API_CRYPTO_SET_ASYNC_DISPATCH_V2_REPLY);
+  REPLY_MACRO_END (VL_API_CRYPTO_SET_ASYNC_DISPATCH_V2_REPLY);
 }
 
 static void
@@ -72,7 +72,7 @@ vl_api_crypto_set_handler_t_handler (vl_api_crypto_set_handler_t * mp)
 
   rv = vnet_crypto_set_handlers (&args);
 
-  REPLY_MACRO (VL_API_CRYPTO_SET_HANDLER_REPLY);
+  REPLY_MACRO_END (VL_API_CRYPTO_SET_HANDLER_REPLY);
 }
 
 #include <vnet/crypto/crypto.api.c>

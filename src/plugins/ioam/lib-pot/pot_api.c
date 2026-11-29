@@ -40,22 +40,19 @@ static void vl_api_pot_profile_add_t_handler
     id = mp->id;
     profile = pot_profile_find(id);
     if (profile) {
-	rv = pot_profile_create(profile,
-				clib_net_to_host_u64(mp->prime),
-				clib_net_to_host_u64(mp->polynomial_public),
-				clib_net_to_host_u64(mp->lpc),
-				clib_net_to_host_u64(mp->secret_share));
+	rv =
+	  pot_profile_create (profile, mp->prime, mp->polynomial_public, mp->lpc, mp->secret_share);
 	if (rv != 0)
             goto ERROROUT;
 	if (1 == mp->validator)
-	  (void)pot_set_validator(profile, clib_net_to_host_u64(mp->secret_key));
-        (void)pot_profile_set_bit_mask(profile, mp->max_bits);
+	  (void) pot_set_validator (profile, mp->secret_key);
+	(void) pot_profile_set_bit_mask (profile, mp->max_bits);
     } else {
         rv = -3;
     }
  ERROROUT:
     vec_free(name);
-    REPLY_MACRO(VL_API_POT_PROFILE_ADD_REPLY);
+    REPLY_MACRO_END (VL_API_POT_PROFILE_ADD_REPLY);
 }
 
 static void send_pot_profile_details(vl_api_pot_profile_show_config_dump_t *mp, u8 id)
@@ -65,28 +62,16 @@ static void send_pot_profile_details(vl_api_pot_profile_show_config_dump_t *mp, 
     pot_profile *profile = pot_profile_find(id);
     int rv = 0;
     if(profile){
-        REPLY_MACRO2(VL_API_POT_PROFILE_SHOW_CONFIG_DETAILS,
-			rmp->id=id;
-			rmp->validator=profile->validator;
-			rmp->secret_key=clib_host_to_net_u64(profile->secret_key);
-			rmp->secret_share=clib_host_to_net_u64(profile->secret_share);
-			rmp->prime=clib_host_to_net_u64(profile->prime);
-			rmp->bit_mask=clib_host_to_net_u64(profile->bit_mask);
-			rmp->lpc=clib_host_to_net_u64(profile->lpc);
-			rmp->polynomial_public=clib_host_to_net_u64(profile->poly_pre_eval);
-			);
+	REPLY_MACRO2_END (
+	  VL_API_POT_PROFILE_SHOW_CONFIG_DETAILS, rmp->id = id; rmp->validator = profile->validator;
+	  rmp->secret_key = profile->secret_key; rmp->secret_share = profile->secret_share;
+	  rmp->prime = profile->prime; rmp->bit_mask = profile->bit_mask; rmp->lpc = profile->lpc;
+	  rmp->polynomial_public = profile->poly_pre_eval;);
     }
     else{
-        REPLY_MACRO2(VL_API_POT_PROFILE_SHOW_CONFIG_DETAILS,
-			rmp->id=id;
-			rmp->validator=0;
-			rmp->secret_key=0;
-			rmp->secret_share=0;
-			rmp->prime=0;
-			rmp->bit_mask=0;
-			rmp->lpc=0;
-			rmp->polynomial_public=0;
-			);
+	REPLY_MACRO2_END (VL_API_POT_PROFILE_SHOW_CONFIG_DETAILS, rmp->id = id; rmp->validator = 0;
+			  rmp->secret_key = 0; rmp->secret_share = 0; rmp->prime = 0;
+			  rmp->bit_mask = 0; rmp->lpc = 0; rmp->polynomial_public = 0;);
     }
 }
 
@@ -121,7 +106,7 @@ static void vl_api_pot_profile_activate_t_handler
     }
 
     vec_free(name);
-    REPLY_MACRO(VL_API_POT_PROFILE_ACTIVATE_REPLY);
+    REPLY_MACRO_END (VL_API_POT_PROFILE_ACTIVATE_REPLY);
 }
 
 
@@ -134,7 +119,7 @@ static void vl_api_pot_profile_del_t_handler
 
     clear_pot_profiles();
 
-    REPLY_MACRO(VL_API_POT_PROFILE_DEL_REPLY);
+    REPLY_MACRO_END (VL_API_POT_PROFILE_DEL_REPLY);
 }
 
 #include <ioam/lib-pot/pot.api.c>

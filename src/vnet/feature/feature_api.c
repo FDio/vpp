@@ -24,7 +24,7 @@ vl_api_feature_enable_disable_t_handler (vl_api_feature_enable_disable_t * mp)
   vl_api_feature_enable_disable_reply_t *rmp;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   u8 *arc_name = format (0, "%s%c", mp->arc_name, 0);
   u8 *feature_name = format (0, "%s%c", mp->feature_name, 0);
@@ -39,7 +39,7 @@ vl_api_feature_enable_disable_t_handler (vl_api_feature_enable_disable_t * mp)
     rv = VNET_API_ERROR_INVALID_VALUE;
   else
     {
-      u32 sw_if_index = ntohl (mp->sw_if_index);
+      u32 sw_if_index = mp->sw_if_index;
       clib_error_t *error = 0;
 
       if (reg->enable_disable_cb)
@@ -60,7 +60,7 @@ vl_api_feature_enable_disable_t_handler (vl_api_feature_enable_disable_t * mp)
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_FEATURE_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_FEATURE_ENABLE_DISABLE_REPLY);
 }
 
 static void

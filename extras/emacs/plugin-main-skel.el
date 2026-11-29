@@ -154,10 +154,10 @@ static void vl_api_" plugin-name "_enable_disable_t_handler
   " plugin-name "_main_t * " main-p " = &" plugin-name "_main;
   int rv;
 
-  rv = " plugin-name "_enable_disable (" main-p ", ntohl(mp->sw_if_index),
+  rv = " plugin-name "_enable_disable (" main-p ", mp->sw_if_index,
                                       (int) (mp->enable_disable));
 
-  REPLY_MACRO(VL_API_" PLUGIN-NAME "_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END(VL_API_" PLUGIN-NAME "_ENABLE_DISABLE_REPLY);
 }
 
 /* API definitions */

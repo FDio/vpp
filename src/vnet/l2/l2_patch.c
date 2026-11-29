@@ -225,7 +225,7 @@ vnet_l2_patch_add_del (u32 rx_sw_if_index, u32 tx_sw_if_index, int is_add)
   u32 tx_next_index;
 
   /*
-   * We assume that the API msg handler has used 2x VALIDATE_SW_IF_INDEX
+   * We assume that the API msg handler has used 2x VALIDATE_SW_IF_INDEX_END
    * macros...
    */
 

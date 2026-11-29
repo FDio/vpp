@@ -27,7 +27,7 @@ send_udp_encap_details (const udp_encap_t * ue, vl_api_registration_t * reg,
 
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_UDP_ENCAP_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_UDP_ENCAP_DETAILS;
   mp->context = context;
 
   if (FIB_PROTOCOL_IP4 == ue->ue_ip_proto)
@@ -41,8 +41,8 @@ send_udp_encap_details (const udp_encap_t * ue, vl_api_registration_t * reg,
 
       /* ports aren't byte swapped because they are stored in network
        * byte order */
-      mp->udp_encap.src_port = ue->ue_hdrs.ip4.ue_udp.src_port;
-      mp->udp_encap.dst_port = ue->ue_hdrs.ip4.ue_udp.dst_port;
+      mp->udp_encap.src_port = ntohs (ue->ue_hdrs.ip4.ue_udp.src_port);
+      mp->udp_encap.dst_port = ntohs (ue->ue_hdrs.ip4.ue_udp.dst_port);
     }
   else
     {
@@ -55,15 +55,14 @@ send_udp_encap_details (const udp_encap_t * ue, vl_api_registration_t * reg,
 
       /* ports aren't byte swapped because they are stored in network
        * byte order */
-      mp->udp_encap.src_port = ue->ue_hdrs.ip6.ue_udp.src_port;
-      mp->udp_encap.dst_port = ue->ue_hdrs.ip6.ue_udp.dst_port;
+      mp->udp_encap.src_port = ntohs (ue->ue_hdrs.ip6.ue_udp.src_port);
+      mp->udp_encap.dst_port = ntohs (ue->ue_hdrs.ip6.ue_udp.dst_port);
     }
 
-  mp->udp_encap.table_id =
-    htonl (fib_table_get_table_id (ue->ue_fib_index, ue->ue_ip_proto));
-  mp->udp_encap.id = htonl (ue - udp_encap_pool);
+  mp->udp_encap.table_id = fib_table_get_table_id (ue->ue_fib_index, ue->ue_ip_proto);
+  mp->udp_encap.id = ue - udp_encap_pool;
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -95,7 +94,7 @@ vl_api_udp_encap_add_t_handler (vl_api_udp_encap_add_t *mp)
   int rv = 0;
 
   uei = INDEX_INVALID;
-  table_id = ntohl (mp->udp_encap.table_id);
+  table_id = mp->udp_encap.table_id;
 
   itype = ip_address_decode (&mp->udp_encap.src_ip, &src_ip);
   itype = ip_address_decode (&mp->udp_encap.dst_ip, &dst_ip);
@@ -112,16 +111,11 @@ vl_api_udp_encap_add_t_handler (vl_api_udp_encap_add_t *mp)
   if (mp->udp_encap.src_port == 0)
     flags |= UDP_ENCAP_FIXUP_UDP_SRC_PORT_ENTROPY;
 
-  uei = udp_encap_add_and_lock (fproto, fib_index, &src_ip, &dst_ip,
-				ntohs (mp->udp_encap.src_port),
-				ntohs (mp->udp_encap.dst_port), flags);
+  uei = udp_encap_add_and_lock (fproto, fib_index, &src_ip, &dst_ip, mp->udp_encap.src_port,
+				mp->udp_encap.dst_port, flags);
 
 done:
-  REPLY_MACRO2 (VL_API_UDP_ENCAP_ADD_REPLY,
-  ({
-    rmp->id = ntohl (uei);
-  }));
-
+  REPLY_MACRO2_END (VL_API_UDP_ENCAP_ADD_REPLY, ({ rmp->id = uei; }));
 }
 
 static void
@@ -130,9 +124,9 @@ vl_api_udp_encap_del_t_handler (vl_api_udp_encap_del_t *mp)
   vl_api_udp_encap_del_reply_t *rmp;
   int rv = 0;
 
-  udp_encap_unlock (ntohl (mp->id));
+  udp_encap_unlock (mp->id);
 
-  REPLY_MACRO (VL_API_UDP_ENCAP_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_UDP_ENCAP_DEL_REPLY);
 }
 
 u32
@@ -160,18 +154,15 @@ vl_api_udp_decap_add_del_t_handler (vl_api_udp_decap_add_del_t *mp)
 
   if (mp->is_add)
     {
-      u32 node_index =
-	udp_api_decap_proto_to_index (vm, ntohl (mp->udp_decap.next_proto));
+      u32 node_index = udp_api_decap_proto_to_index (vm, mp->udp_decap.next_proto);
       if (node_index == ~0)
 	rv = VNET_API_ERROR_INVALID_PROTOCOL;
       else
-	udp_register_dst_port (vm, ntohs (mp->udp_decap.port), node_index,
-			       mp->udp_decap.is_ip4);
+	udp_register_dst_port (vm, mp->udp_decap.port, node_index, mp->udp_decap.is_ip4);
     }
   else
-    udp_unregister_dst_port (vm, ntohs (mp->udp_decap.port),
-			     mp->udp_decap.is_ip4);
-  REPLY_MACRO (VL_API_UDP_DECAP_ADD_DEL_REPLY);
+    udp_unregister_dst_port (vm, mp->udp_decap.port, mp->udp_decap.is_ip4);
+  REPLY_MACRO_END (VL_API_UDP_DECAP_ADD_DEL_REPLY);
 }
 
 #include <vnet/udp/udp.api.c>

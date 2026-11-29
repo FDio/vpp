@@ -46,7 +46,7 @@ ip6_dad_send_event (u32 sw_if_index, const ip6_address_t *address, vl_api_ip6_da
 
       mp->_vl_msg_id = ntohs (VL_API_IP6_DAD_EVENT + REPLY_MSG_ID_BASE);
       mp->client_index = reg->client_index;
-      mp->pid = reg->client_pid;
+      mp->pid = htonl (reg->client_pid);
       mp->state = state;
       mp->sw_if_index = htonl (sw_if_index);
       clib_memcpy (&mp->address, address, sizeof (mp->address));
@@ -96,7 +96,7 @@ vl_api_ip6_dad_enable_disable_t_handler (vl_api_ip6_dad_enable_disable_t *mp)
     }
 
 reply:
-  REPLY_MACRO (VL_API_IP6_DAD_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_IP6_DAD_ENABLE_DISABLE_REPLY);
 }
 
 static void
@@ -106,13 +106,13 @@ send_ip6_dad_details (vl_api_registration_t *reg, u32 context, ip6_dad_main_t *d
 
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (VL_API_IP6_DAD_DETAILS + REPLY_MSG_ID_BASE);
+  mp->_vl_msg_id = VL_API_IP6_DAD_DETAILS + REPLY_MSG_ID_BASE;
   mp->context = context;
   mp->enabled = dm->dad_enabled;
   mp->dad_transmits = dm->dad_transmits_default;
   mp->dad_retransmit_delay = dm->dad_retransmit_delay_default;
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -175,7 +175,7 @@ vl_api_want_ip6_dad_events_t_handler (vl_api_want_ip6_dad_events_t *mp)
 	}
     }
 
-  REPLY_MACRO (VL_API_WANT_IP6_DAD_EVENTS_REPLY);
+  REPLY_MACRO_END (VL_API_WANT_IP6_DAD_EVENTS_REPLY);
 }
 
 /**

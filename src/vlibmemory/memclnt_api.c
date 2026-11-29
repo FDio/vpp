@@ -66,11 +66,11 @@ vl_api_get_first_msg_id_t_handler (vl_api_get_first_msg_id_t *mp)
 
 out:
   rmp = vl_msg_api_alloc (sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (VL_API_GET_FIRST_MSG_ID_REPLY);
+  rmp->_vl_msg_id = VL_API_GET_FIRST_MSG_ID_REPLY;
   rmp->context = mp->context;
-  rmp->retval = ntohl (rv);
-  rmp->first_msg_id = ntohs (first_msg_id);
-  vl_api_send_msg (regp, (u8 *) rmp);
+  rmp->retval = rv;
+  rmp->first_msg_id = first_msg_id;
+  vl_api_send_msg_end (regp, rmp);
 }
 
 void
@@ -89,25 +89,25 @@ vl_api_api_versions_t_handler (vl_api_api_versions_t *mp)
 
   rmp = vl_msg_api_alloc (msg_size);
   clib_memset (rmp, 0, msg_size);
-  rmp->_vl_msg_id = ntohs (VL_API_API_VERSIONS_REPLY);
+  rmp->_vl_msg_id = VL_API_API_VERSIONS_REPLY;
 
   /* fill in the message */
   rmp->context = mp->context;
-  rmp->count = htonl (nmsg);
+  rmp->count = nmsg;
 
   for (i = 0; i < nmsg; ++i)
     {
       api_version_t *vl = &am->api_version_list[i];
-      rmp->api_versions[i].major = htonl (vl->major);
-      rmp->api_versions[i].minor = htonl (vl->minor);
-      rmp->api_versions[i].patch = htonl (vl->patch);
+      rmp->api_versions[i].major = vl->major;
+      rmp->api_versions[i].minor = vl->minor;
+      rmp->api_versions[i].patch = vl->patch;
       strncpy ((char *) rmp->api_versions[i].name, vl->name,
 	       ARRAY_LEN (rmp->api_versions[i].name));
       rmp->api_versions[i].name[ARRAY_LEN (rmp->api_versions[i].name) - 1] =
 	'\0';
     }
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -116,10 +116,10 @@ vl_api_control_ping_t_handler (vl_api_control_ping_t *mp)
   vl_api_control_ping_reply_t *rmp;
   int rv = 0;
 
-  REPLY_MACRO2 (VL_API_CONTROL_PING_REPLY, ({
-		  rmp->vpe_pid = ntohl (getpid ());
-		  rmp->client_index = mp->client_index;
-		}));
+  REPLY_MACRO2_END (VL_API_CONTROL_PING_REPLY, ({
+		      rmp->vpe_pid = getpid ();
+		      rmp->client_index = mp->client_index;
+		    }));
 }
 
 static void
@@ -154,12 +154,12 @@ vl_api_get_api_json_t_handler (vl_api_get_api_json_t *mp)
   vec_terminate_c_string (s);
   n = vec_len (s);
 
-  REPLY_MACRO3 (VL_API_GET_API_JSON_REPLY, n, ({
-		  if (rv == 0)
-		    {
-		      vl_api_c_string_to_api_string ((char *) s, &rmp->json);
-		    }
-		}));
+  REPLY_MACRO3_END (VL_API_GET_API_JSON_REPLY, n, ({
+		      if (rv == 0)
+			{
+			  vl_api_c_string_to_api_string ((char *) s, &rmp->json);
+			}
+		    }));
   vec_free (s);
 }
 
@@ -181,18 +181,19 @@ vlib_api_init (void)
 
   clib_memset (c, 0, sizeof (*c));
 
-#define _(N, n)                                                               \
-  do                                                                          \
-    {                                                                         \
-      c->id = VL_API_##N;                                                     \
-      c->name = #n;                                                           \
-      c->handler = vl_api_##n##_t_handler;                                    \
-      c->size = sizeof (vl_api_##n##_t);                                      \
-      c->traced = 1;	     /* trace, so these msgs print */                 \
-      c->replay = 0;	     /* don't replay client create/delete msgs */     \
-      c->message_bounce = 0; /* don't bounce this message */                  \
-      vl_msg_api_config (c);                                                  \
-    }                                                                         \
+#define _(N, n)                                                                                    \
+  do                                                                                               \
+    {                                                                                              \
+      c->id = VL_API_##N;                                                                          \
+      c->name = #n;                                                                                \
+      c->handler = vl_api_##n##_t_handler;                                                         \
+      c->size = sizeof (vl_api_##n##_t);                                                           \
+      c->traced = 1;	     /* trace, so these msgs print */                                      \
+      c->replay = 0;	     /* don't replay client create/delete msgs */                          \
+      c->message_bounce = 0; /* don't bounce this message */                                       \
+      c->is_autoendian = 1;                                                                        \
+      vl_msg_api_config (c);                                                                       \
+    }                                                                                              \
   while (0);
 
   foreach_vlib_api_msg;
@@ -656,18 +657,16 @@ vl_api_trace_plugin_msg_ids_t_handler (vl_api_trace_plugin_msg_ids_t *mp)
     }
 
   rp = vec_elt_at_index (am->msg_ranges, p[0]);
-  if (rp->first_msg_id != clib_net_to_host_u16 (mp->first_msg_id))
+  if (rp->first_msg_id != mp->first_msg_id)
     {
-      clib_warning ("WARNING: traced plugin '%s' first message id %d not %d",
-		    mp->plugin_name, clib_net_to_host_u16 (mp->first_msg_id),
-		    rp->first_msg_id);
+      clib_warning ("WARNING: traced plugin '%s' first message id %d not %d", mp->plugin_name,
+		    mp->first_msg_id, rp->first_msg_id);
     }
 
-  if (rp->last_msg_id != clib_net_to_host_u16 (mp->last_msg_id))
+  if (rp->last_msg_id != mp->last_msg_id)
     {
-      clib_warning ("WARNING: traced plugin '%s' last message id %d not %d",
-		    mp->plugin_name, clib_net_to_host_u16 (mp->last_msg_id),
-		    rp->last_msg_id);
+      clib_warning ("WARNING: traced plugin '%s' last message id %d not %d", mp->plugin_name,
+		    mp->last_msg_id, rp->last_msg_id);
     }
 }
 
@@ -692,13 +691,14 @@ rpc_api_hookup (vlib_main_t *vm)
   foreach_rpc_api_msg;
 #undef _
 
-#define _(N, n)                                                               \
-  vl_msg_api_config (&(vl_msg_api_msg_config_t){                              \
-    .id = VL_API_##N,                                                         \
-    .name = #n,                                                               \
-    .handler = vl_api_##n##_t_handler,                                        \
-    .size = sizeof (vl_api_##n##_t),                                          \
-    .traced = 1,                                                              \
+#define _(N, n)                                                                                    \
+  vl_msg_api_config (&(vl_msg_api_msg_config_t) {                                                  \
+    .id = VL_API_##N,                                                                              \
+    .name = #n,                                                                                    \
+    .handler = vl_api_##n##_t_handler,                                                             \
+    .size = sizeof (vl_api_##n##_t),                                                               \
+    .traced = 1,                                                                                   \
+    .is_autoendian = 1,                                                                            \
   });
   foreach_plugin_trace_msg
 #undef _

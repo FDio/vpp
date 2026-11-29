@@ -56,20 +56,20 @@ vl_api_qos_record_enable_disable_t_handler (vl_api_qos_record_enable_disable_t
   qos_source_t qs;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (&(mp->record));
+  VALIDATE_SW_IF_INDEX_END (&(mp->record));
 
   rv = qos_source_decode (mp->record.input_source, &qs);
 
   if (0 == rv)
     {
       if (mp->enable)
-	rv = qos_record_enable (ntohl (mp->record.sw_if_index), qs);
+	rv = qos_record_enable (mp->record.sw_if_index, qs);
       else
-	rv = qos_record_disable (ntohl (mp->record.sw_if_index), qs);
+	rv = qos_record_disable (mp->record.sw_if_index, qs);
     }
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_QOS_RECORD_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_QOS_RECORD_ENABLE_DISABLE_REPLY);
 }
 
 typedef struct qos_record_send_walk_ctx_t_
@@ -87,12 +87,12 @@ send_qos_record_details (u32 sw_if_index, qos_source_t input_source, void *c)
   ctx = c;
   mp = vl_msg_api_alloc_zero (sizeof (*mp));
 
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_QOS_RECORD_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_QOS_RECORD_DETAILS;
   mp->context = ctx->context;
-  mp->record.sw_if_index = htonl (sw_if_index);
+  mp->record.sw_if_index = sw_if_index;
   mp->record.input_source = qos_source_encode (input_source);
 
-  vl_api_send_msg (ctx->reg, (u8 *) mp);
+  vl_api_send_msg_end (ctx->reg, mp);
 
   return (WALK_CONTINUE);
 }
@@ -121,21 +121,20 @@ vl_api_qos_store_enable_disable_t_handler (vl_api_qos_store_enable_disable_t
   qos_source_t qs;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (&(mp->store));
+  VALIDATE_SW_IF_INDEX_END (&(mp->store));
 
   rv = qos_source_decode (mp->store.input_source, &qs);
 
   if (0 == rv)
     {
       if (mp->enable)
-	rv = qos_store_enable (ntohl (mp->store.sw_if_index), qs,
-			       mp->store.value);
+	rv = qos_store_enable (mp->store.sw_if_index, qs, mp->store.value);
       else
-	rv = qos_store_disable (ntohl (mp->store.sw_if_index), qs);
+	rv = qos_store_disable (mp->store.sw_if_index, qs);
     }
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_QOS_STORE_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_QOS_STORE_ENABLE_DISABLE_REPLY);
 }
 
 typedef struct qos_store_send_walk_ctx_t_
@@ -154,13 +153,13 @@ send_qos_store_details (u32 sw_if_index,
   ctx = c;
   mp = vl_msg_api_alloc_zero (sizeof (*mp));
 
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_QOS_STORE_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_QOS_STORE_DETAILS;
   mp->context = ctx->context;
-  mp->store.sw_if_index = htonl (sw_if_index);
+  mp->store.sw_if_index = sw_if_index;
   mp->store.input_source = qos_source_encode (input_source);
   mp->store.value = value;
 
-  vl_api_send_msg (ctx->reg, (u8 *) mp);
+  vl_api_send_msg_end (ctx->reg, mp);
 
   return (WALK_CONTINUE);
 }
@@ -188,13 +187,9 @@ vl_api_qos_egress_map_update_t_handler (vl_api_qos_egress_map_update_t * mp)
   qos_source_t qs;
   int rv = 0;
 
-  FOR_EACH_QOS_SOURCE (qs)
-  {
-    qos_egress_map_update (ntohl (mp->map.id), qs,
-			   &mp->map.rows[qs].outputs[0]);
-  }
+  FOR_EACH_QOS_SOURCE (qs) { qos_egress_map_update (mp->map.id, qs, &mp->map.rows[qs].outputs[0]); }
 
-  REPLY_MACRO (VL_API_QOS_EGRESS_MAP_UPDATE_REPLY);
+  REPLY_MACRO_END (VL_API_QOS_EGRESS_MAP_UPDATE_REPLY);
 }
 
 void
@@ -203,9 +198,9 @@ vl_api_qos_egress_map_delete_t_handler (vl_api_qos_egress_map_delete_t * mp)
   vl_api_qos_egress_map_delete_reply_t *rmp;
   int rv = 0;
 
-  qos_egress_map_delete (ntohl (mp->id));
+  qos_egress_map_delete (mp->id);
 
-  REPLY_MACRO (VL_API_QOS_EGRESS_MAP_DELETE_REPLY);
+  REPLY_MACRO_END (VL_API_QOS_EGRESS_MAP_DELETE_REPLY);
 }
 
 typedef struct qos_egress_map_send_walk_ctx_t_
@@ -225,14 +220,14 @@ send_qos_egress_map_details (qos_egress_map_id_t id,
   ctx = c;
   mp = vl_msg_api_alloc_zero (sizeof (*mp));
 
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_QOS_EGRESS_MAP_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_QOS_EGRESS_MAP_DETAILS;
   mp->context = ctx->context;
-  mp->map.id = htonl (id);
+  mp->map.id = id;
 
   for (ii = 0; ii < 4; ii++)
     clib_memcpy (mp->map.rows[ii].outputs, m->qem_output[ii], 256);
 
-  vl_api_send_msg (ctx->reg, (u8 *) mp);
+  vl_api_send_msg_end (ctx->reg, mp);
 
   return (WALK_CONTINUE);
 }
@@ -266,13 +261,12 @@ vl_api_qos_mark_enable_disable_t_handler (vl_api_qos_mark_enable_disable_t *
   if (0 == rv)
     {
       if (mp->enable)
-	rv = qos_mark_enable (ntohl (mp->mark.sw_if_index),
-			      qs, ntohl (mp->mark.map_id));
+	rv = qos_mark_enable (mp->mark.sw_if_index, qs, mp->mark.map_id);
       else
-	rv = qos_mark_disable (ntohl (mp->mark.sw_if_index), qs);
+	rv = qos_mark_disable (mp->mark.sw_if_index, qs);
     }
 
-  REPLY_MACRO (VL_API_QOS_MARK_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_QOS_MARK_ENABLE_DISABLE_REPLY);
 }
 
 typedef struct qos_mark_send_walk_ctx_t_
@@ -291,13 +285,13 @@ send_qos_mark_details (u32 sw_if_index,
   ctx = c;
   mp = vl_msg_api_alloc_zero (sizeof (*mp));
 
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_QOS_MARK_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_QOS_MARK_DETAILS;
   mp->context = ctx->context;
-  mp->mark.sw_if_index = htonl (sw_if_index);
+  mp->mark.sw_if_index = sw_if_index;
   mp->mark.output_source = qos_source_encode (output_source);
-  mp->mark.map_id = htonl (map_id);
+  mp->mark.map_id = map_id;
 
-  vl_api_send_msg (ctx->reg, (u8 *) mp);
+  vl_api_send_msg_end (ctx->reg, mp);
 
   return (WALK_CONTINUE);
 }

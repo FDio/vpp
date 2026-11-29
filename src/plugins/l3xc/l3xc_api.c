@@ -42,13 +42,12 @@ vl_api_l3xc_plugin_get_version_t_handler (vl_api_l3xc_plugin_get_version_t *
     return;
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
-  rmp->_vl_msg_id =
-    ntohs (VL_API_L3XC_PLUGIN_GET_VERSION_REPLY + l3xc_base_msg_id);
+  rmp->_vl_msg_id = VL_API_L3XC_PLUGIN_GET_VERSION_REPLY + l3xc_base_msg_id;
   rmp->context = mp->context;
-  rmp->major = htonl (L3XC_PLUGIN_VERSION_MAJOR);
-  rmp->minor = htonl (L3XC_PLUGIN_VERSION_MINOR);
+  rmp->major = L3XC_PLUGIN_VERSION_MAJOR;
+  rmp->minor = L3XC_PLUGIN_VERSION_MINOR;
 
-  vl_api_send_msg (rp, (u8 *) rmp);
+  vl_api_send_msg_end (rp, rmp);
 }
 
 static void
@@ -59,7 +58,7 @@ vl_api_l3xc_update_t_handler (vl_api_l3xc_update_t * mp)
   int rv = 0;
   u8 pi;
 
-  VALIDATE_SW_IF_INDEX (&mp->l3xc);
+  VALIDATE_SW_IF_INDEX_END (&mp->l3xc);
 
   if (0 == mp->l3xc.n_paths)
     {
@@ -80,14 +79,14 @@ vl_api_l3xc_update_t_handler (vl_api_l3xc_update_t * mp)
 	}
     }
 
-  rv = l3xc_update (ntohl (mp->l3xc.sw_if_index), mp->l3xc.is_ip6, paths);
+  rv = l3xc_update (mp->l3xc.sw_if_index, mp->l3xc.is_ip6, paths);
 
 done:
   vec_free (paths);
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO2 (VL_API_L3XC_UPDATE_REPLY, ({ rmp->stats_index = 0; }))
+  REPLY_MACRO2_END (VL_API_L3XC_UPDATE_REPLY, ({ rmp->stats_index = 0; }))
 }
 
 static void
@@ -96,13 +95,13 @@ vl_api_l3xc_del_t_handler (vl_api_l3xc_del_t * mp)
   vl_api_l3xc_del_reply_t *rmp;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  rv = l3xc_delete (ntohl (mp->sw_if_index), mp->is_ip6);
+  rv = l3xc_delete (mp->sw_if_index, mp->is_ip6);
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_L3XC_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_L3XC_DEL_REPLY);
 }
 
 typedef struct l3xc_dump_walk_ctx_t_
@@ -132,12 +131,12 @@ l3xc_send_details (u32 l3xci, void *args)
 
   mp = vl_msg_api_alloc (msg_size);
   clib_memset (mp, 0, msg_size);
-  mp->_vl_msg_id = ntohs (VL_API_L3XC_DETAILS + l3xc_base_msg_id);
+  mp->_vl_msg_id = VL_API_L3XC_DETAILS + l3xc_base_msg_id;
 
   /* fill in the message */
   mp->context = ctx->context;
   mp->l3xc.n_paths = n_paths;
-  mp->l3xc.sw_if_index = htonl (l3xc->l3xc_sw_if_index);
+  mp->l3xc.sw_if_index = l3xc->l3xc_sw_if_index;
 
   fib_path_list_walk_w_ext (l3xc->l3xc_pl, NULL, fib_path_encode, &path_ctx);
 
@@ -148,7 +147,7 @@ l3xc_send_details (u32 l3xci, void *args)
     fp++;
   }
 
-  vl_api_send_msg (ctx->rp, (u8 *) mp);
+  vl_api_send_msg_end (ctx->rp, mp);
 
   return (1);
 }
@@ -168,7 +167,7 @@ vl_api_l3xc_dump_t_handler (vl_api_l3xc_dump_t * mp)
     .context = mp->context,
   };
 
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
 
   if (~0 == sw_if_index)
     l3xc_walk (l3xc_send_details, &ctx);

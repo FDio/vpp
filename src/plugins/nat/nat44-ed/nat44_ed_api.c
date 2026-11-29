@@ -45,9 +45,9 @@ vl_api_nat44_ed_plugin_enable_disable_t_handler (
 	}
       else
 	{
-	  c.sessions = ntohl (mp->sessions);
-	  c.inside_vrf = ntohl (mp->inside_vrf);
-	  c.outside_vrf = ntohl (mp->outside_vrf);
+	  c.sessions = mp->sessions;
+	  c.inside_vrf = mp->inside_vrf;
+	  c.outside_vrf = mp->outside_vrf;
 
 	  rv = nat44_plugin_enable (c);
 	}
@@ -57,7 +57,7 @@ vl_api_nat44_ed_plugin_enable_disable_t_handler (
       rv = nat44_plugin_disable ();
     }
 
-  REPLY_MACRO (VL_API_NAT44_ED_PLUGIN_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_NAT44_ED_PLUGIN_ENABLE_DISABLE_REPLY);
 }
 
 static void
@@ -66,9 +66,9 @@ vl_api_nat44_ed_set_fq_options_t_handler (vl_api_nat44_ed_set_fq_options_t *mp)
   snat_main_t *sm = &snat_main;
   vl_api_nat44_ed_set_fq_options_reply_t *rmp;
   int rv = 0;
-  u32 handoff_queue_size = ntohl (mp->frame_queue_nelts);
+  u32 handoff_queue_size = mp->frame_queue_nelts;
   rv = nat44_ed_set_handoff_queue_size (handoff_queue_size);
-  REPLY_MACRO (VL_API_NAT44_ED_SET_FQ_OPTIONS_REPLY);
+  REPLY_MACRO_END (VL_API_NAT44_ED_SET_FQ_OPTIONS_REPLY);
 }
 
 static void
@@ -79,9 +79,9 @@ vl_api_nat44_ed_show_fq_options_t_handler (
   vl_api_nat44_ed_show_fq_options_reply_t *rmp;
   int rv = 0;
   /* clang-format off */
-  REPLY_MACRO2_ZERO (VL_API_NAT44_ED_SHOW_FQ_OPTIONS_REPLY,
+  REPLY_MACRO2_ZERO_END (VL_API_NAT44_ED_SHOW_FQ_OPTIONS_REPLY,
   ({
-    rmp->frame_queue_nelts = htonl (sm->handoff_queue_size);
+    rmp->frame_queue_nelts = sm->handoff_queue_size;
   }));
   /* clang-format on */
 }
@@ -98,7 +98,7 @@ vl_api_nat_set_workers_t_handler (vl_api_nat_set_workers_t * mp)
   uword *bitmap = 0;
   u64 mask;
 
-  mask = clib_net_to_host_u64 (mp->worker_mask);
+  mask = mp->worker_mask;
 
   if (sm->num_workers < 2)
     {
@@ -111,7 +111,7 @@ vl_api_nat_set_workers_t_handler (vl_api_nat_set_workers_t * mp)
   clib_bitmap_free (bitmap);
 
 send_reply:
-  REPLY_MACRO (VL_API_NAT_SET_WORKERS_REPLY);
+  REPLY_MACRO_END (VL_API_NAT_SET_WORKERS_REPLY);
 }
 
 static void
@@ -125,13 +125,13 @@ send_nat_worker_details (u32 worker_index, vl_api_registration_t * reg,
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (VL_API_NAT_WORKER_DETAILS + sm->msg_id_base);
+  rmp->_vl_msg_id = VL_API_NAT_WORKER_DETAILS + sm->msg_id_base;
   rmp->context = context;
-  rmp->worker_index = htonl (worker_index);
-  rmp->lcore_id = htonl (w->cpu_id);
+  rmp->worker_index = worker_index;
+  rmp->lcore_id = w->cpu_id;
   strncpy ((char *) rmp->name, (char *) w->name, ARRAY_LEN (rmp->name) - 1);
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -159,10 +159,9 @@ vl_api_nat44_set_session_limit_t_handler (vl_api_nat44_set_session_limit_t *
   vl_api_nat44_set_session_limit_reply_t *rmp;
   int rv = 0;
 
-  rv = nat44_set_session_limit
-    (ntohl (mp->session_limit), ntohl (mp->vrf_id));
+  rv = nat44_set_session_limit (mp->session_limit, mp->vrf_id);
 
-  REPLY_MACRO (VL_API_NAT44_SET_SESSION_LIMIT_REPLY);
+  REPLY_MACRO_END (VL_API_NAT44_SET_SESSION_LIMIT_REPLY);
 }
 
 static void
@@ -173,12 +172,9 @@ vl_api_nat_ipfix_enable_disable_t_handler (vl_api_nat_ipfix_enable_disable_t *
   vl_api_nat_ipfix_enable_disable_reply_t *rmp;
   int rv = 0;
 
-  rv = nat_ipfix_logging_enable_disable (mp->enable,
-					 clib_host_to_net_u32
-					 (mp->domain_id),
-					 clib_host_to_net_u16 (mp->src_port));
+  rv = nat_ipfix_logging_enable_disable (mp->enable, mp->domain_id, mp->src_port);
 
-  REPLY_MACRO (VL_API_NAT_IPFIX_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_NAT_IPFIX_ENABLE_DISABLE_REPLY);
 }
 
 static void
@@ -188,12 +184,12 @@ vl_api_nat_set_timeouts_t_handler (vl_api_nat_set_timeouts_t * mp)
   vl_api_nat_set_timeouts_reply_t *rmp;
   int rv = 0;
 
-  sm->timeouts.udp = ntohl (mp->udp);
-  sm->timeouts.tcp.established = ntohl (mp->tcp_established);
-  sm->timeouts.tcp.transitory = ntohl (mp->tcp_transitory);
-  sm->timeouts.icmp = ntohl (mp->icmp);
+  sm->timeouts.udp = mp->udp;
+  sm->timeouts.tcp.established = mp->tcp_established;
+  sm->timeouts.tcp.transitory = mp->tcp_transitory;
+  sm->timeouts.icmp = mp->icmp;
 
-  REPLY_MACRO (VL_API_NAT_SET_TIMEOUTS_REPLY);
+  REPLY_MACRO_END (VL_API_NAT_SET_TIMEOUTS_REPLY);
 }
 
 static void
@@ -204,11 +200,11 @@ vl_api_nat_set_mss_clamping_t_handler (vl_api_nat_set_mss_clamping_t * mp)
   int rv = 0;
 
   if (mp->enable)
-    sm->mss_clamping = ntohs (mp->mss_value);
+    sm->mss_clamping = mp->mss_value;
   else
     sm->mss_clamping = 0;
 
-  REPLY_MACRO (VL_API_NAT_SET_MSS_CLAMPING_REPLY);
+  REPLY_MACRO_END (VL_API_NAT_SET_MSS_CLAMPING_REPLY);
 }
 
 static void
@@ -218,11 +214,10 @@ vl_api_nat_get_mss_clamping_t_handler (vl_api_nat_get_mss_clamping_t * mp)
   vl_api_nat_get_mss_clamping_reply_t *rmp;
   int rv = 0;
 
-  REPLY_MACRO2 (VL_API_NAT_GET_MSS_CLAMPING_REPLY,
-  ({
-    rmp->enable = sm->mss_clamping ? 1 : 0;
-    rmp->mss_value = htons (sm->mss_clamping);
-  }))
+  REPLY_MACRO2_END (VL_API_NAT_GET_MSS_CLAMPING_REPLY, ({
+		      rmp->enable = sm->mss_clamping ? 1 : 0;
+		      rmp->mss_value = sm->mss_clamping;
+		    }))
 }
 
 static void
@@ -249,7 +244,7 @@ static void
 
   count = (end_host_order - start_host_order) + 1;
 
-  vrf_id = clib_host_to_net_u32 (mp->vrf_id);
+  vrf_id = mp->vrf_id;
 
   if (count > 1024)
     nat_log_info ("%U - %U, %d addresses...",
@@ -276,7 +271,7 @@ static void
     }
 
 send_reply:
-  REPLY_MACRO (VL_API_NAT44_ADD_DEL_ADDRESS_RANGE_REPLY);
+  REPLY_MACRO_END (VL_API_NAT44_ADD_DEL_ADDRESS_RANGE_REPLY);
 }
 
 static void
@@ -289,12 +284,12 @@ send_nat44_address_details (snat_address_t * a,
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (VL_API_NAT44_ADDRESS_DETAILS + sm->msg_id_base);
+  rmp->_vl_msg_id = VL_API_NAT44_ADDRESS_DETAILS + sm->msg_id_base;
   clib_memcpy (rmp->ip_address, &(a->addr), 4);
   if (a->fib_index != ~0)
     {
       fib_table_t *fib = fib_table_get (a->fib_index, FIB_PROTOCOL_IP4);
-      rmp->vrf_id = ntohl (fib->ft_table_id);
+      rmp->vrf_id = fib->ft_table_id;
     }
   else
     rmp->vrf_id = ~0;
@@ -302,7 +297,7 @@ send_nat44_address_details (snat_address_t * a,
     rmp->flags |= NAT_API_IS_TWICE_NAT;
   rmp->context = context;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -332,10 +327,10 @@ static void
   u8 is_inside;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   is_inside = mp->flags & NAT_API_IS_INSIDE;
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
 
   if (mp->is_add)
     {
@@ -347,7 +342,7 @@ static void
     }
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_NAT44_INTERFACE_ADD_DEL_FEATURE_REPLY);
+  REPLY_MACRO_END (VL_API_NAT44_INTERFACE_ADD_DEL_FEATURE_REPLY);
 }
 
 static void
@@ -359,8 +354,8 @@ send_nat44_interface_details (snat_interface_t * i,
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (VL_API_NAT44_INTERFACE_DETAILS + sm->msg_id_base);
-  rmp->sw_if_index = ntohl (i->sw_if_index);
+  rmp->_vl_msg_id = VL_API_NAT44_INTERFACE_DETAILS + sm->msg_id_base;
+  rmp->sw_if_index = i->sw_if_index;
 
   if (nat44_ed_is_interface_inside (i))
     rmp->flags |= NAT_API_IS_INSIDE;
@@ -369,7 +364,7 @@ send_nat44_interface_details (snat_interface_t * i,
 
   rmp->context = context;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -468,8 +463,8 @@ static void
     }
   else
     {
-      l_port = mp->local_port;
-      e_port = mp->external_port;
+      l_port = htons (mp->local_port);
+      e_port = htons (mp->external_port);
       proto = mp->protocol;
     }
 
@@ -488,7 +483,7 @@ static void
       flags |= NAT_SM_FLAG_OUT2IN_ONLY;
     }
 
-  sw_if_index = clib_net_to_host_u32 (mp->external_sw_if_index);
+  sw_if_index = mp->external_sw_if_index;
   if (sw_if_index != ~0)
     {
       flags |= NAT_SM_FLAG_SWITCH_ADDRESS;
@@ -498,7 +493,7 @@ static void
       memcpy (&e_addr.as_u8, mp->external_ip_address, 4);
     }
 
-  vrf_id = clib_net_to_host_u32 (mp->vrf_id);
+  vrf_id = mp->vrf_id;
 
   if (mp->is_add)
     {
@@ -516,7 +511,7 @@ static void
       rv = nat44_ed_del_static_mapping (l_addr, e_addr, l_port, e_port, proto,
 					vrf_id, sw_if_index, flags);
     }
-  REPLY_MACRO (VL_API_NAT44_ADD_DEL_STATIC_MAPPING_REPLY);
+  REPLY_MACRO_END (VL_API_NAT44_ADD_DEL_STATIC_MAPPING_REPLY);
 }
 
 static void
@@ -548,8 +543,8 @@ static void
     }
   else
     {
-      l_port = mp->local_port;
-      e_port = mp->external_port;
+      l_port = htons (mp->local_port);
+      e_port = htons (mp->external_port);
     }
 
   if (mp->flags & NAT_API_IS_TWICE_NAT)
@@ -567,7 +562,7 @@ static void
       flags |= NAT_SM_FLAG_OUT2IN_ONLY;
     }
 
-  sw_if_index = clib_net_to_host_u32 (mp->external_sw_if_index);
+  sw_if_index = mp->external_sw_if_index;
   if (sw_if_index != ~0)
     {
       flags |= NAT_SM_FLAG_SWITCH_ADDRESS;
@@ -578,7 +573,7 @@ static void
     }
 
   proto = mp->protocol;
-  vrf_id = clib_net_to_host_u32 (mp->vrf_id);
+  vrf_id = mp->vrf_id;
 
   if (mp->is_add)
     {
@@ -596,7 +591,7 @@ static void
       rv = nat44_ed_del_static_mapping (l_addr, e_addr, l_port, e_port, proto,
 					vrf_id, sw_if_index, flags);
     }
-  REPLY_MACRO (VL_API_NAT44_ADD_DEL_STATIC_MAPPING_V2_REPLY);
+  REPLY_MACRO_END (VL_API_NAT44_ADD_DEL_STATIC_MAPPING_V2_REPLY);
 }
 
 static void
@@ -609,13 +604,12 @@ send_nat44_static_mapping_details (snat_static_mapping_t * m,
 
   rmp = vl_msg_api_alloc (len);
   clib_memset (rmp, 0, len);
-  rmp->_vl_msg_id =
-    ntohs (VL_API_NAT44_STATIC_MAPPING_DETAILS + sm->msg_id_base);
+  rmp->_vl_msg_id = VL_API_NAT44_STATIC_MAPPING_DETAILS + sm->msg_id_base;
 
   clib_memcpy (rmp->local_ip_address, &(m->local_addr), 4);
   clib_memcpy (rmp->external_ip_address, &(m->external_addr), 4);
   rmp->external_sw_if_index = ~0;
-  rmp->vrf_id = htonl (m->vrf_id);
+  rmp->vrf_id = m->vrf_id;
   rmp->context = context;
 
   // convert these in new api
@@ -642,14 +636,14 @@ send_nat44_static_mapping_details (snat_static_mapping_t * m,
   else
     {
       rmp->protocol = m->proto;
-      rmp->external_port = m->external_port;
-      rmp->local_port = m->local_port;
+      rmp->external_port = ntohs (m->external_port);
+      rmp->local_port = ntohs (m->local_port);
     }
 
   if (m->tag)
     strncpy ((char *) rmp->tag, (char *) m->tag, vec_len (m->tag));
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -661,11 +655,10 @@ send_nat44_static_map_resolve_details (snat_static_mapping_resolve_t *m,
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id =
-    ntohs (VL_API_NAT44_STATIC_MAPPING_DETAILS + sm->msg_id_base);
+  rmp->_vl_msg_id = VL_API_NAT44_STATIC_MAPPING_DETAILS + sm->msg_id_base;
   clib_memcpy (rmp->local_ip_address, &(m->l_addr), 4);
-  rmp->external_sw_if_index = htonl (m->sw_if_index);
-  rmp->vrf_id = htonl (m->vrf_id);
+  rmp->external_sw_if_index = m->sw_if_index;
+  rmp->vrf_id = m->vrf_id;
   rmp->context = context;
 
   if (is_sm_twice_nat (m->flags))
@@ -680,14 +673,14 @@ send_nat44_static_map_resolve_details (snat_static_mapping_resolve_t *m,
   else
     {
       rmp->protocol = m->proto;
-      rmp->external_port = m->e_port;
-      rmp->local_port = m->l_port;
+      rmp->external_port = ntohs (m->e_port);
+      rmp->local_port = ntohs (m->l_port);
     }
 
   if (m->tag)
     strncpy ((char *) rmp->tag, (char *) m->tag, vec_len (m->tag));
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -741,11 +734,11 @@ static void
     }
   else
     {
-      port = mp->port;
+      port = htons (mp->port);
       proto = mp->protocol;
     }
 
-  sw_if_index = clib_net_to_host_u32 (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
   if (sw_if_index != ~0)
     {
       flags |= NAT_SM_FLAG_SWITCH_ADDRESS;
@@ -755,7 +748,7 @@ static void
       memcpy (&addr.as_u8, mp->ip_address, 4);
     }
 
-  vrf_id = clib_net_to_host_u32 (mp->vrf_id);
+  vrf_id = mp->vrf_id;
 
   if (mp->is_add)
     {
@@ -772,7 +765,7 @@ static void
       rv = nat44_ed_del_static_mapping (addr, addr, port, port, proto, vrf_id,
 					sw_if_index, flags);
     }
-  REPLY_MACRO (VL_API_NAT44_ADD_DEL_IDENTITY_MAPPING_REPLY);
+  REPLY_MACRO_END (VL_API_NAT44_ADD_DEL_IDENTITY_MAPPING_REPLY);
 }
 
 static void
@@ -785,22 +778,21 @@ send_nat44_identity_mapping_details (snat_static_mapping_t * m, int index,
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id =
-    ntohs (VL_API_NAT44_IDENTITY_MAPPING_DETAILS + sm->msg_id_base);
+  rmp->_vl_msg_id = VL_API_NAT44_IDENTITY_MAPPING_DETAILS + sm->msg_id_base;
 
   if (is_sm_addr_only (m->flags))
     rmp->flags |= NAT_API_IS_ADDR_ONLY;
 
   clib_memcpy (rmp->ip_address, &(m->local_addr), 4);
-  rmp->port = m->local_port;
+  rmp->port = ntohs (m->local_port);
   rmp->sw_if_index = ~0;
-  rmp->vrf_id = htonl (local->vrf_id);
+  rmp->vrf_id = local->vrf_id;
   rmp->protocol = m->proto;
   rmp->context = context;
   if (m->tag)
     strncpy ((char *) rmp->tag, (char *) m->tag, vec_len (m->tag));
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -813,21 +805,20 @@ send_nat44_identity_map_resolve_details (snat_static_mapping_resolve_t *m,
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id =
-    ntohs (VL_API_NAT44_IDENTITY_MAPPING_DETAILS + sm->msg_id_base);
+  rmp->_vl_msg_id = VL_API_NAT44_IDENTITY_MAPPING_DETAILS + sm->msg_id_base;
 
   if (is_sm_addr_only (m->flags))
     rmp->flags = (vl_api_nat_config_flags_t) NAT_API_IS_ADDR_ONLY;
 
-  rmp->port = m->l_port;
-  rmp->sw_if_index = htonl (m->sw_if_index);
-  rmp->vrf_id = htonl (m->vrf_id);
+  rmp->port = ntohs (m->l_port);
+  rmp->sw_if_index = m->sw_if_index;
+  rmp->vrf_id = m->vrf_id;
   rmp->protocol = m->proto;
   rmp->context = context;
   if (m->tag)
     strncpy ((char *) rmp->tag, (char *) m->tag, vec_len (m->tag));
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -869,11 +860,11 @@ static void
 {
   snat_main_t *sm = &snat_main;
   vl_api_nat44_add_del_interface_addr_reply_t *rmp;
-  u32 sw_if_index = ntohl (mp->sw_if_index);
+  u32 sw_if_index = mp->sw_if_index;
   u8 twice_nat;
   int rv = 0;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   twice_nat = mp->flags & NAT_API_IS_TWICE_NAT;
 
@@ -888,7 +879,7 @@ static void
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO (VL_API_NAT44_ADD_DEL_INTERFACE_ADDR_REPLY);
+  REPLY_MACRO_END (VL_API_NAT44_ADD_DEL_INTERFACE_ADDR_REPLY);
 }
 
 static void
@@ -901,15 +892,14 @@ send_nat44_interface_addr_details (u32 sw_if_index,
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id =
-    ntohs (VL_API_NAT44_INTERFACE_ADDR_DETAILS + sm->msg_id_base);
-  rmp->sw_if_index = ntohl (sw_if_index);
+  rmp->_vl_msg_id = VL_API_NAT44_INTERFACE_ADDR_DETAILS + sm->msg_id_base;
+  rmp->sw_if_index = sw_if_index;
 
   if (twice_nat)
     rmp->flags = (vl_api_nat_config_flags_t) NAT_API_IS_TWICE_NAT;
   rmp->context = context;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -944,9 +934,9 @@ unformat_nat44_lb_addr_port (vl_api_nat44_lb_addr_port_t *addr_port_pairs,
       ap = &addr_port_pairs[i];
       clib_memset (&lb_addr_port, 0, sizeof (lb_addr_port));
       clib_memcpy (&lb_addr_port.addr, ap->addr, 4);
-      lb_addr_port.port = ap->port;
+      lb_addr_port.port = htons (ap->port);
       lb_addr_port.probability = ap->probability;
-      lb_addr_port.vrf_id = clib_net_to_host_u32 (ap->vrf_id);
+      lb_addr_port.vrf_id = ap->vrf_id;
       vec_add1 (lb_addr_port_pairs, lb_addr_port);
     }
 
@@ -966,8 +956,7 @@ vl_api_nat44_add_del_lb_static_mapping_t_handler (
   u8 *tag = 0;
   int rv = 0;
 
-  locals = unformat_nat44_lb_addr_port (mp->locals,
-					clib_net_to_host_u32 (mp->local_num));
+  locals = unformat_nat44_lb_addr_port (mp->locals, mp->local_num);
   clib_memcpy (&e_addr, mp->external_addr, 4);
   proto = mp->protocol;
 
@@ -991,19 +980,17 @@ vl_api_nat44_add_del_lb_static_mapping_t_handler (
       tag = format (0, "%s", mp->tag);
       vec_terminate_c_string (tag);
 
-      rv = nat44_ed_add_lb_static_mapping (
-	e_addr, mp->external_port, proto, locals, flags, tag,
-	clib_net_to_host_u32 (mp->affinity));
+      rv = nat44_ed_add_lb_static_mapping (e_addr, htons (mp->external_port), proto, locals, flags,
+					   tag, mp->affinity);
     }
   else
     {
-      rv = nat44_ed_del_lb_static_mapping (e_addr, mp->external_port, proto,
-					   flags);
+      rv = nat44_ed_del_lb_static_mapping (e_addr, htons (mp->external_port), proto, flags);
     }
 
   vec_free (locals);
   vec_free (tag);
-  REPLY_MACRO (VL_API_NAT44_ADD_DEL_LB_STATIC_MAPPING_REPLY);
+  REPLY_MACRO_END (VL_API_NAT44_ADD_DEL_LB_STATIC_MAPPING_REPLY);
 }
 
 static void
@@ -1020,12 +1007,11 @@ vl_api_nat44_lb_static_mapping_add_del_local_t_handler (
   clib_memcpy (&l_addr, mp->local.addr, 4);
   proto = mp->protocol;
 
-  rv = nat44_ed_add_del_lb_static_mapping_local (
-    e_addr, mp->external_port, l_addr, mp->local.port, proto,
-    clib_net_to_host_u32 (mp->local.vrf_id), mp->local.probability,
-    mp->is_add);
+  rv = nat44_ed_add_del_lb_static_mapping_local (e_addr, htons (mp->external_port), l_addr,
+						 htons (mp->local.port), proto, mp->local.vrf_id,
+						 mp->local.probability, mp->is_add);
 
-  REPLY_MACRO (VL_API_NAT44_LB_STATIC_MAPPING_ADD_DEL_LOCAL_REPLY);
+  REPLY_MACRO_END (VL_API_NAT44_LB_STATIC_MAPPING_ADD_DEL_LOCAL_REPLY);
 }
 
 static void
@@ -1042,11 +1028,10 @@ send_nat44_lb_static_mapping_details (snat_static_mapping_t *m,
     sizeof (*rmp) + (pool_elts (m->locals) * sizeof (nat44_lb_addr_port_t)));
 
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id =
-    ntohs (VL_API_NAT44_LB_STATIC_MAPPING_DETAILS + sm->msg_id_base);
+  rmp->_vl_msg_id = VL_API_NAT44_LB_STATIC_MAPPING_DETAILS + sm->msg_id_base;
 
   clib_memcpy (rmp->external_addr, &(m->external_addr), 4);
-  rmp->external_port = m->external_port;
+  rmp->external_port = ntohs (m->external_port);
   rmp->protocol = m->proto;
   rmp->context = context;
 
@@ -1072,15 +1057,15 @@ send_nat44_lb_static_mapping_details (snat_static_mapping_t *m,
   pool_foreach (ap, m->locals)
     {
       clib_memcpy (locals->addr, &(ap->addr), 4);
-      locals->port = ap->port;
+      locals->port = ntohs (ap->port);
       locals->probability = ap->probability;
-      locals->vrf_id = ntohl (ap->vrf_id);
+      locals->vrf_id = ap->vrf_id;
       locals++;
       local_num++;
     }
-  rmp->local_num = ntohl (local_num);
+  rmp->local_num = local_num;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -1114,17 +1099,17 @@ vl_api_nat44_del_session_t_handler (vl_api_nat44_del_session_t *mp)
   u8 is_in;
 
   memcpy (&addr.as_u8, mp->address, 4);
-  port = mp->port;
-  vrf_id = clib_net_to_host_u32 (mp->vrf_id);
+  port = htons (mp->port);
+  vrf_id = mp->vrf_id;
   memcpy (&eh_addr.as_u8, mp->ext_host_address, 4);
-  eh_port = mp->ext_host_port;
+  eh_port = htons (mp->ext_host_port);
 
   is_in = mp->flags & NAT_API_IS_INSIDE;
 
   rv = nat44_ed_del_session (sm, &addr, port, &eh_addr, eh_port, mp->protocol,
 			     vrf_id, is_in);
 
-  REPLY_MACRO (VL_API_NAT44_DEL_SESSION_REPLY);
+  REPLY_MACRO_END (VL_API_NAT44_DEL_SESSION_REPLY);
 }
 
 static void
@@ -1135,7 +1120,7 @@ vl_api_nat44_forwarding_enable_disable_t_handler (
   snat_main_t *sm = &snat_main;
   int rv = 0;
   nat44_ed_forwarding_enable_disable (mp->enable);
-  REPLY_MACRO (VL_API_NAT44_FORWARDING_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_NAT44_FORWARDING_ENABLE_DISABLE_REPLY);
 }
 
 static void
@@ -1147,29 +1132,28 @@ vl_api_nat44_show_running_config_t_handler (
   nat44_config_t *rc = &sm->rconfig;
   int rv = 0;
 
-  REPLY_MACRO2_ZERO (
-    VL_API_NAT44_SHOW_RUNNING_CONFIG_REPLY, ({
-      rmp->inside_vrf = htonl (rc->inside_vrf);
-      rmp->outside_vrf = htonl (rc->outside_vrf);
+  REPLY_MACRO2_ZERO_END (VL_API_NAT44_SHOW_RUNNING_CONFIG_REPLY, ({
+			   rmp->inside_vrf = rc->inside_vrf;
+			   rmp->outside_vrf = rc->outside_vrf;
 
-      rmp->sessions = htonl (rc->sessions);
-      rmp->translation_buckets = htonl (sm->translation_buckets);
+			   rmp->sessions = rc->sessions;
+			   rmp->translation_buckets = sm->translation_buckets;
 
-      // OBSOLETE
-      rmp->users = 0;
-      rmp->user_buckets = 0;
-      rmp->user_sessions = 0;
+			   // OBSOLETE
+			   rmp->users = 0;
+			   rmp->user_buckets = 0;
+			   rmp->user_sessions = 0;
 
-      rmp->timeouts.udp = htonl (sm->timeouts.udp);
-      rmp->timeouts.tcp_established = htonl (sm->timeouts.tcp.established);
-      rmp->timeouts.tcp_transitory = htonl (sm->timeouts.tcp.transitory);
-      rmp->timeouts.icmp = htonl (sm->timeouts.icmp);
+			   rmp->timeouts.udp = sm->timeouts.udp;
+			   rmp->timeouts.tcp_established = sm->timeouts.tcp.established;
+			   rmp->timeouts.tcp_transitory = sm->timeouts.tcp.transitory;
+			   rmp->timeouts.icmp = sm->timeouts.icmp;
 
-      rmp->forwarding_enabled = sm->forwarding_enabled == 1;
-      // consider how to split functionality between subplugins
-      rmp->ipfix_logging_enabled = nat_ipfix_logging_enabled ();
-      rmp->flags |= NAT44_IS_ENDPOINT_DEPENDENT;
-    }));
+			   rmp->forwarding_enabled = sm->forwarding_enabled == 1;
+			   // consider how to split functionality between subplugins
+			   rmp->ipfix_logging_enabled = nat_ipfix_logging_enabled ();
+			   rmp->flags |= NAT44_IS_ENDPOINT_DEPENDENT;
+			 }));
 }
 
 static void
@@ -1178,9 +1162,8 @@ vl_api_nat44_ed_add_del_vrf_table_t_handler (
 {
   snat_main_t *sm = &snat_main;
   vl_api_nat44_ed_add_del_vrf_table_reply_t *rmp;
-  int rv = nat44_ed_add_del_vrf_table (clib_net_to_host_u32 (mp->table_vrf_id),
-				       mp->is_add);
-  REPLY_MACRO (VL_API_NAT44_ED_ADD_DEL_VRF_TABLE_REPLY);
+  int rv = nat44_ed_add_del_vrf_table (mp->table_vrf_id, mp->is_add);
+  REPLY_MACRO_END (VL_API_NAT44_ED_ADD_DEL_VRF_TABLE_REPLY);
 }
 
 static void
@@ -1189,10 +1172,8 @@ vl_api_nat44_ed_add_del_vrf_route_t_handler (
 {
   snat_main_t *sm = &snat_main;
   vl_api_nat44_ed_add_del_vrf_route_reply_t *rmp;
-  int rv =
-    nat44_ed_add_del_vrf_route (clib_net_to_host_u32 (mp->table_vrf_id),
-				clib_net_to_host_u32 (mp->vrf_id), mp->is_add);
-  REPLY_MACRO (VL_API_NAT44_ED_ADD_DEL_VRF_ROUTE_REPLY);
+  int rv = nat44_ed_add_del_vrf_route (mp->table_vrf_id, mp->vrf_id, mp->is_add);
+  REPLY_MACRO_END (VL_API_NAT44_ED_ADD_DEL_VRF_ROUTE_REPLY);
 }
 
 static void
@@ -1207,10 +1188,9 @@ nat44_ed_vrf_tables_send_details (vl_api_registration_t *rp, u32 context,
 
   mp = vl_msg_api_alloc_zero (sizeof (*mp) +
 			      sizeof (mp->vrf_ids[0]) * vec_len (t->routes));
-  mp->_vl_msg_id =
-    ntohs (VL_API_NAT44_ED_VRF_TABLES_DETAILS + sm->msg_id_base);
+  mp->_vl_msg_id = VL_API_NAT44_ED_VRF_TABLES_DETAILS + sm->msg_id_base;
   mp->context = context;
-  mp->n_vrf_ids = clib_host_to_net_u32 (vec_len (t->routes));
+  mp->n_vrf_ids = vec_len (t->routes);
 
   pool_foreach (r, t->routes)
     {
@@ -1224,7 +1204,7 @@ nat44_ed_vrf_tables_send_details (vl_api_registration_t *rp, u32 context,
   vec_free (vrf_ids);
 
   // send the message
-  vl_api_send_msg (rp, (u8 *) mp);
+  vl_api_send_msg_end (rp, mp);
 }
 
 static void
@@ -1239,14 +1219,13 @@ nat44_ed_vrf_tables_send_details_v2 (vl_api_registration_t *rp, u32 context,
 
   mp = vl_msg_api_alloc_zero (sizeof (*mp) +
 			      sizeof (mp->vrf_ids[0]) * vec_len (t->routes));
-  mp->_vl_msg_id = clib_net_to_host_u16 (VL_API_NAT44_ED_VRF_TABLES_DETAILS +
-					 sm->msg_id_base);
+  mp->_vl_msg_id = VL_API_NAT44_ED_VRF_TABLES_DETAILS + sm->msg_id_base;
   mp->context = context;
-  mp->n_vrf_ids = clib_net_to_host_u32 (vec_len (t->routes));
-  mp->table_vrf_id = clib_net_to_host_u32 (t->table_vrf_id);
+  mp->n_vrf_ids = vec_len (t->routes);
+  mp->table_vrf_id = t->table_vrf_id;
   pool_foreach (r, t->routes)
     {
-      vec_add1 (vrf_ids, clib_net_to_host_u32 (r->vrf_id));
+      vec_add1 (vrf_ids, r->vrf_id);
     }
 
   // copy the records
@@ -1256,7 +1235,7 @@ nat44_ed_vrf_tables_send_details_v2 (vl_api_registration_t *rp, u32 context,
   vec_free (vrf_ids);
 
   // send the message
-  vl_api_send_msg (rp, (u8 *) mp);
+  vl_api_send_msg_end (rp, mp);
 }
 
 static void
@@ -1334,20 +1313,20 @@ send_nat44_user_details (snat_user_t *u, vl_api_registration_t *reg,
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id = ntohs (VL_API_NAT44_USER_DETAILS + sm->msg_id_base);
+  rmp->_vl_msg_id = VL_API_NAT44_USER_DETAILS + sm->msg_id_base;
 
   if (!pool_is_free_index (im->fibs, u->fib_index))
     {
       fib_table_t *fib = fib_table_get (u->fib_index, FIB_PROTOCOL_IP4);
-      rmp->vrf_id = ntohl (fib->ft_table_id);
+      rmp->vrf_id = fib->ft_table_id;
     }
 
   clib_memcpy (rmp->ip_address, &(u->addr), 4);
-  rmp->nsessions = ntohl (u->nsessions);
-  rmp->nstaticsessions = ntohl (u->nstaticsessions);
+  rmp->nsessions = u->nsessions;
+  rmp->nstaticsessions = u->nstaticsessions;
   rmp->context = context;
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -1452,8 +1431,7 @@ send_nat44_user_session_details (snat_session_t * s,
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id =
-    ntohs (VL_API_NAT44_USER_SESSION_DETAILS + sm->msg_id_base);
+  rmp->_vl_msg_id = VL_API_NAT44_USER_SESSION_DETAILS + sm->msg_id_base;
   clib_memcpy (rmp->outside_ip_address, (&s->out2in.addr), 4);
   clib_memcpy (rmp->inside_ip_address, (&s->in2out.addr), 4);
 
@@ -1465,22 +1443,22 @@ send_nat44_user_session_details (snat_session_t * s,
 
   rmp->flags |= NAT_API_IS_EXT_HOST_VALID;
 
-  rmp->last_heard = clib_host_to_net_u64 ((u64) s->last_heard);
-  rmp->total_bytes = clib_host_to_net_u64 (s->total_bytes);
-  rmp->total_pkts = ntohl (s->total_pkts);
+  rmp->last_heard = (u64) s->last_heard;
+  rmp->total_bytes = s->total_bytes;
+  rmp->total_pkts = s->total_pkts;
   rmp->context = context;
-  rmp->outside_port = s->out2in.port;
-  rmp->inside_port = s->in2out.port;
-  rmp->protocol = clib_host_to_net_u16 (s->proto);
+  rmp->outside_port = ntohs (s->out2in.port);
+  rmp->inside_port = ntohs (s->in2out.port);
+  rmp->protocol = s->proto;
   clib_memcpy (rmp->ext_host_address, &s->ext_host_addr, 4);
-  rmp->ext_host_port = s->ext_host_port;
+  rmp->ext_host_port = ntohs (s->ext_host_port);
   if (nat44_ed_is_twice_nat_session (s))
     {
       clib_memcpy (rmp->ext_host_nat_address, &s->ext_host_nat_addr, 4);
-      rmp->ext_host_nat_port = s->ext_host_nat_port;
+      rmp->ext_host_nat_port = ntohs (s->ext_host_nat_port);
     }
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -1500,7 +1478,7 @@ vl_api_nat44_user_session_dump_t_handler (vl_api_nat44_user_session_dump_t *
 
   clib_memcpy (&ukey.addr, mp->ip_address, 4);
   ip.src_address.as_u32 = ukey.addr.as_u32;
-  ukey.fib_index = fib_table_find (FIB_PROTOCOL_IP4, ntohl (mp->vrf_id));
+  ukey.fib_index = fib_table_find (FIB_PROTOCOL_IP4, mp->vrf_id);
   if (sm->num_workers > 1)
     tsm = vec_elt_at_index (
       sm->per_thread_data,
@@ -1528,8 +1506,7 @@ send_nat44_user_session_v2_details (snat_session_t *s,
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id =
-    ntohs (VL_API_NAT44_USER_SESSION_V2_DETAILS + sm->msg_id_base);
+  rmp->_vl_msg_id = VL_API_NAT44_USER_SESSION_V2_DETAILS + sm->msg_id_base;
   clib_memcpy (rmp->outside_ip_address, (&s->out2in.addr), 4);
   clib_memcpy (rmp->inside_ip_address, (&s->in2out.addr), 4);
 
@@ -1541,25 +1518,25 @@ send_nat44_user_session_v2_details (snat_session_t *s,
 
   rmp->flags |= NAT_API_IS_EXT_HOST_VALID;
 
-  rmp->last_heard = clib_host_to_net_u64 ((u64) s->last_heard);
-  rmp->total_bytes = clib_host_to_net_u64 (s->total_bytes);
-  rmp->total_pkts = ntohl (s->total_pkts);
+  rmp->last_heard = (u64) s->last_heard;
+  rmp->total_bytes = s->total_bytes;
+  rmp->total_pkts = s->total_pkts;
   rmp->context = context;
-  rmp->outside_port = s->out2in.port;
-  rmp->inside_port = s->in2out.port;
-  rmp->protocol = clib_host_to_net_u16 (s->proto);
+  rmp->outside_port = ntohs (s->out2in.port);
+  rmp->inside_port = ntohs (s->in2out.port);
+  rmp->protocol = s->proto;
   clib_memcpy (rmp->ext_host_address, &s->ext_host_addr, 4);
-  rmp->ext_host_port = s->ext_host_port;
+  rmp->ext_host_port = ntohs (s->ext_host_port);
   if (nat44_ed_is_twice_nat_session (s))
     {
       clib_memcpy (rmp->ext_host_nat_address, &s->ext_host_nat_addr, 4);
-      rmp->ext_host_nat_port = s->ext_host_nat_port;
+      rmp->ext_host_nat_port = ntohs (s->ext_host_nat_port);
     }
 
   sess_timeout_time = s->last_heard + nat44_session_get_timeout (sm, s);
   rmp->is_timed_out = (now >= sess_timeout_time);
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -1573,8 +1550,7 @@ send_nat44_user_session_v3_details (snat_session_t *s,
 
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
-  rmp->_vl_msg_id =
-    ntohs (VL_API_NAT44_USER_SESSION_V3_DETAILS + sm->msg_id_base);
+  rmp->_vl_msg_id = VL_API_NAT44_USER_SESSION_V3_DETAILS + sm->msg_id_base;
   clib_memcpy (rmp->outside_ip_address, (&s->out2in.addr), 4);
   clib_memcpy (rmp->inside_ip_address, (&s->in2out.addr), 4);
 
@@ -1586,27 +1562,26 @@ send_nat44_user_session_v3_details (snat_session_t *s,
 
   rmp->flags |= NAT_API_IS_EXT_HOST_VALID;
 
-  rmp->last_heard = clib_host_to_net_u64 ((u64) s->last_heard);
-  rmp->time_since_last_heard =
-    clib_host_to_net_u64 ((u64) (now - s->last_heard));
-  rmp->total_bytes = clib_host_to_net_u64 (s->total_bytes);
-  rmp->total_pkts = ntohl (s->total_pkts);
+  rmp->last_heard = (u64) s->last_heard;
+  rmp->time_since_last_heard = (u64) (now - s->last_heard);
+  rmp->total_bytes = s->total_bytes;
+  rmp->total_pkts = s->total_pkts;
   rmp->context = context;
-  rmp->outside_port = s->out2in.port;
-  rmp->inside_port = s->in2out.port;
-  rmp->protocol = clib_host_to_net_u16 (s->proto);
+  rmp->outside_port = ntohs (s->out2in.port);
+  rmp->inside_port = ntohs (s->in2out.port);
+  rmp->protocol = s->proto;
   clib_memcpy (rmp->ext_host_address, &s->ext_host_addr, 4);
-  rmp->ext_host_port = s->ext_host_port;
+  rmp->ext_host_port = ntohs (s->ext_host_port);
   if (nat44_ed_is_twice_nat_session (s))
     {
       clib_memcpy (rmp->ext_host_nat_address, &s->ext_host_nat_addr, 4);
-      rmp->ext_host_nat_port = s->ext_host_nat_port;
+      rmp->ext_host_nat_port = ntohs (s->ext_host_nat_port);
     }
 
   sess_timeout_time = s->last_heard + nat44_session_get_timeout (sm, s);
   rmp->is_timed_out = (now >= sess_timeout_time);
 
-  vl_api_send_msg (reg, (u8 *) rmp);
+  vl_api_send_msg_end (reg, rmp);
 }
 
 static void
@@ -1626,7 +1601,7 @@ vl_api_nat44_user_session_v2_dump_t_handler (
 
   clib_memcpy (&ukey.addr, mp->ip_address, 4);
   ip.src_address.as_u32 = ukey.addr.as_u32;
-  ukey.fib_index = fib_table_find (FIB_PROTOCOL_IP4, ntohl (mp->vrf_id));
+  ukey.fib_index = fib_table_find (FIB_PROTOCOL_IP4, mp->vrf_id);
   if (sm->num_workers > 1)
     tsm = vec_elt_at_index (
       sm->per_thread_data,
@@ -1660,7 +1635,7 @@ vl_api_nat44_user_session_v3_dump_t_handler (
 
   clib_memcpy (&ukey.addr, mp->ip_address, 4);
   ip.src_address.as_u32 = ukey.addr.as_u32;
-  ukey.fib_index = fib_table_find (FIB_PROTOCOL_IP4, ntohl (mp->vrf_id));
+  ukey.fib_index = fib_table_find (FIB_PROTOCOL_IP4, mp->vrf_id);
   if (sm->num_workers > 1)
     tsm = vec_elt_at_index (
       sm->per_thread_data,

@@ -38,10 +38,10 @@ vl_api_policer_add_del_t_handler (vl_api_policer_add_del_t *mp)
       cfg.rfc = (qos_policer_type_en) mp->type;
       cfg.rnd_type = (qos_round_type_en) mp->round_type;
       cfg.rate_type = (qos_rate_type_en) mp->rate_type;
-      cfg.rb.kbps.cir_kbps = ntohl (mp->cir);
-      cfg.rb.kbps.eir_kbps = ntohl (mp->eir);
-      cfg.rb.kbps.cb_bytes = clib_net_to_host_u64 (mp->cb);
-      cfg.rb.kbps.eb_bytes = clib_net_to_host_u64 (mp->eb);
+      cfg.rb.kbps.cir_kbps = mp->cir;
+      cfg.rb.kbps.eir_kbps = mp->eir;
+      cfg.rb.kbps.cb_bytes = mp->cb;
+      cfg.rb.kbps.eb_bytes = mp->eb;
       cfg.conform_action.action_type = (qos_action_type_en) mp->conform_action.type;
       cfg.conform_action.dscp = mp->conform_action.dscp;
       cfg.exceed_action.action_type = (qos_action_type_en) mp->exceed_action.type;
@@ -61,12 +61,12 @@ vl_api_policer_add_del_t_handler (vl_api_policer_add_del_t *mp)
 	rv = policer_del (vm, p[0]);
     }
 
-  REPLY_MACRO2 (VL_API_POLICER_ADD_DEL_REPLY, ({
-		  if (rv == 0 && mp->is_add)
-		    rmp->policer_index = htonl (policer_index);
-		  else
-		    rmp->policer_index = ~0;
-		}));
+  REPLY_MACRO2_END (VL_API_POLICER_ADD_DEL_REPLY, ({
+		      if (rv == 0 && mp->is_add)
+			rmp->policer_index = policer_index;
+		      else
+			rmp->policer_index = ~0;
+		    }));
 }
 
 static_always_inline void
@@ -76,10 +76,10 @@ policer_set_configuration (qos_pol_cfg_params_st *cfg, vl_api_policer_config_t *
   cfg->rfc = (qos_policer_type_en) infos->type;
   cfg->rnd_type = (qos_round_type_en) infos->round_type;
   cfg->rate_type = (qos_rate_type_en) infos->rate_type;
-  cfg->rb.kbps.cir_kbps = ntohl (infos->cir);
-  cfg->rb.kbps.eir_kbps = ntohl (infos->eir);
-  cfg->rb.kbps.cb_bytes = clib_net_to_host_u64 (infos->cb);
-  cfg->rb.kbps.eb_bytes = clib_net_to_host_u64 (infos->eb);
+  cfg->rb.kbps.cir_kbps = infos->cir;
+  cfg->rb.kbps.eir_kbps = infos->eir;
+  cfg->rb.kbps.cb_bytes = infos->cb;
+  cfg->rb.kbps.eb_bytes = infos->eb;
   cfg->conform_action.action_type = (qos_action_type_en) infos->conform_action.type;
   cfg->conform_action.dscp = infos->conform_action.dscp;
   cfg->exceed_action.action_type = (qos_action_type_en) infos->exceed_action.type;
@@ -105,12 +105,12 @@ vl_api_policer_add_t_handler (vl_api_policer_add_t *mp)
 
   rv = policer_add (vm, (u8 *) name, &cfg, &policer_index);
 
-  REPLY_MACRO2 (VL_API_POLICER_ADD_REPLY, ({
-		  if (rv == 0)
-		    rmp->policer_index = htonl (policer_index);
-		  else
-		    rmp->policer_index = ~0;
-		}));
+  REPLY_MACRO2_END (VL_API_POLICER_ADD_REPLY, ({
+		      if (rv == 0)
+			rmp->policer_index = policer_index;
+		      else
+			rmp->policer_index = ~0;
+		    }));
 }
 
 static void
@@ -121,10 +121,10 @@ vl_api_policer_del_t_handler (vl_api_policer_del_t *mp)
   u32 policer_index;
   int rv = 0;
 
-  policer_index = ntohl (mp->policer_index);
+  policer_index = mp->policer_index;
   rv = policer_del (vm, policer_index);
 
-  REPLY_MACRO (VL_API_POLICER_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_POLICER_DEL_REPLY);
 }
 
 static void
@@ -138,10 +138,10 @@ vl_api_policer_update_t_handler (vl_api_policer_update_t *mp)
 
   policer_set_configuration (&cfg, &mp->infos);
 
-  policer_index = ntohl (mp->policer_index);
+  policer_index = mp->policer_index;
   rv = policer_update (vm, policer_index, &cfg);
 
-  REPLY_MACRO (VL_API_POLICER_UPDATE_REPLY);
+  REPLY_MACRO_END (VL_API_POLICER_UPDATE_REPLY);
 }
 
 static void
@@ -152,10 +152,10 @@ vl_api_policer_reset_t_handler (vl_api_policer_reset_t *mp)
   u32 policer_index;
   int rv = 0;
 
-  policer_index = ntohl (mp->policer_index);
+  policer_index = mp->policer_index;
   rv = policer_reset (vm, policer_index);
 
-  REPLY_MACRO (VL_API_POLICER_RESET_REPLY);
+  REPLY_MACRO_END (VL_API_POLICER_RESET_REPLY);
 }
 
 static void
@@ -171,7 +171,7 @@ vl_api_policer_bind_t_handler (vl_api_policer_bind_t *mp)
 
   snprintf (name, sizeof (name), "%s", mp->name);
 
-  worker_index = ntohl (mp->worker_index);
+  worker_index = mp->worker_index;
   bind_enable = mp->bind_enable;
 
   p = hash_get_mem (pm->policer_index_by_name, name);
@@ -180,7 +180,7 @@ vl_api_policer_bind_t_handler (vl_api_policer_bind_t *mp)
   if (p != NULL)
     rv = policer_bind_worker (p[0], worker_index, bind_enable);
 
-  REPLY_MACRO (VL_API_POLICER_BIND_REPLY);
+  REPLY_MACRO_END (VL_API_POLICER_BIND_REPLY);
 }
 
 static void
@@ -192,13 +192,13 @@ vl_api_policer_bind_v2_t_handler (vl_api_policer_bind_v2_t *mp)
   u8 bind_enable;
   int rv;
 
-  policer_index = ntohl (mp->policer_index);
-  worker_index = ntohl (mp->worker_index);
+  policer_index = mp->policer_index;
+  worker_index = mp->worker_index;
   bind_enable = mp->bind_enable;
 
   rv = policer_bind_worker (policer_index, worker_index, bind_enable);
 
-  REPLY_MACRO (VL_API_POLICER_BIND_V2_REPLY);
+  REPLY_MACRO_END (VL_API_POLICER_BIND_V2_REPLY);
 }
 
 static void
@@ -212,11 +212,11 @@ vl_api_policer_input_t_handler (vl_api_policer_input_t *mp)
   u8 apply;
   int rv;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   snprintf (name, sizeof (name), "%s", mp->name);
 
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
   apply = mp->apply;
 
   p = hash_get_mem (pm->policer_index_by_name, name);
@@ -226,7 +226,7 @@ vl_api_policer_input_t_handler (vl_api_policer_input_t *mp)
     rv = policer_input (p[0], sw_if_index, VLIB_RX, apply);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_POLICER_INPUT_REPLY);
+  REPLY_MACRO_END (VL_API_POLICER_INPUT_REPLY);
 }
 
 static void
@@ -238,16 +238,16 @@ vl_api_policer_input_v2_t_handler (vl_api_policer_input_v2_t *mp)
   u8 apply;
   int rv;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  policer_index = ntohl (mp->policer_index);
-  sw_if_index = ntohl (mp->sw_if_index);
+  policer_index = mp->policer_index;
+  sw_if_index = mp->sw_if_index;
   apply = mp->apply;
 
   rv = policer_input (policer_index, sw_if_index, VLIB_RX, apply);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_POLICER_INPUT_REPLY);
+  REPLY_MACRO_END (VL_API_POLICER_INPUT_REPLY);
 }
 
 static void
@@ -261,11 +261,11 @@ vl_api_policer_output_t_handler (vl_api_policer_output_t *mp)
   u8 apply;
   int rv;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   snprintf (name, sizeof (name), "%s", mp->name);
 
-  sw_if_index = ntohl (mp->sw_if_index);
+  sw_if_index = mp->sw_if_index;
   apply = mp->apply;
 
   p = hash_get_mem (pm->policer_index_by_name, name);
@@ -275,7 +275,7 @@ vl_api_policer_output_t_handler (vl_api_policer_output_t *mp)
     rv = policer_input (p[0], sw_if_index, VLIB_TX, apply);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_POLICER_OUTPUT_REPLY);
+  REPLY_MACRO_END (VL_API_POLICER_OUTPUT_REPLY);
 }
 
 static void
@@ -287,16 +287,16 @@ vl_api_policer_output_v2_t_handler (vl_api_policer_output_v2_t *mp)
   u8 apply;
   int rv;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
-  policer_index = ntohl (mp->policer_index);
-  sw_if_index = ntohl (mp->sw_if_index);
+  policer_index = mp->policer_index;
+  sw_if_index = mp->sw_if_index;
   apply = mp->apply;
 
   rv = policer_input (policer_index, sw_if_index, VLIB_TX, apply);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_POLICER_OUTPUT_REPLY);
+  REPLY_MACRO_END (VL_API_POLICER_OUTPUT_REPLY);
 }
 
 static void
@@ -307,12 +307,12 @@ send_policer_details (qos_pol_cfg_params_st *config, policer_t *policer, vl_api_
 
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
-  mp->_vl_msg_id = ntohs (REPLY_MSG_ID_BASE + VL_API_POLICER_DETAILS);
+  mp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_POLICER_DETAILS;
   mp->context = context;
-  mp->cir = htonl (config->rb.kbps.cir_kbps);
-  mp->eir = htonl (config->rb.kbps.eir_kbps);
-  mp->cb = clib_host_to_net_u64 (config->rb.kbps.cb_bytes);
-  mp->eb = clib_host_to_net_u64 (config->rb.kbps.eb_bytes);
+  mp->cir = config->rb.kbps.cir_kbps;
+  mp->eir = config->rb.kbps.eir_kbps;
+  mp->cb = config->rb.kbps.cb_bytes;
+  mp->eb = config->rb.kbps.eb_bytes;
   mp->rate_type = (vl_api_sse2_qos_rate_type_t) config->rate_type;
   mp->round_type = (vl_api_sse2_qos_round_type_t) config->rnd_type;
   mp->type = (vl_api_sse2_qos_policer_type_t) config->rfc;
@@ -324,18 +324,18 @@ send_policer_details (qos_pol_cfg_params_st *config, policer_t *policer, vl_api_
   mp->violate_action.dscp = policer->mark_dscp[POLICE_VIOLATE];
   mp->single_rate = policer->single_rate ? 1 : 0;
   mp->color_aware = policer->color_aware ? 1 : 0;
-  mp->scale = htonl (policer->scale);
-  mp->cir_tokens_per_period = htonl (policer->cir_tokens_per_period);
-  mp->pir_tokens_per_period = htonl (policer->pir_tokens_per_period);
-  mp->current_limit = htonl (policer->current_limit);
-  mp->current_bucket = htonl (policer->current_bucket);
-  mp->extended_limit = htonl (policer->extended_limit);
-  mp->extended_bucket = htonl (policer->extended_bucket);
-  mp->last_update_time = clib_host_to_net_u64 (policer->last_update_time);
+  mp->scale = policer->scale;
+  mp->cir_tokens_per_period = policer->cir_tokens_per_period;
+  mp->pir_tokens_per_period = policer->pir_tokens_per_period;
+  mp->current_limit = policer->current_limit;
+  mp->current_bucket = policer->current_bucket;
+  mp->extended_limit = policer->extended_limit;
+  mp->extended_bucket = policer->extended_bucket;
+  mp->last_update_time = policer->last_update_time;
 
   strncpy ((char *) mp->name, (char *) policer->name, ARRAY_LEN (mp->name) - 1);
 
-  vl_api_send_msg (reg, (u8 *) mp);
+  vl_api_send_msg_end (reg, mp);
 }
 
 static void
@@ -401,7 +401,7 @@ vl_api_policer_dump_v2_t_handler (vl_api_policer_dump_v2_t *mp)
   if (!reg)
     return;
 
-  policer_index = ntohl (mp->policer_index);
+  policer_index = mp->policer_index;
 
   if (~0 == policer_index)
     {
@@ -433,11 +433,11 @@ vl_api_ip_punt_police_t_handler (vl_api_ip_punt_police_t *mp)
   int rv = 0;
 
   if (mp->is_ip6)
-    ip6_punt_policer_add_del (mp->is_add, ntohl (mp->policer_index));
+    ip6_punt_policer_add_del (mp->is_add, mp->policer_index);
   else
-    ip4_punt_policer_add_del (mp->is_add, ntohl (mp->policer_index));
+    ip4_punt_policer_add_del (mp->is_add, mp->policer_index);
 
-  REPLY_MACRO (VL_API_IP_PUNT_POLICE_REPLY);
+  REPLY_MACRO_END (VL_API_IP_PUNT_POLICE_REPLY);
 }
 
 #include <policer/policer.api.c>

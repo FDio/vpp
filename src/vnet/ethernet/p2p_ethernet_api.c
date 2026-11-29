@@ -24,8 +24,8 @@ vl_api_p2p_ethernet_add_t_handler (vl_api_p2p_ethernet_add_t * mp)
   vlib_main_t *vm = vlib_get_main ();
   int rv;
 
-  u32 parent_if_index = htonl (mp->parent_if_index);
-  u32 sub_id = htonl (mp->subif_id);
+  u32 parent_if_index = mp->parent_if_index;
+  u32 sub_id = mp->subif_id;
   u32 p2pe_if_index = ~0;
   u8 remote_mac[6];
 
@@ -47,12 +47,7 @@ vl_api_p2p_ethernet_add_t_handler (vl_api_p2p_ethernet_add_t * mp)
 
   BAD_SW_IF_INDEX_LABEL;
 
-  REPLY_MACRO2(VL_API_P2P_ETHERNET_ADD_REPLY,
-  ({
-    rmp->sw_if_index = htonl(p2pe_if_index);
-  }));
-
-
+  REPLY_MACRO2_END (VL_API_P2P_ETHERNET_ADD_REPLY, ({ rmp->sw_if_index = p2pe_if_index; }));
 }
 
 void
@@ -62,7 +57,7 @@ vl_api_p2p_ethernet_del_t_handler (vl_api_p2p_ethernet_del_t * mp)
   vlib_main_t *vm = vlib_get_main ();
   int rv;
 
-  u32 parent_if_index = htonl (mp->parent_if_index);
+  u32 parent_if_index = mp->parent_if_index;
   u8 remote_mac[6];
 
   if (!vnet_sw_if_index_is_api_valid (parent_if_index))
@@ -75,7 +70,7 @@ vl_api_p2p_ethernet_del_t_handler (vl_api_p2p_ethernet_del_t * mp)
   rv = p2p_ethernet_add_del (vm, parent_if_index, remote_mac, ~0, 0, 0);
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_P2P_ETHERNET_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_P2P_ETHERNET_DEL_REPLY);
 }
 
 #include <vnet/ethernet/p2p_ethernet.api.c>

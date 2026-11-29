@@ -172,7 +172,8 @@ vl_api_memclnt_create_t_handler (vl_api_memclnt_create_t * mp)
   regp->shmem_hdr = am->shmem_hdr;
   regp->clib_file_index = am->shmem_hdr->clib_file_index;
 
-  q = regp->vl_input_queue = (svm_queue_t *) (uword) mp->input_queue;
+  /* the client sends the pointer as it is */
+  q = regp->vl_input_queue = (svm_queue_t *) (uword) clib_host_to_net_u64 (mp->input_queue);
   VL_MSG_API_SVM_QUEUE_UNPOISON (q);
 
   regp->name = format (0, "%s", mp->name);
@@ -194,16 +195,16 @@ vl_api_memclnt_create_t_handler (vl_api_memclnt_create_t * mp)
 	     regp->vl_api_registration_pool_index, q->consumer_pid);
 
   rp = vl_msg_api_alloc (sizeof (*rp));
-  rp->_vl_msg_id = ntohs (VL_API_MEMCLNT_CREATE_REPLY);
-  rp->handle = (uword) regp;
-  rp->index = vl_msg_api_handle_from_index_and_epoch
-    (regp->vl_api_registration_pool_index,
-     am->shmem_hdr->application_restarts);
+  rp->_vl_msg_id = VL_API_MEMCLNT_CREATE_REPLY;
+  /* the client uses the handle, the index and the pointer as they are */
+  rp->handle = clib_host_to_net_u64 ((uword) regp);
+  rp->index = clib_host_to_net_u32 (vl_msg_api_handle_from_index_and_epoch (
+    regp->vl_api_registration_pool_index, am->shmem_hdr->application_restarts));
   rp->context = mp->context;
-  rp->response = ntohl (rv);
-  rp->message_table = pointer_to_uword (msg_table);
+  rp->response = rv;
+  rp->message_table = clib_host_to_net_u64 (pointer_to_uword (msg_table));
 
-  vl_msg_api_send_shmem (q, (u8 *) & rp);
+  vl_api_send_msg_end (regp, rp);
 }
 
 void
@@ -257,7 +258,8 @@ vl_api_memclnt_create_v2_t_handler (vl_api_memclnt_create_v2_t *mp)
   regp->shmem_hdr = am->shmem_hdr;
   regp->clib_file_index = am->shmem_hdr->clib_file_index;
 
-  q = regp->vl_input_queue = (svm_queue_t *) (uword) mp->input_queue;
+  /* the client sends the pointer as it is */
+  q = regp->vl_input_queue = (svm_queue_t *) (uword) clib_host_to_net_u64 (mp->input_queue);
   VL_MSG_API_SVM_QUEUE_UNPOISON (q);
 
   regp->name = format (0, "%s", mp->name);
@@ -279,15 +281,16 @@ vl_api_memclnt_create_v2_t_handler (vl_api_memclnt_create_v2_t *mp)
 	     regp->vl_api_registration_pool_index, q->consumer_pid);
 
   rp = vl_msg_api_alloc (sizeof (*rp));
-  rp->_vl_msg_id = ntohs (VL_API_MEMCLNT_CREATE_V2_REPLY);
-  rp->handle = (uword) regp;
-  rp->index = vl_msg_api_handle_from_index_and_epoch (
-    regp->vl_api_registration_pool_index, am->shmem_hdr->application_restarts);
+  rp->_vl_msg_id = VL_API_MEMCLNT_CREATE_V2_REPLY;
+  /* the client uses the handle, the index and the pointer as they are */
+  rp->handle = clib_host_to_net_u64 ((uword) regp);
+  rp->index = clib_host_to_net_u32 (vl_msg_api_handle_from_index_and_epoch (
+    regp->vl_api_registration_pool_index, am->shmem_hdr->application_restarts));
   rp->context = mp->context;
-  rp->response = ntohl (rv);
-  rp->message_table = pointer_to_uword (msg_table);
+  rp->response = rv;
+  rp->message_table = clib_host_to_net_u64 (pointer_to_uword (msg_table));
 
-  vl_msg_api_send_shmem (q, (u8 *) &rp);
+  vl_api_send_msg_end (regp, rp);
 }
 
 void
@@ -319,7 +322,8 @@ vl_api_memclnt_delete_t_handler (vl_api_memclnt_delete_t * mp)
   api_main_t *am = vlibapi_get_main ();
   u32 handle, client_index, epoch;
 
-  handle = mp->index;
+  /* the index is opaque, as client_index */
+  handle = clib_host_to_net_u32 (mp->index);
 
   vl_api_call_reaper_functions (handle);
 
@@ -351,11 +355,11 @@ vl_api_memclnt_delete_t_handler (vl_api_memclnt_delete_t * mp)
 	   * as appropriate for pairwise / private memory segments
 	   */
 	  rp = vl_msg_api_alloc (sizeof (*rp));
-	  rp->_vl_msg_id = ntohs (VL_API_MEMCLNT_DELETE_REPLY);
+	  rp->_vl_msg_id = VL_API_MEMCLNT_DELETE_REPLY;
 	  rp->handle = mp->handle;
-	  rp->response = 1;
+	  rp->response = clib_net_to_host_u32 (1);
 
-	  vl_msg_api_send_shmem (regp->vl_input_queue, (u8 *) & rp);
+	  vl_api_send_msg_end (regp, rp);
 	  if (client_index != regp->vl_api_registration_pool_index)
 	    {
 	      log_warn ("memfd client '%s': mismatch client_index %d "
@@ -420,7 +424,7 @@ vl_api_memclnt_delete_t_handler (vl_api_memclnt_delete_t * mp)
     }
   else
     {
-      log_warn ("memclnt_delete: unknown client index %d", mp->index);
+      log_warn ("memclnt_delete: unknown client index %d", handle);
     }
 }
 
@@ -434,7 +438,8 @@ void
   vl_api_registration_t *regp;
   vlib_main_t *vm = vlib_get_main ();
 
-  regp = vl_api_client_index_to_registration (mp->context);
+  /* the context is the index of the client, which is opaque */
+  regp = vl_api_client_index_to_registration (clib_host_to_net_u32 (mp->context));
   if (regp)
     {
       regp->last_heard = vlib_time_now (vm);
@@ -461,7 +466,7 @@ vl_api_memclnt_keepalive_t_handler (vl_api_memclnt_keepalive_t * mp)
   rmp = vl_msg_api_alloc_as_if_client (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
   rmp->_vl_msg_id = ntohs (VL_API_MEMCLNT_KEEPALIVE_REPLY);
-  rmp->context = mp->context;
+  rmp->context = clib_host_to_net_u32 (mp->context);
   vl_msg_api_send_shmem (shmem_hdr->vl_input_queue, (u8 *) & rmp);
 }
 
@@ -495,18 +500,19 @@ vl_mem_api_init (const char *region_name)
   if ((rv = vl_map_shmem (region_name)) < 0)
     return rv;
 
-#define _(N, n, t)                                                            \
-  do                                                                          \
-    {                                                                         \
-      c->id = VL_API_##N;                                                     \
-      c->name = #n;                                                           \
-      c->handler = vl_api_##n##_t_handler;                                    \
-      c->size = sizeof (vl_api_##n##_t);                                      \
-      c->traced = t;	     /* trace, so these msgs print */                 \
-      c->replay = 0;	     /* don't replay client create/delete msgs */     \
-      c->message_bounce = 0; /* don't bounce this message */                  \
-      vl_msg_api_config (c);                                                  \
-    }                                                                         \
+#define _(N, n, t)                                                                                 \
+  do                                                                                               \
+    {                                                                                              \
+      c->id = VL_API_##N;                                                                          \
+      c->name = #n;                                                                                \
+      c->handler = vl_api_##n##_t_handler;                                                         \
+      c->size = sizeof (vl_api_##n##_t);                                                           \
+      c->traced = t;	     /* trace, so these msgs print */                                      \
+      c->replay = 0;	     /* don't replay client create/delete msgs */                          \
+      c->message_bounce = 0; /* don't bounce this message */                                       \
+      c->is_autoendian = 1;                                                                        \
+      vl_msg_api_config (c);                                                                       \
+    }                                                                                              \
   while (0);
 
   foreach_vlib_api_msg;

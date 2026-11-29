@@ -158,17 +158,15 @@ static void vl_api_ct6_enable_disable_t_handler
   ct6_main_t *cmp = &ct6_main;
   int rv;
 
-  VALIDATE_SW_IF_INDEX (mp);
+  VALIDATE_SW_IF_INDEX_END (mp);
 
   if (mp->is_inside)
-    rv = ct6_in2out_enable_disable (cmp, ntohl (mp->sw_if_index),
-				    (int) (mp->enable_disable));
+    rv = ct6_in2out_enable_disable (cmp, mp->sw_if_index, (int) (mp->enable_disable));
   else
-    rv = ct6_out2in_enable_disable (cmp, ntohl (mp->sw_if_index),
-				    (int) (mp->enable_disable));
+    rv = ct6_out2in_enable_disable (cmp, mp->sw_if_index, (int) (mp->enable_disable));
 
   BAD_SW_IF_INDEX_LABEL;
-  REPLY_MACRO (VL_API_CT6_ENABLE_DISABLE_REPLY);
+  REPLY_MACRO_END (VL_API_CT6_ENABLE_DISABLE_REPLY);
 }
 
 #include <ct6/ct6.api.c>

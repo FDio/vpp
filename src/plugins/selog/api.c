@@ -29,7 +29,7 @@ vl_api_selog_get_shm_t_handler (vl_api_selog_get_shm_t *mp)
   if ((file_index = vl_api_registration_file_index (reg)) == VL_API_INVALID_FI)
     rv = VNET_API_ERROR_UNIMPLEMENTED;
 
-  REPLY_MACRO (VL_API_SELOG_GET_SHM_REPLY);
+  REPLY_MACRO_END (VL_API_SELOG_GET_SHM_REPLY);
   if (rv == 0)
     {
       clib_error_t *error = vl_api_send_fd_msg (reg, &sm->ssvm.fd, 1);
@@ -50,9 +50,8 @@ vl_api_selog_get_string_table_t_handler (vl_api_selog_get_string_table_t *mp)
   reg = vl_api_client_index_to_registration (mp->client_index);
   if (!reg)
     return;
-  REPLY_MACRO3 (
-    VL_API_SELOG_GET_STRING_TABLE_REPLY, vec_len (em->string_table),
-    { vl_api_vec_to_api_string ((u8 *) em->string_table, &rmp->s); });
+  REPLY_MACRO3_END (VL_API_SELOG_GET_STRING_TABLE_REPLY, vec_len (em->string_table),
+		    { vl_api_vec_to_api_string ((u8 *) em->string_table, &rmp->s); });
 }
 
 static void
@@ -74,11 +73,10 @@ vl_api_selog_track_dump_t_handler (vl_api_selog_track_dump_t *mp)
       rmp = vl_msg_api_alloc (sizeof (*rmp) + vec_len (track->name));
       clib_memset (rmp, 0, sizeof (*rmp));
       rmp->context = mp->context;
-      rmp->_vl_msg_id =
-	clib_host_to_net_u16 (VL_API_SELOG_TRACK_DETAILS + REPLY_MSG_ID_BASE);
-      rmp->index = clib_host_to_net_u32 (track - em->tracks);
+      rmp->_vl_msg_id = VL_API_SELOG_TRACK_DETAILS + REPLY_MSG_ID_BASE;
+      rmp->index = track - em->tracks;
       vl_api_vec_to_api_string ((u8 *) track->name, &rmp->name);
-      vl_api_send_msg (reg, (u8 *) rmp);
+      vl_api_send_msg_end (reg, rmp);
     }
 }
 
@@ -102,13 +100,12 @@ vl_api_selog_event_type_dump_t_handler (vl_api_selog_event_type_dump_t *mp)
 	clib_strnlen (event_type->format, SELOG_MAX_FORMAT_STR_SIZE));
       clib_memset (rmp, 0, sizeof (*rmp));
       rmp->context = mp->context;
-      rmp->_vl_msg_id = clib_host_to_net_u16 (VL_API_SELOG_EVENT_TYPE_DETAILS +
-					      REPLY_MSG_ID_BASE);
-      rmp->index = clib_host_to_net_u32 (event_type - em->event_types);
+      rmp->_vl_msg_id = VL_API_SELOG_EVENT_TYPE_DETAILS + REPLY_MSG_ID_BASE;
+      rmp->index = event_type - em->event_types;
       vl_api_c_string_to_api_string (event_type->format, &rmp->fmt);
       clib_strncpy ((char *) rmp->fmt_args, event_type->format_args,
 		    sizeof (rmp->fmt_args));
-      vl_api_send_msg (reg, (u8 *) rmp);
+      vl_api_send_msg_end (reg, rmp);
     }
 }
 
@@ -128,7 +125,7 @@ vl_api_selog_event_type_string_dump_t_handler (
   if (!reg)
     return;
 
-  eti = clib_net_to_host_u32 (mp->event_type_index);
+  eti = mp->event_type_index;
   if (eti >= vec_len (em->event_types))
     return;
 
@@ -138,11 +135,10 @@ vl_api_selog_event_type_string_dump_t_handler (
       rmp = vl_msg_api_alloc (sizeof (*rmp) + vec_len (*s));
       clib_memset (rmp, 0, sizeof (*rmp));
       rmp->context = mp->context;
-      rmp->_vl_msg_id = clib_host_to_net_u16 (
-	VL_API_SELOG_EVENT_TYPE_STRING_DETAILS + REPLY_MSG_ID_BASE);
-      rmp->index = clib_host_to_net_u32 (s - event_type->enum_strings_vector);
+      rmp->_vl_msg_id = VL_API_SELOG_EVENT_TYPE_STRING_DETAILS + REPLY_MSG_ID_BASE;
+      rmp->index = s - event_type->enum_strings_vector;
       vl_api_vec_to_api_string ((u8 *) *s, &rmp->s);
-      vl_api_send_msg (reg, (u8 *) rmp);
+      vl_api_send_msg_end (reg, rmp);
     }
 }
 
