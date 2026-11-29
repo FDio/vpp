@@ -38,6 +38,8 @@ enum cnat_endpoint_tuple_flags:u8
   /* Dont translate said endpoint tuple but
    * still forward */
   CNAT_EPT_NO_NAT = 2,
+  /* Drain existing sessions without scheduling new flows */
+  CNAT_EPT_DRAIN = 16,
 };
 
 
@@ -141,6 +143,7 @@ typedef cnat_endpoint_tuple_v2
   vl_api_cnat_endpoint_v2_t dst_ep;
   vl_api_cnat_endpoint_v2_t src_ep;
   u8 flags;
+  u8 weight;
 };
 
 typedef cnat_translation_v2

@@ -105,7 +105,7 @@ cnat_snat_feature_new_flow_inline (vlib_main_t *vm, vlib_node_runtime_t *node, v
 
   int sport_retries, sport_failures;
   cnat_rsession_create (rw, b->flow_id, ret_fib_index, 0 /* add client */, &rw->tuple.port[VLIB_RX],
-			&sport_retries, &sport_failures);
+			&sport_retries, &sport_failures, 0 /* drop_on_exhaustion */);
   if (sport_retries)
     {
       vlib_node_increment_counter (vm, node->node_index, CNAT_ERROR_RETRIES_PORTS, 1);
