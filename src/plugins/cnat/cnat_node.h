@@ -968,9 +968,9 @@ cnat_rsession_create_client (cnat_timestamp_rewrite_t *rw, u32 ret_fib_index)
  * This return traffic is what a server replies, when you send
  * the ingress traffic with the rewrite operation 'rw' applied
  * */
-static_always_inline void
+static_always_inline int
 cnat_rsession_create (cnat_timestamp_rewrite_t *rw, u32 flow_id, u32 ret_fib_index, int add_client,
-		      u16 *sport, int *sport_retries, int *sport_failures)
+		      u16 *sport, int *sport_retries, int *sport_failures, u8 drop_on_exhaustion)
 {
   cnat_bihash_kv_t rkey = { 0 };
   cnat_session_t *rsession = (cnat_session_t *) &rkey;
@@ -990,15 +990,12 @@ cnat_rsession_create (cnat_timestamp_rewrite_t *rw, u32 flow_id, u32 ret_fib_ind
   rsession->value.cs_flags = CNAT_SESSION_IS_RETURN;
 
   if (add_client)
-    {
-      rsession->value.cs_flags |= CNAT_SESSION_FLAG_HAS_CLIENT;
-      cnat_rsession_create_client (rw, ret_fib_index);
-    }
+    rsession->value.cs_flags |= CNAT_SESSION_FLAG_HAS_CLIENT;
 
   if (sport)
     {
-      /* Try to allocate the a new src port (hence a new dst port for the
-       * return session). */
+      /* Try to allocate a new src port (hence a new dst port for the
+       * return session) across the full [1024..65535] port space. */
       *sport_retries = *sport_failures = 0;
 
       /* We 1st try to use the original src port */
@@ -1006,28 +1003,28 @@ cnat_rsession_create (cnat_timestamp_rewrite_t *rw, u32 flow_id, u32 ret_fib_ind
       if (!rv)
 	goto out; /* success! */
 
-      /* The original src port is already in use, try something else: we'll
-       * generate random ports and try to use that instead.
-       * To do so, we recursively hash the flow id:
-       *  - flow_id is unique per flow, hence it's a unique seed per flow
-       *  - a 64-bits hash gives us up to 4x 16-bits port to try
-       */
+      /* The original src port is already in use, try random ports seeded from flow_id. */
+      u32 max_retries = cnat_main.session_max_port_retries ? cnat_main.session_max_port_retries :
+							     CNAT_PORT_MAX_RETRIES;
       u64 hash = flow_id;
-      for (int i = 0; i < (CNAT_PORT_MAX_RETRIES + 3) / 4; i++)
+      u32 tries = 0;
+      for (u32 i = 0; tries < max_retries && i < (max_retries + 3) / 4; i++)
 	{
 	  u64 hash_ = hash = clib_xxhash (hash);
-	  for (int j = 0; j < 4; j++)
+	  for (int j = 0; j < 4 && tries < max_retries; j++, tries++)
 	    {
-	      *sport = (hash_ & 0xffff);
-	      /* if port is below 1024, add 1024 */
-	      if (!(*sport & clib_host_to_net_u16 (~1023)))
-		*sport |= clib_host_to_net_u16 (1024);
+	      u16 hport = (u16) (hash_ & 0xffff);
+	      u16 cand_port = 1024 + (hport % (65536 - 1024));
+	      *sport = clib_host_to_net_u16 (cand_port);
 	      rsession->key.cs_5tuple.port[VLIB_TX] = *sport;
 	      /* For ICMP echo, both ports in the 5-tuple map to the same
-	       * echo identifier, so update port[VLIB_RX] as well. */
+	       * echo identifier, so update port[VLIB_RX] and rw->tuple.port[VLIB_TX] as well. */
 	      if (PREDICT_FALSE (rw->tuple.iproto == IP_PROTOCOL_ICMP ||
 				 rw->tuple.iproto == IP_PROTOCOL_ICMP6))
-		rsession->key.cs_5tuple.port[VLIB_RX] = *sport;
+		{
+		  rsession->key.cs_5tuple.port[VLIB_RX] = *sport;
+		  rw->tuple.port[VLIB_TX] = *sport;
+		}
 	      (*sport_retries)++;
 	      int rv = cnat_bihash_add_del (&cnat_session_db, &rkey, 2 /* no overwrite */);
 	      if (!rv)
@@ -1036,14 +1033,29 @@ cnat_rsession_create (cnat_timestamp_rewrite_t *rw, u32 flow_id, u32 ret_fib_ind
 	    }
 	}
 
-      /* no luck so far, let's overwrite some previous unlucky session... */
       (*sport_failures)++;
+      if (drop_on_exhaustion)
+	return -1;
+    }
+  else if (drop_on_exhaustion)
+    {
+      if (sport_failures)
+	*sport_failures = 0;
+      int rv = cnat_bihash_add_del (&cnat_session_db, &rkey, 2 /* no overwrite */);
+      if (!rv)
+	goto out;
+      if (sport_failures)
+	(*sport_failures)++;
+      return -1;
     }
 
   cnat_bihash_add_with_overwrite_cb (&cnat_session_db, &rkey, cnat_session_free_stale_cb, NULL);
 
 out:
+  if (add_client)
+    cnat_rsession_create_client (rw, ret_fib_index);
   cnat_log_session_create (rsession);
+  return 0;
 }
 
 static_always_inline void
