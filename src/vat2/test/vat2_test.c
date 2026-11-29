@@ -31,19 +31,29 @@
 struct tests
 {
   char *s;
+  /* the JSON which the message is converted back to differs */
   bool should_fail;
+  /* the JSON is not converted to a message */
+  bool rejected;
+  /* another JSON of the same message */
+  char *same_as;
 };
 
 struct tests tests[] = {
   { .s = "{\"_msgname\": \"test_prefix\", \"pref\": \"2001:db8::/64\"}" },
   { .s = "{\"_msgname\": \"test_prefix\", \"pref\": \"192.168.10.0/24\"}" },
   { .s = "{\"_msgname\": \"test_enum\", \"flags\": [\"RED\", \"BLUE\"]}" },
-  { .s = "{\"_msgname\": \"test_enum\", \"flags\": [\"BLACK\", \"BLUE\"]}",
-    .should_fail = 1 },
-  { .s = "{\"_msgname\": \"test_string\", \"str\": {\"str\": \"Test string "
+  { .s = "{\"_msgname\": \"test_enum\", \"flags\": [\"BLACK\", \"BLUE\"]}", .should_fail = 1 },
+  /* the name of one flag in place of the array */
+  { .s = "{\"_msgname\": \"test_enum\", \"flags\": \"BLUE\"}",
+    .should_fail = 1,
+    .same_as = "{\"_msgname\": \"test_enum\", \"flags\": [\"BLUE\"]}" },
+  { .s = "{\"_msgname\": \"test_enum\", \"flags\": \"BLACK\"}", .rejected = 1 },
+  { .s = "{\"_msgname\": \"test_enum\", \"flags\": 2}", .rejected = 1 },
+  { .s = "{\"_msgname\": \"test_enum\", \"flags\": [2]}", .rejected = 1 },
+  { .s = "{\"_msgname\": \"test_string\",\"str\": {\"str\": \"Test string "
 	 "type\"}}" },
-  { .s =
-      "{\"_msgname\": \"test_string2\", \"str\": \"Test string toplevel\"}" },
+  { .s = "{\"_msgname\": \"test_string2\", \"str\": \"Test string toplevel\"}" },
   { .s = "{\"_msgname\": \"test_vla\", \"count\": 5, \"vla\": [1,2,3,4,5]}" },
   { .s = "{\"_msgname\": \"test_vla2\", \"count\": 5, \"vla\": "
 	 "\"0xaabbccddee\"}" },
@@ -183,12 +193,13 @@ json_equal (clib_json_text_t *a, int ai, clib_json_text_t *b, int bi)
 }
 
 static void
-runtest (char *s, bool should_fail)
+runtest (const struct tests *t)
 {
   clib_json_text_t in, out;
   vl_api_desc_msg_t cm, lm;
   clib_error_t *err;
   u8 *name = 0, *msg, *cmsg, *net;
+  char *s = t->s;
   int v;
 
   err = clib_json_init_from_string (&in, s, strlen (s));
@@ -206,8 +217,30 @@ runtest (char *s, bool should_fail)
   /* JSON to the message, the same with both descriptors */
   msg = vl_api_desc_msg_from_json (&lm, &in, in.root_value);
   cmsg = vl_api_desc_msg_from_json (&cm, &in, in.root_value);
+
+  if (t->rejected)
+    {
+      CHECK (!msg && !cmsg, "%s: converted from JSON: %s", name, s);
+      clib_json_free (&in);
+      vec_free (name);
+      return;
+    }
+
   CHECK (msg && cmsg, "%s: cannot convert from JSON", name);
   CHECK (vec_is_equal (msg, cmsg), "%s: the messages differ", name);
+
+  if (t->same_as)
+    {
+      clib_json_text_t other;
+      u8 *omsg;
+
+      err = clib_json_init_from_string (&other, t->same_as, strlen (t->same_as));
+      CHECK (!err, "%s: %U", t->same_as, format_clib_error, err);
+      omsg = vl_api_desc_msg_from_json (&lm, &other, other.root_value);
+      CHECK (omsg && vec_is_equal (msg, omsg), "%s: not the same as %s", s, t->same_as);
+      clib_json_free (&other);
+      vec_free (omsg);
+    }
 
   /* to network byte order, as it is sent, and back */
   net = vec_dup (msg);
@@ -219,8 +252,8 @@ runtest (char *s, bool should_fail)
 
   /* the message to JSON */
   CHECK (!vl_api_desc_msg_to_json (&lm, net, &out), "%s: cannot convert to JSON", name);
-  CHECK (json_equal (&in, in.root_value, &out, out.root_value) == !should_fail, "%s: %s\n%U", name,
-	 s, format_clib_json_text, &out);
+  CHECK (json_equal (&in, in.root_value, &out, out.root_value) == !t->should_fail, "%s: %s\n%U",
+	 name, s, format_clib_json_text, &out);
 
   clib_json_free (&in);
   clib_json_free (&out);
@@ -253,7 +286,7 @@ int main (int argc, char **argv)
   int i, n;
   n = sizeof(tests)/sizeof(tests[0]);
   for (i = 0; i < n; i++) {
-    runtest(tests[i].s, tests[i].should_fail);
+      runtest (&tests[i]);
   }
 
   vl_api_desc_file_free (loaded);
