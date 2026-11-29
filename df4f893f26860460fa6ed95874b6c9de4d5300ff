@@ -20,6 +20,24 @@
     {
       "unresolved": false,
       "key": {
+        "uuid": "149d54d4_810f773e",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-11-29T07:18:39Z",
+      "side": 1,
+      "message": "Thanks, Florin. Could you run both vperf_client pipelines in VclRetryAttachTest under `bash -o pipefail -c`? That keeps the logs streaming through tee and lets the existing Exec assertions catch a nonzero client exit status. PS2 here has the shell pattern. I’ll close 48283 once 48344 lands.",
+      "parentUuid": "45a717bd_312abafa",
+      "revId": "df4f893f26860460fa6ed95874b6c9de4d5300ff",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
         "uuid": "4b8361b2_921e6a8f",
         "filename": "test/hs-test/vcl_test.go",
         "patchSetId": 2
