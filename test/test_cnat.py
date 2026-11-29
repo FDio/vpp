@@ -3866,6 +3866,308 @@ class TestCNatVRFTranslation(CnatCommonTestCase):
             self.vapi.cnat_session_purge()
             tr_nonat.remove_vpp_config()
 
+    def test_v6_metrics_and_api_flags(self):
+        """Bidirectional VIP & per-backend L3 byte/session counters, legacy NONE mode, created/freed zero-drift, and cnat-return guard"""
+        maglev = VppEnum.vl_api_cnat_lb_type_t.CNAT_LB_TYPE_MAGLEV
+        ept_active = VppEnum.vl_api_cnat_endpoint_tuple_flags_t.CNAT_EPT_ACTIVE
+        ept_drain = VppEnum.vl_api_cnat_endpoint_tuple_flags_t.CNAT_EPT_DRAIN
+
+        def sum_combined(stat_path, idx):
+            st = self.statistics.get_counter(stat_path)
+            return (
+                sum(w[idx]["packets"] for w in st),
+                sum(w[idx]["bytes"] for w in st),
+            )
+
+        def sum_simple(stat_path, idx):
+            st = self.statistics.get_counter(stat_path)
+            return sum(w[idx] for w in st)
+
+        # 1. Default metrics mode must be NONE (0, opt-in) on startup and preserve
+        #    legacy first-packet-per-new-flow /net/cnat-translation accounting
+        cfg0 = self.vapi.cnat_get_metrics_config()
+        self.assertEqual(cfg0.flags, 0)
+
+        c4 = self.pg0.remote_hosts[0].ip4
+        fwd_payload = b"X" * 60  # 20 IP + 20 TCP + 60 = 100 L3 bytes
+        ret_payload = b"Y" * 160  # 20 IP + 20 TCP + 160 = 200 L3 bytes
+
+        tr_legacy = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(ip="30.0.0.94", port=80, fib_table=0),
+            [
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_A),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_A),
+                    0,
+                    1,
+                )
+            ],
+            lb_type=maglev,
+            flags=1,
+        ).add_vpp_config()
+        try:
+            legacy_trk = tr_legacy.query_vpp_config().paths[0].trk_index
+            pkts_leg = [
+                Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                / IP(src=c4, dst="30.0.0.94")
+                / TCP(sport=52900, dport=80, flags="S" if n == 0 else "A")
+                / Raw(fwd_payload)
+                for n in range(5)
+            ]
+            rxs_leg = self.send_and_expect(self.pg0, pkts_leg, self.pg1)
+            rep_leg = (
+                Ether(src="02:01:00:00:00:11", dst=self.pg1.local_mac)
+                / IP(src="10.0.0.11", dst="10.0.0.250")
+                / TCP(sport=8080, dport=rxs_leg[0][TCP].sport, flags="SA")
+                / Raw(ret_payload)
+            )
+            self.send_and_expect(self.pg1, [rep_leg], self.pg0)
+
+            self.assertEqual(
+                sum_combined("/net/cnat-translation", tr_legacy.id), (1, 100)
+            )
+            self.assertEqual(
+                sum_combined("/net/cnat-translation-tx", tr_legacy.id), (0, 0)
+            )
+            self.assertEqual(
+                sum_simple("/net/cnat-translation-sessions-created", tr_legacy.id), 0
+            )
+            self.assertEqual(sum_combined("/net/cnat-backend-rx", legacy_trk), (0, 0))
+            self.assertEqual(sum_combined("/net/cnat-backend-tx", legacy_trk), (0, 0))
+            self.assertEqual(
+                sum_simple("/net/cnat-backend-sessions-created", legacy_trk), 0
+            )
+        finally:
+            self.vapi.cnat_session_purge()
+            tr_legacy.remove_vpp_config()
+
+        # 2. Verify API metrics config setter/getter across all flag combinations
+        for f in (0, 1, 2, 3):
+            self.vapi.cnat_set_metrics_config(flags=f)
+            self.assertEqual(self.vapi.cnat_get_metrics_config().flags, f)
+
+        tr = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(ip="30.0.0.95", port=80, fib_table=0),
+            [
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_A),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_A),
+                    0,
+                    1,
+                ),
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_B),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_B),
+                    0,
+                    1,
+                ),
+            ],
+            lb_type=maglev,
+            flags=1,
+        ).add_vpp_config()
+
+        try:
+            dumped = tr.query_vpp_config()
+            self.assertIsNotNone(dumped)
+            self.assertEqual(len(dumped.paths), 2)
+            trk0 = dumped.paths[0].trk_index
+            trk1 = dumped.paths[1].trk_index
+            self.assertGreater(trk0, 0)
+            self.assertGreater(trk1, 0)
+            self.assertNotEqual(trk0, trk1)
+            self.assertTrue(dumped.paths[0].flags & ept_active)
+            self.assertTrue(dumped.paths[1].flags & ept_active)
+
+            # Send 10 packets on each of 4 TCP flows (40 forward packets = 4000 L3 bytes)
+            ret_specs = []
+            for idx in range(4):
+                sport = 53000 + idx
+                pkts = [
+                    Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                    / IP(src=c4, dst="30.0.0.95")
+                    / TCP(sport=sport, dport=80, flags="S" if n == 0 else "A")
+                    / Raw(fwd_payload)
+                    for n in range(10)
+                ]
+                self.pg1.enable_capture()
+                self.pg2.enable_capture()
+                self.pg0.add_stream(pkts)
+                self.pg_start()
+                cap_a = self.pg1._get_capture()
+                cap_b = self.pg2._get_capture()
+                rxs_a = cap_a.res if cap_a else []
+                rxs_b = cap_b.res if cap_b else []
+                if len(rxs_a) == 10:
+                    ret_specs.append(
+                        (self.pg1, "02:01:00:00:00:11", rxs_a[0][TCP].sport)
+                    )
+                else:
+                    self.assertEqual(len(rxs_b), 10)
+                    ret_specs.append(
+                        (self.pg2, "02:02:00:00:00:11", rxs_b[0][TCP].sport)
+                    )
+
+            # Send 5 return packets per flow (20 return packets = 4000 L3 bytes)
+            for pg_be, mac_be, alloc_sport in ret_specs:
+                reps = [
+                    Ether(src=mac_be, dst=pg_be.local_mac)
+                    / IP(src="10.0.0.11", dst="10.0.0.250")
+                    / TCP(sport=8080, dport=alloc_sport, flags="SA" if n == 0 else "A")
+                    / Raw(ret_payload)
+                    for n in range(5)
+                ]
+                self.send_and_expect(pg_be, reps, self.pg0)
+
+            self.assertEqual(sum_combined("/net/cnat-translation", tr.id), (40, 4000))
+            self.assertEqual(
+                sum_combined("/net/cnat-translation-tx", tr.id), (20, 4000)
+            )
+
+            b0_rx = sum_combined("/net/cnat-backend-rx", trk0)
+            b1_rx = sum_combined("/net/cnat-backend-rx", trk1)
+            b0_tx = sum_combined("/net/cnat-backend-tx", trk0)
+            b1_tx = sum_combined("/net/cnat-backend-tx", trk1)
+            self.assertEqual(b0_rx[0] + b1_rx[0], 40)
+            self.assertEqual(b0_rx[1] + b1_rx[1], 4000)
+            self.assertEqual(b0_tx[0] + b1_tx[0], 20)
+            self.assertEqual(b0_tx[1] + b1_tx[1], 4000)
+
+            self.assertEqual(
+                sum_simple("/net/cnat-translation-sessions-created", tr.id), 4
+            )
+            self.assertEqual(
+                sum_simple("/net/cnat-backend-sessions-created", trk0)
+                + sum_simple("/net/cnat-backend-sessions-created", trk1),
+                4,
+            )
+
+            # 3. Disable metrics via API: established packet does not increment any
+            #    counter, while a new flow uses legacy first-packet accounting ONLY on
+            #    /net/cnat-translation and purging while off still increments freed=4!
+            self.vapi.cnat_set_metrics_config(flags=0)
+            pkt_off = (
+                Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                / IP(src=c4, dst="30.0.0.95")
+                / TCP(sport=53000, dport=80, flags="A")
+                / Raw(fwd_payload)
+            )
+            self.pg1.enable_capture()
+            self.pg2.enable_capture()
+            self.pg0.add_stream([pkt_off])
+            self.pg_start()
+            self.pg1._get_capture()
+            self.pg2._get_capture()
+            self.assertEqual(sum_combined("/net/cnat-translation", tr.id), (40, 4000))
+
+            # New 3-packet flow while metrics=off: /net/cnat-translation adds (1, 100),
+            # sessions-created stays 4, and backend counters stay untouched
+            pkts_new_off = [
+                Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                / IP(src=c4, dst="30.0.0.95")
+                / TCP(sport=53999, dport=80, flags="S" if n == 0 else "A")
+                / Raw(fwd_payload)
+                for n in range(3)
+            ]
+            self.pg1.enable_capture()
+            self.pg2.enable_capture()
+            self.pg0.add_stream(pkts_new_off)
+            self.pg_start()
+            self.pg1._get_capture()
+            self.pg2._get_capture()
+            self.assertEqual(sum_combined("/net/cnat-translation", tr.id), (41, 4100))
+            self.assertEqual(
+                sum_simple("/net/cnat-translation-sessions-created", tr.id), 4
+            )
+
+            # Purge sessions while metrics=off, then re-enable metrics=all:
+            # sessions-freed MUST match sessions-created (4 == 4, zero drift;
+            # the 53999 session created while metrics=off does not inflate freed)
+            self.vapi.cnat_session_purge()
+            self.vapi.cnat_set_metrics_config(flags=3)
+            self.assertEqual(
+                sum_simple("/net/cnat-translation-sessions-freed", tr.id), 4
+            )
+            self.assertEqual(
+                sum_simple("/net/cnat-backend-sessions-freed", trk0)
+                + sum_simple("/net/cnat-backend-sessions-freed", trk1),
+                4,
+            )
+
+            # 4. Drain all backends -> drops-no-backends must increment
+            tr.paths = [
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_A),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_A),
+                    int(ept_drain),
+                    1,
+                )
+            ]
+            tr.add_vpp_config()
+            drop_pkts = [
+                Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                / IP(src=c4, dst="30.0.0.95")
+                / TCP(sport=54000 + i, dport=80, flags="S")
+                for i in range(3)
+            ]
+            self.send_and_assert_no_replies(self.pg0, drop_pkts)
+            self.assertEqual(
+                sum_simple("/net/cnat-translation-drops-no-backends", tr.id), 3
+            )
+
+            # 5. Debug-ASSERT guard: a forward session (CNAT_LOOKUP_IS_OK, flow_id != 0)
+            #    hitting ip4-cnat-return must drop cleanly via UNKNOWN_SESSION, never crash
+            vrf_a_fib = None
+            for line in self.vapi.cli("show ip fib table 101").splitlines():
+                if "fib_index:" in line and "ipv4-VRF:101" in line:
+                    vrf_a_fib = int(line.split("fib_index:")[1].split(",")[0].strip())
+                    break
+            self.assertIsNotNone(vrf_a_fib)
+            snat_configured = False
+            try:
+                self.vapi.cnat_set_snat_addresses_v2(
+                    fwd_fib_index=vrf_a_fib,
+                    ret_fib_index=vrf_a_fib,
+                    snat_ip4="10.0.0.249",
+                    sw_if_index=INVALID_INDEX,
+                    flags=0,
+                )
+                snat_configured = True
+                self.vapi.feature_cnat_enable_disable(
+                    sw_if_index=self.pg1.sw_if_index, enable_disable=1
+                )
+                err_ret = "/err/ip4-cnat-return/unknown session"
+                before_ret = self.statistics.get_err_counter(err_ret)
+                # Packet 1 allocates forward session (IS_NEW); Packet 2 hits IS_OK with flow_id != 0
+                fwd_to_ret = (
+                    Ether(src="02:01:00:00:00:12", dst=self.pg1.local_mac)
+                    / IP(src="10.0.0.12", dst="10.0.0.249")
+                    / TCP(sport=55555, dport=9000, flags="S")
+                )
+                self.send_and_assert_no_replies(self.pg1, [fwd_to_ret, fwd_to_ret])
+                after_ret = self.statistics.get_err_counter(err_ret)
+                self.assertEqual(after_ret - before_ret, 2)
+            finally:
+                self.vapi.feature_cnat_enable_disable(
+                    sw_if_index=self.pg1.sw_if_index, enable_disable=0
+                )
+                self.vapi.cnat_session_purge()
+                if snat_configured:
+                    self.vapi.cnat_set_snat_addresses_v2(
+                        fwd_fib_index=vrf_a_fib,
+                        ret_fib_index=vrf_a_fib,
+                        snat_ip4="0.0.0.0",
+                        sw_if_index=INVALID_INDEX,
+                        flags=0,
+                    )
+        finally:
+            self.vapi.cnat_session_purge()
+            self.vapi.cnat_set_metrics_config(flags=0)
+            tr.remove_vpp_config()
+
 
 if __name__ == "__main__":
     unittest.main(testRunner=VppTestRunner)

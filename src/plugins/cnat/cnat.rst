@@ -116,6 +116,7 @@ In vpp's startup file, you can also configure the bihash sizes for
 * the snat bihash for searching ``snat-policy`` excluded prefixes
 * ``session-cleanup-timeout``: interval in seconds between scanner wakeups (default ``1.0``)
 * ``session-cleanup-max-time``: maximum time in seconds spent scanning session buckets per wakeup (must be ``> 0``, default ``10e-5``)
+* ``metrics [off|vip|backend|all]``: dataplane L3 metrics collection mode at startup (default ``off`` / ``CNAT_METRICS_NONE``; opt-in per-packet VIP/backend L3 counters can also be toggled at runtime via ``set cnat metrics`` or ``cnat_set_metrics_config``). When ``vip`` (``CNAT_METRICS_TRANSLATION``) is disabled, ``/net/cnat-translation`` retains legacy first-packet-per-new-flow accounting; when enabled, it counts all forwarded L3 bytes and packets.
 
 .. code-block:: console
 
@@ -128,6 +129,7 @@ In vpp's startup file, you can also configure the bihash sizes for
       snat-db-buckets 1024
       session-cleanup-timeout 1.0
       session-cleanup-max-time 0.0001
+      metrics off
   }
 
 Extending the NAT

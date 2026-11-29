@@ -36,7 +36,14 @@ STATIC_ASSERT ((int) CNAT_TRANSLATION_NO_CLIENT == (int) CNAT_TR_FLAG_NO_CLIENT,
 STATIC_ASSERT ((int) CNAT_TRANSLATION_AUTO_FIB == (int) CNAT_TR_FLAG_AUTO_FIB,
 	       "cnat api enum mismatch");
 STATIC_ASSERT ((int) CNAT_EPT_NO_NAT == (int) CNAT_TRK_FLAG_NO_NAT, "cnat api enum mismatch");
+STATIC_ASSERT ((int) CNAT_EPT_ACTIVE == (int) CNAT_TRK_ACTIVE, "cnat api enum mismatch");
 STATIC_ASSERT ((int) CNAT_EPT_DRAIN == (int) CNAT_TRK_FLAG_DRAIN, "cnat api enum mismatch");
+
+STATIC_ASSERT ((int) CNAT_METRICS_F_NONE == (int) CNAT_METRICS_NONE, "cnat api enum mismatch");
+STATIC_ASSERT ((int) CNAT_METRICS_F_TRANSLATION == (int) CNAT_METRICS_TRANSLATION,
+	       "cnat api enum mismatch");
+STATIC_ASSERT ((int) CNAT_METRICS_F_BACKEND == (int) CNAT_METRICS_BACKEND,
+	       "cnat api enum mismatch");
 
 STATIC_ASSERT ((int) CNAT_LB_TYPE_DEFAULT == (int) CNAT_LB_DEFAULT, "cnat api enum mismatch");
 STATIC_ASSERT ((int) CNAT_LB_TYPE_MAGLEV == (int) CNAT_LB_MAGLEV, "cnat api enum mismatch");
@@ -574,7 +581,8 @@ cnat_translation_v2_send_details (u32 cti, void *args)
       trk = &cnat_ep_trk_pool[*trk_index];
       cnat_endpoint_encode_v2 (&trk->ct_ep[VLIB_TX], &path->dst_ep);
       cnat_endpoint_encode_v2 (&trk->ct_ep[VLIB_RX], &path->src_ep);
-      path->flags = trk->ct_flags & (CNAT_EPT_NO_NAT | CNAT_EPT_DRAIN);
+      path->trk_index = *trk_index;
+      path->flags = trk->ct_flags & (CNAT_EPT_NO_NAT | CNAT_EPT_ACTIVE | CNAT_EPT_DRAIN);
       path->weight = trk->ct_weight ? trk->ct_weight : 1;
       path++;
     }
@@ -796,6 +804,30 @@ vl_api_cnat_snat_policy_add_del_if_t_handler (
   BAD_SW_IF_INDEX_LABEL;
 
   REPLY_MACRO_END (VL_API_CNAT_SNAT_POLICY_ADD_DEL_IF_REPLY);
+}
+
+static void
+vl_api_cnat_set_metrics_config_t_handler (vl_api_cnat_set_metrics_config_t *mp)
+{
+  vl_api_cnat_set_metrics_config_reply_t *rmp;
+  int rv = 0;
+
+  if (mp->flags & ~CNAT_METRICS_ALL)
+    rv = VNET_API_ERROR_INVALID_VALUE;
+  else
+    cnat_main.metrics_flags = mp->flags;
+
+  REPLY_MACRO_END (VL_API_CNAT_SET_METRICS_CONFIG_REPLY);
+}
+
+static void
+vl_api_cnat_get_metrics_config_t_handler (vl_api_cnat_get_metrics_config_t *mp)
+{
+  vl_api_cnat_get_metrics_config_reply_t *rmp;
+  int rv = 0;
+
+  REPLY_MACRO2_END (VL_API_CNAT_GET_METRICS_CONFIG_REPLY,
+		    ({ rmp->flags = cnat_main.metrics_flags; }));
 }
 
 #include <cnat/cnat.api.c>

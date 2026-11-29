@@ -5,10 +5,13 @@
 
 #include <vnet/fib/fib_table.h>
 #include <cnat/cnat_types.h>
+#include <cnat/cnat_translation.h>
 #include <cnat/cnat_inline.h>
 #include <cnat/cnat_feature_hook.h>
 
-cnat_main_t cnat_main;
+cnat_main_t cnat_main = {
+  .metrics_flags = CNAT_METRICS_NONE,
+};
 cnat_timestamp_mpool_t cnat_timestamps;
 
 char *cnat_error_strings[] = {
@@ -324,6 +327,7 @@ cnat_lazy_init (void)
    * trk_i == CNAT_EP_TRK_INVALID_INDEX before dereferencing. */
   pool_get (cnat_ep_trk_pool, eptrk);
   ASSERT (eptrk - cnat_ep_trk_pool == CNAT_EP_TRK_INVALID_INDEX);
+  vec_validate (cnat_ep_trk_gen_vec, CNAT_EP_TRK_INVALID_INDEX);
   /* timestamp 0 is default */
   cnat_timestamp_alloc (CNAT_FIB_TABLE, false /* is_v6 */);
   /* timestamp 0 should not count toward per vrf limit */
@@ -371,6 +375,7 @@ cnat_config (vlib_main_t * vm, unformat_input_t * input)
   cm->session_max_port_retries = CNAT_DEFAULT_SESSION_MAX_PORT_RETRIES;
   cm->default_scanner_state = CNAT_SCANNER_ON;
   cm->maglev_len = CNAT_DEFAULT_MAGLEV_LEN;
+  cm->metrics_flags = CNAT_METRICS_NONE;
   cm->lazy_init_done = 0;
 
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
@@ -402,6 +407,14 @@ cnat_config (vlib_main_t * vm, unformat_input_t * input)
 	cm->default_scanner_state = CNAT_SCANNER_OFF;
       else if (unformat (input, "scanner on"))
 	cm->default_scanner_state = CNAT_SCANNER_ON;
+      else if (unformat (input, "metrics off"))
+	cm->metrics_flags = CNAT_METRICS_NONE;
+      else if (unformat (input, "metrics vip"))
+	cm->metrics_flags = CNAT_METRICS_TRANSLATION;
+      else if (unformat (input, "metrics backend"))
+	cm->metrics_flags = CNAT_METRICS_BACKEND;
+      else if (unformat (input, "metrics all"))
+	cm->metrics_flags = CNAT_METRICS_ALL;
       else if (unformat (input, "session-max-age %u", &cm->session_max_age))
 	;
       else if (unformat (input, "tcp-max-age %u", &cm->tcp_max_age))
@@ -517,6 +530,154 @@ VLIB_CLI_COMMAND (cnat_set_cnat_feature_command, static) = {
   .path = "set cnat feature",
   .short_help = "set cnat feature <interface> [enable|disable]",
   .function = cnat_set_cnat_feature_cli,
+};
+
+static clib_error_t *
+cnat_set_metrics_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
+{
+  unformat_input_t _line_input, *line_input = &_line_input;
+  cnat_main_t *cm = &cnat_main;
+  clib_error_t *e = 0;
+  u8 flags = 0;
+  u8 seen = 0;
+
+  if (!unformat_user (input, unformat_line_input, line_input))
+    return clib_error_return (0, "expected metrics mode (off|vip|backend|all)");
+
+  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
+    {
+      if (unformat (line_input, "off") || unformat (line_input, "none") ||
+	  unformat (line_input, "disable"))
+	{
+	  flags = CNAT_METRICS_NONE;
+	  seen = 1;
+	}
+      else if (unformat (line_input, "vip") || unformat (line_input, "translation"))
+	{
+	  flags |= CNAT_METRICS_TRANSLATION;
+	  seen = 1;
+	}
+      else if (unformat (line_input, "backend"))
+	{
+	  flags |= CNAT_METRICS_BACKEND;
+	  seen = 1;
+	}
+      else if (unformat (line_input, "all") || unformat (line_input, "enable"))
+	{
+	  flags = CNAT_METRICS_ALL;
+	  seen = 1;
+	}
+      else
+	{
+	  e = clib_error_return (0, "unknown input '%U'", format_unformat_error, line_input);
+	  goto done;
+	}
+    }
+
+  if (!seen)
+    {
+      e = clib_error_return (0, "expected metrics mode (off|vip|backend|all)");
+      goto done;
+    }
+
+  cm->metrics_flags = flags;
+
+done:
+  unformat_free (line_input);
+  return e;
+}
+
+VLIB_CLI_COMMAND (cnat_set_metrics_command, static) = {
+  .path = "set cnat metrics",
+  .short_help = "set cnat metrics [off|vip|backend|all]",
+  .function = cnat_set_metrics_cli,
+};
+
+static clib_error_t *
+cnat_show_metrics_cli (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
+{
+  cnat_main_t *cm = &cnat_main;
+  u8 f = cm->metrics_flags;
+  const char *mode = "off";
+  index_t cti;
+
+  if (f == CNAT_METRICS_ALL)
+    mode = "all (translation+backend)";
+  else if (f == CNAT_METRICS_TRANSLATION)
+    mode = "translation";
+  else if (f == CNAT_METRICS_BACKEND)
+    mode = "backend";
+
+  vlib_cli_output (vm, "CNAT dataplane metrics: %s (flags=0x%x)", mode, f);
+
+  pool_foreach_index (cti, cnat_translation_pool)
+    {
+      cnat_translation_t *ct = cnat_translation_get (cti);
+      vlib_counter_t rx = { 0 }, tx = { 0 };
+      if (cti < vlib_combined_counter_n_counters (&cnat_translation_counters))
+	vlib_get_combined_counter (&cnat_translation_counters, cti, &rx);
+      if (cti < vlib_combined_counter_n_counters (&cnat_translation_tx_counters))
+	vlib_get_combined_counter (&cnat_translation_tx_counters, cti, &tx);
+      counter_t sc = (cti < vlib_simple_counter_n_counters (&cnat_translation_sessions_created)) ?
+		       vlib_get_simple_counter (&cnat_translation_sessions_created, cti) :
+		       0;
+      counter_t sf = (cti < vlib_simple_counter_n_counters (&cnat_translation_sessions_freed)) ?
+		       vlib_get_simple_counter (&cnat_translation_sessions_freed, cti) :
+		       0;
+      counter_t d_nb =
+	(cti < vlib_simple_counter_n_counters (&cnat_translation_drops_no_backends)) ?
+	  vlib_get_simple_counter (&cnat_translation_drops_no_backends, cti) :
+	  0;
+      counter_t d_pe =
+	(cti < vlib_simple_counter_n_counters (&cnat_translation_drops_port_exhausted)) ?
+	  vlib_get_simple_counter (&cnat_translation_drops_port_exhausted, cti) :
+	  0;
+      counter_t d_oom =
+	(cti < vlib_simple_counter_n_counters (&cnat_translation_drops_session_oom)) ?
+	  vlib_get_simple_counter (&cnat_translation_drops_session_oom, cti) :
+	  0;
+      vlib_cli_output (vm,
+		       "  [%u] %U %U gen:%u rx:%llu pkts/%llu B tx:%llu pkts/%llu B "
+		       "sess:+%llu/-%llu drops(no_be:%llu port:%llu oom:%llu)",
+		       cti, format_cnat_endpoint, &ct->ct_vip, format_ip_protocol, ct->ct_proto,
+		       (cti < vec_len (cnat_translation_gen_vec)) ? cnat_translation_gen_vec[cti] :
+								    0,
+		       rx.packets, rx.bytes, tx.packets, tx.bytes, sc, sf, d_nb, d_pe, d_oom);
+
+      index_t *trki;
+      vec_foreach (trki, ct->ct_paths_indexes)
+	{
+	  cnat_ep_trk_t *trk = &cnat_ep_trk_pool[*trki];
+	  vlib_counter_t brx = { 0 }, btx = { 0 };
+	  if (*trki < vlib_combined_counter_n_counters (&cnat_backend_rx_counters))
+	    vlib_get_combined_counter (&cnat_backend_rx_counters, *trki, &brx);
+	  if (*trki < vlib_combined_counter_n_counters (&cnat_backend_tx_counters))
+	    vlib_get_combined_counter (&cnat_backend_tx_counters, *trki, &btx);
+	  counter_t bsc =
+	    (*trki < vlib_simple_counter_n_counters (&cnat_backend_sessions_created)) ?
+	      vlib_get_simple_counter (&cnat_backend_sessions_created, *trki) :
+	      0;
+	  counter_t bsf = (*trki < vlib_simple_counter_n_counters (&cnat_backend_sessions_freed)) ?
+			    vlib_get_simple_counter (&cnat_backend_sessions_freed, *trki) :
+			    0;
+	  vlib_cli_output (vm,
+			   "    trk[%u] %U->%U gen:%u rx:%llu pkts/%llu B "
+			   "tx:%llu pkts/%llu B sess:+%llu/-%llu",
+			   *trki, format_cnat_endpoint, &trk->ct_ep[VLIB_RX], format_cnat_endpoint,
+			   &trk->ct_ep[VLIB_TX],
+			   (*trki < vec_len (cnat_ep_trk_gen_vec)) ? cnat_ep_trk_gen_vec[*trki] : 0,
+			   brx.packets, brx.bytes, btx.packets, btx.bytes, bsc, bsf);
+	}
+    }
+
+  return 0;
+}
+
+VLIB_CLI_COMMAND (cnat_show_metrics_command, static) = {
+  .path = "show cnat metrics",
+  .short_help = "show cnat metrics",
+  .function = cnat_show_metrics_cli,
+  .is_mp_safe = 1,
 };
 
 cnat_main_t *
