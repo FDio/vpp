@@ -1031,6 +1031,112 @@ test_group_shared_name (void)
   return 0;
 }
 
+/* a repeated group with a repeated group in it */
+static const cli_arg_t nested_args[] = {
+  CLI_GROUP ("route", "a group", CLI_OPT_KEYWORD ("table", cli_type_u32),
+	     CLI_GROUP_REPEAT ("path", "a repeated group",
+			       CLI_OPT_KEYWORD ("weight", cli_type_u32, .def = "1"),
+			       CLI_OPT_KEYWORD_F ("label", cli_type_u32, CLI_F_REPEAT),
+			       CLI_FLAG ("local", .requires = "weight"))),
+  CLI_OPT_KEYWORD ("count", cli_type_u32),
+  {},
+};
+
+static const cli_arg_t long_choice_args[] = {
+  CLI_ENUM ("m", 0, { "a-choice-with-a-long-name", "help", 1 }),
+  {},
+};
+
+static clib_error_t *
+test_group_nested (void)
+{
+  const cli_arg_t *route = &nested_args[0];
+  const cli_arg_t *table = &route->children[0];
+  const cli_arg_t *path = &route->children[1];
+  const cli_arg_t *weight = &path->children[0];
+  const cli_arg_t *label = &path->children[1];
+  cli_candidate_t *cands = 0;
+  cli_ctx_t ctx = {};
+  u8 *line = format (0, "route path weight 2 label 5 label 6 path label 7 table 3 count 4");
+  clib_error_t *e = cli_parse_line (nested_args, line, &ctx);
+  cli_value_t *v;
+  u8 *s;
+
+  /* the 9 values which were typed and the default weight of the second path */
+  TEST_ASSERT (e == 0 && vec_len (ctx.values) == 10);
+  v = ctx.values;
+  TEST_ASSERT (v[0].arg == route && v[0].group == 0);
+  TEST_ASSERT (v[1].arg == path && v[1].group == 1);
+  TEST_ASSERT (v[2].arg == weight && v[2].group == 2 && v[2].u64 == 2);
+  TEST_ASSERT (v[3].arg == label && v[3].group == 2 && v[3].u64 == 5);
+  TEST_ASSERT (v[4].arg == label && v[4].group == 2 && v[4].u64 == 6);
+  TEST_ASSERT (v[5].arg == path && v[5].group == 1);
+  TEST_ASSERT (v[6].arg == label && v[6].group == 6 && v[6].u64 == 7);
+  /* a keyword of the group which the paths are in */
+  TEST_ASSERT (v[7].arg == table && v[7].group == 1 && v[7].u64 == 3);
+  TEST_ASSERT (v[8].arg == &nested_args[1] && v[8].group == 0);
+  TEST_ASSERT (v[9].arg == weight && v[9].group == 6 && v[9].is_default && v[9].u64 == 1);
+  cli_ctx_free (&ctx);
+
+  /* a keyword can be given once in each instance */
+  vec_reset_length (line);
+  line = format (line, "route path weight 2 path weight 3");
+  e = cli_parse_line (nested_args, line, &ctx);
+  TEST_ASSERT (e == 0 && vec_len (ctx.values) == 5);
+  cli_ctx_free (&ctx);
+
+  vec_reset_length (line);
+  line = format (line, "route path weight 2 weight 3");
+  e = cli_parse_line (nested_args, line, &ctx);
+  TEST_ASSERT (contains (e, "'weight' given more than once"));
+  clib_error_free (e);
+  cli_ctx_free (&ctx);
+
+  /* a group which is not repeated */
+  vec_reset_length (line);
+  line = format (line, "route path route");
+  e = cli_parse_line (nested_args, line, &ctx);
+  TEST_ASSERT (contains (e, "'route' given more than once"));
+  clib_error_free (e);
+  cli_ctx_free (&ctx);
+
+  /* the keyword of an inner group needs the outer ones */
+  vec_reset_length (line);
+  line = format (line, "weight 2");
+  e = cli_parse_line (nested_args, line, &ctx);
+  TEST_ASSERT (contains (e, "only valid after 'path'"));
+  clib_error_free (e);
+  cli_ctx_free (&ctx);
+
+  /* what one instance has does not satisfy another one */
+  vec_reset_length (line);
+  line = format (line, "route path weight 2 local path local");
+  e = cli_parse_line (nested_args, line, &ctx);
+  TEST_ASSERT (contains (e, "'local' needs 'weight'"));
+  clib_error_free (e);
+  cli_ctx_free (&ctx);
+
+  vec_reset_length (line);
+  line = format (line, "route path ");
+  cli_complete_args (nested_args, line, &cands);
+  /* weight, label, local, path again, table of route, and count */
+  TEST_ASSERT (vec_len (cands) == 6);
+  cli_candidates_free (cands);
+
+  s = format (0, "%U%c", format_cli_help, "test", "short", 0, nested_args, 0);
+  TEST_ASSERT (strstr ((char *) s, "\n    path ") &&
+	       strstr ((char *) s, "\n      weight <number>"));
+  vec_free (s);
+
+  /* the name of a choice which is longer than the labels is not cut */
+  s = format (0, "%U%c", format_cli_help, "test", "short", 0, long_choice_args, 0);
+  TEST_ASSERT (strstr ((char *) s, "a-choice-with-a-long-name help"));
+  vec_free (s);
+
+  vec_free (line);
+  return 0;
+}
+
 /* a name which selects the arguments which follow it */
 static const cli_arg_t alpha_args[] = {
   CLI_OPT_KEYWORD ("count", cli_type_u32, .def = "3"),
@@ -1167,7 +1273,8 @@ main (int argc, char *argv[])
       (err = test_filters ()) || (err = test_output ()) || (err = test_rest_and_pipeline ()) ||
       (err = test_help_and_schema ()) || (err = test_constraints ()) || (err = test_types ()) ||
       (err = test_alt_keyword ()) || (err = test_next_args ()) || (err = test_group_same_name ()) ||
-      (err = test_group_shared_name ()) || (err = test_time_range ()) || (err = test_leaks ()))
+      (err = test_group_shared_name ()) || (err = test_group_nested ()) ||
+      (err = test_time_range ()) || (err = test_leaks ()))
     {
       fformat (stdout, "%U\n", format_clib_error, err);
       clib_error_free (err);
