@@ -33,7 +33,8 @@ from ipaddress import ip_network
 from vpp_object import VppObject
 from vpp_papi import VppEnum
 from vpp_neighbor import VppNeighbor
-from vpp_papi_provider import CliFailedCommandError
+from vpp_lo_interface import VppLoInterface
+from vpp_papi_provider import CliFailedCommandError, UnexpectedApiReturnValueError
 
 N_PKTS = 15
 N_REMOTE_HOSTS = 3
@@ -2062,6 +2063,1177 @@ class TestCNatVrfAndIcmpFixes(CnatCommonTestCase):
         self.assertNotIn("30.0.0.1", clients_out)
         self.assertNotIn(self.pg2.remote_hosts[0].ip4, clients_out)
         self.assertIn("0 clients", clients_out)
+
+
+class EndpointV2(object):
+    """VRF-aware CNat endpoint (cnat_endpoint_v2)"""
+
+    def __init__(
+        self, ip=None, port=0, fib_table=0, sw_if_index=INVALID_INDEX, is_v6=False
+    ):
+        self.is_v6 = is_v6
+        self.ip = ip if ip is not None else ("::" if is_v6 else "0.0.0.0")
+        self.port = port
+        self.fib_table = fib_table
+        self.sw_if_index = sw_if_index
+
+    def _vpp_if_af(self):
+        if self.is_v6:
+            return VppEnum.vl_api_address_family_t.ADDRESS_IP6
+        return VppEnum.vl_api_address_family_t.ADDRESS_IP4
+
+    def encode(self):
+        return {
+            "addr": self.ip,
+            "port": self.port,
+            "fib_table": self.fib_table,
+            "sw_if_index": self.sw_if_index,
+            "if_af": self._vpp_if_af(),
+        }
+
+
+class TranslationV2(VppObject):
+    """VRF-aware CNat translation (cnat_translation_update_v2)"""
+
+    def __init__(
+        self,
+        test,
+        iproto,
+        vip,
+        paths,
+        lb_type=0,
+        fhc=0,
+        flags=0,
+        is_real_ip=0,
+    ):
+        self._test = test
+        self.vip = vip
+        self.iproto = iproto
+        self.paths = paths
+        self.lb_type = lb_type
+        self.fhc = fhc
+        self.flags = flags
+        self.is_real_ip = is_real_ip
+        self.id = None
+
+    def _vl4_proto(self):
+        ip_proto = VppEnum.vl_api_ip_proto_t
+        return {
+            UDP: ip_proto.IP_API_PROTO_UDP,
+            TCP: ip_proto.IP_API_PROTO_TCP,
+        }[self.iproto]
+
+    def _encoded_paths(self):
+        out = []
+        for item in self.paths:
+            weight = 1
+            if len(item) == 4:
+                src, dst, pflags, weight = item
+            elif len(item) == 3:
+                src, dst, pflags = item
+            else:
+                src, dst = item
+                pflags = 0
+            out.append(
+                {
+                    "src_ep": src.encode(),
+                    "dst_ep": dst.encode(),
+                    "flags": pflags,
+                }
+            )
+        return out
+
+    def add_vpp_config(self):
+        r = self._test.vapi.cnat_translation_update_v2(
+            translation={
+                "vip": self.vip.encode(),
+                "ip_proto": self._vl4_proto(),
+                "is_real_ip": self.is_real_ip,
+                "lb_type": self.lb_type,
+                "n_paths": len(self.paths),
+                "paths": self._encoded_paths(),
+                "flow_hash_config": self.fhc,
+                "flags": self.flags,
+            }
+        )
+        self._test.registry.register(self, self._test.logger)
+        self.id = r.id
+        return self
+
+    def remove_vpp_config(self):
+        if self.id is not None:
+            self._test.vapi.cnat_translation_del(id=self.id)
+            self.id = None
+
+    def query_vpp_config(self):
+        for t in self._test.vapi.cnat_translation_v2_dump():
+            if self.id == t.translation.id:
+                return t.translation
+        return None
+
+
+@unittest.skipIf("cnat" in config.excluded_plugins, "Exclude CNAT plugin tests")
+class TestCNatVRFTranslation(CnatCommonTestCase):
+    """CNat Multi-VRF and Cross-VNI Load Balancing"""
+
+    VRF_A = 101
+    VRF_B = 102
+    VRF_C = 103
+
+    def setUp(self):
+        super(TestCNatVRFTranslation, self).setUp()
+
+        self.tables = []
+        for tid in (self.VRF_A, self.VRF_B, self.VRF_C):
+            for is_ip6 in (False, True):
+                tbl = VppIpTable(self, tid, is_ip6=is_ip6).add_vpp_config()
+                self.tables.append(tbl)
+
+        self.create_pg_interfaces(range(4))
+        # pg0 in default VRF 0 (external / internet clients)
+        self.pg0.admin_up()
+        self.pg0.generate_remote_hosts(4)
+        self.pg0.config_ip4()
+        self.pg0.resolve_arp()
+        self.pg0.config_ip6()
+        self.pg0.resolve_ndp()
+        self.pg0.configure_ipv4_neighbors()
+        self.pg0.configure_ipv6_neighbors()
+
+        # pg1 (VRF 101), pg2 (VRF 102), pg3 (VRF 103) ALL share identical overlapping
+        # 10.0.0.0/24 and fd00:10::/64 subnets and NO route back to VRF 0 (air-gapped).
+        self.project_neighbors = []
+        vrf_specs = [
+            (self.pg1, self.VRF_A, 1),
+            (self.pg2, self.VRF_B, 2),
+            (self.pg3, self.VRF_C, 3),
+        ]
+        for pg, tid, tag in vrf_specs:
+            pg.set_table_ip4(tid)
+            pg.set_table_ip6(tid)
+            pg.admin_up()
+            self.vapi.sw_interface_add_del_address(
+                sw_if_index=pg.sw_if_index, is_add=1, prefix="10.0.0.1/24"
+            )
+            self.vapi.sw_interface_add_del_address(
+                sw_if_index=pg.sw_if_index, is_add=1, prefix="fd00:10::1/64"
+            )
+            for host_id in (11, 12, 15):
+                mac = f"02:{tag:02x}:00:00:00:{host_id:02d}"
+                n4 = VppNeighbor(
+                    self, pg.sw_if_index, mac, f"10.0.0.{host_id}"
+                ).add_vpp_config()
+                n6 = VppNeighbor(
+                    self, pg.sw_if_index, mac, f"fd00:10::{host_id}"
+                ).add_vpp_config()
+                self.project_neighbors.extend([n4, n6])
+
+    def tearDown(self):
+        self.vapi.cnat_session_purge()
+        self.assertFalse(self.vapi.cnat_session_dump())
+
+        for n in reversed(self.project_neighbors):
+            n.remove_vpp_config()
+
+        for pg in (self.pg1, self.pg2, self.pg3):
+            self.vapi.sw_interface_add_del_address(
+                sw_if_index=pg.sw_if_index, is_add=0, prefix="10.0.0.1/24"
+            )
+            self.vapi.sw_interface_add_del_address(
+                sw_if_index=pg.sw_if_index, is_add=0, prefix="fd00:10::1/64"
+            )
+            pg.set_table_ip4(0)
+            pg.set_table_ip6(0)
+            pg.admin_down()
+
+        self.pg0.unconfig_ip4()
+        self.pg0.unconfig_ip6()
+        self.pg0.admin_down()
+
+        for tbl in reversed(self.tables):
+            tbl.remove_vpp_config()
+
+        super(TestCNatVRFTranslation, self).tearDown()
+
+    def test_vrf_overlapping_backends_airgapped_v4(self):
+        """Overlapping 10.0.0.11:8080 backends in air-gapped VRFs (IPv4 + ICMP err)"""
+        tr_a = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(ip="30.0.0.1", port=80, fib_table=0),
+            [
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_A),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_A),
+                )
+            ],
+        ).add_vpp_config()
+        tr_b = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(ip="30.0.0.2", port=80, fib_table=0),
+            [
+                (
+                    # Also verify using the gateway/BVI own IP (10.0.0.1) as src_ep via FIB interpose!
+                    EndpointV2(ip="10.0.0.1", port=0, fib_table=self.VRF_B),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_B),
+                )
+            ],
+        ).add_vpp_config()
+
+        try:
+            client_ip = self.pg0.remote_hosts[0].ip4
+            # Both flows use identical client IP & source port 12345 toward two VIPs
+            for vip_ip, dst_pg, backend_mac, snat_ip in [
+                ("30.0.0.1", self.pg1, "02:01:00:00:00:11", "10.0.0.250"),
+                ("30.0.0.2", self.pg2, "02:02:00:00:00:11", "10.0.0.1"),
+            ]:
+                pkt = (
+                    Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                    / IP(src=client_ip, dst=vip_ip)
+                    / TCP(sport=12345, dport=80)
+                    / Raw(b"hello-vrf")
+                )
+                rxs = self.send_and_expect(self.pg0, pkt * 4, dst_pg)
+                for rx in rxs:
+                    self.assert_packet_checksums_valid(rx)
+                    self.assertEqual(rx[Ether].dst, backend_mac)
+                    self.assertEqual(rx[IP].src, snat_ip)
+                    self.assertEqual(rx[IP].dst, "10.0.0.11")
+                    self.assertEqual(rx[TCP].dport, 8080)
+                alloc_sport = rxs[0][TCP].sport
+
+                # Reply from air-gapped VRF (no route to table 0!) must return to pg0 in table 0
+                rep = (
+                    Ether(src=backend_mac, dst=dst_pg.local_mac)
+                    / IP(src="10.0.0.11", dst=snat_ip)
+                    / TCP(sport=8080, dport=alloc_sport)
+                    / Raw(b"reply-vrf")
+                )
+                ret_rxs = self.send_and_expect(dst_pg, rep * 4, self.pg0)
+                for rx in ret_rxs:
+                    self.assert_packet_checksums_valid(rx)
+                    self.assertEqual(rx[IP].src, vip_ip)
+                    self.assertEqual(rx[IP].dst, client_ip)
+                    self.assertEqual(rx[TCP].sport, 80)
+                    self.assertEqual(rx[TCP].dport, 12345)
+
+                # Reverse ICMP error from air-gapped VRF must also return to pg0 in table 0
+                icmp_err = (
+                    Ether(src=backend_mac, dst=dst_pg.local_mac)
+                    / IP(src="10.0.0.11", dst=snat_ip)
+                    / ICMP(type=11, code=0)
+                    / rxs[0][IP]
+                )
+                err_rxs = self.send_and_expect(dst_pg, icmp_err * 2, self.pg0)
+                for rx in err_rxs:
+                    self.assert_packet_checksums_valid(rx)
+                    self.assertEqual(rx[IP].dst, client_ip)
+                    self.assertEqual(rx[ICMP][IPerror].src, client_ip)
+                    self.assertEqual(rx[ICMP][IPerror].dst, vip_ip)
+
+            # Non-CNAT ping directly to gateway IP 10.0.0.1 in VRF_B must still pass through cc_parent!
+            ping_gw = (
+                Ether(src="02:02:00:00:00:11", dst=self.pg2.local_mac)
+                / IP(src="10.0.0.11", dst="10.0.0.1")
+                / ICMP(type=8, id=999, seq=1)
+            )
+            gw_rxs = self.send_and_expect(self.pg2, [ping_gw], self.pg2)
+            self.assertEqual(gw_rxs[0][IP].src, "10.0.0.1")
+            self.assertEqual(gw_rxs[0][IP].dst, "10.0.0.11")
+            self.assertEqual(gw_rxs[0][ICMP].type, 0)
+        finally:
+            tr_a.remove_vpp_config()
+            tr_b.remove_vpp_config()
+
+    def test_vrf_overlapping_backends_airgapped_v6(self):
+        """Overlapping fd00:10::11:8080 backends in air-gapped VRFs (IPv6)"""
+        tr_a = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(ip="2001:db8::1", port=80, fib_table=0, is_v6=True),
+            [
+                (
+                    EndpointV2(
+                        ip="fd00:10::250", port=0, fib_table=self.VRF_A, is_v6=True
+                    ),
+                    EndpointV2(
+                        ip="fd00:10::11", port=8080, fib_table=self.VRF_A, is_v6=True
+                    ),
+                )
+            ],
+        ).add_vpp_config()
+        tr_b = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(ip="2001:db8::2", port=80, fib_table=0, is_v6=True),
+            [
+                (
+                    EndpointV2(
+                        ip="fd00:10::250", port=0, fib_table=self.VRF_B, is_v6=True
+                    ),
+                    EndpointV2(
+                        ip="fd00:10::11", port=8080, fib_table=self.VRF_B, is_v6=True
+                    ),
+                )
+            ],
+        ).add_vpp_config()
+
+        try:
+            client_ip6 = self.pg0.remote_hosts[0].ip6
+            for vip_ip, dst_pg, backend_mac in [
+                ("2001:db8::1", self.pg1, "02:01:00:00:00:11"),
+                ("2001:db8::2", self.pg2, "02:02:00:00:00:11"),
+            ]:
+                pkt = (
+                    Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                    / IPv6(src=client_ip6, dst=vip_ip)
+                    / TCP(sport=22345, dport=80)
+                    / Raw(b"v6-vrf")
+                )
+                rxs = self.send_and_expect(self.pg0, pkt * 4, dst_pg)
+                for rx in rxs:
+                    self.assert_packet_checksums_valid(rx)
+                    self.assertEqual(rx[IPv6].src, "fd00:10::250")
+                    self.assertEqual(rx[IPv6].dst, "fd00:10::11")
+                    self.assertEqual(rx[TCP].dport, 8080)
+                sport = rxs[0][TCP].sport
+
+                rep = (
+                    Ether(src=backend_mac, dst=dst_pg.local_mac)
+                    / IPv6(src="fd00:10::11", dst="fd00:10::250")
+                    / TCP(sport=8080, dport=sport)
+                    / Raw(b"v6-reply")
+                )
+                ret_rxs = self.send_and_expect(dst_pg, rep * 4, self.pg0)
+                for rx in ret_rxs:
+                    self.assert_packet_checksums_valid(rx)
+                    self.assertEqual(rx[IPv6].src, vip_ip)
+                    self.assertEqual(rx[IPv6].dst, client_ip6)
+                    self.assertEqual(rx[TCP].sport, 80)
+                    self.assertEqual(rx[TCP].dport, 22345)
+        finally:
+            tr_a.remove_vpp_config()
+            tr_b.remove_vpp_config()
+
+    def test_vrf_overlapping_internal_vips_and_cleanup(self):
+        """Identical internal VIP 10.0.0.200:80 in two VRFs + dump + zero client leak"""
+        tr_a = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(ip="10.0.0.200", port=80, fib_table=self.VRF_A),
+            [
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_A),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_A),
+                )
+            ],
+        ).add_vpp_config()
+        tr_b = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(ip="10.0.0.200", port=80, fib_table=self.VRF_B),
+            [
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_B),
+                    EndpointV2(ip="10.0.0.11", port=9090, fib_table=self.VRF_B),
+                )
+            ],
+        ).add_vpp_config()
+
+        self.assertNotEqual(tr_a.id, tr_b.id)
+        dump_a = tr_a.query_vpp_config()
+        dump_b = tr_b.query_vpp_config()
+        self.assertIsNotNone(dump_a)
+        self.assertIsNotNone(dump_b)
+        self.assertEqual(dump_a.vip.fib_table, self.VRF_A)
+        self.assertEqual(dump_b.vip.fib_table, self.VRF_B)
+        self.assertEqual(dump_a.vip.port, 80)
+        self.assertEqual(dump_a.paths[0].dst_ep.fib_table, self.VRF_A)
+        self.assertEqual(dump_b.paths[0].dst_ep.fib_table, self.VRF_B)
+
+        # Client 10.0.0.12 in VRF_A -> 10.0.0.200:80 hits port 8080 on pg1
+        for pg, cli_mac, be_mac, exp_port in [
+            (self.pg1, "02:01:00:00:00:12", "02:01:00:00:00:11", 8080),
+            (self.pg2, "02:02:00:00:00:12", "02:02:00:00:00:11", 9090),
+        ]:
+            pkt = (
+                Ether(src=cli_mac, dst=pg.local_mac)
+                / IP(src="10.0.0.12", dst="10.0.0.200")
+                / TCP(sport=33333, dport=80)
+                / Raw(b"internal-vip")
+            )
+            rxs = self.send_and_expect(pg, pkt * 2, pg)
+            self.assertEqual(rxs[0][Ether].dst, be_mac)
+            self.assertEqual(rxs[0][IP].src, "10.0.0.250")
+            self.assertEqual(rxs[0][IP].dst, "10.0.0.11")
+            self.assertEqual(rxs[0][TCP].dport, exp_port)
+
+            rep = (
+                Ether(src=be_mac, dst=pg.local_mac)
+                / IP(src="10.0.0.11", dst="10.0.0.250")
+                / TCP(sport=exp_port, dport=rxs[0][TCP].sport)
+                / Raw(b"internal-reply")
+            )
+            ret_rxs = self.send_and_expect(pg, rep * 2, pg)
+            self.assertEqual(ret_rxs[0][Ether].dst, cli_mac)
+            self.assertEqual(ret_rxs[0][IP].src, "10.0.0.200")
+            self.assertEqual(ret_rxs[0][IP].dst, "10.0.0.12")
+            self.assertEqual(ret_rxs[0][TCP].sport, 80)
+
+        tr_a.remove_vpp_config()
+        tr_b.remove_vpp_config()
+        self.vapi.cnat_session_purge()
+        clients_cli = self.vapi.cli("show cnat client")
+        self.assertIn("0 clients", clients_cli)
+
+    def test_cross_vrf_maglev_load_balancing(self):
+        """Single Maglev VIP balancing simultaneously across identical 10.0.0.11:8080 in VRF_A and VRF_B"""
+        maglev = VppEnum.vl_api_cnat_lb_type_t.CNAT_LB_TYPE_MAGLEV
+        # Test both from VRF 0 (external VIP) AND from 3rd VRF_C (internal cross-VPC VIP)
+        tr_ext = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(ip="30.0.0.100", port=443, fib_table=0),
+            [
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_A),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_A),
+                ),
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_B),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_B),
+                ),
+            ],
+            lb_type=maglev,
+        ).add_vpp_config()
+
+        tr_cross_vpc = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(ip="10.0.0.200", port=443, fib_table=self.VRF_C),
+            [
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_A),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_A),
+                ),
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_B),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_B),
+                ),
+            ],
+            lb_type=maglev,
+        ).add_vpp_config()
+
+        try:
+            for src_pg, src_mac, src_ip, vip_ip in [
+                (
+                    self.pg0,
+                    self.pg0.remote_mac,
+                    self.pg0.remote_hosts[0].ip4,
+                    "30.0.0.100",
+                ),
+                (self.pg3, "02:03:00:00:00:15", "10.0.0.15", "10.0.0.200"),
+            ]:
+                pkts = [
+                    Ether(src=src_mac, dst=src_pg.local_mac)
+                    / IP(src=src_ip, dst=vip_ip)
+                    / TCP(sport=20000 + i, dport=443)
+                    / Raw(b"maglev")
+                    for i in range(64)
+                ]
+                self.pg1.enable_capture()
+                self.pg2.enable_capture()
+                src_pg.add_stream(pkts)
+                self.pg_start()
+
+                cap_a = self.pg1._get_capture()
+                cap_b = self.pg2._get_capture()
+                rx_a = cap_a.res if cap_a else []
+                rx_b = cap_b.res if cap_b else []
+                self.assertEqual(len(rx_a) + len(rx_b), 64)
+                # Maglev over 2 backends with distinct VRF table_ids must split roughly 50/50
+                self.assertGreaterEqual(len(rx_a), 20)
+                self.assertGreaterEqual(len(rx_b), 20)
+
+                # Verify return packets from BOTH VRF_A and VRF_B route back to src_pg (VRF 0 or VRF_C!)
+                for dst_pg, be_mac, sample in [
+                    (self.pg1, "02:01:00:00:00:11", rx_a[0]),
+                    (self.pg2, "02:02:00:00:00:11", rx_b[0]),
+                ]:
+                    rep = (
+                        Ether(src=be_mac, dst=dst_pg.local_mac)
+                        / IP(src="10.0.0.11", dst="10.0.0.250")
+                        / TCP(sport=8080, dport=sample[TCP].sport)
+                        / Raw(b"maglev-ack")
+                    )
+                    ret = self.send_and_expect(dst_pg, [rep], src_pg)
+                    self.assertEqual(ret[0][IP].src, vip_ip)
+                    self.assertEqual(ret[0][IP].dst, src_ip)
+                    self.assertEqual(ret[0][TCP].sport, 443)
+        finally:
+            tr_ext.remove_vpp_config()
+            tr_cross_vpc.remove_vpp_config()
+
+    def test_vrf_hairpinning_and_self_hairpinning(self):
+        """Sibling VM hairpin (10.0.0.12 -> Public VIP -> 10.0.0.11) and self-hairpin (10.0.0.11 -> VIP -> 10.0.0.11)"""
+        # Route 30.0.0.50/32 from VRF_A into table 0 (simulating project egress lookup to public VIP)
+        r_leak = VppIpRoute(
+            self,
+            "30.0.0.50",
+            32,
+            [VppRoutePath("0.0.0.0", INVALID_INDEX, nh_table_id=0)],
+            table_id=self.VRF_A,
+        ).add_vpp_config()
+
+        tr = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(ip="30.0.0.50", port=80, fib_table=0),
+            [
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_A),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_A),
+                )
+            ],
+        ).add_vpp_config()
+
+        try:
+            for client_ip, client_mac, sport in [
+                ("10.0.0.12", "02:01:00:00:00:12", 41001),  # sibling VM in same VNI
+                ("10.0.0.11", "02:01:00:00:00:11", 41002),  # self-hairpinning!
+            ]:
+                pkt = (
+                    Ether(src=client_mac, dst=self.pg1.local_mac)
+                    / IP(src=client_ip, dst="30.0.0.50")
+                    / TCP(sport=sport, dport=80)
+                    / Raw(b"hairpin")
+                )
+                rxs = self.send_and_expect(self.pg1, [pkt], self.pg1)
+                self.assertEqual(rxs[0][Ether].dst, "02:01:00:00:00:11")
+                self.assertEqual(rxs[0][IP].src, "10.0.0.250")
+                self.assertEqual(rxs[0][IP].dst, "10.0.0.11")
+                self.assertEqual(rxs[0][TCP].dport, 8080)
+
+                rep = (
+                    Ether(src="02:01:00:00:00:11", dst=self.pg1.local_mac)
+                    / IP(src="10.0.0.11", dst="10.0.0.250")
+                    / TCP(sport=8080, dport=rxs[0][TCP].sport)
+                    / Raw(b"hairpin-reply")
+                )
+                ret = self.send_and_expect(self.pg1, [rep], self.pg1)
+                self.assertEqual(ret[0][Ether].dst, client_mac)
+                self.assertEqual(ret[0][IP].src, "30.0.0.50")
+                self.assertEqual(ret[0][IP].dst, client_ip)
+                self.assertEqual(ret[0][TCP].sport, 80)
+                self.assertEqual(ret[0][TCP].dport, sport)
+        finally:
+            tr.remove_vpp_config()
+            r_leak.remove_vpp_config()
+
+    def test_vrf_out_of_order_table_delete_safety(self):
+        """Deleting an IP table while CNAT translation and sessions exist must not crash VPP"""
+        temp_tid = 205
+        tbl = VppIpTable(self, temp_tid, is_ip6=False).add_vpp_config()
+        tr = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(ip="10.0.0.200", port=80, fib_table=temp_tid),
+            [
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=temp_tid),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=temp_tid),
+                )
+            ],
+        ).add_vpp_config()
+        # Delete IP table BEFORE deleting CNAT translation (fib_table_lock must keep FIB alive!)
+        tbl.remove_vpp_config()
+        # Now delete CNAT translation: last fib_table_unlock destroys FIB cleanly with zero crash
+        tr.remove_vpp_config()
+        self.vapi.cnat_session_purge()
+
+    def test_vrf_auto_fib_and_invalid_fib_rejection(self):
+        """AUTO_FIB creates/unlocks tables cleanly and fib_table ~0 is rejected on VIP/dst_ep"""
+        flags_enum = VppEnum.vl_api_cnat_translation_flags_t
+        auto_fib_tid = 444
+
+        def table_ids(is_ip6=0):
+            return {
+                t.table.table_id
+                for t in self.vapi.ip_table_dump()
+                if t.table.is_ip6 == is_ip6
+            }
+
+        self.assertNotIn(auto_fib_tid, table_ids())
+
+        # Missing table without CNAT_TRANSLATION_AUTO_FIB must fail
+        with self.assertRaises(UnexpectedApiReturnValueError):
+            TranslationV2(
+                self,
+                TCP,
+                EndpointV2(ip="30.0.0.10", port=80, fib_table=auto_fib_tid),
+                [
+                    (
+                        EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_A),
+                        EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_A),
+                    )
+                ],
+                flags=0,
+            ).add_vpp_config()
+        self.assertNotIn(auto_fib_tid, table_ids())
+
+        # AUTO_FIB rollback when a subsequent endpoint fails: no leaked FIB table
+        with self.assertRaises(UnexpectedApiReturnValueError):
+            TranslationV2(
+                self,
+                TCP,
+                EndpointV2(ip="30.0.0.10", port=80, fib_table=auto_fib_tid),
+                [
+                    (
+                        EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_A),
+                        EndpointV2(ip="10.0.0.11", port=8080, fib_table=0xFFFFFFFF),
+                    )
+                ],
+                flags=flags_enum.CNAT_TRANSLATION_AUTO_FIB,
+            ).add_vpp_config()
+        self.assertNotIn(auto_fib_tid, table_ids())
+
+        # fib_table == 0xFFFFFFFF must be rejected on VIP, dst_ep, and explicit src_ep
+        for bad_vip, bad_src, bad_dst in [
+            (
+                EndpointV2(ip="30.0.0.10", port=80, fib_table=0xFFFFFFFF),
+                EndpointV2(ip="0.0.0.0", port=0, fib_table=0xFFFFFFFF),
+                EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_A),
+            ),
+            (
+                EndpointV2(ip="30.0.0.10", port=80, fib_table=0),
+                EndpointV2(ip="0.0.0.0", port=0, fib_table=0xFFFFFFFF),
+                EndpointV2(ip="10.0.0.11", port=8080, fib_table=0xFFFFFFFF),
+            ),
+            (
+                EndpointV2(ip="30.0.0.10", port=80, fib_table=0),
+                EndpointV2(ip="10.0.0.250", port=0, fib_table=0xFFFFFFFF),
+                EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_A),
+            ),
+        ]:
+            with self.assertRaises(UnexpectedApiReturnValueError):
+                TranslationV2(self, TCP, bad_vip, [(bad_src, bad_dst)]).add_vpp_config()
+
+        # Omitted src_ep with fib_table == 0xFFFFFFFF is accepted
+        tr_no_snat = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(ip="30.0.0.11", port=80, fib_table=0),
+            [
+                (
+                    EndpointV2(ip="0.0.0.0", port=0, fib_table=0xFFFFFFFF),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_A),
+                )
+            ],
+        ).add_vpp_config()
+        tr_no_snat.remove_vpp_config()
+
+        # Valid AUTO_FIB creates table and releases lock cleanly on delete
+        tr_auto = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(ip="30.0.0.12", port=80, fib_table=auto_fib_tid),
+            [
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=auto_fib_tid + 1),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_A),
+                )
+            ],
+            flags=flags_enum.CNAT_TRANSLATION_AUTO_FIB,
+        ).add_vpp_config()
+        self.assertIn(auto_fib_tid, table_ids())
+        self.assertIn(auto_fib_tid + 1, table_ids())
+        tr_auto.remove_vpp_config()
+        self.vapi.cnat_session_purge()
+        self.assertNotIn(auto_fib_tid, table_ids())
+        self.assertNotIn(auto_fib_tid + 1, table_ids())
+
+    def test_vrf_sw_if_index_delete_cleanup(self):
+        """Deleting multiple sw_if_index VIP interfaces does not collide in translation DB"""
+        lo1 = VppLoInterface(self)
+        lo2 = VppLoInterface(self)
+        lo3 = VppLoInterface(self)
+        lo4 = VppLoInterface(self)
+
+        # Case A: two unresolved sw_if_index VIPs with identical proto/port
+        tr1 = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(sw_if_index=lo1.sw_if_index, port=8080, fib_table=0),
+            [
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_A),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_A),
+                )
+            ],
+        ).add_vpp_config()
+        tr2 = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(sw_if_index=lo2.sw_if_index, port=8080, fib_table=0),
+            [
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_B),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_B),
+                )
+            ],
+        ).add_vpp_config()
+
+        # Case B: two resolved sw_if_index VIPs with identical proto/port
+        self.vapi.sw_interface_add_del_address(
+            sw_if_index=lo3.sw_if_index, is_add=1, prefix="172.31.1.1/32"
+        )
+        self.vapi.sw_interface_add_del_address(
+            sw_if_index=lo4.sw_if_index, is_add=1, prefix="172.31.2.1/32"
+        )
+        tr3 = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(sw_if_index=lo3.sw_if_index, port=8080, fib_table=0),
+            [
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_A),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_A),
+                )
+            ],
+        ).add_vpp_config()
+        tr4 = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(sw_if_index=lo4.sw_if_index, port=8080, fib_table=0),
+            [
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_B),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_B),
+                )
+            ],
+        ).add_vpp_config()
+
+        lo1.remove_vpp_config()
+        lo2.remove_vpp_config()
+        lo3.remove_vpp_config()
+        lo4.remove_vpp_config()
+
+        tr1.remove_vpp_config()
+        tr2.remove_vpp_config()
+        tr3.remove_vpp_config()
+        tr4.remove_vpp_config()
+        self.vapi.cnat_session_purge()
+        self.assertEqual(len(self.vapi.cnat_translation_v2_dump()), 0)
+        self.assertIn("0 clients", self.vapi.cli("show cnat client"))
+
+    def test_vrf_alloc_port_free_across_vrfs(self):
+        """CNAT_TRANSLATION_ALLOC_PORT frees ports into FIB 0 even when client is in VRF != 0"""
+        flags_enum = VppEnum.vl_api_cnat_translation_flags_t
+        r_leak = VppIpRoute(
+            self,
+            "30.0.0.60",
+            32,
+            [VppRoutePath("0.0.0.0", INVALID_INDEX, nh_table_id=0)],
+            table_id=self.VRF_A,
+        ).add_vpp_config()
+
+        tr = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(ip="30.0.0.60", port=80, fib_table=0),
+            [
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_B),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_B),
+                )
+            ],
+            flags=flags_enum.CNAT_TRANSLATION_ALLOC_PORT,
+        ).add_vpp_config()
+
+        try:
+            # Verify allocated port in FIB 0 is genuinely returned to FIB 0 upon purge
+            p1 = (
+                Ether(src="02:01:00:00:00:12", dst=self.pg1.local_mac)
+                / IP(src="10.0.0.12", dst="30.0.0.60")
+                / TCP(sport=31001, dport=80, flags="S")
+                / Raw(b"alloc-1")
+            )
+            rxs1 = self.send_and_expect(self.pg1, [p1], self.pg2)
+            sport1 = rxs1[0][TCP].sport
+            self.assertEqual(sport1, 0xC000)
+
+            rep1 = (
+                Ether(src="02:02:00:00:00:11", dst=self.pg2.local_mac)
+                / IP(src="10.0.0.11", dst="10.0.0.250")
+                / TCP(sport=8080, dport=sport1, flags="SA")
+                / Raw(b"ack-1")
+            )
+            ret1 = self.send_and_expect(self.pg2, [rep1], self.pg1)
+            self.assertEqual(ret1[0][IP].src, "30.0.0.60")
+            self.assertEqual(ret1[0][TCP].dport, 31001)
+
+            self.vapi.cnat_session_purge()
+
+            p2 = (
+                Ether(src="02:01:00:00:00:12", dst=self.pg1.local_mac)
+                / IP(src="10.0.0.12", dst="30.0.0.60")
+                / TCP(sport=31002, dport=80, flags="S")
+                / Raw(b"alloc-2")
+            )
+            rxs2 = self.send_and_expect(self.pg1, [p2], self.pg2)
+            self.assertEqual(rxs2[0][TCP].sport, sport1)
+            self.vapi.cnat_session_purge()
+
+            # Configure an independent SNAT allocator in VRF_A and ensure expiring a VIP
+            # session initiated from VRF_A frees port 0xC000 in FIB 0 without corrupting VRF_A
+            vrf_a_fib = None
+            for line in self.vapi.cli("show ip fib table 101").splitlines():
+                if "fib_index:" in line and "ipv4-VRF:101" in line:
+                    vrf_a_fib = int(line.split("fib_index:")[1].split(",")[0].strip())
+                    break
+            self.assertIsNotNone(vrf_a_fib)
+
+            snat_configured = False
+            try:
+                self.vapi.cnat_set_snat_addresses_v2(
+                    fwd_fib_index=vrf_a_fib,
+                    ret_fib_index=vrf_a_fib,
+                    snat_ip4="10.0.0.249",
+                    sw_if_index=INVALID_INDEX,
+                    flags=0,
+                )
+                snat_configured = True
+                self.vapi.feature_cnat_enable_disable(
+                    sw_if_index=self.pg1.sw_if_index, enable_disable=1
+                )
+                # 1. Start an output SNAT session in VRF_A (allocates 0xC000 from VRF_A's allocator)
+                snat_syn = (
+                    Ether(src="02:01:00:00:00:12", dst=self.pg1.local_mac)
+                    / IP(src="10.0.0.12", dst="10.0.0.11")
+                    / TCP(sport=41010, dport=9000, flags="S")
+                )
+                snat_rx = self.send_and_expect(self.pg1, [snat_syn], self.pg1)
+                vrf_a_port = snat_rx[0][TCP].sport
+                self.assertEqual(vrf_a_port, 0xC000)
+
+                # Promote SNAT TCP session to tcp-max-age via SYN-ACK
+                snat_sa = (
+                    Ether(src="02:01:00:00:00:11", dst=self.pg1.local_mac)
+                    / IP(src="10.0.0.11", dst="10.0.0.249")
+                    / TCP(sport=9000, dport=vrf_a_port, flags="SA")
+                )
+                self.send_and_expect(self.pg1, [snat_sa], self.pg1)
+
+                # 2. Start a VIP ALLOC_PORT session from VRF_A (allocates 0xC000 from FIB 0)
+                vip_syn = (
+                    Ether(src="02:01:00:00:00:12", dst=self.pg1.local_mac)
+                    / IP(src="10.0.0.12", dst="30.0.0.60")
+                    / TCP(sport=41011, dport=80, flags="S")
+                )
+                vip_rx = self.send_and_expect(self.pg1, [vip_syn], self.pg2)
+                self.assertEqual(vip_rx[0][TCP].sport, 0xC000)
+
+                # Mark VIP session with TCP FIN so scanner expires ONLY the VIP session after ~6s
+                vip_fin = (
+                    Ether(src="02:01:00:00:00:12", dst=self.pg1.local_mac)
+                    / IP(src="10.0.0.12", dst="30.0.0.60")
+                    / TCP(sport=41011, dport=80, flags="F")
+                )
+                self.send_and_expect(self.pg1, [vip_fin], self.pg2)
+
+                self.vapi.cli("test cnat scanner on")
+                self.virtual_sleep(4)
+                snat_ack = (
+                    Ether(src="02:01:00:00:00:12", dst=self.pg1.local_mac)
+                    / IP(src="10.0.0.12", dst="10.0.0.11")
+                    / TCP(sport=41010, dport=9000, flags="A")
+                )
+                self.send_and_expect(self.pg1, [snat_ack], self.pg1)
+                self.virtual_sleep(3)
+                self.vapi.cli("test cnat scanner off")
+
+                # A new VRF_A SNAT flow must NOT reuse 0xC000 (that bit belongs to live snat_syn!)
+                snat_syn2 = (
+                    Ether(src="02:01:00:00:00:12", dst=self.pg1.local_mac)
+                    / IP(src="10.0.0.12", dst="10.0.0.11")
+                    / TCP(sport=41012, dport=9001, flags="S")
+                )
+                snat_rx2 = self.send_and_expect(self.pg1, [snat_syn2], self.pg1)
+                self.assertEqual(snat_rx2[0][TCP].sport, 0xC001)
+
+                # Meanwhile a new VIP ALLOC_PORT flow DOES reuse 0xC000 in FIB 0!
+                vip_syn2 = (
+                    Ether(src="02:01:00:00:00:12", dst=self.pg1.local_mac)
+                    / IP(src="10.0.0.12", dst="30.0.0.60")
+                    / TCP(sport=41013, dport=80, flags="S")
+                )
+                vip_rx2 = self.send_and_expect(self.pg1, [vip_syn2], self.pg2)
+                self.assertEqual(vip_rx2[0][TCP].sport, 0xC000)
+            finally:
+                self.vapi.cli("test cnat scanner off")
+                self.vapi.feature_cnat_enable_disable(
+                    sw_if_index=self.pg1.sw_if_index, enable_disable=0
+                )
+                self.vapi.cnat_session_purge()
+                if snat_configured:
+                    self.vapi.cnat_set_snat_addresses_v2(
+                        fwd_fib_index=vrf_a_fib,
+                        ret_fib_index=vrf_a_fib,
+                        snat_ip4="0.0.0.0",
+                        sw_if_index=INVALID_INDEX,
+                        flags=0,
+                    )
+        finally:
+            self.vapi.cnat_session_purge()
+            tr.remove_vpp_config()
+            r_leak.remove_vpp_config()
+
+    def test_v1_flow_hash_config_mapping(self):
+        """v1 cnat_translation_update decodes flow_hash_config flags cleanly"""
+        # Use SRC_PORT-only (0x04) vs DST_PORT-only (0x08) via legacy v1 API
+        tr_sport = Translation(
+            self,
+            TCP,
+            Endpoint(ip="30.0.0.71", port=80, is_v6=False),
+            [
+                (
+                    Endpoint(is_v6=False),
+                    Endpoint(pg=self.pg0, pgi=1, port=4001, is_v6=False),
+                ),
+                (
+                    Endpoint(is_v6=False),
+                    Endpoint(pg=self.pg0, pgi=2, port=4002, is_v6=False),
+                ),
+            ],
+            0x04,  # IP_API_V2_FLOW_HASH_SRC_PORT
+        ).add_vpp_config()
+        tr_dport = Translation(
+            self,
+            TCP,
+            Endpoint(ip="30.0.0.72", port=80, is_v6=False),
+            [
+                (
+                    Endpoint(is_v6=False),
+                    Endpoint(pg=self.pg0, pgi=1, port=4011, is_v6=False),
+                ),
+                (
+                    Endpoint(is_v6=False),
+                    Endpoint(pg=self.pg0, pgi=2, port=4012, is_v6=False),
+                ),
+            ],
+            0x08,  # IP_API_V2_FLOW_HASH_DST_PORT
+        ).add_vpp_config()
+
+        try:
+            dumps = {
+                d.translation.id: d.translation
+                for d in self.vapi.cnat_translation_v2_dump()
+            }
+            self.assertEqual(dumps[tr_sport.id].flow_hash_config, 0x04)
+            self.assertEqual(dumps[tr_dport.id].flow_hash_config, 0x08)
+
+            # With SRC_PORT-only hashing, varying sport spreads traffic across both backends
+            seen_sport_hash = set()
+            for sp in range(5000, 5032):
+                p = (
+                    Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                    / IP(src=self.pg0.remote_hosts[0].ip4, dst="30.0.0.71")
+                    / TCP(sport=sp, dport=80)
+                )
+                rxs = self.send_and_expect(self.pg0, [p], self.pg0)
+                seen_sport_hash.add(rxs[0][TCP].dport)
+            self.assertEqual(seen_sport_hash, {4001, 4002})
+
+            # With DST_PORT-only hashing, varying sport always hits the same backend
+            seen_dport_hash = set()
+            for sp in range(5000, 5016):
+                p = (
+                    Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                    / IP(src=self.pg0.remote_hosts[0].ip4, dst="30.0.0.72")
+                    / TCP(sport=sp, dport=80)
+                )
+                rxs = self.send_and_expect(self.pg0, [p], self.pg0)
+                seen_dport_hash.add(rxs[0][TCP].dport)
+            self.assertEqual(len(seen_dport_hash), 1)
+        finally:
+            self.vapi.cnat_session_purge()
+            tr_sport.remove_vpp_config()
+            tr_dport.remove_vpp_config()
+
+    def test_sw_if_index_table_bind_update(self):
+        """Moving a sw_if_index endpoint's interface updates ce_fib_idx and locks"""
+        temp_tid = 206
+        tbl_temp = VppIpTable(
+            self, temp_tid, is_ip6=False, register=False
+        ).add_vpp_config()
+        lo_vip = VppLoInterface(self)
+        lo_dst = VppLoInterface(self)
+        lo_vip.set_table_ip4(temp_tid)
+        lo_dst.set_table_ip4(temp_tid)
+
+        tr = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(sw_if_index=lo_vip.sw_if_index, port=80, fib_table=0),
+            [
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_A),
+                    EndpointV2(sw_if_index=lo_dst.sw_if_index, port=8080, fib_table=0),
+                )
+            ],
+        ).add_vpp_config()
+
+        # Rebind pg3 from VRF_C -> VRF_A as a live traffic backend interface
+        for host_id in (11, 12, 15):
+            self.vapi.ip_neighbor_add_del(
+                sw_if_index=self.pg3.sw_if_index,
+                mac_address=f"02:03:00:00:00:{host_id:02d}",
+                ip_address=f"10.0.0.{host_id}",
+                is_add=0,
+            )
+        self.vapi.sw_interface_add_del_address(
+            sw_if_index=self.pg3.sw_if_index, is_add=0, prefix="10.0.0.1/24"
+        )
+        tr_live = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(sw_if_index=self.pg3.sw_if_index, port=80, fib_table=0),
+            [
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_B),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_B),
+                )
+            ],
+        ).add_vpp_config()
+
+        try:
+            dump = tr.query_vpp_config()
+            self.assertEqual(dump.vip.fib_table, temp_tid)
+            self.assertEqual(dump.paths[0].dst_ep.fib_table, temp_tid)
+
+            # Move loopback endpoints out of temp_tid -> VRF_A / VRF_B and delete temp_tid
+            lo_vip.set_table_ip4(self.VRF_A)
+            lo_dst.set_table_ip4(self.VRF_B)
+
+            dump = tr.query_vpp_config()
+            self.assertEqual(dump.vip.fib_table, self.VRF_A)
+            self.assertEqual(dump.paths[0].dst_ep.fib_table, self.VRF_B)
+
+            # temp_tid must have no remaining CNAT FIB lock
+            tbl_temp.remove_vpp_config()
+            remaining_v4 = {
+                t.table.table_id
+                for t in self.vapi.ip_table_dump()
+                if not t.table.is_ip6
+            }
+            self.assertNotIn(temp_tid, remaining_v4)
+
+            # Verify live VIP translation tracks pg3 move VRF_C -> VRF_A cleanly
+            self.assertEqual(tr_live.query_vpp_config().vip.fib_table, self.VRF_C)
+            self.pg3.set_table_ip4(self.VRF_A)
+            self.assertEqual(tr_live.query_vpp_config().vip.fib_table, self.VRF_A)
+
+            self.vapi.sw_interface_add_del_address(
+                sw_if_index=self.pg3.sw_if_index, is_add=1, prefix="10.99.0.1/24"
+            )
+            pkt = (
+                Ether(src="02:01:00:00:00:12", dst=self.pg1.local_mac)
+                / IP(src="10.0.0.12", dst="10.99.0.1")
+                / TCP(sport=44444, dport=80)
+                / Raw(b"rebound-vrf")
+            )
+            rxs = self.send_and_expect(self.pg1, [pkt], self.pg2)
+            self.assertEqual(rxs[0][IP].src, "10.0.0.250")
+            self.assertEqual(rxs[0][IP].dst, "10.0.0.11")
+            self.assertEqual(rxs[0][TCP].dport, 8080)
+        finally:
+            self.vapi.cnat_session_purge()
+            tr_live.remove_vpp_config()
+            tr.remove_vpp_config()
+            lo_vip.remove_vpp_config()
+            lo_dst.remove_vpp_config()
+
+            # Restore pg3 back into VRF_C with original addressing for tearDown
+            self.vapi.sw_interface_add_del_address(
+                sw_if_index=self.pg3.sw_if_index, is_add=0, prefix="10.99.0.1/24"
+            )
+            self.pg3.set_table_ip4(self.VRF_C)
+            self.vapi.sw_interface_add_del_address(
+                sw_if_index=self.pg3.sw_if_index, is_add=1, prefix="10.0.0.1/24"
+            )
+            for host_id in (11, 12, 15):
+                self.vapi.ip_neighbor_add_del(
+                    sw_if_index=self.pg3.sw_if_index,
+                    mac_address=f"02:03:00:00:00:{host_id:02d}",
+                    ip_address=f"10.0.0.{host_id}",
+                    is_add=1,
+                )
+
+    def test_input_feature_cross_vrf_drop_counter(self):
+        """cnat-input increments cross-VRF error counter unless NO_RETURN_SESSION is set"""
+        flags_enum = VppEnum.vl_api_cnat_translation_flags_t
+        self.vapi.feature_cnat_enable_disable(
+            sw_if_index=self.pg1.sw_if_index, enable_disable=1
+        )
+
+        tr = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(ip="10.0.0.220", port=80, fib_table=self.VRF_A),
+            [
+                (
+                    EndpointV2(ip="0.0.0.0", port=0, fib_table=0xFFFFFFFF),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_B),
+                )
+            ],
+            flags=flags_enum.CNAT_TRANSLATION_NO_CLIENT,
+        ).add_vpp_config()
+        tr_noreturn = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(ip="10.0.0.221", port=80, fib_table=self.VRF_A),
+            [
+                (
+                    EndpointV2(ip="0.0.0.0", port=0, fib_table=0xFFFFFFFF),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_B),
+                )
+            ],
+            flags=(
+                flags_enum.CNAT_TRANSLATION_NO_CLIENT
+                | flags_enum.CNAT_TRANSLATION_NO_RETURN_SESSION
+            ),
+        ).add_vpp_config()
+        try:
+            err_path = "/err/cnat-input-ip4/cross-VRF feature backend requires no-return-session"
+            before = self.statistics.get_err_counter(err_path)
+
+            pkt = (
+                Ether(src="02:01:00:00:00:12", dst=self.pg1.local_mac)
+                / IP(src="10.0.0.12", dst="10.0.0.220")
+                / TCP(sport=45001, dport=80)
+            )
+            self.send_and_assert_no_replies(self.pg1, pkt * 3)
+            after = self.statistics.get_err_counter(err_path)
+            self.assertEqual(after - before, 3)
+
+            # With NO_RETURN_SESSION, cross-VRF feature translation forwards one-way into VRF_B
+            pkt_ok = (
+                Ether(src="02:01:00:00:00:12", dst=self.pg1.local_mac)
+                / IP(src="10.0.0.12", dst="10.0.0.221")
+                / TCP(sport=45002, dport=80)
+            )
+            rxs = self.send_and_expect(self.pg1, [pkt_ok], self.pg2)
+            self.assertEqual(rxs[0][IP].src, "10.0.0.12")
+            self.assertEqual(rxs[0][IP].dst, "10.0.0.11")
+            self.assertEqual(rxs[0][TCP].dport, 8080)
+        finally:
+            self.vapi.cnat_session_purge()
+            tr.remove_vpp_config()
+            tr_noreturn.remove_vpp_config()
+            self.vapi.feature_cnat_enable_disable(
+                sw_if_index=self.pg1.sw_if_index, enable_disable=0
+            )
 
 
 if __name__ == "__main__":

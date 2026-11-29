@@ -33,6 +33,8 @@ STATIC_ASSERT ((int) CNAT_TRANSLATION_NO_RETURN_SESSION == (int) CNAT_TR_FLAG_NO
 	       "cnat api enum mismatch");
 STATIC_ASSERT ((int) CNAT_TRANSLATION_NO_CLIENT == (int) CNAT_TR_FLAG_NO_CLIENT,
 	       "cnat api enum mismatch");
+STATIC_ASSERT ((int) CNAT_TRANSLATION_AUTO_FIB == (int) CNAT_TR_FLAG_AUTO_FIB,
+	       "cnat api enum mismatch");
 STATIC_ASSERT ((int) CNAT_EPT_NO_NAT == (int) CNAT_TRK_FLAG_NO_NAT, "cnat api enum mismatch");
 
 STATIC_ASSERT ((int) CNAT_LB_TYPE_DEFAULT == (int) CNAT_LB_DEFAULT, "cnat api enum mismatch");
@@ -83,6 +85,59 @@ vl_api_feature_cnat_enable_disable_t_handler (vl_api_feature_cnat_enable_disable
   REPLY_MACRO_END (VL_API_FEATURE_CNAT_ENABLE_DISABLE_REPLY);
 }
 
+static flow_hash_config_t
+cnat_flow_hash_config_decode (vl_api_ip_flow_hash_config_v2_t in)
+{
+  u32 v = in;
+  flow_hash_config_t out = 0;
+
+  if (v & IP_API_V2_FLOW_HASH_SRC_IP)
+    out |= IP_FLOW_HASH_SRC_ADDR;
+  if (v & IP_API_V2_FLOW_HASH_DST_IP)
+    out |= IP_FLOW_HASH_DST_ADDR;
+  if (v & IP_API_V2_FLOW_HASH_SRC_PORT)
+    out |= IP_FLOW_HASH_SRC_PORT;
+  if (v & IP_API_V2_FLOW_HASH_DST_PORT)
+    out |= IP_FLOW_HASH_DST_PORT;
+  if (v & IP_API_V2_FLOW_HASH_PROTO)
+    out |= IP_FLOW_HASH_PROTO;
+  if (v & IP_API_V2_FLOW_HASH_REVERSE)
+    out |= IP_FLOW_HASH_REVERSE_SRC_DST;
+  if (v & IP_API_V2_FLOW_HASH_SYMETRIC)
+    out |= IP_FLOW_HASH_SYMMETRIC;
+  if (v & IP_API_V2_FLOW_HASH_FLOW_LABEL)
+    out |= IP_FLOW_HASH_FL;
+  if (v & IP_API_V2_FLOW_HASH_GTPV1_TEID)
+    out |= IP_FLOW_HASH_GTPV1_TEID;
+  return out;
+}
+
+static vl_api_ip_flow_hash_config_v2_t
+cnat_flow_hash_config_encode (flow_hash_config_t in)
+{
+  u32 out = 0;
+
+  if (in & IP_FLOW_HASH_SRC_ADDR)
+    out |= IP_API_V2_FLOW_HASH_SRC_IP;
+  if (in & IP_FLOW_HASH_DST_ADDR)
+    out |= IP_API_V2_FLOW_HASH_DST_IP;
+  if (in & IP_FLOW_HASH_SRC_PORT)
+    out |= IP_API_V2_FLOW_HASH_SRC_PORT;
+  if (in & IP_FLOW_HASH_DST_PORT)
+    out |= IP_API_V2_FLOW_HASH_DST_PORT;
+  if (in & IP_FLOW_HASH_PROTO)
+    out |= IP_API_V2_FLOW_HASH_PROTO;
+  if (in & IP_FLOW_HASH_REVERSE_SRC_DST)
+    out |= IP_API_V2_FLOW_HASH_REVERSE;
+  if (in & IP_FLOW_HASH_SYMMETRIC)
+    out |= IP_API_V2_FLOW_HASH_SYMETRIC;
+  if (in & IP_FLOW_HASH_FL)
+    out |= IP_API_V2_FLOW_HASH_FLOW_LABEL;
+  if (in & IP_FLOW_HASH_GTPV1_TEID)
+    out |= IP_API_V2_FLOW_HASH_GTPV1_TEID;
+  return (vl_api_ip_flow_hash_config_v2_t) out;
+}
+
 static int
 cnat_endpoint_decode (const vl_api_cnat_endpoint_t * in,
 		      cnat_endpoint_t * out)
@@ -91,6 +146,7 @@ cnat_endpoint_decode (const vl_api_cnat_endpoint_t * in,
   clib_memset (out, 0, sizeof (*out));
   out->ce_port = in->port;
   out->ce_sw_if_index = in->sw_if_index;
+  out->ce_fib_idx = CNAT_FIB_TABLE;
   out->ce_flags = 0;
   if (out->ce_sw_if_index == INDEX_INVALID)
     ip_address_decode2 (&in->addr, &out->ce_ip);
@@ -99,6 +155,11 @@ cnat_endpoint_decode (const vl_api_cnat_endpoint_t * in,
       if (!vnet_sw_if_index_is_api_valid (out->ce_sw_if_index))
 	return VNET_API_ERROR_INVALID_SW_IF_INDEX;
       rv = ip_address_family_decode (in->if_af, &out->ce_ip.version);
+      if (rv)
+	return rv;
+      out->ce_fib_idx = fib_table_get_index_for_sw_if_index (
+	ip_address_family_to_fib_proto (out->ce_ip.version), out->ce_sw_if_index);
+      out->ce_flags |= CNAT_EP_FLAG_IF_FIB;
     }
   return rv;
 }
@@ -108,11 +169,17 @@ cnat_endpoint_tuple_decode (const vl_api_cnat_endpoint_tuple_t * in,
 			    cnat_endpoint_tuple_t * out)
 {
   int rv = 0;
+  clib_memset (out, 0, sizeof (*out));
   rv = cnat_endpoint_decode (&in->src_ep, &out->src_ep);
   if (rv)
     return rv;
   rv = cnat_endpoint_decode (&in->dst_ep, &out->dst_ep);
-  out->ep_flags = in->flags;
+  if (out->src_ep.ce_sw_if_index == INDEX_INVALID && ip_address_is_zero (&out->src_ep.ce_ip))
+    {
+      out->src_ep.ce_ip.version = out->dst_ep.ce_ip.version;
+      out->src_ep.ce_fib_idx = INDEX_INVALID;
+    }
+  out->ep_flags = in->flags & CNAT_EPT_NO_NAT;
   return rv;
 }
 
@@ -179,7 +246,7 @@ vl_api_cnat_translation_update_t_handler (vl_api_cnat_translation_update_t
     flags |= CNAT_TR_FLAG_EXCLUSIVE;
 
   lb_type = (cnat_lb_type_t) mp->translation.lb_type;
-  flow_hash_config = (flow_hash_config_t) mp->translation.flow_hash_config;
+  flow_hash_config = cnat_flow_hash_config_decode (mp->translation.flow_hash_config);
   id = cnat_translation_update (&vip, ip_proto, paths, flags, lb_type,
 				flow_hash_config);
 
@@ -188,13 +255,229 @@ done:
   REPLY_MACRO2_END (VL_API_CNAT_TRANSLATION_UPDATE_REPLY, ({ rmp->id = id; }));
 }
 
+static int
+cnat_endpoint_parse_v2 (const vl_api_cnat_endpoint_v2_t *in, cnat_endpoint_t *out,
+			u32 *fib_table_out)
+{
+  int rv = 0;
+
+  clib_memset (out, 0, sizeof (*out));
+  *fib_table_out = in->fib_table;
+  out->ce_port = in->port;
+  out->ce_sw_if_index = in->sw_if_index;
+  out->ce_flags = 0;
+
+  if (out->ce_sw_if_index == INDEX_INVALID)
+    ip_address_decode2 (&in->addr, &out->ce_ip);
+  else
+    {
+      if (!vnet_sw_if_index_is_api_valid (out->ce_sw_if_index))
+	return VNET_API_ERROR_INVALID_SW_IF_INDEX;
+      rv = ip_address_family_decode (in->if_af, &out->ce_ip.version);
+    }
+
+  return rv;
+}
+
+typedef struct cnat_auto_fib_lock_t_
+{
+  u32 fib_idx;
+  fib_protocol_t fproto;
+} cnat_auto_fib_lock_t;
+
+static int
+cnat_endpoint_resolve_fib_v2 (cnat_endpoint_t *ep, u32 fib_table, bool auto_fib, bool allow_invalid,
+			      cnat_auto_fib_lock_t **auto_locks)
+{
+  fib_protocol_t fproto = ip_address_family_to_fib_proto (ep->ce_ip.version);
+
+  if (fib_table == (u32) ~0)
+    {
+      if (allow_invalid && ep->ce_sw_if_index == INDEX_INVALID && ip_address_is_zero (&ep->ce_ip))
+	{
+	  ep->ce_fib_idx = INDEX_INVALID;
+	  return 0;
+	}
+      return VNET_API_ERROR_NO_SUCH_FIB;
+    }
+  if (fib_table == 0)
+    {
+      if (ep->ce_sw_if_index != INDEX_INVALID)
+	{
+	  ep->ce_fib_idx = fib_table_get_index_for_sw_if_index (fproto, ep->ce_sw_if_index);
+	  ep->ce_flags |= CNAT_EP_FLAG_IF_FIB;
+	}
+      else
+	ep->ce_fib_idx = CNAT_FIB_TABLE;
+    }
+  else
+    {
+      u32 fib_idx = fib_table_find (fproto, fib_table);
+      if (fib_idx == (u32) ~0)
+	{
+	  if (!auto_fib)
+	    return VNET_API_ERROR_NO_SUCH_FIB;
+	  fib_idx = fib_table_find_or_create_and_lock (fproto, fib_table, cnat_fib_source);
+	  cnat_auto_fib_lock_t lk = {
+	    .fib_idx = fib_idx,
+	    .fproto = fproto,
+	  };
+	  vec_add1 (*auto_locks, lk);
+	}
+      ep->ce_fib_idx = fib_idx;
+    }
+
+  return 0;
+}
+
+static void
+cnat_endpoint_encode_v2 (const cnat_endpoint_t *in, vl_api_cnat_endpoint_v2_t *out)
+{
+  fib_protocol_t fproto = ip_address_family_to_fib_proto (in->ce_ip.version);
+  u32 fib_table =
+    (in->ce_fib_idx == INDEX_INVALID) ? 0 : fib_table_get_table_id (in->ce_fib_idx, fproto);
+
+  out->fib_table = fib_table;
+  out->port = in->ce_port;
+  out->sw_if_index = in->ce_sw_if_index;
+  out->if_af = ip_address_family_encode (in->ce_ip.version);
+  if (in->ce_flags & CNAT_EP_FLAG_RESOLVED)
+    ip_address_encode2 (&in->ce_ip, &out->addr);
+  else
+    clib_memset (&out->addr, 0, sizeof (out->addr));
+}
+
+#define CNAT_API_TRANSLATION_USER_FLAGS                                                            \
+  (CNAT_TRANSLATION_ALLOC_PORT | CNAT_TRANSLATION_NO_RETURN_SESSION | CNAT_TRANSLATION_NO_CLIENT | \
+   CNAT_TRANSLATION_AUTO_FIB)
+
+static void
+vl_api_cnat_translation_update_v2_t_handler (vl_api_cnat_translation_update_v2_t *mp)
+{
+  vl_api_cnat_translation_update_v2_reply_t *rmp;
+  cnat_endpoint_t vip;
+  cnat_endpoint_tuple_t *paths = NULL, *path;
+  cnat_auto_fib_lock_t *auto_locks = NULL, *lk;
+  u32 vip_fib_table = 0;
+  u32 *src_fib_tables = NULL, *dst_fib_tables = NULL;
+  ip_protocol_t ip_proto;
+  u32 id = ~0;
+  u8 flags, api_flags;
+  bool auto_fib;
+  int rv = 0;
+  u32 pi, n_paths;
+  cnat_lb_type_t lb_type;
+  flow_hash_config_t flow_hash_config = 0;
+
+  rv = ip_proto_decode (mp->translation.ip_proto, &ip_proto);
+  if (rv)
+    goto done;
+
+  if (mp->translation.lb_type > CNAT_LB_TYPE_MAGLEV)
+    {
+      rv = VNET_API_ERROR_INVALID_VALUE;
+      goto done;
+    }
+  lb_type = (cnat_lb_type_t) mp->translation.lb_type;
+
+  api_flags = mp->translation.flags & CNAT_API_TRANSLATION_USER_FLAGS;
+  auto_fib = (api_flags & CNAT_TRANSLATION_AUTO_FIB) != 0;
+
+  rv = cnat_endpoint_parse_v2 (&mp->translation.vip, &vip, &vip_fib_table);
+  if (rv)
+    goto done;
+
+  n_paths = mp->translation.n_paths;
+  if (n_paths)
+    {
+      vec_validate (paths, n_paths - 1);
+      vec_validate (src_fib_tables, n_paths - 1);
+      vec_validate (dst_fib_tables, n_paths - 1);
+    }
+
+  for (pi = 0; pi < n_paths; pi++)
+    {
+      const vl_api_cnat_endpoint_tuple_v2_t *in_p = &mp->translation.paths[pi];
+      path = &paths[pi];
+
+      rv = cnat_endpoint_parse_v2 (&in_p->src_ep, &path->src_ep, &src_fib_tables[pi]);
+      if (rv)
+	goto done;
+      rv = cnat_endpoint_parse_v2 (&in_p->dst_ep, &path->dst_ep, &dst_fib_tables[pi]);
+      if (rv)
+	goto done;
+
+      /* Enforce AF consistency between VIP, backend dst_ep, and non-empty src_ep */
+      if (path->dst_ep.ce_ip.version != vip.ce_ip.version)
+	{
+	  rv = VNET_API_ERROR_INVALID_VALUE;
+	  goto done;
+	}
+      if (path->src_ep.ce_sw_if_index == INDEX_INVALID && ip_address_is_zero (&path->src_ep.ce_ip))
+	{
+	  /* Normalize omitted src_ep AF and mark ce_fib_idx unset (INDEX_INVALID) */
+	  path->src_ep.ce_ip.version = vip.ce_ip.version;
+	  src_fib_tables[pi] = (u32) ~0;
+	}
+      else if (path->src_ep.ce_ip.version != vip.ce_ip.version)
+	{
+	  rv = VNET_API_ERROR_INVALID_VALUE;
+	  goto done;
+	}
+      /* Fixed non-zero SNAT source port collides across concurrent flows unless return session is
+       * disabled */
+      if (path->src_ep.ce_port != 0 && !(api_flags & CNAT_TRANSLATION_NO_RETURN_SESSION))
+	{
+	  rv = VNET_API_ERROR_INVALID_VALUE;
+	  goto done;
+	}
+
+      path->ep_flags = in_p->flags & CNAT_EPT_NO_NAT;
+    }
+
+  /* Verify or auto-create (with temporary cnat_fib_source lock) all referenced non-zero FIB tables
+   */
+  rv = cnat_endpoint_resolve_fib_v2 (&vip, vip_fib_table, auto_fib, false, &auto_locks);
+  if (rv)
+    goto done;
+  for (pi = 0; pi < n_paths; pi++)
+    {
+      bool src_omitted = (paths[pi].src_ep.ce_sw_if_index == INDEX_INVALID &&
+			  ip_address_is_zero (&paths[pi].src_ep.ce_ip));
+      rv = cnat_endpoint_resolve_fib_v2 (&paths[pi].src_ep, src_fib_tables[pi], auto_fib,
+					 src_omitted, &auto_locks);
+      if (rv)
+	goto done;
+      rv = cnat_endpoint_resolve_fib_v2 (&paths[pi].dst_ep, dst_fib_tables[pi], auto_fib, false,
+					 &auto_locks);
+      if (rv)
+	goto done;
+    }
+
+  flags = api_flags;
+  if (!mp->translation.is_real_ip)
+    flags |= CNAT_TR_FLAG_EXCLUSIVE;
+
+  flow_hash_config = cnat_flow_hash_config_decode (mp->translation.flow_hash_config);
+  id = cnat_translation_update (&vip, ip_proto, paths, flags, lb_type, flow_hash_config);
+
+done:
+  vec_foreach (lk, auto_locks)
+    fib_table_unlock (lk->fib_idx, lk->fproto, cnat_fib_source);
+  vec_free (auto_locks);
+  vec_free (src_fib_tables);
+  vec_free (dst_fib_tables);
+  vec_free (paths);
+  REPLY_MACRO2_END (VL_API_CNAT_TRANSLATION_UPDATE_V2_REPLY, ({ rmp->id = id; }));
+}
+
 static void
 vl_api_cnat_translation_del_t_handler (vl_api_cnat_translation_del_t * mp)
 {
   vl_api_cnat_translation_del_reply_t *rmp;
   int rv;
 
-  rv = cnat_translation_delete (mp->id, CNAT_FIB_TABLE);
+  rv = cnat_translation_delete (mp->id, (u32) ~0);
 
   REPLY_MACRO_END (VL_API_CNAT_TRANSLATION_DEL_REPLY);
 }
@@ -263,6 +546,59 @@ vl_api_cnat_translation_dump_t_handler (vl_api_cnat_translation_dump_t * mp)
   };
 
   cnat_translation_walk (cnat_translation_send_details, &ctx);
+}
+
+static walk_rc_t
+cnat_translation_v2_send_details (u32 cti, void *args)
+{
+  vl_api_cnat_translation_v2_details_t *mp;
+  cnat_dump_walk_ctx_t *ctx = args;
+  cnat_ep_trk_t *trk;
+  index_t *trk_index;
+  vl_api_cnat_endpoint_tuple_v2_t *path;
+  cnat_translation_t *ct = cnat_translation_get (cti);
+  u32 n_paths = vec_len (ct->ct_paths_indexes);
+  size_t msg_size = sizeof (*mp) + sizeof (mp->translation.paths[0]) * n_paths;
+
+  mp = vl_msg_api_alloc_zero (msg_size);
+  mp->_vl_msg_id = VL_API_CNAT_TRANSLATION_V2_DETAILS + cnat_base_msg_id;
+  mp->context = ctx->context;
+  mp->translation.flags = ct->flags & CNAT_API_TRANSLATION_USER_FLAGS;
+  mp->translation.is_real_ip = !(ct->flags & CNAT_TR_FLAG_EXCLUSIVE);
+  mp->translation.n_paths = n_paths;
+  mp->translation.id = cti;
+  mp->translation.flow_hash_config = cnat_flow_hash_config_encode (ct->fhc);
+  cnat_endpoint_encode_v2 (&ct->ct_vip, &mp->translation.vip);
+  mp->translation.ip_proto = ip_proto_encode (ct->ct_proto);
+  mp->translation.lb_type = (vl_api_cnat_lb_type_t) ct->lb_type;
+
+  path = mp->translation.paths;
+  vec_foreach (trk_index, ct->ct_paths_indexes)
+    {
+      trk = &cnat_ep_trk_pool[*trk_index];
+      cnat_endpoint_encode_v2 (&trk->ct_ep[VLIB_TX], &path->dst_ep);
+      cnat_endpoint_encode_v2 (&trk->ct_ep[VLIB_RX], &path->src_ep);
+      path->flags = trk->ct_flags & CNAT_EPT_NO_NAT;
+      path++;
+    }
+
+  vl_api_send_msg_end (ctx->rp, mp);
+  return (WALK_CONTINUE);
+}
+
+static void
+vl_api_cnat_translation_v2_dump_t_handler (vl_api_cnat_translation_v2_dump_t *mp)
+{
+  vl_api_registration_t *rp = vl_api_client_index_to_registration (mp->client_index);
+  if (rp == 0)
+    return;
+
+  cnat_dump_walk_ctx_t ctx = {
+    .rp = rp,
+    .context = mp->context,
+  };
+
+  cnat_translation_walk (cnat_translation_v2_send_details, &ctx);
 }
 
 static walk_rc_t

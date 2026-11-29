@@ -33,6 +33,8 @@ typedef enum cnat_translation_flag_t_
   CNAT_TR_FLAG_RETURN_ONLY = (1 << 5),
   /* this is a SNAT+DNAT translation */
   CNAT_TR_FLAG_SNAT_DNAT = (1 << 6),
+  /* Auto-create missing VRF tables on cnat_translation_update_v2 */
+  CNAT_TR_FLAG_AUTO_FIB = (1 << 7),
 } __clib_packed cnat_translation_flag_t;
 
 typedef enum
@@ -129,6 +131,8 @@ typedef struct cnat_translation_t_
    * Translation flags
    */
   cnat_translation_flag_t flags;
+  u8 ct_vip_fib_locked;
+  u8 ct_in_db;
 
   /**
    * Type of load balancing
