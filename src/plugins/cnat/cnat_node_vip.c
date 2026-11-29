@@ -15,9 +15,9 @@ vlib_node_registration_t cnat_vip_ip6_node;
 static_always_inline cnat_timestamp_rewrite_t *
 cnat_vip_feature_new_flow_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_buffer_t *b,
 				  ip_address_family_t af, cnat_timestamp_t *ts, cnat_client_t *cc,
-				  const cnat_translation_t *ct)
+				  const cnat_translation_t *ct, index_t *out_trki,
+				  const u8 metrics_flags)
 {
-  vlib_combined_counter_main_t *cntm = &cnat_translation_counters;
   cnat_src_policy_main_t *cspm = &cnat_src_policy_main;
   cnat_main_t *cm = &cnat_main;
   cnat_timestamp_rewrite_t *rw = NULL;
@@ -29,6 +29,8 @@ cnat_vip_feature_new_flow_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vl
   u8 do_snat = 0;
   index_t cti = ct - cnat_translation_pool;
   int rv;
+
+  *out_trki = CNAT_EP_TRK_INVALID_INDEX;
 
   if (AF_IP4 == af)
     {
@@ -50,9 +52,6 @@ cnat_vip_feature_new_flow_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vl
 			   fib_table_get_index_for_sw_if_index (fproto, rx_sw_if_index) :
 			   fwd_fib_index;
 
-  vlib_increment_combined_counter (cntm, vm->thread_index, cti, 1,
-				   vlib_buffer_length_in_chain (vm, b));
-
   /* add the rewrite object */
   rw = &ts->cts_rewrites[CNAT_LOCATION_FIB];
   ts->ts_rw_bm |= 1 << CNAT_LOCATION_FIB;
@@ -63,6 +62,9 @@ cnat_vip_feature_new_flow_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vl
   if (PREDICT_FALSE (!trk0))
     {
       /* Load balance is empty or not resolved, drop  */
+      if (metrics_flags & CNAT_METRICS_TRANSLATION)
+	vlib_increment_simple_counter (&cnat_translation_drops_no_backends, vm->thread_index, cti,
+				       1);
       rw->cts_dpoi_next_node = CNAT_NODE_VIP_NEXT_DROP;
       return (rw);
     }
@@ -98,6 +100,9 @@ cnat_vip_feature_new_flow_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vl
 	      if (CNAT_SOURCE_ERROR_EXHAUSTED_PORTS == rv)
 		{
 		  vlib_node_increment_counter (vm, node->node_index, CNAT_ERROR_EXHAUSTED_PORTS, 1);
+		  if (metrics_flags & CNAT_METRICS_TRANSLATION)
+		    vlib_increment_simple_counter (&cnat_translation_drops_port_exhausted,
+						   vm->thread_index, cti, 1);
 		}
 	      rw->cts_dpoi_next_node = CNAT_NODE_VIP_NEXT_DROP;
 	      return (rw);
@@ -168,6 +173,9 @@ cnat_vip_feature_new_flow_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vl
       if (PREDICT_FALSE (rs_rv != 0))
 	{
 	  /* Port space exhausted: drop new flow cleanly instead of overwriting a live session */
+	  if (metrics_flags & CNAT_METRICS_TRANSLATION)
+	    vlib_increment_simple_counter (&cnat_translation_drops_port_exhausted, vm->thread_index,
+					   cti, 1);
 	  clib_atomic_sub_fetch (&ts->ts_session_refcnt, 1);
 	  ts->ts_rw_bm &= ~(1 << (CNAT_LOCATION_FIB + CNAT_IS_RETURN));
 	  rw->cts_dpoi_next_node = CNAT_NODE_VIP_NEXT_DROP;
@@ -176,6 +184,7 @@ cnat_vip_feature_new_flow_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vl
     }
 
   ts->ts_trk_index = trk0_i;
+  *out_trki = trk0_i;
   return rw;
 }
 
@@ -191,9 +200,9 @@ cnat_vip_rollback_new_ts (index_t session_index, u32 fib_index, bool is_v6)
 }
 
 /* CNat sub for NAT behind a fib entry (VIP or interposed real IP) */
-static void
-cnat_vip_node_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_buffer_t *b, u16 *next0,
-		  ip_address_family_t af, f64 now, u8 do_trace)
+static_always_inline void
+cnat_vip_node_fn_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_buffer_t *b, u16 *next0,
+			 ip_address_family_t af, f64 now, u8 do_trace, const u8 metrics_flags)
 {
   cnat_timestamp_rewrite_t *rw = NULL;
   cnat_main_t *cm = &cnat_main;
@@ -230,8 +239,15 @@ cnat_vip_node_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_buffer_t *b, 
 		cnat_find_translation (cc->parent_cci, dport, tup.iproto);
 	      if (ct)
 		{
+		  index_t trki = CNAT_EP_TRK_INVALID_INDEX;
 		  vnet_buffer2 (b)->session.state = CNAT_LOOKUP_IS_NEW;
-		  rw = cnat_vip_feature_new_flow_inline (vm, node, b, af, ts, cc, ct);
+		  rw = cnat_vip_feature_new_flow_inline (vm, node, b, af, ts, cc, ct, &trki,
+							 metrics_flags);
+		  if (PREDICT_TRUE (rw && rw->cts_dpoi_next_node != CNAT_NODE_VIP_NEXT_DROP))
+		    {
+		      cnat_session_bind_metrics (ts, ct - cnat_translation_pool, trki,
+						 vm->thread_index, metrics_flags);
+		    }
 		}
 	    }
 	}
@@ -333,16 +349,21 @@ cnat_vip_node_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_buffer_t *b, 
 		  if (ct)
 		    {
 		      bool is_v6 = (AF_IP6 == af);
+		      index_t cti = ct - cnat_translation_pool;
 		      index_t session_index =
 			cnat_timestamp_new ((u32) now, ksession->key.fib_index, is_v6);
 		      if (PREDICT_FALSE (INDEX_INVALID == session_index ||
 					 session_index >= CNAT_MAX_SESSIONS))
 			{
+			  if (metrics_flags & CNAT_METRICS_TRANSLATION)
+			    vlib_increment_simple_counter (&cnat_translation_drops_session_oom,
+							   vm->thread_index, cti, 1);
 			  b->error = node->errors[CNAT_ERROR_SESSION_ALLOCATION_FAILURE];
 			  *next0 = CNAT_NODE_VIP_NEXT_DROP;
 			}
 		      else
 			{
+			  index_t trki = CNAT_EP_TRK_INVALID_INDEX;
 			  ksession->value.cs_session_index = session_index;
 			  ksession->value.cs_flags = 0;
 			  b->flow_id = session_index;
@@ -352,7 +373,8 @@ cnat_vip_node_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_buffer_t *b, 
 			  ts->cts_rewrites[CNAT_LOCATION_FIB].rw_fib_index =
 			    ksession->key.fib_index;
 
-			  rw = cnat_vip_feature_new_flow_inline (vm, node, b, af, ts, cc, ct);
+			  rw = cnat_vip_feature_new_flow_inline (vm, node, b, af, ts, cc, ct, &trki,
+								 metrics_flags);
 			  if (PREDICT_FALSE (rw &&
 					     rw->cts_dpoi_next_node == CNAT_NODE_VIP_NEXT_DROP))
 			    {
@@ -371,6 +393,8 @@ cnat_vip_node_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_buffer_t *b, 
 				cnat_bihash_add_del (&cnat_session_db, &bkey, 2 /* no overwrite */);
 			      if (PREDICT_TRUE (0 == add_rv))
 				{
+				  cnat_session_bind_metrics (ts, cti, trki, vm->thread_index,
+							     metrics_flags);
 				  cnat_log_session_create (ksession);
 				}
 			      else
@@ -398,6 +422,10 @@ cnat_vip_node_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_buffer_t *b, 
 				    }
 				  else
 				    {
+				      if (metrics_flags & CNAT_METRICS_TRANSLATION)
+					vlib_increment_simple_counter (
+					  &cnat_translation_drops_session_oom, vm->thread_index,
+					  cti, 1);
 				      b->flow_id = 0;
 				      vnet_buffer2 (b)->session.state = CNAT_LOOKUP_IS_ERR;
 				      ts = NULL;
@@ -419,6 +447,12 @@ cnat_vip_node_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_buffer_t *b, 
     cnat_translation (b, af, rw, &ts->lifetime, cm->tcp_max_age, 0 /* iph_offset */);
   cnat_set_rw_next_node (b, rw, next0, 1 /* allow_tx_fib */);
 
+  if (metrics_flags && PREDICT_TRUE (rw != NULL && *next0 != CNAT_NODE_VIP_NEXT_DROP))
+    {
+      bool is_ret = (vnet_buffer2 (b)->session.state == CNAT_LOOKUP_IS_RETURN);
+      cnat_account_vip_pkt (vm, ts, vlib_buffer_length_in_chain (vm, b), is_ret, metrics_flags);
+    }
+
   if (PREDICT_FALSE (do_trace))
     cnat_add_trace (vm, node, b, ts, rw);
 
@@ -426,30 +460,66 @@ cnat_vip_node_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_buffer_t *b, 
     vnet_buffer2 (b)->session.state = CNAT_LOOKUP_IS_DONE;
 }
 
+#define DEFINE_CNAT_VIP_SUB(suffix, mflags)                                                        \
+  static void cnat_vip_node_fn_##suffix (vlib_main_t *vm, vlib_node_runtime_t *node,               \
+					 vlib_buffer_t *b, u16 *next0, ip_address_family_t af,     \
+					 f64 now, u8 do_trace)                                     \
+  {                                                                                                \
+    cnat_vip_node_fn_inline (vm, node, b, next0, af, now, do_trace, (mflags));                     \
+  }
+
+DEFINE_CNAT_VIP_SUB (m0, CNAT_METRICS_NONE)
+DEFINE_CNAT_VIP_SUB (m1, CNAT_METRICS_TRANSLATION)
+DEFINE_CNAT_VIP_SUB (m2, CNAT_METRICS_BACKEND)
+DEFINE_CNAT_VIP_SUB (m3, CNAT_METRICS_ALL)
+
+static_always_inline uword
+cnat_vip_dispatch_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame,
+			  const ip_address_family_t af)
+{
+  const u8 mflags = cnat_main.metrics_flags & CNAT_METRICS_ALL;
+  if (PREDICT_FALSE ((node->flags & VLIB_NODE_FLAG_TRACE)))
+    {
+      cnat_node_sub_t sub = (mflags == CNAT_METRICS_ALL)	 ? cnat_vip_node_fn_m3 :
+			    (mflags == CNAT_METRICS_TRANSLATION) ? cnat_vip_node_fn_m1 :
+			    (mflags == CNAT_METRICS_BACKEND)	 ? cnat_vip_node_fn_m2 :
+								   cnat_vip_node_fn_m0;
+      return cnat_lookup_inline (vm, node, frame, af, 1 /* do_trace */, sub, 0 /* is_feature */,
+				 false /* alloc_if_not_found */, 1 /* use_rx_if_fib */);
+    }
+  switch (mflags)
+    {
+    case CNAT_METRICS_NONE:
+      return cnat_lookup_inline (vm, node, frame, af, 0 /* do_trace */, cnat_vip_node_fn_m0,
+				 0 /* is_feature */, false /* alloc_if_not_found */,
+				 1 /* use_rx_if_fib */);
+    case CNAT_METRICS_TRANSLATION:
+      return cnat_lookup_inline (vm, node, frame, af, 0 /* do_trace */, cnat_vip_node_fn_m1,
+				 0 /* is_feature */, false /* alloc_if_not_found */,
+				 1 /* use_rx_if_fib */);
+    case CNAT_METRICS_BACKEND:
+      return cnat_lookup_inline (vm, node, frame, af, 0 /* do_trace */, cnat_vip_node_fn_m2,
+				 0 /* is_feature */, false /* alloc_if_not_found */,
+				 1 /* use_rx_if_fib */);
+    default:
+      return cnat_lookup_inline (vm, node, frame, af, 0 /* do_trace */, cnat_vip_node_fn_m3,
+				 0 /* is_feature */, false /* alloc_if_not_found */,
+				 1 /* use_rx_if_fib */);
+    }
+}
+
 VLIB_NODE_FN (cnat_vip_ip4_node) (vlib_main_t * vm,
 				  vlib_node_runtime_t * node,
 				  vlib_frame_t * frame)
 {
-  if (PREDICT_FALSE ((node->flags & VLIB_NODE_FLAG_TRACE)))
-    return cnat_lookup_inline (vm, node, frame, AF_IP4, 1 /* do_trace */, cnat_vip_node_fn,
-			       0 /* is_feature */, false /* alloc_if_not_found */,
-			       1 /* use_rx_if_fib */);
-  return cnat_lookup_inline (vm, node, frame, AF_IP4, 0 /* do_trace */, cnat_vip_node_fn,
-			     0 /* is_feature */, false /* alloc_if_not_found */,
-			     1 /* use_rx_if_fib */);
+  return cnat_vip_dispatch_inline (vm, node, frame, AF_IP4);
 }
 
 VLIB_NODE_FN (cnat_vip_ip6_node) (vlib_main_t * vm,
 				  vlib_node_runtime_t * node,
 				  vlib_frame_t * frame)
 {
-  if (PREDICT_FALSE ((node->flags & VLIB_NODE_FLAG_TRACE)))
-    return cnat_lookup_inline (vm, node, frame, AF_IP6, 1 /* do_trace */, cnat_vip_node_fn,
-			       0 /* is_feature */, false /* alloc_if_not_found */,
-			       1 /* use_rx_if_fib */);
-  return cnat_lookup_inline (vm, node, frame, AF_IP6, 0 /* do_trace */, cnat_vip_node_fn,
-			     0 /* is_feature */, false /* alloc_if_not_found */,
-			     1 /* use_rx_if_fib */);
+  return cnat_vip_dispatch_inline (vm, node, frame, AF_IP6);
 }
 
 VLIB_REGISTER_NODE (cnat_vip_ip4_node) =
@@ -484,23 +554,31 @@ VLIB_REGISTER_NODE (cnat_vip_ip6_node) =
   },
 };
 
-static void
-cnat_return_node_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_buffer_t *b, u16 *next0,
-		     ip_address_family_t af, f64 now, u8 do_trace)
+static_always_inline void
+cnat_return_node_fn_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_buffer_t *b,
+			    u16 *next0, ip_address_family_t af, f64 now, u8 do_trace,
+			    const u8 metrics_flags)
 {
   cnat_timestamp_rewrite_t *rw = 0;
   cnat_main_t *cm = &cnat_main;
-  cnat_timestamp_t *ts;
+  cnat_timestamp_t *ts = 0;
+  cnat_client_t *cc;
 
-  if (PREDICT_FALSE (vnet_buffer2 (b)->session.state != CNAT_LOOKUP_IS_RETURN))
+  if (CNAT_LOOKUP_IS_RETURN != vnet_buffer2 (b)->session.state)
     {
+      ASSERT (0 == b->flow_id);
+      ASSERT (CNAT_LOOKUP_IS_ERR == vnet_buffer2 (b)->session.state);
+      /* not a return session: expire & drop */
       b->error = node->errors[CNAT_ERROR_UNKNOWN_SESSION];
       *next0 = CNAT_NODE_VIP_NEXT_DROP;
-      ts = NULL;
       goto trace;
     }
 
-  ts = cnat_timestamp_get (b->flow_id);
+  cc = cnat_client_get (vnet_buffer (b)->ip.adj_index[VLIB_TX]);
+  vnet_buffer (b)->ip.adj_index[VLIB_TX] = cc->cc_parent.dpoi_index;
+  *next0 = cc->cc_parent.dpoi_next_node;
+
+  ts = cnat_timestamp_update (b->flow_id, now);
   rw = (ts->ts_rw_bm & (1 << (CNAT_IS_RETURN + CNAT_LOCATION_FIB))) ?
 	 &ts->cts_rewrites[CNAT_IS_RETURN + CNAT_LOCATION_FIB] :
 	 NULL;
@@ -508,33 +586,75 @@ cnat_return_node_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_buffer_t *
   cnat_translation (b, af, rw, &ts->lifetime, cm->tcp_max_age, 0 /* iph_offset */);
   cnat_set_rw_next_node (b, rw, next0, 1 /* allow_tx_fib */);
 
+  if (metrics_flags && PREDICT_TRUE (rw != NULL && *next0 != CNAT_NODE_VIP_NEXT_DROP))
+    {
+      cnat_account_vip_pkt (vm, ts, vlib_buffer_length_in_chain (vm, b), true /* is_return */,
+			    metrics_flags);
+    }
+
 trace:
   if (PREDICT_FALSE (do_trace))
     cnat_add_trace (vm, node, b, ts, rw);
 }
 
+#define DEFINE_CNAT_RETURN_SUB(suffix, mflags)                                                     \
+  static void cnat_return_node_fn_##suffix (vlib_main_t *vm, vlib_node_runtime_t *node,            \
+					    vlib_buffer_t *b, u16 *next0, ip_address_family_t af,  \
+					    f64 now, u8 do_trace)                                  \
+  {                                                                                                \
+    cnat_return_node_fn_inline (vm, node, b, next0, af, now, do_trace, (mflags));                  \
+  }
+
+DEFINE_CNAT_RETURN_SUB (m0, CNAT_METRICS_NONE)
+DEFINE_CNAT_RETURN_SUB (m1, CNAT_METRICS_TRANSLATION)
+DEFINE_CNAT_RETURN_SUB (m2, CNAT_METRICS_BACKEND)
+DEFINE_CNAT_RETURN_SUB (m3, CNAT_METRICS_ALL)
+
+static_always_inline uword
+cnat_return_dispatch_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame,
+			     const ip_address_family_t af)
+{
+  const u8 mflags = cnat_main.metrics_flags & CNAT_METRICS_ALL;
+  if (PREDICT_FALSE ((node->flags & VLIB_NODE_FLAG_TRACE)))
+    {
+      cnat_node_sub_t sub = (mflags == CNAT_METRICS_ALL)	 ? cnat_return_node_fn_m3 :
+			    (mflags == CNAT_METRICS_TRANSLATION) ? cnat_return_node_fn_m1 :
+			    (mflags == CNAT_METRICS_BACKEND)	 ? cnat_return_node_fn_m2 :
+								   cnat_return_node_fn_m0;
+      return cnat_lookup_inline (vm, node, frame, af, 1 /* do_trace */, sub, 0 /* is_feature */,
+				 false /* alloc_if_not_found */, 0 /* use_rx_if_fib */);
+    }
+  switch (mflags)
+    {
+    case CNAT_METRICS_NONE:
+      return cnat_lookup_inline (vm, node, frame, af, 0 /* do_trace */, cnat_return_node_fn_m0,
+				 0 /* is_feature */, false /* alloc_if_not_found */,
+				 0 /* use_rx_if_fib */);
+    case CNAT_METRICS_TRANSLATION:
+      return cnat_lookup_inline (vm, node, frame, af, 0 /* do_trace */, cnat_return_node_fn_m1,
+				 0 /* is_feature */, false /* alloc_if_not_found */,
+				 0 /* use_rx_if_fib */);
+    case CNAT_METRICS_BACKEND:
+      return cnat_lookup_inline (vm, node, frame, af, 0 /* do_trace */, cnat_return_node_fn_m2,
+				 0 /* is_feature */, false /* alloc_if_not_found */,
+				 0 /* use_rx_if_fib */);
+    default:
+      return cnat_lookup_inline (vm, node, frame, af, 0 /* do_trace */, cnat_return_node_fn_m3,
+				 0 /* is_feature */, false /* alloc_if_not_found */,
+				 0 /* use_rx_if_fib */);
+    }
+}
+
 VLIB_NODE_FN (cnat_return_ip4_node)
 (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame)
 {
-  if (PREDICT_FALSE ((node->flags & VLIB_NODE_FLAG_TRACE)))
-    return cnat_lookup_inline (vm, node, frame, AF_IP4, 1 /* do_trace */, cnat_return_node_fn,
-			       0 /* is_feature */, false /* alloc_if_not_found */,
-			       0 /* use_rx_if_fib */);
-  return cnat_lookup_inline (vm, node, frame, AF_IP4, 0 /* do_trace */, cnat_return_node_fn,
-			     0 /* is_feature */, false /* alloc_if_not_found */,
-			     0 /* use_rx_if_fib */);
+  return cnat_return_dispatch_inline (vm, node, frame, AF_IP4);
 }
 
 VLIB_NODE_FN (cnat_return_ip6_node)
 (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame)
 {
-  if (PREDICT_FALSE ((node->flags & VLIB_NODE_FLAG_TRACE)))
-    return cnat_lookup_inline (vm, node, frame, AF_IP6, 1 /* do_trace */, cnat_return_node_fn,
-			       0 /* is_feature */, false /* alloc_if_not_found */,
-			       0 /* use_rx_if_fib */);
-  return cnat_lookup_inline (vm, node, frame, AF_IP6, 0 /* do_trace */, cnat_return_node_fn,
-			     0 /* is_feature */, false /* alloc_if_not_found */,
-			     0 /* use_rx_if_fib */);
+  return cnat_return_dispatch_inline (vm, node, frame, AF_IP6);
 }
 
 VLIB_REGISTER_NODE (cnat_return_ip4_node) =
