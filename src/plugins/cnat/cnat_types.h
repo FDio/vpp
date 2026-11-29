@@ -26,6 +26,7 @@
 /* lifetime of TCP conn NAT sessions after RST/FIN (seconds) */
 #define CNAT_DEFAULT_TCP_RST_TIMEOUT 5
 #define CNAT_DEFAULT_SCANNER_TIMEOUT (1.0)
+#define CNAT_DEFAULT_SCANNER_MAX_TIME (10e-5)
 /* max number of port retries when in use during reverse session creation */
 #define CNAT_DEFAULT_SESSION_MAX_PORT_RETRIES 100
 
@@ -260,9 +261,9 @@ typedef void (*cnat_slow_path_fn_t) (vlib_main_t *vm, vlib_buffer_t *b, ip_addre
 
 typedef struct cnat_timestamp_mpool_t_
 {
-  /* ts creation lock */
-  clib_rwlock_t ts_lock;
-  /* vector of timestamps fixed size pools */
+  /* ts allocation/deallocation spinlock (hot-path get is lock-free) */
+  clib_spinlock_t ts_lock;
+  /* preallocated vector of timestamps fixed size pools */
   cnat_timestamp_t **ts_pools;
   /* Bitmap of pools with free space */
   clib_bitmap_t *ts_free;
@@ -320,6 +321,9 @@ typedef struct cnat_main_
 
   /* delay in seconds between two scans of session/clients tables */
   f64 scanner_timeout;
+
+  /* max time spent scanning session buckets per scanner wakeup */
+  f64 scanner_max_time;
 
   /* Index of the scanner process node */
   uword scanner_node_index;
