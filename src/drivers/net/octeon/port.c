@@ -642,6 +642,8 @@ oct_port_deinit (vlib_main_t *vm, vnet_dev_port_t *port)
       cp->tm_initialized = 0;
     }
 
+  vec_free (cp->xstats);
+
   oct_port_cq_irqs_unregister (port);
 
   /* Unregister queue irqs */

@@ -35,7 +35,79 @@ typedef enum
   OCT_PORT_CTR_RX_DROP_BCAST,
   OCT_PORT_CTR_RX_DROP_L3_MCAST,
   OCT_PORT_CTR_RX_DROP_L3_BCAST,
+  OCT_PORT_CTR_XSTAT,
 } oct_port_counter_id_t;
+
+#define foreach_oct_rpm_counter                                                                    \
+  _ (RX, BYTES, "MAC total", "rx_etherStatsOctets")                                                \
+  _ (RX, BYTES, "MAC OK", "rx_OctetsReceivedOK")                                                   \
+  _ (RX, PACKETS, "MAC total", "rx_etherStatsPkts")                                                \
+  _ (RX, PACKETS, "MAC OK", "rx_aFramesReceivedOK")                                                \
+  _ (RX, PACKETS, "MAC unicast", "rx_ifInUcastPkts")                                               \
+  _ (RX, PACKETS, "MAC multicast", "rx_ifInMulticastPkts")                                         \
+  _ (RX, PACKETS, "MAC broadcast", "rx_ifInBroadcastPkts")                                         \
+  _ (RX, PACKETS, "MAC VLAN", "rx_VLANReceivedOK")                                                 \
+  _ (RX, PACKETS, "MAC errors", "rx_ifInErrors")                                                   \
+  _ (RX, PACKETS, "MAC drop events", "rx_etherStatsDropEvents")                                    \
+  _ (RX, PACKETS, "CRC errors", "rx_aFrameCheckSequenceErrors")                                    \
+  _ (RX, PACKETS, "alignment errors", "rx_aAlignmentErrors")                                       \
+  _ (RX, PACKETS, "length errors", "rx_aInRangeLengthErrors")                                      \
+  _ (RX, PACKETS, "too long errors", "rx_aFrameTooLongErrors")                                     \
+  _ (RX, PACKETS, "undersize errors", "rx_etherStatsUndersizePkts")                                \
+  _ (RX, PACKETS, "oversize errors", "rx_etherStatsOversizePkts")                                  \
+  _ (RX, PACKETS, "fragment errors", "rx_etherStatsFragments")                                     \
+  _ (RX, PACKETS, "jabber errors", "rx_etherStatsJabbers")                                         \
+  _ (RX, PACKETS, "pause", "rx_aPAUSEMACCtrlFramesReceived")                                       \
+  _ (RX, PACKETS, "MAC control", "rx_aMACControlFramesReceived")                                   \
+  _ (RX, PACKETS, "64 byte", "rx_etherStatsPkts64Octets")                                          \
+  _ (RX, PACKETS, "65-127 byte", "rx_etherStatsPkts65to127Octets")                                 \
+  _ (RX, PACKETS, "128-255 byte", "rx_etherStatsPkts128to255Octets")                               \
+  _ (RX, PACKETS, "256-511 byte", "rx_etherStatsPkts256to511Octets")                               \
+  _ (RX, PACKETS, "512-1023 byte", "rx_etherStatsPkts512to1023Octets")                             \
+  _ (RX, PACKETS, "1024-1518 byte", "rx_etherStatsPkts1024to1518Octets")                           \
+  _ (RX, PACKETS, "1519-max byte", "rx_etherStatsPkts1519toMaxOctets")                             \
+  _ (TX, BYTES, "MAC total", "tx_etherStatsOctets")                                                \
+  _ (TX, BYTES, "MAC OK", "tx_OctetsTransmittedOK")                                                \
+  _ (TX, PACKETS, "MAC total", "tx_etherStatsPkts")                                                \
+  _ (TX, PACKETS, "MAC OK", "tx_aFramesTransmittedOK")                                             \
+  _ (TX, PACKETS, "MAC unicast", "tx_ifOutUcastPkts")                                              \
+  _ (TX, PACKETS, "MAC multicast", "tx_ifOutMulticastPkts")                                        \
+  _ (TX, PACKETS, "MAC broadcast", "tx_ifOutBroadcastPkts")                                        \
+  _ (TX, PACKETS, "MAC VLAN", "tx_VLANTransmittedOK")                                              \
+  _ (TX, PACKETS, "MAC errors", "tx_ifOutErrors")                                                  \
+  _ (TX, PACKETS, "pause", "tx_aPAUSEMACCtrlFramesTransmitted")                                    \
+  _ (TX, PACKETS, "MAC control", "tx_aMACControlFramesTransmitted")                                \
+  _ (TX, PACKETS, "64 byte", "tx_etherStatsPkts64Octets")                                          \
+  _ (TX, PACKETS, "65-127 byte", "tx_etherStatsPkts65to127Octets")                                 \
+  _ (TX, PACKETS, "128-255 byte", "tx_etherStatsPkts128to255Octets")                               \
+  _ (TX, PACKETS, "256-511 byte", "tx_etherStatsPkts256to511Octets")                               \
+  _ (TX, PACKETS, "512-1023 byte", "tx_etherStatsPkts512to1023Octets")                             \
+  _ (TX, PACKETS, "1024-1518 byte", "tx_etherStatsPkts1024to1518Octets")                           \
+  _ (TX, PACKETS, "1519-max byte", "tx_etherStatsPkts1519toMaxOctets")
+
+#define foreach_oct_rpm_cbfc_class                                                                 \
+  _ (0)                                                                                            \
+  _ (1) _ (2) _ (3) _ (4) _ (5) _ (6) _ (7) _ (8) _ (9) _ (10) _ (11) _ (12) _ (13) _ (14) _ (15)
+
+static const struct
+{
+  vnet_dev_counter_t counter;
+  char *xstat_name;
+} oct_rpm_counters[] = {
+#define _(d, u, n, x) { VNET_DEV_CTR_VENDOR (0, d, u, n), "rpm_" x },
+  foreach_oct_rpm_counter
+#undef _
+#define _(c)                                                                                       \
+  { VNET_DEV_CTR_VENDOR (0, RX, PACKETS, "class " #c " pause"),                                    \
+    "rpm_rx_CBFC_pause_frames_class_" #c },
+    foreach_oct_rpm_cbfc_class
+#undef _
+#define _(c)                                                                                       \
+  { VNET_DEV_CTR_VENDOR (0, TX, PACKETS, "class " #c " pause"),                                    \
+    "rpm_tx_CBFC_pause_frames_class_" #c },
+      foreach_oct_rpm_cbfc_class
+#undef _
+};
 
 vnet_dev_counter_t oct_port_counters[] = {
   VNET_DEV_CTR_RX_BYTES (OCT_PORT_CTR_RX_BYTES),
@@ -115,8 +187,37 @@ oct_roc_err (vnet_dev_t *dev, int rv, char *fmt, ...)
 void
 oct_port_add_counters (vlib_main_t *vm, vnet_dev_port_t *port)
 {
-  vnet_dev_port_add_counters (vm, port, oct_port_counters,
-			      ARRAY_LEN (oct_port_counters));
+  oct_device_t *cd = vnet_dev_get_data (port->dev);
+  oct_port_t *cp = vnet_dev_get_port_data (port);
+  vnet_dev_counter_t *counters = 0, *c;
+  struct roc_nix_xstat_name *names = 0;
+  int n_xstats;
+
+  vec_add (counters, oct_port_counters, ARRAY_LEN (oct_port_counters));
+  vec_reset_length (cp->xstats);
+
+  if ((n_xstats = roc_nix_xstats_names_get (cd->nix, 0, 0)) > 0)
+    {
+      vec_validate (names, n_xstats - 1);
+      roc_nix_xstats_names_get (cd->nix, names, n_xstats);
+
+      for (u32 i = 0; i < ARRAY_LEN (oct_rpm_counters); i++)
+	for (int j = 0; j < n_xstats; j++)
+	  if (strcmp (names[j].name, oct_rpm_counters[i].xstat_name) == 0)
+	    {
+	      vec_add2 (counters, c, 1);
+	      *c = oct_rpm_counters[i].counter;
+	      c->user_data = OCT_PORT_CTR_XSTAT + j;
+	      break;
+	    }
+
+      if (vec_len (counters) > ARRAY_LEN (oct_port_counters))
+	vec_validate (cp->xstats, n_xstats - 1);
+      vec_free (names);
+    }
+
+  vnet_dev_port_add_counters (vm, port, counters, vec_len (counters));
+  vec_free (counters);
 
   foreach_vnet_dev_port_rx_queue (rxq, port)
     {
@@ -136,12 +237,20 @@ oct_port_get_stats (vlib_main_t *vm, vnet_dev_port_t *port)
 {
   vnet_dev_t *dev = port->dev;
   oct_device_t *cd = vnet_dev_get_data (dev);
+  oct_port_t *cp = vnet_dev_get_port_data (port);
   struct roc_nix *nix = cd->nix;
   int rrv;
   struct roc_nix_stats stats;
 
   if ((rrv = roc_nix_stats_get (nix, &stats)))
     return oct_roc_err (dev, rrv, "roc_nix_stats_get() failed");
+
+  if (vec_len (cp->xstats))
+    {
+      rrv = roc_nix_xstats_get (nix, cp->xstats, vec_len (cp->xstats));
+      if (rrv != vec_len (cp->xstats))
+	return oct_roc_err (dev, rrv, "roc_nix_xstats_get() failed");
+    }
 
   foreach_vnet_dev_counter (c, port->counter_main)
     {
@@ -207,7 +316,9 @@ oct_port_get_stats (vlib_main_t *vm, vnet_dev_port_t *port)
 	  vnet_dev_counter_value_update (vm, c, stats.rx_drop_l3_bcast);
 	  break;
 	default:
-	  ASSERT (0);
+	  ASSERT (c->user_data >= OCT_PORT_CTR_XSTAT);
+	  vnet_dev_counter_value_update (vm, c,
+					 cp->xstats[c->user_data - OCT_PORT_CTR_XSTAT].value);
 	}
     }
 

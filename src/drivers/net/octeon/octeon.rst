@@ -208,7 +208,10 @@ Counters
 ========
 
 ``show device counters`` shows the port, RX queue and TX queue statistics read
-from the hardware. The nodes have these error counters (``show errors``):
+from the hardware. On a PF the port counters include the MAC (RPM) statistics:
+totals, errors (CRC, length, too short, too long, fragments, jabbers), pause
+and per class PFC frames, and the frame size histogram. The nodes have these
+error counters (``show errors``):
 
 .. list-table::
    :header-rows: 1
