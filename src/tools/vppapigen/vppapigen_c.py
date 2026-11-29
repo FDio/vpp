@@ -194,222 +194,6 @@ def typedefs(filename):
     return output
 
 
-FORMAT_STRINGS = {
-    "u8": "%u",
-    "bool": "%u",
-    "i8": "%d",
-    "u16": "%u",
-    "i16": "%d",
-    "u32": "%u",
-    "i32": "%ld",
-    "u64": "%llu",
-    "i64": "%lld",
-    "f64": "%.2f",
-}
-
-
-class Printfun:
-    """Functions for pretty printing VPP API messages"""
-
-    _dispatch = {}
-    noprint_fields = {"_vl_msg_id": None, "client_index": None, "context": None}
-
-    def __init__(self, stream):
-        self.stream = stream
-
-    @staticmethod
-    def print_string(o, stream):
-        """Pretty print a vl_api_string_t"""
-        write = stream.write
-        if o.modern_vla:
-            write("    if (vl_api_string_len(&a->{f}) > 0) {{\n".format(f=o.fieldname))
-            write(
-                '        s = format(s, "\\n%U{f}: %U", '
-                "format_white_space, indent, "
-                "vl_api_format_string, (&a->{f}));\n".format(f=o.fieldname)
-            )
-            write("    } else {\n")
-            write(
-                '        s = format(s, "\\n%U{f}:", '
-                "format_white_space, indent);\n".format(f=o.fieldname)
-            )
-            write("    }\n")
-        else:
-            write(
-                '    s = format(s, "\\n%U{f}: %s", '
-                "format_white_space, indent, a->{f});\n".format(f=o.fieldname)
-            )
-
-    def print_field(self, o, stream):
-        """Pretty print API field"""
-        write = stream.write
-        if o.fieldname in self.noprint_fields:
-            return
-        if o.fieldtype in FORMAT_STRINGS:
-            f = FORMAT_STRINGS[o.fieldtype]
-            write(
-                '    s = format(s, "\\n%U{n}: {f}", '
-                "format_white_space, indent, a->{n});\n".format(n=o.fieldname, f=f)
-            )
-        else:
-            write(
-                '    s = format(s, "\\n%U{n}: %U", '
-                "format_white_space, indent, "
-                "format_{t}, &a->{n}, indent);\n".format(n=o.fieldname, t=o.fieldtype)
-            )
-
-    _dispatch["Field"] = print_field
-
-    def print_array(self, o, stream):
-        """Pretty print API array"""
-        write = stream.write
-
-        forloop = """\
-    for (i = 0; i < {lfield}; i++) {{
-        s = format(s, "\\n%U{n}: %U",
-                   format_white_space, indent, format_{t}, &a->{n}[i], indent);
-    }}
-"""
-
-        forloop_format = """\
-    for (i = 0; i < {lfield}; i++) {{
-        s = format(s, "\\n%U{n}: {t}",
-                   format_white_space, indent, a->{n}[i]);
-    }}
-"""
-
-        if o.fieldtype == "string":
-            self.print_string(o, stream)
-            return
-
-        if o.fieldtype == "u8":
-            if o.lengthfield:
-                write(
-                    '    s = format(s, "\\n%U{n}: %U", format_white_space, '
-                    "indent, format_hex_bytes, a->{n}, a->{lfield});\n".format(
-                        n=o.fieldname, lfield=o.lengthfield
-                    )
-                )
-            else:
-                write(
-                    '    s = format(s, "\\n%U{n}: %U", format_white_space, '
-                    "indent, format_hex_bytes, a, {lfield});\n".format(
-                        n=o.fieldname, lfield=o.length
-                    )
-                )
-            return
-
-        lfield = "a->" + o.lengthfield if o.lengthfield else o.length
-        if o.fieldtype in FORMAT_STRINGS:
-            write(
-                forloop_format.format(
-                    lfield=lfield, t=FORMAT_STRINGS[o.fieldtype], n=o.fieldname
-                )
-            )
-        else:
-            write(forloop.format(lfield=lfield, t=o.fieldtype, n=o.fieldname))
-
-    _dispatch["Array"] = print_array
-
-    @staticmethod
-    def print_alias(k, v, stream):
-        """Pretty print type alias"""
-        write = stream.write
-        if "length" in v.alias and v.alias["length"] and v.alias["type"] == "u8":
-            write(
-                '    return format(s, "%U", format_hex_bytes, a, {});\n'.format(
-                    v.alias["length"]
-                )
-            )
-        elif v.alias["type"] in FORMAT_STRINGS:
-            write(
-                '    return format(s, "{}", *a);\n'.format(
-                    FORMAT_STRINGS[v.alias["type"]]
-                )
-            )
-        else:
-            write('    return format(s, "{} (print not implemented)");\n'.format(k))
-
-    @staticmethod
-    def print_enum(o, stream):
-        """Pretty print API enum"""
-        write = stream.write
-        write("    switch(*a) {\n")
-        for b in o:
-            write("    case %s:\n" % b[1])
-            write('        return format(s, "{}");\n'.format(b[0]))
-        write("    }\n")
-
-    _dispatch["Enum"] = print_enum
-    _dispatch["EnumFlag"] = print_enum
-
-    def print_obj(self, o, stream):
-        """Entry point"""
-        write = stream.write
-
-        if o.type in self._dispatch:
-            self._dispatch[o.type](self, o, stream)
-        else:
-            write(
-                '    s = format(s, "\\n{} {} {} (print not implemented");\n'.format(
-                    o.type, o.fieldtype, o.fieldname
-                )
-            )
-
-
-def printfun_types(objs, stream, modulename):
-    """Pretty print API types"""
-    write = stream.write
-    pp = Printfun(stream)
-
-    h = """\
-/****** Print functions *****/
-#ifdef vl_printfun
-#ifndef included_{module}_printfun_types
-#define included_{module}_printfun_types
-
-"""
-    h = h.format(module=modulename)
-    write(h)
-
-    signature = """\
-static inline u8 *format_vl_api_{name}_t (u8 *s, va_list * args)
-{{
-    vl_api_{name}_t *a = va_arg (*args, vl_api_{name}_t *);
-    u32 indent __attribute__((unused)) = va_arg (*args, u32);
-    int i __attribute__((unused));
-    indent += 2;
-"""
-
-    for t in objs:
-        if t.__class__.__name__ == "Enum" or t.__class__.__name__ == "EnumFlag":
-            write(signature.format(name=t.name))
-            pp.print_enum(t.block, stream)
-            write("    return s;\n")
-            write("}\n\n")
-            continue
-
-        if t.manual_print:
-            write("/***** manual: vl_api_%s_t_format *****/\n\n" % t.name)
-            continue
-
-        if t.__class__.__name__ == "Using":
-            write(signature.format(name=t.name))
-            pp.print_alias(t.name, t, stream)
-            write("}\n\n")
-            continue
-
-        write(signature.format(name=t.name))
-        for o in t.block:
-            pp.print_obj(o, stream)
-
-        write("    return s;\n")
-        write("}\n\n")
-
-    write("\n#endif")
-    write("\n#endif /* vl_printfun_types */\n")
-
-
 def generate_imports(imports):
     """Add #include matching the API import statements"""
     output = "/* Imported API files */\n"
@@ -587,15 +371,6 @@ def generate_c_boilerplate(s, services, defines, counters, file_crc, module, str
     write = stream.write
     define_hash = {d.name: d for d in defines}
 
-    hdr = """\
-/* instantiate all the print functions we know about */
-#define vl_printfun
-#include "{module}.api.h"
-#undef vl_printfun
-
-"""
-
-    write(hdr.format(module=module))
     if len(defines) > 0:
         write(
             "extern const vl_api_desc_file_t {}_api_desc "
@@ -697,11 +472,6 @@ def generate_c_test_boilerplate(services, defines, file_crc, module, plugin, str
     define_hash = {d.name: d for d in defines}
 
     hdr = """\
-/* instantiate all the print functions we know about */
-#define vl_printfun
-#include "{module}.api.h"
-#undef vl_printfun
-
 /* the API descriptors of the file */
 #include <vlibapi/api_desc.h>
 #include "{module}.api_desc.c"
@@ -1388,8 +1158,6 @@ def generate_desc(s, module, stream):
 #
 def run(output_dir, apifilename, s):
     """Main plugin entry point."""
-    stream = StringIO()
-
     if not output_dir:
         sys.stderr.write("Missing --outputdir argument")
         return None
@@ -1458,9 +1226,6 @@ def run(output_dir, apifilename, s):
     output += msg_names(s)
     output += msg_name_crc_list(s, filename)
     output += typedefs(modulename)
-    printfun_types(s["types"], stream, modulename)
-    output += stream.getvalue()
-    stream.close()
     output += version_tuple(s, basename)
     output += BOTTOM_BOILERPLATE.format(input_filename=basename, file_crc=s["file_crc"])
 
