@@ -288,57 +288,78 @@ Unless you’ve made other arrangements (want_pthread = 0), *messages are receiv
 separate rx pthread*. Synchronization with the client application main
 thread is the responsibility of the application!
 
-Set up message handlers about as follows:
+The message ids of an ``.api`` file are relative to the first one, which VPP
+assigns to the file when it starts. A client asks for it with the name and
+the CRC of the file, and then sets up a handler for every message which it
+receives:
 
 .. code:: c
 
-       #define vl_typedefs     /* define message structures */
-       #include <vpp/api/vpe_all_api_h.h>
-       #undef vl_typedefs
+       #include <vlibapi/api.h>
+       #include <vlibmemory/api.h>
 
-       /* declare message handlers for each api */
+       /* the message ids and types of interface.api */
+       #include <vnet/interface.api_enum.h>
+       #include <vnet/interface.api_types.h>
 
-       #define vl_endianfun        /* define message structures */
-       #include <vpp/api/vpe_all_api_h.h>
-       #undef vl_endianfun
+       /* the CRC of interface.api */
+       #define vl_api_version(n, v) static u32 interface_api_version = v;
+       #include <vnet/interface.api.h>
+       #undef vl_api_version
 
-       /* instantiate all the print functions we know about */
-       #define vl_printfun
-       #include <vpp/api/vpe_all_api_h.h>
-       #undef vl_printfun
+       /* the API descriptors of interface.api, compiled into the client */
+       #include <vlibapi/api_desc.h>
+       #include <vnet/interface.api_desc.c>
 
-       /* Define a list of all message that the client handles */
-       #define foreach_vpe_api_reply_msg                            \
-          _(SW_INTERFACE_SET_FLAGS_REPLY, sw_interface_set_flags_reply)
+       /* the first message id of interface.api */
+       static u16 interface_msg_id_base;
 
-          static clib_error_t *
-          my_api_hookup (vlib_main_t * vm)
-          {
-            api_main_t *am = &api_main;
+       static void
+       vl_api_sw_interface_set_flags_reply_t_handler (
+         vl_api_sw_interface_set_flags_reply_t *mp)
+       {
+         i32 retval = clib_net_to_host_u32 (mp->retval);
 
-          #define _(N,n)                                                  \
-              vl_msg_api_set_handlers(VL_API_##N, #n,                     \
-                                     vl_api_##n##_t_handler,              \
-                                     vl_noop_handler,                     \
-                                     vl_api_##n##_t_endian,               \
-                                     vl_api_##n##_t_print,                \
-                                     sizeof(vl_api_##n##_t), 1);
-            foreach_vpe_api_msg;
-          #undef _
+         clib_warning ("sw_interface_set_flags returned %d", retval);
+       }
 
-            return 0;
-           }
+       /* the messages which the client handles */
+       #define foreach_interface_reply_msg                                 \
+         _ (SW_INTERFACE_SET_FLAGS_REPLY, sw_interface_set_flags_reply)
 
-The key API used to establish message handlers is @ref
-vl_msg_api_set_handlers , which sets values in multiple parallel vectors
-in the @ref api_main_t structure. As of this writing: not all vector
-element values can be set through the API. You’ll see sporadic API
-message registrations followed by minor adjustments of this form:
+       static int
+       my_api_hookup (void)
+       {
+         u8 *name = format (0, "interface_%08x%c", interface_api_version, 0);
 
-.. code:: c
+         interface_msg_id_base = vl_client_get_first_plugin_msg_id ((char *) name);
+         vec_free (name);
 
-       /*
-        * Thread-safe API messages
-        */
-       am->is_mp_safe[VL_API_IP_ADD_DEL_ROUTE] = 1;
-       am->is_mp_safe[VL_API_GET_NODE_GRAPH] = 1;
+         if (interface_msg_id_base == (u16) ~0)
+           return -1;
+
+       #define _(N, n)                                                     \
+         vl_msg_api_config (&(vl_msg_api_msg_config_t){                    \
+           .id = interface_msg_id_base + VL_API_##N,                       \
+           .name = #n,                                                     \
+           .handler = vl_api_##n##_t_handler,                              \
+           .size = sizeof (vl_api_##n##_t),                                \
+           .traced = 1,                                                    \
+         });
+         foreach_interface_reply_msg
+       #undef _
+
+         vl_api_desc_register (vlibapi_get_main (), &interface_api_desc,
+                               interface_msg_id_base);
+         return 0;
+       }
+
+Call ``my_api_hookup ()`` once the client is connected, and add
+``interface_msg_id_base`` to the message id of every message of the file
+which is sent.
+
+@ref vl_msg_api_config sets up one message, the members of
+@ref vl_msg_api_msg_config_t say how it is handled. A handler receives the
+message in network byte order, unless ``is_autoendian`` is set. The
+descriptors let the API library check the size of a received message, and
+show it in an API trace.
