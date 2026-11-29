@@ -9,7 +9,25 @@
 static int
 cnat_maglev_perm_compare (void *_a, void *_b)
 {
-  return *(u64 *) _b - *(u64 *) _a;
+  u64 va = *(u64 *) _a;
+  u64 vb = *(u64 *) _b;
+  if (vb != va)
+    return (vb > va) ? 1 : -1;
+  const cnat_maglev_perm_t *pa = _a;
+  const cnat_maglev_perm_t *pb = _b;
+  return (int) pa->index - (int) pb->index;
+}
+
+static u32
+cnat_u32_gcd (u32 a, u32 b)
+{
+  while (b)
+    {
+      u32 t = a % b;
+      a = b;
+      b = t;
+    }
+  return a;
 }
 
 /**
@@ -22,7 +40,8 @@ static void
 cnat_maglev_shuffle (cnat_maglev_perm_t *permutation, u32 *buckets)
 {
   u32 N, M, i, done = 0;
-  u32 *next = 0;
+  u32 *cur = 0, *credit = 0;
+  u32 g = 0, w_max = 1;
 
   N = vec_len (permutation);
   if (N == 0)
@@ -31,29 +50,56 @@ cnat_maglev_shuffle (cnat_maglev_perm_t *permutation, u32 *buckets)
   M = vec_len (buckets);
   if (M == 0)
     return;
-  vec_set (buckets, -1);
 
-  vec_validate (next, N - 1);
-  vec_zero (next);
+  for (i = 0; i < N; i++)
+    {
+      u32 w = permutation[i].weight ? permutation[i].weight : 1;
+      g = g ? cnat_u32_gcd (g, w) : w;
+    }
+  for (i = 0; i < N; i++)
+    {
+      u32 w = (permutation[i].weight ? permutation[i].weight : 1) / g;
+      permutation[i].weight = w;
+      if (w > w_max)
+	w_max = w;
+    }
+
+  vec_set (buckets, -1);
+  vec_validate (cur, N - 1);
+  vec_validate_init_empty (credit, N - 1, 0);
+  for (i = 0; i < N; i++)
+    cur[i] = permutation[i].offset % M;
 
   while (1)
     {
       for (i = 0; i < N; i++)
 	{
-	  u32 c = (permutation[i].offset + next[i] * permutation[i].skip) % M;
+	  credit[i] += permutation[i].weight;
+	  if (credit[i] < w_max)
+	    continue;
+	  credit[i] -= w_max;
+
+	  u32 c = cur[i];
+	  u32 skip = permutation[i].skip % M;
+	  if (PREDICT_FALSE (skip == 0))
+	    skip = 1;
 	  while (buckets[c] != (u32) -1)
 	    {
-	      next[i]++;
-	      c = (permutation[i].offset + next[i] * permutation[i].skip) % M;
+	      c += skip;
+	      if (c >= M)
+		c -= M;
 	    }
 
 	  buckets[c] = permutation[i].index;
-	  next[i]++;
-	  done++;
+	  c += skip;
+	  if (c >= M)
+	    c -= M;
+	  cur[i] = c;
 
-	  if (done == M)
+	  if (++done == M)
 	    {
-	      vec_free (next);
+	      vec_free (cur);
+	      vec_free (credit);
 	      return;
 	    }
 	}
@@ -113,6 +159,7 @@ cnat_translation_init_maglev (cnat_translation_t *ct)
       permutation.offset = h1 % cm->maglev_len;
       permutation.skip = h2 % (cm->maglev_len - 1) + 1;
       permutation.index = backend_index++;
+      permutation.weight = trk->ct_weight ? trk->ct_weight : 1;
 
       if (trk->ct_flags & CNAT_TRK_FLAG_TEST_DISABLED)
 	continue;
