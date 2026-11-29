@@ -9,6 +9,14 @@ API messages supports shared memory transport and Unix domain sockets
 The wire format is essentially that of a network formatted (big-endian)
 packed C struct.
 
+**Floating point fields are the exception: an f64 is NOT converted to network
+byte order. It is sent in host byte order, as the sender holds it in memory,
+and a client must not swap its bytes.**
+
+In C, ``clib_host_to_net_f64 ()`` and ``clib_net_to_host_f64 ()`` return the
+value unchanged. The ``get_f64_endian_value`` message checks that a client
+and VPP agree.
+
 The VPP API compiler is located in *src/tools/vppapigen* and can
 currently compile to JSON or C (used by the VPP binary itself).
 
