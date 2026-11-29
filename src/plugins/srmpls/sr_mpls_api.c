@@ -13,7 +13,6 @@
 #include <vnet/feature/feature.h>
 #include <vnet/ip/ip_types_api.h>
 
-#include <vnet/format_fns.h>
 #include <plugins/srmpls/sr_mpls.api_enum.h>
 #include <plugins/srmpls/sr_mpls.api_types.h>
 

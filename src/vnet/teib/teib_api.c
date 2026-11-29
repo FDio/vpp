@@ -15,7 +15,6 @@
 #include <vnet/fib/fib_table.h>
 
 /* define message IDs */
-#include <vnet/format_fns.h>
 #include <vnet/teib/teib.api_enum.h>
 #include <vnet/teib/teib.api_types.h>
 

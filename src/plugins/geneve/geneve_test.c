@@ -13,7 +13,6 @@
 #include <geneve/geneve.h>
 
 /* define message IDs */
-#include <vnet/format_fns.h>
 #include <geneve/geneve.api_enum.h>
 #include <geneve/geneve.api_types.h>
 #include <vlibmemory/vlib.api_types.h>

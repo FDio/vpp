@@ -19,7 +19,6 @@
 #include <vlibmemory/api.h>
 
 /* define message IDs */
-#include <vnet/format_fns.h>
 #include <abf/abf.api_enum.h>
 #include <abf/abf.api_types.h>
 

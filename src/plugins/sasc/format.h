@@ -4,8 +4,8 @@
 #ifndef __SASC_FORMAT_H__
 #define __SASC_FORMAT_H__
 
-#include <vnet/format_fns.h>
 #include <vppinfra/format.h>
+#include <vnet/ip/format.h>
 
 format_function_t format_sasc_session_key;
 format_function_t format_sasc_tenant;

@@ -145,7 +145,6 @@ vl_api_dslite_address_dump_t_handler (vl_api_dslite_address_dump_t * mp)
 }
 
 /* API definitions */
-#include <vnet/format_fns.h>
 #include <nat/dslite/dslite.api.c>
 
 /* Set up the API message handling tables */

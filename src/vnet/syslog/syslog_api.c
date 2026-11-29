@@ -11,7 +11,6 @@
 #include <vnet/fib/fib_table.h>
 #include <vnet/syslog/syslog.h>
 
-#include <vnet/format_fns.h>
 #include <vnet/syslog/syslog.api_enum.h>
 #include <vnet/syslog/syslog.api_types.h>
 

@@ -14,7 +14,6 @@
 #include <vnet/ip/ip_types_api.h>
 #include <tap/internal.h>
 
-#include <vnet/format_fns.h>
 #include <tap/tapv2.api_enum.h>
 #include <tap/tapv2.api_types.h>
 

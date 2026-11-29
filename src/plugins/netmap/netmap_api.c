@@ -13,7 +13,6 @@
 #include <vnet/api_errno.h>
 #include <netmap/netmap.h>
 
-#include <vnet/format_fns.h>
 #include <netmap/netmap.api_enum.h>
 #include <netmap/netmap.api_types.h>
 

@@ -1412,7 +1412,6 @@ vl_api_nat44_ei_show_fq_options_t_handler (
 }
 
 /* API definitions */
-#include <vnet/format_fns.h>
 #include <nat/nat44-ei/nat44_ei.api.c>
 
 /* Set up the API message handling tables */

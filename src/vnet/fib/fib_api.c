@@ -12,7 +12,6 @@
 #include <vnet/bier/bier_disp_table.h>
 #include <vpp/api/types.h>
 #include <vnet/classify/vnet_classify.h>
-#include <vnet/ip/ip_format_fns.h>
 
 #include <vnet/fib/fib.api_enum.h>
 #include <vnet/fib/fib.api_types.h>

@@ -18,7 +18,6 @@
 #include <vlibmemory/vlib.api_types.h>
 
 /* Declare message IDs */
-#include <vnet/format_fns.h>
 #include <vnet/ipsec/ipsec.api_enum.h>
 #include <vnet/ipsec/ipsec.api_types.h>
 

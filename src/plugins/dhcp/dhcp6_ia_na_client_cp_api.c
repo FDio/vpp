@@ -12,7 +12,6 @@
 #include <dhcp/dhcp6_ia_na_client_dp.h>
 
 /* define message IDs */
-#include <vnet/format_fns.h>
 #include <dhcp/dhcp6_ia_na_client_cp.api_enum.h>
 #include <dhcp/dhcp6_ia_na_client_cp.api_types.h>
 

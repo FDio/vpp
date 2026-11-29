@@ -411,7 +411,6 @@ static void
 }
 
 /* API definitions */
-#include <vnet/format_fns.h>
 #include <nat/nat64/nat64.api.c>
 
 /* Set up the API message handling tables */

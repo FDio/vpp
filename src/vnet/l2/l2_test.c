@@ -21,7 +21,6 @@
 #include <vlibmemory/vlib.api_types.h>
 
 /* Declare message IDs */
-#include <vnet/format_fns.h>
 #include <vnet/l2/l2.api_enum.h>
 #include <vnet/l2/l2.api_types.h>
 

@@ -8,7 +8,6 @@
 #include <vlibapi/api.h>
 #include <vlibmemory/api.h>
 #include <vnet/ip/ip_types_api.h>
-#include <vnet/format_fns.h>
 #include <vnet/sfdp/sfdp.api_enum.h>
 #include <vnet/sfdp/sfdp.api_types.h>
 #include <vnet/sfdp/sfdp_types_funcs.h>

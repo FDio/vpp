@@ -21,7 +21,6 @@
 #include <vnet/fib/fib_table.h>
 #include <vnet/mfib/mfib_table.h>
 
-#include <vnet/format_fns.h>
 #include <bier/bier.api_enum.h>
 #include <bier/bier.api_types.h>
 

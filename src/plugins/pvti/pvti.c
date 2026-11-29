@@ -20,7 +20,6 @@
 
 #define REPLY_MSG_ID_BASE pmp->msg_id_base
 #include <vlibapi/api_helper_macros.h>
-#include <vnet/ip/ip_format_fns.h>
 
 pvti_main_t pvti_main;
 

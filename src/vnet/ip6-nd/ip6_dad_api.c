@@ -9,7 +9,6 @@
 #include <vlibmemory/api.h>
 
 /* define message IDs */
-#include <vnet/format_fns.h>
 #include <vnet/ip6-nd/ip6_dad.api_enum.h>
 #include <vnet/ip6-nd/ip6_dad.api_types.h>
 

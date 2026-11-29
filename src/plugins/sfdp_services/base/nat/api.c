@@ -9,7 +9,6 @@
 #include <vlibmemory/api.h>
 #include <vnet/ip/ip_types_api.h>
 
-#include <vnet/format_fns.h>
 #include <sfdp_services/base/nat/nat.api_enum.h>
 #include <sfdp_services/base/nat/nat.api_types.h>
 

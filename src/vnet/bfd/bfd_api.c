@@ -20,7 +20,6 @@
 #include <vnet/bfd/bfd_api.h>
 #include <vnet/ip/ip_types_api.h>
 
-#include <vnet/format_fns.h>
 #include <vnet/bfd/bfd.api_enum.h>
 #include <vnet/bfd/bfd.api_types.h>
 

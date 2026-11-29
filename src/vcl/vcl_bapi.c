@@ -5,7 +5,6 @@
 #include <vcl/vcl_private.h>
 #include <vlibmemory/api.h>
 
-#include <vnet/format_fns.h>
 #include <vnet/session/session.api_enum.h>
 #include <vnet/session/session.api_types.h>
 

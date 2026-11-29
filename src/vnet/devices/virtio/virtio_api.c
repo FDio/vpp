@@ -12,7 +12,6 @@
 #include <vnet/devices/virtio/pci.h>
 #include <vlib/pci/pci_types_api.h>
 
-#include <vnet/format_fns.h>
 #include <vnet/devices/virtio/virtio.api_enum.h>
 #include <vnet/devices/virtio/virtio.api_types.h>
 

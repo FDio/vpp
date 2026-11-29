@@ -17,7 +17,6 @@
 #include <vlibmemory/api.h>
 
 /* define message IDs */
-#include <vnet/format_fns.h>
 #include <svs/svs.api_enum.h>
 #include <svs/svs.api_types.h>
 

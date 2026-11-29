@@ -375,7 +375,6 @@ vl_api_npol_configure_policies_t_handler (vl_api_npol_configure_policies_t *mp)
 }
 
 /* Set up the API message handling tables */
-#include <vnet/format_fns.h>
 #include <npol/npol.api.c>
 
 #include <vat/vat.h>

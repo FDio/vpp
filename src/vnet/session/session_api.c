@@ -14,7 +14,6 @@
 #include <vnet/session/session_sdl.h>
 #include <vnet/ip/ip_types_api.h>
 
-#include <vnet/format_fns.h>
 #include <vnet/session/session.api_enum.h>
 #include <vnet/session/session.api_types.h>
 

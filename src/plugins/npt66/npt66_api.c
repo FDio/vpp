@@ -37,7 +37,6 @@ bad_sw_if_index:
 }
 
 /* API definitions */
-#include <vnet/format_fns.h>
 #include <npt66/npt66.api.c>
 
 /* Set up the API message handling tables */

@@ -22,7 +22,6 @@
 #include <lisp/lisp-gpe/lisp_types_api.h>
 
 /* define message IDs */
-#include <vnet/format_fns.h>
 #include <lisp/lisp-gpe/lisp_gpe.api_enum.h>
 #include <lisp/lisp-gpe/lisp_gpe.api_types.h>
 

@@ -11,7 +11,6 @@
 #include <vlibapi/api.h>
 #include <vlibmemory/api.h>
 #include <vpp/app/version.h>
-#include <vnet/format_fns.h>
 
 #include <plugins/linux-cp/lcp_interface.h>
 

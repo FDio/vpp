@@ -16,7 +16,6 @@
 #include <vnet/crypto/crypto.h>
 
 /* define message IDs */
-#include <vnet/format_fns.h>
 #include <vnet/crypto/crypto.api_enum.h>
 #include <vnet/crypto/crypto.api_types.h>
 

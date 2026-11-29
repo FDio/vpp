@@ -6,7 +6,6 @@
 #include "sasc.h"
 
 #include <vnet/vnet.h>
-#include <vnet/format_fns.h>
 // #include <vppinfra/format_table.h>
 
 uword

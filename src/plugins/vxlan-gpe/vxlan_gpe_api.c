@@ -14,7 +14,6 @@
 #include <vnet/feature/feature.h>
 #include <vxlan-gpe/vxlan_gpe.h>
 #include <vnet/fib/fib_table.h>
-#include <vnet/format_fns.h>
 
 #include <vnet/ip/ip_types_api.h>
 #include <vxlan-gpe/vxlan_gpe.api_enum.h>

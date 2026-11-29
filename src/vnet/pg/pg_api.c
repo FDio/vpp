@@ -10,7 +10,6 @@
 #include <vlibmemory/api.h>
 #include <vnet/pg/pg.h>
 
-#include <vnet/format_fns.h>
 #include <vnet/pg/pg.api_enum.h>
 #include <vnet/pg/pg.api_types.h>
 

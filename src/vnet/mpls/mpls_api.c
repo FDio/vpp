@@ -19,7 +19,6 @@
 #include <vnet/fib/fib_path_list.h>
 #include <vnet/ip/ip_types_api.h>
 
-#include <vnet/format_fns.h>
 #include <vnet/mpls/mpls.api_enum.h>
 #include <vnet/mpls/mpls.api_types.h>
 

@@ -11,7 +11,6 @@
 
 #include <vlibmemory/api.h>
 #include <vnet/ip/ip_types_api.h>
-#include <vnet/format_fns.h>
 #include <vnet/api_errno.h>
 
 /**

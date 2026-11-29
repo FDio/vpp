@@ -16,7 +16,6 @@
 #include <vnet/ip/ip_types_api.h>
 #include <gtpu/gtpu.h>
 
-#include <vnet/format_fns.h>
 #include <gtpu/gtpu.api_enum.h>
 #include <gtpu/gtpu.api_types.h>
 

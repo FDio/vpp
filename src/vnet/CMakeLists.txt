@@ -107,12 +107,9 @@ list(APPEND VNET_HEADERS
   vnet.h
   util/radix.h
   util/refcount.h
-  format_fns.h
-  ip/ip_format_fns.h
   ip/ip_sas.h
   ip/vtep.h
   ethernet/cli_types.h
-  ethernet/ethernet_format_fns.h
   ethernet/ethernet_types_api.h
 )
 

@@ -8,7 +8,6 @@
 
 #include <vppinfra/error.h>
 #include <pppoe/pppoe.h>
-#include <vnet/format_fns.h>
 
 #include <vnet/ip/ip_types_api.h>
 

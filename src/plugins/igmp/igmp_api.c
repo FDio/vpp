@@ -12,7 +12,6 @@
 /* define message IDs */
 #include <igmp/igmp.api_enum.h>
 #include <igmp/igmp.api_types.h>
-#include <vnet/format_fns.h>
 
 #include <vlibapi/api_helper_macros.h>
 

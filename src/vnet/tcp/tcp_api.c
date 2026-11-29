@@ -12,8 +12,6 @@
 #include <vnet/tcp/tcp.h>
 #include <vnet/ip/ip_types_api.h>
 
-#include <vnet/format_fns.h>
-
 #include <vnet/tcp/tcp.api_enum.h>
 #include <vnet/tcp/tcp.api_types.h>
 

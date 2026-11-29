@@ -1653,7 +1653,6 @@ vl_api_nat44_user_session_v3_dump_t_handler (
 }
 
 /* API definitions */
-#include <vnet/format_fns.h>
 #include <nat/nat44-ed/nat44_ed.api.c>
 
 /* Set up the API message handling tables */

@@ -14,7 +14,6 @@
 #define __plugin_msg_base lb_test_main.msg_id_base
 #include <vlibapi/vat_helper_macros.h>
 
-#include <vnet/format_fns.h>
 #include <lb/lb.api_enum.h>
 #include <lb/lb.api_types.h>
 

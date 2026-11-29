@@ -39,7 +39,6 @@
 /* define message IDs */
 #include <gbp/gbp.api_enum.h>
 #include <gbp/gbp.api_types.h>
-#include <vnet/format_fns.h>
 #include <vlibapi/api_helper_macros.h>
 #define vl_print(handle, ...) vlib_cli_output (handle, __VA_ARGS__)
 

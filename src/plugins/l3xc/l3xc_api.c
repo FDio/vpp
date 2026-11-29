@@ -18,7 +18,6 @@
 #include <vlibmemory/api.h>
 
 /* define message IDs */
-#include <vnet/format_fns.h>
 #include <l3xc/l3xc.api_enum.h>
 #include <l3xc/l3xc.api_types.h>
 

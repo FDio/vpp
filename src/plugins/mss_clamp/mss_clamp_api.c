@@ -97,7 +97,6 @@ vl_api_mss_clamp_get_t_handler (vl_api_mss_clamp_get_t *mp)
 }
 
 /* API definitions */
-#include <vnet/format_fns.h>
 #include <mss_clamp/mss_clamp.api.c>
 
 /* Set up the API message handling tables */

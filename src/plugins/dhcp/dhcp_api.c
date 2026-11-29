@@ -20,7 +20,6 @@
 #include <vnet/ip/ip_types_api.h>
 
 /* define message IDs */
-#include <vnet/format_fns.h>
 #include <dhcp/dhcp.api_enum.h>
 #include <dhcp/dhcp.api_types.h>
 

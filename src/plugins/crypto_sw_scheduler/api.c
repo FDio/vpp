@@ -17,7 +17,6 @@
 #include <crypto_sw_scheduler/crypto_sw_scheduler.h>
 
 /* define message IDs */
-#include <vnet/format_fns.h>
 #include <crypto_sw_scheduler/crypto_sw_scheduler.api_enum.h>
 #include <crypto_sw_scheduler/crypto_sw_scheduler.api_types.h>
 

@@ -14,7 +14,6 @@
 #include <vpp-api/client/stat_client.h>
 
 /* Declare message IDs */
-#include <vnet/format_fns.h>
 #include <mactime/mactime.api_enum.h>
 #include <mactime/mactime.api_types.h>
 
@@ -193,7 +192,9 @@ format_device (u8 * s, va_list * args)
     current_status = 4;
 
 print:
-  macstring = format (0, "%U", format_vl_api_mac_address_t, dp->mac_address);
+  macstring =
+    format (0, "%02x%02x.%02x%02x.%02x%02x", dp->mac_address[0], dp->mac_address[1],
+	    dp->mac_address[2], dp->mac_address[3], dp->mac_address[4], dp->mac_address[5]);
   switch (current_status)
     {
     case 0:

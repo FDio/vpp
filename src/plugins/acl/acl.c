@@ -3888,7 +3888,6 @@ acl_plugin_config (vlib_main_t * vm, unformat_input_t * input)
 VLIB_CONFIG_FUNCTION (acl_plugin_config, "acl-plugin");
 
 /* Set up the API message handling tables */
-#include <vnet/format_fns.h>
 #include <acl/acl.api.c>
 
 static clib_error_t *

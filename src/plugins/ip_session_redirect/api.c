@@ -5,7 +5,6 @@
 #include <vlib/vlib.h>
 #include <vnet/fib/fib_path_list.h>
 #include <vnet/fib/fib_api.h>
-#include <vnet/ip/ip_format_fns.h>
 #include <vnet/classify/vnet_classify.h>
 #include <vlibmemory/api.h>
 #include <vlibapi/api.h>

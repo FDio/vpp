@@ -17,7 +17,6 @@
 
 #include <pppoe/pppoe.h>
 
-#include <vnet/format_fns.h>
 #include <pppoe/pppoe.api_enum.h>
 #include <pppoe/pppoe.api_types.h>
 

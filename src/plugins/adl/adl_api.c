@@ -15,7 +15,6 @@
 #include <vpp/app/version.h>
 
 /* define message IDs */
-#include <vnet/format_fns.h>
 #include <adl/adl.api_enum.h>
 #include <adl/adl.api_types.h>
 

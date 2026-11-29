@@ -347,7 +347,6 @@ vl_api_gre_tunnel_v2_dump_t_handler (vl_api_gre_tunnel_v2_dump_t *mp)
  * See .../vlib-api/vlibmemory/memclnt_vlib.c:memclnt_process()
  */
 /* API definitions */
-#include <vnet/format_fns.h>
 #include <gre/gre.api.c>
 
 static clib_error_t *
