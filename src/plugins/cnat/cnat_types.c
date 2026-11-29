@@ -62,37 +62,51 @@ format_cnat_rewrite_type (u8 *s, va_list *args)
 }
 
 u8
-cnat_resolve_addr (u32 sw_if_index, ip_address_family_t af,
-		   ip_address_t * addr)
+cnat_resolve_addr_except (u32 sw_if_index, ip_address_family_t af, const ip_address_t *skip_addr,
+			  ip_address_t *addr)
 {
-  /* Tries to resolve IP from sw_if_index
-   * returns 1 if we need to schedule DHCP */
+  ip_interface_address_t *ia = 0;
+
   if (INDEX_INVALID == sw_if_index)
     return 0;
   if (af == AF_IP6)
     {
-      ip6_address_t *ip6 = 0;
-      ip6 = ip6_interface_first_address (&ip6_main, sw_if_index);
-      if (ip6)
-	{
-	  ip_address_set (addr, ip6, AF_IP6);
-	  return 0;
-	}
-      else
-	return 1;
+      ip_lookup_main_t *lm = &ip6_main.lookup_main;
+      foreach_ip_interface_address (lm, ia, sw_if_index, 1 /* honor unnumbered */, ({
+				      ip6_address_t *a = ip_interface_address_get_address (lm, ia);
+				      if (ip6_address_is_link_local_unicast (a))
+					continue;
+				      ip_address_t cand = { 0 };
+				      ip_address_set (&cand, a, AF_IP6);
+				      if (skip_addr && cnat_ip_address_equal (&cand, skip_addr))
+					continue;
+				      clib_memset (addr, 0, sizeof (*addr));
+				      ip_address_set (addr, a, AF_IP6);
+				      return 0;
+				    }));
+      return 1;
     }
   else
     {
-      ip4_address_t *ip4 = 0;
-      ip4 = ip4_interface_first_address (&ip4_main, sw_if_index, 0);
-      if (ip4)
-	{
-	  ip_address_set (addr, ip4, AF_IP4);
-	  return 0;
-	}
-      else
-	return 1;
+      ip_lookup_main_t *lm = &ip4_main.lookup_main;
+      foreach_ip_interface_address (lm, ia, sw_if_index, 1 /* honor unnumbered */, ({
+				      ip4_address_t *a = ip_interface_address_get_address (lm, ia);
+				      ip_address_t cand = { 0 };
+				      ip_address_set (&cand, a, AF_IP4);
+				      if (skip_addr && cnat_ip_address_equal (&cand, skip_addr))
+					continue;
+				      clib_memset (addr, 0, sizeof (*addr));
+				      ip_address_set (addr, a, AF_IP4);
+				      return 0;
+				    }));
+      return 1;
     }
+}
+
+u8
+cnat_resolve_addr (u32 sw_if_index, ip_address_family_t af, ip_address_t *addr)
+{
+  return cnat_resolve_addr_except (sw_if_index, af, NULL, addr);
 }
 
 u8

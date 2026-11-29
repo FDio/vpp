@@ -76,6 +76,8 @@ cnat_add_trace (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_buffer_t *b,
 
   if (ts)
     clib_memcpy (&t->ts, ts, sizeof (cnat_timestamp_t));
+  else
+    clib_memset (&t->ts, 0, sizeof (cnat_timestamp_t));
 
   t->flags = 0;
   if (rw)
@@ -83,22 +85,6 @@ cnat_add_trace (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_buffer_t *b,
       clib_memcpy (&t->rw, rw, sizeof (cnat_timestamp_rewrite_t));
       t->flags |= CNAT_TRACE_REWRITE_FOUND;
     }
-}
-
-static_always_inline u8
-icmp_type_is_error_message (u8 icmp_type)
-{
-  switch (icmp_type)
-    {
-    case ICMP4_destination_unreachable:
-    case ICMP4_time_exceeded:
-    case ICMP4_parameter_problem:
-    case ICMP4_source_quench:
-    case ICMP4_redirect:
-    case ICMP4_alternate_host_address:
-      return 1;
-    }
-  return 0;
 }
 
 static_always_inline u8
@@ -120,19 +106,6 @@ icmp6_type_is_echo (u8 icmp_type)
     {
     case ICMP6_echo_request:
     case ICMP6_echo_reply:
-      return 1;
-    }
-  return 0;
-}
-
-static_always_inline u8
-icmp6_type_is_error_message (u8 icmp_type)
-{
-  switch (icmp_type)
-    {
-    case ICMP6_destination_unreachable:
-    case ICMP6_time_exceeded:
-    case ICMP6_parameter_problem:
       return 1;
     }
   return 0;
@@ -301,7 +274,7 @@ cnat_translation_icmp4_echo (ip4_header_t *ip4, icmp46_header_t *icmp,
 static_always_inline void
 cnat_translation_icmp4_error (ip4_header_t *outer_ip4, icmp46_header_t *icmp,
 			      ip4_address_t outer_new_addr[VLIB_N_DIR],
-			      u16 outer_new_port[VLIB_N_DIR], u32 oflags)
+			      u16 outer_new_port[VLIB_N_DIR], u32 oflags, u32 avail_len)
 {
   ip4_address_t new_addr[VLIB_N_DIR];
   ip4_address_t old_addr[VLIB_N_DIR];
@@ -309,8 +282,19 @@ cnat_translation_icmp4_error (ip4_header_t *outer_ip4, icmp46_header_t *icmp,
   u16 old_port[VLIB_N_DIR];
   ip_csum_t sum, old_ip_sum, inner_l4_sum, inner_l4_old_sum;
 
-  ip4_header_t *ip4 = (ip4_header_t *) (icmp + 2);
-  udp_header_t *udp = (udp_header_t *) (ip4 + 1);
+  u32 outer_ihl = ip4_header_bytes (outer_ip4);
+  if (PREDICT_FALSE (outer_ihl < sizeof (ip4_header_t) ||
+		     avail_len < outer_ihl + 8 + sizeof (ip4_header_t)))
+    return;
+
+  ip4_header_t *ip4 = (ip4_header_t *) ((u8 *) outer_ip4 + outer_ihl + 8);
+  u32 inner_ihl = ip4_header_bytes (ip4);
+  if (PREDICT_FALSE (inner_ihl < sizeof (ip4_header_t) ||
+		     avail_len < outer_ihl + 8 + inner_ihl + 8))
+    return;
+
+  u32 inner_l4_bytes = avail_len - (outer_ihl + 8 + inner_ihl);
+  udp_header_t *udp = (udp_header_t *) ((u8 *) ip4 + inner_ihl);
   tcp_header_t *tcp = (tcp_header_t *) udp;
 
   /* Swap inner ports */
@@ -334,25 +318,44 @@ cnat_translation_icmp4_error (ip4_header_t *outer_ip4, icmp46_header_t *icmp,
 
   if (ip4->protocol == IP_PROTOCOL_TCP)
     {
-      inner_l4_old_sum = tcp->checksum;
-      cnat_ip4_translate_l4 (ip4, udp, &tcp->checksum, new_addr, new_port, 0 /* flags */, NULL, 0);
-      inner_l4_sum = tcp->checksum;
-      /* TCP checksum changed */
-      sum = ip_csum_update (sum, inner_l4_old_sum, inner_l4_sum, ip4_header_t,
-			    checksum);
+      if (inner_l4_bytes >= 18)
+	{
+	  inner_l4_old_sum = tcp->checksum;
+	  cnat_ip4_translate_l4 (ip4, udp, &tcp->checksum, new_addr, new_port, 0 /* flags */, NULL,
+				 0);
+	  inner_l4_sum = tcp->checksum;
+	  /* TCP checksum changed */
+	  sum = ip_csum_update (sum, inner_l4_old_sum, inner_l4_sum, ip4_header_t, checksum);
+	}
+      else
+	{
+	  /* RFC 792 8-byte L4 quote: rewrite ports without reading past buffer end */
+	  udp->dst_port = new_port[VLIB_TX];
+	  udp->src_port = new_port[VLIB_RX];
+	}
     }
   else if (ip4->protocol == IP_PROTOCOL_UDP)
     {
-      inner_l4_old_sum = udp->checksum;
-      cnat_ip4_translate_l4 (ip4, udp, &udp->checksum, new_addr, new_port, 0 /* flags */, NULL, 0);
-      inner_l4_sum = udp->checksum;
-      /* UDP checksum changed */
-      sum = ip_csum_update (sum, inner_l4_old_sum, inner_l4_sum, ip4_header_t,
-			    checksum);
+      if (udp->checksum != 0)
+	{
+	  inner_l4_old_sum = udp->checksum;
+	  cnat_ip4_translate_l4 (ip4, udp, &udp->checksum, new_addr, new_port, 0 /* flags */, NULL,
+				 0);
+	  if (PREDICT_FALSE (0 == udp->checksum))
+	    udp->checksum = 0xffff;
+	  inner_l4_sum = udp->checksum;
+	  /* UDP checksum changed */
+	  sum = ip_csum_update (sum, inner_l4_old_sum, inner_l4_sum, ip4_header_t, checksum);
+	}
+      else
+	{
+	  udp->dst_port = new_port[VLIB_TX];
+	  udp->src_port = new_port[VLIB_RX];
+	}
     }
   else if (ip4->protocol == IP_PROTOCOL_ICMP)
     {
-      icmp46_header_t *inner_icmp = (icmp46_header_t *) (ip4 + 1);
+      icmp46_header_t *inner_icmp = (icmp46_header_t *) ((u8 *) ip4 + inner_ihl);
       if (icmp_type_is_echo (inner_icmp->type))
 	{
 	  cnat_echo_header_t *echo = (cnat_echo_header_t *) (inner_icmp + 1);
@@ -401,7 +404,7 @@ cnat_translation_icmp4_error (ip4_header_t *outer_ip4, icmp46_header_t *icmp,
 static_always_inline void
 cnat_translation_ip4 (const cnat_5tuple_t *tuple, ip4_header_t *ip4, udp_header_t *udp,
 		      u16 *lifetime, u16 tcp_max_age, u32 oflags, cnat_cksum_diff_t *cksum,
-		      u8 *cts_flags)
+		      u8 *cts_flags, u32 avail_len)
 {
   tcp_header_t *tcp = (tcp_header_t *) udp;
   ip4_address_t new_addr[VLIB_N_DIR];
@@ -421,8 +424,18 @@ cnat_translation_ip4 (const cnat_5tuple_t *tuple, ip4_header_t *ip4, udp_header_
     }
   else if (ip4->protocol == IP_PROTOCOL_UDP)
     {
-      cnat_ip4_translate_l4 (ip4, udp, &udp->checksum, new_addr, new_port, oflags, &cksum->l4,
-			     cts_flags);
+      if (PREDICT_FALSE (0 == udp->checksum && !(oflags & VNET_BUFFER_OFFLOAD_F_UDP_CKSUM)))
+	{
+	  udp->dst_port = new_port[VLIB_TX];
+	  udp->src_port = new_port[VLIB_RX];
+	}
+      else
+	{
+	  cnat_ip4_translate_l4 (ip4, udp, &udp->checksum, new_addr, new_port, oflags, &cksum->l4,
+				 cts_flags);
+	  if (PREDICT_FALSE (!(oflags & VNET_BUFFER_OFFLOAD_F_UDP_CKSUM) && 0 == udp->checksum))
+	    udp->checksum = 0xffff;
+	}
       cnat_ip4_translate_l3 (ip4, new_addr, oflags, &cksum->l3, cts_flags);
     }
   else if (ip4->protocol == IP_PROTOCOL_SCTP)
@@ -435,7 +448,7 @@ cnat_translation_ip4 (const cnat_5tuple_t *tuple, ip4_header_t *ip4, udp_header_
     {
       icmp46_header_t *icmp = (icmp46_header_t *) udp;
       if (icmp_type_is_error_message (icmp->type))
-	cnat_translation_icmp4_error (ip4, icmp, new_addr, new_port, oflags);
+	cnat_translation_icmp4_error (ip4, icmp, new_addr, new_port, oflags, avail_len);
       else if (icmp_type_is_echo (icmp->type))
 	cnat_translation_icmp4_echo (ip4, icmp, new_addr, new_port, oflags);
     }
@@ -532,7 +545,7 @@ cnat_translation_icmp6_echo (ip6_header_t * ip6, icmp46_header_t * icmp,
 static_always_inline void
 cnat_translation_icmp6_error (ip6_header_t *outer_ip6, icmp46_header_t *icmp,
 			      ip6_address_t outer_new_addr[VLIB_N_DIR],
-			      u16 outer_new_port[VLIB_N_DIR])
+			      u16 outer_new_port[VLIB_N_DIR], u32 avail_len)
 {
   ip6_address_t new_addr[VLIB_N_DIR];
   ip6_address_t old_addr[VLIB_N_DIR];
@@ -543,6 +556,10 @@ cnat_translation_icmp6_error (ip6_header_t *outer_ip6, icmp46_header_t *icmp,
 
   if (!icmp6_type_is_error_message (icmp->type))
     return;
+
+  if (PREDICT_FALSE (avail_len < sizeof (ip6_header_t) + 8 + sizeof (ip6_header_t) + 8))
+    return;
+  u32 inner_l4_bytes = avail_len - (sizeof (ip6_header_t) + 8 + sizeof (ip6_header_t));
 
   ip6_header_t *ip6 = (ip6_header_t *) (icmp + 2);
   udp_header_t *udp = (udp_header_t *) (ip6 + 1);
@@ -582,16 +599,22 @@ cnat_translation_icmp6_error (ip6_header_t *outer_ip6, icmp46_header_t *icmp,
   /* Translate inner TCP / UDP */
   if (ip6->protocol == IP_PROTOCOL_TCP)
     {
-      inner_l4_old_sum = inner_l4_sum = tcp->checksum;
-      cnat_ip6_translate_l4 (ip6, udp, &inner_l4_sum, new_addr, new_port,
-			     0 /* oflags */);
-      tcp->checksum = ip_csum_fold (inner_l4_sum);
+      if (PREDICT_TRUE (inner_l4_bytes >= 18))
+	{
+	  inner_l4_old_sum = inner_l4_sum = tcp->checksum;
+	  cnat_ip6_translate_l4 (ip6, udp, &inner_l4_sum, new_addr, new_port, 0 /* oflags */);
+	  tcp->checksum = ip_csum_fold (inner_l4_sum);
 
-      /* UDP/TCP checksum changed */
-      sum = ip_csum_update (sum, inner_l4_old_sum, inner_l4_sum, ip4_header_t,
-			    checksum);
+	  /* TCP checksum changed */
+	  sum = ip_csum_update (sum, inner_l4_old_sum, tcp->checksum, ip4_header_t, checksum);
+	}
+      else
+	{
+	  udp->dst_port = new_port[VLIB_TX];
+	  udp->src_port = new_port[VLIB_RX];
+	}
 
-      /* UDP/TCP Ports changed */
+      /* TCP Ports changed */
       sum = ip_csum_update (sum, old_port[VLIB_TX], new_port[VLIB_TX],
 			    tcp_header_t, dst_port);
 
@@ -605,11 +628,10 @@ cnat_translation_icmp6_error (ip6_header_t *outer_ip6, icmp46_header_t *icmp,
 			     0 /* oflags */);
       udp->checksum = ip_csum_fold (inner_l4_sum);
 
-      /* UDP/TCP checksum changed */
-      sum = ip_csum_update (sum, inner_l4_old_sum, inner_l4_sum, ip4_header_t,
-			    checksum);
+      /* UDP checksum changed */
+      sum = ip_csum_update (sum, inner_l4_old_sum, udp->checksum, ip4_header_t, checksum);
 
-      /* UDP/TCP Ports changed */
+      /* UDP Ports changed */
       sum = ip_csum_update (sum, old_port[VLIB_TX], new_port[VLIB_TX],
 			    udp_header_t, dst_port);
 
@@ -668,7 +690,7 @@ cnat_translation_icmp6_error (ip6_header_t *outer_ip6, icmp46_header_t *icmp,
 
 static_always_inline void
 cnat_translation_ip6 (const cnat_5tuple_t *tuple, ip6_header_t *ip6, udp_header_t *udp,
-		      u16 *lifetime, u16 tcp_max_age, u32 oflags)
+		      u16 *lifetime, u16 tcp_max_age, u32 oflags, u32 avail_len)
 {
   tcp_header_t *tcp = (tcp_header_t *) udp;
   ip6_address_t new_addr[VLIB_N_DIR];
@@ -698,7 +720,7 @@ cnat_translation_ip6 (const cnat_5tuple_t *tuple, ip6_header_t *ip6, udp_header_
     {
       icmp46_header_t *icmp = (icmp46_header_t *) udp;
       if (icmp6_type_is_error_message (icmp->type))
-	cnat_translation_icmp6_error (ip6, icmp, new_addr, new_port);
+	cnat_translation_icmp6_error (ip6, icmp, new_addr, new_port, avail_len);
       else if (icmp6_type_is_echo (icmp->type))
 	cnat_translation_icmp6_echo (ip6, icmp, new_addr, new_port);
     }
@@ -717,21 +739,38 @@ cnat_make_buffer_5tuple (vlib_buffer_t *b, ip_address_family_t af, cnat_5tuple_t
 {
   udp_header_t *udp;
   clib_memset (tup, 0, sizeof (*tup));
+  if (PREDICT_FALSE (b->current_length <= iph_offset))
+    return;
+  u32 avail_len = b->current_length - iph_offset;
+
   /* We don't hash address family for now */
   if (AF_IP4 == af)
     {
       ip4_header_t *ip4;
+      if (PREDICT_FALSE (avail_len < sizeof (ip4_header_t)))
+	return;
       ip4 = (ip4_header_t *) ((u8 *) vlib_buffer_get_current (b) + iph_offset);
+      u32 ihl = ip4_header_bytes (ip4);
+      if (PREDICT_FALSE (ihl < sizeof (ip4_header_t) || avail_len < ihl + 8))
+	return;
+      if (PREDICT_FALSE (ip4_get_fragment_offset (ip4) != 0))
+	return;
 
       if (PREDICT_FALSE (ip4->protocol == IP_PROTOCOL_ICMP))
 	{
-	  icmp46_header_t *icmp = (icmp46_header_t *) (ip4 + 1);
+	  icmp46_header_t *icmp = (icmp46_header_t *) ((u8 *) ip4 + ihl);
 	  if (icmp_type_is_error_message (icmp->type))
 	    {
-	      ip4 = (ip4_header_t *) (icmp + 2);	/* Use inner packet */
+	      if (PREDICT_FALSE (avail_len < ihl + 8 + sizeof (ip4_header_t)))
+		return;
+	      ip4 = (ip4_header_t *) (icmp + 2); /* Use inner packet */
+	      u32 inner_ihl = ip4_header_bytes (ip4);
+	      if (PREDICT_FALSE (inner_ihl < sizeof (ip4_header_t) ||
+				 avail_len < ihl + 8 + inner_ihl + 8))
+		return;
 	      if (PREDICT_FALSE (ip4->protocol == IP_PROTOCOL_ICMP))
 		{
-		  icmp = (icmp46_header_t *) (ip4 + 1);
+		  icmp = (icmp46_header_t *) ((u8 *) ip4 + inner_ihl);
 		  if (icmp_type_is_echo (icmp->type))
 		    {
 		      cnat_echo_header_t *echo =
@@ -745,7 +784,7 @@ cnat_make_buffer_5tuple (vlib_buffer_t *b, ip_address_family_t af, cnat_5tuple_t
 		}
 	      else
 		{
-		  udp = (udp_header_t *) (ip4 + 1);
+		  udp = (udp_header_t *) ((u8 *) ip4 + inner_ihl);
 		  /* Swap dst & src for search as ICMP payload is reversed */
 		  ip46_address_set_ip4 (&tup->ip[VLIB_RX ^ swap], &ip4->dst_address);
 		  ip46_address_set_ip4 (&tup->ip[VLIB_TX ^ swap], &ip4->src_address);
@@ -767,7 +806,7 @@ cnat_make_buffer_5tuple (vlib_buffer_t *b, ip_address_family_t af, cnat_5tuple_t
       else if (ip4->protocol == IP_PROTOCOL_UDP || ip4->protocol == IP_PROTOCOL_TCP ||
 	       ip4->protocol == IP_PROTOCOL_SCTP)
 	{
-	  udp = (udp_header_t *) (ip4 + 1);
+	  udp = (udp_header_t *) ((u8 *) ip4 + ihl);
 	  ip46_address_set_ip4 (&tup->ip[VLIB_TX ^ swap], &ip4->dst_address);
 	  ip46_address_set_ip4 (&tup->ip[VLIB_RX ^ swap], &ip4->src_address);
 	  tup->iproto = ip4->protocol;
@@ -778,13 +817,17 @@ cnat_make_buffer_5tuple (vlib_buffer_t *b, ip_address_family_t af, cnat_5tuple_t
   else
     {
       ip6_header_t *ip6;
+      if (PREDICT_FALSE (avail_len < sizeof (ip6_header_t) + 8))
+	return;
       ip6 = (ip6_header_t *) ((u8 *) vlib_buffer_get_current (b) + iph_offset);
       if (PREDICT_FALSE (ip6->protocol == IP_PROTOCOL_ICMP6))
 	{
 	  icmp46_header_t *icmp = (icmp46_header_t *) (ip6 + 1);
 	  if (icmp6_type_is_error_message (icmp->type))
 	    {
-	      ip6 = (ip6_header_t *) (icmp + 2);	/* Use inner packet */
+	      if (PREDICT_FALSE (avail_len < sizeof (ip6_header_t) + 8 + sizeof (ip6_header_t) + 8))
+		return;
+	      ip6 = (ip6_header_t *) (icmp + 2); /* Use inner packet */
 	      if (PREDICT_FALSE (ip6->protocol == IP_PROTOCOL_ICMP6))
 		{
 		  icmp = (icmp46_header_t *) (ip6 + 1);
@@ -889,12 +932,16 @@ cnat_rsession_create_client (cnat_timestamp_rewrite_t *rw, u32 ret_fib_index)
 
   /* New client */
 
-  cnat_client_learn_args_t cl_args;
+  cnat_client_learn_args_t cl_args = { 0 };
   uword *p;
 
+  clib_memset (&cl_args, 0, sizeof (cl_args));
   cl_args.addr.version = af;
   ip46_address_copy (&ip_addr_46 (&cl_args.addr), &rw->tuple.ip[VLIB_RX]);
   cl_args.fib_index = ret_fib_index;
+
+  /* Drain any pending throttled entries that were learned in the meantime */
+  cnat_client_throttle_pool_process ();
 
   /* Throttle */
   clib_spinlock_lock (&cnat_client_db.throttle_lock);
@@ -1021,20 +1068,32 @@ cnat_translation (vlib_buffer_t *b, ip_address_family_t af, cnat_timestamp_rewri
   if (PREDICT_FALSE (rw->cts_flags & CNAT_TS_RW_FLAG_NO_NAT))
     return;
 
+  if (PREDICT_FALSE (b->current_length <= iph_offset))
+    return;
+  u32 avail_len = b->current_length - iph_offset;
+
   if (AF_IP4 == af)
     {
+      if (PREDICT_FALSE (avail_len < sizeof (ip4_header_t)))
+	return;
       ip4 = (ip4_header_t *) ((u8 *) vlib_buffer_get_current (b) + iph_offset);
-      udp0 = (udp_header_t *) (ip4 + 1);
+      u32 ihl = ip4_header_bytes (ip4);
+      if (PREDICT_FALSE (ihl < sizeof (ip4_header_t) || avail_len < ihl + 8))
+	return;
+      udp0 = (udp_header_t *) ((u8 *) ip4 + ihl);
       u8 cts_flags = rw->cts_flags;
       cnat_translation_ip4 (&rw->tuple, ip4, udp0, lifetime, tcp_max_age, vnet_buffer (b)->oflags,
-			    &rw->cksum, &cts_flags);
+			    &rw->cksum, &cts_flags, avail_len);
       rw->cts_flags = cts_flags;
     }
   else
     {
+      if (PREDICT_FALSE (avail_len < sizeof (ip6_header_t) + 8))
+	return;
       ip6 = (ip6_header_t *) ((u8 *) vlib_buffer_get_current (b) + iph_offset);
       udp0 = (udp_header_t *) (ip6 + 1);
-      cnat_translation_ip6 (&rw->tuple, ip6, udp0, lifetime, tcp_max_age, vnet_buffer (b)->oflags);
+      cnat_translation_ip6 (&rw->tuple, ip6, udp0, lifetime, tcp_max_age, vnet_buffer (b)->oflags,
+			    avail_len);
     }
 }
 

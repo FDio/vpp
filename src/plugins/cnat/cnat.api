@@ -125,6 +125,10 @@ define cnat_translation_dump
   u32 context;
 };
 
+/** \brief Purge active CNAT sessions without removing translations or policies
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+*/
 autoreply define cnat_session_purge
 {
   u32 client_index;

@@ -7,12 +7,44 @@
 #define __CNAT_INLINE_H__
 
 #include <cnat/cnat_session.h>
+#include <cnat/cnat_client.h>
 #include <cnat/cnat_types.h>
 #include <cnat/cnat_bihash.h>
 #include "cnat_log.h"
 
 #include <vnet/ip/ip4_inlines.h>
 #include <vnet/ip/ip6_inlines.h>
+#include <vnet/ip/icmp46_packet.h>
+
+static_always_inline u8
+icmp_type_is_error_message (u8 icmp_type)
+{
+  switch (icmp_type)
+    {
+    case ICMP4_destination_unreachable:
+    case ICMP4_time_exceeded:
+    case ICMP4_parameter_problem:
+    case ICMP4_source_quench:
+    case ICMP4_redirect:
+    case ICMP4_alternate_host_address:
+      return 1;
+    }
+  return 0;
+}
+
+static_always_inline u8
+icmp6_type_is_error_message (u8 icmp_type)
+{
+  switch (icmp_type)
+    {
+    case ICMP6_packet_too_big:
+    case ICMP6_destination_unreachable:
+    case ICMP6_time_exceeded:
+    case ICMP6_parameter_problem:
+      return 1;
+    }
+  return 0;
+}
 
 always_inline cnat_timestamp_t *
 cnat_timestamp_get_if_exists (u32 index)
@@ -61,6 +93,18 @@ cnat_timestamp_alloc (u32 fib_index, bool is_v6)
   u32 pidx;
 
   clib_rwlock_writer_lock (&ctm->ts_lock);
+  if (is_v6)
+    {
+      if (PREDICT_FALSE (fib_index >= vec_len (ctm->sessions_per_vrf_ip6)))
+	vec_validate_init_empty_aligned (ctm->sessions_per_vrf_ip6, fib_index,
+					 ctm->max_sessions_per_vrf, CLIB_CACHE_LINE_BYTES);
+    }
+  else
+    {
+      if (PREDICT_FALSE (fib_index >= vec_len (ctm->sessions_per_vrf_ip4)))
+	vec_validate_init_empty_aligned (ctm->sessions_per_vrf_ip4, fib_index,
+					 ctm->max_sessions_per_vrf, CLIB_CACHE_LINE_BYTES);
+    }
   int *sessions_per_vrf = is_v6 ? ctm->sessions_per_vrf_ip6 : ctm->sessions_per_vrf_ip4;
   if (PREDICT_FALSE (vec_elt (sessions_per_vrf, fib_index) <= 0))
     goto err;
@@ -138,6 +182,8 @@ cnat_timestamp_new (u32 t, u32 fib_index, bool is_v6)
    * this will be incremented when adding the reverse
    * session in cnat_rsession_create */
   ts->ts_session_refcnt = 1;
+  ts->ts_fwd_cci = INDEX_INVALID;
+  ts->ts_fwd_fib_index = ~0;
   return index;
 }
 
@@ -174,6 +220,11 @@ cnat_timestamp_free (u32 index, bool is_v6)
 	if (ts->ts_rw_bm & (1 << i))
 	  cnat_timestamp_rewrite_free (&ts->cts_rewrites[i]);
 
+      if (INDEX_INVALID != ts->ts_fwd_cci)
+	{
+	  cnat_client_free_by_cci (ts->ts_fwd_cci, ts->ts_fwd_fib_index);
+	  ts->ts_fwd_cci = INDEX_INVALID;
+	}
       cnat_timestamp_destroy (index, is_v6);
     }
 }

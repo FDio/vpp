@@ -15,11 +15,14 @@ dpo_type_t cnat_client_dpo;
 static dpo_type_t cnat_client_return_dpo;
 static dpo_type_t cnat_client_snat_dnat_dpo;
 fib_source_t cnat_fib_source;
+static clib_spinlock_t cnat_zombie_lock;
+static index_t *cnat_client_zombies;
+static u8 cnat_client_zombie_rpc_pending;
 
 static_always_inline u8
 cnat_client_is_clone (cnat_client_t * cc)
 {
-  return (FIB_NODE_INDEX_INVALID == cc->cc_fei);
+  return (!(cc->flags & CNAT_TR_FLAG_NO_CLIENT) && (FIB_NODE_INDEX_INVALID == cc->cc_fei));
 }
 
 static void
@@ -68,21 +71,101 @@ cnat_client_db_add (cnat_client_t *cc, u32 fib_index)
 }
 
 static void
-cnat_client_destroy (cnat_client_t *cc, u32 fib_index)
+cnat_client_destroy (cnat_client_t *cc)
 {
+  index_t cci = cc - cnat_client_pool;
+  u32 fib_index = cc->cc_fib_index;
   ASSERT (!cnat_client_is_clone (cc));
+  cc->zombie = 0;
 
   if (cc->flags & CNAT_TR_FLAG_NO_CLIENT)
     cnat_client_db_remove (cc, fib_index);
   else
     {
+      fib_protocol_t fproto = ip_address_family_to_fib_proto (ip_addr_version (&cc->cc_ip));
       ASSERT (fib_entry_is_sourced (cc->cc_fei, cnat_fib_source));
       fib_table_entry_delete_index (cc->cc_fei, cnat_fib_source);
+      cc = cnat_client_get (cci);
 
       cnat_client_db_remove (cc, fib_index);
       dpo_reset (&cc->cc_parent);
+      fib_table_unlock (fib_index, fproto, cnat_fib_source);
     }
-  pool_put (cnat_client_pool, cc);
+  pool_put_index (cnat_client_pool, cci);
+}
+
+static void
+cnat_client_zombie_reap_rpc_cb (const void *arg)
+{
+  (void) arg;
+  cnat_client_reap_zombies (vlib_get_main ());
+}
+
+static void
+cnat_client_release_or_defer (cnat_client_t *cc)
+{
+  cc = cnat_client_get (cc->parent_cci);
+  if (vlib_get_thread_index () == 0 &&
+      (vlib_num_workers () == 0 || vlib_worker_thread_barrier_held ()))
+    {
+      cnat_client_destroy (cc);
+      return;
+    }
+
+  u8 exp = 0;
+  if (clib_atomic_cmp_and_swap_acq_relax_n (&cc->zombie, &exp, 1, 0))
+    {
+      clib_spinlock_lock (&cnat_zombie_lock);
+      vec_add1 (cnat_client_zombies, cc - cnat_client_pool);
+      clib_spinlock_unlock (&cnat_zombie_lock);
+      if (vlib_get_thread_index () != 0 &&
+	  __atomic_exchange_n (&cnat_client_zombie_rpc_pending, 1, __ATOMIC_ACQ_REL) == 0)
+	vlib_rpc_call_main_thread (cnat_client_zombie_reap_rpc_cb, NULL, 0);
+    }
+}
+
+void
+cnat_client_reap_zombies (vlib_main_t *vm)
+{
+  u32 n_zombies;
+  index_t *zombies = NULL, *ccip;
+  u8 need_barrier;
+
+  __atomic_store_n (&cnat_client_zombie_rpc_pending, 0, __ATOMIC_RELEASE);
+
+  clib_spinlock_lock (&cnat_zombie_lock);
+  n_zombies = vec_len (cnat_client_zombies);
+  clib_spinlock_unlock (&cnat_zombie_lock);
+
+  if (0 == n_zombies)
+    return;
+
+  need_barrier = (vlib_num_workers () > 0 && !vlib_worker_thread_barrier_held ());
+  if (need_barrier)
+    vlib_worker_thread_barrier_sync (vm);
+
+  __atomic_store_n (&cnat_client_zombie_rpc_pending, 0, __ATOMIC_RELEASE);
+
+  clib_spinlock_lock (&cnat_zombie_lock);
+  zombies = cnat_client_zombies;
+  cnat_client_zombies = NULL;
+  clib_spinlock_unlock (&cnat_zombie_lock);
+
+  vec_foreach (ccip, zombies)
+    {
+      if (pool_is_free_index (cnat_client_pool, *ccip))
+	continue;
+      cnat_client_t *cc = cnat_client_get (*ccip);
+      if (!cc->zombie)
+	continue;
+      cc->zombie = 0;
+      if (0 == cc->tr_refcnt && 0 == cc->session_refcnt)
+	cnat_client_destroy (cc);
+    }
+  vec_free (zombies);
+
+  if (need_barrier)
+    vlib_worker_thread_barrier_release (vm);
 }
 
 __clib_export void
@@ -91,10 +174,30 @@ cnat_client_free_by_ip (const ip46_address_t *ip, u32 fib_index, int is_session)
   cnat_client_t *cc;
   cc = (ip46_address_is_ip4 (ip) ? cnat_client_ip4_find (&ip->ip4, fib_index) :
 				   cnat_client_ip6_find (&ip->ip6, fib_index));
-  ASSERT (NULL != cc);
+  if (NULL == cc)
+    return;
 
-  if (0 == cc->tr_refcnt && (!is_session || 0 == cnat_client_uncnt_session (cc)))
-    cnat_client_destroy (cc, fib_index);
+  cc = cnat_client_get (cc->parent_cci);
+  if (!is_session && cc->tr_refcnt > 0)
+    cc->tr_refcnt--;
+
+  u32 refcnt = is_session ? cnat_client_uncnt_session (cc) : cc->session_refcnt;
+  if (0 == cc->tr_refcnt && 0 == refcnt)
+    cnat_client_release_or_defer (cc);
+}
+
+__clib_export void
+cnat_client_free_by_cci (index_t cci, u32 fib_index)
+{
+  cnat_client_t *cc;
+  (void) fib_index;
+  if (INDEX_INVALID == cci || pool_is_free_index (cnat_client_pool, cci))
+    return;
+  cc = cnat_client_get (cci);
+  cc = cnat_client_get (cc->parent_cci);
+  u32 refcnt = cnat_client_uncnt_session (cc);
+  if (0 == cc->tr_refcnt && 0 == refcnt)
+    cnat_client_release_or_defer (cc);
 }
 
 void
@@ -141,14 +244,17 @@ void
 cnat_client_translation_deleted (index_t cci, u32 fib_index)
 {
   cnat_client_t *cc;
+  (void) fib_index;
   if (INDEX_INVALID == cci)
     return;
 
   cc = cnat_client_get (cci);
-  cc->tr_refcnt--;
+  cc = cnat_client_get (cc->parent_cci);
+  if (cc->tr_refcnt > 0)
+    cc->tr_refcnt--;
 
   if (0 == cc->tr_refcnt && 0 == cc->session_refcnt)
-    cnat_client_destroy (cc, fib_index);
+    cnat_client_release_or_defer (cc);
 }
 
 __clib_export index_t
@@ -168,16 +274,20 @@ cnat_client_add_pfx (const ip_address_t *pfx, u8 pfx_len, u32 fib_index, u32 fwd
 				 cnat_client_ip6_find (&pfx->ip.ip6, fib_index));
 
   if (NULL != cc)
-    return (cc - cnat_client_pool);
+    {
+      clib_atomic_store_rel_n (&cc->zombie, 0);
+      return (cc - cnat_client_pool);
+    }
 
-
-  pool_get_aligned (cnat_client_pool, cc, CLIB_CACHE_LINE_BYTES);
+  pool_get_aligned_zero (cnat_client_pool, cc, CLIB_CACHE_LINE_BYTES);
   cc->cc_locks = 1;
   cci = cc - cnat_client_pool;
   cc->parent_cci = cci;
   cc->flags = flags;
+  cc->zombie = 0;
   cc->tr_refcnt = 0;
   cc->session_refcnt = 0;
+  cc->cc_fib_index = fib_index;
   cc->fwd_fib_index = fwd_fib_index;
 
   if (flags & CNAT_TR_FLAG_RETURN_ONLY)
@@ -204,6 +314,7 @@ cnat_client_add_pfx (const ip_address_t *pfx, u8 pfx_len, u32 fib_index, u32 fwd
   fib_flags |=
     (flags & CNAT_TR_FLAG_EXCLUSIVE) ? FIB_ENTRY_FLAG_EXCLUSIVE : FIB_ENTRY_FLAG_INTERPOSE;
 
+  fib_table_lock (fib_index, fib_pfx.fp_proto, cnat_fib_source);
   fei = fib_table_entry_special_dpo_add (fib_index, &fib_pfx, cnat_fib_source, fib_flags, &tmp);
 
   cc = pool_elt_at_index (cnat_client_pool, cci);
@@ -247,6 +358,8 @@ cnat_client_dpo_interpose (const dpo_id_t * original,
   cc_clone->cc_fei = FIB_NODE_INDEX_INVALID;
   cc_clone->parent_cci = cc->parent_cci;
   cc_clone->flags = cc->flags;
+  cc_clone->zombie = 0;
+  cc_clone->cc_fib_index = cc->cc_fib_index;
   cc_clone->fwd_fib_index = cc->fwd_fib_index;
   cc_clone->dpo_type = cc->dpo_type;
   ip_address_copy (&cc_clone->cc_ip, &cc->cc_ip);
@@ -502,6 +615,7 @@ cnat_client_init (vlib_main_t * vm)
 					 FIB_SOURCE_BH_SIMPLE);
 
   clib_spinlock_init (&cnat_client_db.throttle_lock);
+  clib_spinlock_init (&cnat_zombie_lock);
   cnat_client_db.throttle_mem =
     hash_create_mem (0, sizeof (cnat_client_learn_args_t), sizeof (uword));
 

@@ -88,13 +88,18 @@ cnat_endpoint_decode (const vl_api_cnat_endpoint_t * in,
 		      cnat_endpoint_t * out)
 {
   int rv = 0;
+  clib_memset (out, 0, sizeof (*out));
   out->ce_port = in->port;
   out->ce_sw_if_index = in->sw_if_index;
   out->ce_flags = 0;
   if (out->ce_sw_if_index == INDEX_INVALID)
     ip_address_decode2 (&in->addr, &out->ce_ip);
   else
-    rv = ip_address_family_decode (in->if_af, &out->ce_ip.version);
+    {
+      if (!vnet_sw_if_index_is_api_valid (out->ce_sw_if_index))
+	return VNET_API_ERROR_INVALID_SW_IF_INDEX;
+      rv = ip_address_family_decode (in->if_af, &out->ce_ip.version);
+    }
   return rv;
 }
 
@@ -306,7 +311,8 @@ vl_api_cnat_session_purge_t_handler (vl_api_cnat_session_purge_t * mp)
   vl_api_cnat_session_purge_reply_t *rmp;
   int rv;
 
-  rv = cnat_purge ();
+  cnat_client_throttle_pool_process ();
+  rv = cnat_session_purge ();
 
   REPLY_MACRO_END (VL_API_CNAT_SESSION_PURGE_REPLY);
 }

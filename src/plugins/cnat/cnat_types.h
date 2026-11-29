@@ -227,6 +227,10 @@ typedef struct cnat_timestamp_t_
   /* identifies which translation endpoint is used for these sessions */
   index_t ts_trk_index;
 
+  /* forward VIP client index & FIB for session_refcnt cleanup */
+  index_t ts_fwd_cci;
+  u32 ts_fwd_fib_index;
+
   /* expire after N seconds */
   u16 lifetime;
 
@@ -387,5 +391,18 @@ extern void cnat_enable_disable_scanner (cnat_scanner_cmd_t event_type);
 extern u8 cnat_resolve_ep (cnat_endpoint_t * ep);
 extern u8 cnat_resolve_addr (u32 sw_if_index, ip_address_family_t af,
 			     ip_address_t * addr);
+extern u8 cnat_resolve_addr_except (u32 sw_if_index, ip_address_family_t af,
+				    const ip_address_t *skip_addr, ip_address_t *addr);
+
+static_always_inline int
+cnat_ip_address_equal (const ip_address_t *a, const ip_address_t *b)
+{
+  if (ip_addr_version (a) != ip_addr_version (b))
+    return 0;
+  if (AF_IP4 == ip_addr_version (a))
+    return (ip_addr_v4 (a).as_u32 == ip_addr_v4 (b).as_u32);
+  return (ip_addr_v6 (a).as_u64[0] == ip_addr_v6 (b).as_u64[0] &&
+	  ip_addr_v6 (a).as_u64[1] == ip_addr_v6 (b).as_u64[1]);
+}
 
 #endif

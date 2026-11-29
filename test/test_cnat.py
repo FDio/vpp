@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import struct
 import unittest
 
 from framework import VppTestCase
@@ -25,7 +26,7 @@ from scapy.layers.inet import IP, UDP, TCP, ICMP
 from scapy.layers.inet import IPerror, TCPerror, UDPerror, ICMPerror
 from scapy.layers.inet6 import IPv6, IPerror6, ICMPv6DestUnreach
 from scapy.layers.inet6 import ICMPv6EchoRequest, ICMPv6EchoReply
-from scapy.layers.inet6 import ICMPv6TimeExceeded
+from scapy.layers.inet6 import ICMPv6TimeExceeded, ICMPv6PacketTooBig
 
 from ipaddress import ip_network
 
@@ -1719,6 +1720,348 @@ class TestCNatDHCP(CnatCommonTestCase):
 
     def test_dhcp_snat_output_drops_unresolved_address_v6(self):
         self._test_dhcp_snat_output_drops_unresolved_address(True)
+
+
+@unittest.skipIf("cnat" in config.excluded_plugins, "Exclude CNAT plugin tests")
+class TestCNatVrfAndIcmpFixes(CnatCommonTestCase):
+    """CNat VRF client lifecycle, ICMPv6 PMTUD, UDP checksum and purge fixes"""
+
+    vpp_worker_count = 2
+
+    def setUp(self):
+        super(TestCNatVrfAndIcmpFixes, self).setUp()
+        self.translations = []
+        self.create_pg_interfaces(range(3))
+        self.pg0.generate_remote_hosts(N_REMOTE_HOSTS)
+        self.pg1.generate_remote_hosts(N_REMOTE_HOSTS)
+        self.pg2.generate_remote_hosts(N_REMOTE_HOSTS)
+
+        for i in self.pg_interfaces:
+            i.admin_up()
+            i.config_ip4()
+            i.resolve_arp()
+            i.config_ip6()
+            i.resolve_ndp()
+            i.configure_ipv4_neighbors()
+            i.configure_ipv6_neighbors()
+
+    def tearDown(self):
+        self.vapi.cli("test cnat scanner off")
+        for translation in self.translations:
+            translation.remove_vpp_config()
+        self.translations = []
+        self.vapi.cnat_session_purge()
+        self.assertFalse(self.vapi.cnat_session_dump())
+
+        for i in self.pg_interfaces:
+            i.unconfig_ip4()
+            i.unconfig_ip6()
+            i.admin_down()
+        super(TestCNatVrfAndIcmpFixes, self).tearDown()
+
+    def test_icmp6_ptb_translation(self):
+        """ICMPv6 Packet Too Big (type 2) translation through IPv6 VIP"""
+        tr = Translation(
+            self,
+            TCP,
+            Endpoint(ip="30::1", port=5555, is_v6=True),
+            [
+                (
+                    Endpoint(is_v6=True),
+                    Endpoint(pg=self.pg1, pgi=0, port=4001, is_v6=True),
+                )
+            ],
+            0x9F,
+        ).add_vpp_config()
+        self.translations.append(tr)
+
+        ctx = CnatTestContext(self, TCP, is_v6=True)
+        ctx.cnat_send(self.pg0, 0, 1234, self.pg1, tr.vip.ip, tr.vip.port)
+        ctx.cnat_expect(self.pg0, 0, 1234, self.pg1, 0, 4001)
+
+        inner_pkt = ctx.rxs[0][IPv6]
+        ptb = (
+            Ether(src=self.pg1.remote_mac, dst=self.pg1.local_mac)
+            / IPv6(src=self.pg1.remote_hosts[0].ip6, dst=self.pg0.remote_hosts[0].ip6)
+            / ICMPv6PacketTooBig(mtu=1280)
+            / inner_pkt
+        )
+        rxs = self.send_and_expect(self.pg1, [ptb], self.pg0)
+        self.assertEqual(len(rxs), 1)
+        rx = rxs[0]
+        self.assert_packet_checksums_valid(rx)
+        self.assertEqual(rx[IPv6].src, "30::1")
+        self.assertEqual(rx[IPv6].dst, self.pg0.remote_hosts[0].ip6)
+        self.assertEqual(rx[ICMPv6PacketTooBig].mtu, 1280)
+
+        rebuilt_outer = IPv6(bytes(rx[IPv6]))
+        del rebuilt_outer[ICMPv6PacketTooBig].cksum
+        rebuilt_outer = IPv6(bytes(rebuilt_outer))
+        self.assertEqual(
+            rx[ICMPv6PacketTooBig].cksum, rebuilt_outer[ICMPv6PacketTooBig].cksum
+        )
+
+        inner_raw = bytes(rx[ICMPv6PacketTooBig].payload)
+        inner = IPv6(inner_raw)
+        self.assertEqual(inner.src, self.pg0.remote_hosts[0].ip6)
+        self.assertEqual(inner.dst, "30::1")
+        self.assertEqual(inner[TCP].sport, 1234)
+        self.assertEqual(inner[TCP].dport, 5555)
+        rebuilt_inner = IPv6(inner_raw)
+        del rebuilt_inner[TCP].chksum
+        rebuilt_inner = IPv6(bytes(rebuilt_inner))
+        self.assertEqual(inner[TCP].chksum, rebuilt_inner[TCP].chksum)
+
+    def test_icmp4_short_quote(self):
+        """ICMPv4 Fragmentation Needed with classic 8-byte L4 quote"""
+        tr = Translation(
+            self,
+            TCP,
+            Endpoint(ip="30.0.0.1", port=5555, is_v6=False),
+            [
+                (
+                    Endpoint(is_v6=False),
+                    Endpoint(pg=self.pg1, pgi=0, port=4001, is_v6=False),
+                )
+            ],
+            0x9F,
+        ).add_vpp_config()
+        self.translations.append(tr)
+
+        ctx = CnatTestContext(self, TCP, is_v6=False)
+        ctx.cnat_send(self.pg0, 0, 1234, self.pg1, tr.vip.ip, tr.vip.port)
+        ctx.cnat_expect(self.pg0, 0, 1234, self.pg1, 0, 4001)
+
+        short_quote = bytes(ctx.rxs[0][IP])[:28]
+        self.assertEqual(len(short_quote), 28)
+        frag_needed = (
+            Ether(src=self.pg1.remote_mac, dst=self.pg1.local_mac)
+            / IP(src=self.pg1.remote_hosts[0].ip4, dst=self.pg0.remote_hosts[0].ip4)
+            / ICMP(type=3, code=4, nexthopmtu=1400)
+            / Raw(short_quote)
+        )
+        rxs = self.send_and_expect(self.pg1, [frag_needed], self.pg0)
+        self.assertEqual(len(rxs), 1)
+        rx = rxs[0]
+        self.assert_packet_checksums_valid(rx)
+        self.assertEqual(rx[IP].src, "30.0.0.1")
+        self.assertEqual(rx[IP].dst, self.pg0.remote_hosts[0].ip4)
+        self.assertEqual(rx[ICMP].type, 3)
+        self.assertEqual(rx[ICMP].code, 4)
+        self.assertEqual(rx[ICMP].nexthopmtu, 1400)
+
+        rebuilt_outer = IP(bytes(rx[IP]))
+        del rebuilt_outer[IP].chksum
+        del rebuilt_outer[ICMP].chksum
+        rebuilt_outer = IP(bytes(rebuilt_outer))
+        self.assertEqual(rx[IP].chksum, rebuilt_outer[IP].chksum)
+        self.assertEqual(rx[ICMP].chksum, rebuilt_outer[ICMP].chksum)
+
+        inner_raw = bytes(rx[ICMP].payload)
+        self.assertEqual(len(inner_raw), 28)
+        inner_ip = IP(inner_raw)
+        self.assertEqual(inner_ip.src, self.pg0.remote_hosts[0].ip4)
+        self.assertEqual(inner_ip.dst, "30.0.0.1")
+        rebuilt_inner_ip = IP(inner_raw)
+        del rebuilt_inner_ip[IP].chksum
+        rebuilt_inner_ip = IP(bytes(rebuilt_inner_ip))
+        self.assertEqual(inner_ip.chksum, rebuilt_inner_ip.chksum)
+        inner_sport, inner_dport = struct.unpack("!HH", inner_raw[20:24])
+        self.assertEqual(inner_sport, 1234)
+        self.assertEqual(inner_dport, 5555)
+
+    def test_udp_zero_checksum_and_rfc768_fold(self):
+        """UDP zero checksum stays 0 and computed 0x0000 folds to 0xffff"""
+        tr = Translation(
+            self,
+            UDP,
+            Endpoint(ip="30.0.0.2", port=5553, is_v6=False),
+            [
+                (
+                    Endpoint(is_v6=False),
+                    Endpoint(pg=self.pg1, pgi=2, port=4003, is_v6=False),
+                )
+            ],
+            0x9F,
+        ).add_vpp_config()
+        self.translations.append(tr)
+
+        # 1. Zero UDP checksum must be preserved as 0
+        pkt_zero = (
+            Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+            / IP(src=self.pg0.remote_hosts[0].ip4, dst="30.0.0.2")
+            / UDP(sport=2345, dport=5553, chksum=0)
+            / Raw(b"zero-cksum")
+        )
+        rxs = self.send_and_expect(self.pg0, [pkt_zero], self.pg1)
+        self.assertEqual(len(rxs), 1)
+        self.assertEqual(rxs[0][IP].dst, self.pg1.remote_hosts[2].ip4)
+        self.assertEqual(rxs[0][UDP].dport, 4003)
+        self.assertEqual(rxs[0][UDP].chksum, 0)
+
+        # 2. Non-zero UDP checksum folding to 0x0000 after translation must become 0xffff
+        base_trans = IP(
+            bytes(
+                IP(src=self.pg0.remote_hosts[0].ip4, dst=self.pg1.remote_hosts[2].ip4)
+                / UDP(sport=2346, dport=4003)
+                / Raw(b"fold\x00\x00")
+            )
+        )
+        fold_val = base_trans[UDP].chksum
+        # Adjust the last 2 bytes so the translated checksum folds to 0xffff (raw ~0xffff == 0)
+        adj_payload = b"fold" + struct.pack("!H", fold_val)
+        pkt_orig_built = IP(
+            bytes(
+                IP(src=self.pg0.remote_hosts[0].ip4, dst="30.0.0.2")
+                / UDP(sport=2346, dport=5553)
+                / Raw(adj_payload)
+            )
+        )
+        pkt_trans_built = IP(
+            bytes(
+                IP(src=self.pg0.remote_hosts[0].ip4, dst=self.pg1.remote_hosts[2].ip4)
+                / UDP(sport=2346, dport=4003)
+                / Raw(adj_payload)
+            )
+        )
+        self.assertEqual(pkt_trans_built[UDP].chksum, 0xFFFF)
+        self.assertNotEqual(pkt_orig_built[UDP].chksum, 0)
+
+        pkt_fold = (
+            Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac) / pkt_orig_built
+        )
+        rxs = self.send_and_expect(self.pg0, [pkt_fold], self.pg1)
+        self.assertEqual(len(rxs), 1)
+        self.assert_packet_checksums_valid(rxs[0])
+        self.assertEqual(rxs[0][UDP].chksum, 0xFFFF)
+
+        # 3. Inner UDP checksum inside ICMPv4 error folding to 0x0000 -> 0xffff
+        # Construct forward-flow quote from backend (src=client, dst=backend) with
+        # cksum != 0 whose translated form (src=client, dst=VIP) folds to 0xFFFF.
+        fwd_base = IP(
+            bytes(
+                IP(src=self.pg0.remote_hosts[0].ip4, dst="30.0.0.2")
+                / UDP(sport=2346, dport=5553)
+                / Raw(b"icmp\x00\x00")
+            )
+        )
+        fwd_val = fwd_base[UDP].chksum
+        fwd_payload = b"icmp" + struct.pack("!H", fwd_val)
+        fwd_expected = IP(
+            bytes(
+                IP(src=self.pg0.remote_hosts[0].ip4, dst="30.0.0.2")
+                / UDP(sport=2346, dport=5553)
+                / Raw(fwd_payload)
+            )
+        )
+        fwd_inner = IP(
+            bytes(
+                IP(src=self.pg0.remote_hosts[0].ip4, dst=self.pg1.remote_hosts[2].ip4)
+                / UDP(sport=2346, dport=4003)
+                / Raw(fwd_payload)
+            )
+        )
+        self.assertEqual(fwd_expected[UDP].chksum, 0xFFFF)
+        self.assertNotEqual(fwd_inner[UDP].chksum, 0)
+
+        icmp_fold = (
+            Ether(src=self.pg1.remote_mac, dst=self.pg1.local_mac)
+            / IP(src=self.pg1.remote_hosts[2].ip4, dst=self.pg0.remote_hosts[0].ip4)
+            / ICMP(type=3, code=3)
+            / fwd_inner
+        )
+        rxs = self.send_and_expect(self.pg1, [icmp_fold], self.pg0)
+        self.assertEqual(len(rxs), 1)
+        self.assert_packet_checksums_valid(rxs[0])
+        self.assertEqual(rxs[0][IP].src, "30.0.0.2")
+        inner_out = IP(bytes(rxs[0][ICMP].payload))
+        self.assertEqual(inner_out[IP].dst, "30.0.0.2")
+        self.assertEqual(inner_out[UDP].dport, 5553)
+        self.assertEqual(inner_out[UDP].chksum, 0xFFFF)
+
+    def test_vip_client_lifecycle_and_session_purge(self):
+        """VIP client removal on expiry/purge and translation survival on purge"""
+        tr = Translation(
+            self,
+            TCP,
+            Endpoint(ip="30.0.0.1", port=5555, is_v6=False),
+            [
+                (
+                    Endpoint(is_v6=False),
+                    Endpoint(pg=self.pg1, pgi=0, port=4001, is_v6=False),
+                )
+            ],
+            0x9F,
+        ).add_vpp_config()
+        self.translations.append(tr)
+
+        # 1. cnat_session_purge clears sessions but keeps translation alive
+        ctx = CnatTestContext(self, TCP, is_v6=False)
+        ctx.cnat_send(self.pg0, 0, 1234, self.pg1, tr.vip.ip, tr.vip.port)
+        ctx.cnat_expect(self.pg0, 0, 1234, self.pg1, 0, 4001)
+        self.assertEqual(len(self.vapi.cnat_session_dump()), 2)
+        self.assertIn("30.0.0.1", self.vapi.cli("show cnat client"))
+
+        self.vapi.cnat_session_purge()
+        self.assertEqual(len(self.vapi.cnat_session_dump()), 0)
+        self.assertEqual(len(self.vapi.cnat_translation_dump()), 1)
+
+        # Translation still works after purge; delete translation while session lives
+        ctx.cnat_send(self.pg0, 0, 1235, self.pg1, tr.vip.ip, tr.vip.port)
+        ctx.cnat_expect(self.pg0, 0, 1235, self.pg1, 0, 4001)
+        tr.remove_vpp_config()
+        self.translations.remove(tr)
+        self.assertIn("30.0.0.1", self.vapi.cli("show cnat client"))
+
+        # 2. Scanner expiry releases VIP client refcnt and reaps zombie on main thread
+        self.vapi.cli("test cnat scanner on")
+        self.virtual_sleep(15)
+        self.vapi.cli("test cnat scanner off")
+        self.assertEqual(len(self.vapi.cnat_session_dump()), 0)
+        clients_out = self.vapi.cli("show cnat client")
+        self.assertNotIn("30.0.0.1", clients_out)
+        self.assertIn("0 clients", clients_out)
+
+        # 3. With scanner off: updating/overwriting translation and deleting it
+        #    keeps clients pinned only while sessions live, then purge reaps both
+        #    VIP and SNAT return clients immediately.
+        tr_snat = Translation(
+            self,
+            TCP,
+            Endpoint(ip="30.0.0.1", port=5555, is_v6=False),
+            [
+                (
+                    Endpoint(pg=self.pg2, pgi=0, is_v6=False),
+                    Endpoint(pg=self.pg1, pgi=0, port=4001, is_v6=False),
+                )
+            ],
+            0x9F,
+        ).add_vpp_config()
+        self.translations.append(tr_snat)
+
+        ctx.cnat_send(self.pg0, 0, 2222, self.pg1, tr_snat.vip.ip, tr_snat.vip.port)
+        ctx.cnat_expect(self.pg2, 0, 2222, self.pg1, 0, 4001)
+        clients_out = self.vapi.cli("show cnat client")
+        self.assertIn("30.0.0.1", clients_out)
+        self.assertIn(self.pg2.remote_hosts[0].ip4, clients_out)
+
+        # Overwrite translation to a different backend port while scanner is off
+        tr_snat.paths[0][DST].udpate(pg=self.pg1, pgi=0, port=4002, is_v6=False)
+        tr_snat.add_vpp_config()
+        ctx.cnat_send(self.pg0, 1, 2223, self.pg1, tr_snat.vip.ip, tr_snat.vip.port)
+        ctx.cnat_expect(self.pg2, 0, 2223, self.pg1, 0, 4002)
+
+        tr_snat.remove_vpp_config()
+        self.translations.remove(tr_snat)
+        clients_out = self.vapi.cli("show cnat client")
+        self.assertIn("30.0.0.1", clients_out)
+        self.assertIn(self.pg2.remote_hosts[0].ip4, clients_out)
+
+        self.vapi.cnat_session_purge()
+        clients_out = self.vapi.cli("show cnat client")
+        self.assertNotIn("30.0.0.1", clients_out)
+        self.assertNotIn(self.pg2.remote_hosts[0].ip4, clients_out)
+        self.assertIn("0 clients", clients_out)
 
 
 if __name__ == "__main__":

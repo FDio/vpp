@@ -111,6 +111,8 @@ cnat_input_feature_new_flow_inline (vlib_main_t *vm, vlib_buffer_t *b, ip_addres
 
   /* refcnt session in current client */
   cnat_client_cnt_session (cc);
+  ts->ts_fwd_cci = cc->parent_cci;
+  ts->ts_fwd_fib_index = CNAT_FIB_TABLE;
   if (ct->flags & CNAT_TR_FLAG_NO_RETURN_SESSION)
     vnet_buffer2 (b)->session.flags |= CNAT_BUFFER_SESSION_FLAG_NO_RETURN;
   else
@@ -407,7 +409,7 @@ cnat_output_feature_new_flow_inline (vlib_main_t *vm, vlib_buffer_t *b, ip_addre
   /* For ICMP, both src and dst port fields store the identifier.
    * Set port[VLIB_TX] to the allocated sport so the return session
    * key matches the forward session's identifier. */
-  if (rw->tuple.iproto == IP_PROTOCOL_ICMP)
+  if (rw->tuple.iproto == IP_PROTOCOL_ICMP || rw->tuple.iproto == IP_PROTOCOL_ICMP6)
     rw->tuple.port[VLIB_TX] = sport;
 
   rw->cts_lbi = INDEX_INVALID;

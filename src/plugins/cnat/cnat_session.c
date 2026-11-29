@@ -292,8 +292,8 @@ cnat_session_free__ (cnat_session_t *session)
    * the forward and return sessions are reaped by the scanner. */
   if (!(session->value.cs_flags & CNAT_SESSION_IS_RETURN))
     {
-      int *sessions_per_vrf = is_v6 ? ctm->sessions_per_vrf_ip6 : ctm->sessions_per_vrf_ip4;
       clib_rwlock_writer_lock (&ctm->ts_lock);
+      int *sessions_per_vrf = is_v6 ? ctm->sessions_per_vrf_ip6 : ctm->sessions_per_vrf_ip4;
       vec_elt (sessions_per_vrf, session->key.fib_index)++;
       clib_rwlock_writer_unlock (&ctm->ts_lock);
     }
@@ -331,6 +331,7 @@ cnat_session_purge (void)
   vec_foreach (key, ctx.keys) cnat_session_free ((cnat_session_t *) key);
 
   vec_free (ctx.keys);
+  cnat_client_reap_zombies (vlib_get_main ());
 
   return (0);
 }
