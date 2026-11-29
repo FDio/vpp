@@ -166,6 +166,7 @@ hpack_decode_huffman_inline (u8 *p, u8 *end, u8 **buf, uword *buf_len, uword *de
 	  accumulator |= (u64) *p++;
 	}
       /* first try short codes (5 - 8 bits) */
+      /* coverity[negative_shift] - accumulator_len is 8 to 64 after refill */
       code =
 	&huff_code_table_fast[(u8) (accumulator >> (accumulator_len - 8))];
       /* zero code length mean no luck */
@@ -193,6 +194,7 @@ hpack_decode_huffman_inline (u8 *p, u8 *end, u8 **buf, uword *buf_len, uword *de
 	  if (hg->code_len > accumulator_len)
 	    return HPACK_ERROR_COMPRESSION;
 	  /* trim code to correct length */
+	  /* coverity[large_shift] - slow table code lengths are at most 30 */
 	  u32 code = (accumulator >> (accumulator_len - hg->code_len)) &
 		     ((1 << hg->code_len) - 1);
 	  /* The 30-bit EOS symbol is forbidden inside a string. */
@@ -229,6 +231,7 @@ hpack_decode_huffman_inline (u8 *p, u8 *end, u8 **buf, uword *buf_len, uword *de
 		break;
 	    }
 	  /* we must end with EOS here */
+	  /* coverity[overflow_before_widen] - at most 4 bits remain here */
 	  if (((1 << accumulator_len) - 1) !=
 	      (accumulator & ((1 << accumulator_len) - 1)))
 	    return HPACK_ERROR_COMPRESSION;
