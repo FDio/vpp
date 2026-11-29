@@ -51,8 +51,9 @@ cnat_input_feature_new_flow_inline (vlib_main_t *vm, vlib_buffer_t *b, ip_addres
       udp0 = (udp_header_t *) (ip6 + 1);
     }
 
-  cc = AF_IP4 == af ? cnat_client_ip4_find (&ip4->dst_address, CNAT_FIB_TABLE) :
-		      cnat_client_ip6_find (&ip6->dst_address, CNAT_FIB_TABLE);
+  u32 fwd_fib_index = vnet_buffer (b)->ip.fib_index;
+  cc = AF_IP4 == af ? cnat_client_ip4_find (&ip4->dst_address, fwd_fib_index) :
+		      cnat_client_ip6_find (&ip6->dst_address, fwd_fib_index);
   if (!cc)
     return NULL; /* dst address is not a vip */
 
@@ -87,6 +88,13 @@ cnat_input_feature_new_flow_inline (vlib_main_t *vm, vlib_buffer_t *b, ip_addres
       rw->cts_dpoi_next_node = IP_LOOKUP_NEXT_DROP;
       return (rw);
     }
+  if (PREDICT_FALSE (trk0->ct_fib_idx != fwd_fib_index &&
+		     !(ct->flags & CNAT_TR_FLAG_NO_RETURN_SESSION)))
+    {
+      rw->cts_flags |= CNAT_TS_RW_FLAG_CROSS_VRF_DROP;
+      rw->cts_dpoi_next_node = IP_LOOKUP_NEXT_DROP;
+      return (rw);
+    }
   trk0_i = trk0 - cnat_ep_trk_pool;
   /* never source nat in this node */
   ip46_address_copy (&rw->tuple.ip[VLIB_TX], &ip_addr_46 (&trk0->ct_ep[VLIB_TX].ce_ip));
@@ -95,6 +103,8 @@ cnat_input_feature_new_flow_inline (vlib_main_t *vm, vlib_buffer_t *b, ip_addres
 			      rw->tuple.port[VLIB_TX];
 
   ts->ts_trk_index = trk0_i;
+  if (!(trk0->ct_flags & CNAT_TRK_FLAG_NO_NAT) && trk0->ct_fib_idx != fwd_fib_index)
+    cnat_rw_set_tx_fib_index (rw, trk0->ct_fib_idx);
   if (trk0->ct_flags & CNAT_TRK_FLAG_NO_NAT)
     {
       const dpo_id_t *dpo0;
@@ -112,7 +122,7 @@ cnat_input_feature_new_flow_inline (vlib_main_t *vm, vlib_buffer_t *b, ip_addres
   /* refcnt session in current client */
   cnat_client_cnt_session (cc);
   ts->ts_fwd_cci = cc->parent_cci;
-  ts->ts_fwd_fib_index = CNAT_FIB_TABLE;
+  ts->ts_fwd_fib_index = ct->ct_vip.ce_fib_idx;
   if (ct->flags & CNAT_TR_FLAG_NO_RETURN_SESSION)
     vnet_buffer2 (b)->session.flags |= CNAT_BUFFER_SESSION_FLAG_NO_RETURN;
   else
@@ -126,6 +136,7 @@ cnat_input_feature_new_flow_inline (vlib_main_t *vm, vlib_buffer_t *b, ip_addres
 
       rrw->cts_lbi = (u32) ~0;
       rrw->cts_dpoi_next_node = CTS_DPOI_NEXT_UNSET;
+      ts->cts_rewrites[CNAT_LOCATION_FIB + CNAT_IS_RETURN].rw_fib_index = trk0->ct_fib_idx;
 
       cnat_make_buffer_5tuple (b, af, &rrw->tuple, 0 /* iph_offset */, 1 /* swap */);
     }
@@ -184,6 +195,15 @@ cnat_input_feature_svc_chain (vlib_main_t *vm, cnat_main_t *cm, vlib_buffer_t *b
   return &ts->cts_rewrites[CNAT_LOCATION_INPUT];
 }
 
+static_always_inline void
+cnat_input_set_drop_error (vlib_node_runtime_t *node, vlib_buffer_t *b,
+			   const cnat_timestamp_rewrite_t *rw, u16 next0)
+{
+  if (PREDICT_FALSE (next0 == IP_LOOKUP_NEXT_DROP && rw &&
+		     (rw->cts_flags & CNAT_TS_RW_FLAG_CROSS_VRF_DROP)))
+    b->error = node->errors[CNAT_ERROR_CROSS_VRF_NO_RETURN];
+}
+
 always_inline uword
 cnat_input_feature_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame,
 		       ip_address_family_t af, u8 do_trace)
@@ -224,10 +244,15 @@ cnat_input_feature_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
       rw[2] = cnat_input_feature_svc_chain (vm, cm, b[2], af, ts[2]);
       rw[3] = cnat_input_feature_svc_chain (vm, cm, b[3], af, ts[3]);
 
-      cnat_set_rw_next_node (b[0], rw[0], &next[0]);
-      cnat_set_rw_next_node (b[1], rw[1], &next[1]);
-      cnat_set_rw_next_node (b[2], rw[2], &next[2]);
-      cnat_set_rw_next_node (b[3], rw[3], &next[3]);
+      cnat_set_rw_next_node (b[0], rw[0], &next[0], 1 /* allow_tx_fib */);
+      cnat_set_rw_next_node (b[1], rw[1], &next[1], 1 /* allow_tx_fib */);
+      cnat_set_rw_next_node (b[2], rw[2], &next[2], 1 /* allow_tx_fib */);
+      cnat_set_rw_next_node (b[3], rw[3], &next[3], 1 /* allow_tx_fib */);
+
+      cnat_input_set_drop_error (node, b[0], rw[0], next[0]);
+      cnat_input_set_drop_error (node, b[1], rw[1], next[1]);
+      cnat_input_set_drop_error (node, b[2], rw[2], next[2]);
+      cnat_input_set_drop_error (node, b[3], rw[3], next[3]);
 
       if (PREDICT_FALSE (do_trace))
 	{
@@ -275,7 +300,8 @@ cnat_input_feature_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t 
       ts[0] = cnat_timestamp_get (b[0]->flow_id);
 
       rw[0] = cnat_input_feature_svc_chain (vm, cm, b[0], af, ts[0]);
-      cnat_set_rw_next_node (b[0], rw[0], &next[0]);
+      cnat_set_rw_next_node (b[0], rw[0], &next[0], 1 /* allow_tx_fib */);
+      cnat_input_set_drop_error (node, b[0], rw[0], next[0]);
 
       if (PREDICT_FALSE (do_trace))
 	cnat_add_trace (vm, node, b[0], ts[0], rw[0]);
@@ -533,10 +559,10 @@ cnat_output_feature_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
       rw[2] = cnat_output_feature_svc_chain (vm, cm, b[2], af, ts[2]);
       rw[3] = cnat_output_feature_svc_chain (vm, cm, b[3], af, ts[3]);
 
-      cnat_set_rw_next_node (b[0], rw[0], &next[0]);
-      cnat_set_rw_next_node (b[1], rw[1], &next[1]);
-      cnat_set_rw_next_node (b[2], rw[2], &next[2]);
-      cnat_set_rw_next_node (b[3], rw[3], &next[3]);
+      cnat_set_rw_next_node (b[0], rw[0], &next[0], 0 /* allow_tx_fib */);
+      cnat_set_rw_next_node (b[1], rw[1], &next[1], 0 /* allow_tx_fib */);
+      cnat_set_rw_next_node (b[2], rw[2], &next[2], 0 /* allow_tx_fib */);
+      cnat_set_rw_next_node (b[3], rw[3], &next[3], 0 /* allow_tx_fib */);
 
       /* Prefetch next iteration. */
 
@@ -586,7 +612,7 @@ cnat_output_feature_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t
 
       ts[0] = cnat_timestamp_get (b[0]->flow_id);
       rw[0] = cnat_output_feature_svc_chain (vm, cm, b[0], af, ts[0]);
-      cnat_set_rw_next_node (b[0], rw[0], &next[0]);
+      cnat_set_rw_next_node (b[0], rw[0], &next[0], 0 /* allow_tx_fib */);
 
       if (PREDICT_FALSE (do_trace))
 	cnat_add_trace (vm, node, b[0], ts[0], rw[0]);

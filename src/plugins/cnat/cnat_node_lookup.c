@@ -26,9 +26,9 @@ VLIB_NODE_FN (cnat_lookup_feature_ip4_node)
 {
   if (PREDICT_FALSE ((node->flags & VLIB_NODE_FLAG_TRACE)))
     return cnat_lookup_inline (vm, node, frame, AF_IP4, 1 /* do_trace */, NULL, 1 /* is_feature */,
-			       true /* alloc_if_not_found */);
+			       true /* alloc_if_not_found */, 0 /* use_rx_if_fib */);
   return cnat_lookup_inline (vm, node, frame, AF_IP4, 0 /* do_trace */, NULL, 1 /* is_feature */,
-			     true /* alloc_if_not_found */);
+			     true /* alloc_if_not_found */, 0 /* use_rx_if_fib */);
 }
 
 VLIB_REGISTER_NODE (cnat_lookup_feature_ip4_node) = {
@@ -51,9 +51,9 @@ VLIB_NODE_FN (cnat_lookup_feature_ip6_node)
 {
   if (PREDICT_FALSE ((node->flags & VLIB_NODE_FLAG_TRACE)))
     return cnat_lookup_inline (vm, node, frame, AF_IP6, 1 /* do_trace */, NULL, 1 /* is_feature */,
-			       true /* alloc_if_not_found */);
+			       true /* alloc_if_not_found */, 0 /* use_rx_if_fib */);
   return cnat_lookup_inline (vm, node, frame, AF_IP6, 0 /* do_trace */, NULL, 1 /* is_feature */,
-			     true /* alloc_if_not_found */);
+			     true /* alloc_if_not_found */, 0 /* use_rx_if_fib */);
 }
 
 VLIB_REGISTER_NODE (cnat_lookup_feature_ip6_node) = {
@@ -106,20 +106,28 @@ cnat_writeback_new_flow (vlib_buffer_t *b, ip_address_family_t af, u16 *next)
 
   clib_memset_u8 (&session->key, 0, sizeof (session->key));
 
-  if (cnat_get_rsession_from_ts (ts, CNAT_IS_FWD, session))
-    /* no rewrite found, fallback to INPUT */
-    cnat_5tuple_copy (&session->key.cs_5tuple,
-		      &ts->cts_rewrites[CNAT_LOCATION_INPUT + CNAT_IS_FWD].tuple, 1 /* swap */);
-
   u32 *fib_index_by_sw_if_index =
     AF_IP6 == af ? ip6_main.fib_index_by_sw_if_index : ip4_main.fib_index_by_sw_if_index;
   set_buffer_fib_index_from_interface (fib_index_by_sw_if_index, b);
-  session->key.fib_index = vnet_buffer (b)->ip.fib_index;
+
+  if (cnat_get_rsession_from_ts (ts, CNAT_IS_FWD, session))
+    {
+      /* no rewrite found, fallback to INPUT */
+      cnat_5tuple_copy (&session->key.cs_5tuple,
+			&ts->cts_rewrites[CNAT_LOCATION_INPUT + CNAT_IS_FWD].tuple, 1 /* swap */);
+      session->key.fib_index = vnet_buffer (b)->ip.fib_index;
+    }
+  else if (session->key.fib_index == CNAT_FIB_INDEX_UNSET &&
+	   !(ts->ts_rw_bm & (1 << (CNAT_IS_RETURN + CNAT_LOCATION_INPUT))))
+    {
+      session->key.fib_index = vnet_buffer (b)->ip.fib_index;
+    }
+
   session->value.cs_session_index = b->flow_id;
   session->value.cs_flags = CNAT_SESSION_IS_RETURN;
   /* record the return-direction fib_index; used by cnat_get_rsession_from_ts
    * to reconstruct the reverse session key on deletion */
-  ts->cts_rewrites[CNAT_LOCATION_FIB + CNAT_IS_RETURN].rw_fib_index = vnet_buffer (b)->ip.fib_index;
+  ts->cts_rewrites[CNAT_LOCATION_FIB + CNAT_IS_RETURN].rw_fib_index = session->key.fib_index;
 
   clib_atomic_add_fetch (&ts->ts_session_refcnt, 1);
 

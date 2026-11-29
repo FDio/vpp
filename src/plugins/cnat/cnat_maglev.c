@@ -2,6 +2,7 @@
  * Copyright(c) 2022 Cisco Systems, Inc.
  */
 
+#include <vnet/fib/fib_table.h>
 #include <cnat/cnat_maglev.h>
 #include <cnat/cnat_translation.h>
 
@@ -68,8 +69,11 @@ cnat_translation_init_maglev (cnat_translation_t *ct)
   index_t *trk_index;
   u32 backend_index = 0;
 
-  if (vec_len (ct->ct_active_paths_indexes) == 0)
-    return;
+  if (vec_len (ct->ct_active_paths_indexes) == 0 || cm->maglev_len < 2)
+    {
+      vec_free (ct->lb_maglev);
+      return;
+    }
 
   vec_foreach (trk_index, ct->ct_active_paths_indexes)
     {
@@ -77,12 +81,19 @@ cnat_translation_init_maglev (cnat_translation_t *ct)
       cnat_maglev_perm_t permutation;
       u32 h1, h2;
 
+      fib_protocol_t fproto =
+	ip_address_family_to_fib_proto (ip_addr_version (&trk->ct_ep[VLIB_TX].ce_ip));
+      u32 table_id = 0;
+      if (trk->ct_fib_idx != CNAT_FIB_TABLE &&
+	  trk->ct_fib_idx < vec_len (fproto == FIB_PROTOCOL_IP4 ? ip4_main.fibs : ip6_main.fibs))
+	table_id = fib_table_get_table_id (trk->ct_fib_idx, fproto);
+
       if (AF_IP4 == ip_addr_version (&trk->ct_ep[VLIB_TX].ce_ip))
 	{
 	  u32 a, b, c;
 	  a = ip_addr_v4 (&trk->ct_ep[VLIB_TX].ce_ip).data_u32;
 	  b = (u64) trk->ct_ep[VLIB_TX].ce_port;
-	  c = 0;
+	  c = table_id;
 	  hash_v3_mix32 (a, b, c);
 	  hash_v3_finalize32 (a, b, c);
 	  h1 = c;
@@ -93,7 +104,7 @@ cnat_translation_init_maglev (cnat_translation_t *ct)
 	  u64 a, b, c;
 	  a = ip_addr_v6 (&trk->ct_ep[VLIB_TX].ce_ip).as_u64[0];
 	  b = ip_addr_v6 (&trk->ct_ep[VLIB_TX].ce_ip).as_u64[1];
-	  c = (u64) trk->ct_ep[VLIB_TX].ce_port;
+	  c = ((u64) table_id << 32) | (u64) trk->ct_ep[VLIB_TX].ce_port;
 	  hash_mix64 (a, b, c);
 	  h1 = c;
 	  h2 = b;
@@ -107,6 +118,12 @@ cnat_translation_init_maglev (cnat_translation_t *ct)
 	continue;
 
       vec_add1 (permutations, permutation);
+    }
+
+  if (vec_len (permutations) == 0)
+    {
+      vec_free (ct->lb_maglev);
+      return;
     }
 
   vec_sort_with_function (permutations, cnat_maglev_perm_compare);

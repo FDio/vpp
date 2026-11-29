@@ -31,7 +31,8 @@
 extern u8 *format_cnat_trace (u8 *s, va_list *args);
 
 typedef void (*cnat_node_sub_t) (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_buffer_t *b,
-				 u16 *next, ip_address_family_t af, f64 now, u8 do_trace);
+				 u16 *next, ip_address_family_t af, f64 now, u8 do_trace,
+				 bool *frame_created_session);
 
 typedef enum cnat_node_vip_next_t_
 {
@@ -894,7 +895,11 @@ cnat_load_balance (const cnat_translation_t *ct, ip_address_family_t af, ip4_hea
 			    ip6_compute_flow_hash (ip6, lb0->lb_hash_config));
 
   if (PREDICT_FALSE (ct->lb_type == CNAT_LB_MAGLEV))
-    bucket0 = ct->lb_maglev[hash_c0 % maglev_len];
+    {
+      if (PREDICT_FALSE (vec_len (ct->lb_maglev) != maglev_len))
+	return (0);
+      bucket0 = ct->lb_maglev[hash_c0 % maglev_len];
+    }
   else
     bucket0 = hash_c0 % lb0->lb_n_buckets;
 
@@ -987,8 +992,7 @@ cnat_rsession_create (cnat_timestamp_rewrite_t *rw, u32 flow_id, u32 ret_fib_ind
   if (add_client)
     {
       rsession->value.cs_flags |= CNAT_SESSION_FLAG_HAS_CLIENT;
-      cnat_rsession_create_client (rw, CNAT_FIB_TABLE);
-      cnat_client_throttle_pool_process (); /* FIXME */
+      cnat_rsession_create_client (rw, ret_fib_index);
     }
 
   if (sport)
@@ -1043,13 +1047,19 @@ out:
 }
 
 static_always_inline void
-cnat_set_rw_next_node (vlib_buffer_t *b, const cnat_timestamp_rewrite_t *rw, u16 *next0)
+cnat_set_rw_next_node (vlib_buffer_t *b, const cnat_timestamp_rewrite_t *rw, u16 *next0,
+		       u8 allow_tx_fib)
 {
   if (rw)
     {
       *next0 = rw->cts_dpoi_next_node == CTS_DPOI_NEXT_UNSET ? *next0 : rw->cts_dpoi_next_node;
-      vnet_buffer (b)->ip.adj_index[VLIB_TX] =
-	rw->cts_lbi == (u32) ~0 ? vnet_buffer (b)->ip.adj_index[VLIB_TX] : rw->cts_lbi;
+      if (rw->cts_flags & CNAT_TS_RW_FLAG_TX_FIB)
+	{
+	  if (allow_tx_fib)
+	    vnet_buffer (b)->sw_if_index[VLIB_TX] = rw->cts_tx_fib_index;
+	}
+      else if (rw->cts_lbi != (u32) ~0)
+	vnet_buffer (b)->ip.adj_index[VLIB_TX] = rw->cts_lbi;
     }
 }
 
@@ -1097,10 +1107,28 @@ cnat_translation (vlib_buffer_t *b, ip_address_family_t af, cnat_timestamp_rewri
     }
 }
 
+static_always_inline u32
+cnat_lookup_fib_index (vlib_buffer_t *b, u32 *fib_index_by_sw_if_index, u8 use_rx_if_fib)
+{
+  ip_lookup_set_buffer_fib_index (fib_index_by_sw_if_index, b);
+  if (use_rx_if_fib)
+    {
+      /* Use the ingress L3 interface's VRF (set by l2_to_bvi for BVI traffic,
+       * or local0 == 0 for VPP host-originated packets) so route-leaked VRF
+       * hairpin flows to FIB-0 Public VIPs keep per-VRF session keys and
+       * per-VRF session budgets instead of colliding in FIB 0. */
+      u32 rx_sw_if_index = vnet_buffer (b)->sw_if_index[VLIB_RX];
+      if (PREDICT_TRUE (rx_sw_if_index != (u32) ~0 && rx_sw_if_index != 0 &&
+			rx_sw_if_index < vec_len (fib_index_by_sw_if_index)))
+	return vec_elt (fib_index_by_sw_if_index, rx_sw_if_index);
+    }
+  return vnet_buffer (b)->ip.fib_index;
+}
+
 always_inline uword
 cnat_lookup_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame,
 		    ip_address_family_t af, u8 do_trace, cnat_node_sub_t cnat_sub, u8 is_feature,
-		    bool alloc_if_not_found)
+		    bool alloc_if_not_found, u8 use_rx_if_fib)
 {
   u32 n_left, *from;
   f64 now = vlib_time_now (vm);
@@ -1117,6 +1145,7 @@ cnat_lookup_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fr
   u64 hash[4];
   int rv[4];
   const bool is_v6 = AF_IP6 == af;
+  bool frame_created_session = false;
   u32 *fib_index_by_sw_if_index =
     is_v6 ? ip6_main.fib_index_by_sw_if_index : ip4_main.fib_index_by_sw_if_index;
 
@@ -1139,15 +1168,14 @@ cnat_lookup_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fr
       cnat_make_buffer_5tuple (b[2], af, (cnat_5tuple_t *) &bkey[2], 0, 0);
       cnat_make_buffer_5tuple (b[3], af, (cnat_5tuple_t *) &bkey[3], 0, 0);
 
-      ip_lookup_set_buffer_fib_index (fib_index_by_sw_if_index, b[0]);
-      ip_lookup_set_buffer_fib_index (fib_index_by_sw_if_index, b[1]);
-      ip_lookup_set_buffer_fib_index (fib_index_by_sw_if_index, b[2]);
-      ip_lookup_set_buffer_fib_index (fib_index_by_sw_if_index, b[3]);
-
-      session[0]->key.fib_index = vnet_buffer (b[0])->ip.fib_index;
-      session[1]->key.fib_index = vnet_buffer (b[1])->ip.fib_index;
-      session[2]->key.fib_index = vnet_buffer (b[2])->ip.fib_index;
-      session[3]->key.fib_index = vnet_buffer (b[3])->ip.fib_index;
+      session[0]->key.fib_index =
+	cnat_lookup_fib_index (b[0], fib_index_by_sw_if_index, use_rx_if_fib);
+      session[1]->key.fib_index =
+	cnat_lookup_fib_index (b[1], fib_index_by_sw_if_index, use_rx_if_fib);
+      session[2]->key.fib_index =
+	cnat_lookup_fib_index (b[2], fib_index_by_sw_if_index, use_rx_if_fib);
+      session[3]->key.fib_index =
+	cnat_lookup_fib_index (b[3], fib_index_by_sw_if_index, use_rx_if_fib);
 
       hash[0] = cnat_bihash_hash (&bkey[0]);
       hash[1] = cnat_bihash_hash (&bkey[1]);
@@ -1189,10 +1217,10 @@ cnat_lookup_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fr
 
       if (cnat_sub != NULL)
 	{
-	  cnat_sub (vm, node, b[0], &next[0], af, now, do_trace);
-	  cnat_sub (vm, node, b[1], &next[1], af, now, do_trace);
-	  cnat_sub (vm, node, b[2], &next[2], af, now, do_trace);
-	  cnat_sub (vm, node, b[3], &next[3], af, now, do_trace);
+	  cnat_sub (vm, node, b[0], &next[0], af, now, do_trace, &frame_created_session);
+	  cnat_sub (vm, node, b[1], &next[1], af, now, do_trace, &frame_created_session);
+	  cnat_sub (vm, node, b[2], &next[2], af, now, do_trace, &frame_created_session);
+	  cnat_sub (vm, node, b[3], &next[3], af, now, do_trace, &frame_created_session);
 	}
 
       if (n_left >= 8)
@@ -1202,15 +1230,14 @@ cnat_lookup_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fr
 	  cnat_make_buffer_5tuple (b[6], af, (cnat_5tuple_t *) &bkey[2], 0, 0);
 	  cnat_make_buffer_5tuple (b[7], af, (cnat_5tuple_t *) &bkey[3], 0, 0);
 
-	  ip_lookup_set_buffer_fib_index (fib_index_by_sw_if_index, b[4]);
-	  ip_lookup_set_buffer_fib_index (fib_index_by_sw_if_index, b[5]);
-	  ip_lookup_set_buffer_fib_index (fib_index_by_sw_if_index, b[6]);
-	  ip_lookup_set_buffer_fib_index (fib_index_by_sw_if_index, b[7]);
-
-	  session[0]->key.fib_index = vnet_buffer (b[4])->ip.fib_index;
-	  session[1]->key.fib_index = vnet_buffer (b[5])->ip.fib_index;
-	  session[2]->key.fib_index = vnet_buffer (b[6])->ip.fib_index;
-	  session[3]->key.fib_index = vnet_buffer (b[7])->ip.fib_index;
+	  session[0]->key.fib_index =
+	    cnat_lookup_fib_index (b[4], fib_index_by_sw_if_index, use_rx_if_fib);
+	  session[1]->key.fib_index =
+	    cnat_lookup_fib_index (b[5], fib_index_by_sw_if_index, use_rx_if_fib);
+	  session[2]->key.fib_index =
+	    cnat_lookup_fib_index (b[6], fib_index_by_sw_if_index, use_rx_if_fib);
+	  session[3]->key.fib_index =
+	    cnat_lookup_fib_index (b[7], fib_index_by_sw_if_index, use_rx_if_fib);
 
 	  hash[0] = cnat_bihash_hash (&bkey[0]);
 	  hash[1] = cnat_bihash_hash (&bkey[1]);
@@ -1258,8 +1285,8 @@ cnat_lookup_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fr
 	vnet_feature_next_u16 (&next[0], b[0]);
 
       cnat_make_buffer_5tuple (b[0], af, (cnat_5tuple_t *) &bkey[0], 0, 0);
-      ip_lookup_set_buffer_fib_index (fib_index_by_sw_if_index, b[0]);
-      session[0]->key.fib_index = vnet_buffer (b[0])->ip.fib_index;
+      session[0]->key.fib_index =
+	cnat_lookup_fib_index (b[0], fib_index_by_sw_if_index, use_rx_if_fib);
       hash[0] = cnat_bihash_hash (&bkey[0]);
 
       rv[0] = cnat_bihash_search_i2_hash (&cnat_session_db, hash[0], &bkey[0], &bvalue[0]);
@@ -1267,7 +1294,7 @@ cnat_lookup_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fr
 				    alloc_if_not_found);
 
       if (cnat_sub != NULL)
-	cnat_sub (vm, node, b[0], &next[0], af, now, do_trace);
+	cnat_sub (vm, node, b[0], &next[0], af, now, do_trace, &frame_created_session);
 
       b++;
       next++;
