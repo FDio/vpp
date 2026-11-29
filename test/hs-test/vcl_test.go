@@ -336,10 +336,11 @@ func testRetryAttach(s *VclSuite, proto string) {
 	vperfClnContainer := s.GetTransientContainerByName("client-app")
 	vperfClnContainer.CreateFile("/vcl.conf", getVclConfig(vperfClnContainer))
 
-	testClientCommand := fmt.Sprintf("vperf_client -U -p %s %s %s 2>&1 | tee %s",
+	// pipefail keeps the client's exit status through tee
+	testClientCommand := fmt.Sprintf("stdbuf -oL -eL vperf_client -U -p %s %s %s 2>&1 | tee %s",
 		proto, serverVethAddress, s.Ports.Port1, VclTestClnLogFileName(vperfClnContainer))
 	vperfClnContainer.AddEnvVar("VCL_CONFIG", "/vcl.conf")
-	o, err := vperfClnContainer.Exec(true, WrapCmdWithLineBuffering(testClientCommand))
+	o, err := vperfClnContainer.Exec(true, "bash -o pipefail -c %q", testClientCommand)
 	AssertNil(err)
 	AssertNotContains(o, "aborting test")
 	Log(o)
@@ -355,9 +356,9 @@ func testRetryAttach(s *VclSuite, proto string) {
 	time.Sleep(30 * time.Second) // Wait a moment for the re-attachment to happen
 
 	Log("... Running second vperf client test, after disconnect and re-attachment.")
-	testClientCommand = fmt.Sprintf("vperf_client -U -X -p %s %s %s 2>&1 | tee %s",
+	testClientCommand = fmt.Sprintf("stdbuf -oL -eL vperf_client -U -X -p %s %s %s 2>&1 | tee %s",
 		proto, serverVethAddress, s.Ports.Port1, VclTestClnLogFileName(vperfClnContainer))
-	o, err = vperfClnContainer.Exec(true, WrapCmdWithLineBuffering(testClientCommand))
+	o, err = vperfClnContainer.Exec(true, "bash -o pipefail -c %q", testClientCommand)
 	Log("****** Client output:\n%s\n******", o)
 
 	oSrv, errSrv := vperfSrvContainer.Exec(false, "cat %s", VclTestSrvLogFileName(vperfSrvContainer))

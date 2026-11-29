@@ -31,6 +31,7 @@ vppcom_cfg_init (vcl_cfg_t *vcl_cfg)
   vcl_cfg->event_queue_size = 2048;
   vcl_cfg->app_timeout = 10 * 60.0;
   vcl_cfg->session_timeout = 10 * 60.0;
+  vcl_cfg->reattach_delay = 3.0;
   vcl_cfg->event_log_path = "/dev/shm";
 }
 
@@ -329,6 +330,11 @@ vppcom_cfg_read_file (char *conf_fname)
 	    {
 	      VCFG_DBG (0, "VCL<%d>: configured session_timeout %f",
 			getpid (), vcl_cfg->session_timeout);
+	    }
+	  else if (unformat (line_input, "reattach-delay %f", &vcl_cfg->reattach_delay))
+	    {
+	      VCFG_DBG (0, "VCL<%d>: configured reattach_delay %f", getpid (),
+			vcl_cfg->reattach_delay);
 	    }
 	  else if (unformat (line_input, "app-proxy-transport-tcp"))
 	    {

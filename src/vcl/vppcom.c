@@ -4,6 +4,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <vcl/vppcom.h>
 #include <vcl/vcl_private.h>
 #include <svm/fifo_segment.h>
@@ -1494,12 +1495,94 @@ vcl_set_reattach_counter ()
  *   from `vppcom_worker_register` since they were already allocated.
  */
 
+/**
+ * Check, without attaching, if vpp's api socket accepts connections. If the
+ * socket is a file, its change time is when vpp created it, so also report
+ * vpp's uptime, otherwise report -1.
+ */
+static int
+vcl_api_probe_vpp (f64 *uptime)
+{
+  clib_socket_t cs = {};
+  struct timespec now;
+  clib_error_t *err;
+  struct stat st;
+
+  *uptime = -1;
+  if (vcm->cfg.vpp_app_socket_api)
+    {
+      cs.config = (char *) vcm->cfg.vpp_app_socket_api;
+      cs.flags = CLIB_SOCKET_F_IS_CLIENT | CLIB_SOCKET_F_SEQPACKET | CLIB_SOCKET_F_BLOCKING;
+    }
+  else if (vcm->cfg.vpp_bapi_socket_name)
+    {
+      cs.config = (char *) vcm->cfg.vpp_bapi_socket_name;
+      cs.flags = CLIB_SOCKET_F_IS_CLIENT | CLIB_SOCKET_F_BLOCKING;
+    }
+  else
+    return 0;
+
+  if ((err = clib_socket_init (&cs)))
+    {
+      clib_error_free (err);
+      return -1;
+    }
+  clib_socket_close (&cs);
+
+  if (!stat (cs.config, &st) && S_ISSOCK (st.st_mode) && !clock_gettime (CLOCK_REALTIME, &now))
+    *uptime = (now.tv_sec - st.st_ctim.tv_sec) + (now.tv_nsec - st.st_ctim.tv_nsec) * 1e-9;
+
+  return 0;
+}
+
+/**
+ * When a restarted vpp's api socket comes back, its interfaces and addresses
+ * may still be getting configured, e.g., by its startup-config or a control
+ * plane. Listeners on those addresses would fail, so reattach only once the
+ * socket has been up for reattach-delay seconds.
+ */
+static int
+vcl_api_vpp_is_settled (vcl_worker_t *wrk)
+{
+  f64 now, uptime;
+
+  if (vcm->cfg.reattach_delay <= 0)
+    return 1;
+
+  /* Detached workers retry continuously, so probe vpp only now and then */
+  now = clib_time_now (&wrk->clib_time);
+  if (now < wrk->vpp_api_probe_time + 0.5)
+    return 0;
+  wrk->vpp_api_probe_time = now;
+
+  if (vcl_api_probe_vpp (&uptime))
+    {
+      wrk->vpp_api_up_time = 0;
+      return 0;
+    }
+  if (!wrk->vpp_api_up_time)
+    wrk->vpp_api_up_time = now;
+  if (uptime < 0)
+    uptime = now - wrk->vpp_api_up_time;
+  if (uptime < vcm->cfg.reattach_delay)
+    return 0;
+
+  VDBG (0, "vpp api socket up for %.1fs, reattaching", uptime);
+  wrk->vpp_api_up_time = 0;
+  return 1;
+}
+
 static void
 vcl_api_retry_attach (vcl_worker_t *wrk)
 {
   vcl_session_t *s;
+  u32 sid;
+  int rv;
 
   vcl_worker_detached_signal_mq (wrk);
+
+  if (!vcl_api_vpp_is_settled (wrk))
+    return;
 
   clib_spinlock_lock (&vcm->reattach_lock);
   if (vcl_is_first_reattach_to_execute ())
@@ -1526,11 +1609,21 @@ vcl_api_retry_attach (vcl_worker_t *wrk)
     {
       if (s->flags & VCL_SESSION_F_IS_VEP)
 	continue;
-      if (s->session_state == VCL_STATE_LISTEN)
-	vppcom_session_listen (vcl_session_handle (s), 10);
-      else
-	VDBG (0, "reattach error: %u unexpected state %d", s->session_index,
-	      s->session_state);
+      if (s->session_state != VCL_STATE_LISTEN)
+	{
+	  VDBG (0, "reattach error: %u unexpected state %d", s->session_index, s->session_state);
+	  continue;
+	}
+      sid = s->session_index;
+      if ((rv = vppcom_session_listen (vcl_session_handle (s), 10)))
+	{
+	  /* Keep it a listener not added to vpp, so a later reattach retries */
+	  VERR ("session %u: listen after reattach failed: %s", sid, vppcom_retval_str (rv));
+	  s = vcl_session_get (wrk, sid);
+	  s->session_state = VCL_STATE_LISTEN;
+	  s->flags |= VCL_SESSION_F_LISTEN_NO_MQ;
+	  s->vpp_handle = VCL_INVALID_SESSION_HANDLE;
+	}
     }
 }
 
