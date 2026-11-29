@@ -38,7 +38,7 @@ typedef enum
   CLI_K_FLAG,	 /* keyword without value */
   CLI_K_ONEOF,	 /* children are alternatives */
   CLI_K_SEQ,	 /* children are an ordered group */
-  CLI_K_GROUP,	 /* keyword which enables its child keywords/flags */
+  CLI_K_GROUP,	 /* keyword which enables its child keywords, flags and groups */
 } cli_kind_t;
 
 #define CLI_F_OPTIONAL (1 << 0)
@@ -64,6 +64,9 @@ typedef struct
   u32 tok;
   /* the value is the default of the argument, it was not given */
   u8 is_default;
+  /* for a value of a keyword, a flag or a group of a CLI_GROUP: one more than the
+   * index in the values of the value of that group, 0 outside of the groups */
+  u32 group;
   union
   {
     u64 u64;
@@ -180,14 +183,23 @@ struct cli_arg_t
     .flags = f,                                                                                    \
     .children = (const cli_arg_t[]) { __VA_ARGS__, {} },                                           \
   }
-/* Optional keyword followed, in any order, by its own keywords and flags:
- * CLI_GROUP ("tunnel", "tunnel parameters", CLI_KEYWORD ("src", ...), ...) */
+/* Optional keyword followed, in any order, by its own keywords, flags and groups:
+ * CLI_GROUP ("tunnel", "tunnel parameters", CLI_KEYWORD ("src", ...), ...). A group
+ * with CLI_F_REPEAT, see CLI_GROUP_REPEAT, can be given more than once. */
 #define CLI_GROUP(n, h, ...)                                                                       \
   {                                                                                                \
     .kind = CLI_K_GROUP,                                                                           \
     .name = n,                                                                                     \
     .help = h,                                                                                     \
     .flags = CLI_F_OPTIONAL,                                                                       \
+    .children = (const cli_arg_t[]) { __VA_ARGS__, {} },                                           \
+  }
+#define CLI_GROUP_REPEAT(n, h, ...)                                                                \
+  {                                                                                                \
+    .kind = CLI_K_GROUP,                                                                           \
+    .name = n,                                                                                     \
+    .help = h,                                                                                     \
+    .flags = CLI_F_OPTIONAL | CLI_F_REPEAT,                                                        \
     .children = (const cli_arg_t[]) { __VA_ARGS__, {} },                                           \
   }
 /* A group which needs some of its keywords when it is given: the names of the

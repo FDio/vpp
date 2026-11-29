@@ -26,6 +26,7 @@ typedef struct
   u32 n_tok;
   u32 i;
   cli_value_t *values;
+  u32 group; /* of the values which are parsed, see cli_value_t.group */
   int complete;
   cli_candidate_t *cands;
   u8 *err;
@@ -378,9 +379,13 @@ format_arg_label (u8 *s, va_list *va)
   return s;
 }
 
+/* The arguments of a group are indented below it, depth is the number of groups
+ * which the argument is in */
 static u8 *
-format_arg_table (u8 *s, const cli_arg_t *a, u32 width)
+format_arg_table (u8 *s, const cli_arg_t *a, u32 width, u32 depth)
 {
+  u32 indent = 2 * depth;
+
   for (; a->kind; a++)
     {
       if (is_hidden (a))
@@ -388,11 +393,11 @@ format_arg_table (u8 *s, const cli_arg_t *a, u32 width)
 
       if (a->kind == CLI_K_ONEOF || a->kind == CLI_K_SEQ)
 	{
-	  s = format_arg_table (s, a->children, width);
+	  s = format_arg_table (s, a->children, width, depth);
 	  continue;
 	}
 
-      s = format (s, "  %-*U", width, format_arg_label, a);
+      s = format (s, "  %U%-*U", format_white_space, indent, width - indent, format_arg_label, a);
       if (a->help)
 	s = format (s, " %s", a->help);
       else if (a->type && a->type->help)
@@ -407,15 +412,16 @@ format_arg_table (u8 *s, const cli_arg_t *a, u32 width)
 
       if (a->choices)
 	for (const cli_choice_t *c = a->choices; c->name; c++)
-	  s = format (s, "      %-*s %s\n", width - 4, c->name, c->help ? c->help : "");
+	  s = format (s, "      %U%-*s %s\n", format_white_space, indent, width - indent - 4,
+		      c->name, c->help ? c->help : "");
       if (a->kind == CLI_K_GROUP)
-	s = format_arg_table (s, a->children, width);
+	s = format_arg_table (s, a->children, width, depth + 1);
     }
   return s;
 }
 
 static u32
-arg_label_width (const cli_arg_t *a)
+arg_label_width (const cli_arg_t *a, u32 depth)
 {
   u32 w = 0;
 
@@ -428,14 +434,17 @@ arg_label_width (const cli_arg_t *a)
 
       if (a->kind == CLI_K_ONEOF || a->kind == CLI_K_SEQ)
 	{
-	  w = clib_max (w, arg_label_width (a->children));
+	  w = clib_max (w, arg_label_width (a->children, depth));
 	  continue;
 	}
       l = format (0, "%U", format_arg_label, a);
-      w = clib_max (w, vec_len (l));
+      w = clib_max (w, vec_len (l) + 2 * depth);
       vec_free (l);
+      /* the names of the choices are 4 columns further, they are not cut */
+      for (const cli_choice_t *c = a->choices; c && c->name; c++)
+	w = clib_max (w, strlen (c->name) + 4 + 2 * depth);
       if (a->kind == CLI_K_GROUP)
-	w = clib_max (w, arg_label_width (a->children));
+	w = clib_max (w, arg_label_width (a->children, depth + 1));
     }
   return w;
 }
@@ -455,10 +464,10 @@ format_cli_help (u8 *s, va_list *args)
     s = format (s, "\n%s\n", long_help);
   if (cmd_args && cmd_args->kind)
     {
-      u32 w = clib_max (arg_label_width (cmd_args), 8);
+      u32 w = clib_max (arg_label_width (cmd_args, 0), 8);
 
       s = format (s, "\narguments:\n");
-      s = format_arg_table (s, cmd_args, w);
+      s = format_arg_table (s, cmd_args, w, 0);
     }
   s = format (s, "\noutput can be filtered: <cmd> | json|where|grep|head|tail|"
 		 "count\n");
@@ -518,37 +527,62 @@ add_first_candidates (cli_parse_t *p, const cli_arg_t *a, u8 *prefix)
     }
 }
 
-/* A keyword of a group which can not be given again, first is the index of the
- * first value of the sequence which the group is in */
+/* An argument of a group which can not be given again, group is the value of the
+ * group, see cli_value_t.group */
 static int
-is_used_up (cli_parse_t *p, const cli_arg_t *a, u32 first)
+is_used_up (cli_parse_t *p, const cli_arg_t *a, u32 group)
 {
   if (a->flags & CLI_F_REPEAT)
     return 0;
 
-  for (u32 i = first; i < vec_len (p->values); i++)
-    if (p->values[i].arg == a)
+  for (u32 i = group; i < vec_len (p->values); i++)
+    if (p->values[i].arg == a && p->values[i].group == group)
       return 1;
   return 0;
 }
 
-/* Collect everything which can come at the token under the cursor. */
+/* The value of the group a which was given last, as cli_value_t.group, 0 if it
+ * was not given. first is the number of values before the sequence which the
+ * group is in. */
+static u32
+find_last_group (cli_parse_t *p, const cli_arg_t *a, u32 first)
+{
+  for (u32 i = vec_len (p->values); i > first; i--)
+    if (p->values[i - 1].arg == a && p->values[i - 1].group == p->group)
+      return i;
+  return 0;
+}
+
 static void
-collect (cli_parse_t *p, const cli_arg_t *seq, u32 n, u64 done, u32 pos, u64 gactive, u32 first)
+add_group_candidates (cli_parse_t *p, u32 group, u8 *prefix)
+{
+  for (const cli_arg_t *c = p->values[group - 1].arg->children; c->kind; c++)
+    if (!is_used_up (p, c, group))
+      add_first_candidates (p, c, prefix);
+}
+
+/* Collect everything which can come at the token under the cursor. cur is the
+ * value of the last group which was given, 0 if there is none. */
+static void
+collect (cli_parse_t *p, const cli_arg_t *seq, u32 n, u64 done, u32 pos, u32 cur, u32 first)
 {
   u8 *prefix = p->tok[p->i].s;
 
+  /* the last group and the groups which it is in */
+  for (u32 g = cur; g > first; g = p->values[g - 1].group)
+    add_group_candidates (p, g, prefix);
+
   for (u32 k = 0; k < n; k++)
     {
+      u32 g;
+
       if ((seq[k].kind == CLI_K_KEYWORD || seq[k].kind == CLI_K_FLAG ||
 	   seq[k].kind == CLI_K_GROUP) &&
 	  (!(done & (1ULL << k)) || (seq[k].flags & CLI_F_REPEAT)))
 	add_first_candidates (p, &seq[k], prefix);
 
-      if (seq[k].kind == CLI_K_GROUP && (gactive & (1ULL << k)))
-	for (const cli_arg_t *c = seq[k].children; c->kind; c++)
-	  if (!is_used_up (p, c, first))
-	    add_first_candidates (p, c, prefix);
+      if (seq[k].kind == CLI_K_GROUP && (g = find_last_group (p, &seq[k], first)))
+	add_group_candidates (p, g, prefix);
     }
 
   for (u32 j = pos; j < n; j++)
@@ -566,7 +600,7 @@ static int parse_seq (cli_parse_t *p, const cli_arg_t *seq, int top);
 static int
 parse_value (cli_parse_t *p, const cli_arg_t *a)
 {
-  cli_value_t v = { .arg = a };
+  cli_value_t v = { .arg = a, .group = p->group };
   cli_tok_t *t;
   u8 *err;
 
@@ -673,7 +707,7 @@ parse_keyword (cli_parse_t *p, const cli_arg_t *a)
   p->i++;
   if (a->kind == CLI_K_FLAG)
     {
-      cli_value_t v = { .arg = a, .u64 = 1, .tok = kw };
+      cli_value_t v = { .arg = a, .u64 = 1, .tok = kw, .group = p->group };
 
       vec_add1 (p->values, v);
       return P_OK;
@@ -694,25 +728,52 @@ tok_is_keyword (cli_tok_t *t, const cli_arg_t *a)
   return !t->quoted && (tok_eq (t, a->name) || (a->alias && tok_eq (t, a->alias)));
 }
 
-/* The keyword or flag of a group which token t names, if any */
+/* The keyword, flag or group of a group which token t names, if any */
 static const cli_arg_t *
-find_group_keyword (const cli_arg_t *group, cli_tok_t *t)
+find_group_arg (const cli_arg_t *group, cli_tok_t *t)
 {
   for (const cli_arg_t *c = group->children; c->kind; c++)
-    if ((c->kind == CLI_K_KEYWORD || c->kind == CLI_K_FLAG) && tok_is_keyword (t, c))
+    if ((c->kind == CLI_K_KEYWORD || c->kind == CLI_K_FLAG || c->kind == CLI_K_GROUP) &&
+	tok_is_keyword (t, c))
       return c;
   return 0;
 }
 
-static int
-parse_group_keyword (cli_parse_t *p, const cli_arg_t *a, u32 first)
+/* The keyword of a group was given, returns the value of the group, as
+ * cli_value_t.group */
+static u32
+open_group (cli_parse_t *p, const cli_arg_t *a)
 {
-  if (is_used_up (p, a, first))
+  cli_value_t v = { .arg = a, .u64 = 1, .tok = p->i, .group = p->group };
+
+  vec_add1 (p->values, v);
+  p->i++;
+  return vec_len (p->values);
+}
+
+/* a is an argument of the group whose value is group. cur is set to the value of
+ * a if it is a group. */
+static int
+parse_group_arg (cli_parse_t *p, const cli_arg_t *a, u32 group, u32 *cur)
+{
+  u32 outer = p->group;
+  int r = P_OK;
+
+  if (is_used_up (p, a, group))
     {
       set_err (p, p->i, format (0, "'%s' given more than once", a->name));
       return P_ERR;
     }
-  return parse_keyword (p, a);
+
+  p->group = group;
+
+  if (a->kind == CLI_K_GROUP)
+    *cur = open_group (p, a);
+  else
+    r = parse_keyword (p, a);
+
+  p->group = outer;
+  return r;
 }
 
 static int
@@ -779,8 +840,8 @@ static int
 parse_seq (cli_parse_t *p, const cli_arg_t *seq, int top)
 {
   u32 n = 0, start = p->i, pos = 0, first = vec_len (p->values);
-  u64 done = 0, gactive = 0;
-  const cli_arg_t *last_group = 0;
+  u32 cur = 0; /* the value of the last group which was given */
+  u64 done = 0;
 
   while (seq[n].kind)
     n++;
@@ -794,7 +855,7 @@ parse_seq (cli_parse_t *p, const cli_arg_t *seq, int top)
 
       if (p->complete && p->i == p->n_tok - 1)
 	{
-	  collect (p, seq, n, done, pos, gactive, first);
+	  collect (p, seq, n, done, pos, cur, first);
 	  return P_STOP;
 	}
       if (p->i >= p->n_tok)
@@ -802,64 +863,56 @@ parse_seq (cli_parse_t *p, const cli_arg_t *seq, int top)
 
       t = &p->tok[p->i];
 
-      /* the keywords of the last group which was given come first, their names
-       * can be used by other groups and outside of the groups too */
-      if (last_group && (c = find_group_keyword (last_group, t)))
-	{
-	  r = parse_group_keyword (p, c, first);
-	  if (r != P_OK)
-	    return r;
-	  continue;
-	}
+      /* the arguments of the last group which was given come first, then those of
+       * the groups which it is in: their names can be used by other groups and
+       * outside of the groups too */
+      for (u32 g = cur; g > first && !found; g = p->values[g - 1].group)
+	if ((c = find_group_arg (p->values[g - 1].arg, t)))
+	  {
+	    r = parse_group_arg (p, c, g, &cur);
+	    if (r != P_OK)
+	      return r;
+	    found = 1;
+	    break;
+	  }
 
       for (u32 k = 0; k < n && !found; k++)
 	{
 	  const cli_arg_t *a = &seq[k];
 
-	  if (a->kind == CLI_K_GROUP)
-	    {
-	      if (tok_is_keyword (t, a))
-		{
-		  cli_value_t v = { .arg = a, .u64 = 1, .tok = p->i };
-
-		  if (done & (1ULL << k))
-		    {
-		      set_err (p, p->i, format (0, "'%s' given more than once", a->name));
-		      return P_ERR;
-		    }
-		  vec_add1 (p->values, v);
-		  p->i++;
-		  done |= 1ULL << k;
-		  gactive |= 1ULL << k;
-		  last_group = a;
-		  found = 1;
-		}
-	      continue;
-	    }
-
-	  if ((a->kind != CLI_K_KEYWORD && a->kind != CLI_K_FLAG) || !tok_is_keyword (t, a))
+	  if ((a->kind != CLI_K_KEYWORD && a->kind != CLI_K_FLAG && a->kind != CLI_K_GROUP) ||
+	      !tok_is_keyword (t, a))
 	    continue;
 	  if ((done & (1ULL << k)) && !(a->flags & CLI_F_REPEAT))
 	    {
 	      set_err (p, p->i, format (0, "'%s' given more than once", a->name));
 	      return P_ERR;
 	    }
-	  r = parse_keyword (p, a);
-	  if (r != P_OK)
-	    return r;
+	  if (a->kind == CLI_K_GROUP)
+	    cur = open_group (p, a);
+	  else
+	    {
+	      r = parse_keyword (p, a);
+	      if (r != P_OK)
+		return r;
+	    }
 	  done |= 1ULL << k;
 	  found = 1;
 	}
 
       /* then those of the groups which were given before */
       for (u32 k = 0; k < n && !found; k++)
-	if ((gactive & (1ULL << k)) && (c = find_group_keyword (&seq[k], t)))
-	  {
-	    r = parse_group_keyword (p, c, first);
-	    if (r != P_OK)
-	      return r;
-	    found = 1;
-	  }
+	{
+	  u32 g = seq[k].kind == CLI_K_GROUP ? find_last_group (p, &seq[k], first) : 0;
+
+	  if (g && (c = find_group_arg (&seq[k], t)))
+	    {
+	      r = parse_group_arg (p, c, g, &cur);
+	      if (r != P_OK)
+		return r;
+	      found = 1;
+	    }
+	}
       if (found)
 	continue;
 
@@ -924,9 +977,15 @@ find_group_of_keyword (const cli_arg_t *a, cli_tok_t *t)
 {
   for (; a->kind; a++)
     if (a->kind == CLI_K_GROUP)
-      for (const cli_arg_t *c = a->children; c->kind; c++)
-	if ((c->kind == CLI_K_KEYWORD || c->kind == CLI_K_FLAG) && tok_is_keyword (t, c))
+      {
+	const cli_arg_t *inner;
+
+	if (find_group_arg (a, t))
 	  return a;
+
+	if ((inner = find_group_of_keyword (a->children, t)))
+	  return inner;
+      }
   return 0;
 }
 
@@ -1078,13 +1137,51 @@ find_value (cli_value_t *values, const cli_arg_t *a)
   return 0;
 }
 
+/* whether v is the value of the group g, or is inside of it */
+static int
+is_in_group (const cli_value_t *values, const cli_value_t *v, u32 g)
+{
+  if (v == &values[g - 1])
+    return 1;
+
+  for (u32 h = v->group; h; h = values[h - 1].group)
+    if (h == g)
+      return 1;
+  return 0;
+}
+
+/* A value in an instance of a repeated group is seen only by the values of the
+ * same instance: whether o is seen by v */
+static int
+is_visible (const cli_value_t *values, const cli_value_t *v, const cli_value_t *o)
+{
+  for (u32 g = o->group; g; g = values[g - 1].group)
+    if ((values[g - 1].arg->flags & CLI_F_REPEAT) && !is_in_group (values, v, g))
+      return 0;
+  return 1;
+}
+
+/* the first value of the argument of that name which v sees, if given is set one
+ * which is not a default */
 static cli_value_t *
-find_value_by_name (cli_value_t *values, const char *name, u32 len)
+find_value_by_name (cli_value_t *values, const cli_value_t *v, const char *name, u32 len, int given)
+{
+  cli_value_t *o;
+
+  vec_foreach (o, values)
+    if (strlen (o->arg->name) == len && memcmp (o->arg->name, name, len) == 0 &&
+	!(given && o->is_default) && is_visible (values, v, o))
+      return o;
+  return 0;
+}
+
+static cli_value_t *
+find_value_in_group (cli_value_t *values, const cli_arg_t *a, u32 group)
 {
   cli_value_t *v;
 
   vec_foreach (v, values)
-    if (strlen (v->arg->name) == len && memcmp (v->arg->name, name, len) == 0)
+    if (v->arg == a && v->group == group)
       return v;
   return 0;
 }
@@ -1101,6 +1198,39 @@ find_next_args (const cli_arg_t *a, cli_value_t *values)
   return a->type->next_args (a, v, 0);
 }
 
+/* the error of a value whose argument requires or excludes others */
+static u8 *
+check_value (cli_value_t *values, const cli_value_t *v, u32 *err_tok)
+{
+  const cli_arg_t *a = v->arg;
+
+  for (const char *n = a->requires; n && *n;)
+    {
+      const char *e = strchr (n, ',') ? strchr (n, ',') : n + strlen (n);
+
+      if (!find_value_by_name (values, v, n, e - n, 0))
+	{
+	  *err_tok = v->tok;
+	  return format (0, "'%s' needs '%.*s'", a->name, (int) (e - n), n);
+	}
+      n = *e ? e + 1 : e;
+    }
+
+  for (const char *n = a->excludes; n && *n;)
+    {
+      const char *e = strchr (n, ',') ? strchr (n, ',') : n + strlen (n);
+      cli_value_t *o = find_value_by_name (values, v, n, e - n, 1);
+
+      if (o)
+	{
+	  *err_tok = clib_max (v->tok, o->tok);
+	  return format (0, "'%s' can not be used together with '%.*s'", a->name, (int) (e - n), n);
+	}
+      n = *e ? e + 1 : e;
+    }
+  return 0;
+}
+
 /* returns the error, err_tok is the token to mark */
 static u8 *
 check_constraints (const cli_arg_t *args, cli_value_t *values, u32 *err_tok)
@@ -1108,7 +1238,7 @@ check_constraints (const cli_arg_t *args, cli_value_t *values, u32 *err_tok)
   for (const cli_arg_t *a = args; a->kind; a++)
     {
       const cli_arg_t *next;
-      cli_value_t *v;
+      const cli_value_t *v;
       u8 *err;
 
       if (a->children && (err = check_constraints (a->children, values, err_tok)))
@@ -1117,34 +1247,12 @@ check_constraints (const cli_arg_t *args, cli_value_t *values, u32 *err_tok)
       if ((next = find_next_args (a, values)) && (err = check_constraints (next, values, err_tok)))
 	return err;
 
-      if (!a->name || !(v = find_value (values, a)) || v->is_default)
+      if (!a->name)
 	continue;
 
-      for (const char *n = a->requires; n && *n;)
-	{
-	  const char *e = strchr (n, ',') ? strchr (n, ',') : n + strlen (n);
-
-	  if (!find_value_by_name (values, n, e - n))
-	    {
-	      *err_tok = v->tok;
-	      return format (0, "'%s' needs '%.*s'", a->name, (int) (e - n), n);
-	    }
-	  n = *e ? e + 1 : e;
-	}
-
-      for (const char *n = a->excludes; n && *n;)
-	{
-	  const char *e = strchr (n, ',') ? strchr (n, ',') : n + strlen (n);
-	  cli_value_t *o = find_value_by_name (values, n, e - n);
-
-	  if (o && !o->is_default)
-	    {
-	      *err_tok = clib_max (v->tok, o->tok);
-	      return format (0, "'%s' can not be used together with '%.*s'", a->name, (int) (e - n),
-			     n);
-	    }
-	  n = *e ? e + 1 : e;
-	}
+      vec_foreach (v, values)
+	if (v->arg == a && !v->is_default && (err = check_value (values, v, err_tok)))
+	  return err;
     }
   return 0;
 }
@@ -1152,31 +1260,34 @@ check_constraints (const cli_arg_t *args, cli_value_t *values, u32 *err_tok)
 /* the arguments of a group, and those of a sequence, have defaults only when the
  * group is given, the alternatives of a oneof do not have any */
 static u8 *
-apply_defaults (const cli_arg_t *args, cli_value_t **values)
+apply_defaults (const cli_arg_t *args, cli_value_t **values, u32 group)
 {
   for (const cli_arg_t *a = args; a->kind; a++)
     {
-      cli_value_t v = { .arg = a, .is_default = 1, .tok = ~0 };
+      cli_value_t v = { .arg = a, .is_default = 1, .tok = ~0, .group = group };
       const cli_arg_t *next;
       u8 *def, *err;
 
-      if ((next = find_next_args (a, *values)) && (err = apply_defaults (next, values)))
+      if ((next = find_next_args (a, *values)) && (err = apply_defaults (next, values, group)))
 	return err;
 
       if (a->kind == CLI_K_SEQ)
 	{
-	  if ((err = apply_defaults (a->children, values)))
+	  if ((err = apply_defaults (a->children, values, group)))
 	    return err;
 	  continue;
 	}
       if (a->kind == CLI_K_GROUP)
 	{
-	  if (find_value (*values, a) && (err = apply_defaults (a->children, values)))
-	    return err;
+	  /* every instance of the group has its own */
+	  for (u32 i = group; i < vec_len (*values); i++)
+	    if ((*values)[i].arg == a && (*values)[i].group == group &&
+		(err = apply_defaults (a->children, values, i + 1)))
+	      return err;
 	  continue;
 	}
       if ((a->kind != CLI_K_VALUE && a->kind != CLI_K_KEYWORD) || !a->def ||
-	  find_value (*values, a))
+	  find_value_in_group (*values, a, group))
 	continue;
 
       def = format (0, "%s", a->def);
@@ -1317,7 +1428,7 @@ cli_parse_line (const cli_arg_t *args, u8 *line, cli_ctx_t *ctx)
   if (err_msg)
     goto parse_error;
 
-  err_msg = apply_defaults (args, &p.values);
+  err_msg = apply_defaults (args, &p.values, 0);
   if (err_msg)
     {
       /* the default is wrong, not the line: no token to mark */
