@@ -531,6 +531,7 @@ nat44_ed_add_address (ip4_address_t *addr, u32 vrf_id, u8 twice_nat)
     {
       ap->fib_index = fib_table_find_or_create_and_lock (
 	FIB_PROTOCOL_IP4, vrf_id, sm->fib_src_low);
+      nat44_ed_ensure_vrf_metrics (sm, ap->fib_index);
     }
 
   if (!twice_nat)
@@ -680,6 +681,7 @@ nat44_ed_add_del_vrf_table (u32 table_vrf_id, bool is_add)
       t->table_vrf_id = table_vrf_id;
       t->table_fib_index = fib_table_find_or_create_and_lock (
 	FIB_PROTOCOL_IP4, table_vrf_id, sm->fib_src_low);
+      nat44_ed_ensure_vrf_metrics (sm, t->table_fib_index);
     }
 
   return 0;
@@ -738,6 +740,7 @@ nat44_ed_add_del_vrf_route (u32 table_vrf_id, u32 vrf_id, bool is_add)
       r->vrf_id = vrf_id;
       r->fib_index = fib_table_find_or_create_and_lock (
 	FIB_PROTOCOL_IP4, vrf_id, sm->fib_src_low);
+      nat44_ed_ensure_vrf_metrics (sm, r->fib_index);
     }
 
   return 0;
@@ -2164,6 +2167,9 @@ nat44_ed_update_outside_fib_cb (ip4_main_t *im, uword opaque, u32 sw_if_index,
   u8 is_add = 1;
   u8 match = 0;
 
+  if (new_fib_index != ~0)
+    nat44_ed_ensure_vrf_metrics (sm, new_fib_index);
+
   if (!sm->enabled || (new_fib_index == old_fib_index)
       || (!vec_len (sm->outside_fibs)))
     {
@@ -2276,16 +2282,105 @@ test_key_calc_split ()
   ASSERT (session_index == ed_value_get_session_index (&kv));
 }
 
+static void
+nat44_ed_grow_vrf_metrics (snat_main_t *sm, u32 fib_index)
+{
+  u32 idx;
+
+  if (fib_index < sm->vrf_metrics_len)
+    return;
+
+  vlib_validate_simple_counter (&sm->vrf_table_id_map, fib_index);
+  vlib_validate_combined_counter (&sm->vrf_in2out_counters, fib_index);
+  vlib_validate_combined_counter (&sm->vrf_out2in_counters, fib_index);
+  vlib_validate_simple_counter (&sm->vrf_sessions_created, fib_index);
+  vlib_validate_simple_counter (&sm->vrf_sessions_freed, fib_index);
+
+  for (idx = sm->vrf_metrics_len; idx <= fib_index; idx++)
+    {
+      vlib_zero_simple_counter (&sm->vrf_table_id_map, idx);
+      vlib_zero_combined_counter (&sm->vrf_in2out_counters, idx);
+      vlib_zero_combined_counter (&sm->vrf_out2in_counters, idx);
+      vlib_zero_simple_counter (&sm->vrf_sessions_created, idx);
+      vlib_zero_simple_counter (&sm->vrf_sessions_freed, idx);
+
+      if (!pool_is_free_index (ip4_main.fibs, idx))
+	{
+	  fib_table_t *fib = fib_table_get (idx, FIB_PROTOCOL_IP4);
+	  vlib_set_simple_counter (&sm->vrf_table_id_map, 0, idx,
+				   fib ? (u64) fib->ft_table_id : ~0ULL);
+	}
+      else
+	{
+	  vlib_set_simple_counter (&sm->vrf_table_id_map, 0, idx, ~0ULL);
+	}
+    }
+
+  sm->vrf_metrics_len = fib_index + 1;
+}
+
+void
+nat44_ed_reset_vrf_metrics (snat_main_t *sm, u32 fib_index, u32 table_id)
+{
+  if (fib_index == ~0)
+    return;
+
+  nat44_ed_grow_vrf_metrics (sm, fib_index);
+  vlib_zero_combined_counter (&sm->vrf_in2out_counters, fib_index);
+  vlib_zero_combined_counter (&sm->vrf_out2in_counters, fib_index);
+  vlib_zero_simple_counter (&sm->vrf_sessions_created, fib_index);
+  vlib_zero_simple_counter (&sm->vrf_sessions_freed, fib_index);
+  vlib_zero_simple_counter (&sm->vrf_table_id_map, fib_index);
+  vlib_set_simple_counter (&sm->vrf_table_id_map, 0, fib_index, (u64) table_id);
+}
+
+void
+nat44_ed_ensure_vrf_metrics (snat_main_t *sm, u32 fib_index)
+{
+  if (fib_index == ~0)
+    return;
+
+  u8 was_new = (fib_index >= sm->vrf_metrics_len);
+  nat44_ed_grow_vrf_metrics (sm, fib_index);
+
+  if (!pool_is_free_index (ip4_main.fibs, fib_index))
+    {
+      fib_table_t *fib = fib_table_get (fib_index, FIB_PROTOCOL_IP4);
+      if (fib)
+	{
+	  counter_t cur = vlib_get_simple_counter (&sm->vrf_table_id_map, fib_index);
+	  if (!was_new && cur != (counter_t) fib->ft_table_id)
+	    {
+	      nat44_ed_reset_vrf_metrics (sm, fib_index, fib->ft_table_id);
+	    }
+	}
+    }
+}
+
 static clib_error_t *
 nat_ip_table_add_del (vnet_main_t * vnm, u32 table_id, u32 is_add)
 {
+  snat_main_t *sm = &snat_main;
   u32 fib_index;
-  if (!is_add)
+  if (is_add)
+    {
+      fib_index = ip4_fib_index_from_table_id (table_id);
+      if (fib_index != ~0)
+	{
+	  nat44_ed_reset_vrf_metrics (sm, fib_index, table_id);
+	}
+    }
+  else
     {
       fib_index = ip4_fib_index_from_table_id (table_id);
       if (fib_index != ~0)
 	{
 	  expire_per_vrf_sessions (fib_index);
+	  if (fib_index < sm->vrf_metrics_len)
+	    {
+	      vlib_zero_simple_counter (&sm->vrf_table_id_map, fib_index);
+	      vlib_set_simple_counter (&sm->vrf_table_id_map, 0, fib_index, ~0ULL);
+	    }
 	}
     }
   return 0;
@@ -2369,6 +2464,19 @@ nat_init (vlib_main_t * vm)
   nat_init_simple_counter (sm->counters.hairpinning, "hairpinning",
 			   "/nat44-ed/hairpinning");
 
+  sm->vrf_metrics_enabled = 1;
+  sm->vrf_table_id_map.name = "vrf-table-id";
+  sm->vrf_table_id_map.stat_segment_name = "/nat44-ed/vrf-table-id";
+  sm->vrf_in2out_counters.name = "vrf-in2out";
+  sm->vrf_in2out_counters.stat_segment_name = "/nat44-ed/vrf-in2out";
+  sm->vrf_out2in_counters.name = "vrf-out2in";
+  sm->vrf_out2in_counters.stat_segment_name = "/nat44-ed/vrf-out2in";
+  sm->vrf_sessions_created.name = "vrf-sessions-created";
+  sm->vrf_sessions_created.stat_segment_name = "/nat44-ed/vrf-sessions-created";
+  sm->vrf_sessions_freed.name = "vrf-sessions-freed";
+  sm->vrf_sessions_freed.stat_segment_name = "/nat44-ed/vrf-sessions-freed";
+  nat44_ed_ensure_vrf_metrics (sm, 0);
+
   p = hash_get_mem (tm->thread_registrations_by_name, "workers");
   if (p)
     {
@@ -2451,6 +2559,14 @@ nat44_plugin_enable (nat44_config_t c)
   sm->outside_vrf_id = c.outside_vrf;
   sm->outside_fib_index = fib_table_find_or_create_and_lock (
     FIB_PROTOCOL_IP4, c.outside_vrf, sm->fib_src_hi);
+
+  {
+    u32 fib_idx;
+    pool_foreach_index (fib_idx, ip4_main.fibs)
+      {
+	nat44_ed_ensure_vrf_metrics (sm, fib_idx);
+      }
+  }
 
   nat44_ed_db_init ();
 
@@ -3331,6 +3447,23 @@ nat44_ed_db_init ()
 static void
 nat44_ed_worker_db_free (snat_main_per_thread_data_t *tsm)
 {
+  snat_main_t *sm = &snat_main;
+  u32 thread_index = tsm - sm->per_thread_data;
+  snat_session_t *ses;
+
+  pool_foreach (ses, tsm->sessions)
+    {
+      if (ses->flags & SNAT_SESSION_FLAG_VRF_METRICS_COUNTED)
+	{
+	  ses->flags &= ~SNAT_SESSION_FLAG_VRF_METRICS_COUNTED;
+	  if (sm->vrf_metrics_enabled && PREDICT_TRUE (ses->in2out.fib_index < sm->vrf_metrics_len))
+	    {
+	      vlib_increment_simple_counter (&sm->vrf_sessions_freed, thread_index,
+					     ses->in2out.fib_index, 1);
+	    }
+	}
+    }
+
   pool_free (tsm->lru_pool);
   pool_free (tsm->sessions);
   pool_free (tsm->per_vrf_sessions_pool);

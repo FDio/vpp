@@ -841,11 +841,10 @@ nat44_ed_not_translate_output_feature (snat_main_t *sm, vlib_buffer_t *b,
 
 static inline u32
 icmp_in2out_ed_slow_path (snat_main_t *sm, vlib_buffer_t *b, ip4_header_t *ip,
-			  icmp46_header_t *icmp, u32 sw_if_index,
-			  u32 tx_sw_if_index, u32 rx_fib_index,
-			  vlib_node_runtime_t *node, u32 next, f64 now,
-			  u32 thread_index, snat_session_t **s_p,
-			  int is_multi_worker)
+			  icmp46_header_t *icmp, u32 sw_if_index, u32 tx_sw_if_index,
+			  u32 rx_fib_index, vlib_node_runtime_t *node, u32 next, f64 now,
+			  u32 thread_index, snat_session_t **s_p, int is_multi_worker,
+			  u32 iph_offset, const u8 do_vrf_metrics)
 {
   vlib_main_t *vm = vlib_get_main ();
   u16 checksum;
@@ -913,9 +912,12 @@ icmp_in2out_ed_slow_path (snat_main_t *sm, vlib_buffer_t *b, ip4_header_t *ip,
 out:
   if (PREDICT_TRUE (next != NAT_NEXT_DROP && s))
     {
+      uword tot_len = vlib_buffer_length_in_chain (vm, b);
+      uword l3_bytes = (tot_len > iph_offset) ? (tot_len - iph_offset) : 0;
       /* Accounting */
-      nat44_session_update_counters (
-	s, now, vlib_buffer_length_in_chain (vm, b), thread_index);
+      nat44_session_update_counters (s, now, l3_bytes, thread_index);
+      nat44_session_update_vrf_counters (sm, s, l3_bytes, thread_index, NAT44_ED_DIR_I2O,
+					 do_vrf_metrics);
       /* Per-user LRU list maintenance */
       nat44_session_update_lru (sm, s, thread_index);
     }
@@ -924,11 +926,10 @@ out:
 }
 
 static snat_session_t *
-nat44_ed_in2out_slowpath_unknown_proto (snat_main_t *sm, vlib_buffer_t *b,
-					ip4_header_t *ip, u32 rx_fib_index,
-					u32 thread_index, f64 now,
-					vlib_main_t *vm,
-					vlib_node_runtime_t *node)
+nat44_ed_in2out_slowpath_unknown_proto (snat_main_t *sm, vlib_buffer_t *b, ip4_header_t *ip,
+					u32 rx_fib_index, u32 thread_index, f64 now,
+					vlib_main_t *vm, vlib_node_runtime_t *node, u32 iph_offset,
+					const u8 do_vrf_metrics)
 {
   clib_bihash_kv_16_8_t s_kv, s_value;
   snat_static_mapping_t *m = NULL;
@@ -1049,8 +1050,11 @@ nat44_ed_in2out_slowpath_unknown_proto (snat_main_t *sm, vlib_buffer_t *b,
   per_vrf_sessions_register_session (s, thread_index);
 
   /* Accounting */
-  nat44_session_update_counters (s, now, vlib_buffer_length_in_chain (vm, b),
-				 thread_index);
+  uword tot_len = vlib_buffer_length_in_chain (vm, b);
+  uword l3_bytes = (tot_len > iph_offset) ? (tot_len - iph_offset) : 0;
+  nat44_session_update_counters (s, now, l3_bytes, thread_index);
+  nat44_session_update_vrf_counters (sm, s, l3_bytes, thread_index, NAT44_ED_DIR_I2O,
+				     do_vrf_metrics);
   /* Per-user LRU list maintenance */
   nat44_session_update_lru (sm, s, thread_index);
 
@@ -1058,11 +1062,9 @@ nat44_ed_in2out_slowpath_unknown_proto (snat_main_t *sm, vlib_buffer_t *b,
 }
 
 static inline uword
-nat44_ed_in2out_fast_path_node_fn_inline (vlib_main_t *vm,
-					  vlib_node_runtime_t *node,
-					  vlib_frame_t *frame,
-					  int is_output_feature,
-					  int is_multi_worker)
+nat44_ed_in2out_fast_path_node_fn_inline (vlib_main_t *vm, vlib_node_runtime_t *node,
+					  vlib_frame_t *frame, int is_output_feature,
+					  int is_multi_worker, const u8 do_vrf_metrics)
 {
   u32 n_left_from, *from;
   snat_main_t *sm = &snat_main;
@@ -1303,9 +1305,11 @@ nat44_ed_in2out_fast_path_node_fn_inline (vlib_main_t *vm,
 	}
 
       /* Accounting */
-      nat44_session_update_counters (s0, now,
-				     vlib_buffer_length_in_chain (vm, b0),
-				     thread_index);
+      uword tot_len0 = vlib_buffer_length_in_chain (vm, b0);
+      uword l3_bytes0 = (tot_len0 > iph_offset0) ? (tot_len0 - iph_offset0) : 0;
+      nat44_session_update_counters (s0, now, l3_bytes0, thread_index);
+      nat44_session_update_vrf_counters (sm, s0, l3_bytes0, thread_index, NAT44_ED_DIR_I2O,
+					 do_vrf_metrics);
       /* Per-user LRU list maintenance */
       nat44_session_update_lru (sm, s0, thread_index);
 
@@ -1353,11 +1357,9 @@ nat44_ed_in2out_fast_path_node_fn_inline (vlib_main_t *vm,
 }
 
 static inline uword
-nat44_ed_in2out_slow_path_node_fn_inline (vlib_main_t *vm,
-					  vlib_node_runtime_t *node,
-					  vlib_frame_t *frame,
-					  int is_output_feature,
-					  int is_multi_worker)
+nat44_ed_in2out_slow_path_node_fn_inline (vlib_main_t *vm, vlib_node_runtime_t *node,
+					  vlib_frame_t *frame, int is_output_feature,
+					  int is_multi_worker, const u8 do_vrf_metrics)
 {
   u32 n_left_from, *from;
   snat_main_t *sm = &snat_main;
@@ -1419,8 +1421,8 @@ nat44_ed_in2out_slow_path_node_fn_inline (vlib_main_t *vm,
 
       if (PREDICT_FALSE (nat44_ed_is_unk_proto (proto0)))
 	{
-	  s0 = nat44_ed_in2out_slowpath_unknown_proto (
-	    sm, b0, ip0, rx_fib_index0, thread_index, now, vm, node);
+	  s0 = nat44_ed_in2out_slowpath_unknown_proto (sm, b0, ip0, rx_fib_index0, thread_index,
+						       now, vm, node, iph_offset0, do_vrf_metrics);
 	  if (!s0)
 	    next[0] = NAT_NEXT_DROP;
 
@@ -1444,10 +1446,9 @@ nat44_ed_in2out_slow_path_node_fn_inline (vlib_main_t *vm,
 
       if (PREDICT_FALSE (proto0 == IP_PROTOCOL_ICMP))
 	{
-	  next[0] = icmp_in2out_ed_slow_path (
-	    sm, b0, ip0, icmp0, rx_sw_if_index0, tx_sw_if_index0,
-	    rx_fib_index0, node, next[0], now, thread_index, &s0,
-	    is_multi_worker);
+	  next[0] = icmp_in2out_ed_slow_path (sm, b0, ip0, icmp0, rx_sw_if_index0, tx_sw_if_index0,
+					      rx_fib_index0, node, next[0], now, thread_index, &s0,
+					      is_multi_worker, iph_offset0, do_vrf_metrics);
 	  if (NAT_NEXT_DROP != next[0] && s0 &&
 	      NAT_ED_TRNSL_ERR_SUCCESS !=
 		(translation_error = nat_6t_flow_buf_translate_i2o (
@@ -1555,9 +1556,11 @@ nat44_ed_in2out_slow_path_node_fn_inline (vlib_main_t *vm,
 	}
 
       /* Accounting */
-      nat44_session_update_counters (s0, now,
-				     vlib_buffer_length_in_chain
-				     (vm, b0), thread_index);
+      uword tot_len0 = vlib_buffer_length_in_chain (vm, b0);
+      uword l3_bytes0 = (tot_len0 > iph_offset0) ? (tot_len0 - iph_offset0) : 0;
+      nat44_session_update_counters (s0, now, l3_bytes0, thread_index);
+      nat44_session_update_vrf_counters (sm, s0, l3_bytes0, thread_index, NAT44_ED_DIR_I2O,
+					 do_vrf_metrics);
       /* Per-user LRU list maintenance */
       nat44_session_update_lru (sm, s0, thread_index);
 
@@ -1609,13 +1612,18 @@ VLIB_NODE_FN (nat44_ed_in2out_node) (vlib_main_t * vm,
 				     vlib_node_runtime_t * node,
 				     vlib_frame_t * frame)
 {
+  const u8 do_vrf = snat_main.vrf_metrics_enabled;
   if (snat_main.num_workers > 1)
     {
-      return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 0, 1);
+      if (PREDICT_TRUE (do_vrf))
+	return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 0, 1, 1);
+      return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 0, 1, 0);
     }
   else
     {
-      return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 0, 0);
+      if (PREDICT_TRUE (do_vrf))
+	return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 0, 0, 1);
+      return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 0, 0, 0);
     }
 }
 
@@ -1634,13 +1642,18 @@ VLIB_NODE_FN (nat44_ed_in2out_output_node) (vlib_main_t * vm,
 					    vlib_node_runtime_t * node,
 					    vlib_frame_t * frame)
 {
+  const u8 do_vrf = snat_main.vrf_metrics_enabled;
   if (snat_main.num_workers > 1)
     {
-      return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 1, 1);
+      if (PREDICT_TRUE (do_vrf))
+	return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 1, 1, 1);
+      return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 1, 1, 0);
     }
   else
     {
-      return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 1, 0);
+      if (PREDICT_TRUE (do_vrf))
+	return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 1, 0, 1);
+      return nat44_ed_in2out_fast_path_node_fn_inline (vm, node, frame, 1, 0, 0);
     }
 }
 
@@ -1659,13 +1672,18 @@ VLIB_NODE_FN (nat44_ed_in2out_slowpath_node) (vlib_main_t * vm,
 					      vlib_node_runtime_t *
 					      node, vlib_frame_t * frame)
 {
+  const u8 do_vrf = snat_main.vrf_metrics_enabled;
   if (snat_main.num_workers > 1)
     {
-      return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 0, 1);
+      if (PREDICT_TRUE (do_vrf))
+	return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 0, 1, 1);
+      return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 0, 1, 0);
     }
   else
     {
-      return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 0, 0);
+      if (PREDICT_TRUE (do_vrf))
+	return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 0, 0, 1);
+      return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 0, 0, 0);
     }
 }
 
@@ -1685,13 +1703,18 @@ VLIB_NODE_FN (nat44_ed_in2out_output_slowpath_node) (vlib_main_t * vm,
 						     * node,
 						     vlib_frame_t * frame)
 {
+  const u8 do_vrf = snat_main.vrf_metrics_enabled;
   if (snat_main.num_workers > 1)
     {
-      return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 1, 1);
+      if (PREDICT_TRUE (do_vrf))
+	return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 1, 1, 1);
+      return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 1, 1, 0);
     }
   else
     {
-      return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 1, 0);
+      if (PREDICT_TRUE (do_vrf))
+	return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 1, 0, 1);
+      return nat44_ed_in2out_slow_path_node_fn_inline (vm, node, frame, 1, 0, 0);
     }
 }
 

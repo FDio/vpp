@@ -317,6 +317,15 @@ nat_ed_session_delete (snat_main_t *sm, snat_session_t *ses, u32 thread_index,
     nat_elog_warn (sm, "flow hash del failed");
   if (nat_ed_ses_o2i_flow_hash_add_del (sm, thread_index, ses, 0))
     nat_elog_warn (sm, "flow hash del failed");
+  if (ses->flags & SNAT_SESSION_FLAG_VRF_METRICS_COUNTED)
+    {
+      ses->flags &= ~SNAT_SESSION_FLAG_VRF_METRICS_COUNTED;
+      if (sm->vrf_metrics_enabled && PREDICT_TRUE (ses->in2out.fib_index < sm->vrf_metrics_len))
+	{
+	  vlib_increment_simple_counter (&sm->vrf_sessions_freed, thread_index,
+					 ses->in2out.fib_index, 1);
+	}
+    }
   pool_put (tsm->sessions, ses);
   vlib_set_simple_counter (&sm->total_sessions, thread_index, 0,
 			   pool_elts (tsm->sessions));
@@ -460,6 +469,14 @@ per_vrf_sessions_register_session (snat_session_t *s, u32 thread_index)
 done:
   s->per_vrf_sessions_index = per_vrf_sessions - tsm->per_vrf_sessions_pool;
   per_vrf_sessions->ses_count++;
+  if (sm->vrf_metrics_enabled && !na44_ed_is_fwd_bypass_session (s) &&
+      !(s->flags & SNAT_SESSION_FLAG_VRF_METRICS_COUNTED) &&
+      PREDICT_TRUE (s->in2out.fib_index < sm->vrf_metrics_len))
+    {
+      s->flags |= SNAT_SESSION_FLAG_VRF_METRICS_COUNTED;
+      vlib_increment_simple_counter (&sm->vrf_sessions_created, thread_index, s->in2out.fib_index,
+				     1);
+    }
 }
 
 // fast path
@@ -808,6 +825,23 @@ nat44_session_update_counters (snat_session_t *s, f64 now, uword bytes,
   s->last_heard = now;
   s->total_pkts++;
   s->total_bytes += bytes;
+}
+
+always_inline void
+nat44_session_update_vrf_counters (snat_main_t *sm, snat_session_t *s, uword l3_bytes,
+				   u32 thread_index, nat44_ed_dir_e dir, const u8 do_vrf_metrics)
+{
+  if (!do_vrf_metrics)
+    return;
+  if (PREDICT_FALSE (na44_ed_is_fwd_bypass_session (s)))
+    return;
+  u32 fib_index = s->in2out.fib_index;
+  if (PREDICT_TRUE (fib_index < sm->vrf_metrics_len))
+    {
+      vlib_increment_combined_counter ((dir == NAT44_ED_DIR_I2O) ? &sm->vrf_in2out_counters :
+								   &sm->vrf_out2in_counters,
+				       thread_index, fib_index, 1, l3_bytes);
+    }
 }
 
 /** \brief Per-user LRU list maintenance */

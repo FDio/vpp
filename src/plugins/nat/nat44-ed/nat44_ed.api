@@ -992,3 +992,32 @@ define nat44_user_session_v3_dump {
   vl_api_ip4_address_t ip_address;
   u32 vrf_id;
 };
+
+/** \brief Enable or disable NAT44-ED per-VRF dataplane byte/session counters
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param enable - true to enable per-VRF metrics, false to disable (zero loop overhead)
+*/
+autoreply define nat44_ed_set_vrf_metrics_config {
+  option in_progress;
+  u32 client_index;
+  u32 context;
+  bool enable;
+};
+
+/** \brief Get NAT44-ED per-VRF dataplane metrics configuration
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+*/
+define nat44_ed_get_vrf_metrics_config {
+  option in_progress;
+  u32 client_index;
+  u32 context;
+};
+
+define nat44_ed_get_vrf_metrics_config_reply {
+  option in_progress;
+  u32 context;
+  i32 retval;
+  bool enable;
+};

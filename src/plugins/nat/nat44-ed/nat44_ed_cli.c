@@ -2342,3 +2342,88 @@ VLIB_CLI_COMMAND (snat_forwarding_set_command, static) = {
   .short_help = "nat44 forwarding enable|disable",
   .function = snat_forwarding_set_command_fn,
 };
+
+static clib_error_t *
+nat44_set_vrf_metrics_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
+{
+  unformat_input_t _line_input, *line_input = &_line_input;
+  snat_main_t *sm = &snat_main;
+  clib_error_t *error = 0;
+  u8 enable = 0, seen = 0;
+
+  if (!unformat_user (input, unformat_line_input, line_input))
+    return clib_error_return (0, "expected enable|disable");
+
+  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
+    {
+      if (unformat (line_input, "enable") || unformat (line_input, "on"))
+	{
+	  enable = 1;
+	  seen = 1;
+	}
+      else if (unformat (line_input, "disable") || unformat (line_input, "off"))
+	{
+	  enable = 0;
+	  seen = 1;
+	}
+      else
+	{
+	  error = clib_error_return (0, "unknown input '%U'", format_unformat_error, line_input);
+	  goto done;
+	}
+    }
+
+  if (!seen)
+    {
+      error = clib_error_return (0, "expected enable|disable");
+      goto done;
+    }
+
+  sm->vrf_metrics_enabled = enable;
+
+done:
+  unformat_free (line_input);
+  return error;
+}
+
+VLIB_CLI_COMMAND (nat44_set_vrf_metrics_command, static) = {
+  .path = "set nat44 vrf-metrics",
+  .short_help = "set nat44 vrf-metrics [enable|disable]",
+  .function = nat44_set_vrf_metrics_command_fn,
+};
+
+static clib_error_t *
+nat44_show_vrf_metrics_command_fn (vlib_main_t *vm, unformat_input_t *input,
+				   vlib_cli_command_t *cmd)
+{
+  snat_main_t *sm = &snat_main;
+  u32 fib_idx;
+
+  vlib_cli_output (vm, "NAT44-ED per-VRF metrics: %s (tracked_fibs=%u)",
+		   sm->vrf_metrics_enabled ? "enabled" : "disabled", sm->vrf_metrics_len);
+
+  for (fib_idx = 0; fib_idx < sm->vrf_metrics_len; fib_idx++)
+    {
+      counter_t tid = vlib_get_simple_counter (&sm->vrf_table_id_map, fib_idx);
+      if (tid == ~0ULL)
+	continue;
+      vlib_counter_t i2o = { 0 }, o2i = { 0 };
+      vlib_get_combined_counter (&sm->vrf_in2out_counters, fib_idx, &i2o);
+      vlib_get_combined_counter (&sm->vrf_out2in_counters, fib_idx, &o2i);
+      counter_t sc = vlib_get_simple_counter (&sm->vrf_sessions_created, fib_idx);
+      counter_t sf = vlib_get_simple_counter (&sm->vrf_sessions_freed, fib_idx);
+      vlib_cli_output (vm,
+		       "  fib[%u] table_id:%llu in2out:%llu pkts/%llu B out2in:%llu pkts/%llu B "
+		       "sessions:+%llu/-%llu",
+		       fib_idx, tid, i2o.packets, i2o.bytes, o2i.packets, o2i.bytes, sc, sf);
+    }
+
+  return 0;
+}
+
+VLIB_CLI_COMMAND (nat44_show_vrf_metrics_command, static) = {
+  .path = "show nat44 vrf-metrics",
+  .short_help = "show nat44 vrf-metrics",
+  .function = nat44_show_vrf_metrics_command_fn,
+  .is_mp_safe = 1,
+};
