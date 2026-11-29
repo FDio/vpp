@@ -76,6 +76,8 @@ typedef enum cnat_trk_flag_t_
   CNAT_TRK_ACTIVE = (1 << 2),
   /* endpoint marked to be deleted */
   CNAT_TRK_MARKED_FOR_DELETE = (1 << 3),
+  /* Drain existing sessions without scheduling new flows */
+  CNAT_TRK_FLAG_DRAIN = (1 << 4),
   /* */
   CNAT_TRK_FLAG_TEST_DISABLED = (1 << 7),
 } cnat_trk_flag_t;
@@ -102,6 +104,7 @@ typedef struct cnat_endpoint_tuple_t_
   cnat_endpoint_t dst_ep;
   cnat_endpoint_t src_ep;
   u8 ep_flags; /* cnat_trk_flag_t */
+  u8 weight;
 } cnat_endpoint_tuple_t;
 
 /**
@@ -140,6 +143,7 @@ typedef struct cnat_ep_trk_t_
    * Allows to disable if not resolved yet
    */
   u8 ct_flags; /* cnat_trk_flag_t */
+  u8 ct_weight;
   u8 ct_fib_locked;
   u8 ct_src_fib_locked;
 } cnat_ep_trk_t;

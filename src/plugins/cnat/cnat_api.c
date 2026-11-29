@@ -36,6 +36,7 @@ STATIC_ASSERT ((int) CNAT_TRANSLATION_NO_CLIENT == (int) CNAT_TR_FLAG_NO_CLIENT,
 STATIC_ASSERT ((int) CNAT_TRANSLATION_AUTO_FIB == (int) CNAT_TR_FLAG_AUTO_FIB,
 	       "cnat api enum mismatch");
 STATIC_ASSERT ((int) CNAT_EPT_NO_NAT == (int) CNAT_TRK_FLAG_NO_NAT, "cnat api enum mismatch");
+STATIC_ASSERT ((int) CNAT_EPT_DRAIN == (int) CNAT_TRK_FLAG_DRAIN, "cnat api enum mismatch");
 
 STATIC_ASSERT ((int) CNAT_LB_TYPE_DEFAULT == (int) CNAT_LB_DEFAULT, "cnat api enum mismatch");
 STATIC_ASSERT ((int) CNAT_LB_TYPE_MAGLEV == (int) CNAT_LB_MAGLEV, "cnat api enum mismatch");
@@ -179,7 +180,8 @@ cnat_endpoint_tuple_decode (const vl_api_cnat_endpoint_tuple_t * in,
       out->src_ep.ce_ip.version = out->dst_ep.ce_ip.version;
       out->src_ep.ce_fib_idx = INDEX_INVALID;
     }
-  out->ep_flags = in->flags & CNAT_EPT_NO_NAT;
+  out->ep_flags = in->flags & (CNAT_EPT_NO_NAT | CNAT_EPT_DRAIN);
+  out->weight = 1;
   return rv;
 }
 
@@ -424,15 +426,9 @@ vl_api_cnat_translation_update_v2_t_handler (vl_api_cnat_translation_update_v2_t
 	  rv = VNET_API_ERROR_INVALID_VALUE;
 	  goto done;
 	}
-      /* Fixed non-zero SNAT source port collides across concurrent flows unless return session is
-       * disabled */
-      if (path->src_ep.ce_port != 0 && !(api_flags & CNAT_TRANSLATION_NO_RETURN_SESSION))
-	{
-	  rv = VNET_API_ERROR_INVALID_VALUE;
-	  goto done;
-	}
 
-      path->ep_flags = in_p->flags & CNAT_EPT_NO_NAT;
+      path->ep_flags = in_p->flags & (CNAT_EPT_NO_NAT | CNAT_EPT_DRAIN);
+      path->weight = in_p->weight ? in_p->weight : 1;
     }
 
   /* Verify or auto-create (with temporary cnat_fib_source lock) all referenced non-zero FIB tables
@@ -578,7 +574,8 @@ cnat_translation_v2_send_details (u32 cti, void *args)
       trk = &cnat_ep_trk_pool[*trk_index];
       cnat_endpoint_encode_v2 (&trk->ct_ep[VLIB_TX], &path->dst_ep);
       cnat_endpoint_encode_v2 (&trk->ct_ep[VLIB_RX], &path->src_ep);
-      path->flags = trk->ct_flags & CNAT_EPT_NO_NAT;
+      path->flags = trk->ct_flags & (CNAT_EPT_NO_NAT | CNAT_EPT_DRAIN);
+      path->weight = trk->ct_weight ? trk->ct_weight : 1;
       path++;
     }
 

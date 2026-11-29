@@ -247,27 +247,73 @@ cnat_remove_translation_from_db (index_t cci, cnat_endpoint_t * vip,
   clib_bihash_add_del_8_8 (&cnat_translation_db, &bkey, 0);
 }
 
-
+static u32
+cnat_tr_u32_gcd (u32 a, u32 b)
+{
+  while (b)
+    {
+      u32 t = a % b;
+      a = b;
+      b = t;
+    }
+  return a;
+}
 
 static void
 cnat_translation_stack (cnat_translation_t * ct)
 {
   fib_protocol_t fproto;
-  dpo_proto_t dproto;
-  index_t *trk_index;
   cnat_ep_trk_t *trk;
+  index_t *trk_index;
+  dpo_proto_t dproto;
+  u32 ep_idx = 0;
   index_t lbi;
-  u32 ep_idx;
 
-  fproto = ip_address_family_to_fib_proto (ip_addr_version (&ct->ct_vip.ce_ip));
+  fproto = ip_address_family_to_fib_proto (ct->ct_vip.ce_ip.version);
   dproto = fib_proto_to_dpo (fproto);
 
   vec_reset_length (ct->ct_active_paths_indexes);
-  vec_foreach (trk_index, ct->ct_paths_indexes)
+  if (CNAT_LB_DEFAULT == ct->lb_type)
     {
-      trk = &cnat_ep_trk_pool[*trk_index];
-      if (trk->ct_flags & CNAT_TRK_ACTIVE)
-	vec_add1 (ct->ct_active_paths_indexes, *trk_index);
+      u32 g = 0, sum_w = 0;
+      vec_foreach (trk_index, ct->ct_paths_indexes)
+	{
+	  trk = &cnat_ep_trk_pool[*trk_index];
+	  if ((trk->ct_flags & CNAT_TRK_ACTIVE) && !(trk->ct_flags & CNAT_TRK_FLAG_DRAIN))
+	    {
+	      u32 w = trk->ct_weight ? trk->ct_weight : 1;
+	      g = g ? cnat_tr_u32_gcd (g, w) : w;
+	    }
+	}
+      if (g > 0)
+	{
+	  vec_foreach (trk_index, ct->ct_paths_indexes)
+	    {
+	      trk = &cnat_ep_trk_pool[*trk_index];
+	      if ((trk->ct_flags & CNAT_TRK_ACTIVE) && !(trk->ct_flags & CNAT_TRK_FLAG_DRAIN))
+		sum_w += (trk->ct_weight ? trk->ct_weight : 1) / g;
+	    }
+	  vec_foreach (trk_index, ct->ct_paths_indexes)
+	    {
+	      trk = &cnat_ep_trk_pool[*trk_index];
+	      if ((trk->ct_flags & CNAT_TRK_ACTIVE) && !(trk->ct_flags & CNAT_TRK_FLAG_DRAIN))
+		{
+		  u32 w_norm = (trk->ct_weight ? trk->ct_weight : 1) / g;
+		  u32 slots = (sum_w > 1024) ? clib_max (1u, (w_norm * 1024u) / sum_w) : w_norm;
+		  for (u32 w = 0; w < slots; w++)
+		    vec_add1 (ct->ct_active_paths_indexes, *trk_index);
+		}
+	    }
+	}
+    }
+  else
+    {
+      vec_foreach (trk_index, ct->ct_paths_indexes)
+	{
+	  trk = &cnat_ep_trk_pool[*trk_index];
+	  if ((trk->ct_flags & CNAT_TRK_ACTIVE) && !(trk->ct_flags & CNAT_TRK_FLAG_DRAIN))
+	    vec_add1 (ct->ct_active_paths_indexes, *trk_index);
+	}
     }
   flow_hash_config_t fhc = IP_FLOW_HASH_DEFAULT;
   if (ct->fhc != 0)
@@ -414,6 +460,8 @@ cnat_translation_update (cnat_endpoint_t *vip, ip_protocol_t proto,
   for (u32 i = 0; i < n_paths; i++)
     {
       cnat_resolve_ep_tuple (&paths[i]);
+      if (0 == paths[i].weight)
+	paths[i].weight = 1;
     }
 
   /* Pre-allocate new_paths_indexes indexed by position in paths,
@@ -468,8 +516,10 @@ cnat_translation_update (cnat_endpoint_t *vip, ip_protocol_t proto,
 	  /* unchanged backend: update mutable flags (e.g. DRAIN) and weight */
 	  cnat_ep_trk_t *trk = &cnat_ep_trk_pool[new_paths_indexes[i]];
 	  u8 active_bit = trk->ct_flags & CNAT_TRK_ACTIVE;
-	  trk->ct_flags =
-	    (path->ep_flags & (CNAT_TRK_FLAG_NO_NAT | CNAT_TRK_FLAG_TEST_DISABLED)) | active_bit;
+	  trk->ct_flags = (path->ep_flags & (CNAT_TRK_FLAG_NO_NAT | CNAT_TRK_FLAG_DRAIN |
+					     CNAT_TRK_FLAG_TEST_DISABLED)) |
+			  active_bit;
+	  trk->ct_weight = path->weight;
 	  vec_add1 (ct->ct_paths_indexes, new_paths_indexes[i]);
 	  continue;
 	}
@@ -481,7 +531,9 @@ cnat_translation_update (cnat_endpoint_t *vip, ip_protocol_t proto,
       pool_get_zero (cnat_ep_trk_pool, trk);
       clib_memcpy (&trk->ct_ep[VLIB_TX], &path->dst_ep, sizeof (trk->ct_ep[VLIB_TX]));
       clib_memcpy (&trk->ct_ep[VLIB_RX], &path->src_ep, sizeof (trk->ct_ep[VLIB_RX]));
-      trk->ct_flags = path->ep_flags & (CNAT_TRK_FLAG_NO_NAT | CNAT_TRK_FLAG_TEST_DISABLED);
+      trk->ct_flags =
+	path->ep_flags & (CNAT_TRK_FLAG_NO_NAT | CNAT_TRK_FLAG_DRAIN | CNAT_TRK_FLAG_TEST_DISABLED);
+      trk->ct_weight = path->weight;
       trk->ct_fib_idx = path->dst_ep.ce_fib_idx;
       trk->ct_ret_fib_idx = ~0;
       trk->ct_src_cci = INDEX_INVALID;
@@ -517,6 +569,10 @@ format_cnat_ep_trk (u8 * s, va_list * args)
 
   s = format (s, "%U->%U", format_cnat_endpoint, &ck->ct_ep[VLIB_RX],
 	      format_cnat_endpoint, &ck->ct_ep[VLIB_TX]);
+  if (ck->ct_weight > 1)
+    s = format (s, " weight:%u", ck->ct_weight);
+  if (ck->ct_flags & CNAT_TRK_FLAG_DRAIN)
+    s = format (s, " [drain]");
   s = format (s, "\n%Ufib-entry:%d", format_white_space, indent, ck->ct_fei);
   s = format (s, "\n%U%U",
 	      format_white_space, indent, format_dpo_id, &ck->ct_dpo, 6);

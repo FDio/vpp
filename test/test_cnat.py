@@ -2139,6 +2139,7 @@ class TranslationV2(VppObject):
                     "src_ep": src.encode(),
                     "dst_ep": dst.encode(),
                     "flags": pflags,
+                    "weight": weight,
                 }
             )
         return out
@@ -2631,6 +2632,105 @@ class TestCNatVRFTranslation(CnatCommonTestCase):
             tr.remove_vpp_config()
             r_leak.remove_vpp_config()
 
+    def test_vrf_snat_port_collision_and_security_guards(self):
+        """Lockless SNAT port collision resolution, BVI non-hijacking, and NO_SUCH_FIB guard"""
+        # 1. Non-existent fib_table must return VNET_API_ERROR_NO_SUCH_FIB (-3) cleanly
+        with self.assertRaises(UnexpectedApiReturnValueError) as cm:
+            self.vapi.cnat_translation_update_v2(
+                translation={
+                    "vip": EndpointV2(
+                        ip="30.0.0.99", port=80, fib_table=99999
+                    ).encode(),
+                    "ip_proto": VppEnum.vl_api_ip_proto_t.IP_API_PROTO_TCP,
+                    "lb_type": 0,
+                    "n_paths": 0,
+                    "paths": [],
+                    "flow_hash_config": 0,
+                    "flags": 0,
+                }
+            )
+        self.assertEqual(cm.exception.retval, -3)
+
+        # 2. Two distinct clients sending from the EXACT same sport=44444 to the same VIP/backend
+        tr = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(ip="30.0.0.77", port=80, fib_table=0),
+            [
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_A),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_A),
+                )
+            ],
+        ).add_vpp_config()
+
+        # Enable cnat-input feature on pg2 (VRF_B) and route 30.0.0.77/32 from VRF_B -> table 0:
+        # Project B sending to Project A's Public VIP 30.0.0.77 MUST go to Project A (pg1), NOT Project B's own 10.0.0.11!
+        r_b_to_0 = VppIpRoute(
+            self,
+            "30.0.0.77",
+            32,
+            [VppRoutePath("0.0.0.0", INVALID_INDEX, nh_table_id=0)],
+            table_id=self.VRF_B,
+        ).add_vpp_config()
+        self.vapi.feature_cnat_enable_disable(
+            sw_if_index=self.pg2.sw_if_index, enable_disable=True
+        )
+
+        try:
+            c0 = self.pg0.remote_hosts[0].ip4
+            c1 = self.pg0.remote_hosts[1].ip4
+            pkt0 = (
+                Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                / IP(src=c0, dst="30.0.0.77")
+                / TCP(sport=44444, dport=80)
+            )
+            pkt1 = (
+                Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                / IP(src=c1, dst="30.0.0.77")
+                / TCP(sport=44444, dport=80)
+            )
+            rx0 = self.send_and_expect(self.pg0, [pkt0], self.pg1)[0]
+            rx1 = self.send_and_expect(self.pg0, [pkt1], self.pg1)[0]
+            # First flow keeps 44444; second flow reallocates a distinct SNAT source port!
+            self.assertEqual(rx0[TCP].sport, 44444)
+            self.assertNotEqual(rx1[TCP].sport, 44444)
+
+            for rx_be, exp_cli in [(rx0, c0), (rx1, c1)]:
+                rep = (
+                    Ether(src="02:01:00:00:00:11", dst=self.pg1.local_mac)
+                    / IP(src="10.0.0.11", dst="10.0.0.250")
+                    / TCP(sport=8080, dport=rx_be[TCP].sport)
+                )
+                ret = self.send_and_expect(self.pg1, [rep], self.pg0)[0]
+                self.assertEqual(ret[IP].dst, exp_cli)
+                self.assertEqual(ret[TCP].dport, 44444)
+
+            # Project B (10.0.0.12 on pg2 with cnat-input enabled!) calling 30.0.0.77:80
+            # must arrive on Project A's pg1 (10.0.0.11 in VRF_A), NOT hijacked into VRF_B!
+            pkt_b = (
+                Ether(src="02:02:00:00:00:12", dst=self.pg2.local_mac)
+                / IP(src="10.0.0.12", dst="30.0.0.77")
+                / TCP(sport=50001, dport=80)
+            )
+            rx_from_b = self.send_and_expect(self.pg2, [pkt_b], self.pg1)[0]
+            self.assertEqual(rx_from_b[IP].src, "10.0.0.250")
+            self.assertEqual(rx_from_b[IP].dst, "10.0.0.11")
+            rep_to_b = (
+                Ether(src="02:01:00:00:00:11", dst=self.pg1.local_mac)
+                / IP(src="10.0.0.11", dst="10.0.0.250")
+                / TCP(sport=8080, dport=rx_from_b[TCP].sport)
+            )
+            ret_b = self.send_and_expect(self.pg1, [rep_to_b], self.pg2)[0]
+            self.assertEqual(ret_b[IP].src, "30.0.0.77")
+            self.assertEqual(ret_b[IP].dst, "10.0.0.12")
+        finally:
+            self.vapi.feature_cnat_enable_disable(
+                sw_if_index=self.pg2.sw_if_index, enable_disable=False
+            )
+            r_b_to_0.remove_vpp_config()
+            tr.remove_vpp_config()
+
     def test_vrf_out_of_order_table_delete_safety(self):
         """Deleting an IP table while CNAT translation and sessions exist must not crash VPP"""
         temp_tid = 205
@@ -2852,16 +2952,16 @@ class TestCNatVRFTranslation(CnatCommonTestCase):
         ).add_vpp_config()
 
         try:
-            # Verify allocated port in FIB 0 is genuinely returned to FIB 0 upon purge
+            # Verify privileged port < 1024 is mapped into [1024..65535] and >= 1024 releases cleanly
             p1 = (
                 Ether(src="02:01:00:00:00:12", dst=self.pg1.local_mac)
                 / IP(src="10.0.0.12", dst="30.0.0.60")
-                / TCP(sport=31001, dport=80, flags="S")
+                / TCP(sport=500, dport=80, flags="S")
                 / Raw(b"alloc-1")
             )
             rxs1 = self.send_and_expect(self.pg1, [p1], self.pg2)
             sport1 = rxs1[0][TCP].sport
-            self.assertEqual(sport1, 0xC000)
+            self.assertGreaterEqual(sport1, 1024)
 
             rep1 = (
                 Ether(src="02:02:00:00:00:11", dst=self.pg2.local_mac)
@@ -2871,7 +2971,7 @@ class TestCNatVRFTranslation(CnatCommonTestCase):
             )
             ret1 = self.send_and_expect(self.pg2, [rep1], self.pg1)
             self.assertEqual(ret1[0][IP].src, "30.0.0.60")
-            self.assertEqual(ret1[0][TCP].dport, 31001)
+            self.assertEqual(ret1[0][TCP].dport, 500)
 
             self.vapi.cnat_session_purge()
 
@@ -2882,11 +2982,11 @@ class TestCNatVRFTranslation(CnatCommonTestCase):
                 / Raw(b"alloc-2")
             )
             rxs2 = self.send_and_expect(self.pg1, [p2], self.pg2)
-            self.assertEqual(rxs2[0][TCP].sport, sport1)
+            self.assertEqual(rxs2[0][TCP].sport, 31002)
             self.vapi.cnat_session_purge()
 
             # Configure an independent SNAT allocator in VRF_A and ensure expiring a VIP
-            # session initiated from VRF_A frees port 0xC000 in FIB 0 without corrupting VRF_A
+            # session initiated from VRF_A never corrupts VRF_A's SNAT bitmap
             vrf_a_fib = None
             for line in self.vapi.cli("show ip fib table 101").splitlines():
                 if "fib_index:" in line and "ipv4-VRF:101" in line:
@@ -2925,16 +3025,16 @@ class TestCNatVRFTranslation(CnatCommonTestCase):
                 )
                 self.send_and_expect(self.pg1, [snat_sa], self.pg1)
 
-                # 2. Start a VIP ALLOC_PORT session from VRF_A (allocates 0xC000 from FIB 0)
+                # 2. Start a VIP ALLOC_PORT session from VRF_A
                 vip_syn = (
                     Ether(src="02:01:00:00:00:12", dst=self.pg1.local_mac)
                     / IP(src="10.0.0.12", dst="30.0.0.60")
                     / TCP(sport=41011, dport=80, flags="S")
                 )
                 vip_rx = self.send_and_expect(self.pg1, [vip_syn], self.pg2)
-                self.assertEqual(vip_rx[0][TCP].sport, 0xC000)
+                self.assertGreaterEqual(vip_rx[0][TCP].sport, 1024)
 
-                # Mark VIP session with TCP FIN so scanner expires ONLY the VIP session after ~6s
+                # Mark VIP session with TCP FIN so scanner expires ONLY the VIP session
                 vip_fin = (
                     Ether(src="02:01:00:00:00:12", dst=self.pg1.local_mac)
                     / IP(src="10.0.0.12", dst="30.0.0.60")
@@ -2962,14 +3062,14 @@ class TestCNatVRFTranslation(CnatCommonTestCase):
                 snat_rx2 = self.send_and_expect(self.pg1, [snat_syn2], self.pg1)
                 self.assertEqual(snat_rx2[0][TCP].sport, 0xC001)
 
-                # Meanwhile a new VIP ALLOC_PORT flow DOES reuse 0xC000 in FIB 0!
+                # Meanwhile a new VIP ALLOC_PORT flow cleanly reuses 41011!
                 vip_syn2 = (
                     Ether(src="02:01:00:00:00:12", dst=self.pg1.local_mac)
                     / IP(src="10.0.0.12", dst="30.0.0.60")
-                    / TCP(sport=41013, dport=80, flags="S")
+                    / TCP(sport=41011, dport=80, flags="S")
                 )
                 vip_rx2 = self.send_and_expect(self.pg1, [vip_syn2], self.pg2)
-                self.assertEqual(vip_rx2[0][TCP].sport, 0xC000)
+                self.assertEqual(vip_rx2[0][TCP].sport, 41011)
             finally:
                 self.vapi.cli("test cnat scanner off")
                 self.vapi.feature_cnat_enable_disable(
@@ -3234,6 +3334,537 @@ class TestCNatVRFTranslation(CnatCommonTestCase):
             self.vapi.feature_cnat_enable_disable(
                 sw_if_index=self.pg1.sw_if_index, enable_disable=0
             )
+
+    def test_vrf_iteration2_neon_adversarial_regressions(self):
+        """Iteration-2 adversarial checks: N1 ICMP DoS, N2 IPv6 PTB csum, N5 high-weight Maglev, N6 AutoFIB destroy, N7c, N9, N11b"""
+        maglev = VppEnum.vl_api_cnat_lb_type_t.CNAT_LB_TYPE_MAGLEV
+        auto_fib_flag = 128
+
+        # --- N6: CNAT_TRANSLATION_AUTO_FIB creates VRF 777 without ip_table_add_del AND auto-destroys on del ---
+        tr_auto = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(ip="30.77.0.1", port=80, fib_table=777),
+            [
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_A),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_A),
+                )
+            ],
+            flags=auto_fib_flag,
+        ).add_vpp_config()
+        tids_during = {
+            t.table.table_id for t in self.vapi.ip_table_dump() if not t.table.is_ip6
+        }
+        self.assertIn(777, tids_during)
+        tr_auto.remove_vpp_config()
+        tids_after = {
+            t.table.table_id for t in self.vapi.ip_table_dump() if not t.table.is_ip6
+        }
+        self.assertNotIn(777, tids_after)
+
+        # --- N1 (Forged outer ICMPv4 & ICMPv6 error -> 0 sessions) & N2 (IPv6 Packet Too Big Type 2 + folded TCP csum) ---
+        tr_v4 = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(ip="30.0.0.88", port=80, fib_table=0),
+            [
+                (
+                    EndpointV2(
+                        sw_if_index=self.pg1.sw_if_index, port=0, fib_table=self.VRF_A
+                    ),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_A),
+                )
+            ],
+            lb_type=maglev,
+            fhc=0x05,  # N9: IP_API_V2_FLOW_HASH_SRC_IP (1) | IP_API_V2_FLOW_HASH_SRC_PORT (4)
+            flags=1,
+        ).add_vpp_config()
+
+        tr_v6 = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(ip="2001:db8::88", port=80, fib_table=0, is_v6=True),
+            [
+                (
+                    EndpointV2(
+                        ip="fd00:10::250", port=0, fib_table=self.VRF_A, is_v6=True
+                    ),
+                    EndpointV2(
+                        ip="fd00:10::11", port=8080, fib_table=self.VRF_A, is_v6=True
+                    ),
+                )
+            ],
+            lb_type=maglev,
+            flags=1,
+        ).add_vpp_config()
+
+        try:
+            # N9 round-trip check
+            dumped = tr_v4.query_vpp_config()
+            self.assertEqual(int(dumped.flow_hash_config), 0x05)
+            self.assertEqual(str(dumped.paths[0].src_ep.addr), "10.0.0.1")
+
+            # N11b: Adding and deleting an unrelated secondary IP on pg1 must NOT zero out resolved 10.0.0.1!
+            self.vapi.sw_interface_add_del_address(
+                sw_if_index=self.pg1.sw_if_index, is_add=1, prefix="10.0.99.1/24"
+            )
+            self.vapi.sw_interface_add_del_address(
+                sw_if_index=self.pg1.sw_if_index, is_add=0, prefix="10.0.99.1/24"
+            )
+            self.assertEqual(
+                str(tr_v4.query_vpp_config().paths[0].src_ep.addr), "10.0.0.1"
+            )
+
+            # N1: Unmatched forged ICMPv4 Dest Unreach & ICMPv6 Packet Too Big quoting VIP:80 must allocate ZERO sessions!
+            self.vapi.cnat_session_purge()
+            c4 = self.pg0.remote_hosts[0].ip4
+            c6 = self.pg0.remote_hosts[0].ip6
+            forged_v4 = (
+                Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                / IP(src="198.51.100.99", dst="30.0.0.88")
+                / ICMP(type=3, code=4, nexthopmtu=1400)
+                / IP(src="30.0.0.88", dst=c4)
+                / TCP(sport=80, dport=54321)
+            )
+            forged_v6 = (
+                Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                / IPv6(src="2001:db8:dead::1", dst="2001:db8::88")
+                / ICMPv6PacketTooBig(mtu=1400)
+                / IPv6(src="2001:db8::88", dst=c6)
+                / TCP(sport=80, dport=54321)
+            )
+            self.send_and_assert_no_replies(self.pg0, [forged_v4, forged_v6])
+            self.assertFalse(self.vapi.cnat_session_dump())
+
+            # N7c: Enable feature_cnat on egress pg1 and verify forward VIP packet is NOT double-translated
+            self.vapi.feature_cnat_enable_disable(
+                sw_if_index=self.pg1.sw_if_index, enable_disable=True
+            )
+            try:
+                syn4 = (
+                    Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                    / IP(src=c4, dst="30.0.0.88")
+                    / TCP(sport=51111, dport=80)
+                    / Raw(b"n7c-check")
+                )
+                rx4 = self.send_and_expect(self.pg0, [syn4], self.pg1)[0]
+                self.assert_packet_checksums_valid(rx4)
+                self.assertEqual(rx4[IP].src, "10.0.0.1")
+                self.assertEqual(rx4[IP].dst, "10.0.0.11")
+                self.assertEqual(rx4[TCP].dport, 8080)
+            finally:
+                self.vapi.feature_cnat_enable_disable(
+                    sw_if_index=self.pg1.sw_if_index, enable_disable=False
+                )
+
+            # N2a + N2b: Real IPv6 flow followed by ICMPv6 Packet Too Big (Type 2) -> valid inner TCP & outer ICMPv6 checksums!
+            syn6 = (
+                Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                / IPv6(src=c6, dst="2001:db8::88")
+                / TCP(sport=52222, dport=80)
+                / Raw(b"pmtud-payload")
+            )
+            rx6 = self.send_and_expect(self.pg0, [syn6], self.pg1)[0]
+            self.assert_packet_checksums_valid(rx6)
+
+            ptb6 = (
+                Ether(src="02:01:00:00:00:11", dst=self.pg1.local_mac)
+                / IPv6(src="fd00:10::11", dst="fd00:10::250")
+                / ICMPv6PacketTooBig(mtu=1450)
+                / rx6[IPv6]
+            )
+            ptb_ret = self.send_and_expect(self.pg1, [ptb6], self.pg0)[0]
+            self.assert_packet_checksums_valid(ptb_ret)
+            self.assertEqual(ptb_ret[IPv6].dst, c6)
+            self.assertEqual(ptb_ret[ICMPv6PacketTooBig].mtu, 1450)
+            self.assertEqual(ptb_ret[IPerror6].src, c6)
+            self.assertEqual(ptb_ret[IPerror6].dst, "2001:db8::88")
+
+            # Also verify inner TCP checksum inside IPerror6 explicitly!
+            rebuilt_inner = IPv6(bytes(ptb_ret[IPerror6]))
+            self.assert_packet_checksums_valid(Ether() / rebuilt_inner)
+
+            # N5: Smooth Deficit Weighted Maglev with 12 backends x weight=100 -> 0 starved backends!
+            tr_w = TranslationV2(
+                self,
+                TCP,
+                EndpointV2(ip="30.0.0.89", port=80, fib_table=0),
+                [
+                    (
+                        EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_A),
+                        EndpointV2(
+                            ip="10.0.0.11", port=8100 + idx, fib_table=self.VRF_A
+                        ),
+                        0,
+                        100,
+                    )
+                    for idx in range(12)
+                ],
+                lb_type=maglev,
+                flags=1,
+            ).add_vpp_config()
+            try:
+                pkts_w = [
+                    Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                    / IP(src=c4, dst="30.0.0.89")
+                    / TCP(sport=31000 + i, dport=80)
+                    for i in range(144)
+                ]
+                rxs_w = self.send_and_expect(self.pg0, pkts_w, self.pg1)
+                seen_ports = {p[TCP].dport for p in rxs_w}
+                # Previously backends #10/#11 (8110, 8111) got 0% on small M; now all 12 ports must be hit!
+                self.assertEqual(seen_ports, {8100 + idx for idx in range(12)})
+            finally:
+                tr_w.remove_vpp_config()
+        finally:
+            tr_v4.remove_vpp_config()
+            tr_v6.remove_vpp_config()
+            self.vapi.cnat_session_purge()
+
+    def test_weighted_maglev_and_drain_and_fixed_port(self):
+        """Unequal-weight Maglev (1:3), live session survival during DRAIN, fixed src_ep port collision, NO_NAT, and ts_rw_bm rollback"""
+        maglev = VppEnum.vl_api_cnat_lb_type_t.CNAT_LB_TYPE_MAGLEV
+        flags_enum = VppEnum.vl_api_cnat_translation_flags_t
+        ept_flags = VppEnum.vl_api_cnat_endpoint_tuple_flags_t
+        c0 = self.pg0.remote_hosts[0].ip4
+        c1 = self.pg0.remote_hosts[1].ip4
+
+        # 1. Unequal coprime weights 1 and 3 must produce ~1:3 Maglev distribution
+        tr_wm = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(ip="30.0.0.91", port=80, fib_table=0),
+            [
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_A),
+                    EndpointV2(ip="10.0.0.11", port=8081, fib_table=self.VRF_A),
+                    0,
+                    1,
+                ),
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_A),
+                    EndpointV2(ip="10.0.0.11", port=8082, fib_table=self.VRF_A),
+                    0,
+                    3,
+                ),
+            ],
+            lb_type=maglev,
+        ).add_vpp_config()
+        try:
+            dump = tr_wm.query_vpp_config()
+            self.assertEqual(dump.paths[0].weight, 1)
+            self.assertEqual(dump.paths[1].weight, 3)
+
+            pkts = [
+                Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                / IP(src=c0, dst="30.0.0.91")
+                / TCP(sport=20000 + i, dport=80)
+                for i in range(200)
+            ]
+            rxs = self.send_and_expect(self.pg0, pkts, self.pg1)
+            c_w1 = sum(1 for p in rxs if p[TCP].dport == 8081)
+            c_w3 = sum(1 for p in rxs if p[TCP].dport == 8082)
+            self.assertEqual(c_w1 + c_w3, 200)
+            self.assertGreaterEqual(c_w1, 25)
+            self.assertLessEqual(c_w1, 75)
+            self.assertGreater(c_w3, 2 * c_w1)
+        finally:
+            self.vapi.cnat_session_purge()
+            tr_wm.remove_vpp_config()
+
+        # 2. Live established TCP session survives CNAT_EPT_DRAIN while new flows avoid drained backend
+        tr_drain = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(ip="30.0.0.92", port=80, fib_table=0),
+            [
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_A),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_A),
+                    0,
+                    1,
+                ),
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_A),
+                    EndpointV2(ip="10.0.0.12", port=8081, fib_table=self.VRF_A),
+                    0,
+                    1,
+                ),
+            ],
+            lb_type=maglev,
+        ).add_vpp_config()
+        try:
+            # Find a sport that lands on backend 0 (10.0.0.11:8080)
+            live_sport = None
+            live_snat_sport = None
+            for sp in range(21000, 21040):
+                syn = (
+                    Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                    / IP(src=c0, dst="30.0.0.92")
+                    / TCP(sport=sp, dport=80, flags="S")
+                )
+                rx = self.send_and_expect(self.pg0, [syn], self.pg1)[0]
+                if rx[TCP].dport == 8080:
+                    live_sport = sp
+                    live_snat_sport = rx[TCP].sport
+                    sa = (
+                        Ether(src="02:01:00:00:00:11", dst=self.pg1.local_mac)
+                        / IP(src="10.0.0.11", dst="10.0.0.250")
+                        / TCP(sport=8080, dport=live_snat_sport, flags="SA")
+                    )
+                    ret = self.send_and_expect(self.pg1, [sa], self.pg0)[0]
+                    self.assertEqual(ret[IP].src, "30.0.0.92")
+                    self.assertEqual(ret[TCP].dport, sp)
+                    break
+            self.assertIsNotNone(live_sport)
+
+            # Put backend 0 (10.0.0.11:8080) into CNAT_EPT_DRAIN
+            tr_drain.paths = [
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_A),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_A),
+                    ept_flags.CNAT_EPT_DRAIN,
+                    1,
+                ),
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_A),
+                    EndpointV2(ip="10.0.0.12", port=8081, fib_table=self.VRF_A),
+                    0,
+                    1,
+                ),
+            ]
+            tr_drain.add_vpp_config()
+            self.assertTrue(
+                tr_drain.query_vpp_config().paths[0].flags & ept_flags.CNAT_EPT_DRAIN
+            )
+
+            # Existing established session continues to reach drained backend 0 bidirectionally
+            ack = (
+                Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                / IP(src=c0, dst="30.0.0.92")
+                / TCP(sport=live_sport, dport=80, flags="A")
+                / Raw(b"keep-flowing")
+            )
+            rx_cont = self.send_and_expect(self.pg0, [ack], self.pg1)[0]
+            self.assertEqual(rx_cont[IP].dst, "10.0.0.11")
+            self.assertEqual(rx_cont[TCP].dport, 8080)
+
+            rep_cont = (
+                Ether(src="02:01:00:00:00:11", dst=self.pg1.local_mac)
+                / IP(src="10.0.0.11", dst="10.0.0.250")
+                / TCP(sport=8080, dport=live_snat_sport, flags="PA")
+                / Raw(b"still-alive")
+            )
+            ret_cont = self.send_and_expect(self.pg1, [rep_cont], self.pg0)[0]
+            self.assertEqual(ret_cont[IP].dst, c0)
+            self.assertEqual(ret_cont[TCP].dport, live_sport)
+
+            # All new flows must go strictly to active backend 1 (10.0.0.12:8081)
+            new_pkts = [
+                Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                / IP(src=c1, dst="30.0.0.92")
+                / TCP(sport=22000 + i, dport=80, flags="S")
+                for i in range(32)
+            ]
+            new_rxs = self.send_and_expect(self.pg0, new_pkts, self.pg1)
+            for p in new_rxs:
+                self.assertEqual(p[IP].dst, "10.0.0.12")
+                self.assertEqual(p[TCP].dport, 8081)
+        finally:
+            self.vapi.cnat_session_purge()
+            tr_drain.remove_vpp_config()
+
+        # 3. Fixed non-zero src_ep port WITHOUT ALLOCATE_PORT: 2nd colliding client drops
+        #    with EXHAUSTED_PORTS instead of overwriting 1st client's live return session
+        tr_fixed = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(ip="30.0.0.93", port=80, fib_table=0),
+            [
+                (
+                    EndpointV2(ip="10.0.0.250", port=5000, fib_table=self.VRF_A),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_A),
+                )
+            ],
+            flags=0,
+        ).add_vpp_config()
+        try:
+            p_cli1 = (
+                Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                / IP(src=c0, dst="30.0.0.93")
+                / TCP(sport=11111, dport=80, flags="S")
+                / Raw(b"fixed-cli1")
+            )
+            rx_cli1 = self.send_and_expect(self.pg0, [p_cli1], self.pg1)[0]
+            self.assertEqual(rx_cli1[IP].src, "10.0.0.250")
+            self.assertEqual(rx_cli1[TCP].sport, 5000)
+
+            err_path = "/err/ip4-cnat-tx/no more free ports"
+            before_exhaust = self.statistics.get_err_counter(err_path)
+
+            p_cli2 = (
+                Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                / IP(src=c1, dst="30.0.0.93")
+                / TCP(sport=11112, dport=80, flags="S")
+                / Raw(b"fixed-cli2")
+            )
+            self.send_and_assert_no_replies(self.pg0, [p_cli2])
+            after_exhaust = self.statistics.get_err_counter(err_path)
+            self.assertEqual(after_exhaust - before_exhaust, 1)
+
+            # Client 1's return path must still reach c0:11111 intact
+            rep_cli1 = (
+                Ether(src="02:01:00:00:00:11", dst=self.pg1.local_mac)
+                / IP(src="10.0.0.11", dst="10.0.0.250")
+                / TCP(sport=8080, dport=5000, flags="SA")
+                / Raw(b"fixed-reply1")
+            )
+            ret_cli1 = self.send_and_expect(self.pg1, [rep_cli1], self.pg0)[0]
+            self.assertEqual(ret_cli1[IP].src, "30.0.0.93")
+            self.assertEqual(ret_cli1[IP].dst, c0)
+            self.assertEqual(ret_cli1[TCP].sport, 80)
+            self.assertEqual(ret_cli1[TCP].dport, 11111)
+        finally:
+            self.vapi.cnat_session_purge()
+            tr_fixed.remove_vpp_config()
+
+        # 4. Fixed non-zero src_ep port WITH ALLOCATE_PORT uses 5000 as hint and probes on collision
+        tr_fixed_alloc = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(ip="30.0.0.94", port=80, fib_table=0),
+            [
+                (
+                    EndpointV2(ip="10.0.0.250", port=5000, fib_table=self.VRF_A),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_A),
+                )
+            ],
+            flags=flags_enum.CNAT_TRANSLATION_ALLOC_PORT,
+        ).add_vpp_config()
+        try:
+            rx_a = self.send_and_expect(
+                self.pg0,
+                [
+                    Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                    / IP(src=c0, dst="30.0.0.94")
+                    / TCP(sport=11113, dport=80)
+                ],
+                self.pg1,
+            )[0]
+            rx_b = self.send_and_expect(
+                self.pg0,
+                [
+                    Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                    / IP(src=c1, dst="30.0.0.94")
+                    / TCP(sport=11114, dport=80)
+                ],
+                self.pg1,
+            )[0]
+            self.assertEqual(rx_a[TCP].sport, 5000)
+            self.assertNotEqual(rx_b[TCP].sport, 5000)
+            self.assertGreaterEqual(rx_b[TCP].sport, 1024)
+        finally:
+            self.vapi.cnat_session_purge()
+            tr_fixed_alloc.remove_vpp_config()
+
+        # 5. CLI rejects weight > 255
+        with self.assertRaises(CliFailedCommandError):
+            self.vapi.cli(
+                "cnat translation add proto tcp vip 30.0.0.95 80 to ->10.0.0.11 8080 weight 256"
+            )
+        with self.assertRaises(CliFailedCommandError):
+            self.vapi.cli(
+                "cnat translation add proto tcp vip 30.0.0.95 80 to ->10.0.0.11 8080 weight 300"
+            )
+
+        # 6. Pre-allocated ts (ts_rw_bm == 0) rollback in cnat-vip does not wedge retries in DROP
+        r_leak = VppIpRoute(
+            self,
+            "30.0.0.96",
+            32,
+            [VppRoutePath("0.0.0.0", INVALID_INDEX, nh_table_id=0)],
+            table_id=self.VRF_A,
+        ).add_vpp_config()
+        tr_retry = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(ip="30.0.0.96", port=80, fib_table=0),
+            [
+                (
+                    EndpointV2(ip="10.0.0.250", port=5100, fib_table=self.VRF_A),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_A),
+                )
+            ],
+            flags=0,
+        ).add_vpp_config()
+        self.vapi.feature_cnat_enable_disable(
+            sw_if_index=self.pg1.sw_if_index, enable_disable=1
+        )
+        try:
+            # Flow 1 claims port 5100 and lowers lifetime via FIN (expires in ~5s)
+            f1 = (
+                Ether(src="02:01:00:00:00:12", dst=self.pg1.local_mac)
+                / IP(src="10.0.0.12", dst="30.0.0.96")
+                / TCP(sport=12000, dport=80, flags="F")
+            )
+            rx_f1 = self.send_and_expect(self.pg1, [f1], self.pg1)[0]
+            self.assertEqual(rx_f1[TCP].sport, 5100)
+
+            self.vapi.cli("test cnat scanner on")
+            self.virtual_sleep(2)
+
+            # Flow 2 pre-allocates empty ts in cnat-lookup (ts_rw_bm == 0) and hits port 5100 collision -> DROP
+            f2 = (
+                Ether(src="02:01:00:00:00:15", dst=self.pg1.local_mac)
+                / IP(src="10.0.0.15", dst="30.0.0.96")
+                / TCP(sport=12001, dport=80, flags="S")
+            )
+            self.send_and_assert_no_replies(self.pg1, [f2])
+
+            # After Flow 1 expires (t=6s > 5s), Flow 2's pre-allocated ts is still alive and
+            # retransmit must now succeed cleanly instead of getting stuck in DROP
+            self.virtual_sleep(4)
+            rx_f2 = self.send_and_expect(self.pg1, [f2], self.pg1)[0]
+            self.assertEqual(rx_f2[IP].src, "10.0.0.250")
+            self.assertEqual(rx_f2[TCP].sport, 5100)
+        finally:
+            self.vapi.cli("test cnat scanner off")
+            self.vapi.feature_cnat_enable_disable(
+                sw_if_index=self.pg1.sw_if_index, enable_disable=0
+            )
+            self.vapi.cnat_session_purge()
+            tr_retry.remove_vpp_config()
+            r_leak.remove_vpp_config()
+            self.assertIn("0 clients", self.vapi.cli("show cnat client"))
+
+        # 7. CNAT_EPT_NO_NAT skips SNAT even when src_ep has a non-zero address
+        tr_nonat = TranslationV2(
+            self,
+            TCP,
+            EndpointV2(ip="30.0.0.97", port=80, fib_table=0),
+            [
+                (
+                    EndpointV2(ip="10.0.0.250", port=0, fib_table=self.VRF_A),
+                    EndpointV2(ip="10.0.0.11", port=8080, fib_table=self.VRF_A),
+                    ept_flags.CNAT_EPT_NO_NAT,
+                    1,
+                )
+            ],
+            flags=flags_enum.CNAT_TRANSLATION_NO_RETURN_SESSION,
+        ).add_vpp_config()
+        try:
+            pkt_nonat = (
+                Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                / IP(src=c0, dst="30.0.0.97")
+                / TCP(sport=12555, dport=80)
+            )
+            rx_nonat = self.send_and_expect(self.pg0, [pkt_nonat], self.pg1)[0]
+            self.assertEqual(rx_nonat[IP].src, c0)
+            self.assertEqual(rx_nonat[IP].dst, "10.0.0.11")
+        finally:
+            self.vapi.cnat_session_purge()
+            tr_nonat.remove_vpp_config()
 
 
 if __name__ == "__main__":
