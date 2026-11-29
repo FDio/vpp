@@ -450,32 +450,12 @@ desc_fromjson_manual (desc_fromjson_t *c, const vl_api_desc_type_t *t, u32 off, 
   return 1;
 }
 
+/* the value of the enum which the item names, returns -1 if it names none */
 static int
-desc_fromjson_enum (desc_fromjson_t *c, const vl_api_desc_type_t *t, u32 off, int item)
+desc_enum_value (desc_fromjson_t *c, const vl_api_desc_type_t *t, int item, u64 *value)
 {
   u8 *s;
-  u32 len, size = desc_kind_size (t->base);
-
-  if (t->kind == VL_API_DT_ENUMFLAG)
-    {
-      u64 v = 0;
-      int *e;
-
-      if (clib_json_value_is_array (c->j, item))
-	vec_foreach (e, pool_elt_at_index (c->j->values, item)->array_val_indices)
-	  {
-	    if (desc_get_string (c, *e, &s, &len) < 0)
-	      return -1;
-
-	    for (u32 i = 0; i < t->n_fields; i++)
-	      if (strlen (vl_api_desc_values (c->df, t)[i].name) == len &&
-		  !memcmp (vl_api_desc_values (c->df, t)[i].name, s, len))
-		v |= vl_api_desc_values (c->df, t)[i].value;
-	  }
-      desc_store_uint (c->msg + off, size, v);
-
-      return 0;
-    }
+  u32 len;
 
   if (desc_get_string (c, item, &s, &len) < 0)
     return -1;
@@ -484,12 +464,37 @@ desc_fromjson_enum (desc_fromjson_t *c, const vl_api_desc_type_t *t, u32 off, in
     if (strlen (vl_api_desc_values (c->df, t)[i].name) == len &&
 	!memcmp (vl_api_desc_values (c->df, t)[i].name, s, len))
       {
-	desc_store_uint (c->msg + off, size, vl_api_desc_values (c->df, t)[i].value);
+	*value = vl_api_desc_values (c->df, t)[i].value;
 	return 0;
       }
 
-  desc_store_uint (c->msg + off, size, 0);
   return -1;
+}
+
+static int
+desc_fromjson_enum (desc_fromjson_t *c, const vl_api_desc_type_t *t, u32 off, int item)
+{
+  u32 size = desc_kind_size (t->base);
+  u64 v = 0, value;
+  int *e;
+
+  /* flags are the array of their names, or the name of one of them */
+  if (t->kind == VL_API_DT_ENUMFLAG && clib_json_value_is_array (c->j, item))
+    {
+      vec_foreach (e, pool_elt_at_index (c->j->values, item)->array_val_indices)
+	{
+	  if (!clib_json_value_is_string (c->j, *e))
+	    return -1;
+
+	  if (!desc_enum_value (c, t, *e, &value))
+	    v |= value;
+	}
+    }
+  else if (desc_enum_value (c, t, item, &v))
+    return -1;
+
+  desc_store_uint (c->msg + off, size, v);
+  return 0;
 }
 
 /* a value of a field or an element of an array */
