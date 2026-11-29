@@ -114,6 +114,8 @@ In vpp's startup file, you can also configure the bihash sizes for
 * the translation bihash ``(proto, port) -> translation``
 * the session bihash ``src_ip, src_port, dest_ip, dest_port, proto -> new_src_ip, new_src_port, new_dest_ip, new_dest_port``
 * the snat bihash for searching ``snat-policy`` excluded prefixes
+* ``session-cleanup-timeout``: interval in seconds between scanner runs (default ``1.0``)
+* ``session-cleanup-max-time``: maximum time in seconds spent scanning session buckets per scan (must be ``> 0``, default ``10e-5``)
 
 .. code-block:: console
 
@@ -124,6 +126,8 @@ In vpp's startup file, you can also configure the bihash sizes for
       session-db-buckets 1024
       snat-db-memory 64M
       snat-db-buckets 1024
+      session-cleanup-timeout 1.0
+      session-cleanup-max-time 0.0001
   }
 
 Extending the NAT
