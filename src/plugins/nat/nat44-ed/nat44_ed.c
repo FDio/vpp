@@ -2316,6 +2316,7 @@ nat44_ed_grow_vrf_metrics (snat_main_t *sm, u32 fib_index)
 	}
     }
 
+  vec_validate (sm->vrf_host_cfg, fib_index);
   sm->vrf_metrics_len = fib_index + 1;
 }
 
@@ -2357,6 +2358,403 @@ nat44_ed_ensure_vrf_metrics (snat_main_t *sm, u32 fib_index)
     }
 }
 
+static_always_inline void
+nat44_ed_bump_host_cfg_epoch (snat_main_t *sm)
+{
+  u16 next = sm->host_cfg_epoch + 1;
+  if (PREDICT_FALSE (next == 0))
+    next = 1;
+  sm->host_cfg_epoch = next;
+}
+
+static_always_inline void
+nat44_ed_recompute_host_metrics_flag (snat_main_t *sm)
+{
+  sm->host_metrics_enabled =
+    (sm->host_metrics_global_enabled || sm->host_metrics_vrf_enabled_count > 0 ||
+     sm->host_metrics_active_slots > 0) ?
+      1 :
+      0;
+}
+
+static void
+nat44_ed_ensure_host_pool_initialized (snat_main_t *sm)
+{
+  if (sm->host_pool_initialized)
+    return;
+
+  u32 cap = sm->host_metrics_max_capacity ? sm->host_metrics_max_capacity :
+					    NAT44_DEFAULT_HOST_METRICS_CAPACITY;
+  u32 buckets = nat_calc_bihash_buckets (cap);
+  u32 i;
+
+  clib_spinlock_init (&sm->host_stats_lock);
+  clib_bihash_init_8_8 (&sm->host_stats_hash, "nat44-ed-host-stats", buckets, 0);
+
+  vec_validate_aligned (sm->tracked_hosts, cap - 1, CLIB_CACHE_LINE_BYTES);
+  vec_validate_aligned (sm->host_stats_gen, cap - 1, CLIB_CACHE_LINE_BYTES);
+
+  vlib_validate_simple_counter (&sm->host_key_map, cap - 1);
+  vlib_validate_simple_counter (&sm->host_epoch_map, cap - 1);
+  vlib_validate_combined_counter (&sm->host_in2out_counters, cap - 1);
+  vlib_validate_combined_counter (&sm->host_out2in_counters, cap - 1);
+  vlib_validate_simple_counter (&sm->host_sessions_created, cap - 1);
+  vlib_validate_simple_counter (&sm->host_sessions_freed, cap - 1);
+
+  vlib_clear_simple_counters (&sm->host_key_map);
+  vlib_clear_simple_counters (&sm->host_epoch_map);
+  vlib_clear_combined_counters (&sm->host_in2out_counters);
+  vlib_clear_combined_counters (&sm->host_out2in_counters);
+  vlib_clear_simple_counters (&sm->host_sessions_created);
+  vlib_clear_simple_counters (&sm->host_sessions_freed);
+
+  vec_reset_length (sm->free_host_indices);
+  vec_validate (sm->free_host_indices, cap - 1);
+  for (i = 0; i < cap; i++)
+    {
+      sm->host_stats_gen[i] = 1;
+      sm->host_key_map.counters[0][i] = ~0ULL;
+      sm->free_host_indices[i] = cap - 1 - i;
+    }
+
+  sm->host_metrics_allocated_capacity = cap;
+  __atomic_store_n (&sm->host_pool_initialized, 1, __ATOMIC_RELEASE);
+}
+
+static void
+nat44_ed_zero_host_slot_counters (snat_main_t *sm, u32 idx)
+{
+  u32 n_threads = vec_len (sm->host_in2out_counters.counters);
+  for (u32 t = 0; t < n_threads; t++)
+    {
+      sm->host_in2out_counters.counters[t][idx].packets = 0;
+      sm->host_in2out_counters.counters[t][idx].bytes = 0;
+      sm->host_out2in_counters.counters[t][idx].packets = 0;
+      sm->host_out2in_counters.counters[t][idx].bytes = 0;
+      sm->host_sessions_created.counters[t][idx] = 0;
+      sm->host_sessions_freed.counters[t][idx] = 0;
+    }
+}
+
+static u32
+nat44_ed_claim_host_slot_locked (snat_main_t *sm, u32 fib_index, u32 vrf_id, ip4_address_t addr,
+				 u8 auto_learned, u16 *out_gen)
+{
+  clib_bihash_kv_8_8_t kv;
+  kv.key = ((u64) fib_index << 32) | (u64) addr.as_u32;
+
+  if (clib_bihash_search_inline_8_8 (&sm->host_stats_hash, &kv) == 0)
+    {
+      u32 existing_idx = (u32) kv.value;
+      if (!auto_learned && sm->tracked_hosts[existing_idx].auto_learned)
+	{
+	  sm->tracked_hosts[existing_idx].auto_learned = 0;
+	  if (fib_index < vec_len (sm->vrf_host_cfg))
+	    sm->vrf_host_cfg[fib_index].explicit_count++;
+	}
+      if (out_gen)
+	*out_gen = (u16) (kv.value >> 32);
+      return existing_idx;
+    }
+
+  if (auto_learned)
+    {
+      u32 max_hosts = sm->host_global_max_hosts;
+      if (fib_index < vec_len (sm->vrf_host_cfg) && sm->vrf_host_cfg[fib_index].enabled)
+	max_hosts = sm->vrf_host_cfg[fib_index].max_hosts;
+      if (max_hosts > 0 && fib_index < vec_len (sm->vrf_host_cfg) &&
+	  sm->vrf_host_cfg[fib_index].tracked_count >= max_hosts)
+	{
+	  __atomic_fetch_add (&sm->host_metrics_drops_capacity, 1, __ATOMIC_RELAXED);
+	  return ~0;
+	}
+    }
+
+  u32 n_free = vec_len (sm->free_host_indices);
+  if (n_free == 0)
+    {
+      __atomic_fetch_add (&sm->host_metrics_drops_capacity, 1, __ATOMIC_RELAXED);
+      return ~0;
+    }
+
+  u32 idx = sm->free_host_indices[n_free - 1];
+  vec_set_len (sm->free_host_indices, n_free - 1);
+
+  nat44_ed_zero_host_slot_counters (sm, idx);
+
+  u16 gen = sm->host_stats_gen[idx] + 1;
+  if (PREDICT_FALSE (gen == 0))
+    gen = 1;
+  sm->host_stats_gen[idx] = gen;
+
+  nat44_tracked_host_t *th = &sm->tracked_hosts[idx];
+  th->addr = addr;
+  th->fib_index = fib_index;
+  th->vrf_id = vrf_id;
+  th->occupied = 1;
+  th->auto_learned = auto_learned ? 1 : 0;
+
+  u64 epoch = ++sm->host_alloc_epoch_seq;
+  __atomic_store_n (&sm->host_epoch_map.counters[0][idx], epoch, __ATOMIC_RELAXED);
+
+  u64 packed_key = ((u64) vrf_id << 32) | (u64) clib_net_to_host_u32 (addr.as_u32);
+  __atomic_store_n (&sm->host_key_map.counters[0][idx], packed_key, __ATOMIC_RELEASE);
+
+  kv.value = ((u64) gen << 32) | (u64) idx;
+  clib_bihash_add_del_8_8 (&sm->host_stats_hash, &kv, 1);
+
+  sm->host_metrics_active_slots++;
+  if (fib_index < vec_len (sm->vrf_host_cfg))
+    {
+      sm->vrf_host_cfg[fib_index].tracked_count++;
+      if (!auto_learned)
+	sm->vrf_host_cfg[fib_index].explicit_count++;
+    }
+
+  if (out_gen)
+    *out_gen = gen;
+  return idx;
+}
+
+static void
+nat44_ed_release_host_slot_barrier (snat_main_t *sm, u32 idx)
+{
+  nat44_tracked_host_t *th = &sm->tracked_hosts[idx];
+  if (!th->occupied)
+    return;
+
+  __atomic_store_n (&sm->host_key_map.counters[0][idx], ~0ULL, __ATOMIC_RELEASE);
+
+  clib_bihash_kv_8_8_t kv;
+  kv.key = ((u64) th->fib_index << 32) | (u64) th->addr.as_u32;
+  clib_bihash_add_del_8_8 (&sm->host_stats_hash, &kv, 0);
+
+  u16 gen = sm->host_stats_gen[idx] + 1;
+  if (PREDICT_FALSE (gen == 0))
+    gen = 1;
+  sm->host_stats_gen[idx] = gen;
+
+  if (th->fib_index < vec_len (sm->vrf_host_cfg))
+    {
+      nat44_vrf_host_metrics_cfg_t *vcfg = &sm->vrf_host_cfg[th->fib_index];
+      if (vcfg->tracked_count > 0)
+	vcfg->tracked_count--;
+      if (!th->auto_learned && vcfg->explicit_count > 0)
+	vcfg->explicit_count--;
+    }
+  if (sm->host_metrics_active_slots > 0)
+    sm->host_metrics_active_slots--;
+
+  th->occupied = 0;
+  th->auto_learned = 0;
+  vec_add1 (sm->free_host_indices, idx);
+}
+
+u32
+nat44_ed_alloc_host_slot_slowpath (snat_main_t *sm, u32 fib_index, ip4_address_t addr, u16 *out_gen)
+{
+  if (PREDICT_FALSE (!sm->host_pool_initialized || fib_index >= vec_len (sm->vrf_host_cfg)))
+    return ~0;
+
+  nat44_vrf_host_metrics_cfg_t *vcfg = &sm->vrf_host_cfg[fib_index];
+  u8 allow_auto = 0;
+  u32 max_hosts = 0;
+
+  if (vcfg->enabled)
+    {
+      allow_auto = vcfg->auto_learn;
+      max_hosts = vcfg->max_hosts;
+      if (vcfg->prefix_mask != 0 && (addr.as_u32 & vcfg->prefix_mask) != vcfg->prefix_net)
+	return ~0;
+    }
+  else if (sm->host_metrics_global_enabled)
+    {
+      allow_auto = sm->host_metrics_global_auto_learn;
+      max_hosts = sm->host_global_max_hosts;
+    }
+
+  if (!allow_auto)
+    return ~0;
+
+  if ((max_hosts > 0 && vcfg->tracked_count >= max_hosts) || vec_len (sm->free_host_indices) == 0)
+    {
+      __atomic_fetch_add (&sm->host_metrics_drops_capacity, 1, __ATOMIC_RELAXED);
+      return ~0;
+    }
+
+  u32 vrf_id = 0;
+  if (!pool_is_free_index (ip4_main.fibs, fib_index))
+    {
+      fib_table_t *fib = fib_table_get (fib_index, FIB_PROTOCOL_IP4);
+      if (fib)
+	vrf_id = fib->ft_table_id;
+    }
+
+  clib_spinlock_lock (&sm->host_stats_lock);
+  u32 idx = nat44_ed_claim_host_slot_locked (sm, fib_index, vrf_id, addr, 1, out_gen);
+  clib_spinlock_unlock (&sm->host_stats_lock);
+  return idx;
+}
+
+void
+nat44_ed_flush_vrf_tracked_hosts (snat_main_t *sm, u32 fib_index, u8 reset_cfg)
+{
+  if (!sm->host_pool_initialized)
+    return;
+
+  for (u32 i = 0; i < sm->host_metrics_allocated_capacity; i++)
+    {
+      if (sm->tracked_hosts[i].occupied && sm->tracked_hosts[i].fib_index == fib_index)
+	nat44_ed_release_host_slot_barrier (sm, i);
+    }
+
+  if (reset_cfg && fib_index < vec_len (sm->vrf_host_cfg))
+    {
+      if (sm->vrf_host_cfg[fib_index].enabled && sm->host_metrics_vrf_enabled_count > 0)
+	sm->host_metrics_vrf_enabled_count--;
+      clib_memset (&sm->vrf_host_cfg[fib_index], 0, sizeof (sm->vrf_host_cfg[fib_index]));
+    }
+
+  nat44_ed_bump_host_cfg_epoch (sm);
+  nat44_ed_recompute_host_metrics_flag (sm);
+}
+
+void
+nat44_ed_flush_all_tracked_hosts (snat_main_t *sm, u8 reset_cfg)
+{
+  if (sm->host_pool_initialized)
+    {
+      for (u32 i = 0; i < sm->host_metrics_allocated_capacity; i++)
+	{
+	  if (sm->tracked_hosts[i].occupied)
+	    nat44_ed_release_host_slot_barrier (sm, i);
+	}
+    }
+
+  if (reset_cfg)
+    {
+      sm->host_metrics_global_enabled = 0;
+      sm->host_metrics_global_auto_learn = 0;
+      sm->host_global_max_hosts = 0;
+      sm->host_metrics_vrf_enabled_count = 0;
+      if (sm->vrf_host_cfg)
+	clib_memset (sm->vrf_host_cfg, 0,
+		     vec_len (sm->vrf_host_cfg) * sizeof (sm->vrf_host_cfg[0]));
+    }
+
+  nat44_ed_bump_host_cfg_epoch (sm);
+  nat44_ed_recompute_host_metrics_flag (sm);
+}
+
+int
+nat44_ed_set_host_metrics_config (u32 vrf_id, u8 enable, u8 auto_learn, u32 max_hosts,
+				  ip4_address_t prefix_addr, u8 prefix_len)
+{
+  snat_main_t *sm = &snat_main;
+  u32 cap = sm->host_metrics_max_capacity ? sm->host_metrics_max_capacity :
+					    NAT44_DEFAULT_HOST_METRICS_CAPACITY;
+
+  if (prefix_len > 32)
+    return VNET_API_ERROR_INVALID_VALUE;
+  if (enable && max_hosts > cap)
+    return VNET_API_ERROR_LIMIT_EXCEEDED;
+
+  if (vrf_id == ~0)
+    {
+      if (!enable)
+	{
+	  nat44_ed_flush_all_tracked_hosts (sm, 1);
+	  return 0;
+	}
+      nat44_ed_ensure_host_pool_initialized (sm);
+      sm->host_metrics_global_enabled = 1;
+      sm->host_metrics_global_auto_learn = auto_learn ? 1 : 0;
+      sm->host_global_max_hosts = max_hosts;
+      nat44_ed_bump_host_cfg_epoch (sm);
+      nat44_ed_recompute_host_metrics_flag (sm);
+      return 0;
+    }
+
+  u32 fib_index = fib_table_find (FIB_PROTOCOL_IP4, vrf_id);
+  if (fib_index == ~0)
+    return VNET_API_ERROR_NO_SUCH_FIB;
+
+  nat44_ed_ensure_vrf_metrics (sm, fib_index);
+
+  if (!enable)
+    {
+      nat44_ed_flush_vrf_tracked_hosts (sm, fib_index, 1);
+      return 0;
+    }
+
+  nat44_ed_ensure_host_pool_initialized (sm);
+
+  nat44_vrf_host_metrics_cfg_t *vcfg = &sm->vrf_host_cfg[fib_index];
+  if (!vcfg->enabled)
+    {
+      vcfg->enabled = 1;
+      sm->host_metrics_vrf_enabled_count++;
+    }
+  vcfg->auto_learn = auto_learn ? 1 : 0;
+  vcfg->max_hosts = max_hosts;
+  if (prefix_len == 0)
+    {
+      vcfg->prefix_mask = 0;
+      vcfg->prefix_net = 0;
+    }
+  else
+    {
+      u32 host_mask = (prefix_len == 32) ? ~0U : (~0U << (32 - prefix_len));
+      vcfg->prefix_mask = clib_host_to_net_u32 (host_mask);
+      vcfg->prefix_net = prefix_addr.as_u32 & vcfg->prefix_mask;
+    }
+
+  nat44_ed_bump_host_cfg_epoch (sm);
+  nat44_ed_recompute_host_metrics_flag (sm);
+  return 0;
+}
+
+int
+nat44_ed_add_del_monitored_host (u32 vrf_id, ip4_address_t addr, u8 is_add, u32 *out_stats_index)
+{
+  snat_main_t *sm = &snat_main;
+  u32 fib_index = fib_table_find (FIB_PROTOCOL_IP4, vrf_id);
+  if (fib_index == ~0)
+    return VNET_API_ERROR_NO_SUCH_FIB;
+
+  if (is_add)
+    {
+      nat44_ed_ensure_vrf_metrics (sm, fib_index);
+      nat44_ed_ensure_host_pool_initialized (sm);
+      clib_spinlock_lock (&sm->host_stats_lock);
+      u32 idx = nat44_ed_claim_host_slot_locked (sm, fib_index, vrf_id, addr, 0, 0);
+      clib_spinlock_unlock (&sm->host_stats_lock);
+      if (idx == ~0)
+	return VNET_API_ERROR_LIMIT_EXCEEDED;
+      if (out_stats_index)
+	*out_stats_index = idx;
+      nat44_ed_bump_host_cfg_epoch (sm);
+      nat44_ed_recompute_host_metrics_flag (sm);
+      return 0;
+    }
+
+  if (!sm->host_pool_initialized)
+    return VNET_API_ERROR_NO_SUCH_ENTRY;
+
+  clib_bihash_kv_8_8_t kv;
+  kv.key = ((u64) fib_index << 32) | (u64) addr.as_u32;
+  if (clib_bihash_search_inline_8_8 (&sm->host_stats_hash, &kv) != 0)
+    return VNET_API_ERROR_NO_SUCH_ENTRY;
+
+  u32 idx = (u32) kv.value;
+  if (out_stats_index)
+    *out_stats_index = idx;
+  nat44_ed_release_host_slot_barrier (sm, idx);
+  nat44_ed_bump_host_cfg_epoch (sm);
+  nat44_ed_recompute_host_metrics_flag (sm);
+  return 0;
+}
+
 static clib_error_t *
 nat_ip_table_add_del (vnet_main_t * vnm, u32 table_id, u32 is_add)
 {
@@ -2367,6 +2765,7 @@ nat_ip_table_add_del (vnet_main_t * vnm, u32 table_id, u32 is_add)
       fib_index = ip4_fib_index_from_table_id (table_id);
       if (fib_index != ~0)
 	{
+	  nat44_ed_flush_vrf_tracked_hosts (sm, fib_index, 1);
 	  nat44_ed_reset_vrf_metrics (sm, fib_index, table_id);
 	}
     }
@@ -2376,6 +2775,7 @@ nat_ip_table_add_del (vnet_main_t * vnm, u32 table_id, u32 is_add)
       if (fib_index != ~0)
 	{
 	  expire_per_vrf_sessions (fib_index);
+	  nat44_ed_flush_vrf_tracked_hosts (sm, fib_index, 1);
 	  if (fib_index < sm->vrf_metrics_len)
 	    {
 	      vlib_zero_simple_counter (&sm->vrf_table_id_map, fib_index);
@@ -2429,7 +2829,11 @@ nat_init (vlib_main_t * vm)
   u32 i, num_threads = 0;
   uword *p, *bitmap = 0;
 
+  u32 saved_host_cap = sm->host_metrics_max_capacity;
   clib_memset (sm, 0, sizeof (*sm));
+  sm->host_metrics_max_capacity =
+    saved_host_cap ? saved_host_cap : NAT44_DEFAULT_HOST_METRICS_CAPACITY;
+  sm->host_cfg_epoch = 1;
 
   // convenience
   sm->ip4_main = &ip4_main;
@@ -2475,6 +2879,19 @@ nat_init (vlib_main_t * vm)
   sm->vrf_sessions_freed.name = "vrf-sessions-freed";
   sm->vrf_sessions_freed.stat_segment_name = "/nat44-ed/vrf-sessions-freed";
   nat44_ed_ensure_vrf_metrics (sm, 0);
+
+  sm->host_key_map.name = "host-key";
+  sm->host_key_map.stat_segment_name = "/nat44-ed/host-key";
+  sm->host_epoch_map.name = "host-epoch";
+  sm->host_epoch_map.stat_segment_name = "/nat44-ed/host-epoch";
+  sm->host_in2out_counters.name = "host-in2out";
+  sm->host_in2out_counters.stat_segment_name = "/nat44-ed/host-in2out";
+  sm->host_out2in_counters.name = "host-out2in";
+  sm->host_out2in_counters.stat_segment_name = "/nat44-ed/host-out2in";
+  sm->host_sessions_created.name = "host-sessions-created";
+  sm->host_sessions_created.stat_segment_name = "/nat44-ed/host-sessions-created";
+  sm->host_sessions_freed.name = "host-sessions-freed";
+  sm->host_sessions_freed.stat_segment_name = "/nat44-ed/host-sessions-freed";
 
   p = hash_get_mem (tm->thread_registrations_by_name, "workers");
   if (p)
@@ -2527,6 +2944,28 @@ nat_init (vlib_main_t * vm)
 }
 
 VLIB_INIT_FUNCTION (nat_init);
+
+static clib_error_t *
+nat44_ed_config (vlib_main_t *vm, unformat_input_t *input)
+{
+  snat_main_t *sm = &snat_main;
+  u32 cap = 0;
+
+  while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
+    {
+      if (unformat (input, "host-metrics-capacity %u", &cap))
+	{
+	  if (cap < 16 || cap > 65536)
+	    return clib_error_return (0, "host-metrics-capacity must be in range 16..65536");
+	  sm->host_metrics_max_capacity = cap;
+	}
+      else
+	return clib_error_return (0, "unknown input '%U'", format_unformat_error, input);
+    }
+  return 0;
+}
+
+VLIB_CONFIG_FUNCTION (nat44_ed_config, "nat44-ed");
 
 int
 nat44_plugin_enable (nat44_config_t c)
@@ -2814,6 +3253,7 @@ nat44_plugin_disable ()
   sm->max_translations_per_fib = 0;
 
   nat44_ed_db_free ();
+  nat44_ed_flush_all_tracked_hosts (sm, 1);
 
   clib_memset (&sm->rconfig, 0, sizeof (sm->rconfig));
 
@@ -3454,10 +3894,21 @@ nat44_ed_worker_db_free (snat_main_per_thread_data_t *tsm)
       if (ses->flags & SNAT_SESSION_FLAG_VRF_METRICS_COUNTED)
 	{
 	  ses->flags &= ~SNAT_SESSION_FLAG_VRF_METRICS_COUNTED;
-	  if (sm->vrf_metrics_enabled && PREDICT_TRUE (ses->in2out.fib_index < sm->vrf_metrics_len))
+	  if (PREDICT_TRUE (ses->in2out.fib_index < sm->vrf_metrics_len))
 	    {
 	      vlib_increment_simple_counter (&sm->vrf_sessions_freed, thread_index,
 					     ses->in2out.fib_index, 1);
+	    }
+	}
+      if (ses->flags & SNAT_SESSION_FLAG_HOST_METRICS_COUNTED)
+	{
+	  u32 hi = ses->host_stats_index;
+	  ses->flags &= ~SNAT_SESSION_FLAG_HOST_METRICS_COUNTED;
+	  ses->host_stats_index = ~0;
+	  if (PREDICT_TRUE (hi < sm->host_metrics_allocated_capacity &&
+			    ses->host_stats_gen == sm->host_stats_gen[hi]))
+	    {
+	      vlib_increment_simple_counter (&sm->host_sessions_freed, thread_index, hi, 1);
 	    }
 	}
     }

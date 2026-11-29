@@ -2433,3 +2433,191 @@ VLIB_CLI_COMMAND (nat44_show_vrf_metrics_command, static) = {
   .function = nat44_show_vrf_metrics_command_fn,
   .is_mp_safe = 1,
 };
+
+static clib_error_t *
+nat44_set_host_metrics_command_fn (vlib_main_t *vm, unformat_input_t *input,
+				   vlib_cli_command_t *cmd)
+{
+  unformat_input_t _line_input, *line_input = &_line_input;
+  clib_error_t *error = 0;
+  u32 vrf_id = ~0, max_hosts = 0, pfx_len = 0;
+  ip4_address_t pfx_addr = { 0 };
+  u8 enable = 0, seen = 0, auto_learn = 1;
+
+  if (!unformat_user (input, unformat_line_input, line_input))
+    return clib_error_return (0, "expected enable|disable");
+
+  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
+    {
+      if (unformat (line_input, "enable"))
+	{
+	  enable = 1;
+	  seen = 1;
+	}
+      else if (unformat (line_input, "disable"))
+	{
+	  enable = 0;
+	  seen = 1;
+	}
+      else if (unformat (line_input, "vrf %u", &vrf_id))
+	;
+      else if (unformat (line_input, "limit %u", &max_hosts))
+	;
+      else if (unformat (line_input, "explicit-only"))
+	auto_learn = 0;
+      else if (unformat (line_input, "prefix %U/%u", unformat_ip4_address, &pfx_addr, &pfx_len))
+	;
+      else
+	{
+	  error = clib_error_return (0, "unknown input '%U'", format_unformat_error, line_input);
+	  goto done;
+	}
+    }
+
+  if (!seen)
+    {
+      error = clib_error_return (0, "expected enable|disable");
+      goto done;
+    }
+
+  int rv = nat44_ed_set_host_metrics_config (vrf_id, enable, auto_learn, max_hosts, pfx_addr,
+					     (u8) pfx_len);
+  if (rv)
+    error = clib_error_return (0, "nat44_ed_set_host_metrics_config failed (rv=%d)", rv);
+
+done:
+  unformat_free (line_input);
+  return error;
+}
+
+VLIB_CLI_COMMAND (nat44_set_host_metrics_command, static) = {
+  .path = "set nat44 host-metrics",
+  .short_help = "set nat44 host-metrics [enable|disable] [vrf <id>] [limit <n>] "
+		"[prefix <ip4-pfx>] [explicit-only]",
+  .function = nat44_set_host_metrics_command_fn,
+};
+
+static clib_error_t *
+nat44_monitored_host_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
+{
+  unformat_input_t _line_input, *line_input = &_line_input;
+  clib_error_t *error = 0;
+  ip4_address_t addr = { 0 };
+  u32 vrf_id = 0, stats_idx = ~0;
+  u8 is_add = 1, seen_op = 0, seen_ip = 0;
+
+  if (!unformat_user (input, unformat_line_input, line_input))
+    return clib_error_return (0, "expected add|del <ip4-addr>");
+
+  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
+    {
+      if (unformat (line_input, "add"))
+	{
+	  is_add = 1;
+	  seen_op = 1;
+	}
+      else if (unformat (line_input, "del"))
+	{
+	  is_add = 0;
+	  seen_op = 1;
+	}
+      else if (unformat (line_input, "vrf %u", &vrf_id))
+	;
+      else if (unformat (line_input, "%U", unformat_ip4_address, &addr))
+	seen_ip = 1;
+      else
+	{
+	  error = clib_error_return (0, "unknown input '%U'", format_unformat_error, line_input);
+	  goto done;
+	}
+    }
+
+  if (!seen_op || !seen_ip)
+    {
+      error = clib_error_return (0, "expected add|del <ip4-addr> [vrf <id>]");
+      goto done;
+    }
+
+  int rv = nat44_ed_add_del_monitored_host (vrf_id, addr, is_add, &stats_idx);
+  if (rv)
+    error = clib_error_return (0, "nat44_ed_add_del_monitored_host failed (rv=%d)", rv);
+
+done:
+  unformat_free (line_input);
+  return error;
+}
+
+VLIB_CLI_COMMAND (nat44_monitored_host_command, static) = {
+  .path = "nat44 monitored-host",
+  .short_help = "nat44 monitored-host [add|del] <ip4-addr> [vrf <id>]",
+  .function = nat44_monitored_host_command_fn,
+};
+
+static clib_error_t *
+nat44_show_host_metrics_command_fn (vlib_main_t *vm, unformat_input_t *input,
+				    vlib_cli_command_t *cmd)
+{
+  snat_main_t *sm = &snat_main;
+  unformat_input_t _line_input, *line_input = &_line_input;
+  u32 filter_vrf = ~0;
+
+  if (unformat_user (input, unformat_line_input, line_input))
+    {
+      while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
+	{
+	  if (unformat (line_input, "vrf %u", &filter_vrf))
+	    ;
+	  else
+	    {
+	      clib_error_t *err =
+		clib_error_return (0, "unknown input '%U'", format_unformat_error, line_input);
+	      unformat_free (line_input);
+	      return err;
+	    }
+	}
+      unformat_free (line_input);
+    }
+
+  vlib_cli_output (vm,
+		   "NAT44-ED per-host metrics: %s (global=%u vrf_enabled=%u active=%u/%u "
+		   "max_cap=%u drops=%llu)",
+		   sm->host_metrics_enabled ? "enabled" : "disabled",
+		   sm->host_metrics_global_enabled, sm->host_metrics_vrf_enabled_count,
+		   sm->host_metrics_active_slots, sm->host_metrics_allocated_capacity,
+		   sm->host_metrics_max_capacity, sm->host_metrics_drops_capacity);
+
+  if (!__atomic_load_n (&sm->host_pool_initialized, __ATOMIC_ACQUIRE))
+    return 0;
+
+  for (u32 i = 0; i < sm->host_metrics_allocated_capacity; i++)
+    {
+      nat44_tracked_host_t *th = &sm->tracked_hosts[i];
+      if (!th->occupied)
+	continue;
+      if (filter_vrf != ~0 && th->vrf_id != filter_vrf)
+	continue;
+
+      vlib_counter_t i2o = { 0 }, o2i = { 0 };
+      vlib_get_combined_counter (&sm->host_in2out_counters, i, &i2o);
+      vlib_get_combined_counter (&sm->host_out2in_counters, i, &o2i);
+      counter_t sc = vlib_get_simple_counter (&sm->host_sessions_created, i);
+      counter_t sf = vlib_get_simple_counter (&sm->host_sessions_freed, i);
+      u64 ep = sm->host_epoch_map.counters[0][i];
+
+      vlib_cli_output (vm,
+		       "  slot[%u] vrf:%u ip:%U (%s epoch:%llu) in2out:%llu pkts/%llu B "
+		       "out2in:%llu pkts/%llu B sessions:+%llu/-%llu",
+		       i, th->vrf_id, format_ip4_address, &th->addr,
+		       th->auto_learned ? "auto" : "explicit", ep, i2o.packets, i2o.bytes,
+		       o2i.packets, o2i.bytes, sc, sf);
+    }
+
+  return 0;
+}
+
+VLIB_CLI_COMMAND (nat44_show_host_metrics_command, static) = {
+  .path = "show nat44 host-metrics",
+  .short_help = "show nat44 host-metrics [vrf <id>]",
+  .function = nat44_show_host_metrics_command_fn,
+  .is_mp_safe = 1,
+};

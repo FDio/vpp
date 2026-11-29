@@ -1700,6 +1700,117 @@ vl_api_nat44_ed_get_vrf_metrics_config_t_handler (vl_api_nat44_ed_get_vrf_metric
 		({ rmp->enable = sm->vrf_metrics_enabled ? true : false; }));
 }
 
+static void
+vl_api_nat44_ed_set_host_metrics_config_t_handler (vl_api_nat44_ed_set_host_metrics_config_t *mp)
+{
+  snat_main_t *sm = &snat_main;
+  vl_api_nat44_ed_set_host_metrics_config_reply_t *rmp;
+  ip4_address_t pfx_addr = { 0 };
+  ip4_address_decode (mp->allowed_prefix.address, &pfx_addr);
+
+  int rv = nat44_ed_set_host_metrics_config (ntohl (mp->vrf_id), mp->enable ? 1 : 0,
+					     mp->auto_learn ? 1 : 0, ntohl (mp->max_hosts),
+					     pfx_addr, mp->allowed_prefix.len);
+
+  REPLY_MACRO (VL_API_NAT44_ED_SET_HOST_METRICS_CONFIG_REPLY);
+}
+
+static void
+vl_api_nat44_ed_get_host_metrics_config_t_handler (vl_api_nat44_ed_get_host_metrics_config_t *mp)
+{
+  snat_main_t *sm = &snat_main;
+  vl_api_nat44_ed_get_host_metrics_config_reply_t *rmp;
+  u32 vrf_id = ntohl (mp->vrf_id);
+  u8 vrf_enabled = 0;
+  u8 auto_learn = sm->host_metrics_global_auto_learn;
+  u32 vrf_active = 0;
+  u32 max_hosts = sm->host_global_max_hosts;
+  int rv = 0;
+
+  if (vrf_id != ~0)
+    {
+      u32 fib_index = fib_table_find (FIB_PROTOCOL_IP4, vrf_id);
+      if (fib_index == ~0)
+	rv = VNET_API_ERROR_NO_SUCH_FIB;
+      else if (fib_index < vec_len (sm->vrf_host_cfg))
+	{
+	  nat44_vrf_host_metrics_cfg_t *vcfg = &sm->vrf_host_cfg[fib_index];
+	  vrf_enabled = vcfg->enabled;
+	  auto_learn = vcfg->auto_learn;
+	  vrf_active = vcfg->tracked_count;
+	  max_hosts = vcfg->max_hosts;
+	}
+    }
+  else
+    {
+      vrf_enabled = sm->host_metrics_global_enabled;
+      vrf_active = sm->host_metrics_active_slots;
+    }
+
+  u32 max_cap = sm->host_metrics_max_capacity ? sm->host_metrics_max_capacity :
+						NAT44_DEFAULT_HOST_METRICS_CAPACITY;
+
+  REPLY_MACRO2_ZERO (VL_API_NAT44_ED_GET_HOST_METRICS_CONFIG_REPLY, ({
+		       rmp->global_enabled = sm->host_metrics_global_enabled ? true : false;
+		       rmp->vrf_enabled = vrf_enabled ? true : false;
+		       rmp->auto_learn = auto_learn ? true : false;
+		       rmp->max_capacity = htonl (max_cap);
+		       rmp->allocated_capacity = htonl (sm->host_metrics_allocated_capacity);
+		       rmp->active_hosts = htonl (sm->host_metrics_active_slots);
+		       rmp->vrf_active_hosts = htonl (vrf_active);
+		       rmp->max_hosts = htonl (max_hosts);
+		       rmp->capacity_drops = clib_host_to_net_u64 (sm->host_metrics_drops_capacity);
+		     }));
+}
+
+static void
+vl_api_nat44_ed_add_del_monitored_host_t_handler (vl_api_nat44_ed_add_del_monitored_host_t *mp)
+{
+  snat_main_t *sm = &snat_main;
+  vl_api_nat44_ed_add_del_monitored_host_reply_t *rmp;
+  ip4_address_t addr = { 0 };
+  u32 stats_index = ~0;
+  ip4_address_decode (mp->ip_address, &addr);
+
+  int rv =
+    nat44_ed_add_del_monitored_host (ntohl (mp->vrf_id), addr, mp->is_add ? 1 : 0, &stats_index);
+
+  REPLY_MACRO2 (VL_API_NAT44_ED_ADD_DEL_MONITORED_HOST_REPLY,
+		({ rmp->stats_index = htonl (stats_index); }));
+}
+
+static void
+vl_api_nat44_ed_monitored_hosts_dump_t_handler (vl_api_nat44_ed_monitored_hosts_dump_t *mp)
+{
+  snat_main_t *sm = &snat_main;
+  vl_api_registration_t *reg;
+  u32 filter_vrf = ntohl (mp->vrf_id);
+
+  reg = vl_api_client_index_to_registration (mp->client_index);
+  if (!reg || !sm->host_pool_initialized)
+    return;
+
+  for (u32 i = 0; i < sm->host_metrics_allocated_capacity; i++)
+    {
+      nat44_tracked_host_t *th = &sm->tracked_hosts[i];
+      if (!th->occupied)
+	continue;
+      if (filter_vrf != ~0 && th->vrf_id != filter_vrf)
+	continue;
+
+      vl_api_nat44_ed_monitored_hosts_details_t *rmp = vl_msg_api_alloc (sizeof (*rmp));
+      clib_memset (rmp, 0, sizeof (*rmp));
+      rmp->_vl_msg_id = ntohs (VL_API_NAT44_ED_MONITORED_HOSTS_DETAILS + sm->msg_id_base);
+      rmp->context = mp->context;
+      rmp->stats_index = htonl (i);
+      rmp->vrf_id = htonl (th->vrf_id);
+      ip4_address_encode (&th->addr, rmp->ip_address);
+      rmp->auto_learned = th->auto_learned ? true : false;
+      rmp->epoch = clib_host_to_net_u64 (sm->host_epoch_map.counters[0][i]);
+      vl_api_send_msg (reg, (u8 *) rmp);
+    }
+}
+
 /* API definitions */
 #include <vnet/format_fns.h>
 #include <nat/nat44-ed/nat44_ed.api.c>
