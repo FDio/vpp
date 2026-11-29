@@ -128,6 +128,7 @@ typedef struct
   struct roc_npc npc;
   oct_flow_entry_t *flow_entries;
   struct roc_npc_flow **rss_flows;
+  struct roc_nix_xstat *xstats;
   u32 rss_flowkey;
   u64 switch_header_type;
 } oct_port_t;
