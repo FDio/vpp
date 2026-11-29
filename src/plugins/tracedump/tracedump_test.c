@@ -296,9 +296,6 @@ vl_api_trace_filter_function_details_t_handler (
 	   &dmp->name, dmp->selected);
 }
 
-#define vl_printfun
-#include <tracedump/tracedump.api.h>
-#undef vl_printfun
 void
 manual_setup_message_id_table (vat_main_t * vam)
 {

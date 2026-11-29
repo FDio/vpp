@@ -108,11 +108,6 @@ vl_api_mactime_details_t_handler (vl_api_mactime_details_t * mp)
     }
 }
 
-/* instantiate all the print functions we know about */
-#define vl_printfun
-#include <mactime/mactime.api.h>
-#undef vl_printfun
-
 #define vl_api_version(n,v) static u32 api_version = v;
 #include <mactime/mactime.api.h>
 #undef vl_api_version

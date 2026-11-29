@@ -25,11 +25,6 @@
 #include <vlibmemory/vl_memory_api_h.h>
 #undef vl_typedefs
 
-/* instantiate all the print functions we know about */
-#define vl_printfun
-#include <vlibmemory/vl_memory_api_h.h>
-#undef vl_printfun
-
 #define log_debug(...) vlib_log_debug (vl_api_client_log.class, __VA_ARGS__)
 #define log_info(...)  vlib_log_info (vl_api_client_log.class, __VA_ARGS__)
 #define log_warn(...)  vlib_log_warn (vl_api_client_log.class, __VA_ARGS__)

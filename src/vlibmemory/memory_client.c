@@ -25,11 +25,6 @@
 #include <vlibmemory/vl_memory_api_h.h>
 #undef vl_typedefs
 
-/* instantiate all the print functions we know about */
-#define vl_printfun
-#include <vlibmemory/vl_memory_api_h.h>
-#undef vl_printfun
-
 /* the API descriptors of memclnt.api, compiled into this library */
 extern const vl_api_desc_file_t memclnt_api_desc __attribute__ ((visibility ("hidden")));
 

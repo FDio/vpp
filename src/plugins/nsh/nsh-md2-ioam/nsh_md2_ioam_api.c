@@ -23,11 +23,6 @@
 #include <nsh/nsh.api.h>
 #undef vl_typedefs
 
-/* instantiate all the print functions we know about */
-#define vl_printfun
-#include <nsh/nsh.api.h>
-#undef vl_printfun
-
 u8 *nsh_trace_main = NULL;
 static clib_error_t *
 nsh_md2_ioam_init (vlib_main_t * vm)
