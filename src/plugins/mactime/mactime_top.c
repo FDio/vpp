@@ -12,7 +12,6 @@
 #include <vnet/api_errno.h>
 #include <svm/queue.h>
 
-#include <vnet/format_fns.h>
 #include <mactime/mactime.api_types.h>
 #include <mactime/mactime.api_enum.h>
 

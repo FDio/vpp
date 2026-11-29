@@ -19,7 +19,6 @@
 #include <vnet/ip/ip_types_api.h>
 
 /* define message IDs */
-#include <vnet/format_fns.h>
 #include <lldp/lldp.api_enum.h>
 #include <lldp/lldp.api_types.h>
 

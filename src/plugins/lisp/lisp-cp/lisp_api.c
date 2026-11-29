@@ -18,7 +18,6 @@
 #include <lisp/lisp-cp/lisp_types_api.h>
 
 /* define message IDs */
-#include <vnet/format_fns.h>
 #include <lisp/lisp-cp/lisp.api_enum.h>
 #include <lisp/lisp-cp/lisp.api_types.h>
 

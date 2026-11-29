@@ -18,7 +18,6 @@
 #include <vnet/ipfix-export/flow_report.h>
 #include <vnet/ipfix-export/flow_report_classify.h>
 
-#include <vnet/format_fns.h>
 #include <vnet/ipfix-export/ipfix_export.api_enum.h>
 #include <vnet/ipfix-export/ipfix_export.api_types.h>
 

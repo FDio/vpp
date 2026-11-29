@@ -21,7 +21,6 @@
 #include <vnet/ipsec/ipsec_tun.h>
 #include <vnet/ipsec/ipsec_itf.h>
 
-#include <vnet/format_fns.h>
 #include <vnet/ipsec/ipsec.api_enum.h>
 #include <vnet/ipsec/ipsec.api_types.h>
 

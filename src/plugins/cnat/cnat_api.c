@@ -24,7 +24,6 @@
 #include <vlibmemory/api.h>
 
 /* define message IDs */
-#include <vnet/format_fns.h>
 #include <cnat/cnat.api_enum.h>
 #include <cnat/cnat.api_types.h>
 

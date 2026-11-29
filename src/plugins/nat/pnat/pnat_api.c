@@ -169,7 +169,6 @@ vl_api_pnat_interfaces_get_t_handler(vl_api_pnat_interfaces_get_t *mp) {
 }
 
 /* API definitions */
-#include <vnet/format_fns.h>
 #include <pnat/pnat.api.c>
 
 /* Set up the API message handling tables */

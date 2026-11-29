@@ -19,7 +19,6 @@
 #include <vnet/ethernet/ethernet_types_api.h>
 
 /* define message IDs */
-#include <vnet/format_fns.h>
 #include <memif/memif.api_enum.h>
 #include <memif/memif.api_types.h>
 

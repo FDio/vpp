@@ -6,7 +6,6 @@
 #include <vlibmemory/api.h>
 #include <vnet/devices/pipe/pipe.h>
 
-#include <vnet/format_fns.h>
 #include <vnet/devices/pipe/pipe.api_enum.h>
 #include <vnet/devices/pipe/pipe.api_types.h>
 

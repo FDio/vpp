@@ -11,7 +11,6 @@
 #include <vnet/qos/qos_mark.h>
 #include <vnet/qos/qos_egress_map.h>
 
-#include <vnet/format_fns.h>
 #include <vnet/qos/qos.api_enum.h>
 #include <vnet/qos/qos.api_types.h>
 

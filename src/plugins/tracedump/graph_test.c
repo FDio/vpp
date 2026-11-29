@@ -13,7 +13,6 @@
 #define __plugin_msg_base graph_test_main.msg_id_base
 #include <vlibapi/vat_helper_macros.h>
 
-#include <vnet/format_fns.h>
 #include <tracedump/graph.api_enum.h>
 #include <tracedump/graph.api_types.h>
 #include <vlibmemory/vlib.api_types.h>

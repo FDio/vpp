@@ -15,7 +15,6 @@
 #include <vlibapi/vat_helper_macros.h>
 
 /* Declare message IDs */
-#include <vnet/format_fns.h>
 
 typedef struct
 {

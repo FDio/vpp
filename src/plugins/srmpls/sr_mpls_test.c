@@ -12,7 +12,6 @@
 #include <vlibapi/vat_helper_macros.h>
 
 /* Declare message IDs */
-#include <vnet/format_fns.h>
 #include <plugins/srmpls/sr_mpls.api_enum.h>
 #include <plugins/srmpls/sr_mpls.api_types.h>
 

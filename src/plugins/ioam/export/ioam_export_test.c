@@ -13,7 +13,6 @@
 #include <vlibapi/api.h>
 #include <vlibmemory/api.h>
 #include <vppinfra/error.h>
-#include <vnet/format_fns.h>
 
 #define __plugin_msg_base ioam_export_test_main.msg_id_base
 #include <vlibapi/vat_helper_macros.h>

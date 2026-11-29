@@ -12,7 +12,6 @@
 #include <vnet/ip/ip_types_api.h>
 #include <vnet/udp/udp.h>
 
-#include <vnet/format_fns.h>
 #include <vnet/udp/udp.api_enum.h>
 #include <vnet/udp/udp.api_types.h>
 

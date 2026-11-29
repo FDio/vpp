@@ -16,7 +16,6 @@
 #include <vnet/fib/fib_table.h>
 #include <vnet/ip/ip_types_api.h>
 #include <vnet/udp/udp_local.h>
-#include <vnet/format_fns.h>
 #include <vxlan/vxlan.api_enum.h>
 #include <vxlan/vxlan.api_types.h>
 

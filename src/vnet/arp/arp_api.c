@@ -16,7 +16,6 @@
 #include <vlibmemory/api.h>
 
 /* define message IDs */
-#include <vnet/format_fns.h>
 #include <vnet/arp/arp.api_enum.h>
 #include <vnet/arp/arp.api_types.h>
 

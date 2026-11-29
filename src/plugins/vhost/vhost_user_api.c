@@ -15,7 +15,6 @@
 #include <vnet/ethernet/ethernet.h>
 #include <vnet/ethernet/ethernet_types_api.h>
 
-#include <vnet/format_fns.h>
 #include <vhost/vhost_user.api_enum.h>
 #include <vhost/vhost_user.api_types.h>
 

@@ -228,7 +228,6 @@ vl_api_graph_node_get_t_handler (vl_api_graph_node_get_t * mp)
 }
 
 
-#include <vnet/format_fns.h>
 #include <tracedump/graph.api.c>
 
 static clib_error_t *

@@ -163,7 +163,6 @@ vl_api_nat66_static_mapping_dump_t_handler (vl_api_nat66_static_mapping_dump_t
 }
 
 /* API definitions */
-#include <vnet/format_fns.h>
 #include <nat/nat66/nat66.api.c>
 
 /* Set up the API message handling tables */

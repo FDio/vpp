@@ -9,8 +9,6 @@
 #include <vppinfra/error.h>
 
 #include <vnet/ip/ip.h>
-#include <vnet/ip/ip_format_fns.h>
-#include <vnet/ethernet/ethernet_format_fns.h>
 
 /* define message IDs */
 #include <lldp/lldp.api_enum.h>

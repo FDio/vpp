@@ -11,7 +11,6 @@
 #include <vnet/ip/punt.h>
 #include <vnet/ip/ip_types_api.h>
 
-#include <vnet/format_fns.h>
 #include <vnet/ip/punt.api_enum.h>
 #include <vnet/ip/punt.api_types.h>
 

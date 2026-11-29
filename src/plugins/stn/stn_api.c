@@ -8,7 +8,6 @@
 
 #include <plugins/stn/stn.h>
 #include <vnet/ip/format.h>
-#include <vnet/format_fns.h>
 #include <vnet/ip/ip_types_api.h>
 #include <vppinfra/byte_order.h>
 

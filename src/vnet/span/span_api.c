@@ -13,7 +13,6 @@
 #include <vnet/api_errno.h>
 #include <vnet/span/span.h>
 
-#include <vnet/format_fns.h>
 #include <vnet/span/span.api_enum.h>
 #include <vnet/span/span.api_types.h>
 

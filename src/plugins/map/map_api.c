@@ -516,7 +516,6 @@ vl_api_map_if_enable_disable_t_handler (vl_api_map_if_enable_disable_t * mp)
 }
 
 /* API definitions */
-#include <vnet/format_fns.h>
 #include <map/map.api.c>
 
 /* Set up the API message handling tables */

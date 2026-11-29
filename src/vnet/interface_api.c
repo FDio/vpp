@@ -25,7 +25,6 @@
 #include <vnet/mfib/mfib_table.h>
 #include <vlibapi/api_types.h>
 
-#include <vnet/format_fns.h>
 #include <vnet/ip/ip_types_api.h>
 #include <vnet/ethernet/ethernet_types_api.h>
 

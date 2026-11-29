@@ -13,7 +13,6 @@
 #include <vnet/api_errno.h>
 #include <af_packet/af_packet.h>
 
-#include <vnet/format_fns.h>
 #include <af_packet/af_packet.api_enum.h>
 #include <af_packet/af_packet.api_types.h>
 

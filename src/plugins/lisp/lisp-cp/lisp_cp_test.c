@@ -8,8 +8,6 @@
 #include <vlibmemory/api.h>
 #include <vppinfra/error.h>
 
-#include <vnet/ip/ip_format_fns.h>
-#include <vnet/ethernet/ethernet_format_fns.h>
 #include <vnet/ethernet/mac_address.h>
 #include <lisp/lisp-cp/lisp_types.h>
 

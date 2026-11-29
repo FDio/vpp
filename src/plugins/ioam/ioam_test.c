@@ -6,7 +6,6 @@
 #include <vat/vat.h>
 #include <vlibapi/api.h>
 #include <vlibmemory/api.h>
-#include <vnet/format_fns.h>
 #include <vnet/ip/ip_types_api.h>
 
 clib_error_t * vxlan_gpe_ioam_export_vat_plugin_register (vat_main_t * vam);

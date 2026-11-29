@@ -11,7 +11,6 @@
 #include <policer/policer_op.h>
 #include <policer/ip_punt.h>
 
-#include <vnet/format_fns.h>
 #include <policer/policer.api_enum.h>
 #include <policer/policer.api_types.h>
 

@@ -8,9 +8,7 @@
 #include <vlibmemory/api.h>
 #include <vppinfra/error.h>
 
-#include <vnet/ip/ip_format_fns.h>
 #include <vnet/ip/ip.h>
-#include <vnet/ethernet/ethernet_format_fns.h>
 #include <l2tp/l2tp.h>
 
 /* define message IDs */

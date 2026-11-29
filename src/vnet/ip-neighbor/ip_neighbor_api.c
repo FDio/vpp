@@ -24,8 +24,6 @@ static u16 msg_id_base;
 
 #include <vlibapi/api_helper_macros.h>
 
-#include <vnet/format_fns.h>
-
 static vl_api_ip_neighbor_flags_t
 ip_neighbor_flags_encode (ip_neighbor_flags_t f)
 {

@@ -16,7 +16,6 @@
 #include <vpp/app/version.h>
 
 /* define message IDs */
-#include <vnet/format_fns.h>
 #include <vrrp/vrrp.api_enum.h>
 #include <vrrp/vrrp.api_types.h>
 

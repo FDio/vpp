@@ -10,7 +10,6 @@
 #include <vlibmemory/api.h>
 #include <vnet/gso/gso.h>
 
-#include <vnet/format_fns.h>
 #include <vnet/gso/gso.api_enum.h>
 #include <vnet/gso/gso.api_types.h>
 

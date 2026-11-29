@@ -8,7 +8,6 @@
 #include <vlibapi/api.h>
 #include <vlibmemory/api.h>
 #include <vppinfra/error.h>
-#include <vnet/ip/ip_format_fns.h>
 #include <vpp/api/types.h>
 
 typedef struct

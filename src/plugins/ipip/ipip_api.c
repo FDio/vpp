@@ -199,7 +199,6 @@ vl_api_ipip_6rd_del_tunnel_t_handler (vl_api_ipip_6rd_del_tunnel_t * mp)
  * See .../vlib-api/vlibmemory/memclnt_vlib.c:memclnt_process()
  */
 /* API definitions */
-#include <vnet/format_fns.h>
 #include <ipip/ipip.api.c>
 
 static clib_error_t *

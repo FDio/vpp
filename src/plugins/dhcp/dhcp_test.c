@@ -10,8 +10,6 @@
 
 #include <dhcp/client.h>
 #include <dhcp/dhcp_proxy.h>
-#include <vnet/ip/ip_format_fns.h>
-#include <vnet/ethernet/ethernet_format_fns.h>
 
 /* define message IDs */
 #include <dhcp/dhcp.api_enum.h>

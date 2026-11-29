@@ -26,7 +26,6 @@
 #include <vnet/vxlan-gbp/vxlan_gbp.h>
 #include <vnet/fib/fib_table.h>
 #include <vnet/ip/ip_types_api.h>
-#include <vnet/format_fns.h>
 
 #include <vxlan-gbp/vxlan_gbp.api_enum.h>
 #include <vxlan-gbp/vxlan_gbp.api_types.h>

@@ -17,7 +17,6 @@
 #include <vlibmemory/vlib.api_types.h>
 
 /* Declare message IDs */
-#include <vnet/format_fns.h>
 #include <vnet/session/session.api_enum.h>
 #include <vnet/session/session.api_types.h>
 

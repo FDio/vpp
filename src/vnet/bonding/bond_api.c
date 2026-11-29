@@ -15,7 +15,6 @@
 #include <vnet/ethernet/ethernet_types_api.h>
 #include <vnet/bonding/node.h>
 
-#include <vnet/format_fns.h>
 #include <vnet/bonding/bond.api_enum.h>
 #include <vnet/bonding/bond.api_types.h>
 

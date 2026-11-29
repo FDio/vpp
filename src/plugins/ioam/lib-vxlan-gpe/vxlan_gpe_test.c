@@ -14,7 +14,6 @@
 #include <vlibmemory/api.h>
 
 #include <vppinfra/error.h>
-#include <vnet/format_fns.h>
 #include <vnet/ip/ip_types_api.h>
 
 #define __plugin_msg_base ioam_vxlan_gpe_test_main.msg_id_base

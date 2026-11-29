@@ -10,7 +10,6 @@
 #include <vlibmemory/api.h>
 #include <vnet/ethernet/p2p_ethernet.h>
 
-#include <vnet/format_fns.h>
 #include <vnet/ethernet/p2p_ethernet.api_enum.h>
 #include <vnet/ethernet/p2p_ethernet.api_types.h>
 

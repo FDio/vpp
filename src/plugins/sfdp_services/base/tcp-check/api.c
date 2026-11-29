@@ -7,7 +7,6 @@
 #include <vlibapi/api.h>
 #include <vlibmemory/api.h>
 #include <vnet/ip/ip_types_api.h>
-#include <vnet/format_fns.h>
 #include <sfdp_services/base/tcp-check/tcp_check.api_enum.h>
 #include <sfdp_services/base/tcp-check/tcp_check.api_types.h>
 #include <vlibapi/api_helper_macros.h>

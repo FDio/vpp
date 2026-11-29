@@ -14,7 +14,6 @@
 #include <geneve/geneve.h>
 
 /* define message IDs */
-#include <vnet/format_fns.h>
 #include <geneve/geneve.api_enum.h>
 #include <geneve/geneve.api_types.h>
 
@@ -200,7 +199,6 @@ static void vl_api_geneve_tunnel_dump_t_handler
  * Add geneve's API message handlers to the table.
  */
 /* API definitions */
-#include <vnet/format_fns.h>
 #include <geneve/geneve.api.c>
 
 static clib_error_t *

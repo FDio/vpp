@@ -10,7 +10,6 @@
 #include <vnet/ip/ip_types_api.h>
 #include <vnet/ethernet/ethernet_types_api.h>
 
-#include <vnet/format_fns.h>
 #include <sfdp_services/geneve/gateway.api_enum.h>
 #include <sfdp_services/geneve/gateway.api_types.h>
 

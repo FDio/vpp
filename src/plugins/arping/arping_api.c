@@ -6,7 +6,6 @@
 #include <vlib/unix/unix.h>
 #include <vlib/pci/pci.h>
 #include <vnet/ethernet/ethernet.h>
-#include <vnet/format_fns.h>
 #include <vnet/ip/ip_types_api.h>
 
 #include <arping/arping.h>

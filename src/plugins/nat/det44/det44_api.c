@@ -576,7 +576,6 @@ vl_api_nat_det_session_dump_t_handler (vl_api_nat_det_session_dump_t * mp)
 }
 
 /* API definitions */
-#include <vnet/format_fns.h>
 #include <nat/det44/det44.api.c>
 
 /* Set up the API message handling tables */
