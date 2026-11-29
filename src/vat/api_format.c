@@ -46,11 +46,6 @@
 #include <vlibmemory/memclnt.api_enum.h>
 #include <vlibmemory/memclnt.api_types.h>
 
-/* instantiate all the print functions we know about */
-#define vl_printfun
-#include <vlibmemory/memclnt.api.h>
-#undef vl_printfun
-
 #define __plugin_msg_base 0
 #include <vlibapi/vat_helper_macros.h>
 

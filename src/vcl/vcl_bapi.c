@@ -250,11 +250,6 @@ vl_api_app_del_cert_key_pair_reply_t_handler (
   _ (APP_DEL_CERT_KEY_PAIR_REPLY, app_del_cert_key_pair_reply)                \
   _ (APP_WORKER_ADD_DEL_REPLY, app_worker_add_del_reply)
 
-/* instantiate all the print functions we know about */
-#define vl_printfun
-#include <vnet/session/session.api.h>
-#undef vl_printfun
-
 #define vl_api_version(n, v) static u32 api_version = v;
 #include <vnet/session/session.api.h>
 #undef vl_api_version

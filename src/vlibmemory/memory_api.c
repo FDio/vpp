@@ -23,11 +23,6 @@ VLIB_REGISTER_LOG_CLASS (vl_api_client_log) = {
 #include <vlibmemory/vl_memory_api_h.h>
 #undef vl_typedefs
 
-/* instantiate all the print functions we know about */
-#define vl_printfun
-#include <vlibmemory/vl_memory_api_h.h>
-#undef vl_printfun
-
 volatile int **vl_api_queue_cursizes;
 
 static void

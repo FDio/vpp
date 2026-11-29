@@ -79,12 +79,6 @@ selog_client_ctx_free (selog_client_ctx_t *ctx)
 /* the API descriptors of selog.api, compiled into this library */
 extern const vl_api_desc_file_t selog_api_desc __attribute__ ((visibility ("hidden")));
 
-/* instantiate all the print functions we know about */
-#define vl_printfun
-#include <selog/selog.api.h>
-#include <vlibmemory/memclnt.api.h>
-#undef vl_printfun
-
 #define vl_api_version(n, v) static u32 selog_api_version = v;
 #include <selog/selog.api.h>
 #undef vl_api_version

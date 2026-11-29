@@ -30,11 +30,6 @@
 #include <vlibmemory/vl_memory_api_h.h>
 #undef vl_typedefs
 
-/* instantiate all the print functions we know about */
-#define vl_printfun
-#include <vlibmemory/vl_memory_api_h.h>
-#undef vl_printfun
-
 socket_client_main_t socket_client_main;
 __thread socket_client_main_t *socket_client_ctx = &socket_client_main;
 
