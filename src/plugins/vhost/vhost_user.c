@@ -917,6 +917,15 @@ vhost_user_socket_read (clib_file_t * uf)
 	    vui->vrings[msg.state.index].avail_wrap_counter =
 	      VRING_DESC_F_AVAIL;
 	}
+      else if (vui->vrings[msg.state.index].used)
+	{
+	  u16 used_idx = vui->vrings[msg.state.index].used->idx;
+
+	  if (msg.state.num != used_idx)
+	    vu_log_debug (vui, "vring %u base %u, resuming from used idx %u", msg.state.index,
+			  msg.state.num, used_idx);
+	  vui->vrings[msg.state.index].last_avail_idx = used_idx;
+	}
       vlib_worker_thread_barrier_release (vm);
       break;
 
