@@ -157,8 +157,15 @@ desc_format_fields (u8 *s, const vl_api_desc_file_t *df, const vl_api_desc_type_
 	    s = format (s, "\n%U%s:", format_white_space, indent, f->name);
 	}
       else if (f->kind == VL_API_DK_FSTRING)
-	s = format (s, "\n%U%s: %.*s", format_white_space, indent, f->name,
-		    (int) strnlen ((char *) p, f->length), p);
+	{
+	  int len = strnlen ((char *) p, f->length);
+
+	  s = format (s, "\n%U%s: ", format_white_space, indent, f->name);
+
+	  /* vppinfra warns about a string of 0 bytes */
+	  if (len)
+	    s = format (s, "%.*s", len, p);
+	}
       else if (vl_api_desc_field_is_u8 (f))
 	{
 	  /* a fixed array is printed from the start of the type, not of the field */
