@@ -3635,25 +3635,28 @@ ct_accept_error_connected_cb (u32 app_index, u32 api_context, session_t *s, sess
   return 0;
 }
 
+/* Attach a cut-through server with the given fifo sizes and a client, then connect and wait for the
+ * client's connect reply */
 static int
-session_test_ct_accept_error (vlib_main_t *vm, unformat_input_t *input)
+ct_accept_error_connect (vlib_main_t *vm, u32 rx_fifo_size, u32 tx_fifo_size, u32 *server_index,
+			 u32 *client_index, u32 *sm_index)
 {
   session_endpoint_cfg_t sep = SESSION_ENDPOINT_CFG_NULL;
   session_cb_vft_t cbs = placeholder_session_cbs;
   u64 options[APP_OPTIONS_N_OPTIONS];
-  u32 server_index, client_index, tries = 0;
+  app_worker_t *server_wrk;
+  u32 tries = 0;
+  uword key, val;
   int error;
 
-  session_test_reset_placeholder_state ();
   ct_accept_error_connected = 0;
   ct_accept_error_err = SESSION_E_NONE;
   cbs.session_connected_callback = ct_accept_error_connected_cb;
 
-  /* Server fifos do not fit in a cut-through segment, so accepts fail */
   clib_memset (options, 0, sizeof (options));
   options[APP_OPTIONS_FLAGS] = APP_OPTIONS_FLAGS_IS_BUILTIN | APP_OPTIONS_FLAGS_USE_LOCAL_SCOPE;
-  options[APP_OPTIONS_RX_FIFO_SIZE] = 256 << 20;
-  options[APP_OPTIONS_TX_FIFO_SIZE] = 256 << 20;
+  options[APP_OPTIONS_RX_FIFO_SIZE] = rx_fifo_size;
+  options[APP_OPTIONS_TX_FIFO_SIZE] = tx_fifo_size;
   vnet_app_attach_args_t attach_args = {
     .api_client_index = ~0,
     .options = options,
@@ -3664,7 +3667,7 @@ session_test_ct_accept_error (vlib_main_t *vm, unformat_input_t *input)
   error = vnet_application_attach (&attach_args);
   vec_free (attach_args.name);
   SESSION_TEST ((error == 0), "server attached: %U", format_session_error, error);
-  server_index = attach_args.app_index;
+  *server_index = attach_args.app_index;
 
   sep.is_ip4 = 1;
   sep.ip.ip4.as_u32 = clib_host_to_net_u32 (0x7f000001);
@@ -3672,10 +3675,12 @@ session_test_ct_accept_error (vlib_main_t *vm, unformat_input_t *input)
   sep.transport_proto = TRANSPORT_PROTO_TCP;
   vnet_listen_args_t bind_args = {
     .sep_ext = sep,
-    .app_index = server_index,
+    .app_index = *server_index,
   };
   error = vnet_listen (&bind_args);
   SESSION_TEST ((error == 0), "server listening: %U", format_session_error, error);
+  server_wrk = application_get_default_worker (application_get (*server_index));
+  hash_foreach (key, val, server_wrk->listeners_table, ({ *sm_index = val; }));
 
   options[APP_OPTIONS_RX_FIFO_SIZE] = 0;
   options[APP_OPTIONS_TX_FIFO_SIZE] = 0;
@@ -3683,11 +3688,11 @@ session_test_ct_accept_error (vlib_main_t *vm, unformat_input_t *input)
   error = vnet_application_attach (&attach_args);
   vec_free (attach_args.name);
   SESSION_TEST ((error == 0), "client attached: %U", format_session_error, error);
-  client_index = attach_args.app_index;
+  *client_index = attach_args.app_index;
 
   vnet_connect_args_t connect_args = {
     .sep_ext = sep,
-    .app_index = client_index,
+    .app_index = *client_index,
   };
   error = vnet_connect (&connect_args);
   SESSION_TEST ((error == 0), "connect should start: %U", format_session_error, error);
@@ -3699,11 +3704,13 @@ session_test_ct_accept_error (vlib_main_t *vm, unformat_input_t *input)
       vlib_worker_thread_barrier_sync (vm);
     }
   SESSION_TEST ((ct_accept_error_connected), "client should get connect reply");
-  SESSION_TEST ((ct_accept_error_err == SESSION_E_SEG_NO_SPACE),
-		"connect should fail with server fifo error: %U", format_session_error,
-		ct_accept_error_err);
-  SESSION_TEST ((placeholder_accept == 0), "server should not accept");
 
+  return 0;
+}
+
+static void
+ct_accept_error_detach (u32 server_index, u32 client_index)
+{
   vnet_app_detach_args_t detach_args = {
     .app_index = client_index,
     .api_client_index = ~0,
@@ -3711,6 +3718,56 @@ session_test_ct_accept_error (vlib_main_t *vm, unformat_input_t *input)
   vnet_application_detach (&detach_args);
   detach_args.app_index = server_index;
   vnet_application_detach (&detach_args);
+}
+
+static u32
+ct_accept_error_wrk_index (u32 app_index)
+{
+  return application_get_default_worker (application_get (app_index))->wrk_index;
+}
+
+static int
+session_test_ct_accept_error (vlib_main_t *vm, unformat_input_t *input)
+{
+  /* Server rx and tx fifo sizes that can't fit a cut-through segment, so no segment is added, and
+   * ones that fit it although the rx fifo is larger than the largest fifo the segment holds */
+  u32 fifo_sizes[][2] = { { 256 << 20, 256 << 20 }, { 100 << 20, 4 << 10 } };
+  u32 server_index, client_index, sm_index, i;
+  u32 old_sm_index = ~0, old_server_wrk = ~0, old_client_wrk = ~0;
+  segment_manager_t *sm;
+
+  session_test_reset_placeholder_state ();
+
+  for (i = 0; i < ARRAY_LEN (fifo_sizes); i++)
+    {
+      if (ct_accept_error_connect (vm, fifo_sizes[i][0], fifo_sizes[i][1], &server_index,
+				   &client_index, &sm_index))
+	return 1;
+      SESSION_TEST ((ct_accept_error_err == SESSION_E_SEG_NO_SPACE),
+		    "connect to server with %u MB rx fifo should fail with server fifo error: %U",
+		    fifo_sizes[i][0] >> 20, format_session_error, ct_accept_error_err);
+      SESSION_TEST ((placeholder_accept == 0), "server should not accept");
+      sm = segment_manager_get (sm_index);
+      SESSION_TEST ((pool_elts (sm->segments) == 0), "failed accept should leave no segment: %u",
+		    pool_elts (sm->segments));
+      old_sm_index = sm_index;
+      old_server_wrk = ct_accept_error_wrk_index (server_index);
+      old_client_wrk = ct_accept_error_wrk_index (client_index);
+      ct_accept_error_detach (server_index, client_index);
+    }
+
+  /* New apps reuse the freed segment manager and worker indices, so their connect must not find
+   * anything the failed accepts left behind */
+  if (ct_accept_error_connect (vm, 0, 0 /* default fifo sizes */, &server_index, &client_index,
+			       &sm_index))
+    return 1;
+  SESSION_TEST ((sm_index == old_sm_index &&
+		 ct_accept_error_wrk_index (server_index) == old_server_wrk &&
+		 ct_accept_error_wrk_index (client_index) == old_client_wrk),
+		"new apps should reuse the segment manager and worker indices");
+  SESSION_TEST ((ct_accept_error_err == SESSION_E_NONE), "new connect should work: %U",
+		format_session_error, ct_accept_error_err);
+  ct_accept_error_detach (server_index, client_index);
 
   return 0;
 }
