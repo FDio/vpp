@@ -344,7 +344,20 @@ cnat_translation_icmp4_error (ip4_header_t *outer_ip4, icmp46_header_t *icmp,
   else if (ip4->protocol == IP_PROTOCOL_UDP)
     {
       inner_l4_old_sum = udp->checksum;
-      cnat_ip4_translate_l4 (ip4, udp, &udp->checksum, new_addr, new_port, 0 /* flags */, NULL, 0);
+      /* RFC 768/3022 §4.1: preserve "sender omitted" zero UDP cksum. */
+      if (PREDICT_FALSE (udp->checksum == 0))
+	{
+	  udp->dst_port = new_port[VLIB_TX];
+	  udp->src_port = new_port[VLIB_RX];
+	}
+      else
+	{
+	  cnat_ip4_translate_l4 (ip4, udp, &udp->checksum, new_addr, new_port, 0 /* flags */, NULL,
+				 0);
+	  /* Avoid folding to on-wire 0, which a UDP receiver reads as "no cksum". */
+	  if (PREDICT_FALSE (udp->checksum == 0))
+	    udp->checksum = 0xffff;
+	}
       inner_l4_sum = udp->checksum;
       /* UDP checksum changed */
       sum = ip_csum_update (sum, inner_l4_old_sum, inner_l4_sum, ip4_header_t,
@@ -421,8 +434,20 @@ cnat_translation_ip4 (const cnat_5tuple_t *tuple, ip4_header_t *ip4, udp_header_
     }
   else if (ip4->protocol == IP_PROTOCOL_UDP)
     {
-      cnat_ip4_translate_l4 (ip4, udp, &udp->checksum, new_addr, new_port, oflags, &cksum->l4,
-			     cts_flags);
+      /* RFC 768/3022 §4.1: preserve "sender omitted" zero UDP cksum. */
+      if (PREDICT_FALSE (udp->checksum == 0))
+	{
+	  udp->dst_port = new_port[VLIB_TX];
+	  udp->src_port = new_port[VLIB_RX];
+	}
+      else
+	{
+	  cnat_ip4_translate_l4 (ip4, udp, &udp->checksum, new_addr, new_port, oflags, &cksum->l4,
+				 cts_flags);
+	  /* Avoid folding to on-wire 0, which a UDP receiver reads as "no cksum". */
+	  if (PREDICT_FALSE (udp->checksum == 0))
+	    udp->checksum = 0xffff;
+	}
       cnat_ip4_translate_l3 (ip4, new_addr, oflags, &cksum->l3, cts_flags);
     }
   else if (ip4->protocol == IP_PROTOCOL_SCTP)
