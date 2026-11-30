@@ -761,3 +761,19 @@ protocol switching. The request stays active while waiting for a final reply,
 and any active request upload can continue. Automatic Expect/100-continue
 upload negotiation and forwarding informational responses to proxy applications
 are not provided.
+
+HTTP/2 CONNECT-UDP compatibility
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Listeners configured with ``HTTP_ENDPT_CFG_F_ENABLE_CONNECT_UDP_DRAFT03`` and
+``HTTP_UDP_TUNNEL_DGRAM`` use RFC 9297/9298 DATAGRAM capsules in both directions
+for HTTP/2 requests with ``:method CONNECT-UDP``, ``:scheme https``, and no
+``:protocol``. These requests still select the UDP destination using
+``:authority``. Requests using the draft-03 ``:scheme masque`` keep draft-03
+framing, and standard extended CONNECT uses the MASQUE URI template.
+
+The legacy HTTPS headers previously selected draft-03 framing on these
+listeners. Clients sending these headers must now include Context ID zero in
+each UDP DATAGRAM capsule. Identical request headers cannot distinguish clients
+using different body formats. The framing is selected from the request headers
+and listener configuration before any UDP payload is read.
