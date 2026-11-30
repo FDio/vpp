@@ -32,7 +32,7 @@ func init() {
 		Http2ClientStreamingFinalResetTest, Http2ClientKnownLengthFinalResetTest, Http2ClientStreamingBodylessTest,
 		Http2ServerStreamingBodyTest, Http2ServerStreamingPaddingTest,
 		Http2ServerStreamingMultiplexingTest, Http2ServerStreamingLengthTest,
-		Http2ServerStreamingRejectedTest, Http2ContinuationTooLargeTest, Http2InitialSettingsWindowTest,
+		Http2ServerStreamingRejectedTest, Http2RefusedHeadersTest, Http2ContinuationTooLargeTest, Http2InitialSettingsWindowTest,
 		Http2ClientStreamingTxTest, Http2ClientStreamingTxWindowTest,
 		Http2ClientPutStreamingTest, Http2ClientPutRedirectTest, Http2ServerStreamingTxTest,
 		Http2ServerStreamingTxWindowTest, Http2ServerStreamingTxEOFWindowTest, Http2ClientStreamingTxReplyTest,
@@ -45,6 +45,10 @@ func init() {
 	RegisterH2MWTests(Http2MultiplexingMWTest, Http2ClientMultiplexingMWTest, Http2TsFifoMemPressureMWTest,
 		Http2StreamingInteropMWTest, Http2StreamingExchangeMWTest, Http2StreamingMultiplexingMWTest)
 	RegisterVethTests(Http2CliTlsTest, Http2ClientContinuationTest, Http2ClientPostFormTest, Http2ClientPostFormPtrTest)
+
+	var streamLimitConfig Stanza
+	streamLimitConfig.NewStanza("http").NewStanza("http2").Append("max-concurrent-streams 1").Close().Close()
+	SetHttp2TestStartupConfig(streamLimitConfig, Http2RefusedHeadersTest)
 }
 
 func Http2TcpClientCloseDuringHandshakeTest(s *Http2Suite) {
@@ -1059,6 +1063,101 @@ func Http2TrailerErrorsTest(s *Http2Suite) {
 			AssertEqual("200", status)
 		}
 		AssertNil(p.conn.Close())
+	}
+}
+
+func Http2RefusedHeadersTest(s *Http2Suite) {
+	address := net.JoinHostPort(s.VppAddr(), s.Ports.Port1)
+	vpp := s.Containers.Vpp.VppInstance
+	AssertEmpty(vpp.Vppctl("http cli server fifo-size 4 uri http://" + address))
+	for _, tc := range []struct {
+		name       string
+		fragmented bool
+		large      bool
+	}{
+		{"single HEADERS", false, false},
+		{"HEADERS and CONTINUATION", true, false},
+		{"header list over the decoded size limit", true, true},
+	} {
+		By(tc.name)
+		AssertEmpty(vpp.Vppctl("clear http stats"))
+		conn, err := net.DialTimeout("tcp", address, 5*time.Second)
+		AssertNil(err)
+		DeferCleanup(func() { conn.Close() })
+		AssertNil(conn.SetDeadline(time.Now().Add(5 * time.Second)))
+		p := newHttp2RxPeer(conn)
+		var block, wire bytes.Buffer
+		encoder := hpack.NewEncoder(&block)
+		writeRequest := func() {
+			block.Reset()
+			for _, field := range http2RxRequest(address, "POST") {
+				AssertNil(encoder.WriteField(field))
+			}
+		}
+		field := hpack.HeaderField{Name: "x-sync", Value: "inserted-on-refused-stream"}
+
+		// Pipeline both requests before reading the server's SETTINGS.
+		wire.WriteString(http2.ClientPreface)
+		writer := http2.NewFramer(&wire, nil)
+		AssertNil(writer.WriteSettings())
+		writeRequest()
+		AssertNil(writer.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, EndHeaders: true, BlockFragment: block.Bytes()}))
+		writeRequest()
+		if tc.large {
+			// Huffman encoding keeps this block within the reassembly limit.
+			AssertNil(encoder.WriteField(hpack.HeaderField{Name: "x-large", Value: strings.Repeat("a", 3000)}))
+		}
+		split := block.Len()
+		AssertNil(encoder.WriteField(field))
+		if tc.fragmented {
+			AssertNil(writer.WriteHeaders(http2.HeadersFrameParam{StreamID: 3, EndStream: true, BlockFragment: block.Bytes()[:split]}))
+			AssertNil(writer.WriteContinuation(3, true, block.Bytes()[split:]))
+		} else {
+			AssertNil(writer.WriteHeaders(http2.HeadersFrameParam{StreamID: 3, EndStream: true, EndHeaders: true, BlockFragment: block.Bytes()}))
+		}
+		_, err = conn.Write(wire.Bytes())
+		AssertNil(err)
+
+		frame, err := p.framer.ReadFrame()
+		AssertNil(err)
+		settings, ok := frame.(*http2.SettingsFrame)
+		AssertEqual(true, ok, fmt.Sprintf("expected SETTINGS, got %T", frame))
+		limit, _ := settings.Value(http2.SettingMaxConcurrentStreams)
+		AssertEqual(uint32(1), limit)
+		_, err = p.control(settings)
+		AssertNil(err)
+		for {
+			frame, err := p.framer.ReadFrame()
+			AssertNil(err)
+			if reset, ok := frame.(*http2.RSTStreamFrame); ok {
+				AssertEqual(uint32(3), reset.StreamID)
+				AssertEqual(http2.ErrCodeRefusedStream, reset.ErrCode)
+				break
+			}
+			_, err = p.control(frame)
+			AssertNil(err)
+		}
+		// Finishing stream 1 frees a slot. Stream 5 references the HPACK entry
+		// inserted by stream 3, including when it was sent in CONTINUATION.
+		AssertNil(conn.SetDeadline(time.Now().Add(5 * time.Second)))
+		body := []byte("active stream")
+		AssertNil(p.framer.WriteData(1, true, body))
+		reply, status, err := p.response(1)
+		AssertNil(err)
+		AssertEqual("200", status)
+		AssertEqual(string(body), string(reply))
+
+		AssertNil(conn.SetDeadline(time.Now().Add(5 * time.Second)))
+		writeRequest()
+		offset := block.Len()
+		AssertNil(encoder.WriteField(field))
+		AssertEqual([]byte{0xbe}, block.Bytes()[offset:], "expected an indexed reference to the newest dynamic entry")
+		AssertNil(p.framer.WriteHeaders(http2.HeadersFrameParam{StreamID: 5, EndStream: true, EndHeaders: true, BlockFragment: block.Bytes()}))
+		_, status, err = p.response(5)
+		AssertNil(err)
+		AssertEqual("200", status)
+		AssertContains(vpp.Vppctl("show http stats"), "\n 2 application streams opened")
+		AssertNil(conn.Close())
 	}
 }
 

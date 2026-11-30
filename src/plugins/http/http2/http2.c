@@ -11,6 +11,8 @@
 #include <http/http_timer.h>
 #include <http/http_status_codes.h>
 
+#define HTTP2_MAX_HEADER_TABLE_SIZE (64 << 10)
+
 #define HTTP2_INITIAL_WIN_SIZE 65535
 /* connection-level flow control window kind of mirrors TCP flow control */
 /* TODO: configurable? */
@@ -64,6 +66,19 @@ http2_send_client_preface (http_ctx_t *hc)
   http_io_ts_write (hc, http_tx_buf (hc), vec_len (http_tx_buf (hc)), 0, 0);
   http_io_ts_after_write (hc, 1);
   vec_free (settings_list);
+}
+
+static void
+http2_init_hpack_decoder (http_ctx_t *hc)
+{
+  hpack_dynamic_table_t *table = &hc->decoder_dynamic_table;
+
+  /* Reserve entries for the configured maximum. The table starts at the
+   * protocol default until the peer sends a size update. */
+  hpack_dynamic_table_init (table, hc->settings.header_table_size);
+  table->size = HPACK_DEFAULT_HEADER_TABLE_SIZE;
+  if (!(hc->flags & HTTP_CONN_F_H2_SETTINGS_ACKED))
+    table->max_size = HPACK_DEFAULT_HEADER_TABLE_SIZE;
 }
 
 static_always_inline void
@@ -134,6 +149,7 @@ http2_conn_destroy (http_ctx_t *hc)
 			   }));
   clib_llist_put (wrk->ctrl_msg_pool, ctrl_he);
   hash_free (hc->req_by_stream_id);
+  vec_free (hc->unparsed_headers);
   if (hc->flags & HTTP_CONN_F_HAS_REQUEST)
     hpack_dynamic_table_free (&hc->decoder_dynamic_table);
   cnt = wrk->h2_n_sessions--;
@@ -2647,26 +2663,14 @@ http2_req_rx_empty_eof (http_ctx_t *hc, http_ctx_t *req)
 }
 
 static http2_error_t
-http2_discard_headers (http_ctx_t *hc, u8 *payload, u32 payload_len)
-{
-  http_worker_t *wrk = http_worker_get (hc->c_thread_index);
-  http2_error_t rv;
-
-  /* headers can race with local reset, decode them to keep the connection's
-   * HPACK table synchronized */
-  rv = hpack_parse_trailers (payload, payload_len, wrk->header_list,
-			     hc->settings.max_header_list_size, &hc->decoder_dynamic_table);
-  return rv == HTTP2_ERROR_PROTOCOL_ERROR ? HTTP2_ERROR_NO_ERROR : rv;
-}
-
-static http2_error_t
 http2_receive_header_block (http_ctx_t *hc, http_ctx_t *req, u8 *payload, u32 payload_len)
 {
   http_worker_t *wrk = http_worker_get (hc->c_thread_index);
   http2_error_t rv;
 
+  /* Refused and reset streams can still update the connection's HPACK table. */
   if (!req)
-    return http2_discard_headers (hc, payload, payload_len);
+    return hpack_discard_header_block (payload, payload_len, &hc->decoder_dynamic_table);
   if (!(req->req_flags & HTTP_REQ_F_RX_TRAILERS))
     {
       req->payload = payload;
@@ -2739,9 +2743,8 @@ http2_handle_headers_frame (http_ctx_t *hc, http2_frame_header_t *fh)
       if (hc->req_num == hc->settings.max_concurrent_streams)
 	{
 	  HTTP_DBG (1, "SETTINGS_MAX_CONCURRENT_STREAMS exceeded");
-	  http_io_ts_drain (hc, fh->length);
 	  http2_schedule_rst_stream (hc, fh->stream_id, HTTP2_ERROR_REFUSED_STREAM);
-	  return HTTP2_ERROR_NO_ERROR;
+	  goto read_headers;
 	}
       u32 hc_index = hc->hc_hc_index;
       clib_thread_index_t thread_index = hc->c_thread_index;
@@ -2760,8 +2763,7 @@ http2_handle_headers_frame (http_ctx_t *hc, http2_frame_header_t *fh)
       if (!(hc->flags & HTTP_CONN_F_HAS_REQUEST))
 	{
 	  hc->flags |= HTTP_CONN_F_HAS_REQUEST;
-	  hpack_dynamic_table_init (&hc->decoder_dynamic_table,
-				    http2_default_conn_settings.header_table_size);
+	  http2_init_hpack_decoder (hc);
 	}
       if (fh->flags & HTTP2_FRAME_FLAG_END_STREAM)
 	{
@@ -3125,6 +3127,8 @@ http2_handle_settings_frame (http_ctx_t *hc, http2_frame_header_t *fh)
       if (!(hc->flags & HTTP_CONN_F_H2_SETTINGS_ACKED))
 	{
 	  hc->flags |= HTTP_CONN_F_H2_SETTINGS_ACKED;
+	  if (hc->flags & HTTP_CONN_F_HAS_REQUEST)
+	    hc->decoder_dynamic_table.max_size = hc->settings.header_table_size;
 	  if (hc->state != HTTP_CONN_STATE_CLOSED)
 	    http2_schedule_win_update (hc, 0);
 	}
@@ -3171,8 +3175,7 @@ http2_handle_settings_frame (http_ctx_t *hc, http2_frame_header_t *fh)
 	  /* pool grow, regrab connection */
 	  hc = http_ctx_get_w_thread (hc_index, thread_index);
 	  hc->flags |= HTTP_CONN_F_HAS_REQUEST;
-	  hpack_dynamic_table_init (&hc->decoder_dynamic_table,
-				    http2_default_conn_settings.header_table_size);
+	  http2_init_hpack_decoder (hc);
 	  http_req_state_change (req, HTTP_REQ_STATE_WAIT_APP_METHOD);
 	  http_stats_connections_established_inc (hc->c_thread_index);
 	  if (http_conn_established (hc, req, hc->hc_pa_app_api_ctx))
@@ -4190,7 +4193,7 @@ http2_conn_connect_stream_callback (http_ctx_t *hc, u32 *req_index)
   HTTP_DBG (1, "hc [%u]%x", hc->c_thread_index, hc->hc_hc_index);
   ASSERT (!(hc->flags & HTTP_CONN_F_IS_SERVER));
   ASSERT (!(hc->flags & HTTP_CONN_F_EXPECT_SERVER_SETTINGS));
-  if (hc->req_num == hc->settings.max_concurrent_streams)
+  if (hc->req_num >= hc->peer_settings.max_concurrent_streams)
     return SESSION_E_MAX_STREAMS_HIT;
   req = http2_conn_alloc_req (hc->hc_hc_index, hc->c_thread_index, 0);
   req->hr_pa_wrk_index = pa_wrk_index;
@@ -4279,7 +4282,13 @@ http2_unformat_config_callback (unformat_input_t *input)
 	}
       else if (unformat (input, "header-table-size %u", &value))
 	{
-	  if (http2_update_settings (HTTP2_SETTINGS_HEADER_TABLE_SIZE, value))
+	  if (value < HPACK_DEFAULT_HEADER_TABLE_SIZE || value > HTTP2_MAX_HEADER_TABLE_SIZE ||
+	      http2_update_settings (HTTP2_SETTINGS_HEADER_TABLE_SIZE, value))
+	    return 0;
+	}
+      else if (unformat (input, "max-concurrent-streams %u", &value))
+	{
+	  if (value == 0 || http2_update_settings (HTTP2_SETTINGS_MAX_CONCURRENT_STREAMS, value))
 	    return 0;
 	}
       else
