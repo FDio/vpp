@@ -367,8 +367,7 @@ vl_api_clnt_process (vlib_main_t *vm, vlib_node_runtime_t *node,
       start_time = vlib_time_now (vm);
       while (1)
 	{
-	  if (vl_mem_api_handle_rpc (vm, node) ||
-	      vl_mem_api_handle_msg_main (vm, node))
+	  if (vl_mem_api_handle_msg_main (vm, node))
 	    {
 	      vm->api_queue_nonempty = 0;
 	      VL_MEM_API_LOG_Q_LEN ("q-underflow: len %d", 0);
@@ -538,106 +537,6 @@ VLIB_REGISTER_NODE (api_rx_from_node_node, static) = {
 };
 
 static void
-vl_api_rpc_call_t_handler (vl_api_rpc_call_t *mp)
-{
-  vl_api_rpc_call_reply_t *rmp;
-  int (*fp) (void *);
-  i32 rv = 0;
-  vlib_main_t *vm = vlib_get_main ();
-
-  if (mp->function == 0)
-    {
-      rv = -1;
-      clib_warning ("rpc NULL function pointer");
-    }
-
-  else
-    {
-      if (mp->need_barrier_sync)
-	vlib_worker_thread_barrier_sync (vm);
-
-      fp = uword_to_pointer (mp->function, int (*) (void *));
-      rv = fp (mp->data);
-
-      if (mp->need_barrier_sync)
-	vlib_worker_thread_barrier_release (vm);
-    }
-
-  if (mp->send_reply)
-    {
-      svm_queue_t *q = vl_api_client_index_to_input_queue (mp->client_index);
-      if (q)
-	{
-	  rmp = vl_msg_api_alloc_as_if_client (sizeof (*rmp));
-	  rmp->_vl_msg_id = ntohs (VL_API_RPC_CALL_REPLY);
-	  rmp->context = mp->context;
-	  rmp->retval = rv;
-	  vl_msg_api_send_shmem (q, (u8 *) &rmp);
-	}
-    }
-  if (mp->multicast)
-    {
-      clib_warning ("multicast not yet implemented...");
-    }
-}
-
-static void
-vl_api_rpc_call_reply_t_handler (vl_api_rpc_call_reply_t *mp)
-{
-  clib_warning ("unimplemented");
-}
-
-always_inline void
-vl_api_rpc_call_main_thread_inline (void *fp, u8 *data, u32 data_length,
-				    u8 force_rpc)
-{
-  vl_api_rpc_call_t *mp;
-  vlib_main_t *vm_global = vlib_get_first_main ();
-  vlib_main_t *vm = vlib_get_main ();
-
-  /* Main thread and not a forced RPC: call the function directly */
-  if ((force_rpc == 0) && (vlib_get_thread_index () == 0))
-    {
-      void (*call_fp) (void *);
-
-      vlib_worker_thread_barrier_sync (vm);
-
-      call_fp = fp;
-      call_fp (data);
-
-      vlib_worker_thread_barrier_release (vm);
-      return;
-    }
-
-  /* Otherwise, actually do an RPC */
-  mp = vl_msg_api_alloc_as_if_client (sizeof (*mp) + data_length);
-
-  clib_memset (mp, 0, sizeof (*mp));
-  clib_memcpy_fast (mp->data, data, data_length);
-  mp->_vl_msg_id = ntohs (VL_API_RPC_CALL);
-  mp->function = pointer_to_uword (fp);
-  mp->need_barrier_sync = 1;
-
-  /* Add to the pending vector. Thread 0 requires locking. */
-  if (vm == vm_global)
-    clib_spinlock_lock_if_init (&vm_global->pending_rpc_lock);
-  vec_add1 (vm->pending_rpc_requests, (uword) mp);
-  if (vm == vm_global)
-    clib_spinlock_unlock_if_init (&vm_global->pending_rpc_lock);
-}
-
-/*
- * Always make rpc call of fp through shmem, useful for calling from threads
- * not setup as worker threads, such as DPDK callback thread
- */
-void
-vl_api_force_rpc_call_main_thread (void *fp, u8 *data, u32 data_length)
-{
-  vl_api_rpc_call_main_thread_inline (fp, data, data_length, /*force_rpc */
-				      1);
-}
-
-static void
 vl_api_trace_plugin_msg_ids_t_handler (vl_api_trace_plugin_msg_ids_t *mp)
 {
   api_main_t *am = vlibapi_get_main ();
@@ -670,27 +569,12 @@ vl_api_trace_plugin_msg_ids_t_handler (vl_api_trace_plugin_msg_ids_t *mp)
     }
 }
 
-#define foreach_rpc_api_msg                                                   \
-  _ (RPC_CALL, rpc_call)                                                      \
-  _ (RPC_CALL_REPLY, rpc_call_reply)
-
 #define foreach_plugin_trace_msg _ (TRACE_PLUGIN_MSG_IDS, trace_plugin_msg_ids)
 
 static clib_error_t *
 rpc_api_hookup (vlib_main_t *vm)
 {
   api_main_t *am = vlibapi_get_main ();
-#define _(N, n)                                                               \
-  vl_msg_api_config (&(vl_msg_api_msg_config_t){                              \
-    .id = VL_API_##N,                                                         \
-    .name = #n,                                                               \
-    .handler = vl_api_##n##_t_handler,                                        \
-    .size = sizeof (vl_api_##n##_t),                                          \
-    .traced = 0,                                                              \
-  });
-  foreach_rpc_api_msg;
-#undef _
-
 #define _(N, n)                                                                                    \
   vl_msg_api_config (&(vl_msg_api_msg_config_t) {                                                  \
     .id = VL_API_##N,                                                                              \
