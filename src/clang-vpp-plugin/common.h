@@ -1,0 +1,69 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
+#pragma once
+
+#include <optional>
+
+#include "clang/AST/ASTContext.h"
+#include "clang/AST/Expr.h"
+#include "clang/AST/Stmt.h"
+
+void report(clang::ASTContext &Ctx, clang::SourceLocation Loc,
+            llvm::StringRef Check, const llvm::Twine &Msg);
+
+/* name of the called function, empty for calls through pointers */
+llvm::StringRef callee_name(const clang::CallExpr *C);
+
+/* where the code at Loc is written by the user, outside of all macros */
+clang::SourceLocation user_location(clang::ASTContext &Ctx,
+                                    clang::SourceLocation Loc);
+
+/* names of the macros which expand to the code at Loc, innermost first */
+llvm::SmallVector<llvm::StringRef, 8> macro_names(clang::ASTContext &Ctx,
+                                                  clang::SourceLocation Loc);
+
+/* outermost vec_, pool_ or hash_ macro of a call, its function name if none */
+llvm::StringRef operation_name(clang::ASTContext &Ctx,
+                               const clang::CallExpr *C);
+
+/*
+ * Vector, as written by the caller of the macro, which is argument N of a call
+ * of a vppinfra function. Macros pass it either as (void *) (v) or as
+ * (void **) &(v).
+ */
+const clang::Expr *vector_arg(const clang::CallExpr *C, unsigned N);
+
+/* true if two expressions are written the same way */
+bool same_expr(clang::ASTContext &Ctx, const clang::Expr *A,
+               const clang::Expr *B);
+
+/* what a vppinfra function may do to the vector or pool it gets */
+enum { Grows = 1, Shrinks = 2 };
+
+unsigned container_effect(llvm::StringRef Name);
+
+/*
+ * Arguments of a format () like call which %s reads up to a terminating zero,
+ * as it has no precision.
+ */
+llvm::SmallVector<const clang::Expr *, 4>
+unbounded_strings(clang::ASTContext &Ctx, const clang::CallExpr *C);
+
+/* argument of unformat () which gets a new vector from %s or %v */
+struct VectorOutput {
+  const clang::Expr *Arg;
+  /* %s adds a terminating zero, %v does not */
+  bool Terminated;
+};
+
+llvm::SmallVector<VectorOutput, 4> vector_outputs(clang::ASTContext &Ctx,
+                                                  const clang::CallExpr *C);
+
+/* a loop made by one of the foreach macros of vectors and pools */
+struct Loop {
+  llvm::StringRef Macro;
+  const clang::Expr *Container;
+};
+
+std::optional<Loop> foreach_loop(clang::ASTContext &Ctx,
+                                 const clang::ForStmt *S);

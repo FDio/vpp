@@ -1,0 +1,189 @@
+/* SPDX-License-Identifier: Apache-2.0
+ *
+ * Helpers shared by the checks. Macros are gone from the syntax tree, so the
+ * checks work with the functions which the vppinfra macros call, and use the
+ * macro names only to tell loops apart and to report what the user wrote.
+ */
+#include "clang/Basic/SourceManager.h"
+#include "clang/Lex/Lexer.h"
+#include "llvm/ADT/FoldingSet.h"
+#include "llvm/ADT/StringSwitch.h"
+
+#include "common.h"
+
+using namespace clang;
+
+void report(ASTContext &Ctx, SourceLocation Loc, StringRef Check,
+            const Twine &Msg) {
+  DiagnosticsEngine &D = Ctx.getDiagnostics();
+  unsigned ID =
+      D.getCustomDiagID(DiagnosticsEngine::Warning, "[clang-vpp:%0] %1");
+  SmallString<128> S;
+
+  D.Report(Loc, ID) << Check << Msg.toStringRef(S);
+}
+
+StringRef callee_name(const CallExpr *C) {
+  const FunctionDecl *F = C->getDirectCallee();
+
+  return F && F->getIdentifier() ? F->getName() : StringRef();
+}
+
+SourceLocation user_location(ASTContext &Ctx, SourceLocation Loc) {
+  /* arguments of macros are written by the user too */
+  return Ctx.getSourceManager().getFileLoc(Loc);
+}
+
+SmallVector<StringRef, 8> macro_names(ASTContext &Ctx, SourceLocation Loc) {
+  const SourceManager &SM = Ctx.getSourceManager();
+  SmallVector<StringRef, 8> Names;
+
+  while (Loc.isMacroID()) {
+    Names.push_back(Lexer::getImmediateMacroName(Loc, SM, Ctx.getLangOpts()));
+    Loc = SM.getImmediateMacroCallerLoc(Loc);
+  }
+
+  return Names;
+}
+
+StringRef operation_name(ASTContext &Ctx, const CallExpr *C) {
+  StringRef Name = callee_name(C);
+
+  for (StringRef M : macro_names(Ctx, C->getCallee()->getBeginLoc()))
+    /* a loop macro around the call is not its name */
+    if ((M.starts_with("vec_") || M.starts_with("pool_") ||
+         M.starts_with("hash_")) &&
+        !M.contains("foreach"))
+      Name = M;
+
+  return Name;
+}
+
+const Expr *vector_arg(const CallExpr *C, unsigned N) {
+  const FunctionDecl *F = C->getDirectCallee();
+  const Expr *E = C->getArg(N)->IgnoreParenImpCasts();
+  QualType P = F->getParamDecl(N)->getType();
+  bool ByReference = P->isPointerType() && P->getPointeeType()->isPointerType();
+
+  /* the cast added by the macro, casts written by the user are kept */
+  if (const auto *Cast = dyn_cast<CStyleCastExpr>(E)) {
+    QualType T = Cast->getType();
+
+    if (T->isPointerType() &&
+        (T->getPointeeType()->isVoidType() ||
+         (T->getPointeeType()->isPointerType() &&
+          T->getPointeeType()->getPointeeType()->isVoidType())))
+      E = Cast->getSubExpr()->IgnoreParenImpCasts();
+  }
+
+  if (ByReference)
+    if (const auto *U = dyn_cast<UnaryOperator>(E))
+      if (U->getOpcode() == UO_AddrOf)
+        E = U->getSubExpr()->IgnoreParenImpCasts();
+
+  return E;
+}
+
+bool same_expr(ASTContext &Ctx, const Expr *A, const Expr *B) {
+  llvm::FoldingSetNodeID IdA, IdB;
+
+  A->Profile(IdA, Ctx, true);
+  B->Profile(IdB, Ctx, true);
+
+  return IdA == IdB;
+}
+
+unsigned container_effect(StringRef Name) {
+  return llvm::StringSwitch<unsigned>(Name)
+      .Cases("_vec_add1", "_vec_add2", "_vec_add", "_vec_resize", Grows)
+      .Cases("_vec_validate", "_vec_insert", "_vec_insert_elts",
+             "_vec_prealloc", Grows)
+      .Cases("_vec_append", "_vec_prepend", "_pool_get", "_pool_alloc", Grows)
+      .Cases("_vec_del1", "_vec_delete", Shrinks)
+      .Cases("_vec_free", "_pool_free", Grows | Shrinks)
+      .Default(0);
+}
+
+namespace {
+
+/* right side of an assignment, comparison or addition */
+const Expr *operand(const Stmt *S, bool Right) {
+  const auto *E = dyn_cast_or_null<Expr>(S);
+  const auto *B =
+      E ? dyn_cast<BinaryOperator>(E->IgnoreParenImpCasts()) : nullptr;
+
+  if (!B)
+    return nullptr;
+
+  return (Right ? B->getRHS() : B->getLHS())->IgnoreParenImpCasts();
+}
+
+/* initial value of the first variable declared by S */
+const Expr *initializer(const Stmt *S) {
+  const auto *D = dyn_cast_or_null<DeclStmt>(S);
+
+  if (!D)
+    return nullptr;
+
+  const auto *V = dyn_cast<VarDecl>(*D->decl_begin());
+
+  return V && V->getInit() ? V->getInit()->IgnoreParenImpCasts() : nullptr;
+}
+
+/* v in vec_len (v), which expands to (v) ? __vec_len (v) : 0 */
+const Expr *length_of(const Expr *E) {
+  const auto *C = E ? dyn_cast<ConditionalOperator>(E) : nullptr;
+  const auto *Call =
+      C ? dyn_cast<CallExpr>(C->getTrueExpr()->IgnoreParenImpCasts()) : nullptr;
+
+  return Call && callee_name(Call) == "__vec_len" ? vector_arg(Call, 0)
+                                                  : nullptr;
+}
+
+/* pool in a call of pool_get_first_index () or pool_get_next_index () */
+const Expr *pool_of(const Expr *E) {
+  const auto *Call = E ? dyn_cast<CallExpr>(E) : nullptr;
+
+  return Call && callee_name(Call).starts_with("_pool_get_")
+             ? vector_arg(Call, 0)
+             : nullptr;
+}
+
+} // namespace
+
+std::optional<Loop> foreach_loop(ASTContext &Ctx, const ForStmt *S) {
+  SourceLocation Loc = S->getForLoc();
+  const Expr *E;
+
+  if (!Loc.isMacroID())
+    return std::nullopt;
+
+  StringRef Macro = macro_names(Ctx, Loc).front();
+
+  /* where each macro keeps its container, see vec_bootstrap.h and pool.h */
+  if (Macro == "vec_foreach")
+    E = operand(S->getInit(), true);
+  else if (Macro == "vec_foreach_backwards")
+    E = operand(S->getCond(), true);
+  else if (Macro == "vec_foreach_index")
+    E = length_of(operand(S->getCond(), true));
+  else if (Macro == "vec_foreach_index_backwards")
+    E = length_of(operand(operand(S->getInit(), true), false));
+  else if (Macro == "vec_foreach_pointer")
+    E = initializer(S->getInit());
+  else if (Macro == "pool_foreach")
+    E = operand(operand(S->getInit(), true), false);
+  else if (Macro == "pool_foreach_pointer")
+    E = operand(initializer(S->getInit()), false);
+  else if (Macro == "pool_foreach_index")
+    E = pool_of(operand(S->getInit(), true));
+  else if (Macro == "pool_foreach_stepping_index")
+    E = pool_of(operand(S->getInc(), true));
+  else
+    return std::nullopt;
+
+  if (!E)
+    return std::nullopt;
+
+  return Loop{Macro, E};
+}
