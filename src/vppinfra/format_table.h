@@ -100,9 +100,9 @@ __clib_export format_function_t format_table;
  */
 __clib_export styled_format_fn_t format_styled_table;
 
-__clib_export void table_format_title (table_t *t, char *fmt, ...);
-__clib_export void table_format_cell (table_t *t, int c, int r, char *fmt,
-				      ...);
+__clib_export void table_format_title (table_t *t, char *fmt, ...) __clib_format_fn (2);
+__clib_export void table_format_cell (table_t *t, int c, int r, char *fmt, ...)
+  __clib_format_fn (4);
 __clib_export void table_set_cell_align (table_t *t, int c, int r,
 					 table_text_attr_align_t a);
 __clib_export void table_set_cell_fg_color (table_t *t, int c, int r,

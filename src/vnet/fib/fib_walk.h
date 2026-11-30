@@ -42,7 +42,7 @@ __clib_export extern void fib_walk_sync(fib_node_type_t parent_type,
                           fib_node_index_t parent_index,
                           fib_node_back_walk_ctx_t *ctx);
 
-extern u8* format_fib_walk_priority(u8 *s, va_list *ap);
+extern u8* format_fib_walk_priority(u8 *s, va_list *ap) __clib_va_args ("fib_walk_priority_t");
 
 __clib_export extern void fib_walk_process_enable(void);
 __clib_export extern void fib_walk_process_disable(void);

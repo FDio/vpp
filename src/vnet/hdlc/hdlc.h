@@ -60,18 +60,18 @@ void
 hdlc_register_input_type (vlib_main_t * vm,
 			  hdlc_protocol_t protocol, u32 node_index);
 
-format_function_t format_hdlc_protocol;
-format_function_t format_hdlc_header;
-format_function_t format_hdlc_header_with_length;
+format_function_t format_hdlc_protocol __clib_va_args ("u32");
+format_function_t format_hdlc_header __clib_va_args ("hdlc_header_t *");
+format_function_t format_hdlc_header_with_length __clib_va_args ("hdlc_header_t *, u32");
 
 /* Parse hdlc protocol as 0xXXXX or protocol name.
    In either host or network byte order. */
-unformat_function_t unformat_hdlc_protocol_host_byte_order;
-unformat_function_t unformat_hdlc_protocol_net_byte_order;
+unformat_function_t unformat_hdlc_protocol_host_byte_order __clib_va_args ("u16 *");
+unformat_function_t unformat_hdlc_protocol_net_byte_order __clib_va_args ("u16 *");
 
 /* Parse hdlc header. */
-unformat_function_t unformat_hdlc_header;
-unformat_function_t unformat_pg_hdlc_header;
+unformat_function_t unformat_hdlc_header __clib_va_args ("u8 **");
+unformat_function_t unformat_pg_hdlc_header __clib_va_args ("pg_stream_t *");
 
 void __clib_export hdlc_register_input_protocol (vlib_main_t *vm, hdlc_protocol_t protocol,
 						 u32 node_index);

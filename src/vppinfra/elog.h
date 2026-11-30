@@ -462,7 +462,7 @@ elog_data_inline (elog_main_t * em, elog_event_type_t * type,
     @param VARARGS
     @return u32 index to add to event log
 */
-u32 elog_string (elog_main_t * em, char *format, ...);
+u32 elog_string (elog_main_t *em, char *format, ...) __clib_format_fn (2);
 
 void elog_time_now (elog_time_stamp_t * et);
 

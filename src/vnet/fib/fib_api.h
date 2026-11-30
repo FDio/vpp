@@ -41,8 +41,8 @@ extern int fib_api_route_add_del (u8 is_add,
                                   fib_entry_flag_t entry_flags,
                                   fib_route_path_t *rpaths);
 
-extern u8 *format_vl_api_address_union (u8 * s, va_list * args);
-extern u8* format_vl_api_fib_path(u8 * s, va_list * args);
+extern u8 *format_vl_api_address_union (u8 * s, va_list * args) __clib_va_args ("vl_api_address_union_t *, int");
+extern u8* format_vl_api_fib_path(u8 * s, va_list * args) __clib_va_args ("vl_api_fib_path_t *");
 
 
 __clib_export extern int fib_proto_from_api_address_family (vl_api_address_family_t af, fib_protocol_t *out);

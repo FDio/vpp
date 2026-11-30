@@ -258,14 +258,22 @@ extern vlib_node_registration_t ipsec6_tun_input_node;
 /*
  * functions
  */
-format_function_t format_esp_encrypt_trace;
-format_function_t format_esp_post_encrypt_trace;
-format_function_t format_esp_decrypt_trace;
-format_function_t format_ah_encrypt_trace;
-format_function_t format_ah_decrypt_trace;
-format_function_t format_ipsec_handoff_trace;
-format_function_t format_ipsec_input_trace;
-format_function_t format_ipsec_output_trace;
+format_function_t
+  format_esp_encrypt_trace __clib_va_args ("vlib_main_t *, vlib_node_t *, esp_encrypt_trace_t *");
+format_function_t format_esp_post_encrypt_trace
+  __clib_va_args ("vlib_main_t *, vlib_node_t *, esp_encrypt_post_trace_t *");
+format_function_t
+  format_esp_decrypt_trace __clib_va_args ("vlib_main_t *, vlib_node_t *, esp_decrypt_trace_t *");
+format_function_t
+  format_ah_encrypt_trace __clib_va_args ("vlib_main_t *, vlib_node_t *, ah_encrypt_trace_t *");
+format_function_t
+  format_ah_decrypt_trace __clib_va_args ("vlib_main_t *, vlib_node_t *, ah_decrypt_trace_t *");
+format_function_t format_ipsec_handoff_trace
+  __clib_va_args ("vlib_main_t *, vlib_node_t *, ipsec_handoff_trace_t *");
+format_function_t
+  format_ipsec_input_trace __clib_va_args ("vlib_main_t *, vlib_node_t *, ipsec_input_trace_t *");
+format_function_t
+  format_ipsec_output_trace __clib_va_args ("vlib_main_t *, vlib_node_t *, ipsec_output_trace_t *");
 
 /*
  *  inline functions

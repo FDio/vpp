@@ -38,8 +38,7 @@
 /* Exchanges source and destination. */
 void clib_memswap (void *_a, void *_b, uword bytes);
 
-
-static_always_inline void *
+__clib_borrows static_always_inline void *
 clib_memcpy_fast (void *restrict dst, const void *restrict src, size_t n)
 {
   ASSERT (dst && src &&
@@ -109,9 +108,8 @@ void clib_c11_violation (const char *s);
 errno_t memcpy_s (void *__restrict__ dest, rsize_t dmax,
 		  const void *__restrict__ src, rsize_t n);
 
-always_inline errno_t
-memcpy_s_inline (void *__restrict__ dest, rsize_t dmax,
-		 const void *__restrict__ src, rsize_t n)
+__clib_borrows always_inline errno_t
+memcpy_s_inline (void *__restrict__ dest, rsize_t dmax, const void *__restrict__ src, rsize_t n)
 {
   uword low, hi;
   u8 bad;
@@ -514,9 +512,8 @@ clib_memset_u8 (void *p, u8 val, uword count)
 errno_t memcmp_s (const void *s1, rsize_t s1max, const void *s2,
 		  rsize_t s2max, int *diff);
 
-always_inline errno_t
-memcmp_s_inline (const void *s1, rsize_t s1max, const void *s2, rsize_t s2max,
-		 int *diff)
+__clib_borrows always_inline errno_t
+memcmp_s_inline (const void *s1, rsize_t s1max, const void *s2, rsize_t s2max, int *diff)
 {
   u8 bad;
 

@@ -206,12 +206,12 @@ extern void ip6_dad_send_event (u32 sw_if_index, const ip6_address_t *address,
 /**
  * @brief Format DAD state
  */
-extern u8 *format_ip6_dad_state (u8 *s, va_list *args);
+extern u8 *format_ip6_dad_state (u8 *s, va_list *args) __clib_va_args ("int");
 
 /**
  * @brief Format DAD entry
  */
-extern u8 *format_ip6_dad_entry (u8 *s, va_list *args);
+extern u8 *format_ip6_dad_entry (u8 *s, va_list *args) __clib_va_args ("ip6_dad_entry_t *");
 
 /**
  * Register internal callback for duplicate address detection

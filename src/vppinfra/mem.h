@@ -141,23 +141,23 @@ clib_mem_unpoison (const void volatile *p, uword s)
 }
 
 /* Memory allocator which calls os_out_of_memory() when it fails */
-void *clib_mem_alloc (uword size);
-void *clib_mem_alloc_aligned (uword size, uword align);
-void *clib_mem_alloc_or_null (uword size);
-void *clib_mem_alloc_aligned_or_null (uword size, uword align);
-void *clib_mem_realloc (void *p, uword new_size);
-void *clib_mem_realloc_aligned (void *p, uword new_size, uword align);
+__clib_returns_owned void *clib_mem_alloc (uword size);
+__clib_returns_owned void *clib_mem_alloc_aligned (uword size, uword align);
+__clib_returns_owned void *clib_mem_alloc_or_null (uword size);
+__clib_returns_owned void *clib_mem_alloc_aligned_or_null (uword size, uword align);
+__clib_returns_owned void *clib_mem_realloc (void *p, uword new_size);
+__clib_returns_owned void *clib_mem_realloc_aligned (void *p, uword new_size, uword align);
 uword clib_mem_is_heap_object (void *p);
 void clib_mem_free (void *p);
 
-void *clib_mem_heap_alloc (void *heap, uword size);
-void *clib_mem_heap_alloc_aligned (void *heap, uword size, uword align);
-void *clib_mem_heap_alloc_or_null (void *heap, uword size);
-void *clib_mem_heap_alloc_aligned_or_null (void *heap, uword size,
-					   uword align);
-void *clib_mem_heap_realloc (void *heap, void *p, uword new_size);
-void *clib_mem_heap_realloc_aligned (void *heap, void *p, uword new_size,
-				     uword align);
+__clib_returns_owned void *clib_mem_heap_alloc (void *heap, uword size);
+__clib_returns_owned void *clib_mem_heap_alloc_aligned (void *heap, uword size, uword align);
+__clib_returns_owned void *clib_mem_heap_alloc_or_null (void *heap, uword size);
+__clib_returns_owned void *clib_mem_heap_alloc_aligned_or_null (void *heap, uword size,
+								uword align);
+__clib_returns_owned void *clib_mem_heap_realloc (void *heap, void *p, uword new_size);
+__clib_returns_owned void *clib_mem_heap_realloc_aligned (void *heap, void *p, uword new_size,
+							  uword align);
 uword clib_mem_heap_is_heap_object (void *heap, void *p);
 void clib_mem_heap_free (void *heap, void *p);
 
@@ -200,8 +200,8 @@ clib_mem_set_heap (clib_mem_heap_t * heap)
 }
 
 void clib_mem_destroy_heap (clib_mem_heap_t * heap);
-clib_mem_heap_t *clib_mem_create_heap (void *base, uword size, int is_locked,
-				       char *fmt, ...);
+__clib_returns_owned clib_mem_heap_t *clib_mem_create_heap (void *base, uword size, int is_locked,
+							    char *fmt, ...) __clib_format_fn (4);
 
 void clib_mem_main_init ();
 void *clib_mem_init (void *base, uword size);
@@ -308,12 +308,12 @@ void *clib_mem_vm_map_internal (void *base, clib_mem_page_sz_t log2_page_sz,
 				uword size, int fd, u8 log2_align,
 				uword offset, char *name);
 
-void *clib_mem_vm_map (void *start, uword size,
-		       clib_mem_page_sz_t log2_page_size, char *fmt, ...);
-void *clib_mem_vm_map_stack (uword size, clib_mem_page_sz_t log2_page_size,
-			     char *fmt, ...);
-void *clib_mem_vm_map_shared (void *start, uword size, int fd, uword offset,
-			      char *fmt, ...);
+void *clib_mem_vm_map (void *start, uword size, clib_mem_page_sz_t log2_page_size, char *fmt, ...)
+  __clib_format_fn (4);
+void *clib_mem_vm_map_stack (uword size, clib_mem_page_sz_t log2_page_size, char *fmt, ...)
+  __clib_format_fn (3);
+void *clib_mem_vm_map_shared (void *start, uword size, int fd, uword offset, char *fmt, ...)
+  __clib_format_fn (5);
 int clib_mem_vm_unmap (void *base);
 /** Not thread safe, it changes header protection while walking */
 clib_mem_vm_map_hdr_t *clib_mem_vm_get_next_map_hdr (clib_mem_vm_map_hdr_t *
@@ -351,7 +351,7 @@ clib_mem_get_default_hugepage_size (void)
   return 1ULL << clib_mem_main.log2_default_hugepage_sz;
 }
 
-int clib_mem_vm_create_fd (clib_mem_page_sz_t log2_page_size, char *fmt, ...);
+int clib_mem_vm_create_fd (clib_mem_page_sz_t log2_page_size, char *fmt, ...) __clib_format_fn (2);
 uword clib_mem_get_fd_page_size (int fd);
 clib_mem_page_sz_t clib_mem_get_fd_log2_page_size (int fd);
 uword clib_mem_vm_reserve (uword start, uword size, u8 log2_align);

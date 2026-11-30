@@ -149,7 +149,7 @@ typedef struct session_rt_engine_vft
 } session_rt_engine_vft_t;
 #undef _
 
-extern u8 *format_session_rule_tag (u8 *s, va_list *args);
+extern u8 *format_session_rule_tag (u8 *s, va_list *args) __clib_va_args ("u8 *");
 extern u8 *session_rules_table_rule_tag (session_rules_table_t *srt, u32 ri,
 					 u8 is_ip4);
 extern u32 session_rules_table_rule_for_tag (session_rules_table_t *srt,

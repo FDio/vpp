@@ -288,11 +288,12 @@ udp_get_dst_port_info (udp_main_t * um, udp_dst_port_t dst_port, u8 is_ip4)
   return p ? vec_elt_at_index (um->dst_port_infos[is_ip4], p[0]) : 0;
 }
 
-__clib_export format_function_t format_udp_header;
-format_function_t format_udp_rx_trace;
-format_function_t format_udp_connection;
-unformat_function_t unformat_udp_header;
-unformat_function_t unformat_udp_port;
+__clib_export format_function_t format_udp_header __clib_va_args ("udp_header_t *, u32");
+format_function_t
+  format_udp_rx_trace __clib_va_args ("vlib_main_t *, vlib_node_t *, udp_local_rx_trace_t *");
+format_function_t format_udp_connection __clib_va_args ("udp_connection_t *, u32");
+unformat_function_t unformat_udp_header __clib_va_args ("u8 **");
+unformat_function_t unformat_udp_port __clib_va_args ("u16 *");
 
 __clib_export void udp_punt_unknown (vlib_main_t *vm, u8 is_ip4, u8 is_add);
 #endif /* __included_udp_h__ */

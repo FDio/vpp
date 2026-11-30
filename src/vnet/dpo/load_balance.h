@@ -203,7 +203,8 @@ extern void load_balance_set_fib_entry_flags(index_t lbi,
                                              fib_entry_flag_t flags);
 __clib_export extern index_t load_balance_get_urpf (index_t lbi);
 
-__clib_export extern u8 *format_load_balance (u8 *s, va_list *args);
+__clib_export extern u8 *format_load_balance (u8 *s, va_list *args)
+  __clib_va_args ("index_t, load_balance_format_flags_t");
 
 __clib_export extern const dpo_id_t *load_balance_get_bucket (index_t lbi, u32 bucket);
 __clib_export extern int load_balance_is_drop (const dpo_id_t *dpo);

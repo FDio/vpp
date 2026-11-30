@@ -122,7 +122,7 @@ typedef struct fib_path_ext_t_
     fib_node_index_t fpe_path_index;
 } __attribute__ ((packed)) fib_path_ext_t;
 
-extern u8 * format_fib_path_ext(u8 * s, va_list * args);
+extern u8 * format_fib_path_ext(u8 * s, va_list * args) __clib_va_args ("fib_path_ext_t *");
 
 extern int fib_path_ext_cmp(fib_path_ext_t *path_ext,
 			    const fib_route_path_t *rpath);
@@ -145,7 +145,7 @@ extern fib_path_ext_t * fib_path_ext_list_insert (fib_path_ext_list_t *list,
                                                   fib_path_ext_type_t ext_type,
                                                   const fib_route_path_t *rpath);
 
-extern u8* format_fib_path_ext_list (u8 * s, va_list * args);
+extern u8* format_fib_path_ext_list (u8 * s, va_list * args) __clib_va_args ("fib_path_ext_list_t *");
 
 extern void fib_path_ext_list_remove (fib_path_ext_list_t *list,
                                       fib_path_ext_type_t ext_type,

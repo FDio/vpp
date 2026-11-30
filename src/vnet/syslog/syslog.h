@@ -154,12 +154,13 @@ __clib_export void syslog_msg_sd_init (syslog_msg_t *syslog_msg, char *sd_id);
 /**
  * @brief Add structured data elemnt parameter name-value pair RFC5424 6.3.3.
  */
-__clib_export void syslog_msg_add_sd_param (syslog_msg_t *syslog_msg, char *name, char *fmt, ...);
+__clib_export void syslog_msg_add_sd_param (syslog_msg_t *syslog_msg, char *name, char *fmt, ...)
+  __clib_format_fn (3);
 
 /**
  * @brief Add free-form message RFC5424 6.4.
  */
-void syslog_msg_add_msg (syslog_msg_t * syslog_msg, char *fmt, ...);
+void syslog_msg_add_msg (syslog_msg_t *syslog_msg, char *fmt, ...) __clib_format_fn (2);
 
 /**
  * @brief Send syslog message
