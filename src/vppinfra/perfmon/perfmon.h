@@ -70,10 +70,12 @@ clib_perfmon_ioctl (int fd, u32 req)
 {
 #ifdef __linux__
 #ifdef __x86_64__
-  asm volatile("syscall"
-	       :
-	       : "D"(fd), "S"(req), "a"(__NR_ioctl), "d"(PERF_IOC_FLAG_GROUP)
-	       : "rcx", "r11" /* registers modified by kernel */);
+  u64 rax = __NR_ioctl; /* replaced by the return value */
+
+  asm volatile ("syscall"
+		: "+a"(rax)
+		: "D"(fd), "S"(req), "d"(PERF_IOC_FLAG_GROUP)
+		: "rcx", "r11" /* registers modified by kernel */);
 #else
   ioctl (fd, req, PERF_IOC_FLAG_GROUP);
 #endif
