@@ -57,6 +57,7 @@ static const struct
   { 0x37c9, QAT_GEN2, "Intel QuickAssist C62x Virtual Function" },
   { 0x19e3, QAT_GEN2, "Intel QuickAssist C3xxx Virtual Function" },
   { 0x4941, QAT_GEN4, "Intel QuickAssist 4xxx Virtual Function" },
+  { 0x4945, QAT_GEN4, "Intel QuickAssist 402xx Virtual Function" },
 };
 
 static u8 *

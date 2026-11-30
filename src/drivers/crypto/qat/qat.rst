@@ -32,6 +32,7 @@ PCI id   Description                                             Generation
 ``37c9`` Intel QuickAssist C62x Virtual Function                 gen2
 ``19e3`` Intel QuickAssist C3xxx Virtual Function                gen2
 ``4941`` Intel QuickAssist 4xxx Virtual Function                 gen4
+``4945`` Intel QuickAssist 402xx Virtual Function                gen4
 ======== ======================================================= ============
 
 The PF must be driven by the Linux QAT driver and must have a compatible
