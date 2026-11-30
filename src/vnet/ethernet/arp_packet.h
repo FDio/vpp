@@ -126,8 +126,11 @@ typedef struct
 #define ARP_SENDER 0
 #define ARP_TARGET 1
 
-extern u8 *format_ethernet_arp_header (u8 * s, va_list * va);
-__clib_export extern u8 *format_ethernet_arp_opcode (u8 *s, va_list *va);
-extern u8 *format_ethernet_arp_hardware_type (u8 * s, va_list * va);
+extern u8 *format_ethernet_arp_header (u8 *s, va_list *va)
+  __clib_va_args ("ethernet_arp_header_t *, u32");
+__clib_export extern u8 *format_ethernet_arp_opcode (u8 *s, va_list *va)
+  __clib_va_args ("ethernet_arp_opcode_t");
+extern u8 *format_ethernet_arp_hardware_type (u8 *s, va_list *va)
+  __clib_va_args ("ethernet_arp_hardware_type_t");
 
 #endif /* included_ethernet_arp_packet_h */

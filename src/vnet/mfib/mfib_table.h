@@ -52,7 +52,7 @@ typedef enum mfib_table_flags_t_ {
     MFIB_TABLE_FLAG_RESYNC  = (1 << MFIB_TABLE_ATTRIBUTE_RESYNC),
 } __attribute__ ((packed)) mfib_table_flags_t;
 
-extern u8* format_mfib_table_flags(u8 *s, va_list *args);
+extern u8* format_mfib_table_flags(u8 *s, va_list *args) __clib_va_args ("int");
 
 /**
  * @brief
@@ -126,7 +126,7 @@ typedef struct mfib_table_t_
  * @brief
  *  Format the description/name of the table
  */
-extern u8* format_mfib_table_name(u8* s, va_list *ap);
+extern u8* format_mfib_table_name(u8* s, va_list *ap) __clib_va_args ("fib_node_index_t, int");
 
 /**
  * @brief
@@ -601,7 +601,7 @@ extern void mfib_table_walk(u32 fib_index,
 /**
  * @brief format (display) the memory usage for mfibs
  */
-extern u8 * format_mfib_table_memory(u8 * s, va_list * args);
+extern u8 * format_mfib_table_memory(u8 * s, va_list * args) __clib_va_args ("");
 
 /**
  * To assit UT

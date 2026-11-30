@@ -22,7 +22,7 @@ typedef enum
 #define FOREACH_IP46_TYPE(_type) \
   for (_type = IP46_TYPE_IP4; _type <= IP46_TYPE_IP6; _type++)
 
-extern u8 *format_ip46_type (u8 * s, va_list * args);
+extern u8 *format_ip46_type (u8 *s, va_list *args) __clib_va_args ("ip46_type_t");
 
 typedef CLIB_PACKED (union ip46_address_t_ {
   struct {

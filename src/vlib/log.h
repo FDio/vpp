@@ -7,7 +7,7 @@
 #define included_vlib_log_h
 
 #include <sys/time.h>
-#include <vppinfra/types.h>
+#include <vppinfra/clib.h>
 
 #define foreach_vlib_log_level	\
   _(EMERG, emerg)		\
@@ -138,8 +138,8 @@ vlib_log_class_t vlib_log_register_class (char *vlass, char *subclass);
 vlib_log_class_t
 vlib_log_register_class_rate_limit (char *class, char *subclass,
 				    u32 rate_limit);
-void vlib_log (vlib_log_level_t level, vlib_log_class_t class, char *fmt,
-	       ...);
+__clib_borrows __clib_format_fn (3) void vlib_log (vlib_log_level_t level, vlib_log_class_t class,
+						   char *fmt, ...);
 void vlib_log_va (vlib_log_level_t level, vlib_log_class_t class, char *fmt,
 		  va_list *va);
 int last_log_entry ();

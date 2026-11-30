@@ -20,8 +20,8 @@ typedef uword clib_bitmap_t;
     @param ai - pointer to a bitmap
     @returns 1 if the entire bitmap is zero, 0 otherwise
 */
-always_inline uword
-clib_bitmap_is_zero (uword * ai)
+__clib_vec_uses always_inline uword
+clib_bitmap_is_zero (uword *ai)
 {
   uword i;
   for (i = 0; i < vec_len (ai); i++)
@@ -35,8 +35,8 @@ clib_bitmap_is_zero (uword * ai)
     @param b - pointer to a bitmap
     @returns 1 if the bitmaps are equal, 0 otherwise
 */
-always_inline uword
-clib_bitmap_is_equal (uword * a, uword * b)
+__clib_vec_uses always_inline uword
+clib_bitmap_is_equal (uword *a, uword *b)
 {
   uword i;
   if (vec_len (a) != vec_len (b))
@@ -101,8 +101,8 @@ clib_bitmap_copy (clib_bitmap_t **dst, const clib_bitmap_t *src)
 }
 
 /* low-level routine to remove trailing zeros from a bitmap */
-always_inline uword *
-_clib_bitmap_remove_trailing_zeros (uword * a)
+__clib_vec_resized always_inline uword *
+_clib_bitmap_remove_trailing_zeros (uword *a)
 {
   word i;
   if (a)
@@ -122,8 +122,8 @@ _clib_bitmap_remove_trailing_zeros (uword * a)
     @param new_value - new value for the bit
     @returns the old value of the bit
 */
-always_inline uword
-clib_bitmap_set_no_check (uword * a, uword i, uword new_value)
+__clib_borrows always_inline uword
+clib_bitmap_set_no_check (uword *a, uword i, uword new_value)
 {
   uword i0 = i / BITS (a[0]);
   uword i1 = i % BITS (a[0]);
@@ -148,8 +148,8 @@ clib_bitmap_set_no_check (uword * a, uword i, uword new_value)
     @param value - new value for the bit
     @returns the (possibly reallocated) bitmap object pointer
 */
-always_inline uword *
-clib_bitmap_set (uword * ai, uword i, uword value)
+__clib_vec_resized always_inline uword *
+clib_bitmap_set (uword *ai, uword i, uword value)
 {
   uword i0 = i / BITS (ai[0]);
   uword i1 = i % BITS (ai[0]);
@@ -173,7 +173,7 @@ clib_bitmap_set (uword * ai, uword i, uword value)
   return ai;
 }
 
-always_inline u8
+__clib_vec_uses always_inline u8
 clib_bitmap_will_expand (uword *ai, uword i)
 {
   return (i / BITS (ai[0])) >= vec_max_len (ai);
@@ -184,8 +184,8 @@ clib_bitmap_will_expand (uword *ai, uword i)
     @param i - the bit position to interrogate
     @returns the indicated bit value
 */
-always_inline uword
-clib_bitmap_get (uword * ai, uword i)
+__clib_vec_uses always_inline uword
+clib_bitmap_get (uword *ai, uword i)
 {
   uword i0 = i / BITS (ai[0]);
   uword i1 = i % BITS (ai[0]);
@@ -199,16 +199,16 @@ clib_bitmap_get (uword * ai, uword i)
     @returns the indicated bit value, or garbage if the bit position is
     out of range.
 */
-always_inline uword
-clib_bitmap_get_no_check (uword * ai, uword i)
+__clib_borrows always_inline uword
+clib_bitmap_get_no_check (uword *ai, uword i)
 {
   uword i0 = i / BITS (ai[0]);
   uword i1 = i % BITS (ai[0]);
   return 0 != ((ai[i0] >> i1) & 1);
 }
 
-always_inline uword
-clib_bitmap_get_multiple_no_check (uword * ai, uword i, uword n_bits)
+__clib_borrows always_inline uword
+clib_bitmap_get_multiple_no_check (uword *ai, uword i, uword n_bits)
 {
   uword i0 = i / BITS (ai[0]);
   uword i1 = i % BITS (ai[0]);
@@ -222,8 +222,8 @@ clib_bitmap_get_multiple_no_check (uword * ai, uword i, uword n_bits)
     @param n_bits - the number of bit positions to retrieve
     @returns the indicated range of bits
 */
-always_inline uword
-clib_bitmap_get_multiple (uword * bitmap, uword i, uword n_bits)
+__clib_vec_uses always_inline uword
+clib_bitmap_get_multiple (uword *bitmap, uword i, uword n_bits)
 {
   uword i0, i1, result;
   uword l = vec_len (bitmap);
@@ -262,8 +262,8 @@ clib_bitmap_get_multiple (uword * bitmap, uword i, uword n_bits)
     @returns a pointer to the updated bitmap, which may expand and move
 */
 
-always_inline uword *
-clib_bitmap_set_multiple (uword * bitmap, uword i, uword value, uword n_bits)
+__clib_vec_resized always_inline uword *
+clib_bitmap_set_multiple (uword *bitmap, uword i, uword value, uword n_bits)
 {
   uword i0, i1, l, t, m;
 
@@ -304,8 +304,8 @@ clib_bitmap_set_multiple (uword * bitmap, uword i, uword value, uword n_bits)
   return bitmap;
 }
 
-always_inline uword *
-clib_bitmap_set_region (uword * bitmap, uword i, uword value, uword n_bits)
+__clib_vec_resized always_inline uword *
+clib_bitmap_set_region (uword *bitmap, uword i, uword value, uword n_bits)
 {
   uword a0, a1, b0, b1;
   uword i_end, mask;
@@ -360,8 +360,8 @@ clib_bitmap_set_region (uword * bitmap, uword i, uword value, uword n_bits)
     @param ai - pointer to the bitmap
     @returns lowest numbered set bit, or ~0 if the entire bitmap is zero
 */
-always_inline uword
-clib_bitmap_first_set (uword * ai)
+__clib_vec_uses always_inline uword
+clib_bitmap_first_set (uword *ai)
 {
   uword i = 0;
 #if uword_bits == 64
@@ -398,8 +398,8 @@ clib_bitmap_first_set (uword * ai)
     @param ai - pointer to the bitmap
     @returns lowest numbered set bit, or ~0 if the entire bitmap is zero
 */
-always_inline uword
-clib_bitmap_last_set (uword * ai)
+__clib_vec_uses always_inline uword
+clib_bitmap_last_set (uword *ai)
 {
   uword i;
 
@@ -420,8 +420,8 @@ clib_bitmap_last_set (uword * ai)
     @param ai - pointer to the bitmap
     @returns lowest numbered clear bit
 */
-always_inline uword
-clib_bitmap_first_clear (uword * ai)
+__clib_vec_uses always_inline uword
+clib_bitmap_first_clear (uword *ai)
 {
   uword i;
   for (i = 0; i < vec_len (ai); i++)
@@ -437,8 +437,8 @@ clib_bitmap_first_clear (uword * ai)
     @param ai - pointer to the bitmap
     @returns the number of set bits in the bitmap
 */
-always_inline uword
-clib_bitmap_count_set_bits (uword * ai)
+__clib_vec_uses always_inline uword
+clib_bitmap_count_set_bits (uword *ai)
 {
   uword i;
   uword n_set = 0;
@@ -487,31 +487,31 @@ always_inline uword *clib_bitmap_or (uword * ai, uword * bi);
 always_inline uword *clib_bitmap_xor (uword * ai, uword * bi);
 
 /* ALU function definition macro for functions taking two bitmaps. */
-#define _(name, body, check_zero)                                             \
-  always_inline uword *clib_bitmap_##name (uword *ai, uword *bi)              \
-  {                                                                           \
-    uword i, a, b, bi_len, n_trailing_zeros;                                  \
-                                                                              \
-    n_trailing_zeros = 0;                                                     \
-    bi_len = vec_len (bi);                                                    \
-    if (bi_len > 0)                                                           \
-      clib_bitmap_vec_validate (ai, bi_len - 1);                              \
-    for (i = 0; i < vec_len (ai); i++)                                        \
-      {                                                                       \
-	a = ai[i];                                                            \
-	b = i < bi_len ? bi[i] : 0;                                           \
-	do                                                                    \
-	  {                                                                   \
-	    body;                                                             \
-	  }                                                                   \
-	while (0);                                                            \
-	ai[i] = a;                                                            \
-	if (check_zero)                                                       \
-	  n_trailing_zeros = a ? 0 : (n_trailing_zeros + 1);                  \
-      }                                                                       \
-    if (check_zero)                                                           \
-      vec_dec_len (ai, n_trailing_zeros);                                     \
-    return ai;                                                                \
+#define _(name, body, check_zero)                                                                  \
+  __clib_vec_resized always_inline uword *clib_bitmap_##name (uword *ai, uword *bi)                \
+  {                                                                                                \
+    uword i, a, b, bi_len, n_trailing_zeros;                                                       \
+                                                                                                   \
+    n_trailing_zeros = 0;                                                                          \
+    bi_len = vec_len (bi);                                                                         \
+    if (bi_len > 0)                                                                                \
+      clib_bitmap_vec_validate (ai, bi_len - 1);                                                   \
+    for (i = 0; i < vec_len (ai); i++)                                                             \
+      {                                                                                            \
+	a = ai[i];                                                                                 \
+	b = i < bi_len ? bi[i] : 0;                                                                \
+	do                                                                                         \
+	  {                                                                                        \
+	    body;                                                                                  \
+	  }                                                                                        \
+	while (0);                                                                                 \
+	ai[i] = a;                                                                                 \
+	if (check_zero)                                                                            \
+	  n_trailing_zeros = a ? 0 : (n_trailing_zeros + 1);                                       \
+      }                                                                                            \
+    if (check_zero)                                                                                \
+      vec_dec_len (ai, n_trailing_zeros);                                                          \
+    return ai;                                                                                     \
   }
 
 /* ALU functions: */
@@ -552,10 +552,12 @@ always_inline uword *clib_bitmap_dup_or (uword * ai, uword * bi);
 */
 always_inline uword *clib_bitmap_dup_xor (uword * ai, uword * bi);
 
-#define _(name)						\
-  always_inline uword *					\
-  clib_bitmap_dup_##name (uword * ai, uword * bi)	\
-{ return clib_bitmap_##name (clib_bitmap_dup (ai), bi); }
+#define _(name)                                                                                    \
+  __clib_returns_owned __clib_vec_uses always_inline uword *clib_bitmap_dup_##name (uword *ai,     \
+										    uword *bi)     \
+  {                                                                                                \
+    return clib_bitmap_##name (clib_bitmap_dup (ai), bi);                                          \
+  }
 
 _(and);
 _(andnot);
@@ -619,8 +621,8 @@ _(xori, a = a ^ b)
     @param [in,out] seed - pointer to the random number seed
     @returns a reasonably random bitmap based. See random.h.
 */
-always_inline uword *
-clib_bitmap_random (uword * ai, uword n_bits, u32 * seed)
+__clib_vec_resized always_inline uword *
+clib_bitmap_random (uword *ai, uword n_bits, u32 *seed)
 {
   vec_reset_length (ai);
 
@@ -654,8 +656,8 @@ clib_bitmap_random (uword * ai, uword n_bits, u32 * seed)
     @returns first set bit position at or after i,
     ~0 if no further set bits are found
 */
-always_inline uword
-clib_bitmap_next_set (uword * ai, uword i)
+__clib_vec_uses always_inline uword
+clib_bitmap_next_set (uword *ai, uword i)
 {
   uword i0 = i / BITS (ai[0]);
   uword i1 = i % BITS (ai[0]);
@@ -683,8 +685,8 @@ clib_bitmap_next_set (uword * ai, uword i)
     @param i - first bit position to test
     @returns first clear bit position at or after i
 */
-always_inline uword
-clib_bitmap_next_clear (uword * ai, uword i)
+__clib_vec_uses always_inline uword
+clib_bitmap_next_clear (uword *ai, uword i)
 {
   uword i0 = i / BITS (ai[0]);
   uword i1 = i % BITS (ai[0]);

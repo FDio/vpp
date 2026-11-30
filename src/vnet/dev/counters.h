@@ -95,7 +95,8 @@ vnet_dev_counter_main_t *vnet_dev_counters_alloc (vlib_main_t *,
 __clib_export void vnet_dev_counters_clear (vlib_main_t *, vnet_dev_counter_main_t *);
 void vnet_dev_counters_free (vlib_main_t *, vnet_dev_counter_main_t *);
 
-format_function_t format_vnet_dev_counters;
+format_function_t
+  format_vnet_dev_counters __clib_va_args ("vnet_dev_format_args_t *, vnet_dev_counter_main_t *");
 format_function_t format_vnet_dev_counters_all;
 
 static_always_inline vnet_dev_counter_main_t *

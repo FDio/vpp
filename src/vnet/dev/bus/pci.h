@@ -58,8 +58,8 @@ vnet_dev_get_pci_n_msix_interrupts (vnet_dev_t *dev)
   return vnet_dev_get_bus_pci_device_data (dev)->n_msix_int;
 }
 
-__clib_export format_function_t format_dev_pci_device_name_from_ids;
-__clib_export format_function_t format_dev_pci_vendor_name_from_ids;
+__clib_export format_function_t format_dev_pci_device_name_from_ids __clib_va_args ("u32, u32");
+__clib_export format_function_t format_dev_pci_vendor_name_from_ids __clib_va_args ("u32");
 
 __clib_export vnet_dev_rv_t vnet_dev_pci_read_config_header (vlib_main_t *, vnet_dev_t *,
 							     vlib_pci_config_hdr_t *);

@@ -161,7 +161,7 @@ typedef enum fib_node_bw_reason_flag_t_ {
 STATIC_ASSERT(sizeof(fib_node_bw_reason_flag_t) < 3,
 	      "BW Reason enum < 2 byte. Consequences for fib_entry_src_cover_res_t");
 
-extern u8 *format_fib_node_bw_reason(u8 *s, va_list *args);
+extern u8 *format_fib_node_bw_reason(u8 *s, va_list *args) __clib_va_args ("int");
 
 /**
  * Flags on the walk

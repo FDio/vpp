@@ -35,7 +35,7 @@ typedef enum vnet_rewrite_flags_t_
   VNET_REWRITE_FIXUP_FLOW_HASH = (1 << 2),
 } __attribute__ ((packed)) vnet_rewrite_flags_t;
 
-extern u8 *format_vnet_rewrite_flags (u8 *s, va_list *ap);
+extern u8 *format_vnet_rewrite_flags (u8 *s, va_list *ap) __clib_va_args ("int");
 
 typedef struct vnet_rewrite_header_t_
 {
@@ -236,7 +236,7 @@ u8 *vnet_build_rewrite_for_sw_interface (struct vnet_main_t *vnm,
 __clib_export void vnet_update_adjacency_for_sw_interface (struct vnet_main_t *vnm,
 					     u32 sw_if_index, u32 ai);
 
-format_function_t format_vnet_rewrite;
+format_function_t format_vnet_rewrite __clib_va_args ("vnet_rewrite_header_t *, u32, u32");
 
 serialize_function_t serialize_vnet_rewrite, unserialize_vnet_rewrite;
 

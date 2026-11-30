@@ -382,7 +382,7 @@ int vnet_flow_async_range_enable (vnet_main_t *vnm, u32 flow_template_index, u32
 				  u32 hw_if_index);
 int vnet_flow_async_range_disable (vnet_main_t *vnm, u32 *flow_indices, u32 hw_if_index);
 
-u8 *format_flow (u8 *s, va_list *args);
+u8 *format_flow (u8 *s, va_list *args) __clib_va_args ("vnet_flow_t *");
 
 typedef struct
 {
@@ -410,8 +410,8 @@ typedef struct
 
 __clib_export extern vnet_flow_main_t flow_main;
 
-__clib_export format_function_t format_flow_actions;
-__clib_export format_function_t format_flow_enabled_hw;
+__clib_export format_function_t format_flow_actions __clib_va_args ("u32");
+__clib_export format_function_t format_flow_enabled_hw __clib_va_args ("u32");
 
 always_inline vnet_flow_t *
 vnet_get_flow (u32 flow_index)

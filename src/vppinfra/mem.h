@@ -141,23 +141,23 @@ clib_mem_unpoison (const void volatile *p, uword s)
 }
 
 /* Memory allocator which calls os_out_of_memory() when it fails */
-void *clib_mem_alloc (uword size);
-void *clib_mem_alloc_aligned (uword size, uword align);
-void *clib_mem_alloc_or_null (uword size);
-void *clib_mem_alloc_aligned_or_null (uword size, uword align);
-void *clib_mem_realloc (void *p, uword new_size);
-void *clib_mem_realloc_aligned (void *p, uword new_size, uword align);
+__clib_returns_owned void *clib_mem_alloc (uword size);
+__clib_returns_owned void *clib_mem_alloc_aligned (uword size, uword align);
+__clib_returns_owned void *clib_mem_alloc_or_null (uword size);
+__clib_returns_owned void *clib_mem_alloc_aligned_or_null (uword size, uword align);
+__clib_returns_owned void *clib_mem_realloc (void *p, uword new_size);
+__clib_returns_owned void *clib_mem_realloc_aligned (void *p, uword new_size, uword align);
 uword clib_mem_is_heap_object (void *p);
 void clib_mem_free (void *p);
 
-void *clib_mem_heap_alloc (void *heap, uword size);
-void *clib_mem_heap_alloc_aligned (void *heap, uword size, uword align);
-void *clib_mem_heap_alloc_or_null (void *heap, uword size);
-void *clib_mem_heap_alloc_aligned_or_null (void *heap, uword size,
-					   uword align);
-void *clib_mem_heap_realloc (void *heap, void *p, uword new_size);
-void *clib_mem_heap_realloc_aligned (void *heap, void *p, uword new_size,
-				     uword align);
+__clib_returns_owned void *clib_mem_heap_alloc (void *heap, uword size);
+__clib_returns_owned void *clib_mem_heap_alloc_aligned (void *heap, uword size, uword align);
+__clib_returns_owned void *clib_mem_heap_alloc_or_null (void *heap, uword size);
+__clib_returns_owned void *clib_mem_heap_alloc_aligned_or_null (void *heap, uword size,
+								uword align);
+__clib_returns_owned void *clib_mem_heap_realloc (void *heap, void *p, uword new_size);
+__clib_returns_owned void *clib_mem_heap_realloc_aligned (void *heap, void *p, uword new_size,
+							  uword align);
 uword clib_mem_heap_is_heap_object (void *heap, void *p);
 void clib_mem_heap_free (void *heap, void *p);
 
@@ -200,8 +200,8 @@ clib_mem_set_heap (clib_mem_heap_t * heap)
 }
 
 void clib_mem_destroy_heap (clib_mem_heap_t * heap);
-clib_mem_heap_t *clib_mem_create_heap (void *base, uword size, int is_locked,
-				       char *fmt, ...);
+__clib_returns_owned clib_mem_heap_t *clib_mem_create_heap (void *base, uword size, int is_locked,
+							    char *fmt, ...);
 
 void clib_mem_main_init ();
 void *clib_mem_init (void *base, uword size);

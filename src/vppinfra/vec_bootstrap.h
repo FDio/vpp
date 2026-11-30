@@ -92,7 +92,7 @@ vec_header_end (void *v)
     If in doubt, use vec_len...
 */
 
-static_always_inline u32
+__clib_vec_uses static_always_inline u32
 __vec_len (void *v)
 {
   return _vec_find (v)->len;
@@ -114,7 +114,7 @@ u32 vec_len_not_inline (void *v);
  * @return memory size allocated for the vector
  */
 
-uword vec_mem_size (void *v);
+__clib_vec_uses uword vec_mem_size (void *v);
 
 /**
  * Number of elements that can fit into generic vector
@@ -149,7 +149,7 @@ _vec_set_grow_elts (void *v, uword n_elts)
   _vec_find (v)->grow_elts = n_elts;
 }
 
-always_inline void
+__clib_vec_uses always_inline void
 _vec_set_len (void *v, uword len, uword elt_sz)
 {
   ASSERT (v);

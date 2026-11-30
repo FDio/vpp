@@ -101,7 +101,7 @@ extern vlib_log_class_t mfib_entry_logger;
 #define MFIB_ENTRY_FORMAT_DETAIL  (0x1)
 #define MFIB_ENTRY_FORMAT_DETAIL2 (0x2)
 
-extern u8 *format_mfib_entry(u8 * s, va_list * args);
+extern u8 *format_mfib_entry(u8 * s, va_list * args) __clib_va_args ("fib_node_index_t, int");
 
 
 extern fib_node_index_t mfib_entry_create(u32 fib_index,

@@ -21,8 +21,9 @@ typedef enum tunnel_mode_t_
 #undef _
 } __clib_packed tunnel_mode_t;
 
-__clib_export extern u8 *format_tunnel_mode (u8 *s, va_list *args);
-__clib_export extern uword unformat_tunnel_mode (unformat_input_t *input, va_list *args);
+__clib_export extern u8 *format_tunnel_mode (u8 *s, va_list *args) __clib_va_args ("int");
+__clib_export extern uword unformat_tunnel_mode (unformat_input_t *input, va_list *args)
+  __clib_va_args ("tunnel_mode_t *");
 
 /**
  * Keep these idenitical to those in ipip.api
@@ -47,9 +48,11 @@ typedef enum tunnel_encap_decap_flags_t_
 
 extern const u8 TUNNEL_ENCAP_DECAP_FLAG_MASK;
 
-__clib_export extern u8 *format_tunnel_encap_decap_flags (u8 *s, va_list *args);
+__clib_export extern u8 *format_tunnel_encap_decap_flags (u8 *s, va_list *args)
+  __clib_va_args ("u32");
 __clib_export extern uword unformat_tunnel_encap_decap_flags (unformat_input_t *input,
-							      va_list *args);
+							      va_list *args)
+  __clib_va_args ("tunnel_encap_decap_flags_t *");
 
 #define foreach_tunnel_flag                                                   \
   _ (RESOLVED, 0, "resolved")                                                 \
@@ -65,8 +68,9 @@ typedef enum tunnel_flags_t_
 
 extern const u8 TUNNEL_FLAG_MASK;
 
-extern u8 *format_tunnel_flags (u8 *s, va_list *args);
-extern uword unformat_tunnel_flags (unformat_input_t *input, va_list *args);
+extern u8 *format_tunnel_flags (u8 *s, va_list *args) __clib_va_args ("u32");
+extern uword unformat_tunnel_flags (unformat_input_t *input, va_list *args)
+  __clib_va_args ("tunnel_flags_t *");
 
 /**
  * A representation of an IP tunnel config
@@ -92,8 +96,8 @@ typedef struct tunnel_t_
 
 } tunnel_t;
 
-extern u8 *format_tunnel (u8 *s, va_list *args);
-extern uword unformat_tunnel (unformat_input_t *input, va_list *args);
+extern u8 *format_tunnel (u8 *s, va_list *args) __clib_va_args ("tunnel_t *, u32");
+extern uword unformat_tunnel (unformat_input_t *input, va_list *args) __clib_va_args ("tunnel_t *");
 
 extern void tunnel_copy (const tunnel_t *src, tunnel_t *dst);
 extern int tunnel_resolve (tunnel_t *t, fib_node_type_t child_type,

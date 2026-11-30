@@ -216,15 +216,16 @@ transport_fmt_req_is_explicit (transport_fmt_req_t fmt)
 }
 
 __clib_export u8 *format_transport_proto (u8 *s, va_list *args);
-u8 *format_transport_proto_short (u8 * s, va_list * args);
-u8 *format_transport_flags (u8 *s, va_list *args);
-u8 *format_transport_connection (u8 * s, va_list * args);
-u8 *format_transport_listen_connection (u8 * s, va_list * args);
-u8 *format_transport_half_open_connection (u8 * s, va_list * args);
+u8 *format_transport_proto_short (u8 *s, va_list *args) __clib_va_args ("u32");
+u8 *format_transport_flags (u8 *s, va_list *args) __clib_va_args ("u32");
+u8 *format_transport_connection (u8 *s, va_list *args) __clib_va_args ("u32, u32, u32, u32");
+u8 *format_transport_listen_connection (u8 *s, va_list *args) __clib_va_args ("u32, u32, u32, u32");
+u8 *format_transport_half_open_connection (u8 *s, va_list *args)
+  __clib_va_args ("u32, u32, u32, u32");
 
 __clib_export uword unformat_transport_proto (unformat_input_t *input, va_list *args);
-u8 *format_transport_protos (u8 * s, va_list * args);
-u8 *format_transport_state (u8 *s, va_list *args);
+u8 *format_transport_protos (u8 *s, va_list *args) __clib_va_args ("");
+u8 *format_transport_state (u8 *s, va_list *args) __clib_va_args ("");
 
 #define foreach_transport_endpoint_fields				\
   _(ip46_address_t, ip) /**< ip address in net order */			\
@@ -315,7 +316,7 @@ typedef enum tls_verify_cfg_
 #undef _
 } tls_verify_cfg_t;
 
-__clib_export format_function_t format_tls_verify_cfg;
+__clib_export format_function_t format_tls_verify_cfg __clib_va_args ("int");
 
 #define foreach_tls_alpn_protos                                               \
   _ (NONE, "none")                                                            \
@@ -380,7 +381,7 @@ tls_alpn_proto_id_eq (tls_alpn_proto_id_t *actual,
 }
 
 __clib_export tls_alpn_proto_t tls_alpn_proto_by_str (tls_alpn_proto_id_t *alpn_id);
-__clib_export format_function_t format_tls_alpn_proto;
+__clib_export format_function_t format_tls_alpn_proto __clib_va_args ("int");
 
 typedef struct transport_endpt_crypto_cfg_
 {
