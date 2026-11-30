@@ -252,15 +252,6 @@ vhost_user_kickfd_read_ready (clib_file_t * uf)
   vnet_main_t *vnm = vnet_get_main ();
 
   n = read (uf->file_descriptor, buff, 8);
-  if (vq->started == 0)
-    {
-      vq->started = 1;
-      vhost_user_thread_placement (vui, qid);
-      vhost_user_update_iface_state (vui);
-      if (is_txq)
-	vnet_hw_if_set_rx_queue_file_index (vnm, vq->queue_index,
-					    vq->kickfd_idx);
-    }
 
   if (is_txq && (vq->mode != VNET_HW_IF_RX_MODE_POLLING) &&
       vhost_user_intf_ready (vui))
@@ -833,6 +824,14 @@ vhost_user_socket_read (clib_file_t * uf)
 	    (((uword) (vui - vhost_user_main.vhost_user_interfaces)) << 8) +
 	    q;
 	  vui->vrings[q].kickfd_idx = clib_file_add (&file_main, &template);
+	  if (!vui->vrings[q].started)
+	    {
+	      vui->vrings[q].started = 1;
+	      vhost_user_thread_placement (vui, q);
+	    }
+	  if (q & 1)
+	    vnet_hw_if_set_rx_queue_file_index (vnm, vui->vrings[q].queue_index,
+						vui->vrings[q].kickfd_idx);
 	}
       else
 	{
