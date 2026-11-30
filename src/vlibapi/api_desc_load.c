@@ -392,6 +392,10 @@ l_load_fields (desc_load_t *l, desc_ent_t *e)
       type = l_string (l, v[0]);
       f->name = l_string (l, v[1]);
       l_field_kind (l, type, &f->kind, &f->ref);
+      /* in the object at the end, if the field has one */
+      x = l_member (l, v[vec_len (v) - 1], "description");
+      if (x >= 0)
+	f->description = l_string (l, x);
 
       if (vec_len (v) > 2 && l_is (l, v[2], CLIB_JSON_VALUE_NUMBER))
 	{
@@ -991,6 +995,10 @@ vl_api_desc_file_from_json (clib_json_text_t *j, int value_index, const vl_api_d
 	    if (l_is (l, meta, CLIB_JSON_VALUE_OBJECT))
 	      {
 		int c = l_member (l, meta, "crc"), o = l_member (l, meta, "options");
+		int b = l_member (l, meta, "brief");
+
+		if (b >= 0)
+		  e->t->brief = l_string (l, b);
 
 		if (c >= 0 && l_is (l, c, CLIB_JSON_VALUE_STRING))
 		  e->t->crc = strtoul (l_string (l, c), 0, 0);
