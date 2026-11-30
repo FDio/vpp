@@ -1314,6 +1314,8 @@ ct_client_seg_handle (u64 server_sh, u32 client_wrk_index)
 /*
  * Sides of a cut-through segment that have no sessions left are flagged detached. Once both are,
  * the segment and, if it has no other segments, its context are removed and the apps are told.
+ * Called once per side, by the thread that dropped its count to 0, as counts at 0 are not counted
+ * up again.
  */
 static void
 sm_custom_segment_unused (segment_manager_t *sm, u32 seg_index, u32 seg_ctx_index, u32 ct_seg_index,
@@ -1323,19 +1325,21 @@ sm_custom_segment_unused (segment_manager_t *sm, u32 seg_index, u32 seg_ctx_inde
   custom_segment_t *ct_seg;
   app_worker_t *app_wrk;
 
-  /*
-   * Grab exclusive lock and update flags unless some other thread
-   * added more sessions
-   */
   clib_rwlock_writer_lock (&smm->custom_segs_lock);
 
   seg_ctx = pool_elt_at_index (smm->custom_seg_ctxs, seg_ctx_index);
   ct_seg = pool_elt_at_index (seg_ctx->segments, ct_seg_index);
 
-  if (client_unused && !ct_seg->client_n_sessions)
-    ct_seg->flags |= CUSTOM_SEGMENT_F_CLIENT_DETACHED;
-  if (server_unused && !ct_seg->server_n_sessions)
-    ct_seg->flags |= CUSTOM_SEGMENT_F_SERVER_DETACHED;
+  if (client_unused)
+    {
+      ASSERT (!ct_seg->client_n_sessions && !(ct_seg->flags & CUSTOM_SEGMENT_F_CLIENT_DETACHED));
+      ct_seg->flags |= CUSTOM_SEGMENT_F_CLIENT_DETACHED;
+    }
+  if (server_unused)
+    {
+      ASSERT (!ct_seg->server_n_sessions && !(ct_seg->flags & CUSTOM_SEGMENT_F_SERVER_DETACHED));
+      ct_seg->flags |= CUSTOM_SEGMENT_F_SERVER_DETACHED;
+    }
 
   if (!(ct_seg->flags & CUSTOM_SEGMENT_F_CLIENT_DETACHED) ||
       !(ct_seg->flags & CUSTOM_SEGMENT_F_SERVER_DETACHED))
@@ -1471,6 +1475,42 @@ segment_manager_dealloc_fifos_ct (svm_fifo_t *rx_fifo, svm_fifo_t *tx_fifo, u32 
   sm_custom_segment_unused (sm, seg_index, seg_ctx_index, ct_seg_index, is_client, !is_client);
 }
 
+/* Count up a cut-through segment side's sessions unless it has none left */
+static inline int
+sm_custom_segment_cnt_try_get (u32 *cnt)
+{
+  u32 old = clib_atomic_load_relax_n (cnt);
+
+  do
+    {
+      if (!old)
+	return 0;
+    }
+  while (!__atomic_compare_exchange_n (cnt, &old, old + 1, 1 /* weak */, __ATOMIC_RELAXED,
+				       __ATOMIC_RELAXED));
+
+  return 1;
+}
+
+/*
+ * Count a new session on both sides of a cut-through segment, unless a side has none left. A side
+ * whose count dropped to 0 is about to be flagged detached, and counting it up again would let a
+ * second thread see it drop to 0 and free the segment again. If undoing the server count drops it
+ * to 0, the caller must report the server side unused.
+ */
+static int
+sm_custom_segment_try_get (custom_segment_t *ct_seg, u8 *server_unused)
+{
+  if (!sm_custom_segment_cnt_try_get (&ct_seg->server_n_sessions))
+    return 0;
+
+  if (sm_custom_segment_cnt_try_get (&ct_seg->client_n_sessions))
+    return 1;
+
+  *server_unused = !__atomic_sub_fetch (&ct_seg->server_n_sessions, 1, __ATOMIC_RELAXED);
+  return 0;
+}
+
 static inline custom_segment_t *
 sm_lookup_free_custom_segment (segment_manager_t *sm, u32 seg_ctx_index)
 {
@@ -1485,8 +1525,10 @@ sm_lookup_free_custom_segment (segment_manager_t *sm, u32 seg_ctx_index)
 
   pool_foreach (ct_seg, seg_ctx->segments)
     {
-      /* Client or server has detached so segment cannot be used */
-      if (ct_seg->flags & (CUSTOM_SEGMENT_F_CLIENT_DETACHED | CUSTOM_SEGMENT_F_SERVER_DETACHED))
+      /* Client or server has detached, or will once its count at 0 is seen, so segment cannot be
+       * used */
+      if ((ct_seg->flags & (CUSTOM_SEGMENT_F_CLIENT_DETACHED | CUSTOM_SEGMENT_F_SERVER_DETACHED)) ||
+	  !ct_seg->client_n_sessions || !ct_seg->server_n_sessions)
 	continue;
       fs = segment_manager_get_segment (sm, ct_seg->segment_index);
       free_bytes = fifo_segment_available_bytes (fs);
@@ -1639,8 +1681,9 @@ segment_manager_alloc_session_fifos_ct (session_t *s, segment_manager_t *sm,
   uword *spp;
   int rv;
   app_worker_t *server_wrk = app_worker_get (s->app_wrk_index);
+  u32 unused_seg[3]; /* segment, context and ct segment indices */
   ct_connection_t *sct, *cct;
-  u8 is_new = 0;
+  u8 is_new = 0, server_unused = 0;
 
   sct = ct_connection_get (s->connection_index, thread_index);
   ASSERT (sct != 0);
@@ -1678,19 +1721,26 @@ segment_manager_alloc_session_fifos_ct (session_t *s, segment_manager_t *sm,
   if (spp)
     {
       ct_seg = sm_lookup_free_custom_segment (sm, *spp);
-      if (ct_seg)
+      if (ct_seg && sm_custom_segment_try_get (ct_seg, &server_unused))
 	{
 	  sct->seg_ctx_index = ct_seg->seg_ctx_index;
 	  sct->ct_seg_index = ct_seg->custom_seg_index;
 	  fs_index = ct_seg->segment_index;
-	  ct_seg->flags &= ~(CUSTOM_SEGMENT_F_SERVER_DETACHED |
-			     CUSTOM_SEGMENT_F_CLIENT_DETACHED);
-	  __atomic_add_fetch (&ct_seg->server_n_sessions, 1, __ATOMIC_RELAXED);
-	  __atomic_add_fetch (&ct_seg->client_n_sessions, 1, __ATOMIC_RELAXED);
+	}
+      else if (server_unused)
+	{
+	  unused_seg[0] = ct_seg->segment_index;
+	  unused_seg[1] = ct_seg->seg_ctx_index;
+	  unused_seg[2] = ct_seg->custom_seg_index;
 	}
     }
 
   clib_rwlock_reader_unlock (&smm->custom_segs_lock);
+
+  /* Sessions that closed meanwhile left the server side unused */
+  if (server_unused)
+    sm_custom_segment_unused (sm, unused_seg[0], unused_seg[1], unused_seg[2], 0 /* client */,
+			      1 /* server */);
 
   /*
    * If not, grab exclusive lock and allocate segment
@@ -1698,7 +1748,7 @@ segment_manager_alloc_session_fifos_ct (session_t *s, segment_manager_t *sm,
   if (fs_index == ~0)
     {
       /* Don't add a segment for fifos that can't fit in it */
-      if (props->rx_fifo_size + props->tx_fifo_size > sm_custom_segment_size (props))
+      if ((u64) props->rx_fifo_size + props->tx_fifo_size > sm_custom_segment_size (props))
 	return SESSION_E_SEG_NO_SPACE;
 
       clib_rwlock_writer_lock (&smm->custom_segs_lock);
