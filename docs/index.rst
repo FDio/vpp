@@ -81,6 +81,12 @@ For more details click on the links below or press next.
    drivers/index
 
 .. toctree::
+   :caption: Crypto
+   :maxdepth: 2
+
+   crypto/crypto_user
+
+.. toctree::
    :caption: Plugins
    :maxdepth: 2
 
