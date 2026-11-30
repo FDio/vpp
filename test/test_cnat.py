@@ -25,7 +25,7 @@ from scapy.layers.inet import IP, UDP, TCP, ICMP
 from scapy.layers.inet import IPerror, TCPerror, UDPerror, ICMPerror
 from scapy.layers.inet6 import IPv6, IPerror6, ICMPv6DestUnreach
 from scapy.layers.inet6 import ICMPv6EchoRequest, ICMPv6EchoReply
-from scapy.layers.inet6 import ICMPv6TimeExceeded
+from scapy.layers.inet6 import ICMPv6TimeExceeded, ICMPv6PacketTooBig
 
 from ipaddress import ip_network
 
@@ -918,7 +918,7 @@ class TestCNatTranslation(CnatCommonTestCase):
             ).add_vpp_config(flags)
         )
 
-    def _make_translations_v6(self):
+    def _make_translations_v6(self, flags=0):
         self.translations = []
         self.mbtranslations = []
         self.translations.append(
@@ -933,7 +933,7 @@ class TestCNatTranslation(CnatCommonTestCase):
                     )
                 ],
                 0x9F,
-            ).add_vpp_config()
+            ).add_vpp_config(flags)
         )
         self.translations.append(
             Translation(
@@ -947,7 +947,7 @@ class TestCNatTranslation(CnatCommonTestCase):
                     )
                 ],
                 0x9F,
-            ).add_vpp_config()
+            ).add_vpp_config(flags)
         )
         self.translations.append(
             Translation(
@@ -961,7 +961,7 @@ class TestCNatTranslation(CnatCommonTestCase):
                     )
                 ],
                 0x9F,
-            ).add_vpp_config()
+            ).add_vpp_config(flags)
         )
 
     def test_icmp4(self):
@@ -1080,6 +1080,102 @@ class TestCNatTranslation(CnatCommonTestCase):
         # """ CNat Translation flow hash config """
         self._make_multi_backend_translations()
         self.cnat_fhc_translation()
+
+    def _verify_unmatched_icmp_error_no_session(self, flags, use_features):
+        self.translations = []
+        self._make_translations_v4(flags)
+        if use_features:
+            self.cnat_enable_features()
+        try:
+            expected_sessions = 0
+            for idx, l4proto, sport in (
+                (0, TCP, 42424),
+                (2, UDP, 42425),
+            ):
+                tr4 = self.translations[idx]
+                inner_l4 = (
+                    TCP(sport=tr4.vip.port, dport=sport, seq=100)
+                    if l4proto is TCP
+                    else UDP(sport=tr4.vip.port, dport=sport)
+                )
+                unmatched_ptb4 = (
+                    Ether(dst=self.pg0.local_mac, src=self.pg0.remote_mac)
+                    / IP(src=self.pg0.remote_hosts[0].ip4, dst=tr4.vip.ip)
+                    / ICMP(type=3, code=4, nexthopmtu=1350)
+                    / IP(src=tr4.vip.ip, dst=self.pg0.remote_hosts[0].ip4)
+                    / inner_l4
+                )
+                self.send_and_assert_no_replies(self.pg0, [unmatched_ptb4])
+                self.assertEqual(len(self.vapi.cnat_session_dump()), expected_sessions)
+
+                ctx4 = CnatTestContext(self, l4proto, is_v6=False)
+                ctx4.cnat_send(self.pg0, 0, sport, self.pg1, tr4.vip.ip, tr4.vip.port)
+                ctx4.cnat_expect(
+                    self.pg0, 0, sport, self.pg1, idx, tr4.paths[0][DST].port
+                )
+                ctx4.cnat_send_return().cnat_expect_return()
+                expected_sessions += 2
+                self.assertEqual(len(self.vapi.cnat_session_dump()), expected_sessions)
+
+            for translation in self.translations:
+                translation.remove_vpp_config()
+            self.translations = []
+            self.vapi.cnat_session_purge()
+            self.assertEqual(len(self.vapi.cnat_session_dump()), 0)
+
+            self._make_translations_v6(flags)
+            expected_sessions = 0
+            for idx, l4proto, sport in (
+                (0, TCP, 42424),
+                (2, UDP, 42425),
+            ):
+                tr6 = self.translations[idx]
+                inner_l4 = (
+                    TCP(sport=tr6.vip.port, dport=sport, seq=100)
+                    if l4proto is TCP
+                    else UDP(sport=tr6.vip.port, dport=sport)
+                )
+                for icmp6_err in (
+                    ICMPv6PacketTooBig(mtu=1350),
+                    ICMPv6DestUnreach(code=1),
+                ):
+                    unmatched_v6 = (
+                        Ether(dst=self.pg0.local_mac, src=self.pg0.remote_mac)
+                        / IPv6(src=self.pg0.remote_hosts[0].ip6, dst=tr6.vip.ip)
+                        / icmp6_err
+                        / IPv6(src=tr6.vip.ip, dst=self.pg0.remote_hosts[0].ip6)
+                        / inner_l4
+                    )
+                    self.send_and_assert_no_replies(self.pg0, [unmatched_v6])
+                    self.assertEqual(
+                        len(self.vapi.cnat_session_dump()), expected_sessions
+                    )
+
+                ctx6 = CnatTestContext(self, l4proto, is_v6=True)
+                ctx6.cnat_send(self.pg0, 0, sport, self.pg1, tr6.vip.ip, tr6.vip.port)
+                ctx6.cnat_expect(
+                    self.pg0, 0, sport, self.pg1, idx, tr6.paths[0][DST].port
+                )
+                ctx6.cnat_send_return().cnat_expect_return()
+                expected_sessions += 2
+                self.assertEqual(len(self.vapi.cnat_session_dump()), expected_sessions)
+
+            for translation in self.translations:
+                translation.remove_vpp_config()
+            self.translations = []
+            self.vapi.cnat_session_purge()
+            self.assertEqual(len(self.vapi.cnat_session_dump()), 0)
+        finally:
+            if use_features:
+                self.cnat_enable_features(0)
+            for translation in self.translations:
+                translation.remove_vpp_config()
+            self.translations = []
+
+    def test_unmatched_icmp_error_no_session(self):
+        """Unmatched ICMPv4/ICMPv6 errors must not allocate poisoned sessions"""
+        self._verify_unmatched_icmp_error_no_session(CNAT_TR_FLAG_NO_CLIENT, True)
+        self._verify_unmatched_icmp_error_no_session(0, False)
 
 
 @unittest.skipIf("cnat" in config.excluded_plugins, "Exclude CNAT plugin tests")

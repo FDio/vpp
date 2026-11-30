@@ -13,6 +13,37 @@
 
 #include <vnet/ip/ip4_inlines.h>
 #include <vnet/ip/ip6_inlines.h>
+#include <vnet/ip/icmp46_packet.h>
+
+static_always_inline u8
+icmp_type_is_error_message (u8 icmp_type)
+{
+  switch (icmp_type)
+    {
+    case ICMP4_destination_unreachable:
+    case ICMP4_time_exceeded:
+    case ICMP4_parameter_problem:
+    case ICMP4_source_quench:
+    case ICMP4_redirect:
+    case ICMP4_alternate_host_address:
+      return 1;
+    }
+  return 0;
+}
+
+static_always_inline u8
+icmp6_type_is_error_message (u8 icmp_type)
+{
+  switch (icmp_type)
+    {
+    case ICMP6_packet_too_big:
+    case ICMP6_destination_unreachable:
+    case ICMP6_time_exceeded:
+    case ICMP6_parameter_problem:
+      return 1;
+    }
+  return 0;
+}
 
 always_inline cnat_timestamp_t *
 cnat_timestamp_get_if_exists (u32 index)
@@ -178,6 +209,36 @@ cnat_timestamp_free (u32 index, bool is_v6)
     }
 }
 
+static_always_inline bool
+cnat_buffer_is_icmp_error (vlib_buffer_t *b, bool is_v6)
+{
+  if (is_v6)
+    {
+      if (PREDICT_FALSE (b->current_length < sizeof (ip6_header_t) + sizeof (icmp46_header_t)))
+	return false;
+      ip6_header_t *ip6 = vlib_buffer_get_current (b);
+      if (PREDICT_TRUE (ip6->protocol != IP_PROTOCOL_ICMP6))
+	return false;
+      icmp46_header_t *icmp = (icmp46_header_t *) (ip6 + 1);
+      return icmp6_type_is_error_message (icmp->type);
+    }
+  else
+    {
+      if (PREDICT_FALSE (b->current_length < sizeof (ip4_header_t)))
+	return false;
+      ip4_header_t *ip4 = vlib_buffer_get_current (b);
+      if (PREDICT_TRUE (ip4->protocol != IP_PROTOCOL_ICMP) ||
+	  PREDICT_FALSE (ip4_get_fragment_offset (ip4)))
+	return false;
+      u32 ihl = ip4_header_bytes (ip4);
+      if (PREDICT_FALSE (ihl < sizeof (ip4_header_t) ||
+			 b->current_length < ihl + sizeof (icmp46_header_t)))
+	return false;
+      icmp46_header_t *icmp = (icmp46_header_t *) ((u8 *) ip4 + ihl);
+      return icmp_type_is_error_message (icmp->type);
+    }
+}
+
 static_always_inline void
 cnat_lookup_create_or_return (vlib_buffer_t *b, int rv, cnat_bihash_kv_t *bkey,
 			      cnat_bihash_kv_t *bvalue, u32 now, u64 hash, bool is_v6,
@@ -197,7 +258,7 @@ cnat_lookup_create_or_return (vlib_buffer_t *b, int rv, cnat_bihash_kv_t *bkey,
   /* avoid garbage traffic */
   else if (ksession->key.cs_5tuple.iproto != 0)
     {
-      if (!alloc_if_not_found)
+      if (!alloc_if_not_found || cnat_buffer_is_icmp_error (b, is_v6))
 	goto err;
       index_t session_index = cnat_timestamp_new (now, ksession->key.fib_index, is_v6);
       ASSERT ((session_index < CNAT_MAX_SESSIONS || INDEX_INVALID == session_index));
