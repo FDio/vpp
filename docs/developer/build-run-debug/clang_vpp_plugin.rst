@@ -1,0 +1,1 @@
+../../../src/clang-vpp-plugin/clang_vpp_plugin.rst

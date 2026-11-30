@@ -138,8 +138,8 @@ uword ip4_mtrie_8_memory_usage (ip4_mtrie_8_t *m);
 /**
  * @brief Format/display the contents of the mtrie
  */
-format_function_t format_ip4_mtrie_16;
-format_function_t format_ip4_mtrie_8;
+format_function_t format_ip4_mtrie_16 __clib_va_args ("ip4_mtrie_16_t *, int");
+format_function_t format_ip4_mtrie_8 __clib_va_args ("ip4_mtrie_8_t *, int");
 
 /**
  * @brief A global pool of 8bit stride plys

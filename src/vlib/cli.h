@@ -184,7 +184,7 @@ static __clib_unused vlib_cli_command_t __clib_unused_##x
 
 #define VLIB_CLI_PARSE_RULE(x) vlib_cli_parse_rule_t x
 /* Output to current CLI connection. */
-void vlib_cli_output (struct vlib_main_t *vm, char *fmt, ...);
+__clib_borrows __clib_format_fn (2) void vlib_cli_output (struct vlib_main_t *vm, char *fmt, ...);
 
 /* Process CLI input. */
 int vlib_cli_input (struct vlib_main_t *vm, unformat_input_t *input,

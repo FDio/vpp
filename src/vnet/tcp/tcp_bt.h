@@ -145,7 +145,7 @@ __clib_export void tcp_bt_check_app_limited (tcp_connection_t *tc, u32 available
  */
 __clib_export int tcp_bt_is_sane (tcp_byte_tracker_t *bt);
 
-__clib_export format_function_t format_tcp_bt;
-format_function_t format_tcp_bt_stats;
+__clib_export format_function_t format_tcp_bt __clib_va_args ("tcp_connection_t *");
+format_function_t format_tcp_bt_stats __clib_va_args ("tcp_connection_t *");
 
 #endif /* SRC_VNET_TCP_TCP_BT_H_ */

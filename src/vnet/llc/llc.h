@@ -124,16 +124,16 @@ extern llc_main_t llc_main;
 void __clib_export llc_register_input_protocol (vlib_main_t *vm, llc_protocol_t protocol,
 						u32 node_index);
 
-format_function_t format_llc_protocol;
-format_function_t format_llc_header;
-format_function_t format_llc_header_with_length;
+format_function_t format_llc_protocol __clib_va_args ("u32");
+format_function_t format_llc_header __clib_va_args ("llc_header_t *");
+format_function_t format_llc_header_with_length __clib_va_args ("llc_header_t *, u32");
 
 /* Parse llc protocol as 0xXXXX or protocol name. */
-unformat_function_t unformat_llc_protocol;
+unformat_function_t unformat_llc_protocol __clib_va_args ("u8 *");
 
 /* Parse llc header. */
-unformat_function_t unformat_llc_header;
-unformat_function_t unformat_pg_llc_header;
+unformat_function_t unformat_llc_header __clib_va_args ("u8 **");
+unformat_function_t unformat_pg_llc_header __clib_va_args ("pg_stream_t *");
 
 extern vlib_node_registration_t llc_input_node;
 

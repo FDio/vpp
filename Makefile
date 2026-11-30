@@ -99,6 +99,7 @@ DEB_DEPENDS  = curl build-essential ccache
 DEB_DEPENDS += debhelper git dh-python
 DEB_DEPENDS += git-review exuberant-ctags cscope
 DEB_DEPENDS += clang gcovr lcov chrpath
+DEB_DEPENDS += libclang-dev llvm-dev # for the clang plugin
 DEB_DEPENDS += python3-all python3-setuptools check
 DEB_DEPENDS += python3-ply libunwind-dev
 DEB_DEPENDS += cmake ninja-build python3-jsonschema python3-yaml

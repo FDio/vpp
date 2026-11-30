@@ -78,7 +78,7 @@ typedef struct
   u16 align;
 } vec_attr_t;
 
-void *_vec_alloc_internal (uword n_elts, const vec_attr_t *const attr);
+__clib_returns_owned void *_vec_alloc_internal (uword n_elts, const vec_attr_t *const attr);
 void *_vec_realloc_internal (void *v, uword n_elts,
 			     const vec_attr_t *const attr);
 void *_vec_resize_internal (void *v, uword n_elts,
@@ -125,9 +125,8 @@ vec_get_align (void *v)
   return 1ULL << _vec_find (v)->log2_align;
 }
 
-static_always_inline void
-_vec_prealloc (void **vp, uword n_elts, uword hdr_sz, uword align, void *heap,
-	       uword elt_sz)
+__clib_vec_grows static_always_inline void
+_vec_prealloc (void **vp, uword n_elts, uword hdr_sz, uword align, void *heap, uword elt_sz)
 {
   const vec_attr_t va = {
     .elt_sz = elt_sz, .hdr_sz = hdr_sz, .align = align, .heap = heap
@@ -212,7 +211,7 @@ _vec_resize_will_expand (void *v, uword n_elts, uword elt_sz)
     @return V (value-result macro parameter)
 */
 
-static_always_inline void
+__clib_vec_grows static_always_inline void
 _vec_resize (void **vp, uword n_add, uword hdr_sz, uword align, uword elt_sz)
 {
   void *v = *vp;
@@ -346,7 +345,7 @@ _vec_resize (void **vp, uword n_add, uword hdr_sz, uword align, uword elt_sz)
     @return V (value-result parameter, V=0)
 */
 
-static_always_inline void
+__clib_vec_frees static_always_inline void
 _vec_free (void **vp)
 {
   if (vp[0] == 0)
@@ -388,7 +387,7 @@ void vec_free_not_inline (void *v);
     @return Vdup copy of vector
 */
 
-static_always_inline void *
+__clib_returns_owned __clib_vec_uses static_always_inline void *
 _vec_dup (void *v, uword hdr_size, uword align, uword elt_sz)
 {
   uword len = vec_len (v);
@@ -464,9 +463,8 @@ _vec_zero_elts (void *v, uword first, uword count, uword elt_sz)
 }
 #define vec_zero_elts(V, F, C) _vec_zero_elts (V, F, C, _vec_elt_sz (V))
 
-static_always_inline void
-_vec_validate (void **vp, uword index, uword header_size, uword align,
-	       void *heap, uword elt_sz)
+__clib_vec_grows static_always_inline void
+_vec_validate (void **vp, uword index, uword header_size, uword align, void *heap, uword elt_sz)
 {
   void *v = *vp;
   uword vl, n_elts = index + 1;
@@ -593,7 +591,7 @@ _vec_validate (void **vp, uword index, uword header_size, uword align,
     @return V (value-result macro parameter)
 */
 
-static_always_inline void *
+__clib_vec_grows static_always_inline void *
 _vec_add1 (void **vp, uword hdr_sz, uword align, uword elt_sz)
 {
   void *v = vp[0];
@@ -655,9 +653,8 @@ _vec_add1 (void **vp, uword hdr_sz, uword align, uword elt_sz)
     @return V and P (value-result macro parameters)
 */
 
-static_always_inline void
-_vec_add2 (void **vp, void **pp, uword n_add, uword hdr_sz, uword align,
-	   uword elt_sz)
+__clib_vec_grows static_always_inline void
+_vec_add2 (void **vp, void **pp, uword n_add, uword hdr_sz, uword align, uword elt_sz)
 {
   void *v = *vp;
   uword len;
@@ -722,9 +719,8 @@ _vec_add2 (void **vp, void **pp, uword n_add, uword hdr_sz, uword align,
     @param A alignment (may be zero)
     @return V (value-result macro parameter)
 */
-static_always_inline void
-_vec_add (void **vp, void *e, word n_add, uword hdr_sz, uword align,
-	  uword elt_sz)
+__clib_vec_grows static_always_inline void
+_vec_add (void **vp, void *e, word n_add, uword hdr_sz, uword align, uword elt_sz)
 {
   void *v = *vp;
   uword len;
@@ -825,9 +821,9 @@ _vec_add (void **vp, void *e, word n_add, uword hdr_sz, uword align,
     @return V (value-result macro parameter)
 */
 
-static_always_inline void
-_vec_insert (void **vp, uword n_insert, uword ins_pt, u8 init, uword hdr_sz,
-	     uword align, uword elt_sz)
+__clib_vec_grows __clib_vec_moves static_always_inline void
+_vec_insert (void **vp, uword n_insert, uword ins_pt, u8 init, uword hdr_sz, uword align,
+	     uword elt_sz)
 {
   void *v = vp[0];
   uword len = vec_len (v);
@@ -918,9 +914,9 @@ _vec_insert (void **vp, uword n_insert, uword ins_pt, u8 init, uword hdr_sz,
     @return V (value-result macro parameter)
 */
 
-static_always_inline void
-_vec_insert_elts (void **vp, void *e, uword n_insert, uword ins_pt,
-		  uword hdr_sz, uword align, uword elt_sz)
+__clib_vec_grows __clib_vec_moves static_always_inline void
+_vec_insert_elts (void **vp, void *e, uword n_insert, uword ins_pt, uword hdr_sz, uword align,
+		  uword elt_sz)
 {
   void *v = vp[0];
   uword len = vec_len (v);
@@ -971,7 +967,7 @@ _vec_insert_elts (void **vp, void *e, uword n_insert, uword ins_pt,
     @return V (value-result macro parameter)
 */
 
-static_always_inline void
+__clib_vec_shrinks __clib_vec_moves static_always_inline void
 _vec_delete (void *v, uword n_del, uword first, uword elt_sz)
 {
   word n_bytes_del, n_bytes_to_move, len = vec_len (v);
@@ -1001,7 +997,7 @@ _vec_delete (void *v, uword n_del, uword first, uword elt_sz)
     @param I index to delete
 */
 
-static_always_inline void
+__clib_vec_shrinks __clib_vec_moves static_always_inline void
 _vec_del1 (void *v, uword index, uword elt_sz)
 {
   uword len = _vec_len (v) - 1;
@@ -1014,9 +1010,8 @@ _vec_del1 (void *v, uword index, uword elt_sz)
 
 #define vec_del1(v, i) _vec_del1 ((void *) (v), i, _vec_elt_sz (v))
 
-static_always_inline void
-_vec_append (void **v1p, void *v2, uword v1_elt_sz, uword v2_elt_sz,
-	     uword align)
+__clib_vec_grows __clib_vec_pair static_always_inline void
+_vec_append (void **v1p, void *v2, uword v1_elt_sz, uword v2_elt_sz, uword align)
 {
   void *v1 = v1p[0];
   uword len1 = vec_len (v1);
@@ -1048,9 +1043,8 @@ _vec_append (void **v1p, void *v2, uword v1_elt_sz, uword v2_elt_sz,
 
 #define vec_append(v1, v2) vec_append_aligned (v1, v2, 0)
 
-static_always_inline void
-_vec_prepend (void *restrict *v1p, void *restrict v2, uword v1_elt_sz,
-	      uword v2_elt_sz, uword align)
+__clib_vec_grows __clib_vec_pair static_always_inline void
+_vec_prepend (void *restrict *v1p, void *restrict v2, uword v1_elt_sz, uword v2_elt_sz, uword align)
 {
   void *restrict v1 = v1p[0];
   uword len1 = vec_len (v1);
@@ -1088,7 +1082,7 @@ _vec_prepend (void *restrict *v1p, void *restrict v2, uword v1_elt_sz,
 /** \brief Zero all vector elements. Null-pointer tolerant.
     @param var Vector to zero
 */
-static_always_inline void
+__clib_vec_uses static_always_inline void
 _vec_zero (void *v, uword elt_sz)
 {
   uword len = vec_len (v);
@@ -1121,7 +1115,7 @@ do {						\
     @param v2 Pointer to a vector
     @return 1 if equal, 0 if unequal
 */
-static_always_inline int
+__clib_vec_uses __clib_vec_pair static_always_inline int
 _vec_is_equal (void *v1, void *v2, uword v1_elt_sz, uword v2_elt_sz)
 {
   uword vec_len_v1 = vec_len (v1);

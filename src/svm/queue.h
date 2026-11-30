@@ -10,6 +10,7 @@
 #define included_svm_queue_h
 
 #include <pthread.h>
+#include <vppinfra/clib.h>
 
 typedef struct _svm_queue
 {
@@ -56,8 +57,7 @@ typedef enum
  * You probably want to be on an svm data heap before calling this
  * function.
  */
-svm_queue_t *svm_queue_alloc_and_init (int nels, int elsize,
-				       int consumer_pid);
+__clib_returns_owned svm_queue_t *svm_queue_alloc_and_init (int nels, int elsize, int consumer_pid);
 svm_queue_t *svm_queue_init (void *base, int nels, int elsize);
 void svm_queue_free (svm_queue_t * q);
 int svm_queue_add (svm_queue_t * q, u8 * elem, int nowait);

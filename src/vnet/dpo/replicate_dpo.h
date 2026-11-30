@@ -123,7 +123,8 @@ extern void replicate_multipath_update(
 
 __clib_export extern void replicate_set_bucket (index_t repi, u32 bucket, const dpo_id_t *next);
 
-extern u8* format_replicate(u8 * s, va_list * args);
+extern u8 *format_replicate (u8 *s, va_list *args)
+  __clib_va_args ("index_t, replicate_format_flags_t");
 
 extern const dpo_id_t *replicate_get_bucket(index_t repi,
                                             u32 bucket);

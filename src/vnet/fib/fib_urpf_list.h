@@ -74,7 +74,7 @@ extern void fib_urpf_list_combine(index_t urpf1, index_t urpf2);
 
 extern void fib_urpf_list_bake(index_t urpf);
 
-__clib_export extern u8 *format_fib_urpf_list(u8 *s, va_list *ap);
+__clib_export extern u8 *format_fib_urpf_list(u8 *s, va_list *ap) __clib_va_args ("index_t");
 
 extern void fib_urpf_list_show_mem(void);
 

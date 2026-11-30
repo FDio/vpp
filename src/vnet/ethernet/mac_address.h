@@ -145,7 +145,9 @@ mac_address_n_bits_set (const mac_address_t * a)
 }
 
 extern void mac_address_increment (mac_address_t * mac);
-__clib_export extern uword unformat_mac_address_t (unformat_input_t *input, va_list *args);
-__clib_export extern u8 *format_mac_address_t (u8 *s, va_list *args);
+__clib_export extern uword unformat_mac_address_t (unformat_input_t *input, va_list *args)
+  __clib_va_args ("mac_address_t *");
+__clib_export extern u8 *format_mac_address_t (u8 *s, va_list *args)
+  __clib_va_args ("mac_address_t *");
 
 #endif

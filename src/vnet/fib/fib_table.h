@@ -52,7 +52,7 @@ typedef enum fib_table_flags_t_ {
     FIB_TABLE_FLAG_RESYNC  = (1 << FIB_TABLE_ATTRIBUTE_RESYNC),
 } __attribute__ ((packed)) fib_table_flags_t;
 
-extern u8* format_fib_table_flags(u8 *s, va_list *args);
+extern u8* format_fib_table_flags(u8 *s, va_list *args) __clib_va_args ("int");
 
 /**
  * @brief 
@@ -125,7 +125,7 @@ extern char *fib_table_default_names[FIB_PROTOCOL_MAX];
  * @brief
  *  Format the description/name of the table
  */
-extern u8* format_fib_table_name(u8* s, va_list *ap);
+extern u8* format_fib_table_name(u8* s, va_list *ap) __clib_va_args ("fib_node_index_t, int");
 
 /**
  * @brief
@@ -799,7 +799,7 @@ extern u32 fib_table_find_or_create_and_lock_w_name(fib_protocol_t proto,
 __clib_export extern u32 fib_table_create_and_lock(fib_protocol_t proto,
                                      fib_source_t source,
                                      const char *const fmt,
-                                     ...);
+                                     ...) __clib_format_fn (3);
 
 /**
  * @brief
@@ -965,7 +965,7 @@ extern void fib_table_sub_tree_walk(u32 fib_index,
 /**
  * @brief format (display) the memory used by the FIB tables
  */
-extern u8 *format_fib_table_memory(u8 *s, va_list *args);
+extern u8 *format_fib_table_memory(u8 *s, va_list *args) __clib_va_args ("");
 
 /**
  * Debug function

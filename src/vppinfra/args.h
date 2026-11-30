@@ -102,9 +102,9 @@ typedef clib_args_t *clib_args_handle_t;
   }
 
 int clib_args_find_arg_by_name (clib_args_handle_t h, char *fmt, va_list *va);
-u32 clib_args_get_uint32_val_by_name (clib_args_handle_t h, char *fmt, ...);
-int clib_args_get_bool_val_by_name (clib_args_handle_t h, char *fmt, ...);
-int clib_args_get_enum_val_by_name (clib_args_handle_t h, char *fmt, ...);
+u32 clib_args_get_uint32_val_by_name (clib_args_handle_t h, char *fmt, ...) __clib_format_fn (2);
+int clib_args_get_bool_val_by_name (clib_args_handle_t h, char *fmt, ...) __clib_format_fn (2);
+int clib_args_get_enum_val_by_name (clib_args_handle_t h, char *fmt, ...) __clib_format_fn (2);
 clib_error_t *clib_args_parse (clib_args_handle_t h, u8 *str);
 format_function_t format_clib_arg_type;
 format_function_t format_clib_arg_value;

@@ -68,7 +68,7 @@ const ip46_address_t *adj_glean_get_src(fib_protocol_t proto,
 /**
  * @brief Format/display a glean adjacency.
  */
-extern u8* format_adj_glean(u8* s, va_list *ap);
+extern u8* format_adj_glean(u8* s, va_list *ap) __clib_va_args ("index_t, u32");
 
 /**
  * Walk all the gleans on an interface

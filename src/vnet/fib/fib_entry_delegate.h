@@ -178,7 +178,7 @@ extern fib_forward_chain_type_t fib_entry_delegate_type_to_chain_type(
 extern fib_entry_delegate_type_t fib_entry_chain_type_to_delegate_type(
      fib_forward_chain_type_t type);
 
-extern u8 *format_fib_entry_delegate(u8 * s, va_list * args);
+extern u8 *format_fib_entry_delegate(u8 * s, va_list * args) __clib_va_args ("index_t");
 
 extern fib_node_index_t fib_entry_delegate_get_index (const fib_entry_delegate_t *fed);
 extern fib_entry_delegate_t * fib_entry_delegate_get (fib_node_index_t fedi);

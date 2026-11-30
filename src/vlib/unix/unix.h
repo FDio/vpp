@@ -161,7 +161,7 @@ clib_error_t *foreach_directory_file (char *dir_name,
 							   u8 * file_name),
 				      void *arg, int scan_dirs);
 
-clib_error_t *vlib_unix_recursive_mkdir (char *path);
+__clib_borrows clib_error_t *vlib_unix_recursive_mkdir (char *path);
 
 clib_error_t *vlib_unix_validate_runtime_file (unix_main_t * um,
 					       const char *path,

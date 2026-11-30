@@ -205,7 +205,7 @@ typedef enum adj_flags_t_
 /**
  * @brief Format adjacency flags
  */
-extern u8* format_adj_flags(u8 * s, va_list * args);
+extern u8* format_adj_flags(u8 * s, va_list * args) __clib_va_args ("int");
 
 /**
  * @brief IP unicast adjacency.

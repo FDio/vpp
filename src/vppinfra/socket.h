@@ -179,6 +179,6 @@ clib_socket_close (clib_socket_t * sock)
   return err;
 }
 
-void clib_socket_tx_add_formatted (clib_socket_t * s, char *fmt, ...);
+void clib_socket_tx_add_formatted (clib_socket_t *s, char *fmt, ...) __clib_format_fn (2);
 
 #endif /* _clib_included_socket_h */

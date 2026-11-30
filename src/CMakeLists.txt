@@ -414,7 +414,7 @@ if(VPP_HOST_TOOLS_ONLY)
 elseif(${CMAKE_SYSTEM_NAME} MATCHES "Linux|FreeBSD")
   find_package(OpenSSL)
   set(SUBDIRS
-    vppinfra svm vlib vlibapi vnet vpp vat vat2 vcl vpp-api
+    clang-vpp-plugin vppinfra svm vlib vlibapi vnet vpp vat vat2 vcl vpp-api
     plugins drivers crypto_engines tools/vppapigen tools/g2 tools/perftool cmake
     pkg
     tools/appimage
@@ -586,6 +586,12 @@ pr("Drivers" ${VPP_DRIVERS_LIST})
 pr("Crypto engines" ${VPP_CRYPTO_ENGINES_LIST})
 pr("Tools" ${VPP_TOOLS_LIST})
 pr("Tests" ${VPP_TESTS_LIST})
+get_property(_vpp_clang_plugin GLOBAL PROPERTY VPP_CLANG_PLUGIN_ENABLED)
+if(_vpp_clang_plugin)
+  pr("Clang VPP Plugin" "enabled")
+else()
+  pr("Clang VPP Plugin" "disabled")
+endif()
 
 # Fail if any requested tools were not found/registered.
 get_property(_vpp_tools_filter GLOBAL PROPERTY VPP_TOOLS_FILTER)

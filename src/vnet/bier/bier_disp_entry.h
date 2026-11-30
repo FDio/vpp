@@ -61,7 +61,8 @@ extern int bier_disp_entry_path_remove(index_t bdei,
 extern void bier_disp_entry_unlock(index_t bdi);
 extern void bier_disp_entry_lock(index_t bdi);
 
-extern u8* format_bier_disp_entry(u8* s, va_list *ap);
+extern u8 *format_bier_disp_entry (u8 *s, va_list *ap)
+  __clib_va_args ("index_t, u32, bier_show_flags_t");
 
 extern void bier_disp_entry_contribute_forwarding(index_t bdi,
                                                   dpo_id_t *dpo);

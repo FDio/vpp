@@ -52,7 +52,7 @@ STATIC_ASSERT_SIZEOF(pw_cw_dpo_t, 2 * sizeof(u64));
 extern void pw_cw_dpo_create(const dpo_id_t *paremt,
                              dpo_id_t *dpo);
 
-extern u8* format_pw_cw_dpo(u8 *s, va_list *args);
+extern u8 *format_pw_cw_dpo (u8 *s, va_list *args) __clib_va_args ("index_t, u32");
 
 /*
  * Encapsulation violation for fast data-path access

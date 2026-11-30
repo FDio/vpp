@@ -27,7 +27,7 @@ __clib_export extern u32 teib_entry_get_sw_if_index (const teib_entry_t *ne);
 __clib_export extern u32 teib_entry_get_fib_index (const teib_entry_t *ne);
 __clib_export extern const ip_address_t *teib_entry_get_peer (const teib_entry_t *ne);
 __clib_export extern const fib_prefix_t *teib_entry_get_nh (const teib_entry_t *ne);
-extern u8 *format_teib_entry (u8 * s, va_list * args);
+extern u8 *format_teib_entry (u8 *s, va_list *args) __clib_va_args ("index_t");
 
 /**
  * Create a new TEIB entry

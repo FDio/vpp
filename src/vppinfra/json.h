@@ -106,22 +106,24 @@ void clib_json_set_expand_empty (clib_json_text_t *j, int expand);
  * 17 digits if it is not. The default is 15, 0 prints the shortest number of
  * digits which gives the same value. */
 void clib_json_set_number_digits (clib_json_text_t *j, u32 digits);
-int clib_json_add_null (clib_json_text_t *j, char *nfmt, ...);
-int clib_json_add_true (clib_json_text_t *j, char *nfmt, ...);
-int clib_json_add_false (clib_json_text_t *j, char *nfmt, ...);
+int clib_json_add_null (clib_json_text_t *j, char *nfmt, ...) __clib_format_fn (2);
+int clib_json_add_true (clib_json_text_t *j, char *nfmt, ...) __clib_format_fn (2);
+int clib_json_add_false (clib_json_text_t *j, char *nfmt, ...) __clib_format_fn (2);
 int clib_json_add_string (clib_json_text_t *j, char *nfmt, char *sfmt, ...);
 int clib_json_add_number (clib_json_text_t *j, char *nfmt, f64 num, ...);
-int clib_json_add_array (clib_json_text_t *j, char *nfmt, ...);
-int clib_json_add_object (clib_json_text_t *j, char *nfmt, ...);
+int clib_json_add_array (clib_json_text_t *j, char *nfmt, ...) __clib_format_fn (2);
+int clib_json_add_object (clib_json_text_t *j, char *nfmt, ...) __clib_format_fn (2);
 int clib_json_parent (clib_json_text_t *j);
-int clib_json_append (clib_json_text_t *to, clib_json_text_t *from, char *nfmt, ...);
+int clib_json_append (clib_json_text_t *to, clib_json_text_t *from, char *nfmt, ...)
+  __clib_format_fn (3);
 
 int clib_json_get_top_value_index (clib_json_text_t *j);
 int clib_json_value_is_type (clib_json_text_t *j, int value_index, clib_json_value_type_t type);
 int clib_json_find_object_value_by_name (clib_json_text_t *j, int object_value_index, char *fmt,
-					 ...);
+					 ...) __clib_format_fn (3);
 int *clib_json_get_array_value_indices (clib_json_text_t *j, int array_value_index);
-uword clib_json_unformat_string (clib_json_text_t *j, int value_index, char *fmt, ...);
+uword clib_json_unformat_string (clib_json_text_t *j, int value_index, char *fmt, ...)
+  __clib_unformat_fn (3);
 
 /* format and unformat functions */
 format_function_t format_clib_json_text;

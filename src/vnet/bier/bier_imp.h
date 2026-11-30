@@ -66,7 +66,7 @@ __clib_export extern index_t bier_imp_add_or_lock (const bier_table_id_t *bt, bi
 __clib_export extern void bier_imp_unlock (index_t bii);
 extern void bier_imp_lock(index_t bii);
 
-extern u8* format_bier_imp(u8* s, va_list *ap);
+extern u8 *format_bier_imp (u8 *s, va_list *ap) __clib_va_args ("index_t, u32, bier_show_flags_t");
 
 extern void bier_imp_contribute_forwarding(index_t bii,
                                            dpo_proto_t proto,

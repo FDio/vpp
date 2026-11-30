@@ -1349,16 +1349,16 @@ vlib_node_get_nodes (vlib_main_t * vm, u32 max_threads, int include_stats,
 		     vlib_main_t *** stat_vmsp);
 
 /* Query node given name. */
-vlib_node_t *vlib_get_node_by_name (vlib_main_t * vm, u8 * name);
+__clib_borrows vlib_node_t *vlib_get_node_by_name (vlib_main_t *vm, u8 *name);
 
 /* Rename a node. */
-void vlib_node_rename (vlib_main_t * vm, u32 node_index, char *fmt, ...);
+void vlib_node_rename (vlib_main_t *vm, u32 node_index, char *fmt, ...) __clib_format_fn (3);
 
 /* Register new packet processing node.  Nodes can be registered
    dynamically via this call or statically via the VLIB_REGISTER_NODE
    macro. */
-u32 vlib_register_node (vlib_main_t *vm, vlib_node_registration_t *r,
-			char *fmt, ...);
+u32 vlib_register_node (vlib_main_t *vm, vlib_node_registration_t *r, char *fmt, ...)
+  __clib_format_fn (3);
 
 /* Register all node function variants */
 void vlib_register_all_node_march_variants (vlib_main_t *vm);

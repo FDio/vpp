@@ -35,7 +35,7 @@ typedef struct
 } pool_header_t;
 
 /** Get pool header from user pool pointer */
-always_inline pool_header_t *
+__clib_vec_uses always_inline pool_header_t *
 pool_header (void *v)
 {
   return vec_header (v);
@@ -137,7 +137,7 @@ _pool_free_elts (void *p, uword elt_sz)
    First search free list.  If nothing is free extend vector of objects.
 */
 
-static_always_inline void
+__clib_pool_grows static_always_inline void
 _pool_get (void **pp, void **ep, uword align, int zero, uword elt_sz)
 {
   uword len = 0;
@@ -243,7 +243,7 @@ _pool_put_will_expand (void *p, uword index, uword elt_sz)
   _pool_put_will_expand (P, (E) - (P), sizeof ((P)[0]))
 
 /** Use free bitmap to query whether given element is free. */
-static_always_inline int
+__clib_vec_uses static_always_inline int
 pool_is_free_index (void *p, uword index)
 {
   pool_header_t *ph = pool_header (p);
@@ -253,7 +253,7 @@ pool_is_free_index (void *p, uword index)
 #define pool_is_free(P, E) pool_is_free_index ((void *) (P), (E) - (P))
 
 /** Free an object E in pool P. */
-static_always_inline void
+__clib_pool_uses static_always_inline void
 _pool_put_index (void *p, uword index, uword elt_sz)
 {
   pool_header_t *ph = pool_header (p);
@@ -282,7 +282,7 @@ _pool_put_index (void *p, uword index, uword elt_sz)
 
 /** Allocate N more free elements to pool (general version). */
 
-static_always_inline void
+__clib_pool_grows static_always_inline void
 _pool_alloc (void **pp, uword n_elts, uword align, void *heap, uword elt_sz)
 {
   pool_header_t *ph = pool_header (pp[0]);
@@ -377,7 +377,7 @@ _pool_dup (void *p, uword align, uword elt_sz)
 #define pool_dup(P) pool_dup_aligned(P,0)
 
 /** Low-level free pool operator (do not call directly). */
-always_inline void
+__clib_pool_frees always_inline void
 _pool_free (void **v)
 {
   pool_header_t *p = pool_header (v[0]);
@@ -391,7 +391,7 @@ _pool_free (void **v)
 }
 #define pool_free(p) _pool_free ((void **) &(p))
 
-static_always_inline uword
+__clib_vec_uses static_always_inline uword
 _pool_get_first_index (void *pool)
 {
   pool_header_t *h = pool_header (pool);
@@ -399,7 +399,7 @@ _pool_get_first_index (void *pool)
 }
 #define pool_get_first_index(p) _pool_get_first_index ((void *) (p))
 
-static_always_inline uword
+__clib_vec_uses static_always_inline uword
 _pool_get_next_index (void *pool, uword last)
 {
   pool_header_t *h = pool_header (pool);

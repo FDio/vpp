@@ -94,6 +94,58 @@
 #endif
 
 #define __clib_unused __attribute__ ((unused))
+
+/* Annotations for the clang VPP plugin, see clang_vpp_plugin.rst. They only
+   exist while the plugin is loaded, and tell the checks what a function does
+   with the memory it is given or returns, also when its body isn't visible in
+   the translation unit. */
+#ifdef VPP_CLANG_PLUGIN_HASH
+/* the caller has to free what the function returns */
+#define __clib_returns_owned __attribute__ ((annotate ("clang-vpp:returns_owned")))
+/* the function neither frees nor keeps what is passed to it */
+#define __clib_borrows __attribute__ ((annotate ("clang-vpp:borrows")))
+/* the function takes a format string, as format () does, as argument number
+   n counted from 1: __clib_format_fn (2) for format (u8 *s, char *fmt, ...) */
+#define __clib_format_fn(n) __attribute__ ((annotate ("clang-vpp:format_fn", n)))
+/* the same for a string which unformat () reads, the arguments which follow
+   it are pointers */
+#define __clib_unformat_fn(n) __attribute__ ((annotate ("clang-vpp:unformat_fn", n)))
+/* the types which a format or unformat function reads with va_arg (), for
+   callers in other files, e.g. __clib_va_args ("u32, void *") */
+#define __clib_va_args(types) __attribute__ ((annotate ("clang-vpp:va_args", types)))
+/* what a vector, pool, hash or bitmap function does with its first argument,
+   which is a vector: uses it in place, neither freeing nor keeping it, may add
+   elements and move it, may remove elements, may give elements another index,
+   frees it, or returns it, possibly moved, and a new one if it is null */
+#define __clib_vec_uses	   __attribute__ ((annotate ("clang-vpp:vec_uses")))
+#define __clib_vec_grows   __attribute__ ((annotate ("clang-vpp:vec_grows")))
+#define __clib_vec_shrinks __attribute__ ((annotate ("clang-vpp:vec_shrinks")))
+#define __clib_vec_moves   __attribute__ ((annotate ("clang-vpp:vec_moves")))
+#define __clib_vec_frees   __attribute__ ((annotate ("clang-vpp:vec_frees")))
+#define __clib_vec_resized __attribute__ ((annotate ("clang-vpp:vec_resized")))
+/* the second argument is a vector too, with elements of the same size */
+#define __clib_vec_pair __attribute__ ((annotate ("clang-vpp:vec_pair")))
+/* the same for functions which are only used on pools */
+#define __clib_pool_uses  __attribute__ ((annotate ("clang-vpp:pool_uses")))
+#define __clib_pool_grows __attribute__ ((annotate ("clang-vpp:pool_grows")))
+#define __clib_pool_frees __attribute__ ((annotate ("clang-vpp:pool_frees")))
+#else
+#define __clib_returns_owned
+#define __clib_borrows
+#define __clib_format_fn(n)
+#define __clib_unformat_fn(n)
+#define __clib_va_args(types)
+#define __clib_vec_uses
+#define __clib_vec_grows
+#define __clib_vec_shrinks
+#define __clib_vec_moves
+#define __clib_vec_frees
+#define __clib_vec_resized
+#define __clib_vec_pair
+#define __clib_pool_uses
+#define __clib_pool_grows
+#define __clib_pool_frees
+#endif
 #define __clib_weak __attribute__ ((weak))
 #define __clib_packed __attribute__ ((packed))
 #define __clib_flatten	   __attribute__ ((flatten))

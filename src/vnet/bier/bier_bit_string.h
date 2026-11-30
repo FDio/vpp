@@ -34,8 +34,7 @@ extern void bier_bit_string_set_bit(bier_bit_string_t *mask,
 extern void bier_bit_string_clear_bit(bier_bit_string_t *mask,
                                       bier_bp_t bp);
 
-
-extern u8 *format_bier_bit_string(u8 * s, va_list * args);
+extern u8 *format_bier_bit_string (u8 *s, va_list *args) __clib_va_args ("bier_bit_string_t *");
 
 #define BIER_BBS_NUM_INT_BUCKETS(_bbs) \
     (BIER_BBS_LEN_TO_BUCKETS(_bbs->bbs_len) / sizeof(int))

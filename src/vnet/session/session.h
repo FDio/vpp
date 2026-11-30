@@ -570,10 +570,10 @@ __clib_export int session_transport_attribute (session_t *s, u8 is_get,
 					       transport_endpt_attr_t *attr);
 u64 session_segment_handle (session_t *s);
 
-__clib_export u8 *format_session (u8 *s, va_list *args);
-uword unformat_session (unformat_input_t * input, va_list * args);
-uword unformat_transport_connection (unformat_input_t * input,
-				     va_list * args);
+__clib_export u8 *format_session (u8 *s, va_list *args) __clib_va_args ("session_t *, int");
+uword unformat_session (unformat_input_t *input, va_list *args) __clib_va_args ("session_t **");
+uword unformat_transport_connection (unformat_input_t *input, va_list *args)
+  __clib_va_args ("transport_connection_t **, u32");
 
 /*
  * Interface to transport protos

@@ -65,12 +65,12 @@ extern vlib_node_registration_t mpls_midchain_node;
 
 /* Parse mpls protocol as 0xXXXX or protocol name.
    In either host or network byte order. */
-unformat_function_t unformat_mpls_label_net_byte_order;
+unformat_function_t unformat_mpls_label_net_byte_order __clib_va_args ("u32 *");
 __clib_export unformat_function_t unformat_mpls_unicast_label;
 
 /* Parse mpls header. */
-unformat_function_t unformat_mpls_header;
-unformat_function_t unformat_pg_mpls_header;
+unformat_function_t unformat_mpls_header __clib_va_args ("u8 **");
+unformat_function_t unformat_pg_mpls_header __clib_va_args ("pg_stream_t *");
 
 __clib_export u8 mpls_sw_interface_is_enabled (u32 sw_if_index);
 

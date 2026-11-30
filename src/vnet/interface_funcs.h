@@ -441,28 +441,33 @@ vnet_hw_interface_set_rss_queues (vnet_main_t *vnm, vnet_hw_interface_t *hi, cli
 __clib_export void vnet_hw_if_update_runtime_data (vnet_main_t *vnm, u32 hw_if_index);
 
 /* Formats sw/hw interface. */
-format_function_t format_vnet_hw_interface;
-__clib_export format_function_t format_vnet_hw_if_rx_mode;
-__clib_export format_function_t format_vnet_hw_interface_link_speed;
-__clib_export format_function_t format_vnet_hw_if_index_name;
-format_function_t format_vnet_sw_interface;
-__clib_export format_function_t format_vnet_sw_interface_name;
-format_function_t format_vnet_sw_interface_name_override;
-__clib_export format_function_t format_vnet_sw_if_index_name;
-format_function_t format_vnet_sw_interface_flags;
+format_function_t
+  format_vnet_hw_interface __clib_va_args ("vnet_main_t *, vnet_hw_interface_t *, int");
+__clib_export format_function_t format_vnet_hw_if_rx_mode __clib_va_args ("vnet_hw_if_rx_mode");
+__clib_export format_function_t format_vnet_hw_interface_link_speed __clib_va_args ("u32");
+__clib_export format_function_t format_vnet_hw_if_index_name __clib_va_args ("vnet_main_t *, u32");
+format_function_t format_vnet_sw_interface __clib_va_args ("vnet_main_t *, vnet_sw_interface_t *");
+__clib_export format_function_t format_vnet_sw_interface_name
+  __clib_va_args ("vnet_main_t *, vnet_sw_interface_t *");
+format_function_t format_vnet_sw_interface_name_override
+  __clib_va_args ("vnet_main_t *, vnet_sw_interface_t *, u8 *");
+__clib_export format_function_t format_vnet_sw_if_index_name __clib_va_args ("vnet_main_t *, u32");
+format_function_t format_vnet_sw_interface_flags __clib_va_args ("u32");
 
 /* Parses sw/hw interface name -> index. */
-__clib_export unformat_function_t unformat_vnet_sw_interface;
-__clib_export unformat_function_t unformat_vnet_hw_interface;
-unformat_function_t unformat_vnet_buffer_flags;
-unformat_function_t unformat_vnet_buffer_offload_flags;
+__clib_export
+  unformat_function_t unformat_vnet_sw_interface __clib_va_args ("vnet_main_t *, u32 *");
+__clib_export
+  unformat_function_t unformat_vnet_hw_interface __clib_va_args ("vnet_main_t *, u32 *");
+unformat_function_t unformat_vnet_buffer_flags __clib_va_args ("u32 *");
+unformat_function_t unformat_vnet_buffer_offload_flags __clib_va_args ("u32 *");
 
 /* Parses interface flags (up, down, enable, disable, etc.) */
-unformat_function_t unformat_vnet_hw_interface_flags;
-unformat_function_t unformat_vnet_sw_interface_flags;
+unformat_function_t unformat_vnet_hw_interface_flags __clib_va_args ("u32 *");
+unformat_function_t unformat_vnet_sw_interface_flags __clib_va_args ("u32 *");
 
 /* VLAN tag-rewrite */
-format_function_t format_vtr;
+format_function_t format_vtr __clib_va_args ("u32, u32, u32, u32");
 
 /* Node runtime for interface output function. */
 struct vnet_dev_tx_queue;
@@ -504,7 +509,8 @@ typedef enum
 } vnet_interface_output_error_t;
 
 /* Format for interface output traces. */
-u8 *format_vnet_interface_output_trace (u8 * s, va_list * va);
+u8 *format_vnet_interface_output_trace (u8 *s, va_list *va)
+  __clib_va_args ("vlib_main_t *, vlib_node_t *, interface_output_trace_t *");
 
 serialize_function_t serialize_vnet_interface_state,
   unserialize_vnet_interface_state;

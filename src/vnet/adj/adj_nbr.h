@@ -114,13 +114,13 @@ __clib_export extern void adj_nbr_update_rewrite(adj_index_t adj_index,
  * @brief
  * Format aa incomplete neigbour (ARP) adjacency
  */
-extern u8* format_adj_nbr_incomplete(u8* s, va_list *ap);
+extern u8* format_adj_nbr_incomplete(u8* s, va_list *ap) __clib_va_args ("index_t, u32");
 
 /**
  * @brief
  * Format a neigbour (REWRITE) adjacency
  */
-__clib_export extern u8* format_adj_nbr(u8* s, va_list *ap);
+__clib_export extern u8* format_adj_nbr(u8* s, va_list *ap) __clib_va_args ("index_t, u32");
 
 /**
  * @brief Walk the neighbour Adjacencies on a given interface

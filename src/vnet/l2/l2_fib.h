@@ -112,7 +112,7 @@ l2_fib_update_seq_num (l2fib_seq_num_t sn, u8 if_sn)
 
 extern void l2_fib_extract_seq_num (l2fib_seq_num_t sn, u8 * bd_sn,
 				    u8 * if_sn);
-extern u8 *format_l2_fib_seq_num (u8 * s, va_list * a);
+extern u8 *format_l2_fib_seq_num (u8 *s, va_list *a) __clib_va_args ("int");
 
 /**
  * Flags associated with an L2 Fib Entry
@@ -141,7 +141,7 @@ typedef enum l2fib_entry_result_flags_t_
 
 STATIC_ASSERT_SIZEOF (l2fib_entry_result_flags_t, 1);
 
-extern u8 *format_l2fib_entry_result_flags (u8 * s, va_list * args);
+extern u8 *format_l2fib_entry_result_flags (u8 *s, va_list *args) __clib_va_args ("int");
 
 /*
  * The l2fib entry results
@@ -440,7 +440,8 @@ void
 l2fib_table_dump (u32 bd_index, l2fib_entry_key_t ** l2fe_key,
 		  l2fib_entry_result_t ** l2fe_res);
 
-u8 *format_vnet_sw_if_index_name_with_NA (u8 * s, va_list * args);
+u8 *format_vnet_sw_if_index_name_with_NA (u8 *s, va_list *args)
+  __clib_va_args ("vnet_main_t *, u32");
 
 BVT (clib_bihash) * get_mac_table (void);
 

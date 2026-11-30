@@ -113,7 +113,7 @@ typedef enum fib_entry_flag_t_ {
     FIB_ENTRY_FLAG_INTERPOSE = (1 << FIB_ENTRY_ATTRIBUTE_INTERPOSE),
 } __attribute__((packed)) fib_entry_flag_t;
 
-__clib_export extern u8 * format_fib_entry_flags(u8 *s, va_list *args);
+__clib_export extern u8 * format_fib_entry_flags(u8 *s, va_list *args) __clib_va_args ("int");
 
 /**
  * Flags for the source data
@@ -178,7 +178,7 @@ typedef enum fib_entry_src_flag_t_ {
     FIB_ENTRY_SRC_FLAG_PROVIDES_GLEAN = (1 << FIB_ENTRY_SRC_ATTRIBUTE_PROVIDES_GLEAN),
 } __attribute__ ((packed)) fib_entry_src_flag_t;
 
-extern u8 * format_fib_entry_src_flags(u8 *s, va_list *args);
+extern u8 * format_fib_entry_src_flags(u8 *s, va_list *args) __clib_va_args ("int");
 
 /*
  * Keep the size of the flags field to 2 bytes, so it
@@ -356,8 +356,8 @@ typedef struct fib_entry_t_ {
 #define FIB_ENTRY_FORMAT_DETAIL  (0x1)
 #define FIB_ENTRY_FORMAT_DETAIL2 (0x2)
 
-extern u8 *format_fib_entry (u8 * s, va_list * args);
-__clib_export extern u8 *format_fib_source (u8 * s, va_list * args);
+extern u8 *format_fib_entry (u8 * s, va_list * args) __clib_va_args ("fib_node_index_t, int");
+__clib_export extern u8 *format_fib_source (u8 * s, va_list * args) __clib_va_args ("int");
 
 extern fib_node_index_t fib_entry_create_special(u32 fib_index,
 						 const fib_prefix_t *prefix,

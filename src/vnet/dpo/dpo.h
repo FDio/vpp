@@ -284,17 +284,17 @@ extern int dpo_is_adj(const dpo_id_t *dpo);
 /**
  * @brief Format a DPO_id_t oject
  */
-__clib_export extern u8 *format_dpo_id(u8 * s, va_list * args);
+__clib_export extern u8 *format_dpo_id(u8 * s, va_list * args) __clib_va_args ("dpo_id_t *, u32");
 
 /**
  * @brief format a DPO type
  */
-__clib_export extern u8 *format_dpo_type(u8 * s, va_list * args);
+__clib_export extern u8 *format_dpo_type(u8 * s, va_list * args) __clib_va_args ("int");
 
 /**
  * @brief format a DPO protocol
  */
-__clib_export extern u8 *format_dpo_proto(u8 * s, va_list * args);
+__clib_export extern u8 *format_dpo_proto(u8 * s, va_list * args) __clib_va_args ("int");
 
 /**
  * @brief format a DPO protocol

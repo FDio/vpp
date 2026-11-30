@@ -43,10 +43,10 @@ typedef struct clib_dt_main
   uword *node_by_phandle;
 } clib_dt_main_t;
 
-__clib_export clib_dt_node_t *clib_dt_get_child_node (clib_dt_node_t *n,
-						      char *fmt, ...);
-clib_dt_node_t *clib_dt_get_node_with_path (clib_dt_main_t *dm, char *fmt,
-					    ...);
+__clib_export clib_dt_node_t *clib_dt_get_child_node (clib_dt_node_t *n, char *fmt, ...)
+  __clib_format_fn (2);
+clib_dt_node_t *clib_dt_get_node_with_path (clib_dt_main_t *dm, char *fmt, ...)
+  __clib_format_fn (2);
 clib_dt_property_t *clib_dt_get_node_property_by_name (clib_dt_node_t *,
 						       char *);
 int clib_dt_node_is_compatible (clib_dt_node_t *, char *);

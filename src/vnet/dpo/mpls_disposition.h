@@ -71,8 +71,7 @@ extern void mpls_disp_dpo_create(dpo_proto_t payload_proto,
                                  const dpo_id_t *parent,
                                  dpo_id_t *dpo);
 
-extern u8* format_mpls_disp_dpo(u8 *s, va_list *args);
-
+extern u8 *format_mpls_disp_dpo (u8 *s, va_list *args) __clib_va_args ("index_t, u32");
 
 /*
  * Encapsulation violation for fast data-path access
