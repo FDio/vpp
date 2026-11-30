@@ -6,6 +6,7 @@ from scapy.layers.inet import Ether, IP, TCP, UDP, ICMP, fragment
 from scapy.packet import Raw
 from framework import VppTestCase
 from asfframework import VppTestRunner
+from vpp_ip_route import VppIpRoute, VppRoutePath
 from vpp_papi import VppEnum
 from config import config
 
@@ -591,6 +592,316 @@ class TestPNAT(VppTestCase):
                 binding_index=rv_5t.binding_index,
             )
             self.vapi.pnat_binding_del(binding_index=rv_5t.binding_index)
+
+    def test_pnat_metrics(self):
+        """PNAT opt-in per-binding statseg RX/TX L3 metrics, API, CLI & slot reuse"""
+        PNAT_IP4_INPUT = VppEnum.vl_api_pnat_attachment_point_t.PNAT_IP4_INPUT
+        PNAT_IP4_OUTPUT = VppEnum.vl_api_pnat_attachment_point_t.PNAT_IP4_OUTPUT
+
+        def sum_combined(path, idx):
+            st = self.statistics.get_counter(path)
+            return (
+                sum(w[idx]["packets"] for w in st),
+                sum(w[idx]["bytes"] for w in st),
+            )
+
+        def get_epoch(idx):
+            return self.statistics.get_counter("/pnat/binding-epoch")[0][idx]
+
+        # 1. Default OFF: config is False, /pnat/binding-* absent from statseg,
+        # and empty-pool pnat_bindings_v2_get returns cursor=~0 and 0 details
+        self.assertFalse(self.vapi.pnat_get_metrics_config().enable)
+        self.assertEqual(self.statistics.ls(["^/pnat/binding-"]), [])
+        empty_rv, empty_details = self.vapi.pnat_bindings_v2_get(cursor=0)
+        self.assertEqual(empty_rv.retval, 0)
+        self.assertEqual(empty_rv.cursor, 0xFFFFFFFF)
+        self.assertEqual(empty_details, [])
+
+        # Route private FIP targets 10.20.20.0/24 via pg1
+        route = VppIpRoute(
+            self,
+            "10.20.20.0",
+            24,
+            [VppRoutePath(self.pg1.remote_ip4, self.pg1.sw_if_index)],
+        )
+        route.add_vpp_config()
+
+        bindings = []
+
+        def add_and_attach(sw_if_index, attachment, match, rewrite):
+            rv = self.vapi.pnat_binding_add_v2(match=match, rewrite=rewrite)
+            try:
+                self.vapi.pnat_binding_attach(
+                    sw_if_index=sw_if_index,
+                    attachment=attachment,
+                    binding_index=rv.binding_index,
+                )
+            except Exception:
+                self.vapi.pnat_binding_del(binding_index=rv.binding_index)
+                raise
+            bindings.append((sw_if_index, attachment, rv.binding_index))
+            return rv.binding_index
+
+        p_ether_in = Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+        p_ether_out = Ether(src=self.pg1.remote_mac, dst=self.pg1.local_mac)
+
+        try:
+            # Two FIPs sharing pg0 (IN + OUT, matching fippipe bidirectional setup)
+            fip1_in = add_and_attach(
+                self.pg0.sw_if_index,
+                PNAT_IP4_INPUT,
+                {"mask": 0x2, "dst": "10.10.10.11"},
+                {"mask": 0x2, "dst": "10.20.20.11"},
+            )
+            fip1_out = add_and_attach(
+                self.pg0.sw_if_index,
+                PNAT_IP4_OUTPUT,
+                {"mask": 0x1, "src": "10.20.20.11"},
+                {"mask": 0x1, "src": "10.10.10.11"},
+            )
+            fip2_in = add_and_attach(
+                self.pg0.sw_if_index,
+                PNAT_IP4_INPUT,
+                {"mask": 0x2, "dst": "10.10.10.12"},
+                {"mask": 0x2, "dst": "10.20.20.12"},
+            )
+            fip2_out = add_and_attach(
+                self.pg0.sw_if_index,
+                PNAT_IP4_OUTPUT,
+                {"mask": 0x1, "src": "10.20.20.12"},
+                {"mask": 0x1, "src": "10.10.10.12"},
+            )
+
+            # Pre-enable traffic must NOT allocate /pnat/binding-* counters
+            pre_rx = (
+                IP(src=self.pg0.remote_ip4, dst="10.10.10.11")
+                / UDP(sport=40001, dport=8080)
+                / Raw(b"A" * 30)
+            )
+            self.send_and_expect(self.pg0, [p_ether_in / pre_rx], self.pg1)
+            self.assertEqual(self.statistics.ls(["^/pnat/binding-"]), [])
+
+            # 2. Enable via Binary API -> statseg populated, v2 dump matches epochs
+            self.vapi.pnat_set_metrics_config(enable=True)
+            self.assertTrue(self.vapi.pnat_get_metrics_config().enable)
+            paths = set(self.statistics.ls(["^/pnat/binding-"]))
+            self.assertTrue(
+                {
+                    "/pnat/binding-rx",
+                    "/pnat/binding-tx",
+                    "/pnat/binding-epoch",
+                }.issubset(paths)
+            )
+
+            v2_list = list(self.vapi.vpp.details_iter(self.vapi.pnat_bindings_v2_get))
+            v2_by_idx = {d.binding_index: d for d in v2_list}
+            self.assertEqual(
+                set(v2_by_idx.keys()), {fip1_in, fip1_out, fip2_in, fip2_out}
+            )
+            for idx in (fip1_in, fip1_out, fip2_in, fip2_out):
+                self.assertGreaterEqual(v2_by_idx[idx].epoch, 1)
+                self.assertEqual(get_epoch(idx), v2_by_idx[idx].epoch)
+                self.assertEqual(sum_combined("/pnat/binding-rx", idx), (0, 0))
+                self.assertEqual(sum_combined("/pnat/binding-tx", idx), (0, 0))
+
+            # 3. Multi-FIP shared-interface RX & TX pure L3 byte accounting
+            rx1_a = (
+                IP(src=self.pg0.remote_ip4, dst="10.10.10.11")
+                / UDP(sport=50001, dport=9001)
+                / Raw(b"B" * 40)
+            )
+            rx1_b = (
+                IP(src=self.pg0.remote_ip4, dst="10.10.10.11")
+                / UDP(sport=50002, dport=9001)
+                / Raw(b"C" * 100)
+            )
+            rx2_a = (
+                IP(src=self.pg0.remote_ip4, dst="10.10.10.12")
+                / UDP(sport=50003, dport=9002)
+                / Raw(b"D" * 64)
+            )
+            self.send_and_expect(
+                self.pg0,
+                [p_ether_in / rx1_a, p_ether_in / rx1_b, p_ether_in / rx2_a],
+                self.pg1,
+            )
+
+            # TX packets leaving pg0 (14B Ethernet rewrite header must be excluded)
+            tx1_a = (
+                IP(src="10.20.20.11", dst=self.pg0.remote_ip4)
+                / UDP(sport=9001, dport=50001)
+                / Raw(b"E" * 55)
+            )
+            tx2_a = (
+                IP(src="10.20.20.12", dst=self.pg0.remote_ip4)
+                / UDP(sport=9002, dport=50003)
+                / Raw(b"F" * 77)
+            )
+            rx_tx = self.send_and_expect(
+                self.pg1, [p_ether_out / tx1_a, p_ether_out / tx2_a], self.pg0
+            )
+            self.assertEqual(rx_tx[0][IP].src, "10.10.10.11")
+            self.assertEqual(rx_tx[1][IP].src, "10.10.10.12")
+
+            exp_rx1_bytes = len(bytes(rx1_a)) + len(bytes(rx1_b))
+            exp_rx2_bytes = len(bytes(rx2_a))
+            exp_tx1_bytes = len(bytes(tx1_a))
+            exp_tx2_bytes = len(bytes(tx2_a))
+
+            self.assertEqual(
+                sum_combined("/pnat/binding-rx", fip1_in), (2, exp_rx1_bytes)
+            )
+            self.assertEqual(sum_combined("/pnat/binding-tx", fip1_in), (0, 0))
+            self.assertEqual(
+                sum_combined("/pnat/binding-tx", fip1_out), (1, exp_tx1_bytes)
+            )
+            self.assertEqual(sum_combined("/pnat/binding-rx", fip1_out), (0, 0))
+            self.assertEqual(
+                sum_combined("/pnat/binding-rx", fip2_in), (1, exp_rx2_bytes)
+            )
+            self.assertEqual(
+                sum_combined("/pnat/binding-tx", fip2_out), (1, exp_tx2_bytes)
+            )
+
+            # 4. Fragmented UDP on FIP1 RX -> sum of fragment L3 lengths
+            frag_pkt = (
+                IP(src=self.pg0.remote_ip4, dst="10.10.10.11", id=0x7788)
+                / UDP(sport=41000, dport=6871)
+                / Raw(b"G" * 1600)
+            )
+            frags = fragment(frag_pkt, fragsize=1000)
+            self.send_and_expect(self.pg0, [p_ether_in / f for f in frags], self.pg1)
+            frag_l3_bytes = sum(len(bytes(f)) for f in frags)
+            self.assertEqual(
+                sum_combined("/pnat/binding-rx", fip1_in),
+                (2 + len(frags), exp_rx1_bytes + frag_l3_bytes),
+            )
+
+            # 5. Unmatched traffic & truncated UDP drop must NOT increment FIP1
+            self.ping_check()
+            bad_icmp = IP(
+                src=self.pg0.remote_ip4, dst="10.10.10.11", proto=1, len=22
+            ) / Raw(b"\x08\x00")
+            self.send_and_assert_no_replies(
+                self.pg0, [p_ether_in / bad_icmp], "truncated ICMP dropped"
+            )
+            self.assertEqual(
+                sum_combined("/pnat/binding-rx", fip1_in),
+                (2 + len(frags), exp_rx1_bytes + frag_l3_bytes),
+            )
+
+            # 6. ICMPv4 error 5-tuple miss-rewrite IS counted (on pg1 IN -> pg0)
+            bind_5t = add_and_attach(
+                self.pg1.sw_if_index,
+                PNAT_IP4_INPUT,
+                {
+                    "mask": 0x4A,
+                    "dst": "10.10.10.50",
+                    "proto": 6,
+                    "dport": 8443,
+                },
+                {"mask": 0xA, "dst": self.pg0.remote_ip4, "dport": 8080},
+            )
+            orig_5t = (
+                IP(src="10.10.10.50", dst=self.pg1.remote_ip4, flags="DF")
+                / TCP(sport=8443, dport=55111, seq=42)
+                / Raw(b"P" * 16)
+            )
+            send_5t_ptb = (
+                IP(src="198.18.199.2", dst="10.10.10.50", ttl=64)
+                / ICMP(type=3, code=4, nexthopmtu=1400)
+                / IP(bytes(orig_5t))
+            )
+            self.send_and_expect(self.pg1, [p_ether_out / send_5t_ptb], self.pg0)
+            self.assertEqual(
+                sum_combined("/pnat/binding-rx", bind_5t),
+                (1, len(bytes(send_5t_ptb))),
+            )
+
+            # 7. CLI show & disable/enable freeze
+            cli_metrics = self.vapi.cli("show pnat metrics")
+            self.assertIn("enabled", cli_metrics)
+            self.assertIn("epoch:", cli_metrics)
+            cli_trans = self.vapi.cli("show pnat translations")
+            self.assertIn("epoch:", cli_trans)
+
+            cur_rx1 = sum_combined("/pnat/binding-rx", fip1_in)
+            self.vapi.cli("set pnat metrics disable")
+            self.assertFalse(self.vapi.pnat_get_metrics_config().enable)
+            self.send_and_expect(self.pg0, [p_ether_in / rx1_a], self.pg1)
+            self.assertEqual(sum_combined("/pnat/binding-rx", fip1_in), cur_rx1)
+
+            self.vapi.cli("set pnat metrics enable")
+            self.assertTrue(self.vapi.pnat_get_metrics_config().enable)
+
+            # 8. Slot reuse while enabled & across disable -> del/add -> enable
+            old_epoch = get_epoch(fip1_in)
+            self.vapi.pnat_binding_detach(
+                sw_if_index=self.pg0.sw_if_index,
+                attachment=PNAT_IP4_INPUT,
+                binding_index=fip1_in,
+            )
+            self.vapi.pnat_binding_del(binding_index=fip1_in)
+            bindings.remove((self.pg0.sw_if_index, PNAT_IP4_INPUT, fip1_in))
+            self.assertEqual(get_epoch(fip1_in), 0)
+
+            reused = add_and_attach(
+                self.pg0.sw_if_index,
+                PNAT_IP4_INPUT,
+                {"mask": 0x2, "dst": "10.10.10.13"},
+                {"mask": 0x2, "dst": "10.20.20.13"},
+            )
+            self.assertEqual(reused, fip1_in)
+            new_epoch = get_epoch(reused)
+            self.assertGreater(new_epoch, old_epoch)
+            self.assertEqual(sum_combined("/pnat/binding-rx", reused), (0, 0))
+            self.assertEqual(sum_combined("/pnat/binding-tx", reused), (0, 0))
+
+            rx3 = (
+                IP(src=self.pg0.remote_ip4, dst="10.10.10.13")
+                / UDP(sport=50010, dport=9003)
+                / Raw(b"H" * 20)
+            )
+            self.send_and_expect(self.pg0, [p_ether_in / rx3], self.pg1)
+            self.assertEqual(
+                sum_combined("/pnat/binding-rx", reused), (1, len(bytes(rx3)))
+            )
+
+            # Slot reuse across disable -> del -> add -> enable
+            untouched_epoch = get_epoch(fip2_in)
+            untouched_rx = sum_combined("/pnat/binding-rx", fip2_in)
+            self.vapi.pnat_set_metrics_config(enable=False)
+            self.vapi.pnat_binding_detach(
+                sw_if_index=self.pg0.sw_if_index,
+                attachment=PNAT_IP4_INPUT,
+                binding_index=reused,
+            )
+            self.vapi.pnat_binding_del(binding_index=reused)
+            bindings.remove((self.pg0.sw_if_index, PNAT_IP4_INPUT, reused))
+            self.assertEqual(get_epoch(reused), 0)
+
+            reused2 = add_and_attach(
+                self.pg0.sw_if_index,
+                PNAT_IP4_INPUT,
+                {"mask": 0x2, "dst": "10.10.10.14"},
+                {"mask": 0x2, "dst": "10.20.20.14"},
+            )
+            self.assertEqual(reused2, reused)
+            self.vapi.pnat_set_metrics_config(enable=True)
+            self.assertGreater(get_epoch(reused2), new_epoch)
+            self.assertEqual(sum_combined("/pnat/binding-rx", reused2), (0, 0))
+            self.assertEqual(get_epoch(fip2_in), untouched_epoch)
+            self.assertEqual(sum_combined("/pnat/binding-rx", fip2_in), untouched_rx)
+        finally:
+            self.vapi.pnat_set_metrics_config(enable=False)
+            for sw_if_index, attachment, idx in reversed(bindings):
+                self.vapi.pnat_binding_detach(
+                    sw_if_index=sw_if_index,
+                    attachment=attachment,
+                    binding_index=idx,
+                )
+                self.vapi.pnat_binding_del(binding_index=idx)
+            route.remove_vpp_config()
 
 
 if __name__ == "__main__":

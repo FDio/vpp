@@ -402,17 +402,32 @@ static u32 pnat_rewrite_ip4(u32 pool_index, ip4_header_t *ip, u32 buf_len) {
     return PNAT_ERROR_NONE;
 }
 
+static_always_inline void
+pnat_metrics_count_packet(vlib_main_t *vm, pnat_main_t *pm,
+                          const pnat_attachment_point_t attachment,
+                          vlib_buffer_t *b0, u32 iph_offset, u32 bind_idx) {
+    u32 metrics_len = __atomic_load_n(&pm->metrics_len, __ATOMIC_ACQUIRE);
+    if (PREDICT_TRUE(bind_idx < metrics_len)) {
+        vlib_combined_counter_main_t *cm = (attachment == PNAT_IP4_INPUT)
+                                               ? &pm->binding_rx_counters
+                                               : &pm->binding_tx_counters;
+        uword tot_len = vlib_buffer_length_in_chain(vm, b0);
+        uword l3_len = (tot_len > iph_offset) ? (tot_len - iph_offset) : 0;
+        vlib_increment_combined_counter(cm, vm->thread_index, bind_idx, 1,
+                                        l3_len);
+    }
+}
+
 /*
  * Lookup the packet tuple in the flow cache, given the lookup mask.
  * If a binding is found, rewrite the packet according to instructions,
  * otherwise follow configured default action (forward, punt or drop)
  */
 // TODO: Make use of SVR configurable
-static_always_inline uword pnat_node_inline(vlib_main_t *vm,
-                                            vlib_node_runtime_t *node,
-                                            vlib_frame_t *frame,
-                                            pnat_attachment_point_t attachment,
-                                            int dir) {
+static_always_inline uword pnat_node_inline_fn(
+    vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame,
+    const pnat_attachment_point_t attachment, const int dir,
+    const u8 metrics_enabled) {
     pnat_main_t *pm = &pnat_main;
     u32 n_left_from, *from;
     u16 nexts[VLIB_FRAME_SIZE] = {0}, *next = nexts;
@@ -453,6 +468,9 @@ static_always_inline uword pnat_node_inline(vlib_main_t *vm,
             if (PREDICT_FALSE(errno0)) {
                 next[0] = PNAT_NEXT_DROP;
                 b[0]->error = node->errors[errno0];
+            } else if (metrics_enabled) {
+                pnat_metrics_count_packet(vm, pm, attachment, b[0], iph_offset,
+                                          (u32)value.value);
             }
         } else if (PREDICT_FALSE(ip0->protocol == IP_PROTOCOL_ICMP &&
                                  pnat_mask_can_match_icmp_inner(mask))) {
@@ -467,6 +485,9 @@ static_always_inline uword pnat_node_inline(vlib_main_t *vm,
                 if (PREDICT_FALSE(errno0)) {
                     next[0] = PNAT_NEXT_DROP;
                     b[0]->error = node->errors[errno0];
+                } else if (metrics_enabled) {
+                    pnat_metrics_count_packet(vm, pm, attachment, b[0],
+                                              iph_offset, pool_idx0);
                 }
             } else {
                 *pi = ~0;
@@ -510,5 +531,16 @@ static_always_inline uword pnat_node_inline(vlib_main_t *vm,
     vlib_buffer_enqueue_to_next(vm, node, from, nexts, frame->n_vectors);
 
     return frame->n_vectors;
+}
+
+static_always_inline uword pnat_node_inline(vlib_main_t *vm,
+                                            vlib_node_runtime_t *node,
+                                            vlib_frame_t *frame,
+                                            pnat_attachment_point_t attachment,
+                                            int dir) {
+    if (PREDICT_FALSE(
+            __atomic_load_n(&pnat_main.metrics_enabled, __ATOMIC_ACQUIRE)))
+        return pnat_node_inline_fn(vm, node, frame, attachment, dir, 1);
+    return pnat_node_inline_fn(vm, node, frame, attachment, dir, 0);
 }
 #endif

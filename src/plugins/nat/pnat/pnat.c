@@ -19,7 +19,118 @@
  * This is the main control plane part of the PNAT (Policy 1:1 NAT) feature.
  */
 
-pnat_main_t pnat_main;
+pnat_main_t pnat_main = {
+    .binding_rx_counters =
+        {
+            .name = "binding-rx",
+            .stat_segment_name = "/pnat/binding-rx",
+        },
+    .binding_tx_counters =
+        {
+            .name = "binding-tx",
+            .stat_segment_name = "/pnat/binding-tx",
+        },
+    .binding_epoch_map =
+        {
+            .name = "binding-epoch",
+            .stat_segment_name = "/pnat/binding-epoch",
+        },
+};
+
+void pnat_metrics_setup_names(pnat_main_t *pm) {
+    pm->binding_rx_counters.name = "binding-rx";
+    pm->binding_rx_counters.stat_segment_name = "/pnat/binding-rx";
+    pm->binding_tx_counters.name = "binding-tx";
+    pm->binding_tx_counters.stat_segment_name = "/pnat/binding-tx";
+    pm->binding_epoch_map.name = "binding-epoch";
+    pm->binding_epoch_map.stat_segment_name = "/pnat/binding-epoch";
+}
+
+/* Must be called on the main thread under VPP worker barrier. */
+static void pnat_ensure_metrics_capacity(pnat_main_t *pm, u32 max_idx) {
+    ASSERT(vlib_get_thread_index() == 0);
+    if (!pm->binding_rx_counters.stat_segment_name)
+        pnat_metrics_setup_names(pm);
+
+    if (pm->metrics_initialized && max_idx < pm->metrics_len)
+        return;
+
+    u32 old_len = pm->metrics_initialized ? pm->metrics_len : 0;
+
+    vlib_validate_combined_counter(&pm->binding_rx_counters, max_idx);
+    vlib_validate_combined_counter(&pm->binding_tx_counters, max_idx);
+    vlib_validate_simple_counter(&pm->binding_epoch_map, max_idx);
+
+    for (u32 i = old_len; i <= max_idx; i++) {
+        vlib_zero_combined_counter(&pm->binding_rx_counters, i);
+        vlib_zero_combined_counter(&pm->binding_tx_counters, i);
+        vlib_zero_simple_counter(&pm->binding_epoch_map, i);
+    }
+
+    __atomic_store_n(&pm->metrics_len, max_idx + 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&pm->metrics_initialized, 1, __ATOMIC_RELEASE);
+}
+
+static void pnat_metrics_on_binding_add(pnat_main_t *pm, u32 idx, u64 epoch) {
+    if (!pm->metrics_initialized)
+        return;
+
+    pnat_ensure_metrics_capacity(pm, idx);
+    vlib_zero_combined_counter(&pm->binding_rx_counters, idx);
+    vlib_zero_combined_counter(&pm->binding_tx_counters, idx);
+    __atomic_store_n(&pm->binding_epoch_map.counters[0][idx], epoch,
+                     __ATOMIC_RELEASE);
+}
+
+static void pnat_metrics_on_binding_del(pnat_main_t *pm, u32 idx) {
+    if (pm->metrics_initialized && idx < pm->metrics_len) {
+        __atomic_store_n(&pm->binding_epoch_map.counters[0][idx], 0ULL,
+                         __ATOMIC_RELEASE);
+    }
+}
+
+/* Must be called on the main thread under VPP worker barrier. */
+int pnat_set_metrics_config(bool enable) {
+    pnat_main_t *pm = &pnat_main;
+
+    ASSERT(vlib_get_thread_index() == 0);
+
+    if (!enable) {
+        __atomic_store_n(&pm->metrics_enabled, 0, __ATOMIC_RELEASE);
+        return 0;
+    }
+
+    u32 len = vec_len(pm->translations);
+    u32 max_idx = len ? (len - 1) : 0;
+    pnat_ensure_metrics_capacity(pm, max_idx);
+
+    for (u32 idx = 0; idx < pm->metrics_len; idx++) {
+        if (!pm->translations || idx >= len ||
+            pool_is_free_index(pm->translations, idx)) {
+            if (pm->binding_epoch_map.counters[0][idx] != 0)
+                __atomic_store_n(&pm->binding_epoch_map.counters[0][idx], 0ULL,
+                                 __ATOMIC_RELEASE);
+        }
+    }
+
+    if (pm->translations) {
+        u32 idx;
+        pool_foreach_index(idx, pm->translations) {
+            pnat_translation_t *t = pool_elt_at_index(pm->translations, idx);
+            if (t->epoch == 0)
+                t->epoch = ++pm->binding_alloc_epoch_seq;
+            if (pm->binding_epoch_map.counters[0][idx] != t->epoch) {
+                vlib_zero_combined_counter(&pm->binding_rx_counters, idx);
+                vlib_zero_combined_counter(&pm->binding_tx_counters, idx);
+                __atomic_store_n(&pm->binding_epoch_map.counters[0][idx],
+                                 t->epoch, __ATOMIC_RELEASE);
+            }
+        }
+    }
+
+    __atomic_store_n(&pm->metrics_enabled, 1, __ATOMIC_RELEASE);
+    return 0;
+}
 
 /*
  * Do a lookup in the interface vector (interface_by_sw_if_index)
@@ -290,8 +401,10 @@ int pnat_binding_add(pnat_match_tuple_t *match, pnat_rewrite_tuple_t *rewrite,
     /* These are only used for show commands and trace */
     t->match = *match;
     t->rewrite = *rewrite;
+    t->epoch = ++pm->binding_alloc_epoch_seq;
 
     *index = t - pm->translations;
+    pnat_metrics_on_binding_add(pm, *index, t->epoch);
 
     return 0;
 }
@@ -343,6 +456,8 @@ int pnat_binding_attach(u32 sw_if_index, pnat_attachment_point_t attachment,
     /* Create flow cache */
     kv.value = binding_index;
     if (clib_bihash_add_del_16_8(&pm->flowhash, &kv, 1)) {
+        pnat_metrics_on_binding_del(pm, binding_index);
+        t->epoch = 0;
         pool_put(pm->translations, t);
         return -4;
     }
@@ -391,6 +506,8 @@ int pnat_binding_del(u32 index) {
     }
 
     pnat_translation_t *t = pool_elt_at_index(pm->translations, index);
+    pnat_metrics_on_binding_del(pm, index);
+    t->epoch = 0;
     pool_put(pm->translations, t);
 
     return 0;

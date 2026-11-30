@@ -860,6 +860,384 @@ static void test_fragments_and_icmp_errors(void) {
     assert(pnat_binding_del(bind_da) == 0);
 }
 
+static void build_udp_ip4_pkt(vlib_main_t *vm, u8 *buf, u32 l3_len,
+                              const char *src, const char *dst, u16 sport,
+                              u16 dport) {
+    ip4_header_t *ip = (ip4_header_t *)buf;
+    ip->ip_version_and_header_length = 0x45;
+    ip->ttl = 64;
+    ip->protocol = IP_PROTOCOL_UDP;
+    ip->length = clib_host_to_net_u16((u16)l3_len);
+    inet_pton(AF_INET, src, &ip->src_address);
+    inet_pton(AF_INET, dst, &ip->dst_address);
+    ip->checksum = ip4_header_checksum(ip);
+
+    if (l3_len >= sizeof(ip4_header_t) + sizeof(udp_header_t)) {
+        udp_header_t *udp = (udp_header_t *)(ip + 1);
+        udp->src_port = clib_host_to_net_u16(sport);
+        udp->dst_port = clib_host_to_net_u16(dport);
+        udp->length = clib_host_to_net_u16((u16)(l3_len - sizeof(*ip)));
+        udp->checksum = 0;
+    }
+}
+
+static void test_metrics(void) {
+    pnat_main_t *pm = &pnat_main;
+    vlib_main_t *vm = vlib_get_first_main();
+    vlib_frame_t frame1 = {.n_vectors = 1};
+    vlib_counter_t c;
+
+    /* 1. Default OFF: zero statseg allocation, traffic does not init/count */
+    test_assert_log(pm->metrics_enabled == 0 && pm->metrics_initialized == 0 &&
+                        pm->binding_rx_counters.counters == NULL &&
+                        pm->binding_tx_counters.counters == NULL &&
+                        pm->binding_epoch_map.counters == NULL,
+                    "metrics disabled and uninitialized by default");
+
+    pnat_match_tuple_t m_rx = {.mask = PNAT_DA};
+    pnat_rewrite_tuple_t r_rx = {.mask = PNAT_DA};
+    inet_pton(AF_INET, "203.0.113.10", &m_rx.dst);
+    inet_pton(AF_INET, "10.0.0.10", &r_rx.dst);
+    u32 rx_idx = ~0;
+    assert(pnat_binding_add(&m_rx, &r_rx, &rx_idx) == 0);
+    assert(pnat_binding_attach(0, PNAT_IP4_INPUT, rx_idx) == 0);
+
+    pnat_match_tuple_t m_tx = {.mask = PNAT_SA};
+    pnat_rewrite_tuple_t r_tx = {.mask = PNAT_SA};
+    inet_pton(AF_INET, "10.0.0.10", &m_tx.src);
+    inet_pton(AF_INET, "203.0.113.10", &r_tx.src);
+    u32 tx_idx = ~0;
+    assert(pnat_binding_add(&m_tx, &r_tx, &tx_idx) == 0);
+    assert(pnat_binding_attach(0, PNAT_IP4_OUTPUT, tx_idx) == 0);
+
+    /* Send pre-enable RX & TX traffic */
+    memset(&buffers[0], 0, sizeof(buffers[0]));
+    vlib_buffer_t *b0 = (vlib_buffer_t *)&buffers[0];
+    build_udp_ip4_pkt(vm, vlib_buffer_get_current(b0), 60, "198.51.100.2",
+                      "203.0.113.10", 12345, 80);
+    b0->current_length = 60;
+    vnet_buffer(b0)->sw_if_index[VLIB_RX] = 0;
+    pnat_node_inline(vm, node, &frame1, PNAT_IP4_INPUT, VLIB_RX);
+    vec_free(results_next);
+    vec_free(results_bi);
+
+    memset(&buffers[0], 0, sizeof(buffers[0]));
+    build_udp_ip4_pkt(vm, (u8 *)vlib_buffer_get_current(b0) + 14, 52,
+                      "10.0.0.10", "198.51.100.2", 80, 12345);
+    b0->current_length = 14 + 52;
+    vnet_buffer(b0)->sw_if_index[VLIB_TX] = 0;
+    vnet_buffer(b0)->ip.save_rewrite_length = 14;
+    pnat_node_inline(vm, node, &frame1, PNAT_IP4_OUTPUT, VLIB_TX);
+    vec_free(results_next);
+    vec_free(results_bi);
+
+    test_assert_log(pm->metrics_initialized == 0 &&
+                        pm->binding_rx_counters.counters == NULL,
+                    "pre-enable traffic leaves statseg unallocated");
+
+    /* 2. Enable with pre-existing bindings -> epoch >= 1 and zeroed counters
+     */
+    assert(pnat_set_metrics_config(true) == 0);
+    test_assert_log(pm->metrics_enabled == 1 && pm->metrics_initialized == 1,
+                    "metrics enabled via pnat_set_metrics_config(true)");
+    u64 rx_epoch0 = pm->binding_epoch_map.counters[0][rx_idx];
+    u64 tx_epoch0 = pm->binding_epoch_map.counters[0][tx_idx];
+    test_assert(rx_epoch0 >= 1 && tx_epoch0 >= 1 && rx_epoch0 != tx_epoch0,
+                "pre-existing bindings assigned nonzero epochs");
+    vlib_get_combined_counter(&pm->binding_rx_counters, rx_idx, &c);
+    test_assert(c.packets == 0 && c.bytes == 0,
+                "rx counter starts at zero on enable");
+    vlib_get_combined_counter(&pm->binding_tx_counters, tx_idx, &c);
+    test_assert(c.packets == 0 && c.bytes == 0,
+                "tx counter starts at zero on enable");
+
+    /* 3a. Single-buffer RX packet (60B L3) */
+    memset(&buffers[0], 0, sizeof(buffers[0]));
+    build_udp_ip4_pkt(vm, vlib_buffer_get_current(b0), 60, "198.51.100.2",
+                      "203.0.113.10", 12345, 80);
+    b0->current_length = 60;
+    vnet_buffer(b0)->sw_if_index[VLIB_RX] = 0;
+    pnat_node_inline(vm, node, &frame1, PNAT_IP4_INPUT, VLIB_RX);
+    vec_free(results_next);
+    vec_free(results_bi);
+
+    /* 3b. Chained multi-buffer RX packet (40B + 44B = 84B L3, slow path) */
+    memset(&buffers[0], 0, sizeof(buffers[0]));
+    memset(&buffers[1], 0, sizeof(buffers[1]));
+    vlib_buffer_t *b1 = (vlib_buffer_t *)&buffers[1];
+    build_udp_ip4_pkt(vm, vlib_buffer_get_current(b0), 84, "198.51.100.2",
+                      "203.0.113.10", 12346, 80);
+    b0->current_length = 40;
+    b0->flags = VLIB_BUFFER_NEXT_PRESENT;
+    b0->next_buffer = 1;
+    b1->current_length = 44;
+    vnet_buffer(b0)->sw_if_index[VLIB_RX] = 0;
+    pnat_node_inline(vm, node, &frame1, PNAT_IP4_INPUT, VLIB_RX);
+    vec_free(results_next);
+    vec_free(results_bi);
+
+    vlib_get_combined_counter(&pm->binding_rx_counters, rx_idx, &c);
+    test_assert_log(c.packets == 2 && c.bytes == 144,
+                    "RX counts single + chained multi-buffer L3 bytes (2/144)");
+
+    /* 3c. TX packet with 14B L2 rewrite header excluded (52B L3) */
+    memset(&buffers[0], 0, sizeof(buffers[0]));
+    memset(vlib_buffer_get_current(b0), 0xaa, 14);
+    build_udp_ip4_pkt(vm, (u8 *)vlib_buffer_get_current(b0) + 14, 52,
+                      "10.0.0.10", "198.51.100.2", 80, 12345);
+    b0->current_length = 14 + 52;
+    vnet_buffer(b0)->sw_if_index[VLIB_TX] = 0;
+    vnet_buffer(b0)->ip.save_rewrite_length = 14;
+    pnat_node_inline(vm, node, &frame1, PNAT_IP4_OUTPUT, VLIB_TX);
+    vec_free(results_next);
+    vec_free(results_bi);
+
+    vlib_get_combined_counter(&pm->binding_tx_counters, tx_idx, &c);
+    test_assert_log(c.packets == 1 && c.bytes == 52,
+                    "TX excludes 14B L2 rewrite header (1/52)");
+
+    /* 3d. Chained multi-buffer TX with VLIB_BUFFER_TOTAL_LENGTH_VALID fast
+     * path */
+    memset(&buffers[0], 0, sizeof(buffers[0]));
+    memset(&buffers[1], 0, sizeof(buffers[1]));
+    memset(vlib_buffer_get_current(b0), 0xaa, 14);
+    build_udp_ip4_pkt(vm, (u8 *)vlib_buffer_get_current(b0) + 14, 76,
+                      "10.0.0.10", "198.51.100.2", 80, 12346);
+    b0->current_length = 14 + 40;
+    b0->flags = VLIB_BUFFER_NEXT_PRESENT | VLIB_BUFFER_TOTAL_LENGTH_VALID;
+    b0->total_length_not_including_first_buffer = 36;
+    b0->next_buffer = 1;
+    b1->current_length = 36;
+    vnet_buffer(b0)->sw_if_index[VLIB_TX] = 0;
+    vnet_buffer(b0)->ip.save_rewrite_length = 14;
+    pnat_node_inline(vm, node, &frame1, PNAT_IP4_OUTPUT, VLIB_TX);
+    vec_free(results_next);
+    vec_free(results_bi);
+
+    vlib_get_combined_counter(&pm->binding_tx_counters, tx_idx, &c);
+    test_assert_log(
+        c.packets == 2 && c.bytes == 128,
+        "TX chained multi-buf TOTAL_LENGTH_VALID excludes rewrite (2/128)");
+
+    /* 3e. tot_len <= iph_offset underflow guard (no wrap, 0 L3 bytes) */
+    memset(&buffers[0], 0, sizeof(buffers[0]));
+    b0->current_length = 14;
+    pnat_metrics_count_packet(vm, pm, PNAT_IP4_OUTPUT, b0, 14, tx_idx);
+    b0->current_length = 10;
+    pnat_metrics_count_packet(vm, pm, PNAT_IP4_OUTPUT, b0, 14, tx_idx);
+    vlib_get_combined_counter(&pm->binding_tx_counters, tx_idx, &c);
+    test_assert_log(c.packets == 4 && c.bytes == 128,
+                    "tot_len <= iph_offset underflow guard counts 0 bytes");
+
+    /* 4. Dropped (tooshort) & miss packets are NOT counted */
+    memset(&buffers[0], 0, sizeof(buffers[0]));
+    build_udp_ip4_pkt(vm, vlib_buffer_get_current(b0), 28, "198.51.100.2",
+                      "203.0.113.10", 12345, 80);
+    b0->current_length = 22; /* < 20+8 UDP header -> PNAT_ERROR_TOOSHORT */
+    vnet_buffer(b0)->sw_if_index[VLIB_RX] = 0;
+    pnat_node_inline(vm, node, &frame1, PNAT_IP4_INPUT, VLIB_RX);
+    test_assert(results_next[0] == PNAT_NEXT_DROP, "tooshort dropped");
+    vec_free(results_next);
+    vec_free(results_bi);
+
+    memset(&buffers[0], 0, sizeof(buffers[0]));
+    build_udp_ip4_pkt(vm, vlib_buffer_get_current(b0), 48, "198.51.100.2",
+                      "198.51.100.99", 12345, 80);
+    b0->current_length = 48;
+    vnet_buffer(b0)->sw_if_index[VLIB_RX] = 0;
+    pnat_node_inline(vm, node, &frame1, PNAT_IP4_INPUT, VLIB_RX);
+    test_assert(results_next[0] == NEXT_PASSTHROUGH, "miss passthrough");
+    vec_free(results_next);
+    vec_free(results_bi);
+
+    vlib_get_combined_counter(&pm->binding_rx_counters, rx_idx, &c);
+    test_assert_log(c.packets == 2 && c.bytes == 144,
+                    "drop and miss packets excluded from counters");
+
+    /* 5. ICMPv4 error miss-rewrite fallback IS counted */
+    pnat_match_tuple_t m_5t = {.mask = PNAT_DA | PNAT_PROTO | PNAT_DPORT,
+                               .proto = IP_API_PROTO_TCP,
+                               .dport = 8443};
+    pnat_rewrite_tuple_t r_5t = {.mask = PNAT_DA | PNAT_DPORT, .dport = 8080};
+    inet_pton(AF_INET, "203.0.113.20", &m_5t.dst);
+    inet_pton(AF_INET, "10.0.0.20", &r_5t.dst);
+    u32 idx_5t = ~0;
+    assert(pnat_binding_add(&m_5t, &r_5t, &idx_5t) == 0);
+    assert(pnat_binding_attach(1, PNAT_IP4_INPUT, idx_5t) == 0);
+
+    memset(&buffers[4], 0, sizeof(buffers[4]));
+    vlib_buffer_t *orig_b = (vlib_buffer_t *)&buffers[4];
+    ip4_header_t *orig_ip = (ip4_header_t *)vlib_buffer_get_current(orig_b);
+    orig_ip->ip_version_and_header_length = 0x45;
+    orig_ip->ttl = 64;
+    orig_ip->protocol = IP_PROTOCOL_TCP;
+    orig_ip->length = clib_host_to_net_u16(40);
+    inet_pton(AF_INET, "203.0.113.20", &orig_ip->src_address);
+    inet_pton(AF_INET, "198.51.100.3", &orig_ip->dst_address);
+    tcp_header_t *orig_tcp = (tcp_header_t *)(orig_ip + 1);
+    orig_tcp->src_port = clib_host_to_net_u16(8443);
+    orig_tcp->dst_port = clib_host_to_net_u16(55111);
+    orig_b->current_length = 40;
+    orig_tcp->checksum = ip4_tcp_udp_compute_checksum(vm, orig_b, orig_ip);
+    orig_ip->checksum = ip4_header_checksum(orig_ip);
+
+    memset(&buffers[0], 0, sizeof(buffers[0]));
+    ip4_header_t *ptb_ip = (ip4_header_t *)vlib_buffer_get_current(b0);
+    ptb_ip->ip_version_and_header_length = 0x45;
+    ptb_ip->ttl = 62;
+    ptb_ip->protocol = IP_PROTOCOL_ICMP;
+    ptb_ip->length = clib_host_to_net_u16(20 + 8 + 40);
+    inet_pton(AF_INET, "198.18.199.2", &ptb_ip->src_address);
+    inet_pton(AF_INET, "203.0.113.20", &ptb_ip->dst_address);
+    icmp46_header_t *ptb_icmp = (icmp46_header_t *)(ptb_ip + 1);
+    ptb_icmp->type = ICMP4_destination_unreachable;
+    ptb_icmp->code =
+        ICMP4_destination_unreachable_fragmentation_needed_and_dont_fragment_set;
+    memcpy((u8 *)ptb_icmp + 8, orig_ip, 40);
+    ptb_icmp->checksum = compute_icmp_csum(ptb_icmp, 8 + 40);
+    ptb_ip->checksum = ip4_header_checksum(ptb_ip);
+    b0->current_length = 68;
+    vnet_buffer(b0)->sw_if_index[VLIB_RX] = 1;
+    pnat_node_inline(vm, node, &frame1, PNAT_IP4_INPUT, VLIB_RX);
+    test_assert(results_next[0] == NEXT_PASSTHROUGH, "5t ICMP error rewritten");
+    vec_free(results_next);
+    vec_free(results_bi);
+
+    vlib_get_combined_counter(&pm->binding_rx_counters, idx_5t, &c);
+    test_assert_log(c.packets == 1 && c.bytes == 68,
+                    "ICMPv4 error miss-rewrite fallback counted (1/68)");
+
+    /* 5b. TX (PNAT_IP4_OUTPUT) ICMPv4 error miss-rewrite excludes L2 rewrite */
+    pnat_match_tuple_t m_tx5t = {.mask = PNAT_SA | PNAT_PROTO | PNAT_SPORT,
+                                 .proto = IP_API_PROTO_TCP,
+                                 .sport = 8080};
+    pnat_rewrite_tuple_t r_tx5t = {.mask = PNAT_SA | PNAT_SPORT, .sport = 8443};
+    inet_pton(AF_INET, "10.0.0.20", &m_tx5t.src);
+    inet_pton(AF_INET, "203.0.113.20", &r_tx5t.src);
+    u32 idx_tx5t = ~0;
+    assert(pnat_binding_add(&m_tx5t, &r_tx5t, &idx_tx5t) == 0);
+    assert(pnat_binding_attach(1, PNAT_IP4_OUTPUT, idx_tx5t) == 0);
+
+    memset(&buffers[4], 0, sizeof(buffers[4]));
+    orig_ip = (ip4_header_t *)vlib_buffer_get_current(orig_b);
+    orig_ip->ip_version_and_header_length = 0x45;
+    orig_ip->ttl = 64;
+    orig_ip->protocol = IP_PROTOCOL_TCP;
+    orig_ip->length = clib_host_to_net_u16(40);
+    inet_pton(AF_INET, "198.51.100.3", &orig_ip->src_address);
+    inet_pton(AF_INET, "10.0.0.20", &orig_ip->dst_address);
+    orig_tcp = (tcp_header_t *)(orig_ip + 1);
+    orig_tcp->src_port = clib_host_to_net_u16(55111);
+    orig_tcp->dst_port = clib_host_to_net_u16(8080);
+    orig_b->current_length = 40;
+    orig_tcp->checksum = ip4_tcp_udp_compute_checksum(vm, orig_b, orig_ip);
+    orig_ip->checksum = ip4_header_checksum(orig_ip);
+
+    memset(&buffers[0], 0, sizeof(buffers[0]));
+    memset(vlib_buffer_get_current(b0), 0xaa, 14);
+    ptb_ip = (ip4_header_t *)((u8 *)vlib_buffer_get_current(b0) + 14);
+    ptb_ip->ip_version_and_header_length = 0x45;
+    ptb_ip->ttl = 62;
+    ptb_ip->protocol = IP_PROTOCOL_ICMP;
+    ptb_ip->length = clib_host_to_net_u16(20 + 8 + 40);
+    inet_pton(AF_INET, "10.0.0.20", &ptb_ip->src_address);
+    inet_pton(AF_INET, "198.51.100.3", &ptb_ip->dst_address);
+    ptb_icmp = (icmp46_header_t *)(ptb_ip + 1);
+    ptb_icmp->type = ICMP4_destination_unreachable;
+    ptb_icmp->code =
+        ICMP4_destination_unreachable_fragmentation_needed_and_dont_fragment_set;
+    memcpy((u8 *)ptb_icmp + 8, orig_ip, 40);
+    ptb_icmp->checksum = compute_icmp_csum(ptb_icmp, 8 + 40);
+    ptb_ip->checksum = ip4_header_checksum(ptb_ip);
+    b0->current_length = 14 + 68;
+    vnet_buffer(b0)->sw_if_index[VLIB_TX] = 1;
+    vnet_buffer(b0)->ip.save_rewrite_length = 14;
+    pnat_node_inline(vm, node, &frame1, PNAT_IP4_OUTPUT, VLIB_TX);
+    test_assert(results_next[0] == NEXT_PASSTHROUGH,
+                "TX 5t ICMP error rewritten");
+    vec_free(results_next);
+    vec_free(results_bi);
+
+    vlib_get_combined_counter(&pm->binding_tx_counters, idx_tx5t, &c);
+    test_assert_log(c.packets == 1 && c.bytes == 68,
+                    "TX ICMPv4 error miss-rewrite excludes rewrite (1/68)");
+
+    /* 6. Runtime disable freezes counters */
+    assert(pnat_set_metrics_config(false) == 0);
+    memset(&buffers[0], 0, sizeof(buffers[0]));
+    build_udp_ip4_pkt(vm, vlib_buffer_get_current(b0), 60, "198.51.100.2",
+                      "203.0.113.10", 12345, 80);
+    b0->current_length = 60;
+    vnet_buffer(b0)->sw_if_index[VLIB_RX] = 0;
+    pnat_node_inline(vm, node, &frame1, PNAT_IP4_INPUT, VLIB_RX);
+    vec_free(results_next);
+    vec_free(results_bi);
+
+    vlib_get_combined_counter(&pm->binding_rx_counters, rx_idx, &c);
+    test_assert_log(c.packets == 2 && c.bytes == 144,
+                    "disable freezes counters");
+
+    /* 7. Slot reuse across disable -> del -> add -> enable AND while enabled */
+    assert(pnat_binding_detach(0, PNAT_IP4_INPUT, rx_idx) == 0);
+    assert(pnat_binding_del(rx_idx) == 0);
+    test_assert(pm->binding_epoch_map.counters[0][rx_idx] == 0,
+                "del clears epoch to 0 while disabled");
+
+    u32 reused_idx = ~0;
+    assert(pnat_binding_add(&m_rx, &r_rx, &reused_idx) == 0);
+    assert(reused_idx == rx_idx);
+    assert(pnat_binding_attach(0, PNAT_IP4_INPUT, reused_idx) == 0);
+    test_assert(pm->binding_epoch_map.counters[0][reused_idx] > rx_epoch0,
+                "reused slot gets strictly higher epoch");
+    vlib_get_combined_counter(&pm->binding_rx_counters, reused_idx, &c);
+    test_assert(c.packets == 0 && c.bytes == 0, "reused slot counters zeroed");
+
+    assert(pnat_set_metrics_config(true) == 0);
+    memset(&buffers[0], 0, sizeof(buffers[0]));
+    build_udp_ip4_pkt(vm, vlib_buffer_get_current(b0), 48, "198.51.100.2",
+                      "203.0.113.10", 12345, 80);
+    b0->current_length = 48;
+    vnet_buffer(b0)->sw_if_index[VLIB_RX] = 0;
+    pnat_node_inline(vm, node, &frame1, PNAT_IP4_INPUT, VLIB_RX);
+    vec_free(results_next);
+    vec_free(results_bi);
+
+    vlib_get_combined_counter(&pm->binding_rx_counters, reused_idx, &c);
+    test_assert_log(c.packets == 1 && c.bytes == 48,
+                    "reused slot counts fresh traffic after re-enable (1/48)");
+    test_assert(pm->binding_epoch_map.counters[0][tx_idx] == tx_epoch0,
+                "untouched binding epoch preserved across disable->enable");
+    vlib_get_combined_counter(&pm->binding_tx_counters, tx_idx, &c);
+    test_assert_log(
+        c.packets == 4 && c.bytes == 128,
+        "untouched binding counters preserved across disable->enable");
+
+    u64 rx_epoch1 = pm->binding_epoch_map.counters[0][reused_idx];
+    assert(pnat_binding_detach(0, PNAT_IP4_INPUT, reused_idx) == 0);
+    assert(pnat_binding_del(reused_idx) == 0);
+    test_assert(pm->binding_epoch_map.counters[0][reused_idx] == 0,
+                "del clears epoch to 0 while enabled");
+
+    u32 reused_idx2 = ~0;
+    assert(pnat_binding_add(&m_rx, &r_rx, &reused_idx2) == 0);
+    assert(reused_idx2 == reused_idx);
+    test_assert_log(pm->binding_epoch_map.counters[0][reused_idx2] > rx_epoch1,
+                    "slot reuse while enabled bumps epoch and resets");
+    vlib_get_combined_counter(&pm->binding_rx_counters, reused_idx2, &c);
+    test_assert(c.packets == 0 && c.bytes == 0,
+                "slot reuse while enabled zeroes rx");
+
+    /* Cleanup */
+    assert(pnat_binding_del(reused_idx2) == 0);
+    assert(pnat_binding_detach(0, PNAT_IP4_OUTPUT, tx_idx) == 0);
+    assert(pnat_binding_del(tx_idx) == 0);
+    assert(pnat_binding_detach(1, PNAT_IP4_INPUT, idx_5t) == 0);
+    assert(pnat_binding_del(idx_5t) == 0);
+    assert(pnat_binding_detach(1, PNAT_IP4_OUTPUT, idx_tx5t) == 0);
+    assert(pnat_binding_del(idx_tx5t) == 0);
+    assert(pnat_set_metrics_config(false) == 0);
+}
+
 /*
  * Unit testing:
  * 1) Table of packets and expected outcomes. Run through
@@ -892,6 +1270,7 @@ int main(int argc, char **argv) {
     test_packets();
     test_checksum();
     test_fragments_and_icmp_errors();
+    test_metrics();
     test_performance();
 }
 

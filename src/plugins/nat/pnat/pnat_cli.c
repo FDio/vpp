@@ -293,11 +293,27 @@ show_pnat_translations_command_fn(vlib_main_t *vm, unformat_input_t *input,
     pnat_main_t *pm = &pnat_main;
     pnat_translation_t *s;
     clib_error_t *error = 0;
+    u8 initialized =
+        __atomic_load_n(&pm->metrics_initialized, __ATOMIC_ACQUIRE);
+    u32 metrics_len = __atomic_load_n(&pm->metrics_len, __ATOMIC_ACQUIRE);
 
     /* Get a line of input. */
     pool_foreach(s, pm->translations) {
-        vlib_cli_output(vm, "%U", format_pnat_translation,
-                        (u32)(s - pm->translations), s);
+        u32 idx = (u32)(s - pm->translations);
+        if (initialized && idx < metrics_len) {
+            u64 epoch = __atomic_load_n(&pm->binding_epoch_map.counters[0][idx],
+                                        __ATOMIC_ACQUIRE);
+            vlib_counter_t rx = {0}, tx = {0};
+            vlib_get_combined_counter(&pm->binding_rx_counters, idx, &rx);
+            vlib_get_combined_counter(&pm->binding_tx_counters, idx, &tx);
+            vlib_cli_output(
+                vm, "%U epoch:%llu rx:%llu pkts/%llu B tx:%llu pkts/%llu B",
+                format_pnat_translation, idx, s, (unsigned long long)epoch,
+                (unsigned long long)rx.packets, (unsigned long long)rx.bytes,
+                (unsigned long long)tx.packets, (unsigned long long)tx.bytes);
+        } else {
+            vlib_cli_output(vm, "%U", format_pnat_translation, idx, s);
+        }
     }
     return error;
 }
@@ -306,6 +322,97 @@ VLIB_CLI_COMMAND(show_pnat_translations_command, static) = {
     .path = "show pnat translations",
     .short_help = "show pnat translations",
     .function = show_pnat_translations_command_fn,
+    .is_mp_safe = 1,
+};
+
+static clib_error_t *set_pnat_metrics_command_fn(vlib_main_t *vm,
+                                                 unformat_input_t *input,
+                                                 vlib_cli_command_t *cmd) {
+    unformat_input_t _line_input, *line_input = &_line_input;
+    clib_error_t *error = 0;
+    bool enable = false;
+    bool set = false;
+
+    if (!unformat_user(input, unformat_line_input, line_input))
+        return clib_error_return(0, "specify enable or disable");
+
+    while (unformat_check_input(line_input) != UNFORMAT_END_OF_INPUT) {
+        if (unformat(line_input, "enable") || unformat(line_input, "on")) {
+            enable = true;
+            set = true;
+        } else if (unformat(line_input, "disable") ||
+                   unformat(line_input, "off")) {
+            enable = false;
+            set = true;
+        } else {
+            error = clib_error_return(0, "unknown input `%U'",
+                                      format_unformat_error, line_input);
+            goto done;
+        }
+    }
+
+    if (!set) {
+        error = clib_error_return(0, "specify enable or disable");
+        goto done;
+    }
+
+    if (pnat_set_metrics_config(enable) != 0)
+        error = clib_error_return(0, "failed to configure pnat metrics");
+
+done:
+    unformat_free(line_input);
+    return error;
+}
+
+VLIB_CLI_COMMAND(set_pnat_metrics_command, static) = {
+    .path = "set pnat metrics",
+    .short_help = "set pnat metrics {enable|disable}",
+    .function = set_pnat_metrics_command_fn,
+};
+
+static clib_error_t *show_pnat_metrics_command_fn(vlib_main_t *vm,
+                                                  unformat_input_t *input,
+                                                  vlib_cli_command_t *cmd) {
+    pnat_main_t *pm = &pnat_main;
+    u8 enabled = __atomic_load_n(&pm->metrics_enabled, __ATOMIC_ACQUIRE);
+    u8 initialized =
+        __atomic_load_n(&pm->metrics_initialized, __ATOMIC_ACQUIRE);
+    u32 metrics_len = __atomic_load_n(&pm->metrics_len, __ATOMIC_ACQUIRE);
+
+    vlib_cli_output(vm, "PNAT metrics: %s (initialized: %s, slots: %u)",
+                    enabled ? "enabled" : "disabled",
+                    initialized ? "yes" : "no", metrics_len);
+
+    if (!initialized || !pm->translations)
+        return 0;
+
+    pnat_translation_t *t;
+    pool_foreach(t, pm->translations) {
+        u32 idx = (u32)(t - pm->translations);
+        if (idx >= metrics_len)
+            continue;
+        u64 epoch = __atomic_load_n(&pm->binding_epoch_map.counters[0][idx],
+                                    __ATOMIC_ACQUIRE);
+        vlib_counter_t rx = {0}, tx = {0};
+        vlib_get_combined_counter(&pm->binding_rx_counters, idx, &rx);
+        vlib_get_combined_counter(&pm->binding_tx_counters, idx, &tx);
+        vlib_cli_output(
+            vm,
+            "[%u] epoch:%llu rx:%llu pkts/%llu B tx:%llu pkts/%llu B "
+            "match:%U rewrite:%U",
+            idx, (unsigned long long)epoch, (unsigned long long)rx.packets,
+            (unsigned long long)rx.bytes, (unsigned long long)tx.packets,
+            (unsigned long long)tx.bytes, format_pnat_match_tuple, &t->match,
+            format_pnat_rewrite_tuple, &t->rewrite);
+    }
+    return 0;
+}
+
+VLIB_CLI_COMMAND(show_pnat_metrics_command, static) = {
+    .path = "show pnat metrics",
+    .short_help = "show pnat metrics",
+    .function = show_pnat_metrics_command_fn,
+    .is_mp_safe = 1,
 };
 
 static clib_error_t *show_pnat_interfaces_command_fn(vlib_main_t *vm,
