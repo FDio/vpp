@@ -24,6 +24,7 @@ app_worker_alloc (application_t * app)
   app_wrk->wrk_map_index = ~0;
   app_wrk->connects_seg_manager = APP_INVALID_SEGMENT_MANAGER_INDEX;
   clib_spinlock_init (&app_wrk->detached_seg_managers_lock);
+  clib_spinlock_init (&app_wrk->seg_adds_lock);
   vec_validate (app_wrk->wrk_evts, vlib_num_workers ());
   vec_validate (app_wrk->wrk_mq_congested, vlib_num_workers ());
   APP_DBG ("New app %v worker %u", app->name, app_wrk->wrk_index);
@@ -127,6 +128,8 @@ app_worker_free (app_worker_t * app_wrk)
     }
   vec_free (app_wrk->detached_seg_managers);
   clib_spinlock_free (&app_wrk->detached_seg_managers_lock);
+  clib_fifo_free (app_wrk->seg_adds);
+  clib_spinlock_free (&app_wrk->seg_adds_lock);
 
   if (CLIB_DEBUG)
     clib_memset (app_wrk, 0xfe, sizeof (*app_wrk));
@@ -911,7 +914,41 @@ app_worker_add_segment_notify (app_worker_t *app_wrk, u64 segment_handle)
   session_event_t evt = { .event_type = SESSION_CTRL_EVT_APP_ADD_SEGMENT,
 			  .as_u64[1] = segment_handle };
 
-  app_worker_add_event_custom (app_wrk, vlib_get_thread_index (), &evt);
+  /* Builtin apps have no mq, so no order to keep with other notifications */
+  if (app_worker_application_is_builtin (app_wrk))
+    {
+      app_worker_add_event_custom (app_wrk, vlib_get_thread_index (), &evt);
+      return;
+    }
+
+  /* Any vpp worker can use the segment once it's visible, and each flushes its own notifications.
+   * Queue the add for all of them, as flushes send adds first. So this must be called before the
+   * segment's lock, segment manager or custom segments, is released. No need to schedule a flush,
+   * the first worker that refers to the segment flushes the add */
+  clib_spinlock_lock (&app_wrk->seg_adds_lock);
+  clib_fifo_add1 (app_wrk->seg_adds, segment_handle);
+  clib_atomic_fetch_add_relax (&app_wrk->n_seg_adds, 1);
+  clib_spinlock_unlock (&app_wrk->seg_adds_lock);
+}
+
+/* Cancels a segment's queued add, if not sent yet, by invalidating its handle */
+static int
+app_worker_cancel_segment_add (app_worker_t *app_wrk, u64 segment_handle)
+{
+  u64 *handle;
+  int canceled = 0;
+
+  clib_spinlock_lock (&app_wrk->seg_adds_lock);
+  clib_fifo_foreach (handle, app_wrk->seg_adds, ({
+		       if (*handle == segment_handle)
+			 {
+			   *handle = SESSION_INVALID_HANDLE;
+			   canceled = 1;
+			 }
+		     }));
+  clib_spinlock_unlock (&app_wrk->seg_adds_lock);
+
+  return canceled;
 }
 
 void
@@ -919,6 +956,11 @@ app_worker_del_segment_notify (app_worker_t *app_wrk, u64 segment_handle)
 {
   session_event_t evt = { .event_type = SESSION_CTRL_EVT_APP_DEL_SEGMENT,
 			  .as_u64[1] = segment_handle };
+
+  /* App was not told about the segment yet, so it needs neither the add nor the del */
+  if (clib_atomic_load_relax_n (&app_wrk->n_seg_adds) &&
+      app_worker_cancel_segment_add (app_wrk, segment_handle))
+    return;
 
   app_worker_add_event_custom (app_wrk, vlib_get_thread_index (), &evt);
 }

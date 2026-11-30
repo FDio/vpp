@@ -96,6 +96,35 @@ app_worker_send_worker_update_reply (app_worker_t *app_wrk, session_handle_t sh)
   app_wrk_send_ctrl_evt (app_wrk, SESSION_CTRL_EVT_WORKER_UPDATE_REPLY, &m, sizeof (m));
 }
 
+/* Sends the app worker's queued segment adds, popped only under the mq lock. Returns 0 if all are
+ * sent, 1 if the ctrl ring is full and -1 if sending fails */
+static int
+app_worker_send_seg_adds (app_worker_t *app_wrk, application_t *app, svm_msg_q_t *mq)
+{
+  u64 segment_handle;
+
+  while (clib_atomic_load_relax_n (&app_wrk->n_seg_adds))
+    {
+      clib_spinlock_lock (&app_wrk->seg_adds_lock);
+      segment_handle = *clib_fifo_head (app_wrk->seg_adds);
+      /* Canceled adds (invalid handles) are only discarded, so they need no room */
+      if (segment_handle != SESSION_INVALID_HANDLE &&
+	  svm_msg_q_or_ring_is_full (mq, SESSION_MQ_CTRL_EVT_RING))
+	{
+	  clib_spinlock_unlock (&app_wrk->seg_adds_lock);
+	  return 1;
+	}
+      clib_fifo_advance_head (app_wrk->seg_adds, 1);
+      clib_atomic_fetch_sub_relax (&app_wrk->n_seg_adds, 1);
+      clib_spinlock_unlock (&app_wrk->seg_adds_lock);
+      if (segment_handle == SESSION_INVALID_HANDLE)
+	continue;
+      if (app->cb_fns.add_segment_callback (app_wrk->wrk_index, segment_handle))
+	return -1;
+    }
+  return 0;
+}
+
 always_inline int
 app_worker_flush_events_inline (app_worker_t *app_wrk,
 				clib_thread_index_t thread_index,
@@ -119,6 +148,28 @@ app_worker_flush_events_inline (app_worker_t *app_wrk,
 	{
 	  app_worker_set_mq_wrk_congested (app_wrk, thread_index);
 	  return 0;
+	}
+
+      /* Segment adds first, since this worker's notifications may refer to their segments. The
+       * callbacks below don't add segments, so adds queued meanwhile can wait for the next flush */
+      if (PREDICT_FALSE (clib_atomic_load_relax_n (&app_wrk->n_seg_adds)))
+	{
+	  rv = app_worker_send_seg_adds (app_wrk, app, mq);
+	  /* Failed ctrl evt delivery is fatal, as below. Force detach, mq locked */
+	  if (PREDICT_FALSE (rv < 0))
+	    {
+	      application_force_detach (app);
+	      return 0;
+	    }
+	  if (rv)
+	    {
+	      /* Ctrl ring full, so this worker's notifications wait for the adds. Mark the mq
+	       * congested only if there are any, as their flush retries and unsets it */
+	      if (n_evts)
+		app_worker_set_mq_wrk_congested (app_wrk, thread_index);
+	      svm_msg_q_unlock (mq);
+	      return 0;
+	    }
 	}
     }
 

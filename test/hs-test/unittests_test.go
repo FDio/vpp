@@ -6,8 +6,9 @@ import (
 
 func init() {
 	RegisterNoTopoTests(HttpUnitTest, TcpUnitTest, UdpUnitTest, SvmUnitTest, SessionUnitTest, QuicUnitTest,
-		QuicQuiclyUnitTest)
-	RegisterNoTopoMWTests(HttpListenerMetadataMWTest, SessionListenerWorkerUpdateMWTest)
+		QuicQuiclyUnitTest, SessionSegmentHandlesTest, SessionSegmentAddsMqFullTest)
+	RegisterNoTopoMWTests(HttpListenerMetadataMWTest, SessionListenerWorkerUpdateMWTest,
+		SessionSegmentAddOrderMWTest)
 }
 
 func runUnitTest(s *NoTopoSuite, vppCmd string) {
@@ -54,6 +55,20 @@ func SessionListenerWorkerUpdateMWTest(s *NoTopoSuite) {
 	s.CpusPerVppContainer = 3
 	s.SetupTest()
 	runUnitTest(s, "test session listener-worker-update")
+}
+
+func SessionSegmentAddOrderMWTest(s *NoTopoSuite) {
+	s.CpusPerVppContainer = 3
+	s.SetupTest()
+	runUnitTest(s, "test session segment-add-order")
+}
+
+func SessionSegmentHandlesTest(s *NoTopoSuite) {
+	runUnitTest(s, "test session segment-handles")
+}
+
+func SessionSegmentAddsMqFullTest(s *NoTopoSuite) {
+	runUnitTest(s, "test session segment-adds-mq-full")
 }
 
 func SessionUnitTest(s *NoTopoSuite) {

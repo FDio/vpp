@@ -73,6 +73,13 @@ typedef struct app_worker_
   /* Vector of vpp workers mq congestion flags */
   u8 *wrk_mq_congested;
 
+  /** Segment adds, sent by whichever vpp worker flushes events first, because notifications from
+   * any worker may refer to the segments. Only for apps with mqs. Anything sent to the app that
+   * refers to a segment must go through the flush, to follow the segment's add */
+  u64 *seg_adds;
+  u32 n_seg_adds;
+  clib_spinlock_t seg_adds_lock;
+
   /** Protects detached seg managers */
   clib_spinlock_t detached_seg_managers_lock;
 

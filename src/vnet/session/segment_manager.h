@@ -107,7 +107,8 @@ segment_manager_t *segment_manager_get_if_valid (u32 index);
 u32 segment_manager_index (segment_manager_t * sm);
 
 /**
- * Add segment without lock
+ * Add segment without lock. With notify_app, the caller must hold the segment manager's writer
+ * lock, so the app's add is queued before other threads can use the segment.
  *
  * @param sm		Segment manager
  * @param segment_size	Size of segment to be added
