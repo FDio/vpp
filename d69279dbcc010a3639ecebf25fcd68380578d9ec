@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "bb55d744_c2430792",
+        "filename": "test/test_linux_cp.py",
+        "patchSetId": 2
+      },
+      "lineNbr": 378,
+      "author": {
+        "id": 366
+      },
+      "writtenOn": "2026-11-30T22:07:14Z",
+      "side": 1,
+      "message": "Can you replace the literal `2` with some variable or named constant that makes it more clear what the significance of `2` is?\n\nThe easiest approach might be to just declare a constant like `ARP_OPCODE_REPLY \u003d 2` and then reference `ARP_OPCODE_REPLY` in the assert.",
+      "revId": "d69279dbcc010a3639ecebf25fcd68380578d9ec",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
