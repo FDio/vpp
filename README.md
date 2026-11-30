@@ -38,7 +38,6 @@ doc/releasenotes.
 | src/vat                | VPP API test program                        |
 | src/vlib               | VPP application library                     |
 | src/vlibapi            | VPP API library                             |
-| src/vlibmemory         | VPP Memory management                       |
 | src/vnet               | VPP networking                              |
 | src/vpp                | VPP application                             |
 | src/vpp-api            | VPP application API bindings                |

@@ -6,8 +6,8 @@
 
 #include <vlib/vlib.h>
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
-#include <vlibmemory/memory_api.h>
+#include <vlib/api/api.h>
+#include <vlib/api/memory_api.h>
 
 VLIB_REGISTER_LOG_CLASS (vl_api_client_log) = {
   .class_name = "api",
@@ -17,10 +17,10 @@ VLIB_REGISTER_LOG_CLASS (vl_api_client_log) = {
 #define log_debug(...) vlib_log_debug (vl_api_client_log.class, __VA_ARGS__)
 #define log_warn(...)  vlib_log_warn (vl_api_client_log.class, __VA_ARGS__)
 
-#include <vlibmemory/vl_memory_msg_enum.h>	/* enumerate all vlib messages */
+#include <vlibapi/vl_memory_msg_enum.h> /* enumerate all vlib messages */
 
 #define vl_typedefs		/* define message structures */
-#include <vlibmemory/vl_memory_api_h.h>
+#include <vlibapi/vl_memory_api_h.h>
 #undef vl_typedefs
 
 volatile int **vl_api_queue_cursizes;
@@ -505,7 +505,7 @@ vl_mem_api_init (const char *region_name)
 #undef _
 
 #define vl_msg_name_crc_list
-#include <vlibmemory/memclnt.api.h>
+#include <vlibapi/memclnt.api.h>
 #undef vl_msg_name_crc_list
 
 #define _(id, n, crc)                                                                              \

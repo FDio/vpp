@@ -18,16 +18,10 @@
 #include <vppinfra/byte_order.h>
 #include <vppinfra/error.h>
 #include <vppinfra/elog.h>
+#include <svm/svm.h>
 #include <svm/queue.h>
-#include <vlib/vlib.h>
-#include <vlib/unix/unix.h>
-#include <vlibmemory/memory_api.h>
-#include <vlibmemory/vl_memory_msg_enum.h>
-#include <vlibapi/api_common.h>
-
-#define vl_typedefs
-#include <vlibmemory/vl_memory_api_h.h>
-#undef vl_typedefs
+#include <vlibapi/api.h>
+#include <vlibapi/memory_shared.h>
 
 #define DEBUG_MESSAGE_BUFFER_OVERRUN 0
 
@@ -49,7 +43,7 @@ vl_msg_api_alloc_internal (svm_region_t *vlib_rp, int nbytes, int pool,
   nbytes += 4;
 #endif
 
-  ASSERT (pool == 0 || vlib_get_thread_index () == 0);
+  ASSERT (pool == 0 || os_get_thread_index () == 0);
 
   if (shmem_hdr == 0)
     {

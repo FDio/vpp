@@ -8,6 +8,10 @@
 #ifndef included_vlib_h
 #define included_vlib_h
 
+#ifdef VLIB_INCLUDE_FORBIDDEN
+#error "vlib depends on vlibapi, this code must not include vlib headers"
+#endif
+
 #include <vppinfra/clib.h>
 #include <vppinfra/elf_clib.h>
 #include <vppinfra/callback.h>

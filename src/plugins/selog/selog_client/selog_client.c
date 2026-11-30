@@ -397,12 +397,12 @@ selog_client_bapi_hookup (void)
     .size = sizeof (vl_api_##n##_t),                                                               \
     .traced = (u32) 1,                                                                             \
   });                                                                                              \
-  vl_api_desc_register_msg (vlibapi_get_main (), vl_memclnt_client_api_desc (), #n, VL_API_##N + 1);
+  vl_api_desc_register_msg (vlibapi_get_main (), vl_memclnt_api_desc (), #n, VL_API_##N + 1);
   foreach_memclnt_msg;
 #undef _
 
   /* control_ping is only sent */
-  vl_api_desc_register_msg (vlibapi_get_main (), vl_memclnt_client_api_desc (), "control_ping",
+  vl_api_desc_register_msg (vlibapi_get_main (), vl_memclnt_api_desc (), "control_ping",
 			    VL_API_CONTROL_PING + 1);
 }
 

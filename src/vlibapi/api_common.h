@@ -182,6 +182,9 @@ void *vl_msg_push_heap (void);
 void *vl_msg_push_heap_w_region (svm_region_t * vlib_rp);
 void vl_msg_pop_heap (void *oldheap);
 void vl_msg_pop_heap_w_region (svm_region_t * vlib_rp, void *oldheap);
+void vl_api_set_elog_main (elog_main_t *m);
+int vl_api_set_elog_trace_api_messages (int enable);
+int vl_api_get_elog_trace_api_messages (void);
 
 typedef clib_error_t *(vl_msg_api_init_function_t) (u32 client_index);
 

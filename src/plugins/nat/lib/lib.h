@@ -10,6 +10,7 @@
 #ifndef included_nat_lib_h__
 #define included_nat_lib_h__
 
+#include <vlib/vlib.h>
 #include <vlibapi/api.h>
 
 typedef struct

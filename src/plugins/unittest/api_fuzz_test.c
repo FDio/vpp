@@ -12,6 +12,7 @@
 #include <vlib/vlib.h>
 #include <vlib/unix/unix.h>
 #include <vlibapi/api.h>
+#include <vlib/api/api.h>
 
 static u32 fuzz_seed = 0xdeaddabe;
 static u16 fuzz_first;
