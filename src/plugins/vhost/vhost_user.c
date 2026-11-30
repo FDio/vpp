@@ -391,6 +391,42 @@ vhost_user_set_operation_mode (vhost_user_intf_t *vui,
     }
 }
 
+static void
+vhost_user_vring_grow (vhost_user_intf_t *vui, u32 q)
+{
+  vlib_main_t *vm = vlib_get_main ();
+  u32 i, new_max_q, old_max_q = vec_len (vui->vrings);
+
+  if (q < vui->num_qid || q >= (VHOST_VRING_MAX_MQ_PAIR_SZ << 1))
+    return;
+
+  if (q >= old_max_q)
+    {
+      /*
+       * Double the array size if it is less than 64 entries.
+       * Slow down thereafter.
+       */
+      new_max_q = old_max_q;
+      while (new_max_q <= q)
+	new_max_q = (new_max_q < (VHOST_VRING_INIT_MQ_PAIR_SZ << 3)) ?
+		      new_max_q << 1 :
+		      new_max_q + (VHOST_VRING_INIT_MQ_PAIR_SZ << 2);
+      if (new_max_q > (VHOST_VRING_MAX_MQ_PAIR_SZ << 1))
+	new_max_q = (VHOST_VRING_MAX_MQ_PAIR_SZ << 1);
+
+      /* sync with the worker threads, vrings may move due to realloc */
+      vlib_worker_thread_barrier_sync (vm);
+      vec_validate_aligned (vui->vrings, new_max_q - 1, CLIB_CACHE_LINE_BYTES);
+      vlib_worker_thread_barrier_release (vm);
+
+      for (i = old_max_q; i < vec_len (vui->vrings); i++)
+	vhost_user_vring_init (vui, i);
+    }
+
+  /* grow vrings by pair (RX + TX) */
+  vui->num_qid = (q & 1) ? (q + 1) : (q + 2);
+}
+
 static clib_error_t *
 vhost_user_socket_read (clib_file_t * uf)
 {
@@ -641,6 +677,7 @@ vhost_user_socket_read (clib_file_t * uf)
     case VHOST_USER_SET_VRING_NUM:
       vu_log_debug (vui, "if %d msg VHOST_USER_SET_VRING_NUM idx %d num %d",
 		    vui->hw_if_index, msg.state.index, msg.state.num);
+      vhost_user_vring_grow (vui, msg.state.index);
 
       if ((msg.state.num > 32768) ||	/* maximum ring size is 32768 */
 	  (msg.state.num == 0) ||	/* it cannot be zero */
@@ -658,6 +695,7 @@ vhost_user_socket_read (clib_file_t * uf)
     case VHOST_USER_SET_VRING_ADDR:
       vu_log_debug (vui, "if %d msg VHOST_USER_SET_VRING_ADDR idx %d",
 		    vui->hw_if_index, msg.state.index);
+      vhost_user_vring_grow (vui, msg.state.index);
 
       if (msg.state.index >= vui->num_qid)
 	{
@@ -731,49 +769,14 @@ vhost_user_socket_read (clib_file_t * uf)
 		    vui->hw_if_index, msg.u64);
 
       q = (u8) (msg.u64 & 0xFF);
-      if (vui->num_qid > q)
+      vhost_user_vring_grow (vui, q);
+
+      /* if there is old fd, delete and close it */
+      if (vui->vrings[q].callfd_idx != ~0)
 	{
-	  /* if there is old fd, delete and close it */
-	  if (vui->vrings[q].callfd_idx != ~0)
-	    {
-	      clib_file_t *uf =
-		clib_file_get (&file_main, vui->vrings[q].callfd_idx);
-	      clib_file_del (&file_main, uf);
-	      vui->vrings[q].callfd_idx = ~0;
-	    }
-	}
-      else if (vec_len (vui->vrings) > q)
-	{
-	  /* grow vrings by pair (RX + TX) */
-	  vui->num_qid = (q & 1) ? (q + 1) : (q + 2);
-	}
-      else
-	{
-	  u32 i, new_max_q, old_max_q = vec_len (vui->vrings);
-
-	  /*
-	   * Double the array size if it is less than 64 entries.
-	   * Slow down thereafter.
-	   */
-	  if (vec_len (vui->vrings) < (VHOST_VRING_INIT_MQ_PAIR_SZ << 3))
-	    new_max_q = vec_len (vui->vrings) << 1;
-	  else
-	    new_max_q = vec_len (vui->vrings) +
-	      (VHOST_VRING_INIT_MQ_PAIR_SZ << 2);
-	  if (new_max_q > (VHOST_VRING_MAX_MQ_PAIR_SZ << 1))
-	    new_max_q = (VHOST_VRING_MAX_MQ_PAIR_SZ << 1);
-
-	  /* sync with the worker threads, vrings may move due to realloc */
-	  vlib_worker_thread_barrier_sync (vm);
-	  vec_validate_aligned (vui->vrings, new_max_q - 1,
-				CLIB_CACHE_LINE_BYTES);
-	  vlib_worker_thread_barrier_release (vm);
-
-	  for (i = old_max_q; i < vec_len (vui->vrings); i++)
-	    vhost_user_vring_init (vui, i);
-
-	  /* grow vrings by pair (RX + TX) */
-	  vui->num_qid = (q & 1) ? (q + 1) : (q + 2);
+	  clib_file_t *uf = clib_file_get (&file_main, vui->vrings[q].callfd_idx);
+	  clib_file_del (&file_main, uf);
+	  vui->vrings[q].callfd_idx = ~0;
 	}
 
       if (!(msg.u64 & VHOST_USER_VRING_NOFD_MASK))
@@ -800,6 +803,7 @@ vhost_user_socket_read (clib_file_t * uf)
 		    vui->hw_if_index, msg.u64);
 
       q = (u8) (msg.u64 & 0xFF);
+      vhost_user_vring_grow (vui, q);
       if (q >= vui->num_qid)
 	{
 	  vu_log_debug (vui, "invalid vring index VHOST_USER_SET_VRING_KICK:"
@@ -845,6 +849,7 @@ vhost_user_socket_read (clib_file_t * uf)
 		    vui->hw_if_index, msg.u64);
 
       q = (u8) (msg.u64 & 0xFF);
+      vhost_user_vring_grow (vui, q);
       if (q >= vui->num_qid)
 	{
 	  vu_log_debug (vui, "invalid vring index VHOST_USER_SET_VRING_ERR:"
@@ -870,6 +875,7 @@ vhost_user_socket_read (clib_file_t * uf)
       vu_log_debug (vui,
 		    "if %d msg VHOST_USER_SET_VRING_BASE idx %d num 0x%x",
 		    vui->hw_if_index, msg.state.index, msg.state.num);
+      vhost_user_vring_grow (vui, msg.state.index);
       if (msg.state.index >= vui->num_qid)
 	{
 	  vu_log_debug (vui, "invalid vring index VHOST_USER_SET_VRING_ADDR:"
