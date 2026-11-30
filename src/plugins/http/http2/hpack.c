@@ -542,6 +542,29 @@ hpack_discard_header (u8 **src, u8 *end, hpack_dynamic_table_t *dt, u8 **scratch
   return rv;
 }
 
+static hpack_error_t
+hpack_discard_fields (u8 *src, u8 *end, hpack_dynamic_table_t *dt)
+{
+  u8 *scratch = 0;
+  hpack_error_t rv = HPACK_ERROR_NONE;
+
+  while (src != end && !rv)
+    rv = hpack_discard_header (&src, end, dt, &scratch);
+  vec_free (scratch);
+  return rv;
+}
+
+http2_error_t
+hpack_discard_header_block (u8 *src, u32 src_len, hpack_dynamic_table_t *dt)
+{
+  u8 *end = src + src_len;
+  hpack_error_t rv = hpack_decode_table_size_updates (&src, end, dt);
+
+  if (!rv)
+    rv = hpack_discard_fields (src, end, dt);
+  return hpack_error_to_http2_error[rv];
+}
+
 /* Requests whose headers don't fit the buffer are rejected without closing the connection, so the
  * rest of their field block must still be decoded to keep the dynamic table in sync with the peer's
  * encoder (RFC 9113 Section 10.5.1). */
@@ -549,7 +572,7 @@ static hpack_error_t
 hpack_decode_request_header (u8 **src, u8 *end, u8 **buf, uword *buf_len, u32 *name_len,
 			     u32 *value_len, void *decoder_ctx, u8 *never_index)
 {
-  u8 *p = *src, *scratch = 0;
+  u8 *p = *src;
   hpack_error_t rv;
 
   rv = hpack_decode_header (src, end, buf, buf_len, name_len, value_len, decoder_ctx, never_index);
@@ -557,10 +580,7 @@ hpack_decode_request_header (u8 **src, u8 *end, u8 **buf, uword *buf_len, u32 *n
     return rv;
 
   /* Retry the field that overflowed, then discard the remaining fields. */
-  do
-    rv = hpack_discard_header (&p, end, decoder_ctx, &scratch);
-  while (!rv && p != end);
-  vec_free (scratch);
+  rv = hpack_discard_fields (p, end, decoder_ctx);
 
   /* Still too large for the request */
   return rv ? rv : HPACK_ERROR_UNKNOWN;

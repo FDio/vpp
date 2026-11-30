@@ -25,6 +25,7 @@ import (
 var h2Tests = map[string][]func(s *Http2Suite){}
 var h2SoloTests = map[string][]func(s *Http2Suite){}
 var h2MWTests = map[string][]func(s *Http2Suite){}
+var h2StartupConfigs = map[string]Stanza{}
 
 const (
 	h2specdFromPort   int = 30000
@@ -58,6 +59,14 @@ func RegisterH2SoloTests(tests ...func(s *Http2Suite)) {
 }
 func RegisterH2MWTests(tests ...func(s *Http2Suite)) {
 	h2MWTests[GetTestFilename()] = tests
+}
+
+func SetHttp2TestStartupConfig(config Stanza, tests ...func(s *Http2Suite)) {
+	filename := GetTestFilename()
+	for _, test := range tests {
+		funcName := runtime.FuncForPC(reflect.ValueOf(test).Pointer()).Name()
+		h2StartupConfigs[filename+"/"+strings.Split(funcName, ".")[2]] = config
+	}
 }
 
 func (s *Http2Suite) SetupSuite() {
@@ -157,7 +166,7 @@ var _ = Describe("Http2Suite", Ordered, ContinueOnFailure, Label("HTTP", "HTTP2"
 		s.SetupSuite()
 	})
 	BeforeEach(func() {
-		s.SetupTest()
+		s.SetupTest(h2StartupConfigs[CurrentSpecReport().LeafNodeText])
 	})
 	AfterAll(func() {
 		s.TeardownSuite()

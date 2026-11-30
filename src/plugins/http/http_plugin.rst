@@ -11,6 +11,61 @@ Overview
 This plugin adds the HTTP protocol to VPP's Host Stack.
 As a result parsing and serializing of HTTP/1 requests or responses are available for internal VPP applications.
 
+HTTP/2 startup configuration
+----------------------------
+
+Place HTTP/2 options in the ``http2`` block inside ``http`` in ``startup.conf``.
+For example, to allow 255 concurrent streams per connection, set
+``max-concurrent-streams`` as follows.
+
+.. code-block:: text
+
+  http {
+    http2 {
+      max-concurrent-streams 255
+    }
+  }
+
+.. list-table::
+   :header-rows: 1
+
+   * - Option
+     - Default
+     - Accepted range
+     - Description
+   * - ``max-concurrent-streams``
+     - 100
+     - 1–4,294,967,295
+     - Maximum number of concurrent streams a peer can open per connection.
+   * - ``initial-window-size``
+     - 65,535 bytes
+     - 0–2,147,483,647 bytes
+     - Upper bound on the initial receive flow-control window for each stream.
+   * - ``max-frame-size``
+     - 16,384 bytes
+     - 16,384–16,777,215 bytes
+     - Maximum payload size of a received frame.
+       The payload and its 9-byte frame header must fit in the transport receive
+       FIFO, sized by ``fifo-size`` in the outer ``http`` block.
+   * - ``max-header-list-size``
+     - 16,384 bytes
+     - 0–4,294,967,295 bytes
+     - Maximum size of an incoming header list after decompression.
+   * - ``header-table-size``
+     - 4,096 bytes
+     - 4,096–65,536 bytes
+     - Maximum HPACK dynamic table size VPP advertises to the peer.
+
+VPP computes the advertised ``max-header-list-size`` as the smaller of the
+configured value and half the application's receive FIFO size. The advertised
+``initial-window-size`` is the smaller of the configured value and the FIFO
+size minus the advertised header list limit and ``sizeof(http_msg_t)``. For
+example, with a 4,096-byte receive FIFO and default settings, VPP advertises an
+initial window of 2,048-byte minus the size of ``http_msg_t``.
+
+The HPACK decoder starts with a 4,096-byte limit and applies the configured
+``header-table-size`` when the peer acknowledges the initial SETTINGS frame.
+
 Usage
 -----
 
