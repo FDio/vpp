@@ -3,6 +3,7 @@
  */
 
 #include <vppinfra/format.h>
+#include <vppinfra/random.h>
 #include <vppinfra/test/test.h>
 #include <vppinfra/vector/index_to_ptr.h>
 
@@ -52,7 +53,64 @@ test_clib_index_to_ptr_u32 (clib_error_t *err)
   return err;
 }
 
+static_always_inline void
+index_to_ptr_round_up (u32 *indices, void *base, u8 shift, void **ptrs, u32 n_elts)
+{
+  /* destination always has room here, same as in vlib_get_buffers () */
+  clib_index_to_ptr_u32 (indices, base, shift, ptrs, round_pow2 (n_elts, 8));
+}
+
+static_always_inline u16 *
+perftest_lengths (test_perf_t *tp)
+{
+  u16 *len = test_mem_alloc (tp->n_ops * sizeof (len[0]));
+  u32 seed = 0xdeadbeef;
+
+  for (u32 i = 0; i < tp->n_ops; i++)
+    len[i] = tp->arg0 + (random_u32 (&seed) >> 8) % (tp->arg1 - tp->arg0 + 1);
+
+  return len;
+}
+
+#define _(v, f)                                                                                    \
+  __test_perf_fn void perftest_##v (test_perf_t *tp)                                               \
+  {                                                                                                \
+    u16 *len = perftest_lengths (tp);                                                              \
+    u32 *indices = test_mem_alloc (256 * sizeof (indices[0]));                                     \
+    void **ptrs = test_mem_alloc (256 * sizeof (ptrs[0]));                                         \
+    void *base = (void *) 0x100000000;                                                             \
+                                                                                                   \
+    test_perf_event_enable (tp);                                                                   \
+                                                                                                   \
+    for (u32 i = 0; i < tp->n_ops; i++)                                                            \
+      {                                                                                            \
+	f (indices, base, 6, ptrs, len[i]);                                                        \
+	asm volatile ("" : : "r"(ptrs) : "memory");                                                \
+      }                                                                                            \
+                                                                                                   \
+    test_perf_event_disable (tp);                                                                  \
+  }
+_ (exact, clib_index_to_ptr_u32)
+_ (round_up, index_to_ptr_round_up)
+#undef _
+
+#define PERF_PAIR(lo, hi, str)                                                                     \
+  {                                                                                                \
+    .name = str " exact",                                                                          \
+    .n_ops = 1 << 16,                                                                              \
+    .arg0 = lo,                                                                                    \
+    .arg1 = hi,                                                                                    \
+    .fn = perftest_exact,                                                                          \
+  },                                                                                               \
+  {                                                                                                \
+    .name = str " round-up", .n_ops = 1 << 16, .arg0 = lo, .arg1 = hi, .fn = perftest_round_up,    \
+  }
+
 REGISTER_TEST (clib_index_to_ptr_u32) = {
   .name = "clib_index_to_ptr_u32",
   .fn = test_clib_index_to_ptr_u32,
+  .perf_tests = PERF_TESTS (PERF_PAIR (5, 5, "n=5"), PERF_PAIR (13, 13, "n=13"),
+			    PERF_PAIR (43, 43, "n=43"), PERF_PAIR (125, 125, "n=125"),
+			    PERF_PAIR (253, 253, "n=253"), PERF_PAIR (1, 32, "rand 1-32"),
+			    PERF_PAIR (1, 256, "rand 1-256"), PERF_PAIR (224, 256, "rand 224-256")),
 };
