@@ -14,7 +14,7 @@
 #include <ioam/export-common/ioam_export.h>
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vnet/ip/ip6_hop_by_hop.h>
 
 /* define message IDs */

@@ -3,7 +3,7 @@
  * Copyright (c) 2020 Cisco and/or its affiliates.
  */
 
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <cnat/cnat_node.h>
 #include <cnat/cnat_translation.h>
 #include <cnat/cnat_inline.h>

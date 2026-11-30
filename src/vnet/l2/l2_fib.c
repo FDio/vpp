@@ -16,7 +16,7 @@
 #include <vnet/l2/l2_learn.h>
 #include <vnet/l2/l2_bd.h>
 #include <vppinfra/bihash_template.c>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 #include <vnet/l2/l2.api_enum.h>
 #include <vnet/l2/l2.api_types.h>

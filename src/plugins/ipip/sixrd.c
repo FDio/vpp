@@ -17,7 +17,7 @@
 
 #include "ipip.h"
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vnet/adj/adj.h>
 #include <vnet/adj/adj_delegate.h>
 #include <vnet/adj/adj_midchain.h>

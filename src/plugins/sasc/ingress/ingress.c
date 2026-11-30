@@ -6,7 +6,7 @@
 #include "ingress.h"
 #include <vnet/vnet.h>
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 sasc_ingress_main_t sasc_ingress_main;
 

@@ -17,7 +17,7 @@
 #include <vnet/ip-neighbor/ip4_neighbor.h>
 #include <vnet/ip-neighbor/ip_neighbor_dp.h>
 
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 /**
  * @file

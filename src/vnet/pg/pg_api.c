@@ -7,7 +7,7 @@
  */
 
 #include <vnet/vnet.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vnet/pg/pg.h>
 
 #include <vnet/pg/pg.api_enum.h>

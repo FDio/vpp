@@ -4,7 +4,7 @@
  */
 
 #include <vnet/vnet.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 #include <vnet/udp/udp_local.h>
 #include <vnet/udp/udp_encap.h>

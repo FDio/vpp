@@ -6,7 +6,7 @@
 #include <vnet/vnet.h>
 #include <vnet/ip/ip6_link.h>
 #include <vppinfra/error.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <wireguard/wireguard.h>
 #include <wireguard/wireguard_send.h>
 

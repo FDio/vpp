@@ -8,7 +8,7 @@
 #include <vnet/vnet.h>
 #include <vpp/app/version.h>
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vnet/tm/tm.api_enum.h>
 #include <vnet/tm/tm.api_types.h>
 #include <vppinfra/hash.h>

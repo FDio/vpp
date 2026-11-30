@@ -5,7 +5,7 @@
 
 #include <vat/vat.h>
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vppinfra/error.h>
 
 #include <vnet/ethernet/mac_address.h>
@@ -14,7 +14,7 @@
 /* define message IDs */
 #include <lisp/lisp-cp/lisp.api_enum.h>
 #include <lisp/lisp-cp/lisp.api_types.h>
-#include <vlibmemory/vlib.api_types.h>
+#include <vlib/api/vlib.api_types.h>
 
 typedef struct
 {

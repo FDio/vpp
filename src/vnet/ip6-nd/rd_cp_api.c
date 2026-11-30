@@ -7,7 +7,7 @@
 #include <vnet/ip6-nd/rd_cp.h>
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 /* define message IDs */
 #include <vnet/ip6-nd/rd_cp.api_enum.h>

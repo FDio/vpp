@@ -6,7 +6,7 @@
 #ifndef __CNAT_NODE_H__
 #define __CNAT_NODE_H__
 
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vnet/dpo/load_balance.h>
 #include <vnet/dpo/load_balance_map.h>
 #include <vnet/ip/ip_psh_cksum.h>

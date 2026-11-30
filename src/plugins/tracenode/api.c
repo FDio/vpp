@@ -5,7 +5,7 @@
 
 #include <vlib/vlib.h>
 #include <tracenode/tracenode.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 /* define message IDs */
 #include <tracenode/tracenode.api_enum.h>

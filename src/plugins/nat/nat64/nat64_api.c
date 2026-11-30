@@ -4,7 +4,7 @@
  */
 
 #include <vnet/ip/ip_types_api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <nat/nat64/nat64.h>
 #include <nat/nat64/nat64.api_enum.h>
 #include <nat/nat64/nat64.api_types.h>

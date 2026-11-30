@@ -4,7 +4,7 @@
  */
 
 #include <cnat/cnat_session.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <cnat/cnat_client.h>
 
 static uword

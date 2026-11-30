@@ -17,7 +17,7 @@
 #include <vpp/app/version.h>
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 /* define message IDs */
 #include <vnet/ip6-nd/ip6_nd.api_enum.h>

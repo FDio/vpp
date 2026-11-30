@@ -9,7 +9,7 @@
 #include <pvti/pvti.h>
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vpp/app/version.h>
 #include <stdbool.h>
 

@@ -2,7 +2,7 @@
  * Copyright (c) 2020 Cisco and/or its affiliates.
  */
 
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <nat/nat66/nat66.h>
 #include <nat/nat66/nat66.api_enum.h>
 #include <nat/nat66/nat66.api_types.h>

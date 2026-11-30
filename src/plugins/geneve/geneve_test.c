@@ -5,7 +5,7 @@
 
 #include <vat/vat.h>
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vppinfra/error.h>
 
 #include <vnet/ip/ip.h>
@@ -15,7 +15,7 @@
 /* define message IDs */
 #include <geneve/geneve.api_enum.h>
 #include <geneve/geneve.api_types.h>
-#include <vlibmemory/vlib.api_types.h>
+#include <vlib/api/vlib.api_types.h>
 
 typedef struct
 {

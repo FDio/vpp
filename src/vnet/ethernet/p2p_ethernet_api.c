@@ -7,7 +7,7 @@
  */
 
 #include <vnet/vnet.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vnet/ethernet/p2p_ethernet.h>
 
 #include <vnet/ethernet/p2p_ethernet.api_enum.h>

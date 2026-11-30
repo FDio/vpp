@@ -9,7 +9,7 @@
 #include <mdata/mdata.h>
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vppinfra/callback_data.h>
 #include <vpp/app/version.h>
 #include <stdbool.h>

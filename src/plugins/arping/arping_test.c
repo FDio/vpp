@@ -8,14 +8,14 @@
 
 #include <vat/vat.h>
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 #include <vppinfra/error.h>
 #include <arping/arping.h>
 
 #define __plugin_msg_base arping_test_main.msg_id_base
 #include <vlibapi/vat_helper_macros.h>
-#include <vlibmemory/vlib.api_types.h>
+#include <vlib/api/vlib.api_types.h>
 
 /* declare message IDs */
 #include <arping/arping.api_enum.h>

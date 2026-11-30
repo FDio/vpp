@@ -23,7 +23,7 @@
 #include <vnet/ethernet/ethernet.h>
 #include <vpp/app/version.h>
 #include <vpp/vnet/config.h>
-#include <vlibmemory/memclnt.api_enum.h> /* To get the last static message id */
+#include <vlibapi/memclnt.api_enum.h> /* To get the last static message id */
 #include <limits.h>
 
 /*

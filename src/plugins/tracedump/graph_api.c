@@ -3,7 +3,7 @@
  */
 
 #include <vnet/vnet.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 #include <tracedump/graph.api_enum.h>
 #include <tracedump/graph.api_types.h>

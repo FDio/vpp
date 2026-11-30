@@ -10,7 +10,7 @@
 #include <idpf/idpf.h>
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 /* define message IDs */
 #include <idpf/idpf.api_enum.h>

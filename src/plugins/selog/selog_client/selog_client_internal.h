@@ -7,8 +7,8 @@
 #define __included_selog_client_internal_h__
 
 #include <svm/ssvm.h>
-#include <vlibmemory/socket_client.h>
-#include <vlibmemory/memory_client.h>
+#include <vlibapi/socket_client.h>
+#include <vlibapi/memory_client.h>
 #include <selog/selog_shared.h>
 #include "selog_client.h"
 

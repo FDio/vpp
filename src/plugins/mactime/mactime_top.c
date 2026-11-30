@@ -5,9 +5,9 @@
 #include <vppinfra/vec.h>
 #include <mactime/mactime_device.h>
 #include <vlibapi/api_common.h>
-#include <vlibmemory/memory_client.h>
-#include <vlibmemory/api.h>
-#include <vlibmemory/socket_client.h>
+#include <vlibapi/memory_client.h>
+#include <vlib/api/api.h>
+#include <vlibapi/socket_client.h>
 #include <vnet/api_errno.h>
 #include <svm/queue.h>
 

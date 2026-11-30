@@ -12,7 +12,7 @@
 #include <vnet/ip-neighbor/ip_neighbor.api_enum.h>
 #include <vnet/ip-neighbor/ip_neighbor.api_types.h>
 
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 /**
  * Database of registered watchers

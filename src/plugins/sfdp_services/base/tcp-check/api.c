@@ -5,7 +5,7 @@
 #include <vnet/sfdp/sfdp.h>
 #include <sfdp_services/base/tcp-check/tcp_check.h>
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vnet/ip/ip_types_api.h>
 #include <sfdp_services/base/tcp-check/tcp_check.api_enum.h>
 #include <sfdp_services/base/tcp-check/tcp_check.api_types.h>

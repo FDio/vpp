@@ -4,7 +4,7 @@
 
 /* l2/l2_arp_term.c: IP v4 ARP L2 BD termination */
 
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 #include <vnet/l2/l2_arp_term.h>
 #include <vnet/l2/l2_input.h>

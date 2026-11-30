@@ -3,7 +3,7 @@
  */
 
 #include <vnet/vnet.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vnet/devices/pipe/pipe.h>
 
 #include <vnet/devices/pipe/pipe.api_enum.h>

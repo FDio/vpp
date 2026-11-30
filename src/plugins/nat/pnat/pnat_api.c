@@ -7,7 +7,7 @@
 #include <vnet/vnet.h>
 #include <pnat/pnat.api_enum.h>
 #include <pnat/pnat.api_types.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vnet/fib/fib_table.h>
 #include <vnet/ip/ip.h>
 #include <vnet/ip/ip_types_api.h>

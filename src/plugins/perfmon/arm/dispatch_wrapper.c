@@ -5,7 +5,7 @@
 #include <vnet/vnet.h>
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vnet/plugin/plugin.h>
 #include <vpp/app/version.h>
 #include <linux/limits.h>

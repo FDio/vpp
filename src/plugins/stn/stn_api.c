@@ -4,7 +4,7 @@
  */
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 #include <plugins/stn/stn.h>
 #include <vnet/ip/format.h>

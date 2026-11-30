@@ -6,7 +6,7 @@
 #ifndef __included_uri_h__
 #define __included_uri_h__
 
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <svm/message_queue.h>
 #include <vnet/session/application_crypto.h>
 #include <vnet/session/session_types.h>

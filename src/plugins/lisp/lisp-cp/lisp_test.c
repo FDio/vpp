@@ -5,7 +5,7 @@
 
 #include <vat/vat.h>
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 clib_error_t *vat_plugin_register_one (vat_main_t * vam);
 clib_error_t *vat_plugin_register_cp (vat_main_t * vam);

@@ -5,7 +5,7 @@
 
 #include <vlib/vlib.h>
 #include <vlib/unix/plugin.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vpp/app/version.h>
 #include <vnet/vnet.h>
 #include <vppinfra/error.h>

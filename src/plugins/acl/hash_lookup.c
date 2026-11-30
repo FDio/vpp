@@ -6,7 +6,7 @@
 #include <netinet/in.h>
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 #include <vlib/vlib.h>
 #include <vnet/vnet.h>

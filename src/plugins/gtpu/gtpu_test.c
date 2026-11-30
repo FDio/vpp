@@ -5,7 +5,7 @@
 #include <unistd.h>
 #include <vat/vat.h>
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vppinfra/error.h>
 #include <gtpu/gtpu.h>
 #include <vnet/ip/ip_types_api.h>

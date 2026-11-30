@@ -2,7 +2,7 @@
  * Copyright (c) 2020 Doc.ai and/or its affiliates.
  */
 
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <wireguard/wireguard.h>
 #include <wireguard/wireguard_send.h>
 #include <wireguard/wireguard_timer.h>

@@ -16,7 +16,7 @@
 #include <nsh/nsh-md2-ioam/nsh_md2_ioam.h>
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 /* define message structures */
 #define vl_typedefs

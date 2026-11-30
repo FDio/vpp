@@ -6,7 +6,7 @@
 #include <vnet/sfdp/service.h>
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vnet/ip/ip_types_api.h>
 #include <vnet/sfdp/sfdp.api_enum.h>
 #include <vnet/sfdp/sfdp.api_types.h>

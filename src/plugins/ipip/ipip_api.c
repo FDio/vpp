@@ -4,7 +4,7 @@
 
 /* ipip_api.c - ipip api */
 
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vnet/api_errno.h>
 #include <vnet/fib/fib_table.h>
 #include <vnet/interface.h>

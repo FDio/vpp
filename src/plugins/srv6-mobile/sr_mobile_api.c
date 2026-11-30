@@ -9,7 +9,7 @@
 #include <stdint.h>
 #include <vnet/vnet.h>
 #include <vnet/srv6/sr.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 #include <vnet/interface.h>
 #include <vnet/api_errno.h>

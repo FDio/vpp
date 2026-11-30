@@ -45,7 +45,7 @@
 #include <vnet/ip/reass/ip6_sv_reass.h>
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vnet/sfdp/service.h>
 #define SFDP_DEFAULT_BITMAP SFDP_SERVICE_MASK (drop)
 

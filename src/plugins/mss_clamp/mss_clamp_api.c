@@ -10,7 +10,7 @@
 #include <mss_clamp/mss_clamp.api_enum.h>
 #include <mss_clamp/mss_clamp.api_types.h>
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vpp/app/version.h> /* VPP_BUILD_VER */
 
 #define REPLY_MSG_ID_BASE cm->msg_id_base

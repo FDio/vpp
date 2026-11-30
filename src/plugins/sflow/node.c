@@ -3,7 +3,7 @@
  */
 
 #include <vlib/vlib.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vnet/vnet.h>
 #include <vnet/pg/pg.h>
 #include <vppinfra/error.h>

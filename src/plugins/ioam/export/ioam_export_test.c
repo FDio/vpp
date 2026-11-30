@@ -11,7 +11,7 @@
 
 #include <vat/vat.h>
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vppinfra/error.h>
 
 #define __plugin_msg_base ioam_export_test_main.msg_id_base

@@ -6,7 +6,7 @@
 
 #include <sfdp_services/base/interface_input/interface_input.h>
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vnet/ip/ip_types_api.h>
 
 #include <sfdp_services/base/interface_input/interface_input.api_enum.h>

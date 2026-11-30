@@ -3,7 +3,7 @@
  * Copyright (c) 2020 Cisco and/or its affiliates.
  */
 
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vnet/ip/ip4.h>
 #include <vnet/ip/ip6.h>
 #include <cnat/cnat_node.h>

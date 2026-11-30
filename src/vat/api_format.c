@@ -11,8 +11,8 @@
 #include <vpp/api/types.h>
 #include <vppinfra/socket.h>
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
-#include <vlibmemory/memory_client.h>
+#include <vlib/api/api.h>
+#include <vlibapi/memory_client.h>
 #include <vlibapi/api_desc.h>
 #include <vnet/ip/ip.h>
 #include <vnet/ip-neighbor/ip_neighbor.h>
@@ -43,8 +43,8 @@
 #include <inttypes.h>
 #include <sys/stat.h>
 
-#include <vlibmemory/memclnt.api_enum.h>
-#include <vlibmemory/memclnt.api_types.h>
+#include <vlibapi/memclnt.api_enum.h>
+#include <vlibapi/memclnt.api_types.h>
 
 #define __plugin_msg_base 0
 #include <vlibapi/vat_helper_macros.h>

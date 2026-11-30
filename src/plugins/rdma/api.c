@@ -8,7 +8,7 @@
 #include <rdma/rdma.h>
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 /* define message IDs */
 #include <rdma/rdma.api_enum.h>

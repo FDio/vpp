@@ -7,7 +7,7 @@
  */
 
 #include <vnet/vnet.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vnet/feature/feature.h>
 
 #include <vnet/feature/feature.api_enum.h>

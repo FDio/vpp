@@ -11,7 +11,7 @@
 #include <vppinfra/string.h>
 #include <vpp/api/types.h>
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vpp/app/version.h>
 #include <vnet/ip/ip_types_api.h>
 

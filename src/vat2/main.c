@@ -21,8 +21,8 @@
 
 /* VPP API client includes */
 #include <vpp-api/client/vppapiclient.h>
-#include <vlibmemory/memclnt.api_types.h>
-#include <vlibmemory/memory_client.h>
+#include <vlibapi/memclnt.api_types.h>
+#include <vlibapi/memory_client.h>
 
 #include <limits.h>
 #include "vat2.h"

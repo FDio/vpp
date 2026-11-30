@@ -8,7 +8,7 @@
  * @brief BFD UDP transport layer implementation
  */
 #include <vppinfra/types.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vlib/vlib.h>
 #include <vlib/buffer.h>
 #include <vnet/ip/format.h>

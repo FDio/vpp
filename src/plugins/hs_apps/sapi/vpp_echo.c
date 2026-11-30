@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <signal.h>
 
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <svm/fifo_segment.h>
 
 #include <hs_apps/sapi/vpp_echo_common.h>
