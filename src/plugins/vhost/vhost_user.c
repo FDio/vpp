@@ -122,16 +122,15 @@ vhost_user_tx_thread_placement (vhost_user_intf_t *vui, u32 qid)
       rxvq->qid = q;
     }
 
-  FOR_ALL_VHOST_RXQ (q, vui)
-  {
-    vhost_user_vring_t *rxvq = &vui->vrings[q];
-    u32 qi = rxvq->queue_index;
+  for (q = 0; q < vec_len (vui->vrings); q += 2)
+    {
+      u32 qi = vui->vrings[q].queue_index;
 
-    if (rxvq->queue_index == ~0)
-      break;
-    for (u32 i = 0; i < vlib_get_n_threads (); i++)
-      vnet_hw_if_tx_queue_unassign_thread (vnm, qi, i);
-  }
+      if (qi == ~0)
+	continue;
+      for (u32 i = 0; i < vlib_get_n_threads (); i++)
+	vnet_hw_if_tx_queue_unassign_thread (vnm, qi, i);
+    }
 
   for (u32 i = 0; i < vlib_get_n_threads (); i++)
     {
