@@ -201,7 +201,7 @@ static int fill_packets(vlib_main_t *vm, vlib_buffer_t *b, int n, char *test) {
     vnet_buffer(b)->ip.reass.l4_dst_port = 0;
     b->current_length = n;
 
-    if (ip4_is_fragment(ip))
+    if (ip4_get_fragment_offset(ip))
         return 0;
     if (ip->protocol == IP_PROTOCOL_UDP) {
         udp_header_t *udp = ip4_next_header(ip);
@@ -232,7 +232,10 @@ static void ruletomatch(test_5tuple_t *r, pnat_match_tuple_t *t) {
         t->sport = r->sport;
         t->mask |= PNAT_SPORT;
     }
-    t->proto = r->proto;
+    if (r->proto) {
+        t->proto = r->proto;
+        t->mask |= PNAT_PROTO;
+    }
 }
 
 static void ruletorewrite(test_5tuple_t *r, pnat_rewrite_tuple_t *t) {
@@ -546,6 +549,317 @@ void test_checksum(void) {
     }
 }
 
+static u16 compute_icmp_csum(const void *data, u32 len) {
+    ip_csum_t sum = ip_incremental_checksum(0, (void *)data, len);
+    u16 folded = ~ip_csum_fold(sum);
+    return folded;
+}
+
+static void test_fragments_and_icmp_errors(void) {
+    vlib_main_t *vm = vlib_get_first_main();
+
+    /* 1. Fragmented UDP over 1:1 destination rewrite (SVR provides ports) */
+    pnat_match_tuple_t match_da = {.mask = PNAT_DA};
+    pnat_rewrite_tuple_t rewrite_da = {.mask = PNAT_DA};
+    inet_pton(AF_INET, "203.0.113.81", &match_da.dst);
+    inet_pton(AF_INET, "10.164.10.11", &rewrite_da.dst);
+    u32 bind_da = ~0;
+    assert(pnat_binding_add(&match_da, &rewrite_da, &bind_da) == 0);
+    assert(pnat_binding_attach(0, PNAT_IP4_INPUT, bind_da) == 0);
+
+    /* Build full 52B IPv4+UDP packet (20B IP + 8B UDP + 24B payload) */
+    memset(&buffers[2], 0, sizeof(buffers[2]));
+    vlib_buffer_t *full_b = (vlib_buffer_t *)&buffers[2];
+    ip4_header_t *full_ip = (ip4_header_t *)vlib_buffer_get_current(full_b);
+    full_ip->ip_version_and_header_length = 0x45;
+    full_ip->ttl = 64;
+    full_ip->protocol = IP_PROTOCOL_UDP;
+    full_ip->length = clib_host_to_net_u16(52);
+    full_ip->fragment_id = clib_host_to_net_u16(0x4242);
+    inet_pton(AF_INET, "198.18.200.2", &full_ip->src_address);
+    inet_pton(AF_INET, "203.0.113.81", &full_ip->dst_address);
+    udp_header_t *full_udp = ip4_next_header(full_ip);
+    full_udp->src_port = clib_host_to_net_u16(51000);
+    full_udp->dst_port = clib_host_to_net_u16(53);
+    full_udp->length = clib_host_to_net_u16(32);
+    u8 *full_payload = (u8 *)(full_udp + 1);
+    for (int k = 0; k < 24; k++)
+        full_payload[k] = (u8)(0xa0 + k);
+    full_b->current_length = 52;
+    full_udp->checksum = ip4_tcp_udp_compute_checksum(vm, full_b, full_ip);
+    full_ip->checksum = ip4_header_checksum(full_ip);
+
+    /* Split into Frag #0 (20B IP + 16B = 8B UDP + 8B data, MF=1, off=0)
+     * and Frag #1 (20B IP + 16B data, MF=0, off=2 = 16 bytes) */
+    memset(&buffers[0], 0, sizeof(buffers[0]));
+    memset(&buffers[1], 0, sizeof(buffers[1]));
+    vlib_buffer_t *f0 = (vlib_buffer_t *)&buffers[0];
+    vlib_buffer_t *f1 = (vlib_buffer_t *)&buffers[1];
+    ip4_header_t *ip0 = (ip4_header_t *)vlib_buffer_get_current(f0);
+    ip4_header_t *ip1 = (ip4_header_t *)vlib_buffer_get_current(f1);
+
+    memcpy(ip0, full_ip, 36);
+    ip0->length = clib_host_to_net_u16(36);
+    ip0->flags_and_fragment_offset =
+        clib_host_to_net_u16(IP4_HEADER_FLAG_MORE_FRAGMENTS);
+    ip0->checksum = 0;
+    ip0->checksum = ip4_header_checksum(ip0);
+    f0->current_length = 36;
+    vnet_buffer(f0)->ip.reass.l4_src_port = full_udp->src_port;
+    vnet_buffer(f0)->ip.reass.l4_dst_port = full_udp->dst_port;
+
+    memcpy(ip1, full_ip, 20);
+    memcpy((u8 *)ip1 + 20, (u8 *)full_ip + 36, 16);
+    ip1->length = clib_host_to_net_u16(36);
+    ip1->flags_and_fragment_offset = clib_host_to_net_u16(2); /* 16 / 8 */
+    ip1->checksum = 0;
+    ip1->checksum = ip4_header_checksum(ip1);
+    f1->current_length = 36;
+    vnet_buffer(f1)->ip.reass.l4_src_port = full_udp->src_port;
+    vnet_buffer(f1)->ip.reass.l4_dst_port = full_udp->dst_port;
+
+    vlib_frame_t frame2 = {.n_vectors = 2};
+    pnat_node_inline(vm, node, &frame2, PNAT_IP4_INPUT, VLIB_RX);
+    vec_free(results_next);
+    vec_free(results_bi);
+
+    test_assert(ip4_header_checksum_is_valid(ip0), "frag0 ip4 checksum");
+    test_assert(ip4_header_checksum_is_valid(ip1), "frag1 ip4 checksum");
+    test_assert(memcmp(&ip0->dst_address, &rewrite_da.dst, 4) == 0,
+                "frag0 dst rewritten");
+    test_assert(memcmp(&ip1->dst_address, &rewrite_da.dst, 4) == 0,
+                "frag1 dst rewritten");
+
+    /* Reassemble f0 + f1 and verify end-to-end UDP checksum! */
+    memset(&buffers[3], 0, sizeof(buffers[3]));
+    vlib_buffer_t *reass_b = (vlib_buffer_t *)&buffers[3];
+    ip4_header_t *reass_ip = (ip4_header_t *)vlib_buffer_get_current(reass_b);
+    memcpy(reass_ip, ip0, 36);
+    memcpy((u8 *)reass_ip + 36, (u8 *)ip1 + 20, 16);
+    reass_ip->length = clib_host_to_net_u16(52);
+    reass_ip->flags_and_fragment_offset = 0;
+    reass_ip->checksum = 0;
+    reass_ip->checksum = ip4_header_checksum(reass_ip);
+    reass_b->current_length = 52;
+    u32 l4_flags = ip4_tcp_udp_validate_checksum(vm, reass_b);
+    test_assert_log((l4_flags & VNET_BUFFER_F_L4_CHECKSUM_CORRECT) != 0,
+                    "reassembled fragmented UDP L4 checksum valid");
+
+    /* 2. Inbound ICMP Type 3 Code 4 (Fragmentation Needed) quoting full TCP */
+    memset(&buffers[4], 0, sizeof(buffers[4]));
+    vlib_buffer_t *orig_tcp_b = (vlib_buffer_t *)&buffers[4];
+    ip4_header_t *orig_ip = (ip4_header_t *)vlib_buffer_get_current(orig_tcp_b);
+    orig_ip->ip_version_and_header_length = 0x45;
+    orig_ip->ttl = 63;
+    orig_ip->protocol = IP_PROTOCOL_TCP;
+    orig_ip->length = clib_host_to_net_u16(40);
+    inet_pton(AF_INET, "203.0.113.81", &orig_ip->src_address);
+    inet_pton(AF_INET, "198.18.200.2", &orig_ip->dst_address);
+    tcp_header_t *orig_tcp = ip4_next_header(orig_ip);
+    orig_tcp->src_port = clib_host_to_net_u16(443);
+    orig_tcp->dst_port = clib_host_to_net_u16(54321);
+    orig_tcp->data_offset_and_reserved = (5 << 4);
+    orig_tcp_b->current_length = 40;
+    orig_tcp->checksum = ip4_tcp_udp_compute_checksum(vm, orig_tcp_b, orig_ip);
+    orig_ip->checksum = ip4_header_checksum(orig_ip);
+
+    memset(&buffers[0], 0, sizeof(buffers[0]));
+    vlib_buffer_t *ptb_b = (vlib_buffer_t *)&buffers[0];
+    ip4_header_t *ptb_ip = (ip4_header_t *)vlib_buffer_get_current(ptb_b);
+    ptb_ip->ip_version_and_header_length = 0x45;
+    ptb_ip->ttl = 62;
+    ptb_ip->protocol = IP_PROTOCOL_ICMP;
+    ptb_ip->length = clib_host_to_net_u16(20 + 8 + 40);
+    inet_pton(AF_INET, "198.18.199.2", &ptb_ip->src_address);
+    inet_pton(AF_INET, "203.0.113.81", &ptb_ip->dst_address);
+    icmp46_header_t *ptb_icmp = ip4_next_header(ptb_ip);
+    ptb_icmp->type = ICMP4_destination_unreachable;
+    ptb_icmp->code =
+        ICMP4_destination_unreachable_fragmentation_needed_and_dont_fragment_set;
+    *((u16 *)((u8 *)ptb_icmp + 6)) = clib_host_to_net_u16(1350);
+    memcpy((u8 *)ptb_icmp + 8, orig_ip, 40);
+    ptb_icmp->checksum = compute_icmp_csum(ptb_icmp, 8 + 40);
+    ptb_ip->checksum = ip4_header_checksum(ptb_ip);
+    ptb_b->current_length = 20 + 8 + 40;
+
+    vlib_frame_t frame1 = {.n_vectors = 1};
+    pnat_node_inline(vm, node, &frame1, PNAT_IP4_INPUT, VLIB_RX);
+    vec_free(results_next);
+    vec_free(results_bi);
+
+    ip4_header_t *inner_after = (ip4_header_t *)((u8 *)ptb_icmp + 8);
+    test_assert(ip4_header_checksum_is_valid(ptb_ip), "outer ICMP IP csum");
+    test_assert(ip4_header_checksum_is_valid(inner_after), "inner IP csum");
+    test_assert(memcmp(&ptb_ip->dst_address, &rewrite_da.dst, 4) == 0,
+                "outer dst translated");
+    test_assert(memcmp(&inner_after->src_address, &rewrite_da.dst, 4) == 0,
+                "inner quoted src translated");
+    test_assert(compute_icmp_csum(ptb_icmp, 8 + 40) == 0,
+                "outer ICMP checksum valid after inner translation");
+
+    memset(&buffers[5], 0, sizeof(buffers[5]));
+    vlib_buffer_t *inner_chk_b = (vlib_buffer_t *)&buffers[5];
+    memcpy(vlib_buffer_get_current(inner_chk_b), inner_after, 40);
+    inner_chk_b->current_length = 40;
+    u32 inner_l4_flags = ip4_tcp_udp_validate_checksum(vm, inner_chk_b);
+    test_assert_log((inner_l4_flags & VNET_BUFFER_F_L4_CHECKSUM_CORRECT) != 0,
+                    "ICMP PTB inner TCP checksum & outer ICMP checksum valid");
+
+    assert(pnat_binding_detach(0, PNAT_IP4_INPUT, bind_da) == 0);
+    assert(pnat_binding_del(bind_da) == 0);
+
+    /* 3. Inbound ICMP PTB matching 5-tuple port-rewrite rule (rules[2]) */
+    add_translation(&rules[2]);
+    memset(orig_ip, 0, 40);
+    orig_ip->ip_version_and_header_length = 0x45;
+    orig_ip->ttl = 63;
+    orig_ip->protocol = IP_PROTOCOL_TCP;
+    orig_ip->length = clib_host_to_net_u16(40);
+    inet_pton(AF_INET, "2.2.2.2", &orig_ip->src_address);
+    inet_pton(AF_INET, "1.1.1.1", &orig_ip->dst_address);
+    orig_tcp = ip4_next_header(orig_ip);
+    orig_tcp->src_port = clib_host_to_net_u16(6872);
+    orig_tcp->dst_port = clib_host_to_net_u16(80);
+    orig_tcp->data_offset_and_reserved = (5 << 4);
+    orig_tcp_b->current_length = 40;
+    orig_tcp->checksum = ip4_tcp_udp_compute_checksum(vm, orig_tcp_b, orig_ip);
+    orig_ip->checksum = ip4_header_checksum(orig_ip);
+
+    memset(&buffers[0], 0, sizeof(buffers[0]));
+    ptb_ip->ip_version_and_header_length = 0x45;
+    ptb_ip->ttl = 62;
+    ptb_ip->protocol = IP_PROTOCOL_ICMP;
+    ptb_ip->length = clib_host_to_net_u16(20 + 8 + 40);
+    inet_pton(AF_INET, "9.9.9.9", &ptb_ip->src_address);
+    inet_pton(AF_INET, "2.2.2.2", &ptb_ip->dst_address);
+    ptb_icmp->type = ICMP4_destination_unreachable;
+    ptb_icmp->code =
+        ICMP4_destination_unreachable_fragmentation_needed_and_dont_fragment_set;
+    *((u16 *)((u8 *)ptb_icmp + 6)) = clib_host_to_net_u16(1400);
+    memcpy((u8 *)ptb_icmp + 8, orig_ip, 40);
+    ptb_icmp->checksum = compute_icmp_csum(ptb_icmp, 8 + 40);
+    ptb_ip->checksum = ip4_header_checksum(ptb_ip);
+    ptb_b->current_length = 20 + 8 + 40;
+
+    pnat_node_inline(vm, node, &frame1, PNAT_IP4_INPUT, VLIB_RX);
+    vec_free(results_next);
+    vec_free(results_bi);
+
+    tcp_header_t *inner_tcp_after = ip4_next_header(inner_after);
+    ip4_address_t exp_dst;
+    inet_pton(AF_INET, "1.2.3.4", &exp_dst);
+    test_assert(ptb_ip->dst_address.as_u32 == exp_dst.as_u32,
+                "5-tuple PTB outer dst");
+    test_assert(inner_after->src_address.as_u32 == exp_dst.as_u32,
+                "5-tuple PTB inner src");
+    test_assert(clib_net_to_host_u16(inner_tcp_after->src_port) == 8000 &&
+                    clib_net_to_host_u16(inner_tcp_after->dst_port) == 53,
+                "5-tuple PTB inner ports rewritten");
+    test_assert_log(compute_icmp_csum(ptb_icmp, 8 + 40) == 0,
+                    "5-tuple port-rewrite ICMP PTB checksum valid");
+
+    /* 4. RFC 792 truncated 8-byte TCP quote (no inner TCP checksum present) */
+    memset(&buffers[0], 0, sizeof(buffers[0]));
+    ptb_ip->ip_version_and_header_length = 0x45;
+    ptb_ip->ttl = 62;
+    ptb_ip->protocol = IP_PROTOCOL_ICMP;
+    ptb_ip->length = clib_host_to_net_u16(20 + 8 + 28);
+    inet_pton(AF_INET, "9.9.9.9", &ptb_ip->src_address);
+    inet_pton(AF_INET, "2.2.2.2", &ptb_ip->dst_address);
+    ptb_icmp->type = ICMP4_destination_unreachable;
+    ptb_icmp->code =
+        ICMP4_destination_unreachable_fragmentation_needed_and_dont_fragment_set;
+    *((u16 *)((u8 *)ptb_icmp + 6)) = clib_host_to_net_u16(1350);
+    memcpy((u8 *)ptb_icmp + 8, orig_ip, 28);
+    ptb_icmp->checksum = compute_icmp_csum(ptb_icmp, 8 + 28);
+    ptb_ip->checksum = ip4_header_checksum(ptb_ip);
+    ptb_b->current_length = 20 + 8 + 28;
+
+    pnat_node_inline(vm, node, &frame1, PNAT_IP4_INPUT, VLIB_RX);
+    vec_free(results_next);
+    vec_free(results_bi);
+
+    test_assert(ptb_ip->dst_address.as_u32 == exp_dst.as_u32,
+                "8B truncated TCP PTB outer dst");
+    test_assert(clib_net_to_host_u16(inner_tcp_after->src_port) == 8000 &&
+                    clib_net_to_host_u16(inner_tcp_after->dst_port) == 53,
+                "8B truncated TCP PTB inner ports");
+    test_assert_log(compute_icmp_csum(ptb_icmp, 8 + 28) == 0,
+                    "8B truncated TCP PTB outer ICMP checksum valid");
+
+    /* 5. Spoofed outer.dst != inner.src MUST NOT match 5-tuple fallback */
+    memset(&buffers[0], 0, sizeof(buffers[0]));
+    ptb_ip->ip_version_and_header_length = 0x45;
+    ptb_ip->ttl = 62;
+    ptb_ip->protocol = IP_PROTOCOL_ICMP;
+    ptb_ip->length = clib_host_to_net_u16(20 + 8 + 40);
+    inet_pton(AF_INET, "9.9.9.9", &ptb_ip->src_address);
+    inet_pton(AF_INET, "8.8.8.8", &ptb_ip->dst_address);
+    ptb_icmp->type = ICMP4_destination_unreachable;
+    ptb_icmp->code =
+        ICMP4_destination_unreachable_fragmentation_needed_and_dont_fragment_set;
+    memcpy((u8 *)ptb_icmp + 8, orig_ip, 40);
+    ptb_icmp->checksum = compute_icmp_csum(ptb_icmp, 8 + 40);
+    ptb_ip->checksum = ip4_header_checksum(ptb_ip);
+    ptb_b->current_length = 20 + 8 + 40;
+
+    pnat_node_inline(vm, node, &frame1, PNAT_IP4_INPUT, VLIB_RX);
+    vec_free(results_next);
+    vec_free(results_bi);
+
+    ip4_address_t untouched_dst;
+    inet_pton(AF_INET, "8.8.8.8", &untouched_dst);
+    test_assert_log(ptb_ip->dst_address.as_u32 == untouched_dst.as_u32 &&
+                        clib_net_to_host_u16(inner_tcp_after->src_port) == 6872,
+                    "spoofed outer.dst != inner.src rejected");
+
+    del_translation(&rules[2]);
+
+    /* 6. Quoted non-first fragment inside 1:1 PNAT_DA ICMP error (ports NOT
+     * touched) */
+    assert(pnat_binding_add(&match_da, &rewrite_da, &bind_da) == 0);
+    assert(pnat_binding_attach(0, PNAT_IP4_INPUT, bind_da) == 0);
+
+    memset(&buffers[0], 0, sizeof(buffers[0]));
+    ptb_ip->ip_version_and_header_length = 0x45;
+    ptb_ip->ttl = 62;
+    ptb_ip->protocol = IP_PROTOCOL_ICMP;
+    ptb_ip->length = clib_host_to_net_u16(20 + 8 + 28);
+    inet_pton(AF_INET, "198.18.199.2", &ptb_ip->src_address);
+    inet_pton(AF_INET, "203.0.113.81", &ptb_ip->dst_address);
+    ptb_icmp->type = ICMP4_time_exceeded;
+    ptb_icmp->code = 1; /* fragment reassembly time exceeded */
+    ip4_header_t *qfrag = (ip4_header_t *)((u8 *)ptb_icmp + 8);
+    qfrag->ip_version_and_header_length = 0x45;
+    qfrag->ttl = 1;
+    qfrag->protocol = IP_PROTOCOL_UDP;
+    qfrag->length = clib_host_to_net_u16(28);
+    qfrag->flags_and_fragment_offset = clib_host_to_net_u16(2); /* offset 16B */
+    inet_pton(AF_INET, "203.0.113.81", &qfrag->src_address);
+    inet_pton(AF_INET, "198.18.200.2", &qfrag->dst_address);
+    qfrag->checksum = ip4_header_checksum(qfrag);
+    u8 *qpayload = (u8 *)(qfrag + 1);
+    for (int k = 0; k < 8; k++)
+        qpayload[k] = (u8)(0x55 + k);
+    ptb_icmp->checksum = compute_icmp_csum(ptb_icmp, 8 + 28);
+    ptb_ip->checksum = ip4_header_checksum(ptb_ip);
+    ptb_b->current_length = 20 + 8 + 28;
+
+    pnat_node_inline(vm, node, &frame1, PNAT_IP4_INPUT, VLIB_RX);
+    vec_free(results_next);
+    vec_free(results_bi);
+
+    test_assert(memcmp(&qfrag->src_address, &rewrite_da.dst, 4) == 0,
+                "quoted non-first frag inner src translated");
+    test_assert(qpayload[0] == 0x55 && qpayload[7] == 0x5c,
+                "quoted non-first frag payload bytes untouched");
+    test_assert_log(compute_icmp_csum(ptb_icmp, 8 + 28) == 0,
+                    "quoted non-first frag outer ICMP checksum valid");
+
+    assert(pnat_binding_detach(0, PNAT_IP4_INPUT, bind_da) == 0);
+    assert(pnat_binding_del(bind_da) == 0);
+}
+
 /*
  * Unit testing:
  * 1) Table of packets and expected outcomes. Run through
@@ -562,23 +876,22 @@ int main(int argc, char **argv) {
 
     buffers_vector = buffer_init(buffers_vector, 256);
 
-    assert(vlib_node_main_init(vm) == 0);
-
     clib_error_t *err = ip_checksum_init(vm);
     if (err) {
         clib_error_report(err);
         return -1;
     }
 
-    u32 node_index =
-        vlib_register_node(vm, &pnat_input_node, "%s", pnat_input_node.name);
-    node = vlib_node_get_runtime(vm, node_index);
-    assert(node);
+    static u16 dummy_errors[PNAT_N_ERROR];
+    static vlib_node_runtime_t dummy_node;
+    dummy_node.errors = dummy_errors;
+    node = &dummy_node;
 
     /* Test API */
     test_api();
     test_packets();
     test_checksum();
+    test_fragments_and_icmp_errors();
     test_performance();
 }
 
