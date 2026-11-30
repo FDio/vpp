@@ -44,7 +44,7 @@ typedef enum mpls_label_dpo_flags_t_
 /**
  * Format the flags variable
  */
-extern u8* format_mpls_label_dpo_flags(u8 *s, va_list *args);
+extern u8 *format_mpls_label_dpo_flags (u8 *s, va_list *args) __clib_va_args ("int");
 
 /**
  * Maximum number of labels in one DPO
@@ -122,8 +122,7 @@ __clib_export extern void mpls_label_dpo_create (fib_mpls_label_t *label_stack, 
 						 mpls_label_dpo_flags_t flags,
 						 const dpo_id_t *paremt, dpo_id_t *dpo);
 
-extern u8* format_mpls_label_dpo(u8 *s, va_list *args);
-
+extern u8 *format_mpls_label_dpo (u8 *s, va_list *args) __clib_va_args ("index_t, u32");
 
 /*
  * Encapsulation violation for fast data-path access

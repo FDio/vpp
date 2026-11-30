@@ -261,7 +261,8 @@ __clib_export session_error_t vnet_disconnect_session (vnet_disconnect_args_t *a
 __clib_export int vnet_app_add_cert_key_pair (vnet_app_add_cert_key_pair_args_t *a);
 __clib_export int vnet_app_del_cert_key_pair (u32 index);
 
-uword unformat_vnet_uri (unformat_input_t *input, va_list *args);
+uword unformat_vnet_uri (unformat_input_t *input, va_list *args)
+  __clib_va_args ("session_endpoint_cfg_t *");
 
 typedef struct app_session_transport_
 {

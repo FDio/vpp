@@ -176,7 +176,7 @@ extern u32 ip6_fib_table_create_and_lock(fib_source_t src,
                                          fib_table_flags_t flags,
                                          u8* desc);
 
-extern u8 *format_ip6_fib_table_memory(u8 * s, va_list * args);
+extern u8 *format_ip6_fib_table_memory(u8 * s, va_list * args) __clib_va_args ("");
 
 static inline ip6_fib_t *
 ip6_fib_get (fib_node_index_t index)

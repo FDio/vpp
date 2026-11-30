@@ -92,6 +92,32 @@
 #endif
 
 #define __clib_unused __attribute__ ((unused))
+
+/* Annotations for the clang VPP plugin, see clang_vpp_plugin.rst. They only
+   exist while the plugin is loaded, and tell the checks what a function does
+   with the memory it is given or returns, also when its body isn't visible in
+   the translation unit. */
+#ifdef VPP_CLANG_PLUGIN_HASH
+/* the caller has to free what the function returns */
+#define __clib_returns_owned __attribute__ ((annotate ("vpp:returns_owned")))
+/* the function neither frees nor keeps what is passed to it */
+#define __clib_borrows __attribute__ ((annotate ("vpp:borrows")))
+/* the function takes a format string, as format () does, as argument number
+   n counted from 1: __clib_format_fn (2) for format (u8 *s, char *fmt, ...) */
+#define __clib_format_fn(n) __attribute__ ((annotate ("vpp:format_fn", n)))
+/* the same for a string which unformat () reads, the arguments which follow
+   it are pointers */
+#define __clib_unformat_fn(n) __attribute__ ((annotate ("vpp:unformat_fn", n)))
+/* the types which a format or unformat function reads with va_arg (), for
+   callers in other files, e.g. __clib_va_args ("u32, void *") */
+#define __clib_va_args(types) __attribute__ ((annotate ("vpp:va_args", types)))
+#else
+#define __clib_returns_owned
+#define __clib_borrows
+#define __clib_format_fn(n)
+#define __clib_unformat_fn(n)
+#define __clib_va_args(types)
+#endif
 #define __clib_weak __attribute__ ((weak))
 #define __clib_packed __attribute__ ((packed))
 #define __clib_flatten	   __attribute__ ((flatten))

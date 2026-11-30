@@ -75,7 +75,7 @@ extern void bier_entry_path_add(index_t bei,
 extern int bier_entry_path_remove(index_t bei,
                                   const fib_route_path_t *brp);
 
-extern u8* format_bier_entry(u8* s, va_list *ap);
+extern u8 *format_bier_entry (u8 *s, va_list *ap) __clib_va_args ("index_t, bier_show_flags_t");
 
 __clib_export extern void bier_entry_contribute_forwarding (index_t bei, dpo_id_t *dpo);
 
