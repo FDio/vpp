@@ -84,8 +84,9 @@ F:	src/vlib/linux/vfio.[ch]
 Binary API Libraries
 I:	api
 M:	Dave Barach <vpp@barachs.net>
+M:	Damjan Marion <dmarion@0xa5.net>
+F:	src/vlib/api/
 F:	src/vlibapi/
-F:	src/vlibmemory/
 
 VNET Bidirectional Forwarding Detection (BFD)
 I:	bfd

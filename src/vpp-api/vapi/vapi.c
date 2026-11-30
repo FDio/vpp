@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0
- * Copyright (c) 2017 Cisco and/or its affiliates.
+ * Copyright (c) 2017-2026 Cisco and/or its affiliates.
  */
 
 #include <stdlib.h>
@@ -17,7 +17,6 @@
 #include <vlib/vlib.h>
 #include <vlibapi/api_common.h>
 #include <vlibmemory/memory_client.h>
-#include <vlibmemory/memory_api.h>
 #include <vlibmemory/api.h>
 #include <vlibmemory/socket_client.h>
 

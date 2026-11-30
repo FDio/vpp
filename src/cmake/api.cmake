@@ -1,4 +1,4 @@
-# Copyright (c) 2018 Cisco and/or its affiliates.
+# Copyright (c) 2018-2026 Cisco and/or its affiliates.
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at:
@@ -208,7 +208,7 @@ function(vpp_add_api_files name dir component)
 endfunction()
 
 add_custom_target(api_headers
-  DEPENDS vlibmemory_api_headers vnet_api_headers vpp_api_headers vlib_api_headers
+  DEPENDS vlibapi_api_headers vnet_api_headers vpp_api_headers vlib_api_headers
 )
 add_custom_target(vapi_headers
 )

@@ -533,7 +533,7 @@ mq_send_add_segment_cb (u32 app_wrk_index, u64 segment_handle)
 
   app_wrk = app_worker_get (app_wrk_index);
 
-  reg = vl_mem_api_client_index_to_registration (app_wrk->api_client_index);
+  reg = vl_api_mem_client_index_to_registration (app_wrk->api_client_index);
   if (!reg)
     {
       clib_warning ("no api registration for client: %u",
@@ -572,7 +572,7 @@ mq_send_del_segment_cb (u32 app_wrk_index, u64 segment_handle)
   app_worker_t *app_wrk;
 
   app_wrk = app_worker_get (app_wrk_index);
-  reg = vl_mem_api_client_index_to_registration (app_wrk->api_client_index);
+  reg = vl_api_mem_client_index_to_registration (app_wrk->api_client_index);
   if (!reg)
     {
       clib_warning ("no registration: %u", app_wrk->api_client_index);

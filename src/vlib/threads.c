@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: Apache-2.0
- * Copyright (c) 2015 Cisco and/or its affiliates.
+ * Copyright (c) 2015-2026 Cisco and/or its affiliates.
  */
 
 #define _GNU_SOURCE
@@ -412,12 +412,6 @@ vlib_thread_init (vlib_main_t * vm)
 			CLIB_CACHE_LINE_BYTES);
   vec_validate (vlib_thread_stacks, vec_len (vlib_worker_threads) - 1);
   return 0;
-}
-
-void vl_msg_api_handler_no_free (void *) __attribute__ ((weak));
-void
-vl_msg_api_handler_no_free (void *v)
-{
 }
 
 /* To be called by vlib worker threads upon startup */

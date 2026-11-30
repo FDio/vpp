@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 OR MIT
- * Copyright (c) 2015 Cisco and/or its affiliates.
+ * Copyright (c) 2015-2026 Cisco and/or its affiliates.
  * Copyright (c) 2008 Eliot Dresselhaus
  */
 
@@ -10,6 +10,7 @@
 #include <vlib/stats/stats.h>
 #include <vlib/file.h>
 #include <vlib/unix/unix.h>
+#include <vlibapi/api.h>
 #include <vppinfra/callback.h>
 #include <vppinfra/cpu.h>
 #include <vppinfra/elog.h>
@@ -18,9 +19,6 @@
 
 /** \file src/vlib/cli.c Debug CLI Implementation
  */
-
-int vl_api_set_elog_trace_api_messages (int enable);
-int vl_api_get_elog_trace_api_messages (void);
 
 static void *current_traced_heap;
 
@@ -872,19 +870,6 @@ vlib_cli_output (vlib_main_t * vm, char *fmt, ...)
     cp->output_function (cp->output_function_arg, s, vec_len (s));
 
   vec_free (s);
-}
-
-void *vl_msg_push_heap (void) __attribute__ ((weak));
-void *
-vl_msg_push_heap (void)
-{
-  return 0;
-}
-
-void vl_msg_pop_heap (void *oldheap) __attribute__ ((weak));
-void
-vl_msg_pop_heap (void *oldheap)
-{
 }
 
 static clib_error_t *

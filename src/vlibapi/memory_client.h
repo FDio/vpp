@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0
- * Copyright (c) 2018 Cisco and/or its affiliates.
+ * Copyright (c) 2018-2026 Cisco and/or its affiliates.
  */
 
 #ifndef SRC_VLIBMEMORY_MEMORY_CLIENT_H_
@@ -39,9 +39,7 @@ int vl_client_connect_to_vlib_no_rx_pthread_no_map (const char *svm_name,
 void vl_client_install_client_message_handlers (void);
 u8 vl_mem_client_is_connected (void);
 
-/* the API descriptors of memclnt.api, for the clients which register their
- * messages */
-const vl_api_desc_file_t *vl_memclnt_client_api_desc (void);
+u16 vl_client_get_first_plugin_msg_id (const char *plugin_name);
 void vl_client_stop_rx_thread (svm_queue_t *vl_input_queue);
 
 always_inline memory_client_main_t *

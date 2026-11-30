@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0
- * Copyright (c) 2017 Cisco and/or its affiliates.
+ * Copyright (c) 2017-2026 Cisco and/or its affiliates.
  */
 
 /*
@@ -20,14 +20,14 @@
 #endif /* __FreeBSD__ */
 
 #include <svm/ssvm.h>
-#include <vlibmemory/socket_client.h>
-#include <vlibmemory/memory_client.h>
+#include <vlibapi/socket_client.h>
+#include <vlibapi/memory_client.h>
 #include <vlibapi/api_desc.h>
 
-#include <vlibmemory/vl_memory_msg_enum.h>
+#include <vlibapi/vl_memory_msg_enum.h>
 
 #define vl_typedefs		/* define message structures */
-#include <vlibmemory/vl_memory_api_h.h>
+#include <vlibapi/vl_memory_api_h.h>
 #undef vl_typedefs
 
 socket_client_main_t socket_client_main;
@@ -453,7 +453,7 @@ vl_sock_client_install_message_handlers (void)
     .size = sizeof (vl_api_##n##_t),                                                               \
     .traced = 0,                                                                                   \
   });                                                                                              \
-  vl_api_desc_register_msg (am, vl_memclnt_client_api_desc (), #n, VL_API_##N);
+  vl_api_desc_register_msg (am, vl_memclnt_api_desc (), #n, VL_API_##N);
   foreach_sock_client_api_msg;
 #undef _
 }

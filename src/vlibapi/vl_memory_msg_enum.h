@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0
- * Copyright (c) 2009-2010 Cisco and/or its affiliates.
+ * Copyright (c) 2009-2026 Cisco and/or its affiliates.
  */
 
 /*
@@ -16,7 +16,7 @@
 typedef enum
 {
   VL_ILLEGAL_MESSAGE_ID = 0,
-#include <vlibmemory/vl_memory_api_h.h>
+#include <vlibapi/vl_memory_api_h.h>
 } vl_msg_id_t;
 #undef vl_msg_id
 

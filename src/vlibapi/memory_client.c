@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0
- * Copyright (c) 2010 Cisco and/or its affiliates.
+ * Copyright (c) 2010-2026 Cisco and/or its affiliates.
  */
 
 /*
@@ -12,27 +12,18 @@
 #include <svm/ssvm.h>
 #include <vppinfra/serialize.h>
 #include <vppinfra/hash.h>
-#include <vlibmemory/memory_client.h>
+#include <vlibapi/memory_client.h>
 #include <vlibapi/api_common.h>
 #include <vlibapi/api_desc.h>
 
 /* A hack. vl_client_get_first_plugin_msg_id depends on it */
-#include <vlibmemory/socket_client.h>
+#include <vlibapi/socket_client.h>
 
-#include <vlibmemory/vl_memory_msg_enum.h>
+#include <vlibapi/vl_memory_msg_enum.h>
 
 #define vl_typedefs		/* define message structures */
-#include <vlibmemory/vl_memory_api_h.h>
+#include <vlibapi/vl_memory_api_h.h>
 #undef vl_typedefs
-
-/* the API descriptors of memclnt.api, compiled into this library */
-extern const vl_api_desc_file_t memclnt_api_desc __attribute__ ((visibility ("hidden")));
-
-const vl_api_desc_file_t *
-vl_memclnt_client_api_desc (void)
-{
-  return &memclnt_api_desc;
-}
 
 memory_client_main_t memory_client_main;
 __thread memory_client_main_t *my_memory_client_main = &memory_client_main;
@@ -356,7 +347,7 @@ vl_client_install_client_message_handlers (void)
     .size = sizeof (vl_api_##n##_t),                                                               \
     .traced = 0,                                                                                   \
   });                                                                                              \
-  vl_api_desc_register_msg (am, &memclnt_api_desc, #n, VL_API_##N);                                \
+  vl_api_desc_register_msg (am, vl_memclnt_api_desc (), #n, VL_API_##N);                           \
   am->msg_data[VL_API_##N].replay_allowed = 0;
   foreach_api_msg;
 #undef _
@@ -539,7 +530,7 @@ vl_client_get_first_plugin_msg_id (const char *plugin_name)
   /* Push this plugin's first_msg_id_reply handler */
   old_handler = m->handler;
   m->handler = (void *) vl_api_get_first_msg_id_reply_t_handler;
-  vl_api_desc_register_msg (am, vl_memclnt_client_api_desc (), "get_first_msg_id_reply",
+  vl_api_desc_register_msg (am, vl_memclnt_api_desc (), "get_first_msg_id_reply",
 			    VL_API_GET_FIRST_MSG_ID_REPLY);
 
   /* Ask the data-plane for the message-ID base of the indicated plugin */
