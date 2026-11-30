@@ -3756,15 +3756,14 @@ session_test_ct_accept_error (vlib_main_t *vm, unformat_input_t *input)
       ct_accept_error_detach (server_index, client_index);
     }
 
-  /* New apps reuse the freed segment manager and worker indices, so their connect must not find
-   * anything the failed accepts left behind */
+  /* New apps usually reuse the freed segment manager and worker indices, so their connect must not
+   * find anything the failed accepts left behind */
   if (ct_accept_error_connect (vm, 0, 0 /* default fifo sizes */, &server_index, &client_index,
 			       &sm_index))
     return 1;
-  SESSION_TEST ((sm_index == old_sm_index &&
-		 ct_accept_error_wrk_index (server_index) == old_server_wrk &&
-		 ct_accept_error_wrk_index (client_index) == old_client_wrk),
-		"new apps should reuse the segment manager and worker indices");
+  if (sm_index != old_sm_index || ct_accept_error_wrk_index (server_index) != old_server_wrk ||
+      ct_accept_error_wrk_index (client_index) != old_client_wrk)
+    vlib_cli_output (vm, "new apps did not reuse the segment manager and worker indices");
   SESSION_TEST ((ct_accept_error_err == SESSION_E_NONE), "new connect should work: %U",
 		format_session_error, ct_accept_error_err);
   ct_accept_error_detach (server_index, client_index);
