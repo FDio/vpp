@@ -136,15 +136,15 @@ extern snap_main_t snap_main;
 void __clib_export snap_register_input_protocol (vlib_main_t *vm, char *name, u32 ieee_oui,
 						 u16 protocol, u32 node_index);
 
-format_function_t format_snap_protocol;
-format_function_t format_snap_header;
-format_function_t format_snap_header_with_length;
+format_function_t format_snap_protocol __clib_va_args ("snap_header_t *");
+format_function_t format_snap_header __clib_va_args ("snap_header_t *");
+format_function_t format_snap_header_with_length __clib_va_args ("snap_header_t *, u32");
 
 /* Parse snap protocol as 0xXXXX or protocol name. */
-unformat_function_t unformat_snap_protocol;
+unformat_function_t unformat_snap_protocol __clib_va_args ("snap_header_t *");
 
 /* Parse snap header. */
-unformat_function_t unformat_snap_header;
-unformat_function_t unformat_pg_snap_header;
+unformat_function_t unformat_snap_header __clib_va_args ("u8 **");
+unformat_function_t unformat_pg_snap_header __clib_va_args ("pg_stream_t *");
 
 #endif /* included_snap_h */

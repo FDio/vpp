@@ -16,8 +16,9 @@ typedef enum ip_address_family_t_
 
 #define N_AF (AF_IP6+1)
 
-__clib_export extern uword unformat_ip_address_family (unformat_input_t *input, va_list *args);
-__clib_export extern u8 *format_ip_address_family (u8 *s, va_list *args);
+__clib_export extern uword unformat_ip_address_family (unformat_input_t *input, va_list *args)
+  __clib_va_args ("ip_address_family_t *");
+__clib_export extern u8 *format_ip_address_family (u8 *s, va_list *args) __clib_va_args ("int");
 
 #define FOR_EACH_IP_ADDRESS_FAMILY(_af) \
   for (_af = AF_IP4; _af <= AF_IP6; _af++)
@@ -35,9 +36,9 @@ typedef enum ip_sub_address_family_t_
 
 #define N_SAFI (SAFI_MULTICAST+1)
 
-extern uword unformat_ip_sub_address_family (unformat_input_t * input,
-					     va_list * args);
-extern u8 *format_ip_sub_address_family (u8 * s, va_list * args);
+extern uword unformat_ip_sub_address_family (unformat_input_t *input, va_list *args)
+  __clib_va_args ("ip_sub_address_family_t *");
+extern u8 *format_ip_sub_address_family (u8 *s, va_list *args) __clib_va_args ("int");
 
 #define FOR_EACH_IP_ADDRESS_SUB_FAMILY(_safi) \
   for (_safi = SAFI_UNICAST; _safi <= SAFI_MULTICAST; _safi++)

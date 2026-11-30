@@ -153,7 +153,7 @@ typedef enum fib_path_format_flags_t_
     FIB_PATH_FORMAT_FLAGS_ONE_LINE = (1 << 0),
 } fib_format_path_flags_t;
 
-extern u8 *format_fib_path(u8 *s, va_list *args);
+extern u8 *format_fib_path(u8 *s, va_list *args) __clib_va_args ("fib_node_index_t, u32, fib_format_path_flags_t");
 
 extern fib_node_index_t fib_path_create(fib_node_index_t pl_index,
 					const fib_route_path_t *path);

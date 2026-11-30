@@ -72,7 +72,7 @@ void vnet_crypto_register_hash_handler_inline (vlib_main_t *vm, vnet_crypto_engi
 					       vnet_crypto_hash_fn_t *fn,
 					       vnet_crypto_hash_fn_t *cfn);
 
-__clib_export format_function_t format_vnet_crypto_hash_alg;
+__clib_export format_function_t format_vnet_crypto_hash_alg __clib_va_args ("int");
 
 static_always_inline void
 vnet_crypto_hash_op_init (vnet_crypto_hash_op_t *op)

@@ -269,8 +269,8 @@ __clib_export extern void fib_prefix_from_ip46_addr (fib_protocol_t fproto,
 		                       const ip46_address_t *addr,
 		                       fib_prefix_t *pfx);
 
-__clib_export extern u8 * format_fib_prefix(u8 * s, va_list * args);
-extern u8 * format_fib_forw_chain_type(u8 * s, va_list * args);
+__clib_export extern u8 * format_fib_prefix(u8 * s, va_list * args) __clib_va_args ("fib_prefix_t *");
+extern u8 * format_fib_forw_chain_type(u8 * s, va_list * args) __clib_va_args ("int");
 
 __clib_export extern dpo_proto_t fib_proto_to_dpo(fib_protocol_t fib_proto);
 __clib_export extern fib_protocol_t dpo_proto_to_fib(dpo_proto_t dpo_proto);
@@ -316,8 +316,8 @@ typedef enum fib_special_type_t_ {
     for (_item = FIB_TYPE_SPEICAL_FIRST;		\
 	 _item <= FIB_SPEICAL_TYPE_LAST; _item++)
 
-__clib_export extern u8 * format_fib_protocol(u8 * s, va_list *ap);
-extern u8 * format_vnet_link(u8 *s, va_list *ap);
+__clib_export extern u8 * format_fib_protocol(u8 * s, va_list *ap) __clib_va_args ("int");
+extern u8 * format_vnet_link(u8 *s, va_list *ap) __clib_va_args ("int");
 
 /**
  * Path flags from the control plane
@@ -404,7 +404,7 @@ typedef enum fib_route_path_flags_t_
 /**
  * Format route path flags
  */
-extern u8 * format_fib_route_path_flags(u8 *s, va_list *ap);
+extern u8 * format_fib_route_path_flags(u8 *s, va_list *ap) __clib_va_args ("fib_route_path_flags_t");
 
 /**
  * An RPF-ID is numerical value that is used RPF validate. An entry
@@ -473,7 +473,7 @@ typedef struct fib_mpls_label_t_
 /**
  * Format an MPLS label
  */
-extern u8 * format_fib_mpls_label(u8 *s, va_list *ap);
+extern u8 * format_fib_mpls_label(u8 *s, va_list *ap) __clib_va_args ("fib_mpls_label_t *");
 
 /**
  * @brief 
@@ -607,12 +607,12 @@ typedef struct fib_route_path_t_ {
 /**
  * Unformat a fib_route_path_t from CLI input
  */
-__clib_export extern uword unformat_fib_route_path(unformat_input_t * input, va_list * args);
+__clib_export extern uword unformat_fib_route_path(unformat_input_t * input, va_list * args) __clib_va_args ("fib_route_path_t *, void *");
 
 /**
  * Format route path flags
  */
-__clib_export extern u8 * format_fib_route_path(u8 *s, va_list *ap);
+__clib_export extern u8 * format_fib_route_path(u8 *s, va_list *ap) __clib_va_args ("fib_route_path_t *");
 
 /*
  * Return true if the path is attached

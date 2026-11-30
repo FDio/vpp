@@ -111,7 +111,8 @@ __clib_export sack_scoreboard_hole_t *scoreboard_next_rxt_hole (sack_scoreboard_
 __clib_export void scoreboard_clear (sack_scoreboard_t *sb);
 __clib_export void scoreboard_init (sack_scoreboard_t *sb);
 
-__clib_export format_function_t format_tcp_scoreboard;
+__clib_export format_function_t format_tcp_scoreboard
+  __clib_va_args ("sack_scoreboard_t *, tcp_connection_t *");
 
 /** Drop the blocks in-order data delivered */
 void tcp_sack_delivered (tcp_connection_t *tc);

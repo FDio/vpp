@@ -119,7 +119,8 @@ int clib_json_value_is_type (clib_json_text_t *j, int value_index, clib_json_val
 int clib_json_find_object_value_by_name (clib_json_text_t *j, int object_value_index, char *fmt,
 					 ...);
 int *clib_json_get_array_value_indices (clib_json_text_t *j, int array_value_index);
-uword clib_json_unformat_string (clib_json_text_t *j, int value_index, char *fmt, ...);
+uword clib_json_unformat_string (clib_json_text_t *j, int value_index, char *fmt, ...)
+  __clib_unformat_fn (3);
 
 /* format and unformat functions */
 format_function_t format_clib_json_text;

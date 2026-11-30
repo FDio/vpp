@@ -161,7 +161,7 @@ __clib_export extern int fib_path_list_is_popular(fib_node_index_t path_list_ind
 extern dpo_proto_t fib_path_list_get_proto(fib_node_index_t path_list_index);
 __clib_export extern u8 * fib_path_list_format(fib_node_index_t pl_index,
 				 u8 * s);
-__clib_export extern u8 * format_fib_path_list(u8 * s, va_list *args);
+__clib_export extern u8 * format_fib_path_list(u8 * s, va_list *args) __clib_va_args ("fib_node_index_t, u32");
 
 extern index_t fib_path_list_lb_map_add_or_lock(fib_node_index_t pl_index,
                                                 const fib_node_index_t *pis);

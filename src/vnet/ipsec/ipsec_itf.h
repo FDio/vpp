@@ -96,7 +96,7 @@ extern void ipsec_itf_reset_tx_nodes (u32 sw_if_index);
 extern void ipsec_itf_adj_stack (adj_index_t ai, u32 sai);
 extern void ipsec_itf_adj_unstack (adj_index_t ai);
 
-extern u8 *format_ipsec_itf (u8 * s, va_list * a);
+extern u8 *format_ipsec_itf (u8 *s, va_list *a) __clib_va_args ("index_t");
 
 extern ipsec_itf_t *ipsec_itf_get (index_t ii);
 extern u32 ipsec_itf_count (void);

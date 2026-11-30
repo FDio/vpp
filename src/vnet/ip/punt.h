@@ -164,7 +164,8 @@ typedef walk_rc_t (*punt_client_walk_cb_t) (const punt_client_t * pc,
 extern void punt_client_walk (punt_type_t pt,
 			      punt_client_walk_cb_t cb, void *ctx);
 
-__clib_export extern u8 *format_vnet_punt_reason_flags (u8 *s, va_list *args);
+__clib_export extern u8 *format_vnet_punt_reason_flags (u8 *s, va_list *args)
+  __clib_va_args ("int");
 
 /*
  * inlines for the data-plane

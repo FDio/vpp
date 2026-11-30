@@ -205,8 +205,8 @@ extern void virtio_pci_notify_queue (vlib_main_t *vm, virtio_if_t *vif,
 extern void virtio_pre_input_node_enable (vlib_main_t *vm, virtio_if_t *vif);
 extern void virtio_pre_input_node_disable (vlib_main_t *vm, virtio_if_t *vif);
 
-format_function_t format_virtio_device_name;
-format_function_t format_virtio_log_name;
+format_function_t format_virtio_device_name __clib_va_args ("u32");
+format_function_t format_virtio_log_name __clib_va_args ("virtio_if_t *");
 
 static_always_inline void
 virtio_kick (vlib_main_t *vm, vnet_virtio_vring_t *vring, virtio_if_t *vif)

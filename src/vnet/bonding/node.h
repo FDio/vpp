@@ -407,7 +407,7 @@ __clib_export extern bond_main_t bond_main;
 
 __clib_export void bond_disable_collecting_distributing (vlib_main_t *vm, member_if_t *mif);
 __clib_export void bond_enable_collecting_distributing (vlib_main_t *vm, member_if_t *mif);
-u8 *format_bond_interface_name (u8 * s, va_list * args);
+u8 *format_bond_interface_name (u8 *s, va_list *args) __clib_va_args ("u32");
 
 void bond_set_intf_weight (vlib_main_t * vm,
 			   bond_set_intf_weight_args_t * args);

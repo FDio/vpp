@@ -94,8 +94,8 @@ extern void adj_mcast_walk (u32 sw_if_index,
 /**
  * @brief Format/display a mcast adjacency.
  */
-extern u8* format_adj_mcast(u8* s, va_list *ap);
-extern u8* format_adj_mcast_midchain(u8* s, va_list *ap);
+extern u8* format_adj_mcast(u8* s, va_list *ap) __clib_va_args ("index_t, u32");
+extern u8* format_adj_mcast_midchain(u8* s, va_list *ap) __clib_va_args ("index_t, u32");
 
 /**
  * @brief Get the sze of the mcast adj DB. Test purposes only.

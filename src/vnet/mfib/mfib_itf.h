@@ -57,7 +57,7 @@ extern index_t mfib_itf_create(fib_node_index_t path_index,
 
 extern void mfib_itf_delete(mfib_itf_t *itf);
 
-extern u8 *format_mfib_itf(u8 * s, va_list * args);
+extern u8 *format_mfib_itf(u8 * s, va_list * args) __clib_va_args ("index_t");
 
 extern void mfib_itf_mac_add(mfib_itf_t *itf,
                              const mfib_prefix_t *pfx);

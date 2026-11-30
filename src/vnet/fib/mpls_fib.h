@@ -100,7 +100,7 @@ extern void mpls_fib_table_walk(mpls_fib_t *fib,
                                 fib_table_walk_fn_t fn,
                                 void *ctx);
 
-extern u8 *format_mpls_fib_table_memory(u8 * s, va_list * args);
+extern u8 *format_mpls_fib_table_memory(u8 * s, va_list * args) __clib_va_args ("");
 
 /**
  * @brief

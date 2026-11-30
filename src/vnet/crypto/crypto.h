@@ -778,13 +778,14 @@ __clib_export void vnet_crypto_ctx_set_engine (vnet_crypto_ctx_t *ctx, vnet_cryp
 					       vnet_crypto_engine_id_t engine);
 void vnet_crypto_ctx_set_default_engine (vnet_crypto_ctx_t *ctx, vnet_crypto_handler_type_t t);
 
-__clib_export format_function_t format_vnet_crypto_alg;
-__clib_export format_function_t format_vnet_crypto_engine;
-__clib_export format_function_t format_crypto_op_type_short;
-__clib_export format_function_t format_vnet_crypto_op_type;
-__clib_export format_function_t format_vnet_crypto_op_status;
-__clib_export unformat_function_t unformat_vnet_crypto_alg;
-__clib_export unformat_function_t unformat_vnet_crypto_engine;
+__clib_export format_function_t format_vnet_crypto_alg __clib_va_args ("int");
+__clib_export format_function_t format_vnet_crypto_engine __clib_va_args ("int");
+__clib_export format_function_t format_crypto_op_type_short __clib_va_args ("int");
+__clib_export format_function_t format_vnet_crypto_op_type __clib_va_args ("int");
+__clib_export format_function_t format_vnet_crypto_op_status __clib_va_args ("int");
+__clib_export unformat_function_t unformat_vnet_crypto_alg __clib_va_args ("vnet_crypto_alg_t *");
+__clib_export
+  unformat_function_t unformat_vnet_crypto_engine __clib_va_args ("vnet_crypto_engine_id_t *");
 
 static_always_inline int
 vnet_crypto_alg_has_op_type (vnet_crypto_alg_t alg, vnet_crypto_op_type_t type)

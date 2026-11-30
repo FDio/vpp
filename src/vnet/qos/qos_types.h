@@ -46,7 +46,7 @@ typedef enum qos_source_t_
 /**
  * format/unformat QoS source types
  */
-extern u8 *format_qos_source (u8 * s, va_list * args);
+extern u8 *format_qos_source (u8 *s, va_list *args) __clib_va_args ("int");
 extern uword unformat_qos_source (unformat_input_t * input, va_list * args);
 
 /**

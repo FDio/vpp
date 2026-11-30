@@ -33,7 +33,8 @@ typedef struct ip_neighbor_watcher_t_
   int ipw_api_version;
 } ip_neighbor_watcher_t;
 
-extern u8 *format_ip_neighbor_watcher (u8 * s, va_list * args);
+extern u8 *format_ip_neighbor_watcher (u8 *s, va_list *args)
+  __clib_va_args ("ip_neighbor_watcher_t *");
 
 typedef struct ip_neighbor_key_t_
 {
@@ -77,9 +78,9 @@ typedef struct ip_neighbor_t_
   fib_node_index_t ipn_fib_entry_index;
 } ip_neighbor_t;
 
-extern u8 *format_ip_neighbor_flags (u8 * s, va_list * args);
-extern u8 *format_ip_neighbor_key (u8 * s, va_list * args);
-extern u8 *format_ip_neighbor (u8 * s, va_list * args);
+extern u8 *format_ip_neighbor_flags (u8 *s, va_list *args) __clib_va_args ("int");
+extern u8 *format_ip_neighbor_key (u8 *s, va_list *args) __clib_va_args ("ip_neighbor_key_t *");
+extern u8 *format_ip_neighbor (u8 *s, va_list *args) __clib_va_args ("f64, index_t");
 
 __clib_export extern ip_neighbor_t *ip_neighbor_get (index_t ipni);
 
@@ -134,7 +135,8 @@ typedef struct ip_neighbor_counters_t_
   vlib_simple_counter_main_t ipnc[VLIB_N_DIR][N_IP_NEIGHBOR_CTRS];
 } ip_neighbor_counters_t;
 
-extern u8 *format_ip_neighbor_counters (u8 *s, va_list *args);
+extern u8 *format_ip_neighbor_counters (u8 *s, va_list *args)
+  __clib_va_args ("ip_neighbor_counters_t *, u32");
 
 extern void ip_neighbor_alloc_ctr (ip_neighbor_counters_t *ctr,
 				   u32 sw_if_index);
