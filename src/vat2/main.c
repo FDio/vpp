@@ -301,7 +301,7 @@ vat2_load_from_vpp (void)
   clib_json_free (&j);
 
   /* get_api_json does not have memclnt.api, the client library does */
-  vat2_add_msgs (vl_memclnt_client_api_desc ());
+  vat2_add_msgs (vl_memclnt_api_desc ());
   return 0;
 }
 

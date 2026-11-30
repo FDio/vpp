@@ -409,7 +409,7 @@ The socksvr Section
 -------------------
 
 Enables a Unix domain socket which processes binary API messages. See
-.../vlibmemory/socket_api.c.  If this parameter is not set, vpp
+.../vlib/api/socket_api.c.  If this parameter is not set, vpp
 won't process binary API messages over sockets.
 
 .. code-block:: console

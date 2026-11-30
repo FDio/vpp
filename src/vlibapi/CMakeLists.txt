@@ -23,6 +23,7 @@ add_vpp_library (vlibapi
   api_desc_load.c
   api_desc_endian.c
   api_desc_text.c
+  api_desc_core.c
 
   INSTALL_HEADERS
   api.h
@@ -33,8 +34,27 @@ add_vpp_library (vlibapi
   memory_shared.h
   jsonformat.h
   api_desc.h
+  memory_client.h
+  socket_client.h
+  vl_memory_api_h.h
+  vl_memory_msg_enum.h
+
+  API_FILES
+  memclnt.api
 
   LINK_LIBRARIES
   vppinfra svm
+
+  COMPILE_DEFINITIONS VLIB_INCLUDE_FORBIDDEN
+)
+
+add_vpp_library (vlibmemoryclient
+  SOURCES
+  memory_client.c
+  socket_client.c
+
+  LINK_LIBRARIES vppinfra svm vlibapi
+
+  COMPILE_DEFINITIONS VLIB_INCLUDE_FORBIDDEN
 )
 

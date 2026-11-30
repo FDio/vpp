@@ -990,7 +990,7 @@ vl_api_show_lisp_pitr_t_handler (vl_api_show_lisp_pitr_t * mp)
  * Add vpe's API message handlers to the table.
  * vlib has already mapped shared memory and
  * added the client registration handlers.
- * See .../vlib-api/vlibmemory/memclnt_vlib.c:memclnt_process()
+ * See src/vlib/api/memclnt_api.c:vl_api_clnt_process()
  */
 #include <lisp/lisp-cp/lisp.api.c>
 

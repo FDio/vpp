@@ -112,7 +112,6 @@ This package contains the header files for VPP.
 Install this package if you want to write a
 program for compilation and linking with vpp lib.
 vlib
-vlibmemory
 vnet - devices, classify, dhcp, ethernet flow, gre, ip, etc.
 vpp-api
 vppinfra

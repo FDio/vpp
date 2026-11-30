@@ -33,7 +33,7 @@ of files: rule/function definitions, and target lists.
     if("${CMAKE_SYSTEM_NAME}" STREQUAL "Linux")
       find_package(OpenSSL REQUIRED)
       set(SUBDIRS
-        vppinfra svm vlib vlibmemory vlibapi vnet vpp vat vcl plugins
+        vppinfra svm vlib vlibapi vnet vpp vat vcl plugins
         vpp-api tools/vppapigen tools/g2 tools/perftool)
     elseif("${CMAKE_SYSTEM_NAME}" STREQUAL "Darwin")
       set(SUBDIRS vppinfra)

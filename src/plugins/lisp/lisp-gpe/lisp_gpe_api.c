@@ -375,7 +375,7 @@ vl_api_gpe_native_fwd_rpaths_get_t_handler (vl_api_gpe_native_fwd_rpaths_get_t
  * Add vpe's API message handlers to the table.
  * vlib has already mapped shared memory and
  * added the client registration handlers.
- * See .../vlib-api/vlibmemory/memclnt_vlib.c:memclnt_process()
+ * See src/vlib/api/memclnt_api.c:vl_api_clnt_process()
  */
 #include <lisp/lisp-gpe/lisp_gpe.api.c>
 

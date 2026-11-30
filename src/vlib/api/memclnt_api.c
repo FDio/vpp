@@ -17,7 +17,7 @@
 #include <vlib/vlib.h>
 #include <vlib/unix/unix.h>
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vlibapi/api_helper_macros.h>
 
 /**
@@ -30,10 +30,10 @@
 
 #define TRACE_VLIB_MEMORY_QUEUE 0
 
-#include <vlibmemory/vl_memory_msg_enum.h> /* enumerate all vlib messages */
+#include <vlibapi/vl_memory_msg_enum.h> /* enumerate all vlib messages */
 
 #define vl_typedefs /* define message structures */
-#include <vlibmemory/vl_memory_api_h.h>
+#include <vlibapi/vl_memory_api_h.h>
 #undef vl_typedefs
 
 static void

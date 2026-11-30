@@ -23,7 +23,7 @@ pneum_path = root_dir .. "/build-root/install-vpp_debug-native/vpp-api/lib64/lib
 
 vpp:init({ pneum_path = pneum_path })
 
-vpp:consume_api(root_dir .. "/build-root/install-vpp_debug-native/vlib-api/vlibmemory/memclnt.api")
+vpp:consume_api(root_dir .. "/src/vlibapi/memclnt.api")
 vpp:consume_api(root_dir .. "/build-root/install-vpp_debug-native/vpp/vpp-api/vpe.api")
 vpp:connect("aytest")
 vpp:consume_api(root_dir .. "/plugins/acl-plugin/acl/acl.api", "acl")

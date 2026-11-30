@@ -1764,7 +1764,7 @@ vl_api_sw_interface_get_speed_capa_t_handler (vl_api_sw_interface_get_speed_capa
  * Add vpe's API message handlers to the table.
  * vlib has already mapped shared memory and
  * added the client registration handlers.
- * See .../vlib-api/vlibmemory/memclnt_vlib.c:memclnt_process()
+ * See src/vlib/api/memclnt_api.c:vl_api_clnt_process()
  */
 
 pub_sub_handler (interface_events, INTERFACE_EVENTS);

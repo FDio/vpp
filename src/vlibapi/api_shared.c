@@ -14,8 +14,6 @@
 #include <vppinfra/format.h>
 #include <vppinfra/byte_order.h>
 #include <vppinfra/error.h>
-#include <vlib/vlib.h>
-#include <vlib/unix/unix.h>
 #include <vlibapi/api.h>
 #include <vlibapi/api_desc.h>
 #include <vppinfra/elog.h>

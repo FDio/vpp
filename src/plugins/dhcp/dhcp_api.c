@@ -841,7 +841,7 @@ VLIB_REGISTER_NODE (dhcp6_pd_reply_process_node) = {
  * Add vpe's API message handlers to the table.
  * vlib has already mapped shared memory and
  * added the client registration handlers.
- * See .../vlib-api/vlibmemory/memclnt_vlib.c:memclnt_process()
+ * See src/vlib/api/memclnt_api.c:vl_api_clnt_process()
  */
 #include <dhcp/dhcp.api.c>
 

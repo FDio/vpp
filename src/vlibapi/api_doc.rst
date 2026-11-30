@@ -96,7 +96,7 @@ Since binary API messages are always processed in order, we allocate
 messages using a ring allocator whenever possible. This scheme is
 extremely fast when compared with a traditional memory allocator, and
 doesn’t cause heap fragmentation. See @ref
-src/vlibmemory/memory_shared.c @ref vl_msg_api_alloc_internal().
+src/vlibapi/memory_shared.c @ref vl_msg_api_alloc_internal().
 
 Regardless of transport, binary api messages always follow a @ref
 msgbuf_t header:
@@ -157,7 +157,7 @@ More often than not, one discovers that a control-plane client
 misprograms the data plane after a long time or under complex
 circumstances. Without direct evidence, “it’s a data-plane problem!”
 
-See @ref src/vlibmemory/memory_vlib.c @ref vl_msg_api_process_file(),
+See @ref src/vlib/api/vlib_api_cli.c @ref vl_msg_api_process_file(),
 and @ref src/vlibapi/api_shared.c. See also the debug CLI command “api
 trace”
 
@@ -295,8 +295,10 @@ receives:
 
 .. code:: c
 
+       #include <svm/ssvm.h>
        #include <vlibapi/api.h>
-       #include <vlibmemory/api.h>
+       #include <vlibapi/memory_client.h>
+       #include <vlibapi/socket_client.h>
 
        /* the message ids and types of interface.api */
        #include <vnet/interface.api_enum.h>

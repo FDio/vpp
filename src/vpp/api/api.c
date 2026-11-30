@@ -218,7 +218,7 @@ static void vl_api_##nn##_t_handler (                                   \
  * Add vpe's API message handlers to the table.
  * vlib has already mapped shared memory and
  * added the client registration handlers.
- * See .../open-repo/vlib/memclnt_vlib.c:memclnt_process()
+ * See src/vlib/api/memclnt_api.c:vl_api_clnt_process()
  */
 #include <vpp/api/vpe.api.c>
 static clib_error_t *

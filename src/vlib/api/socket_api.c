@@ -16,13 +16,13 @@
 
 #include <vppinfra/byte_order.h>
 #include <svm/ssvm.h>
-#include <vlibmemory/api.h>
-#include <vlibmemory/memory_api.h>
+#include <vlib/api/api.h>
+#include <vlib/api/memory_api.h>
 
-#include <vlibmemory/vl_memory_msg_enum.h>
+#include <vlibapi/vl_memory_msg_enum.h>
 
 #define vl_typedefs		/* define message structures */
-#include <vlibmemory/vl_memory_api_h.h>
+#include <vlibapi/vl_memory_api_h.h>
 #undef vl_typedefs
 
 #define log_debug(...) vlib_log_debug (vl_api_client_log.class, __VA_ARGS__)

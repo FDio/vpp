@@ -409,7 +409,7 @@ sfdp_set_icmp_error_node (sfdp_main_t *sfdp, u32 tenant_id, u8 is_ip6,
  * INVARIANT: must be called with the worker barrier held (workers stopped).
  * Both call sites guarantee this:
  *   - CLI:  vlib/cli.c dispatches non-is_mp_safe commands under barrier_sync
- *   - API:  vlibmemory/memory_api.c acquires vl_msg_api_barrier_sync() for
+ *   - API:  vlib/api/memory_api.c acquires vl_msg_api_barrier_sync() for
  *           non-is_mp_safe messages, which include sfdp_kill_session and
  *           sfdp_kill_session_batch
  *

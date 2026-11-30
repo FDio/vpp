@@ -1,8 +1,8 @@
 VLIB (Vector Processing Library)
 ================================
 
-The files associated with vlib are located in the ./src/{vlib, vlibapi,
-vlibmemory} folders. These libraries provide vector processing support
+The files associated with vlib are located in the ./src/{vlib, vlibapi}
+folders. These libraries provide vector processing support
 including graph-node scheduling, reliable multicast support,
 ultra-lightweight cooperative multi-tasking threads, a CLI, plug in .DLL
 support, physical memory and Linux epoll support. Parts of this library

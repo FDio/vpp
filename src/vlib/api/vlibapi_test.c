@@ -4,7 +4,7 @@
 
 #include <vat/vat.h>
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vppinfra/error.h>
 
 #include <vpp/api/types.h>
@@ -22,8 +22,8 @@ vlib_test_main_t vlib_test_main;
 #include <vlibapi/vat_helper_macros.h>
 
 /* Declare message IDs */
-#include <vlibmemory/vlib.api_enum.h>
-#include <vlibmemory/vlib.api_types.h>
+#include <vlib/api/vlib.api_enum.h>
+#include <vlib/api/vlib.api_types.h>
 
 static void
 vl_api_cli_reply_t_handler (vl_api_cli_reply_t *mp)
@@ -403,4 +403,4 @@ local_setup_message_id_table (vat_main_t *vam)
 		"usage: exec <vpe-debug-CLI-command>");
 }
 
-#include <vlibmemory/vlib.api_test.c>
+#include <vlib/api/vlib.api_test.c>
