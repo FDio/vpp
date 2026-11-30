@@ -918,7 +918,7 @@ class TestCNatTranslation(CnatCommonTestCase):
             ).add_vpp_config(flags)
         )
 
-    def _make_translations_v6(self):
+    def _make_translations_v6(self, flags=0):
         self.translations = []
         self.mbtranslations = []
         self.translations.append(
@@ -933,7 +933,7 @@ class TestCNatTranslation(CnatCommonTestCase):
                     )
                 ],
                 0x9F,
-            ).add_vpp_config()
+            ).add_vpp_config(flags)
         )
         self.translations.append(
             Translation(
@@ -947,7 +947,7 @@ class TestCNatTranslation(CnatCommonTestCase):
                     )
                 ],
                 0x9F,
-            ).add_vpp_config()
+            ).add_vpp_config(flags)
         )
         self.translations.append(
             Translation(
@@ -961,7 +961,7 @@ class TestCNatTranslation(CnatCommonTestCase):
                     )
                 ],
                 0x9F,
-            ).add_vpp_config()
+            ).add_vpp_config(flags)
         )
 
     def test_icmp4(self):
@@ -1080,6 +1080,52 @@ class TestCNatTranslation(CnatCommonTestCase):
         # """ CNat Translation flow hash config """
         self._make_multi_backend_translations()
         self.cnat_fhc_translation()
+
+    def test_unmatched_icmp_error_no_session(self):
+        """Unmatched ICMPv4/ICMPv6 errors must not allocate poisoned sessions"""
+        self._make_translations_v4(CNAT_TR_FLAG_NO_CLIENT)
+        self.cnat_enable_features()
+        try:
+            t1 = self.translations[0]
+            # Send an unmatched outer ICMPv4 PTB quoting a client->VIP TCP 5-tuple
+            unmatched_ptb = (
+                Ether(dst=self.pg0.local_mac, src=self.pg0.remote_mac)
+                / IP(src=self.pg0.remote_hosts[0].ip4, dst=t1.vip.ip)
+                / ICMP(type=3, code=4, nexthopmtu=1350)
+                / IP(src=t1.vip.ip, dst=self.pg0.remote_hosts[0].ip4)
+                / TCP(sport=t1.vip.port, dport=42424, seq=100)
+            )
+            self.send_and_assert_no_replies(self.pg0, [unmatched_ptb])
+            self.assertEqual(len(self.vapi.cnat_session_dump()), 0)
+
+            # Subsequent forward TCP packet on the exact same 5-tuple must translate cleanly
+            ctx = CnatTestContext(self, TCP, is_v6=False)
+            ctx.cnat_send(self.pg0, 0, 42424, self.pg1, t1.vip.ip, t1.vip.port)
+            ctx.cnat_expect(self.pg0, 0, 42424, self.pg1, 0, t1.paths[0][DST].port)
+
+            for translation in self.translations:
+                translation.remove_vpp_config()
+            self.vapi.cnat_session_purge()
+
+            self._make_translations_v6(CNAT_TR_FLAG_NO_CLIENT)
+            t6 = self.translations[0]
+            # Send an unmatched outer ICMPv6 error quoting a client->VIP TCP 5-tuple
+            unmatched_v6 = (
+                Ether(dst=self.pg0.local_mac, src=self.pg0.remote_mac)
+                / IPv6(src=self.pg0.remote_hosts[0].ip6, dst=t6.vip.ip)
+                / ICMPv6DestUnreach(code=1)
+                / IPv6(src=t6.vip.ip, dst=self.pg0.remote_hosts[0].ip6)
+                / TCP(sport=t6.vip.port, dport=42424, seq=100)
+            )
+            self.send_and_assert_no_replies(self.pg0, [unmatched_v6])
+            self.assertEqual(len(self.vapi.cnat_session_dump()), 0)
+
+            # Subsequent IPv6 TCP packet on the same 5-tuple must translate cleanly
+            ctx6 = CnatTestContext(self, TCP, is_v6=True)
+            ctx6.cnat_send(self.pg0, 0, 42424, self.pg1, t6.vip.ip, t6.vip.port)
+            ctx6.cnat_expect(self.pg0, 0, 42424, self.pg1, 0, t6.paths[0][DST].port)
+        finally:
+            self.cnat_enable_features(0)
 
 
 @unittest.skipIf("cnat" in config.excluded_plugins, "Exclude CNAT plugin tests")
