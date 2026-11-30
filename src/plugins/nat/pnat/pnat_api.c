@@ -168,6 +168,55 @@ vl_api_pnat_interfaces_get_t_handler(vl_api_pnat_interfaces_get_t *mp) {
         ({ send_interfaces_details(cursor, rp, mp->context); }));
 }
 
+static void
+vl_api_pnat_set_metrics_config_t_handler(vl_api_pnat_set_metrics_config_t *mp) {
+    pnat_main_t *pm = &pnat_main;
+    vl_api_pnat_set_metrics_config_reply_t *rmp;
+    int rv = pnat_set_metrics_config(mp->enable ? true : false);
+    REPLY_MACRO_END(VL_API_PNAT_SET_METRICS_CONFIG_REPLY);
+}
+
+static void
+vl_api_pnat_get_metrics_config_t_handler(vl_api_pnat_get_metrics_config_t *mp) {
+    pnat_main_t *pm = &pnat_main;
+    vl_api_pnat_get_metrics_config_reply_t *rmp;
+    int rv = 0;
+    bool enable = __atomic_load_n(&pm->metrics_enabled, __ATOMIC_ACQUIRE) != 0;
+    REPLY_MACRO2_END(VL_API_PNAT_GET_METRICS_CONFIG_REPLY,
+                     ({ rmp->enable = enable; }));
+}
+
+static void send_bindings_v2_details(u32 index, vl_api_registration_t *rp,
+                                     u32 context) {
+    pnat_main_t *pm = &pnat_main;
+    vl_api_pnat_bindings_v2_details_t *rmp;
+    pnat_translation_t *t = pool_elt_at_index(pm->translations, index);
+
+    REPLY_MACRO_DETAILS4_END(VL_API_PNAT_BINDINGS_V2_DETAILS, rp, context, ({
+                                 rmp->binding_index = index;
+                                 rmp->epoch = t->epoch;
+                                 rmp->match = t->match;
+                                 rmp->rewrite = t->rewrite;
+                             }));
+}
+
+static void
+vl_api_pnat_bindings_v2_get_t_handler(vl_api_pnat_bindings_v2_get_t *mp) {
+    pnat_main_t *pm = &pnat_main;
+    vl_api_pnat_bindings_v2_get_reply_t *rmp;
+    i32 rv = 0;
+
+    if (pool_elts(pm->translations) == 0) {
+        REPLY_MACRO2_END(VL_API_PNAT_BINDINGS_V2_GET_REPLY,
+                         ({ rmp->cursor = ~0; }));
+        return;
+    }
+
+    REPLY_AND_DETAILS_MACRO_END(
+        VL_API_PNAT_BINDINGS_V2_GET_REPLY, pm->translations,
+        ({ send_bindings_v2_details(cursor, rp, mp->context); }));
+}
+
 /* API definitions */
 #include <vnet/format_fns.h>
 #include <pnat/pnat.api.c>
@@ -193,6 +242,7 @@ VLIB_PLUGIN_REGISTER() = {
 clib_error_t *pnat_init(vlib_main_t *vm) {
     pnat_main_t *pm = &pnat_main;
     memset(pm, 0, sizeof(*pm));
+    pnat_metrics_setup_names(pm);
 
     return pnat_plugin_api_hookup(vm);
 }

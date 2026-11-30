@@ -13,7 +13,7 @@
  * limitations under the License.
  */
 
-option version = "0.1.1";
+option version = "0.2.0";
 
 import "vnet/interface_types.api";
 import "vnet/ip/ip_types.api";
@@ -207,4 +207,72 @@ counters pnat {
 paths {
   "/err/pnat-input" "pnat";
   "/err/pnat-output" "pnat";
+};
+
+/** \brief Enable or disable PNAT dataplane per-binding metrics
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param enable - true to enable per-binding counters, false to disable
+*/
+autoendian autoreply define pnat_set_metrics_config
+{
+  option in_progress;
+  u32 client_index;
+  u32 context;
+  bool enable;
+};
+
+/** \brief Query PNAT dataplane per-binding metrics configuration
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+*/
+autoendian define pnat_get_metrics_config
+{
+  option in_progress;
+  u32 client_index;
+  u32 context;
+};
+
+autoendian define pnat_get_metrics_config_reply
+{
+  option in_progress;
+  u32 context;
+  i32 retval;
+  bool enable;
+};
+
+service {
+  rpc pnat_bindings_v2_get returns pnat_bindings_v2_get_reply
+    stream pnat_bindings_v2_details;
+};
+
+/** \brief Get all PNAT bindings with binding_index and epoch
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param cursor - cursor for continuing a dump
+*/
+autoendian define pnat_bindings_v2_get
+{
+  option in_progress;
+  u32 client_index;
+  u32 context;
+  u32 cursor;
+};
+
+autoendian define pnat_bindings_v2_get_reply
+{
+  option in_progress;
+  u32 context;
+  i32 retval;
+  u32 cursor;
+};
+
+autoendian define pnat_bindings_v2_details
+{
+  option in_progress;
+  u32 context;
+  u32 binding_index;
+  u64 epoch;
+  vl_api_pnat_match_tuple_t match;
+  vl_api_pnat_rewrite_tuple_t rewrite;
 };

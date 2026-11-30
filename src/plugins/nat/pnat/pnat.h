@@ -7,6 +7,7 @@
 #define included_pnat_h
 
 #include <stdbool.h>
+#include <vlib/vlib.h>
 #include <vnet/ip/ip4_packet.h>
 #include <vppinfra/bihash_16_8.h>
 
@@ -54,6 +55,9 @@ typedef struct {
     /* Used for trace/show commands */
     pnat_match_tuple_t match;
     pnat_rewrite_tuple_t rewrite;
+
+    /* Monotonic allocation epoch for slot-reuse detection */
+    u64 epoch;
 } pnat_translation_t;
 
 /* Interface object */
@@ -81,9 +85,21 @@ typedef struct {
     /* Translations pool */
     pnat_translation_t *translations;
 
+    /* Opt-in dataplane per-binding metrics */
+    u8 metrics_enabled;
+    u8 metrics_initialized;
+    u32 metrics_len;
+    u64 binding_alloc_epoch_seq;
+    vlib_combined_counter_main_t binding_rx_counters;
+    vlib_combined_counter_main_t binding_tx_counters;
+    vlib_simple_counter_main_t binding_epoch_map;
+
     u16 msg_id_base;
 } pnat_main_t;
 extern pnat_main_t pnat_main;
+
+void pnat_metrics_setup_names(pnat_main_t *pm);
+int pnat_set_metrics_config(bool enable);
 
 pnat_interface_t *pnat_interface_by_sw_if_index(u32 sw_if_index);
 
