@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "88f6d27a_5bce0164",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 10
+      },
+      "writtenOn": "2026-11-30T19:23:03Z",
+      "side": 1,
+      "message": "This should be submitted, reviewed, and merged in master branch first, then cherry-picked to stable/2610 branch.",
+      "revId": "46511aec802f525254999e1437cc45994daf6814",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
