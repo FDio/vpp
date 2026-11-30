@@ -62,7 +62,7 @@ oct_tm_get_node_id_from_flow_id (u32 flow_id)
   return p[0];
 }
 
-int
+static int
 oct_tm_sys_node_add (u32 hw_if_idx, u32 node_id, i32 parent_node_id, u32 priority, u32 weight,
 		     u32 lvl, vnet_tm_node_params_t *params, const char *flow_name)
 {
@@ -147,7 +147,7 @@ oct_tm_sys_node_add (u32 hw_if_idx, u32 node_id, i32 parent_node_id, u32 priorit
   return 0;
 }
 
-int
+static int
 oct_tm_sys_node_suspend (u32 hw_if_idx, u32 node_id)
 {
   vnet_main_t *vnm = vnet_get_main ();
@@ -167,7 +167,7 @@ oct_tm_sys_node_suspend (u32 hw_if_idx, u32 node_id)
   return rc;
 }
 
-int
+static int
 oct_tm_sys_node_resume (u32 hw_if_idx, u32 node_id)
 {
   vnet_main_t *vnm = vnet_get_main ();
@@ -187,7 +187,7 @@ oct_tm_sys_node_resume (u32 hw_if_idx, u32 node_id)
   return rc;
 }
 
-int
+static int
 oct_tm_sys_node_delete (u32 hw_if_idx, u32 node_id)
 {
   vnet_main_t *vnm = vnet_get_main ();
@@ -226,7 +226,7 @@ oct_tm_sys_node_delete (u32 hw_if_idx, u32 node_id)
   return 0;
 }
 
-int
+static int
 oct_tm_sys_shaper_profile_create (u32 hw_if_idx, vnet_tm_shaper_params_t *params)
 {
   vnet_main_t *vnm = vnet_get_main ();
@@ -279,7 +279,7 @@ oct_tm_sys_shaper_profile_create (u32 hw_if_idx, vnet_tm_shaper_params_t *params
   return rc;
 }
 
-int
+static int
 oct_tm_sys_node_shaper_update (u32 hw_if_idx, u32 node_id, i32 profile_id)
 {
   vnet_main_t *vnm = vnet_get_main ();
@@ -310,7 +310,7 @@ oct_tm_sys_node_shaper_update (u32 hw_if_idx, u32 node_id, i32 profile_id)
 
   return 0;
 }
-int
+static int
 oct_tm_sys_shaper_profile_delete (u32 hw_if_idx, i32 shaper_id)
 {
   vnet_main_t *vnm = vnet_get_main ();
@@ -330,7 +330,7 @@ oct_tm_sys_shaper_profile_delete (u32 hw_if_idx, i32 shaper_id)
   return rc;
 }
 
-int
+static int
 oct_tm_sys_node_sched_weight_update (u32 hw_if_idx, u32 node_id, u32 weight)
 {
   vnet_main_t *vnm = vnet_get_main ();
@@ -362,7 +362,7 @@ oct_tm_sys_node_sched_weight_update (u32 hw_if_idx, u32 node_id, u32 weight)
   return rc;
 }
 
-int
+static int
 oct_tm_sys_get_capabilities (u32 hw_if_idx, vnet_tm_capa_params_t *cap)
 {
 
@@ -418,7 +418,7 @@ oct_tm_sys_get_capabilities (u32 hw_if_idx, vnet_tm_capa_params_t *cap)
   return 0;
 }
 
-int
+static int
 oct_tm_sys_level_get_capabilities (u32 hw_if_idx, vnet_tm_level_capa_params_t *cap, u32 lvl)
 {
   vnet_main_t *vnm = vnet_get_main ();
@@ -503,7 +503,7 @@ oct_tm_sys_level_get_capabilities (u32 hw_if_idx, vnet_tm_level_capa_params_t *c
   return 0;
 }
 
-int
+static int
 oct_tm_sys_node_read_stats (u32 hw_if_idx, u32 node_id, vnet_tm_stats_params_t *stats)
 {
   vnet_main_t *vnm = vnet_get_main ();
@@ -555,7 +555,7 @@ exit:
   return rc;
 }
 
-int
+static int
 oct_tm_sys_start (u32 hw_if_idx)
 {
   vnet_main_t *vnm = vnet_get_main ();
@@ -593,7 +593,7 @@ oct_tm_sys_start (u32 hw_if_idx)
   return 0;
 }
 
-int
+static int
 oct_tm_sys_stop (u32 hw_if_idx)
 {
   vnet_main_t *vnm = vnet_get_main ();
@@ -615,18 +615,279 @@ oct_tm_sys_stop (u32 hw_if_idx)
   return 0;
 }
 
+typedef enum
+{
+  OCT_TM_NODE_ADD,
+  OCT_TM_NODE_SUSPEND,
+  OCT_TM_NODE_RESUME,
+  OCT_TM_NODE_DELETE,
+  OCT_TM_SHAPER_PROFILE_CREATE,
+  OCT_TM_NODE_SHAPER_UPDATE,
+  OCT_TM_SHAPER_PROFILE_DELETE,
+  OCT_TM_NODE_SCHED_WEIGHT_UPDATE,
+  OCT_TM_GET_CAPABILITIES,
+  OCT_TM_LEVEL_GET_CAPABILITIES,
+  OCT_TM_NODE_READ_STATS,
+  OCT_TM_START,
+  OCT_TM_STOP,
+} oct_tm_op_t;
+
+typedef struct
+{
+  oct_tm_op_t op;
+  u32 hw_if_idx, node_id, priority, weight, lvl;
+  i32 parent_node_id, shaper_id;
+  vnet_tm_node_params_t *node_params;
+  const char *flow_name;
+  vnet_tm_shaper_params_t *shaper_params;
+  vnet_tm_stats_params_t *stats;
+  vnet_tm_capa_params_t *cap;
+  vnet_tm_level_capa_params_t *level_cap;
+  int rv;
+} oct_tm_call_t;
+
+static vnet_dev_rv_t
+oct_tm_call_op (vlib_main_t *vm, vnet_dev_t *dev, void *p)
+{
+  oct_tm_call_t *c = p;
+
+  switch (c->op)
+    {
+    case OCT_TM_NODE_ADD:
+      c->rv = oct_tm_sys_node_add (c->hw_if_idx, c->node_id, c->parent_node_id, c->priority,
+				   c->weight, c->lvl, c->node_params, c->flow_name);
+      break;
+    case OCT_TM_NODE_SUSPEND:
+      c->rv = oct_tm_sys_node_suspend (c->hw_if_idx, c->node_id);
+      break;
+    case OCT_TM_NODE_RESUME:
+      c->rv = oct_tm_sys_node_resume (c->hw_if_idx, c->node_id);
+      break;
+    case OCT_TM_NODE_DELETE:
+      c->rv = oct_tm_sys_node_delete (c->hw_if_idx, c->node_id);
+      break;
+    case OCT_TM_SHAPER_PROFILE_CREATE:
+      c->rv = oct_tm_sys_shaper_profile_create (c->hw_if_idx, c->shaper_params);
+      break;
+    case OCT_TM_NODE_SHAPER_UPDATE:
+      c->rv = oct_tm_sys_node_shaper_update (c->hw_if_idx, c->node_id, c->shaper_id);
+      break;
+    case OCT_TM_SHAPER_PROFILE_DELETE:
+      c->rv = oct_tm_sys_shaper_profile_delete (c->hw_if_idx, c->shaper_id);
+      break;
+    case OCT_TM_NODE_SCHED_WEIGHT_UPDATE:
+      c->rv = oct_tm_sys_node_sched_weight_update (c->hw_if_idx, c->node_id, c->weight);
+      break;
+    case OCT_TM_GET_CAPABILITIES:
+      c->rv = oct_tm_sys_get_capabilities (c->hw_if_idx, c->cap);
+      break;
+    case OCT_TM_LEVEL_GET_CAPABILITIES:
+      c->rv = oct_tm_sys_level_get_capabilities (c->hw_if_idx, c->level_cap, c->lvl);
+      break;
+    case OCT_TM_NODE_READ_STATS:
+      c->rv = oct_tm_sys_node_read_stats (c->hw_if_idx, c->node_id, c->stats);
+      break;
+    case OCT_TM_START:
+      c->rv = oct_tm_sys_start (c->hw_if_idx);
+      break;
+    case OCT_TM_STOP:
+      c->rv = oct_tm_sys_stop (c->hw_if_idx);
+      break;
+    }
+
+  return VNET_DEV_OK;
+}
+
+static int
+oct_tm_call (oct_tm_call_t *c)
+{
+  vnet_hw_interface_t *hi = vnet_get_hw_interface (vnet_get_main (), c->hw_if_idx);
+  vnet_dev_port_t *port = vnet_dev_get_port_from_dev_instance (hi->dev_instance);
+  vnet_dev_rv_t rv;
+
+  rv = vnet_dev_process_call_op_with_ptr (vlib_get_main (), port->dev, oct_tm_call_op, c);
+  if (rv != VNET_DEV_OK)
+    return rv;
+  return c->rv;
+}
+
+static int
+oct_tm_node_add (u32 hw_if_idx, u32 node_id, i32 parent_node_id, u32 priority, u32 weight, u32 lvl,
+		 vnet_tm_node_params_t *params, const char *flow_name)
+{
+  oct_tm_call_t c = {
+    .op = OCT_TM_NODE_ADD,
+    .hw_if_idx = hw_if_idx,
+    .node_id = node_id,
+    .parent_node_id = parent_node_id,
+    .priority = priority,
+    .weight = weight,
+    .lvl = lvl,
+    .node_params = params,
+    .flow_name = flow_name,
+  };
+
+  return oct_tm_call (&c);
+}
+
+static int
+oct_tm_node_suspend (u32 hw_if_idx, u32 node_id)
+{
+  oct_tm_call_t c = {
+    .op = OCT_TM_NODE_SUSPEND,
+    .hw_if_idx = hw_if_idx,
+    .node_id = node_id,
+  };
+
+  return oct_tm_call (&c);
+}
+
+static int
+oct_tm_node_resume (u32 hw_if_idx, u32 node_id)
+{
+  oct_tm_call_t c = {
+    .op = OCT_TM_NODE_RESUME,
+    .hw_if_idx = hw_if_idx,
+    .node_id = node_id,
+  };
+
+  return oct_tm_call (&c);
+}
+
+static int
+oct_tm_node_delete (u32 hw_if_idx, u32 node_id)
+{
+  oct_tm_call_t c = {
+    .op = OCT_TM_NODE_DELETE,
+    .hw_if_idx = hw_if_idx,
+    .node_id = node_id,
+  };
+
+  return oct_tm_call (&c);
+}
+
+static int
+oct_tm_shaper_profile_create (u32 hw_if_idx, vnet_tm_shaper_params_t *params)
+{
+  oct_tm_call_t c = {
+    .op = OCT_TM_SHAPER_PROFILE_CREATE,
+    .hw_if_idx = hw_if_idx,
+    .shaper_params = params,
+  };
+
+  return oct_tm_call (&c);
+}
+
+static int
+oct_tm_node_shaper_update (u32 hw_if_idx, u32 node_id, i32 profile_id)
+{
+  oct_tm_call_t c = {
+    .op = OCT_TM_NODE_SHAPER_UPDATE,
+    .hw_if_idx = hw_if_idx,
+    .node_id = node_id,
+    .shaper_id = profile_id,
+  };
+
+  return oct_tm_call (&c);
+}
+
+static int
+oct_tm_shaper_profile_delete (u32 hw_if_idx, i32 shaper_id)
+{
+  oct_tm_call_t c = {
+    .op = OCT_TM_SHAPER_PROFILE_DELETE,
+    .hw_if_idx = hw_if_idx,
+    .shaper_id = shaper_id,
+  };
+
+  return oct_tm_call (&c);
+}
+
+static int
+oct_tm_node_sched_weight_update (u32 hw_if_idx, u32 node_id, u32 weight)
+{
+  oct_tm_call_t c = {
+    .op = OCT_TM_NODE_SCHED_WEIGHT_UPDATE,
+    .hw_if_idx = hw_if_idx,
+    .node_id = node_id,
+    .weight = weight,
+  };
+
+  return oct_tm_call (&c);
+}
+
+static int
+oct_tm_get_capabilities (u32 hw_if_idx, vnet_tm_capa_params_t *cap)
+{
+  oct_tm_call_t c = {
+    .op = OCT_TM_GET_CAPABILITIES,
+    .hw_if_idx = hw_if_idx,
+    .cap = cap,
+  };
+
+  return oct_tm_call (&c);
+}
+
+static int
+oct_tm_level_get_capabilities (u32 hw_if_idx, vnet_tm_level_capa_params_t *cap, u32 lvl)
+{
+  oct_tm_call_t c = {
+    .op = OCT_TM_LEVEL_GET_CAPABILITIES,
+    .hw_if_idx = hw_if_idx,
+    .level_cap = cap,
+    .lvl = lvl,
+  };
+
+  return oct_tm_call (&c);
+}
+
+static int
+oct_tm_node_read_stats (u32 hw_if_idx, u32 node_id, vnet_tm_stats_params_t *stats)
+{
+  oct_tm_call_t c = {
+    .op = OCT_TM_NODE_READ_STATS,
+    .hw_if_idx = hw_if_idx,
+    .node_id = node_id,
+    .stats = stats,
+  };
+
+  return oct_tm_call (&c);
+}
+
+static int
+oct_tm_start (u32 hw_if_idx)
+{
+  oct_tm_call_t c = {
+    .op = OCT_TM_START,
+    .hw_if_idx = hw_if_idx,
+  };
+
+  return oct_tm_call (&c);
+}
+
+static int
+oct_tm_stop (u32 hw_if_idx)
+{
+  oct_tm_call_t c = {
+    .op = OCT_TM_STOP,
+    .hw_if_idx = hw_if_idx,
+  };
+
+  return oct_tm_call (&c);
+}
+
 vnet_tm_system_t oct_tm_ops = {
-  .node_add = oct_tm_sys_node_add,
-  .node_delete = oct_tm_sys_node_delete,
-  .node_suspend = oct_tm_sys_node_suspend,
-  .node_resume = oct_tm_sys_node_resume,
-  .node_read_stats = oct_tm_sys_node_read_stats,
-  .tm_get_capabilities = oct_tm_sys_get_capabilities,
-  .tm_level_get_capabilities = oct_tm_sys_level_get_capabilities,
-  .shaper_profile_create = oct_tm_sys_shaper_profile_create,
-  .node_shaper_update = oct_tm_sys_node_shaper_update,
-  .shaper_profile_delete = oct_tm_sys_shaper_profile_delete,
-  .node_sched_weight_update = oct_tm_sys_node_sched_weight_update,
-  .start_tm = oct_tm_sys_start,
-  .stop_tm = oct_tm_sys_stop,
+  .node_add = oct_tm_node_add,
+  .node_delete = oct_tm_node_delete,
+  .node_suspend = oct_tm_node_suspend,
+  .node_resume = oct_tm_node_resume,
+  .node_read_stats = oct_tm_node_read_stats,
+  .tm_get_capabilities = oct_tm_get_capabilities,
+  .tm_level_get_capabilities = oct_tm_level_get_capabilities,
+  .shaper_profile_create = oct_tm_shaper_profile_create,
+  .node_shaper_update = oct_tm_node_shaper_update,
+  .shaper_profile_delete = oct_tm_shaper_profile_delete,
+  .node_sched_weight_update = oct_tm_node_sched_weight_update,
+  .start_tm = oct_tm_start,
+  .stop_tm = oct_tm_stop,
 };
