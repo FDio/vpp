@@ -39,10 +39,16 @@ oct_plt_spinlock_init (oct_plt_spinlock_t *p)
   clib_spinlock_init ((clib_spinlock_t *) p);
 }
 
+/* the holder may be a process suspended in oct_plt_delay_us () */
 static void
 oct_plt_spinlock_lock (oct_plt_spinlock_t *p)
 {
-  clib_spinlock_lock ((clib_spinlock_t *) p);
+  vlib_main_t *vm = vlib_get_main ();
+
+  ASSERT (vlib_get_thread_index () == 0 && vlib_in_process_context (vm));
+
+  while (clib_spinlock_trylock ((clib_spinlock_t *) p) == 0)
+    vlib_process_suspend (vm, 1.0 / VLIB_TW_TICKS_PER_SECOND);
 }
 
 static void
@@ -55,6 +61,15 @@ static int
 oct_plt_spinlock_trylock (oct_plt_spinlock_t *p)
 {
   return clib_spinlock_trylock ((clib_spinlock_t *) p);
+}
+
+static void
+oct_plt_delay_us (unsigned int usec)
+{
+  vlib_main_t *vm = vlib_get_main ();
+
+  ASSERT (vlib_get_thread_index () == 0 && vlib_in_process_context (vm));
+  vlib_process_suspend (vm, clib_max (usec * 1e-6, 1.0 / VLIB_TW_TICKS_PER_SECOND));
 }
 
 static u64
@@ -440,6 +455,7 @@ oct_plt_init_param_t oct_plt_init_param = { .oct_plt_log_reg_class = vlib_log_re
 					    .oct_plt_spinlock_lock = oct_plt_spinlock_lock,
 					    .oct_plt_spinlock_unlock = oct_plt_spinlock_unlock,
 					    .oct_plt_spinlock_trylock = oct_plt_spinlock_trylock,
+					    .oct_plt_delay_us = oct_plt_delay_us,
 					    .oct_plt_get_thread_index = oct_plt_get_thread_index,
 					    .oct_plt_get_cache_line_size =
 					      oct_plt_get_cache_line_size,
