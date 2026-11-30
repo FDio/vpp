@@ -221,31 +221,10 @@ vl_api_show_threads_t_handler (vl_api_show_threads_t *mp)
 static void
 vl_api_get_node_graph_t_handler (vl_api_get_node_graph_t *mp)
 {
-  int rv = 0;
-  u8 *vector = 0;
-  vlib_main_t *vm = vlib_get_main ();
-  void *oldheap;
   vl_api_get_node_graph_reply_t *rmp;
-  static vlib_node_t ***node_dups;
-  static vlib_main_t **stat_vms;
+  int rv = VNET_API_ERROR_UNIMPLEMENTED;
 
-  oldheap = vl_msg_push_heap ();
-
-  /*
-   * Keep the number of memcpy ops to a minimum (e.g. 1).
-   */
-  vec_validate (vector, 16384);
-  vec_reset_length (vector);
-
-  vlib_node_get_nodes (vm, 0 /* main threads */, 0 /* include stats */,
-		       1 /* barrier sync */, &node_dups, &stat_vms);
-  vector = vlib_node_serialize (vm, node_dups, vector, 1 /* include nexts */,
-				1 /* include stats */);
-
-  vl_msg_pop_heap (oldheap);
-
-  REPLY_MACRO2_END (VL_API_GET_NODE_GRAPH_REPLY,
-		    ({ rmp->reply_in_shmem = clib_net_to_host_u64 ((uword) vector); }));
+  REPLY_MACRO2_END (VL_API_GET_NODE_GRAPH_REPLY, ({ rmp->reply_in_shmem = 0; }));
 }
 
 static void
@@ -328,7 +307,6 @@ vlib_apis_hookup (vlib_main_t *vm)
 
   /* Mark messages as mp safe */
   vl_api_set_msg_thread_safe (am, msg_id_base + VL_API_CLI_INBAND, 1);
-  vl_api_set_msg_thread_safe (am, msg_id_base + VL_API_GET_NODE_GRAPH, 1);
   vl_api_set_msg_thread_safe (am, msg_id_base + VL_API_SHOW_THREADS, 1);
 
   return 0;

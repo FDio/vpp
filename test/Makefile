@@ -455,7 +455,7 @@ COV_REM_TODO_NO_TEST="*/vpp-api/client/*" \
 					 "*/vlibapi/jsonformat.c" "*/vppinfra/vector/array_mask.h" \
 					 "*/vppinfra/vector/toeplitz.c" "*/plugins/vrrp/vrrp_packet.h" \
 					 "*/vnet/srv6/sr.h" "*/vlibapi/api_format.c" \
-					 "*/vlibapi/node_serialize.c" "*/plugins/quic/error.c" \
+					 "*/plugins/quic/error.c" \
 					 "*/vnet/ipfix-export/flow_report_classify.h" \
 					 "*/vnet/ip/ip6_ll_types.c" "*/vnet/ip/ip_psh_cksum.h" \
 					 "*/vnet/ip/ip6_hop_by_hop.h" "*/vnet/ip/ip_format_fns.h" \

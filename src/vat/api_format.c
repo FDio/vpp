@@ -2468,60 +2468,6 @@ get_msg_id (vat_main_t * vam)
 }
 
 static int
-search_node_table (vat_main_t * vam)
-{
-  unformat_input_t *line_input = vam->input;
-  u8 *node_to_find;
-  int j;
-  vlib_node_t *node, *next_node;
-  uword *p;
-
-  if (vam->graph_node_index_by_name == 0)
-    {
-      print (vam->ofp, "Node table empty, issue get_node_graph...");
-      return 0;
-    }
-
-  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat (line_input, "%s", &node_to_find))
-	{
-	  vec_add1 (node_to_find, 0);
-	  p = hash_get_mem (vam->graph_node_index_by_name, node_to_find);
-	  if (p == 0)
-	    {
-	      print (vam->ofp, "%s not found...", node_to_find);
-	      goto out;
-	    }
-	  node = vam->graph_nodes[0][p[0]];
-	  print (vam->ofp, "[%d] %s", p[0], node->name);
-	  for (j = 0; j < vec_len (node->next_nodes); j++)
-	    {
-	      if (node->next_nodes[j] != ~0)
-		{
-		  next_node = vam->graph_nodes[0][node->next_nodes[j]];
-		  print (vam->ofp, "  [%d] %s", j, next_node->name);
-		}
-	    }
-	}
-
-      else
-	{
-	  clib_warning ("parse error '%U'", format_unformat_error,
-			line_input);
-	  return -99;
-	}
-
-    out:
-      vec_free (node_to_find);
-
-    }
-
-  return 0;
-}
-
-
-static int
 script (vat_main_t * vam)
 {
 #if (VPP_API_TEST_BUILTIN==0)
@@ -2684,7 +2630,6 @@ _(sock_init_shm, "size <nnn>")						\
   _ (help, "usage: help")                                                     \
   _ (q, "usage: quit")                                                        \
   _ (quit, "usage: quit")                                                     \
-  _ (search_node_table, "usage: search_node_table <name>...")                 \
   _ (set, "usage: set <variable-name> <value>")                               \
   _ (script, "usage: script <file-name>")                                     \
   _ (statseg, "usage: statseg")                                               \
