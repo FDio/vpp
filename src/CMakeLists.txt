@@ -1,4 +1,4 @@
-# Copyright (c) 2018 Cisco and/or its affiliates.
+# Copyright (c) 2018-2026 Cisco and/or its affiliates.
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at:
@@ -323,6 +323,7 @@ find_package(Threads REQUIRED)
 include(cmake/syscall.cmake)
 include(cmake/api.cmake)
 include(cmake/library.cmake)
+include(cmake/vlibmemory_compat.cmake)
 include(cmake/exec.cmake)
 include(cmake/plugin.cmake)
 include(cmake/crypto_engines.cmake)
@@ -414,7 +415,7 @@ if(VPP_HOST_TOOLS_ONLY)
 elseif(${CMAKE_SYSTEM_NAME} MATCHES "Linux|FreeBSD")
   find_package(OpenSSL)
   set(SUBDIRS
-    vppinfra svm vlib vlibmemory vlibapi vnet vpp vat vat2 vcl vpp-api
+    vppinfra svm vlib vlibapi vnet vpp vat vat2 vcl vpp-api
     plugins drivers crypto_engines tools/vppapigen tools/g2 tools/perftool cmake
     pkg
     tools/appimage

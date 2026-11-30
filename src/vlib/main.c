@@ -11,6 +11,8 @@
 #include <vlib/threads.h>
 #include <vlib/file.h>
 #include <vlib/stats/stats.h>
+#include <vlibapi/api.h>
+#include <vlib/api/api.h>
 #include <vppinfra/tw_timer_1t_3w_1024sl_ov.h>
 
 #define VLIB_FRAME_MAGIC (0xabadc0ed)
@@ -1790,39 +1792,13 @@ placeholder_queue_signal_callback (vlib_main_t * vm)
 {
 }
 
-#define foreach_weak_reference_stub             \
-_(vpe_api_init)                                 \
-_(vlibmemory_init)                              \
-_(map_api_segment_init)
+#define foreach_weak_reference_stub _ (vpe_api_init)
 
 #define _(name)                                                 \
 clib_error_t *name (vlib_main_t *vm) __attribute__((weak));     \
 clib_error_t *name (vlib_main_t *vm) { return 0; }
 foreach_weak_reference_stub;
 #undef _
-
-void vl_api_set_elog_main (elog_main_t * m) __attribute__ ((weak));
-void
-vl_api_set_elog_main (elog_main_t * m)
-{
-  clib_warning ("STUB");
-}
-
-int vl_api_set_elog_trace_api_messages (int enable) __attribute__ ((weak));
-int
-vl_api_set_elog_trace_api_messages (int enable)
-{
-  clib_warning ("STUB");
-  return 0;
-}
-
-int vl_api_get_elog_trace_api_messages (void) __attribute__ ((weak));
-int
-vl_api_get_elog_trace_api_messages (void)
-{
-  clib_warning ("STUB");
-  return 0;
-}
 
 /* Main function. */
 int
@@ -1905,13 +1881,7 @@ vlib_main (vlib_main_t * volatile vm, unformat_input_t * input)
       goto done;
     }
 
-  if ((error = vlibmemory_init (vm)))
-    {
-      clib_error_report (error);
-      goto done;
-    }
-
-  if ((error = map_api_segment_init (vm)))
+  if ((error = vlib_api_server_init (vm)))
     {
       clib_error_report (error);
       goto done;

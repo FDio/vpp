@@ -1,9 +1,20 @@
 /* SPDX-License-Identifier: Apache-2.0
- * Copyright(c) 2022 Cisco Systems, Inc.
+ * Copyright(c) 2022-2026 Cisco Systems, Inc.
  */
 
 #include <vppinfra/error.h>
 #include <vnet/api_errno.h>
+#include <vlibapi/api_types.h>
+#include <vlib/api/vlib.api_types.h>
+
+/* the values which the vlib API handlers return mean the same here */
+#define _(a) STATIC_ASSERT ((int) VNET_API_ERROR_##a == (int) VLIB_API_ERROR_##a, #a);
+_ (NO_SUCH_ENTRY)
+_ (UNIMPLEMENTED)
+_ (NO_SUCH_NODE)
+_ (NO_SUCH_NODE2)
+_ (API_ENDIAN_FAILED)
+#undef _
 
 static char *error_strings[] = {
 #define _(a, b, c) [-(b)] = c,

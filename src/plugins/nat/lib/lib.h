@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: Apache-2.0
- * Copyright (c) 2020 Cisco and/or its affiliates.
+ * Copyright (c) 2020-2026 Cisco and/or its affiliates.
  */
 
 /**
@@ -10,6 +10,7 @@
 #ifndef included_nat_lib_h__
 #define included_nat_lib_h__
 
+#include <vlib/vlib.h>
 #include <vlibapi/api.h>
 
 typedef struct

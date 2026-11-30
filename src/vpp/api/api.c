@@ -183,36 +183,6 @@ vl_api_log_dump_t_handler (vl_api_log_dump_t * mp)
 
 }
 
-#define BOUNCE_HANDLER(nn)                                              \
-static void vl_api_##nn##_t_handler (                                   \
-    vl_api_##nn##_t *mp)                                                \
-{                                                                       \
-    vpe_client_registration_t *reg;                                     \
-    vpe_api_main_t * vam = &vpe_api_main;                               \
-    svm_queue_t * q;                                     \
-                                                                        \
-    /* One registration only... */                                      \
-    pool_foreach (reg, vam->nn##_registrations)                          \
-    ({                                                                  \
-        q = vl_api_client_index_to_input_queue (reg->client_index);     \
-        if (q) {                                                        \
-            /*                                                          \
-             * If the queue is stuffed, turf the msg and complain       \
-             * It's unlikely that the intended recipient is             \
-             * alive; avoid deadlock at all costs.                      \
-             */                                                         \
-            if (q->cursize == q->maxsize) {                             \
-                clib_warning ("ERROR: receiver queue full, drop msg");  \
-                vl_msg_api_free (mp);                                   \
-                return;                                                 \
-            }                                                           \
-            vl_msg_api_send_shmem (q, (u8 *)&mp);                       \
-            return;                                                     \
-        }                                                               \
-    }));                                                                \
-    vl_msg_api_free (mp);                                               \
-}
-
 /*
  * vpe_api_hookup
  * Add vpe's API message handlers to the table.
@@ -254,7 +224,7 @@ vpe_api_init (vlib_main_t * vm)
 #undef _
 
   vl_set_memory_region_name ("/vpe-api");
-  vl_mem_api_enable_disable (vm, 1 /* enable it */ );
+  vlib_api_enable_disable (vm, 1 /* enable it */);
 
   return 0;
 }

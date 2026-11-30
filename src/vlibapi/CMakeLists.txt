@@ -1,4 +1,4 @@
-# Copyright (c) 2018 Cisco and/or its affiliates.
+# Copyright (c) 2018-2026 Cisco and/or its affiliates.
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at:
@@ -23,6 +23,7 @@ add_vpp_library (vlibapi
   api_desc_load.c
   api_desc_endian.c
   api_desc_text.c
+  api_desc_core.c
 
   INSTALL_HEADERS
   api.h
@@ -33,8 +34,27 @@ add_vpp_library (vlibapi
   memory_shared.h
   jsonformat.h
   api_desc.h
+  memory_client.h
+  socket_client.h
+  vl_memory_api_h.h
+  vl_memory_msg_enum.h
+
+  API_FILES
+  memclnt.api
 
   LINK_LIBRARIES
   vppinfra svm
+
+  COMPILE_DEFINITIONS VLIB_INCLUDE_FORBIDDEN
+)
+
+add_vpp_library (vlibmemoryclient
+  SOURCES
+  memory_client.c
+  socket_client.c
+
+  LINK_LIBRARIES vppinfra svm vlibapi
+
+  COMPILE_DEFINITIONS VLIB_INCLUDE_FORBIDDEN
 )
 

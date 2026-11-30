@@ -36,7 +36,7 @@ output_path_debug = pathlib.Path(
 
 output_dir_map = {
     "plugins": "plugins",
-    "vlibmemory": "core",
+    "vlibapi": "core",
     "vnet": "core",
     "vlib": "core",
     "vpp": "core",

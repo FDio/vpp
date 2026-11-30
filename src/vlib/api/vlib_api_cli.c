@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0
- * Copyright (c) 2018 Cisco and/or its affiliates.
+ * Copyright (c) 2018-2026 Cisco and/or its affiliates.
  */
 
 #include <fcntl.h>
@@ -8,7 +8,8 @@
 #include <sys/stat.h>
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
+#include <vlib/api/internal.h>
 #include <vlibapi/api_desc.h>
 #include <vppinfra/format_table.h>
 

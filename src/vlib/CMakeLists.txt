@@ -1,4 +1,4 @@
-# Copyright (c) 2018 Cisco and/or its affiliates.
+# Copyright (c) 2018-2026 Cisco and/or its affiliates.
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at:
@@ -73,7 +73,7 @@ set(PLATFORM_SOURCES
 )
 endif()
 
-set(VLIB_LIBS vppinfra ${CMAKE_DL_LIBS} ${EPOLL_LIB})
+set(VLIB_LIBS vppinfra svm vlibapi ${CMAKE_DL_LIBS} ${EPOLL_LIB})
 
 vpp_find_path(LIBIBERTY_INCLUDE_DIR libiberty/demangle.h)
 vpp_find_library(LIBIBERTY_LIB NAMES iberty libiberty)
@@ -132,6 +132,12 @@ add_vpp_library(vlib
   dma/dma.c
   dma/cli.c
   ${PLATFORM_SOURCES}
+  api/api.c
+  api/memory_api.c
+  api/socket_api.c
+  api/memclnt_api.c
+  api/vlib_api_cli.c
+  api/vlib_api.c
 
   MULTIARCH_SOURCES
   buffer_funcs.c
@@ -141,6 +147,7 @@ add_vpp_library(vlib
   node_init.c
 
   INSTALL_HEADERS
+  api/api.h
   buffer_funcs.h
   buffer.h
   buffer_node.h
@@ -184,9 +191,14 @@ add_vpp_library(vlib
   ${PLATFORM_HEADERS}
 
   API_FILES
+  api/vlib.api
   pci/pci_types.api
 
   LINK_LIBRARIES ${VLIB_LIBS}
 
   DEPENDS api_headers
+)
+
+add_vat_test_library(vlib
+  api/vlibapi_test.c
 )
