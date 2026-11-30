@@ -228,7 +228,7 @@ extern vat_main_t vat_main;
 
 void vat_suspend (vlib_main_t * vm, f64 interval);
 f64 vat_time_now (vat_main_t * vam);
-void errmsg (char *fmt, ...);
+void errmsg (char *fmt, ...) __clib_format_fn (1);
 void vat_api_hookup (vat_main_t * vam);
 void do_one_file (vat_main_t * vam);
 int exec (vat_main_t * vam);
@@ -260,8 +260,7 @@ int vat_socket_connect (vat_main_t * vam);
 int vat_sock_init_shm (vat_main_t *vam);
 
 #define print fformat_append_cr
-void fformat_append_cr (FILE *, const char *fmt, ...);
-
+void fformat_append_cr (FILE *, const char *fmt, ...) __clib_format_fn (2);
 
 typedef clib_error_t *(vat_feature_function_t) (vat_main_t * vam);
 typedef struct vat_registered_features_t

@@ -87,8 +87,8 @@ typedef enum ip_dscp_t_
 #undef _
 } __clib_packed ip_dscp_t;
 
-__clib_export extern u8 *format_ip_dscp (u8 *s, va_list *va);
-__clib_export unformat_function_t unformat_ip_dscp;
+__clib_export extern u8 *format_ip_dscp (u8 *s, va_list *va) __clib_va_args ("u32");
+__clib_export unformat_function_t unformat_ip_dscp __clib_va_args ("ip_dscp_t *");
 
 /**
  * IP DSCP bit shift
@@ -115,7 +115,7 @@ typedef enum ip_ecn_t_
 
 STATIC_ASSERT_SIZEOF (ip_ecn_t, 1);
 
-extern u8 *format_ip_ecn (u8 * s, va_list * va);
+extern u8 *format_ip_ecn (u8 *s, va_list *va) __clib_va_args ("u32");
 
 /* Incremental checksum update. */
 typedef uword ip_csum_t;

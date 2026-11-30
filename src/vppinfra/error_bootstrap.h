@@ -30,8 +30,8 @@ enum
 /* Low level error reporting function.
    Code specifies whether to call exit, abort or nothing at
    all (for non-fatal warnings). */
-extern void _clib_error (int code, const char *function_name,
-			 uword line_number, const char *format, ...);
+__clib_borrows extern void _clib_error (int code, const char *function_name, uword line_number,
+					const char *format, ...) __clib_format_fn (4);
 
 #define ASSERT(truth)                                                                              \
   do                                                                                               \

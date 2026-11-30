@@ -33,7 +33,7 @@ typedef struct classify_dpo_t
 extern index_t classify_dpo_create(dpo_proto_t proto,
                                    u32 classify_table_index);
 
-extern u8* format_classify_dpo(u8 *s, va_list *args);
+extern u8 *format_classify_dpo (u8 *s, va_list *args) __clib_va_args ("index_t, u32");
 
 /*
  * Encapsulation violation for fast data-path access

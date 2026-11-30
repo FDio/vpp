@@ -22,6 +22,11 @@ F:	src/CMakeLists.txt
 F:	src/cmake/
 F:	build/
 
+Clang VPP Plugin
+I:	clang-vpp-plugin
+M:	Damjan Marion <dmarion@0xa5.net>
+F:	src/clang-vpp-plugin/
+
 Build System Internal
 I:	ebuild
 M:	Dave Barach <vpp@barachs.net>

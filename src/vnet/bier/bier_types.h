@@ -75,7 +75,7 @@ typedef enum bier_hdr_len_id_t_ {
 /**
  * Format the header length field
  */
-extern u8 *format_bier_hdr_len_id(u8 *s, va_list *ap);
+extern u8 *format_bier_hdr_len_id (u8 *s, va_list *ap) __clib_va_args ("int");
 
 /*
  * convert from prefix len to hdr ID
@@ -201,7 +201,7 @@ typedef enum bier_hdr_proto_id_t_ {
 /**
  * Format the header length field
  */
-extern u8 *format_bier_hdr_proto(u8 *s, va_list *ap);
+extern u8 *format_bier_hdr_proto (u8 *s, va_list *ap) __clib_va_args ("int");
 
 /**
  * Convert from BIER next-hop proto to DPO proto
@@ -352,7 +352,7 @@ typedef struct bier_hdr_t_ {
 /**
  * Format a BIER header
  */
-extern u8 *format_bier_hdr(u8 *s, va_list *ap);
+extern u8 *format_bier_hdr (u8 *s, va_list *ap) __clib_va_args ("bier_hdr_t *");
 
 /**
  * The BIER Set ID assigned to a BIER table
@@ -417,7 +417,7 @@ typedef struct bier_table_id_t_ {
 /**
  * Format a BIER table ID
  */
-extern u8 *format_bier_table_id(u8 *s, va_list *ap);
+extern u8 *format_bier_table_id (u8 *s, va_list *ap) __clib_va_args ("bier_table_id_t *");
 
 /**
  * Compare to BIER table IDs for equality

@@ -1630,12 +1630,9 @@ typedef struct
   u8 *name;
 } vlib_packet_template_t;
 
-void vlib_packet_template_init (vlib_main_t * vm,
-				vlib_packet_template_t * t,
-				void *packet_data,
-				uword n_packet_data_bytes,
-				uword min_n_buffers_each_alloc,
-				char *fmt, ...);
+void vlib_packet_template_init (vlib_main_t *vm, vlib_packet_template_t *t, void *packet_data,
+				uword n_packet_data_bytes, uword min_n_buffers_each_alloc,
+				char *fmt, ...) __clib_format_fn (6);
 
 void *vlib_packet_template_get_packet (vlib_main_t * vm,
 				       vlib_packet_template_t * t,

@@ -275,9 +275,9 @@ __clib_export void app_crypto_async_reply (app_crypto_async_reply_t *reply);
  */
 __clib_export crypto_engine_type_t app_crypto_engine_type_add (void);
 u8 app_crypto_engine_n_types (void);
-__clib_export u8 *format_crypto_engine (u8 *s, va_list *args);
-uword unformat_crypto_engine (unformat_input_t *input, va_list *args);
-__clib_export u8 *format_app_tls_version (u8 *s, va_list *args);
+__clib_export u8 *format_crypto_engine (u8 *s, va_list *args) __clib_va_args ("u32");
+uword unformat_crypto_engine (unformat_input_t *input, va_list *args) __clib_va_args ("u8 *");
+__clib_export u8 *format_app_tls_version (u8 *s, va_list *args) __clib_va_args ("u32");
 
 void application_crypto_init ();
 

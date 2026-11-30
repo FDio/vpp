@@ -82,13 +82,13 @@ clib_perfmon_ioctl (int fd, u32 req)
 #endif /* linux */
 }
 
-clib_error_t *clib_perfmon_init_by_bundle_name (clib_perfmon_ctx_t *ctx,
-						char *fmt, ...);
+clib_error_t *clib_perfmon_init_by_bundle_name (clib_perfmon_ctx_t *ctx, char *fmt, ...)
+  __clib_format_fn (2);
 void clib_perfmon_free (clib_perfmon_ctx_t *ctx);
 void clib_perfmon_warmup (clib_perfmon_ctx_t *ctx);
 void clib_perfmon_clear (clib_perfmon_ctx_t *ctx);
-u64 *clib_perfmon_capture (clib_perfmon_ctx_t *ctx, u32 n_ops, char *fmt, ...);
-void clib_perfmon_capture_group (clib_perfmon_ctx_t *ctx, char *fmt, ...);
+u64 *clib_perfmon_capture (clib_perfmon_ctx_t *ctx, u32 n_ops, char *fmt, ...) __clib_format_fn (3);
+void clib_perfmon_capture_group (clib_perfmon_ctx_t *ctx, char *fmt, ...) __clib_format_fn (2);
 format_function_t format_perfmon_bundle;
 
 #ifdef __linux__

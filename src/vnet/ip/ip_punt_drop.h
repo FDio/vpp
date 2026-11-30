@@ -77,9 +77,10 @@ extern void ip_punt_redirect_add (fib_protocol_t fproto, u32 rx_sw_if_index,
 extern void ip_punt_redirect_del (fib_protocol_t fproto, u32 rx_sw_if_index);
 extern index_t ip_punt_redirect_find (fib_protocol_t fproto,
 				      u32 rx_sw_if_index);
-extern u8 *format_ip_punt_redirect (u8 * s, va_list * args);
+extern u8 *format_ip_punt_redirect (u8 *s, va_list *args) __clib_va_args ("int");
 
-extern u8 *format_ip_punt_redirect_trace (u8 * s, va_list * args);
+extern u8 *format_ip_punt_redirect_trace (u8 *s, va_list *args)
+  __clib_va_args ("vlib_main_t *, vlib_node_t *, ip_punt_redirect_trace_t *");
 
 typedef walk_rc_t (*ip_punt_redirect_walk_cb_t) (u32 rx_sw_if_index,
 						 const ip_punt_redirect_rx_t *

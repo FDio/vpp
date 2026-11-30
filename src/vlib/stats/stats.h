@@ -128,41 +128,41 @@ void vlib_stats_register_mem_heap (clib_mem_heap_t *);
 f64 vlib_stats_get_segment_update_rate (void);
 
 /* gauge */
-u32 vlib_stats_add_gauge (char *fmt, ...);
+u32 vlib_stats_add_gauge (char *fmt, ...) __clib_format_fn (1);
 void vlib_stats_set_gauge (u32 entry_index, u64 value);
 
 /* timestamp */
-u32 vlib_stats_add_timestamp (char *fmt, ...);
+u32 vlib_stats_add_timestamp (char *fmt, ...) __clib_format_fn (1);
 void vlib_stats_set_timestamp (u32 entry_index, f64 value);
 
 /* counter vector */
-u32 vlib_stats_add_counter_vector (char *fmt, ...);
+u32 vlib_stats_add_counter_vector (char *fmt, ...) __clib_format_fn (1);
 
 /* counter pair vector */
-u32 vlib_stats_add_counter_pair_vector (char *fmt, ...);
+u32 vlib_stats_add_counter_pair_vector (char *fmt, ...) __clib_format_fn (1);
 
 /* string vector */
 typedef u8 **vlib_stats_string_vector_t;
-vlib_stats_string_vector_t vlib_stats_add_string_vector (char *fmt, ...);
-void vlib_stats_set_string_vector (vlib_stats_string_vector_t *sv, u32 index,
-				   char *fmt, ...);
+vlib_stats_string_vector_t vlib_stats_add_string_vector (char *fmt, ...) __clib_format_fn (1);
+void vlib_stats_set_string_vector (vlib_stats_string_vector_t *sv, u32 index, char *fmt, ...)
+  __clib_format_fn (3);
 void vlib_stats_free_string_vector (vlib_stats_string_vector_t *sv);
 
 /* symlink */
-u32 vlib_stats_add_symlink (u32 entry_index, u32 vector_index, char *fmt, ...);
-void vlib_stats_rename_symlink (u64 entry_index, char *fmt, ...);
+u32 vlib_stats_add_symlink (u32 entry_index, u32 vector_index, char *fmt, ...) __clib_format_fn (3);
+void vlib_stats_rename_symlink (u64 entry_index, char *fmt, ...) __clib_format_fn (2);
 
 /* common to all types */
 void vlib_stats_validate (u32 entry_index, ...);
 int vlib_stats_validate_will_expand (u32 entry_index, ...);
 void vlib_stats_remove_entry (u32 entry_index);
-u32 vlib_stats_find_entry_index (char *fmt, ...);
+u32 vlib_stats_find_entry_index (char *fmt, ...) __clib_format_fn (1);
 void vlib_stats_register_collector_fn (vlib_stats_collector_reg_t *r);
 
 format_function_t format_vlib_stats_symlink;
 
 /* log2 histogram */
-u32 vlib_stats_add_histogram_log2 (char *fmt, ...);
+u32 vlib_stats_add_histogram_log2 (char *fmt, ...) __clib_format_fn (1);
 void vlib_stats_set_histogram_log2 (u32 entry_index, u32 thread_index,
 				    const u64 *bin_counts);
 
@@ -197,8 +197,8 @@ typedef struct
 } __clib_packed vlib_stats_ring_buffer_t;
 
 /* Ring buffer */
-u32 vlib_stats_add_ring_buffer (vlib_stats_ring_config_t *config,
-				const void *schema_data, char *fmt, ...);
+u32 vlib_stats_add_ring_buffer (vlib_stats_ring_config_t *config, const void *schema_data,
+				char *fmt, ...) __clib_format_fn (3);
 void *vlib_stats_ring_get_entry (u32 entry_index, u32 thread_index);
 int vlib_stats_ring_produce (u32 entry_index, u32 thread_index, void *data);
 int vlib_stats_ring_consume (u32 entry_index, u32 thread_index, void *data,

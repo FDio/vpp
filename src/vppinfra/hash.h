@@ -65,14 +65,14 @@ typedef struct hash_header
 } hash_t;
 
 /* Returns a pointer to the hash header given the vector pointer */
-always_inline hash_t *
+__clib_vec_uses always_inline hash_t *
 hash_header (void *v)
 {
   return vec_header (v);
 }
 
 /* Number of elements in the hash table */
-always_inline uword
+__clib_vec_uses always_inline uword
 hash_elts (void *v)
 {
   hash_t *h = hash_header (v);
@@ -80,7 +80,7 @@ hash_elts (void *v)
 }
 
 /* Number of elements the hash table can hold */
-always_inline uword
+__clib_vec_uses always_inline uword
 hash_capacity (void *v)
 {
   return vec_len (v);
@@ -177,16 +177,17 @@ indirect_pair_set (hash_pair_indirect_t * p, uword log2_alloc, uword len)
 }
 
 /* internal routine to fetch value for given key */
-uword *_hash_get (void *v, uword key);
+__clib_vec_uses uword *_hash_get (void *v, uword key);
 
 /* internal routine to fetch value (key, value) pair for given key */
 hash_pair_t *_hash_get_pair (void *v, uword key);
 
 /* internal routine to unset a (key, value) pair */
-void *_hash_unset (void *v, uword key, void *old_value);
+__clib_vec_resized __clib_vec_shrinks void *_hash_unset (void *v, uword key, void *old_value);
 
 /* internal routine to set a (key, value) pair, return the old value */
-void *_hash_set3 (void *v, uword key, void *value, void *old_value);
+__clib_vec_resized __clib_vec_grows void *_hash_set3 (void *v, uword key, void *value,
+						      void *old_value);
 
 /* Resize a hash table */
 void *hash_resize (void *old, uword new_size);
@@ -234,8 +235,8 @@ uword hash_bytes (void *v);
 #define hash_set_mem(h,key,value) hash_set3 (h, pointer_to_uword (key), (value), 0)
 
 /* Public inline function allocate and copy key to use in hash for pointer key */
-always_inline void
-hash_set_mem_alloc (uword ** h, const void *key, uword v)
+__clib_vec_grows always_inline void
+hash_set_mem_alloc (uword **h, const void *key, uword v)
 {
   int objsize = __builtin_object_size (key, 0);
   size_t ksz = hash_header (*h)->user;
@@ -261,8 +262,8 @@ hash_set_mem_alloc (uword ** h, const void *key, uword v)
 #define hash_unset_mem(h,key)    ((h) = _hash_unset ((h), pointer_to_uword (key),0))
 
 /* Public inline function to unset pointer key and then free the key memory */
-always_inline void
-hash_unset_mem_free (uword ** h, const void *key)
+__clib_vec_shrinks always_inline void
+hash_unset_mem_free (uword **h, const void *key)
 {
   hash_pair_t *hp = hash_get_pair_mem (*h, key);
   if (PREDICT_TRUE (hp != NULL))
@@ -274,7 +275,7 @@ hash_unset_mem_free (uword ** h, const void *key)
 }
 
 /* internal routine to free a hash table */
-extern void *_hash_free (void *v);
+__clib_vec_frees extern void *_hash_free (void *v);
 
 /* Public macro to free a hash table */
 #define hash_free(h) (h) = _hash_free ((h))
@@ -449,9 +450,9 @@ typedef struct
   uword i, j, f;
 } hash_next_t;
 
-hash_pair_t *hash_next (void *v, hash_next_t * hn);
+__clib_vec_uses hash_pair_t *hash_next (void *v, hash_next_t *hn);
 
-void *_hash_create (uword elts, hash_t * h);
+__clib_returns_owned void *_hash_create (uword elts, hash_t *h);
 
 always_inline void
 hash_set_value_bytes (hash_t * h, uword value_bytes)

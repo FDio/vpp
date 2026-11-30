@@ -162,9 +162,12 @@ pg_edit_is_fixed_with_value (pg_edit_t * e, u64 value)
 	  && value == pg_edit_get_value (e, PG_EDIT_LO));
 }
 
-__clib_export uword unformat_pg_edit (unformat_input_t *input, va_list *args);
-__clib_export uword unformat_pg_payload (unformat_input_t *input, va_list *args);
-__clib_export uword unformat_pg_number (unformat_input_t *input, va_list *args);
+__clib_export uword unformat_pg_edit (unformat_input_t *input, va_list *args)
+  __clib_va_args ("unformat_function_t *, pg_edit_t *");
+__clib_export uword unformat_pg_payload (unformat_input_t *input, va_list *args)
+  __clib_va_args ("pg_stream_t *");
+__clib_export uword unformat_pg_number (unformat_input_t *input, va_list *args)
+  __clib_va_args ("u8 *, pg_edit_t *");
 uword unformat_pg_interface (unformat_input_t * input, va_list * args);
 
 #endif /* included_packet_generator_pg_edit_h */

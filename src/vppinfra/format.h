@@ -15,8 +15,8 @@
 
 typedef u8 *(format_function_t) (u8 * s, va_list * args);
 
-u8 *va_format (u8 * s, const char *format, va_list * args);
-u8 *format (u8 * s, const char *format, ...);
+__clib_vec_resized __clib_borrows u8 *va_format (u8 *s, const char *format, va_list *args);
+__clib_vec_resized __clib_borrows __clib_format_fn (2) u8 *format (u8 *s, const char *format, ...);
 u32 format_get_visible_length (u8 *s);
 u8 *format_word_wrap (u8 *s, u32 max_width);
 u8 *format_word_wrap_last_line (u8 *s, u32 max_width);
@@ -38,11 +38,11 @@ u8 *format_word_wrap_last_line_with_indent (u8 *s, u32 max_width, u32 extra_inde
 #endif
 
 word va_fformat (FILE * f, char *fmt, va_list * va);
-word fformat (FILE * f, char *fmt, ...);
-word fdformat (int fd, char *fmt, ...);
+__clib_borrows __clib_format_fn (2) word fformat (FILE *f, char *fmt, ...);
+word fdformat (int fd, char *fmt, ...) __clib_format_fn (2);
 
-always_inline u32
-format_get_indent (u8 * s)
+__clib_borrows always_inline u32
+format_get_indent (u8 *s)
 {
   u32 indent = 0;
   u8 *nl;
@@ -233,12 +233,11 @@ typedef uword (unformat_function_t) (unformat_input_t * input,
 /* External functions. */
 
 /* General unformatting function with programmable input stream. */
-uword unformat (unformat_input_t * i, const char *fmt, ...);
+__clib_borrows __clib_unformat_fn (2) uword unformat (unformat_input_t *i, const char *fmt, ...);
 
 /* Call user defined parse function.
    unformat_user (i, f, ...) is equivalent to unformat (i, "%U", f, ...) */
-uword unformat_user (unformat_input_t * input, unformat_function_t * func,
-		     ...);
+__clib_borrows uword unformat_user (unformat_input_t *input, unformat_function_t *func, ...);
 
 /* Alternate version which allows for extensions. */
 uword va_unformat (unformat_input_t * i, const char *fmt, va_list * args);
@@ -286,20 +285,20 @@ unformat_function_t unformat_line;
 unformat_function_t unformat_line_input;
 
 /* Parse a token containing given set of characters. */
-unformat_function_t unformat_token;
+unformat_function_t unformat_token __clib_va_args ("u8 *, u8 **");
 
 /* Parses a hexstring into a vector of bytes. */
-unformat_function_t unformat_hex_string;
+unformat_function_t unformat_hex_string __clib_va_args ("u8 **");
 
 /* Returns non-zero match if input is exhausted.
    Useful to ensure that the entire input matches with no trailing junk. */
 unformat_function_t unformat_eof;
 
 /* Parse memory size uword(!) e.g. 100, 100k, 100m, 100g. (base 2) */
-unformat_function_t unformat_memory_size;
+unformat_function_t unformat_memory_size __clib_va_args ("uword *");
 
 /* Unformat base 10 e.g 100M, 20G. */
-unformat_function_t unformat_base10; /* unsigned */
+unformat_function_t unformat_base10 __clib_va_args ("u64 *"); /* unsigned */
 
 /* Unformat C string array, takes array length as 2nd argument */
 unformat_function_t unformat_c_string_array;
@@ -312,7 +311,7 @@ unformat_function_t unformat_double_quoted_string;
 u8 *format_base10 (u8 *s, va_list *va);
 
 /* Unparse memory size uword(!) e.g. 100, 100k, 100m, 100g. (base 2) */
-u8 *format_memory_size (u8 * s, va_list * va);
+u8 *format_memory_size (u8 *s, va_list *va) __clib_va_args ("uword");
 
 /* Parse memory page size e.g. 4K, 2M */
 unformat_function_t unformat_log2_page_size;
@@ -321,10 +320,10 @@ unformat_function_t unformat_log2_page_size;
 u8 *format_log2_page_size (u8 * s, va_list * va);
 
 /* Format c identifier: e.g. a_name -> "a name". */
-u8 *format_c_identifier (u8 * s, va_list * va);
+u8 *format_c_identifier (u8 *s, va_list *va) __clib_va_args ("u8 *");
 
 /* Format hexdump with both hex and printable chars - compatible with text2pcap */
-u8 *format_hexdump (u8 * s, va_list * va);
+u8 *format_hexdump (u8 *s, va_list *va) __clib_va_args ("u8 *, u32");
 u8 *format_hexdump_u16 (u8 *s, va_list *va);
 u8 *format_hexdump_u32 (u8 *s, va_list *va);
 u8 *format_hexdump_u64 (u8 *s, va_list *va);
@@ -341,7 +340,7 @@ u8 *format_hexdump_trunc (u8 *s, va_list *va);
 void unformat_init_clib_file (unformat_input_t * input, int file_descriptor);
 
 /* Setup input from flesystem path. */
-uword unformat_init_file (unformat_input_t *input, char *fmt, ...);
+__clib_format_fn (2) uword unformat_init_file (unformat_input_t *input, char *fmt, ...);
 
 /* Take input from Unix environment variable; returns
    1 if variable exists zero otherwise. */
@@ -361,6 +360,6 @@ int test_unformat_main (unformat_input_t * input);
 created circular dependency problems. */
 int test_vec_main (unformat_input_t * input);
 
-char *format_c_string (u8 *s, const char *fmt, ...);
+__clib_vec_resized __clib_borrows char *format_c_string (u8 *s, const char *fmt, ...);
 
 #endif /* included_format_h */

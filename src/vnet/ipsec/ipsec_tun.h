@@ -20,7 +20,7 @@ typedef enum ipsec_protect_flags_t_
 #undef _
 } __clib_packed ipsec_protect_flags_t;
 
-extern u8 *format_ipsec_tun_protect_flags (u8 * s, va_list * args);
+extern u8 *format_ipsec_tun_protect_flags (u8 *s, va_list *args) __clib_va_args ("int");
 
 /**
  * result of a lookup in the protection bihash
@@ -93,9 +93,10 @@ STATIC_ASSERT_SIZEOF (ipsec6_tunnel_kv_t, sizeof (clib_bihash_kv_24_16_t));
 STATIC_ASSERT_OFFSET_OF (ipsec6_tunnel_kv_t, value,
 			 STRUCT_OFFSET_OF (clib_bihash_kv_24_16_t, value));
 
-extern u8 *format_ipsec4_tunnel_kv (u8 * s, va_list * args);
-extern u8 *format_ipsec6_tunnel_kv (u8 * s, va_list * args);
-format_function_t format_ipsec_tun_protect_input_trace;
+extern u8 *format_ipsec4_tunnel_kv (u8 *s, va_list *args) __clib_va_args ("ipsec4_tunnel_kv_t *");
+extern u8 *format_ipsec6_tunnel_kv (u8 *s, va_list *args) __clib_va_args ("ipsec6_tunnel_kv_t *");
+format_function_t format_ipsec_tun_protect_input_trace
+  __clib_va_args ("vlib_main_t *, vlib_node_t *, ipsec_tun_protect_input_trace_t *");
 
 typedef struct ipsec_ep_t_
 {
@@ -160,8 +161,8 @@ extern void ipsec_tun_protect_walk_itf (u32 sw_if_index,
 					ipsec_tun_protect_walk_cb_t fn,
 					void *cttx);
 
-extern u8 *format_ipsec_tun_protect (u8 * s, va_list * args);
-extern u8 *format_ipsec_tun_protect_index (u8 * s, va_list * args);
+extern u8 *format_ipsec_tun_protect (u8 *s, va_list *args) __clib_va_args ("ipsec_tun_protect_t *");
+extern u8 *format_ipsec_tun_protect_index (u8 *s, va_list *args) __clib_va_args ("index_t");
 
 extern void ipsec_tun_register_nodes (ip_address_family_t af);
 extern void ipsec_tun_unregister_nodes (ip_address_family_t af);
