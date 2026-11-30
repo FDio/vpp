@@ -703,7 +703,7 @@ vhost_user_if_input (vlib_main_t *vm, vhost_user_main_t *vum,
       while (1)
 	{
 	  /* Get more input if necessary. Or end of packet. */
-	  if (desc_data_offset == desc_table[desc_current].len)
+	  if (desc_data_offset >= desc_table[desc_current].len)
 	    {
 	      if (PREDICT_FALSE (desc_table[desc_current].flags &
 				 VRING_DESC_F_NEXT))
