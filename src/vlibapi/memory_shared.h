@@ -1,11 +1,12 @@
 /* SPDX-License-Identifier: Apache-2.0
- * Copyright (c) 2018 Cisco and/or its affiliates.
+ * Copyright (c) 2018-2026 Cisco and/or its affiliates.
  */
 
 #ifndef SRC_VLIBMEMORY_MEMORY_SHARED_H_
 #define SRC_VLIBMEMORY_MEMORY_SHARED_H_
 
 #include <vlibapi/api_common.h>
+#include <vlibapi/api_desc.h>
 #include <vppinfra/error.h>
 
 /* Allocated in shared memory */
@@ -121,5 +122,8 @@ void vl_set_global_pvt_heap_size (u64 size);
 void vl_set_api_pvt_heap_size (u64 size);
 void vl_init_shmem (svm_region_t * vlib_rp, vl_api_shm_elem_config_t * config,
 		    int is_vlib, int is_private_region);
+
+/* the API descriptors of memclnt.api */
+const vl_api_desc_file_t *vl_memclnt_api_desc (void);
 
 #endif /* SRC_VLIBMEMORY_MEMORY_SHARED_H_ */

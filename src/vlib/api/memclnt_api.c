@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0
- * Copyright (c) 2009 Cisco and/or its affiliates.
+ * Copyright (c) 2009-2026 Cisco and/or its affiliates.
  */
 
 /*
@@ -17,7 +17,8 @@
 #include <vlib/vlib.h>
 #include <vlib/unix/unix.h>
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
+#include <vlib/api/internal.h>
 #include <vlibapi/api_helper_macros.h>
 
 /**
@@ -30,10 +31,27 @@
 
 #define TRACE_VLIB_MEMORY_QUEUE 0
 
-#include <vlibmemory/vl_memory_msg_enum.h> /* enumerate all vlib messages */
+#define VL_MEM_API_LOG_Q_LEN(fmt, qlen)                                                            \
+  if (TRACE_VLIB_MEMORY_QUEUE)                                                                     \
+    do                                                                                             \
+      {                                                                                            \
+	ELOG_TYPE_DECLARE (e) = {                                                                  \
+	  .format = fmt,                                                                           \
+	  .format_args = "i4",                                                                     \
+	};                                                                                         \
+	struct                                                                                     \
+	{                                                                                          \
+	  u32 len;                                                                                 \
+	} *ed;                                                                                     \
+	ed = ELOG_DATA (vlib_get_elog_main (), e);                                                 \
+	ed->len = qlen;                                                                            \
+      }                                                                                            \
+  while (0)
+
+#include <vlibapi/vl_memory_msg_enum.h> /* enumerate all vlib messages */
 
 #define vl_typedefs /* define message structures */
-#include <vlibmemory/vl_memory_api_h.h>
+#include <vlibapi/vl_memory_api_h.h>
 #undef vl_typedefs
 
 static void
@@ -471,7 +489,7 @@ VLIB_REGISTER_NODE (vl_api_clnt_node) = {
 };
 
 void
-vl_mem_api_enable_disable (vlib_main_t *vm, int enable)
+vlib_api_enable_disable (vlib_main_t *vm, int enable)
 {
   vlib_node_set_state (
     vm, vl_api_clnt_node.index,

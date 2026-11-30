@@ -1,15 +1,14 @@
 /* SPDX-License-Identifier: Apache-2.0
- * Copyright (c) 2021 Cisco and/or its affiliates.
+ * Copyright (c) 2021-2026 Cisco and/or its affiliates.
  */
 
 /* vlib_api.c VLIB API implementation */
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
-#include <vnet/api_errno.h>
+#include <vlib/api/api.h>
 
-#include <vlibmemory/vlib.api_enum.h>
-#include <vlibmemory/vlib.api_types.h>
+#include <vlib/api/vlib.api_enum.h>
+#include <vlib/api/vlib.api_types.h>
 
 static u16 msg_id_base;
 #define REPLY_MSG_ID_BASE msg_id_base
@@ -126,7 +125,7 @@ vl_api_get_node_index_t_handler (vl_api_get_node_index_t *mp)
   n = vlib_get_node_by_name (vm, mp->node_name);
 
   if (n == 0)
-    rv = VNET_API_ERROR_NO_SUCH_NODE;
+    rv = VLIB_API_ERROR_NO_SUCH_NODE;
   else
     node_index = n->index;
 
@@ -146,14 +145,14 @@ vl_api_add_node_next_t_handler (vl_api_add_node_next_t *mp)
 
   if (n == 0)
     {
-      rv = VNET_API_ERROR_NO_SUCH_NODE;
+      rv = VLIB_API_ERROR_NO_SUCH_NODE;
       goto out;
     }
 
   next = vlib_get_node_by_name (vm, mp->next_name);
 
   if (next == 0)
-    rv = VNET_API_ERROR_NO_SUCH_NODE2;
+    rv = VLIB_API_ERROR_NO_SUCH_NODE2;
   else
     next_index = vlib_node_add_next (vm, n->index, next->index);
 
@@ -222,7 +221,7 @@ static void
 vl_api_get_node_graph_t_handler (vl_api_get_node_graph_t *mp)
 {
   vl_api_get_node_graph_reply_t *rmp;
-  int rv = VNET_API_ERROR_UNIMPLEMENTED;
+  int rv = VLIB_API_ERROR_UNIMPLEMENTED;
 
   REPLY_MACRO2_END (VL_API_GET_NODE_GRAPH_REPLY, ({ rmp->reply_in_shmem = 0; }));
 }
@@ -241,7 +240,7 @@ vl_api_get_next_index_t_handler (vl_api_get_next_index_t *mp)
 
   if (node == 0)
     {
-      rv = VNET_API_ERROR_NO_SUCH_NODE;
+      rv = VLIB_API_ERROR_NO_SUCH_NODE;
       goto out;
     }
 
@@ -249,7 +248,7 @@ vl_api_get_next_index_t_handler (vl_api_get_next_index_t *mp)
 
   if (next_node == 0)
     {
-      rv = VNET_API_ERROR_NO_SUCH_NODE2;
+      rv = VLIB_API_ERROR_NO_SUCH_NODE2;
       goto out;
     }
   else
@@ -259,7 +258,7 @@ vl_api_get_next_index_t_handler (vl_api_get_next_index_t *mp)
 
   if (p == 0)
     {
-      rv = VNET_API_ERROR_NO_SUCH_ENTRY;
+      rv = VLIB_API_ERROR_NO_SUCH_ENTRY;
       goto out;
     }
   else
@@ -276,7 +275,7 @@ vl_api_get_f64_endian_value_t_handler (vl_api_get_f64_endian_value_t *mp)
   f64 one = 1.0;
   vl_api_get_f64_endian_value_reply_t *rmp;
   if (1.0 != clib_net_to_host_f64 (mp->f64_one))
-    rv = VNET_API_ERROR_API_ENDIAN_FAILED;
+    rv = VLIB_API_ERROR_API_ENDIAN_FAILED;
 
   REPLY_MACRO2_END (VL_API_GET_F64_ENDIAN_VALUE_REPLY,
 		    ({ rmp->f64_one_result = clib_host_to_net_f64 (one); }));
@@ -294,7 +293,7 @@ vl_api_get_f64_increment_by_one_t_handler (
     ({ rmp->f64_value = clib_host_to_net_f64 (clib_net_to_host_f64 (mp->f64_value) + 1.0); }));
 }
 
-#include <vlibmemory/vlib.api.c>
+#include <vlib/api/vlib.api.c>
 static clib_error_t *
 vlib_apis_hookup (vlib_main_t *vm)
 {

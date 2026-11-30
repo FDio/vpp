@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0
- * Copyright (c) 2009-2010 Cisco and/or its affiliates.
+ * Copyright (c) 2009-2026 Cisco and/or its affiliates.
  */
 
 /*
@@ -10,4 +10,4 @@
  * Add to the bottom of the #include list, or elves will steal your
  * keyboard in the middle of the night!
  */
-#include <vlibmemory/memclnt.api.h>
+#include <vlibapi/memclnt.api.h>

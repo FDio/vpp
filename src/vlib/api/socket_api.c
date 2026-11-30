@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0
- * Copyright (c) 2009 Cisco and/or its affiliates.
+ * Copyright (c) 2009-2026 Cisco and/or its affiliates.
  */
 
 /*
@@ -16,20 +16,37 @@
 
 #include <vppinfra/byte_order.h>
 #include <svm/ssvm.h>
-#include <vlibmemory/api.h>
-#include <vlibmemory/memory_api.h>
+#include <vlib/api/api.h>
+#include <vlib/api/internal.h>
 
-#include <vlibmemory/vl_memory_msg_enum.h>
+#include <vlibapi/vl_memory_msg_enum.h>
 
 #define vl_typedefs		/* define message structures */
-#include <vlibmemory/vl_memory_api_h.h>
+#include <vlibapi/vl_memory_api_h.h>
 #undef vl_typedefs
 
-#define log_debug(...) vlib_log_debug (vl_api_client_log.class, __VA_ARGS__)
-#define log_info(...)  vlib_log_info (vl_api_client_log.class, __VA_ARGS__)
-#define log_warn(...)  vlib_log_warn (vl_api_client_log.class, __VA_ARGS__)
+VLIB_REGISTER_LOG_CLASS (api_log, static) = {
+  .class_name = "api",
+  .subclass_name = "socket",
+};
 
 socket_main_t socket_main;
+
+#define API_SOCKET_FILENAME "api.sock"
+
+always_inline clib_file_t *
+vl_api_registration_file (vl_api_registration_t *reg)
+{
+  return clib_file_get (&file_main, vl_api_registration_file_index (reg));
+}
+
+always_inline void
+vl_api_registration_del_file (vl_api_registration_t *reg)
+{
+  clib_file_t *cf = vl_api_registration_file (reg);
+  if (cf)
+    clib_file_del (&file_main, cf);
+}
 
 #define SOCK_API_REG_HANDLE_BIT (1U << 31)
 
@@ -78,7 +95,7 @@ vl_sock_api_dump_clients (vlib_main_t * vm, api_main_t * am)
 }
 
 vl_api_registration_t *
-vl_socket_api_client_handle_to_registration (u32 handle)
+vl_api_sock_client_index_to_registration (u32 handle)
 {
   socket_main_t *sm = &socket_main;
   u32 index = socket_api_registration_handle_to_index (handle);
@@ -147,12 +164,11 @@ vl_socket_api_send (vl_api_registration_t * rp, u8 * elem)
   vl_msg_api_free ((void *) elem);
 }
 
-void
+static void
 vl_socket_free_registration_index (u32 pool_index)
 {
   int i;
   vl_api_registration_t *rp;
-  void vl_api_call_reaper_functions (u32 client_index);
 
   if (pool_is_free_index (socket_main.registration_pool, pool_index))
     {
@@ -247,8 +263,8 @@ vl_socket_request_remove_reg_index (u32 reg_index)
  * Incomplete data is copied into a vector,
  * pointer saved in registration's unprocessed_input.
  */
-clib_error_t *
-vl_socket_read_ready (clib_file_t * uf)
+static clib_error_t *
+vl_socket_read_ready (clib_file_t *uf)
 {
   vlib_main_t *vm = vlib_get_main ();
   vl_api_registration_t *rp;
@@ -375,8 +391,8 @@ vl_socket_read_ready (clib_file_t * uf)
   return 0;
 }
 
-clib_error_t *
-vl_socket_write_ready (clib_file_t * uf)
+static clib_error_t *
+vl_socket_write_ready (clib_file_t *uf)
 {
   clib_file_main_t *fm = &file_main;
   vl_api_registration_t *rp;
@@ -572,7 +588,7 @@ vl_api_sockclnt_delete_t_handler (vl_api_sockclnt_delete_t * mp)
     }
 }
 
-clib_error_t *
+static clib_error_t *
 vl_sock_api_send_fd_msg (int socket_fd, int fds[], int n_fds)
 {
   struct msghdr mh = { 0 };
@@ -600,6 +616,15 @@ vl_sock_api_send_fd_msg (int socket_fd, int fds[], int n_fds)
     ;
   if (rv < 0)
     return clib_error_return_unix (0, "sendmsg");
+  return 0;
+}
+
+clib_error_t *
+vl_api_send_fd_msg (vl_api_registration_t *reg, int fds[], int n_fds)
+{
+  clib_file_t *cf = vl_api_registration_file (reg);
+  if (cf)
+    return vl_sock_api_send_fd_msg (cf->file_descriptor, fds, n_fds);
   return 0;
 }
 
@@ -919,8 +944,3 @@ socksvr_log_listen (vlib_main_t *vm)
 }
 
 VLIB_MAIN_LOOP_ENTER_FUNCTION (socksvr_log_listen);
-
-void
-vlibsocket_reference ()
-{
-}

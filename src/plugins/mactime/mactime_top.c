@@ -8,7 +8,6 @@
 #include <vlibmemory/memory_client.h>
 #include <vlibmemory/api.h>
 #include <vlibmemory/socket_client.h>
-#include <vlibmemory/socket_api.h>
 #include <vnet/api_errno.h>
 #include <svm/queue.h>
 

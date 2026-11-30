@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0 OR MIT
- * Copyright (c) 2015 Cisco and/or its affiliates.
+ * Copyright (c) 2015-2026 Cisco and/or its affiliates.
  * Copyright (c) 2008 Eliot Dresselhaus
  */
 
@@ -7,6 +7,10 @@
 
 #ifndef included_vlib_h
 #define included_vlib_h
+
+#ifdef VLIB_INCLUDE_FORBIDDEN
+#error "vlib depends on vlibapi, this code must not include vlib headers"
+#endif
 
 #include <vppinfra/clib.h>
 #include <vppinfra/elf_clib.h>

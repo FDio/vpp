@@ -1,29 +1,45 @@
 /* SPDX-License-Identifier: Apache-2.0
- * Copyright (c) 2018 Cisco and/or its affiliates.
+ * Copyright (c) 2018-2026 Cisco and/or its affiliates.
  */
 
 #include <signal.h>
 
 #include <vlib/vlib.h>
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
-#include <vlibmemory/memory_api.h>
+#include <vlib/api/api.h>
+#include <vlib/api/internal.h>
 
-VLIB_REGISTER_LOG_CLASS (vl_api_client_log) = {
+VLIB_REGISTER_LOG_CLASS (api_log, static) = {
   .class_name = "api",
-  .subclass_name = "client",
+  .subclass_name = "memory",
 };
 
-#define log_debug(...) vlib_log_debug (vl_api_client_log.class, __VA_ARGS__)
-#define log_warn(...)  vlib_log_warn (vl_api_client_log.class, __VA_ARGS__)
-
-#include <vlibmemory/vl_memory_msg_enum.h>	/* enumerate all vlib messages */
+#include <vlibapi/vl_memory_msg_enum.h> /* enumerate all vlib messages */
 
 #define vl_typedefs		/* define message structures */
-#include <vlibmemory/vl_memory_api_h.h>
+#include <vlibapi/vl_memory_api_h.h>
 #undef vl_typedefs
 
 volatile int **vl_api_queue_cursizes;
+
+static inline u32
+vl_msg_api_handle_get_epoch (u32 index)
+{
+  return (index & VL_API_EPOCH_MASK);
+}
+
+static inline u32
+vl_msg_api_handle_get_index (u32 index)
+{
+  return (index >> VL_API_EPOCH_SHIFT);
+}
+
+static inline u8
+vl_msg_api_handle_is_valid (u32 handle, u32 restarts)
+{
+  u32 epoch = vl_msg_api_handle_get_epoch (handle);
+  return ((restarts & VL_API_EPOCH_MASK) == epoch);
+}
 
 static void
 memclnt_queue_callback (vlib_main_t * vm)
@@ -279,22 +295,6 @@ vl_api_memclnt_create_v2_t_handler (vl_api_memclnt_create_v2_t *mp)
   vl_api_send_msg_end (regp, rp);
 }
 
-void
-vl_api_call_reaper_functions (u32 client_index)
-{
-  clib_error_t *error = 0;
-  _vl_msg_api_function_list_elt_t *i;
-
-  i = vlibapi_get_main ()->reaper_function_registrations;
-  while (i)
-    {
-      error = i->f (client_index);
-      if (error)
-	clib_error_report (error);
-      i = i->next_init_function;
-    }
-}
-
 /*
  * vl_api_memclnt_delete_t_handler
  */
@@ -471,7 +471,7 @@ vl_api_memclnt_keepalive_t_handler (vl_api_memclnt_keepalive_t * mp)
 /*
  * memory_api_init
  */
-int
+static int
 vl_mem_api_init (const char *region_name)
 {
   int rv;
@@ -505,7 +505,7 @@ vl_mem_api_init (const char *region_name)
 #undef _
 
 #define vl_msg_name_crc_list
-#include <vlibmemory/memclnt.api.h>
+#include <vlibapi/memclnt.api.h>
 #undef vl_msg_name_crc_list
 
 #define _(id, n, crc)                                                                              \
@@ -534,20 +534,6 @@ vl_mem_api_init (const char *region_name)
   /* Make a note so we can always find the primary region easily */
   am->vlib_primary_rp = am->vlib_rp;
 
-  return 0;
-}
-
-clib_error_t *
-map_api_segment_init (vlib_main_t * vm)
-{
-  api_main_t *am = vlibapi_get_main ();
-  int rv;
-
-  if ((rv = vl_mem_api_init (am->region_name)) < 0)
-    {
-      return clib_error_return (0, "vl_mem_api_init (%s) failed",
-				am->region_name);
-    }
   return 0;
 }
 
@@ -916,7 +902,7 @@ vl_mem_api_handle_msg_private (vlib_main_t * vm, vlib_node_runtime_t * node,
 }
 
 vl_api_registration_t *
-vl_mem_api_client_index_to_registration (u32 handle)
+vl_api_mem_client_index_to_registration (u32 handle)
 {
   vl_api_registration_t **regpp;
   vl_api_registration_t *regp;
@@ -942,22 +928,6 @@ vl_mem_api_client_index_to_registration (u32 handle)
     }
 
   return (regp);
-}
-
-svm_queue_t *
-vl_api_client_index_to_input_queue (u32 index)
-{
-  vl_api_registration_t *regp;
-  api_main_t *am = vlibapi_get_main ();
-
-  /* Special case: vlib trying to send itself a message */
-  if (index == (u32) ~ 0)
-    return (am->shmem_hdr->vl_input_queue);
-
-  regp = vl_mem_api_client_index_to_registration (index);
-  if (!regp)
-    return 0;
-  return (regp->vl_input_queue);
 }
 
 static clib_error_t *
@@ -1078,13 +1048,10 @@ VLIB_CLI_COMMAND (cli_show_api_ring_command, static) =
 };
 
 clib_error_t *
-vlibmemory_init (vlib_main_t * vm)
+vlib_api_server_init (vlib_main_t *vm)
 {
   api_main_t *am = vlibapi_get_main ();
   svm_map_region_args_t _a, *a = &_a;
-  void vlibsocket_reference (void);
-
-  vlibsocket_reference ();
 
   clib_memset (a, 0, sizeof (*a));
   a->name = SVM_GLOBAL_REGION_NAME;
@@ -1097,6 +1064,10 @@ vlibmemory_init (vlib_main_t * vm)
      0) ? am->global_pvt_heap_size : SVM_PVT_MHEAP_SIZE;
 
   svm_region_init_args (a);
+
+  /* the API segment is a subregion of the global region */
+  if (vl_mem_api_init (am->region_name) < 0)
+    return clib_error_return (0, "vl_mem_api_init (%s) failed", am->region_name);
 
   return 0;
 }

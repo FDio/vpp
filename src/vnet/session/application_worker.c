@@ -931,8 +931,7 @@ app_wrk_send_fd (app_worker_t *app_wrk, int fd)
       vl_api_registration_t *reg;
       clib_error_t *error;
 
-      reg =
-	vl_mem_api_client_index_to_registration (app_wrk->api_client_index);
+      reg = vl_api_mem_client_index_to_registration (app_wrk->api_client_index);
       if (!reg)
 	{
 	  clib_warning ("no api registration for client: %u",

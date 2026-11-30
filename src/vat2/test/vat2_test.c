@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: Apache-2.0
- * Copyright (c) 2020 Cisco and/or its affiliates.
+ * Copyright (c) 2020-2026 Cisco and/or its affiliates.
  */
 
 /* Tests the API descriptors which are created from the .api.json text of a
@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <vlibapi/api.h>
+#include <vppinfra/pool.h>
 #include "vat2/test/vat2_test.api_types.h"
 #include <vlibapi/api_desc.h>
 

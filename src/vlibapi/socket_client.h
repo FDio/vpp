@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: Apache-2.0
- * Copyright (c) 2018 Cisco and/or its affiliates.
+ * Copyright (c) 2018-2026 Cisco and/or its affiliates.
  */
 
 #ifndef SRC_VLIBMEMORY_SOCKET_CLIENT_H_
@@ -8,6 +8,9 @@
 #include <vppinfra/file.h>
 #include <vppinfra/time.h>
 #include <vlibapi/memory_shared.h>
+
+/* Deprecated */
+#define API_SOCKET_FILE "/run/vpp/api.sock"
 
 typedef struct
 {
@@ -48,6 +51,7 @@ int vl_socket_client_init_shm (vl_api_shm_elem_config_t * config,
 			       int want_pthread);
 int vl_socket_client_map_shm (void);
 clib_error_t *vl_socket_client_recv_fd_msg (int fds[], int n_fds, u32 wait);
+clib_error_t *vl_sock_api_recv_fd_msg (int socket_fd, int fds[], int n_fds, u32 wait);
 
 /*
  * Socket client apis that explicitly pass socket main as an argument
