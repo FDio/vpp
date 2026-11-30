@@ -165,14 +165,6 @@ svm_msg_q_cleanup (svm_msg_q_t *mq)
     close (mq->q.evtfd);
 }
 
-void
-svm_msg_q_free (svm_msg_q_t * mq)
-{
-  svm_msg_q_cleanup (mq);
-  clib_mem_free (mq->q.shr);
-  clib_mem_free (mq);
-}
-
 static void
 svm_msg_q_send_signal (svm_msg_q_t *mq, u8 is_consumer)
 {

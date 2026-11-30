@@ -92,20 +92,7 @@ fifo_segment_t *fifo_segment_get_segment (fifo_segment_main_t * sm,
 					  u32 fs_index);
 fifo_segment_t *fifo_segment_get_segment_if_valid (fifo_segment_main_t *sm,
 						   u32 segment_index);
-u32 fifo_segment_index (fifo_segment_main_t * sm, fifo_segment_t * fs);
 void fifo_segment_info (fifo_segment_t * seg, char **address, size_t * size);
-
-always_inline void *
-fifo_segment_ptr (fifo_segment_t *fs, uword offset)
-{
-  return (void *) ((u8 *) fs->h + offset);
-}
-
-always_inline uword
-fifo_segment_offset (fifo_segment_t *fs, void *p)
-{
-  return (uword) ((u8 *) p - (u8 *) fs->h);
-}
 
 /**
  * Allocate fifo in fifo segment
@@ -250,14 +237,6 @@ svm_fifo_chunk_t *fsh_alloc_chunk (fifo_segment_header_t * fsh,
 void fsh_collect_chunks (fifo_segment_header_t * fsh, u32 slice_index,
 			 svm_fifo_chunk_t * c);
 
-/**
- * Fifo segment reset mem limit flag
- *
- * @param fs            fifo segment
- * @param size		size requested
- * @return		pointer to memory allocated or 0
- */
-void *fifo_segment_alloc (fifo_segment_t *fs, uword size);
 /**
  * Fifo segment allocated size
  *

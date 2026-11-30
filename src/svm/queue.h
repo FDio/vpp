@@ -66,11 +66,8 @@ int svm_queue_sub (svm_queue_t * q, u8 * elem, svm_q_conditional_wait_t cond,
 		   u32 time);
 int svm_queue_sub2 (svm_queue_t * q, u8 * elem);
 void svm_queue_lock (svm_queue_t * q);
-void svm_queue_send_signal (svm_queue_t * q, u8 is_prod);
 void svm_queue_unlock (svm_queue_t * q);
-int svm_queue_is_full (svm_queue_t * q);
 int svm_queue_add_nolock (svm_queue_t * q, u8 * elem);
-int svm_queue_sub_raw (svm_queue_t * q, u8 * elem);
 
 /**
  * Wait for queue event
@@ -78,47 +75,5 @@ int svm_queue_sub_raw (svm_queue_t * q, u8 * elem);
  * Must be called with mutex held.
  */
 void svm_queue_wait (svm_queue_t * q);
-
-/**
- * Timed wait for queue event
- *
- * Must be called with mutex held.
- *
- * @param q		svm queue
- * @param timeout	time in seconds
- * @return 		0 on success, ETIMEDOUT on timeout or an error
- */
-int svm_queue_timedwait (svm_queue_t * q, double timeout);
-
-/**
- * Add element to queue with mutex held
- * @param q		queue
- * @param elem		pointer element data to add
- */
-void svm_queue_add_raw (svm_queue_t * q, u8 * elem);
-
-/**
- * Set producer's event fd
- *
- * When the producer must generate an event it writes 1 to the provided fd.
- * Once this is set, condvars are not used anymore for signaling.
- */
-void svm_queue_set_producer_event_fd (svm_queue_t * q, int fd);
-
-/**
- * Set consumer's event fd
- *
- * When the consumer must generate an event it writes 1 to the provided fd.
- * Although in practice the two fds point to the same underlying file
- * description, because the producer and consumer are different processes
- * the descriptors will be different. It's the caller's responsibility to
- * ensure the file descriptors are properly exchanged between the two peers.
- */
-void svm_queue_set_consumer_event_fd (svm_queue_t * q, int fd);
-
-/*
- * DEPRECATED please use svm_queue_t instead
- */
-typedef svm_queue_t unix_shared_memory_queue_t;
 
 #endif /* included_svm_queue_h */

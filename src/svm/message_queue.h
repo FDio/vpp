@@ -122,13 +122,6 @@ void svm_msg_q_attach (svm_msg_q_t *mq, void *smq_base);
 void svm_msg_q_cleanup (svm_msg_q_t *mq);
 
 /**
- * Free message queue
- *
- * @param mq		message queue to be freed
- */
-void svm_msg_q_free (svm_msg_q_t * mq);
-
-/**
  * Allocate message buffer
  *
  * Message is allocated on the first available ring capable of holding
@@ -343,15 +336,6 @@ static inline u8
 svm_msg_q_is_empty (svm_msg_q_t * mq)
 {
   return (svm_msg_q_size (mq) == 0);
-}
-
-/**
- * Check if message is invalid
- */
-static inline u8
-svm_msg_q_msg_is_invalid (svm_msg_q_msg_t * msg)
-{
-  return (msg->as_u64 == (u64) ~ 0);
 }
 
 /**

@@ -30,12 +30,6 @@ fsh_alloc_aligned (fifo_segment_header_t *fsh, uword size, uword align)
   return uword_to_pointer ((u8 *) fsh + cur_pos_align, void *);
 }
 
-static inline void *
-fsh_alloc (fifo_segment_header_t *fsh, uword size)
-{
-  return fsh_alloc_aligned (fsh, size, 8);
-}
-
 static inline fifo_segment_slice_t *
 fsh_slice_get (fifo_segment_header_t * fsh, u32 slice_index)
 {
@@ -416,12 +410,6 @@ fifo_segment_delete (fifo_segment_main_t * sm, fifo_segment_t * s)
   ssvm_delete (&s->ssvm);
   clib_memset (s, 0xfe, sizeof (*s));
   pool_put (sm->segments, s);
-}
-
-u32
-fifo_segment_index (fifo_segment_main_t * sm, fifo_segment_t * s)
-{
-  return s - sm->segments;
 }
 
 fifo_segment_t *
@@ -1421,16 +1409,6 @@ static void
 fs_reset_mem_limit (fifo_segment_t *fs)
 {
   fs->flags &= ~FIFO_SEGMENT_F_MEM_LIMIT;
-}
-
-void *
-fifo_segment_alloc (fifo_segment_t *fs, uword size)
-{
-  void *rv = fsh_alloc (fs->h, size);
-  /* Mark externally allocated bytes as reserved. This helps
-   * @ref fifo_segment_size report bytes used only for fifos */
-  fs->h->n_reserved_bytes += size;
-  return rv;
 }
 
 uword
