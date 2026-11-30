@@ -383,10 +383,7 @@ fifo_segment_attach (fifo_segment_main_t * sm, fifo_segment_create_args_t * a)
   fs->ssvm.my_pid = getpid ();
   fs->ssvm.name = format (0, "%s%c", a->segment_name, 0);
   fs->ssvm.requested_va = 0;
-  if (a->segment_type == SSVM_SEGMENT_MEMFD)
-    fs->ssvm.fd = a->memfd_fd;
-  else
-    fs->ssvm.attach_timeout = sm->timeout_in_seconds;
+  fs->ssvm.fd = a->memfd_fd;
 
   if ((rv = ssvm_client_init (&fs->ssvm, a->segment_type)))
     {
@@ -446,11 +443,9 @@ fifo_segment_info (fifo_segment_t * seg, char **address, size_t * size)
 }
 
 void
-fifo_segment_main_init (fifo_segment_main_t * sm, u64 baseva,
-			u32 timeout_in_seconds)
+fifo_segment_main_init (fifo_segment_main_t *sm, u64 baseva)
 {
   sm->next_baseva = baseva;
-  sm->timeout_in_seconds = timeout_in_seconds;
 }
 
 static inline u32

@@ -50,8 +50,3 @@ apps:
     command: vpp/bin/vpp_api_test
     environment:
         "LD_LIBRARY_PATH": "$SNAP/vpp/lib"
-
-  svmtool:
-    command: vpp/bin/svmtool
-    environment:
-        "LD_LIBRARY_PATH": "$SNAP/vpp/lib"

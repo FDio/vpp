@@ -2896,7 +2896,6 @@ sfifo_test_fifo_segment_slave (int verbose)
 
   sleep (2);
 
-  sm->timeout_in_seconds = 5;
   clib_memset (a, 0, sizeof (*a));
   a->segment_name = "fifo-test1";
 
@@ -3262,7 +3261,7 @@ svm_fifo_test (vlib_main_t * vm, unformat_input_t * input,
   char *str;
 
   clib_warning ("high mem %lu", HIGH_SEGMENT_BASEVA);
-  fifo_segment_main_init (&segment_main, HIGH_SEGMENT_BASEVA, 5);
+  fifo_segment_main_init (&segment_main, HIGH_SEGMENT_BASEVA);
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     {
       if (unformat (input, "fifo1"))

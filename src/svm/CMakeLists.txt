@@ -35,29 +35,6 @@ add_vpp_library(svm
   svm_common.h
   svm_fifo.h
   svm.h
-  svmdb.h
 
   LINK_LIBRARIES vppinfra rt pthread
-)
-
-##############################################################################
-# svmdb shared library
-##############################################################################
-add_vpp_library(svmdb
-  SOURCES svmdb.c
-  LINK_LIBRARIES svm vppinfra rt pthread
-  )
-
-##############################################################################
-# svm tools
-##############################################################################
-
-add_vpp_tool(svmtool
-  SOURCES svmtool.c
-  LINK_LIBRARIES vppinfra svm
-)
-
-add_vpp_tool (svmdbtool
-  SOURCES svmdbtool.c
-  LINK_LIBRARIES vppinfra svm svmdb
 )

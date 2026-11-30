@@ -78,11 +78,7 @@ typedef struct
   u8 numa;			/**< UNUSED: numa requested at alloc time */
   int is_server;
   int huge_page;
-  union
-  {
-    int fd;			/**< memfd segments */
-    int attach_timeout;		/**< shm segments attach timeout (sec) */
-  };
+  int fd; /**< memfd segments */
 } ssvm_private_t;
 
 always_inline void

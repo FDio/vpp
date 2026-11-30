@@ -67,7 +67,6 @@ typedef struct
 {
   fifo_segment_t *segments;	/**< pool of fifo segments */
   uword next_baseva;		/**< Where to put the next one */
-  u32 timeout_in_seconds;	/**< Time to wait during attach */
 } fifo_segment_main_t;
 
 typedef struct
@@ -324,8 +323,7 @@ u32 fifo_segment_num_free_chunks (fifo_segment_t * fs, u32 size);
 u8 fifo_segment_get_mem_usage (fifo_segment_t * fs);
 fifo_segment_mem_status_t fifo_segment_get_mem_status (fifo_segment_t * fs);
 
-void fifo_segment_main_init (fifo_segment_main_t * sm, u64 baseva,
-			     u32 timeout_in_seconds);
+void fifo_segment_main_init (fifo_segment_main_t *sm, u64 baseva);
 
 format_function_t format_fifo_segment;
 format_function_t format_fifo_segment_type;
