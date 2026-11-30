@@ -1175,13 +1175,14 @@ http2_respond_early (http_ctx_t *hc, http_ctx_t *req, http_status_code_t status)
 }
 
 static_always_inline void
-http2_req_setup_server_tunnel (http_ctx_t *req, http_ctx_t *hc)
+http2_req_setup_server_tunnel (http_ctx_t *req)
 {
-  if ((req->upgrade_proto == HTTP_UPGRADE_PROTO_CONNECT_UDP &&
-       (hc->flags & HTTP_CONN_F_UDP_TUNNEL_DGRAM)) ||
-      (req->req_flags & HTTP_REQ_F_CONNECT_UDP_DRAFT03))
+  http_req_state_t tunnel_state = req->app_reply_next_state;
+
+  if (tunnel_state == HTTP_REQ_STATE_UDP_TUNNEL ||
+      tunnel_state == HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03)
     {
-      req->dispatch_data_cb = (req->req_flags & HTTP_REQ_F_CONNECT_UDP_DRAFT03) ?
+      req->dispatch_data_cb = tunnel_state == HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03 ?
 				http2_sched_dispatch_udp_tunnel_draft03 :
 				http2_sched_dispatch_udp_tunnel;
       req->capsule_ctx_rx.state = HTTP_CAPSULE_STATE_HEADER;
@@ -1255,7 +1256,7 @@ http2_sched_dispatch_postponed_headers (http_ctx_t *req, http_ctx_t *hc, u8 *n_e
 	  if (hc->flags & HTTP_CONN_F_IS_SERVER)
 	    {
 	      if (req->req_flags & HTTP_REQ_F_IS_TUNNEL)
-		http2_req_setup_server_tunnel (req, hc);
+		http2_req_setup_server_tunnel (req);
 	      else
 		http2_stream_close (req, hc);
 	    }
@@ -1397,7 +1398,7 @@ http2_sched_dispatch_resp_headers (http_ctx_t *req, http_ctx_t *hc, u8 *n_emissi
 	}
       else if (req->req_flags & HTTP_REQ_F_IS_TUNNEL)
 	{
-	  http2_req_setup_server_tunnel (req, hc);
+	  http2_req_setup_server_tunnel (req);
 	}
       else
 	{
@@ -2070,8 +2071,15 @@ http2_req_state_wait_transport_method (http_ctx_t *hc, http_ctx_t *req, transpor
 	  return HTTP_SM_STOP;
 	}
       req->req_flags |= HTTP_REQ_F_IS_TUNNEL;
-      req->req_flags |= HTTP_REQ_F_CONNECT_UDP_DRAFT03;
-      req->app_reply_next_state = HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03;
+      /* HTTPS form uses RFC capsules with authority routing */
+      if (control_data.scheme == HTTP_URL_SCHEME_HTTPS &&
+	  (hc->flags & HTTP_CONN_F_UDP_TUNNEL_DGRAM))
+	req->app_reply_next_state = HTTP_REQ_STATE_UDP_TUNNEL;
+      else
+	{
+	  req->req_flags |= HTTP_REQ_F_CONNECT_UDP_DRAFT03;
+	  req->app_reply_next_state = HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03;
+	}
       req->upgrade_proto = HTTP_UPGRADE_PROTO_NA;
       http_io_as_add_want_read_ntf (req);
     }

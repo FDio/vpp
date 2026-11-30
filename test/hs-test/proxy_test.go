@@ -27,6 +27,8 @@ import (
 	"github.com/quic-go/quic-go/http3"
 	"github.com/quic-go/quic-go/qlog"
 	"github.com/quic-go/quic-go/qlogwriter"
+	"golang.org/x/net/http2"
+	"golang.org/x/net/http2/hpack"
 )
 
 func init() {
@@ -38,7 +40,7 @@ func init() {
 		VppConnectProxyHttp3StopSendingAfterFinMWTest)
 	RegisterVppUdpProxyTests(VppProxyUdpTest, VppConnectUdpProxyTest, VppConnectUdpInvalidCapsuleTest,
 		VppConnectUdpUnknownCapsuleTest, VppConnectUdpClientCloseTest, VppConnectUdpInvalidTargetTest, VppConnectUdpServerCloseTest,
-		VppConnectUdpStressTest)
+		VppConnectUdpStressTest, VppConnectUdpHttp2LegacyHttpsTest)
 	RegisterVppUdpProxyMWTests(VppProxyUdpMigrationMWTest, VppConnectUdpStressMWTest)
 	RegisterEnvoyProxyTests(EnvoyHttpGetTcpTest, EnvoyHttpPutTcpTest)
 	RegisterNginxProxyTests(NginxMirroringTest, MirrorMultiThreadTest)
@@ -451,6 +453,127 @@ func VppConnectUdpProxyTest(s *VppUdpProxySuite) {
 	payload, err := c.ReadDgramCapsule()
 	AssertNil(err, fmt.Sprint(err))
 	AssertEqual(data, payload)
+}
+
+func VppConnectUdpHttp2LegacyHttpsTest(s *VppUdpProxySuite) {
+	backend, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(s.ServerAddr()), Port: s.Ports.Server})
+	AssertNil(err)
+	defer backend.Close()
+
+	proxy := net.JoinHostPort(s.VppProxyAddr(), strconv.Itoa(s.Ports.Proxy))
+	disabledProxy := net.JoinHostPort(s.VppProxyAddr(), s.GeneratePort())
+	vpp := s.Containers.VppProxy.VppInstance
+	Log(vpp.Vppctl("test proxy server enable-masque-draft-03 fifo-size 512k server-uri https://%s", proxy))
+	Log(vpp.Vppctl("test proxy server fifo-size 512k server-uri https://%s", disabledProxy))
+
+	connect := func(addr string) *http2RxPeer {
+		conn, err := tls.DialWithDialer(&net.Dialer{Timeout: defaultHttpTimeout}, "tcp", addr,
+			&tls.Config{InsecureSkipVerify: true, NextProtos: []string{"h2"}})
+		AssertNil(err)
+		DeferCleanup(conn.Close)
+		AssertEqual("h2", conn.ConnectionState().NegotiatedProtocol)
+		return http2RxHandshake(conn)
+	}
+	readFrame := func(peer *http2RxPeer) http2.Frame {
+		for {
+			f, err := peer.framer.ReadFrame()
+			AssertNil(err)
+			handled, err := peer.control(f)
+			AssertNil(err)
+			if !handled {
+				return f
+			}
+		}
+	}
+
+	// A 66-byte DNS A query with the transaction ID and prefix from the report.
+	query := []byte{0x49, 0x76, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}
+	query = append(query, "\x24abcdefghijklmnopqrstuvwxyz0123456789\x07example\x03com\x00\x00\x01\x00\x01"...)
+	draftQuery := bytes.Clone(query)
+	draftQuery[0] = 0
+	reply := bytes.Clone(query)
+	reply[0], reply[2], reply[3] = 0, 0x81, 0x80
+
+	rfcPrefix := []byte{0x00, 0x40, 0x43, 0x00}
+	draftPrefix := []byte{0x00, 0x40, 0x42}
+	legacyHeaders := func(scheme string) []hpack.HeaderField {
+		return []hpack.HeaderField{
+			{Name: ":method", Value: "CONNECT-UDP"},
+			{Name: ":scheme", Value: scheme},
+			{Name: ":authority", Value: backend.LocalAddr().String()},
+			{Name: ":path", Value: "/"},
+		}
+	}
+	extendedHeaders := []hpack.HeaderField{
+		{Name: ":method", Value: "CONNECT"},
+		{Name: ":scheme", Value: "https"},
+		{Name: ":authority", Value: proxy},
+		{Name: ":path", Value: fmt.Sprintf("/.well-known/masque/udp/%s/%d/", s.ServerAddr(), s.Ports.Server)},
+		{Name: ":protocol", Value: "connect-udp"},
+		{Name: "capsule-protocol", Value: "?1"},
+	}
+	tests := []struct {
+		name    string
+		headers []hpack.HeaderField
+		prefix  []byte
+		query   []byte
+	}{
+		{"legacy HTTPS", legacyHeaders("https"), rfcPrefix, query},
+		{"draft-03", legacyHeaders("masque"), draftPrefix, draftQuery},
+		{"extended CONNECT", extendedHeaders, rfcPrefix, query},
+	}
+
+	peer := connect(proxy)
+	for i, tc := range tests {
+		By("establishing " + tc.name)
+		id := uint32(2*i + 1)
+		AssertNil(peer.conn.SetDeadline(time.Now().Add(defaultHttpTimeout)))
+		AssertNil(peer.headers(id, tc.headers, false, false))
+		frame := readFrame(peer)
+		Expect(frame).To(BeAssignableToTypeOf(&http2.MetaHeadersFrame{}))
+		headers := frame.(*http2.MetaHeadersFrame)
+		AssertEqual(id, headers.StreamID)
+		AssertEqual("200", headers.PseudoValue("status"))
+		AssertEqual(false, headers.StreamEnded())
+		Expect(headers.RegularFields()).To(ContainElement(hpack.HeaderField{Name: "capsule-protocol", Value: "?1"}))
+	}
+	for i, tc := range tests {
+		By("exchanging UDP bytes over " + tc.name)
+		id := uint32(2*i + 1)
+		AssertNil(peer.conn.SetDeadline(time.Now().Add(defaultHttpTimeout)))
+		AssertNil(peer.data(id, append(bytes.Clone(tc.prefix), tc.query...), false, 0))
+		AssertNil(backend.SetDeadline(time.Now().Add(defaultHttpTimeout)))
+		var buf [512]byte
+		n, from, err := backend.ReadFromUDP(buf[:])
+		AssertNil(err)
+		AssertEqual(tc.query, buf[:n])
+		n, err = backend.WriteToUDP(reply, from)
+		AssertNil(err)
+		AssertEqual(len(reply), n)
+
+		want := append(bytes.Clone(tc.prefix), reply...)
+		var got []byte
+		AssertNil(peer.conn.SetDeadline(time.Now().Add(defaultHttpTimeout)))
+		for len(got) < len(want) {
+			frame := readFrame(peer)
+			Expect(frame).To(BeAssignableToTypeOf(&http2.DataFrame{}))
+			data := frame.(*http2.DataFrame)
+			AssertEqual(id, data.StreamID)
+			AssertEqual(false, data.StreamEnded())
+			got = append(got, data.Data()...)
+			AssertEqual(want[:min(len(got), len(want))], got)
+		}
+	}
+
+	By("rejecting the legacy method when the listener flag is disabled")
+	peer = connect(disabledProxy)
+	AssertNil(peer.headers(1, legacyHeaders("https"), false, false))
+	frame := readFrame(peer)
+	Expect(frame).To(BeAssignableToTypeOf(&http2.MetaHeadersFrame{}))
+	headers := frame.(*http2.MetaHeadersFrame)
+	AssertEqual(uint32(1), headers.StreamID)
+	AssertEqual("501", headers.PseudoValue("status"))
+	AssertEqual(true, headers.StreamEnded())
 }
 
 func VppConnectUdpServerCloseTest(s *VppUdpProxySuite) {
