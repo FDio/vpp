@@ -2,7 +2,7 @@
  * Copyright (c) 2024 Cisco Systems, Inc.
  */
 
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vnet/session/session.h>
 #include <vnet/session/session_sdl.h>
 #include <vnet/tcp/tcp_sdl.h>

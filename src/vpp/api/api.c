@@ -40,7 +40,7 @@
 #include <vlib/vlib.h>
 #include <vlib/unix/unix.h>
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 #undef BIHASH_TYPE
 #undef __included_bihash_template_h__

@@ -7,7 +7,7 @@
 #include <vnet/dev/api.h>
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 /* define message IDs */
 #include <dev/dev.api_enum.h>

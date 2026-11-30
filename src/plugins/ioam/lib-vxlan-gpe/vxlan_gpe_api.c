@@ -15,7 +15,7 @@
 #include <ioam/lib-vxlan-gpe/vxlan_gpe_ioam.h>
 #include <vlibapi/api_helper_macros.h>
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vnet/ip/ip_types_api.h>
 #include <vnet/udp/udp_local.h>
 

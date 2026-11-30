@@ -8,7 +8,7 @@
  * @brief BFD nodes implementation
  */
 
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <sys/random.h>
 #include <vppinfra/random.h>
 #include <vppinfra/error.h>

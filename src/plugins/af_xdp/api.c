@@ -8,7 +8,7 @@
 #include <af_xdp/af_xdp.h>
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 /* define message IDs */
 #include <af_xdp/af_xdp.api_enum.h>

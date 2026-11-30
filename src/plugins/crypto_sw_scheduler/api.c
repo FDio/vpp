@@ -12,7 +12,7 @@
 #include <vpp/app/version.h>
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 #include <crypto_sw_scheduler/crypto_sw_scheduler.h>
 

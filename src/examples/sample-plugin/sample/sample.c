@@ -13,7 +13,7 @@
 #include <sample/sample.h>
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 #include <sample/sample.api_enum.h>
 #include <sample/sample.api_types.h>

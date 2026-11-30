@@ -8,7 +8,7 @@
  */
 #include <vat/vat.h>
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vppinfra/error.h>
 
 #include <vnet/ip/ip.h>
@@ -18,7 +18,7 @@ uword unformat_sw_if_index (unformat_input_t * input, va_list * args);
 /* Declare message IDs */
 #include <vrrp/vrrp.api_enum.h>
 #include <vrrp/vrrp.api_types.h>
-#include <vlibmemory/vlib.api_types.h>
+#include <vlib/api/vlib.api_types.h>
 
 typedef struct
 {

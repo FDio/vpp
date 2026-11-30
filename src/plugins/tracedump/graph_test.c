@@ -4,7 +4,7 @@
 
 #include <vat/vat.h>
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vppinfra/error.h>
 #include <vppinfra/time_range.h>
 #include <vnet/ethernet/ethernet.h>
@@ -15,7 +15,7 @@
 
 #include <tracedump/graph.api_enum.h>
 #include <tracedump/graph.api_types.h>
-#include <vlibmemory/vlib.api_types.h>
+#include <vlib/api/vlib.api_types.h>
 
 typedef struct
 {

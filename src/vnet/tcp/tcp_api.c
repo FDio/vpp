@@ -7,7 +7,7 @@
  */
 
 #include <vnet/vnet.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 #include <vnet/tcp/tcp.h>
 #include <vnet/ip/ip_types_api.h>

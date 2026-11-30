@@ -3,7 +3,7 @@
  * Copyright (c) 2016-2026 Cisco and/or its affiliates.
  */
 
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <lisp/lisp-cp/control.h>
 #include <lisp/lisp-cp/packets.h>
 #include <lisp/lisp-cp/lisp_msg_serdes.h>

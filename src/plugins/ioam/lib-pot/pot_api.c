@@ -15,7 +15,7 @@
 #include <ioam/lib-pot/pot_util.h>
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 /* define message IDs */
 #include <ioam/lib-pot/pot.api_enum.h>

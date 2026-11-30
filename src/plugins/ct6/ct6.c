@@ -9,7 +9,7 @@
 #include <ct6/ct6.h>
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vpp/app/version.h>
 
 /* define message IDs */

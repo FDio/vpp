@@ -41,7 +41,7 @@ nil
  */
 #include <vat/vat.h>
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vppinfra/error.h>
 #include <stdbool.h>
 

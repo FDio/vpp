@@ -12,8 +12,7 @@
 #include <lacp/node.h>
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
-
+#include <vlib/api/api.h>
 
 /* define message IDs */
 #include <lacp/lacp.api_enum.h>

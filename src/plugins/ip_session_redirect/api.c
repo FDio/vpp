@@ -6,7 +6,7 @@
 #include <vnet/fib/fib_path_list.h>
 #include <vnet/fib/fib_api.h>
 #include <vnet/classify/vnet_classify.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vlibapi/api.h>
 
 #define REPLY_MSG_ID_BASE vl_api_ip_sesion_redirect_msg_id_base

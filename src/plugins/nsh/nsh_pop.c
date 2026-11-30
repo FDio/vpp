@@ -12,7 +12,7 @@
 #include <vnet/l2/l2_classify.h>
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 extern nsh_option_map_t * nsh_md2_lookup_option (u16 class, u8 type);
 

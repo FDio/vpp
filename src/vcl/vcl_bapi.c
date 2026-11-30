@@ -3,7 +3,7 @@
  */
 
 #include <vcl/vcl_private.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 #include <vnet/session/session.api_enum.h>
 #include <vnet/session/session.api_types.h>

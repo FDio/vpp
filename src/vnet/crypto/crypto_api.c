@@ -11,7 +11,7 @@
 #include <vpp/app/version.h>
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 #include <vnet/crypto/crypto.h>
 

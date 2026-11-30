@@ -9,7 +9,7 @@
 #include <vlib/node_funcs.h>
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vpp/app/version.h>
 
 #include <tracepath/tracepath.api_enum.h>

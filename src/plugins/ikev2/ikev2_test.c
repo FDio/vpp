@@ -8,7 +8,7 @@
 
 #include <vat/vat.h>
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vppinfra/error.h>
 #include <vnet/ipsec/ipsec_sa.h>
 #include <plugins/ikev2/ikev2.h>
@@ -24,7 +24,7 @@
 
 /* the API descriptors of the file, compiled into the plugin */
 extern const vl_api_desc_file_t ikev2_api_desc __attribute__ ((visibility ("hidden")));
-#include <vlibmemory/vlib.api_types.h>
+#include <vlib/api/vlib.api_types.h>
 
 typedef struct
 {

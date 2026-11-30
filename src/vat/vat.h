@@ -23,9 +23,9 @@
 #include <vlib/vlib.h>
 #include <vlib/unix/unix.h>
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
-#include <vlibmemory/memclnt.api_enum.h>
-#include <vlibmemory/memclnt.api_types.h>
+#include <vlib/api/api.h>
+#include <vlibapi/memclnt.api_enum.h>
+#include <vlibapi/memclnt.api_types.h>
 
 #include "vat/json_format.h"
 

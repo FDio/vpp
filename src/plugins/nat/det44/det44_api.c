@@ -14,7 +14,7 @@
 #include <vnet/fib/fib_table.h>
 #include <vnet/ip/ip.h>
 
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 #define REPLY_MSG_ID_BASE dm->msg_id_base
 #include <vlibapi/api_helper_macros.h>

@@ -9,7 +9,7 @@
  */
 #include <lldp/lldp_node.h>
 #include <lldp/lldp_protocol.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 typedef struct
 {

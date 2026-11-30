@@ -7,7 +7,7 @@
  *
  */
 #include <vlib/vlib.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vnet/vnet.h>
 #include <vnet/ip/ip4_packet.h>
 #include <vnet/ip/ip6_link.h>

@@ -5,7 +5,7 @@
 #include <vlib/vlib.h>
 #include <bpf_trace_filter/bpf_trace_filter.h>
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 /* define message IDs */
 #include <bpf_trace_filter/bpf_trace_filter.api_enum.h>

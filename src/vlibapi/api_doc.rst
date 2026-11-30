@@ -296,7 +296,7 @@ receives:
 .. code:: c
 
        #include <vlibapi/api.h>
-       #include <vlibmemory/api.h>
+       #include <vlib/api/api.h>
 
        /* the message ids and types of interface.api */
        #include <vnet/interface.api_enum.h>

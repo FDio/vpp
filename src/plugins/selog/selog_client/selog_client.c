@@ -2,11 +2,11 @@
  * Copyright (c) 2025-2026 Cisco and/or its affiliates.
  */
 
-#include <vlibmemory/api.h>
-#include <vlibmemory/memory_client.h>
+#include <vlib/api/api.h>
+#include <vlibapi/memory_client.h>
 #include <vlibapi/api_desc.h>
-#include <vlibmemory/memclnt.api_enum.h>
-#include <vlibmemory/memclnt.api_types.h>
+#include <vlibapi/memclnt.api_enum.h>
+#include <vlibapi/memclnt.api_types.h>
 #include <selog/selog_client/selog_client_internal.h>
 #include <sys/mman.h>
 #include <selog/selog.api_enum.h>

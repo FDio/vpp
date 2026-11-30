@@ -9,7 +9,7 @@
 #include <vnet/ip/ip_types_api.h>
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 #include <ping/ping.h>
 

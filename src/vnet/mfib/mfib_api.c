@@ -4,7 +4,7 @@
  */
 
 #include <vnet/vnet.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vnet/mfib/mfib_api.h>
 #include <vnet/mfib/mfib_table.h>
 #include <vnet/fib/fib_api.h>

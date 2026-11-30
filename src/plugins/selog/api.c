@@ -2,7 +2,7 @@
  * Copyright (c) 2025 Cisco Systems, Inc.
  */
 
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vnet/api_errno.h>
 #include <selog/selog.h>
 #include <selog/selog.api_enum.h>

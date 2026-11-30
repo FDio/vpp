@@ -14,7 +14,7 @@
 #include <vpp/app/version.h>
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 /* define message IDs */
 #include <svs/svs.api_enum.h>

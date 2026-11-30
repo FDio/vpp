@@ -12,8 +12,7 @@
 #include <vnet/fib/fib_table.h>
 #include <vnet/ip/ip_types_api.h>
 #include <vppinfra/byte_order.h>
-#include <vlibmemory/api.h>
-
+#include <vlib/api/api.h>
 
 #include <pppoe/pppoe.h>
 

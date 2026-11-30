@@ -16,17 +16,17 @@
 #include <vppinfra/pool.h>
 #include <vlib/vlib.h>
 #include <vlibapi/api_common.h>
-#include <vlibmemory/memory_client.h>
-#include <vlibmemory/api.h>
-#include <vlibmemory/socket_client.h>
+#include <vlibapi/memory_client.h>
+#include <vlib/api/api.h>
+#include <vlibapi/socket_client.h>
 
 #include <vapi/memclnt.api.vapi.h>
 #include <vapi/vlib.api.vapi.h>
 
-#include <vlibmemory/vl_memory_msg_enum.h>
+#include <vlibapi/vl_memory_msg_enum.h>
 
 #define vl_typedefs /* define message structures */
-#include <vlibmemory/vl_memory_api_h.h>
+#include <vlibapi/vl_memory_api_h.h>
 #undef vl_typedefs
 
 /* we need to use control pings for some stuff and because we're forced to put

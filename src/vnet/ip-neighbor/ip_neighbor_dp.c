@@ -4,7 +4,7 @@
 
 /* ip_neighboor.h: ip neighbor generic services */
 
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 #include <vnet/ip-neighbor/ip_neighbor_dp.h>
 #include <vnet/ip-neighbor/ip_neighbor.h>

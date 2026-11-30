@@ -9,7 +9,7 @@
 #include <snort/snort.api_enum.h>
 #include <snort/snort.api_types.h>
 
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vnet/ip/ip_types_api.h>
 #include <vnet/api_errno.h>
 

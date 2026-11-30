@@ -4,7 +4,7 @@
 
 #include <vat/vat.h>
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vppinfra/error.h>
 #include <vpp/api/types.h>
 
@@ -14,8 +14,8 @@
 #define __plugin_msg_base ipsec_test_main.msg_id_base
 #include <vlibapi/vat_helper_macros.h>
 
-#include <vlibmemory/vlib.api_enum.h>
-#include <vlibmemory/vlib.api_types.h>
+#include <vlib/api/vlib.api_enum.h>
+#include <vlib/api/vlib.api_types.h>
 
 /* Declare message IDs */
 #include <vnet/ipsec/ipsec.api_enum.h>

@@ -6,7 +6,7 @@
 #include <vnet/vnet.h>
 #include <vlib/vlib.h>
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 #include <vnet/ip/ip.h>
 #include <vnet/ip/ip6_hop_by_hop.h>

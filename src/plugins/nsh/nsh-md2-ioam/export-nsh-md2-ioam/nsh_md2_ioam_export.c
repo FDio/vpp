@@ -14,7 +14,7 @@
 #include <ioam/export-common/ioam_export.h>
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 #include <nsh/nsh.h>
 #include <nsh/nsh-md2-ioam/nsh_md2_ioam.h>

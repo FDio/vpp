@@ -11,7 +11,7 @@
 #include <vnet/vnet.h>
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 
 gw_main_t gateway_main;
 
