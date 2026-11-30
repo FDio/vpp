@@ -44,11 +44,8 @@ typedef enum ssvm_segment_type_
 
 typedef struct
 {
-  /* Spin-lock */
-  volatile u32 lock;
-  volatile u32 owner_pid;
-  int recursion_count;
-  u32 tag;			/* for debugging */
+  /* clients map this header, so the following fields keep their offsets */
+  u32 reserved[4];
 
   /* The allocation arena */
   void *heap;
@@ -78,56 +75,8 @@ typedef struct
   u8 numa;			/**< UNUSED: numa requested at alloc time */
   int is_server;
   int huge_page;
-  union
-  {
-    int fd;			/**< memfd segments */
-    int attach_timeout;		/**< shm segments attach timeout (sec) */
-  };
+  int fd; /**< memfd segments */
 } ssvm_private_t;
-
-always_inline void
-ssvm_lock (ssvm_shared_header_t * h, u32 my_pid, u32 tag)
-{
-  if (h->owner_pid == my_pid)
-    {
-      h->recursion_count++;
-      return;
-    }
-
-  while (clib_atomic_test_and_set (&h->lock))
-    CLIB_PAUSE ();
-
-  h->owner_pid = my_pid;
-  h->recursion_count = 1;
-  h->tag = tag;
-}
-
-always_inline void
-ssvm_lock_non_recursive (ssvm_shared_header_t * h, u32 tag)
-{
-  while (clib_atomic_test_and_set (&h->lock))
-    CLIB_PAUSE ();
-
-  h->tag = tag;
-}
-
-always_inline void
-ssvm_unlock (ssvm_shared_header_t * h)
-{
-  if (--h->recursion_count == 0)
-    {
-      h->owner_pid = 0;
-      h->tag = 0;
-      clib_atomic_release (&h->lock);
-    }
-}
-
-always_inline void
-ssvm_unlock_non_recursive (ssvm_shared_header_t * h)
-{
-  h->tag = 0;
-  clib_atomic_release (&h->lock);
-}
 
 static inline void *
 ssvm_push_heap (ssvm_shared_header_t * sh)
@@ -141,18 +90,6 @@ static inline void
 ssvm_pop_heap (void *oldheap)
 {
   clib_mem_set_heap (oldheap);
-}
-
-static inline void *
-ssvm_mem_alloc (ssvm_private_t * ssvm, uword size)
-{
-  clib_mem_heap_t *oldheap;
-  void *rv;
-
-  oldheap = clib_mem_set_heap (ssvm->sh->heap);
-  rv = clib_mem_alloc (size);
-  clib_mem_set_heap (oldheap);
-  return (rv);
 }
 
 #define foreach_ssvm_api_error                  \

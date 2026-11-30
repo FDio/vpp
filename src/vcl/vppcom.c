@@ -1661,8 +1661,7 @@ vppcom_app_init_common (const char *app_name)
     vcm->app_name = format (0, "vcl_app_%d", vcm->main_pid);
 
   vcl_init_epoll_fns ();
-  fifo_segment_main_init (&vcm->segment_main, (uword) ~0,
-			  20 /* timeout in secs */);
+  fifo_segment_main_init (&vcm->segment_main, (uword) ~0);
   pool_alloc (vcm->workers, vcl_cfg->max_workers);
   clib_spinlock_init (&vcm->workers_lock);
   clib_spinlock_init (&vcm->reattach_lock);

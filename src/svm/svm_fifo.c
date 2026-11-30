@@ -476,27 +476,6 @@ svm_fifo_alloc (u32 data_size_in_bytes)
 }
 
 /**
- * Creates a fifo chunk in the current heap
- */
-svm_fifo_chunk_t *
-svm_fifo_chunk_alloc (u32 size)
-{
-  svm_fifo_chunk_t *c;
-  u32 rounded_size;
-
-  /* round chunk size to the next highest power-of-two */
-  rounded_size = (1 << (max_log2 (size)));
-  c = clib_mem_alloc_aligned_or_null (sizeof (*c) + rounded_size,
-				      CLIB_CACHE_LINE_BYTES);
-  if (c == 0)
-    return 0;
-
-  clib_memset (c, 0, sizeof (*c));
-  c->length = rounded_size;
-  return c;
-}
-
-/**
  * Find chunk for given byte position
  *
  * @param f	fifo
@@ -782,19 +761,6 @@ svm_fifo_free_chunk_lookup (svm_fifo_t * f)
 {
   rb_tree_free_nodes (&f->ooo_enq_lookup);
   rb_tree_free_nodes (&f->ooo_deq_lookup);
-}
-
-void
-svm_fifo_free (svm_fifo_t * f)
-{
-  ASSERT (f->refcnt > 0);
-
-  if (--f->refcnt == 0)
-    {
-      /* ooo data is not allocated on segment heap */
-      svm_fifo_free_chunk_lookup (f);
-      clib_mem_free (f);
-    }
 }
 
 void

@@ -254,17 +254,6 @@ svm_fifo_t *svm_fifo_alloc (u32 size);
  */
 void svm_fifo_init (svm_fifo_t * f, u32 size);
 /**
- * Allocate a fifo chunk on heap
- *
- * If the chunk is allocated on a fifo segment, this should be called
- * with the segment's heap pushed.
- *
- * @param size	chunk size in bytes. Will be rounded to the next highest
- * 		power-of-two
- * @return	new chunk or 0 if alloc failed
- */
-svm_fifo_chunk_t *svm_fifo_chunk_alloc (u32 size);
-/**
  * Ensure the whole fifo size is writeable
  *
  * Allocates enough chunks to cover the whole fifo size.
@@ -318,12 +307,6 @@ int svm_fifo_provision_chunks_at_offset (svm_fifo_t *f, u32 offset, svm_fifo_seg
  * @param ooo_type	type of ooo operation (0 enqueue, 1 dequeue)
  */
 void svm_fifo_init_ooo_lookup (svm_fifo_t * f, u8 ooo_type);
-/**
- * Free fifo and associated state
- *
- * @param f	fifo
- */
-void svm_fifo_free (svm_fifo_t * f);
 /**
  * Cleanup fifo chunk lookup rb tree
  *
@@ -626,30 +609,6 @@ svm_fifo_max_dequeue (svm_fifo_t * f)
 }
 
 /**
- * Check if fifo is full optimized for producer
- *
- * @param f	fifo
- * @return	1 if fifo is full 0 otherwise
- */
-static inline int
-svm_fifo_is_full_prod (svm_fifo_t * f)
-{
-  return (svm_fifo_max_dequeue_prod (f) == f->shr->size);
-}
-
-/* Check if fifo is full.
- *
- * Note: use producer or consumer specific functions for performance.
- * @ref svm_fifo_is_full_prod (svm_fifo_t * f)
- * add cons version if needed
- */
-static inline int
-svm_fifo_is_full (svm_fifo_t * f)
-{
-  return (svm_fifo_max_dequeue (f) == f->shr->size);
-}
-
-/**
  * Check if fifo is empty optimized for consumer
  *
  * @param f 	fifo
@@ -684,20 +643,6 @@ static inline int
 svm_fifo_is_empty (svm_fifo_t * f)
 {
   return (svm_fifo_max_dequeue (f) == 0);
-}
-
-/**
- * Check if fifo is wrapped
- *
- * @param f	fifo
- * @return 	1 if 'normalized' head is ahead of tail
- */
-static inline u8
-svm_fifo_is_wrapped (svm_fifo_t * f)
-{
-  u32 head, tail;
-  f_load_head_tail_all_acq (f, &head, &tail);
-  return head > tail;
 }
 
 /**

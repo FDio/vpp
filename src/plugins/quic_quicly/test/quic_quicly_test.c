@@ -613,7 +613,7 @@ quicly_test_rx_credit (vlib_main_t *vm, quic_quicly_main_t *qqm,
 			ptls_iovec_init (NULL, 0), NULL, NULL, NULL) == 0,
 	       "RX credit engine connection created");
   QUICLY_TEST (open_stream (conn, &stream, 0) == 0, "RX credit stream created");
-  fifo_segment_main_init (&fsm, 0, 5);
+  fifo_segment_main_init (&fsm, 0);
   QUICLY_TEST (fifo_segment_create (&fsm, &args) == 0, "RX credit FIFO segment created");
   fs = fifo_segment_get_segment (&fsm, args.new_segment_indices[0]);
   txf = fifo_segment_alloc_fifo_w_slice (fs, 0, 4096, FIFO_SEGMENT_TX_FIFO);
@@ -1002,7 +1002,7 @@ quicly_test_rx_fin (vlib_main_t *vm, quic_quicly_main_t *qqm,
    * callbacks into the application's real sessions. */
   app_wrk->wrk_evts[thread_index] = 0;
   session_main.wrk[thread_index].vm = vm;
-  fifo_segment_main_init (&fsm, 0, 5);
+  fifo_segment_main_init (&fsm, 0);
   QUICLY_TEST (!fifo_segment_create (&fsm, &args), "FIN test FIFO segment created");
   fs = fifo_segment_get_segment (&fsm, args.new_segment_indices[0]);
   rxf = fifo_segment_alloc_fifo_w_slice (fs, 0, 4096, FIFO_SEGMENT_RX_FIFO);

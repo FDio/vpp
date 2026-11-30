@@ -1144,14 +1144,11 @@ vlibmemory_init (vlib_main_t * vm)
   vlibsocket_reference ();
 
   clib_memset (a, 0, sizeof (*a));
-  a->root_path = am->root_path;
   a->name = SVM_GLOBAL_REGION_NAME;
   a->baseva = (am->global_baseva != 0) ?
     am->global_baseva : +svm_get_global_region_base_va ();
   a->size = (am->global_size != 0) ? am->global_size : SVM_GLOBAL_REGION_SIZE;
-  a->flags = SVM_FLAGS_NODATA | SVM_FLAGS_MEMFD;
-  a->uid = am->api_uid;
-  a->gid = am->api_gid;
+  a->flags = SVM_FLAGS_NODATA;
   a->pvt_heap_size =
     (am->global_pvt_heap_size !=
      0) ? am->global_pvt_heap_size : SVM_PVT_MHEAP_SIZE;

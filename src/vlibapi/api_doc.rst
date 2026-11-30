@@ -105,7 +105,7 @@ msgbuf_t header:
 
        typedef struct msgbuf_
        {
-         unix_shared_memory_queue_t *q;
+         svm_queue_t *q;
          u32 data_len;
          u32 gc_mark_timestamp;
          u8 data[0];
@@ -208,7 +208,7 @@ binary API message RX pthread:
            static void *
            rx_thread_fn (void *arg)
            {
-             unix_shared_memory_queue_t *q;
+             svm_queue_t *q;
              memory_client_main_t *mm = &memory_client_main;
              api_main_t *am = &api_main;
 

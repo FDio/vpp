@@ -30,12 +30,6 @@ fsh_alloc_aligned (fifo_segment_header_t *fsh, uword size, uword align)
   return uword_to_pointer ((u8 *) fsh + cur_pos_align, void *);
 }
 
-static inline void *
-fsh_alloc (fifo_segment_header_t *fsh, uword size)
-{
-  return fsh_alloc_aligned (fsh, size, 8);
-}
-
 static inline fifo_segment_slice_t *
 fsh_slice_get (fifo_segment_header_t * fsh, u32 slice_index)
 {
@@ -383,10 +377,7 @@ fifo_segment_attach (fifo_segment_main_t * sm, fifo_segment_create_args_t * a)
   fs->ssvm.my_pid = getpid ();
   fs->ssvm.name = format (0, "%s%c", a->segment_name, 0);
   fs->ssvm.requested_va = 0;
-  if (a->segment_type == SSVM_SEGMENT_MEMFD)
-    fs->ssvm.fd = a->memfd_fd;
-  else
-    fs->ssvm.attach_timeout = sm->timeout_in_seconds;
+  fs->ssvm.fd = a->memfd_fd;
 
   if ((rv = ssvm_client_init (&fs->ssvm, a->segment_type)))
     {
@@ -418,12 +409,6 @@ fifo_segment_delete (fifo_segment_main_t * sm, fifo_segment_t * s)
   pool_put (sm->segments, s);
 }
 
-u32
-fifo_segment_index (fifo_segment_main_t * sm, fifo_segment_t * s)
-{
-  return s - sm->segments;
-}
-
 fifo_segment_t *
 fifo_segment_get_segment (fifo_segment_main_t * sm, u32 segment_index)
 {
@@ -446,11 +431,9 @@ fifo_segment_info (fifo_segment_t * seg, char **address, size_t * size)
 }
 
 void
-fifo_segment_main_init (fifo_segment_main_t * sm, u64 baseva,
-			u32 timeout_in_seconds)
+fifo_segment_main_init (fifo_segment_main_t *sm, u64 baseva)
 {
   sm->next_baseva = baseva;
-  sm->timeout_in_seconds = timeout_in_seconds;
 }
 
 static inline u32
@@ -1421,16 +1404,6 @@ static void
 fs_reset_mem_limit (fifo_segment_t *fs)
 {
   fs->flags &= ~FIFO_SEGMENT_F_MEM_LIMIT;
-}
-
-void *
-fifo_segment_alloc (fifo_segment_t *fs, uword size)
-{
-  void *rv = fsh_alloc (fs->h, size);
-  /* Mark externally allocated bytes as reserved. This helps
-   * @ref fifo_segment_size report bytes used only for fifos */
-  fs->h->n_reserved_bytes += size;
-  return rv;
 }
 
 uword

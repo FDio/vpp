@@ -1393,7 +1393,7 @@ main (int argc, char **argv)
     em->data_thread_args[i] = SESSION_INVALID_INDEX;
   clib_time_init (&em->clib_time);
   init_error_string_table ();
-  fifo_segment_main_init (sm, HIGH_SEGMENT_BASEVA, 20);
+  fifo_segment_main_init (sm, HIGH_SEGMENT_BASEVA);
   vec_validate (em->connect_test_data, em->tx_buf_size);
   for (i = 0; i < em->tx_buf_size; i++)
     em->connect_test_data[i] = i & 0xff;

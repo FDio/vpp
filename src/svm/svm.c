@@ -130,110 +130,6 @@ found:
 }
 
 
-static u8 *
-format_svm_flags (u8 * s, va_list * args)
-{
-  uword f = va_arg (*args, uword);
-
-  if (f & SVM_FLAGS_MHEAP)
-    s = format (s, "MHEAP ");
-  if (f & SVM_FLAGS_FILE)
-    s = format (s, "FILE ");
-  if (f & SVM_FLAGS_NODATA)
-    s = format (s, "NODATA ");
-  if (f & SVM_FLAGS_NEED_DATA_INIT)
-    s = format (s, "INIT ");
-  if (f & SVM_FLAGS_MEMFD)
-    s = format (s, "MEMFD ");
-
-  return (s);
-}
-
-static u8 *
-format_svm_size (u8 * s, va_list * args)
-{
-  uword size = va_arg (*args, uword);
-
-  if (size >= (1 << 20))
-    {
-      s = format (s, "(%d mb)", size >> 20);
-    }
-  else if (size >= (1 << 10))
-    {
-      s = format (s, "(%d kb)", size >> 10);
-    }
-  else
-    {
-      s = format (s, "(%d bytes)", size);
-    }
-  return (s);
-}
-
-u8 *
-format_svm_region (u8 * s, va_list * args)
-{
-  svm_region_t *rp = va_arg (*args, svm_region_t *);
-  int verbose = va_arg (*args, int);
-  int i;
-  uword lo, hi;
-
-  s = format (s, "%s: base va 0x%x size 0x%x %U\n",
-	      rp->region_name, rp->virtual_base,
-	      rp->virtual_size, format_svm_size, rp->virtual_size);
-  s = format (s, "  user_ctx 0x%x, bitmap_size %d\n",
-	      rp->user_ctx, rp->bitmap_size);
-
-  if (verbose)
-    {
-      s = format (s, "  flags: 0x%x %U\n", rp->flags,
-		  format_svm_flags, rp->flags);
-      s = format (s,
-		  "  region_heap 0x%x data_base 0x%x data_heap 0x%x\n",
-		  rp->region_heap, rp->data_base, rp->data_heap);
-    }
-
-  s = format (s, "  %d clients, pids: ", vec_len (rp->client_pids));
-
-  for (i = 0; i < vec_len (rp->client_pids); i++)
-    s = format (s, "%d ", rp->client_pids[i]);
-
-  s = format (s, "\n");
-
-  if (verbose)
-    {
-      lo = hi = ~0;
-
-      s = format (s, "  VM in use: ");
-
-      for (i = 0; i < rp->bitmap_size; i++)
-	{
-	  if (clib_bitmap_get_no_check (rp->bitmap, i) != 0)
-	    {
-	      if (lo == ~0)
-		{
-		  hi = lo = rp->virtual_base + i * MMAP_PAGESIZE;
-		}
-	      else
-		{
-		  hi = rp->virtual_base + i * MMAP_PAGESIZE;
-		}
-	    }
-	  else
-	    {
-	      if (lo != ~0)
-		{
-		  hi = rp->virtual_base + i * MMAP_PAGESIZE - 1;
-		  s = format (s, "   0x%x - 0x%x (%dk)\n", lo, hi,
-			      (hi - lo) >> 10);
-		  lo = hi = ~0;
-		}
-	    }
-	}
-    }
-
-  return (s);
-}
-
 /*
  * rnd_pagesize
  * Round to a pagesize multiple, presumably 4k works
@@ -250,78 +146,14 @@ rnd_pagesize (u64 size)
 /*
  * svm_data_region_setup
  */
-static int
-svm_data_region_create (svm_map_region_args_t * a, svm_region_t * rp)
+static void
+svm_data_region_create (svm_map_region_args_t *a, svm_region_t *rp)
 {
-  int fd;
-  u8 junk = 0;
   uword map_size;
 
   map_size = rp->virtual_size - (MMAP_PAGESIZE +
 				 (a->pvt_heap_size ? a->pvt_heap_size :
 				  SVM_PVT_MHEAP_SIZE));
-
-  if (a->flags & SVM_FLAGS_FILE)
-    {
-      struct stat statb;
-
-      fd = open (a->backing_file, O_RDWR | O_CREAT, 0777);
-
-      if (fd < 0)
-	{
-	  clib_unix_warning ("open");
-	  return -1;
-	}
-
-      if (fstat (fd, &statb) < 0)
-	{
-	  clib_unix_warning ("fstat");
-	  close (fd);
-	  return -2;
-	}
-
-      if (statb.st_mode & S_IFREG)
-	{
-	  if (statb.st_size == 0)
-	    {
-	      if (lseek (fd, map_size, SEEK_SET) == (off_t) - 1)
-		{
-		  clib_unix_warning ("seek region size");
-		  close (fd);
-		  return -3;
-		}
-	      if (write (fd, &junk, 1) != 1)
-		{
-		  clib_unix_warning ("set region size");
-		  close (fd);
-		  return -3;
-		}
-	    }
-	  else
-	    {
-	      map_size = rnd_pagesize (statb.st_size);
-	    }
-	}
-      else
-	{
-	  map_size = a->backing_mmap_size;
-	}
-
-      ASSERT (map_size <= rp->virtual_size -
-	      (MMAP_PAGESIZE + SVM_PVT_MHEAP_SIZE));
-
-      if (mmap (rp->data_base, map_size, PROT_READ | PROT_WRITE,
-		MAP_SHARED | MAP_FIXED, fd, 0) == MAP_FAILED)
-	{
-	  clib_unix_warning ("mmap");
-	  close (fd);
-	  return -3;
-	}
-      close (fd);
-      clib_mem_unpoison (rp->data_base, map_size);
-      rp->backing_file = (char *) format (0, "%s%c", a->backing_file, 0);
-      rp->flags |= SVM_FLAGS_FILE;
-    }
 
   if (a->flags & SVM_FLAGS_MHEAP)
     {
@@ -330,106 +162,6 @@ svm_data_region_create (svm_map_region_args_t * a, svm_region_t * rp)
 
       rp->flags |= SVM_FLAGS_MHEAP;
     }
-  return 0;
-}
-
-static int
-svm_data_region_map (svm_map_region_args_t * a, svm_region_t * rp)
-{
-  int fd;
-  u8 junk = 0;
-  uword map_size;
-  struct stat statb;
-
-  map_size = rp->virtual_size -
-    (MMAP_PAGESIZE
-     + (a->pvt_heap_size ? a->pvt_heap_size : SVM_PVT_MHEAP_SIZE));
-
-  if (a->flags & SVM_FLAGS_FILE)
-    {
-
-      fd = open (a->backing_file, O_RDWR, 0777);
-
-      if (fd < 0)
-	{
-	  clib_unix_warning ("open");
-	  return -1;
-	}
-
-      if (fstat (fd, &statb) < 0)
-	{
-	  clib_unix_warning ("fstat");
-	  close (fd);
-	  return -2;
-	}
-
-      if (statb.st_mode & S_IFREG)
-	{
-	  if (statb.st_size == 0)
-	    {
-	      if (lseek (fd, map_size, SEEK_SET) == (off_t) - 1)
-		{
-		  clib_unix_warning ("seek region size");
-		  close (fd);
-		  return -3;
-		}
-	      if (write (fd, &junk, 1) != 1)
-		{
-		  clib_unix_warning ("set region size");
-		  close (fd);
-		  return -3;
-		}
-	    }
-	  else
-	    {
-	      map_size = rnd_pagesize (statb.st_size);
-	    }
-	}
-      else
-	{
-	  map_size = a->backing_mmap_size;
-	}
-
-      ASSERT (map_size <= rp->virtual_size
-	      - (MMAP_PAGESIZE
-		 +
-		 (a->pvt_heap_size ? a->pvt_heap_size : SVM_PVT_MHEAP_SIZE)));
-
-      if (mmap (rp->data_base, map_size, PROT_READ | PROT_WRITE,
-		MAP_SHARED | MAP_FIXED, fd, 0) == MAP_FAILED)
-	{
-	  clib_unix_warning ("mmap");
-	  close (fd);
-	  return -3;
-	}
-      close (fd);
-      clib_mem_unpoison (rp->data_base, map_size);
-    }
-  return 0;
-}
-
-u8 *
-shm_name_from_svm_map_region_args (svm_map_region_args_t * a)
-{
-  u8 *shm_name;
-  int root_path_offset = 0;
-  int name_offset = 0;
-
-  if (a->root_path)
-    {
-      /* Tolerate present or absent slashes */
-      if (a->root_path[0] == '/')
-	root_path_offset++;
-
-      if (a->name[0] == '/')
-	name_offset = 1;
-
-      shm_name = format (0, "/%s-%s%c", &a->root_path[root_path_offset],
-			 &a->name[name_offset], 0);
-    }
-  else
-    shm_name = format (0, "%s%c", a->name, 0);
-  return (shm_name);
 }
 
 void
@@ -442,7 +174,6 @@ svm_region_init_mapped_region (svm_map_region_args_t * a, svm_region_t * rp)
   void *oldheap;
   uword data_base;
   ASSERT (rp);
-  int rv;
 
   clib_memset (rp, 0, sizeof (*rp));
 
@@ -522,11 +253,7 @@ svm_region_init_mapped_region (svm_map_region_args_t * a, svm_region_t * rp)
 
   /* setup the data portion of the region */
 
-  rv = svm_data_region_create (a, rp);
-  if (rv)
-    {
-      clib_warning ("data_region_create: %d", rv);
-    }
+  svm_data_region_create (a, rp);
 
   region_unlock (rp);
 
@@ -541,250 +268,34 @@ svm_map_region (svm_map_region_args_t * a)
 {
   int svm_fd;
   svm_region_t *rp;
-  int deadman = 0;
-  void *oldheap;
-  int rv;
-  int pid_holding_region_lock;
-  u8 *shm_name;
-  int dead_region_recovery = 0;
-  int time_left;
-  struct stat stat;
-  struct timespec ts, tsrem;
 
   ASSERT ((a->size & ~(MMAP_PAGESIZE - 1)) == a->size);
   ASSERT (a->name);
 
-  if (a->flags & SVM_FLAGS_MEMFD)
+  /* Anonymous segment: nothing is created in /dev/shm */
+  svm_fd = clib_mem_vm_create_fd (CLIB_MEM_PAGE_SZ_DEFAULT, "svm-%s", a->name);
+  if (svm_fd < 0)
     {
-      /* Anonymous segment: nothing is created in /dev/shm */
-      svm_fd = clib_mem_vm_create_fd (CLIB_MEM_PAGE_SZ_DEFAULT, "svm-%s", a->name);
-      if (svm_fd < 0)
-	{
-	  clib_warning ("memfd create failed for region %s", a->name);
-	  return 0;
-	}
-      if (ftruncate (svm_fd, a->size) < 0)
-	{
-	  clib_unix_warning ("ftruncate region size");
-	  close (svm_fd);
-	  return 0;
-	}
-      rp = mmap (uword_to_pointer (a->baseva, void *), a->size, PROT_READ | PROT_WRITE,
-		 MAP_SHARED | MAP_FIXED, svm_fd, 0);
-      close (svm_fd);
-      if (rp == (svm_region_t *) MAP_FAILED)
-	{
-	  clib_unix_warning ("mmap create");
-	  return 0;
-	}
-      clib_mem_unpoison (rp, a->size);
-      svm_region_init_mapped_region (a, rp);
-      rp->flags |= SVM_FLAGS_MEMFD;
-      return (void *) rp;
+      clib_warning ("memfd create failed for region %s", a->name);
+      return 0;
     }
-
-  shm_name = shm_name_from_svm_map_region_args (a);
-
-  if (CLIB_DEBUG > 1)
-    clib_warning ("[%d] map region %s: shm_open (%s)",
-		  getpid (), a->name, shm_name);
-
-  svm_fd = shm_open ((char *) shm_name, O_RDWR | O_CREAT | O_EXCL, 0777);
-
-  if (svm_fd >= 0)
+  if (ftruncate (svm_fd, a->size) < 0)
     {
-      if (fchmod (svm_fd, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP) < 0)
-	clib_unix_warning ("segment chmod");
-      /* This turns out to fail harmlessly if the client starts first */
-      if (fchown (svm_fd, a->uid, a->gid) < 0)
-	clib_unix_warning ("segment chown [ok if client starts first]");
-
-      vec_free (shm_name);
-
-#ifdef __FreeBSD__
-      if (ftruncate (svm_fd, a->size) < 0)
-	{
-	  clib_warning ("ftruncate region size");
-	  close (svm_fd);
-	  return (0);
-	}
-#else
-      u8 junk = 0;
-      if (lseek (svm_fd, a->size, SEEK_SET) == (off_t) - 1)
-	{
-	  clib_warning ("seek region size");
-	  close (svm_fd);
-	  return (0);
-	}
-      if (write (svm_fd, &junk, 1) != 1)
-	{
-	  clib_warning ("set region size");
-	  close (svm_fd);
-	  return (0);
-	}
-#endif /* __FreeBSD__ */
-
-      rp = mmap (uword_to_pointer (a->baseva, void *), a->size,
-		 PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, svm_fd, 0);
-
-      if (rp == (svm_region_t *) MAP_FAILED)
-	{
-	  clib_unix_warning ("mmap create");
-	  close (svm_fd);
-	  return (0);
-	}
+      clib_unix_warning ("ftruncate region size");
       close (svm_fd);
-      clib_mem_unpoison (rp, a->size);
-
-      svm_region_init_mapped_region (a, rp);
-
-      return ((void *) rp);
+      return 0;
     }
-  else
+  rp = mmap (uword_to_pointer (a->baseva, void *), a->size, PROT_READ | PROT_WRITE,
+	     MAP_SHARED | MAP_FIXED, svm_fd, 0);
+  close (svm_fd);
+  if (rp == (svm_region_t *) MAP_FAILED)
     {
-      svm_fd = shm_open ((char *) shm_name, O_RDWR, 0777);
-
-      vec_free (shm_name);
-
-      if (svm_fd < 0)
-	{
-	  perror ("svm_region_map(mmap open)");
-	  return (0);
-	}
-
-      /* Reset ownership in case the client started first */
-      if (fchown (svm_fd, a->uid, a->gid) < 0)
-	clib_unix_warning ("segment chown [ok if client starts first]");
-
-      time_left = 20;
-      while (1)
-	{
-	  if (0 != fstat (svm_fd, &stat))
-	    {
-	      clib_warning ("fstat failed: %d", errno);
-	      close (svm_fd);
-	      return (0);
-	    }
-	  if (stat.st_size > 0)
-	    {
-	      break;
-	    }
-	  if (0 == time_left)
-	    {
-	      clib_warning ("waiting for resize of shm file timed out");
-	      close (svm_fd);
-	      return (0);
-	    }
-	  ts.tv_sec = 0;
-	  ts.tv_nsec = 100000000;
-	  while (nanosleep (&ts, &tsrem) < 0)
-	    ts = tsrem;
-	  time_left--;
-	}
-
-      rp = mmap (0, MMAP_PAGESIZE,
-		 PROT_READ | PROT_WRITE, MAP_SHARED, svm_fd, 0);
-
-      if (rp == (svm_region_t *) MAP_FAILED)
-	{
-	  close (svm_fd);
-	  clib_warning ("mmap");
-	  return (0);
-	}
-
-      clib_mem_unpoison (rp, MMAP_PAGESIZE);
-
-      /*
-       * We lost the footrace to create this region; make sure
-       * the winner has crossed the finish line.
-       */
-      while (rp->version == 0 && deadman++ < 5)
-	{
-	  sleep (1);
-	}
-
-      /*
-       * <bleep>-ed?
-       */
-      if (rp->version == 0)
-	{
-	  clib_warning ("rp->version %d not %d", rp->version, SVM_VERSION);
-	  close (svm_fd);
-	  munmap (rp, a->size);
-	  return (0);
-	}
-      /* Remap now that the region has been placed */
-      a->baseva = rp->virtual_base;
-      a->size = rp->virtual_size;
-      munmap (rp, MMAP_PAGESIZE);
-
-      rp = (void *) mmap (uword_to_pointer (a->baseva, void *), a->size,
-			  PROT_READ | PROT_WRITE,
-			  MAP_SHARED | MAP_FIXED, svm_fd, 0);
-      if ((uword) rp == (uword) MAP_FAILED)
-	{
-	  clib_unix_warning ("mmap");
-	  close (svm_fd);
-	  return (0);
-	}
-
-      close (svm_fd);
-
-      clib_mem_unpoison (rp, a->size);
-
-      if ((uword) rp != rp->virtual_base)
-	{
-	  clib_warning ("mmap botch");
-	}
-
-      /*
-       * Try to fix the region mutex if it is held by
-       * a dead process
-       */
-      pid_holding_region_lock = rp->mutex_owner_pid;
-      if (pid_holding_region_lock && kill (pid_holding_region_lock, 0) < 0)
-	{
-	  pthread_mutexattr_t attr;
-	  clib_warning
-	    ("region %s mutex held by dead pid %d, tag %d, force unlock",
-	     rp->region_name, pid_holding_region_lock, rp->mutex_owner_tag);
-	  /* owner pid is nonexistent */
-	  if (pthread_mutexattr_init (&attr))
-	    clib_unix_warning ("mutexattr_init");
-	  if (pthread_mutexattr_setpshared (&attr, PTHREAD_PROCESS_SHARED))
-	    clib_unix_warning ("mutexattr_setpshared");
-	  if (pthread_mutex_init (&rp->mutex, &attr))
-	    clib_unix_warning ("mutex_init");
-	  dead_region_recovery = 1;
-	}
-
-      if (dead_region_recovery)
-	clib_warning ("recovery: attempt to re-lock region");
-
-      region_lock (rp, 2);
-      oldheap = svm_push_pvt_heap (rp);
-      vec_add1 (rp->client_pids, getpid ());
-
-      if (dead_region_recovery)
-	clib_warning ("recovery: attempt svm_data_region_map");
-
-      rv = svm_data_region_map (a, rp);
-      if (rv)
-	{
-	  clib_warning ("data_region_map: %d", rv);
-	}
-
-      if (dead_region_recovery)
-	clib_warning ("unlock and continue");
-
-      region_unlock (rp);
-
-      svm_pop_heap (oldheap);
-
-      return ((void *) rp);
-
+      clib_unix_warning ("mmap create");
+      return 0;
     }
-  return 0;			/* NOTREACHED *///NOSONAR
+  clib_mem_unpoison (rp, a->size);
+  svm_region_init_mapped_region (a, rp);
+  return (void *) rp;
 }
 
 static void
@@ -837,9 +348,6 @@ svm_region_init_internal (svm_map_region_args_t * a)
       oldheap = svm_push_pvt_heap (rp);
       vec_validate (mp, 0);
       mp->name_hash = hash_create_string (0, sizeof (uword));
-      mp->root_path = a->root_path ? format (0, "%s%c", a->root_path, 0) : 0;
-      mp->uid = a->uid;
-      mp->gid = a->gid;
       rp->data_base = mp;
       svm_pop_heap (oldheap);
     }
@@ -847,57 +355,6 @@ svm_region_init_internal (svm_map_region_args_t * a)
   root_rp = rp;
 
   return 0;
-}
-
-void
-svm_region_init (void)
-{
-  svm_map_region_args_t _a, *a = &_a;
-
-  clib_memset (a, 0, sizeof (*a));
-  a->root_path = 0;
-  a->name = SVM_GLOBAL_REGION_NAME;
-  a->baseva = svm_get_global_region_base_va ();
-  a->size = SVM_GLOBAL_REGION_SIZE;
-  a->flags = SVM_FLAGS_NODATA;
-  a->uid = 0;
-  a->gid = 0;
-
-  svm_region_init_internal (a);
-}
-
-int
-svm_region_init_chroot (const char *root_path)
-{
-  svm_map_region_args_t _a, *a = &_a;
-
-  clib_memset (a, 0, sizeof (*a));
-  a->root_path = root_path;
-  a->name = SVM_GLOBAL_REGION_NAME;
-  a->baseva = svm_get_global_region_base_va ();
-  a->size = SVM_GLOBAL_REGION_SIZE;
-  a->flags = SVM_FLAGS_NODATA;
-  a->uid = 0;
-  a->gid = 0;
-
-  return svm_region_init_internal (a);
-}
-
-void
-svm_region_init_chroot_uid_gid (const char *root_path, int uid, int gid)
-{
-  svm_map_region_args_t _a, *a = &_a;
-
-  clib_memset (a, 0, sizeof (*a));
-  a->root_path = root_path;
-  a->name = SVM_GLOBAL_REGION_NAME;
-  a->baseva = svm_get_global_region_base_va ();
-  a->size = SVM_GLOBAL_REGION_SIZE;
-  a->flags = SVM_FLAGS_NODATA;
-  a->uid = uid;
-  a->gid = gid;
-
-  svm_region_init_internal (a);
 }
 
 void
@@ -914,7 +371,6 @@ svm_region_find_or_create (svm_map_region_args_t * a)
   uword need_nbits;
   int index;
   void *oldheap;
-  uword *p;
   u8 *name;
   svm_subregion_t *subp;
 
@@ -930,22 +386,13 @@ svm_region_find_or_create (svm_map_region_args_t * a)
 
   ASSERT (mp);
 
-  /* Map the named region from the correct chroot environment */
-  if (a->root_path == NULL)
-    a->root_path = (char *) mp->root_path;
-
-  /*
-   * See if this region is already known. If it is, we're
-   * almost done...
-   */
-  p = hash_get_mem (mp->name_hash, a->name);
-
-  if (p)
+  /* an anonymous region can't be attached to, so it is only created once */
+  if (hash_get_mem (mp->name_hash, a->name))
     {
-      rp = svm_map_region (a);
+      clib_warning ("region %s already exists", a->name);
       region_unlock (root_rp);
       svm_pop_heap (oldheap);
-      return rp;
+      return 0;
     }
 
   /* Create the region. */
@@ -1006,32 +453,6 @@ svm_region_find_or_create (svm_map_region_args_t * a)
   return (rp);
 }
 
-void
-svm_region_unlink (svm_region_t * rp)
-{
-  svm_map_region_args_t _a, *a = &_a;
-  svm_main_region_t *mp;
-  u8 *shm_name;
-
-  ASSERT (root_rp);
-  ASSERT (rp);
-  ASSERT (vec_c_string_is_terminated (rp->region_name));
-
-  if (rp->flags & SVM_FLAGS_MEMFD)
-    return;
-
-  mp = root_rp->data_base;
-  ASSERT (mp);
-
-  a->root_path = (char *) mp->root_path;
-  a->name = rp->region_name;
-  shm_name = shm_name_from_svm_map_region_args (a);
-  if (CLIB_DEBUG > 1)
-    clib_warning ("[%d] shm_unlink (%s)", getpid (), shm_name);
-  shm_unlink ((const char *) shm_name);
-  vec_free (shm_name);
-}
-
 /*
  * svm_region_unmap
  *
@@ -1041,7 +462,7 @@ svm_region_unlink (svm_region_t * rp)
  * a new region client showing up at the wrong moment.
  */
 void
-svm_region_unmap_internal (void *rp_arg, u8 is_client)
+svm_region_unmap (void *rp_arg)
 {
   int i, mypid = getpid ();
   int nclients_left;
@@ -1143,11 +564,6 @@ found:
 
       region_unlock (rp);
 
-      /* If a client asks for the cleanup, don't unlink the backing
-       * file since we can't tell if it has been recreated. */
-      if (!is_client)
-	svm_region_unlink (rp);
-
       munmap ((void *) virtual_base, virtual_size);
       region_unlock (root_rp);
       svm_pop_heap (oldheap);
@@ -1160,23 +576,11 @@ found:
   munmap ((void *) virtual_base, virtual_size);
 }
 
-void
-svm_region_unmap (void *rp_arg)
-{
-  svm_region_unmap_internal (rp_arg, 0 /* is_client */ );
-}
-
-void
-svm_region_unmap_client (void *rp_arg)
-{
-  svm_region_unmap_internal (rp_arg, 1 /* is_client */ );
-}
-
 /*
  * svm_region_exit
  */
-static void
-svm_region_exit_internal (u8 is_client)
+void
+svm_region_exit (void)
 {
   void *oldheap;
   int i, mypid = getpid ();
@@ -1217,26 +621,11 @@ svm_region_exit_internal (u8 is_client)
 
 found:
 
-  if (!is_client && vec_len (root_rp->client_pids) == 0)
-    svm_region_unlink (root_rp);
-
   region_unlock (root_rp);
   svm_pop_heap (oldheap);
 
   root_rp = 0;
   munmap ((void *) virtual_base, virtual_size);
-}
-
-void
-svm_region_exit (void)
-{
-  svm_region_exit_internal (0 /* is_client */ );
-}
-
-void
-svm_region_exit_client (void)
-{
-  svm_region_exit_internal (1 /* is_client */ );
 }
 
 void
@@ -1261,84 +650,4 @@ svm_client_scan_this_region_nolock (svm_region_t * rp)
 	  svm_pop_heap (oldheap);
 	}
     }
-}
-
-
-/*
- * Scan svm regions for dead clients
- */
-void
-svm_client_scan (const char *root_path)
-{
-  int i, j;
-  svm_main_region_t *mp;
-  svm_map_region_args_t *a = 0;
-  svm_region_t *root_rp;
-  svm_region_t *rp;
-  svm_subregion_t *subp;
-  u8 *name = 0;
-  u8 **svm_names = 0;
-  void *oldheap;
-  int mypid = getpid ();
-
-  vec_validate (a, 0);
-
-  svm_region_init_chroot (root_path);
-
-  root_rp = svm_get_root_rp ();
-
-  pthread_mutex_lock (&root_rp->mutex);
-
-  mp = root_rp->data_base;
-
-  for (j = 0; j < vec_len (root_rp->client_pids); j++)
-    {
-      if (mypid == root_rp->client_pids[j])
-	continue;
-      if (root_rp->client_pids[j] && (kill (root_rp->client_pids[j], 0) < 0))
-	{
-	  clib_warning ("%s: cleanup ghost pid %d",
-			root_rp->region_name, root_rp->client_pids[j]);
-	  /* nb: client vec in root_rp->region_heap */
-	  oldheap = svm_push_pvt_heap (root_rp);
-	  vec_delete (root_rp->client_pids, 1, j);
-	  j--;
-	  svm_pop_heap (oldheap);
-	}
-    }
-
-  /*
-   * Snapshoot names, can't hold root rp mutex across
-   * find_or_create.
-   */
-  pool_foreach (subp, mp->subregions)  {
-        name = vec_dup (subp->subregion_name);
-        vec_add1(svm_names, name);
-      }
-
-  pthread_mutex_unlock (&root_rp->mutex);
-
-  for (i = 0; i < vec_len (svm_names); i++)
-    {
-      vec_validate (a, 0);
-      a->root_path = root_path;
-      a->name = (char *) svm_names[i];
-      rp = svm_region_find_or_create (a);
-      if (rp)
-	{
-	  pthread_mutex_lock (&rp->mutex);
-
-	  svm_client_scan_this_region_nolock (rp);
-
-	  pthread_mutex_unlock (&rp->mutex);
-	  svm_region_unmap (rp);
-	  vec_free (svm_names[i]);
-	}
-      vec_free (a);
-    }
-  vec_free (svm_names);
-
-  svm_region_exit ();
-
-  vec_free (a);
 }

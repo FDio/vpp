@@ -3510,7 +3510,7 @@ http_test_rx_publication (vlib_main_t *vm)
       return 1;
     }
 
-  fifo_segment_main_init (&fsm, 0, 5);
+  fifo_segment_main_init (&fsm, 0);
   RX_TEST (!fifo_segment_create (&fsm, &args), "RX test segment allocated");
   fs = fifo_segment_get_segment (&fsm, args.new_segment_indices[0]);
   fifo = fifo_segment_alloc_fifo_w_slice (fs, 0, 4096, FIFO_SEGMENT_RX_FIFO);
@@ -3640,7 +3640,7 @@ http_test_streaming_lifecycle (vlib_main_t *vm)
       clib_error_report (error);
       return 1;
     }
-  fifo_segment_main_init (&fsm, 0, 5);
+  fifo_segment_main_init (&fsm, 0);
   STREAM_TEST (!fifo_segment_create (&fsm, &args), "streaming test segment allocated");
   fs = fifo_segment_get_segment (&fsm, args.new_segment_indices[0]);
   fifo = fifo_segment_alloc_fifo_w_slice (fs, 0, 4096, FIFO_SEGMENT_TX_FIFO);
@@ -4393,7 +4393,7 @@ http_test_h2_continuation_scheduling (vlib_main_t *vm)
       clib_error_report (error);
       return 1;
     }
-  fifo_segment_main_init (&fsm, 0, 5);
+  fifo_segment_main_init (&fsm, 0);
   if (!HTTP_TEST_I (!fifo_segment_create (&fsm, &args), "scheduler test segment allocated"))
     goto free_segment_pool;
   fs = fifo_segment_get_segment (&fsm, args.new_segment_indices[0]);
@@ -4535,7 +4535,7 @@ http_test_h2_app_cancel_close (vlib_main_t *vm)
       return 1;
     }
   vft = &tp_vfts[TRANSPORT_PROTO_HTTP];
-  fifo_segment_main_init (&fsm, 0, 5);
+  fifo_segment_main_init (&fsm, 0);
   APP_TEST (!fifo_segment_create (&fsm, &args), "app callback test segment allocated");
   fs = fifo_segment_get_segment (&fsm, args.new_segment_indices[0]);
   fifo = fifo_segment_alloc_fifo_w_slice (fs, 0, 4096, FIFO_SEGMENT_TX_FIFO);
@@ -5152,7 +5152,7 @@ http_test_h3_streaming_lifecycle_case (vlib_main_t *vm, u8 queue_data, u8 cleanu
     }
   init_tx_buffer = vlib_get_plugin_symbol ("http_plugin.so", "http_req_tx_buffer_init");
   H3_TEST (init_tx_buffer != 0, "HTTP/3 TX buffer initialization resolved");
-  fifo_segment_main_init (&fsm, 0, 5);
+  fifo_segment_main_init (&fsm, 0);
   H3_TEST (!fifo_segment_create (&fsm, &args), "HTTP/3 lifecycle FIFO segment allocated");
   fs = fifo_segment_get_segment (&fsm, args.new_segment_indices[0]);
   app_fifo = fifo_segment_alloc_fifo_w_slice (fs, 0, 4096, FIFO_SEGMENT_TX_FIFO);
@@ -5877,7 +5877,7 @@ http_test_listener_metadata (vlib_main_t *vm)
   sep.app_wrk_index = application_get_default_worker (application_get (hm->app_index))->wrk_index;
   ext_cfg = session_endpoint_add_ext_cfg (&sep, TRANSPORT_ENDPT_EXT_CFG_HTTP, sizeof (http_cfg));
   clib_memcpy (ext_cfg->data, &http_cfg, sizeof (http_cfg));
-  fifo_segment_main_init (&fsm, 0, 5);
+  fifo_segment_main_init (&fsm, 0);
   METADATA_TEST (!fifo_segment_create (&fsm, &args), "listener metadata test segment allocated");
   fs = fifo_segment_get_segment (&fsm, args.new_segment_indices[0]);
   fifo = fifo_segment_alloc_fifo_w_slice (fs, 0, 4096, FIFO_SEGMENT_TX_FIFO);

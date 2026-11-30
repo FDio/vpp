@@ -106,12 +106,6 @@ svm_queue_unlock (svm_queue_t * q)
   pthread_mutex_unlock (&q->mutex);
 }
 
-int
-svm_queue_is_full (svm_queue_t * q)
-{
-  return q->cursize == q->maxsize;
-}
-
 static inline void
 svm_queue_send_signal_inline (svm_queue_t * q, u8 is_prod)
 {
@@ -129,12 +123,6 @@ svm_queue_send_signal_inline (svm_queue_t * q, u8 is_prod)
       if (PREDICT_FALSE (rv < 0))
 	clib_unix_warning ("signal write on %d returned %d", fd, rv);
     }
-}
-
-void
-svm_queue_send_signal (svm_queue_t * q, u8 is_prod)
-{
-  svm_queue_send_signal_inline (q, is_prod);
 }
 
 static inline void
@@ -190,12 +178,6 @@ svm_queue_timedwait_inline (svm_queue_t * q, double timeout)
     }
 }
 
-int
-svm_queue_timedwait (svm_queue_t * q, double timeout)
-{
-  return svm_queue_timedwait_inline (q, timeout);
-}
-
 /*
  * svm_queue_add_nolock
  */
@@ -225,21 +207,6 @@ svm_queue_add_nolock (svm_queue_t * q, u8 * elem)
   if (need_broadcast)
     svm_queue_send_signal_inline (q, 1);
   return 0;
-}
-
-void
-svm_queue_add_raw (svm_queue_t * q, u8 * elem)
-{
-  i8 *tailp;
-
-  tailp = (i8 *) (&q->data[0] + q->elsize * q->tail);
-  clib_memcpy_fast (tailp, elem, q->elsize);
-
-  q->tail = (q->tail + 1) % q->maxsize;
-  q->cursize++;
-
-  if (q->cursize == 1)
-    svm_queue_send_signal_inline (q, 1);
 }
 
 
@@ -448,42 +415,4 @@ svm_queue_sub2 (svm_queue_t * q, u8 * elem)
     svm_queue_send_signal_inline (q, 0);
 
   return 0;
-}
-
-int
-svm_queue_sub_raw (svm_queue_t * q, u8 * elem)
-{
-  int need_broadcast;
-  i8 *headp;
-
-  if (PREDICT_FALSE (q->cursize == 0))
-    {
-      while (q->cursize == 0)
-	;
-    }
-
-  headp = (i8 *) (&q->data[0] + q->elsize * q->head);
-  clib_memcpy_fast (elem, headp, q->elsize);
-
-  need_broadcast = q->cursize == q->maxsize;
-
-  q->head = (q->head + 1) % q->maxsize;
-  q->cursize--;
-
-  if (PREDICT_FALSE (need_broadcast))
-    svm_queue_send_signal_inline (q, 0);
-
-  return 0;
-}
-
-void
-svm_queue_set_producer_event_fd (svm_queue_t * q, int fd)
-{
-  q->producer_evtfd = fd;
-}
-
-void
-svm_queue_set_consumer_event_fd (svm_queue_t * q, int fd)
-{
-  q->consumer_evtfd = fd;
 }

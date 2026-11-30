@@ -67,7 +67,6 @@ typedef struct
 {
   fifo_segment_t *segments;	/**< pool of fifo segments */
   uword next_baseva;		/**< Where to put the next one */
-  u32 timeout_in_seconds;	/**< Time to wait during attach */
 } fifo_segment_main_t;
 
 typedef struct
@@ -92,20 +91,7 @@ fifo_segment_t *fifo_segment_get_segment (fifo_segment_main_t * sm,
 					  u32 fs_index);
 fifo_segment_t *fifo_segment_get_segment_if_valid (fifo_segment_main_t *sm,
 						   u32 segment_index);
-u32 fifo_segment_index (fifo_segment_main_t * sm, fifo_segment_t * fs);
 void fifo_segment_info (fifo_segment_t * seg, char **address, size_t * size);
-
-always_inline void *
-fifo_segment_ptr (fifo_segment_t *fs, uword offset)
-{
-  return (void *) ((u8 *) fs->h + offset);
-}
-
-always_inline uword
-fifo_segment_offset (fifo_segment_t *fs, void *p)
-{
-  return (uword) ((u8 *) p - (u8 *) fs->h);
-}
 
 /**
  * Allocate fifo in fifo segment
@@ -251,14 +237,6 @@ void fsh_collect_chunks (fifo_segment_header_t * fsh, u32 slice_index,
 			 svm_fifo_chunk_t * c);
 
 /**
- * Fifo segment reset mem limit flag
- *
- * @param fs            fifo segment
- * @param size		size requested
- * @return		pointer to memory allocated or 0
- */
-void *fifo_segment_alloc (fifo_segment_t *fs, uword size);
-/**
  * Fifo segment allocated size
  *
  * Returns fifo segment's allocated size
@@ -324,8 +302,7 @@ u32 fifo_segment_num_free_chunks (fifo_segment_t * fs, u32 size);
 u8 fifo_segment_get_mem_usage (fifo_segment_t * fs);
 fifo_segment_mem_status_t fifo_segment_get_mem_status (fifo_segment_t * fs);
 
-void fifo_segment_main_init (fifo_segment_main_t * sm, u64 baseva,
-			     u32 timeout_in_seconds);
+void fifo_segment_main_init (fifo_segment_main_t *sm, u64 baseva);
 
 format_function_t format_fifo_segment;
 format_function_t format_fifo_segment_type;
