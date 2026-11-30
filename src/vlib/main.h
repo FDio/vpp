@@ -236,11 +236,6 @@ typedef struct vlib_main_t
   /* Worker handoff queues. */
   struct vlib_handoff_queue_main_t_ *handoff_queue_mains;
 
-  /* RPC requests, main thread only */
-  uword *pending_rpc_requests;
-  uword *processing_rpc_requests;
-  clib_spinlock_t pending_rpc_lock;
-
   /* buffer fault injector */
   u32 buffer_alloc_success_seed;
   f64 buffer_alloc_success_rate;

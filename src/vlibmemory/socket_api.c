@@ -227,9 +227,8 @@ vl_socket_request_remove_reg_index (u32 reg_index)
       return;
     }
   rp->is_being_removed = 1;
-  vl_api_force_rpc_call_main_thread (
-    socket_cleanup_pending_remove_registration_cb, (void *) &reg_index,
-    sizeof (u32));
+  vlib_force_rpc_call_main_thread (socket_cleanup_pending_remove_registration_cb, (u8 *) &reg_index,
+				   sizeof (reg_index));
 }
 
 /*

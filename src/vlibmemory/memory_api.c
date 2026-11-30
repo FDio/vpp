@@ -30,7 +30,6 @@ memclnt_queue_callback (vlib_main_t * vm)
 {
   int i;
   api_main_t *am = vlibapi_get_main ();
-  int have_pending_rpcs;
 
   if (PREDICT_FALSE (vec_len (vl_api_queue_cursizes) !=
 		     1 + vec_len (am->vlib_private_rps)))
@@ -68,19 +67,6 @@ memclnt_queue_callback (vlib_main_t * vm)
 				     /* event_data */ 0);
 	  break;
 	}
-    }
-
-  clib_spinlock_lock_if_init (&vm->pending_rpc_lock);
-  have_pending_rpcs = vec_len (vm->pending_rpc_requests) > 0;
-  clib_spinlock_unlock_if_init (&vm->pending_rpc_lock);
-
-  if (have_pending_rpcs)
-    {
-      vm->queue_signal_pending = 1;
-      vm->api_queue_nonempty = 1;
-      vlib_process_signal_event (vm, vl_api_clnt_node.index,
-				 /* event_type */ QUEUE_SIGNAL_EVENT,
-				 /* event_data */ 0);
     }
 }
 
@@ -918,49 +904,6 @@ vl_mem_api_handle_msg_main (vlib_main_t * vm, vlib_node_runtime_t * node)
   api_main_t *am = vlibapi_get_main ();
   return void_mem_api_handle_msg_i (am, am->vlib_rp, vm, node,
 				    0 /* is_private */ );
-}
-
-int
-vl_mem_api_handle_rpc (vlib_main_t * vm, vlib_node_runtime_t * node)
-{
-  api_main_t *am = vlibapi_get_main ();
-  int i;
-  uword *tmp, mp;
-
-  /*
-   * Swap pending and processing vectors, then process the RPCs
-   * Avoid deadlock conditions by construction.
-   */
-  clib_spinlock_lock_if_init (&vm->pending_rpc_lock);
-  tmp = vm->processing_rpc_requests;
-  vec_reset_length (tmp);
-  vm->processing_rpc_requests = vm->pending_rpc_requests;
-  vm->pending_rpc_requests = tmp;
-  clib_spinlock_unlock_if_init (&vm->pending_rpc_lock);
-
-  /*
-   * RPCs are used to reflect function calls to thread 0
-   * when the underlying code is not thread-safe.
-   *
-   * Grabbing the thread barrier across a set of RPCs
-   * greatly increases efficiency, and avoids
-   * running afoul of the barrier sync holddown timer.
-   * The barrier sync code supports recursive locking.
-   *
-   * We really need to rewrite RPC-based code...
-   */
-  if (PREDICT_TRUE (vec_len (vm->processing_rpc_requests)))
-    {
-      vl_msg_api_barrier_sync ();
-      for (i = 0; i < vec_len (vm->processing_rpc_requests); i++)
-	{
-	  mp = vm->processing_rpc_requests[i];
-	  vl_mem_api_handler (am, am->vlib_rp, (void *) mp, 0 /* is_private */);
-	}
-      vl_msg_api_barrier_release ();
-    }
-
-  return 0;
 }
 
 int

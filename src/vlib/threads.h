@@ -126,7 +126,6 @@ void vlib_worker_wait_one_loop (void);
 /**
  * Flush worker's pending rpc requests to main thread's rpc queue
  */
-void vlib_worker_flush_pending_rpc_requests (vlib_main_t *vm);
 
 static_always_inline clib_thread_index_t
 vlib_get_thread_index (void)
