@@ -984,6 +984,101 @@ class TestCNatTranslation(CnatCommonTestCase):
         self._make_translations_v4()
         self.cnat_translation()
 
+    def test_cnat4_udp_zero_cksum(self):
+        """CNat preserves IPv4 UDP checksum of 0 through NAT translation
+
+        RFC 768 defines UDP cksum 0 on IPv4 as "sender did not compute"; RFC
+        3022 §4.1 requires NAT to preserve that value. Regression test for
+        the case where a NAT delta would otherwise rewrite 0x0000 into a
+        bogus non-zero value that some receivers drop.
+        """
+        self._make_translations_v4()
+        # translations[2] is the v4 UDP VIP (30.0.0.2:5553 -> pg1 remote[2]:4003)
+        translation = self.translations[2]
+        vip = translation.vip
+        backend = translation.paths[0][DST]
+        src_pgi = 0
+        sport = 1234
+
+        # Forward: client -> VIP with UDP chksum == 0 on the wire.
+        p = (
+            Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+            / IP(src=self.pg0.remote_hosts[src_pgi].ip4, dst=vip.ip)
+            / UDP(sport=sport, dport=vip.port, chksum=0)
+            / Raw(b"\x11" * 32)
+        )
+        rxs = self.send_and_expect(self.pg0, [p] * N_PKTS, self.pg1)
+        for rx in rxs:
+            self.assertEqual(rx[IP].dst, backend.ip)
+            self.assertEqual(rx[UDP].dport, backend.port)
+            self.assertEqual(
+                rx[UDP].chksum,
+                0,
+                "forward: zero UDP cksum must be preserved after NAT; "
+                "got 0x%04x" % rx[UDP].chksum,
+            )
+
+        # Return: backend -> client with UDP chksum == 0; expect reverse NAT
+        # to also leave it at 0.
+        natted_src = rxs[0][IP].src
+        natted_sport = rxs[0][UDP].sport
+        p_ret = (
+            Ether(src=self.pg1.remote_mac, dst=self.pg1.local_mac)
+            / IP(src=backend.ip, dst=natted_src)
+            / UDP(sport=backend.port, dport=natted_sport, chksum=0)
+            / Raw(b"\x22" * 32)
+        )
+        return_rxs = self.send_and_expect(self.pg1, [p_ret] * N_PKTS, self.pg0)
+        for rx in return_rxs:
+            self.assertEqual(rx[IP].src, vip.ip)
+            self.assertEqual(rx[UDP].sport, vip.port)
+            self.assertEqual(
+                rx[UDP].chksum,
+                0,
+                "return: zero UDP cksum must be preserved after reverse NAT; "
+                "got 0x%04x" % rx[UDP].chksum,
+            )
+
+    def test_cnat4_udp_icmp_error_inner_zero_cksum(self):
+        """CNat preserves a zero inner-UDP checksum inside a v4 ICMP error.
+
+        RFC 768/3022 preservation applies to the inner (quoted) UDP header
+        in an ICMPv4 error too. Exercises the inner-UDP branch in
+        cnat_translation_icmp4_error.
+        """
+        self._make_translations_v4()
+        translation = self.translations[2]
+        vip = translation.vip
+        backend = translation.paths[0][DST]
+        src_host = self.pg0.remote_hosts[0]
+        fwd = (
+            Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+            / IP(src=src_host.ip4, dst=vip.ip)
+            / UDP(sport=1234, dport=vip.port)
+            / Raw(b"\x33" * 16)
+        )
+        fwd_rxs = self.send_and_expect(self.pg0, [fwd], self.pg1)
+        natted_src = fwd_rxs[0][IP].src
+        natted_sport = fwd_rxs[0][UDP].sport
+        err = (
+            Ether(src=self.pg1.remote_mac, dst=self.pg1.local_mac)
+            / IP(src=backend.ip, dst=natted_src)
+            / ICMP(type=3, code=3)
+            / IPerror(src=natted_src, dst=backend.ip)
+            / UDPerror(sport=natted_sport, dport=backend.port, chksum=0)
+        )
+        rxs = self.send_and_expect(self.pg1, [err] * N_PKTS, self.pg0)
+        for rx in rxs:
+            self.assertEqual(rx[IP].dst, src_host.ip4)
+            self.assertEqual(rx[IPerror].src, vip.ip)
+            self.assertEqual(rx[IPerror][UDPerror].sport, vip.port)
+            self.assertEqual(
+                rx[IPerror][UDPerror].chksum,
+                0,
+                "v4 ICMP-error inner UDP cksum 0 must be preserved; got 0x%04x"
+                % rx[IPerror][UDPerror].chksum,
+            )
+
     def test_cnat_with_encap(self):
         # """ CNat Translation ENCAP """
         self._make_remote_backend_translation_v4(CNAT_TR_FLAG_NO_CLIENT)
