@@ -151,6 +151,7 @@ format_function_t format_nat44_ed_tcp_state;
 
 /* Session flags */
 #define SNAT_SESSION_FLAG_STATIC_MAPPING     (1 << 0)
+#define SNAT_SESSION_FLAG_FIB_COUNTED	     (1 << 1)
 #define SNAT_SESSION_FLAG_LOAD_BALANCING     (1 << 2)
 #define SNAT_SESSION_FLAG_TWICE_NAT	     (1 << 3)
 #define SNAT_SESSION_FLAG_ENDPOINT_DEPENDENT (1 << 4)
@@ -459,6 +460,7 @@ typedef struct
   u32 thread_index;
 
   per_vrf_sessions_t *per_vrf_sessions_pool;
+  u32 *translations_per_fib;
 
 } snat_main_per_thread_data_t;
 

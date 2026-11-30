@@ -199,11 +199,20 @@ static_always_inline u8
 nat44_ed_maximum_sessions_exceeded (snat_main_t *sm, u32 fib_index,
 				    u32 thread_index)
 {
-  u32 translations;
-  translations = pool_elts (sm->per_thread_data[thread_index].sessions);
-  if (vec_len (sm->max_translations_per_fib) <= fib_index)
-    fib_index = 0;
-  return translations >= sm->max_translations_per_fib[fib_index];
+  snat_main_per_thread_data_t *tsm = &sm->per_thread_data[thread_index];
+  u32 translations = pool_elts (tsm->sessions);
+  u32 fib_limit;
+  u32 fib_translations;
+
+  if (translations >= sm->max_translations_per_thread)
+    return 1;
+
+  fib_limit = (fib_index < vec_len (sm->max_translations_per_fib)) ?
+		sm->max_translations_per_fib[fib_index] :
+		sm->max_translations_per_fib[0];
+  fib_translations =
+    (fib_index < vec_len (tsm->translations_per_fib)) ? tsm->translations_per_fib[fib_index] : 0;
+  return fib_translations >= fib_limit;
 }
 
 static_always_inline int
@@ -317,6 +326,13 @@ nat_ed_session_delete (snat_main_t *sm, snat_session_t *ses, u32 thread_index,
     nat_elog_warn (sm, "flow hash del failed");
   if (nat_ed_ses_o2i_flow_hash_add_del (sm, thread_index, ses, 0))
     nat_elog_warn (sm, "flow hash del failed");
+  if (ses->flags & SNAT_SESSION_FLAG_FIB_COUNTED)
+    {
+      ses->flags &= ~SNAT_SESSION_FLAG_FIB_COUNTED;
+      ASSERT (ses->in2out.fib_index < vec_len (tsm->translations_per_fib));
+      ASSERT (tsm->translations_per_fib[ses->in2out.fib_index] > 0);
+      tsm->translations_per_fib[ses->in2out.fib_index]--;
+    }
   pool_put (tsm->sessions, ses);
   vlib_set_simple_counter (&sm->total_sessions, thread_index, 0,
 			   pool_elts (tsm->sessions));
@@ -460,6 +476,12 @@ per_vrf_sessions_register_session (snat_session_t *s, u32 thread_index)
 done:
   s->per_vrf_sessions_index = per_vrf_sessions - tsm->per_vrf_sessions_pool;
   per_vrf_sessions->ses_count++;
+  if (!(s->flags & SNAT_SESSION_FLAG_FIB_COUNTED))
+    {
+      vec_validate (tsm->translations_per_fib, s->in2out.fib_index);
+      tsm->translations_per_fib[s->in2out.fib_index]++;
+      s->flags |= SNAT_SESSION_FLAG_FIB_COUNTED;
+    }
 }
 
 // fast path

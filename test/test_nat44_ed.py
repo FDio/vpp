@@ -2605,6 +2605,84 @@ class TestNAT44ED(VppTestCase):
         for i in loopbacks:
             i.remove_vpp_config()
 
+    def test_session_limit_per_vrf_isolation(self):
+        """NAT44ED per-VRF session limit multi-VRF isolation & hitless update"""
+
+        inside_vrf0 = self.pg0
+        inside_vrf10 = self.pg2
+        inside_vrf1 = self.pg5
+        outside = self.pg1
+        limit = 5
+
+        # Choose hosts that hash to the same worker (worker 0 under 4 workers)
+        # in nat44_ed_get_in2out_worker_index(): (sum(ip_bytes) + rx_fib_index) & 3 == 0
+        host_vrf0 = inside_vrf0.remote_hosts[1]  # 172.16.1.3, fib 0 -> 192 & 3 == 0
+        host_vrf10 = inside_vrf10.remote_hosts[2]  # 172.16.3.4, fib 1 -> 196 & 3 == 0
+        host_vrf1 = inside_vrf1.remote_hosts[0]  # 10.1.1.2, fib 2 -> 16 & 3 == 0
+
+        def make_udp(in_if, host, count, base_port):
+            return [
+                (
+                    Ether(dst=in_if.local_mac, src=host.mac)
+                    / IP(src=host.ip4, dst=outside.remote_ip4, ttl=64)
+                    / UDP(sport=base_port + i, dport=20)
+                )
+                for i in range(count)
+            ]
+
+        self.vapi.nat_set_timeouts(
+            udp=2, tcp_established=7440, tcp_transitory=30, icmp=2
+        )
+        self.vapi.nat44_set_session_limit(session_limit=limit, vrf_id=10)
+
+        self.nat_add_inside_interface(inside_vrf0)
+        self.nat_add_inside_interface(inside_vrf10)
+        self.nat_add_inside_interface(inside_vrf1)
+        self.nat_add_outside_interface(outside)
+        self.nat_add_interface_address(outside)
+
+        # 1) Create 10 (> limit) global sessions in VRF 0 first
+        s0 = make_udp(inside_vrf0, host_vrf0, limit * 2, 7000)
+        inside_vrf0.add_stream(s0)
+        self.pg_enable_capture(self.pg_interfaces)
+        self.pg_start()
+        outside.get_capture(limit * 2)
+
+        # 2) VRF 10 must still obtain its own 5-session quota despite 10 sessions in VRF 0
+        s10 = make_udp(inside_vrf10, host_vrf10, limit * 2, 7100)
+        inside_vrf10.add_stream(s10)
+        self.pg_enable_capture(self.pg_interfaces)
+        self.pg_start()
+        outside.get_capture(limit)
+
+        # 3) Hitless CLI update (nat44_update_session_limit) for VRF 1 <= max_sessions
+        #    must NOT clear existing VRF 0 / VRF 10 sessions
+        self.vapi.cli(f"set nat44 session limit {limit} vrf 1")
+        ses_vrf0 = self.vapi.nat44_user_session_v3_dump(
+            ip_address=host_vrf0.ip4, vrf_id=0
+        )
+        ses_vrf10 = self.vapi.nat44_user_session_v3_dump(
+            ip_address=host_vrf10.ip4, vrf_id=10
+        )
+        self.assertEqual(len(ses_vrf0), limit * 2)
+        self.assertEqual(len(ses_vrf10), limit)
+
+        # 4) VRF 1 must obtain its own 5-session quota while VRF 10 is full
+        s1 = make_udp(inside_vrf1, host_vrf1, limit * 2, 7200)
+        inside_vrf1.add_stream(s1)
+        self.pg_enable_capture(self.pg_interfaces)
+        self.pg_start()
+        outside.get_capture(limit)
+
+        # 5) After UDP timeout, VRF 10 reaps expired LRU heads (behind VRF 0's 10 expired
+        #    entries on the same worker) and allocates up to its 5-session quota
+        self.virtual_sleep(3)
+        s10_reap = make_udp(inside_vrf10, host_vrf10, limit * 2, 8100)
+        inside_vrf10.add_stream(s10_reap)
+        self.pg_enable_capture(self.pg_interfaces)
+        self.pg_start()
+        outside.get_capture(limit)
+
 
 # FIXME: this test crashes VPP in the CI with 'worker thread deadlock'
 @unittest.skipUnless(config.extended, "part of extended tests")

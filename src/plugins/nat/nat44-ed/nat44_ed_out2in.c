@@ -360,8 +360,7 @@ create_session_for_static_mapping_ed (
   ip4_header_t *ip;
   snat_main_per_thread_data_t *tsm = &sm->per_thread_data[thread_index];
 
-  if (PREDICT_FALSE (
-	nat44_ed_maximum_sessions_exceeded (sm, o2i_fib_index, thread_index)))
+  if (PREDICT_FALSE (nat44_ed_maximum_sessions_exceeded (sm, i2o_fib_index, thread_index)))
     {
       b->error = node->errors[NAT_OUT2IN_ED_ERROR_MAX_SESSIONS_EXCEEDED];
       nat_elog_notice (sm, "maximum sessions exceeded");
@@ -661,18 +660,17 @@ nat44_ed_out2in_slowpath_unknown_proto (snat_main_t *sm, vlib_buffer_t *b,
   snat_static_mapping_t *m;
   snat_session_t *s;
 
-  if (PREDICT_FALSE (
-	nat44_ed_maximum_sessions_exceeded (sm, rx_fib_index, thread_index)))
-    {
-      b->error = node->errors[NAT_OUT2IN_ED_ERROR_MAX_SESSIONS_EXCEEDED];
-      nat_elog_notice (sm, "maximum sessions exceeded");
-      return 0;
-    }
-
   m = nat44_ed_sm_o2i_lookup (sm, ip->dst_address, 0, 0, ip->protocol);
   if (!m)
     {
       b->error = node->errors[NAT_OUT2IN_ED_ERROR_NO_TRANSLATION];
+      return 0;
+    }
+
+  if (PREDICT_FALSE (nat44_ed_maximum_sessions_exceeded (sm, m->fib_index, thread_index)))
+    {
+      b->error = node->errors[NAT_OUT2IN_ED_ERROR_MAX_SESSIONS_EXCEEDED];
+      nat_elog_notice (sm, "maximum sessions exceeded");
       return 0;
     }
 

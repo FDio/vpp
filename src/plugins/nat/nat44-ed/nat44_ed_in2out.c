@@ -463,7 +463,12 @@ slow_path_ed (vlib_main_t *vm, snat_main_t *sm, vlib_buffer_t *b,
   if (PREDICT_FALSE
       (nat44_ed_maximum_sessions_exceeded (sm, rx_fib_index, thread_index)))
     {
-      if (!nat_lru_free_one (sm, thread_index, now))
+      u32 reap;
+      for (reap = 0; reap < 64 && nat_lru_free_one (sm, thread_index, now) &&
+		     nat44_ed_maximum_sessions_exceeded (sm, rx_fib_index, thread_index);
+	   reap++)
+	;
+      if (nat44_ed_maximum_sessions_exceeded (sm, rx_fib_index, thread_index))
 	{
 	  b->error = node->errors[NAT_IN2OUT_ED_ERROR_MAX_SESSIONS_EXCEEDED];
 	  nat_ipfix_logging_max_sessions (thread_index,

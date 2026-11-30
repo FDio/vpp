@@ -2286,6 +2286,8 @@ nat_ip_table_add_del (vnet_main_t * vnm, u32 table_id, u32 is_add)
       if (fib_index != ~0)
 	{
 	  expire_per_vrf_sessions (fib_index);
+	  if (fib_index < vec_len (snat_main.max_translations_per_fib))
+	    snat_main.max_translations_per_fib[fib_index] = snat_main.max_translations_per_thread;
 	}
     }
   return 0;
@@ -3256,18 +3258,32 @@ int
 nat44_update_session_limit (u32 session_limit, u32 vrf_id)
 {
   snat_main_t *sm = &snat_main;
+  u32 old_max = sm->max_translations_per_thread;
+  u32 new_max;
+  snat_main_per_thread_data_t *tsm;
+  u32 fib_index;
 
   if (nat44_set_session_limit (session_limit, vrf_id))
     return 1;
-  sm->max_translations_per_thread = nat44_get_max_session_limit ();
 
-  vlib_stats_set_gauge (sm->max_cfg_sessions_gauge,
-			sm->max_translations_per_thread);
+  fib_index = fib_table_find (FIB_PROTOCOL_IP4, vrf_id);
+  if (~0 != fib_index)
+    {
+      vec_foreach (tsm, sm->per_thread_data)
+	vec_validate (tsm->translations_per_fib, fib_index);
+    }
 
-  sm->translation_buckets =
-    nat_calc_bihash_buckets (sm->max_translations_per_thread);
+  new_max = nat44_get_max_session_limit ();
+  if (new_max != old_max)
+    {
+      sm->max_translations_per_thread = new_max;
 
-  nat44_ed_sessions_clear ();
+      vlib_stats_set_gauge (sm->max_cfg_sessions_gauge, sm->max_translations_per_thread);
+
+      sm->translation_buckets = nat_calc_bihash_buckets (sm->max_translations_per_thread);
+
+      nat44_ed_sessions_clear ();
+    }
   return 0;
 }
 
@@ -3332,6 +3348,7 @@ nat44_ed_worker_db_free (snat_main_per_thread_data_t *tsm)
   pool_free (tsm->lru_pool);
   pool_free (tsm->sessions);
   pool_free (tsm->per_vrf_sessions_pool);
+  vec_free (tsm->translations_per_fib);
 }
 
 static void
