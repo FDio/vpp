@@ -2,12 +2,5 @@
  * Copyright (c) 2009-2010 Cisco and/or its affiliates.
  */
 
-/*
- * vl_memory_api_h.h - memory API headers, in a specific order.
- */
-
-/*
- * Add to the bottom of the #include list, or elves will steal your
- * keyboard in the middle of the night!
- */
-#include <vlibmemory/memclnt.api.h>
+/* forwards the includes of the old path, no guard: some are included twice */
+#include <vlibapi/vl_memory_api_h.h>

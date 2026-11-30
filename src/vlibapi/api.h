@@ -10,12 +10,10 @@
 #define included_api_h
 
 #include <stddef.h>
+#include <stdio.h>
 #include <vppinfra/error.h>
 #include <svm/svm.h>
 #include <svm/queue.h>
-#include <vlib/vlib.h>
-#include <vlib/file.h>
-#include <vlib/unix/unix.h>
 #include <vlibapi/api_common.h>
 
 typedef CLIB_PACKED ( struct {
@@ -26,54 +24,6 @@ typedef CLIB_PACKED ( struct {
 
 int vl_msg_api_trace_save (api_main_t *am, vl_api_trace_which_t which,
 			   FILE *fp, u8 is_json);
-
-#define VLIB_API_INIT_FUNCTION(x) VLIB_DECLARE_INIT_FUNCTION(x,api_init)
-
-/* Call given init function: used for init function dependencies. */
-#define vlib_call_api_init_function(vm, x)                              \
-  ({                                                                    \
-    extern vlib_init_function_t * _VLIB_INIT_FUNCTION_SYMBOL (x,api_init); \
-    vlib_init_function_t * _f = _VLIB_INIT_FUNCTION_SYMBOL (x,api_init); \
-    clib_error_t * _error = 0;                                          \
-    if (! hash_get (vm->init_functions_called, _f))                     \
-      {                                                                 \
-	hash_set1 (vm->init_functions_called, _f);                      \
-	_error = _f (vm);                                               \
-      }                                                                 \
-    _error;                                                             \
-  })
-
-#define _VL_MSG_API_FUNCTION_SYMBOL(x, type)	\
-  _vl_msg_api_##type##_function_##x
-
-#define VL_MSG_API_FUNCTION_SYMBOL(x)		\
-  _VL_MSG_API_FUNCTION_SYMBOL(x, reaper)
-
-#define VLIB_DECLARE_REAPER_FUNCTION(x, tag)                            \
-vl_msg_api_init_function_t * _VL_MSG_API_FUNCTION_SYMBOL (x, tag) = x;  \
-static void __vl_msg_api_add_##tag##_function_##x (void)                \
-    __attribute__((__constructor__)) ;                                  \
-                                                                        \
-static void __vl_msg_api_add_##tag##_function_##x (void)                \
-{                                                                       \
- api_main_t * am = vlibapi_get_main();                                  \
- static _vl_msg_api_function_list_elt_t _vl_msg_api_function;           \
- _vl_msg_api_function.next_init_function                                \
-    = am->tag##_function_registrations;                                 \
-  am->tag##_function_registrations = &_vl_msg_api_function;             \
- _vl_msg_api_function.f = &x;                                           \
-}
-
-#define VL_MSG_API_REAPER_FUNCTION(x) VLIB_DECLARE_REAPER_FUNCTION(x,reaper)
-
-/* Call reaper function with client index */
-#define vl_msg_api_call_reaper_function(ci)                             \
-  ({                                                                    \
-    extern vlib_init_function_t * VLIB_INIT_FUNCTION_SYMBOL (reaper);   \
-    vlib_init_function_t * _f = VLIB_INIT_FUNCTION_SYMBOL (reaper);     \
-    clib_error_t * _error = 0;                                          \
-    _error = _f (ci);                                                   \
-  })
 
 static inline u32
 vl_msg_api_get_msg_length_inline (void *msg_arg)

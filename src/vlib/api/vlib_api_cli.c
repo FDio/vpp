@@ -8,7 +8,7 @@
 #include <sys/stat.h>
 
 #include <vlibapi/api.h>
-#include <vlibmemory/api.h>
+#include <vlib/api/api.h>
 #include <vlibapi/api_desc.h>
 #include <vppinfra/format_table.h>
 

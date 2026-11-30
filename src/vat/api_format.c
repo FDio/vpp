@@ -2655,7 +2655,7 @@ foreach_standalone_reply_msg;
 /* the messages of memclnt.api have descriptors in vpp, vpp_api_test has its own */
 #if VPP_API_TEST_BUILTIN == 0
 #define VAT_DESC_REGISTER(n, id)                                                                   \
-  vl_api_desc_register_msg (vlibapi_get_main (), vl_memclnt_client_api_desc (), #n, id)
+  vl_api_desc_register_msg (vlibapi_get_main (), vl_memclnt_api_desc (), #n, id)
 #else
 #define VAT_DESC_REGISTER(n, id)
 #endif

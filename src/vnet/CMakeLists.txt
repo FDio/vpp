@@ -1428,7 +1428,7 @@ add_vpp_library(vnet
   COMPILE_DEFINITIONS BIHASH_TEMPLATE_API=__clib_export
   INSTALL_HEADERS ${VNET_HEADERS}
   API_FILES ${VNET_API_FILES}
-  LINK_LIBRARIES vppinfra svm vlibapi vlibmemory vlib
+  LINK_LIBRARIES vppinfra svm vlibapi vlib
   DEPENDS vpp_version_h api_headers
 )
 unset(_vnet_library_visibility)

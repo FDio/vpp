@@ -302,7 +302,7 @@ def generate_include_types(s, module, stream):
             else:
                 write("typedef %s vl_api_%s_t;\n" % (o.alias["type"], o.name))
         elif tname == "Enum" or tname == "EnumFlag":
-            if o.enumtype == "u32":
+            if o.enumtype in ("u32", "i32"):
                 write("typedef enum {\n")
             else:
                 write("typedef enum __attribute__((packed)) {\n")
@@ -1223,7 +1223,11 @@ def generate_desc(s, module, stream):
     if len(s["Define"]) > 0:
         stream.write("#include <stddef.h>\n")
         stream.write("#include <stdbool.h>\n")
-        stream.write("#include <vlib/vlib.h>\n")
+        # the counter descriptors of the enum header are a vlib type
+        if s["Counters"]:
+            stream.write("#include <vlib/vlib.h>\n")
+        else:
+            stream.write("#include <vppinfra/types.h>\n")
         stream.write("#include <vlibapi/api_types.h>\n")
         stream.write("#include <vlibapi/api_desc.h>\n")
         stream.write('#include "{}.api_enum.h"\n'.format(module))

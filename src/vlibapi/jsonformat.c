@@ -3,11 +3,14 @@
  * Copyright (c) 2020 Cisco and/or its affiliates.
  */
 
-#include <vnet/ethernet/mac_address.h>
-#include <vnet/ip/ip6_packet.h>
+#include <time.h>
+#include <vppinfra/byte_order.h>
+#include <vppinfra/format.h>
 #include <vnet/ip/ip_format_fns.h>
 #include <vlibapi/api_types.h>
 #include "jsonformat.h"
+
+#define N_IP6_QUADS 8
 
 /* Parse an IP4 address %d.%d.%d.%d. */
 uword
@@ -34,8 +37,8 @@ unformat_ip4_address (unformat_input_t * input, va_list * args)
 uword
 unformat_ip6_address (unformat_input_t * input, va_list * args)
 {
-  ip6_address_t *result = va_arg (*args, ip6_address_t *);
-  u16 hex_quads[8];
+  u16u *result = va_arg (*args, u16u *);
+  u16 hex_quads[N_IP6_QUADS];
   uword hex_quad, n_hex_quads, hex_digit, n_hex_digits;
   uword c, n_colon, double_colon_index;
 
@@ -119,7 +122,7 @@ unformat_ip6_address (unformat_input_t * input, va_list * args)
       return 0;
 
     for (i = 0; i < ARRAY_LEN (hex_quads); i++)
-      result->as_u16[i] = clib_host_to_net_u16 (hex_quads[i]);
+      result[i] = clib_host_to_net_u16 (hex_quads[i]);
 
     return 1;
   }
@@ -128,26 +131,26 @@ unformat_ip6_address (unformat_input_t * input, va_list * args)
 u8 *
 format_ip6_address (u8 * s, va_list * args)
 {
-  ip6_address_t *a = va_arg (*args, ip6_address_t *);
+  u16u *a = va_arg (*args, u16u *);
   u32 max_zero_run = 0, this_zero_run = 0;
   int max_zero_run_index = -1, this_zero_run_index = 0;
   int in_zero_run = 0, i;
   int last_double_colon = 0;
 
   /* Ugh, this is a pain. Scan forward looking for runs of 0's */
-  for (i = 0; i < ARRAY_LEN (a->as_u16); i++)
+  for (i = 0; i < N_IP6_QUADS; i++)
     {
-      if (a->as_u16[i] == 0)
-        {
-          if (in_zero_run)
-            this_zero_run++;
-          else
-            {
-              in_zero_run = 1;
-              this_zero_run = 1;
-              this_zero_run_index = i;
-            }
-        }
+      if (a[i] == 0)
+	{
+	  if (in_zero_run)
+	    this_zero_run++;
+	  else
+	    {
+	      in_zero_run = 1;
+	      this_zero_run = 1;
+	      this_zero_run_index = i;
+	    }
+	}
       else
         {
           if (in_zero_run)
@@ -173,7 +176,7 @@ format_ip6_address (u8 * s, va_list * args)
         }
     }
 
-  for (i = 0; i < ARRAY_LEN (a->as_u16); i++)
+  for (i = 0; i < N_IP6_QUADS; i++)
     {
       if (i == max_zero_run_index)
         {
@@ -183,11 +186,10 @@ format_ip6_address (u8 * s, va_list * args)
         }
       else
         {
-          s = format (s, "%s%x",
-                      (last_double_colon || i == 0) ? "" : ":",
-                      clib_net_to_host_u16 (a->as_u16[i]));
-          last_double_colon = 0;
-        }
+	  s = format (s, "%s%x", (last_double_colon || i == 0) ? "" : ":",
+		      clib_net_to_host_u16 (a[i]));
+	  last_double_colon = 0;
+	}
     }
 
   return s;
@@ -196,12 +198,11 @@ format_ip6_address (u8 * s, va_list * args)
 uword
 unformat_mac_address (unformat_input_t * input, va_list * args)
 {
-  mac_address_t *mac = va_arg (*args, mac_address_t *);
+  u8 *mac = va_arg (*args, u8 *);
   u32 i, a[3];
 
-  if (unformat (input, "%_%X:%X:%X:%X:%X:%X%_",
-                1, &mac->bytes[0], 1, &mac->bytes[1], 1, &mac->bytes[2],
-                1, &mac->bytes[3], 1, &mac->bytes[4], 1, &mac->bytes[5]))
+  if (unformat (input, "%_%X:%X:%X:%X:%X:%X%_", 1, &mac[0], 1, &mac[1], 1, &mac[2], 1, &mac[3], 1,
+		&mac[4], 1, &mac[5]))
     return (1);
   else if (unformat (input, "%_%x.%x.%x%_", &a[0], &a[1], &a[2]))
     {
@@ -209,12 +210,12 @@ unformat_mac_address (unformat_input_t * input, va_list * args)
         if (a[i] >= (1 << 16))
           return 0;
 
-      mac->bytes[0] = (a[0] >> 8) & 0xff;
-      mac->bytes[1] = (a[0] >> 0) & 0xff;
-      mac->bytes[2] = (a[1] >> 8) & 0xff;
-      mac->bytes[3] = (a[1] >> 0) & 0xff;
-      mac->bytes[4] = (a[2] >> 8) & 0xff;
-      mac->bytes[5] = (a[2] >> 0) & 0xff;
+      mac[0] = (a[0] >> 8) & 0xff;
+      mac[1] = (a[0] >> 0) & 0xff;
+      mac[2] = (a[1] >> 8) & 0xff;
+      mac[3] = (a[1] >> 0) & 0xff;
+      mac[4] = (a[2] >> 8) & 0xff;
+      mac[5] = (a[2] >> 0) & 0xff;
 
       return (1);
     }
@@ -269,9 +270,8 @@ uword unformat_vl_api_gbp_scope_t(unformat_input_t * input, va_list * args)
 u8 *
 format_vl_api_mac_address_t (u8 * s, va_list * args)
 {
-  const mac_address_t *mac = va_arg (*args, mac_address_t *);
+  const u8 *mac = va_arg (*args, u8 *);
 
-  return format (s, "%02x:%02x:%02x:%02x:%02x:%02x",
-                 mac->bytes[0], mac->bytes[1], mac->bytes[2],
-                 mac->bytes[3], mac->bytes[4], mac->bytes[5]);
+  return format (s, "%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3], mac[4],
+		 mac[5]);
 }

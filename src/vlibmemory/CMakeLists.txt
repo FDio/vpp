@@ -11,44 +11,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-add_vpp_library (vlibmemory
-  SOURCES
-  memory_api.c
-  socket_api.c
-  memclnt_api.c
-  vlib_api_cli.c
-  vlib_api.c
-  api_desc_core.c
-
-  INSTALL_HEADERS
-  vl_memory_msg_enum.h
-  vl_memory_api_h.h
-  socket_client.h
-  memory_api.h
+# only the headers which forward the includes of the old paths
+add_vpp_headers(vlibmemory
   api.h
+  memclnt.api.h
+  memclnt.api_enum.h
+  memclnt.api_types.h
+  memory_api.h
   memory_client.h
   socket_api.h
-
-  API_FILES
-  memclnt.api
-  vlib.api
-
-  LINK_LIBRARIES vppinfra svm vlib vlibapi
-)
-add_dependencies(vlibmemory vlibmemory_api_headers)
-
-add_vpp_library (vlibmemoryclient
-  SOURCES
-  memory_client.c
-  socket_client.c
-
-  API_FILES
-  memclnt.api
-
-  LINK_LIBRARIES vppinfra svm vlibapi
-)
-add_dependencies(vlibmemoryclient vlibmemory_api_headers)
-
-add_vat_test_library(vlib
-  vlibapi_test.c
+  socket_client.h
+  vl_memory_api_h.h
+  vl_memory_msg_enum.h
+  vlib.api.h
+  vlib.api_enum.h
+  vlib.api_types.h
 )

@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <vlibapi/api.h>
+#include <vppinfra/pool.h>
 #include "vat2/test/vat2_test.api_types.h"
 #include <vlibapi/api_desc.h>
 
