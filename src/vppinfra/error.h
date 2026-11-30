@@ -53,9 +53,9 @@ extern void *clib_error_free_vector (clib_error_t * errors);
 
 #define clib_error_free(e) e = clib_error_free_vector(e)
 
-extern clib_error_t *_clib_error_return (clib_error_t *errors, any code,
-					 uword flags, const char *where,
-					 const char *fmt, ...);
+__clib_borrows extern clib_error_t *_clib_error_return (clib_error_t *errors, any code, uword flags,
+							const char *where, const char *fmt, ...)
+  __clib_format_fn (5);
 
 #define clib_error_return_code(e,code,flags,args...) \
   _clib_error_return((e),(code),(flags),(char *)clib_error_function,args)

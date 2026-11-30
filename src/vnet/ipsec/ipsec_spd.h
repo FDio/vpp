@@ -31,7 +31,7 @@ typedef enum ipsec_spd_policy_t_
 #define FOR_EACH_IPSEC_SPD_POLICY_TYPE(_t)      \
   for (_t = 0; _t < IPSEC_SPD_POLICY_N_TYPES; _t++)
 
-extern u8 *format_ipsec_policy_type (u8 * s, va_list * args);
+extern u8 *format_ipsec_policy_type (u8 *s, va_list *args) __clib_va_args ("u32");
 
 typedef struct
 {
@@ -120,9 +120,9 @@ __clib_export extern int ipsec_add_del_spd (vlib_main_t *vm, u32 spd_id, int is_
 extern int ipsec_set_interface_spd (vlib_main_t * vm,
 				    u32 sw_if_index, u32 spd_id, int is_add);
 
-extern u8 *format_ipsec_spd (u8 * s, va_list * args);
+extern u8 *format_ipsec_spd (u8 *s, va_list *args) __clib_va_args ("u32");
 
-extern u8 *format_ipsec_out_spd_flow_cache (u8 *s, va_list *args);
-extern u8 *format_ipsec_in_spd_flow_cache (u8 *s, va_list *args);
+extern u8 *format_ipsec_out_spd_flow_cache (u8 *s, va_list *args) __clib_va_args ("");
+extern u8 *format_ipsec_in_spd_flow_cache (u8 *s, va_list *args) __clib_va_args ("");
 
 #endif /* __IPSEC_SPD_H__ */

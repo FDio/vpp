@@ -144,7 +144,7 @@ extern void bier_fmask_lock(index_t bfmi);
 extern index_t bier_fmask_create_and_lock(const bier_fmask_id_t *fmid,
                                           const fib_route_path_t *rpath);
 
-extern u8* format_bier_fmask(u8 *s, va_list *ap);
+extern u8 *format_bier_fmask (u8 *s, va_list *ap) __clib_va_args ("index_t, u32");
 
 extern void bier_fmask_contribute_forwarding(index_t bfmi,
                                              dpo_id_t *dpo);

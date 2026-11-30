@@ -220,7 +220,8 @@ segment_manager_parse_segment_handle (u64 segment_handle, u32 *sm_index, u32 *se
   *segment_index = segment_manager_handle_segment_index (segment_handle);
 }
 
-extern u8 *format_segment_manager (u8 *s, va_list *args);
+extern u8 *format_segment_manager (u8 *s, va_list *args)
+  __clib_va_args ("segment_manager_t *, int");
 
 static inline clib_thread_index_t
 segment_manager_fifo_alloc_thread (svm_fifo_t *f)

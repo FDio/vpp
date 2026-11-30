@@ -45,7 +45,8 @@ typedef struct bier_disp_table_t_
  * @brief
  *  Format the description/name of the table
  */
-extern u8* format_bier_disp_table(u8* s, va_list *ap);
+extern u8 *format_bier_disp_table (u8 *s, va_list *ap)
+  __clib_va_args ("index_t, u32, bier_show_flags_t");
 
 __clib_export extern void bier_disp_table_entry_path_add (u32 table_id, bier_bp_t src,
 							  bier_hdr_proto_id_t payload_proto,

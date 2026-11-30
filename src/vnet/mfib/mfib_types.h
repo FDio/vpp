@@ -202,10 +202,10 @@ typedef enum mfib_source_t_
 extern int mfib_prefix_cmp(const mfib_prefix_t *p1,
                            const mfib_prefix_t *p2);
 
-__clib_export extern u8 * format_mfib_prefix(u8 * s, va_list * args);
+__clib_export extern u8 * format_mfib_prefix(u8 * s, va_list * args) __clib_va_args ("mfib_prefix_t *");
 
-__clib_export extern u8 *format_mfib_entry_flags(u8 * s, va_list * args);
-__clib_export extern u8 *format_mfib_itf_flags(u8 * s, va_list * args);
+__clib_export extern u8 *format_mfib_entry_flags(u8 * s, va_list * args) __clib_va_args ("mfib_entry_flags_t");
+__clib_export extern u8 *format_mfib_itf_flags(u8 * s, va_list * args) __clib_va_args ("mfib_itf_flags_t");
 __clib_export extern uword unformat_mfib_itf_flags(unformat_input_t * input,
                                      va_list * args);
 __clib_export extern uword unformat_mfib_entry_flags(unformat_input_t * input,

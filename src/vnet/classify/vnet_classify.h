@@ -233,9 +233,11 @@ struct _vnet_classify_main
 
 __clib_export extern vnet_classify_main_t vnet_classify_main;
 
-u8 *format_classify_entry (u8 *s, va_list *args);
-u8 *format_classify_table (u8 * s, va_list * args);
-u8 *format_vnet_classify_table (u8 *s, va_list *args);
+u8 *format_classify_entry (u8 *s, va_list *args)
+  __clib_va_args ("vnet_classify_table_t *, vnet_classify_entry_t *");
+u8 *format_classify_table (u8 *s, va_list *args) __clib_va_args ("vnet_classify_table_t *, int");
+u8 *format_vnet_classify_table (u8 *s, va_list *args)
+  __clib_va_args ("vnet_classify_main_t *, int, u32");
 
 __clib_export u32 vnet_classify_hash_packet (const vnet_classify_table_t *t, u8 *h);
 
@@ -596,15 +598,16 @@ unformat_function_t unformat_ip6_mask;
 unformat_function_t unformat_l3_mask;
 unformat_function_t unformat_l2_mask;
 unformat_function_t unformat_classify_mask;
-unformat_function_t unformat_l2_next_index;
-unformat_function_t unformat_ip_next_index;
+unformat_function_t unformat_l2_next_index __clib_va_args ("u32 *");
+unformat_function_t unformat_ip_next_index __clib_va_args ("u32 *");
 unformat_function_t unformat_ip4_match;
 unformat_function_t unformat_ip6_match;
 __clib_export unformat_function_t unformat_l3_match;
 __clib_export unformat_function_t unformat_l4_match;
 unformat_function_t unformat_vlan_tag;
 __clib_export unformat_function_t unformat_l2_match;
-__clib_export unformat_function_t unformat_classify_match;
+__clib_export
+  unformat_function_t unformat_classify_match __clib_va_args ("vnet_classify_main_t *, u8 **, u32");
 
 void vnet_classify_register_unformat_ip_next_index_fn
   (unformat_function_t * fn);

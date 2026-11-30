@@ -13,3 +13,4 @@ Build, Run & Debug
    gdb_examples
    cross_compile_macos
    code_coverage
+   clang_vpp_plugin

@@ -532,12 +532,12 @@ STATIC_ASSERT (sizeof (vnet_buffer_opaque2_t) ==
    vnet_buffer (b)->l4_hdr_offset - vnet_buffer (b)->l3_hdr_offset +          \
    gso_mtu_tunnel_size (b))
 
-__clib_export format_function_t format_vnet_buffer_no_chain;
-format_function_t format_vnet_buffer;
-format_function_t format_vnet_buffer_offload;
-__clib_export format_function_t format_vnet_buffer_flags;
-__clib_export format_function_t format_vnet_buffer_opaque;
-__clib_export format_function_t format_vnet_buffer_opaque2;
+__clib_export format_function_t format_vnet_buffer_no_chain __clib_va_args ("vlib_buffer_t *");
+format_function_t format_vnet_buffer __clib_va_args ("vlib_buffer_t *");
+format_function_t format_vnet_buffer_offload __clib_va_args ("vlib_buffer_t *");
+__clib_export format_function_t format_vnet_buffer_flags __clib_va_args ("vlib_buffer_t *");
+__clib_export format_function_t format_vnet_buffer_opaque __clib_va_args ("vlib_buffer_t *");
+__clib_export format_function_t format_vnet_buffer_opaque2 __clib_va_args ("vlib_buffer_t *");
 
 static_always_inline void
 vnet_buffer_offload_flags_set (vlib_buffer_t *b, vnet_buffer_oflags_t oflags)

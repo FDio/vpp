@@ -277,7 +277,8 @@ __clib_export void ip6_local_hop_by_hop_register_protocol (u32 protocol, u32 nod
 
 serialize_function_t serialize_vnet_ip6_main, unserialize_vnet_ip6_main;
 
-__clib_export u8 *format_ip6_forward_next_trace (u8 *s, va_list *args);
+__clib_export u8 *format_ip6_forward_next_trace (u8 *s, va_list *args)
+  __clib_va_args ("vlib_main_t *, vlib_node_t *, ip6_forward_next_trace_t *");
 
 __clib_export u32 ip6_tcp_udp_icmp_validate_checksum (vlib_main_t *vm, vlib_buffer_t *p0);
 
@@ -288,7 +289,8 @@ int vnet_set_ip6_classify_intfc (vlib_main_t * vm, u32 sw_if_index,
 				 u32 table_index);
 __clib_export extern vlib_node_registration_t ip6_lookup_node;
 
-__clib_export u8 *format_ip6_hop_by_hop_ext_hdr (u8 *s, va_list *args);
+__clib_export u8 *format_ip6_hop_by_hop_ext_hdr (u8 *s, va_list *args)
+  __clib_va_args ("ip6_hop_by_hop_header_t *, int");
 /*
  * Hop-by-Hop handling
  */

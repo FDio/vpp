@@ -233,7 +233,8 @@ __clib_export void ip4_punt_redirect_del (u32 rx_sw_if_index);
 void __clib_export ip4_forward_next_trace (vlib_main_t *vm, vlib_node_runtime_t *node,
 					   vlib_frame_t *frame, vlib_rx_or_tx_t which_adj_index);
 
-__clib_export u8 *format_ip4_forward_next_trace (u8 *s, va_list *args);
+__clib_export u8 *format_ip4_forward_next_trace (u8 *s, va_list *args)
+  __clib_va_args ("vlib_main_t *, vlib_node_t *, ip4_forward_next_trace_t *");
 
 __clib_export u32 ip4_tcp_udp_validate_checksum (vlib_main_t *vm, vlib_buffer_t *p0);
 

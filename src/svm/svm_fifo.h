@@ -263,7 +263,7 @@ void svm_fifo_init (svm_fifo_t * f, u32 size);
  * 		power-of-two
  * @return	new chunk or 0 if alloc failed
  */
-svm_fifo_chunk_t *svm_fifo_chunk_alloc (u32 size);
+__clib_returns_owned svm_fifo_chunk_t *svm_fifo_chunk_alloc (u32 size);
 /**
  * Ensure the whole fifo size is writeable
  *

@@ -84,12 +84,11 @@ typedef struct
   char *subtype;
 } vlib_fuse_create_args_t;
 
-clib_error_t *vlib_fuse_create (vlib_fuse_handle_t *h,
-				vlib_fuse_create_args_t *args, char *fmt, ...);
+clib_error_t *vlib_fuse_create (vlib_fuse_handle_t *h, vlib_fuse_create_args_t *args, char *fmt,
+				...) __clib_format_fn (3);
 void vlib_fuse_destroy (vlib_fuse_handle_t h);
-vlib_fuse_nodeid_t vlib_fuse_find_by_name (vlib_fuse_handle_t h,
-					   vlib_fuse_nodeid_t parent_nodeid,
-					   char *fmt, ...);
+vlib_fuse_nodeid_t vlib_fuse_find_by_name (vlib_fuse_handle_t h, vlib_fuse_nodeid_t parent_nodeid,
+					   char *fmt, ...) __clib_format_fn (3);
 
 typedef struct
 {
@@ -98,24 +97,22 @@ typedef struct
   vlib_fuse_file_op_fn_t *file_op;
 } vlib_fuse_add_file_args_t;
 
-vlib_fuse_nodeid_t vlib_fuse_add_file (vlib_fuse_handle_t h,
-				       vlib_fuse_nodeid_t parent_nodeid,
-				       vlib_fuse_add_file_args_t *a, char *fmt,
-				       ...);
+vlib_fuse_nodeid_t vlib_fuse_add_file (vlib_fuse_handle_t h, vlib_fuse_nodeid_t parent_nodeid,
+				       vlib_fuse_add_file_args_t *a, char *fmt, ...)
+  __clib_format_fn (4);
 typedef struct
 {
   u32 mode;
   u64 private_data;
 } vlib_fuse_add_dir_args_t;
 
-vlib_fuse_nodeid_t vlib_fuse_add_dir (vlib_fuse_handle_t h,
-				      vlib_fuse_nodeid_t parent_nodeid,
-				      vlib_fuse_add_dir_args_t *a, char *fmt,
-				      ...);
+vlib_fuse_nodeid_t vlib_fuse_add_dir (vlib_fuse_handle_t h, vlib_fuse_nodeid_t parent_nodeid,
+				      vlib_fuse_add_dir_args_t *a, char *fmt, ...)
+  __clib_format_fn (4);
 vlib_fuse_nodeid_t vlib_fuse_find_or_add_dir (vlib_fuse_handle_t h,
 					      vlib_fuse_nodeid_t parent_nodeid,
-					      vlib_fuse_add_dir_args_t *a,
-					      char *fmt, ...);
+					      vlib_fuse_add_dir_args_t *a, char *fmt, ...)
+  __clib_format_fn (4);
 vlib_fuse_nodeid_t vlib_fuse_get_parent_nodeid (vlib_fuse_handle_t h,
 						vlib_fuse_nodeid_t ino);
 void vlib_fuse_set_private_data (vlib_fuse_handle_t h, u64 private_data);

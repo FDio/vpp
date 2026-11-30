@@ -104,7 +104,7 @@ extern void lookup_dpo_add_or_lock_w_table_id(u32 table_id,
                                               lookup_table_t table,
                                               dpo_id_t *dpo);
 
-extern u8* format_lookup_dpo(u8 *s, va_list *args);
+extern u8 *format_lookup_dpo (u8 *s, va_list *args) __clib_va_args ("index_t");
 
 /*
  * Encapsulation violation for fast data-path access

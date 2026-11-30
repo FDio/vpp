@@ -130,7 +130,7 @@ typedef enum
 __clib_export char **l2output_get_feat_names (void);
 
 /* arg0 - u32 feature_bitmap, arg1 - u32 verbose */
-u8 *format_l2_output_features (u8 * s, va_list * args);
+u8 *format_l2_output_features (u8 *s, va_list *args) __clib_va_args ("u32, u32");
 
 /**
  * The next set of functions is for use by output feature graph nodes.

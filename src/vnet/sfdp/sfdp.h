@@ -541,22 +541,26 @@ extern vlib_node_registration_t sfdp_lookup_ip6_icmp_node;
 __clib_export extern vlib_node_registration_t sfdp_lookup_ip4_node;
 __clib_export extern vlib_node_registration_t sfdp_lookup_ip6_node;
 format_function_t format_sfdp_session;
-__clib_export format_function_t format_sfdp_ipv4_context_id;
-__clib_export format_function_t format_sfdp_ipv4_ingress;
-__clib_export format_function_t format_sfdp_ipv4_egress;
-__clib_export format_function_t format_sfdp_ipv6_context_id;
-__clib_export format_function_t format_sfdp_ipv6_ingress;
-__clib_export format_function_t format_sfdp_ipv6_egress;
-format_function_t format_sfdp_session_detail;
-__clib_export format_function_t format_sfdp_session_state;
-__clib_export format_function_t format_sfdp_session_type;
-format_function_t format_sfdp_tenant;
-format_function_t format_sfdp_tenant_extra;
-format_function_t format_sfdp_sp_node;
-unformat_function_t unformat_sfdp_service;
-unformat_function_t unformat_sfdp_service_bitmap;
-unformat_function_t unformat_sfdp_sp_node;
-unformat_function_t unformat_sfdp_timeout_name;
+__clib_export
+  format_function_t format_sfdp_ipv4_context_id __clib_va_args ("sfdp_session_ip4_key_t *");
+__clib_export
+  format_function_t format_sfdp_ipv4_ingress __clib_va_args ("sfdp_session_ip4_key_t *");
+__clib_export format_function_t format_sfdp_ipv4_egress __clib_va_args ("sfdp_session_ip4_key_t *");
+__clib_export
+  format_function_t format_sfdp_ipv6_context_id __clib_va_args ("sfdp_session_ip6_key_t *");
+__clib_export
+  format_function_t format_sfdp_ipv6_ingress __clib_va_args ("sfdp_session_ip6_key_t *");
+__clib_export format_function_t format_sfdp_ipv6_egress __clib_va_args ("sfdp_session_ip6_key_t *");
+format_function_t format_sfdp_session_detail __clib_va_args ("u32, f64");
+__clib_export format_function_t format_sfdp_session_state __clib_va_args ("u32");
+__clib_export format_function_t format_sfdp_session_type __clib_va_args ("u32, u32");
+format_function_t format_sfdp_tenant __clib_va_args ("sfdp_main_t *, u32, sfdp_tenant_t *");
+format_function_t format_sfdp_tenant_extra __clib_va_args ("sfdp_main_t *, u32, sfdp_tenant_t *");
+format_function_t format_sfdp_sp_node __clib_va_args ("u32");
+unformat_function_t unformat_sfdp_service __clib_va_args ("u8 *");
+unformat_function_t unformat_sfdp_service_bitmap __clib_va_args ("sfdp_bitmap_t *");
+unformat_function_t unformat_sfdp_sp_node __clib_va_args ("u32 *");
+unformat_function_t unformat_sfdp_timeout_name __clib_va_args ("u32 *");
 
 static_always_inline u64
 sfdp_num_sessions ()

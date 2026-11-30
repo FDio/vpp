@@ -834,16 +834,20 @@ void vnet_dev_wait_for_startup_config_complete (vlib_main_t *);
 vnet_dev_op_t vnet_dev_crypto_init;
 vnet_dev_op_no_rv_t vnet_dev_crypto_deinit;
 __clib_export vnet_dev_rv_t vnet_dev_crypto_queue_group_add (
-  vlib_main_t *, vnet_dev_driver_t *, vnet_dev_crypto_queue_group_add_args_t *, char *, ...);
+  vlib_main_t *, vnet_dev_driver_t *, vnet_dev_crypto_queue_group_add_args_t *, char *, ...)
+  __clib_format_fn (4);
 __clib_export void vnet_dev_crypto_defer_free (vlib_main_t *, vnet_crypto_engine_id_t, void *,
 					       vnet_dev_crypto_free_fn_t *);
 __clib_export vnet_dev_rv_t vnet_dev_crypto_queue_add (vlib_main_t *, vnet_dev_t *,
 						       vnet_dev_crypto_queue_add_args_t *);
-format_function_t format_vnet_dev_crypto_queue_info;
-format_function_t format_vnet_dev_crypto_queue_counters;
+format_function_t format_vnet_dev_crypto_queue_info
+  __clib_va_args ("vnet_dev_format_args_t *, vnet_dev_crypto_queue_t *");
+format_function_t format_vnet_dev_crypto_queue_counters
+  __clib_va_args ("vnet_dev_format_args_t *, vnet_dev_crypto_queue_t *");
 void vnet_dev_crypto_queue_clear_counters (vnet_dev_crypto_queue_t *cq);
-format_function_t format_vnet_dev_crypto_queue_group_info;
-unformat_function_t unformat_vnet_dev_crypto_config;
+format_function_t format_vnet_dev_crypto_queue_group_info
+  __clib_va_args ("vnet_dev_format_args_t *, vnet_dev_crypto_queue_group_t *");
+unformat_function_t unformat_vnet_dev_crypto_config __clib_va_args ("vnet_dev_crypto_config_t *");
 void vnet_dev_crypto_config_copy (vnet_dev_crypto_config_t *, vnet_dev_crypto_config_t *);
 void vnet_dev_crypto_config_free (vnet_dev_crypto_config_t *);
 
@@ -858,7 +862,7 @@ vnet_dev_op_no_rv_t vnet_dev_detach;
 __clib_export vnet_dev_rv_t vnet_dev_port_add (vlib_main_t *, vnet_dev_t *, vnet_dev_port_id_t,
 					       vnet_dev_port_add_args_t *);
 __clib_export vnet_dev_rv_t vnet_dev_dma_mem_alloc (vlib_main_t *, vnet_dev_t *, u32, u32, void **,
-						    char *, ...);
+						    char *, ...) __clib_format_fn (6);
 __clib_export void vnet_dev_dma_mem_free (vlib_main_t *, vnet_dev_t *, void *);
 vnet_dev_bus_t *vnet_dev_find_device_bus (vlib_main_t *, vnet_dev_device_id_t);
 void *vnet_dev_get_device_info (vlib_main_t *, vnet_dev_device_id_t);
@@ -867,11 +871,11 @@ void *vnet_dev_get_device_info (vlib_main_t *, vnet_dev_device_id_t);
 __clib_export void *vnet_dev_dma_slab_alloc (vlib_main_t *, vnet_dev_t *, u32, u32);
 __clib_export void vnet_dev_dma_slab_free (vlib_main_t *, vnet_dev_t *, void *);
 __clib_export u64 vnet_dev_dma_slab_get_dma_addr (vlib_main_t *, vnet_dev_t *, void *);
-format_function_t format_vnet_dev_dma_slabs;
+format_function_t format_vnet_dev_dma_slabs __clib_va_args ("");
 
 /* error.c */
-clib_error_t *vnet_dev_port_err (vlib_main_t *, vnet_dev_port_t *,
-				 vnet_dev_rv_t, char *, ...);
+clib_error_t *vnet_dev_port_err (vlib_main_t *, vnet_dev_port_t *, vnet_dev_rv_t, char *, ...)
+  __clib_format_fn (4);
 int vnet_dev_flow_err (vlib_main_t *, vnet_dev_rv_t);
 
 /* handlers.c */
@@ -1031,33 +1035,36 @@ typedef struct
   u16 width;
 } vnet_dev_format_args_t;
 
-__clib_export format_function_t format_vnet_dev_addr;
-format_function_t format_vnet_dev_flags;
-__clib_export format_function_t format_vnet_dev_hw_addr;
-__clib_export u8 *vnet_dev_format_in_process (u8 *, vnet_dev_t *, char *, ...);
+__clib_export format_function_t format_vnet_dev_addr __clib_va_args ("vnet_dev_t *");
+format_function_t format_vnet_dev_flags __clib_va_args ("vnet_dev_flags_t *");
+__clib_export format_function_t format_vnet_dev_hw_addr __clib_va_args ("vnet_dev_hw_addr_t *");
+__clib_export u8 *vnet_dev_format_in_process (u8 *, vnet_dev_t *, char *, ...) __clib_format_fn (3);
 u8 *vnet_dev_styled_format_in_process (u8 *, vnet_dev_format_args_t *, vnet_dev_t *,
 				       styled_format_fn_t *, ...);
 format_function_t format_vnet_dev_info;
 format_function_t format_vnet_dev_value;
-format_function_t format_vnet_dev_interface_info;
-format_function_t format_vnet_dev_interface_name;
-__clib_export format_function_t format_vnet_dev_log;
-format_function_t format_vnet_dev_port_caps;
-format_function_t format_vnet_dev_port_flags;
+format_function_t format_vnet_dev_interface_info __clib_va_args ("u32");
+format_function_t format_vnet_dev_interface_name __clib_va_args ("u32");
+__clib_export format_function_t format_vnet_dev_log __clib_va_args ("vnet_dev_t *, char *");
+format_function_t format_vnet_dev_port_caps __clib_va_args ("vnet_dev_port_caps_t *");
+format_function_t format_vnet_dev_port_flags __clib_va_args ("vnet_dev_port_flags_t *");
 format_function_t format_vnet_dev_port_info;
-format_function_t format_vnet_dev_port_rx_offloads;
-format_function_t format_vnet_dev_port_tx_offloads;
-format_function_t format_vnet_dev_port_primary_intf_name;
-__clib_export format_function_t format_vnet_dev_rv;
-format_function_t format_vnet_dev_rx_queue_info;
-format_function_t format_vnet_dev_tx_queue_info;
-format_function_t format_vnet_dev_flow;
-unformat_function_t unformat_vnet_dev_vector;
-unformat_function_t unformat_vnet_dev_flags;
-unformat_function_t unformat_vnet_dev_port_flags;
-unformat_function_t unformat_vnet_dev_rx_queue_assignment;
-unformat_function_t unformat_vnet_dev_rss_key;
-unformat_function_t unformat_vnet_dev_rss_lut;
+format_function_t format_vnet_dev_port_rx_offloads __clib_va_args ("vnet_dev_port_rx_offloads_t *");
+format_function_t format_vnet_dev_port_tx_offloads __clib_va_args ("vnet_dev_port_tx_offloads_t *");
+format_function_t format_vnet_dev_port_primary_intf_name __clib_va_args ("vnet_dev_port_t *");
+__clib_export format_function_t format_vnet_dev_rv __clib_va_args ("vnet_dev_rv_t");
+format_function_t
+  format_vnet_dev_rx_queue_info __clib_va_args ("vnet_dev_format_args_t *, vnet_dev_rx_queue_t *");
+format_function_t
+  format_vnet_dev_tx_queue_info __clib_va_args ("vnet_dev_format_args_t *, vnet_dev_tx_queue_t *");
+format_function_t format_vnet_dev_flow __clib_va_args ("u32, u32, uword");
+unformat_function_t unformat_vnet_dev_vector __clib_va_args ("vnet_dev_t ** *");
+unformat_function_t unformat_vnet_dev_flags __clib_va_args ("vnet_dev_flags_t *");
+unformat_function_t unformat_vnet_dev_port_flags __clib_va_args ("vnet_dev_port_flags_t *");
+unformat_function_t
+  unformat_vnet_dev_rx_queue_assignment __clib_va_args ("vnet_dev_rx_queue_assignment_t *");
+unformat_function_t unformat_vnet_dev_rss_key __clib_va_args ("vnet_dev_rss_config_t *");
+unformat_function_t unformat_vnet_dev_rss_lut __clib_va_args ("vnet_dev_rss_config_t *");
 
 /* rss.c */
 /* not a field, the class goes back to the fields of its parent */
@@ -1072,12 +1079,12 @@ void vnet_dev_rss_config_set_defaults (vnet_dev_port_t *port);
 __clib_export int vnet_dev_rss_tuple_types (const vnet_dev_rss_config_t *cfg,
 					    vnet_dev_rss_tuple_types_t supported,
 					    vnet_dev_rss_tuple_types_t *types);
-__clib_export format_function_t format_vnet_dev_rss_class;
-__clib_export format_function_t format_vnet_dev_rss_fields;
-__clib_export format_function_t format_vnet_dev_rss_function;
-unformat_function_t unformat_vnet_dev_rss_class;
-unformat_function_t unformat_vnet_dev_rss_fields;
-unformat_function_t unformat_vnet_dev_rss_function;
+__clib_export format_function_t format_vnet_dev_rss_class __clib_va_args ("u32");
+__clib_export format_function_t format_vnet_dev_rss_fields __clib_va_args ("u32");
+__clib_export format_function_t format_vnet_dev_rss_function __clib_va_args ("u32");
+unformat_function_t unformat_vnet_dev_rss_class __clib_va_args ("u32 *");
+unformat_function_t unformat_vnet_dev_rss_fields __clib_va_args ("u32 *");
+unformat_function_t unformat_vnet_dev_rss_function __clib_va_args ("u32 *");
 
 typedef struct
 {

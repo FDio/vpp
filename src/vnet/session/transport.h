@@ -337,7 +337,7 @@ transport_connection_tx_reactivate (transport_connection_t *tc)
     transport_connection_tx_pacer_clear_credit (tc);
 }
 
-u8 *format_transport_pacer (u8 * s, va_list * args);
+u8 *format_transport_pacer (u8 *s, va_list *args) __clib_va_args ("spacer_t *, int");
 
 /**
  * Update tx bytes for paced transport connection

@@ -70,7 +70,7 @@ typedef struct esp_aead_t_
   u32 data[3];
 } __clib_packed esp_aead_t;
 
-u8 *format_esp_header (u8 * s, va_list * args);
+u8 *format_esp_header (u8 *s, va_list *args) __clib_va_args ("esp_header_t *");
 
 /* TODO seq increment should be atomic to be accessed by multiple workers */
 always_inline int

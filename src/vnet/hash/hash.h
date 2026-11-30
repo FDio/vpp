@@ -56,6 +56,6 @@ __clib_export vnet_hash_fn_t vnet_hash_function_from_name (const char *name,
 							   vnet_hash_fn_type_t ftype);
 vnet_hash_function_registration_t *
 vnet_hash_function_from_func (vnet_hash_fn_t fn, vnet_hash_fn_type_t ftype);
-format_function_t format_vnet_hash;
+format_function_t format_vnet_hash __clib_va_args ("vnet_hash_function_registration_t *");
 
 #endif

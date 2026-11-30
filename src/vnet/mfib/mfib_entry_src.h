@@ -50,7 +50,7 @@ typedef enum mfib_entry_src_flag_t_ {
     MFIB_ENTRY_SRC_FLAG_STALE = (1 << MFIB_ENTRY_SRC_ATTRIBUTE_STALE),
 } __attribute__ ((packed)) mfib_entry_src_flags_t;
 
-extern u8 * format_mfib_entry_src_flags(u8 *s, va_list *args);
+extern u8 * format_mfib_entry_src_flags(u8 *s, va_list *args) __clib_va_args ("int");
 
 /*
  * Keep the size of the flags field to 2 bytes, so it

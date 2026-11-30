@@ -96,8 +96,8 @@ extern void bier_table_show_all(vlib_main_t * vm,
 
 extern const bier_table_id_t *bier_table_get_id(index_t bti);
 
-extern u8 *format_bier_table (u8 *s, va_list *args);
-extern u8 *format_bier_table_entry (u8 *s, va_list *args);
+extern u8 *format_bier_table (u8 *s, va_list *args) __clib_va_args ("index_t, bier_show_flags_t");
+extern u8 *format_bier_table_entry (u8 *s, va_list *args) __clib_va_args ("index_t, bier_bp_t");
 
 __clib_export extern index_t bier_table_ecmp_create_and_lock (const bier_table_id_t *id);
 __clib_export extern void bier_table_ecmp_unlock (index_t bti);

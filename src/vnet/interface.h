@@ -1228,7 +1228,7 @@ typedef struct
 
 int vnet_pcap_dispatch_trace_configure (vnet_pcap_dispatch_trace_args_t *);
 
-u8 *format_vnet_interface_eeprom_type (u8 *s, va_list *args);
+u8 *format_vnet_interface_eeprom_type (u8 *s, va_list *args) __clib_va_args ("u32");
 
 extern vlib_node_registration_t vnet_interface_output_node;
 extern vlib_node_registration_t vnet_interface_output_arc_end_node;

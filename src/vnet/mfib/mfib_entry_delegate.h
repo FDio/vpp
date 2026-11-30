@@ -75,6 +75,6 @@ extern mfib_entry_delegate_t *mfib_entry_delegate_find_or_add(struct mfib_entry_
 extern mfib_entry_delegate_t *mfib_entry_delegate_get(const struct mfib_entry_t_ *mfib_entry,
                                                     mfib_entry_delegate_type_t type);
 
-extern u8 *format_mfib_entry_deletegate(u8 * s, va_list * args);
+extern u8 *format_mfib_entry_deletegate(u8 * s, va_list * args) __clib_va_args ("mfib_entry_delegate_t *");
 
 #endif

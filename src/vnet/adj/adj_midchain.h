@@ -128,7 +128,7 @@ extern void adj_midchain_module_init(void);
  * @brief
  * Format a midchain adjacency
  */
-extern u8* format_adj_midchain(u8* s, va_list *ap);
+extern u8* format_adj_midchain(u8* s, va_list *ap) __clib_va_args ("index_t, u32");
 
 /**
  * @brief

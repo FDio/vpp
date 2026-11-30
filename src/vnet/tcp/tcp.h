@@ -393,13 +393,13 @@ int tcp_configure_v6_source_address_range (vlib_main_t * vm,
 
 clib_error_t *vnet_tcp_enable_disable (vlib_main_t * vm, u8 is_en);
 
-__clib_export format_function_t format_tcp_state;
-format_function_t format_tcp_flags;
-__clib_export format_function_t format_tcp_sacks;
-format_function_t format_tcp_rcv_sacks;
-format_function_t format_tcp_connection;
-format_function_t format_tcp_listener_connection;
-format_function_t format_tcp_connection_id;
+__clib_export format_function_t format_tcp_state __clib_va_args ("u32");
+format_function_t format_tcp_flags __clib_va_args ("int");
+__clib_export format_function_t format_tcp_sacks __clib_va_args ("tcp_connection_t *");
+format_function_t format_tcp_rcv_sacks __clib_va_args ("tcp_connection_t *");
+format_function_t format_tcp_connection __clib_va_args ("tcp_connection_t *, u32");
+format_function_t format_tcp_listener_connection __clib_va_args ("tcp_connection_t *");
+format_function_t format_tcp_connection_id __clib_va_args ("tcp_connection_t *");
 
 #define tcp_validate_txf_size(_tc, _a) 					\
   ASSERT(_tc->state != TCP_STATE_ESTABLISHED 				\
