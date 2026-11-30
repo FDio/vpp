@@ -181,11 +181,82 @@ vl_api_get_api_json_t_handler (vl_api_get_api_json_t *mp)
   vec_free (s);
 }
 
-#define foreach_vlib_api_msg                                                  \
-  _ (GET_FIRST_MSG_ID, get_first_msg_id)                                      \
-  _ (API_VERSIONS, api_versions)                                              \
-  _ (CONTROL_PING, control_ping)                                              \
-  _ (GET_API_JSON, get_api_json)
+static void
+vl_api_get_api_msg_list_t_handler (vl_api_get_api_msg_list_t *mp)
+{
+  vl_api_get_api_msg_list_reply_t *rmp;
+  api_main_t *am = vlibapi_get_main ();
+  const vl_api_desc_file_t **f;
+  int rv = 0;
+  char *sep = "";
+  u8 *s = 0;
+
+  vl_api_registration_t *rp = vl_api_client_index_to_registration (mp->client_index);
+  if (rp == 0)
+    return;
+
+  s = format (s, "[");
+  vec_foreach (f, am->desc_files)
+    for (u32 i = 0; i < f[0]->n_msgs; i++)
+      if (f[0]->msgs[i].flags & VL_API_DTF_SERVICE)
+	{
+	  s = format (s, "%s\"%s\"", sep, f[0]->msgs[i].name);
+	  sep = ",";
+	}
+  s = format (s, "]%c", 0);
+
+  REPLY_MACRO3_END (VL_API_GET_API_MSG_LIST_REPLY, vec_len (s),
+		    ({ vl_api_c_string_to_api_string ((char *) s, &rmp->json); }));
+  vec_free (s);
+}
+
+static void
+vl_api_get_api_msg_json_t_handler (vl_api_get_api_msg_json_t *mp)
+{
+  vl_api_get_api_msg_json_reply_t *rmp;
+  api_main_t *am = vlibapi_get_main ();
+  char *name = vl_api_from_api_to_new_c_string (&mp->msg_name);
+  const vl_api_desc_file_t **f;
+  int rv = -6; /* VNET_API_ERROR_NO_SUCH_ENTRY */
+  u8 *s = 0;
+
+  vl_api_registration_t *rp = vl_api_client_index_to_registration (mp->client_index);
+  if (rp == 0)
+    goto done;
+
+  vec_foreach (f, am->desc_files)
+    for (u32 i = 0; rv && i < f[0]->n_msgs; i++)
+      {
+	const vl_api_desc_type_t *m = &f[0]->msgs[i];
+	clib_json_text_t j;
+
+	if (!(m->flags & VL_API_DTF_SERVICE) || strcmp (m->name, name))
+	  continue;
+
+	rv = -1; /* VNET_API_ERROR_UNSPECIFIED */
+	if (vl_api_desc_msg_schema_to_json (f[0], m, mp->with_help, &j) < 0)
+	  continue;
+	clib_json_set_indent (&j, 0);
+	s = format (s, "%U", format_clib_json_text, &j);
+	clib_json_free (&j);
+	rv = 0;
+      }
+  vec_add1 (s, 0);
+
+  REPLY_MACRO3_END (VL_API_GET_API_MSG_JSON_REPLY, vec_len (s),
+		    ({ vl_api_c_string_to_api_string ((char *) s, &rmp->json); }));
+done:
+  vec_free (s);
+  vec_free (name);
+}
+
+#define foreach_vlib_api_msg                                                                       \
+  _ (GET_FIRST_MSG_ID, get_first_msg_id)                                                           \
+  _ (API_VERSIONS, api_versions)                                                                   \
+  _ (CONTROL_PING, control_ping)                                                                   \
+  _ (GET_API_JSON, get_api_json)                                                                   \
+  _ (GET_API_MSG_LIST, get_api_msg_list)                                                           \
+  _ (GET_API_MSG_JSON, get_api_msg_json)
 
 /*
  * vl_api_init

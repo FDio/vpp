@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-option version = "2.1.0";
+option version = "2.2.0";
 
 /*
  * Define services not following the normal conventions here
@@ -259,6 +259,51 @@ define get_api_json {
 };
 
 define get_api_json_reply {
+    u32 context;
+    i32 retval;
+    string json[];
+};
+
+/** \brief Get the names of the request messages
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+*/
+define get_api_msg_list {
+    u32 client_index;
+    u32 context;
+};
+
+/** \brief The names of the request messages
+    @param context - sender context, to match reply w/ request
+    @param retval - return code for the request
+    @param json - JSON array of the names
+*/
+define get_api_msg_list_reply {
+    u32 context;
+    i32 retval;
+    string json[];
+};
+
+/** \brief Get the API of a request message
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param with_help - include the summaries and descriptions of the comments
+    @param msg_name - name of the request message
+*/
+define get_api_msg_json {
+    u32 client_index;
+    u32 context;
+    bool with_help;
+    string msg_name[];
+};
+
+/** \brief The API of a request message
+    @param context - sender context, to match reply w/ request
+    @param retval - return code for the request
+    @param json - as of a file in get_api_json, with the message, the ones
+		  which answer it and the types which they use
+*/
+define get_api_msg_json_reply {
     u32 context;
     i32 retval;
     string json[];

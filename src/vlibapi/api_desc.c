@@ -151,8 +151,10 @@ desc_add_options (clib_json_text_t *j, char *name, const vl_api_desc_option_t *o
 
 static int
 desc_add_field (clib_json_text_t *j, const vl_api_desc_file_t *df, const vl_api_desc_type_t *t,
-		const vl_api_desc_field_t *f)
+		const vl_api_desc_field_t *f, int help)
 {
+  const char *description = help ? f->description : 0;
+
   if (clib_json_add_array (j, 0) < 0)
     return -1;
 
@@ -165,9 +167,16 @@ desc_add_field (clib_json_text_t *j, const vl_api_desc_file_t *df, const vl_api_
 
       if (f->flags & VL_API_DF_VLA)
 	clib_json_add_string (j, 0, "%s", vl_api_desc_len_field_name (df, t, f));
+
+      if (description)
+	{
+	  clib_json_add_object (j, 0);
+	  clib_json_add_string (j, "description", "%s", description);
+	  clib_json_parent (j);
+	}
     }
   else if (f->default_kind != VL_API_DD_NONE || f->range ||
-	   (f->flags & (VL_API_DF_TAGGED | VL_API_DF_CASE)))
+	   (f->flags & (VL_API_DF_TAGGED | VL_API_DF_CASE)) || description)
     {
       clib_json_add_object (j, 0);
 
@@ -203,6 +212,9 @@ desc_add_field (clib_json_text_t *j, const vl_api_desc_file_t *df, const vl_api_
       if (f->flags & VL_API_DF_CASE)
 	clib_json_add_string (j, "case", "%s", f->case_name);
 
+      if (description)
+	clib_json_add_string (j, "description", "%s", description);
+
       clib_json_parent (j);
     }
 
@@ -212,22 +224,27 @@ desc_add_field (clib_json_text_t *j, const vl_api_desc_file_t *df, const vl_api_
 
 /* [name, fields..., {meta}] */
 static int
-desc_add_def (clib_json_text_t *j, const vl_api_desc_file_t *df, const vl_api_desc_type_t *t)
+desc_add_def (clib_json_text_t *j, const vl_api_desc_file_t *df, const vl_api_desc_type_t *t,
+	      int help)
 {
+  const char *brief = help ? t->brief : 0;
+
   if (clib_json_add_array (j, 0) < 0)
     return -1;
 
   clib_json_add_string (j, 0, "%s", t->name);
 
   for (u32 i = 0; i < t->n_fields; i++)
-    desc_add_field (j, df, t, &vl_api_desc_fields (df, t)[i]);
+    desc_add_field (j, df, t, &vl_api_desc_fields (df, t)[i], help);
 
-  if (t->kind == VL_API_DT_MESSAGE || t->n_options)
+  if (t->kind == VL_API_DT_MESSAGE || t->n_options || brief)
     {
       clib_json_add_object (j, 0);
       if (t->kind == VL_API_DT_MESSAGE)
 	clib_json_add_string (j, "crc", "0x%08x", t->crc);
       desc_add_options (j, "options", vl_api_desc_options (df, t), t->n_options);
+      if (brief)
+	clib_json_add_string (j, "brief", "%s", brief);
       clib_json_parent (j);
     }
 
@@ -267,8 +284,90 @@ desc_add_enum (clib_json_text_t *j, const vl_api_desc_file_t *df, const vl_api_d
   return 0;
 }
 
-int
-vl_api_desc_schema_to_json (const vl_api_desc_file_t *f, clib_json_text_t *j)
+/* The part of a file which is rendered */
+typedef struct
+{
+  /* the types and the messages which are in it, by their index, 0 for all */
+  u8 *types;
+  u8 *msgs;
+  /* the only service, 0 for all */
+  const vl_api_desc_type_t *request;
+  int help; /* with the summaries and the descriptions of the comments */
+} desc_select_t;
+
+static int
+desc_selected (const u8 *selected, u32 i)
+{
+  return !selected || selected[i];
+}
+
+/* selects the enum which has the value of the name, the arm of a tagged union
+ * names it, the tag may be outside of the selected types */
+static void
+desc_select_enum_of (const vl_api_desc_file_t *f, desc_select_t *sel, const char *name)
+{
+  for (u32 i = 0; i < f->n_types; i++)
+    {
+      const vl_api_desc_type_t *t = &f->types[i];
+
+      if (t->kind != VL_API_DT_ENUM)
+	continue;
+
+      for (u32 k = 0; k < t->n_fields; k++)
+	if (!strcmp (vl_api_desc_values (f, t)[k].name, name))
+	  {
+	    sel->types[i] = 1;
+	    return;
+	  }
+    }
+}
+
+/* selects the types which the fields of a message, a typedef or a union use, and
+ * the type which an alias stands for */
+static void
+desc_select_refs (const vl_api_desc_file_t *f, desc_select_t *sel, const vl_api_desc_type_t *t)
+{
+  u32 n = 0;
+
+  if (t->kind == VL_API_DT_MESSAGE || t->kind == VL_API_DT_TYPEDEF || t->kind == VL_API_DT_UNION)
+    n = t->n_fields;
+
+  for (u32 i = 0; i <= n; i++)
+    {
+      const vl_api_desc_type_t *r = 0;
+
+      if (i < n)
+	{
+	  const vl_api_desc_field_t *field = &vl_api_desc_fields (f, t)[i];
+
+	  if (field->flags & VL_API_DF_CASE)
+	    desc_select_enum_of (f, sel, field->case_name);
+
+	  r = vl_api_desc_ref (f, field);
+	}
+      else if (t->kind == VL_API_DT_ALIAS && t->alias_ref)
+	r = &f->types[t->alias_ref - 1];
+
+      if (r && !sel->types[r - f->types])
+	{
+	  sel->types[r - f->types] = 1;
+	  desc_select_refs (f, sel, r);
+	}
+    }
+}
+
+static void
+desc_select_msg (const vl_api_desc_file_t *f, desc_select_t *sel, const vl_api_desc_type_t *m)
+{
+  if (!m)
+    return;
+
+  sel->msgs[m - f->msgs] = 1;
+  desc_select_refs (f, sel, m);
+}
+
+static int
+desc_schema_to_json (const vl_api_desc_file_t *f, const desc_select_t *sel, clib_json_text_t *j)
 {
   u32 i;
 
@@ -284,30 +383,31 @@ vl_api_desc_schema_to_json (const vl_api_desc_file_t *f, clib_json_text_t *j)
   clib_json_add_array (j, "types");
 
   for (i = 0; i < f->n_types; i++)
-    if (f->types[i].kind == VL_API_DT_TYPEDEF)
-      desc_add_def (j, f, &f->types[i]);
+    if (f->types[i].kind == VL_API_DT_TYPEDEF && desc_selected (sel->types, i))
+      desc_add_def (j, f, &f->types[i], sel->help);
 
   clib_json_parent (j);
 
   clib_json_add_array (j, "messages");
 
   for (i = 0; i < f->n_msgs; i++)
-    desc_add_def (j, f, &f->msgs[i]);
+    if (desc_selected (sel->msgs, i))
+      desc_add_def (j, f, &f->msgs[i], sel->help);
 
   clib_json_parent (j);
 
   clib_json_add_array (j, "unions");
 
   for (i = 0; i < f->n_types; i++)
-    if (f->types[i].kind == VL_API_DT_UNION)
-      desc_add_def (j, f, &f->types[i]);
+    if (f->types[i].kind == VL_API_DT_UNION && desc_selected (sel->types, i))
+      desc_add_def (j, f, &f->types[i], sel->help);
 
   clib_json_parent (j);
 
   clib_json_add_array (j, "enums");
 
   for (i = 0; i < f->n_types; i++)
-    if (f->types[i].kind == VL_API_DT_ENUM)
+    if (f->types[i].kind == VL_API_DT_ENUM && desc_selected (sel->types, i))
       desc_add_enum (j, f, &f->types[i]);
 
   clib_json_parent (j);
@@ -315,7 +415,7 @@ vl_api_desc_schema_to_json (const vl_api_desc_file_t *f, clib_json_text_t *j)
   clib_json_add_array (j, "enumflags");
 
   for (i = 0; i < f->n_types; i++)
-    if (f->types[i].kind == VL_API_DT_ENUMFLAG)
+    if (f->types[i].kind == VL_API_DT_ENUMFLAG && desc_selected (sel->types, i))
       desc_add_enum (j, f, &f->types[i]);
 
   clib_json_parent (j);
@@ -326,7 +426,7 @@ vl_api_desc_schema_to_json (const vl_api_desc_file_t *f, clib_json_text_t *j)
     {
       const vl_api_desc_type_t *m = &f->msgs[i];
 
-      if (!(m->flags & VL_API_DTF_SERVICE))
+      if (!(m->flags & VL_API_DTF_SERVICE) || (sel->request && m != sel->request))
 	continue;
 
       clib_json_add_object (j, "%s", m->name);
@@ -351,7 +451,7 @@ vl_api_desc_schema_to_json (const vl_api_desc_file_t *f, clib_json_text_t *j)
     {
       const vl_api_desc_type_t *t = &f->types[i];
 
-      if (t->kind != VL_API_DT_ALIAS)
+      if (t->kind != VL_API_DT_ALIAS || !desc_selected (sel->types, i))
 	continue;
 
       /* an alias which is imported by more than one file is listed
@@ -376,4 +476,34 @@ vl_api_desc_schema_to_json (const vl_api_desc_file_t *f, clib_json_text_t *j)
   clib_json_add_string (j, "vl_api_version", "0x%x", f->file_crc);
   clib_json_parent (j);
   return 0;
+}
+
+int
+vl_api_desc_schema_to_json (const vl_api_desc_file_t *f, clib_json_text_t *j)
+{
+  desc_select_t sel = {};
+
+  return desc_schema_to_json (f, &sel, j);
+}
+
+int
+vl_api_desc_msg_schema_to_json (const vl_api_desc_file_t *f, const vl_api_desc_type_t *msg,
+				int help, clib_json_text_t *j)
+{
+  desc_select_t sel = {
+    .request = msg,
+    .help = help,
+  };
+  int rv;
+
+  vec_validate (sel.types, f->n_types);
+  vec_validate (sel.msgs, f->n_msgs);
+  desc_select_msg (f, &sel, msg);
+  desc_select_msg (f, &sel, msg->reply ? vl_api_desc_reply (f, msg) : 0);
+  desc_select_msg (f, &sel, msg->details ? vl_api_desc_details (f, msg) : 0);
+  rv = desc_schema_to_json (f, &sel, j);
+
+  vec_free (sel.types);
+  vec_free (sel.msgs);
+  return rv;
 }
