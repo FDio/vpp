@@ -49,6 +49,7 @@ typedef struct segment_manager_main_
 {
   segment_manager_t *segment_managers;	/**< Pool of segment managers */
   u32 seg_name_counter;			/**< Counter for segment names */
+  u32 seg_generation;			/**< Generation of the last segment created */
 
   /*
    * Configuration
@@ -157,6 +158,13 @@ segment_manager_add_segment_inline (segment_manager_t *sm, uword segment_size,
 
   pool_get_zero (sm->segments, fs);
 
+  /* Segment index must fit in segment handles */
+  if (PREDICT_FALSE (fs - sm->segments > SEGMENT_HANDLE_SEG_INDEX_MASK))
+    {
+      pool_put (sm->segments, fs);
+      goto done;
+    }
+
   /*
    * Allocate ssvm segment
    */
@@ -208,8 +216,8 @@ segment_manager_add_segment_inline (segment_manager_t *sm, uword segment_size,
    * Save segment index before dropping lock, if any held
    */
   fs_index = fs - sm->segments;
-  fs->fs_index = fs_index;
-  fs->sm_index = segment_manager_index (sm);
+  fs->handle = segment_manager_make_segment_handle (
+    segment_manager_index (sm), clib_atomic_add_fetch (&smm->seg_generation, 1), fs_index);
 
   /*
    * Set watermarks in segment
@@ -341,29 +349,33 @@ u64
 segment_manager_segment_handle (segment_manager_t * sm,
 				fifo_segment_t * segment)
 {
-  u32 segment_index = segment_manager_segment_index (sm, segment);
-  return (((u64) segment_manager_index (sm) << 32) | segment_index);
+  return segment->handle;
 }
 
-u64
-segment_manager_make_segment_handle (u32 segment_manager_index,
-				     u32 segment_index)
-{
-  return (((u64) segment_manager_index << 32) | segment_index);
-}
-
+/**
+ * Looks up a segment by handle and, if found, returns it with the segment manager's reader lock
+ * held. Notifications are queued, so the segment may be gone by the time its handle is used, or
+ * its slot may hold a newer segment.
+ */
 fifo_segment_t *
-segment_manager_get_segment_w_handle (u64 segment_handle)
+segment_manager_get_segment_w_handle_and_lock (u64 segment_handle)
 {
   u32 sm_index, segment_index;
   segment_manager_t *sm;
+  fifo_segment_t *fs;
 
-  segment_manager_parse_segment_handle (segment_handle, &sm_index,
-					&segment_index);
-  sm = segment_manager_get (sm_index);
-  if (!sm || pool_is_free_index (sm->segments, segment_index))
+  segment_manager_parse_segment_handle (segment_handle, &sm_index, &segment_index);
+  if (!(sm = segment_manager_get_if_valid (sm_index)))
     return 0;
-  return pool_elt_at_index (sm->segments, segment_index);
+
+  clib_rwlock_reader_lock (&sm->segments_rwlock);
+  fs = segment_manager_get_segment_if_valid (sm, segment_index);
+  if (!fs || fs->handle != (segment_handle & ~SEGMENT_HANDLE_CT_CLIENT))
+    {
+      clib_rwlock_reader_unlock (&sm->segments_rwlock);
+      return 0;
+    }
+  return fs;
 }
 
 /**
@@ -398,6 +410,9 @@ segment_manager_alloc (void)
   segment_manager_t *sm;
 
   pool_get_zero (smm->segment_managers, sm);
+  /* Index must fit in segment handles. The largest is reserved, so ct client handles don't collide
+   * with vcl's handles for vpp worker segments (~0 - wrk - 1). Release builds don't check */
+  ASSERT (sm - smm->segment_managers < SEGMENT_HANDLE_SM_INDEX_MASK);
   clib_rwlock_init (&sm->segments_rwlock);
   return sm;
 }
@@ -923,10 +938,11 @@ segment_manager_dealloc_fifos (svm_fifo_t *rx_fifo, svm_fifo_t *tx_fifo)
 
   /* It's possible to have no segment manager if the session was removed
    * as result of a detach. */
-  if (!(sm = segment_manager_get_if_valid (rx_fifo->segment_manager)))
+  if (!(sm =
+	  segment_manager_get_if_valid (segment_manager_handle_sm_index (rx_fifo->segment_handle))))
     return;
 
-  segment_index = rx_fifo->segment_index;
+  segment_index = segment_manager_handle_segment_index (rx_fifo->segment_handle);
   fs = segment_manager_get_segment_w_lock (sm, segment_index);
 
   fifo_segment_free_fifo (fs, rx_fifo);
@@ -965,11 +981,12 @@ segment_manager_detach_fifo (svm_fifo_t **f)
   segment_manager_t *sm;
   fifo_segment_t *fs;
 
-  sm = segment_manager_get_if_valid ((*f)->segment_manager);
+  sm = segment_manager_get_if_valid (segment_manager_handle_sm_index ((*f)->segment_handle));
   if (PREDICT_FALSE (!sm))
     return;
 
-  fs = segment_manager_get_segment_w_lock (sm, (*f)->segment_index);
+  fs = segment_manager_get_segment_w_lock (
+    sm, segment_manager_handle_segment_index ((*f)->segment_handle));
   fifo_segment_detach_fifo (fs, f);
   segment_manager_segment_reader_unlock (sm);
 }
@@ -980,11 +997,12 @@ segment_manager_attach_fifo (svm_fifo_t **f, session_t *s)
   segment_manager_t *sm;
   fifo_segment_t *fs;
 
-  sm = segment_manager_get_if_valid ((*f)->segment_manager);
+  sm = segment_manager_get_if_valid (segment_manager_handle_sm_index ((*f)->segment_handle));
   if (PREDICT_FALSE (!sm))
     return;
 
-  fs = segment_manager_get_segment_w_lock (sm, (*f)->segment_index);
+  fs = segment_manager_get_segment_w_lock (
+    sm, segment_manager_handle_segment_index ((*f)->segment_handle));
   fifo_segment_attach_fifo (fs, f, s->thread_index);
   segment_manager_segment_reader_unlock (sm);
 
@@ -1305,10 +1323,12 @@ segment_manager_set_watermarks (segment_manager_t * sm,
 
 /* custom segment stuff */
 
+/* Clients map the server's segments as well. Their handles must differ from the server's when the
+ * client is the server's own app worker. */
 static inline u64
-ct_client_seg_handle (u64 server_sh, u32 client_wrk_index)
+ct_client_seg_handle (u64 server_sh)
 {
-  return (((u64) client_wrk_index << 56) | server_sh);
+  return server_sh | SEGMENT_HANDLE_CT_CLIENT;
 }
 
 /*
@@ -1377,12 +1397,15 @@ sm_custom_segment_unused (segment_manager_t *sm, u32 seg_index, u32 seg_ctx_inde
   if (app_wrk)
     {
       segment_manager_t *csm;
+      fifo_segment_t *fs;
       u64 segment_handle;
 
-      segment_handle = segment_manager_make_segment_handle (segment_manager_index (sm), seg_index);
+      fs = segment_manager_get_segment_w_lock (sm, seg_index);
+      segment_handle = segment_manager_segment_handle (sm, fs);
+      segment_manager_segment_reader_unlock (sm);
       csm = app_worker_get_connect_segment_manager (app_wrk);
       if (!segment_manager_app_detached (csm))
-	app_worker_del_segment_notify (app_wrk, ct_client_seg_handle (segment_handle, client_wrk));
+	app_worker_del_segment_notify (app_wrk, ct_client_seg_handle (segment_handle));
     }
 
   /* Notify server app and free segment */
@@ -1415,9 +1438,10 @@ segment_manager_dealloc_fifos_ct (svm_fifo_t *rx_fifo, svm_fifo_t *tx_fifo, u32 
    * Cleanup fifos
    */
 
-  if (!(sm = segment_manager_get_if_valid (rx_fifo->segment_manager)))
+  if (!(sm =
+	  segment_manager_get_if_valid (segment_manager_handle_sm_index (rx_fifo->segment_handle))))
     return;
-  seg_index = rx_fifo->segment_index;
+  seg_index = segment_manager_handle_segment_index (rx_fifo->segment_handle);
 
   fs = segment_manager_get_segment_w_lock (sm, seg_index);
   ASSERT ((fifo_segment_flags (fs) & FIFO_SEGMENT_F_CUSTOM_USE) ==
@@ -1624,15 +1648,15 @@ sm_custom_segment_notify (app_worker_t *server_wrk, segment_manager_t *sm, u32 f
 {
   u64 seg_handle, client_seg_handle;
   app_worker_t *client_wrk;
+  fifo_segment_t *fs;
 
-  seg_handle = segment_manager_make_segment_handle (segment_manager_index (sm), fs_index);
+  fs = segment_manager_get_segment_w_lock (sm, fs_index);
+  seg_handle = segment_manager_segment_handle (sm, fs);
+  segment_manager_segment_reader_unlock (sm);
   app_worker_add_segment_notify (server_wrk, seg_handle);
 
   client_wrk = app_worker_get (client_wrk_index);
-  /* Make sure client workers do not have overlapping segment handles.
-   * Ideally, we should attach fs to client worker segment manager and
-   * create a new handle but that's not currently possible. */
-  client_seg_handle = ct_client_seg_handle (seg_handle, client_wrk_index);
+  client_seg_handle = ct_client_seg_handle (seg_handle);
   app_worker_add_segment_notify (client_wrk, client_seg_handle);
 }
 
@@ -1820,7 +1844,7 @@ segment_manager_alloc_session_fifos_ct (session_t *s, segment_manager_t *sm,
 	}
     }
 
-  seg_handle = segment_manager_make_segment_handle (sm_index, fs_index);
+  seg_handle = (*rx_fifo)->segment_handle;
 
   sct->segment_handle = seg_handle;
   sct->server_wrk = s->app_wrk_index;
@@ -1836,8 +1860,7 @@ segment_manager_alloc_session_fifos_ct (session_t *s, segment_manager_t *sm,
   cct->client_tx_fifo = *rx_fifo;
   cct->client_rx_fifo->refcnt++;
   cct->client_tx_fifo->refcnt++;
-  cct->segment_handle =
-    ct_client_seg_handle (sct->segment_handle, cct->client_wrk);
+  cct->segment_handle = ct_client_seg_handle (sct->segment_handle);
 
   return 0;
 }

@@ -25,10 +25,11 @@
     }                                                           \
 }
 
-#define ST_DBG(_comment, _args...)                              \
-    fformat(stderr,  _comment "\n",  ##_args);                  \
+#define ST_DBG(_comment, _args...) fformat (stderr, _comment "\n", ##_args);
 
-#define SEGMENT_MANAGER_GET_INDEX_FROM_HANDLE(x) (x >> 32)
+#define SEGMENT_MANAGER_GET_INDEX_FROM_HANDLE(x)                                                   \
+  (((x) >> (SEGMENT_HANDLE_GEN_BITS + SEGMENT_HANDLE_SEG_INDEX_BITS)) &                            \
+   SEGMENT_HANDLE_SM_INDEX_MASK)
 
 /* placeholder callback functions */
 static void
@@ -158,7 +159,8 @@ segment_manager_test_pressure_1 (vlib_main_t * vm, unformat_input_t * input)
   svm_fifo_set_size (rx_fifo, size_1MB);
   svm_fifo_set_size (tx_fifo, size_1MB);
 
-  fs = segment_manager_get_segment (sm, rx_fifo->segment_index);
+  fs = segment_manager_get_segment (sm,
+				    segment_manager_handle_segment_index (rx_fifo->segment_handle));
   SEG_MGR_TEST ((fs == fs0), "fs %p", fs);
 
   /* fill fifos (but not add chunks) */
@@ -317,7 +319,8 @@ segment_manager_test_pressure_2 (vlib_main_t * vm, unformat_input_t * input)
   svm_fifo_enqueue (rx_fifo, fifo_size - 1, data);
   svm_fifo_enqueue (tx_fifo, fifo_size - 1, data);
 
-  fs = segment_manager_get_segment (sm, rx_fifo->segment_index);
+  fs = segment_manager_get_segment (sm,
+				    segment_manager_handle_segment_index (rx_fifo->segment_handle));
 
   /* grow fifos */
   for (i = 0; i < 509; ++i)
@@ -432,10 +435,12 @@ segment_manager_test_fifo_balanced_alloc (vlib_main_t * vm,
 					    vlib_get_thread_index (),
 					    &rx_fifo[0], &tx_fifo[0]);
   SEG_MGR_TEST ((rv == 0), "segment_manager_alloc_session_fifos %d", rv);
-  SEG_MGR_TEST ((rx_fifo[0]->segment_index == 0),
-		"segment_index %d", rx_fifo[0]->segment_index);
-  SEG_MGR_TEST ((tx_fifo[0]->segment_index == 0),
-		"segment_index %d", tx_fifo[0]->segment_index);
+  SEG_MGR_TEST ((segment_manager_handle_segment_index (rx_fifo[0]->segment_handle) == 0),
+		"segment_index %d",
+		segment_manager_handle_segment_index (rx_fifo[0]->segment_handle));
+  SEG_MGR_TEST ((segment_manager_handle_segment_index (tx_fifo[0]->segment_handle) == 0),
+		"segment_index %d",
+		segment_manager_handle_segment_index (tx_fifo[0]->segment_handle));
 
   /* grow fifos */
   svm_fifo_set_size (rx_fifo[0], size_1MB);
@@ -456,10 +461,12 @@ segment_manager_test_fifo_balanced_alloc (vlib_main_t * vm,
 					    vlib_get_thread_index (),
 					    &rx_fifo[1], &tx_fifo[1]);
   SEG_MGR_TEST ((rv == 0), "segment_manager_alloc_session_fifos %d", rv);
-  SEG_MGR_TEST ((rx_fifo[1]->segment_index == 1),
-		"segment_index %d", rx_fifo[1]->segment_index);
-  SEG_MGR_TEST ((tx_fifo[1]->segment_index == 1),
-		"segment_index %d", tx_fifo[1]->segment_index);
+  SEG_MGR_TEST ((segment_manager_handle_segment_index (rx_fifo[1]->segment_handle) == 1),
+		"segment_index %d",
+		segment_manager_handle_segment_index (rx_fifo[1]->segment_handle));
+  SEG_MGR_TEST ((segment_manager_handle_segment_index (tx_fifo[1]->segment_handle) == 1),
+		"segment_index %d",
+		segment_manager_handle_segment_index (tx_fifo[1]->segment_handle));
 
   /* allocate fifos : 4KB x2
    * expected to be allocated on the newer segment.
@@ -468,10 +475,12 @@ segment_manager_test_fifo_balanced_alloc (vlib_main_t * vm,
 					    vlib_get_thread_index (),
 					    &rx_fifo[2], &tx_fifo[2]);
   SEG_MGR_TEST ((rv == 0), "segment_manager_alloc_session_fifos %d", rv);
-  SEG_MGR_TEST ((rx_fifo[2]->segment_index == 1),
-		"segment_index %d", rx_fifo[2]->segment_index);
-  SEG_MGR_TEST ((tx_fifo[2]->segment_index == 1),
-		"segment_index %d", tx_fifo[2]->segment_index);
+  SEG_MGR_TEST ((segment_manager_handle_segment_index (rx_fifo[2]->segment_handle) == 1),
+		"segment_index %d",
+		segment_manager_handle_segment_index (rx_fifo[2]->segment_handle));
+  SEG_MGR_TEST ((segment_manager_handle_segment_index (tx_fifo[2]->segment_handle) == 1),
+		"segment_index %d",
+		segment_manager_handle_segment_index (tx_fifo[2]->segment_handle));
 
   /* grow fifos, so the usage of the secong segment becomes
    * higher than the first one.
@@ -489,12 +498,12 @@ segment_manager_test_fifo_balanced_alloc (vlib_main_t * vm,
 					    vlib_get_thread_index (),
 					    &rx_fifo[3], &tx_fifo[3]);
   SEG_MGR_TEST ((rv == 0), "segment_manager_alloc_session_fifos %d", rv);
-  SEG_MGR_TEST ((rx_fifo[3]->segment_index == 0),
-		"segment_index %d", rx_fifo[3]->segment_index);
-  SEG_MGR_TEST ((tx_fifo[3]->segment_index == 0),
-		"segment_index %d", tx_fifo[3]->segment_index);
-
-
+  SEG_MGR_TEST ((segment_manager_handle_segment_index (rx_fifo[3]->segment_handle) == 0),
+		"segment_index %d",
+		segment_manager_handle_segment_index (rx_fifo[3]->segment_handle));
+  SEG_MGR_TEST ((segment_manager_handle_segment_index (tx_fifo[3]->segment_handle) == 0),
+		"segment_index %d",
+		segment_manager_handle_segment_index (tx_fifo[3]->segment_handle));
 
   vnet_app_detach_args_t detach_args = {
     .app_index = attach_args.app_index,

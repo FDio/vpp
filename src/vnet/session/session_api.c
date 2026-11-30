@@ -527,9 +527,11 @@ mq_send_add_segment_cb (u32 app_wrk_index, u64 segment_handle)
   session_app_add_segment_msg_t m = { 0 };
   vl_api_registration_t *reg;
   app_worker_t *app_wrk;
+  segment_manager_t *sm;
   fifo_segment_t *fs;
   ssvm_private_t *sp;
   u8 fd_flags = 0;
+  int rv;
 
   app_wrk = app_worker_get (app_wrk_index);
 
@@ -541,14 +543,20 @@ mq_send_add_segment_cb (u32 app_wrk_index, u64 segment_handle)
       return -1;
     }
 
-  fs = segment_manager_get_segment_w_handle (segment_handle);
+  /* Segment deleted, or its slot reused, before its add went out, so the app doesn't need it. Lock
+   * keeps the segment and its fd until the add is sent */
+  if (!(fs = segment_manager_get_segment_w_handle_and_lock (segment_handle)))
+    return 0;
+  sm = segment_manager_get (segment_manager_handle_sm_index (segment_handle));
+
   sp = &fs->ssvm;
   if (ssvm_type (sp) == SSVM_SEGMENT_MEMFD)
     {
       if (vl_api_registration_file_index (reg) == VL_API_INVALID_FI)
 	{
 	  clib_warning ("can't send memfd fd");
-	  return -1;
+	  rv = -1;
+	  goto done;
 	}
 
       fd_flags |= SESSION_FD_F_MEMFD_SEGMENT;
@@ -560,8 +568,11 @@ mq_send_add_segment_cb (u32 app_wrk_index, u64 segment_handle)
   strncpy ((char *) m.segment_name, (char *) sp->name,
 	   sizeof (m.segment_name) - 1);
 
-  return app_wrk_send_ctrl_evt_fd (app_wrk, SESSION_CTRL_EVT_APP_ADD_SEGMENT, &m, sizeof (m),
-				   sp->fd);
+  rv = app_wrk_send_ctrl_evt_fd (app_wrk, SESSION_CTRL_EVT_APP_ADD_SEGMENT, &m, sizeof (m), sp->fd);
+
+done:
+  segment_manager_segment_reader_unlock (sm);
+  return rv;
 }
 
 static int
@@ -1827,13 +1838,20 @@ mq_send_add_segment_sapi_cb (u32 app_wrk_index, u64 segment_handle)
 {
   session_app_add_segment_msg_t m = { 0 };
   app_worker_t *app_wrk;
+  segment_manager_t *sm;
   fifo_segment_t *fs;
   ssvm_private_t *sp;
   u8 fd_flags = 0;
+  int rv;
 
   app_wrk = app_worker_get (app_wrk_index);
 
-  fs = segment_manager_get_segment_w_handle (segment_handle);
+  /* Segment deleted, or its slot reused, before its add went out, so the app doesn't need it. Lock
+   * keeps the segment and its fd until the add is sent */
+  if (!(fs = segment_manager_get_segment_w_handle_and_lock (segment_handle)))
+    return 0;
+  sm = segment_manager_get (segment_manager_handle_sm_index (segment_handle));
+
   sp = &fs->ssvm;
   ASSERT (ssvm_type (sp) == SSVM_SEGMENT_MEMFD);
 
@@ -1845,8 +1863,10 @@ mq_send_add_segment_sapi_cb (u32 app_wrk_index, u64 segment_handle)
   strncpy ((char *) m.segment_name, (char *) sp->name,
 	   sizeof (m.segment_name) - 1);
 
-  return app_wrk_send_ctrl_evt_fd (app_wrk, SESSION_CTRL_EVT_APP_ADD_SEGMENT, &m, sizeof (m),
-				   sp->fd);
+  rv = app_wrk_send_ctrl_evt_fd (app_wrk, SESSION_CTRL_EVT_APP_ADD_SEGMENT, &m, sizeof (m), sp->fd);
+
+  segment_manager_segment_reader_unlock (sm);
+  return rv;
 }
 
 static int

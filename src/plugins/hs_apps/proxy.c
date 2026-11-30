@@ -470,10 +470,11 @@ common_fifo_tuning_callback (session_t * s, svm_fifo_t * f,
 {
   proxy_main_t *pm = &proxy_main;
 
-  segment_manager_t *sm = segment_manager_get (f->segment_manager);
+  segment_manager_t *sm = segment_manager_get (segment_manager_handle_sm_index (f->segment_handle));
   /* New segments may be created in other threads during this callback, have to
    * get read lock on segment manager. */
-  fifo_segment_t *fs = segment_manager_get_segment_w_lock (sm, f->segment_index);
+  fifo_segment_t *fs = segment_manager_get_segment_w_lock (
+    sm, segment_manager_handle_segment_index (f->segment_handle));
 
   u8 seg_usage = fifo_segment_get_mem_usage (fs);
   u32 fifo_in_use = svm_fifo_max_dequeue_prod (f);

@@ -3771,6 +3771,229 @@ session_test_ct_accept_error (vlib_main_t *vm, unformat_input_t *input)
   return 0;
 }
 
+static u64 *session_test_ct_seg_handles;
+
+static int
+session_test_ct_add_segment_cb (u32 app_wrk_index, u64 segment_handle)
+{
+  vec_add1 (session_test_ct_seg_handles, segment_handle);
+  return 0;
+}
+
+/*
+ * Cut-through clients map the server's segments too, so when an app worker connects to its own
+ * listener it learns about each segment twice. The two handles must differ
+ */
+static int
+session_test_ct_self_connect (vlib_main_t *vm, unformat_input_t *input)
+{
+  session_endpoint_cfg_t sep = SESSION_ENDPOINT_CFG_NULL;
+  session_cb_vft_t cbs = placeholder_session_cbs;
+  u64 options[APP_OPTIONS_N_OPTIONS], *handles;
+  u32 app_index, tries = 0;
+  int error;
+
+  session_test_reset_placeholder_state ();
+  ct_accept_error_connected = 0;
+  ct_accept_error_err = SESSION_E_NONE;
+  vec_reset_length (session_test_ct_seg_handles);
+  cbs.session_connected_callback = ct_accept_error_connected_cb;
+  cbs.add_segment_callback = session_test_ct_add_segment_cb;
+
+  clib_memset (options, 0, sizeof (options));
+  options[APP_OPTIONS_FLAGS] = APP_OPTIONS_FLAGS_IS_BUILTIN | APP_OPTIONS_FLAGS_USE_LOCAL_SCOPE;
+  vnet_app_attach_args_t attach_args = {
+    .api_client_index = ~0,
+    .options = options,
+    .session_cb_vft = &cbs,
+    .name = format (0, "session_test_ct_self"),
+  };
+  error = vnet_application_attach (&attach_args);
+  vec_free (attach_args.name);
+  SESSION_TEST ((error == 0), "app attached: %U", format_session_error, error);
+  app_index = attach_args.app_index;
+
+  sep.is_ip4 = 1;
+  sep.ip.ip4.as_u32 = clib_host_to_net_u32 (0x7f000001);
+  sep.port = clib_host_to_net_u16 (1236);
+  sep.transport_proto = TRANSPORT_PROTO_TCP;
+  vnet_listen_args_t bind_args = {
+    .sep_ext = sep,
+    .app_index = app_index,
+  };
+  error = vnet_listen (&bind_args);
+  SESSION_TEST ((error == 0), "app listening: %U", format_session_error, error);
+
+  vnet_connect_args_t connect_args = {
+    .sep_ext = sep,
+    .app_index = app_index,
+  };
+  error = vnet_connect (&connect_args);
+  SESSION_TEST ((error == 0), "connect to own listener started: %U", format_session_error, error);
+
+  while (!ct_accept_error_connected && ++tries < 100)
+    {
+      vlib_worker_thread_barrier_release (vm);
+      vlib_process_suspend (vm, 10e-3);
+      vlib_worker_thread_barrier_sync (vm);
+    }
+  SESSION_TEST ((ct_accept_error_connected && !ct_accept_error_err), "connected: %U",
+		format_session_error, ct_accept_error_err);
+
+  /* Server is told about the segment first, then the client */
+  handles = session_test_ct_seg_handles;
+  SESSION_TEST ((vec_len (handles) == 2), "server and client told about the segment: %u",
+		vec_len (handles));
+  SESSION_TEST ((handles[1] == (handles[0] | SEGMENT_HANDLE_CT_CLIENT) && handles[0] != handles[1]),
+		"client handle differs from the server's only in the ct client bit");
+
+  vnet_app_detach_args_t detach_args = {
+    .app_index = app_index,
+    .api_client_index = ~0,
+  };
+  vnet_application_detach (&detach_args);
+  vec_free (session_test_ct_seg_handles);
+
+  return 0;
+}
+
+/* Next segment add or del in an app's mq, and its handle. Other events are skipped. 0 if none */
+static u8
+session_test_mq_next_segment_evt (svm_msg_q_t *mq, u64 *segment_handle)
+{
+  svm_msg_q_msg_t msg;
+  session_event_t *evt;
+  u8 evt_type = 0;
+
+  while (!evt_type && !svm_msg_q_sub (mq, &msg, SVM_Q_NOWAIT, 0))
+    {
+      evt = svm_msg_q_msg_data (mq, &msg);
+      if (evt->event_type == SESSION_CTRL_EVT_APP_ADD_SEGMENT)
+	{
+	  *segment_handle = ((session_app_add_segment_msg_t *) evt->data)->segment_handle;
+	  evt_type = evt->event_type;
+	}
+      else if (evt->event_type == SESSION_CTRL_EVT_APP_DEL_SEGMENT)
+	{
+	  *segment_handle = ((session_app_del_segment_msg_t *) evt->data)->segment_handle;
+	  evt_type = evt->event_type;
+	}
+      svm_msg_q_free_msg (mq, &msg);
+    }
+  return evt_type;
+}
+
+/* Grows the segment manager on this thread, with its segments hidden. The add stays queued */
+static int
+session_test_add_segment_w_fifos (segment_manager_t *sm, svm_fifo_t **rx, svm_fifo_t **tx)
+{
+  u32 *hidden = 0, *index;
+  fifo_segment_t *fs;
+  int rv;
+
+  pool_foreach (fs, sm->segments)
+    {
+      if (!(fs->flags & FIFO_SEGMENT_F_CUSTOM_USE))
+	{
+	  fs->flags |= FIFO_SEGMENT_F_CUSTOM_USE;
+	  vec_add1 (hidden, fs - sm->segments);
+	}
+    }
+  rv = segment_manager_alloc_session_fifos (sm, vlib_get_thread_index (), rx, tx);
+  vec_foreach (index, hidden)
+    segment_manager_get_segment (sm, *index)->flags &= ~FIFO_SEGMENT_F_CUSTOM_USE;
+  vec_free (hidden);
+  return rv;
+}
+
+/*
+ * Segment notifications are queued, so a segment can be deleted, and its slot reused, before its
+ * add reaches the app. The stale add must neither crash nor advertise the slot's new segment, and
+ * the new segment's handle must differ from the old one's, so the old del can't remove it
+ */
+static int
+session_test_segment_handles (vlib_main_t *vm, unformat_input_t *input)
+{
+  clib_socket_t _app_cs, *app_cs = &_app_cs;
+  u8 *name = format (0, "session_test_seg_handles");
+  u64 del_handle = 0, add_handle = 0, handle = 0;
+  svm_fifo_t *rx = 0, *tx = 0, *rx2 = 0, *tx2 = 0;
+  u32 app_index, seg_index, seg_index2, thread_index, i;
+  app_sapi_msg_t msg = {};
+  app_worker_t *app_wrk;
+  segment_manager_t *sm;
+  svm_msg_q_t *mq;
+  int rv;
+
+  if (!app_namespace_get (0)->sock_name)
+    {
+      vlib_cli_output (vm, "segment handles test needs the app socket api, skipping");
+      vec_free (name);
+      return 0;
+    }
+
+  SESSION_TEST (!session_test_sapi_connect (app_cs), "app socket connected");
+  msg.type = APP_SAPI_MSG_TYPE_ATTACH;
+  clib_memcpy (msg.attach.name, name, vec_len (name));
+  msg.attach.options[APP_OPTIONS_EVT_QUEUE_SIZE] = 128;
+  msg.attach.options[APP_OPTIONS_SEGMENT_SIZE] = 2 << 20;
+  msg.attach.options[APP_OPTIONS_ADD_SEGMENT_SIZE] = 2 << 20;
+  msg.attach.options[APP_OPTIONS_RX_FIFO_SIZE] = 4 << 10;
+  msg.attach.options[APP_OPTIONS_TX_FIFO_SIZE] = 4 << 10;
+  rv = session_test_sapi_request (vm, app_cs, &msg, APP_SAPI_MSG_TYPE_ATTACH_REPLY);
+  SESSION_TEST (!rv && !msg.attach_reply.retval, "app attached: %d", msg.attach_reply.retval);
+  app_index = msg.attach_reply.app_index;
+  app_wrk = application_get_default_worker (application_get (app_index));
+  sm = app_worker_get_connect_segment_manager (app_wrk);
+  mq = app_wrk->event_queue;
+  thread_index = vlib_get_thread_index ();
+
+  /* Segment deleted, and its slot reused, before its add is flushed */
+  rv = session_test_add_segment_w_fifos (sm, &rx, &tx);
+  SESSION_TEST (!rv, "segment added: %d", rv);
+  seg_index = segment_manager_handle_segment_index (rx->segment_handle);
+  segment_manager_dealloc_fifos (rx, tx);
+  SESSION_TEST (pool_is_free_index (sm->segments, seg_index), "empty segment deleted");
+  rv = session_test_add_segment_w_fifos (sm, &rx, &tx);
+  SESSION_TEST (!rv && segment_manager_handle_segment_index (rx->segment_handle) == seg_index,
+		"new segment reuses the slot: %d", rv);
+
+  app_wrk_flush_wrk_events (app_wrk, thread_index);
+  rv = session_test_mq_next_segment_evt (mq, &del_handle);
+  SESSION_TEST (rv == SESSION_CTRL_EVT_APP_DEL_SEGMENT, "stale add dropped, del delivered");
+  rv = session_test_mq_next_segment_evt (mq, &add_handle);
+  SESSION_TEST (rv == SESSION_CTRL_EVT_APP_ADD_SEGMENT, "new segment's add delivered");
+  SESSION_TEST (add_handle != del_handle, "new segment's handle differs from the deleted one's");
+  SESSION_TEST (!session_test_mq_next_segment_evt (mq, &handle), "no other segment notification");
+
+  /* Segment deleted before its add is flushed, with its slot still free */
+  rv = session_test_add_segment_w_fifos (sm, &rx2, &tx2);
+  SESSION_TEST (!rv, "another segment added: %d", rv);
+  seg_index2 = segment_manager_handle_segment_index (rx2->segment_handle);
+  segment_manager_dealloc_fifos (rx2, tx2);
+  SESSION_TEST (pool_is_free_index (sm->segments, seg_index2), "empty segment deleted");
+
+  app_wrk_flush_wrk_events (app_wrk, thread_index);
+  rv = session_test_mq_next_segment_evt (mq, &handle);
+  SESSION_TEST (rv == SESSION_CTRL_EVT_APP_DEL_SEGMENT, "add of the deleted segment dropped");
+  SESSION_TEST (!session_test_mq_next_segment_evt (mq, &handle), "no other segment notification");
+  SESSION_TEST (application_lookup_name (name) != 0, "stale adds don't detach the app");
+
+  /* Closing the socket detaches the app */
+  segment_manager_dealloc_fifos (rx, tx);
+  app_wrk_flush_wrk_events (app_wrk, thread_index);
+  clib_socket_close (app_cs);
+  for (i = 0; i < 100 && application_lookup_name (name); i++)
+    {
+      vlib_worker_thread_barrier_release (vm);
+      vlib_process_suspend (vm, 10e-3);
+      vlib_worker_thread_barrier_sync (vm);
+    }
+  SESSION_TEST (!application_lookup_name (name), "app detached");
+  vec_free (name);
+  return 0;
+}
+
 static int
 session_test_wrk_update_add_segment_cb (u32 app_wrk_index, u64 segment_handle)
 {
@@ -3858,7 +4081,8 @@ session_test_worker_update (vlib_main_t *vm, unformat_input_t *input)
   rv = app_worker_own_session (app_wrk, s);
   fifo_segment_flags (segment_manager_get_segment (sm, 0)) &= ~FIFO_SEGMENT_F_CUSTOM_USE;
   s = session_get_from_handle (sh);
-  SESSION_TEST ((rv == 0 && s->rx_fifo->segment_index != 0), "fifos moved to a new segment");
+  SESSION_TEST ((rv == 0 && segment_manager_handle_segment_index (s->rx_fifo->segment_handle) != 0),
+		"fifos moved to a new segment");
 
   app_worker_worker_update_notify (app_wrk, sh);
   app_wrk_flush_wrk_events (app_wrk, 0);
@@ -3866,8 +4090,7 @@ session_test_worker_update (vlib_main_t *vm, unformat_input_t *input)
   SESSION_TEST (
     (session_test_mq_next_evt (mq, (u8 *) &add, sizeof (add)) == SESSION_CTRL_EVT_APP_ADD_SEGMENT),
     "app gets the segment add first");
-  SESSION_TEST (((u32) add.segment_handle == s->rx_fifo->segment_index),
-		"add is for the new segment");
+  SESSION_TEST ((add.segment_handle == s->rx_fifo->segment_handle), "add is for the new segment");
   SESSION_TEST ((session_test_mq_next_evt (mq, (u8 *) &reply, sizeof (reply)) ==
 		 SESSION_CTRL_EVT_WORKER_UPDATE_REPLY),
 		"app gets the worker update reply after the add");
@@ -3940,6 +4163,10 @@ session_test (vlib_main_t * vm,
 	res = session_test_port_exhaust (vm, input);
       else if (unformat (input, "ct-accept-error"))
 	res = session_test_ct_accept_error (vm, input);
+      else if (unformat (input, "ct-self-connect"))
+	res = session_test_ct_self_connect (vm, input);
+      else if (unformat (input, "segment-handles"))
+	res = session_test_segment_handles (vm, input);
       else if (unformat (input, "listener-worker-update"))
 	res = session_test_listener_worker_update (vm, input);
       else if (unformat (input, "worker-update"))
@@ -3975,6 +4202,10 @@ session_test (vlib_main_t * vm,
 	  if ((res = session_test_pacer (vm, input)))
 	    goto done;
 	  if ((res = session_test_ct_accept_error (vm, input)))
+	    goto done;
+	  if ((res = session_test_ct_self_connect (vm, input)))
+	    goto done;
+	  if ((res = session_test_segment_handles (vm, input)))
 	    goto done;
 	  if ((res = session_test_worker_update (vm, input)))
 	    goto done;

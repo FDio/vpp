@@ -560,7 +560,7 @@ session_fifo_tuning_custom (session_t *s, svm_fifo_t *f, session_ft_action_t act
   if (CLIB_ASSERT_ENABLE)
     {
       segment_manager_t *sm;
-      sm = segment_manager_get (f->segment_manager);
+      sm = segment_manager_get (segment_manager_handle_sm_index (f->segment_handle));
       ASSERT (f->shr->size >= 4096);
       ASSERT (f->shr->size <= sm->max_fifo_size);
     }
@@ -1815,8 +1815,7 @@ session_segment_handle (session_t * s)
     return SESSION_INVALID_HANDLE;
 
   f = s->rx_fifo;
-  return segment_manager_make_segment_handle (f->segment_manager,
-					      f->segment_index);
+  return f->segment_handle;
 }
 
 void

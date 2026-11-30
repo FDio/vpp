@@ -216,7 +216,7 @@ vcl_worker_detach_sessions (vcl_worker_t *wrk)
       /* In other states expect close from app */
       if (s->session_state == VCL_STATE_READY)
 	{
-	  hash_set (seg_indices_map, s->tx_fifo->segment_index, 1);
+	  hash_set (seg_indices_map, s->tx_fifo->app_segment_index, 1);
 	  vec_add2 (wrk->unhandled_evts_vector, e, 1);
 	  e->event_type = SESSION_CTRL_EVT_DISCONNECTED;
 	  e->session_index = s->session_index;
@@ -610,8 +610,8 @@ vcl_segment_attach_session (uword segment_handle, uword rxf_offset,
   fs = fifo_segment_get_segment (&vcm->segment_main, fs_index);
   rxf = fifo_segment_alloc_fifo_w_offset (fs, rxf_offset);
   txf = fifo_segment_alloc_fifo_w_offset (fs, txf_offset);
-  rxf->segment_index = fs_index;
-  txf->segment_index = fs_index;
+  rxf->app_segment_index = fs_index;
+  txf->app_segment_index = fs_index;
 
   if (!is_ct && mq_offset != (uword) ~0)
     {
@@ -664,8 +664,7 @@ vcl_session_detach_fifos (vcl_session_t *s)
 
   clib_rwlock_reader_lock (&vcm->segment_table_lock);
 
-  fs = fifo_segment_get_segment_if_valid (&vcm->segment_main,
-					  s->rx_fifo->segment_index);
+  fs = fifo_segment_get_segment_if_valid (&vcm->segment_main, s->rx_fifo->app_segment_index);
   if (!fs)
     goto done;
 
@@ -673,8 +672,7 @@ vcl_session_detach_fifos (vcl_session_t *s)
   fifo_segment_free_client_fifo (fs, s->tx_fifo);
   if (s->ct_rx_fifo)
     {
-      fs = fifo_segment_get_segment_if_valid (&vcm->segment_main,
-					      s->ct_rx_fifo->segment_index);
+      fs = fifo_segment_get_segment_if_valid (&vcm->segment_main, s->ct_rx_fifo->app_segment_index);
       if (!fs)
 	goto done;
 
@@ -767,7 +765,7 @@ vcl_session_share_fifos (vcl_session_t *s, svm_fifo_t *rxf, svm_fifo_t *txf)
 
   clib_rwlock_reader_lock (&vcm->segment_table_lock);
 
-  fs = fifo_segment_get_segment (&vcm->segment_main, rxf->segment_index);
+  fs = fifo_segment_get_segment (&vcm->segment_main, rxf->app_segment_index);
   s->rx_fifo = fifo_segment_duplicate_fifo (fs, rxf);
   s->tx_fifo = fifo_segment_duplicate_fifo (fs, txf);
 

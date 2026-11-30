@@ -122,8 +122,11 @@ typedef struct _svm_fifo
     };
     u64 vpp_sh;
   };
-  u32 segment_manager; /**< session layer segment manager index */
-  u32 segment_index;   /**< segment index in segment manager */
+  union
+  {
+    u64 segment_handle;	   /**< vpp: handle of the fifo's segment */
+    u32 app_segment_index; /**< apps: index of the fifo's segment in the app's segment table */
+  };
   svm_fifo_signals_t *signals;
 
   struct _svm_fifo *next; /**< prev in active chain */

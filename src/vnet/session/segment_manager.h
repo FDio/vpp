@@ -125,13 +125,10 @@ __clib_export int segment_manager_add_segment (segment_manager_t *sm, uword segm
  */
 __clib_export fifo_segment_t *segment_manager_get_segment (segment_manager_t *sm,
 							   u32 segment_index);
-fifo_segment_t *segment_manager_get_segment_w_handle (u64 sh);
+fifo_segment_t *segment_manager_get_segment_w_handle_and_lock (u64 sh);
 __clib_export fifo_segment_t *segment_manager_get_segment_w_lock (segment_manager_t *sm,
 								  u32 segment_index);
-int segment_manager_add_first_segment (segment_manager_t * sm,
-				       u32 segment_size);
-u64 segment_manager_make_segment_handle (u32 segment_manager_index,
-					 u32 segment_index);
+int segment_manager_add_first_segment (segment_manager_t *sm, u32 segment_size);
 u64 segment_manager_segment_handle (segment_manager_t * sm,
 				    fifo_segment_t * segment);
 __clib_export void segment_manager_segment_reader_unlock (segment_manager_t *sm);
@@ -181,14 +178,45 @@ void segment_manager_main_init (u8 no_dump_segments);
 segment_manager_props_t *segment_manager_props_init (segment_manager_props_t *
 						     sm);
 
-static inline void
-segment_manager_parse_segment_handle (u64 segment_handle, u32 * sm_index,
-				      u32 * segment_index)
+/*
+ * Segment handles: [1b ct client][23b segment manager index][16b generation][24b segment index].
+ * Segments get a new generation when created, so a deleted segment's handle is not reused with its
+ * pool slot, or with its segment manager's index, while notifications for it may still be queued.
+ * Cut-through clients map the server's segments, so their handles also set the ct client bit.
+ */
+#define SEGMENT_HANDLE_CT_CLIENT      (1ULL << 63)
+#define SEGMENT_HANDLE_SM_INDEX_BITS  23
+#define SEGMENT_HANDLE_GEN_BITS	      16
+#define SEGMENT_HANDLE_SEG_INDEX_BITS 24
+#define SEGMENT_HANDLE_SM_INDEX_MASK  ((1 << SEGMENT_HANDLE_SM_INDEX_BITS) - 1)
+#define SEGMENT_HANDLE_SEG_INDEX_MASK ((1 << SEGMENT_HANDLE_SEG_INDEX_BITS) - 1)
+
+static inline u64
+segment_manager_make_segment_handle (u32 segment_manager_index, u16 generation, u32 segment_index)
 {
-  /* Upper 8 bits zeroed out as they may be used for cut-through segments.
-   * See @ref ct_alloc_segment */
-  *sm_index = (segment_handle >> 32) & 0xFFFFFF;
-  *segment_index = segment_handle & 0xFFFFFFFF;
+  return (
+    ((u64) segment_manager_index << (SEGMENT_HANDLE_GEN_BITS + SEGMENT_HANDLE_SEG_INDEX_BITS)) |
+    ((u64) generation << SEGMENT_HANDLE_SEG_INDEX_BITS) | segment_index);
+}
+
+static inline u32
+segment_manager_handle_sm_index (u64 segment_handle)
+{
+  return (segment_handle >> (SEGMENT_HANDLE_GEN_BITS + SEGMENT_HANDLE_SEG_INDEX_BITS)) &
+	 SEGMENT_HANDLE_SM_INDEX_MASK;
+}
+
+static inline u32
+segment_manager_handle_segment_index (u64 segment_handle)
+{
+  return segment_handle & SEGMENT_HANDLE_SEG_INDEX_MASK;
+}
+
+static inline void
+segment_manager_parse_segment_handle (u64 segment_handle, u32 *sm_index, u32 *segment_index)
+{
+  *sm_index = segment_manager_handle_sm_index (segment_handle);
+  *segment_index = segment_manager_handle_segment_index (segment_handle);
 }
 
 extern u8 *format_segment_manager (u8 *s, va_list *args);

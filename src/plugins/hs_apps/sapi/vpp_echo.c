@@ -242,8 +242,7 @@ echo_session_detach_fifos (echo_session_t *s)
 
   clib_spinlock_lock (&em->segment_handles_lock);
 
-  fs = fifo_segment_get_segment_if_valid (&em->segment_main,
-					  s->rx_fifo->segment_index);
+  fs = fifo_segment_get_segment_if_valid (&em->segment_main, s->rx_fifo->app_segment_index);
 
   if (!fs)
     goto done;
