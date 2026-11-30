@@ -1112,9 +1112,12 @@ void
 app_worker_unset_wrk_mq_congested (app_worker_t *app_wrk,
 				   clib_thread_index_t thread_index)
 {
-  clib_atomic_fetch_sub_relax (&app_wrk->mq_congested, 1);
   ASSERT (thread_index == vlib_get_thread_index ());
+  /* Only workers that set it count, others may flush while the mq is congested */
+  if (!app_wrk->wrk_mq_congested[thread_index])
+    return;
   app_wrk->wrk_mq_congested[thread_index] = 0;
+  clib_atomic_fetch_sub_relax (&app_wrk->mq_congested, 1);
 }
 
 u8 *

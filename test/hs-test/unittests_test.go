@@ -8,7 +8,7 @@ func init() {
 	RegisterNoTopoTests(HttpUnitTest, TcpUnitTest, UdpUnitTest, SvmUnitTest, SessionUnitTest, QuicUnitTest,
 		QuicQuiclyUnitTest, SessionSegmentHandlesTest, SessionSegmentAddsMqFullTest)
 	RegisterNoTopoMWTests(HttpListenerMetadataMWTest, SessionListenerWorkerUpdateMWTest,
-		SessionSegmentAddOrderMWTest)
+		SessionSegmentAddOrderMWTest, SessionMqCongestedMWTest)
 }
 
 func runUnitTest(s *NoTopoSuite, vppCmd string) {
@@ -69,6 +69,12 @@ func SessionSegmentHandlesTest(s *NoTopoSuite) {
 
 func SessionSegmentAddsMqFullTest(s *NoTopoSuite) {
 	runUnitTest(s, "test session segment-adds-mq-full")
+}
+
+func SessionMqCongestedMWTest(s *NoTopoSuite) {
+	s.CpusPerVppContainer = 3
+	s.SetupTest()
+	runUnitTest(s, "test session mq-congested")
 }
 
 func SessionUnitTest(s *NoTopoSuite) {

@@ -4368,6 +4368,103 @@ session_test_worker_update (vlib_main_t *vm, unformat_input_t *input)
   return 0;
 }
 
+static volatile int session_test_mqc_flushed;
+
+static void
+session_test_mqc_noop (void *arg)
+{
+}
+
+/* Worker side of mq-congested: queue a notification for the app worker and flush it */
+static void
+session_test_mqc_rpc (void *arg)
+{
+  app_worker_t *app_wrk = app_worker_get (pointer_to_uword (arg));
+  clib_thread_index_t thread_index = vlib_get_thread_index ();
+  session_event_t evt = { .event_type = SESSION_CTRL_EVT_RPC,
+			  .rpc_args = { .fp = session_test_mqc_noop } };
+
+  app_worker_add_event_custom (app_wrk, thread_index, &evt);
+  app_wrk_flush_wrk_events (app_wrk, thread_index);
+  session_test_mqc_flushed = 1;
+}
+
+/*
+ * Workers that were not congested, and flush all their notifications while another one is, must
+ * not unset the other one's congestion
+ */
+static int
+session_test_mq_congested (vlib_main_t *vm, unformat_input_t *input)
+{
+  clib_socket_t _app_cs, *app_cs = &_app_cs;
+  u8 *name = format (0, "session_test_mqc"), dummy[8] = {};
+  session_event_t evt = { .event_type = SESSION_CTRL_EVT_RPC,
+			  .rpc_args = { .fp = session_test_mqc_noop } };
+  app_sapi_msg_t msg = {};
+  app_worker_t *app_wrk;
+  svm_msg_q_t *mq;
+  u32 app_index, i;
+  int rv;
+
+  if (!vlib_num_workers () || !app_namespace_get (0)->sock_name)
+    {
+      vlib_cli_output (vm, "mq congested test needs a vpp worker and app socket api");
+      return 1;
+    }
+
+  SESSION_TEST (!session_test_sapi_connect (app_cs), "app socket connected");
+  msg.type = APP_SAPI_MSG_TYPE_ATTACH;
+  clib_memcpy (msg.attach.name, name, vec_len (name));
+  msg.attach.options[APP_OPTIONS_EVT_QUEUE_SIZE] = 128;
+  msg.attach.options[APP_OPTIONS_SEGMENT_SIZE] = 2 << 20;
+  rv = session_test_sapi_request (vm, app_cs, &msg, APP_SAPI_MSG_TYPE_ATTACH_REPLY);
+  SESSION_TEST (!rv && !msg.attach_reply.retval, "app attached: %d", msg.attach_reply.retval);
+  app_index = msg.attach_reply.app_index;
+  app_wrk = application_get_default_worker (application_get (app_index));
+  mq = app_wrk->event_queue;
+
+  /* App doesn't read its ctrl ring, so main's notification waits and main is congested */
+  while (!svm_msg_q_or_ring_is_full (mq, SESSION_MQ_CTRL_EVT_RING))
+    app_wrk_send_ctrl_evt (app_wrk, SESSION_CTRL_EVT_APP_ADD_SEGMENT, dummy, sizeof (dummy));
+  app_worker_add_event_custom (app_wrk, 0, &evt);
+  app_wrk_flush_wrk_events (app_wrk, 0);
+  SESSION_TEST ((app_wrk->mq_congested == 1 && clib_fifo_elts (app_wrk->wrk_evts[0]) == 1),
+		"main congested, its notification waits: %u", app_wrk->mq_congested);
+
+  /* App reads its mq, then worker 1 flushes all its notifications. It was not congested */
+  while (session_test_mq_next_evt (mq, dummy, 0) != (u8) ~0)
+    ;
+  session_test_mqc_flushed = 0;
+  session_send_rpc_evt_to_thread (1, session_test_mqc_rpc,
+				  uword_to_pointer (app_wrk->wrk_index, void *));
+  for (i = 0; i < 100 && !session_test_mqc_flushed; i++)
+    {
+      vlib_worker_thread_barrier_release (vm);
+      vlib_process_suspend (vm, 10e-3);
+      vlib_worker_thread_barrier_sync (vm);
+    }
+  SESSION_TEST (session_test_mqc_flushed, "worker 1 flushed its notification");
+  SESSION_TEST ((app_wrk->mq_congested == 1 && app_worker_mq_is_congested (app_wrk)),
+		"main still congested: %u", app_wrk->mq_congested);
+
+  /* Main's retry delivers its notification and unsets its congestion */
+  app_wrk_flush_wrk_events (app_wrk, 0);
+  SESSION_TEST ((app_wrk->mq_congested == 0 && !clib_fifo_elts (app_wrk->wrk_evts[0])),
+		"main's flush unsets the congestion: %u", app_wrk->mq_congested);
+
+  /* Closing the socket detaches the app */
+  clib_socket_close (app_cs);
+  for (i = 0; i < 100 && application_lookup_name (name); i++)
+    {
+      vlib_worker_thread_barrier_release (vm);
+      vlib_process_suspend (vm, 10e-3);
+      vlib_worker_thread_barrier_sync (vm);
+    }
+  SESSION_TEST (!application_lookup_name (name), "app detached");
+  vec_free (name);
+  return 0;
+}
+
 static clib_error_t *
 session_test (vlib_main_t * vm,
 	      unformat_input_t * input, vlib_cli_command_t * cmd_arg)
@@ -4424,6 +4521,8 @@ session_test (vlib_main_t * vm,
 	res = session_test_segment_adds_mq_full (vm, input);
       else if (unformat (input, "listener-worker-update"))
 	res = session_test_listener_worker_update (vm, input);
+      else if (unformat (input, "mq-congested"))
+	res = session_test_mq_congested (vm, input);
       else if (unformat (input, "worker-update"))
 	res = session_test_worker_update (vm, input);
       else if (unformat (input, "all"))
