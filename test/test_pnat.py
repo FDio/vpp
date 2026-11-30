@@ -2,7 +2,8 @@
 """Policy 1:1 NAT functional tests"""
 
 import unittest
-from scapy.layers.inet import Ether, IP, UDP, ICMP
+from scapy.layers.inet import Ether, IP, TCP, UDP, ICMP, fragment
+from scapy.packet import Raw
 from framework import VppTestCase
 from asfframework import VppTestRunner
 from vpp_papi import VppEnum
@@ -345,6 +346,221 @@ class TestPNAT(VppTestCase):
                 binding_index=rv.binding_index,
             )
             self.vapi.pnat_binding_del(binding_index=rv.binding_index)
+
+    def test_pnat_fragmented_udp(self):
+        """PNAT fragmented IPv4 UDP L4 checksum update via SVR"""
+        PNAT_IP4_INPUT = VppEnum.vl_api_pnat_attachment_point_t.PNAT_IP4_INPUT
+        PNAT_IP4_OUTPUT = VppEnum.vl_api_pnat_attachment_point_t.PNAT_IP4_OUTPUT
+
+        payload = b"F" * 2000
+        rv_in = self.vapi.pnat_binding_add_v2(
+            match={"mask": 0x2, "dst": "10.10.10.10"},
+            rewrite={"mask": 0x2, "dst": self.pg1.remote_ip4},
+        )
+        self.vapi.pnat_binding_attach(
+            sw_if_index=self.pg0.sw_if_index,
+            attachment=PNAT_IP4_INPUT,
+            binding_index=rv_in.binding_index,
+        )
+
+        rv_out = self.vapi.pnat_binding_add_v2(
+            match={"mask": 0x1, "src": self.pg0.remote_ip4},
+            rewrite={"mask": 0x1, "src": "11.11.11.11"},
+        )
+        self.vapi.pnat_binding_attach(
+            sw_if_index=self.pg1.sw_if_index,
+            attachment=PNAT_IP4_OUTPUT,
+            binding_index=rv_out.binding_index,
+        )
+
+        try:
+            pkt = (
+                IP(src=self.pg0.remote_ip4, dst="10.10.10.10", id=0x3344)
+                / UDP(sport=40000, dport=6871)
+                / Raw(payload)
+            )
+            frags = fragment(pkt, fragsize=1000)
+            tx = [
+                Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac) / f
+                for f in frags
+            ]
+            rx = self.send_and_expect(self.pg0, tx, self.pg1)
+            self.assertEqual(len(rx), len(frags))
+
+            rx_sorted = sorted(rx, key=lambda p: p[IP].frag)
+            reassembled_payload = b"".join(bytes(p[IP].payload) for p in rx_sorted)
+            expected_full = (
+                IP(src="11.11.11.11", dst=self.pg1.remote_ip4)
+                / UDP(sport=40000, dport=6871)
+                / Raw(payload)
+            )
+            expected_built = IP(bytes(expected_full))
+            self.assertEqual(bytes(expected_built[UDP]), reassembled_payload)
+        finally:
+            self.vapi.pnat_binding_detach(
+                sw_if_index=self.pg0.sw_if_index,
+                attachment=PNAT_IP4_INPUT,
+                binding_index=rv_in.binding_index,
+            )
+            self.vapi.pnat_binding_del(binding_index=rv_in.binding_index)
+            self.vapi.pnat_binding_detach(
+                sw_if_index=self.pg1.sw_if_index,
+                attachment=PNAT_IP4_OUTPUT,
+                binding_index=rv_out.binding_index,
+            )
+            self.vapi.pnat_binding_del(binding_index=rv_out.binding_index)
+
+    def test_pnat_icmp_errors(self):
+        """PNAT embedded header translation for ICMPv4 error messages"""
+        PNAT_IP4_INPUT = VppEnum.vl_api_pnat_attachment_point_t.PNAT_IP4_INPUT
+        PNAT_IP4_OUTPUT = VppEnum.vl_api_pnat_attachment_point_t.PNAT_IP4_OUTPUT
+        p_ether = Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+
+        # 1. Wildcard 1:1 Floating IP inbound PMTUD (ICMP Type 3 Code 4) & Port Unreachable
+        rv_in = self.vapi.pnat_binding_add_v2(
+            match={"mask": 0x2, "dst": "10.10.10.10"},
+            rewrite={"mask": 0x2, "dst": self.pg1.remote_ip4},
+        )
+        self.vapi.pnat_binding_attach(
+            sw_if_index=self.pg0.sw_if_index,
+            attachment=PNAT_IP4_INPUT,
+            binding_index=rv_in.binding_index,
+        )
+        try:
+            orig_tcp = (
+                IP(src="10.10.10.10", dst=self.pg0.remote_ip4, flags="DF")
+                / TCP(sport=443, dport=54321, seq=1000)
+                / Raw(b"T" * 24)
+            )
+            send_ptb = (
+                IP(src="198.18.199.2", dst="10.10.10.10", ttl=64)
+                / ICMP(type=3, code=4, nexthopmtu=1350)
+                / IP(bytes(orig_tcp))
+            )
+            exp_inner = (
+                IP(src=self.pg1.remote_ip4, dst=self.pg0.remote_ip4, flags="DF")
+                / TCP(sport=443, dport=54321, seq=1000)
+                / Raw(b"T" * 24)
+            )
+            exp_ptb = (
+                IP(src="198.18.199.2", dst=self.pg1.remote_ip4, ttl=63)
+                / ICMP(type=3, code=4, nexthopmtu=1350)
+                / IP(bytes(exp_inner))
+            )
+            rx = self.send_and_expect(self.pg0, [p_ether / send_ptb], self.pg1)
+            self.validate(rx[0][IP], exp_ptb)
+
+            orig_udp = (
+                IP(src="10.10.10.10", dst=self.pg0.remote_ip4)
+                / UDP(sport=51820, dport=39999)
+                / Raw(b"U" * 16)
+            )
+            send_unreach = (
+                IP(src=self.pg0.remote_ip4, dst="10.10.10.10", ttl=64)
+                / ICMP(type=3, code=3)
+                / IP(bytes(orig_udp))
+            )
+            exp_udp_inner = (
+                IP(src=self.pg1.remote_ip4, dst=self.pg0.remote_ip4)
+                / UDP(sport=51820, dport=39999)
+                / Raw(b"U" * 16)
+            )
+            exp_unreach = (
+                IP(src=self.pg0.remote_ip4, dst=self.pg1.remote_ip4, ttl=63)
+                / ICMP(type=3, code=3)
+                / IP(bytes(exp_udp_inner))
+            )
+            rx = self.send_and_expect(self.pg0, [p_ether / send_unreach], self.pg1)
+            self.validate(rx[0][IP], exp_unreach)
+        finally:
+            self.vapi.pnat_binding_detach(
+                sw_if_index=self.pg0.sw_if_index,
+                attachment=PNAT_IP4_INPUT,
+                binding_index=rv_in.binding_index,
+            )
+            self.vapi.pnat_binding_del(binding_index=rv_in.binding_index)
+
+        # 2. Outbound 1:1 SNAT ICMP error (inner dst translated to public IP)
+        rv_out = self.vapi.pnat_binding_add_v2(
+            match={"mask": 0x1, "src": self.pg0.remote_ip4},
+            rewrite={"mask": 0x1, "src": "11.11.11.11"},
+        )
+        self.vapi.pnat_binding_attach(
+            sw_if_index=self.pg1.sw_if_index,
+            attachment=PNAT_IP4_OUTPUT,
+            binding_index=rv_out.binding_index,
+        )
+        try:
+            in_udp = (
+                IP(src=self.pg1.remote_ip4, dst=self.pg0.remote_ip4)
+                / UDP(sport=44444, dport=9999)
+                / Raw(b"Q" * 12)
+            )
+            send_out_err = (
+                IP(src=self.pg0.remote_ip4, dst=self.pg1.remote_ip4, ttl=64)
+                / ICMP(type=3, code=3)
+                / IP(bytes(in_udp))
+            )
+            exp_out_inner = (
+                IP(src=self.pg1.remote_ip4, dst="11.11.11.11")
+                / UDP(sport=44444, dport=9999)
+                / Raw(b"Q" * 12)
+            )
+            exp_out_err = (
+                IP(src="11.11.11.11", dst=self.pg1.remote_ip4, ttl=63)
+                / ICMP(type=3, code=3)
+                / IP(bytes(exp_out_inner))
+            )
+            rx = self.send_and_expect(self.pg0, [p_ether / send_out_err], self.pg1)
+            self.validate(rx[0][IP], exp_out_err)
+        finally:
+            self.vapi.pnat_binding_detach(
+                sw_if_index=self.pg1.sw_if_index,
+                attachment=PNAT_IP4_OUTPUT,
+                binding_index=rv_out.binding_index,
+            )
+            self.vapi.pnat_binding_del(binding_index=rv_out.binding_index)
+
+        # 3. 5-tuple port-forwarding rule matching ICMP PTB via reversed inner tuple
+        rv_5t = self.vapi.pnat_binding_add(
+            match={"mask": 0xA, "dst": "10.10.10.10", "proto": 6, "dport": 8443},
+            rewrite={"mask": 0xA, "dst": self.pg1.remote_ip4, "dport": 8080},
+        )
+        self.vapi.pnat_binding_attach(
+            sw_if_index=self.pg0.sw_if_index,
+            attachment=PNAT_IP4_INPUT,
+            binding_index=rv_5t.binding_index,
+        )
+        try:
+            orig_5t = (
+                IP(src="10.10.10.10", dst=self.pg0.remote_ip4, flags="DF")
+                / TCP(sport=8443, dport=55111, seq=42)
+                / Raw(b"P" * 16)
+            )
+            send_5t_ptb = (
+                IP(src="198.18.199.2", dst="10.10.10.10", ttl=64)
+                / ICMP(type=3, code=4, nexthopmtu=1400)
+                / IP(bytes(orig_5t))
+            )
+            exp_5t_inner = (
+                IP(src=self.pg1.remote_ip4, dst=self.pg0.remote_ip4, flags="DF")
+                / TCP(sport=8080, dport=55111, seq=42)
+                / Raw(b"P" * 16)
+            )
+            exp_5t_ptb = (
+                IP(src="198.18.199.2", dst=self.pg1.remote_ip4, ttl=63)
+                / ICMP(type=3, code=4, nexthopmtu=1400)
+                / IP(bytes(exp_5t_inner))
+            )
+            rx = self.send_and_expect(self.pg0, [p_ether / send_5t_ptb], self.pg1)
+            self.validate(rx[0][IP], exp_5t_ptb)
+        finally:
+            self.vapi.pnat_binding_detach(
+                sw_if_index=self.pg0.sw_if_index,
+                attachment=PNAT_IP4_INPUT,
+                binding_index=rv_5t.binding_index,
+            )
+            self.vapi.pnat_binding_del(binding_index=rv_5t.binding_index)
 
 
 if __name__ == "__main__":
