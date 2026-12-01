@@ -133,10 +133,6 @@ install(FILES conf/startup.conf DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/vpp COMP
 install(FILES conf/80-vpp.conf DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/sysctl.d COMPONENT vpp)
 
 
-add_vat_test_library(vpp
-  api/api_test.c
-)
-
 ##############################################################################
 # minimal interactive startup.conf  - only if not present
 ##############################################################################

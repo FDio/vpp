@@ -198,7 +198,3 @@ add_vpp_library(vlib
 
   DEPENDS api_headers
 )
-
-add_vat_test_library(vlib
-  api/vlibapi_test.c
-)

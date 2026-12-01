@@ -175,7 +175,7 @@ typedef struct {
 u8 * format_nsh_input_map_trace (u8 * s, va_list * args);
 u8 * format_nsh_header_with_length (u8 * s, va_list * args);
 
-/* Helper macros used in nsh.c and nsh_test.c */
+/* Helper macros used in nsh.c */
 #define foreach_copy_nsh_base_hdr_field         \
 _(ver_o_c)					\
 _(length)					\

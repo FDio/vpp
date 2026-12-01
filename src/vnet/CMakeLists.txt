@@ -1413,6 +1413,9 @@ list (APPEND VNET_MULTIARCH_SOURCES
 # VNET Library
 ##############################################################################
 
+# the generated API headers
+include_directories(${CMAKE_CURRENT_BINARY_DIR})
+
 set(_vnet_library_visibility)
 if(VPP_LIBVNET_HIDDEN_VISIBILITY)
   set(_vnet_library_visibility HIDDEN)
@@ -1429,25 +1432,5 @@ add_vpp_library(vnet
   DEPENDS vpp_version_h api_headers
 )
 unset(_vnet_library_visibility)
-
-##############################################################################
-# vpp api test client library
-##############################################################################
-
-add_vpp_library (vatclient
-  SOURCES ip/ip_types_api.c
-  DEPENDS api_headers
-)
-
-add_vat_test_library(vnet
-  interface_test.c
-  ip/ip_test.c
-  arp/arp_test.c
-  ip6-nd/ip6_nd_test.c
-  session/session_test.c
-  l2/l2_test.c
-  ipsec/ipsec_test.c
-  tm/tm_test.c
-)
 
 ##############################################################################
