@@ -12,7 +12,8 @@ import (
 
 func init() {
 	RegisterNoTopoTests(BuiltinVperfVclClientCutThruTest, RedisCutThruTest,
-		LdpIperfTcpCutThruTest, LdpIperfUdpCutThruTest, VclCutThruSegmentsReaderTest)
+		LdpIperfTcpCutThruTest, LdpIperfUdpCutThruTest, VclCutThruSegmentsReaderTest,
+		VclCutThruEpolloutAfterEagainTest, VclCutThruServerEpolloutAfterEagainTest)
 	RegisterNoTopoMWTests(RedisCutThruMWTest, LdpIperfTcpCutThruMWTest, LdpIperfUdpCutThruMWTest,
 		BuiltinVperfVclClientCutThruMWTest)
 	RegisterVppProxyTests(LdpWgetVppProxyNginxCutThruTest, LdpWgetVppProxyNginxCutThruSmallFifoTest)
@@ -103,6 +104,26 @@ func builtinVperfVclClientCutThru(s *NoTopoSuite) {
 // The server reads zero-copy, with read and free segments, and only once the
 // client waits for EPOLLOUT on a full fifo. Its reads must still notify.
 func VclCutThruSegmentsReaderTest(s *NoTopoSuite) {
+	o := vclCutThruWaitWritable(s, "-D 500 -Z", "-W", "received 65536 bytes")
+	AssertContains(o, "received ack from server")
+}
+
+// The client asks for EPOLLOUT only after a write would block and stops once writable, over
+// several fills. Nothing is written after a request, so vpp must still get it to the server.
+func VclCutThruEpolloutAfterEagainTest(s *NoTopoSuite) {
+	o := vclCutThruWaitWritable(s, "-D 500", "-E", "received 65536 bytes")
+	AssertContains(o, "received ack from server")
+}
+
+// Same, with the server as the writer
+func VclCutThruServerEpolloutAfterEagainTest(s *NoTopoSuite) {
+	o := vclCutThruWaitWritable(s, "-R -E", "-R -D 500", "received ack from client")
+	AssertContains(o, "received 65536 bytes")
+}
+
+// The writer fills its fifo, then waits for it to be writable, and the reader starts only once
+// it waits. Returns the client's output, once the server's contains srvExpect
+func vclCutThruWaitWritable(s *NoTopoSuite, srvArgs, clnArgs, srvExpect string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -116,7 +137,7 @@ func VclCutThruSegmentsReaderTest(s *NoTopoSuite) {
 
 	srvLog := s.Containers.Vpp.GetContainerWorkDir() + "/vcl_test_server.log"
 	s.Containers.ServerApp.ExecServer(true, WrapCmdWithLineBuffering(
-		fmt.Sprintf("vcl_test_app -s 0.0.0.0 -p tcp -D 500 -Z > %s 2>&1", srvLog)))
+		fmt.Sprintf("vcl_test_app -s 0.0.0.0 -p tcp %s > %s 2>&1", srvArgs, srvLog)))
 	vpp.WaitForApp("vcl_test_app", 3)
 	var o string
 	for range 10 {
@@ -128,11 +149,18 @@ func VclCutThruSegmentsReaderTest(s *NoTopoSuite) {
 	Log(o)
 	AssertContains(o, "[CT:T]")
 
-	o, err := s.Containers.ClientApp.ExecContext(ctx, true, "vcl_test_app -c 127.0.0.1 -p tcp -W")
-	oSrv, _ := s.Containers.ServerApp.Exec(false, "cat %s", srvLog)
+	o, err := s.Containers.ClientApp.ExecContext(ctx, true, "vcl_test_app -c 127.0.0.1 -p tcp "+clnArgs)
+	var oSrv string
+	for range 20 {
+		if oSrv, _ = s.Containers.ServerApp.Exec(false, "cat %s", srvLog); strings.Contains(oSrv, srvExpect) {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 	Log("****** Client output:\n%s\n****** Server output:\n%s\n******", o, oSrv)
 	AssertNil(err, o)
-	AssertContains(o, "received ack from server")
+	AssertContains(oSrv, srvExpect)
+	return o
 }
 
 // redis-benchmark (client) core dumps when --threads > 1

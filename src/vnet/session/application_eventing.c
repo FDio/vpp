@@ -27,6 +27,16 @@ app_evt_buffer_append_chunk (app_evt_buffer_t *buf,
   buf->tail_chunk = chunk->chunk_index;
 }
 
+/* Cut-through clients write to the server's rx fifo, which the server checks when it dequeues,
+ * so ask there. Ask in the session's own fifo too, where the transport looks for requests */
+static void
+app_evt_collector_want_deq_ntf (session_t *cs, svm_fifo_t *tx_fifo)
+{
+  svm_fifo_add_want_deq_ntf (tx_fifo, SVM_FIFO_WANT_DEQ_NOTIF);
+  if (tx_fifo != cs->tx_fifo)
+    svm_fifo_add_want_deq_ntf (cs->tx_fifo, SVM_FIFO_WANT_DEQ_NOTIF);
+}
+
 void
 app_evt_collector_wrk_send (app_evt_collector_wrk_t *cwrk)
 {
@@ -60,7 +70,7 @@ again:
 
   if (!max_enq)
     {
-      svm_fifo_add_want_deq_ntf (tx_fifo, SVM_FIFO_WANT_DEQ_NOTIF);
+      app_evt_collector_want_deq_ntf (cs, tx_fifo);
       /* Check again, the sink may have dequeued before the request and not do so again */
       if (!(max_enq = svm_fifo_max_enqueue_prod (tx_fifo)))
 	return;
@@ -104,7 +114,7 @@ again:
   vec_reset_length (cwrk->segs);
   if (cwrk->buf.len)
     {
-      svm_fifo_add_want_deq_ntf (tx_fifo, SVM_FIFO_WANT_DEQ_NOTIF);
+      app_evt_collector_want_deq_ntf (cs, tx_fifo);
       /* Check again, as above, and send more if the next chunk fits */
       c = app_evt_buffer_get_chunk (&cwrk->buf, cwrk->buf.head_chunk);
       if (svm_fifo_max_enqueue_prod (tx_fifo) >= c->len)
