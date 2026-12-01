@@ -120,7 +120,7 @@ vl_api_det44_map_dump_t_handler (vl_api_det44_map_dump_t * mp)
   if (!reg)
     return;
 
-  vec_foreach(m, dm->det_maps)
+  pool_foreach (m, dm->det_maps)
     sent_det44_map_details(m, reg, mp->context);
 }
 
@@ -450,7 +450,7 @@ vl_api_nat_det_map_dump_t_handler (vl_api_nat_det_map_dump_t * mp)
   if (!reg)
     return;
 
-  vec_foreach(m, dm->det_maps)
+  pool_foreach (m, dm->det_maps)
     sent_nat_det_map_details(m, reg, mp->context);
 }
 
