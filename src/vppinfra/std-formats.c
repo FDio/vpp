@@ -65,7 +65,7 @@ format_hex_bytes (u8 * s, va_list * va)
   for (i = 0; i < n_bytes; i++)
     {
       if (!short_form && (i % 32) == 0)
-	s = format (s, "%08x: ", i);
+	s = format (s, "%08wx: ", i);
 
       s = format (s, "%02x", bytes[i]);
 
@@ -133,17 +133,17 @@ format_duration (u8 *s, va_list *args)
   if (t == 0.)
     s = format (s, "0");
   if (days)
-    s = format (s, "%ddays ", days);
+    s = format (s, "%wddays ", days);
   if (hours)
-    s = format (s, "%dh ", hours);
+    s = format (s, "%wdh ", hours);
   if (minutes)
-    s = format (s, "%dmin ", minutes);
+    s = format (s, "%wdmin ", minutes);
   if (secs)
-    s = format (s, "%ds ", secs);
+    s = format (s, "%wds ", secs);
   if (msecs)
-    s = format (s, "%dms ", msecs);
+    s = format (s, "%wdms ", msecs);
   if (usecs)
-    s = format (s, "%dus", usecs);
+    s = format (s, "%wdus", usecs);
 
   return (s);
 }
@@ -225,7 +225,7 @@ format_base10 (u8 *s, va_list *va)
   u64 size = va_arg (*va, u64);
 
   if (size < 1000)
-    s = format (s, "%d", size);
+    s = format (s, "%llu", size);
   else if (size < 1000000)
     s = format (s, "%.2fK", (f64) size / 1000.);
   else if (size < 1000000000)
@@ -257,7 +257,7 @@ format_memory_size (u8 * s, va_list * va)
   if (size & (u - 1))
     s = format (s, "%.2f", (f64) size / (f64) u);
   else
-    s = format (s, "%d", size >> log_u);
+    s = format (s, "%wd", size >> log_u);
 
   if (log_u != 0)
     s = format (s, "%c", " kmg"[log_u / 10]);
@@ -479,7 +479,7 @@ format_hexdump_u16 (u8 *s, va_list *args)
 	  s = format (s, "%s%U%05x: ", i ? "\n" : "", format_white_space,
 		      i ? indent : 0, i * 2);
 	}
-      s = format (s, " %04lx", data[i]);
+      s = format (s, " %04x", data[i]);
     }
   return s;
 }
@@ -501,7 +501,7 @@ format_hexdump_u32 (u8 *s, va_list *args)
 	  s = format (s, "%s%U%05x: ", i ? "\n" : "", format_white_space,
 		      i ? indent : 0, i * 4);
 	}
-      s = format (s, " %08lx", data[i]);
+      s = format (s, " %08x", data[i]);
     }
   return s;
 }

@@ -427,10 +427,9 @@ BV (format_bihash) (u8 *s, va_list *args)
 	  c = c->next;
 	}
       s = format (s,
-		  "    heap: %u chunk(s) allocated\n"
-		  "          bytes: used %U, scrap %U\n", n_chunks,
-		  format_memory_size, total_size,
-		  format_memory_size, bytes_left);
+		  "    heap: %wu chunk(s) allocated\n"
+		  "          bytes: used %U, scrap %U\n",
+		  n_chunks, format_memory_size, total_size, format_memory_size, bytes_left);
     }
   else
     {

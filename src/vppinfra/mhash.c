@@ -392,11 +392,10 @@ format_mhash (u8 *s, va_list *va)
   if (mhash_key_vector_is_heap (h))
     s = format (s, "  %U", format_heap, h->key_vector_or_heap, verbose);
   else
-    s = format (s, "  keys %wd elts, %wd size, %wd free, %wd bytes used\n",
-		vec_len (h->key_vector_or_heap) / h->n_key_bytes,
-		h->n_key_bytes, vec_len (h->key_vector_free_indices),
-		vec_bytes (h->key_vector_or_heap) +
-		  vec_bytes (h->key_vector_free_indices));
+    s = format (s, "  keys %u elts, %u size, %u free, %wd bytes used\n",
+		vec_len (h->key_vector_or_heap) / h->n_key_bytes, h->n_key_bytes,
+		vec_len (h->key_vector_free_indices),
+		vec_bytes (h->key_vector_or_heap) + vec_bytes (h->key_vector_free_indices));
   s = format (s, "  %U", format_hash, h->hash, verbose);
 
   return s;

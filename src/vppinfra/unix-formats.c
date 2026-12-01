@@ -155,7 +155,7 @@ u8 * format_network_protocol (u8 * s, va_list * args)
   if (p)
     return format (s, "%s", p->p_name);
   else
-    return format (s, "%d", protocol);
+    return format (s, "%wd", protocol);
 #else
   return format (s, "%d/%d", family, protocol);
 #endif
@@ -389,7 +389,7 @@ u8 * format_signal (u8 * s, va_list * args)
 #endif
 #undef _
     default:
-      return format (s, "unknown %d", signum);
+      return format (s, "unknown %wd", signum);
     }
 
   vec_add (s, t, strlen (t));

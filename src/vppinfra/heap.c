@@ -654,11 +654,11 @@ debug_elt (u8 * s, void *v, word i, word n)
     {
       s = format (s, "  ");
       if (heap_is_free (e))
-	s = format (s, "index %4d, free\n", e - h->elts);
+	s = format (s, "index %4ld, free\n", e - h->elts);
       else if (h->format_elt)
 	s = format (s, "%U", h->format_elt, v, elt_data (v, e));
       else
-	s = format (s, "index %4d, used\n", e - h->elts);
+	s = format (s, "index %4ld, used\n", e - h->elts);
       i++;
       if (e == e1)
 	break;
