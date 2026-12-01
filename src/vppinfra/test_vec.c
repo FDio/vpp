@@ -161,7 +161,7 @@ format_vec_op_type (u8 * s, va_list * args)
 static void
 dump_call_stats (uword * stats)
 {
-  uword i;
+  int i;
 
   fformat (stdout, "Call Stats\n----------\n");
 
@@ -1044,22 +1044,19 @@ int
 test_vec_main (unformat_input_t * input)
 {
   uword iter = 1000;
-  uword help = 0;
-  uword big = 0;
-  uword align = 0;
+  int help = 0;
+  int big = 0;
+  int align = 0;
   uword ugly = 0;
 
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     {
-      if (0 == unformat (input, "iter %d", &iter)
-	  && 0 == unformat (input, "seed %d", &g_seed)
-	  && 0 == unformat (input, "verbose %d", &g_verbose)
-	  && 0 == unformat (input, "set %d", &g_set_verbose_at)
-	  && 0 == unformat (input, "dump %d", &g_dump_period)
-	  && 0 == unformat (input, "help %=", &help, 1)
-	  && 0 == unformat (input, "big %=", &big, 1)
-	  && 0 == unformat (input, "ugly %d", &ugly)
-	  && 0 == unformat (input, "align %=", &align, 1))
+      if (0 == unformat (input, "iter %wd", &iter) && 0 == unformat (input, "seed %d", &g_seed) &&
+	  0 == unformat (input, "verbose %wd", &g_verbose) &&
+	  0 == unformat (input, "set %wd", &g_set_verbose_at) &&
+	  0 == unformat (input, "dump %wd", &g_dump_period) &&
+	  0 == unformat (input, "help %=", &help, 1) && 0 == unformat (input, "big %=", &big, 1) &&
+	  0 == unformat (input, "ugly %wd", &ugly) && 0 == unformat (input, "align %=", &align, 1))
 	{
 	  clib_error ("unknown input `%U'", format_unformat_error, input);
 	  goto usage;

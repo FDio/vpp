@@ -173,11 +173,11 @@ test_rwlock_main (unformat_input_t * i)
 
   while (unformat_check_input (i) != UNFORMAT_END_OF_INPUT)
     {
-      if (0 == unformat (i, "threads/core %d", &rtm->threads_per_core)
-	  && 0 == unformat (i, "cpu_mask_read %x", &rtm->cpu_mask_read)
-	  && 0 == unformat (i, "cpu_mask_write %x", &rtm->cpu_mask_write)
-	  && 0 == unformat (i, "increment %d", &rtm->increment_per_thread)
-	  && 0 == unformat (i, "iterations %d", &rtm->iterations))
+      if (0 == unformat (i, "threads/core %wd", &rtm->threads_per_core) &&
+	  0 == unformat (i, "cpu_mask_read %wx", &rtm->cpu_mask_read) &&
+	  0 == unformat (i, "cpu_mask_write %wx", &rtm->cpu_mask_write) &&
+	  0 == unformat (i, "increment %wd", &rtm->increment_per_thread) &&
+	  0 == unformat (i, "iterations %wd", &rtm->iterations))
 	{
 	  clib_unix_warning ("unknown input '%U'", format_unformat_error, i);
 	  return 1;

@@ -526,7 +526,7 @@ test_bihash_main (test_main_t * tm)
 
   while (unformat_check_input (i) != UNFORMAT_END_OF_INPUT)
     {
-      if (unformat (i, "seed %u", &tm->seed))
+      if (unformat (i, "seed %llu", &tm->seed))
 	;
 
       else if (unformat (i, "nbuckets %d", &tm->nbuckets))

@@ -119,10 +119,10 @@ test_spinlock_main (unformat_input_t * i)
 
   while (unformat_check_input (i) != UNFORMAT_END_OF_INPUT)
     {
-      if (0 == unformat (i, "threads/core %d", &stm->threads_per_core)
-	  && 0 == unformat (i, "cpu_mask %x", &stm->cpu_mask)
-	  && 0 == unformat (i, "increment %d", &stm->increment_per_thread)
-	  && 0 == unformat (i, "iterations %d", &stm->iterations))
+      if (0 == unformat (i, "threads/core %wd", &stm->threads_per_core) &&
+	  0 == unformat (i, "cpu_mask %wx", &stm->cpu_mask) &&
+	  0 == unformat (i, "increment %wd", &stm->increment_per_thread) &&
+	  0 == unformat (i, "iterations %wd", &stm->iterations))
 	{
 	  clib_unix_warning ("unknown input '%U'", format_unformat_error, i);
 	  return 1;

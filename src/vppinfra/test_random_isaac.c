@@ -29,9 +29,8 @@ test_isaac_main (unformat_input_t * input)
 
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     {
-      if (0 == unformat (input, "iter %d", &n_iterations)
-	  && 0 == unformat (input, "print %d", &print)
-	  && 0 == unformat (input, "seed %d", &seed))
+      if (0 == unformat (input, "iter %wd", &n_iterations) &&
+	  0 == unformat (input, "print %wd", &print) && 0 == unformat (input, "seed %wd", &seed))
 	clib_error ("unknown input `%U'", format_unformat_error, input);
     }
 

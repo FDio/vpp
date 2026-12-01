@@ -815,7 +815,7 @@ do_percent (unformat_input_t * input, va_list * va, const char *f)
 	  val |= *var;
 	else
 	  {
-	    uword non_default_value;
+	    u32 non_default_value;
 	    /*
 	     * "=" sets a variable.
 	     * a call of the form unformat(input, "verbose %=" &verbose, XXX)

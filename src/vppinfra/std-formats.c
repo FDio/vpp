@@ -533,7 +533,7 @@ format_uword_bitmap (u8 *s, va_list *args)
 {
   uword *bitmap = va_arg (*args, uword *);
   int n_uword = va_arg (*args, int);
-  uword indent = format_get_indent (s);
+  u32 indent = format_get_indent (s);
 
   s = format (s, "%6s", "");
 
