@@ -547,10 +547,11 @@ found:
       /* Better never happen ... */
       if (p == NULL)
 	{
+	  clib_warning ("Region name '%s' not found?", name);
+	  vec_free (name);
 	  region_unlock (rp);
 	  region_unlock (root_rp);
 	  svm_pop_heap (oldheap);
-	  clib_warning ("Region name '%s' not found?", name);
 	  return;
 	}
 
@@ -641,8 +642,7 @@ svm_client_scan_this_region_nolock (svm_region_t * rp)
 	continue;
       if (rp->client_pids[j] && (kill (rp->client_pids[j], 0) < 0))
 	{
-	  clib_warning ("%s: cleanup ghost pid %d",
-			rp->region_name, rp->client_pids[j]);
+	  clib_warning ("%s: cleanup ghost pid %wd", rp->region_name, rp->client_pids[j]);
 	  /* nb: client vec in rp->region_heap */
 	  oldheap = svm_push_pvt_heap (rp);
 	  vec_delete (rp->client_pids, 1, j);

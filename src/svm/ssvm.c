@@ -90,7 +90,7 @@ ssvm_server_init_memfd (ssvm_private_t * memfd)
 				   memfd->ssvm_size - page_size,
 				   1 /* locked */ , "ssvm server memfd");
   oldheap = ssvm_push_heap (sh);
-  sh->name = format (0, "%s", memfd->name, 0);
+  sh->name = format (0, "%s", memfd->name);
   ssvm_pop_heap (oldheap);
 
   /* The application has to set set sh->ready... */
@@ -224,7 +224,7 @@ ssvm_server_init_private (ssvm_private_t * ssvm)
   sh->type = SSVM_SEGMENT_PRIVATE;
 
   oldheap = ssvm_push_heap (sh);
-  sh->name = format (0, "%s", ssvm->name, 0);
+  sh->name = format (0, "%s", ssvm->name);
   ssvm_pop_heap (oldheap);
 
   return 0;

@@ -1825,6 +1825,7 @@ svm_fifo_replay (u8 * s, svm_fifo_t * f, u8 no_read, u8 verbose)
     }
 
   s = format (s, "result: %U", format_svm_fifo, placeholder_fifo, 1);
+  vec_free (data);
 
   return s;
 }
@@ -1876,7 +1877,7 @@ format_svm_fifo (u8 * s, va_list * args)
       s = format (s, "%Uooo pool %d active elts\n", format_white_space, indent,
 		  pool_elts (f->ooo_segments));
       if (svm_fifo_has_ooo_data (f))
-	s = format (s, " %U", format_ooo_list, f, indent, verbose);
+	s = format (s, " %U", format_ooo_list, f, indent);
     }
   return s;
 }
