@@ -277,6 +277,7 @@ vl_api_get_f64_endian_value_t_handler (vl_api_get_f64_endian_value_t *mp)
   if (1.0 != clib_net_to_host_f64 (mp->f64_one))
     rv = VLIB_API_ERROR_API_ENDIAN_FAILED;
 
+  /* coverity[overflow_assign] - retval is u32 here, clients read it as signed */
   REPLY_MACRO2_END (VL_API_GET_F64_ENDIAN_VALUE_REPLY,
 		    ({ rmp->f64_one_result = clib_host_to_net_f64 (one); }));
 }
