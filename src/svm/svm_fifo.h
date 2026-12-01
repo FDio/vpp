@@ -803,10 +803,9 @@ svm_fifo_size (svm_fifo_t * f)
 static inline void
 svm_fifo_set_size (svm_fifo_t * f, u32 size)
 {
-  if (size > (1 << f->fs_hdr->max_log2_fifo_size))
+  if (size > (1ULL << f->fs_hdr->max_log2_fifo_size))
     return;
-  fsh_virtual_mem_update (f->fs_hdr, f->shr->slice_index,
-			  (int) f->shr->size - size);
+  fsh_virtual_mem_update (f->fs_hdr, f->shr->slice_index, (i64) size - (i64) f->shr->size);
   f->shr->size = size;
 }
 

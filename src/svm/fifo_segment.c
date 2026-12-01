@@ -111,8 +111,7 @@ fs_virtual_mem (fifo_segment_t *fs)
 }
 
 void
-fsh_virtual_mem_update (fifo_segment_header_t * fsh, u32 slice_index,
-			int n_bytes)
+fsh_virtual_mem_update (fifo_segment_header_t *fsh, u32 slice_index, i64 n_bytes)
 {
   fifo_segment_slice_t *fss = fsh_slice_get (fsh, slice_index);
   fss->virtual_mem += n_bytes;
@@ -875,7 +874,7 @@ fifo_segment_alloc_fifo_w_slice (fifo_segment_t * fs, u32 slice_index,
 
   ASSERT (slice_index < fs->n_slices);
 
-  if (PREDICT_FALSE (data_bytes > 1 << fsh->max_log2_fifo_size))
+  if (PREDICT_FALSE (data_bytes > (1ULL << fsh->max_log2_fifo_size)))
     return 0;
 
   sf = fs_try_alloc_fifo (fsh, slice_index, data_bytes);

@@ -196,8 +196,7 @@ struct fifo_segment_header_
   fifo_segment_slice_t slices[0]; /** Fixed array of slices */
 };
 
-void fsh_virtual_mem_update (fifo_segment_header_t * fsh, u32 slice_index,
-			     int n_bytes);
+void fsh_virtual_mem_update (fifo_segment_header_t *fsh, u32 slice_index, i64 n_bytes);
 
 always_inline void *
 fs_ptr (fifo_segment_header_t *fsh, fs_sptr_t sp)
