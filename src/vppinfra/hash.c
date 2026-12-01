@@ -929,7 +929,7 @@ hash_validate (void *v)
 
   CHECK (vec_len (keys) == h->elts);
 
-  vec_free (keys);
 done:
+  vec_free (keys);
   return error;
 }

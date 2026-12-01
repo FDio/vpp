@@ -166,15 +166,15 @@ void clib_mem_free_s (void *p);
 
 /* Memory allocator which panics when it fails.
    Use macro so that clib_panic macro can expand __func__ and __LINE__. */
-#define clib_mem_alloc_aligned_no_fail(size,align)				\
-({										\
-  uword _clib_mem_alloc_size = (size);						\
-  void * _clib_mem_alloc_p;							\
-  _clib_mem_alloc_p = clib_mem_alloc_aligned (_clib_mem_alloc_size, (align));	\
-  if (! _clib_mem_alloc_p)							\
-    clib_panic ("failed to allocate %d bytes", _clib_mem_alloc_size);		\
-  _clib_mem_alloc_p;								\
-})
+#define clib_mem_alloc_aligned_no_fail(size, align)                                                \
+  ({                                                                                               \
+    uword _clib_mem_alloc_size = (size);                                                           \
+    void *_clib_mem_alloc_p;                                                                       \
+    _clib_mem_alloc_p = clib_mem_alloc_aligned (_clib_mem_alloc_size, (align));                    \
+    if (!_clib_mem_alloc_p)                                                                        \
+      clib_panic ("failed to allocate %wd bytes", _clib_mem_alloc_size);                           \
+    _clib_mem_alloc_p;                                                                             \
+  })
 
 #define clib_mem_alloc_no_fail(size) clib_mem_alloc_aligned_no_fail(size,1)
 
