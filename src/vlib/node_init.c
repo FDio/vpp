@@ -51,8 +51,10 @@ vlib_node_config (vlib_main_t *vm, unformat_input_t *input)
 	    {
 	      if (!unformat (&sub_input, "variant %U",
 			     unformat_vlib_node_variant, &march_variant))
-		return clib_error_return (0,
-					  "please specify a valid node variant");
+		{
+		  vec_free (march_variant_by_node);
+		  return clib_error_return (0, "please specify a valid node variant");
+		}
 
 	      vec_validate_init_empty (march_variant_by_node,
 				       vec_len (vm->node_main.nodes) - 1, ~0);
@@ -72,8 +74,10 @@ vlib_node_config (vlib_main_t *vm, unformat_input_t *input)
 		{
 		  if (!unformat (&sub_input, "variant %U",
 				 unformat_vlib_node_variant, &march_variant))
-		    return clib_error_return (0,
-					      "please specify a valid node variant");
+		    {
+		      vec_free (march_variant_by_node);
+		      return clib_error_return (0, "please specify a valid node variant");
+		    }
 		  vec_validate_init_empty (march_variant_by_node, node_index,
 					   ~0);
 		  march_variant_by_node[node_index] = march_variant;

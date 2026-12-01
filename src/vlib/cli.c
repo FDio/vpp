@@ -1119,6 +1119,7 @@ save_memory_trace (vlib_main_t *vm, cli_ctx_t *ctx)
   if (strstr (file, "..") || strchr (file, '/'))
     {
       vlib_cli_output (vm, "illegal characters in filename '%s'", file);
+      vec_free (file);
       return 0;
     }
   chroot_file = (char *) format (0, "/tmp/%s%c", file, 0);
@@ -1126,7 +1127,7 @@ save_memory_trace (vlib_main_t *vm, cli_ctx_t *ctx)
   fp = fopen ((char *) chroot_file, "w");
   if (fp == NULL)
     {
-      vlib_cli_output (vm, "couldn't open output file %s '%s'", chroot_file);
+      vlib_cli_output (vm, "couldn't open output file '%s'", chroot_file);
       vec_free (chroot_file);
       return 0;
     }
@@ -1474,7 +1475,10 @@ vlib_cli_command_registration_helper (vlib_cli_command_t *x)
   x->next_cli_command = cm->cli_command_registrations;
   cm->cli_command_registrations = x;
   if (cm->command_index_by_path)
-    vlib_cli_register (vgm->vlib_mains[0], x);
+    {
+      clib_error_t *error = vlib_cli_register (vgm->vlib_mains[0], x);
+      clib_error_report (error);
+    }
 }
 
 clib_error_t *

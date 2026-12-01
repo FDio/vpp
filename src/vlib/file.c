@@ -307,10 +307,9 @@ show_files (vlib_main_t *vm, cli_ctx_t *ctx)
 
       path[rv < 0 ? 0 : rv] = 0;
 
-      vlib_cli_output (vm, "%3d %6d %12d %12d %12d %-32s %v",
-		       f->file_descriptor, f->polling_thread_index,
-		       f->read_events, f->write_events, f->error_events, path,
-		       f->description);
+      vlib_cli_output (vm, "%3d %6d %12llu %12llu %12llu %-32s %v", f->file_descriptor,
+		       f->polling_thread_index, f->read_events, f->write_events, f->error_events,
+		       path, f->description);
       vec_reset_length (s);
     }
   vec_free (s);

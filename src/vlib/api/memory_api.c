@@ -617,7 +617,7 @@ vl_mem_send_client_keepalive_w_reg (api_main_t * am, f64 now,
     }
   else
     {
-      log_warn ("NULL client registration, index %d", regpp - am->vl_clients);
+      log_warn ("NULL client registration, index %wd", regpp - am->vl_clients);
       vec_add1 (*confused_indices, regpp - am->vl_clients);
     }
 }
@@ -716,7 +716,7 @@ vl_mem_api_dead_client_scan (api_main_t * am, vl_shmem_hdr_t * shm, f64 now)
 	  else
 	    {
 	      svm_pop_heap (oldheap);
-	      log_warn ("duplicate free of client index %d", regpp - am->vl_clients);
+	      log_warn ("duplicate free of client index %wd", regpp - am->vl_clients);
 	      oldheap = svm_push_data_heap (am->vlib_rp);
 	    }
 	}
@@ -1002,8 +1002,8 @@ vl_api_ring_command (vlib_main_t * vm,
 
   vlib_cli_output (vm, "Main API segment rings:");
 
-  vlib_cli_output (vm, "%U", format_api_message_rings, am,
-		   0 /* print header */ , 0 /* notused */ );
+  vlib_cli_output (vm, "%U", format_api_message_rings, am, NULL /* print header */,
+		   0 /* notused */);
 
   vlib_cli_output (vm, "%U", format_api_message_rings, am,
 		   shmem_hdr, 1 /* main segment */ );
@@ -1028,8 +1028,8 @@ vl_api_ring_command (vlib_main_t * vm,
       vlib_cli_output (vm, "regp %llx not found?", regp);
       continue;
     found:
-      vlib_cli_output (vm, "%U", format_api_message_rings, am,
-		       0 /* print header */ , 0 /* notused */ );
+      vlib_cli_output (vm, "%U", format_api_message_rings, am, NULL /* print header */,
+		       0 /* notused */);
       vlib_cli_output (vm, "%U", format_api_message_rings, am,
 		       shmem_hdr, 0 /* main segment */ );
     }

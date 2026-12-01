@@ -107,7 +107,7 @@ vl_api_client_command (vlib_main_t *vm, cli_ctx_t *ctx)
 	}
       else
 	{
-	  clib_warning ("NULL client registration index %d", regpp - am->vl_clients);
+	  clib_warning ("NULL client registration index %wd", regpp - am->vl_clients);
 	  vec_add1 (confused_indices, regpp - am->vl_clients);
 	}
     }
@@ -293,7 +293,7 @@ vl_api_show_plugin_command (vlib_main_t *vm, cli_ctx_t *ctx)
   vec_sort_with_function (rp, range_compare);
 
   vlib_cli_output (vm, "Plugin API message ID ranges...\n");
-  vlib_cli_output (vm, "%U", format_api_msg_range, 0 /* header */);
+  vlib_cli_output (vm, "%U", format_api_msg_range, NULL /* header */);
 
   for (i = 0; i < vec_len (rp); i++)
     vlib_cli_output (vm, "%U", format_api_msg_range, rp + i);
@@ -529,6 +529,7 @@ vl_msg_api_process_file (vlib_main_t *vm, u8 *filename, u32 first_index, u32 las
 	      vlib_cli_output (vm, "Ugh: msg id %d no endian swap\n", msg_id);
 	      munmap (hp, file_size);
 	      vec_free (tmpbuf);
+	      vec_free (msgid_vec);
 	      am->replay_in_progress = 0;
 	      return;
 	    }
@@ -790,7 +791,7 @@ vl_msg_exec_json_command (vlib_main_t *vm, clib_json_text_t *j, int o)
   if (m->replay_allowed)
     {
       if (proc_warning)
-	vlib_cli_output (vm, "warning: msg %d has different signature\n");
+	vlib_cli_output (vm, "warning: msg %d has different signature\n", msg_id);
 
       d = vl_api_desc_find_msg (am, msg_id);
       if (!d)

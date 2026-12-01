@@ -198,7 +198,9 @@ stats_socket_accept_ready (clib_file_t *uf)
   err = clib_socket_sendmsg (&client, 0, 0, &sm->memfd, 1);
   if (err)
     clib_error_report (err);
-  clib_socket_close (&client);
+  err = clib_socket_close (&client);
+  if (err)
+    clib_error_report (err);
 
   return 0;
 }

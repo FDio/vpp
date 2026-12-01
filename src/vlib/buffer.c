@@ -301,7 +301,7 @@ vlib_buffer_validate_alloc_free (vlib_main_t * vm,
 
       if (known != expected_state)
 	{
-	  clib_panic ("%s %U buffer 0x%x", is_free ? "freeing" : "allocating",
+	  clib_panic ("%s %U buffer 0x%wx", is_free ? "freeing" : "allocating",
 		      format_vlib_buffer_known_state, known, bi);
 	}
 
@@ -621,18 +621,14 @@ format_vlib_buffer_pool (u8 * s, va_list * va)
   vec_foreach (bpt, bp->threads)
     cached += bpt->n_cached;
 
-  s = format (s, "%-20v%=6d%=6d%=6u%=11u%=6u%=8u%=8u%=8u", bp->name, bp->index,
-	      bp->numa_node,
-	      bp->data_size + sizeof (vlib_buffer_t) +
-		vm->buffer_main->ext_hdr_size,
-	      bp->data_size, bp->n_buffers, bp->n_avail, cached,
-	      bp->n_buffers - bp->n_avail - cached);
+  s = format (s, "%-20v%=6d%=6d%=6wu%=11u%=6u%=8u%=8u%=8u", bp->name, bp->index, bp->numa_node,
+	      bp->data_size + sizeof (vlib_buffer_t) + vm->buffer_main->ext_hdr_size, bp->data_size,
+	      bp->n_buffers, bp->n_avail, cached, bp->n_buffers - bp->n_avail - cached);
 
   if (detail)
     {
       vec_foreach (bpt, bp->threads)
-	s = format (s, "\n%20s%=6d%=37s%=8u", "thread", bpt - bp->threads, "",
-		    bpt->n_cached);
+	s = format (s, "\n%20s%=6wd%=37s%=8u", "thread", bpt - bp->threads, "", bpt->n_cached);
     }
 
   return s;
@@ -646,7 +642,7 @@ format_vlib_buffer_pool_all (u8 *s, va_list *va)
   vlib_buffer_main_t *bm = vm->buffer_main;
   vlib_buffer_pool_t *bp;
 
-  s = format (s, "%U", format_vlib_buffer_pool, vm, 0, detail);
+  s = format (s, "%U", format_vlib_buffer_pool, vm, NULL, detail);
 
   vec_foreach (bp, bm->buffer_pools)
     s = format (s, "\n%U", format_vlib_buffer_pool, vm, bp, detail);
@@ -709,8 +705,10 @@ vlib_buffer_main_init_numa_alloc (struct vlib_main_t *vm, u32 numa_node,
 					vlib_buffer_get_default_data_size
 					(vm));
   if (buffer_size > pagesize)
-    return clib_error_return (0, "buffer size (%llu) is greater than page "
-			      "size (%llu)", buffer_size, pagesize);
+    return clib_error_return (0,
+			      "buffer size (%u) is greater than page "
+			      "size (%llu)",
+			      buffer_size, pagesize);
 
   if (default_buffers_per_numa == 0)
     default_buffers_per_numa = unpriv ?

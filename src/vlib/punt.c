@@ -264,6 +264,7 @@ punt_reg_mk_dp (vlib_punt_reason_t reason)
   /* atomic update of the DP */
   punt_dp_db[reason] = edges;
 
+  vec_free (pris);
   vec_free (old);
 }
 

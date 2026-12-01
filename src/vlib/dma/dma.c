@@ -38,8 +38,7 @@ vlib_dma_config_add (vlib_main_t *vm, vlib_dma_config_t *c)
       dma_log_info ("calling '%s' config_add_fn", b->name);
       if (b->config_add_fn (vm, cd))
 	{
-	  dma_log_info ("config %u added into backend %s", cd - dm->configs,
-			b->name);
+	  dma_log_info ("config %wd added into backend %s", cd - dm->configs, b->name);
 	  cd->backend_index = b - dm->backends;
 	  return cd - dm->configs;
 	}

@@ -191,6 +191,7 @@ show_stat_segment_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 		       0 /* verbose */);
     }
 
+  vec_free (show_data);
   return 0;
 }
 

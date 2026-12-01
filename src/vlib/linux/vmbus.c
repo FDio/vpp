@@ -343,30 +343,17 @@ vlib_vmbus_bind_to_uio (vlib_vmbus_addr_t * addr)
   if (error)
     goto done;
 
-  /* prefer the simplier driver_override model */
   vec_reset_length (s);
-  s = format (s, "%/driver_override%c", dev_dir_name, 0);
-  if (access ((char *) s, F_OK) == 0)
-    {
-      clib_sysfs_write ((char *) s, "%s", uio_drv_name);
-    }
-  else
-    {
-      vec_reset_length (s);
+  s = format (s, "%v/driver/unbind%c", dev_dir_name, 0);
+  error = clib_sysfs_write ((char *) s, "%U", format_vlib_vmbus_addr, addr);
 
-      s = format (s, "%v/driver/unbind%c", dev_dir_name, 0);
-      error =
-	clib_sysfs_write ((char *) s, "%U", format_vlib_vmbus_addr, addr);
+  if (error)
+    goto done;
 
-      if (error)
-	goto done;
+  vec_reset_length (s);
 
-      vec_reset_length (s);
-
-      s = format (s, "%s/%s/bind%c", sysfs_vmbus_drv_path, uio_drv_name, 0);
-      error =
-	clib_sysfs_write ((char *) s, "%U", format_vlib_vmbus_addr, addr);
-    }
+  s = format (s, "%s/%s/bind%c", sysfs_vmbus_drv_path, uio_drv_name, 0);
+  error = clib_sysfs_write ((char *) s, "%U", format_vlib_vmbus_addr, addr);
   vec_reset_length (s);
 
 done:

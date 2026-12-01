@@ -511,8 +511,7 @@ vlib_register_node (vlib_main_t *vm, vlib_node_registration_t *r, char *fmt,
 					  n->index);
 
 	if (p->stack == CLIB_MEM_VM_MAP_FAILED)
-	  clib_panic ("failed to allocate process stack (%d bytes)",
-		      1ULL << log2_n_stack_bytes);
+	  clib_panic ("failed to allocate process stack (%llu bytes)", 1ULL << log2_n_stack_bytes);
 
 	/* Process node's runtime index is really index into process
 	   pointer vector. */

@@ -354,8 +354,7 @@ vlib_fuse_reply_lookup (vlib_fuse_handle_t h, const struct fuse_in_header *in,
 {
   vlib_fuse_node_t *p = vlib_fuse_get_node (h, in->nodeid);
   vlib_fuse_node_t *n = 0;
-  log_debug ("FUSE_LOOKUP[%u]: nodeid %u name '%s'", in->unique, in->nodeid,
-	     name);
+  log_debug ("FUSE_LOOKUP[%lu]: nodeid %lu name '%s'", in->unique, in->nodeid, name);
 
   n = vlib_fuse_find_child_by_name (p, name, strlen (name));
 
@@ -382,8 +381,7 @@ vlib_fuse_reply_setattr (vlib_fuse_handle_t h, const struct fuse_in_header *in,
 {
   u32 supported_fattr = FATTR_LOCKOWNER | FATTR_SIZE;
 
-  log_debug ("FUSE_SETATTR[%u]: nodeid %u valid 0x%x", in->unique, in->nodeid,
-	     si->valid);
+  log_debug ("FUSE_SETATTR[%lu]: nodeid %lu valid 0x%x", in->unique, in->nodeid, si->valid);
 
   if (si->valid & ~supported_fattr)
     {
@@ -405,7 +403,7 @@ vlib_fuse_reply_setattr (vlib_fuse_handle_t h, const struct fuse_in_header *in,
 static void
 vlib_fuse_reply_getattr (vlib_fuse_handle_t h, const struct fuse_in_header *in)
 {
-  log_debug ("FUSE_GETATTR[%u]: nodeid %u", in->unique, in->nodeid);
+  log_debug ("FUSE_GETATTR[%lu]: nodeid %lu", in->unique, in->nodeid);
 
   struct fuse_attr_out o = { .attr_valid = 5 };
   vlib_fuse_fill_attr (h, in->nodeid, &o.attr);
@@ -434,9 +432,8 @@ vlib_fuse_reply_init (vlib_fuse_handle_t h, const struct fuse_in_header *in,
     .time_gran = 1,
   };
 
-  log_debug ("FUSE_INIT[%u]: version %u.%u max_readahead %lu flags 0x%x",
-	     in->unique, init_in->major, init_in->minor,
-	     init_in->max_readahead, init_in->flags);
+  log_debug ("FUSE_INIT[%lu]: version %u.%u max_readahead %u flags 0x%x", in->unique,
+	     init_in->major, init_in->minor, init_in->max_readahead, init_in->flags);
 
   if (minor < 12)
     payload_len = offsetof (struct fuse_init_out, flags);
@@ -472,8 +469,8 @@ vlib_fuse_reply_readdir (vlib_fuse_handle_t h, const struct fuse_in_header *in,
 {
   vlib_fuse_node_t *n = vlib_fuse_get_node (h, in->nodeid);
 
-  log_debug ("FUSE_READDIR[%u]: nodeid %u offset %u size %u", in->unique,
-	     in->nodeid, ri->offset, ri->size);
+  log_debug ("FUSE_READDIR[%lu]: nodeid %lu offset %lu size %u", in->unique, in->nodeid, ri->offset,
+	     ri->size);
 
   u8 *buf = 0, *p;
   u32 sz;
@@ -560,7 +557,7 @@ vlib_fuse_reply_open (vlib_main_t *vm, vlib_fuse_handle_t h, const struct fuse_i
   vlib_fuse_node_t *n = vlib_fuse_get_node (h, in->nodeid);
   int rv;
 
-  log_debug ("FUSE_OPEN[%u]: nodeid %u", in->unique, in->nodeid);
+  log_debug ("FUSE_OPEN[%lu]: nodeid %lu", in->unique, in->nodeid);
 
   if (n->type == DT_DIR)
     {
@@ -608,8 +605,7 @@ vlib_fuse_reply_read (vlib_main_t *vm, vlib_fuse_handle_t h,
   u32 size = ri->size;
   int rv;
 
-  log_debug ("FUSE_READ[%u]: nodeid %u offset %u size %u", in->unique,
-	     in->nodeid, off, size);
+  log_debug ("FUSE_READ[%lu]: nodeid %lu offset %llu size %u", in->unique, in->nodeid, off, size);
 
   if (!n->op_fn)
     return vlib_fuse_reply_errno (h, in, ENOTSUP);
@@ -630,7 +626,7 @@ vlib_fuse_reply_read (vlib_main_t *vm, vlib_fuse_handle_t h,
   if (rv < 0)
     return vlib_fuse_reply_errno (h, in, rv);
 
-  log_debug ("FUSE_READ[%u]: %u bytes read", in->unique, od.read.bytes_read);
+  log_debug ("FUSE_READ[%lu]: %u bytes read", in->unique, od.read.bytes_read);
   vlib_fuse_reply (h, in, od.read.bytes_read ? od.read.start : 0,
 		   od.read.bytes_read);
 }
@@ -645,8 +641,7 @@ vlib_fuse_reply_write (vlib_main_t *vm, vlib_fuse_handle_t h,
   u32 size = wi->size;
   int rv;
 
-  log_debug ("FUSE_WRITE[%u]: nodeid %u offset %u size %u", in->unique,
-	     in->nodeid, off, size);
+  log_debug ("FUSE_WRITE[%lu]: nodeid %lu offset %llu size %u", in->unique, in->nodeid, off, size);
 
   if (!n->op_fn)
     return vlib_fuse_reply_errno (h, in, ENOTSUP);
@@ -668,8 +663,7 @@ vlib_fuse_reply_write (vlib_main_t *vm, vlib_fuse_handle_t h,
   if (rv < 0)
     return vlib_fuse_reply_errno (h, in, rv);
 
-  log_debug ("FUSE_WRITE[%u]: %u bytes written", in->unique,
-	     od.write.bytes_written);
+  log_debug ("FUSE_WRITE[%lu]: %u bytes written", in->unique, od.write.bytes_written);
 
   vlib_fuse_reply (h, in,
 		   &(struct fuse_write_out){ .size = od.write.bytes_written },
@@ -683,7 +677,7 @@ vlib_fuse_reply_flush (vlib_main_t *vm, vlib_fuse_handle_t h,
 {
   vlib_fuse_node_t *n = vlib_fuse_get_node (h, in->nodeid);
   int rv;
-  log_debug ("FUSE_FLUSH[%u]: nodeid %u", in->unique, in->nodeid);
+  log_debug ("FUSE_FLUSH[%lu]: nodeid %lu", in->unique, in->nodeid);
   if (!n->op_fn)
     return vlib_fuse_reply_errno (h, in, ENOTSUP);
 
@@ -708,7 +702,7 @@ vlib_fuse_reply_release (vlib_main_t *vm, vlib_fuse_handle_t h,
   vlib_fuse_node_t *n = vlib_fuse_get_node (h, in->nodeid);
   int rv;
 
-  log_debug ("FUSE_RELEASE[%u]: nodeid %u", in->unique, in->nodeid);
+  log_debug ("FUSE_RELEASE[%lu]: nodeid %lu", in->unique, in->nodeid);
 
   if (!n->op_fn)
     return vlib_fuse_reply_errno (h, in, ENOTSUP);
@@ -938,7 +932,7 @@ vlib_fuse_read (vlib_main_t *vm, vlib_fuse_handle_t h)
 	  break;
 	case FUSE_FORGET:
 	case FUSE_BATCH_FORGET:
-	  log_debug ("FUSE_FORGET[%u]: opcode %u no reply", in->unique, in->opcode);
+	  log_debug ("FUSE_FORGET[%lu]: opcode %u no reply", in->unique, in->opcode);
 	  /* kernel does not expect a reply */
 	  break;
 	default:
@@ -1002,7 +996,7 @@ vlib_fuse_remove_node (vlib_fuse_handle_t h, vlib_fuse_nodeid_t ino,
 static clib_error_t *
 vlib_fuse_fd_error (struct clib_file *f)
 {
-  log_err ("fd err", 0);
+  log_err ("fd err");
   return 0;
 }
 

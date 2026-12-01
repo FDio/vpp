@@ -53,7 +53,8 @@ clib_error_t *vlib_sort_init_exit_functions
   u8 *constraint_tuple;
   u8 *this_constraint;
   char *prev_name;
-  u8 **orig, **closure;
+  u8 **orig, **closure = 0;
+  clib_error_t *error = 0;
   uword *p;
   int i, j, k;
   u8 *a_name, *b_name;
@@ -155,7 +156,10 @@ clib_error_t *vlib_sort_init_exit_functions
       this_constraint = constraints[i];
 
       if (comma_split (this_constraint, &a_name, &b_name))
-	return clib_error_return (0, "comma_split failed!");
+	{
+	  error = clib_error_return (0, "comma_split failed!");
+	  goto done;
+	}
 
       p = hash_get_mem (index_by_name, a_name);
       /*
@@ -182,7 +186,6 @@ clib_error_t *vlib_sort_init_exit_functions
 
       /* add a before b to the original set of constraints */
       orig[a_index][b_index] = 1;
-      vec_free (this_constraint);
     }
 
   /* Compute the positive transitive closure of the original constraints */
@@ -215,8 +218,10 @@ again:
 
   /* see if we got a partial order... */
   if (vec_len (result) != n_init_fns)
-    return clib_error_return
-      (0, "Failed to find a suitable init function order!");
+    {
+      error = clib_error_return (0, "Failed to find a suitable init function order!");
+      goto done;
+    }
 
   /*
    * We win.
@@ -237,6 +242,7 @@ again:
       *head = this_reg;
     }
 
+done:
   /* Finally, clean up all the fine data we allocated */
   hash_foreach_pair (hp, index_by_name,
   ({
@@ -246,11 +252,16 @@ again:
   for (i = 0; i < vec_len (keys_to_delete); i++)
     vec_free (keys_to_delete[i]);
   vec_free (keys_to_delete);
+  vec_free (init_f_names);
+  for (i = 0; i < vec_len (constraints); i++)
+    vec_free (constraints[i]);
+  vec_free (constraints);
   hash_free (reg_by_index);
   vec_free (result);
   clib_ptclosure_free (orig);
-  clib_ptclosure_free (closure);
-  return 0;
+  if (closure)
+    clib_ptclosure_free (closure);
+  return error;
 }
 
 /**
@@ -410,11 +421,13 @@ vlib_call_all_config_functions (vlib_main_t * vm,
 
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     {
-      u8 *s, *v;
+      u8 *s = 0, *v = 0;
 
       if (!unformat (input, "%s %v", &s, &v) || !(p = hash_get_mem (hash, s)))
 	{
 	  error = clib_error_create ("unknown input `%s %v'", s, v);
+	  vec_free (s);
+	  vec_free (v);
 	  goto done;
 	}
 
@@ -614,6 +627,7 @@ show_init_function_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   for (i = 0; i < vec_len (keys_to_delete); i++)
     vec_free (keys_to_delete[i]);
   vec_free (keys_to_delete);
+  vec_free (init_f_names);
   hash_free (reg_by_index);
 
   return 0;
