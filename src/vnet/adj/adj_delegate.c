@@ -6,6 +6,7 @@
 #include <vnet/adj/adj_delegate.h>
 #include <vnet/adj/adj.h>
 #include <vnet/adj/adj_internal.h>
+#include <vnet/fib/fib_walk.h>
 
 /*
  * The per-type vector of virtual function tables
@@ -156,6 +157,33 @@ adj_delegate_adj_created (ip_adjacency_t *adj)
             vft->adv_adj_created(adj_get_index(adj));
         }
     }
+}
+
+int
+adj_delegate_adj_is_up (const ip_adjacency_t *adj)
+{
+    const adj_delegate_t *aed;
+
+    vec_foreach(aed, adj->ia_delegates)
+    {
+        if (ad_vfts[aed->ad_type].adv_is_up &&
+            !ad_vfts[aed->ad_type].adv_is_up(aed))
+        {
+            return (0);
+        }
+    }
+
+    return (!0);
+}
+
+void
+adj_delegate_changed (adj_index_t ai)
+{
+    fib_node_back_walk_ctx_t ctx = {
+        .fnbw_reason = FIB_NODE_BW_REASON_FLAG_ADJ_UPDATE,
+    };
+
+    fib_walk_sync(FIB_NODE_TYPE_ADJ, ai, &ctx);
 }
 
 u8*

@@ -7,7 +7,6 @@
 
 #include <vnet/adj/adj_delegate.h>
 #include <vnet/adj/adj_nbr.h>
-#include <vnet/fib/fib_walk.h>
 
 /**
  * Distillation of the BFD session states into a go/no-go for using
@@ -47,6 +46,11 @@ typedef struct adj_bfd_delegate_t_
 */
 static adj_bfd_delegate_t *abd_pool;
 
+/**
+ * The delegate type, allocated when the module registers
+ */
+static adj_delegate_type_t adj_bfd_delegate_type;
+
 static inline adj_bfd_delegate_t*
 adj_bfd_from_base (adj_delegate_t *ad)
 {
@@ -80,19 +84,6 @@ adj_bfd_bfd_state_to_fib (bfd_state_e bstate)
         return (ADJ_BFD_STATE_DOWN);
     }
     return (ADJ_BFD_STATE_DOWN);
-}
-
-static void
-adj_bfd_update_walk (adj_index_t ai)
-{
-    /*
-     * initiate a backwalk of dependent children
-     * to notify of the state change of this adj.
-     */
-    fib_node_back_walk_ctx_t ctx = {
-        .fnbw_reason = FIB_NODE_BW_REASON_FLAG_ADJ_UPDATE,
-    };
-    fib_walk_sync(FIB_NODE_TYPE_ADJ, ai, &ctx);
 }
 
 /**
@@ -148,7 +139,7 @@ adj_bfd_notify (bfd_listen_event_e event,
          */
         if ((ADJ_INDEX_INVALID != ai) &&
             (aed = adj_delegate_get(adj_get(ai),
-                                    ADJ_DELEGATE_BFD)))
+                                    adj_bfd_delegate_type)))
         {
             /*
              * already got state for this adj
@@ -171,8 +162,8 @@ adj_bfd_notify (bfd_listen_event_e event,
             abd->abd_state = ADJ_BFD_STATE_DOWN;
             abd->abd_index = session->bs_idx;
 
-            adj_delegate_add(adj_get(ai), ADJ_DELEGATE_BFD, abd - abd_pool);
-            adj_bfd_update_walk(ai);
+            adj_delegate_add(adj_get(ai), adj_bfd_delegate_type, abd - abd_pool);
+            adj_delegate_changed(ai);
         }
         break;
 
@@ -180,12 +171,12 @@ adj_bfd_notify (bfd_listen_event_e event,
         /*
          * state change up/down and
          */
-        abd = adj_bfd_from_base(adj_delegate_get(adj_get(ai), ADJ_DELEGATE_BFD));
+        abd = adj_bfd_from_base(adj_delegate_get(adj_get(ai), adj_bfd_delegate_type));
 
         if (NULL != abd)
         {
             abd->abd_state = adj_bfd_bfd_state_to_fib(session->local_state);
-            adj_bfd_update_walk(ai);
+            adj_delegate_changed(ai);
         }
         /*
          * else
@@ -197,7 +188,7 @@ adj_bfd_notify (bfd_listen_event_e event,
         /*
          * session has been removed.
          */
-        abd = adj_bfd_from_base(adj_delegate_get(adj_get(ai), ADJ_DELEGATE_BFD));
+        abd = adj_bfd_from_base(adj_delegate_get(adj_get(ai), adj_bfd_delegate_type));
 
         if (NULL != abd)
         {
@@ -205,10 +196,10 @@ adj_bfd_notify (bfd_listen_event_e event,
              * has an associated BFD tracking delegate
              * remove the BFD tracking delegate, update children
              */
-            adj_delegate_remove(ai, ADJ_DELEGATE_BFD);
+            adj_delegate_remove(ai, adj_bfd_delegate_type);
             pool_put(abd_pool, abd);
 
-            adj_bfd_update_walk(ai);
+            adj_delegate_changed(ai);
         }
         /*
          * else
@@ -218,27 +209,12 @@ adj_bfd_notify (bfd_listen_event_e event,
     }
 }
 
-int
-adj_bfd_is_up (adj_index_t ai)
+static int
+adj_bfd_is_up (const adj_delegate_t *aed)
 {
-    const adj_bfd_delegate_t *abd;
+    const adj_bfd_delegate_t *abd = adj_bfd_from_const_base(aed);
 
-    abd = adj_bfd_from_base(adj_delegate_get(adj_get(ai), ADJ_DELEGATE_BFD));
-
-    if (NULL == abd)
-    {
-        /*
-         * no BFD tracking - resolved
-         */
-        return (!0);
-    }
-    else
-    {
-        /*
-         * defer to the state of the BFD tracking
-         */
-        return (ADJ_BFD_STATE_UP == abd->abd_state);
-    }
+    return (ADJ_BFD_STATE_UP == abd->abd_state);
 }
 
 /**
@@ -258,6 +234,7 @@ adj_delegate_fmt_bfd (const adj_delegate_t *aed, u8 *s)
 
 const static adj_delegate_vft_t adj_delegate_vft = {
   .adv_format = adj_delegate_fmt_bfd,
+  .adv_is_up = adj_bfd_is_up,
 };
 
 static clib_error_t *
@@ -265,7 +242,7 @@ adj_bfd_main_init (vlib_main_t * vm)
 {
     bfd_register_listener(adj_bfd_notify);
 
-    adj_delegate_register_type (ADJ_DELEGATE_BFD, &adj_delegate_vft);
+    adj_bfd_delegate_type = adj_delegate_register_new_type (&adj_delegate_vft);
 
     return (0);
 }

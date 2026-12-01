@@ -24,10 +24,6 @@
  */
 typedef enum adj_delegate_type_t_ {
     /**
-     * BFD session state
-     */
-    ADJ_DELEGATE_BFD,
-    /**
      * Stacking of a midchain's nexthop
      */
     ADJ_DELEGATE_MIDCHAIN,
@@ -80,6 +76,12 @@ typedef void (*adj_delegate_adj_created_t)(adj_index_t ai);
 typedef void (*adj_delegate_adj_modified_t)(adj_delegate_t *aed);
 
 /**
+ * Return true if the adjacency can be used for forwarding as far as this
+ * delegate is concerned. An adjacency is up when all its delegates agree.
+ */
+typedef int (*adj_delegate_is_up_t)(const adj_delegate_t *aed);
+
+/**
  * An ADJ delegate virtual function table
  */
 typedef struct adj_delegate_vft_t_ {
@@ -87,6 +89,7 @@ typedef struct adj_delegate_vft_t_ {
     adj_delegate_adj_deleted_t adv_adj_deleted;
     adj_delegate_adj_modified_t adv_adj_modified;
     adj_delegate_adj_created_t adv_adj_created;
+    adj_delegate_is_up_t adv_is_up;
 } adj_delegate_vft_t;
 
 /**
@@ -95,8 +98,16 @@ typedef struct adj_delegate_vft_t_ {
  * @param ai The adjacency to remove the delegate from
  * @param type The type of delegate being removed
  */
-extern void adj_delegate_remove(adj_index_t ai,
-                                adj_delegate_type_t type);
+__clib_export extern void adj_delegate_remove(adj_index_t ai,
+                                              adj_delegate_type_t type);
+
+/**
+ * @brief Tell the children of an adjacency that the state of one of its
+ * delegates has changed, so that they re-evaluate it.
+ *
+ * @param ai The adjacency
+ */
+__clib_export extern void adj_delegate_changed(adj_index_t ai);
 
 /**
  * @brief Add a delegate to an adjacency

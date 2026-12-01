@@ -1597,27 +1597,7 @@ fib_entry_is_host (fib_node_index_t fib_entry_index)
 int
 fib_entry_is_resolved (fib_node_index_t fib_entry_index)
 {
-    fib_entry_delegate_t *fed;
-    fib_entry_t *fib_entry;
-
-    fib_entry = fib_entry_get(fib_entry_index);
-
-    fed = fib_entry_delegate_find(fib_entry, FIB_ENTRY_DELEGATE_BFD);
-
-    if (NULL == fed)
-    {
-        /*
-         * no BFD tracking - consider it resolved.
-         */
-        return (!0);
-    }
-    else
-    {
-        /*
-         * defer to the state of the BFD tracking
-         */
-        return (FIB_BFD_STATE_UP == fed->fd_bfd_state);
-    }
+    return (fib_entry_delegate_is_resolved(fib_entry_get(fib_entry_index)));
 }
 
 void
