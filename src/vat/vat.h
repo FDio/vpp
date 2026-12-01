@@ -189,9 +189,6 @@ typedef struct vat_main_
   /* exec mode toggle */
   int exec_mode;
 
-  /* Regenerate the interface table */
-  volatile int regenerate_interface_table;
-
   /* flag for JSON output format */
   u8 json_output;
 
@@ -223,8 +220,6 @@ typedef struct vat_main_
 
   struct vat_registered_features_t *feature_function_registrations;
 
-  int (*api_sw_interface_dump) (struct vat_main_ *);
-
   /* Convenience */
   vlib_main_t *vlib_main;
 } vat_main_t;
@@ -235,7 +230,6 @@ void vat_suspend (vlib_main_t * vm, f64 interval);
 f64 vat_time_now (vat_main_t * vam);
 void errmsg (char *fmt, ...);
 void vat_api_hookup (vat_main_t * vam);
-int api_sw_interface_dump (vat_main_t * vam);
 void do_one_file (vat_main_t * vam);
 int exec (vat_main_t * vam);
 

@@ -237,17 +237,10 @@ done
 # vpp-plugins
 #
 mkdir -p -m755 %{buildroot}%{_libdir}/vpp_plugins
-mkdir -p -m755 %{buildroot}%{_libdir}/vpp_api_test_plugins
 for file in $(cd %{_vpp_plugins_lib_dir}/vpp_plugins && find -type f -print)
 do
         install -p -m 644 %{_vpp_plugins_lib_dir}/vpp_plugins/$file \
            %{buildroot}/%{_libdir}/vpp_plugins/$file
-done
-
-for file in $(cd %{_vpp_plugins_lib_dir}/vpp_api_test_plugins && find -type f -print)
-do
-        install -p -m 644 %{_vpp_plugins_lib_dir}/vpp_api_test_plugins/$file \
-           %{buildroot}/%{_libdir}/vpp_api_test_plugins/$file
 done
 
 for file in $(find %{_vpp_install_dir}/vpp/share/vpp/api/plugins -type f -name '*.api.json' -print )
@@ -287,7 +280,6 @@ export NO_BRP_CHECK_RPATH=true
 
 %files -n %{lname}
 %exclude %{_libdir}/vpp_plugins
-%exclude %{_libdir}/vpp_api_test_plugins
 %{_libdir}/*.so.*
 
 %files api-lua
@@ -313,8 +305,6 @@ export NO_BRP_CHECK_RPATH=true
 
 %files plugins
 %dir %{_libdir}/vpp_plugins
-%dir %{_libdir}/vpp_api_test_plugins
 %{_libdir}/vpp_plugins/*.so*
-%{_libdir}/vpp_api_test_plugins/*.so*
 
 %changelog
