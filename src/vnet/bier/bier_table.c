@@ -652,7 +652,7 @@ bier_table_route_path_remove (const bier_table_id_t *btid,
     fib_route_path_t *brp = NULL, *t_paths = NULL;
     index_t bfmi, bti, bei;
     bier_table_t *bt;
-    u32 ii;
+    int ii;
 
     bt = bier_table_find(btid);
 
@@ -672,27 +672,27 @@ bier_table_route_path_remove (const bier_table_id_t *btid,
     /*
      * set the FIB index in the path to the BIER table index
      */
-    vec_foreach_index(ii, brps)
-    {
-        brp = &brps[ii];
-        bfmi = bier_fmask_db_find(bti, brp);
+    vec_foreach_index_backwards (ii, brps)
+      {
+	brp = &brps[ii];
+	bfmi = bier_fmask_db_find (bti, brp);
 
-        if (INDEX_INVALID == bfmi)
-        {
-            /*
-             * no matching fmask, not a path we can remove
-             */
-            vec_del1(brps, ii);
-            continue;
-        }
+	if (INDEX_INVALID == bfmi)
+	  {
+	    /*
+	     * no matching fmask, not a path we can remove
+	     */
+	    vec_del1 (brps, ii);
+	    continue;
+	  }
 
-        /*
-         * then modify the path to resolve via this fmask object
-         * and use it to resolve the BIER entry.
-         */
-        brp->frp_flags = FIB_ROUTE_PATH_BIER_FMASK;
-        brp->frp_bier_fmask = bfmi;
-    }
+	/*
+	 * then modify the path to resolve via this fmask object
+	 * and use it to resolve the BIER entry.
+	 */
+	brp->frp_flags = FIB_ROUTE_PATH_BIER_FMASK;
+	brp->frp_bier_fmask = bfmi;
+      }
 
     if (0 == vec_len(brps))
     {
