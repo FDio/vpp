@@ -42,6 +42,9 @@ func init() {
 		VppConnectUdpUnknownCapsuleTest, VppConnectUdpClientCloseTest, VppConnectUdpInvalidTargetTest, VppConnectUdpServerCloseTest,
 		VppConnectUdpStressTest, VppConnectUdpHttp2LegacyHttpsTest)
 	RegisterVppUdpProxyMWTests(VppProxyUdpMigrationMWTest, VppConnectUdpStressMWTest)
+	var finWait2Config Stanza
+	finWait2Config.NewStanza("tcp").Append("finwait2-time 5").Close()
+	SetVppUdpProxyTestStartupConfig(finWait2Config, VppConnectUdpServerCloseTest)
 	RegisterEnvoyProxyTests(EnvoyHttpGetTcpTest, EnvoyHttpPutTcpTest)
 	RegisterNginxProxyTests(NginxMirroringTest, MirrorMultiThreadTest)
 	RegisterMasqueTests(VppConnectProxyClientDownloadUdpTest, VppConnectProxyClientUploadUdpTest, VppConnectProxyMemLeakTest,
@@ -584,6 +587,7 @@ func VppConnectUdpServerCloseTest(s *VppUdpProxySuite) {
 	vppProxy.Disconnect()
 	cmd := fmt.Sprintf("test proxy server fifo-size 512k server-uri http://%s/%d", s.VppProxyAddr(), s.Ports.Proxy)
 	Log(vppProxy.Vppctl(cmd))
+	baseline := vppProxy.Vppctl("show session")
 
 	proxyAddress := fmt.Sprintf("%s:%d", s.VppProxyAddr(), s.Ports.Proxy)
 	targetUri := fmt.Sprintf("http://%s:%d/.well-known/masque/udp/%s/%d/", s.VppProxyAddr(), s.Ports.Proxy, s.ServerAddr(), s.Ports.Server)
@@ -599,19 +603,16 @@ func VppConnectUdpServerCloseTest(s *VppUdpProxySuite) {
 	err = c.WriteDgramCapsule(data)
 	AssertNil(err, fmt.Sprint(err))
 
-	proxyClientConn := fmt.Sprintf("[T] %s:%d->%s", s.VppProxyAddr(), s.Ports.Proxy, s.ClientAddr())
-	proxyTargetConn := fmt.Sprintf("[U] %s:", s.Interfaces.Server.Ip4Address)
-	for range 10 {
-		o := vppProxy.Vppctl("show session verbose 2")
-		if !strings.Contains(o, proxyClientConn) {
-			break
-		}
-		time.Sleep(3 * time.Second)
-	}
-	sessions := vppProxy.Vppctl("show session verbose 2")
-	Log(sessions)
-	AssertNotContains(sessions, proxyClientConn, "client-proxy session not closed")
-	AssertNotContains(sessions, proxyTargetConn, "proxy-server session not closed")
+	AssertNil(c.Conn.SetReadDeadline(time.Now().Add(10 * time.Second)))
+	var b [1]byte
+	_, err = c.Conn.Read(b[:])
+	AssertMatchError(err, io.EOF, "proxy must close the tunnel after the target closes")
+
+	// Keep the client socket open so the proxy must expire FIN_WAIT_2.
+	Eventually(func() string {
+		return vppProxy.Vppctl("show session")
+	}, 15*time.Second, 200*time.Millisecond).Should(Equal(baseline), "TCP, HTTP, and UDP sessions must be freed")
+	AssertContains(vppProxy.Vppctl("show tcp stats"), " 1 timeout fin-wait-2")
 }
 
 func VppConnectUdpInvalidTargetTest(s *VppUdpProxySuite) {
@@ -855,6 +856,12 @@ func VppConnectUdpStressMWTest(s *VppUdpProxySuite) {
 	vppProxy.Disconnect()
 
 	vppConnectUdpStressLoad(s)
+}
+
+func setupMasqueWithClientTimeWait(s *MasqueSuite, serverExtraArgs ...string) {
+	var tcpConfig Stanza
+	tcpConfig.NewStanza("tcp").Append("timewait-time 5").Close()
+	s.SetupTestWithClientConfig(tcpConfig, serverExtraArgs...)
 }
 
 func vppConnectProxyClientCheckCleanup(s *MasqueSuite) {
@@ -1161,7 +1168,7 @@ func VppConnectProxyClientTargetUnreachableMWTest(s *MasqueSuite) {
 
 func VppConnectProxyClientServerClosedTcpMWTest(s *MasqueSuite) {
 	s.CpusPerVppContainer = 3
-	s.SetupTest()
+	setupMasqueWithClientTimeWait(s)
 	s.StartNginxServer()
 	clientVpp := s.Containers.VppClient.VppInstance
 	s.ProxyClientConnect("tcp", s.Ports.Nginx)
@@ -1307,7 +1314,7 @@ func VppConnectProxyMemLeakTest(s *MasqueSuite) {
 
 func VppConnectProxyClientStressMWTest(s *MasqueSuite) {
 	s.CpusPerVppContainer = 3
-	s.SetupTest()
+	setupMasqueWithClientTimeWait(s)
 	s.StartNginxServer()
 	s.ProxyClientConnect("tcp", s.Ports.Nginx)
 
@@ -1431,7 +1438,7 @@ func VppConnectProxyHttp3ServerClosedTcpMWTest(s *MasqueSuite) {
 
 func VppConnectProxyHttp3StressMWTest(s *MasqueSuite) {
 	s.CpusPerVppContainer = 3
-	s.SetupTest("http3")
+	setupMasqueWithClientTimeWait(s, "http3")
 	s.StartNginxServer()
 	s.ProxyClientConnect("tcp", s.Ports.Nginx, "http3")
 
@@ -1880,13 +1887,13 @@ func vppConnectProxyFinDrainTcp(s *MasqueSuite, isHttp3 bool) {
 
 func VppConnectProxyHttp2FinDrainTcpMWTest(s *MasqueSuite) {
 	s.CpusPerVppContainer = 3
-	s.SetupTest()
+	setupMasqueWithClientTimeWait(s)
 	vppConnectProxyFinDrainTcp(s, false)
 }
 
 func VppConnectProxyHttp3FinDrainTcpMWTest(s *MasqueSuite) {
 	s.CpusPerVppContainer = 3
-	s.SetupTest("http3")
+	setupMasqueWithClientTimeWait(s, "http3")
 	vppConnectProxyFinDrainTcp(s, true)
 }
 
