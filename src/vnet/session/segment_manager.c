@@ -1668,7 +1668,6 @@ sm_custom_segment_discard (segment_manager_t *sm, u64 table_handle, u32 seg_ctx_
 {
   custom_segments_ctx_t *seg_ctx;
   custom_segment_t *ct_seg;
-  fifo_segment_t *fs;
   u32 fs_index;
 
   seg_ctx = pool_elt_at_index (smm->custom_seg_ctxs, seg_ctx_index);
@@ -1683,9 +1682,7 @@ sm_custom_segment_discard (segment_manager_t *sm, u64 table_handle, u32 seg_ctx_
     }
 
   clib_rwlock_writer_lock (&sm->segments_rwlock);
-  fs = segment_manager_get_segment_if_valid (sm, fs_index);
-  if (fs)
-    sm_segment_free (sm, fs);
+  sm_segment_free (sm, segment_manager_get_segment (sm, fs_index));
   clib_rwlock_writer_unlock (&sm->segments_rwlock);
 }
 
@@ -1803,7 +1800,6 @@ segment_manager_alloc_session_fifos_ct (session_t *s, segment_manager_t *sm,
 	    {
 	      sm_custom_segment_discard (sm, table_handle, sct->seg_ctx_index, sct->ct_seg_index);
 	      clib_rwlock_writer_unlock (&smm->custom_segs_lock);
-	      sct->seg_ctx_index = sct->ct_seg_index = ~0;
 	      return rv;
 	    }
 	  sm_custom_segment_notify (server_wrk, sm, fs_index, sct->client_wrk);
@@ -1838,7 +1834,6 @@ segment_manager_alloc_session_fifos_ct (session_t *s, segment_manager_t *sm,
 	  if (!server_cnt || !client_cnt)
 	    sm_custom_segment_unused (sm, fs_index, sct->seg_ctx_index, sct->ct_seg_index,
 				      !client_cnt, !server_cnt);
-	  sct->seg_ctx_index = sct->ct_seg_index = ~0;
 
 	  return rv;
 	}
