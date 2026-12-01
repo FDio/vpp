@@ -6,8 +6,20 @@
 #include <vnet/fib/fib_entry_delegate.h>
 #include <vnet/fib/fib_entry.h>
 #include <vnet/fib/fib_attached_export.h>
+#include <vnet/fib/fib_walk.h>
 
 static fib_entry_delegate_t *fib_entry_delegate_pool;
+
+/*
+ * The per-type vector of virtual function tables of the types registered
+ * at run time
+ */
+static fib_entry_delegate_vft_t *fed_vfts;
+
+/**
+ * The value of the last dynamically allocated delegate type
+ */
+static fib_entry_delegate_type_t fed_max_id = FIB_ENTRY_DELEGATE_LAST;
 
 fib_entry_delegate_t *
 fib_entry_delegate_get (index_t fedi)
@@ -166,19 +178,12 @@ fib_entry_delegate_type_to_chain_type (fib_entry_delegate_type_t fdt)
     case FIB_ENTRY_DELEGATE_COVERED:
     case FIB_ENTRY_DELEGATE_ATTACHED_IMPORT:
     case FIB_ENTRY_DELEGATE_ATTACHED_EXPORT:
-    case FIB_ENTRY_DELEGATE_BFD:
     case FIB_ENTRY_DELEGATE_TRACK:
         break;
     }
     ASSERT(0);
     return (FIB_FORW_CHAIN_TYPE_UNICAST_IP4);
 }
-
-/**
- * typedef for printing a delegate
- */
-typedef u8 * (*fib_entry_delegate_format_t)(const fib_entry_delegate_t *fed,
-                                            u8 *s);
 
 /**
  * Print a delegate that represents a forwarding chain
@@ -236,18 +241,6 @@ fib_entry_delegate_fmt_export (const fib_entry_delegate_t *fed,
 }
 
 /**
- * Print a delegate that represents BFD tracking
- */
-static u8 *
-fib_entry_delegate_fmt_bfd (const fib_entry_delegate_t *fed,
-                               u8 *s)
-{
-    s = format(s, "BFD:%d", fed->fd_bfd_state);
-
-    return (s);
-}
-
-/**
  * Print a delegate that represents tracking
  */
 static u8 *
@@ -278,9 +271,56 @@ static fib_entry_delegate_format_t fed_formatters[] =
     [FIB_ENTRY_DELEGATE_COVERED] = fib_entry_delegate_fmt_covered,
     [FIB_ENTRY_DELEGATE_ATTACHED_IMPORT] = fib_entry_delegate_fmt_import,
     [FIB_ENTRY_DELEGATE_ATTACHED_EXPORT] = fib_entry_delegate_fmt_export,
-    [FIB_ENTRY_DELEGATE_BFD] = fib_entry_delegate_fmt_bfd,
     [FIB_ENTRY_DELEGATE_TRACK] = fib_entry_delegate_fmt_track,
 };
+
+fib_entry_delegate_type_t
+fib_entry_delegate_register_new_type (const fib_entry_delegate_vft_t *vft)
+{
+    fib_entry_delegate_type_t type;
+
+    type = ++fed_max_id;
+
+    vec_validate(fed_vfts, type);
+    fed_vfts[type] = *vft;
+
+    return (type);
+}
+
+void
+fib_entry_delegate_changed (fib_node_index_t fei)
+{
+    fib_node_back_walk_ctx_t ctx = {
+        .fnbw_reason = FIB_NODE_BW_REASON_FLAG_EVALUATE,
+    };
+
+    fib_walk_sync(FIB_NODE_TYPE_ENTRY, fei, &ctx);
+}
+
+int
+fib_entry_delegate_is_resolved (const fib_entry_t *fib_entry)
+{
+    const fib_entry_delegate_vft_t *vft;
+    fib_entry_delegate_t *fed;
+    index_t *fedi;
+
+    vec_foreach(fedi, fib_entry->fe_delegates)
+    {
+        fed = fib_entry_delegate_get(*fedi);
+
+        if (fed->fd_type > FIB_ENTRY_DELEGATE_LAST)
+        {
+            vft = &fed_vfts[fed->fd_type];
+
+            if (vft->fedv_is_resolved && !vft->fedv_is_resolved(fed))
+            {
+                return (0);
+            }
+        }
+    }
+
+    return (!0);
+}
 
 u8 *
 format_fib_entry_delegate (u8 * s, va_list * args)
@@ -290,6 +330,11 @@ format_fib_entry_delegate (u8 * s, va_list * args)
 
     fedi = va_arg (*args, index_t);
     fed = fib_entry_delegate_get(fedi);
+
+    if (fed->fd_type > FIB_ENTRY_DELEGATE_LAST)
+    {
+        return (fed_vfts[fed->fd_type].fedv_format(fed, s));
+    }
 
     return (fed_formatters[fed->fd_type](fed, s));
 }

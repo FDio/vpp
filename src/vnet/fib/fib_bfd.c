@@ -8,7 +8,22 @@
 #include <vnet/fib/fib_entry_delegate.h>
 #include <vnet/fib/fib_entry.h>
 #include <vnet/fib/fib_table.h>
-#include <vnet/fib/fib_walk.h>
+
+/**
+ * Distillation of the BFD session states into a go/no-go for using
+ * the associated tracked FIB entry
+ */
+typedef enum fib_bfd_state_t_
+{
+    FIB_BFD_STATE_UP,
+    FIB_BFD_STATE_DOWN,
+} fib_bfd_state_t;
+
+/**
+ * The delegate type, allocated when the module registers.
+ * The state of the BFD session is stored in the delegate's index.
+ */
+static fib_entry_delegate_type_t fib_bfd_delegate_type;
 
 static fib_bfd_state_t
 fib_bfd_bfd_state_to_fib (bfd_state_e bstate)
@@ -23,19 +38,6 @@ fib_bfd_bfd_state_to_fib (bfd_state_e bstate)
         return (FIB_BFD_STATE_DOWN);
     }
     return (FIB_BFD_STATE_DOWN);
-}
-
-static void
-fib_bfd_update_walk (fib_node_index_t fei)
-{
-    /*
-     * initiate a backwalk of dependent children
-     * to notify of the state change of this entry.
-     */
-    fib_node_back_walk_ctx_t ctx = {
-        .fnbw_reason = FIB_NODE_BW_REASON_FLAG_EVALUATE,
-    };
-    fib_walk_sync(FIB_NODE_TYPE_ENTRY, fei, &ctx);
 }
 
 /**
@@ -85,7 +87,7 @@ fib_bfd_notify (bfd_listen_event_e event,
          */
         if ((FIB_NODE_INDEX_INVALID != fei) &&
             (fed = fib_entry_delegate_find(fib_entry_get(fei),
-                                           FIB_ENTRY_DELEGATE_BFD)))
+                                           fib_bfd_delegate_type)))
         {
             /*
              * already got state for this entry
@@ -103,7 +105,7 @@ fib_bfd_notify (bfd_listen_event_e event,
             fib_entry_lock(fei);
 
             fed = fib_entry_delegate_find_or_add(fib_entry_get(fei),
-                                                 FIB_ENTRY_DELEGATE_BFD);
+                                                 fib_bfd_delegate_type);
 
             /*
              * pretend the session is up and skip the walk.
@@ -112,7 +114,7 @@ fib_bfd_notify (bfd_listen_event_e event,
              * for the first BFD UP/DOWN before we let the session's state
              * influence forwarding.
              */
-            fed->fd_bfd_state = FIB_BFD_STATE_UP;
+            fed->fd_index = FIB_BFD_STATE_UP;
         }
         break;
 
@@ -123,12 +125,12 @@ fib_bfd_notify (bfd_listen_event_e event,
         ASSERT(FIB_NODE_INDEX_INVALID != fei);
 
         fed = fib_entry_delegate_find(fib_entry_get(fei),
-                                      FIB_ENTRY_DELEGATE_BFD);
+                                      fib_bfd_delegate_type);
 
         if (NULL != fed)
         {
-            fed->fd_bfd_state = fib_bfd_bfd_state_to_fib(session->local_state);
-            fib_bfd_update_walk(fei);
+            fed->fd_index = fib_bfd_bfd_state_to_fib(session->local_state);
+            fib_entry_delegate_changed(fei);
         }
         /*
          * else
@@ -147,15 +149,15 @@ fib_bfd_notify (bfd_listen_event_e event,
              */
         }
         else if (fib_entry_delegate_find(fib_entry_get(fei),
-                                         FIB_ENTRY_DELEGATE_BFD))
+                                         fib_bfd_delegate_type))
         {
             /*
              * has an associated BFD tracking delegate
              * usource the entry and remove the BFD tracking delegate
              */
             fib_entry_delegate_remove(fib_entry_get(fei),
-                                      FIB_ENTRY_DELEGATE_BFD);
-            fib_bfd_update_walk(fei);
+                                      fib_bfd_delegate_type);
+            fib_entry_delegate_changed(fei);
 
             fib_table_entry_special_remove(key->fib_index,
                                            &pfx,
@@ -170,9 +172,29 @@ fib_bfd_notify (bfd_listen_event_e event,
     }
 }
 
+static int
+fib_bfd_is_resolved (const fib_entry_delegate_t *fed)
+{
+    return (FIB_BFD_STATE_UP == fed->fd_index);
+}
+
+static u8 *
+fib_bfd_delegate_format (const fib_entry_delegate_t *fed, u8 *s)
+{
+    return (format(s, "BFD:%d", fed->fd_index));
+}
+
+static const fib_entry_delegate_vft_t fib_bfd_delegate_vft = {
+    .fedv_format = fib_bfd_delegate_format,
+    .fedv_is_resolved = fib_bfd_is_resolved,
+};
+
 static clib_error_t *
 fib_bfd_main_init (vlib_main_t * vm)
 {
+    fib_bfd_delegate_type =
+        fib_entry_delegate_register_new_type(&fib_bfd_delegate_vft);
+
     bfd_register_listener(fib_bfd_notify);
 
     return (NULL);

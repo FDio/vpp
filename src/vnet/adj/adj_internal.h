@@ -124,15 +124,11 @@ extern u32 adj_dpo_get_urpf(const dpo_id_t *dpo);
 extern u16 adj_dpo_get_mtu(const dpo_id_t *dpo);
 
 /*
- * Adj BFD
- */
-extern int adj_bfd_is_up (adj_index_t ai);
-
-/*
  * Adj delegates
  */ 
 extern void adj_delegate_adj_deleted(ip_adjacency_t *adj);
 extern void adj_delegate_adj_created(ip_adjacency_t *adj);
+extern int adj_delegate_adj_is_up(const ip_adjacency_t *adj);
 extern void adj_delegate_adj_modified(ip_adjacency_t *adj);
 extern u8* adj_delegate_format(u8* s, ip_adjacency_t *adj);
 

@@ -548,7 +548,7 @@ adj_get_sw_if_index (adj_index_t ai)
 int
 adj_is_up (adj_index_t ai)
 {
-    return (adj_bfd_is_up(ai));
+    return (adj_delegate_adj_is_up(adj_get(ai)));
 }
 
 /**
