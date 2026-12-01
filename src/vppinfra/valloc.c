@@ -309,8 +309,7 @@ format_valloc (u8 *s, va_list *va)
 
   clib_spinlock_lock_if_init (&vam->lock);
 
-  s = format (s, "%d chunks, first index %d\n",
-	      pool_elts (vam->chunks), vam->first_index);
+  s = format (s, "%wd chunks, first index %d\n", pool_elts (vam->chunks), vam->first_index);
 
   if (verbose)
     {
@@ -330,8 +329,7 @@ format_valloc (u8 *s, va_list *va)
 	    }
 	  else if (p[0] != index)
 	    {
-	      s = format (s, "   BUG: baseva in hash table %d not %d!\n",
-			  p[0], index);
+	      s = format (s, "   BUG: baseva in hash table %wd not %d!\n", p[0], index);
 	    }
 	  index = ch->next;
 	}

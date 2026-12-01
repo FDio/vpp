@@ -766,8 +766,7 @@ format_pmalloc_page (u8 * s, va_list * va)
   if (pp->chunks == 0)
     return s;
 
-  s = format (s, "free %u chunks %u free-chunks %d ",
-	      (pp->n_free_blocks) << PMALLOC_LOG2_BLOCK_SZ,
+  s = format (s, "free %u chunks %wu free-chunks %d ", (pp->n_free_blocks) << PMALLOC_LOG2_BLOCK_SZ,
 	      pool_elts (pp->chunks), pp->n_free_chunks);
 
   if (verbose >= 2)

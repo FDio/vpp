@@ -19,19 +19,19 @@ format_perfmon_bundle_default (u8 *s, va_list *args)
     case 0:
       return format (s, "%5.2f", (f64) d[1] / d[0]);
     case 1:
-      return format (s, "%8u", d[0]);
+      return format (s, "%8llu", d[0]);
     case 2:
       return format (s, "%8.2f", (f64) d[0] / c->n_ops);
     case 3:
-      return format (s, "%8u", d[1]);
+      return format (s, "%8llu", d[1]);
     case 4:
       return format (s, "%8.2f", (f64) d[1] / c->n_ops);
     case 5:
-      return format (s, "%9u", d[2]);
+      return format (s, "%9llu", d[2]);
     case 6:
       return format (s, "%9.2f", (f64) d[2] / c->n_ops);
     case 7:
-      return format (s, "%10u", d[3]);
+      return format (s, "%10llu", d[3]);
     case 8:
       return format (s, "%10.2f", (f64) d[3] / c->n_ops);
 #ifdef __x86_64__

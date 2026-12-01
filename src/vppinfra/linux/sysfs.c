@@ -119,8 +119,8 @@ clib_sysfs_set_nr_hugepages (int numa_node, int log2_page_size, int nr)
     }
 
   vec_dec_len (p, 1);
-  p = format (p, "/hugepages/hugepages-%ukB/nr_hugepages%c", page_size, 0);
-  clib_sysfs_write ((char *) p, "%d", nr);
+  p = format (p, "/hugepages/hugepages-%wukB/nr_hugepages%c", page_size, 0);
+  error = clib_sysfs_write ((char *) p, "%d", nr);
 
 done:
   vec_free (p);
@@ -172,8 +172,7 @@ clib_sysfs_get_xxx_hugepages (char *type, int numa_node,
     }
 
   vec_dec_len (p, 1);
-  p = format (p, "/hugepages/hugepages-%ukB/%s_hugepages%c", page_size,
-	      type, 0);
+  p = format (p, "/hugepages/hugepages-%wukB/%s_hugepages%c", page_size, type, 0);
   error = clib_sysfs_read ((char *) p, "%d", val);
 
 done:
@@ -222,8 +221,8 @@ clib_sysfs_prealloc_hugepages (int numa_node, int log2_page_size, int nr)
   error = clib_sysfs_get_nr_hugepages (numa_node, log2_page_size, &n);
   if (error)
     return error;
-  clib_warning ("pre-allocating %u additional %uK hugepages on numa node %u",
-		needed, page_size, numa_node);
+  clib_warning ("pre-allocating %u additional %wuK hugepages on numa node %u", needed, page_size,
+		numa_node);
   return clib_sysfs_set_nr_hugepages (numa_node, log2_page_size, n + needed);
 }
 

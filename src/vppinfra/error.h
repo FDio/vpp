@@ -113,37 +113,28 @@ do {							\
     return clib_error_return (_error_return_if, 0);	\
 } while (0)
 
-#define ERROR_ASSERT(truth)			\
-({						\
-  clib_error_t * _error_assert = 0;		\
-  if (CLIB_DEBUG > 0 && ! (truth))		\
-    {						\
-      _error_assert = clib_error_return_fatal	\
-        (0, "%s:%d (%s) assertion `%s' fails",	\
-	 __FILE__,				\
-	 (uword) __LINE__,			\
-	 clib_error_function,			\
-	 # truth);				\
-    }						\
-  _error_assert;				\
-})
+#define ERROR_ASSERT(truth)                                                                        \
+  ({                                                                                               \
+    clib_error_t *_error_assert = 0;                                                               \
+    if (CLIB_DEBUG > 0 && !(truth))                                                                \
+      {                                                                                            \
+	_error_assert = clib_error_return_fatal (0, "%s:%wd (%s) assertion `%s' fails", __FILE__,  \
+						 (uword) __LINE__, clib_error_function, #truth);   \
+      }                                                                                            \
+    _error_assert;                                                                                 \
+  })
 
 /* Assert to remain even if CLIB_DEBUG is set to 0. */
-#define CLIB_ERROR_ASSERT(truth)		\
-({						\
-  clib_error_t * _error_assert = 0;		\
-  if (! (truth))				\
-    {						\
-      _error_assert =				\
-        clib_error_return_fatal			\
-        (0, "%s:%d (%s) assertion `%s' fails",	\
-         __FILE__,				\
-	 (uword) __LINE__,			\
-	 clib_error_function,			\
-	 # truth);				\
-    }						\
-  _error_assert;				\
-})
+#define CLIB_ERROR_ASSERT(truth)                                                                   \
+  ({                                                                                               \
+    clib_error_t *_error_assert = 0;                                                               \
+    if (!(truth))                                                                                  \
+      {                                                                                            \
+	_error_assert = clib_error_return_fatal (0, "%s:%wd (%s) assertion `%s' fails", __FILE__,  \
+						 (uword) __LINE__, clib_error_function, #truth);   \
+      }                                                                                            \
+    _error_assert;                                                                                 \
+  })
 
 /*
  * If we're running under Coverity, don't die on

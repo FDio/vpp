@@ -101,13 +101,9 @@ format_elf_section (u8 * s, va_list * args)
 		   "Name", "Index", "Type", "Size", "Align", "Address",
 		   "File offset");
 
-  s = format (s, "%-40s%10d%=20U%8Lx%16d%16Lx %Lx-%Lx",
-	      elf_section_name (em, es),
-	      es->index,
-	      format_elf_section_type, h->type,
-	      h->file_size,
-	      h->align,
-	      h->exec_address, h->file_offset, h->file_offset + h->file_size);
+  s = format (s, "%-40s%10d%=20U%8Lx%16Ld%16Lx %Lx-%Lx", elf_section_name (em, es), es->index,
+	      format_elf_section_type, h->type, h->file_size, h->align, h->exec_address,
+	      h->file_offset, h->file_offset + h->file_size);
 
   if (h->flags != 0)
     {

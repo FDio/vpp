@@ -440,7 +440,7 @@ do_percent (u8 ** _s, const u8 * fmt, va_list * va)
 	  {
 	    /* Try to give a helpful error message. */
 	    vec_free (s);
-	    s = format (s, "**** CLIB unknown format `%%%c' ****", c);
+	    s = format (s, "**** CLIB unknown format `%%%c' ****", (int) c);
 	    goto done;
 	  }
 
