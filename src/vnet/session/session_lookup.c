@@ -2048,6 +2048,9 @@ session_lookup_table_cleanup (u32 fib_proto, u32 fib_index, u32 ns_index)
       {
 	appns_index = *vec_elt_at_index (st->appns_index, i);
 	if (ns_index == appns_index)
-	  vec_del1 (st->appns_index, i);
+	  {
+	    vec_del1 (st->appns_index, i);
+	    break;
+	  }
       }
 }
