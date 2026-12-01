@@ -25,8 +25,8 @@ add_vpp_library(vatplugin
 add_vpp_tool(vpp_api_test ENABLE_EXPORTS
   SOURCES
   api_format.c
+  api_msg.c
   main.c
-  plugin.c
   json_format.c
   types.c
   ip_types_api.c

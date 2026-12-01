@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright (c) 2014-2026 Cisco and/or its affiliates.
+ * Copyright (c) 2021-2026 Cisco and/or its affiliates.
  */
 
 /*
@@ -45,6 +46,7 @@
 
 #include <vlibapi/memclnt.api_enum.h>
 #include <vlibapi/memclnt.api_types.h>
+#include <vlib/api/vlib.api_types.h>
 
 #define __plugin_msg_base 0
 #include <vlibapi/vat_helper_macros.h>
@@ -658,29 +660,6 @@ typedef struct
   u8 *name;
   u32 value;
 } name_sort_t;
-
-#define STR_VTR_OP_CASE(op)     \
-    case L2_VTR_ ## op:         \
-        return "" # op;
-
-static const char *
-str_vtr_op (u32 vtr_op)
-{
-  switch (vtr_op)
-    {
-      STR_VTR_OP_CASE (DISABLED);
-      STR_VTR_OP_CASE (PUSH_1);
-      STR_VTR_OP_CASE (PUSH_2);
-      STR_VTR_OP_CASE (POP_1);
-      STR_VTR_OP_CASE (POP_2);
-      STR_VTR_OP_CASE (TRANSLATE_1_1);
-      STR_VTR_OP_CASE (TRANSLATE_1_2);
-      STR_VTR_OP_CASE (TRANSLATE_2_1);
-      STR_VTR_OP_CASE (TRANSLATE_2_2);
-    }
-
-  return "UNKNOWN";
-}
 
 uword
 unformat_vlib_pci_addr (unformat_input_t *input, va_list *args)
@@ -2229,6 +2208,8 @@ help (vat_main_t * vam)
       hs = hash_get_mem (vam->help_by_name, name);
       if (hs)
 	print (vam->ofp, "usage: %s %s", name, hs[0]);
+      else if (vat_api_msg_exists ((char *) name))
+	vat_api_msg_help (vam, (char *) name);
       else
 	print (vam->ofp, "No such msg / command '%s'", name);
       vec_free (name);
@@ -2242,13 +2223,14 @@ help (vat_main_t * vam)
       vec_add1 (cmds, (u8 *)(p->key));
     }));
 
-  vec_sort_with_function (cmds, cmd_cmp);
+    cmds = vat_api_msg_add_names (vam, cmds);
+    vec_sort_with_function (cmds, cmd_cmp);
 
-  for (j = 0; j < vec_len (cmds); j++)
-    print (vam->ofp, "%s", cmds[j]);
+    for (j = 0; j < vec_len (cmds); j++)
+      print (vam->ofp, "%s", cmds[j]);
 
-  vec_free (cmds);
-  return 0;
+    vec_free (cmds);
+    return 0;
 }
 
 static int
@@ -2445,87 +2427,99 @@ echo (vat_main_t * vam)
   return 0;
 }
 
-int exec (vat_main_t *vam) __attribute__ ((weak));
+static void
+vl_api_cli_inband_reply_t_handler (vl_api_cli_inband_reply_t *mp)
+{
+  vat_main_t *vam = &vat_main;
+  i32 retval = ntohl (mp->retval);
+
+  vec_reset_length (vam->cmd_reply);
+
+  vam->retval = retval;
+  if (retval == 0)
+    vam->cmd_reply = vl_api_from_api_to_new_vec (mp, &mp->reply);
+  vam->result_ready = 1;
+}
+
+/*
+ * Pass CLI buffers directly in the CLI_INBAND API message,
+ * instead of an additional shared memory area.
+ */
+static int
+exec_inband (vat_main_t *vam)
+{
+  vl_api_cli_inband_t *mp;
+  unformat_input_t *i = vam->input;
+  u8 *buf = 0;
+  u32 id, reply_id;
+  int ret;
+
+  if (vec_len (i->buffer) == 0)
+    return -1;
+
+  if (vam->exec_mode == 0 && unformat (i, "mode"))
+    {
+      vam->exec_mode = 1;
+      return 0;
+    }
+  if (vam->exec_mode == 1 && (unformat (i, "exit") || unformat (i, "quit")))
+    {
+      vam->exec_mode = 0;
+      return 0;
+    }
+
+  id = vl_msg_api_get_msg_index ((u8 *) VL_API_CLI_INBAND_CRC);
+  reply_id = vl_msg_api_get_msg_index ((u8 *) VL_API_CLI_INBAND_REPLY_CRC);
+
+  if (id == ~0 || reply_id == ~0)
+    {
+      errmsg ("VPP does not have the message 'cli_inband'");
+      return -99;
+    }
+
+  vl_msg_api_config (&(vl_msg_api_msg_config_t) {
+    .id = reply_id,
+    .name = "cli_inband_reply",
+    .handler = vl_api_cli_inband_reply_t_handler,
+    .is_mp_safe = 1,
+  });
+
+  /*
+   * In order for the CLI command to work, it
+   * must be a vector ending in \n, not a C-string ending
+   * in \n\0.
+   */
+  vec_validate (buf, sizeof (*mp) + vec_len (i->buffer) - 1);
+  mp = (void *) buf;
+  mp->_vl_msg_id = htons (id);
+  mp->client_index = vam->my_client_index;
+  vl_api_vec_to_api_string (i->buffer, &mp->cmd);
+
+  ret = vat_api_msg_send_and_wait (vam, buf, vec_len (buf));
+  vec_free (buf);
+
+  /* json responses may or may not include a useful reply... */
+  if (vec_len (vam->cmd_reply))
+    print (vam->ofp, "%v", (char *) (vam->cmd_reply));
+  return ret;
+}
+
 int
 exec (vat_main_t *vam)
 {
-  return -1;
+  return exec_inband (vam);
 }
 
 static int
-name_sort_cmp (void *a1, void *a2)
+cli (vat_main_t *vam)
 {
-  name_sort_t *n1 = a1;
-  name_sort_t *n2 = a2;
-
-  return strcmp ((char *) n1->name, (char *) n2->name);
+  return exec_inband (vam);
 }
 
 static int
-dump_interface_table (vat_main_t *vam)
+cli_inband (vat_main_t *vam)
 {
-  hash_pair_t *p;
-  name_sort_t *nses = 0, *ns;
-
-  if (vam->json_output)
-    {
-      clib_warning (
-	"JSON output supported only for VPE API calls and dump_stats_table");
-      return -99;
-    }
-
-  hash_foreach_pair (p, vam->sw_if_index_by_interface_name, ({
-		       vec_add2 (nses, ns, 1);
-		       ns->name = (u8 *) (p->key);
-		       ns->value = (u32) p->value[0];
-		     }));
-
-  vec_sort_with_function (nses, name_sort_cmp);
-
-  print (vam->ofp, "%-25s%-15s", "Interface", "sw_if_index");
-  vec_foreach (ns, nses)
-    {
-      print (vam->ofp, "%-25s%-15d", ns->name, ns->value);
-    }
-  vec_free (nses);
-  return 0;
-}
-
-static int
-dump_sub_interface_table (vat_main_t *vam)
-{
-  const sw_interface_subif_t *sub = NULL;
-
-  if (vam->json_output)
-    {
-      clib_warning (
-	"JSON output supported only for VPE API calls and dump_stats_table");
-      return -99;
-    }
-
-  print (vam->ofp, "%-30s%-12s%-11s%-7s%-5s%-9s%-9s%-6s%-8s%-10s%-10s",
-	 "Interface", "sw_if_index", "sub id", "dot1ad", "tags", "outer id",
-	 "inner id", "exact", "default", "outer any", "inner any");
-
-  vec_foreach (sub, vam->sw_if_subif_table)
-    {
-      print (vam->ofp, "%-30s%-12d%-11d%-7s%-5d%-9d%-9d%-6d%-8d%-10d%-10d",
-	     sub->interface_name, sub->sw_if_index, sub->sub_id,
-	     sub->sub_dot1ad ? "dot1ad" : "dot1q", sub->sub_number_of_tags,
-	     sub->sub_outer_vlan_id, sub->sub_inner_vlan_id,
-	     sub->sub_exact_match, sub->sub_default,
-	     sub->sub_outer_vlan_id_any, sub->sub_inner_vlan_id_any);
-      if (sub->vtr_op != L2_VTR_DISABLED)
-	{
-	  print (vam->ofp,
-		 "  vlan-tag-rewrite - op: %-14s [ dot1q: %d "
-		 "tag1: %d tag2: %d ]",
-		 str_vtr_op (sub->vtr_op), sub->vtr_push_dot1q, sub->vtr_tag1,
-		 sub->vtr_tag2);
-	}
-    }
-
-  return 0;
+  return exec_inband (vam);
 }
 
 /* List of API message constructors, CLI names map to api_xxx */
@@ -2533,24 +2527,25 @@ dump_sub_interface_table (vat_main_t *vam)
 _(get_first_msg_id, "client <name>")					\
 _(sock_init_shm, "size <nnn>")						\
 /* List of command functions, CLI names map directly to functions */
-#define foreach_cli_function                                                  \
-  _ (comment, "usage: comment <ignore-rest-of-line>")                         \
-  _ (dump_interface_table, "usage: dump_interface_table")                     \
-  _ (dump_sub_interface_table, "usage: dump_sub_interface_table")             \
-  _ (dump_macro_table, "usage: dump_macro_table ")                            \
-  _ (dump_msg_api_table, "usage: dump_msg_api_table")                         \
-  _ (elog_setup, "usage: elog_setup [nevents, default 128K]")                 \
-  _ (elog_disable, "usage: elog_disable")                                     \
-  _ (elog_enable, "usage: elog_enable")                                       \
-  _ (elog_save, "usage: elog_save <filename>")                                \
-  _ (get_msg_id, "usage: get_msg_id name_and_crc")                            \
-  _ (echo, "usage: echo <message>")                                           \
-  _ (help, "usage: help")                                                     \
-  _ (q, "usage: quit")                                                        \
-  _ (quit, "usage: quit")                                                     \
-  _ (set, "usage: set <variable-name> <value>")                               \
-  _ (script, "usage: script <file-name>")                                     \
-  _ (statseg, "usage: statseg")                                               \
+#define foreach_cli_function                                                                       \
+  _ (cli, "usage: cli <vpe-debug-CLI-command>")                                                    \
+  _ (cli_inband, "usage: cli_inband <vpe-debug-CLI-command>")                                      \
+  _ (comment, "usage: comment <ignore-rest-of-line>")                                              \
+  _ (dump_macro_table, "usage: dump_macro_table ")                                                 \
+  _ (dump_msg_api_table, "usage: dump_msg_api_table")                                              \
+  _ (elog_setup, "usage: elog_setup [nevents, default 128K]")                                      \
+  _ (elog_disable, "usage: elog_disable")                                                          \
+  _ (elog_enable, "usage: elog_enable")                                                            \
+  _ (elog_save, "usage: elog_save <filename>")                                                     \
+  _ (exec, "usage: exec <vpe-debug-CLI-command>")                                                  \
+  _ (get_msg_id, "usage: get_msg_id name_and_crc")                                                 \
+  _ (echo, "usage: echo <message>")                                                                \
+  _ (help, "usage: help")                                                                          \
+  _ (q, "usage: quit")                                                                             \
+  _ (quit, "usage: quit")                                                                          \
+  _ (set, "usage: set <variable-name> <value>")                                                    \
+  _ (script, "usage: script <file-name>")                                                          \
+  _ (statseg, "usage: statseg")                                                                    \
   _ (unset, "usage: unset <variable-name>")
 
 #define _(N,n)                                  \

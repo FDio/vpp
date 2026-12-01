@@ -239,6 +239,14 @@ int api_sw_interface_dump (vat_main_t * vam);
 void do_one_file (vat_main_t * vam);
 int exec (vat_main_t * vam);
 
+/* API messages, from the descriptions which VPP has */
+int vat_api_msg_init (vat_main_t *vam);
+int vat_api_msg_exists (const char *name);
+u8 **vat_api_msg_add_names (vat_main_t *vam, u8 **names);
+int vat_api_msg_call (vat_main_t *vam, const char *name);
+void vat_api_msg_help (vat_main_t *vam, const char *name);
+int vat_api_msg_send_and_wait (vat_main_t *vam, const void *msg, u32 len);
+
 /* Plugin API library functions */
 extern char *vat_plugin_path;
 extern char *vat_plugin_name_filter;
