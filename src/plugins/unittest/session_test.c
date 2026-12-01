@@ -2375,8 +2375,8 @@ session_test_sapi_request (vlib_main_t *vm, clib_socket_t *cs, app_sapi_msg_t *m
       if ((err = clib_socket_recvmsg (cs, msg, sizeof (*msg), fds, ARRAY_LEN (fds))))
 	goto error;
       n_fds = clib_min (session_test_sapi_n_fds (msg), ARRAY_LEN (fds));
-      while (n_fds)
-	close (fds[--n_fds]);
+      for (u32 j = 0; j < n_fds; j++)
+	close (fds[j]);
       if (msg->type == reply_type)
 	return 0;
     }
