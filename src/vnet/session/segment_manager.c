@@ -1581,7 +1581,7 @@ sm_custom_segment_size (segment_manager_props_t *props)
 
 static custom_segment_t *
 sm_custom_alloc_segment (app_worker_t *server_wrk, u64 table_handle, segment_manager_t *sm,
-			 u32 client_wrk_index, u8 *is_new)
+			 u32 client_wrk_index, u8 force_new, u8 *is_new)
 {
   u32 seg_ctx_index = ~0, sm_index, pair_bytes;
   segment_manager_props_t *props;
@@ -1606,8 +1606,8 @@ sm_custom_alloc_segment (app_worker_t *server_wrk, u64 table_handle, segment_man
   if (spp)
     {
       seg_ctx_index = *spp;
-      ct_seg = sm_lookup_free_custom_segment (sm, seg_ctx_index);
-      if (ct_seg)
+      /* Callers that could not allocate in a found segment ask for a new one */
+      if (!force_new && (ct_seg = sm_lookup_free_custom_segment (sm, seg_ctx_index)))
 	return ct_seg;
     }
 
@@ -1709,7 +1709,7 @@ segment_manager_alloc_session_fifos_ct (session_t *s, segment_manager_t *sm,
   app_worker_t *server_wrk = app_worker_get (s->app_wrk_index);
   u32 unused_seg[3]; /* segment, context and ct segment indices */
   ct_connection_t *sct, *cct;
-  u8 is_new = 0, server_unused = 0;
+  u8 is_new = 0, server_unused = 0, force_new = 0;
 
   sct = ct_connection_get (s->connection_index, thread_index);
   ASSERT (sct != 0);
@@ -1771,6 +1771,7 @@ segment_manager_alloc_session_fifos_ct (session_t *s, segment_manager_t *sm,
   /*
    * If not, grab exclusive lock and allocate segment
    */
+alloc_segment:
   if (fs_index == ~0)
     {
       /* Don't add a segment for fifos that can't fit in it */
@@ -1779,7 +1780,8 @@ segment_manager_alloc_session_fifos_ct (session_t *s, segment_manager_t *sm,
 
       clib_rwlock_writer_lock (&smm->custom_segs_lock);
 
-      ct_seg = sm_custom_alloc_segment (server_wrk, table_handle, sm, sct->client_wrk, &is_new);
+      ct_seg =
+	sm_custom_alloc_segment (server_wrk, table_handle, sm, sct->client_wrk, force_new, &is_new);
       if (!ct_seg)
 	{
 	  clib_rwlock_writer_unlock (&smm->custom_segs_lock);
@@ -1840,6 +1842,14 @@ segment_manager_alloc_session_fifos_ct (session_t *s, segment_manager_t *sm,
 	    sm_custom_segment_unused (sm, fs_index, sct->seg_ctx_index, sct->ct_seg_index,
 				      !client_cnt, !server_cnt);
 
+	  /* Free bytes the lookup saw may be cached by other threads' slices, which this thread
+	   * can't use, so try a new segment once */
+	  if (!force_new)
+	    {
+	      force_new = 1;
+	      fs_index = ~0;
+	      goto alloc_segment;
+	    }
 	  return rv;
 	}
     }

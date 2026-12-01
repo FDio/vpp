@@ -4663,6 +4663,133 @@ session_test_force_detach_reuse (vlib_main_t *vm, unformat_input_t *input)
   return 0;
 }
 
+static volatile int session_test_ctr_connected;
+static volatile session_error_t session_test_ctr_err;
+static vnet_connect_args_t session_test_ctr_connect;
+
+static int
+session_test_ctr_connected_cb (u32 app_index, u32 api_context, session_t *s, session_error_t err)
+{
+  session_test_ctr_err = err;
+  session_test_ctr_connected = 1;
+  return 0;
+}
+
+/* Connects must run on the connects thread */
+static void
+session_test_ctr_connect_rpc (void *arg)
+{
+  int rv = vnet_connect (&session_test_ctr_connect);
+  if (rv)
+    {
+      session_test_ctr_err = rv;
+      session_test_ctr_connected = 1;
+    }
+}
+
+static int
+session_test_ctr_connect_and_wait (vlib_main_t *vm)
+{
+  u32 i;
+
+  session_test_ctr_connected = 0;
+  session_test_ctr_err = SESSION_E_NONE;
+  session_send_rpc_evt_to_thread (transport_cl_thread (), session_test_ctr_connect_rpc, 0);
+  for (i = 0; i < 100 && !session_test_ctr_connected; i++)
+    {
+      vlib_worker_thread_barrier_release (vm);
+      vlib_process_suspend (vm, 10e-3);
+      vlib_worker_thread_barrier_sync (vm);
+    }
+  return session_test_ctr_connected ? session_test_ctr_err : SESSION_E_UNKNOWN;
+}
+
+/*
+ * Cut-through segment lookups count memory cached by every thread's slice as free, but threads
+ * can only use their own. An accept that can't allocate in the segment it finds gets a new one
+ */
+static int
+session_test_ct_alloc_retry (vlib_main_t *vm, unformat_input_t *input)
+{
+  session_endpoint_cfg_t sep = SESSION_ENDPOINT_CFG_NULL;
+  session_cb_vft_t cbs = placeholder_session_cbs;
+  u64 options[APP_OPTIONS_N_OPTIONS] = { 0 };
+  u32 server_index, client_index, sm_index = ~0, n_ct_segs = 0;
+  fifo_segment_t *fs, *ct_fs = 0;
+  svm_fifo_t **fifos = 0, *f, **fp;
+  app_worker_t *server_wrk;
+  segment_manager_t *sm;
+  uword key, val;
+  int rv;
+
+  if (!vlib_num_workers ())
+    {
+      vlib_cli_output (vm, "ct alloc retry test needs a vpp worker");
+      return 1;
+    }
+
+  cbs.session_connected_callback = session_test_ctr_connected_cb;
+  options[APP_OPTIONS_FLAGS] = APP_OPTIONS_FLAGS_IS_BUILTIN | APP_OPTIONS_FLAGS_USE_LOCAL_SCOPE;
+  options[APP_OPTIONS_RX_FIFO_SIZE] = 4 << 20;
+  options[APP_OPTIONS_TX_FIFO_SIZE] = 4 << 20;
+  vnet_app_attach_args_t attach = { .api_client_index = ~0,
+				    .options = options,
+				    .session_cb_vft = &cbs,
+				    .name = format (0, "session_test_ctr_server") };
+  rv = vnet_application_attach (&attach);
+  vec_free (attach.name);
+  SESSION_TEST (!rv, "server attached: %d", rv);
+  server_index = attach.app_index;
+
+  sep.is_ip4 = 1;
+  sep.ip.ip4.as_u32 = clib_host_to_net_u32 (0x7f000001);
+  sep.port = clib_host_to_net_u16 (1235);
+  sep.transport_proto = TRANSPORT_PROTO_TCP;
+  vnet_listen_args_t listen = { .sep_ext = sep, .app_index = server_index };
+  rv = vnet_listen (&listen);
+  SESSION_TEST (!rv, "server listening: %d", rv);
+  server_wrk = application_get_default_worker (application_get (server_index));
+  hash_foreach (key, val, server_wrk->listeners_table, ({ sm_index = val; }));
+
+  options[APP_OPTIONS_RX_FIFO_SIZE] = 0;
+  options[APP_OPTIONS_TX_FIFO_SIZE] = 0;
+  attach.name = format (0, "session_test_ctr_client");
+  rv = vnet_application_attach (&attach);
+  vec_free (attach.name);
+  SESSION_TEST (!rv, "client attached: %d", rv);
+  client_index = attach.app_index;
+
+  session_test_ctr_connect = (vnet_connect_args_t) { .sep_ext = sep, .app_index = client_index };
+  rv = session_test_ctr_connect_and_wait (vm);
+  SESSION_TEST (!rv, "first connect: %U", format_session_error, rv);
+
+  /* Main allocates the rest of the cut-through segment and frees it, so its free memory is cached
+   * by main's slice, which the workers that accept can't use */
+  sm = segment_manager_get (sm_index);
+  pool_foreach (fs, sm->segments)
+    if (fifo_segment_flags (fs) & FIFO_SEGMENT_F_CUSTOM_USE)
+      ct_fs = fs;
+  SESSION_TEST (ct_fs != 0, "cut-through segment added");
+  while ((f = fifo_segment_alloc_fifo_w_slice (ct_fs, 0, 4 << 20, FIFO_SEGMENT_RX_FIFO)))
+    vec_add1 (fifos, f);
+  SESSION_TEST (vec_len (fifos) > 0, "segment filled from main's slice: %u", vec_len (fifos));
+  vec_foreach (fp, fifos)
+    fifo_segment_free_fifo (ct_fs, *fp);
+  vec_free (fifos);
+
+  /* The lookup finds the segment, its accept can't allocate there and gets a new segment */
+  rv = session_test_ctr_connect_and_wait (vm);
+  SESSION_TEST (!rv, "second connect: %U", format_session_error, rv);
+  sm = segment_manager_get (sm_index);
+  pool_foreach (fs, sm->segments)
+    if (fifo_segment_flags (fs) & FIFO_SEGMENT_F_CUSTOM_USE)
+      n_ct_segs++;
+  SESSION_TEST (n_ct_segs == 2, "second connect got a new segment: %u", n_ct_segs);
+
+  ct_accept_error_detach (server_index, client_index);
+  return 0;
+}
+
 static clib_error_t *
 session_test (vlib_main_t * vm,
 	      unformat_input_t * input, vlib_cli_command_t * cmd_arg)
@@ -4725,6 +4852,8 @@ session_test (vlib_main_t * vm,
 	res = session_test_listener_worker_update (vm, input);
       else if (unformat (input, "mq-congested"))
 	res = session_test_mq_congested (vm, input);
+      else if (unformat (input, "ct-alloc-retry"))
+	res = session_test_ct_alloc_retry (vm, input);
       else if (unformat (input, "worker-update"))
 	res = session_test_worker_update (vm, input);
       else if (unformat (input, "all"))
