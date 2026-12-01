@@ -302,6 +302,7 @@ int main (int argc, char **argv)
   CHECK (!err, "%U", format_clib_error, err);
   clib_json_free (&j);
 
+  /* coverity[var_deref_model] - loaded is set when there is no error */
   check_file (&vat2_test_api_desc, loaded);
 
   int i, n;

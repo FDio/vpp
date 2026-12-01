@@ -119,6 +119,7 @@ vat2_add_file (clib_json_text_t *j, int value_index)
       return;
     }
 
+  /* coverity[var_deref_model] - f is set when there is no error */
   vat2_add_msgs (f);
 }
 
