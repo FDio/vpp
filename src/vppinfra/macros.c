@@ -301,5 +301,6 @@ format_clib_macro_main (u8 * s, va_list * args)
 	  vec_free (rv);
 	}
     }
+  vec_free (nses);
   return s;
 }

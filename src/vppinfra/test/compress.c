@@ -79,7 +79,7 @@ test_clib_compress_u64 (clib_error_t *err)
 	  if (dp[0] != src[j])
 	    return clib_error_return (err,
 				      "wrong data in testcase %u at "
-				      "(dst[%u] = 0x%lx, src[%u] = 0x%lx)",
+				      "(dst[%ld] = 0x%lx, src[%u] = 0x%lx)",
 				      i, dp - dst, dp[0], j, src[j]);
 	  dp++;
 	}
@@ -129,7 +129,7 @@ test_clib_compress_u32 (clib_error_t *err)
 	  if (dp[0] != src[j])
 	    return clib_error_return (err,
 				      "wrong data in testcase %u at "
-				      "(dst[%u] = 0x%x, src[%u] = 0x%x)",
+				      "(dst[%ld] = 0x%x, src[%u] = 0x%x)",
 				      i, dp - dst, dp[0], j, src[j]);
 	  dp++;
 	}
@@ -178,7 +178,7 @@ test_clib_compress_u16 (clib_error_t *err)
 	  if (dp[0] != src[j])
 	    return clib_error_return (err,
 				      "wrong data in testcase %u at "
-				      "(dst[%u] = 0x%x, src[%u] = 0x%x)",
+				      "(dst[%ld] = 0x%x, src[%u] = 0x%x)",
 				      i, dp - dst, dp[0], j, src[j]);
 	  dp++;
 	}
@@ -227,7 +227,7 @@ test_clib_compress_u8 (clib_error_t *err)
 	  if (dp[0] != src[j])
 	    return clib_error_return (err,
 				      "wrong data in testcase %u at "
-				      "(dst[%u] = 0x%x, src[%u] = 0x%x)",
+				      "(dst[%ld] = 0x%x, src[%u] = 0x%x)",
 				      i, dp - dst, dp[0], j, src[j]);
 	  dp++;
 	}

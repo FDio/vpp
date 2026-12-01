@@ -644,6 +644,7 @@ format_elf_main (u8 *s, va_list *args)
       s = format (s, "%U\n", format_elf_dynamic_entry, em, NULL);
       vec_foreach (e, es)
 	s = format (s, "%U\n", format_elf_dynamic_entry, em, e);
+      vec_free (es);
     }
 
   return s;
