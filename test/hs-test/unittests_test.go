@@ -6,7 +6,8 @@ import (
 
 func init() {
 	RegisterNoTopoTests(HttpUnitTest, TcpUnitTest, UdpUnitTest, SvmUnitTest, SessionUnitTest, QuicUnitTest,
-		QuicQuiclyUnitTest, SessionSegmentHandlesTest, SessionSegmentAddsMqFullTest)
+		QuicQuiclyUnitTest, SessionSegmentHandlesTest, SessionSegmentAddsMqFullTest,
+		SessionFlushDetachTest, SessionForceDetachReuseTest)
 	RegisterNoTopoMWTests(HttpListenerMetadataMWTest, SessionListenerWorkerUpdateMWTest,
 		SessionSegmentAddOrderMWTest, SessionMqCongestedMWTest)
 }
@@ -75,6 +76,14 @@ func SessionMqCongestedMWTest(s *NoTopoSuite) {
 	s.CpusPerVppContainer = 3
 	s.SetupTest()
 	runUnitTest(s, "test session mq-congested")
+}
+
+func SessionFlushDetachTest(s *NoTopoSuite) {
+	runUnitTest(s, "test session flush-detach")
+}
+
+func SessionForceDetachReuseTest(s *NoTopoSuite) {
+	runUnitTest(s, "test session force-detach-reuse")
 }
 
 func SessionUnitTest(s *NoTopoSuite) {

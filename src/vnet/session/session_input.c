@@ -125,6 +125,19 @@ app_worker_send_seg_adds (app_worker_t *app_wrk, application_t *app, svm_msg_q_t
   return 0;
 }
 
+/*
+ * Failed ctrl evt delivery is fatal, so force detach the app. Unlock the mq first, as the app is
+ * freed with it locked otherwise, and a locked robust mutex that's freed corrupts the thread's
+ * robust list
+ */
+static void
+app_worker_flush_force_detach (application_t *app, svm_msg_q_t *mq, u8 is_builtin)
+{
+  if (!is_builtin)
+    svm_msg_q_unlock (mq);
+  application_force_detach (app);
+}
+
 always_inline int
 app_worker_flush_events_inline (app_worker_t *app_wrk,
 				clib_thread_index_t thread_index,
@@ -155,10 +168,9 @@ app_worker_flush_events_inline (app_worker_t *app_wrk,
       if (PREDICT_FALSE (clib_atomic_load_relax_n (&app_wrk->n_seg_adds)))
 	{
 	  rv = app_worker_send_seg_adds (app_wrk, app, mq);
-	  /* Failed ctrl evt delivery is fatal, as below. Force detach, mq locked */
 	  if (PREDICT_FALSE (rv < 0))
 	    {
-	      application_force_detach (app);
+	      app_worker_flush_force_detach (app, mq, is_builtin);
 	      return 0;
 	    }
 	  if (rv)
@@ -392,10 +404,9 @@ app_worker_flush_events_inline (app_worker_t *app_wrk,
 	  break;
 	case SESSION_CTRL_EVT_APP_ADD_SEGMENT:
 	  rv = app->cb_fns.add_segment_callback (app_wrk->wrk_index, evt->as_u64[1]);
-	  /* Treat failed ctrl evt delivery as fatal, force detach, mq locked */
 	  if (PREDICT_FALSE (rv))
 	    {
-	      application_force_detach (app);
+	      app_worker_flush_force_detach (app, mq, is_builtin);
 	      return 0;
 	    }
 	  break;
@@ -403,7 +414,7 @@ app_worker_flush_events_inline (app_worker_t *app_wrk,
 	  rv = app->cb_fns.del_segment_callback (app_wrk->wrk_index, evt->as_u64[1]);
 	  if (PREDICT_FALSE (rv))
 	    {
-	      application_force_detach (app);
+	      app_worker_flush_force_detach (app, mq, is_builtin);
 	      return 0;
 	    }
 	  break;

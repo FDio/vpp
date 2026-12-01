@@ -11,6 +11,8 @@
 #include <vnet/session/transport.h>
 #include <vnet/tcp/tcp_inlines.h>
 #include <sys/epoll.h>
+#include <sys/syscall.h>
+#include <linux/futex.h>
 #include <vnet/session/session_rules_table.h>
 #include <unittest/session/test_session_helpers.h>
 
@@ -4465,6 +4467,202 @@ session_test_mq_congested (vlib_main_t *vm, unformat_input_t *input)
   return 0;
 }
 
+static void
+session_test_flush_detach_noop (void *arg)
+{
+}
+
+/* Whether this thread holds robust mutexes, e.g., mq locks */
+static int
+session_test_holds_robust_mutex (void)
+{
+  struct robust_list_head *head;
+  size_t len;
+
+  if (syscall (SYS_get_robust_list, 0, &head, &len))
+    return -1;
+  return head->list.next != &head->list;
+}
+
+/*
+ * An add that can't be sent, as the app stopped reading its socket, force detaches the app while
+ * session input flushes the app worker's notifications. Without workers, that frees it in place
+ */
+static int
+session_test_flush_detach (vlib_main_t *vm, unformat_input_t *input)
+{
+  clib_socket_t _app_cs, *app_cs = &_app_cs, _app_cs2, *app_cs2 = &_app_cs2;
+  u8 *name = format (0, "session_test_flush_detach");
+  u8 *name2 = format (0, "session_test_flush_detach2");
+  session_event_t evt = { .event_type = SESSION_CTRL_EVT_RPC,
+			  .rpc_args = { .fp = session_test_flush_detach_noop } };
+  clib_thread_index_t thread_index = vlib_get_thread_index ();
+  app_sapi_msg_t msg = {};
+  app_worker_t *app_wrk;
+  segment_manager_t *sm;
+  u32 app_index, i;
+  int rv;
+
+  if (vlib_num_workers () || !app_namespace_get (0)->sock_name)
+    {
+      vlib_cli_output (vm, "flush detach test needs no vpp workers and the app socket api, "
+			   "skipping");
+      vec_free (name);
+      vec_free (name2);
+      return 0;
+    }
+
+  SESSION_TEST (!session_test_sapi_connect (app_cs), "app socket connected");
+  msg.type = APP_SAPI_MSG_TYPE_ATTACH;
+  clib_memcpy (msg.attach.name, name, vec_len (name));
+  msg.attach.options[APP_OPTIONS_EVT_QUEUE_SIZE] = 128;
+  msg.attach.options[APP_OPTIONS_SEGMENT_SIZE] = 2 << 20;
+  msg.attach.options[APP_OPTIONS_ADD_SEGMENT_SIZE] = 2 << 20;
+  rv = session_test_sapi_request (vm, app_cs, &msg, APP_SAPI_MSG_TYPE_ATTACH_REPLY);
+  SESSION_TEST (!rv && !msg.attach_reply.retval, "app attached: %d", msg.attach_reply.retval);
+  app_index = msg.attach_reply.app_index;
+  app_wrk = application_get_default_worker (application_get (app_index));
+  sm = app_worker_get_connect_segment_manager (app_wrk);
+
+  /* App stops reading its socket, so sending it a new segment's fd fails, but vpp sees no close */
+  SESSION_TEST (!shutdown (app_cs->fd, SHUT_RD), "app socket read side shut down");
+  rv = segment_manager_add_segment (sm, 0, 1 /* notify_app */);
+  SESSION_TEST (rv >= 0, "segment added, its add queued: %d", rv);
+
+  /* A notification, so session input flushes the app worker's events, starting with the add */
+  app_worker_add_event_custom (app_wrk, thread_index, &evt);
+  for (i = 0; i < 100 && application_lookup_name (name); i++)
+    {
+      vlib_worker_thread_barrier_release (vm);
+      vlib_process_suspend (vm, 10e-3);
+      vlib_worker_thread_barrier_sync (vm);
+    }
+  SESSION_TEST (!application_lookup_name (name), "failed add force detached the app");
+  SESSION_TEST (!session_test_holds_robust_mutex (), "detached app's mq left unlocked");
+
+  /* Second app, likely with the detached app's worker index */
+  SESSION_TEST (!session_test_sapi_connect (app_cs2), "second app socket connected");
+  clib_memset (&msg, 0, sizeof (msg));
+  msg.type = APP_SAPI_MSG_TYPE_ATTACH;
+  clib_memcpy (msg.attach.name, name2, vec_len (name2));
+  msg.attach.options[APP_OPTIONS_EVT_QUEUE_SIZE] = 128;
+  msg.attach.options[APP_OPTIONS_SEGMENT_SIZE] = 2 << 20;
+  rv = session_test_sapi_request (vm, app_cs2, &msg, APP_SAPI_MSG_TYPE_ATTACH_REPLY);
+  SESSION_TEST (!rv && !msg.attach_reply.retval, "second app attached: %d",
+		msg.attach_reply.retval);
+  app_index = msg.attach_reply.app_index;
+
+  /* The detached app's socket was closed with it, so its close doesn't detach the second app */
+  clib_socket_close (app_cs);
+  for (i = 0; i < 10; i++)
+    {
+      vlib_worker_thread_barrier_release (vm);
+      vlib_process_suspend (vm, 10e-3);
+      vlib_worker_thread_barrier_sync (vm);
+    }
+  SESSION_TEST (application_lookup_name (name2) != 0, "second app still attached");
+
+  /* The detached app's mq was unlocked, so this thread can lock another app's mq */
+  app_wrk = application_get_default_worker (application_get (app_index));
+  app_worker_add_event_custom (app_wrk, thread_index, &evt);
+  app_wrk_flush_wrk_events (app_wrk, thread_index);
+  SESSION_TEST (!clib_fifo_elts (app_wrk->wrk_evts[thread_index]),
+		"second app's notification flushed");
+
+  /* Closing the socket detaches the second app */
+  clib_socket_close (app_cs2);
+  for (i = 0; i < 100 && application_lookup_name (name2); i++)
+    {
+      vlib_worker_thread_barrier_release (vm);
+      vlib_process_suspend (vm, 10e-3);
+      vlib_worker_thread_barrier_sync (vm);
+    }
+  SESSION_TEST (!application_lookup_name (name2), "second app detached");
+  vec_free (name);
+  vec_free (name2);
+  return 0;
+}
+
+/*
+ * A force detach is postponed, so the app may be detached, and its index reused, before it runs.
+ * The postponed detach must then leave the new app alone
+ */
+static int
+session_test_force_detach_reuse (vlib_main_t *vm, unformat_input_t *input)
+{
+  clib_socket_t _app_cs, *app_cs = &_app_cs;
+  u8 *name = format (0, "session_test_fd_reuse");
+  u64 options[APP_OPTIONS_N_OPTIONS] = { 0 };
+  vnet_app_detach_args_t detach = { .api_client_index = ~0 };
+  session_event_t evt = { .event_type = SESSION_CTRL_EVT_RPC,
+			  .rpc_args = { .fp = session_test_flush_detach_noop } };
+  app_sapi_msg_t msg = {};
+  app_worker_t *app_wrk;
+  u32 app_index, i;
+  int rv;
+
+  if (vlib_num_workers () || !app_namespace_get (0)->sock_name)
+    {
+      vlib_cli_output (vm, "force detach reuse test needs no vpp workers and the app socket api, "
+			   "skipping");
+      vec_free (name);
+      return 0;
+    }
+
+  SESSION_TEST (!session_test_sapi_connect (app_cs), "app socket connected");
+  msg.type = APP_SAPI_MSG_TYPE_ATTACH;
+  clib_memcpy (msg.attach.name, name, vec_len (name));
+  msg.attach.options[APP_OPTIONS_EVT_QUEUE_SIZE] = 128;
+  msg.attach.options[APP_OPTIONS_SEGMENT_SIZE] = 2 << 20;
+  msg.attach.options[APP_OPTIONS_ADD_SEGMENT_SIZE] = 2 << 20;
+  rv = session_test_sapi_request (vm, app_cs, &msg, APP_SAPI_MSG_TYPE_ATTACH_REPLY);
+  SESSION_TEST (!rv && !msg.attach_reply.retval, "app attached: %d", msg.attach_reply.retval);
+  app_index = msg.attach_reply.app_index;
+  app_wrk = application_get_default_worker (application_get (app_index));
+
+  /* Sending the new segment's add fails, so the flush postpones a force detach */
+  SESSION_TEST (!shutdown (app_cs->fd, SHUT_RD), "app socket read side shut down");
+  rv = segment_manager_add_segment (app_worker_get_connect_segment_manager (app_wrk), 0,
+				    1 /* notify_app */);
+  SESSION_TEST (rv >= 0, "segment added, its add queued: %d", rv);
+  app_worker_add_event_custom (app_wrk, vlib_get_thread_index (), &evt);
+  app_wrk_flush_wrk_events (app_wrk, vlib_get_thread_index ());
+  SESSION_TEST (application_lookup_name (name) != 0, "force detach postponed");
+
+  /* App detached before the force detach runs, and a new app likely gets its index */
+  detach.app_index = app_index;
+  rv = vnet_application_detach (&detach);
+  SESSION_TEST (!rv, "app detached: %d", rv);
+  clib_socket_close (app_cs);
+  vec_reset_length (name);
+  name = format (name, "session_test_fd_reuse2");
+  options[APP_OPTIONS_FLAGS] = APP_OPTIONS_FLAGS_IS_BUILTIN;
+  options[APP_OPTIONS_SEGMENT_SIZE] = 2 << 20;
+  vnet_app_attach_args_t attach = { .api_client_index = ~0,
+				    .options = options,
+				    .session_cb_vft = &placeholder_session_cbs,
+				    .name = name };
+  rv = vnet_application_attach (&attach);
+  SESSION_TEST (!rv, "new app attached: %d", rv);
+  if (attach.app_index != app_index)
+    vlib_cli_output (vm, "new app did not reuse the detached app's index");
+
+  /* The postponed force detach runs, and leaves the new app alone */
+  for (i = 0; i < 10; i++)
+    {
+      vlib_worker_thread_barrier_release (vm);
+      vlib_process_suspend (vm, 10e-3);
+      vlib_worker_thread_barrier_sync (vm);
+    }
+  SESSION_TEST (application_lookup_name (name) != 0, "new app still attached");
+
+  detach.app_index = attach.app_index;
+  rv = vnet_application_detach (&detach);
+  SESSION_TEST (!rv, "new app detached: %d", rv);
+  vec_free (name);
+  return 0;
+}
+
 static clib_error_t *
 session_test (vlib_main_t * vm,
 	      unformat_input_t * input, vlib_cli_command_t * cmd_arg)
@@ -4517,6 +4715,10 @@ session_test (vlib_main_t * vm,
 	res = session_test_segment_handles (vm, input);
       else if (unformat (input, "segment-add-order"))
 	res = session_test_segment_add_order (vm, input);
+      else if (unformat (input, "flush-detach"))
+	res = session_test_flush_detach (vm, input);
+      else if (unformat (input, "force-detach-reuse"))
+	res = session_test_force_detach_reuse (vm, input);
       else if (unformat (input, "segment-adds-mq-full"))
 	res = session_test_segment_adds_mq_full (vm, input);
       else if (unformat (input, "listener-worker-update"))
@@ -4562,6 +4764,10 @@ session_test (vlib_main_t * vm,
 	  if ((res = session_test_segment_handles (vm, input)))
 	    goto done;
 	  if ((res = session_test_segment_adds_mq_full (vm, input)))
+	    goto done;
+	  if ((res = session_test_flush_detach (vm, input)))
+	    goto done;
+	  if ((res = session_test_force_detach_reuse (vm, input)))
 	    goto done;
 	  if ((res = session_test_worker_update (vm, input)))
 	    goto done;

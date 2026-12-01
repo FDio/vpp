@@ -423,6 +423,7 @@ session_error_t vnet_app_worker_add_del (vnet_app_worker_add_del_args_t *a);
 uword unformat_application_proto (unformat_input_t * input, va_list * args);
 
 void sapi_socket_close_w_handle (u32 api_handle);
+void sapi_socket_close_app_wrk (app_worker_t *app_wrk);
 
 static inline u8
 app_worker_application_is_builtin (app_worker_t *app_wrk)

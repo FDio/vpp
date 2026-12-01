@@ -2018,6 +2018,25 @@ sapi_socket_close_w_handle (u32 api_handle)
   appns_sapi_free_socket (app_ns, cs);
 }
 
+/* Closes an app worker's api socket, if its api handle points to one the worker owns */
+void
+sapi_socket_close_app_wrk (app_worker_t *app_wrk)
+{
+  u32 api_handle = app_wrk->api_client_index;
+  app_ns_api_handle_t *handle;
+  app_namespace_t *app_ns;
+  clib_socket_t *cs;
+
+  if (!(app_ns = app_namespace_get_if_valid (api_handle >> 16)))
+    return;
+  if (!(cs = appns_sapi_get_socket (app_ns, api_handle & 0xffff)))
+    return;
+  handle = (app_ns_api_handle_t *) &cs->private_data;
+  if (handle->aah_app_wrk_index != app_wrk->wrk_index)
+    return;
+  sapi_socket_close_w_handle (api_handle);
+}
+
 static void
 sapi_add_del_worker_handler (app_namespace_t * app_ns,
 			     clib_socket_t * cs,

@@ -294,6 +294,16 @@ application_api_table_del (u32 api_client_index)
   hash_unset (app_main.app_by_api_client_index, api_client_index);
 }
 
+/* Removes the api client index's entry only if it maps to the app */
+static void
+application_api_table_del_app (application_t *app, u32 api_client_index)
+{
+  uword *p = hash_get (app_main.app_by_api_client_index, api_client_index);
+
+  if (p && p[0] == app->app_index)
+    hash_unset (app_main.app_by_api_client_index, api_client_index);
+}
+
 static void
 application_name_table_add (application_t * app)
 {
@@ -821,6 +831,25 @@ application_free (application_t * app)
   pool_put (app_main.app_pool, app);
 }
 
+/*
+ * Drops the app workers' api clients, as worker deletes do, or their sockets' later closes would
+ * detach apps that reuse the worker indices
+ */
+static void
+application_del_api_clients (application_t *app)
+{
+  app_worker_map_t *wrk_map;
+  app_worker_t *app_wrk;
+
+  pool_foreach (wrk_map, app->worker_maps)
+    {
+      app_wrk = app_worker_get (wrk_map->wrk_index);
+      application_api_table_del_app (app, app_wrk->api_client_index);
+      if (appns_sapi_enabled ())
+	sapi_socket_close_app_wrk (app_wrk);
+    }
+}
+
 static void
 application_detach_process (application_t * app, u32 api_client_index)
 {
@@ -831,6 +860,9 @@ application_detach_process (application_t * app, u32 api_client_index)
 
   if (api_client_index == ~0)
     {
+      /* Whole app goes, e.g., on force detach */
+      if (!application_is_builtin (app))
+	application_del_api_clients (app);
       application_free (app);
       return;
     }
@@ -854,37 +886,57 @@ application_detach_process (application_t * app, u32 api_client_index)
   args->app_index = app->app_index;
   args->api_client_index = api_client_index;
   vec_foreach (wrk_index, wrks)
-  {
-    app_wrk = app_worker_get (wrk_index[0]);
-    args->wrk_map_index = app_wrk->wrk_map_index;
-    args->is_add = 0;
-    vnet_app_worker_add_del (args);
-  }
+    {
+      app_wrk = app_worker_get (wrk_index[0]);
+      args->wrk_map_index = app_wrk->wrk_map_index;
+      args->is_add = 0;
+      vnet_app_worker_add_del (args);
+    }
   vec_free (wrks);
+}
+
+typedef struct app_force_detach_args_
+{
+  u32 app_index;
+  u32 api_client_index; /**< first worker's, to tell if the app index was reused */
+} app_force_detach_args_t;
+
+static void
+application_force_detach_rpc (void *arg)
+{
+  app_force_detach_args_t *a = arg;
+  vnet_app_detach_args_t args = { .app_index = a->app_index, .api_client_index = ~0 };
+  app_worker_t *app_wrk;
+  application_t *app;
+
+  /* App may be gone, and its index reused, before the rpc runs */
+  if (!(app = application_get_if_valid (a->app_index)))
+    return;
+  app_wrk = application_get_default_worker (app);
+  if (!app_wrk || app_wrk->api_client_index != a->api_client_index)
+    return;
+
+  /* Tears down the whole app */
+  vnet_application_detach (&args);
 }
 
 void
 application_force_detach (application_t *app)
 {
+  app_force_detach_args_t args = { .app_index = app->app_index, .api_client_index = ~0 };
+  app_worker_t *app_wrk;
+
   if (application_is_builtin (app))
-  {
-    clib_warning ("Cannot detach builtin app %v index %u", app->name, app->app_index);
-    return;
-  }
-  if (!vlib_thread_is_main_w_barrier ())
-  {
-    vnet_app_detach_args_t _args = { 0 }, *args = &_args;
-    args->app_index = app->app_index;
-    /* force detach tears down the whole app, as the in-place branch does */
-    args->api_client_index = ~0;
-    /* pass the argument struct by value: &args/sizeof(args) copied only the
-       pointer to a stack object that is gone when the RPC runs */
-    vlib_rpc_call_main_thread (vnet_application_detach, (u8 *) args, sizeof (*args));
-  }
-  else
-  {
-    application_detach_process (app, ~0);
-  }
+    {
+      clib_warning ("Cannot detach builtin app %v index %u", app->name, app->app_index);
+      return;
+    }
+
+  if ((app_wrk = application_get_default_worker (app)))
+    args.api_client_index = app_wrk->api_client_index;
+
+  /* Postpone the detach even on main, so callers, e.g., event flushes, can still use the app */
+  vlib_force_rpc_call_main_thread (application_force_detach_rpc, (u8 *) &args, sizeof (args));
 }
 
 void
