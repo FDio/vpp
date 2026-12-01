@@ -9,7 +9,7 @@ func init() {
 		QuicQuiclyUnitTest, SessionSegmentHandlesTest, SessionSegmentAddsMqFullTest,
 		SessionFlushDetachTest, SessionForceDetachReuseTest)
 	RegisterNoTopoMWTests(HttpListenerMetadataMWTest, SessionListenerWorkerUpdateMWTest,
-		SessionSegmentAddOrderMWTest, SessionMqCongestedMWTest)
+		SessionSegmentAddOrderMWTest, SessionMqCongestedMWTest, SessionDetachedSmsMWTest)
 }
 
 func runUnitTest(s *NoTopoSuite, vppCmd string) {
@@ -76,6 +76,12 @@ func SessionMqCongestedMWTest(s *NoTopoSuite) {
 	s.CpusPerVppContainer = 3
 	s.SetupTest()
 	runUnitTest(s, "test session mq-congested")
+}
+
+func SessionDetachedSmsMWTest(s *NoTopoSuite) {
+	s.CpusPerVppContainer = 3
+	s.SetupTest()
+	runUnitTest(s, "test session detached-sms")
 }
 
 func SessionFlushDetachTest(s *NoTopoSuite) {

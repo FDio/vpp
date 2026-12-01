@@ -103,7 +103,7 @@ void segment_manager_free_safe (segment_manager_t *sm);
  */
 void segment_manager_init_free (segment_manager_t * sm);
 __clib_export segment_manager_t *segment_manager_get (u32 index);
-segment_manager_t *segment_manager_get_if_valid (u32 index);
+__clib_export segment_manager_t *segment_manager_get_if_valid (u32 index);
 u32 segment_manager_index (segment_manager_t * sm);
 
 /**

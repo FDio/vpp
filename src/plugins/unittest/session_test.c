@@ -4663,6 +4663,117 @@ session_test_force_detach_reuse (vlib_main_t *vm, unformat_input_t *input)
   return 0;
 }
 
+static volatile int session_test_dsm_done;
+static session_handle_t session_test_dsm_sessions[2];
+
+/* Worker side of detached-sms: free the sessions, so their detached segment managers are empty and
+ * their frees are queued to main */
+static void
+session_test_dsm_rpc (void *arg)
+{
+  session_t *s;
+  int i;
+
+  for (i = 0; i < 2; i++)
+    {
+      s = session_get_from_handle (session_test_dsm_sessions[i]);
+      segment_manager_dealloc_fifos (s->rx_fifo, s->tx_fifo);
+      session_free (s);
+    }
+  session_test_dsm_done = 1;
+}
+
+/*
+ * Freeing an app worker frees its detached listener segment managers. Empty ones are freed right
+ * away, which removes them from the app worker's vector while it is walked
+ */
+static int
+session_test_detached_sms (vlib_main_t *vm, unformat_input_t *input)
+{
+  u64 options[APP_OPTIONS_N_OPTIONS] = { 0 };
+  vnet_app_detach_args_t detach = { .api_client_index = ~0 };
+  vnet_unlisten_args_t unlisten = {};
+  svm_fifo_t *rx, *tx;
+  u32 sm_indices[2], i;
+  app_worker_t *app_wrk;
+  uword *sm_indexp;
+  session_t *s;
+  f64 timeout;
+  int rv;
+
+  if (!vlib_num_workers ())
+    {
+      vlib_cli_output (vm, "detached sms test needs a vpp worker");
+      return 1;
+    }
+
+  options[APP_OPTIONS_FLAGS] = APP_OPTIONS_FLAGS_IS_BUILTIN;
+  options[APP_OPTIONS_SEGMENT_SIZE] = 2 << 20;
+  options[APP_OPTIONS_ADD_SEGMENT_SIZE] = 2 << 20;
+  vnet_app_attach_args_t attach = { .api_client_index = ~0,
+				    .options = options,
+				    .session_cb_vft = &placeholder_session_cbs,
+				    .name = format (0, "session_test_detached_sms") };
+  rv = vnet_application_attach (&attach);
+  vec_free (attach.name);
+  SESSION_TEST (!rv, "app attached: %d", rv);
+  app_wrk = application_get_default_worker (application_get (attach.app_index));
+
+  /* Two listeners, each with a session on worker 1 that has fifos in its segment manager, so
+   * unlistening detaches the segment managers */
+  for (i = 0; i < 2; i++)
+    {
+      vnet_listen_args_t listen = { .sep_ext = SESSION_ENDPOINT_CFG_NULL };
+      listen.app_index = attach.app_index;
+      listen.sep_ext.is_ip4 = 1;
+      listen.sep_ext.port = clib_host_to_net_u16 (12370 + i);
+      listen.sep_ext.transport_proto = TRANSPORT_PROTO_TCP;
+      rv = vnet_listen (&listen);
+      SESSION_TEST (!rv, "app listening: %d", rv);
+      sm_indexp = hash_get (app_wrk->listeners_table, listen.handle);
+      SESSION_TEST (sm_indexp != 0, "listener has a segment manager");
+      sm_indices[i] = *sm_indexp;
+
+      /* No transport, so it looks like one whose transport was deleted to session lookups */
+      s = session_alloc (1);
+      session_set_state (s, SESSION_STATE_TRANSPORT_DELETED);
+      rv = segment_manager_alloc_session_fifos (segment_manager_get (sm_indices[i]), 1, &rx, &tx);
+      SESSION_TEST (!rv, "session fifos allocated: %d", rv);
+      rx->vpp_session_index = tx->vpp_session_index = s->session_index;
+      rx->master_thread_index = tx->master_thread_index = 1;
+      s->rx_fifo = rx;
+      s->tx_fifo = tx;
+      session_test_dsm_sessions[i] = session_handle (s);
+
+      unlisten.app_index = attach.app_index;
+      unlisten.handle = listen.handle;
+      rv = vnet_unlisten (&unlisten);
+      SESSION_TEST (!rv, "app unlistened: %d", rv);
+    }
+  SESSION_TEST (vec_len (app_wrk->detached_seg_managers) == 2, "segment managers detached");
+
+  /* Worker 1 frees the sessions. Main doesn't run its loop meanwhile, so the frees of the empty
+   * segment managers stay queued */
+  session_test_dsm_done = 0;
+  session_send_rpc_evt_to_thread (1, session_test_dsm_rpc, 0);
+  vlib_worker_thread_barrier_release (vm);
+  timeout = vlib_time_now (vm) + 1;
+  while (!session_test_dsm_done && vlib_time_now (vm) < timeout)
+    CLIB_PAUSE ();
+  vlib_worker_thread_barrier_sync (vm);
+  SESSION_TEST (session_test_dsm_done, "worker freed the sessions");
+
+  /* Detaching frees the app worker and both empty segment managers */
+  detach.app_index = attach.app_index;
+  rv = vnet_application_detach (&detach);
+  SESSION_TEST (!rv, "app detached: %d", rv);
+  SESSION_TEST (!segment_manager_get_if_valid (sm_indices[0]) &&
+		  !segment_manager_get_if_valid (sm_indices[1]),
+		"both detached segment managers freed");
+
+  return 0;
+}
+
 static clib_error_t *
 session_test (vlib_main_t * vm,
 	      unformat_input_t * input, vlib_cli_command_t * cmd_arg)
@@ -4725,6 +4836,8 @@ session_test (vlib_main_t * vm,
 	res = session_test_listener_worker_update (vm, input);
       else if (unformat (input, "mq-congested"))
 	res = session_test_mq_congested (vm, input);
+      else if (unformat (input, "detached-sms"))
+	res = session_test_detached_sms (vm, input);
       else if (unformat (input, "worker-update"))
 	res = session_test_worker_update (vm, input);
       else if (unformat (input, "all"))

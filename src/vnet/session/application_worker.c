@@ -119,11 +119,11 @@ app_worker_free (app_worker_t * app_wrk)
   pool_free (app_wrk->half_open_table);
 
   /*
-   * Detached listener segment managers cleanup
+   * Detached listener segment managers cleanup. Freeing one removes it from the vector, so pop
    */
-  for (i = 0; i < vec_len (app_wrk->detached_seg_managers); i++)
+  while (vec_len (app_wrk->detached_seg_managers))
     {
-      sm = segment_manager_get (app_wrk->detached_seg_managers[i]);
+      sm = segment_manager_get (vec_pop (app_wrk->detached_seg_managers));
       segment_manager_init_free (sm);
     }
   vec_free (app_wrk->detached_seg_managers);
