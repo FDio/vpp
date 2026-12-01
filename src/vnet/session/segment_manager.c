@@ -1332,6 +1332,16 @@ ct_client_seg_handle (u64 server_sh)
 }
 
 /*
+ * Key of the custom segments a segment manager has for a client app worker. Segment managers belong
+ * to one app worker, the server's, so that and the client worker identify the pair
+ */
+static inline u64
+sm_custom_segs_ctx_key (u32 sm_index, u32 client_wrk_index)
+{
+  return (u64) sm_index << 32 | client_wrk_index;
+}
+
+/*
  * Sides of a cut-through segment that have no sessions left are flagged detached. Once both are,
  * the segment and, if it has no other segments, its context are removed and the apps are told.
  * Called once per side, by the thread that dropped its count to 0, as counts at 0 are not counted
@@ -1378,9 +1388,8 @@ sm_custom_segment_unused (segment_manager_t *sm, u32 seg_index, u32 seg_ctx_inde
    */
   if (!pool_elts (seg_ctx->segments))
     {
-      u64 table_handle = client_wrk << 16 | seg_ctx->server_wrk;
-      table_handle = (u64) seg_ctx->sm_index << 32 | table_handle;
-      hash_unset (smm->custom_segs_ctxs_table, table_handle);
+      hash_unset (smm->custom_segs_ctxs_table,
+		  sm_custom_segs_ctx_key (seg_ctx->sm_index, client_wrk));
       pool_free (seg_ctx->segments);
       pool_put_index (smm->custom_seg_ctxs, seg_ctx_index);
     }
@@ -1734,8 +1743,8 @@ segment_manager_alloc_session_fifos_ct (session_t *s, segment_manager_t *sm,
   server = application_get (server_wrk->app_index);
   props = application_segment_manager_properties (server);
 
-  table_handle = sct->client_wrk << 16 | server_wrk->wrk_index;
-  table_handle = (u64) sm_index << 32 | table_handle;
+  ASSERT (sm->app_wrk_index == server_wrk->wrk_index);
+  table_handle = sm_custom_segs_ctx_key (sm_index, sct->client_wrk);
 
   /*
    * Check if we already have a segment that can hold the fifos
