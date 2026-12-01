@@ -91,22 +91,21 @@ snat_det_add_map (ip4_address_t * in_addr, u8 in_plen,
   det44_main_t *dm = &det44_main;
   ip4_address_t in_cmp, out_cmp;
   det44_interface_t *i;
-  snat_det_map_t *mp;
+  snat_det_map_t *mp = 0;
   u8 found = 0;
 
   in_cmp.as_u32 = in_addr->as_u32 & ip4_main.fib_masks[in_plen];
   out_cmp.as_u32 = out_addr->as_u32 & ip4_main.fib_masks[out_plen];
-  vec_foreach (mp, dm->det_maps)
-  {
-    /* Checking for overlapping addresses to be added here */
-    if (mp->in_addr.as_u32 == in_cmp.as_u32 &&
-	mp->in_plen == in_plen &&
-	mp->out_addr.as_u32 == out_cmp.as_u32 && mp->out_plen == out_plen)
-      {
-	found = 1;
-	break;
-      }
-  }
+  pool_foreach (mp, dm->det_maps)
+    {
+      /* Checking for overlapping addresses to be added here */
+      if (mp->in_addr.as_u32 == in_cmp.as_u32 && mp->in_plen == in_plen &&
+	  mp->out_addr.as_u32 == out_cmp.as_u32 && mp->out_plen == out_plen)
+	{
+	  found = 1;
+	  break;
+	}
+    }
 
   /* If found, don't add again */
   if (found && is_add)
@@ -134,7 +133,7 @@ snat_det_add_map (ip4_address_t * in_addr, u8 in_plen,
   else
     {
       vec_free (mp->sessions);
-      vec_del1 (dm->det_maps, mp - dm->det_maps);
+      pool_put (dm->det_maps, mp);
     }
 
   /* Add/del external address range to FIB */
