@@ -11,8 +11,8 @@
 #define __included_bfd_main_h__
 
 #include <vnet/vnet.h>
-#include <vnet/bfd/bfd_protocol.h>
-#include <vnet/bfd/bfd_udp.h>
+#include <bfd/bfd_protocol.h>
+#include <bfd/bfd_udp.h>
 #include <vlib/log.h>
 #include <vppinfra/os.h>
 #include <vppinfra/tw_timer_1t_3w_1024sl_ov.h>
@@ -248,11 +248,6 @@ typedef enum
 #undef F
 } bfd_listen_event_e;
 
-/**
- * session notification call back function type
- */
-typedef void (*bfd_notify_fn_t) (bfd_listen_event_e, const bfd_session_t *);
-
 typedef struct
 {
   /** lock to protect data structures */
@@ -307,7 +302,6 @@ typedef struct
   u32 *auth_key_by_conf_key_id;
 
   /** vector of callback notification functions */
-  bfd_notify_fn_t *listeners;
 
   /**
    * true if multihop support is enabled so sw_if_index of ~0
@@ -471,9 +465,11 @@ const char *bfd_hop_type_string (bfd_hop_type_e state);
 #define BFD_REQUIRED_MIN_RX_USEC_WHILE_ECHO USEC_PER_SEC
 
 /**
- * Register a callback function to receive session notifications.
+ * Notify the FIB and the adjacencies of the creation, update and deletion of
+ * a session.
  */
-void bfd_register_listener (bfd_notify_fn_t fn);
+void bfd_fib_notify (bfd_listen_event_e event, const bfd_session_t *session);
+void bfd_adj_notify (bfd_listen_event_e event, const bfd_session_t *session);
 
 typedef enum
 {

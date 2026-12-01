@@ -88,10 +88,10 @@ M:	Damjan Marion <dmarion@0xa5.net>
 F:	src/vlib/api/
 F:	src/vlibapi/
 
-VNET Bidirectional Forwarding Detection (BFD)
+Plugin - Bidirectional Forwarding Detection (BFD)
 I:	bfd
 M:	Klement Sekera <ksekera@netgate.com>
-F:	src/vnet/bfd/
+F:	src/plugins/bfd/
 
 VNET Classifier
 I:	classify

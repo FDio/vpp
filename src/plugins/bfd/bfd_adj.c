@@ -1,0 +1,244 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright (c) 2016 Cisco and/or its affiliates.
+ */
+
+#include <bfd/bfd_main.h>
+
+#include <vnet/adj/adj_delegate.h>
+#include <vnet/adj/adj_nbr.h>
+
+/**
+ * Distillation of the BFD session states into a go/no-go for using
+ * the associated tracked adjacency
+ */
+typedef enum bfd_adj_state_t_
+{
+  ADJ_BFD_STATE_DOWN,
+  ADJ_BFD_STATE_UP,
+} bfd_adj_state_t;
+
+#define ADJ_BFD_STATES                                                                             \
+  {                                                                                                \
+    [ADJ_BFD_STATE_DOWN] = "down",                                                                 \
+    [ADJ_BFD_STATE_UP] = "up",                                                                     \
+  }
+
+static const char *bfd_adj_state_names[] = ADJ_BFD_STATES;
+
+/**
+ * BFD delegate daa
+ */
+typedef struct bfd_adj_delegate_t_
+{
+  /**
+   * BFD session state
+   */
+  bfd_adj_state_t abd_state;
+
+  /**
+   * BFD session index
+   */
+  u32 abd_index;
+} bfd_adj_delegate_t;
+
+/**
+ * Pool of delegates
+ */
+static bfd_adj_delegate_t *abd_pool;
+
+/**
+ * The delegate type, allocated when the module registers
+ */
+static adj_delegate_type_t bfd_adj_delegate_type;
+
+static inline bfd_adj_delegate_t *
+bfd_adj_from_base (adj_delegate_t *ad)
+{
+  if (NULL != ad)
+    {
+      return (pool_elt_at_index (abd_pool, ad->ad_index));
+    }
+  return (NULL);
+}
+
+static inline const bfd_adj_delegate_t *
+bfd_adj_from_const_base (const adj_delegate_t *ad)
+{
+  if (NULL != ad)
+    {
+      return (pool_elt_at_index (abd_pool, ad->ad_index));
+    }
+  return (NULL);
+}
+
+static bfd_adj_state_t
+bfd_state_to_adj (bfd_state_e bstate)
+{
+  switch (bstate)
+    {
+    case BFD_STATE_up:
+      return (ADJ_BFD_STATE_UP);
+    case BFD_STATE_down:
+    case BFD_STATE_admin_down:
+    case BFD_STATE_init:
+      return (ADJ_BFD_STATE_DOWN);
+    }
+  return (ADJ_BFD_STATE_DOWN);
+}
+
+/**
+ * @brief Notification of the CRUD of BFD sessions
+ */
+void
+bfd_adj_notify (bfd_listen_event_e event, const bfd_session_t *session)
+{
+  bfd_adj_delegate_t *abd;
+  adj_delegate_t *aed;
+  adj_index_t ai;
+
+  if (BFD_HOP_TYPE_SINGLE != session->hop_type)
+    {
+      /*
+       * multi-hop BFD sessions attach directly to the FIB entry
+       * single-hop adj to the associate adjacency.
+       */
+      return;
+    }
+
+  switch (session->transport)
+    {
+    case BFD_TRANSPORT_UDP4:
+    case BFD_TRANSPORT_UDP6:
+      /*
+       * pick up the same adjacency that the BFD session is using
+       * to send. The BFD session is holding a lock on this adj.
+       */
+      ai = session->udp.adj_index;
+      break;
+    default:
+      /*
+       * Don't know what adj this session uses
+       */
+      return;
+    }
+
+  if (INDEX_INVALID == ai)
+    {
+      /* No associated Adjacency with the session */
+      return;
+    }
+
+  switch (event)
+    {
+    case BFD_LISTEN_EVENT_CREATE:
+      /*
+       * The creation of a new session
+       */
+      if ((ADJ_INDEX_INVALID != ai) &&
+	  (aed = adj_delegate_get (adj_get (ai), bfd_adj_delegate_type)))
+	{
+	  /*
+	   * already got state for this adj
+	   */
+	}
+      else
+	{
+	  /*
+	   * allocate and init a new delegate struct
+	   */
+	  pool_get (abd_pool, abd);
+
+	  /*
+	   * it would be best here if we could ignore this create and just
+	   * wait for the first update, but this is not possible because
+	   * BFD sessions are created in the down state, and can remain this
+	   * way without transitioning to another state if the peer is
+	   * unresponsive. So we have to assume down and wait for up.
+	   */
+	  abd->abd_state = ADJ_BFD_STATE_DOWN;
+	  abd->abd_index = session->bs_idx;
+
+	  adj_delegate_add (adj_get (ai), bfd_adj_delegate_type, abd - abd_pool);
+	  adj_delegate_changed (ai);
+	}
+      break;
+
+    case BFD_LISTEN_EVENT_UPDATE:
+      /*
+       * state change up/down and
+       */
+      abd = bfd_adj_from_base (adj_delegate_get (adj_get (ai), bfd_adj_delegate_type));
+
+      if (NULL != abd)
+	{
+	  abd->abd_state = bfd_state_to_adj (session->local_state);
+	  adj_delegate_changed (ai);
+	}
+      /*
+       * else
+       *   not an adj with BFD state
+       */
+      break;
+
+    case BFD_LISTEN_EVENT_DELETE:
+      /*
+       * session has been removed.
+       */
+      abd = bfd_adj_from_base (adj_delegate_get (adj_get (ai), bfd_adj_delegate_type));
+
+      if (NULL != abd)
+	{
+	  /*
+	   * has an associated BFD tracking delegate
+	   * remove the BFD tracking delegate, update children
+	   */
+	  adj_delegate_remove (ai, bfd_adj_delegate_type);
+	  pool_put (abd_pool, abd);
+
+	  adj_delegate_changed (ai);
+	}
+      /*
+       * else
+       *  no BFD associated state
+       */
+      break;
+    }
+}
+
+static int
+bfd_adj_is_up (const adj_delegate_t *aed)
+{
+  const bfd_adj_delegate_t *abd = bfd_adj_from_const_base (aed);
+
+  return (ADJ_BFD_STATE_UP == abd->abd_state);
+}
+
+/**
+ * Print a delegate that represents BFD tracking
+ */
+static u8 *
+adj_delegate_fmt_bfd (const adj_delegate_t *aed, u8 *s)
+{
+  const bfd_adj_delegate_t *abd = bfd_adj_from_const_base (aed);
+
+  s = format (s, "BFD:[state:%s index:%d]", bfd_adj_state_names[abd->abd_state], abd->abd_index);
+
+  return (s);
+}
+
+const static adj_delegate_vft_t adj_delegate_vft = {
+  .adv_format = adj_delegate_fmt_bfd,
+  .adv_is_up = bfd_adj_is_up,
+};
+
+static clib_error_t *
+bfd_adj_main_init (vlib_main_t *vm)
+{
+
+  bfd_adj_delegate_type = adj_delegate_register_new_type (&adj_delegate_vft);
+
+  return (0);
+}
+
+VLIB_INIT_FUNCTION (bfd_adj_main_init);
