@@ -64,10 +64,12 @@ static_always_inline u16 *
 perftest_lengths (test_perf_t *tp)
 {
   u16 *len = test_mem_alloc (tp->n_ops * sizeof (len[0]));
-  u32 seed = 0xdeadbeef;
+  u32 range = tp->arg1 - tp->arg0 + 1;
+  static u32 seed = 0xdeadbeef;
 
+  /* low bits of random_u32 () repeat quickly, use the high ones */
   for (u32 i = 0; i < tp->n_ops; i++)
-    len[i] = tp->arg0 + (random_u32 (&seed) >> 8) % (tp->arg1 - tp->arg0 + 1);
+    len[i] = tp->arg0 + (((u64) random_u32 (&seed) * range) >> 32);
 
   return len;
 }
