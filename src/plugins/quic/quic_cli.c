@@ -697,7 +697,7 @@ quic_show_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command
   for (i = 0; i < num_threads; i++)
     {
       wrk = quic_wrk_ctx_get (qm, i);
-      vlib_cli_output (vm, "Thread %u: ctx pool %lu/%lu", i, pool_elts (wrk->ctx_pool),
+      vlib_cli_output (vm, "Thread %u: ctx pool %wu/%u", i, pool_elts (wrk->ctx_pool),
 		       pool_len (wrk->ctx_pool));
     }
 

@@ -365,6 +365,7 @@ static_always_inline u32
 quic_ctx_alloc (quic_main_t *qm, clib_thread_index_t thread_index)
 {
   quic_ctx_t *ctx;
+  u32 ctx_index;
 
   pool_get_aligned_safe (qm->wrk_ctx[thread_index].ctx_pool, ctx,
 			 CLIB_CACHE_LINE_BYTES);
@@ -372,9 +373,9 @@ quic_ctx_alloc (quic_main_t *qm, clib_thread_index_t thread_index)
   clib_memset (ctx, 0, sizeof (quic_ctx_t));
   ctx->c_thread_index = thread_index;
   quic_ctx_timers_init (ctx);
-  QUIC_DBG (3, "Allocated quic_ctx %u on thread %u",
-	    ctx - qm->wrk_ctx[thread_index].ctx_pool, thread_index);
-  return ctx - qm->wrk_ctx[thread_index].ctx_pool;
+  ctx_index = ctx - qm->wrk_ctx[thread_index].ctx_pool;
+  QUIC_DBG (3, "Allocated quic_ctx %u on thread %u", ctx_index, thread_index);
+  return ctx_index;
 }
 
 static_always_inline quic_ctx_t *
