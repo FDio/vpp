@@ -178,7 +178,7 @@ http_ctx_alloc_w_thread (clib_thread_index_t thread_index)
 
   pool_get_aligned_safe (wrk->ctx_pool, hc, CLIB_CACHE_LINE_BYTES);
   clib_memset (hc, 0, sizeof (*hc));
-  HTTP_DBG (1, "alloc ctx index [%u]%x", thread_index, hc - wrk->ctx_pool);
+  HTTP_DBG (1, "alloc ctx index [%u]%x", thread_index, (u32) (hc - wrk->ctx_pool));
   return (hc - wrk->ctx_pool);
 }
 
@@ -202,7 +202,7 @@ void
 http_ctx_free (http_ctx_t *hc)
 {
   http_worker_t *wrk = http_worker_get (hc->c_thread_index);
-  HTTP_DBG (1, "free ctx index [%u]%x", hc->c_thread_index, hc - wrk->ctx_pool);
+  HTTP_DBG (1, "free ctx index [%u]%x", hc->c_thread_index, (u32) (hc - wrk->ctx_pool));
   if (CLIB_DEBUG)
     memset (hc, 0xba, sizeof (*hc));
   pool_put (wrk->ctx_pool, hc);
@@ -2005,7 +2005,7 @@ show_http_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
   for (i = 0; i < num_threads; i++)
     {
       wrk = http_worker_get (i);
-      vlib_cli_output (vm, "Thread %u: ctx pool %lu/%lu", i, pool_elts (wrk->ctx_pool),
+      vlib_cli_output (vm, "Thread %u: ctx pool %wu/%u", i, pool_elts (wrk->ctx_pool),
 		       pool_len (wrk->ctx_pool));
     }
 
@@ -2125,20 +2125,20 @@ http_config_fn (vlib_main_t *vm, unformat_input_t *input)
 	{
 	  hm->first_seg_size = clib_max (mem_sz, 1 << 20);
 	  if (hm->first_seg_size != mem_sz)
-	    clib_warning ("first seg size too small %u", mem_sz);
+	    clib_warning ("first seg size too small %wu", mem_sz);
 	}
       else if (unformat (input, "add-segment-size %U", unformat_memory_size,
 			 &mem_sz))
 	{
 	  hm->add_seg_size = clib_max (mem_sz, 1 << 20);
 	  if (hm->add_seg_size != mem_sz)
-	    clib_warning ("add seg size too small %u", mem_sz);
+	    clib_warning ("add seg size too small %wu", mem_sz);
 	}
       else if (unformat (input, "fifo-size %U", unformat_memory_size, &mem_sz))
 	{
 	  hm->fifo_size = clib_clamp (mem_sz, 4 << 10, 2 << 30);
 	  if (hm->fifo_size != mem_sz)
-	    clib_warning ("invalid fifo size %lu", mem_sz);
+	    clib_warning ("invalid fifo size %wu", mem_sz);
 	}
       else if (unformat (input, "%U", unformat_http_version_cfg))
 	;

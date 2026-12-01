@@ -77,7 +77,7 @@ http2_req_update_peer_window (http_worker_t *wrk, http_ctx_t *hc, http_ctx_t *re
   if (new_value > HTTP2_WIN_SIZE_MAX)
     return -1;
   req->peer_stream_window = (i32) new_value;
-  HTTP_DBG (1, "new window size %ld", req->peer_stream_window);
+  HTTP_DBG (1, "new window size %d", req->peer_stream_window);
   /* Late credit must not restart an already finished streaming producer. */
   if ((req->req_flags & HTTP_REQ_F_TX_STREAMING) && !req->tx_buf.vft)
     return 0;

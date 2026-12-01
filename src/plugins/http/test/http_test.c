@@ -436,7 +436,7 @@ http_test_udp_payload_datagram (vlib_main_t *vm)
   rv = http_decap_udp_payload_datagram (valid_input, sizeof (valid_input), &payload_offset,
 					&payload_len, 0);
   HTTP_TEST ((rv == HTTP_CAPSULE_NO_ERROR), "'%U' should be valid", format_hex_bytes, valid_input,
-	     sizeof (valid_input));
+	     (int) sizeof (valid_input));
   HTTP_TEST ((payload_len == 15292), "payload_len=%llu should be 15292",
 	     payload_len);
   HTTP_TEST ((payload_offset == 4), "payload_offset=%u should be 4",
@@ -447,21 +447,21 @@ http_test_udp_payload_datagram (vlib_main_t *vm)
   rv = http_decap_udp_payload_datagram (invalid_input, sizeof (invalid_input), &payload_offset,
 					&payload_len, 0);
   HTTP_TEST ((rv == HTTP_CAPSULE_INCOMPLETE), "'%U' should be invalid (length incomplete)",
-	     format_hex_bytes, invalid_input, sizeof (invalid_input));
+	     format_hex_bytes, invalid_input, (int) sizeof (invalid_input));
 
   /* Type = 0x00, Len = missing */
   u8 invalid_input2[] = { 0x00 };
   rv = http_decap_udp_payload_datagram (invalid_input2, sizeof (invalid_input2), &payload_offset,
 					&payload_len, 0);
   HTTP_TEST ((rv == HTTP_CAPSULE_INCOMPLETE), "'%U' should be invalid (length missing)",
-	     format_hex_bytes, invalid_input2, sizeof (invalid_input2));
+	     format_hex_bytes, invalid_input2, (int) sizeof (invalid_input2));
 
   /* Type = 0x00, Len = 15293,  Context ID = missing */
   u8 invalid_input3[] = { 0x00, 0x7B, 0xBD };
   rv = http_decap_udp_payload_datagram (invalid_input3, sizeof (invalid_input3), &payload_offset,
 					&payload_len, 0);
   HTTP_TEST ((rv == HTTP_CAPSULE_INCOMPLETE), "'%U' should be invalid (context id missing)",
-	     format_hex_bytes, invalid_input3, sizeof (invalid_input3));
+	     format_hex_bytes, invalid_input3, (int) sizeof (invalid_input3));
 
   /* masque-draft-03: Type = 0x00, Len = 15293 */
   u8 draft03_input[] = { 0x00, 0x7B, 0xBD };
@@ -469,7 +469,7 @@ http_test_udp_payload_datagram (vlib_main_t *vm)
 					&payload_len, 1);
   HTTP_TEST ((rv == HTTP_CAPSULE_NO_ERROR),
 	     "'%U' should be valid (no context id in masque-draft03)", format_hex_bytes,
-	     draft03_input, sizeof (draft03_input));
+	     draft03_input, (int) sizeof (draft03_input));
 
   /* Type = 0x00, Len = 494878333,  Context ID = 0x00 */
   u8 long_payload_input[] = { 0x00, 0x9D, 0x7F, 0x3E, 0x7D, 0x00, 0x12 };
@@ -477,14 +477,14 @@ http_test_udp_payload_datagram (vlib_main_t *vm)
 					&payload_offset, &payload_len, 0);
   HTTP_TEST ((rv == HTTP_CAPSULE_INVALID),
 	     "'%U' should be invalid (payload exceeded maximum value)", format_hex_bytes,
-	     long_payload_input, sizeof (long_payload_input));
+	     long_payload_input, (int) sizeof (long_payload_input));
 
   /* Type = 0x01, Len = 37,  Context ID = 0x00 */
   u8 unknown_type_input[] = { 0x01, 0x25, 0x00, 0x12, 0x34, 0x56, 0x78 };
   rv = http_decap_udp_payload_datagram (unknown_type_input, sizeof (unknown_type_input),
 					&payload_offset, &payload_len, 0);
   HTTP_TEST ((rv == HTTP_CAPSULE_SKIP), "'%U' should be skipped (unknown capsule type)",
-	     format_hex_bytes, unknown_type_input, sizeof (unknown_type_input));
+	     format_hex_bytes, unknown_type_input, (int) sizeof (unknown_type_input));
   HTTP_TEST ((payload_len == 39), "payload_len=%llu should be 39",
 	     payload_len);
 
@@ -493,7 +493,7 @@ http_test_udp_payload_datagram (vlib_main_t *vm)
   rv = http_decap_udp_payload_datagram (nonzero_context_id, sizeof (nonzero_context_id),
 					&payload_offset, &payload_len, 0);
   HTTP_TEST ((rv == HTTP_CAPSULE_SKIP), "'%U' should be skipped (context id is not zero)",
-	     format_hex_bytes, nonzero_context_id, sizeof (nonzero_context_id));
+	     format_hex_bytes, nonzero_context_id, (int) sizeof (nonzero_context_id));
   HTTP_TEST ((payload_len == 39), "payload_len=%llu should be 39",
 	     payload_len);
 
@@ -1638,15 +1638,14 @@ http_test_hpack (vlib_main_t *vm)
 
   u8 *pos, *end, *input = 0;
   uword value;
-#define TEST(i, pl, e)                                                        \
-  vec_validate (input, sizeof (i) - 2);                                       \
-  memcpy (input, i, sizeof (i) - 1);                                          \
-  pos = input;                                                                \
-  end = vec_end (input);                                                      \
-  value = hpack_decode_int (&pos, end, (u8) pl);                              \
-  HTTP_TEST ((value == (uword) e && pos == end),                              \
-	     "%U with prefix length %u is %llu", format_hex_bytes, input,     \
-	     vec_len (input), (u8) pl, value);                                \
+#define TEST(i, pl, e)                                                                             \
+  vec_validate (input, sizeof (i) - 2);                                                            \
+  memcpy (input, i, sizeof (i) - 1);                                                               \
+  pos = input;                                                                                     \
+  end = vec_end (input);                                                                           \
+  value = hpack_decode_int (&pos, end, (u8) pl);                                                   \
+  HTTP_TEST ((value == (uword) e && pos == end), "%U with prefix length %u is %wu",                \
+	     format_hex_bytes, input, vec_len (input), (u8) pl, value);                            \
   vec_free (input);
 
   TEST ("\x00", 8, 0);
@@ -1686,12 +1685,12 @@ http_test_hpack (vlib_main_t *vm)
   u8 *buf = 0;
   u8 *p;
 
-#define TEST(v, pl, e)                                                        \
-  vec_validate_init_empty (buf, 15, 0);                                       \
-  p = hpack_encode_int (buf, v, (u8) pl);                                     \
-  HTTP_TEST (((p - buf) == (sizeof (e) - 1) && !memcmp (buf, e, p - buf)),    \
-	     "%llu with prefix length %u is encoded as %U", v, (u8) pl,       \
-	     format_hex_bytes, buf, p - buf);                                 \
+#define TEST(v, pl, e)                                                                             \
+  vec_validate_init_empty (buf, 15, 0);                                                            \
+  p = hpack_encode_int (buf, v, (u8) pl);                                                          \
+  HTTP_TEST (((p - buf) == (sizeof (e) - 1) && !memcmp (buf, e, p - buf)),                         \
+	     "%wu with prefix length %u is encoded as %U", (uword) (v), (u8) pl, format_hex_bytes, \
+	     buf, (int) (p - buf));                                                                \
   vec_free (buf);
 
   TEST (0, 8, "\x00");
@@ -1795,15 +1794,15 @@ http_test_hpack (vlib_main_t *vm)
   _hpack_encode_string =
     vlib_get_plugin_symbol ("http_plugin.so", "hpack_encode_string");
 
-#define TEST(i, e)                                                            \
-  vec_validate (input, sizeof (i) - 2);                                       \
-  memcpy (input, i, sizeof (i) - 1);                                          \
-  pos = input;                                                                \
-  vec_validate_init_empty (buf, 63, 0);                                       \
-  p = _hpack_encode_string (buf, input, vec_len (input));                     \
-  HTTP_TEST (((p - buf) == (sizeof (e) - 1) && !memcmp (buf, e, p - buf)),    \
-	     "%v is encoded as %U", input, format_hex_bytes, buf, p - buf);   \
-  vec_free (input);                                                           \
+#define TEST(i, e)                                                                                 \
+  vec_validate (input, sizeof (i) - 2);                                                            \
+  memcpy (input, i, sizeof (i) - 1);                                                               \
+  pos = input;                                                                                     \
+  vec_validate_init_empty (buf, 63, 0);                                                            \
+  p = _hpack_encode_string (buf, input, vec_len (input));                                          \
+  HTTP_TEST (((p - buf) == (sizeof (e) - 1) && !memcmp (buf, e, p - buf)), "%v is encoded as %U",  \
+	     input, format_hex_bytes, buf, (int) (p - buf));                                       \
+  vec_free (input);                                                                                \
   vec_free (buf);
 
   /* Huffman coding */
@@ -1865,7 +1864,8 @@ http_test_hpack (vlib_main_t *vm)
 	      vec_len (buf) == (blen + name_len + value_len) && pos == vec_end (input) &&          \
 	      bp == buf + name_len + value_len && (e_never_index) == never_index),                 \
 	     "%U is decoded as '%U: %U'", format_hex_bytes, input, vec_len (input),                \
-	     format_http_bytes, buf, name_len, format_http_bytes, buf + name_len, value_len);      \
+	     format_http_bytes, buf, (uword) name_len, format_http_bytes, buf + name_len,          \
+	     (uword) value_len);                                                                   \
   vec_free (input);                                                                                \
   vec_free (buf);
 
@@ -2556,13 +2556,13 @@ http_test_qpack (vlib_main_t *vm)
   never_index = 0;                                                                                 \
   rv = _qpack_decode_header (&pos, vec_end (input), &bp, &blen, &name_len, &value_len, 0,          \
 			     &never_index);                                                        \
-  HTTP_TEST ((rv == HPACK_ERROR_NONE && name_len == strlen (e_name) &&                             \
-	      value_len == strlen (e_value) && !memcmp (buf, e_name, name_len) &&                  \
-	      !memcmp (buf + name_len, e_value, value_len) &&                                      \
-	      vec_len (buf) == (blen + name_len + value_len) && pos == vec_end (input) &&          \
-	      bp == buf + name_len + value_len && (e_never_index) == never_index),                 \
-	     "%U is decoded as '%U: %U'", format_hex_bytes, input, vec_len (input),                \
-	     format_http_bytes, buf, name_len, format_http_bytes, buf + name_len, value_len);      \
+  HTTP_TEST (                                                                                      \
+    (rv == HPACK_ERROR_NONE && name_len == strlen (e_name) && value_len == strlen (e_value) &&     \
+     !memcmp (buf, e_name, name_len) && !memcmp (buf + name_len, e_value, value_len) &&            \
+     vec_len (buf) == (blen + name_len + value_len) && pos == vec_end (input) &&                   \
+     bp == buf + name_len + value_len && (e_never_index) == never_index),                          \
+    "%U is decoded as '%U: %U'", format_hex_bytes, input, vec_len (input), format_http_bytes, buf, \
+    (uword) name_len, format_http_bytes, buf + name_len, (uword) value_len);                       \
   vec_free (input);                                                                                \
   vec_free (buf);
 
@@ -3045,8 +3045,7 @@ http_test_h3_frame (vlib_main_t *vm)
   u8 header_len =
     http3_frame_header_write (HTTP3_FRAME_TYPE_DATA, 9, header_buf);
   HTTP_TEST ((header_len == 2 && !memcmp (header_buf, data, header_len)),
-	     "DATA frame header written: %U", format_http_bytes, header_buf,
-	     header_len);
+	     "DATA frame header written: %U", format_http_bytes, header_buf, (uword) header_len);
 
   vlib_cli_output (vm, "http3_frame_goaway_read");
 

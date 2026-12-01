@@ -861,7 +861,7 @@ http2_sched_dispatch_tunnel (http_ctx_t *req, http_ctx_t *hc, u8 *n_emissions)
   http_io_as_drain (req, n_written);
   req->peer_stream_window -= (i32) n_written;
   hc->peer_window -= n_written;
-  HTTP_DBG (1, "written %lu", n_written);
+  HTTP_DBG (1, "written %u", n_written);
 
   if (max_read - n_written)
     {
@@ -936,7 +936,7 @@ http2_sched_dispatch_udp_tunnel_inline (http_ctx_t *req, http_ctx_t *hc, u8 *n_e
 	  return 0;
 	}
       http_io_as_peek (req, (u8 *) &hdr, sizeof (hdr), 0);
-      HTTP_DBG (1, "datagram len %lu", hdr.data_length);
+      HTTP_DBG (1, "datagram len %u", hdr.data_length);
       ASSERT (hdr.data_length <= HTTP_UDP_PAYLOAD_MAX_LEN);
       dgram_size = hdr.data_length + SESSION_CONN_HDR_LEN;
       if (PREDICT_FALSE (max_read < dgram_size))
@@ -949,7 +949,7 @@ http2_sched_dispatch_udp_tunnel_inline (http_ctx_t *req, http_ctx_t *hc, u8 *n_e
       /* check stream level window */
       if (req->peer_stream_window < (hdr.data_length + HTTP_UDP_PROXY_DATAGRAM_CAPSULE_OVERHEAD))
 	{
-	  HTTP_DBG (1, "not enough space in stream window (%lu) for capsule",
+	  HTTP_DBG (1, "not enough space in stream window (%d) for capsule",
 		    req->peer_stream_window);
 	  /* mark that we need window update on stream */
 	  req->req_flags |= HTTP_REQ_F_NEED_WINDOW_UPDATE;
@@ -1509,9 +1509,8 @@ http2_sched_dispatch_req_headers (http_ctx_t *req, http_ctx_t *hc, u8 *n_emissio
 	  control_data.protocol_len =
 	    http2_ext_connect_proto[msg.data.upgrade_proto].len;
 	  HTTP_DBG (1, "extended connect %s %U",
-		    http2_ext_connect_proto[msg.data.upgrade_proto].base,
-		    format_http_bytes, control_data.path,
-		    control_data.path_len);
+		    http2_ext_connect_proto[msg.data.upgrade_proto].base, format_http_bytes,
+		    control_data.path, (uword) control_data.path_len);
 	}
       else
 	{
@@ -1519,7 +1518,7 @@ http2_sched_dispatch_req_headers (http_ctx_t *req, http_ctx_t *hc, u8 *n_emissio
 	  control_data.authority_len = msg.data.target_path_len;
 	  HTTP_DBG (1, "opening %s tunnel to %U",
 		    msg.method_type == HTTP_REQ_CONNECT_UDP ? "udp" : "tcp", format_http_bytes,
-		    control_data.authority, control_data.authority_len);
+		    control_data.authority, (uword) control_data.authority_len);
 	  if (msg.method_type == HTTP_REQ_CONNECT_UDP)
 	    {
 	      /* path is always "/", we set it here, app send us just authority part */
@@ -1552,8 +1551,8 @@ http2_sched_dispatch_req_headers (http_ctx_t *req, http_ctx_t *hc, u8 *n_emissio
       control_data.parsed_bitmap |= HPACK_PSEUDO_HEADER_PATH_PARSED;
       control_data.path = http_get_app_target (req, &msg);
       control_data.path_len = msg.data.target_path_len;
-      HTTP_DBG (1, "%U %U", format_http_method, control_data.method,
-		format_http_bytes, control_data.path, control_data.path_len);
+      HTTP_DBG (1, "%U %U", format_http_method, control_data.method, format_http_bytes,
+		control_data.path, (uword) control_data.path_len);
     }
   control_data.user_agent = hc->app_name;
   control_data.user_agent_len = vec_len (hc->app_name);
@@ -1965,7 +1964,7 @@ http2_req_state_wait_transport_reply (http_ctx_t *hc, http_ctx_t *req, transport
 
   svm_fifo_seg_t segs[2] = { { (u8 *) &msg, sizeof (msg) },
 			     { wrk->header_list, req->control_data_len } };
-  HTTP_DBG (3, "%U", format_http_bytes, wrk->header_list, req->control_data_len);
+  HTTP_DBG (3, "%U", format_http_bytes, wrk->header_list, (uword) req->control_data_len);
   http_io_as_write_segs (req, segs, 2);
   req->req_flags |= HTTP_REQ_F_RX_HEADERS_RECEIVED;
   http_app_worker_rx_notify (req);
@@ -2060,9 +2059,8 @@ http2_req_state_wait_transport_method (http_ctx_t *hc, http_ctx_t *req, transpor
 #undef _
 	    else
 	  {
-	    HTTP_DBG (1, "unsupported extended connect protocol %U",
-		      format_http_bytes, control_data.protocol,
-		      control_data.protocol_len);
+	    HTTP_DBG (1, "unsupported extended connect protocol %U", format_http_bytes,
+		      control_data.protocol, (uword) control_data.protocol_len);
 	    http2_respond_early (hc, req, HTTP_STATUS_NOT_IMPLEMENTED);
 	    return HTTP_SM_STOP;
 	  }
@@ -2154,7 +2152,7 @@ http2_req_state_wait_transport_method (http_ctx_t *hc, http_ctx_t *req, transpor
 
   svm_fifo_seg_t segs[2] = { { (u8 *) &msg, sizeof (msg) },
 			     { wrk->header_list, req->control_data_len } };
-  HTTP_DBG (3, "%U", format_http_bytes, wrk->header_list, req->control_data_len);
+  HTTP_DBG (3, "%U", format_http_bytes, wrk->header_list, (uword) req->control_data_len);
   http_io_as_write_segs (req, segs, 2);
   http_req_state_change (req, new_state);
   req->req_flags |= HTTP_REQ_F_RX_HEADERS_RECEIVED;
@@ -2271,7 +2269,7 @@ http2_req_state_tunnel_rx (http_ctx_t *hc, http_ctx_t *req, transport_send_param
 {
   u32 max_enq;
 
-  HTTP_DBG (1, "tunnel received data from peer %lu", req->payload_len);
+  HTTP_DBG (1, "tunnel received data from peer %u", req->payload_len);
   if (req->req_flags & HTTP_REQ_F_APP_CLOSED && !(req->req_flags & HTTP_REQ_F_SHUTDOWN_TUNNEL))
     {
       HTTP_DBG (1, "proxy app closed, going to reset stream");
@@ -2282,7 +2280,7 @@ http2_req_state_tunnel_rx (http_ctx_t *hc, http_ctx_t *req, transport_send_param
   max_enq = http_io_as_max_write (req);
   if (max_enq < req->payload_len)
     {
-      HTTP_DBG (1, "not enough space in app fifo (%lu)", max_enq);
+      HTTP_DBG (1, "not enough space in app fifo (%u)", max_enq);
       http2_stream_error (hc, req, HTTP2_ERROR_INTERNAL_ERROR);
       return HTTP_SM_STOP;
     }
@@ -2422,7 +2420,7 @@ start:
   if (http_io_as_max_write (req) < (sizeof (hdr) + payload_enq))
     {
       /* should only happen when we don't keep enough space for dgram hdr */
-      HTTP_DBG (1, "not enough space in app fifo (%lu) for dgram (%lu)", http_io_as_max_write (req),
+      HTTP_DBG (1, "not enough space in app fifo (%u) for dgram (%wu)", http_io_as_max_write (req),
 		sizeof (hdr) + payload_len);
       http2_stream_error (hc, req, HTTP2_ERROR_INTERNAL_ERROR);
       return HTTP_SM_STOP;
@@ -2934,7 +2932,7 @@ http2_handle_data_frame (http_ctx_t *hc, http2_frame_header_t *fh)
     {
       /* RFC 9113 section 6.9.3 permits a stream error while the peer applies
        * a reduction in SETTINGS_INITIAL_WINDOW_SIZE. */
-      HTTP_DBG (1, "error: peer violated stream flow control, stream window %lu exceeded",
+      HTTP_DBG (1, "error: peer violated stream flow control, stream window %u exceeded",
 		req->our_stream_window);
       http_io_ts_drain (hc, fh->length);
       http2_stream_error (hc, req, HTTP2_ERROR_FLOW_CONTROL_ERROR);
@@ -3303,8 +3301,7 @@ http2_handle_goaway_frame (http_ctx_t *hc, http2_frame_header_t *fh)
 #if HTTP_DEBUG
       if (fh->length > HTTP2_GOAWAY_MIN_SIZE)
 	clib_warning ("additional debug data: %U", format_http_bytes,
-		      rx_buf + HTTP2_GOAWAY_MIN_SIZE,
-		      fh->length - HTTP2_GOAWAY_MIN_SIZE);
+		      rx_buf + HTTP2_GOAWAY_MIN_SIZE, (uword) (fh->length - HTTP2_GOAWAY_MIN_SIZE));
 #endif
       /* connection error */
       if (hc->flags & HTTP_CONN_F_IS_SERVER)
@@ -3824,15 +3821,14 @@ http2_rx_expect_peer_settings (http_ctx_t *hc)
     }
   if (PREDICT_FALSE (fh.length > hc->settings.max_frame_size))
     {
-      HTTP_DBG (1, "frame length %lu exceeded SETTINGS_MAX_FRAME_SIZE %lu", fh.length,
+      HTTP_DBG (1, "frame length %u exceeded SETTINGS_MAX_FRAME_SIZE %u", fh.length,
 		hc->settings.max_frame_size);
       http2_connection_error (hc, HTTP2_ERROR_FRAME_SIZE_ERROR, 0);
       return;
     }
   if (PREDICT_FALSE (fh.length > to_deq))
     {
-      HTTP_DBG (1, "frame payload not yet received, to deq %lu, frame length %lu", to_deq,
-		fh.length);
+      HTTP_DBG (1, "frame payload not yet received, to deq %u, frame length %u", to_deq, fh.length);
       if (http_io_ts_fifo_size (hc, 1) < (fh.length + HTTP2_FRAME_HEADER_SIZE))
 	{
 	  HTTP_DBG (1, "ts rx fifo too small to hold frame (%u)",
@@ -3886,15 +3882,14 @@ http2_rx_expect_continuation (http_ctx_t *hc)
     }
   if (PREDICT_FALSE (fh.length > hc->settings.max_frame_size))
     {
-      HTTP_DBG (1, "frame length %lu exceeded SETTINGS_MAX_FRAME_SIZE %lu", fh.length,
+      HTTP_DBG (1, "frame length %u exceeded SETTINGS_MAX_FRAME_SIZE %u", fh.length,
 		hc->settings.max_frame_size);
       http2_connection_error (hc, HTTP2_ERROR_FRAME_SIZE_ERROR, 0);
       return;
     }
   if (fh.length > to_deq)
     {
-      HTTP_DBG (1, "frame payload not yet received, to deq %lu, frame length %lu", to_deq,
-		fh.length);
+      HTTP_DBG (1, "frame payload not yet received, to deq %u, frame length %u", to_deq, fh.length);
       if (PREDICT_FALSE (http_io_ts_fifo_size (hc, 1) < (fh.length + HTTP2_FRAME_HEADER_SIZE)))
 	{
 	  HTTP_DBG (1, "ts rx fifo too small to hold frame (%u)",
@@ -3939,14 +3934,14 @@ http2_rx_expect_default (http_ctx_t *hc)
       http2_frame_header_read (fh_buf, &fh);
       if (PREDICT_FALSE (fh.length > hc->settings.max_frame_size))
 	{
-	  HTTP_DBG (1, "frame length %lu exceeded SETTINGS_MAX_FRAME_SIZE %lu", fh.length,
+	  HTTP_DBG (1, "frame length %u exceeded SETTINGS_MAX_FRAME_SIZE %u", fh.length,
 		    hc->settings.max_frame_size);
 	  http2_connection_error (hc, HTTP2_ERROR_FRAME_SIZE_ERROR, 0);
 	  return;
 	}
       if (fh.length > to_deq)
 	{
-	  HTTP_DBG (1, "frame payload not yet received, to deq %lu, frame length %lu", to_deq,
+	  HTTP_DBG (1, "frame payload not yet received, to deq %u, frame length %u", to_deq,
 		    fh.length);
 	  if (PREDICT_FALSE (http_io_ts_fifo_size (hc, 1) < (fh.length + HTTP2_FRAME_HEADER_SIZE)))
 	    {
