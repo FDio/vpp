@@ -639,7 +639,7 @@ vp_client_calc_tput (vp_client_main_t *vpcm)
   pacing_base = vlib_time_now (vm) - vpcm->pacing_window_len;
   vec_foreach (wrk, vpcm->wrk)
     {
-      vec_foreach (sess, wrk->sessions)
+      pool_foreach (sess, wrk->sessions)
 	{
 	  sess->time_to_send = pacing_base + vpcm->pacing_window_len / vpcm->cfg.n_clients;
 	  pacing_base = sess->time_to_send;
