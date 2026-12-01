@@ -374,7 +374,7 @@ quic_start_listen (u32 quic_listen_session_index,
 
   QUIC_DBG (2, "Listening UDP session 0x%lx",
 	    session_handle (udp_listen_session));
-  QUIC_DBG (2, "Listening QUIC session 0x%lx", quic_listen_session_index);
+  QUIC_DBG (2, "Listening QUIC session 0x%x", quic_listen_session_index);
   return lctx_index;
 }
 

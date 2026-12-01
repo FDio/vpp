@@ -307,8 +307,8 @@ quic_quicly_send_packets (quic_ctx_t *ctx, u8 from_conn_tx)
       goto conn_close;
     }
 
-  QUIC_DBG (3, "num_packets %u, packets %p, buf %p, buf_size %u", num_packets, packets, buf,
-	    sizeof (buf));
+  QUIC_DBG (3, "num_packets %wu, packets %p, buf %p, buf_size %u", (uword) num_packets,
+	    (void *) packets, (void *) buf, vec_len (buf));
 
   if (PREDICT_FALSE (!num_packets))
     goto reschedule;
@@ -425,7 +425,7 @@ quic_quicly_on_stream_destroy (quicly_stream_t *stream, quicly_error_t err)
 	    "DESTROYED_STREAM: stream_session handle 0x%lx, sctx_index %u, "
 	    "thread %u, flags 0x%x, err %U",
 	    session_handle (session_get (sctx->c_s_index, sctx->c_thread_index)), sctx->c_c_index,
-	    sctx->c_thread_index, quic_quicly_format_err, err);
+	    sctx->c_thread_index, sctx->flags, quic_quicly_format_err, err);
 
   sctx->flags |= QUIC_F_STREAM_TX_CLOSED;
   sctx->stream = 0;
@@ -517,7 +517,7 @@ quic_quicly_fifo_egress_emit (quicly_stream_t *stream, size_t off, void *dst,
   stream_session = get_stream_session_and_ctx_from_stream (stream, &ctx);
   f = stream_session->tx_fifo;
 
-  QUIC_DBG (3, "Emitting %u, offset %u", *len, off);
+  QUIC_DBG (3, "Emitting %wu, offset %wu", (uword) *len, (uword) off);
 
   deq_max = svm_fifo_max_dequeue_cons (f);
   ASSERT (off <= deq_max);
@@ -625,17 +625,18 @@ quic_quicly_on_receive (quicly_stream_t *stream, size_t off, const void *src,
     goto check_eos;
 
   max_enq = svm_fifo_max_enqueue_prod (f);
-  QUIC_DBG (3, "Enqueuing %u at off %u in %u space", len, off, max_enq);
+  QUIC_DBG (3, "Enqueuing %wu at off %wu in %u space", (uword) len, (uword) off, max_enq);
   /* handle overlapping data */
   if (off < stream_data->app_rx_data_len)
     {
       QUIC_DBG (3,
-		"Session [idx %u, app_wrk %u, thread %u, rx-fifo 0x%llx]: "
-		"DUPLICATE PACKET (max_enq %u, len %u, "
-		"app_rx_data_len %u, off %u, ToBeNQ %u)",
+		"Session [idx %u, app_wrk %u, thread %u, rx-fifo %p]: "
+		"DUPLICATE PACKET (max_enq %u, len %wu, "
+		"app_rx_data_len %u, off %wu, ToBeNQ %wu)",
 		stream_session->session_index, stream_session->app_wrk_index,
-		stream_session->thread_index, f, max_enq, len, stream_data->app_rx_data_len, off,
-		off - stream_data->app_rx_data_len + len);
+		stream_session->thread_index, (void *) f, max_enq, (uword) len,
+		stream_data->app_rx_data_len, (uword) off,
+		(uword) (len - clib_min (len, stream_data->app_rx_data_len - off)));
       /* do we already have exactly same piece of the data? */
       if ((off + len) <= stream_data->app_rx_data_len)
 	return;
@@ -645,13 +646,13 @@ quic_quicly_on_receive (quicly_stream_t *stream, size_t off, const void *src,
     }
   if (PREDICT_FALSE ((off - stream_data->app_rx_data_len + len) > max_enq))
     {
-      QUIC_ERR ("Session [idx %u, app_wrk %u, thread %u, rx-fifo 0x%llx]: "
-		"RX FIFO IS FULL (max_enq %u, len %u, "
-		"app_rx_data_len %u, off %u, ToBeNQ %u)",
+      QUIC_ERR ("Session [idx %u, app_wrk %u, thread %u, rx-fifo %p]: "
+		"RX FIFO IS FULL (max_enq %u, len %wu, "
+		"app_rx_data_len %u, off %wu, ToBeNQ %wu)",
 		stream_session->session_index, stream_session->app_wrk_index,
-		stream_session->thread_index, f, max_enq, len,
-		stream_data->app_rx_data_len, off,
-		off - stream_data->app_rx_data_len + len);
+		stream_session->thread_index, (void *) f, max_enq, (uword) len,
+		stream_data->app_rx_data_len, (uword) off,
+		(uword) (off - stream_data->app_rx_data_len + len));
       return; /* This shouldn't happen */
     }
 
@@ -669,10 +670,10 @@ quic_quicly_on_receive (quicly_stream_t *stream, size_t off, const void *src,
 	  return;
 	}
       QUIC_DBG (3,
-		"Session [idx %u, app_wrk %u, ti %u, rx-fifo 0x%llx]: "
-		"Enqueuing %u (rlen %u) at off %u in %u space, ",
+		"Session [idx %u, app_wrk %u, ti %u, rx-fifo %p]: "
+		"Enqueuing %wu (rlen %u) at off %wu in %u space, ",
 		stream_session->session_index, stream_session->app_wrk_index,
-		stream_session->thread_index, f, len, rlen, off, max_enq);
+		stream_session->thread_index, (void *) f, (uword) len, rlen, (uword) off, max_enq);
       stream_data->app_rx_data_len += rlen;
       ASSERT (rlen >= len);
       ASSERT (stream_data->app_rx_data_len ==
@@ -1589,8 +1590,8 @@ quic_quicly_format_stream_stats (u8 *s, va_list *args)
   else
     {
       stream_data = (quic_stream_data_t *) stream->data;
-      s = format (s, " snd-wnd %lu rcv-wnd %lu app_rx_data_len %u app_tx_data_len %u\n",
-		  stream->_send_aux.max_stream_data, stream->_recv_aux.window,
+      s = format (s, " snd-wnd %llu rcv-wnd %u app_rx_data_len %u app_tx_data_len %u\n",
+		  (unsigned long long) stream->_send_aux.max_stream_data, stream->_recv_aux.window,
 		  stream_data->app_rx_data_len, stream_data->app_tx_data_len);
       int is_client = quicly_is_client (stream->conn);
       if (quicly_stream_has_receive_side (is_client, stream->stream_id))
@@ -1698,9 +1699,8 @@ quic_quicly_format_connection_stats (u8 *s, va_list *args)
 
   quicly_get_stats (ctx->conn, &quicly_stats);
 
-  s = format (s, " rtt: min %lu smoothed %lu var %lu last %lu\n",
-	      quicly_stats.rtt.minimum, quicly_stats.rtt.smoothed,
-	      quicly_stats.rtt.variance, quicly_stats.rtt.latest);
+  s = format (s, " rtt: min %u smoothed %u var %u last %u\n", quicly_stats.rtt.minimum,
+	      quicly_stats.rtt.smoothed, quicly_stats.rtt.variance, quicly_stats.rtt.latest);
   s =
     format (s, " rx: pkt %lu initial %lu zero-rtt %lu handshake %lu ack %lu\n",
 	    quicly_stats.num_packets.received,
@@ -1815,7 +1815,7 @@ quic_quicly_connect_stream (void *quic_conn, void **quic_stream,
   rv = quicly_open_stream (conn, (quicly_stream_t **) quic_stream, is_unidir);
   if (rv)
     {
-      QUIC_DBG (2, "quicly_open_stream() failed with %d", rv);
+      QUIC_DBG (2, "quicly_open_stream() failed with %U", quic_quicly_format_err, rv);
       /* TODO: Define appropriate QUIC return values for QUIC VFT's!
        */
       if (rv == QUICLY_TRANSPORT_ERROR_STREAM_LIMIT)
@@ -1826,8 +1826,8 @@ quic_quicly_connect_stream (void *quic_conn, void **quic_stream,
   quicly_stream = *(quicly_stream_t **) quic_stream;
   *quic_stream_data = (quic_stream_data_t *) quicly_stream->data;
 
-  QUIC_DBG (2, "Opened quicly_stream %d, creating session",
-	    quicly_stream->stream_id);
+  QUIC_DBG (2, "Opened quicly_stream %lld, creating session",
+	    (unsigned long long) quicly_stream->stream_id);
   return 0;
 }
 

@@ -126,7 +126,8 @@ format_quic_quicly_crypto_context (u8 *s, va_list *args)
   quic_quicly_crypto_ctx_t *crctx = va_arg (*args, quic_quicly_crypto_ctx_t *);
 
   s = format (s, "%U", format_quic_crypto_context, &crctx->ctx);
-  s = format (s, "[idle-timeout: %u]", crctx->quicly_ctx.transport_params.max_idle_timeout);
+  s = format (s, "[idle-timeout: %llu]",
+	      (unsigned long long) crctx->quicly_ctx.transport_params.max_idle_timeout);
   if (crctx->client_hello_ctx.alpn_protos[0] != TLS_ALPN_PROTO_NONE)
     s = format (s, "[%U]", format_quic_quicly_crypto_context_alpn_list, crctx);
   return s;
@@ -198,7 +199,7 @@ quic_quicly_crypto_context_alloc ()
   clib_memset (*crctx, 0, sizeof (quic_quicly_crypto_ctx_t));
   idx = (crctx - qqcm->crypto_ctx_pool);
   (*crctx)->ctx.ctx_index = QUIC_CRCTX_CTX_INDEX_ENCODE (0, idx);
-  QUIC_DBG (2, "Allocated crctx: crctx_ndx 0x%08lx, index %u", (*crctx)->ctx.ctx_index, idx);
+  QUIC_DBG (2, "Allocated crctx: crctx_ndx 0x%08x, index %u", (*crctx)->ctx.ctx_index, idx);
 
   return *crctx;
 }
@@ -216,7 +217,7 @@ quic_quicly_crypto_context_free_if_needed (quic_quicly_crypto_ctx_t *crctx)
     return;
 
   idx = QUIC_CRCTX_CTX_INDEX_DECODE_INDEX (crctx->ctx.ctx_index);
-  QUIC_DBG (2, "Free crctx: crctx_ndx 0x%08lx, index %u", crctx->ctx.ctx_index, idx);
+  QUIC_DBG (2, "Free crctx: crctx_ndx 0x%08x, index %u", crctx->ctx.ctx_index, idx);
   quic_quicly_crypto_context_make_key_from_crctx (&kv, crctx);
   clib_bihash_add_del_40_8 (&qqcm->crypto_ctx_hash, &kv, 0 /* is_add */);
   if (crctx->filtered_cipher_suites)
@@ -665,7 +666,7 @@ quic_quicly_crypto_context_init_data (quic_quicly_crypto_ctx_t *crctx, quic_ctx_
   const tls_alpn_proto_id_t *alpn_proto;
   u32 i;
 
-  QUIC_DBG (2, "Init crctx: crctx_ndx 0x%08lx", crctx->ctx.ctx_index);
+  QUIC_DBG (2, "Init crctx: crctx_ndx 0x%08x", crctx->ctx.ctx_index);
 
   quicly_ctx = &crctx->quicly_ctx;
   ptls_ctx = &crctx->ptls_ctx;
@@ -749,12 +750,12 @@ quic_quicly_crypto_context_init_data (quic_quicly_crypto_ctx_t *crctx, quic_ctx_
 
   if (quic_quicly_crypto_engine_is_vpp ())
     {
-      QUIC_DBG (2, "Init crctx: crypto engine vpp, crctx_ndx 0x%08lx", crctx->ctx.ctx_index);
+      QUIC_DBG (2, "Init crctx: crypto engine vpp, crctx_ndx 0x%08x", crctx->ctx.ctx_index);
       quicly_ctx->crypto_engine = &quic_quicly_crypto_engine;
     }
   else
     {
-      QUIC_DBG (2, "Init crctx: crypto engine quicly, crctx_ndx 0x%08lx", crctx->ctx.ctx_index);
+      QUIC_DBG (2, "Init crctx: crypto engine quicly, crctx_ndx 0x%08x", crctx->ctx.ctx_index);
       quicly_ctx->crypto_engine = &quicly_default_crypto_engine;
     }
 
@@ -835,10 +836,11 @@ quic_quicly_crypto_context_get_or_alloc (quic_ctx_t *ctx)
   quic_quicly_crypto_context_make_key_from_ctx (&kv, ctx);
   if (clib_bihash_search_40_8 (&qqcm->crypto_ctx_hash, &kv, &kv) == 0)
     {
-      crctx = quic_quicly_crypto_context_get (kv.value);
-      QUIC_DBG (2, "Found existing crypto context: crctx_ndx 0x%lx (%d), thread %u", kv.value,
-		kv.value, ctx->c_thread_index);
-      ctx->crypto_context_index = kv.value;
+      u32 ctx_index = kv.value;
+      crctx = quic_quicly_crypto_context_get (ctx_index);
+      QUIC_DBG (2, "Found existing crypto context: crctx_ndx 0x%x (%u), thread %u", ctx_index,
+		ctx_index, ctx->c_thread_index);
+      ctx->crypto_context_index = ctx_index;
       clib_atomic_add_fetch (&crctx->ctx.n_subscribers, 1);
       return crctx;
     }
@@ -1085,7 +1087,7 @@ quic_quicly_crypto_decrypt_packet (quic_ctx_t *qctx,
   ptlen = aead_crctx->op.len;
   if (ptlen == SIZE_MAX)
     {
-      QUIC_ERR ("aead decryption failure (pn: %d)", pn);
+      QUIC_ERR ("aead decryption failure (pn: %llu)", (unsigned long long) pn);
       return;
     }
 
@@ -1145,7 +1147,7 @@ quic_quicly_crypto_cipher_setup_crypto (ptls_cipher_context_t *_ctx,
     }
   else
     {
-      QUIC_DBG (1, "%s, Invalid crypto cipher : ", __func__, _ctx->algo->name);
+      QUIC_DBG (1, "%s: invalid crypto cipher %s", __func__, _ctx->algo->name);
       assert (0);
     }
 
