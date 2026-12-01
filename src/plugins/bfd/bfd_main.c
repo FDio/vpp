@@ -9,6 +9,8 @@
  */
 
 #include <vlib/api/api.h>
+#include <vnet/plugin/plugin.h>
+#include <vpp/app/version.h>
 #include <sys/random.h>
 #include <vppinfra/random.h>
 #include <vppinfra/error.h>
@@ -16,9 +18,9 @@
 #include <vppinfra/xxhash.h>
 #include <vnet/ethernet/ethernet.h>
 #include <vnet/ethernet/packet.h>
-#include <vnet/bfd/bfd_debug.h>
-#include <vnet/bfd/bfd_protocol.h>
-#include <vnet/bfd/bfd_main.h>
+#include <bfd/bfd_debug.h>
+#include <bfd/bfd_protocol.h>
+#include <bfd/bfd_main.h>
 #include <vlib/log.h>
 #include <vnet/crypto/crypto.h>
 
@@ -451,11 +453,8 @@ static void
 bfd_notify_listeners (bfd_main_t * bm,
 		      bfd_listen_event_e event, const bfd_session_t * bs)
 {
-  bfd_notify_fn_t *fn;
-  vec_foreach (fn, bm->listeners)
-  {
-    (*fn) (event, bs);
-  }
+  bfd_fib_notify (event, bs);
+  bfd_adj_notify (event, bs);
 }
 
 void
@@ -1398,14 +1397,6 @@ bfd_hw_interface_up_down (CLIB_UNUSED (vnet_main_t *vnm),
 }
 
 VNET_HW_INTERFACE_LINK_UP_DOWN_FUNCTION (bfd_hw_interface_up_down);
-
-void
-bfd_register_listener (bfd_notify_fn_t fn)
-{
-  bfd_main_t *bm = &bfd_main;
-
-  vec_add1 (bm->listeners, fn);
-}
 
 /*
  * setup function
@@ -2356,3 +2347,8 @@ bfd_auth_del_key (u32 conf_key_id)
 }
 
 bfd_main_t bfd_main;
+
+VLIB_PLUGIN_REGISTER () = {
+  .version = VPP_BUILD_VER,
+  .description = "Bidirectional Forwarding Detection (BFD)",
+};

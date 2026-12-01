@@ -465,7 +465,7 @@ COV_REM_TODO_NO_TEST="*/vpp-api/client/*" \
 					 "*/plugins/ioam/*" "*/plugins/vxlan-gpe/*" "*/plugins/ioam/*" \
 					 "*/api/api_format.c" "*/*/api.c" "*/*/*_api.c" "*/plugins/hs_apps/alpn_*"
 ifeq ($(HS_TEST),1)
-COV_REM_HST_UNUSED_FEAT= "*/plugins/ping/*" "*/plugins/unittest/mpcap_node.c" "*/vnet/bfd/*" \
+COV_REM_HST_UNUSED_FEAT= "*/plugins/ping/*" "*/plugins/unittest/mpcap_node.c" "*/plugins/bfd/*" \
 			                 "*/vnet/bier/*" "*/vnet/bonding/*" "*/vnet/classify/*" \
 					 "*/vnet/gso/*" "*/vnet/ipfix-export/*" "*/plugins/ipip/*" \
 					 "*/vnet/ipsec/*" "*/vnet/l2/*" "*/vnet/mpls/*" \
