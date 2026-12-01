@@ -55,6 +55,24 @@
     {
       "unresolved": false,
       "key": {
+        "uuid": "4ffa8a54_3b0e5f8f",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-01T18:41:15Z",
+      "side": 1,
+      "message": "Agreed. 48344 fixes the VCL reattach behavior and now runs both vperf_client pipelines with pipefail. I am closing this change as agreed.",
+      "parentUuid": "23baad7d_80ef9719",
+      "revId": "df4f893f26860460fa6ed95874b6c9de4d5300ff",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
         "uuid": "4b8361b2_921e6a8f",
         "filename": "test/hs-test/vcl_test.go",
         "patchSetId": 2
