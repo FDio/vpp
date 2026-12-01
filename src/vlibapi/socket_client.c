@@ -431,6 +431,27 @@ static void vl_api_sock_init_shm_reply_t_handler
   vec_free (new_name);
 }
 
+/* The ids of the messages, for the clients which use only the socket. A client
+ * which then connects to the shared memory gets the table again. */
+static void
+vl_socket_client_set_msg_table (vl_api_sockclnt_create_reply_t *mp)
+{
+  api_main_t *am = vlibapi_get_main ();
+
+  if (am->msg_index_by_name_and_crc)
+    return;
+
+  am->msg_index_by_name_and_crc = hash_create_string (0, sizeof (uword));
+
+  for (u32 i = 0; i < clib_net_to_host_u16 (mp->count); i++)
+    {
+      u8 *name_and_crc = format (0, "%s%c", mp->message_table[i].name, 0);
+
+      hash_set_mem (am->msg_index_by_name_and_crc, name_and_crc,
+		    clib_net_to_host_u16 (mp->message_table[i].index));
+    }
+}
+
 static void
 vl_api_sockclnt_create_reply_t_handler (vl_api_sockclnt_create_reply_t * mp)
 {
@@ -439,6 +460,7 @@ vl_api_sockclnt_create_reply_t_handler (vl_api_sockclnt_create_reply_t * mp)
     {
       scm->socket_enable = 1;
       scm->client_index = clib_net_to_host_u32 (mp->index);
+      vl_socket_client_set_msg_table (mp);
     }
 }
 
