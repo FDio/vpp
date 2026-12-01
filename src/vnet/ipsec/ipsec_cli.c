@@ -52,7 +52,7 @@ parse_ipsec_key (const cli_arg_t *a, u8 *tok, cli_value_t *v)
       unformat_check_input (&in) != UNFORMAT_END_OF_INPUT)
     err = format (0, "'%v' is not a hex string", tok);
   else if (vec_len (data) > sizeof (((ipsec_key_t *) 0)->data))
-    err = format (0, "key is longer than %u bytes", sizeof (((ipsec_key_t *) 0)->data));
+    err = format (0, "key is longer than %lu bytes", sizeof (((ipsec_key_t *) 0)->data));
   else
     v->str = data, data = 0;
   vec_free (data);

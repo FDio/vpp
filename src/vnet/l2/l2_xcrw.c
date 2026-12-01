@@ -295,8 +295,8 @@ create_xcrw_interface (vlib_main_t * vm)
 
   hi = vnet_get_hw_interface (vnm, hw_if_index);
   sw_if_index = hi->sw_if_index;
-  vnet_sw_interface_set_flags (vnm, sw_if_index,
-			       VNET_SW_INTERFACE_FLAG_ADMIN_UP);
+  vnet_error_report (
+    vnet_sw_interface_set_flags (vnm, sw_if_index, VNET_SW_INTERFACE_FLAG_ADMIN_UP));
 
   /* Output to the sham tunnel invokes the encap node */
   hi->output_node_index = l2_xcrw_node.index;
@@ -323,8 +323,8 @@ vnet_configure_l2_xcrw (vlib_main_t * vm, vnet_main_t * vnm,
       if (t->tunnel_sw_if_index == 0)
 	t->tunnel_sw_if_index = create_xcrw_interface (vm);
       else
-	vnet_sw_interface_set_flags (vnm, t->tunnel_sw_if_index,
-				     VNET_SW_INTERFACE_FLAG_ADMIN_UP);
+	vnet_error_report (vnet_sw_interface_set_flags (vnm, t->tunnel_sw_if_index,
+							VNET_SW_INTERFACE_FLAG_ADMIN_UP));
 
       t->l2_sw_if_index = l2_sw_if_index;
 
@@ -366,7 +366,7 @@ vnet_configure_l2_xcrw (vlib_main_t * vm, vnet_main_t * vnm,
       set_int_l2_mode (vm, vnm, MODE_L3, t->l2_sw_if_index, 0,
 		       L2_BD_PORT_TYPE_NORMAL, 0, 0);
 
-      vnet_sw_interface_set_flags (vnm, t->tunnel_sw_if_index, 0 /* down */ );
+      vnet_error_report (vnet_sw_interface_set_flags (vnm, t->tunnel_sw_if_index, 0 /* down */));
 
       hash_unset (xcm->tunnel_index_by_l2_sw_if_index, l2_sw_if_index);
       pool_put (xcm->tunnels, t);
@@ -551,7 +551,7 @@ show_l2xcrw_command_fn (vlib_main_t * vm,
       return 0;
     }
 
-  vlib_cli_output (vm, "%U", format_l2xcrw, 0, 0);
+  vlib_cli_output (vm, "%U", format_l2xcrw, NULL, NULL);
 
   pool_foreach (t, xcm->tunnels)
    {

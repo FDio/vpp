@@ -41,11 +41,11 @@ pg_stream_enable_disable (pg_main_t * pg, pg_stream_t * s, int want_enabled)
 
   if (want_enabled)
     {
-      vnet_hw_interface_set_flags (vnm, pi->hw_if_index,
-				   VNET_HW_INTERFACE_FLAG_LINK_UP);
+      vnet_error_report (
+	vnet_hw_interface_set_flags (vnm, pi->hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP));
 
-      vnet_sw_interface_set_flags (vnm, pi->sw_if_index,
-				   VNET_SW_INTERFACE_FLAG_ADMIN_UP);
+      vnet_error_report (
+	vnet_sw_interface_set_flags (vnm, pi->sw_if_index, VNET_SW_INTERFACE_FLAG_ADMIN_UP));
     }
 
   if (vlib_num_workers ())
@@ -114,9 +114,7 @@ pg_interface_admin_up_down (vnet_main_t * vnm, u32 hw_if_index, u32 flags)
   if (flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP)
     hw_flags = VNET_HW_INTERFACE_FLAG_LINK_UP;
 
-  vnet_hw_interface_set_flags (vnm, hw_if_index, hw_flags);
-
-  return 0;
+  return vnet_hw_interface_set_flags (vnm, hw_if_index, hw_flags);
 }
 
 static int
@@ -327,8 +325,8 @@ pg_interface_delete (u32 sw_if_index)
 
   pi = pool_elt_at_index (pm->interfaces, hw->dev_instance);
 
-  vnet_hw_interface_set_flags (vnm, pi->hw_if_index, 0);
-  vnet_sw_interface_set_flags (vnm, pi->sw_if_index, 0);
+  vnet_error_report (vnet_hw_interface_set_flags (vnm, pi->hw_if_index, 0));
+  vnet_error_report (vnet_sw_interface_set_flags (vnm, pi->sw_if_index, 0));
 
   if (pi->mode == PG_MODE_ETHERNET)
     ethernet_delete_interface (vnm, pi->hw_if_index);
@@ -560,7 +558,7 @@ pg_stream_add (pg_main_t * pg, pg_stream_t * s_init)
 
   /* Give it a name. */
   if (!s->name)
-    s->name = format (0, "stream%d", s - pg->streams);
+    s->name = format (0, "stream%ld", s - pg->streams);
   else
     s->name = vec_dup (s->name);
 

@@ -448,6 +448,7 @@ vl_api_sr_localsids_with_packet_stats_dump_t_handler (
       t = localsid_list[i];
       send_sr_localsid_with_packet_stats_details (t - sm->localsids, t, reg, mp->context);
     }
+  vec_free (localsid_list);
 }
 
 static void send_sr_policies_details

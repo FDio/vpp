@@ -98,6 +98,7 @@ mfib_itf_hash_flush (mfib_itf_t *mfi)
     {
         hash_unset(mfi->mfi_hash, *path_indexp);
     };
+    vec_free(all);
 }
 
 static void

@@ -1561,6 +1561,7 @@ format_ip4_session_lookup_kvp (u8 * s, va_list * args)
 		    clib_net_to_host_u16 (key->src_port), format_ip4_address,
 		    &key->dst, clib_net_to_host_u16 (key->dst_port));
       s = format (s, "%-40v%-30v", str, app_name);
+      vec_free (str);
     }
   else
     {
@@ -1571,6 +1572,7 @@ format_ip4_session_lookup_kvp (u8 * s, va_list * args)
 		    format_ip4_address, &key->src,
 		    clib_net_to_host_u16 (key->src_port));
       s = format (s, "%-30v%-30v", str, app_name);
+      vec_free (str);
     }
   return s;
 }

@@ -280,7 +280,7 @@ tuntap_rx (vlib_main_t * vm, vlib_node_runtime_t * node, vlib_frame_t * frame)
     if (n_bytes_left <= 0)
       {
 	if (errno != EAGAIN)
-	  clib_unix_warning ("readv %d", n_bytes_left);
+	  clib_unix_warning ("readv %wd", n_bytes_left);
 	return 0;
       }
 
@@ -633,10 +633,10 @@ tuntap_config (vlib_main_t * vm, unformat_input_t * input)
       tm->sw_if_index = hi->sw_if_index;
 
       /* Interface is always up. */
-      vnet_hw_interface_set_flags (vnm, tm->hw_if_index,
-				   VNET_HW_INTERFACE_FLAG_LINK_UP);
-      vnet_sw_interface_set_flags (vnm, tm->sw_if_index,
-				   VNET_SW_INTERFACE_FLAG_ADMIN_UP);
+      vnet_error_report (
+	vnet_hw_interface_set_flags (vnm, tm->hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP));
+      vnet_error_report (
+	vnet_sw_interface_set_flags (vnm, tm->sw_if_index, VNET_SW_INTERFACE_FLAG_ADMIN_UP));
     }
 
   {

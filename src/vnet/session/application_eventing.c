@@ -744,7 +744,7 @@ show_app_evt_collector_command_fn (vlib_main_t *vm, unformat_input_t *input,
   vlib_cli_output (vm, " fifo size %U segment size %U", format_memory_size,
 		   alm->fifo_size, format_memory_size, alm->segment_size);
   pool_foreach (c, alm->collectors)
-    vlib_cli_output (vm, " %U", format_app_evt_collector, c, 0);
+    vlib_cli_output (vm, " %U", format_app_evt_collector, c);
 
 done:
   return error;

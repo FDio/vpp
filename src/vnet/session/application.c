@@ -1989,7 +1989,7 @@ application_format_listeners (vlib_main_t *vm, application_t *req_app,
 
   if (req_app)
     {
-      vlib_cli_output (vm, "%U", format_app_listeners, 0, verbose);
+      vlib_cli_output (vm, "%U", format_app_listeners, NULL, verbose);
       vlib_cli_output (vm, "%U", format_app_listeners, req_app, verbose);
       return;
     }
@@ -2000,7 +2000,7 @@ application_format_listeners (vlib_main_t *vm, application_t *req_app,
       return;
     }
 
-  vlib_cli_output (vm, "%U", format_app_listeners, 0, verbose);
+  vlib_cli_output (vm, "%U", format_app_listeners, NULL, verbose);
   pool_foreach (app, app_main.app_pool)  {
       vlib_cli_output (vm, "%U", format_app_listeners, app, verbose);
   }
@@ -2152,7 +2152,7 @@ show_app_command_fn (vlib_main_t * vm, unformat_input_t * input,
   /* Print app related info */
   if (!do_server && !do_client)
     {
-      vlib_cli_output (vm, "%U", format_application, 0, 0);
+      vlib_cli_output (vm, "%U", format_application, NULL, 0);
       pool_foreach (app, app_main.app_pool)  {
 	  is_ta = app->flags & APP_OPTIONS_FLAGS_IS_TRANSPORT_APP;
 	  if ((!do_transports && !is_ta) || (do_transports && is_ta))

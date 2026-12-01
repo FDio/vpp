@@ -487,6 +487,7 @@ show_sr_steering_policies_command_fn (vlib_main_t * vm,
 			   format_ip6_address, &pl->bsid);
 	}
     }
+  vec_free (steer_policies);
   return 0;
 }
 

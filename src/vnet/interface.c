@@ -186,16 +186,16 @@ unserialize_vnet_interface_state (serialize_main_t * m, va_list * va)
 
   vec_unserialize (m, &sts, unserialize_vec_vnet_sw_hw_interface_state);
   vec_foreach (st, sts)
-    vnet_sw_interface_set_flags_helper (vnm, st->sw_hw_if_index, st->flags,
-					/* no distribute */ 0);
+    vnet_error_report (vnet_sw_interface_set_flags_helper (vnm, st->sw_hw_if_index, st->flags,
+							   /* no distribute */ 0));
   vec_free (sts);
 
   vec_unserialize (m, &sts, unserialize_vec_vnet_sw_hw_interface_state);
   vec_foreach (st, sts)
   {
-    vnet_hw_interface_set_flags_helper
-      (vnm, st->sw_hw_if_index, vnet_sw_interface_flags_to_hw (st->flags),
-       /* no distribute */ 0);
+    vnet_error_report (vnet_hw_interface_set_flags_helper (
+      vnm, st->sw_hw_if_index, vnet_sw_interface_flags_to_hw (st->flags),
+      /* no distribute */ 0));
   }
   vec_free (sts);
 }
@@ -282,7 +282,7 @@ vnet_hw_interface_set_flags_helper (vnet_main_t * vnm, u32 hw_if_index,
 
   /* Call hardware interface add/del callbacks. */
   if (is_create)
-    call_hw_interface_add_del_callbacks (vnm, hw_if_index, is_create);
+    vnet_error_report (call_hw_interface_add_del_callbacks (vnm, hw_if_index, is_create));
 
   /* Already in the desired state? */
   if (!is_create && (hi->flags & mask) == flags)
@@ -448,10 +448,8 @@ vnet_sw_interface_set_flags_helper (vnet_main_t * vnm, u32 sw_if_index,
 	  /* Admin down implies link down. */
 	  if (!(flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP)
 	      && (hi->flags & VNET_HW_INTERFACE_FLAG_LINK_UP))
-	    vnet_hw_interface_set_flags_helper (vnm, si->hw_if_index,
-						hi->flags &
-						~VNET_HW_INTERFACE_FLAG_LINK_UP,
-						helper_flags);
+	    vnet_error_report (vnet_hw_interface_set_flags_helper (
+	      vnm, si->hw_if_index, hi->flags & ~VNET_HW_INTERFACE_FLAG_LINK_UP, helper_flags));
 	  vnet_hw_if_update_runtime_data (vnm, si->hw_if_index);
 	}
     }
@@ -494,7 +492,7 @@ vnet_sw_interface_admin_up (vnet_main_t * vnm, u32 sw_if_index)
   if (!(flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP))
     {
       flags |= VNET_SW_INTERFACE_FLAG_ADMIN_UP;
-      vnet_sw_interface_set_flags (vnm, sw_if_index, flags);
+      vnet_error_report (vnet_sw_interface_set_flags (vnm, sw_if_index, flags));
     }
 }
 
@@ -507,7 +505,7 @@ vnet_sw_interface_admin_down (vnet_main_t * vnm, u32 sw_if_index)
   if (flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP)
     {
       flags &= ~(VNET_SW_INTERFACE_FLAG_ADMIN_UP);
-      vnet_sw_interface_set_flags (vnm, sw_if_index, flags);
+      vnet_error_report (vnet_sw_interface_set_flags (vnm, sw_if_index, flags));
     }
 }
 
@@ -614,7 +612,7 @@ vnet_create_sw_interface (vnet_main_t * vnm, vnet_sw_interface_t * template,
       /* undo the work done by vnet_create_sw_interface_no_callbacks() */
       log_err ("create_sw_interface: set flags failed\n  %U",
 	       format_clib_error, error);
-      call_sw_interface_add_del_callbacks (vnm, *sw_if_index, 0);
+      vnet_error_report (call_sw_interface_add_del_callbacks (vnm, *sw_if_index, 0));
       vnet_sw_interface_t *sw =
 	pool_elt_at_index (im->sw_interfaces, *sw_if_index);
       pool_put (im->sw_interfaces, sw);
@@ -645,9 +643,9 @@ vnet_delete_sw_interface (vnet_main_t * vnm, u32 sw_if_index)
 
   /* Bring down interface in case it is up. */
   if (sw->flags != 0)
-    vnet_sw_interface_set_flags (vnm, sw_if_index, /* flags */ 0);
+    vnet_error_report (vnet_sw_interface_set_flags (vnm, sw_if_index, /* flags */ 0));
 
-  call_sw_interface_add_del_callbacks (vnm, sw_if_index, /* is_create */ 0);
+  vnet_error_report (call_sw_interface_add_del_callbacks (vnm, sw_if_index, /* is_create */ 0));
 
   pool_put (im->sw_interfaces, sw);
 }
@@ -670,7 +668,7 @@ vnet_sw_interface_set_mtu (vnet_main_t * vnm, u32 sw_if_index, u32 mtu)
       log_debug ("set_mtu: interface %U, new mtu %u",
 		 format_vnet_sw_if_index_name, vnm, sw_if_index, mtu);
 
-      call_sw_interface_mtu_change_callbacks (vnm, sw_if_index);
+      vnet_error_report (call_sw_interface_mtu_change_callbacks (vnm, sw_if_index));
     }
 }
 
@@ -697,7 +695,7 @@ vnet_sw_interface_set_protocol_mtu (vnet_main_t * vnm, u32 sw_if_index,
 		 format_vnet_sw_if_index_name, vnm, sw_if_index,
 		 mtu[VNET_MTU_L3], mtu[VNET_MTU_IP4], mtu[VNET_MTU_IP6],
 		 mtu[VNET_MTU_MPLS]);
-      call_sw_interface_mtu_change_callbacks (vnm, sw_if_index);
+      vnet_error_report (call_sw_interface_mtu_change_callbacks (vnm, sw_if_index));
     }
 }
 
@@ -1071,10 +1069,10 @@ vnet_register_interface (vnet_main_t * vnm,
 
 no_output_nodes:
   /* Call all up/down callbacks with zero flags when interface is created. */
-  vnet_sw_interface_set_flags_helper (vnm, hw->sw_if_index, /* flags */ 0,
-				      VNET_INTERFACE_SET_FLAGS_HELPER_IS_CREATE);
-  vnet_hw_interface_set_flags_helper (vnm, hw_index, /* flags */ 0,
-				      VNET_INTERFACE_SET_FLAGS_HELPER_IS_CREATE);
+  vnet_error_report (vnet_sw_interface_set_flags_helper (
+    vnm, hw->sw_if_index, /* flags */ 0, VNET_INTERFACE_SET_FLAGS_HELPER_IS_CREATE));
+  vnet_error_report (vnet_hw_interface_set_flags_helper (
+    vnm, hw_index, /* flags */ 0, VNET_INTERFACE_SET_FLAGS_HELPER_IS_CREATE));
   return hw_index;
 }
 
@@ -1088,10 +1086,10 @@ vnet_delete_hw_interface (vnet_main_t * vnm, u32 hw_if_index)
 							  hw->dev_class_index);
   /* If it is up, mark it down. */
   if (hw->flags != 0)
-    vnet_hw_interface_set_flags (vnm, hw_if_index, /* flags */ 0);
+    vnet_error_report (vnet_hw_interface_set_flags (vnm, hw_if_index, /* flags */ 0));
 
   /* Call delete callbacks. */
-  call_hw_interface_add_del_callbacks (vnm, hw_if_index, /* is_create */ 0);
+  vnet_error_report (call_hw_interface_add_del_callbacks (vnm, hw_if_index, /* is_create */ 0));
 
   /* delete rx & tx queues */
   vnet_hw_if_unregister_all_rx_queues (vnm, hw_if_index);
@@ -1421,16 +1419,15 @@ vnet_interface_init (vlib_main_t * vm)
    */
   if (sizeof (b->opaque) != sizeof (vnet_buffer_opaque_t))
     {
-#define _(a) if (sizeof(o->a) > sizeof (o->unused))                     \
-      clib_warning                                                      \
-        ("FATAL: size of opaque union subtype %s is %d (max %d)",       \
-         #a, sizeof(o->a), sizeof (o->unused));
+#define _(a)                                                                                       \
+  if (sizeof (o->a) > sizeof (o->unused))                                                          \
+    clib_warning ("FATAL: size of opaque union subtype %s is %ld (max %ld)", #a, sizeof (o->a),    \
+		  sizeof (o->unused));
       foreach_buffer_opaque_union_subtype;
 #undef _
 
-      return clib_error_return
-	(0, "FATAL: size of vlib buffer opaque %d, size of vnet opaque %d",
-	 sizeof (b->opaque), sizeof (vnet_buffer_opaque_t));
+      return clib_error_return (0, "FATAL: size of vlib buffer opaque %ld, size of vnet opaque %ld",
+				sizeof (b->opaque), sizeof (vnet_buffer_opaque_t));
     }
 
   clib_spinlock_init (&im->sw_if_counter_lock);
@@ -1665,7 +1662,7 @@ vnet_hw_interface_change_mac_address_helper (vnet_main_t * vnm,
 	  hw_class = vnet_get_hw_interface_class (vnm, hi->hw_class_index);
 
 	  if (NULL != hw_class->mac_addr_change_function)
-	    hw_class->mac_addr_change_function (hi, old_address, mac_address);
+	    vnet_error_report (hw_class->mac_addr_change_function (hi, old_address, mac_address));
 	}
       else
 	{

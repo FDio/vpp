@@ -127,7 +127,8 @@ vnet_feature_arc_init (vlib_main_t * vm,
   u8 **constraints = 0;
   u8 *constraint_tuple;
   u8 *this_constraint;
-  u8 **orig, **closure;
+  u8 **orig, **closure = 0;
+  clib_error_t *error = 0;
   uword *p;
   int i, j, k;
   u8 *a_name, *b_name;
@@ -215,9 +216,8 @@ vnet_feature_arc_init (vlib_main_t * vm,
 	  p = hash_get_mem (index_by_name, this_constraint_c);
 	  if (p == 0)
 	    {
-	      clib_warning
-		("bulk constraint feature node '%s' not found for arc '%s'",
-		 this_constraint_c);
+	      clib_warning ("bulk constraint feature node '%s' not found for arc '%s'",
+			    this_constraint_c, this_const_set->arc_name);
 	      these_constraints++;
 	      continue;
 	    }
@@ -247,7 +247,10 @@ vnet_feature_arc_init (vlib_main_t * vm,
       this_constraint = constraints[i];
 
       if (comma_split (this_constraint, &a_name, &b_name))
-	return clib_error_return (0, "comma_split failed!");
+	{
+	  error = clib_error_return (0, "comma_split failed!");
+	  goto done;
+	}
 
       p = hash_get_mem (index_by_name, a_name);
       /*
@@ -275,7 +278,6 @@ vnet_feature_arc_init (vlib_main_t * vm,
 
       /* add a before b to the original set of constraints */
       orig[a_index][b_index] = 1;
-      vec_free (this_constraint);
     }
 
   /* Compute the positive transitive closure of the original constraints */
@@ -308,9 +310,11 @@ again:
 
   /* see if we got a partial order... */
   if (vec_len (result) != n_features)
-    return clib_error_return
-      (0, "Arc '%s': failed to find a suitable feature order!",
-       first_reg->arc_name);
+    {
+      error = clib_error_return (0, "Arc '%s': failed to find a suitable feature order!",
+				 first_reg->arc_name);
+      goto done;
+    }
 
   /*
    * We win.
@@ -340,6 +344,7 @@ again:
   /* Save a copy for show command */
   *in_feature_nodes = feature_nodes;
 
+done:
   /* Finally, clean up all the shit we allocated */
   hash_foreach_pair (hp, index_by_name,
   ({
@@ -349,9 +354,14 @@ again:
   for (i = 0; i < vec_len (keys_to_delete); i++)
     vec_free (keys_to_delete[i]);
   vec_free (keys_to_delete);
+  vec_free (node_names);
+  for (i = 0; i < vec_len (constraints); i++)
+    vec_free (constraints[i]);
+  vec_free (constraints);
   hash_free (reg_by_index);
   vec_free (result);
   clib_ptclosure_free (orig);
-  clib_ptclosure_free (closure);
-  return 0;
+  if (closure)
+    clib_ptclosure_free (closure);
+  return error;
 }

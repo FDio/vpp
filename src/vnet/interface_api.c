@@ -1377,9 +1377,8 @@ vl_api_sw_interface_set_tx_placement_t_handler (
   switch (rv)
     {
     case VNET_API_ERROR_INVALID_VALUE:
-      error = clib_error_return (
-	0, "please specify valid thread(s) - last thread index %u",
-	clib_bitmap_last_set (bitmap));
+      error = clib_error_return (0, "please specify valid thread(s) - last thread index %wu",
+				 clib_bitmap_last_set (bitmap));
       break;
     case VNET_API_ERROR_INVALID_QUEUE:
       error = clib_error_return (

@@ -389,11 +389,13 @@ show_sw_interfaces (vlib_main_t *vm, cli_ctx_t *ctx)
 	{
 	  vlib_cli_output (vm, "%U: Problem getting vlan tag-rewrite data",
 			   format_vnet_sw_if_index_name, vnm, sw_if_index);
+	  vec_free (sorted_sis);
 	  return 0;
 	}
       vlib_cli_output (vm, "%U:  VTR %0U",
 		       format_vnet_sw_if_index_name, vnm, sw_if_index,
 		       format_vtr, vtr_op, push_dot1q, tag1, tag2);
+      vec_free (sorted_sis);
       return 0;
     }
 
@@ -1661,7 +1663,7 @@ set_interface_tx_queue (vlib_main_t *vm, cli_ctx_t *ctx)
   switch (rv)
     {
     case VNET_API_ERROR_INVALID_VALUE:
-      error = clib_error_return (0, "please specify valid thread(s) - last thread index %u",
+      error = clib_error_return (0, "please specify valid thread(s) - last thread index %wu",
 				 clib_bitmap_last_set (bitmap));
       break;
     case VNET_API_ERROR_INVALID_QUEUE:

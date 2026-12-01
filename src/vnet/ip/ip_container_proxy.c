@@ -177,9 +177,9 @@ ip_container_cmd (vlib_main_t * vm,
     .sw_if_index = sw_if_index,
     .is_add = !is_del,
   };
-  vnet_ip_container_proxy_add_del (&args);
+  clib_error_t *error = vnet_ip_container_proxy_add_del (&args);
   unformat_free (line_input);
-  return (NULL);
+  return error;
 }
 
 VLIB_CLI_COMMAND (ip_container_command_node, static) = {

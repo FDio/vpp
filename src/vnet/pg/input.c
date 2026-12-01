@@ -1945,8 +1945,10 @@ pg_input_mac_filter_cfg (vlib_main_t * vm,
 			 unformat_vlib_enable_disable, &is_enable))
 	;
       else
-	return clib_error_create ("unknown input `%U'",
-				  format_unformat_error, line_input);
+	{
+	  unformat_free (line_input);
+	  return clib_error_create ("unknown input `%U'", format_unformat_error, line_input);
+	}
     }
   unformat_free (line_input);
 

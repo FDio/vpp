@@ -1136,6 +1136,7 @@ ip_source_and_port_range_check_command_fn (vlib_main_t * vm,
 					   unformat_input_t * input,
 					   vlib_cli_command_t * cmd)
 {
+  clib_error_t *error = 0;
   u16 *low_ports = 0;
   u16 *high_ports = 0;
   u16 this_low;
@@ -1164,7 +1165,10 @@ ip_source_and_port_range_check_command_fn (vlib_main_t * vm,
       else if (unformat (input, "port %d", &tmp))
 	{
 	  if (tmp == 0 || tmp > 65535)
-	    return clib_error_return (0, "port %d out of range", tmp);
+	    {
+	      error = clib_error_return (0, "port %d out of range", tmp);
+	      goto done;
+	    }
 	  this_low = tmp;
 	  this_hi = this_low + 1;
 	  vec_add1 (low_ports, this_low);
@@ -1173,12 +1177,20 @@ ip_source_and_port_range_check_command_fn (vlib_main_t * vm,
       else if (unformat (input, "range %d - %d", &tmp, &tmp2))
 	{
 	  if (tmp > tmp2)
-	    return clib_error_return (0, "ports %d and %d out of order",
-				      tmp, tmp2);
+	    {
+	      error = clib_error_return (0, "ports %d and %d out of order", tmp, tmp2);
+	      goto done;
+	    }
 	  if (tmp == 0 || tmp > 65535)
-	    return clib_error_return (0, "low port %d out of range", tmp);
+	    {
+	      error = clib_error_return (0, "low port %d out of range", tmp);
+	      goto done;
+	    }
 	  if (tmp2 == 0 || tmp2 > 65535)
-	    return clib_error_return (0, "high port %d out of range", tmp2);
+	    {
+	      error = clib_error_return (0, "high port %d out of range", tmp2);
+	      goto done;
+	    }
 	  this_low = tmp;
 	  this_hi = tmp2 + 1;
 	  vec_add1 (low_ports, this_low);
@@ -1189,24 +1201,37 @@ ip_source_and_port_range_check_command_fn (vlib_main_t * vm,
     }
 
   if (ip_ver == ~0)
-    return clib_error_return (0, " <address>/<mask> not specified");
+    {
+      error = clib_error_return (0, " <address>/<mask> not specified");
+      goto done;
+    }
 
   if (vrf_id == ~0)
-    return clib_error_return (0, " VRF ID required, not specified");
+    {
+      error = clib_error_return (0, " VRF ID required, not specified");
+      goto done;
+    }
 
   if (vec_len (low_ports) == 0)
-    return clib_error_return (0,
-			      " Both VRF ID and range/port must be set for a protocol.");
+    {
+      error = clib_error_return (0, " Both VRF ID and range/port must be set for a protocol.");
+      goto done;
+    }
 
   if (vrf_id == 0)
-    return clib_error_return (0, " VRF ID can not be 0 (default).");
-
+    {
+      error = clib_error_return (0, " VRF ID can not be 0 (default).");
+      goto done;
+    }
 
   if (ip_ver == 4)
     rv = ip4_source_and_port_range_check_add_del
       (&ip4_addr, length, vrf_id, low_ports, high_ports, is_add);
   else
-    return clib_error_return (0, " IPv6 in subsequent patch");
+    {
+      error = clib_error_return (0, " IPv6 in subsequent patch");
+      goto done;
+    }
 
   switch (rv)
     {
@@ -1214,21 +1239,34 @@ ip_source_and_port_range_check_command_fn (vlib_main_t * vm,
       break;
 
     case VNET_API_ERROR_INCORRECT_ADJACENCY_TYPE:
-      return clib_error_return
-	(0, " Incorrect adjacency for add/del operation");
+      {
+	error = clib_error_return (0, " Incorrect adjacency for add/del operation");
+	goto done;
+      }
 
     case VNET_API_ERROR_EXCEEDED_NUMBER_OF_PORTS_CAPACITY:
-      return clib_error_return (0, " Too many ports in add/del operation");
+      {
+	error = clib_error_return (0, " Too many ports in add/del operation");
+	goto done;
+      }
 
     case VNET_API_ERROR_EXCEEDED_NUMBER_OF_RANGES_CAPACITY:
-      return clib_error_return
-	(0, " Too many ranges requested for add operation");
+      {
+	error = clib_error_return (0, " Too many ranges requested for add operation");
+	goto done;
+      }
 
     default:
-      return clib_error_return (0, " returned an unexpected value: %d", rv);
+      {
+	error = clib_error_return (0, " returned an unexpected value: %d", rv);
+	goto done;
+      }
     }
 
-  return 0;
+done:
+  vec_free (low_ports);
+  vec_free (high_ports);
+  return error;
 }
 
 /*?
@@ -1343,7 +1381,7 @@ show_source_and_port_range_check_fn (vlib_main_t * vm,
 			    (u32) ppr_dpo->blocks[i].hi.as_u16[j]);
 	    }
 	}
-      vlib_cli_output (vm, "%s", s);
+      vlib_cli_output (vm, "%v", s);
       vec_free (s);
     }
 

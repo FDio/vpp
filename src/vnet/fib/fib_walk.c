@@ -996,7 +996,7 @@ fib_walk_show (vlib_main_t * vm,
 
 	FOR_EACH_FIB_WALK_QUEUE_STATS(wqs)
 	{
-	    vlib_cli_output(vm, "    %U:%d",
+	    vlib_cli_output(vm, "    %U:%lld",
 			    format_fib_walk_queue_stats, wqs,
 			    fib_walk_queues.fwqs_queues[prio].fwq_stats[wqs]);
 	}
@@ -1028,7 +1028,7 @@ fib_walk_show (vlib_main_t * vm,
     for (ii = 0; ii < N_ELTS_BUCKETS; ii++)
     {
 	if (0 != fib_walk_work_nodes_visited[ii])
-	    s = format(s, "%d:%d ",
+	    s = format(s, "%d:%lld ",
 		       (ii * fib_walk_work_nodes_visited_incr),
 		       fib_walk_work_nodes_visited[ii]);
     }
@@ -1036,11 +1036,11 @@ fib_walk_show (vlib_main_t * vm,
     vec_free(s);
 
     vlib_cli_output(vm, " Time consumed per-quota (Quota=%f usec):", quota*USEC);
-    s = format(s, "0:%d ", fib_walk_work_time_taken[0]);
+    s = format(s, "0:%lld ", fib_walk_work_time_taken[0]);
     for (ii = 1; ii < N_TIME_BUCKETS; ii++)
     {
 	if (0 != fib_walk_work_time_taken[ii])
-	    s = format(s, "%d:%d ", (u32)((((ii - N_TIME_BUCKETS/2) *
+	    s = format(s, "%d:%lld ", (u32)((((ii - N_TIME_BUCKETS/2) *
 					   (quota / TIME_INCREMENTS)) + quota) *
 					 USEC),
 		       fib_walk_work_time_taken[ii]);
@@ -1050,7 +1050,7 @@ fib_walk_show (vlib_main_t * vm,
 
     vlib_cli_output(vm, " Sleep Types:");
     vlib_cli_output(vm, "  Short  Long:");
-    vlib_cli_output(vm, "  %d %d:",
+    vlib_cli_output(vm, "  %lld %lld:",
 		    fib_walk_sleep_lengths[FIB_WALK_SHORT_SLEEP],
 		    fib_walk_sleep_lengths[FIB_WALK_LONG_SLEEP]);
 
@@ -1058,7 +1058,7 @@ fib_walk_show (vlib_main_t * vm,
     for (ii = 0; ii < HISTOGRAM_VISITS_PER_WALK_N_BUCKETS; ii++)
     {
 	if (0 != fib_walk_hist_vists_per_walk[ii])
-	    s = format(s, "%d:%d ",
+	    s = format(s, "%d:%lld ",
 		       ii*HISTOGRAM_VISITS_PER_WALK_INCR,
 		       fib_walk_hist_vists_per_walk[ii]);
     }
@@ -1098,6 +1098,7 @@ fib_walk_show (vlib_main_t * vm,
                 jj++;
             }
             vlib_cli_output(vm, "%v", s);
+            vec_free(s);
 	}
 
         ii--;

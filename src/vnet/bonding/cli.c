@@ -38,7 +38,7 @@ bond_hw_if_set_flags_cb (bond_hw_if_set_flags_args_t *args)
   else
     flags &= ~VNET_HW_INTERFACE_FLAG_LINK_UP;
 
-  vnet_hw_interface_set_flags (vnm, args->hw_if_index, flags);
+  vnet_error_report (vnet_hw_interface_set_flags (vnm, args->hw_if_index, flags));
 }
 
 void
@@ -406,8 +406,8 @@ bond_delete_neighbor (vlib_main_t * vm, bond_if_t * bif, member_if_t * mif)
 			       0, 0, 0);
 
   /* Put back the old mac */
-  vnet_hw_interface_change_mac_address (vnm, mif_hw->hw_if_index,
-					mif->persistent_hw_address);
+  vnet_error_report (
+    vnet_hw_interface_change_mac_address (vnm, mif_hw->hw_if_index, mif->persistent_hw_address));
 
   /* delete the bond's secondary/virtual mac addrs from the member */
   bond_member_add_del_mac_addrs (bif, mif->sw_if_index, 0 /* is_add */ );
@@ -454,8 +454,8 @@ bond_delete_if (vlib_main_t * vm, u32 sw_if_index)
   vec_free (s_list);
 
   /* bring down the interface */
-  vnet_hw_interface_set_flags (vnm, bif->hw_if_index, 0);
-  vnet_sw_interface_set_flags (vnm, bif->sw_if_index, 0);
+  vnet_error_report (vnet_hw_interface_set_flags (vnm, bif->hw_if_index, 0));
+  vnet_error_report (vnet_sw_interface_set_flags (vnm, bif->sw_if_index, 0));
 
   ethernet_delete_interface (vnm, bif->hw_if_index);
 
@@ -772,8 +772,8 @@ bond_add_member (vlib_main_t * vm, bond_add_member_args_t * args)
   bif_hw = vnet_get_sup_hw_interface (vnm, bif->sw_if_index);
   if (bif->use_custom_mac)
     {
-      vnet_hw_interface_change_mac_address (vnm, mif_hw->hw_if_index,
-					    bif->hw_address);
+      vnet_error_report (
+	vnet_hw_interface_change_mac_address (vnm, mif_hw->hw_if_index, bif->hw_address));
     }
   else
     {
@@ -781,14 +781,14 @@ bond_add_member (vlib_main_t * vm, bond_add_member_args_t * args)
       if (vec_len (bif->members) == 1)
 	{
 	  memcpy (bif->hw_address, mif_hw->hw_address, 6);
-	  vnet_hw_interface_change_mac_address (vnm, bif_hw->hw_if_index,
-						mif_hw->hw_address);
+	  vnet_error_report (
+	    vnet_hw_interface_change_mac_address (vnm, bif_hw->hw_if_index, mif_hw->hw_address));
 	}
       else
 	{
 	  // subsequent members gets the mac address of the bond interface
-	  vnet_hw_interface_change_mac_address (vnm, mif_hw->hw_if_index,
-						bif->hw_address);
+	  vnet_error_report (
+	    vnet_hw_interface_change_mac_address (vnm, mif_hw->hw_if_index, bif->hw_address));
 	}
     }
 

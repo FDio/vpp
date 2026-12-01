@@ -1965,9 +1965,8 @@ format_tcp_bt_sample (u8 * s, va_list * args)
   tcp_connection_t *tc = va_arg (*args, tcp_connection_t *);
   tcp_bt_sample_t *bts = va_arg (*args, tcp_bt_sample_t *);
   f64 now = tcp_time_now_us (tc->c_thread_index);
-  s = format (s, "[%u, %u] d %u dt %.3f txt %.3f ftxt %.3f flags 0x%x",
-	      bts->min_seq - tc->iss, bts->max_seq - tc->iss, bts->delivered,
-	      now - bts->delivered_time, now - bts->tx_time,
+  s = format (s, "[%u, %u] d %llu dt %.3f txt %.3f ftxt %.3f flags 0x%x", bts->min_seq - tc->iss,
+	      bts->max_seq - tc->iss, bts->delivered, now - bts->delivered_time, now - bts->tx_time,
 	      now - bts->first_tx_time, bts->flags);
   return s;
 }

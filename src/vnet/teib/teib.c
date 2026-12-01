@@ -51,10 +51,12 @@ static vlib_log_class_t teib_logger;
 #define TEIB_INFO(...)                          \
     vlib_log_notice (teib_logger, __VA_ARGS__);
 
-#define TEIB_TE_DBG(_te, _fmt, _args...)                      \
-  vlib_log_debug (teib_logger, "[%U]: " _fmt, format_teib_entry, _te - teib_pool, ##_args)
-#define TEIB_TE_INFO(_te, _fmt, _args...)                      \
-  vlib_log_notice (teib_logger, "[%U]: " _fmt, format_teib_entry, _te - teib_pool, ##_args)
+#define TEIB_TE_DBG(_te, _fmt, _args...)                                                           \
+  vlib_log_debug (teib_logger, "[%U]: " _fmt, format_teib_entry, (index_t) (_te - teib_pool),      \
+		  ##_args)
+#define TEIB_TE_INFO(_te, _fmt, _args...)                                                          \
+  vlib_log_notice (teib_logger, "[%U]: " _fmt, format_teib_entry, (index_t) (_te - teib_pool),     \
+		   ##_args)
 
 u32
 teib_entry_get_sw_if_index (const teib_entry_t * te)

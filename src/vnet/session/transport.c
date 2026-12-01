@@ -259,9 +259,8 @@ format_transport_state (u8 *s, va_list *args)
 	    tm->port_allocator_min_src_port, tm->port_allocator_max_src_port);
 
   s = format (s, "state:\n");
-  s = format (s, " lcl ports alloced: %u\n lcl ports freelist: %u \n",
-	      pool_elts (tm->local_endpoints),
-	      vec_len (tm->lcl_endpts_freelist));
+  s = format (s, " lcl ports alloced: %wu\n lcl ports freelist: %u \n",
+	      pool_elts (tm->local_endpoints), vec_len (tm->lcl_endpts_freelist));
   s =
     format (s, " port_alloc_max_tries: %u\n lcl_endpts_cleanup_pending: %u\n",
 	    tm->port_alloc_max_tries, tm->lcl_endpts_cleanup_pending);

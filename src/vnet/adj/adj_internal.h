@@ -24,7 +24,7 @@
 extern vlib_log_class_t adj_logger;
 #define ADJ_DBG(_adj, _fmt, _args...)		        \
 {                                                       \
-    vlib_log_debug(adj_logger, "adj:[%d:%p]:" _fmt,     \
+    vlib_log_debug(adj_logger, "adj:[%ld:%p]:" _fmt,     \
                    _adj - adj_pool, _adj,		\
                    ##_args);                            \
 }

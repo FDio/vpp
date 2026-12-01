@@ -110,12 +110,12 @@ virtio_pci_irq_config_handler (vlib_main_t * vm, vlib_pci_dev_handle_t h,
 
   if (virtio_pci_is_link_up (vm, vif) & VIRTIO_NET_S_LINK_UP)
     {
-      vnet_hw_interface_set_flags (vnm, vif->hw_if_index,
-				   VNET_HW_INTERFACE_FLAG_LINK_UP);
+      vnet_error_report (
+	vnet_hw_interface_set_flags (vnm, vif->hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP));
     }
   else
     {
-      vnet_hw_interface_set_flags (vnm, vif->hw_if_index, 0);
+      vnet_error_report (vnet_hw_interface_set_flags (vnm, vif->hw_if_index, 0));
     }
 }
 
@@ -1760,11 +1760,11 @@ virtio_pci_create_if (vlib_main_t * vm, virtio_pci_create_if_args_t * args)
 
   if (virtio_pci_is_link_up (vm, vif) & VIRTIO_NET_S_LINK_UP)
     {
-      vnet_hw_interface_set_flags (vnm, vif->hw_if_index,
-				   VNET_HW_INTERFACE_FLAG_LINK_UP);
+      vnet_error_report (
+	vnet_hw_interface_set_flags (vnm, vif->hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP));
     }
   else
-    vnet_hw_interface_set_flags (vnm, vif->hw_if_index, 0);
+    vnet_error_report (vnet_hw_interface_set_flags (vnm, vif->hw_if_index, 0));
 
   virtio_pci_offloads (vm, vif, args->gso_enabled,
 		       args->checksum_offload_enabled);
@@ -1799,7 +1799,7 @@ virtio_pci_delete_if (vlib_main_t * vm, virtio_if_t * vif)
   virtio_main_t *vim = &virtio_main;
   u32 i = 0;
 
-  vlib_pci_intr_disable (vm, vif->pci_dev_handle);
+  vnet_error_report (vlib_pci_intr_disable (vm, vif->pci_dev_handle));
 
   for (i = 0; i < vif->max_queue_pairs; i++)
     {
@@ -1815,7 +1815,7 @@ virtio_pci_delete_if (vlib_main_t * vm, virtio_if_t * vif)
 
   if (vif->hw_if_index)
     {
-      vnet_hw_interface_set_flags (vnm, vif->hw_if_index, 0);
+      vnet_error_report (vnet_hw_interface_set_flags (vnm, vif->hw_if_index, 0));
       ethernet_delete_interface (vnm, vif->hw_if_index);
     }
 

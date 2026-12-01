@@ -102,7 +102,7 @@ sfdp_set_services_command_fn (vlib_main_t *vm, unformat_input_t *input,
       err = clib_error_return (0, "missing direction");
       goto done;
     }
-  sfdp_set_services (sfdp, tenant_id, bitmap, direction);
+  err = sfdp_set_services (sfdp, tenant_id, bitmap, direction);
 done:
   unformat_free (line_input);
   return err;
@@ -352,7 +352,7 @@ sfdp_show_sessions_command_fn (vlib_main_t *vm, unformat_input_t *input,
       vlib_cli_output (vm, "%U", format_table, session_table);
       if (n < pool_elts (sfdp->sessions))
 	{
-	  vlib_cli_output (vm, "Only %u sessions displayed, %u ignored", n,
+	  vlib_cli_output (vm, "Only %u sessions displayed, %wu ignored", n,
 			   pool_elts (sfdp->sessions) - n);
 	}
 
@@ -525,9 +525,8 @@ sfdp_show_sfdp_status_command_fn (vlib_main_t *vm, unformat_input_t *input,
   vec_foreach (ptd, sfdp->per_thread_data)
     {
       u32 index = ptd - sfdp->per_thread_data;
-      vlib_cli_output (vm, "    [%u] active sessions: %lu\n", index,
-		       ptd->n_sessions);
-      vlib_cli_output (vm, "    [%u] cached sessions: %lu\n", index,
+      vlib_cli_output (vm, "    [%u] active sessions: %u\n", index, ptd->n_sessions);
+      vlib_cli_output (vm, "    [%u] cached sessions: %u\n", index,
 		       vec_len (ptd->session_freelist));
     }
 

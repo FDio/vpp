@@ -624,7 +624,10 @@ vnet_dev_main_init (vlib_main_t *vm)
 	}
 
       if (bus_index < 0)
-	return clib_error_return (0, "unknown bus '%s'", r->bus);
+	{
+	  vec_free (drv);
+	  return clib_error_return (0, "unknown bus '%s'", r->bus);
+	}
 
       pool_get_zero (dm->drivers, driver);
       driver->registration = r;
@@ -661,6 +664,7 @@ vnet_dev_main_init (vlib_main_t *vm)
 	  if (rv != VNET_DEV_OK)
 	    {
 	      vnet_dev_deinit_initialized_drivers (vm);
+	      vec_free (drv);
 	      return clib_error_return (0, "driver '%s' init failed: %U", r->name,
 					format_vnet_dev_rv, rv);
 	    }

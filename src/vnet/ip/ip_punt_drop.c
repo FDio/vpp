@@ -136,7 +136,7 @@ format_ip_punt_redirect (u8 * s, va_list * args)
     s = format (s, " rx %U via:\n", format_vnet_sw_if_index_name, vnm,
 		rx_sw_if_index);
     s = format (s, " %U", format_fib_path_list, rx->pl, 2);
-    s = format (s, " forwarding\n", format_dpo_id, &rx->dpo, 0);
+    s = format (s, " forwarding\n");
     s = format (s, "  %U\n", format_dpo_id, &rx->dpo, 0);
   }
 

@@ -194,12 +194,11 @@ vl_api_bier_route_add_del_t_handler (vl_api_bier_route_add_del_t * mp)
     {
         bier_table_route_path_remove(&bti, bp, brpaths);
     }
-    vec_free(brpaths);
-
 done:
-    rv = (rv == 0) ? vnm->api_errno : rv;
+  vec_free (brpaths);
+  rv = (rv == 0) ? vnm->api_errno : rv;
 
-    REPLY_MACRO_END (VL_API_BIER_ROUTE_ADD_DEL_REPLY);
+  REPLY_MACRO_END (VL_API_BIER_ROUTE_ADD_DEL_REPLY);
 }
 
 typedef struct bier_route_details_walk_t_

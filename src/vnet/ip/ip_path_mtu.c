@@ -75,10 +75,10 @@ typedef struct ip_pmtu_key_t_
 
 static uword *ip_pmtu_db;
 
-#define IP_PMTU_TRKR_DBG(_ipt, _fmt, _args...)                                \
-  {                                                                           \
-    vlib_log_debug (ip_pmtu_logger, "[%U]: " _fmt ": ", format_ip_pmtu,       \
-		    _ipt - ip_pmtu_pool, ##_args);                            \
+#define IP_PMTU_TRKR_DBG(_ipt, _fmt, _args...)                                                     \
+  {                                                                                                \
+    vlib_log_debug (ip_pmtu_logger, "[%U]: " _fmt ": ", format_ip_pmtu,                            \
+		    (index_t) (_ipt - ip_pmtu_pool), ##_args);                                     \
   }
 #define IP_PMTU_DBG(_fmt, _args...)                                           \
   {                                                                           \
@@ -207,7 +207,7 @@ ip_pmtu_adj_delegate_adj_created (adj_index_t ai)
 
   adj_nbr_set_mtu (ai, ipp_ad->pmtu);
 
-  IP_PMTU_TRKR_DBG (ipt, "adj-added:", ai);
+  IP_PMTU_TRKR_DBG (ipt, "adj-added:%d", ai);
 }
 
 static void

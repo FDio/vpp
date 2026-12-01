@@ -262,7 +262,7 @@ format_sfdp_session_detail (u8 *s, va_list *args)
 
   s = format (s, "  session id: 0x%U\n", format_hex_bytes, &session_net,
 	      sizeof (u64));
-  s = format (s, "  thread index: %d\n",
+  s = format (s, "  thread index: %wd\n",
 	      (thread_index == SFDP_UNBOUND_THREAD_INDEX) ? -1 : thread_index);
   s = format (s, "  session index: %d\n", session_index);
 

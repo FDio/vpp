@@ -56,11 +56,11 @@ ip_del_all_interface_addresses (vlib_main_t * vm, u32 sw_if_index)
   }));
 
   for (i = 0; i < vec_len (ip4_addrs); i++)
-    ip4_add_del_interface_address (vm, sw_if_index, &ip4_addrs[i],
-				   ip4_masks[i], 1 /* is_del */ );
+    vnet_error_report (
+      ip4_add_del_interface_address (vm, sw_if_index, &ip4_addrs[i], ip4_masks[i], 1 /* is_del */));
   for (i = 0; i < vec_len (ip6_addrs); i++)
-    ip6_add_del_interface_address (vm, sw_if_index, &ip6_addrs[i],
-				   ip6_masks[i], 1 /* is_del */ );
+    vnet_error_report (
+      ip6_add_del_interface_address (vm, sw_if_index, &ip6_addrs[i], ip6_masks[i], 1 /* is_del */));
 
   vec_free (ip4_addrs);
   vec_free (ip4_masks);
@@ -151,6 +151,7 @@ static clib_error_t *
 set_reassembly_command_fn (vlib_main_t * vm,
 			   unformat_input_t * input, vlib_cli_command_t * cmd)
 {
+  clib_error_t *error = 0;
   vnet_main_t *vnm = vnet_get_main ();
   unformat_input_t _line_input, *line_input = &_line_input;
   u32 sw_if_index = ~0;
@@ -159,14 +160,13 @@ set_reassembly_command_fn (vlib_main_t * vm,
 
   /* Get a line of input. */
   if (!unformat_user (input, unformat_line_input, line_input))
-    {
-      return NULL;
-    }
+    return NULL;
 
   if (!unformat_user
       (line_input, unformat_vnet_sw_interface, vnm, &sw_if_index))
     {
-      return clib_error_return (0, "Invalid interface name");
+      error = clib_error_return (0, "Invalid interface name");
+      goto done;
     }
 
   if (unformat (line_input, "on"))
@@ -191,8 +191,8 @@ set_reassembly_command_fn (vlib_main_t * vm,
     }
   else
     {
-      return clib_error_return (0, "Unknown input `%U'",
-				format_unformat_error, line_input);
+      error = clib_error_return (0, "Unknown input `%U'", format_unformat_error, line_input);
+      goto done;
     }
 
 
@@ -200,25 +200,29 @@ set_reassembly_command_fn (vlib_main_t * vm,
   vnet_api_error_t rv6 = ip6_full_reass_enable_disable (sw_if_index, ip6_on);
   if (rv4 && rv6)
     {
-      return clib_error_return (0,
-				"`ip4_full_reass_enable_disable' API call failed, rv=%d:%U, "
-				"`ip6_full_reass_enable_disable' API call failed, rv=%d:%U",
-				(int) rv4, format_vnet_api_errno, rv4,
-				(int) rv6, format_vnet_api_errno, rv6);
+      error = clib_error_return (0,
+				 "`ip4_full_reass_enable_disable' API call failed, rv=%d:%U, "
+				 "`ip6_full_reass_enable_disable' API call failed, rv=%d:%U",
+				 (int) rv4, format_vnet_api_errno, rv4, (int) rv6,
+				 format_vnet_api_errno, rv6);
+      goto done;
     }
   else if (rv4)
     {
-      return clib_error_return (0,
-				"`ip4_full_reass_enable_disable' API call failed, rv=%d:%U",
-				(int) rv4, format_vnet_api_errno, rv4);
+      error = clib_error_return (0, "`ip4_full_reass_enable_disable' API call failed, rv=%d:%U",
+				 (int) rv4, format_vnet_api_errno, rv4);
+      goto done;
     }
   else if (rv6)
     {
-      return clib_error_return (0,
-				"`ip6_full_reass_enable_disable' API call failed, rv=%d:%U",
-				(int) rv6, format_vnet_api_errno, rv6);
+      error = clib_error_return (0, "`ip6_full_reass_enable_disable' API call failed, rv=%d:%U",
+				 (int) rv6, format_vnet_api_errno, rv6);
+      goto done;
     }
-  return NULL;
+
+done:
+  unformat_free (line_input);
+  return error;
 }
 
 VLIB_CLI_COMMAND (set_reassembly_command, static) = {
@@ -297,8 +301,7 @@ enable_ip4_interface_cmd (vlib_main_t *vm, unformat_input_t *input,
     }
   else
     {
-      error = clib_error_return (0, "unknown interface\n'",
-				 format_unformat_error, input);
+      error = clib_error_return (0, "unknown interface `%U'", format_unformat_error, input);
     }
   return error;
 }

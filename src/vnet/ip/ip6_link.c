@@ -758,9 +758,7 @@ enable_ip6_interface_cmd (vlib_main_t * vm,
     }
   else
     {
-      error = clib_error_return (0, "unknown interface\n'",
-				 format_unformat_error, input);
-
+      error = clib_error_return (0, "unknown interface `%U'", format_unformat_error, input);
     }
   return error;
 }
@@ -796,9 +794,7 @@ disable_ip6_interface_cmd (vlib_main_t * vm,
     }
   else
     {
-      error = clib_error_return (0, "unknown interface\n'",
-				 format_unformat_error, input);
-
+      error = clib_error_return (0, "unknown interface `%U'", format_unformat_error, input);
     }
   return error;
 }

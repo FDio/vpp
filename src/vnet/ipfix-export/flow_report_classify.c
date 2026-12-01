@@ -393,7 +393,7 @@ ipfix_classify_table_add_del_command_fn (vlib_main_t * vm,
   clib_error_t *error = 0;
 
   if (fcm->src_port == 0)
-    clib_error_return (0, "call 'set ipfix classify stream' first");
+    return clib_error_return (0, "call 'set ipfix classify stream' first");
 
   clib_memset (&args, 0, sizeof (args));
 

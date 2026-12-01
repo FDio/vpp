@@ -518,7 +518,7 @@ set_int_l2_mode (vlib_main_t * vm, vnet_main_t * vnet_main,	/*           */
   dev_class = vnet_get_device_class (vnet_main, hi->dev_class_index);
   if (dev_class->set_l2_mode_function)
     {
-      dev_class->set_l2_mode_function (vnet_main, hi, l2_if_adjust);
+      vnet_error_report (dev_class->set_l2_mode_function (vnet_main, hi, l2_if_adjust));
     }
 
   return 0;
@@ -582,8 +582,7 @@ int_l2_bridge (vlib_main_t * vm,
 
   if (bd_id > L2_BD_ID_MAX)
     {
-      error = clib_error_return (0, "bridge domain ID exceed 16M limit",
-				 format_unformat_error, input);
+      error = clib_error_return (0, "bridge domain ID exceed 16M limit");
       goto done;
     }
   bd_index = bd_find_or_add_bd_index (&bd_main, bd_id);
@@ -606,14 +605,11 @@ int_l2_bridge (vlib_main_t * vm,
     {
       if (rc == MODE_ERROR_ETH)
 	{
-	  error = clib_error_return (0, "bridged interface must be ethernet",
-				     format_unformat_error, input);
+	  error = clib_error_return (0, "bridged interface must be ethernet");
 	}
       else if (rc == MODE_ERROR_BVI_DEF)
 	{
-	  error =
-	    clib_error_return (0, "bridge-domain already has a bvi interface",
-			       format_unformat_error, input);
+	  error = clib_error_return (0, "bridge-domain already has a bvi interface");
 	}
       else if (rc == MODE_ERROR_NO_OUTPUT)
 	{
@@ -626,8 +622,7 @@ int_l2_bridge (vlib_main_t * vm,
 	}
       else
 	{
-	  error = clib_error_return (0, "invalid configuration for interface",
-				     format_unformat_error, input);
+	  error = clib_error_return (0, "invalid configuration for interface");
 	}
       goto done;
     }
@@ -711,8 +706,7 @@ int_l2_xc (vlib_main_t * vm,
     }
   if (rc)
     {
-      error = clib_error_return (0, "invalid configuration for interface",
-				 format_unformat_error, input);
+      error = clib_error_return (0, "invalid configuration for interface");
       goto done;
     }
 
@@ -764,8 +758,7 @@ int_l3 (vlib_main_t * vm, unformat_input_t * input, vlib_cli_command_t * cmd)
   if (set_int_l2_mode (vm, vnm, MODE_L3, sw_if_index, 0,
 		       L2_BD_PORT_TYPE_NORMAL, 0, 0))
     {
-      error = clib_error_return (0, "invalid configuration for interface",
-				 format_unformat_error, input);
+      error = clib_error_return (0, "invalid configuration for interface");
       goto done;
     }
 

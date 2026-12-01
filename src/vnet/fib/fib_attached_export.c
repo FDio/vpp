@@ -506,7 +506,7 @@ fib_ae_import_format (fib_node_index_t impi,
 
     import = pool_elt_at_index(fib_ae_import_pool, impi);
 
-    s = format(s, "\n  Attached-Import:%d:[", (import - fib_ae_import_pool));
+    s = format(s, "\n  Attached-Import:%ld:[", (import - fib_ae_import_pool));
     s = format(s, "export-prefix:%U ", format_fib_prefix, &import->faei_prefix);
     s = format(s, "export-entry:%d ", import->faei_export_entry);
     s = format(s, "export-sibling:%d ", import->faei_export_sibling);
@@ -535,7 +535,7 @@ fib_ae_export_format (fib_node_index_t expi,
 
     export = pool_elt_at_index(fib_ae_export_pool, expi);
 
-    s = format(s, "\n  Attached-Export:%d:[", (export - fib_ae_export_pool));
+    s = format(s, "\n  Attached-Export:%ld:[", (export - fib_ae_export_pool));
     s = format(s, "export-entry:%d ", export->faee_ei);
 
     s = format(s, "importers:[");

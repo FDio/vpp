@@ -131,8 +131,8 @@ vlib_dump_frame_ownership (void)
 		     nm->nodes[this_node_runtime->node_index]->name,
 		     index - first_nf_index,
 		     nm->nodes[owned_runtime->node_index]->name);
-	    fformat (stderr, "  nf index %d nf->frame %p\n",
-		     nf - vm->node_main.next_frames, nf->frame);
+	    fformat (stderr, "  nf index %ld nf->frame %p\n", nf - vm->node_main.next_frames,
+		     nf->frame);
 	  }
       }
   }
@@ -153,7 +153,7 @@ vlib_runtime_index_to_node_name (u32 index)
 
   if (index >= vec_len (nm->nodes))
     {
-      fformat (stderr, "%d out of range, max %d\n", vec_len (nm->nodes));
+      fformat (stderr, "%d out of range, max %d\n", index, vec_len (nm->nodes));
       return;
     }
 
@@ -178,7 +178,7 @@ gdb_show_errors (int verbose)
       return;
     }
 
-  vlib_cli_show_errors.function (vm, &input, 0 /* cmd */ );
+  vnet_error_report (vlib_cli_show_errors.function (vm, &input, 0 /* cmd */));
   unformat_free (&input);
 }
 
@@ -201,7 +201,7 @@ gdb_show_session (int verbose)
       return;
     }
 
-  vlib_cli_show_session_command.function (vm, &input, 0 /* cmd */ );
+  vnet_error_report (vlib_cli_show_session_command.function (vm, &input, 0 /* cmd */));
   unformat_free (&input);
 }
 

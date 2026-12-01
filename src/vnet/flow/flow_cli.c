@@ -634,7 +634,7 @@ flow_cli_add (vlib_main_t *vm, cli_ctx_t *ctx, int is_template)
   if ((v = cli_get (ctx, "spec")))
     {
       if (vec_len (v->str) > sizeof (generic.spec))
-	return clib_error_return (0, "generic spec too large, max size of %u",
+	return clib_error_return (0, "generic spec too large, max size of %lu",
 				  sizeof (generic.spec));
       clib_memcpy (&generic.spec, v->str, vec_len (v->str));
       generic_spec_set = true;
@@ -643,7 +643,7 @@ flow_cli_add (vlib_main_t *vm, cli_ctx_t *ctx, int is_template)
   if ((v = cli_get (ctx, "mask")))
     {
       if (vec_len (v->str) > sizeof (generic.mask))
-	return clib_error_return (0, "generic mask too large, max size of %u",
+	return clib_error_return (0, "generic mask too large, max size of %lu",
 				  sizeof (generic.mask));
       clib_memcpy (&generic.mask, v->str, vec_len (v->str));
       generic_mask_set = true;
@@ -1114,11 +1114,17 @@ flow_cli_async_range (cli_ctx_t *ctx, int is_enable)
   cli_foreach (v, ctx, "flow-index") vec_add1 (flow_indices, v->u64);
 
   if (hw_if_index == ~0)
-    return clib_error_return (0, "Please specify interface name");
+    {
+      vec_free (flow_indices);
+      return clib_error_return (0, "Please specify interface name");
+    }
 
   n_flows = vec_len (flow_indices);
   if (n_flows == 0)
-    return clib_error_return (0, "Please specify flow-indices");
+    {
+      vec_free (flow_indices);
+      return clib_error_return (0, "Please specify flow-indices");
+    }
 
   if (is_enable)
     rv = vnet_flow_async_range_enable (vnm, cli_u64 (ctx, "template-index", ~0), flow_indices,

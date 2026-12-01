@@ -124,7 +124,7 @@ ipsec_itf_admin_up_down (vnet_main_t * vnm, u32 hw_if_index, u32 flags)
   hi = vnet_get_hw_interface (vnm, hw_if_index);
   hw_flags = (flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP ?
 	      VNET_HW_INTERFACE_FLAG_LINK_UP : 0);
-  vnet_hw_interface_set_flags (vnm, hw_if_index, hw_flags);
+  vnet_error_report (vnet_hw_interface_set_flags (vnm, hw_if_index, hw_flags));
 
   itf = ipsec_itf_find_by_sw_if_index (hi->sw_if_index);
 

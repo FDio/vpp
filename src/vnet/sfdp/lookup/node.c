@@ -863,11 +863,10 @@ format_sfdp_lookup_trace (u8 *s, va_list *args)
 
   if (!t->is_sp)
     s = format (s,
-		"sfdp-lookup: sw_if_index %d, next index %d hash 0x%x "
+		"sfdp-lookup: sw_if_index %d, next index %d hash 0x%llx "
 		"flow-id %u (session %u, %s) key 0x%U",
-		t->sw_if_index, t->next_index, t->hash, t->flow_id,
-		t->flow_id >> 1, t->flow_id & 0x1 ? "reverse" : "forward",
-		format_hex_bytes_no_wrap,
+		t->sw_if_index, t->next_index, t->hash, t->flow_id, t->flow_id >> 1,
+		t->flow_id & 0x1 ? "reverse" : "forward", format_hex_bytes_no_wrap,
 		t->is_ip6 ? (u8 *) &t->k6 : (u8 *) &t->k4,
 		t->is_ip6 ? sizeof (t->k6) : sizeof (t->k4));
   else

@@ -434,6 +434,7 @@ sr_cli_localsid_command_fn (vlib_main_t * vm, unformat_input_t * input,
 		    break;
 		  }
 	      }
+	      vec_free (vec_plugins);
 	    }
 
 	  if (!behavior)
@@ -691,6 +692,7 @@ show_sr_localsid_command_fn (vlib_main_t * vm, unformat_input_t * input,
 		       invalid.packets, invalid.bytes);
       vlib_cli_output (vm, "--------------------");
     }
+  vec_free (localsid_list);
   return 0;
 }
 
@@ -2445,6 +2447,7 @@ show_sr_localsid_behaviors_command_fn (vlib_main_t * vm,
 		       plugin->def_str);
       vlib_cli_output (vm, "\t\tParameters: '%s'\n", plugin->params_str);
     }
+  vec_free (plugins_vec);
   return 0;
 }
 

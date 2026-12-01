@@ -422,9 +422,8 @@ ip6_add_del_interface_address (vlib_main_t * vm,
 		{
 		  /* The prefix is moving from one interface to another.
 		   * delete the stale and add the new */
-		  ip6_add_del_interface_address (vm,
-						 ia->sw_if_index,
-						 address, address_length, 1);
+		  vnet_error_report (ip6_add_del_interface_address (vm, ia->sw_if_index, address,
+								    address_length, 1));
 		  ia = NULL;
 		  error = ip_interface_address_add (lm, sw_if_index,
 						    addr_fib, address_length,
@@ -669,7 +668,8 @@ ip6_sw_interface_add_del (vnet_main_t * vnm, u32 sw_if_index, u32 is_add)
       foreach_ip_interface_address (lm6, ia, sw_if_index, 0,
       ({
         address = ip_interface_address_get_address (lm6, ia);
-        ip6_add_del_interface_address(vm, sw_if_index, address, ia->address_length, 1);
+	vnet_error_report (
+	  ip6_add_del_interface_address (vm, sw_if_index, address, ia->address_length, 1));
       }));
       ip6_mfib_interface_enable_disable (sw_if_index, 0);
 

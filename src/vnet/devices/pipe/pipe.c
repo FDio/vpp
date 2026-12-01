@@ -172,13 +172,11 @@ pipe_admin_up_down (vnet_main_t * vnm, u32 hw_if_index, u32 flags)
 
   u32 hw_flags = ((flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP) ?
 		  VNET_HW_INTERFACE_FLAG_LINK_UP : 0);
-  vnet_hw_interface_set_flags (vnm, hw_if_index, hw_flags);
+  vnet_error_report (vnet_hw_interface_set_flags (vnm, hw_if_index, hw_flags));
 
   hi = vnet_get_hw_interface (vnm, hw_if_index);
   hash_foreach (id, sw_if_index, hi->sub_interface_sw_if_index_by_id,
-  ({
-    vnet_sw_interface_set_flags (vnm, sw_if_index, flags);
-  }));
+		({ vnet_error_report (vnet_sw_interface_set_flags (vnm, sw_if_index, flags)); }));
 
   return (NULL);
 }

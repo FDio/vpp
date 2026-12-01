@@ -959,6 +959,7 @@ static clib_error_t *
 sr_policy_command_fn (vlib_main_t * vm, unformat_input_t * input,
 		      vlib_cli_command_t * cmd)
 {
+  clib_error_t *error = 0;
   ip6_sr_main_t *sm = &sr_main;
   int rv = -1;
   char is_del = 0, is_add = 0, is_mod = 0;
@@ -1035,10 +1036,12 @@ sr_policy_command_fn (vlib_main_t * vm, unformat_input_t * input,
 		break;
 	      }
 	  }
+	  vec_free (vec_plugins);
 
 	  if (!behavior)
 	    {
-	      return clib_error_return (0, "Invalid behavior");
+	      error = clib_error_return (0, "Invalid behavior");
+	      goto done;
 	    }
 	}
       else
@@ -1046,10 +1049,16 @@ sr_policy_command_fn (vlib_main_t * vm, unformat_input_t * input,
     }
 
   if (!is_add && !is_mod && !is_del)
-    return clib_error_return (0, "Incorrect CLI");
+    {
+      error = clib_error_return (0, "Incorrect CLI");
+      goto done;
+    }
 
   if (!policy_set)
-    return clib_error_return (0, "No SR policy BSID or index specified");
+    {
+      error = clib_error_return (0, "No SR policy BSID or index specified");
+      goto done;
+    }
 
   if (is_add)
     {
@@ -1060,12 +1069,13 @@ sr_policy_command_fn (vlib_main_t * vm, unformat_input_t * input,
 	}
 
       if (vec_len (segments) == 0)
-	return clib_error_return (0, "No Segment List specified");
+	{
+	  error = clib_error_return (0, "No Segment List specified");
+	  goto done;
+	}
 
-      rv = sr_policy_add (&bsid, segments, encap_src, weight, type, fib_table,
-			  is_encap, behavior, ls_plugin_mem);
-
-      vec_free (segments);
+      rv = sr_policy_add (&bsid, segments, encap_src, weight, type, fib_table, is_encap, behavior,
+			  ls_plugin_mem);
     }
   else if (is_del)
     rv = sr_policy_del ((sr_policy_index != (u32) ~ 0 ? NULL : &bsid),
@@ -1073,20 +1083,28 @@ sr_policy_command_fn (vlib_main_t * vm, unformat_input_t * input,
   else if (is_mod)
     {
       if (!operation)
-	return clib_error_return (0, "No SL modification specified");
+	{
+	  error = clib_error_return (0, "No SL modification specified");
+	  goto done;
+	}
       if (operation != 1 && sl_index == (u32) ~ 0)
-	return clib_error_return (0, "No Segment List index specified");
+	{
+	  error = clib_error_return (0, "No Segment List index specified");
+	  goto done;
+	}
       if (operation == 1 && vec_len (segments) == 0)
-	return clib_error_return (0, "No Segment List specified");
+	{
+	  error = clib_error_return (0, "No Segment List specified");
+	  goto done;
+	}
       if (operation == 3 && weight == (u32) ~ 0)
-	return clib_error_return (0, "No new weight for the SL specified");
+	{
+	  error = clib_error_return (0, "No new weight for the SL specified");
+	  goto done;
+	}
 
-      rv = sr_policy_mod ((sr_policy_index != (u32) ~0 ? NULL : &bsid),
-			  sr_policy_index, fib_table, operation, segments,
-			  encap_src, sl_index, weight);
-
-      if (segments)
-	vec_free (segments);
+      rv = sr_policy_mod ((sr_policy_index != (u32) ~0 ? NULL : &bsid), sr_policy_index, fib_table,
+			  operation, segments, encap_src, sl_index, weight);
     }
 
   switch (rv)
@@ -1094,29 +1112,49 @@ sr_policy_command_fn (vlib_main_t * vm, unformat_input_t * input,
     case 0:
       break;
     case 1:
-      return 0;
+      {
+	error = 0;
+	goto done;
+      }
     case -12:
-      return clib_error_return (0,
-				"There is already a FIB entry for the BindingSID address.\n"
-				"The SR policy could not be created.");
+      {
+	error = clib_error_return (0, "There is already a FIB entry for the BindingSID address.\n"
+				      "The SR policy could not be created.");
+	goto done;
+      }
     case -13:
-      return clib_error_return (0, "The specified FIB table does not exist.");
+      {
+	error = clib_error_return (0, "The specified FIB table does not exist.");
+	goto done;
+      }
     case -21:
-      return clib_error_return (0,
-				"The selected SR policy only contains ONE segment list. "
-				"Please remove the SR policy instead");
+      {
+	error = clib_error_return (0, "The selected SR policy only contains ONE segment list. "
+				      "Please remove the SR policy instead");
+	goto done;
+      }
     case -22:
-      return clib_error_return (0,
-				"Could not delete the segment list. "
-				"It is not associated with that SR policy.");
+      {
+	error = clib_error_return (0, "Could not delete the segment list. "
+				      "It is not associated with that SR policy.");
+	goto done;
+      }
     case -32:
-      return clib_error_return (0,
-				"Could not modify the segment list. "
-				"The given SL is not associated with such SR policy.");
+      {
+	error = clib_error_return (0, "Could not modify the segment list. "
+				      "The given SL is not associated with such SR policy.");
+	goto done;
+      }
     default:
-      return clib_error_return (0, "BUG: sr policy returns %d", rv);
+      {
+	error = clib_error_return (0, "BUG: sr policy returns %d", rv);
+	goto done;
+      }
     }
-  return 0;
+
+done:
+  vec_free (segments);
+  return error;
 }
 
 VLIB_CLI_COMMAND (sr_policy_command, static) = {
@@ -1204,9 +1242,11 @@ show_sr_policies_command_fn (vlib_main_t * vm, unformat_input_t * input,
       s = format (s, "\b\b > ");
       s = format (s, "weight: %u", segment_list->weight);
       vlib_cli_output (vm, "  %v", s);
+      vec_free (s);
     }
     vlib_cli_output (vm, "-----------");
   }
+  vec_free (vec_policies);
   return 0;
 }
 
@@ -3532,6 +3572,7 @@ show_sr_policy_behaviors_command_fn (vlib_main_t * vm,
 		       plugin->def_str);
       vlib_cli_output (vm, "\t\tParameters: '%s'\n", plugin->params_str);
     }
+  vec_free (plugins_vec);
   return 0;
 }
 
