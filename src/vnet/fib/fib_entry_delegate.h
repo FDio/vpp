@@ -34,10 +34,6 @@ typedef enum fib_entry_delegate_type_t_ {
      */
     FIB_ENTRY_DELEGATE_COVERED,
     /**
-     * BFD session state
-     */
-    FIB_ENTRY_DELEGATE_BFD,
-    /**
      * Tracker
      */
     FIB_ENTRY_DELEGATE_TRACK,
@@ -47,6 +43,8 @@ typedef enum fib_entry_delegate_type_t_ {
     FIB_ENTRY_DELEGATE_ATTACHED_IMPORT,
     FIB_ENTRY_DELEGATE_ATTACHED_EXPORT,
 } fib_entry_delegate_type_t;
+
+#define FIB_ENTRY_DELEGATE_LAST (FIB_ENTRY_DELEGATE_ATTACHED_EXPORT)
 
 #define FOR_EACH_DELEGATE_CHAIN(_entry, _fdt, _fed, _body)    \
 {                                                             \
@@ -60,16 +58,6 @@ typedef enum fib_entry_delegate_type_t_ {
         }                                                     \
     }                                                         \
 }
-
-/**
- * Distillation of the BFD session states into a go/no-go for using
- * the associated tracked FIB entry
- */
-typedef enum fib_bfd_state_t_
-{
-    FIB_BFD_STATE_UP,
-    FIB_BFD_STATE_DOWN,
-} fib_bfd_state_t;
 
 /**
  * State for FIB entry tracking
@@ -113,7 +101,9 @@ typedef struct fib_entry_delegate_t_
         dpo_id_t fd_dpo;
 
         /**
-         * Valid for the attached import cases. An index of the importer/exporter
+         * Valid for the attached import cases. An index of the importer/exporter.
+         * For the delegate types registered at run time, the index of the
+         * provider's object.
          */
         fib_node_index_t fd_index;
 
@@ -121,11 +111,6 @@ typedef struct fib_entry_delegate_t_
          * For the cover tracking. The node list;
          */
         fib_node_list_t fd_list;
-
-        /**
-         * BFD state
-         */
-        fib_bfd_state_t fd_bfd_state;
 
         /**
          * tracker state
@@ -136,13 +121,56 @@ typedef struct fib_entry_delegate_t_
 
 struct fib_entry_t_;
 
-extern void fib_entry_delegate_remove(fib_entry_t *fib_entry,
-                                      fib_entry_delegate_type_t type);
+/**
+ * Format function for the delegate
+ */
+typedef u8 *(*fib_entry_delegate_format_t) (const fib_entry_delegate_t *fed,
+                                            u8 *s);
 
-extern fib_entry_delegate_t *fib_entry_delegate_find_or_add(fib_entry_t *fib_entry,
-                                                            fib_entry_delegate_type_t fdt);
-extern fib_entry_delegate_t *fib_entry_delegate_find(const fib_entry_t *fib_entry,
-                                                    fib_entry_delegate_type_t type);
+/**
+ * Return true if the entry can be used for forwarding as far as this
+ * delegate is concerned. An entry is resolved when all its delegates agree.
+ */
+typedef int (*fib_entry_delegate_is_resolved_t) (
+  const fib_entry_delegate_t *fed);
+
+/**
+ * A FIB entry delegate virtual function table
+ */
+typedef struct fib_entry_delegate_vft_t_
+{
+  fib_entry_delegate_format_t fedv_format;
+  fib_entry_delegate_is_resolved_t fedv_is_resolved;
+} fib_entry_delegate_vft_t;
+
+/**
+ * @brief Create a new delegate type and register its VFT.
+ *
+ * The provider owns the state of its delegates. It stores the index of its
+ * object in fd_index and it must hold a lock on the entry for as long as the
+ * delegate is attached.
+ */
+__clib_export extern fib_entry_delegate_type_t
+fib_entry_delegate_register_new_type (const fib_entry_delegate_vft_t *vft);
+
+/**
+ * @brief Tell the children of an entry that the state of one of its
+ * delegates has changed, so that they re-evaluate it.
+ */
+__clib_export extern void fib_entry_delegate_changed (fib_node_index_t fei);
+
+__clib_export extern void
+fib_entry_delegate_remove (fib_entry_t *fib_entry,
+                           fib_entry_delegate_type_t type);
+
+__clib_export extern fib_entry_delegate_t *
+fib_entry_delegate_find_or_add (fib_entry_t *fib_entry,
+                                fib_entry_delegate_type_t fdt);
+__clib_export extern fib_entry_delegate_t *
+fib_entry_delegate_find (const fib_entry_t *fib_entry,
+                         fib_entry_delegate_type_t type);
+
+extern int fib_entry_delegate_is_resolved (const fib_entry_t *fib_entry);
 
 extern fib_forward_chain_type_t fib_entry_delegate_type_to_chain_type(
     fib_entry_delegate_type_t type);
