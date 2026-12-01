@@ -6,6 +6,7 @@
 #include <arpa/inet.h>
 #include <vnet/session/application.h>
 #include <vnet/session/application_crypto.h>
+#include <vnet/session/application_local.h>
 #include <vnet/session/session.h>
 #include <vnet/session/session_sdl.h>
 #include <vnet/session/transport.h>
@@ -4774,6 +4775,153 @@ session_test_detached_sms (vlib_main_t *vm, unformat_input_t *input)
   return 0;
 }
 
+static volatile session_handle_t ct_deq_ntf_client_sh = SESSION_INVALID_HANDLE;
+static volatile u32 ct_deq_ntf_n_tx;
+
+static int
+ct_deq_ntf_connected_cb (u32 app_index, u32 api_context, session_t *s, session_error_t err)
+{
+  if (s)
+    ct_deq_ntf_client_sh = session_handle (s);
+  return 0;
+}
+
+static int
+ct_deq_ntf_tx_cb (session_t *s)
+{
+  ct_deq_ntf_n_tx += 1;
+  return 0;
+}
+
+static int
+ct_deq_ntf_rx_cb (session_t *s)
+{
+  return 0;
+}
+
+static int
+session_test_ct_deq_ntf (vlib_main_t *vm, unformat_input_t *input)
+{
+  session_endpoint_cfg_t sep = SESSION_ENDPOINT_CFG_NULL;
+  session_cb_vft_t cbs = placeholder_session_cbs;
+  transport_send_params_t sp = {};
+  u64 options[APP_OPTIONS_N_OPTIONS];
+  u32 server_index, client_index, tries = 0, size;
+  ct_connection_t *cct;
+  svm_fifo_t *df;
+  session_t *cs;
+  u8 *data = 0;
+  int error;
+
+  /* The test calls into the ct transport from main, so its sessions must be on main too */
+  if (vlib_num_workers ())
+    {
+      vlib_cli_output (vm, "ct deq ntf test needs no workers, skipping");
+      return 0;
+    }
+
+  session_test_reset_placeholder_state ();
+  ct_deq_ntf_client_sh = SESSION_INVALID_HANDLE;
+  ct_deq_ntf_n_tx = 0;
+  cbs.session_connected_callback = ct_deq_ntf_connected_cb;
+  cbs.builtin_app_tx_callback = ct_deq_ntf_tx_cb;
+  cbs.builtin_app_rx_callback = ct_deq_ntf_rx_cb;
+
+  clib_memset (options, 0, sizeof (options));
+  options[APP_OPTIONS_FLAGS] = APP_OPTIONS_FLAGS_IS_BUILTIN | APP_OPTIONS_FLAGS_USE_LOCAL_SCOPE;
+  vnet_app_attach_args_t attach_args = {
+    .api_client_index = ~0,
+    .options = options,
+    .namespace_id = 0,
+    .session_cb_vft = &cbs,
+    .name = format (0, "session_test_ct_server"),
+  };
+  error = vnet_application_attach (&attach_args);
+  vec_free (attach_args.name);
+  SESSION_TEST ((error == 0), "server attached: %U", format_session_error, error);
+  server_index = attach_args.app_index;
+
+  sep.is_ip4 = 1;
+  sep.ip.ip4.as_u32 = clib_host_to_net_u32 (0x7f000001);
+  sep.port = clib_host_to_net_u16 (1235);
+  sep.transport_proto = TRANSPORT_PROTO_TCP;
+  vnet_listen_args_t bind_args = {
+    .sep_ext = sep,
+    .app_index = server_index,
+  };
+  error = vnet_listen (&bind_args);
+  SESSION_TEST ((error == 0), "server listening: %U", format_session_error, error);
+
+  attach_args.name = format (0, "session_test_ct_client");
+  error = vnet_application_attach (&attach_args);
+  vec_free (attach_args.name);
+  SESSION_TEST ((error == 0), "client attached: %U", format_session_error, error);
+  client_index = attach_args.app_index;
+
+  vnet_connect_args_t connect_args = {
+    .sep_ext = sep,
+    .app_index = client_index,
+  };
+  error = vnet_connect (&connect_args);
+  SESSION_TEST ((error == 0), "connect should work: %U", format_session_error, error);
+  while (ct_deq_ntf_client_sh == SESSION_INVALID_HANDLE && ++tries < 100)
+    {
+      vlib_worker_thread_barrier_release (vm);
+      vlib_process_suspend (vm, 10e-3);
+      vlib_worker_thread_barrier_sync (vm);
+    }
+  SESSION_TEST ((ct_deq_ntf_client_sh != SESSION_INVALID_HANDLE), "client connected");
+
+  /* The client writes into the server's rx fifo, but its notification requests are in its own tx
+   * fifo. Tx events copy them to the server's fifo */
+  cs = session_get_from_handle (ct_deq_ntf_client_sh);
+  cct = (ct_connection_t *) session_get_transport (cs);
+  df = cct->client_tx_fifo;
+  size = svm_fifo_size (df);
+  vec_validate (data, size - 1);
+
+  /* The writer asks to be notified when the fifo fills, e.g., for EPOLLOUT, and when it empties,
+   * and the server drained the fifo before the requests reached it */
+  svm_fifo_add_want_deq_ntf (cs->tx_fifo,
+			     SVM_FIFO_WANT_DEQ_NOTIF_IF_FULL | SVM_FIFO_WANT_DEQ_NOTIF_IF_EMPTY);
+  transport_custom_tx (TRANSPORT_PROTO_CT, cs, &sp);
+  tries = 0;
+  while (ct_deq_ntf_n_tx < 1 && ++tries < 10)
+    {
+      vlib_worker_thread_barrier_release (vm);
+      vlib_process_suspend (vm, 10e-3);
+      vlib_worker_thread_barrier_sync (vm);
+    }
+  SESSION_TEST ((ct_deq_ntf_n_tx == 1), "empty fifo should notify: %u", ct_deq_ntf_n_tx);
+  SESSION_TEST ((svm_fifo_get_want_deq_ntf (df) & SVM_FIFO_WANT_DEQ_NOTIF_IF_FULL),
+		"server fifo should keep the deq ntf if full request");
+  SESSION_TEST (!(svm_fifo_get_want_deq_ntf (df) & SVM_FIFO_WANT_DEQ_NOTIF_IF_EMPTY),
+		"server fifo should drop the served deq ntf if empty request");
+
+  /* The writer stops asking, e.g., EPOLLOUT is removed. No tx event tells the server, so the
+   * request must still fire the next time the fifo fills */
+  cs = session_get_from_handle (ct_deq_ntf_client_sh);
+  svm_fifo_del_want_deq_ntf (cs->tx_fifo,
+			     SVM_FIFO_WANT_DEQ_NOTIF_IF_FULL | SVM_FIFO_WANT_DEQ_NOTIF_IF_EMPTY);
+  SESSION_TEST ((svm_fifo_enqueue (df, size, data) == size), "fifo filled");
+  svm_fifo_dequeue_drop (df, size / 2);
+  SESSION_TEST (svm_fifo_needs_deq_ntf (df, size / 2),
+		"server dequeue from a full fifo should notify the writer");
+
+  svm_fifo_dequeue_drop (df, svm_fifo_max_dequeue (df));
+  vec_free (data);
+
+  vnet_app_detach_args_t detach_args = {
+    .app_index = client_index,
+    .api_client_index = ~0,
+  };
+  vnet_application_detach (&detach_args);
+  detach_args.app_index = server_index;
+  vnet_application_detach (&detach_args);
+
+  return 0;
+}
+
 static clib_error_t *
 session_test (vlib_main_t * vm,
 	      unformat_input_t * input, vlib_cli_command_t * cmd_arg)
@@ -4820,6 +4968,8 @@ session_test (vlib_main_t * vm,
 	res = session_test_port_exhaust (vm, input);
       else if (unformat (input, "ct-accept-error"))
 	res = session_test_ct_accept_error (vm, input);
+      else if (unformat (input, "ct-deq-ntf"))
+	res = session_test_ct_deq_ntf (vm, input);
       else if (unformat (input, "ct-self-connect"))
 	res = session_test_ct_self_connect (vm, input);
       else if (unformat (input, "segment-handles"))
@@ -4871,6 +5021,8 @@ session_test (vlib_main_t * vm,
 	  if ((res = session_test_pacer (vm, input)))
 	    goto done;
 	  if ((res = session_test_ct_accept_error (vm, input)))
+	    goto done;
+	  if ((res = session_test_ct_deq_ntf (vm, input)))
 	    goto done;
 	  if ((res = session_test_ct_self_connect (vm, input)))
 	    goto done;

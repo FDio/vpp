@@ -1053,10 +1053,12 @@ ct_session_tx (session_t * s)
     {
       svm_fifo_add_want_deq_ntf (peer_s->rx_fifo, want_deq_ntf);
       df = (ct->flags & CT_CONN_F_CLIENT) ? ct->client_tx_fifo : s->tx_fifo;
-      /* All data drained while tx notification was propagating */
+      /* All data drained while the tx event propagated. Notifying serves notify on dequeue and if
+       * empty, but notify if full is not one shot, so keep it for the next time the fifo fills */
       if (svm_fifo_is_empty (df))
 	{
-	  svm_fifo_del_want_deq_ntf (peer_s->rx_fifo, want_deq_ntf);
+	  svm_fifo_del_want_deq_ntf (peer_s->rx_fifo,
+				     SVM_FIFO_WANT_DEQ_NOTIF | SVM_FIFO_WANT_DEQ_NOTIF_IF_EMPTY);
 	  session_dequeue_notify (s);
 	}
     }
