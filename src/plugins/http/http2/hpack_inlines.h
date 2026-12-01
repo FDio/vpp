@@ -562,8 +562,8 @@ hpack_parse_req_pseudo_header (u8 *name, u32 name_len, u8 *value,
 			       u32 value_len,
 			       hpack_request_control_data_t *control_data)
 {
-  HTTP_DBG (2, "%U: %U", format_http_bytes, name, name_len, format_http_bytes,
-	    value, value_len);
+  HTTP_DBG (2, "%U: %U", format_http_bytes, name, (uword) name_len, format_http_bytes, value,
+	    (uword) value_len);
   switch (name_len)
     {
     case 5:
@@ -644,8 +644,8 @@ hpack_parse_resp_pseudo_header (u8 *name, u32 name_len, u8 *value,
 				u32 value_len,
 				hpack_response_control_data_t *control_data)
 {
-  HTTP_DBG (2, "%U: %U", format_http_bytes, name, name_len, format_http_bytes,
-	    value, value_len);
+  HTTP_DBG (2, "%U: %U", format_http_bytes, name, (uword) name_len, format_http_bytes, value,
+	    (uword) value_len);
   switch (name_len)
     {
     case 7:

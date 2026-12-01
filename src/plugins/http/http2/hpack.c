@@ -295,8 +295,8 @@ hpack_get_table_entry (uword index, http_token_t *name, http_token_t *value,
 	  value->base = e->value;
 	  value->len = e->value_len;
 	}
-      HTTP_DBG (2, "[%llu] %U: %U", index, format_http_bytes, e->name,
-		e->name_len, format_http_bytes, e->value, e->value_len);
+      HTTP_DBG (2, "[%wu] %U: %U", index, format_http_bytes, e->name, e->name_len,
+		format_http_bytes, e->value, e->value_len);
       return HPACK_ERROR_NONE;
     }
   else
@@ -305,15 +305,15 @@ hpack_get_table_entry (uword index, http_token_t *name, http_token_t *value,
 	hpack_dynamic_table_get (dt, index - HPACK_STATIC_TABLE_SIZE - 1);
       if (PREDICT_FALSE (!e))
 	{
-	  HTTP_DBG (1, "index %llu not in dynamic table", index);
+	  HTTP_DBG (1, "index %wu not in dynamic table", index);
 	  return HPACK_ERROR_COMPRESSION;
 	}
       name->base = (char *) e->buf;
       name->len = e->name_len;
       value->base = hpack_dynamic_table_entry_value_base (e);
       value->len = hpack_dynamic_table_entry_value_len (e);
-      HTTP_DBG (2, "[%llu] %U: %U", index, format_http_bytes, name->base,
-		name->len, format_http_bytes, value->base, value->len);
+      HTTP_DBG (2, "[%wu] %U: %U", index, format_http_bytes, name->base, name->len,
+		format_http_bytes, value->base, value->len);
       return HPACK_ERROR_NONE;
     }
 }

@@ -79,7 +79,8 @@ buf_fifo_drain (http_buffer_t *hb, u32 len)
 
   bf->offset += len;
   svm_fifo_dequeue_drop (bf->src, len);
-  HTTP_DBG (1, "drained %u len %u offset %u", len, bf->len, bf->offset);
+  HTTP_DBG (1, "drained %u len %llu offset %llu", len, (unsigned long long) bf->len,
+	    (unsigned long long) bf->offset);
 
   return len;
 }
@@ -167,7 +168,7 @@ buf_ptr_drain (http_buffer_t *hb, u32 len)
   bf->segs[0].data += len;
   bf->len -= len;
 
-  HTTP_DBG (1, "drained %u left %u", len, bf->len);
+  HTTP_DBG (1, "drained %u left %llu", len, (unsigned long long) bf->len);
 
   if (!bf->len)
     {

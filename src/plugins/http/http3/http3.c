@@ -712,7 +712,7 @@ http3_req_state_wait_app_method (http_ctx_t *stream, http_ctx_t *req, transport_
 	  control_data.protocol_len = http3_ext_connect_proto[msg.data.upgrade_proto].len;
 	  HTTP_DBG (1, "extended connect %s %U",
 		    http3_ext_connect_proto[msg.data.upgrade_proto].base, format_http_bytes,
-		    control_data.path, control_data.path_len);
+		    control_data.path, (uword) control_data.path_len);
 	}
       else
 	{
@@ -720,7 +720,7 @@ http3_req_state_wait_app_method (http_ctx_t *stream, http_ctx_t *req, transport_
 	  control_data.authority_len = msg.data.target_path_len;
 	  HTTP_DBG (1, "opening %s tunnel to %U",
 		    msg.method_type == HTTP_REQ_CONNECT_UDP ? "udp" : "tcp", format_http_bytes,
-		    control_data.authority, control_data.authority_len);
+		    control_data.authority, (uword) control_data.authority_len);
 	  if (msg.method_type == HTTP_REQ_CONNECT_UDP)
 	    {
 	      /* path is always "/", we set it here, app send us just authority part */
@@ -744,7 +744,7 @@ http3_req_state_wait_app_method (http_ctx_t *stream, http_ctx_t *req, transport_
       control_data.path = http_get_app_target (req, &msg);
       control_data.path_len = msg.data.target_path_len;
       HTTP_DBG (1, "%U %U", format_http_method, control_data.method, format_http_bytes,
-		control_data.path, control_data.path_len);
+		control_data.path, (uword) control_data.path_len);
     }
   control_data.user_agent = stream->app_name;
   control_data.user_agent_len = vec_len (stream->app_name);
@@ -954,7 +954,7 @@ http3_req_state_tunnel_tx (http_ctx_t *stream, http_ctx_t *req, transport_send_p
   n_written = http_io_ts_write_segs (stream, segs, n_segs + 1, sp, 0);
   *n_sent += n_written;
   n_written -= fh_len;
-  HTTP_DBG (1, "written %lu", n_written);
+  HTTP_DBG (1, "written %u", n_written);
   ASSERT (n_written == n_read);
   http_io_as_drain (req, n_written);
 
@@ -983,7 +983,7 @@ http3_req_state_udp_tunnel_tx_inline (http_ctx_t *stream, http_ctx_t *req,
     }
   /* read datagram header */
   http_io_as_peek (req, (u8 *) &hdr, sizeof (hdr), 0);
-  HTTP_DBG (1, "datagram len %lu", hdr.data_length);
+  HTTP_DBG (1, "datagram len %u", hdr.data_length);
   ASSERT (hdr.data_length <= HTTP_UDP_PAYLOAD_MAX_LEN);
   dgram_size = hdr.data_length + SESSION_CONN_HDR_LEN;
   if (PREDICT_FALSE (max_read < dgram_size))
@@ -1030,7 +1030,7 @@ http3_req_state_udp_tunnel_tx_inline (http_ctx_t *stream, http_ctx_t *req,
   *n_sent += n_written;
   ASSERT (n_written == (fh_len + capsule_size));
   http_io_as_drain (req, hdr.data_length);
-  HTTP_DBG (1, "capsule payload len %lu", hdr.data_length);
+  HTTP_DBG (1, "capsule payload len %u", hdr.data_length);
   return (max_read - dgram_size) ? HTTP_SM_CONTINUE : HTTP_SM_STOP;
 }
 
@@ -1221,7 +1221,7 @@ http3_req_state_wait_transport_method (http_ctx_t *stream, http_ctx_t *req,
 	    else
 	  {
 	    HTTP_DBG (1, "unsupported extended connect protocol %U", format_http_bytes,
-		      control_data.protocol, control_data.protocol_len);
+		      control_data.protocol, (uword) control_data.protocol_len);
 	    http3_stream_respond_early (stream, req, HTTP_STATUS_NOT_IMPLEMENTED);
 	    return HTTP_SM_STOP;
 	  }
@@ -1294,7 +1294,7 @@ http3_req_state_wait_transport_method (http_ctx_t *stream, http_ctx_t *req,
 
   svm_fifo_seg_t segs[2] = { { (u8 *) &msg, sizeof (msg) },
 			     { wrk->header_list, req->control_data_len } };
-  HTTP_DBG (3, "%U", format_http_bytes, wrk->header_list, req->control_data_len);
+  HTTP_DBG (3, "%U", format_http_bytes, wrk->header_list, (uword) req->control_data_len);
   http_io_as_write_segs (req, segs, 2);
   http_req_state_change (req, new_state);
   req->req_flags |= HTTP_REQ_F_RX_HEADERS_RECEIVED;
@@ -1468,7 +1468,7 @@ http3_req_state_wait_transport_reply (http_ctx_t *stream, http_ctx_t *req,
 
   svm_fifo_seg_t segs[2] = { { (u8 *) &msg, sizeof (msg) },
 			     { wrk->header_list, req->control_data_len } };
-  HTTP_DBG (3, "%U", format_http_bytes, wrk->header_list, req->control_data_len);
+  HTTP_DBG (3, "%U", format_http_bytes, wrk->header_list, (uword) req->control_data_len);
   http_io_as_write_segs (req, segs, 2);
   http_req_state_change (req, new_state);
   req->req_flags |= HTTP_REQ_F_RX_HEADERS_RECEIVED;
@@ -1603,7 +1603,7 @@ http3_req_state_transport_io_more_data (http_ctx_t *stream, http_ctx_t *req,
   req->fh.length -= n_written;
   http_io_ts_drain (stream, n_written);
   *n_deq = n_written;
-  HTTP_DBG (2, "written %lu to recv %lu", n_written, req->to_recv);
+  HTTP_DBG (2, "written %u to recv %llu", n_written, (unsigned long long) req->to_recv);
 
   if (req->to_recv == 0)
     {
@@ -1677,7 +1677,7 @@ http3_req_state_tunnel_rx (http_ctx_t *stream, http_ctx_t *req, transport_send_p
   http_io_ts_drain (stream, n_written);
   *n_deq = n_written;
   http_app_worker_rx_notify (req);
-  HTTP_DBG (2, "written %lu", n_written);
+  HTTP_DBG (2, "written %u", n_written);
 
   return res;
 }
@@ -1886,9 +1886,9 @@ http3_stream_read_frame_header (http_ctx_t *req, http_ctx_t *stream, u32 *to_deq
 	  return 1;
 	}
     }
-  HTTP_DBG (1, "stream [%u]%x req %x, frame type: %x, payload len: %u", stream->c_thread_index,
-	    stream->hc_hc_index, ((http_req_handle_t) req->hr_req_handle).req_index, fh->type,
-	    fh->length);
+  HTTP_DBG (1, "stream [%u]%x req %x, frame type: %llx, payload len: %llu", stream->c_thread_index,
+	    stream->hc_hc_index, ((http_req_handle_t) req->hr_req_handle).req_index,
+	    (unsigned long long) fh->type, (unsigned long long) fh->length);
   hdr_size = (fh->payload - rx_buf);
   *to_deq -= hdr_size;
   if (*to_deq < fh->length)

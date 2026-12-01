@@ -1802,7 +1802,7 @@ http1_req_state_udp_tunnel_rx_inline (http_ctx_t *hc, http_ctx_t *req, transport
     }
 
 done:
-  HTTP_DBG (1, "written %lu bytes", n_written);
+  HTTP_DBG (1, "written %u bytes", n_written);
 
   if (n_written)
     http_app_worker_rx_notify (req);

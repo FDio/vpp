@@ -531,17 +531,15 @@ format_http_method (u8 *s, va_list *va)
     }
   return format (s, "%s", t);
 }
+
+/* The %U length argument is a uword. */
 always_inline u8 *
 format_http_bytes (u8 *s, va_list *va)
 {
-  u8 *bytes = va_arg (*va, u8 *);
-  int n_bytes = va_arg (*va, int);
-  uword i;
+  const u8 *bytes = va_arg (*va, void *);
+  uword n_bytes = va_arg (*va, uword);
 
-  if (n_bytes == 0)
-    return s;
-
-  for (i = 0; i < n_bytes; i++)
+  for (uword i = 0; i < n_bytes; i++)
     {
       if (isprint (bytes[i]))
 	s = format (s, "%c", bytes[i]);
