@@ -9,7 +9,8 @@ func init() {
 		QuicQuiclyUnitTest, SessionSegmentHandlesTest, SessionSegmentAddsMqFullTest,
 		SessionFlushDetachTest, SessionForceDetachReuseTest)
 	RegisterNoTopoMWTests(HttpListenerMetadataMWTest, SessionListenerWorkerUpdateMWTest,
-		SessionSegmentAddOrderMWTest, SessionMqCongestedMWTest, SessionDetachedSmsMWTest)
+		SessionSegmentAddOrderMWTest, SessionMqCongestedMWTest, SessionDetachedSmsMWTest,
+		SessionCtAllocRetryMWTest)
 }
 
 func runUnitTest(s *NoTopoSuite, vppCmd string) {
@@ -90,6 +91,12 @@ func SessionFlushDetachTest(s *NoTopoSuite) {
 
 func SessionForceDetachReuseTest(s *NoTopoSuite) {
 	runUnitTest(s, "test session force-detach-reuse")
+}
+
+func SessionCtAllocRetryMWTest(s *NoTopoSuite) {
+	s.CpusPerVppContainer = 3
+	s.SetupTest()
+	runUnitTest(s, "test session ct-alloc-retry")
 }
 
 func SessionUnitTest(s *NoTopoSuite) {
