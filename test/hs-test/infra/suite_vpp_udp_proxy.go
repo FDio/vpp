@@ -36,6 +36,7 @@ type VppUdpProxySuite struct {
 var vppUdpProxyTests = map[string][]func(s *VppUdpProxySuite){}
 var vppUdpProxySoloTests = map[string][]func(s *VppUdpProxySuite){}
 var vppUdpProxyMWTests = map[string][]func(s *VppUdpProxySuite){}
+var vppUdpProxyStartupConfigs = map[string]Stanza{}
 
 func RegisterVppUdpProxyTests(tests ...func(s *VppUdpProxySuite)) {
 	vppUdpProxyTests[GetTestFilename()] = tests
@@ -46,6 +47,14 @@ func RegisterVppUdpProxySoloTests(tests ...func(s *VppUdpProxySuite)) {
 }
 func RegisterVppUdpProxyMWTests(tests ...func(s *VppUdpProxySuite)) {
 	vppUdpProxyMWTests[GetTestFilename()] = tests
+}
+
+func SetVppUdpProxyTestStartupConfig(config Stanza, tests ...func(s *VppUdpProxySuite)) {
+	filename := GetTestFilename()
+	for _, test := range tests {
+		funcName := runtime.FuncForPC(reflect.ValueOf(test).Pointer()).Name()
+		vppUdpProxyStartupConfigs[filename+"/"+strings.Split(funcName, ".")[2]] = config
+	}
 }
 
 func (s *VppUdpProxySuite) SetupSuite() {
@@ -70,8 +79,9 @@ func (s *VppUdpProxySuite) SetupTest() {
 
 	// VPP proxy
 	var memoryConfig Stanza
-	memoryConfig.NewStanza("memory").Append("main-heap-size 2G")
-	vpp, err := s.Containers.VppProxy.newVppInstance(s.Containers.VppProxy.AllocatedCpus, memoryConfig)
+	memoryConfig.NewStanza("memory").Append("main-heap-size 2G").Close()
+	startupConfig := vppUdpProxyStartupConfigs[CurrentSpecReport().LeafNodeText]
+	vpp, err := s.Containers.VppProxy.newVppInstance(s.Containers.VppProxy.AllocatedCpus, memoryConfig, startupConfig)
 	AssertNotNil(vpp, fmt.Sprint(err))
 
 	AssertNil(vpp.Start())

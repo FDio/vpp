@@ -92,6 +92,9 @@ func init() {
 	var invalidHeaderConfig Stanza
 	invalidHeaderConfig.NewStanza("tcp").Append("finwait2-time 5").Close()
 	SetHttp1TestStartupConfig(invalidHeaderConfig, HttpClientInvalidHeaderNameTest)
+	var timeWaitConfig Stanza
+	timeWaitConfig.NewStanza("tcp").Append("timewait-time 5").Close()
+	SetHttp1TestStartupConfig(timeWaitConfig, HttpCliHeadStreamCleanupTest, HttpPartialRequestListenerRemovedTest)
 	RegisterHttp1SoloTests(HttpClientPostMemLeakTest, HttpInvalidClientRequestMemLeakTest, HttpTpsMemLeakTest)
 	RegisterHttp1MWTests(HttpClientGetRepeatMWTest, HttpClientPtrGetRepeatMWTest, HttpTsFifoMemPressureMWTest)
 	RegisterNoTopo6SoloTests(HttpClientGetResponseBody6Test, HttpClientGetTlsResponseBody6Test)

@@ -123,14 +123,18 @@ func (s *MasqueSuite) SetupSuite() {
 }
 
 func (s *MasqueSuite) SetupTest(serverExtraArgs ...string) {
+	s.SetupTestWithClientConfig(Stanza{}, serverExtraArgs...)
+}
+
+func (s *MasqueSuite) SetupTestWithClientConfig(clientConfig Stanza, serverExtraArgs ...string) {
 	s.ExpectedConnectTimeouts = 0
 	s.HstSuite.SetupTest()
 
 	var memoryConfig Stanza
-	memoryConfig.NewStanza("memory").Append("main-heap-size 2G")
+	memoryConfig.NewStanza("memory").Append("main-heap-size 2G").Close()
 
 	// vpp masque proxy client
-	clientVpp, err := s.Containers.VppClient.newVppInstance(s.Containers.VppClient.AllocatedCpus, memoryConfig)
+	clientVpp, err := s.Containers.VppClient.newVppInstance(s.Containers.VppClient.AllocatedCpus, memoryConfig, clientConfig)
 	AssertNotNil(clientVpp, fmt.Sprint(err))
 	AssertNil(clientVpp.Start())
 	err = clientVpp.CreateTap(s.Interfaces.Client, false, 1)

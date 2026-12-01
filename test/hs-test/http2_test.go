@@ -14,6 +14,7 @@ import (
 
 	"github.com/edwarnicke/exechelper"
 	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/hpack"
 
@@ -49,6 +50,9 @@ func init() {
 	var streamLimitConfig Stanza
 	streamLimitConfig.NewStanza("http").NewStanza("http2").Append("max-concurrent-streams 1").Close().Close()
 	SetHttp2TestStartupConfig(streamLimitConfig, Http2RefusedHeadersTest)
+	var timeWaitConfig Stanza
+	timeWaitConfig.NewStanza("tcp").Append("timewait-time 5").Close()
+	SetHttp2TestStartupConfig(timeWaitConfig, Http2ClientMultiplexingTest)
 }
 
 func Http2TcpClientCloseDuringHandshakeTest(s *Http2Suite) {
@@ -2367,6 +2371,7 @@ func Http2ClientMultiplexingTest(s *Http2Suite) {
 	s.CreateNginxServer()
 	AssertNil(s.Containers.NginxServer.Start())
 
+	baseline := vpp.Vppctl("show session")
 	uri := "https://" + serverAddress + "/httpTestFile"
 	cmd := fmt.Sprintf("http client http2 streams %d repeat %d uri %s", 10, 20, uri)
 	o := vpp.Vppctl(cmd)
@@ -2378,24 +2383,9 @@ func Http2ClientMultiplexingTest(s *Http2Suite) {
 	AssertNil(err)
 	AssertContains(string(logContents), "conn_reqs=20")
 
-	/* test session cleanup */
-	httpStreamCleanupDone := false
-	tcpSessionCleanupDone := false
-	for range 30 {
-		o := vpp.Vppctl("show session verbose")
-		if !strings.Contains(o, "[T]") {
-			tcpSessionCleanupDone = true
-		}
-		if !strings.Contains(o, "[H2]") {
-			httpStreamCleanupDone = true
-		}
-		if httpStreamCleanupDone && tcpSessionCleanupDone {
-			break
-		}
-		time.Sleep(1 * time.Second)
-	}
-	AssertEqual(true, tcpSessionCleanupDone, "TCP session not cleaned up")
-	AssertEqual(true, httpStreamCleanupDone, "HTTP/2 stream not cleaned up")
+	Eventually(func() string {
+		return vpp.Vppctl("show session")
+	}, 10*time.Second, 100*time.Millisecond).Should(Equal(baseline), "TCP and HTTP/2 sessions must be freed")
 }
 
 func Http2ClientMultiplexingMWTest(s *Http2Suite) {
