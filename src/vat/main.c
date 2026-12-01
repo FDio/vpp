@@ -4,8 +4,6 @@
  */
 
 #include "vat.h"
-#include <dlfcn.h>
-#include "plugin.h"
 #include <signal.h>
 #include <limits.h>
 
@@ -132,7 +130,7 @@ do_one_file (vat_main_t * vam)
 	    continue;
 
 	  p = hash_get_mem (vam->function_by_name, cmdp);
-	  if (p == 0)
+	  if (p == 0 && !vat_api_msg_exists ((char *) cmdp))
 	    {
 	      errmsg ("'%s': function not found\n", cmdp);
 	      continue;
@@ -141,7 +139,7 @@ do_one_file (vat_main_t * vam)
 	  arg_len = strlen ((char *) argsp);
 
 	  unformat_init_string (vam->input, (char *) argsp, arg_len);
-	  fp = (void *) p[0];
+	  fp = p ? (void *) p[0] : 0;
 	}
       else
 	{
@@ -151,16 +149,15 @@ do_one_file (vat_main_t * vam)
 	  fp = exec;
 	}
 
-      rv = (*fp) (vam);
+      /* a command without a function is an API message */
+      if (fp)
+	rv = (*fp) (vam);
+      else
+	rv = vat_api_msg_call (vam, (char *) cmdp);
+
       if (rv < 0)
 	errmsg ("%s error: %U\n", cmdp, format_api_error, vam, rv);
       unformat_free (vam->input);
-
-      if (vam->regenerate_interface_table)
-	{
-	  vam->regenerate_interface_table = 0;
-	  vam->api_sw_interface_dump (vam);
-	}
 
       /* Hack to pick up new client index after memfd_segment_create pivot */
       if (vam->client_index_invalid)
@@ -269,35 +266,6 @@ setup_signal_handlers (void)
 }
 
 static void
-vat_find_plugin_path ()
-{
-  char *p, path[PATH_MAX];
-  int rv;
-  u8 *s;
-
-  /* find executable path */
-  if ((rv = readlink ("/proc/self/exe", path, PATH_MAX - 1)) == -1)
-    return;
-
-  /* readlink doesn't provide null termination */
-  path[rv] = 0;
-
-  /* strip filename */
-  if ((p = strrchr (path, '/')) == 0)
-    return;
-  *p = 0;
-
-  /* strip bin/ */
-  if ((p = strrchr (path, '/')) == 0)
-    return;
-  *p = 0;
-
-  s = format (0, "%s/" CLIB_LIB_DIR "/vpp_api_test_plugins", path, path);
-  vec_add1 (s, 0);
-  vat_plugin_path = (char *) s;
-}
-
-static void
 load_features (void)
 {
   vat_registered_features_t *f;
@@ -359,30 +327,6 @@ vlib_call_init_exit_functions (vlib_main_t *vm,
 					    1 /* do_sort */, is_global);
 }
 
-static void
-vat_register_interface_dump (vat_main_t *vam)
-{
-  void *handle;
-  plugin_info_t *pi;
-
-  vec_foreach (pi, vat_plugin_main.plugin_info)
-    {
-      handle = dlsym (pi->handle, "api_sw_interface_dump");
-      if (handle)
-	{
-	  vam->api_sw_interface_dump = handle;
-	  break;
-	}
-    }
-
-  if (!vam->api_sw_interface_dump)
-    {
-      fformat (stderr,
-	       "sw_interface_dump not found in interface_test plugin!\n");
-      exit (1);
-    }
-}
-
 int
 main (int argc, char **argv)
 {
@@ -392,6 +336,7 @@ main (int argc, char **argv)
   u8 **input_files = 0;
   u8 *output_file = 0;
   u8 *this_input_file;
+  u8 *ignored = 0;
   u8 interactive = 1;
   u8 json_output = 0;
   int i;
@@ -413,8 +358,6 @@ main (int argc, char **argv)
   vec_validate (vam->cmd_reply, 0);
   vec_reset_length (vam->cmd_reply);
 
-  vat_find_plugin_path ();
-
   unformat_init_command_line (a, argv);
 
   while (unformat_check_input (a) != UNFORMAT_END_OF_INPUT)
@@ -435,17 +378,15 @@ main (int argc, char **argv)
 	{
 	  vam->socket_name = format (0, "%s%c", API_SOCKET_FILE, 0);
 	}
-      else if (unformat (a, "plugin_path %s", (u8 *) & vat_plugin_path))
-	vec_add1 (vat_plugin_path, 0);
-      else if (unformat (a, "plugin_name_filter %s",
-			 (u8 *) & vat_plugin_name_filter))
-	vec_add1 (vat_plugin_name_filter, 0);
+      /* there are no plugins, scripts may still have their options */
+      else if (unformat (a, "plugin_path %s", &ignored) ||
+	       unformat (a, "plugin_name_filter %s", &ignored))
+	vec_free (ignored);
       else
 	{
 	  fformat (stderr,
 		   "%s: usage [in <f1> ... in <fn>] [out <fn>] [script] [json]\n"
-		   "[plugin_path <path>][default-socket][socket-name <name>]\n"
-		   "[no-memfd][plugin_name_filter <filter>]\n",
+		   "[default-socket][socket-name <name>][no-memfd]\n",
 		   argv[0]);
 	  exit (1);
 	}
@@ -485,13 +426,13 @@ main (int argc, char **argv)
 
   load_features ();
 
-  vam->current_file = (u8 *) "plugin-init";
-  vat_plugin_init (vam);
+  vam->current_file = (u8 *) "api-init";
 
-  vat_register_interface_dump (vam);
-
-  if (!json_output)
-    vam->api_sw_interface_dump (vam);
+  if (vat_api_msg_init (vam))
+    {
+      fformat (stderr, "Couldn't get the API messages from vpe, exiting...\n");
+      exit (1);
+    }
 
   /* Set up the init function hash table */
   vgm->init_functions_called = hash_create (0, 0);
