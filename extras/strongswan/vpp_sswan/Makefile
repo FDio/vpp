@@ -35,7 +35,6 @@ CFLAGS_I=-include $(CONFIGH) \
 	-DSTRONGSWAN_VERSION_PATCH=$(word 3,$(SSWAN_VERSION_PARTS))
 
 LDFLAGS= -lvppinfra \
-	-lvlibmemoryclient \
 	-lvlibapi \
 	-lsvm \
 	-lvppapiclient

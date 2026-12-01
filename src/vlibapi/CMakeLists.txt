@@ -24,6 +24,8 @@ add_vpp_library (vlibapi
   api_desc_endian.c
   api_desc_text.c
   api_desc_core.c
+  memory_client.c
+  socket_client.c
 
   INSTALL_HEADERS
   api.h
@@ -47,14 +49,3 @@ add_vpp_library (vlibapi
 
   COMPILE_DEFINITIONS VLIB_INCLUDE_FORBIDDEN
 )
-
-add_vpp_library (vlibmemoryclient
-  SOURCES
-  memory_client.c
-  socket_client.c
-
-  LINK_LIBRARIES vppinfra svm vlibapi
-
-  COMPILE_DEFINITIONS VLIB_INCLUDE_FORBIDDEN
-)
-

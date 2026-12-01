@@ -19,7 +19,6 @@ ENV LDP_SID_BIT=8
 COPY \
     vpp-data/lib/libvcl_ldpreload.so* \
     vpp-data/lib/libvppcom.so* \
-    vpp-data/lib/libvlibmemoryclient.so* \
     vpp-data/lib/libvlibapi.so* \
     vpp-data/lib/libsvm.so* \
     vpp-data/lib/libvppinfra.so* \
