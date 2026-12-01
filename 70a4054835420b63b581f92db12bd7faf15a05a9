@@ -1,0 +1,40 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "308de045_21d91edd",
+        "filename": "src/plugins/ikev2/ikev2.c",
+        "patchSetId": 10
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 3383
+      },
+      "writtenOn": "2026-12-01T21:46:48Z",
+      "side": 1,
+      "message": "Done in PS10. The pending rekey record now stores the message ID of its request (ikev2_rekey_t.msg_id, set in ikev2_rekey_child_sa_internal on every send and retry), and the refusal is matched against that ID instead of last_init_msg_id. Added TestInitiatorPeerRekeyRefusalAfterProbe: VPP sends a liveness probe between the rekey request and the TEMPORARY_FAILURE response, the test answers the probe, then the refusal, then runs a peer rekey. With the old comparison the test fails (VPP answers the peer rekey with TEMPORARY_FAILURE), with PS10 it passes.",
+      "parentUuid": "ad13fbe4_c34294df",
+      "revId": "70a4054835420b63b581f92db12bd7faf15a05a9",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "6e85b95e_66748e7e",
+        "filename": "src/plugins/ikev2/ikev2.c",
+        "patchSetId": 10
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 3383
+      },
+      "writtenOn": "2026-12-01T21:46:48Z",
+      "side": 1,
+      "message": "Done in PS10. A response without an SA payload that carries an error Notify (type 1-16383, RFC 7296 section 3.10.1) is now returned as handled without a reply, so the caller neither counts malformed_packet nor goes on to the install path. A response with neither an SA payload nor an error Notify is still counted as malformed. TestInitiatorPeerRekeyAfterRefusal now asserts that malformed_packet stays 0 after the refusal.",
+      "parentUuid": "ee35da1e_fb2da7cf",
+      "revId": "70a4054835420b63b581f92db12bd7faf15a05a9",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
