@@ -57,7 +57,7 @@ typedef struct
   u32 process_index;
   u8 is_dump;
   u16 reply_id;
-  u16 ping_reply_id;
+  u32 ping_reply_id;
   /* the text of the replies */
   u8 *replies;
   bapi_saved_handler_t *saved;
@@ -340,16 +340,17 @@ bapi_find_values (bapi_build_t *b, const vl_api_desc_field_t *f, u32 group)
 }
 
 static const bapi_arg_info_t *
-bapi_value_info (const cli_value_t *v)
+bapi_arg_info (const cli_arg_t *a)
 {
-  return (bapi_arg_info_t *) hash_get (bapi_test_main.info_by_arg, v->arg)[0];
+  /* coverity[dereference] - every argument which gets here has its info */
+  return (bapi_arg_info_t *) hash_get (bapi_test_main.info_by_arg, a)[0];
 }
 
 /* writes a value, which is not a group, to p */
 static void
 bapi_write_value (u8 *p, const vl_api_desc_field_t *f, const cli_value_t *v)
 {
-  const bapi_arg_info_t *info = bapi_value_info (v);
+  const bapi_arg_info_t *info = bapi_arg_info (v->arg);
 
   if (info->type)
     clib_memcpy (p, v->str, info->type->size);
@@ -593,7 +594,7 @@ bapi_write_fields (bapi_build_t *b, const vl_api_desc_file_t *df, const vl_api_d
 static u8 *
 bapi_parse_signed (const cli_arg_t *a, u8 *tok, cli_value_t *v)
 {
-  const bapi_arg_info_t *info = (void *) hash_get (bapi_test_main.info_by_arg, a)[0];
+  const bapi_arg_info_t *info = bapi_arg_info (a);
   u8 *z = format (0, "%v%c", tok, 0), *err = 0;
   u64 min, max;
   i64 value;
@@ -622,7 +623,7 @@ CLIB_CLI_TYPE (bapi_type_signed, static) = {
 static u8 *
 bapi_parse_text (const cli_arg_t *a, u8 *tok, cli_value_t *v)
 {
-  const bapi_arg_info_t *info = (void *) hash_get (bapi_test_main.info_by_arg, a)[0];
+  const bapi_arg_info_t *info = bapi_arg_info (a);
   u8 *value = 0;
 
   vec_validate (value, info->type->size - 1);
@@ -797,6 +798,7 @@ bapi_build_args (const vl_api_desc_file_t *df, bapi_test_main_t *bm, const vl_ap
 	{
 	  /* an alias of an array of bytes which has no CLI type */
 	  a->type = &cli_type_hex;
+	  /* coverity[var_deref_op] - a named field always refers to its type */
 	  a->max = r->size;
 	  info->is_bytes = 1;
 	}
