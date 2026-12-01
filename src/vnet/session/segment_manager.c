@@ -1547,6 +1547,9 @@ sm_lookup_free_custom_segment (segment_manager_t *sm, u32 seg_ctx_index)
   seg_ctx = pool_elt_at_index (smm->custom_seg_ctxs, seg_ctx_index);
   max_free_bytes = seg_ctx->fifo_pair_bytes;
 
+  /* Other workers can add segments for regular sessions and grow the segments pool */
+  segment_manager_segment_reader_lock (sm);
+
   pool_foreach (ct_seg, seg_ctx->segments)
     {
       /* Client or server has detached, or will once its count at 0 is seen, so segment cannot be
@@ -1564,6 +1567,8 @@ sm_lookup_free_custom_segment (segment_manager_t *sm, u32 seg_ctx_index)
 	  res = ct_seg;
 	}
     }
+
+  segment_manager_segment_reader_unlock (sm);
 
   return res;
 }
