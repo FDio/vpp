@@ -16,7 +16,6 @@ add_vpp_library (vlibapi
   api_shared.c
   api_format.c
   memory_shared.c
-  jsonformat.c
   api_desc.c
   api_desc_cli.c
   api_desc_json.c
@@ -35,7 +34,6 @@ add_vpp_library (vlibapi
   api_types.h
   vat_helper_macros.h
   memory_shared.h
-  jsonformat.h
   api_desc.h
   api_desc_cli.h
   memory_client.h
