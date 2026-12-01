@@ -14,10 +14,12 @@
  *   -c <ip>    Start as client connecting to specified IP address
  *   -p <proto> Transport protocol, udp (connectionless, default) or tcp
  *   -w <num>   Number of worker threads (default: 1)
- *   -D <ms>    With tcp, the server delays its first read of each connection
+ *   -D <ms>    Reader delays its first read of each connection
  *   -Z         With tcp, the server reads zero-copy, with read and free segments
- *   -W         With tcp, the client writes nonblocking and waits for EPOLLOUT,
- *              registered edge triggered before the first write
+ *   -W         Writer writes nonblocking and waits for EPOLLOUT, registered edge triggered
+ *              before the first write
+ *   -E         Writer writes nonblocking and asks for EPOLLOUT only once a write would block
+ *   -R         With tcp, the server sends and the client acks
  *
  * With tcp, client workers send VTA_TCP_BYTES and wait for an ack. Server
  * workers use level-triggered epoll and read at most VTA_TCP_SRV_READ bytes
@@ -49,6 +51,13 @@ typedef enum vta_type_
   VTA_TYPE_CLIENT,
 } vta_type_t;
 
+typedef enum vta_wait_
+{
+  VTA_WAIT_BLOCKING = 0,
+  VTA_WAIT_EPOLLOUT_ET,
+  VTA_WAIT_EPOLLOUT,
+} vta_wait_t;
+
 typedef struct vta_main_
 {
   vta_type_t app_type;
@@ -61,8 +70,9 @@ typedef struct vta_main_
   uint16_t port;
   uint8_t dscp;
   uint8_t proto;
+  vta_wait_t writer_wait;
+  uint8_t reverse;
   uint8_t zero_copy;
-  uint8_t wait_epollout;
   uint32_t read_delay_ms;
   int num_workers;
   pthread_t *worker_threads;
@@ -98,7 +108,7 @@ vta_parse_args (vta_main_t *vtam, int argc, char **argv)
   vtam->proto = VPPCOM_PROTO_UDP;
 
   opterr = 0;
-  while ((c = getopt (argc, argv, "s:c:w:d:p:D:ZW")) != -1)
+  while ((c = getopt (argc, argv, "s:c:w:d:p:D:ZWER")) != -1)
     switch (c)
       {
       case 'p':
@@ -141,7 +151,13 @@ vta_parse_args (vta_main_t *vtam, int argc, char **argv)
 	vtam->zero_copy = 1;
 	break;
       case 'W':
-	vtam->wait_epollout = 1;
+	vtam->writer_wait = VTA_WAIT_EPOLLOUT_ET;
+	break;
+      case 'E':
+	vtam->writer_wait = VTA_WAIT_EPOLLOUT;
+	break;
+      case 'R':
+	vtam->reverse = 1;
 	break;
       }
 
@@ -370,6 +386,121 @@ cleanup:
   return NULL;
 }
 
+/* Wait until a write that would block fits. With -W, EPOLLOUT is registered edge triggered, as
+ * apps that keep it registered do. With -E, ask for EPOLLOUT only now and stop once writable, as
+ * libuv does. The first time, let vpp handle the tx event of the write that filled the fifo first,
+ * so that event doesn't carry the request */
+static void
+vta_tcp_wait_writable (vta_main_t *vtam, int epfd, int sh, int *n_waits)
+{
+  struct epoll_event ev = { .events = EPOLLOUT };
+  int rv, ask = vtam->writer_wait == VTA_WAIT_EPOLLOUT;
+
+  if (ask)
+    {
+      if (!(*n_waits)++)
+	usleep (100000);
+      rv = vppcom_epoll_ctl (epfd, EPOLL_CTL_ADD, sh, &ev);
+      if (rv < 0)
+	vperf_fail ("vppcom_epoll_ctl()", rv);
+    }
+
+  rv = vppcom_epoll_wait (epfd, &ev, 1, VTA_EPOLLOUT_WAIT_MS);
+  if (!rv)
+    rv = VPPCOM_ETIMEDOUT;
+  if (rv < 0)
+    vperf_fail ("vppcom_epoll_wait() for EPOLLOUT", rv);
+
+  if (ask)
+    {
+      rv = vppcom_epoll_ctl (epfd, EPOLL_CTL_DEL, sh, &ev);
+      if (rv < 0)
+	vperf_fail ("vppcom_epoll_ctl()", rv);
+    }
+}
+
+/* Send VTA_TCP_BYTES. Leaves the session blocking */
+static void
+vta_tcp_send (vta_main_t *vtam, int sh)
+{
+  uint32_t sent = 0, len, flags, flen = sizeof (flags);
+  int rv, epfd = -1, n_waits = 0;
+  char buf[4096];
+
+  flags = vtam->writer_wait != VTA_WAIT_BLOCKING ? O_NONBLOCK : 0;
+  vppcom_session_attr (sh, VPPCOM_ATTR_SET_FLAGS, &flags, &flen);
+  if (vtam->writer_wait != VTA_WAIT_BLOCKING)
+    {
+      epfd = vppcom_epoll_create ();
+      if (epfd < 0)
+	vperf_fail ("vppcom_epoll_create()", epfd);
+    }
+  if (vtam->writer_wait == VTA_WAIT_EPOLLOUT_ET)
+    {
+      struct epoll_event ev = { .events = EPOLLOUT | EPOLLET };
+      rv = vppcom_epoll_ctl (epfd, EPOLL_CTL_ADD, sh, &ev);
+      if (rv < 0)
+	vperf_fail ("vppcom_epoll_ctl()", rv);
+    }
+
+  memset (buf, 'a', sizeof (buf));
+  while (sent < VTA_TCP_BYTES)
+    {
+      len = VTA_TCP_BYTES - sent < sizeof (buf) ? VTA_TCP_BYTES - sent : sizeof (buf);
+      rv = vppcom_session_write (sh, buf, len);
+      if (rv == VPPCOM_EWOULDBLOCK && vtam->writer_wait != VTA_WAIT_BLOCKING)
+	{
+	  vta_tcp_wait_writable (vtam, epfd, sh, &n_waits);
+	  continue;
+	}
+      if (rv < 0)
+	vperf_fail ("vppcom_session_write()", rv);
+      sent += rv;
+    }
+
+  if (vtam->writer_wait != VTA_WAIT_BLOCKING)
+    {
+      flags = 0;
+      vppcom_session_attr (sh, VPPCOM_ATTR_SET_FLAGS, &flags, &flen);
+    }
+  if (epfd >= 0)
+    vppcom_session_close (epfd);
+}
+
+/* Read VTA_TCP_BYTES, a few bytes at a time, on a blocking session */
+static void
+vta_tcp_recv (vta_main_t *vtam, int sh, int worker_id)
+{
+  char buf[VTA_TCP_SRV_READ];
+  uint32_t received = 0;
+  int rv;
+
+  if (vtam->read_delay_ms)
+    usleep (vtam->read_delay_ms * 1000);
+
+  while (received < VTA_TCP_BYTES)
+    {
+      rv = vppcom_session_read (sh, buf, sizeof (buf));
+      if (rv <= 0)
+	vperf_fail ("vppcom_session_read()", rv);
+      received += rv;
+    }
+  vperf_info ("Worker %d received %u bytes", worker_id, received);
+}
+
+static void
+vta_tcp_wait_ack (int sh, int worker_id, const char *peer)
+{
+  char buf[64];
+  int rv;
+
+  rv = vppcom_session_read (sh, buf, sizeof (buf) - 1);
+  if (rv <= 0)
+    vperf_fail ("vppcom_session_read()", rv);
+  buf[rv] = 0;
+  vperf_info ("Worker %d received ack from %s: %s", worker_id, peer, buf);
+}
+
 static void *
 vta_tcp_server_worker (void *arg)
 {
@@ -451,6 +582,14 @@ vta_tcp_server_worker (void *arg)
 		  vperf_warn ("worker %d: accept returned %d", worker_id, rv);
 		  continue;
 		}
+	      if (vtam->reverse)
+		{
+		  vta_tcp_send (vtam, rv);
+		  vta_tcp_wait_ack (rv, worker_id, "client");
+		  vppcom_session_close (rv);
+		  vperf_atomic_add (&vtam->msgs_received, 1);
+		  continue;
+		}
 	      conn = calloc (1, sizeof (*conn));
 	      conn->sh = rv;
 	      ev.events = EPOLLIN;
@@ -513,10 +652,7 @@ vta_tcp_client_worker (void *arg)
   vta_worker_args_t *args = (vta_worker_args_t *) arg;
   vta_main_t *vtam = args->vtam;
   int worker_id = args->worker_id;
-  uint32_t sent = 0, len, flags, flen = sizeof (flags);
-  int rv, sh, epfd = -1;
-  struct epoll_event ev;
-  char buf[4096];
+  int rv, sh;
 
   if (worker_id)
     vppcom_worker_register ();
@@ -541,54 +677,20 @@ vta_tcp_client_worker (void *arg)
       goto cleanup;
     }
 
-  /* Like apps that keep EPOLLOUT registered, edge triggered */
-  if (vtam->wait_epollout)
+  if (vtam->reverse)
     {
-      flags = O_NONBLOCK;
-      vppcom_session_attr (sh, VPPCOM_ATTR_SET_FLAGS, &flags, &flen);
-      epfd = vppcom_epoll_create ();
-      if (epfd < 0)
-	vperf_fail ("vppcom_epoll_create()", epfd);
-      ev.events = EPOLLOUT | EPOLLET;
-      rv = vppcom_epoll_ctl (epfd, EPOLL_CTL_ADD, sh, &ev);
-      if (rv < 0)
-	vperf_fail ("vppcom_epoll_ctl()", rv);
-    }
-
-  memset (buf, 'a', sizeof (buf));
-  while (sent < VTA_TCP_BYTES)
-    {
-      len = VTA_TCP_BYTES - sent < sizeof (buf) ? VTA_TCP_BYTES - sent : sizeof (buf);
-      rv = vppcom_session_write (sh, buf, len);
-      if (rv == VPPCOM_EWOULDBLOCK && epfd >= 0)
-	{
-	  rv = vppcom_epoll_wait (epfd, &ev, 1, VTA_EPOLLOUT_WAIT_MS);
-	  if (!rv)
-	    rv = VPPCOM_ETIMEDOUT;
-	  if (rv < 0)
-	    vperf_fail ("vppcom_epoll_wait() for EPOLLOUT", rv);
-	  continue;
-	}
+      vta_tcp_recv (vtam, sh, worker_id);
+      rv = vppcom_session_write (sh, "ack", 3);
       if (rv < 0)
 	vperf_fail ("vppcom_session_write()", rv);
-      sent += rv;
     }
-
-  if (epfd >= 0)
+  else
     {
-      flags = 0;
-      vppcom_session_attr (sh, VPPCOM_ATTR_SET_FLAGS, &flags, &flen);
-      vppcom_session_close (epfd);
+      vta_tcp_send (vtam, sh);
+      /* Keep the session open until the ack is received. A disconnect would
+       * wake up the server even if its epoll wait is stuck */
+      vta_tcp_wait_ack (sh, worker_id, "server");
     }
-
-  /* Keep the session open until the ack is received. A disconnect would
-   * wake up the server even if its epoll wait is stuck */
-  rv = vppcom_session_read (sh, buf, sizeof (buf) - 1);
-  if (rv <= 0)
-    vperf_fail ("vppcom_session_read()", rv);
-  buf[rv] = 0;
-
-  vperf_info ("Worker %d received ack from server: %s", worker_id, buf);
   vperf_atomic_add (&vtam->msgs_received, 1);
 
 cleanup:

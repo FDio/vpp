@@ -206,6 +206,12 @@ ct_session_connect_notify (session_t *ss, session_error_t err)
   cs->tx_fifo->flags |= SVM_FIFO_F_CLIENT_CT;
   cs->rx_fifo->flags |= SVM_FIFO_F_CLIENT_CT;
 
+  /* Producer requests reach consumers only with tx events, so have consumers always notify on
+   * dequeues from full fifos and check then what producers asked for. The client consumes
+   * through the signals of its own rx fifo */
+  svm_fifo_add_want_deq_ntf (ss->rx_fifo, SVM_FIFO_WANT_DEQ_NOTIF_IF_FULL);
+  svm_fifo_add_want_deq_ntf (cs->rx_fifo, SVM_FIFO_WANT_DEQ_NOTIF_IF_FULL);
+
   session_set_state (cs, SESSION_STATE_CONNECTING);
 
   if (app_worker_connect_notify (client_wrk, cs, 0, opaque))
@@ -837,7 +843,9 @@ static int
 ct_app_rx_evt (transport_connection_t * tc)
 {
   ct_connection_t *ct = (ct_connection_t *) tc, *peer_ct;
+  u32 want_deq_ntf, max_enq, thresh;
   session_t *ps, *s;
+  svm_fifo_t *df;
 
   s = session_get (ct->c_s_index, ct->c_thread_index);
   if (session_has_transport (s) || s->session_state < SESSION_STATE_READY)
@@ -849,13 +857,45 @@ ct_app_rx_evt (transport_connection_t * tc)
   if (ps->session_state >= SESSION_STATE_TRANSPORT_CLOSING)
     return -1;
   svm_fifo_reset_has_deq_ntf (s->rx_fifo);
-  /* Fifo was filled while notification was propagating, ask for another one */
-  if (!svm_fifo_max_enqueue (ps->tx_fifo))
+
+  /* Notify the producer only if it asked. Check its requests in its own fifo, as no tx event may
+   * have copied them here */
+  want_deq_ntf = svm_fifo_get_want_deq_ntf (ps->tx_fifo);
+  if (!want_deq_ntf)
+    return 0;
+
+  /* Fifo with the data, the client reads the server's tx fifo */
+  df = (ct->flags & CT_CONN_F_CLIENT) ? ps->tx_fifo : s->rx_fifo;
+
+  max_enq = svm_fifo_max_enqueue (df);
+
+  /* Refilled while the notification propagated. Notify if full is armed, so the next dequeue
+   * notifies again */
+  if (!max_enq)
+    return 0;
+
+  /* Check requests in the consumer's order. If what the producer waits for didn't happen yet,
+   * have the consumer notify once it does, and check again after asking */
+  if (want_deq_ntf & SVM_FIFO_WANT_DEQ_NOTIF)
     {
-      svm_fifo_add_want_deq_ntf (s->rx_fifo, SVM_FIFO_WANT_DEQ_NOTIF);
-      return 0;
+      /* A threshold larger than the fifo is never met */
+      thresh = clib_min (ps->tx_fifo->signals->deq_thresh, svm_fifo_size (df));
+      if (max_enq < thresh)
+	{
+	  svm_fifo_set_deq_thresh (s->rx_fifo, thresh);
+	  svm_fifo_add_want_deq_ntf (s->rx_fifo, SVM_FIFO_WANT_DEQ_NOTIF);
+	  if (svm_fifo_max_enqueue (df) < thresh)
+	    return 0;
+	}
+      return session_dequeue_notify (ps);
     }
-  return session_dequeue_notify (ps);
+
+  if (want_deq_ntf & SVM_FIFO_WANT_DEQ_NOTIF_IF_FULL)
+    return session_dequeue_notify (ps);
+
+  /* Only notify if empty is left. No ct producer asks for it, so it reaches consumers only with tx
+   * events, as before */
+  return svm_fifo_is_empty (df) ? session_dequeue_notify (ps) : 0;
 }
 
 static u8 *
@@ -1047,12 +1087,16 @@ ct_session_tx (session_t * s)
   peer_s = session_get (peer_ct->c_s_index, peer_ct->c_thread_index);
   if (peer_s->session_state >= SESSION_STATE_TRANSPORT_CLOSING)
     return 0;
-  /* Propagate dequeue ntf request along with enqueue notify */
-  want_deq_ntf = svm_fifo_get_want_deq_ntf (s->tx_fifo);
+  /* Propagate dequeue ntf requests along with enqueue notify. Consumers always notify if full */
+  want_deq_ntf = svm_fifo_get_want_deq_ntf (s->tx_fifo) & ~SVM_FIFO_WANT_DEQ_NOTIF_IF_FULL;
   if (want_deq_ntf)
     {
-      svm_fifo_add_want_deq_ntf (peer_s->rx_fifo, want_deq_ntf);
       df = (ct->flags & CT_CONN_F_CLIENT) ? ct->client_tx_fifo : s->tx_fifo;
+      /* Copy the threshold before the request it applies to */
+      if (want_deq_ntf & SVM_FIFO_WANT_DEQ_NOTIF)
+	svm_fifo_set_deq_thresh (peer_s->rx_fifo,
+				 clib_min (s->tx_fifo->signals->deq_thresh, svm_fifo_size (df)));
+      svm_fifo_add_want_deq_ntf (peer_s->rx_fifo, want_deq_ntf);
       /* All data drained while the tx event propagated. Notifying serves notify on dequeue and if
        * empty, but notify if full is not one shot, so keep it for the next time the fifo fills */
       if (svm_fifo_is_empty (df))
