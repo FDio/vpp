@@ -1217,7 +1217,7 @@ dump_api_table_file_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   u8 *filename = format (0, "%v%c", cli_get (ctx, "file")->str, 0);
   api_main_t *am = vlibapi_get_main ();
-  serialize_main_t _sm, *sm = &_sm;
+  serialize_main_t _sm = {}, *sm = &_sm;
   clib_error_t *error;
   u32 nmsgs;
   u32 msg_index;

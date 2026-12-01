@@ -384,6 +384,12 @@ static void vl_api_sock_init_shm_reply_t_handler
       return;
     }
 
+  if (my_fd < 0)
+    {
+      clib_warning ("no shmem segment fd received");
+      return;
+    }
+
   clib_memset (memfd, 0, sizeof (*memfd));
   memfd->fd = my_fd;
 
