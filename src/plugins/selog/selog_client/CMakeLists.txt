@@ -7,7 +7,7 @@ add_vpp_library(selog_client
   ../selog.api
 
   LINK_LIBRARIES
-  vppinfra svm vlibmemoryclient rt pthread
+  vppinfra svm vlibapi rt pthread
 
   DEPENDS
   selog_plugin_api_headers

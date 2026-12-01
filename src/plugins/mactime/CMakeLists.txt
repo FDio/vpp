@@ -33,7 +33,7 @@ if(VPP_BUILD_MACTIME_TOP)
     DEPENDS api_headers
 
     LINK_LIBRARIES
-    vlibmemoryclient
+    vlibapi
     vppapiclient
     svm
     vppinfra

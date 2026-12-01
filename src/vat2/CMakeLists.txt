@@ -21,7 +21,6 @@ add_vpp_tool(vat2
   DEPENDS api_headers
 
   LINK_LIBRARIES
-  vlibmemoryclient
   vlibapi
   svm
   vppinfra

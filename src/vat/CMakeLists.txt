@@ -36,7 +36,7 @@ add_vpp_tool(vpp_api_test ENABLE_EXPORTS
   DEPENDS api_headers
 
   LINK_LIBRARIES
-  vlibmemoryclient
+  vlibapi
   svm
   vatplugin
   vppinfra

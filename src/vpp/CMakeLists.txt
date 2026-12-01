@@ -109,14 +109,14 @@ add_vpp_tool(vpp_get_stats
 
 add_vpp_tool(vpp_prometheus_export
   SOURCES app/vpp_prometheus_export.c app/dump_metrics.c
-  LINK_LIBRARIES vppapiclient vppinfra svm vlibmemoryclient ${EPOLL_LIB}
+  LINK_LIBRARIES vppapiclient vppinfra svm vlibapi ${EPOLL_LIB}
   DEPENDS api_headers
 )
 
 if(OPENSSL_FOUND)
   add_vpp_tool(vpp_prometheus_push
      SOURCES app/vpp_prometheus_push.c app/dump_metrics.c
-     LINK_LIBRARIES vppapiclient vppinfra svm vlibmemoryclient ssl crypto ${EPOLL_LIB}
+     LINK_LIBRARIES vppapiclient vppinfra svm vlibapi ssl crypto ${EPOLL_LIB}
      DEPENDS api_headers
   )
 else()
@@ -125,7 +125,7 @@ endif()
 
 add_vpp_test(test_dump_metrics
    SOURCES app/dump_metrics_test.c app/dump_metrics.c
-   LINK_LIBRARIES vppapiclient vppinfra vlib svm vlibmemoryclient ${EPOLL_LIB}
+   LINK_LIBRARIES vppapiclient vppinfra vlib svm vlibapi ${EPOLL_LIB}
    DEPENDS api_headers
 )
 
