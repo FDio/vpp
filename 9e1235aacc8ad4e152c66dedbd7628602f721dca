@@ -19,6 +19,23 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": true,
+      "key": {
+        "uuid": "b3e8ebec_af01a0be",
+        "filename": "test/hs-test/http1_test.go",
+        "patchSetId": 2
+      },
+      "lineNbr": 3713,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-01T10:06:10Z",
+      "side": 1,
+      "message": "Could you send one representative split request in the new form on this same connection after the complete request succeeds? VPP could return 200 for the form switch and then close the connection. The split sweep runs on a different socket, so it would still pass.",
+      "revId": "9e1235aacc8ad4e152c66dedbd7628602f721dca",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": false,
       "key": {
         "uuid": "7ea73f4c_9a18b688",
