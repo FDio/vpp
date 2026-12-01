@@ -18,6 +18,7 @@ add_vpp_library (vlibapi
   memory_shared.c
   jsonformat.c
   api_desc.c
+  api_desc_cli.c
   api_desc_json.c
   api_desc_format.c
   api_desc_load.c
@@ -36,6 +37,7 @@ add_vpp_library (vlibapi
   memory_shared.h
   jsonformat.h
   api_desc.h
+  api_desc_cli.h
   memory_client.h
   socket_client.h
   vl_memory_api_h.h
