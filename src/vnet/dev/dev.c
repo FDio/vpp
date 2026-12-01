@@ -569,7 +569,7 @@ vnet_dev_deinit_initialized_drivers (vlib_main_t *vm)
   vnet_dev_main_t *dm = &vnet_dev_main;
   vnet_dev_driver_t *driver;
 
-  vec_foreach (driver, dm->drivers)
+  pool_foreach (driver, dm->drivers)
     vnet_dev_call_driver_deinit (vm, driver);
 }
 
