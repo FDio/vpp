@@ -12,7 +12,7 @@ import (
 
 func init() {
 	RegisterNoTopoTests(BuiltinVperfVclClientCutThruTest, RedisCutThruTest,
-		LdpIperfTcpCutThruTest, LdpIperfUdpCutThruTest)
+		LdpIperfTcpCutThruTest, LdpIperfUdpCutThruTest, VclCutThruSegmentsReaderTest)
 	RegisterNoTopoMWTests(RedisCutThruMWTest, LdpIperfTcpCutThruMWTest, LdpIperfUdpCutThruMWTest,
 		BuiltinVperfVclClientCutThruMWTest)
 	RegisterVppProxyTests(LdpWgetVppProxyNginxCutThruTest, LdpWgetVppProxyNginxCutThruSmallFifoTest)
@@ -98,6 +98,41 @@ func builtinVperfVclClientCutThru(s *NoTopoSuite) {
 	AssertNil(err, o+stderr)
 	AssertContains(o+stderr, "CLIENT RESULTS")
 	AssertNotContains(o+stderr, "failed")
+}
+
+// The server reads zero-copy, with read and free segments, and only once the
+// client waits for EPOLLOUT on a full fifo. Its reads must still notify.
+func VclCutThruSegmentsReaderTest(s *NoTopoSuite) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	createSmallFifoVclConfig(s.Containers.Vpp)
+	for _, c := range []*Container{s.Containers.ServerApp, s.Containers.ClientApp} {
+		c.AddEnvVar("VCL_CONFIG", s.Containers.Vpp.GetContainerWorkDir()+"/vcl.conf")
+		defer delete(c.EnvVars, "VCL_CONFIG")
+		c.Run()
+	}
+	vpp := s.Containers.Vpp.VppInstance
+
+	srvLog := s.Containers.Vpp.GetContainerWorkDir() + "/vcl_test_server.log"
+	s.Containers.ServerApp.ExecServer(true, WrapCmdWithLineBuffering(
+		fmt.Sprintf("vcl_test_app -s 0.0.0.0 -p tcp -D 500 -Z > %s 2>&1", srvLog)))
+	vpp.WaitForApp("vcl_test_app", 3)
+	var o string
+	for range 10 {
+		if o = vpp.Vppctl("show session verbose proto ct"); strings.Contains(o, "[CT:T]") {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	Log(o)
+	AssertContains(o, "[CT:T]")
+
+	o, err := s.Containers.ClientApp.ExecContext(ctx, true, "vcl_test_app -c 127.0.0.1 -p tcp -W")
+	oSrv, _ := s.Containers.ServerApp.Exec(false, "cat %s", srvLog)
+	Log("****** Client output:\n%s\n****** Server output:\n%s\n******", o, oSrv)
+	AssertNil(err, o)
+	AssertContains(o, "received ack from server")
 }
 
 // redis-benchmark (client) core dumps when --threads > 1

@@ -2592,6 +2592,14 @@ vppcom_session_free_segments (uint32_t session_handle, uint32_t n_bytes)
 
   svm_fifo_dequeue_drop (s->rx_fifo, n_bytes);
 
+  /* As for reads, tell vpp if it asked to be notified of this dequeue */
+  if (PREDICT_FALSE (svm_fifo_needs_deq_ntf (s->rx_fifo, n_bytes)))
+    {
+      svm_fifo_clear_deq_ntf (s->rx_fifo);
+      app_send_io_evt_to_vpp (s->vpp_evt_q, s->rx_fifo->vpp_session_index, SESSION_IO_EVT_RX,
+			      SVM_Q_WAIT);
+    }
+
   ASSERT (s->rx_bytes_pending >= n_bytes);
   s->rx_bytes_pending -= n_bytes;
 }

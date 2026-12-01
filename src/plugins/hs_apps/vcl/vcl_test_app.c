@@ -14,6 +14,10 @@
  *   -c <ip>    Start as client connecting to specified IP address
  *   -p <proto> Transport protocol, udp (connectionless, default) or tcp
  *   -w <num>   Number of worker threads (default: 1)
+ *   -D <ms>    With tcp, the server delays its first read of each connection
+ *   -Z         With tcp, the server reads zero-copy, with read and free segments
+ *   -W         With tcp, the client writes nonblocking and waits for EPOLLOUT,
+ *              registered edge triggered before the first write
  *
  * With tcp, client workers send VTA_TCP_BYTES and wait for an ack. Server
  * workers use level-triggered epoll and read at most VTA_TCP_SRV_READ bytes
@@ -36,6 +40,7 @@
 #define VTA_TCP_BYTES	     (64 << 10)
 #define VTA_TCP_SRV_READ     64
 #define VTA_MAX_EPOLL_EVENTS 8
+#define VTA_EPOLLOUT_WAIT_MS 3000
 
 typedef enum vta_type_
 {
@@ -56,6 +61,9 @@ typedef struct vta_main_
   uint16_t port;
   uint8_t dscp;
   uint8_t proto;
+  uint8_t zero_copy;
+  uint8_t wait_epollout;
+  uint32_t read_delay_ms;
   int num_workers;
   pthread_t *worker_threads;
   int thread_id_counter;
@@ -90,7 +98,7 @@ vta_parse_args (vta_main_t *vtam, int argc, char **argv)
   vtam->proto = VPPCOM_PROTO_UDP;
 
   opterr = 0;
-  while ((c = getopt (argc, argv, "s:c:w:d:p:")) != -1)
+  while ((c = getopt (argc, argv, "s:c:w:d:p:D:ZW")) != -1)
     switch (c)
       {
       case 'p':
@@ -125,6 +133,15 @@ vta_parse_args (vta_main_t *vtam, int argc, char **argv)
 	    vtam->dscp = 0;
 	  }
 	vtam->dscp = temp;
+	break;
+      case 'D':
+	vtam->read_delay_ms = atoi (optarg);
+	break;
+      case 'Z':
+	vtam->zero_copy = 1;
+	break;
+      case 'W':
+	vtam->wait_epollout = 1;
 	break;
       }
 
@@ -445,11 +462,22 @@ vta_tcp_server_worker (void *arg)
 		  vppcom_session_close (conn->sh);
 		  free (conn);
 		}
+	      /* Let the client fill the fifo before the first read */
+	      if (vtam->read_delay_ms)
+		usleep (vtam->read_delay_ms * 1000);
 	      continue;
 	    }
 
 	  /* Read less than available so data is left in the rx fifo */
-	  rv = vppcom_session_read (conn->sh, buf, sizeof (buf));
+	  if (vtam->zero_copy)
+	    {
+	      vppcom_data_segments_t ds;
+	      rv = vppcom_session_read_segments (conn->sh, ds, 2, sizeof (buf));
+	      if (rv > 0)
+		vppcom_session_free_segments (conn->sh, rv);
+	    }
+	  else
+	    rv = vppcom_session_read (conn->sh, buf, sizeof (buf));
 	  if (rv == VPPCOM_EWOULDBLOCK)
 	    continue;
 	  if (rv <= 0)
@@ -485,9 +513,10 @@ vta_tcp_client_worker (void *arg)
   vta_worker_args_t *args = (vta_worker_args_t *) arg;
   vta_main_t *vtam = args->vtam;
   int worker_id = args->worker_id;
-  uint32_t sent = 0, len;
+  uint32_t sent = 0, len, flags, flen = sizeof (flags);
+  int rv, sh, epfd = -1;
+  struct epoll_event ev;
   char buf[4096];
-  int rv, sh;
 
   if (worker_id)
     vppcom_worker_register ();
@@ -512,14 +541,44 @@ vta_tcp_client_worker (void *arg)
       goto cleanup;
     }
 
+  /* Like apps that keep EPOLLOUT registered, edge triggered */
+  if (vtam->wait_epollout)
+    {
+      flags = O_NONBLOCK;
+      vppcom_session_attr (sh, VPPCOM_ATTR_SET_FLAGS, &flags, &flen);
+      epfd = vppcom_epoll_create ();
+      if (epfd < 0)
+	vperf_fail ("vppcom_epoll_create()", epfd);
+      ev.events = EPOLLOUT | EPOLLET;
+      rv = vppcom_epoll_ctl (epfd, EPOLL_CTL_ADD, sh, &ev);
+      if (rv < 0)
+	vperf_fail ("vppcom_epoll_ctl()", rv);
+    }
+
   memset (buf, 'a', sizeof (buf));
   while (sent < VTA_TCP_BYTES)
     {
       len = VTA_TCP_BYTES - sent < sizeof (buf) ? VTA_TCP_BYTES - sent : sizeof (buf);
       rv = vppcom_session_write (sh, buf, len);
+      if (rv == VPPCOM_EWOULDBLOCK && epfd >= 0)
+	{
+	  rv = vppcom_epoll_wait (epfd, &ev, 1, VTA_EPOLLOUT_WAIT_MS);
+	  if (!rv)
+	    rv = VPPCOM_ETIMEDOUT;
+	  if (rv < 0)
+	    vperf_fail ("vppcom_epoll_wait() for EPOLLOUT", rv);
+	  continue;
+	}
       if (rv < 0)
 	vperf_fail ("vppcom_session_write()", rv);
       sent += rv;
+    }
+
+  if (epfd >= 0)
+    {
+      flags = 0;
+      vppcom_session_attr (sh, VPPCOM_ATTR_SET_FLAGS, &flags, &flen);
+      vppcom_session_close (epfd);
     }
 
   /* Keep the session open until the ack is received. A disconnect would
