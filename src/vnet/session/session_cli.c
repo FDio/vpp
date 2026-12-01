@@ -592,7 +592,7 @@ session_tree_reset (session_tree_t *st)
 {
   session_tree_node_t *node;
 
-  vec_foreach (node, st->nodes)
+  pool_foreach (node, st->nodes)
     vec_free (node->children);
 
   pool_free (st->nodes);
