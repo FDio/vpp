@@ -2606,6 +2606,18 @@ vppcom_session_free_segments (uint32_t session_handle, uint32_t n_bytes)
   s->rx_bytes_pending -= n_bytes;
 }
 
+/* Whole writes, datagrams or segments, can block on a fifo that is not full, where notify if full
+ * never fires. If the app asked for that, as epoll does for EPOLLOUT, ask for a one shot
+ * notification once the write fits, unless it never can, as that would hide notify if full */
+static inline void
+vcl_fifo_want_space (svm_fifo_t *f, u32 len)
+{
+  if (len > svm_fifo_size (f) || !(svm_fifo_get_want_deq_ntf (f) & SVM_FIFO_WANT_DEQ_NOTIF_IF_FULL))
+    return;
+  svm_fifo_set_deq_thresh (f, len);
+  svm_fifo_add_want_deq_ntf (f, SVM_FIFO_WANT_DEQ_NOTIF);
+}
+
 always_inline u8
 vcl_fifo_is_writeable (svm_fifo_t * f, u32 len, u8 is_dgram)
 {
@@ -2661,7 +2673,12 @@ vppcom_session_write_inline (vcl_worker_t *wrk, vcl_session_t *s, void *buf,
     {
       if (is_nonblocking)
 	{
-	  return VPPCOM_EWOULDBLOCK;
+	  if (!is_dgram)
+	    return VPPCOM_EWOULDBLOCK;
+	  /* Recheck in case the fifo was drained before the request */
+	  vcl_fifo_want_space (tx_fifo, sizeof (session_dgram_hdr_t) + n);
+	  if (!vcl_fifo_is_writeable (tx_fifo, n, is_dgram))
+	    return VPPCOM_EWOULDBLOCK;
 	}
       while (!vcl_fifo_is_writeable (tx_fifo, n, is_dgram))
 	{
@@ -2745,7 +2762,10 @@ vppcom_session_write_segments (uint32_t session_handle,
     {
       if (is_nonblocking)
 	{
-	  return VPPCOM_EWOULDBLOCK;
+	  /* Recheck in case the fifo was drained before the request */
+	  vcl_fifo_want_space (tx_fifo, n_bytes);
+	  if (svm_fifo_max_enqueue_prod (tx_fifo) < n_bytes)
+	    return VPPCOM_EWOULDBLOCK;
 	}
       while (svm_fifo_max_enqueue_prod (tx_fifo) < n_bytes)
 	{
