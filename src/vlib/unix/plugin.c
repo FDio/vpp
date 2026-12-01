@@ -182,7 +182,12 @@ find_plugin_load_order_constraints (plugin_main_t *pm, plugin_info_t *pi, int fr
       data = elf_get_section_contents (&em, section->index, 1);
       r2 = (vlib_plugin_r2_t *) data;
 
-      elf_get_section_by_name (&em, ".data", &data_section);
+      error = elf_get_section_by_name (&em, ".data", &data_section);
+      if (error)
+	{
+	  clib_error_report (error);
+	  goto error;
+	}
 
       // Find first symbol in .vlib_plugin_r2 section.
       vec_foreach (st, em.symbol_tables)
@@ -247,7 +252,12 @@ find_plugin_load_order_constraints (plugin_main_t *pm, plugin_info_t *pi, int fr
        * It turns out that the load-constraint string land
        * in the ".rodata" section
        */
-      elf_get_section_by_name (&em, ".rodata", &rodata_section);
+      error = elf_get_section_by_name (&em, ".rodata", &rodata_section);
+      if (error)
+	{
+	  clib_error_report (error);
+	  goto error;
+	}
       rodata_segment_offset = rodata_section->header.exec_address;
 
       if (pm->plugins_default_disable)
@@ -405,7 +415,12 @@ load_one_plugin (plugin_main_t * pm, plugin_info_t * pi, int from_early_init)
       data = elf_get_section_contents (&em, section->index, 1);
       r2 = (vlib_plugin_r2_t *) data;
 
-      elf_get_section_by_name (&em, ".data", &data_section);
+      error = elf_get_section_by_name (&em, ".data", &data_section);
+      if (error)
+	{
+	  clib_error_report (error);
+	  goto error;
+	}
 
       // Find first symbol in .vlib_plugin_r2 section.
       vec_foreach (st, em.symbol_tables)
@@ -602,6 +617,7 @@ process_reg:
 	      u8 *err = format (0, "%s: %U%c", pi->name,
 				format_clib_error, error, 0);
 	      PLUGIN_LOG_ERR ((char *) err);
+	      vec_free (err);
 	      clib_error_free (error);
 	      dlclose (pi->handle);
 	      pi->handle = 0;

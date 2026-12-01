@@ -22,13 +22,11 @@ validate_error (vlib_main_t * vm, vlib_error_t * e, u32 index)
   vlib_node_t *n;
 
   if (node_index >= vec_len (vm->node_main.nodes))
-    return format (0, "[%d], node index out of range 0x%x, error 0x%x",
-		   index, node_index, e[0]);
+    return format (0, "[%d], node index out of range 0x%wx, error 0x%x", index, node_index, e[0]);
 
   n = vlib_get_node (vm, node_index);
   if (code >= n->n_errors)
-    return format (0, "[%d], code %d out of range for node %v",
-		   index, code, n->name);
+    return format (0, "[%d], code %wd out of range for node %v", index, code, n->name);
 
   return 0;
 }

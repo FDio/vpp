@@ -70,7 +70,7 @@ format_vlib_log_class (u8 * s, va_list * args)
   if (sc->name)
     return format (s, "%v/%v", c->name, sc->name);
   else
-    return format (s, "%v", c->name, 0);
+    return format (s, "%v", c->name);
 }
 
 u8 *

@@ -111,7 +111,11 @@ open_vfio_iommu_group (int group, int is_noiommu)
   s = format (s, "/dev/vfio/%s%u%c", is_noiommu ? "noiommu-" : "", group, 0);
   fd = open ((char *) s, O_RDWR);
   if (fd < 0)
-    return clib_error_return_unix (0, "open '%s'", s);
+    {
+      err = clib_error_return_unix (0, "open '%s'", s);
+      vec_free (s);
+      return err;
+    }
 
   group_status.argsz = sizeof (group_status);
   if (ioctl (fd, VFIO_GROUP_GET_STATUS, &group_status) < 0)
@@ -160,6 +164,7 @@ open_vfio_iommu_group (int group, int is_noiommu)
   return 0;
 error:
   close (fd);
+  vec_free (s);
   return err;
 }
 
@@ -184,8 +189,10 @@ linux_vfio_group_get_device_fd (vlib_pci_addr_t * addr, int *fdp,
     }
   else
     {
-      err = clib_error_return (0, "Cannot find IOMMU group for PCI device ",
-			       "'%U'", format_vlib_pci_addr, addr);
+      err = clib_error_return (0,
+			       "Cannot find IOMMU group for PCI device "
+			       "'%U'",
+			       format_vlib_pci_addr, addr);
       goto error;
     }
   vec_reset_length (s);
@@ -327,7 +334,7 @@ format_vfio_irq_set (u8 *s, va_list *args)
     {
       s = format (s, "\n%U  bool data:", format_white_space, indent);
       for (u32 i = 0; i < is->count; i++)
-	s = format (s, " %u", is->data);
+	s = format (s, " %u", is->data[i]);
     }
 
   return s;

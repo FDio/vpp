@@ -3274,7 +3274,10 @@ unix_cli_config (vlib_main_t * vm, unformat_input_t * input)
 	  tmp[i] = '\0';
 
 	  if (i)
-	    vlib_unix_recursive_mkdir ((char *) tmp);
+	    {
+	      clib_error_t *e = vlib_unix_recursive_mkdir ((char *) tmp);
+	      clib_error_report (e);
+	    }
 	  vec_free (tmp);
 	}
 
@@ -3493,8 +3496,8 @@ unix_cli_exec (vlib_main_t *vm, cli_ctx_t *ctx)
 
   if (read (fd, file_data, s.st_size) != s.st_size)
     {
-      error = clib_error_return_unix (0, "Failed to read %d bytes from '%s'",
-				      s.st_size, file_name);
+      error =
+	clib_error_return_unix (0, "Failed to read %ld bytes from '%s'", s.st_size, file_name);
       vec_free (file_data);
       goto done;
     }

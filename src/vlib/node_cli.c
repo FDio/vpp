@@ -211,10 +211,7 @@ show_node_graphviz (vlib_main_t *vm, cli_ctx_t *ctx)
 		    {
 		      u64 color = ((p - 1) / (32 * c)) + 1;
 		      color = clib_min (color, 8);
-		      format__ (
-			vm, fd,
-			" fillcolor=%u style=filled colorscheme=ylorrd8",
-			color);
+		      format__ (vm, fd, " fillcolor=%llu style=filled colorscheme=ylorrd8", color);
 		    }
 		}
 	      format__ (vm, fd, "]\n");
@@ -561,7 +558,7 @@ show_node_runtime (vlib_main_t *vm, cli_ctx_t *ctx)
 				 runtime_columns (cli_flag (ctx, "max"), cli_flag (ctx, "time")));
 	}
 
-      vlib_cli_output (vm, "%U\n", format_vlib_node_stats, vm, 0, 0, 0);
+      vlib_cli_output (vm, "%U\n", format_vlib_node_stats, vm, NULL, 0, 0);
       vlib_cli_output (vm, "%U\n", format_vlib_node_stats, vm, n, 0, 0);
     }
   else
@@ -719,10 +716,9 @@ show_node_runtime (vlib_main_t *vm, cli_ctx_t *ctx)
 		vlib_cli_output (vm, "---------------");
 
 	      if (w->cpu_id > -1)
-		vlib_cli_output (vm, "Thread %d %s (lcore %u)", j, w->name,
-				 w->cpu_id);
+		vlib_cli_output (vm, "Thread %wd %s (lcore %u)", j, w->name, w->cpu_id);
 	      else
-		vlib_cli_output (vm, "Thread %d %s", j, w->name);
+		vlib_cli_output (vm, "Thread %wd %s", j, w->name);
 	    }
 
 	  dt = time_now - nm->time_last_runtime_stats_clear;
@@ -737,8 +733,7 @@ show_node_runtime (vlib_main_t *vm, cli_ctx_t *ctx)
 
 	  if (summary == 0)
 	    {
-	      vlib_cli_output (vm, "%U", format_vlib_node_stats, stat_vm, 0,
-			       max, use_time);
+	      vlib_cli_output (vm, "%U", format_vlib_node_stats, stat_vm, NULL, max, use_time);
 	      for (i = 0; i < vec_len (nodes); i++)
 		{
 		  c =
@@ -954,7 +949,7 @@ show_node (vlib_main_t *vm, cli_ctx_t *ctx)
       ca = n->stats_total.calls - n->stats_last_clear.calls;
       v = n->stats_total.vectors - n->stats_last_clear.vectors;
 
-      s = format (s, "%=8u %=12lu %=12lu %=12lu %=12u %=12u\n", i, ca, cl, v,
+      s = format (s, "%=8u %=12lu %=12lu %=12lu %=12llu %=12llu\n", i, ca, cl, v,
 		  n->stats_total.max_clock, n->stats_total.max_clock_n);
     }
 

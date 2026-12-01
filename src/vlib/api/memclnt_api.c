@@ -526,7 +526,7 @@ vl_api_clnt_process (vlib_main_t *vm, vlib_node_runtime_t *node,
 	  break;
 
 	default:
-	  clib_warning ("unknown event type %d", event_type);
+	  clib_warning ("unknown event type %wd", event_type);
 	  break;
 	}
 

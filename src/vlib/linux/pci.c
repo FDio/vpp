@@ -394,7 +394,7 @@ vlib_pci_get_device_root_bus (vlib_pci_addr_t *addr, vlib_pci_addr_t *root_bus)
   rel_path[size] = '\0';
   vec_free (link_path);
 
-  link_path = format (0, "%s/%s", sysfs_pci_dev_path, rel_path);
+  link_path = format (0, "%s/%s%c", sysfs_pci_dev_path, rel_path, 0);
   if (!realpath ((char *) link_path, (char *) abs_path))
     {
       err = clib_error_return_unix (0, "failed to resolve %s", link_path);
@@ -404,8 +404,8 @@ vlib_pci_get_device_root_bus (vlib_pci_addr_t *addr, vlib_pci_addr_t *root_bus)
   unformat_init_string (&input, (char *) abs_path,
 			clib_strnlen ((char *) abs_path, PATH_MAX));
 
-  if (!unformat (&input, SYSFS_DEVICES_PCI "%x:%x/%s", &domain, &bus,
-		 link_path))
+  vec_free (link_path);
+  if (!unformat (&input, SYSFS_DEVICES_PCI "%x:%x/%s", &domain, &bus, &link_path))
     {
       err = clib_error_return (0, "unknown input '%U'", format_unformat_error,
 			       input);
@@ -450,7 +450,10 @@ vlib_pci_bind_to_uio (vlib_main_t *vm, vlib_pci_addr_t *addr,
   di = vlib_pci_get_device_info (vm, addr, &error);
 
   if (error)
-    return error;
+    {
+      vec_free (dev_dir_name);
+      return error;
+    }
 
   if (strncmp ("auto", uio_drv_name, 5) == 0)
     {
@@ -579,32 +582,42 @@ vlib_pci_bind_to_uio (vlib_main_t *vm, vlib_pci_addr_t *addr,
     }
 
   s = format (s, "%v/driver/unbind%c", dev_dir_name, 0);
-  clib_sysfs_write ((char *) s, "%U", format_vlib_pci_addr, addr);
+  /* fails when no driver is bound to the device */
+  error = clib_sysfs_write ((char *) s, "%U", format_vlib_pci_addr, addr);
+  clib_error_free (error);
   vec_reset_length (s);
 
   s = format (s, "%v/driver_override%c", dev_dir_name, 0);
   if (access ((char *) s, F_OK) == 0)
     {
-      clib_sysfs_write ((char *) s, "%s", uio_drv_name);
+      error = clib_sysfs_write ((char *) s, "%s", uio_drv_name);
+      clib_error_report (error);
       clear_driver_override = 1;
     }
   else
     {
       vec_reset_length (s);
       s = format (s, "%s/%s/new_id%c", sysfs_pci_drv_path, uio_drv_name, 0);
-      clib_sysfs_write ((char *) s, "0x%04x 0x%04x", di->vendor_id,
-			di->device_id);
+      /* fails when the driver knows the id already */
+      error = clib_sysfs_write ((char *) s, "0x%04x 0x%04x", di->vendor_id, di->device_id);
+      clib_error_free (error);
     }
   vec_reset_length (s);
 
   s = format (s, "%s/%s/bind%c", sysfs_pci_drv_path, uio_drv_name, 0);
-  clib_sysfs_write ((char *) s, "%U", format_vlib_pci_addr, addr);
+  error = clib_sysfs_write ((char *) s, "%U", format_vlib_pci_addr, addr);
+  /* a new id binds the device, so that binding it again fails */
+  if (clear_driver_override)
+    clib_error_report (error);
+  else
+    clib_error_free (error);
   vec_reset_length (s);
 
   if (clear_driver_override)
     {
       s = format (s, "%v/driver_override%c", dev_dir_name, 0);
-      clib_sysfs_write ((char *) s, "%c", 0);
+      error = clib_sysfs_write ((char *) s, "%c", 0);
+      clib_error_report (error);
       vec_reset_length (s);
     }
 
@@ -693,9 +706,7 @@ linux_pci_uio_read_ready (clib_file_t * uf)
   if (irq->intx_handler)
     irq->intx_handler (vm, h);
 
-  vlib_pci_intr_enable (vm, h);
-
-  return /* no error */ 0;
+  return vlib_pci_intr_enable (vm, h);
 }
 
 static clib_error_t *
@@ -766,9 +777,7 @@ linux_pci_vfio_intx_read_ready (clib_file_t * uf)
   if (irq->intx_handler)
     irq->intx_handler (vm, h);
 
-  linux_pci_vfio_unmask_intx (vm, p);
-
-  return /* no error */ 0;
+  return linux_pci_vfio_unmask_intx (vm, p);
 }
 
 static clib_error_t *
@@ -805,8 +814,10 @@ add_device_uio (vlib_main_t * vm, linux_pci_device_t * p,
   vec_reset_length (s);
   s = format (s, "%s/%U/uio%c", sysfs_pci_dev_path, format_vlib_pci_addr,
 	      &di->addr, 0);
-  foreach_directory_file ((char *) s, scan_uio_dir, p,	/* scan_dirs */
-			  1);
+  err = foreach_directory_file ((char *) s, scan_uio_dir, p, /* scan_dirs */
+				1);
+  if (err)
+    goto error;
   vec_reset_length (s);
 
   s = format (s, "/dev/uio%d%c", p->uio_minor, 0);
@@ -818,7 +829,11 @@ add_device_uio (vlib_main_t * vm, linux_pci_device_t * p,
     }
 
   if (r && r->interrupt_handler)
-    vlib_pci_register_intx_handler (vm, p->handle, r->interrupt_handler);
+    {
+      /* a device without INTx is usable too */
+      err = vlib_pci_register_intx_handler (vm, p->handle, r->interrupt_handler);
+      clib_error_free (err);
+    }
 
   if (r && r->init_function)
     err = r->init_function (lpm->vlib_main, p->handle);
@@ -1336,8 +1351,12 @@ add_device_vfio (vlib_main_t * vm, linux_pci_device_t * p,
 
   if (r && r->interrupt_handler)
     {
-      vlib_pci_register_intx_handler (vm, p->handle, r->interrupt_handler);
-      linux_pci_vfio_unmask_intx (vm, p);
+      /* a device without INTx is usable too */
+      err = vlib_pci_register_intx_handler (vm, p->handle, r->interrupt_handler);
+      clib_error_free (err);
+      /* fails when INTx is not enabled yet */
+      err = linux_pci_vfio_unmask_intx (vm, p);
+      clib_error_free (err);
     }
 
   if (p->supports_va_dma)
@@ -1349,7 +1368,12 @@ add_device_vfio (vlib_main_t * vm, linux_pci_device_t * p,
 	  vlib_physmem_map_t *pm;
 	  pm = vlib_physmem_get_map (vm, bp->physmem_map_index);
 	  for (i = 0; i < pm->n_pages; i++)
-	    vfio_map_physmem_page (vm, pm->base + ((uword) i << pm->log2_page_size));
+	    {
+	      clib_error_t *e =
+		vfio_map_physmem_page (vm, pm->base + ((uword) i << pm->log2_page_size));
+	      /* failures are logged by the function */
+	      clib_error_free (e);
+	    }
 	}
     }
 

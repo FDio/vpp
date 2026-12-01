@@ -234,7 +234,7 @@ unix_signal_handler (int signum, siginfo_t * si, ucontext_t * uc)
 #endif
 		syslog_msg = format (syslog_msg, " %s", sf->name);
 
-	      syslog_msg = format (syslog_msg, " + 0x%x", sf->offset);
+	      syslog_msg = format (syslog_msg, " + 0x%wx", sf->offset);
 	      if (color)
 		syslog_msg = format (syslog_msg, ANSI_FG_DEFAULT);
 	    }
@@ -557,7 +557,7 @@ unix_config (vlib_main_t * vm, unformat_input_t * input)
       if (!(um->flags & UNIX_FLAG_NODAEMON) && daemon ( /* chdir to / */ 0,
 						       /* stdin/stdout/stderr -> /dev/null */
 						       0) < 0)
-	clib_error_return (0, "daemon () fails");
+	return clib_error_return (0, "daemon () fails");
     }
 
   if (pidfd >= 0)
@@ -698,7 +698,7 @@ vlib_thread_stack_init (uword thread_index)
 				 "thread stack: thread %u", thread_index);
 
   if (stack == CLIB_MEM_VM_MAP_FAILED)
-    clib_panic ("failed to allocate thread %u stack", thread_index);
+    clib_panic ("failed to allocate thread %wu stack", thread_index);
 
   vlib_thread_stacks[thread_index] = stack;
   return stack;

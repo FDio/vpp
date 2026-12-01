@@ -623,6 +623,7 @@ elog_save_buffer (vlib_main_t *vm, cli_ctx_t *ctx)
   if (strstr (file, "..") || strchr (file, '/'))
     {
       vlib_cli_output (vm, "illegal characters in filename '%s'", file);
+      vec_free (file);
       return 0;
     }
 
@@ -727,10 +728,8 @@ elog_show_buffer_internal (vlib_main_t * vm, u32 n_events_to_show)
     * vm->clib_time.seconds_per_clock;
 
   es = elog_peek_events (em);
-  vlib_cli_output (vm, "%d of %d events in buffer, logger %s", vec_len (es),
-		   em->event_ring_size,
-		   em->n_total_events < em->n_total_events_disable_limit ?
-		   "running" : "stopped");
+  vlib_cli_output (vm, "%d of %wd events in buffer, logger %s", vec_len (es), em->event_ring_size,
+		   em->n_total_events < em->n_total_events_disable_limit ? "running" : "stopped");
   vec_foreach (e, es)
   {
     vlib_cli_output (vm, "%18.9f: %U",
@@ -1922,7 +1921,8 @@ vlib_main (vlib_main_t * volatile vm, unformat_input_t * input)
   vm->damping_constant = exp (-1.0 / 20.0);
 
   /* Sort per-thread init functions before we start threads */
-  vlib_sort_init_exit_functions (&vgm->worker_init_function_registrations);
+  if ((error = vlib_sort_init_exit_functions (&vgm->worker_init_function_registrations)))
+    clib_error_report (error);
 
   /* Call all main loop enter functions. */
   {
