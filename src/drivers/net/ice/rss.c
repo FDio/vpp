@@ -764,6 +764,7 @@ ice_rss_reinit (vlib_main_t *vm, vnet_dev_port_t *port, const vnet_dev_rss_confi
   vnet_dev_rv_t rv;
 
   ice_rss_free (vm, port);
+  /* coverity[check_after_deref] - ice_rss_free clears ip->rss on success */
   if (ip->rss)
     return VNET_DEV_ERR_NOT_READY;
 
