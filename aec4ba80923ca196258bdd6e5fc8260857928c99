@@ -33,6 +33,40 @@
       "message": "This and the following change would be safer to limit under VLIB_NODE_TYPE_SCHED usage, so we don\u0027t apply excessive changes to VLIB_NODE_TYPE_INPUT/PRE_INPUT node types.\n\nLook at the following lines in src/vlib/main.c:1546\n\nif (n-\u003estop_timer_handle_plus_1)\n{\n  /* CLIB_U32_MAX means just expired */\n  if (n-\u003estop_timer_handle_plus_1 \u003d\u003d CLIB_U32_MAX)\n     n-\u003estop_timer_handle_plus_1 \u003d 0;\n  else\n    vlib_node_unschedule (vm, n-\u003enode_index);\n}\n\nAs you can see once top_timer_handle_plus_1 is nonzero and stops the timer.\nWhich means, broad fix might affect other node type.",
       "revId": "aec4ba80923ca196258bdd6e5fc8260857928c99",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "918e7d6b_b7c88ff1",
+        "filename": "src/vlib/threads.c",
+        "patchSetId": 1
+      },
+      "lineNbr": 1037,
+      "author": {
+        "id": 3027
+      },
+      "writtenOn": "2026-12-01T17:45:35Z",
+      "side": 1,
+      "message": "The current approach should normally be \u0027fine\u0027 as the only in-tree user today of field `stop_timer_handle_plus_1` are nodes of type VLIB_NODE_TYPE_SCHED.\n\nIf we want to be diligent, we could add that guard for SCHED nodes as mentioned or rather explicitly set `stop_timer_handle_plus_1` to zero for sched nodes in newly created worker runtimes. e.g. have a fixup similar to what is done for INPUT nodes in newly created worker runtimes:\n\n```c\nif (nt \u003d\u003d VLIB_NODE_TYPE_SCHED)\n{\n  for (j \u003d vec_len (old_rt); j \u003c vec_len (nm_clone-\u003enodes_by_type[nt]); j++)\n\t    nm_clone-\u003enodes_by_type[nt][j].stop_timer_handle_plus_1 \u003d 0;\n}\n```",
+      "revId": "aec4ba80923ca196258bdd6e5fc8260857928c99",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "42d6daaf_c609ab0c",
+        "filename": "src/vlib/threads.c",
+        "patchSetId": 1
+      },
+      "lineNbr": 1050,
+      "author": {
+        "id": 3027
+      },
+      "writtenOn": "2026-12-01T17:45:35Z",
+      "side": 1,
+      "message": "Could you add a related test please ?\n\nFor an example of vlib-level tests, you could take a look at tests added in this recent fix \"46974: vppinfra: make duplicate tw stop detectable | https://gerrit.fd.io/r/c/vpp/+/46974\"",
+      "revId": "aec4ba80923ca196258bdd6e5fc8260857928c99",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
