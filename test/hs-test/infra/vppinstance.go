@@ -902,6 +902,8 @@ var defaultMemLeakReportNoiseFrames = []string{
 var defaultMemLeakReportNoiseFramePairs = [][2]string{
 	// The trace dump captures its own output path before freeing it.
 	{"format", "save_memory_trace"},
+	// Timer wheels retain the fast-slot bitmap for reuse.
+	{"clib_bitmap_set", "timer_add"},
 	// per worker scratch vectors, grow to a high-water mark and are never freed
 	{"_vec_validate", "session_tx_burst_inline"},
 	// the same in release builds, which inline the validate into the helpers
