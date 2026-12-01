@@ -256,7 +256,7 @@ segment_manager_add_segment2 (segment_manager_t *sm, uword segment_size,
 			      u8 flags)
 {
   return segment_manager_add_segment_inline (sm, segment_size, 0, flags,
-					     vlib_num_workers ());
+					     vlib_num_workers () > 0 /* need_lock */);
 }
 
 /* Free segment without telling the app, e.g., one it was never told about */
