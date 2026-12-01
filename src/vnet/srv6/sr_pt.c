@@ -244,6 +244,7 @@ sr_pt_show_iface_command_fn (vlib_main_t *vm, unformat_input_t *input,
       vlib_cli_output (vm, "--------------------------------");
     }
 
+  vec_free (sr_pt_iface_list);
   return 0;
 }
 

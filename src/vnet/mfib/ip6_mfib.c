@@ -525,7 +525,7 @@ format_ip6_mfib_table_memory (u8 * s, va_list * args)
 
     bytes_inuse = alloc_arena_next(&(ip6_mfib_table.ip6_mhash));
 
-    s = format(s, "%=30s %=6d %=12ld\n",
+    s = format(s, "%=30s %=6wd %=12ld\n",
                "IPv6 multicast",
                pool_elts(ip6_main.mfibs),
                bytes_inuse);

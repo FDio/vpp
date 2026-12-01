@@ -225,7 +225,7 @@ fib_show_memory_usage (const char *name,
 		       u32 allocd_elts,
 		       size_t size_elt)
 {
-    vlib_cli_output (vlib_get_main(), "%=30s %=5d %=8d/%=9d   %d/%d ",
+    vlib_cli_output (vlib_get_main(), "%=30s %=5ld %=8d/%=9d   %ld/%ld ",
 		     name, size_elt,
 		     in_use_elts, allocd_elts,
 		     in_use_elts*size_elt, allocd_elts*size_elt);

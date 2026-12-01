@@ -309,7 +309,7 @@ ip4_fib_table_show_one (ip4_fib_t *fib,
 u8 *
 format_ip4_fib_table_memory (u8 * s, va_list * args)
 {
-    s = format(s, "%=30s %=6d\n",
+    s = format(s, "%=30s %=6wd\n",
                "IPv4 unicast",
                pool_elts(ip4_main.fibs));
     return (s);
@@ -437,7 +437,7 @@ ip4_show_fib (vlib_main_t * vm,
 		uword * hash = fib->hash.fib_entry_by_dst_address[i];
 		uword n_elts = hash_elts (hash);
 		if (n_elts > 0)
-		    vlib_cli_output (vm, "%20d%16d", i, n_elts);
+		    vlib_cli_output (vm, "%20d%16wd", i, n_elts);
 	    }
 	    continue;
 	}

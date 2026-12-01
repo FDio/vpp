@@ -719,7 +719,7 @@ format_ip4_mtrie_leaf (u8 *s, va_list *va)
 static u8 *
 format_ip4_mtrie_ply (u8 *s, va_list *va)
 {
-  ip4_mtrie_16_t *m = va_arg (*va, ip4_mtrie_16_t *);
+  void *m = va_arg (*va, void *); /* a mtrie of either kind */
   u32 base_address = va_arg (*va, u32);
   u32 indent = va_arg (*va, u32);
   u32 ply_index = va_arg (*va, u32);
@@ -751,9 +751,8 @@ format_ip4_mtrie_16 (u8 *s, va_list *va)
   u32 base_address = 0;
   int i;
 
-  s =
-    format (s, "16-8-8: %d plies, memory usage %U\n", pool_elts (ip4_ply_pool),
-	    format_memory_size, ip4_mtrie_16_memory_usage (m));
+  s = format (s, "16-8-8: %wd plies, memory usage %U\n", pool_elts (ip4_ply_pool),
+	      format_memory_size, ip4_mtrie_16_memory_usage (m));
   p = &m->root_ply;
 
   if (verbose)
@@ -788,9 +787,8 @@ format_ip4_mtrie_8 (u8 *s, va_list *va)
 
   root = pool_elt_at_index (ip4_ply_pool, m->root_ply);
 
-  s = format (s, "8-8-8-8; %d plies, memory usage %U\n",
-	      pool_elts (ip4_ply_pool), format_memory_size,
-	      ip4_mtrie_8_memory_usage (m));
+  s = format (s, "8-8-8-8; %wd plies, memory usage %U\n", pool_elts (ip4_ply_pool),
+	      format_memory_size, ip4_mtrie_8_memory_usage (m));
 
   if (verbose)
     {

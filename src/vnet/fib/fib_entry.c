@@ -1850,6 +1850,7 @@ fib_table_assert_empty (const fib_table_t *fib_table)
         vec_foreach (fei, feis)
             clib_warning ("%U", format_fib_entry, *fei, FIB_ENTRY_FORMAT_DETAIL);
     }
+    vec_free (feis);
 
     ASSERT(0);
 #endif

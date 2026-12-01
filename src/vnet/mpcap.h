@@ -71,7 +71,7 @@ mpcap_add_buffer (mpcap_main_t * pm,
   d = mpcap_add_packet (pm, time_now, n_left, n);
   if (PREDICT_FALSE (d == 0))
     {
-      mpcap_close (pm);
+      vnet_error_report (mpcap_close (pm));
       clib_spinlock_unlock_if_init (&pm->lock);
       return;
     }
@@ -88,7 +88,7 @@ mpcap_add_buffer (mpcap_main_t * pm,
       b = vlib_get_buffer (vm, b->next_buffer);
     }
   if (pm->n_packets_captured >= pm->n_packets_to_capture)
-    mpcap_close (pm);
+    vnet_error_report (mpcap_close (pm));
 
   clib_spinlock_unlock_if_init (&pm->lock);
 }

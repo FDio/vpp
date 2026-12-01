@@ -164,6 +164,7 @@ uword
 unformat_tunnel (unformat_input_t *input, va_list *args)
 {
   tunnel_t *t = va_arg (*args, tunnel_t *);
+  u32 hop_limit;
 
   if (!unformat (input, "tunnel"))
     return (0);
@@ -171,7 +172,8 @@ unformat_tunnel (unformat_input_t *input, va_list *args)
   unformat (input, "src %U", unformat_ip_address, &t->t_src);
   unformat (input, "dst %U", unformat_ip_address, &t->t_dst);
   unformat (input, "table-id %d", &t->t_table_id);
-  unformat (input, "hop-limit %d", &t->t_hop_limit);
+  if (unformat (input, "hop-limit %d", &hop_limit))
+    t->t_hop_limit = hop_limit;
   unformat (input, "%U", unformat_ip_dscp, &t->t_dscp);
   unformat (input, "%U", unformat_tunnel_encap_decap_flags,
 	    &t->t_encap_decap_flags);

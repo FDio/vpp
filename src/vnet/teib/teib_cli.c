@@ -44,20 +44,17 @@ teib_add (vlib_main_t * vm,
 
   if (~0 == sw_if_index)
     {
-      error = clib_error_return (0, "interface required'",
-				 format_unformat_error, line_input);
+      error = clib_error_return (0, "interface required `%U\'", format_unformat_error, line_input);
       goto done;
     }
   if (ip_address_is_zero (&peer))
     {
-      error = clib_error_return (0, "peer required'",
-				 format_unformat_error, line_input);
+      error = clib_error_return (0, "peer required `%U\'", format_unformat_error, line_input);
       goto done;
     }
   if (ip_address_is_zero (&nh))
     {
-      error = clib_error_return (0, "next-hop required'",
-				 format_unformat_error, line_input);
+      error = clib_error_return (0, "next-hop required `%U\'", format_unformat_error, line_input);
       goto done;
     }
 
@@ -65,8 +62,7 @@ teib_add (vlib_main_t * vm,
 
   if (rv)
     {
-      error = clib_error_return_code (NULL, rv, 0, "TEIB error",
-				      format_unformat_error, line_input);
+      error = clib_error_return_code (NULL, rv, 0, "TEIB error");
     }
 
 done:
@@ -114,13 +110,11 @@ teib_del (vlib_main_t * vm,
 
   if (~0 == sw_if_index)
     {
-      error = clib_error_return (0, "interface required'",
-				 format_unformat_error, line_input);
+      error = clib_error_return (0, "interface required `%U\'", format_unformat_error, line_input);
     }
   if (ip_address_is_zero (&peer))
     {
-      error = clib_error_return (0, "peer required'",
-				 format_unformat_error, line_input);
+      error = clib_error_return (0, "peer required `%U\'", format_unformat_error, line_input);
       goto done;
     }
 
@@ -128,8 +122,7 @@ teib_del (vlib_main_t * vm,
 
   if (rv)
     {
-      error = clib_error_return_code (NULL, rv, 0, "TEIB error",
-				      format_unformat_error, line_input);
+      error = clib_error_return_code (NULL, rv, 0, "TEIB error");
     }
 
 done:

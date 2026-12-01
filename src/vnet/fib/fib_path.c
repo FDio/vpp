@@ -540,9 +540,7 @@ format_fib_path (u8 * s, va_list * args)
 			&path->recursive.fp_nh.fp_ip,
 			IP46_TYPE_ANY);
 	}
-	s = format (s, " in fib:%d",
-		    path->recursive.fp_tbl_id,
-		    path->fp_via_fib); 
+	s = format (s, " in fib:%d", path->recursive.fp_tbl_id);
 	s = format (s, " via-fib:%d", path->fp_via_fib); 
 	s = format (s, " via-dpo:[%U:%d]",
 		    format_dpo_type, path->fp_dpo.dpoi_type, 

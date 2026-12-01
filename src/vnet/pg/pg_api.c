@@ -167,7 +167,7 @@ vl_api_pg_capture_t_handler (vl_api_pg_capture_t * mp)
   vnet_interface_main_t *im = &vnm->interface_main;
   vnet_hw_interface_t *hi = 0;
 
-  u8 *intf_name = format (0, "pg%d", mp->interface_id, 0);
+  u8 *intf_name = format (0, "pg%d", mp->interface_id);
   vec_terminate_c_string (intf_name);
   u32 hw_if_index = ~0;
   uword *p = hash_get_mem (im->hw_interface_by_name, intf_name);

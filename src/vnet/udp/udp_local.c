@@ -520,7 +520,7 @@ unformat_udp_header (unformat_input_t * input, va_list * args)
   u8 **result = va_arg (*args, u8 **);
   udp_header_t *udp;
   __attribute__ ((unused)) int old_length;
-  u16 src_port, dst_port;
+  u32 src_port, dst_port;
 
   /* Allocate space for IP header. */
   {

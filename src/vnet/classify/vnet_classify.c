@@ -656,11 +656,9 @@ format_classify_entry (u8 *s, va_list *args)
   vnet_classify_table_t *t = va_arg (*args, vnet_classify_table_t *);
   vnet_classify_entry_t *e = va_arg (*args, vnet_classify_entry_t *);
 
-  s = format
-    (s, "[%u]: next_index %d advance %d opaque %d action %d metadata %d\n",
-     vnet_classify_get_offset (t, e), e->next_index, e->advance,
-     e->opaque_index, e->action, e->metadata);
-
+  s = format (s, "[%wu]: next_index %d advance %d opaque %d action %d metadata %d\n",
+	      vnet_classify_get_offset (t, e), e->next_index, e->advance, e->opaque_index,
+	      e->action, e->metadata);
 
   s = format (s, "        k: %U\n", format_hex_bytes, e->key,
 	      t->match_n_vectors * sizeof (u32x4));
@@ -1880,7 +1878,10 @@ classify_filter_command_fn (vlib_main_t * vm,
 			 unformat_vnet_sw_interface, vnm, &sw_if_index))
 	{
 	  if (sw_if_index == 0)
-	    return clib_error_return (0, "Local interface not supported...");
+	    {
+	      unformat_free (line_input);
+	      return clib_error_return (0, "Local interface not supported...");
+	    }
 	}
       else if (unformat (line_input, "buckets %d", &nbuckets))
 	;
@@ -2005,7 +2006,10 @@ classify_filter_command_fn (vlib_main_t * vm,
    */
   if (unformat (line_input, "match %U", unformat_classify_match,
 		cm, &match_vector, table_index) == 0)
-    return 0;
+    {
+      unformat_free (line_input);
+      return 0;
+    }
 
   /*
    * We use hit or miss to determine whether to trace or pcap pkts
@@ -2020,6 +2024,7 @@ classify_filter_command_fn (vlib_main_t * vm,
 				      1 /* is_add */ );
 
   vec_free (match_vector);
+  unformat_free (line_input);
 
   return 0;
 }
@@ -2203,8 +2208,8 @@ format_vnet_classify_table (u8 *s, va_list *args)
 
   if (index == ~0)
     {
-      s = format (s, "\n%10s%10s%10s%10s", "TableIdx", "Sessions", "NextTbl",
-		  "NextNode", verbose ? "Details" : "");
+      s = format (s, "\n%10s%10s%10s%10s%10s", "TableIdx", "Sessions", "NextTbl", "NextNode",
+		  verbose ? "Details" : "");
       return s;
     }
 
@@ -2422,7 +2427,7 @@ unformat_ip6_match (unformat_input_t * input, va_list * args)
   u8 traffic_class = 0;
   u32 traffic_class_val;
   u8 flow_label = 0;
-  u8 flow_label_val;
+  u32 flow_label_val;
   int src = 0, dst = 0;
   ip6_address_t src_val, dst_val;
   int proto = 0;
@@ -2809,6 +2814,7 @@ classify_session_command_fn (vlib_main_t * vm,
 			     unformat_input_t * input,
 			     vlib_cli_command_t * cmd)
 {
+  clib_error_t *error = 0;
   vnet_classify_main_t *cm = &vnet_classify_main;
   int is_add = 1;
   u32 table_index = ~0;
@@ -2877,19 +2883,31 @@ classify_session_command_fn (vlib_main_t * vm,
     }
 
   if (table_index == ~0)
-    return clib_error_return (0, "Table index required");
+    {
+      error = clib_error_return (0, "Table index required");
+      goto done;
+    }
 
   if (is_add && match == 0)
-    return clib_error_return (0, "Match value required");
+    {
+      error = clib_error_return (0, "Match value required");
+      goto done;
+    }
 
   if (action == CLASSIFY_ACTION_MARK_FLOW && is_add)
     {
       if (!flow_name)
-	return clib_error_return (0, "Flow name required for mark-flow action");
+	{
+	  error = clib_error_return (0, "Flow name required for mark-flow action");
+	  goto done;
+	}
 
       uword *value = hash_get_mem (vnet_tm_flow_name_to_id_hash, flow_name);
       if (!value)
-	return clib_error_return (0, "Invalid flow name: %s", flow_name);
+	{
+	  error = clib_error_return (0, "Invalid flow name: %s", flow_name);
+	  goto done;
+	}
 
       metadata = (u32) (*value);
     }
@@ -2905,12 +2923,15 @@ classify_session_command_fn (vlib_main_t * vm,
       break;
 
     default:
-      return clib_error_return (0,
-				"vnet_classify_add_del_session returned %d",
-				rv);
+      {
+	error = clib_error_return (0, "vnet_classify_add_del_session returned %d", rv);
+	goto done;
+      }
     }
 
-  return 0;
+done:
+  vec_free (flow_name);
+  return error;
 }
 
 VLIB_CLI_COMMAND (classify_session_command, static) = {

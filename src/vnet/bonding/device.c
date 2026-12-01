@@ -55,7 +55,7 @@ format_bond_interface_name (u8 * s, va_list * args)
   bond_main_t *bm = &bond_main;
   bond_if_t *bif = pool_elt_at_index (bm->interfaces, dev_instance);
 
-  s = format (s, "BondEthernet%lu", bif->id);
+  s = format (s, "BondEthernet%u", bif->id);
 
   return s;
 }
@@ -108,8 +108,7 @@ bond_interface_admin_up_down (vnet_main_t * vnm, u32 hw_if_index, u32 flags)
 
   bif->admin_up = is_up;
   if (is_up && vec_len (bif->active_members))
-    vnet_hw_interface_set_flags (vnm, bif->hw_if_index,
-				 VNET_HW_INTERFACE_FLAG_LINK_UP);
+    return vnet_hw_interface_set_flags (vnm, bif->hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP);
   return 0;
 }
 
@@ -147,8 +146,8 @@ bond_add_del_mac_address (vnet_hw_interface_t * hi, const u8 * address,
 	for (j = i - 1; j > -1; j--)
 	  {
 	    s_hi = vnet_get_sup_hw_interface (vnm, vec_elt (bif->members, j));
-	    vnet_hw_interface_add_del_mac_address (vnm, s_hi->hw_if_index,
-						   address, !(is_add));
+	    vnet_error_report (
+	      vnet_hw_interface_add_del_mac_address (vnm, s_hi->hw_if_index, address, !(is_add)));
 	  }
 
 	return error;

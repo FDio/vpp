@@ -482,6 +482,7 @@ vnet_show_ip_table_cmd (vlib_main_t *vm, unformat_input_t *main_input,
 	  else
 	    {
 	      error = unformat_parse_error (line_input);
+	      unformat_free (line_input);
 	      goto done;
 	    }
 	}

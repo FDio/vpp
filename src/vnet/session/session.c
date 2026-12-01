@@ -2122,7 +2122,7 @@ session_manager_main_disable (vlib_main_t *vm,
 			      session_rt_engine_type_t rt_engine_type)
 {
   transport_enable_disable (vm, 0 /* is_en */ );
-  session_rt_backend_enable_disable (rt_engine_type);
+  vnet_error_report (session_rt_backend_enable_disable (rt_engine_type));
 }
 
 /* in this new callback, cookie hint the index */
@@ -2317,7 +2317,7 @@ session_main_loop_init (vlib_main_t * vm)
 					       smm->rt_engine_type };
 
       vlib_worker_thread_barrier_sync (vm);
-      vnet_session_enable_disable (vm, &args);
+      vnet_error_report (vnet_session_enable_disable (vm, &args));
       vlib_worker_thread_barrier_release (vm);
     }
   return 0;

@@ -482,10 +482,10 @@ mpls_tunnel_admin_up_down (vnet_main_t * vnm,
         return (NULL);
 
     if (flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP)
-        vnet_hw_interface_set_flags (vnm, hw_if_index,
-                                     VNET_HW_INTERFACE_FLAG_LINK_UP);
+      vnet_error_report (
+	vnet_hw_interface_set_flags (vnm, hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP));
     else
-        vnet_hw_interface_set_flags (vnm, hw_if_index, 0 /* down */);
+      vnet_error_report (vnet_hw_interface_set_flags (vnm, hw_if_index, 0 /* down */));
 
     mpls_tunnel_restack(mt);
 
@@ -936,10 +936,8 @@ format_mpls_tunnel (u8 * s, va_list * args)
     mpls_tunnel_t *mt = va_arg (*args, mpls_tunnel_t *);
     mpls_tunnel_attribute_t attr;
 
-    s = format(s, "mpls-tunnel%d: sw_if_index:%d hw_if_index:%d",
-               mt - mpls_tunnel_pool,
-               mt->mt_sw_if_index,
-               mt->mt_hw_if_index);
+    s = format (s, "mpls-tunnel%ld: sw_if_index:%d hw_if_index:%d", mt - mpls_tunnel_pool,
+		mt->mt_sw_if_index, mt->mt_hw_if_index);
     if (MPLS_TUNNEL_FLAG_NONE != mt->mt_flags) {
         s = format(s, " \n flags:");
         FOR_EACH_MPLS_TUNNEL_ATTRIBUTE(attr) {
@@ -987,10 +985,8 @@ show_mpls_tunnel_command_fn (vlib_main_t * vm,
     {
         pool_foreach (mt, mpls_tunnel_pool)
          {
-            vlib_cli_output (vm, "[@%d] %U",
-                             mt - mpls_tunnel_pool,
-                             format_mpls_tunnel, mt);
-        }
+	   vlib_cli_output (vm, "[@%ld] %U", mt - mpls_tunnel_pool, format_mpls_tunnel, mt);
+	 }
     }
     else
     {
@@ -999,9 +995,7 @@ show_mpls_tunnel_command_fn (vlib_main_t * vm,
 
         mt = pool_elt_at_index(mpls_tunnel_pool, mti);
 
-        vlib_cli_output (vm, "[@%d] %U",
-                         mt - mpls_tunnel_pool,
-                         format_mpls_tunnel, mt);
+	vlib_cli_output (vm, "[@%ld] %U", mt - mpls_tunnel_pool, format_mpls_tunnel, mt);
     }
 
     return 0;

@@ -165,8 +165,7 @@ vnet_netlink_set_link_master (int ifindex, char *master_ifname)
   ifmsg.ifi_index = ifindex;
 
   if ((i = if_nametoindex (master_ifname)) == 0)
-    clib_error_return_unix (0, "unknown master interface '%s'",
-			    master_ifname);
+    return clib_error_return_unix (0, "unknown master interface '%s'", master_ifname);
 
   vnet_netlink_msg_init (&m, RTM_SETLINK, NLM_F_REQUEST,
 			 &ifmsg, sizeof (struct ifinfomsg));

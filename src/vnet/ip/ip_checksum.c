@@ -130,6 +130,7 @@ test_ip_checksum_fn (vlib_main_t * vm,
 		       offset, (u32) csum);
     }
 
+  vec_free (align_test);
   return 0;
 }
 

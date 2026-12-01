@@ -440,7 +440,7 @@ mpls_fib_show (vlib_main_t * vm,
 	if (table_id >= 0 && table_id != fib_table->ft_table_id)
 	    continue;
 
-	s = format (s, "%v, fib_index:%d locks:[",
+	s = format (s, "%v, fib_index:%ld locks:[",
                     fib_table->ft_desc, fib_table - mpls_main.fibs);
         vec_foreach_index(source, fib_table->ft_locks)
         {
@@ -452,6 +452,7 @@ mpls_fib_show (vlib_main_t * vm,
             }
         }
         vlib_cli_output (vm, "%v]", s);
+	vec_free (s);
 
 	if (MPLS_LABEL_INVALID == label)
 	{

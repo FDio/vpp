@@ -351,6 +351,7 @@ vnet_mpls_local_label (vlib_main_t * vm,
   }
 
 done:
+  vec_free (rpaths);
   unformat_free (line_input);
 
   return error;

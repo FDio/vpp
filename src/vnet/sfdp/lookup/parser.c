@@ -16,7 +16,7 @@ sfdp_validate_parser (sfdp_parser_registration_mutable_t *reg, uword *parser_ind
     return clib_error_return (0, "SFDP parser '%s' is registered twice", reg->name);
   if (reg->key_size >= ARRAY_LEN (sfdp_parser_bihash_regs) ||
       !sfdp_parser_bihash_regs[reg->key_size].table_size)
-    return clib_error_return (0, "SFDP parser '%s' has unsupported key size %u", reg->name,
+    return clib_error_return (0, "SFDP parser '%s' has unsupported key size %wu", reg->name,
 			      reg->key_size);
   if (!reg->calc_key_fn || !reg->normalize_key_fn)
     return clib_error_return (0, "SFDP parser '%s' has missing callbacks", reg->name);
@@ -24,7 +24,7 @@ sfdp_validate_parser (sfdp_parser_registration_mutable_t *reg, uword *parser_ind
     if (!reg->format_fn || !reg->format_fn[i])
       return clib_error_return (0, "SFDP parser '%s' has missing format callback", reg->name);
   if (reg->proto_offset >= reg->key_size)
-    return clib_error_return (0, "SFDP parser '%s' has invalid protocol offset %u", reg->name,
+    return clib_error_return (0, "SFDP parser '%s' has invalid protocol offset %wu", reg->name,
 			      reg->proto_offset);
   if (reg->type != SFDP_SESSION_TYPE_USER)
     return clib_error_return (0, "SFDP parser '%s' must use USER session type", reg->name);

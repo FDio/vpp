@@ -86,7 +86,7 @@ pg_output (vlib_main_t * vm, vlib_node_runtime_t * node, vlib_frame_t * frame)
       pcap_packet_type_t pm_pt = pif->pcap_main.packet_type;
       pif->pcap_main.packet_type =
 	pg_intf_mode_to_pcap_packet_type (pif->mode);
-      pcap_write (&pif->pcap_main);
+      vnet_error_report (pcap_write (&pif->pcap_main));
       pif->pcap_main.packet_type = pm_pt;
     }
   if ((pif->pcap_main.flags & PCAP_MAIN_INIT_DONE)

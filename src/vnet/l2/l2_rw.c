@@ -33,14 +33,11 @@ format_l2_rw_entry (u8 * s, va_list * args)
 {
   l2_rw_entry_t *e = va_arg (*args, l2_rw_entry_t *);
   l2_rw_main_t *rw = &l2_rw_main;
-  s = format (s, "%d -  mask:%U value:%U\n",
-	      e - rw->entries,
-	      format_hex_bytes, e->mask,
-	      e->rewrite_n_vectors * sizeof (u32x4), format_hex_bytes,
-	      e->value, e->rewrite_n_vectors * sizeof (u32x4));
+  s = format (s, "%ld -  mask:%U value:%U\n", e - rw->entries, format_hex_bytes, e->mask,
+	      e->rewrite_n_vectors * sizeof (u32x4), format_hex_bytes, e->value,
+	      e->rewrite_n_vectors * sizeof (u32x4));
   s =
-    format (s, "      hits:%d skip_bytes:%d", e->hit_count,
-	    e->skip_n_vectors * sizeof (u32x4));
+    format (s, "      hits:%lld skip_bytes:%ld", e->hit_count, e->skip_n_vectors * sizeof (u32x4));
   return s;
 }
 
@@ -449,9 +446,7 @@ l2_rw_interface_cli_fn (vlib_main_t * vm,
     }
 
   if (sw_if_index == ~0)
-    return clib_error_return (0,
-			      "You must specify an interface 'iface <interface>'",
-			      format_unformat_error, input);
+    return clib_error_return (0, "You must specify an interface 'iface <interface>'");
   int ret;
   if ((ret =
        l2_rw_interface_set_table (sw_if_index, table_index, miss_index)))
@@ -504,7 +499,7 @@ l2_rw_show_interfaces_cli_fn (vlib_main_t * vm,
 
   uword i;
   clib_bitmap_foreach (i, rw->configs_bitmap) {
-      vlib_cli_output (vm, "sw_if_index:%d %U\n", i, format_l2_rw_config, &rw->configs[i]);
+      vlib_cli_output (vm, "sw_if_index:%wd %U\n", i, format_l2_rw_config, &rw->configs[i]);
   }
   return 0;
 }

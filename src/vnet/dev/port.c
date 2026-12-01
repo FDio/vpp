@@ -642,10 +642,11 @@ vnet_dev_port_state_change (vlib_main_t *vm, vnet_dev_port_t *port,
     {
       vnet_hw_interface_flags_t flags = vnet_dev_port_hw_flags (port);
 
-      vnet_hw_interface_set_flags (vnm, ifs->primary_interface.hw_if_index, flags);
+      vnet_error_report (
+	vnet_hw_interface_set_flags (vnm, ifs->primary_interface.hw_if_index, flags));
       pool_foreach_pointer (sif, ifs->secondary_interfaces)
 	{
-	  vnet_hw_interface_set_flags (vnm, sif->hw_if_index, flags);
+	  vnet_error_report (vnet_hw_interface_set_flags (vnm, sif->hw_if_index, flags));
 	}
     }
 }
@@ -829,8 +830,8 @@ vnet_dev_port_if_create (vlib_main_t *vm, vnet_dev_port_t *port, void *ptr)
       sw = vnet_get_hw_sw_interface (vnm, hw_if_index);
       hw = vnet_get_hw_interface (vnm, hw_if_index);
       sw_if_index = ifs->primary_interface.sw_if_index = sw->sw_if_index;
-      vnet_hw_interface_set_flags (vnm, ifs->primary_interface.hw_if_index,
-				   vnet_dev_port_hw_flags (port));
+      vnet_error_report (vnet_hw_interface_set_flags (vnm, ifs->primary_interface.hw_if_index,
+						      vnet_dev_port_hw_flags (port)));
       if (port->speed)
 	vnet_hw_interface_set_link_speed (
 	  vnm, ifs->primary_interface.hw_if_index, port->speed);
@@ -1084,7 +1085,8 @@ vnet_dev_port_add_sec_if (vlib_main_t *vm, vnet_dev_port_t *port, void *ptr)
 	vnet_dev_default_next_index_by_port_type[port->attr.type];
       sif->interface_created = 1;
       vnet_dev_port_update_tx_node_runtime (vm, port);
-      vnet_hw_interface_set_flags (vnm, sif->hw_if_index, vnet_dev_port_hw_flags (port));
+      vnet_error_report (
+	vnet_hw_interface_set_flags (vnm, sif->hw_if_index, vnet_dev_port_hw_flags (port)));
       if (port->speed)
 	vnet_hw_interface_set_link_speed (vnm, sif->hw_if_index, port->speed);
 

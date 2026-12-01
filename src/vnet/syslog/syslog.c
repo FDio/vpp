@@ -34,9 +34,8 @@ format_syslog_timestamp (u8 * s, va_list * args)
   time_t t = timestamp;
   tm = gmtime (&t);
   msec = 1e6 * (timestamp - t);
-  return format (s, "%4d-%02d-%02dT%02d:%02d:%02d.%06dZ", 1900 + tm->tm_year,
-		 1 + tm->tm_mon, tm->tm_mday, tm->tm_hour, tm->tm_min,
-		 tm->tm_sec, msec);
+  return format (s, "%4d-%02d-%02dT%02d:%02d:%02d.%06wdZ", 1900 + tm->tm_year, 1 + tm->tm_mon,
+		 tm->tm_mday, tm->tm_hour, tm->tm_min, tm->tm_sec, msec);
 }
 
 /* format header RFC5424 6.2. */

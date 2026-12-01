@@ -792,12 +792,10 @@ tcp_scoreboard_replay (u8 * s, tcp_connection_t * tc, u8 verbose)
 	placeholder_tc->snd_una = next_ack;
 
       if (verbose)
-	s = format (s, "result: %U", format_tcp_scoreboard,
-		    &placeholder_tc->sack_sb);
-
+	s =
+	  format (s, "result: %U", format_tcp_scoreboard, &placeholder_tc->sack_sb, placeholder_tc);
     }
-  s =
-    format (s, "result: %U", format_tcp_scoreboard, &placeholder_tc->sack_sb);
+  s = format (s, "result: %U", format_tcp_scoreboard, &placeholder_tc->sack_sb, placeholder_tc);
 
   return s;
 }
@@ -1109,9 +1107,9 @@ show_tcp_stats_fn (vlib_main_t * vm, unformat_input_t * input,
 	vlib_cli_output (vm, " %lu pending timers",
 			 clib_fifo_elts (wrk->pending_timers));
 
-#define _(name,type,str)					\
-  if (wrk->stats.name)						\
-    vlib_cli_output (vm, " %lu %s", wrk->stats.name, str);
+#define _(name, type, str)                                                                         \
+  if (wrk->stats.name)                                                                             \
+    vlib_cli_output (vm, " %llu %s", (u64) wrk->stats.name, str);
       foreach_tcp_wrk_stat
 #undef _
     }

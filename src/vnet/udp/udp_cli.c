@@ -86,8 +86,7 @@ format_udp_stats (u8 *s, va_list *args)
 {
   udp_connection_t *uc = va_arg (*args, udp_connection_t *);
   u32 indent = format_get_indent (s);
-  s = format (s, "in dgrams %lu bytes %lu err %lu\n", uc->dgrams_in,
-	      uc->bytes_in, uc->errors_in);
+  s = format (s, "in dgrams %lu bytes %lu err %u\n", uc->dgrams_in, uc->bytes_in, uc->errors_in);
   s = format (s, "%Uout dgrams %lu bytes %lu", format_white_space, indent,
 	      uc->dgrams_out, uc->bytes_out);
   return s;
@@ -240,6 +239,7 @@ show_udp_punt_fn (vlib_main_t * vm, unformat_input_t * input,
       }
       s = format (s, "%c", 0);
       vlib_cli_output (vm, "IPV4 UDP ports punt : %s", s);
+      vec_free (s);
     }
 
   if (um->punt_unknown6)
@@ -258,6 +258,7 @@ show_udp_punt_fn (vlib_main_t * vm, unformat_input_t * input,
       }
       s = format (s, "%c", 0);
       vlib_cli_output (vm, "IPV6 UDP ports punt : %s", s);
+      vec_free (s);
     }
 
   return (error);

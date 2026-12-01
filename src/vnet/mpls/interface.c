@@ -123,8 +123,7 @@ mpls_interface_enable_disable (vlib_main_t * vm,
       enable = 0;
   else
     {
-      error = clib_error_return (0, "expected 'enable' or 'disable'",
-				 format_unformat_error, input);
+      error = clib_error_return (0, "expected 'enable' or 'disable'");
       goto done;
     }
 

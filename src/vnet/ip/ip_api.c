@@ -570,8 +570,8 @@ ip_table_delete (fib_protocol_t fproto, u32 table_id, u8 is_api)
       mfib_index = mfib_table_find (fproto, table_id);
 
       if ((~0 != fib_index) || (~0 != mfib_index))
-	call_elf_section_ip_table_callbacks (vnm, table_id, 0 /* is_add */ ,
-					     vnm->ip_table_add_del_functions);
+	vnet_error_report (call_elf_section_ip_table_callbacks (vnm, table_id, 0 /* is_add */,
+								vnm->ip_table_add_del_functions));
 
       if (~0 != fib_index)
 	{
@@ -954,8 +954,8 @@ ip_table_create (fib_protocol_t fproto, u32 table_id, u8 is_api,
 
       /* Only fire add callbacks for a newly created table */
       if (~0 == fib_index)
-	call_elf_section_ip_table_callbacks (vnm, table_id, 1 /* is_add */ ,
-					     vnm->ip_table_add_del_functions);
+	vnet_error_report (call_elf_section_ip_table_callbacks (vnm, table_id, 1 /* is_add */,
+								vnm->ip_table_add_del_functions));
     }
 }
 
@@ -1030,6 +1030,7 @@ api_mroute_add_del_t_handler (vl_api_ip_mroute_add_del_t * mp,
     *stats_index = mfib_entry_get_stats_index (mfib_entry_index);
 
 out:
+  vec_free (rpaths);
   return (rv);
 }
 
@@ -1705,8 +1706,8 @@ vl_api_ip_table_flush_t_handler (vl_api_ip_table_flush_t * mp)
           {
             u32 flags = si->flags;
             flags &= ~VNET_SW_INTERFACE_FLAG_ADMIN_UP;
-            vnet_sw_interface_set_flags (vnm, si->sw_if_index, flags);
-          }
+	    vnet_error_report (vnet_sw_interface_set_flags (vnm, si->sw_if_index, flags));
+	  }
       }
 
       fib_table_flush (fib_index, fproto, FIB_SOURCE_API);

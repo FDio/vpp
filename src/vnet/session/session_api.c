@@ -37,8 +37,8 @@ verify_message_len (void *mp, u64 expected_len, char *where)
 
   if (supplied_len < expected_len)
     {
-      log_err ("%s: Supplied message length %d is less than expected %d",
-	       where, supplied_len, expected_len);
+      log_err ("%s: Supplied message length %d is less than expected %lld", where, supplied_len,
+	       expected_len);
       return 0;
     }
   else
@@ -1042,7 +1042,7 @@ vl_api_app_namespace_add_del_v2_t_handler (
       appns_index = app_namespace_index_from_id (ns_id);
       if (appns_index == APP_NAMESPACE_INVALID_INDEX)
 	{
-	  clib_warning ("app ns lookup failed id:%s", ns_id);
+	  clib_warning ("app ns lookup failed id:%v", ns_id);
 	  rv = VNET_API_ERROR_UNSPECIFIED;
 	}
     }
@@ -1086,7 +1086,7 @@ vl_api_app_namespace_add_del_v4_t_handler (
       appns_index = app_namespace_index_from_id (ns_id);
       if (appns_index == APP_NAMESPACE_INVALID_INDEX)
 	{
-	  clib_warning ("app ns lookup failed id:%s", ns_id);
+	  clib_warning ("app ns lookup failed id:%v", ns_id);
 	  rv = VNET_API_ERROR_UNSPECIFIED;
 	}
     }
@@ -1142,7 +1142,7 @@ vl_api_app_namespace_add_del_v3_t_handler (
       appns_index = app_namespace_index_from_id (ns_id);
       if (appns_index == APP_NAMESPACE_INVALID_INDEX)
 	{
-	  clib_warning ("app ns lookup failed id:%s", ns_id);
+	  clib_warning ("app ns lookup failed id:%v", ns_id);
 	  rv = VNET_API_ERROR_UNSPECIFIED;
 	}
     }
@@ -1991,7 +1991,7 @@ done:
       handle->aah_app_wrk_index = app_wrk->wrk_index;
     }
 
-  clib_socket_sendmsg (cs, &msg, sizeof (msg), fds, n_fds);
+  vnet_error_report (clib_socket_sendmsg (cs, &msg, sizeof (msg), fds, n_fds));
   vec_free (a->name);
   vec_free (fds);
 }
@@ -2013,7 +2013,7 @@ sapi_socket_close_w_handle (u32 api_handle)
   cf = clib_file_get (&file_main, handle->aah_file_index);
   clib_file_del (&file_main, cf);
 
-  clib_socket_close (cs);
+  vnet_error_report (clib_socket_close (cs));
   clib_socket_free (cs);
   appns_sapi_free_socket (app_ns, cs);
 }
@@ -2119,7 +2119,7 @@ done:
       handle->aah_app_wrk_index = app_wrk->wrk_index;
     }
 
-  clib_socket_sendmsg (cs, &msg, sizeof (msg), fds, n_fds);
+  vnet_error_report (clib_socket_sendmsg (cs, &msg, sizeof (msg), fds, n_fds));
 }
 
 typedef struct
@@ -2231,7 +2231,7 @@ send_reply:
   if (!rv && mp->is_add)
     rmp->index = a->index;
 
-  clib_socket_sendmsg (cs, &msg, sizeof (msg), 0, 0);
+  vnet_error_report (clib_socket_sendmsg (cs, &msg, sizeof (msg), 0, 0));
   vec_free (certkey);
   return 0;
 }
@@ -2420,7 +2420,7 @@ appns_sapi_del_ns_socket (app_namespace_t *app_ns)
       handle = (app_ns_api_handle_t *) &cs->private_data;
       clib_file_del_by_index (&file_main, handle->aah_file_index);
 
-      clib_socket_close (cs);
+      vnet_error_report (clib_socket_close (cs));
       clib_socket_free (cs);
     }
   pool_free (app_ns->app_sockets);

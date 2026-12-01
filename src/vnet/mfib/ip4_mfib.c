@@ -421,7 +421,7 @@ format_ip4_mfib_table_memory (u8 * s, va_list * args)
         total_memory += mfib_size;
     }
 
-    s = format(s, "%=30s %=6d %=12ld\n",
+    s = format(s, "%=30s %=6wd %=12ld\n",
                "IPv4 multicast",
                pool_elts(ip4_main.mfibs), total_memory);
 
@@ -575,7 +575,7 @@ ip4_show_mfib (vlib_main_t * vm,
                 uword * hash = mfib->fib_entry_by_dst_address[i];
                 uword n_elts = hash_elts (hash);
                 if (n_elts > 0)
-                    vlib_cli_output (vm, "%20d%16d", i, n_elts);
+                    vlib_cli_output (vm, "%20d%16wd", i, n_elts);
             }
             continue;
         }

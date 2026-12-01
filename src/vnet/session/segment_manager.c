@@ -194,8 +194,7 @@ segment_manager_add_segment_inline (segment_manager_t *sm, uword segment_size,
 
   if ((rv = ssvm_server_init (&fs->ssvm, props->segment_type)))
     {
-      clib_warning ("svm_master_init ('%v', %u) failed", seg_name,
-		    segment_size);
+      clib_warning ("svm_master_init ('%v', %wu) failed", seg_name, segment_size);
       pool_put (sm->segments, fs);
       goto done;
     }
@@ -1130,7 +1129,7 @@ format_segment_manager_flags (u8 *s, va_list *args)
   while (entry->str)
     {
       if (flags & entry->bit)
-	s = format (s, "%s ", entry->str, entry->bit);
+	s = format (s, "%s ", entry->str);
       entry++;
     }
   return s;
@@ -1154,12 +1153,11 @@ format_segment_manager (u8 *s, va_list *args)
   max_fifo_size = sm->max_fifo_size;
 
   s = format (s,
-	      "[%u] %v app-wrk: %u segs: %u max-fifo-sz: %U "
+	      "[%u] %v app-wrk: %u segs: %wu max-fifo-sz: %U "
 	      "wmarks: %u %u %s flags: %U",
-	      segment_manager_index (sm), app ? app->name : 0,
-	      sm->app_wrk_index, pool_elts (sm->segments), format_memory_size,
-	      max_fifo_size, sm->high_watermark, sm->low_watermark,
-	      custom_logic ? "custom-tuning" : "no-tuning",
+	      segment_manager_index (sm), app ? app->name : 0, sm->app_wrk_index,
+	      pool_elts (sm->segments), format_memory_size, max_fifo_size, sm->high_watermark,
+	      sm->low_watermark, custom_logic ? "custom-tuning" : "no-tuning",
 	      format_segment_manager_flags, (int) sm->flags);
 
   if (!verbose || !pool_elts (sm->segments))
@@ -1187,8 +1185,7 @@ segment_manager_show_fn (vlib_main_t * vm, unformat_input_t * input,
 
   if (!unformat_user (input, unformat_line_input, line_input))
     {
-      vlib_cli_output (vm, "%d segment managers allocated",
-		       pool_elts (smm->segment_managers));
+      vlib_cli_output (vm, "%wd segment managers allocated", pool_elts (smm->segment_managers));
       return 0;
     }
 

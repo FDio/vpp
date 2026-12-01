@@ -1121,15 +1121,13 @@ virtio_interface_admin_up_down (vnet_main_t * vnm, u32 hw_if_index, u32 flags)
   if (flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP)
     {
       vif->flags |= VIRTIO_IF_FLAG_ADMIN_UP;
-      vnet_hw_interface_set_flags (vnm, vif->hw_if_index,
-				   VNET_HW_INTERFACE_FLAG_LINK_UP);
+      return vnet_hw_interface_set_flags (vnm, vif->hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP);
     }
   else
     {
       vif->flags &= ~VIRTIO_IF_FLAG_ADMIN_UP;
-      vnet_hw_interface_set_flags (vnm, vif->hw_if_index, 0);
+      return vnet_hw_interface_set_flags (vnm, vif->hw_if_index, 0);
     }
-  return 0;
 }
 
 static clib_error_t *

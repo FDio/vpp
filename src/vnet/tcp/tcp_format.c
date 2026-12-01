@@ -42,27 +42,23 @@ format_tcp_options (u8 *s, va_list *args)
     }
   if (tcp_opts_wscale (opts))
     {
-      s = format (s, "%swindow scale %d", n_opts > 0 ? ", " : "",
-		  format_white_space, indent, opts->wscale);
+      s = format (s, "%swindow scale %d", n_opts > 0 ? ", " : "", opts->wscale);
       n_opts++;
     }
   if (tcp_opts_tstamp (opts))
     {
-      s = format (s, "%stimestamp %d, echo/reflected timestamp",
-		  n_opts > 0 ? ", " : "", format_white_space, indent,
+      s = format (s, "%stimestamp %d, echo/reflected timestamp %d", n_opts > 0 ? ", " : "",
 		  opts->tsval, opts->tsecr);
       n_opts++;
     }
   if (tcp_opts_sack_permitted (opts))
     {
-      s = format (s, "%ssack permitted", n_opts > 0 ? ", " : "",
-		  format_white_space, indent);
+      s = format (s, "%ssack permitted", n_opts > 0 ? ", " : "");
       n_opts++;
     }
   if (tcp_opts_sack (opts))
     {
-      s = format (s, "%ssacks:", n_opts > 0 ? ", " : "", format_white_space,
-		  indent);
+      s = format (s, "%ssacks:", n_opts > 0 ? ", " : "");
       for (i = 0; i < opts->n_sack_blocks; ++i)
 	{
 	  s = format (s, "\n%Ublock %d: start %d, end %d", format_white_space,

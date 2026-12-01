@@ -249,15 +249,16 @@ sfdp_service_init (vlib_main_t *vm)
   sfdp_service_main_t *sm = &sfdp_service_main;
   sfdp_service_registration_t ***services_per_scope_index = 0;
   sfdp_service_registration_t *current_reg;
+  clib_error_t *err = sfdp_service_init_timeouts ();
+
+  if (err)
+    return err;
+
   uword *index_reg_by_name = hash_create_string (0, sizeof (uword));
   uword *service_index_by_name = hash_create_string (0, sizeof (uword));
   uword *scope_index_by_name = hash_create_string (0, sizeof (uword));
   u32 n_scopes = 1;
   const char **scope_names = 0;
-  clib_error_t *err;
-
-  if ((err = sfdp_service_init_timeouts ()))
-    return err;
 
   vec_validate (services_per_scope_index, 0);
   vec_validate (scope_names, 0);

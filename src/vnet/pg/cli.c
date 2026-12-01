@@ -92,8 +92,10 @@ enable_disable_stream (vlib_main_t * vm,
 		    pg->stream_index_by_name, &stream_index))
 	;
       else
-	return clib_error_create ("unknown input `%U'",
-				  format_unformat_error, line_input);
+	{
+	  unformat_free (line_input);
+	  return clib_error_create ("unknown input `%U'", format_unformat_error, line_input);
+	}
     }
   unformat_free (line_input);
 
@@ -202,7 +204,7 @@ show_streams (vlib_main_t * vm,
       goto done;
     }
 
-  vlib_cli_output (vm, "%U", format_pg_stream, 0, 0);
+  vlib_cli_output (vm, "%U", format_pg_stream, NULL, 0);
   pool_foreach (s, pg->streams)  {
       vlib_cli_output (vm, "%U", format_pg_stream, s, verbose);
     }
@@ -723,6 +725,7 @@ delete_pg_if_cmd_fn (vlib_main_t *vm, unformat_input_t *input,
 	;
       else
 	{
+	  unformat_free (line_input);
 	  return clib_error_create ("unknown input `%U'",
 				    format_unformat_error, input);
 	}

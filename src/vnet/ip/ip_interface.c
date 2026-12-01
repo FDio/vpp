@@ -249,11 +249,11 @@ ip_interface_address_sweep_one_interface (vnet_main_t * vnm,
   }));
 
   for (i = 0; i < vec_len (ip4_addrs); i++)
-    ip4_add_del_interface_address (vm, si->sw_if_index, &ip4_addrs[i],
-				   ip4_masks[i], 1 /* is_del */ );
+    vnet_error_report (ip4_add_del_interface_address (vm, si->sw_if_index, &ip4_addrs[i],
+						      ip4_masks[i], 1 /* is_del */));
   for (i = 0; i < vec_len (ip6_addrs); i++)
-    ip6_add_del_interface_address (vm, si->sw_if_index, &ip6_addrs[i],
-				   ip6_masks[i], 1 /* is_del */ );
+    vnet_error_report (ip6_add_del_interface_address (vm, si->sw_if_index, &ip6_addrs[i],
+						      ip6_masks[i], 1 /* is_del */));
 
   vec_free (ip4_addrs);
   vec_free (ip4_masks);

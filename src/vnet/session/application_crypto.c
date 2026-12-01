@@ -443,7 +443,7 @@ format_app_ca_trust (u8 *s, va_list *args)
   app_crypto_ca_trust_t *ct = va_arg (*args, app_crypto_ca_trust_t *);
   int verbose = va_arg (*args, int);
 
-  s = format (s, "[%u] ca-chain: %wu bytes, crl: %wu bytes", ct->ca_trust_index,
+  s = format (s, "[%u] ca-chain: %u bytes, crl: %u bytes", ct->ca_trust_index,
 	      vec_len (ct->ca_chain), vec_len (ct->crl));
   if (verbose)
     {

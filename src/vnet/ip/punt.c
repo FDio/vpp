@@ -552,6 +552,7 @@ punt_socket_register_cmd (vlib_main_t * vm,
 {
   unformat_input_t line_input, *input = &line_input;
   u8 *socket_name = 0;
+  u32 port;
   clib_error_t *error = NULL;
   punt_reg_t pr = {
     .punt = {
@@ -577,8 +578,8 @@ punt_socket_register_cmd (vlib_main_t * vm,
 	pr.punt.l4.protocol = IP_PROTOCOL_UDP;
       else if (unformat (input, "tcp"))
 	pr.punt.l4.protocol = IP_PROTOCOL_TCP;
-      else if (unformat (input, "%d", &pr.punt.l4.port))
-	;
+      else if (unformat (input, "%d", &port))
+	pr.punt.l4.port = port;
       else if (unformat (input, "all"))
 	pr.punt.l4.port = ~0;
       else if (unformat (input, "socket %s", &socket_name))
@@ -624,6 +625,7 @@ punt_socket_deregister_cmd (vlib_main_t * vm,
 			    vlib_cli_command_t * cmd)
 {
   unformat_input_t line_input, *input = &line_input;
+  u32 port;
   clib_error_t *error = NULL;
   punt_reg_t pr = {
     .punt = {
@@ -649,8 +651,8 @@ punt_socket_deregister_cmd (vlib_main_t * vm,
 	pr.punt.l4.protocol = IP_PROTOCOL_UDP;
       else if (unformat (input, "tcp"))
 	pr.punt.l4.protocol = IP_PROTOCOL_TCP;
-      else if (unformat (input, "%d", &pr.punt.l4.port))
-	;
+      else if (unformat (input, "%d", &port))
+	pr.punt.l4.port = port;
       else if (unformat (input, "all"))
 	pr.punt.l4.port = ~0;
       else if (unformat (input, "reason %U", unformat_punt_reason,
@@ -853,6 +855,7 @@ VLIB_INIT_FUNCTION (ip_punt_init);
 static clib_error_t *
 punt_config (vlib_main_t * vm, unformat_input_t * input)
 {
+  clib_error_t *error = 0;
   punt_main_t *pm = &punt_main;
   char *socket_path = 0;
 
@@ -861,18 +864,24 @@ punt_config (vlib_main_t * vm, unformat_input_t * input)
       if (unformat (input, "socket %s", &socket_path))
 	strncpy (pm->sun_path, socket_path, UNIX_PATH_MAX - 1);
       else
-	return clib_error_return (0, "unknown input `%U'",
-				  format_unformat_error, input);
+	{
+	  error = clib_error_return (0, "unknown input `%U'", format_unformat_error, input);
+	  goto done;
+	}
     }
 
   if (socket_path == 0)
-    return 0;
+    {
+      error = 0;
+      goto done;
+    }
 
   /* UNIX domain socket */
   struct sockaddr_un addr;
   if ((pm->socket_fd = socket (AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK, 0)) == -1)
     {
-      return clib_error_return (0, "socket error");
+      error = clib_error_return (0, "socket error");
+      goto done;
     }
 
   clib_memset (&addr, 0, sizeof (addr));
@@ -891,7 +900,8 @@ punt_config (vlib_main_t * vm, unformat_input_t * input)
 
   if (bind (pm->socket_fd, (struct sockaddr *) &addr, sizeof (addr)) == -1)
     {
-      return clib_error_return (0, "bind error");
+      error = clib_error_return (0, "bind error");
+      goto done;
     }
 
   int n_bytes = 0x10000;
@@ -900,7 +910,8 @@ punt_config (vlib_main_t * vm, unformat_input_t * input)
       (pm->socket_fd, SOL_SOCKET, SO_SNDBUF, &n_bytes,
        sizeof (n_bytes)) == -1)
     {
-      return clib_error_return (0, "setsockopt error");
+      error = clib_error_return (0, "setsockopt error");
+      goto done;
     }
 
   /* Register socket */
@@ -913,7 +924,9 @@ punt_config (vlib_main_t * vm, unformat_input_t * input)
 
   pm->is_configured = true;
 
-  return 0;
+done:
+  vec_free (socket_path);
+  return error;
 }
 
 VLIB_CONFIG_FUNCTION (punt_config, "punt");

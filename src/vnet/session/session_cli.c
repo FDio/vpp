@@ -233,8 +233,8 @@ unformat_stream_session_id (unformat_input_t *input, va_list *args)
   u32 *fib_index = va_arg (*args, u32 *);
   ip46_address_t *lcl = va_arg (*args, ip46_address_t *);
   ip46_address_t *rmt = va_arg (*args, ip46_address_t *);
-  u16 *lcl_port = va_arg (*args, u16 *);
-  u16 *rmt_port = va_arg (*args, u16 *);
+  u32 *lcl_port = va_arg (*args, u32 *);
+  u32 *rmt_port = va_arg (*args, u32 *);
   u8 *is_ip4 = va_arg (*args, u8 *);
   u8 tuple_is_set = 0;
   u32 vrf = ~0;
@@ -359,8 +359,8 @@ unformat_transport_connection (unformat_input_t *input, va_list *args)
   u32 lcl_port = 0, rmt_port = 0, fib_index = 0;
   u8 is_ip4 = 0;
 
-  if (!unformat (input, "%U", unformat_stream_session_id, &fib_index, &proto,
-		 &lcl, &rmt, &lcl_port, &rmt_port, &is_ip4))
+  if (!unformat (input, "%U", unformat_stream_session_id, &proto, &fib_index, &lcl, &rmt, &lcl_port,
+		 &rmt_port, &is_ip4))
     return 0;
 
   proto = (proto == (u8) ~0) ? suggested_proto : proto;
@@ -402,15 +402,14 @@ session_cli_show_all_sessions (vlib_main_t *vm, int verbose)
 
       if (!verbose)
 	{
-	  vlib_cli_output (vm, "Thread %d: %d sessions", thread_index,
-			   pool_elts (pool));
+	  vlib_cli_output (vm, "Thread %d: %wd sessions", thread_index, pool_elts (pool));
 	  continue;
 	}
 
       if (pool_elts (pool) > 50)
 	{
 	  vlib_cli_output (vm,
-			   "Thread %u: %d sessions. Verbose output "
+			   "Thread %u: %wd sessions. Verbose output "
 			   "suppressed. For more details use filters.",
 			   thread_index, pool_elts (pool));
 	  continue;
@@ -435,11 +434,11 @@ session_cli_show_all_sessions (vlib_main_t *vm, int verbose)
 	}
 
       if (!n_closed)
-	vlib_cli_output (vm, "Thread %d: active sessions %u", thread_index,
+	vlib_cli_output (vm, "Thread %d: active sessions %wu", thread_index,
 			 pool_elts (pool) - n_closed);
       else
-	vlib_cli_output (vm, "Thread %d: active sessions %u closed %u",
-			 thread_index, pool_elts (pool) - n_closed, n_closed);
+	vlib_cli_output (vm, "Thread %d: active sessions %wu closed %u", thread_index,
+			 pool_elts (pool) - n_closed, n_closed);
     }
 }
 
@@ -614,8 +613,7 @@ session_cli_show_session_tree (vlib_main_t *vm, u8 force_print)
     {
       wrk = session_main_get_worker (thread_index);
 
-      vlib_cli_output (vm, "Thread %d: %u sessions", thread_index,
-		       pool_elts (wrk->sessions));
+      vlib_cli_output (vm, "Thread %d: %wu sessions", thread_index, pool_elts (wrk->sessions));
 
       if (pool_elts (wrk->sessions) > tree_print_limit && !force_print)
 	{
@@ -689,8 +687,7 @@ session_cli_show_session_filter (vlib_main_t *vm, session_cli_filter_t *sf)
   if (sf->transport_proto == TRANSPORT_PROTO_INVALID && sf->states == 0 &&
       !sf->verbose && (sf->range.start == 0 && sf->range.end == ~0))
     {
-      vlib_cli_output (vm, "Thread %d: %u sessions", sf->thread_index,
-		       pool_elts (pool));
+      vlib_cli_output (vm, "Thread %d: %wu sessions", sf->thread_index, pool_elts (pool));
       return;
     }
 
@@ -745,10 +742,8 @@ session_cli_show_events_thread (vlib_main_t *vm,
     }
 
   vlib_cli_output (vm, "Thread %d:\n", thread_index);
-  vlib_cli_output (vm, " evt elements alloc: %u",
-		   clib_llist_elts (wrk->event_elts));
-  vlib_cli_output (vm, " ctrl evt elt data alloc: %d",
-		   clib_llist_elts (wrk->ctrl_evts_data));
+  vlib_cli_output (vm, " evt elements alloc: %wu", clib_llist_elts (wrk->event_elts));
+  vlib_cli_output (vm, " ctrl evt elt data alloc: %wd", clib_llist_elts (wrk->ctrl_evts_data));
 }
 
 static void
@@ -797,7 +792,7 @@ show_session_command_fn (vlib_main_t *vm, unformat_input_t *input,
 			 vlib_cli_command_t *cmd)
 {
   u8 one_session = 0, do_listeners = 0, do_elog = 0, do_filter = 0;
-  u32 track_index, thread_index = 0, session_index;
+  u32 track_index, thread_index = 0, session_index, filter_thread;
   transport_proto_t transport_proto = TRANSPORT_PROTO_INVALID;
   session_state_t state = SESSION_N_STATES;
   session_main_t *smm = &session_main;
@@ -911,8 +906,9 @@ show_session_command_fn (vlib_main_t *vm, unformat_input_t *input,
       /*
        * session filter
        */
-      else if (unformat (input, "thread %u", &sf.thread_index))
+      else if (unformat (input, "thread %u", &filter_thread))
 	{
+	  sf.thread_index = filter_thread;
 	  do_filter = 1;
 	}
       else if (unformat (input, "state %U", unformat_session_state, &state))
@@ -1263,11 +1259,11 @@ show_session_stats_fn (vlib_main_t *vm, unformat_input_t *input,
 
   vec_foreach (wrk, smm->wrk)
     {
-      vlib_cli_output (vm, "Thread %u:\n", wrk - smm->wrk);
+      vlib_cli_output (vm, "Thread %lu:\n", wrk - smm->wrk);
       e = wrk->stats.errors;
-#define _(name, str)                                                          \
-  if (e[SESSION_EP_##name])                                                   \
-    vlib_cli_output (vm, " %lu %s", e[SESSION_EP_##name], str);
+#define _(name, str)                                                                               \
+  if (e[SESSION_EP_##name])                                                                        \
+    vlib_cli_output (vm, " %u %s", e[SESSION_EP_##name], str);
       foreach_session_error
 #undef _
     }
@@ -1378,9 +1374,9 @@ session_config_fn (vlib_main_t *vm, unformat_input_t *input)
       else if (unformat (input, "local-endpoints-table-buckets %d",
 			 &smm->local_endpoints_table_buckets))
 	;
-      else if (unformat (input, "min-src-port %d", &tmp))
+      else if (unformat (input, "min-src-port %wu", &tmp))
 	smm->port_allocator_min_src_port = tmp;
-      else if (unformat (input, "max-src-port %d", &tmp))
+      else if (unformat (input, "max-src-port %wu", &tmp))
 	smm->port_allocator_max_src_port = tmp;
       else if (unformat (input, "enable rt-backend rule-table"))
 	{

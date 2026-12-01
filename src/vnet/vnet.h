@@ -84,6 +84,13 @@ typedef struct vnet_main_t
 __clib_export extern vnet_main_t vnet_main;
 
 #include <vppinfra/pcap_funcs.h>
+/* report and free an error which cannot be returned to a caller */
+static_always_inline void
+vnet_error_report (clib_error_t *error)
+{
+  clib_error_report (error);
+}
+
 #include <vnet/interface_funcs.h>
 #include <vnet/global_funcs.h>
 

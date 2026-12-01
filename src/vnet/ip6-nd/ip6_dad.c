@@ -672,7 +672,7 @@ ip6_dad_show_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_comm
   vlib_cli_output (vm, "  Delay: %.1f seconds", dm->dad_retransmit_delay_default);
   vlib_cli_output (vm, "");
 
-  vlib_cli_output (vm, "Active DAD entries: %u", pool_elts (dm->dad_entries));
+  vlib_cli_output (vm, "Active DAD entries: %wu", pool_elts (dm->dad_entries));
 
   if (pool_elts (dm->dad_entries) > 0)
     {

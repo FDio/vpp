@@ -480,7 +480,7 @@ format_ip6_fib_table_memory (u8 * s, va_list * args)
 
     bytes_inuse = alloc_arena_next(&ip6_fib_fwding_table.ip6_hash);
 
-    s = format(s, "%=30s %=6d %=12ld\n",
+    s = format(s, "%=30s %=6wd %=12ld\n",
                "IPv6 unicast",
                pool_elts(ip6_main.fibs),
                bytes_inuse);
@@ -537,7 +537,7 @@ ip6_fib_table_show (vlib_main_t *vm, fib_table_t *fib_table, int summary)
 	for (len = 128; len >= 0; len--)
 	{
 	    if (count_by_prefix_length[len])
-		vlib_cli_output (vm, "%=20d%=16lld",
+		vlib_cli_output (vm, "%=20d%=16d",
 				 len, count_by_prefix_length[len]);
 	}
     }

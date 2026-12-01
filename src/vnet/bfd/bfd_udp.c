@@ -1746,6 +1746,7 @@ bfd_udp_sw_if_add_del (CLIB_UNUSED (vnet_main_t *vnm), u32 sw_if_index,
       bfd_session_set_flags (vlib_get_main (), bs, 0);
       bfd_udp_del_session_internal (vlib_get_main (), bs);
     }
+  vec_free (to_be_freed);
   return 0;
 }
 
@@ -1813,7 +1814,7 @@ bfd_udp_init (vlib_main_t * vm)
 	      sizeof (bfd_udp_key_t));
   bfd_udp_main.bfd_main = &bfd_main;
   bfd_udp_main.vnet_main = vnet_get_main ();
-  bfd_udp_stats_init (&bfd_udp_main);
+  vnet_error_report (bfd_udp_stats_init (&bfd_udp_main));
 
   bfd_udp_main.log_class = vlib_log_register_class ("bfd", "udp");
   vlib_log_debug (bfd_udp_main.log_class, "initialized");

@@ -509,7 +509,7 @@ ip_multipath_normalize_next_hops (const load_balance_path_t * raw_next_hops,
           {
             /* Truncate any next hops in excess */
             vlib_log_err(load_balance_logger,
-                         "Too many paths for load-balance, truncating %d -> %d",
+                         "Too many paths for load-balance, truncating %wd -> %wd",
                          n_nhs, i);
             for (int j = i; j < n_nhs; j++)
               dpo_reset (&vec_elt(nhs, j).path_dpo);
