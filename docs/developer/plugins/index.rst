@@ -40,6 +40,7 @@ For more on plugins please refer to :ref:`add_plugin`.
     acl_multicore
     acl_hash_lookup
     acl_lookup_context
+    bfd_doc
     bufmon_doc
     ip_session_redirect_doc
     bpf_trace_filter

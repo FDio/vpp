@@ -15,7 +15,6 @@
 #include <vnet/dpo/drop_dpo.h>
 #include <vnet/dpo/receive_dpo.h>
 #include <vnet/dpo/ip_null_dpo.h>
-#include <vnet/bfd/bfd_main.h>
 #include <vnet/dpo/interface_rx_dpo.h>
 #include <vnet/dpo/replicate_dpo.h>
 #include <vnet/dpo/dvr_dpo.h>
@@ -27,6 +26,8 @@
 #include <vnet/fib/fib_test.h>
 #include <vnet/fib/fib_path_list.h>
 #include <vnet/fib/fib_entry_src.h>
+#include <vnet/fib/fib_entry_delegate.h>
+#include <vnet/adj/adj_delegate.h>
 #include <vnet/fib/fib_walk.h>
 #include <vnet/fib/fib_node_list.h>
 #include <vnet/fib/fib_urpf_list.h>
@@ -8053,22 +8054,242 @@ fib_test_walk (void)
 }
 
 /*
- * declaration of the otherwise static callback functions
+ * A client of the FIB entry and adjacency delegates, that tracks the state of
+ * sessions the way a protocol like BFD does:
+ *  - the session of a multi-hop client sources and tracks a FIB entry, whilst
+ *    the one of a single-hop client tracks an adjacency.
+ *  - the entry or the adjacency is not usable unless the session is up.
  */
-void fib_bfd_notify (bfd_listen_event_e event,
-                     const bfd_session_t *session);
-void adj_bfd_notify (bfd_listen_event_e event,
-                     const bfd_session_t *session);
+typedef enum fib_test_session_event_t_
+{
+    FIB_TEST_SESSION_CREATE,
+    FIB_TEST_SESSION_UPDATE,
+    FIB_TEST_SESSION_DELETE,
+} fib_test_session_event_t;
+
+typedef struct fib_test_session_t_
+{
+    ip46_address_t peer_addr;
+    u32 fib_index;
+    adj_index_t adj_index;
+    u32 index;
+    u8 is_multi_hop;
+    u8 is_up;
+} fib_test_session_t;
+
+typedef struct fib_test_adj_delegate_t_
+{
+    u8 is_up;
+    u32 index;
+} fib_test_adj_delegate_t;
+
+static fib_entry_delegate_type_t fib_test_fib_delegate_type;
+static adj_delegate_type_t fib_test_adj_delegate_type;
+static fib_test_adj_delegate_t *fib_test_adj_delegate_pool;
+
+static int
+fib_test_fib_is_resolved (const fib_entry_delegate_t *fed)
+{
+    return (fed->fd_index);
+}
+
+static u8 *
+fib_test_fib_format (const fib_entry_delegate_t *fed, u8 *s)
+{
+    return (format(s, "test-session:%d", fed->fd_index));
+}
+
+static const fib_entry_delegate_vft_t fib_test_fib_vft = {
+    .fedv_format = fib_test_fib_format,
+    .fedv_is_resolved = fib_test_fib_is_resolved,
+};
+
+static fib_test_adj_delegate_t *
+fib_test_adj_delegate_get (adj_index_t ai)
+{
+    adj_delegate_t *ad;
+
+    ad = adj_delegate_get(adj_get(ai), fib_test_adj_delegate_type);
+
+    if (NULL == ad)
+        return (NULL);
+
+    return (pool_elt_at_index(fib_test_adj_delegate_pool, ad->ad_index));
+}
+
+static int
+fib_test_adj_is_up (const adj_delegate_t *ad)
+{
+    return (pool_elt_at_index(fib_test_adj_delegate_pool, ad->ad_index)->is_up);
+}
+
+static u8 *
+fib_test_adj_format (const adj_delegate_t *ad, u8 *s)
+{
+    const fib_test_adj_delegate_t *d;
+
+    d = pool_elt_at_index(fib_test_adj_delegate_pool, ad->ad_index);
+
+    return (format(s, "test-session:[up:%d index:%d]", d->is_up, d->index));
+}
+
+static const adj_delegate_vft_t fib_test_adj_vft = {
+    .adv_format = fib_test_adj_format,
+    .adv_is_up = fib_test_adj_is_up,
+};
+
+static void
+fib_test_client_register (void)
+{
+    if (0 == fib_test_fib_delegate_type)
+    {
+        fib_test_fib_delegate_type =
+            fib_entry_delegate_register_new_type(&fib_test_fib_vft);
+        fib_test_adj_delegate_type =
+            adj_delegate_register_new_type(&fib_test_adj_vft);
+    }
+}
+
+static void
+fib_test_fib_notify (fib_test_session_event_t event,
+                     const fib_test_session_t *session)
+{
+    fib_entry_delegate_t *fed;
+    fib_node_index_t fei;
+
+    if (!session->is_multi_hop)
+        return;
+
+    fib_prefix_t pfx = {
+        .fp_addr = session->peer_addr,
+        .fp_proto = (ip46_address_is_ip4(&session->peer_addr) ?
+                     FIB_PROTOCOL_IP4 :
+                     FIB_PROTOCOL_IP6),
+        .fp_len = (ip46_address_is_ip4(&session->peer_addr) ? 32 : 128),
+    };
+
+    fei = fib_table_lookup_exact_match(session->fib_index, &pfx);
+
+    switch (event)
+    {
+    case FIB_TEST_SESSION_CREATE:
+        if ((FIB_NODE_INDEX_INVALID != fei) &&
+            fib_entry_delegate_find(fib_entry_get(fei),
+                                    fib_test_fib_delegate_type))
+        {
+            /* already got state for this entry */
+        }
+        else
+        {
+            /*
+             * source and lock the entry, add the delegate. The entry is
+             * usable until the first state change, so that the creation of
+             * the session does not cause traffic loss.
+             */
+            fei = fib_table_entry_special_add(session->fib_index,
+                                              &pfx,
+                                              FIB_SOURCE_RR,
+                                              FIB_ENTRY_FLAG_NONE);
+            fib_entry_lock(fei);
+
+            fed = fib_entry_delegate_find_or_add(fib_entry_get(fei),
+                                                 fib_test_fib_delegate_type);
+            fed->fd_index = 1;
+        }
+        break;
+
+    case FIB_TEST_SESSION_UPDATE:
+        ASSERT(FIB_NODE_INDEX_INVALID != fei);
+
+        fed = fib_entry_delegate_find(fib_entry_get(fei),
+                                      fib_test_fib_delegate_type);
+
+        if (NULL != fed)
+        {
+            fed->fd_index = session->is_up;
+            fib_entry_delegate_changed(fei);
+        }
+        break;
+
+    case FIB_TEST_SESSION_DELETE:
+        if ((FIB_NODE_INDEX_INVALID != fei) &&
+            fib_entry_delegate_find(fib_entry_get(fei),
+                                    fib_test_fib_delegate_type))
+        {
+            fib_entry_delegate_remove(fib_entry_get(fei),
+                                      fib_test_fib_delegate_type);
+            fib_entry_delegate_changed(fei);
+
+            fib_table_entry_special_remove(session->fib_index,
+                                           &pfx,
+                                           FIB_SOURCE_RR);
+            fib_entry_unlock(fei);
+        }
+        break;
+    }
+}
+
+static void
+fib_test_adj_notify (fib_test_session_event_t event,
+                     const fib_test_session_t *session)
+{
+    fib_test_adj_delegate_t *d;
+    adj_index_t ai = session->adj_index;
+
+    if (session->is_multi_hop || INDEX_INVALID == ai)
+        return;
+
+    switch (event)
+    {
+    case FIB_TEST_SESSION_CREATE:
+        if (NULL == fib_test_adj_delegate_get(ai))
+        {
+            /* a new session is down until it is up */
+            pool_get(fib_test_adj_delegate_pool, d);
+            d->is_up = 0;
+            d->index = session->index;
+
+            adj_delegate_add(adj_get(ai),
+                             fib_test_adj_delegate_type,
+                             d - fib_test_adj_delegate_pool);
+            adj_delegate_changed(ai);
+        }
+        break;
+
+    case FIB_TEST_SESSION_UPDATE:
+        d = fib_test_adj_delegate_get(ai);
+
+        if (NULL != d)
+        {
+            d->is_up = session->is_up;
+            adj_delegate_changed(ai);
+        }
+        break;
+
+    case FIB_TEST_SESSION_DELETE:
+        d = fib_test_adj_delegate_get(ai);
+
+        if (NULL != d)
+        {
+            adj_delegate_remove(ai, fib_test_adj_delegate_type);
+            pool_put(fib_test_adj_delegate_pool, d);
+            adj_delegate_changed(ai);
+        }
+        break;
+    }
+}
 
 /**
- * Test BFD session interaction with FIB
+ * Test session interaction with FIB
  */
 static int
-fib_test_bfd (void)
+fib_test_tracking (void)
 {
     fib_node_index_t fei;
     test_main_t *tm;
     int n_feis, res;
+
+    fib_test_client_register();
 
     res = 0;
     /* via 10.10.10.1 */
@@ -8126,20 +8347,15 @@ fib_test_bfd (void)
                                     FIB_ROUTE_PATH_FLAG_NONE);
 
     /*
-     * A BFD session via a neighbour we do not yet know
+     * A session via a neighbour we do not yet know
      */
-    bfd_session_t bfd_10_10_10_1 = {
-        .udp = {
-            .key = {
-                .fib_index = 0,
-                .peer_addr = nh_10_10_10_1,
-            },
-        },
-        .hop_type = BFD_HOP_TYPE_MULTI,
-        .local_state = BFD_STATE_init,
+    fib_test_session_t session_10_10_10_1 = {
+        .fib_index = 0,
+        .peer_addr = nh_10_10_10_1,
+        .is_multi_hop = 1,
     };
 
-    fib_bfd_notify (BFD_LISTEN_EVENT_CREATE, &bfd_10_10_10_1);
+    fib_test_fib_notify (FIB_TEST_SESSION_CREATE, &session_10_10_10_1);
 
     /*
      * A new entry will be created that forwards via the adj
@@ -8165,24 +8381,24 @@ fib_test_bfd (void)
                                       FIB_FORW_CHAIN_TYPE_UNICAST_IP4,
                                       1,
                                       &adj_o_10_10_10_1),
-             "BFD sourced %U via %U",
+             "session sourced %U via %U",
              format_fib_prefix, &pfx_10_10_10_1_s_32,
              format_ip_adjacency, ai_10_10_10_1, FORMAT_IP_ADJACENCY_NONE);
 
     /*
-     * Delete the BFD session. Expect the fib_entry to be removed
+     * Delete the session. Expect the fib_entry to be removed
      */
-    fib_bfd_notify (BFD_LISTEN_EVENT_DELETE, &bfd_10_10_10_1);
+    fib_test_fib_notify (FIB_TEST_SESSION_DELETE, &session_10_10_10_1);
 
     fei = fib_table_lookup_exact_match(0, &pfx_10_10_10_1_s_32);
     FIB_TEST(FIB_NODE_INDEX_INVALID == fei,
-             "BFD sourced %U removed",
+             "session sourced %U removed",
              format_fib_prefix, &pfx_10_10_10_1_s_32);
 
     /*
-     * Add the BFD source back
+     * Add the session source back
      */
-    fib_bfd_notify (BFD_LISTEN_EVENT_CREATE, &bfd_10_10_10_1);
+    fib_test_fib_notify (FIB_TEST_SESSION_CREATE, &session_10_10_10_1);
 
     /*
      * source the entry via the ADJ fib
@@ -8200,23 +8416,23 @@ fib_test_bfd (void)
                                    FIB_ROUTE_PATH_FLAG_NONE);
 
     /*
-     * Delete the BFD session. Expect the fib_entry to remain
+     * Delete the session. Expect the fib_entry to remain
      */
-    fib_bfd_notify (BFD_LISTEN_EVENT_DELETE, &bfd_10_10_10_1);
+    fib_test_fib_notify (FIB_TEST_SESSION_DELETE, &session_10_10_10_1);
 
     fei = fib_table_lookup_exact_match(0, &pfx_10_10_10_1_s_32);
     FIB_TEST(!fib_test_validate_entry(fei,
                                       FIB_FORW_CHAIN_TYPE_UNICAST_IP4,
                                       1,
                                       &adj_o_10_10_10_1),
-             "BFD sourced %U remains via %U",
+             "session sourced %U remains via %U",
              format_fib_prefix, &pfx_10_10_10_1_s_32,
              format_ip_adjacency, ai_10_10_10_1, FORMAT_IP_ADJACENCY_NONE);
 
     /*
-     * Add the BFD source back
+     * Add the session source back
      */
-    fib_bfd_notify (BFD_LISTEN_EVENT_CREATE, &bfd_10_10_10_1);
+    fib_test_fib_notify (FIB_TEST_SESSION_CREATE, &session_10_10_10_1);
 
     /*
      * Create another ADJ FIB
@@ -8238,20 +8454,15 @@ fib_test_bfd (void)
                              NULL,
                              FIB_ROUTE_PATH_FLAG_NONE);
     /*
-     * A BFD session for the new ADJ FIB
+     * A session for the new ADJ FIB
      */
-    bfd_session_t bfd_10_10_10_2 = {
-        .udp = {
-            .key = {
-                .fib_index = 0,
-                .peer_addr = nh_10_10_10_2,
-            },
-        },
-        .hop_type = BFD_HOP_TYPE_MULTI,
-        .local_state = BFD_STATE_init,
+    fib_test_session_t session_10_10_10_2 = {
+        .fib_index = 0,
+        .peer_addr = nh_10_10_10_2,
+        .is_multi_hop = 1,
     };
 
-    fib_bfd_notify (BFD_LISTEN_EVENT_CREATE, &bfd_10_10_10_2);
+    fib_test_fib_notify (FIB_TEST_SESSION_CREATE, &session_10_10_10_2);
 
     /*
      * remove the adj-fib source whilst the session is present
@@ -8271,13 +8482,13 @@ fib_test_bfd (void)
                              FIB_ROUTE_PATH_FLAG_NONE);
 
     /*
-     * Before adding a recursive via the BFD tracked ADJ-FIBs,
+     * Before adding a recursive via the session tracked ADJ-FIBs,
      * bring one of the sessions UP, leave the other down
      */
-    bfd_10_10_10_1.local_state = BFD_STATE_up;
-    fib_bfd_notify (BFD_LISTEN_EVENT_UPDATE, &bfd_10_10_10_1);
-    bfd_10_10_10_2.local_state = BFD_STATE_down;
-    fib_bfd_notify (BFD_LISTEN_EVENT_UPDATE, &bfd_10_10_10_2);
+    session_10_10_10_1.is_up = 1;
+    fib_test_fib_notify (FIB_TEST_SESSION_UPDATE, &session_10_10_10_1);
+    session_10_10_10_2.is_up = 0;
+    fib_test_fib_notify (FIB_TEST_SESSION_UPDATE, &session_10_10_10_2);
 
     /*
      * A recursive prefix via both of the ADJ FIBs
@@ -8312,7 +8523,7 @@ fib_test_bfd (void)
     };
 
     /*
-     * A prefix via the adj-fib that is BFD down => DROP
+     * A prefix via the adj-fib that is session down => DROP
      */
     fei = fib_table_entry_path_add(0,
                                    &pfx_200_0_0_0_s_24,
@@ -8330,8 +8541,8 @@ fib_test_bfd (void)
              format_fib_prefix, &pfx_200_0_0_0_s_24);
 
     /*
-     * add a path via the UP BFD adj-fib.
-     *  we expect that the DOWN BFD ADJ FIB is not used.
+     * add a path via the UP session adj-fib.
+     *  we expect that the DOWN session ADJ FIB is not used.
      */
     fei = fib_table_entry_path_add(0,
                                    &pfx_200_0_0_0_s_24,
@@ -8349,15 +8560,15 @@ fib_test_bfd (void)
                                       FIB_FORW_CHAIN_TYPE_UNICAST_IP4,
                                       1,
                                       &lb_o_10_10_10_1),
-             "Recursive %U only UP BFD adj-fibs",
+             "Recursive %U only UP session adj-fibs",
              format_fib_prefix, &pfx_200_0_0_0_s_24);
 
     /*
-     * Send a BFD state change to UP - both sessions are now up
+     * Send a session state change to UP - both sessions are now up
      *  the recursive prefix should LB over both
      */
-    bfd_10_10_10_2.local_state = BFD_STATE_up;
-    fib_bfd_notify (BFD_LISTEN_EVENT_UPDATE, &bfd_10_10_10_2);
+    session_10_10_10_2.is_up = 1;
+    fib_test_fib_notify (FIB_TEST_SESSION_UPDATE, &session_10_10_10_2);
 
 
     FIB_TEST(!fib_test_validate_entry(fei,
@@ -8365,15 +8576,15 @@ fib_test_bfd (void)
                                       2,
                                       &lb_o_10_10_10_1,
                                       &lb_o_10_10_10_2),
-             "Recursive %U via both UP BFD adj-fibs",
+             "Recursive %U via both UP session adj-fibs",
              format_fib_prefix, &pfx_200_0_0_0_s_24);
 
     /*
-     * Send a BFD state change to DOWN
+     * Send a session state change to DOWN
      *  the recursive prefix should exclude the down
      */
-    bfd_10_10_10_2.local_state = BFD_STATE_down;
-    fib_bfd_notify (BFD_LISTEN_EVENT_UPDATE, &bfd_10_10_10_2);
+    session_10_10_10_2.is_up = 0;
+    fib_test_fib_notify (FIB_TEST_SESSION_UPDATE, &session_10_10_10_2);
 
 
     FIB_TEST(!fib_test_validate_entry(fei,
@@ -8384,30 +8595,30 @@ fib_test_bfd (void)
              format_fib_prefix, &pfx_200_0_0_0_s_24);
 
     /*
-     * Delete the BFD session while it is in the DOWN state.
+     * Delete the session while it is in the DOWN state.
      *  FIB should consider the entry's state as back up
      */
-    fib_bfd_notify (BFD_LISTEN_EVENT_DELETE, &bfd_10_10_10_2);
+    fib_test_fib_notify (FIB_TEST_SESSION_DELETE, &session_10_10_10_2);
 
     FIB_TEST(!fib_test_validate_entry(fei,
                                       FIB_FORW_CHAIN_TYPE_UNICAST_IP4,
                                       2,
                                       &lb_o_10_10_10_1,
                                       &lb_o_10_10_10_2),
-             "Recursive %U via both UP BFD adj-fibs post down session delete",
+             "Recursive %U via both UP session adj-fibs post down session delete",
              format_fib_prefix, &pfx_200_0_0_0_s_24);
 
     /*
-     * Delete the BFD other session while it is in the UP state.
+     * Delete the session other session while it is in the UP state.
      */
-    fib_bfd_notify (BFD_LISTEN_EVENT_DELETE, &bfd_10_10_10_1);
+    fib_test_fib_notify (FIB_TEST_SESSION_DELETE, &session_10_10_10_1);
 
     FIB_TEST(!fib_test_validate_entry(fei,
                                       FIB_FORW_CHAIN_TYPE_UNICAST_IP4,
                                       2,
                                       &lb_o_10_10_10_1,
                                       &lb_o_10_10_10_2),
-             "Recursive %U via both UP BFD adj-fibs post up session delete",
+             "Recursive %U via both UP session adj-fibs post up session delete",
              format_fib_prefix, &pfx_200_0_0_0_s_24);
 
     /*
@@ -8428,36 +8639,35 @@ fib_test_bfd (void)
     FIB_TEST(0 == adj_nbr_db_size(), "All adjacencies removed");
 
     /*
-     * Single-hop BFD tests
+     * Single-hop session tests
      */
-    bfd_10_10_10_1.hop_type = BFD_HOP_TYPE_SINGLE;
-    bfd_10_10_10_1.udp.key.sw_if_index = tm->hw[0]->sw_if_index;
+    session_10_10_10_1.is_multi_hop = 0;
 
     ai_10_10_10_1 = adj_nbr_add_or_lock(FIB_PROTOCOL_IP4,
                                         VNET_LINK_IP4,
                                         &nh_10_10_10_1,
                                         tm->hw[0]->sw_if_index);
-    bfd_10_10_10_1.udp.adj_index = ai_10_10_10_1;
+    session_10_10_10_1.adj_index = ai_10_10_10_1;
 
-    adj_bfd_notify(BFD_LISTEN_EVENT_CREATE, &bfd_10_10_10_1);
+    fib_test_adj_notify(FIB_TEST_SESSION_CREATE, &session_10_10_10_1);
 
     /*
-     * whilst the BFD session is not signalled, the adj is up
+     * whilst the session is not signalled, the adj is up
      */
     FIB_TEST(!adj_is_up(ai_10_10_10_1), "Adj state down on uninit session");
 
     /*
-     * bring the BFD session up
+     * bring the session up
      */
-    bfd_10_10_10_1.local_state = BFD_STATE_up;
-    adj_bfd_notify(BFD_LISTEN_EVENT_UPDATE, &bfd_10_10_10_1);
+    session_10_10_10_1.is_up = 1;
+    fib_test_adj_notify(FIB_TEST_SESSION_UPDATE, &session_10_10_10_1);
     FIB_TEST(adj_is_up(ai_10_10_10_1), "Adj state up on UP session");
 
     /*
-     * bring the BFD session down
+     * bring the session down
      */
-    bfd_10_10_10_1.local_state = BFD_STATE_down;
-    adj_bfd_notify(BFD_LISTEN_EVENT_UPDATE, &bfd_10_10_10_1);
+    session_10_10_10_1.is_up = 0;
+    fib_test_adj_notify(FIB_TEST_SESSION_UPDATE, &session_10_10_10_1);
     FIB_TEST(!adj_is_up(ai_10_10_10_1), "Adj state down on DOWN session");
 
     /*
@@ -8520,27 +8730,27 @@ fib_test_bfd (void)
                                       FIB_FORW_CHAIN_TYPE_UNICAST_IP4,
                                       1,
                                       &adj_o_10_10_10_2),
-             "BFD sourced %U via %U",
+             "session sourced %U via %U",
              format_fib_prefix, &pfx_5_5_5_5_s_32,
              format_ip_adjacency, ai_10_10_10_2, FORMAT_IP_ADJACENCY_NONE);
 
     /*
      * Bring up the down session - should now LB
      */
-    bfd_10_10_10_1.local_state = BFD_STATE_up;
-    adj_bfd_notify(BFD_LISTEN_EVENT_UPDATE, &bfd_10_10_10_1);
+    session_10_10_10_1.is_up = 1;
+    fib_test_adj_notify(FIB_TEST_SESSION_UPDATE, &session_10_10_10_1);
     FIB_TEST(!fib_test_validate_entry(fei,
                                       FIB_FORW_CHAIN_TYPE_UNICAST_IP4,
                                       2,
                                       &adj_o_10_10_10_1,
                                       &adj_o_10_10_10_2),
-             "BFD sourced %U via noth adjs",
+             "session sourced %U via noth adjs",
              format_fib_prefix, &pfx_5_5_5_5_s_32);
 
     /*
-     * remove the BFD session state from the adj
+     * remove the session state from the adj
      */
-    adj_bfd_notify(BFD_LISTEN_EVENT_DELETE, &bfd_10_10_10_1);
+    fib_test_adj_notify(FIB_TEST_SESSION_DELETE, &session_10_10_10_1);
 
     /*
      * clean-up
@@ -10538,7 +10748,9 @@ fib_test_sticky (void)
 #define N_PATHS 16
 
     fib_test_lb_bucket_t buckets[N_PATHS];
-    bfd_session_t bfds[N_PATHS] = {{0}};
+    fib_test_session_t sessions[N_PATHS] = {{0}};
+
+    fib_test_client_register();
 
     lb_count = pool_elts(load_balance_pool);
     pl_count = fib_path_list_pool_size();
@@ -10557,13 +10769,11 @@ fib_test_sticky (void)
         buckets[ii].type = FT_LB_ADJ;
         buckets[ii].adj.adj = ai;
 
-        bfds[ii].udp.key.peer_addr = nh;
-        bfds[ii].udp.key.sw_if_index = tm->hw[0]->sw_if_index;
-        bfds[ii].hop_type = BFD_HOP_TYPE_SINGLE;
-        bfds[ii].local_state = BFD_STATE_init;
-        adj_bfd_notify(BFD_LISTEN_EVENT_CREATE, &bfds[ii]);
-        bfds[ii].local_state = BFD_STATE_up;
-        adj_bfd_notify(BFD_LISTEN_EVENT_UPDATE, &bfds[ii]);
+        sessions[ii].peer_addr = nh;
+        sessions[ii].adj_index = ai;
+        fib_test_adj_notify(FIB_TEST_SESSION_CREATE, &sessions[ii]);
+        sessions[ii].is_up = 1;
+        fib_test_adj_notify(FIB_TEST_SESSION_UPDATE, &sessions[ii]);
     }
 
     for (ii = 0; ii < N_PATHS; ii++)
@@ -10609,8 +10819,8 @@ fib_test_sticky (void)
              "Setup OK");
 
     /* take down paths */
-    bfds[0].local_state = BFD_STATE_down;
-    adj_bfd_notify(BFD_LISTEN_EVENT_UPDATE, &bfds[0]);
+    sessions[0].is_up = 0;
+    fib_test_adj_notify(FIB_TEST_SESSION_UPDATE, &sessions[0]);
 
     fib_path_list_contribute_forwarding(pl_index,
                                         FIB_FORW_CHAIN_TYPE_UNICAST_IP4,
@@ -10637,8 +10847,8 @@ fib_test_sticky (void)
                                    &buckets[15]),
              "Failed at shut-down path 0");
 
-    bfds[7].local_state = BFD_STATE_down;
-    adj_bfd_notify(BFD_LISTEN_EVENT_UPDATE, &bfds[7]);
+    sessions[7].is_up = 0;
+    fib_test_adj_notify(FIB_TEST_SESSION_UPDATE, &sessions[7]);
 
     fib_path_list_contribute_forwarding(pl_index,
                                         FIB_FORW_CHAIN_TYPE_UNICAST_IP4,
@@ -10666,10 +10876,10 @@ fib_test_sticky (void)
              "Failed at shut-down path 7");
 
     /* paths back up */
-    bfds[0].local_state = BFD_STATE_up;
-    adj_bfd_notify(BFD_LISTEN_EVENT_UPDATE, &bfds[0]);
-    bfds[7].local_state = BFD_STATE_up;
-    adj_bfd_notify(BFD_LISTEN_EVENT_UPDATE, &bfds[7]);
+    sessions[0].is_up = 1;
+    fib_test_adj_notify(FIB_TEST_SESSION_UPDATE, &sessions[0]);
+    sessions[7].is_up = 1;
+    fib_test_adj_notify(FIB_TEST_SESSION_UPDATE, &sessions[7]);
 
     fib_path_list_contribute_forwarding(pl_index,
                                         FIB_FORW_CHAIN_TYPE_UNICAST_IP4,
@@ -10734,8 +10944,8 @@ fib_test_sticky (void)
                                    &buckets[2]),
              "non-power of 2");
 
-    bfds[1].local_state = BFD_STATE_down;
-    adj_bfd_notify(BFD_LISTEN_EVENT_UPDATE, &bfds[1]);
+    sessions[1].is_up = 0;
+    fib_test_adj_notify(FIB_TEST_SESSION_UPDATE, &sessions[1]);
 
     fib_path_list_contribute_forwarding(pl_index,
                                         FIB_FORW_CHAIN_TYPE_UNICAST_IP4,
@@ -10764,8 +10974,8 @@ fib_test_sticky (void)
                                    &buckets[2],
                                    &buckets[2]),
              "non-power of 2");
-    bfds[1].local_state = BFD_STATE_up;
-    adj_bfd_notify(BFD_LISTEN_EVENT_UPDATE, &bfds[1]);
+    sessions[1].is_up = 1;
+    fib_test_adj_notify(FIB_TEST_SESSION_UPDATE, &sessions[1]);
 
     fib_path_list_unlock(pl_index);
 
@@ -10807,8 +11017,8 @@ fib_test_sticky (void)
                                    &buckets[0]),
              "UCMP");
 
-    bfds[1].local_state = BFD_STATE_down;
-    adj_bfd_notify(BFD_LISTEN_EVENT_UPDATE, &bfds[1]);
+    sessions[1].is_up = 0;
+    fib_test_adj_notify(FIB_TEST_SESSION_UPDATE, &sessions[1]);
 
     fib_path_list_contribute_forwarding(pl_index,
                                         FIB_FORW_CHAIN_TYPE_UNICAST_IP4,
@@ -10834,8 +11044,8 @@ fib_test_sticky (void)
                                    &buckets[0],
                                    &buckets[0]),
              "UCMP");
-    bfds[1].local_state = BFD_STATE_up;
-    adj_bfd_notify(BFD_LISTEN_EVENT_UPDATE, &bfds[1]);
+    sessions[1].is_up = 1;
+    fib_test_adj_notify(FIB_TEST_SESSION_UPDATE, &sessions[1]);
 
     dpo_reset(&dpo);
     fib_path_list_unlock(pl_index);
@@ -11087,7 +11297,7 @@ fib_test (vlib_main_t * vm,
     }
     else if (unformat (input, "bfd"))
     {
-        res += fib_test_bfd();
+        res += fib_test_tracking();
     }
     else if (unformat (input, "inherit"))
     {
@@ -11106,7 +11316,7 @@ fib_test (vlib_main_t * vm,
         res += fib_test_v4();
         res += fib_test_v6();
         res += fib_test_ae();
-        res += fib_test_bfd();
+        res += fib_test_tracking();
         res += fib_test_pref();
         res += fib_test_label();
         res += fib_test_inherit();

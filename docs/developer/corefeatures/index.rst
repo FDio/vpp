@@ -12,7 +12,6 @@ Core Features
     punt
     ipsec
     crypto_devel
-    bfd_doc
     reassembly
     ipfix_doc
     span_doc
