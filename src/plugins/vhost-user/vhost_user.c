@@ -1134,8 +1134,7 @@ vhost_user_socket_read (clib_file_t * uf)
 
     case VHOST_USER_GET_PROTOCOL_FEATURES:
       msg.flags |= 4;
-      msg.u64 = (1 << VHOST_USER_PROTOCOL_F_LOG_SHMFD) |
-	(1 << VHOST_USER_PROTOCOL_F_MQ);
+      msg.u64 = VHOST_USER_PROTOCOL_FEATURES;
       msg.size = sizeof (msg.u64);
       vu_log_debug (vui, "if %d msg VHOST_USER_GET_PROTOCOL_FEATURES - "
 		    "reply 0x%016llx", vui->hw_if_index, msg.u64);
@@ -1189,6 +1188,21 @@ vhost_user_socket_read (clib_file_t * uf)
       vu_log_debug (vui, "unknown vhost-user message %d received. "
 		    "closing socket", msg.request);
       goto close_socket;
+    }
+
+  /* the messages with a reply of their own have it sent already */
+  if ((msg.flags & VHOST_USER_MSG_FLAGS_NEED_REPLY) && !(msg.flags & VHOST_USER_MSG_FLAGS_REPLY) &&
+      (vui->protocol_features & (1ULL << VHOST_USER_PROTOCOL_F_REPLY_ACK)))
+    {
+      msg.flags = (msg.flags & ~VHOST_USER_MSG_FLAGS_NEED_REPLY) | VHOST_USER_MSG_FLAGS_REPLY;
+      msg.size = sizeof (msg.u64);
+      msg.u64 = 0;
+      n = send (uf->file_descriptor, &msg, VHOST_USER_MSG_HDR_SZ + msg.size, 0);
+      if (n != (msg.size + VHOST_USER_MSG_HDR_SZ))
+	{
+	  vu_log_debug (vui, "could not send the reply ack");
+	  goto close_socket;
+	}
     }
 
   for (i = 0; i < VHOST_MEMORY_MAX_NREGIONS; i++)
