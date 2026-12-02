@@ -1814,6 +1814,25 @@ class IpsecTra4(object):
 
         self.send_and_expect(self.tra_if, pkts, self.tra_if)
 
+        """
+        The top of the sequence number space: a number inside the window
+        that was not received is accepted
+        """
+        Tl = seq_num(-5)
+        self.vapi.cli(f"test ipsec sa {p.scapy_tra_sa_id} seq {Tl:#x}")
+        pkts = [
+            (
+                Ether(src=self.tra_if.remote_mac, dst=self.tra_if.local_mac)
+                / p.scapy_tra_sa.encrypt(
+                    IP(src=self.tra_if.remote_ip4, dst=self.tra_if.local_ip4) / ICMP(),
+                    seq_num=seq,
+                )
+            )
+            for seq in range(Tl - 20, Tl - 10)
+        ]
+
+        self.send_and_expect(self.tra_if, pkts, self.tra_if)
+
     def verify_tra_anti_replay_algorithm(self):
         if self.params[socket.AF_INET].vpp_tra_sa.esn_en:
             self._verify_tra_anti_replay_algorithm_esn()
