@@ -421,6 +421,33 @@ vhost_user_vring_grow (vhost_user_intf_t *vui, u32 q)
   vui->num_qid = (q & 1) ? (q + 1) : (q + 2);
 }
 
+static u32
+vhost_user_msg_min_size (vhost_user_req_t req)
+{
+  switch (req)
+    {
+    case VHOST_USER_SET_FEATURES:
+    case VHOST_USER_SET_VRING_CALL:
+    case VHOST_USER_SET_VRING_KICK:
+    case VHOST_USER_SET_VRING_ERR:
+    case VHOST_USER_SET_PROTOCOL_FEATURES:
+      return sizeof (u64);
+    case VHOST_USER_SET_VRING_NUM:
+    case VHOST_USER_SET_VRING_BASE:
+    case VHOST_USER_GET_VRING_BASE:
+    case VHOST_USER_SET_VRING_ENABLE:
+      return sizeof (vhost_vring_state_t);
+    case VHOST_USER_SET_VRING_ADDR:
+      return sizeof (vhost_vring_addr_t);
+    case VHOST_USER_SET_MEM_TABLE:
+      return STRUCT_OFFSET_OF (vhost_user_memory_t, regions);
+    case VHOST_USER_SET_LOG_BASE:
+      return sizeof (vhost_user_log_t);
+    default:
+      return 0;
+    }
+}
+
 static clib_error_t *
 vhost_user_socket_read (clib_file_t * uf)
 {
@@ -495,6 +522,13 @@ vhost_user_socket_read (clib_file_t * uf)
   if ((msg.flags & 7) != 1)
     {
       vu_log_debug (vui, "malformed message received. closing socket");
+      goto close_socket;
+    }
+
+  if (msg.size > sizeof (msg) - VHOST_USER_MSG_HDR_SZ ||
+      msg.size < vhost_user_msg_min_size (msg.request))
+    {
+      vu_log_debug (vui, "invalid message size %u for request %u", msg.size, msg.request);
       goto close_socket;
     }
 
@@ -599,9 +633,12 @@ vhost_user_socket_read (clib_file_t * uf)
 	  goto close_socket;
 	}
 
-      if (msg.memory.nregions != number_of_fds)
+      if (msg.memory.nregions != number_of_fds ||
+	  msg.size < STRUCT_OFFSET_OF (vhost_user_memory_t, regions) +
+		       msg.memory.nregions * sizeof (vhost_user_memory_region_t))
 	{
-	  vu_log_debug (vui, "each memory region must have FD");
+	  vu_log_debug (vui, "each memory region must have FD and a "
+			     "descriptor");
 	  goto close_socket;
 	}
 
