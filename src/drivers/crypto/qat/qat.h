@@ -337,8 +337,8 @@ qat_ring_cfg_reg (qat_device_t *qd, u8 bank, u32 reg)
 }
 
 #define log_debug(dev, f, ...)                                                                     \
-  vlib_log (VLIB_LOG_LEVEL_DEBUG, qat_log.class, "%U" f, format_vnet_dev_log, (dev),               \
-	    clib_string_skip_prefix (__func__, "qat_"), ##__VA_ARGS__)
+  vlib_log (VLIB_LOG_LEVEL_DEBUG, qat_log.class, "%U" f, format_vnet_dev_log,                      \
+	    (dev) == 0 ? NULL : (dev), clib_string_skip_prefix (__func__, "qat_"), ##__VA_ARGS__)
 #define log_notice(dev, f, ...)                                                                    \
   vlib_log (VLIB_LOG_LEVEL_NOTICE, qat_log.class, "%U: " f, format_vnet_dev_addr, (dev),           \
 	    ##__VA_ARGS__)
