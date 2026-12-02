@@ -182,17 +182,12 @@ map_user_mem (vhost_user_intf_t *vui, uword addr, uword len)
 #define VHOST_LOG_PAGE 0x1000
 
 static_always_inline void
-vhost_user_log_dirty_pages_2 (vhost_user_intf_t * vui,
-			      u64 addr, u64 len, u8 is_host_address)
+vhost_user_log_dirty_pages_2 (vhost_user_intf_t *vui, u64 addr, u64 len)
 {
   if (PREDICT_TRUE (vui->log_base_addr == 0
 		    || !(vui->features & VIRTIO_FEATURE (VHOST_F_LOG_ALL))))
     {
       return;
-    }
-  if (is_host_address)
-    {
-      addr = pointer_to_uword (map_user_mem (vui, (uword) addr, len));
     }
   if (PREDICT_FALSE ((addr + len - 1) / VHOST_LOG_PAGE / 8 >= vui->log_size))
     {
@@ -209,14 +204,12 @@ vhost_user_log_dirty_pages_2 (vhost_user_intf_t * vui,
     }
 }
 
-#define vhost_user_log_dirty_ring(vui, vq, member)                            \
-  if (PREDICT_FALSE (vq->log_used))                                           \
-    {                                                                         \
-      vhost_user_log_dirty_pages_2 (                                          \
-	vui,                                                                  \
-	vq->log_guest_addr +                                                  \
-	  STRUCT_OFFSET_OF (vnet_virtio_vring_used_t, member),                \
-	sizeof (vq->used->member), 0);                                        \
+#define vhost_user_log_dirty_ring(vui, vq, member)                                                 \
+  if (PREDICT_FALSE (vq->log_used))                                                                \
+    {                                                                                              \
+      vhost_user_log_dirty_pages_2 (                                                               \
+	vui, vq->log_guest_addr + STRUCT_OFFSET_OF (vnet_virtio_vring_used_t, member),             \
+	sizeof (vq->used->member));                                                                \
     }
 
 static_always_inline u8 *

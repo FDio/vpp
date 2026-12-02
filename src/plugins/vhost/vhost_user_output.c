@@ -172,8 +172,8 @@ vhost_user_tx_copy (vhost_user_intf_t * vui, vhost_copy_t * cpy,
 	  clib_memcpy_fast (dst0, (void *) cpy[0].src, cpy[0].len);
 	  clib_memcpy_fast (dst1, (void *) cpy[1].src, cpy[1].len);
 
-	  vhost_user_log_dirty_pages_2 (vui, cpy[0].dst, cpy[0].len, 1);
-	  vhost_user_log_dirty_pages_2 (vui, cpy[1].dst, cpy[1].len, 1);
+	  vhost_user_log_dirty_pages_2 (vui, cpy[0].dst, cpy[0].len);
+	  vhost_user_log_dirty_pages_2 (vui, cpy[1].dst, cpy[1].len);
 	  copy_len -= 2;
 	  cpy += 2;
 	}
@@ -183,7 +183,7 @@ vhost_user_tx_copy (vhost_user_intf_t * vui, vhost_copy_t * cpy,
       if (PREDICT_FALSE (!(dst0 = map_guest_mem (vui, cpy->dst, cpy->len, map_hint))))
 	return 1;
       clib_memcpy_fast (dst0, (void *) cpy->src, cpy->len);
-      vhost_user_log_dirty_pages_2 (vui, cpy->dst, cpy->len, 1);
+      vhost_user_log_dirty_pages_2 (vui, cpy->dst, cpy->len);
       copy_len -= 1;
       cpy += 1;
     }
