@@ -28,8 +28,8 @@
 #include <vnet/interface/rx_queue_funcs.h>
 #include <vnet/interface/tx_queue_funcs.h>
 
-#include <vhost/vhost_user.h>
-#include <vhost/vhost_user_inline.h>
+#include <vhost-user/vhost_user.h>
+#include <vhost-user/inline.h>
 
 /**
  * @file

@@ -11,21 +11,21 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-add_vpp_plugin(vhost
+add_vpp_plugin(vhost-user
   SOURCES
   plugin.c
   vhost_user.c
-  vhost_user_api.c
-  vhost_user_input.c
-  vhost_user_output.c
+  api.c
+  input.c
+  output.c
   vhost_std.h
   vhost_user.h
-  vhost_user_inline.h
+  inline.h
   virtio_std.h
 
   MULTIARCH_SOURCES
-  vhost_user_input.c
-  vhost_user_output.c
+  input.c
+  output.c
 
   API_FILES
   vhost_user.api

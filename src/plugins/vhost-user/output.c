@@ -28,8 +28,8 @@
 #include <vnet/feature/feature.h>
 #include <vnet/ip/ip_psh_cksum.h>
 
-#include <vhost/vhost_user.h>
-#include <vhost/vhost_user_inline.h>
+#include <vhost-user/vhost_user.h>
+#include <vhost-user/inline.h>
 
 #include <vnet/gso/hdr_offset_parser.h>
 /*
