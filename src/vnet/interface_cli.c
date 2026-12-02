@@ -1891,7 +1891,7 @@ vnet_pcap_dispatch_trace_configure (vnet_pcap_dispatch_trace_args_t * a)
 			   pm->n_packets_captured, pm->file_name);
 	  error = pcap_write (pm);
 	  if (pm->flags & PCAP_MAIN_INIT_DONE)
-	    pcap_close (pm);
+	    vnet_error_report (pcap_close (pm));
 	  /* Report I/O errors... */
 	  if (error)
 	    {

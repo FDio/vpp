@@ -92,7 +92,7 @@ pg_output (vlib_main_t * vm, vlib_node_runtime_t * node, vlib_frame_t * frame)
   if ((pif->pcap_main.flags & PCAP_MAIN_INIT_DONE)
       && pif->pcap_main.n_packets_captured >=
       pif->pcap_main.n_packets_to_capture)
-    pcap_close (&pif->pcap_main);
+    vnet_error_report (pcap_close (&pif->pcap_main));
 
   if (n_gso_drop)
     pg_interface_counter_inline (vm, pif, node->node_index, n_gso_drop,

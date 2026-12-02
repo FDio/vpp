@@ -425,9 +425,8 @@ void ethernet_sw_interface_set_l2_mode_noport (vnet_main_t * vnm,
 void ethernet_set_rx_redirect (vnet_main_t * vnm, vnet_hw_interface_t * hi,
 			       u32 enable);
 
-clib_error_t *next_by_ethertype_init (next_by_ethertype_t * l3_next);
-clib_error_t *next_by_ethertype_register (next_by_ethertype_t * l3_next,
-					  u32 ethertype, u32 next_index);
+void next_by_ethertype_init (next_by_ethertype_t *l3_next);
+void next_by_ethertype_register (next_by_ethertype_t *l3_next, u32 ethertype, u32 next_index);
 
 __clib_export int vnet_create_loopback_interface (u32 *sw_if_indexp, u8 *mac_address,
 						  u8 is_specified, u32 user_instance);
