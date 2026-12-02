@@ -765,8 +765,15 @@ vhost_user_if_input (vlib_main_t *vm, vhost_user_main_t *vum,
 	      b_current = vlib_get_buffer (vm, bi_current);
 	    }
 
+	  /* A packet can need more copies than the array holds */
+	  if (PREDICT_FALSE (copy_len == VHOST_USER_COPY_ARRAY_N))
+	    {
+	      if (PREDICT_FALSE (vhost_user_input_copy (vui, cpu->copy, copy_len, &map_hint)))
+		vlib_error_count (vm, node->node_index, VHOST_USER_INPUT_FUNC_ERROR_MMAP_FAIL, 1);
+	      copy_len = 0;
+	    }
+
 	  /* Prepare a copy order executed later for the data */
-	  ASSERT (copy_len < VHOST_USER_COPY_ARRAY_N);
 	  vhost_copy_t *cpy = &cpu->copy[copy_len];
 	  copy_len++;
 	  u32 desc_data_l = desc_table[desc_current].len - desc_data_offset;
