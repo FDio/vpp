@@ -86,10 +86,7 @@ sfdp_acl_sample_process_one (sfdp_acl_main_t *vam, sfdp_session_t *session,
 	{
 	  /* Allow this flow and cache the decision in forward and reverse
 	   * direction */
-	  session->bitmaps[SFDP_FLOW_FORWARD] &=
-	    ~SFDP_SERVICE_MASK (sfdp_acl_sample);
-	  session->bitmaps[SFDP_FLOW_REVERSE] &=
-	    ~SFDP_SERVICE_MASK (sfdp_acl_sample);
+	  sfdp_session_service_disable (session, b[0], SFDP_SERVICE_MASK (sfdp_acl_sample));
 	}
     }
   else

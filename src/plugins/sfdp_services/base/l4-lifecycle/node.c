@@ -71,10 +71,7 @@ VLIB_NODE_FN (sfdp_l4_lifecycle_node)
        */
       if (session->proto == IP_PROTOCOL_TCP)
 	{
-	  session->bitmaps[SFDP_FLOW_FORWARD] &=
-	    ~SFDP_SERVICE_MASK (l4_lifecycle);
-	  session->bitmaps[SFDP_FLOW_REVERSE] &=
-	    ~SFDP_SERVICE_MASK (l4_lifecycle);
+	  sfdp_session_service_disable (session, b[0], SFDP_SERVICE_MASK (l4_lifecycle));
 	  sfdp_buffer (b[0])->service_bitmap |= SFDP_SERVICE_MASK (tcp_check);
 	  session->bitmaps[SFDP_FLOW_FORWARD] |= SFDP_SERVICE_MASK (tcp_check);
 	  session->bitmaps[SFDP_FLOW_REVERSE] |= SFDP_SERVICE_MASK (tcp_check);
