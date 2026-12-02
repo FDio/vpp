@@ -147,13 +147,15 @@ vl_api_get_api_json_t_handler (vl_api_get_api_json_t *mp)
   api_main_t *am = vlibapi_get_main ();
   int rv = 0, n = 0;
   const vl_api_desc_file_t **f;
-  u8 *s = 0;
+  /* kept for the next call, so that the reply macro cannot leak it */
+  static u8 *s;
 
   vl_api_registration_t *rp =
     vl_api_client_index_to_registration (mp->client_index);
   if (rp == 0)
     return;
 
+  vec_reset_length (s);
   s = format (s, "[\n");
   vec_foreach (f, am->desc_files)
     {
@@ -178,7 +180,6 @@ vl_api_get_api_json_t_handler (vl_api_get_api_json_t *mp)
 			  vl_api_c_string_to_api_string ((char *) s, &rmp->json);
 			}
 		    }));
-  vec_free (s);
 }
 
 static void
@@ -189,12 +190,14 @@ vl_api_get_api_msg_list_t_handler (vl_api_get_api_msg_list_t *mp)
   const vl_api_desc_file_t **f;
   int rv = 0;
   char *sep = "";
-  u8 *s = 0;
+  /* kept for the next call, so that the reply macro cannot leak it */
+  static u8 *s;
 
   vl_api_registration_t *rp = vl_api_client_index_to_registration (mp->client_index);
   if (rp == 0)
     return;
 
+  vec_reset_length (s);
   s = format (s, "[");
   vec_foreach (f, am->desc_files)
     for (u32 i = 0; i < f[0]->n_msgs; i++)
@@ -207,7 +210,6 @@ vl_api_get_api_msg_list_t_handler (vl_api_get_api_msg_list_t *mp)
 
   REPLY_MACRO3_END (VL_API_GET_API_MSG_LIST_REPLY, vec_len (s),
 		    ({ vl_api_c_string_to_api_string ((char *) s, &rmp->json); }));
-  vec_free (s);
 }
 
 static void
@@ -218,12 +220,14 @@ vl_api_get_api_msg_json_t_handler (vl_api_get_api_msg_json_t *mp)
   char *name = vl_api_from_api_to_new_c_string (&mp->msg_name);
   const vl_api_desc_file_t **f;
   int rv = -6; /* VNET_API_ERROR_NO_SUCH_ENTRY */
-  u8 *s = 0;
+  /* kept for the next call, so that the reply macro cannot leak it */
+  static u8 *s;
 
   vl_api_registration_t *rp = vl_api_client_index_to_registration (mp->client_index);
   if (rp == 0)
     goto done;
 
+  vec_reset_length (s);
   vec_foreach (f, am->desc_files)
     for (u32 i = 0; rv && i < f[0]->n_msgs; i++)
       {
@@ -246,7 +250,6 @@ vl_api_get_api_msg_json_t_handler (vl_api_get_api_msg_json_t *mp)
   REPLY_MACRO3_END (VL_API_GET_API_MSG_JSON_REPLY, vec_len (s),
 		    ({ vl_api_c_string_to_api_string ((char *) s, &rmp->json); }));
 done:
-  vec_free (s);
   vec_free (name);
 }
 

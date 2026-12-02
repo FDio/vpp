@@ -65,7 +65,7 @@ show_node_graphviz (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   clib_error_t *error = 0;
   vlib_node_main_t *nm = &vm->node_main;
-  vlib_node_t **nodes = nm->nodes;
+  vlib_node_t **nodes = nm->nodes, **nodes_copy = 0;
   u8 *chroot_filename = 0;
   int fd = -1;
   uword *active = 0;
@@ -165,7 +165,8 @@ show_node_graphviz (vlib_main_t *vm, cli_ctx_t *ctx)
 
       /* Updating the stats for multithreaded use cases.
        * We need to dup the nodes to sum the stats from all threads.*/
-      nodes = vec_dup (nm->nodes);
+      nodes_copy = vec_dup (nm->nodes);
+      nodes = nodes_copy;
       for (i = 1; i < vlib_get_n_threads (); i++)
 	{
 	  vlib_node_main_t *nm_clone;
@@ -253,8 +254,7 @@ show_node_graphviz (vlib_main_t *vm, cli_ctx_t *ctx)
 
   clib_bitmap_free (active);
   vec_free (chroot_filename);
-  if (filter)
-    vec_free (nodes);
+  vec_free (nodes_copy);
   if (fd >= 0)
     close (fd);
   return error;
