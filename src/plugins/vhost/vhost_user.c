@@ -58,6 +58,17 @@ get_huge_page_size (int fd)
 }
 
 static void
+vhost_user_unmap_log (vhost_user_intf_t *vui)
+{
+  if (vui->log_map_addr)
+    munmap (vui->log_map_addr, vui->log_map_sz);
+
+  vui->log_map_addr = 0;
+  vui->log_base_addr = 0;
+  vui->log_size = 0;
+}
+
+static void
 unmap_all_mem_regions (vhost_user_intf_t * vui)
 {
   int i, r, q;
@@ -356,6 +367,7 @@ vhost_user_if_disconnect (vhost_user_intf_t * vui)
   FOR_ALL_VHOST_RX_TXQ (q, vui) { vhost_user_vring_close (vui, q); }
 
   unmap_all_mem_regions (vui);
+  vhost_user_unmap_log (vui);
   vu_log_debug (vui, "interface ifindex %d disconnected", vui->sw_if_index);
 }
 
@@ -1045,6 +1057,12 @@ vhost_user_socket_read (clib_file_t * uf)
 	  goto close_socket;
 	}
 
+      if (number_of_fds != 1)
+	{
+	  vu_log_debug (vui, "VHOST_USER_SET_LOG_BASE requires one fd");
+	  goto close_socket;
+	}
+
       fd = fds[0];
       /* align size to page */
       long page_sz = get_huge_page_size (fd);
@@ -1065,8 +1083,10 @@ vhost_user_socket_read (clib_file_t * uf)
 	}
 
       vlib_worker_thread_barrier_sync (vm);
-      vui->log_base_addr = log_base_addr;
-      vui->log_base_addr += msg.log.offset;
+      vhost_user_unmap_log (vui);
+      vui->log_map_addr = log_base_addr;
+      vui->log_map_sz = map_sz;
+      vui->log_base_addr = log_base_addr + msg.log.offset;
       vui->log_size = msg.log.size;
       vlib_worker_thread_barrier_release (vm);
 
@@ -1672,6 +1692,7 @@ vhost_user_vui_init (vnet_main_t * vnm, vhost_user_intf_t * vui,
   vui->feature_mask = args->feature_mask;
   vui->clib_file_index = ~0;
   vui->log_base_addr = 0;
+  vui->log_map_addr = 0;
   vui->if_index = vui - vum->vhost_user_interfaces;
   vui->enable_gso = args->enable_gso;
   vui->enable_event_idx = args->enable_event_idx;
