@@ -815,7 +815,7 @@ bfd_add_sha1_auth_section (vlib_main_t *vm, vlib_buffer_t *b,
   pkt->pkt.head.length += sizeof (*auth);
   bfd_pkt_set_auth_present (&pkt->pkt);
   clib_memset (auth, 0, sizeof (*auth));
-  auth->type_len.type = bs->auth.curr_key->auth_type;
+  auth->type_len.type = bfd_auth_curr_key (bs)->auth_type;
   /*
    * only meticulous authentication types require incrementing seq number
    * for every message, but doing so doesn't violate the RFC
@@ -828,8 +828,7 @@ bfd_add_sha1_auth_section (vlib_main_t *vm, vlib_buffer_t *b,
    * first copy the password into the packet, then calculate the hash
    * and finally replace the password with the calculated hash
    */
-  clib_memcpy (auth->hash, bs->auth.curr_key->key,
-	       sizeof (bs->auth.curr_key->key));
+  clib_memcpy (auth->hash, bfd_auth_curr_key (bs)->key, sizeof (bfd_auth_curr_key (bs)->key));
   unsigned char hash[sizeof (auth->hash)];
 
   ctx = vnet_crypto_hash_ctx_create (VNET_CRYPTO_HASH_ALG_SHA1_160);
@@ -849,9 +848,9 @@ static void
 bfd_add_auth_section (vlib_main_t *vm, vlib_buffer_t *b, bfd_session_t *bs)
 {
   bfd_main_t *bm = &bfd_main;
-  if (bs->auth.curr_key)
+  if (bfd_auth_curr_key (bs))
     {
-      const bfd_auth_type_e auth_type = bs->auth.curr_key->auth_type;
+      const bfd_auth_type_e auth_type = bfd_auth_curr_key (bs)->auth_type;
       switch (auth_type)
 	{
 	case BFD_AUTH_TYPE_reserved:
@@ -1456,6 +1455,8 @@ bfd_get_session (bfd_main_t * bm, bfd_transport_e t)
   pool_get (bm->sessions, result);
   clib_memset (result, 0, sizeof (*result));
   result->bs_idx = result - bm->sessions;
+  result->auth.curr_key_index = ~0;
+  result->auth.next_key_index = ~0;
   result->transport = t;
   const unsigned limit = 1000;
   unsigned counter = 0;
@@ -1493,13 +1494,13 @@ bfd_put_session (bfd_main_t * bm, bfd_session_t * bs)
 
   vlib_log_info (bm->log_class, "delete session: %U",
 		 format_bfd_session_brief, bs);
-  if (bs->auth.curr_key)
+  if (bfd_auth_curr_key (bs))
     {
-      --bs->auth.curr_key->use_count;
+      --bfd_auth_curr_key (bs)->use_count;
     }
-  if (bs->auth.next_key)
+  if (bfd_auth_next_key (bs))
     {
-      --bs->auth.next_key->use_count;
+      --bfd_auth_next_key (bs)->use_count;
     }
   hash_unset (bm->session_by_disc, bs->local_discr);
   vlib_zero_combined_counter (&bm->rx_counter, bs->bs_idx);
@@ -1592,16 +1593,15 @@ bfd_verify_pkt_common (const bfd_pkt_t *pkt)
 static void
 bfd_session_switch_auth_to_next (bfd_session_t * bs)
 {
-  BFD_DBG ("Switching authentication key from %U to %U for bs_idx=%u",
-	   format_bfd_auth_key, bs->auth.curr_key, format_bfd_auth_key,
-	   bs->auth.next_key, bs->bs_idx);
+  BFD_DBG ("Switching authentication key from %U to %U for bs_idx=%u", format_bfd_auth_key,
+	   bfd_auth_curr_key (bs), format_bfd_auth_key, bfd_auth_next_key (bs), bs->bs_idx);
   bs->auth.is_delayed = 0;
-  if (bs->auth.curr_key)
+  if (bfd_auth_curr_key (bs))
     {
-      --bs->auth.curr_key->use_count;
+      --bfd_auth_curr_key (bs)->use_count;
     }
-  bs->auth.curr_key = bs->auth.next_key;
-  bs->auth.next_key = NULL;
+  bs->auth.curr_key_index = bs->auth.next_key_index;
+  bs->auth.next_key_index = ~0;
   bs->auth.curr_bfd_key_id = bs->auth.next_bfd_key_id;
 }
 
@@ -1818,15 +1818,14 @@ bfd_verify_pkt_auth (vlib_main_t * vm, const bfd_pkt_t * pkt, u16 pkt_size,
   if (bfd_pkt_get_auth_present (pkt))
     {
       /* authentication present in packet */
-      if (!bs->auth.curr_key)
+      if (!bfd_auth_curr_key (bs))
 	{
 	  /* currently not using authentication - can we turn it on? */
-	  if (bs->auth.is_delayed && bs->auth.next_key)
+	  if (bs->auth.is_delayed && bfd_auth_next_key (bs))
 	    {
 	      /* yes, switch is scheduled - make sure the auth is valid */
-	      if (bfd_verify_pkt_auth_key (vm, pkt, pkt_size, bs,
-					   bs->auth.next_bfd_key_id,
-					   bs->auth.next_key))
+	      if (bfd_verify_pkt_auth_key (vm, pkt, pkt_size, bs, bs->auth.next_bfd_key_id,
+					   bfd_auth_next_key (bs)))
 		{
 		  /* auth matches next key, do the switch, packet is valid */
 		  bfd_session_switch_auth_to_next (bs);
@@ -1837,9 +1836,8 @@ bfd_verify_pkt_auth (vlib_main_t * vm, const bfd_pkt_t * pkt, u16 pkt_size,
       else
 	{
 	  /* yes, using authentication, verify the key */
-	  if (bfd_verify_pkt_auth_key (vm, pkt, pkt_size, bs,
-				       bs->auth.curr_bfd_key_id,
-				       bs->auth.curr_key))
+	  if (bfd_verify_pkt_auth_key (vm, pkt, pkt_size, bs, bs->auth.curr_bfd_key_id,
+				       bfd_auth_curr_key (bs)))
 	    {
 	      /* verification passed, packet is valid */
 	      return 1;
@@ -1847,12 +1845,11 @@ bfd_verify_pkt_auth (vlib_main_t * vm, const bfd_pkt_t * pkt, u16 pkt_size,
 	  else
 	    {
 	      /* verification failed - but maybe we need to switch key */
-	      if (bs->auth.is_delayed && bs->auth.next_key)
+	      if (bs->auth.is_delayed && bfd_auth_next_key (bs))
 		{
 		  /* delayed switch present, verify if that key works */
-		  if (bfd_verify_pkt_auth_key (vm, pkt, pkt_size, bs,
-					       bs->auth.next_bfd_key_id,
-					       bs->auth.next_key))
+		  if (bfd_verify_pkt_auth_key (vm, pkt, pkt_size, bs, bs->auth.next_bfd_key_id,
+					       bfd_auth_next_key (bs)))
 		    {
 		      /* auth matches next key, switch key, packet is valid */
 		      bfd_session_switch_auth_to_next (bs);
@@ -1871,10 +1868,10 @@ bfd_verify_pkt_auth (vlib_main_t * vm, const bfd_pkt_t * pkt, u16 pkt_size,
 		   "(auth not present)", pkt_size);
 	  return 0;
 	}
-      if (bs->auth.curr_key)
+      if (bfd_auth_curr_key (bs))
 	{
 	  /* currently authenticating - could we turn it off? */
-	  if (bs->auth.is_delayed && !bs->auth.next_key)
+	  if (bs->auth.is_delayed && !bfd_auth_next_key (bs))
 	    {
 	      /* yes, delayed switch to NULL key is scheduled */
 	      bfd_session_switch_auth_to_next (bs);
@@ -2084,8 +2081,8 @@ format_bfd_session (u8 * s, va_list * args)
 	      bs->local_detect_mult, bs->remote_min_rx_usec, bs->remote_min_echo_rx_usec,
 	      (bs->remote_demand ? "yes" : "no"), bfd_poll_state_string (bs->poll_state),
 	      bs->auth.local_seq_number, bs->auth.remote_seq_number,
-	      (bs->auth.is_delayed ? "yes" : "no"), format_bfd_auth_key, bs->auth.curr_key,
-	      format_bfd_auth_key, bs->auth.next_key);
+	      (bs->auth.is_delayed ? "yes" : "no"), format_bfd_auth_key, bfd_auth_curr_key (bs),
+	      format_bfd_auth_key, bfd_auth_next_key (bs));
   return s;
 }
 
@@ -2129,32 +2126,32 @@ bfd_auth_activate (bfd_session_t * bs, u32 conf_key_id,
   bfd_auth_key_t *key = pool_elt_at_index (bm->auth_keys, key_idx);
   if (is_delayed)
     {
-      if (bs->auth.next_key == key && bs->auth.next_bfd_key_id == bfd_key_id)
+      if (bs->auth.next_key_index == key_idx && bs->auth.next_bfd_key_id == bfd_key_id)
 	{
 	  /* already using this key, no changes required */
 	  return 0;
 	}
-      if (bs->auth.next_key != key)
+      if (bs->auth.next_key_index != key_idx)
 	{
 	  ++key->use_count;
-	  bs->auth.next_key = key;
+	  bs->auth.next_key_index = key_idx;
 	}
       bs->auth.next_bfd_key_id = bfd_key_id;
       bs->auth.is_delayed = 1;
     }
   else
     {
-      if (bs->auth.curr_key == key && bs->auth.curr_bfd_key_id == bfd_key_id)
+      if (bs->auth.curr_key_index == key_idx && bs->auth.curr_bfd_key_id == bfd_key_id)
 	{
 	  /* already using this key, no changes required */
 	  return 0;
 	}
       ++key->use_count;
-      if (bs->auth.curr_key)
+      if (bfd_auth_curr_key (bs))
 	{
-	  --bs->auth.curr_key->use_count;
+	  --bfd_auth_curr_key (bs)->use_count;
 	}
-      bs->auth.curr_key = key;
+      bs->auth.curr_key_index = key_idx;
       bs->auth.curr_bfd_key_id = bfd_key_id;
       bs->auth.is_delayed = 0;
     }
@@ -2171,10 +2168,10 @@ bfd_auth_deactivate (bfd_session_t * bs, u8 is_delayed)
   if (!is_delayed)
     {
       /* not delayed - deactivate the current key right now */
-      if (bs->auth.curr_key)
+      if (bfd_auth_curr_key (bs))
 	{
-	  --bs->auth.curr_key->use_count;
-	  bs->auth.curr_key = NULL;
+	  --bfd_auth_curr_key (bs)->use_count;
+	  bs->auth.curr_key_index = ~0;
 	}
       bs->auth.is_delayed = 0;
     }
@@ -2189,10 +2186,10 @@ bfd_auth_deactivate (bfd_session_t * bs, u8 is_delayed)
    * from this point forward, or it is delayed, in which case the next_key
    * needs to be set to NULL to make it so in the future
    */
-  if (bs->auth.next_key)
+  if (bfd_auth_next_key (bs))
     {
-      --bs->auth.next_key->use_count;
-      bs->auth.next_key = NULL;
+      --bfd_auth_next_key (bs)->use_count;
+      bs->auth.next_key_index = ~0;
     }
   BFD_DBG ("\nSession auth modified: %U", format_bfd_session, bs);
   vlib_log_info (bm->log_class, "session auth modified: %U",

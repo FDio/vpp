@@ -192,14 +192,17 @@ typedef struct bfd_session_s
   /** authentication information */
   struct
   {
-    /** current key in use */
-    bfd_auth_key_t *curr_key;
+    /**
+     * index of the current key in use in the pool of keys, ~0 if none, an
+     * index because adding a key may move the pool
+     */
+    u32 curr_key_index;
 
     /**
      * set to next key to use if delayed switch is enabled - in that case
      * the key is switched when first incoming packet is signed with next_key
      */
-    bfd_auth_key_t *next_key;
+    u32 next_key_index;
 
     /** sequence number incremented occasionally or always (if meticulous) */
     u32 local_seq_number;
@@ -324,6 +327,26 @@ typedef struct
 } bfd_main_t;
 
 extern bfd_main_t bfd_main;
+
+/** current key in use, NULL if none */
+static_always_inline bfd_auth_key_t *
+bfd_auth_curr_key (const bfd_session_t *bs)
+{
+  if (bs->auth.curr_key_index == ~0)
+    return 0;
+
+  return pool_elt_at_index (bfd_main.auth_keys, bs->auth.curr_key_index);
+}
+
+/** key to use after the delayed switch, NULL if none */
+static_always_inline bfd_auth_key_t *
+bfd_auth_next_key (const bfd_session_t *bs)
+{
+  if (bs->auth.next_key_index == ~0)
+    return 0;
+
+  return pool_elt_at_index (bfd_main.auth_keys, bs->auth.next_key_index);
+}
 
 /** Packet counters */
 #define foreach_bfd_error(F)                                                  \
