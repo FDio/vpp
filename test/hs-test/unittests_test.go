@@ -23,6 +23,7 @@ func runUnitTest(s *NoTopoSuite, vppCmd string) {
 
 func HttpUnitTest(s *NoTopoSuite) {
 	runUnitTest(s, "test http all")
+	runUnitTest(s, "test http-cli-client continue")
 }
 
 func HttpListenerMetadataMWTest(s *NoTopoSuite) {
