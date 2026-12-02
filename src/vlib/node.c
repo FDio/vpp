@@ -904,7 +904,7 @@ vlib_node_set_march_variant (vlib_main_t *vm, u32 node_index,
   return -1;
 }
 
-clib_error_t *
+void
 vlib_node_main_lazy_next_update (vlib_main_t *vm)
 {
   vlib_node_main_t *nm = &vm->node_main;
@@ -928,5 +928,4 @@ vlib_node_main_lazy_next_update (vlib_main_t *vm)
 	  vlib_node_add_named_next_with_slot (vm, n->index, a, nni);
 	}
     }
-  return 0;
 }
