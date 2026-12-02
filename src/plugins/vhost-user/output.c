@@ -56,7 +56,8 @@ extern vnet_device_class_t vhost_user_device_class;
   _ (PKT_DROP_NOMRG, "tx packet drops (cannot merge descriptors)")                                 \
   _ (MMAP_FAIL, "mmap failure")                                                                    \
   _ (BAD_DESC_IDX, "invalid descriptor index")                                                     \
-  _ (INDIRECT_OVERFLOW, "indirect descriptor table overflow")
+  _ (INDIRECT_OVERFLOW, "indirect descriptor table overflow")                                      \
+  _ (SHORT_DESC, "descriptor shorter than the virtio header")
 
 typedef enum
 {
@@ -455,6 +456,11 @@ retry:
       desc_len = vui->virtio_net_hdr_sz;
       buffer_map_addr = desc_table[desc_index].addr;
       buffer_len = desc_table[desc_index].len;
+      if (PREDICT_FALSE (buffer_len < vui->virtio_net_hdr_sz))
+	{
+	  error = VHOST_USER_TX_FUNC_ERROR_SHORT_DESC;
+	  goto done;
+	}
 
       /* Get a header from the header array */
       vnet_virtio_net_hdr_mrg_rxbuf_t *hdr = &cpu->tx_headers[tx_headers_len];
@@ -572,7 +578,14 @@ retry:
 		}
 	    }
 
-	  ASSERT (copy_len < VHOST_USER_COPY_ARRAY_N);
+	  /* A packet can need more copies than the array holds */
+	  if (PREDICT_FALSE (copy_len == VHOST_USER_COPY_ARRAY_N))
+	    {
+	      if (PREDICT_FALSE (vhost_user_tx_copy (vui, cpu->copy, copy_len, &map_hint)))
+		vlib_error_count (vm, node->node_index, VHOST_USER_TX_FUNC_ERROR_MMAP_FAIL, 1);
+	      copy_len = 0;
+	    }
+
 	  vhost_copy_t *cpy = &cpu->copy[copy_len];
 	  copy_len++;
 	  cpy->len = bytes_left;
@@ -794,6 +807,11 @@ retry:
       desc_len = vui->virtio_net_hdr_sz;
       buffer_map_addr = desc_table[desc_index].addr;
       buffer_len = desc_table[desc_index].len;
+      if (PREDICT_FALSE (buffer_len < vui->virtio_net_hdr_sz))
+	{
+	  error = VHOST_USER_TX_FUNC_ERROR_SHORT_DESC;
+	  goto done;
+	}
 
       {
 	// Get a header from the header array
@@ -910,7 +928,14 @@ retry:
 	    }
 
 	  {
-	    ASSERT (copy_len < VHOST_USER_COPY_ARRAY_N);
+	    /* A packet can need more copies than the array holds */
+	    if (PREDICT_FALSE (copy_len == VHOST_USER_COPY_ARRAY_N))
+	      {
+		if (PREDICT_FALSE (vhost_user_tx_copy (vui, cpu->copy, copy_len, &map_hint)))
+		  vlib_error_count (vm, node->node_index, VHOST_USER_TX_FUNC_ERROR_MMAP_FAIL, 1);
+		copy_len = 0;
+	      }
+
 	    vhost_copy_t *cpy = &cpu->copy[copy_len];
 	    copy_len++;
 	    cpy->len = bytes_left;
