@@ -395,8 +395,9 @@ ipsec_sa_anti_replay_and_sn_advance (const ipsec_sa_inb_rt_t *irt, u32 seq,
       if (PREDICT_TRUE (seq > exp_lo))
 	return 0;
 
-      /* does the packet fall out on the left of the window */
-      if (exp_lo >= seq + window_size)
+      /* does the packet fall out on the left of the window. seq <= exp_lo
+       * here, so the difference cannot wrap; seq + window_size can */
+      if (exp_lo - seq >= window_size)
 	return 1;
 
       return ipsec_sa_anti_replay_check (irt, window_size, seq);
