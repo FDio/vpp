@@ -1,6 +1,8 @@
 package main
 
 import (
+	"strings"
+
 	. "fd.io/hs-test/infra"
 )
 
@@ -21,7 +23,8 @@ func runUnitTest(s *NoTopoSuite, vppCmd string) {
 	o := vpp.Vppctl(vppCmd)
 	Log(o)
 	AssertNotContains(o, "FAIL:")
-	AssertContains(o, "SUCCESS")
+	output := strings.TrimSpace(o)
+	AssertEqual("SUCCESS", output[strings.LastIndexByte(output, '\n')+1:], "expected the CLI suite to finish")
 }
 
 func HttpUnitTest(s *NoTopoSuite) {

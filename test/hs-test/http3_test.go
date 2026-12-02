@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -12,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"testing"
+	"testing/iotest"
 	"time"
 
 	. "fd.io/hs-test/infra"
@@ -31,9 +34,12 @@ func init() {
 	RegisterH3Tests(Http3GetTest, Http3AltSvcCompoundListenerTest, Http3DownloadTest, Http3PostTest, Http3UploadTest, Http3ClientGetRepeatTest,
 		Http3MethodsClientTest, Http3HeadResponseCloseTest,
 		Http3HeadClientReuseTest, Http3InterimResponsesTest, Http3HeadContentLengthTest,
+		Http3ExpectContinueClientTest, Http3ExpectContinueServerTest, Http3ExpectContinueServerLifecycleTest,
+		Http3ClientQueuedRequestFlushTest,
+		Http3ExpectContinueStreamingRejectionTest, Http3ExpectContinueFixedRejectionTest,
 		Http3ClientGetMultiplexingTest, Http3PeerResetStream, Http3ClientRequestIncompleteTest,
 		Http3RequestFinCompleteTest, Http3RequestFinErrorsTest,
-		Http3ServerHeadersPrefixTest, Http3ClientHeadersPrefixTest,
+		Http3ServerHeadersPrefixTest, Http3ClientHeadersPrefixTest, Http3ClientDataBeforeHeadersTest,
 		Http3ClientStreamingBodyTest, Http3ClientStreamingAbortTest, Http3ClientStreamingChildAbortTest, Http3ClientStreamingBodylessTest,
 		Http3ServerStreamingBodyTest, Http3ServerStreamingMultiplexingTest,
 		Http3ServerStreamingFramingTest, Http3ServerStreamingRejectedTest,
@@ -83,10 +89,20 @@ func http3TestSessionCleanupServer(s *Http3Suite) {
 
 // A raw QUIC peer controls DATA framing and FIN independently of Content-Length.
 func http3StreamingRxServer(s *Http3Suite, waitForClose bool, respond func(*quic.Conn, *quic.Stream) error) (*quic.Listener, string, <-chan error, func()) {
+	return http3RxServer(s, waitForClose, nil, func(conn *quic.Conn, stream *quic.Stream) error {
+		// Receiving request FIN exercises response RX after the client shut TX.
+		if _, err := io.Copy(io.Discard, stream); err != nil {
+			return err
+		}
+		return respond(conn, stream)
+	})
+}
+
+func http3RxServer(s *Http3Suite, waitForClose bool, config *quic.Config, respond func(*quic.Conn, *quic.Stream) error) (*quic.Listener, string, <-chan error, func()) {
 	certificate, err := tls.LoadX509KeyPair("resources/cert/localhost.crt", "resources/cert/localhost.key")
 	AssertNil(err)
 	listener, err := quic.ListenAddr(net.JoinHostPort(s.HostAddr(), "0"),
-		&tls.Config{Certificates: []tls.Certificate{certificate}, NextProtos: []string{"h3"}}, nil)
+		&tls.Config{Certificates: []tls.Certificate{certificate}, NextProtos: []string{"h3"}}, config)
 	AssertNil(err)
 	done := make(chan error, 1)
 	clientFinished := make(chan struct{})
@@ -114,10 +130,6 @@ func http3StreamingRxServer(s *Http3Suite, waitForClose bool, respond func(*quic
 			}
 			deadline, _ := ctx.Deadline()
 			stream.SetDeadline(deadline)
-			// Receiving request FIN exercises response RX after the client shut TX.
-			if _, err = io.Copy(io.Discard, stream); err != nil {
-				return err
-			}
 			if err = respond(conn, stream); err != nil {
 				return err
 			}
@@ -138,6 +150,569 @@ func http3StreamingRxServer(s *Http3Suite, waitForClose bool, respond func(*quic
 		done <- run()
 	}()
 	return listener, listener.Addr().String(), done, finish
+}
+
+func http3ReadExpectFrame(reader *bufio.Reader, wantType uint64) ([]byte, error) {
+	return http3ReadExpectFrameWithStart(reader, wantType, nil)
+}
+
+func http3ReadExpectFrameWithStart(reader *bufio.Reader, wantType uint64, onFirstData func() error) (_ []byte, err error) {
+	if _, err := reader.Peek(1); err != nil {
+		return nil, err
+	}
+	// EOF after the first byte of a frame means the frame was truncated.
+	defer func() {
+		if err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
+	}()
+
+	frameType, err := quicvarint.Read(reader)
+	if err != nil {
+		return nil, err
+	}
+	if frameType != wantType {
+		return nil, fmt.Errorf("expected frame type %d, got %d", wantType, frameType)
+	}
+	length, err := quicvarint.Read(reader)
+	if err != nil {
+		return nil, err
+	}
+	if length > 4<<20 {
+		return nil, fmt.Errorf("unexpected frame length %d", length)
+	}
+	payload := make([]byte, int(length))
+	remaining := payload
+	if onFirstData != nil && len(payload) > 0 {
+		if _, err = io.ReadFull(reader, payload[:1]); err != nil {
+			return payload, err
+		}
+		if err = onFirstData(); err != nil {
+			return payload, err
+		}
+		remaining = payload[1:]
+	}
+	_, err = io.ReadFull(reader, remaining)
+	return payload, err
+}
+
+func TestHttp3ReadExpectFrameEOF(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		frameType uint64
+		payload   []byte
+	}{
+		{name: "empty DATA"},
+		{name: "DATA", payload: []byte("body")},
+		{name: "multi-byte header", frameType: 64, payload: bytes.Repeat([]byte{'x'}, 64)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			frame := http3FinFrame(tc.frameType, tc.payload)
+			for end := range len(frame) {
+				want := io.ErrUnexpectedEOF
+				if end == 0 {
+					want = io.EOF
+				}
+				reader := bufio.NewReader(iotest.OneByteReader(bytes.NewReader(frame[:end])))
+				if _, err := http3ReadExpectFrame(reader, tc.frameType); err != want {
+					t.Errorf("frame prefix length %d: got %v, want %v", end, err, want)
+				}
+			}
+			reader := bufio.NewReader(iotest.OneByteReader(bytes.NewReader(frame)))
+			payload, err := http3ReadExpectFrame(reader, tc.frameType)
+			if err != nil || !bytes.Equal(payload, tc.payload) {
+				t.Fatalf("complete frame: got payload %q and error %v", payload, err)
+			}
+			if _, err := http3ReadExpectFrame(reader, tc.frameType); err != io.EOF {
+				t.Errorf("after complete frame: got %v, want EOF", err)
+			}
+		})
+	}
+}
+
+func http3ReadExpectRequestHeaders(reader *bufio.Reader) (expect string, hasContentLength bool, err error) {
+	headers, err := http3ReadExpectFrame(reader, 1)
+	if err != nil {
+		return "", false, err
+	}
+	decode := qpack.NewDecoder().Decode(headers)
+	for {
+		field, err := decode()
+		if err == io.EOF {
+			return expect, hasContentLength, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		switch field.Name {
+		case "expect":
+			expect = field.Value
+		case "content-length":
+			hasContentLength = true
+		}
+	}
+}
+
+func Http3ExpectContinueClientTest(s *Http3Suite) {
+	vpp := s.Containers.Vpp.VppInstance
+	var failures []string
+	for _, tc := range httpExpectClientCases() {
+		listener, address, done, finish := http3RxServer(s, false, nil, func(_ *quic.Conn, stream *quic.Stream) error {
+			reader := bufio.NewReader(stream)
+			expect, _, err := http3ReadExpectRequestHeaders(reader)
+			if err != nil {
+				return err
+			}
+			if tc.action != "empty" && !strings.EqualFold(expect, "100-continue") {
+				return fmt.Errorf("missing 100-continue expectation in request")
+			}
+			quiet := func() error { return httpExpectNoBytes(reader, stream.SetReadDeadline) }
+			final := func(status, body string) error {
+				wire, err := http3ResponseTestHeaders(status, [][2]string{{"content-length", strconv.Itoa(len(body))}})
+				if err != nil {
+					return err
+				}
+				if _, err := stream.Write(append(wire, http3FinFrame(0, []byte(body))...)); err != nil {
+					return err
+				}
+				return stream.Close()
+			}
+			peer := httpExpectClientPeer{
+				quiet:           quiet,
+				setReadDeadline: stream.SetReadDeadline,
+				interim: func(status string, fragmented bool) error {
+					wire, err := http3ResponseTestHeaders(status, nil)
+					if err != nil {
+						return err
+					}
+					if fragmented {
+						if _, err := stream.Write(wire[:len(wire)-1]); err != nil {
+							return err
+						}
+						if err := quiet(); err != nil {
+							return fmt.Errorf("before the last byte of interim HEADERS: %w", err)
+						}
+						wire = wire[len(wire)-1:]
+					}
+					_, err = stream.Write(wire)
+					return err
+				},
+				upload: func(onFirstData func() error) (string, error) {
+					var body strings.Builder
+					for {
+						data, err := http3ReadExpectFrameWithStart(reader, 0, onFirstData)
+						if err == io.EOF {
+							return body.String(), nil
+						}
+						if err != nil {
+							return "", err
+						}
+						if len(data) > 0 {
+							onFirstData = nil
+						}
+						body.Write(data)
+					}
+				},
+				final: final,
+				abort: func(reset bool) error {
+					if reset {
+						stream.CancelWrite(quic.StreamErrorCode(http3.ErrCodeRequestCanceled))
+						return nil
+					}
+					return stream.Close()
+				},
+				reject: func() error {
+					headers, err := http3ResponseTestHeaders(tc.rejectStatus(), nil)
+					if err != nil {
+						return err
+					}
+					if _, err := stream.Write(headers); err != nil {
+						return err
+					}
+					streaming := strings.Contains(tc.options, "stream")
+					if streaming {
+						if b, err := reader.ReadByte(); err != io.EOF {
+							return fmt.Errorf("expected request FIN without a body after final headers, got byte %d, error %v", b, err)
+						}
+					} else if err := quiet(); err != nil {
+						return fmt.Errorf("fixed-length request ended before the final response completed: %w", err)
+					}
+					// The response has no Content-Length, so FIN completes it.
+					if _, err := stream.Write(http3FinFrame(0, []byte(httpExpectReply))); err != nil {
+						return err
+					}
+					if err := stream.Close(); err != nil {
+						return err
+					}
+					if streaming {
+						return nil
+					}
+					_, err = reader.ReadByte()
+					reset, ok := err.(*quic.StreamError)
+					if !ok || !reset.Remote || reset.StreamID != stream.StreamID() ||
+						reset.ErrorCode != quic.StreamErrorCode(http3.ErrCodeRequestCanceled) {
+						return fmt.Errorf("expected request RESET_STREAM(H3_REQUEST_CANCELLED) after the response, got %v", err)
+					}
+					return nil
+				},
+			}
+			return peer.exchange(tc)
+		})
+		output := httpExpectRunClient(vpp, tc, "http3", "https://"+address+"/echo")
+		finish()
+		listener.Close()
+		if err := <-done; err != nil {
+			failures = append(failures, fmt.Sprintf("%s: %v", tc.name, err))
+		} else if err := tc.outputError(output); err != nil {
+			failures = append(failures, fmt.Sprintf("%s: %v", tc.name, err))
+		}
+	}
+	AssertEmpty(failures)
+}
+
+func Http3ClientQueuedRequestFlushTest(s *Http3Suite) {
+	vpp := s.Containers.Vpp.VppInstance
+	const reply = "follow-up-complete"
+	const file = "/tmp/http3-queued-request.txt"
+	body := strings.Repeat("pointer-upload!", 1<<16)
+	AssertNil(vpp.Container.CreateFile(file, body))
+	config := &quic.Config{InitialStreamReceiveWindow: 8 << 10, MaxStreamReceiveWindow: 8 << 10}
+	listener, address, done, finish := http3RxServer(s, false, config, func(conn *quic.Conn, stream *quic.Stream) error {
+		readHeaders := func(reader *bufio.Reader) error {
+			expect, fixed, err := http3ReadExpectRequestHeaders(reader)
+			if err != nil {
+				return err
+			}
+			if expect != "100-continue" || !fixed {
+				return fmt.Errorf("expected a fixed-length request with Expect: 100-continue")
+			}
+			return nil
+		}
+		readUpload := func(reader *bufio.Reader) error {
+			remaining := body
+			for {
+				upload, err := http3ReadExpectFrame(reader, 0)
+				if err == io.EOF && remaining == "" {
+					return nil
+				}
+				if err != nil || !strings.HasPrefix(remaining, string(upload)) {
+					return fmt.Errorf("received %d of %d upload bytes before error: %v",
+						len(body)-len(remaining), len(body), err)
+				}
+				remaining = remaining[len(upload):]
+			}
+		}
+		respond := func(request *quic.Stream, payload string) error {
+			headers, err := http3ResponseTestHeaders("200", [][2]string{{"content-length", strconv.Itoa(len(payload))}})
+			if err != nil {
+				return err
+			}
+			_, err = request.Write(append(headers, http3FinFrame(0, []byte(payload))...))
+			return err
+		}
+		first := bufio.NewReader(stream)
+		if err := readHeaders(first); err != nil {
+			return err
+		}
+		if err := http3WaitClientSession(conn.Context(), vpp, "tx-body-started", "Tx fifo: cursize 8 "); err != nil {
+			return fmt.Errorf("waiting for the first upload to start while QUIC credit is limited: %w", err)
+		}
+		if err := respond(stream, "first-response"); err != nil {
+			return err
+		}
+		if err := httpWaitClientSession(vpp, func(output string) bool {
+			return strings.Contains(output, "req state: wait app method") &&
+				strings.Contains(output, "descheduled") && httpClientFollowUpQueued(output)
+		}); err != nil {
+			return fmt.Errorf("waiting for the follow-up FLUSH before returning QUIC credit: %w", err)
+		}
+		if err := readUpload(first); err != nil {
+			return fmt.Errorf("finishing the first upload: %w", err)
+		}
+		if err := stream.Close(); err != nil {
+			return err
+		}
+
+		ctx, cancel := context.WithTimeout(conn.Context(), 2*time.Second)
+		defer cancel()
+		next, err := conn.AcceptStream(ctx)
+		if err != nil {
+			return fmt.Errorf("waiting for the follow-up on the same QUIC connection: %w", err)
+		}
+		if next.StreamID() != stream.StreamID()+4 {
+			return fmt.Errorf("unexpected follow-up stream ID %d", next.StreamID())
+		}
+		deadline, _ := ctx.Deadline()
+		if err := next.SetDeadline(deadline); err != nil {
+			return err
+		}
+		second := bufio.NewReader(next)
+		if err := readHeaders(second); err != nil {
+			return fmt.Errorf("reading follow-up HEADERS: %w", err)
+		}
+		if err := readUpload(second); err != nil {
+			return fmt.Errorf("reading follow-up DATA after the single FLUSH: %w", err)
+		}
+		if err := respond(next, reply); err != nil {
+			return err
+		}
+		return next.Close()
+	})
+	defer listener.Close()
+	defer finish()
+	output := vpp.Vppctl("http cli client http3 use-ptr method post repeat 2 file %s header Expect:100-continue flush-on-queue uri https://%s/echo",
+		file, address)
+	finish()
+	AssertNil(<-done, output)
+	AssertEqual(reply, strings.TrimSpace(output))
+}
+
+func http3WaitClientSession(ctx context.Context, vpp *VppInstance, fields ...string) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		sessions, err := vpp.VppctlContext(ctx, "show session proto http verbose 2")
+		if err != nil {
+			return fmt.Errorf("waiting for HTTP client session with %q: %w", fields, err)
+		}
+		matched := true
+		for _, field := range fields {
+			if !strings.Contains(sessions, field) {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("waiting for HTTP client session with %q: %w", fields, ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+func Http3ExpectContinueStreamingRejectionTest(s *Http3Suite) {
+	vpp := s.Containers.Vpp.VppInstance
+	body := strings.Repeat("streaming-upload", 1<<16)
+	const file = "/tmp/h3-stream-tx.txt"
+	AssertNil(vpp.Container.CreateFile(file, body))
+	for _, tc := range []struct {
+		status      string
+		knownLength bool
+	}{
+		{status: "413", knownLength: true},
+		{status: "413"},
+		{status: "503", knownLength: true},
+		{status: "200", knownLength: true},
+	} {
+		for _, expectContinue := range []bool{true, false} {
+			By(fmt.Sprintf("early %s after request DATA, Expect %t, known response length %t", tc.status, expectContinue, tc.knownLength))
+			reply := "request-rejected"
+			success := tc.status == "200"
+			options := "tx-delay 0.01"
+			var config *quic.Config
+			if success {
+				reply = "request-complete"
+				options = ""
+				config = &quic.Config{InitialStreamReceiveWindow: 8 << 10, MaxStreamReceiveWindow: 8 << 10}
+			}
+			listener, address, done, finish := http3RxServer(s, false, config, func(conn *quic.Conn, stream *quic.Stream) error {
+				reader := bufio.NewReader(stream)
+				expect, hasContentLength, err := http3ReadExpectRequestHeaders(reader)
+				if err != nil {
+					return err
+				}
+				if hasContentLength {
+					return fmt.Errorf("streaming request unexpectedly declares Content-Length")
+				}
+				if strings.EqualFold(expect, "100-continue") != expectContinue {
+					return fmt.Errorf("unexpected Expect field %q", expect)
+				}
+				if expectContinue {
+					if err := httpExpectNoBytes(reader, stream.SetReadDeadline); err != nil {
+						return err
+					}
+					interim, err := http3ResponseTestHeaders("100", nil)
+					if err != nil {
+						return err
+					}
+					if _, err := stream.Write(interim); err != nil {
+						return err
+					}
+				}
+				upload, err := http3ReadExpectFrame(reader, 0)
+				if err != nil || len(upload) == 0 {
+					return fmt.Errorf("expected nonempty request DATA before the final response, got %d bytes and %v", len(upload), err)
+				}
+				if success {
+					// Withhold further QUIC receive credit until the response headers are consumed.
+					if err := http3WaitClientSession(conn.Context(), vpp, "req state: app io more streaming data",
+						"Tx fifo: cursize 4096 nitems 4096"); err != nil {
+						return fmt.Errorf("stalling the producer after its first DATA frame: %w", err)
+					}
+				}
+				var fields [][2]string
+				if tc.knownLength {
+					fields = append(fields, [2]string{"content-length", strconv.Itoa(len(reply))})
+				}
+				final, err := http3ResponseTestHeaders(tc.status, fields)
+				if err != nil {
+					return err
+				}
+				if _, err := stream.Write(final); err != nil {
+					return err
+				}
+				if success {
+					if err := http3WaitClientSession(conn.Context(), vpp, "req state: transport io more data",
+						"Rx fifo: cursize 0 nitems 4096"); err != nil {
+						return fmt.Errorf("processing the 200 before resuming the upload: %w", err)
+					}
+				}
+				for {
+					data, err := http3ReadExpectFrame(reader, 0)
+					if err == io.EOF {
+						break
+					}
+					if err != nil {
+						return fmt.Errorf("waiting for request FIN after %s: %w", tc.status, err)
+					}
+					upload = append(upload, data...)
+				}
+				if len(upload) > len(body) || !bytes.Equal(upload, []byte(body[:len(upload)])) {
+					return fmt.Errorf("unexpected request body bytes after early %s", tc.status)
+				}
+				if success {
+					if len(upload) != len(body) {
+						return fmt.Errorf("early 200 interrupted the upload at %d of %d bytes", len(upload), len(body))
+					}
+				} else if len(upload) == len(body) {
+					return fmt.Errorf("the rejected upload completed before cancellation was observed")
+				}
+				// Complete the response only after observing a clean request FIN.
+				if _, err := stream.Write(http3FinFrame(0, []byte(reply))); err != nil {
+					return err
+				}
+				return stream.Close()
+			})
+			if expectContinue {
+				options += " header Expect:100-continue"
+			}
+			output := vpp.Vppctl("http cli client http3 stream method post fifo-size 4 file %s %s uri https://%s/echo", file, options, address)
+			finish()
+			listener.Close()
+			AssertNil(<-done)
+			AssertContains(output, reply)
+		}
+	}
+}
+
+func Http3ExpectContinueFixedRejectionTest(s *Http3Suite) {
+	vpp := s.Containers.Vpp.VppInstance
+	const file = "/tmp/h3-fixed-rejection.txt"
+	body := strings.Repeat("fixed-upload", 1<<17)
+	reply := strings.Repeat("request-rejected", 4096)
+	AssertNil(vpp.Container.CreateFile(file, body))
+	for _, options := range []string{"", "use-ptr"} {
+		for _, started := range []bool{false, true} {
+			for _, knownLength := range []bool{false, true} {
+				By(fmt.Sprintf("fixed upload %q, DATA started %t, known response length %t", options, started, knownLength))
+				config := &quic.Config{InitialStreamReceiveWindow: 8 << 10, MaxStreamReceiveWindow: 8 << 10}
+				listener, address, done, finish := http3RxServer(s, false, config, func(conn *quic.Conn, stream *quic.Stream) error {
+					reader := bufio.NewReader(stream)
+					expect, hasContentLength, err := http3ReadExpectRequestHeaders(reader)
+					if err != nil {
+						return err
+					}
+					if !hasContentLength || expect != "100-continue" {
+						return fmt.Errorf("expected a fixed-length request with Expect:100-continue")
+					}
+					if started {
+						interim, err := http3ResponseTestHeaders("100", nil)
+						if err != nil {
+							return err
+						}
+						if _, err := stream.Write(interim); err != nil {
+							return err
+						}
+						first, err := http3ReadExpectFrame(reader, 0)
+						if err != nil || len(first) == 0 {
+							return fmt.Errorf("expected request DATA before rejection, got %d bytes and %v", len(first), err)
+						}
+					}
+					var fields [][2]string
+					if knownLength {
+						fields = append(fields, [2]string{"content-length", strconv.Itoa(len(reply))})
+					}
+					headers, err := http3ResponseTestHeaders("413", fields)
+					if err != nil {
+						return err
+					}
+					if _, err := stream.Write(append(headers, http3FinFrame(0, []byte(reply[:1]))...)); err != nil {
+						return err
+					}
+					if err := http3WaitClientSession(conn.Context(), vpp, "tx-abort-pending"); err != nil {
+						return err
+					}
+					readRequest := func() error {
+						if started {
+							_, err := io.Copy(io.Discard, reader)
+							if err == nil {
+								return io.EOF
+							}
+							return err
+						}
+						if _, err := reader.ReadByte(); err != nil {
+							return err
+						}
+						return fmt.Errorf("received request DATA without sending 100 Continue")
+					}
+					if err := stream.SetReadDeadline(time.Now().Add(httpExpectQuiet)); err != nil {
+						return err
+					}
+					err = readRequest()
+					if timeout, ok := err.(net.Error); !ok || !timeout.Timeout() {
+						return fmt.Errorf("waiting for the rejection response to finish: %w", err)
+					}
+					if _, err := stream.Write(http3FinFrame(0, []byte(reply[1:]))); err != nil {
+						return err
+					}
+					if err := stream.Close(); err != nil {
+						return err
+					}
+					if err := stream.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+						return err
+					}
+					err = readRequest()
+					reset, ok := err.(*quic.StreamError)
+					if !ok || !reset.Remote || reset.StreamID != stream.StreamID() ||
+						reset.ErrorCode != quic.StreamErrorCode(http3.ErrCodeRequestCanceled) {
+						return fmt.Errorf("expected remote RESET_STREAM(H3_REQUEST_CANCELLED) on stream %d after response FIN: %w",
+							stream.StreamID(), err)
+					}
+					if knownLength && options == "use-ptr" {
+						return conn.CloseWithError(quic.ApplicationErrorCode(http3.ErrCodeNoError), "")
+					}
+					return nil
+				})
+				closeOption := ""
+				if knownLength {
+					// Keep CLI teardown from overtaking the request reset.
+					closeOption = "wait-for-peer-close"
+				}
+				output := vpp.Vppctl("http cli client http3 method post fifo-size 4 file %s %s %s header Expect:100-continue uri https://%s/echo",
+					file, options, closeOption, address)
+				finish()
+				peerErr := <-done
+				listener.Close()
+				AssertNil(peerErr)
+				AssertEqual(reply, strings.TrimSpace(output))
+			}
+		}
+	}
 }
 
 func http3StreamingRxRead(stream *quic.Stream) ([]byte, string) {
@@ -763,7 +1338,20 @@ func http3StreamingTxClient(s *Http3Suite, method, body, options, client, reply 
 	defer cancel()
 	uploadRead := make(chan struct{})
 	config := &quic.Config{InitialStreamReceiveWindow: 1024, MaxStreamReceiveWindow: 1024}
-	if strings.Contains(options, "close-after-tx") {
+	uploadBlocked := make(chan struct{})
+	if reply == "413" {
+		blocked := sync.OnceFunc(func() { close(uploadBlocked) })
+		trace := http3TraceFunc(func(event qlogwriter.Event) {
+			if p, ok := event.(qlog.PacketReceived); ok {
+				for _, frame := range p.Frames {
+					if f, ok := frame.Frame.(*qlog.StreamDataBlockedFrame); ok && f.StreamID == 0 {
+						blocked()
+					}
+				}
+			}
+		})
+		config.Tracer = func(context.Context, bool, quic.ConnectionID) qlogwriter.Trace { return trace }
+	} else if strings.Contains(options, "close-after-tx") {
 		var mu sync.Mutex
 		finPackets := make(map[qlog.PacketNumber]bool)
 		trace := http3TraceFunc(func(event qlogwriter.Event) {
@@ -823,6 +1411,14 @@ func http3StreamingTxClient(s *Http3Suite, method, body, options, client, reply 
 		fields := http3StreamingTxHeaders(stream)
 		AssertContains(fields, qpack.HeaderField{Name: ":method", Value: method})
 		AssertContains(fields, qpack.HeaderField{Name: ":path", Value: "/echo"})
+		if reply == "413" {
+			// Keep the request blocked through the app's disconnect.
+			select {
+			case <-uploadBlocked:
+			case <-ctx.Done():
+				Fail("upload did not reach the peer's stream flow-control limit")
+			}
+		}
 		earlySuccess := strings.HasPrefix(reply, "early-200")
 		if reply == "100" || reply == "413" || earlySuccess {
 			status := strings.TrimSuffix(strings.TrimPrefix(reply, "early-"), "-known")
@@ -883,13 +1479,22 @@ func http3StreamingTxClient(s *Http3Suite, method, body, options, client, reply 
 		select {
 		case <-conn.Context().Done():
 		case <-ctx.Done():
-			Fail("client did not complete after response or reset")
+			Fail(fmt.Sprintf("client did not close the connection after %s", reply))
+		}
+		if reply == "413" {
+			closed, ok := context.Cause(conn.Context()).(*quic.ApplicationError)
+			AssertEqual(true, ok, "expected a remote application close")
+			AssertEqual(quic.ApplicationErrorCode(http3.ErrCodeNoError), closed.ErrorCode)
+			AssertEqual(true, closed.Remote)
 		}
 	}()
 	var output string
 	if client == "http client" {
 		output = vpp.Vppctl("http client http3 put verbose timeout 6 fifo-size 4k file %s uri https://%s/echo", file, listener.Addr())
 	} else {
+		if reply == "413" {
+			options += " wait-for-peer-close"
+		}
 		output = vpp.Vppctl("http cli client http3 stream method %s fifo-size 4 file %s %s uri https://%s/echo",
 			strings.ToLower(method), file, options, listener.Addr())
 	}
@@ -970,6 +1575,131 @@ func http3StreamingTxConnect(address string) *quic.Conn {
 	_, err = control.Write([]byte{0, 4, 0})
 	AssertNil(err)
 	return conn
+}
+
+func http3ExpectRequest(path, length string, expect []string) []byte {
+	fields := []qpack.HeaderField{
+		{Name: ":method", Value: "POST"}, {Name: ":scheme", Value: "https"},
+		{Name: ":authority", Value: "localhost"}, {Name: ":path", Value: path},
+	}
+	if length != "" {
+		fields = append(fields, qpack.HeaderField{Name: "content-length", Value: length})
+	}
+	for _, value := range expect {
+		fields = append(fields, qpack.HeaderField{Name: "expect", Value: value})
+	}
+	return http3EarlyHeaders(fields)
+}
+
+func http3ExpectOpen(conn *quic.Conn) *quic.Stream {
+	stream, err := conn.OpenStream()
+	AssertNil(err)
+	AssertNil(stream.SetDeadline(time.Now().Add(5 * time.Second)))
+	return stream
+}
+
+func Http3ExpectContinueServerTest(s *Http3Suite) {
+	address := net.JoinHostPort(s.VppAddr(), s.Ports.Port1)
+	AssertEmpty(s.Containers.Vpp.VppInstance.Vppctl("http cli server http3-enabled fifo-size 4 uri https://%s", address))
+	conn := http3StreamingTxConnect(address)
+	defer conn.CloseWithError(0, "")
+	for _, tc := range httpExpectServerCases() {
+		By(tc.name)
+		stream := http3ExpectOpen(conn)
+		length := strconv.Itoa(len(tc.body))
+		if tc.streamed {
+			length = ""
+		}
+		wire := http3ExpectRequest(tc.path, length, tc.expect)
+		if tc.fragmented {
+			_, err := stream.Write(wire[:len(wire)-1])
+			AssertNil(err)
+			AssertNil(httpExpectNoBytes(stream, stream.SetReadDeadline), "no interim response before the HEADERS frame is complete")
+			wire = wire[len(wire)-1:]
+		}
+		_, err := stream.Write(wire)
+		AssertNil(err)
+		if tc.ignoreExpect {
+			AssertNil(httpExpectNoBytes(stream, stream.SetReadDeadline), "quoted text must not trigger 100 Continue")
+		} else {
+			for _, field := range http3ReadEarlyResponseHeaders(stream, "100") {
+				AssertNotEqual("content-length", field.Name)
+			}
+		}
+		other := http3ExpectOpen(conn)
+		_, err = other.Write(http3ExpectRequest("/echo", "0", nil))
+		AssertNil(err)
+		AssertNil(other.Close())
+		AssertEmpty(http3ReadEarlyResponse(other, "200"), "another stream must finish while the first awaits its body")
+		_, err = stream.Write(http3FinFrame(0, []byte(tc.body)))
+		AssertNil(err)
+		AssertNil(stream.Close())
+		http3ReadEarlyResponseHeaders(stream, "200")
+		AssertEqual(tc.body, string(http3StreamingTxBody(stream)))
+	}
+}
+
+func Http3ExpectContinueServerLifecycleTest(s *Http3Suite) {
+	address := net.JoinHostPort(s.VppAddr(), s.Ports.Port1)
+	AssertEmpty(s.Containers.Vpp.VppInstance.Vppctl("http cli server http3-enabled fifo-size 4 uri https://%s", address))
+	conn := http3StreamingTxConnect(address)
+	defer conn.CloseWithError(0, "")
+	expect := []string{"100-continue"}
+	By("A known empty request needs only a final response")
+	stream := http3ExpectOpen(conn)
+	_, err := stream.Write(http3ExpectRequest("/echo", "0", expect))
+	AssertNil(err)
+	AssertNil(stream.Close())
+	AssertEmpty(http3ReadEarlyResponse(stream, "200"))
+	By("An early application reply survives cancellation of request RX")
+	stream = http3ExpectOpen(conn)
+	_, err = stream.Write(http3ExpectRequest("/show/version", "8", expect))
+	AssertNil(err)
+	http3ReadEarlyResponse(stream, "405")
+	ctx, cancel := context.WithTimeout(stream.Context(), defaultHttpTimeout)
+	defer cancel()
+	<-ctx.Done()
+	AssertMatchError(context.Cause(ctx), &quic.StreamError{
+		StreamID: stream.StreamID(), ErrorCode: quic.StreamErrorCode(http3.ErrCodeNoError), Remote: true,
+	}, "expected STOP_SENDING with H3_NO_ERROR after the 405 response")
+	By("The CLI waits for the body of a request with an unknown expectation")
+	stream = http3ExpectOpen(conn)
+	body := "short"
+	_, err = stream.Write(http3ExpectRequest("/echo", strconv.Itoa(len(body)), []string{"x-unsupported"}))
+	AssertNil(err)
+	sibling := http3ExpectOpen(conn)
+	_, err = sibling.Write(http3ExpectRequest("/echo", "0", nil))
+	AssertNil(err)
+	AssertNil(sibling.Close())
+	AssertEmpty(http3ReadEarlyResponse(sibling, "200"), "the sibling stream must finish while the body is outstanding")
+	AssertNil(httpExpectNoBytes(stream, stream.SetReadDeadline), "an unknown expectation must not trigger 100 Continue")
+	_, err = stream.Write(http3FinFrame(0, []byte(body)))
+	AssertNil(err)
+	AssertNil(stream.Close())
+	http3ReadEarlyResponseHeaders(stream, "200")
+	AssertEqual(body, string(http3StreamingTxBody(stream)))
+	By("FIN with an outstanding Content-Length cannot finish a request")
+	stream = http3ExpectOpen(conn)
+	_, err = stream.Write(http3ExpectRequest("/echo", "8", expect))
+	AssertNil(err)
+	http3ReadEarlyResponseHeaders(stream, "100")
+	AssertNil(stream.Close())
+	data, err := io.ReadAll(stream)
+	AssertEmpty(data)
+	AssertMatchError(err, &quic.StreamError{StreamID: stream.StreamID(),
+		ErrorCode: quic.StreamErrorCode(http3.ErrCodeMessageError), Remote: true})
+	By("A reset on a request stream leaves the connection usable")
+	stream = http3ExpectOpen(conn)
+	_, err = stream.Write(http3ExpectRequest("/echo", "8", expect))
+	AssertNil(err)
+	http3ReadEarlyResponseHeaders(stream, "100")
+	stream.CancelWrite(quic.StreamErrorCode(http3.ErrCodeRequestCanceled))
+	stream.CancelRead(quic.StreamErrorCode(http3.ErrCodeRequestCanceled))
+	next := http3ExpectOpen(conn)
+	_, err = next.Write(http3ExpectRequest("/echo", "0", nil))
+	AssertNil(err)
+	AssertNil(next.Close())
+	AssertEmpty(http3ReadEarlyResponse(next, "200"))
 }
 
 func http3StreamingTxRequest(conn *quic.Conn, method, path, body string, unknown bool, diagnose ...func()) *quic.Stream {
@@ -2039,6 +2769,103 @@ func http3ResponseTestCases(s *Http3Suite, group string, listener *quic.Listener
 }
 
 func Http3InterimResponsesTest(s *Http3Suite) { http3ResponseTests(s, "interim") }
+
+func Http3ClientDataBeforeHeadersTest(s *Http3Suite) {
+	listener, err := http3ResponseTestListener(net.JoinHostPort(s.HostAddr(), s.Ports.Port1))
+	AssertNil(err)
+	defer listener.Close()
+	for _, tc := range []struct {
+		name, interim  string
+		data           []byte
+		unknown, reuse bool
+	}{
+		{name: "empty DATA before response headers"},
+		{name: "DATA before response headers", data: []byte("x")},
+		{name: "unknown frame then DATA", data: []byte("x"), unknown: true},
+		{name: "DATA after 100", interim: "100", data: []byte("x")},
+		{name: "DATA after 103", interim: "103", data: []byte("x")},
+		{name: "DATA before headers on a reused request", data: []byte("x"), reuse: true},
+	} {
+		for _, method := range []string{"GET", "HEAD"} {
+			for _, fragmented := range []bool{false, true} {
+				By(fmt.Sprintf("%s, method %s, fragmented %t", tc.name, method, fragmented))
+				ctx, cancel := context.WithTimeout(context.Background(), defaultHttpTimeout)
+				done := make(chan struct{})
+				go func() {
+					defer GinkgoRecover()
+					defer close(done)
+					conn, err := http3ResponseTestConnect(ctx, listener)
+					AssertNil(err)
+					defer conn.CloseWithError(0, "")
+					stream, err := http3ReadRequestHeaders(ctx, conn, method)
+					AssertNil(err)
+					if tc.reuse {
+						interim, err := http3ResponseTestHeaders("103", nil)
+						AssertNil(err)
+						final, err := http3ResponseTestHeaders("200", [][2]string{{"content-length", "0"}})
+						AssertNil(err)
+						_, err = stream.Write(append(interim, final...))
+						AssertNil(err)
+						AssertNil(stream.Close())
+						stream, err = http3ReadRequestHeaders(ctx, conn, method)
+						AssertNil(err)
+					}
+					var wire []byte
+					if tc.interim != "" {
+						wire, err = http3ResponseTestHeaders(tc.interim, nil)
+						AssertNil(err)
+					}
+					if tc.unknown {
+						wire = append(wire, http3FinFrame(0x21, []byte("ignored"))...)
+					}
+					wire = append(wire, http3FinFrame(0x00, tc.data)...)
+					if fragmented {
+						for _, b := range wire {
+							if _, err = stream.Write([]byte{b}); err != nil {
+								break
+							}
+							time.Sleep(10 * time.Millisecond)
+						}
+					} else {
+						_, err = stream.Write(wire)
+						AssertNil(err)
+					}
+					select {
+					case <-stream.Context().Done():
+						if tc.interim != "" {
+							AssertMatchError(context.Cause(stream.Context()), &quic.StreamError{
+								StreamID: stream.StreamID(), ErrorCode: quic.StreamErrorCode(http3.ErrCodeMessageError), Remote: true})
+							return
+						}
+						AssertMatchError(context.Cause(stream.Context()), &quic.ApplicationError{
+							ErrorCode: quic.ApplicationErrorCode(http3.ErrCodeFrameUnexpected), Remote: true})
+					case <-ctx.Done():
+						Fail("client did not reject DATA before final response headers")
+					}
+					select {
+					case <-conn.Context().Done():
+						AssertMatchError(context.Cause(conn.Context()), &quic.ApplicationError{
+							ErrorCode: quic.ApplicationErrorCode(http3.ErrCodeFrameUnexpected), Remote: true})
+					case <-ctx.Done():
+						Fail("DATA before response HEADERS did not close the connection")
+					}
+				}()
+				head, repeat := "", 1
+				if method == "HEAD" {
+					head = "head"
+				}
+				if tc.reuse {
+					repeat = 2
+				}
+				output := s.Containers.Vpp.VppInstance.Vppctl("http client %s http3 repeat %d timeout 5 uri https://%s/test",
+					head, repeat, listener.Addr().String())
+				<-done
+				cancel()
+				AssertContains(output, "transport closed")
+			}
+		}
+	}
+}
 
 func Http3HeadContentLengthTest(s *Http3Suite) { http3ResponseTests(s, "length") }
 

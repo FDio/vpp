@@ -12,6 +12,7 @@
 #include <vppinfra/unix.h>
 
 #define HCC_DEBUG 0
+#define HCC_CONTINUE_TIMEOUT 1.0
 
 #if HCC_DEBUG
 #define HCC_DBG(_fmt, _args...) clib_warning (_fmt, ##_args)
@@ -26,6 +27,7 @@ typedef struct
   clib_thread_index_t thread_index;
   u32 rx_offset;
   u32 vpp_session_index;
+  u32 replies_received;
   u64 to_recv;
   u64 tx_offset;
   u8 have_reply;
@@ -33,6 +35,7 @@ typedef struct
   u8 tx_eof;
   u8 tx_pending;
   u8 rx_streaming;
+  u8 wait_continue;
   http_status_code_t status;
 } hcc_session_t;
 
@@ -65,6 +68,10 @@ typedef struct
   http_req_method_t method;
   u8 use_ptr;
   u8 no_headers;
+  u8 expect_continue;
+  u8 shutdown_before_continue;
+  u8 flush_on_queue;
+  u8 wait_for_peer_close;
   u8 stream;
   u8 close_after_tx;
   u8 eof_after_drain;
@@ -81,6 +88,7 @@ typedef struct
   u8 need_crypto;
   u8 use_http3;
   u8 use_http2;
+  u32 repeat;
 } hcc_main_t;
 
 typedef enum
@@ -90,6 +98,7 @@ typedef enum
   HCC_CONNECT_FAILED,
   HCC_REQUEST_FAILED,
   HCC_TX_READY,
+  HCC_EXPECT_HEADERS_SENT,
 } hcc_cli_signal_t;
 
 static hcc_main_t hcc_main;
@@ -172,41 +181,58 @@ hcc_send_body (session_t *s, hcc_session_t *hs)
   return 0;
 }
 
-static int
-hcc_ts_connected_callback (u32 app_index, u32 hc_index, session_t *as, session_error_t err)
+static void
+hcc_stop_waiting_continue (session_t *s, hcc_session_t *hs)
+{
+  hs->wait_continue = 0;
+  svm_fifo_del_want_deq_ntf (s->tx_fifo, SVM_FIFO_WANT_DEQ_NOTIF);
+  svm_fifo_set_deq_thresh (s->tx_fifo, 0);
+}
+
+static void
+hcc_start_request_body (session_t *s, hcc_session_t *hs)
+{
+  if (!hs->wait_continue)
+    return;
+  hcc_stop_waiting_continue (s, hs);
+  if (hcc_main.use_ptr)
+    session_program_tx_io_evt (s->handle, SESSION_IO_EVT_TX_FLUSH);
+  else
+    hcc_send_body (s, hs);
+}
+
+static void
+hcc_continue_timeout_rpc (void *arg)
 {
   hcc_main_t *hcm = &hcc_main;
-  hcc_session_t *hs, *new_hs;
-  hcc_worker_t *wrk;
+  session_t *s = session_get_from_handle_if_valid (pointer_to_uword (arg));
+  if (!s)
+    return;
+  app_worker_t *app_wrk = app_worker_get_if_valid (s->app_wrk_index);
+  if (app_wrk && app_wrk->app_index == hcm->app_index)
+    {
+      hcc_session_t *hs = hcc_session_get (s->opaque, s->thread_index);
+      if (!hs->is_closed && !hs->have_reply)
+	hcc_start_request_body (s, hs);
+    }
+}
+
+static int
+hcc_send_request (session_t *as, hcc_session_t *hs)
+{
+  hcc_main_t *hcm = &hcc_main;
   http_msg_t msg = {};
-  u32 new_hs_index, n_segs, expected;
+  u32 n_segs, expected;
   uword target, headers, body;
   int rv;
 
-  HCC_DBG ("ho hc_index: %d", hc_index);
-
-  if (err)
-    {
-      clib_warning ("connected error: hc_index(%d): %U", hc_index, format_session_error, err);
-      vlib_process_signal_event_mt (hcm->vlib_main, hcm->cli_node_index, HCC_CONNECT_FAILED, 0);
-      return -1;
-    }
-
-  wrk = hcc_worker_get (as->thread_index);
-  new_hs = hcc_session_alloc (wrk);
-  new_hs_index = new_hs->session_index;
-  /* Refetch hs after the alloc: hcc_session_alloc() may have grown and
-   * reallocated the same pool that hs points into, invalidating it. */
-  hs = hcc_session_get (hc_index, 0);
-  clib_memcpy_fast (new_hs, hs, sizeof (*hs));
-  new_hs->session_index = new_hs_index;
-  new_hs->thread_index = as->thread_index;
-  new_hs->vpp_session_index = as->session_index;
-  HCC_DBG ("new hc_index: %d", new_hs->session_index);
-  as->opaque = new_hs_index;
-
   msg.type = HTTP_MSG_REQUEST;
   msg.method_type = hcm->method;
+  if (hcm->expect_continue && vec_len (hcm->body))
+    {
+      msg.data.flags = HTTP_MSG_DATA_F_EXPECT_CONTINUE;
+      hs->wait_continue = !hcm->flush_on_queue;
+    }
   /* request target */
   msg.data.target_path_offset = 0;
   /* request target len must be without null termination */
@@ -250,14 +276,58 @@ hcc_ts_connected_callback (u32 app_index, u32 hc_index, session_t *as, session_e
   if (rv != expected)
     {
       clib_warning ("failed app enqueue");
-      new_hs->is_closed = 1;
+      hs->is_closed = 1;
       vlib_process_signal_event_mt (hcm->vlib_main, hcm->cli_node_index, HCC_REQUEST_FAILED, 0);
       return -1;
     }
 
   if (hcm->use_ptr)
-    new_hs->tx_offset = vec_len (hcm->body);
-  return hcc_send_body (as, new_hs);
+    hs->tx_offset = vec_len (hcm->body);
+  if (hcm->flush_on_queue)
+    {
+      svm_fifo_set_event (as->tx_fifo);
+      return session_program_tx_io_evt (as->handle, SESSION_IO_EVT_TX_FLUSH);
+    }
+  if (hs->wait_continue)
+    {
+      u32 held = hcm->use_ptr ? sizeof (uword) : 0;
+      svm_fifo_set_deq_thresh (as->tx_fifo, svm_fifo_size (as->tx_fifo) - held);
+      svm_fifo_add_want_deq_ntf (as->tx_fifo, SVM_FIFO_WANT_DEQ_NOTIF);
+      if (svm_fifo_set_event (as->tx_fifo) || hs->replies_received)
+	session_program_tx_io_evt (as->handle, SESSION_IO_EVT_TX);
+      return 0;
+    }
+  return hcc_send_body (as, hs);
+}
+
+static int
+hcc_ts_connected_callback (u32 app_index, u32 hc_index, session_t *as, session_error_t err)
+{
+  hcc_main_t *hcm = &hcc_main;
+  hcc_session_t *hs, *new_hs;
+  u32 new_hs_index;
+
+  HCC_DBG ("ho hc_index: %d", hc_index);
+
+  if (err)
+    {
+      clib_warning ("connected error: hc_index(%d): %U", hc_index, format_session_error, err);
+      vlib_process_signal_event_mt (hcm->vlib_main, hcm->cli_node_index, HCC_CONNECT_FAILED, 0);
+      return -1;
+    }
+
+  new_hs = hcc_session_alloc (hcc_worker_get (as->thread_index));
+  new_hs_index = new_hs->session_index;
+  /* Allocating the new session may grow the pool shared with the half-open session. */
+  hs = hcc_session_get (hc_index, 0);
+  clib_memcpy_fast (new_hs, hs, sizeof (*hs));
+  new_hs->session_index = new_hs_index;
+  new_hs->thread_index = as->thread_index;
+  new_hs->vpp_session_index = as->session_index;
+  HCC_DBG ("new hc_index: %d", new_hs->session_index);
+  as->opaque = new_hs_index;
+
+  return hcc_send_request (as, new_hs);
 }
 
 static void
@@ -284,6 +354,19 @@ hcc_ts_tx_callback (session_t *ts)
   hcc_session_t *hs = hcc_session_get (ts->opaque, ts->thread_index);
   if (hs->is_closed || hs->tx_eof)
     return 0;
+  if (hs->wait_continue)
+    {
+      if (hcm->shutdown_before_continue)
+	{
+	  vnet_shutdown_args_t a = { .handle = ts->handle, .app_index = hcm->app_index };
+	  hs->tx_eof = 1;
+	  return vnet_shutdown_session (&a);
+	}
+      if (hcm->repeat == 1)
+	vlib_process_signal_event_mt (hcm->vlib_main, hcm->cli_node_index, HCC_EXPECT_HEADERS_SENT,
+				      ts->handle);
+      return 0;
+    }
   if (hcm->tx_delay)
     {
       if (!hs->tx_pending)
@@ -307,7 +390,7 @@ hcc_send_body_rpc (void *arg)
     return;
   hs = hcc_session_get (s->opaque, s->thread_index);
   hs->tx_pending = 0;
-  if (!hs->is_closed && !hs->tx_eof)
+  if (!hs->is_closed && !hs->tx_eof && !hs->wait_continue)
     hcc_send_body (s, hs);
 }
 
@@ -322,14 +405,26 @@ hcc_session_disconnect (session_t *s)
 }
 
 static void
-hcc_response_complete (session_t *s, hcc_session_t *hs)
+hcc_response_complete (session_t *s, hcc_session_t *hs, bool peer_closed)
 {
   hcc_main_t *hcm = &hcc_main;
+
+  if (hs->status == HTTP_STATUS_OK && !hs->rx_streaming && ++hs->replies_received < hcm->repeat)
+    {
+      hs->have_reply = 0;
+      hs->tx_eof = 0;
+      if (hcc_send_request (s, hs))
+	hcc_session_disconnect (s);
+      return;
+    }
 
   if (!vec_len (hcm->http_response) && hs->status != HTTP_STATUS_OK)
     hcm->http_response = format (hcm->http_response, "request failed, response code: %U",
 				 format_http_status_code, hs->status);
   hs->is_closed = 1;
+  if (hcm->wait_for_peer_close && !peer_closed)
+    return;
+
   HCC_DBG ("all data received, going to disconnect");
   hcc_session_disconnect (s);
   vlib_process_signal_event_mt (hcm->vlib_main, hcm->cli_node_index, HCC_REPLY_RECEIVED, 0);
@@ -342,9 +437,10 @@ hcc_ts_disconnect_callback (session_t *s)
   hcc_session_t *hs = hcc_session_get (s->opaque, s->thread_index);
   vnet_disconnect_args_t _a = { 0 }, *a = &_a;
 
-  if (hs->rx_streaming)
+  if (hs->rx_streaming ||
+      (hcm->wait_for_peer_close && hs->is_closed && hs->have_reply && !hs->to_recv))
     {
-      hcc_response_complete (s, hs);
+      hcc_response_complete (s, hs, true);
       return;
     }
   a->handle = session_handle (s);
@@ -358,6 +454,8 @@ hcc_ts_rx_callback (session_t *ts)
   hcc_main_t *hcm = &hcc_main;
   hcc_session_t *hs;
   http_msg_t msg;
+  u32 n_deq = 0;
+  u8 got_continue = 0;
   int rv;
 
   hs = hcc_session_get (ts->opaque, ts->thread_index);
@@ -368,10 +466,14 @@ hcc_ts_rx_callback (session_t *ts)
       return 0;
     }
 
-  if (!hs->have_reply)
+  while (!hs->have_reply)
     {
       if (!svm_fifo_max_dequeue (ts->rx_fifo))
-	return 0;
+	{
+	  if (got_continue)
+	    hcc_start_request_body (ts, hs);
+	  goto done;
+	}
       /* read the http message header */
       rv = svm_fifo_dequeue (ts->rx_fifo, sizeof (msg), (u8 *) &msg);
       ASSERT (rv == sizeof (msg));
@@ -383,9 +485,20 @@ hcc_ts_rx_callback (session_t *ts)
 	}
       /* drop everything up to body */
       svm_fifo_dequeue_drop (ts->rx_fifo, msg.data.body_offset);
+      n_deq += sizeof (msg) + msg.data.body_offset;
+      if (msg.code == HTTP_STATUS_CONTINUE)
+	{
+	  got_continue = 1;
+	  continue;
+	}
+      if (hs->wait_continue)
+	{
+	  hcc_stop_waiting_continue (ts, hs);
+	  hs->tx_eof = 1;
+	}
       hs->to_recv = hcm->method == HTTP_REQ_HEAD ? 0 : msg.data.body_len;
       hs->have_reply = 1;
-      if (!hcm->stream || http_status_code_str[msg.code][0] != '2')
+      if (http_status_code_str[msg.code][0] != '2')
 	hs->tx_eof = 1;
       hs->rx_streaming = msg.data.type == HTTP_MSG_DATA_STREAMING;
       hs->status = msg.code;
@@ -396,24 +509,19 @@ hcc_ts_rx_callback (session_t *ts)
   if (!max_deq)
     goto done;
 
-  u32 n_deq = hs->rx_streaming ? max_deq : clib_min (hs->to_recv, max_deq);
+  u32 body_deq = hs->rx_streaming ? max_deq : clib_min (hs->to_recv, max_deq);
   u8 *data;
-  vec_add2 (hcm->http_response, data, n_deq);
-  rv = svm_fifo_dequeue (ts->rx_fifo, n_deq, data);
+  vec_add2 (hcm->http_response, data, body_deq);
+  rv = svm_fifo_dequeue (ts->rx_fifo, body_deq, data);
   if (rv < 0)
     {
-      clib_warning ("app dequeue(n=%d) failed; rv = %d", n_deq, rv);
+      clib_warning ("app dequeue(n=%d) failed; rv = %d", body_deq, rv);
       return -1;
     }
 
-  if (rv != n_deq)
+  if (rv != body_deq)
     return -1;
-
-  if (svm_fifo_needs_deq_ntf (ts->rx_fifo, n_deq))
-    {
-      svm_fifo_clear_deq_ntf (ts->rx_fifo);
-      session_program_transport_io_evt (ts->handle, SESSION_IO_EVT_RX);
-    }
+  n_deq += body_deq;
 
   if (!hs->rx_streaming)
     {
@@ -423,8 +531,13 @@ hcc_ts_rx_callback (session_t *ts)
   HCC_DBG ("app rcvd %d, remains %llu", rv, hs->to_recv);
 
 done:
-  if (!hs->rx_streaming && hs->to_recv == 0)
-    hcc_response_complete (ts, hs);
+  if (n_deq && svm_fifo_needs_deq_ntf (ts->rx_fifo, n_deq))
+    {
+      svm_fifo_clear_deq_ntf (ts->rx_fifo);
+      session_program_transport_io_evt (ts->handle, SESSION_IO_EVT_RX);
+    }
+  if (hs->have_reply && !hs->rx_streaming && hs->to_recv == 0)
+    hcc_response_complete (ts, hs, false);
 
   return 0;
 }
@@ -606,6 +719,8 @@ hcc_run (vlib_main_t *vm, int print_output)
   vlib_thread_main_t *vtm = vlib_get_thread_main ();
   hcc_main_t *hcm = &hcc_main;
   uword event_type, *event_data = 0;
+  session_handle_t continue_handle = SESSION_INVALID_HANDLE;
+  f64 continue_deadline = 0;
   u32 num_threads;
   clib_error_t *err = 0;
   hcc_worker_t *wrk;
@@ -631,15 +746,31 @@ hcc_run (vlib_main_t *vm, int print_output)
 
   while (1)
     {
-      vlib_process_wait_for_event_or_clock (vm, 10);
+      f64 wait = continue_deadline ? clib_max (0.0, continue_deadline - vlib_time_now (vm)) : 10;
+      vlib_process_wait_for_event_or_clock (vm, wait);
       event_type = vlib_process_get_events (vm, &event_data);
-      if (event_type != HCC_TX_READY)
+      if (event_type == HCC_EXPECT_HEADERS_SENT)
+	{
+	  continue_handle = event_data[0];
+	  continue_deadline = vlib_time_now (vm) + HCC_CONTINUE_TIMEOUT;
+	}
+      else if (event_type == ~0 && continue_deadline)
+	{
+	  session_send_rpc_evt_to_thread_force (session_thread_from_handle (continue_handle),
+						hcc_continue_timeout_rpc,
+						uword_to_pointer (continue_handle, void *));
+	  continue_deadline = 0;
+	}
+      else if (event_type == HCC_TX_READY)
+	{
+	  vlib_process_suspend (vm, hcm->tx_delay);
+	  for (u32 i = 0; i < vec_len (event_data); i++)
+	    session_send_rpc_evt_to_thread_force (session_thread_from_handle (event_data[i]),
+						  hcc_send_body_rpc,
+						  uword_to_pointer (event_data[i], void *));
+	}
+      else
 	break;
-      vlib_process_suspend (vm, hcm->tx_delay);
-      for (u32 i = 0; i < vec_len (event_data); i++)
-	session_send_rpc_evt_to_thread_force (session_thread_from_handle (event_data[i]),
-					      hcc_send_body_rpc,
-					      uword_to_pointer (event_data[i], void *));
       vec_reset_length (event_data);
     }
   switch (event_type)
@@ -748,6 +879,11 @@ hcc_command_fn (vlib_main_t *vm, unformat_input_t *input,
   hcm->method = HTTP_REQ_GET;
   hcm->use_ptr = 0;
   hcm->no_headers = 0;
+  hcm->expect_continue = 0;
+  hcm->shutdown_before_continue = 0;
+  hcm->flush_on_queue = 0;
+  hcm->wait_for_peer_close = 0;
+  hcm->repeat = 1;
   hcm->stream = 0;
   hcm->close_after_tx = 0;
   hcm->eof_after_drain = 0;
@@ -793,6 +929,14 @@ hcc_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	hcm->close_after_tx = 1;
       else if (unformat (line_input, "eof-after-drain"))
 	hcm->eof_after_drain = 1;
+      else if (unformat (line_input, "shutdown-before-continue"))
+	hcm->shutdown_before_continue = 1;
+      else if (unformat (line_input, "flush-on-queue"))
+	hcm->flush_on_queue = 1;
+      else if (unformat (line_input, "wait-for-peer-close"))
+	hcm->wait_for_peer_close = 1;
+      else if (unformat (line_input, "repeat %u", &hcm->repeat))
+	;
       else if (unformat (line_input, "tx-delay %f", &hcm->tx_delay))
 	;
       else if (unformat (line_input, "no-headers"))
@@ -815,8 +959,7 @@ hcc_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	hcm->use_http2 = 1;
       else
 	{
-	  err = clib_error_return (0, "unknown input `%U'",
-				   format_unformat_error, line_input);
+	  err = clib_error_return (0, "unknown input `%U'", format_unformat_error, line_input);
 	  goto done;
 	}
     }
@@ -858,9 +1001,34 @@ hcc_command_fn (vlib_main_t *vm, unformat_input_t *input,
     http_add_header (&headers, HTTP_HEADER_ACCEPT,
 		     http_content_type_token (HTTP_CONTENT_TEXT_HTML));
   vec_foreach (header, hcm->custom_headers)
-    http_add_custom_header (&headers, (char *) header->name, vec_len (header->name),
-			    (char *) header->value, vec_len (header->value));
+    {
+      if (http_token_is_case ((char *) header->name, vec_len (header->name),
+			      http_token_lit ("expect")))
+	{
+	  hcm->expect_continue |=
+	    http_expect_has_continue ((char *) header->value, vec_len (header->value));
+	  http_add_header (&headers, HTTP_HEADER_EXPECT, (char *) header->value,
+			   vec_len (header->value));
+	}
+      else
+	http_add_custom_header (&headers, (char *) header->name, vec_len (header->name),
+				(char *) header->value, vec_len (header->value));
+    }
   hcm->headers_len = headers.tail_offset;
+
+  if (!hcm->repeat || (hcm->repeat > 1 && (!hcm->use_ptr || !(hcm->use_http2 || hcm->use_http3) ||
+					   hcm->shutdown_before_continue)))
+    {
+      err = clib_error_return (0, "repeat requires HTTP/2 or HTTP/3 and pointer data");
+      goto done;
+    }
+  if ((hcm->flush_on_queue || hcm->shutdown_before_continue) &&
+      (!hcm->use_ptr || !hcm->expect_continue || !vec_len (hcm->body) ||
+       (hcm->flush_on_queue && hcm->shutdown_before_continue)))
+    {
+      err = clib_error_return (0, "select one Continue control with Expect and a pointer body");
+      goto done;
+    }
 
   if ((rv = parse_target ((char **) &hcm->uri, (char **) &hcm->http_query)))
     {
@@ -869,6 +1037,7 @@ hcc_command_fn (vlib_main_t *vm, unformat_input_t *input,
       goto done;
     }
 
+  hcm->connect_sep = (session_endpoint_cfg_t) SESSION_ENDPOINT_CFG_NULL;
   if ((rv = parse_uri ((char *) hcm->uri, &hcm->connect_sep)))
     {
       err = clib_error_return (0, "Uri parse error: %d", rv);
@@ -908,6 +1077,7 @@ VLIB_CLI_COMMAND (hcc_command, static) = {
     "[appns <app-ns> secret <appns-secret>] uri http[s]://<ip-addr>/<target> "
     "[method get|post|put|head|options|delete|patch] [data <payload> | file <path>] [use-ptr] "
     "[stream [close-after-tx] [eof-after-drain] [tx-delay <seconds>]] "
+    "[repeat <count>] [shutdown-before-continue | flush-on-queue] [wait-for-peer-close] "
     "[header <Name:Value>] [no-headers] [fifo-size <KiB>] [no-output] [http2|http3]",
   .function = hcc_command_fn,
   .is_mp_safe = 1,
@@ -917,11 +1087,9 @@ static clib_error_t *
 hcc_main_init (vlib_main_t *vm)
 {
   hcc_main_t *hcm = &hcc_main;
-  session_endpoint_cfg_t sep_null = SESSION_ENDPOINT_CFG_NULL;
 
   hcm->app_index = ~0;
   hcm->vlib_main = vm;
-  hcm->connect_sep = sep_null;
   return 0;
 }
 

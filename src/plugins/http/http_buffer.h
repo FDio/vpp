@@ -46,7 +46,10 @@ static inline void
 http_buffer_free (http_buffer_t *hb)
 {
   if (hb->vft)
-    hb->vft->free (hb);
+    {
+      hb->vft->free (hb);
+      hb->vft = 0;
+    }
 }
 
 static inline u32

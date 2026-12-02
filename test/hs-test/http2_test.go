@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -10,6 +11,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/edwarnicke/exechelper"
@@ -29,6 +32,7 @@ func init() {
 		Htttp2TlsNoAlpnTest, Http2TcpClientCloseDuringHandshakeTest,
 		Http2PseudoHeadersTest, Http2ResponsePseudoHeadersTest, Http2MethodsTest, Http2MethodsClientTest,
 		Http2HeadClientReuseTest, Http2InterimResponsesTest, Http2HeadContentLengthTest,
+		Http2ExpectContinueClientTest, Http2ExpectContinueServerTest, Http2ExpectContinueServerLifecycleTest,
 		Http2ClientStreamingBodyTest, Http2ClientStreamingAbortTest,
 		Http2ClientStreamingFinalResetTest, Http2ClientKnownLengthFinalResetTest, Http2ClientStreamingBodylessTest,
 		Http2ServerStreamingBodyTest, Http2ServerStreamingPaddingTest,
@@ -38,7 +42,8 @@ func init() {
 		Http2ClientStreamingTxTest, Http2ClientStreamingTxWindowTest,
 		Http2ClientPutStreamingTest, Http2ClientPutRedirectTest, Http2ServerStreamingTxTest,
 		Http2ServerStreamingTxWindowTest, Http2ServerStreamingTxEOFWindowTest, Http2ClientStreamingTxReplyTest,
-		Http2HeadStreamingTxReplyTest,
+		Http2HeadStreamingTxReplyTest, Http2ClientFixedTxReplyTest, Http2ClientPointerFinalResetTest,
+		Http2ClientQueuedRequestAfterResetTest, Http2ClientQueuedRequestAfterUploadTest, Http2ClientQueuedRequestFlushTest,
 		Http2ClientStreamingTxCancelTest,
 		Http2ClientStreamingTxContinuationTest, Http2ServerStreamingTxResetTest,
 		Http2StreamingTxTlsTest, Http2ServerStreamingTxExchangeTest,
@@ -510,6 +515,7 @@ func Http2ClientNoContentLengthTest(s *Http2Suite) {
 // application FIFO exercise read notifications rather than overflowing it.
 type http2RxPeer struct {
 	conn          net.Conn
+	reader        *bufio.Reader
 	framer        *http2.Framer
 	window        int64
 	initialWindow int64
@@ -518,9 +524,10 @@ type http2RxPeer struct {
 }
 
 func newHttp2RxPeer(conn net.Conn) *http2RxPeer {
-	f := http2.NewFramer(conn, conn)
+	reader := bufio.NewReader(conn)
+	f := http2.NewFramer(conn, reader)
 	f.ReadMetaHeaders = hpack.NewDecoder(4096, nil)
-	return &http2RxPeer{conn, f, 65535, 65535, make(map[uint32]int64), 16384}
+	return &http2RxPeer{conn, reader, f, 65535, 65535, make(map[uint32]int64), 16384}
 }
 
 func (p *http2RxPeer) control(frame http2.Frame) (bool, error) {
@@ -886,7 +893,7 @@ func Http2ClientEmptyTrailersRepeatTest(s *Http2Suite) {
 					}
 				}
 			}
-			_, err := io.Copy(io.Discard, p.conn)
+			_, err := io.Copy(io.Discard, p.reader)
 			return err
 		})
 		output := s.Containers.Vpp.VppInstance.Vppctl("http client http2 repeat 2 timeout 5 uri http://%s/", address)
@@ -1247,8 +1254,8 @@ func Http2GoAwayDrainPeerFinTest(s *Http2Suite) {
 		return vpp.Vppctl("show session")
 	}, defaultHttpTimeout, 100*time.Millisecond).Should(Equal(baseline))
 	stats := vpp.Vppctl("show http stats")
-	AssertEqual(1, httpConnectionStatTotal(stats, "connections protocol error"), stats)
-	AssertEqual(0, httpConnectionStatTotal(stats, "connections timeout"), stats)
+	AssertEqual(1, httpStatTotal(stats, "connections protocol error"), stats)
+	AssertEqual(0, httpStatTotal(stats, "connections timeout"), stats)
 }
 
 // Wait for the peer's SETTINGS and its ACK while withholding our ACK.
@@ -1478,7 +1485,7 @@ func Http2ClientKnownLengthFinalResetTest(s *Http2Suite) {
 			if _, err := p.conn.Write(batch.Bytes()); err != nil {
 				return err
 			}
-			_, err := io.Copy(io.Discard, p.conn)
+			_, err := io.Copy(io.Discard, p.reader)
 			return err
 		}, http2.Setting{ID: http2.SettingInitialWindowSize, Val: 0})
 		output := vpp.Vppctl("http cli client http2 stream method put fifo-size 4 file %s uri http://%s/", file, address)
@@ -1679,6 +1686,10 @@ func http2TxHeaders(h *http2.MetaHeadersFrame) error {
 }
 
 func http2TxReadBody(p *http2RxPeer, id uint32, window uint32, replenish bool) ([]byte, bool, error) {
+	return http2TxReadBodyWithStart(p, id, window, replenish, nil)
+}
+
+func http2TxReadBodyWithStart(p *http2RxPeer, id uint32, window uint32, replenish bool, onFirstData func() error) ([]byte, bool, error) {
 	var body []byte
 	streamCredit, connectionCredit := int64(window), int64(65535)
 	for {
@@ -1701,7 +1712,14 @@ func http2TxReadBody(p *http2RxPeer, id uint32, window uint32, replenish bool) (
 		if streamCredit < 0 || connectionCredit < 0 {
 			return body, false, fmt.Errorf("DATA exceeded peer flow-control credit")
 		}
-		body = append(body, f.Data()...)
+		data := f.Data()
+		if onFirstData != nil && len(data) > 0 {
+			if err := onFirstData(); err != nil {
+				return body, false, err
+			}
+			onFirstData = nil
+		}
+		body = append(body, data...)
 		if f.StreamEnded() {
 			return body, f.Length == 0, nil
 		}
@@ -1716,6 +1734,380 @@ func http2TxReadBody(p *http2RxPeer, id uint32, window uint32, replenish bool) (
 			connectionCredit += int64(f.Length)
 		}
 	}
+}
+
+func (p *http2RxPeer) expectNoData() error {
+	quietDeadline := time.Now().Add(httpExpectQuiet)
+	for {
+		if err := p.conn.SetReadDeadline(quietDeadline); err != nil {
+			return err
+		}
+		_, err := p.reader.Peek(1)
+		if deadlineErr := p.conn.SetDeadline(time.Now().Add(6 * time.Second)); deadlineErr != nil {
+			return deadlineErr
+		}
+		if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		frame, err := p.framer.ReadFrame()
+		if err != nil {
+			return err
+		}
+		handled, err := p.control(frame)
+		if err != nil {
+			return err
+		}
+		if !handled {
+			return fmt.Errorf("unexpected %s on stream %d", frame.Header().Type, frame.Header().StreamID)
+		}
+	}
+}
+
+func TestHttp2ExpectQuietFragmentedFrame(t *testing.T) {
+	var wire bytes.Buffer
+	if err := http2.NewFramer(&wire, nil).WriteWindowUpdate(0, 1); err != nil {
+		t.Fatal(err)
+	}
+	frame := wire.Bytes()
+	for _, split := range []int{1, len(frame) - 1} {
+		t.Run(fmt.Sprintf("split-%d", split), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				conn, sender := net.Pipe()
+				defer conn.Close()
+				done := make(chan struct{})
+				defer func() {
+					sender.Close()
+					<-done
+				}()
+				go func() {
+					defer close(done)
+					if _, err := sender.Write(frame[:split]); err != nil {
+						return
+					}
+					time.Sleep(2 * httpExpectQuiet)
+					_, _ = sender.Write(frame[split:])
+				}()
+				p := newHttp2RxPeer(conn)
+				want := p.window + 1
+				if err := p.expectNoData(); err != nil {
+					t.Fatal(err)
+				}
+				if p.window != want {
+					t.Fatalf("connection window = %d, want %d after WINDOW_UPDATE", p.window, want)
+				}
+			})
+		})
+	}
+}
+
+func (p *http2RxPeer) readExpectHeaders() (*http2.MetaHeadersFrame, error) {
+	for {
+		frame, err := p.framer.ReadFrame()
+		if err != nil {
+			return nil, err
+		}
+		if h, ok := frame.(*http2.MetaHeadersFrame); ok {
+			return h, nil
+		}
+		handled, err := p.control(frame)
+		if err != nil {
+			return nil, err
+		}
+		if !handled {
+			return nil, fmt.Errorf("expected HEADERS, got %s", frame.Header().Type)
+		}
+	}
+}
+
+func Http2ExpectContinueClientTest(s *Http2Suite) {
+	vpp := s.Containers.Vpp.VppInstance
+	var failures []string
+	const heldPointerCase = "window update before continue with held pointer"
+	cases := append(httpExpectClientCases(),
+		httpExpectClientCase{name: "window update before continue", action: "continue", options: "stream"},
+		httpExpectClientCase{name: "window update after continue", action: "continue", options: "stream"},
+		httpExpectClientCase{name: heldPointerCase, action: "continue", options: "use-ptr"},
+		httpExpectClientCase{name: "fragmented upload HEADERS", action: "continue", options: "use-ptr fifo-size 32 header x-long:" + strings.Repeat("h", 24000)})
+	for _, tc := range cases {
+		waitForClose := tc.action == "reject" && tc.options == ""
+		if waitForClose {
+			// Let the transport close the session after the inline upload is cancelled.
+			tc.options = "wait-for-peer-close"
+		}
+		listener, scheme := httpExpectListen(s.HostAddr(), "h2", tc.tls)
+		release := make(chan struct{})
+		done := httpExpectTCPPeer(listener, func(conn net.Conn) error {
+			preface := make([]byte, len(http2.ClientPreface))
+			if _, err := io.ReadFull(conn, preface); err != nil {
+				return err
+			}
+			if string(preface) != http2.ClientPreface {
+				return fmt.Errorf("invalid HTTP/2 client preface")
+			}
+			p := newHttp2RxPeer(conn)
+			window := uint32(1024)
+			initial := window
+			switch tc.name {
+			case "window update before continue", "window update after continue":
+				initial = 0
+			case heldPointerCase:
+				window = 4
+			}
+			if err := p.framer.WriteSettings(http2.Setting{ID: http2.SettingInitialWindowSize, Val: initial}); err != nil {
+				return err
+			}
+			h, err := p.readExpectHeaders()
+			if err != nil {
+				return err
+			}
+			if strings.Contains(tc.options, "x-long:") && h.HeadersEnded() {
+				return fmt.Errorf("request must span HEADERS and CONTINUATION frames")
+			}
+			var expect string
+			for _, field := range h.RegularFields() {
+				if field.Name == "expect" {
+					expect = field.Value
+				}
+			}
+			ended := h.StreamEnded()
+			if tc.action != "empty" && (!strings.EqualFold(expect, "100-continue") || ended) {
+				return fmt.Errorf("request HEADERS must contain Expect and leave stream open, got %v", h.Fields)
+			}
+			id := h.StreamID
+			if tc.name == heldPointerCase {
+				// Exhaust the open stream's credit while the body pointer is held.
+				if err := p.framer.WriteSettings(http2.Setting{ID: http2.SettingInitialWindowSize, Val: 0}); err != nil {
+					return err
+				}
+			}
+			if tc.name == "window update before continue" || tc.name == heldPointerCase {
+				if err := p.framer.WriteWindowUpdate(id, window); err != nil {
+					return err
+				}
+			}
+			final := func(status, body string) error {
+				fields := []hpack.HeaderField{{Name: ":status", Value: status},
+					{Name: "content-length", Value: strconv.Itoa(len(body))}}
+				if err := p.headers(id, fields, false, false); err != nil {
+					return err
+				}
+				return p.data(id, []byte(body), true, 0)
+			}
+			err = (httpExpectClientPeer{
+				quiet:           p.expectNoData,
+				setReadDeadline: conn.SetReadDeadline,
+				interim: func(status string, fragmented bool) error {
+					fields := []hpack.HeaderField{{Name: ":status", Value: status}}
+					if !fragmented {
+						return p.headers(id, fields, false, false)
+					}
+					block := http2HeaderBlock(fields...)
+					if err := p.framer.WriteHeaders(http2.HeadersFrameParam{StreamID: id, BlockFragment: block[:1]}); err != nil {
+						return err
+					}
+					if err := p.expectNoData(); err != nil {
+						return fmt.Errorf("before END_HEADERS: %w", err)
+					}
+					return p.framer.WriteContinuation(id, true, block[1:])
+				},
+				afterContinue: func() error {
+					if tc.name != "window update after continue" {
+						return nil
+					}
+					if err := p.expectNoData(); err != nil {
+						return fmt.Errorf("before stream window opened: %w", err)
+					}
+					return p.framer.WriteWindowUpdate(id, window)
+				},
+				upload: func(onFirstData func() error) (string, error) {
+					if ended {
+						return "", nil
+					}
+					body, _, err := http2TxReadBodyWithStart(p, id, window, true, onFirstData)
+					return string(body), err
+				},
+				final: final,
+				abort: func(reset bool) error {
+					if !reset {
+						return conn.(*net.TCPConn).CloseWrite()
+					}
+					return p.framer.WriteRSTStream(id, http2.ErrCodeCancel)
+				},
+				reject: func() error {
+					fields := []hpack.HeaderField{{Name: ":status", Value: tc.rejectStatus()},
+						{Name: "content-length", Value: strconv.Itoa(len(httpExpectReply))}}
+					if err := p.headers(id, fields, false, false); err != nil {
+						return err
+					}
+					if strings.Contains(tc.options, "stream") {
+						body, emptyEnd, err := http2TxReadBody(p, id, window, false)
+						if err != nil {
+							return fmt.Errorf("waiting for empty DATA with END_STREAM on stream %d: %w", id, err)
+						}
+						if !emptyEnd || len(body) != 0 {
+							return fmt.Errorf("cancelled streaming upload must send only empty DATA with END_STREAM, got %d body bytes", len(body))
+						}
+						return p.data(id, []byte(httpExpectReply), true, 0)
+					}
+					// A fixed-length upload is reset once the response has finished.
+					if err := p.data(id, []byte(httpExpectReply), true, 0); err != nil {
+						return err
+					}
+					for {
+						frame, err := p.framer.ReadFrame()
+						if err != nil {
+							return fmt.Errorf("waiting for RST_STREAM(CANCEL) on stream %d: %w", id, err)
+						}
+						if reset, ok := frame.(*http2.RSTStreamFrame); ok {
+							if reset.StreamID != id || reset.ErrCode != http2.ErrCodeCancel {
+								return fmt.Errorf("expected RST_STREAM(CANCEL) on stream %d, got %s on stream %d", id, reset.ErrCode, reset.StreamID)
+							}
+							return nil
+						}
+						handled, err := p.control(frame)
+						if err != nil {
+							return err
+						}
+						if !handled {
+							return fmt.Errorf("expected RST_STREAM(CANCEL) on stream %d, got %s on stream %d", id, frame.Header().Type, frame.Header().StreamID)
+						}
+					}
+				},
+			}).exchange(tc)
+			if err == nil {
+				if !waitForClose {
+					<-release
+					return nil
+				}
+				select {
+				case <-release:
+				case <-time.After(5 * time.Second):
+					return fmt.Errorf("waiting for VPP to close the session after the final response")
+				}
+			}
+			return err
+		})
+		output := httpExpectRunClient(vpp, tc, "http2", scheme+"://"+listener.Addr().String()+"/echo")
+		close(release)
+		listener.Close()
+		if err := <-done; err != nil {
+			failures = append(failures, fmt.Sprintf("%s: %v", tc.name, err))
+		} else if err := tc.outputError(output); err != nil {
+			failures = append(failures, fmt.Sprintf("%s: %v", tc.name, err))
+		}
+	}
+	AssertEmpty(failures)
+}
+
+func http2ExpectRequest(address, path, length string, expect []string) []hpack.HeaderField {
+	fields := http2RxRequest(address, "POST")
+	fields[3].Value = path
+	if length != "" {
+		fields = append(fields, hpack.HeaderField{Name: "content-length", Value: length})
+	}
+	for _, value := range expect {
+		fields = append(fields, hpack.HeaderField{Name: "expect", Value: value})
+	}
+	return fields
+}
+
+func (p *http2RxPeer) expectReply(id uint32, status string) []byte {
+	headers, err := p.readExpectHeaders()
+	AssertNil(err)
+	AssertEqual(id, headers.StreamID)
+	AssertEqual(status, headers.PseudoValue("status"))
+	if status == "100" {
+		AssertEqual(false, headers.StreamEnded())
+		for _, field := range headers.RegularFields() {
+			AssertNotEqual("content-length", field.Name)
+		}
+		return nil
+	}
+	if headers.StreamEnded() {
+		return nil
+	}
+	data, nextStatus, err := p.response(id)
+	AssertNil(err)
+	AssertEmpty(nextStatus, "only one final response is permitted")
+	return data
+}
+
+func Http2ExpectContinueServerTest(s *Http2Suite) {
+	address := net.JoinHostPort(s.VppAddr(), s.Ports.Port1)
+	AssertEmpty(s.Containers.Vpp.VppInstance.Vppctl("http cli server fifo-size 4 uri http://%s", address))
+	p := http2RxConnect(address, http2.Setting{ID: http2.SettingInitialWindowSize, Val: 1024})
+	defer p.conn.Close()
+	id := uint32(1)
+	for _, tc := range httpExpectServerCases() {
+		By(tc.name)
+		AssertNil(p.conn.SetDeadline(time.Now().Add(5 * time.Second)))
+		length := strconv.Itoa(len(tc.body))
+		if tc.streamed {
+			length = ""
+		}
+		fields := http2ExpectRequest(address, tc.path, length, tc.expect)
+		if tc.fragmented {
+			block := http2HeaderBlock(fields...)
+			AssertNil(p.framer.WriteHeaders(http2.HeadersFrameParam{StreamID: id, BlockFragment: block[:len(block)-1]}))
+			AssertNil(p.expectNoData(), "no interim response before END_HEADERS")
+			AssertNil(p.framer.WriteContinuation(id, true, block[len(block)-1:]))
+			p.streams[id] = p.initialWindow
+		} else {
+			AssertNil(p.headers(id, fields, false, false))
+		}
+		if tc.ignoreExpect {
+			AssertNil(p.expectNoData(), "quoted text must not trigger 100 Continue")
+		} else {
+			p.expectReply(id, "100")
+		}
+		other := id + 2
+		AssertNil(p.headers(other, http2ExpectRequest(address, "/echo", "0", nil), true, false))
+		AssertEmpty(p.expectReply(other, "200"), "another stream must finish while the first awaits its body")
+		AssertNil(p.data(id, []byte(tc.body), true, 0))
+		AssertEqual(tc.body, string(p.expectReply(id, "200")))
+		id += 4
+	}
+}
+
+func Http2ExpectContinueServerLifecycleTest(s *Http2Suite) {
+	address := net.JoinHostPort(s.VppAddr(), s.Ports.Port1)
+	AssertEmpty(s.Containers.Vpp.VppInstance.Vppctl("http cli server fifo-size 4 uri http://%s", address))
+	p := http2RxConnect(address)
+	defer p.conn.Close()
+	expect := []string{"100-continue"}
+	By("A known empty request needs only a final response")
+	AssertNil(p.headers(1, http2ExpectRequest(address, "/echo", "0", expect), true, false))
+	AssertEmpty(p.expectReply(1, "200"))
+	By("The CLI can reject from the headers before receiving body bytes")
+	AssertNil(p.headers(3, http2ExpectRequest(address, "/show/version", "8", expect), false, false))
+	p.expectReply(3, "405")
+	AssertNil(p.expectReset(3, http2.ErrCodeNo), "VPP must cancel the open upload after the final response")
+	By("A declared body cannot end on the request HEADERS")
+	AssertNil(p.headers(5, http2ExpectRequest(address, "/echo", "8", expect), true, true))
+	for {
+		frame, err := p.framer.ReadFrame()
+		AssertNil(err)
+		if reset, ok := frame.(*http2.RSTStreamFrame); ok {
+			AssertEqual(uint32(5), reset.StreamID)
+			AssertEqual(http2.ErrCodeProtocol, reset.ErrCode)
+			break
+		}
+		handled, err := p.control(frame)
+		AssertNil(err)
+		AssertEqual(true, handled, "expected a reset instead of an interim response")
+	}
+	By("The CLI waits for the body of a request with an unknown expectation")
+	body := "short"
+	fields := http2ExpectRequest(address, "/echo", strconv.Itoa(len(body)), []string{"x-unsupported"})
+	AssertNil(p.headers(7, fields, false, false))
+	AssertNil(p.headers(9, http2ExpectRequest(address, "/echo", "0", nil), true, false))
+	AssertEmpty(p.expectReply(9, "200"), "the sibling stream must finish while the body is outstanding")
+	AssertNil(p.expectNoData(), "an unknown expectation must not trigger 100 Continue")
+	AssertNil(p.data(7, []byte(body), true, 0))
+	AssertEqual(body, string(p.expectReply(7, "200")))
 }
 
 func http2StreamingTxClient(s *Http2Suite, method, body, options, client string, window uint32, replenish bool) {
@@ -1989,6 +2381,238 @@ func Http2ClientStreamingTxReplyTest(s *Http2Suite) {
 			AssertNotContains(output, "failed")
 		}
 	}
+}
+
+func http2TxReadPrefix(p *http2RxPeer, id uint32, prefix string) error {
+	for len(prefix) > 0 {
+		frame, err := p.framer.ReadFrame()
+		if err != nil {
+			return err
+		}
+		if handled, err := p.control(frame); handled {
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		data, ok := frame.(*http2.DataFrame)
+		if !ok || data.StreamID != id || data.StreamEnded() {
+			return fmt.Errorf("expected unfinished request DATA on stream %d, got %v", id, frame)
+		}
+		payload := data.Data()
+		if len(payload) == 0 || int(data.Length) != len(payload) || !strings.HasPrefix(prefix, string(payload)) {
+			return fmt.Errorf("unexpected first request bytes or stream credit exceeded")
+		}
+		prefix = prefix[len(payload):]
+	}
+	return nil
+}
+
+func Http2ClientFixedTxReplyTest(s *Http2Suite) {
+	vpp := s.Containers.Vpp.VppInstance
+	body := strings.Repeat("early-fixed-reply!", 6000)
+	file := "/tmp/http2-fixed-reply.txt"
+	AssertNil(vpp.Container.CreateFile(file, body))
+	const window = 1024
+	for _, options := range []string{"", "use-ptr"} {
+		for _, knownLength := range []bool{false, true} {
+			By(fmt.Sprintf("fixed upload options %q with known response length %t", options, knownLength))
+			listener, address, done := http2RxServer(s, func(p *http2RxPeer, id uint32) error {
+				if err := p.headers(id, []hpack.HeaderField{{Name: ":status", Value: "100"}}, false, false); err != nil {
+					return err
+				}
+				if err := http2TxReadPrefix(p, id, body[:window]); err != nil {
+					return err
+				}
+				fields := []hpack.HeaderField{{Name: ":status", Value: "200"}}
+				if knownLength {
+					fields = append(fields, hpack.HeaderField{Name: "content-length", Value: "16"})
+				}
+				if err := p.headers(id, fields, false, true); err != nil {
+					return err
+				}
+				if err := p.data(id, []byte("request-"), false, 0); err != nil {
+					return err
+				}
+				if err := p.expectNoData(); err != nil {
+					return err
+				}
+				if err := p.framer.WriteWindowUpdate(0, window); err != nil {
+					return err
+				}
+				if err := p.framer.WriteWindowUpdate(id, window); err != nil {
+					return err
+				}
+				rest, _, err := http2TxReadBody(p, id, window, true)
+				if err != nil {
+					return fmt.Errorf("reading upload after early 200: %w", err)
+				}
+				if string(rest) != body[window:] {
+					return fmt.Errorf("early 200 interrupted request body, got %d of %d bytes", window+len(rest), len(body))
+				}
+				return p.data(id, []byte("complete"), true, 0)
+			}, http2.Setting{ID: http2.SettingInitialWindowSize, Val: window})
+			output := vpp.Vppctl("http cli client http2 %s method post fifo-size 4 file %s header Expect:100-continue uri http://%s/echo",
+				options, file, address)
+			err := <-done
+			listener.Close()
+			AssertNil(err)
+			AssertContains(output, "request-complete")
+		}
+	}
+}
+
+func Http2ClientPointerFinalResetTest(s *Http2Suite) {
+	vpp := s.Containers.Vpp.VppInstance
+	const window = 1024
+	const reply = "request-complete"
+	body := strings.Repeat("pointer-upload!", 128)
+	listener, address, done := http2RxServer(s, func(p *http2RxPeer, id uint32) error {
+		if err := p.headers(id, []hpack.HeaderField{{Name: ":status", Value: "100"}}, false, false); err != nil {
+			return err
+		}
+		if err := http2TxReadPrefix(p, id, body[:window]); err != nil {
+			return err
+		}
+		// Leave the POST at zero stream credit through response END_STREAM and reset.
+		var batch bytes.Buffer
+		f := http2.NewFramer(&batch, nil)
+		if err := f.WriteHeaders(http2.HeadersFrameParam{StreamID: id, EndHeaders: true,
+			BlockFragment: http2HeaderBlock(hpack.HeaderField{Name: ":status", Value: "200"},
+				hpack.HeaderField{Name: "content-length", Value: strconv.Itoa(len(reply))})}); err != nil {
+			return err
+		}
+		if err := f.WriteData(id, true, []byte(reply)); err != nil {
+			return err
+		}
+		if err := f.WriteRSTStream(id, http2.ErrCodeNo); err != nil {
+			return err
+		}
+		if _, err := p.conn.Write(batch.Bytes()); err != nil {
+			return err
+		}
+		_, err := p.readExpectHeaders()
+		if err != io.EOF {
+			return fmt.Errorf("expected a clean client close after RST_STREAM(NO_ERROR), got %v", err)
+		}
+		return nil
+	}, http2.Setting{ID: http2.SettingInitialWindowSize, Val: window})
+	defer listener.Close()
+	output := vpp.Vppctl("http cli client http2 use-ptr method post fifo-size 4 data %s header Expect:100-continue uri http://%s/echo", body, address)
+	AssertNil(<-done)
+	AssertEqual(reply, strings.TrimSpace(output))
+}
+
+type http2QueuedRequestCase struct {
+	endResponse  bool
+	resetUpload  bool
+	flushOnQueue bool
+}
+
+func http2ClientQueuedRequest(s *Http2Suite, tc http2QueuedRequestCase) {
+	vpp := s.Containers.Vpp.VppInstance
+	const window = 1024
+	const reply = "follow-up-complete"
+	body := strings.Repeat("pointer-upload!", 128)
+	listener, address, done := http2RxServer(s, func(p *http2RxPeer, id uint32) error {
+		sendContinue := func(streamID uint32) error {
+			return p.headers(streamID, []hpack.HeaderField{{Name: ":status", Value: "100"}}, false, false)
+		}
+		if !tc.flushOnQueue {
+			if err := sendContinue(id); err != nil {
+				return err
+			}
+		}
+		if err := http2TxReadPrefix(p, id, body[:window]); err != nil {
+			return fmt.Errorf("reading the initial upload up to its stream window: %w", err)
+		}
+		respond := func(streamID uint32, payload string, end bool) error {
+			if err := p.headers(streamID, []hpack.HeaderField{{Name: ":status", Value: "200"},
+				{Name: "content-length", Value: strconv.Itoa(len(payload))}}, false, false); err != nil {
+				return err
+			}
+			return p.data(streamID, []byte(payload), end, 0)
+		}
+		if err := respond(id, "first-response", tc.endResponse); err != nil {
+			return err
+		}
+		if err := httpWaitClientSession(vpp, func(output string) bool {
+			return strings.Contains(output, "peer_wnd 0") && strings.Contains(output, "descheduled") &&
+				strings.Contains(output, "rx-eof") == tc.endResponse && httpClientFollowUpQueued(output)
+		}); err != nil {
+			return fmt.Errorf("follow-up request must be queued and its TX event processed while the first upload is blocked: %w", err)
+		}
+
+		if tc.resetUpload {
+			if err := p.framer.WriteRSTStream(id, http2.ErrCodeNo); err != nil {
+				return err
+			}
+		} else {
+			remaining := body[window:]
+			if err := p.framer.WriteWindowUpdate(id, uint32(len(remaining))); err != nil {
+				return err
+			}
+			sent, emptyEnd, err := http2TxReadBody(p, id, uint32(len(remaining)), false)
+			if err != nil || emptyEnd || string(sent) != remaining {
+				return fmt.Errorf("expected remaining first upload with END_STREAM, got %d bytes: %v", len(sent), err)
+			}
+		}
+		h, err := p.readExpectHeaders()
+		if err != nil {
+			return fmt.Errorf("waiting for follow-up HEADERS on the same connection: %w", err)
+		}
+		if h.StreamID != id+2 || h.StreamEnded() || h.PseudoValue("method") != "POST" ||
+			h.PseudoValue("path") != "/echo" {
+			return fmt.Errorf("unexpected follow-up HEADERS on stream %d: %v", h.StreamID, h.Fields)
+		}
+		hasExpect := false
+		for _, field := range h.RegularFields() {
+			hasExpect = hasExpect || field.Name == "expect" && field.Value == "100-continue"
+		}
+		if !hasExpect {
+			return fmt.Errorf("follow-up HEADERS lack Expect: 100-continue")
+		}
+		// The flush case relies on the single release posted when the follow-up was queued.
+		if !tc.flushOnQueue {
+			if err := sendContinue(h.StreamID); err != nil {
+				return err
+			}
+		}
+		sent, emptyEnd, err := http2TxReadBody(p, h.StreamID, window, true)
+		if err != nil || emptyEnd || string(sent) != body {
+			return fmt.Errorf("waiting for follow-up DATA with END_STREAM on stream %d: got %d bytes: %v",
+				h.StreamID, len(sent), err)
+		}
+		return respond(h.StreamID, reply, true)
+	}, http2.Setting{ID: http2.SettingInitialWindowSize, Val: window})
+	defer listener.Close()
+
+	options := ""
+	if tc.flushOnQueue {
+		options = "flush-on-queue"
+	}
+	output := vpp.Vppctl("http cli client http2 use-ptr method post repeat 2 data %s header Expect:100-continue %s uri http://%s/echo",
+		body, options, address)
+	listener.Close()
+	AssertNil(<-done, output)
+	AssertEqual(reply, strings.TrimSpace(output))
+}
+
+func Http2ClientQueuedRequestAfterResetTest(s *Http2Suite) {
+	http2ClientQueuedRequest(s, http2QueuedRequestCase{resetUpload: true})
+}
+
+func Http2ClientQueuedRequestAfterUploadTest(s *Http2Suite) {
+	http2ClientQueuedRequest(s, http2QueuedRequestCase{endResponse: true})
+}
+
+func Http2ClientQueuedRequestFlushTest(s *Http2Suite) {
+	By("resetting the first stream after END_STREAM")
+	http2ClientQueuedRequest(s, http2QueuedRequestCase{endResponse: true, resetUpload: true, flushOnQueue: true})
+	By("resetting the first stream after delivering its body without END_STREAM")
+	http2ClientQueuedRequest(s, http2QueuedRequestCase{resetUpload: true, flushOnQueue: true})
+	By("letting the first upload finish after the follow-up flush")
+	http2ClientQueuedRequest(s, http2QueuedRequestCase{endResponse: true, flushOnQueue: true})
 }
 
 func Http2HeadStreamingTxReplyTest(s *Http2Suite) {

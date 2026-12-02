@@ -35,7 +35,7 @@ import (
 
 func init() {
 	RegisterVethTests(HttpCliTest, HttpCliConnectErrorTest, HttpCliConnectNoRouteTest,
-		HttpCliListenTcpPortInUseTest, HttpCliTlsTest, HttpCliEchoTest)
+		HttpCliListenTcpPortInUseTest, HttpCliTlsTest, HttpCliEchoTest, HttpExpectContinueEndToEndTest)
 	RegisterSoloVethTests(HttpClientGetMemLeakTest)
 	RegisterHttp1Suite("Http1Suite", HeaderServerTest, HttpPersistentConnectionTest, HttpPipeliningTest,
 		HttpMethodsTest, HttpMethodsFragmentedTest, HttpHeadResponseFramingTest, HttpCliOptionsStreamTest,
@@ -58,6 +58,8 @@ func init() {
 		HttpClientRedirect302Test, HttpClientRedirect308Test, HttpClientRedirectLimitTest, HttpClientRedirectGetMemLeakTest,
 		HttpClientRedirectPostMemLeakTest, HttpClientFragmentedHeadersTest)
 	RegisterHttp1Suite("Http1SuiteStreaming", HttpCliSmallRxFifoReplyTest, HttpCliFragmentedReplyTest,
+		Http1ExpectContinueClientTest, Http1ExpectContinueClientRxFifoTest, Http1ExpectContinueClientShutdownTest,
+		Http1ExpectContinueServerTest, Http1ExpectContinueServerLifecycleTest,
 		HttpCliClientGetBodyTest, HttpCliClientGetBodyPtrTest,
 		HttpCliClientPostBodyTest, HttpCliClientPostBodyPtrTest,
 		HttpCliClientPutBodyTest, HttpCliClientPutBodyPtrTest,
@@ -118,6 +120,699 @@ func init() {
 const wwwRootPath = "/tmp/www_root"
 const defaultHttpTimeout = time.Second * 10
 const httpReplyCloseWait = 6 * time.Second
+
+const (
+	httpExpectQuiet          = 40 * time.Millisecond
+	httpExpectContinueBudget = 600 * time.Millisecond
+	httpExpectReply          = "expect-continue-complete"
+)
+
+type httpExpectClientCase struct {
+	name, options, action string
+	tls, fragmented       bool
+	finalStatus           string
+}
+
+func httpExpectClientCases() []httpExpectClientCase {
+	return []httpExpectClientCase{
+		{name: "inline", action: "continue"},
+		{name: "immediate continue", action: "immediate", options: "use-ptr"},
+		{name: "pointer over TLS", action: "continue", options: "use-ptr", tls: true, fragmented: true},
+		{name: "streamed upload after fragmented 100", action: "continue", options: "stream", fragmented: true},
+		{name: "producer EOF after drain", action: "continue", options: "stream eof-after-drain"},
+		{name: "bounded fallback", action: "fallback", options: "use-ptr"},
+		{name: "final rejection before continue", action: "reject", options: "use-ptr"},
+		{name: "final rejection with a pending producer", action: "reject", options: "stream"},
+		{name: "final success before continue", action: "reject", finalStatus: "200"},
+		{name: "response EOF while waiting", action: "fin-before-continue", options: "use-ptr"},
+		{name: "continue without final response", action: "fin", options: "stream"},
+		{name: "reset while waiting", action: "reset", options: "use-ptr"},
+		{name: "empty streamed upload", action: "empty", options: "stream"},
+	}
+}
+
+func (tc httpExpectClientCase) body() string {
+	switch tc.action {
+	case "empty":
+		return ""
+	case "reject", "reset":
+		return strings.Repeat("expect-body!", 8192)
+	}
+	if strings.Contains(tc.options, "eof-after-drain") {
+		return strings.Repeat("expect-body!", 8192)
+	}
+	return "expect-body"
+}
+
+func (tc httpExpectClientCase) outputError(output string) error {
+	want := httpExpectReply
+	if strings.HasPrefix(tc.action, "fin") || tc.action == "reset" {
+		want = "transport closed"
+	}
+	if !strings.Contains(output, want) {
+		return fmt.Errorf("expected %q from CLI, got %q", want, output)
+	}
+	return nil
+}
+
+func (tc httpExpectClientCase) rejectStatus() string {
+	if tc.finalStatus != "" {
+		return tc.finalStatus
+	}
+	return "417"
+}
+
+type httpExpectClientPeer struct {
+	quiet           func() error
+	interim         func(status string, fragmented bool) error
+	afterContinue   func() error
+	setReadDeadline func(time.Time) error
+	upload          func(onFirstData func() error) (string, error)
+	final           func(status, body string) error
+	abort           func(reset bool) error
+	reject          func() error
+}
+
+func (p httpExpectClientPeer) exchange(tc httpExpectClientCase) error {
+	headersReceived := time.Now()
+	if tc.action != "empty" && tc.action != "immediate" {
+		if err := p.quiet(); err != nil {
+			return fmt.Errorf("before any response: %w", err)
+		}
+	}
+	switch tc.action {
+	case "immediate":
+		if err := p.interim("100", false); err != nil {
+			return err
+		}
+	case "continue", "fin":
+		for _, status := range []string{"103", "199"} {
+			if err := p.interim(status, false); err != nil {
+				return err
+			}
+		}
+		if err := p.quiet(); err != nil {
+			return fmt.Errorf("after 103 and 199: %w", err)
+		}
+		if err := p.interim("100", tc.fragmented); err != nil {
+			return err
+		}
+		if tc.action == "fin" {
+			return p.abort(false)
+		}
+	case "reject":
+		return p.reject()
+	case "fin-before-continue":
+		return p.abort(false)
+	case "reset":
+		return p.abort(true)
+	}
+
+	expectRelease := tc.action == "immediate" || tc.action == "continue"
+	releaseDeadline := headersReceived.Add(httpExpectContinueBudget)
+	if expectRelease {
+		if p.afterContinue != nil {
+			if err := p.afterContinue(); err != nil {
+				return err
+			}
+		}
+		// Include the interim exchanges in the budget so it ends before the CLI's one-second fallback.
+		if err := p.setReadDeadline(releaseDeadline); err != nil {
+			return err
+		}
+	}
+	started := false
+	var onFirstData func() error
+	if expectRelease || tc.action == "fallback" {
+		onFirstData = func() error {
+			started = true
+			now := time.Now()
+			elapsed := now.Sub(headersReceived)
+			if expectRelease && !now.Before(releaseDeadline) {
+				return fmt.Errorf("upload started %s after request headers, want less than %s", elapsed, httpExpectContinueBudget)
+			}
+			if tc.action == "fallback" && now.Before(releaseDeadline) {
+				return fmt.Errorf("fallback released upload after %s, want at least %s", elapsed, httpExpectContinueBudget)
+			}
+			return p.setReadDeadline(now.Add(6 * time.Second))
+		}
+	}
+	body, err := p.upload(onFirstData)
+	if err != nil {
+		if expectRelease && !started {
+			return fmt.Errorf("waiting for 100 Continue to release upload before fallback: %w", err)
+		}
+		return fmt.Errorf("reading upload after %s: %w", tc.action, err)
+	}
+	if body != tc.body() {
+		return fmt.Errorf("upload length %d and contents differ from expected %d bytes", len(body), len(tc.body()))
+	}
+	if tc.action == "fallback" || tc.action == "continue" {
+		// Send the late or duplicate 100 after verifying how the upload was released.
+		if err := p.interim("100", false); err != nil {
+			return err
+		}
+	}
+	return p.final("200", httpExpectReply)
+}
+
+func httpExpectNoBytes(r io.Reader, deadline func(time.Time) error) error {
+	if err := deadline(time.Now().Add(httpExpectQuiet)); err != nil {
+		return err
+	}
+	var first [1]byte
+	n, err := r.Read(first[:])
+	if resetErr := deadline(time.Now().Add(6 * time.Second)); resetErr != nil {
+		return resetErr
+	}
+	var timeout net.Error
+	if n == 0 && errors.As(err, &timeout) && timeout.Timeout() {
+		return nil
+	}
+	return fmt.Errorf("expected no request bytes, read %d byte(s), error %v", n, err)
+}
+
+func httpExpectListen(host, alpn string, secure bool) (net.Listener, string) {
+	listener, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
+	AssertNil(err)
+	AssertNil(listener.(*net.TCPListener).SetDeadline(time.Now().Add(defaultHttpTimeout)))
+	if !secure {
+		return listener, "http"
+	}
+	cert, err := tls.LoadX509KeyPair("resources/cert/localhost.crt", "resources/cert/localhost.key")
+	if err != nil {
+		listener.Close()
+	}
+	AssertNil(err)
+	return tls.NewListener(listener, &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{alpn}}), "https"
+}
+
+func httpExpectTCPPeer(listener net.Listener, exchange func(net.Conn) error) <-chan error {
+	done := make(chan error, 1)
+	go func() {
+		done <- func() error {
+			conn, err := listener.Accept()
+			if err != nil {
+				return err
+			}
+			defer conn.Close()
+			if err := conn.SetDeadline(time.Now().Add(6 * time.Second)); err != nil {
+				return err
+			}
+			return exchange(conn)
+		}()
+	}()
+	return done
+}
+
+func httpExpectRunClient(vpp *VppInstance, tc httpExpectClientCase, version, uri string) string {
+	body := tc.body()
+	data := ""
+	if len(body) > 0 {
+		file := "/tmp/http-expect-body"
+		AssertNil(vpp.Container.CreateFile(file, body))
+		data = "file " + file
+	}
+	return vpp.Vppctl("http cli client %s method post fifo-size 4 %s header Expect:100-continue %s uri %s",
+		version, tc.options, data, uri)
+}
+
+func httpWaitClientSession(vpp *VppInstance, ready func(string) bool) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	var last string
+	for {
+		output, err := vpp.VppctlContext(ctx, "show session proto http verbose 3")
+		if err != nil {
+			return fmt.Errorf("waiting for HTTP session transition: %w (last snapshot: %s)", err, last)
+		}
+		last = output
+		if ready(last) {
+			return nil
+		}
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			return fmt.Errorf("waiting for HTTP session transition: %w (last snapshot: %s)", ctx.Err(), last)
+		}
+	}
+}
+
+var httpClientTxFifoWithoutEvent = regexp.MustCompile(`Tx fifo: cursize ([0-9]+) [^\n]+\n(?:[ \t]+(?:head|vpp session|ooo pool)[^\n]*\n)*[ \t]+session node event: not found`)
+
+func httpClientFollowUpQueued(output string) bool {
+	match := httpClientTxFifoWithoutEvent.FindStringSubmatch(output)
+	if match == nil {
+		return false
+	}
+	size, err := strconv.Atoi(match[1])
+	return err == nil && size > 8 // The blocked upload alone occupies one pointer.
+}
+
+func Http1ExpectContinueClientShutdownTest(s *Http1Suite) {
+	vpp := s.Containers.Vpp.VppInstance
+	const body = "pointer-held-across-shutdown"
+	for _, tc := range []struct {
+		name       string
+		reject     bool
+		wantOutput string
+	}{
+		{"100 Continue releases the held upload after shutdown", false, httpExpectReply},
+		{"a final rejection cancels the held upload after shutdown", true, "request failed, response code: 417 Expectation Failed"},
+	} {
+		By(tc.name)
+		listener, scheme := httpExpectListen(s.HostAddr(), "http/1.1", false)
+		done := httpExpectTCPPeer(listener, func(conn net.Conn) error {
+			reader := bufio.NewReader(conn)
+			request, err := http.ReadRequest(reader)
+			if err != nil {
+				return err
+			}
+			if request.Header.Get("Expect") != "100-continue" || request.ContentLength != int64(len(body)) {
+				return fmt.Errorf("unexpected request framing: Expect=%q, Content-Length=%d",
+					request.Header.Get("Expect"), request.ContentLength)
+			}
+			if err := httpWaitClientSession(vpp, func(output string) bool {
+				return strings.Contains(output, "APP-SHUTDOWN") && strings.Contains(output, "Tx fifo: cursize 8 ")
+			}); err != nil {
+				return fmt.Errorf("waiting for shutdown with the upload pointer still queued: %w", err)
+			}
+			if err := httpExpectNoBytes(reader, conn.SetReadDeadline); err != nil {
+				return fmt.Errorf("before any response: %w", err)
+			}
+			if tc.reject {
+				if _, err := io.WriteString(conn, "HTTP/1.1 417 Expectation Failed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); err != nil {
+					return err
+				}
+				if b, err := reader.ReadByte(); err != io.EOF {
+					return fmt.Errorf("expected client EOF without an upload after rejection, got byte %d, error %v", b, err)
+				}
+				return nil
+			}
+			if _, err := io.WriteString(conn, "HTTP/1.1 100 Continue\r\n\r\n"); err != nil {
+				return err
+			}
+			if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+				return err
+			}
+			upload, err := io.ReadAll(request.Body)
+			if err != nil || string(upload) != body {
+				return fmt.Errorf("after shutdown and 100 Continue got %q, want %q: %v", upload, body, err)
+			}
+			_, err = fmt.Fprintf(conn, "HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s", len(httpExpectReply), httpExpectReply)
+			return err
+		})
+		output := vpp.Vppctl("http cli client method post use-ptr shutdown-before-continue header Expect:100-continue data %s uri %s://%s/echo",
+			body, scheme, listener.Addr())
+		listener.Close()
+		AssertNil(<-done, output)
+		AssertEqual(tc.wantOutput, strings.TrimSpace(output))
+	}
+}
+
+func Http1ExpectContinueClientTest(s *Http1Suite) {
+	vpp := s.Containers.Vpp.VppInstance
+	var failures []string
+	for _, tc := range httpExpectClientCases() {
+		listener, scheme := httpExpectListen(s.HostAddr(), "http/1.1", tc.tls)
+		done := httpExpectTCPPeer(listener, func(conn net.Conn) error {
+			reader := bufio.NewReader(conn)
+			request, err := http.ReadRequest(reader)
+			if err != nil {
+				return err
+			}
+			if tc.action != "empty" && !strings.EqualFold(request.Header.Get("Expect"), "100-continue") {
+				return fmt.Errorf("missing 100-continue expectation in request")
+			}
+			quiet := func() error { return httpExpectNoBytes(reader, conn.SetReadDeadline) }
+			final := func(status, body string) error {
+				_, err := fmt.Fprintf(conn, "HTTP/1.1 %s Final\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
+					status, len(body), body)
+				return err
+			}
+			return (httpExpectClientPeer{
+				quiet:           quiet,
+				setReadDeadline: conn.SetReadDeadline,
+				interim: func(status string, fragmented bool) error {
+					if fragmented {
+						if _, err := fmt.Fprintf(conn, "HTTP/1.1 %s Interim\r\n\r", status); err != nil {
+							return err
+						}
+						if err := quiet(); err != nil {
+							return fmt.Errorf("before the last byte of interim headers: %w", err)
+						}
+						_, err := io.WriteString(conn, "\n")
+						return err
+					}
+					_, err := fmt.Fprintf(conn, "HTTP/1.1 %s Interim\r\n\r\n", status)
+					return err
+				},
+				upload: func(onFirstData func() error) (string, error) {
+					bodyReader := io.Reader(request.Body)
+					if onFirstData != nil {
+						var first [1]byte
+						if _, err := io.ReadFull(bodyReader, first[:]); err != nil {
+							return "", err
+						}
+						if err := onFirstData(); err != nil {
+							return "", err
+						}
+						bodyReader = io.MultiReader(bytes.NewReader(first[:]), bodyReader)
+					}
+					body, err := io.ReadAll(bodyReader)
+					return string(body), err
+				},
+				final: final,
+				abort: func(reset bool) error {
+					if reset {
+						return conn.(*net.TCPConn).SetLinger(0)
+					}
+					if err := conn.(*net.TCPConn).CloseWrite(); err != nil {
+						return err
+					}
+					_, err := io.Copy(io.Discard, reader)
+					return err
+				},
+				reject: func() error {
+					_, err := fmt.Fprintf(conn, "HTTP/1.1 %s Final\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
+						tc.rejectStatus(), len(httpExpectReply), httpExpectReply)
+					if err != nil {
+						return err
+					}
+					n, err := io.Copy(io.Discard, reader)
+					if n != 0 {
+						return fmt.Errorf("sent %d request bytes after final response", n)
+					}
+					return err
+				},
+			}).exchange(tc)
+		})
+		output := httpExpectRunClient(vpp, tc, "", scheme+"://"+listener.Addr().String()+"/echo")
+		listener.Close()
+		if err := <-done; err != nil {
+			failures = append(failures, fmt.Sprintf("%s: %v", tc.name, err))
+		} else if err := tc.outputError(output); err != nil {
+			failures = append(failures, fmt.Sprintf("%s: %v", tc.name, err))
+		}
+	}
+	AssertEmpty(failures)
+}
+
+func Http1ExpectContinueClientRxFifoTest(s *Http1Suite) {
+	vpp := s.Containers.Vpp.VppInstance
+	cert, err := tls.LoadX509KeyPair("resources/cert/localhost.crt", "resources/cert/localhost.key")
+	AssertNil(err)
+	config := &tls.Config{
+		Certificates:                []tls.Certificate{cert},
+		NextProtos:                  []string{"http/1.1"},
+		DynamicRecordSizingDisabled: true,
+	}
+	const interim = "HTTP/1.1 100 Continue\r\n\r\n"
+	const fifoSize = 4 * 1024
+	const msgSize = 88 // sizeof(http_msg_t) on 64-bit VPP
+	prefix := fmt.Sprintf("HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\nX-Pad: ", len(httpExpectReply))
+	const terminator = "\r\n\r\n"
+
+	for _, tc := range []struct {
+		name                   string
+		delta                  int
+		waitUpload, fragmented bool
+	}{
+		{name: "headers one byte below capacity after upload", delta: -1, waitUpload: true},
+		{name: "headers at capacity in the same TLS record as 100 Continue"},
+		{name: "fragmented headers at capacity after 100 Continue", fragmented: true},
+		{name: "headers one byte above capacity after 100 Continue", delta: 1},
+	} {
+		By(tc.name)
+		controlLen := fifoSize - msgSize + tc.delta
+		headers := prefix + strings.Repeat("x", controlLen-len(prefix)-len(terminator)) + terminator
+		upload := httpExpectClientCase{action: "continue", options: "use-ptr"}
+		tcpListener, _ := httpExpectListen(s.HostAddr(), "", false)
+		listener := tls.NewListener(tcpListener, config)
+		done := httpExpectTCPPeer(listener, func(conn net.Conn) error {
+			request, err := http.ReadRequest(bufio.NewReader(conn))
+			if err != nil {
+				return err
+			}
+			if request.Header.Get("Expect") != "100-continue" {
+				return fmt.Errorf("missing 100-continue expectation in request")
+			}
+			switch {
+			case tc.waitUpload:
+				if _, err := io.WriteString(conn, interim); err != nil {
+					return err
+				}
+				body, err := io.ReadAll(request.Body)
+				if err != nil {
+					return err
+				}
+				if string(body) != upload.body() {
+					return fmt.Errorf("unexpected upload %q", body)
+				}
+			case tc.fragmented:
+				if _, err := io.WriteString(conn, interim+headers[:controlLen-1]); err != nil {
+					return err
+				}
+				time.Sleep(httpExpectQuiet)
+				headers = headers[controlLen-1:]
+			default:
+				headers = interim + headers
+			}
+			_, err = io.WriteString(conn, headers+httpExpectReply)
+			return err
+		})
+		output := httpExpectRunClient(vpp, upload, "", "https://"+listener.Addr().String()+"/echo")
+		listener.Close()
+		AssertNil(<-done)
+		if tc.delta > 0 {
+			AssertContains(output, "transport closed")
+		} else {
+			AssertContains(output, httpExpectReply)
+		}
+	}
+	AssertContains(vpp.Vppctl("show http stats"), "1 connections protocol error")
+}
+
+type httpExpectServerCase struct {
+	name, path, body                   string
+	expect                             []string
+	streamed, fragmented, ignoreExpect bool
+}
+
+func httpExpectServerCases() []httpExpectServerCase {
+	return []httpExpectServerCase{
+		{name: "fixed length", path: "/echo", body: "expect-body",
+			expect: []string{"100-continue"}},
+		{name: "fragmented request with repeated expectations", path: "/echo", body: "expect-body",
+			expect: []string{"x-unsupported", `x-other="before, after\\", ` + strings.Repeat("x-other, ", 32) + "100-ConTinue"}, fragmented: true},
+		{name: "quoted continue inside an unsupported expectation", path: "/echo", body: "expect-body",
+			expect: []string{`x-unsupported="escaped\", 100-continue, text"`}, fragmented: true, ignoreExpect: true},
+		{name: "streamed body across FIFO boundaries", path: "/echo-stream-drain",
+			body:   strings.Repeat("expect-body!", 8192),
+			expect: []string{"100-continue"}, streamed: true},
+	}
+}
+
+func http1ExpectReadReply(reader *bufio.Reader) (*http.Response, error) {
+	return http.ReadResponse(reader, &http.Request{Method: "POST"})
+}
+
+func Http1ExpectContinueServerTest(s *Http1Suite) {
+	vpp := s.Containers.Vpp.VppInstance
+	cases := append(httpExpectServerCases(), httpExpectServerCase{
+		name: "fragmented duplicate after continue", path: "/echo", body: "expect-body",
+		expect: []string{"", "100-continue", "x-unsupported"}, fragmented: true,
+	})
+	for _, secure := range []bool{false, true} {
+		address := net.JoinHostPort(s.VppAddr(), s.Ports.Http)
+		scheme := "http"
+		if secure {
+			address = net.JoinHostPort(s.VppAddr(), s.Ports.Https)
+			scheme = "https"
+		}
+		AssertEmpty(vpp.Vppctl("http cli server http1-only fifo-size 4 listener add uri %s://%s", scheme, address))
+		for _, tc := range cases {
+			By(fmt.Sprintf("%s over %s", tc.name, scheme))
+			func() {
+				dialer := net.Dialer{Timeout: defaultHttpTimeout}
+				var conn net.Conn
+				var err error
+				if secure {
+					conn, err = tls.DialWithDialer(&dialer, "tcp", address, &tls.Config{InsecureSkipVerify: true,
+						NextProtos: []string{"http/1.1"}})
+				} else {
+					conn, err = dialer.Dial("tcp", address)
+				}
+				AssertNil(err)
+				defer conn.Close()
+				AssertNil(conn.SetDeadline(time.Now().Add(5 * time.Second)))
+				reader := bufio.NewReader(conn)
+				wire := fmt.Sprintf("POST %s HTTP/1.1\r\nHost: %s\r\n", tc.path, address)
+				const expectHeader = "eXpEcT:\t"
+				var expectSplits [3]int
+				for _, expect := range tc.expect {
+					start := len(wire)
+					wire += expectHeader + expect + " \r\n"
+					expectSplits = [3]int{start + 3, start + len(expectHeader) + len(expect)/2, len(wire) - 1}
+				}
+				if tc.streamed {
+					wire += "Transfer-Encoding: chunked\r\n"
+				} else {
+					wire += fmt.Sprintf("Content-Length: %d\r\n", len(tc.body))
+				}
+				wire += "\r\n"
+				if tc.fragmented {
+					start := 0
+					for _, end := range append(expectSplits[:], len(wire)-2, len(wire)-1) {
+						_, err = io.WriteString(conn, wire[start:end])
+						AssertNil(err)
+						AssertNil(httpExpectNoBytes(reader, conn.SetReadDeadline))
+						start = end
+					}
+					wire = wire[start:]
+				}
+				_, err = io.WriteString(conn, wire)
+				AssertNil(err)
+				if tc.ignoreExpect {
+					AssertNil(httpExpectNoBytes(reader, conn.SetReadDeadline), "quoted text must not trigger 100 Continue")
+				} else {
+					response, err := http1ExpectReadReply(reader)
+					AssertNil(err, "expected 100 before sending request body")
+					AssertHttpStatus(response, http.StatusContinue)
+					AssertHttpHeaderNotPresent(response, "Content-Length")
+					AssertEmpty(response.TransferEncoding)
+					AssertNil(response.Body.Close())
+				}
+				body := tc.body
+				if tc.streamed {
+					body = httpCliChunkedBody(body)
+				}
+				_, err = io.WriteString(conn, body)
+				AssertNil(err)
+				response, err := http1ExpectReadReply(reader)
+				AssertNil(err)
+				AssertHttpStatus(response, http.StatusOK)
+				data, err := io.ReadAll(response.Body)
+				AssertNil(err)
+				AssertEqual(tc.body, string(data))
+				AssertNil(response.Body.Close())
+				if !tc.streamed {
+					_, err = io.WriteString(conn, "POST /echo HTTP/1.1\r\nHost: example.com\r\nContent-Length: 0\r\n\r\n")
+					AssertNil(err)
+					response, err = http1ExpectReadReply(reader)
+					AssertNil(err)
+					AssertHttpStatus(response, http.StatusOK)
+					AssertNil(response.Body.Close())
+				}
+			}()
+		}
+	}
+}
+
+func Http1ExpectContinueServerLifecycleTest(s *Http1Suite) {
+	address := net.JoinHostPort(s.VppAddr(), s.Ports.Http)
+	AssertEmpty(s.Containers.Vpp.VppInstance.Vppctl("http cli server http1-only fifo-size 4 uri http://%s", address))
+	for _, tc := range []struct {
+		name, wire string
+		status     int
+	}{
+		{"known empty", "POST /echo HTTP/1.1\r\nHost: example.com\r\nExpect: 100-continue\r\nContent-Length: 0\r\n\r\n", 200},
+		{"early application reply", "POST /show/version HTTP/1.1\r\nHost: example.com\r\nExpect: 100-continue\r\nContent-Length: 8\r\n\r\n", 405},
+		{"HTTP/1.0", "POST /echo HTTP/1.0\r\nHost: example.com\r\nExpect: 100-continue\r\nContent-Length: 8\r\n\r\n", 0},
+		{"invalid framing", "POST /echo HTTP/1.1\r\nHost: example.com\r\nExpect: 100-continue\r\nContent-Length: x\r\n\r\n", 400},
+		{"eager upload", "POST /echo HTTP/1.1\r\nHost: example.com\r\nExpect: 100-continue\r\nContent-Length: 4\r\n\r\nbody", 200},
+		{"unsupported expectation with eager upload", "POST /echo HTTP/1.1\r\nHost: example.com\r\nExpect: x-unsupported\r\nContent-Length: 4\r\n\r\nbody", 200},
+		{"FIN before complete request headers", "POST /echo HTTP/1.1\r\nHost: example.com\r\nExpect: 100-continue\r\n", 0},
+		{"FIN before declared body ends", "POST /echo HTTP/1.1\r\nHost: example.com\r\nExpect: 100-continue\r\nContent-Length: 8\r\n\r\n", 0},
+	} {
+		By(tc.name)
+		func() {
+			conn, err := net.DialTimeout("tcp", address, defaultHttpTimeout)
+			AssertNil(err)
+			defer conn.Close()
+			AssertNil(conn.SetDeadline(time.Now().Add(5 * time.Second)))
+			_, err = io.WriteString(conn, tc.wire)
+			AssertNil(err)
+			reader := bufio.NewReader(conn)
+			if tc.name == "FIN before declared body ends" {
+				response, err := http1ExpectReadReply(reader)
+				AssertNil(err)
+				AssertHttpStatus(response, http.StatusContinue)
+				AssertNil(response.Body.Close())
+				_, err = io.WriteString(conn, "short")
+				AssertNil(err)
+			}
+			if tc.status == 0 {
+				AssertNil(conn.(*net.TCPConn).CloseWrite())
+			}
+			if tc.name == "FIN before complete request headers" {
+				_, err := reader.Peek(1)
+				AssertEqual(io.EOF, err)
+				return
+			}
+			response, err := http1ExpectReadReply(reader)
+			if tc.name == "HTTP/1.0" || tc.name == "FIN before declared body ends" {
+				if err != nil {
+					var timeout net.Error
+					AssertEqual(false, errors.As(err, &timeout) && timeout.Timeout())
+					return
+				}
+				AssertNotEqual(http.StatusContinue, response.StatusCode)
+				AssertEqual(true, response.StatusCode >= 400)
+				return
+			}
+			AssertNil(err)
+			if tc.name == "eager upload" && response.StatusCode == http.StatusContinue {
+				AssertNil(response.Body.Close())
+				response, err = http1ExpectReadReply(reader)
+				AssertNil(err)
+			}
+			AssertHttpStatus(response, tc.status)
+			if tc.status == 405 {
+				AssertEqual(true, response.Close, "unread request body requires closing the connection")
+			}
+			body, err := io.ReadAll(response.Body)
+			AssertNil(err)
+			AssertNil(response.Body.Close())
+			if tc.name == "eager upload" || tc.name == "unsupported expectation with eager upload" {
+				AssertEqual("body", string(body))
+			}
+		}()
+	}
+}
+
+func HttpExpectContinueEndToEndTest(s *VethsSuite) {
+	server, client := s.Containers.ServerVpp.VppInstance, s.Containers.ClientVpp.VppInstance
+	ip := s.Interfaces.Server.Ip4AddressString()
+	clear := "http://" + net.JoinHostPort(ip, s.Ports.Port1)
+	secure := "https://" + net.JoinHostPort(ip, s.Ports.Port2)
+	AssertEmpty(server.Vppctl("http cli server fifo-size 4 uri %s", clear))
+	AssertEmpty(server.Vppctl("http cli server http3-enabled listener add uri %s", secure))
+	assertDelta := func(before, after, counter string, expected int) {
+		AssertEqual(expected, httpStatTotal(after, counter)-httpStatTotal(before, counter),
+			"%s delta\nbefore:\n%s\nafter:\n%s", counter, before, after)
+	}
+	serverBefore, clientBefore := server.Vppctl("show http stats"), client.Vppctl("show http stats")
+	const body = "expect-body"
+	for _, version := range []struct{ name, option, uri string }{
+		{"HTTP/1", "", clear},
+		{"HTTP/2", "http2", secure},
+		{"HTTP/3", "http3", secure},
+	} {
+		By(version.name)
+		output := client.Vppctl("http cli client %s method post fifo-size 4 data %s header Expect:100-continue uri %s/echo",
+			version.option, body, version.uri)
+		AssertEqual(body, strings.TrimSpace(output))
+		serverAfter, clientAfter := server.Vppctl("show http stats"), client.Vppctl("show http stats")
+		assertDelta(clientBefore, clientAfter, "requests sent", 1)
+		assertDelta(serverBefore, serverAfter, "requests received", 1)
+		assertDelta(serverBefore, serverAfter, "responses sent", 2)
+		assertDelta(clientBefore, clientAfter, "responses received", 2)
+		serverBefore, clientBefore = serverAfter, clientAfter
+	}
+}
 
 // Use complete HTTP implementations as peers as well as the raw framing peers.
 // Both directions stream, and response trailers must not become application data.
@@ -3858,7 +4553,7 @@ func HttpFragmentedH2PrefaceTest(s *Http1Suite) {
 	AssertNotContains(vpp.Vppctl("show http stats"), "connections protocol error")
 }
 
-func httpConnectionStatTotal(stats, name string) int {
+func httpStatTotal(stats, name string) int {
 	total := 0
 	for line := range strings.SplitSeq(stats, "\n") {
 		if count, found := strings.CutSuffix(strings.TrimSpace(line), " "+name); found {
@@ -3911,7 +4606,7 @@ func HttpTimerSessionDisable(s *Http1Suite) {
 	reader := openIdleConn(address)
 	_, err := reader.ReadByte()
 	AssertMatchError(err, io.EOF, "new connection did not time out after re-enable")
-	AssertEqual(1, httpConnectionStatTotal(vpp.Vppctl("show http stats"), "connections timeout"))
+	AssertEqual(1, httpStatTotal(vpp.Vppctl("show http stats"), "connections timeout"))
 }
 
 func HttpRequestLineTest(s *Http1Suite) {
@@ -4490,7 +5185,7 @@ func HttpConnTimeoutTest(s *Http1Suite) {
 	AssertMatchError(err, io.EOF, "connection not closed by server")
 	o := vpp.Vppctl("show http stats")
 	Log(o)
-	AssertEqual(1, httpConnectionStatTotal(o, "connections timeout"))
+	AssertEqual(1, httpStatTotal(o, "connections timeout"))
 }
 
 // Cover the request-line substates and retained HTTP/2 magic as well as headers
@@ -4567,7 +5262,7 @@ func HttpIncompleteHeadersTimeoutTest(s *Http1Suite) {
 			fmt.Sprintf("partial request %q was not closed by the server: %v", partials[i], result.err))
 	}
 	stats := vpp.Vppctl("show http stats")
-	AssertEqual(len(partials), httpConnectionStatTotal(stats, "connections timeout"), stats)
+	AssertEqual(len(partials), httpStatTotal(stats, "connections timeout"), stats)
 	AssertNotContains(stats, "connections protocol error")
 }
 
@@ -4622,8 +5317,8 @@ func HttpRejectedRequestDrainTimeoutTest(s *Http1Suite) {
 		return vpp.Vppctl("show session")
 	}, defaultHttpTimeout, 100*time.Millisecond).Should(Equal(baseline), "TCP and HTTP sessions must be freed")
 	stats := vpp.Vppctl("show http stats")
-	AssertEqual(1, httpConnectionStatTotal(stats, "connections protocol error"), stats)
-	AssertEqual(1, httpConnectionStatTotal(stats, "connections timeout"), stats)
+	AssertEqual(1, httpStatTotal(stats, "connections protocol error"), stats)
+	AssertEqual(1, httpStatTotal(stats, "connections timeout"), stats)
 }
 
 func HttpReplyAfterPeerFinTest(s *Http1Suite) {
@@ -4780,7 +5475,7 @@ func httpReplyAfterPeerFin(s *Http1Suite, useTLS bool) {
 	})
 
 	closeWaitTimeouts := func() int {
-		return httpConnectionStatTotal(vpp.Vppctl("show tcp stats"), "timeout close-wait w/data")
+		return httpStatTotal(vpp.Vppctl("show tcp stats"), "timeout close-wait w/data")
 	}
 	// ACK progress before the window shuts can rearm the close-wait timer once.
 	Eventually(closeWaitTimeouts, closeWaitBudget, 100*time.Millisecond).
@@ -5264,7 +5959,7 @@ func HttpPartialRequestPeerResetTest(s *Http1Suite) {
 		var resets int
 		for range 20 {
 			stats = vpp.Vppctl("show http stats")
-			resets = httpConnectionStatTotal(stats, "connections reset by peer")
+			resets = httpStatTotal(stats, "connections reset by peer")
 			if resets == i+1 {
 				break
 			}
