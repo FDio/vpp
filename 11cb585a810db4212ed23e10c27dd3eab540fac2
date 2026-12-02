@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "482d5c32_0c74b5dd",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 152
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 9
+      },
+      "writtenOn": "2026-12-02T10:32:04Z",
+      "side": 1,
+      "message": "Thanks for the contribution. My main concern is that roughly 12.5k of the ~31.6k lines are an imported, trimmed copy of pppd (lcp, ipcp, ipv6cp, fsm, auth, upap, chap) with a sys-vpp.c shim. It is K\u0026R-style C with global NUM_PPP-sized state arrays, and it is not written with vppinfra constructs (pools, vectors, clib_* helpers, VPP timers and formatting). The plugin as a whole also derives from the out-of-tree RaydoNetworks project. We prefer native VPP code built on vppinfra, which is easier to review, maintain and keep thread-safe, so I would like the PPP control plane reworked that way instead of bundling pppd.\n\nThere is also a licensing concern. The imported files carry CMU, Mackerras and HPND-INRIA-IMAG licences, including acknowledgment clauses, rather than Apache-2.0, and the plugin links OpenSSL. Please get the TSC or LF legal to confirm this is acceptable in-tree before this can go forward.",
+      "revId": "11cb585a810db4212ed23e10c27dd3eab540fac2",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
