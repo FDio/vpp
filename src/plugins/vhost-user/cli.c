@@ -647,7 +647,7 @@ vhost_user_delete_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 
 /*?
  * Create a vHost User interface. Once created, a new virtual interface
- * will exist with the name '<em>VirtualEthernet0/0/x</em>', where '<em>x</em>'
+ * will exist with the name '<em>vhost-user<n></em>', where <em>n</em>
  * is the next free index.
  *
  * There are several parameters associated with a vHost interface:
