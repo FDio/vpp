@@ -181,7 +181,7 @@ soft_rss_config (vlib_main_t *vm, const soft_rss_config_t *config, u32 hw_if_ind
       if (last_set == ~0)
 	return clib_error_return (0, "no threads selected for soft-rss");
       if (clib_bitmap_count_set_bits (config->threads) > ARRAY_LEN (rt->reta))
-	return clib_error_return (0, "not supported: more than %u RSS threads selected",
+	return clib_error_return (0, "not supported: more than %wu RSS threads selected",
 				  ARRAY_LEN (rt->reta));
       if (last_set >= n_vlib_threads)
 	return clib_error_return (0, "invalid thread index specified");
@@ -199,7 +199,7 @@ soft_rss_config (vlib_main_t *vm, const soft_rss_config_t *config, u32 hw_if_ind
 	  if (ti > 255)
 	    return clib_error_return (0, "thread index too large: %u", ti);
 	  if (n_threads >= ARRAY_LEN (rt->reta))
-	    return clib_error_return (0, "not supported: more than %u RSS threads available",
+	    return clib_error_return (0, "not supported: more than %wu RSS threads available",
 				      ARRAY_LEN (rt->reta));
 	  rt->reta[n_threads++] = ti;
 	}
