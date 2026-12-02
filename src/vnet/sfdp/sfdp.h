@@ -705,6 +705,13 @@ sfdp_session_at_index (u32 idx)
   return pool_elt_at_index (sfdp_main.sessions, idx);
 }
 
+static_always_inline void
+sfdp_session_service_disable (sfdp_session_t *session, sfdp_bitmap_t services)
+{
+  session->bitmaps[SFDP_FLOW_FORWARD] &= ~services;
+  session->bitmaps[SFDP_FLOW_REVERSE] &= ~services;
+}
+
 static_always_inline sfdp_session_t *
 sfdp_session_at_index_no_check (u32 idx)
 {
