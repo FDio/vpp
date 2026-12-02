@@ -12,6 +12,8 @@
 #include <http/http_status_codes.h>
 
 #define HTTP2_MAX_HEADER_TABLE_SIZE (64 << 10)
+#define HTTP2_PENDING_STREAM_TAG    0x80000000u
+#define HTTP2_MAX_STREAM_ID	    (HTTP2_PENDING_STREAM_TAG - 1)
 
 #define HTTP2_INITIAL_WIN_SIZE 65535
 /* connection-level flow control window kind of mirrors TCP flow control */
@@ -198,13 +200,69 @@ http2_conn_alloc_req (u32 hc_index, clib_thread_index_t thread_index, u8 is_pare
   return req;
 }
 
+static_always_inline u32
+http2_req_table_key (const http_ctx_t *req)
+{
+  if (req->stream_id)
+    return req->stream_id;
+
+  /* The frame parser masks this bit, so a wire ID cannot match an idle key. */
+  http_req_handle_t handle = { .as_u32 = req->hr_req_handle };
+  return clib_host_to_net_u32 (HTTP2_PENDING_STREAM_TAG | handle.req_index);
+}
+
+static_always_inline bool
+http2_conn_maybe_retire (http_ctx_t *hc)
+{
+  http_ctx_t *req;
+  u32 stream_id, req_index;
+
+  /* END_STREAM can close a stream before its response headers are complete. */
+  if (PREDICT_TRUE (hc->last_opened_stream_id != HTTP2_MAX_STREAM_ID) ||
+      hc->state == HTTP_CONN_STATE_CLOSED || (hc->flags & HTTP_CONN_F_IS_SERVER) ||
+      hc->rx_expect == HTTP2_RX_EXPECT_CONTINUATION)
+    return false;
+
+  http_worker_t *wrk = http_worker_get (hc->c_thread_index);
+  http_ctrl_msg_t *ctrl_head = clib_llist_elt (wrk->ctrl_msg_pool, hc->pending_ctrl_frames);
+  if (hc->state != HTTP_CONN_STATE_TRANSPORT_CLOSED &&
+      !clib_llist_is_empty (wrk->ctrl_msg_pool, sched_list, ctrl_head))
+    return false;
+
+  hash_foreach (stream_id, req_index, hc->req_by_stream_id, ({
+		  req = http_ctx_get_w_thread (req_index, hc->c_thread_index);
+		  /* A queued request already owns a wire ID while still idle. */
+		  if (req->stream_id && ((req->stream_state != HTTP2_STREAM_STATE_IDLE &&
+					  req->stream_state != HTTP2_STREAM_STATE_CLOSED) ||
+					 clib_llist_elt_is_linked (req, stream_sched_list)))
+		    return false;
+		}));
+
+  hash_foreach (stream_id, req_index, hc->req_by_stream_id, ({
+		  req = http_ctx_get_w_thread (req_index, hc->c_thread_index);
+		  if (req->c_s_index != SESSION_INVALID_INDEX)
+		    session_transport_closing_notify (&req->connection);
+		}));
+  if (hc->hc_parent_req_index != SESSION_INVALID_INDEX)
+    {
+      req = http_ctx_get_w_thread (hc->hc_parent_req_index, hc->c_thread_index);
+      /* A parent used only to open child streams has no entry in the hash. */
+      if (!req->stream_id && req->c_s_index != SESSION_INVALID_INDEX)
+	session_transport_closing_notify (&req->connection);
+    }
+  if (clib_llist_elt_is_linked (hc, sched_list))
+    clib_llist_remove (wrk->ctx_pool, sched_list, hc);
+  http_disconnect_transport (hc);
+  return true;
+}
+
 static_always_inline void
 http2_req_set_stream_id (http_ctx_t *req, http_ctx_t *hc, u32 stream_id, u8 unset_old)
 {
   HTTP_DBG (1, "req_index [%u]%x stream_id %u", req->c_thread_index,
 	    ((http_req_handle_t) req->hr_req_handle).req_index, clib_net_to_host_u32 (stream_id));
-  if (unset_old && req->stream_id)
-    hash_unset (hc->req_by_stream_id, req->stream_id);
+  if (unset_old && (req->stream_id || !(req->req_flags & HTTP_REQ_F_IS_PARENT)))
+    hash_unset (hc->req_by_stream_id, http2_req_table_key (req));
   req->stream_id = stream_id;
   hash_set (hc->req_by_stream_id, stream_id, ((http_req_handle_t) req->hr_req_handle).req_index);
 }
@@ -230,8 +288,8 @@ http2_conn_free_req (http_ctx_t *hc, http_ctx_t *req, clib_thread_index_t thread
 	    clib_net_to_host_u32 (req->stream_id));
   if (clib_llist_elt_is_linked (req, stream_sched_list))
     clib_llist_remove (wrk->ctx_pool, stream_sched_list, req);
-  if (req->stream_id)
-    hash_unset (hc->req_by_stream_id, req->stream_id);
+  if (req->stream_id || !(req->req_flags & HTTP_REQ_F_IS_PARENT))
+    hash_unset (hc->req_by_stream_id, http2_req_table_key (req));
   if (req->req_flags & HTTP_REQ_F_IS_PARENT)
     hc->hc_parent_req_index = SESSION_INVALID_INDEX;
   if (!(hc->flags & HTTP_CONN_F_IS_SERVER && req->req_flags & HTTP_REQ_F_IS_PARENT))
@@ -253,6 +311,7 @@ http2_conn_reset_req (http_ctx_t *hc, http_ctx_t *req, clib_thread_index_t threa
 
   if (clib_llist_elt_is_linked (req, stream_sched_list))
     clib_llist_remove (wrk->ctx_pool, stream_sched_list, req);
+  req->dispatch_headers_cb = 0;
   http_buffer_free (&req->tx_buf);
   req->req_flags &= ~HTTP_REQ_F_PEER_CLOSED;
   req->req_flags &= ~HTTP_REQ_F_NEED_WINDOW_UPDATE;
@@ -476,13 +535,21 @@ http2_stream_error (http_ctx_t *hc, http_ctx_t *req, http2_error_t error)
   http2_conn_free_req (hc, req, hc->c_thread_index);
 }
 
+static_always_inline bool
+http2_req_body_received (const http_ctx_t *req)
+{
+  return req->req_state == HTTP_REQ_STATE_TRANSPORT_IO_MORE_DATA && !req->to_recv &&
+	 !(req->req_flags & HTTP_REQ_F_RX_REPLY_PENDING);
+}
+
 always_inline void
 http2_stream_close (http_ctx_t *req, http_ctx_t *hc)
 {
   if ((hc->flags & HTTP_CONN_F_IS_SERVER) && (req->req_flags & HTTP_REQ_F_RX_STREAMING) &&
       !(req->req_flags & HTTP_REQ_F_PEER_CLOSED) && req->stream_state != HTTP2_STREAM_STATE_CLOSED)
     http2_schedule_rst_stream (hc, req->stream_id, HTTP2_ERROR_NO_ERROR);
-  else if (!(hc->flags & HTTP_CONN_F_IS_SERVER) && (req->req_flags & HTTP_REQ_F_TX_STREAMING) &&
+  else if (!(hc->flags & HTTP_CONN_F_IS_SERVER) &&
+	   ((req->req_flags & HTTP_REQ_F_TX_STREAMING) || http2_req_body_received (req)) &&
 	   (req->req_flags & HTTP_REQ_F_APP_CLOSED) &&
 	   !(req->req_flags & (HTTP_REQ_F_PEER_CLOSED | HTTP_REQ_F_IS_PARENT)) &&
 	   req->stream_state != HTTP2_STREAM_STATE_IDLE &&
@@ -1111,6 +1178,7 @@ http2_sched_dispatch_continuation (http_ctx_t *req, http_ctx_t *hc, u8 *n_emissi
       vec_free (hc->unsent_headers);
       *next_ri = clib_llist_next_index (req, stream_sched_list);
       clib_llist_remove (wrk->ctx_pool, stream_sched_list, req);
+      req->dispatch_headers_cb = 0;
       if (req->tx_buf.vft && http_buffer_bytes_left (&req->tx_buf))
 	{
 	  /* start sending the actual data */
@@ -1261,6 +1329,7 @@ http2_sched_dispatch_postponed_headers (http_ctx_t *req, http_ctx_t *hc, u8 *n_e
       vec_free (hc->unsent_headers);
       *next_ri = clib_llist_next_index (req, stream_sched_list);
       clib_llist_remove (wrk->ctx_pool, stream_sched_list, req);
+      req->dispatch_headers_cb = 0;
       if (has_body)
 	{
 	  /* start sending the actual data */
@@ -1405,6 +1474,7 @@ http2_sched_dispatch_resp_headers (http_ctx_t *req, http_ctx_t *hc, u8 *n_emissi
     {
       *next_ri = clib_llist_next_index (req, stream_sched_list);
       clib_llist_remove (wrk->ctx_pool, stream_sched_list, req);
+      req->dispatch_headers_cb = 0;
       flags |= HTTP2_FRAME_FLAG_END_HEADERS;
       if (framing.has_body)
 	{
@@ -1459,6 +1529,7 @@ http2_sched_dispatch_req_headers (http_ctx_t *req, http_ctx_t *hc, u8 *n_emissio
   u8 flags = 0;
   u32 n_written, n_deq, max_write, headers_len, headers_left;
 
+  req->peer_stream_window = hc->peer_settings.initial_window_size;
   req->stream_state = HTTP2_STREAM_STATE_OPEN;
   req->req_flags &= ~(HTTP_REQ_F_RX_HEADERS_RECEIVED | HTTP_REQ_F_RX_TRAILERS);
 
@@ -1604,6 +1675,7 @@ http2_sched_dispatch_req_headers (http_ctx_t *req, http_ctx_t *hc, u8 *n_emissio
     {
       *next_ri = clib_llist_next_index (req, stream_sched_list);
       clib_llist_remove (wrk->ctx_pool, stream_sched_list, req);
+      req->dispatch_headers_cb = 0;
       flags |= HTTP2_FRAME_FLAG_END_HEADERS;
       if (msg.data.body_len || msg.data.type == HTTP_MSG_DATA_STREAMING)
 	{
@@ -1783,6 +1855,9 @@ http2_update_time_callback (f64 now, u8 thread_index)
     tx_done:
       if (PREDICT_TRUE (n_emissions + n_ctrl_msgs))
 	http_io_ts_after_write (hc, n_ctrl_msgs);
+
+      if (http2_conn_maybe_retire (hc))
+	return;
 
       /* deschedule http connection and wait for deq notification if underlying
        * transport session tx fifo is almost full */
@@ -2226,7 +2301,8 @@ http2_req_state_transport_io_more_data (http_ctx_t *hc, http_ctx_t *req,
 	{
 	  http_req_state_change (req, HTTP_REQ_STATE_WAIT_APP_REPLY);
 	}
-      else
+      /* Keep the wire stream active after delivering the advertised body. */
+      else if (req->req_flags & HTTP_REQ_F_PEER_CLOSED)
 	{
 	  /* we are done wait for the next app request */
 	  http_req_state_change (req, HTTP_REQ_STATE_WAIT_APP_METHOD);
@@ -2408,6 +2484,7 @@ http2_req_state_wait_app_reply (http_ctx_t *hc, http_ctx_t *req, transport_send_
 	    ((http_req_handle_t) req->hr_req_handle).req_index);
   he = clib_llist_elt (wrk->ctx_pool, hc->new_tx_streams);
   clib_llist_add_tail (wrk->ctx_pool, stream_sched_list, req, he);
+  req->dispatch_headers_cb = http2_sched_dispatch_resp_headers;
   http2_conn_schedule (hc, hc->c_thread_index);
 
   if (req->app_reply_next_state == HTTP_REQ_STATE_UDP_TUNNEL ||
@@ -2461,6 +2538,16 @@ http2_req_state_wait_app_method (http_ctx_t *hc, http_ctx_t *req, transport_send
 {
   http_worker_t *wrk = http_worker_get (hc->c_thread_index);
   http_ctx_t *he;
+
+  if (PREDICT_FALSE (hc->last_opened_stream_id == HTTP2_MAX_STREAM_ID))
+    {
+      /* Reject the new request and let the app read any queued response. */
+      http_req_deschedule (req, sp);
+      http_io_as_drain_all (req);
+      http2_stream_close (req, hc);
+      http2_conn_maybe_retire (hc);
+      return HTTP_SM_STOP;
+    }
 
   ASSERT (!clib_llist_elt_is_linked (req, stream_sched_list));
 
@@ -2687,7 +2774,6 @@ http2_handle_headers_frame (http_ctx_t *hc, http2_frame_header_t *fh)
       /* pool grow, regrab connection */
       hc = http_ctx_get_w_thread (hc_index, thread_index);
       http2_req_set_stream_id (req, hc, fh->stream_id, 0);
-      req->dispatch_headers_cb = http2_sched_dispatch_resp_headers;
       if (http_conn_accept_request (hc, req, 1))
 	{
 	  http2_conn_free_req (hc, req, hc->c_thread_index);
@@ -3091,7 +3177,8 @@ http2_handle_settings_frame (http_ctx_t *hc, http2_frame_header_t *fh)
 	    (i32) new_settings.initial_window_size - (i32) hc->peer_settings.initial_window_size;
 	  hash_foreach (stream_id, req_index, hc->req_by_stream_id, ({
 			  req = http_ctx_get_w_thread (req_index, hc->c_thread_index);
-			  if (req->stream_state != HTTP2_STREAM_STATE_CLOSED)
+			  if (req->stream_state == HTTP2_STREAM_STATE_OPEN ||
+			      req->stream_state == HTTP2_STREAM_STATE_HALF_CLOSED)
 			    {
 			      if (http2_req_update_peer_window (wrk, hc, req, win_size_delta))
 				http2_stream_error (hc, req, HTTP2_ERROR_FLOW_CONTROL_ERROR);
@@ -3165,15 +3252,25 @@ http2_handle_rst_stream_frame (http_ctx_t *hc, http2_frame_header_t *fh)
     }
 
   /* reset after complete response cannot invalidate its delivered body */
-  if (!(hc->flags & HTTP_CONN_F_IS_SERVER) &&
-      ((req->req_flags & HTTP_REQ_F_RX_EOF) || req->stream_state == HTTP2_STREAM_STATE_IDLE))
+  if (!(hc->flags & HTTP_CONN_F_IS_SERVER))
     {
-      if (http_req_tx_streaming_pending (req))
+      if (http2_req_body_received (req))
 	{
-	  http2_req_cancel_tx (hc, req);
+	  if (http_req_tx_streaming_pending (req))
+	    http2_req_cancel_tx (hc, req);
+	  req->req_flags |= HTTP_REQ_F_PEER_CLOSED;
 	  req->stream_state = HTTP2_STREAM_STATE_CLOSED;
+	  return http2_req_rx_empty_eof (hc, req);
 	}
-      return HTTP2_ERROR_NO_ERROR;
+      if ((req->req_flags & HTTP_REQ_F_RX_EOF) || req->stream_state == HTTP2_STREAM_STATE_IDLE)
+	{
+	  if (http_req_tx_streaming_pending (req))
+	    {
+	      http2_req_cancel_tx (hc, req);
+	      req->stream_state = HTTP2_STREAM_STATE_CLOSED;
+	    }
+	  return HTTP2_ERROR_NO_ERROR;
+	}
     }
 
   req->stream_state = HTTP2_STREAM_STATE_CLOSED;
@@ -3228,7 +3325,8 @@ http2_handle_goaway_frame (http_ctx_t *hc, http2_frame_header_t *fh)
 	  ASSERT (hc->flags & HTTP_CONN_F_HAS_REQUEST);
 	  hash_foreach (stream_id, req_index, hc->req_by_stream_id, ({
 			  req = http_ctx_get_w_thread (req_index, hc->c_thread_index);
-			  session_transport_closed_notify (&req->connection);
+			  if (req->stream_id)
+			    session_transport_closed_notify (&req->connection);
 			}));
 	}
     }
@@ -3456,6 +3554,12 @@ http2_app_tx_callback (http_ctx_t *hc, u32 req_index, transport_send_params_t *s
 	  /* server app might send error earlier */
 	  http_req_state_change (req, HTTP_REQ_STATE_WAIT_APP_REPLY);
 	}
+      else if (!(hc->flags & HTTP_CONN_F_IS_SERVER) && http2_req_body_received (req))
+	{
+	  /* Resume this request after the peer ends the previous stream. */
+	  http_req_deschedule (req, sp);
+	  return;
+	}
       else
 	{
 	  HTTP_DBG (1,
@@ -3485,6 +3589,9 @@ http2_app_rx_evt_callback (http_ctx_t *hc, u32 req_index, clib_thread_index_t th
 {
   http_ctx_t *req;
   u32 increment;
+
+  if (PREDICT_FALSE (hc->state == HTTP_CONN_STATE_CLOSED))
+    return;
 
   req = http_ctx_get_w_thread (req_index, thread_index);
   HTTP_DBG (1, "received app read notification stream id %u",
@@ -3552,7 +3659,8 @@ http2_app_close_callback (http_ctx_t *hc, u32 req_index, clib_thread_index_t thr
   /* A full disconnect after upload EOF also cancels the unfinished response. */
   if (req->stream_state == HTTP2_STREAM_STATE_CLOSED ||
       req->stream_state == HTTP2_STREAM_STATE_IDLE || hc->state == HTTP_CONN_STATE_CLOSED ||
-      close_streaming_client)
+      close_streaming_client ||
+      (!is_shutdown && !(hc->flags & HTTP_CONN_F_IS_SERVER) && http2_req_body_received (req)))
     {
       u8 is_parent = req->req_flags & HTTP_REQ_F_IS_PARENT;
       HTTP_DBG (1, "nothing more to send, confirm close");
@@ -3564,6 +3672,8 @@ http2_app_close_callback (http_ctx_t *hc, u32 req_index, clib_thread_index_t thr
 	    clib_llist_remove (http_worker_get (hc->c_thread_index)->ctx_pool, sched_list, hc);
 	  http_shutdown_transport (hc);
 	}
+      else
+	http2_conn_maybe_retire (hc);
     }
   else if (req->req_flags & HTTP_REQ_F_IS_TUNNEL)
     {
@@ -3645,6 +3755,7 @@ http2_app_reset_callback (http_ctx_t *hc, u32 req_index, clib_thread_index_t thr
       http_stats_connections_reset_by_app_inc (thread_index);
     }
   http2_conn_free_req (hc, req, hc->c_thread_index);
+  http2_conn_maybe_retire (hc);
 }
 
 static int
@@ -3979,8 +4090,8 @@ http2_transport_rx_callback (http_ctx_t *hc)
       (hc->flags & HTTP_CONN_F_H2_SETTINGS_ACKED))
     http2_schedule_win_update (hc, 0);
 
-  /* reset http connection expiration timer */
-  http_conn_timer_update (hc);
+  if (!http2_conn_maybe_retire (hc))
+    http_conn_timer_update (hc);
 }
 
 static void
@@ -4008,9 +4119,12 @@ http2_transport_close_callback (http_ctx_t *hc, CLIB_UNUSED (bool is_timeout))
       return;
     }
 
+  if (http2_conn_maybe_retire (hc))
+    return;
+
   hash_foreach (stream_id, req_index, hc->req_by_stream_id, ({
 		  req = http_ctx_get_w_thread (req_index, hc->c_thread_index);
-		  if (req->stream_state != HTTP2_STREAM_STATE_CLOSED)
+		  if (req->stream_id && req->stream_state != HTTP2_STREAM_STATE_CLOSED)
 		    {
 		      HTTP_DBG (1, "req_index %x", req_index);
 		      if ((req->req_flags & HTTP_REQ_F_RX_STREAMING) &&
@@ -4120,15 +4234,21 @@ static int
 http2_conn_connect_stream_callback (http_ctx_t *hc, u32 *req_index)
 {
   http_ctx_t *req;
-  u32 pa_wrk_index = hc->hc_pa_wrk_index;
+  u32 hc_index = hc->hc_hc_index;
+  clib_thread_index_t thread_index = hc->c_thread_index;
 
   HTTP_DBG (1, "hc [%u]%x", hc->c_thread_index, hc->hc_hc_index);
   ASSERT (!(hc->flags & HTTP_CONN_F_IS_SERVER));
   ASSERT (!(hc->flags & HTTP_CONN_F_EXPECT_SERVER_SETTINGS));
+  if (hc->last_opened_stream_id == HTTP2_MAX_STREAM_ID)
+    return SESSION_E_REFUSED;
   if (hc->req_num >= hc->peer_settings.max_concurrent_streams)
     return SESSION_E_MAX_STREAMS_HIT;
-  req = http2_conn_alloc_req (hc->hc_hc_index, hc->c_thread_index, 0);
-  req->hr_pa_wrk_index = pa_wrk_index;
+  req = http2_conn_alloc_req (hc_index, thread_index, 0);
+  hc = http_ctx_get_w_thread (hc_index, thread_index);
+  hash_set (hc->req_by_stream_id, http2_req_table_key (req),
+	    ((http_req_handle_t) req->hr_req_handle).req_index);
+  req->hr_pa_wrk_index = hc->hc_pa_wrk_index;
   http_req_state_change (req, HTTP_REQ_STATE_WAIT_APP_METHOD);
   *req_index = req->hr_req_handle;
   return SESSION_E_NONE;
@@ -4151,6 +4271,9 @@ http2_conn_cleanup_callback (http_ctx_t *hc)
   vec_foreach (req_index_p, req_indices)
     {
       req = http_ctx_get_w_thread (*req_index_p, hc->c_thread_index);
+      /* Idle children have no wire stream to close from the transport callback. */
+      if (!req->stream_id && req->c_s_index != SESSION_INVALID_INDEX)
+	session_transport_closing_notify (&req->connection);
       http2_conn_free_req (hc, req, hc->c_thread_index);
     }
   if ((hc->hc_parent_req_index != SESSION_INVALID_INDEX))
