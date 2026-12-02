@@ -628,6 +628,8 @@ vhost_user_socket_read (clib_file_t * uf)
 	msg.u64 |= FEATURE_VIRTIO_NET_F_HOST_GUEST_TSO_FEATURE_BITS;
       if (vui->enable_packed)
 	msg.u64 |= VIRTIO_FEATURE (VIRTIO_F_RING_PACKED);
+      if (vui->enable_in_order)
+	msg.u64 |= VIRTIO_FEATURE (VIRTIO_F_IN_ORDER);
 
       msg.size = sizeof (msg.u64);
       vu_log_debug (vui, "if %d msg VHOST_USER_GET_FEATURES - reply "
@@ -1847,6 +1849,7 @@ vhost_user_vui_init (vnet_main_t * vnm, vhost_user_intf_t * vui,
   vui->if_index = vui - vum->vhost_user_interfaces;
   vui->enable_gso = args->enable_gso;
   vui->enable_event_idx = args->enable_event_idx;
+  vui->enable_in_order = args->enable_in_order;
   vui->enable_packed = args->enable_packed;
   /*
    * enable_gso takes precedence over configurable feature mask if there

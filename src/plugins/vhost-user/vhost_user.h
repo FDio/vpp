@@ -114,6 +114,7 @@ typedef struct
   u8 enable_gso;
   u8 enable_packed;
   u8 enable_event_idx;
+  u8 enable_in_order;
   u8 use_custom_mac;
 
   /* return */
@@ -308,6 +309,7 @@ typedef struct
   u8 enable_packed;
 
   u8 enable_event_idx;
+  u8 enable_in_order;
 
   /* name given at creation, 0 for the default one */
   u8 *name;
