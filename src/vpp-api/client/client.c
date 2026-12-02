@@ -515,12 +515,14 @@ vac_write (char *p, int l)
 {
   int rv = -1;
   api_main_t *am = vlibapi_get_main ();
-  vl_api_header_t *mp = vl_msg_api_alloc (l);
+  vl_api_header_t *mp;
   svm_queue_t *q;
   vac_main_t *pm = &vac_main;
 
   if (!pm->connected_to_vlib)
     return VAC_NOT_CONNECTED;
+
+  mp = vl_msg_api_alloc (l);
   if (!mp)
     return (-1);
 
