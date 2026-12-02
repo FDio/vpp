@@ -1201,6 +1201,10 @@ class RunTestIpsecEspAll(ConfigIpsecESP, IpsecTra4, IpsecTra6, IpsecTun4, IpsecT
                 self.config_network(self.params.values())
                 self.verify_tra_anti_replay()
                 self.verify_tra_anti_replay_algorithm()
+                # new SAs: the checks above leave the window anywhere
+                self.unconfig_network()
+                self.config_network(self.params.values())
+                self.verify_tra_anti_replay_word_step()
             self.config_anti_replay(self.params.values())
 
         self.unconfig_network()

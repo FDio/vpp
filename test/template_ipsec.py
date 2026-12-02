@@ -1839,6 +1839,40 @@ class IpsecTra4(object):
         else:
             self._verify_tra_anti_replay_algorithm_no_esn()
 
+    def verify_tra_anti_replay_word_step(self):
+        """A step of one bitmap word from a word boundary frees that word"""
+        p = self.params[socket.AF_INET]
+        window = p.anti_replay_window_size
+        if window < 128:
+            return
+
+        def pkts(seqs):
+            return [
+                Ether(src=self.tra_if.remote_mac, dst=self.tra_if.local_mac)
+                / p.scapy_tra_sa.encrypt(
+                    IP(src=self.tra_if.remote_ip4, dst=self.tra_if.local_ip4) / ICMP(),
+                    seq_num=seq,
+                )
+                for seq in seqs
+            ]
+
+        replay_count = self.get_replay_counts(p)
+        # a multiple of the window size, past anything received so far
+        base = 32 * window
+
+        # fill the first word of the bitmap
+        self.send_and_expect(self.tra_if, pkts(range(base, base + 64)), self.tra_if)
+        # put the top of the window on the last bit of the bitmap, so that
+        # the next number starts a word and the first word is the oldest
+        self.send_and_expect(self.tra_if, pkts([base + window - 1]), self.tra_if)
+        # step by exactly one word: the first word leaves the window
+        self.send_and_expect(self.tra_if, pkts([base + window + 63]), self.tra_if)
+        # the numbers the step skipped are new and inside the window
+        self.send_and_expect(
+            self.tra_if, pkts(range(base + window, base + window + 63)), self.tra_if
+        )
+        self.assertEqual(self.get_replay_counts(p), replay_count)
+
     def verify_tra_corrupted_esp_footer(self):
         """
         Verify that an ESP packet whose decrypted pad_length exceeds the buffer
