@@ -28,10 +28,15 @@
 
 #define VHOST_USER_PROTOCOL_F_MQ   0
 #define VHOST_USER_PROTOCOL_F_LOG_SHMFD	1
+#define VHOST_USER_PROTOCOL_F_REPLY_ACK 3
 #define VHOST_VRING_F_LOG 0
 
-#define VHOST_USER_PROTOCOL_FEATURES   ((1ULL << VHOST_USER_PROTOCOL_F_MQ) |	\
-					(1ULL << VHOST_USER_PROTOCOL_F_LOG_SHMFD))
+#define VHOST_USER_PROTOCOL_FEATURES                                                               \
+  ((1ULL << VHOST_USER_PROTOCOL_F_MQ) | (1ULL << VHOST_USER_PROTOCOL_F_LOG_SHMFD) |                \
+   (1ULL << VHOST_USER_PROTOCOL_F_REPLY_ACK))
+
+#define VHOST_USER_MSG_FLAGS_REPLY	4
+#define VHOST_USER_MSG_FLAGS_NEED_REPLY 8
 
 #define vu_log_debug(dev, f, ...) \
 {                                                                             \
