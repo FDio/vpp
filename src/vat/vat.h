@@ -298,6 +298,7 @@ api_unformat_sw_if_index (unformat_input_t *input, va_list *args)
     return 0;
 
   p = hash_get_mem (vam->sw_if_index_by_interface_name, if_name);
+  vec_free (if_name);
   if (p == 0)
     return 0;
   *result = p[0];
