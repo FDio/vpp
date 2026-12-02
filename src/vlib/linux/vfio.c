@@ -204,11 +204,10 @@ linux_vfio_group_get_device_fd (vlib_pci_addr_t * addr, int *fdp,
     {
       if (strncmp ((char *) tmpstr, "vfio-noiommu", 12) == 0)
 	*is_noiommu = 1;
-
-      vec_free (tmpstr);
     }
   else
     clib_error_free (err);
+  vec_free (tmpstr);
   vec_reset_length (s);
   if ((err = open_vfio_iommu_group (iommu_group, *is_noiommu)))
     return err;

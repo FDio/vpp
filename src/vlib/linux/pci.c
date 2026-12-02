@@ -305,10 +305,10 @@ vlib_pci_get_device_info (vlib_main_t * vm, vlib_pci_addr_t * addr,
     {
       if (strncmp ((char *) tmpstr, "vfio-noiommu", 12) == 0)
 	di->flags |= VLIB_PCI_DEVICE_INFO_F_NOIOMMU;
-      vec_free (tmpstr);
     }
   else
     clib_error_free (err);
+  vec_free (tmpstr);
 
   close (fd);
 
