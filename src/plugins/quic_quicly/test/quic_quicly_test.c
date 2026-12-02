@@ -950,6 +950,12 @@ done:
   return res ? clib_error_return (0, "receive cancellation test failed") : 0;
 }
 
+static void
+quicly_test_tx_stopped_cb (session_t *s)
+{
+  s->opaque++;
+}
+
 static int
 quicly_test_rx_fin (vlib_main_t *vm, quic_quicly_main_t *qqm,
 		    const quicly_stream_callbacks_t *callbacks, const quic_engine_vft_t *engine)
@@ -971,6 +977,7 @@ quicly_test_rx_fin (vlib_main_t *vm, quic_quicly_main_t *qqm,
     { "empty FIN with TX awaiting acknowledgment", 0, 1, 1, 0, 0, 0 },
     { "DATA and FIN with TX awaiting acknowledgment", 4, 1, 1, 1, 0, 0 },
     { "FIN after RX cancellation and TX shutdown", 0, 1, 0, 0, 1, 0 },
+    { "STOP_SENDING with TX open before DATA and FIN", 4, 0, 0, 1, 0, 1 },
     { "STOP_SENDING after TX shutdown before empty FIN", 0, 1, 0, 0, 0, 1 },
     { "STOP_SENDING with TX awaiting acknowledgment before empty FIN", 0, 1, 1, 0, 0, 1 },
     { "STOP_SENDING with TX awaiting acknowledgment before DATA and FIN", 4, 1, 1, 1, 0, 1 },
@@ -980,7 +987,9 @@ quicly_test_rx_fin (vlib_main_t *vm, quic_quicly_main_t *qqm,
 				      .segment_size = 1 << 20,
 				      .segment_name = "quicly-rx-fin" };
   quic_main_t *qm = qqm->qm;
-  app_worker_t *app_wrk = application_get_default_worker (application_get (qm->app_index));
+  application_t *app = application_get (qm->app_index);
+  app_worker_t *app_wrk = application_get_default_worker (app);
+  void (*saved_tx_stopped_cb) (session_t *) = app->cb_fns.session_transport_tx_stopped_callback;
   u32 thread_index = vlib_get_thread_index ();
   i64 saved_streams = qqm->worker_stats[thread_index].n_streams;
   session_event_t *saved_events = app_wrk->wrk_evts[thread_index];
@@ -997,10 +1006,9 @@ quicly_test_rx_fin (vlib_main_t *vm, quic_quicly_main_t *qqm,
   u8 body[4096], received[4096];
   int res = 0;
 
-  /* The CLI barrier protects the real app worker while its event FIFO and the
-   * session/context pools are replaced. Inspect notifications without dispatching
-   * callbacks into the application's real sessions. */
+  /* The CLI barrier protects the app worker while the test replaces its event FIFO. */
   app_wrk->wrk_evts[thread_index] = 0;
+  app->cb_fns.session_transport_tx_stopped_callback = quicly_test_tx_stopped_cb;
   session_main.wrk[thread_index].vm = vm;
   fifo_segment_main_init (&fsm, 0);
   QUICLY_TEST (!fifo_segment_create (&fsm, &args), "FIN test FIFO segment created");
@@ -1013,18 +1021,21 @@ quicly_test_rx_fin (vlib_main_t *vm, quic_quicly_main_t *qqm,
   session->tx_fifo = txf;
   session->app_wrk_index = app_wrk->wrk_index;
   session->session_type = session_type_from_proto_and_ip (TRANSPORT_PROTO_QUIC, 1);
-  ctx_index = quic_ctx_alloc (qm, thread_index);
-  ctx = pool_elt_at_index (qm->wrk_ctx[thread_index].ctx_pool, ctx_index);
-  ctx->c_c_index = ctx_index;
-  ctx->c_s_index = session->session_index;
-  ctx->c_proto = TRANSPORT_PROTO_QUIC;
-  session->connection_index = ctx_index;
   for (u32 i = 0; i < sizeof (body); i++)
     body[i] = (i * 17 + 3) & 0xff;
 
   for (u32 i = 0; i < ARRAY_LEN (tests); i++)
     {
       vlib_cli_output (vm, "%s", tests[i].name);
+      if (!ctx)
+	{
+	  ctx_index = quic_ctx_alloc (qm, thread_index);
+	  ctx = pool_elt_at_index (qm->wrk_ctx[thread_index].ctx_pool, ctx_index);
+	  ctx->c_c_index = ctx_index;
+	  ctx->c_s_index = session->session_index;
+	  ctx->c_proto = TRANSPORT_PROTO_QUIC;
+	  session->connection_index = ctx_index;
+	}
       stream = (quicly_stream_t) { .conn = (quicly_conn_t *) &conn };
       data = clib_mem_alloc (sizeof (*data));
       clib_memset (data, 0, sizeof (*data));
@@ -1062,13 +1073,34 @@ quicly_test_rx_fin (vlib_main_t *vm, quic_quicly_main_t *qqm,
 
       if (tests[i].stop_sending)
 	{
+	  if (!tests[i].tx_shutdown)
+	    {
+	      session->opaque = 0;
+	      QUICLY_TEST (!session_transport_tx_stopped_notify (&ctx->connection),
+			   "a session must opt in to TX stopped notifications");
+	      session->flags |= SESSION_F_WANT_TX_STOPPED;
+	    }
 	  ctx->app_err_code = 0x999;
 	  callbacks->on_send_stop (&stream, QUICLY_ERROR_FROM_APPLICATION_ERROR_CODE (0x100));
+	  if (!tests[i].tx_shutdown)
+	    {
+	      callbacks->on_send_stop (&stream, QUICLY_ERROR_FROM_APPLICATION_ERROR_CODE (0x100));
+	      QUICLY_TEST (clib_fifo_elts (app_wrk->wrk_evts[thread_index]) == 1,
+			   "STOP_SENDING with TX open queues exactly one event");
+	      event = *clib_fifo_head (app_wrk->wrk_evts[thread_index]);
+	      QUICLY_TEST (event.event_type == SESSION_CTRL_EVT_TRANSPORT_TX_STOPPED &&
+			     event.session_index == session->session_index &&
+			     (ctx->flags & QUIC_F_STREAM_TX_CLOSED),
+			   "the directional event reports the closed send side");
+	      app_wrk_flush_wrk_events (app_wrk, thread_index);
+	      QUICLY_TEST (session->opaque == 1, "the app worker invokes the TX stopped callback");
+	    }
 	  QUICLY_TEST (session->session_state == SESSION_STATE_READY &&
+			 (session->flags & SESSION_F_RX_READY) &&
 			 clib_fifo_elts (app_wrk->wrk_evts[thread_index]) == 0 &&
 			 !(ctx->c_flags & TRANSPORT_CONNECTION_F_ERROR) &&
 			 ctx->app_err_code == 0x999,
-		       "STOP_SENDING after TX shutdown preserves response RX and its error code");
+		       "STOP_SENDING preserves response RX and its error code");
 	}
 
       callbacks->on_receive (&stream, 0, 0, 0);
@@ -1164,6 +1196,7 @@ quicly_test_rx_fin (vlib_main_t *vm, quic_quicly_main_t *qqm,
 
 done:
   qqm->worker_stats[thread_index].n_streams = saved_streams;
+  app->cb_fns.session_transport_tx_stopped_callback = saved_tx_stopped_cb;
   clib_fifo_free (app_wrk->wrk_evts[thread_index]);
   app_wrk->wrk_evts[thread_index] = saved_events;
   if (data)

@@ -547,8 +547,7 @@ static void
 quic_quicly_on_stop_sending (quicly_stream_t *stream, quicly_error_t quicly_error)
 {
   quic_stream_data_t *stream_data = (quic_stream_data_t *) stream->data;
-  quic_ctx_t *sctx =
-    quic_quicly_get_quic_ctx (stream_data->ctx_id, stream_data->thread_index);
+  quic_ctx_t *sctx = quic_quicly_get_quic_ctx (stream_data->ctx_id, stream_data->thread_index);
 
   QUIC_DBG (2, "STOP_SENDING: session 0x%lx, sctx_index %u, thread %u, flags 0x%x, err %U",
 	    session_handle (session_get (sctx->c_s_index, sctx->c_thread_index)), sctx->c_c_index,
@@ -558,6 +557,11 @@ quic_quicly_on_stop_sending (quicly_stream_t *stream, quicly_error_t quicly_erro
    * cancelling that send side must not turn its response into a stream reset. */
   if (!(sctx->flags & (QUIC_F_APP_CLOSED | QUIC_F_APP_CLOSED_TX)))
     {
+      if (session_transport_tx_stopped_notify (&sctx->connection))
+	{
+	  sctx->flags |= QUIC_F_APP_CLOSED_TX | QUIC_F_STREAM_TX_CLOSED;
+	  return;
+	}
       sctx->app_err_code = QUICLY_ERROR_GET_ERROR_CODE (quicly_error);
       sctx->c_flags |= TRANSPORT_CONNECTION_F_ERROR;
       session_transport_reset_notify (&sctx->connection);
