@@ -220,7 +220,8 @@ typedef enum
   _ (IS_CLESS, "connectionless")                                                                   \
   _ (RX_READY, "rx-ready")                                                                         \
   _ (TPT_INIT_CLOSE, "transport-init-close")                                                       \
-  _ (STREAM, "stream")
+  _ (STREAM, "stream")                                                                             \
+  _ (WANT_TX_STOPPED, "want-tx-stopped")
 
 typedef enum session_flags_bits_
 {
@@ -423,6 +424,7 @@ typedef enum
   SESSION_CTRL_EVT_HALF_CLEANUP,
   SESSION_CTRL_EVT_CONNECT_STREAM,
   SESSION_CTRL_EVT_TERMINATE,
+  SESSION_CTRL_EVT_TRANSPORT_TX_STOPPED,
 } session_evt_type_t;
 
 #define foreach_session_ctrl_evt                                              \

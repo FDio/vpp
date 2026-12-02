@@ -339,6 +339,14 @@ app_worker_flush_events_inline (app_worker_t *app_wrk,
 	  s->flags |= SESSION_F_TPT_INIT_CLOSE;
 	  app->cb_fns.session_reset_callback (s);
 	  break;
+	case SESSION_CTRL_EVT_TRANSPORT_TX_STOPPED:
+	  s = session_get_if_valid (evt->session_index, thread_index);
+	  if (s && s->app_wrk_index == app_wrk->wrk_index &&
+	      (s->flags & (SESSION_F_WANT_TX_STOPPED | SESSION_F_APP_CLOSED)) ==
+		SESSION_F_WANT_TX_STOPPED &&
+	      app->cb_fns.session_transport_tx_stopped_callback)
+	    app->cb_fns.session_transport_tx_stopped_callback (s);
+	  break;
 	case SESSION_CTRL_EVT_UNLISTEN_REPLY:
 	  if (is_builtin)
 	    break;

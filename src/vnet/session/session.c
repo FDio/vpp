@@ -1191,6 +1191,24 @@ session_transport_reset_notify (transport_connection_t * tc)
     app_worker_reset_notify (app_wrk, s);
 }
 
+/** Return whether a TX-only notification was queued on the app worker. */
+u8
+session_transport_tx_stopped_notify (transport_connection_t *tc)
+{
+  session_t *s = session_get_if_valid (tc->s_index, tc->thread_index);
+  if (!s ||
+      (s->flags & (SESSION_F_WANT_TX_STOPPED | SESSION_F_APP_CLOSED)) != SESSION_F_WANT_TX_STOPPED)
+    return 0;
+
+  app_worker_t *app_wrk = app_worker_get_if_valid (s->app_wrk_index);
+  if (!app_wrk || !app_worker_application_is_builtin (app_wrk) ||
+      !application_get (app_wrk->app_index)->cb_fns.session_transport_tx_stopped_callback)
+    return 0;
+
+  app_worker_add_event (app_wrk, s, SESSION_CTRL_EVT_TRANSPORT_TX_STOPPED);
+  return 1;
+}
+
 int
 session_stream_accept_notify (transport_connection_t * tc)
 {
