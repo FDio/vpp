@@ -154,17 +154,23 @@ tcp_rcv_wnd_compute (tcp_connection_t *tc)
 static inline void
 tcp_rcv_wnd_commit (tcp_connection_t *tc, u32 wnd)
 {
-  tc->rcv_wnd = wnd;
-  tc->rcv_las = tc->rcv_nxt;
-
-  /* Peer may wait for a window update if the window is less than an mss */
+  /* Peer may wait for a window update if the window is less than an mss. Ask the app to notify
+   * once it dequeues, then compute the window again, as the app may have dequeued before the
+   * request and not do so again */
   if (PREDICT_FALSE (round_down_pow2 (wnd, 1 << tc->rcv_wscale) < tc->rcv_opts.mss))
     {
       transport_rx_fifo_req_deq_ntf (&tc->connection);
-      tcp_small_rwnd_sent_on (tc);
+      wnd = tcp_rcv_wnd_compute (tc);
+      if (round_down_pow2 (wnd, 1 << tc->rcv_wscale) < tc->rcv_opts.mss)
+	tcp_small_rwnd_sent_on (tc);
+      else
+	tcp_small_rwnd_sent_off (tc);
     }
   else
     tcp_small_rwnd_sent_off (tc);
+
+  tc->rcv_wnd = wnd;
+  tc->rcv_las = tc->rcv_nxt;
 }
 
 /**
