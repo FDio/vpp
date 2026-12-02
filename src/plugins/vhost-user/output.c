@@ -80,13 +80,17 @@ format_vhost_user_interface_name (u8 * s, va_list * args)
   u32 show_dev_instance = ~0;
   vhost_user_main_t *vum = &vhost_user_main;
 
+  if (!pool_is_free_index (vum->vhost_user_interfaces, i) &&
+      pool_elt_at_index (vum->vhost_user_interfaces, i)->name)
+    return format (s, "%v", pool_elt_at_index (vum->vhost_user_interfaces, i)->name);
+
   if (i < vec_len (vum->show_dev_instance_by_real_dev_instance))
     show_dev_instance = vum->show_dev_instance_by_real_dev_instance[i];
 
   if (show_dev_instance != ~0)
     i = show_dev_instance;
 
-  s = format (s, "VirtualEthernet0/0/%d", i);
+  s = format (s, "vhost-user%d", i);
   return s;
 }
 

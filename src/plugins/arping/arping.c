@@ -735,7 +735,7 @@ done:
  * @cliexpar
  * @parblock
  * Example of how to send an IPv4 ARP REQUEST
- * @cliexstart{arping 100.1.1.10 VirtualEthernet0/0/0 repeat 3 interval 1}
+ * @cliexstart{arping 100.1.1.10 vhost-user0 repeat 3 interval 1}
  * Sending 1 ARP Request to 100.1.1.10
  * Sending 2 ARP Request to 100.1.1.10
  * Sending 3 ARP Request to 100.1.1.10
@@ -743,7 +743,7 @@ done:
  * @cliexend
  *
  * Example of how to send an IPv6 Neighbor Solicitation
- * @cliexstart{arping 2001:192::2 VirtualEthernet0/0/0 repeat 3 interval 1}
+ * @cliexstart{arping 2001:192::2 vhost-user0 repeat 3 interval 1}
  * Sending 1 Neighbor Solicitation to 2001:192::2
  * Sending 2 Neighbor Solicitation to 2001:192::2
  * Sending 3 Neighbor Solicitation to 2001:192::2
@@ -751,7 +751,7 @@ done:
  * @cliexend
  *
  * Example of how to send an IPv4 gratuitous ARP
- * @cliexstart{arping gratuitous 100.1.1.100 VirtualEthernet0/0/0 repeat 2}
+ * @cliexstart{arping gratuitous 100.1.1.100 vhost-user0 repeat 2}
  * Sending 1 GARP to 100.1.1.100
  * Sending 2 GARP to 100.1.1.100
  * @cliexend

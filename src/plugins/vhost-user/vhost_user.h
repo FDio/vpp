@@ -94,6 +94,8 @@ typedef enum
 typedef struct
 {
   char *sock_filename;
+  /* name of the interface, vhost-user<n> when not set, a vector without terminator */
+  u8 *name;
   u64 feature_mask;
   u32 custom_dev_instance;
   u8 hwaddr[6];
@@ -279,6 +281,9 @@ typedef struct
   u8 enable_packed;
 
   u8 enable_event_idx;
+
+  /* name given at creation, 0 for the default one */
+  u8 *name;
 } vhost_user_intf_t;
 
 #define FOR_ALL_VHOST_TXQ(qid, vui) for (qid = 1; qid < vui->num_qid; qid += 2)

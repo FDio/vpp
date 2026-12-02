@@ -600,6 +600,18 @@ vhost_user_connect_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   if ((v = cli_get (ctx, "feature-mask")))
     args.feature_mask = v->u64;
 
+  if ((v = cli_get (ctx, "name")))
+    {
+      if (args.renumber)
+	{
+	  vec_free (args.sock_filename);
+	  return clib_error_return (0, "name and renumber cannot be used together");
+	}
+      args.name = vec_dup (v->str);
+      if (vec_len (args.name) && vec_end (args.name)[-1] == 0)
+	vec_dec_len (args.name, 1);
+    }
+
   if ((v = cli_get (ctx, "hwaddr")))
     {
       clib_memcpy (args.hwaddr, v->prefix.addr, sizeof (args.hwaddr));
@@ -612,6 +624,7 @@ vhost_user_connect_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
     vlib_cli_output (vm, "%U\n", format_vnet_sw_if_index_name, vnm, args.sw_if_index);
 
   vec_free (args.sock_filename);
+  vec_free (args.name);
 
   return error;
 }
@@ -671,6 +684,9 @@ vhost_user_delete_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
  * - <b>hwaddr <mac-addr></b> - Optional ethernet address, can be in either
  * X:X:X:X:X:X unix or X.X.X cisco format.
  *
+ * - <b>name <name></b> - Optional name of the interface, instead of
+ * '<em>vhost-user<n></em>'. It cannot be used together with <b>renumber</b>.
+ *
  * - <b>renumber <dev_instance></b> - Optional parameter which allows the
  * instance in the name to be specified. If instance already exists, name
  * will be used anyway and multiple instances will have the same name. Use
@@ -680,16 +696,16 @@ vhost_user_delete_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
  * Example of how to create a vhost interface with VPP as the client and all
  * features enabled:
  * @cliexstart{create vhost-user socket /var/run/vpp/vhost1.sock}
- * VirtualEthernet0/0/0
+ * vhost-user0
  * @cliexend
  * Example of how to create a vhost interface with VPP as the server and with
  * just multiple queues enabled:
  * @cliexstart{create vhost-user socket /var/run/vpp/vhost2.sock server
  * feature-mask 0x40400000}
- * VirtualEthernet0/0/1
+ * vhost-user1
  * @cliexend
  * Once the vHost interface is created, enable the interface using:
- * @cliexcmd{set interface state VirtualEthernet0/0/0 up}
+ * @cliexcmd{set interface state vhost-user0 up}
 ?*/
 VLIB_CLI_COMMAND (vhost_user_connect_command, static) = {
   .path = "create vhost-user",
@@ -700,6 +716,7 @@ VLIB_CLI_COMMAND (vhost_user_connect_command, static) = {
 				     .help = "features to offer, 0x..."),
 		    CLI_OPT_KEYWORD ("hwaddr", cli_type_mac_address, .help = "MAC address"),
 		    CLI_OPT_KEYWORD ("renumber", cli_type_u32, .help = "device instance"),
+		    CLI_OPT_KEYWORD ("name", cli_type_string, .help = "name of the interface"),
 		    CLI_FLAG ("gso"), CLI_FLAG ("packed"), CLI_FLAG ("event-idx")),
   .handler = vhost_user_connect_command_fn,
   .is_mp_safe = 1,
@@ -713,7 +730,7 @@ VLIB_CLI_COMMAND (vhost_user_connect_command, static) = {
  *
  * @cliexpar
  * Example of how to delete a vhost interface by name:
- * @cliexcmd{delete vhost-user VirtualEthernet0/0/1}
+ * @cliexcmd{delete vhost-user vhost-user1}
  * Example of how to delete a vhost interface by software interface index:
  * @cliexcmd{delete vhost-user sw_if_index 1}
 ?*/
@@ -734,11 +751,11 @@ VLIB_CLI_COMMAND (vhost_user_delete_command, static) = {
  * @cliexpar
  * @parblock
  * Example of how to display a vhost interface:
- * @cliexstart{show vhost-user VirtualEthernet0/0/0}
+ * @cliexstart{show vhost-user vhost-user0}
  * Virtio vhost-user interfaces
  * Global:
  *   coalesce frames 32 time 1e-3
- * Interface: VirtualEthernet0/0/0 (ifindex 1)
+ * Interface: vhost-user0 (ifindex 1)
  * virtio_net_hdr_sz 12
  *  features mask (0xffffffffffffffff):
  *  features (0x50408000):
@@ -814,11 +831,11 @@ VLIB_CLI_COMMAND (vhost_user_delete_command, static) = {
  * as the previous example but will include the descriptor table for each
  * queue.
  * The output is truncated below:
- * @cliexstart{show vhost-user VirtualEthernet0/0/0 descriptors}
+ * @cliexstart{show vhost-user vhost-user0 descriptors}
  * Virtio vhost-user interfaces
  * Global:
  *   coalesce frames 32 time 1e-3
- * Interface: VirtualEthernet0/0/0 (ifindex 1)
+ * Interface: vhost-user0 (ifindex 1)
  * virtio_net_hdr_sz 12
  *  features mask (0xffffffffffffffff):
  *  features (0x50408000):

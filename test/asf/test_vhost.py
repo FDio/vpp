@@ -31,57 +31,57 @@ class TesVhostInterface(VppAsfTestCase):
         """Vhost User add/delete interface test"""
         self.logger.info("Vhost User add interfaces")
 
-        # create interface 1 (VirtualEthernet0/0/0)
+        # create interface 1 (vhost-user0)
         vhost_if1 = VppVhostInterface(self, sock_filename="/tmp/sock1")
         vhost_if1.add_vpp_config()
         vhost_if1.admin_up()
 
-        # create interface 2 (VirtualEthernet0/0/1)
+        # create interface 2 (vhost-user1)
         vhost_if2 = VppVhostInterface(self, sock_filename="/tmp/sock2")
         vhost_if2.add_vpp_config()
         vhost_if2.admin_up()
 
         # verify both interfaces in the show
         ifs = self.vapi.cli("show interface")
-        self.assertIn("VirtualEthernet0/0/0", ifs)
-        self.assertIn("VirtualEthernet0/0/1", ifs)
+        self.assertIn("vhost-user0", ifs)
+        self.assertIn("vhost-user1", ifs)
 
         # verify they are in the dump also
         if_dump = self.vapi.sw_interface_vhost_user_dump()
         self.assertTrue(vhost_if1.is_interface_config_in_dump(if_dump))
         self.assertTrue(vhost_if2.is_interface_config_in_dump(if_dump))
 
-        # delete VirtualEthernet0/0/1
-        self.logger.info("Deleting VirtualEthernet0/0/1")
+        # delete vhost-user1
+        self.logger.info("Deleting vhost-user1")
         vhost_if2.remove_vpp_config()
 
-        self.logger.info("Verifying VirtualEthernet0/0/1 is deleted")
+        self.logger.info("Verifying vhost-user1 is deleted")
 
         ifs = self.vapi.cli("show interface")
-        # verify VirtualEthernet0/0/0 still in the show
-        self.assertIn("VirtualEthernet0/0/0", ifs)
+        # verify vhost-user0 still in the show
+        self.assertIn("vhost-user0", ifs)
 
-        # verify VirtualEthernet0/0/1 not in the show
-        self.assertNotIn("VirtualEthernet0/0/1", ifs)
+        # verify vhost-user1 not in the show
+        self.assertNotIn("vhost-user1", ifs)
 
-        # verify VirtualEthernet0/0/1 is not in the dump
+        # verify vhost-user1 is not in the dump
         if_dump = self.vapi.sw_interface_vhost_user_dump()
         self.assertFalse(vhost_if2.is_interface_config_in_dump(if_dump))
 
-        # verify VirtualEthernet0/0/0 is still in the dump
+        # verify vhost-user0 is still in the dump
         self.assertTrue(vhost_if1.is_interface_config_in_dump(if_dump))
 
-        # delete VirtualEthernet0/0/0
-        self.logger.info("Deleting VirtualEthernet0/0/0")
+        # delete vhost-user0
+        self.logger.info("Deleting vhost-user0")
         vhost_if1.remove_vpp_config()
 
-        self.logger.info("Verifying VirtualEthernet0/0/0 is deleted")
+        self.logger.info("Verifying vhost-user0 is deleted")
 
-        # verify VirtualEthernet0/0/0 not in the show
+        # verify vhost-user0 not in the show
         ifs = self.vapi.cli("show interface")
-        self.assertNotIn("VirtualEthernet0/0/0", ifs)
+        self.assertNotIn("vhost-user0", ifs)
 
-        # verify VirtualEthernet0/0/0 is not in the dump
+        # verify vhost-user0 is not in the dump
         if_dump = self.vapi.sw_interface_vhost_user_dump()
         self.assertFalse(vhost_if1.is_interface_config_in_dump(if_dump))
 
@@ -138,8 +138,8 @@ class TesVhostInterface(VppAsfTestCase):
         [if_dump] = if_dump_list
         self.assert_equal(if_dump.l2_address.mac_string, mac_addr, "MAC Address")
 
-        # delete VirtualEthernet
-        self.logger.info("Deleting VirtualEthernet")
+        # delete vhost-user
+        self.logger.info("Deleting vhost-user")
         vhost_if.remove_vpp_config()
 
 

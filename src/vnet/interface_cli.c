@@ -215,7 +215,6 @@ clear_hw_interfaces (vlib_main_t *vm, cli_ctx_t *ctx)
   return show_or_clear_hw_interfaces (vm, ctx, 0 /* is_show */);
 }
 
-
 /*?
  * Display more detailed information about all or a list of given interfaces.
  * The verboseness of the output can be controlled by the following optional
@@ -243,13 +242,13 @@ clear_hw_interfaces (vlib_main_t *vm, cli_ctx_t *ctx)
  *     carrier up full duplex speed 1000 mtu 9216
  *     rx queues 1, rx desc 1024, tx queues 3, tx desc 1024
  *     cpu socket 0
- * VirtualEthernet0/0/0               3     up   VirtualEthernet0/0/0
+ * vhost-user0                        3     up   vhost-user0
  *   Ethernet address 02:fe:a5:a9:8b:8e
- * VirtualEthernet0/0/1               4     up   VirtualEthernet0/0/1
+ * vhost-user1                        4     up   vhost-user1
  *   Ethernet address 02:fe:c0:4e:3b:b0
- * VirtualEthernet0/0/2               5     up   VirtualEthernet0/0/2
+ * vhost-user2                        5     up   vhost-user2
  *   Ethernet address 02:fe:1f:73:92:81
- * VirtualEthernet0/0/3               6     up   VirtualEthernet0/0/3
+ * vhost-user3                        6     up   vhost-user3
  *   Ethernet address 02:fe:f2:25:c4:68
  * local0                             0    down  local0
  *   local
@@ -1374,27 +1373,27 @@ set_interface_rx_mode (vlib_main_t *vm, cli_ctx_t *ctx)
  *
  * @cliexpar
  * Example of how to assign rx-mode to all queues on an interface:
- * @cliexcmd{set interface rx-mode VirtualEthernet0/0/12 polling}
+ * @cliexcmd{set interface rx-mode vhost-user12 polling}
  * Example of how to assign rx-mode to one queue of an interface:
- * @cliexcmd{set interface rx-mode VirtualEthernet0/0/12 queue 0 interrupt}
+ * @cliexcmd{set interface rx-mode vhost-user12 queue 0 interrupt}
  * Example of how to display the rx-mode of all interfaces:
  * @cliexstart{show interface rx-placement}
  * Thread 1 (vpp_wk_0):
  *   node dpdk-input:
  *     GigabitEthernet7/0/0 queue 0 (polling)
  *   node vhost-user-input:
- *     VirtualEthernet0/0/12 queue 0 (interrupt)
- *     VirtualEthernet0/0/12 queue 2 (polling)
- *     VirtualEthernet0/0/13 queue 0 (polling)
- *     VirtualEthernet0/0/13 queue 2 (polling)
+ *     vhost-user12 queue 0 (interrupt)
+ *     vhost-user12 queue 2 (polling)
+ *     vhost-user13 queue 0 (polling)
+ *     vhost-user13 queue 2 (polling)
  * Thread 2 (vpp_wk_1):
  *   node dpdk-input:
  *     GigabitEthernet7/0/1 queue 0 (polling)
  *   node vhost-user-input:
- *     VirtualEthernet0/0/12 queue 1 (polling)
- *     VirtualEthernet0/0/12 queue 3 (polling)
- *     VirtualEthernet0/0/13 queue 1 (polling)
- *     VirtualEthernet0/0/13 queue 3 (polling)
+ *     vhost-user12 queue 1 (polling)
+ *     vhost-user12 queue 3 (polling)
+ *     vhost-user13 queue 1 (polling)
+ *     vhost-user13 queue 3 (polling)
  * @cliexend
 ?*/
 VLIB_CLI_COMMAND (cmd_set_if_rx_mode, static) = {
@@ -1496,18 +1495,18 @@ show_interface_rx_placement_fn (vlib_main_t *vm, cli_ctx_t *ctx)
  *   node dpdk-input:
  *     GigabitEthernet7/0/0 queue 0 (polling)
  *   node vhost-user-input:
- *     VirtualEthernet0/0/12 queue 0 (polling)
- *     VirtualEthernet0/0/12 queue 2 (polling)
- *     VirtualEthernet0/0/13 queue 0 (polling)
- *     VirtualEthernet0/0/13 queue 2 (polling)
+ *     vhost-user12 queue 0 (polling)
+ *     vhost-user12 queue 2 (polling)
+ *     vhost-user13 queue 0 (polling)
+ *     vhost-user13 queue 2 (polling)
  * Thread 2 (vpp_wk_1):
  *   node dpdk-input:
  *     GigabitEthernet7/0/1 queue 0 (polling)
  *   node vhost-user-input:
- *     VirtualEthernet0/0/12 queue 1 (polling)
- *     VirtualEthernet0/0/12 queue 3 (polling)
- *     VirtualEthernet0/0/13 queue 1 (polling)
- *     VirtualEthernet0/0/13 queue 3 (polling)
+ *     vhost-user12 queue 1 (polling)
+ *     vhost-user12 queue 3 (polling)
+ *     vhost-user13 queue 1 (polling)
+ *     vhost-user13 queue 3 (polling)
  * @cliexend
 ?*/
 VLIB_CLI_COMMAND (show_interface_rx_placement, static) = {
@@ -1567,39 +1566,39 @@ set_interface_rx_placement (vlib_main_t *vm, cli_ctx_t *ctx)
  *   node dpdk-input:
  *     GigabitEthernet7/0/0 queue 0 (polling)
  *   node vhost-user-input:
- *     VirtualEthernet0/0/12 queue 0 (polling)
- *     VirtualEthernet0/0/12 queue 2 (polling)
- *     VirtualEthernet0/0/13 queue 0 (polling)
- *     VirtualEthernet0/0/13 queue 2 (polling)
+ *     vhost-user12 queue 0 (polling)
+ *     vhost-user12 queue 2 (polling)
+ *     vhost-user13 queue 0 (polling)
+ *     vhost-user13 queue 2 (polling)
  * Thread 2 (vpp_wk_1):
  *   node dpdk-input:
  *     GigabitEthernet7/0/1 queue 0 (polling)
  *   node vhost-user-input:
- *     VirtualEthernet0/0/12 queue 1 (polling)
- *     VirtualEthernet0/0/12 queue 3 (polling)
- *     VirtualEthernet0/0/13 queue 1 (polling)
- *     VirtualEthernet0/0/13 queue 3 (polling)
+ *     vhost-user12 queue 1 (polling)
+ *     vhost-user12 queue 3 (polling)
+ *     vhost-user13 queue 1 (polling)
+ *     vhost-user13 queue 3 (polling)
  * @cliexend
  * Example of how to assign a interface and queue to a worker thread:
- * @cliexcmd{set interface rx-placement VirtualEthernet0/0/12 queue 1 worker 0}
+ * @cliexcmd{set interface rx-placement vhost-user12 queue 1 worker 0}
  * Example of how to display the interface placement:
  * @cliexstart{show interface rx-placement}
  * Thread 1 (vpp_wk_0):
  *   node dpdk-input:
  *     GigabitEthernet7/0/0 queue 0 (polling)
  *   node vhost-user-input:
- *     VirtualEthernet0/0/12 queue 0 (polling)
- *     VirtualEthernet0/0/12 queue 1 (polling)
- *     VirtualEthernet0/0/12 queue 2 (polling)
- *     VirtualEthernet0/0/13 queue 0 (polling)
- *     VirtualEthernet0/0/13 queue 2 (polling)
+ *     vhost-user12 queue 0 (polling)
+ *     vhost-user12 queue 1 (polling)
+ *     vhost-user12 queue 2 (polling)
+ *     vhost-user13 queue 0 (polling)
+ *     vhost-user13 queue 2 (polling)
  * Thread 2 (vpp_wk_1):
  *   node dpdk-input:
  *     GigabitEthernet7/0/1 queue 0 (polling)
  *   node vhost-user-input:
- *     VirtualEthernet0/0/12 queue 3 (polling)
- *     VirtualEthernet0/0/13 queue 1 (polling)
- *     VirtualEthernet0/0/13 queue 3 (polling)
+ *     vhost-user12 queue 3 (polling)
+ *     vhost-user13 queue 1 (polling)
+ *     vhost-user13 queue 3 (polling)
  * @cliexend
 ?*/
 VLIB_CLI_COMMAND (cmd_set_if_rx_placement, static) = {
