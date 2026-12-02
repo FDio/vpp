@@ -1273,9 +1273,8 @@ hss_create_command_fn (vlib_main_t *vm, unformat_input_t *input,
       if (unformat (line_input, "private-segment-size %U",
 		    unformat_memory_size, &seg_size))
 	hsm->private_segment_size = seg_size;
-      else if (unformat (line_input, "fifo-size %U", unformat_memory_size,
-			 &hsm->fifo_size))
-	;
+      else if (unformat (line_input, "fifo-size %U", unformat_memory_size, &seg_size))
+	hsm->fifo_size = seg_size;
       else if (unformat (line_input, "prealloc-fifos %d",
 			 &hsm->prealloc_fifos))
 	;
@@ -1298,9 +1297,8 @@ hss_create_command_fn (vlib_main_t *vm, unformat_input_t *input,
       else if (unformat (line_input, "max-req-body-size %U",
 			 unformat_memory_size, &l->max_req_body_size))
 	;
-      else if (unformat (line_input, "rx-buff-thresh %U", unformat_memory_size,
-			 &l->rx_buff_thresh))
-	;
+      else if (unformat (line_input, "rx-buff-thresh %U", unformat_memory_size, &seg_size))
+	l->rx_buff_thresh = seg_size;
       else if (unformat (line_input, "keepalive-timeout %d",
 			 &l->keepalive_timeout))
 	;
@@ -1414,6 +1412,7 @@ hss_add_del_listener_command_fn (vlib_main_t *vm, unformat_input_t *input,
   u8 is_add = 1;
   char *uri = 0;
   u32 h3_alt_svc_port;
+  u64 size;
 
   if (!hsm->is_init)
     return clib_error_return (0, "Static server not initialized");
@@ -1449,9 +1448,8 @@ hss_add_del_listener_command_fn (vlib_main_t *vm, unformat_input_t *input,
       else if (unformat (line_input, "max-req-body-size %U",
 			 unformat_memory_size, &l->max_req_body_size))
 	;
-      else if (unformat (line_input, "rx-buff-thresh %U", unformat_memory_size,
-			 &l->rx_buff_thresh))
-	;
+      else if (unformat (line_input, "rx-buff-thresh %U", unformat_memory_size, &size))
+	l->rx_buff_thresh = size;
       else if (unformat (line_input, "keepalive-timeout %d",
 			 &l->keepalive_timeout))
 	;
