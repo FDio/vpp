@@ -23,6 +23,7 @@ Supported features
 * interrupt and polling mode per queue
 * reconnect, when VPP or the hypervisor restarts, see `Server and client`_
 * dirty page logging for live migration of the guest
+* up to 128 memory regions, so guests to which memory is added while they run work
 
 Quick start
 -----------

@@ -336,7 +336,8 @@ show_vhost_user_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 #define foreach_protocol_feature                                                                   \
   _ (VHOST_USER_PROTOCOL_F_MQ)                                                                     \
   _ (VHOST_USER_PROTOCOL_F_LOG_SHMFD)                                                              \
-  _ (VHOST_USER_PROTOCOL_F_REPLY_ACK)
+  _ (VHOST_USER_PROTOCOL_F_REPLY_ACK)                                                              \
+  _ (VHOST_USER_PROTOCOL_F_CONFIGURE_MEM_SLOTS)
 
   static struct feat_struct proto_feat_array[] = {
 #define _(s) { .str = #s, .bit = s },
