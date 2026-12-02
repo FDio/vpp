@@ -18,6 +18,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "34146384_9bfbbdf0",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 4
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-02T13:59:48Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "717fca8e_9f56cc81",
+      "revId": "0b1d5898a82c34194e06519416e12df506ccc5e0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "2d3936de_ee95830a",
@@ -35,6 +53,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "7ecd7e3b_ca36cab4",
+        "filename": "src/plugins/http/http.c",
+        "patchSetId": 4
+      },
+      "lineNbr": 1245,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-02T13:59:48Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "2d3936de_ee95830a",
+      "revId": "0b1d5898a82c34194e06519416e12df506ccc5e0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "f29be786_1fa26def",
@@ -48,6 +84,30 @@
       "writtenOn": "2026-11-28T11:27:20Z",
       "side": 1,
       "message": "this can go back to original state, right?",
+      "range": {
+        "startLine": 1483,
+        "startChar": 0,
+        "endLine": 1489,
+        "endChar": 37
+      },
+      "revId": "0b1d5898a82c34194e06519416e12df506ccc5e0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "ad8978d8_ced85456",
+        "filename": "src/plugins/http/http.c",
+        "patchSetId": 4
+      },
+      "lineNbr": 1489,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-02T13:59:48Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "f29be786_1fa26def",
       "range": {
         "startLine": 1483,
         "startChar": 0,
@@ -81,6 +141,30 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "e8a2460c_e08a1f7a",
+        "filename": "src/plugins/http/http1/http1.c",
+        "patchSetId": 4
+      },
+      "lineNbr": 736,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-02T13:59:48Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "e834be4c_3fd17d89",
+      "range": {
+        "startLine": 736,
+        "startChar": 45,
+        "endLine": 736,
+        "endChar": 70
+      },
+      "revId": "0b1d5898a82c34194e06519416e12df506ccc5e0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "0f6b8665_3d52c27f",
@@ -94,6 +178,24 @@
       "writtenOn": "2026-11-28T11:27:20Z",
       "side": 1,
       "message": "can we detect \"Expect: 100-continue\" in existing header parsing loops and remove this second pass over all headers? HTTP/1 can do it in http1_identify_headers_chunk(), and hpack_decode_request() covers both HTTP/2 and HTTP/3.",
+      "revId": "0b1d5898a82c34194e06519416e12df506ccc5e0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "857a6a6f_fe3edbb0",
+        "filename": "src/plugins/http/http1/http1.c",
+        "patchSetId": 4
+      },
+      "lineNbr": 1422,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-02T13:59:48Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "0f6b8665_3d52c27f",
       "revId": "0b1d5898a82c34194e06519416e12df506ccc5e0",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
@@ -115,6 +217,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "940c1655_f412de4d",
+        "filename": "src/plugins/http/http2/hpack_inlines.h",
+        "patchSetId": 4
+      },
+      "lineNbr": 651,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-02T13:59:48Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "1e0bb976_f4e3f1cc",
+      "revId": "0b1d5898a82c34194e06519416e12df506ccc5e0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "66c58af8_06d8cae5",
@@ -128,6 +248,24 @@
       "writtenOn": "2026-11-28T11:27:20Z",
       "side": 1,
       "message": "move functions instead of forward declaration",
+      "revId": "0b1d5898a82c34194e06519416e12df506ccc5e0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "24d9dbae_e7befa90",
+        "filename": "src/plugins/http/http2/http2.c",
+        "patchSetId": 4
+      },
+      "lineNbr": 41,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-02T13:59:48Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "66c58af8_06d8cae5",
       "revId": "0b1d5898a82c34194e06519416e12df506ccc5e0",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
@@ -149,6 +287,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "86f9a9cb_8a1f6fac",
+        "filename": "src/plugins/http/http2/http2.c",
+        "patchSetId": 4
+      },
+      "lineNbr": 1768,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-02T13:59:48Z",
+      "side": 1,
+      "message": "rebased",
+      "parentUuid": "c6642fb9_5d04b8d9",
+      "revId": "0b1d5898a82c34194e06519416e12df506ccc5e0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "24c50d00_bd5a89db",
@@ -162,6 +318,24 @@
       "writtenOn": "2026-11-29T14:46:10Z",
       "side": 1,
       "message": "Registering HTTP/3 callback directly with QUIC breaks the transport–app contract.\nCan we expose this as transport independent tx stopped notification through the session layer? On STOP_SENDING, QUIC would notify the session layer, which would queue the event on the app worker and deliver it through session_cb_vft_t with SESSION_F_RX_READY intact. HTTP/3 could then discard the pending upload and keep reading the response through its normal RX callback. This keeps callback registration in the app/session interface and preserves the existing half-close, disconnect, and reset semantics.",
+      "revId": "0b1d5898a82c34194e06519416e12df506ccc5e0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "288a304e_481526be",
+        "filename": "src/plugins/http/http3/http3.c",
+        "patchSetId": 4
+      },
+      "lineNbr": 827,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-02T13:59:48Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "24c50d00_bd5a89db",
       "revId": "0b1d5898a82c34194e06519416e12df506ccc5e0",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
@@ -183,6 +357,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "3e0e7638_717efbb5",
+        "filename": "src/plugins/http/http3/http3.c",
+        "patchSetId": 4
+      },
+      "lineNbr": 1484,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-02T13:59:48Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "087469fb_f28e1e1f",
+      "revId": "0b1d5898a82c34194e06519416e12df506ccc5e0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "48e94b02_be5c4120",
@@ -196,6 +388,24 @@
       "writtenOn": "2026-11-28T11:27:20Z",
       "side": 1,
       "message": "can we keep existing HTTP_MSG_DATA_PTR contract and require app to enqueue valid body pointer with the request? I want to avoid adding check to buf_ptr_get_segs() on every body chunk",
+      "revId": "0b1d5898a82c34194e06519416e12df506ccc5e0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "53c5924d_64e40e22",
+        "filename": "src/plugins/http/http_buffer.c",
+        "patchSetId": 4
+      },
+      "lineNbr": 142,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-02T13:59:48Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "48e94b02_be5c4120",
       "revId": "0b1d5898a82c34194e06519416e12df506ccc5e0",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
@@ -217,6 +427,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "da603298_3eae1c7e",
+        "filename": "src/plugins/http/http_private.h",
+        "patchSetId": 4
+      },
+      "lineNbr": 431,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-02T13:59:48Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "148a53f3_6a8ff353",
+      "revId": "0b1d5898a82c34194e06519416e12df506ccc5e0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "c4eb0c23_8367ebbf",
@@ -230,6 +458,24 @@
       "writtenOn": "2026-11-28T11:27:20Z",
       "side": 1,
       "message": "http_req_rx_body_pending?",
+      "revId": "0b1d5898a82c34194e06519416e12df506ccc5e0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "e6d83897_9c785d96",
+        "filename": "src/plugins/http/http_private.h",
+        "patchSetId": 4
+      },
+      "lineNbr": 815,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-02T13:59:48Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "c4eb0c23_8367ebbf",
       "revId": "0b1d5898a82c34194e06519416e12df506ccc5e0",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
@@ -251,6 +497,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "a0e52d8a_990183fb",
+        "filename": "src/plugins/quic_quicly/quic_quicly.c",
+        "patchSetId": 4
+      },
+      "lineNbr": 582,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-02T13:59:48Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "fe5854dd_0e47b9f3",
+      "revId": "0b1d5898a82c34194e06519416e12df506ccc5e0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "a63fbe1f_89e06c45",
@@ -264,6 +528,24 @@
       "writtenOn": "2026-11-28T11:27:20Z",
       "side": 1,
       "message": "shared table adds two one-second fallback waits per protocol. can we keep one real-timer case per protocol and exercise both body modes in cases that send explicit 100?",
+      "revId": "0b1d5898a82c34194e06519416e12df506ccc5e0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "453b3f0a_43dedbc9",
+        "filename": "test/hs-test/http1_test.go",
+        "patchSetId": 4
+      },
+      "lineNbr": 121,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-02T13:59:48Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "a63fbe1f_89e06c45",
       "revId": "0b1d5898a82c34194e06519416e12df506ccc5e0",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
@@ -285,6 +567,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "a300de1b_2e986499",
+        "filename": "test/hs-test/http1_test.go",
+        "patchSetId": 4
+      },
+      "lineNbr": 124,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-02T13:59:48Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "64647bb0_28ad47d1",
+      "revId": "0b1d5898a82c34194e06519416e12df506ccc5e0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "e9f1a4ed_75154d64",
@@ -298,6 +598,24 @@
       "writtenOn": "2026-11-28T11:27:20Z",
       "side": 1,
       "message": "this matrix runs 60 vppctl commands plus body-file copies. can we keep one end-to-end exchange per protocol and check exact counter deltas? raw-peer tests already exercise body modes",
+      "revId": "0b1d5898a82c34194e06519416e12df506ccc5e0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "f397d23c_82331b96",
+        "filename": "test/hs-test/http1_test.go",
+        "patchSetId": 4
+      },
+      "lineNbr": 551,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-02T13:59:48Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "e9f1a4ed_75154d64",
       "revId": "0b1d5898a82c34194e06519416e12df506ccc5e0",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
@@ -319,6 +637,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "7b4be4f0_a03bfe72",
+        "filename": "test/hs-test/http2_test.go",
+        "patchSetId": 4
+      },
+      "lineNbr": 1380,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-02T13:59:48Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "023d00d3_1d75b997",
+      "revId": "0b1d5898a82c34194e06519416e12df506ccc5e0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "fd79ca1f_9416baf7",
@@ -332,6 +668,24 @@
       "writtenOn": "2026-11-28T11:27:20Z",
       "side": 1,
       "message": "40 ms sleep doesn’t establish that vpp processed final headers before STOP_SENDING. can we wait for expected HTTP state on this stream before sending the stop, then verify that response body still arrives?",
+      "revId": "0b1d5898a82c34194e06519416e12df506ccc5e0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "7d19ea8d_f236b7a0",
+        "filename": "test/hs-test/http3_test.go",
+        "patchSetId": 4
+      },
+      "lineNbr": 267,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-02T13:59:48Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "fd79ca1f_9416baf7",
       "revId": "0b1d5898a82c34194e06519416e12df506ccc5e0",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
