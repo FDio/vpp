@@ -810,11 +810,16 @@ vhost_user_socket_read (clib_file_t * uf)
       if (!(vui->features & VIRTIO_FEATURE (VHOST_USER_F_PROTOCOL_FEATURES)))
 	vui->vrings[msg.state.index].enabled = 1;
 
-      vui->vrings[msg.state.index].last_used_idx =
-	vui->vrings[msg.state.index].last_avail_idx =
-	vui->vrings[msg.state.index].used->idx;
-      vui->vrings[msg.state.index].last_kick =
-	vui->vrings[msg.state.index].last_used_idx;
+      /*
+       * A packed ring has no used index in the ring memory, used points to
+       * the event suppression area, the position comes from SET_VRING_BASE.
+       */
+      if (!vhost_user_is_packed_ring_supported (vui))
+	{
+	  vui->vrings[msg.state.index].last_used_idx = vui->vrings[msg.state.index].last_avail_idx =
+	    vui->vrings[msg.state.index].used->idx;
+	  vui->vrings[msg.state.index].last_kick = vui->vrings[msg.state.index].last_used_idx;
+	}
 
       /* tell driver that we want interrupts or not */
       vhost_user_set_operation_mode (vui, &vui->vrings[msg.state.index]);
