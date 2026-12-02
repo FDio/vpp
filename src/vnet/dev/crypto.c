@@ -41,7 +41,7 @@ vnet_dev_crypto_engine_update_algs (vlib_main_t *vm, vnet_dev_crypto_engine_t *e
 	vnet_crypto_unregister_async_alg (vm, e->id, alg, type);
 
   if (!clib_bitmap_is_equal (algs, e->algs))
-    log_debug (0, "crypto engine '%s' has %u algorithms", e->name,
+    log_debug (NULL, "crypto engine '%s' has %wu algorithms", e->name,
 	       clib_bitmap_count_set_bits (algs));
 
   clib_bitmap_free (e->algs);
@@ -137,7 +137,7 @@ vnet_dev_crypto_group_engine_create (vlib_main_t *vm, vnet_dev_driver_t *drv,
 
   if (ei == CLIB_U8_MAX)
     {
-      log_err (0, "too many crypto engines");
+      log_err (NULL, "too many crypto engines");
       return VNET_DEV_ERR_BUG;
     }
 
@@ -164,11 +164,11 @@ vnet_dev_crypto_group_engine_create (vlib_main_t *vm, vnet_dev_driver_t *drv,
   if (e->key_change &&
       vnet_crypto_register_key_change_handler (vm, e->id, e->key_change, e->key_data_sz))
     {
-      log_err (0, "crypto engine '%s': key data size %u not reserved", e->name, e->key_data_sz);
+      log_err (NULL, "crypto engine '%s': key data size %u not reserved", e->name, e->key_data_sz);
       return VNET_DEV_ERR_BUG;
     }
 
-  log_debug (0, "crypto engine '%s' registered", e->name);
+  log_debug (NULL, "crypto engine '%s' registered", e->name);
   return VNET_DEV_OK;
 }
 
@@ -397,7 +397,7 @@ vnet_dev_crypto_register_show_groups_cmd (vlib_main_t *vm, vnet_dev_driver_t *dr
 
   if (err)
     {
-      log_err (0, "%s: %U", name, format_clib_error, err);
+      log_err (NULL, "%s: %U", name, format_clib_error, err);
       clib_error_free (err);
     }
 }
@@ -435,7 +435,7 @@ vnet_dev_crypto_queue_group_add (vlib_main_t *vm, vnet_dev_driver_t *drv,
 
   if (name[0] == 0)
     {
-      log_err (0, "%s: crypto queue group name is empty", drv->registration->name);
+      log_err (NULL, "%s: crypto queue group name is empty", drv->registration->name);
       vec_free (name);
       return VNET_DEV_ERR_BUG;
     }
@@ -445,14 +445,14 @@ vnet_dev_crypto_queue_group_add (vlib_main_t *vm, vnet_dev_driver_t *drv,
       vec_free (name);
       if (vnet_dev_crypto_queue_group_args_match (g, args))
 	return VNET_DEV_OK;
-      log_err (0, "%s: crypto queue group '%s' already added with different arguments",
+      log_err (NULL, "%s: crypto queue group '%s' already added with different arguments",
 	       drv->registration->name, g->name);
       return VNET_DEV_ERR_ALREADY_EXISTS;
     }
 
   if (c->default_size == 0 || !vnet_dev_queue_size_is_valid (c->default_size, c))
     {
-      log_err (0, "%s: invalid crypto queue config (min %u max %u default %u)",
+      log_err (NULL, "%s: invalid crypto queue config (min %u max %u default %u)",
 	       drv->registration->name, c->min_size, c->max_size, c->default_size);
       vec_free (name);
       return VNET_DEV_ERR_BUG;
@@ -460,7 +460,7 @@ vnet_dev_crypto_queue_group_add (vlib_main_t *vm, vnet_dev_driver_t *drv,
 
   if (vec_len (args->alg_handlers) == 0 || args->deq_node == 0)
     {
-      log_err (0, "%s: crypto queue group without algorithms or dequeue node",
+      log_err (NULL, "%s: crypto queue group without algorithms or dequeue node",
 	       drv->registration->name);
       vec_free (name);
       return VNET_DEV_ERR_BUG;
@@ -469,15 +469,15 @@ vnet_dev_crypto_queue_group_add (vlib_main_t *vm, vnet_dev_driver_t *drv,
   vec_foreach (h, args->alg_handlers)
     if (h->enc_node == 0 || h->dec_node == 0)
       {
-	log_err (0, "%s: no enqueue node for %U", drv->registration->name, format_vnet_crypto_alg,
-		 h->alg);
+	log_err (NULL, "%s: no enqueue node for %U", drv->registration->name,
+		 format_vnet_crypto_alg, h->alg);
 	vec_free (name);
 	return VNET_DEV_ERR_BUG;
       }
 
   if (args->key_change && args->key_data_sz > crypto_main.async_key_data_reserved)
     {
-      log_err (0, "%s: crypto key data size %u not reserved", drv->registration->name,
+      log_err (NULL, "%s: crypto key data size %u not reserved", drv->registration->name,
 	       args->key_data_sz);
       vec_free (name);
       return VNET_DEV_ERR_BUG;
@@ -505,7 +505,7 @@ vnet_dev_crypto_queue_group_add (vlib_main_t *vm, vnet_dev_driver_t *drv,
   if (vec_len (drv->crypto_queue_groups) == 0)
     vnet_dev_crypto_register_show_groups_cmd (vm, drv);
   vec_add1 (drv->crypto_queue_groups, g);
-  log_debug (0, "%s: crypto queue group '%s' added (min %u max %u default %u, %u algorithms)",
+  log_debug (NULL, "%s: crypto queue group '%s' added (min %u max %u default %u, %wu algorithms)",
 	     drv->registration->name, g->name, c->min_size, c->max_size, c->default_size,
 	     clib_bitmap_count_set_bits (g->algs));
   return VNET_DEV_OK;
@@ -570,7 +570,7 @@ vnet_dev_crypto_config_validate (vnet_dev_t *dev, u32 n_queues, u32 n_threads)
 
       if (qc->threads && last >= n_threads)
 	{
-	  log_err (dev, "crypto queue %u: thread %u does not exist", i, last);
+	  log_err (dev, "crypto queue %u: thread %wu does not exist", i, last);
 	  return VNET_DEV_ERR_INVALID_VALUE;
 	}
     }
@@ -1030,7 +1030,7 @@ format_vnet_dev_crypto_queue_group_info (u8 *s, va_list *args)
       s = format_newline (s, indent);
       s = format (s, "algorithm names:");
       clib_bitmap_foreach (alg, g->algs)
-	s = format (s, " %U", format_vnet_crypto_alg, alg);
+	s = format (s, " %U", format_vnet_crypto_alg, (int) alg);
       s = format_word_wrap_last_line_with_indent (s, 100, sizeof ("algorithm names: ") - 1);
     }
   return s;

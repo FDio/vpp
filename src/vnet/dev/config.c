@@ -63,8 +63,7 @@ vnet_dev_config_one_interface (vlib_main_t *vm, unformat_input_t *input,
   unformat_input_t sub_input;
   clib_error_t *err = 0;
 
-  log_debug (0, "port %u %U", args->intf.port_id, format_unformat_input,
-	     input);
+  log_debug (NULL, "port %u %U", args->intf.port_id, format_unformat_input, input);
 
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     {
@@ -181,7 +180,7 @@ static clib_error_t *
 vnet_dev_config_one_device (vlib_main_t *vm, unformat_input_t *input,
 			    char *device_id)
 {
-  log_debug (0, "device %s %U", device_id, format_unformat_input, input);
+  log_debug (NULL, "device %s %U", device_id, format_unformat_input, input);
   clib_error_t *err = 0;
   vnet_dev_api_attach_args_t args = {};
   port_config_t *ports = 0, *p;
@@ -309,7 +308,7 @@ dev_config_process_node_fn (vlib_main_t *vm, vlib_node_runtime_t *rt,
 
   if (err)
     {
-      log_err (0, "%U", format_clib_error, err);
+      log_err (NULL, "%U", format_clib_error, err);
       clib_error_free (err);
     }
 

@@ -107,9 +107,7 @@ format_ethernet_arp_input_trace (u8 * s, va_list * va)
   CLIB_UNUSED (vlib_node_t * node) = va_arg (*va, vlib_node_t *);
   ethernet_arp_input_trace_t *t = va_arg (*va, ethernet_arp_input_trace_t *);
 
-  s = format (s, "%U",
-	      format_ethernet_arp_header,
-	      t->packet_data, sizeof (t->packet_data));
+  s = format (s, "%U", format_ethernet_arp_header, t->packet_data, (u32) sizeof (t->packet_data));
 
   return s;
 }

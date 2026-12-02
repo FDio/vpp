@@ -210,8 +210,7 @@ show_interfaces_span_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 			     "Device", "L2");
 	    header = 0;
 	  }
-	s = format (s, "%U", format_vnet_sw_if_index_name, vnm,
-		    si - sm->interfaces);
+	s = format (s, "%U", format_vnet_sw_if_index_name, vnm, (u32) (si - sm->interfaces));
 	clib_bitmap_foreach (i, b)
 	  {
 	    int device = (clib_bitmap_get (drxm->mirror_ports, i) +

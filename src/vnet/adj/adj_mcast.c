@@ -335,7 +335,7 @@ format_adj_mcast (u8* s, va_list *ap)
         s = format(s, "[features] ");
     s = format (s, "%U",
 		format_vnet_rewrite,
-                &adj->rewrite_header, sizeof (adj->rewrite_data), 0);
+                &adj->rewrite_header, (u32) sizeof (adj->rewrite_data), 0);
 
     return (s);
 }
@@ -352,7 +352,7 @@ format_adj_mcast_midchain (u8* s, va_list *ap)
     s = format (s, "%U",
 		format_vnet_rewrite,
 		&adj->rewrite_header,
-                sizeof (adj->rewrite_data), 0);
+                (u32) sizeof (adj->rewrite_data), 0);
     s = format (s, "\n%Ustacked-on:\n%U%U",
 		format_white_space, indent,
 		format_white_space, indent+2,

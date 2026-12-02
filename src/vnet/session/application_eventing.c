@@ -685,8 +685,7 @@ format_app_evt_collector (u8 *s, va_list *args)
 		      &tep.ip, tep.is_ip4, tep.port);
 	}
       else
-	s = format (s, "%U <not-connected>\n", format_white_space, indent,
-		    format_session, c->wrk[i].session_handle);
+	s = format (s, "%U <not-connected>\n", format_white_space, indent);
     }
 
   return s;
@@ -746,7 +745,7 @@ show_app_evt_collector_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	}
       hash_foreach (lsh, val, app->evt_collector_session_filter, ({
 		      ls = listen_session_get_from_handle (lsh);
-		      vlib_cli_output (vm, "%U", format_session, ls);
+		      vlib_cli_output (vm, "%U", format_session, ls, 0);
 		    }));
       goto done;
     }

@@ -429,7 +429,7 @@ format_adj_midchain (u8* s, va_list *ap)
 		adj_proto_to_46(adj->ia_nh_proto));
     s = format (s, " %U",
 		format_vnet_rewrite,
-		&adj->rewrite_header, sizeof (adj->rewrite_data), indent);
+		&adj->rewrite_header, (u32) sizeof (adj->rewrite_data), indent);
     s = format (s, "\n%Ustacked-on",
                 format_white_space, indent);
 

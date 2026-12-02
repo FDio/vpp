@@ -158,7 +158,7 @@ show_or_clear_hw_interfaces (vlib_main_t *vm, cli_ctx_t *ctx, int is_show)
       /* Sort by name. */
       vec_sort_with_function (hw_if_indices, compare_interface_names);
 
-      vlib_cli_output (vm, "%U\n", format_vnet_hw_interface, vnm, 0, verbose);
+      vlib_cli_output (vm, "%U\n", format_vnet_hw_interface, vnm, NULL, verbose);
       for (i = 0; i < vec_len (hw_if_indices); i++)
 	{
 	  /* not under the barrier: re-validate each index */
@@ -399,7 +399,7 @@ show_sw_interfaces (vlib_main_t *vm, cli_ctx_t *ctx)
     }
 
   if (!show_addresses && !cli_is_structured (ctx))
-    vlib_cli_output (vm, "%U\n", format_vnet_sw_interface, vnm, 0);
+    vlib_cli_output (vm, "%U\n", format_vnet_sw_interface, vnm, NULL);
 
   if (vec_len (sorted_sis) == 0)	/* Get all interfaces */
     {

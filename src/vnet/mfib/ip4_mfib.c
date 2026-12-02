@@ -553,7 +553,7 @@ ip4_show_mfib (vlib_main_t * vm,
                 }
             }
             if (verbose)
-                vlib_cli_output (vm, "%U hash:%d",
+                vlib_cli_output (vm, "%U hash:%wu",
                                  format_mfib_table_name, mfib->index,
                                  FIB_PROTOCOL_IP4,
                                  hash_size);

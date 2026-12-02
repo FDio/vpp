@@ -392,7 +392,7 @@ ip4_show_fib (vlib_main_t * vm,
             }
 
             if (verbose)
-                vlib_cli_output (vm, "%U mtrie:%d hash:%d",
+                vlib_cli_output (vm, "%U mtrie:%wu hash:%wu",
                                  format_fib_table_name, fib_index,
                                  FIB_PROTOCOL_IP4,
                                  mtrie_size,

@@ -27,9 +27,9 @@ VLIB_REGISTER_LOG_CLASS (dev_log, static) = {
 	    dev,                                                              \
 	    clib_string_skip_prefix (__func__, "vnet_dev_bus_platform_dt_"),  \
 	    ##__VA_ARGS__)
-#define log_err(dev, f, ...)                                                  \
-  vlib_log (VLIB_LOG_LEVEL_ERR, dev_log.class, "%U" f, format_vnet_dev_log,   \
-	    dev, 0, ##__VA_ARGS__)
+#define log_err(dev, f, ...)                                                                       \
+  vlib_log (VLIB_LOG_LEVEL_ERR, dev_log.class, "%U" f, format_vnet_dev_log, dev, NULL,             \
+	    ##__VA_ARGS__)
 
 #define PLATFORM_DEV_PATH "/sys/bus/platform/devices"
 #define PLATFORM_UIO_PATH "/sys/class/uio"
@@ -53,7 +53,7 @@ vnet_dev_bus_platform_dt_node_from_device_id (clib_dt_node_t **nodep,
       err = clib_dt_read_from_sysfs (&vnet_dev_bus_platform_dt_main);
       if (err)
 	{
-	  log_err (0, "cannot read devicetree: %U", format_clib_error, err);
+	  log_err (NULL, "cannot read devicetree: %U", format_clib_error, err);
 	  clib_error_free (err);
 	  return VNET_DEV_ERR_NOT_FOUND;
 	}
@@ -65,7 +65,7 @@ vnet_dev_bus_platform_dt_node_from_device_id (clib_dt_node_t **nodep,
 
   if (r < 1)
     {
-      log_err (0, "of_node doesn't exist for '%s'", name);
+      log_err (NULL, "of_node doesn't exist for '%s'", name);
       vec_free (link);
       return VNET_DEV_ERR_NOT_FOUND;
     }
@@ -75,7 +75,7 @@ vnet_dev_bus_platform_dt_node_from_device_id (clib_dt_node_t **nodep,
   link = format (link, PLATFORM_DEV_PATH "/%s/%s%c", name, path, 0);
   if (!realpath ((char *) link, path))
     {
-      log_err (0, "cannot find realpath for '%s'", link);
+      log_err (NULL, "cannot find realpath for '%s'", link);
       vec_free (link);
       return VNET_DEV_ERR_NOT_FOUND;
     }
@@ -110,8 +110,7 @@ vnet_dev_bus_platform_get_device_info (vlib_main_t *vm, char *device_id)
     {
       clib_dt_property_t *compatible;
       compatible = clib_dt_get_node_property_by_name (n, "compatible");
-      log_debug (0, "node found, is compatible %U",
-		 format_clib_dt_property_data, compatible);
+      log_debug (NULL, "node found, is compatible %U", format_clib_dt_property_data, compatible);
       di = clib_mem_alloc (sizeof (*di));
       di->node = n;
       return di;

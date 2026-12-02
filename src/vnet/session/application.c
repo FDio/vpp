@@ -1845,8 +1845,7 @@ format_app_listeners (u8 *s, va_list *args)
 
   if (!app)
     {
-      s = format (s, "%U\n", format_app_worker_listener, NULL /* header */, 0,
-		  0, verbose);
+      s = format (s, "%U\n", format_app_worker_listener, NULL /* header */, 0ULL, 0, verbose);
       return s;
     }
 
