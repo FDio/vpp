@@ -336,13 +336,16 @@ api_segment_config (vlib_main_t * vm, unformat_input_t * input)
 	      return e;
 	    }
 	  vec_free (s);
-	  vec_free (buf);
 	  vl_set_memory_gid (grp->gr_gid);
 	}
       else
-	return clib_error_return (0, "unknown input `%U'",
-				  format_unformat_error, input);
+	{
+	  e = clib_error_return (0, "unknown input `%U'", format_unformat_error, input);
+	  vec_free (buf);
+	  return e;
+	}
     }
+  vec_free (buf);
   return 0;
 }
 
