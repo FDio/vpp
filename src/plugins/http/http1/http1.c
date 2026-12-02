@@ -1711,21 +1711,14 @@ http1_req_state_udp_tunnel_rx_inline (http_ctx_t *hc, http_ctx_t *req, transport
 
   while (to_deq > 0)
     {
-      /* some bytes remaining to skip? */
-      if (PREDICT_FALSE (req->capsule_ctx_rx.state == HTTP_CAPSULE_STATE_SKIP))
+      if (PREDICT_FALSE (req->h1_capsule_skip_left != 0))
 	{
-	  if (req->capsule_ctx_rx.len >= to_deq)
-	    {
-	      http_io_ts_drain (hc, to_deq);
-	      req->capsule_ctx_rx.len -= to_deq;
-	      goto done;
-	    }
-	  else
-	    {
-	      http_io_ts_drain (hc, req->capsule_ctx_rx.len);
-	      req->capsule_ctx_rx.state = HTTP_CAPSULE_STATE_HEADER;
-	      req->capsule_ctx_rx.len = 0;
-	    }
+	  u32 n_skip = clib_min (req->h1_capsule_skip_left, (u64) to_deq);
+	  http_io_ts_drain (hc, n_skip);
+	  req->h1_capsule_skip_left -= n_skip;
+	  to_deq -= n_skip;
+	  if (to_deq == 0)
+	    goto done;
 	}
       n_read = http_io_ts_read (hc, buf, HTTP_CAPSULE_HEADER_MAX_SIZE, 1);
       rv = http_decap_udp_payload_datagram (buf, n_read, &payload_offset, &payload_len, is_draft03);
@@ -1760,8 +1753,7 @@ http1_req_state_udp_tunnel_rx_inline (http_ctx_t *hc, http_ctx_t *req, transport
 	      else
 		{
 		  http_io_ts_drain (hc, to_deq);
-		  req->capsule_ctx_rx.state = HTTP_CAPSULE_STATE_SKIP;
-		  req->capsule_ctx_rx.len = payload_len - to_deq;
+		  req->h1_capsule_skip_left = payload_len - to_deq;
 		  goto done;
 		}
 	    }
@@ -1900,8 +1892,7 @@ http1_req_state_wait_app_reply (http_ctx_t *hc, http_ctx_t *req, transport_send_
       /* cleanup some stuff we don't need anymore in tunnel mode */
       vec_free (req->headers);
       http_buffer_free (&req->tx_buf);
-      req->capsule_ctx_rx.state = HTTP_CAPSULE_STATE_HEADER;
-      req->capsule_ctx_rx.len = 0;
+      req->h1_capsule_skip_left = 0;
     }
   else if (framing.streaming)
     {

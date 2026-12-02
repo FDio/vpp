@@ -1968,7 +1968,8 @@ http_parse_masque_host_port (u8 *path, u32 path_len,
 #define HTTP_INVALID_VARINT			 ((u64) ~0)
 #define HTTP_VARINT_MAX				 0x3FFFFFFFFFFFFFFF
 #define HTTP_VARINT_MAX_LEN			 8
-#define HTTP_CAPSULE_HEADER_MAX_SIZE		 8
+/* Received capsule type, length and context ID can each use a full varint. */
+#define HTTP_CAPSULE_HEADER_MAX_SIZE (3 * HTTP_VARINT_MAX_LEN)
 /* Type (1 byte), length (4 byte varint for the max payload) and context ID (1 byte) */
 #define HTTP_UDP_PROXY_DATAGRAM_CAPSULE_OVERHEAD 6
 #define HTTP_UDP_PAYLOAD_MAX_LEN		 65527
@@ -2152,20 +2153,26 @@ http_decap_udp_payload_datagram (u8 *data, u64 len, u8 *payload_offset, u64 *pay
 
   if (!is_draft03)
     {
-      if (p == end)
+
+      u8 *context_start = p;
+      u64 available = end - p;
+
+      if (available == 0)
 	{
 	  HTTP_DBG (1, "context ID missing");
 	  return HTTP_CAPSULE_INCOMPLETE;
 	}
 
       /* context ID field should be zero (RFC9298 section 4) */
-      context_id = http_decode_varint (&p, end);
+      context_id = http_decode_varint (&p, p + clib_min (available, value_len));
+      if (context_id == HTTP_INVALID_VARINT && available < value_len)
+	return HTTP_CAPSULE_INCOMPLETE;
       if (context_id != 0)
 	{
 	  *payload_len = value_len + value_offset;
 	  return HTTP_CAPSULE_SKIP;
 	}
-      value_len--;
+      value_len -= p - context_start;
     }
 
   *payload_offset = p - data;
