@@ -1589,6 +1589,7 @@ vhost_user_delete_if (vnet_main_t * vnm, vlib_main_t * vm, u32 sw_if_index)
 
   // free vrings
   vec_free (vui->vrings);
+  vec_free (vui->name);
 
   // Back to pool
   pool_put (vum->vhost_user_interfaces, vui);
@@ -1793,9 +1794,20 @@ vhost_user_create_if (vnet_main_t * vnm, vlib_main_t * vm,
 	}
     }
 
+  if (args->name)
+    {
+      if (hash_get_mem (vnm->interface_main.hw_interface_by_name, args->name))
+	{
+	  if (server_sock_fd != -1)
+	    close (server_sock_fd);
+	  return VNET_API_ERROR_IF_ALREADY_EXISTS;
+	}
+    }
+
   /* Protect the uninitialized vui from being dispatched by rx/tx */
   vlib_worker_thread_barrier_sync (vm);
   pool_get (vhost_user_main.vhost_user_interfaces, vui);
+  vui->name = vec_dup (args->name);
   vhost_user_create_ethernet (vnm, vm, vui, args);
   vlib_worker_thread_barrier_release (vm);
 

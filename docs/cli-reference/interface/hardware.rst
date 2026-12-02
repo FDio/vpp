@@ -98,13 +98,13 @@ Example of how to display default data for all interfaces:
         carrier up full duplex speed 1000 mtu 9216
         rx queues 1, rx desc 1024, tx queues 3, tx desc 1024
         cpu socket 0
-    VirtualEthernet0/0/0               3     up   VirtualEthernet0/0/0
+    vhost-user0                        3     up   vhost-user0
       Ethernet address 02:fe:a5:a9:8b:8e
-    VirtualEthernet0/0/1               4     up   VirtualEthernet0/0/1
+    vhost-user1                        4     up   vhost-user1
       Ethernet address 02:fe:c0:4e:3b:b0
-    VirtualEthernet0/0/2               5     up   VirtualEthernet0/0/2
+    vhost-user2                        5     up   vhost-user2
       Ethernet address 02:fe:1f:73:92:81
-    VirtualEthernet0/0/3               6     up   VirtualEthernet0/0/3
+    vhost-user3                        6     up   vhost-user3
       Ethernet address 02:fe:f2:25:c4:68
     local0                             0    down  local0
       local
