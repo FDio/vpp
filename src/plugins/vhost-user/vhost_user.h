@@ -270,6 +270,8 @@ typedef struct
 
   void *log_base_addr;
   u64 log_size;
+  void *log_map_addr;
+  uword log_map_sz;
 
   u8 enable_gso;
 

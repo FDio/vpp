@@ -58,6 +58,17 @@ get_huge_page_size (int fd)
 }
 
 static void
+vhost_user_unmap_log (vhost_user_intf_t *vui)
+{
+  if (vui->log_map_addr)
+    munmap (vui->log_map_addr, vui->log_map_sz);
+
+  vui->log_map_addr = 0;
+  vui->log_base_addr = 0;
+  vui->log_size = 0;
+}
+
+static void
 unmap_all_mem_regions (vhost_user_intf_t * vui)
 {
   int i, r, q;
@@ -78,9 +89,10 @@ unmap_all_mem_regions (vhost_user_intf_t * vui)
 	    munmap (vui->region_mmap_addr[i] - vui->regions[i].mmap_offset,
 		    map_sz);
 
-	  vu_log_debug (vui, "unmap memory region %d addr 0x%lx len 0x%lx "
-			"page_sz 0x%x", i, vui->region_mmap_addr[i], map_sz,
-			page_sz);
+	  vu_log_debug (vui,
+			"unmap memory region %d addr 0x%lx len 0x%lx "
+			"page_sz 0x%lx",
+			i, vui->region_mmap_addr[i], map_sz, page_sz);
 
 	  vui->region_mmap_addr[i] = MAP_FAILED;
 
@@ -356,6 +368,7 @@ vhost_user_if_disconnect (vhost_user_intf_t * vui)
   FOR_ALL_VHOST_RX_TXQ (q, vui) { vhost_user_vring_close (vui, q); }
 
   unmap_all_mem_regions (vui);
+  vhost_user_unmap_log (vui);
   vu_log_debug (vui, "interface ifindex %d disconnected", vui->sw_if_index);
 }
 
@@ -419,6 +432,52 @@ vhost_user_vring_grow (vhost_user_intf_t *vui, u32 q)
 
   /* grow vrings by pair (RX + TX) */
   vui->num_qid = (q & 1) ? (q + 1) : (q + 2);
+}
+
+static void
+vhost_user_vring_sizes (vhost_user_intf_t *vui, vhost_user_vring_t *vq, uword *desc_sz,
+			uword *used_sz, uword *avail_sz)
+{
+  uword n = vq->qsz_mask + 1;
+
+  if (vhost_user_is_packed_ring_supported (vui))
+    {
+      *desc_sz = n * sizeof (vnet_virtio_vring_packed_desc_t);
+      *used_sz = *avail_sz = sizeof (vnet_virtio_vring_desc_event_t);
+    }
+  else
+    {
+      *desc_sz = n * sizeof (vnet_virtio_vring_desc_t);
+      *used_sz = sizeof (vnet_virtio_vring_used_t) + n * sizeof (vnet_virtio_vring_used_elem_t);
+      *avail_sz = sizeof (vnet_virtio_vring_avail_t) + n * sizeof (u16);
+    }
+}
+
+static u32
+vhost_user_msg_min_size (vhost_user_req_t req)
+{
+  switch (req)
+    {
+    case VHOST_USER_SET_FEATURES:
+    case VHOST_USER_SET_VRING_CALL:
+    case VHOST_USER_SET_VRING_KICK:
+    case VHOST_USER_SET_VRING_ERR:
+    case VHOST_USER_SET_PROTOCOL_FEATURES:
+      return sizeof (u64);
+    case VHOST_USER_SET_VRING_NUM:
+    case VHOST_USER_SET_VRING_BASE:
+    case VHOST_USER_GET_VRING_BASE:
+    case VHOST_USER_SET_VRING_ENABLE:
+      return sizeof (vhost_vring_state_t);
+    case VHOST_USER_SET_VRING_ADDR:
+      return sizeof (vhost_vring_addr_t);
+    case VHOST_USER_SET_MEM_TABLE:
+      return STRUCT_OFFSET_OF (vhost_user_memory_t, regions);
+    case VHOST_USER_SET_LOG_BASE:
+      return sizeof (vhost_user_log_t);
+    default:
+      return 0;
+    }
 }
 
 static clib_error_t *
@@ -495,6 +554,13 @@ vhost_user_socket_read (clib_file_t * uf)
   if ((msg.flags & 7) != 1)
     {
       vu_log_debug (vui, "malformed message received. closing socket");
+      goto close_socket;
+    }
+
+  if (msg.size > sizeof (msg) - VHOST_USER_MSG_HDR_SZ ||
+      msg.size < vhost_user_msg_min_size (msg.request))
+    {
+      vu_log_debug (vui, "invalid message size %u for request %u", msg.size, msg.request);
       goto close_socket;
     }
 
@@ -599,14 +665,18 @@ vhost_user_socket_read (clib_file_t * uf)
 	  goto close_socket;
 	}
 
-      if (msg.memory.nregions != number_of_fds)
+      if (msg.memory.nregions != number_of_fds ||
+	  msg.size < STRUCT_OFFSET_OF (vhost_user_memory_t, regions) +
+		       msg.memory.nregions * sizeof (vhost_user_memory_region_t))
 	{
-	  vu_log_debug (vui, "each memory region must have FD");
+	  vu_log_debug (vui, "each memory region must have FD and a "
+			     "descriptor");
 	  goto close_socket;
 	}
 
       /* Do the mmap without barrier sync */
       void *region_mmap_addr[VHOST_MEMORY_MAX_NREGIONS];
+      ssize_t region_map_sz[VHOST_MEMORY_MAX_NREGIONS];
       for (i = 0; i < msg.memory.nregions; i++)
 	{
 	  long page_sz = get_huge_page_size (fds[i]);
@@ -616,18 +686,20 @@ vhost_user_socket_read (clib_file_t * uf)
 			    msg.memory.regions[i].mmap_offset +
 			    page_sz - 1) & ~(page_sz - 1);
 
+	  region_map_sz[i] = map_sz;
 	  region_mmap_addr[i] = mmap (0, map_sz, PROT_READ | PROT_WRITE,
 				      MAP_SHARED, fds[i], 0);
 	  if (region_mmap_addr[i] == MAP_FAILED)
 	    {
 	      vu_log_err (vui, "failed to map memory. errno is %d", errno);
 	      for (j = 0; j < i; j++)
-		munmap (region_mmap_addr[j], map_sz);
+		munmap (region_mmap_addr[j], region_map_sz[j]);
 	      goto close_socket;
 	    }
-	  vu_log_debug (vui, "map memory region %d addr 0 len 0x%lx fd %d "
-			"mapped 0x%lx page_sz 0x%x", i, map_sz, fds[i],
-			region_mmap_addr[i], page_sz);
+	  vu_log_debug (vui,
+			"map memory region %d addr 0 len 0x%lx fd %d "
+			"mapped 0x%lx page_sz 0x%lx",
+			i, map_sz, fds[i], region_mmap_addr[i], page_sz);
 	}
 
       vlib_worker_thread_barrier_sync (vm);
@@ -644,6 +716,7 @@ vhost_user_socket_read (clib_file_t * uf)
 
 	  vui->region_mmap_addr[i] += vui->regions[i].mmap_offset;
 	  vui->region_mmap_fd[i] = fds[i];
+	  fds[i] = -1;
 
 	  vui->nregions++;
 	}
@@ -657,12 +730,12 @@ vhost_user_socket_read (clib_file_t * uf)
 	if (vui->vrings[q].desc_user_addr && vui->vrings[q].used_user_addr &&
 	    vui->vrings[q].avail_user_addr)
 	  {
-	    vui->vrings[q].desc =
-	      map_user_mem (vui, vui->vrings[q].desc_user_addr);
-	    vui->vrings[q].used =
-	      map_user_mem (vui, vui->vrings[q].used_user_addr);
-	    vui->vrings[q].avail =
-	      map_user_mem (vui, vui->vrings[q].avail_user_addr);
+	    uword desc_sz, used_sz, avail_sz;
+
+	    vhost_user_vring_sizes (vui, &vui->vrings[q], &desc_sz, &used_sz, &avail_sz);
+	    vui->vrings[q].desc = map_user_mem (vui, vui->vrings[q].desc_user_addr, desc_sz);
+	    vui->vrings[q].used = map_user_mem (vui, vui->vrings[q].used_user_addr, used_sz);
+	    vui->vrings[q].avail = map_user_mem (vui, vui->vrings[q].avail_user_addr, avail_sz);
 	  }
       }
       vlib_worker_thread_barrier_release (vm);
@@ -700,17 +773,17 @@ vhost_user_socket_read (clib_file_t * uf)
 
       if (msg.size < sizeof (msg.addr))
 	{
-	  vu_log_debug (vui, "vhost message is too short (%d < %d)",
-			msg.size, sizeof (msg.addr));
+	  vu_log_debug (vui, "vhost message is too short (%d < %lu)", msg.size, sizeof (msg.addr));
 	  goto close_socket;
 	}
 
-      vnet_virtio_vring_desc_t *desc =
-	map_user_mem (vui, msg.addr.desc_user_addr);
-      vnet_virtio_vring_used_t *used =
-	map_user_mem (vui, msg.addr.used_user_addr);
-      vnet_virtio_vring_avail_t *avail =
-	map_user_mem (vui, msg.addr.avail_user_addr);
+      uword desc_sz, used_sz, avail_sz;
+
+      vhost_user_vring_sizes (vui, &vui->vrings[msg.state.index], &desc_sz, &used_sz, &avail_sz);
+
+      vnet_virtio_vring_desc_t *desc = map_user_mem (vui, msg.addr.desc_user_addr, desc_sz);
+      vnet_virtio_vring_used_t *used = map_user_mem (vui, msg.addr.used_user_addr, used_sz);
+      vnet_virtio_vring_avail_t *avail = map_user_mem (vui, msg.addr.avail_user_addr, avail_sz);
 
       if ((desc == NULL) || (used == NULL) || (avail == NULL))
 	{
@@ -759,8 +832,7 @@ vhost_user_socket_read (clib_file_t * uf)
       break;
 
     case VHOST_USER_SET_VRING_CALL:
-      vu_log_debug (vui, "if %d msg VHOST_USER_SET_VRING_CALL %d",
-		    vui->hw_if_index, msg.u64);
+      vu_log_debug (vui, "if %d msg VHOST_USER_SET_VRING_CALL %llu", vui->hw_if_index, msg.u64);
 
       q = (u8) (msg.u64 & 0xFF);
       vhost_user_vring_grow (vui, q);
@@ -787,14 +859,14 @@ vhost_user_socket_read (clib_file_t * uf)
 	    ((vui - vhost_user_main.vhost_user_interfaces) << 8) + q;
 	  template.description = format (0, "vhost user");
 	  vui->vrings[q].callfd_idx = clib_file_add (&file_main, &template);
+	  fds[0] = -1;
 	}
       else
 	vui->vrings[q].callfd_idx = ~0;
       break;
 
     case VHOST_USER_SET_VRING_KICK:
-      vu_log_debug (vui, "if %d msg VHOST_USER_SET_VRING_KICK %d",
-		    vui->hw_if_index, msg.u64);
+      vu_log_debug (vui, "if %d msg VHOST_USER_SET_VRING_KICK %llu", vui->hw_if_index, msg.u64);
 
       q = (u8) (msg.u64 & 0xFF);
       vhost_user_vring_grow (vui, q);
@@ -827,6 +899,7 @@ vhost_user_socket_read (clib_file_t * uf)
 	    (((uword) (vui - vhost_user_main.vhost_user_interfaces)) << 8) +
 	    q;
 	  vui->vrings[q].kickfd_idx = clib_file_add (&file_main, &template);
+	  fds[0] = -1;
 	  if (!vui->vrings[q].started)
 	    {
 	      vui->vrings[q].started = 1;
@@ -847,8 +920,7 @@ vhost_user_socket_read (clib_file_t * uf)
       break;
 
     case VHOST_USER_SET_VRING_ERR:
-      vu_log_debug (vui, "if %d msg VHOST_USER_SET_VRING_ERR %d",
-		    vui->hw_if_index, msg.u64);
+      vu_log_debug (vui, "if %d msg VHOST_USER_SET_VRING_ERR %llu", vui->hw_if_index, msg.u64);
 
       q = (u8) (msg.u64 & 0xFF);
       vhost_user_vring_grow (vui, q);
@@ -868,6 +940,7 @@ vhost_user_socket_read (clib_file_t * uf)
 	    goto close_socket;
 
 	  vui->vrings[q].errfd = fds[0];
+	  fds[0] = -1;
 	}
       else
 	vui->vrings[q].errfd = -1;
@@ -992,8 +1065,10 @@ vhost_user_socket_read (clib_file_t * uf)
 
       if (msg.size != sizeof (msg.log))
 	{
-	  vu_log_debug (vui, "invalid msg size for VHOST_USER_SET_LOG_BASE:"
-			" %d instead of %d", msg.size, sizeof (msg.log));
+	  vu_log_debug (vui,
+			"invalid msg size for VHOST_USER_SET_LOG_BASE:"
+			" %d instead of %lu",
+			msg.size, sizeof (msg.log));
 	  goto close_socket;
 	}
 
@@ -1001,6 +1076,12 @@ vhost_user_socket_read (clib_file_t * uf)
 	{
 	  vu_log_debug (vui, "VHOST_USER_PROTOCOL_F_LOG_SHMFD not set but "
 			"VHOST_USER_SET_LOG_BASE received");
+	  goto close_socket;
+	}
+
+      if (number_of_fds != 1)
+	{
+	  vu_log_debug (vui, "VHOST_USER_SET_LOG_BASE requires one fd");
 	  goto close_socket;
 	}
 
@@ -1024,8 +1105,10 @@ vhost_user_socket_read (clib_file_t * uf)
 	}
 
       vlib_worker_thread_barrier_sync (vm);
-      vui->log_base_addr = log_base_addr;
-      vui->log_base_addr += msg.log.offset;
+      vhost_user_unmap_log (vui);
+      vui->log_map_addr = log_base_addr;
+      vui->log_map_sz = map_sz;
+      vui->log_base_addr = log_base_addr + msg.log.offset;
       vui->log_size = msg.log.size;
       vlib_worker_thread_barrier_release (vm);
 
@@ -1070,8 +1153,8 @@ vhost_user_socket_read (clib_file_t * uf)
       msg.flags |= 4;
       msg.u64 = VHOST_VRING_MAX_MQ_PAIR_SZ;
       msg.size = sizeof (msg.u64);
-      vu_log_debug (vui, "if %d msg VHOST_USER_GET_QUEUE_NUM - reply %d",
-		    vui->hw_if_index, msg.u64);
+      vu_log_debug (vui, "if %d msg VHOST_USER_GET_QUEUE_NUM - reply %llu", vui->hw_if_index,
+		    msg.u64);
       n =
 	send (uf->file_descriptor, &msg, VHOST_USER_MSG_HDR_SZ + msg.size, 0);
       if (n != (msg.size + VHOST_USER_MSG_HDR_SZ))
@@ -1103,9 +1186,17 @@ vhost_user_socket_read (clib_file_t * uf)
       goto close_socket;
     }
 
+  for (i = 0; i < VHOST_MEMORY_MAX_NREGIONS; i++)
+    if (fds[i] != -1)
+      close (fds[i]);
+
   return 0;
 
 close_socket:
+  for (i = 0; i < VHOST_MEMORY_MAX_NREGIONS; i++)
+    if (fds[i] != -1)
+      close (fds[i]);
+
   vlib_worker_thread_barrier_sync (vm);
   vhost_user_if_disconnect (vui);
   vlib_worker_thread_barrier_release (vm);
@@ -1623,6 +1714,7 @@ vhost_user_vui_init (vnet_main_t * vnm, vhost_user_intf_t * vui,
   vui->feature_mask = args->feature_mask;
   vui->clib_file_index = ~0;
   vui->log_base_addr = 0;
+  vui->log_map_addr = 0;
   vui->if_index = vui - vum->vhost_user_interfaces;
   vui->enable_gso = args->enable_gso;
   vui->enable_event_idx = args->enable_event_idx;
