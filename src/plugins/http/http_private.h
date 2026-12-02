@@ -371,7 +371,7 @@ http_capsule_parse_header (http_capsule_rx_ctx_t *rx, u8 **pos, u8 *end, u8 is_d
       rx->value_left -= *pos - start;
       if (value == HTTP_INVALID_VARINT && rx->value_left != 0)
 	return HTTP_CAPSULE_INCOMPLETE;
-      if (value != 0)
+      if (value != 0 || rx->value_left == 0)
 	goto skip;
     }
 

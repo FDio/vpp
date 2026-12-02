@@ -7,6 +7,9 @@
 
 #include <http/http2/http2.h>
 
+/* DATA dispatch callbacks return 0 to continue the pass and 1 to retry. */
+#define HTTP2_SCHED_DATA_DISCARDED 2
+
 static_always_inline void
 http2_conn_schedule_w_worker (http_worker_t *wrk, http_ctx_t *hc)
 {
@@ -38,6 +41,21 @@ http2_req_tx_empty_eof (http_ctx_t *req)
 	 !http_io_as_max_read (req);
 }
 
+static_always_inline int
+http2_req_tx_empty_dgram (http_ctx_t *req)
+{
+  session_dgram_pre_hdr_t hdr;
+
+  if ((req->req_state != HTTP_REQ_STATE_UDP_TUNNEL &&
+       req->req_state != HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03) ||
+      req->capsule_ctx_tx.state != HTTP2_CAPSULE_TX_START ||
+      http_io_as_max_read (req) < SESSION_CONN_HDR_LEN)
+    return 0;
+
+  http_io_as_peek (req, (u8 *) &hdr, sizeof (hdr), 0);
+  return hdr.data_length == 0;
+}
+
 /* Return nonzero if DATA work needs another scheduler pass. */
 static_always_inline int
 http2_sched_dispatch_data_queue (http_worker_t *wrk, http_ctx_t *hc, u8 *n_emissions,
@@ -54,13 +72,19 @@ http2_sched_dispatch_data_queue (http_worker_t *wrk, http_ctx_t *hc, u8 *n_emiss
       ASSERT (hc->flags & HTTP_CONN_F_HAS_REQUEST);
       req = clib_llist_elt (wrk->ctx_pool, ri);
       ri = clib_llist_next_index (req, stream_sched_list);
-      /* Empty END_STREAM DATA is not flow controlled. */
-      if (!hc->peer_window && !http2_req_tx_empty_eof (req))
+      /* Empty END_STREAM DATA and local datagram discards need no credit. */
+      if (!hc->peer_window && !http2_req_tx_empty_eof (req) && !http2_req_tx_empty_dgram (req))
 	continue;
       HTTP_DBG (1, "sending data req_index %x", ((http_req_handle_t) req->hr_req_handle).req_index);
       clib_llist_remove (wrk->ctx_pool, stream_sched_list, req);
-      if (PREDICT_FALSE (req->dispatch_data_cb (req, hc, n_emissions)))
-	return 1;
+      int result = req->dispatch_data_cb (req, hc, n_emissions);
+      if (PREDICT_FALSE (result))
+	{
+	  if (result != HTTP2_SCHED_DATA_DISCARDED)
+	    return 1;
+	  /* Charge the discard for scheduler work without recording a wire emission. */
+	  max_emissions--;
+	}
       /* revisit requeued streams while credit remains */
       if (hc->peer_window > 0)
 	ri = clib_llist_next_index (head, stream_sched_list);
@@ -86,7 +110,7 @@ http2_req_update_peer_window (http_worker_t *wrk, http_ctx_t *hc, http_ctx_t *re
     {
       HTTP_DBG (1, "descheduling need stream window update");
       req->req_flags |= HTTP_REQ_F_NEED_WINDOW_UPDATE;
-      if (clib_llist_elt_is_linked (req, stream_sched_list))
+      if (clib_llist_elt_is_linked (req, stream_sched_list) && !http2_req_tx_empty_dgram (req))
 	clib_llist_remove (wrk->ctx_pool, stream_sched_list, req);
       return 0;
     }
