@@ -557,9 +557,8 @@ app_evt_collector_enable_command_fn (vlib_main_t *vm, unformat_input_t *input,
     {
       if (unformat (line_input, "enable"))
 	is_enable = 1;
-      else if (unformat (line_input, "fifo-size %U", unformat_memory_size,
-			 &alm->fifo_size))
-	;
+      else if (unformat (line_input, "fifo-size %U", unformat_memory_size, &tmp64))
+	alm->fifo_size = tmp64;
       else if (unformat (line_input, "segment-size %U", unformat_memory_size,
 			 &tmp64))
 	alm->segment_size = tmp64;
@@ -751,8 +750,8 @@ show_app_evt_collector_command_fn (vlib_main_t *vm, unformat_input_t *input,
       goto done;
     }
   vlib_cli_output (vm, "app evt-collector app-index: %u", alm->app_index);
-  vlib_cli_output (vm, " fifo size %U segment size %U", format_memory_size,
-		   alm->fifo_size, format_memory_size, alm->segment_size);
+  vlib_cli_output (vm, " fifo size %U segment size %U", format_memory_size, (uword) alm->fifo_size,
+		   format_memory_size, (uword) alm->segment_size);
   pool_foreach (c, alm->collectors)
     vlib_cli_output (vm, " %U", format_app_evt_collector, c);
 
