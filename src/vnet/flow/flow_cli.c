@@ -1322,7 +1322,7 @@ format_flow_match (u8 * s, va_list * args)
 #undef _
 
   if (f->type == VNET_FLOW_TYPE_GENERIC && f->generic_pattern)
-    return format (s, "%U", format_flow_match_generic, f->generic_pattern);
+    return format (s, "%U", format_flow_match_generic, (vnet_flow_generic_t *) f->generic_pattern);
 
   return s;
 }
