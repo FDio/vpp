@@ -163,14 +163,14 @@ vhost_map_guest_mem_done:
 }
 
 static_always_inline void *
-map_user_mem (vhost_user_intf_t * vui, uword addr)
+map_user_mem (vhost_user_intf_t *vui, uword addr, uword len)
 {
   int i;
   for (i = 0; i < vui->nregions; i++)
     {
       if ((vui->regions[i].userspace_addr <= addr) &&
-	  ((vui->regions[i].userspace_addr + vui->regions[i].memory_size) >
-	   addr))
+	  ((vui->regions[i].userspace_addr + vui->regions[i].memory_size) > addr) &&
+	  (len <= vui->regions[i].userspace_addr + vui->regions[i].memory_size - addr))
 	{
 	  return (void *) (vui->region_mmap_addr[i] + addr -
 			   vui->regions[i].userspace_addr);
@@ -192,7 +192,7 @@ vhost_user_log_dirty_pages_2 (vhost_user_intf_t * vui,
     }
   if (is_host_address)
     {
-      addr = pointer_to_uword (map_user_mem (vui, (uword) addr));
+      addr = pointer_to_uword (map_user_mem (vui, (uword) addr, len));
     }
   if (PREDICT_FALSE ((addr + len - 1) / VHOST_LOG_PAGE / 8 >= vui->log_size))
     {

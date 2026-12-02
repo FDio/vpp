@@ -433,6 +433,25 @@ vhost_user_vring_grow (vhost_user_intf_t *vui, u32 q)
   vui->num_qid = (q & 1) ? (q + 1) : (q + 2);
 }
 
+static void
+vhost_user_vring_sizes (vhost_user_intf_t *vui, vhost_user_vring_t *vq, uword *desc_sz,
+			uword *used_sz, uword *avail_sz)
+{
+  uword n = vq->qsz_mask + 1;
+
+  if (vhost_user_is_packed_ring_supported (vui))
+    {
+      *desc_sz = n * sizeof (vnet_virtio_vring_packed_desc_t);
+      *used_sz = *avail_sz = sizeof (vnet_virtio_vring_desc_event_t);
+    }
+  else
+    {
+      *desc_sz = n * sizeof (vnet_virtio_vring_desc_t);
+      *used_sz = sizeof (vnet_virtio_vring_used_t) + n * sizeof (vnet_virtio_vring_used_elem_t);
+      *avail_sz = sizeof (vnet_virtio_vring_avail_t) + n * sizeof (u16);
+    }
+}
+
 static u32
 vhost_user_msg_min_size (vhost_user_req_t req)
 {
@@ -709,12 +728,12 @@ vhost_user_socket_read (clib_file_t * uf)
 	if (vui->vrings[q].desc_user_addr && vui->vrings[q].used_user_addr &&
 	    vui->vrings[q].avail_user_addr)
 	  {
-	    vui->vrings[q].desc =
-	      map_user_mem (vui, vui->vrings[q].desc_user_addr);
-	    vui->vrings[q].used =
-	      map_user_mem (vui, vui->vrings[q].used_user_addr);
-	    vui->vrings[q].avail =
-	      map_user_mem (vui, vui->vrings[q].avail_user_addr);
+	    uword desc_sz, used_sz, avail_sz;
+
+	    vhost_user_vring_sizes (vui, &vui->vrings[q], &desc_sz, &used_sz, &avail_sz);
+	    vui->vrings[q].desc = map_user_mem (vui, vui->vrings[q].desc_user_addr, desc_sz);
+	    vui->vrings[q].used = map_user_mem (vui, vui->vrings[q].used_user_addr, used_sz);
+	    vui->vrings[q].avail = map_user_mem (vui, vui->vrings[q].avail_user_addr, avail_sz);
 	  }
       }
       vlib_worker_thread_barrier_release (vm);
@@ -757,12 +776,13 @@ vhost_user_socket_read (clib_file_t * uf)
 	  goto close_socket;
 	}
 
-      vnet_virtio_vring_desc_t *desc =
-	map_user_mem (vui, msg.addr.desc_user_addr);
-      vnet_virtio_vring_used_t *used =
-	map_user_mem (vui, msg.addr.used_user_addr);
-      vnet_virtio_vring_avail_t *avail =
-	map_user_mem (vui, msg.addr.avail_user_addr);
+      uword desc_sz, used_sz, avail_sz;
+
+      vhost_user_vring_sizes (vui, &vui->vrings[msg.state.index], &desc_sz, &used_sz, &avail_sz);
+
+      vnet_virtio_vring_desc_t *desc = map_user_mem (vui, msg.addr.desc_user_addr, desc_sz);
+      vnet_virtio_vring_used_t *used = map_user_mem (vui, msg.addr.used_user_addr, used_sz);
+      vnet_virtio_vring_avail_t *avail = map_user_mem (vui, msg.addr.avail_user_addr, avail_sz);
 
       if ((desc == NULL) || (used == NULL) || (avail == NULL))
 	{
