@@ -205,6 +205,7 @@ bapi_send (api_main_t *am, bapi_test_main_t *bm, u16 id, u8 *msg, const vl_api_d
   void *mp;
 
   f = vl_api_desc_find_field (d->file, d->type, "_vl_msg_id");
+  /* coverity[dereference] - every message has the _vl_msg_id field */
   memcpy (msg + f->offset, &id, sizeof (id));
 
   f = vl_api_desc_find_field (d->file, d->type, "client_index");
