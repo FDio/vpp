@@ -1527,7 +1527,9 @@ vcl_api_probe_vpp (f64 *uptime)
       clib_error_free (err);
       return -1;
     }
-  clib_socket_close (&cs);
+  err = clib_socket_close (&cs);
+  if (err)
+    clib_error_free (err);
 
   if (!stat (cs.config, &st) && S_ISSOCK (st.st_mode) && !clock_gettime (CLOCK_REALTIME, &now))
     *uptime = (now.tv_sec - st.st_ctim.tv_sec) + (now.tv_nsec - st.st_ctim.tv_nsec) * 1e-9;

@@ -316,14 +316,20 @@ vcl_sapi_app_worker_del (vcl_worker_t * wrk)
   err = clib_socket_sendmsg (cs, &msg, sizeof (msg), 0, 0);
   if (err)
     clib_error_report (err);
-  clib_socket_close (cs);
+  err = clib_socket_close (cs);
+  if (err)
+    clib_error_report (err);
 }
 
 void
 vcl_sapi_detach (vcl_worker_t * wrk)
 {
   clib_socket_t *cs = &wrk->app_api_sock;
-  clib_socket_close (cs);
+  clib_error_t *err;
+
+  err = clib_socket_close (cs);
+  if (err)
+    clib_error_report (err);
 }
 
 int
