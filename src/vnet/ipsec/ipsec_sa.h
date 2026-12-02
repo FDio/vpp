@@ -585,8 +585,11 @@ ipsec_sa_anti_replay_window_shift (ipsec_sa_inb_rt_t *irt, u32 window_size,
       i_word_start = window_lower_bound & (uword_bits - 1);
       i_word_end = window_next_lower_bound & (uword_bits - 1);
 
-      /* We stay in the same word */
-      if (i_word_start + inc <= uword_bits)
+      /* We stay in the same word. A step that ends at the word boundary takes
+       * the other branch: there the masks are shifts of all ones and of
+       * pow2_mask (0), while here a step of a whole word would need
+       * pow2_mask (uword_bits), a shift by the type width without BMI2. */
+      if (i_word_start + inc < uword_bits)
 	{
 	  mask = pow2_mask (inc) << i_word_start;
 	  seen += count_set_bits (window[i_block] & mask);
