@@ -266,7 +266,7 @@ desc_parse_notation (u32 n, u8 *p, u32 size, const u8 *s, u32 len)
       int ok;
 
       unformat_init_string (&input, (char *) s, len);
-      ok = unformat (&input, "%U", desc_unformat_ip6, p) &&
+      ok = unformat (&input, "%U", desc_unformat_ip6, (u16u *) p) &&
 	   unformat_check_input (&input) == UNFORMAT_END_OF_INPUT;
       unformat_free (&input);
       return ok ? 0 : -1;
