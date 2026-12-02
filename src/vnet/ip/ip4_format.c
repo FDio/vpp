@@ -64,20 +64,20 @@ uword
 unformat_ip4_address_and_mask (unformat_input_t * input, va_list * args)
 {
   ip4_address_and_mask_t *am = va_arg (*args, ip4_address_and_mask_t *);
-  u32 addr = 0, mask = 0;
+  ip4_address_t addr = {}, mask = {};
 
   if (unformat (input, "any"))
     ;
-  else if (unformat (input, "%U/%U", unformat_ip4_address, &addr,
-		     unformat_ip4_address, &mask))
+  else if (unformat (input, "%U/%U", unformat_ip4_address, addr.as_u8, unformat_ip4_address,
+		     mask.as_u8))
     ;
-  else if (unformat (input, "%U", unformat_ip4_address, &addr))
-    mask = ~0;
+  else if (unformat (input, "%U", unformat_ip4_address, addr.as_u8))
+    mask.as_u32 = ~0;
   else
     return 0;
 
-  am->addr.as_u32 = addr;
-  am->mask.as_u32 = mask;
+  am->addr = addr;
+  am->mask = mask;
   return 1;
 }
 

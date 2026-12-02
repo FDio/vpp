@@ -64,9 +64,8 @@ format_ethernet_vlan_tci (u8 * s, va_list * va)
 u8 *
 format_ethernet_header_with_length (u8 * s, va_list * args)
 {
-  ethernet_pbb_header_packed_t *ph =
-    va_arg (*args, ethernet_pbb_header_packed_t *);
-  ethernet_max_header_t *m = (ethernet_max_header_t *) ph;
+  ethernet_max_header_t *m = va_arg (*args, ethernet_max_header_t *);
+  ethernet_pbb_header_packed_t *ph = (ethernet_pbb_header_packed_t *) m;
   u32 max_header_bytes = va_arg (*args, u32);
   ethernet_main_t *em = &ethernet_main;
   ethernet_header_t *e = &m->ethernet;
