@@ -1749,7 +1749,7 @@ http3_req_state_udp_tunnel_rx_inline (http_ctx_t *stream, http_ctx_t *req,
     {
       HTTP_DBG (1, "app's rx fifo full");
       http_stats_as_fifo_efull_inc (stream->c_thread_index);
-      http_io_as_add_want_deq_ntf (req);
+      http_io_as_add_want_deq_ntf_len (req, dgram_size);
       *n_deq = 0;
       return HTTP_SM_STOP;
     }

@@ -1197,11 +1197,22 @@ http_hc_is_valid (u32 hc_index, clib_thread_index_t thread_index)
 
 /* Abstraction of app session fifo operations */
 
+/* Ask the app to notify once it dequeues, so more can be written to its rx fifo. Check again after
+ * asking, as the app may have dequeued before the request and not do so again. If there's now room
+ * for len bytes, notify as the app would */
 always_inline void
-http_io_as_add_want_deq_ntf (http_ctx_t *req)
+http_io_as_add_want_deq_ntf_len (http_ctx_t *req, u32 len)
 {
   session_t *as = session_get (req->c_s_index, req->c_thread_index);
   svm_fifo_add_want_deq_ntf (as->rx_fifo, SVM_FIFO_WANT_DEQ_NOTIF);
+  if (svm_fifo_max_enqueue_prod (as->rx_fifo) >= len)
+    session_program_transport_io_evt (as->handle, SESSION_IO_EVT_RX);
+}
+
+always_inline void
+http_io_as_add_want_deq_ntf (http_ctx_t *req)
+{
+  http_io_as_add_want_deq_ntf_len (req, 1);
 }
 
 always_inline void
