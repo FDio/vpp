@@ -683,7 +683,7 @@ quic_show_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command
 		   qm->default_quic_cc == QUIC_CC_CUBIC ? "cubic" : "reno");
   vlib_cli_output (vm, "initial cwnd packets: %u (0 = engine default)", qm->initial_cwnd_packets);
   vlib_cli_output (vm, "jumpstart cwnd packets: %u (0 = disabled)", qm->jumpstart_cwnd_packets);
-  vlib_cli_output (vm, "udp fifo size: %U", format_memory_size, qm->udp_fifo_size);
+  vlib_cli_output (vm, "udp fifo size: %U", format_memory_size, (uword) qm->udp_fifo_size);
   vlib_cli_output (vm, "first segment size: %U", format_memory_size, qm->first_seg_size);
   vlib_cli_output (vm, "add segment size: %U", format_memory_size, qm->add_seg_size);
   vlib_cli_output (vm, "fifo prealloc: %u", qm->udp_fifo_prealloc);
