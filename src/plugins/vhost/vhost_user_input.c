@@ -598,6 +598,7 @@ vhost_user_if_input (vlib_main_t *vm, vhost_user_main_t *vum,
       u32 desc_data_offset;
       vnet_virtio_vring_desc_t *desc_table = txvq->desc;
       u32 desc_max = mask;
+      u32 n_chain = 0;
 
       if (PREDICT_FALSE (cpu->rx_buffers_len <= 1))
 	{
@@ -719,7 +720,8 @@ vhost_user_if_input (vlib_main_t *vm, vhost_user_main_t *vum,
 				 VRING_DESC_F_NEXT))
 		{
 		  desc_current = desc_table[desc_current].next;
-		  if (PREDICT_FALSE (desc_current > desc_max))
+		  /* a chain longer than the table loops */
+		  if (PREDICT_FALSE (desc_current > desc_max || ++n_chain > desc_max))
 		    {
 		      vlib_error_count (vm, node->node_index,
 					VHOST_USER_INPUT_FUNC_ERROR_BAD_DESC_IDX, 1);
