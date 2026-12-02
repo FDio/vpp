@@ -15,6 +15,7 @@ vp_server_create_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_
   char *default_uri = "tcp://0.0.0.0/1234";
   int rv, is_stop = 0;
   clib_error_t *error = 0;
+  u64 size;
   u32 tmp;
 
   vp_server_init (vm);
@@ -23,8 +24,8 @@ vp_server_create_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_
     {
       if (unformat (input, "uri %s", &vpsm->cfg.uri))
 	server_uri_set = 1;
-      else if (unformat (input, "fifo-size %U", unformat_memory_size, &vpsm->cfg.fifo_size))
-	;
+      else if (unformat (input, "fifo-size %U", unformat_memory_size, &size))
+	vpsm->cfg.fifo_size = size;
       else if (unformat (input, "prealloc-fifos %d", &vpsm->cfg.prealloc_fifos))
 	;
       else if (unformat (input, "fifo-pct-first-alloc %u", &tmp))
@@ -186,6 +187,7 @@ vp_client_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command
   vp_client_main_t *vpcm = &vp_client_main;
   clib_error_t *error = 0;
   int rv, timed_run_conflict = 0, tput_conflict = 0, had_config = 1, use_default_mode = 1;
+  u64 size;
   u32 tmp;
 
   if (vpcm->test_client_attached)
@@ -230,8 +232,8 @@ vp_client_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command
 	  vpcm->cfg.echo_bytes = 1;
 	  use_default_mode = 0;
 	}
-      else if (unformat (line_input, "fifo-size %U", unformat_memory_size, &vpcm->cfg.fifo_size))
-	;
+      else if (unformat (line_input, "fifo-size %U", unformat_memory_size, &size))
+	vpcm->cfg.fifo_size = size;
       else if (unformat (line_input, "private-segment-size %U", unformat_memory_size,
 			 &vpcm->cfg.private_segment_size))
 	;
@@ -304,7 +306,7 @@ vp_client_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command
   if (vpcm->max_chunk_bytes > vec_len (vpcm->connect_test_data))
     {
       vp_cli ("Provided max-tx-chunk %U too big, using default %U", format_memory_size,
-	      vpcm->max_chunk_bytes, format_memory_size, vec_len (vpcm->connect_test_data));
+	      vpcm->max_chunk_bytes, format_memory_size, (uword) vec_len (vpcm->connect_test_data));
       vpcm->max_chunk_bytes = vec_len (vpcm->connect_test_data);
     }
 
