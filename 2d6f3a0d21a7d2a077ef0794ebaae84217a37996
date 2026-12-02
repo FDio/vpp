@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "9dd9d101_de02a6c3",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 10
+      },
+      "writtenOn": "2026-12-02T17:08:15Z",
+      "side": 1,
+      "message": "@Damjan, I merged this because it fixes the test execution gap. \n\nI anticipate that the old cli tests will get removed once all the cli is updated at which point the original test_cli.py file will be removed.",
+      "revId": "2d6f3a0d21a7d2a077ef0794ebaae84217a37996",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
