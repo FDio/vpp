@@ -40,7 +40,7 @@ vl_api_dev_attach_t_handler (vl_api_dev_attach_t *mp)
   vl_api_dev_attach_reply_t *rmp;
   vnet_dev_api_attach_args_t a = {};
   vnet_dev_rv_t rv;
-  u8 *error_string = 0;
+  static u8 *error_string;
 
   STATIC_ASSERT (sizeof (mp->device_id) == sizeof (a.device_id), "");
   STATIC_ASSERT (sizeof (mp->driver_name) == sizeof (a.driver_name), "");
@@ -53,14 +53,15 @@ vl_api_dev_attach_t_handler (vl_api_dev_attach_t *mp)
 
   rv = vnet_dev_api_attach (vm, &a);
 
+  vec_reset_length (error_string);
   if (rv != VNET_DEV_OK)
-    error_string = format (0, "%U", format_vnet_dev_rv, rv);
+    error_string = format (error_string, "%U", format_vnet_dev_rv, rv);
 
   vec_free (a.args);
 
   REPLY_MACRO3_END (VL_API_DEV_ATTACH_REPLY, vec_len (error_string), ({
 		      rmp->retval = rv;
-		      if (error_string)
+		      if (vec_len (error_string))
 			{
 			  rmp->dev_index = ~0;
 			  vl_api_vec_to_api_string (error_string,
@@ -71,7 +72,6 @@ vl_api_dev_attach_t_handler (vl_api_dev_attach_t *mp)
 		    }));
 
   vec_free (a.args);
-  vec_free (error_string);
 }
 
 static void
@@ -81,23 +81,22 @@ vl_api_dev_detach_t_handler (vl_api_dev_detach_t *mp)
   vl_api_dev_detach_reply_t *rmp;
   vnet_dev_api_detach_args_t a = {};
   vnet_dev_rv_t rv;
-  u8 *error_string = 0;
+  static u8 *error_string;
 
   a.dev_index = mp->dev_index;
 
   rv = vnet_dev_api_detach (vm, &a);
 
+  vec_reset_length (error_string);
   if (rv != VNET_DEV_OK)
-    error_string = format (0, "%U", format_vnet_dev_rv, rv);
+    error_string = format (error_string, "%U", format_vnet_dev_rv, rv);
 
   REPLY_MACRO3_END (VL_API_DEV_DETACH_REPLY, vec_len (error_string), ({
 		      rmp->retval = rv;
-		      if (error_string)
+		      if (vec_len (error_string))
 			vl_api_vec_to_api_string (error_string,
 						  &rmp->error_string);
 		    }));
-
-  vec_free (error_string);
 }
 
 static void
@@ -107,7 +106,7 @@ vl_api_dev_create_port_if_t_handler (vl_api_dev_create_port_if_t *mp)
   vl_api_dev_create_port_if_reply_t *rmp;
   vnet_dev_api_create_port_if_args_t a = {};
   vnet_dev_rv_t rv;
-  u8 *error_string = 0;
+  static u8 *error_string;
 
   STATIC_ASSERT (sizeof (mp->intf_name) == sizeof (a.intf_name), "");
   STATIC_ASSERT (sizeof (mp->flags) == sizeof (a.flags), "");
@@ -127,14 +126,15 @@ vl_api_dev_create_port_if_t_handler (vl_api_dev_create_port_if_t *mp)
 
   rv = vnet_dev_api_create_port_if (vm, &a);
 
+  vec_reset_length (error_string);
   if (rv != VNET_DEV_OK)
-    error_string = format (0, "%U", format_vnet_dev_rv, rv);
+    error_string = format (error_string, "%U", format_vnet_dev_rv, rv);
 
   vec_free (a.args);
 
   REPLY_MACRO3_END (VL_API_DEV_CREATE_PORT_IF_REPLY, vec_len (error_string), ({
 		      rmp->retval = rv;
-		      if (error_string)
+		      if (vec_len (error_string))
 			{
 			  rmp->sw_if_index = ~0;
 			  vl_api_vec_to_api_string (error_string,
@@ -145,7 +145,6 @@ vl_api_dev_create_port_if_t_handler (vl_api_dev_create_port_if_t *mp)
 		    }));
 
   vec_free (a.args);
-  vec_free (error_string);
 }
 
 static void
@@ -155,23 +154,22 @@ vl_api_dev_remove_port_if_t_handler (vl_api_dev_remove_port_if_t *mp)
   vl_api_dev_remove_port_if_reply_t *rmp;
   vnet_dev_api_remove_port_if_args_t a = {};
   vnet_dev_rv_t rv;
-  u8 *error_string = 0;
+  static u8 *error_string;
 
   a.sw_if_index = mp->sw_if_index;
 
   rv = vnet_dev_api_remove_port_if (vm, &a);
 
+  vec_reset_length (error_string);
   if (rv != VNET_DEV_OK)
-    error_string = format (0, "%U", format_vnet_dev_rv, rv);
+    error_string = format (error_string, "%U", format_vnet_dev_rv, rv);
 
   REPLY_MACRO3_END (VL_API_DEV_REMOVE_PORT_IF_REPLY, vec_len (error_string), ({
 		      rmp->retval = rv;
-		      if (error_string)
+		      if (vec_len (error_string))
 			vl_api_vec_to_api_string (error_string,
 						  &rmp->error_string);
 		    }));
-
-  vec_free (error_string);
 }
 
 /* set tup the API message handling tables */
