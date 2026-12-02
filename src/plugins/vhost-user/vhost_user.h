@@ -246,6 +246,13 @@ typedef struct
   u8 first_kick;
   u32 queue_index;
   clib_thread_index_t thread_index;
+
+  /* counters, they are written by the thread of the queue, or atomically */
+  CLIB_CACHE_LINE_ALIGN_MARK (cacheline2);
+  u64 n_packets;
+  u64 n_drops;
+  u64 n_calls;
+  u64 n_kicks;
 } vhost_user_vring_t;
 
 #define VHOST_USER_EVENT_START_TIMER 1

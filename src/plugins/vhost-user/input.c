@@ -873,6 +873,8 @@ stop:
 	}
     }
 
+  txvq->n_packets += n_rx_packets;
+
   /* increase rx counters */
   vlib_increment_combined_counter
     (vnet_main.interface_main.combined_sw_if_counters
@@ -1549,6 +1551,8 @@ vhost_user_if_input_packed (vlib_main_t *vm, vhost_user_main_t *vum,
 	  vhost_user_send_call (vm, vui, txvq);
 	}
     }
+
+  txvq->n_packets += n_rx_packets;
 
   /* increase rx counters */
   vlib_increment_combined_counter

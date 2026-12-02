@@ -264,6 +264,7 @@ vhost_user_kickfd_read_ready (clib_file_t * uf)
   vnet_main_t *vnm = vnet_get_main ();
 
   n = read (uf->file_descriptor, buff, 8);
+  vq->n_kicks++;
 
   if (is_txq && (vq->mode != VNET_HW_IF_RX_MODE_POLLING) &&
       vhost_user_intf_ready (vui))

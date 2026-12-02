@@ -161,6 +161,11 @@ CLI
    ``descriptors`` adds the descriptor tables of the virtqueues, and
    ``verbose`` also their indirect entries.
 
+   Every virtqueue has counters: the ``packets`` it carried, the ``drops``
+   of packets VPP could not put in it, the ``kicks`` VPP read from the guest
+   and the ``calls`` VPP sent to it. In polling mode the guest does not need
+   to kick, so ``kicks`` stays low.
+
    The output can be filtered, ``show vhost-user | json`` gives the summary
    as JSON.
 

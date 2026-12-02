@@ -684,6 +684,9 @@ done:
       goto retry;
     }
 
+  rxvq->n_packets += frame->n_vectors - n_left;
+  rxvq->n_drops += n_left;
+
   clib_spinlock_unlock (&rxvq->vring_lock);
 
   if (PREDICT_FALSE (n_left && error != VHOST_USER_TX_FUNC_ERROR_NONE))
@@ -1056,6 +1059,9 @@ done:
       else
 	clib_spinlock_unlock_if_init (&rxvq->int_lock);
     }
+
+  rxvq->n_packets += frame->n_vectors - n_left;
+  rxvq->n_drops += n_left;
 
   clib_spinlock_unlock (&rxvq->vring_lock);
 
