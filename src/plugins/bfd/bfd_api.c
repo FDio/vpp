@@ -144,20 +144,20 @@ send_bfd_udp_session_details (vl_api_registration_t * reg, u32 context,
     {
       mp->sw_if_index = key->sw_if_index;
     }
-  if ((!bs->auth.is_delayed && bs->auth.curr_key) ||
-      (bs->auth.is_delayed && bs->auth.next_key))
+  if ((!bs->auth.is_delayed && bfd_auth_curr_key (bs)) ||
+      (bs->auth.is_delayed && bfd_auth_next_key (bs)))
     {
       mp->is_authenticated = true;
     }
-  if (bs->auth.is_delayed && bs->auth.next_key)
+  if (bs->auth.is_delayed && bfd_auth_next_key (bs))
     {
       mp->bfd_key_id = bs->auth.next_bfd_key_id;
-      mp->conf_key_id = bs->auth.next_key->conf_key_id;
+      mp->conf_key_id = bfd_auth_next_key (bs)->conf_key_id;
     }
-  else if (!bs->auth.is_delayed && bs->auth.curr_key)
+  else if (!bs->auth.is_delayed && bfd_auth_curr_key (bs))
     {
       mp->bfd_key_id = bs->auth.curr_bfd_key_id;
-      mp->conf_key_id = bs->auth.curr_key->conf_key_id;
+      mp->conf_key_id = bfd_auth_curr_key (bs)->conf_key_id;
     }
   ip_address_encode (&key->local_addr, IP46_TYPE_ANY, &mp->local_addr);
   ip_address_encode (&key->peer_addr, IP46_TYPE_ANY, &mp->peer_addr);
@@ -193,20 +193,20 @@ send_bfd_udp_session_event (vl_api_registration_t *reg, u32 pid,
     {
       mp->sw_if_index = clib_host_to_net_u32 (key->sw_if_index);
     }
-  if ((!bs->auth.is_delayed && bs->auth.curr_key) ||
-      (bs->auth.is_delayed && bs->auth.next_key))
+  if ((!bs->auth.is_delayed && bfd_auth_curr_key (bs)) ||
+      (bs->auth.is_delayed && bfd_auth_next_key (bs)))
     {
       mp->is_authenticated = true;
     }
-  if (bs->auth.is_delayed && bs->auth.next_key)
+  if (bs->auth.is_delayed && bfd_auth_next_key (bs))
     {
       mp->bfd_key_id = bs->auth.next_bfd_key_id;
-      mp->conf_key_id = clib_host_to_net_u32 (bs->auth.next_key->conf_key_id);
+      mp->conf_key_id = clib_host_to_net_u32 (bfd_auth_next_key (bs)->conf_key_id);
     }
-  else if (!bs->auth.is_delayed && bs->auth.curr_key)
+  else if (!bs->auth.is_delayed && bfd_auth_curr_key (bs))
     {
       mp->bfd_key_id = bs->auth.curr_bfd_key_id;
-      mp->conf_key_id = clib_host_to_net_u32 (bs->auth.curr_key->conf_key_id);
+      mp->conf_key_id = clib_host_to_net_u32 (bfd_auth_curr_key (bs)->conf_key_id);
     }
   ip_address_encode (&key->local_addr, IP46_TYPE_ANY, &mp->local_addr);
   ip_address_encode (&key->peer_addr, IP46_TYPE_ANY, &mp->peer_addr);
