@@ -76,6 +76,7 @@ awk
 ba
 backend
 backends
+backoff
 backplane
 backport
 backpressure
@@ -86,6 +87,7 @@ backwalk
 balancer
 balancers
 Barach
+BAS
 baseva
 bb
 bc
@@ -113,6 +115,7 @@ Bn
 boolean
 bootup
 bpf
+BRAS
 Brockners
 bsid
 bss
@@ -150,6 +153,7 @@ centric
 cfd
 cfssl
 chachapoly
+CHAP
 cheng
 cisco
 Cisco
@@ -185,6 +189,7 @@ consumability
 contiv
 Contiv
 controlplane
+cooldown
 copwhitelist
 copwhtlistbase
 Coras
@@ -274,6 +279,7 @@ dhcp
 dhcpd
 dhcpserver
 dhcpv
+dialer
 Diffie
 Diffs
 dir
@@ -551,6 +557,7 @@ iommu
 ip
 IP
 ipaddress
+IPCP
 iperf
 iPerf
 Iperf
@@ -567,6 +574,7 @@ ipv
 iPv
 IPv
 IPv4
+IPv6CP
 ipX
 irc
 isc
@@ -580,6 +588,7 @@ iWARP
 ixgbe
 ixge
 javascript
+Jiajun
 Jira
 jitter
 Jorm
@@ -620,6 +629,7 @@ LB
 lc
 lcov
 lcp
+LCP
 ld
 LDFLAGS
 ldp
@@ -627,6 +637,7 @@ ldpreload
 learnt
 Lemay
 len
+Liang
 libbpf
 libc
 libdir
@@ -703,6 +714,7 @@ mc
 md
 mdata
 Mdata
+ME60
 Mellanox
 mem
 membulk
@@ -745,6 +757,7 @@ MPLS
 mpps
 Mpps
 mroute
+MRU
 mrvl
 msg
 msgbuf
@@ -857,6 +870,13 @@ os
 osi
 outacl
 packagecloud
+PADI
+PADO
+PADR
+PADS
+PADT
+pap
+PAP
 papi
 parallelize
 parallelizes
@@ -922,7 +942,14 @@ portranges
 poweroff
 ppc
 ppp
+pppd
 pppoe
+PPPoE
+Pppoeclient
+pppoeclient
+Pppox
+PPPoX
+pppox
 pps
 pre
 Preallocate
@@ -969,6 +996,7 @@ qat
 qemu
 Qemu
 qdisc
+QinQ
 qos
 QoS
 qs
@@ -1000,6 +1028,8 @@ recirc
 Recircs
 recode
 recognised
+reconnect
+reconnects
 recurse
 recurse
 recurses
@@ -1280,6 +1310,8 @@ uninstall
 Uninstall
 uninstalled
 Uninstalling
+uniq
+Uniq
 unittest
 Unittest
 unix

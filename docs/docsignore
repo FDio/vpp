@@ -6,3 +6,4 @@ extras/deprecated/dpdk-ipsec/dpdk_crypto_ipsec_doc.md
 src/vpp-api/lua/README.md
 src/vpp-api/lua/examples/cli/README.md
 src/vpp-api/lua/examples/lute/README.md
+src/plugins/pppoeclient/PROVENANCE.md
