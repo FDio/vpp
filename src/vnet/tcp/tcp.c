@@ -1304,8 +1304,10 @@ tcp_session_app_rx_evt (transport_connection_t *conn)
   min_free = clib_min (clib_clamp (fifo_size >> 3, lo, hi), fifo_size >> 1);
   if (transport_max_rx_enqueue (conn) < min_free)
     {
+      /* Ask to be notified again, then check again, the app may have dequeued meanwhile */
       transport_rx_fifo_req_deq_ntf (conn);
-      return 0;
+      if (transport_max_rx_enqueue (conn) < min_free)
+	return 0;
     }
 
   /* Postponed acks report older blocks, so they go first, see tcp_send_acks */
