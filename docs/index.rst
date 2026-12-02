@@ -52,7 +52,6 @@ For more details click on the links below or press next.
    usecases/containers/index
    usecases/simpleperf/index
    usecases/vppcloud/index
-   usecases/vhost/index
    usecases/vmxnet3
    usecases/home_gateway
    usecases/acls
