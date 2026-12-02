@@ -394,7 +394,7 @@ typedef struct http_ctx_
 	  clib_llist_index_t new_tx_streams; /* headers */
 	  clib_llist_index_t old_tx_streams; /* data */
 	  clib_llist_anchor_t sched_list;
-	  uword *req_by_stream_id;
+	  uword *req_by_stream_id; /* wire IDs and tagged keys for idle client sessions */
 	  u8 *unparsed_headers; /* temporary storing rx fragmented headers */
 	  u8 *unsent_headers;	/* temporary storing tx fragmented headers */
 	  hpack_dynamic_table_t decoder_dynamic_table;

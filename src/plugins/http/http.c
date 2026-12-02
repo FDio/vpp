@@ -1280,6 +1280,9 @@ http_connect_stream (u64 parent_handle, u32 *req_index)
   http_ctx_t *hc;
 
   hs = session_get_from_handle (parent_handle);
+  if (hs->session_state >= SESSION_STATE_TRANSPORT_DELETED)
+    return SESSION_E_REFUSED;
+
   if (session_type_transport_proto (hs->session_type) != TRANSPORT_PROTO_HTTP)
     {
       HTTP_DBG (1, "received incompatible session");
