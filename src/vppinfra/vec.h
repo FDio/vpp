@@ -357,6 +357,20 @@ _vec_free (void **vp)
 
 #define vec_free(V) _vec_free ((void **) &(V))
 
+static_always_inline void
+_vec_auto_free (void *vp)
+{
+  _vec_free ((void **) vp);
+}
+
+/** \brief Free the vector when the variable goes out of scope.
+
+    Declare the variable with it, e.g. u32 *v __clib_vec_auto_free = 0;
+    The vector is freed on every path out of the scope, including the returns
+    hidden in macros. The variable must not be returned or kept anywhere.
+*/
+#define __clib_vec_auto_free __attribute__ ((cleanup (_vec_auto_free)))
+
 void vec_free_not_inline (void *v);
 
 /**\brief Free vector user header (syntactic sugar)
