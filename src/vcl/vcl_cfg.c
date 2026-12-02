@@ -453,6 +453,8 @@ vppcom_cfg_read_file (char *conf_fname)
 	    }
 	  unformat_free (line_input);
 	}
+      else
+	unformat_free (line_input);
     }
 
 input_done:

@@ -413,6 +413,7 @@ vcl_sapi_add_cert_key_pair (vppcom_cert_key_pair_t *ckpair)
     rv = rmp->cert_key_add_del_reply.index;
 
 done:
+  vec_free (certkey);
 
   return rv;
 }
