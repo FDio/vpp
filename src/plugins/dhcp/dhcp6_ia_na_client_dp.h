@@ -114,7 +114,7 @@ int dhcp6_client_enable_disable (u32 sw_if_index, u8 enable);
  * disabled, sw_if_index is unknown, or rt is NULL.
  * On non-zero, *rt is zeroed when non-NULL and no field other than
  * rt->enabled (== 0) is meaningful. */
-u8 dhcp6_ia_na_client_get_runtime (u32 sw_if_index, dhcp6_ia_na_client_runtime_t *rt);
+__clib_export u8 dhcp6_ia_na_client_get_runtime (u32 sw_if_index, dhcp6_ia_na_client_runtime_t *rt);
 
 extern vlib_node_registration_t dhcp6_reply_process_node;
 
