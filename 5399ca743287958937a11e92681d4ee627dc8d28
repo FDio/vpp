@@ -1,0 +1,58 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "0f63f292_4d6bb854",
+        "filename": "src/plugins/spdk/spdk_vpp_env.c",
+        "patchSetId": 5
+      },
+      "lineNbr": 189,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-02T09:09:49Z",
+      "side": 1,
+      "message": "Could we use `clib_mem_create_heap()` over the VFIO-mapped region and allocate with `clib_mem_heap_alloc_aligned_or_null()`? VPP\u0027s heap over a supplied region is non-growing, so it can serve allocations spanning multiple pages and return `NULL` on exhaustion. Is keeping the allocator metadata outside DMA-mapped memory a requirement here?",
+      "tag": "prview:2fb552fa2a3e3e6caf6d9ee4e1d00c66:5399ca743287958937a11e92681d4ee627dc8d28",
+      "revId": "5399ca743287958937a11e92681d4ee627dc8d28",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "b35b1204_015bb4ee",
+        "filename": "src/plugins/spdk/spdk_vpp_env.c",
+        "patchSetId": 5
+      },
+      "lineNbr": 196,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-02T09:09:49Z",
+      "side": 1,
+      "message": "Align the absolute arena address rather than just its offset. The arena creation requests 2 MiB pages and does not guarantee alignment to larger powers of two, while `spdk_vpp_allocate()` accepts those alignments. With a valid 2 MiB-aligned arena base of `0x10200000`, the captured allocator returns that address for `size\u003d4096, align\u003d4 MiB`, leaving a 2 MiB remainder and violating the SPDK allocation contract. A focused ASAN/UBSAN harness reproduced this result. Please calculate padding from `arena_base + span-\u003eoffset` (with overflow checks), or reject alignments the allocator cannot honor.",
+      "tag": "prview:2fb552fa2a3e3e6caf6d9ee4e1d00c66:5399ca743287958937a11e92681d4ee627dc8d28",
+      "revId": "5399ca743287958937a11e92681d4ee627dc8d28",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "630688ff_46d81c45",
+        "filename": "src/plugins/spdk/spdk_vpp_env.c",
+        "patchSetId": 5
+      },
+      "lineNbr": 1745,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-02T09:09:49Z",
+      "side": 1,
+      "message": "Reject an already attached or attaching BDF before opening it. This path always allocates a new record, so the per-record `claimed` flag cannot detect an existing owner of the same controller. In a focused harness using the captured attach/claim functions and stubbed VPP hooks, two attaches of the same BDF both returned 0 and both claims succeeded. This matters especially for overlapping asynchronous controller-attach requests: `vlib_pci_device_open()` calls `add_device_vfio()`, which issues `VFIO_DEVICE_RESET` when supported, so a duplicate request can reset a controller already initializing or serving I/O. Please look up/reserve ownership by BDF before the open and reject duplicates until detach completes.",
+      "tag": "prview:2fb552fa2a3e3e6caf6d9ee4e1d00c66:5399ca743287958937a11e92681d4ee627dc8d28",
+      "revId": "5399ca743287958937a11e92681d4ee627dc8d28",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
