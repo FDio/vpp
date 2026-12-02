@@ -1664,12 +1664,10 @@ proxy_server_create_command_fn (vlib_main_t * vm, unformat_input_t * input,
 
   while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
     {
-      if (unformat (line_input, "fifo-size %U", unformat_memory_size,
-		    &pm->fifo_size))
-	;
-      else if (unformat (line_input, "max-fifo-size %U", unformat_memory_size,
-			 &pm->max_fifo_size))
-	;
+      if (unformat (line_input, "fifo-size %U", unformat_memory_size, &tmp64))
+	pm->fifo_size = tmp64;
+      else if (unformat (line_input, "max-fifo-size %U", unformat_memory_size, &tmp64))
+	pm->max_fifo_size = tmp64;
       else if (unformat (line_input, "high-watermark %d", &tmp32))
 	pm->high_watermark = (u8) tmp32;
       else if (unformat (line_input, "low-watermark %d", &tmp32))
