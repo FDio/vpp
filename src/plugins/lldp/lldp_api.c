@@ -59,6 +59,8 @@ vl_api_sw_interface_set_lldp_t_handler (vl_api_sw_interface_set_lldp_t *mp)
   ip4_address_t ip4;
   ip6_address_t ip6;
 
+  VALIDATE_SW_IF_INDEX_END (mp);
+
   if (vl_api_string_len (&mp->port_desc) > 0)
     {
       port_desc = vl_api_from_api_to_new_c_string (&mp->port_desc);
@@ -85,8 +87,6 @@ vl_api_sw_interface_set_lldp_t_handler (vl_api_sw_interface_set_lldp_t *mp)
       vec_validate (mgmt_oid, strlen ((char *) mp->mgmt_oid) - 1);
       strncpy ((char *) mgmt_oid, (char *) mp->mgmt_oid, vec_len (mgmt_oid));
     }
-
-  VALIDATE_SW_IF_INDEX_END (mp);
 
   if (lldp_cfg_intf_set (mp->sw_if_index, (u8 **) &port_desc, &mgmt_ip4, &mgmt_ip6, &mgmt_oid,
 			 mp->enable) != lldp_ok)
