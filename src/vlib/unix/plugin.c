@@ -865,8 +865,7 @@ vlib_load_new_plugins (plugin_main_t * pm, int from_early_init)
       /* Plugin overridden? */
       if (p)
 	{
-	  PLUGIN_LOG_NOTICE ("Plugin '%s' overridden by '%s'", pi->name,
-			     p[0]);
+	  PLUGIN_LOG_NOTICE ("Plugin '%s' overridden by '%s'", pi->name, (char *) p[0]);
 	  vec_add1 (not_loaded_indices, i);
 	}
     }

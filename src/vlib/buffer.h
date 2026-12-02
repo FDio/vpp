@@ -37,11 +37,11 @@
 /**
  * Buffer Flags
  */
-#define foreach_vlib_buffer_flag \
-  _( 0, IS_TRACED, 0)					\
-  _( 1, NEXT_PRESENT, "next-present")			\
-  _( 2, TOTAL_LENGTH_VALID, 0)				\
-  _( 3, EXT_HDR_VALID, "ext-hdr-valid")
+#define foreach_vlib_buffer_flag                                                                   \
+  _ (0, IS_TRACED, NULL)                                                                           \
+  _ (1, NEXT_PRESENT, "next-present")                                                              \
+  _ (2, TOTAL_LENGTH_VALID, NULL)                                                                  \
+  _ (3, EXT_HDR_VALID, "ext-hdr-valid")
 
 /* NOTE: only buffer generic flags should be defined here, please consider
    using user flags. i.e. src/vnet/buffer.h */
