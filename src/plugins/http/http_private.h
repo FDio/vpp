@@ -576,6 +576,7 @@ typedef struct http_ctx_
 	{
 	  /* http3 */
 	  http3_stream_type_t stream_type;
+	  u16 capsule_payload_len;
 	  http3_frame_header_t fh;
 	  u32 (*transport_rx_cb) (struct http_ctx_ *sctx, struct http_ctx_ *stream);
 	  void (*app_closed_cb) (struct http_ctx_ *sctx, struct http_ctx_ *stream, u8 is_shutdown);
@@ -1281,29 +1282,34 @@ http_io_as_rx_peek (http_ctx_t *req, u32 offset, u32 len, u8 *buf)
   return copied;
 }
 
-/* Publish the metadata and staged bytes with one release-store of the FIFO tail. */
+/* Publish the header and staged bytes with one release-store of the FIFO tail. */
 always_inline int
-http_io_as_rx_publish (http_ctx_t *req, const http_msg_t *msg, u32 len)
+http_io_as_rx_publish_with_header (http_ctx_t *req, const void *header, u32 header_len, u32 len)
 {
   session_t *as = session_get (req->c_s_index, req->c_thread_index);
   svm_fifo_seg_t segs[2];
   u32 copied = 0;
   int n_segs;
 
-  while (copied < sizeof (*msg))
+  while (copied < header_len)
     {
-      n_segs =
-	http_io_as_rx_provision (req, copied, segs, ARRAY_LEN (segs), sizeof (*msg) - copied);
+      n_segs = http_io_as_rx_provision (req, copied, segs, ARRAY_LEN (segs), header_len - copied);
       if (n_segs < 0)
 	return n_segs;
       for (int i = 0; i < n_segs; i++)
 	{
-	  clib_memcpy_fast (segs[i].data, (const u8 *) msg + copied, segs[i].len);
+	  clib_memcpy_fast (segs[i].data, (const u8 *) header + copied, segs[i].len);
 	  copied += segs[i].len;
 	}
     }
-  svm_fifo_enqueue_nocopy (as->rx_fifo, sizeof (*msg) + len);
+  svm_fifo_enqueue_nocopy (as->rx_fifo, header_len + len);
   return 0;
+}
+
+always_inline int
+http_io_as_rx_publish (http_ctx_t *req, const http_msg_t *msg, u32 len)
+{
+  return http_io_as_rx_publish_with_header (req, msg, sizeof (*msg), len);
 }
 
 /* Stage bodyless reply headers until END_STREAM/FIN has been handled. */

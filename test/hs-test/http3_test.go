@@ -3045,9 +3045,12 @@ func Http3RequestFinErrorsTest(s *Http3Suite) {
 	http3TestSessionCleanupServer(s)
 }
 
-func http3WaitForIncompleteBody(vpp *VppInstance, streamID quic.StreamID, requestBytes int) {
+const http3EmptyRxFIFOPrefix = `(?m)^ +Rx fifo: cursize 0 [^\r\n]*\r?\n +head `
+
+// Callers isolate the QUIC connection so the stream ID identifies one session.
+func http3QuicStreamSession(streamID quic.StreamID) func(string) string {
 	streamMarker := fmt.Sprintf(" stream-id 0x%x conn ", streamID)
-	streamSession := func(output string) string {
+	return func(output string) string {
 		for section := range strings.SplitSeq(output, "\n[") {
 			header, _, _ := strings.Cut(section, "\n")
 			if strings.Contains(header, "[Q] stream ") && strings.Contains(header, streamMarker) {
@@ -3056,14 +3059,17 @@ func http3WaitForIncompleteBody(vpp *VppInstance, streamID quic.StreamID, reques
 		}
 		return ""
 	}
+}
+
+func http3WaitForIncompleteBody(vpp *VppInstance, streamID quic.StreamID, requestBytes int) {
 	// The RX FIFO head reaches the request length once HTTP/3 consumes the data.
 	// In the same snapshot the request must still be waiting for the rest of its body.
-	drained := fmt.Sprintf(`(?m)^ +Rx fifo: cursize 0 [^\r\n]*\r?\n +head %d tail %d `, requestBytes, requestBytes)
+	drained := fmt.Sprintf(http3EmptyRxFIFOPrefix+`%d tail %d `, requestBytes, requestBytes)
 	EventuallyWithOffset(1, func() string {
 		return vpp.Vppctl("show session verbose 2")
 	}, defaultHttpTimeout, 100*time.Millisecond).Should(And(
 		ContainSubstring("req state: transport io more data"),
-		WithTransform(streamSession, And(MatchRegexp(`^[^\r\n]*\bESTABLISHED\b`), MatchRegexp(drained))),
+		WithTransform(http3QuicStreamSession(streamID), And(MatchRegexp(`^[^\r\n]*\bESTABLISHED\b`), MatchRegexp(drained))),
 	), "VPP should consume the available request bytes and keep the stream open until FIN")
 }
 

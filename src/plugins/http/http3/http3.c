@@ -486,6 +486,26 @@ http3_stream_app_close_tunnel (http_ctx_t *req, http_ctx_t *stream, u8 is_shutdo
     }
 }
 
+static_always_inline http_req_state_t
+http3_req_tunnel_state (http_ctx_t *stream, http_ctx_t *req)
+{
+  if (stream->flags & HTTP_CONN_F_UDP_TUNNEL_DGRAM)
+    {
+      if (req->upgrade_proto == HTTP_UPGRADE_PROTO_CONNECT_UDP)
+	return HTTP_REQ_STATE_UDP_TUNNEL;
+      if (req->req_flags & HTTP_REQ_F_CONNECT_UDP_DRAFT03)
+	return HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03;
+    }
+  return HTTP_REQ_STATE_TUNNEL;
+}
+
+static_always_inline int
+http3_req_is_udp_tunnel (http_ctx_t *req)
+{
+  return req->req_state == HTTP_REQ_STATE_UDP_TUNNEL ||
+	 req->req_state == HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03;
+}
+
 /*************************************/
 /* request state machine handlers TX */
 /*************************************/
@@ -577,14 +597,10 @@ http3_req_state_wait_app_reply (http_ctx_t *stream, http_ctx_t *req, transport_s
 	case HTTP_STATUS_CREATED:
 	case HTTP_STATUS_ACCEPTED:
 	  /* tunnel established if 2xx (Successful) response to CONNECT */
-	  new_state = (req->upgrade_proto == HTTP_UPGRADE_PROTO_CONNECT_UDP &&
-		       (stream->flags & HTTP_CONN_F_UDP_TUNNEL_DGRAM)) ?
-			HTTP_REQ_STATE_UDP_TUNNEL :
-			(((req->req_flags & HTTP_REQ_F_CONNECT_UDP_DRAFT03) &&
-			  (stream->flags & HTTP_CONN_F_UDP_TUNNEL_DGRAM)) ?
-			   HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03 :
-			   HTTP_REQ_STATE_TUNNEL);
+	  new_state = http3_req_tunnel_state (stream, req);
 	  http_req_state_change (req, new_state);
+	  if (http3_req_is_udp_tunnel (req))
+	    req->capsule_rx = (http_capsule_rx_ctx_t) {};
 	  req->app_closed_cb = http3_stream_app_close_tunnel;
 	  break;
 	default:
@@ -644,6 +660,13 @@ http3_req_state_wait_app_reply (http_ctx_t *stream, http_ctx_t *req, transport_s
       /* all done, close stream */
       if (!(req->req_flags & HTTP_REQ_F_IS_TUNNEL))
 	http3_stream_close (stream, req);
+      else if (http3_req_is_udp_tunnel (req) &&
+	       (http_io_ts_max_read (stream) || (req->req_flags & HTTP_REQ_F_PEER_CLOSED)))
+	{
+	  /* Resume RX if DATA or FIN arrived while CONNECT was being established. */
+	  session_t *as = session_get (req->c_s_index, req->c_thread_index);
+	  session_program_transport_io_evt (as->handle, SESSION_IO_EVT_RX);
+	}
     }
 
   http_stats_responses_sent_inc (stream->c_thread_index);
@@ -1392,13 +1415,7 @@ http3_req_state_wait_transport_reply (http_ctx_t *stream, http_ctx_t *req,
 
   if ((req->req_flags & HTTP_REQ_F_IS_TUNNEL) && http_status_code_str[req->status_code][0] == '2')
     {
-      new_state = (req->upgrade_proto == HTTP_UPGRADE_PROTO_CONNECT_UDP &&
-		   (stream->flags & HTTP_CONN_F_UDP_TUNNEL_DGRAM)) ?
-		    HTTP_REQ_STATE_UDP_TUNNEL :
-		    (((req->req_flags & HTTP_REQ_F_CONNECT_UDP_DRAFT03) &&
-		      (stream->flags & HTTP_CONN_F_UDP_TUNNEL_DGRAM)) ?
-		       HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03 :
-		       HTTP_REQ_STATE_TUNNEL);
+      new_state = http3_req_tunnel_state (stream, req);
       req->app_closed_cb = http3_stream_app_close_tunnel;
       /* reschedule, we can now transfer tunnel data */
       transport_connection_reschedule (&req->connection);
@@ -1471,6 +1488,11 @@ http3_req_state_wait_transport_reply (http_ctx_t *stream, http_ctx_t *req,
   HTTP_DBG (3, "%U", format_http_bytes, wrk->header_list, (uword) req->control_data_len);
   http_io_as_write_segs (req, segs, 2);
   http_req_state_change (req, new_state);
+  if (http3_req_is_udp_tunnel (req))
+    {
+      req->capsule_rx = (http_capsule_rx_ctx_t) {};
+      res = HTTP_SM_CONTINUE;
+    }
   req->req_flags |= HTTP_REQ_F_RX_HEADERS_RECEIVED;
   http_app_worker_rx_notify (req);
   req->fh.length = 0;
@@ -1683,106 +1705,114 @@ http3_req_state_tunnel_rx (http_ctx_t *stream, http_ctx_t *req, transport_send_p
 }
 
 static http_sm_result_t
-http3_req_state_udp_tunnel_rx_inline (http_ctx_t *stream, http_ctx_t *req,
-				      transport_send_params_t *sp, http3_error_t *error, u32 *n_deq,
+http3_req_state_udp_tunnel_rx_inline (http_ctx_t *stream, http_ctx_t *req, u32 *n_deq,
 				      u8 is_draft03)
 {
-  u8 *rx_buf;
-  int rv;
-  u8 payload_offset = 0;
-  u64 payload_len = 0;
-  u32 dgram_size;
-  session_dgram_hdr_t hdr;
+  http_capsule_rx_ctx_t *rx = &req->capsule_rx;
+  u32 available = clib_min (req->fh.length, http_io_ts_max_read (stream));
 
-  if (req->fh.length == 0)
-    {
-      HTTP_DBG (1, "empty data frame");
-      *n_deq = 0;
-      http3_stream_terminate (stream, req, HTTP3_ERROR_MESSAGE_ERROR);
-      return HTTP_SM_STOP;
-    }
+  *n_deq = 0;
+  if (!available)
+    return HTTP_SM_STOP;
 
-  if (http_io_ts_max_read (stream) < req->fh.length)
+  /* DATA frame boundaries do not delimit capsules (RFC 9297 section 3.1). */
+  if (rx->state != HTTP_CAPSULE_RX_PAYLOAD && rx->state != HTTP_CAPSULE_RX_SKIP)
     {
-      HTTP_DBG (1, "data frame incomplete");
-      *error = HTTP3_ERROR_INCOMPLETE;
-      *n_deq = 0;
-      return HTTP_SM_ERROR;
-    }
+      u8 buf[HTTP_CAPSULE_HEADER_MAX_SIZE], *p = buf;
+      u32 len = clib_min (available, sizeof (buf));
+      http_capsule_rx_ctx_t next = *rx;
 
-  rx_buf = http_get_rx_buf_len (stream, req->fh.length);
-  http_io_ts_read (stream, rx_buf, req->fh.length, 1);
-  rv = http_decap_udp_payload_datagram (rx_buf, req->fh.length, &payload_offset, &payload_len,
-					is_draft03);
-  HTTP_DBG (1, "rv=%d, payload_offset=%u, payload_len=%llu", rv, payload_offset, payload_len);
-  if (PREDICT_FALSE (rv != 0))
-    {
-      if (rv < 0)
+      http_io_ts_read (stream, buf, len, 1);
+      http_capsule_error_t rv = http_capsule_parse_header (&next, &p, buf + len, is_draft03);
+      if (rv == HTTP_CAPSULE_INVALID)
 	{
-	  /* capsule datagram is invalid (stream need to be aborted) */
-	  HTTP_DBG (1, "invalid capsule");
 	  http3_stream_terminate (stream, req, HTTP3_ERROR_DATAGRAM_ERROR);
-	  *n_deq = 0;
 	  return HTTP_SM_STOP;
 	}
+      if (rv == HTTP_CAPSULE_NO_ERROR)
+	{
+	  /* Leave the header bytes in the transport FIFO until the entire datagram fits. */
+	  u32 dgram_size = sizeof (session_dgram_hdr_t) + next.value_left;
+	  if (http_io_as_max_write (req) < dgram_size)
+	    {
+	      session_t *as = session_get (req->c_s_index, req->c_thread_index);
+	      if (dgram_size > svm_fifo_size (as->rx_fifo))
+		{
+		  http3_stream_terminate (stream, req, HTTP3_ERROR_EXCESSIVE_LOAD);
+		  return HTTP_SM_STOP;
+		}
+	      http_stats_as_fifo_efull_inc (stream->c_thread_index);
+	      http_io_as_add_want_deq_ntf_len (req, dgram_size);
+	      return HTTP_SM_STOP;
+	    }
+	  req->capsule_payload_len = next.value_left;
+	}
+
+      *rx = next;
+      u32 header_len = p - buf;
+      http_io_ts_drain (stream, header_len);
+      req->fh.length -= header_len;
+      available -= header_len;
+      *n_deq = header_len;
+      if (rv == HTTP_CAPSULE_INCOMPLETE)
+	return HTTP_SM_CONTINUE;
+    }
+
+  u32 n_read = clib_min (rx->value_left, available);
+  if (n_read)
+    {
+      u32 n_consumed;
+
+      if (rx->state == HTTP_CAPSULE_RX_SKIP)
+	n_consumed = http_io_ts_drain (stream, n_read);
       else
 	{
-	  /* unknown capsule should be skipped */
-	  HTTP_DBG (1, "unknown capsule dropped");
-	  http_io_ts_drain (stream, req->fh.length);
-	  *n_deq = req->fh.length;
-	  req->fh.length = 0;
-	  return HTTP_SM_CONTINUE;
+	  /* Stage the payload behind the unpublished datagram header. */
+	  u32 offset = sizeof (session_dgram_hdr_t) + req->capsule_payload_len - rx->value_left;
+	  n_consumed = http_io_ts_move_to_as (stream, req, offset, n_read);
+	}
+      req->fh.length -= n_consumed;
+      rx->value_left -= n_consumed;
+      *n_deq += n_consumed;
+      if (n_consumed != n_read)
+	{
+	  http3_stream_terminate (stream, req, HTTP3_ERROR_INTERNAL_ERROR);
+	  return HTTP_SM_STOP;
 	}
     }
-  /* check if we have the full capsule */
-  if (PREDICT_FALSE (req->fh.length != (payload_offset + payload_len)))
+
+  if (rx->value_left)
+    return HTTP_SM_CONTINUE;
+
+  u8 deliver = rx->state == HTTP_CAPSULE_RX_PAYLOAD;
+  rx->state = HTTP_CAPSULE_RX_TYPE;
+  if (deliver)
     {
-      HTTP_DBG (1, "capsule not complete, frame length: %lu, capsule size: %lu", req->fh.length,
-		payload_offset + payload_len);
-      http3_stream_terminate (stream, req, HTTP3_ERROR_DATAGRAM_ERROR);
-      *n_deq = 0;
-      return HTTP_SM_STOP;
+      session_dgram_hdr_t hdr = { .data_length = req->capsule_payload_len };
+      if (http_io_as_rx_publish_with_header (req, &hdr, sizeof (hdr), hdr.data_length))
+	{
+	  http3_stream_terminate (stream, req, HTTP3_ERROR_INTERNAL_ERROR);
+	  return HTTP_SM_STOP;
+	}
+      http_app_worker_rx_notify (req);
     }
-  dgram_size = sizeof (hdr) + payload_len;
-  if (http_io_as_max_write (req) < dgram_size)
-    {
-      HTTP_DBG (1, "app's rx fifo full");
-      http_stats_as_fifo_efull_inc (stream->c_thread_index);
-      http_io_as_add_want_deq_ntf_len (req, dgram_size);
-      *n_deq = 0;
-      return HTTP_SM_STOP;
-    }
-
-  hdr.data_length = payload_len;
-  hdr.data_offset = 0;
-  hdr.gso_size = 0;
-
-  /* send datagram header and payload */
-  svm_fifo_seg_t segs[2] = { { (u8 *) &hdr, sizeof (hdr) },
-			     { rx_buf + payload_offset, payload_len } };
-  http_io_as_write_segs (req, segs, 2);
-  http_app_worker_rx_notify (req);
-  http_io_ts_drain (stream, req->fh.length);
-  *n_deq = req->fh.length;
-  req->fh.length = 0;
-
   return HTTP_SM_CONTINUE;
 }
 
 static http_sm_result_t
-http3_req_state_udp_tunnel_rx (http_ctx_t *stream, http_ctx_t *req, transport_send_params_t *sp,
-			       http3_error_t *error, u32 *n_deq)
+http3_req_state_udp_tunnel_rx (http_ctx_t *stream, http_ctx_t *req,
+			       CLIB_UNUSED (transport_send_params_t *sp),
+			       CLIB_UNUSED (http3_error_t *error), u32 *n_deq)
 {
-  return http3_req_state_udp_tunnel_rx_inline (stream, req, sp, error, n_deq, 0);
+  return http3_req_state_udp_tunnel_rx_inline (stream, req, n_deq, 0);
 }
 
 static http_sm_result_t
 http3_req_state_udp_tunnel_draft03_rx (http_ctx_t *stream, http_ctx_t *req,
-				       transport_send_params_t *sp, http3_error_t *error,
-				       u32 *n_deq)
+				       CLIB_UNUSED (transport_send_params_t *sp),
+				       CLIB_UNUSED (http3_error_t *error), u32 *n_deq)
 {
-  return http3_req_state_udp_tunnel_rx_inline (stream, req, sp, error, n_deq, 1);
+  return http3_req_state_udp_tunnel_rx_inline (stream, req, n_deq, 1);
 }
 
 /*************************/
@@ -2194,6 +2224,29 @@ http3_stream_transport_rx_unknown_type (http_ctx_t *req, http_ctx_t *stream)
   return n_deq;
 }
 
+static void
+http3_stream_tunnel_rx_closed (http_ctx_t *stream, http_ctx_t *req)
+{
+  if ((stream->flags & HTTP_CONN_F_TUNNEL_RX_CLOSED) || http_io_ts_max_read (stream))
+    return;
+
+  if (stream->state < HTTP_CONN_STATE_TRANSPORT_CLOSED)
+    stream->state = HTTP_CONN_STATE_TRANSPORT_CLOSED;
+  stream->flags |= HTTP_CONN_F_TUNNEL_RX_CLOSED;
+  if (req->req_flags & HTTP_REQ_F_APP_CLOSED)
+    {
+      HTTP_DBG (1, "peer closed tunnel");
+      session_transport_closed_notify (&req->connection);
+      http_stats_app_streams_closed_inc (stream->c_thread_index);
+      http_close_transport_stream (stream);
+    }
+  else
+    {
+      HTTP_DBG (1, "peer want to close tunnel");
+      session_transport_closing_notify (&req->connection);
+    }
+}
+
 static_always_inline void
 http3_stream_rx_closed (http_ctx_t *stream, http_ctx_t *req)
 {
@@ -2201,7 +2254,8 @@ http3_stream_rx_closed (http_ctx_t *stream, http_ctx_t *req)
 
   if (!(req->req_flags & HTTP_REQ_F_PEER_CLOSED) || (req->req_flags & HTTP_REQ_F_RX_PROCESSING) ||
       http3_stream_close_if_conn_closed (stream) || (stream->flags & HTTP_CONN_F_RX_CANCELLED) ||
-      (req->req_flags & HTTP_REQ_F_IS_TUNNEL))
+      ((req->req_flags & HTTP_REQ_F_IS_TUNNEL) && !http3_req_is_udp_tunnel (req) &&
+       req->req_state != HTTP_REQ_STATE_WAIT_TRANSPORT_REPLY))
     return;
 
   if (!(stream->flags & HTTP_CONN_F_IS_SERVER) && req->method == HTTP_REQ_HEAD)
@@ -2247,6 +2301,14 @@ http3_stream_rx_closed (http_ctx_t *stream, http_ctx_t *req)
   /* A complete frame may still be waiting for application FIFO space. */
   if (available)
     return;
+  if (http3_req_is_udp_tunnel (req))
+    {
+      if (req->capsule_rx.state != HTTP_CAPSULE_RX_TYPE || req->capsule_rx.varint_len)
+	http3_stream_terminate (stream, req, HTTP3_ERROR_MESSAGE_ERROR);
+      else
+	http3_stream_tunnel_rx_closed (stream, req);
+      return;
+    }
   if (!(req->req_flags & HTTP_REQ_F_RX_HEADERS_RECEIVED))
     http3_stream_terminate (stream, req,
 			    stream->flags & HTTP_CONN_F_IS_SERVER ? HTTP3_ERROR_REQUEST_INCOMPLETE :
@@ -3046,23 +3108,12 @@ http3_transport_stream_close_callback (http_ctx_t *stream)
 	  /* for tunnel peer can initiate or confirm tunnel close */
 	  if (req->req_flags & HTTP_REQ_F_IS_TUNNEL)
 	    {
-	      if (http_io_ts_max_read (stream))
+	      if (http3_req_tunnel_state (stream, req) == HTTP_REQ_STATE_TUNNEL)
+		http3_stream_tunnel_rx_closed (stream, req);
+	      else if (!(req->req_flags & HTTP_REQ_F_PEER_CLOSED))
 		{
-		  HTTP_DBG (1, "unread data");
-		  return;
-		}
-	      if (req->req_flags & HTTP_REQ_F_APP_CLOSED)
-		{
-		  HTTP_DBG (1, "peer closed tunnel");
-		  session_transport_closed_notify (&req->connection);
-		  http_stats_app_streams_closed_inc (stream->c_thread_index);
-		  http_close_transport_stream (stream);
-		}
-	      else
-		{
-		  HTTP_DBG (1, "peer want to close tunnel");
-		  stream->flags |= HTTP_CONN_F_TUNNEL_RX_CLOSED;
-		  session_transport_closing_notify (&req->connection);
+		  req->req_flags |= HTTP_REQ_F_PEER_CLOSED;
+		  http3_transport_rx_callback (stream);
 		}
 	      return;
 	    }
@@ -3086,8 +3137,11 @@ http3_transport_stream_close_callback (http_ctx_t *stream)
 	      req = http_ctx_get_w_thread (stream->http_req_index, thread_index);
 	      if (req->req_flags & HTTP_REQ_F_IS_TUNNEL)
 		{
-		  stream->state = HTTP_CONN_STATE_TRANSPORT_CLOSED;
-		  http3_transport_stream_close_callback (stream);
+		  if (http3_req_tunnel_state (stream, req) == HTTP_REQ_STATE_TUNNEL)
+		    {
+		      stream->state = HTTP_CONN_STATE_TRANSPORT_CLOSED;
+		      http3_stream_tunnel_rx_closed (stream, req);
+		    }
 		  return;
 		}
 	    }

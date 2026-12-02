@@ -28,6 +28,7 @@ import (
 	"github.com/quic-go/quic-go/http3"
 	"github.com/quic-go/quic-go/qlog"
 	"github.com/quic-go/quic-go/qlogwriter"
+	"github.com/quic-go/quic-go/quicvarint"
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/hpack"
 )
@@ -42,7 +43,7 @@ func init() {
 		VppConnectProxyHttp3StopSendingAfterFinMWTest)
 	RegisterVppUdpProxyTests(VppProxyUdpTest, VppConnectUdpProxyTest, VppConnectUdpInvalidCapsuleTest,
 		VppConnectUdpUnknownCapsuleTest, VppConnectUdpClientCloseTest, VppConnectUdpInvalidTargetTest, VppConnectUdpServerCloseTest,
-		VppConnectUdpStressTest, VppConnectUdpHttp2LegacyHttpsTest)
+		VppConnectUdpStressTest, VppConnectUdpHttp2LegacyHttpsTest, VppConnectUdpHttp3FragmentedCapsuleTest)
 	RegisterVppUdpProxyMWTests(VppProxyUdpMigrationMWTest, VppConnectUdpStressMWTest)
 	var finWait2Config Stanza
 	finWait2Config.NewStanza("tcp").Append("finwait2-time 5").Close()
@@ -702,6 +703,105 @@ func VppConnectUdpUnknownCapsuleTest(s *VppUdpProxySuite) {
 	payload, err := c.ReadDgramCapsule()
 	AssertNil(err, fmt.Sprint(err))
 	AssertEqual(data, payload)
+}
+
+func VppConnectUdpHttp3FragmentedCapsuleTest(s *VppUdpProxySuite) {
+	const timeout = 10 * time.Second
+	server := StartUdpEchoServer(s.ServerAddr(), s.Ports.Server)
+	defer server.Close()
+
+	proxyAddr := net.JoinHostPort(s.VppProxyAddr(), strconv.Itoa(s.Ports.Proxy))
+	vpp := s.Containers.VppProxy.VppInstance
+	Log(vpp.Vppctl("test proxy server fifo-size 512k server-uri https://" + proxyAddr + " http3"))
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	conn, err := quic.DialAddr(ctx, proxyAddr,
+		&tls.Config{InsecureSkipVerify: true, NextProtos: []string{"h3"}}, nil)
+	AssertNil(err)
+	defer conn.CloseWithError(0, "")
+	client := (&http3.Transport{}).NewClientConn(conn)
+	stream, err := client.OpenRequestStream(ctx)
+	AssertNil(err)
+	AssertNil(stream.SetDeadline(time.Now().Add(timeout)))
+	path := fmt.Sprintf("/.well-known/masque/udp/%s/%d/", s.ServerAddr(), s.Ports.Server)
+	req, err := http.NewRequest(http.MethodConnect, "https://"+proxyAddr+path, nil)
+	AssertNil(err)
+	req.Proto = "connect-udp"
+	req.Header.Set("Capsule-Protocol", "?1")
+	AssertNil(stream.SendRequestHeader(req))
+	resp, err := stream.ReadResponse()
+	AssertNil(err)
+	AssertHttpStatus(resp, http.StatusOK)
+
+	datagram := func(contextID uint64, payload string) []byte {
+		var buf bytes.Buffer
+		AssertNil(http3.WriteCapsule(&buf, 0, append(quicvarint.Append(nil, contextID), payload...)))
+		return buf.Bytes()
+	}
+	writeData := func(payload []byte) {
+		// Each write emits a separate DATA frame.
+		n, err := stream.Write(payload)
+		AssertNil(err)
+		AssertEqual(len(payload), n)
+	}
+
+	const firstPayload, secondPayload = "fragmented datagram", "next datagram"
+	unknown := datagram(64, "ignored datagram")
+	first := datagram(0, firstPayload)
+	second := datagram(0, secondPayload)
+	// Split the two-byte Context ID after its first byte, then split the value and the next payload.
+	AssertNil(stream.SetDeadline(time.Now().Add(timeout)))
+	writeData(unknown[:3])
+	writeData(unknown[3:5])
+	writeData(append(unknown[5:], first[:len(first)-2]...))
+	writeData(append(first[len(first)-2:], second...))
+
+	parser := http3.NewCapsuleParser(bufio.NewReader(stream))
+	for _, want := range []string{firstPayload, secondPayload} {
+		capsuleType, value, err := parser.Next()
+		AssertNil(err, "expected a datagram echo on the same tunnel")
+		AssertEqual(http3.CapsuleType(0), capsuleType)
+		payload, err := io.ReadAll(value)
+		AssertNil(err)
+		AssertEqual(append([]byte{0}, want...), payload)
+	}
+
+	// This fixture has one QUIC connection. Match its request stream by stream ID.
+	streamSession := http3QuicStreamSession(stream.StreamID())
+	sessionDetails := func() string { return vpp.Vppctl("show session verbose 2") }
+	// The echoes confirm that VPP consumed the earlier DATA frames. Record the
+	// RX FIFO position so the wait below includes the short capsule's DATA header.
+	before := streamSession(sessionDetails())
+	streamHeader, _, _ := strings.Cut(before, "\n")
+	AssertContains(streamHeader, "ESTABLISHED")
+	transportID, _, _ := strings.Cut(strings.TrimPrefix(streamHeader, "["), "]")
+	position := regexp.MustCompile(http3EmptyRxFIFOPrefix + `([0-9]+) tail `).FindStringSubmatch(before)
+	Expect(position).To(HaveLen(2), "expected a drained QUIC RX FIFO after the echoes\n%s", before)
+	head, err := strconv.Atoi(position[1])
+	AssertNil(err)
+
+	partial := first[:len(first)-1]
+	AssertNil(stream.SetWriteDeadline(time.Now().Add(timeout)))
+	writeData(partial)
+	consumed := head + len(http3FinFrame(0, partial))
+	drained := fmt.Sprintf(http3EmptyRxFIFOPrefix+`%d tail %d `, consumed, consumed)
+	tunnelEstablished := fmt.Sprintf(`(?m)^\[[0-9]+:[0-9]+\]\[H3\][^\r\n]* ts %s[ \t]+ESTABLISHED[ \t]*\r?$`, transportID)
+	Eventually(sessionDetails, timeout, 100*time.Millisecond).Should(And(
+		WithTransform(streamSession, And(HavePrefix(streamHeader+"\n"), MatchRegexp(drained))),
+		MatchRegexp(tunnelEstablished),
+	), "VPP must consume the partial capsule and keep the tunnel open before FIN")
+	AssertNil(context.Cause(stream.Context()), "peer stopped the tunnel before FIN")
+
+	// End the stream at a DATA frame boundary with an unfinished datagram.
+	AssertNil(stream.Close())
+	AssertNil(stream.SetReadDeadline(time.Now().Add(timeout)))
+	_, _, err = parser.Next()
+	AssertMatchError(err, &quic.StreamError{
+		StreamID:  stream.StreamID(),
+		ErrorCode: quic.StreamErrorCode(http3.ErrCodeMessageError),
+		Remote:    true,
+	}, "expected stream reset after FIN")
 }
 
 func VppConnectUdpClientCloseTest(s *VppUdpProxySuite) {
@@ -2198,16 +2298,8 @@ func VppConnectProxyHttp3StopSendingAfterFinMWTest(s *VppProxySuite) {
 	AssertNil(err)
 	AssertHttpStatus(resp, http.StatusOK)
 
-	streamID := fmt.Sprintf(" stream-id 0x%x conn ", stream.StreamID())
 	sessionDetails := func() string { return vpp.Vppctl("show session verbose 2") }
-	streamState := func(output string) string {
-		for section := range strings.SplitSeq(output, "\n[") {
-			if strings.Contains(section, "[Q] stream ") && strings.Contains(section, streamID) {
-				return section
-			}
-		}
-		return ""
-	}
+	streamState := http3QuicStreamSession(stream.StreamID())
 	Eventually(sessionDetails, timeout, 100*time.Millisecond).Should(And(
 		Not(ContainSubstring("Verbose output suppressed")),
 		WithTransform(streamState, And(
