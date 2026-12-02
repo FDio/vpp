@@ -2228,3 +2228,16 @@ hsi_tcp_handle_msg (hsi_msg_t *msg)
       break;
     }
 }
+
+/* Sizes what every tracked tcp connection takes on its worker. These grow,
+ * copying or rehashing every entry on the worker, only past n_flows */
+void
+hsi_tcp_presize (hsi_worker_t *wrk, u32 n_flows)
+{
+  pool_alloc (wrk->tcp_drains, n_flows);
+  if (!wrk->tcp_drain_by_session_conn)
+    wrk->tcp_drain_by_session_conn = hash_create (n_flows, sizeof (uword));
+  if (!wrk->tcp_fin_wait_by_session_conn)
+    wrk->tcp_fin_wait_by_session_conn = hash_create (n_flows, sizeof (uword));
+  clib_fifo_resize (wrk->tcp_fin_wait_fifo, n_flows);
+}

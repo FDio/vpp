@@ -45,6 +45,7 @@ hsi_tcp_tracked_action_t hsi_tcp_drain_cache_buffer (vlib_main_t *vm, vlib_buffe
 f64 hsi_tcp_drain_timer (clib_thread_index_t thread_index, f64 now);
 f64 hsi_tcp_fin_wait_timer (clib_thread_index_t thread_index, f64 now);
 void hsi_tracker_show (vlib_main_t *vm);
+void hsi_tcp_presize (hsi_worker_t *wrk, u32 n_flows);
 
 /*
  * Tracked connections (TCP_CFG_F_TRACKED) are draining until committed, at

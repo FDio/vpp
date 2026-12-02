@@ -268,6 +268,8 @@ typedef struct hsi_main_
   u32 tcp_idle_timeout;
   f64 postponed_cleanup_time;
   u32 mq_length;
+  /** Tcp flows each worker's tracking state is sized for up front */
+  u32 tcp_initial_flows;
 
   /* ipv4 and ipv6 for tcp and udp */
   session_handle_t intercept_listeners[2][2];

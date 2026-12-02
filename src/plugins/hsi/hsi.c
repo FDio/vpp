@@ -820,6 +820,7 @@ hsi_show_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_
     vlib_cli_output (vm, "tcp idle-timeout %u", hm->tcp_idle_timeout);
   vlib_cli_output (vm, "postponed-cleanup-time %.3f", hm->postponed_cleanup_time);
   vlib_cli_output (vm, "mq-length %u", hm->mq_length);
+  vlib_cli_output (vm, "tcp initial-flows-per-worker %u", hm->tcp_initial_flows);
 
   vec_foreach_index (i, hm->wrk)
     {
@@ -905,12 +906,19 @@ hsi_config_fn (vlib_main_t *vm, unformat_input_t *input)
 	    return clib_error_return (0, "mq-length must be non-zero");
 	  hm->mq_length = mq_length;
 	}
+      else if (unformat (input, "tcp initial-flows-per-worker %u", &hm->tcp_initial_flows))
+	;
       else
 	return clib_error_return (0, "unknown input `%U'", format_unformat_error, input);
     }
 
   vec_foreach (wrk, hm->wrk)
-    hsi_mq_init (wrk);
+    {
+      hsi_mq_init (wrk);
+      /* Main tracks no flows when there are workers */
+      if (hm->tcp_initial_flows && (wrk != hm->wrk || vec_len (hm->wrk) == 1))
+	hsi_tcp_presize (wrk, hm->tcp_initial_flows);
+    }
 
   return 0;
 }
