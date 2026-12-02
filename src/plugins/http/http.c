@@ -996,6 +996,9 @@ http_ts_closed_callback (session_t *ts)
 
   if (http_ctx_is_stream (hc))
     http_vfts[hc->version].transport_stream_closed_callback (hc);
+  else if (http_vfts[hc->version].transport_conn_closed_callback &&
+	   http_vfts[hc->version].transport_conn_closed_callback (hc))
+    return;
 
   http_disconnect_transport (hc);
   hc->state = HTTP_CONN_STATE_CLOSED;

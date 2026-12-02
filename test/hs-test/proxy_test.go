@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,7 +35,8 @@ import (
 func init() {
 	RegisterVppProxyTests(VppProxyHttpGetTcpTest, VppProxyHttpGetTlsTest, VppProxyHttpPutTcpTest, VppProxyHttpPutTlsTest,
 		VppConnectProxyGetTest, VppConnectProxyPutTest, VppHttpsConnectProxyGetTest, VppH2ConnectProxyGetTest,
-		VppH2ConnectProxyPutTest, VppConnectProxyStressTest)
+		VppH2ConnectProxyPutTest, VppConnectProxyStressTest, VppConnectProxyHttp1FinDrainTcpTest,
+		VppHttpsConnectProxyHttp1FinDrainTcpTest, VppConnectProxyHttp1ClientFinDrainTcpTest)
 	RegisterVppProxyMWTests(VppProxyHttpGetTcpMWTest, VppProxyHttpGetTcpStartupConfigMWTest, VppProxyHttpPutTcpMWTest, VppProxyTcpIperfMWTest,
 		VppProxyUdpIperfMWTest, VppConnectProxyStressMWTest, VppConnectProxyConnectionFailedMWTest,
 		VppConnectProxyHttp3StopSendingAfterFinMWTest)
@@ -62,6 +64,11 @@ func init() {
 		VppConnectProxyHttp3Draft03MWTest, VppConnectProxyHttp3TargetUnreachableMWTest,
 		VppConnectProxyHttp3StressMWTest, VppConnectProxyHttp2FinDrainTcpMWTest,
 		VppConnectProxyClientConnectTimeoutMWTest)
+
+	var tcpConfig Stanza
+	tcpConfig.NewStanza("tcp").Append("closewait-time 60").Append("timewait-time 5").Close()
+	SetVppProxyTestStartupConfig(tcpConfig, VppConnectProxyHttp1FinDrainTcpTest, VppHttpsConnectProxyHttp1FinDrainTcpTest,
+		VppConnectProxyHttp1ClientFinDrainTcpTest)
 }
 
 func VppProxyHttpGetTcpMWTest(s *VppProxySuite) {
@@ -1527,19 +1534,24 @@ func connectProxyFinDrainPayload() []byte {
 func runFinDrainTcpServer(
 	listenAddr string,
 	timeout time.Duration,
-	handleConn func(*net.TCPConn) error,
-) (chan error, chan struct{}) {
+	handleConn func(context.Context, *net.TCPConn) error,
+) (<-chan error, <-chan struct{}, func()) {
+	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	ready := make(chan struct{})
 
 	go func() {
+		defer close(done)
 		listener, err := net.Listen("tcp", listenAddr)
 		if err != nil {
 			done <- fmt.Errorf("listen %s failed: %w", listenAddr, err)
 			close(ready)
 			return
 		}
-		defer listener.Close()
+		closeListener := sync.OnceFunc(func() { listener.Close() })
+		defer closeListener()
+		stopAccept := context.AfterFunc(ctx, closeListener)
+		defer stopAccept()
 		close(ready)
 
 		tcpListener := listener.(*net.TCPListener)
@@ -1553,12 +1565,20 @@ func runFinDrainTcpServer(
 			done <- fmt.Errorf("accept failed: %w", err)
 			return
 		}
-		defer conn.Close()
+		closeConn := sync.OnceFunc(func() { conn.Close() })
+		defer closeConn()
+		stopConn := context.AfterFunc(ctx, closeConn)
+		defer stopConn()
 
-		done <- handleConn(conn)
+		done <- handleConn(ctx, conn)
 	}()
 
-	return done, ready
+	return done, ready, func() {
+		cancel()
+		// The fixture closes done after releasing its sockets.
+		for range done {
+		}
+	}
 }
 
 func runFinDrainTcpServerForClientHalfClose(
@@ -1567,8 +1587,8 @@ func runFinDrainTcpServerForClientHalfClose(
 	reply []byte,
 	timeout time.Duration,
 	readDelay time.Duration,
-) (chan error, chan struct{}) {
-	return runFinDrainTcpServer(listenAddr, timeout, func(conn *net.TCPConn) error {
+) (<-chan error, <-chan struct{}, func()) {
+	return runFinDrainTcpServer(listenAddr, timeout, func(_ context.Context, conn *net.TCPConn) error {
 		if err := conn.SetReadDeadline(time.Now().Add(timeout)); err != nil {
 			return fmt.Errorf("set read deadline failed: %w", err)
 		}
@@ -1608,11 +1628,12 @@ func runFinDrainTcpServerForServerHalfClose(
 	payload []byte,
 	reply []byte,
 	timeout time.Duration,
-	writeDelay time.Duration,
-) (chan error, chan struct{}) {
-	return runFinDrainTcpServer(listenAddr, timeout, func(conn *net.TCPConn) error {
-		if writeDelay > 0 {
-			time.Sleep(writeDelay)
+	beforeWrite func(context.Context) error,
+	readReady <-chan struct{},
+) (<-chan error, <-chan struct{}, func()) {
+	return runFinDrainTcpServer(listenAddr, timeout, func(ctx context.Context, conn *net.TCPConn) error {
+		if err := beforeWrite(ctx); err != nil {
+			return err
 		}
 
 		if err := conn.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
@@ -1627,6 +1648,13 @@ func runFinDrainTcpServerForServerHalfClose(
 			return fmt.Errorf("server half-close failed: %w", err)
 		}
 
+		if readReady != nil {
+			select {
+			case <-readReady:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
 		if err := conn.SetReadDeadline(time.Now().Add(timeout)); err != nil {
 			return fmt.Errorf("set read deadline failed: %w", err)
 		}
@@ -1795,8 +1823,8 @@ func runFinDrainTcpExchange(
 	s *MasqueSuite,
 	isHttp3 bool,
 	timeout time.Duration,
-	serverDone chan error,
-	serverReady chan struct{},
+	serverDone <-chan error,
+	serverReady <-chan struct{},
 	runClient func() error,
 	exchange string,
 ) {
@@ -1826,13 +1854,14 @@ func vppConnectProxyClientFinDrainTcp(s *MasqueSuite, targetAddr string, isHttp3
 	serverResponse := []byte("fin-drain-response")
 
 	// Delay reads so client FIN can arrive while tunnel data is still queued.
-	serverDone, serverReady := runFinDrainTcpServerForClientHalfClose(
+	serverDone, serverReady, stopServer := runFinDrainTcpServerForClientHalfClose(
 		targetAddr,
 		payload,
 		serverResponse,
 		timeout,
 		500*time.Millisecond,
 	)
+	defer stopServer()
 
 	runFinDrainTcpExchange(s, isHttp3, timeout, serverDone, serverReady, func() error {
 		return runFinDrainTcpClientHalfClose(
@@ -1850,13 +1879,18 @@ func vppConnectProxyServerFinDrainTcp(s *MasqueSuite, targetAddr string, isHttp3
 	clientResponse := []byte("fin-drain-client-response")
 
 	// Let CONNECT response open the HTTP stream before TCP server sends FIN.
-	serverDone, serverReady := runFinDrainTcpServerForServerHalfClose(
+	serverDone, serverReady, stopServer := runFinDrainTcpServerForServerHalfClose(
 		targetAddr,
 		payload,
 		clientResponse,
 		timeout,
-		500*time.Millisecond,
+		func(context.Context) error {
+			time.Sleep(500 * time.Millisecond)
+			return nil
+		},
+		nil,
 	)
+	defer stopServer()
 
 	runFinDrainTcpExchange(s, isHttp3, timeout, serverDone, serverReady, func() error {
 		return runFinDrainTcpClientForServerHalfClose(
@@ -1897,6 +1931,201 @@ func VppConnectProxyHttp3FinDrainTcpMWTest(s *MasqueSuite) {
 	vppConnectProxyFinDrainTcp(s, true)
 }
 
+func VppConnectProxyHttp1FinDrainTcpTest(s *VppProxySuite) {
+	vppConnectProxyHttp1FinDrain(s, false)
+}
+
+func VppHttpsConnectProxyHttp1FinDrainTcpTest(s *VppProxySuite) {
+	vppConnectProxyHttp1FinDrain(s, true)
+}
+
+type tlsCloseNotifyConn struct {
+	net.Conn
+}
+
+func (c tlsCloseNotifyConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if err == io.EOF {
+		// crypto/tls accepts a bare EOF at a record boundary.
+		err = errors.New("TCP EOF before TLS close_notify")
+	}
+	return n, err
+}
+
+func VppConnectProxyHttp1ClientFinDrainTcpTest(s *VppProxySuite) {
+	const timeout = 30 * time.Second
+	vpp := s.Containers.VppProxy.VppInstance
+	proxyAddr := net.JoinHostPort(s.VppProxyAddr(), fmt.Sprint(s.Ports.Proxy))
+	targetAddr := net.JoinHostPort(s.ServerAddr(), fmt.Sprint(s.Ports.Server))
+	// Exceed the target receive window and 64 KiB proxy FIFO while leaving
+	// room for EOF to reach HTTP while the target is idle.
+	payload := bytes.Repeat([]byte("client data before EOF"), 16<<10)
+	Log(vpp.Vppctl("test proxy server fifo-size 64k max-fifo-size 64k server-uri http://%s", proxyAddr))
+	listenerSessions := vpp.Vppctl("show session")
+
+	allowRead := make(chan struct{})
+	readBufferSet := make(chan struct{})
+	serverDone, serverReady, stopServer := runFinDrainTcpServer(targetAddr, timeout, func(ctx context.Context, conn *net.TCPConn) error {
+		if err := conn.SetReadBuffer(32 << 10); err != nil {
+			return err
+		}
+		close(readBufferSet)
+		select {
+		case <-allowRead:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		if err := conn.SetReadBuffer(1 << 20); err != nil {
+			return err
+		}
+		if err := conn.SetReadDeadline(time.Now().Add(timeout)); err != nil {
+			return err
+		}
+		got, err := io.ReadAll(conn)
+		if err != nil {
+			return fmt.Errorf("read client payload through EOF: %w (received %d bytes)", err, len(got))
+		}
+		if !bytes.Equal(got, payload) {
+			return fmt.Errorf("client payload mismatch: got %d bytes, expected %d", len(got), len(payload))
+		}
+		return nil
+	})
+	defer stopServer()
+	<-serverReady
+	select {
+	case err := <-serverDone:
+		AssertNil(err, "TCP target setup failed")
+	default:
+	}
+
+	raw, err := net.DialTimeout("tcp", proxyAddr, timeout)
+	AssertNil(err)
+	tcp := raw.(*net.TCPConn)
+	defer tcp.Close()
+	AssertNil(tcp.SetDeadline(time.Now().Add(timeout)))
+	transportEOF := `(?m)\[T\][^\n]*->` + regexp.QuoteMeta(tcp.LocalAddr().String()) + `[ \t]+CLOSE_WAIT[ \t]+[1-9][0-9]*[ \t]+[0-9]+[ \t]*\r?$`
+	_, err = fmt.Fprintf(tcp, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", targetAddr, targetAddr)
+	AssertNil(err)
+	reader := bufio.NewReader(tcp)
+	response, err := http.ReadResponse(reader, &http.Request{Method: http.MethodConnect})
+	AssertNil(err)
+	AssertEqual("HTTP/1.1", response.Proto)
+	AssertEqual(http.StatusOK, response.StatusCode)
+
+	select {
+	case <-readBufferSet:
+	case err := <-serverDone:
+		AssertNil(err, "set TCP target receive buffer")
+	case <-time.After(timeout):
+		AssertFail("timed out waiting for the TCP target to accept")
+	}
+	AssertNil(tcp.SetWriteDeadline(time.Now().Add(timeout)))
+	_, err = io.Copy(tcp, bytes.NewReader(payload))
+	AssertNil(err, "write tunnel payload")
+	AssertNil(tcp.CloseWrite(), "send client EOF")
+	Eventually(func() string { return vpp.Vppctl("show session verbose 1") }, timeout, 100*time.Millisecond).
+		Should(And(
+			MatchRegexp(`\[H1\][^\n]*[ \t]TRANSPORT-CLOSED?[ \t]*[1-9][0-9]*[ \t]`),
+			MatchRegexp(transportEOF),
+		), "HTTP must observe EOF while both the app and transport RX FIFOs have queued data")
+	close(allowRead)
+
+	select {
+	case err := <-serverDone:
+		AssertNil(err, "backend must receive the full payload and EOF while client TCP remains open")
+	case <-time.After(timeout):
+		AssertFail("timed out waiting for the backend to receive EOF")
+	}
+	AssertNil(tcp.SetReadDeadline(time.Now().Add(timeout)))
+	_, err = io.Copy(io.Discard, reader)
+	AssertNil(err, "read through EOF from the proxy")
+	AssertNil(tcp.Close())
+	Eventually(func() string { return vpp.Vppctl("show session") }, timeout, 100*time.Millisecond).
+		Should(Equal(listenerSessions), "only the proxy listeners should remain")
+}
+
+func vppConnectProxyHttp1FinDrain(s *VppProxySuite, useTLS bool) {
+	const timeout = 30 * time.Second
+	vpp := s.Containers.VppProxy.VppInstance
+	proxyAddr := net.JoinHostPort(s.VppProxyAddr(), strconv.Itoa(int(s.Ports.Proxy)))
+	targetAddr := net.JoinHostPort(s.ServerAddr(), strconv.Itoa(int(s.Ports.Server)))
+	payload := connectProxyFinDrainPayload()
+	proxyScheme := "http"
+	if useTLS {
+		proxyScheme = "https"
+	}
+	// The entire payload fits in the proxy FIFO so the backend can send FIN
+	// even when the client receive window and the transport TX FIFOs fill.
+	Log(vpp.Vppctl("test proxy server fifo-size 4m max-fifo-size 4m server-uri %s://%s", proxyScheme, proxyAddr))
+	listenerSessions := vpp.Vppctl("show session")
+
+	connected := make(chan struct{})
+	allowBackendRead := make(chan struct{})
+	serverDone, serverReady, stopServer := runFinDrainTcpServerForServerHalfClose(targetAddr, payload, nil, timeout, func(ctx context.Context) error {
+		select {
+		case <-connected:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(timeout):
+			return errors.New("timed out waiting for the CONNECT response")
+		}
+	}, allowBackendRead)
+	defer stopServer()
+	<-serverReady
+	select {
+	case err := <-serverDone:
+		AssertNil(err, "TCP target setup failed")
+	default:
+	}
+
+	raw, err := net.DialTimeout("tcp", proxyAddr, timeout)
+	AssertNil(err)
+	tcp := raw.(*net.TCPConn)
+	defer tcp.Close()
+	AssertNil(tcp.SetReadBuffer(32 << 10))
+	AssertNil(tcp.SetDeadline(time.Now().Add(timeout)))
+	var conn net.Conn = tcp
+	if useTLS {
+		secure := tls.Client(tlsCloseNotifyConn{tcp}, &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"http/1.1"}})
+		AssertNil(secure.Handshake())
+		conn = secure
+	}
+	_, err = fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", targetAddr, targetAddr)
+	AssertNil(err)
+	reader := bufio.NewReader(conn)
+	response, err := http.ReadResponse(reader, &http.Request{Method: http.MethodConnect})
+	AssertNil(err)
+	AssertEqual("HTTP/1.1", response.Proto)
+	AssertEqual(http.StatusOK, response.StatusCode)
+	close(connected)
+
+	// Keep the client idle until VPP receives the backend FIN and HTTP
+	// records the shutdown with data still in its app TX FIFO.
+	Eventually(func() string { return vpp.Vppctl("show session verbose 1") }, timeout, 100*time.Millisecond).
+		Should(And(
+			MatchRegexp(`(?m)\[T\][^\n]*->`+regexp.QuoteMeta(targetAddr)+`[ \t]+CLOSE_WAIT[ \t]`),
+			MatchRegexp(`(?m)\[H1\][^\n]*APP-SHUTDOWN[ \t]+[0-9]+[ \t]+[1-9][0-9]*[ \t]*\r?$`),
+		), "backend FIN must reach HTTP while tunnel TX is queued")
+	AssertNil(tcp.SetReadBuffer(1 << 20))
+	AssertNil(tcp.SetReadDeadline(time.Now().Add(timeout)))
+	got, err := io.ReadAll(reader)
+	AssertNil(err, "read tunnel payload through EOF")
+	AssertEqual(len(payload), len(got), "tunnel payload length")
+	AssertEqual(true, bytes.Equal(payload, got), "tunnel payload contents")
+
+	AssertNil(conn.Close())
+	close(allowBackendRead)
+	select {
+	case err := <-serverDone:
+		AssertNil(err, "TCP target exchange")
+	case <-time.After(timeout):
+		AssertFail("timed out waiting for the TCP target to complete the exchange")
+	}
+	Eventually(func() string { return vpp.Vppctl("show session") }, timeout, 100*time.Millisecond).
+		Should(Equal(listenerSessions), "only the proxy listeners should remain")
+}
+
 func VppConnectProxyHttp3StopSendingAfterFinMWTest(s *VppProxySuite) {
 	s.CpusPerVppContainer = 3
 	var tcpConfig Stanza
@@ -1912,7 +2141,7 @@ func VppConnectProxyHttp3StopSendingAfterFinMWTest(s *VppProxySuite) {
 	listenerSessions := vpp.Vppctl("show session")
 
 	payload := bytes.Repeat([]byte("stop-sending-after-fin"), 2048)
-	serverDone, serverReady := runFinDrainTcpServer(targetAddress, timeout, func(conn *net.TCPConn) error {
+	serverDone, serverReady, stopServer := runFinDrainTcpServer(targetAddress, timeout, func(_ context.Context, conn *net.TCPConn) error {
 		if err := conn.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
 			return err
 		}
@@ -1921,6 +2150,7 @@ func VppConnectProxyHttp3StopSendingAfterFinMWTest(s *VppProxySuite) {
 		}
 		return conn.CloseWrite()
 	})
+	defer stopServer()
 	<-serverReady
 	select {
 	case err := <-serverDone:

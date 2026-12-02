@@ -75,6 +75,8 @@ static const char *connection_upgrade_template = "Connection: upgrade\r\n"
 static const http_token_t chunked_header = { http_token_lit ("Transfer-Encoding: chunked\r\n") };
 static const http_token_t last_chunk = { http_token_lit ("0\r\n\r\n") };
 
+static void http1_tunnel_transport_close (http_ctx_t *hc, http_ctx_t *req, bool is_timeout);
+
 always_inline http_ctx_t *
 http1_conn_alloc_req (u32 hc_index, clib_thread_index_t thread_index)
 {
@@ -126,10 +128,30 @@ http1_conn_free_req (http_ctx_t *hc)
 }
 
 static_always_inline int
-http1_req_state_is_body_tx (http_ctx_t *req)
+http1_req_state_is_body_tx (const http_ctx_t *req)
 {
   return req->req_state == HTTP_REQ_STATE_APP_IO_MORE_DATA ||
 	 req->req_state == HTTP_REQ_STATE_APP_IO_MORE_STREAMING_DATA;
+}
+
+static_always_inline bool
+http1_req_is_tcp_connect (const http_ctx_t *req)
+{
+  return req->method == HTTP_REQ_CONNECT && req->upgrade_proto == HTTP_UPGRADE_PROTO_NA;
+}
+
+static_always_inline bool
+http1_req_is_tcp_tunnel (const http_ctx_t *req)
+{
+  return req->req_state == HTTP_REQ_STATE_TUNNEL && http1_req_is_tcp_connect (req);
+}
+
+static_always_inline bool
+http1_server_reply_pending (const http_ctx_t *hc, const http_ctx_t *req)
+{
+  return (hc->flags & HTTP_CONN_F_IS_SERVER) && !(req->req_flags & HTTP_REQ_F_RX_STREAMING) &&
+	 (!(req->req_flags & HTTP_REQ_F_IS_TUNNEL) || http1_req_is_tcp_connect (req)) &&
+	 (req->req_state == HTTP_REQ_STATE_WAIT_APP_REPLY || http1_req_state_is_body_tx (req));
 }
 
 static_always_inline void
@@ -171,12 +193,22 @@ http1_close_completed_reply (http_ctx_t *hc, http_ctx_t *req)
 static int
 http1_response_tx_complete (http_ctx_t *hc, http_ctx_t *req)
 {
-  if (!(req->req_flags & HTTP_REQ_F_RX_STREAMING))
-    return 0;
-  http_req_state_change (req, HTTP_REQ_STATE_IDLE);
-  session_transport_closed_notify (&req->connection);
-  http_disconnect_transport (hc);
-  return 1;
+  if (req->req_flags & HTTP_REQ_F_RX_STREAMING)
+    {
+      http_req_state_change (req, HTTP_REQ_STATE_IDLE);
+      session_transport_closed_notify (&req->connection);
+      http_disconnect_transport (hc);
+      return 1;
+    }
+
+  if (hc->state == HTTP_CONN_STATE_TRANSPORT_CLOSED && (hc->flags & HTTP_CONN_F_IS_SERVER))
+    {
+      if (http1_req_is_tcp_tunnel (req))
+	http1_tunnel_transport_close (hc, req, false);
+      else if (req->req_state == HTTP_REQ_STATE_WAIT_TRANSPORT_METHOD)
+	session_transport_closing_notify (&req->connection);
+    }
+  return 0;
 }
 
 static int
@@ -1686,6 +1718,7 @@ http1_req_state_tunnel_rx (http_ctx_t *hc, http_ctx_t *req, transport_send_param
   http_io_ts_read_segs (hc, segs, &n_segs, max_read);
   n_written = http_io_as_write_segs (req, segs, n_segs);
   http_io_ts_drain (hc, n_written);
+  http_io_ts_program_rx_evt (hc, n_written);
   HTTP_DBG (1, "transfered %u bytes", n_written);
   http_app_worker_rx_notify (req);
   http_io_ts_after_read (hc, 0);
@@ -2626,6 +2659,34 @@ http1_transport_rx_callback (http_ctx_t *hc)
   http1_req_run_state_machine (hc, req, 0, 0);
 }
 
+static bool
+http1_transport_is_closed (http_ctx_t *hc)
+{
+  session_t *ts = session_get_from_handle (hc->hc_tc_session_handle);
+
+  return ts->session_state >= SESSION_STATE_TRANSPORT_CLOSED;
+}
+
+static void
+http1_tunnel_transport_close (http_ctx_t *hc, http_ctx_t *req, bool is_timeout)
+{
+  if (!is_timeout && http_io_ts_max_read (hc))
+    {
+      /* Transport RX events stop at EOF. Resume on an app FIFO dequeue. */
+      http_io_as_add_want_deq_ntf (req);
+      http1_req_run_state_machine (hc, req, 0, 0);
+      if (http_io_ts_max_read (hc))
+	return;
+    }
+
+  session_transport_closing_notify (&req->connection);
+  if (is_timeout || http1_transport_is_closed (hc))
+    {
+      session_transport_closed_notify (&req->connection);
+      http_disconnect_transport (hc);
+    }
+}
+
 static void
 http1_transport_close_callback (http_ctx_t *hc, bool is_timeout)
 {
@@ -2635,6 +2696,16 @@ http1_transport_close_callback (http_ctx_t *hc, bool is_timeout)
 
   if (hc->state == HTTP_CONN_STATE_CLOSED)
     return;
+
+  if ((hc->flags & HTTP_CONN_F_HAS_REQUEST) && !(hc->flags & HTTP_CONN_F_NO_APP_SESSION))
+    {
+      req = http1_conn_get_req (hc);
+      if (http1_req_is_tcp_tunnel (req))
+	{
+	  http1_tunnel_transport_close (hc, req, is_timeout);
+	  return;
+	}
+    }
 
   /* Process buffered bytes on transport close, including after app shutdown. */
   if (!is_timeout && http_io_ts_max_read (hc))
@@ -2663,6 +2734,10 @@ http1_transport_close_callback (http_ctx_t *hc, bool is_timeout)
 	}
       return;
     }
+
+  /* A receive EOF leaves the send side open for the pending reply. */
+  if (!is_timeout && http1_server_reply_pending (hc, req) && !http1_transport_is_closed (hc))
+    return;
 
   if (req->req_flags & HTTP_REQ_F_RX_STREAMING)
     {
@@ -2694,6 +2769,30 @@ http1_transport_close_callback (http_ctx_t *hc, bool is_timeout)
       if (req->c_s_index != SESSION_INVALID_INDEX && !(hc->flags & HTTP_CONN_F_NO_APP_SESSION))
 	session_transport_closing_notify (&req->connection);
     }
+}
+
+static bool
+http1_transport_conn_closed_callback (http_ctx_t *hc)
+{
+  http_ctx_t *req;
+
+  if (hc->state >= HTTP_CONN_STATE_APP_CLOSED || !(hc->flags & HTTP_CONN_F_HAS_REQUEST) ||
+      hc->flags & HTTP_CONN_F_NO_APP_SESSION)
+    return false;
+
+  req = http1_conn_get_req (hc);
+  if (http1_server_reply_pending (hc, req))
+    {
+      session_transport_closing_notify (&req->connection);
+      session_transport_closed_notify (&req->connection);
+      return false;
+    }
+  if (!http1_req_is_tcp_tunnel (req))
+    return false;
+
+  hc->state = HTTP_CONN_STATE_TRANSPORT_CLOSED;
+  http1_tunnel_transport_close (hc, req, false);
+  return true;
 }
 
 static void
@@ -2761,6 +2860,7 @@ const static http_engine_vft_t http1_engine = {
   .transport_connected_callback = http1_transport_connected_callback,
   .transport_rx_callback = http1_transport_rx_callback,
   .transport_close_callback = http1_transport_close_callback,
+  .transport_conn_closed_callback = http1_transport_conn_closed_callback,
   .transport_conn_reschedule_callback = http1_transport_conn_reschedule_callback,
   .transport_reset_callback = http1_transport_reset_callback,
   .conn_accept_callback = http1_conn_accept_callback,

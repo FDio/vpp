@@ -7,6 +7,7 @@
 #include <http/http.h>
 #include <http/http_header_names.h>
 #include <http/http_private.h>
+#include <http/http_timer.h>
 #include <http/http1/chunked.h>
 #include <http/http2/http2_inlines.h>
 #include <http/http2/hpack_inlines.h>
@@ -3723,6 +3724,197 @@ done:
 }
 
 static int
+http_test_http1_reply_close_case (vlib_main_t *vm, http_req_method_t method,
+				  http_req_state_t reply_state)
+{
+  http_main_t *hm = vlib_get_plugin_symbol ("http_plugin.so", "http_main");
+  clib_thread_index_t ti = vm->thread_index;
+  http_conn_handle_t handle = { .version = HTTP_VERSION_1 };
+  http_req_handle_t req_handle = { .version = HTTP_VERSION_1 };
+  fifo_segment_main_t fsm = {};
+  fifo_segment_create_args_t args = {
+    .segment_type = SSVM_SEGMENT_PRIVATE,
+    .segment_size = 1 << 20,
+    .segment_name = "http1-reply-close",
+  };
+  svm_fifo_t *app_tx_fifo, *transport_tx_fifo;
+  svm_fifo_shared_t rx_shared = {};
+  svm_fifo_t rx_fifo = { .shr = &rx_shared };
+  http_listener_metadata_t listener_metadata = {};
+  session_event_t event;
+  http_ctx_t *hc, *req;
+  session_t *as, *ts;
+  u32 as_index, req_index;
+  int result = 1;
+
+  HTTP_TEST (hm && hm->app_index != APP_INVALID_INDEX, "HTTP transport is enabled");
+  application_t *app = application_get (hm->app_index);
+  app_worker_t *app_wrk = application_get_default_worker (app);
+  http_worker_t *wrk = &hm->wrk[ti];
+  session_worker_t *swrk = session_main_get_worker (ti);
+
+  fifo_segment_main_init (&fsm, 0);
+  HTTP_TEST (!fifo_segment_create (&fsm, &args), "reply close test segment allocated");
+  fifo_segment_t *fs = fifo_segment_get_segment (&fsm, args.new_segment_indices[0]);
+  app_tx_fifo = fifo_segment_alloc_fifo_w_slice (fs, 0, 4096, FIFO_SEGMENT_TX_FIFO);
+  transport_tx_fifo =
+    fifo_segment_alloc_fifo_w_slice (fs, 0, 2 * HTTP_FIFO_THRESH, FIFO_SEGMENT_TX_FIFO);
+  if (!HTTP_TEST_I (app_tx_fifo && transport_tx_fifo, "reply close test FIFOs allocated"))
+    goto free_fifos;
+
+  vlib_worker_thread_barrier_sync (vm);
+  as = session_alloc (ti);
+  as_index = as->session_index;
+  ts = session_alloc (ti);
+  as = session_get (as_index, ti);
+  as->app_wrk_index = ts->app_wrk_index = app_wrk->wrk_index;
+  as->session_type = session_type_from_proto_and_ip (TRANSPORT_PROTO_HTTP, 1 /* is_ip4 */);
+  as->session_state = SESSION_STATE_READY;
+  as->tx_fifo = app_tx_fifo;
+  ts->session_state = SESSION_STATE_TRANSPORT_CLOSING;
+  ts->rx_fifo = &rx_fifo;
+  ts->tx_fifo = transport_tx_fifo;
+  svm_fifo_set_event (ts->tx_fifo); /* The fixture handles transport TX. */
+
+  pool_get_aligned_zero (wrk->ctx_pool, hc, CLIB_CACHE_LINE_BYTES);
+  handle.conn_index = hc - wrk->ctx_pool;
+  pool_get_aligned_zero (wrk->ctx_pool, req, CLIB_CACHE_LINE_BYTES);
+  req_index = req - wrk->ctx_pool;
+  hc = pool_elt_at_index (wrk->ctx_pool, handle.conn_index);
+  hc->hc_hc_index = handle.conn_index;
+  hc->hc_parent_req_index = req_index;
+  hc->hc_tc_session_handle = session_handle (ts);
+  hc->c_thread_index = ti;
+  hc->version = HTTP_VERSION_1;
+  hc->state = HTTP_CONN_STATE_ESTABLISHED;
+  hc->flags = HTTP_CONN_F_HAS_REQUEST | HTTP_CONN_F_IS_SERVER;
+  hc->hc_listener_metadata = &listener_metadata;
+  hc->timer_handle = HTTP_TIMER_HANDLE_INVALID;
+  ts->opaque = handle.as_u32;
+  req_handle.req_index = req_index;
+  as->connection_index = req->hr_req_handle = req_handle.as_u32;
+  req->hr_hc_index = hc->hc_hc_index;
+  req->c_s_index = as_index;
+  req->c_thread_index = ti;
+  req->method = method;
+  if (method == HTTP_REQ_CONNECT)
+    req->req_flags |= HTTP_REQ_F_IS_TUNNEL;
+  req->upgrade_proto = HTTP_UPGRADE_PROTO_NA;
+  req->req_state = HTTP_REQ_STATE_WAIT_APP_REPLY;
+
+  /* Capture application events without dispatching them to the HTTP app. */
+  session_event_t *saved_events = app_wrk->wrk_evts[ti];
+  u8 was_pending = clib_bitmap_get (swrk->app_wrks_pending_ntf, app_wrk->wrk_index);
+  app_wrk->wrk_evts[ti] = 0;
+  app->cb_fns.session_disconnect_callback (ts);
+  if (!HTTP_TEST_I (hc->state == HTTP_CONN_STATE_TRANSPORT_CLOSED &&
+		      req->req_state == HTTP_REQ_STATE_WAIT_APP_REPLY &&
+		      as->session_state == SESSION_STATE_READY && !app_wrk->wrk_evts[ti],
+		    "receive EOF leaves the pending reply open and queues no disconnect"))
+    goto done;
+
+  if (reply_state != HTTP_REQ_STATE_WAIT_APP_REPLY)
+    {
+      u8 body[] = { 'a', 'b', 'c' };
+      http_msg_t msg = { .type = HTTP_MSG_REPLY,
+			 .code =
+			   method == HTTP_REQ_CONNECT ? HTTP_STATUS_FORBIDDEN : HTTP_STATUS_OK,
+			 .data = { .type = HTTP_MSG_DATA_INLINE, .body_len = sizeof (body) } };
+      transport_send_params_t sp = { .max_burst_size = 4 };
+
+      if (reply_state == HTTP_REQ_STATE_APP_IO_MORE_STREAMING_DATA)
+	{
+	  msg.data.type = HTTP_MSG_DATA_STREAMING;
+	  msg.data.body_len = 0;
+	}
+      else if (reply_state == HTTP_REQ_STATE_APP_IO_MORE_DATA)
+	msg.data.body_len += 1;
+
+      if (!HTTP_TEST_I (svm_fifo_enqueue (as->tx_fifo, sizeof (msg), (u8 *) &msg) == sizeof (msg) &&
+			  svm_fifo_enqueue (as->tx_fifo, sizeof (body), body) == sizeof (body),
+			"app queues reply data after receive EOF"))
+	goto done;
+      tp_vfts[TRANSPORT_PROTO_HTTP].custom_tx (as, &sp);
+      if (!HTTP_TEST_I (req->req_state == reply_state, "reply advances to state %u", reply_state))
+	goto done;
+
+      if (reply_state == HTTP_REQ_STATE_WAIT_TRANSPORT_METHOD)
+	{
+	  u8 received[sizeof (body)];
+	  u32 len = svm_fifo_max_dequeue_cons (ts->tx_fifo);
+	  if (!HTTP_TEST_I (len > sizeof (body) &&
+			      svm_fifo_peek (ts->tx_fifo, len - sizeof (body), sizeof (body),
+					     received) == sizeof (body) &&
+			      !memcmp (received, body, sizeof (body)),
+			    "complete response reaches the transport after receive EOF"))
+	    goto done;
+	  if (!HTTP_TEST_I (clib_fifo_elts (app_wrk->wrk_evts[ti]) == 1,
+			    "reply completion queues a single app notification"))
+	    goto done;
+	  clib_fifo_sub1 (app_wrk->wrk_evts[ti], event);
+	  result = !HTTP_TEST_I (event.event_type == SESSION_CTRL_EVT_DISCONNECTED &&
+				   event.session_index == as_index,
+				 "disconnect follows reply completion");
+	  goto done;
+	}
+      if (!HTTP_TEST_I (as->session_state == SESSION_STATE_READY && !app_wrk->wrk_evts[ti],
+			"pending response body still defers disconnect"))
+	goto done;
+    }
+
+  /* The fixture owns transport cleanup. */
+  ts->session_state = SESSION_STATE_TRANSPORT_DELETED;
+  ts->flags |= SESSION_F_APP_CLOSED;
+  app->cb_fns.session_transport_closed_callback (ts);
+  if (!HTTP_TEST_I (as->session_state == SESSION_STATE_TRANSPORT_CLOSED &&
+		      clib_fifo_elts (app_wrk->wrk_evts[ti]) == 2,
+		    "full closure queues disconnect and transport closed for the pending reply"))
+    goto done;
+  clib_fifo_sub1 (app_wrk->wrk_evts[ti], event);
+  if (!HTTP_TEST_I (event.event_type == SESSION_CTRL_EVT_DISCONNECTED &&
+		      event.session_index == as_index,
+		    "disconnect is the first notification for the CONNECT session"))
+    goto done;
+  clib_fifo_sub1 (app_wrk->wrk_evts[ti], event);
+  result = !HTTP_TEST_I (event.event_type == SESSION_CTRL_EVT_TRANSPORT_CLOSED &&
+			   event.session_index == as_index && hc->state == HTTP_CONN_STATE_CLOSED,
+			 "full closure follows disconnect and closes the HTTP transport");
+
+done:
+  clib_fifo_free (app_wrk->wrk_evts[ti]);
+  app_wrk->wrk_evts[ti] = saved_events;
+  swrk->app_wrks_pending_ntf =
+    clib_bitmap_set (swrk->app_wrks_pending_ntf, app_wrk->wrk_index, was_pending);
+  http_buffer_free (&req->tx_buf);
+  pool_put (wrk->ctx_pool, req);
+  pool_put (wrk->ctx_pool, hc);
+  session_free (ts);
+  session_free (as);
+  vlib_worker_thread_barrier_release (vm);
+
+free_fifos:
+  if (app_tx_fifo)
+    fifo_segment_free_fifo (fs, app_tx_fifo);
+  if (transport_tx_fifo)
+    fifo_segment_free_fifo (fs, transport_tx_fifo);
+  fifo_segment_delete (&fsm, fs);
+  vec_free (args.new_segment_indices);
+  pool_free (fsm.segments);
+  return result;
+}
+
+static int
+http_test_http1_reply_close (vlib_main_t *vm)
+{
+  return http_test_http1_reply_close_case (vm, HTTP_REQ_GET,
+					   HTTP_REQ_STATE_WAIT_TRANSPORT_METHOD) ||
+	 http_test_http1_reply_close_case (vm, HTTP_REQ_CONNECT, HTTP_REQ_STATE_WAIT_APP_REPLY) ||
+	 http_test_http1_reply_close_case (vm, HTTP_REQ_CONNECT, HTTP_REQ_STATE_APP_IO_MORE_DATA) ||
+	 http_test_http1_reply_close_case (vm, HTTP_REQ_CONNECT,
+					   HTTP_REQ_STATE_APP_IO_MORE_STREAMING_DATA);
+}
+
+static int
 http_test_encode_u64_decimal (vlib_main_t *vm)
 {
   static const struct
@@ -6503,6 +6695,8 @@ test_http_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	res = http_test_rx_publication (vm);
       else if (unformat (input, "streaming-lifecycle"))
 	res = http_test_streaming_lifecycle (vm);
+      else if (unformat (input, "http1-reply-close"))
+	res = http_test_http1_reply_close (vm);
       else if (unformat (input, "decode-varint"))
 	res = http_test_decode_varint (vm);
       else if (unformat (input, "listener-metadata"))
@@ -6516,6 +6710,8 @@ test_http_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	  if ((res = http_test_rx_publication (vm)))
 	    goto done;
 	  if ((res = http_test_streaming_lifecycle (vm)))
+	    goto done;
+	  if ((res = http_test_http1_reply_close (vm)))
 	    goto done;
 	  if ((res = http_test_decode_varint (vm)))
 	    goto done;
