@@ -926,7 +926,7 @@ http2_sched_dispatch_udp_tunnel_inline (http_ctx_t *req, http_ctx_t *hc, u8 *n_e
 
   switch (req->capsule_ctx_tx.state)
     {
-    case HTTP_CAPSULE_STATE_START:
+    case HTTP2_CAPSULE_TX_START:
       /* read datagram header */
       if (max_read < sizeof (hdr))
 	{
@@ -963,10 +963,10 @@ http2_sched_dispatch_udp_tunnel_inline (http_ctx_t *req, http_ctx_t *hc, u8 *n_e
 	http_encap_udp_payload_datagram (req->capsule_header_tx, hdr.data_length, is_draft03);
       req->capsule_ctx_tx.hdr_left = capsule_hdr_end - req->capsule_header_tx;
       req->capsule_ctx_tx.payload_left = hdr.data_length;
-      req->capsule_ctx_tx.state = HTTP_CAPSULE_STATE_HEADER;
+      req->capsule_ctx_tx.state = HTTP2_CAPSULE_TX_HEADER;
       /* now we can start building frame(s) */
       __attribute__ ((fallthrough));
-    case HTTP_CAPSULE_STATE_HEADER:
+    case HTTP2_CAPSULE_TX_HEADER:
       ASSERT (max_write);
       frame_size += clib_min (req->capsule_ctx_tx.hdr_left, max_write);
       max_write -= frame_size;
@@ -990,12 +990,12 @@ http2_sched_dispatch_udp_tunnel_inline (http_ctx_t *req, http_ctx_t *hc, u8 *n_e
 	}
       req->capsule_ctx_tx.hdr_left = 0;
       req->capsule_ctx_tx.hdr_offset = 0;
-      req->capsule_ctx_tx.state = HTTP_CAPSULE_STATE_PAYLOAD;
+      req->capsule_ctx_tx.state = HTTP2_CAPSULE_TX_PAYLOAD;
       if (PREDICT_FALSE (max_write == 0))
 	break;
       /* we have some space for payload */
       __attribute__ ((fallthrough));
-    case HTTP_CAPSULE_STATE_PAYLOAD:
+    case HTTP2_CAPSULE_TX_PAYLOAD:
       ASSERT (max_read);
       ASSERT (req->capsule_ctx_tx.payload_left);
       /* read app data */
@@ -1019,7 +1019,7 @@ http2_sched_dispatch_udp_tunnel_inline (http_ctx_t *req, http_ctx_t *hc, u8 *n_e
 	  break;
 	}
       req->capsule_ctx_tx.payload_left = 0;
-      req->capsule_ctx_tx.state = HTTP_CAPSULE_STATE_START;
+      req->capsule_ctx_tx.state = HTTP2_CAPSULE_TX_START;
 #if CLIB_DEBUG > 0
       break;
     default:
@@ -1191,6 +1191,12 @@ http2_respond_early (http_ctx_t *hc, http_ctx_t *req, http_status_code_t status)
 }
 
 static_always_inline void
+http2_req_init_udp_capsule_rx (http_ctx_t *req)
+{
+  req->capsule_rx = (http_capsule_rx_ctx_t) {};
+}
+
+static_always_inline void
 http2_req_setup_server_tunnel (http_ctx_t *req)
 {
   http_req_state_t tunnel_state = req->app_reply_next_state;
@@ -1201,12 +1207,7 @@ http2_req_setup_server_tunnel (http_ctx_t *req)
       req->dispatch_data_cb = tunnel_state == HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03 ?
 				http2_sched_dispatch_udp_tunnel_draft03 :
 				http2_sched_dispatch_udp_tunnel;
-      req->capsule_ctx_rx.state = HTTP_CAPSULE_STATE_HEADER;
-      req->capsule_ctx_rx.len = 0;
-      req->capsule_ctx_tx.state = HTTP_CAPSULE_STATE_START;
-      req->capsule_ctx_tx.hdr_left = 0;
-      req->capsule_ctx_tx.hdr_offset = 0;
-      req->capsule_ctx_tx.payload_left = 0;
+      req->capsule_ctx_tx = (http2_capsule_tx_ctx_t) { .state = HTTP2_CAPSULE_TX_START };
     }
   else
     req->dispatch_data_cb = http2_sched_dispatch_tunnel;
@@ -1486,12 +1487,7 @@ http2_sched_dispatch_req_headers (http_ctx_t *req, http_ctx_t *hc, u8 *n_emissio
 	  if (hc->flags & HTTP_CONN_F_UDP_TUNNEL_DGRAM)
 	    {
 	      req->dispatch_data_cb = http2_sched_dispatch_udp_tunnel;
-	      req->capsule_ctx_rx.state = HTTP_CAPSULE_STATE_HEADER;
-	      req->capsule_ctx_rx.len = 0;
-	      req->capsule_ctx_tx.state = HTTP_CAPSULE_STATE_START;
-	      req->capsule_ctx_tx.hdr_left = 0;
-	      req->capsule_ctx_tx.hdr_offset = 0;
-	      req->capsule_ctx_tx.payload_left = 0;
+	      req->capsule_ctx_tx = (http2_capsule_tx_ctx_t) { .state = HTTP2_CAPSULE_TX_START };
 	    }
 	  control_data.authority = hc->host;
 	  control_data.authority_len = vec_len (hc->host);
@@ -1530,12 +1526,7 @@ http2_sched_dispatch_req_headers (http_ctx_t *req, http_ctx_t *hc, u8 *n_emissio
 	      control_data.parsed_bitmap |= HPACK_PSEUDO_HEADER_SCHEME_PARSED;
 	      req->req_flags |= HTTP_REQ_F_CONNECT_UDP_DRAFT03;
 	      req->dispatch_data_cb = http2_sched_dispatch_udp_tunnel_draft03;
-	      req->capsule_ctx_rx.state = HTTP_CAPSULE_STATE_HEADER;
-	      req->capsule_ctx_rx.len = 0;
-	      req->capsule_ctx_tx.state = HTTP_CAPSULE_STATE_START;
-	      req->capsule_ctx_tx.hdr_left = 0;
-	      req->capsule_ctx_tx.hdr_offset = 0;
-	      req->capsule_ctx_tx.payload_left = 0;
+	      req->capsule_ctx_tx = (http2_capsule_tx_ctx_t) { .state = HTTP2_CAPSULE_TX_START };
 	    }
 	}
     }
@@ -1967,6 +1958,8 @@ http2_req_state_wait_transport_reply (http_ctx_t *hc, http_ctx_t *req, transport
   HTTP_DBG (3, "%U", format_http_bytes, wrk->header_list, (uword) req->control_data_len);
   http_io_as_write_segs (req, segs, 2);
   req->req_flags |= HTTP_REQ_F_RX_HEADERS_RECEIVED;
+  if (new_state == HTTP_REQ_STATE_UDP_TUNNEL || new_state == HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03)
+    http2_req_init_udp_capsule_rx (req);
   http_app_worker_rx_notify (req);
   http_req_state_change (req, new_state);
 
@@ -2308,132 +2301,73 @@ static_always_inline http_sm_result_t
 http2_req_state_udp_tunnel_rx_inline (http_ctx_t *hc, http_ctx_t *req, transport_send_params_t *sp,
 				      http2_error_t *error, u8 is_draft03)
 {
-  http_capsule_error_t rv;
-  u8 payload_offset = 0;
-  u64 payload_len = 0;
-  session_dgram_hdr_t hdr;
-  svm_fifo_seg_t segs[2];
-  u8 n_segs = 0;
-  u32 frame_left = req->payload_len, payload_enq = 0;
+  http_capsule_rx_ctx_t *rx = &req->capsule_rx;
+  u8 *p = req->payload;
 
   HTTP_DBG (1, "udp tunnel received data from peer");
 
-  /* according to RFC9297 section 3.1. this is "data stream" which consists of all bytes sent in
-   * DATA frames, so capsule can span multiple DATA frames */
-start:
-  switch (req->capsule_ctx_rx.state)
+  if (req->payload_len == 0)
+    goto check_fin;
+
+  /* Capsules can span DATA frames (RFC 9297 section 3.1). */
+  u8 *end = p + req->payload_len;
+  while (p < end)
     {
-    case HTTP_CAPSULE_STATE_HEADER:
-      ASSERT (sizeof (req->capsule_header_rx) > req->capsule_ctx_rx.len);
-      /* store capsule header in request ctx to handle case when it spans multiple frames */
-      clib_memcpy_fast (
-	req->capsule_header_rx + req->capsule_ctx_rx.len, req->payload,
-	clib_min (sizeof (req->capsule_header_rx) - req->capsule_ctx_rx.len, req->payload_len));
-      rv = http_decap_udp_payload_datagram (req->capsule_header_rx,
-					    req->capsule_ctx_rx.len + frame_left, &payload_offset,
-					    &payload_len, is_draft03);
-      ASSERT (payload_offset <= HTTP_UDP_PROXY_DATAGRAM_CAPSULE_OVERHEAD);
-      switch (rv)
+      session_dgram_hdr_t hdr;
+      svm_fifo_seg_t segs[2];
+      u8 n_segs = 0;
+      u32 enqueue_len = 0;
+
+      if (rx->state != HTTP_CAPSULE_RX_PAYLOAD && rx->state != HTTP_CAPSULE_RX_SKIP)
 	{
-	case HTTP_CAPSULE_NO_ERROR:
-	  HTTP_DBG (1, "payload_offset=%u, payload_len=%llu", payload_offset, payload_len);
-	  req->capsule_ctx_rx.state = HTTP_CAPSULE_STATE_PAYLOAD;
-	  break;
-	case HTTP_CAPSULE_INVALID:
-	  /* capsule datagram is invalid (stream need to be aborted) */
-	  HTTP_DBG (1, "invalid capsule");
-	  http2_stream_error (hc, req, HTTP2_ERROR_PROTOCOL_ERROR);
-	  return HTTP_SM_STOP;
-	case HTTP_CAPSULE_INCOMPLETE:
-	  /* capsule header is incomplete we are done for now */
-	  HTTP_DBG (1, "capsule header not complete");
-	  req->capsule_ctx_rx.len += req->payload_len;
-	  goto check_fin;
-	case HTTP_CAPSULE_SKIP:
-	  /* unknow capsule type, just drop bytes */
-	  HTTP_DBG (1, "unknown capsule, byte to skip %llu", payload_len);
-	  req->capsule_ctx_rx.state = HTTP_CAPSULE_STATE_SKIP;
-	  req->capsule_ctx_rx.len = payload_len - req->capsule_ctx_rx.len;
-	  goto start;
+	  switch (http_capsule_parse_header (rx, &p, end, is_draft03))
+	    {
+	    case HTTP_CAPSULE_INCOMPLETE:
+	      goto check_fin;
+	    case HTTP_CAPSULE_INVALID:
+	      HTTP_DBG (1, "invalid capsule");
+	      http2_stream_error (hc, req, HTTP2_ERROR_PROTOCOL_ERROR);
+	      return HTTP_SM_STOP;
+	    case HTTP_CAPSULE_SKIP:
+	      break;
+	    case HTTP_CAPSULE_NO_ERROR:
+	      hdr.data_length = rx->value_left;
+	      hdr.data_offset = 0;
+	      hdr.gso_size = 0;
+	      segs[n_segs++] = (svm_fifo_seg_t) { (u8 *) &hdr, sizeof (hdr) };
+	      enqueue_len = sizeof (hdr);
+	      break;
+	    }
 	}
-      ASSERT (payload_offset > req->capsule_ctx_rx.len);
-      payload_offset -= req->capsule_ctx_rx.len;
-      frame_left -= payload_offset;
-      req->capsule_ctx_rx.len = payload_len;
-      /* enqueue session dgram header */
-      hdr.data_length = payload_len;
-      hdr.data_offset = 0;
-      hdr.gso_size = 0;
-      segs[n_segs].data = (u8 *) &hdr;
-      segs[n_segs].len = sizeof (hdr);
-      n_segs++;
-      if (frame_left == 0)
-	break;
-      /* we have also some payload bytes, continue processiong */
-      __attribute__ ((fallthrough));
-    case HTTP_CAPSULE_STATE_PAYLOAD:
-      /* check if we have the full capsule */
-      if (frame_left >= req->capsule_ctx_rx.len)
+
+      u32 n_read = clib_min (rx->value_left, (u64) (end - p));
+      if (rx->state == HTTP_CAPSULE_RX_PAYLOAD && n_read)
 	{
-	  payload_enq = req->capsule_ctx_rx.len;
-	  frame_left -= payload_enq;
-	  /* restart state for the next capsule */
-	  req->capsule_ctx_rx.state = HTTP_CAPSULE_STATE_HEADER;
-	  req->capsule_ctx_rx.len = 0;
+	  segs[n_segs++] = (svm_fifo_seg_t) { p, n_read };
+	  enqueue_len += n_read;
 	}
-      else
+
+      p += n_read;
+      rx->value_left -= n_read;
+      if (rx->value_left == 0)
+	rx->state = HTTP_CAPSULE_RX_TYPE;
+
+      if (n_segs)
 	{
-	  /* enqueue what what we have now and wait for the next frame on our stream */
-	  HTTP_DBG (1, "capsule payload not complete");
-	  req->capsule_ctx_rx.len -= frame_left;
-	  payload_enq = frame_left;
-	  frame_left = 0;
+	  if (http_io_as_max_write (req) < enqueue_len)
+	    {
+	      HTTP_DBG (1, "not enough space in app fifo for datagram (%u)", enqueue_len);
+	      http2_stream_error (hc, req, HTTP2_ERROR_INTERNAL_ERROR);
+	      return HTTP_SM_STOP;
+	    }
+	  http_io_as_write_segs (req, segs, n_segs);
+	  http_app_worker_rx_notify (req);
 	}
-      ASSERT (payload_enq);
-      segs[n_segs].data = req->payload + payload_offset;
-      segs[n_segs].len = payload_enq;
-      n_segs++;
-      break;
-    case HTTP_CAPSULE_STATE_SKIP:
-      /* check if we have the full capsule */
-      if (frame_left >= req->capsule_ctx_rx.len)
-	{
-	  frame_left -= req->capsule_ctx_rx.len;
-	  /* restart state for the next capsule */
-	  req->capsule_ctx_rx.state = HTTP_CAPSULE_STATE_HEADER;
-	  req->capsule_ctx_rx.len = 0;
-	  if (frame_left)
-	    goto start;
-	}
-      else
-	{
-	  /* track remaining bytes */
-	  req->capsule_ctx_rx.len -= frame_left;
-	}
-      return HTTP_SM_STOP;
-    default:
-      clib_warning ("unknown state, bug");
-      ASSERT (0);
-      break;
     }
-
-  if (http_io_as_max_write (req) < (sizeof (hdr) + payload_enq))
-    {
-      /* should only happen when we don't keep enough space for dgram hdr */
-      HTTP_DBG (1, "not enough space in app fifo (%u) for dgram (%wu)", http_io_as_max_write (req),
-		sizeof (hdr) + payload_len);
-      http2_stream_error (hc, req, HTTP2_ERROR_INTERNAL_ERROR);
-      return HTTP_SM_STOP;
-    }
-
-  http_io_as_write_segs (req, segs, n_segs);
-  http_app_worker_rx_notify (req);
-
-  if (frame_left)
-    goto start;
 
 check_fin:
-  if (req->stream_state == HTTP2_STREAM_STATE_HALF_CLOSED)
+  if (req->stream_state == HTTP2_STREAM_STATE_HALF_CLOSED &&
+      (req->req_flags & HTTP_REQ_F_PEER_CLOSED))
     {
       HTTP_DBG (1, "peer want to close tunnel");
       session_transport_closing_notify (&req->connection);
@@ -2476,6 +2410,9 @@ http2_req_state_wait_app_reply (http_ctx_t *hc, http_ctx_t *req, transport_send_
   clib_llist_add_tail (wrk->ctx_pool, stream_sched_list, req, he);
   http2_conn_schedule (hc, hc->c_thread_index);
 
+  if (req->app_reply_next_state == HTTP_REQ_STATE_UDP_TUNNEL ||
+      req->app_reply_next_state == HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03)
+    http2_req_init_udp_capsule_rx (req);
   http_req_state_change (req, req->app_reply_next_state);
   http_req_deschedule (req, sp);
 

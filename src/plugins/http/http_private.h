@@ -286,19 +286,112 @@ typedef struct
   u8 enable_push;
 } http_conn_settings_t;
 
-typedef enum
+typedef enum http_capsule_rx_state_ : u8
 {
-  HTTP_CAPSULE_STATE_HEADER = 0,
-  HTTP_CAPSULE_STATE_PAYLOAD = 1,
-  HTTP_CAPSULE_STATE_SKIP = 2,	/* rx only */
-  HTTP_CAPSULE_STATE_START = 2, /* tx only */
-} http_capsule_state_t;
+  HTTP_CAPSULE_RX_TYPE,
+  HTTP_CAPSULE_RX_LENGTH,
+  HTTP_CAPSULE_RX_CONTEXT_ID,
+  HTTP_CAPSULE_RX_PAYLOAD,
+  HTTP_CAPSULE_RX_SKIP,
+} http_capsule_rx_state_t;
 
 typedef struct
 {
-  u64 len : 62; /* varint max, we can receive unknown capsule */
-  u64 state : 2;
+  u64 value_left;
+  u8 varint[HTTP_VARINT_MAX_LEN];
+  u8 varint_len;
+  u8 is_datagram;
+  http_capsule_rx_state_t state;
 } http_capsule_rx_ctx_t;
+
+always_inline u64
+http_capsule_read_varint (http_capsule_rx_ctx_t *rx, u8 **pos, u8 *end)
+{
+  if (*pos == end)
+    return HTTP_INVALID_VARINT;
+
+  if (rx->varint_len == 0)
+    {
+      u64 value = http_decode_varint (pos, end);
+      if (value != HTTP_INVALID_VARINT)
+	return value;
+    }
+
+  u8 first = rx->varint_len ? rx->varint[0] : **pos;
+  u8 width = 1 << (first >> 6);
+  u8 n_read = clib_min (width - rx->varint_len, end - *pos);
+
+  clib_memcpy_fast (rx->varint + rx->varint_len, *pos, n_read);
+  rx->varint_len += n_read;
+  *pos += n_read;
+  if (rx->varint_len < width)
+    return HTTP_INVALID_VARINT;
+
+  u8 *p = rx->varint;
+  rx->varint_len = 0;
+  return http_decode_varint (&p, p + width);
+}
+
+/* Start with a zero-initialized rx context. Advance *pos over header bytes and
+ * retain state across chunks. On success or skip, value_left is the number of
+ * bytes left to deliver or skip.
+ */
+always_inline http_capsule_error_t
+http_capsule_parse_header (http_capsule_rx_ctx_t *rx, u8 **pos, u8 *end, u8 is_draft03)
+{
+  u64 value;
+
+  if (rx->state == HTTP_CAPSULE_RX_TYPE)
+    {
+      value = http_capsule_read_varint (rx, pos, end);
+      if (value == HTTP_INVALID_VARINT)
+	return HTTP_CAPSULE_INCOMPLETE;
+      rx->is_datagram = value == HTTP_CAPSULE_TYPE_DATAGRAM;
+      rx->state = HTTP_CAPSULE_RX_LENGTH;
+    }
+
+  if (rx->state == HTTP_CAPSULE_RX_LENGTH)
+    {
+      value = http_capsule_read_varint (rx, pos, end);
+      if (value == HTTP_INVALID_VARINT)
+	return HTTP_CAPSULE_INCOMPLETE;
+      rx->value_left = value;
+      if (!rx->is_datagram || value == 0)
+	goto skip;
+      if (!is_draft03)
+	rx->state = HTTP_CAPSULE_RX_CONTEXT_ID;
+    }
+
+  if (rx->state == HTTP_CAPSULE_RX_CONTEXT_ID)
+    {
+      u8 *start = *pos;
+      u8 *context_end = start + clib_min (rx->value_left, (u64) (end - start));
+
+      value = http_capsule_read_varint (rx, pos, context_end);
+      rx->value_left -= *pos - start;
+      if (value == HTTP_INVALID_VARINT && rx->value_left != 0)
+	return HTTP_CAPSULE_INCOMPLETE;
+      if (value != 0)
+	goto skip;
+    }
+
+  if (rx->value_left > HTTP_UDP_PAYLOAD_MAX_LEN)
+    return HTTP_CAPSULE_INVALID;
+  rx->state = HTTP_CAPSULE_RX_PAYLOAD;
+  return HTTP_CAPSULE_NO_ERROR;
+
+skip:
+  rx->varint_len = 0;
+  rx->state = HTTP_CAPSULE_RX_SKIP;
+  return HTTP_CAPSULE_SKIP;
+}
+
+enum
+{
+  HTTP2_CAPSULE_TX_HEADER,
+  HTTP2_CAPSULE_TX_PAYLOAD,
+  HTTP2_CAPSULE_TX_START,
+};
 
 typedef struct
 {
@@ -307,7 +400,7 @@ typedef struct
   u16 payload_left; /* we can't send more than 65527 bytes */
   u32 padding : 30;
   u32 state : 2;
-} http_capsule_tx_ctx_t;
+} http2_capsule_tx_ctx_t;
 
 typedef enum
 {
@@ -419,11 +512,6 @@ typedef struct http_ctx_
       http_buffer_t tx_buf; /* message body from app to be sent */
       u32 control_data_len; /* start line / pseudo-headers + headers */
       u32 content_len_header_index;
-      union
-      {
-	u64 to_recv; /* remaining bytes of body to receive from transport */
-	http_capsule_rx_ctx_t capsule_ctx_rx;
-      };
       http_status_code_t status_code;
       http_req_method_t method;
       http_req_state_t req_state; /* state-machine state */
@@ -435,17 +523,18 @@ typedef struct http_ctx_
       u16 target_query_len;
       u8 *target;
       http_field_line_t *headers;
+      /* Receive state for ordinary HTTP messages and capsule tunnels. */
       union
       {
 	struct
 	{
+	  u64 to_recv; /* remaining bytes of body to receive from transport */
 	  u32 headers_offset;
 	  u32 headers_len;
 	  u64 body_len;
 	};
-	/* udp datagram capsule is max 8 bytes, unknown capsule are 2 variable-length integers (type
-	 * and length) */
-	u8 capsule_header_rx[HTTP_VARINT_MAX_LEN * 2];
+	u64 h1_capsule_skip_left;
+	http_capsule_rx_ctx_t capsule_rx;
       };
       union
       {
@@ -480,8 +569,8 @@ typedef struct http_ctx_
 	  int (*dispatch_headers_cb) (struct http_ctx_ *req, struct http_ctx_ *hc, u8 *n_emissions,
 				      clib_llist_index_t *next_ri);
 	  int (*dispatch_data_cb) (struct http_ctx_ *req, struct http_ctx_ *hc, u8 *n_emissions);
-	  u8 capsule_header_tx[HTTP_CAPSULE_HEADER_MAX_SIZE];
-	  http_capsule_tx_ctx_t capsule_ctx_tx;
+	  u8 capsule_header_tx[HTTP_UDP_PROXY_DATAGRAM_CAPSULE_OVERHEAD];
+	  http2_capsule_tx_ctx_t capsule_ctx_tx;
 	};
 	struct
 	{

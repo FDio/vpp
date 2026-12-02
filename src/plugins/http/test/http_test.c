@@ -442,6 +442,36 @@ http_test_udp_payload_datagram (vlib_main_t *vm)
   HTTP_TEST ((payload_offset == 4), "payload_offset=%u should be 4",
 	     payload_offset);
 
+  /* Context ID zero encoded in 2, 4 and 8 bytes. */
+  u8 wide_context_id[][11] = {
+    { 0x00, 0x03, 0x40, 0x00, 0x12 },
+    { 0x00, 0x05, 0x80, 0x00, 0x00, 0x00, 0x12 },
+    { 0x00, 0x09, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x12 },
+  };
+  for (int i = 0; i < ARRAY_LEN (wide_context_id); i++)
+    {
+      u8 *capsule = wide_context_id[i];
+      int capsule_len = capsule[1] + 2;
+
+      rv = http_decap_udp_payload_datagram (capsule, capsule_len, &payload_offset, &payload_len, 0);
+      HTTP_TEST (
+	(rv == HTTP_CAPSULE_NO_ERROR && payload_offset == capsule_len - 1 && payload_len == 1),
+	"'%U' should contain a one-byte UDP payload, offset=%u length=%llu", format_hex_bytes,
+	capsule, capsule_len, payload_offset, payload_len);
+
+      rv = http_decap_udp_payload_datagram (capsule, capsule_len - 2, &payload_offset, &payload_len,
+					    0);
+      HTTP_TEST ((rv == HTTP_CAPSULE_INCOMPLETE), "'%U' has an incomplete context ID",
+		 format_hex_bytes, capsule, capsule_len - 2);
+    }
+
+  /* The first capsule's Context ID extends past its declared length. */
+  u8 short_capsule[] = { 0x00, 0x01, 0x40, 0x00, 0x02, 0x00, 0x12 };
+  rv = http_decap_udp_payload_datagram (short_capsule, sizeof (short_capsule), &payload_offset,
+					&payload_len, 0);
+  HTTP_TEST ((rv == HTTP_CAPSULE_SKIP && payload_len == 3), "'%U' should skip the first capsule",
+	     format_hex_bytes, short_capsule, (int) sizeof (short_capsule));
+
   /* Type = 0x00, Len = incomplete */
   u8 invalid_input[] = { 0x00, 0x7B };
   rv = http_decap_udp_payload_datagram (invalid_input, sizeof (invalid_input), &payload_offset,
@@ -533,6 +563,58 @@ http_test_udp_payload_datagram (vlib_main_t *vm)
   HTTP_TEST ((rv == HTTP_CAPSULE_NO_ERROR && payload_len == HTTP_UDP_PAYLOAD_MAX_LEN),
 	     "max payload capsule should decap, payload_len=%llu", payload_len);
   vec_free (buffer);
+
+  return 0;
+}
+
+static int
+http_test_capsule_rx (vlib_main_t *vm)
+{
+  /* Eight-byte type, length and Context ID, followed by one UDP byte. */
+  u8 capsule[] = { [0] = 0xc0, [8] = 0xc0, [15] = 9, [16] = 0xc0, [24] = 0x12 };
+  u8 *end = capsule + sizeof (capsule);
+  for (u32 split = 0; split < sizeof (capsule) - 1; split++)
+    {
+      http_capsule_rx_ctx_t rx = {};
+      u8 *p = capsule;
+      http_capsule_error_t rv = http_capsule_parse_header (&rx, &p, capsule + split, 0);
+      HTTP_TEST (rv == HTTP_CAPSULE_INCOMPLETE && p == capsule + split,
+		 "capsule header incomplete at byte %u", split);
+
+      rv = http_capsule_parse_header (&rx, &p, end, 0);
+      HTTP_TEST (rv == HTTP_CAPSULE_NO_ERROR && rx.state == HTTP_CAPSULE_RX_PAYLOAD &&
+		   rx.varint_len == 0 && p == end - 1 && rx.value_left == 1,
+		 "capsule payload after a header split at byte %u", split);
+    }
+
+  http_capsule_rx_ctx_t rx = {};
+  u8 *p = capsule;
+  for (u8 *frame_end = capsule + 1; frame_end < end - 1; frame_end++)
+    {
+      http_capsule_error_t rv = http_capsule_parse_header (&rx, &p, frame_end, 0);
+      HTTP_TEST (rv == HTTP_CAPSULE_INCOMPLETE && p == frame_end,
+		 "capsule header accepts a one-byte frame at offset %u",
+		 (u32) (frame_end - capsule - 1));
+    }
+  http_capsule_error_t rv = http_capsule_parse_header (&rx, &p, end - 1, 0);
+  HTTP_TEST (rv == HTTP_CAPSULE_NO_ERROR && p == end - 1 && rx.value_left == 1,
+	     "capsule header completes before the payload frame");
+
+  /* The second Context ID byte must come from within the first capsule. */
+  u8 short_capsule[] = { 0x00, 0x01, 0x40, 0x00, 0x02, 0x00, 0x12 };
+  rx = (http_capsule_rx_ctx_t) {};
+  p = short_capsule;
+  rv = http_capsule_parse_header (&rx, &p, short_capsule + sizeof (short_capsule), 0);
+  HTTP_TEST (rv == HTTP_CAPSULE_SKIP && rx.state == HTTP_CAPSULE_RX_SKIP && rx.varint_len == 0 &&
+	       p == short_capsule + 3 && rx.value_left == 0,
+	     "capsule with a short Context ID leaves the next capsule available");
+
+  u8 draft03[] = { 0x00, 0x01, 0xc0 };
+  rx = (http_capsule_rx_ctx_t) {};
+  p = draft03;
+  rv = http_capsule_parse_header (&rx, &p, draft03 + sizeof (draft03), 1);
+  HTTP_TEST (rv == HTTP_CAPSULE_NO_ERROR && p == draft03 + 2 && rx.value_left == 1,
+	     "draft-03 capsule payload starts after the capsule length");
 
   return 0;
 }
@@ -6471,6 +6553,8 @@ test_http_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	res = http_test_hpack (vm);
       else if (unformat (input, "h2-frame"))
 	res = http_test_h2_frame (vm);
+      else if (unformat (input, "h2-capsule-rx"))
+	res = http_test_capsule_rx (vm);
       else if (unformat (input, "h2-window-update-scheduling"))
 	res = http_test_h2_window_update_scheduling (vm);
       else if (unformat (input, "h2-data-scheduling"))
@@ -6536,6 +6620,8 @@ test_http_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	  if ((res = http_test_hpack_too_large (vm)))
 	    goto done;
 	  if ((res = http_test_h2_frame (vm)))
+	    goto done;
+	  if ((res = http_test_capsule_rx (vm)))
 	    goto done;
 	  if ((res = http_test_h2_window_update_scheduling (vm)))
 	    goto done;
