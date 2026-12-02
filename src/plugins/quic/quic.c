@@ -704,8 +704,8 @@ quic_get_transport_endpoint (u32 ctx_index, clib_thread_index_t thread_index,
 }
 
 static int
-quic_session_attribute (u32 ctx_index, clib_thread_index_t thread_index,
-			u8 is_get, transport_endpt_attr_t *attr)
+quic_session_attribute (u32 ctx_index, clib_thread_index_t thread_index, u8 is_get,
+			transport_endpt_attr_t *attr)
 {
   quic_ctx_t *ctx;
 
