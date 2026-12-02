@@ -848,10 +848,22 @@ svm_fifo_unset_event (svm_fifo_t * f)
   clib_atomic_swap_acq_n (&f->signals->has_event, 0);
 }
 
+/*
+ * Dequeue notifications are a handshake. A producer out of space requests a notification and then
+ * checks the fifo again, while the consumer dequeues and then checks for requests. Each side stores
+ * and then loads what the other stores, so each store must be ordered before the load that follows
+ * it, or both sides can miss each other and nobody notifies. Acquire and release don't order that.
+ * Requests and has_deq_ntf resets are seq-cst rmws, which later loads can't pass on x86 or Arm.
+ * Consumers load requests seq-cst, which on Arm orders them after the dequeue's store-release of
+ * head. On x86 only a locked instruction or a fence would order the dequeue, so a short window
+ * remains there, while the head store is in the store buffer.
+ */
+
 /**
  * Set specific want notification flag
  *
- * For list of flags see @ref svm_fifo_deq_ntf_t
+ * For list of flags see @ref svm_fifo_deq_ntf_t. Seq-cst, so the request is ordered before later
+ * loads, e.g., a recheck of the fifo's space
  *
  * @param f		fifo
  * @param ntf_type	type of notification requested
@@ -859,7 +871,7 @@ svm_fifo_unset_event (svm_fifo_t * f)
 static inline void
 svm_fifo_add_want_deq_ntf (svm_fifo_t * f, u8 ntf_type)
 {
-  __atomic_or_fetch (&f->signals->want_deq_ntf, ntf_type, __ATOMIC_RELEASE);
+  __atomic_or_fetch (&f->signals->want_deq_ntf, ntf_type, __ATOMIC_SEQ_CST);
 }
 
 /**
@@ -932,21 +944,23 @@ svm_fifo_has_deq_ntf (svm_fifo_t *f)
  *
  * The fifo generates only one event per SVM_FIFO_WANT_NOTIF_IF_FULL
  * request and sets has_ntf. To received new events the flag must be
- * cleared using this function.
+ * cleared using this function. The reset is ordered before later loads,
+ * e.g., a check of the fifo's space, see above
  *
  * @param f	fifo
  */
 static inline void
 svm_fifo_reset_has_deq_ntf (svm_fifo_t * f)
 {
-  f->signals->has_deq_ntf = 0;
+  __atomic_exchange_n (&f->signals->has_deq_ntf, 0, __ATOMIC_SEQ_CST);
 }
 
 /**
  * Check if fifo needs dequeue notification
  *
  * Determines based on notification request flags and state of the fifo if
- * an event should be generated.
+ * an event should be generated. Requests are loaded seq-cst, see above, so
+ * the loads that follow are ordered after the dequeue too
  *
  * @param f		fifo
  * @param n_last_deq	number of bytes last dequeued
@@ -955,7 +969,7 @@ svm_fifo_reset_has_deq_ntf (svm_fifo_t * f)
 static inline u8
 svm_fifo_needs_deq_ntf (svm_fifo_t * f, u32 n_last_deq)
 {
-  u32 want_ntf = svm_fifo_get_want_deq_ntf (f);
+  u32 want_ntf = __atomic_load_n (&f->signals->want_deq_ntf, __ATOMIC_SEQ_CST);
 
   if (want_ntf == SVM_FIFO_NO_DEQ_NOTIF)
     return 0;
