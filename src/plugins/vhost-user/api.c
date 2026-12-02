@@ -11,12 +11,12 @@
 
 #include <vnet/interface.h>
 #include <vnet/api_errno.h>
-#include <vhost/vhost_user.h>
+#include <vhost-user/vhost_user.h>
 #include <vnet/ethernet/ethernet.h>
 #include <vnet/ethernet/ethernet_types_api.h>
 
-#include <vhost/vhost_user.api_enum.h>
-#include <vhost/vhost_user.api_types.h>
+#include <vhost-user/vhost_user.api_enum.h>
+#include <vhost-user/vhost_user.api_types.h>
 
 #define REPLY_MSG_ID_BASE msg_id_base
 #include <vlibapi/api_helper_macros.h>
@@ -308,7 +308,7 @@ static void
   vec_free (ifaces);
 }
 
-#include <vhost/vhost_user.api.c>
+#include <vhost-user/vhost_user.api.c>
 static clib_error_t *
 vhost_user_api_hookup (vlib_main_t * vm)
 {

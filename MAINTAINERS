@@ -129,10 +129,10 @@ M:	Steven Luong <sluong@cisco.com>
 F:	src/plugins/tap/
 
 VNET Vhost User Driver
-I:	vhost
-Y:	src/plugins/vhost/FEATURE.yaml
+I:	vhost-user
+Y:	src/plugins/vhost-user/FEATURE.yaml
 M:	Steven Luong <sluong@cisco.com>
-F:	src/plugins/vhost
+F:	src/plugins/vhost-user
 
 VNET Native Virtio Drivers
 I:	virtio

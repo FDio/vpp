@@ -6,8 +6,8 @@
 #ifndef __VIRTIO_VHOST_USER_H__
 #define __VIRTIO_VHOST_USER_H__
 
-#include <vhost/virtio_std.h>
-#include <vhost/vhost_std.h>
+#include <vhost-user/virtio_std.h>
+#include <vhost-user/vhost_std.h>
 
 /* vhost-user data structures */
 
