@@ -37,6 +37,7 @@ typedef struct
   u32 host_len;
   u8 host_parsed;
   u8 is_options;
+  u8 expect_continue;
   u8 *path;
   u32 path_len;
   u32 query_offset; /**< Offset of '?' within :path, or path_len if absent. */
@@ -54,7 +55,11 @@ typedef struct
 
 typedef struct
 {
-  http_status_code_t sc;
+  union
+  {
+    http_status_code_t sc;
+    u16 wire_status;
+  };
   u8 send_content_length;
   u64 content_len;
   u8 *server_name;

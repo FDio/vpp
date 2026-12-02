@@ -534,7 +534,7 @@ hpack_validate_request_pseudo_headers (hpack_request_control_data_t *cd, u8 enab
 }
 
 always_inline hpack_error_t
-hpack_parse_status_code (u8 *value, u32 value_len, http_status_code_t *sc)
+hpack_parse_status_code (u8 *value, u32 value_len, u16 *wire_status)
 {
   u16 status_code = 0;
   u8 *p;
@@ -552,7 +552,7 @@ hpack_parse_status_code (u8 *value, u32 value_len, http_status_code_t *sc)
       return HPACK_ERROR_PROTOCOL;
     }
   HTTP_DBG (1, "status code: %d", status_code);
-  *sc = http_sc_by_u16 (status_code);
+  *wire_status = status_code;
 
   return HPACK_ERROR_NONE;
 }
@@ -654,7 +654,7 @@ hpack_parse_resp_pseudo_header (u8 *name, u32 name_len, u8 *value,
 	  if (control_data->parsed_bitmap & HPACK_PSEUDO_HEADER_STATUS_PARSED)
 	    return HPACK_ERROR_PROTOCOL;
 	  control_data->parsed_bitmap |= HPACK_PSEUDO_HEADER_STATUS_PARSED;
-	  return hpack_parse_status_code (value, value_len, &control_data->sc);
+	  return hpack_parse_status_code (value, value_len, &control_data->wire_status);
 	}
       return HPACK_ERROR_PROTOCOL;
     default:
@@ -814,6 +814,8 @@ hpack_decode_request (u8 *src, u8 *end, u8 *dst, u32 dst_len,
 	  control_data->host = value;
 	  control_data->host_len = value_len;
 	}
+      else if (name_len == 6 && !control_data->expect_continue && !memcmp (name, "expect", 6))
+	control_data->expect_continue = http_expect_has_continue ((const char *) value, value_len);
       vec_add2 (*headers, header, 1);
       header->name_offset = name - control_data->headers;
       header->name_len = name_len;
@@ -890,8 +892,6 @@ hpack_decode_response (u8 *src, u8 *end, u8 *dst, u32 dst_len,
 	message_error = 1;
     }
   control_data->control_data_len = dst_len - b_left;
-  if (!(control_data->parsed_bitmap & HPACK_PSEUDO_HEADER_STATUS_PARSED))
-    message_error = 1;
   return message_error ? HPACK_ERROR_PROTOCOL : HPACK_ERROR_NONE;
 }
 

@@ -262,6 +262,50 @@ http3_stream_discard_rx (http_ctx_t *stream)
     http_io_ts_program_rx_evt (stream, n_deq);
 }
 
+static void
+http3_discard_upload (http_ctx_t *req)
+{
+  http_buffer_free (&req->tx_buf);
+  http_io_as_drain_all (req);
+  req->req_flags |= HTTP_REQ_F_TX_EOF | HTTP_REQ_F_TX_CANCELLED;
+  req->req_flags &= ~HTTP_REQ_F_TX_PTR_WAIT_CONTINUE;
+}
+
+static bool
+http3_finish_upload_abort (http_ctx_t *stream, http_ctx_t *req)
+{
+  if (!(req->req_flags & HTTP_REQ_F_TX_ABORT_PENDING))
+    return false;
+
+  req->req_flags &= ~HTTP_REQ_F_TX_ABORT_PENDING;
+  http3_set_application_error_code (stream, HTTP3_ERROR_REQUEST_CANCELLED);
+  http_reset_transport_stream (stream);
+  return true;
+}
+
+static void
+http3_send_continue (http_ctx_t *stream, http_ctx_t *req)
+{
+  if (http_req_rx_body_pending (req) && !(req->req_flags & HTTP_REQ_F_PEER_CLOSED))
+    {
+      hpack_response_control_data_t control = { .sc = HTTP_STATUS_CONTINUE };
+      u8 fh[HTTP3_FRAME_HEADER_MAX_LEN];
+      vec_reset_length (http_tx_buf (stream));
+      qpack_serialize_response (0, 0, &control, &http_tx_buf (stream));
+      u32 len = vec_len (http_tx_buf (stream));
+      u32 fh_len = http3_frame_header_write (HTTP3_FRAME_TYPE_HEADERS, len, fh);
+      svm_fifo_seg_t segs[2] = { { fh, fh_len }, { http_tx_buf (stream), len } };
+      if (!http_io_ts_write_segs (stream, segs, 2, 0, 1))
+	{
+	  http_io_ts_add_want_deq_ntf (stream);
+	  return;
+	}
+      http_io_ts_after_write (stream, 0);
+      http_stats_responses_sent_inc (stream->c_thread_index);
+    }
+  req->req_flags &= ~HTTP_REQ_F_RX_CONTINUE_PENDING;
+}
+
 static_always_inline int
 http3_stream_ctx_reset (http_ctx_t *old_stream, http_ctx_t *req)
 {
@@ -275,7 +319,8 @@ http3_stream_ctx_reset (http_ctx_t *old_stream, http_ctx_t *req)
   ASSERT (!(old_stream->flags & HTTP_CONN_F_IS_SERVER));
 
   /* confirm close if quic was waiting for us to read all data */
-  if (old_stream->state == HTTP_CONN_STATE_TRANSPORT_CLOSED)
+  if (!http3_finish_upload_abort (old_stream, req) &&
+      old_stream->state == HTTP_CONN_STATE_TRANSPORT_CLOSED)
     http_close_transport_stream (old_stream);
 
   hc = http_ctx_get_w_thread (hc_index, thread_index);
@@ -301,6 +346,11 @@ http3_stream_ctx_reset (http_ctx_t *old_stream, http_ctx_t *req)
     }
   new_stream->http_req_index = req_index;
   req->hr_hc_index = new_stream->hc_hc_index;
+  /* FIFO uploads can still have a producer after cancellation. */
+  if (req->tx_buf.type == HTTP_BUFFER_PTR &&
+      (req->req_flags & (HTTP_REQ_F_TX_EXPECT_CONTINUE | HTTP_REQ_F_TX_CANCELLED)) ==
+	(HTTP_REQ_F_TX_EXPECT_CONTINUE | HTTP_REQ_F_TX_CANCELLED))
+    req->req_flags &= ~(HTTP_REQ_F_TX_EOF | HTTP_REQ_F_TX_CANCELLED);
   return 0;
 }
 
@@ -358,9 +408,10 @@ http3_conn_init (u32 parent_index, clib_thread_index_t thread_index, http_ctx_t 
   hc->peer_max_push_id = HTTP_INVALID_VARINT;
   hc->peer_goaway_id = HTTP_INVALID_VARINT;
   hc->settings = hm->h3_settings;
-  /* adjust settings according to app rx_fifo size */
+  /* Clients need app RX FIFO space for an unread Continue record and the final reply metadata. */
+  u32 msg_space = (hc->flags & HTTP_CONN_F_IS_SERVER ? 1 : 2) * sizeof (http_msg_t);
   hc->settings.max_field_section_size =
-    clib_min (hc->settings.max_field_section_size, hc->hc_app_rx_fifo_size - sizeof (http_msg_t));
+    clib_min (hc->settings.max_field_section_size, hc->hc_app_rx_fifo_size - msg_space);
   http_stats_ctrl_streams_opened_inc (thread_index);
 
   vec_reset_length (http_tx_buf (ctrl_stream));
@@ -504,10 +555,32 @@ http3_stream_app_close_tunnel (http_ctx_t *req, http_ctx_t *stream, u8 is_shutdo
 /*************************************/
 
 static void
+http3_client_tx_complete (http_ctx_t *req, transport_send_params_t *sp)
+{
+  if (!(req->req_flags & HTTP_REQ_F_RX_HEADERS_RECEIVED))
+    http_req_state_change (req, HTTP_REQ_STATE_WAIT_TRANSPORT_REPLY);
+  else if (req->req_state == HTTP_REQ_STATE_WAIT_APP_METHOD)
+    {
+      /* Opening a replacement stream can relocate the session pool. Defer it
+	 until the session-node custom-TX caller has returned. */
+      session_t *as = session_get (req->c_s_index, req->c_thread_index);
+      req->stream_reuse_pending = 1;
+      http_req_state_change (req, HTTP_REQ_STATE_IDLE);
+      /* Keep producer events coalesced until the RPC reactivates TX. */
+      svm_fifo_set_event (as->tx_fifo);
+      if (sp)
+	http_req_deschedule (req, sp);
+      else
+	transport_connection_deschedule (&req->connection);
+      session_send_rpc_evt_to_thread_force (req->c_thread_index, http3_stream_ctx_reset_rpc,
+					    uword_to_pointer (as->handle, void *));
+    }
+}
+
+static void
 http3_stream_tx_complete (http_ctx_t *stream, http_ctx_t *req, transport_send_params_t *sp)
 {
   http_buffer_free (&req->tx_buf);
-  req->tx_buf.vft = 0;
   if (!(stream->flags & HTTP_CONN_F_IS_SERVER) && (req->req_flags & HTTP_REQ_F_APP_CLOSED) &&
       http3_stream_cancel_rx (stream, req))
     return;
@@ -518,26 +591,8 @@ http3_stream_tx_complete (http_ctx_t *stream, http_ctx_t *req, transport_send_pa
     }
   else
     {
-      if (!(req->req_flags & HTTP_REQ_F_RX_HEADERS_RECEIVED))
-	http_req_state_change (req, HTTP_REQ_STATE_WAIT_TRANSPORT_REPLY);
       http_half_close_transport_stream (stream);
-      if ((req->req_flags & HTTP_REQ_F_RX_HEADERS_RECEIVED) &&
-	  req->req_state == HTTP_REQ_STATE_WAIT_APP_METHOD)
-	{
-	  /* Opening a replacement stream can relocate the session pool. Defer it
-	   * until the session-node custom-TX caller has returned. */
-	  session_t *as = session_get (req->c_s_index, req->c_thread_index);
-	  req->stream_reuse_pending = 1;
-	  http_req_state_change (req, HTTP_REQ_STATE_IDLE);
-	  /* Keep producer events coalesced until the RPC reactivates TX. */
-	  svm_fifo_set_event (as->tx_fifo);
-	  if (sp)
-	    http_req_deschedule (req, sp);
-	  else
-	    transport_connection_deschedule (&req->connection);
-	  session_send_rpc_evt_to_thread_force (req->c_thread_index, http3_stream_ctx_reset_rpc,
-						uword_to_pointer (as->handle, void *));
-	}
+      http3_client_tx_complete (req, sp);
     }
 }
 
@@ -677,8 +732,9 @@ http3_req_state_wait_app_method (http_ctx_t *stream, http_ctx_t *req, transport_
   u8 fh_len;
   http_req_state_t new_state = HTTP_REQ_STATE_WAIT_TRANSPORT_REPLY;
 
+  req->response_is_informational = 0;
   req->req_flags &= ~(HTTP_REQ_F_RX_STREAMING | HTTP_REQ_F_RX_EOF | HTTP_REQ_F_RX_HEADERS_RECEIVED |
-		      HTTP_REQ_F_RX_TRAILERS | HTTP_REQ_F_PEER_CLOSED);
+		      HTTP_REQ_F_RX_TRAILERS | HTTP_REQ_F_PEER_CLOSED | HTTP_REQ_F_TX_BODY_STARTED);
   http_get_app_msg (req, &msg, 1);
   ASSERT (msg.type == HTTP_MSG_REQUEST);
   if (msg.data.type == HTTP_MSG_DATA_STREAMING &&
@@ -769,6 +825,8 @@ http3_req_state_wait_app_method (http_ctx_t *stream, http_ctx_t *req, transport_
   if (msg.data.headers_len)
     app_headers = http_get_app_header_list (req, &msg);
 
+  http_req_set_tx_expect (req, &msg);
+
   qpack_serialize_request (app_headers, msg.data.headers_len, &control_data, &http_tx_buf (stream));
 
   headers_len = vec_len (http_tx_buf (stream));
@@ -800,8 +858,15 @@ http3_req_state_wait_app_method (http_ctx_t *stream, http_ctx_t *req, transport_
   http_req_state_change (req, new_state);
   if (msg.data.type == HTTP_MSG_DATA_STREAMING)
     sp->bytes_dequeued += sizeof (msg) + msg.data.target_path_len + msg.data.headers_len;
+  else if (req->req_flags & HTTP_REQ_F_TX_EXPECT_CONTINUE)
+    http_io_as_dequeue_notify (req, sizeof (msg));
   http_stats_requests_sent_inc (stream->c_thread_index);
 
+  if (PREDICT_FALSE (req->req_flags & HTTP_REQ_F_TX_PTR_WAIT_CONTINUE))
+    {
+      sp->tx_offset = sizeof (uword);
+      return HTTP_SM_STOP;
+    }
   if (msg.data.type == HTTP_MSG_DATA_STREAMING && !http_io_as_max_read (req))
     {
       if (req->req_flags & HTTP_REQ_F_TX_EOF)
@@ -850,6 +915,8 @@ http3_req_state_app_io_more_streaming_data (http_ctx_t *stream, http_ctx_t *req,
   n_written = http_io_ts_write_segs (stream, segs, n_segs + 1, sp, 0);
   *n_sent += n_written;
   ASSERT (n_written == n_read + segs[0].len);
+  if (req->req_flags & HTTP_REQ_F_TX_EXPECT_CONTINUE)
+    req->req_flags |= HTTP_REQ_F_TX_BODY_STARTED;
   http_buffer_drain (&req->tx_buf, n_read);
   if ((req->req_flags & HTTP_REQ_F_TX_EOF) && !http_io_as_max_read (req))
     http3_stream_tx_complete (stream, req, sp);
@@ -904,6 +971,8 @@ http3_req_state_app_io_more_data (http_ctx_t *stream, http_ctx_t *req, transport
   *n_sent += n_written;
   n_written -= fh_len;
   ASSERT (n_written == n_read);
+  if (req->req_flags & HTTP_REQ_F_TX_EXPECT_CONTINUE)
+    req->req_flags |= HTTP_REQ_F_TX_BODY_STARTED;
   http_buffer_drain (hb, n_written);
   finished = (http_buffer_bytes_left (hb) == 0);
 
@@ -917,8 +986,9 @@ http3_req_state_app_io_more_data (http_ctx_t *stream, http_ctx_t *req, transport
       else
 	{
 	  /* all done, close stream for sending */
+	  http_buffer_free (hb);
 	  http_half_close_transport_stream (stream);
-	  http_req_state_change (req, HTTP_REQ_STATE_WAIT_TRANSPORT_REPLY);
+	  http3_client_tx_complete (req, sp);
 	}
     }
 
@@ -1300,6 +1370,12 @@ http3_req_state_wait_transport_method (http_ctx_t *stream, http_ctx_t *req,
 
   msg.type = HTTP_MSG_REQUEST;
   msg.method_type = req->method;
+  msg.data.flags = 0;
+  if (control_data.expect_continue && !(req->req_flags & HTTP_REQ_F_IS_TUNNEL))
+    {
+      req->req_flags |= HTTP_REQ_F_RX_EXPECT_CONTINUE;
+      msg.data.flags = HTTP_MSG_DATA_F_EXPECT_CONTINUE;
+    }
   msg.data.type =
     req->req_flags & HTTP_REQ_F_RX_STREAMING ? HTTP_MSG_DATA_STREAMING : HTTP_MSG_DATA_INLINE;
   msg.data.len = req->control_data_len;
@@ -1387,39 +1463,53 @@ http3_req_state_wait_transport_reply (http_ctx_t *stream, http_ctx_t *req,
       return HTTP_SM_ERROR;
     }
 
-  req->control_data_len = control_data.control_data_len;
-  req->headers_offset = control_data.headers - wrk->header_list;
-  req->headers_len = control_data.headers_len;
-  req->status_code = control_data.sc;
-  req->body_len = 0;
-  /* coverity[overflow_assign] - ~0 is truncated to ~0 */
-  req->content_len_header_index = control_data.content_len_header_index;
-
   if (!(control_data.parsed_bitmap & HPACK_PSEUDO_HEADER_STATUS_PARSED))
     {
-      HTTP_DBG (1, ":status pseudo-header missing in request");
+      HTTP_DBG (1, ":status pseudo-header missing in response");
       http3_stream_terminate (stream, req, HTTP3_ERROR_MESSAGE_ERROR);
       return HTTP_SM_STOP;
     }
 
+  req->control_data_len = control_data.control_data_len;
+  req->headers_offset = control_data.headers - wrk->header_list;
+  req->headers_len = control_data.headers_len;
+  req->status_code = http_sc_by_u16 (control_data.wire_status);
+  req->body_len = 0;
+  /* coverity[overflow_assign] - ~0 is truncated to ~0 */
+  req->content_len_header_index = control_data.content_len_header_index;
+
   /* Informational headers do not start or complete the response body. */
-  if (http_status_code_str[req->status_code][0] == '1')
+  if (control_data.wire_status < 200)
     {
+      if (control_data.content_len_header_index != ~0)
+	{
+	  http3_stream_terminate (stream, req, HTTP3_ERROR_MESSAGE_ERROR);
+	  return HTTP_SM_STOP;
+	}
+      req->response_is_informational = 1;
+      if (control_data.wire_status == 100)
+	http_req_notify_continue (req);
       req->fh.length = 0;
       return HTTP_SM_CONTINUE;
     }
 
+  req->response_is_informational = 0;
   bool success = http_status_is_success (req->status_code);
   /* Rejections may stop the upload; successful responses can be full-duplex. */
-  if (!success && http_req_tx_streaming_pending (req))
+  bool expecting = (req->req_flags & HTTP_REQ_F_TX_EXPECT_CONTINUE) && req->tx_buf.vft;
+  if ((expecting && !(req->req_flags & HTTP_REQ_F_TX_BODY_STARTED)) ||
+      (!success && (expecting || http_req_tx_streaming_pending (req))))
     {
-      http_buffer_free (&req->tx_buf);
-      req->tx_buf.vft = 0;
-      http_io_as_drain_all (req);
-      req->req_flags |= HTTP_REQ_F_TX_EOF | HTTP_REQ_F_TX_CANCELLED;
-      http_half_close_transport_stream (stream);
-      if (req->req_flags & HTTP_REQ_F_PEER_CLOSED)
-	stream->state = HTTP_CONN_STATE_TRANSPORT_CLOSED;
+      http3_discard_upload (req);
+      if (req->req_flags & HTTP_REQ_F_TX_STREAMING)
+	{
+	  http_half_close_transport_stream (stream);
+	  if (req->req_flags & HTTP_REQ_F_PEER_CLOSED)
+	    stream->state = HTTP_CONN_STATE_TRANSPORT_CLOSED;
+	}
+      else
+	/* Preserve response RX before resetting the truncated fixed-length request. */
+	req->req_flags |= HTTP_REQ_F_TX_ABORT_PENDING;
     }
 
   if ((req->req_flags & HTTP_REQ_F_IS_TUNNEL) && success)
@@ -1469,7 +1559,7 @@ http3_req_state_wait_transport_reply (http_ctx_t *stream, http_ctx_t *req,
 	  new_state = HTTP_REQ_STATE_TRANSPORT_IO_MORE_STREAMING_DATA;
 	  res = HTTP_SM_CONTINUE;
 	}
-      else if (http_req_tx_streaming_pending (req))
+      else if (req->tx_buf.vft)
 	http_req_rx_mark_eof (req);
       else
 	{
@@ -1483,6 +1573,7 @@ http3_req_state_wait_transport_reply (http_ctx_t *stream, http_ctx_t *req,
 
   msg.type = HTTP_MSG_REPLY;
   msg.code = req->status_code;
+  msg.data.flags = 0;
   msg.data.len = req->control_data_len;
   msg.data.headers_offset = req->headers_offset;
   msg.data.headers_len = req->headers_len;
@@ -1644,7 +1735,7 @@ http3_req_state_transport_io_more_data (http_ctx_t *stream, http_ctx_t *req,
 	{
 	  /* we are done wait for the next app request */
 	  http_req_state_change (req, HTTP_REQ_STATE_WAIT_APP_METHOD);
-	  if (http_req_tx_streaming_pending (req))
+	  if (req->tx_buf.vft)
 	    http_req_rx_mark_eof (req);
 	  else
 	    {
@@ -1841,11 +1932,11 @@ static http3_sm_handler tx_state_funcs[HTTP_REQ_N_STATES] = {
   0, /* transport io more data */
   0, /* wait transport method */
   http3_req_state_wait_app_reply,
-  http3_req_state_app_io_more_data,
+  0, /* app io more data */
   http3_req_state_tunnel_tx,
   http3_req_state_udp_tunnel_tx,
   http3_req_state_udp_tunnel_draft03_tx,
-  http3_req_state_app_io_more_streaming_data,
+  0, /* app io more streaming data */
 };
 
 static http3_sm_handler rx_state_funcs[HTTP_REQ_N_STATES] = {
@@ -1864,10 +1955,14 @@ static http3_sm_handler rx_state_funcs[HTTP_REQ_N_STATES] = {
   http3_req_state_transport_io_more_streaming_data,
 };
 
-static_always_inline int
-http3_req_state_is_tx_valid (http_ctx_t *req)
+static_always_inline http3_sm_handler
+http3_req_tx_handler (http_ctx_t *req)
 {
-  return http_req_tx_streaming_pending (req) || tx_state_funcs[req->req_state];
+  /* Response processing can change the request state while the upload is active. */
+  if (req->tx_buf.vft)
+    return (req->req_flags & HTTP_REQ_F_TX_STREAMING) ? http3_req_state_app_io_more_streaming_data :
+							http3_req_state_app_io_more_data;
+  return tx_state_funcs[req->req_state];
 }
 
 static_always_inline http3_error_t
@@ -1879,9 +1974,7 @@ http3_req_run_tx_state_machine (http_ctx_t *stream, http_ctx_t *req, transport_s
 
   do
     {
-      http3_sm_handler handler = http_req_tx_streaming_pending (req) ?
-				   http3_req_state_app_io_more_streaming_data :
-				   tx_state_funcs[req->req_state];
+      http3_sm_handler handler = http3_req_tx_handler (req);
       res = handler (stream, req, sp, &error, &n_sent);
       if (res == HTTP_SM_ERROR)
 	{
@@ -2287,7 +2380,7 @@ http3_stream_rx_closed (http_ctx_t *stream, http_ctx_t *req)
 		}
 	      http_app_worker_rx_notify (req);
 	    }
-	  if (http_req_tx_streaming_pending (req))
+	  if (req->tx_buf.vft)
 	    http_req_rx_mark_eof (req);
 	  else
 	    http3_stream_ctx_reset (stream, req);
@@ -2329,6 +2422,7 @@ http3_stream_rx_closed (http_ctx_t *stream, http_ctx_t *req)
       http_req_state_change (req, stream->flags & HTTP_CONN_F_IS_SERVER ?
 				    HTTP_REQ_STATE_WAIT_APP_REPLY :
 				    HTTP_REQ_STATE_IDLE);
+      http3_finish_upload_abort (stream, req);
       session_transport_closing_notify (&req->connection);
     }
 }
@@ -2408,7 +2502,9 @@ http3_stream_transport_rx_req (http_ctx_t *req, http_ctx_t *stream, http_req_sta
 	    }
 	  if (req->req_state != headers_state &&
 	      !(!(stream->flags & HTTP_CONN_F_IS_SERVER) &&
-		req->req_state == HTTP_REQ_STATE_APP_IO_MORE_STREAMING_DATA))
+		(req->req_state == HTTP_REQ_STATE_APP_IO_MORE_STREAMING_DATA ||
+		 (req->req_state == HTTP_REQ_STATE_APP_IO_MORE_DATA &&
+		  (req->req_flags & HTTP_REQ_F_TX_EXPECT_CONTINUE)))))
 	    {
 	      HTTP_DBG (1, "unexpected frame, state: %U", format_http_req_state, req->req_state);
 	      err = HTTP3_ERROR_FRAME_UNEXPECTED;
@@ -2418,6 +2514,12 @@ http3_stream_transport_rx_req (http_ctx_t *req, http_ctx_t *stream, http_req_sta
 	  break;
 	case HTTP3_FRAME_TYPE_DATA:
 	  HTTP_DBG (1, "data received");
+	  if (!(stream->flags & HTTP_CONN_F_IS_SERVER) && req->fh.length &&
+	      req->response_is_informational)
+	    {
+	      http3_stream_terminate (stream, req, HTTP3_ERROR_MESSAGE_ERROR);
+	      goto done;
+	    }
 	  if (req->req_flags & HTTP_REQ_F_RX_TRAILERS)
 	    {
 	      err = HTTP3_ERROR_FRAME_UNEXPECTED;
@@ -2697,13 +2799,26 @@ http3_app_tx_callback (http_ctx_t *stream, u32 req_index, transport_send_params_
       http_req_deschedule (req, sp);
       return;
     }
-  if (!http3_req_state_is_tx_valid (req))
+  if (PREDICT_FALSE (req->req_flags & HTTP_REQ_F_RX_EXPECT_CONTINUE) &&
+      http_req_read_app_continue (stream, req, sp) && !http_io_as_max_read (req))
+    return;
+  if (PREDICT_FALSE (req->req_flags & HTTP_REQ_F_RX_CONTINUE_PENDING))
+    {
+      http3_send_continue (stream, req);
+      if (req->req_flags & HTTP_REQ_F_RX_CONTINUE_PENDING)
+	{
+	  http_req_deschedule (req, sp);
+	  return;
+	}
+    }
+  if (!http3_req_tx_handler (req))
     {
       if ((req->req_state == HTTP_REQ_STATE_TRANSPORT_IO_MORE_DATA ||
 	   req->req_state == HTTP_REQ_STATE_TRANSPORT_IO_MORE_STREAMING_DATA) &&
 	  (stream->flags & HTTP_CONN_F_IS_SERVER))
 	{
 	  /* server app might send error earlier */
+	  req->req_flags &= ~HTTP_REQ_F_RX_EXPECT_CONTINUE;
 	  if (http3_stream_cancel_rx (stream, req))
 	    return;
 	  http_req_state_change (req, HTTP_REQ_STATE_WAIT_APP_REPLY);
@@ -2769,6 +2884,25 @@ http3_app_close_callback (http_ctx_t *stream, u32 req_index, clib_thread_index_t
   else
     http_req_app_close (req, is_shutdown);
 
+  if (req->req_flags & HTTP_REQ_F_TX_PTR_WAIT_CONTINUE)
+    {
+      if (is_shutdown)
+	return;
+      http3_discard_upload (req);
+      if (!(req->req_flags & HTTP_REQ_F_IS_PARENT))
+	{
+	  http3_stream_terminate (stream, req, HTTP3_ERROR_REQUEST_CANCELLED);
+	  return;
+	}
+    }
+  if (req->req_flags & HTTP_REQ_F_TX_CANCELLED)
+    {
+      if (is_shutdown)
+	return;
+      http_io_as_drain_all (req);
+      http3_finish_upload_abort (stream, req);
+    }
+
   if (http_req_tx_streaming_pending (req))
     {
       if (!http_io_as_max_read (req))
@@ -2781,6 +2915,7 @@ http3_app_close_callback (http_ctx_t *stream, u32 req_index, clib_thread_index_t
   /* EOF can precede parsing the message metadata. */
   if ((req->req_state == HTTP_REQ_STATE_WAIT_APP_METHOD ||
        req->req_state == HTTP_REQ_STATE_WAIT_APP_REPLY) &&
+      !(req->req_flags & HTTP_REQ_F_TX_CANCELLED) &&
       http_io_as_max_read (req) >= sizeof (http_msg_t))
     {
       http_msg_t msg;
@@ -2986,6 +3121,8 @@ http3_transport_conn_reschedule_callback (http_ctx_t *stream)
   if (stream->http_req_index == SESSION_INVALID_INDEX || http3_stream_close_if_conn_closed (stream))
     return;
   req = http_ctx_get_w_thread (stream->http_req_index, stream->c_thread_index);
+  if (req->req_flags & HTTP_REQ_F_RX_CONTINUE_PENDING)
+    http3_send_continue (stream, req);
   if (transport_connection_is_descheduled (&req->connection))
     transport_connection_reschedule (&req->connection);
 }
@@ -3131,7 +3268,7 @@ http3_transport_stream_close_callback (http_ctx_t *stream)
 	  /* FIN can precede RX, including when the client already half-closed TX. */
 	  req->req_flags |= HTTP_REQ_F_PEER_CLOSED;
 	  if (!(stream->flags & HTTP_CONN_F_IS_SERVER) && req->method == HTTP_REQ_HEAD &&
-	      !http_req_tx_streaming_pending (req))
+	      !req->tx_buf.vft)
 	    stream->state = HTTP_CONN_STATE_TRANSPORT_CLOSED;
 	  if (req->req_flags & HTTP_REQ_F_RX_PROCESSING)
 	    return;
@@ -3168,7 +3305,7 @@ http3_transport_stream_close_callback (http_ctx_t *stream)
 static_always_inline int
 http3_stream_reset_is_ignored (http_ctx_t *req, int error_code)
 {
-  return req->req_state == HTTP_REQ_STATE_WAIT_APP_METHOD && !http_req_tx_streaming_pending (req) &&
+  return req->req_state == HTTP_REQ_STATE_WAIT_APP_METHOD && !req->tx_buf.vft &&
 	 (error_code == HTTP3_ERROR_NO_ERROR || error_code == HTTP3_ERROR_REQUEST_REJECTED);
 }
 
@@ -3381,6 +3518,7 @@ const static http_engine_vft_t http3_engine = {
   .req_get_connection = http3_req_get_connection,
   .format_req = http3_format_req,
   .app_tx_callback = http3_app_tx_callback,
+  .send_continue = http3_send_continue,
   .app_rx_evt_callback = http3_app_rx_evt_callback,
   .app_close_callback = http3_app_close_callback,
   .app_reset_callback = http3_app_reset_callback,
@@ -3403,7 +3541,6 @@ clib_error_t *
 http3_init (vlib_main_t *vm)
 {
   http_main_t *hm = &http_main;
-
   hm->h3_settings = http3_default_conn_settings;
   hm->h3_settings.max_field_section_size = 1 << 14; /* by default unlimited */
   hm->h3_settings.enable_connect_protocol = 1;	    /* enable extended connect */
