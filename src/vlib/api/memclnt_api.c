@@ -220,7 +220,10 @@ vl_api_get_api_msg_json_t_handler (vl_api_get_api_msg_json_t *mp)
 
   vl_api_registration_t *rp = vl_api_client_index_to_registration (mp->client_index);
   if (rp == 0)
-    goto done;
+    {
+      vec_free (name);
+      return;
+    }
 
   vec_foreach (f, am->desc_files)
     for (u32 i = 0; rv && i < f[0]->n_msgs; i++)
@@ -240,11 +243,10 @@ vl_api_get_api_msg_json_t_handler (vl_api_get_api_msg_json_t *mp)
 	rv = 0;
       }
   vec_add1 (s, 0);
+  vec_free (name);
 
   REPLY_MACRO3_END (VL_API_GET_API_MSG_JSON_REPLY, vec_len (s),
 		    ({ vl_api_c_string_to_api_string ((char *) s, &rmp->json); }));
-done:
-  vec_free (name);
 }
 
 #define foreach_vlib_api_msg                                                                       \
