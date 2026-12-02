@@ -101,8 +101,9 @@ http2_req_update_peer_window (http_worker_t *wrk, http_ctx_t *hc, http_ctx_t *re
     return -1;
   req->peer_stream_window = (i32) new_value;
   HTTP_DBG (1, "new window size %d", req->peer_stream_window);
-  /* HEADERS and CONTINUATION are independent of DATA flow control. */
-  if (req->dispatch_headers_cb)
+  /* Leave queued headers and held body pointers off the DATA queue. */
+  if (req->dispatch_headers_cb ||
+      (req->req_flags & (HTTP_REQ_F_TX_CANCELLED | HTTP_REQ_F_TX_PTR_WAIT_CONTINUE)))
     return 0;
   /* Late credit must not restart an already finished streaming producer. */
   if ((req->req_flags & HTTP_REQ_F_TX_STREAMING) && !req->tx_buf.vft)

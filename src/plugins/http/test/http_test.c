@@ -797,6 +797,7 @@ http_test_h2_capsule_rx_credit (vlib_main_t *vm)
   req->stream_id = clib_host_to_net_u32 (1);
   req->stream_state = HTTP2_STREAM_STATE_OPEN;
   req->req_flags = HTTP_REQ_F_IS_TUNNEL;
+  req->status_code = HTTP_STATUS_OK;
   req->req_state = HTTP_REQ_STATE_UDP_TUNNEL;
   hash_set (hc->req_by_stream_id, req->stream_id, req - wrk->ctx_pool);
 
@@ -874,12 +875,16 @@ http_test_h2_capsule_rx_credit (vlib_main_t *vm)
 		    "enqueue a legacy CONNECT-UDP request in capsule mode"))
     goto done;
   const transport_proto_vft_t *vft = &tp_vfts[TRANSPORT_PROTO_HTTP];
-  transport_send_params_t sp = { .max_burst_size = 1 };
+  transport_send_params_t sp = { .max_burst_size = 1, .flags = TRANSPORT_SND_F_FLUSH };
   vft->custom_tx (as, &sp);
+  if (!HTTP_TEST_I (req->req_flags & HTTP_REQ_F_TX_FLUSH_PENDING,
+		    "FLUSH can be the first event for queued metadata"))
+    goto done;
   run_scheduler (vlib_time_now (vm), thread_index);
   if (!HTTP_TEST_I (req->req_state == HTTP_REQ_STATE_WAIT_TRANSPORT_REPLY &&
+		      !(req->req_flags & HTTP_REQ_F_TX_FLUSH_PENDING) &&
 		      svm_fifo_max_dequeue (tx) > HTTP2_FRAME_HEADER_SIZE,
-		    "send the legacy CONNECT-UDP request"))
+		    "bodyless CONNECT-UDP consumes FLUSH"))
     goto done;
   svm_fifo_dequeue_drop_all (tx);
 
@@ -1188,8 +1193,8 @@ http_test_h2_capsule_rx_credit (vlib_main_t *vm)
 	      parse_response (block, fh.length, decoded, sizeof (decoded), &response,
 			      &response_headers,
 			      &hc->decoder_dynamic_table) == HTTP2_ERROR_NO_ERROR &&
-	      response.sc == statuses[i] && response.content_len_header_index == (uword) ~0 &&
-	      svm_fifo_is_empty (tx),
+	      response.wire_status == (accepted ? 200 : 403) &&
+	      response.content_len_header_index == (uword) ~0 && svm_fifo_is_empty (tx),
 	    "legacy CONNECT-UDP response sends the expected status and leaves the stream open"))
 	goto done;
       vec_reset_length (response_headers);
@@ -1967,10 +1972,8 @@ http_test_parse_response (const char *first_resp, uword first_resp_len,
   memset (&control_data, 0, sizeof (control_data));
   rv = _hpack_parse_response ((u8 *) first_resp, (u32) first_resp_len, buf,
 			      254, &control_data, &headers, dynamic_table);
-  if (rv != HTTP2_ERROR_NO_ERROR ||
-      control_data.parsed_bitmap != parsed_bitmap ||
-      control_data.sc != HTTP_STATUS_FOUND || vec_len (headers) != 3 ||
-      dynamic_table->used != 222)
+  if (rv != HTTP2_ERROR_NO_ERROR || control_data.parsed_bitmap != parsed_bitmap ||
+      control_data.wire_status != 302 || vec_len (headers) != 3 || dynamic_table->used != 222)
     return 1;
   if (headers[0].name_len != 13 || headers[0].value_len != 7)
     return 1;
@@ -2001,10 +2004,8 @@ http_test_parse_response (const char *first_resp, uword first_resp_len,
   memset (&control_data, 0, sizeof (control_data));
   rv = _hpack_parse_response ((u8 *) second_resp, (u32) second_resp_len, buf,
 			      254, &control_data, &headers, dynamic_table);
-  if (rv != HTTP2_ERROR_NO_ERROR ||
-      control_data.parsed_bitmap != parsed_bitmap ||
-      control_data.sc != HTTP_STATUS_TEMPORARY_REDIRECT ||
-      vec_len (headers) != 3 || dynamic_table->used != 222)
+  if (rv != HTTP2_ERROR_NO_ERROR || control_data.parsed_bitmap != parsed_bitmap ||
+      control_data.wire_status != 307 || vec_len (headers) != 3 || dynamic_table->used != 222)
     return 2;
   if (headers[0].name_len != 13 || headers[0].value_len != 7)
     return 1;
@@ -2035,10 +2036,8 @@ http_test_parse_response (const char *first_resp, uword first_resp_len,
   memset (&control_data, 0, sizeof (control_data));
   rv = _hpack_parse_response ((u8 *) third_resp, (u32) third_resp_len, buf,
 			      254, &control_data, &headers, dynamic_table);
-  if (rv != HTTP2_ERROR_NO_ERROR ||
-      control_data.parsed_bitmap != parsed_bitmap ||
-      control_data.sc != HTTP_STATUS_OK || vec_len (headers) != 5 ||
-      dynamic_table->used != 215)
+  if (rv != HTTP2_ERROR_NO_ERROR || control_data.parsed_bitmap != parsed_bitmap ||
+      control_data.wire_status != 200 || vec_len (headers) != 5 || dynamic_table->used != 215)
     return 3;
   if (headers[0].name_len != 13 || headers[0].value_len != 7)
     return 1;
@@ -2242,6 +2241,26 @@ http_test_validation (vlib_main_t *vm)
 	     name_failure);
   HTTP_TEST (!http_token_is_valid (value, 0) && !hpack_header_name_is_valid (value, 0),
 	     "empty tokens and field names are invalid");
+
+  const struct
+  {
+    const char *value;
+    u8 has_continue;
+  } expectations[] = {
+    { "", 0 },
+    { " , \t100-ConTinue \t,", 1 },
+    { "100-continue=value", 0 },
+    { "x-other=\"before, 100-continue, after\"", 0 },
+    { "x-other=value; p=\"before, 100-continue, after\"", 0 },
+    { "x-other=\"escaped\\\", 100-continue, text\"", 0 },
+    { "x-other=\"escaped\\\", 100-continue, text\", 100-continue", 1 },
+    { "x-other=\"escaped\\\\\", 100-continue", 1 },
+    { "x-other=\"open, 100-continue, trailing escape\\", 0 },
+  };
+  for (u32 i = 0; i < ARRAY_LEN (expectations); i++)
+    HTTP_TEST (http_expect_has_continue (expectations[i].value, strlen (expectations[i].value)) ==
+		 expectations[i].has_continue,
+	       "Expect value '%s'", expectations[i].value);
 
   u8 long_value[33];
   memset (long_value, 'x', sizeof (long_value));
@@ -2609,14 +2628,17 @@ http_test_pseudo_headers (vlib_main_t *vm)
   const struct
   {
     char *name, *value, *extra_name, *extra_value;
-    u8 valid, bad_index;
+    u16 status_code;
+    u8 bad_index;
+    u8 missing_status;
   } responses[] = {
-    { ":status", "200", 0, 0, 1, 0 },
-    { ":status", "100", 0, 0, 1, 0 },
-    { ":status", "103", 0, 0, 1, 0 },
-    { ":status", "599", "server", "", 1, 0 },
-    { 0, 0, 0, 0, 0, 0 },
-    { "server", "", 0, 0, 0, 0 },
+    { ":status", "200", 0, 0, 200, 0 },
+    { ":status", "100", 0, 0, 100, 0 },
+    { ":status", "103", 0, 0, 103, 0 },
+    { ":status", "199", 0, 0, 199, 0 },
+    { ":status", "599", "server", "", 599, 0 },
+    { .missing_status = 1 },
+    { .name = "server", .value = "", .missing_status = 1 },
     { ":status", "", 0, 0, 0, 0 },
     { ":status", "20", 0, 0, 0, 0 },
     { ":status", "2000", 0, 0, 0, 0 },
@@ -2663,18 +2685,29 @@ http_test_pseudo_headers (vlib_main_t *vm)
 	u32 rv = qpack ?
 		   parse_h3 (input, vec_len (input), buf, vec_len (buf), &cd, &headers, &decoder) :
 		   parse_h2 (input, vec_len (input), buf, vec_len (buf), &cd, &headers, &table);
-	u32 expected =
-	  responses[i].valid ?
-	    (qpack ? HTTP3_ERROR_NO_ERROR : HTTP2_ERROR_NO_ERROR) :
-	  responses[i].bad_index ?
-	    (qpack ? HTTP3_ERROR_QPACK_DECOMPRESSION_FAILED : HTTP2_ERROR_COMPRESSION_ERROR) :
-	    (qpack ? HTTP3_ERROR_MESSAGE_ERROR : HTTP2_ERROR_PROTOCOL_ERROR);
+	/* QPACK rejects a field section with only its prefix. */
+	u8 decoded = responses[i].status_code ||
+		     (responses[i].missing_status && (!qpack || responses[i].name));
+	u32 expected;
+	if (decoded)
+	  expected = qpack ? HTTP3_ERROR_NO_ERROR : HTTP2_ERROR_NO_ERROR;
+	else if (responses[i].bad_index)
+	  expected = qpack ? HTTP3_ERROR_QPACK_DECOMPRESSION_FAILED : HTTP2_ERROR_COMPRESSION_ERROR;
+	else
+	  expected = qpack ? HTTP3_ERROR_MESSAGE_ERROR : HTTP2_ERROR_PROTOCOL_ERROR;
 	table_free (&table);
 	vec_free (input);
 	vec_free (buf);
 	vec_free (headers);
 	HTTP_TEST (rv == expected, "%s response pseudo-header case %u: %u, expected %u",
 		   qpack ? "QPACK" : "HPACK", i, rv, expected);
+	if (decoded)
+	  {
+	    u16 bitmap = responses[i].status_code ? HPACK_PSEUDO_HEADER_STATUS_PARSED : 0;
+	    HTTP_TEST (cd.parsed_bitmap == bitmap && cd.wire_status == responses[i].status_code,
+		       "%s decoded status %u with bitmap 0x%x", qpack ? "QPACK" : "HPACK",
+		       cd.wire_status, cd.parsed_bitmap);
+	  }
       }
   return 0;
 }
@@ -3753,11 +3786,10 @@ http_test_qpack (vlib_main_t *vm)
   vec_validate_init_empty (buf, 63, 0);
   err = _qpack_parse_response (resp, 3, buf, vec_len (buf), &resp_control_data,
 			       &headers, &decoder_ctx);
-  HTTP_TEST (
-    (err == HTTP3_ERROR_NO_ERROR &&
-     resp_control_data.parsed_bitmap == HPACK_PSEUDO_HEADER_STATUS_PARSED &&
-     resp_control_data.sc == HTTP_STATUS_OK && vec_len (headers) == 0),
-    "decoder result: %U", format_http3_error, err);
+  HTTP_TEST ((err == HTTP3_ERROR_NO_ERROR &&
+	      resp_control_data.parsed_bitmap == HPACK_PSEUDO_HEADER_STATUS_PARSED &&
+	      resp_control_data.wire_status == 200 && vec_len (headers) == 0),
+	     "decoder result: %U", format_http3_error, err);
   vec_free (buf);
   vec_free (headers);
 
@@ -3848,7 +3880,7 @@ http_test_qpack (vlib_main_t *vm)
 		 format_http3_error, err);
       if (err == HTTP3_ERROR_NO_ERROR)
 	HTTP_TEST (resp_control_data.parsed_bitmap == HPACK_PSEUDO_HEADER_STATUS_PARSED &&
-		     resp_control_data.sc == HTTP_STATUS_OK &&
+		     resp_control_data.wire_status == 200 &&
 		     decoder_ctx.delta_base == prefix_tests[i].delta_base,
 		   "response fields decoded with %s", prefix_tests[i].name);
       vec_free (headers);
@@ -4774,12 +4806,23 @@ http_test_streaming_lifecycle (vlib_main_t *vm)
   msg.data.type = HTTP_MSG_DATA_PTR;
   msg.data.body_len = 4;
   STREAM_TEST (svm_fifo_enqueue (fifo, sizeof (body_ptr), (u8 *) &body_ptr) == sizeof (body_ptr),
-	       "body pointer enqueued");
+	       "body pointer is enqueued before buffer initialization");
   init_tx_buffer (&req, &msg);
   STREAM_TEST (req.tx_buf.type == HTTP_BUFFER_PTR && http_buffer_bytes_left (&req.tx_buf) == 4,
 	       "known-length pointer buffer uses its declared length");
-  http_buffer_drain (&req.tx_buf, 4);
-  STREAM_TEST (svm_fifo_max_dequeue_cons (fifo) == 0,
+  svm_fifo_seg_t *segs;
+  u32 n_segs;
+  STREAM_TEST (http_buffer_get_segs (&req.tx_buf, 2, &segs, &n_segs) == 2 && n_segs == 1 &&
+		 segs[0].data == body,
+	       "initialized pointer produces the first body chunk");
+  STREAM_TEST (http_buffer_drain (&req.tx_buf, 2) == 0 &&
+		 svm_fifo_max_dequeue_cons (fifo) == sizeof (body_ptr),
+	       "partial body transfer retains the pointer");
+  STREAM_TEST (http_buffer_get_segs (&req.tx_buf, 4, &segs, &n_segs) == 2 && n_segs == 1 &&
+		 segs[0].data == body + 2,
+	       "pointer advances to the remaining body bytes");
+  STREAM_TEST (http_buffer_drain (&req.tx_buf, 2) == sizeof (body_ptr) &&
+		 svm_fifo_max_dequeue_cons (fifo) == 0,
 	       "completed pointer body releases its pointer");
   result = 0;
 
@@ -5910,6 +5953,7 @@ http_test_h2_app_cancel_close (vlib_main_t *vm)
   void (*init_tx_buffer) (http_ctx_t *, const http_msg_t *);
   http_ctx_t *hc, *req;
   http_ctrl_msg_t *ctrl_head, *ctrl_msg;
+  http_field_line_t *wire_response_headers = 0;
   http_req_handle_t handle = { .version = HTTP_VERSION_2 };
   http_msg_t msg = {};
   clib_error_t *error;
@@ -6068,7 +6112,10 @@ http_test_h2_app_cancel_close (vlib_main_t *vm)
     vlib_get_plugin_symbol ("http_plugin.so", "http2_update_time_callback");
   typeof (http2_frame_header_read) *read_frame_header =
     vlib_get_plugin_symbol ("http_plugin.so", "http2_frame_header_read");
-  APP_TEST (run_scheduler && read_frame_header, "HTTP/2 scheduler test symbols resolved");
+  typeof (hpack_parse_response) *parse_wire_response =
+    vlib_get_plugin_symbol ("http_plugin.so", "hpack_parse_response");
+  APP_TEST (run_scheduler && read_frame_header && parse_wire_response,
+	    "HTTP/2 scheduler test symbols resolved");
   ts->app_wrk_index = application_get_default_worker (http_app)->wrk_index;
   ts->opaque = ((http_conn_handle_t) { .version = HTTP_VERSION_2, .conn_index = hc_index }).as_u32;
   /* The fixture owns this mock transport session; suppress queued cleanup. */
@@ -6081,6 +6128,146 @@ http_test_h2_app_cancel_close (vlib_main_t *vm)
 	    "completed response bytes await application consumption");
   init_tx_buffer = vlib_get_plugin_symbol ("http_plugin.so", "http_req_tx_buffer_init");
   APP_TEST (init_tx_buffer != 0, "TX buffer initialization resolved");
+
+  /* Give the mock transport a connection for debug session validation. */
+  http_ctx_t *transport;
+  pool_get_aligned_zero (wrk->ctx_pool, transport, CLIB_CACHE_LINE_BYTES);
+  transport_index = transport - wrk->ctx_pool;
+  ts->session_type = as->session_type;
+  ts->connection_index =
+    ((http_req_handle_t) { .version = HTTP_VERSION_2, .req_index = transport_index }).as_u32;
+  transport->hr_req_handle = ts->connection_index;
+  transport->c_s_index = ts->session_index;
+  transport->c_thread_index = ts->thread_index;
+  headers_head = clib_llist_make_head (wrk->ctx_pool, stream_sched_list);
+  data_head = clib_llist_make_head (wrk->ctx_pool, stream_sched_list);
+  hc = pool_elt_at_index (wrk->ctx_pool, hc_index);
+  req = pool_elt_at_index (wrk->ctx_pool, req_index);
+  hc->new_tx_streams = headers_head;
+  hc->old_tx_streams = data_head;
+  hc->rx_expect = HTTP2_RX_EXPECT_DEFAULT;
+  hc->timer_handle = HTTP_TIMER_HANDLE_INVALID;
+  wire_tx_fifo =
+    fifo_segment_alloc_fifo_w_slice (fs, 0, 2 * HTTP_FIFO_THRESH, FIFO_SEGMENT_TX_FIFO);
+  APP_TEST (wire_tx_fifo != 0, "wire TX FIFO allocated");
+  ts->tx_fifo = wire_tx_fifo;
+  svm_fifo_set_event (wire_tx_fifo);
+
+  http_msg_t held_upload = { .data = { .type = HTTP_MSG_DATA_PTR, .body_len = sizeof (body) } };
+  typeof (req->dispatch_headers_cb) dispatch_headers =
+    vlib_get_plugin_symbol ("http_plugin.so", "http2_sched_dispatch_postponed_headers");
+  APP_TEST (dispatch_headers != 0, "postponed header dispatch resolved");
+  const u8 held_headers[] = { 0x82, 0x86, 0x84, 0x01, 0x01, 'x' };
+  u8 wire_header[HTTP2_FRAME_HEADER_SIZE];
+  http2_frame_header_t fh;
+  uword body_ptr = pointer_to_uword (body);
+  enum
+  {
+    HEADERS_SENT,
+    HEADERS_POSTPONED,
+    HEADERS_FRAGMENTED,
+  };
+  ts->session_state = SESSION_STATE_CLOSED;
+  for (u32 pending_headers = HEADERS_SENT; pending_headers <= HEADERS_FRAGMENTED; pending_headers++)
+    for (u8 is_parent = 0; is_parent <= 1; is_parent++)
+      {
+	vlib_cli_output (vm, "held pointer disconnect: parent %u, pending headers %u", is_parent,
+			 pending_headers);
+	req->req_flags = HTTP_REQ_F_TX_EXPECT_CONTINUE | HTTP_REQ_F_TX_PTR_WAIT_CONTINUE |
+			 (is_parent ? HTTP_REQ_F_IS_PARENT : 0);
+	req->req_state = HTTP_REQ_STATE_WAIT_APP_METHOD;
+	req->stream_state = HTTP2_STREAM_STATE_OPEN;
+	req->peer_stream_window = 0;
+	hc->flags = HTTP_CONN_F_HAS_REQUEST;
+	hc->state = HTTP_CONN_STATE_ESTABLISHED;
+	hc->peer_window = 0;
+	hc->peer_settings.max_frame_size = sizeof (held_headers) / 2;
+	hc->hc_parent_req_index = is_parent ? req_index : SESSION_INVALID_INDEX;
+	hc->req_num = 2;
+	hash_set (hc->req_by_stream_id, req->stream_id, req_index);
+	APP_TEST (svm_fifo_enqueue (fifo, sizeof (body_ptr), (u8 *) &body_ptr) == sizeof (body_ptr),
+		  "app queues the body pointer while awaiting 100 Continue");
+	init_tx_buffer (req, &held_upload);
+	if (pending_headers != HEADERS_SENT)
+	  {
+	    vec_add (hc->unsent_headers, held_headers, sizeof (held_headers));
+	    hc->unsent_headers_offset = 0;
+	    req->dispatch_headers_cb = dispatch_headers;
+	    clib_llist_add_tail (wrk->ctx_pool, stream_sched_list, req,
+				 clib_llist_elt (wrk->ctx_pool, headers_head));
+	    http2_conn_schedule_w_worker (wrk, hc);
+	  }
+	if (pending_headers == HEADERS_FRAGMENTED)
+	  {
+	    svm_fifo_enqueue_nocopy (wire_tx_fifo, HTTP_FIFO_THRESH);
+	    run_scheduler (vlib_time_now (vm), vm->thread_index);
+	    svm_fifo_dequeue_drop (wire_tx_fifo, HTTP_FIFO_THRESH);
+	    APP_TEST (svm_fifo_dequeue (wire_tx_fifo, sizeof (wire_header), wire_header) ==
+			sizeof (wire_header),
+		      "first HEADERS fragment reaches the transport");
+	    read_frame_header (wire_header, &fh);
+	    APP_TEST (fh.type == HTTP2_FRAME_TYPE_HEADERS && fh.stream_id == req->stream_id &&
+			!(fh.flags & HTTP2_FRAME_FLAG_END_HEADERS) &&
+			svm_fifo_max_dequeue (wire_tx_fifo) == fh.length &&
+			(hc->flags & HTTP_CONN_F_TS_DESCHED),
+		      "backpressure holds the stream before its final CONTINUATION");
+	    svm_fifo_dequeue_drop_all (wire_tx_fifo);
+	  }
+	vft->half_close (handle.as_u32, as->thread_index, 0 /* is_rx */);
+	APP_TEST (req->tx_buf.vft && svm_fifo_max_dequeue (fifo) == sizeof (body_ptr) &&
+		    (req->req_flags & HTTP_REQ_F_TX_PTR_WAIT_CONTINUE) &&
+		    !(req->req_flags & HTTP_REQ_F_APP_CLOSED) && hc->req_num == 2,
+		  "TX shutdown leaves the held body pointer available for FLUSH");
+	vft->close (handle.as_u32, as->thread_index);
+	APP_TEST (!req->tx_buf.vft && !svm_fifo_max_dequeue (fifo) &&
+		    !(req->req_flags & HTTP_REQ_F_TX_PTR_WAIT_CONTINUE) &&
+		    (req->req_flags & HTTP_REQ_F_TX_CANCELLED),
+		  "full disconnect drops the held body pointer without FLUSH");
+	if (pending_headers == HEADERS_FRAGMENTED && !is_parent)
+	  {
+	    APP_TEST (req->stream_state == HTTP2_STREAM_STATE_OPEN && hc->req_num == 2 &&
+			req->dispatch_headers_cb && hc->unsent_headers &&
+			clib_llist_elt_is_linked (req, stream_sched_list),
+		      "child close preserves the queued header block after discarding the body");
+	    vft->close (handle.as_u32, as->thread_index);
+	    http_app->cb_fns.builtin_app_tx_callback (ts);
+	    run_scheduler (vlib_time_now (vm), vm->thread_index);
+	    APP_TEST (svm_fifo_dequeue (wire_tx_fifo, sizeof (wire_header), wire_header) ==
+			sizeof (wire_header),
+		      "cancelled child finishes its header block");
+	    read_frame_header (wire_header, &fh);
+	    APP_TEST (fh.type == HTTP2_FRAME_TYPE_CONTINUATION && fh.stream_id == req->stream_id &&
+			fh.flags == HTTP2_FRAME_FLAG_END_HEADERS &&
+			fh.length == sizeof (held_headers) / 2,
+		      "END_HEADERS precedes the child cancellation");
+	    svm_fifo_dequeue_drop (wire_tx_fifo, fh.length);
+	  }
+	APP_TEST (req->stream_state == HTTP2_STREAM_STATE_CLOSED && hc->req_num == 1 &&
+		    !hash_get (hc->req_by_stream_id, req->stream_id) &&
+		    hc->state ==
+		      (is_parent ? HTTP_CONN_STATE_CLOSED : HTTP_CONN_STATE_ESTABLISHED) &&
+		    !hc->unsent_headers && !clib_llist_elt_is_linked (req, stream_sched_list),
+		  "full disconnect closes the parent connection or just the child stream");
+	ctrl_head = clib_llist_elt (wrk->ctrl_msg_pool, ctrl_head_index);
+	ctrl_msg = clib_llist_next (wrk->ctrl_msg_pool, sched_list, ctrl_head);
+	if (is_parent || pending_headers == HEADERS_POSTPONED)
+	  APP_TEST (ctrl_msg == ctrl_head && !svm_fifo_max_dequeue (wire_tx_fifo),
+		    "transport close and unsent HEADERS leave no stream cancellation to send");
+	else
+	  {
+	    run_scheduler (vlib_time_now (vm), vm->thread_index);
+	    u8 reset[HTTP2_RST_STREAM_FRAME_SIZE];
+	    APP_TEST (svm_fifo_dequeue (wire_tx_fifo, sizeof (reset), reset) == sizeof (reset),
+		      "child disconnect sends cancellation without window credit");
+	    read_frame_header (reset, &fh);
+	    APP_TEST (fh.type == HTTP2_FRAME_TYPE_RST_STREAM && fh.stream_id == req->stream_id &&
+			clib_net_to_host_u32 (clib_mem_unaligned (reset + sizeof (wire_header),
+								  u32)) == HTTP2_ERROR_CANCEL &&
+			!svm_fifo_max_dequeue (wire_tx_fifo),
+		      "child sends only RST_STREAM(CANCEL) after its headers");
+	  }
+      }
+
   const struct
   {
     u8 is_server, rx_eof, is_parent;
@@ -6123,21 +6310,307 @@ http_test_h2_app_cancel_close (vlib_main_t *vm)
       hash_unset (hc->req_by_stream_id, req->stream_id);
     }
 
-  /* Give the mock transport a connection for debug session validation. */
-  http_ctx_t *transport;
-  pool_get_aligned_zero (wrk->ctx_pool, transport, CLIB_CACHE_LINE_BYTES);
-  transport_index = transport - wrk->ctx_pool;
-  ts->session_type = as->session_type;
-  ts->connection_index =
-    ((http_req_handle_t) { .version = HTTP_VERSION_2, .req_index = transport_index }).as_u32;
-  transport->hr_req_handle = ts->connection_index;
-  transport->c_s_index = ts->session_index;
-  transport->c_thread_index = ts->thread_index;
-  hc = pool_elt_at_index (wrk->ctx_pool, hc_index);
-  req = pool_elt_at_index (wrk->ctx_pool, req_index);
   hc->flags = HTTP_CONN_F_HAS_REQUEST;
   hc->rx_expect = HTTP2_RX_EXPECT_DEFAULT;
   hc->timer_handle = HTTP_TIMER_HANDLE_INVALID;
+
+  refused_fifo = fifo_segment_alloc_fifo_w_slice (fs, 0, 4096, FIFO_SEGMENT_TX_FIFO);
+  APP_TEST (refused_fifo != 0, "transport RX test FIFO allocated");
+  ts->rx_fifo = refused_fifo;
+  hc->hc_parent_req_index = req_index;
+  hc->req_num = 1;
+  hc->peer_settings.initial_window_size = 65535;
+  hc->peer_settings.max_frame_size = 16384;
+  hc->settings.initial_window_size = 65535;
+  hc->settings.max_frame_size = 16384;
+  hc->settings.max_header_list_size = 1024;
+  vec_add1 (hc->host, 'x');
+  const u8 reuse_target[] = "/";
+  http_msg_t next_request = { .type = HTTP_MSG_REQUEST,
+			      .method_type = HTTP_REQ_GET,
+			      .data = {
+				.type = HTTP_MSG_DATA_INLINE, .target_path_len = 1, .len = 1 } };
+  for (http_msg_data_type_t type = HTTP_MSG_DATA_INLINE; type <= HTTP_MSG_DATA_STREAMING; type++)
+    for (u8 end_in_headers = 0; end_in_headers <= 1; end_in_headers++)
+      {
+	as->session_state = SESSION_STATE_ACCEPTING;
+	req->connection.flags &= ~TRANSPORT_CONNECTION_F_ERROR;
+	hc->state = HTTP_CONN_STATE_ESTABLISHED;
+	hc->last_opened_stream_id = 3;
+	hc->peer_window = 65535;
+	hc->our_window = 65535;
+	req->stream_id = clib_host_to_net_u32 (3);
+	req->our_stream_window = 65535;
+	vlib_cli_output (vm, "cancelled upload reuse: type %u, END_STREAM in headers %u", type,
+			 end_in_headers);
+	req->stream_state = HTTP2_STREAM_STATE_OPEN;
+	req->req_state = HTTP_REQ_STATE_WAIT_TRANSPORT_REPLY;
+	req->method = HTTP_REQ_POST;
+	req->req_flags = HTTP_REQ_F_IS_PARENT | HTTP_REQ_F_TX_EXPECT_CONTINUE;
+	if (type == HTTP_MSG_DATA_PTR)
+	  req->req_flags |= HTTP_REQ_F_TX_PTR_WAIT_CONTINUE;
+	hash_set (hc->req_by_stream_id, req->stream_id, req_index);
+	svm_fifo_dequeue_drop_all (rx_fifo);
+	u32 queued = type == HTTP_MSG_DATA_PTR ? sizeof (body_ptr) : sizeof (body);
+	const u8 *data = type == HTTP_MSG_DATA_PTR ? (u8 *) &body_ptr : body;
+	APP_TEST (svm_fifo_enqueue (fifo, queued, data) == queued,
+		  "upload body queued before a final response cancels it");
+	http_msg_t upload = { .data = { .type = type, .body_len = sizeof (body) } };
+	init_tx_buffer (req, &upload);
+	u8 rejection[] = { 0,
+			   0,
+			   9,
+			   HTTP2_FRAME_TYPE_HEADERS,
+			   HTTP2_FRAME_FLAG_END_HEADERS |
+			     (end_in_headers ? HTTP2_FRAME_FLAG_END_STREAM : 0),
+			   0,
+			   0,
+			   0,
+			   3,
+			   0x08,
+			   3,
+			   '4',
+			   '1',
+			   '7',
+			   0x0f,
+			   0x0d,
+			   1,
+			   end_in_headers ? '0' : '1' };
+	APP_TEST (svm_fifo_enqueue (ts->rx_fifo, sizeof (rejection), rejection) ==
+		    sizeof (rejection),
+		  "receive a final response before the upload starts");
+	http_app->cb_fns.builtin_app_rx_callback (ts);
+	if (!end_in_headers)
+	  {
+	    APP_TEST ((req->req_flags & HTTP_REQ_F_TX_CANCELLED) && !req->tx_buf.vft &&
+			!svm_fifo_max_dequeue (fifo),
+		      "cancellation drains the upload while the final response remains open");
+	    u8 final_data[] = { 0, 0, 1,  HTTP2_FRAME_TYPE_DATA, HTTP2_FRAME_FLAG_END_STREAM, 0, 0,
+				0, 3, 'x' };
+	    APP_TEST (svm_fifo_enqueue (ts->rx_fifo, sizeof (final_data), final_data) ==
+			sizeof (final_data),
+		      "finish the final response in a separate RX callback");
+	    http_app->cb_fns.builtin_app_rx_callback (ts);
+	  }
+	APP_TEST (
+	  req->req_state == HTTP_REQ_STATE_WAIT_APP_METHOD &&
+	    req->stream_state == HTTP2_STREAM_STATE_IDLE && !req->tx_buf.vft &&
+	    !svm_fifo_max_dequeue (fifo) &&
+	    !!(req->req_flags & HTTP_REQ_F_TX_CANCELLED) == (type != HTTP_MSG_DATA_PTR),
+	  "reset clears pointer cancellation and preserves cancellation for FIFO producers");
+	http_msg_t cancelled_reply;
+	APP_TEST (svm_fifo_dequeue (rx_fifo, sizeof (cancelled_reply), (u8 *) &cancelled_reply) ==
+		      sizeof (cancelled_reply) &&
+		    cancelled_reply.code == HTTP_STATUS_EXPECTATION_FAILED,
+		  "the application receives the final response before reusing the session");
+	svm_fifo_dequeue_drop_all (rx_fifo);
+	if (type == HTTP_MSG_DATA_PTR)
+	  APP_TEST (svm_fifo_enqueue (fifo, sizeof (next_request), (u8 *) &next_request) ==
+			sizeof (next_request) &&
+		      svm_fifo_enqueue (fifo, 1, reuse_target) == 1,
+		    "queue a new request on the same application session");
+	else
+	  APP_TEST (svm_fifo_enqueue (fifo, sizeof (body), body) == sizeof (body),
+		    "FIFO producer queues late body bytes after cancellation");
+	transport_send_params_t reuse_tx = { .max_burst_size = 1 };
+	vft->custom_tx (as, &reuse_tx);
+	run_scheduler (vlib_time_now (vm), vm->thread_index);
+	APP_TEST (svm_fifo_dequeue (wire_tx_fifo, sizeof (wire_header), wire_header) ==
+		    sizeof (wire_header),
+		  "the cancelled upload ends before another request is emitted");
+	read_frame_header (wire_header, &fh);
+	APP_TEST (fh.stream_id == clib_host_to_net_u32 (3) &&
+		    fh.type == (type == HTTP_MSG_DATA_STREAMING ? HTTP2_FRAME_TYPE_DATA :
+								  HTTP2_FRAME_TYPE_RST_STREAM),
+		  "cancelled uploads use their existing stream termination path");
+	svm_fifo_dequeue_drop (wire_tx_fifo, fh.length);
+	if (type == HTTP_MSG_DATA_PTR)
+	  {
+	    APP_TEST (svm_fifo_dequeue (wire_tx_fifo, sizeof (wire_header), wire_header) ==
+			sizeof (wire_header),
+		      "the reused application session emits the next request HEADERS");
+	    read_frame_header (wire_header, &fh);
+	    APP_TEST (fh.type == HTTP2_FRAME_TYPE_HEADERS &&
+			fh.stream_id == clib_host_to_net_u32 (5) &&
+			fh.flags == (HTTP2_FRAME_FLAG_END_HEADERS | HTTP2_FRAME_FLAG_END_STREAM) &&
+			svm_fifo_max_dequeue (wire_tx_fifo) == fh.length,
+		      "the next request uses a new wire stream without sending the cancelled body");
+	    svm_fifo_dequeue_drop_all (wire_tx_fifo);
+	    u8 success[] = { 0,
+			     0,
+			     1,
+			     HTTP2_FRAME_TYPE_HEADERS,
+			     HTTP2_FRAME_FLAG_END_HEADERS | HTTP2_FRAME_FLAG_END_STREAM,
+			     0,
+			     0,
+			     0,
+			     5,
+			     0x88 };
+	    APP_TEST (svm_fifo_enqueue (ts->rx_fifo, sizeof (success), success) == sizeof (success),
+		      "the peer completes the request on the reused application session");
+	    http_app->cb_fns.builtin_app_rx_callback (ts);
+	    http_msg_t next_reply;
+	    APP_TEST (req->req_state == HTTP_REQ_STATE_WAIT_APP_METHOD &&
+			req->stream_state == HTTP2_STREAM_STATE_IDLE &&
+			!svm_fifo_max_dequeue (fifo) &&
+			svm_fifo_dequeue (rx_fifo, sizeof (next_reply), (u8 *) &next_reply) ==
+			  sizeof (next_reply) &&
+			next_reply.code == HTTP_STATUS_OK,
+		      "the application session is ready after the second response");
+	  }
+	else
+	  APP_TEST (!svm_fifo_max_dequeue (fifo) && !svm_fifo_max_dequeue (wire_tx_fifo) &&
+		      req->req_state == HTTP_REQ_STATE_WAIT_APP_METHOD &&
+		      hc->last_opened_stream_id == 3,
+		    "late FIFO body bytes are drained without creating a new stream");
+	hash_unset (hc->req_by_stream_id, req->stream_id);
+      }
+  static const struct
+  {
+    const char *name;
+    u8 backpressure, body_complete, complete_while_queued;
+  } continue_cases[] = {
+    { .name = "request body outstanding" },
+    { .name = "transport backpressure", .backpressure = 1 },
+    { .name = "request body already complete", .body_complete = 1 },
+    { .name = "request body completes before dispatch",
+      .backpressure = 1,
+      .complete_while_queued = 1 },
+  };
+  http_listener_metadata_t server_metadata = {};
+  for (u32 i = 0; i < ARRAY_LEN (continue_cases); i++)
+    for (u8 streaming = 0; streaming <= 1; streaming++)
+      {
+	const typeof (continue_cases[0]) *test = &continue_cases[i];
+	vlib_cli_output (vm, "queued 100 and final reply: %s, streaming request %u", test->name,
+			 streaming);
+	as->session_state = SESSION_STATE_TRANSPORT_DELETED;
+	hc->state = HTTP_CONN_STATE_ESTABLISHED;
+	hc->flags = HTTP_CONN_F_HAS_REQUEST | HTTP_CONN_F_IS_SERVER;
+	hc->hc_listener_metadata = &server_metadata;
+	hc->hc_parent_req_index = SESSION_INVALID_INDEX;
+	hc->req_num = 1;
+	hc->peer_window = hc->our_window = 65535;
+	req->peer_stream_window = req->our_stream_window = 65535;
+	req->stream_id = clib_host_to_net_u32 (3);
+	req->stream_state =
+	  test->body_complete ? HTTP2_STREAM_STATE_HALF_CLOSED : HTTP2_STREAM_STATE_OPEN;
+	req->req_state = test->body_complete ? HTTP_REQ_STATE_WAIT_APP_REPLY :
+			 streaming	     ? HTTP_REQ_STATE_TRANSPORT_IO_MORE_STREAMING_DATA :
+					       HTTP_REQ_STATE_TRANSPORT_IO_MORE_DATA;
+	req->app_reply_next_state = HTTP_REQ_STATE_APP_IO_MORE_DATA;
+	req->method = HTTP_REQ_POST;
+	req->req_flags = HTTP_REQ_F_RX_EXPECT_CONTINUE;
+	if (streaming)
+	  req->req_flags |= HTTP_REQ_F_RX_STREAMING;
+	if (test->body_complete)
+	  req->req_flags |= HTTP_REQ_F_PEER_CLOSED | HTTP_REQ_F_RX_EOF;
+	req->to_recv = streaming || test->body_complete ? 0 : 8;
+	hash_set (hc->req_by_stream_id, req->stream_id, req_index);
+	http_msg_t replies[] = {
+	  { .type = HTTP_MSG_REPLY, .code = HTTP_STATUS_CONTINUE },
+	  { .type = HTTP_MSG_REPLY,
+	    .code = HTTP_STATUS_OK,
+	    .data = { .type = HTTP_MSG_DATA_INLINE, .body_len = 1, .len = 1 } },
+	};
+	const u8 final_body = 'x';
+	APP_TEST (svm_fifo_enqueue (fifo, sizeof (replies), (u8 *) replies) == sizeof (replies) &&
+		    svm_fifo_enqueue (fifo, 1, &final_body) == 1,
+		  "application queues both reply records before its TX callback");
+	transport_send_params_t replies_tx = { .max_burst_size = 1 };
+	vft->custom_tx (as, &replies_tx);
+	APP_TEST (svm_fifo_max_dequeue (fifo) == sizeof (http_msg_t) + 1 &&
+		    req->dispatch_headers_cb && clib_llist_elt_is_linked (req, stream_sched_list),
+		  "one TX callback consumes 100 and queues the final reply for serialization");
+	if (test->backpressure)
+	  {
+	    u32 capacity = svm_fifo_size (wire_tx_fifo);
+	    svm_fifo_enqueue_nocopy (wire_tx_fifo, capacity);
+	    run_scheduler (vlib_time_now (vm), vm->thread_index);
+	    APP_TEST (svm_fifo_max_dequeue (wire_tx_fifo) == capacity &&
+			(req->req_flags & HTTP_REQ_F_RX_CONTINUE_PENDING) &&
+			svm_fifo_max_dequeue (fifo) == sizeof (http_msg_t) + 1,
+		      "backpressure preserves both queued responses and the pending Continue");
+	    if (test->complete_while_queued)
+	      {
+		u8 request_end[] = { 0,
+				     0,
+				     8,
+				     HTTP2_FRAME_TYPE_DATA,
+				     HTTP2_FRAME_FLAG_END_STREAM,
+				     0,
+				     0,
+				     0,
+				     3,
+				     '1',
+				     '2',
+				     '3',
+				     '4',
+				     '5',
+				     '6',
+				     '7',
+				     '8' };
+		APP_TEST (svm_fifo_enqueue (ts->rx_fifo, sizeof (request_end), request_end) ==
+			    sizeof (request_end),
+			  "request body finishes while the reply queue is blocked");
+		http_app->cb_fns.builtin_app_rx_callback (ts);
+		APP_TEST (req->req_flags & HTTP_REQ_F_PEER_CLOSED,
+			  "request END_STREAM is observed before Continue dispatch");
+	      }
+	    svm_fifo_dequeue_drop_all (wire_tx_fifo);
+	    http_app->cb_fns.builtin_app_tx_callback (ts);
+	  }
+	run_scheduler (vlib_time_now (vm), vm->thread_index);
+	u8 suppress_continue = test->body_complete || test->complete_while_queued;
+	for (u32 reply = suppress_continue; reply < 2; reply++)
+	  {
+	    u8 encoded[256], decoded[256];
+	    hpack_response_control_data_t control = {};
+	    hpack_dynamic_table_t decoder = {};
+	    APP_TEST (svm_fifo_dequeue (wire_tx_fifo, sizeof (wire_header), wire_header) ==
+			sizeof (wire_header),
+		      "queued reply HEADERS reach the transport");
+	    read_frame_header (wire_header, &fh);
+	    APP_TEST (fh.type == HTTP2_FRAME_TYPE_HEADERS && fh.stream_id == req->stream_id &&
+			fh.flags == HTTP2_FRAME_FLAG_END_HEADERS && fh.length <= sizeof (encoded) &&
+			svm_fifo_dequeue (wire_tx_fifo, fh.length, encoded) == fh.length,
+		      "reply headers preserve the stream and leave their response body open");
+	    vec_reset_length (wire_response_headers);
+	    APP_TEST (parse_wire_response (encoded, fh.length, decoded, sizeof (decoded), &control,
+					   &wire_response_headers,
+					   &decoder) == HTTP2_ERROR_NO_ERROR &&
+			control.wire_status == (reply ? 200 : 100),
+		      "queued 100 precedes final 200 while the request body is outstanding");
+	  }
+	APP_TEST (svm_fifo_dequeue (wire_tx_fifo, sizeof (wire_header), wire_header) ==
+		    sizeof (wire_header),
+		  "the final response body follows the final HEADERS");
+	read_frame_header (wire_header, &fh);
+	u8 received;
+	APP_TEST (fh.type == HTTP2_FRAME_TYPE_DATA && fh.stream_id == req->stream_id &&
+		    fh.flags == HTTP2_FRAME_FLAG_END_STREAM && fh.length == 1 &&
+		    svm_fifo_dequeue (wire_tx_fifo, 1, &received) == 1 && received == final_body,
+		  "the final reply keeps its body and END_STREAM");
+	run_scheduler (vlib_time_now (vm), vm->thread_index);
+	if (!suppress_continue)
+	  {
+	    APP_TEST (svm_fifo_dequeue (wire_tx_fifo, sizeof (wire_header), wire_header) ==
+			sizeof (wire_header),
+		      "early final reply terminates the unfinished request");
+	    read_frame_header (wire_header, &fh);
+	    APP_TEST (fh.type == HTTP2_FRAME_TYPE_RST_STREAM && fh.stream_id == req->stream_id,
+		      "the request reset follows both responses");
+	    svm_fifo_dequeue_drop (wire_tx_fifo, fh.length);
+	  }
+	APP_TEST (!svm_fifo_max_dequeue (wire_tx_fifo) && !svm_fifo_max_dequeue (fifo) &&
+		    !(req->req_flags & HTTP_REQ_F_RX_CONTINUE_PENDING) && hc->req_num == 0,
+		  "queued replies finish without duplicate interim responses or retained streams");
+      }
+  hc->flags = HTTP_CONN_F_HAS_REQUEST;
+  hc->hc_listener_metadata = 0;
+  svm_fifo_dequeue_drop_all (rx_fifo);
+  APP_TEST (svm_fifo_enqueue (rx_fifo, sizeof (body), body) == sizeof (body),
+	    "completed response bytes remain available for the retirement tests");
 
   /* Model an exhausted connection after all child streams have drained. */
   const u32 last_stream_id = 0x7fffffff;
@@ -6150,6 +6623,7 @@ http_test_h2_app_cancel_close (vlib_main_t *vm)
   req->stream_id = 0;
   req->stream_state = HTTP2_STREAM_STATE_IDLE;
   req->req_flags = HTTP_REQ_F_IS_PARENT;
+  req->req_state = HTTP_REQ_STATE_WAIT_APP_METHOD;
   as->session_state = SESSION_STATE_ACCEPTING;
   ts->rx_fifo = fifo;
   /* Record the disconnect request without dispatching a transport close. */
@@ -6173,8 +6647,6 @@ http_test_h2_app_cancel_close (vlib_main_t *vm)
 				   &children[n_children].as_u32) == SESSION_E_NONE,
 	      "client can open an idle HTTP/2 stream session");
 
-  headers_head = clib_llist_make_head (wrk->ctx_pool, stream_sched_list);
-  data_head = clib_llist_make_head (wrk->ctx_pool, stream_sched_list);
   hc = pool_elt_at_index (wrk->ctx_pool, hc_index);
   hc->new_tx_streams = headers_head;
   hc->old_tx_streams = data_head;
@@ -6208,21 +6680,31 @@ http_test_h2_app_cancel_close (vlib_main_t *vm)
   http_msg_t request = {
     .type = HTTP_MSG_REQUEST,
     .method_type = HTTP_REQ_POST,
-    .data = { .type = HTTP_MSG_DATA_INLINE, .target_path_len = 1, .body_len = 1 },
+    .data = { .type = HTTP_MSG_DATA_PTR,
+	      .flags = HTTP_MSG_DATA_F_EXPECT_CONTINUE,
+	      .target_path_len = 1,
+	      .body_offset = 1,
+	      .body_len = 1,
+	      .len = 2 },
   };
-  u8 request_data[] = { '/', 'x' };
+  const u8 target[] = "/", request_body[] = "x";
+  uword request_data[] = { pointer_to_uword (target), pointer_to_uword (request_body) };
   u32 request_len = sizeof (request) + sizeof (request_data);
   APP_TEST (svm_fifo_enqueue (fifo, sizeof (request), (u8 *) &request) == sizeof (request) &&
-	      svm_fifo_enqueue (fifo, sizeof (request_data), request_data) == sizeof (request_data),
-	    "submit the second opened stream first with a one-byte request body");
+	      svm_fifo_enqueue (fifo, sizeof (request_data), (u8 *) request_data) ==
+		sizeof (request_data),
+	    "submit the second opened stream first with a held body pointer");
   vft->custom_tx (as, &first_tx);
   APP_TEST (!idle->stream_id && used->stream_id == clib_host_to_net_u32 (last_stream_id) &&
 	      hash_elts (hc->req_by_stream_id) == 2 && !hash_get (hc->req_by_stream_id, used_key) &&
 	      hash_get (hc->req_by_stream_id, used->stream_id),
 	    "first submitted request takes the last wire ID");
+  transport_send_params_t flush = { .max_burst_size = 1, .flags = TRANSPORT_SND_F_FLUSH };
+  vft->custom_tx (as, &flush);
+  APP_TEST ((flush.flags & TRANSPORT_SND_F_DESCHED) && used->dispatch_headers_cb &&
+	      svm_fifo_max_dequeue (fifo) == request_len,
+	    "single FLUSH arrives after TX but before the scheduler reads metadata");
 
-  refused_fifo = fifo_segment_alloc_fifo_w_slice (fs, 0, 4096, FIFO_SEGMENT_TX_FIFO);
-  APP_TEST (refused_fifo != 0, "exhausted request TX FIFO allocated");
   parent_session->session_state = SESSION_STATE_ACCEPTING;
   parent_session->session_type = as->session_type;
   parent_session->app_wrk_index = APP_INVALID_INDEX;
@@ -6269,12 +6751,6 @@ http_test_h2_app_cancel_close (vlib_main_t *vm)
 	    "exhaustion preserves the last queued stream without queuing control frames");
 
   ts->rx_fifo = refused_fifo;
-  wire_tx_fifo =
-    fifo_segment_alloc_fifo_w_slice (fs, 0, 2 * HTTP_FIFO_THRESH, FIFO_SEGMENT_TX_FIFO);
-  APP_TEST (wire_tx_fifo != 0, "wire TX FIFO allocated");
-  ts->tx_fifo = wire_tx_fifo;
-  svm_fifo_set_event (wire_tx_fifo);
-  vec_add1 (hc->host, 'x');
   u8 settings[] = { 0, 0, 6, HTTP2_FRAME_TYPE_SETTINGS,		 0, 0, 0,
 		    0, 0, 0, HTTP2_SETTINGS_INITIAL_WINDOW_SIZE, 0, 0, 0,
 		    0 };
@@ -6282,8 +6758,6 @@ http_test_h2_app_cancel_close (vlib_main_t *vm)
 	    "peer reduces stream credit to zero before the final request opens");
   http_app->cb_fns.builtin_app_rx_callback (ts);
   run_scheduler (vlib_time_now (vm), vm->thread_index);
-  u8 wire_header[HTTP2_FRAME_HEADER_SIZE];
-  http2_frame_header_t fh;
   APP_TEST (svm_fifo_dequeue (wire_tx_fifo, sizeof (wire_header), wire_header) ==
 	      sizeof (wire_header),
 	    "SETTINGS ACK reaches the transport");
@@ -6293,12 +6767,15 @@ http_test_h2_app_cancel_close (vlib_main_t *vm)
       svm_fifo_dequeue (wire_tx_fifo, sizeof (wire_header), wire_header) == sizeof (wire_header),
     "the final request HEADERS follow the SETTINGS ACK");
   read_frame_header (wire_header, &fh);
-  APP_TEST (fh.type == HTTP2_FRAME_TYPE_HEADERS && fh.stream_id == used->stream_id &&
-	      fh.flags == HTTP2_FRAME_FLAG_END_HEADERS &&
-	      svm_fifo_max_dequeue (wire_tx_fifo) == fh.length &&
-	      hc->state == HTTP_CONN_STATE_ESTABLISHED && !used->peer_stream_window &&
-	      (used->req_flags & HTTP_REQ_F_NEED_WINDOW_UPDATE) && svm_fifo_max_dequeue (fifo) == 1,
-	    "the final stream opens at zero credit and keeps its DATA queued for credit");
+  APP_TEST (
+    fh.type == HTTP2_FRAME_TYPE_HEADERS && fh.stream_id == used->stream_id &&
+      fh.flags == HTTP2_FRAME_FLAG_END_HEADERS &&
+      svm_fifo_max_dequeue (wire_tx_fifo) == fh.length &&
+      hc->state == HTTP_CONN_STATE_ESTABLISHED && !used->peer_stream_window &&
+      (used->req_flags & HTTP_REQ_F_NEED_WINDOW_UPDATE) &&
+      !(used->req_flags & (HTTP_REQ_F_TX_PTR_WAIT_CONTINUE | HTTP_REQ_F_TX_FLUSH_PENDING)) &&
+      svm_fifo_max_dequeue (fifo) == sizeof (uword),
+    "metadata honors the early FLUSH and DATA waits for credit");
   svm_fifo_dequeue_drop_all (wire_tx_fifo);
   u8 window_update[] = { 0, 0, 4, HTTP2_FRAME_TYPE_WINDOW_UPDATE, 0, 0x7f, 0xff, 0xff, 0xff, 0,
 			 0, 0, 1 };
@@ -6326,126 +6803,181 @@ http_test_h2_app_cancel_close (vlib_main_t *vm)
     END_IN_DATA,
     END_IN_TRAILERS,
   };
-  for (u32 end = END_IN_HEADERS; end <= END_IN_TRAILERS; end++)
-    {
-      bool ends_in_headers = end == END_IN_HEADERS;
-      bool has_body = end >= END_IN_DATA;
-      ts->flags &= ~SESSION_F_APP_CLOSED;
-      as->session_state = idle_session->session_state = SESSION_STATE_ACCEPTING;
-      hc->state = HTTP_CONN_STATE_ESTABLISHED;
-      hc->our_window = 32;
-      used->method = HTTP_REQ_GET;
-      used->stream_state = HTTP2_STREAM_STATE_HALF_CLOSED;
-      used->req_state = HTTP_REQ_STATE_WAIT_TRANSPORT_REPLY;
-      used->req_flags = 0;
-      used->our_stream_window = 32;
+  enum
+  {
+    TX_ALREADY_COMPLETE,
+    TX_INLINE_PENDING,
+    TX_POINTER_PENDING,
+  };
+  for (u32 tx = TX_ALREADY_COMPLETE; tx <= TX_POINTER_PENDING; tx++)
+    for (u32 end = END_IN_HEADERS; end <= END_IN_TRAILERS; end++)
+      {
+	bool ends_in_headers = end == END_IN_HEADERS;
+	bool has_body = end >= END_IN_DATA;
+	ts->flags &= ~SESSION_F_APP_CLOSED;
+	as->session_state = idle_session->session_state = SESSION_STATE_ACCEPTING;
+	hc->state = HTTP_CONN_STATE_ESTABLISHED;
+	hc->our_window = 32;
+	used->method = HTTP_REQ_GET;
+	used->stream_state = HTTP2_STREAM_STATE_HALF_CLOSED;
+	used->req_state = HTTP_REQ_STATE_WAIT_TRANSPORT_REPLY;
+	used->req_flags = 0;
+	used->our_stream_window = 32;
+	if (tx != TX_ALREADY_COMPLETE)
+	  {
+	    used->method = HTTP_REQ_POST;
+	    used->stream_state = HTTP2_STREAM_STATE_OPEN;
+	    used->req_flags = HTTP_REQ_F_TX_EXPECT_CONTINUE | HTTP_REQ_F_TX_BODY_STARTED;
+	    used->peer_stream_window = 0;
+	    hc->peer_window = sizeof (body);
+	    http_msg_t upload = { .data = { .type = tx == TX_INLINE_PENDING ? HTTP_MSG_DATA_INLINE :
+									      HTTP_MSG_DATA_PTR,
+					    .body_len = sizeof (body) } };
+	    u32 queued = tx == TX_INLINE_PENDING ? sizeof (body) : sizeof (body_ptr);
+	    const u8 *data = tx == TX_INLINE_PENDING ? body : (u8 *) &body_ptr;
+	    APP_TEST (svm_fifo_enqueue (fifo, queued, data) == queued,
+		      "a started fixed-length upload still has pending body bytes");
+	    init_tx_buffer (used, &upload);
+	  }
 
-      u8 reply_headers[] = { 0,
-			     0,
-			     0,
-			     HTTP2_FRAME_TYPE_HEADERS,
-			     ends_in_headers ? HTTP2_FRAME_FLAG_END_STREAM : 0,
-			     0x7f,
-			     0xff,
-			     0xff,
-			     0xff };
-      APP_TEST (svm_fifo_enqueue (ts->rx_fifo, sizeof (reply_headers), reply_headers) ==
-		  sizeof (reply_headers),
-		"receive the last stream's initial HEADERS fragment");
-      http_app->cb_fns.builtin_app_rx_callback (ts);
-      APP_TEST (hc->state == HTTP_CONN_STATE_ESTABLISHED && !(ts->flags & SESSION_F_APP_CLOSED) &&
-		  !svm_fifo_max_dequeue (rx_fifo),
-		"retirement waits for the rest of the final response header block");
-      u8 reply_continuation[] = {
-	0,
-	0,
-	ends_in_headers ? 1 : 5,
-	HTTP2_FRAME_TYPE_CONTINUATION,
-	HTTP2_FRAME_FLAG_END_HEADERS,
-	0x7f,
-	0xff,
-	0xff,
-	0xff,
-	0x88 /* :status 200 */,
-	0x0f,
-	0x0d,
-	1,
-	has_body ? '1' : '0',
-      };
-      u32 frame_len = HTTP2_FRAME_HEADER_SIZE + reply_continuation[2];
-      APP_TEST (svm_fifo_enqueue (ts->rx_fifo, frame_len, reply_continuation) == frame_len,
-		"receive the last stream's CONTINUATION in a separate RX callback");
-      http_app->cb_fns.builtin_app_rx_callback (ts);
-      http_msg_t reply;
-      APP_TEST (svm_fifo_dequeue (rx_fifo, sizeof (reply), (u8 *) &reply) == sizeof (reply) &&
-		  reply.type == HTTP_MSG_REPLY && reply.code == HTTP_STATUS_OK &&
-		  reply.data.body_len == has_body,
-		"the last stream's response reaches the application");
-      svm_fifo_dequeue_drop_all (rx_fifo);
+	u8 reply_headers[] = { 0,
+			       0,
+			       0,
+			       HTTP2_FRAME_TYPE_HEADERS,
+			       ends_in_headers ? HTTP2_FRAME_FLAG_END_STREAM : 0,
+			       0x7f,
+			       0xff,
+			       0xff,
+			       0xff };
+	APP_TEST (svm_fifo_enqueue (ts->rx_fifo, sizeof (reply_headers), reply_headers) ==
+		    sizeof (reply_headers),
+		  "receive the last stream's initial HEADERS fragment");
+	http_app->cb_fns.builtin_app_rx_callback (ts);
+	APP_TEST (hc->state == HTTP_CONN_STATE_ESTABLISHED && !(ts->flags & SESSION_F_APP_CLOSED) &&
+		    !svm_fifo_max_dequeue (rx_fifo),
+		  "retirement waits for the rest of the final response header block");
+	u8 reply_continuation[] = {
+	  0,
+	  0,
+	  ends_in_headers ? 1 : 5,
+	  HTTP2_FRAME_TYPE_CONTINUATION,
+	  HTTP2_FRAME_FLAG_END_HEADERS,
+	  0x7f,
+	  0xff,
+	  0xff,
+	  0xff,
+	  0x88 /* :status 200 */,
+	  0x0f,
+	  0x0d,
+	  1,
+	  has_body ? '1' : '0',
+	};
+	u32 frame_len = HTTP2_FRAME_HEADER_SIZE + reply_continuation[2];
+	APP_TEST (svm_fifo_enqueue (ts->rx_fifo, frame_len, reply_continuation) == frame_len,
+		  "receive the last stream's CONTINUATION in a separate RX callback");
+	http_app->cb_fns.builtin_app_rx_callback (ts);
+	http_msg_t reply;
+	APP_TEST (svm_fifo_dequeue (rx_fifo, sizeof (reply), (u8 *) &reply) == sizeof (reply) &&
+		    reply.type == HTTP_MSG_REPLY && reply.code == HTTP_STATUS_OK &&
+		    reply.data.body_len == has_body,
+		  "the last stream's response reaches the application");
+	svm_fifo_dequeue_drop_all (rx_fifo);
 
-      if (end == END_AFTER_PADDING)
-	{
-	  u8 padded_data[] = {
-	    0, 0, 2, HTTP2_FRAME_TYPE_DATA, HTTP2_FRAME_FLAG_PADED, 0x7f, 0xff, 0xff, 0xff, 1, 0
-	  };
-	  APP_TEST (svm_fifo_enqueue (ts->rx_fifo, sizeof (padded_data), padded_data) ==
-		      sizeof (padded_data),
-		    "receive padding-only DATA after a Content-Length: 0 response");
-	  http_app->cb_fns.builtin_app_rx_callback (ts);
-	  APP_TEST (svm_fifo_enqueue (fifo, sizeof (request), (u8 *) &request) == sizeof (request),
-		    "queue a follow-up request before END_STREAM");
-	  transport_send_params_t follow_up = { .max_burst_size = 1 };
-	  vft->custom_tx (as, &follow_up);
-	  APP_TEST ((follow_up.flags & TRANSPORT_SND_F_DESCHED) &&
-		      used->req_state == HTTP_REQ_STATE_TRANSPORT_IO_MORE_DATA &&
-		      used->stream_state == HTTP2_STREAM_STATE_HALF_CLOSED &&
-		      svm_fifo_max_dequeue (fifo) == sizeof (request),
-		    "follow-up TX waits for the zero-length response stream to end");
-	  /* The fixture drains TX directly and has no app TX event loop. */
-	  svm_fifo_dequeue_drop_all (fifo);
-	}
-      if (!ends_in_headers)
-	{
-	  if (has_body)
-	    {
-	      u8 body_frame[] = { 0, 0, 1, HTTP2_FRAME_TYPE_DATA, 0, 0x7f, 0xff, 0xff, 0xff, 'x' };
-	      APP_TEST (svm_fifo_enqueue (ts->rx_fifo, sizeof (body_frame), body_frame) ==
-			  sizeof (body_frame),
-			"receive the advertised body before END_STREAM");
-	      http_app->cb_fns.builtin_app_rx_callback (ts);
-	      APP_TEST (svm_fifo_dequeue (rx_fifo, 1, &payload) == 1 && payload == 'x',
-			"deliver the full body before END_STREAM");
-	    }
-	  APP_TEST (hc->state == HTTP_CONN_STATE_ESTABLISHED && !(ts->flags & SESSION_F_APP_CLOSED),
-		    "body delivery does not retire the wire stream");
+	if (end == END_AFTER_PADDING)
+	  {
+	    u8 padded_data[] = {
+	      0, 0, 2, HTTP2_FRAME_TYPE_DATA, HTTP2_FRAME_FLAG_PADED, 0x7f, 0xff, 0xff, 0xff, 1, 0
+	    };
+	    APP_TEST (svm_fifo_enqueue (ts->rx_fifo, sizeof (padded_data), padded_data) ==
+			sizeof (padded_data),
+		      "receive padding-only DATA after a Content-Length: 0 response");
+	    http_app->cb_fns.builtin_app_rx_callback (ts);
+	    if (tx == TX_ALREADY_COMPLETE)
+	      {
+		APP_TEST (svm_fifo_enqueue (fifo, sizeof (request), (u8 *) &request) ==
+			    sizeof (request),
+			  "queue a follow-up request before END_STREAM");
+		transport_send_params_t follow_up = { .max_burst_size = 1,
+						      .flags = TRANSPORT_SND_F_FLUSH };
+		vft->custom_tx (as, &follow_up);
+		APP_TEST ((follow_up.flags & TRANSPORT_SND_F_DESCHED) &&
+			    (used->req_flags & HTTP_REQ_F_TX_FLUSH_PENDING) &&
+			    used->req_state == HTTP_REQ_STATE_TRANSPORT_IO_MORE_DATA &&
+			    used->stream_state == HTTP2_STREAM_STATE_HALF_CLOSED &&
+			    svm_fifo_max_dequeue (fifo) == sizeof (request),
+			  "follow-up FLUSH waits for the zero-length response stream to end");
+		http_io_as_drain_all (used);
+		APP_TEST (!(used->req_flags & HTTP_REQ_F_TX_FLUSH_PENDING),
+			  "discarding the queued request clears its FLUSH");
+	      }
+	  }
+	if (!ends_in_headers)
+	  {
+	    if (has_body)
+	      {
+		u8 body_frame[] = {
+		  0, 0, 1, HTTP2_FRAME_TYPE_DATA, 0, 0x7f, 0xff, 0xff, 0xff, 'x'
+		};
+		APP_TEST (svm_fifo_enqueue (ts->rx_fifo, sizeof (body_frame), body_frame) ==
+			    sizeof (body_frame),
+			  "receive the advertised body before END_STREAM");
+		http_app->cb_fns.builtin_app_rx_callback (ts);
+		APP_TEST (svm_fifo_dequeue (rx_fifo, 1, &payload) == 1 && payload == 'x',
+			  "deliver the full body before END_STREAM");
+	      }
+	    APP_TEST (hc->state == HTTP_CONN_STATE_ESTABLISHED &&
+			!(ts->flags & SESSION_F_APP_CLOSED),
+		      "body delivery does not retire the wire stream");
 
-	  bool trailers = end == END_IN_TRAILERS;
-	  u8 end_frame[] = {
-	    0,
-	    0,
-	    trailers ? 5 : 0,
-	    trailers ? HTTP2_FRAME_TYPE_HEADERS : HTTP2_FRAME_TYPE_DATA,
-	    HTTP2_FRAME_FLAG_END_STREAM | (trailers ? HTTP2_FRAME_FLAG_END_HEADERS : 0),
-	    0x7f,
-	    0xff,
-	    0xff,
-	    0xff,
-	    0,
-	    1,
-	    'x',
-	    1,
-	    'y' /* x: y */
-	  };
-	  frame_len = HTTP2_FRAME_HEADER_SIZE + end_frame[2];
-	  APP_TEST (svm_fifo_enqueue (ts->rx_fifo, frame_len, end_frame) == frame_len,
-		    "receive the last stream's END_STREAM in a separate RX callback");
-	  http_app->cb_fns.builtin_app_rx_callback (ts);
-	}
-
-      APP_TEST (hc->state == HTTP_CONN_STATE_CLOSED && (ts->flags & SESSION_F_APP_CLOSED) &&
-		  !clib_llist_elt_is_linked (hc, sched_list),
-		"the exhausted transport closes after its last wire stream finishes");
-    }
+	    bool trailers = end == END_IN_TRAILERS;
+	    u8 end_frame[] = {
+	      0,
+	      0,
+	      trailers ? 5 : 0,
+	      trailers ? HTTP2_FRAME_TYPE_HEADERS : HTTP2_FRAME_TYPE_DATA,
+	      HTTP2_FRAME_FLAG_END_STREAM | (trailers ? HTTP2_FRAME_FLAG_END_HEADERS : 0),
+	      0x7f,
+	      0xff,
+	      0xff,
+	      0xff,
+	      0,
+	      1,
+	      'x',
+	      1,
+	      'y' /* x: y */
+	    };
+	    frame_len = HTTP2_FRAME_HEADER_SIZE + end_frame[2];
+	    APP_TEST (svm_fifo_enqueue (ts->rx_fifo, frame_len, end_frame) == frame_len,
+		      "receive the last stream's END_STREAM in a separate RX callback");
+	    http_app->cb_fns.builtin_app_rx_callback (ts);
+	  }
+	if (tx != TX_ALREADY_COMPLETE)
+	  {
+	    APP_TEST (hc->state == HTTP_CONN_STATE_ESTABLISHED && used->tx_buf.vft &&
+			used->stream_state == HTTP2_STREAM_STATE_HALF_CLOSED &&
+			(used->req_flags & HTTP_REQ_F_RX_EOF) &&
+			!(used->req_flags & HTTP_REQ_F_TX_CANCELLED),
+		      "response EOF preserves the fixed upload and keeps its connection active");
+	    transport_send_params_t resume = { .max_burst_size = 1 };
+	    vft->custom_tx (as, &resume);
+	    used->peer_stream_window = sizeof (body);
+	    run_scheduler (vlib_time_now (vm), vm->thread_index);
+	    APP_TEST (svm_fifo_dequeue (wire_tx_fifo, sizeof (wire_header), wire_header) ==
+			sizeof (wire_header),
+		      "pending fixed upload resumes after response EOF");
+	    read_frame_header (wire_header, &fh);
+	    u8 sent[sizeof (body)];
+	    APP_TEST (fh.type == HTTP2_FRAME_TYPE_DATA && fh.stream_id == used->stream_id &&
+			fh.flags == HTTP2_FRAME_FLAG_END_STREAM && fh.length == sizeof (body) &&
+			svm_fifo_dequeue (wire_tx_fifo, sizeof (sent), sent) == sizeof (sent) &&
+			!memcmp (sent, body, sizeof (body)) && !used->tx_buf.vft &&
+			!svm_fifo_max_dequeue (fifo) && !svm_fifo_max_dequeue (wire_tx_fifo),
+		      "request TX completes independently after all response bytes are received");
+	  }
+	APP_TEST (hc->state == HTTP_CONN_STATE_CLOSED && (ts->flags & SESSION_F_APP_CLOSED) &&
+		    !clib_llist_elt_is_linked (hc, sched_list),
+		  "the exhausted transport closes after its last wire stream finishes");
+      }
   /* Deliver an app read notification queued before the final END_STREAM. */
   transport_app_rx_evt (TRANSPORT_PROTO_HTTP, as->connection_index, as->thread_index);
   APP_TEST (!clib_llist_elt_is_linked (hc, sched_list) &&
@@ -6464,6 +6996,7 @@ http_test_h2_app_cancel_close (vlib_main_t *vm)
   result = 0;
 
 done:
+  vec_free (wire_response_headers);
   if (req_index != ~0)
     http_buffer_free (&pool_elt_at_index (wrk->ctx_pool, req_index)->tx_buf);
   if (ctrl_head_index != ~0)
@@ -6485,6 +7018,7 @@ done:
       hash_free (hc->req_by_stream_id);
       vec_free (hc->host);
       vec_free (hc->unparsed_headers);
+      vec_free (hc->unsent_headers);
     }
   if (req_index != ~0)
     pool_put_index (wrk->ctx_pool, req_index);
@@ -6517,7 +7051,19 @@ done:
   if (parent_session)
     session_free (parent_session);
   if (ts)
-    session_free (ts);
+    {
+      session_worker_t *swrk = session_main_get_worker (vm->thread_index);
+      session_evt_elt_t *head = clib_llist_elt (swrk->event_elts, swrk->ctrl_head), *event;
+      clib_llist_foreach_safe (swrk->event_elts, evt_list, head, event, ({
+				 if (event->evt.event_type == SESSION_CTRL_EVT_HALF_CLOSE &&
+				     event->evt.session_handle == session_handle (ts))
+				   {
+				     clib_llist_remove (swrk->event_elts, evt_list, event);
+				     clib_llist_put (swrk->event_elts, event);
+				   }
+			       }));
+      session_free (ts);
+    }
   if (fifo)
     fifo_segment_free_fifo (fs, fifo);
   if (rx_fifo)
@@ -8062,6 +8608,11 @@ http_test_reply_framing (vlib_main_t *vm)
       { 1, 1, 0 } },
   };
 
+  static const u16 status_codes[] = {
+#define _(c, s, str) [HTTP_STATUS_##s] = c,
+    foreach_http_status_code
+#undef _
+  };
   void (*serialize[2]) (u8 *, u32, hpack_response_control_data_t *, u8 **);
   http2_error_t (*parse_h2) (u8 *, u32, u8 *, u32, hpack_response_control_data_t *,
 			     http_field_line_t **, hpack_dynamic_table_t *);
@@ -8123,7 +8674,7 @@ http_test_reply_framing (vlib_main_t *vm)
 			     parse_h2 (encoded, vec_len (encoded), decoded_headers,
 				       sizeof (decoded_headers), &decoded, &headers, &table);
 	    u8 ok = parse_rv == (qpack ? HTTP3_ERROR_NO_ERROR : HTTP2_ERROR_NO_ERROR) &&
-		    decoded.sc == msg.code &&
+		    decoded.wire_status == status_codes[msg.code] &&
 		    (decoded.content_len_header_index != (uword) ~0) == framing.send_content_length;
 	    if (ok && framing.send_content_length)
 	      {

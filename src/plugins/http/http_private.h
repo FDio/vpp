@@ -129,7 +129,16 @@ http_req_state_is_udp_tunnel (http_req_state_t state)
   _ (RX_TRAILERS, "rx-trailers")                                                                   \
   _ (TX_CANCELLED, "tx-cancelled")                                                                 \
   _ (RX_REPLY_PENDING, "rx-reply-pending")                                                         \
-  _ (TUNNEL_REJECTED, "tunnel-rejected")
+  _ (TUNNEL_REJECTED, "tunnel-rejected")                                                           \
+  _ (TX_EXPECT_CONTINUE, "tx-expect-continue")                                                     \
+  _ (RX_EXPECT_CONTINUE, "rx-expect-continue")                                                     \
+  _ (RX_CONTINUE_PENDING, "rx-continue-pending")                                                   \
+  _ (RX_BODY_ABORTED, "rx-body-aborted")                                                           \
+  _ (TX_ABORT_PENDING, "tx-abort-pending")                                                         \
+  _ (TX_BODY_STARTED, "tx-body-started")                                                           \
+  _ (RX_CONTINUE_REPORTED, "rx-continue-reported")                                                 \
+  _ (TX_PTR_WAIT_CONTINUE, "tx-ptr-wait-continue")                                                 \
+  _ (TX_FLUSH_PENDING, "tx-flush-pending")
 
 typedef enum http_req_flags_bit_
 {
@@ -557,12 +566,14 @@ typedef struct http_ctx_
 	  u32 rx_buf_offset; /* current offset during parsing */
 	  u32 http1_rx_staged_len; /* unpublished bytes after reserved http_msg_t */
 	  u8 http1_parse_state;
+	  u8 status_is_continue;
 	  u32 target_authority_offset;
 	  u32 target_authority_len;
 	  u32 host_header_index;
 	  u32 connection_header_index;
 	  u32 upgrade_header_index;
 	  u32 transfer_encoding_header_index;
+	  u32 expect_header_index;
 	  http_target_form_t target_form;
 	  http_url_scheme_t scheme;
 	  http1_chunked_decoder_t chunked_decoder;
@@ -592,6 +603,7 @@ typedef struct http_ctx_
 	  u32 (*transport_rx_cb) (struct http_ctx_ *sctx, struct http_ctx_ *stream);
 	  void (*app_closed_cb) (struct http_ctx_ *sctx, struct http_ctx_ *stream, u8 is_shutdown);
 	  u8 stream_reuse_pending;
+	  u8 response_is_informational;
 	};
       };
     };
@@ -673,6 +685,7 @@ typedef enum http_ctrl_msg_type_ : u8
   HTTP_CTRL_MSG_WIN_UPDATE,
   HTTP_CTRL_MSG_RST_STREAM,
   HTTP_CTRL_MSG_END_STREAM,
+  HTTP_CTRL_MSG_CONTINUE,
 } http_ctrl_msg_type_t;
 
 typedef struct
@@ -747,6 +760,7 @@ typedef struct http_engine_vft_
     u32 req_index, clib_thread_index_t thread_index);
   u8 *(*format_req) (u8 *s, va_list *args);
   void (*app_tx_callback) (http_ctx_t *hc, u32 req_index, transport_send_params_t *sp);
+  void (*send_continue) (http_ctx_t *hc, http_ctx_t *req);
   void (*app_rx_evt_callback) (http_ctx_t *hc, u32 req_index, clib_thread_index_t thread_index);
   void (*app_close_callback) (http_ctx_t *hc, u32 req_index, clib_thread_index_t thread_index,
 			      u8 is_shutdown);
@@ -936,6 +950,31 @@ u8 *http_get_app_target (http_ctx_t *req, http_msg_t *msg);
  * @note STREAMING uses a FIFO buffer with an internal unlimited length.
  */
 void http_req_tx_buffer_init (http_ctx_t *req, const http_msg_t *msg);
+
+void http_req_notify_continue (http_ctx_t *req);
+u8 http_req_read_app_continue (http_ctx_t *hc, http_ctx_t *req, transport_send_params_t *sp);
+
+static_always_inline void
+http_req_set_tx_expect (http_ctx_t *req, const http_msg_t *msg)
+{
+  bool flushed = req->req_flags & HTTP_REQ_F_TX_FLUSH_PENDING;
+  req->req_flags &= ~(HTTP_REQ_F_TX_EXPECT_CONTINUE | HTTP_REQ_F_RX_CONTINUE_REPORTED |
+		      HTTP_REQ_F_TX_PTR_WAIT_CONTINUE | HTTP_REQ_F_TX_FLUSH_PENDING);
+  if ((req->req_flags & HTTP_REQ_F_IS_TUNNEL) ||
+      (!msg->data.body_len && msg->data.type != HTTP_MSG_DATA_STREAMING) ||
+      !(msg->data.flags & HTTP_MSG_DATA_F_EXPECT_CONTINUE))
+    return;
+  req->req_flags |= HTTP_REQ_F_TX_EXPECT_CONTINUE;
+  if (msg->data.type == HTTP_MSG_DATA_PTR && !flushed)
+    req->req_flags |= HTTP_REQ_F_TX_PTR_WAIT_CONTINUE;
+}
+
+static_always_inline u8
+http_req_rx_body_pending (const http_ctx_t *req)
+{
+  return !(req->req_flags & (HTTP_REQ_F_IS_TUNNEL | HTTP_REQ_F_RX_EOF)) &&
+	 (req->to_recv || (req->req_flags & HTTP_REQ_F_RX_STREAMING));
+}
 
 always_inline void
 http_req_app_close (http_ctx_t *req, u8 is_shutdown)
@@ -1464,6 +1503,7 @@ always_inline void
 http_io_as_drain_all (http_ctx_t *req)
 {
   session_t *as = session_get (req->c_s_index, req->c_thread_index);
+  req->req_flags &= ~HTTP_REQ_F_TX_FLUSH_PENDING;
   svm_fifo_dequeue_drop_all (as->tx_fifo);
 }
 

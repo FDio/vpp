@@ -5,8 +5,9 @@ import (
 )
 
 func init() {
-	RegisterNoTopoTests(HttpUnitTest, TcpUnitTest, UdpUnitTest, SvmUnitTest, SessionUnitTest, QuicUnitTest,
-		QuicQuiclyUnitTest, SessionSegmentHandlesTest, SessionSegmentAddsMqFullTest,
+	RegisterNoTopoTests(HttpUnitTest, Http2QueuedContinueRepliesTest, TcpUnitTest, UdpUnitTest,
+		SvmUnitTest, SessionUnitTest, QuicUnitTest, QuicQuiclyUnitTest,
+		SessionSegmentHandlesTest, SessionSegmentAddsMqFullTest,
 		SessionFlushDetachTest, SessionForceDetachReuseTest, SessionCtStalePeerTest,
 		SessionDrainHoCleanupTest)
 	RegisterNoTopoMWTests(HttpListenerMetadataMWTest, SessionListenerWorkerUpdateMWTest,
@@ -19,11 +20,15 @@ func runUnitTest(s *NoTopoSuite, vppCmd string) {
 	o := vpp.Vppctl(vppCmd)
 	Log(o)
 	AssertNotContains(o, "FAIL:")
-	AssertContains(o, "SUCCESS")
+	AssertContains("\n"+o, "\nSUCCESS")
 }
 
 func HttpUnitTest(s *NoTopoSuite) {
 	runUnitTest(s, "test http all")
+}
+
+func Http2QueuedContinueRepliesTest(s *NoTopoSuite) {
+	runUnitTest(s, "test http h2-app-cancel-close")
 }
 
 func HttpListenerMetadataMWTest(s *NoTopoSuite) {

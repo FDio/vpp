@@ -578,6 +578,44 @@ http_get_app_header_list (http_ctx_t *req, http_msg_t *msg)
   return app_headers;
 }
 
+void
+http_req_notify_continue (http_ctx_t *req)
+{
+  if ((req->req_flags & (HTTP_REQ_F_TX_EXPECT_CONTINUE | HTTP_REQ_F_RX_CONTINUE_REPORTED)) !=
+      HTTP_REQ_F_TX_EXPECT_CONTINUE)
+    return;
+
+  http_msg_t msg = { .type = HTTP_MSG_REPLY, .code = HTTP_STATUS_CONTINUE };
+  if (http_io_as_rx_publish (req, &msg, 0))
+    return;
+  req->req_flags |= HTTP_REQ_F_RX_CONTINUE_REPORTED;
+  http_app_worker_rx_notify (req);
+}
+
+u8
+http_req_read_app_continue (http_ctx_t *hc, http_ctx_t *req, transport_send_params_t *sp)
+{
+  http_msg_t msg;
+  if (http_io_as_max_read (req) < sizeof (msg))
+    return 0;
+  http_get_app_msg (req, &msg, 1);
+  req->req_flags &= ~HTTP_REQ_F_RX_EXPECT_CONTINUE;
+  if (msg.type != HTTP_MSG_REPLY || msg.code != HTTP_STATUS_CONTINUE ||
+      msg.data.type != HTTP_MSG_DATA_INLINE || msg.data.len || msg.data.headers_len ||
+      msg.data.body_len)
+    return 0;
+
+  http_io_as_drain (req, sizeof (msg));
+  sp->bytes_dequeued += sizeof (msg);
+  if (http_req_rx_body_pending (req) && !(req->req_flags & HTTP_REQ_F_PEER_CLOSED) &&
+      hc->state < HTTP_CONN_STATE_TRANSPORT_CLOSED)
+    {
+      req->req_flags |= HTTP_REQ_F_RX_CONTINUE_PENDING;
+      http_vfts[hc->version].send_continue (hc, req);
+    }
+  return 1;
+}
+
 u8 *
 http_get_app_target (http_ctx_t *req, http_msg_t *msg)
 {
@@ -1680,12 +1718,13 @@ http_app_tx_callback (void *session, transport_send_params_t *sp)
 {
   session_t *as = (session_t *) session;
   u32 max_burst_sz, sent, hc_index;
-  http_ctx_t *hc;
+  http_ctx_t *hc, *req;
   http_req_handle_t hr_handle;
   clib_thread_index_t thread_index = as->thread_index;
   hr_handle.as_u32 = as->connection_index;
 
-  hc_index = http_hc_index_get_by_req_index (hr_handle.req_index, thread_index);
+  req = http_ctx_get_w_thread (hr_handle.req_index, thread_index);
+  hc_index = req->hr_hc_index;
   HTTP_DBG (1, "hc [%u]%x", thread_index, hc_index);
 
   ASSERT (http_hc_is_valid (hc_index, thread_index));
@@ -1694,18 +1733,37 @@ http_app_tx_callback (void *session, transport_send_params_t *sp)
   if (hc->state == HTTP_CONN_STATE_CLOSED)
     {
       HTTP_DBG (1, "conn closed");
-      svm_fifo_dequeue_drop_all (as->tx_fifo);
+      http_io_as_drain_all (req);
       return 0;
     }
 
   max_burst_sz = sp->max_burst_size * TRANSPORT_PACER_MIN_MSS;
   sp->max_burst_size = max_burst_sz;
 
+  if (PREDICT_FALSE (req->req_flags & HTTP_REQ_F_TX_PTR_WAIT_CONTINUE))
+    {
+      if (!(sp->flags & TRANSPORT_SND_F_FLUSH))
+	{
+	  /* Exclude the held pointer from session rescheduling. */
+	  sp->tx_offset = sizeof (uword);
+	  goto check_close;
+	}
+      req->req_flags &= ~HTTP_REQ_F_TX_PTR_WAIT_CONTINUE;
+    }
+
   if (PREDICT_TRUE (svm_fifo_max_dequeue (as->tx_fifo)))
-    http_vfts[hc->version].app_tx_callback (hc, hr_handle.req_index, sp);
+    {
+      /* HTTP/2 and HTTP/3 can enter WAIT_APP_METHOD before the upload completes. */
+      if (PREDICT_FALSE ((sp->flags & TRANSPORT_SND_F_FLUSH) &&
+			 req->req_state == HTTP_REQ_STATE_WAIT_APP_METHOD &&
+			 (hc->version == HTTP_VERSION_1 || !req->tx_buf.vft)))
+	req->req_flags |= HTTP_REQ_F_TX_FLUSH_PENDING;
+      http_vfts[hc->version].app_tx_callback (hc, hr_handle.req_index, sp);
+    }
   else
     HTTP_DBG (1, "ignoring tx callback with empty app fifo");
 
+check_close:
   if (hc->state == HTTP_CONN_STATE_APP_CLOSED || hc->state == HTTP_CONN_STATE_APP_SHUTDOWN)
     http_vfts[hc->version].app_close_callback (hc, hr_handle.req_index, thread_index,
 					       hc->state == HTTP_CONN_STATE_APP_SHUTDOWN);
