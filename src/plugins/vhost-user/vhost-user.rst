@@ -20,6 +20,7 @@ Supported features
 * indirect descriptors and mergeable receive buffers
 * GSO and checksum offload (``gso``)
 * event index notification suppression (``event-idx``)
+* in-order use of the buffers (``in-order``)
 * interrupt and polling mode per queue
 * reconnect, when VPP or the hypervisor restarts, see `Server and client`_
 * dirty page logging for live migration of the guest
@@ -112,7 +113,7 @@ global parameters:
 CLI
 ---
 
-``create vhost-user socket <filename> [server] [gso] [packed] [event-idx] [hwaddr <mac>] [feature-mask <hex>] [name <name> | renumber <n>]``
+``create vhost-user socket <filename> [server] [gso] [packed] [event-idx] [in-order] [hwaddr <mac>] [feature-mask <hex>] [name <name> | renumber <n>]``
    Creates the interface, which is named ``vhost-user<n>``, and prints the
    name.
 
@@ -130,6 +131,11 @@ CLI
 
    ``event-idx``
       Offer event index notification suppression to the guest.
+
+   ``in-order``
+      Offer the guest to use the buffers in order, VPP does use them in
+      order. A guest driver which supports it can then use a faster path,
+      QEMU needs ``in_order=on`` on the virtio device for it.
 
    ``hwaddr``
       MAC address of the interface, by default one is generated.
