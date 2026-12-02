@@ -2226,23 +2226,24 @@ tls_openssl_set_tls_fn (vlib_main_t *vm, unformat_input_t *input,
 			vlib_cli_command_t *cmd)
 {
   openssl_main_t *om = &openssl_main;
+  u64 size;
 
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     {
-      if (unformat (input, "record-size %U", unformat_memory_size,
-		    &om->record_size))
+      if (unformat (input, "record-size %U", unformat_memory_size, &size))
 	{
+	  om->record_size = size;
 	  clib_warning ("Using TLS record-size of %d", om->record_size);
 	}
-      else if (unformat (input, "record-split-size %U", unformat_memory_size,
-			 &om->record_split_size))
+      else if (unformat (input, "record-split-size %U", unformat_memory_size, &size))
 	{
+	  om->record_split_size = size;
 	  clib_warning ("Using TLS record-split-size of %d",
 			om->record_split_size);
 	}
-      else if (unformat (input, "max-pipelines %U", unformat_memory_size,
-			 &om->max_pipelines))
+      else if (unformat (input, "max-pipelines %U", unformat_memory_size, &size))
 	{
+	  om->max_pipelines = size;
 	  clib_warning ("Using TLS max-pipelines of %d", om->max_pipelines);
 	}
       else
