@@ -453,6 +453,27 @@ vhost_user_vring_sizes (vhost_user_intf_t *vui, vhost_user_vring_t *vq, uword *d
     }
 }
 
+/* the rings are in the memory of the guest, find them again after the regions have changed */
+static void
+vhost_user_remap_vrings (vhost_user_intf_t *vui)
+{
+  u32 q;
+
+  FOR_ALL_VHOST_RX_TXQ (q, vui)
+  {
+    if (vui->vrings[q].desc_user_addr && vui->vrings[q].used_user_addr &&
+	vui->vrings[q].avail_user_addr)
+      {
+	uword desc_sz, used_sz, avail_sz;
+
+	vhost_user_vring_sizes (vui, &vui->vrings[q], &desc_sz, &used_sz, &avail_sz);
+	vui->vrings[q].desc = map_user_mem (vui, vui->vrings[q].desc_user_addr, desc_sz);
+	vui->vrings[q].used = map_user_mem (vui, vui->vrings[q].used_user_addr, used_sz);
+	vui->vrings[q].avail = map_user_mem (vui, vui->vrings[q].avail_user_addr, avail_sz);
+      }
+  }
+}
+
 static u32
 vhost_user_msg_min_size (vhost_user_req_t req)
 {
@@ -475,6 +496,9 @@ vhost_user_msg_min_size (vhost_user_req_t req)
       return STRUCT_OFFSET_OF (vhost_user_memory_t, regions);
     case VHOST_USER_SET_LOG_BASE:
       return sizeof (vhost_user_log_t);
+    case VHOST_USER_ADD_MEM_REG:
+    case VHOST_USER_REM_MEM_REG:
+      return sizeof (vhost_user_mem_reg_t);
     default:
       return 0;
     }
@@ -721,24 +745,108 @@ vhost_user_socket_read (clib_file_t * uf)
 	  vui->nregions++;
 	}
 
-      /*
-       * Re-compute desc, used, and avail descriptor table if vring address
-       * is set.
-       */
-      FOR_ALL_VHOST_RX_TXQ (q, vui)
-      {
-	if (vui->vrings[q].desc_user_addr && vui->vrings[q].used_user_addr &&
-	    vui->vrings[q].avail_user_addr)
-	  {
-	    uword desc_sz, used_sz, avail_sz;
-
-	    vhost_user_vring_sizes (vui, &vui->vrings[q], &desc_sz, &used_sz, &avail_sz);
-	    vui->vrings[q].desc = map_user_mem (vui, vui->vrings[q].desc_user_addr, desc_sz);
-	    vui->vrings[q].used = map_user_mem (vui, vui->vrings[q].used_user_addr, used_sz);
-	    vui->vrings[q].avail = map_user_mem (vui, vui->vrings[q].avail_user_addr, avail_sz);
-	  }
-      }
+      vhost_user_remap_vrings (vui);
       vlib_worker_thread_barrier_release (vm);
+      break;
+
+    case VHOST_USER_GET_MAX_MEM_SLOTS:
+      msg.flags |= VHOST_USER_MSG_FLAGS_REPLY;
+      msg.u64 = VHOST_USER_MAX_MEM_SLOTS;
+      msg.size = sizeof (msg.u64);
+      vu_log_debug (vui, "if %d msg VHOST_USER_GET_MAX_MEM_SLOTS - reply %llu", vui->hw_if_index,
+		    msg.u64);
+      n = send (uf->file_descriptor, &msg, VHOST_USER_MSG_HDR_SZ + msg.size, 0);
+      if (n != (msg.size + VHOST_USER_MSG_HDR_SZ))
+	{
+	  vu_log_debug (vui, "could not send message response");
+	  goto close_socket;
+	}
+      break;
+
+    case VHOST_USER_ADD_MEM_REG:
+      {
+	vhost_user_memory_region_t *r = &msg.mem_reg.region;
+	void *addr;
+	ssize_t map_sz;
+	long page_sz;
+
+	vu_log_debug (vui, "if %d msg VHOST_USER_ADD_MEM_REG gpa 0x%llx size 0x%llx",
+		      vui->hw_if_index, r->guest_phys_addr, r->memory_size);
+
+	if (number_of_fds != 1 || vui->nregions >= VHOST_USER_MAX_MEM_SLOTS ||
+	    r->memory_size == 0 || r->guest_phys_addr + r->memory_size < r->guest_phys_addr)
+	  {
+	    vu_log_debug (vui, "invalid VHOST_USER_ADD_MEM_REG: %d fds, %u regions", number_of_fds,
+			  vui->nregions);
+	    goto close_socket;
+	  }
+
+	page_sz = get_huge_page_size (fds[0]);
+	map_sz = (r->memory_size + r->mmap_offset + page_sz - 1) & ~(page_sz - 1);
+	addr = mmap (0, map_sz, PROT_READ | PROT_WRITE, MAP_SHARED, fds[0], 0);
+	if (addr == MAP_FAILED)
+	  {
+	    vu_log_err (vui, "failed to map memory. errno is %d", errno);
+	    goto close_socket;
+	  }
+
+	vlib_worker_thread_barrier_sync (vm);
+	i = vui->nregions++;
+	vui->regions[i] = *r;
+	vui->region_mmap_addr[i] = addr + r->mmap_offset;
+	vui->region_guest_addr_lo[i] = r->guest_phys_addr;
+	vui->region_guest_addr_hi[i] = r->guest_phys_addr + r->memory_size;
+	vui->region_mmap_fd[i] = fds[0];
+	fds[0] = -1;
+	vhost_user_remap_vrings (vui);
+	vlib_worker_thread_barrier_release (vm);
+      }
+      break;
+
+    case VHOST_USER_REM_MEM_REG:
+      {
+	vhost_user_memory_region_t *r = &msg.mem_reg.region;
+
+	vu_log_debug (vui, "if %d msg VHOST_USER_REM_MEM_REG gpa 0x%llx size 0x%llx",
+		      vui->hw_if_index, r->guest_phys_addr, r->memory_size);
+
+	for (i = 0; i < vui->nregions; i++)
+	  if (vui->regions[i].guest_phys_addr == r->guest_phys_addr &&
+	      vui->regions[i].userspace_addr == r->userspace_addr &&
+	      vui->regions[i].memory_size == r->memory_size)
+	    break;
+
+	if (i == vui->nregions)
+	  {
+	    vu_log_debug (vui, "VHOST_USER_REM_MEM_REG: no such region");
+	    goto close_socket;
+	  }
+
+	vlib_worker_thread_barrier_sync (vm);
+	{
+	  long page_sz = get_huge_page_size (vui->region_mmap_fd[i]);
+	  ssize_t map_sz =
+	    (vui->regions[i].memory_size + vui->regions[i].mmap_offset + page_sz - 1) &
+	    ~(page_sz - 1);
+
+	  munmap (vui->region_mmap_addr[i] - vui->regions[i].mmap_offset, map_sz);
+	  close (vui->region_mmap_fd[i]);
+	}
+	/* the last region takes the place, the lookup wants them without holes */
+	vui->nregions--;
+	if (i != vui->nregions)
+	  {
+	    vui->regions[i] = vui->regions[vui->nregions];
+	    vui->region_mmap_addr[i] = vui->region_mmap_addr[vui->nregions];
+	    vui->region_guest_addr_lo[i] = vui->region_guest_addr_lo[vui->nregions];
+	    vui->region_guest_addr_hi[i] = vui->region_guest_addr_hi[vui->nregions];
+	    vui->region_mmap_fd[i] = vui->region_mmap_fd[vui->nregions];
+	  }
+	vui->region_guest_addr_lo[vui->nregions] = 0;
+	vui->region_guest_addr_hi[vui->nregions] = 0;
+	vhost_user_remap_vrings (vui);
+	vlib_worker_thread_barrier_release (vm);
+      }
       break;
 
     case VHOST_USER_SET_VRING_NUM:

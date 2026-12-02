@@ -11,7 +11,10 @@
 
 /* vhost-user data structures */
 
+/* regions of SET_MEM_TABLE, which has a file descriptor for each of them */
 #define VHOST_MEMORY_MAX_NREGIONS       8
+/* regions of an interface, the others are added one by one with ADD_MEM_REG */
+#define VHOST_USER_MAX_MEM_SLOTS	128
 #define VHOST_USER_MSG_HDR_SZ           12
 #define VHOST_VRING_INIT_MQ_PAIR_SZ     8	//8TX + 8RX
 
@@ -29,11 +32,13 @@
 #define VHOST_USER_PROTOCOL_F_MQ   0
 #define VHOST_USER_PROTOCOL_F_LOG_SHMFD	1
 #define VHOST_USER_PROTOCOL_F_REPLY_ACK 3
+#define VHOST_USER_PROTOCOL_F_CONFIGURE_MEM_SLOTS 15
 #define VHOST_VRING_F_LOG 0
 
 #define VHOST_USER_PROTOCOL_FEATURES                                                               \
   ((1ULL << VHOST_USER_PROTOCOL_F_MQ) | (1ULL << VHOST_USER_PROTOCOL_F_LOG_SHMFD) |                \
-   (1ULL << VHOST_USER_PROTOCOL_F_REPLY_ACK))
+   (1ULL << VHOST_USER_PROTOCOL_F_REPLY_ACK) |                                                     \
+   (1ULL << VHOST_USER_PROTOCOL_F_CONFIGURE_MEM_SLOTS))
 
 #define VHOST_USER_MSG_FLAGS_REPLY	4
 #define VHOST_USER_MSG_FLAGS_NEED_REPLY 8
@@ -158,8 +163,17 @@ typedef enum vhost_user_req
   VHOST_USER_SET_PROTOCOL_FEATURES = 16,
   VHOST_USER_GET_QUEUE_NUM = 17,
   VHOST_USER_SET_VRING_ENABLE = 18,
+  VHOST_USER_GET_MAX_MEM_SLOTS = 36,
+  VHOST_USER_ADD_MEM_REG = 37,
+  VHOST_USER_REM_MEM_REG = 38,
   VHOST_USER_MAX
 } vhost_user_req_t;
+
+typedef struct
+{
+  u64 padding;
+  vhost_user_memory_region_t region;
+} __attribute ((packed)) vhost_user_mem_reg_t;
 
 typedef struct vhost_user_msg {
   vhost_user_req_t request;
@@ -171,6 +185,7 @@ typedef struct vhost_user_msg {
       vhost_vring_state_t state;
       vhost_vring_addr_t addr;
       vhost_user_memory_t memory;
+      vhost_user_mem_reg_t mem_reg;
       vhost_user_log_t log;
     };
 } __attribute ((packed)) vhost_user_msg_t;
@@ -255,11 +270,11 @@ typedef struct
 
   //Memory region information
   u32 nregions;
-  vhost_user_memory_region_t regions[VHOST_MEMORY_MAX_NREGIONS];
-  void *region_mmap_addr[VHOST_MEMORY_MAX_NREGIONS];
-  u64 region_guest_addr_lo[VHOST_MEMORY_MAX_NREGIONS];
-  u64 region_guest_addr_hi[VHOST_MEMORY_MAX_NREGIONS];
-  u32 region_mmap_fd[VHOST_MEMORY_MAX_NREGIONS];
+  vhost_user_memory_region_t regions[VHOST_USER_MAX_MEM_SLOTS];
+  void *region_mmap_addr[VHOST_USER_MAX_MEM_SLOTS];
+  u64 region_guest_addr_lo[VHOST_USER_MAX_MEM_SLOTS];
+  u64 region_guest_addr_hi[VHOST_USER_MAX_MEM_SLOTS];
+  u32 region_mmap_fd[VHOST_USER_MAX_MEM_SLOTS];
 
   //Virtual rings
   vhost_user_vring_t *vrings;

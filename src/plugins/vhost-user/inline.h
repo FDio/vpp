@@ -146,6 +146,18 @@ vhost_map_guest_mem_done:
 	}
     }
 #endif
+  /* the SIMD lookup covers the first VHOST_MEMORY_MAX_NREGIONS regions */
+  for (i = VHOST_MEMORY_MAX_NREGIONS; i < vui->nregions; i++)
+    {
+      lo = vui->region_guest_addr_lo[i];
+      hi = vui->region_guest_addr_hi[i];
+
+      if (lo <= addr && addr < hi && len <= hi - addr)
+	{
+	  *hint = i;
+	  return (void *) (vui->region_mmap_addr[i] + addr - lo);
+	}
+    }
   ELOG_TYPE_DECLARE (el) = {
     .format = "failed to map guest mem addr %lx len %u",
     .format_args = "i8i4",
