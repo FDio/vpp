@@ -49,6 +49,15 @@ type VppProxySuite struct {
 var vppProxyTests = map[string][]func(s *VppProxySuite){}
 var vppProxySoloTests = map[string][]func(s *VppProxySuite){}
 var vppProxyMWTests = map[string][]func(s *VppProxySuite){}
+var vppProxyStartupConfigs = map[string]Stanza{}
+
+func SetVppProxyTestStartupConfig(config Stanza, tests ...func(s *VppProxySuite)) {
+	filename := GetTestFilename()
+	for _, test := range tests {
+		funcName := runtime.FuncForPC(reflect.ValueOf(test).Pointer()).Name()
+		vppProxyStartupConfigs[filename+"/"+strings.Split(funcName, ".")[2]] = config
+	}
+}
 
 func RegisterVppProxyTests(tests ...func(s *VppProxySuite)) {
 	vppProxyTests[GetTestFilename()] = tests
@@ -260,7 +269,7 @@ var _ = Describe("VppProxySuite", Ordered, ContinueOnFailure, Label("VPPproxy", 
 		s.SetupSuite()
 	})
 	BeforeEach(func() {
-		s.SetupTest()
+		s.SetupTest(vppProxyStartupConfigs[CurrentSpecReport().LeafNodeText])
 	})
 	AfterAll(func() {
 		s.TeardownSuite()
