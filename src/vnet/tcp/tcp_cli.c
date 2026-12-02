@@ -867,9 +867,8 @@ format_tcp_cfg (u8 *s, va_list *args)
 {
   tcp_configuration_t tm_cfg = va_arg (*args, tcp_configuration_t);
 
-  s = format (s, "max rx fifo size: %U\n", format_memory_size, tm_cfg.max_rx_fifo);
-  s = format (s, "min rx fifo size: %U\n", format_memory_size,
-	      tm_cfg.min_rx_fifo);
+  s = format (s, "max rx fifo size: %U\n", format_memory_size, (uword) tm_cfg.max_rx_fifo);
+  s = format (s, "min rx fifo size: %U\n", format_memory_size, (uword) tm_cfg.min_rx_fifo);
   s = format (s, "default mtu: %u\n", tm_cfg.default_mtu);
   s = format (s, "initial cwnd multiplier: %u\n", tm_cfg.initial_cwnd_multiplier);
   s = format (s, "tx pacing: %s\n",
@@ -883,8 +882,7 @@ format_tcp_cfg (u8 *s, va_list *args)
   s = format (s, "congestion control algorithm: %s\n",
 	      tcp_cc_algo_get (tm_cfg.cc_algo)->name);
   s = format (s, "min rwnd update ack: %u\n", tm_cfg.rwnd_min_update_ack);
-  s = format (s, "max gso packet size: %U\n", format_memory_size,
-	      tm_cfg.max_gso_size);
+  s = format (s, "max gso packet size: %U\n", format_memory_size, (uword) tm_cfg.max_gso_size);
   s = format (s, "close_wait time: %u sec\n",
 	      (u32) (tm_cfg.closewait_time * TCP_TIMER_TICK));
   s = format (s, "time_wait time: %u sec\n",
