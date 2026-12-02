@@ -30,7 +30,7 @@ app_evt_buffer_append_chunk (app_evt_buffer_t *buf,
 void
 app_evt_collector_wrk_send (app_evt_collector_wrk_t *cwrk)
 {
-  u32 max_enq, to_send = 0, next_c;
+  u32 max_enq, to_send, next_c;
   app_evt_buffer_chunk_t *c;
   svm_fifo_seg_t *seg;
   svm_fifo_t *tx_fifo;
@@ -54,12 +54,16 @@ app_evt_collector_wrk_send (app_evt_collector_wrk_t *cwrk)
       tx_fifo = cct->client_tx_fifo;
     }
 
+again:
+  to_send = 0;
   max_enq = svm_fifo_max_enqueue_prod (tx_fifo);
 
   if (!max_enq)
     {
       svm_fifo_add_want_deq_ntf (tx_fifo, SVM_FIFO_WANT_DEQ_NOTIF);
-      return;
+      /* Check again, the sink may have dequeued before the request and not do so again */
+      if (!(max_enq = svm_fifo_max_enqueue_prod (tx_fifo)))
+	return;
     }
 
   c = app_evt_buffer_get_chunk (&cwrk->buf, cwrk->buf.head_chunk);
@@ -99,7 +103,13 @@ app_evt_collector_wrk_send (app_evt_collector_wrk_t *cwrk)
 
   vec_reset_length (cwrk->segs);
   if (cwrk->buf.len)
-    svm_fifo_add_want_deq_ntf (tx_fifo, SVM_FIFO_WANT_DEQ_NOTIF);
+    {
+      svm_fifo_add_want_deq_ntf (tx_fifo, SVM_FIFO_WANT_DEQ_NOTIF);
+      /* Check again, as above, and send more if the next chunk fits */
+      c = app_evt_buffer_get_chunk (&cwrk->buf, cwrk->buf.head_chunk);
+      if (svm_fifo_max_enqueue_prod (tx_fifo) >= c->len)
+	goto again;
+    }
 
   return;
 }
