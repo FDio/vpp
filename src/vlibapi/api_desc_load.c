@@ -121,7 +121,7 @@ l_member (desc_load_t *l, int obj, char *name)
   return clib_json_find_object_value_by_name (l->j, obj, "%s", name);
 }
 
-static clib_error_t *
+static void
 l_fail (desc_load_t *l, char *fmt, ...)
 {
   va_list va;
@@ -136,7 +136,6 @@ l_fail (desc_load_t *l, char *fmt, ...)
       l->err = clib_error_return (0, "%v", msg);
       vec_free (msg);
     }
-  return l->err;
 }
 
 /* the options "min" and "max" of the field whose options are the object */
