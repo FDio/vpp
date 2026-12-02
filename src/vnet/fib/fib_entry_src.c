@@ -705,7 +705,7 @@ fib_entry_src_action_install (fib_entry_t *fib_entry,
     fib_entry_src_mk_lb(fib_entry, source, fct, &fib_entry->fe_lb);
 
     ASSERT(dpo_id_is_valid(&fib_entry->fe_lb));
-    FIB_ENTRY_DBG(fib_entry, "install: %d", fib_entry->fe_lb);
+    FIB_ENTRY_DBG(fib_entry, "install: %d", fib_entry->fe_lb.dpoi_index);
 
     /*
      * insert the adj into the data-plane forwarding trie

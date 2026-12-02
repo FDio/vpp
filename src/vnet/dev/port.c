@@ -104,12 +104,10 @@ vnet_dev_port_free (vlib_main_t *vm, vnet_dev_port_t *port)
 
   ASSERT (port->started == 0);
 
-  log_debug (
-    dev, "freeing port %u (%U) hw_if_index %u sw_if_index %u rxq %u txq %u",
-    port->port_id, format_vnet_dev_port_primary_intf_name, port,
-    vnet_dev_port_primary_hw_if_index (port),
-    vnet_dev_port_primary_sw_if_index (port), pool_elts (port->rx_queues),
-    pool_elts (port->tx_queues));
+  log_debug (dev, "freeing port %u (%U) hw_if_index %u sw_if_index %u rxq %wu txq %wu",
+	     port->port_id, format_vnet_dev_port_primary_intf_name, port,
+	     vnet_dev_port_primary_hw_if_index (port), vnet_dev_port_primary_sw_if_index (port),
+	     pool_elts (port->rx_queues), pool_elts (port->tx_queues));
 
   if (port->port_ops.free)
     port->port_ops.free (vm, port);

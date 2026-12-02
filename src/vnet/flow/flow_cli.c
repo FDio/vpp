@@ -57,11 +57,15 @@ unformat_ip_protocol_and_mask (unformat_input_t * input, va_list * args)
 {
   ip_prot_and_mask_t *pm = va_arg (*args, ip_prot_and_mask_t *);
   u32 prot = 0, mask = 0;
+  u8 protocol;
 
   if (unformat (input, "any"))
     ;
-  else if (unformat (input, "%U", unformat_ip_protocol, &prot))
-    mask = 0xFF;
+  else if (unformat (input, "%U", unformat_ip_protocol, &protocol))
+    {
+      prot = protocol;
+      mask = 0xFF;
+    }
   else if (unformat (input, "%u", &prot))
     mask = 0xFF;
   else

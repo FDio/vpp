@@ -266,12 +266,9 @@ format_ip6_full_reass_trace (u8 * s, va_list * args)
     {
       if (t->is_after_handoff)
 	{
-	  s =
-	    format (s, "%U\n", format_ip6_header, &t->ip6_header,
-		    sizeof (t->ip6_header));
-	  s =
-	    format (s, "  %U\n", format_ip6_frag_hdr, &t->ip6_frag_header,
-		    sizeof (t->ip6_frag_header));
+	  s = format (s, "%U\n", format_ip6_header, &t->ip6_header, (u32) sizeof (t->ip6_header));
+	  s = format (s, "  %U\n", format_ip6_frag_hdr, &t->ip6_frag_header,
+		      (u32) sizeof (t->ip6_frag_header));
 	  indent = 2;
 	}
       s =

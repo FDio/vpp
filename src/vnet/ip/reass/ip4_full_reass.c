@@ -285,9 +285,7 @@ format_ip4_full_reass_trace (u8 * s, va_list * args)
     {
       if (t->is_after_handoff)
 	{
-	  s =
-	    format (s, "%U\n", format_ip4_header, &t->ip4_header,
-		    sizeof (t->ip4_header));
+	  s = format (s, "%U\n", format_ip4_header, &t->ip4_header, (u32) sizeof (t->ip4_header));
 	  indent = 2;
 	}
       s =

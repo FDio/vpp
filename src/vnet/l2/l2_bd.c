@@ -1212,8 +1212,8 @@ bd_show (vlib_main_t * vm, unformat_input_t * input, vlib_cli_command_t * cmd)
 	    format_vnet_sw_if_index_name_with_NA, vnm,
 	    bd_config->bvi_sw_if_index);
 	  if (detail)
-	    vlib_cli_output (vm, "%U", format_l2_input_feature_bitmap,
-			     bd_config->feature_bitmap);
+	    vlib_cli_output (vm, "%U", format_l2_input_feature_bitmap, bd_config->feature_bitmap,
+			     0);
 	  vec_reset_length (as);
 
 	  if (detail || intf)

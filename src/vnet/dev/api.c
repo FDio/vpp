@@ -34,9 +34,8 @@ vnet_dev_api_attach (vlib_main_t *vm, vnet_dev_api_attach_args_t *args)
   u64 probe_handle = 0;
   u8 *dev_desc = 0;
 
-  log_debug (0, "%s driver %s flags '%U' args '%v'", args->device_id,
-	     args->driver_name, format_vnet_dev_flags, &args->flags,
-	     args->args);
+  log_debug (NULL, "%s driver %s flags '%U' args '%v'", args->device_id, args->driver_name,
+	     format_vnet_dev_flags, &args->flags, args->args);
 
   if (vnet_dev_by_id (args->device_id))
     return VNET_DEV_ERR_ALREADY_IN_USE;
@@ -114,7 +113,7 @@ vnet_dev_api_attach (vlib_main_t *vm, vnet_dev_api_attach_args_t *args)
   if ((args->flags.e & VNET_DEV_F_NO_STATS) == 0)
     dev->poll_stats = 1;
 
-  log_debug (0, "found '%v'", dev->description);
+  log_debug (NULL, "found '%v'", dev->description);
 
   rv = vnet_dev_process_call_op (vm, dev, vnet_dev_init);
 
