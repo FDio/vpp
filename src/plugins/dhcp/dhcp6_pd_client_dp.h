@@ -131,10 +131,11 @@ int dhcp6_cp_ip6_address_add_del (u32 sw_if_index, const u8 *prefix_group, ip6_a
  * _get_consumer_runtime guarantees the prefix_group is bound to an enabled
  * client.  All helpers return non-zero when their precondition is not met
  * or rt is NULL; in that case *rt has been zeroed when non-NULL. */
-u8 dhcp6_pd_client_get_runtime (u32 sw_if_index, dhcp6_pd_client_runtime_t *rt);
-u8 dhcp6_pd_client_get_active_prefix_runtime (u32 sw_if_index,
-					      dhcp6_pd_active_prefix_runtime_t *rt);
-u8 dhcp6_pd_client_get_consumer_runtime (u32 sw_if_index, dhcp6_pd_consumer_runtime_t *rt);
+__clib_export u8 dhcp6_pd_client_get_runtime (u32 sw_if_index, dhcp6_pd_client_runtime_t *rt);
+__clib_export u8 dhcp6_pd_client_get_active_prefix_runtime (u32 sw_if_index,
+							    dhcp6_pd_active_prefix_runtime_t *rt);
+__clib_export u8 dhcp6_pd_client_get_consumer_runtime (u32 sw_if_index,
+						       dhcp6_pd_consumer_runtime_t *rt);
 
 extern vlib_node_registration_t dhcp6_pd_reply_process_node;
 

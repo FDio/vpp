@@ -1202,7 +1202,7 @@ VLIB_CLI_COMMAND (ip6_pd_clients_show_command, static) = {
   .function = ip6_pd_clients_show_command_function,
 };
 
-u8
+u8 __clib_export
 dhcp6_pd_client_get_runtime (u32 sw_if_index, dhcp6_pd_client_runtime_t *rt)
 {
   dhcp6_pd_client_cp_main_t *rm = &dhcp6_pd_client_cp_main;
@@ -1214,14 +1214,14 @@ dhcp6_pd_client_get_runtime (u32 sw_if_index, dhcp6_pd_client_runtime_t *rt)
   if (rt == 0)
     return 1;
 
+  clib_memset (rt, 0, sizeof (*rt));
+
   if (sw_if_index >= vec_len (rm->client_state_by_sw_if_index))
     return 1;
 
   cs = &rm->client_state_by_sw_if_index[sw_if_index];
   if (!cs->enabled)
     return 1;
-
-  clib_memset (rt, 0, sizeof (*rt));
 
   rt->enabled = 1;
   rt->rebinding = cs->rebinding;
@@ -1261,6 +1261,8 @@ dhcp6_pd_client_get_active_prefix_runtime (u32 sw_if_index, dhcp6_pd_active_pref
   if (rt == 0)
     return 1;
 
+  clib_memset (rt, 0, sizeof (*rt));
+
   if (sw_if_index >= vec_len (rm->client_state_by_sw_if_index))
     return 1;
 
@@ -1271,8 +1273,6 @@ dhcp6_pd_client_get_active_prefix_runtime (u32 sw_if_index, dhcp6_pd_active_pref
   prefix_index = active_prefix_index_by_prefix_group_index_get (cs->prefix_group_index);
   if (prefix_index == ~0 || pool_is_free_index (pm->prefix_pool, prefix_index))
     return 1;
-
-  clib_memset (rt, 0, sizeof (*rt));
 
   prefix_info = pool_elt_at_index (pm->prefix_pool, prefix_index);
   rt->present = 1;
@@ -1304,16 +1304,14 @@ dhcp6_pd_client_get_consumer_runtime (u32 sw_if_index, dhcp6_pd_consumer_runtime
   if (rt == 0)
     return 1;
 
+  clib_memset (rt, 0, sizeof (*rt));
+
   if (sw_if_index >= vec_len (rm->client_state_by_sw_if_index))
     return 1;
 
   cs = &rm->client_state_by_sw_if_index[sw_if_index];
   if (!cs->enabled || cs->prefix_group_index == ~0)
     return 1;
-
-  clib_memset (rt, 0, sizeof (*rt));
-
-  clib_memset (rt, 0, sizeof (*rt));
 
   prefix_index = active_prefix_index_by_prefix_group_index_get (cs->prefix_group_index);
 
