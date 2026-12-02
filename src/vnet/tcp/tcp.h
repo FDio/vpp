@@ -225,6 +225,9 @@ typedef struct tcp_configuration_
   /** Number of preallocated connections */
   u32 preallocated_connections;
 
+  /** Initial size of each worker's connection pool, which can still grow */
+  u32 initial_connections_per_worker;
+
   /** Acks a connection can postpone until scheduled, see tcp_postpone_ack */
   u32 max_postponed_acks;
 

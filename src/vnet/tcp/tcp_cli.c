@@ -904,8 +904,8 @@ format_tcp_cfg (u8 *s, va_list *args)
   s = format (s, "tcp allocation error cleanup time: %0.2f sec\n",
 	      (f32) (tm_cfg.alloc_err_timeout * TCP_TIMER_TICK));
   s = format (s, "connection cleanup time: %.2f sec\n", tm_cfg.cleanup_time);
-  s = format (s, "tcp preallocated connections: %u",
-	      tm_cfg.preallocated_connections);
+  s = format (s, "tcp preallocated connections: %u\n", tm_cfg.preallocated_connections);
+  s = format (s, "tcp initial connections per worker: %u", tm_cfg.initial_connections_per_worker);
 
   return s;
 }
@@ -1185,6 +1185,9 @@ tcp_config_fn (vlib_main_t * vm, unformat_input_t * input)
     {
       if (unformat (input, "preallocated-connections %d",
 		    &tcp_cfg.preallocated_connections))
+	;
+      else if (unformat (input, "initial-connections-per-worker %u",
+			 &tcp_cfg.initial_connections_per_worker))
 	;
       /* Config deprecated. Will be removed in a later release */
       else if (unformat (input, "preallocated-half-open-connections %d", &tmp))

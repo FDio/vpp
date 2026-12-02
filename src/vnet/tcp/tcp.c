@@ -1560,7 +1560,15 @@ tcp_main_enable (vlib_main_t * vm)
        * use preallocated threads when running multi-core
        */
       if ((thread > 0 || num_threads == 1) && prealloc_conn_per_wrk)
-	pool_init_fixed (wrk->connections, prealloc_conn_per_wrk);
+	{
+	  pool_init_fixed (wrk->connections, prealloc_conn_per_wrk);
+	}
+      /* Grows past this size, so workers reallocate it less often */
+      else if ((thread > 0 || num_threads == 1) && tcp_cfg.initial_connections_per_worker)
+	{
+	  pool_alloc_aligned (wrk->connections, tcp_cfg.initial_connections_per_worker,
+			      CLIB_CACHE_LINE_BYTES);
+	}
 
       tcp_timer_initialize_wheel (&wrk->timer_wheel,
 				  tcp_expired_timers_dispatch,
