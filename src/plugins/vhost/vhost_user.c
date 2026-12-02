@@ -656,6 +656,7 @@ vhost_user_socket_read (clib_file_t * uf)
 
       /* Do the mmap without barrier sync */
       void *region_mmap_addr[VHOST_MEMORY_MAX_NREGIONS];
+      ssize_t region_map_sz[VHOST_MEMORY_MAX_NREGIONS];
       for (i = 0; i < msg.memory.nregions; i++)
 	{
 	  long page_sz = get_huge_page_size (fds[i]);
@@ -665,13 +666,14 @@ vhost_user_socket_read (clib_file_t * uf)
 			    msg.memory.regions[i].mmap_offset +
 			    page_sz - 1) & ~(page_sz - 1);
 
+	  region_map_sz[i] = map_sz;
 	  region_mmap_addr[i] = mmap (0, map_sz, PROT_READ | PROT_WRITE,
 				      MAP_SHARED, fds[i], 0);
 	  if (region_mmap_addr[i] == MAP_FAILED)
 	    {
 	      vu_log_err (vui, "failed to map memory. errno is %d", errno);
 	      for (j = 0; j < i; j++)
-		munmap (region_mmap_addr[j], map_sz);
+		munmap (region_mmap_addr[j], region_map_sz[j]);
 	      goto close_socket;
 	    }
 	  vu_log_debug (vui, "map memory region %d addr 0 len 0x%lx fd %d "
