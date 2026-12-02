@@ -1113,6 +1113,8 @@ vhost_user_compute_buffers_required (u32 desc_len, u32 buffer_data_size)
   return (buffers_required);
 }
 
+#define VHOST_USER_RX_MAX_BUFFERS 10000
+
 static_always_inline u32
 vhost_user_compute_indirect_desc_len (vhost_user_intf_t * vui,
 				      vhost_user_vring_t * txvq,
@@ -1120,7 +1122,7 @@ vhost_user_compute_indirect_desc_len (vhost_user_intf_t * vui,
 				      u32 * map_hint)
 {
   vnet_virtio_vring_packed_desc_t *desc_table = txvq->packed_desc;
-  u32 desc_len = 0;
+  u64 desc_len = 0;
   u16 desc_data_offset = vui->virtio_net_hdr_sz;
   u16 desc_idx = desc_current;
   u32 n_descs;
@@ -1136,6 +1138,10 @@ vhost_user_compute_indirect_desc_len (vhost_user_intf_t * vui,
   if (PREDICT_TRUE (desc_len > desc_data_offset))
     desc_len -= desc_data_offset;
 
+  /* the sum of the guest lengths can not be trusted to fit 32 bits */
+  if (PREDICT_FALSE (desc_len > (u64) VHOST_USER_RX_MAX_BUFFERS * buffer_data_size))
+    return VHOST_USER_RX_MAX_BUFFERS + 1;
+
   return vhost_user_compute_buffers_required (desc_len, buffer_data_size);
 }
 
@@ -1146,11 +1152,16 @@ vhost_user_compute_chained_desc_len (vhost_user_intf_t * vui,
 				     u16 * n_left)
 {
   vnet_virtio_vring_packed_desc_t *desc_table = txvq->packed_desc;
-  u32 desc_len = 0;
+  u64 desc_len = 0;
   u16 mask = txvq->qsz_mask;
+  u32 n_chain = 0;
 
   while (desc_table[*current].flags & VRING_DESC_F_NEXT)
     {
+      /* a chain longer than the ring loops, the caller drops the packets */
+      if (PREDICT_FALSE (++n_chain > mask))
+	return VHOST_USER_RX_MAX_BUFFERS + 1;
+
       desc_len += desc_table[*current].len;
       (*n_left)++;
       *current = (*current + 1) & mask;
@@ -1163,6 +1174,9 @@ vhost_user_compute_chained_desc_len (vhost_user_intf_t * vui,
 
   if (PREDICT_TRUE (desc_len > vui->virtio_net_hdr_sz))
     desc_len -= vui->virtio_net_hdr_sz;
+
+  if (PREDICT_FALSE (desc_len > (u64) VHOST_USER_RX_MAX_BUFFERS * buffer_data_size))
+    return VHOST_USER_RX_MAX_BUFFERS + 1;
 
   return vhost_user_compute_buffers_required (desc_len, buffer_data_size);
 }
@@ -1183,6 +1197,10 @@ vhost_user_assemble_packet (vnet_virtio_vring_packed_desc_t *desc_table,
       /* Get more output if necessary. Or end of packet. */
       if (PREDICT_FALSE ((*b_current)->current_length == buffer_data_size))
 	{
+	  /* The descriptors changed since the buffers were counted */
+	  if (PREDICT_FALSE (*buffers_used >= buffers_required))
+	    break;
+
 	  /* Get next output */
 	  u32 bi_next = **next;
 	  (*next)++;
@@ -1192,11 +1210,13 @@ vhost_user_assemble_packet (vnet_virtio_vring_packed_desc_t *desc_table,
 	  *b_current = **b;
 	  (*b)++;
 	  (*buffers_used)++;
-	  ASSERT (*buffers_used <= buffers_required);
 	}
 
+      /* Do not write past the copy array, truncate the packet */
+      if (PREDICT_FALSE (*copy_len == VHOST_USER_COPY_ARRAY_N))
+	break;
+
       /* Prepare a copy order executed later for the data */
-      ASSERT (*copy_len < VHOST_USER_COPY_ARRAY_N);
       vhost_copy_t *cpy = &cpu->copy[*copy_len];
       (*copy_len)++;
       desc_data_l = desc_table[*desc_idx].len - *desc_data_offset;
@@ -1321,8 +1341,8 @@ vhost_user_if_input_packed (vlib_main_t *vm, vhost_user_main_t *vum,
 	}
     }
 
-  /* Something is broken if we need more than 10000 buffers */
-  if (PREDICT_FALSE ((buffers_required == 0) || (buffers_required > 10000)))
+  /* Something is broken if we need too many buffers */
+  if (PREDICT_FALSE ((buffers_required == 0) || (buffers_required > VHOST_USER_RX_MAX_BUFFERS)))
     {
       rv = vhost_user_rx_discard_packet_packed (vm, vui, txvq, n_left);
       vlib_error_count (vm, vhost_user_input_node.index,
@@ -1430,7 +1450,7 @@ vhost_user_if_input_packed (vlib_main_t *vm, vhost_user_main_t *vum,
 	   * loop. So count how many descriptors in the chain.
 	   */
 	  n_descs_to_process = 1;
-	  while (desc_table[desc_idx].flags & VRING_DESC_F_NEXT)
+	  while ((desc_table[desc_idx].flags & VRING_DESC_F_NEXT) && n_descs_to_process < n_left)
 	    {
 	      vhost_user_assemble_packet (desc_table, &desc_idx, b_head,
 					  &b_current, &next, &b, &bi_current,
