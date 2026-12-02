@@ -1336,6 +1336,9 @@ transport_init (void)
 			 smm->local_endpoints_table_buckets,
 			 smm->local_endpoints_table_memory);
   clib_spinlock_init (&tm->local_endpoints_lock);
+  /* Grows past this size, so the connect thread reallocates it less often */
+  if (smm->initial_local_endpoints)
+    pool_alloc (tm->local_endpoints, smm->initial_local_endpoints);
 
   num_threads = 1 /* main thread */  + vtm->n_threads;
   if (num_threads > 1)

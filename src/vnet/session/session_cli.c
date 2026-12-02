@@ -1329,6 +1329,9 @@ session_config_fn (vlib_main_t *vm, unformat_input_t *input)
 	}
       else if (unformat (input, "preallocated-sessions %d", &smm->preallocated_sessions))
 	;
+      else if (unformat (input, "initial-sessions-per-worker %u",
+			 &smm->initial_sessions_per_worker))
+	;
       else if (unformat (input, "v4-session-table-buckets %d",
 			 &smm->configured_v4_session_table_buckets))
 	;
@@ -1373,6 +1376,8 @@ session_config_fn (vlib_main_t *vm, unformat_input_t *input)
 	}
       else if (unformat (input, "local-endpoints-table-buckets %d",
 			 &smm->local_endpoints_table_buckets))
+	;
+      else if (unformat (input, "initial-local-endpoints %u", &smm->initial_local_endpoints))
 	;
       else if (unformat (input, "min-src-port %wu", &tmp))
 	smm->port_allocator_min_src_port = tmp;

@@ -2099,6 +2099,14 @@ session_manager_main_enable (vlib_main_t *vm,
 	    }
 	}
     }
+  else if (smm->initial_sessions_per_worker)
+    {
+      /* Unlike preallocated pools, these grow, but only past this size, so
+       * workers sync on the main thread to reallocate them less often */
+      for (i = num_threads == 1 ? 0 : 1; i < num_threads; i++)
+	pool_alloc_aligned (smm->wrk[i].sessions, smm->initial_sessions_per_worker,
+			    CLIB_CACHE_LINE_BYTES);
+    }
 
   session_lookup_init ();
   app_namespaces_init ();

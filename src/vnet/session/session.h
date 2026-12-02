@@ -275,6 +275,8 @@ typedef struct session_main_
   /** Transport table (preallocation) size parameters */
   u32 local_endpoints_table_memory;
   u32 local_endpoints_table_buckets;
+  /** Initial size of the local endpoints pool, which can still grow */
+  u32 initial_local_endpoints;
 
   /** Transport source port allocation range */
   u16 port_allocator_min_src_port;
@@ -282,6 +284,9 @@ typedef struct session_main_
 
   /** Preallocate session config parameter */
   u32 preallocated_sessions;
+
+  /** Initial size of each worker's session pool, which can still grow */
+  u32 initial_sessions_per_worker;
 
   /** Query nat44-ed session to get original dst ip4 & dst port. */
   nat44_original_dst_lookup_fn original_dst_lookup;
