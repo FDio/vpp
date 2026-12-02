@@ -498,6 +498,11 @@ show_vhost_user_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 				vui->vrings[q].qsz_mask + 1, vui->vrings[q].last_avail_idx,
 				vui->vrings[q].last_used_idx, vui->vrings[q].last_kick);
 
+	styled_text_add_marked (&st, ST_R_VALUE,
+				"  packets %{%lu%} drops %{%lu%} kicks %{%lu%} calls %{%lu%}\n",
+				vui->vrings[q].n_packets, vui->vrings[q].n_drops,
+				vui->vrings[q].n_kicks, vui->vrings[q].n_calls);
+
 	if (vhost_user_is_packed_ring_supported (vui))
 	  vhost_user_show_desc_packed (&st, vui, q, show_descr, show_verbose);
 	else

@@ -285,6 +285,8 @@ vhost_user_kick (vlib_main_t * vm, vhost_user_vring_t * vq)
   int fd = UNIX_GET_FD (vq->callfd_idx);
   int rv;
 
+  clib_atomic_fetch_add_relax (&vq->n_calls, 1);
+
   rv = write (fd, &x, sizeof (x));
   if (PREDICT_FALSE (rv <= 0))
     {
