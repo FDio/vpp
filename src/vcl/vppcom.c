@@ -3148,15 +3148,15 @@ vppcom_select (int n_bits, vcl_si_set * read_map, vcl_si_set * write_map,
 	  continue;
 	}
 
-      if (vcl_session_write_ready (s))
+      if (!vcl_session_write_ready (s))
 	{
-	  clib_bitmap_set_no_check ((uword *) write_map, sid, 1);
-	  bits_set++;
-	}
-      else
-	{
+	  /* Ask to be notified, then check again, as a dequeue may have raced the check */
 	  vcl_session_add_want_deq_ntf (s, SVM_FIFO_WANT_DEQ_NOTIF);
+	  if (!vcl_session_write_ready (s))
+	    continue;
 	}
+      clib_bitmap_set_no_check ((uword *) write_map, sid, 1);
+      bits_set++;
     }
 
 check_rd:
@@ -3392,19 +3392,22 @@ vppcom_epoll_ctl (uint32_t vep_handle, int op, uint32_t session_handle,
 
       if ((event->events & EPOLLOUT))
 	{
-	  int write_ready = vcl_session_write_ready (s);
-
+	  /* Ask to be notified before checking for space, as a dequeue may race the check. Notify
+	   * if full fires only for dequeues from full fifos, so without space, also ask for a one
+	   * shot notification and check again */
 	  vcl_session_add_want_deq_ntf (s, SVM_FIFO_WANT_DEQ_NOTIF_IF_FULL);
+	  int write_ready = vcl_session_write_ready (s);
+	  if (write_ready <= 0)
+	    {
+	      vcl_session_add_want_deq_ntf (s, SVM_FIFO_WANT_DEQ_NOTIF);
+	      write_ready = vcl_session_write_ready (s);
+	    }
 	  if (write_ready > 0)
 	    {
 	      /* Generate EPOLLOUT if tx fifo not full */
 	      vcl_epoll_ctl_add_unhandled_event (
 		wrk, s, event->events & EPOLLET, SESSION_IO_EVT_TX);
 	      add_evt = 1;
-	    }
-	  else
-	    {
-	      vcl_session_add_want_deq_ntf (s, SVM_FIFO_WANT_DEQ_NOTIF);
 	    }
 	}
       /* Generate EPOLLIN if rx fifo has data */
@@ -3454,16 +3457,17 @@ vppcom_epoll_ctl (uint32_t vep_handle, int op, uint32_t session_handle,
       /* Generate EPOLLOUT if session write ready and event was not on */
       if ((event->events & EPOLLOUT) && !(s->vep.ev.events & EPOLLOUT))
 	{
-	  /* Fifo size load acq synchronized with update store rel */
-	  int write_ready = vcl_session_write_ready (s);
-
+	  /* Ask to be notified before checking for space, as for adds */
 	  vcl_session_add_want_deq_ntf (s, SVM_FIFO_WANT_DEQ_NOTIF_IF_FULL);
+	  int write_ready = vcl_session_write_ready (s);
+	  if (write_ready <= 0)
+	    {
+	      vcl_session_add_want_deq_ntf (s, SVM_FIFO_WANT_DEQ_NOTIF);
+	      write_ready = vcl_session_write_ready (s);
+	    }
 	  if (write_ready > 0)
 	    vcl_epoll_ctl_add_unhandled_event (wrk, s, event->events & EPOLLET,
 					       SESSION_IO_EVT_TX);
-	  else
-	    /* Request deq ntf in case dequeue happened while updating flag */
-	    vcl_session_add_want_deq_ntf (s, SVM_FIFO_WANT_DEQ_NOTIF);
 	}
       else if (!(event->events & EPOLLOUT))
 	vcl_session_del_want_deq_ntf (s, SVM_FIFO_WANT_DEQ_NOTIF_IF_FULL);
