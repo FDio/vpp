@@ -1282,10 +1282,13 @@ vl_api_sw_interface_tx_placement_get_t_handler (
 {
   vnet_main_t *vnm = vnet_get_main ();
   vl_api_sw_interface_tx_placement_get_reply_t *rmp = 0;
-  vnet_hw_if_tx_queue_t **all_queues = 0;
+  /* kept for the next call, so that no path can lose it */
+  static vnet_hw_if_tx_queue_t **all_queues;
   vnet_hw_if_tx_queue_t *q;
   u32 sw_if_index = mp->sw_if_index;
   i32 rv = 0;
+
+  vec_reset_length (all_queues);
 
   if (pool_elts (vnm->interface_main.hw_if_tx_queues) == 0)
     {
@@ -1334,7 +1337,6 @@ vl_api_sw_interface_tx_placement_get_t_handler (
 				       all_queues, cursor, rp, mp->context);
 				   }));
 
-  vec_free (all_queues);
   return;
 
 err:
