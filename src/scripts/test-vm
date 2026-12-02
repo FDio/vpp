@@ -84,7 +84,7 @@ vm_run() {
   ROOT=$(dirname "$VM_DIR")
 
 mem=4G cpus=4 nics=1 queues=1 nic_props= iommu=0 hugepages=256 bind=vfio-pci ssh_port=2222 fwd=(5001:5001) extra=()
-run_vpp=0 run_gdb=0 vhost=0
+run_vpp=0 run_gdb=0 vhost=0 vu_prefix= vu_server=0
 vm_usage() {
   cat <<EOF
 Usage: $0 [options] [--] [command [args...]]
@@ -106,6 +106,11 @@ Options:
               uio_pci_generic, vfio-pci uses no-iommu mode unless -i
               (default: $bind, "none" leaves the NICs to the guest kernel)
   -v          use the kernel vhost-net backend for the data NICs
+  -u <prefix> use vhost-user backends for the data NICs instead of tap
+              interfaces: NIC i connects to the unix socket <prefix>i.sock
+              and guest memory is a shared memfd backend
+  -s          with -u, QEMU creates the sockets (server) instead of
+              connecting to them, the peer connects (and reconnects) to QEMU
   -r          run VPP: bin/vpp -c startup.conf
   -d          run VPP under gdb: gdb -ex run --args bin/vpp -c startup.conf
   -p <port>   host port forwarded to guest sshd (default: $ssh_port)
@@ -116,7 +121,7 @@ Options:
 EOF
 }
 fwd_set=0
-while getopts "m:c:n:Q:o:iH:b:p:f:q:vrdh" o; do
+while getopts "m:c:n:Q:o:iH:b:p:f:q:vu:srdh" o; do
   case $o in
     m) mem=$OPTARG ;;
     c) cpus=$OPTARG ;;
@@ -130,6 +135,8 @@ while getopts "m:c:n:Q:o:iH:b:p:f:q:vrdh" o; do
     f) [ $fwd_set = 1 ] || fwd=(); fwd_set=1; fwd+=("$OPTARG") ;;
     q) extra+=("$OPTARG") ;;
     v) vhost=1 ;;
+    u) vu_prefix=$OPTARG ;;
+    s) vu_server=1 ;;
     r) run_vpp=1 ;;
     d) run_gdb=1 ;;
     h) vm_usage; exit 0 ;;
@@ -150,6 +157,8 @@ if [ $run_vpp = 1 ] || [ $run_gdb = 1 ]; then
 fi
 
 [ -e /dev/kvm ] || { echo "error: /dev/kvm not found" >&2; exit 1; }
+[ -z "$vu_prefix" ] || [ $vhost = 0 ] || { echo "error: -u and -v are exclusive" >&2; exit 1; }
+[ $vu_server = 0 ] || [ -n "$vu_prefix" ] || { echo "error: -s needs -u" >&2; exit 1; }
 [ $vhost = 0 ] || [ -e /dev/vhost-net ] || { echo "error: /dev/vhost-net not found" >&2; exit 1; }
 
 cmdline="console=$CONSOLE panic=-1 loglevel=4 vm.hugepages=$hugepages"
@@ -190,6 +199,8 @@ else
 fi
 
 args=(sudo "$QEMU")
+# the socket QEMU creates for -s is made as root, the peer runs as the user
+[ $vu_server = 0 ] || args=(sudo sh -c 'umask 0; exec "$0" "$@"' "$QEMU")
 case $ARCH in
   x86_64)
     machine=q35
@@ -203,7 +214,7 @@ esac
 args+=(-machine "$machine")
 # drop root once taps/kvm are open, -run-with user= replaced -runas in QEMU 9.0
 qemu_help=$("$QEMU" -help)
-if grep -q '^-run-with.*user=' <<< "$qemu_help"; then
+if grep -q '^-run-with' <<< "$qemu_help"; then
   args+=(-run-with user="$(id -un)")
 else
   args+=(-runas "$(id -un)")
@@ -226,10 +237,28 @@ for f in "${fwd[@]}"; do hostfwd+=",hostfwd=tcp:127.0.0.1:${f%%:*}-:${f#*:}"; do
 args+=(-netdev "user,id=mgmt,$hostfwd")
 args+=(-device virtio-net-pci,netdev=mgmt,mac=52:54:00:00:00:00)
 
+# vhost-user peers access the guest memory, it must be shared
+if [ -n "$vu_prefix" ]; then
+  args+=(-object "memory-backend-memfd,id=mem,size=$mem,share=on")
+  args+=(-numa node,memdev=mem)
+fi
+
 # data nics: host tap interfaces vpp-vm0, vpp-vm1, ... (created and brought
 # up here if they do not exist yet; they stay until removed with
 # "sudo ip link del vpp-vmN")
 for ((i = 0; i < nics; i++)); do
+  if [ -n "$vu_prefix" ]; then
+    chardev="socket,id=vc$i,path=$vu_prefix$i.sock"
+    [ $vu_server = 0 ] || chardev+=,server=on,wait=off
+    dev="virtio-net-pci,netdev=n$i,mac=52:54:00:00:00:$(printf %02x $((i + 1)))"
+    [ $iommu = 1 ] && dev+=",iommu_platform=on,ats=off,disable-legacy=on"
+    [ "$queues" = 1 ] || dev+=",mq=on,vectors=$((2 * queues + 2))"
+    [ -z "$nic_props" ] || dev+=",$nic_props"
+    args+=(-chardev "$chardev")
+    args+=(-netdev "vhost-user,id=n$i,chardev=vc$i,queues=$queues")
+    args+=(-device "$dev")
+    continue
+  fi
   tap=vpp-vm$i
   mq=
   [ "$queues" = 1 ] || mq=multi_queue

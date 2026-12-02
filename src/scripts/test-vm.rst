@@ -98,24 +98,25 @@ vhost-user
    offers multiqueue (``MQ``) but no RSS, the queue a packet is received on is
    the queue the backend sends it on.
 
-test-vm has no option for vhost-user, pass the QEMU arguments with ``-q``
-(each ``-q`` adds one argument) and ``-n 0`` for no tap NICs. For example with
-DPDK ``testpmd`` returning every packet (``macswap``) on two queues:
+``-u <prefix>`` selects it: NIC *i* connects to the unix socket
+``<prefix>i.sock`` and the guest memory becomes a shared memfd backend. By
+default QEMU is the client and the peer is the server, with ``-s`` QEMU creates
+the sockets and the peer connects (and reconnects) to them. ``-Q`` sets the
+number of queue pairs. For example with DPDK ``testpmd`` returning every
+packet (``macswap``) on two queues:
 
 .. code-block:: console
 
    $ dpdk-testpmd -l 10-11 --no-huge -m 1024 --no-pci \
        --vdev "net_vhost0,iface=/tmp/vhost0.sock,queues=2" -- \
        -i --rxq=2 --txq=2 --forward-mode=macswap --auto-start
-   $ vm/run -n 0 -m 4G \
-       -q -object -q memory-backend-memfd,id=mem,size=4G,share=on \
-       -q -numa -q node,memdev=mem \
-       -q -chardev -q socket,id=vu0,path=/tmp/vhost0.sock \
-       -q -netdev -q vhost-user,id=vun0,chardev=vu0,queues=2 \
-       -q -device -q virtio-net-pci,netdev=vun0,mac=52:54:00:00:00:01,mq=on,vectors=6
+   $ vm/run -u /tmp/vhost -n 1 -Q 2 -m 4G
 
-The memory backend size must match ``-m``. The NIC is bound to vfio-pci in the
-guest like the tap ones.
+or with VPP as the peer (``create vhost-user socket /tmp/vhost0.sock server``).
+The NIC is bound to vfio-pci in the guest like the tap ones, ``-b none``
+leaves it to the guest kernel ``virtio_net`` driver. VPP, the kernel and a
+DPDK application (``dpdk-testpmd`` on the vfio-pci NIC) can so all be tested
+in the guest against the same vhost-user backend.
 
 Example: RSS of virtio-net-pci
 ------------------------------
