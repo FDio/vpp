@@ -58,7 +58,7 @@ vpp_find_plugin_path ()
     goto done;
   *p = 0;
 
-  s = format (0, "%s/" CLIB_LIB_DIR "/vpp_plugins", path, path);
+  s = format (0, "%s/" CLIB_LIB_DIR "/vpp_plugins", path);
   vec_add1 (s, 0);
   vlib_plugin_path = (char *) s;
 

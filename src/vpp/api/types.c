@@ -80,9 +80,9 @@ format_vl_api_version (u8 * s, va_list * args)
   s = format (s, "%u.%u.%u", ver->major, ver->minor, ver->patch);
   if (ver->pre_release[0] != 0)
   {
-    s = format(s, "-%v", ver->pre_release);
+    s = format (s, "-%s", ver->pre_release);
     if (ver->build_metadata[0] != 0)
-    s = format(s, "+%v", ver->build_metadata);
+      s = format (s, "+%s", ver->build_metadata);
     }
   return s;
 }
@@ -205,16 +205,35 @@ unformat_vl_api_mprefix (unformat_input_t * input, va_list * args)
    return (1);
 }
 
-uword unformat_vl_api_version (unformat_input_t * input, va_list * args)
+/* copy a string read by unformat () into a fixed size field */
+static void
+copy_version_string (u8 *dst, u32 size, u8 *src)
+{
+  u32 len = clib_min (vec_len (src), size - 1);
+
+  clib_memcpy (dst, src, len);
+  dst[len] = 0;
+}
+
+uword
+unformat_vl_api_version (unformat_input_t *input, va_list *args)
 {
   vl_api_version_t *ver = va_arg (*args, vl_api_version_t *);
+  u8 *pre_release = 0, *build_metadata = 0;
+  uword rv = 1;
 
-  if (unformat (input, "%u.%u.%u-%s+%s", ver->major, ver->minor, ver->patch,
-		ver->pre_release, ver->build_metadata) ||
-      unformat (input, "%u.%u.%u-%s", ver->major, ver->minor, ver->patch,
-		ver->pre_release) ||
-      unformat (input, "%u.%u.%u", ver->major, ver->minor, ver->patch))
-    return (1);
+  if (unformat (input, "%u.%u.%u-%s+%s", &ver->major, &ver->minor, &ver->patch, &pre_release,
+		&build_metadata))
+    {
+      copy_version_string (ver->pre_release, sizeof (ver->pre_release), pre_release);
+      copy_version_string (ver->build_metadata, sizeof (ver->build_metadata), build_metadata);
+    }
+  else if (unformat (input, "%u.%u.%u-%s", &ver->major, &ver->minor, &ver->patch, &pre_release))
+    copy_version_string (ver->pre_release, sizeof (ver->pre_release), pre_release);
+  else if (!unformat (input, "%u.%u.%u", &ver->major, &ver->minor, &ver->patch))
+    rv = 0;
 
-  return (0);
+  vec_free (pre_release);
+  vec_free (build_metadata);
+  return rv;
 }
