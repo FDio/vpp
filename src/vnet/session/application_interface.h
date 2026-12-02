@@ -72,6 +72,9 @@ typedef struct session_cb_vft_
 
   /** Callback to handle async crypto requests */
   int (*app_crypto_async) (app_crypto_async_req_t *req);
+
+  /** Notify a built-in app that the peer stopped TX on a SESSION_F_WANT_TX_STOPPED session */
+  void (*session_transport_tx_stopped_callback) (session_t *s);
 } session_cb_vft_t;
 
 #define foreach_app_init_args			\
