@@ -744,7 +744,8 @@ vl_api_session_sapi_enable_disable_t_handler (
 static void
 vl_api_app_attach_t_handler (vl_api_app_attach_t * mp)
 {
-  int rv = 0, *fds = 0, n_fds = 0, n_workers, i;
+  int rv = 0, n_fds = 0, n_workers, i;
+  int *fds __clib_vec_auto_free = 0;
   fifo_segment_t *segp, *rx_mqs_seg = 0;
   vnet_app_attach_args_t _a, *a = &_a;
   vl_api_app_attach_reply_t *rmp;
@@ -853,7 +854,6 @@ done:
 
   if (n_fds)
     session_send_fds (reg, fds, n_fds);
-  vec_free (fds);
 }
 
 static void
