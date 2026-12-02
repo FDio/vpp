@@ -278,6 +278,6 @@ __clib_export u8 *format_crypto_engine (u8 *s, va_list *args);
 uword unformat_crypto_engine (unformat_input_t *input, va_list *args);
 __clib_export u8 *format_app_tls_version (u8 *s, va_list *args);
 
-clib_error_t *application_crypto_init ();
+void application_crypto_init ();
 
 #endif /* SRC_VNET_SESSION_APPLICATION_CRYPTO_H_ */

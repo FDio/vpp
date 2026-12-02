@@ -2142,8 +2142,8 @@ ethernet_set_rx_redirect (vnet_main_t * vnm,
  * Initialization and registration for the next_by_ethernet structure
  */
 
-clib_error_t *
-next_by_ethertype_init (next_by_ethertype_t * l3_next)
+void
+next_by_ethertype_init (next_by_ethertype_t *l3_next)
 {
   l3_next->input_next_by_type = sparse_vec_new
     ( /* elt bytes */ sizeof (l3_next->input_next_by_type[0]),
@@ -2167,14 +2167,11 @@ next_by_ethertype_init (next_by_ethertype_t * l3_next)
       ethernet_main_t *em = &ethernet_main;
       ASSERT (em->next_by_ethertype_register_called == 0);
     }
-
-  return 0;
 }
 
 // Add an ethertype -> next index mapping to the structure
-clib_error_t *
-next_by_ethertype_register (next_by_ethertype_t * l3_next,
-			    u32 ethertype, u32 next_index)
+void
+next_by_ethertype_register (next_by_ethertype_t *l3_next, u32 ethertype, u32 next_index)
 {
   u32 i;
   u16 *n;
@@ -2215,7 +2212,6 @@ next_by_ethertype_register (next_by_ethertype_t * l3_next,
 	  l3_next->input_next_mpls = next_index;
 	}
     }
-  return 0;
 }
 
 void

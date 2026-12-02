@@ -791,7 +791,7 @@ app_crypto_engine_n_types (void)
   return (app_crypto_main.last_crypto_engine + 1);
 }
 
-clib_error_t *
+void
 application_crypto_init ()
 {
   app_crypto_main_t *acm = &app_crypto_main;
@@ -800,5 +800,4 @@ application_crypto_init ()
   app_cert_key_pair_alloc ();
 
   acm->last_crypto_engine = CRYPTO_ENGINE_LAST;
-  return 0;
 }
