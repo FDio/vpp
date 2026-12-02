@@ -1,0 +1,58 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "00f8221c_cfdbea44",
+        "filename": "src/plugins/dpdk/device/flow.c",
+        "patchSetId": 28
+      },
+      "lineNbr": 536,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-02T08:27:10Z",
+      "side": 1,
+      "message": "Non-blocking follow-up: the existing synchronous IPv4 and IPv6 tunnel builders omit `in_protocol.mask`, and the new async templates inherit that behavior. Copying the inner protocol value and mask in both shared builders would preserve the requested match when there is no separate inner TCP or UDP item.",
+      "tag": "prview:b3511dc87e590e86e8e552c4b9b0623c:53cdd734edc155b984091d9994460222e104391e",
+      "revId": "53cdd734edc155b984091d9994460222e104391e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "bb768e51_1f9b98d8",
+        "filename": "src/plugins/dpdk/device/flow.c",
+        "patchSetId": 28
+      },
+      "lineNbr": 1957,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-02T08:27:10Z",
+      "side": 1,
+      "message": "An async member can install a rule for a different transport protocol. VNET checks the flow type and action bits, so it accepts a UDP `IP4_N_TUPLE` member against a TCP `IP4_N_TUPLE` template. With the IP protocol field unmasked, the captured slot code submits the member\u0027s ports in a TCP item, and a successful completion would bind that TCP rule to the UDP flow. The local ASAN/UBSAN probe observed a UDP item from the member builder and a TCP item in the slot sent for enqueue. Validate layout compatibility before enqueueing, including the protocol selectors used to pick outer and inner L4 items.",
+      "tag": "prview:b3511dc87e590e86e8e552c4b9b0623c:53cdd734edc155b984091d9994460222e104391e",
+      "revId": "53cdd734edc155b984091d9994460222e104391e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "89a650a9_d0bddf7e",
+        "filename": "src/plugins/dpdk/device/flow.c",
+        "patchSetId": 28
+      },
+      "lineNbr": 2034,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-02T08:27:10Z",
+      "side": 1,
+      "message": "Async disable can count a duplicate index twice. With batch size 1 and a two-entry queue, the first occurrence completes and clears the binding. The second occurrence is then counted as a success without a destroy. The mock PMD probe supplied one successful completion and the driver returned two, which makes the binary API report full success for this request. Reject duplicate indices before processing or count each requested binding only once, while distinguishing flows removed during recovery of earlier requests.",
+      "tag": "prview:b3511dc87e590e86e8e552c4b9b0623c:53cdd734edc155b984091d9994460222e104391e",
+      "revId": "53cdd734edc155b984091d9994460222e104391e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
