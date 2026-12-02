@@ -243,6 +243,8 @@ show_vhost_user_summary (vlib_main_t *vm, cli_ctx_t *ctx, u32 *hw_if_indices)
 	features = format (features, "packed ");
       if (vui->enable_event_idx)
 	features = format (features, "event-idx ");
+      if (vui->enable_in_order)
+	features = format (features, "in-order ");
       if (vec_len (features))
 	vec_dec_len (features, 1);
       vec_add1 (features, 0);
@@ -408,6 +410,8 @@ show_vhost_user_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 	styled_text_add (&st, "  Packed ring enable\n");
       if (vui->enable_event_idx)
 	styled_text_add (&st, "  Event index enable\n");
+      if (vui->enable_in_order)
+	styled_text_add (&st, "  In order enable\n");
 
       styled_text_add_marked (&st, ST_R_VALUE,
 			      "  virtio_net_hdr_sz %{%d%}\n  features mask (%{0x%llx%})\n"
@@ -591,6 +595,7 @@ vhost_user_connect_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
     .enable_gso = cli_flag (ctx, "gso"),
     .enable_packed = cli_flag (ctx, "packed"),
     .enable_event_idx = cli_flag (ctx, "event-idx"),
+    .enable_in_order = cli_flag (ctx, "in-order"),
     .custom_dev_instance = cli_index (ctx, "renumber"),
     .renumber = cli_flag (ctx, "renumber"),
     .feature_mask = ~0ULL,
@@ -724,7 +729,8 @@ VLIB_CLI_COMMAND (vhost_user_connect_command, static) = {
 		    CLI_OPT_KEYWORD ("hwaddr", cli_type_mac_address, .help = "MAC address"),
 		    CLI_OPT_KEYWORD ("renumber", cli_type_u32, .help = "device instance"),
 		    CLI_OPT_KEYWORD ("name", cli_type_string, .help = "name of the interface"),
-		    CLI_FLAG ("gso"), CLI_FLAG ("packed"), CLI_FLAG ("event-idx")),
+		    CLI_FLAG ("gso"), CLI_FLAG ("packed"), CLI_FLAG ("event-idx"),
+		    CLI_FLAG ("in-order", .help = "offer in order use of the buffers")),
   .handler = vhost_user_connect_command_fn,
   .is_mp_safe = 1,
 };
