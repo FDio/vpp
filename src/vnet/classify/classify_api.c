@@ -546,10 +546,9 @@ static void
   int rv = 0;
 
   u32 sw_if_index = mp->sw_if_index;
-  u32 *acl = 0;
+  u32 acl[IN_OUT_ACL_N_TABLES];
 
-  vec_validate (acl, IN_OUT_ACL_N_TABLES - 1);
-  vec_set (acl, ~0);
+  clib_memset (acl, 0xff, sizeof (acl));
 
   VALIDATE_SW_IF_INDEX_END (mp);
 
@@ -584,7 +583,6 @@ static void
 		      rmp->ip4_table_id = acl[IN_OUT_ACL_TABLE_IP4];
 		      rmp->ip6_table_id = acl[IN_OUT_ACL_TABLE_IP6];
 		    }));
-  vec_free (acl);
 }
 
 static void

@@ -40,7 +40,7 @@ vl_api_dev_attach_t_handler (vl_api_dev_attach_t *mp)
   vl_api_dev_attach_reply_t *rmp;
   vnet_dev_api_attach_args_t a = {};
   vnet_dev_rv_t rv;
-  u8 *error_string = 0;
+  u8 *error_string __clib_vec_auto_free = 0;
 
   STATIC_ASSERT (sizeof (mp->device_id) == sizeof (a.device_id), "");
   STATIC_ASSERT (sizeof (mp->driver_name) == sizeof (a.driver_name), "");
@@ -71,7 +71,6 @@ vl_api_dev_attach_t_handler (vl_api_dev_attach_t *mp)
 		    }));
 
   vec_free (a.args);
-  vec_free (error_string);
 }
 
 static void
@@ -81,7 +80,7 @@ vl_api_dev_detach_t_handler (vl_api_dev_detach_t *mp)
   vl_api_dev_detach_reply_t *rmp;
   vnet_dev_api_detach_args_t a = {};
   vnet_dev_rv_t rv;
-  u8 *error_string = 0;
+  u8 *error_string __clib_vec_auto_free = 0;
 
   a.dev_index = mp->dev_index;
 
@@ -96,8 +95,6 @@ vl_api_dev_detach_t_handler (vl_api_dev_detach_t *mp)
 			vl_api_vec_to_api_string (error_string,
 						  &rmp->error_string);
 		    }));
-
-  vec_free (error_string);
 }
 
 static void
@@ -107,7 +104,7 @@ vl_api_dev_create_port_if_t_handler (vl_api_dev_create_port_if_t *mp)
   vl_api_dev_create_port_if_reply_t *rmp;
   vnet_dev_api_create_port_if_args_t a = {};
   vnet_dev_rv_t rv;
-  u8 *error_string = 0;
+  u8 *error_string __clib_vec_auto_free = 0;
 
   STATIC_ASSERT (sizeof (mp->intf_name) == sizeof (a.intf_name), "");
   STATIC_ASSERT (sizeof (mp->flags) == sizeof (a.flags), "");
@@ -145,7 +142,6 @@ vl_api_dev_create_port_if_t_handler (vl_api_dev_create_port_if_t *mp)
 		    }));
 
   vec_free (a.args);
-  vec_free (error_string);
 }
 
 static void
@@ -155,7 +151,7 @@ vl_api_dev_remove_port_if_t_handler (vl_api_dev_remove_port_if_t *mp)
   vl_api_dev_remove_port_if_reply_t *rmp;
   vnet_dev_api_remove_port_if_args_t a = {};
   vnet_dev_rv_t rv;
-  u8 *error_string = 0;
+  u8 *error_string __clib_vec_auto_free = 0;
 
   a.sw_if_index = mp->sw_if_index;
 
@@ -170,8 +166,6 @@ vl_api_dev_remove_port_if_t_handler (vl_api_dev_remove_port_if_t *mp)
 			vl_api_vec_to_api_string (error_string,
 						  &rmp->error_string);
 		    }));
-
-  vec_free (error_string);
 }
 
 /* set tup the API message handling tables */

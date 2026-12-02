@@ -1292,7 +1292,7 @@ set_hw_interface_change_rx_mode (vnet_main_t * vnm, u32 hw_if_index,
 {
   clib_error_t *error = 0;
   vnet_hw_interface_t *hw;
-  u32 *queue_indices = 0;
+  u32 *queue_indices, queue_index, n_queues;
   vnet_dev_port_t *port;
 
   port = vnet_dev_get_port_from_hw_if_index (hw_if_index);
@@ -1325,18 +1325,21 @@ set_hw_interface_change_rx_mode (vnet_main_t * vnm, u32 hw_if_index,
 
   if (queue_id_valid)
     {
-      u32 queue_index;
       queue_index =
 	vnet_hw_if_get_rx_queue_index_by_id (vnm, hw_if_index, queue_id);
       if (queue_index == ~0)
 	return clib_error_return (0, "unknown queue %u on interface %s",
 				  queue_id, hw->name);
-      vec_add1 (queue_indices, queue_index);
+      queue_indices = &queue_index;
+      n_queues = 1;
     }
   else
-    queue_indices = hw->rx_queue_indices;
+    {
+      queue_indices = hw->rx_queue_indices;
+      n_queues = vec_len (queue_indices);
+    }
 
-  for (int i = 0; i < vec_len (queue_indices); i++)
+  for (int i = 0; i < n_queues; i++)
     {
       int rv = vnet_hw_if_set_rx_queue_mode (vnm, queue_indices[i], mode);
       if (rv)
@@ -1349,8 +1352,6 @@ set_hw_interface_change_rx_mode (vnet_main_t * vnm, u32 hw_if_index,
     }
 
 done:
-  if (queue_indices != hw->rx_queue_indices)
-    vec_free (queue_indices);
   vnet_hw_if_update_runtime_data (vnm, hw_if_index);
   return error;
 }
