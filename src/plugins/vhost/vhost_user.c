@@ -681,6 +681,7 @@ vhost_user_socket_read (clib_file_t * uf)
 
 	  vui->region_mmap_addr[i] += vui->regions[i].mmap_offset;
 	  vui->region_mmap_fd[i] = fds[i];
+	  fds[i] = -1;
 
 	  vui->nregions++;
 	}
@@ -824,6 +825,7 @@ vhost_user_socket_read (clib_file_t * uf)
 	    ((vui - vhost_user_main.vhost_user_interfaces) << 8) + q;
 	  template.description = format (0, "vhost user");
 	  vui->vrings[q].callfd_idx = clib_file_add (&file_main, &template);
+	  fds[0] = -1;
 	}
       else
 	vui->vrings[q].callfd_idx = ~0;
@@ -864,6 +866,7 @@ vhost_user_socket_read (clib_file_t * uf)
 	    (((uword) (vui - vhost_user_main.vhost_user_interfaces)) << 8) +
 	    q;
 	  vui->vrings[q].kickfd_idx = clib_file_add (&file_main, &template);
+	  fds[0] = -1;
 	  if (!vui->vrings[q].started)
 	    {
 	      vui->vrings[q].started = 1;
@@ -905,6 +908,7 @@ vhost_user_socket_read (clib_file_t * uf)
 	    goto close_socket;
 
 	  vui->vrings[q].errfd = fds[0];
+	  fds[0] = -1;
 	}
       else
 	vui->vrings[q].errfd = -1;
@@ -1140,9 +1144,17 @@ vhost_user_socket_read (clib_file_t * uf)
       goto close_socket;
     }
 
+  for (i = 0; i < VHOST_MEMORY_MAX_NREGIONS; i++)
+    if (fds[i] != -1)
+      close (fds[i]);
+
   return 0;
 
 close_socket:
+  for (i = 0; i < VHOST_MEMORY_MAX_NREGIONS; i++)
+    if (fds[i] != -1)
+      close (fds[i]);
+
   vlib_worker_thread_barrier_sync (vm);
   vhost_user_if_disconnect (vui);
   vlib_worker_thread_barrier_release (vm);
