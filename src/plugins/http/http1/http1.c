@@ -1804,7 +1804,7 @@ http1_req_state_udp_tunnel_rx_inline (http_ctx_t *hc, http_ctx_t *req, transport
 	{
 	  HTTP_DBG (1, "app's rx fifo full");
 	  http_stats_as_fifo_efull_inc (hc->c_thread_index);
-	  http_io_as_add_want_deq_ntf (req);
+	  http_io_as_add_want_deq_ntf_len (req, dgram_size);
 	  goto done;
 	}
 
