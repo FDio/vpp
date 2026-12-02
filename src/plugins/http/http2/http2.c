@@ -965,6 +965,22 @@ http2_sched_dispatch_tunnel (http_ctx_t *req, http_ctx_t *hc, u8 *n_emissions)
   return 0;
 }
 
+static_always_inline void
+http2_sched_udp_tunnel_schedule_next (http_ctx_t *req, http_ctx_t *hc, u32 remaining)
+{
+  if (remaining)
+    {
+      HTTP_DBG (1, "adding to data queue req_index %x",
+		((http_req_handle_t) req->hr_req_handle).req_index);
+      http2_req_schedule_data_tx (hc, req);
+      /* Local discards can still run when the connection is out of credit. */
+      if (!hc->peer_window && http2_req_tx_empty_dgram (req))
+	http2_conn_schedule (hc, hc->c_thread_index);
+    }
+  else if (transport_connection_is_descheduled (&req->connection))
+    transport_connection_reschedule (&req->connection);
+}
+
 static_always_inline int
 http2_sched_dispatch_udp_tunnel_inline (http_ctx_t *req, http_ctx_t *hc, u8 *n_emissions,
 					u8 is_draft03)
@@ -976,7 +992,7 @@ http2_sched_dispatch_udp_tunnel_inline (http_ctx_t *req, http_ctx_t *hc, u8 *n_e
   u8 *capsule_hdr_end;
   svm_fifo_seg_t segs[2 + n_app_segs];
 
-  if (req->req_flags & HTTP_REQ_F_NEED_WINDOW_UPDATE)
+  if ((req->req_flags & HTTP_REQ_F_NEED_WINDOW_UPDATE) && !http2_req_tx_empty_dgram (req))
     return 0;
 
   max_write = http_io_ts_max_write (hc, 0);
@@ -1004,6 +1020,13 @@ http2_sched_dispatch_udp_tunnel_inline (http_ctx_t *req, http_ctx_t *hc, u8 *n_e
 	}
       http_io_as_peek (req, (u8 *) &hdr, sizeof (hdr), 0);
       HTTP_DBG (1, "datagram len %u", hdr.data_length);
+      if (PREDICT_FALSE (hdr.data_length == 0))
+	{
+	  http_io_as_drain (req, sizeof (hdr));
+	  http_io_as_dequeue_notify (req, sizeof (hdr));
+	  http2_sched_udp_tunnel_schedule_next (req, hc, max_read - sizeof (hdr));
+	  return HTTP2_SCHED_DATA_DISCARDED;
+	}
       ASSERT (hdr.data_length <= HTTP_UDP_PAYLOAD_MAX_LEN);
       dgram_size = hdr.data_length + SESSION_CONN_HDR_LEN;
       if (PREDICT_FALSE (max_read < dgram_size))
@@ -1113,19 +1136,7 @@ http2_sched_dispatch_udp_tunnel_inline (http_ctx_t *req, http_ctx_t *hc, u8 *n_e
   req->peer_stream_window -= (i32) frame_size;
   hc->peer_window -= frame_size;
 
-  if (max_read)
-    {
-      /* schedule for next round if we have more data */
-      HTTP_DBG (1, "adding to data queue req_index %x",
-		((http_req_handle_t) req->hr_req_handle).req_index);
-      http2_req_schedule_data_tx (hc, req);
-    }
-  else
-    {
-      if (transport_connection_is_descheduled (&req->connection))
-	transport_connection_reschedule (&req->connection);
-    }
-
+  http2_sched_udp_tunnel_schedule_next (req, hc, max_read);
   return 0;
 }
 
@@ -2579,6 +2590,8 @@ http2_req_state_tunnel_tx (http_ctx_t *hc, http_ctx_t *req, transport_send_param
    * proxy app program new tx evt for http */
   if (clib_llist_elt_is_linked (req, stream_sched_list))
     {
+      if (!hc->peer_window && http2_req_tx_empty_dgram (req))
+	http2_conn_schedule (hc, hc->c_thread_index);
       http_req_deschedule (req, sp);
       return HTTP_SM_STOP;
     }
@@ -2587,7 +2600,7 @@ http2_req_state_tunnel_tx (http_ctx_t *hc, http_ctx_t *req, transport_send_param
   HTTP_DBG (1, "adding to data queue req_index %x",
 	    ((http_req_handle_t) req->hr_req_handle).req_index);
   http2_req_schedule_data_tx (hc, req);
-  if (hc->peer_window > 0)
+  if (hc->peer_window > 0 || http2_req_tx_empty_dgram (req))
     http2_conn_schedule (hc, hc->c_thread_index);
 
   http_req_deschedule (req, sp);

@@ -473,6 +473,19 @@ http_test_udp_payload_datagram (vlib_main_t *vm)
   HTTP_TEST ((rv == HTTP_CAPSULE_SKIP && payload_len == 3), "'%U' should skip the first capsule",
 	     format_hex_bytes, short_capsule, (int) sizeof (short_capsule));
 
+  u8 empty_capsule[] = { 0x00, 0x01, 0x00, 0x00, 0x02, 0x00, 0x12 };
+  rv = http_decap_udp_payload_datagram (empty_capsule, sizeof (empty_capsule), &payload_offset,
+					&payload_len, 0);
+  HTTP_TEST (rv == HTTP_CAPSULE_SKIP && payload_len == 3,
+	     "skip exactly the capsule with an empty UDP payload");
+
+  u8 *next_capsule = empty_capsule + payload_len;
+  rv = http_decap_udp_payload_datagram (next_capsule, sizeof (empty_capsule) - payload_len,
+					&payload_offset, &payload_len, 0);
+  HTTP_TEST (rv == HTTP_CAPSULE_NO_ERROR && payload_len == 1 &&
+	       next_capsule[payload_offset] == 0x12,
+	     "decapsulate the datagram after the empty UDP payload");
+
   /* Type = 0x00, Len = incomplete */
   u8 invalid_input[] = { 0x00, 0x7B };
   rv = http_decap_udp_payload_datagram (invalid_input, sizeof (invalid_input), &payload_offset,
@@ -610,6 +623,24 @@ http_test_capsule_rx (vlib_main_t *vm)
 	       p == short_capsule + 3 && rx.value_left == 0,
 	     "capsule with a short Context ID leaves the next capsule available");
 
+  /* Split the two-byte Context ID of an empty datagram across frames. */
+  u8 empty_capsule[] = { 0x00, 0x02, 0x40, 0x00, 0x00, 0x02, 0x00, 0x12 };
+  end = empty_capsule + sizeof (empty_capsule);
+  rx = (http_capsule_rx_ctx_t) {};
+  p = empty_capsule;
+  rv = http_capsule_parse_header (&rx, &p, empty_capsule + 3, 0);
+  HTTP_TEST (rv == HTTP_CAPSULE_INCOMPLETE && p == empty_capsule + 3,
+	     "empty datagram has a partial Context ID");
+  rv = http_capsule_parse_header (&rx, &p, end, 0);
+  HTTP_TEST (rv == HTTP_CAPSULE_SKIP && rx.state == HTTP_CAPSULE_RX_SKIP && rx.value_left == 0 &&
+	       p == empty_capsule + 4,
+	     "skip the empty datagram after the Context ID completes");
+
+  rx.state = HTTP_CAPSULE_RX_TYPE;
+  rv = http_capsule_parse_header (&rx, &p, end, 0);
+  HTTP_TEST (rv == HTTP_CAPSULE_NO_ERROR && rx.value_left == 1 && p == end - 1 && *p == 0x12,
+	     "parse the datagram after the empty UDP payload");
+
   u8 draft03[] = { 0x00, 0x01, 0xc0 };
   rx = (http_capsule_rx_ctx_t) {};
   p = draft03;
@@ -618,6 +649,335 @@ http_test_capsule_rx (vlib_main_t *vm)
 	     "draft-03 capsule payload starts after the capsule length");
 
   return 0;
+}
+
+static int
+http_test_empty_udp_tunnel_tx (vlib_main_t *vm)
+{
+  const u8 h1_capsule[] = { 0x00, 0x02, 0x00, 0x12 };
+  const u8 h2_capsule[] = { 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00,
+			    0x00, 0x01, 0x00, 0x02, 0x00, 0x12 };
+  const u8 h3_capsule[] = { 0x00, 0x04, 0x00, 0x02, 0x00, 0x12 };
+  const struct
+  {
+    http_version_t version;
+    const u8 *wire;
+    u32 len;
+  } cases[] = {
+    { HTTP_VERSION_1, h1_capsule, sizeof (h1_capsule) },
+    { HTTP_VERSION_2, h2_capsule, sizeof (h2_capsule) },
+    { HTTP_VERSION_3, h3_capsule, sizeof (h3_capsule) },
+  };
+  session_enable_disable_args_t session_args = { .is_en = 1 };
+  fifo_segment_main_t fsm = {};
+  fifo_segment_create_args_t args = {
+    .segment_type = SSVM_SEGMENT_PRIVATE,
+    .segment_size = 1 << 20,
+    .segment_name = "http-udp-tunnel-tx",
+  };
+  http_main_t *hm = vlib_get_plugin_symbol ("http_plugin.so", "http_main");
+  session_update_time_fn run_scheduler =
+    vlib_get_plugin_symbol ("http_plugin.so", "http2_update_time_callback");
+  typeof (((http_ctx_t *) 0)->dispatch_headers_cb) dispatch_headers =
+    vlib_get_plugin_symbol ("http_plugin.so", "http2_sched_dispatch_postponed_headers");
+  const transport_proto_vft_t *vft = &tp_vfts[TRANSPORT_PROTO_HTTP];
+  u32 thread_index = vm->thread_index;
+  session_dgram_hdr_t empty = {}, datagram = { .data_length = 1 };
+  u8 payload = 0x12, wire[sizeof (h2_capsule)];
+  svm_fifo_seg_t segs[] = { { (u8 *) &datagram, sizeof (datagram) }, { &payload, 1 } };
+  fifo_segment_t *fs = 0;
+  svm_fifo_t *app_fifo = 0, *second_fifo = 0, *transport_fifo = 0;
+  int result = 1;
+
+  HTTP_TEST (hm && run_scheduler && dispatch_headers, "UDP tunnel TX test symbols resolved");
+  clib_error_t *error = vnet_session_enable_disable (vm, &session_args);
+  if (error)
+    {
+      clib_error_report (error);
+      return 1;
+    }
+  fifo_segment_main_init (&fsm, 0);
+  if (!HTTP_TEST_I (!fifo_segment_create (&fsm, &args), "UDP tunnel TX FIFO segment allocated"))
+    goto free_segment;
+  fs = fifo_segment_get_segment (&fsm, args.new_segment_indices[0]);
+  app_fifo = fifo_segment_alloc_fifo_w_slice (fs, 0, 4096, FIFO_SEGMENT_TX_FIFO);
+  second_fifo = fifo_segment_alloc_fifo_w_slice (fs, 0, 4096, FIFO_SEGMENT_TX_FIFO);
+  transport_fifo =
+    fifo_segment_alloc_fifo_w_slice (fs, 0, 2 * HTTP_FIFO_THRESH, FIFO_SEGMENT_TX_FIFO);
+  if (!HTTP_TEST_I (app_fifo && second_fifo && transport_fifo, "UDP tunnel TX FIFOs allocated"))
+    goto free_segment;
+
+  u32 as_index = session_alloc (thread_index)->session_index;
+  u32 second_as_index = session_alloc (thread_index)->session_index;
+  session_t *ts = session_alloc (thread_index);
+  session_t *as = session_get (as_index, thread_index);
+  session_t *second_as = session_get (second_as_index, thread_index);
+  as->session_type = session_type_from_proto_and_ip (TRANSPORT_PROTO_HTTP, 1);
+  as->tx_fifo = app_fifo;
+  second_as->session_type = as->session_type;
+  second_as->tx_fifo = second_fifo;
+  ts->tx_fifo = transport_fifo;
+  svm_fifo_set_event (transport_fifo); /* Keep wire data in the mock transport FIFO. */
+
+  vlib_worker_thread_barrier_sync (vm);
+  http_worker_t *wrk = &hm->wrk[thread_index], saved_worker = *wrk;
+  *wrk = (http_worker_t) {};
+  wrk->sched_head = clib_llist_make_head (wrk->ctx_pool, sched_list);
+  u32 new_head = clib_llist_make_head (wrk->ctx_pool, stream_sched_list);
+  u32 old_head = clib_llist_make_head (wrk->ctx_pool, stream_sched_list);
+  http_ctx_t *hc, *req, *second_req;
+  pool_get_aligned_zero (wrk->ctx_pool, hc, CLIB_CACHE_LINE_BYTES);
+  u32 hc_index = hc - wrk->ctx_pool;
+  pool_get_aligned_zero (wrk->ctx_pool, req, CLIB_CACHE_LINE_BYTES);
+  u32 req_index = req - wrk->ctx_pool;
+  pool_get_aligned_zero (wrk->ctx_pool, second_req, CLIB_CACHE_LINE_BYTES);
+  u32 second_req_index = second_req - wrk->ctx_pool;
+  hc = pool_elt_at_index (wrk->ctx_pool, hc_index);
+  req = pool_elt_at_index (wrk->ctx_pool, req_index);
+  hc->hc_hc_index = hc_index;
+  hc->hc_tc_session_handle = session_handle (ts);
+  hc->c_thread_index = thread_index;
+  hc->state = HTTP_CONN_STATE_ESTABLISHED;
+  hc->timer_handle = ~0;
+  hc->flags = HTTP_CONN_F_HAS_REQUEST | HTTP_CONN_F_IS_SERVER;
+  hc->sched_list.next = hc->sched_list.prev = CLIB_LLIST_INVALID_INDEX;
+  hc->new_tx_streams = new_head;
+  hc->old_tx_streams = old_head;
+  hc->pending_ctrl_frames = clib_llist_make_head (wrk->ctrl_msg_pool, sched_list);
+  hc->peer_settings.max_frame_size = hc->peer_window = 16384;
+  req->c_s_index = as_index;
+  req->c_thread_index = thread_index;
+  req->c_proto = TRANSPORT_PROTO_HTTP;
+  req->hr_hc_index = hc_index;
+  req->peer_stream_window = 16384;
+  req->stream_id = clib_host_to_net_u32 (1);
+  req->stream_state = HTTP2_STREAM_STATE_OPEN;
+  req->req_flags = HTTP_REQ_F_IS_TUNNEL;
+  req->req_state = req->app_reply_next_state = HTTP_REQ_STATE_UDP_TUNNEL;
+
+  for (u32 i = 0; i < ARRAY_LEN (cases); i++)
+    {
+      http_version_t version = cases[i].version;
+      hc->version = version;
+      as->connection_index = req->hr_req_handle =
+	((http_req_handle_t) { .version = version, .req_index = req_index }).as_u32;
+      if (version == HTTP_VERSION_2)
+	{
+	  vec_add1 (hc->unsent_headers, 0x88); /* HPACK :status 200. */
+	  req->dispatch_headers_cb = dispatch_headers;
+	  clib_llist_add_tail (wrk->ctx_pool, stream_sched_list, req,
+			       clib_llist_elt (wrk->ctx_pool, new_head));
+	  http2_conn_schedule_w_worker (wrk, hc);
+	  run_scheduler (vlib_time_now (vm), thread_index);
+	  svm_fifo_dequeue_drop_all (transport_fifo);
+	}
+
+      for (u32 following = 0; following < 2; following++)
+	{
+	  transport_send_params_t sp = { .max_burst_size = 1 };
+	  if (!HTTP_TEST_I (svm_fifo_enqueue (app_fifo, sizeof (empty), (u8 *) &empty) ==
+			      sizeof (empty),
+			    "enqueue empty UDP datagram for HTTP version %u", version))
+	    goto done;
+	  if (following &&
+	      !HTTP_TEST_I (svm_fifo_enqueue_segments (app_fifo, segs, ARRAY_LEN (segs), 0) ==
+			      sizeof (datagram) + 1,
+			    "enqueue UDP payload after the empty datagram"))
+	    goto done;
+	  vft->custom_tx (as, &sp);
+	  if (version == HTTP_VERSION_2)
+	    {
+	      u32 peer_window = hc->peer_window;
+	      i32 stream_window = req->peer_stream_window;
+	      i32 capsule_len = following ? sizeof (h1_capsule) : 0;
+	      run_scheduler (vlib_time_now (vm), thread_index);
+	      run_scheduler (vlib_time_now (vm), thread_index);
+	      if (!HTTP_TEST_I (hc->peer_window == peer_window - capsule_len &&
+				  req->peer_stream_window == stream_window - capsule_len,
+				"charge HTTP/2 flow control only for the nonempty capsule"))
+		goto done;
+	    }
+	  if (!HTTP_TEST_I (!svm_fifo_max_dequeue (app_fifo), "consume queued UDP entries") ||
+	      !HTTP_TEST_I (svm_fifo_max_dequeue (transport_fifo) == (following ? cases[i].len : 0),
+			    "emit wire bytes only for the nonempty datagram"))
+	    goto done;
+	  if (following &&
+	      !HTTP_TEST_I (svm_fifo_dequeue (transport_fifo, cases[i].len, wire) == cases[i].len &&
+			      !memcmp (wire, cases[i].wire, cases[i].len),
+			    "send the expected datagram capsule and framing"))
+	    goto done;
+	  if (version != HTTP_VERSION_2 &&
+	      !HTTP_TEST_I (sp.bytes_dequeued ==
+			      sizeof (empty) + following * (sizeof (datagram) + 1),
+			    "account for all application FIFO bytes consumed"))
+	    goto done;
+	}
+
+      if (version != HTTP_VERSION_2)
+	{
+	  const session_dgram_hdr_t empty_batch[33] = {};
+	  const u32 remaining = sizeof (empty) + sizeof (datagram) + 1;
+	  const u32 wire_len = cases[i].len;
+	  transport_send_params_t sp = { .max_burst_size = 1 };
+	  u32 transport_fill = 0;
+	  if (version == HTTP_VERSION_1)
+	    {
+	      transport_fill = svm_fifo_size (transport_fifo);
+	      if (!HTTP_TEST_I (!svm_fifo_provision_chunks (transport_fifo, 0, 0, transport_fill),
+				"provision a full HTTP/1 transport FIFO"))
+		goto done;
+	      svm_fifo_enqueue_nocopy (transport_fifo, transport_fill);
+	    }
+
+	  int n_enq = svm_fifo_enqueue (app_fifo, sizeof (empty_batch), (const u8 *) empty_batch);
+	  if (!HTTP_TEST_I (n_enq == sizeof (empty_batch), "enqueue 33 empty HTTP/%u datagrams",
+			    version + 1))
+	    goto done;
+	  n_enq = svm_fifo_enqueue_segments (app_fifo, segs, ARRAY_LEN (segs), 0);
+	  if (!HTTP_TEST_I (n_enq == sizeof (datagram) + 1,
+			    "enqueue payload after the empty batch"))
+	    goto done;
+
+	  vft->custom_tx (as, &sp);
+	  if (!HTTP_TEST_I (sp.bytes_dequeued == 32 * sizeof (empty) &&
+			      (sp.flags & TRANSPORT_SND_F_POSTPONE) &&
+			      !(sp.flags & TRANSPORT_SND_F_DESCHED) &&
+			      svm_fifo_max_dequeue (app_fifo) == remaining,
+			    "HTTP/%u TX yields after discarding 32 datagrams", version + 1) ||
+	      !HTTP_TEST_I (svm_fifo_max_dequeue (transport_fifo) == transport_fill,
+			    "empty batch emits no wire bytes"))
+	    goto done;
+
+	  if (transport_fill)
+	    svm_fifo_dequeue_drop_all (transport_fifo);
+	  sp = (transport_send_params_t) { .max_burst_size = 1 };
+	  vft->custom_tx (as, &sp);
+	  if (!HTTP_TEST_I (!svm_fifo_max_dequeue (app_fifo) && sp.bytes_dequeued == remaining,
+			    "next HTTP/%u TX call drains the remaining entries", version + 1) ||
+	      !HTTP_TEST_I (svm_fifo_max_dequeue (transport_fifo) == wire_len &&
+			      svm_fifo_dequeue (transport_fifo, wire_len, wire) == wire_len &&
+			      !memcmp (wire, cases[i].wire, wire_len),
+			    "next HTTP/%u TX call emits the queued payload", version + 1))
+	    goto done;
+	  continue;
+	}
+
+      const struct
+      {
+	u32 connection_window;
+	u8 close_stream_window;
+	u8 leading_payload;
+      } blocked[] = {
+	{ 0, 0, 0 },
+	{ 16384, 1, 0 },
+	{ sizeof (h1_capsule), 0, 1 },
+      };
+      const session_dgram_hdr_t empty_pair[2] = {};
+      for (u32 j = 0; j < ARRAY_LEN (blocked); j++)
+	{
+	  const u8 leading = blocked[j].leading_payload;
+	  const i32 capsule_len = leading ? sizeof (h1_capsule) : 0;
+	  const i32 stream_window = blocked[j].close_stream_window ? 0 : 16384;
+	  transport_send_params_t sp = { .max_burst_size = 1 };
+	  hc->peer_window = blocked[j].connection_window;
+	  req->peer_stream_window = 16384;
+	  req->req_flags &= ~HTTP_REQ_F_NEED_WINDOW_UPDATE;
+
+	  if (leading)
+	    {
+	      int n_enq = svm_fifo_enqueue_segments (app_fifo, segs, ARRAY_LEN (segs), 0);
+	      if (!HTTP_TEST_I (n_enq == sizeof (datagram) + 1,
+				"enqueue payload that uses the remaining connection credit"))
+		goto done;
+	    }
+	  int n_enq = svm_fifo_enqueue (app_fifo, sizeof (empty_pair), (const u8 *) empty_pair);
+	  if (!HTTP_TEST_I (n_enq == sizeof (empty_pair),
+			    "enqueue empty HTTP/2 datagrams for flow control case %u", j))
+	    goto done;
+	  vft->custom_tx (as, &sp);
+	  if (blocked[j].close_stream_window)
+	    http2_req_update_peer_window (wrk, hc, req, -req->peer_stream_window);
+
+	  for (u32 pass = 0; pass < 3; pass++)
+	    run_scheduler (vlib_time_now (vm), thread_index);
+
+	  if (!HTTP_TEST_I (!svm_fifo_max_dequeue (app_fifo),
+			    "drain empty HTTP/2 datagrams in flow control case %u", j) ||
+	      !HTTP_TEST_I (hc->peer_window == blocked[j].connection_window - capsule_len &&
+			      req->peer_stream_window == stream_window - capsule_len,
+			    "preserve HTTP/2 send credit when discarding datagrams") ||
+	      !HTTP_TEST_I (svm_fifo_max_dequeue (transport_fifo) == leading * sizeof (h2_capsule),
+			    "send only the leading payload, if present"))
+	    goto done;
+	  svm_fifo_dequeue_drop_all (transport_fifo);
+	}
+
+      hc->peer_window = req->peer_stream_window = second_req->peer_stream_window = 16384;
+      second_as->connection_index = second_req->hr_req_handle =
+	((http_req_handle_t) { .version = version, .req_index = second_req_index }).as_u32;
+      second_req->c_s_index = second_as_index;
+      second_req->c_thread_index = thread_index;
+      second_req->c_proto = TRANSPORT_PROTO_HTTP;
+      second_req->hr_hc_index = hc_index;
+      second_req->stream_id = clib_host_to_net_u32 (3);
+      second_req->stream_state = HTTP2_STREAM_STATE_OPEN;
+      second_req->req_flags = HTTP_REQ_F_IS_TUNNEL;
+      second_req->req_state = HTTP_REQ_STATE_UDP_TUNNEL;
+      second_req->dispatch_data_cb = req->dispatch_data_cb;
+      second_req->capsule_ctx_tx.state = HTTP2_CAPSULE_TX_START;
+      second_req->stream_sched_list.next = second_req->stream_sched_list.prev =
+	CLIB_LLIST_INVALID_INDEX;
+
+      const session_dgram_hdr_t empty_batch[33] = {};
+      int n_enq = svm_fifo_enqueue (app_fifo, sizeof (empty_batch), (const u8 *) empty_batch);
+      if (!HTTP_TEST_I (n_enq == sizeof (empty_batch), "enqueue a batch of empty HTTP/2 datagrams"))
+	goto done;
+      n_enq = svm_fifo_enqueue_segments (second_fifo, segs, ARRAY_LEN (segs), 0);
+      if (!HTTP_TEST_I (n_enq == sizeof (datagram) + 1, "enqueue UDP payload on the second stream"))
+	goto done;
+
+      transport_send_params_t sp = { .max_burst_size = 1 };
+      vft->custom_tx (as, &sp);
+      sp = (transport_send_params_t) { .max_burst_size = 1 };
+      vft->custom_tx (second_as, &sp);
+      run_scheduler (vlib_time_now (vm), thread_index);
+      if (!HTTP_TEST_I (!svm_fifo_max_dequeue (second_fifo) &&
+			  svm_fifo_max_dequeue (transport_fifo) == sizeof (h2_capsule),
+			"an empty HTTP/2 datagram does not delay another ready stream") ||
+	  !HTTP_TEST_I (svm_fifo_max_dequeue (app_fifo) == 3 * sizeof (empty),
+			"empty datagrams use one unit each of the HTTP/2 scheduler budget"))
+	goto done;
+
+      run_scheduler (vlib_time_now (vm), thread_index);
+      if (!HTTP_TEST_I (!svm_fifo_max_dequeue (app_fifo) &&
+			  svm_fifo_max_dequeue (transport_fifo) == sizeof (h2_capsule),
+			"next HTTP/2 pass discards the remaining entries without wire bytes"))
+	goto done;
+      svm_fifo_dequeue_drop_all (transport_fifo);
+    }
+  result = 0;
+
+done:
+  vec_free (hc->unsent_headers);
+  pool_free (wrk->ctx_pool);
+  pool_free (wrk->ctrl_msg_pool);
+  *wrk = saved_worker;
+  vlib_worker_thread_barrier_release (vm);
+  session_free (ts);
+  session_free (second_as);
+  session_free (as);
+free_segment:
+  if (transport_fifo)
+    fifo_segment_free_fifo (fs, transport_fifo);
+  if (app_fifo)
+    fifo_segment_free_fifo (fs, app_fifo);
+  if (second_fifo)
+    fifo_segment_free_fifo (fs, second_fifo);
+  if (fs)
+    fifo_segment_delete (&fsm, fs);
+  vec_free (args.new_segment_indices);
+  pool_free (fsm.segments);
+  return result;
 }
 
 static int
@@ -7118,6 +7478,8 @@ test_http_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	res = http_test_parse_masque_host_port (vm);
       else if (unformat (input, "udp-payload-datagram"))
 	res = http_test_udp_payload_datagram (vm);
+      else if (unformat (input, "empty-udp-tunnel-tx"))
+	res = http_test_empty_udp_tunnel_tx (vm);
       else if (unformat (input, "token-is-case"))
 	res = http_test_http_token_is_case (vm);
       else if (unformat (input, "header-table"))
@@ -7189,6 +7551,8 @@ test_http_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	  if ((res = http_test_parse_masque_host_port (vm)))
 	    goto done;
 	  if ((res = http_test_udp_payload_datagram (vm)))
+	    goto done;
+	  if ((res = http_test_empty_udp_tunnel_tx (vm)))
 	    goto done;
 	  if ((res = http_test_http_token_is_case (vm)))
 	    goto done;

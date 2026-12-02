@@ -2123,7 +2123,7 @@ _http_parse_capsule (u8 *data, u64 len, u64 *type, u8 *value_offset, u64 *value_
  *                       to skip).
  * @param is_draft03     Flag for masque-draft03 support (no context ID).
  *
- * @return @c HTTP_CAPSULE_NO_ERROR if capsule contains UDP payload
+ * @return @c HTTP_CAPSULE_NO_ERROR if capsule contains a nonempty UDP payload
  * @return @c HTTP_CAPSULE_SKIP if capsule should be skipped
  * @return @c HTTP_CAPSULE_INVALID if capsule datagram is invalid (session need to be aborted)
  * @return @c HTTP_CAPSULE_INCOMPLETE if capsule header is incomplete (some bytes are missing)
@@ -2144,10 +2144,7 @@ http_decap_udp_payload_datagram (u8 *data, u64 len, u8 *payload_offset, u64 *pay
 
   /* skip unknown capsule type or empty capsule */
   if ((capsule_type != HTTP_CAPSULE_TYPE_DATAGRAM) || (value_len == 0))
-    {
-      *payload_len = value_len + value_offset;
-      return HTTP_CAPSULE_SKIP;
-    }
+    goto skip;
 
   p += value_offset;
 
@@ -2167,11 +2164,9 @@ http_decap_udp_payload_datagram (u8 *data, u64 len, u8 *payload_offset, u64 *pay
       context_id = http_decode_varint (&p, p + clib_min (available, value_len));
       if (context_id == HTTP_INVALID_VARINT && available < value_len)
 	return HTTP_CAPSULE_INCOMPLETE;
-      if (context_id != 0)
-	{
-	  *payload_len = value_len + value_offset;
-	  return HTTP_CAPSULE_SKIP;
-	}
+      /* Skip if the capsule value contains only the Context ID. */
+      if (context_id != 0 || value_len == (u64) (p - context_start))
+	goto skip;
       value_len -= p - context_start;
     }
 
@@ -2186,6 +2181,10 @@ http_decap_udp_payload_datagram (u8 *data, u64 len, u8 *payload_offset, u64 *pay
     }
 
   return HTTP_CAPSULE_NO_ERROR;
+
+skip:
+  *payload_len = value_len + value_offset;
+  return HTTP_CAPSULE_SKIP;
 }
 
 /**

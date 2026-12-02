@@ -15,6 +15,8 @@
 /* estimated http response/request overhead, excluded app headers and target */
 #define HTTP3_HEADERS_OVERHEAD 256
 
+#define HTTP3_UDP_TX_DISCARD_BUDGET (32 * sizeof (session_dgram_hdr_t))
+
 static http_token_t http3_ext_connect_proto[] = { { http_token_lit ("bug") },
 #define _(sym, str) { http_token_lit (str) },
 						  foreach_http_upgrade_proto
@@ -1007,6 +1009,22 @@ http3_req_state_udp_tunnel_tx_inline (http_ctx_t *stream, http_ctx_t *req,
   /* read datagram header */
   http_io_as_peek (req, (u8 *) &hdr, sizeof (hdr), 0);
   HTTP_DBG (1, "datagram len %u", hdr.data_length);
+  if (PREDICT_FALSE (hdr.data_length == 0))
+    {
+      http_io_as_drain (req, sizeof (hdr));
+      sp->bytes_dequeued += sizeof (hdr);
+      if (max_read == sizeof (hdr))
+	return HTTP_SM_STOP;
+
+      /* Discards do not consume transport FIFO space. */
+      if (sp->bytes_dequeued >= HTTP3_UDP_TX_DISCARD_BUDGET)
+	{
+	  sp->flags |= TRANSPORT_SND_F_POSTPONE;
+	  return HTTP_SM_STOP;
+	}
+
+      return HTTP_SM_CONTINUE;
+    }
   ASSERT (hdr.data_length <= HTTP_UDP_PAYLOAD_MAX_LEN);
   dgram_size = hdr.data_length + SESSION_CONN_HDR_LEN;
   if (PREDICT_FALSE (max_read < dgram_size))
@@ -1053,6 +1071,7 @@ http3_req_state_udp_tunnel_tx_inline (http_ctx_t *stream, http_ctx_t *req,
   *n_sent += n_written;
   ASSERT (n_written == (fh_len + capsule_size));
   http_io_as_drain (req, hdr.data_length);
+  sp->bytes_dequeued += dgram_size;
   HTTP_DBG (1, "capsule payload len %u", hdr.data_length);
   return (max_read - dgram_size) ? HTTP_SM_CONTINUE : HTTP_SM_STOP;
 }

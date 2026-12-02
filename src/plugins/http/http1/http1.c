@@ -19,6 +19,8 @@ const char *http1_upgrade_proto_str[] = { "",
 /* estimated http response/request overhead, excluded app headers and target */
 #define HTTP1_MESSAGE_OVERHEAD 256
 
+#define HTTP1_UDP_TX_DISCARD_BUDGET 32
+
 /* Bound delimiter lookahead independently of FIFO and message body sizes. */
 #define HTTP1_PARSE_LOOKAHEAD 256
 
@@ -2300,6 +2302,7 @@ http1_req_state_udp_tunnel_tx_inline (http_ctx_t *hc, http_ctx_t *req, transport
 				      u8 is_draft03)
 {
   u32 to_deq, capsule_size, dgram_size;
+  u32 n_discarded = 0;
   u8 written = 0;
   session_dgram_hdr_t hdr;
   u8 *buf;
@@ -2310,10 +2313,19 @@ http1_req_state_udp_tunnel_tx_inline (http_ctx_t *hc, http_ctx_t *req, transport
   buf = http_tx_buf (hc);
   to_deq = http_io_as_max_read (req);
 
-  while (to_deq > sizeof (hdr))
+  while (to_deq >= sizeof (hdr))
     {
       /* read datagram header */
       http_io_as_peek (req, (u8 *) &hdr, sizeof (hdr), 0);
+      if (PREDICT_FALSE (hdr.data_length == 0))
+	{
+	  http_io_as_drain (req, sizeof (hdr));
+	  sp->bytes_dequeued += sizeof (hdr);
+	  to_deq -= sizeof (hdr);
+	  if (++n_discarded == HTTP1_UDP_TX_DISCARD_BUDGET)
+	    break;
+	  continue;
+	}
       ASSERT (hdr.data_length <= HTTP_UDP_PAYLOAD_MAX_LEN);
       dgram_size = hdr.data_length + SESSION_CONN_HDR_LEN;
       if (PREDICT_FALSE (to_deq < dgram_size))
@@ -2345,6 +2357,8 @@ http1_req_state_udp_tunnel_tx_inline (http_ctx_t *hc, http_ctx_t *req, transport
       http_io_as_drain (req, dgram_size);
       /* send capsule */
       http_io_ts_write (hc, buf, capsule_size, sp, 0);
+      /* Count all bytes drained from the application FIFO. */
+      sp->bytes_dequeued += dgram_size - capsule_size;
 
       written = 1;
       to_deq -= dgram_size;
@@ -2353,7 +2367,11 @@ http1_req_state_udp_tunnel_tx_inline (http_ctx_t *hc, http_ctx_t *req, transport
 done:
   if (written)
     http_io_ts_after_write (hc, 0);
-  http1_check_and_deschedule (hc, req, sp);
+  /* Local discards can resume even when the transport FIFO is full. */
+  if (n_discarded == HTTP1_UDP_TX_DISCARD_BUDGET && to_deq >= sizeof (hdr))
+    sp->flags |= TRANSPORT_SND_F_POSTPONE;
+  else
+    http1_check_and_deschedule (hc, req, sp);
   return HTTP_SM_STOP;
 }
 
