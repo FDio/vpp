@@ -220,9 +220,8 @@ vhost_user_update_iface_state (vhost_user_intf_t * vui)
       vu_log_debug (vui, "interface %d %s", vui->sw_if_index,
 		    is_ready ? "ready" : "down");
       if (vui->admin_up)
-	vnet_hw_interface_set_flags (vnet_get_main (), vui->hw_if_index,
-				     is_ready ? VNET_HW_INTERFACE_FLAG_LINK_UP
-				     : 0);
+	vnet_error_report (vnet_hw_interface_set_flags (
+	  vnet_get_main (), vui->hw_if_index, is_ready ? VNET_HW_INTERFACE_FLAG_LINK_UP : 0));
       vui->is_ready = is_ready;
     }
 }
@@ -356,7 +355,7 @@ vhost_user_if_disconnect (vhost_user_intf_t * vui)
   vnet_main_t *vnm = vnet_get_main ();
   int q;
 
-  vnet_hw_interface_set_flags (vnm, vui->hw_if_index, 0);
+  vnet_error_report (vnet_hw_interface_set_flags (vnm, vui->hw_if_index, 0));
 
   if (vui->clib_file_index != ~0)
     {
@@ -675,7 +674,7 @@ vhost_user_socket_read (clib_file_t * uf)
 				 VNET_HW_IF_CAP_TCP_GSO |
 				   VNET_HW_IF_CAP_L4_TX_CKSUM);
 	}
-      vnet_hw_interface_set_flags (vnm, vui->hw_if_index, 0);
+      vnet_error_report (vnet_hw_interface_set_flags (vnm, vui->hw_if_index, 0));
       vui->is_ready = 0;
       vhost_user_update_iface_state (vui);
       break;
@@ -687,7 +686,7 @@ vhost_user_socket_read (clib_file_t * uf)
       if ((msg.memory.nregions < 1) ||
 	  (msg.memory.nregions > VHOST_MEMORY_MAX_NREGIONS))
 	{
-	  vu_log_debug (vui, "number of mem regions must be between 1 and %i",
+	  vu_log_debug (vui, "number of mem regions must be between 1 and %d",
 			VHOST_MEMORY_MAX_NREGIONS);
 	  goto close_socket;
 	}
@@ -1495,7 +1494,7 @@ vhost_user_send_interrupt_process (vlib_main_t * vm,
 	  break;
 
 	default:
-	  clib_warning ("BUG: unhandled event type %d", event_type);
+	  clib_warning ("BUG: unhandled event type %wd", event_type);
 	  break;
 	}
       /* No less than 1 millisecond */
@@ -1829,7 +1828,7 @@ vhost_user_vui_init (vnet_main_t * vnm, vhost_user_intf_t * vui,
       template.read_function = vhost_user_socksvr_accept_ready;
       template.file_descriptor = server_sock_fd;
       template.private_data = vui - vum->vhost_user_interfaces;	//hw index
-      template.description = format (0, "vhost user %d", sw);
+      template.description = format (0, "vhost user %d", sw->sw_if_index);
       vui->unix_server_index = clib_file_add (&file_main, &template);
     }
   else
@@ -1879,7 +1878,7 @@ vhost_user_vui_init (vnet_main_t * vnm, vhost_user_intf_t * vui,
   vnet_hw_if_set_caps (vnm, vui->hw_if_index,
 		       VNET_HW_IF_CAP_INT_MODE |
 			 VNET_HW_IF_CAP_TX_FIXED_OFFSET);
-  vnet_hw_interface_set_flags (vnm, vui->hw_if_index, 0);
+  vnet_error_report (vnet_hw_interface_set_flags (vnm, vui->hw_if_index, 0));
 
   if (sw_if_index)
     *sw_if_index = vui->sw_if_index;
