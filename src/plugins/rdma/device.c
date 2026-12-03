@@ -404,7 +404,7 @@ rdma_update_state (vnet_main_t * vnm, rdma_device_t * rd, int port)
   if (ibv_query_port (rd->ctx, port, &attr))
     {
       vnet_hw_interface_set_link_speed (vnm, rd->hw_if_index, 0);
-      vnet_hw_interface_set_flags (vnm, rd->hw_if_index, 0);
+      vnet_error_report (vnet_hw_interface_set_flags (vnm, rd->hw_if_index, 0));
       return;
     }
 
@@ -414,12 +414,12 @@ rdma_update_state (vnet_main_t * vnm, rdma_device_t * rd, int port)
     case IBV_PORT_ACTIVE:	/* fallthrough */
     case IBV_PORT_ACTIVE_DEFER:
       clib_atomic_fetch_or (&rd->flags, RDMA_DEVICE_F_LINK_UP);
-      vnet_hw_interface_set_flags (vnm, rd->hw_if_index,
-				   VNET_HW_INTERFACE_FLAG_LINK_UP);
+      vnet_error_report (
+	vnet_hw_interface_set_flags (vnm, rd->hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP));
       break;
     default:
       clib_atomic_fetch_and (&rd->flags, ~RDMA_DEVICE_F_LINK_UP);
-      vnet_hw_interface_set_flags (vnm, rd->hw_if_index, 0);
+      vnet_error_report (vnet_hw_interface_set_flags (vnm, rd->hw_if_index, 0));
       break;
     }
 
@@ -490,7 +490,7 @@ rdma_async_event_read_ready (clib_file_t * f)
       break;
     case IBV_EVENT_DEVICE_FATAL:
       clib_atomic_fetch_and (&rd->flags, ~RDMA_DEVICE_F_LINK_UP);
-      vnet_hw_interface_set_flags (vnm, rd->hw_if_index, 0);
+      vnet_error_report (vnet_hw_interface_set_flags (vnm, rd->hw_if_index, 0));
       vlib_log_emerg (rm->log_class, "%s: fatal error", rd->name);
       break;
     default:
@@ -557,7 +557,7 @@ rdma_register_interface (vnet_main_t * vnm, rdma_device_t * rd)
 static void
 rdma_unregister_interface (vnet_main_t *vnm, rdma_device_t *rd)
 {
-  vnet_hw_interface_set_flags (vnm, rd->hw_if_index, 0);
+  vnet_error_report (vnet_hw_interface_set_flags (vnm, rd->hw_if_index, 0));
   ethernet_delete_interface (vnm, rd->hw_if_index);
 }
 
@@ -1533,13 +1533,13 @@ rdma_interface_admin_up_down (vnet_main_t * vnm, u32 hw_if_index, u32 flags)
 
   if (is_up)
     {
-      vnet_hw_interface_set_flags (vnm, rd->hw_if_index,
-				   VNET_HW_INTERFACE_FLAG_LINK_UP);
+      vnet_error_report (
+	vnet_hw_interface_set_flags (vnm, rd->hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP));
       clib_atomic_fetch_or (&rd->flags, RDMA_DEVICE_F_ADMIN_UP);
     }
   else
     {
-      vnet_hw_interface_set_flags (vnm, rd->hw_if_index, 0);
+      vnet_error_report (vnet_hw_interface_set_flags (vnm, rd->hw_if_index, 0));
       clib_atomic_fetch_and (&rd->flags, ~RDMA_DEVICE_F_ADMIN_UP);
     }
   return 0;
