@@ -15,7 +15,7 @@ show_ioam_seqno_cmd_fn (u8 * s, ioam_seqno_data * seqno_data, u8 enc)
   s = format (s, "SeqNo Data:\n");
   if (enc)
     {
-      s = format (s, "  Current Seq. Number : %llu\n", seqno_data->seq_num);
+      s = format (s, "  Current Seq. Number : %u\n", seqno_data->seq_num);
     }
   else
     {

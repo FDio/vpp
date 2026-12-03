@@ -29,7 +29,7 @@ static u8 * ioam_e2e_trace_handler (u8 * s,
       seqno = clib_net_to_host_u32 (e2e->e2e_hdr.e2e_data);
     }
 
-  s = format (s, "SeqNo = 0x%Lx", seqno);
+  s = format (s, "SeqNo = 0x%x", seqno);
   return s;
 }
 
@@ -123,7 +123,7 @@ ioam_show_e2e_cmd_fn (vlib_main_t * vm,
                       vlib_cli_command_t * cmd)
 {
   ioam_e2e_data_t *e2e_data;
-  u8 *s = 0;
+  u8 *s __clib_vec_auto_free = 0;
   int i;
 
   vec_reset_length(s);

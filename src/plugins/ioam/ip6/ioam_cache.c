@@ -198,7 +198,7 @@ set_ioam_tunnel_select_command_fn (vlib_main_t * vm,
   u8 one_way = 0;
   ip6_address_t sr_localsid;
   u8 address_set = 0;
-  u8 no_of_responses = IOAM_TS_WAIT_FOR_RESPONSES;
+  u32 no_of_responses = IOAM_TS_WAIT_FOR_RESPONSES;
 
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     {

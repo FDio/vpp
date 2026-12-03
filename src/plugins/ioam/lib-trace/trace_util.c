@@ -101,8 +101,8 @@ set_trace_profile_command_fn (vlib_main_t * vm,
 			      unformat_input_t * input,
 			      vlib_cli_command_t * cmd)
 {
-  u8 trace_type = 0;
-  u8 num_elts = 0;
+  u32 trace_type = 0;
+  u32 num_elts = 0;
   u32 node_id = 0;
   u32 app_data = 0;
   u32 trace_tsp = 0;
