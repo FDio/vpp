@@ -548,6 +548,11 @@ Plugin - Identifier Locator Addressing (ILA)
 I:	ila
 F:	src/plugins/ila/
 
+Plugin - L2TPv3
+I:	l2tp
+Y:	src/plugins/l2tp/FEATURE.yaml
+F:	src/plugins/l2tp/
+
 Plugin - LISP
 I:	lisp
 Y:	src/plugins/lisp/lisp-cp/FEATURE.yaml

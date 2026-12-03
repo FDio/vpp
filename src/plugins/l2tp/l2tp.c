@@ -41,11 +41,10 @@ format_l2t_session (u8 * s, va_list * args)
   u32 counter_index;
   vlib_counter_t v;
 
-  s = format (s, "[%d] %U (our) %U (client) %U (sw_if_index %d)\n",
-	      session - lm->sessions, format_ip6_address,
-	      &session->our_address, format_ip6_address,
-	      &session->client_address, format_vnet_sw_if_index_name,
-	      lm->vnet_main, session->sw_if_index, session->sw_if_index);
+  s = format (s, "[%wd] %U (our) %U (client) %U (sw_if_index %d)\n", session - lm->sessions,
+	      format_ip6_address, &session->our_address, format_ip6_address,
+	      &session->client_address, format_vnet_sw_if_index_name, lm->vnet_main,
+	      session->sw_if_index, session->sw_if_index);
 
   s = format (s, "   local cookies %016llx %016llx remote cookie %016llx\n",
 	      clib_net_to_host_u64 (session->local_cookie[0]),
@@ -91,7 +90,7 @@ show_l2tp_command_fn (vlib_main_t * vm,
   if (pool_elts (lm->sessions) == 0)
     vlib_cli_output (vm, "No l2tp sessions...");
   else
-    vlib_cli_output (vm, "%u l2tp sessions...", pool_elts (lm->sessions));
+    vlib_cli_output (vm, "%wu l2tp sessions...", pool_elts (lm->sessions));
 
   if (verbose)
     {
