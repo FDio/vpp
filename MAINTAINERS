@@ -978,6 +978,10 @@ I:	selog
 M:	Mohammed Hawari <momohawari@gmail.com>
 F:	src/plugins/selog
 
+Plugin - Native UET termination
+I:	uet-native
+F:	src/plugins/uet_native/
+
 Plugin - Soft RSS
 I:	soft-rss
 M:	Damjan Marion <dmarion@0xa5.net>
