@@ -1685,7 +1685,7 @@ idpf_dev_vport_init (vlib_main_t *vm, idpf_device_t *id,
 
 err_init_vport:
   id->vports[param->idx] = NULL; /* reset */
-  idpf_vc_destroy_vport (vm, id, vport);
+  vnet_error_report (idpf_vc_destroy_vport (vm, id, vport));
 err_create_vport:
   clib_mem_free (vport->vport_info);
   clib_mem_free (vport);
@@ -1850,7 +1850,7 @@ idpf_delete_if (vlib_main_t *vm, idpf_device_t *id, int with_barrier)
     {
       if (with_barrier)
 	vlib_worker_thread_barrier_sync (vm);
-      vnet_hw_interface_set_flags (vnm, id->hw_if_index, 0);
+      vnet_error_report (vnet_hw_interface_set_flags (vnm, id->hw_if_index, 0));
       ethernet_delete_interface (vnm, id->hw_if_index);
       if (with_barrier)
 	vlib_worker_thread_barrier_release (vm);
@@ -1860,7 +1860,7 @@ idpf_delete_if (vlib_main_t *vm, idpf_device_t *id, int with_barrier)
     {
       vport = id->vports[i];
       if (vport->recv_vectors != NULL)
-	idpf_dealloc_vectors (vm, id, vport);
+	vnet_error_report (idpf_dealloc_vectors (vm, id, vport));
     }
 
   vlib_pci_device_close (vm, id->pci_dev_handle);
@@ -2209,13 +2209,13 @@ idpf_interface_admin_up_down (vnet_main_t *vnm, u32 hw_if_index, u32 flags)
 
   if (is_up)
     {
-      vnet_hw_interface_set_flags (vnm, id->hw_if_index,
-				   VNET_HW_INTERFACE_FLAG_LINK_UP);
+      vnet_error_report (
+	vnet_hw_interface_set_flags (vnm, id->hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP));
       id->flags |= IDPF_DEVICE_F_ADMIN_UP;
     }
   else
     {
-      vnet_hw_interface_set_flags (vnm, id->hw_if_index, 0);
+      vnet_error_report (vnet_hw_interface_set_flags (vnm, id->hw_if_index, 0));
       id->flags &= ~IDPF_DEVICE_F_ADMIN_UP;
     }
   return 0;
