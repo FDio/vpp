@@ -444,13 +444,12 @@ flowprobe_expired_timer_callback (u32 * expired_timers)
     }
 }
 
-static clib_error_t *
+static void
 flowprobe_create_state_tables (u32 active_timer)
 {
   flowprobe_main_t *fm = &flowprobe_main;
   vlib_thread_main_t *tm = &vlib_thread_main;
   vlib_main_t *vm = vlib_get_main ();
-  clib_error_t *error = 0;
   u32 num_threads;
   int i;
 
@@ -492,14 +491,12 @@ flowprobe_create_state_tables (u32 active_timer)
       fm->disabled = false;
     }
   fm->initialized = true;
-  return error;
 }
 
-static clib_error_t *
+static void
 flowprobe_clear_state_if_index (u32 sw_if_index)
 {
   flowprobe_main_t *fm = &flowprobe_main;
-  clib_error_t *error = 0;
   u32 worker_i;
   u32 entry_i;
 
@@ -528,8 +525,6 @@ flowprobe_clear_state_if_index (u32 sw_if_index)
 	    }
 	}
     }
-
-  return error;
 }
 
 static int
@@ -1114,14 +1109,13 @@ flowprobe_show_stats_fn (vlib_main_t * vm,
   int i;
 
   vlib_cli_output (vm, "IPFIX table statistics");
-  vlib_cli_output (vm, "Flow entry size: %d\n", sizeof (flowprobe_entry_t));
+  vlib_cli_output (vm, "Flow entry size: %wu\n", sizeof (flowprobe_entry_t));
   vlib_cli_output (vm, "Flow pool size per thread: %d\n",
 		   0x1 << FLOWPROBE_LOG2_HASHSIZE);
 
   for (i = 0; i < vec_len (fm->pool_per_worker); i++)
-    vlib_cli_output (vm, "Pool utilisation thread %d is %d%%\n", i,
-		     (100 * pool_elts (fm->pool_per_worker[i])) /
-		     (0x1 << FLOWPROBE_LOG2_HASHSIZE));
+    vlib_cli_output (vm, "Pool utilisation thread %d is %wd%%\n", i,
+		     (100 * pool_elts (fm->pool_per_worker[i])) / (0x1 << FLOWPROBE_LOG2_HASHSIZE));
   return 0;
 }
 
@@ -1353,7 +1347,7 @@ timer_process (vlib_main_t * vm, vlib_node_runtime_t * rt, vlib_frame_t * f)
   vlib_process_wait_for_event_or_clock (vm, 1e9);
   uword event_type = vlib_process_get_events (vm, &event_data);
   if (event_type != 1)
-    clib_warning ("bogus kickoff event received, %d", event_type);
+    clib_warning ("bogus kickoff event received, %wd", event_type);
   vec_reset_length (event_data);
 
   int i;
