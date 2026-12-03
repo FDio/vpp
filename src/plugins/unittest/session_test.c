@@ -4911,6 +4911,172 @@ session_test_ct_deq_ntf (vlib_main_t *vm, unformat_input_t *input)
   return 0;
 }
 
+static session_handle_t ct_sp_client_sh, ct_sp_server_sh, ct_sp_closed_sh;
+
+static int
+ct_sp_connected_cb (u32 app_index, u32 api_context, session_t *s, session_error_t err)
+{
+  if (s)
+    ct_sp_client_sh = session_handle (s);
+  return 0;
+}
+
+static int
+ct_sp_accept_cb (session_t *s)
+{
+  ct_sp_server_sh = session_handle (s);
+  return 0;
+}
+
+static void
+ct_sp_disconnect_cb (session_t *s)
+{
+  ct_sp_closed_sh = session_handle (s);
+}
+
+static void
+ct_sp_cleanup_cb (session_t *s, session_cleanup_ntf_t ntf)
+{
+}
+
+static int
+ct_sp_rx_cb (session_t *s)
+{
+  return 0;
+}
+
+static void
+ct_sp_run (vlib_main_t *vm)
+{
+  vlib_worker_thread_barrier_release (vm);
+  vlib_process_suspend (vm, 10e-3);
+  vlib_worker_thread_barrier_sync (vm);
+}
+
+static int
+ct_sp_connect (vlib_main_t *vm, vnet_connect_args_t *a)
+{
+  u32 tries = 0;
+  int rv;
+
+  ct_sp_client_sh = ct_sp_server_sh = SESSION_INVALID_HANDLE;
+  if ((rv = vnet_connect (a)))
+    return rv;
+  while (ct_sp_client_sh == SESSION_INVALID_HANDLE && ++tries < 100)
+    ct_sp_run (vm);
+  return ct_sp_client_sh == SESSION_INVALID_HANDLE ? SESSION_E_UNKNOWN : 0;
+}
+
+/*
+ * A ct close drops the peer's link to the closed connection, but keeps its own link to the peer,
+ * as its postponed cleanup notifies the peer. If the peer closes too and is freed first, e.g.,
+ * while the first closer's cleanup waits for an rx notification, a new connection can reuse the
+ * peer's index. The postponed cleanup must not notify that connection
+ */
+static int
+session_test_ct_stale_peer (vlib_main_t *vm, unformat_input_t *input)
+{
+  session_endpoint_cfg_t sep = SESSION_ENDPOINT_CFG_NULL;
+  session_cb_vft_t cbs = placeholder_session_cbs;
+  u64 options[APP_OPTIONS_N_OPTIONS] = { 0 };
+  session_handle_t cs_handle, ss_handle;
+  u32 server_index, client_index, sct_index, tries = 0;
+  ct_connection_t *cct, *sct;
+  session_t *cs, *ss;
+  int rv;
+
+  /* The test calls into ct sessions from main, so they must be on main too */
+  if (vlib_num_workers ())
+    {
+      vlib_cli_output (vm, "ct stale peer test needs no workers, skipping");
+      return 0;
+    }
+
+  cbs.session_connected_callback = ct_sp_connected_cb;
+  cbs.session_accept_callback = ct_sp_accept_cb;
+  cbs.session_disconnect_callback = ct_sp_disconnect_cb;
+  cbs.session_reset_callback = ct_sp_disconnect_cb;
+  cbs.session_cleanup_callback = ct_sp_cleanup_cb;
+  cbs.builtin_app_rx_callback = ct_sp_rx_cb;
+
+  options[APP_OPTIONS_FLAGS] = APP_OPTIONS_FLAGS_IS_BUILTIN | APP_OPTIONS_FLAGS_USE_LOCAL_SCOPE;
+  vnet_app_attach_args_t attach = { .api_client_index = ~0,
+				    .options = options,
+				    .session_cb_vft = &cbs,
+				    .name = format (0, "session_test_ct_sp_server") };
+  rv = vnet_application_attach (&attach);
+  vec_free (attach.name);
+  SESSION_TEST (!rv, "server attached: %d", rv);
+  server_index = attach.app_index;
+
+  sep.is_ip4 = 1;
+  sep.ip.ip4.as_u32 = clib_host_to_net_u32 (0x7f000001);
+  sep.port = clib_host_to_net_u16 (1236);
+  sep.transport_proto = TRANSPORT_PROTO_TCP;
+  vnet_listen_args_t listen = { .sep_ext = sep, .app_index = server_index };
+  rv = vnet_listen (&listen);
+  SESSION_TEST (!rv, "server listening: %d", rv);
+
+  attach.name = format (0, "session_test_ct_sp_client");
+  rv = vnet_application_attach (&attach);
+  vec_free (attach.name);
+  SESSION_TEST (!rv, "client attached: %d", rv);
+  client_index = attach.app_index;
+
+  vnet_connect_args_t connect = { .sep_ext = sep, .app_index = client_index };
+  rv = ct_sp_connect (vm, &connect);
+  SESSION_TEST (!rv, "first connect: %U", format_session_error, rv);
+  cs_handle = ct_sp_client_sh;
+  ss_handle = ct_sp_server_sh;
+  cs = session_get_from_handle (cs_handle);
+  cct = (ct_connection_t *) session_get_transport (cs);
+  sct_index = cct->peer_index;
+
+  /* A notification of the server's data is not delivered yet, e.g., as the client's mq is
+   * congested, so the client's cleanup is postponed. The client closes first, then the server */
+  cs->flags |= SESSION_F_RX_EVT;
+  vnet_disconnect_args_t disconnect = { .handle = cs_handle, .app_index = client_index };
+  rv = vnet_disconnect_session (&disconnect);
+  SESSION_TEST (!rv, "client closed: %d", rv);
+  disconnect = (vnet_disconnect_args_t) { .handle = ss_handle, .app_index = server_index };
+  rv = vnet_disconnect_session (&disconnect);
+  SESSION_TEST (!rv, "server closed: %d", rv);
+  while (session_get_from_handle_if_valid (ss_handle) && ++tries < 100)
+    ct_sp_run (vm);
+  SESSION_TEST (!session_get_from_handle_if_valid (ss_handle), "server session freed");
+  SESSION_TEST (session_get_from_handle_if_valid (cs_handle) != 0, "client cleanup postponed");
+
+  /* A new connection reuses the freed server connection's index */
+  rv = ct_sp_connect (vm, &connect);
+  SESSION_TEST (!rv, "second connect: %U", format_session_error, rv);
+  cs = session_get_from_handle (ct_sp_client_sh);
+  ss = session_get_from_handle (ct_sp_server_sh);
+  cct = (ct_connection_t *) session_get_transport (cs);
+  sct = (ct_connection_t *) session_get_transport (ss);
+  if (cct->c_c_index != sct_index && sct->c_c_index != sct_index)
+    vlib_cli_output (vm, "new connection did not reuse the freed connection's index");
+
+  /* The notification is delivered and the client's cleanup runs */
+  ct_sp_closed_sh = SESSION_INVALID_HANDLE;
+  cs = session_get_from_handle (cs_handle);
+  cs->flags &= ~SESSION_F_RX_EVT;
+  tries = 0;
+  while (session_get_from_handle_if_valid (cs_handle) && ++tries < 100)
+    ct_sp_run (vm);
+  SESSION_TEST (!session_get_from_handle_if_valid (cs_handle), "client session freed");
+  cs = session_get_from_handle (ct_sp_client_sh);
+  ss = session_get_from_handle (ct_sp_server_sh);
+  SESSION_TEST (cs->session_state == SESSION_STATE_READY &&
+		  ss->session_state == SESSION_STATE_READY,
+		"new connection should stay open: client state %u server state %u",
+		cs->session_state, ss->session_state);
+  SESSION_TEST (ct_sp_closed_sh == SESSION_INVALID_HANDLE,
+		"new connection's apps should not be notified: 0x%lx", ct_sp_closed_sh);
+
+  ct_accept_error_detach (server_index, client_index);
+  return 0;
+}
+
 static volatile int session_test_ctr_connected;
 static volatile session_error_t session_test_ctr_err;
 static vnet_connect_args_t session_test_ctr_connect;
@@ -5103,6 +5269,8 @@ session_test (vlib_main_t * vm,
 	res = session_test_mq_congested (vm, input);
       else if (unformat (input, "ct-alloc-retry"))
 	res = session_test_ct_alloc_retry (vm, input);
+      else if (unformat (input, "ct-stale-peer"))
+	res = session_test_ct_stale_peer (vm, input);
       else if (unformat (input, "detached-sms"))
 	res = session_test_detached_sms (vm, input);
       else if (unformat (input, "worker-update"))
@@ -5140,6 +5308,8 @@ session_test (vlib_main_t * vm,
 	  if ((res = session_test_ct_accept_error (vm, input)))
 	    goto done;
 	  if ((res = session_test_ct_deq_ntf (vm, input)))
+	    goto done;
+	  if ((res = session_test_ct_stale_peer (vm, input)))
 	    goto done;
 	  if ((res = session_test_ct_self_connect (vm, input)))
 	    goto done;

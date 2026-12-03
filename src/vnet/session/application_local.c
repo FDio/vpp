@@ -660,6 +660,8 @@ ct_session_postponed_cleanup (ct_connection_t *ct)
 	session_transport_reset_notify (&peer_ct->connection);
       else
 	session_transport_closing_notify (&peer_ct->connection);
+      /* Peer can outlive this connection */
+      peer_ct->peer_index = ~0;
     }
 
   session_transport_closed_notify (&ct->connection);
@@ -752,7 +754,8 @@ ct_session_close (u32 ct_index, clib_thread_index_t thread_index)
   peer_ct = ct_connection_get (ct->peer_index, thread_index);
   if (peer_ct)
     {
-      peer_ct->peer_index = ~0;
+      /* Peer's link is dropped when this connection is freed, not now, so that if the peer is
+       * freed first, it drops this connection's link to it */
       /* Make sure session was allocated */
       if (peer_ct->flags & CT_CONN_F_HALF_OPEN)
 	{
