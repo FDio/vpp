@@ -115,7 +115,7 @@ vxlan_interface_admin_up_down (vnet_main_t * vnm, u32 hw_if_index, u32 flags)
 {
   u32 hw_flags = (flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP) ?
     VNET_HW_INTERFACE_FLAG_LINK_UP : 0;
-  vnet_hw_interface_set_flags (vnm, hw_if_index, hw_flags);
+  vnet_error_report (vnet_hw_interface_set_flags (vnm, hw_if_index, hw_flags));
 
   return /* no error */ 0;
 }
@@ -519,8 +519,8 @@ int vnet_vxlan_add_del_tunnel
 
       vnet_sw_interface_t *si = vnet_get_sw_interface (vnm, sw_if_index);
       si->flags &= ~VNET_SW_INTERFACE_FLAG_HIDDEN;
-      vnet_sw_interface_set_flags (vnm, sw_if_index,
-				   VNET_SW_INTERFACE_FLAG_ADMIN_UP);
+      vnet_error_report (
+	vnet_sw_interface_set_flags (vnm, sw_if_index, VNET_SW_INTERFACE_FLAG_ADMIN_UP));
 
       fib_node_init (&t->node, FIB_NODE_TYPE_VXLAN_TUNNEL);
       fib_prefix_t tun_dst_pfx;
@@ -626,7 +626,7 @@ int vnet_vxlan_add_del_tunnel
       vxlan_tunnel_t *t = pool_elt_at_index (vxm->tunnels, instance);
 
       sw_if_index = t->sw_if_index;
-      vnet_sw_interface_set_flags (vnm, sw_if_index, 0 /* down */ );
+      vnet_error_report (vnet_sw_interface_set_flags (vnm, sw_if_index, 0 /* down */));
 
       vxm->tunnel_index_by_sw_if_index[sw_if_index] = ~0;
 
@@ -1262,9 +1262,12 @@ vxlan_offload_command_fn (vlib_main_t * vm,
 	  is_add = 0;
 	  continue;
 	}
-      return clib_error_return (0, "unknown input `%U'",
-				format_unformat_error, line_input);
+      clib_error_t *error =
+	clib_error_return (0, "unknown input `%U'", format_unformat_error, line_input);
+      unformat_free (line_input);
+      return error;
     }
+  unformat_free (line_input);
 
   if (rx_sw_if_index == ~0)
     return clib_error_return (0, "missing rx interface");
