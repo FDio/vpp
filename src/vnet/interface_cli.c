@@ -628,10 +628,6 @@ VLIB_CLI_COMMAND (clear_interface_counters_command, static) = {
  *     - a subinterface with the name <intf-name>.<id>. The subinterface
  *       is a single dot1q vlan with vlan id <outer_id>.
  *
- * <intf-name> <id> dot1q any [exact-match]
- *     - a subinterface with the name <intf-name>.<id>. The subinterface
- *       is a single dot1q vlan with any vlan id.
- *
  * <intf-name> <id> dot1q <outer_id> inner-dot1q <inner_id> [exact-match]
  *     - a subinterface with the name <intf-name>.<id>. The subinterface
  *       is a double dot1q vlan with outer vlan id <outer_id> and inner vlan id
@@ -641,10 +637,7 @@ VLIB_CLI_COMMAND (clear_interface_counters_command, static) = {
  *     - a subinterface with the name <intf-name>.<id>. The subinterface
  *       is a double dot1q vlan with outer vlan id <id> and any inner vlan id.
  *
- * <intf-name> <id> dot1q any inner-dot1q any [exact-match]
- *
- *     - a subinterface with the name <intf-name>.<id>. The subinterface
- *       is a double dot1q vlan with any outer vlan id and any inner vlan id.
+ * The outer vlan id can not be any, the data plane can not match it.
  *
  * For each of the above CLI, there is a duplicate that uses the keyword
  * "dot1ad" in place of the first "dot1q". These interfaces use ethertype
@@ -684,28 +677,21 @@ parse_vlan_sub_interface (cli_ctx_t *ctx, vnet_sw_interface_t *template)
   if (!outer)
     return clib_error_return (0, "expected the outer vlan id or any");
 
+  /* ethernet-input can not match an outer vlan id of any, with or without
+   * an inner vlan id, see ethernet_sw_interface_get_config () */
   if (outer->u64 == VLAN_ID_ANY)
-    {
-      if (inner && inner->u64 != VLAN_ID_ANY)
-	return clib_error_return (0, "an inner vlan id needs an outer vlan id");
-      template->sub.eth.flags.outer_vlan_id_any = 1;
-      template->sub.eth.flags.one_tag = !inner;
-      template->sub.eth.flags.two_tags = !!inner;
-      template->sub.eth.flags.inner_vlan_id_any = !!inner;
-    }
+    return clib_error_return (0, "an outer vlan id of 'any' is not supported");
+
+  template->sub.eth.outer_vlan_id = outer->u64;
+  if (!inner)
+    template->sub.eth.flags.one_tag = 1;
   else
     {
-      template->sub.eth.outer_vlan_id = outer->u64;
-      if (!inner)
-	template->sub.eth.flags.one_tag = 1;
+      template->sub.eth.flags.two_tags = 1;
+      if (inner->u64 == VLAN_ID_ANY)
+	template->sub.eth.flags.inner_vlan_id_any = 1;
       else
-	{
-	  template->sub.eth.flags.two_tags = 1;
-	  if (inner->u64 == VLAN_ID_ANY)
-	    template->sub.eth.flags.inner_vlan_id_any = 1;
-	  else
-	    template->sub.eth.inner_vlan_id = inner->u64;
-	}
+	template->sub.eth.inner_vlan_id = inner->u64;
     }
 
   template->sub.eth.flags.exact_match = cli_flag (ctx, "exact-match");
@@ -815,11 +801,11 @@ create_sub_interfaces (vlib_main_t *vm, cli_ctx_t *ctx)
  * - <b>create sub-interfaces <interface> <subId>-<subId></b> - Create a range of
  * subinterfaces to handle a range of VLAN IDs.
  *
- * - <b>create sub-interfaces <interface> <subId> dot1q|dot1ad <vlanId>|any [exact-match]</b> -
+ * - <b>create sub-interfaces <interface> <subId> dot1q|dot1ad <vlanId> [exact-match]</b> -
  * Use this command to specify the outer VLAN ID, to either be explicit or to make the
  * VLAN ID different from the '<em>subId</em>'.
  *
- * - <b>create sub-interfaces <interface> <subId> dot1q|dot1ad <vlanId>|any inner-dot1q
+ * - <b>create sub-interfaces <interface> <subId> dot1q|dot1ad <vlanId> inner-dot1q
  * <vlanId>|any [exact-match]</b> - Use this command to specify the outer VLAN ID and
  * the inner VLAN ID.
  *
@@ -888,7 +874,7 @@ VLIB_CLI_COMMAND (create_sub_interfaces_command, static) = {
 	      { "dot1q", "802.1q vlan tags", SUB_KIND_DOT1Q },
 	      { "dot1ad", "802.1ad outer vlan tag", SUB_KIND_DOT1AD }),
     CLI_VALUE ("outer", cli_type_vlan_id, .flags = CLI_F_OPTIONAL, .requires = "kind",
-	       .help = "outer vlan id or any"),
+	       .help = "outer vlan id"),
     CLI_OPT_KEYWORD ("inner-dot1q", cli_type_vlan_id, .requires = "outer",
 		     .help = "inner vlan id or any"),
     CLI_FLAG ("exact-match", .help = "the number of tags must match")),
