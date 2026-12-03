@@ -334,8 +334,7 @@ memif_show_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
       vec_foreach_index (i, mif->regions)
 	{
 	  mr = vec_elt_at_index (mif->regions, i);
-	  vlib_cli_output (vm, "  region %u size %u fd %d", i,
-			   mr->region_size, mr->fd);
+	  vlib_cli_output (vm, "  region %wu size %lu fd %d", i, mr->region_size, mr->fd);
 	}
       vec_foreach_index (i, mif->tx_queues)
 	{

@@ -51,13 +51,13 @@
              ##__VA_ARGS__);                                            \
 } while (0)
 
-#define memif_file_add(a, b)                                                  \
-  do                                                                          \
-    {                                                                         \
-      *a = clib_file_add (&file_main, b);                                     \
-      memif_log_debug (0, "clib_file_add fd %d private_data %u idx %u",       \
-		       (b)->file_descriptor, (b)->private_data, *a);          \
-    }                                                                         \
+#define memif_file_add(a, b)                                                                       \
+  do                                                                                               \
+    {                                                                                              \
+      *a = clib_file_add (&file_main, b);                                                          \
+      memif_log_debug (0, "clib_file_add fd %d private_data %wu idx %wu", (b)->file_descriptor,    \
+		       (b)->private_data, (uword) * a);                                            \
+    }                                                                                              \
   while (0)
 
 #define memif_file_del(a)                                                     \
@@ -68,12 +68,12 @@
     }                                                                         \
   while (0)
 
-#define memif_file_del_by_index(a)                                            \
-  do                                                                          \
-    {                                                                         \
-      memif_log_debug (0, "clib_file_del idx %u", a);                         \
-      clib_file_del_by_index (&file_main, a);                                 \
-    }                                                                         \
+#define memif_file_del_by_index(a)                                                                 \
+  do                                                                                               \
+    {                                                                                              \
+      memif_log_debug (0, "clib_file_del idx %wu", (uword) (a));                                   \
+      clib_file_del_by_index (&file_main, a);                                                      \
+    }                                                                                              \
   while (0)
 
 typedef struct
@@ -347,7 +347,7 @@ u32 memif_get_unused_socket_id ();
 clib_error_t *memif_socket_filename_add_del (u8 is_add, u32 sock_id,
 					     char *sock_filename);
 clib_error_t *memif_create_if (vlib_main_t *vm, memif_create_if_args_t *args);
-clib_error_t *memif_delete_if (vlib_main_t *vm, memif_if_t *mif);
+void memif_delete_if (vlib_main_t *vm, memif_if_t *mif);
 clib_error_t *memif_plugin_api_hookup (vlib_main_t * vm);
 clib_error_t *memif_interface_admin_up_down (vnet_main_t *vnm, u32 hw_if_index,
 					     u32 flags);
