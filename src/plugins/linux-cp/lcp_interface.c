@@ -70,7 +70,7 @@ format_lcp_itf_pair (u8 *s, va_list *args)
   vnet_sw_interface_t *swif_phy;
   vnet_sw_interface_t *swif_host;
 
-  s = format (s, "itf-pair: [%d]", lip - lcp_itf_pair_pool);
+  s = format (s, "itf-pair: [%wd]", lip - lcp_itf_pair_pool);
 
   swif_phy = vnet_get_sw_interface_or_null (vnm, lip->lip_phy_sw_if_index);
   if (!swif_phy)
@@ -524,7 +524,7 @@ lcp_itf_pair_delete_by_index (index_t lipi)
 	    clib_setns (vif_ns_fd);
 	}
 
-      lcp_netlink_del_link ((const char *) host_name);
+      vnet_error_report (lcp_netlink_del_link ((const char *) host_name));
       if (vif_ns_fd != -1)
 	close (vif_ns_fd);
 

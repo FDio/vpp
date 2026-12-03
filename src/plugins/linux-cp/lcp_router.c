@@ -259,7 +259,7 @@ lcp_router_link_mtu (struct rtnl_link *rl, u32 sw_if_index)
   /* If HW interface, try to change hw link */
   if ((sw->sw_if_index == sw->sup_sw_if_index) &&
       (hw->hw_class_index == ethernet_hw_interface_class.index))
-    vnet_hw_interface_set_mtu (vnm, hw->hw_if_index, mtu);
+    vnet_error_report (vnet_hw_interface_set_mtu (vnm, hw->hw_if_index, mtu));
   else
     vnet_sw_interface_set_mtu (vnm, sw->sw_if_index, mtu);
 }
@@ -308,8 +308,7 @@ lcp_router_link_addr (struct rtnl_link *rl, lcp_itf_pair_t *lip)
 
   mac_addr_bytes = nl_addr_get_binary_addr (mac_addr);
   if (clib_memcmp (mac_addr_bytes, hw->hw_address, nl_addr_get_len (mac_addr)))
-    vnet_hw_interface_change_mac_address (vnm, hw->hw_if_index,
-					  mac_addr_bytes);
+    vnet_error_report (vnet_hw_interface_change_mac_address (vnm, hw->hw_if_index, mac_addr_bytes));
 
   /* mcast adjacencies need to be updated */
   vnet_hw_interface_walk_sw (vnm, hw->hw_if_index,
@@ -732,9 +731,9 @@ lcp_router_link_addr_add_del (struct rtnl_addr *rla, int is_del)
 
       if (AF_IP4 == ip_addr_version (&nh))
 	{
-	  ip4_add_del_interface_address (
-	    vlib_get_main (), sw_if_index, &ip_addr_v4 (&nh),
-	    rtnl_addr_get_prefixlen (rla), is_del);
+	  vnet_error_report (ip4_add_del_interface_address (vlib_get_main (), sw_if_index,
+							    &ip_addr_v4 (&nh),
+							    rtnl_addr_get_prefixlen (rla), is_del));
 	  if (!is_del ||
 	      !lcp_router_count_interface_addresses (sw_if_index, AF_IP4))
 	    lcp_router_ip4_mroutes_add_del (sw_if_index, !is_del);
@@ -750,9 +749,9 @@ lcp_router_link_addr_add_del (struct rtnl_addr *rla, int is_del)
 		ip6_link_set_local_address (sw_if_index, &ip_addr_v6 (&nh));
 	      }
 	  else
-	    ip6_add_del_interface_address (
-	      vlib_get_main (), sw_if_index, &ip_addr_v6 (&nh),
-	      rtnl_addr_get_prefixlen (rla), is_del);
+	    vnet_error_report (
+	      ip6_add_del_interface_address (vlib_get_main (), sw_if_index, &ip_addr_v6 (&nh),
+					     rtnl_addr_get_prefixlen (rla), is_del));
 	  if (!is_del ||
 	      !lcp_router_count_interface_addresses (sw_if_index, AF_IP6))
 	    lcp_router_ip6_mroutes_add_del (sw_if_index, !is_del);

@@ -80,8 +80,7 @@ lcp_mpls_sync_state_cb (struct mpls_main_t *mm, uword opaque, u32 sw_if_index,
 	clib_setns (vif_ns_fd);
     }
 
-  ctl_path = format (NULL, "/proc/sys/net/mpls/conf/%s/input%c",
-		     lip->lip_host_name, NULL);
+  ctl_path = format (NULL, "/proc/sys/net/mpls/conf/%s/input%c", lip->lip_host_name, 0);
   if (NULL == ctl_path)
     {
       LCP_MPLS_SYNC_DBG ("sync_state_cb: failed to format sysctl");

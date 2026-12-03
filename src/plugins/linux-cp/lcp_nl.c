@@ -939,7 +939,7 @@ lcp_nl_open_socket (void)
       };
 
       nm->clib_file_index = clib_file_add (&file_main, &rt_file);
-      NL_INFO ("Added file %u", nm->clib_file_index);
+      NL_INFO ("Added file %wu", nm->clib_file_index);
     }
   else
     /* clib file already created and socket was closed due to error */
