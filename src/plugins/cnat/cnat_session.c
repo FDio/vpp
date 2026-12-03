@@ -587,12 +587,12 @@ cnat_timestamp_show (vlib_main_t * vm,
       cnat_timestamp_t *ts_pool = vec_elt (ctm->ts_pools, i);
       cnt = pool_elts (ts_pool);
       ts_cnt += cnt;
-      vlib_cli_output (vm, "-- Pool %d [%d/%d]", i, cnt, pool_max_len (ts_pool));
+      vlib_cli_output (vm, "-- Pool %d [%d/%wd]", i, cnt, pool_max_len (ts_pool));
       if (!verbose)
 	continue;
       pool_foreach (ts, ts_pool)
 	{
-	  vlib_cli_output (vm, "[%d] %U", ts - ts_pool, format_cnat_timestamp, ts, 0, verbose);
+	  vlib_cli_output (vm, "[%wd] %U", ts - ts_pool, format_cnat_timestamp, ts, 0, verbose);
 	  if (cnat_show_yield (vm, &start))
 	    {
 	      /* we must reload the pool as it might have moved */

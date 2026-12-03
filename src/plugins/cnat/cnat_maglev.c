@@ -203,9 +203,9 @@ cnat_translation_test_init_maglev (vlib_main_t *vm, unformat_input_t *input,
 
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     {
-      if (unformat (input, "tests %d", &n_tests))
+      if (unformat (input, "tests %lu", &n_tests))
 	;
-      else if (unformat (input, "backends %d", &num_backends))
+      else if (unformat (input, "backends %lu", &num_backends))
 	;
       else if (unformat (input, "len %d", &cm->maglev_len))
 	;

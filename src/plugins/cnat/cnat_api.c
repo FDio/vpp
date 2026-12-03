@@ -178,9 +178,8 @@ vl_api_cnat_translation_update_t_handler (vl_api_cnat_translation_update_t
   id = cnat_translation_update (&vip, ip_proto, paths, flags, lb_type,
 				flow_hash_config);
 
-  vec_free (paths);
-
 done:
+  vec_free (paths);
   REPLY_MACRO2_END (VL_API_CNAT_TRANSLATION_UPDATE_REPLY, ({ rmp->id = id; }));
 }
 
