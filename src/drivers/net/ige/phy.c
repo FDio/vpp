@@ -51,7 +51,7 @@ ige_phy_acquire (vlib_main_t *vm, vnet_dev_t *dev)
       if (ige_reg_sw_fw_sync_acquire (vm, dev))
 	{
 	  ige_reg_rd (dev, IGE_REG_SW_FW_SYNC, &sw_fw_sync.as_u32);
-	  log_debug (dev, "phy_acquire: sw_fw_sync 0x%04x");
+	  log_debug (dev, "phy_acquire: sw_fw_sync 0x%04x", sw_fw_sync.as_u32);
 
 	  if (sw_fw_sync.fw_phy_sm == 0)
 	    {
