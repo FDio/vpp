@@ -569,7 +569,7 @@ vcl_session_table_lookup_listener (vcl_worker_t * wrk, u64 handle)
   s = vcl_session_get (wrk, p[0]);
   if (!s)
     {
-      VDBG (1, "invalid listen session index (%u)", p[0]);
+      VDBG (1, "invalid listen session index (%wu)", p[0]);
       return 0;
     }
 

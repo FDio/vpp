@@ -463,12 +463,12 @@ vls_mt_del (void *arg)
   vcl_worker_t *wrk = (vcl_worker_t *) arg;
   u32 n_threads;
 
-  VDBG (0, "vls worker %u vcl worker %u nthreads %u cleaning up pthread",
-	vlsl->vls_wrk_index, vcl_get_worker_index (), vlsl->vls_mt_n_threads);
+  VDBG (0, "vls worker %u vcl worker %wu nthreads %u cleaning up pthread", vlsl->vls_wrk_index,
+	vcl_get_worker_index (), vlsl->vls_mt_n_threads);
 
   if (wrk != vcl_worker_get_current ())
     {
-      VDBG (0, "vls_mt_del called with wrong worker %u != %u", wrk->wrk_index,
+      VDBG (0, "vls_mt_del called with wrong worker %u != %wu", wrk->wrk_index,
 	    vcl_get_worker_index ());
       return;
     }

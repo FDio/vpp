@@ -21,7 +21,7 @@ format_api_error (u8 * s, va_list * args)
   p = hash_get (vcm->error_string_by_error_number, -error);
 
   if (p)
-    s = format (s, "%s (%d)", p[0], error);
+    s = format (s, "%s (%d)", (char *) p[0], error);
   else
     s = format (s, "%d", error);
   return s;
