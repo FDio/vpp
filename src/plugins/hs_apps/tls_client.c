@@ -44,12 +44,16 @@ typedef enum
 
 tls_client_main_t tls_client_main;
 
+#define TC_DGRAM_SIZE 1000
+
 static int
 tc_ts_rx_callback (session_t *ts)
 {
   clib_warning ("called...");
   return -1;
 }
+
+static void tc_ts_disconnect_callback (session_t *s);
 
 static int
 tc_ts_tx_callback (session_t *ts)
@@ -67,6 +71,12 @@ tc_ts_tx_callback (session_t *ts)
   if (ts->opaque)
     return 0;
   ts->opaque = 1;
+  /* Dtls cannot half-close, so close and do not wait for the server */
+  if (session_get_transport_proto (ts) == TRANSPORT_PROTO_DTLS)
+    {
+      tc_ts_disconnect_callback (ts);
+      return 0;
+    }
   if (vnet_shutdown_session (&shutdown))
     vlib_process_signal_event_mt (cm->vlib_main, cm->cli_node_index, TC_CLI_CONNECT_FAILED,
 				  SESSION_E_REFUSED);
@@ -103,6 +113,25 @@ tc_check_peer_cert (session_t *s)
 	return -1;
     }
   return 0;
+}
+
+/* Dtls data goes out as datagrams, each with a header, small enough to not need ip fragmentation */
+static int
+tc_enqueue_dgrams (svm_fifo_t *f, u8 *data, u32 len)
+{
+  app_session_transport_t at = {};
+  u32 n_enq, n;
+  int rv;
+
+  for (n_enq = 0; n_enq < len; n_enq += n)
+    {
+      n = clib_min (len - n_enq, TC_DGRAM_SIZE);
+      rv = app_send_dgram_raw (f, &at, 0, data + n_enq, n, SESSION_IO_EVT_TX, 0 /* do_evt */,
+			       0 /* noblock */);
+      if (rv != (int) n)
+	break;
+    }
+  return n_enq;
 }
 
 static int
@@ -151,7 +180,10 @@ tc_ts_connected_callback (u32 app_index, u32 api_context, session_t *s, session_
 
       vec_validate (data, cm->send_bytes - 1);
       clib_memset (data, 0xa5, cm->send_bytes);
-      enqueued = svm_fifo_enqueue (s->tx_fifo, cm->send_bytes, data);
+      if (session_get_transport_proto (s) == TRANSPORT_PROTO_DTLS)
+	enqueued = tc_enqueue_dgrams (s->tx_fifo, data, cm->send_bytes);
+      else
+	enqueued = svm_fifo_enqueue (s->tx_fifo, cm->send_bytes, data);
       vec_free (data);
       if (enqueued != cm->send_bytes)
 	{
