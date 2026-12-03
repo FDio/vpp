@@ -155,7 +155,7 @@ sasc_feature_arc_return_node_inline(vlib_main_t *vm, vlib_node_runtime_t *node, 
         ip4_header_t *ip = sasc_get_ip4_header(b[0]);
         vnet_feature_next_u16(next, b[0]);
         if (next[0] > node->n_next_nodes) {
-            sasc_log_err("next index %d invalid %U", next[0], format_ip4_header, ip, sizeof(ip4_header_t));
+            sasc_log_err("next index %d invalid %U", next[0], format_ip4_header, ip, (u32)sizeof(ip4_header_t));
             next[0] = SASC_INTERFACE_NEXT_DROP;
         }
         /* Reset error in case it's been set elsewhere in the chain. */

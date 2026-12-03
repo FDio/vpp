@@ -278,7 +278,7 @@ sasc_sessions_serialize(unsigned char **buffer, u32 *no_sessions) {
     size_t buffer_size, length = cbor_serialize_alloc(spt, buffer, &buffer_size);
     cbor_decref(&spt);
     if (spt) {
-        sasc_log_err("Dangling reference somwhere %d", cbor_refcount(spt));
+        sasc_log_err("Dangling reference somwhere %wd", cbor_refcount(spt));
     }
     return length;
 }
@@ -289,7 +289,7 @@ sasc_sessions_to_file(const char *filename) {
     u32 no_sessions;
     size_t length = sasc_sessions_serialize(&buffer, &no_sessions);
     if (length == 0) {
-        sasc_log_err("Failed to serialize sessions, length %d", length);
+        sasc_log_err("Failed to serialize sessions, length %wd", length);
         return -1; // Failed to serialize
     }
     // Write the CBOR byte buffer to the file
@@ -305,7 +305,7 @@ sasc_sessions_to_file(const char *filename) {
 
     // Clean up CBOR object and buffer
     clib_mem_free(buffer);
-    sasc_log_debug("written %d bytes per session: %d", written, written / no_sessions);
+    sasc_log_debug("written %wd bytes per session: %wd", written, written / no_sessions);
     if (written == length) {
         return 0; // Success
     } else {
@@ -317,7 +317,7 @@ static clib_error_t *
 sasc_dump_sessions_command_fn(vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd) {
     unformat_input_t line_input_, *line_input = &line_input_;
     clib_error_t *err = 0;
-    char *filename = 0;
+    char *filename __clib_vec_auto_free = 0;
 
     if (unformat_user(input, unformat_line_input, line_input)) {
         while (unformat_check_input(line_input) != UNFORMAT_END_OF_INPUT) {
@@ -399,7 +399,7 @@ sasc_ring_init(u32 ring_size) {
         if (schema_data) {
             size_t serialized_size = cbor_serialize(combined_schema, schema_data, schema_size);
             if (serialized_size != schema_size) {
-                sasc_log_err("Failed to serialize schema, size %d", serialized_size);
+                sasc_log_err("Failed to serialize schema, size %wd", serialized_size);
                 clib_mem_free(schema_data);
                 schema_data = 0;
             }
@@ -485,13 +485,22 @@ sasc_session_expiry_callback(u32 *session_indices) {
 static clib_error_t *
 sasc_dump_sessions_ring_command_fn(vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd) {
     unformat_input_t line_input_, *line_input = &line_input_;
+    clib_error_t *err = 0;
     u32 ring_size = 1024;
     if (unformat_user(input, unformat_line_input, line_input)) {
         while (unformat_check_input(line_input) != UNFORMAT_END_OF_INPUT) {
             if (unformat(line_input, "%d", &ring_size))
                 ;
+            else {
+                err = unformat_parse_error(line_input);
+                break;
+            }
         }
+        unformat_free(line_input);
     }
+    if (err)
+        return err;
+
     sasc_ring_init(ring_size);
     sasc_session_expiry_cb_register(sasc_session_expiry_callback);
 
@@ -757,11 +766,11 @@ sasc_export_schema_generic(const char *service_name, const sasc_field_desc_t *de
         return NULL;
     }
 
-    sasc_log_debug("Generating schema for service %s with %d fields (depth=%d)", service_name, nfields,
+    sasc_log_debug("Generating schema for service %s with %wd fields (depth=%d)", service_name, nfields,
                    recursion_depth);
     cbor_item_t *fields = cbor_new_definite_array(nfields);
     for (size_t i = 0; i < nfields; i++) {
-        sasc_log_debug("Processing field %d: %s (type %d)", i, desc[i].name, desc[i].type);
+        sasc_log_debug("Processing field %wd: %s (type %d)", i, desc[i].name, desc[i].type);
 
         // Create field array with dynamic size (3 for basic fields, 4 for nested fields)
         int field_array_size = (desc[i].type == SASC_T_NESTED && desc[i].nested_desc) ? 4 : 3;
@@ -800,19 +809,20 @@ sasc_export_schema_generic(const char *service_name, const sasc_field_desc_t *de
         // For nested types, add the nested schema as a fourth element
         if (desc[i].type == SASC_T_NESTED && desc[i].nested_desc) {
             sasc_log_debug("Generating nested schema for field %s", desc[i].name);
-            sasc_log_debug("Nested descriptor: %p, nested_count: %d", desc[i].nested_desc, desc[i].nested_count);
+            sasc_log_debug("Nested descriptor: %p, nested_count: %wd", desc[i].nested_desc, desc[i].nested_count);
 
             cbor_item_t *nested_schema =
                 sasc_export_schema_generic(desc[i].name, desc[i].nested_desc, desc[i].nested_count, version);
             if (nested_schema) {
                 sasc_log_debug("Nested schema generated successfully for field %s", desc[i].name);
-                sasc_log_debug("Nested schema refcount: %d", cbor_refcount(nested_schema));
+                sasc_log_debug("Nested schema refcount: %wd", cbor_refcount(nested_schema));
                 sasc_log_debug("Nested schema type: %d", cbor_typeof(nested_schema));
                 if (cbor_typeof(nested_schema) == CBOR_TYPE_ARRAY) {
-                    sasc_log_debug("Nested schema array size: %d", cbor_array_size(nested_schema));
+                    sasc_log_debug("Nested schema array size: %wd", cbor_array_size(nested_schema));
                 }
 
-                sasc_log_debug("Field array current size: %d, expected size: %d", cbor_array_size(f), field_array_size);
+                sasc_log_debug("Field array current size: %wd, expected size: %d", cbor_array_size(f),
+                               field_array_size);
                 if (!cbor_array_push(f, cbor_move(nested_schema))) {
                     sasc_log_err("Failed to add nested schema for field %s - cbor_array_push returned false",
                                  desc[i].name);

@@ -162,7 +162,7 @@ sasc_show_tenant_detail_command_fn(vlib_main_t *vm, unformat_input_t *input, vli
     clib_error_t *err = 0;
     sasc_main_t *sasc = &sasc_main;
     sasc_tenant_t *tenant;
-    char *tenant_id = NULL;
+    char *tenant_id __clib_vec_auto_free = NULL;
     u16 tenant_idx;
     u8 detail = 0;
     if (unformat_user(input, unformat_line_input, line_input)) {
@@ -236,7 +236,7 @@ sasc_show_sessions_command_fn(vlib_main_t *vm, unformat_input_t *input, vlib_cli
         }
         f64 remaining_time = sasc_session_remaining_time(session, now);
         sasc_session_slow_path_t *sp = vec_elt_at_index(sasc->sp_sessions, session_index);
-        vlib_cli_output(vm, "%u %d %U %U %U %d %d/%d %s", session - sasc->sessions, session->tenant_idx,
+        vlib_cli_output(vm, "%wd %d %U %U %U %d %d/%d %s", session - sasc->sessions, session->tenant_idx,
                         format_sasc_session_key, &sp->forward_key, format_ip_protocol, sp->keys[0].proto,
                         format_sasc_session_state, session->state, (int)remaining_time,
                         session->service_chain[SASC_FLOW_FORWARD], session->service_chain[SASC_FLOW_REVERSE],
@@ -250,7 +250,7 @@ sasc_show_sessions_command_fn(vlib_main_t *vm, unformat_input_t *input, vlib_cli
             // if (remaining_time <= 0 && session->state != SASC_SESSION_STATE_STATIC)
             //     continue;
 
-            vlib_cli_output(vm, "%u %d %U %U %U %d %d/%d %s", session - sasc->sessions, session->tenant_idx,
+            vlib_cli_output(vm, "%wd %d %U %U %U %d %d/%d %s", session - sasc->sessions, session->tenant_idx,
                             format_sasc_session_key, &sp->forward_key, format_ip_protocol, sp->keys[0].proto,
                             format_sasc_session_state, session->state, (int)remaining_time,
                             session->service_chain[SASC_FLOW_FORWARD], session->service_chain[SASC_FLOW_REVERSE],
@@ -404,15 +404,15 @@ sasc_show_summary_command_fn(vlib_main_t *vm, unformat_input_t *input, vlib_cli_
     //   vlib_cli_output(vm, "Max Tunnels: %d", sasc_cfg_main.no_tunnels);
 
     //   vlib_cli_output(vm, "Threads: %d", vec_len(sasc->per_thread_data));
-    vlib_cli_output(vm, "Active tenants: %d", pool_elts(sasc->tenants));
+    vlib_cli_output(vm, "Active tenants: %wd", pool_elts(sasc->tenants));
     vlib_cli_output(vm, "Timers:");
 
 #define _(x, y, z) vlib_cli_output(vm, "  " z ": %d", sasc->timeouts[SASC_SESSION_STATE_##x]);
     foreach_sasc_session_state
 #undef _
 
-        vlib_cli_output(vm, "Active sessions: %d", pool_elts(sasc->sessions));
-    vlib_cli_output(vm, "Session hash memory usage: %llu", sasc_table_memory_size());
+        vlib_cli_output(vm, "Active sessions: %wd", pool_elts(sasc->sessions));
+    vlib_cli_output(vm, "Session hash memory usage: %u", sasc_table_memory_size());
     vlib_cli_output(vm, "Session main table memory usage: %llu", sizeof(sasc_session_t) * sasc->no_sessions);
     vlib_cli_output(vm, "Memory usage (per-session):");
     vlib_cli_output(vm, "  main session: %llu", sizeof(sasc_session_t));
