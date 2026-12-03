@@ -368,7 +368,7 @@ ioam_export_process_common (ioam_export_main_t * em, vlib_main_t * vm,
   vlib_process_wait_for_event_or_clock (vm, 1e9);
   event_type = vlib_process_get_events (vm, &event_data);
   if (event_type != 1)
-    clib_warning ("bogus kickoff event received, %d", event_type);
+    clib_warning ("bogus kickoff event received, %wd", event_type);
   vec_reset_length (event_data);
 
   while (1)

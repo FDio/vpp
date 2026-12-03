@@ -376,7 +376,7 @@ static clib_error_t *show_pot_profile_command_fn(vlib_main_t * vm,
     pot_main_t *sm = &pot_main;
     pot_profile *p = NULL;
     u16 i;
-    u8 *s = 0;
+    u8 *s __clib_vec_auto_free = 0;
 
     if (vec_len(sm->profile_list_name) == 0)
     {
@@ -421,8 +421,7 @@ static clib_error_t *show_pot_profile_command_fn(vlib_main_t * vm,
     } else {
         s = format(s, "\nProfile index in use: None\n");
     }
-    vlib_cli_output(vm, "%v", s);
-    vec_free(s);
+    vlib_cli_output (vm, "%v", s);
 
     return 0;
 }

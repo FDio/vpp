@@ -480,11 +480,9 @@ format_ioam_cache_entry (u8 * s, va_list * args)
   ioam_cache_main_t *cm = &ioam_cache_main;
   int rewrite_len = vec_len (e->ioam_rewrite_string);
 
-  s = format (s, "%d: %U:%d to  %U:%d seq_no %lu\n",
-	      (e - cm->ioam_rewrite_pool),
-	      format_ip6_address, &e->src_address,
-	      e->src_port,
-	      format_ip6_address, &e->dst_address, e->dst_port, e->seq_no);
+  s = format (s, "%wd: %U:%d to  %U:%d seq_no %lu\n", (e - cm->ioam_rewrite_pool),
+	      format_ip6_address, &e->src_address, e->src_port, format_ip6_address, &e->dst_address,
+	      e->dst_port, e->seq_no);
 
   if (rewrite_len)
     {
@@ -803,29 +801,21 @@ format_ioam_cache_ts_entry (u8 * s, va_list * args)
 				  HBH_OPTION_TYPE_IOAM_EDGE_TO_EDGE_ID);
 
       s =
-	format (s,
-		"%d: %U:%d to  %U:%d seq_no %u buffer %u %U \n\t\tCreated at %U Received %d\n",
-		(e - cm->ioam_ts_pool[thread_id]), format_ip6_address,
-		&e->src_address, e->src_port, format_ip6_address,
-		&e->dst_address, e->dst_port, e->seq_no, e->buffer_index,
-		format_ip6_address, e2e ? &e2e->id : 0, format_time_interval,
-		"h:m:s:u",
-		(e->created_at -
-		 vm->cpu_time_main_loop_start) * ct->seconds_per_clock,
+	format (s, "%wd: %U:%d to  %U:%d seq_no %u buffer %u %U \n\t\tCreated at %U Received %d\n",
+		(e - cm->ioam_ts_pool[thread_id]), format_ip6_address, &e->src_address, e->src_port,
+		format_ip6_address, &e->dst_address, e->dst_port, e->seq_no, e->buffer_index,
+		format_ip6_address, e2e ? &e2e->id : 0, format_time_interval, "h:m:s:u",
+		(e->created_at - vm->cpu_time_main_loop_start) * ct->seconds_per_clock,
 		e->response_received);
     }
   else
     {
-      s =
-	format (s,
-		"%d: %U:%d to  %U:%d seq_no %u Buffer %u \n\t\tCreated at %U Received %d\n",
-		(e - cm->ioam_ts_pool[thread_id]), format_ip6_address,
-		&e->src_address, e->src_port, format_ip6_address,
-		&e->dst_address, e->dst_port, e->seq_no, e->buffer_index,
-		format_time_interval, "h:m:s:u",
-		(e->created_at -
-		 vm->cpu_time_main_loop_start) * ct->seconds_per_clock,
-		e->response_received);
+      s = format (s, "%wd: %U:%d to  %U:%d seq_no %u Buffer %u \n\t\tCreated at %U Received %d\n",
+		  (e - cm->ioam_ts_pool[thread_id]), format_ip6_address, &e->src_address,
+		  e->src_port, format_ip6_address, &e->dst_address, e->dst_port, e->seq_no,
+		  e->buffer_index, format_time_interval, "h:m:s:u",
+		  (e->created_at - vm->cpu_time_main_loop_start) * ct->seconds_per_clock,
+		  e->response_received);
     }
 
 end:
