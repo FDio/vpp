@@ -5,629 +5,514 @@
 
 #include <lb/lb.h>
 #include <lb/util.h>
+#include <vnet/ip/cli_types.h>
+#include <vnet/interface/cli_types.h>
+
+/* The prefix of a VIP as the plugin stores it: an IPv4 prefix is an
+ * IPv4-in-IPv6 embedded address, with 96 added to its length. */
+static void
+lb_cli_prefix (cli_ctx_t *ctx, const char *name, ip46_address_t *prefix, u8 *plen)
+{
+  cli_value_t *v = cli_get (ctx, name);
+
+  ip46_address_reset (prefix);
+  if (v->prefix.is_ip6)
+    {
+      clib_memcpy (&prefix->ip6, v->prefix.addr, 16);
+      *plen = v->prefix.len;
+    }
+  else
+    {
+      clib_memcpy (&prefix->ip4, v->prefix.addr, 4);
+      *plen = v->prefix.len + 96;
+    }
+}
+
+static void
+lb_cli_address (cli_value_t *v, ip46_address_t *addr)
+{
+  ip46_address_reset (addr);
+  if (v->prefix.is_ip6)
+    clib_memcpy (&addr->ip6, v->prefix.addr, 16);
+  else
+    clib_memcpy (&addr->ip4, v->prefix.addr, 4);
+}
+
+/* protocol and port of a per-port VIP. A port of 0 means an all-port VIP,
+ * the protocol is then ~0, as the plugin expects. */
+static void
+lb_cli_protocol_port (cli_ctx_t *ctx, u8 *protocol, u16 *port)
+{
+  *port = cli_u64 (ctx, "port", 0);
+  *protocol = *port ? cli_index (ctx, "protocol") : (u8) ~0;
+}
+
+#define LB_CLI_PROTOCOL_PORT_ARGS                                                                  \
+  CLI_OPT_KEYWORD ("protocol", cli_type_enum, .requires = "port", .choices = lb_protocol_choices,  \
+		   .help = "protocol of a per-port VIP"),                                          \
+    CLI_OPT_KEYWORD ("port", cli_type_u32, .max = 0xffff, .requires = "protocol",                  \
+		     .help = "port of a per-port VIP")
+
+static const cli_choice_t lb_protocol_choices[] = {
+  { "tcp", "TCP", IP_PROTOCOL_TCP },
+  { "udp", "UDP", IP_PROTOCOL_UDP },
+  {},
+};
+
+static const cli_choice_t lb_encap_choices[] = {
+  { "gre4", "GRE over IPv4", LB_ENCAP_TYPE_GRE4 },
+  { "gre6", "GRE over IPv6", LB_ENCAP_TYPE_GRE6 },
+  { "l3dsr", "L3 direct server return, rewrites the DSCP", LB_ENCAP_TYPE_L3DSR },
+  { "nat4", "IPv4 NAT", LB_ENCAP_TYPE_NAT4 },
+  { "nat6", "IPv6 NAT", LB_ENCAP_TYPE_NAT6 },
+  { "nat6-noport", "IPv6 NAT, keeps the destination port", LB_ENCAP_TYPE_NAT6_NOPORT },
+  {},
+};
+
+static const cli_choice_t lb_srv_type_choices[] = {
+  { "clusterip", "kubernetes ClusterIP service", LB_SRV_TYPE_CLUSTERIP },
+  { "nodeport", "kubernetes NodePort service", LB_SRV_TYPE_NODEPORT },
+  {},
+};
 
 static clib_error_t *
-lb_vip_command_fn (vlib_main_t * vm,
-              unformat_input_t * input, vlib_cli_command_t * cmd)
+lb_vip_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  unformat_input_t _line_input, *line_input = &_line_input;
-  lb_vip_add_args_t args;
-  u8 del = 0;
+  lb_vip_add_args_t args = {};
+  u8 del = cli_flag (ctx, "del");
+  u32 encap = cli_index (ctx, "encap");
+  cli_value_t *dscp = cli_get (ctx, "dscp");
+  u32 index;
   int ret;
-  u32 port = 0;
-  u32 encap = 0;
-  u32 dscp = ~0;
-  u32 srv_type = LB_SRV_TYPE_CLUSTERIP;
-  u32 target_port = 0;
-  clib_error_t *error = 0;
 
-  args.new_length = 1024;
-  args.src_ip_sticky = 0;
+  lb_cli_prefix (ctx, "prefix", &args.prefix, &args.plen);
+  lb_cli_protocol_port (ctx, &args.protocol, &args.port);
+  args.new_length = cli_u64 (ctx, "new_len", 1024);
+  args.src_ip_sticky = cli_flag (ctx, "src_ip_sticky");
 
-  if (!unformat_user (input, unformat_line_input, line_input))
-    return 0;
+  if (encap != LB_ENCAP_TYPE_L3DSR && dscp)
+    return clib_error_return (0, "lb_vip_add error: "
+				 "should not configure dscp for none L3DSR.");
 
-  if (!unformat(line_input, "%U", unformat_ip46_prefix, &(args.prefix),
-                &(args.plen), IP46_TYPE_ANY, &(args.plen))) {
-    error = clib_error_return (0, "invalid vip prefix: '%U'",
-                               format_unformat_error, line_input);
-    goto done;
-  }
-
-  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
-  {
-    if (unformat(line_input, "new_len %d", &(args.new_length)))
-      ;
-    else if (unformat(line_input, "del"))
-      del = 1;
-    else if (unformat (line_input, "src_ip_sticky"))
-      args.src_ip_sticky = 1;
-    else if (unformat(line_input, "protocol tcp"))
-      {
-        args.protocol = (u8)IP_PROTOCOL_TCP;
-      }
-    else if (unformat(line_input, "protocol udp"))
-      {
-        args.protocol = (u8)IP_PROTOCOL_UDP;
-      }
-    else if (unformat(line_input, "port %d", &port))
-      ;
-    else if (unformat(line_input, "encap gre4"))
-      encap = LB_ENCAP_TYPE_GRE4;
-    else if (unformat(line_input, "encap gre6"))
-      encap = LB_ENCAP_TYPE_GRE6;
-    else if (unformat(line_input, "encap l3dsr"))
-      encap = LB_ENCAP_TYPE_L3DSR;
-    else if (unformat(line_input, "encap nat4"))
-      encap = LB_ENCAP_TYPE_NAT4;
-    else if (unformat (line_input, "encap nat6-noport"))
-      encap = LB_ENCAP_TYPE_NAT6_NOPORT;
-    else if (unformat(line_input, "encap nat6"))
-      encap = LB_ENCAP_TYPE_NAT6;
-    else if (unformat(line_input, "dscp %d", &dscp))
-      ;
-    else if (unformat(line_input, "type clusterip"))
-      srv_type = LB_SRV_TYPE_CLUSTERIP;
-    else if (unformat(line_input, "type nodeport"))
-      srv_type = LB_SRV_TYPE_NODEPORT;
-    else if (unformat(line_input, "target_port %d", &target_port))
-      ;
-    else {
-      error = clib_error_return (0, "parse error: '%U'",
-                                format_unformat_error, line_input);
-      goto done;
-    }
-  }
-
-  /* if port == 0, it means all-port VIP */
-  if (port == 0)
-    {
-      args.protocol = ~0;
-      args.port = 0;
-    }
-  else
-    {
-      args.port = (u16)port;
-    }
-
-  if ((encap != LB_ENCAP_TYPE_L3DSR) && (dscp != ~0))
-    {
-      error = clib_error_return(0, "lb_vip_add error: "
-                                "should not configure dscp for none L3DSR.");
-      goto done;
-    }
-
-  if ((encap == LB_ENCAP_TYPE_L3DSR) && (dscp >= 64))
-    {
-      error = clib_error_return(0, "lb_vip_add error: "
-                                "dscp for L3DSR should be less than 64.");
-      goto done;
-    }
-
-  if (ip46_prefix_is_ip4(&(args.prefix), (args.plen)))
+  if (ip46_prefix_is_ip4 (&args.prefix, args.plen))
     {
       if (encap == LB_ENCAP_TYPE_GRE4)
-        args.type = LB_VIP_TYPE_IP4_GRE4;
+	args.type = LB_VIP_TYPE_IP4_GRE4;
       else if (encap == LB_ENCAP_TYPE_GRE6)
-        args.type = LB_VIP_TYPE_IP4_GRE6;
+	args.type = LB_VIP_TYPE_IP4_GRE6;
       else if (encap == LB_ENCAP_TYPE_L3DSR)
-        args.type = LB_VIP_TYPE_IP4_L3DSR;
+	args.type = LB_VIP_TYPE_IP4_L3DSR;
       else if (encap == LB_ENCAP_TYPE_NAT4)
-        args.type = LB_VIP_TYPE_IP4_NAT4;
-      else if ((encap == LB_ENCAP_TYPE_NAT6) || (encap == LB_ENCAP_TYPE_NAT6_NOPORT))
-	{
-	  error = clib_error_return (0, "currently does not support NAT46");
-	  goto done;
-	}
+	args.type = LB_VIP_TYPE_IP4_NAT4;
+      else if (encap == LB_ENCAP_TYPE_NAT6 || encap == LB_ENCAP_TYPE_NAT6_NOPORT)
+	return clib_error_return (0, "currently does not support NAT46");
     }
   else
     {
       if (encap == LB_ENCAP_TYPE_GRE4)
-        args.type = LB_VIP_TYPE_IP6_GRE4;
+	args.type = LB_VIP_TYPE_IP6_GRE4;
       else if (encap == LB_ENCAP_TYPE_GRE6)
-        args.type = LB_VIP_TYPE_IP6_GRE6;
+	args.type = LB_VIP_TYPE_IP6_GRE6;
       else if (encap == LB_ENCAP_TYPE_NAT6)
-        args.type = LB_VIP_TYPE_IP6_NAT6;
+	args.type = LB_VIP_TYPE_IP6_NAT6;
       else if (encap == LB_ENCAP_TYPE_NAT6_NOPORT)
 	args.type = LB_VIP_TYPE_IP6_NAT6_NOPORT;
       else if (encap == LB_ENCAP_TYPE_NAT4)
-        {
-          error = clib_error_return(0, "currently does not support NAT64");
-          goto done;
-        }
+	return clib_error_return (0, "currently does not support NAT64");
+      else if (encap == LB_ENCAP_TYPE_L3DSR)
+	return clib_error_return (0, "L3DSR is only supported for IPv4 VIPs");
     }
 
-  lb_garbage_collection();
-
-  u32 index;
-  if (!del) {
-    if (encap == LB_ENCAP_TYPE_L3DSR) {
-        args.encap_args.dscp = (u8)(dscp & 0x3F);
-      }
-      else if ((encap == LB_ENCAP_TYPE_NAT4)
-               || (encap == LB_ENCAP_TYPE_NAT6))
-        {
-          args.encap_args.srv_type = (u8) srv_type;
-          args.encap_args.target_port = (u16) target_port;
-        }
-
-    if ((ret = lb_vip_add(args, &index))) {
-      error = clib_error_return (0, "lb_vip_add error %d", ret);
-      goto done;
-    } else {
-      vlib_cli_output(vm, "lb_vip_add ok %d", index);
-    }
-  } else {
-    if ((ret = lb_vip_find_index(&(args.prefix), args.plen,
-                                 args.protocol, args.port, &index))) {
-      error = clib_error_return (0, "lb_vip_find_index error %d", ret);
-      goto done;
-    } else if ((ret = lb_vip_del(index))) {
-      error = clib_error_return (0, "lb_vip_del error %d", ret);
-      goto done;
-    }
-  }
-
-done:
-  unformat_free (line_input);
-
-  return error;
-}
-
-/* clang-format off */
-VLIB_CLI_COMMAND (lb_vip_command, static) =
-{
-  .path = "lb vip",
-  .short_help = "lb vip <prefix> "
-      "[protocol (tcp|udp) port <n>] "
-      "[encap (gre6|gre4|l3dsr|nat4|nat6|nat6-noport)] "
-      "[dscp <n>] "
-      "[type (nodeport|clusterip) target_port <n>] "
-      "[new_len <n>] [src_ip_sticky] [del]",
-  .function = lb_vip_command_fn,
-};
-/* clang-format on */
-
-static clib_error_t *
-lb_as_command_fn (vlib_main_t * vm,
-              unformat_input_t * input, vlib_cli_command_t * cmd)
-{
-  unformat_input_t _line_input, *line_input = &_line_input;
-  ip46_address_t vip_prefix, as_addr;
-  u8 vip_plen;
-  ip46_address_t *as_array = 0;
-  u32 vip_index;
-  u32 port = 0;
-  u8 protocol = 0;
-  u8 del = 0;
-  u8 flush = 0;
-  u32 weight = ~0;
-  int ret;
-  clib_error_t *error = 0;
-
-  if (!unformat_user (input, unformat_line_input, line_input))
-    return 0;
-
-  if (!unformat(line_input, "%U", unformat_ip46_prefix,
-                &vip_prefix, &vip_plen, IP46_TYPE_ANY))
-  {
-    error = clib_error_return (0, "invalid as address: '%U'",
-                               format_unformat_error, line_input);
-    goto done;
-  }
-
-  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
-  {
-    if (unformat(line_input, "%U", unformat_ip46_address,
-                 &as_addr, IP46_TYPE_ANY))
-      {
-        vec_add1(as_array, as_addr);
-      }
-    else if (unformat (line_input, "weight %u", &weight))
-      ;
-    else if (unformat(line_input, "del"))
-      {
-        del = 1;
-      }
-    else if (unformat(line_input, "flush"))
-      {
-        flush = 1;
-      }
-    else if (unformat(line_input, "protocol tcp"))
-      {
-          protocol = (u8)IP_PROTOCOL_TCP;
-      }
-    else if (unformat(line_input, "protocol udp"))
-      {
-          protocol = (u8)IP_PROTOCOL_UDP;
-      }
-    else if (unformat(line_input, "port %d", &port))
-      ;
-    else {
-      error = clib_error_return (0, "parse error: '%U'",
-                                 format_unformat_error, line_input);
-      goto done;
-    }
-  }
-
-  /* If port == 0, it means all-port VIP */
-  if (port == 0)
-    {
-      protocol = ~0;
-    }
-
-  if (weight != ~0)
-    {
-      if (weight > 100)
-    {
-      error = clib_error_return (0, "weight must be between 0 and 100");
-      goto done;
-    }
-      if (del)
-    {
-      error = clib_error_return (0, "weight and del are mutually exclusive");
-      goto done;
-    }
-    }
-
-  if ((ret = lb_vip_find_index(&vip_prefix, vip_plen, protocol,
-                               (u16)port, &vip_index))){
-    error = clib_error_return (0, "lb_vip_find_index error %d", ret);
-    goto done;
-  }
-
-  if (!vec_len(as_array)) {
-    error = clib_error_return (0, "No AS address provided");
-    goto done;
-  }
-
-  clib_warning("vip index is %d", vip_index);
+  lb_garbage_collection ();
 
   if (del)
-  {
-    if ((ret = lb_vip_del_ass (vip_index, as_array, vec_len (as_array), flush)))
     {
-      error = clib_error_return (0, "lb_vip_del_ass error %d", ret);
-      goto done;
+      if ((ret = lb_vip_find_index (&args.prefix, args.plen, args.protocol, args.port, &index)))
+	return clib_error_return (0, "lb_vip_find_index error %d", ret);
+      if ((ret = lb_vip_del (index)))
+	return clib_error_return (0, "lb_vip_del error %d", ret);
+      return 0;
     }
-  }
-  else if (weight != ~0)
-  {
-    u8 w = (u8) weight;
-    /* Try to add as a new AS; if it already exists, update its weight. */
-    ret = lb_vip_add_ass (vip_index, as_array, vec_len (as_array), w, flush);
-    if (ret == VNET_API_ERROR_VALUE_EXIST)
+
+  if (encap == LB_ENCAP_TYPE_L3DSR)
+    args.encap_args.dscp = dscp ? (u8) dscp->u64 : 0;
+  else if (encap == LB_ENCAP_TYPE_NAT4 || encap == LB_ENCAP_TYPE_NAT6)
     {
-      u32 i;
-      vec_foreach_index (i, as_array)
+      args.encap_args.srv_type = (u8) cli_index (ctx, "type");
+      args.encap_args.target_port = (u16) cli_u64 (ctx, "target_port", 0);
+    }
+
+  if ((ret = lb_vip_add (args, &index)))
+    return clib_error_return (0, "lb_vip_add error %d", ret);
+
+  vlib_cli_output (vm, "lb_vip_add ok %d", index);
+  return 0;
+}
+
+VLIB_CLI_COMMAND (lb_vip_command, static) = {
+  .path = "lb vip",
+  .short_help = "Add or delete a load balancer VIP",
+  .args = CLI_ARGS (
+    CLI_VALUE ("prefix", cli_type_ip_prefix, .help = "IPv4 or IPv6 prefix of the VIP"),
+    LB_CLI_PROTOCOL_PORT_ARGS,
+    CLI_OPT_KEYWORD ("encap", cli_type_enum, .choices = lb_encap_choices, .def = "gre4",
+		     .help = "encapsulation towards the application servers, default gre4"),
+    CLI_OPT_KEYWORD ("dscp", cli_type_u32, .max = 63, .help = "DSCP value of l3dsr"),
+    CLI_OPT_KEYWORD ("type", cli_type_enum, .choices = lb_srv_type_choices, .def = "clusterip",
+		     .help = "service type of nat4 and nat6, default clusterip"),
+    CLI_OPT_KEYWORD ("target_port", cli_type_u32, .max = 0xffff,
+		     .help = "port of the application servers of nat4 and nat6"),
+    CLI_OPT_KEYWORD ("new_len", cli_type_u32,
+		     .help = "size of the new flow table, power of 2, default 1024"),
+    CLI_FLAG ("src_ip_sticky", .help = "only use the source address for the flow hash"),
+    CLI_FLAG ("del", .help = "delete the VIP")),
+  .handler = lb_vip_command_fn,
+};
+
+static clib_error_t *
+lb_as_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  ip46_address_t vip_prefix, *as_array = 0;
+  u8 vip_plen, protocol;
+  u16 port;
+  u32 vip_index;
+  u8 del = cli_flag (ctx, "del");
+  u8 flush = cli_flag (ctx, "flush");
+  cli_value_t *weight = cli_get (ctx, "weight");
+  clib_error_t *error = 0;
+  cli_value_t *v;
+  int ret;
+
+  lb_cli_prefix (ctx, "vip", &vip_prefix, &vip_plen);
+  lb_cli_protocol_port (ctx, &protocol, &port);
+
+  if ((ret = lb_vip_find_index (&vip_prefix, vip_plen, protocol, port, &vip_index)))
+    return clib_error_return (0, "lb_vip_find_index error %d", ret);
+
+  cli_foreach (v, ctx, "address")
+  {
+    ip46_address_t *a;
+
+    vec_add2 (as_array, a, 1);
+    lb_cli_address (v, a);
+  }
+
+  if (!vec_len (as_array))
+    return clib_error_return (0, "No AS address provided");
+
+  clib_warning ("vip index is %d", vip_index);
+
+  if (del)
+    {
+      if ((ret = lb_vip_del_ass (vip_index, as_array, vec_len (as_array), flush)))
+	error = clib_error_return (0, "lb_vip_del_ass error %d", ret);
+    }
+  else if (weight)
+    {
+      u8 w = (u8) weight->u64;
+
+      /* Try to add as a new AS; if it already exists, update its weight. */
+      ret = lb_vip_add_ass (vip_index, as_array, vec_len (as_array), w, flush);
+      if (ret == VNET_API_ERROR_VALUE_EXIST)
 	{
-	  if ((ret = lb_vip_set_as_weight (vip_index, &as_array[i], w, flush)))
-	    {
-	      error = clib_error_return (0, "lb_vip_set_as_weight error %d", ret);
-	      goto done;
-	    }
+	  u32 i;
+
+	  vec_foreach_index (i, as_array)
+	    if ((ret = lb_vip_set_as_weight (vip_index, &as_array[i], w, flush)))
+	      {
+		error = clib_error_return (0, "lb_vip_set_as_weight error %d", ret);
+		break;
+	      }
 	}
+      else if (ret)
+	error = clib_error_return (0, "lb_vip_add_ass error %d", ret);
     }
-    else if (ret)
-    {
-      error = clib_error_return (0, "lb_vip_add_ass error %d", ret);
-      goto done;
-    }
-  }
-  else
-  {
-    if ((ret = lb_vip_add_ass (vip_index, as_array, vec_len (as_array), 100, flush)))
-    {
-      error = clib_error_return (0, "lb_vip_add_ass error %d", ret);
-      goto done;
-    }
-  }
+  else if ((ret = lb_vip_add_ass (vip_index, as_array, vec_len (as_array), 100, flush)))
+    error = clib_error_return (0, "lb_vip_add_ass error %d", ret);
 
-done:
-  unformat_free (line_input);
-  vec_free(as_array);
-
+  vec_free (as_array);
   return error;
 }
 
 VLIB_CLI_COMMAND (lb_as_command, static) = {
   .path = "lb as",
-  .short_help = "lb as <vip-prefix> [protocol (tcp|udp) port <n>]"
-		" [<address> [<address> [...]]] [weight <0-100>] [del] [flush]",
-  .function = lb_as_command_fn,
+  .short_help = "Add or delete application servers of a VIP",
+  .args = CLI_ARGS (
+    CLI_VALUE ("vip", cli_type_ip_prefix, .help = "prefix of the VIP"), LB_CLI_PROTOCOL_PORT_ARGS,
+    CLI_VALUE ("address", cli_type_ip_address, .flags = CLI_F_OPTIONAL | CLI_F_REPEAT,
+	       .help = "address of an application server"),
+    CLI_OPT_KEYWORD ("weight", cli_type_u32, .max = 100, .excludes = "del",
+		     .help = "weight of the application servers, 0 - 100, default 100"),
+    CLI_FLAG ("del", .help = "delete the application servers"),
+    CLI_FLAG ("flush", .help = "flush the flows of the application servers")),
+  .handler = lb_as_command_fn,
 };
 
 static clib_error_t *
-lb_conf_command_fn (vlib_main_t * vm,
-              unformat_input_t * input, vlib_cli_command_t * cmd)
+lb_conf_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   lb_main_t *lbm = &lb_main;
-  unformat_input_t _line_input, *line_input = &_line_input;
   ip4_address_t ip4 = lbm->ip4_src_address;
   ip6_address_t ip6 = lbm->ip6_src_address;
-  u32 per_cpu_sticky_buckets = lbm->per_cpu_sticky_buckets;
-  u32 per_cpu_sticky_buckets_log2 = 0;
-  u32 flow_timeout = lbm->flow_timeout;
+  u32 per_cpu_sticky_buckets = cli_u64 (ctx, "buckets", lbm->per_cpu_sticky_buckets);
+  u32 flow_timeout = cli_u64 (ctx, "timeout", lbm->flow_timeout);
+  cli_value_t *v;
   int ret;
-  clib_error_t *error = 0;
 
-  if (!unformat_user (input, unformat_line_input, line_input))
+  if (!vec_len (ctx->values))
     return 0;
 
-  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
-  {
-    if (unformat(line_input, "ip4-src-address %U", unformat_ip4_address, &ip4))
-      ;
-    else if (unformat(line_input, "ip6-src-address %U", unformat_ip6_address, &ip6))
-      ;
-    else if (unformat(line_input, "buckets %d", &per_cpu_sticky_buckets))
-      ;
-    else if (unformat(line_input, "buckets-log2 %d", &per_cpu_sticky_buckets_log2)) {
-	if (per_cpu_sticky_buckets_log2 >= 32)
-	  {
-	    error = clib_error_return (0, "buckets-log2 value is too high");
-	    goto done;
-	  }
-      per_cpu_sticky_buckets = 1 << per_cpu_sticky_buckets_log2;
-    } else if (unformat(line_input, "timeout %d", &flow_timeout))
-      ;
-    else {
-      error = clib_error_return (0, "parse error: '%U'",
-                                 format_unformat_error, line_input);
-      goto done;
+  if ((v = cli_get (ctx, "ip4-src-address")))
+    {
+      if (v->prefix.is_ip6)
+	return clib_error_return (0, "ip4-src-address needs an IPv4 address");
+      clib_memcpy (&ip4, v->prefix.addr, sizeof (ip4));
     }
-  }
+  if ((v = cli_get (ctx, "ip6-src-address")))
+    {
+      if (!v->prefix.is_ip6)
+	return clib_error_return (0, "ip6-src-address needs an IPv6 address");
+      clib_memcpy (&ip6, v->prefix.addr, sizeof (ip6));
+    }
+  if ((v = cli_get (ctx, "buckets-log2")))
+    per_cpu_sticky_buckets = 1 << v->u64;
 
-  lb_garbage_collection();
+  lb_garbage_collection ();
 
-  if ((ret = lb_conf(&ip4, &ip6, per_cpu_sticky_buckets, flow_timeout))) {
-    error = clib_error_return (0, "lb_conf error %d", ret);
-    goto done;
-  }
+  if ((ret = lb_conf (&ip4, &ip6, per_cpu_sticky_buckets, flow_timeout)))
+    return clib_error_return (0, "lb_conf error %d", ret);
 
-done:
-  unformat_free (line_input);
-
-  return error;
+  return 0;
 }
 
-VLIB_CLI_COMMAND (lb_conf_command, static) =
-{
+VLIB_CLI_COMMAND (lb_conf_command, static) = {
   .path = "lb conf",
-  .short_help = "lb conf [ip4-src-address <addr>] [ip6-src-address <addr>] [buckets <n>] [timeout <s>]",
-  .function = lb_conf_command_fn,
+  .short_help = "Set the global load balancer parameters",
+  .args = CLI_ARGS (CLI_OPT_KEYWORD ("ip4-src-address", cli_type_ip_address,
+				     .help = "IPv4 source address of the encapsulated packets"),
+		    CLI_OPT_KEYWORD ("ip6-src-address", cli_type_ip_address,
+				     .help = "IPv6 source address of the encapsulated packets"),
+		    CLI_OPT_KEYWORD ("buckets", cli_type_u32, .excludes = "buckets-log2",
+				     .help = "number of sticky buckets per thread"),
+		    CLI_OPT_KEYWORD ("buckets-log2", cli_type_u32, .max = 31,
+				     .help = "log2 of the number of sticky buckets per thread"),
+		    CLI_OPT_KEYWORD ("timeout", cli_type_u32, .help = "flow timeout in seconds")),
+  .handler = lb_conf_command_fn,
 };
 
 static clib_error_t *
-lb_show_command_fn (vlib_main_t * vm,
-              unformat_input_t * input, vlib_cli_command_t * cmd)
+lb_show_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  vlib_cli_output(vm, "%U", format_lb_main);
+  vlib_cli_output (vm, "%U", format_lb_main);
   return NULL;
 }
 
-
-VLIB_CLI_COMMAND (lb_show_command, static) =
-{
+VLIB_CLI_COMMAND (lb_show_command, static) = {
   .path = "show lb",
-  .short_help = "show lb",
-  .function = lb_show_command_fn,
+  .short_help = "Show the global load balancer parameters",
+  .handler = lb_show_command_fn,
+};
+
+static const cli_column_t lb_vip_columns[] = {
+  { "index", "Idx" }, { "type", "Type" }, { "prefix", "Prefix" }, { "protocol", "Protocol" },
+  { "port", "Port" }, { "n_as", "#AS" },  { "used", "Used" },	  {},
 };
 
 static clib_error_t *
-lb_show_vips_command_fn (vlib_main_t * vm,
-              unformat_input_t * input, vlib_cli_command_t * cmd)
+lb_show_vips_json (cli_ctx_t *ctx)
 {
-  unformat_input_t line_input;
+  lb_main_t *lbm = &lb_main;
+  clib_json_text_t j;
+  lb_vip_t *vip;
+  u32 *as_index;
+
+  clib_json_init (&j);
+  clib_json_add_array (&j, 0);
+  pool_foreach (vip, lbm->vips)
+    {
+      /* Hide placeholder VIP */
+      if (vip == lbm->vips)
+	continue;
+
+      clib_json_add_object (&j, 0);
+      clib_json_add_number (&j, "index", vip - lbm->vips);
+      clib_json_add_string (&j, "type", "%U", format_lb_vip_type, vip->type);
+      clib_json_add_string (&j, "prefix", "%U", format_ip46_prefix, &vip->prefix, (u32) vip->plen,
+			    IP46_TYPE_ANY);
+      /* per-port VIP, an all-port VIP has neither */
+      if (vip->port)
+	{
+	  clib_json_add_number (&j, "protocol", vip->protocol);
+	  clib_json_add_number (&j, "port", vip->port);
+	}
+      clib_json_add_number (&j, "new_flow_table_size", vip->new_flow_table_mask + 1);
+      clib_json_add_number (&j, "n_as", pool_elts (vip->as_indexes));
+      if (vip->flags & LB_VIP_FLAGS_USED)
+	clib_json_add_true (&j, "used");
+      else
+	clib_json_add_false (&j, "used");
+      if (lb_vip_is_src_ip_sticky (vip))
+	clib_json_add_true (&j, "src_ip_sticky");
+      else
+	clib_json_add_false (&j, "src_ip_sticky");
+      if (vip->type == LB_VIP_TYPE_IP4_L3DSR)
+	clib_json_add_number (&j, "dscp", vip->encap_args.dscp);
+      else if (vip->type == LB_VIP_TYPE_IP4_NAT4 || vip->type == LB_VIP_TYPE_IP6_NAT6)
+	{
+	  clib_json_add_string (&j, "srv_type", "%s",
+				(vip->encap_args.srv_type == LB_SRV_TYPE_CLUSTERIP) ? "clusterip" :
+										      "nodeport");
+	  clib_json_add_number (&j, "target_port", ntohs (vip->encap_args.target_port));
+	}
+
+      clib_json_add_array (&j, "as");
+      pool_foreach (as_index, vip->as_indexes)
+	{
+	  lb_as_t *as = &lbm->ass[*as_index];
+
+	  clib_json_add_object (&j, 0);
+	  clib_json_add_string (&j, "address", "%U", format_ip46_address, &as->address,
+				IP46_TYPE_ANY);
+	  clib_json_add_number (&j, "weight", as->weight);
+	  if (as->flags & LB_AS_FLAGS_USED)
+	    clib_json_add_true (&j, "used");
+	  else
+	    clib_json_add_false (&j, "used");
+	  clib_json_parent (&j);
+	}
+      clib_json_parent (&j);
+      clib_json_parent (&j);
+    }
+  clib_json_parent (&j);
+
+  return cli_emit_table (ctx, &j, lb_vip_columns);
+}
+
+static clib_error_t *
+lb_show_vips_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
   lb_main_t *lbm = &lb_main;
   lb_vip_t *vip;
-  u8 verbose = 0;
+  u8 verbose = cli_flag (ctx, "verbose");
 
-  if (unformat_user (input, unformat_line_input, &line_input))
-  {
-    if (unformat (&line_input, "verbose"))
-    verbose = 1;
-    unformat_free (&line_input);
-  }
+  if (cli_is_structured (ctx))
+    return lb_show_vips_json (ctx);
 
   /* Hide placeholder VIP */
-  pool_foreach (vip, lbm->vips) {
-    if (vip != lbm->vips) {
-      vlib_cli_output(vm, "%U\n", verbose?format_lb_vip_detailed:format_lb_vip, vip);
+  pool_foreach (vip, lbm->vips)
+    {
+      if (vip != lbm->vips)
+	vlib_cli_output (vm, "%U\n", verbose ? format_lb_vip_detailed : format_lb_vip, vip);
     }
-  }
   return NULL;
 }
 
-VLIB_CLI_COMMAND (lb_show_vips_command, static) =
-{
+VLIB_CLI_COMMAND (lb_show_vips_command, static) = {
   .path = "show lb vips",
-  .short_help = "show lb vips [verbose]",
-  .function = lb_show_vips_command_fn,
+  .short_help = "Show the load balancer VIPs",
+  .args = CLI_ARGS (CLI_FLAG ("verbose", .help = "show the application servers and buckets")),
+  .handler = lb_show_vips_command_fn,
 };
 
 static clib_error_t *
-lb_set_interface_nat_command_fn (vlib_main_t * vm,
-                                 unformat_input_t * input,
-                                 vlib_cli_command_t * cmd,
-                                 u8 is_nat6)
+lb_set_interface_nat_command_fn (cli_ctx_t *ctx, u8 is_nat6)
 {
-  unformat_input_t _line_input, *line_input = &_line_input;
-  vnet_main_t * vnm = vnet_get_main();
-  clib_error_t * error = 0;
-  u32 _sw_if_index, *sw_if_index = &_sw_if_index;
-  u32 * inside_sw_if_indices = 0;
-  int is_del = 0;
+  vnet_main_t *vnm = vnet_get_main ();
+  int is_del = cli_flag (ctx, "del");
+  cli_value_t *v;
 
-  /* Get a line of input. */
-  if (!unformat_user (input, unformat_line_input, line_input))
-    return 0;
+  cli_foreach (v, ctx, "in")
+  {
+    int rv = is_nat6 ? lb_nat6_interface_add_del (v->index, is_del) :
+		       lb_nat4_interface_add_del (v->index, is_del);
 
-  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat (line_input, "in %U", unformat_vnet_sw_interface,
-                    vnm, sw_if_index))
-        vec_add1 (inside_sw_if_indices, *sw_if_index);
-      else if (unformat (line_input, "del"))
-        is_del = 1;
-      else
-        {
-          error = clib_error_return (0, "unknown input '%U'",
-            format_unformat_error, line_input);
-          goto done;
-        }
-    }
+    if (rv)
+      return clib_error_return (0, "%s %U failed", is_del ? "del" : "add",
+				format_vnet_sw_if_index_name, vnm, v->index);
+  }
 
-    vec_foreach (sw_if_index, inside_sw_if_indices)
-    {
-      if (!is_nat6)
-        {
-          if (lb_nat4_interface_add_del (*sw_if_index, is_del))
-            {
-	      error = clib_error_return (
-		0, "%s %U failed", is_del ? "del" : "add",
-		format_vnet_sw_if_index_name, vnm, *sw_if_index);
-	      goto done;
-	    }
-	}
-      else
-        {
-          if (lb_nat6_interface_add_del (*sw_if_index, is_del))
-            {
-	      error = clib_error_return (
-		0, "%s %U failed", is_del ? "del" : "add",
-		format_vnet_sw_if_index_name, vnm, *sw_if_index);
-	      goto done;
-	    }
-	}
-    }
-
-done:
-  unformat_free (line_input);
-  vec_free (inside_sw_if_indices);
-
-  return error;
+  return 0;
 }
 
 static clib_error_t *
-lb_set_interface_nat4_command_fn (vlib_main_t * vm,
-                                  unformat_input_t * input,
-                                  vlib_cli_command_t * cmd)
+lb_set_interface_nat4_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  return lb_set_interface_nat_command_fn(vm, input, cmd, 0);
+  return lb_set_interface_nat_command_fn (ctx, 0);
 }
+
+static clib_error_t *
+lb_set_interface_nat6_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  return lb_set_interface_nat_command_fn (ctx, 1);
+}
+
+static const cli_arg_t lb_set_interface_nat_args[] = {
+  CLI_KEYWORD ("in", cli_type_sw_interface, .flags = CLI_F_REPEAT, .help = "inside interface"),
+  CLI_FLAG ("del", .help = "disable NAT on the interfaces"),
+  {},
+};
 
 VLIB_CLI_COMMAND (lb_set_interface_nat4_command, static) = {
   .path = "lb set interface nat4",
-  .function = lb_set_interface_nat4_command_fn,
-  .short_help = "lb set interface nat4 in <intfc> [del]",
+  .short_help = "Enable or disable the NAT4 of the load balancer on interfaces",
+  .args = lb_set_interface_nat_args,
+  .handler = lb_set_interface_nat4_command_fn,
 };
-
-static clib_error_t *
-lb_set_interface_nat6_command_fn (vlib_main_t * vm,
-                                  unformat_input_t * input,
-                                  vlib_cli_command_t * cmd)
-{
-  return lb_set_interface_nat_command_fn(vm, input, cmd, 1);
-}
 
 VLIB_CLI_COMMAND (lb_set_interface_nat6_command, static) = {
   .path = "lb set interface nat6",
-  .function = lb_set_interface_nat6_command_fn,
-  .short_help = "lb set interface nat6 in <intfc> [del]",
+  .short_help = "Enable or disable the NAT6 of the load balancer on interfaces",
+  .args = lb_set_interface_nat_args,
+  .handler = lb_set_interface_nat6_command_fn,
 };
 
 static clib_error_t *
-lb_flowtable_flush_command_fn (vlib_main_t * vm,
-              unformat_input_t * input, vlib_cli_command_t * cmd)
+lb_flowtable_flush_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  lb_flush_vip_as(~0, 0);
+  lb_flush_vip_as (~0, 0);
 
   return NULL;
 }
 
 static clib_error_t *
-lb_flush_vip_command_fn (vlib_main_t * vm,
-                         unformat_input_t * input,
-                         vlib_cli_command_t * cmd)
+lb_flush_vip_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  unformat_input_t _line_input, *line_input = &_line_input;
-  int ret;
   ip46_address_t vip_prefix;
-  u8 vip_plen;
+  u8 vip_plen, protocol;
+  u16 port;
   u32 vip_index;
-  u8 protocol = 0;
-  u32 port = 0;
-  clib_error_t *error = 0;
+  int ret;
 
-  if (!unformat_user (input, unformat_line_input, line_input))
-    return 0;
+  lb_cli_prefix (ctx, "vip", &vip_prefix, &vip_plen);
+  lb_cli_protocol_port (ctx, &protocol, &port);
 
-  if (!unformat(line_input, "%U", unformat_ip46_prefix, &vip_prefix,
-                &vip_plen, IP46_TYPE_ANY, &vip_plen)) {
-    error = clib_error_return (0, "invalid vip prefix: '%U'",
-                               format_unformat_error, line_input);
-    goto done;
-  }
+  if ((ret = lb_vip_find_index (&vip_prefix, vip_plen, protocol, port, &vip_index)))
+    return clib_error_return (0, "lb_vip_find_index error %d", ret);
 
-  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
-  {
-    if (unformat(line_input, "protocol tcp"))
-      {
-        protocol = (u8)IP_PROTOCOL_TCP;
-      }
-    else if (unformat(line_input, "protocol udp"))
-      {
-        protocol = (u8)IP_PROTOCOL_UDP;
-      }
-    else if (unformat(line_input, "port %d", &port))
-      ;
-  }
+  if ((ret = lb_flush_vip_as (vip_index, ~0)))
+    return clib_error_return (0, "lb_flush_vip error %d", ret);
 
-  if (port == 0)
-    {
-      protocol = ~0;
-    }
-
-  if ((ret = lb_vip_find_index(&vip_prefix, vip_plen, protocol,
-                               (u16)port, &vip_index))){
-    error = clib_error_return (0, "lb_vip_find_index error %d", ret);
-    goto done;
-  }
-
-  if ((ret = lb_flush_vip_as(vip_index, ~0)))
-    {
-      error = clib_error_return (0, "lb_flush_vip error %d", ret);
-    }
-  else
-    {
-        vlib_cli_output(vm, "lb_flush_vip ok %d", vip_index);
-    }
-
-done:
-  unformat_free (line_input);
-
-  return error;
+  vlib_cli_output (vm, "lb_flush_vip ok %d", vip_index);
+  return 0;
 }
 
 /*
  * flush lb flowtable as per vip
  */
-VLIB_CLI_COMMAND (lb_flush_vip_command, static) =
-{
+VLIB_CLI_COMMAND (lb_flush_vip_command, static) = {
   .path = "lb flush vip",
-  .short_help = "lb flush vip <prefix> "
-      "[protocol (tcp|udp) port <n>]",
-  .function = lb_flush_vip_command_fn,
+  .short_help = "Flush the flows of a VIP",
+  .args = CLI_ARGS (CLI_VALUE ("vip", cli_type_ip_prefix, .help = "prefix of the VIP"),
+		    LB_CLI_PROTOCOL_PORT_ARGS),
+  .handler = lb_flush_vip_command_fn,
 };
 
 /*
  * flush all lb flowtables
  * This is indented for debug and unit-tests purposes only
  */
-VLIB_CLI_COMMAND (lb_flowtable_flush_command, static) =
-{
+VLIB_CLI_COMMAND (lb_flowtable_flush_command, static) = {
   .path = "test lb flowtable flush",
-  .short_help = "test lb flowtable flush",
-  .function = lb_flowtable_flush_command_fn,
+  .short_help = "Flush all load balancer flow tables",
+  .handler = lb_flowtable_flush_command_fn,
 };
