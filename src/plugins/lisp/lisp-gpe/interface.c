@@ -419,7 +419,7 @@ lisp_gpe_create_iface (lisp_gpe_main_t * lgm, u32 vni, u32 dp_table,
       new_name = format (0, "%U", dev_class->format_device_name, vni);
 
       vec_add1 (new_name, 0);
-      vnet_rename_interface (vnm, hw_if_index, (char *) new_name);
+      vnet_error_report (vnet_rename_interface (vnm, hw_if_index, (char *) new_name));
       vec_free (new_name);
 
       /* clear old stats of freed interface before reuse */
@@ -464,8 +464,8 @@ lisp_gpe_remove_iface (lisp_gpe_main_t * lgm, u32 hi_index, u32 dp_table,
   hi = vnet_get_hw_interface (vnm, hi_index);
 
   /* disable interface */
-  vnet_sw_interface_set_flags (vnm, hi->sw_if_index, 0 /* down */ );
-  vnet_hw_interface_set_flags (vnm, hi->hw_if_index, 0 /* down */ );
+  vnet_error_report (vnet_sw_interface_set_flags (vnm, hi->sw_if_index, 0 /* down */));
+  vnet_error_report (vnet_hw_interface_set_flags (vnm, hi->hw_if_index, 0 /* down */));
   hash_unset (tuns->hw_if_index_by_dp_table, dp_table);
   vec_add1 (lgm->free_tunnel_hw_if_indices, hi->hw_if_index);
 
@@ -586,10 +586,10 @@ lisp_gpe_add_l3_iface (lisp_gpe_main_t * lgm, u32 vni, u32 table_id,
     lisp_gpe_tenant_add_default_routes (table_id);
 
   /* enable interface */
-  vnet_sw_interface_set_flags (vnm, hi->sw_if_index,
-			       VNET_SW_INTERFACE_FLAG_ADMIN_UP);
-  vnet_hw_interface_set_flags (vnm, hi->hw_if_index,
-			       VNET_HW_INTERFACE_FLAG_LINK_UP);
+  vnet_error_report (
+    vnet_sw_interface_set_flags (vnm, hi->sw_if_index, VNET_SW_INTERFACE_FLAG_ADMIN_UP));
+  vnet_error_report (
+    vnet_hw_interface_set_flags (vnm, hi->hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP));
 
   return (hi->sw_if_index);
 }
@@ -667,10 +667,10 @@ lisp_gpe_add_l2_iface (lisp_gpe_main_t * lgm, u32 vni, u32 bd_id)
 			      &l2_lisp_gpe_device_class, &lgm->l2_ifaces);
 
   /* enable interface */
-  vnet_sw_interface_set_flags (vnm, hi->sw_if_index,
-			       VNET_SW_INTERFACE_FLAG_ADMIN_UP);
-  vnet_hw_interface_set_flags (vnm, hi->hw_if_index,
-			       VNET_HW_INTERFACE_FLAG_LINK_UP);
+  vnet_error_report (
+    vnet_sw_interface_set_flags (vnm, hi->sw_if_index, VNET_SW_INTERFACE_FLAG_ADMIN_UP));
+  vnet_error_report (
+    vnet_hw_interface_set_flags (vnm, hi->hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP));
 
   l2_arc_to_lb = vlib_node_add_named_next (vlib_get_main (),
 					   hi->tx_node_index,
@@ -756,10 +756,10 @@ vnet_lisp_gpe_add_nsh_iface (lisp_gpe_main_t * lgm)
 			      &nsh_lisp_gpe_device_class, &lgm->nsh_ifaces);
 
   /* enable interface */
-  vnet_sw_interface_set_flags (vnm, hi->sw_if_index,
-			       VNET_SW_INTERFACE_FLAG_ADMIN_UP);
-  vnet_hw_interface_set_flags (vnm, hi->hw_if_index,
-			       VNET_HW_INTERFACE_FLAG_LINK_UP);
+  vnet_error_report (
+    vnet_sw_interface_set_flags (vnm, hi->sw_if_index, VNET_SW_INTERFACE_FLAG_ADMIN_UP));
+  vnet_error_report (
+    vnet_hw_interface_set_flags (vnm, hi->hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP));
 
   return (hi->sw_if_index);
 }

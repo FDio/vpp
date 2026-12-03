@@ -503,8 +503,7 @@ format_lisp_gpe_adjacency (u8 * s, va_list * args)
 
   if (flags & LISP_GPE_ADJ_FORMAT_FLAG_DETAIL)
     {
-      s =
-	format (s, "index %d locks:%d\n", ladj - lisp_adj_pool, ladj->locks);
+      s = format (s, "index %wd locks:%d\n", ladj - lisp_adj_pool, ladj->locks);
     }
 
   s = format (s, " vni: %d,", ladj->vni);
@@ -550,10 +549,8 @@ lisp_gpe_adjacency_show (vlib_main_t * vm,
     {
       pool_foreach (ladj, lisp_adj_pool)
        {
-	vlib_cli_output (vm, "[%d] %U\n",
-			 ladj - lisp_adj_pool,
-			 format_lisp_gpe_adjacency, ladj,
-			 LISP_GPE_ADJ_FORMAT_FLAG_NONE);
+	 vlib_cli_output (vm, "[%wd] %U\n", ladj - lisp_adj_pool, format_lisp_gpe_adjacency, ladj,
+			  LISP_GPE_ADJ_FORMAT_FLAG_NONE);
       }
     }
 
