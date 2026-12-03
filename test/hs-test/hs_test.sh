@@ -665,14 +665,10 @@ Suite:
     \(.Failure.FailureNodeLocation.FileName)
 Message:\n"
 + (
-    if .ReportEntries? then
-        (.ReportEntries[] | select(.Name | contains("Backtrace")) |
+    (.ReportEntries[]? | select(.Name | contains("Backtrace")) |
         "\tFull Back Trace:
 \(.Value.Representation | ltrimstr("{{red}}") | rtrimstr("{{/}}"))"
-        ) // "\(.Failure.Message)"
-    else
-        "parse error"
-    end
+    ) // .Failure.Message
 )
 + (
     if .Failure.Message == "A spec timeout occurred" then

@@ -118,10 +118,8 @@ func (s *VppProxySuite) SetupTest(proxyConfig ...Stanza) {
 
 func (s *VppProxySuite) TeardownTest() {
 	defer s.HstSuite.TeardownTest()
-	vpp := s.Containers.VppProxy.VppInstance
 	if CurrentSpecReport().Failed() {
-		Log(vpp.Vppctl("show session verbose 2"))
-		Log(vpp.Vppctl("show error"))
+		s.Containers.VppProxy.logVppTeardown("show session verbose 2", "show error")
 		CollectNginxLogs(s.Containers.NginxServerTransient)
 		CollectIperfLogs(s.Containers.IperfS)
 	}

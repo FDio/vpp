@@ -316,7 +316,7 @@ func (vpp *VppInstance) Vppctl(command any, arguments ...any) string {
 		return fmt.Sprintf("Command added to '%s/cli-config.conf': %s", vpp.Container.GetContainerWorkDir(), vppCliCommand)
 	}
 
-	output, err := vpp.Container.Exec(false, "vppctl -s %q %s", vpp.getCliSocket(), vppCliCommand)
+	output, err := vpp.execVppctl(vpp.Container.ctx, vppCliCommand)
 
 	// If an error occurs, retrieve the caller function's name.
 	// If retrieving the caller name fails, fail without any extra steps.
@@ -338,6 +338,10 @@ func (vpp *VppInstance) Vppctl(command any, arguments ...any) string {
 	}
 
 	return output
+}
+
+func (vpp *VppInstance) execVppctl(ctx context.Context, command string) (string, error) {
+	return vpp.Container.ExecContext(ctx, false, "vppctl -s %q %s", vpp.getCliSocket(), command)
 }
 
 func (vpp *VppInstance) GetSessionStat(stat string) int {

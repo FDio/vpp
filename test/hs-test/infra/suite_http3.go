@@ -86,13 +86,8 @@ func (s *Http3Suite) SetupTest(startupConf ...Stanza) {
 
 func (s *Http3Suite) TeardownTest() {
 	defer s.HstSuite.TeardownTest()
-	vpp := s.Containers.Vpp.VppInstance
 	if CurrentSpecReport().Failed() {
-		Log(vpp.Vppctl("show session verbose 2"))
-		Log(vpp.Vppctl("show error"))
-		Log(vpp.Vppctl("show http stats"))
-		Log(vpp.Vppctl("show http"))
-		Log(vpp.Vppctl("show quic"))
+		s.Containers.Vpp.logVppTeardown("show session verbose 2", "show error", "show http stats", "show http", "show quic")
 		CollectNginxLogs(s.Containers.Nginx)
 	}
 }

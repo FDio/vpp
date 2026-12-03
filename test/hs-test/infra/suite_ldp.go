@@ -138,8 +138,8 @@ func (s *LdpSuite) TeardownTest() {
 	if CurrentSpecReport().Failed() {
 		CollectIperfLogs(s.Containers.ServerApp)
 		CollectRedisServerLogs(s.Containers.ServerApp)
-		Log(s.Containers.ServerVpp.VppInstance.Vppctl("show error verbose"))
-		Log(s.Containers.ClientVpp.VppInstance.Vppctl("show error verbose"))
+		s.Containers.ServerVpp.logVppTeardown("show error verbose")
+		s.Containers.ClientVpp.logVppTeardown("show error verbose")
 	}
 
 	for _, container := range s.StartedContainers {

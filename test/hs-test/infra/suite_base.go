@@ -2,6 +2,7 @@ package hst
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -394,7 +395,7 @@ func (s *HstSuite) TeardownTest() {
 // CollectPcapTraces saves the packet capture of every VPP instance still running one
 func (s *HstSuite) CollectPcapTraces() {
 	for _, container := range s.StartedContainers {
-		vpp := container.VppInstance
+		vpp := container.initializedVpp()
 		if vpp == nil || !vpp.pcapTraceEnabled {
 			continue
 		}
@@ -461,8 +462,15 @@ func (s *HstSuite) LogVppInstance(container *Container, maxLines int) {
 }
 
 func (s *HstSuite) HstFail() {
+	ctx, cancel := context.WithTimeout(context.Background(), containerLogTimeout)
+	defer cancel()
+
 	for _, container := range s.StartedContainers {
-		out, err := container.log(container.ctx, 20)
+		if container.startupDiagnosticsAttempted {
+			s.LogVppInstance(container, 20)
+			continue
+		}
+		out, err := container.log(ctx, 20)
 		if err != nil {
 			Log("An error occured while obtaining '" + container.Name + "' container logs: " + fmt.Sprint(err))
 			Log("The container might not be running - check logs in " + s.getLogDirPath())

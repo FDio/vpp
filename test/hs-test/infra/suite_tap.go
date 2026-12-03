@@ -86,15 +86,11 @@ func (s *TapSuite) SetupTest(startupConf ...Stanza) {
 
 func (s *TapSuite) TeardownTest() {
 	defer s.HstSuite.TeardownTest()
-	clientVpp := s.Containers.ClientVpp.VppInstance
-	serverVpp := s.Containers.ServerVpp.VppInstance
 	if CurrentSpecReport().Failed() {
 		CollectVclTestSrvLogs(s.Containers.ServerApp)
 		CollectVclTestClnLogs(s.Containers.ClientApp)
-		Log(clientVpp.Vppctl("show session verbose 2"))
-		Log(clientVpp.Vppctl("show error"))
-		Log(serverVpp.Vppctl("show session verbose 2"))
-		Log(serverVpp.Vppctl("show error"))
+		s.Containers.ClientVpp.logVppTeardown("show session verbose 2", "show error")
+		s.Containers.ServerVpp.logVppTeardown("show session verbose 2", "show error")
 	}
 }
 

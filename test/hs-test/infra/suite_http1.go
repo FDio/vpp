@@ -106,12 +106,8 @@ func (s *Http1Suite) SetupTest(startupConf ...Stanza) {
 
 func (s *Http1Suite) TeardownTest() {
 	defer s.HstSuite.TeardownTest()
-	vpp := s.Containers.Vpp.VppInstance
 	if CurrentSpecReport().Failed() {
-		Log(vpp.Vppctl("show session verbose 2"))
-		Log(vpp.Vppctl("show error"))
-		Log(vpp.Vppctl("show http stats"))
-		Log(vpp.Vppctl("show http"))
+		s.Containers.Vpp.logVppTeardown("show session verbose 2", "show error", "show http stats", "show http")
 	}
 }
 

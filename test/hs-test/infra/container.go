@@ -38,9 +38,11 @@ var (
 const runLabel = "io.fd.hs-test.run"
 
 const (
-	containerStartupTimeout     = 10 * time.Second
+	containerStartupTimeout     = 30 * time.Second
+	containerSlowStartup        = 10 * time.Second
 	containerStartupPoll        = 50 * time.Millisecond
 	containerStartupDiagnostics = 2 * time.Second
+	containerLogTimeout         = 5 * time.Second
 )
 
 type Volume struct {
@@ -66,6 +68,9 @@ type Container struct {
 	AllocatedCpus    []int
 	ctx              context.Context
 	volumeYamlConf   []any
+
+	// Startup errors already include diagnostics from Docker.
+	startupDiagnosticsAttempted bool
 }
 
 func newContainer(suite *HstSuite, yamlInput ContainerConfig) (*Container, error) {
@@ -158,6 +163,7 @@ func (c *Container) PullDockerImage(name string, ctx context.Context) {
 
 // Creates a container
 func (c *Container) Create() error {
+	c.startupDiagnosticsAttempted = false
 	c.createVolumePaths()
 
 	images, err := c.Suite.Docker.ImageList(c.ctx, image.ListOptions{})
@@ -251,25 +257,37 @@ func (c *Container) allocateCpus() {
 
 // Start waits for Docker to start the container process. Callers check application readiness.
 func (c *Container) Start() error {
+	c.startupDiagnosticsAttempted = false
 	ctx, cancel := context.WithTimeout(c.ctx, containerStartupTimeout)
 	defer cancel()
 
 	var state *containerTypes.State
 	var err error
+	startedAt := time.Now()
 	startErr := c.Suite.Docker.ContainerStart(ctx, c.ID, containerTypes.StartOptions{})
+	startElapsed := time.Since(startedAt)
 	if startErr == nil {
+		inspectStartedAt := time.Now()
 		state, err = c.waitForStartup(ctx)
+		inspectElapsed := time.Since(inspectStartedAt)
 		if err == nil {
 			Log("Container %s is %s", c.Name, state.Status)
+			if startElapsed+inspectElapsed >= containerSlowStartup {
+				Log("Slow startup for container %s (%s): Docker start took %s, startup inspection took %s",
+					c.Name, c.ID, startElapsed.Round(time.Millisecond), inspectElapsed.Round(time.Millisecond))
+			}
 			return nil
 		}
+		err = fmt.Errorf("%w (Docker start took %s, startup inspection took %s)",
+			err, startElapsed.Round(time.Millisecond), inspectElapsed.Round(time.Millisecond))
 	}
 
 	// Give diagnostics their own deadline so they are available after a startup timeout.
+	c.startupDiagnosticsAttempted = true
 	diagnosticCtx, cancelDiagnostics := context.WithTimeout(c.ctx, containerStartupDiagnostics)
 	defer cancelDiagnostics()
 	if startErr != nil {
-		err = fmt.Errorf("Docker start failed: %w", startErr)
+		err = fmt.Errorf("Docker start failed after %s: %w", startElapsed.Round(time.Millisecond), startErr)
 		var inspectErr error
 		state, inspectErr = c.inspectState(diagnosticCtx)
 		if inspectErr != nil {
@@ -673,9 +691,14 @@ func (c *Container) saveLogs() {
 	// repeating the run and process in the file name only makes it harder to read
 	testLogFilePath := c.Suite.getLogDirPath() + "container-" + c.BaseName + ".log"
 
-	logs, err := c.log(c.ctx, 0)
-	if err != nil {
-		Log(err)
+	ctx := c.ctx
+	if ginkgo.CurrentSpecReport().Failed() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, containerLogTimeout)
+		defer cancel()
+	}
+	logs, err := c.log(ctx, 0)
+	if err != nil && logs == "" {
 		return
 	}
 
@@ -728,11 +751,41 @@ func (c *Container) log(ctx context.Context, maxLines int) (string, error) {
 	return stdout + stderr, err
 }
 
+func (c *Container) initializedVpp() *VppInstance {
+	if c == nil || c.VppInstance == nil || c.VppInstance.ApiStream == nil {
+		return nil
+	}
+	return c.VppInstance
+}
+
+// logVppTeardown collects CLI diagnostics after VPP has initialized.
+func (c *Container) logVppTeardown(commands ...string) {
+	vpp := c.initializedVpp()
+	if vpp == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.ctx, containerLogTimeout)
+	defer cancel()
+
+	for _, command := range commands {
+		output, err := vpp.execVppctl(ctx, command)
+		if err != nil {
+			Log("%s: %s failed during teardown: %v", c.Name, command, err)
+		}
+		if output != "" {
+			Log("%s %s:\n%s", c.Name, command, output)
+		}
+		if ctx.Err() != nil {
+			return
+		}
+	}
+}
+
 func (c *Container) stop() error {
-	if c.VppInstance != nil && c.VppInstance.ApiStream != nil {
-		c.VppInstance.saveLogs()
-		c.VppInstance.Disconnect()
-		c.VppInstance.Stop()
+	if vpp := c.initializedVpp(); vpp != nil {
+		vpp.saveLogs()
+		vpp.Disconnect()
+		vpp.Stop()
 	}
 	timeout := 0
 	c.VppInstance = nil
