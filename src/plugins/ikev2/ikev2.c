@@ -2035,7 +2035,7 @@ ikev2_process_create_child_sa_req (vlib_main_t *vm, ikev2_sa_t *sa, ike_header_t
 	  child_sa = ikev2_sa_get_child (sa, n->spi, n->protocol_id, 1);
 	  if (!child_sa)
 	    {
-	      log_err ("child SA spi %lx not found", n->spi);
+	      log_err ("child SA spi %x not found", n->spi);
 	      goto cleanup_and_exit;
 	    }
 	  vec_add2 (sa->rekey, rekey, 1);
@@ -5569,7 +5569,14 @@ ikev2_initiate_sa_init (vlib_main_t * vm, u8 * name)
 
   /* Build the IKE proposal payload */
   ikev2_sa_proposal_t *proposals = 0;
-  ikev2_set_initiator_proposals (vm, &sa, &p->ike_ts, &proposals, 1);
+  r = ikev2_set_initiator_proposals (vm, &sa, &p->ike_ts, &proposals, 1);
+  if (r)
+    {
+      ikev2_sa_free_proposal_vector (&proposals);
+      ikev2_sa_free_all_vec (&sa);
+      ikev2_payload_destroy_chain (chain);
+      return r;
+    }
   proposals[0].proposal_num = 1;
   proposals[0].protocol_id = IKEV2_PROTOCOL_IKE;
 
@@ -5602,8 +5609,13 @@ ikev2_initiate_sa_init (vlib_main_t * vm, u8 * name)
 
   /* Build the child SA proposal */
   vec_resize (sa.childs, 1);
-  ikev2_set_initiator_proposals (vm, &sa, &p->esp_ts,
-				 &sa.childs[0].i_proposals, 0);
+  r = ikev2_set_initiator_proposals (vm, &sa, &p->esp_ts, &sa.childs[0].i_proposals, 0);
+  if (r)
+    {
+      ikev2_sa_free_all_vec (&sa);
+      ikev2_payload_destroy_chain (chain);
+      return r;
+    }
   sa.childs[0].i_proposals[0].proposal_num = 1;
   sa.childs[0].i_proposals[0].protocol_id = IKEV2_PROTOCOL_ESP;
   RAND_bytes ((u8 *) & sa.childs[0].i_proposals[0].spi,
@@ -5687,11 +5699,11 @@ ikev2_initiate_sa_init (vlib_main_t * vm, u8 * name)
 
       if (ip_addr_version (&p->responder.addr) == AF_IP4)
 	log_debug ("ispi %lx rspi %lx IKEV2_EXCHANGE_SA_INIT sent to %U",
-		   clib_host_to_net_u64 (sa0->ispi), 0, format_ip4_address,
+		   clib_host_to_net_u64 (sa0->ispi), 0ULL, format_ip4_address,
 		   &ip_addr_v4 (&p->responder.addr));
       else
 	log_debug ("ispi %lx rspi %lx IKEV2_EXCHANGE_SA_INIT sent to %U",
-		   clib_host_to_net_u64 (sa0->ispi), 0, format_ip6_address,
+		   clib_host_to_net_u64 (sa0->ispi), 0ULL, format_ip6_address,
 		   &ip_addr_v6 (&p->responder.addr));
     }
 
@@ -6155,7 +6167,7 @@ ikev2_mngr_process_child_sa (vlib_main_t *vm, ikev2_sa_t *sa, ikev2_child_sa_t *
 	  else if (csa->rekey_retries > 0)
 	    {
 	      csa->rekey_retries--;
-	      log_debug ("Rekeying Child SA 0x%x, retries left %d", csa->i_proposals->spi,
+	      log_debug ("Rekeying Child SA 0x%lx, retries left %d", csa->i_proposals->spi,
 			 csa->rekey_retries);
 	      if (csa->rekey_retries == 0)
 		{
