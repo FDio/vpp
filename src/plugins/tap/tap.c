@@ -1002,9 +1002,9 @@ tap_create_if (vlib_main_t *vm, tap_create_if_args_t *args)
   if (tif->is_tun)
     {
       hw->min_frame_size = TUN_MIN_PACKET_BYTES;
-      vnet_hw_interface_set_mtu (
+      vnet_error_report (vnet_hw_interface_set_mtu (
 	vnm, hw->hw_if_index,
-	args->host_mtu_size ? args->host_mtu_size : TUN_DEFAULT_PACKET_BYTES);
+	args->host_mtu_size ? args->host_mtu_size : TUN_DEFAULT_PACKET_BYTES));
     }
 
   vnet_hw_if_change_caps (vnm, tif->hw_if_index, &cc);
@@ -1036,8 +1036,8 @@ tap_create_if (vlib_main_t *vm, tap_create_if_args_t *args)
     }
   tap_template_update (tif);
 
-  vnet_hw_interface_set_flags (vnm, tif->hw_if_index,
-			       VNET_HW_INTERFACE_FLAG_LINK_UP);
+  vnet_error_report (
+    vnet_hw_interface_set_flags (vnm, tif->hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP));
   /*
    * Host tun/tap driver link carrier state is "up" at creation. The
    * driver never changes this unless the backend (VPP) changes it using
@@ -1083,8 +1083,8 @@ tap_delete_if (vlib_main_t *vm, u32 sw_if_index)
   tif = pool_elt_at_index (tm->interfaces, hw->dev_instance);
 
   /* bring down the interface */
-  vnet_hw_interface_set_flags (vnm, tif->hw_if_index, 0);
-  vnet_sw_interface_set_flags (vnm, tif->sw_if_index, 0);
+  vnet_error_report (vnet_hw_interface_set_flags (vnm, tif->hw_if_index, 0));
+  vnet_error_report (vnet_sw_interface_set_flags (vnm, tif->sw_if_index, 0));
 
   if (!tif->is_tun)
     ethernet_delete_interface (vnm, tif->hw_if_index);
@@ -1379,13 +1379,13 @@ tap_interface_admin_up_down (vnet_main_t *vnm, u32 hw_if_index, u32 flags)
   if (flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP)
     {
       tif->admin_up = 1;
-      vnet_hw_interface_set_flags (vnm, tif->hw_if_index,
-				   VNET_HW_INTERFACE_FLAG_LINK_UP);
+      vnet_error_report (
+	vnet_hw_interface_set_flags (vnm, tif->hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP));
     }
   else
     {
       tif->admin_up = 0;
-      vnet_hw_interface_set_flags (vnm, tif->hw_if_index, 0);
+      vnet_error_report (vnet_hw_interface_set_flags (vnm, tif->hw_if_index, 0));
     }
   return 0;
 }
