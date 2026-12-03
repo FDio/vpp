@@ -223,7 +223,7 @@ pcap_postmortem_dump (void)
   pm->file_name =
     (char *) format (0, "/tmp/dispatch_post_mortem.%d%c", getpid (), 0);
   error = pcap_write (pm);
-  pcap_close (pm);
+  vnet_error_report (pcap_close (pm));
   if (error)
     clib_error_report (error);
   /*
@@ -353,7 +353,7 @@ vlib_pcap_dispatch_trace_configure (vlib_pcap_dispatch_trace_args_t *a)
 			   pm->n_packets_captured, pm->file_name);
 	  error = pcap_write (pm);
 	  if (pm->flags & PCAP_MAIN_INIT_DONE)
-	    pcap_close (pm);
+	    vnet_error_report (pcap_close (pm));
 	  /* Report I/O errors... */
 	  if (error)
 	    {
@@ -430,8 +430,10 @@ dispatch_trace_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	;
       else
 	{
-	  return clib_error_return (0, "unknown input `%U'",
-				    format_unformat_error, line_input);
+	  clib_error_t *error =
+	    clib_error_return (0, "unknown input `%U'", format_unformat_error, line_input);
+	  unformat_free (line_input);
+	  return error;
 	}
     }
 
