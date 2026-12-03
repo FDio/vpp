@@ -132,7 +132,7 @@ launch_monitor (fateshare_main_t *kmp)
 	}
       dup2 (fd, 0);
 
-      char *ppid_str = (char *) format (0, "%lld\0", current_ppid);
+      char *ppid_str = (char *) format (0, "%d\0", current_ppid);
 
       char **argv = 0;
       vec_validate (argv, vec_len (kmp->commands) + 3 - 1);
