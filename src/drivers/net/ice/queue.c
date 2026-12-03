@@ -34,7 +34,7 @@ ice_rx_queue_alloc (vlib_main_t *vm, vnet_dev_rx_queue_t *rxq)
 
   if (rv != VNET_DEV_OK)
     {
-      log_err (dev, "port %u RX queue %u: descriptor allocation failed (%u bytes): %U",
+      log_err (dev, "port %u RX queue %u: descriptor allocation failed (%wu bytes): %U",
 	       rxq->port->port_id, rxq->queue_id, rxq->size * sizeof (ice_rx_desc_t),
 	       format_vnet_dev_rv, rv);
       clib_mem_free (iq->buffer_indices);
@@ -71,7 +71,7 @@ ice_tx_queue_alloc (vlib_main_t *vm, vnet_dev_tx_queue_t *txq)
 
   if (rv != VNET_DEV_OK)
     {
-      log_err (dev, "port %u TX queue %u: descriptor allocation failed (%u bytes): %U",
+      log_err (dev, "port %u TX queue %u: descriptor allocation failed (%wu bytes): %U",
 	       txq->port->port_id, txq->queue_id, txq->size * sizeof (ice_tx_desc_t),
 	       format_vnet_dev_rv, rv);
       clib_mem_free (iq->buffer_indices);

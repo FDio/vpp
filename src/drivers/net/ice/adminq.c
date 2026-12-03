@@ -27,7 +27,7 @@ ice_aq_alloc (vlib_main_t *vm, vnet_dev_t *dev)
 					     (void **) &id->aq, "AdminQ rings and buffers");
 
   if (rv != VNET_DEV_OK)
-    log_err (dev, "AdminQ DMA allocation failed (%u bytes): %U", sizeof (ice_aq_mem_t),
+    log_err (dev, "AdminQ DMA allocation failed (%wu bytes): %U", sizeof (ice_aq_mem_t),
 	     format_vnet_dev_rv, rv);
   else
     log_debug (dev, "allocated at %p: %u entries per ring, %u-byte buffers", id->aq, ICE_AQ_LEN,
@@ -832,7 +832,7 @@ ice_aq_set_promisc (vlib_main_t *vm, vnet_dev_port_t *port, u8 enable)
       if (rv == VNET_DEV_OK)
 	{
 	  vec_add (ip->vsi.sw_rules, rules, ARRAY_LEN (rules));
-	  log_debug (dev, "installed %u promiscuous switch rules", ARRAY_LEN (rules));
+	  log_debug (dev, "installed %wu promiscuous switch rules", ARRAY_LEN (rules));
 	}
 
       return rv;

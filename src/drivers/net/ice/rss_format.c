@@ -159,6 +159,7 @@ format_ice_tcam_key_field (u8 *s, va_list *args)
   u8 *key = va_arg (*args, u8 *);
   u32 start = va_arg (*args, u32);
   u32 width = va_arg (*args, u32);
+  ice_profile_key_builder_t *builder = va_arg (*args, ice_profile_key_builder_t *);
   u32 value = 0, mask = 0;
 
   for (u32 i = 0; i < width; i++)
@@ -176,7 +177,6 @@ format_ice_tcam_key_field (u8 *s, va_list *args)
 
   if (start == ICE_PROFILE_KEY_FLAGS_START && width == ICE_PROFILE_KEY_FLAGS_BITS)
     {
-      ice_profile_key_builder_t *builder = va_arg (*args, ice_profile_key_builder_t *);
       int separator = 0;
 
       for (u32 i = 0; i < width; i++)
@@ -335,11 +335,11 @@ ice_profile_dump_tcam (vlib_main_t *vm, vnet_dev_t *dev, u16 *addresses, u8 **s)
 
       table_format_cell (&tcam_table, row, 1, "%u", entries[first].profile);
       table_format_cell (&tcam_table, row, 2, "%U", format_ice_tcam_key_field, key,
-			 ICE_PROFILE_KEY_PTG_START, ICE_PROFILE_KEY_PTG_BITS);
+			 ICE_PROFILE_KEY_PTG_START, ICE_PROFILE_KEY_PTG_BITS, NULL);
       table_format_cell (&tcam_table, row, 3, "%U", format_ice_tcam_key_field, key,
-			 ICE_PROFILE_KEY_VSIG_START, ICE_VSIG_GROUP_BITS);
+			 ICE_PROFILE_KEY_VSIG_START, ICE_VSIG_GROUP_BITS, NULL);
       table_format_cell (&tcam_table, row, 4, "%U", format_ice_tcam_key_field, key,
-			 ICE_PROFILE_KEY_PF_START, ICE_VSIG_PF_BITS);
+			 ICE_PROFILE_KEY_PF_START, ICE_VSIG_PF_BITS, NULL);
       table_format_cell (&tcam_table, row, 5, "%U", format_ice_tcam_key_field, key,
 			 ICE_PROFILE_KEY_FLAGS_START, ICE_PROFILE_KEY_FLAGS_BITS, &builder);
       table_set_cell_align (&tcam_table, row, 5, TTAA_LEFT);

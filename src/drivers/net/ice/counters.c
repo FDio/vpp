@@ -260,7 +260,7 @@ ice_port_counters_init (vlib_main_t *vm, vnet_dev_port_t *port)
   vnet_dev_port_add_counters (vm, port, ice_port_counters, ARRAY_LEN (ice_port_counters));
   ice_port_counter_poll (vm, port);
   vnet_dev_counters_clear (vm, port->counter_main);
-  log_debug (port->dev, "port %u initialized %u hw counters and baseline", port->port_id,
+  log_debug (port->dev, "port %u initialized %wu hw counters and baseline", port->port_id,
 	     ARRAY_LEN (ice_port_counters));
   return VNET_DEV_OK;
 }
