@@ -30,10 +30,10 @@ static clib_error_t *
 nsh_interface_admin_up_down (vnet_main_t * vnm, u32 nsh_hw_if, u32 flags)
 {
   if (flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP)
-    vnet_hw_interface_set_flags (vnm, nsh_hw_if,
-				 VNET_HW_INTERFACE_FLAG_LINK_UP);
+    vnet_error_report (
+      vnet_hw_interface_set_flags (vnm, nsh_hw_if, VNET_HW_INTERFACE_FLAG_LINK_UP));
   else
-    vnet_hw_interface_set_flags (vnm, nsh_hw_if, 0);
+    vnet_error_report (vnet_hw_interface_set_flags (vnm, nsh_hw_if, 0));
 
   return 0;
 }
@@ -350,8 +350,8 @@ nsh_add_del_map (nsh_add_del_map_args_t * a, u32 * map_indexp)
 			       ~0);
       nm->tunnel_index_by_sw_if_index[nsh_sw_if] = key;
 
-      vnet_sw_interface_set_flags (vnm, hi->sw_if_index,
-				   VNET_SW_INTERFACE_FLAG_ADMIN_UP);
+      vnet_error_report (
+	vnet_sw_interface_set_flags (vnm, hi->sw_if_index, VNET_SW_INTERFACE_FLAG_ADMIN_UP));
     }
   else
     {
@@ -360,8 +360,8 @@ nsh_add_del_map (nsh_add_del_map_args_t * a, u32 * map_indexp)
 
       map = pool_elt_at_index (nm->nsh_mappings, entry[0]);
 
-      vnet_sw_interface_set_flags (vnm, map->nsh_sw_if,
-				   VNET_SW_INTERFACE_FLAG_ADMIN_DOWN);
+      vnet_error_report (
+	vnet_sw_interface_set_flags (vnm, map->nsh_sw_if, VNET_SW_INTERFACE_FLAG_ADMIN_DOWN));
       vec_add1 (nm->free_nsh_tunnel_hw_if_indices, map->nsh_sw_if);
       nm->tunnel_index_by_sw_if_index[map->nsh_sw_if] = ~0;
 
