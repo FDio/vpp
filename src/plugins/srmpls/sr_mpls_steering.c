@@ -222,7 +222,7 @@ compute_sr_te_automated_steering_fib_entry (mpls_sr_steering_policy_t *
   mpls_sr_main_t *sm = &sr_mpls_main;
   fib_prefix_t pfx = { 0 };
 
-  u32 *internal_labels = 0;
+  u32 *internal_labels __clib_vec_auto_free = 0;
   ip46_address_t zero, any;
   ip46_address_reset (&zero);
   any.as_u64[0] = any.as_u64[1] = (u64) ~ 0;
@@ -785,7 +785,7 @@ show_sr_mpls_steering_policies_command_fn (vlib_main_t * vm,
 					   vlib_cli_command_t * cmd)
 {
   mpls_sr_main_t *sm = &sr_mpls_main;
-  mpls_sr_steering_policy_t **steer_policies = 0;
+  mpls_sr_steering_policy_t **steer_policies __clib_vec_auto_free = 0;
   mpls_sr_steering_policy_t *steer_pl;
 
   int i;
@@ -832,14 +832,14 @@ show_sr_mpls_steering_policies_command_fn (vlib_main_t * vm,
 	    }
 
 	  u32 *color_i = 0;
-	  u8 *s = NULL;
+	  u8 *s __clib_vec_auto_free = NULL;
 	  s = format (s, "[ ");
 	  vec_foreach (color_i, steer_pl->color)
 	  {
 	    s = format (s, "%d, ", *color_i);
 	  }
 	  s = format (s, "\b\b ]");
-	  vlib_cli_output (vm, "· Color %s", s);
+	  vlib_cli_output (vm, "· Color %v", s);
 
 	  switch (steer_pl->co_bits)
 	    {
