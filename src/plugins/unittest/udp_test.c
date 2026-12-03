@@ -48,9 +48,12 @@ udp_test_del_segment_callback (u32 client_index, u64 segment_handle)
   return 0;
 }
 
+static u32 udp_test_n_accepts;
+
 int
 udp_test_accept_callback (session_t *s)
 {
+  udp_test_n_accepts++;
   clib_warning ("called...");
   return 0;
 }
@@ -274,6 +277,141 @@ udp_test_binds (vlib_main_t *vm, unformat_input_t *input)
 }
 
 static int
+udp_test_send_dgram (vlib_main_t *vm, u32 sw_if_index, ip4_address_t *src, ip4_address_t *dst,
+		     u16 src_port, u16 dst_port)
+{
+  u16 len = sizeof (ip4_header_t) + sizeof (udp_header_t) + 1;
+  ip4_header_t *ip;
+  udp_header_t *udp;
+  vlib_buffer_t *b;
+  vlib_frame_t *f;
+  u32 bi, *to;
+
+  if (vlib_buffer_alloc (vm, &bi, 1) != 1)
+    return -1;
+
+  b = vlib_get_buffer (vm, bi);
+  ip = vlib_buffer_get_current (b);
+  clib_memset (ip, 0, len);
+  ip->ip_version_and_header_length = 0x45;
+  ip->ttl = 64;
+  ip->protocol = IP_PROTOCOL_UDP;
+  ip->length = clib_host_to_net_u16 (len);
+  ip->src_address.as_u32 = src->as_u32;
+  ip->dst_address.as_u32 = dst->as_u32;
+  ip->checksum = ip4_header_checksum (ip);
+  udp = (udp_header_t *) (ip + 1);
+  udp->src_port = src_port;
+  udp->dst_port = dst_port;
+  udp->length = clib_host_to_net_u16 (len - sizeof (*ip));
+  b->current_length = len;
+  vnet_buffer (b)->sw_if_index[VLIB_RX] = sw_if_index;
+  vnet_buffer (b)->sw_if_index[VLIB_TX] = ~0;
+
+  f = vlib_get_frame_to_node (vm, ip4_lookup_node.index);
+  to = vlib_frame_vector_args (f);
+  to[0] = bi;
+  f->n_vectors = 1;
+  vlib_put_frame_to_node (vm, ip4_lookup_node.index, f);
+
+  return 0;
+}
+
+static int
+udp_test_port_refcnt (vlib_main_t *vm)
+{
+  session_endpoint_cfg_t sep = SESSION_ENDPOINT_CFG_NULL;
+  u32 n_extra = 65534, server_index, sw_if_index, i;
+  u16 port = 4321, port_ne = clib_host_to_net_u16 (port);
+  u64 options[APP_OPTIONS_N_OPTIONS], *handles = 0;
+  ip4_address_t lcl_ip, rmt_ip;
+  udp_main_t *um = &udp_main;
+  session_error_t error;
+  int registered;
+
+  UDP_TEST (!um->transport_ports_refcnt[1][port_ne] && !udp_is_valid_dst_port (port, 1),
+	    "port %u should not be in use", port);
+
+  clib_memset (options, 0, sizeof (options));
+  options[APP_OPTIONS_FLAGS] = APP_OPTIONS_FLAGS_IS_BUILTIN | APP_OPTIONS_FLAGS_USE_GLOBAL_SCOPE;
+  options[APP_OPTIONS_ADD_SEGMENT_SIZE] = 16 << 20;
+  vnet_app_attach_args_t attach_args = {
+    .api_client_index = ~0,
+    .options = options,
+    .namespace_id = 0,
+    .session_cb_vft = &udp_test_session_cbs,
+    .name = format (0, "udp_test_refcnt"),
+  };
+  error = vnet_application_attach (&attach_args);
+  vec_free (attach_args.name);
+  UDP_TEST ((error == 0), "app attached");
+  server_index = attach_args.app_index;
+
+  lcl_ip.as_u32 = clib_host_to_net_u32 (0x1e010101);
+  rmt_ip.as_u32 = clib_host_to_net_u32 (0x1e010102);
+  if (udp_create_lookpback (0, &sw_if_index, &lcl_ip))
+    return 1;
+
+  /* Connected listener that accepts the sessions, plus enough proxy listeners on non-local ips with
+   * the same port to bring the port's consumers one short of 65536 */
+  sep.is_ip4 = 1;
+  sep.port = port_ne;
+  sep.transport_proto = TRANSPORT_PROTO_UDP;
+  sep.transport_flags = TRANSPORT_CFG_F_CONNECTED;
+  for (i = 0; i <= n_extra; i++)
+    {
+      vnet_listen_args_t bind_args = { .app_index = server_index };
+
+      sep.ip.ip4.as_u32 = i ? clib_host_to_net_u32 (0x0a000000 + i) : lcl_ip.as_u32;
+      sep.flags = i ? SESSION_ENDPT_CFG_F_PROXY_LISTEN : 0;
+      bind_args.sep_ext = sep;
+      if ((error = vnet_listen (&bind_args)))
+	break;
+      if (i)
+	vec_add1 (handles, bind_args.handle);
+    }
+  UDP_TEST ((error == 0), "%u listeners on port %u should work: %U", n_extra + 1, port,
+	    format_session_error, error);
+
+  /* Two accepts share the port and take its consumers past 65536 */
+  udp_test_n_accepts = 0;
+  for (i = 0; i < 2; i++)
+    UDP_TEST (!udp_test_send_dgram (vm, sw_if_index, &rmt_ip, &lcl_ip,
+				    clib_host_to_net_u16 (1000 + i), port_ne),
+	      "datagram %u sent", i);
+  for (i = 0; i < 100 && udp_test_n_accepts < 2; i++)
+    vlib_process_suspend (vm, 10e-3);
+  UDP_TEST ((udp_test_n_accepts == 2), "two sessions should be accepted, got %u",
+	    udp_test_n_accepts);
+
+  /* Drop one consumer. Port must stay registered while the others still use it */
+  vnet_unlisten_args_t unlisten_args = { .handle = handles[0], .app_index = server_index };
+  UDP_TEST ((vnet_unlisten (&unlisten_args) == 0), "unlisten should work");
+  registered = UDP_TEST_I (udp_is_valid_dst_port (port, 1),
+			   "port %u should stay registered with %u consumers", port, n_extra + 2);
+
+  vnet_app_detach_args_t detach_args = {
+    .app_index = server_index,
+    .api_client_index = ~0,
+  };
+  vnet_application_detach (&detach_args);
+  vec_free (handles);
+  for (i = 0; i < 100 && um->transport_ports_refcnt[1][port_ne]; i++)
+    vlib_process_suspend (vm, 10e-3);
+
+  ip4_add_del_interface_address (vm, sw_if_index, &lcl_ip, 24, 1 /* is_del */);
+  udp_delete_loopback (sw_if_index);
+
+  if (!registered)
+    return 1;
+
+  UDP_TEST ((!um->transport_ports_refcnt[1][port_ne] && !udp_is_valid_dst_port (port, 1)),
+	    "port %u should be released once all consumers are gone", port);
+
+  return 0;
+}
+
+static int
 udp_test_dst_port_tables (vlib_main_t *vm)
 {
   udp_main_t *um = &udp_main;
@@ -380,11 +518,19 @@ udp_test (vlib_main_t *vm, unformat_input_t *input,
 	    goto done;
 	  res = udp_test_binds (vm, input);
 	}
+      else if (unformat (input, "port-refcnt"))
+	{
+	  if ((res = udp_test_enable_sessions (vm)))
+	    goto done;
+	  res = udp_test_port_refcnt (vm);
+	}
       else if (unformat (input, "all"))
 	{
 	  if ((res = udp_test_dst_port_tables (vm)))
 	    goto done;
 	  if ((res = udp_test_binds (vm, input)))
+	    goto done;
+	  if ((res = udp_test_port_refcnt (vm)))
 	    goto done;
 	}
       else
@@ -401,6 +547,6 @@ done:
 
 VLIB_CLI_COMMAND (udp_test_command, static) = {
   .path = "test udp",
-  .short_help = "test udp [dst-port-tables|binds|all]",
+  .short_help = "test udp [dst-port-tables|binds|port-refcnt|all]",
   .function = udp_test,
 };
