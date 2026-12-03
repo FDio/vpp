@@ -90,7 +90,7 @@ static clib_error_t *
 intel_dsa_get_info (intel_dsa_channel_t *ch, clib_error_t **error)
 {
   clib_error_t *err;
-  u8 *tmpstr;
+  u8 *tmpstr = 0;
   u8 *dev_dir_name = 0, *wq_dir_name = 0;
 
   u8 *f = 0;
@@ -102,6 +102,7 @@ intel_dsa_get_info (intel_dsa_channel_t *ch, clib_error_t **error)
   if (err)
     goto error;
   ch->numa = atoi ((char *) tmpstr);
+  vec_free (tmpstr);
 
   wq_dir_name = format (0, "%s/%U", SYS_DSA_PATH, format_intel_dsa_addr, ch);
 
@@ -111,6 +112,7 @@ intel_dsa_get_info (intel_dsa_channel_t *ch, clib_error_t **error)
   if (err)
     goto error;
   ch->max_transfer_size = atoi ((char *) tmpstr);
+  vec_free (tmpstr);
 
   vec_reset_length (f);
   f = format (f, "%v/max_batch_size%c", wq_dir_name, 0);
@@ -118,6 +120,7 @@ intel_dsa_get_info (intel_dsa_channel_t *ch, clib_error_t **error)
   if (err)
     goto error;
   ch->max_transfers = atoi ((char *) tmpstr);
+  vec_free (tmpstr);
 
   vec_reset_length (f);
   f = format (f, "%v/size%c", wq_dir_name, 0);
@@ -125,6 +128,7 @@ intel_dsa_get_info (intel_dsa_channel_t *ch, clib_error_t **error)
   if (err)
     goto error;
   ch->size = atoi ((char *) tmpstr);
+  vec_free (tmpstr);
 
   vec_reset_length (f);
   f = format (f, "%v/type%c", wq_dir_name, 0);
@@ -172,6 +176,7 @@ intel_dsa_get_info (intel_dsa_channel_t *ch, clib_error_t **error)
     goto error;
   else
     ch->ats_disable = atoi ((char *) tmpstr);
+  vec_free (tmpstr);
 
   vec_reset_length (f);
   f = format (f, "%v/block_on_fault%c", wq_dir_name, 0);
@@ -179,6 +184,7 @@ intel_dsa_get_info (intel_dsa_channel_t *ch, clib_error_t **error)
   if (err)
     goto error;
   ch->block_on_fault = atoi ((char *) tmpstr);
+  vec_free (tmpstr);
 
   vec_reset_length (f);
   f = format (f, "%v/mode%c", wq_dir_name, 0);
@@ -201,6 +207,7 @@ intel_dsa_get_info (intel_dsa_channel_t *ch, clib_error_t **error)
 
 error:
   vec_free (f);
+  vec_free (tmpstr);
   vec_free (dev_dir_name);
   vec_free (wq_dir_name);
 

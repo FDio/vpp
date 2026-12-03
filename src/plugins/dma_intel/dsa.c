@@ -287,7 +287,7 @@ intel_dsa_config_add_fn (vlib_main_t *vm, vlib_dma_config_data_t *cd)
 	intel_dsa_alloc_dma_batch (vm, idc);
     }
 
-  dsa_log_info ("config %u added", cd->private_data);
+  dsa_log_info ("config %wu added", cd->private_data);
 
   return 1;
 }
@@ -338,7 +338,7 @@ free_heap:
   heap_dealloc (idm->dsa_config_heap,
 		idm->dsa_config_heap_handle_by_config_index[cd->config_index]);
 
-  dsa_log_debug ("config %u removed", cd->private_data);
+  dsa_log_debug ("config %wu removed", cd->private_data);
 }
 
 static uword
