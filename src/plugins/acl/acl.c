@@ -952,7 +952,7 @@ macip_permit_also_egress (u8 is_permit)
 static int
 macip_create_classify_tables (acl_main_t * am, u32 macip_acl_index)
 {
-  macip_match_type_t *mvec = NULL;
+  macip_match_type_t *mvec __clib_vec_auto_free = NULL;
   macip_match_type_t *mt;
   macip_acl_list_t *a = pool_elt_at_index (am->macip_acls, macip_acl_index);
   int i;
@@ -1755,8 +1755,8 @@ verify_message_len (void *mp, u64 expected_len, char *where)
   u32 supplied_len = vl_msg_api_get_msg_length (mp);
   if (supplied_len < expected_len)
     {
-      clib_warning ("%s: Supplied message length %d is less than expected %d",
-		    where, supplied_len, expected_len);
+      clib_warning ("%s: Supplied message length %d is less than expected %ld", where, supplied_len,
+		    expected_len);
       return 0;
     }
   else
@@ -3133,13 +3133,12 @@ acl_macip_delete_aclplugin_acl_fn (vlib_main_t *vm, unformat_input_t *input,
       else
 	break;
     }
+  unformat_free (line_input);
 
   if (macip_acl_index == ~0)
     return (clib_error_return (0, "invalid acl index"));
 
   rv = macip_acl_del_list (macip_acl_index);
-
-  unformat_free (line_input);
   if (rv)
     return (clib_error_return (0, "Failed to delete ACL index"));
 
@@ -3174,6 +3173,7 @@ acl_set_aclplugin_macip_interface_fn (vlib_main_t *vm, unformat_input_t *input,
       else
 	break;
     }
+  unformat_free (line_input);
 
   if (sw_if_index == ~0)
     return (clib_error_return (0, "invalid interface"));
@@ -3456,7 +3456,7 @@ acl_plugin_show_sessions (acl_main_t * am,
 			   sess->link_prev_idx);
 	  vlib_cli_output (vm, "    link list id: %u", sess->link_list_id);
 	}
-      vlib_cli_output (vm, "  connection add/del stats:", wk);
+      vlib_cli_output (vm, "  connection add/del stats:");
       pool_foreach (swif, im->sw_interfaces)
          {
           u32 sw_if_index = swif->sw_if_index;
@@ -3482,7 +3482,7 @@ acl_plugin_show_sessions (acl_main_t * am,
                            n_epoch_changes);
         }
 
-      vlib_cli_output (vm, "  connection timeout type lists:", wk);
+      vlib_cli_output (vm, "  connection timeout type lists:");
       u8 tt = 0;
       for (tt = 0; tt < ACL_N_TIMEOUTS; tt++)
 	{
@@ -3526,13 +3526,12 @@ acl_plugin_show_sessions (acl_main_t * am,
 		       pw->interrupt_is_unwanted);
       vlib_cli_output (vm, "  interrupt generation: %d",
 		       pw->interrupt_generation);
-      vlib_cli_output (vm, "  received session change requests: %d",
+      vlib_cli_output (vm, "  received session change requests: %ld",
 		       pw->rcvd_session_change_requests);
-      vlib_cli_output (vm, "  sent session change requests: %d",
-		       pw->sent_session_change_requests);
+      vlib_cli_output (vm, "  sent session change requests: %ld", pw->sent_session_change_requests);
     }
   vlib_cli_output (vm, "\n\nConn cleaner thread counters:");
-#define _(cnt, desc) vlib_cli_output(vm, "             %20lu: %s", am->cnt, desc);
+#define _(cnt, desc) vlib_cli_output (vm, "             %20u: %s", am->cnt, desc);
   foreach_fa_cleaner_counter;
 #undef _
   vlib_cli_output (vm, "Interrupt generation: %d",

@@ -727,10 +727,9 @@ acl_fa_session_cleaner_process (vlib_main_t * vm, vlib_node_runtime_t * rt,
 		      pw0->pending_clear_sw_if_index_bitmap =
 			clib_bitmap_dup (clear_sw_if_index_bitmap);
 		    }
-		  acl_log_info
-		    ("ACL_FA_CLEANER: thread %u, pending clear bitmap: %U",
-		     (am->per_worker_data - pw0), format_bitmap_hex,
-		     pw0->pending_clear_sw_if_index_bitmap);
+		  acl_log_info ("ACL_FA_CLEANER: thread %wd, pending clear bitmap: %U",
+				(am->per_worker_data - pw0), format_bitmap_hex,
+				pw0->pending_clear_sw_if_index_bitmap);
 		  pw0->clear_in_process = 1;
 		}
 	    }
