@@ -21,6 +21,7 @@
 /build-root/test-coverage*/
 /build-root/test/
 /build-config.mk
+/build/.cmake
 /build/external/*.tar.gz
 /build/external/*.tar.xz
 /build/external/vpp-*
