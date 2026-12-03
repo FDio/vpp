@@ -710,7 +710,7 @@ hts_destroy ()
 {
   hts_main_t *htm = &hts_main;
   vnet_app_detach_args_t _da = {}, *da = &_da;
-  u32 l_index, *l_index_p, *listeners = 0, num_threads, i;
+  u32 l_index, *l_index_p, *listeners __clib_vec_auto_free = 0, num_threads, i;
   u8 *uri;
 
   if (htm->app_index == SESSION_INVALID_INDEX)
@@ -822,7 +822,9 @@ start_server:
       session_enable_disable_args_t args = { .is_en = 1,
 					     .rt_engine_type =
 					       RT_BACKEND_ENGINE_RULE_TABLE };
-      vnet_session_enable_disable (vm, &args);
+      error = vnet_session_enable_disable (vm, &args);
+      if (error)
+	goto done;
 
       if (hts_create ())
 	{
@@ -937,6 +939,7 @@ hts_show_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	  break;
 	}
     }
+  unformat_free (line_input);
 
   if (error)
     return error;

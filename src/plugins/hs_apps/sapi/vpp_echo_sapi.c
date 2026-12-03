@@ -188,7 +188,7 @@ echo_sapi_add_cert_key (echo_main_t *em)
   app_sapi_msg_t _rmp, *rmp = &_rmp;
   clib_error_t *err;
   clib_socket_t *cs;
-  u8 *certkey = 0;
+  u8 *certkey __clib_vec_auto_free = 0;
   int rv = -1;
 
   msg->type = APP_SAPI_MSG_TYPE_ADD_DEL_CERT_KEY;
@@ -263,7 +263,9 @@ int
 echo_sapi_detach (echo_main_t *em)
 {
   clib_socket_t *cs = &em->app_api_sock;
-  clib_socket_close (cs);
+  clib_error_t *err = clib_socket_close (cs);
+
+  clib_error_report (err);
   em->state = STATE_DETACHED;
   return 0;
 }

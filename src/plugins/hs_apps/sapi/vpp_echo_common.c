@@ -116,7 +116,7 @@ format_api_error (u8 * s, va_list * args)
   p = hash_get (em->error_string_by_error_number, -error);
 
   if (p)
-    s = format (s, "%s", p[0]);
+    s = format (s, "%s", (char *) p[0]);
   else
     s = format (s, "%d", error);
   return s;
@@ -609,8 +609,7 @@ void
 echo_session_print_stats (echo_main_t * em, echo_session_t * session)
 {
   f64 deltat = clib_time_now (&em->clib_time) - session->start;
-  ECHO_LOG (1, "Session 0x%x done in %.6fs RX[%.4f] TX[%.4f] Gbit/s\n",
-	    session->vpp_session_handle, deltat,
-	    (session->bytes_received * 8.0) / deltat / 1e9,
+  ECHO_LOG (1, "Session 0x%lx done in %.6fs RX[%.4f] TX[%.4f] Gbit/s\n",
+	    session->vpp_session_handle, deltat, (session->bytes_received * 8.0) / deltat / 1e9,
 	    (session->bytes_sent * 8.0) / deltat / 1e9);
 }

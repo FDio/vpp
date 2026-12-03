@@ -1173,12 +1173,11 @@ hc_get_req_stats (vlib_main_t *vm)
       if (hcm->repeat)
 	{
 	  vlib_cli_output (vm,
-			   "* %d request(s) in %.6fs\n"
+			   "* %ld request(s) in %.6fs\n"
 			   "* avg latency %.4fms\n"
 			   "* %.2f req/sec",
 			   hc_stats.request_count, hc_stats.elapsed_time,
-			   (hc_stats.elapsed_time / hc_stats.request_count) *
-			     1000,
+			   (hc_stats.elapsed_time / hc_stats.request_count) * 1000,
 			   hc_stats.request_count / hc_stats.elapsed_time);
 	}
       else
@@ -1241,10 +1240,9 @@ hc_get_event (vlib_main_t *vm)
 	{
 	  wrk = hc_worker_get (hcm->worker_index);
 	  hc_session = hc_session_get (wrk->session_index, wrk->thread_index);
-	  vlib_cli_output (vm, "< %v\n%U\n* %u bytes saved to file (/tmp/%s)",
-			   hc_session->response_status,
-			   format_http_header_table, &hc_session->resp_headers,
-			   "< ", hc_session->body_recv, hcm->filename);
+	  vlib_cli_output (vm, "< %v\n%U\n* %lu bytes saved to file (/tmp/%s)",
+			   hc_session->response_status, format_http_header_table,
+			   &hc_session->resp_headers, "< ", hc_session->body_recv, hcm->filename);
 	  fclose (hc_session->file_ptr);
 	  hc_session->file_ptr = 0;
 	}
@@ -1283,7 +1281,7 @@ hc_get_event (vlib_main_t *vm)
     case HC_REPEAT_DONE:
       break;
     default:
-      err = clib_error_return (0, "error: unexpected event %d", event_type);
+      err = clib_error_return (0, "error: unexpected event %wd", event_type);
       break;
     }
 
@@ -1470,7 +1468,7 @@ hc_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	hcm->verbose = true;
       else if (unformat (line_input, "timeout %f", &hcm->timeout))
 	;
-      else if (unformat (line_input, "repeat %d", &repeat_count))
+      else if (unformat (line_input, "repeat %lu", &repeat_count))
 	{
 	  hcm->repeat = true;
 	}
@@ -1628,8 +1626,10 @@ hc_command_fn (vlib_main_t *vm, unformat_input_t *input,
 					 .rt_engine_type =
 					   RT_BACKEND_ENGINE_RULE_TABLE };
   vlib_worker_thread_barrier_sync (vm);
-  vnet_session_enable_disable (vm, &args);
+  err = vnet_session_enable_disable (vm, &args);
   vlib_worker_thread_barrier_release (vm);
+  if (err)
+    goto done;
 
   hcm->cli_node_index = vlib_get_current_process (vm)->node_runtime.node_index;
   err = hc_run (vm);

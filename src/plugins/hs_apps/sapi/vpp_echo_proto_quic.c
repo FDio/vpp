@@ -123,11 +123,9 @@ quic_echo_on_accept_error (session_accepted_msg_t * mp, u32 session_index)
 static void
 quic_echo_on_accept_log_ip (session_accepted_msg_t * mp, u32 session_index)
 {
-  u8 *ip_str;
+  u8 *ip_str __clib_vec_auto_free;
   ip_str = format (0, "%U", format_ip46_address, &mp->rmt.ip, mp->rmt.is_ip4);
-  ECHO_LOG (1, "Accepted session from: %s:%d", ip_str,
-	    clib_net_to_host_u16 (mp->rmt.port));
-
+  ECHO_LOG (1, "Accepted session from: %v:%d", ip_str, clib_net_to_host_u16 (mp->rmt.port));
 }
 
 static const quic_echo_cb_vft_t default_cb_vft = {

@@ -662,7 +662,7 @@ hcc_run (vlib_main_t *vm, int print_output)
       err = clib_error_return (0, "request metadata does not fit in TX FIFO");
       break;
     default:
-      err = clib_error_return (0, "unexpected event %d", event_type);
+      err = clib_error_return (0, "unexpected event %wd", event_type);
       break;
     }
 
@@ -880,8 +880,10 @@ hcc_command_fn (vlib_main_t *vm, unformat_input_t *input,
 					 .rt_engine_type =
 					   RT_BACKEND_ENGINE_RULE_TABLE };
   vlib_worker_thread_barrier_sync (vm);
-  vnet_session_enable_disable (vm, &args);
+  err = vnet_session_enable_disable (vm, &args);
   vlib_worker_thread_barrier_release (vm);
+  if (err)
+    goto done;
 
   err = hcc_run (vm, print_output);
 

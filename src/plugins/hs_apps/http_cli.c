@@ -1090,7 +1090,9 @@ start_server:
   session_enable_disable_args_t args = { .is_en = 1,
 					 .rt_engine_type =
 					   RT_BACKEND_ENGINE_RULE_TABLE };
-  vnet_session_enable_disable (vm, &args);
+  error = vnet_session_enable_disable (vm, &args);
+  if (error)
+    goto done;
 
   rv = hcs_create (vm);
   switch (rv)

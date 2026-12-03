@@ -322,6 +322,7 @@ ts_listen ()
 static clib_error_t *
 tls_server_create_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
 {
+  u32 tmp;
   tls_server_main_t *sm = &tls_server_main;
   unformat_input_t _line_input, *line_input = &_line_input;
   clib_error_t *error = 0;
@@ -350,14 +351,14 @@ tls_server_create_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli
 	;
       else if (unformat (line_input, "echo"))
 	sm->echo = 1;
-      else if (unformat (line_input, "alpn-proto1 %d", &sm->alpn_protos[0]))
-	;
-      else if (unformat (line_input, "alpn-proto2 %d", &sm->alpn_protos[1]))
-	;
-      else if (unformat (line_input, "alpn-proto3 %d", &sm->alpn_protos[2]))
-	;
-      else if (unformat (line_input, "alpn-proto4 %d", &sm->alpn_protos[3]))
-	;
+      else if (unformat (line_input, "alpn-proto1 %d", &tmp))
+	sm->alpn_protos[0] = tmp;
+      else if (unformat (line_input, "alpn-proto2 %d", &tmp))
+	sm->alpn_protos[1] = tmp;
+      else if (unformat (line_input, "alpn-proto3 %d", &tmp))
+	sm->alpn_protos[2] = tmp;
+      else if (unformat (line_input, "alpn-proto4 %d", &tmp))
+	sm->alpn_protos[3] = tmp;
       else if (unformat (line_input, "profile-index %d", &sm->tls_profile_index))
 	;
       else if (unformat (line_input, "cert-type ecdsa"))
@@ -381,7 +382,9 @@ tls_server_create_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli
   session_enable_disable_args_t args = { .is_en = 1,
 					 .rt_engine_type =
 					   RT_BACKEND_ENGINE_RULE_TABLE };
-  vnet_session_enable_disable (vm, &args);
+  error = vnet_session_enable_disable (vm, &args);
+  if (error)
+    goto done;
 
   if (ts_attach ())
     {

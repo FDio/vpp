@@ -436,10 +436,10 @@ tc_run (vlib_main_t *vm, const u8 *hostname)
       break;
     case TC_CLI_CONNECT_FAILED:
       error = clib_error_return (0, "connect error %U", format_session_error,
-				 event_data[0]);
+				 (session_error_t) event_data[0]);
       break;
     default:
-      error = clib_error_return (0, "unexpected event %d", event_type);
+      error = clib_error_return (0, "unexpected event %wd", event_type);
       break;
     }
 
@@ -469,6 +469,7 @@ tc_detach ()
 static clib_error_t *
 tls_client_run_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
 {
+  u32 tmp;
   tls_client_main_t *cm = &tls_client_main;
   unformat_input_t _line_input, *line_input = &_line_input;
   clib_error_t *error = 0;
@@ -504,14 +505,14 @@ tls_client_run_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_co
 	cm->get_peer_cert = 1;
       else if (unformat (line_input, "nclients %u", &cm->nclients))
 	;
-      else if (unformat (line_input, "alpn-proto1 %d", &cm->alpn_protos[0]))
-	;
-      else if (unformat (line_input, "alpn-proto2 %d", &cm->alpn_protos[1]))
-	;
-      else if (unformat (line_input, "alpn-proto3 %d", &cm->alpn_protos[2]))
-	;
-      else if (unformat (line_input, "alpn-proto4 %d", &cm->alpn_protos[3]))
-	;
+      else if (unformat (line_input, "alpn-proto1 %d", &tmp))
+	cm->alpn_protos[0] = tmp;
+      else if (unformat (line_input, "alpn-proto2 %d", &tmp))
+	cm->alpn_protos[1] = tmp;
+      else if (unformat (line_input, "alpn-proto3 %d", &tmp))
+	cm->alpn_protos[2] = tmp;
+      else if (unformat (line_input, "alpn-proto4 %d", &tmp))
+	cm->alpn_protos[3] = tmp;
       else if (unformat (line_input, "profile-index %d", &cm->tls_profile_index))
 	;
       else if (unformat (line_input, "ca-cert %s", &cm->ca_cert_file))
@@ -579,8 +580,10 @@ tls_client_run_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_co
 					 .rt_engine_type =
 					   RT_BACKEND_ENGINE_RULE_TABLE };
   vlib_worker_thread_barrier_sync (vm);
-  vnet_session_enable_disable (vm, &args);
+  error = vnet_session_enable_disable (vm, &args);
   vlib_worker_thread_barrier_release (vm);
+  if (error)
+    goto done;
 
   error = tc_run (vm, hostname);
 
