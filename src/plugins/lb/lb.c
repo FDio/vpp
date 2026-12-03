@@ -100,8 +100,8 @@ u8 *format_lb_main (u8 * s, va_list * args)
   s = format(s, "lb_main");
   s = format(s, " ip4-src-address: %U \n", format_ip4_address, &lbm->ip4_src_address);
   s = format(s, " ip6-src-address: %U \n", format_ip6_address, &lbm->ip6_src_address);
-  s = format(s, " #vips: %u\n", pool_elts(lbm->vips));
-  s = format(s, " #ass: %u\n", pool_elts(lbm->ass) - 1);
+  s = format (s, " #vips: %wu\n", pool_elts (lbm->vips));
+  s = format (s, " #ass: %wu\n", pool_elts (lbm->ass) - 1);
 
   clib_thread_index_t thread_index;
   for(thread_index = 0; thread_index < tm->n_vlib_mains; thread_index++ ) {
@@ -1216,7 +1216,7 @@ int lb_vip_add(lb_vip_add_args_t args, u32 *vip_index)
   if ( (lb_vip_is_nat4_port(vip) || lb_vip_is_nat6_port(vip))
       && (args.encap_args.srv_type == LB_SRV_TYPE_NODEPORT) )
     {
-      u32 key;
+      u16 key;
       uword * entry;
 
       //Create maping from nodeport to vip_index
@@ -1227,7 +1227,7 @@ int lb_vip_add(lb_vip_add_args_t args, u32 *vip_index)
         return VNET_API_ERROR_VALUE_EXIST;
       }
 
-      hash_set_mem (lbm->vip_index_by_nodeport, &key, vip - lbm->vips);
+      hash_set_mem_alloc (&lbm->vip_index_by_nodeport, &key, vip - lbm->vips);
 
       /* receive packets destined to NodeIP:NodePort */
       udp_register_dst_port (vm, args.port, lb4_nodeport_node.index, 1);
