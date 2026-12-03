@@ -761,6 +761,7 @@ dhcp6_client_enable_disable_command_fn (vlib_main_t * vm,
 	{
 	  error = clib_error_return (0, "unexpected input `%U'",
 				     format_unformat_error, line_input);
+	  unformat_free (line_input);
 	  goto done;
 	}
     }

@@ -218,11 +218,9 @@ dhcpv6_client_node_fn (vlib_main_t * vm, vlib_node_runtime_t * node,
 		      clib_net_to_host_u16 (option->length) +
 		      sizeof (*option))
 		    {
-		      clib_warning
-			("remaining payload length < option length (%d < %d)",
-			 options_length,
-			 clib_net_to_host_u16 (option->length) +
-			 sizeof (*option));
+		      clib_warning ("remaining payload length < option length (%d < %wu)",
+				    options_length,
+				    clib_net_to_host_u16 (option->length) + sizeof (*option));
 		      break;
 		    }
 		  u16 oo = clib_net_to_host_u16 (option->option);

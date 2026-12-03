@@ -1092,7 +1092,10 @@ dhcpv6_vss_command_fn (vlib_main_t * vm,
     }
 
   if (tbl_id == ~0)
-    return clib_error_return (0, "no table ID specified.");
+    {
+      vec_free (vpn_ascii_id);
+      return clib_error_return (0, "no table ID specified.");
+    }
 
   int rv = dhcp_proxy_set_vss (FIB_PROTOCOL_IP6, tbl_id, vss_type,
 			       vpn_ascii_id, oui, fib_id, is_del);

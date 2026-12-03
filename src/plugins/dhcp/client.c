@@ -79,9 +79,9 @@ format_dhcp_client (u8 * s, va_list * va)
   int verbose = va_arg (*va, int);
   ip4_address_t *addr;
 
-  s = format (s, "[%d] %U state %U installed %d", c - dcm->clients,
-	      format_vnet_sw_if_index_name, dcm->vnet_main, c->sw_if_index,
-	      format_dhcp_client_state, c->state, c->addresses_installed);
+  s = format (s, "[%wd] %U state %U installed %d", c - dcm->clients, format_vnet_sw_if_index_name,
+	      dcm->vnet_main, c->sw_if_index, format_dhcp_client_state, c->state,
+	      c->addresses_installed);
 
   if (0 != c->dscp)
     s = format (s, " dscp %d", c->dscp);
@@ -125,10 +125,9 @@ dhcp_client_acquire_address (dhcp_client_main_t * dcm, dhcp_client_t * c)
    */
   if (!c->addresses_installed)
     {
-      ip4_add_del_interface_address (dcm->vlib_main, c->sw_if_index,
-				     (void *) &c->learned.leased_address,
-				     c->learned.subnet_mask_width,
-				     0 /*is_del */ );
+      vnet_error_report (ip4_add_del_interface_address (
+	dcm->vlib_main, c->sw_if_index, (void *) &c->learned.leased_address,
+	c->learned.subnet_mask_width, 0 /*is_del */));
       if (c->learned.router_address.as_u32)
 	{
 	  fib_prefix_t all_0s = {
@@ -165,10 +164,9 @@ dhcp_client_release_address (dhcp_client_main_t * dcm, dhcp_client_t * c)
    */
   if (c->addresses_installed)
     {
-      ip4_add_del_interface_address (dcm->vlib_main, c->sw_if_index,
-				     (void *) &c->installed.leased_address,
-				     c->installed.subnet_mask_width,
-				     1 /*is_del */ );
+      vnet_error_report (ip4_add_del_interface_address (
+	dcm->vlib_main, c->sw_if_index, (void *) &c->installed.leased_address,
+	c->installed.subnet_mask_width, 1 /*is_del */));
 
       /* Remove the default route */
       if (c->installed.router_address.as_u32)
@@ -436,7 +434,7 @@ dhcp_client_for_us (u32 bi, vlib_buffer_t * b,
       break;
 
     default:
-      clib_warning ("client %d bogus state %d", c - dcm->clients, c->state);
+      clib_warning ("client %wd bogus state %d", c - dcm->clients, c->state);
       break;
     }
 
@@ -800,7 +798,7 @@ dhcp_client_sm (f64 now, f64 timeout, uword pool_index)
   if (now < c->next_transmit)
     return c->next_transmit;
 
-  DHCP_INFO ("sm active session %d", c - dcm->clients);
+  DHCP_INFO ("sm active session %wd", c - dcm->clients);
 
 again:
   switch (c->state)
@@ -821,8 +819,7 @@ again:
       break;
 
     default:
-      clib_warning ("dhcp client %d bogus state %d",
-		    c - dcm->clients, c->state);
+      clib_warning ("dhcp client %wd bogus state %d", c - dcm->clients, c->state);
       break;
     }
 
@@ -1132,8 +1129,8 @@ dhcp_client_set_command_fn (vlib_main_t * vm,
 	;
       else if (unformat (input, "del"))
 	is_add = 0;
-      else if (unformat (input, "broadcast", &set_broadcast_flag))
-	is_add = 0;
+      else if (unformat (input, "broadcast"))
+	set_broadcast_flag = 1;
       else
 	break;
     }
