@@ -3,15 +3,14 @@
  * Copyright (c) 2015 Cisco and/or its affiliates.
  */
 
-#include <unistd.h>
-#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 #include <vnet/vnet.h>
 #include <vppinfra/vec.h>
 #include <vppinfra/error.h>
 #include <vppinfra/format.h>
 #include <vppinfra/xxhash.h>
-#include <vppinfra/linux/sysfs.c>
 
 #include <vnet/ethernet/ethernet.h>
 #include <vnet/interface/cli_types.h>
@@ -78,75 +77,22 @@ VLIB_CLI_COMMAND (cmd_show_dpdk_buffer, static) = {
 static clib_error_t *
 show_dpdk_physmem (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  clib_error_t *err = 0;
-  int fds[2];
-  u8 *s = 0;
-  int n, n_try;
+  char *s = 0;
+  size_t len = 0;
   FILE *f;
 
-  /*
-   * XXX: Pipes on FreeBSD grow dynamically up to 64KB (FreeBSD 15), don't
-   * manually tweak this value on FreeBSD at the moment.
-   */
-#ifdef __linux__
-  u32 pipe_max_size;
-
-  err = clib_sysfs_read ("/proc/sys/fs/pipe-max-size", "%u", &pipe_max_size);
-
-  if (err)
-    return err;
-
-  if (pipe (fds) == -1)
-    return clib_error_return_unix (0, "pipe");
-
-#ifndef F_SETPIPE_SZ
-#define F_SETPIPE_SZ	(1024 + 7)
-#endif
-
-  if (fcntl (fds[1], F_SETPIPE_SZ, pipe_max_size) == -1)
-    {
-      err = clib_error_return_unix (0, "fcntl(F_SETPIPE_SZ)");
-      goto error;
-    }
-#endif /* __linux__ */
-
-  if (fcntl (fds[0], F_SETFL, O_NONBLOCK) == -1)
-    {
-      err = clib_error_return_unix (0, "fcntl(F_SETFL)");
-      goto error;
-    }
-
-  if ((f = fdopen (fds[1], "a")) == 0)
-    {
-      err = clib_error_return_unix (0, "fdopen");
-      goto error;
-    }
-
+  if ((f = open_memstream (&s, &len)) == 0)
+    return clib_error_return_unix (0, "open_memstream");
   rte_dump_physmem_layout (f);
-  fflush (f);
-
-  n = n_try = 4096;
-  while (n == n_try)
+  if (fclose (f))
     {
-      uword len = vec_len (s);
-      vec_resize (s, len + n_try);
-
-      n = read (fds[0], s + len, n_try);
-      if (n < 0 && errno != EAGAIN)
-	{
-	  err = clib_error_return_unix (0, "read");
-	  goto error;
-	}
-      vec_set_len (s, len + (n < 0 ? 0 : n));
+      clib_error_t *err = clib_error_return_unix (0, "fclose");
+      free (s);
+      return err;
     }
-
-  vlib_cli_output (vm, "%v", s);
-
-error:
-  close (fds[0]);
-  close (fds[1]);
-  vec_free (s);
-  return err;
+  vlib_cli_output (vm, "%s", s);
+  free (s);
+  return 0;
 }
 
 /*?
