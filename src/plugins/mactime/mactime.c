@@ -209,7 +209,7 @@ mactime_send_create_entry_message (u8 * mac_address)
   mactime_main_t *mm = &mactime_main;
   api_main_t *am;
   vl_shmem_hdr_t *shmem_hdr;
-  u8 *name;
+  u8 *name __clib_vec_auto_free;
   vl_api_mactime_add_del_range_t *mp;
 
   am = vlibapi_get_main ();
