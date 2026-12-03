@@ -203,8 +203,12 @@ nsh_add_del_map_command_fn (vlib_main_t * vm,
 	    (line_input, "encap-none %d %d", &sw_if_index, &rx_sw_if_index))
 	next_node = NSH_NODE_NEXT_DECAP_ETH_INPUT;
       else
-	return clib_error_return (0, "parse error: '%U'",
-				  format_unformat_error, line_input);
+	{
+	  clib_error_t *error =
+	    clib_error_return (0, "parse error: '%U'", format_unformat_error, line_input);
+	  unformat_free (line_input);
+	  return error;
+	}
     }
 
   unformat_free (line_input);
@@ -323,7 +327,7 @@ nsh_add_del_entry_command_fn (vlib_main_t * vm,
   unformat_input_t _line_input, *line_input = &_line_input;
   u8 is_add = 1;
   u8 ver_o_c = 0;
-  u8 ttl = 63;
+  u32 ttl = 63;
   u8 length = 0;
   u8 md_type = 0;
   u8 next_protocol = 1;		/* default: ip4 */
@@ -388,8 +392,12 @@ nsh_add_del_entry_command_fn (vlib_main_t * vm,
       else if (unformat (line_input, "tlv-ioam-trace"))
 	has_ioam_trace_option = 1;
       else
-	return clib_error_return (0, "parse error: '%U'",
-				  format_unformat_error, line_input);
+	{
+	  clib_error_t *error =
+	    clib_error_return (0, "parse error: '%U'", format_unformat_error, line_input);
+	  unformat_free (line_input);
+	  return error;
+	}
     }
 
   unformat_free (line_input);

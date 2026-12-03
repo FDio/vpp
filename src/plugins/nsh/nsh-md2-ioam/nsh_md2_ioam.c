@@ -79,7 +79,7 @@ nsh_md2_ioam_enable_disable_for_dest (vlib_main_t * vm,
   const dpo_id_t *dpo0, *dpo1;
   u32 i, j, k;
 #endif
-  u32 *intf_list = NULL;
+  u32 *intf_list __clib_vec_auto_free = NULL;
   fib_prefix_t fib_prefix;
 
   if (is_ipv4)
