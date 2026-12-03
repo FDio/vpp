@@ -7,7 +7,7 @@ import (
 func init() {
 	RegisterNoTopoTests(HttpUnitTest, TcpUnitTest, UdpUnitTest, SvmUnitTest, SessionUnitTest, QuicUnitTest,
 		QuicQuiclyUnitTest, SessionSegmentHandlesTest, SessionSegmentAddsMqFullTest,
-		SessionFlushDetachTest, SessionForceDetachReuseTest)
+		SessionFlushDetachTest, SessionForceDetachReuseTest, SessionCtStalePeerTest)
 	RegisterNoTopoMWTests(HttpListenerMetadataMWTest, SessionListenerWorkerUpdateMWTest,
 		SessionSegmentAddOrderMWTest, SessionMqCongestedMWTest, SessionDetachedSmsMWTest,
 		SessionCtAllocRetryMWTest)
@@ -91,6 +91,10 @@ func SessionFlushDetachTest(s *NoTopoSuite) {
 
 func SessionForceDetachReuseTest(s *NoTopoSuite) {
 	runUnitTest(s, "test session force-detach-reuse")
+}
+
+func SessionCtStalePeerTest(s *NoTopoSuite) {
+	runUnitTest(s, "test session ct-stale-peer")
 }
 
 func SessionCtAllocRetryMWTest(s *NoTopoSuite) {
