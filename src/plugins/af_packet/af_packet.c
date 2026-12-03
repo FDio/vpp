@@ -791,8 +791,8 @@ af_packet_create_if (af_packet_create_if_arg_t *arg)
 	}
     }
   vnet_hw_if_set_caps (vnm, apif->hw_if_index, caps);
-  vnet_hw_interface_set_flags (vnm, apif->hw_if_index,
-			       VNET_HW_INTERFACE_FLAG_LINK_UP);
+  vnet_error_report (
+    vnet_hw_interface_set_flags (vnm, apif->hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP));
 
   mhash_set_mem (&apm->if_index_by_host_if_name, host_if_name_dup, &if_index,
 		 0);
@@ -885,7 +885,7 @@ af_packet_delete_if (u8 *host_if_name)
   apif = pool_elt_at_index (apm->interfaces, p[0]);
 
   /* bring down the interface */
-  vnet_hw_interface_set_flags (vnm, apif->hw_if_index, 0);
+  vnet_error_report (vnet_hw_interface_set_flags (vnm, apif->hw_if_index, 0));
   if (apif->mode != AF_PACKET_IF_MODE_IP)
     ethernet_delete_interface (vnm, apif->hw_if_index);
   else
