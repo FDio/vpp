@@ -230,7 +230,7 @@ abf_policy_cmd (vlib_main_t * vm,
 		unformat_input_t * main_input, vlib_cli_command_t * cmd)
 {
   unformat_input_t _line_input, *line_input = &_line_input;
-  fib_route_path_t *rpaths = NULL, rpath;
+  fib_route_path_t *rpaths __clib_vec_auto_free = NULL, rpath;
   u32 acl_index, policy_id, is_del;
   dpo_proto_t payload_proto;
   int rv = 0;
@@ -320,8 +320,7 @@ format_abf (u8 * s, va_list * args)
 {
   abf_policy_t *ap = va_arg (*args, abf_policy_t *);
 
-  s = format (s, "abf:[%d]: policy:%d acl:%d",
-	      ap - abf_policy_pool, ap->ap_id, ap->ap_acl);
+  s = format (s, "abf:[%wd]: policy:%d acl:%d", ap - abf_policy_pool, ap->ap_id, ap->ap_acl);
   s = format (s, "\n ");
   if (FIB_NODE_INDEX_INVALID == ap->ap_pl)
     {
