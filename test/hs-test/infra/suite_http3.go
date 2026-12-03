@@ -78,6 +78,10 @@ func (s *Http3Suite) SetupTest(startupConf ...Stanza) {
 		s.LogStartedContainers()
 		s.Skip("Dry run mode = true")
 	}
+
+	// VPP drops packets that wait for arp, so a first connect to the host would wait for a syn
+	// retransmit, which takes longer than the shortest client timeouts
+	vpp.Vppctl("set ip neighbor %s %s %s", s.Interfaces.Tap.Name(), s.HostAddr(), s.Interfaces.Tap.Host.HwAddress)
 }
 
 func (s *Http3Suite) TeardownTest() {
