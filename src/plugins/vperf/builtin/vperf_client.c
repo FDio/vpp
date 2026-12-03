@@ -462,6 +462,7 @@ vp_client_init (vlib_main_t *vm)
 {
   vp_client_main_t *vpcm = &vp_client_main;
   vp_test_worker_t *wrk;
+  clib_error_t *error;
   u32 num_threads;
   int i;
 
@@ -511,7 +512,13 @@ vp_client_init (vlib_main_t *vm)
   session_enable_disable_args_t args = { .is_en = 1,
 					 .rt_engine_type = RT_BACKEND_ENGINE_RULE_TABLE };
   vlib_worker_thread_barrier_sync (vm);
-  vnet_session_enable_disable (vm, &args);
+  error = vnet_session_enable_disable (vm, &args);
+  if (error)
+    {
+      vlib_worker_thread_barrier_release (vm);
+      vnet_error_report (error);
+      return -1;
+    }
 
   /* Turn on the builtin client input nodes */
   foreach_vlib_main ()
