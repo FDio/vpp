@@ -1862,13 +1862,13 @@ sendmmsg (int fd, struct mmsghdr *vmessages, unsigned int vlen, int flags)
 	{
 	  int errno_val = errno;
 	  clib_warning ("LDP<%d>: ERROR: fd %d (0x%x): %s() failed! "
-			"rv %d, errno = %d", getpid (), fd, fd,
-			func_str, size, errno_val);
+			"rv %wd, errno = %d",
+			getpid (), fd, fd, func_str, size, errno_val);
 	  errno = errno_val;
 	}
       else
-	clib_warning ("LDP<%d>: fd %d (0x%x): returning %d (0x%x)",
-		      getpid (), fd, fd, size, size);
+	clib_warning ("LDP<%d>: fd %d (0x%x): returning %wd (0x%wx)", getpid (), fd, fd, size,
+		      size);
     }
   return size;
 }

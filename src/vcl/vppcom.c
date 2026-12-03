@@ -2362,7 +2362,7 @@ vppcom_session_stream_connect (uint32_t session_handle,
 
   rv = vppcom_wait_for_session_state_change (session_index, VCL_STATE_READY,
 					     vcm->cfg.session_timeout);
-  VDBG (0, "session %u [0x%llx]: connect %s!", session_index, session_handle,
+  VDBG (0, "session %u [0x%x]: connect %s!", session_index, session_handle,
 	rv ? "failed" : "succeeded");
   if (rv != VPPCOM_OK)
     return rv;
@@ -4310,9 +4310,10 @@ vppcom_session_attr (uint32_t session_handle, uint32_t op,
 				    vcm->cfg.tx_fifo_size);
 	  *buflen = sizeof (u32);
 
-	  VDBG (2, "VPPCOM_ATTR_GET_TX_FIFO_LEN: %u (0x%x), buflen %d,"
-		" #VPP-TBD#", *(size_t *) buffer, *(size_t *) buffer,
-		*buflen);
+	  VDBG (2,
+		"VPPCOM_ATTR_GET_TX_FIFO_LEN: %wu (0x%wx), buflen %d,"
+		" #VPP-TBD#",
+		*(size_t *) buffer, *(size_t *) buffer, *buflen);
 	}
       else
 	rv = VPPCOM_EINVAL;
@@ -4354,8 +4355,10 @@ vppcom_session_attr (uint32_t session_handle, uint32_t op,
 				vcm->cfg.rx_fifo_size);
 	  *buflen = sizeof (u32);
 
-	  VDBG (2, "VPPCOM_ATTR_GET_RX_FIFO_LEN: %u (0x%x), buflen %d, "
-		"#VPP-TBD#", *(size_t *) buffer, *(size_t *) buffer, *buflen);
+	  VDBG (2,
+		"VPPCOM_ATTR_GET_RX_FIFO_LEN: %wu (0x%wx), buflen %d, "
+		"#VPP-TBD#",
+		*(size_t *) buffer, *(size_t *) buffer, *buflen);
 	}
       else
 	rv = VPPCOM_EINVAL;
@@ -4488,8 +4491,7 @@ vppcom_session_attr (uint32_t session_handle, uint32_t op,
     case VPPCOM_ATTR_SET_COOKIE:
       if (buffer && buflen && (*buflen == sizeof (u64)))
 	{
-	  VDBG (2, "VPPCOM_ATTR_SET_COOKIE: %d, buflen %d, #VPP-TBD#",
-		*(u64 *) buffer, *buflen);
+	  VDBG (2, "VPPCOM_ATTR_SET_COOKIE: %lu, buflen %d, #VPP-TBD#", *(u64 *) buffer, *buflen);
 	}
       else
 	rv = VPPCOM_EINVAL;
@@ -4854,8 +4856,7 @@ vppcom_session_attr (uint32_t session_handle, uint32_t op,
 	  *(u64 *) buffer = tea.app_proto_err_code;
 	  *buflen = sizeof (int);
 	}
-      VDBG (2, "VPPCOM_ATTR_GET_APP_PROTO_ERR_CODE: 0x%lx, buflen %d",
-	    *(int *) buffer, *buflen);
+      VDBG (2, "VPPCOM_ATTR_GET_APP_PROTO_ERR_CODE: 0x%x, buflen %d", *(int *) buffer, *buflen);
       break;
     case VPPCOM_ATTR_SET_APP_PROTO_ERR_CODE:
       if (!(buffer && buflen && (*buflen == sizeof (u64))))

@@ -15,20 +15,17 @@
 
 #define VCL_DBG_ON	1
 
-#define VDBG(_lvl, _fmt, _args...) 					\
-  if (VCL_DBG_ON && vcm->debug > _lvl)					\
-    clib_warning ("vcl<%d:%d>: " _fmt, 					\
-		  vcm->workers[__vcl_worker_index].current_pid, 	\
-		  __vcl_worker_index, ##_args)
+#define VDBG(_lvl, _fmt, _args...)                                                                 \
+  if (VCL_DBG_ON && vcm->debug > _lvl)                                                             \
+  clib_warning ("vcl<%d:%wu>: " _fmt, vcm->workers[__vcl_worker_index].current_pid,                \
+		__vcl_worker_index, ##_args)
 
-#define VWRN(_fmt, _args...)						\
-  clib_warning ("vcl<%d:%d>: " _fmt,		 			\
-                vcm->workers[__vcl_worker_index].current_pid, 		\
-                __vcl_worker_index, ##_args)
+#define VWRN(_fmt, _args...)                                                                       \
+  clib_warning ("vcl<%d:%wu>: " _fmt, vcm->workers[__vcl_worker_index].current_pid,                \
+		__vcl_worker_index, ##_args)
 
-#define VERR(_fmt, _args...)						\
-  clib_warning ("vcl<%d:%d>: ERROR " _fmt, 		 		\
-                vcm->workers[__vcl_worker_index].current_pid, 		\
+#define VERR(_fmt, _args...)                                                                       \
+  clib_warning ("vcl<%d:%wu>: ERROR " _fmt, vcm->workers[__vcl_worker_index].current_pid,          \
 		__vcl_worker_index, ##_args)
 
 #define VCFG_DBG(_lvl, _fmt, _args...)                                        \
