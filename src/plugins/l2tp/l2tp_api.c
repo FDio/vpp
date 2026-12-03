@@ -33,13 +33,12 @@ send_sw_if_l2tpv3_tunnel_details (vpe_api_main_t * am,
 				  l2t_main_t * lm, u32 context)
 {
   vl_api_sw_if_l2tpv3_tunnel_details_t *mp;
-  u8 *if_name = NULL;
+  u8 *if_name __clib_vec_auto_free = NULL;
   vnet_sw_interface_t *si = NULL;
 
   si = vnet_get_hw_sw_interface (lm->vnet_main, s->hw_if_index);
 
-  if_name = format (if_name, "%U",
-		    format_vnet_sw_interface_name, lm->vnet_main, si);
+  if_name = format (if_name, "%U%c", format_vnet_sw_interface_name, lm->vnet_main, si, 0);
 
   mp = vl_msg_api_alloc (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
