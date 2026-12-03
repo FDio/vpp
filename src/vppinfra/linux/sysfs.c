@@ -199,7 +199,7 @@ clib_sysfs_get_surplus_hugepages (int numa_node, int log2_page_size, int *v)
 				       v);
 }
 
-clib_error_t *
+__clib_export clib_error_t *
 clib_sysfs_prealloc_hugepages (int numa_node, int log2_page_size, int nr)
 {
   clib_error_t *error = 0;
