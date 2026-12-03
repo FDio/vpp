@@ -68,9 +68,8 @@ format_half_ip6_address (u8 * s, va_list * va)
 {
   u64 v = clib_net_to_host_u64 (va_arg (*va, u64));
 
-  return format (s, "%04x:%04x:%04x:%04x",
-		 v >> 48, (v >> 32) & 0xffff, (v >> 16) & 0xffff, v & 0xffff);
-
+  return format (s, "%04lx:%04lx:%04lx:%04lx", v >> 48, (v >> 32) & 0xffff, (v >> 16) & 0xffff,
+		 v & 0xffff);
 }
 
 u8 *
