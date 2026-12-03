@@ -2147,17 +2147,25 @@ tls_openssl_init (vlib_main_t * vm)
   tls_openssl_set_ciphers
     ("ALL:!ADH:!LOW:!EXP:!MD5:!RC4-SHA:!DES-CBC3-SHA:@STRENGTH");
 
-  if (tls_init_ca_chain ())
-    {
-      clib_warning ("failed to initialize TLS CA chain");
-      return 0;
-    }
-
   return error;
 }
 VLIB_INIT_FUNCTION (tls_openssl_init) =
 {
   .runs_after = VLIB_INITS("tls_init"),
+};
+
+static clib_error_t *
+tls_openssl_main_loop_enter (vlib_main_t *vm)
+{
+  /* Load the ca chain only now, as the tls startup config that configures it is parsed after
+   * the init functions run. Don't fail, errors here would skip the remaining functions */
+  if (tls_init_ca_chain ())
+    clib_warning ("failed to initialize TLS CA chain");
+  return 0;
+}
+
+VLIB_MAIN_LOOP_ENTER_FUNCTION (tls_openssl_main_loop_enter) = {
+  .runs_before = VLIB_INITS ("start_workers"),
 };
 
 static clib_error_t *

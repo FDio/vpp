@@ -23,6 +23,25 @@ func init() {
 		TlsPicotlsAlpnEmptyServerListTest, TlsPicotlsAlpnEmptyClientListTest, TlsPeerCertCloseTest, TlsIpSanTest,
 		TlsDtlsLostFlightTest, TlsDtlsPeerCloseTest, TlsServerNameTest)
 	RegisterTlsTapTests(TlsFinDrainTest)
+	RegisterVethStartupTests(TlsUseTestCertInCaTest)
+}
+
+// The ca store honors the tls startup config, which is parsed after the engines init
+func TlsUseTestCertInCaTest(s *VethsSuite) {
+	var tlsConfig Stanza
+	tlsConfig.NewStanza("tls").Append("use-test-cert-in-ca").Close()
+	s.SetupTest(tlsConfig)
+
+	serverVpp := s.Containers.ServerVpp.VppInstance
+	clientVpp := s.Containers.ClientVpp.VppInstance
+	uri := "tls://" + JoinHostPort(s.Interfaces.Server.Ip4AddressString(), s.Ports.Port1)
+
+	AssertContains(serverVpp.Vppctl("test tls server uri "+uri), "server started")
+	// without a ca-cert, the client verifies the server's test certificate with the default store
+	o := clientVpp.Vppctl("test tls client verify peer uri " + uri)
+	Log(o)
+	AssertNotContains(o, "connect error")
+	AssertContains(o, "TLS version:")
 }
 
 func TlsIpSanTest(s *TlsSuite) {
