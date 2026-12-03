@@ -1134,19 +1134,26 @@ func vppConnectProxyClientCheckCleanup(s *MasqueSuite) {
 }
 
 func vppConnectProxyServerCheckCleanup(s *MasqueSuite, IsHttp3 bool) {
-	o := s.Containers.VppServer.VppInstance.Vppctl("show session verbose")
+	serverVpp := s.Containers.VppServer.VppInstance
+	// Unfiltered verbose output can omit a worker with many TCP sessions in TIME_WAIT.
+	h2Sessions, h3Sessions := 0, 0
+	for thread := 0; thread <= serverVpp.CpuConfig.NumWorkers; thread++ {
+		o := serverVpp.Vppctl("show session thread %d proto http verbose force-print", thread)
+		h2Sessions += strings.Count(o, "[H2]")
+		h3Sessions += strings.Count(o, "[H3]")
+	}
 	if IsHttp3 {
-		if strings.Count(o, "[H3]") != 2 {
+		if h3Sessions != 2 {
 			s.SkipIfWrongWorkerThread("unexpected HTTP/3 sessions after cleanup")
 		}
-		AssertEqual(2, strings.Count(o, "[H3]"), "there should be http/3 connection session and parent stream")
+		AssertEqual(2, h3Sessions, "there should be http/3 connection session and parent stream")
 	} else {
-		if strings.Count(o, "[H2]") != 1 {
+		if h2Sessions != 1 {
 			s.SkipIfWrongWorkerThread("unexpected HTTP/2 sessions after cleanup")
 		}
-		AssertEqual(1, strings.Count(o, "[H2]"), "there should be http/2 connection session")
+		AssertEqual(1, h2Sessions, "there should be http/2 connection session")
 	}
-	h2Stats := s.Containers.VppServer.VppInstance.Vppctl("show http stats")
+	h2Stats := serverVpp.Vppctl("show http stats")
 	streamsOpened := 0
 	streamsClosed := 0
 	lines := strings.SplitSeq(h2Stats, "\n")
