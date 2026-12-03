@@ -37,7 +37,7 @@ snort_client_disconnect (vlib_main_t *vm, u32 client_index)
     }
 
   clib_file_del_by_index (&file_main, c->file_index);
-  clib_socket_close (&c->socket);
+  vnet_error_report (clib_socket_close (&c->socket));
   clib_fifo_free (c->msg_queue);
   vec_free (c->qpairs);
   pool_put (sm->clients, c);
@@ -106,8 +106,8 @@ snort_msg_get_input (daq_vpp_msg_req_t *req, snort_client_msg_queue_elt *e)
   e->fds[0] = si->shm_fd;
   e->n_fds = 1;
 
-  log_debug ("input_index %u num_qpairs %u shm_size %u fd %d", r->input_index,
-	     r->num_qpairs, r->shm_size, e->fds[0]);
+  log_debug ("input_index %u num_qpairs %u shm_size %lu fd %d", r->input_index, r->num_qpairs,
+	     r->shm_size, e->fds[0]);
 }
 
 static void
@@ -198,7 +198,7 @@ snort_conn_fd_read_ready (clib_file_t *uf)
   clib_error_t *err;
   daq_vpp_msg_req_t req;
 
-  log_debug ("fd_read_ready: client %u", uf->private_data);
+  log_debug ("fd_read_ready: client %lu", uf->private_data);
 
   err = clib_socket_recvmsg (&c->socket, &req, sizeof (req), 0, 0);
   if (err)
@@ -249,7 +249,7 @@ snort_conn_fd_write_ready (clib_file_t *uf)
   snort_client_t *c;
   snort_client_msg_queue_elt *e;
 
-  log_debug ("fd_write_ready: client %u", uf->private_data);
+  log_debug ("fd_write_ready: client %lu", uf->private_data);
 
   if (pool_is_free_index (sm->clients, uf->private_data))
     {
@@ -269,7 +269,7 @@ snort_conn_fd_write_ready (clib_file_t *uf)
 clib_error_t *
 snort_conn_fd_error (clib_file_t *uf)
 {
-  log_debug ("fd_error: client %u", uf->private_data);
+  log_debug ("fd_error: client %lu", uf->private_data);
   return 0;
 }
 

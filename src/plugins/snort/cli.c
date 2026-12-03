@@ -260,21 +260,19 @@ snort_show_instances_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 			   1 << qp->log2_queue_size, qp->n_free_descs);
 	  vlib_cli_output (vm, "    client: %d", qp->client_index);
 	  vlib_cli_output (vm, "    cleanup needed: %d", qp->cleanup_needed);
-	  vlib_cli_output (vm,
-			   "    enqueue: ring_offset %u event_fd %d head %lu",
-			   (u8 *) qp->enq_ring - (u8 *) si->shm_base,
-			   qp->enq_fd, qp->hdr->enq.head);
-	  vlib_cli_output (
-	    vm, "    dequeue: ring_offset %u event_fd %d head %lu tail %lu",
-	    (u8 *) qp->deq_ring - (u8 *) si->shm_base, qp->deq_fd,
-	    qp->hdr->deq.head, qp->deq_tail);
+	  vlib_cli_output (vm, "    enqueue: ring_offset %wu event_fd %d head %lu",
+			   (u8 *) qp->enq_ring - (u8 *) si->shm_base, qp->enq_fd,
+			   qp->hdr->enq.head);
+	  vlib_cli_output (vm, "    dequeue: ring_offset %wu event_fd %d head %lu tail %lu",
+			   (u8 *) qp->deq_ring - (u8 *) si->shm_base, qp->deq_fd, qp->hdr->deq.head,
+			   qp->deq_tail);
 
 	  vlib_cli_output (vm,
-			   "    empty-buf-queue: ring_offset %u ring_size %u "
+			   "    empty-buf-queue: ring_offset %wu ring_size %u "
 			   "head %lu tail %lu",
 			   (u8 *) qp->empty_buf_ring - (u8 *) si->shm_base,
-			   1 << qp->log2_empty_buf_queue_size,
-			   qp->hdr->deq.empty_buf_head, qp->empty_buf_tail);
+			   1 << qp->log2_empty_buf_queue_size, qp->hdr->deq.empty_buf_head,
+			   qp->empty_buf_tail);
 
 	  for (u32 i = 0; i < DAQ_VPP_MAX_DAQ_VERDICT; i++)
 	    if (qp->n_packets_by_verdict[i])
@@ -371,11 +369,11 @@ snort_show_clients_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   snort_main_t *sm = &snort_main;
   snort_client_t *c;
 
-  vlib_cli_output (vm, "number of clients: %d", pool_elts (sm->clients));
+  vlib_cli_output (vm, "number of clients: %wd", pool_elts (sm->clients));
   pool_foreach (c, sm->clients)
     {
       snort_client_qpair_t *cqp;
-      vlib_cli_output (vm, "Client %u", c - sm->clients);
+      vlib_cli_output (vm, "Client %wu", c - sm->clients);
       vlib_cli_output (vm, "  DAQ version: %U", format_snort_daq_version,
 		       c->daq_version);
       vlib_cli_output (vm, "  number of intstances: %u", c->n_instances);
