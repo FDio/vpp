@@ -120,6 +120,29 @@ def ppc(headline, capture, limit=10):
     return "%s\n%s%s" % (headline, body, tail)
 
 
+def split_trace_by_node(trace, node):
+    """Split "show trace" output by packet, filtered by node.
+
+    Return the text that the node added to the trace of each packet that
+    went through it, one string per packet.
+    """
+    res = []
+    for packet in re.split(r"\nPacket \d+\n", trace)[1:]:
+        text = None
+        for line in packet.splitlines():
+            m = re.match(r"^\d{2}:\d{2}:\d{2}:\d+: (\S+)$", line)
+            if m:
+                if text is not None:
+                    break
+                if m.group(1) == node:
+                    text = []
+            elif text is not None:
+                text.append(line)
+        if text is not None:
+            res.append("\n".join(text))
+    return res
+
+
 def ip4_range(ip4, s, e):
     tmp = ip4.rsplit(".", 1)[0]
     return ("%s.%d" % (tmp, i) for i in range(s, e))
