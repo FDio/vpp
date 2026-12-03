@@ -140,6 +140,8 @@ lcp_router_lip_ts_check (nl_msg_info_t *msg_info, lcp_itf_pair_t *lip)
   return -1;
 }
 
+static void lcp_router_ip4_flush_itf (u32 sw_if_index);
+
 static void
 lcp_router_link_del (struct rtnl_link *rl, void *ctx)
 {
@@ -164,6 +166,12 @@ lcp_router_link_del (struct rtnl_link *rl, void *ctx)
 
       LCP_ROUTER_INFO ("delete link: %s - %U", rtnl_link_get_type (rl),
 		       format_vnet_sw_if_index_name, vnet_get_main (), phy_sw_if_index);
+
+      /* the kernel removed the IPv4 routes through the link silently; if the
+       * link was not seen going down first (e.g. VPP side already down),
+       * they are still in the FIB. Remove them while the interface exists. */
+      lcp_router_ip4_flush_itf (phy_sw_if_index);
+
       lcp_itf_pair_delete (phy_sw_if_index);
 
       if (rtnl_link_is_vlan (rl))
@@ -320,6 +328,49 @@ static void lcp_router_table_flush (lcp_router_table_t *nlt,
 				    u32 *sw_if_index_to_bool,
 				    fib_source_t source);
 
+/*
+ * When an interface goes down or is deleted, the kernel removes the IPv4
+ * routes through it without sending RTM_DELROUTE, in every table: also the
+ * routes leaked into other VRFs (e.g. BGP VPN import), not only the routes
+ * in the interface's own table. Remove the paths through the interface
+ * from all the linux-cp IPv4 tables, before the interface can be deleted.
+ * Otherwise they stay in the FIB, and once the interface is gone those
+ * entries keep a path through a deleted interface.
+ */
+static void
+lcp_router_ip4_flush_itf (u32 sw_if_index)
+{
+  const fib_source_t srcs[] = { lcp_rt_fib_src, lcp_rt_fib_src_dynamic };
+  u32 *sw_if_index_to_bool = NULL;
+  index_t *nltis = NULL, *nlti;
+  lcp_router_table_t *nlt;
+  int ii;
+
+  vec_validate_init_empty (sw_if_index_to_bool, sw_if_index, false);
+  sw_if_index_to_bool[sw_if_index] = true;
+
+  pool_foreach (nlt, lcp_router_table_pool)
+    {
+      if (FIB_PROTOCOL_IP4 == nlt->nlt_proto)
+	vec_add1 (nltis, nlt - lcp_router_table_pool);
+    }
+
+  vec_foreach (nlti, nltis)
+    {
+      for (ii = 0; ii < ARRAY_LEN (srcs); ii++)
+	{
+	  /* the flush unlocks the table per route and may free it */
+	  if (pool_is_free_index (lcp_router_table_pool, *nlti))
+	    break;
+	  lcp_router_table_flush (pool_elt_at_index (lcp_router_table_pool, *nlti),
+				  sw_if_index_to_bool, srcs[ii]);
+	}
+    }
+
+  vec_free (nltis);
+  vec_free (sw_if_index_to_bool);
+}
+
 static void
 lcp_router_link_add (struct rtnl_link *rl, void *ctx)
 {
@@ -368,33 +419,9 @@ lcp_router_link_add (struct rtnl_link *rl, void *ctx)
 	   * kernel, affected IPv4 routes need to be manually removed from the
 	   * FIB. The behavior is different for IPv6 routes. Explicit
 	   * RTM_DELROUTE messages are sent about IPv6 routes being removed.
+	   * The kernel does it in every table, not only in the interface's.
 	   */
-	  u32 fib_index;
-	  lcp_router_table_t *nlt;
-
-	  fib_index = fib_table_get_index_for_sw_if_index (
-	    FIB_PROTOCOL_IP4, lip->lip_phy_sw_if_index);
-
-	  pool_foreach (nlt, lcp_router_table_pool)
-	    {
-	      if (fib_index == nlt->nlt_fib_index &&
-		  FIB_PROTOCOL_IP4 == nlt->nlt_proto)
-		{
-		  u32 *sw_if_index_to_bool = NULL;
-
-		  vec_validate_init_empty (sw_if_index_to_bool,
-					   lip->lip_phy_sw_if_index, false);
-		  sw_if_index_to_bool[lip->lip_phy_sw_if_index] = true;
-
-		  lcp_router_table_flush (nlt, sw_if_index_to_bool,
-					  lcp_rt_fib_src);
-		  lcp_router_table_flush (nlt, sw_if_index_to_bool,
-					  lcp_rt_fib_src_dynamic);
-
-		  vec_free (sw_if_index_to_bool);
-		  break;
-		}
-	    }
+	  lcp_router_ip4_flush_itf (lip->lip_phy_sw_if_index);
 	}
 
       LCP_ROUTER_DBG ("link: %s (%d) -> %U/%U %s", rtnl_link_get_name (rl),
