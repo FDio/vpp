@@ -480,7 +480,7 @@ pool_cache_test_verify_conservation (vlib_pool_cache_t *c)
 	}
       if (idx != VLIB_POOL_CACHE_INVALID_INDEX)
 	{
-	  error = clib_error_return (0, "thread %u free-list count is shorter than its chain",
+	  error = clib_error_return (0, "thread %wu free-list count is shorter than its chain",
 				     pt - c->per_thread);
 	  goto unlock;
 	}

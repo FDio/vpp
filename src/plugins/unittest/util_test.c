@@ -96,8 +96,8 @@ leak_memory_fn (void *args)
 {
   u8 *p = 0;
   vec_validate (p, 100);
-  p = 0;
-  return 0;
+  /* leaked on purpose, nobody joins the thread to get it */
+  return p;
 }
 
 static clib_error_t *

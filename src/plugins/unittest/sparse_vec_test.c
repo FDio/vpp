@@ -21,7 +21,7 @@ test_sparse_vec_lookup (void)
 
       if (is_member != (i == 42))
 	{
-	  error = clib_error_return (0, "sparse_vec_index failed for sparse index %u: index %u", i,
+	  error = clib_error_return (0, "sparse_vec_index failed for sparse index %u: index %wu", i,
 				     index);
 	  goto done;
 	}
@@ -62,7 +62,7 @@ test_sparse_vec_insert (void)
 	      error =
 		clib_error_return (0,
 				   "sparse_vec_validate failed after inserting %u: key %u has "
-				   "index %u and value %d",
+				   "index %wu and value %d",
 				   members[i].sparse_index, members[j].sparse_index, index,
 				   index == SPARSE_VEC_INVALID_INDEX ? 0 : vec_elt (spv, index));
 	      goto done;
@@ -94,7 +94,7 @@ test_sparse_vec_index2_pair (int *spv, u32 si0, u32 si1)
   if (i0 != expected0 || i1 != expected1)
     return clib_error_return (0,
 			      "sparse_vec_index2 failed for sparse indices %u and %u: got %u and "
-			      "%u, expected %u and %u",
+			      "%u, expected %wu and %wu",
 			      si0, si1, i0, i1, expected0, expected1);
 
   return 0;

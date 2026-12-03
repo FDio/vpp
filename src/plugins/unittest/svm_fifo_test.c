@@ -263,8 +263,7 @@ sfifo_test_fifo1 (vlib_main_t * vm, unformat_input_t * input)
       else
 	rv = svm_fifo_enqueue_with_offset (f, offset, sizeof (u32), data);
       if (verbose)
-	vlib_cli_output (vm, "add [%d] [%d, %d]", 2 * i + 1, offset,
-			 offset + sizeof (u32));
+	vlib_cli_output (vm, "add [%d] [%d, %wd]", 2 * i + 1, offset, offset + sizeof (u32));
       if (rv)
 	{
 	  clib_warning ("enqueue returned %d", rv);
@@ -312,8 +311,7 @@ sfifo_test_fifo1 (vlib_main_t * vm, unformat_input_t * input)
       data = (u8 *) (test_data + (2 * i + 0));
       rv = svm_fifo_enqueue_with_offset (f, offset, sizeof (u32), data);
       if (verbose)
-	vlib_cli_output (vm, "add [%d] [%d, %d]", 2 * i, offset,
-			 offset + sizeof (u32));
+	vlib_cli_output (vm, "add [%d] [%d, %wd]", 2 * i, offset, offset + sizeof (u32));
       if (rv)
 	{
 	  clib_warning ("enqueue returned %d", rv);
@@ -374,8 +372,7 @@ sfifo_test_fifo1 (vlib_main_t * vm, unformat_input_t * input)
       data = (u8 *) (test_data + (2 * i + 1));
       rv = svm_fifo_enqueue_with_offset (f, offset, sizeof (u32), data);
       if (verbose)
-	vlib_cli_output (vm, "add [%d] [%d, %d]", 2 * i + 1, offset,
-			 offset + sizeof (u32));
+	vlib_cli_output (vm, "add [%d] [%d, %wd]", 2 * i + 1, offset, offset + sizeof (u32));
       if (rv)
 	{
 	  clib_warning ("enqueue returned %d", rv);
@@ -415,8 +412,7 @@ sfifo_test_fifo1 (vlib_main_t * vm, unformat_input_t * input)
       data = (u8 *) (test_data + (2 * i + 1));
       rv = svm_fifo_enqueue_with_offset (f, offset, sizeof (u32), data);
       if (verbose)
-	vlib_cli_output (vm, "add [%d] [%d, %d]", 2 * i + 1, offset,
-			 offset + sizeof (u32));
+	vlib_cli_output (vm, "add [%d] [%d, %wd]", 2 * i + 1, offset, offset + sizeof (u32));
       if (rv)
 	{
 	  clib_warning ("enqueue returned %d", rv);
@@ -569,8 +565,8 @@ sfifo_test_fifo3 (vlib_main_t * vm, unformat_input_t * input)
   u32 len_this_chunk, seed = 0xdeaddabe, j, total_size = 2 << 10;
   u32 fifo_size = (4 << 10) + 1, fifo_initial_offset = 0;
   fifo_segment_main_t _fsm = { 0 }, *fsm = &_fsm;
-  u8 *data_pattern = 0, *data_buf = 0;
-  test_pattern_t *tp, *generate = 0;
+  u8 *data_pattern __clib_vec_auto_free = 0, *data_buf = 0;
+  test_pattern_t *tp, *generate __clib_vec_auto_free = 0;
   fifo_segment_t *fs;
   svm_fifo_t *f;
   int i, rv;
@@ -781,7 +777,6 @@ sfifo_test_fifo3 (vlib_main_t * vm, unformat_input_t * input)
 
   ft_fifo_free (fs, f);
   ft_fifo_segment_free (fsm, fs);
-  vec_free (data_pattern);
   vec_free (data_buf);
 
   return 0;
@@ -792,7 +787,7 @@ sfifo_test_fifo4 (vlib_main_t * vm, unformat_input_t * input)
 {
   u32 fifo_size = 6 << 10, fifo_initial_offset = 1e9, test_n_bytes = 5000, j;
   fifo_segment_main_t _fsm = { 0 }, *fsm = &_fsm;
-  u8 *test_data = 0, *data_buf = 0;
+  u8 *test_data __clib_vec_auto_free = 0, *data_buf = 0;
   int i, rv, verbose = 0;
   fifo_segment_t *fs;
   svm_fifo_t *f;
@@ -829,7 +824,7 @@ sfifo_test_fifo4 (vlib_main_t * vm, unformat_input_t * input)
       rv = svm_fifo_enqueue_with_offset (
 	f, fifo_initial_offset + i - f->shr->tail, sizeof (u8), &test_data[i]);
       if (verbose)
-	vlib_cli_output (vm, "add [%d] [%d, %d]", i, i, i + sizeof (u8));
+	vlib_cli_output (vm, "add [%d] [%d, %wd]", i, i, i + sizeof (u8));
       if (rv)
 	SFIFO_TEST (0, "enqueue returned %d", rv);
     }
@@ -847,7 +842,6 @@ sfifo_test_fifo4 (vlib_main_t * vm, unformat_input_t * input)
 
   ft_fifo_free (fs, f);
   ft_fifo_segment_free (fsm, fs);
-  vec_free (test_data);
   return 0;
 }
 
@@ -871,7 +865,7 @@ sfifo_test_fifo5 (vlib_main_t * vm, unformat_input_t * input)
 {
   fifo_segment_main_t _fsm = { 0 }, *fsm = &_fsm;
   u32 fifo_size = 401, j = 0, offset = 200;
-  u8 *test_data = 0, *data_buf = 0;
+  u8 *test_data __clib_vec_auto_free = 0, *data_buf = 0;
   int i, rv, verbose = 0;
   ooo_segment_t *ooo_seg;
   svm_fifo_enq_args_t args = {};
@@ -1004,7 +998,6 @@ sfifo_test_fifo5 (vlib_main_t * vm, unformat_input_t * input)
 
   ft_fifo_free (fs, f);
   ft_fifo_segment_free (fsm, fs);
-  vec_free (test_data);
   return 0;
 }
 
@@ -1017,7 +1010,7 @@ sfifo_test_fifo6 (vlib_main_t * vm, unformat_input_t * input)
   fifo_segment_main_t _fsm = { 0 }, *fsm = &_fsm;
   u32 fifo_size = 101, n_test_bytes = 100;
   int i, j, rv, __clib_unused verbose = 0;
-  u8 *test_data = 0, *data_buf = 0;
+  u8 *test_data __clib_vec_auto_free = 0, *data_buf __clib_vec_auto_free = 0;
   ooo_segment_t *ooo_seg;
   fifo_segment_t *fs;
   svm_fifo_t *f;
@@ -1089,8 +1082,6 @@ sfifo_test_fifo6 (vlib_main_t * vm, unformat_input_t * input)
   /*
    * Cleanup
    */
-  vec_free (test_data);
-  vec_free (data_buf);
   ft_fifo_free (fs, f);
   ft_fifo_segment_free (fsm, fs);
   return 0;
@@ -1105,7 +1096,7 @@ sfifo_test_fifo7 (vlib_main_t * vm, unformat_input_t * input)
   fifo_segment_main_t _fsm = { 0 }, *fsm = &_fsm;
   u32 fifo_size = 101, n_iterations = 100;
   int i, j, rv, __clib_unused verbose = 0;
-  u8 *test_data = 0, *data_buf = 0;
+  u8 *test_data __clib_vec_auto_free = 0, *data_buf __clib_vec_auto_free = 0;
   u64 n_test_bytes = 100;
   fifo_segment_t *fs;
   svm_fifo_t *f;
@@ -1144,8 +1135,8 @@ sfifo_test_fifo7 (vlib_main_t * vm, unformat_input_t * input)
 	  svm_fifo_enqueue_with_offset (f, j, 1, &test_data[j]);
 	  rv = svm_fifo_n_ooo_segments (f);
 	  if (rv != (n_test_bytes - j) / 2 + 1)
-	    SFIFO_TEST (0, "number of ooo segments expected %u is %u",
-			(n_test_bytes - j) / 2 + 1, rv);
+	    SFIFO_TEST (0, "number of ooo segments expected %lu is %u", (n_test_bytes - j) / 2 + 1,
+			rv);
 	}
 
       svm_fifo_enqueue_with_offset (f, 1, n_test_bytes - 1, &test_data[1]);
@@ -1170,8 +1161,6 @@ sfifo_test_fifo7 (vlib_main_t * vm, unformat_input_t * input)
   /*
    * Cleanup
    */
-  vec_free (test_data);
-  vec_free (data_buf);
   ft_fifo_free (fs, f);
   ft_fifo_segment_free (fsm, fs);
   return 0;
@@ -1186,7 +1175,7 @@ sfifo_test_fifo_large (vlib_main_t * vm, unformat_input_t * input)
   u32 n_iterations = 100, n_bytes_per_iter, half, fifo_size;
   fifo_segment_main_t _fsm = { 0 }, *fsm = &_fsm;
   int i, j, rv, __clib_unused verbose = 0;
-  u8 *test_data = 0, *data_buf = 0;
+  u8 *test_data __clib_vec_auto_free = 0, *data_buf __clib_vec_auto_free = 0;
   u64 n_test_bytes = 100;
   fifo_segment_t *fs;
   svm_fifo_t *f;
@@ -1928,7 +1917,7 @@ sfifo_test_fifo_reservation (vlib_main_t *vm, unformat_input_t *input)
   const u32 first_len = 3000, second_len = 6000;
   svm_fifo_seg_t segs[8];
   svm_fifo_seg_t legacy[8];
-  u8 *expected = 0, *actual = 0;
+  u8 *expected __clib_vec_auto_free = 0, *actual __clib_vec_auto_free = 0;
   fifo_segment_t *fs;
   svm_fifo_t *f;
   u32 copied, i, n_chunks, head, tail;
@@ -2031,8 +2020,6 @@ sfifo_test_fifo_reservation (vlib_main_t *vm, unformat_input_t *input)
 
   ft_fifo_free (fs, f);
   ft_fifo_segment_free (fsm, fs);
-  vec_free (expected);
-  vec_free (actual);
   return 0;
 }
 
@@ -2544,7 +2531,7 @@ sfifo_test_fifo_segment_hello_world (int verbose)
 {
   fifo_segment_create_args_t _a, *a = &_a;
   fifo_segment_main_t *sm = &segment_main;
-  u8 *test_data, *retrieved_data = 0;
+  u8 *test_data __clib_vec_auto_free = 0, *retrieved_data __clib_vec_auto_free = 0;
   fifo_segment_t *fs;
   svm_fifo_t *f;
   int rv;
@@ -2580,8 +2567,6 @@ sfifo_test_fifo_segment_hello_world (int verbose)
   SFIFO_TEST (!memcmp (retrieved_data, test_data, vec_len (test_data)),
 	      "data should be identical");
 
-  vec_free (test_data);
-  vec_free (retrieved_data);
   vec_free (a->new_segment_indices);
   fifo_segment_free_fifo (fs, f);
   fifo_segment_delete (sm, fs);
@@ -2939,7 +2924,7 @@ sfifo_test_fifo_segment_master_slave (int verbose)
   fifo_segment_main_t *sm = &segment_main;
   fifo_segment_t *sp;
   svm_fifo_t *f;
-  u8 *test_data;
+  u8 *test_data __clib_vec_auto_free = 0;
   u32 *result;
   int rv, i;
   pid_t pid;
@@ -2982,7 +2967,6 @@ sfifo_test_fifo_segment_master_slave (int verbose)
   SFIFO_TEST (*result == 0, "slave reported no error");
 
   vec_free (a->new_segment_indices);
-  vec_free (test_data);
   fifo_segment_free_fifo (sp, f);
   fifo_segment_delete (sm, sp);
   return 0;
@@ -2995,7 +2979,7 @@ sfifo_test_fifo_segment_mempig (int verbose)
   fifo_segment_main_t *sm = &segment_main;
   fifo_segment_t *sp;
   svm_fifo_t *f;
-  svm_fifo_t **flist = 0;
+  svm_fifo_t **flist __clib_vec_auto_free = 0;
   int rv;
   int i;
 

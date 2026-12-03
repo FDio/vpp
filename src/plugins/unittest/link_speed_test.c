@@ -37,8 +37,7 @@ static clib_error_t *
 link_speed_test_admin_up_down (vnet_main_t *vnm, u32 hw_if_index, u32 flags)
 {
   u32 hw_flags = (flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP) ? VNET_HW_INTERFACE_FLAG_LINK_UP : 0;
-  vnet_hw_interface_set_flags (vnm, hw_if_index, hw_flags);
-  return 0;
+  return vnet_hw_interface_set_flags (vnm, hw_if_index, hw_flags);
 }
 
 static clib_error_t *
@@ -81,8 +80,10 @@ link_speed_test_create_interface (vlib_main_t *vm)
   /* Populate supported speeds: 10G, 25G, 100G */
   hw->supported_link_speeds = VNET_HW_IF_SPEED_10G | VNET_HW_IF_SPEED_25G | VNET_HW_IF_SPEED_100G;
 
-  vnet_hw_interface_set_flags (vnm, tm->hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP);
-  vnet_sw_interface_set_flags (vnm, tm->sw_if_index, VNET_SW_INTERFACE_FLAG_ADMIN_UP);
+  vnet_error_report (
+    vnet_hw_interface_set_flags (vnm, tm->hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP));
+  vnet_error_report (
+    vnet_sw_interface_set_flags (vnm, tm->sw_if_index, VNET_SW_INTERFACE_FLAG_ADMIN_UP));
 
   return 0;
 }
@@ -93,8 +94,8 @@ link_speed_test_delete_interface (void)
   link_speed_test_main_t *tm = &link_speed_test_main;
   vnet_main_t *vnm = vnet_get_main ();
 
-  vnet_sw_interface_set_flags (vnm, tm->sw_if_index, 0);
-  vnet_hw_interface_set_flags (vnm, tm->hw_if_index, 0);
+  vnet_error_report (vnet_sw_interface_set_flags (vnm, tm->sw_if_index, 0));
+  vnet_error_report (vnet_hw_interface_set_flags (vnm, tm->hw_if_index, 0));
   ethernet_delete_interface (vnm, tm->hw_if_index);
 
   clib_memset (tm, 0, sizeof (*tm));

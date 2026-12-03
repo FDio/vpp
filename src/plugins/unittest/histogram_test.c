@@ -72,8 +72,8 @@ histogram_gen_command_fn (vlib_main_t *vm, unformat_input_t *input,
       // Debug: Print every 100th entry or last few entries
       if (i % 100 == 0 || i >= count - 5)
 	{
-	  clib_warning ("DEBUG: Entry %u - value: %u, bin: %u (2^%u = %u)", i,
-			value, bin, min_exp + bin, 1ULL << (min_exp + bin));
+	  clib_warning ("DEBUG: Entry %u - value: %u, bin: %u (2^%u = %llu)", i, value, bin,
+			min_exp + bin, 1ULL << (min_exp + bin));
 	}
 
       vlib_process_suspend (vm, 1e-6 * interval_usec);

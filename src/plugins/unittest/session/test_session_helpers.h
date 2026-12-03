@@ -177,7 +177,8 @@ session_create_lookpback (u32 table_id, u32 *sw_if_index, ip4_address_t *intf_ad
       ip_table_bind (FIB_PROTOCOL_IP4, *sw_if_index, table_id);
     }
 
-  vnet_sw_interface_set_flags (vnet_get_main (), *sw_if_index, VNET_SW_INTERFACE_FLAG_ADMIN_UP);
+  vnet_error_report (
+    vnet_sw_interface_set_flags (vnet_get_main (), *sw_if_index, VNET_SW_INTERFACE_FLAG_ADMIN_UP));
 
   if (ip4_add_del_interface_address (vlib_get_main (), *sw_if_index, intf_addr, 24, 0))
     {
@@ -194,7 +195,7 @@ session_delete_loopback (u32 sw_if_index)
   /* fails spectacularly  */
   /* vnet_delete_loopback_interface (sw_if_index); */
 
-  vnet_sw_interface_set_flags (vnet_get_main (), sw_if_index, 0);
+  vnet_error_report (vnet_sw_interface_set_flags (vnet_get_main (), sw_if_index, 0));
 }
 
 static inline void

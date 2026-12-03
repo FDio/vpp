@@ -728,7 +728,7 @@ segment_manager_test_prealloc_hdrs (vlib_main_t * vm,
 					&fs_index);
   sm = segment_manager_get (sm_index);
 
-  SEG_MGR_TEST ((sm != 0), "seg manager is valid", sm);
+  SEG_MGR_TEST ((sm != 0), "seg manager is valid");
 
   fs = segment_manager_get_segment (sm, fs_index);
   SEG_MGR_TEST (fifo_segment_num_free_fifos (fs) == prealloc_hdrs,
@@ -752,7 +752,9 @@ segment_manager_test (vlib_main_t * vm,
 					 .rt_engine_type =
 					   RT_BACKEND_ENGINE_RULE_TABLE };
 
-  vnet_session_enable_disable (vm, &args);
+  clib_error_t *error = vnet_session_enable_disable (vm, &args);
+  if (error)
+    return error;
 
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     {
