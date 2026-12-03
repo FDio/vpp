@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "b092c8fd_864a88cd",
+        "filename": "test/hs-test/http1_test.go",
+        "patchSetId": 3
+      },
+      "lineNbr": 3717,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-03T22:41:59Z",
+      "side": 1,
+      "message": "Could we split after the first byte when next starts with \\r\\n? The midpoint sends both bytes together, and the exhaustive sweep tests a lone \\r on a connection dedicated to that request form. Splitting after \\r here preserves coverage of the parser waiting for \\n on a keep-alive connection that previously handled a plain origin-form request, without adding another quiet period.",
+      "revId": "df77548ce4f3e78e349e18bd4739c9cadc42f65f",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
