@@ -259,7 +259,7 @@ echo_free_sessions (echo_main_t * em)
 {
   /* Free marked sessions */
   echo_session_t *s;
-  u32 *session_indexes = 0, *session_index;
+  u32 *session_indexes __clib_vec_auto_free = 0, *session_index;
 
   pool_foreach (s, em->sessions)
    {
@@ -1072,9 +1072,10 @@ echo_process_opts (int argc, char **argv)
 {
   echo_main_t *em = &echo_main;
   unformat_input_t _argv, *a = &_argv;
-  u8 *uri = 0;
+  u8 *uri __clib_vec_auto_free = 0;
   u8 default_f_active;
   uword tmp;
+  u32 log_lvl;
 
   unformat_init_command_line (a, argv);
   while (unformat_check_input (a) != UNFORMAT_END_OF_INPUT)
@@ -1156,8 +1157,8 @@ echo_process_opts (int argc, char **argv)
 	;
       else if (unformat (a, "wait-for-gdb"))
 	em->wait_for_gdb = 1;
-      else if (unformat (a, "log=%d", &em->log_lvl))
-	;
+      else if (unformat (a, "log=%d", &log_lvl))
+	em->log_lvl = log_lvl;
       else if (unformat (a, "sclose=%U",
 			 echo_unformat_close, &em->send_stream_disconnects))
 	;
@@ -1448,8 +1449,7 @@ main (int argc, char **argv)
     if (pthread_create (&em->data_thread_handles[i],
 			NULL /*attr */ , echo_data_thread_fn, (void *) i))
       {
-	ECHO_FAIL (ECHO_FAIL_PTHREAD_CREATE,
-		   "pthread create errored (index %d)", i);
+	ECHO_FAIL (ECHO_FAIL_PTHREAD_CREATE, "pthread create errored (index %ld)", i);
 	goto exit_on_error;
       }
   if (em->i_am_master)
@@ -1470,7 +1470,7 @@ main (int argc, char **argv)
   pthread_join (em->mq_thread_handle, (void **) &rv);
   if (rv)
     {
-      ECHO_FAIL (ECHO_FAIL_MQ_PTHREAD, "mq pthread errored %d", rv);
+      ECHO_FAIL (ECHO_FAIL_MQ_PTHREAD, "mq pthread errored %p", rv);
       goto exit_on_error;
     }
   echo_disconnect (em);

@@ -1614,13 +1614,16 @@ static clib_error_t *
 proxy_server_start (vlib_main_t *vm)
 {
   proxy_main_t *pm = &proxy_main;
+  clib_error_t *error;
   int rv;
 
   if (pm->server_app_index == APP_INVALID_INDEX)
     {
       session_enable_disable_args_t args = { .is_en = 1,
 					     .rt_engine_type = RT_BACKEND_ENGINE_RULE_TABLE };
-      vnet_session_enable_disable (vm, &args);
+      error = vnet_session_enable_disable (vm, &args);
+      if (error)
+	return error;
       rv = proxy_server_create (vm);
       if (rv)
 	return clib_error_return (0, "server_create returned %d", rv);
@@ -1636,6 +1639,7 @@ static clib_error_t *
 proxy_server_create_command_fn (vlib_main_t * vm, unformat_input_t * input,
 				vlib_cli_command_t * cmd)
 {
+  u32 tmp;
   unformat_input_t _line_input, *line_input = &_line_input;
   char *default_server_uri = "tcp://0.0.0.0/23";
   char *default_client_uri = "tcp://6.0.2.2/23";
@@ -1674,8 +1678,8 @@ proxy_server_create_command_fn (vlib_main_t * vm, unformat_input_t * input,
 	pm->low_watermark = (u8) tmp32;
       else if (unformat (line_input, "rcv-buf-size %d", &pm->rcv_buffer_size))
 	;
-      else if (unformat (line_input, "prealloc-fifos %d", &pm->prealloc_fifos))
-	;
+      else if (unformat (line_input, "prealloc-fifos %d", &tmp))
+	pm->prealloc_fifos = tmp;
       else if (unformat (line_input, "private-segment-count %d",
 			 &pm->private_segment_count))
 	;

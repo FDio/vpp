@@ -772,6 +772,7 @@ proxy_lite_start (vlib_main_t *vm)
   };
   vnet_listen_args_t _a = {}, *a = &_a;
   vlib_thread_main_t *vtm;
+  clib_error_t *error;
   u32 n_threads;
 
   if (pm->hsi_offload && !proxy_lite_hsi_symbols_init ())
@@ -779,7 +780,12 @@ proxy_lite_start (vlib_main_t *vm)
 
   if (!pm->started)
     {
-      vnet_session_enable_disable (vm, &args);
+      error = vnet_session_enable_disable (vm, &args);
+      if (error)
+	{
+	  vnet_error_report (error);
+	  return -1;
+	}
 
       if (vlib_num_workers ())
 	clib_spinlock_init (&pm->sessions_lock);
@@ -921,7 +927,7 @@ proxy_lite_show_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_c
 		   pm->proxied);
   vlib_cli_output (vm, "hsi tracked %lu failed %lu", pm->hsi_tracked, pm->hsi_failed);
   vlib_cli_output (vm, "hsi cleanups %lu", pm->hsi_cleanups);
-  vlib_cli_output (vm, "closed %lu reset %lu active-sessions %u", pm->closed, pm->reset,
+  vlib_cli_output (vm, "closed %lu reset %lu active-sessions %wu", pm->closed, pm->reset,
 		   pool_elts (pm->sessions));
   return 0;
 }

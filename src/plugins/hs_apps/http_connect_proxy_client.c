@@ -2017,8 +2017,10 @@ hcpc_enable (vlib_main_t *vm)
 					 .rt_engine_type =
 					   RT_BACKEND_ENGINE_RULE_TABLE };
   vlib_worker_thread_barrier_sync (vm);
-  vnet_session_enable_disable (vm, &args);
+  err = vnet_session_enable_disable (vm, &args);
   vlib_worker_thread_barrier_release (vm);
+  if (err)
+    return err;
 
   if (vlib_num_workers ())
     {
@@ -2225,6 +2227,7 @@ hcpc_create_command_fn (vlib_main_t *vm, unformat_input_t *input,
 done:
   vec_free (server_uri);
   vec_free (listener_uri);
+  unformat_free (line_input);
   return err;
 }
 
@@ -2308,6 +2311,7 @@ hcpc_add_del_listener_command_fn (vlib_main_t *vm, unformat_input_t *input,
 
 done:
   vec_free (listener_uri);
+  unformat_free (line_input);
   return err;
 }
 
@@ -2385,9 +2389,8 @@ hcpc_show_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	  if ((ps->state > HCPC_SESSION_ESTABLISHED) ||
 	      (ps->intercept.session_handle == SESSION_INVALID_HANDLE))
 	    {
-	      vlib_cli_output (vm, "session [%lu] %U\n%U", ps->session_index,
-			       format_hcpc_session_state, ps->state,
-			       format_hcpc_session_vars, ps);
+	      vlib_cli_output (vm, "session [%u] %U\n%U", ps->session_index,
+			       format_hcpc_session_state, ps->state, format_hcpc_session_vars, ps);
 	      continue;
 	    }
 
@@ -2396,19 +2399,16 @@ hcpc_show_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	  /* transport closed, we don't know yet */
 	  if (!tc)
 	    {
-	      vlib_cli_output (
-		vm, "session [%lu] INTERCEPT-TRANSPORT-CLOSED\n%U",
-		ps->session_index, format_hcpc_session_vars, ps);
+	      vlib_cli_output (vm, "session [%u] INTERCEPT-TRANSPORT-CLOSED\n%U", ps->session_index,
+			       format_hcpc_session_vars, ps);
 	      continue;
 	    }
 
-	  vlib_cli_output (
-	    vm, "session [%lu] %U %U:%u->%U:%u %U\n%U", ps->session_index,
-	    format_transport_proto, tc->proto, format_ip46_address,
-	    &tc->rmt_ip, tc->is_ip4, clib_net_to_host_u16 (tc->rmt_port),
-	    format_ip46_address, &tc->lcl_ip, tc->is_ip4,
-	    clib_net_to_host_u16 (tc->lcl_port), format_hcpc_session_state,
-	    ps->state, format_hcpc_session_vars, ps);
+	  vlib_cli_output (vm, "session [%u] %U %U:%u->%U:%u %U\n%U", ps->session_index,
+			   format_transport_proto, tc->proto, format_ip46_address, &tc->rmt_ip,
+			   tc->is_ip4, clib_net_to_host_u16 (tc->rmt_port), format_ip46_address,
+			   &tc->lcl_ip, tc->is_ip4, clib_net_to_host_u16 (tc->lcl_port),
+			   format_hcpc_session_state, ps->state, format_hcpc_session_vars, ps);
 	}
       clib_spinlock_unlock_if_init (&hcpcm->sessions_lock);
     }
