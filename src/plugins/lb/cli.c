@@ -363,8 +363,11 @@ lb_conf_command_fn (vlib_main_t * vm,
     else if (unformat(line_input, "buckets %d", &per_cpu_sticky_buckets))
       ;
     else if (unformat(line_input, "buckets-log2 %d", &per_cpu_sticky_buckets_log2)) {
-      if (per_cpu_sticky_buckets_log2 >= 32)
-        return clib_error_return (0, "buckets-log2 value is too high");
+	if (per_cpu_sticky_buckets_log2 >= 32)
+	  {
+	    error = clib_error_return (0, "buckets-log2 value is too high");
+	    goto done;
+	  }
       per_cpu_sticky_buckets = 1 << per_cpu_sticky_buckets_log2;
     } else if (unformat(line_input, "timeout %d", &flow_timeout))
       ;
