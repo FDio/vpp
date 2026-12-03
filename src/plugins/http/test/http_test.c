@@ -3889,7 +3889,7 @@ http_test_qpack (vlib_main_t *vm)
   resp_control_data.sc = HTTP_STATUS_OK;
   resp_control_data.content_len = 1024;
   http_headers_ctx_t headers_ctx;
-  u8 *headers_buf = 0;
+  u8 *headers_buf __clib_vec_auto_free = 0;
   vec_validate_init_empty (headers_buf, 127, 0xFF);
   http_init_headers_ctx (&headers_ctx, headers_buf, vec_len (headers_buf));
   http_add_header (&headers_ctx, HTTP_HEADER_CONTENT_TYPE,
@@ -4351,7 +4351,7 @@ http_test_http_headers_rx_to_tx (vlib_main_t *vm)
 	{ http_token_lit ("Content-Encoding, X-XSS-Protection, close") } } },
   };
   const char *connection_names[] = { "cOnNeCtIoN", "CONNECTION", "connection" };
-  u8 *rx_buf = 0, *rx_copy = 0;
+  u8 *rx_buf = 0, *rx_copy __clib_vec_auto_free = 0;
 
   for (u32 i = 0; i < ARRAY_LEN (fields); i++)
     {
