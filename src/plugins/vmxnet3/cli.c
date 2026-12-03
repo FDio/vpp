@@ -97,8 +97,12 @@ vmxnet3_delete_command_fn (vlib_main_t * vm, unformat_input_t * input,
 			 vnm, &sw_if_index))
 	;
       else
-	return clib_error_return (0, "unknown input `%U'",
-				  format_unformat_error, input);
+	{
+	  clib_error_t *error =
+	    clib_error_return (0, "unknown input `%U'", format_unformat_error, line_input);
+	  unformat_free (line_input);
+	  return error;
+	}
     }
   unformat_free (line_input);
 
@@ -152,8 +156,12 @@ vmxnet3_test_command_fn (vlib_main_t * vm, unformat_input_t * input,
 			 vnm, &sw_if_index))
 	;
       else
-	return clib_error_return (0, "unknown input `%U'",
-				  format_unformat_error, input);
+	{
+	  clib_error_t *error =
+	    clib_error_return (0, "unknown input `%U'", format_unformat_error, line_input);
+	  unformat_free (line_input);
+	  return error;
+	}
     }
   unformat_free (line_input);
 
@@ -576,9 +584,12 @@ vmxnet3_cli_init (vlib_main_t * vm)
 {
   vmxnet3_main_t *vmxm = &vmxnet3_main;
   vlib_thread_main_t *tm = vlib_get_thread_main ();
+  clib_error_t *error;
 
   /* initialize binary API */
-  vmxnet3_plugin_api_hookup (vm);
+  error = vmxnet3_plugin_api_hookup (vm);
+  if (error)
+    return error;
 
   vmxm->log_default = vlib_log_register_class ("vmxnet3", 0);
 
