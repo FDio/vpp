@@ -33,7 +33,7 @@ format_stn_rule (u8 * s, va_list * args)
   u32 indent = format_get_indent (s);
   u32 node_index = ip46_address_is_ip4(&r->address)?stn_ip4_punt.index:stn_ip6_punt.index;
   vlib_node_t *next_node = vlib_get_next_node(vlib_get_main(), node_index, r->next_node_index);
-  s = format (s, "rule_index: %d\n", r - stn->rules);
+  s = format (s, "rule_index: %wd\n", r - stn->rules);
   s = format (s, "%Uaddress: %U\n", format_white_space, indent,
 	      format_ip46_address, &r->address, IP46_TYPE_ANY);
   s = format (s, "%Uiface: %U (%d)\n", format_white_space, indent,
@@ -306,13 +306,13 @@ int stn_rule_add_del (stn_rule_add_del_args_t *args)
               },
               .type = PUNT_TYPE_L4,
             };
-            vnet_punt_add_del (vm, &pr, 1 /* is_add */);
-            pr.punt.l4.af = AF_IP6;
-            vnet_punt_add_del (vm, &pr, 1 /* is_add */);
-            pr.punt.l4.protocol = IP_PROTOCOL_TCP;
-            vnet_punt_add_del (vm, &pr, 1 /* is_add */);
-            pr.punt.l4.af = AF_IP4;
-            vnet_punt_add_del (vm, &pr, 1 /* is_add */);
+	    vnet_error_report (vnet_punt_add_del (vm, &pr, 1 /* is_add */));
+	    pr.punt.l4.af = AF_IP6;
+	    vnet_error_report (vnet_punt_add_del (vm, &pr, 1 /* is_add */));
+	    pr.punt.l4.protocol = IP_PROTOCOL_TCP;
+	    vnet_error_report (vnet_punt_add_del (vm, &pr, 1 /* is_add */));
+	    pr.punt.l4.af = AF_IP4;
+	    vnet_error_report (vnet_punt_add_del (vm, &pr, 1 /* is_add */));
 	}
     }
 
