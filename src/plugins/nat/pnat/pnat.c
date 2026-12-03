@@ -348,7 +348,8 @@ int pnat_binding_attach(u32 sw_if_index, pnat_attachment_point_t attachment,
     }
 
     /* Register interface */
-    pnat_enable_interface(sw_if_index, attachment, t->match.mask);
+    vnet_error_report(
+        pnat_enable_interface(sw_if_index, attachment, t->match.mask));
 
     return 0;
 }

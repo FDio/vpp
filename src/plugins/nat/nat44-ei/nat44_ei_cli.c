@@ -1358,7 +1358,7 @@ print:
     {
       tnm = vec_elt_at_index (nm->per_thread_data, i);
 
-      vlib_cli_output (vm, "-------- thread %d %s: %d sessions --------\n", i,
+      vlib_cli_output (vm, "-------- thread %d %s: %wd sessions --------\n", i,
 		       vlib_worker_threads[i].name, pool_elts (tnm->sessions));
 
       nat44_ei_user_t *u;

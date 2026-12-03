@@ -363,7 +363,7 @@ nat_ha_resend_scan (vlib_main_t *vm, u32 thread_index)
   nat44_ei_main_t *nm = &nat44_ei_main;
   nat_ha_main_t *ha = &nat_ha_main;
   nat_ha_per_thread_data_t *td = &ha->per_thread_data[thread_index];
-  u32 i, *del, *to_delete = 0;
+  u32 i, *del, *to_delete __clib_vec_auto_free = 0;
   vlib_buffer_t *b = 0;
   vlib_frame_t *f;
   u32 bi, *to_next;
@@ -426,7 +426,6 @@ nat_ha_resend_scan (vlib_main_t *vm, u32 thread_index)
     vec_free (td->resend_queue[*del].data);
     vec_del1 (td->resend_queue, *del);
   }
-  vec_free (to_delete);
 }
 
 void

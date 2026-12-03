@@ -309,27 +309,29 @@ static void validate_packet(vlib_main_t *vm, char *name, u32 bi,
         if (ip->protocol == IP_PROTOCOL_UDP) {
             udp_header_t *udp = ip4_next_header(ip);
             clib_warning("Received: IP: %U UDP: %U", format_ip4_header, ip,
-                         sizeof(*ip), format_udp_header, udp, sizeof(*udp));
+                         (u32)sizeof(*ip), format_udp_header, udp,
+                         (u32)sizeof(*udp));
             udp = ip4_next_header(expected_ip);
             clib_warning("%U", format_hexdump, ip, b->current_length);
             clib_warning("Expected: IP: %U UDP: %U", format_ip4_header,
-                         expected_ip, sizeof(*ip), format_udp_header, udp,
-                         sizeof(*udp));
+                         expected_ip, (u32)sizeof(*ip), format_udp_header, udp,
+                         (u32)sizeof(*udp));
             clib_warning("%U", format_hexdump, expected_ip,
                          expected_b->current_length);
         } else if (ip->protocol == IP_PROTOCOL_TCP) {
             tcp_header_t *tcp = ip4_next_header(ip);
             clib_warning("Received IP: %U TCP: %U", format_ip4_header, ip,
-                         sizeof(*ip), format_tcp_header, tcp, sizeof(*tcp));
+                         (u32)sizeof(*ip), format_tcp_header, tcp,
+                         (u32)sizeof(*tcp));
             tcp = ip4_next_header(expected_ip);
             clib_warning("Expected IP: %U TCP: %U", format_ip4_header,
-                         expected_ip, sizeof(*ip), format_tcp_header, tcp,
-                         sizeof(*tcp));
+                         expected_ip, (u32)sizeof(*ip), format_tcp_header, tcp,
+                         (u32)sizeof(*tcp));
         } else {
             clib_warning("Received: IP: %U", format_ip4_header, ip,
-                         sizeof(*ip));
+                         (u32)sizeof(*ip));
             clib_warning("Expected: IP: %U", format_ip4_header, expected_ip,
-                         sizeof(*ip));
+                         (u32)sizeof(*ip));
         }
         test_assert_log(0, "%s", name);
     } else {
@@ -562,7 +564,11 @@ int main(int argc, char **argv) {
 
     assert(vlib_node_main_init(vm) == 0);
 
-    ip_checksum_init(vm);
+    clib_error_t *err = ip_checksum_init(vm);
+    if (err) {
+        clib_error_report(err);
+        return -1;
+    }
 
     u32 node_index =
         vlib_register_node(vm, &pnat_input_node, "%s", pnat_input_node.name);

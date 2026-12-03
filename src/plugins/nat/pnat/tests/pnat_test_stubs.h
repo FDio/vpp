@@ -19,8 +19,15 @@ u8 *format_ip4_address(u8 *s, va_list *args) {
     return format(s, "%d.%d.%d.%d", a[0], a[1], a[2], a[3]);
 }
 
-u8 *format_pnat_match_tuple(u8 *s, va_list *args) { return 0; }
-u8 *format_pnat_rewrite_tuple(u8 *s, va_list *args) { return 0; }
+u8 *format_pnat_match_tuple(u8 *s, va_list *args) {
+    __clib_unused pnat_match_tuple_t *t = va_arg(*args, pnat_match_tuple_t *);
+    return s;
+}
+u8 *format_pnat_rewrite_tuple(u8 *s, va_list *args) {
+    __clib_unused pnat_rewrite_tuple_t *t =
+        va_arg(*args, pnat_rewrite_tuple_t *);
+    return s;
+}
 
 vlib_error_desc_t pnat_error_counters[10];
 

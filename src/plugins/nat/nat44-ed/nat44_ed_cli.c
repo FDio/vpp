@@ -1483,26 +1483,23 @@ static clib_error_t *
 nat44_show_sessions_command_fn (vlib_main_t * vm, unformat_input_t * input,
 				vlib_cli_command_t * cmd)
 {
-  unformat_input_t _line_input, *line_input = &_line_input;
+  unformat_input_t _line_input = {}, *line_input = &_line_input;
   clib_error_t *error = 0;
   snat_main_per_thread_data_t *tsm;
   snat_main_t *sm = &snat_main;
   ip4_address_t i2o_sa, i2o_da, o2i_sa, o2i_da;
   u8 filter_i2o_sa = 0, filter_i2o_da = 0;
   u8 filter_o2i_sa = 0, filter_o2i_da = 0;
-  u16 i2o_sp, i2o_dp, o2i_sp, o2i_dp;
+  u32 i2o_sp, i2o_dp, o2i_sp, o2i_dp;
   u8 filter_i2o_sp = 0, filter_i2o_dp = 0;
   u8 filter_o2i_sp = 0, filter_o2i_dp = 0;
   ip_protocol_t proto;
   u8 filter_proto = 0;
-  u8 had_input = 1, filtering = 0;
+  u8 filtering = 0;
   int i = 0, showed_sessions;
 
   if (!unformat_user (input, unformat_line_input, line_input))
-    {
-      had_input = 0;
-      goto print;
-    }
+    goto print;
 
   while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
     {
@@ -1547,9 +1544,8 @@ print:
     {
       tsm = vec_elt_at_index (sm->per_thread_data, i);
 
-      vlib_cli_output (vm, "-------- thread %d %s: %d sessions --------\n",
-                       i, vlib_worker_threads[i].name,
-                       pool_elts (tsm->sessions));
+      vlib_cli_output (vm, "-------- thread %d %s: %wd sessions --------\n", i,
+		       vlib_worker_threads[i].name, pool_elts (tsm->sessions));
 
       showed_sessions = 0;
       snat_session_t *s;
@@ -1587,17 +1583,15 @@ print:
       if (filtering)
 	{
 	  vlib_cli_output (vm,
-			   "Showed: %d, Filtered: %d of total %d "
+			   "Showed: %d, Filtered: %wd of total %wd "
 			   "sessions of thread %d\n\n",
-			   showed_sessions,
-			   pool_elts (tsm->sessions) - showed_sessions,
+			   showed_sessions, pool_elts (tsm->sessions) - showed_sessions,
 			   pool_elts (tsm->sessions), i);
 	}
     }
 
 done:
-  if (had_input)
-    unformat_free (line_input);
+  unformat_free (line_input);
   return error;
 }
 
