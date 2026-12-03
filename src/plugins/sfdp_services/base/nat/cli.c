@@ -77,7 +77,7 @@ sfdp_nat_alloc_pool_add_del_fn (vlib_main_t *vm, unformat_input_t *input,
 	  goto done;
 	}
     }
-  nat_alloc_pool_add_del (&nat_main, alloc_pool_id, is_del, addr);
+  err = nat_alloc_pool_add_del (&nat_main, alloc_pool_id, is_del, addr);
 done:
   unformat_free (line_input);
   vec_free (addr);

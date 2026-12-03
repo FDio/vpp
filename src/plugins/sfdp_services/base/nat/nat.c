@@ -16,7 +16,7 @@ nat_external_interface_set_tenant (nat_main_t *nat, u32 sw_if_index,
   u16 *config;
 
   if (clib_bihash_search_inline_8_8 (&sfdp->tenant_idx_by_id, &kv))
-    return clib_error_return (0, "Tenant with id %d not found");
+    return clib_error_return (0, "Tenant with id %d not found", tenant_id);
 
   vec_validate (nat->tenants, kv.value);
   vec_validate (nat->tenant_idx_by_sw_if_idx, sw_if_index);

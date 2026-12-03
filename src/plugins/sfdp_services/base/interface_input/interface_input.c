@@ -17,7 +17,7 @@ sfdp_interface_input_set_tenant (sfdp_interface_input_main_t *vim, u32 sw_if_ind
   u8 proto = is_ip6 ? SFDP_INTERFACE_INPUT_PROTO_IP6 : SFDP_INTERFACE_INPUT_PROTO_IP4;
 
   if (clib_bihash_search_inline_8_8 (&sfdp->tenant_idx_by_id, &kv))
-    return clib_error_return (0, "Tenant with id %d not found");
+    return clib_error_return (0, "Tenant with id %d not found", tenant_id);
 
   vec_validate (vim->tenant_idx_by_sw_if_idx[proto], sw_if_index);
   config = vim->tenant_idx_by_sw_if_idx[proto] + sw_if_index;
