@@ -1168,8 +1168,8 @@ vhost_user_interface_admin_up_down (vnet_main_t * vnm, u32 hw_if_index,
   link_new = vui_is_link_up (vui);
 
   if (link_old != link_new)
-    vnet_hw_interface_set_flags (vnm, vui->hw_if_index, link_new ?
-				 VNET_HW_INTERFACE_FLAG_LINK_UP : 0);
+    vnet_error_report (vnet_hw_interface_set_flags (vnm, vui->hw_if_index,
+						    link_new ? VNET_HW_INTERFACE_FLAG_LINK_UP : 0));
 
   return /* no error */ 0;
 }
