@@ -4,6 +4,7 @@
 
 #include <vnet/vnet.h>
 #include <vnet/plugin/plugin.h>
+#include <vnet/interface/cli_types.h>
 #include <sflow/sflow.h>
 
 #include <vlibapi/api.h>
@@ -863,196 +864,77 @@ sflow_enable_disable (sflow_main_t *smp, u32 sw_if_index, bool enable_disable)
 }
 
 static clib_error_t *
-sflow_sampling_rate_command_fn (vlib_main_t *vm, unformat_input_t *input,
-				vlib_cli_command_t *cmd)
+sflow_sampling_rate_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   sflow_main_t *smp = &sflow_main;
-  u32 sampling_N = ~0;
-
   int rv;
 
-  while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat (input, "%u", &sampling_N))
-	;
-      else
-	break;
-    }
+  rv = sflow_sampling_rate (smp, cli_u64 (ctx, "rate", 0));
+  if (rv)
+    return clib_error_return (0, "sflow_sampling_rate returned %d", rv);
 
-  if (sampling_N == ~0)
-    return clib_error_return (0, "Please specify a sampling rate...");
-
-  rv = sflow_sampling_rate (smp, sampling_N);
-
-  switch (rv)
-    {
-    case 0:
-      break;
-    default:
-      return clib_error_return (0, "sflow_enable_disable returned %d", rv);
-    }
   return 0;
 }
 
 static clib_error_t *
-sflow_polling_interval_command_fn (vlib_main_t *vm, unformat_input_t *input,
-				   vlib_cli_command_t *cmd)
+sflow_polling_interval_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   sflow_main_t *smp = &sflow_main;
-  u32 polling_S = ~0;
-
   int rv;
 
-  while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat (input, "%u", &polling_S))
-	;
-      else
-	break;
-    }
+  rv = sflow_polling_interval (smp, cli_u64 (ctx, "interval", 0));
+  if (rv)
+    return clib_error_return (0, "sflow_polling_interval returned %d", rv);
 
-  if (polling_S == ~0)
-    return clib_error_return (0, "Please specify a polling interval...");
-
-  rv = sflow_polling_interval (smp, polling_S);
-
-  switch (rv)
-    {
-    case 0:
-      break;
-    default:
-      return clib_error_return (0, "sflow_polling_interval returned %d", rv);
-    }
   return 0;
 }
 
 static clib_error_t *
-sflow_header_bytes_command_fn (vlib_main_t *vm, unformat_input_t *input,
-			       vlib_cli_command_t *cmd)
+sflow_header_bytes_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   sflow_main_t *smp = &sflow_main;
-  u32 header_B = ~0;
-
   int rv;
 
-  while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat (input, "%u", &header_B))
-	;
-      else
-	break;
-    }
+  rv = sflow_header_bytes (smp, cli_u64 (ctx, "bytes", 0));
+  if (rv)
+    return clib_error_return (0, "sflow_header_bytes returned %d", rv);
 
-  if (header_B == ~0)
-    return clib_error_return (0, "Please specify a header bytes limit...");
-
-  rv = sflow_header_bytes (smp, header_B);
-
-  switch (rv)
-    {
-    case 0:
-      break;
-    default:
-      return clib_error_return (0, "sflow_header_bytes returned %d", rv);
-    }
   return 0;
 }
 
 static clib_error_t *
-sflow_direction_command_fn (vlib_main_t *vm, unformat_input_t *input,
-			    vlib_cli_command_t *cmd)
+sflow_direction_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   sflow_main_t *smp = &sflow_main;
-  u32 sampling_D = SFLOW_DIRN_UNDEFINED;
-
   int rv;
 
-  while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat (input, "rx"))
-	sampling_D = SFLOW_DIRN_INGRESS;
-      else if (unformat (input, "tx"))
-	sampling_D = SFLOW_DIRN_EGRESS;
-      else if (unformat (input, "both"))
-	sampling_D = SFLOW_DIRN_BOTH;
-      else
-	break;
-    }
+  rv = sflow_direction (smp, cli_index (ctx, "direction"));
+  if (rv)
+    return clib_error_return (0, "sflow_direction returned %d", rv);
 
-  if (sampling_D == SFLOW_DIRN_UNDEFINED)
-    return clib_error_return (
-      0, "Please specify a sampling direction (rx|tx|both)...");
-
-  rv = sflow_direction (smp, sampling_D);
-
-  switch (rv)
-    {
-    case 0:
-      break;
-    default:
-      return clib_error_return (0, "sflow_direction returned %d", rv);
-    }
   return 0;
 }
 
 static clib_error_t *
-sflow_drop_monitoring_command_fn (vlib_main_t *vm, unformat_input_t *input,
-				  vlib_cli_command_t *cmd)
+sflow_drop_monitoring_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   sflow_main_t *smp = &sflow_main;
-  bool drop_M = true;
-
   int rv;
 
-  while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat (input, "disable"))
-	drop_M = false;
-      else if (unformat (input, "enable"))
-	drop_M = true;
-      else
-	break;
-    }
+  rv = sflow_drop_monitoring (smp, cli_index (ctx, "state") != 0);
+  if (rv)
+    return clib_error_return (0, "sflow_drop_monitoring returned %d", rv);
 
-  rv = sflow_drop_monitoring (smp, drop_M);
-
-  switch (rv)
-    {
-    case 0:
-      break;
-    default:
-      return clib_error_return (0, "sflow_drop_monitoring returned %d", rv);
-    }
   return 0;
 }
 
 static clib_error_t *
-sflow_enable_disable_command_fn (vlib_main_t *vm, unformat_input_t *input,
-				 vlib_cli_command_t *cmd)
+sflow_enable_disable_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   sflow_main_t *smp = &sflow_main;
-  u32 sw_if_index = ~0;
-  int enable_disable = true;
-
   int rv;
 
-  while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat (input, "disable"))
-	enable_disable = false;
-      else if (unformat (input, "enable"))
-	enable_disable = true;
-      else if (unformat (input, "%U", unformat_vnet_sw_interface,
-			 smp->vnet_main, &sw_if_index))
-	;
-      else
-	break;
-    }
-
-  if (sw_if_index == ~0)
-    return clib_error_return (0, "Please specify an interface...");
-
-  rv = sflow_enable_disable (smp, sw_if_index, enable_disable);
+  rv = sflow_enable_disable (smp, cli_index (ctx, "interface"), !cli_flag (ctx, "disable"));
 
   switch (rv)
     {
@@ -1060,14 +942,10 @@ sflow_enable_disable_command_fn (vlib_main_t *vm, unformat_input_t *input,
       break;
 
     case VNET_API_ERROR_INVALID_SW_IF_INDEX:
-      return clib_error_return (
-	0, "Invalid interface, only works on physical ports");
-      break;
+      return clib_error_return (0, "Invalid interface, only works on physical ports");
 
     case VNET_API_ERROR_UNIMPLEMENTED:
-      return clib_error_return (0,
-				"Device driver doesn't support redirection");
-      break;
+      return clib_error_return (0, "Device driver doesn't support redirection");
 
     default:
       return clib_error_return (0, "sflow_enable_disable returned %d", rv);
@@ -1092,29 +970,82 @@ sflow_direction_str (sflow_direction_t direction)
   return "none";
 }
 
+static const cli_column_t show_sflow_columns[] = {
+  { "sampling_rate", "Sampling rate" },
+  { "direction", "Direction" },
+  { "polling_interval", "Polling interval" },
+  { "header_bytes", "Header bytes" },
+  { "drop_monitoring", "Drop monitoring" },
+  { "interfaces_enabled", "Interfaces enabled" },
+  { "packet_samples_sent", "Packet samples sent" },
+  { "packet_samples_dropped", "Packet samples dropped" },
+  { "counter_samples_sent", "Counter samples sent" },
+  { "counter_samples_dropped", "Counter samples dropped" },
+  { "drop_samples_sent", "Drop samples sent" },
+  { "drop_samples_dropped", "Drop samples dropped" },
+  {},
+};
+
 static clib_error_t *
-show_sflow_command_fn (vlib_main_t *vm, unformat_input_t *input,
-		       vlib_cli_command_t *cmd)
+show_sflow_json (cli_ctx_t *ctx)
 {
   sflow_main_t *smp = &sflow_main;
-  clib_error_t *error = NULL;
+  clib_json_text_t j;
+  u32 itfs_enabled = 0;
+
+  clib_json_init (&j);
+  clib_json_add_object (&j, 0);
+  clib_json_add_number (&j, "sampling_rate", smp->samplingN);
+  clib_json_add_string (&j, "direction", "%s", sflow_direction_str (smp->samplingD));
+  clib_json_add_number (&j, "polling_interval", smp->pollingS);
+  clib_json_add_number (&j, "header_bytes", smp->headerB);
+  clib_json_add_string (&j, "drop_monitoring", "%s", smp->dropM ? "enable" : "disable");
+  clib_json_add_array (&j, "interfaces");
+  for (int ii = 0; ii < vec_len (smp->per_interface_data); ii++)
+    {
+      sflow_per_interface_data_t *sfif = vec_elt_at_index (smp->per_interface_data, ii);
+      if (sfif && sfif->sflow_enabled)
+	{
+	  vnet_hw_interface_t *hw = vnet_get_hw_interface (smp->vnet_main, sfif->hw_if_index);
+
+	  itfs_enabled++;
+	  clib_json_add_string (&j, 0, "%v", hw->name);
+	}
+    }
+  clib_json_parent (&j);
+  clib_json_add_number (&j, "interfaces_enabled", itfs_enabled);
+  clib_json_add_number (&j, "packet_samples_sent", smp->psample_send);
+  clib_json_add_number (&j, "packet_samples_dropped", total_drops (smp));
+  clib_json_add_number (&j, "counter_samples_sent", smp->csample_send);
+  clib_json_add_number (&j, "counter_samples_dropped", smp->csample_send_drops);
+  clib_json_add_number (&j, "drop_samples_sent", smp->dropmon_send);
+  clib_json_add_number (&j, "drop_samples_dropped", smp->dropmon_send_drops);
+  clib_json_parent (&j);
+
+  return cli_emit_object (ctx, &j, show_sflow_columns);
+}
+
+static clib_error_t *
+show_sflow_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  sflow_main_t *smp = &sflow_main;
+
+  if (cli_is_json (ctx))
+    return show_sflow_json (ctx);
+
   vlib_cli_output (vm, "sflow sampling-rate %u\n", smp->samplingN);
-  vlib_cli_output (vm, "sflow direction %s\n",
-		   sflow_direction_str (smp->samplingD));
+  vlib_cli_output (vm, "sflow direction %s\n", sflow_direction_str (smp->samplingD));
   vlib_cli_output (vm, "sflow polling-interval %u\n", smp->pollingS);
   vlib_cli_output (vm, "sflow header-bytes %u\n", smp->headerB);
-  vlib_cli_output (vm, "sflow drop-monitoring %s\n",
-		   smp->dropM ? "enable" : "disable");
+  vlib_cli_output (vm, "sflow drop-monitoring %s\n", smp->dropM ? "enable" : "disable");
   u32 itfs_enabled = 0;
   for (int ii = 0; ii < vec_len (smp->per_interface_data); ii++)
     {
-      sflow_per_interface_data_t *sfif =
-	vec_elt_at_index (smp->per_interface_data, ii);
+      sflow_per_interface_data_t *sfif = vec_elt_at_index (smp->per_interface_data, ii);
       if (sfif && sfif->sflow_enabled)
 	{
 	  itfs_enabled++;
-	  vnet_hw_interface_t *hw =
-	    vnet_get_hw_interface (smp->vnet_main, sfif->hw_if_index);
+	  vnet_hw_interface_t *hw = vnet_get_hw_interface (smp->vnet_main, sfif->hw_if_index);
 	  vlib_cli_output (vm, "sflow enable %s\n", (char *) hw->name);
 	}
     }
@@ -1123,54 +1054,66 @@ show_sflow_command_fn (vlib_main_t *vm, unformat_input_t *input,
   vlib_cli_output (vm, "  packet samples sent: %u\n", smp->psample_send);
   vlib_cli_output (vm, "  packet samples dropped: %u\n", total_drops (smp));
   vlib_cli_output (vm, "  counter samples sent: %u\n", smp->csample_send);
-  vlib_cli_output (vm, "  counter samples dropped: %u\n",
-		   smp->csample_send_drops);
+  vlib_cli_output (vm, "  counter samples dropped: %u\n", smp->csample_send_drops);
   vlib_cli_output (vm, "  drop samples sent: %u\n", smp->dropmon_send);
-  vlib_cli_output (vm, "  drop samples dropped: %u\n",
-		   smp->dropmon_send_drops);
-  return error;
+  vlib_cli_output (vm, "  drop samples dropped: %u\n", smp->dropmon_send_drops);
+  return 0;
 }
 
 VLIB_CLI_COMMAND (sflow_enable_disable_command, static) = {
   .path = "sflow enable-disable",
-  .short_help = "sflow enable-disable <interface-name> [disable]",
-  .function = sflow_enable_disable_command_fn,
+  .short_help = "Enable or disable sFlow sampling on an interface",
+  .args = CLI_ARGS (CLI_VALUE ("interface", cli_type_sw_interface),
+		    CLI_FLAG ("disable", .help = "disable sampling"),
+		    CLI_FLAG ("enable", .excludes = "disable", .help = "enable sampling, default")),
+  .handler = sflow_enable_disable_command_fn,
 };
 
 VLIB_CLI_COMMAND (sflow_sampling_rate_command, static) = {
   .path = "sflow sampling-rate",
-  .short_help = "sflow sampling-rate <N>",
-  .function = sflow_sampling_rate_command_fn,
+  .short_help = "Set the sFlow sampling rate",
+  .args = CLI_ARGS (CLI_VALUE ("rate", cli_type_u32, .help = "sample 1-in-N packets")),
+  .handler = sflow_sampling_rate_command_fn,
 };
 
 VLIB_CLI_COMMAND (sflow_polling_interval_command, static) = {
   .path = "sflow polling-interval",
-  .short_help = "sflow polling-interval <S>",
-  .function = sflow_polling_interval_command_fn,
+  .short_help = "Set the sFlow counter polling interval",
+  .args = CLI_ARGS (CLI_VALUE ("interval", cli_type_u32,
+			       .help = "seconds between counter samples, 0 to disable")),
+  .handler = sflow_polling_interval_command_fn,
 };
 
 VLIB_CLI_COMMAND (sflow_header_bytes_command, static) = {
   .path = "sflow header-bytes",
-  .short_help = "sflow header-bytes <B>",
-  .function = sflow_header_bytes_command_fn,
+  .short_help = "Set the number of header bytes of a sample",
+  .args = CLI_ARGS (CLI_VALUE (
+    "bytes", cli_type_u32, .help = "bytes of the packet header to sample, clamped to 64 - 256")),
+  .handler = sflow_header_bytes_command_fn,
 };
 
 VLIB_CLI_COMMAND (sflow_direction_command, static) = {
   .path = "sflow direction",
-  .short_help = "sflow direction <rx|tx|both>",
-  .function = sflow_direction_command_fn,
+  .short_help = "Set the direction of the sampled packets",
+  .args =
+    CLI_ARGS (CLI_ENUM ("direction", 0, { "rx", "sample received packets", SFLOW_DIRN_INGRESS },
+			{ "tx", "sample transmitted packets", SFLOW_DIRN_EGRESS },
+			{ "both", "sample received and transmitted packets", SFLOW_DIRN_BOTH })),
+  .handler = sflow_direction_command_fn,
 };
 
 VLIB_CLI_COMMAND (sflow_drop_monitoring_command, static) = {
   .path = "sflow drop-monitoring",
-  .short_help = "sflow drop-monitoring <enable|disable>",
-  .function = sflow_drop_monitoring_command_fn,
+  .short_help = "Enable or disable sFlow drop monitoring",
+  .args = CLI_ARGS (CLI_VALUE ("state", cli_type_bool, .flags = CLI_F_OPTIONAL, .def = "enable",
+			       .help = "enable or disable, default enable")),
+  .handler = sflow_drop_monitoring_command_fn,
 };
 
 VLIB_CLI_COMMAND (show_sflow_command, static) = {
   .path = "show sflow",
-  .short_help = "show sflow",
-  .function = show_sflow_command_fn,
+  .short_help = "Show the sFlow configuration and counters",
+  .handler = show_sflow_command_fn,
 };
 
 /* API message handler */
