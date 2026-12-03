@@ -19,19 +19,16 @@ elog_dump_main (unformat_input_t *input)
   elog_main_t _em, *em = &_em;
   u32 verbose;
   u32 print;
-  char *dump_file, *merge_file, **merge_files;
-  u8 *tag, **tags;
+  char *dump_file __clib_vec_auto_free = 0, *merge_file;
+  char **merge_files __clib_vec_auto_free = 0;
+  u8 *tag, **tags __clib_vec_auto_free = 0;
   f64 align_tweak;
-  f64 *align_tweaks;
+  f64 *align_tweaks __clib_vec_auto_free = 0;
   uword i;
   elog_main_t *ems;
 
   verbose = 0;
   print = 0;
-  dump_file = 0;
-  merge_files = 0;
-  tags = 0;
-  align_tweaks = 0;
 
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     {
@@ -76,7 +73,7 @@ elog_dump_main (unformat_input_t *input)
   if (vec_len (tags) < vec_len (ems))
     {
       for (i = vec_len (tags); i < vec_len (ems); i++)
-	vec_add1 (tags, format (0, "F%d%c", i, 0));
+	vec_add1 (tags, format (0, "F%wd%c", i, 0));
     }
 
   for (i = 0; i < vec_len (ems); i++)
