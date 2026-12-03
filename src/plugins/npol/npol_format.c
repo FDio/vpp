@@ -52,7 +52,7 @@ uword
 unformat_npol_ipport (unformat_input_t *input, va_list *args)
 {
   npol_ipport_t *ipport = va_arg (*args, npol_ipport_t *);
-  u32 proto;
+  u8 proto;
   u32 port;
   if (unformat (input, "%U %U %d", unformat_ip_protocol, &proto,
 		unformat_ip_address, &ipport->addr, &port))
@@ -61,7 +61,7 @@ unformat_npol_ipport (unformat_input_t *input, va_list *args)
     return 0;
 
   ipport->port = port;
-  ipport->l4proto = (u8) proto;
+  ipport->l4proto = proto;
   return 1;
 }
 
@@ -108,8 +108,7 @@ format_npol_ipset (u8 *s, va_list *args)
   if (ipset == NULL)
     return format (s, "deleted ipset");
 
-  s = format (s, "[ipset#%d;%U;", ipset - npol_ipsets, format_npol_ipset_type,
-	      ipset->type);
+  s = format (s, "[ipset#%wd;%U;", ipset - npol_ipsets, format_npol_ipset_type, ipset->type);
 
   pool_foreach (member, ipset->members)
     s = format (s, "%U,", format_npol_ipset_member, member, ipset->type);
@@ -317,8 +316,7 @@ format_npol_rule (u8 *s, va_list *args)
   if (rule == NULL)
     return format (s, "deleted rule");
 
-  s = format (s, "[rule#%d;%U][", rule - npol_rules, format_npol_rule_action,
-	      rule->action);
+  s = format (s, "[rule#%wd;%U][", rule - npol_rules, format_npol_rule_action, rule->action);
 
   /* filters */
   vec_foreach (filter, rule->filters)
@@ -350,7 +348,7 @@ format_npol_policy (u8 *s, va_list *args)
 
   if (verbose)
     {
-      s = format (s, "[policy#%u]\n", policy - npol_policies);
+      s = format (s, "[policy#%wu]\n", policy - npol_policies);
       npol_rule_t *rule;
       if (verbose != NPOL_POLICY_ONLY_RX)
 	vec_foreach (rule_id, policy->rule_ids[VLIB_TX ^ invert_rx_tx])
@@ -369,8 +367,7 @@ format_npol_policy (u8 *s, va_list *args)
     }
   else
     {
-      s = format (s, "[policy#%u] rx-rules:%d tx-rules:%d\n",
-		  policy - npol_policies,
+      s = format (s, "[policy#%wu] rx-rules:%d tx-rules:%d\n", policy - npol_policies,
 		  vec_len (policy->rule_ids[VLIB_RX ^ invert_rx_tx]),
 		  vec_len (policy->rule_ids[VLIB_TX ^ invert_rx_tx]));
     }

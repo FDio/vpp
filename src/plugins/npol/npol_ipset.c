@@ -249,7 +249,10 @@ npol_ipsets_add_member_cmd_fn (vlib_main_t *vm, unformat_input_t *input,
 
   ipset = npol_ipsets_get_if_exists (id);
   if (NULL == ipset)
-    return clib_error_return (0, "ipset not found");
+    {
+      error = clib_error_return (0, "ipset not found");
+      goto done;
+    }
   if (ipset->type != type && ~0 != ipset->type)
     {
       error = clib_error_return (0, "cannot change ipset type");
@@ -308,7 +311,10 @@ npol_ipsets_del_member_cmd_fn (vlib_main_t *vm, unformat_input_t *input,
 
   ipset = npol_ipsets_get_if_exists (id);
   if (NULL == ipset)
-    return clib_error_return (0, "ipset not found");
+    {
+      error = clib_error_return (0, "ipset not found");
+      goto done;
+    }
   if (ipset->type != type)
     {
       error = clib_error_return (0, "wrong member type");

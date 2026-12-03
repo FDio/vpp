@@ -17,7 +17,8 @@ npol_match_fn (vlib_main_t *vm, unformat_input_t *input,
   clib_error_t *error = 0;
   u32 is_inbound = 0;
   int is_ip6 = 0;
-  u32 sport = 0, dport = 0, proto = 0;
+  u32 sport = 0, dport = 0;
+  u8 proto = 0;
   int rv;
 
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
