@@ -87,11 +87,10 @@ format_gtpu_tunnel (u8 * s, va_list * args)
     im4->fibs[t->encap_fib_index].ft_table_id;
 
   s = format (s,
-	      "[%d] src %U dst %U teid %u tteid %u "
+	      "[%wd] src %U dst %U teid %u tteid %u "
 	      "encap-vrf-id %d sw-if-idx %d ",
-	      t - ngm->tunnels, format_ip46_address, &t->src, IP46_TYPE_ANY,
-	      format_ip46_address, &t->dst, IP46_TYPE_ANY, t->teid, t->tteid,
-	      encap_vrf_id, t->sw_if_index);
+	      t - ngm->tunnels, format_ip46_address, &t->src, IP46_TYPE_ANY, format_ip46_address,
+	      &t->dst, IP46_TYPE_ANY, t->teid, t->tteid, encap_vrf_id, t->sw_if_index);
 
   s = format (s, "encap-dpo-idx %d ", t->next_dpo.dpoi_index);
   s = format (s, "decap-next-%U ", format_decap_next, t->decap_next_index);
@@ -135,7 +134,7 @@ gtpu_interface_admin_up_down (vnet_main_t * vnm, u32 hw_if_index, u32 flags)
 {
   u32 hw_flags = (flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP) ?
     VNET_HW_INTERFACE_FLAG_LINK_UP : 0;
-  vnet_hw_interface_set_flags (vnm, hw_if_index, hw_flags);
+  vnet_error_report (vnet_hw_interface_set_flags (vnm, hw_if_index, hw_flags));
 
   return /* no error */ 0;
 }
@@ -633,8 +632,8 @@ int vnet_gtpu_add_mod_del_tunnel
 
       vnet_sw_interface_t *si = vnet_get_sw_interface (vnm, sw_if_index);
       si->flags &= ~VNET_SW_INTERFACE_FLAG_HIDDEN;
-      vnet_sw_interface_set_flags (vnm, sw_if_index,
-				   VNET_SW_INTERFACE_FLAG_ADMIN_UP);
+      vnet_error_report (
+	vnet_sw_interface_set_flags (vnm, sw_if_index, VNET_SW_INTERFACE_FLAG_ADMIN_UP));
 
       fib_node_init (&t->node, gtm->fib_node_type);
       fib_prefix_t tun_dst_pfx;
@@ -750,7 +749,7 @@ int vnet_gtpu_add_mod_del_tunnel
 	}
 
       /* delete tunnel */
-      vnet_sw_interface_set_flags (vnm, t->sw_if_index, 0 /* down */ );
+      vnet_error_report (vnet_sw_interface_set_flags (vnm, t->sw_if_index, 0 /* down */));
       vnet_sw_interface_t *si = vnet_get_sw_interface (vnm, t->sw_if_index);
       si->flags |= VNET_SW_INTERFACE_FLAG_HIDDEN;
 
@@ -1396,9 +1395,12 @@ gtpu_offload_command_fn (vlib_main_t * vm,
 	  is_add = 0;
 	  continue;
 	}
-      return clib_error_return (0, "unknown input `%U'",
-				format_unformat_error, line_input);
+      clib_error_t *error =
+	clib_error_return (0, "unknown input `%U'", format_unformat_error, line_input);
+      unformat_free (line_input);
+      return error;
     }
+  unformat_free (line_input);
 
   if (rx_sw_if_index == ~0)
     return clib_error_return (0, "missing rx interface");
