@@ -465,7 +465,7 @@ sr_mpls_policy_command_fn (vlib_main_t * vm, unformat_input_t * input,
   mpls_label_t bsid, next_label;
   u32 sl_index = (u32) ~ 0;
   u32 weight = (u32) ~ 0;
-  mpls_label_t *segments = 0;
+  mpls_label_t *segments __clib_vec_auto_free = 0;
   u8 operation = 0;
   u8 is_spray = 0;
 
@@ -511,9 +511,7 @@ sr_mpls_policy_command_fn (vlib_main_t * vm, unformat_input_t * input,
 	return clib_error_return (0, "No Segment List specified");
 
       rv = sr_mpls_policy_add (bsid, segments,
-			       (is_spray ? SR_POLICY_TYPE_SPRAY :
-				SR_POLICY_TYPE_DEFAULT), weight);
-      vec_free (segments);
+			       (is_spray ? SR_POLICY_TYPE_SPRAY : SR_POLICY_TYPE_DEFAULT), weight);
     }
   else if (is_del)
     rv = sr_mpls_policy_del (bsid);
@@ -528,7 +526,6 @@ sr_mpls_policy_command_fn (vlib_main_t * vm, unformat_input_t * input,
       if (operation == 3 && weight == (u32) ~ 0)
 	return clib_error_return (0, "No new weight for the SL specified");
       rv = sr_mpls_policy_mod (bsid, operation, segments, sl_index, weight);
-      vec_free (segments);
     }
   switch (rv)
     {
@@ -586,7 +583,7 @@ show_sr_mpls_policies_command_fn (vlib_main_t * vm, unformat_input_t * input,
   mpls_sr_policy_t **vec_policies = 0;
   mpls_label_t *label;
   u32 *sl_index;
-  u8 *s;
+  u8 *s __clib_vec_auto_free = 0;
   int i = 0;
 
   vlib_cli_output (vm, "SR MPLS policies:");
@@ -622,7 +619,7 @@ show_sr_mpls_policies_command_fn (vlib_main_t * vm, unformat_input_t * input,
     vlib_cli_output (vm, "\tSegment Lists:");
     vec_foreach (sl_index, sr_policy->segments_lists)
     {
-      s = NULL;
+      vec_reset_length (s);
       segment_list = pool_elt_at_index (sm->sid_lists, *sl_index);
       s = format (s, "\t[%u].- ", *sl_index);
       s = format (s, "< ");
@@ -873,7 +870,7 @@ cli_sr_mpls_policy_ec_command_fn (vlib_main_t * vm, unformat_input_t * input,
 					  color);
 
   if (rv)
-    clib_error_return (0, "Error on Endpoint,Color");
+    return clib_error_return (0, "Error on Endpoint,Color");
 
   return 0;
 }
