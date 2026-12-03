@@ -234,8 +234,8 @@ clib_error_t *
 sixrd_interface_admin_up_down (vnet_main_t * vnm, u32 hw_if_index, u32 flags)
 {
   /* Always up */
-  vnet_hw_interface_set_flags (vnm, hw_if_index,
-			       VNET_HW_INTERFACE_FLAG_LINK_UP);
+  vnet_error_report (
+    vnet_hw_interface_set_flags (vnm, hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP));
   return /* no error */ 0;
 }
 
@@ -321,10 +321,10 @@ sixrd_add_tunnel (ip6_address_t * ip6_prefix, u8 ip6_prefix_len,
 			   ~0);
   gm->tunnel_index_by_sw_if_index[hi->sw_if_index] = t_idx;
 
-  vnet_hw_interface_set_flags (vnet_get_main (), hw_if_index,
-			       VNET_HW_INTERFACE_FLAG_LINK_UP);
-  vnet_sw_interface_set_flags (vnet_get_main (), hi->sw_if_index,
-			       VNET_SW_INTERFACE_FLAG_ADMIN_UP);
+  vnet_error_report (
+    vnet_hw_interface_set_flags (vnet_get_main (), hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP));
+  vnet_error_report (vnet_sw_interface_set_flags (vnet_get_main (), hi->sw_if_index,
+						  VNET_SW_INTERFACE_FLAG_ADMIN_UP));
   ip6_sw_interface_enable_disable (t->sw_if_index, true);
 
   /* Create IPv6 route/adjacency */
@@ -386,8 +386,7 @@ sixrd_del_tunnel (u32 sw_if_index)
 			       FIB_ROUTE_PATH_FLAG_NONE);
   fib_table_unlock (t->sixrd.ip6_fib_index, FIB_PROTOCOL_IP6, FIB_SOURCE_6RD);
 
-  vnet_sw_interface_set_flags (vnet_get_main (), t->sw_if_index,
-			       0 /* down */ );
+  vnet_error_report (vnet_sw_interface_set_flags (vnet_get_main (), t->sw_if_index, 0 /* down */));
   vnet_reset_interface_l3_output_node (gm->vlib_main, t->sw_if_index);
   ip6_sw_interface_enable_disable (t->sw_if_index, false);
   gm->tunnel_index_by_sw_if_index[t->sw_if_index] = ~0;

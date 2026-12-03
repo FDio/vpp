@@ -511,10 +511,10 @@ ipip_interface_admin_up_down (vnet_main_t * vnm, u32 hw_if_index, u32 flags)
     return 0;
 
   if (flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP)
-    vnet_hw_interface_set_flags (vnm, hw_if_index,
-				 VNET_HW_INTERFACE_FLAG_LINK_UP);
+    vnet_error_report (
+      vnet_hw_interface_set_flags (vnm, hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP));
   else
-    vnet_hw_interface_set_flags (vnm, hw_if_index, 0 /* down */ );
+    vnet_error_report (vnet_hw_interface_set_flags (vnm, hw_if_index, 0 /* down */));
 
   ipip_tunnel_restack (t);
 
@@ -859,7 +859,7 @@ ipip_del_tunnel (u32 sw_if_index)
   if (t->mode == IPIP_MODE_P2MP)
     teib_walk_itf (t->sw_if_index, ipip_tunnel_delete_teib_walk, t);
 
-  vnet_sw_interface_set_flags (vnm, sw_if_index, 0 /* down */ );
+  vnet_error_report (vnet_sw_interface_set_flags (vnm, sw_if_index, 0 /* down */));
   vnet_reset_interface_l3_output_node (gm->vlib_main, t->sw_if_index);
   gm->tunnel_index_by_sw_if_index[sw_if_index] = ~0;
   vnet_delete_hw_interface (vnm, t->hw_if_index);
