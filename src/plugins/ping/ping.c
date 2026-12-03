@@ -478,8 +478,7 @@ format_icmp_input_trace (u8 * s, va_list * va)
   CLIB_UNUSED (vlib_node_t * node) = va_arg (*va, vlib_node_t *);
   icmp_input_trace_t *t = va_arg (*va, icmp_input_trace_t *);
 
-  s = format (s, "%U",
-	      format_ip4_header, t->packet_data, sizeof (t->packet_data));
+  s = format (s, "%U", format_ip4_header, t->packet_data, (u32) sizeof (t->packet_data));
 
   return s;
 }
@@ -1595,9 +1594,7 @@ ping_cli_init (vlib_main_t * vm)
   icmp6_register_type (vm, ICMP6_echo_request,
 		       ip6_icmp_echo_request_node.index);
 
-  ping_plugin_api_hookup (vm);
-
-  return 0;
+  return ping_plugin_api_hookup (vm);
 }
 
 VLIB_INIT_FUNCTION (ping_cli_init);
