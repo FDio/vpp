@@ -1326,9 +1326,8 @@ dpdk_config (vlib_main_t * vm, unformat_input_t * input)
 	}
       else if (unformat (input, "no-vmbus"))
 	{
+	  /* EAL has no option to disable vmbus, just don't bind vmbus devices to uio */
 	  no_vmbus = 1;
-	  tmp = format (0, "--no-vmbus%c", 0);
-	  vec_add1 (conf->eal_init_args, tmp);
 	}
 
       /*
