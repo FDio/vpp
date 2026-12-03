@@ -224,12 +224,15 @@ static clib_error_t *
 lacp_periodic_init (vlib_main_t * vm)
 {
   lacp_main_t *lm = &lacp_main;
+  clib_error_t *error;
   ethernet_lacp_pdu_t h;
   ethernet_marker_pdu_t m;
   u8 dst[] = { 0x01, 0x80, 0xc2, 0x00, 0x00, 0x02 };
 
   /* initialize binary API */
-  lacp_plugin_api_hookup (vm);
+  error = lacp_plugin_api_hookup (vm);
+  if (error)
+    return error;
 
   /* Create the ethernet lacp packet template */
 

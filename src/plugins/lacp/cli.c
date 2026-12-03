@@ -351,14 +351,19 @@ debug_lacp_command_fn (vlib_main_t * vm, unformat_input_t * input,
     }
 
   if (!input_found)
-    return clib_error_return (0, "must specify on or off");
+    {
+      error = clib_error_return (0, "must specify on or off");
+      goto done;
+    }
 
   if (sw_if_index != ~0)
     {
       mif = bond_get_member_by_sw_if_index (sw_if_index);
       if (!mif)
-	return (clib_error_return
-		(0, "Please add the member interface first"));
+	{
+	  error = clib_error_return (0, "Please add the member interface first");
+	  goto done;
+	}
       mif->debug = onoff;
     }
   else
