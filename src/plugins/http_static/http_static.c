@@ -81,11 +81,7 @@ hss_enable_api (u32 fifo_size, u32 cache_limit, u32 prealloc_fifos,
   if (hsm->app_index != ~0)
     return VNET_API_ERROR_APP_ALREADY_ATTACHED;
 
-  session_enable_disable_args_t args = { .is_en = 1,
-					 .rt_engine_type =
-					   RT_BACKEND_ENGINE_RULE_TABLE };
-  vnet_session_enable_disable (hsm->vlib_main, &args);
-
+  /* hss_create () enables the session layer */
   rv = hss_create (hsm->vlib_main);
   switch (rv)
     {
@@ -153,7 +149,7 @@ vl_api_http_static_get_t_handler (vl_api_http_static_get_t *mp)
 {
   hss_main_t *hsm = &hss_main;
   vl_api_http_static_get_reply_t *rmp;
-  u8 *addr = NULL;
+  u8 *addr __clib_vec_auto_free = NULL;
   int rv = 0;
 
   if (hsm->default_listener.sep.is_ip4)
@@ -197,8 +193,6 @@ vl_api_http_static_get_t_handler (vl_api_http_static_get_t *mp)
 	rmp->rx_buff_thresh = hsm->default_listener.rx_buff_thresh;
       }
   });
-
-  vec_free (addr);
 }
 
 #include <http_static/http_static.api.c>
