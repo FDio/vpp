@@ -568,6 +568,7 @@ dhcp_proxy_to_client_input (vlib_main_t * vm,
 
 	  dhcp_option_t *o = h0->options, *end =
 	    (void *) vlib_buffer_get_tail (b0);
+	  dhcp_option_t *o82 = 0;
 
 	  /* Parse through TLVs looking for option 82.
 	     The circuit-ID is the FIB number we need
@@ -578,6 +579,7 @@ dhcp_proxy_to_client_input (vlib_main_t * vm,
 	      if (o->option == 82)
 		{
 		  u32 vss_exist = 0;
+		  o82 = o;
 		  u32 vss_ctrl = 0;
 		  dhcp_option_t *sub = (dhcp_option_t *) & o->data[0];
 		  dhcp_option_t *subend =
@@ -683,6 +685,27 @@ dhcp_proxy_to_client_input (vlib_main_t * vm,
 	      error0 = DHCP_PROXY_ERROR_BAD_YIADDR;
 	      goto drop_packet;
 	    }
+
+	  /*
+	   * RFC 3046 section 2.2: the relay agent that added the Relay Agent
+	   * Information option removes it when it forwards the server's reply
+	   * to the client. Move the options that follow it down and fill the
+	   * freed bytes with PAD, so the IP and UDP lengths stay the same.
+	   */
+	  {
+	    u8 *udp_end = (u8 *) u0 + clib_net_to_host_u16 (u0->length);
+	    u8 *tail = vlib_buffer_get_tail (b0);
+	    u8 *from = o82->data + o82->length;
+
+	    if (udp_end < tail)
+	      tail = udp_end;
+	    if (from <= tail)
+	      {
+		uword gap = from - (u8 *) o82;
+		memmove (o82, from, tail - from);
+		clib_memset (tail - gap, DHCP_PACKET_OPTION_PAD, gap);
+	      }
+	  }
 
 	  u0->checksum = 0;
 	  u0->dst_port = clib_net_to_host_u16 (UDP_DST_PORT_dhcp_to_client);
