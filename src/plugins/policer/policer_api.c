@@ -344,7 +344,7 @@ vl_api_policer_dump_t_handler (vl_api_policer_dump_t *mp)
   policer_main_t *pm = &policer_main;
   uword *p, *pi;
   u32 pool_index, policer_index;
-  u8 *match_name = 0;
+  u8 *match_name __clib_vec_auto_free = 0;
   qos_pol_cfg_params_st *config;
   policer_t *policer;
 
