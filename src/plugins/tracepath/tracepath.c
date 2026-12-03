@@ -45,7 +45,7 @@ format_thread_list (u8 *s, va_list *va)
     {
       if (!first)
 	s = format (s, ", ");
-      s = format (s, "%d", i);
+      s = format (s, "%wd", i);
       first = 0;
     }
   s = format (s, "]");
