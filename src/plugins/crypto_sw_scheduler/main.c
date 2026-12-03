@@ -528,7 +528,9 @@ crypto_sw_scheduler_init (vlib_main_t * vm)
   cm->crypto_engine_index =
     vnet_crypto_register_engine (vm, "sw_scheduler", 100, "SW Scheduler Async Engine");
 
-  crypto_sw_scheduler_api_init (vm);
+  error = crypto_sw_scheduler_api_init (vm);
+  if (error)
+    return error;
 
   cm->deq_node_index = crypto_sw_scheduler_deq_node.index;
   vnet_crypto_register_engine_deq_node (vm, cm->crypto_engine_index, cm->deq_node_index);
@@ -574,9 +576,7 @@ crypto_sw_scheduler_config (vlib_main_t *vm, unformat_input_t *input)
 	{
 	  if (!is_pow2 (crypto_sw_scheduler_queue_size))
 	    {
-	      return clib_error_return (0, "input %d is not pow2",
-					format_unformat_error,
-					crypto_sw_scheduler_queue_size);
+	      return clib_error_return (0, "input %d is not pow2", crypto_sw_scheduler_queue_size);
 	    }
 	}
       else
