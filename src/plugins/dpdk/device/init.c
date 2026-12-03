@@ -403,8 +403,8 @@ dpdk_lib_init (dpdk_main_t * dm)
 	      u64 mask = ~((if_name_prefixes[0].link_speed << 1) - 1);
 
 	      if (di.speed_capa & mask)
-		dpdk_log_warn ("[%u] unknown speed capability 0x%x reported",
-			       xd->port_id, di.speed_capa & mask);
+		dpdk_log_warn ("[%u] unknown speed capability 0x%lx reported", xd->port_id,
+			       di.speed_capa & mask);
 
 	      for (int i = 0; i < ARRAY_LEN (if_name_prefixes); i++)
 		if (if_name_prefixes[i].link_speed & di.speed_capa)
@@ -478,7 +478,7 @@ dpdk_lib_init (dpdk_main_t * dm)
       if (devconf->num_tx_queues > 0)
 	{
 	  if (di.max_tx_queues < devconf->num_tx_queues)
-	    dpdk_log_warn ("[%u] Configured number of TX queues (%u) is "
+	    dpdk_log_warn ("[%u] Configured number of TX queues (%wu) is "
 			   "bigger than maximum supported (%u)",
 			   port_id, devconf->num_tx_queues, di.max_tx_queues);
 	  xd->conf.n_tx_queues = devconf->num_tx_queues;
@@ -939,16 +939,17 @@ dpdk_bind_vmbus_devices_to_uio (dpdk_config_main_t * conf)
 uword
 unformat_max_simd_bitwidth (unformat_input_t *input, va_list *va)
 {
-  uword *max_simd_bitwidth = va_arg (*va, uword *);
+  u16 *max_simd_bitwidth = va_arg (*va, u16 *);
+  u32 bitwidth;
 
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     {
-      if (!unformat (input, "%u", max_simd_bitwidth))
+      if (!unformat (input, "%u", &bitwidth))
 	goto error;
 
-      if (*max_simd_bitwidth != DPDK_MAX_SIMD_BITWIDTH_256 &&
-	  *max_simd_bitwidth != DPDK_MAX_SIMD_BITWIDTH_512)
+      if (bitwidth != DPDK_MAX_SIMD_BITWIDTH_256 && bitwidth != DPDK_MAX_SIMD_BITWIDTH_512)
 	goto error;
+      *max_simd_bitwidth = bitwidth;
     }
   return 1;
 error:
@@ -1022,13 +1023,13 @@ dpdk_device_config (dpdk_config_main_t *conf, void *addr,
   unformat_skip_white_space (input);
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     {
-      if (unformat (input, "num-rx-queues %u", &devconf->num_rx_queues))
+      if (unformat (input, "num-rx-queues %wu", &devconf->num_rx_queues))
 	;
-      else if (unformat (input, "num-tx-queues %u", &devconf->num_tx_queues))
+      else if (unformat (input, "num-tx-queues %wu", &devconf->num_tx_queues))
 	;
-      else if (unformat (input, "num-rx-desc %u", &devconf->num_rx_desc))
+      else if (unformat (input, "num-rx-desc %wu", &devconf->num_rx_desc))
 	;
-      else if (unformat (input, "num-tx-desc %u", &devconf->num_tx_desc))
+      else if (unformat (input, "num-tx-desc %wu", &devconf->num_tx_desc))
 	;
       else if (unformat (input, "name %v", &devconf->name))
 	;
@@ -1062,8 +1063,7 @@ dpdk_device_config (dpdk_config_main_t *conf, void *addr,
       else if (unformat (input, "rss-queues %U",
 			 unformat_bitmap_list, &devconf->rss_queues))
 	;
-      else if (unformat (input, "max-lro-pkt-size %u",
-			 &devconf->max_lro_pkt_size))
+      else if (unformat (input, "max-lro-pkt-size %wu", &devconf->max_lro_pkt_size))
 	;
       else
 	{
@@ -1104,7 +1104,10 @@ dpdk_log_read_ready (clib_file_t * uf)
 
       n = read (uf->file_descriptor, s + len, n_try);
       if (n < 0 && errno != EAGAIN)
-	return clib_error_return_unix (0, "read");
+	{
+	  vec_free (s);
+	  return clib_error_return_unix (0, "read");
+	}
       vec_set_len (s, len + (n < 0 ? 0 : n));
     }
 
@@ -1173,13 +1176,13 @@ dpdk_config (vlib_main_t * vm, unformat_input_t * input)
   int eal_no_hugetlb = 0;
   u8 no_pci = 0;
   u8 no_vmbus = 0;
-  u8 *socket_mem = 0;
+  u8 *socket_mem __clib_vec_auto_free = 0;
   u32 vendor, device, domain, bus, func;
   void *fmt_func;
   void *fmt_addr;
   f64 poll_interval;
-  u8 *tracepat = 0;
-  u8 *tracedir = 0;
+  u8 *tracepat __clib_vec_auto_free = 0;
+  u8 *tracedir __clib_vec_auto_free = 0;
 
   conf->device_config_index_by_pci_addr = hash_create (0, sizeof (uword));
   mhash_init (&conf->device_config_index_by_vmbus_addr, sizeof (uword),
@@ -1656,7 +1659,7 @@ dpdk_update_link_state (dpdk_device_t * xd, f64 now)
 	  ed->sw_if_index = xd->sw_if_index;
 	  ed->flags = hw_flags;
 	}
-      vnet_hw_interface_set_flags (vnm, xd->hw_if_index, hw_flags);
+      vnet_error_report (vnet_hw_interface_set_flags (vnm, xd->hw_if_index, hw_flags));
     }
 }
 

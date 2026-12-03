@@ -140,7 +140,7 @@ dpdk_device_setup (dpdk_device_t *xd)
 
   if (xd->flags & DPDK_DEVICE_FLAG_ADMIN_UP)
     {
-      vnet_hw_interface_set_flags (vnm, xd->hw_if_index, 0);
+      vnet_error_report (vnet_hw_interface_set_flags (vnm, xd->hw_if_index, 0));
       dpdk_device_stop (xd);
     }
 
@@ -242,7 +242,7 @@ retry:
     }
 
   hi->max_frame_size = 0;
-  vnet_hw_interface_set_max_frame_size (vnm, xd->hw_if_index, max_frame_size);
+  vnet_error_report (vnet_hw_interface_set_max_frame_size (vnm, xd->hw_if_index, max_frame_size));
   dpdk_log_debug ("[%u] max_frame_size %u max max_frame_size %u "
 		  "driver_frame_overhead %u",
 		  xd->port_id, hi->max_frame_size,

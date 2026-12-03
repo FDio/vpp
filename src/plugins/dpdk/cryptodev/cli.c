@@ -281,8 +281,13 @@ cryptodev_set_assignment_fn (vlib_main_t *vm, unformat_input_t *input,
       else if (unformat (line_input, "resource %u", &inst_index))
 	inst_present = 1;
       else
-	return clib_error_return (0, "unknown input `%U'", format_unformat_error, line_input);
+	{
+	  error = clib_error_return (0, "unknown input `%U'", format_unformat_error, line_input);
+	  unformat_free (line_input);
+	  return error;
+	}
     }
+  unformat_free (line_input);
 
   if (!thread_present || !inst_present)
     return clib_error_return (0, "mandatory argument(s) missing");

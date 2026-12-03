@@ -555,7 +555,7 @@ dpdk_interface_admin_up_down (vnet_main_t * vnm, u32 hw_if_index, u32 flags)
     }
   else
     {
-      vnet_hw_interface_set_flags (vnm, xd->hw_if_index, 0);
+      vnet_error_report (vnet_hw_interface_set_flags (vnm, xd->hw_if_index, 0));
       if ((xd->flags & DPDK_DEVICE_FLAG_ADMIN_UP) != 0)
 	dpdk_device_stop (xd);
       xd->flags &= ~DPDK_DEVICE_FLAG_ADMIN_UP;
@@ -771,7 +771,7 @@ dpdk_interface_rx_mode_change (vnet_main_t *vnm, u32 hw_if_index, u32 qid,
   clib_file_t *f;
   int rv = 0;
   if (!(xd->flags & DPDK_DEVICE_FLAG_INT_SUPPORTED))
-    return clib_error_return (0, "unsupported op (is the interface up?)", rv);
+    return clib_error_return (0, "unsupported op (is the interface up?)");
   if (mode == VNET_HW_IF_RX_MODE_POLLING &&
       !(xd->flags & DPDK_DEVICE_FLAG_INT_UNMASKABLE))
     rv = rte_eth_dev_rx_intr_disable (xd->port_id, qid);
