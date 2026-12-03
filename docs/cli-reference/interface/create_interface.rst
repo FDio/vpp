@@ -131,10 +131,10 @@ This command has several variations:
    sent to this subinterface.
 -  **create sub-interfaces** <*interface*> <*subId*>-<*subId*> - Create a
    range of subinterfaces to handle a range of VLAN IDs.
--  **create sub-interfaces** <*interface*> <*subId*> dot1q|dot1ad <*vlanId*>|any
+-  **create sub-interfaces** <*interface*> <*subId*> dot1q|dot1ad <*vlanId*>
    [exact-match] - Use this command to explicitly specify the outer VLAN ID,
    or to make the VLAN ID different from the *subId*.
--  **create sub-interfaces** <*interface*> <*subId*> dot1q|dot1ad <*vlanId*>|any
+-  **create sub-interfaces** <*interface*> <*subId*> dot1q|dot1ad <*vlanId*>
    inner-dot1q <*vlanId*>|any [exact-match] - Use this command to
    specify the outer VLAN ID and the inner VLAN ID.
 
@@ -154,7 +154,7 @@ Summary/Usage
 
 .. code-block:: shell
 
-    create sub-interfaces <interface> {<subId> [default|untagged]} | {<subId>-<subId>} | {<subId> dot1q|dot1ad <vlanId>|any [inner-dot1q <vlanId>|any] [exact-match]}
+    create sub-interfaces <interface> {<subId> [default|untagged]} | {<subId>-<subId>} | {<subId> dot1q|dot1ad <vlanId> [inner-dot1q <vlanId>|any] [exact-match]}
 
 Example Usage
 --------------
