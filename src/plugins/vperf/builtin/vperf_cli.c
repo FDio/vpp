@@ -31,7 +31,10 @@ vp_server_create_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_
       else if (unformat (input, "fifo-pct-first-alloc %u", &tmp))
 	{
 	  if (tmp > 100)
-	    return clib_error_return (0, "fifo-pct-first-alloc can't be greater than 100");
+	    {
+	      error = clib_error_return (0, "fifo-pct-first-alloc can't be greater than 100");
+	      goto cleanup;
+	    }
 	  vpsm->cfg.fifo_pct_first_alloc = (u8) tmp;
 	}
       else if (unformat (input, "private-segment-size %U", unformat_memory_size,
@@ -86,7 +89,9 @@ vp_server_create_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_
 
   session_enable_disable_args_t args = { .is_en = 1,
 					 .rt_engine_type = RT_BACKEND_ENGINE_RULE_TABLE };
-  vnet_session_enable_disable (vm, &args);
+  error = vnet_session_enable_disable (vm, &args);
+  if (error)
+    goto cleanup;
 
   if (!server_uri_set)
     {
@@ -182,11 +187,11 @@ VLIB_CLI_COMMAND (vp_server_create_command, static) = {
 static clib_error_t *
 vp_client_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
 {
-  unformat_input_t _line_input, *line_input = &_line_input;
+  unformat_input_t _line_input = {}, *line_input = &_line_input;
   char *default_uri = "tcp://6.0.1.1/1234";
   vp_client_main_t *vpcm = &vp_client_main;
   clib_error_t *error = 0;
-  int rv, timed_run_conflict = 0, tput_conflict = 0, had_config = 1, use_default_mode = 1;
+  int rv, timed_run_conflict = 0, tput_conflict = 0, use_default_mode = 1;
   u64 size;
   u32 tmp;
 
@@ -200,10 +205,7 @@ vp_client_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command
     }
 
   if (!unformat_user (input, unformat_line_input, line_input))
-    {
-      had_config = 0;
-      goto parse_config;
-    }
+    goto parse_config;
 
   while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
     {
@@ -247,7 +249,10 @@ vp_client_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command
       else if (unformat (line_input, "fifo-pct-first-alloc %u", &tmp))
 	{
 	  if (tmp > 100)
-	    return clib_error_return (0, "fifo-pct-first-alloc can't be greater than 100");
+	    {
+	      error = clib_error_return (0, "fifo-pct-first-alloc can't be greater than 100");
+	      goto cleanup;
+	    }
 	  vpcm->cfg.fifo_pct_first_alloc = (u8) tmp;
 	}
       else if (unformat (line_input, "preallocate-sessions"))
@@ -255,7 +260,10 @@ vp_client_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command
       else if (unformat (line_input, "client-batch %u", &tmp))
 	{
 	  if (!tmp)
-	    return clib_error_return (0, "client-batch must be greater than 0");
+	    {
+	      error = clib_error_return (0, "client-batch must be greater than 0");
+	      goto cleanup;
+	    }
 	  vpcm->connections_per_batch = tmp;
 	}
       else if (unformat (line_input, "report-jitter"))
@@ -319,9 +327,15 @@ vp_client_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command
   else
     {
       if (timed_run_conflict && vpcm->cfg.run_time)
-	return clib_error_return (0, "failed: invalid arguments for a timed run!");
+	{
+	  error = clib_error_return (0, "failed: invalid arguments for a timed run!");
+	  goto cleanup;
+	}
       if (vpcm->throughput && tput_conflict)
-	return clib_error_return (0, "failed: can't set fixed tx chunk for a throughput run!");
+	{
+	  error = clib_error_return (0, "failed: can't set fixed tx chunk for a throughput run!");
+	  goto cleanup;
+	}
       /* if running for given time do periodic stats by default */
       if (vpcm->cfg.run_time && !vpcm->cfg.report_interval)
 	vpcm->cfg.report_interval = 1;
@@ -368,8 +382,7 @@ cleanup:
     }
 
   vp_client_cleanup (vpcm);
-  if (had_config)
-    unformat_free (line_input);
+  unformat_free (line_input);
 
   if (error)
     vp_cli ("test failed");
