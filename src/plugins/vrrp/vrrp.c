@@ -356,10 +356,8 @@ vrrp_vr_transition_addrs (vrrp_vr_t * vr, vrrp_vr_state_t new_state)
 	  ip4_interface_address_matching_destination
 	  (im, &vr_addr->ip4, vr->config.sw_if_index, &ia);
 
-	ip4_add_del_interface_address (vm, vr->config.sw_if_index,
-				       &vr_addr->ip4,
-				       (intf4 ? ia->address_length : 24),
-				       is_del);
+	vnet_error_report (ip4_add_del_interface_address (
+	  vm, vr->config.sw_if_index, &vr_addr->ip4, (intf4 ? ia->address_length : 24), is_del));
       }
     else
       {
@@ -370,10 +368,8 @@ vrrp_vr_transition_addrs (vrrp_vr_t * vr, vrrp_vr_state_t new_state)
 	  ip6_interface_address_matching_destination
 	  (im, &vr_addr->ip6, vr->config.sw_if_index, &ia);
 
-	ip6_add_del_interface_address (vm, vr->config.sw_if_index,
-				       &vr_addr->ip6,
-				       (intf6 ? ia->address_length : 64),
-				       is_del);
+	vnet_error_report (ip6_add_del_interface_address (
+	  vm, vr->config.sw_if_index, &vr_addr->ip6, (intf6 ? ia->address_length : 64), is_del));
       }
   }
 }
@@ -1021,8 +1017,7 @@ vrrp_vr_start_stop (u8 is_start, vrrp_vr_key_t * vr_key)
       vrrp_vr_transition (vr, VRRP_VR_STATE_INIT, NULL);
     }
 
-  clib_warning ("%d VRs configured, %d VRs running",
-		pool_elts (vmp->vrs), vmp->n_vrs_started);
+  clib_warning ("%wd VRs configured, %d VRs running", pool_elts (vmp->vrs), vmp->n_vrs_started);
 
   return 0;
 }
