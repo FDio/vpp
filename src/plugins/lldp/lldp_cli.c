@@ -145,8 +145,10 @@ lldp_intf_cmd (vlib_main_t * vm, unformat_input_t * input,
   vnet_main_t *vnm = lm->vnet_main;
   u32 sw_if_index = (u32) ~ 0;
   int enable = 1;
-  u8 *port_desc = NULL;
-  u8 *mgmt_ip4 = NULL, *mgmt_ip6 = NULL, *mgmt_oid = NULL;
+  u8 *port_desc __clib_vec_auto_free = NULL;
+  u8 *mgmt_ip4 __clib_vec_auto_free = NULL;
+  u8 *mgmt_ip6 __clib_vec_auto_free = NULL;
+  u8 *mgmt_oid __clib_vec_auto_free = NULL;
   ip4_address_t ip4_addr;
   ip6_address_t ip6_addr;
 
@@ -511,16 +513,14 @@ format_lldp_tlv (u8 * s, va_list * va)
   switch (lldp_tlv_get_code (tlv))
     {
     case LLDP_TLV_NAME (chassis_id):
-      s = format (s, "%U", format_lldp_chassis_id,
-		  ((lldp_chassis_id_tlv_t *) tlv)->subtype,
+      s = format (s, "%U", format_lldp_chassis_id, ((lldp_chassis_id_tlv_t *) tlv)->subtype,
 		  ((lldp_chassis_id_tlv_t *) tlv)->id,
-		  l - STRUCT_SIZE_OF (lldp_chassis_id_tlv_t, subtype), 1);
+		  (u32) (l - STRUCT_SIZE_OF (lldp_chassis_id_tlv_t, subtype)), 1);
       break;
     case LLDP_TLV_NAME (port_id):
-      s = format (s, "%U", format_lldp_port_id,
-		  ((lldp_port_id_tlv_t *) tlv)->subtype,
+      s = format (s, "%U", format_lldp_port_id, ((lldp_port_id_tlv_t *) tlv)->subtype,
 		  ((lldp_port_id_tlv_t *) tlv)->id,
-		  l - STRUCT_SIZE_OF (lldp_port_id_tlv_t, subtype), 1);
+		  (u32) (l - STRUCT_SIZE_OF (lldp_port_id_tlv_t, subtype)), 1);
       break;
     case LLDP_TLV_NAME (ttl):
       s = format (s, "%d", ntohs (((lldp_ttl_tlv_t *) tlv)->ttl));
