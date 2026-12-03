@@ -712,7 +712,7 @@ af_packet_interface_admin_up_down (vnet_main_t * vnm, u32 hw_if_index,
       clib_error_free (error);
     }
 
-  vnet_hw_interface_set_flags (vnm, hw_if_index, hw_flags);
+  vnet_error_report (vnet_hw_interface_set_flags (vnm, hw_if_index, hw_flags));
 
   return 0;			/* no error */
 }
