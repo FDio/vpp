@@ -180,14 +180,10 @@ func (s *HsiSuite) setupHostInterfaceIpv6(intf *NetInterface) {
 
 func (s *HsiSuite) TeardownTest() {
 	defer s.HstSuite.TeardownTest()
-	vpp := s.Containers.Vpp.VppInstance
 	if CurrentSpecReport().Failed() {
-		Log(vpp.Vppctl("show session verbose 2"))
-		Log(vpp.Vppctl("show interface"))
-		Log(vpp.Vppctl("show error"))
-		Log(vpp.Vppctl("show tcp stats"))
-		Log(vpp.Vppctl("show proxy-lite"))
-		Log(vpp.Vppctl("show hsi"))
+		s.Containers.Vpp.logVppTeardown(
+			"show session verbose 2", "show interface", "show error", "show tcp stats", "show proxy-lite", "show hsi",
+		)
 		CollectNginxLogs(s.Containers.NginxServerTransient)
 	}
 }

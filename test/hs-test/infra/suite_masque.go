@@ -39,6 +39,7 @@ type MasqueSuite struct {
 		Client string
 	}
 	ExpectedConnectTimeouts int
+	clientRouteInstalled    bool
 }
 
 var masqueTests = map[string][]func(s *MasqueSuite){}
@@ -169,6 +170,7 @@ func (s *MasqueSuite) SetupTestWithClientConfig(clientConfig Stanza, serverExtra
 	co, err := cmd.CombinedOutput()
 	Log(string(co))
 	AssertNil(err, fmt.Sprint(err))
+	s.clientRouteInstalled = true
 
 	arp := fmt.Sprintf("set ip neighbor %s %s %s",
 		s.Interfaces.Client.Name(),
@@ -218,41 +220,37 @@ func (s *MasqueSuite) SetupTestWithClientConfig(clientConfig Stanza, serverExtra
 
 func (s *MasqueSuite) TeardownTest() {
 	defer s.HstSuite.TeardownTest()
-	if s.Containers.VppClient.VppInstance == nil || s.Containers.VppServer.VppInstance == nil {
-		return
-	}
-	// delete route
-	_, ipNet, err := net.ParseCIDR(s.Interfaces.Server.Host.Ip4Address)
-	AssertNil(err)
-	cmd := exec.Command("ip", "netns", "exec", s.NetNamespaces.Client, "ip", "route", "del",
-		ipNet.String(), "via", s.Interfaces.Client.Ip4AddressString())
-	Log(cmd.String())
-	o, err := cmd.CombinedOutput()
-	Log(string(o))
-	AssertNil(err, fmt.Sprint(err))
-
-	clientVpp := s.Containers.VppClient.VppInstance
-	serverVpp := s.Containers.VppServer.VppInstance
 	collectDiagnostics := CurrentSpecReport().Failed()
 	defer func() {
 		if collectDiagnostics {
 			CollectNginxLogs(s.Containers.NginxServer)
 			CollectIperfLogs(s.Containers.IperfServer)
-			Log(clientVpp.Vppctl("show session verbose 2"))
-			Log(clientVpp.Vppctl("show error"))
-			Log(clientVpp.Vppctl("show http connect proxy client listeners sessions stats"))
-			Log(clientVpp.Vppctl("show http stats"))
-			Log(clientVpp.Vppctl("show http"))
-			Log(clientVpp.Vppctl("show tcp stats"))
-			Log(clientVpp.Vppctl("show quic"))
-			Log(serverVpp.Vppctl("show session verbose 2"))
-			Log(serverVpp.Vppctl("show error"))
-			Log(serverVpp.Vppctl("show http stats"))
-			Log(serverVpp.Vppctl("show http"))
-			Log(serverVpp.Vppctl("show tcp stats"))
-			Log(serverVpp.Vppctl("show quic"))
+			s.Containers.VppClient.logVppTeardown(
+				"show session verbose 2", "show error", "show http connect proxy client listeners sessions stats",
+				"show http stats", "show http", "show tcp stats", "show quic",
+			)
+			s.Containers.VppServer.logVppTeardown(
+				"show session verbose 2", "show error", "show http stats", "show http", "show tcp stats", "show quic",
+			)
 		}
 	}()
+
+	if s.clientRouteInstalled {
+		s.clientRouteInstalled = false
+		_, ipNet, err := net.ParseCIDR(s.Interfaces.Server.Host.Ip4Address)
+		AssertNil(err)
+		cmd := exec.Command("ip", "netns", "exec", s.NetNamespaces.Client, "ip", "route", "del",
+			ipNet.String(), "via", s.Interfaces.Client.Ip4AddressString())
+		Log(cmd.String())
+		o, err := cmd.CombinedOutput()
+		Log(string(o))
+		collectDiagnostics = collectDiagnostics || err != nil
+		AssertNil(err, fmt.Sprint(err))
+	}
+
+	if s.Containers.VppClient.initializedVpp() == nil || s.Containers.VppServer.initializedVpp() == nil {
+		return
+	}
 	if !collectDiagnostics && !CurrentSpecReport().State.Is(types.SpecStateSkipped) {
 		// Ginkgo records failures raised in AfterEach after this function returns.
 		collectDiagnostics = true

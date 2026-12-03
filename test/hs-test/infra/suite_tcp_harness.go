@@ -901,14 +901,9 @@ func (s *TcpHarnessSuite) TeardownTest() {
 	s.DisableServerAckGate()
 	if CurrentSpecReport().Failed() {
 		s.logServerNFQueueScriptFailure()
-		s.logVppFailureState("server", s.Containers.ServerVpp.VppInstance)
-		s.logVppFailureState("client", s.Containers.ClientVpp.VppInstance)
+		s.Containers.ServerVpp.logVppTeardown("show session verbose 2", "show tcp stats", "show error verbose")
+		s.Containers.ClientVpp.logVppTeardown("show session verbose 2", "show tcp stats", "show error verbose")
 	}
-}
-
-func (s *TcpHarnessSuite) logVppFailureState(role string, vpp *VppInstance) {
-	s.logVppTcpSessionState(role, vpp)
-	Log("%s VPP show error verbose:\n%s", role, vpp.Vppctl("show error verbose"))
 }
 
 func (s *TcpHarnessSuite) logVppTcpSessionState(role string, vpp *VppInstance) {

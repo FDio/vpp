@@ -107,10 +107,8 @@ func (s *VppUdpProxySuite) SetupTest() {
 
 func (s *VppUdpProxySuite) TeardownTest() {
 	defer s.HstSuite.TeardownTest()
-	vpp := s.Containers.VppProxy.VppInstance
 	if CurrentSpecReport().Failed() {
-		Log(vpp.Vppctl("show session verbose 2"))
-		Log(vpp.Vppctl("show error"))
+		s.Containers.VppProxy.logVppTeardown("show session verbose 2", "show error")
 	}
 }
 

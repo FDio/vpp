@@ -18,6 +18,7 @@ import (
 	"github.com/docker/docker/client"
 	"github.com/docker/docker/errdefs"
 	"github.com/docker/docker/pkg/stdcopy"
+	"go.fd.io/govpp/api"
 )
 
 type dockerTestTransport func(*http.Request) (*http.Response, error)
@@ -83,6 +84,7 @@ func TestContainerStart(t *testing.T) {
 		foreground    bool
 		states        []string
 		startStatus   int
+		startDelay    time.Duration
 		inspectStatus int
 		blockInspect  bool
 		pending       bool
@@ -90,6 +92,7 @@ func TestContainerStart(t *testing.T) {
 		wantError     []string
 	}{
 		{name: "running immediately", states: []string{running}},
+		{name: "slow Docker start", states: []string{running}, startDelay: 11 * time.Second, elapsed: 11 * time.Second},
 		{name: "pending then running", states: []string{created, restarting, running}, elapsed: 2 * containerStartupPoll},
 		{name: "early exit", states: []string{exited}, wantError: []string{`state="exited"`, "exit code=7"}},
 		{name: "foreground exit", foreground: true, states: []string{exited}},
@@ -104,6 +107,8 @@ func TestContainerStart(t *testing.T) {
 		{name: "missing state", states: []string{`{}`}, wantError: []string{"Docker inspect response has no container state"}},
 		{name: "start error", startStatus: http.StatusInternalServerError, states: []string{created},
 			wantError: []string{"Docker start failed", "failed to start process", `state="created"`}},
+		{name: "Docker start request times out", states: []string{created}, startDelay: 31 * time.Second, elapsed: 30 * time.Second,
+			wantError: []string{"Docker start failed after 30s", "context deadline exceeded", `state="created"`}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -115,6 +120,13 @@ func TestContainerStart(t *testing.T) {
 					switch req.Method + " " + requestPath {
 					case "POST /containers/test-id/start":
 						starts++
+						if test.startDelay > 0 {
+							select {
+							case <-req.Context().Done():
+								return nil, req.Context().Err()
+							case <-time.After(test.startDelay):
+							}
+						}
 						status = http.StatusNoContent
 						if test.startStatus != 0 {
 							status = test.startStatus
@@ -187,6 +199,8 @@ func TestContainerStart(t *testing.T) {
 				if err == nil {
 					t.Fatal("Start succeeded, want an error")
 				}
+				c.Suite.StartedContainers = []*Container{c}
+				c.Suite.HstFail()
 				for _, part := range append(test.wantError, "hst (test-id)", "container diagnostic") {
 					if !strings.Contains(err.Error(), part) {
 						t.Errorf("Start error %q is missing %q", err, part)
@@ -203,6 +217,40 @@ func TestContainerStart(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestLogVppTeardown(t *testing.T) {
+	requests := 0
+	transport := dockerTestTransport(func(req *http.Request) (*http.Response, error) {
+		if req.Method != http.MethodPost || !strings.HasSuffix(req.URL.Path, "/containers/initialized/exec") {
+			t.Fatalf("unexpected Docker request: %s %s", req.Method, req.URL)
+		}
+		requests++
+		return &http.Response{
+			StatusCode: http.StatusInternalServerError,
+			Body:       io.NopCloser(strings.NewReader(`{"message":"VPP exited"}`)),
+		}, nil
+	})
+	docker, err := client.NewClientWithOpts(client.WithVersion("1.51"), client.WithHTTPClient(&http.Client{Transport: transport}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer docker.Close()
+
+	suite := &HstSuite{Docker: docker}
+	var missing *Container
+	missing.logVppTeardown("show error")
+	container := &Container{Name: "uninitialized", Suite: suite, ctx: t.Context()}
+	container.logVppTeardown("show error")
+	container.VppInstance = &VppInstance{Container: container}
+	container.logVppTeardown("show error")
+
+	container.Name = "initialized"
+	container.VppInstance.ApiStream = struct{ api.Stream }{}
+	container.logVppTeardown("show error", "show session verbose 2")
+	if requests != 2 {
+		t.Errorf("teardown made %d Docker exec requests, want 2", requests)
 	}
 }
 
