@@ -21,6 +21,7 @@ vl_api_auto_sdl_config_t_handler (vl_api_auto_sdl_config_t *mp)
 {
   vl_api_auto_sdl_config_reply_t *rmp;
   auto_sdl_config_args_t args;
+  clib_error_t *error;
   int rv = 0;
 
   if ((session_sdl_is_enabled () == 0))
@@ -32,7 +33,12 @@ vl_api_auto_sdl_config_t_handler (vl_api_auto_sdl_config_t *mp)
   args.threshold = mp->threshold;
   args.remove_timeout = mp->remove_timeout;
   args.enable = mp->enable;
-  auto_sdl_config (&args);
+  error = auto_sdl_config (&args);
+  if (error)
+    {
+      clib_error_free (error);
+      rv = VNET_API_ERROR_UNSPECIFIED;
+    }
 
 done:
   REPLY_MACRO_END (VL_API_AUTO_SDL_CONFIG_REPLY);
