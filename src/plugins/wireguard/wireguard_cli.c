@@ -370,8 +370,12 @@ wg_set_async_mode_command_fn (vlib_main_t *vm, unformat_input_t *input,
       else if (unformat (line_input, "off"))
 	async_enable = 0;
       else
-	return (clib_error_return (0, "unknown input '%U'",
-				   format_unformat_error, line_input));
+	{
+	  clib_error_t *error =
+	    clib_error_return (0, "unknown input '%U'", format_unformat_error, line_input);
+	  unformat_free (line_input);
+	  return error;
+	}
     }
 
   wg_set_async_mode (async_enable);

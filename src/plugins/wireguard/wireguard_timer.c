@@ -387,7 +387,7 @@ wg_timer_mngr_fn (vlib_main_t * vm, vlib_node_runtime_t * rt,
 	}
       else
 	{
-	  clib_warning ("Unknown event type %d", event_type);
+	  clib_warning ("Unknown event type %wd", event_type);
 	}
     }
   /*
