@@ -88,8 +88,6 @@ format_perfmon_bundle (u8 *s, va_list *args)
   format_perfmon_bundle_args_t cfg =
     va_arg (*args, format_perfmon_bundle_args_t);
 
-  int vl = 0;
-
   u8 *_bundle_type = 0;
   const char *bundle_type[PERFMON_BUNDLE_TYPE_MAX];
 #define _(type, pstr) bundle_type[type] = (const char *) pstr;
@@ -128,11 +126,10 @@ format_perfmon_bundle (u8 *s, va_list *args)
 	    _bundle_type = format (_bundle_type, "%s,", bundle_type[i]);
 	}
       /* remove any stray commas */
-      if ((vl = vec_len (_bundle_type)))
-	_bundle_type[vl - 1] = 0;
+      if (vec_len (_bundle_type))
+	vec_dec_len (_bundle_type, 1);
 
-      s =
-	format (s, "%-20s%-20s%s", _bundle_type, b->src->name, b->description);
+      s = format (s, "%-20v%-20s%s", _bundle_type, b->src->name, b->description);
     }
 
   vec_free (_bundle_type);
@@ -181,7 +178,7 @@ show_perfmon_bundle_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
     }
 
   if (cfg == FORMAT_PERFMON_BUNDLE_NONE)
-    vlib_cli_output (vm, "%U\n", format_perfmon_bundle, 0, cfg);
+    vlib_cli_output (vm, "%U\n", format_perfmon_bundle, NULL, cfg);
 
   vec_sort_with_function (vb, bundle_name_sort_cmp);
 
@@ -225,7 +222,7 @@ format_perfmon_source (u8 *s, va_list *args)
 	  if (src->format_config)
 	    s = format (s, " (%U)\n", src->format_config, e->config);
 	  else
-	    s = format (s, " (0x%x)\n", e->config);
+	    s = format (s, " (0x%lx)\n", e->config);
 	  if (e->description)
 	    s = format (s, "    %s\n", e->description);
 	}
@@ -278,7 +275,7 @@ show_perfmon_source_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
     verbose = 1;
 
   if (verbose == 0)
-    vlib_cli_output (vm, "%U\n", format_perfmon_source, 0, 0);
+    vlib_cli_output (vm, "%U\n", format_perfmon_source, NULL, 0);
 
   for (int i = 0; i < vec_len (vs); i++)
     vlib_cli_output (vm, "%U\n", format_perfmon_source, vs[i], verbose);

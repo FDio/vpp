@@ -31,8 +31,7 @@ format_intel_core_config (u8 *s, va_list *args)
   u64 config = va_arg (*args, u64);
   u8 v;
 
-  s = format (s, "event=0x%02x, umask=0x%02x", config & 0xff,
-	      (config >> 8) & 0xff);
+  s = format (s, "event=0x%02lx, umask=0x%02lx", config & 0xff, (config >> 8) & 0xff);
 
   if ((v = (config >> 18) & 1))
     s = format (s, ", edge=%u", v);
@@ -51,7 +50,7 @@ format_intel_core_config (u8 *s, va_list *args)
 
   /* show the raw config, for convenience sake */
   if (!((config >> 16) & 0xffff))
-    s = format (s, ", raw=r%x", config & 0xffff);
+    s = format (s, ", raw=r%lx", config & 0xffff);
 
   return s;
 }
