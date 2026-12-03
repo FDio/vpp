@@ -890,6 +890,7 @@ vapi_sock_client_disconnect (vapi_ctx_t ctx)
   vl_api_sockclnt_delete_reply_t *rp;
   u8 *msg = 0;
   msgbuf_t *msgbuf;
+  clib_error_t *error;
   int rv;
   f64 deadline;
 
@@ -928,7 +929,8 @@ vapi_sock_client_disconnect (vapi_ctx_t ctx)
       break;
     }
 
-  clib_socket_close (&ctx->client_socket);
+  error = clib_socket_close (&ctx->client_socket);
+  clib_error_report (error);
   clib_socket_free (&ctx->client_socket);
   vapi_api_name_and_crc_free (ctx);
   return VAPI_OK;
@@ -1355,6 +1357,7 @@ static vapi_error_e
 vapi_sock_disconnect (vapi_ctx_t ctx)
 {
   vl_api_sockclnt_delete_reply_t *rp;
+  clib_error_t *error;
   time_t begin;
   u8 *msg = 0;
 
@@ -1399,7 +1402,8 @@ vapi_sock_disconnect (vapi_ctx_t ctx)
       break;
     }
 fail:
-  clib_socket_close (&ctx->client_socket);
+  error = clib_socket_close (&ctx->client_socket);
+  clib_error_report (error);
   clib_socket_free (&ctx->client_socket);
   vapi_api_name_and_crc_free (ctx);
 

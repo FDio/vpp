@@ -1004,7 +1004,7 @@ START_TEST (test_api_strings)
    * length = 4
    */
   const char str[] = "TEST";
-  u8 *vec_str = 0, *vstr = 0;
+  u8 *vec_str __clib_vec_auto_free = 0, *vstr = 0;
   char *cstr;
 
   vapi_msg_sw_interface_dump *dump =
