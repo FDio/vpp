@@ -837,6 +837,7 @@ netmap
 Netmap
 netplan
 Netplan
+netns
 NETs
 newfile
 nexthop

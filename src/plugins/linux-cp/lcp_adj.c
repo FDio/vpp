@@ -167,24 +167,19 @@ format_lcp_adj_kvp (u8 *s, va_list *args)
 }
 
 static clib_error_t *
-lcp_adj_show_cmd (vlib_main_t *vm, unformat_input_t *input,
-		  vlib_cli_command_t *cmd)
+lcp_adj_show_cmd (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  u8 verbose = 0;
-
-  if (unformat (input, "verbose"))
-    verbose = 1;
-
-  vlib_cli_output (vm, "linux-cp adjacencies:\n%U", BV (format_bihash),
-		   &lcp_adj_tbl, verbose);
+  vlib_cli_output (vm, "linux-cp adjacencies:\n%U", BV (format_bihash), &lcp_adj_tbl,
+		   cli_flag (ctx, "verbose"));
 
   return 0;
 }
 
 VLIB_CLI_COMMAND (lcp_itf_pair_show_cmd_node, static) = {
   .path = "show lcp adj",
-  .function = lcp_adj_show_cmd,
-  .short_help = "show lcp adj",
+  .short_help = "Show the linux-cp adjacencies",
+  .args = CLI_ARGS (CLI_FLAG ("verbose", .help = "show the details of the hash table")),
+  .handler = lcp_adj_show_cmd,
   .is_mp_safe = 1,
 };
 
