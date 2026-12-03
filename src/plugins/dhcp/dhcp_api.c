@@ -693,7 +693,7 @@ dhcp6_reply_process (vlib_main_t * vm, vlib_node_runtime_t * rt,
 
 	      dhcp6_ia_na_client_public_main_t *dcpm =
 		&dhcp6_ia_na_client_public_main;
-	      call_dhcp6_reply_event_callbacks (event, dcpm->functions);
+	      vnet_error_report (call_dhcp6_reply_event_callbacks (event, dcpm->functions));
 
 	      vpe_client_registration_t *reg;
               pool_foreach (reg, vpe_api_main.dhcp6_reply_events_registrations)
@@ -801,7 +801,7 @@ dhcp6_pd_reply_process (vlib_main_t * vm, vlib_node_runtime_t * rt,
 
 	      dhcp6_pd_client_public_main_t *dpcpm =
 		&dhcp6_pd_client_public_main;
-	      call_dhcp6_pd_reply_event_callbacks (event, dpcpm->functions);
+	      vnet_error_report (call_dhcp6_pd_reply_event_callbacks (event, dpcpm->functions));
 
 	      vpe_client_registration_t *reg;
               pool_foreach (reg, vpe_api_main.dhcp6_pd_reply_events_registrations)

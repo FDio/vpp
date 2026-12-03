@@ -999,7 +999,7 @@ cp_ip6_address_add_del_command_function (vlib_main_t * vm,
   vnet_main_t *vnm = vnet_get_main ();
   clib_error_t *error = 0;
   u32 sw_if_index = ~0;
-  u8 *prefix_group = 0;
+  u8 *prefix_group __clib_vec_auto_free = 0;
   ip6_address_t address;
   u32 prefix_length;
   u8 address_set = 0;
