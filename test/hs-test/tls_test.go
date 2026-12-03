@@ -21,7 +21,7 @@ func init() {
 	RegisterTlsTests(TlsAlpMatchTest, TlsAlpnOverlapMatchTest, TlsAlpnServerPriorityMatchTest, TlsAlpnMismatchTest,
 		TlsAlpnEmptyServerListTest, TlsAlpnEmptyClientListTest, TlsCrlRejectThenAllowTest,
 		TlsPicotlsAlpnEmptyServerListTest, TlsPicotlsAlpnEmptyClientListTest, TlsPeerCertCloseTest, TlsIpSanTest,
-		TlsDtlsLostFlightTest, TlsServerNameTest)
+		TlsDtlsLostFlightTest, TlsDtlsPeerCloseTest, TlsServerNameTest)
 	RegisterTlsTapTests(TlsFinDrainTest)
 }
 
@@ -69,6 +69,29 @@ func TlsDtlsLostFlightTest(s *TlsSuite) {
 	o = serverVpp.Vppctl("show test tls server")
 	Log(o)
 	AssertContains(o, "accepted connections 1")
+}
+
+// The client sends data and closes. Over udp, its close_notify is the server's only sign of the
+// close, so the server must read the data, close and clean up its session.
+func TlsDtlsPeerCloseTest(s *TlsSuite) {
+	serverVpp := s.Containers.ServerVpp.VppInstance
+	clientVpp := s.Containers.ClientVpp.VppInstance
+	uri := "dtls://" + JoinHostPort(s.Interfaces.Server.Ip4AddressString(), s.Ports.Port1)
+
+	AssertContains(serverVpp.Vppctl("test tls server uri "+uri), "server started")
+	serverSessions := serverVpp.Vppctl("show session")
+	o := clientVpp.Vppctl("test tls client uri " + uri + " send-bytes 4k")
+	Log(o)
+	AssertNotContains(o, "timeout")
+	AssertNotContains(o, "connect error")
+	Eventually(func() string {
+		return serverVpp.Vppctl("show session")
+	}).WithTimeout(5*time.Second).WithPolling(500*time.Millisecond).
+		Should(Equal(serverSessions), "server session not closed")
+	o = serverVpp.Vppctl("show test tls server")
+	Log(o)
+	AssertContains(o, "accepted connections 1")
+	AssertContains(o, "received bytes 4096")
 }
 
 func TlsServerNameTest(s *TlsSuite) {

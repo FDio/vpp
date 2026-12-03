@@ -39,6 +39,22 @@ ts_disconnect (session_t *s)
   vnet_disconnect_session (&a);
 }
 
+/* Drop whole datagrams and return the number of payload bytes dropped */
+static u32
+ts_drop_dgrams (svm_fifo_t *f)
+{
+  session_dgram_pre_hdr_t ph;
+  u32 n_data = 0;
+
+  while (svm_fifo_max_dequeue_cons (f) >= SESSION_CONN_HDR_LEN)
+    {
+      svm_fifo_peek (f, 0, sizeof (ph), (u8 *) &ph);
+      svm_fifo_dequeue_drop (f, SESSION_CONN_HDR_LEN + ph.data_length);
+      n_data += ph.data_length;
+    }
+  return n_data;
+}
+
 static int
 ts_ts_rx_callback (session_t *ts)
 {
@@ -67,6 +83,8 @@ ts_ts_rx_callback (session_t *ts)
       if (svm_fifo_max_dequeue_cons (ts->rx_fifo))
 	svm_fifo_add_want_deq_ntf (ts->tx_fifo, SVM_FIFO_WANT_DEQ_NOTIF);
     }
+  else if (session_get_transport_proto (ts) == TRANSPORT_PROTO_DTLS)
+    n_deq = ts_drop_dgrams (ts->rx_fifo);
   else
     {
       svm_fifo_dequeue_drop (ts->rx_fifo, n);

@@ -669,6 +669,7 @@ openssl_ctx_read_dtls (tls_ctx_t *ctx, session_t *us)
   openssl_ctx_t *oc = (openssl_ctx_t *) ctx;
   session_dgram_hdr_t hdr;
   session_t *app_session;
+  u8 peer_closed = 0;
   u32 wrote = 0;
   int read, rv;
   u8 *buf;
@@ -699,6 +700,9 @@ openssl_ctx_read_dtls (tls_ctx_t *ctx, session_t *us)
 	{
 	  if (read < 0)
 	    tls_add_vpp_q_builtin_rx_evt (us);
+	  /* Peer sent close_notify or a fatal alert, its only close signals over udp */
+	  else if (SSL_get_shutdown (oc->ssl) & SSL_RECEIVED_SHUTDOWN)
+	    peer_closed = 1;
 	  goto done;
 	}
       wrote += read;
@@ -720,6 +724,13 @@ done:
   /* If handshake just completed, session may still be in accepting state */
   if (app_session->session_state >= SESSION_STATE_READY)
     tls_notify_app_enqueue (ctx, app_session);
+
+  /* Peer closed. Notify only after the app was notified of the data that preceded close_notify */
+  if (PREDICT_FALSE (peer_closed && !(ctx->flags & TLS_CONN_F_PASSIVE_CLOSE)))
+    {
+      ctx->flags |= TLS_CONN_F_PASSIVE_CLOSE;
+      session_transport_closing_notify (&ctx->connection);
+    }
 
   return wrote;
 }
