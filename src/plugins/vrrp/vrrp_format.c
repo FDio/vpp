@@ -68,9 +68,8 @@ format_vrrp_vr_key (u8 * s, va_list * args)
   vrrp_vr_t *vr = va_arg (*args, vrrp_vr_t *);
   vrrp_vr_config_t *vrc = &vr->config;
 
-  s = format (s, "[%d] sw_if_index %u VR ID %u IPv%d",
-	      vr - vmp->vrs, vrc->sw_if_index,
-	      vrc->vr_id, (vrc->flags & VRRP_VR_IPV6) ? 6 : 4);
+  s = format (s, "[%wd] sw_if_index %u VR ID %u IPv%d", vr - vmp->vrs, vrc->sw_if_index, vrc->vr_id,
+	      (vrc->flags & VRRP_VR_IPV6) ? 6 : 4);
 
   return s;
 }
