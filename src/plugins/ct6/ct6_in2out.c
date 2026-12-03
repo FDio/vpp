@@ -80,15 +80,13 @@ ct6_create_or_recycle_session (ct6_main_t * cmp,
 			  cmp->last_index[my_thread_index]);
 
   if (CLIB_DEBUG > 0 && s0->expires < now)
-    clib_warning ("session %d expired %.2f time now %.2f",
-		  s0 - cmp->sessions[my_thread_index], s0->expires, now);
+    clib_warning ("session %wd expired %.2f time now %.2f", s0 - cmp->sessions[my_thread_index],
+		  s0->expires, now);
 
   if (CLIB_DEBUG > 0 && pool_elts (cmp->sessions[my_thread_index]) >=
       cmp->max_sessions_per_worker)
-    clib_warning ("recycle session %d have %d max %d",
-		  s0 - cmp->sessions[my_thread_index],
-		  pool_elts (cmp->sessions[my_thread_index]),
-		  cmp->max_sessions_per_worker);
+    clib_warning ("recycle session %wd have %wd max %d", s0 - cmp->sessions[my_thread_index],
+		  pool_elts (cmp->sessions[my_thread_index]), cmp->max_sessions_per_worker);
 
   /* Session expired, or we have as many sessions as is allowed by law? */
   if ((s0->expires < now) || (pool_elts (cmp->sessions[my_thread_index])
@@ -98,8 +96,7 @@ ct6_create_or_recycle_session (ct6_main_t * cmp,
       if (clib_bihash_add_del_48_8 (&cmp->session_hash,
 				    (clib_bihash_kv_48_8_t *) s0,
 				    0 /* is_add */ ) < 0)
-	clib_warning ("session %d not found in hash?",
-		      s0 - cmp->sessions[my_thread_index]);
+	clib_warning ("session %wd not found in hash?", s0 - cmp->sessions[my_thread_index]);
 
       ct6_lru_remove (cmp, s0);
       *recyclep += 1;

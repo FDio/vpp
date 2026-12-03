@@ -236,12 +236,9 @@ format_ct6_session (u8 * s, va_list * args)
       return s;
     }
 
-  s = format (s, "\n%6d%6d%40U%6u%40U%6u",
-	      s0 - cmp->sessions[i], s0->key.proto,
-	      format_ip6_address, &s0->key.src,
-	      clib_net_to_host_u16 (s0->key.sport),
-	      format_ip6_address, &s0->key.dst,
-	      clib_net_to_host_u16 (s0->key.dport));
+  s = format (s, "\n%6wd%6d%40U%6u%40U%6u", s0 - cmp->sessions[i], s0->key.proto,
+	      format_ip6_address, &s0->key.src, clib_net_to_host_u16 (s0->key.sport),
+	      format_ip6_address, &s0->key.dst, clib_net_to_host_u16 (s0->key.dport));
 
   clib_memcpy_fast (&kvp0, s0, sizeof (ct6_session_key_t));
 
@@ -289,15 +286,12 @@ show_ct6_command_fn_command_fn (vlib_main_t * vm,
 
   for (i = 0; i < vec_len (cmp->sessions); i++)
     {
-      s = format (s, "Thread %d: %d sessions\n", i,
-		  pool_elts (cmp->sessions[i]));
+      s = format (s, "Thread %d: %wd sessions\n", i, pool_elts (cmp->sessions[i]));
 
       if (verbose == 0)
 	continue;
 
-      s =
-	format (s, "%U", format_ct6_session, cmp,
-		0 /* pool */ , 0 /* header */ , verbose);
+      s = format (s, "%U", format_ct6_session, cmp, 0 /* pool */, NULL /* header */, verbose);
 
       pool_foreach (s0, cmp->sessions[i])
        {
@@ -417,8 +411,7 @@ test_ct6_command_fn_command_fn (vlib_main_t * vm,
   midpt_index = cmp->max_sessions_per_worker / 3;
 
   s0 = pool_elt_at_index (cmp->sessions[0], midpt_index);
-  vlib_cli_output (vm, "\nSimulate LRU hit on session %d",
-		   s0 - cmp->sessions[0]);
+  vlib_cli_output (vm, "\nSimulate LRU hit on session %wd", s0 - cmp->sessions[0]);
 
   ct6_update_session_hit (cmp, s0, 234.0);
 
