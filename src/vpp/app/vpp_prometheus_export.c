@@ -158,7 +158,7 @@ main (int argc, char **argv)
 {
   unformat_input_t _argv, *a = &_argv;
   u8 *stat_segment_name, *pattern = 0, **patterns = 0;
-  u16 port = SERVER_PORT;
+  u32 port = SERVER_PORT;
   char *usage =
     "%s: usage [socket-name <name>] [port <0 - 65535>] [v2] <patterns> ...\n";
   int rv;
