@@ -79,11 +79,11 @@ format_vxlan_gpe_tunnel (u8 * s, va_list * args)
   vxlan_gpe_main_t *ngm = &vxlan_gpe_main;
 
   s = format (s,
-	      "[%d] lcl %U rmt %U lcl_port %d rmt_port %d vni %d "
+	      "[%wd] lcl %U rmt %U lcl_port %d rmt_port %d vni %d "
 	      "fib-idx %d sw-if-idx %d ",
-	      t - ngm->tunnels, format_ip46_address, &t->local, IP46_TYPE_ANY,
-	      format_ip46_address, &t->remote, IP46_TYPE_ANY, t->local_port,
-	      t->remote_port, t->vni, t->encap_fib_index, t->sw_if_index);
+	      t - ngm->tunnels, format_ip46_address, &t->local, IP46_TYPE_ANY, format_ip46_address,
+	      &t->remote, IP46_TYPE_ANY, t->local_port, t->remote_port, t->vni, t->encap_fib_index,
+	      t->sw_if_index);
 
 #if 0
   /* next_dpo not yet used by vxlan-gpe-encap node */
@@ -130,7 +130,7 @@ vxlan_gpe_interface_admin_up_down (vnet_main_t * vnm, u32 hw_if_index,
 {
   u32 hw_flags = (flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP) ?
     VNET_HW_INTERFACE_FLAG_LINK_UP : 0;
-  vnet_hw_interface_set_flags (vnm, hw_if_index, hw_flags);
+  vnet_error_report (vnet_hw_interface_set_flags (vnm, hw_if_index, hw_flags));
 
   return 0;
 }
@@ -571,8 +571,8 @@ int vnet_vxlan_gpe_add_del_tunnel
 
       vnet_sw_interface_t *si = vnet_get_sw_interface (vnm, sw_if_index);
       si->flags &= ~VNET_SW_INTERFACE_FLAG_HIDDEN;
-      vnet_sw_interface_set_flags (vnm, hi->sw_if_index,
-				   VNET_SW_INTERFACE_FLAG_ADMIN_UP);
+      vnet_error_report (
+	vnet_sw_interface_set_flags (vnm, hi->sw_if_index, VNET_SW_INTERFACE_FLAG_ADMIN_UP));
       fib_node_init (&t->node, FIB_NODE_TYPE_VXLAN_GPE_TUNNEL);
       fib_prefix_t tun_remote_pfx;
       vnet_flood_class_t flood_class = VNET_FLOOD_CLASS_TUNNEL_NORMAL;
@@ -675,7 +675,7 @@ int vnet_vxlan_gpe_add_del_tunnel
       t = pool_elt_at_index (ngm->tunnels, p[0]);
 
       sw_if_index = t->sw_if_index;
-      vnet_sw_interface_set_flags (vnm, t->sw_if_index, 0 /* down */ );
+      vnet_error_report (vnet_sw_interface_set_flags (vnm, t->sw_if_index, 0 /* down */));
       vnet_sw_interface_t *si = vnet_get_sw_interface (vnm, t->sw_if_index);
       si->flags |= VNET_SW_INTERFACE_FLAG_HIDDEN;
       set_int_l2_mode (ngm->vlib_main, vnm, MODE_L3, t->sw_if_index, 0,
