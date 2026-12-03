@@ -80,8 +80,7 @@ test_interface_admin_up_down (vnet_main_t * vnm,
 {
   u32 hw_flags = (flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP) ?
     VNET_HW_INTERFACE_FLAG_LINK_UP : 0;
-  vnet_hw_interface_set_flags (vnm, hw_if_index, hw_flags);
-  return 0;
+  return vnet_hw_interface_set_flags (vnm, hw_if_index, hw_flags);
 }
 
 VNET_DEVICE_CLASS (test_interface_device_class,static) = {
@@ -1265,15 +1264,13 @@ mfib_test_i (fib_protocol_t PROTO,
     MFIB_TEST(0 == adj_mcast_db_size(), "%d MCAST adjs", adj_mcast_db_size());
     MFIB_TEST(n_pls == fib_path_list_pool_size(), "%d=%d path-lists",
               n_pls, fib_path_list_pool_size());
-    MFIB_TEST(n_reps == pool_elts(replicate_pool), "%d=%d replicates",
-              n_reps, pool_elts(replicate_pool));
-    MFIB_TEST(n_entries == pool_elts(mfib_entry_pool),
-              " No more entries %d!=%d",
-              n_entries, pool_elts(mfib_entry_pool));
-    MFIB_TEST(n_itfs == pool_elts(mfib_itf_pool),
-              " No more Interfaces %d!=%d",
-              n_itfs, pool_elts(mfib_itf_pool));
-    vec_free(two_paths);
+    MFIB_TEST (n_reps == pool_elts (replicate_pool), "%d=%wd replicates", n_reps,
+	       pool_elts (replicate_pool));
+    MFIB_TEST (n_entries == pool_elts (mfib_entry_pool), " No more entries %d!=%wd", n_entries,
+	       pool_elts (mfib_entry_pool));
+    MFIB_TEST (n_itfs == pool_elts (mfib_itf_pool), " No more Interfaces %d!=%wd", n_itfs,
+	       pool_elts (mfib_itf_pool));
+    vec_free (two_paths);
 
     return (res);
 }
@@ -1775,14 +1772,12 @@ mfib_test_rr_i (fib_protocol_t FPROTO,
     MFIB_TEST(0 == adj_mcast_db_size(), "%d MCAST adjs", adj_mcast_db_size());
     MFIB_TEST(n_pls == fib_path_list_pool_size(), "%d=%d path-lists",
               n_pls, fib_path_list_pool_size());
-    MFIB_TEST(n_reps == pool_elts(replicate_pool), "%d=%d replicates",
-              n_reps, pool_elts(replicate_pool));
-    MFIB_TEST(n_entries == pool_elts(mfib_entry_pool),
-              " No more entries %d!=%d",
-              n_entries, pool_elts(mfib_entry_pool));
-    MFIB_TEST(n_itfs == pool_elts(mfib_itf_pool),
-              " No more Interfaces %d!=%d",
-              n_itfs, pool_elts(mfib_itf_pool));
+    MFIB_TEST (n_reps == pool_elts (replicate_pool), "%d=%wd replicates", n_reps,
+	       pool_elts (replicate_pool));
+    MFIB_TEST (n_entries == pool_elts (mfib_entry_pool), " No more entries %d!=%wd", n_entries,
+	       pool_elts (mfib_entry_pool));
+    MFIB_TEST (n_itfs == pool_elts (mfib_itf_pool), " No more Interfaces %d!=%wd", n_itfs,
+	       pool_elts (mfib_itf_pool));
     return (res);
 }
 

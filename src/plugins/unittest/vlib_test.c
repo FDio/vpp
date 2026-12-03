@@ -54,10 +54,9 @@ test_vlib_command_fn (vlib_main_t * vm,
 
   /* Cover vlib_buffer_length_in_chain_slow_path(...) */
   b->flags &= ~(VLIB_BUFFER_TOTAL_LENGTH_VALID);
-  vlib_cli_output (vm, "buffer length %d",
-		   vlib_buffer_length_in_chain (vm, b));
+  vlib_cli_output (vm, "buffer length %wd", vlib_buffer_length_in_chain (vm, b));
   b->flags &= ~(VLIB_BUFFER_TOTAL_LENGTH_VALID);
-  vlib_cli_output (vm, "%u", vlib_buffer_index_length_in_chain (vm, bi));
+  vlib_cli_output (vm, "%wu", vlib_buffer_index_length_in_chain (vm, bi));
 
   /* Add more data. Eat Mor Chikin. */
   vlib_buffer_add_data (vm, &bi, junk, ARRAY_LEN (junk));
@@ -67,7 +66,7 @@ test_vlib_command_fn (vlib_main_t * vm,
   vlib_cli_output (vm, "%U", format_vlib_buffer_data, b->data, 17);
 
   vec_validate (data_copy, vlib_buffer_length_in_chain (vm, b) - 1);
-  vlib_cli_output (vm, "%u", vlib_buffer_contents (vm, bi, data_copy));
+  vlib_cli_output (vm, "%wu", vlib_buffer_contents (vm, bi, data_copy));
   vec_free (data_copy);
 
   /* Cover simple functions in buffer.h / buffer_funcs.h */

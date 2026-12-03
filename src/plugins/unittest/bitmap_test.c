@@ -30,10 +30,9 @@ check_bitmap (const char *test_name, const uword *bm, u32 expected_len, ...)
       expected_value = va_arg (va, uword);
       if (bm[i] != expected_value)
 	{
-	  error = clib_error_create (
-	    "%s failed, wrong "
-	    "bitmap's value at index %u (%u != %u expected)",
-	    test_name, i, bm[i], expected_value);
+	  error = clib_error_create ("%s failed, wrong "
+				     "bitmap's value at index %u (%wu != %wu expected)",
+				     test_name, i, bm[i], expected_value);
 	  break;
 	}
     }

@@ -502,7 +502,7 @@ tcp_e2e_teardown (vlib_main_t *vm, tcp_e2e_ctx_t *ctx)
 	continue;
       (void) ip4_add_del_interface_address (vm, ctx->sw_if_index[i], &ctx->intf_addr[i], 24,
 					    1 /* is_del */);
-      vnet_sw_interface_set_flags (vnet_get_main (), ctx->sw_if_index[i], 0);
+      vnet_error_report (vnet_sw_interface_set_flags (vnet_get_main (), ctx->sw_if_index[i], 0));
     }
 
   if (!tcp_e2e_drain_graph_frames (vm))

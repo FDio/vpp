@@ -39,27 +39,35 @@ typedef struct list_elt
   && P->name.next == (E) - pl 						\
   && N->name.prev == (E) - pl)
 
-#define list_test_is_sane(pl,name,h)					\
-do {									\
-  typeof (pl) e;							\
-  int rv;								\
-  clib_llist_foreach (pl, name, h, e, ({					\
-    rv = list_elt_is_sane ((pl), name, (e),				\
-			   clib_llist_prev (pl,name,e),			\
-                           clib_llist_next (pl,name,e));			\
-    if (!rv)								\
-      LLIST_TEST (0, "invalid elt %u prev %u/%u next %u/%u", e - pl, 	\
-                  e->name.prev, clib_llist_prev (pl,name,e) - pl,		\
-                  e->name.next, clib_llist_next (pl,name,e) - pl);		\
-  }));									\
-} while (0)
+#define list_test_is_sane(pl, name, h)                                                             \
+  do                                                                                               \
+    {                                                                                              \
+      typeof (pl) e;                                                                               \
+      int rv;                                                                                      \
+      clib_llist_foreach (pl, name, h, e, ({                                                       \
+			    rv = list_elt_is_sane ((pl), name, (e), clib_llist_prev (pl, name, e), \
+						   clib_llist_next (pl, name, e));                 \
+			    if (!rv)                                                               \
+			      LLIST_TEST (0, "invalid elt %wd prev %u/%wd next %u/%wd", e - pl,    \
+					  e->name.prev, clib_llist_prev (pl, name, e) - pl,        \
+					  e->name.next, clib_llist_next (pl, name, e) - pl);       \
+			  }));                                                                     \
+    }                                                                                              \
+  while (0)
+
+static void
+llist_test_free (list_elt_t **pelts)
+{
+  clib_llist_free (*pelts);
+}
 
 static int
 llist_test_basic (vlib_main_t * vm, unformat_input_t * input)
 {
-  list_elt_t *pelts = 0, *he, *he2, *he3, *e, *next, *nnext;
+  list_elt_t *pelts __attribute__ ((cleanup (llist_test_free))) = 0, *he, *he2, *he3, *e, *next,
+					    *nnext;
   int __clib_unused verbose, i, rv;
-  clib_llist_index_t head, head2, head3;
+  clib_llist_index_t head, head2, head3, ei, nnext_index;
   u32 old_tail;
 
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
@@ -234,7 +242,12 @@ llist_test_basic (vlib_main_t * vm, unformat_input_t * input)
   LLIST_TEST (next->data == 11, "data should be 11");
   LLIST_TEST (next == nnext, "should be nnext");
 
+  /* the pool may move when an element is added */
+  ei = clib_llist_entry_index (pelts, e);
+  nnext_index = clib_llist_entry_index (pelts, nnext);
   clib_llist_get (pelts, next);
+  e = clib_llist_elt (pelts, ei);
+  nnext = clib_llist_elt (pelts, nnext_index);
   next->data = 10;
   clib_llist_insert (pelts, ll_test, next, e);
 
@@ -286,10 +299,6 @@ llist_test_basic (vlib_main_t * vm, unformat_input_t * input)
   LLIST_TEST (e->data == old_tail, "data should be old tail %u is %u",
 	      old_tail, e->data);
 
-  /*
-   * Cleanup
-   */
-  clib_llist_free (pelts);
   return 0;
 }
 

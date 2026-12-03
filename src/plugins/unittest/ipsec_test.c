@@ -103,7 +103,7 @@ test_ipsec_spd_outbound_perf_command_fn (vlib_main_t *vm,
   u32 count_cached = 0;
   u32 count_slow_path = 0;
   u32 seed = random_default_seed ();
-  u32 *rand_val = NULL;
+  u32 *rand_val __clib_vec_auto_free = NULL;
   u32 ip4_start;
 #define BURST_MAX_SIZE 256
   ipsec_policy_t *policies[BURST_MAX_SIZE];
@@ -117,7 +117,7 @@ test_ipsec_spd_outbound_perf_command_fn (vlib_main_t *vm,
 
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     {
-      if (unformat (input, "flows %d", &flows))
+      if (unformat (input, "flows %lu", &flows))
 	;
       else if (unformat (input, "burst %d", &burst_size))
 	{
@@ -288,23 +288,21 @@ test_ipsec_spd_outbound_perf_command_fn (vlib_main_t *vm,
   t_look = (t_look_1 - t_look_0);
 
   vlib_cli_output (vm, "Results Outbound:");
-  vlib_cli_output (vm, "Time to add %u flows: \t\t%12.10f s", flows,
+  vlib_cli_output (vm, "Time to add %lu flows: \t\t%12.10f s", flows,
 		   (t_add / vm->clib_time.clocks_per_second));
   vlib_cli_output (vm, "Average time to add 1 flow: \t\t%12.10f s",
 		   ((t_add / flows) / vm->clib_time.clocks_per_second));
-  vlib_cli_output (vm, "Time to lookup %u flows: \t\t%12.10f s", flows,
+  vlib_cli_output (vm, "Time to lookup %lu flows: \t\t%12.10f s", flows,
 		   (t_look / vm->clib_time.clocks_per_second));
   vlib_cli_output (vm, "Average time to lookup 1 flow: \t\t%12.10f s",
 		   ((t_look / n_lookup) / vm->clib_time.clocks_per_second));
 
   vlib_cli_output (vm, " ");
 
-  vlib_cli_output (vm, "Cycle CPU to add %u flows: \t\t%32lu cycles", flows,
-		   t_add);
+  vlib_cli_output (vm, "Cycle CPU to add %lu flows: \t\t%32lu cycles", flows, t_add);
   vlib_cli_output (vm, "Average cycle CPU to add 1 flow: \t%32lu cycles",
 		   t_add / flows);
-  vlib_cli_output (vm, "Cycle CPU to lookup %u flows: \t%32lu cycles", flows,
-		   t_look);
+  vlib_cli_output (vm, "Cycle CPU to lookup %lu flows: \t%32lu cycles", flows, t_look);
   vlib_cli_output (vm, "Average cycle CPU to lookup 1 flow: \t%32lu cycles",
 		   t_look / n_lookup);
 
@@ -315,8 +313,7 @@ test_ipsec_spd_outbound_perf_command_fn (vlib_main_t *vm,
       count_cached, count_slow_path);
 
   if (burst_enabled)
-    vlib_cli_output (vm, "Total number of packets matched in bursts: \t\t%d\n",
-		     burst_counter);
+    vlib_cli_output (vm, "Total number of packets matched in bursts: \t\t%ld\n", burst_counter);
 
 done:
   vlib_cli_output (vm, "Cleaning:");
@@ -327,7 +324,7 @@ done:
       rv = ipsec_add_del_policy (vm, &p_vec[i], is_add, &stat_index);
       if (rv)
 	{
-	  clib_warning ("No delete SPD Policy: %u", i);
+	  clib_warning ("No delete SPD Policy: %lu", i);
 	  err = clib_error_return (0, "delete SPD Policy failure");
 	}
     }

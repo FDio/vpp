@@ -37,7 +37,7 @@ static int
 mem_bulk_test_basic (vlib_main_t *vm, unformat_input_t *input)
 {
   int __clib_unused verbose, i, rv, n_iter = 1000;
-  test_struct_t *elt, **elts = 0;
+  test_struct_t *elt, **elts __clib_vec_auto_free = 0;
   clib_mem_bulk_handle_t mb;
 
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
@@ -90,7 +90,6 @@ mem_bulk_test_basic (vlib_main_t *vm, unformat_input_t *input)
     clib_mem_bulk_free (mb, elts[i]);
 
   clib_mem_bulk_destroy (mb);
-  vec_free (elts);
 
   return 0;
 }

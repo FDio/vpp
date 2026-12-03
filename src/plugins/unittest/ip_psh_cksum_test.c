@@ -245,7 +245,7 @@ test_phc_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	}
     }
 
-  test_phc_perf (vm, ptm);
+  err = test_phc_perf (vm, ptm);
 
   return err;
 }

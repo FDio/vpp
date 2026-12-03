@@ -307,7 +307,7 @@ bier_test_mpls_spf (void)
             .as_u32 = clib_host_to_net_u32(0x01010101),
         },
     };
-    fib_route_path_t *paths_1_1_1_1 = NULL, *input_paths_1_1_1_1;
+    fib_route_path_t *paths_1_1_1_1 __clib_vec_auto_free = NULL, *input_paths_1_1_1_1;
     fib_route_path_t path_1_1_1_1 = {
         .frp_addr = nh_1_1_1_1,
         .frp_sw_if_index = ~0,
@@ -503,10 +503,11 @@ bier_test_mpls_spf (void)
         .fp_len = 32,
         .fp_proto = FIB_PROTOCOL_IP4,
     };
-    fib_route_path_t *paths_1_1_1_2 = NULL, *input_paths_1_1_1_2, path_1_1_1_2 = {
-        .frp_addr = nh_1_1_1_2,
-        .frp_sw_if_index = ~0,
-    };
+    fib_route_path_t *paths_1_1_1_2 __clib_vec_auto_free = NULL, *input_paths_1_1_1_2,
+				    path_1_1_1_2 = {
+				      .frp_addr = nh_1_1_1_2,
+				      .frp_sw_if_index = ~0,
+				    };
     fib_mpls_label_t fml_501 = {
         .fml_value = 501,
     };

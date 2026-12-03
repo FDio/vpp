@@ -112,7 +112,7 @@ test_bihash_vec64 (bihash_test_main_t * tm)
   BVT (clib_bihash_kv) kv;
   int i, j;
   f64 before;
-  f64 *cum_times = 0;
+  f64 *cum_times __clib_vec_auto_free = 0;
   BVT (clib_bihash) * h;
 
   h = &tm->hash;
@@ -286,11 +286,10 @@ test_bihash (bihash_test_main_t * tm)
     {
       if ((acycle % tm->report_every_n) == 0)
 	{
-	  fformat (stdout, "Cycle %lld out of %lld...\n",
-		   acycle, tm->ncycles);
+	  fformat (stdout, "Cycle %d out of %d...\n", acycle, tm->ncycles);
 
-	  fformat (stdout, "Pick %lld unique %s keys...\n",
-		   tm->nitems, tm->non_random_keys ? "non-random" : "random");
+	  fformat (stdout, "Pick %d unique %s keys...\n", tm->nitems,
+		   tm->non_random_keys ? "non-random" : "random");
 	}
 
       for (i = 0; i < tm->nitems; i++)
@@ -496,7 +495,7 @@ test_bihash_command_fn (vlib_main_t * vm,
 
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     {
-      if (unformat (input, "seed %u", &tm->seed))
+      if (unformat (input, "seed %lu", &tm->seed))
 	;
 
       else if (unformat (input, "nbuckets %d", &tm->nbuckets))

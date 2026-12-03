@@ -622,7 +622,7 @@ tcp_test_sack_empty_tail (void)
   if (!TCP_TEST_I (pool_elts (sb->holes) == 2 && first->start == 1300 && first->end == 1500 &&
 		     last->start == 1600 && last->end == 2200 && sb->sacked_bytes == 100,
 		   "empty tail: an ack at the frontier that sacks new data keeps the holes "
-		   "(holes %u, sacked %u)",
+		   "(holes %wu, sacked %u)",
 		   pool_elts (sb->holes), sb->sacked_bytes))
     goto done;
 
@@ -630,7 +630,7 @@ tcp_test_sack_empty_tail (void)
   tcp_test_sack_tail_ack (tc, 1400, 0, 0, &ac);
   first = scoreboard_first_hole (sb);
   if (!TCP_TEST_I (pool_elts (sb->holes) == 2 && first->start == 1400 && sb->sacked_bytes == 100,
-		   "empty tail: an ack below the frontier keeps the holes (holes %u, sacked %u)",
+		   "empty tail: an ack below the frontier keeps the holes (holes %wu, sacked %u)",
 		   pool_elts (sb->holes), sb->sacked_bytes))
     goto done;
 
@@ -638,7 +638,7 @@ tcp_test_sack_empty_tail (void)
   tcp_test_sack_tail_ack (tc, 1600, 0, 0, &ac);
   if (!TCP_TEST_I (
 	pool_elts (sb->holes) == 0 && sb->head == TCP_INVALID_SACK_HOLE_INDEX && !sb->sacked_bytes,
-	"empty tail: an ack at the frontier drops the tail (holes %u)", pool_elts (sb->holes)))
+	"empty tail: an ack at the frontier drops the tail (holes %wu)", pool_elts (sb->holes)))
     goto done;
 
   /* In recovery the tail stays, so rule 4 can still rescue it */
@@ -650,7 +650,7 @@ tcp_test_sack_empty_tail (void)
   tcp_test_sack_tail_ack (tc, 1300, 0, 0, &ac);
   first = scoreboard_first_hole (sb);
   if (!TCP_TEST_I (pool_elts (sb->holes) == 1 && first->start == 1300 && first->end == 2000,
-		   "empty tail: recovery keeps the tail (holes %u)", pool_elts (sb->holes)))
+		   "empty tail: recovery keeps the tail (holes %wu)", pool_elts (sb->holes)))
     goto done;
   if (!TCP_TEST_I (
 	!scoreboard_next_rxt_hole (sb, 0, 0 /* have_unsent */, &can_rescue, &snd_limited) &&
@@ -667,7 +667,7 @@ tcp_test_sack_empty_tail (void)
   first = scoreboard_first_hole (sb);
   if (!TCP_TEST_I (pool_elts (sb->holes) == 1 && first->start == 1500 && first->is_lost &&
 		     sb->lost_bytes == 500,
-		   "empty tail: a lost hole is kept (holes %u, lost %u)", pool_elts (sb->holes),
+		   "empty tail: a lost hole is kept (holes %wu, lost %u)", pool_elts (sb->holes),
 		   sb->lost_bytes))
     goto done;
 
@@ -751,7 +751,7 @@ tcp_test_sack_rto_new_data (vlib_main_t *vm, int verbose)
   tcp_loss_exit_recovery (tc, &ac);
   rv |=
     !TCP_TEST_I (!tcp_loss_should_reenter_recovery (tc, &ac, 1),
-		 "rto new data: recovery exit does not enter recovery again (lost %u, holes %u)",
+		 "rto new data: recovery exit does not enter recovery again (lost %u, holes %wu)",
 		 sb->lost_bytes, pool_elts (sb->holes));
 
   /* A second rto with nothing sacked also marks the data sent after the first */
@@ -772,7 +772,7 @@ tcp_test_sack_rto_new_data (vlib_main_t *vm, int verbose)
     vlib_cli_output (vm, "\nrto new data, second rto:\n%U", format_tcp_scoreboard, sb, tc);
   rv |= !TCP_TEST_I (pool_elts (sb->holes) == 1 && hole->start == 1100 && hole->end == 2300 &&
 		       hole->is_lost && sb->lost_bytes == 1200,
-		     "rto new data: second rto marks [1100, 2300] lost (holes %u, lost %u)",
+		     "rto new data: second rto marks [1100, 2300] lost (holes %wu, lost %u)",
 		     pool_elts (sb->holes), sb->lost_bytes);
 
   /* After an rto, data sent and sacked above the lost hole. A spurious exit
@@ -791,14 +791,14 @@ tcp_test_sack_rto_new_data (vlib_main_t *vm, int verbose)
   tc->snd_nxt = 2500;
   tcp_test_sack_tail_ack (tc, 1100, 2300, 2400, &ac);
   rv |= !TCP_TEST_I (pool_elts (sb->holes) == 3,
-		     "rto new data: lost hole, hole after it and tail (holes %u)",
+		     "rto new data: lost hole, hole after it and tail (holes %wu)",
 		     pool_elts (sb->holes));
   ac.ack_flags = TCP_ACK_F_EIFEL_SPURIOUS;
   tcp_loss_exit_recovery (tc, &ac);
   hole = scoreboard_first_hole (sb);
   rv |= !TCP_TEST_I (
     pool_elts (sb->holes) == 2 && hole->start == 1100 && hole->end == 2300 && !hole->is_lost,
-    "rto new data: spurious exit merges the holes (holes %u)", pool_elts (sb->holes));
+    "rto new data: spurious exit merges the holes (holes %wu)", pool_elts (sb->holes));
 
   /* A second rto copies the head across the hole for data sent after the
    * first one, up to the first sacked byte */
@@ -950,7 +950,7 @@ tcp_test_sack_rx (vlib_main_t * vm, unformat_input_t * input)
   tcp_connection_t _tc, *tc = &_tc;
   tcp_ack_ctx_t ac = {};
   sack_scoreboard_t *sb = &tc->sack_sb;
-  sack_block_t *sacks = 0, block;
+  sack_block_t *sacks __clib_vec_auto_free = 0, block;
   sack_scoreboard_hole_t *hole;
   int i, verbose = 0;
 
@@ -1021,8 +1021,7 @@ tcp_test_sack_rx (vlib_main_t * vm, unformat_input_t * input)
     vlib_cli_output (vm, "sb after even blocks (mss %u):\n%U",
 		     tc->snd_mss, format_tcp_scoreboard, sb, tc);
 
-  TCP_TEST ((pool_elts (sb->holes) == 5),
-	    "scoreboard has %d elements", pool_elts (sb->holes));
+  TCP_TEST ((pool_elts (sb->holes) == 5), "scoreboard has %wd elements", pool_elts (sb->holes));
 
   /* First SACK block should be rejected */
   hole = scoreboard_first_hole (sb);
@@ -1056,8 +1055,7 @@ tcp_test_sack_rx (vlib_main_t * vm, unformat_input_t * input)
 		     sb, tc);
 
   hole = scoreboard_first_hole (sb);
-  TCP_TEST ((pool_elts (sb->holes) == 2),
-	    "scoreboard has %d holes", pool_elts (sb->holes));
+  TCP_TEST ((pool_elts (sb->holes) == 2), "scoreboard has %wd holes", pool_elts (sb->holes));
   TCP_TEST ((hole->start == 0 && hole->end == 100), "first hole start %u end %u", hole->start,
 	    hole->end);
   TCP_TEST ((sb->sacked_bytes == 800), "sacked bytes %d", sb->sacked_bytes);
@@ -1075,8 +1073,7 @@ tcp_test_sack_rx (vlib_main_t * vm, unformat_input_t * input)
     vlib_cli_output (vm, "\nack until byte 100:\n%U", format_tcp_scoreboard,
 		     sb, tc);
 
-  TCP_TEST ((pool_elts (sb->holes) == 1), "scoreboard has %d elements",
-	    pool_elts (sb->holes));
+  TCP_TEST ((pool_elts (sb->holes) == 1), "scoreboard has %wd elements", pool_elts (sb->holes));
   TCP_TEST ((tcp_scoreboard_is_reneging (sb)), "is reneging");
 
   /*
@@ -1090,8 +1087,7 @@ tcp_test_sack_rx (vlib_main_t * vm, unformat_input_t * input)
   vec_add1 (tc->rcv_opts.sacks, block);
 
   tcp_test_rcv_sacks (tc, 100, &ac);
-  TCP_TEST ((pool_elts (sb->holes) == 1), "scoreboard has %d elements",
-	    pool_elts (sb->holes));
+  TCP_TEST ((pool_elts (sb->holes) == 1), "scoreboard has %wd elements", pool_elts (sb->holes));
   TCP_TEST ((tcp_scoreboard_is_reneging (sb)), "is reneging");
   TCP_TEST ((ac.last_sacked_bytes == 50), "last sacked bytes %d", ac.last_sacked_bytes);
   TCP_TEST ((ac.rxt_sacked == 50), "last rxt sacked bytes %d", ac.rxt_sacked);
@@ -1215,8 +1211,7 @@ tcp_test_sack_rx (vlib_main_t * vm, unformat_input_t * input)
 		     " \n%U", format_tcp_scoreboard, sb, tc);
 
   TCP_TEST ((!tcp_scoreboard_is_reneging (sb)), "is not reneging");
-  TCP_TEST ((pool_elts (sb->holes) == 2),
-	    "scoreboard has %d holes", pool_elts (sb->holes));
+  TCP_TEST ((pool_elts (sb->holes) == 2), "scoreboard has %wd holes", pool_elts (sb->holes));
   hole = scoreboard_first_hole (sb);
   TCP_TEST ((hole->start == 1000 && hole->end == 1200), "first hole start %u end %u", hole->start,
 	    hole->end);
@@ -1243,7 +1238,7 @@ tcp_test_sack_rx (vlib_main_t * vm, unformat_input_t * input)
   TCP_TEST (vec_len (tc->rcv_opts.sacks) == 0, "cumulative ack does not add a sack block");
   TCP_TEST ((sb->sacked_bytes == 0), "sacked bytes %d", sb->sacked_bytes);
   /* Out of recovery, the tail hole left with nothing sacked is dropped */
-  TCP_TEST ((pool_elts (sb->holes) == 0), "scoreboard has %d elements", pool_elts (sb->holes));
+  TCP_TEST ((pool_elts (sb->holes) == 0), "scoreboard has %wd elements", pool_elts (sb->holes));
   TCP_TEST ((ac.last_bytes_delivered == 100), "last bytes delivered %d", ac.last_bytes_delivered);
   TCP_TEST ((sb->lost_bytes == 0), "lost bytes %u", sb->lost_bytes);
   TCP_TEST ((sb->head == TCP_INVALID_SACK_HOLE_INDEX), "head %u", sb->head);
@@ -1271,8 +1266,7 @@ tcp_test_sack_rx (vlib_main_t * vm, unformat_input_t * input)
     vlib_cli_output (vm, "\nsb cleared all:\n%U", format_tcp_scoreboard, sb,
 		     tc);
 
-  TCP_TEST ((pool_elts (sb->holes) == 0),
-	    "number of holes %d", pool_elts (sb->holes));
+  TCP_TEST ((pool_elts (sb->holes) == 0), "number of holes %wd", pool_elts (sb->holes));
   TCP_TEST ((sb->head == TCP_INVALID_SACK_HOLE_INDEX), "head %u", sb->head);
   TCP_TEST ((sb->tail == TCP_INVALID_SACK_HOLE_INDEX), "tail %u", sb->tail);
 
@@ -1292,8 +1286,7 @@ tcp_test_sack_rx (vlib_main_t * vm, unformat_input_t * input)
   if (verbose)
     vlib_cli_output (vm, "\nsb added odd blocks snd_una 0 snd_una_max 1000:"
 		     "\n%U", format_tcp_scoreboard, sb, tc);
-  TCP_TEST ((pool_elts (sb->holes) == 5),
-	    "scoreboard has %d elements", pool_elts (sb->holes));
+  TCP_TEST ((pool_elts (sb->holes) == 5), "scoreboard has %wd elements", pool_elts (sb->holes));
   TCP_TEST ((sb->lost_bytes == 300), "lost bytes %u", sb->lost_bytes);
   hole = scoreboard_last_hole (sb);
   TCP_TEST ((hole->end == 900), "last hole end %u", hole->end);
@@ -1308,8 +1301,7 @@ tcp_test_sack_rx (vlib_main_t * vm, unformat_input_t * input)
     vlib_cli_output (vm, "\nack [0, 950]:\n%U", format_tcp_scoreboard, sb,
 		     tc);
 
-  TCP_TEST ((pool_elts (sb->holes) == 0), "scoreboard has %d elements",
-	    pool_elts (sb->holes));
+  TCP_TEST ((pool_elts (sb->holes) == 0), "scoreboard has %wd elements", pool_elts (sb->holes));
   TCP_TEST ((tcp_scoreboard_is_reneging (sb)), "is reneging");
   TCP_TEST ((sb->sacked_bytes == 50), "sacked bytes %d", sb->sacked_bytes);
   TCP_TEST ((ac.last_sacked_bytes == 0), "last sacked bytes %d", ac.last_sacked_bytes);
@@ -1342,7 +1334,7 @@ tcp_test_sack_rx (vlib_main_t * vm, unformat_input_t * input)
     vlib_cli_output (vm, "\nsb ack [0, 800]:\n%U", format_tcp_scoreboard, sb,
 		     tc);
 
-  TCP_TEST ((pool_elts (sb->holes) == 0), "scoreboard has %d elements", pool_elts (sb->holes));
+  TCP_TEST ((pool_elts (sb->holes) == 0), "scoreboard has %wd elements", pool_elts (sb->holes));
   TCP_TEST ((!tcp_scoreboard_is_reneging (sb)), "is not reneging");
   TCP_TEST ((sb->sacked_bytes == 0), "sacked bytes %d", sb->sacked_bytes);
   TCP_TEST ((ac.last_sacked_bytes == 0), "last sacked bytes %d", ac.last_sacked_bytes);
@@ -1383,8 +1375,7 @@ tcp_test_sack_rx (vlib_main_t * vm, unformat_input_t * input)
   if (verbose)
     vlib_cli_output (vm, "\nsb added [0, 100] [300, 400]:\n%U",
 		     format_tcp_scoreboard, sb, tc);
-  TCP_TEST ((pool_elts (sb->holes) == 2),
-	    "scoreboard has %d elements", pool_elts (sb->holes));
+  TCP_TEST ((pool_elts (sb->holes) == 2), "scoreboard has %wd elements", pool_elts (sb->holes));
   TCP_TEST ((sb->sacked_bytes == 600), "sacked bytes %d", sb->sacked_bytes);
   TCP_TEST ((ac.last_sacked_bytes == 100), "last sacked bytes %d", ac.last_sacked_bytes);
   TCP_TEST ((ac.last_bytes_delivered == 0), "last bytes delivered %d", ac.last_bytes_delivered);
@@ -1426,8 +1417,7 @@ tcp_test_sack_rx (vlib_main_t * vm, unformat_input_t * input)
   if (verbose)
     vlib_cli_output (vm, "\nacked [400, 500]:\n%U", format_tcp_scoreboard, sb,
 		     tc);
-  TCP_TEST ((pool_elts (sb->holes) == 0),
-	    "scoreboard has %d elements", pool_elts (sb->holes));
+  TCP_TEST ((pool_elts (sb->holes) == 0), "scoreboard has %wd elements", pool_elts (sb->holes));
   TCP_TEST ((sb->sacked_bytes == 500), "sacked bytes %d", sb->sacked_bytes);
   TCP_TEST ((ac.last_sacked_bytes == 0), "last sacked bytes %d", ac.last_sacked_bytes);
   TCP_TEST ((ac.last_bytes_delivered == 100), "last bytes delivered %d", ac.last_bytes_delivered);
@@ -1462,8 +1452,7 @@ tcp_test_sack_rx (vlib_main_t * vm, unformat_input_t * input)
   if (verbose)
     vlib_cli_output (vm, "\nacked [1200, 1500] test first hole is lost:\n%U",
 		     format_tcp_scoreboard, sb, tc);
-  TCP_TEST ((pool_elts (sb->holes) == 2), "scoreboard has %d elements",
-	    pool_elts (sb->holes));
+  TCP_TEST ((pool_elts (sb->holes) == 2), "scoreboard has %wd elements", pool_elts (sb->holes));
   TCP_TEST ((sb->sacked_bytes == 300), "sacked bytes %d", sb->sacked_bytes);
   TCP_TEST ((ac.last_sacked_bytes == 300), "last sacked bytes %d", ac.last_sacked_bytes);
   TCP_TEST ((ac.last_bytes_delivered == 0), "last bytes delivered %d", ac.last_bytes_delivered);
@@ -2277,7 +2266,7 @@ tcp_test_bbr (vlib_main_t *vm, unformat_input_t *input)
   const clib_thread_index_t thread_index = 0;
   tcp_connection_t _tc, *tc = &_tc;
   tcp_connection_t *switch_tc;
-  tcp_connection_t *conns = 0;
+  tcp_connection_t *conns __clib_vec_auto_free = 0;
   transport_endpt_attr_t attr = {
     .type = TRANSPORT_ENDPT_ATTR_CC_ALGO,
     .cc_algo = TCP_CC_BBR,
@@ -2288,7 +2277,8 @@ tcp_test_bbr (vlib_main_t *vm, unformat_input_t *input)
   int switch_rv;
   u32 i;
   u16 multiplier;
-  u8 *state, switch_rejected, no_sack_rejected, bbr_selected, bbr_min_burst;
+  u8 *state __clib_vec_auto_free = 0, switch_rejected, no_sack_rejected, bbr_selected,
+	    bbr_min_burst;
 
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     {
@@ -2558,7 +2548,6 @@ tcp_test_bbr (vlib_main_t *vm, unformat_input_t *input)
 	    "bbr pooled state survives growth (%llu)", expected_rate);
   for (i = 0; i < vec_len (conns); i++)
     tcp_test_bbr_cleanup (&conns[i]);
-  vec_free (conns);
 
   switch_tc = tcp_connection_alloc (thread_index);
   switch_tc->snd_mss = 1000;
@@ -4254,7 +4243,7 @@ cleanup:
       if (sw_if_index[j] == ~0)
 	continue;
       (void) ip4_add_del_interface_address (vm, sw_if_index[j], &intf_addr[j], 24, 1 /* is_del */);
-      vnet_sw_interface_set_flags (vnet_get_main (), sw_if_index[j], 0);
+      vnet_error_report (vnet_sw_interface_set_flags (vnet_get_main (), sw_if_index[j], 0));
     }
   if (sessions_cleaned && tcp_e2e_drain_graph_frames (vm))
     {
@@ -5174,7 +5163,7 @@ cleanup:
       if (sw_if_index[j] == ~0)
 	continue;
       (void) ip4_add_del_interface_address (vm, sw_if_index[j], &intf_addr[j], 24, 1 /* is_del */);
-      vnet_sw_interface_set_flags (vnet_get_main (), sw_if_index[j], 0);
+      vnet_error_report (vnet_sw_interface_set_flags (vnet_get_main (), sw_if_index[j], 0));
     }
   if (sessions_cleaned && tcp_e2e_drain_graph_frames (vm))
     {
@@ -6968,7 +6957,7 @@ tcp_test_tamper_dsack_early_undo (vlib_main_t *vm)
   u32 total_bytes, drained = 0, fr_before, tr_before;
   u32 fresh_snd_una = 0, fresh_snd_nxt = 0, fresh_snd_congestion = 0;
   u32 fresh_cwnd = 0, fresh_prev_cwnd = 0, fresh_lost = 0;
-  u8 *data = 0;
+  u8 *data __clib_vec_auto_free = 0;
   u8 saw_reentry = 0;
   int error, rv = 0, i;
 
@@ -7189,7 +7178,6 @@ tcp_test_tamper_dsack_early_undo (vlib_main_t *vm)
 
 cleanup:
   tcp_tamper_reset ();
-  vec_free (data);
   if (!tcp_e2e_teardown (vm, ctx))
     rv = 1;
   return rv;
@@ -11081,7 +11069,7 @@ tcp_test_tamper (vlib_main_t *vm, unformat_input_t *input)
 static int
 tcp_test_delivery (vlib_main_t * vm, unformat_input_t * input)
 {
-  clib_thread_index_t thread_index = 0, snd_una, *min_seqs = 0;
+  clib_thread_index_t thread_index = 0, snd_una, *min_seqs __clib_vec_auto_free = 0;
   tcp_ack_ctx_t _ac = { 0 }, *ac = &_ac;
   tcp_connection_t _tc, *tc = &_tc;
   int __clib_unused verbose = 0, i;
@@ -11156,7 +11144,7 @@ tcp_test_delivery (vlib_main_t * vm, unformat_input_t * input)
   TCP_TEST (ac->prior_delivered == 0, "sample delivered should be 0");
   TCP_TEST (ac->tx_in_flight == burst, "ack should report post-tx flight: %llu", ac->tx_in_flight);
   TCP_TEST (!(ac->flags & TCP_BTS_IS_RXT), "not retransmitted");
-  TCP_TEST (tc->first_tx_time == 1, "first_tx_time %u", tc->first_tx_time);
+  TCP_TEST (tc->first_tx_time == 1, "first_tx_time %f", tc->first_tx_time);
 
   /* 3) track second burst at time 2 */
   tcp_bt_track_tx (tc, burst);
@@ -11189,13 +11177,12 @@ tcp_test_delivery (vlib_main_t * vm, unformat_input_t * input)
   TCP_TEST (tcp_bt_is_sane (bt), "tracker should be sane");
   TCP_TEST (pool_elts (bt->samples) == 0, "sample should've been consumed");
   TCP_TEST (tc->delivered_time == 4, "delivered time should be 4");
-  TCP_TEST (tc->delivered == 3 * burst, "delivered should be 300 is %u",
-	    tc->delivered);
+  TCP_TEST (tc->delivered == 3 * burst, "delivered should be 300 is %lu", tc->delivered);
   TCP_TEST (ac->interval_time == 2, "ack time should be 2");
   TCP_TEST (ac->delivered == 2 * burst, "delivered should be 200");
   TCP_TEST (ac->prior_delivered == burst, "delivered should be 100");
   TCP_TEST (!(ac->flags & TCP_BTS_IS_RXT), "not retransmitted");
-  TCP_TEST (tc->first_tx_time == 3, "first_tx_time %u", tc->first_tx_time);
+  TCP_TEST (tc->first_tx_time == 3, "first_tx_time %f", tc->first_tx_time);
 
   /*
    * Track retransmissions
@@ -11248,20 +11235,19 @@ tcp_test_delivery (vlib_main_t * vm, unformat_input_t * input)
   tc->snd_una = ack;
 
   TCP_TEST (tcp_bt_is_sane (bt), "tracker should be sane");
-  TCP_TEST (pool_elts (bt->samples) == 7, "there should be 7 samples %u",
-	    pool_elts (bt->samples));
+  TCP_TEST (pool_elts (bt->samples) == 7, "there should be 7 samples %wu", pool_elts (bt->samples));
   TCP_TEST (tc->delivered_time == 8, "delivered time should be 8");
-  TCP_TEST (tc->delivered == 3 * burst + 30, "delivered should be %u is %u",
-	    3 * burst + 30, tc->delivered);
+  TCP_TEST (tc->delivered == 3 * burst + 30, "delivered should be %lu is %lu", 3 * burst + 30,
+	    tc->delivered);
   /* All 3 samples have the same delivered snapshot, so use the latest
    * transmission as the reference. */
   TCP_TEST (ac->interval_time == 4, "ack time should be 4 is %.2f", ac->interval_time);
   TCP_TEST (ac->rtt_time == 2, "sample rtt should be 2 is %.2f", ac->rtt_time);
   TCP_TEST (ac->delivered == 30, "delivered should be 30");
-  TCP_TEST (ac->prior_delivered == 3 * burst, "sample delivered should be %u", 3 * burst);
+  TCP_TEST (ac->prior_delivered == 3 * burst, "sample delivered should be %lu", 3 * burst);
   TCP_TEST (!(ac->flags & TCP_BTS_IS_RXT), "not retransmitted");
   TCP_TEST (!(ac->flags & TCP_BTS_IS_APP_LIMITED), "not app limited");
-  TCP_TEST (tc->first_tx_time == 6, "first_tx_time %u", tc->first_tx_time);
+  TCP_TEST (tc->first_tx_time == 6, "first_tx_time %f", tc->first_tx_time);
 
   /* 6) Retransmit and track at time 9
    *
@@ -11278,19 +11264,16 @@ tcp_test_delivery (vlib_main_t * vm, unformat_input_t * input)
   tcp_test_track_rxt (tc, snd_una + 10, snd_una + burst);
   TCP_TEST (tcp_bt_is_sane (bt), "tracker should be sane");
   /* The retransmit covers everything left from first burst */
-  TCP_TEST (pool_elts (bt->samples) == 7, "there should be 7 samples %u",
-	    pool_elts (bt->samples));
+  TCP_TEST (pool_elts (bt->samples) == 7, "there should be 7 samples %wu", pool_elts (bt->samples));
 
   tcp_test_track_rxt (tc, snd_una + burst + 10, snd_una + 2 * burst + 10);
   TCP_TEST (tcp_bt_is_sane (bt), "tracker should be sane");
-  TCP_TEST (pool_elts (bt->samples) == 6, "there should be 6 samples %u",
-	    pool_elts (bt->samples));
+  TCP_TEST (pool_elts (bt->samples) == 6, "there should be 6 samples %wu", pool_elts (bt->samples));
 
   /* Retransmit covers last sample entirely so it should be removed */
   tcp_test_track_rxt (tc, snd_una + 2 * burst + 20, snd_una + 4 * burst);
   TCP_TEST (tcp_bt_is_sane (bt), "tracker should be sane");
-  TCP_TEST (pool_elts (bt->samples) == 5, "there should be 5 samples %u",
-	    pool_elts (bt->samples));
+  TCP_TEST (pool_elts (bt->samples) == 5, "there should be 5 samples %wu", pool_elts (bt->samples));
   TCP_TEST (bt->last_ooo != TCP_BTS_INVALID_INDEX, "last retransmit sample should be cached");
 
   vec_validate (min_seqs, 4);
@@ -11332,22 +11315,23 @@ tcp_test_delivery (vlib_main_t * vm, unformat_input_t * input)
   tc->snd_una = ack;
 
   TCP_TEST (tcp_bt_is_sane (bt), "tracker should be sane");
-  TCP_TEST (pool_elts (bt->samples) == 6, "num samples should be 6 is %u", pool_elts (bt->samples));
+  TCP_TEST (pool_elts (bt->samples) == 6, "num samples should be 6 is %wu",
+	    pool_elts (bt->samples));
   TCP_TEST (tc->delivered_time == 10, "delivered time should be 10");
-  TCP_TEST (tc->delivered == 5 * burst + 30, "delivered should be %u is %u", 5 * burst + 30,
+  TCP_TEST (tc->delivered == 5 * burst + 30, "delivered should be %lu is %lu", 5 * burst + 30,
 	    tc->delivered);
   /* ACK time is 2, while send time is 9 - 6 = 3. */
   TCP_TEST (ac->interval_time == 3, "ack time should be 3 is %.2f", ac->interval_time);
   /* delivered_now - delivered_rxt ~ 5 * burst + 30 - 3 * burst - 30 */
   TCP_TEST (ac->delivered == 2 * burst, "delivered should be 200 is %u", ac->delivered);
-  TCP_TEST (ac->prior_delivered == 3 * burst + 30, "sample delivered should be %u", 3 * burst + 30);
+  TCP_TEST (ac->prior_delivered == 3 * burst + 30, "sample delivered should be %lu",
+	    3 * burst + 30);
   TCP_TEST (ac->flags & TCP_BTS_IS_RXT, "is retransmitted");
   TCP_TEST (ac->rtt_time == 0, "BT does not export an ambiguous retransmit RTT");
   /* Sample is app limited because of the retransmits */
   TCP_TEST (ac->flags & TCP_BTS_IS_APP_LIMITED, "is app limited");
   TCP_TEST (tc->app_limited, "app limited should be set");
-  TCP_TEST (tc->first_tx_time == 9, "first_tx_time %u", tc->first_tx_time);
-
+  TCP_TEST (tc->first_tx_time == 9, "first_tx_time %f", tc->first_tx_time);
 
   /*
    * 8) check delivery rate at time 11
@@ -11364,24 +11348,24 @@ tcp_test_delivery (vlib_main_t * vm, unformat_input_t * input)
 	    ac->last_bytes_delivered);
 
   TCP_TEST (tcp_bt_is_sane (bt), "tracker should be sane");
-  TCP_TEST (pool_elts (bt->samples) == 0, "num samples should be 0 is %u",
+  TCP_TEST (pool_elts (bt->samples) == 0, "num samples should be 0 is %wu",
 	    pool_elts (bt->samples));
   TCP_TEST (bt->head == TCP_BTS_INVALID_INDEX && bt->tail == TCP_BTS_INVALID_INDEX &&
 	      bt->last_ooo == TCP_BTS_INVALID_INDEX,
 	    "sample indices should be invalid after freeing cached sample");
   TCP_TEST (tc->delivered_time == 11, "delivered time should be 11");
-  TCP_TEST (tc->delivered == 7 * burst, "delivered should be %u is %u",
-	    7 * burst, tc->delivered);
+  TCP_TEST (tc->delivered == 7 * burst, "delivered should be %lu is %lu", 7 * burst, tc->delivered);
   /* ACK and send intervals are both 3. */
   TCP_TEST (ac->interval_time == 3, "ack time should be 3 is %.2f", ac->interval_time);
   /* delivered_now - delivered_rxt ~ 7 * burst - 3 * burst - 30.
    * That's because we didn't retransmit any new segment. */
   TCP_TEST (ac->delivered == 4 * burst - 30, "delivered should be 370 is %u", ac->delivered);
-  TCP_TEST (ac->prior_delivered == 3 * burst + 30, "sample delivered should be %u", 3 * burst + 30);
+  TCP_TEST (ac->prior_delivered == 3 * burst + 30, "sample delivered should be %lu",
+	    3 * burst + 30);
   TCP_TEST (ac->flags & TCP_BTS_IS_RXT, "is retransmitted");
   TCP_TEST (ac->flags & TCP_BTS_IS_APP_LIMITED, "is app limited");
   TCP_TEST (tc->app_limited == 0, "app limited should be cleared");
-  TCP_TEST (tc->first_tx_time == 9, "first_tx_time %u", tc->first_tx_time);
+  TCP_TEST (tc->first_tx_time == 9, "first_tx_time %f", tc->first_tx_time);
 
   /*
    * 9) test flush
@@ -11423,7 +11407,6 @@ tcp_test_delivery (vlib_main_t * vm, unformat_input_t * input)
   scoreboard_clear (&tc->sack_sb);
   pool_free (tc->sack_sb.holes);
   vec_free (tc->rcv_opts.sacks);
-  vec_free (min_seqs);
   tcp_bt_cleanup (tc);
   return 0;
 }
@@ -12061,7 +12044,7 @@ tcp_test_bt_reneging_delivery (void)
   tc->rcv_opts.n_sack_blocks = 1;
   tcp_test_rcv_sacks (tc, 0, &ac);
   TCP_TEST (ac.last_sacked_bytes == 100, "BT SACK feedback is finalized once");
-  TCP_TEST (tc->delivered == 100, "BT credits the initial SACK once: %u", tc->delivered);
+  TCP_TEST (tc->delivered == 100, "BT credits the initial SACK once: %lu", tc->delivered);
 
   /* Cumulative ACK of the prefix leaves the formerly SACKed range at the
    * tracker head, which is the reneging signal consumed on RTO. */
@@ -12074,7 +12057,7 @@ tcp_test_bt_reneging_delivery (void)
   tc->snd_una = 100;
   TCP_TEST (tcp_scoreboard_is_reneging (&tc->sack_sb),
 	    "BT detects SACK reneging at the tracker head");
-  TCP_TEST (tc->delivered == 200, "BT credits only the new cumulative ACK: %u", tc->delivered);
+  TCP_TEST (tc->delivered == 200, "BT credits only the new cumulative ACK: %lu", tc->delivered);
 
   TCP_TEST (tcp_sack_handle_reneging (tc), "BT handles the pending SACK reneging");
   bts = pool_elt_at_index (tc->bt->samples, tc->bt->head);
@@ -12091,7 +12074,7 @@ tcp_test_bt_reneging_delivery (void)
   TCP_TEST (ac.last_bytes_delivered == 100,
 	    "reneged range is recognized as previously delivered: %u", ac.last_bytes_delivered);
   TCP_TEST (tc->delivered == 200 && ac.acked_and_sacked == 0,
-	    "reneged range is not credited twice: delivered %u acked-and-sacked %u", tc->delivered,
+	    "reneged range is not credited twice: delivered %lu acked-and-sacked %u", tc->delivered,
 	    ac.acked_and_sacked);
   TCP_TEST (ac.prior_delivered == 0 && tcp_bt_is_sane (tc->bt),
 	    "reneged range does not create an unanchored rate sample");
@@ -12131,7 +12114,7 @@ tcp_test_bt_reneging_delivery (void)
 	    "re-SACK identifies 50 previously delivered bytes: %u/%u", ac.last_sacked_bytes,
 	    ac.last_bytes_delivered);
   TCP_TEST (tc->delivered == 200 && ac.acked_and_sacked == 0,
-	    "re-SACK does not credit delivery twice: delivered %u acked-and-sacked %u",
+	    "re-SACK does not credit delivery twice: delivered %lu acked-and-sacked %u",
 	    tc->delivered, ac.acked_and_sacked);
   TCP_TEST (tc->sack_sb.sacked_bytes == 50 && tcp_bt_is_sane_post_recovery (tc),
 	    "re-SACK restores current SACK state without aggregate drift");
@@ -12178,7 +12161,7 @@ tcp_test_bt_repeat_sack (void)
 		"repeat SACK has no accounting delta at step %u: %u/%u", i, ac.last_sacked_bytes,
 		ac.last_lost);
       TCP_TEST (pool_elts (tc->bt->samples) == n_samples,
-		"repeat SACK does not fragment samples at step %u: %u", i,
+		"repeat SACK does not fragment samples at step %u: %wu", i,
 		pool_elts (tc->bt->samples));
     }
 
@@ -12223,7 +12206,8 @@ tcp_test_bt_sack_bridge (void)
   tc->rcv_opts.sacks[0] = (sack_block_t) { .start = 300, .end = 400 };
   tcp_test_rcv_sacks (tc, 0, &ac);
   TCP_TEST (pool_elts (tc->bt->samples) == 4,
-	    "separate SACK islands retain the intervening sample: %u", pool_elts (tc->bt->samples));
+	    "separate SACK islands retain the intervening sample: %wu",
+	    pool_elts (tc->bt->samples));
 
   tc->rcv_opts.sacks[0] = (sack_block_t) { .start = 200, .end = 300 };
   tcp_test_rcv_sacks (tc, 50, &ac);
@@ -12235,7 +12219,7 @@ tcp_test_bt_sack_bridge (void)
 	    bts->max_seq);
   TCP_TEST (pool_elts (tc->bt->samples) == 2 && tcp_bt_is_sane (tc->bt) &&
 	      tcp_bt_is_sane_post_recovery (tc),
-	    "bridging SACK leaves compact, sane BT state: %u", pool_elts (tc->bt->samples));
+	    "bridging SACK leaves compact, sane BT state: %wu", pool_elts (tc->bt->samples));
 
   vec_free (tc->rcv_opts.sacks);
   tcp_bt_cleanup (tc);
@@ -13089,7 +13073,7 @@ tcp_test_bt (vlib_main_t * vm, unformat_input_t * input)
   tcp_bt_sample_t *bts;
   sack_block_t block;
   u32 head;
-  u8 *bt_fmt = 0;
+  u8 *bt_fmt __clib_vec_auto_free = 0;
 
   if (tcp_test_bt_toggle ())
     return 1;
@@ -13237,7 +13221,6 @@ tcp_test_bt (vlib_main_t * vm, unformat_input_t * input)
 
   bt_fmt = format (0, "%U", format_tcp_bt, tc);
   TCP_TEST (vec_len (bt_fmt) > 0, "bt format should produce output");
-  vec_free (bt_fmt);
 
   /*
    * 7) contiguous retransmits extend last out-of-order sample and split tail
@@ -13313,7 +13296,7 @@ tcp_test_bt (vlib_main_t * vm, unformat_input_t * input)
     tcp_test_set_time (thread_index, 41);
     tcp_test_track_rxt (tc, 100, 200);
     TCP_TEST (tcp_bt_is_sane (bt), "tracker should be sane after mid rxt");
-    TCP_TEST (pool_elts (bt->samples) == 3, "mid rxt should split into 3 is %u",
+    TCP_TEST (pool_elts (bt->samples) == 3, "mid rxt should split into 3 is %wu",
 	      pool_elts (bt->samples));
 
     /* head [0:100] keeps the original tx time */
@@ -15671,7 +15654,9 @@ tcp_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd_arg)
 					 .rt_engine_type =
 					   RT_BACKEND_ENGINE_RULE_TABLE };
 
-  vnet_session_enable_disable (vm, &args);
+  clib_error_t *error = vnet_session_enable_disable (vm, &args);
+  if (error)
+    return error;
 
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     {

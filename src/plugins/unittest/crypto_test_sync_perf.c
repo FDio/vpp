@@ -176,7 +176,7 @@ test_crypto_perf (vlib_main_t *vm, crypto_test_main_t *tm)
 	  op1->auth_src_len = buffer_size;
 	  break;
 	default:
-	  return 0;
+	  goto done;
 	}
 
       for (j = -VLIB_BUFFER_PRE_DATA_SIZE; j < buffer_size; j += 8)

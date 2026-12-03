@@ -946,7 +946,10 @@ test_crypto_hash_static (vlib_main_t *vm, unittest_crypto_test_registration_t **
 	  vnet_crypto_hash_op_init (op);
 	  op->ctx = vnet_crypto_hash_ctx_create (hash_alg);
 	  if (op->ctx == 0)
-	    return clib_error_return (0, "hash ctx create failed");
+	    {
+	      err = clib_error_return (0, "hash ctx create failed");
+	      goto done;
+	    }
 	  vec_add1 (ctxs, op->ctx);
 	  vnet_crypto_hash_ctx_set_engine (op->ctx,
 					   is_chained ? VNET_CRYPTO_HANDLER_TYPE_CHAINED :
@@ -1420,6 +1423,7 @@ test_crypto_incremental (vlib_main_t *vm, crypto_test_main_t *tm,
 done:
   vec_foreach_index (i, ctxs)
     vnet_crypto_ctx_destroy (vm, ctxs[i]);
+  vec_free (ctxs);
   vec_free (ops);
   vec_free (encrypt_ops);
   vec_free (encrypted_data);
@@ -1686,6 +1690,7 @@ test_crypto_static (vlib_main_t *vm, crypto_test_main_t *tm,
 done:
   vec_foreach_index (i, ctxs)
     vnet_crypto_ctx_destroy (vm, ctxs[i]);
+  vec_free (ctxs);
   vec_free (computed_data);
   vec_free (ops);
   vec_free (chunks);
@@ -2232,6 +2237,8 @@ test_crypto_async_case (vlib_main_t *vm, crypto_test_main_t *tm,
     {
       if (n_alloc)
 	vlib_buffer_free (vm, buffer_indices, n_alloc);
+      vec_free (buffer_indices);
+      vec_free (head_indices);
       return clib_error_return (0, "buffer alloc failure");
     }
 
@@ -2300,7 +2307,7 @@ test_crypto_async_case (vlib_main_t *vm, crypto_test_main_t *tm,
 
   if (n_errors)
     {
-      log_err (0, "%s %s %U-%U %s: %u of %u failed", engine_name, r->name,
+      log_err (0, "%s %s %U-%U %s: %lu of %u failed", engine_name, r->name,
 	       format_crypto_op_type_short, op_type, format_vnet_crypto_alg, r->alg,
 	       is_chained ? "chained" : "simple", n_errors, n_elts);
       *test_result = CRYPTO_TEST_RESULT_FAIL;

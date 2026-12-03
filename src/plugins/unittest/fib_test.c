@@ -101,8 +101,7 @@ test_interface_admin_up_down (vnet_main_t * vnm,
 {
     u32 hw_flags = (flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP) ?
         VNET_HW_INTERFACE_FLAG_LINK_UP : 0;
-    vnet_hw_interface_set_flags (vnm, hw_if_index, hw_flags);
-    return 0;
+    return vnet_hw_interface_set_flags (vnm, hw_if_index, hw_flags);
 }
 
 VNET_DEVICE_CLASS (test_interface_device_class,static) = {
@@ -389,7 +388,7 @@ fib_test_validate_lb_v (const load_balance_t *lb,
 		mld = mpls_label_dpo_get(dpo->dpoi_index);
 
 		FIB_TEST_LB(exp->label_stack_o_adj.label_stack_size == mld->mld_n_labels,
-			    "label stack size",
+			    "label stack size %d",
 			    mld->mld_n_labels);
 
 		for (ii = 0; ii < mld->mld_n_labels; ii++)
@@ -528,7 +527,7 @@ fib_test_validate_lb_v (const load_balance_t *lb,
 		mld = mpls_label_dpo_get(dpo->dpoi_index);
                 hdr = clib_net_to_host_u32(mld->mld_hdr[0].label_exp_s_ttl);
 
-		FIB_TEST_LB(1 == mld->mld_n_labels, "label stack size",
+		FIB_TEST_LB(1 == mld->mld_n_labels, "label stack size %d",
 			    mld->mld_n_labels);
 		FIB_TEST_LB((vnet_mpls_uc_get_label(hdr) ==
 			     exp->label_o_lb.label),
@@ -860,7 +859,7 @@ fib_test_v4 (void)
         .ip4.as_u32 = clib_host_to_net_u32(0x0a0a0a02),
     };
 
-    FIB_TEST((0 == pool_elts(load_balance_map_pool)), "LB-map pool size is %d",
+    FIB_TEST((0 == pool_elts(load_balance_map_pool)), "LB-map pool size is %wd",
              pool_elts(load_balance_map_pool));
 
     tm = &test_main;
@@ -2202,8 +2201,7 @@ fib_test_v4 (void)
              "uRPF check for 68.68.68.68/32 on %d OK",
              tm->hw[1]->sw_if_index);
     FIB_TEST(!fib_urpf_check(urpfi, 99),
-             "uRPF check for 68.68.68.68/32 on 99 not-OK",
-             99);
+             "uRPF check for 68.68.68.68/32 on 99 not-OK");
     dpo_reset(&dpo_44);
 
     fib_table_entry_delete(fib_index,
@@ -4425,13 +4423,13 @@ fib_test_v4 (void)
              fib_path_list_pool_size());
     FIB_TEST((ENBR-5 == fib_entry_pool_size()), "entry pool size is %d",
              fib_entry_pool_size());
-    FIB_TEST((ENBR-5 == pool_elts(fib_urpf_list_pool)), "uRPF pool size is %d",
+    FIB_TEST((ENBR-5 == pool_elts(fib_urpf_list_pool)), "uRPF pool size is %wd",
              pool_elts(fib_urpf_list_pool));
-    FIB_TEST((0 == pool_elts(load_balance_map_pool)), "LB-map pool size is %d",
+    FIB_TEST((0 == pool_elts(load_balance_map_pool)), "LB-map pool size is %wd",
              pool_elts(load_balance_map_pool));
-    FIB_TEST((lb_count == pool_elts(load_balance_pool)), "LB pool size is %d",
+    FIB_TEST((lb_count == pool_elts(load_balance_pool)), "LB pool size is %wd",
              pool_elts(load_balance_pool));
-    FIB_TEST((0 == pool_elts(dvr_dpo_pool)), "L2 DPO pool size is %d",
+    FIB_TEST((0 == pool_elts(dvr_dpo_pool)), "L2 DPO pool size is %wd",
              pool_elts(dvr_dpo_pool));
 
     return (res);
@@ -6103,9 +6101,9 @@ fib_test_pref (void)
     /*
      * bring down the interface on which the high preference path lie
      */
-    vnet_sw_interface_set_flags(vnet_get_main(),
+    vnet_error_report (vnet_sw_interface_set_flags(vnet_get_main(),
                                 tm->hw[0]->sw_if_index,
-                                0);
+                                0));
 
     FIB_TEST(!fib_test_validate_entry(fei,
                                       FIB_FORW_CHAIN_TYPE_UNICAST_IP4,
@@ -6117,9 +6115,9 @@ fib_test_pref (void)
     /*
      * bring down the interface on which the medium preference path lie
      */
-    vnet_sw_interface_set_flags(vnet_get_main(),
+    vnet_error_report (vnet_sw_interface_set_flags(vnet_get_main(),
                                 tm->hw[1]->sw_if_index,
-                                0);
+                                0));
 
     FIB_TEST(!fib_test_validate_entry(fei,
                                       FIB_FORW_CHAIN_TYPE_UNICAST_IP4,
@@ -6131,9 +6129,9 @@ fib_test_pref (void)
     /*
      * bring up the interface on which the high preference path lie
      */
-    vnet_sw_interface_set_flags(vnet_get_main(),
+    vnet_error_report (vnet_sw_interface_set_flags(vnet_get_main(),
                                 tm->hw[0]->sw_if_index,
-                                VNET_SW_INTERFACE_FLAG_ADMIN_UP);
+                                VNET_SW_INTERFACE_FLAG_ADMIN_UP));
 
     FIB_TEST(!fib_test_validate_entry(fei,
                                       FIB_FORW_CHAIN_TYPE_UNICAST_IP4,
@@ -6145,9 +6143,9 @@ fib_test_pref (void)
     /*
      * bring up the interface on which the medium preference path lie
      */
-    vnet_sw_interface_set_flags(vnet_get_main(),
+    vnet_error_report (vnet_sw_interface_set_flags(vnet_get_main(),
                                 tm->hw[1]->sw_if_index,
-                                VNET_SW_INTERFACE_FLAG_ADMIN_UP);
+                                VNET_SW_INTERFACE_FLAG_ADMIN_UP));
 
     FIB_TEST(!fib_test_validate_entry(fei,
                                       FIB_FORW_CHAIN_TYPE_UNICAST_IP4,
@@ -6246,7 +6244,7 @@ fib_test_pref (void)
         .frp_flags = FIB_ROUTE_PATH_RESOLVE_VIA_HOST,
         .frp_addr = pfx_1_1_1_3_s_32.fp_addr,
     };
-    fib_route_path_t *r_paths = NULL;
+    fib_route_path_t *r_paths __clib_vec_auto_free = NULL;
 
     vec_add1(r_paths, r_path_hi);
     vec_add1(r_paths, r_path_low);
@@ -6674,7 +6672,7 @@ fib_test_label (void)
                                       &l99_neos_o_10_10_10_1,
                                       &a_mpls_o_10_10_11_1),
              "24001/neos LB 1 bucket via: "
-             "label 99 over 10.10.10.1 ",
+             "label 99 over 10.10.10.1 "
              "mpls-adj via 10.10.11.1");
 
     /*
@@ -6727,7 +6725,7 @@ fib_test_label (void)
                                       &adj_o_10_10_11_2),
              "1.1.1.1/32 LB 16 buckets via: "
              "label 99 over 10.10.10.1, "
-             "adj over 10.10.11.1",
+             "adj over 10.10.11.1, "
              "adj over 10.10.11.2");
 
     /*
@@ -6810,8 +6808,7 @@ fib_test_label (void)
              "uRPF check for 2.2.2.2/32 on %d OK",
              tm->hw[1]->sw_if_index);
     FIB_TEST(!fib_urpf_check(urpfi, 99),
-             "uRPF check for 2.2.2.2/32 on 99 not-OK",
-             99);
+             "uRPF check for 2.2.2.2/32 on 99 not-OK");
 
     fib_entry_contribute_forwarding(fei, FIB_FORW_CHAIN_TYPE_MPLS_NON_EOS, &dpo_44);
     FIB_TEST(urpfi == load_balance_get_urpf(dpo_44.dpoi_index),
@@ -6825,9 +6822,9 @@ fib_test_label (void)
      *
      * shut down the link with the valid label
      */
-    vnet_sw_interface_set_flags(vnet_get_main(),
+    vnet_error_report (vnet_sw_interface_set_flags(vnet_get_main(),
                                 tm->hw[0]->sw_if_index,
-                                0);
+                                0));
 
     fei = fib_table_lookup(fib_index, &pfx_1_1_1_1_s_32);
     FIB_TEST(!fib_test_validate_entry(fei,
@@ -6836,7 +6833,7 @@ fib_test_label (void)
                                       &a_o_10_10_11_1,
                                       &adj_o_10_10_11_2),
              "1.1.1.1/32 LB 2 buckets via: "
-             "adj over 10.10.11.1, ",
+             "adj over 10.10.11.1, "
              "adj-v4 over 10.10.11.2");
 
     fei = fib_table_lookup(MPLS_FIB_DEFAULT_TABLE_ID,
@@ -6847,7 +6844,7 @@ fib_test_label (void)
                                       &disp_o_10_10_11_1,
                                       &disp_o_10_10_11_2),
              "24001/eos LB 2 buckets via: "
-             "mpls-disp adj over 10.10.11.1, ",
+             "mpls-disp adj over 10.10.11.1, "
              "mpls-disp adj-v4 over 10.10.11.2");
 
     fei = fib_table_lookup(MPLS_FIB_DEFAULT_TABLE_ID,
@@ -6880,9 +6877,9 @@ fib_test_label (void)
     /*
      * no-shut the link with the valid label
      */
-    vnet_sw_interface_set_flags(vnet_get_main(),
+    vnet_error_report (vnet_sw_interface_set_flags(vnet_get_main(),
                                 tm->hw[0]->sw_if_index,
-                                VNET_SW_INTERFACE_FLAG_ADMIN_UP);
+                                VNET_SW_INTERFACE_FLAG_ADMIN_UP));
 
     fei = fib_table_lookup(fib_index, &pfx_1_1_1_1_s_32);
     FIB_TEST(!fib_test_validate_entry(fei,
@@ -6906,7 +6903,7 @@ fib_test_label (void)
                                       &adj_o_10_10_11_2),
              "1.1.1.1/32 LB 16 buckets via: "
              "label 99 over 10.10.10.1, "
-             "adj over 10.10.11.1",
+             "adj over 10.10.11.1, "
              "adj-v4 over 10.10.11.2");
 
 
@@ -6933,7 +6930,7 @@ fib_test_label (void)
                                       &disp_o_10_10_11_2),
              "24001/eos LB 16 buckets via: "
              "label 99 over 10.10.10.1, "
-             "MPLS disp adj over 10.10.11.1",
+             "MPLS disp adj over 10.10.11.1, "
              "MPLS disp adj-v4 over 10.10.11.2");
 
     fei = fib_table_lookup(MPLS_FIB_DEFAULT_TABLE_ID,
@@ -7571,7 +7568,7 @@ fib_test_label (void)
      * +1 for the drop LB in the MPLS tables.
      */
     FIB_TEST(lb_count+1 == pool_elts(load_balance_pool),
-             "Load-balance resources freed %d of %d",
+             "Load-balance resources freed %d of %wd",
              lb_count+1, pool_elts(load_balance_pool));
 
     return (res);
@@ -9370,13 +9367,13 @@ lfib_test (void)
     mpls_table_delete(MPLS_FIB_DEFAULT_TABLE_ID, FIB_SOURCE_API);
 
     FIB_TEST(0 == pool_elts(mpls_disp_dpo_pool),
-	     "mpls_disp_dpo resources freed %d of %d",
+	     "mpls_disp_dpo resources freed %d of %wd",
              0, pool_elts(mpls_disp_dpo_pool));
     FIB_TEST(lb_count == pool_elts(load_balance_pool),
-             "Load-balance resources freed %d of %d",
+             "Load-balance resources freed %d of %wd",
              lb_count, pool_elts(load_balance_pool));
     FIB_TEST(0 == pool_elts(interface_rx_dpo_pool),
-             "interface_rx_dpo resources freed %d of %d",
+             "interface_rx_dpo resources freed %d of %wd",
              0, pool_elts(interface_rx_dpo_pool));
 
     return (res);
@@ -10146,7 +10143,7 @@ fib_test_inherit (void)
              format_fib_prefix,&pfx_11_11_11_11_s_32);
 
     FIB_TEST(3 == pool_elts(mpls_label_dpo_pool),
-             "MPLS label pool: %d",
+             "MPLS label pool: %wd",
              pool_elts(mpls_label_dpo_pool));
 
     fib_table_entry_delete(0, &pfx_11_11_11_11_s_32, FIB_SOURCE_API);
@@ -10532,7 +10529,7 @@ fib_test_inherit (void)
     dpo_reset(&interposer);
     dpo_reset(&interposer2);
     FIB_TEST(0 == pool_elts(mpls_label_dpo_pool),
-             "MPLS label pool empty: %d",
+             "MPLS label pool empty: %wd",
              pool_elts(mpls_label_dpo_pool));
     FIB_TEST(0 == adj_nbr_db_size(), "All adjacencies removed");
     FIB_TEST(N_PLS == fib_path_list_pool_size(),

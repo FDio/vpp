@@ -232,13 +232,13 @@ crypto_test_async_perf_run (vlib_main_t *vm, crypto_test_async_perf_main_t *pm,
       while (__atomic_load_n (&pt->done, __ATOMIC_ACQUIRE) == 0)
 	{
 	  if (vlib_time_now (vm) > deadline)
-	    return clib_error_return (0, "thread %u timeout, %u of %u buffers completed", ti,
+	    return clib_error_return (0, "thread %wu timeout, %u of %u buffers completed", ti,
 				      pt->n_completed, vec_len (pt->buffers));
 	  vlib_process_suspend (vm, 1e-3);
 	}
 
       if (pt->n_errors)
-	return clib_error_return (0, "thread %u: %u buffers failed%s", ti, pt->n_errors,
+	return clib_error_return (0, "thread %wu: %u buffers failed%s", ti, pt->n_errors,
 				  pm->max_in_flight ? "" : ", try max-in-flight");
 
       mops[ti] =
@@ -479,10 +479,10 @@ test_crypto_async_perf (vlib_main_t *vm, crypto_test_main_t *tm)
 	clib_bitmap_foreach (ti, threads)
 	  {
 	    if (n_types == 1)
-	      vlib_cli_output (vm, "    thread %u: %.02f Mops %.02f Gbps", ti, mops[0][ti],
+	      vlib_cli_output (vm, "    thread %wu: %.02f Mops %.02f Gbps", ti, mops[0][ti],
 			       mops[0][ti] * gbps_per_mops);
 	    else
-	      vlib_cli_output (vm, "    thread %u: %.02f Mops %.02f Gbps / %.02f Mops %.02f Gbps",
+	      vlib_cli_output (vm, "    thread %wu: %.02f Mops %.02f Gbps / %.02f Mops %.02f Gbps",
 			       ti, mops[0][ti], mops[0][ti] * gbps_per_mops, mops[1][ti],
 			       mops[1][ti] * gbps_per_mops);
 	  }

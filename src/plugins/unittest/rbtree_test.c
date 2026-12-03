@@ -30,7 +30,7 @@ static int
 rbtree_test_basic (vlib_main_t * vm, unformat_input_t * input)
 {
   int __clib_unused verbose, n_keys = 1e3, i;
-  u32 *test_keys = 0, search_key;
+  u32 *test_keys __clib_vec_auto_free = 0, search_key;
   rb_tree_t _rt, *rt = &_rt;
   rb_node_t *n, *aux;
 

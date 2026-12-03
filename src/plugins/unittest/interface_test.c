@@ -37,7 +37,7 @@ test_interface_command_fn (vlib_main_t * vm,
 
       sw = vnet_get_sw_interface (vnm, sw_if_index);
 
-      vnet_hw_interface_set_flags (vnm, sw->hw_if_index, flags);
+      return vnet_hw_interface_set_flags (vnm, sw->hw_if_index, flags);
     }
   else
     {

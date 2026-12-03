@@ -858,7 +858,7 @@ session_test_namespace (vlib_main_t * vm, unformat_input_t * input)
   session_endpoint_t server_sep = SESSION_ENDPOINT_NULL;
   session_endpoint_t client_sep = SESSION_ENDPOINT_NULL;
   session_endpoint_t intf_sep = SESSION_ENDPOINT_NULL;
-  u8 *ns_id, *server_name, *client_name;
+  u8 *ns_id, *server_name, *client_name __clib_vec_auto_free = 0;
   app_namespace_t *app_ns;
   application_t *server;
   session_t *s;
@@ -933,8 +933,8 @@ session_test_namespace (vlib_main_t * vm, unformat_input_t * input)
 
   app_ns = app_namespace_get_from_id (ns_id);
   SESSION_TEST ((app_ns != 0), "should find ns %v status", ns_id);
-  SESSION_TEST ((app_ns->ns_secret == placeholder_secret),
-		"secret should be %d", placeholder_secret);
+  SESSION_TEST ((app_ns->ns_secret == placeholder_secret), "secret should be %ld",
+		placeholder_secret);
   SESSION_TEST ((app_ns->sw_if_index == APP_NAMESPACE_INVALID_INDEX),
 		"sw_if_index should be invalid");
 
@@ -1193,7 +1193,6 @@ session_test_namespace (vlib_main_t * vm, unformat_input_t * input)
    * Cleanup
    */
   vec_free (server_name);
-  vec_free (client_name);
   vec_free (ns_id);
   session_delete_loopback (sw_if_index);
   return 0;
@@ -1205,7 +1204,7 @@ session_test_disable_rt_backend_engine (vlib_main_t *vm)
   session_enable_disable_args_t args = { .is_en = 0,
 					 .rt_engine_type =
 					   RT_BACKEND_ENGINE_DISABLE };
-  vnet_session_enable_disable (vm, &args);
+  vnet_error_report (vnet_session_enable_disable (vm, &args));
 }
 
 static void
@@ -1214,7 +1213,7 @@ session_test_enable_rule_table_engine (vlib_main_t *vm)
   session_enable_disable_args_t args = { .is_en = 1,
 					 .rt_engine_type =
 					   RT_BACKEND_ENGINE_RULE_TABLE };
-  vnet_session_enable_disable (vm, &args);
+  vnet_error_report (vnet_session_enable_disable (vm, &args));
 }
 
 static void
@@ -1223,7 +1222,7 @@ session_test_enable_sdl_engine (vlib_main_t *vm)
   session_enable_disable_args_t args = { .is_en = 1,
 					 .rt_engine_type =
 					   RT_BACKEND_ENGINE_SDL };
-  vnet_session_enable_disable (vm, &args);
+  vnet_error_report (vnet_session_enable_disable (vm, &args));
 }
 
 static int
@@ -1522,7 +1521,7 @@ session_test_rules (vlib_main_t * vm, unformat_input_t * input)
   u32 placeholder_server_api_index = ~0;
   transport_connection_t *tc;
   u32 placeholder_port = 1111;
-  u8 is_filtered = 0, *ns_id = format (0, "appns1");
+  u8 is_filtered = 0, *ns_id __clib_vec_auto_free = format (0, "appns1");
   session_t *listener, *s;
   app_namespace_t *default_ns = app_namespace_get_default ();
   u32 local_ns_index = default_ns->local_table_index;
@@ -2076,7 +2075,6 @@ session_test_rules (vlib_main_t * vm, unformat_input_t * input)
   error = vnet_app_namespace_add_del (&ns_args);
   SESSION_TEST ((error == 0), "app ns delete should succeed: %d", error);
 
-  vec_free (ns_id);
   vec_free (attach_args.name);
   return 0;
 }
@@ -2393,7 +2391,8 @@ session_test_listener_worker_update (vlib_main_t *vm, unformat_input_t *input)
 {
   vnet_listen_args_t listen = { .sep_ext = SESSION_ENDPOINT_CFG_NULL };
   clib_socket_t _app_cs, *app_cs = &_app_cs, _wrk_cs, *wrk_cs = &_wrk_cs;
-  u8 *name = format (0, "session_test_lwu"), added = 0, replied = 0, reply_after_add = 0;
+  u8 *name __clib_vec_auto_free = format (0, "session_test_lwu"), added = 0, replied = 0,
+	   reply_after_add = 0;
   u32 app_index, wrk_index, wrk_handle, i;
   session_worker_update_reply_msg_t *rmp;
   session_worker_update_msg_t *mp;
@@ -2485,8 +2484,8 @@ session_test_listener_worker_update (vlib_main_t *vm, unformat_input_t *input)
   SESSION_TEST (ls->app_wrk_index == new_wrk->wrk_index, "listener moved to new worker");
 
   /* Closing the sockets removes the workers and, with the last, the app */
-  clib_socket_close (wrk_cs);
-  clib_socket_close (app_cs);
+  vnet_error_report (clib_socket_close (wrk_cs));
+  vnet_error_report (clib_socket_close (app_cs));
   for (i = 0; i < 100 && application_lookup_name (name); i++)
     {
       vlib_worker_thread_barrier_release (vm);
@@ -2494,7 +2493,6 @@ session_test_listener_worker_update (vlib_main_t *vm, unformat_input_t *input)
       vlib_worker_thread_barrier_sync (vm);
     }
   SESSION_TEST (!application_lookup_name (name), "app detached");
-  vec_free (name);
   return 0;
 }
 
@@ -2562,7 +2560,7 @@ session_test_mq_speed (vlib_main_t * vm, unformat_input_t * input)
     {
       if (unformat (input, "verbose"))
 	verbose = 1;
-      else if (unformat (input, "%d", &n_test_msgs))
+      else if (unformat (input, "%lu", &n_test_msgs))
 	;
       else if (unformat (input, "use-eventfd"))
 	use_eventfd = 1;
@@ -2656,8 +2654,7 @@ session_test_mq_speed (vlib_main_t * vm, unformat_input_t * input)
     }
 
   diff = vlib_time_now (vm) - start;
-  ST_DBG ("done %u events in %.2f sec: %f evts/s", *counter,
-	  diff, *counter / diff);
+  ST_DBG ("done %lu events in %.2f sec: %f evts/s", *counter, diff, *counter / diff);
 
   vnet_app_detach_args_t detach_args = {
     .app_index = app_index,
@@ -3751,7 +3748,7 @@ session_test_ct_accept_error (vlib_main_t *vm, unformat_input_t *input)
 		    fifo_sizes[i][0] >> 20, format_session_error, ct_accept_error_err);
       SESSION_TEST ((placeholder_accept == 0), "server should not accept");
       sm = segment_manager_get (sm_index);
-      SESSION_TEST ((pool_elts (sm->segments) == 0), "failed accept should leave no segment: %u",
+      SESSION_TEST ((pool_elts (sm->segments) == 0), "failed accept should leave no segment: %wu",
 		    pool_elts (sm->segments));
       old_sm_index = sm_index;
       old_server_wrk = ct_accept_error_wrk_index (server_index);
@@ -3918,7 +3915,7 @@ static int
 session_test_segment_handles (vlib_main_t *vm, unformat_input_t *input)
 {
   clib_socket_t _app_cs, *app_cs = &_app_cs;
-  u8 *name = format (0, "session_test_seg_handles");
+  u8 *name __clib_vec_auto_free = format (0, "session_test_seg_handles");
   u64 del_handle = 0, add_handle = 0, handle = 0;
   svm_fifo_t *rx = 0, *tx = 0, *rx2 = 0, *tx2 = 0;
   u32 app_index, seg_index, seg_index2, thread_index, i;
@@ -3989,7 +3986,7 @@ session_test_segment_handles (vlib_main_t *vm, unformat_input_t *input)
   /* Closing the socket detaches the app */
   segment_manager_dealloc_fifos (rx, tx);
   app_wrk_flush_wrk_events (app_wrk, thread_index);
-  clib_socket_close (app_cs);
+  vnet_error_report (clib_socket_close (app_cs));
   for (i = 0; i < 100 && application_lookup_name (name); i++)
     {
       vlib_worker_thread_barrier_release (vm);
@@ -3997,7 +3994,6 @@ session_test_segment_handles (vlib_main_t *vm, unformat_input_t *input)
       vlib_worker_thread_barrier_sync (vm);
     }
   SESSION_TEST (!application_lookup_name (name), "app detached");
-  vec_free (name);
   return 0;
 }
 
@@ -4067,7 +4063,7 @@ static int
 session_test_segment_add_order (vlib_main_t *vm, unformat_input_t *input)
 {
   clib_socket_t _app_cs, *app_cs = &_app_cs;
-  u8 *name = format (0, "session_test_seg_add_order");
+  u8 *name __clib_vec_auto_free = format (0, "session_test_seg_add_order");
   session_worker_update_reply_msg_t reply;
   session_app_add_segment_msg_t add;
   svm_fifo_t *rx = 0, *tx = 0;
@@ -4143,7 +4139,7 @@ session_test_segment_add_order (vlib_main_t *vm, unformat_input_t *input)
   session_free (s);
   segment_manager_dealloc_fifos (rx, tx);
   app_wrk_flush_wrk_events (app_wrk, vlib_get_thread_index ());
-  clib_socket_close (app_cs);
+  vnet_error_report (clib_socket_close (app_cs));
   for (i = 0; i < 100 && application_lookup_name (name); i++)
     {
       vlib_worker_thread_barrier_release (vm);
@@ -4151,7 +4147,6 @@ session_test_segment_add_order (vlib_main_t *vm, unformat_input_t *input)
       vlib_worker_thread_barrier_sync (vm);
     }
   SESSION_TEST (!application_lookup_name (name), "app detached");
-  vec_free (name);
   return 0;
 }
 
@@ -4163,7 +4158,7 @@ static int
 session_test_segment_adds_mq_full (vlib_main_t *vm, unformat_input_t *input)
 {
   clib_socket_t _app_cs, *app_cs = &_app_cs;
-  u8 *name = format (0, "session_test_seg_adds_mq_full");
+  u8 *name __clib_vec_auto_free = format (0, "session_test_seg_adds_mq_full");
   session_app_add_segment_msg_t add1, add2, dummy = {};
   svm_fifo_t *rx1 = 0, *tx1 = 0, *rx2 = 0, *tx2 = 0;
   session_worker_update_reply_msg_t reply;
@@ -4262,7 +4257,7 @@ session_test_segment_adds_mq_full (vlib_main_t *vm, unformat_input_t *input)
 		"dropped add consumed, second add waits, app worker not congested");
 
   /* Closing the socket detaches the app, with the add still queued */
-  clib_socket_close (app_cs);
+  vnet_error_report (clib_socket_close (app_cs));
   for (i = 0; i < 100 && application_lookup_name (name); i++)
     {
       vlib_worker_thread_barrier_release (vm);
@@ -4270,7 +4265,6 @@ session_test_segment_adds_mq_full (vlib_main_t *vm, unformat_input_t *input)
       vlib_worker_thread_barrier_sync (vm);
     }
   SESSION_TEST (!application_lookup_name (name), "app detached");
-  vec_free (name);
   return 0;
 }
 
@@ -4400,7 +4394,7 @@ static int
 session_test_mq_congested (vlib_main_t *vm, unformat_input_t *input)
 {
   clib_socket_t _app_cs, *app_cs = &_app_cs;
-  u8 *name = format (0, "session_test_mqc"), dummy[8] = {};
+  u8 *name __clib_vec_auto_free = format (0, "session_test_mqc"), dummy[8] = {};
   session_event_t evt = { .event_type = SESSION_CTRL_EVT_RPC,
 			  .rpc_args = { .fp = session_test_mqc_noop } };
   app_sapi_msg_t msg = {};
@@ -4456,7 +4450,7 @@ session_test_mq_congested (vlib_main_t *vm, unformat_input_t *input)
 		"main's flush unsets the congestion: %u", app_wrk->mq_congested);
 
   /* Closing the socket detaches the app */
-  clib_socket_close (app_cs);
+  vnet_error_report (clib_socket_close (app_cs));
   for (i = 0; i < 100 && application_lookup_name (name); i++)
     {
       vlib_worker_thread_barrier_release (vm);
@@ -4464,7 +4458,6 @@ session_test_mq_congested (vlib_main_t *vm, unformat_input_t *input)
       vlib_worker_thread_barrier_sync (vm);
     }
   SESSION_TEST (!application_lookup_name (name), "app detached");
-  vec_free (name);
   return 0;
 }
 
@@ -4493,8 +4486,8 @@ static int
 session_test_flush_detach (vlib_main_t *vm, unformat_input_t *input)
 {
   clib_socket_t _app_cs, *app_cs = &_app_cs, _app_cs2, *app_cs2 = &_app_cs2;
-  u8 *name = format (0, "session_test_flush_detach");
-  u8 *name2 = format (0, "session_test_flush_detach2");
+  u8 *name __clib_vec_auto_free = format (0, "session_test_flush_detach");
+  u8 *name2 __clib_vec_auto_free = format (0, "session_test_flush_detach2");
   session_event_t evt = { .event_type = SESSION_CTRL_EVT_RPC,
 			  .rpc_args = { .fp = session_test_flush_detach_noop } };
   clib_thread_index_t thread_index = vlib_get_thread_index ();
@@ -4554,7 +4547,7 @@ session_test_flush_detach (vlib_main_t *vm, unformat_input_t *input)
   app_index = msg.attach_reply.app_index;
 
   /* The detached app's socket was closed with it, so its close doesn't detach the second app */
-  clib_socket_close (app_cs);
+  vnet_error_report (clib_socket_close (app_cs));
   for (i = 0; i < 10; i++)
     {
       vlib_worker_thread_barrier_release (vm);
@@ -4571,7 +4564,7 @@ session_test_flush_detach (vlib_main_t *vm, unformat_input_t *input)
 		"second app's notification flushed");
 
   /* Closing the socket detaches the second app */
-  clib_socket_close (app_cs2);
+  vnet_error_report (clib_socket_close (app_cs2));
   for (i = 0; i < 100 && application_lookup_name (name2); i++)
     {
       vlib_worker_thread_barrier_release (vm);
@@ -4579,8 +4572,6 @@ session_test_flush_detach (vlib_main_t *vm, unformat_input_t *input)
       vlib_worker_thread_barrier_sync (vm);
     }
   SESSION_TEST (!application_lookup_name (name2), "second app detached");
-  vec_free (name);
-  vec_free (name2);
   return 0;
 }
 
@@ -4592,7 +4583,7 @@ static int
 session_test_force_detach_reuse (vlib_main_t *vm, unformat_input_t *input)
 {
   clib_socket_t _app_cs, *app_cs = &_app_cs;
-  u8 *name = format (0, "session_test_fd_reuse");
+  u8 *name __clib_vec_auto_free = format (0, "session_test_fd_reuse");
   u64 options[APP_OPTIONS_N_OPTIONS] = { 0 };
   vnet_app_detach_args_t detach = { .api_client_index = ~0 };
   session_event_t evt = { .event_type = SESSION_CTRL_EVT_RPC,
@@ -4634,7 +4625,7 @@ session_test_force_detach_reuse (vlib_main_t *vm, unformat_input_t *input)
   detach.app_index = app_index;
   rv = vnet_application_detach (&detach);
   SESSION_TEST (!rv, "app detached: %d", rv);
-  clib_socket_close (app_cs);
+  vnet_error_report (clib_socket_close (app_cs));
   vec_reset_length (name);
   name = format (name, "session_test_fd_reuse2");
   options[APP_OPTIONS_FLAGS] = APP_OPTIONS_FLAGS_IS_BUILTIN;
@@ -4660,7 +4651,6 @@ session_test_force_detach_reuse (vlib_main_t *vm, unformat_input_t *input)
   detach.app_index = attach.app_index;
   rv = vnet_application_detach (&detach);
   SESSION_TEST (!rv, "new app detached: %d", rv);
-  vec_free (name);
   return 0;
 }
 
@@ -4810,7 +4800,7 @@ session_test_ct_deq_ntf (vlib_main_t *vm, unformat_input_t *input)
   ct_connection_t *cct;
   svm_fifo_t *df;
   session_t *cs;
-  u8 *data = 0;
+  u8 *data __clib_vec_auto_free = 0;
   int error;
 
   /* The test calls into the ct transport from main, so its sessions must be on main too */
@@ -4909,7 +4899,6 @@ session_test_ct_deq_ntf (vlib_main_t *vm, unformat_input_t *input)
 		"server dequeue from a full fifo should notify the writer");
 
   svm_fifo_dequeue_drop (df, svm_fifo_max_dequeue (df));
-  vec_free (data);
 
   vnet_app_detach_args_t detach_args = {
     .app_index = client_index,
@@ -4975,7 +4964,7 @@ session_test_ct_alloc_retry (vlib_main_t *vm, unformat_input_t *input)
   u64 options[APP_OPTIONS_N_OPTIONS] = { 0 };
   u32 server_index, client_index, sm_index = ~0, n_ct_segs = 0;
   fifo_segment_t *fs, *ct_fs = 0;
-  svm_fifo_t **fifos = 0, *f, **fp;
+  svm_fifo_t **fifos __clib_vec_auto_free = 0, *f, **fp;
   app_worker_t *server_wrk;
   segment_manager_t *sm;
   uword key, val;
@@ -5034,7 +5023,6 @@ session_test_ct_alloc_retry (vlib_main_t *vm, unformat_input_t *input)
   SESSION_TEST (vec_len (fifos) > 0, "segment filled from main's slice: %u", vec_len (fifos));
   vec_foreach (fp, fifos)
     fifo_segment_free_fifo (ct_fs, *fp);
-  vec_free (fifos);
 
   /* The lookup finds the segment, its accept can't allocate there and gets a new segment */
   rv = session_test_ctr_connect_and_wait (vm);
