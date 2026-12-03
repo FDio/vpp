@@ -784,7 +784,7 @@ cnat_snat_policy_add_del_pfx_command_fn (vlib_main_t *vm,
     rv = cnat_snat_policy_del_pfx (cpe, &pfx, is_src);
 
   if (rv)
-    return (clib_error_return (0, "error %d", rv, input));
+    return (clib_error_return (0, "error %d", rv));
 
   return (NULL);
 }

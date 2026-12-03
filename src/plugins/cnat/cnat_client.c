@@ -104,7 +104,7 @@ cnat_client_throttle_pool_process (void)
      to update session refcounts
      and should be called before cnat_client_free_by_ip */
   cnat_client_t *cc;
-  cnat_client_learn_args_t *args, *del_vec = NULL;
+  cnat_client_learn_args_t *args, *del_vec __clib_vec_auto_free = NULL;
   u32 refcnt;
 
   vec_reset_length (del_vec);
@@ -376,7 +376,7 @@ cnat_client_show (vlib_main_t * vm,
       pool_foreach_index (cci, cnat_client_pool)
         vlib_cli_output(vm, "%U", format_cnat_client, cci, 0);
 
-      vlib_cli_output (vm, "%d clients", pool_elts (cnat_client_pool));
+      vlib_cli_output (vm, "%wd clients", pool_elts (cnat_client_pool));
     }
   else
     {

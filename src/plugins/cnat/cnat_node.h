@@ -891,7 +891,6 @@ cnat_rsession_create_client (cnat_timestamp_rewrite_t *rw, u32 ret_fib_index)
 
   cnat_client_learn_args_t cl_args;
   uword *p;
-  u32 refcnt;
 
   cl_args.addr.version = af;
   ip46_address_copy (&ip_addr_46 (&cl_args.addr), &rw->tuple.ip[VLIB_RX]);
@@ -902,10 +901,7 @@ cnat_rsession_create_client (cnat_timestamp_rewrite_t *rw, u32 ret_fib_index)
 
   p = hash_get_mem (cnat_client_db.throttle_mem, &cl_args);
   if (p)
-    {
-      refcnt = p[0] + 1;
-      hash_set_mem (cnat_client_db.throttle_mem, &cl_args, refcnt);
-    }
+    p[0]++;
   else
     hash_set_mem_alloc (&cnat_client_db.throttle_mem, &cl_args, 0);
 
