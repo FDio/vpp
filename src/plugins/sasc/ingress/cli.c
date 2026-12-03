@@ -125,7 +125,7 @@ sasc_show_interfaces_command_fn(vlib_main_t *vm, unformat_input_t *input, vlib_c
 
             found_any = true;
 
-            u8 *interface_name = format(0, "%U", format_vnet_sw_if_index_name, vnm, sw_if_index);
+            u8 *interface_name = format(0, "%U%c", format_vnet_sw_if_index_name, vnm, sw_if_index, 0);
             vlib_cli_output(vm, "%-30s %-10s %-10u", interface_name, "ingress", tenant_idx);
             vec_free(interface_name);
         }
@@ -141,7 +141,7 @@ sasc_show_interfaces_command_fn(vlib_main_t *vm, unformat_input_t *input, vlib_c
 
             found_any = true;
 
-            u8 *interface_name = format(0, "%U", format_vnet_sw_if_index_name, vnm, sw_if_index);
+            u8 *interface_name = format(0, "%U%c", format_vnet_sw_if_index_name, vnm, sw_if_index, 0);
             vlib_cli_output(vm, "%-30s %-10s %-10u", interface_name, "egress", tenant_idx);
             vec_free(interface_name);
         }

@@ -164,7 +164,7 @@ VLIB_NODE_FN(sasc_pcap_node)
             if (pcm->pcap_main.n_packets_captured >= pcm->pcap_main.n_packets_to_capture) {
                 clib_warning("PCAP capture limit reached (%u packets), writing to file",
                              pcm->pcap_main.n_packets_to_capture);
-                pcap_write(&pcm->pcap_main);
+                vnet_error_report(pcap_write(&pcm->pcap_main));
             }
         }
 
