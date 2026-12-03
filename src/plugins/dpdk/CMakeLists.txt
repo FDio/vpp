@@ -104,6 +104,19 @@ else()
     endif()
 
     ##############################################################################
+    # Intel IPsec Multi-Buffer library (QAT crypto PMD requirement)
+    ##############################################################################
+    # RTE_QAT_IPSECMB is defined without a value, which the parser above
+    # does not handle, so look for it in the header directly
+    if(NOT DPDK_IS_SHARED_LIB AND
+       "${rte_build_config}" MATCHES "#define[\t ]+RTE_QAT_IPSECMB([\t ;]|$)")
+      vpp_plugin_find_library(dpdk IPSECMB_LIB "libIPSec_MB.a"
+                              HINTS ${DPDK_LIB_DIR})
+      string_append(DPDK_LINK_FLAGS "-Wl,--exclude-libs,libIPSec_MB.a")
+      list(APPEND DPDK_LINK_LIBRARIES ${IPSECMB_LIB})
+    endif()
+
+    ##############################################################################
     # Mellanox libraries
     ##############################################################################
     if(DPDK_RTE_NET_MLX4 OR DPDK_RTE_NET_MLX5)
