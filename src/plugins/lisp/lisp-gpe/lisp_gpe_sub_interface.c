@@ -156,9 +156,8 @@ lisp_gpe_sub_interface_find_or_create_and_lock (const ip_address_t * lrloc,
       ip6_sw_interface_enable_disable (l3s->sw_if_index, 1);
       ip4_sw_interface_enable_disable (l3s->sw_if_index, 1);
 
-      vnet_sw_interface_set_flags (vnet_get_main (),
-				   l3s->sw_if_index,
-				   VNET_SW_INTERFACE_FLAG_ADMIN_UP);
+      vnet_error_report (vnet_sw_interface_set_flags (vnet_get_main (), l3s->sw_if_index,
+						      VNET_SW_INTERFACE_FLAG_ADMIN_UP));
       vnet_set_interface_l3_output_node (vlib_get_main (), l3s->sw_if_index,
 					 (u8 *) "lisp-tunnel-output");
 
@@ -192,7 +191,7 @@ lisp_gpe_sub_interface_unlock (index_t l3si)
 					  l3s->eid_table_id);
 
       lisp_gpe_tenant_l3_iface_unlock (l3s->key->vni);
-      vnet_sw_interface_set_flags (vnet_get_main (), l3s->sw_if_index, 0);
+      vnet_error_report (vnet_sw_interface_set_flags (vnet_get_main (), l3s->sw_if_index, 0));
       vnet_reset_interface_l3_output_node (vlib_get_main (), l3s->sw_if_index);
       vnet_delete_sub_interface (l3s->sw_if_index);
 

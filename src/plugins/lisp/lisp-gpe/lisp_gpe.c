@@ -232,6 +232,7 @@ gpe_set_encap_mode_command_fn (vlib_main_t * vm,
 {
   unformat_input_t _line_input, *line_input = &_line_input;
   gpe_encap_mode_t mode = GPE_ENCAP_COUNT;
+  clib_error_t *error = 0;
   vnet_api_error_t rv;
 
   /* Get a line of input. */
@@ -246,18 +247,19 @@ gpe_set_encap_mode_command_fn (vlib_main_t * vm,
 	mode = GPE_ENCAP_VXLAN;
       else
 	{
-	  return clib_error_return (0, "parse error: '%U'",
-				    format_unformat_error, line_input);
+	  error = clib_error_return (0, "parse error: '%U'", format_unformat_error, line_input);
+	  goto done;
 	}
     }
   rv = vnet_gpe_set_encap_mode (mode);
   if (rv)
     {
-      return clib_error_return (0,
-				"Error: invalid mode or GPE entries are present!");
+      error = clib_error_return (0, "Error: invalid mode or GPE entries are present!");
     }
 
-  return 0;
+done:
+  unformat_free (line_input);
+  return error;
 }
 
 VLIB_CLI_COMMAND (gpe_set_encap_mode_command, static) = {
@@ -354,16 +356,14 @@ lisp_show_iface_command_fn (vlib_main_t * vm,
 
   vlib_cli_output (vm, "%=10s%=12s", "vrf", "hw_if_index");
 
-  hash_foreach_pair (p, lgm->l3_ifaces.hw_if_index_by_dp_table, ({
-    vlib_cli_output (vm, "%=10d%=10d", p->key, p->value[0]);
-  }));
+  hash_foreach_pair (p, lgm->l3_ifaces.hw_if_index_by_dp_table,
+		     ({ vlib_cli_output (vm, "%=10wd%=10wd", p->key, p->value[0]); }));
 
   if (0 != lgm->l2_ifaces.hw_if_index_by_dp_table)
     {
       vlib_cli_output (vm, "%=10s%=12s", "bd_id", "hw_if_index");
-      hash_foreach_pair (p, lgm->l2_ifaces.hw_if_index_by_dp_table, ({
-        vlib_cli_output (vm, "%=10d%=10d", p->key, p->value[0]);
-      }));
+      hash_foreach_pair (p, lgm->l2_ifaces.hw_if_index_by_dp_table,
+			 ({ vlib_cli_output (vm, "%=10wd%=10wd", p->key, p->value[0]); }));
     }
   return 0;
 }
@@ -520,8 +520,8 @@ gpe_native_forward_command_fn (vlib_main_t * vm, unformat_input_t * input,
 	}
       else
 	{
-	  return clib_error_return (0, "parse error: '%U'",
-				    format_unformat_error, line_input);
+	  error = clib_error_return (0, "parse error: '%U'", format_unformat_error, line_input);
+	  goto done;
 	}
     }
 
@@ -546,10 +546,11 @@ gpe_native_forward_command_fn (vlib_main_t * vm, unformat_input_t * input,
   rv = vnet_gpe_add_del_native_fwd_rpath (a);
   if (rv)
     {
-      return clib_error_return (0, "Error: couldn't add path!");
+      error = clib_error_return (0, "Error: couldn't add path!");
     }
 
 done:
+  unformat_free (line_input);
   return error;
 }
 

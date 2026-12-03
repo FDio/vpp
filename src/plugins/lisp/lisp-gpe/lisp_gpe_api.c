@@ -237,7 +237,12 @@ vl_api_gpe_enable_disable_t_handler (vl_api_gpe_enable_disable_t * mp)
   vnet_lisp_gpe_enable_disable_args_t _a, *a = &_a;
 
   a->is_en = mp->is_enable;
-  vnet_lisp_gpe_enable_disable (a);
+  clib_error_t *error = vnet_lisp_gpe_enable_disable (a);
+  if (error)
+    {
+      clib_error_free (error);
+      rv = VNET_API_ERROR_UNSPECIFIED;
+    }
 
   REPLY_MACRO_END (VL_API_GPE_ENABLE_DISABLE_REPLY);
 }

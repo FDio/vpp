@@ -762,6 +762,7 @@ format_eid_entry (u8 * s, va_list * args)
 	  }
 	else
 	  s = format (s, "%55s%v\n", "", loc);
+	vec_free (loc);
       }
     }
   return s;
@@ -865,9 +866,7 @@ lisp_enable_command_fn (vlib_main_t * vm, unformat_input_t * input,
     return clib_error_return (0, "parse error: '%U'", format_unformat_error,
 			      input);
 
-  vnet_lisp_enable_disable (1);
-
-  return 0;
+  return vnet_lisp_enable_disable (1);
 }
 
 VLIB_CLI_COMMAND (lisp_cp_enable_command) = {
@@ -884,9 +883,7 @@ lisp_disable_command_fn (vlib_main_t * vm, unformat_input_t * input,
     return clib_error_return (0, "parse error: '%U'", format_unformat_error,
 			      input);
 
-  vnet_lisp_enable_disable (0);
-
-  return 0;
+  return vnet_lisp_enable_disable (0);
 }
 
 VLIB_CLI_COMMAND (lisp_cp_disable_command) = {
@@ -1067,9 +1064,7 @@ lisp_show_eid_table_map_command_fn (vlib_main_t * vm,
   vlib_cli_output (vm, "%=10s%=10s", "VNI", is_l2 ? "BD" : "VRF");
 
   hash_foreach_pair (p, vni_table,
-  ({
-    vlib_cli_output (vm, "%=10d%=10d", p->key, p->value[0]);
-  }));
+		     ({ vlib_cli_output (vm, "%=10wd%=10wd", p->key, p->value[0]); }));
 
 done:
   unformat_free (line_input);
@@ -1096,6 +1091,7 @@ lisp_add_del_locator_set_command_fn (vlib_main_t * vm,
   clib_error_t *error = 0;
   u8 *locator_set_name = 0;
   locator_t locator, *locators = 0;
+  u32 priority, weight;
   vnet_lisp_add_del_locator_set_args_t _a, *a = &_a;
   u32 ls_index = 0;
   int rv = 0;
@@ -1113,11 +1109,11 @@ lisp_add_del_locator_set_command_fn (vlib_main_t * vm,
 	is_add = 1;
       else if (unformat (line_input, "del %_%v%_", &locator_set_name))
 	is_add = 0;
-      else if (unformat (line_input, "iface %U p %d w %d",
-			 unformat_vnet_sw_interface, vnm,
-			 &locator.sw_if_index, &locator.priority,
-			 &locator.weight))
+      else if (unformat (line_input, "iface %U p %d w %d", unformat_vnet_sw_interface, vnm,
+			 &locator.sw_if_index, &priority, &weight))
 	{
+	  locator.priority = priority;
+	  locator.weight = weight;
 	  locator.local = 1;
 	  locator.state = 1;
 	  vec_add1 (locators, locator);
@@ -1171,6 +1167,7 @@ lisp_add_del_locator_in_set_command_fn (vlib_main_t * vm,
   u8 *locator_set_name = 0;
   u8 locator_set_name_set = 0;
   locator_t locator, *locators = 0;
+  u32 priority, weight;
   vnet_lisp_add_del_locator_set_args_t _a, *a = &_a;
   u32 ls_index = 0;
 
@@ -1189,11 +1186,11 @@ lisp_add_del_locator_in_set_command_fn (vlib_main_t * vm,
 	is_add = 0;
       else if (unformat (line_input, "locator-set %_%v%_", &locator_set_name))
 	locator_set_name_set = 1;
-      else if (unformat (line_input, "iface %U p %d w %d",
-			 unformat_vnet_sw_interface, vnm,
-			 &locator.sw_if_index, &locator.priority,
-			 &locator.weight))
+      else if (unformat (line_input, "iface %U p %d w %d", unformat_vnet_sw_interface, vnm,
+			 &locator.sw_if_index, &priority, &weight))
 	{
+	  locator.priority = priority;
+	  locator.weight = weight;
 	  locator.local = 1;
 	  vec_add1 (locators, locator);
 	}
@@ -1255,7 +1252,7 @@ lisp_cp_show_locator_sets_command_fn (vlib_main_t * vm,
       }
     else
       {
-        msg = format (msg, "<%s-%d>", "remote", lsit - lcm->locator_set_pool);
+	msg = format (msg, "<%s-%wd>", "remote", lsit - lcm->locator_set_pool);
       }
     vec_foreach (locit, lsit->locator_indices)
       {

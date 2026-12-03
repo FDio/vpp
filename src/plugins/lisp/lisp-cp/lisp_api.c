@@ -258,7 +258,12 @@ vl_api_lisp_enable_disable_t_handler (vl_api_lisp_enable_disable_t * mp)
   vl_api_lisp_enable_disable_reply_t *rmp;
   int rv = 0;
 
-  vnet_lisp_enable_disable (mp->is_enable);
+  clib_error_t *error = vnet_lisp_enable_disable (mp->is_enable);
+  if (error)
+    {
+      clib_error_free (error);
+      rv = VNET_API_ERROR_UNSPECIFIED;
+    }
   REPLY_MACRO_END (VL_API_LISP_ENABLE_DISABLE_REPLY);
 }
 
@@ -479,7 +484,7 @@ send_lisp_locator_details (lisp_cp_main_t * lcm,
 static void
 vl_api_lisp_locator_dump_t_handler (vl_api_lisp_locator_dump_t * mp)
 {
-  u8 *ls_name = 0;
+  u8 *ls_name __clib_vec_auto_free = 0;
   vl_api_registration_t *reg = 0;
   lisp_cp_main_t *lcm = vnet_lisp_cp_get_main ();
   locator_set_t *lsit = 0;
@@ -501,7 +506,7 @@ vl_api_lisp_locator_dump_t_handler (vl_api_lisp_locator_dump_t * mp)
       vec_terminate_c_string (ls_name);
       p = hash_get_mem (lcm->locator_set_index_by_name, ls_name);
       if (!p)
-	goto out;
+	return;
       ls_index = p[0];
     }
 
@@ -515,8 +520,6 @@ vl_api_lisp_locator_dump_t_handler (vl_api_lisp_locator_dump_t * mp)
     loc = pool_elt_at_index (lcm->locator_pool, locit[0]);
     send_lisp_locator_details (lcm, loc, reg, mp->context);
   };
-out:
-  vec_free (ls_name);
 }
 
 static void
@@ -923,7 +926,7 @@ static void
   vl_api_lisp_get_map_request_itr_rlocs_reply_t *rmp = NULL;
   lisp_cp_main_t *lcm = vnet_lisp_cp_get_main ();
   locator_set_t *loc_set = 0;
-  u8 *tmp_str = 0;
+  u8 *tmp_str __clib_vec_auto_free = 0;
   int rv = 0;
 
   if (~0 == lcm->mreq_itr_rlocs)
@@ -941,8 +944,6 @@ static void
 		      strncpy ((char *) rmp->locator_set_name, (char *) tmp_str,
 			       ARRAY_LEN (rmp->locator_set_name) - 1);
 		    }));
-
-  vec_free (tmp_str);
 }
 
 static void
@@ -952,7 +953,7 @@ vl_api_show_lisp_pitr_t_handler (vl_api_show_lisp_pitr_t * mp)
   lisp_cp_main_t *lcm = vnet_lisp_cp_get_main ();
   mapping_t *m;
   locator_set_t *ls = 0;
-  u8 *tmp_str = 0;
+  u8 *tmp_str __clib_vec_auto_free = 0;
   int rv = 0;
 
   u8 is_enabled = (lcm->flags & LISP_FLAG_PITR_MODE)

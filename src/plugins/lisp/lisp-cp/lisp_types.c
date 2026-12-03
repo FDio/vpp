@@ -135,7 +135,13 @@ uword
 unformat_nsh_address (unformat_input_t * input, va_list * args)
 {
   nsh_t *a = va_arg (*args, nsh_t *);
-  return unformat (input, "SPI:%d SI:%d", &a->spi, &a->si);
+  u32 si;
+
+  if (!unformat (input, "SPI:%d SI:%d", &a->spi, &si))
+    return 0;
+
+  a->si = si;
+  return 1;
 }
 
 u8 *

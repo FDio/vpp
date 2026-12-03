@@ -1898,8 +1898,7 @@ vnet_lisp_add_del_locator (vnet_lisp_add_del_locator_set_args_t * a,
       ls = pool_elt_at_index (lcm->locator_set_pool, p[0]);
       if (!ls)
 	{
-	  clib_warning ("locator-set %d to be overwritten doesn't exist!",
-			p[0]);
+	  clib_warning ("locator-set %wd to be overwritten doesn't exist!", p[0]);
 	  return VNET_API_ERROR_INVALID_ARGUMENT;
 	}
     }
@@ -1998,8 +1997,7 @@ vnet_lisp_add_del_locator_set (vnet_lisp_add_del_locator_set_args_t * a,
 	  ls = pool_elt_at_index (lcm->locator_set_pool, p[0]);
 	  if (!ls)
 	    {
-	      clib_warning ("locator-set %d to be overwritten doesn't exist!",
-			    p[0]);
+	      clib_warning ("locator-set %wd to be overwritten doesn't exist!", p[0]);
 	      return -1;
 	    }
 
@@ -2059,7 +2057,7 @@ vnet_lisp_add_del_locator_set (vnet_lisp_add_del_locator_set_args_t * a,
       ls = pool_elt_at_index (lcm->locator_set_pool, p[0]);
       if (!ls)
 	{
-	  clib_warning ("locator-set with index %d doesn't exists", p[0]);
+	  clib_warning ("locator-set with index %wd doesn't exists", p[0]);
 	  return -1;
 	}
 
@@ -4112,14 +4110,15 @@ send_map_reply (lisp_cp_main_t * lcm, u32 mi, ip_address_t * dst,
     {
       clib_warning ("can't find interface address for %U", format_ip_address,
 		    dst);
+      free_map_register_records (records);
       return -1;
     }
 
   b = build_map_reply (lcm, &src, dst, nonce, probe_bit, records, dst_port,
 		       &bi);
+  free_map_register_records (records);
   if (!b)
     return -1;
-  free_map_register_records (records);
 
   vnet_buffer (b)->sw_if_index[VLIB_TX] = 0;
   next_index = (ip_addr_version (&lcm->active_map_resolver) == AF_IP4) ?
