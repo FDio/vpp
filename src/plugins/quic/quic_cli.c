@@ -297,6 +297,7 @@ quic_set_max_packets_per_key_fn (vlib_main_t *vm, unformat_input_t *input,
 				 vlib_cli_command_t *cmd)
 {
   unformat_input_t _line_input, *line_input = &_line_input;
+  clib_error_t *error = 0;
   u64 tmp;
 
   if (!unformat_user (input, unformat_line_input, line_input))
@@ -309,11 +310,14 @@ quic_set_max_packets_per_key_fn (vlib_main_t *vm, unformat_input_t *input,
 	  quic_main.max_packets_per_key = tmp;
 	}
       else
-	return clib_error_return (0, "unknown input '%U'",
-				  format_unformat_error, line_input);
+	{
+	  error = clib_error_return (0, "unknown input '%U'", format_unformat_error, line_input);
+	  break;
+	}
     }
 
-  return 0;
+  unformat_free (line_input);
+  return error;
 }
 
 static clib_error_t *
@@ -441,6 +445,7 @@ quic_plugin_set_fifo_size_command_fn (vlib_main_t *vm, unformat_input_t *input,
 				      vlib_cli_command_t *cmd)
 {
   unformat_input_t _line_input, *line_input = &_line_input;
+  clib_error_t *error = 0;
   uword tmp;
 
   if (!unformat_user (input, unformat_line_input, line_input))
@@ -452,18 +457,21 @@ quic_plugin_set_fifo_size_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	{
 	  if (tmp >= 0x100000000ULL)
 	    {
-	      return clib_error_return (0, "fifo-size %llu (0x%llx) too large",
-					tmp, tmp);
+	      error = clib_error_return (0, "fifo-size %llu (0x%llx) too large", tmp, tmp);
+	      break;
 	    }
 	  quic_main.udp_fifo_size = tmp;
 	  quic_update_fifo_size ();
 	}
       else
-	return clib_error_return (0, "unknown input '%U'",
-				  format_unformat_error, line_input);
+	{
+	  error = clib_error_return (0, "unknown input '%U'", format_unformat_error, line_input);
+	  break;
+	}
     }
 
-  return 0;
+  unformat_free (line_input);
+  return error;
 }
 
 static inline u64
