@@ -2184,9 +2184,10 @@ tls_openssl_set_command_fn (vlib_main_t * vm, unformat_input_t * input,
 			    vlib_cli_command_t * cmd)
 {
   openssl_main_t *om = &openssl_main;
-  char *engine_name = NULL;
-  char *engine_alg = NULL;
-  char *ciphers = NULL;
+  char *engine_name __clib_vec_auto_free = NULL;
+  char *engine_alg __clib_vec_auto_free = NULL;
+  char *ciphers __clib_vec_auto_free = NULL;
+  clib_error_t *error;
   u8 engine_name_set = 0;
   int i, async = 0;
 
@@ -2233,7 +2234,9 @@ tls_openssl_set_command_fn (vlib_main_t * vm, unformat_input_t * input,
       session_enable_disable_args_t args = { .is_en = 1,
 					     .rt_engine_type =
 					       RT_BACKEND_ENGINE_RULE_TABLE };
-      vnet_session_enable_disable (vm, &args);
+      error = vnet_session_enable_disable (vm, &args);
+      if (error)
+	return error;
       if (openssl_engine_register (engine_name, engine_alg, async) < 0)
 	{
 	  return clib_error_return (0, "Failed to register %s polling",
