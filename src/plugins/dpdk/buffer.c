@@ -10,8 +10,12 @@
 #include <rte_mbuf.h>
 #include <rte_ethdev.h>
 #include <rte_cryptodev.h>
-#include <rte_vfio.h>
+#include <rte_bus.h>
+#include <rte_dev.h>
+#include <rte_memory.h>
 #include <rte_version.h>
+#include <bus_driver.h>
+#include <bus_pci_driver.h>
 
 #include <vlib/vlib.h>
 #include <dpdk/buffer.h>
@@ -25,8 +29,168 @@ struct rte_mempool **dpdk_mempool_by_buffer_pool_index = 0;
 struct rte_mempool **dpdk_no_cache_mempool_by_buffer_pool_index = 0;
 struct rte_mbuf *dpdk_mbuf_template_by_pool_index = 0;
 
+typedef struct
+{
+  struct rte_device *device;
+  void *addr;
+  rte_iova_t iova;
+  size_t len;
+} dpdk_dma_mapping_t;
+
+static int
+dpdk_dma_is_vfio (struct rte_device *dev)
+{
+  const struct rte_bus *bus = rte_dev_bus (dev);
+  struct rte_pci_device *pci;
+
+  if (!bus || strcmp (rte_bus_name (bus), "pci"))
+    return 0;
+  pci = RTE_BUS_DEVICE (dev, struct rte_pci_device);
+  return pci->kdrv == RTE_PCI_KDRV_VFIO;
+}
+
+static int
+dpdk_dma_shared_vfio (struct rte_device *dev)
+{
+  const struct rte_driver *driver = rte_dev_driver (dev);
+  const struct rte_pci_driver *pci_driver;
+
+  if (!dpdk_dma_is_vfio (dev) || !driver)
+    return 0;
+  pci_driver = RTE_BUS_DRIVER (driver, struct rte_pci_driver);
+  return !pci_driver->dma_map;
+}
+
+static int
+dpdk_dma_match_bus (const struct rte_bus *bus __clib_unused, const void *data __clib_unused)
+{
+  return 0;
+}
+
+static clib_error_t *
+dpdk_buffer_dma_map (vlib_main_t *vm)
+{
+  struct rte_device **devices = 0, **dev;
+  dpdk_dma_mapping_t *mappings = 0, *mapping;
+  vlib_physmem_map_t **registered = 0, **registered_map;
+  vlib_buffer_pool_t *bp;
+  enum rte_iova_mode mode = rte_eal_iova_mode ();
+  clib_error_t *error = 0;
+  struct rte_bus *bus = 0;
+  struct rte_device *device;
+  u32 i;
+
+  /* QAT crypto service devices have no bus; map their probed PCI devices. */
+  while ((bus = rte_bus_find (bus, dpdk_dma_match_bus, 0)))
+    TAILQ_FOREACH (device, &bus->device_list, next)
+  if (rte_dev_is_probed (device))
+    vec_add1 (devices, device);
+
+  if (!vec_len (devices))
+    goto done;
+
+  vec_foreach (bp, vm->buffer_main->buffer_pools)
+    {
+      vlib_physmem_map_t *pm;
+      rte_iova_t *iovas = 0;
+      size_t page_sz, len;
+      int shared_vfio_mapped = 0;
+
+      if (!bp->start)
+	continue;
+      pm = vlib_physmem_get_map (vm, bp->physmem_map_index);
+      if (!pm)
+	{
+	  error = clib_error_return (0, "DPDK buffer pool %u has no physical map", bp->index);
+	  goto done;
+	}
+      vec_foreach (registered_map, registered)
+	if (*registered_map == pm)
+	  break;
+      if (registered_map < vec_end (registered))
+	continue;
+
+      if (!pm->n_pages)
+	{
+	  error = clib_error_return (0, "DPDK buffer pool %u has no pages", bp->index);
+	  goto done;
+	}
+      page_sz = 1ULL << pm->log2_page_size;
+      len = (size_t) pm->n_pages * page_sz;
+      vec_validate (iovas, pm->n_pages - 1);
+      for (i = 0; i < pm->n_pages; i++)
+	iovas[i] = mode == RTE_IOVA_VA ? pointer_to_uword ((char *) pm->base + i * page_sz) :
+					 pm->page_table[i];
+
+      if (rte_extmem_register (pm->base, len, iovas, pm->n_pages, page_sz))
+	{
+	  error = clib_error_return (0,
+				     "DPDK external memory registration "
+				     "for pool %u failed: %s (%d)",
+				     bp->index, rte_strerror (rte_errno), rte_errno);
+	  vec_free (iovas);
+	  goto done;
+	}
+      vec_add1 (registered, pm);
+
+      vec_foreach (dev, devices)
+	{
+	  int shared = dpdk_dma_shared_vfio (*dev);
+	  if (shared && shared_vfio_mapped)
+	    continue;
+	  for (i = 0; i < pm->n_pages; i++)
+	    {
+	      void *addr = (char *) pm->base + i * page_sz;
+	      if (rte_dev_dma_map (*dev, addr, iovas[i], page_sz))
+		{
+		  if (rte_errno == ENOTSUP && i == 0 && !dpdk_dma_is_vfio (*dev))
+		    {
+		      clib_warning ("DPDK device %s does not support DMA mapping",
+				    rte_dev_name (*dev));
+		      break;
+		    }
+		  error = clib_error_return (
+		    0, "DPDK DMA map for device %s pool %u page %u failed: %s (%d)",
+		    rte_dev_name (*dev), bp->index, i, rte_strerror (rte_errno), rte_errno);
+		  vec_free (iovas);
+		  goto done;
+		}
+	      vec_add2 (mappings, mapping, 1);
+	      *mapping = (dpdk_dma_mapping_t){ *dev, addr, iovas[i], page_sz };
+	    }
+	  if (shared && i == pm->n_pages)
+	    shared_vfio_mapped = 1;
+	}
+      vec_free (iovas);
+    }
+
+done:
+  if (error)
+    {
+      while (vec_len (mappings))
+	{
+	  mapping = vec_end (mappings) - 1;
+	  if (rte_dev_dma_unmap (mapping->device, mapping->addr, mapping->iova, mapping->len))
+	    clib_warning ("DPDK DMA rollback for device %s failed: %s (%d)",
+			  rte_dev_name (mapping->device), rte_strerror (rte_errno), rte_errno);
+	  vec_set_len (mappings, vec_len (mappings) - 1);
+	}
+      vec_foreach (registered_map, registered)
+	{
+	  vlib_physmem_map_t *pm = *registered_map;
+	  if (rte_extmem_unregister (pm->base, (size_t) pm->n_pages << pm->log2_page_size))
+	    clib_warning ("DPDK external memory rollback failed: %s (%d)", rte_strerror (rte_errno),
+			  rte_errno);
+	}
+    }
+  vec_free (devices);
+  vec_free (mappings);
+  vec_free (registered);
+  return error;
+}
+
 clib_error_t *
-dpdk_buffer_pool_init (vlib_main_t * vm, vlib_buffer_pool_t * bp)
+dpdk_buffer_pool_init (vlib_main_t *vm, vlib_buffer_pool_t *bp)
 {
   uword buffer_mem_start = vm->buffer_main->buffer_mem_start;
   struct rte_mempool *mp, *nmp;
@@ -44,16 +208,14 @@ dpdk_buffer_pool_init (vlib_main_t * vm, vlib_buffer_pool_t * bp)
   vec_validate_aligned (dpdk_no_cache_mempool_by_buffer_pool_index, bp->index,
 			CLIB_CACHE_LINE_BYTES);
 
-  /* normal mempool */
+  /* Match the cache depth used with the DPDK 26.07 mempool patch. */
   name = format (name, "vpp pool %u%c", bp->index, 0);
-  mp = rte_mempool_create_empty ((char *) name, bp->n_buffers, elt_size, RTE_MEMPOOL_CACHE_MAX_SIZE,
-				 sizeof (priv), bp->numa_node, 0);
+  mp = rte_mempool_create_empty ((char *) name, bp->n_buffers, elt_size, 1024, sizeof (priv),
+				 bp->numa_node, 0);
   if (!mp)
     {
       vec_free (name);
-      return clib_error_return (0,
-				"failed to create normal mempool for numa node %u",
-				bp->index);
+      return clib_error_return (0, "failed to create normal mempool for numa node %u", bp->index);
     }
   vec_reset_length (name);
 
@@ -131,20 +293,13 @@ dpdk_buffer_pool_init (vlib_main_t * vm, vlib_buffer_pool_t * bp)
       uword i;
       size_t page_sz;
       vlib_physmem_map_t *pm;
-      int do_vfio_map = 1;
-
       pm = vlib_physmem_get_map (vm, bp->physmem_map_index);
       page_sz = 1ULL << pm->log2_page_size;
 
       for (i = 0; i < pm->n_pages; i++)
 	{
 	  char *va = ((char *) pm->base) + i * page_sz;
-	  uword pa = (iova_mode == RTE_IOVA_VA) ?
-	    pointer_to_uword (va) : pm->page_table[i];
-
-	  if (do_vfio_map && rte_vfio_container_dma_map (RTE_VFIO_DEFAULT_CONTAINER_FD,
-							 pointer_to_uword (va), pa, page_sz))
-	    do_vfio_map = 0;
+	  uword pa = (iova_mode == RTE_IOVA_VA) ? pointer_to_uword (va) : pm->page_table[i];
 
 	  struct rte_mempool_memhdr *memhdr;
 	  memhdr = clib_mem_alloc (sizeof (*memhdr));
@@ -428,7 +583,7 @@ dpdk_buffer_pools_create (vlib_main_t * vm)
   vec_foreach (bp, vm->buffer_main->buffer_pools)
     if (bp->start && (err = dpdk_buffer_pool_init (vm, bp)))
       return err;
-  return 0;
+  return dpdk_buffer_dma_map (vm);
 }
 
 VLIB_BUFFER_SET_EXT_HDR_SIZE (sizeof (struct rte_mempool_objhdr) +
