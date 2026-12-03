@@ -1063,7 +1063,7 @@ show_map_stats_command_fn (vlib_main_t * vm, unformat_input_t * input,
     domaincount++;
   }
 
-  vlib_cli_output (vm, "MAP domains structure: %d\n", sizeof (map_domain_t));
+  vlib_cli_output (vm, "MAP domains structure: %wu\n", sizeof (map_domain_t));
   vlib_cli_output (vm, "MAP domains: %d (%d bytes)\n", domaincount, domains);
   vlib_cli_output (vm, "MAP rules: %d (%d bytes)\n", rulecount, rules);
   vlib_cli_output (vm, "Total: %d bytes)\n", rules + domains);
@@ -1131,7 +1131,7 @@ show_map_stats_command_fn (vlib_main_t * vm, unformat_input_t * input,
 		   total_pkts[MAP_DOMAIN_COUNTER_RX],
 		   total_bytes[MAP_DOMAIN_COUNTER_RX]);
 
-  vlib_cli_output (vm, "ICMP relayed packets: %d\n",
+  vlib_cli_output (vm, "ICMP relayed packets: %lu\n",
 		   vlib_get_simple_counter (&mm->icmp_relayed, 0));
 
   return 0;
