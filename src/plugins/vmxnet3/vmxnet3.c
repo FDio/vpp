@@ -39,13 +39,13 @@ vmxnet3_interface_admin_up_down (vnet_main_t * vnm, u32 hw_if_index,
 
   if (is_up)
     {
-      vnet_hw_interface_set_flags (vnm, vd->hw_if_index,
-				   VNET_HW_INTERFACE_FLAG_LINK_UP);
+      vnet_error_report (
+	vnet_hw_interface_set_flags (vnm, vd->hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP));
       vd->flags |= VMXNET3_DEVICE_F_ADMIN_UP;
     }
   else
     {
-      vnet_hw_interface_set_flags (vnm, vd->hw_if_index, 0);
+      vnet_error_report (vnet_hw_interface_set_flags (vnm, vd->hw_if_index, 0));
       vd->flags &= ~VMXNET3_DEVICE_F_ADMIN_UP;
     }
   return 0;
@@ -563,13 +563,13 @@ vmxnet3_event_irq_handler (vlib_main_t * vm, vlib_pci_dev_handle_t h,
       vnet_hw_interface_set_link_speed (
 	vnm, vd->hw_if_index,
 	(vd->link_speed == UINT32_MAX) ? UINT32_MAX : vd->link_speed * 1000);
-      vnet_hw_interface_set_flags (vnm, vd->hw_if_index,
-				   VNET_HW_INTERFACE_FLAG_LINK_UP);
+      vnet_error_report (
+	vnet_hw_interface_set_flags (vnm, vd->hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP));
     }
   else
     {
       vd->flags &= ~VMXNET3_DEVICE_F_LINK_UP;
-      vnet_hw_interface_set_flags (vnm, vd->hw_if_index, 0);
+      vnet_error_report (vnet_hw_interface_set_flags (vnm, vd->hw_if_index, 0));
     }
 }
 
@@ -836,8 +836,8 @@ vmxnet3_create_if (vlib_main_t * vm, vmxnet3_create_if_args_t * args)
       }
     rxq->buffer_pool_index =
       vnet_hw_if_get_rx_queue_numa_node (vnm, rxq->queue_index);
-    vmxnet3_rxq_refill_ring0 (vm, vd, rxq);
-    vmxnet3_rxq_refill_ring1 (vm, vd, rxq);
+    vnet_error_report (vmxnet3_rxq_refill_ring0 (vm, vd, rxq));
+    vnet_error_report (vmxnet3_rxq_refill_ring1 (vm, vd, rxq));
   }
 
   vec_foreach_index (qid, vd->txqs)
@@ -860,10 +860,10 @@ vmxnet3_create_if (vlib_main_t * vm, vmxnet3_create_if_args_t * args)
     vnm, vd->hw_if_index,
     (vd->link_speed == UINT32_MAX) ? UINT32_MAX : vd->link_speed * 1000);
   if (vd->flags & VMXNET3_DEVICE_F_LINK_UP)
-    vnet_hw_interface_set_flags (vnm, vd->hw_if_index,
-				 VNET_HW_INTERFACE_FLAG_LINK_UP);
+    vnet_error_report (
+      vnet_hw_interface_set_flags (vnm, vd->hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP));
   else
-    vnet_hw_interface_set_flags (vnm, vd->hw_if_index, 0);
+    vnet_error_report (vnet_hw_interface_set_flags (vnm, vd->hw_if_index, 0));
   return;
 
 error:
@@ -888,7 +888,7 @@ vmxnet3_delete_if (vlib_main_t * vm, vmxnet3_device_t * vd)
 
   if (vd->hw_if_index)
     {
-      vnet_hw_interface_set_flags (vnm, vd->hw_if_index, 0);
+      vnet_error_report (vnet_hw_interface_set_flags (vnm, vd->hw_if_index, 0));
       ethernet_delete_interface (vnm, vd->hw_if_index);
     }
 
