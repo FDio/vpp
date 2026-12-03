@@ -87,6 +87,15 @@ else()
       string_append(DPDK_LINK_FLAGS "-Wl,--whole-archive,${DPDK_LIB},--no-whole-archive")
     endif()
 
+    if(NOT DPDK_IS_SHARED_LIB AND
+       (DPDK_RTE_CRYPTO_IPSEC_MB OR rte_build_config MATCHES "#define[ \t]+RTE_QAT_IPSECMB"))
+      vpp_plugin_find_library(dpdk DPDK_IPSECMB_LIB "libIPSec_MB.a")
+      list(APPEND DPDK_LINK_LIBRARIES ${DPDK_IPSECMB_LIB})
+      string_append(DPDK_LINK_FLAGS "-Wl,--exclude-libs,libIPSec_MB.a")
+      # Some IPSec-MB assembly objects lack GNU-stack metadata.
+      string_append(DPDK_LINK_FLAGS "-Wl,-z,noexecstack")
+    endif()
+
     ##############################################################################
     # libnuma
     ##############################################################################

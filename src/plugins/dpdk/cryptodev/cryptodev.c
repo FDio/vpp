@@ -112,18 +112,32 @@ cryptodev_alg_is_gmac (const vnet_crypto_alg_data_t *ad)
 }
 
 static int
-cryptodev_get_auth_algo (vnet_crypto_alg_family_t family, u32 digest_len,
-			 enum rte_crypto_auth_algorithm *algo)
+cryptodev_get_auth_algo (vnet_crypto_alg_t alg, enum rte_crypto_auth_algorithm *algo)
 {
-  switch (family)
+  const vnet_crypto_alg_data_t *ad;
+
+  /* Select the hash from the base algorithm, not the truncated ICV length. */
+  switch (alg)
+    {
+#define _(c, a, s, cf, af, kl, dl, akl, bl)                                                        \
+  case VNET_CRYPTO_ALG_##c##_##a##_ICV##dl:                                                        \
+    alg = VNET_CRYPTO_ALG_##c##_##a;                                                               \
+    break;
+      foreach_crypto_combined_fixed_alg
+#undef _
+	default : break;
+    }
+
+  ad = crypto_main.algs + alg;
+  switch (ad->auth_family)
     {
     case VNET_CRYPTO_ALG_FAMILY_MD5:
     case VNET_CRYPTO_ALG_FAMILY_SHA1:
     case VNET_CRYPTO_ALG_FAMILY_AES_NULL_GMAC:
-      *algo = cryptodev_alg_family_map[family].auth;
+      *algo = cryptodev_alg_family_map[ad->auth_family].auth;
       return 0;
     case VNET_CRYPTO_ALG_FAMILY_SHA2:
-      switch (digest_len)
+      switch (ad->auth_len)
 	{
 	case 14:
 	case 28:
@@ -163,7 +177,7 @@ prepare_auth_xform (struct rte_crypto_sym_xform *xform, cryptodev_op_type_t op_t
   xform->type = RTE_CRYPTO_SYM_XFORM_AUTH;
   xform->next = 0;
 
-  if (cryptodev_get_auth_algo (ad->auth_family, ad->auth_len, &auth_algo))
+  if (cryptodev_get_auth_algo (ctx->alg, &auth_algo))
     return -1;
 
   auth_xform->op = is_enc ? RTE_CRYPTO_AUTH_OP_GENERATE : RTE_CRYPTO_AUTH_OP_VERIFY;
@@ -275,7 +289,7 @@ prepare_linked_xform (struct rte_crypto_sym_xform *xforms, cryptodev_op_type_t o
   xforms->next = xforms + 1;
 
   if (cryptodev_get_cipher_algo (ad->cipher_family, &cipher_algo) ||
-      cryptodev_get_auth_algo (ad->auth_family, ad->auth_len, &auth_algo))
+      cryptodev_get_auth_algo (ctx->alg, &auth_algo))
     return -1;
 
   xform_cipher->cipher.algo = cipher_algo;
@@ -645,11 +659,12 @@ static u32
 cryptodev_count_queue ()
 {
   struct rte_cryptodev_info info;
-  u32 n_cryptodev = rte_cryptodev_count ();
   u32 i, q_count = 0;
 
-  for (i = 0; i < n_cryptodev; i++)
+  for (i = 0; i < RTE_CRYPTO_MAX_DEVS; i++)
     {
+      if (!rte_cryptodev_is_valid_dev (i))
+	continue;
       rte_cryptodev_info_get (i, &info);
       q_count += info.max_nb_queue_pairs;
     }
@@ -660,7 +675,7 @@ cryptodev_count_queue ()
 static int
 cryptodev_configure (u32 cryptodev_id)
 {
-  struct rte_cryptodev_config cfg;
+  struct rte_cryptodev_config cfg = { 0 };
   struct rte_cryptodev_info info;
   cryptodev_main_t *cmt = &cryptodev_main;
   u32 i;
@@ -681,11 +696,19 @@ cryptodev_configure (u32 cryptodev_id)
   cfg.socket_id = info.device->numa_node;
   cfg.nb_queue_pairs = info.max_nb_queue_pairs;
 
-  rte_cryptodev_configure (cryptodev_id, &cfg);
+  ret = rte_cryptodev_configure (cryptodev_id, &cfg);
+  if (ret)
+    {
+      clib_warning ("Cryptodev: Configure device %u failed: %U", cryptodev_id, format_dpdk_rte_err,
+		    -ret);
+      return ret;
+    }
 
   for (i = 0; i < info.max_nb_queue_pairs; i++)
     {
-      struct rte_cryptodev_qp_conf qp_cfg;
+      struct rte_cryptodev_qp_conf qp_cfg = {
+	.priority = RTE_CRYPTODEV_QP_PRIORITY_NORMAL,
+      };
 
       qp_cfg.mp_session = 0;
       qp_cfg.nb_descriptors = CRYPTODEV_NB_CRYPTO_OPS;
@@ -695,7 +718,7 @@ cryptodev_configure (u32 cryptodev_id)
       if (ret)
 	{
 	  clib_warning ("Cryptodev: Configure device %u queue %u failed: %U", cryptodev_id, i,
-			format_dpdk_rte_err, ret);
+			format_dpdk_rte_err, -ret);
 	  break;
 	}
     }
@@ -704,7 +727,13 @@ cryptodev_configure (u32 cryptodev_id)
     return -1;
 
   /* start the device */
-  rte_cryptodev_start (cryptodev_id);
+  ret = rte_cryptodev_start (cryptodev_id);
+  if (ret)
+    {
+      clib_warning ("Cryptodev: Start device %u failed: %U", cryptodev_id, format_dpdk_rte_err,
+		    -ret);
+      return ret;
+    }
 
   if (cmt->drivers_cnt == 0)
     {
@@ -765,7 +794,7 @@ cryptodev_register_async_algs (vlib_main_t *vm, u32 eidx, cryptodev_alg_supporte
 	  if (cryptodev_alg_is_gmac (ad))
 	    {
 	      cap_idx.type = RTE_CRYPTO_SYM_XFORM_AUTH;
-	      if (cryptodev_get_auth_algo (ad->auth_family, ad->auth_len, &auth_algo))
+	      if (cryptodev_get_auth_algo (alg, &auth_algo))
 		continue;
 	      cap_idx.algo.auth = auth_algo;
 	    }
@@ -805,8 +834,7 @@ cryptodev_register_async_algs (vlib_main_t *vm, u32 eidx, cryptodev_alg_supporte
 	  op_alg = alg;
 	  if (crypto_main.algs[op_alg].auth_len == 0 ||
 	      cryptodev_get_cipher_algo (ad->cipher_family, &cipher_algo) ||
-	      cryptodev_get_auth_algo (ad->auth_family, crypto_main.algs[op_alg].auth_len,
-				       &auth_algo))
+	      cryptodev_get_auth_algo (op_alg, &auth_algo))
 	    continue;
 
 	  cap_cipher_idx.algo.cipher = cipher_algo;
@@ -849,7 +877,7 @@ cryptodev_register_async_algs (vlib_main_t *vm, u32 eidx, cryptodev_alg_supporte
 	    continue;
 
 	  if (!supported (ad, VNET_CRYPTO_OP_TYPE_HMAC) ||
-	      cryptodev_get_auth_algo (ad->auth_family, ad->auth_len, &auth_algo))
+	      cryptodev_get_auth_algo (alg, &auth_algo))
 	    continue;
 
 	  cap_idx.algo.auth = auth_algo;
@@ -1057,8 +1085,9 @@ cryptodev_probe (u32 n_workers)
   if (n_queues < n_workers)
     return -1;
 
-  for (u32 i = 0; i < rte_cryptodev_count (); i++)
-    cryptodev_configure (i);
+  for (u32 i = 0; i < RTE_CRYPTO_MAX_DEVS; i++)
+    if (rte_cryptodev_is_valid_dev (i))
+      cryptodev_configure (i);
 
   if (vec_len (cmt->cryptodev_inst) == 0)
     return -1;
