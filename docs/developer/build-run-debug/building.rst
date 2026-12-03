@@ -246,6 +246,22 @@ In order to fix this and save time, run the following command:
 
     $ make install-ext-deps
 
+The external DPDK build uses Meson 0.61.5 by default for DPDK 26.11.
+Existing installed external dependencies may contain a different DPDK
+version; check the ``CMake`` configuration output when validating a build.
+FreeBSD does not build rdma-core and keeps Mellanox PMDs disabled by default.
+
+With DPDK 26.11, QAT symmetric crypto requires Intel IPSec-MB. Static
+DPDK builds with QAT symmetric crypto or the IPSec-MB crypto PMD enabled
+must provide ``libIPSec_MB.a`` alongside the external dependencies.
+VPP links this library explicitly into the DPDK plugin.
+
+VPP registers its packet-buffer memory with DPDK and maps it for probed
+bus devices before configuring queues. QAT crypto service devices have
+no bus and are mapped through their underlying PCI devices. VFIO DMA
+mapping failures abort initialization; DPDK-owned crypto operation,
+session and AAD allocations remain managed by DPDK.
+
 -------------------------------------------
 Building Necessary Packages
 -------------------------------------------
