@@ -96,6 +96,14 @@ else()
     endif()
 
     ##############################################################################
+    # libarchive (EAL firmware loader, when DPDK was built with it)
+    ##############################################################################
+    if(NOT DPDK_IS_SHARED_LIB AND DPDK_RTE_HAS_LIBARCHIVE)
+      vpp_plugin_find_library(dpdk ARCHIVE_LIB "archive")
+      list(APPEND DPDK_LINK_LIBRARIES ${ARCHIVE_LIB})
+    endif()
+
+    ##############################################################################
     # Mellanox libraries
     ##############################################################################
     if(DPDK_RTE_NET_MLX4 OR DPDK_RTE_NET_MLX5)
