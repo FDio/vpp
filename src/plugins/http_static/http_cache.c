@@ -195,7 +195,7 @@ hss_cache_lookup (hss_cache_t *hc, u8 *path)
   ASSERT (!rv || kv.value == ~0);
 
   if (hc->debug_level > 1)
-    clib_warning ("lookup '%s' %s", kv.key, kv.value == ~0 ? "fail" : "found");
+    clib_warning ("lookup '%s' %s", (char *) kv.key, kv.value == ~0 ? "fail" : "found");
 
   return kv.value;
 }
@@ -255,7 +255,7 @@ hss_cache_do_evictions (hss_cache_t *hc)
       vec_free (ce->last_modified);
 
       if (hc->debug_level > 1)
-	clib_warning ("pool put index %d", ce - hc->cache_pool);
+	clib_warning ("pool put index %wd", ce - hc->cache_pool);
 
       pool_put (hc->cache_pool, ce);
       if (hc->cache_size < hc->cache_limit)
@@ -318,7 +318,7 @@ hss_cache_add_and_attach (hss_cache_t *hc, u8 *path, u8 **data, u64 *data_len,
   kv.value = ce_index;
 
   if (hc->debug_level > 1)
-    clib_warning ("add '%s' value %lld", kv.key, kv.value);
+    clib_warning ("add '%s' value %lld", (char *) kv.key, kv.value);
 
   if (BV (clib_bihash_add_del) (&hc->name_to_data, &kv, 1 /* is_add */) < 0)
     {
@@ -367,7 +367,7 @@ hss_cache_clear (hss_cache_t *hc)
       vec_free (ce->data);
       vec_free (ce->last_modified);
       if (hc->debug_level > 1)
-	clib_warning ("pool put index %d", ce - hc->cache_pool);
+	clib_warning ("pool put index %wd", ce - hc->cache_pool);
       pool_put (hc->cache_pool, ce);
       free_index = hc->last_index;
     }
@@ -412,8 +412,7 @@ format_hss_cache_entry (u8 *s, va_list *args)
       s = format (s, "%40s%12s%20s", "File", "Size", "Age");
       return s;
     }
-  s = format (s, "%40s%12lld%20.2f", ep->filename, vec_len (ep->data),
-	      now - ep->last_used);
+  s = format (s, "%40s%12d%20.2f", ep->filename, vec_len (ep->data), now - ep->last_used);
   return s;
 }
 
@@ -437,7 +436,7 @@ format_hss_cache (u8 *s, va_list *args)
   vm = vlib_get_main ();
   now = vlib_time_now (vm);
 
-  s = format (s, "%U\n", format_hss_cache_entry, 0 /* header */, now);
+  s = format (s, "%U\n", format_hss_cache_entry, NULL /* header */, now);
 
   for (index = hc->first_index; index != ~0;)
     {

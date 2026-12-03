@@ -318,7 +318,7 @@ try_url_handler (hss_session_t *hs)
   /* zero-length? try "index.html" */
   if (vec_len (target_path) == 0)
     {
-      target_path = format (target_path, "index.html");
+      target_path = format (target_path, "index.html%c", 0);
     }
 
   /* Look for built-in GET / POST handlers */
@@ -338,8 +338,7 @@ try_url_handler (hss_session_t *hs)
       if (hs->left_recv > l->rx_buff_thresh)
 	{
 	  /* TODO: large body (not buffered in memory) */
-	  clib_warning ("data length %u above threshold %u", hs->left_recv,
-			l->rx_buff_thresh);
+	  clib_warning ("data length %lu above threshold %u", hs->left_recv, l->rx_buff_thresh);
 	  hs->left_recv = 0;
 	  start_send_data (hs, HTTP_STATUS_INTERNAL_ERROR);
 	  hss_session_disconnect_transport (hs);
@@ -1160,6 +1159,7 @@ hss_create (vlib_main_t *vm)
 {
   vlib_thread_main_t *vtm = vlib_get_thread_main ();
   hss_main_t *hsm = &hss_main;
+  clib_error_t *error;
   u32 num_threads;
 
   num_threads = 1 /* main thread */  + vtm->n_threads;
@@ -1169,7 +1169,12 @@ hss_create (vlib_main_t *vm)
   session_enable_disable_args_t args = { .is_en = 1,
 					 .rt_engine_type =
 					   RT_BACKEND_ENGINE_RULE_TABLE };
-  vnet_session_enable_disable (vm, &args);
+  error = vnet_session_enable_disable (vm, &args);
+  if (error)
+    {
+      vnet_error_report (error);
+      return -1;
+    }
 
   if (hss_attach ())
     {
@@ -1231,7 +1236,7 @@ hss_create_command_fn (vlib_main_t *vm, unformat_input_t *input,
   hss_main_t *hsm = &hss_main;
   hss_listener_t *l = &hsm->default_listener;
   clib_error_t *error = 0;
-  char *uri = 0;
+  char *uri __clib_vec_auto_free = 0;
   u64 seg_size;
   u32 h3_alt_svc_port;
   int rv;
