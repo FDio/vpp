@@ -541,9 +541,9 @@ srv6_as_init (vlib_main_t * vm)
 				      srv6_as_localsid_creation_fn,
 				      srv6_as_localsid_removal_fn);
   if (rv < 0)
-    clib_error_return (0, "SRv6 LocalSID function could not be registered.");
-  else
-    sm->srv6_localsid_behavior_id = rv;
+    return clib_error_return (0, "SRv6 LocalSID function could not be registered.");
+
+  sm->srv6_localsid_behavior_id = rv;
 
   return 0;
 }
