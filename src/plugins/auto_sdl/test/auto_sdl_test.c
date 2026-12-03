@@ -38,7 +38,7 @@ auto_sdl_test_disable_rt_backend_engine (vlib_main_t *vm)
   session_enable_disable_args_t args = { .is_en = 0,
 					 .rt_engine_type =
 					   RT_BACKEND_ENGINE_DISABLE };
-  vnet_session_enable_disable (vm, &args);
+  vnet_error_report (vnet_session_enable_disable (vm, &args));
 }
 
 static void
@@ -47,7 +47,7 @@ auto_sdl_test_enable_sdl_engine (vlib_main_t *vm)
   session_enable_disable_args_t args = { .is_en = 1,
 					 .rt_engine_type =
 					   RT_BACKEND_ENGINE_SDL };
-  vnet_session_enable_disable (vm, &args);
+  vnet_error_report (vnet_session_enable_disable (vm, &args));
 }
 
 static int
@@ -83,7 +83,13 @@ auto_sdl_test_auto_sdl (vlib_main_t *vm, unformat_input_t *input)
       vlib_cli_output (vm, "Error in auto sdl plugin init");
       return -1;
     }
-  auto_sdl_plugin.config (&asdl_args);
+  init_res = auto_sdl_plugin.config (&asdl_args);
+  if (init_res)
+    {
+      vlib_cli_output (vm, "Error in auto sdl config: %U", format_clib_error, init_res);
+      clib_error_free (init_res);
+      return -1;
+    }
 
   if (unformat_check_input (input) == UNFORMAT_END_OF_INPUT)
     {
@@ -146,14 +152,12 @@ auto_sdl_test_auto_sdl (vlib_main_t *vm, unformat_input_t *input)
 
       uword expected = 254 * 10 + 254;
       uword total = auto_sdl_plugin.pool_size ();
-      AUTO_SDL_TEST ((total == expected),
-		     "total auto sdl entries is %u, expected %u", total,
+      AUTO_SDL_TEST ((total == expected), "total auto sdl entries is %wu, expected %wu", total,
 		     expected);
       auto_sdl_test_disable_rt_backend_engine (vm);
       total = auto_sdl_plugin.pool_size ();
       expected = 0;
-      AUTO_SDL_TEST ((total == expected),
-		     "total auto sdl entries is %u, expected %u", total,
+      AUTO_SDL_TEST ((total == expected), "total auto sdl entries is %wu, expected %wu", total,
 		     expected);
       goto done;
     }

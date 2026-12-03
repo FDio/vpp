@@ -56,10 +56,9 @@ auto_sdl_add_del (auto_sdl_mapping_t *mapping, u32 is_add)
   st = session_table_get_for_fib_index (fib_proto, mapping->fib_index);
   if (st == 0)
     {
-      log_err ("Skipping add/del an SDL entry %%U: session table not found"
+      log_err ("Skipping add/del an SDL entry %U: session table not found"
 	       "for FIB index %u",
-	       format_ip46_address, &mapping->prefix.fp_addr, IP46_TYPE_ANY,
-	       mapping->fib_index);
+	       format_ip46_address, &mapping->prefix.fp_addr, IP46_TYPE_ANY, mapping->fib_index);
       return;
     }
 
@@ -216,8 +215,8 @@ auto_sdl_track_prefix (auto_sdl_track_prefix_args_t *args)
 
   if (session_sdl_is_enabled () == 0)
     {
-      log_err ("Skipping add an auto SDL entry %%U: session sdl not enabled",
-	       format_ip46_address, &args->prefix.fp_addr, IP46_TYPE_ANY);
+      log_err ("Skipping add an auto SDL entry %U: session sdl not enabled", format_ip46_address,
+	       &args->prefix.fp_addr, IP46_TYPE_ANY);
       return -1;
     }
   if (asdlb == 0 || asdl->auto_sdl_enable == 0)
@@ -337,7 +336,7 @@ auto_sdl_callback (int which, session_sdl_callback_t *args)
 	auto_sdl_config_args_t arg = {
 	  .enable = 0,
 	};
-	auto_sdl_config (&arg);
+	vnet_error_report (auto_sdl_config (&arg));
       }
       break;
     case SESSION_SDL_CALLBACK_TABLE_CLEAN_UP:
