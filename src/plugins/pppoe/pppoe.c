@@ -33,10 +33,8 @@ format_pppoe_session (u8 * s, va_list * args)
   pppoe_session_t *t = va_arg (*args, pppoe_session_t *);
   pppoe_main_t *pem = &pppoe_main;
 
-  s = format (s, "[%d] sw-if-index %d client-ip %U session-id %d ",
-	      t - pem->sessions, t->sw_if_index,
-	      format_ip46_address, &t->client_ip, IP46_TYPE_ANY,
-	      t->session_id);
+  s = format (s, "[%wd] sw-if-index %d client-ip %U session-id %d ", t - pem->sessions,
+	      t->sw_if_index, format_ip46_address, &t->client_ip, IP46_TYPE_ANY, t->session_id);
 
   s = format (s, "encap-if-index %d decap-fib-index %d\n",
 	      t->encap_if_index, t->decap_fib_index);
@@ -60,7 +58,7 @@ pppoe_interface_admin_up_down (vnet_main_t * vnm, u32 hw_if_index, u32 flags)
 {
   u32 hw_flags = (flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP) ?
     VNET_HW_INTERFACE_FLAG_LINK_UP : 0;
-  vnet_hw_interface_set_flags (vnm, hw_if_index, hw_flags);
+  vnet_error_report (vnet_hw_interface_set_flags (vnm, hw_if_index, hw_flags));
 
   return /* no error */ 0;
 }
@@ -395,8 +393,8 @@ int vnet_pppoe_add_del_session
 
       vnet_sw_interface_t *si = vnet_get_sw_interface (vnm, sw_if_index);
       si->flags &= ~VNET_SW_INTERFACE_FLAG_HIDDEN;
-      vnet_sw_interface_set_flags (vnm, sw_if_index,
-				   VNET_SW_INTERFACE_FLAG_ADMIN_UP);
+      vnet_error_report (
+	vnet_sw_interface_set_flags (vnm, sw_if_index, VNET_SW_INTERFACE_FLAG_ADMIN_UP));
       vnet_set_interface_l3_output_node (vnm->vlib_main, sw_if_index,
 					 (u8 *) "tunnel-output");
 
@@ -418,7 +416,7 @@ int vnet_pppoe_add_del_session
       sw_if_index = t->sw_if_index;
 
       vnet_reset_interface_l3_output_node (vnm->vlib_main, sw_if_index);
-      vnet_sw_interface_set_flags (vnm, t->sw_if_index, 0 /* down */ );
+      vnet_error_report (vnet_sw_interface_set_flags (vnm, t->sw_if_index, 0 /* down */));
       vnet_sw_interface_t *si = vnet_get_sw_interface (vnm, t->sw_if_index);
       si->flags |= VNET_SW_INTERFACE_FLAG_HIDDEN;
 
@@ -456,7 +454,7 @@ pppoe_add_del_session_command_fn (vlib_main_t * vm,
 				  vlib_cli_command_t * cmd)
 {
   unformat_input_t _line_input, *line_input = &_line_input;
-  u16 session_id = 0;
+  u32 session_id = 0;
   ip46_address_t client_ip;
   u8 is_add = 1;
   u8 client_ip_set = 0;
@@ -696,7 +694,7 @@ show_pppoe_fib_command_fn (vlib_main_t * vm,
   if (ctx.total_entries == 0)
     vlib_cli_output (vm, "no pppoe fib entries");
   else
-    vlib_cli_output (vm, "%lld pppoe fib entries", ctx.total_entries);
+    vlib_cli_output (vm, "%d pppoe fib entries", ctx.total_entries);
 
   return 0;
 }
