@@ -152,7 +152,7 @@ perfmon_set (vlib_main_t *vm, perfmon_bundle_t *b)
 	  };
 
 	perf_event_open:
-	  log_debug ("perf_event_open pe.type=%u pe.config=0x%x pid=%d "
+	  log_debug ("perf_event_open pe.type=%u pe.config=0x%lx pid=%d "
 		     "cpu=%d group_fd=%d",
 		     pe.type, pe.config, in->pid, in->cpu, pm->group_fds[i]);
 	  fd = syscall (__NR_perf_event_open, &pe, in->pid, in->cpu,

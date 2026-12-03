@@ -37,8 +37,8 @@ get_sad_ctrl_cfg (vlib_pci_addr_t *addr)
 {
   int fd = 0;
   u32 value;
-  u8 *dev_node_name = format (0, "%s/%02x/%02x.%x", procfs_pci_path, addr->bus,
-			      addr->slot, addr->function);
+  u8 *dev_node_name __clib_vec_auto_free =
+    format (0, "%s/%02x/%02x.%x%c", procfs_pci_path, addr->bus, addr->slot, addr->function, 0);
 
   fd = open ((char *) dev_node_name, O_RDWR);
   if (fd < 0)
