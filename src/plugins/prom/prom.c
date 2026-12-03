@@ -232,7 +232,7 @@ prom_scraper_process (vlib_main_t *vm, vlib_node_runtime_t *rt,
 	  pm->last_scrape = vlib_time_now (vm);
 	  break;
 	default:
-	  clib_warning ("unexpected event %u", event_type);
+	  clib_warning ("unexpected event %wu", event_type);
 	  break;
 	}
 
