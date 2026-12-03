@@ -277,7 +277,7 @@ af_xdp_delete_if (vlib_main_t *vm, af_xdp_device_t *ad)
       return VNET_API_ERROR_SYSCALL_ERROR_6;
     }
 
-  vnet_hw_interface_set_flags (vnm, ad->hw_if_index, 0);
+  vnet_error_report (vnet_hw_interface_set_flags (vnm, ad->hw_if_index, 0));
   ethernet_delete_interface (vnm, ad->hw_if_index);
 
   for (i = 0; i < ad->txq_num; i++)
@@ -474,7 +474,7 @@ af_xdp_create_queue (vlib_main_t *vm, af_xdp_create_if_args_t *args, af_xdp_devi
       if (umem_config.frame_size < XDP_UMEM_MIN_CHUNK_SIZE ||
 	  umem_config.frame_size > sys_page_size)
 	args->error = clib_error_return (
-	  args->error, "(unsupported data-size? (should be between %d and %d))",
+	  args->error, "(unsupported data-size? (should be between %wu and %wu))",
 	  XDP_UMEM_MIN_CHUNK_SIZE - sizeof (vlib_buffer_t), sys_page_size - sizeof (vlib_buffer_t));
       goto err0;
     }
@@ -719,7 +719,7 @@ af_xdp_device_set_rxq_mode (const af_xdp_device_t *ad, af_xdp_rxq_t *rxq,
       break;
     default:
       ASSERT (0);
-      return clib_error_create ("unknown rxq mode %i", mode);
+      return clib_error_create ("unknown rxq mode %d", mode);
     }
 
   f = clib_file_get (fm, rxq->file_index);
@@ -828,7 +828,7 @@ af_xdp_create_if (vlib_main_t *vm, af_xdp_create_if_args_t *args)
       !is_pow2 (args->txq_size))
     {
       args->rv = VNET_API_ERROR_INVALID_VALUE;
-      args->error = clib_error_return (0, "queue size must be a power of two between %i and 65535",
+      args->error = clib_error_return (0, "queue size must be a power of two between %d and 65535",
 				       VLIB_FRAME_SIZE);
       goto err0;
     }
@@ -1067,14 +1067,15 @@ af_xdp_interface_admin_up_down (vnet_main_t *vnm, u32 hw_if_index, u32 flags)
     {
       if (!was_up)
 	af_xdp_device_input_reset (ad);
-      vnet_hw_interface_set_flags (vnm, ad->hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP);
+      vnet_error_report (
+	vnet_hw_interface_set_flags (vnm, ad->hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP));
       ad->flags |= AF_XDP_DEVICE_F_ADMIN_UP;
       af_xdp_device_input_refill (ad);
     }
   else
     {
       ad->flags &= ~AF_XDP_DEVICE_F_ADMIN_UP;
-      vnet_hw_interface_set_flags (vnm, ad->hw_if_index, 0);
+      vnet_error_report (vnet_hw_interface_set_flags (vnm, ad->hw_if_index, 0));
       if (was_up)
 	af_xdp_device_input_reset (ad);
     }
