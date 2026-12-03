@@ -678,11 +678,11 @@ class TestLinuxCPNetNSBase(VppTestCase):
             self.sleep(interval)
         self.assertEqual(actual, expected, description)
 
-    def route_lookup(self, prefix, exact=False):
+    def route_lookup(self, prefix, exact=False, table_id=0):
         return self.vapi.api(
             self.vapi.papi.ip_route_lookup_v2,
             {
-                "table_id": 0,
+                "table_id": table_id,
                 "exact": exact,
                 "prefix": prefix,
             },
@@ -696,9 +696,9 @@ class TestLinuxCPNetNSBase(VppTestCase):
             self.sleep(0.1)
         self.fail(f"source {src} {'not ' if present else ''}on {prefix}")
 
-    def get_paths(self, prefix):
+    def get_paths(self, prefix, table_id=0):
         result = []
-        route = self.route_lookup(prefix).route
+        route = self.route_lookup(prefix, table_id=table_id).route
         for path in route.paths:
             d = dict(type=path.type)
             if path.sw_if_index != CLIB_U32_MAX:
@@ -708,9 +708,9 @@ class TestLinuxCPNetNSBase(VppTestCase):
             result.append(d)
         return result
 
-    def verify_paths(self, prefix, *expected_paths):
+    def verify_paths(self, prefix, *expected_paths, table_id=0):
         for i in range(0, 20):
-            paths = self.get_paths(prefix)
+            paths = self.get_paths(prefix, table_id=table_id)
             if paths == list(expected_paths):
                 break
             self.sleep(0.1)
@@ -880,6 +880,153 @@ class TestLinuxCPRoutes(TestLinuxCPNetNSBase):
             "hloop0 up", lambda: is_interface_up(self.ns_name, "hloop0"), True
         )
         self.verify_paths("192.168.200.1/32", dict(type=FibPathType.FIB_PATH_TYPE_DROP))
+
+    def ns_ip(self, *args, check=True):
+        subprocess.run(
+            ["ip", "netns", "exec", self.ns_name, "ip", *args],
+            check=check,
+            capture_output=True,
+        )
+
+    def flush_table_20(self):
+        self.ns_ip("route", "flush", "table", "20", check=False)
+
+    def route_exists(self, prefix, table_id=0):
+        try:
+            self.route_lookup(prefix, exact=True, table_id=table_id)
+            return True
+        except Exception:
+            return False
+
+    def verify_paths_any_order(self, prefix, *expected_paths, table_id=0):
+        key = lambda p: (p.get("sw_if_index", -1), p.get("ip4", ""))
+        expected = sorted(expected_paths, key=key)
+        for i in range(0, 20):
+            paths = sorted(self.get_paths(prefix, table_id=table_id), key=key)
+            if paths == expected:
+                return
+            self.sleep(0.1)
+        self.assertEqual(paths, expected)
+
+    def test_linux_cp_route_other_table_link_down(self):
+        """Linux CP Route in another table removed on link down"""
+        self.flush_table_20()
+        # a route in another table (e.g. leaked from another VRF) through
+        # hloop0, whose own table is the main table
+        self.ns_ip(
+            "route", "add", "192.0.2.0/24", "table", "20", "proto", "bgp",
+            "via", "10.10.1.1", "dev", "hloop0", "onlink",
+        )  # fmt: skip
+        self.verify_paths(
+            "192.0.2.1/32",
+            dict(
+                type=FibPathType.FIB_PATH_TYPE_NORMAL,
+                sw_if_index=self.lo_interfaces[0].sw_if_index,
+                ip4="10.10.1.1",
+            ),
+            table_id=20,
+        )
+
+        # the kernel drops the route without RTM_DELROUTE, in every table
+        set_interface_down(self.ns_name, "hloop0")
+        self.verify_paths(
+            "192.0.2.1/32", dict(type=FibPathType.FIB_PATH_TYPE_DROP), table_id=20
+        )
+
+        set_interface_up(self.ns_name, "hloop0")
+        self.flush_table_20()
+
+    def test_linux_cp_route_other_table_link_delete(self):
+        """Linux CP Route in another table through a deleted sub-interface"""
+        lo0, lo1 = self.lo_interfaces
+        self.flush_table_20()
+        self.vapi.cli("lcp lcp-auto-subint on")
+        try:
+            add_namespace_vlan(self.ns_name, "hloop0", "hloop0.729", 729)
+            set_interface_up(self.ns_name, "hloop0.729")
+            self.poll_for(
+                "loop0.729 sub-interface in VPP",
+                lambda: len(
+                    self.vapi.sw_interface_dump(
+                        name_filter_valid=True, name_filter="loop0.729"
+                    )
+                ),
+                1,
+            )
+            subif = self.vapi.sw_interface_dump(
+                name_filter_valid=True, name_filter="loop0.729"
+            )[0]
+
+            # ECMP route in table 20 via the sub-interface and via hloop1
+            self.ns_ip(
+                "route", "add", "198.51.100.0/24", "table", "20", "proto", "bgp",
+                "nexthop", "via", "10.30.1.1", "dev", "hloop0.729", "onlink",
+                "nexthop", "via", "10.20.1.1", "dev", "hloop1", "onlink",
+            )  # fmt: skip
+            self.verify_paths_any_order(
+                "198.51.100.1/32",
+                dict(
+                    type=FibPathType.FIB_PATH_TYPE_NORMAL,
+                    sw_if_index=subif.sw_if_index,
+                    ip4="10.30.1.1",
+                ),
+                dict(
+                    type=FibPathType.FIB_PATH_TYPE_NORMAL,
+                    sw_if_index=lo1.sw_if_index,
+                    ip4="10.20.1.1",
+                ),
+                table_id=20,
+            )
+
+            # Deleting the link takes it down first: the kernel drops the
+            # path through it without RTM_DELROUTE. VPP must keep only the
+            # path left, not a path through the deleted interface.
+            del_namespace_link(self.ns_name, "hloop0.729")
+            self.poll_for(
+                "loop0.729 sub-interface removed from VPP",
+                lambda: not self.vapi.sw_interface_dump(
+                    name_filter_valid=True, name_filter="loop0.729"
+                ),
+                True,
+            )
+            self.verify_paths(
+                "198.51.100.1/32",
+                dict(
+                    type=FibPathType.FIB_PATH_TYPE_NORMAL,
+                    sw_if_index=lo1.sw_if_index,
+                    ip4="10.20.1.1",
+                ),
+                table_id=20,
+            )
+
+            # the routing daemon installs the prefix again through the path
+            # left (a new route for the kernel, no NLM_F_REPLACE) and then
+            # withdraws it: updates of the entry must not touch the deleted
+            # interface
+            self.ns_ip(
+                "route", "add", "198.51.100.0/24", "table", "20", "proto", "bgp",
+                "via", "10.20.1.1", "dev", "hloop1", "onlink",
+            )  # fmt: skip
+            self.verify_paths(
+                "198.51.100.1/32",
+                dict(
+                    type=FibPathType.FIB_PATH_TYPE_NORMAL,
+                    sw_if_index=lo1.sw_if_index,
+                    ip4="10.20.1.1",
+                ),
+                table_id=20,
+            )
+            self.ns_ip("route", "del", "198.51.100.0/24", "table", "20")
+            # the route is gone (and the table too, once it has no routes)
+            self.poll_for(
+                "198.51.100.0/24 removed from table 20",
+                lambda: self.route_exists("198.51.100.0/24", table_id=20),
+                False,
+            )
+        finally:
+            self.vapi.cli("lcp lcp-auto-subint off")
+            self.flush_table_20()
+            self.ns_ip("link", "del", "hloop0.729", check=False)
 
     def test_linux_cp_multipath_route(self):
         """Linux CP Multipath Route"""
