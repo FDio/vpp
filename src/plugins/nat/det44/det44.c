@@ -543,8 +543,7 @@ format_det44_session_state (u8 * s, va_list * args)
 #define _(v, N, str) case DET44_SESSION_##N: t = (u8 *) str; break;
       foreach_det44_session_state
 #undef _
-    default:
-      t = format (t, "unknown");
+	default : t = (u8 *) "unknown";
     }
   s = format (s, "%s", t);
   return s;

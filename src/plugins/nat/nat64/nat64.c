@@ -1455,7 +1455,7 @@ nat64_expire_walk_fn (vlib_main_t * vm, vlib_node_runtime_t * rt,
 	case NAT64_CLEANER_RESCHEDULE:
 	  break;
 	default:
-	  nat64_log_err ("unknown event %u", event_type);
+	  nat64_log_err ("unknown event %wu", event_type);
 	  break;
 	}
 

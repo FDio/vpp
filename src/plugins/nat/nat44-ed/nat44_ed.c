@@ -1266,7 +1266,7 @@ nat44_ed_add_lb_static_mapping (ip4_address_t e_addr, u16 e_port,
   snat_address_t *a = 0;
 
   nat44_lb_addr_port_t *local;
-  uword *bitmap = 0;
+  uword *bitmap __clib_vec_auto_free = 0;
   int rc = 0;
 
   int i;
@@ -1476,8 +1476,8 @@ nat44_ed_add_del_lb_static_mapping_local (ip4_address_t e_addr, u16 e_port,
   nat44_lb_addr_port_t *local, *prev_local, *match_local = 0;
   snat_main_per_thread_data_t *tsm;
   snat_session_t *s;
-  u32 *locals = 0;
-  uword *bitmap = 0;
+  u32 *locals __clib_vec_auto_free = 0;
+  uword *bitmap __clib_vec_auto_free = 0;
   int i;
 
   if (!sm->enabled)
@@ -2333,6 +2333,7 @@ nat_init (vlib_main_t * vm)
   ip4_table_bind_callback_t cbt = { 0 };
   u32 i, num_threads = 0;
   uword *p, *bitmap = 0;
+  clib_error_t *error;
 
   clib_memset (sm, 0, sizeof (*sm));
 
@@ -2412,7 +2413,9 @@ nat_init (vlib_main_t * vm)
     fib_source_allocate ("nat-hi", FIB_SOURCE_PRIORITY_HI,
 			 FIB_SOURCE_BH_SIMPLE);
 
-  nat_affinity_init (vm);
+  error = nat_affinity_init (vm);
+  if (error)
+    return error;
   test_key_calc_split ();
 
   return nat44_api_hookup (vm);
@@ -2819,7 +2822,7 @@ snat_static_mapping_match (vlib_main_t *vm, ip4_address_t match_addr,
 {
   snat_main_t *sm = &snat_main;
   snat_static_mapping_t *m;
-  u32 rand, lo = 0, hi, mid, *tmp = 0, i;
+  u32 rand, lo = 0, hi, mid, *tmp __clib_vec_auto_free = 0, i;
   nat44_lb_addr_port_t *local;
   u8 backend_index;
 
@@ -2896,7 +2899,6 @@ snat_static_mapping_match (vlib_main_t *vm, ip4_address_t match_addr,
 						m->affinity_per_service_list_head_index))
 		nat_elog_info (sm, "create affinity record failed");
 	    }
-	  vec_free (tmp);
 	}
       else
 	{

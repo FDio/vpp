@@ -296,8 +296,8 @@ show_pnat_translations_command_fn(vlib_main_t *vm, unformat_input_t *input,
 
     /* Get a line of input. */
     pool_foreach(s, pm->translations) {
-        vlib_cli_output(vm, "%U", format_pnat_translation, s - pm->translations,
-                        s);
+        vlib_cli_output(vm, "%U", format_pnat_translation,
+                        (u32)(s - pm->translations), s);
     }
     return error;
 }

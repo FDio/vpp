@@ -220,10 +220,8 @@ nat64_interface_feature_command_fn (vlib_main_t * vm,
 				   sw_if_index);
 	      goto done;
 	    case VNET_API_ERROR_VALUE_EXIST:
-	      error =
-		clib_error_return (0, "%U NAT64 feature already enabled.",
-				   format_vnet_sw_if_index_name, vnm,
-				   vnm, sw_if_index);
+	      error = clib_error_return (0, "%U NAT64 feature already enabled.",
+					 format_vnet_sw_if_index_name, vnm, sw_if_index);
 	      goto done;
 	    case VNET_API_ERROR_INVALID_VALUE:
 	    case VNET_API_ERROR_INVALID_VALUE_2:
