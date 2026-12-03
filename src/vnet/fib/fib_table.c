@@ -1089,10 +1089,15 @@ fib_table_get_table_id_for_sw_if_index (fib_protocol_t proto,
 					u32 sw_if_index)
 {
     fib_table_t *fib_table;
+    u32 fib_index;
 
-    fib_table = fib_table_get(fib_table_get_index_for_sw_if_index(
-				  proto, sw_if_index),
-			      proto);
+    fib_index = fib_table_get_index_for_sw_if_index(proto, sw_if_index);
+
+    /* deleted or not yet bound interfaces have no table */
+    if (~0 == fib_index)
+        return (~0);
+
+    fib_table = fib_table_get(fib_index, proto);
 
     return ((NULL != fib_table ? fib_table->ft_table_id : ~0));
 }

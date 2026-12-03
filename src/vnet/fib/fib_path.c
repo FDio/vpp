@@ -1482,7 +1482,13 @@ fib_path_copy (fib_node_index_t path_index,
      * reset the dynamic section
      */
     fib_node_init(&path->fp_node, FIB_NODE_TYPE_PATH);
-    path->fp_oper_flags     = FIB_PATH_OPER_FLAG_NONE;
+    /*
+     * a path whose interface was deleted is in a permanent drop state
+     * (see the INTERFACE_DELETE back-walk); the copy must keep it, else
+     * resolving the copy creates an adjacency on the deleted interface.
+     */
+    path->fp_oper_flags     = (orig_path->fp_oper_flags &
+                               FIB_PATH_OPER_FLAG_DROP);
     path->fp_pl_index  = path_list_index;
     path->fp_via_fib   = FIB_NODE_INDEX_INVALID;
     clib_memset(&path->fp_dpo, 0, sizeof(path->fp_dpo));

@@ -3687,5 +3687,62 @@ class TestIP4InterfaceRx(VppTestCase):
         self.send_and_expect(self.pg0, pkts_dst, self.pg2)
 
 
+class TestIPv4PathDeletedItf(VppTestCase):
+    """IPv4 route with a path through a deleted interface"""
+
+    def path_add_del(self, prefix, path, is_add):
+        self.vapi.ip_route_add_del(
+            route={
+                "table_id": 0,
+                "prefix": prefix,
+                "n_paths": 1,
+                "paths": [path.encode()],
+            },
+            is_add=is_add,
+            is_multipath=1,
+        )
+
+    def fib_entry(self):
+        return self.vapi.cli("show ip fib 192.0.2.0/24")
+
+    def test_path_add_remove_after_itf_delete(self):
+        """Path add/remove on a route with a path via a deleted interface"""
+        lo0 = VppLoInterface(self)
+        lo1 = VppLoInterface(self)
+        for lo in (lo0, lo1):
+            lo.admin_up()
+            lo.config_ip4()
+
+        nh0 = VppRoutePath(lo0.remote_ip4, lo0.sw_if_index)
+        nh1 = VppRoutePath(lo1.remote_ip4, lo1.sw_if_index)
+        route = VppIpRoute(self, "192.0.2.0", 24, [nh0, nh1], register=False)
+        route.add_vpp_config()
+
+        # the path through lo1 is left in a permanent drop state
+        lo1.remove_vpp_config()
+        self.assertIn("oper-flags:drop", self.fib_entry())
+
+        # Removing or adding another path copies the path list. The copy of
+        # the path through the deleted interface must stay in drop and not be
+        # resolved again (that created an adjacency on the deleted interface
+        # and crashed in the ip_pmtu adjacency delegate).
+        self.path_add_del(route.prefix, nh0, is_add=0)
+        self.assertTrue(find_route(self, "192.0.2.0", 24))
+        self.assertIn("dpo-drop ip4", self.fib_entry())
+
+        self.path_add_del(route.prefix, nh0, is_add=1)
+        out = self.fib_entry()
+        self.assertIn("oper-flags:drop", out)
+        self.assertIn(f"via {lo0.remote_ip4} loop", out)
+
+        self.path_add_del(route.prefix, nh0, is_add=0)
+        route.remove_vpp_config()
+        self.assertFalse(find_route(self, "192.0.2.0", 24))
+
+        lo0.unconfig_ip4()
+        lo0.admin_down()
+        lo0.remove_vpp_config()
+
+
 if __name__ == "__main__":
     unittest.main(testRunner=VppTestRunner)
