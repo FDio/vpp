@@ -544,6 +544,10 @@ I:	l3xc
 M:	Neale Ranns <neale.ranns@gmail.com>
 F:	src/plugins/l3xc/
 
+Plugin - Identifier Locator Addressing (ILA)
+I:	ila
+F:	src/plugins/ila/
+
 Plugin - LISP
 I:	lisp
 Y:	src/plugins/lisp/lisp-cp/FEATURE.yaml
