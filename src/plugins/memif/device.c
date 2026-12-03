@@ -43,7 +43,7 @@ format_memif_device_name (u8 * s, va_list * args)
   memif_socket_file_t *msf;
 
   msf = pool_elt_at_index (mm->socket_files, mif->socket_file_index);
-  s = format (s, "memif%lu/%lu", msf->socket_id, mif->id);
+  s = format (s, "memif%u/%u", msf->socket_id, mif->id);
   return s;
 }
 #endif

@@ -299,7 +299,7 @@ vl_api_memif_delete_t_handler (vl_api_memif_delete_t * mp)
   else
     {
       mif = pool_elt_at_index (mm->interfaces, hi->dev_instance);
-      rv = vnet_get_api_error_and_free (memif_delete_if (vm, mif));
+      memif_delete_if (vm, mif);
     }
 
   REPLY_MACRO_END (VL_API_MEMIF_DELETE_REPLY);

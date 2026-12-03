@@ -91,8 +91,7 @@ memif_disconnect (memif_if_t * mif, clib_error_t * err)
   if (mif == 0)
     return;
 
-  memif_log_debug (mif, "disconnect %u (%v)", mif->dev_instance,
-		   err ? err->what : 0);
+  memif_log_debug (mif, "disconnect %wu (%v)", mif->dev_instance, err ? err->what : 0);
 
   if (err)
     {
@@ -106,7 +105,7 @@ memif_disconnect (memif_if_t * mif, clib_error_t * err)
   /* set interface down */
   mif->flags &= ~(MEMIF_IF_FLAG_CONNECTED | MEMIF_IF_FLAG_CONNECTING);
   if (mif->hw_if_index != ~0)
-    vnet_hw_interface_set_flags (vnm, mif->hw_if_index, 0);
+    vnet_error_report (vnet_hw_interface_set_flags (vnm, mif->hw_if_index, 0));
 
   /* close connection socket */
   if (mif->sock && mif->sock->fd)
@@ -243,7 +242,7 @@ memif_connect (memif_if_t * mif)
   u8 max_log2_ring_sz = 0;
   int with_barrier = 0;
 
-  memif_log_debug (mif, "connect %u", mif->dev_instance);
+  memif_log_debug (mif, "connect %wu", mif->dev_instance);
 
   vec_free (mif->local_disc_string);
   vec_free (mif->remote_disc_string);
@@ -441,8 +440,8 @@ memif_connect (memif_if_t * mif)
   mif->flags &= ~MEMIF_IF_FLAG_CONNECTING;
   mif->flags |= MEMIF_IF_FLAG_CONNECTED;
 
-  vnet_hw_interface_set_flags (vnm, mif->hw_if_index,
-			       VNET_HW_INTERFACE_FLAG_LINK_UP);
+  vnet_error_report (
+    vnet_hw_interface_set_flags (vnm, mif->hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP));
   return 0;
 
 error:
@@ -865,7 +864,7 @@ done:
   return err;
 }
 
-clib_error_t *
+void
 memif_delete_if (vlib_main_t *vm, memif_if_t *mif)
 {
   vnet_main_t *vnm = vnet_get_main ();
@@ -879,8 +878,8 @@ memif_delete_if (vlib_main_t *vm, memif_if_t *mif)
   vec_free (mif->remote_disc_string);
 
   /* bring down the interface */
-  vnet_hw_interface_set_flags (vnm, mif->hw_if_index, 0);
-  vnet_sw_interface_set_flags (vnm, mif->sw_if_index, 0);
+  vnet_error_report (vnet_hw_interface_set_flags (vnm, mif->hw_if_index, 0));
+  vnet_error_report (vnet_sw_interface_set_flags (vnm, mif->sw_if_index, 0));
 
   err = clib_error_return (0, "interface deleted");
   memif_disconnect (mif, err);
@@ -929,10 +928,7 @@ memif_delete_if (vlib_main_t *vm, memif_if_t *mif)
   pool_put (mm->interfaces, mif);
 
   if (pool_elts (mm->interfaces) == 0)
-    vlib_process_signal_event (vm, memif_process_node.index,
-			       MEMIF_PROCESS_EVENT_STOP, 0);
-
-  return 0;
+    vlib_process_signal_event (vm, memif_process_node.index, MEMIF_PROCESS_EVENT_STOP, 0);
 }
 
 VNET_HW_INTERFACE_CLASS (memif_ip_hw_if_class, static) = {
@@ -1176,8 +1172,8 @@ memif_interface_admin_up_down (vnet_main_t *vnm, u32 hw_if_index, u32 flags)
     {
       if (mif->flags & MEMIF_IF_FLAG_CONNECTED)
 	{
-	  vnet_hw_interface_set_flags (vnm, mif->hw_if_index,
-				       VNET_HW_INTERFACE_FLAG_LINK_UP);
+	  vnet_error_report (
+	    vnet_hw_interface_set_flags (vnm, mif->hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP));
 	}
       mif->flags |= MEMIF_IF_FLAG_ADMIN_UP;
     }
@@ -1193,6 +1189,7 @@ static clib_error_t *
 memif_init (vlib_main_t * vm)
 {
   memif_main_t *mm = &memif_main;
+  clib_error_t *error;
 
   clib_memset (mm, 0, sizeof (memif_main_t));
 
@@ -1200,7 +1197,9 @@ memif_init (vlib_main_t * vm)
   memif_log_debug (0, "initialized");
 
   /* initialize binary API */
-  memif_plugin_api_hookup (vm);
+  error = memif_plugin_api_hookup (vm);
+  if (error)
+    return error;
 
   /*
    * Pre-stuff socket filename pool with a non-modifieable mapping

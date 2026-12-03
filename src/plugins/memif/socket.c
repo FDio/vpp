@@ -285,7 +285,7 @@ memif_msg_receive_init (memif_if_t ** mifp, memif_msg_t * msg,
 
 error:
   tmp.sock = sock;
-  memif_msg_send_disconnect (&tmp, err);
+  vnet_error_report (memif_msg_send_disconnect (&tmp, err));
   memif_socket_close (&sock);
   return err;
 }
@@ -667,7 +667,7 @@ memif_conn_fd_accept_ready (clib_file_t * uf)
   err = memif_msg_enq_hello (client);
   if (err)
     {
-      clib_socket_close (client);
+      vnet_error_report (clib_socket_close (client));
       goto error;
     }
 
