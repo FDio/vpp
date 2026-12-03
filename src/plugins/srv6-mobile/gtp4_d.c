@@ -244,8 +244,8 @@ srv6_t_m_gtp4_d_init (vlib_main_t * vm)
 				    clb_creation_srv6_t_m_gtp4_d,
 				    clb_removal_srv6_t_m_gtp4_d);
   if (rc < 0)
-    clib_error_return (0, "SRv6 Transit GTP4.D Policy function"
-		       "couldn't be registered");
+    return clib_error_return (0, "SRv6 Transit GTP4.D Policy function"
+				 "couldn't be registered");
   return 0;
 }
 

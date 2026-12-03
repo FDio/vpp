@@ -235,16 +235,16 @@ srv6_end_m_gtp6_d_init (vlib_main_t * vm)
 				      clb_creation_srv6_end_m_gtp6_d,
 				      clb_removal_srv6_end_m_gtp6_d);
   if (rc < 0)
-    clib_error_return (0, "SRv6 Endpoint GTP6.D LocalSID function"
-		       "couldn't be registered");
+    return clib_error_return (0, "SRv6 Endpoint GTP6.D LocalSID function"
+				 "couldn't be registered");
 
   rc = sr_policy_register_function (
     vm, fn_name, keyword_str, def_str, param_str, 128, // prefix len
     &dpo_type, clb_format_srv6_end_m_gtp6_d, clb_unformat_srv6_end_m_gtp6_d,
     clb_creation_srv6_end_m_gtp6_d_2, clb_removal_srv6_end_m_gtp6_d_2);
   if (rc < 0)
-    clib_error_return (0, "SRv6 GTP6.D Steering function"
-			  "couldn't be registered");
+    return clib_error_return (0, "SRv6 GTP6.D Steering function"
+				 "couldn't be registered");
 
   return 0;
 }
