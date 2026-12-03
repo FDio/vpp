@@ -42,12 +42,17 @@ func init() {
 		VppProxyUdpIperfMWTest, VppConnectProxyStressMWTest, VppConnectProxyConnectionFailedMWTest,
 		VppConnectProxyHttp3StopSendingAfterFinMWTest)
 	RegisterVppUdpProxyTests(VppProxyUdpTest, VppConnectUdpProxyTest, VppConnectUdpInvalidCapsuleTest,
-		VppConnectUdpUnknownCapsuleTest, VppConnectUdpClientCloseTest, VppConnectUdpInvalidTargetTest, VppConnectUdpServerCloseTest,
-		VppConnectUdpStressTest, VppConnectUdpHttp2LegacyHttpsTest, VppConnectUdpHttp3FragmentedCapsuleTest)
+		VppConnectUdpOversizedCapsuleTest, VppConnectUdpUnknownCapsuleTest, VppConnectUdpClientCloseTest,
+		VppConnectUdpInvalidTargetTest, VppConnectUdpServerCloseTest,
+		VppConnectUdpStressTest, VppConnectUdpHttp2LegacyHttpsTest, VppConnectUdpHttp2OversizedCapsuleTest,
+		VppConnectUdpHttp3FragmentedCapsuleTest)
 	RegisterVppUdpProxyMWTests(VppProxyUdpMigrationMWTest, VppConnectUdpStressMWTest)
 	var finWait2Config Stanza
 	finWait2Config.NewStanza("tcp").Append("finwait2-time 5").Close()
 	SetVppUdpProxyTestStartupConfig(finWait2Config, VppConnectUdpServerCloseTest)
+	var smallHttpFifo Stanza
+	smallHttpFifo.NewStanza("http").Append("fifo-size 4k").Close()
+	SetVppUdpProxyTestStartupConfig(smallHttpFifo, VppConnectUdpOversizedCapsuleTest)
 	RegisterEnvoyProxyTests(EnvoyHttpGetTcpTest, EnvoyHttpPutTcpTest)
 	RegisterNginxProxyTests(NginxMirroringTest, MirrorMultiThreadTest)
 	RegisterMasqueTests(VppConnectProxyClientDownloadUdpTest, VppConnectProxyClientUploadUdpTest, VppConnectProxyMemLeakTest,
@@ -676,6 +681,121 @@ func VppConnectUdpInvalidCapsuleTest(s *VppUdpProxySuite) {
 	AssertMatchError(err, io.EOF, "connection not closed by proxy")
 }
 
+func VppConnectUdpOversizedCapsuleTest(s *VppUdpProxySuite) {
+	const fifoSize = 4096
+	const timeout = 10 * time.Second
+	server := StartUdpEchoServer(s.ServerAddr(), s.Ports.Server)
+	defer server.Close()
+
+	vpp := s.Containers.VppProxy.VppInstance
+	Log(vpp.Vppctl("test proxy server fifo-size %d max-fifo-size %d server-uri http://%s/%d",
+		fifoSize, fifoSize, s.VppProxyAddr(), s.Ports.Proxy))
+	proxy := net.JoinHostPort(s.VppProxyAddr(), strconv.Itoa(s.Ports.Proxy))
+	target := fmt.Sprintf("http://%s/.well-known/masque/udp/%s/%d/", proxy, s.ServerAddr(), s.Ports.Server)
+	c := s.NewConnectUdpClient(timeout, true)
+	AssertNil(c.Dial(proxy, target))
+	defer c.Close()
+
+	data := []byte("hello")
+	AssertNil(c.WriteDgramCapsule(data))
+	payload, err := c.ReadDgramCapsule()
+	AssertNil(err)
+	AssertEqual(data, payload)
+
+	// The UDP payload fits by itself. The app FIFO also needs room for the datagram header.
+	// The capsule is also larger than the transport FIFO, so it spans receive callbacks.
+	header := quicvarint.Append(nil, 0)
+	header = quicvarint.Append(header, fifoSize+1) // The capsule value includes the Context ID.
+	header = quicvarint.Append(header, 0)
+	AssertNil(c.Conn.SetDeadline(time.Now().Add(timeout)))
+	n, err := c.Conn.Write(header)
+	AssertNil(err)
+	AssertEqual(len(header), n)
+	oversized := bytes.Repeat([]byte{0x41}, fifoSize)
+	n, err = c.Conn.Write(oversized)
+	AssertNil(err)
+	AssertEqual(len(oversized), n)
+
+	data = []byte("world")
+	AssertNil(c.WriteDgramCapsule(data))
+	payload, err = c.ReadDgramCapsule()
+	AssertNil(err)
+	AssertEqual(data, payload)
+}
+
+func VppConnectUdpHttp2OversizedCapsuleTest(s *VppUdpProxySuite) {
+	const fifoSize = 4096
+	const timeout = 10 * time.Second
+	const streamID = uint32(1)
+	server := StartUdpEchoServer(s.ServerAddr(), s.Ports.Server)
+	defer server.Close()
+
+	vpp := s.Containers.VppProxy.VppInstance
+	proxy := net.JoinHostPort(s.VppProxyAddr(), strconv.Itoa(s.Ports.Proxy))
+	Log(vpp.Vppctl("test proxy server fifo-size %d max-fifo-size %d server-uri https://%s",
+		fifoSize, fifoSize, proxy))
+	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: timeout}, "tcp", proxy,
+		&tls.Config{InsecureSkipVerify: true, NextProtos: []string{"h2"}})
+	AssertNil(err)
+	defer conn.Close()
+	AssertEqual("h2", conn.ConnectionState().NegotiatedProtocol)
+	peer := http2RxHandshake(conn)
+
+	readFrame := func() http2.Frame {
+		for {
+			frame, err := peer.framer.ReadFrame()
+			AssertNil(err)
+			handled, err := peer.control(frame)
+			AssertNil(err)
+			if !handled {
+				return frame
+			}
+		}
+	}
+	fields := []hpack.HeaderField{
+		{Name: ":method", Value: "CONNECT"},
+		{Name: ":scheme", Value: "https"},
+		{Name: ":authority", Value: proxy},
+		{Name: ":path", Value: fmt.Sprintf("/.well-known/masque/udp/%s/%d/", s.ServerAddr(), s.Ports.Server)},
+		{Name: ":protocol", Value: "connect-udp"},
+		{Name: "capsule-protocol", Value: "?1"},
+	}
+	AssertNil(conn.SetDeadline(time.Now().Add(timeout)))
+	AssertNil(peer.headers(streamID, fields, false, false))
+	frame := readFrame()
+	Expect(frame).To(BeAssignableToTypeOf(&http2.MetaHeadersFrame{}))
+	headers := frame.(*http2.MetaHeadersFrame)
+	AssertEqual(streamID, headers.StreamID)
+	AssertEqual("200", headers.PseudoValue("status"))
+	AssertEqual(false, headers.StreamEnded())
+
+	// The UDP payload fits by itself. Adding the session datagram header makes it too large.
+	header := quicvarint.Append(nil, 0)
+	header = quicvarint.Append(header, fifoSize+1)
+	header = quicvarint.Append(header, 0)
+	AssertNil(conn.SetDeadline(time.Now().Add(timeout)))
+	// Split the capsule length field across DATA frames.
+	AssertNil(peer.data(streamID, header[:2], false, 0))
+	AssertNil(peer.data(streamID, header[2:], false, 0))
+
+	// The oversized payload spans the stream window. Follow it with a valid capsule.
+	capsule := append([]byte{0x00, 0x06, 0x00}, "hello"...)
+	wire := append(bytes.Repeat([]byte{0x41}, fifoSize), capsule...)
+	AssertNil(peer.data(streamID, wire, false, 0))
+
+	AssertNil(conn.SetDeadline(time.Now().Add(timeout)))
+	var reply []byte
+	for len(reply) < len(capsule) {
+		frame := readFrame()
+		Expect(frame).To(BeAssignableToTypeOf(&http2.DataFrame{}))
+		data := frame.(*http2.DataFrame)
+		AssertEqual(streamID, data.StreamID)
+		AssertEqual(false, data.StreamEnded())
+		reply = append(reply, data.Data()...)
+	}
+	AssertEqual(capsule, reply)
+}
+
 func VppConnectUdpUnknownCapsuleTest(s *VppUdpProxySuite) {
 	remoteServerConn := StartUdpEchoServer(s.ServerAddr(), s.Ports.Server)
 	defer remoteServerConn.Close()
@@ -706,13 +826,15 @@ func VppConnectUdpUnknownCapsuleTest(s *VppUdpProxySuite) {
 }
 
 func VppConnectUdpHttp3FragmentedCapsuleTest(s *VppUdpProxySuite) {
+	const fifoSize = 4096
 	const timeout = 10 * time.Second
 	server := StartUdpEchoServer(s.ServerAddr(), s.Ports.Server)
 	defer server.Close()
 
 	proxyAddr := net.JoinHostPort(s.VppProxyAddr(), strconv.Itoa(s.Ports.Proxy))
 	vpp := s.Containers.VppProxy.VppInstance
-	Log(vpp.Vppctl("test proxy server fifo-size 512k server-uri https://" + proxyAddr + " http3"))
+	Log(vpp.Vppctl("test proxy server fifo-size %d max-fifo-size %d server-uri https://%s http3",
+		fifoSize, fifoSize, proxyAddr))
 
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -747,12 +869,16 @@ func VppConnectUdpHttp3FragmentedCapsuleTest(s *VppUdpProxySuite) {
 	}
 
 	const firstPayload, secondPayload = "fragmented datagram", "next datagram"
+	oversized := datagram(0, strings.Repeat("A", fifoSize))
 	unknown := datagram(64, "ignored datagram")
 	first := datagram(0, firstPayload)
 	second := datagram(0, secondPayload)
-	// Split the two-byte Context ID after its first byte, then split the value and the next payload.
 	AssertNil(stream.SetDeadline(time.Now().Add(timeout)))
-	writeData(unknown[:3])
+	// Split the oversized capsule's length and payload across DATA frames.
+	writeData(oversized[:2])
+	writeData(oversized[2 : len(oversized)/2])
+	writeData(append(oversized[len(oversized)/2:], unknown[:3]...))
+	// Split the two-byte Context ID after its first byte, then split the value and the next payload.
 	writeData(unknown[3:5])
 	writeData(append(unknown[5:], first[:len(first)-2]...))
 	writeData(append(first[len(first)-2:], second...))

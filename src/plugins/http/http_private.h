@@ -105,6 +105,12 @@ typedef enum http_req_state_ : u8
     HTTP_REQ_N_STATES
 } http_req_state_t;
 
+static_always_inline u8
+http_req_state_is_udp_tunnel (http_req_state_t state)
+{
+  return state == HTTP_REQ_STATE_UDP_TUNNEL || state == HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03;
+}
+
 #define foreach_http_req_flags                                                                     \
   _ (APP_CLOSED, "app-closed")                                                                     \
   _ (SHUTDOWN_TUNNEL, "shutdown-tunnel")                                                           \
@@ -122,7 +128,8 @@ typedef enum http_req_state_ : u8
   _ (RX_HEADERS_RECEIVED, "rx-headers-received")                                                   \
   _ (RX_TRAILERS, "rx-trailers")                                                                   \
   _ (TX_CANCELLED, "tx-cancelled")                                                                 \
-  _ (RX_REPLY_PENDING, "rx-reply-pending")
+  _ (RX_REPLY_PENDING, "rx-reply-pending")                                                         \
+  _ (TUNNEL_REJECTED, "tunnel-rejected")
 
 typedef enum http_req_flags_bit_
 {
@@ -302,6 +309,7 @@ typedef struct
   u8 varint_len;
   u8 is_datagram;
   http_capsule_rx_state_t state;
+  u16 payload_len;
 } http_capsule_rx_ctx_t;
 
 always_inline u64
@@ -334,7 +342,8 @@ http_capsule_read_varint (http_capsule_rx_ctx_t *rx, u8 **pos, u8 *end)
 
 /* Start with a zero-initialized rx context. Advance *pos over header bytes and
  * retain state across chunks. On success or skip, value_left is the number of
- * bytes left to deliver or skip.
+ * bytes left to deliver or skip. On success, payload_len records the full UDP
+ * payload length for the FIFO record.
  */
 always_inline http_capsule_error_t
 http_capsule_parse_header (http_capsule_rx_ctx_t *rx, u8 **pos, u8 *end, u8 is_draft03)
@@ -377,6 +386,7 @@ http_capsule_parse_header (http_capsule_rx_ctx_t *rx, u8 **pos, u8 *end, u8 is_d
 
   if (rx->value_left > HTTP_UDP_PAYLOAD_MAX_LEN)
     return HTTP_CAPSULE_INVALID;
+  rx->payload_len = rx->value_left;
   rx->state = HTTP_CAPSULE_RX_PAYLOAD;
   return HTTP_CAPSULE_NO_ERROR;
 
@@ -576,7 +586,6 @@ typedef struct http_ctx_
 	{
 	  /* http3 */
 	  http3_stream_type_t stream_type;
-	  u16 capsule_payload_len;
 	  http3_frame_header_t fh;
 	  u32 (*transport_rx_cb) (struct http_ctx_ *sctx, struct http_ctx_ *stream);
 	  void (*app_closed_cb) (struct http_ctx_ *sctx, struct http_ctx_ *stream, u8 is_shutdown);
@@ -588,6 +597,19 @@ typedef struct http_ctx_
 } http_ctx_t;
 
 STATIC_ASSERT_FITS_IN (http_ctx_t, timer_expiry_slot, TRANSPORT_CONN_ID_LEN);
+
+static_always_inline http_req_state_t
+http_req_connect_tunnel_state (const http_ctx_t *hc, const http_ctx_t *req)
+{
+  if (hc->flags & HTTP_CONN_F_UDP_TUNNEL_DGRAM)
+    {
+      if (req->upgrade_proto == HTTP_UPGRADE_PROTO_CONNECT_UDP)
+	return HTTP_REQ_STATE_UDP_TUNNEL;
+      if (req->req_flags & HTTP_REQ_F_CONNECT_UDP_DRAFT03)
+	return HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03;
+    }
+  return HTTP_REQ_STATE_TUNNEL;
+}
 
 typedef struct
 {
@@ -1282,26 +1304,35 @@ http_io_as_rx_peek (http_ctx_t *req, u32 offset, u32 len, u8 *buf)
   return copied;
 }
 
-/* Publish the header and staged bytes with one release-store of the FIFO tail. */
 always_inline int
-http_io_as_rx_publish_with_header (http_ctx_t *req, const void *header, u32 header_len, u32 len)
+http_io_as_rx_stage (http_ctx_t *req, u32 offset, const u8 *data, u32 len)
 {
-  session_t *as = session_get (req->c_s_index, req->c_thread_index);
   svm_fifo_seg_t segs[2];
   u32 copied = 0;
-  int n_segs;
 
-  while (copied < header_len)
+  while (copied < len)
     {
-      n_segs = http_io_as_rx_provision (req, copied, segs, ARRAY_LEN (segs), header_len - copied);
+      int n_segs =
+	http_io_as_rx_provision (req, offset + copied, segs, ARRAY_LEN (segs), len - copied);
       if (n_segs < 0)
 	return n_segs;
       for (int i = 0; i < n_segs; i++)
 	{
-	  clib_memcpy_fast (segs[i].data, (const u8 *) header + copied, segs[i].len);
+	  clib_memcpy_fast (segs[i].data, data + copied, segs[i].len);
 	  copied += segs[i].len;
 	}
     }
+  return 0;
+}
+
+/* Publish the header and staged bytes with one release-store of the FIFO tail. */
+always_inline int
+http_io_as_rx_publish_with_header (http_ctx_t *req, const void *header, u32 header_len, u32 len)
+{
+  int rv = http_io_as_rx_stage (req, 0, header, header_len);
+  if (rv < 0)
+    return rv;
+  session_t *as = session_get (req->c_s_index, req->c_thread_index);
   svm_fifo_enqueue_nocopy (as->rx_fifo, header_len + len);
   return 0;
 }

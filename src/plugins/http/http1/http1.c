@@ -2,8 +2,6 @@
  * Copyright(c) 2025 Cisco Systems, Inc.
  */
 
-#include <vnet/session/application.h>
-
 #include <http/http.h>
 #include <http/http_header_names.h>
 #include <http/http_private.h>
@@ -1729,15 +1727,14 @@ http1_req_state_tunnel_rx (http_ctx_t *hc, http_ctx_t *req, transport_send_param
 }
 
 static_always_inline http_sm_result_t
-http1_req_state_udp_tunnel_rx_inline (http_ctx_t *hc, http_ctx_t *req, transport_send_params_t *sp,
-				      u8 is_draft03)
+http1_req_state_udp_tunnel_rx_inline (http_ctx_t *hc, http_ctx_t *req, u8 is_draft03)
 {
   u32 to_deq, capsule_size, dgram_size, n_read, n_written = 0;
   http_capsule_error_t rv;
   u8 payload_offset = 0;
   u64 payload_len = 0;
   session_dgram_hdr_t hdr;
-  u8 *buf = 0;
+  u8 *buf;
 
   HTTP_DBG (1, "udp tunnel received data from client");
 
@@ -1763,7 +1760,6 @@ http1_req_state_udp_tunnel_rx_inline (http_ctx_t *hc, http_ctx_t *req, transport
 	{
 	  if (rv == HTTP_CAPSULE_INVALID)
 	    {
-	      /* capsule datagram is invalid (session need to be aborted) */
 	      http_io_ts_drain_all (hc);
 	      session_transport_closing_notify (&req->connection);
 	      session_transport_closed_notify (&req->connection);
@@ -1771,29 +1767,24 @@ http1_req_state_udp_tunnel_rx_inline (http_ctx_t *hc, http_ctx_t *req, transport
 	      http_stats_proto_errors_inc (hc->c_thread_index);
 	      return HTTP_SM_STOP;
 	    }
-	  else if (rv == HTTP_CAPSULE_INCOMPLETE)
+	  if (rv == HTTP_CAPSULE_INCOMPLETE)
 	    {
 	      HTTP_DBG (1, "capsule header not complete");
 	      goto done;
 	    }
-	  else
-	    {
-	      /* unknown capsule should be skipped */
-	      if (payload_len <= to_deq)
-		{
-		  http_io_ts_drain (hc, payload_len);
-		  to_deq -= payload_len;
-		  continue;
-		}
-	      else
-		{
-		  http_io_ts_drain (hc, to_deq);
-		  req->h1_capsule_skip_left = payload_len - to_deq;
-		  goto done;
-		}
-	    }
+	  req->h1_capsule_skip_left = payload_len;
+	  continue;
 	}
       capsule_size = payload_offset + payload_len;
+      dgram_size = sizeof (hdr) + payload_len;
+      session_t *as = session_get (req->c_s_index, req->c_thread_index);
+      if (PREDICT_FALSE (dgram_size > svm_fifo_size (as->rx_fifo)))
+	{
+	  HTTP_DBG (1, "skip datagram exceeding app rx fifo capacity (%u)", dgram_size);
+	  req->h1_capsule_skip_left = capsule_size;
+	  continue;
+	}
+
       /* check if we have the full capsule */
       if (PREDICT_FALSE (to_deq < capsule_size))
 	{
@@ -1801,8 +1792,7 @@ http1_req_state_udp_tunnel_rx_inline (http_ctx_t *hc, http_ctx_t *req, transport
 	  goto done;
 	}
 
-      dgram_size = sizeof (hdr) + payload_len;
-      if (http_io_as_max_write (req) < dgram_size)
+      if (svm_fifo_max_enqueue_prod (as->rx_fifo) < dgram_size)
 	{
 	  HTTP_DBG (1, "app's rx fifo full");
 	  http_stats_as_fifo_efull_inc (hc->c_thread_index);
@@ -1840,15 +1830,17 @@ done:
 }
 
 static http_sm_result_t
-http1_req_state_udp_tunnel_rx (http_ctx_t *hc, http_ctx_t *req, transport_send_params_t *sp)
+http1_req_state_udp_tunnel_rx (http_ctx_t *hc, http_ctx_t *req,
+			       CLIB_UNUSED (transport_send_params_t *sp))
 {
-  return http1_req_state_udp_tunnel_rx_inline (hc, req, sp, 0);
+  return http1_req_state_udp_tunnel_rx_inline (hc, req, 0);
 }
 
 static http_sm_result_t
-http1_req_state_udp_tunnel_draft03_rx (http_ctx_t *hc, http_ctx_t *req, transport_send_params_t *sp)
+http1_req_state_udp_tunnel_draft03_rx (http_ctx_t *hc, http_ctx_t *req,
+				       CLIB_UNUSED (transport_send_params_t *sp))
 {
-  return http1_req_state_udp_tunnel_rx_inline (hc, req, sp, 1);
+  return http1_req_state_udp_tunnel_rx_inline (hc, req, 1);
 }
 
 /*************************************/

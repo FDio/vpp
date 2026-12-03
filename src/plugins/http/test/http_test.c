@@ -652,6 +652,511 @@ http_test_capsule_rx (vlib_main_t *vm)
 }
 
 static int
+http_test_h2_capsule_rx_credit (vlib_main_t *vm)
+{
+  enum
+  {
+    fifo_size = 4096,
+    payload_len = 19,
+  };
+  static const struct
+  {
+    const char *name;
+    u8 payload[23];
+    u8 len;
+    u8 update;
+    u8 flags;
+    u8 initial_window;
+    u8 target_window;
+    u8 app_bytes;
+  } frames[] = {
+    { "partial unknown type exhausts stream credit", { 0x40 }, 1, 1, .initial_window = 1 },
+    { "unknown type and length", { 0x01, 0x02 }, 2, 1 },
+    { "first byte of unknown capsule value", { 0x12 }, 1, 1 },
+    { "last skipped byte followed by a partial header", { 0x34, 0x00 }, 2, 1 },
+    { "length and partial Context ID", { 0x03, 0x40 }, 2, 0 },
+    { "unsupported Context ID and payload", { 0x01, 0x56 }, 2, 1 },
+    { "empty datagram with a partial Context ID", { 0x00, 0x02, 0x40 }, 3, 0 },
+    { "end of empty datagram", { 0x00 }, 1, 1 },
+    { "zero-length capsule", { 0x00, 0x00 }, 2, 1 },
+    { "datagram fits FIFO capacity but exceeds available space", { 0x00, 0x19, 0x00, 0xff }, 4, 1 },
+    { "discard remaining payload across DATA frames", { 0xff }, 23, 1 },
+    { "padding-only DATA", { 0x01, 0x00 }, 2, 1, .flags = HTTP2_FRAME_FLAG_PADED },
+    { "unpublished datagram exhausts stream credit",
+      { 0x00, payload_len + 1, 0x00, 0x12 },
+      4,
+      1,
+      .initial_window = 4,
+      .target_window = payload_len - 1 },
+    { "publish the complete datagram using the remaining credit",
+      { 0x34, [payload_len - 2] = 0x56 },
+      payload_len - 1,
+      0,
+      .app_bytes = sizeof (session_dgram_hdr_t) + payload_len },
+  };
+  session_enable_disable_args_t session_args = { .is_en = 1 };
+  fifo_segment_main_t fsm = {};
+  fifo_segment_create_args_t args = {
+    .segment_type = SSVM_SEGMENT_PRIVATE,
+    .segment_size = 1 << 20,
+    .segment_name = "http2-capsule-rx-credit",
+  };
+  http_main_t *hm = vlib_get_plugin_symbol ("http_plugin.so", "http_main");
+  session_update_time_fn run_scheduler =
+    vlib_get_plugin_symbol ("http_plugin.so", "http2_update_time_callback");
+  typeof (http2_frame_write_data_header) *write_data_header =
+    vlib_get_plugin_symbol ("http_plugin.so", "http2_frame_write_data_header");
+  typeof (http2_frame_write_headers_header) *write_headers_header =
+    vlib_get_plugin_symbol ("http_plugin.so", "http2_frame_write_headers_header");
+  typeof (http2_frame_header_read) *read_frame_header =
+    vlib_get_plugin_symbol ("http_plugin.so", "http2_frame_header_read");
+  typeof (hpack_parse_response) *parse_response =
+    vlib_get_plugin_symbol ("http_plugin.so", "hpack_parse_response");
+  http_field_line_t *response_headers = 0;
+  u32 thread_index = vm->thread_index;
+  u8 buffered[fifo_size - sizeof (session_dgram_hdr_t) - payload_len] = {};
+  const u8 expected[payload_len] = { 0x12, 0x34, [payload_len - 1] = 0x56 };
+  u8 datagram[payload_len];
+  app_session_transport_t transport;
+  int result = 1;
+
+  HTTP_TEST (hm && run_scheduler && write_data_header && write_headers_header &&
+	       read_frame_header && parse_response,
+	     "HTTP/2 capsule RX test symbols resolved");
+  clib_error_t *error = vnet_session_enable_disable (vm, &session_args);
+  if (error)
+    {
+      clib_error_report (error);
+      return 1;
+    }
+  fifo_segment_main_init (&fsm, 0);
+  if (!HTTP_TEST_I (!fifo_segment_create (&fsm, &args), "capsule RX FIFO segment allocated"))
+    goto free_segment_pool;
+  fifo_segment_t *fs = fifo_segment_get_segment (&fsm, args.new_segment_indices[0]);
+  svm_fifo_t *rx = fifo_segment_alloc_fifo_w_slice (fs, 0, 4096, FIFO_SEGMENT_RX_FIFO);
+  svm_fifo_t *tx =
+    fifo_segment_alloc_fifo_w_slice (fs, 0, 2 * HTTP_FIFO_THRESH, FIFO_SEGMENT_TX_FIFO);
+  svm_fifo_t *app_rx = fifo_segment_alloc_fifo_w_slice (fs, 0, fifo_size, FIFO_SEGMENT_RX_FIFO);
+  svm_fifo_t *app_tx = fifo_segment_alloc_fifo_w_slice (fs, 0, fifo_size, FIFO_SEGMENT_TX_FIFO);
+  svm_fifo_t *sibling_rx = fifo_segment_alloc_fifo_w_slice (fs, 0, fifo_size, FIFO_SEGMENT_RX_FIFO);
+  if (!HTTP_TEST_I (rx && tx && app_rx && app_tx && sibling_rx, "capsule FIFOs allocated"))
+    goto free_fifos;
+  if (!HTTP_TEST_I (svm_fifo_enqueue (app_rx, sizeof (buffered), buffered) == sizeof (buffered),
+		    "app RX FIFO has unread bytes"))
+    goto free_fifos;
+  u32 window = svm_fifo_max_enqueue_prod (app_rx) >> 1;
+
+  u32 as_index = session_alloc (thread_index)->session_index;
+  u32 sibling_as_index = session_alloc (thread_index)->session_index;
+  session_t *ts = session_alloc (thread_index);
+  session_t *as = session_get (as_index, thread_index);
+  session_t *sibling_as = session_get (sibling_as_index, thread_index);
+  as->rx_fifo = app_rx;
+  as->tx_fifo = app_tx;
+  as->app_wrk_index = APP_INVALID_INDEX;
+  sibling_as->rx_fifo = sibling_rx;
+  sibling_as->app_wrk_index = APP_INVALID_INDEX;
+  sibling_as->session_state = SESSION_STATE_TRANSPORT_DELETED;
+  svm_fifo_set_event (app_tx); /* Drive application writes directly. */
+  ts->rx_fifo = rx;
+  ts->tx_fifo = tx;
+  svm_fifo_set_event (tx); /* Keep frames in the transport FIFO. */
+  application_t *http_app = application_get (hm->app_index);
+  vlib_worker_thread_barrier_sync (vm);
+  http_worker_t *wrk = &hm->wrk[thread_index], saved_worker = *wrk;
+  *wrk = (http_worker_t) { .timebase = saved_worker.timebase };
+  wrk->sched_head = clib_llist_make_head (wrk->ctx_pool, sched_list);
+  u32 new_head = clib_llist_make_head (wrk->ctx_pool, stream_sched_list);
+  u32 old_head = clib_llist_make_head (wrk->ctx_pool, stream_sched_list);
+  http_ctx_t *hc, *req, *sibling;
+  pool_get_aligned_zero (wrk->ctx_pool, hc, CLIB_CACHE_LINE_BYTES);
+  u32 hc_index = hc - wrk->ctx_pool;
+  pool_get_aligned_zero (wrk->ctx_pool, req, CLIB_CACHE_LINE_BYTES);
+  u32 req_index = req - wrk->ctx_pool;
+  pool_get_aligned_zero (wrk->ctx_pool, sibling, CLIB_CACHE_LINE_BYTES);
+  hc = pool_elt_at_index (wrk->ctx_pool, hc_index);
+  req = pool_elt_at_index (wrk->ctx_pool, req_index);
+  hc->hc_hc_index = hc_index;
+  hc->hc_tc_session_handle = session_handle (ts);
+  hc->c_thread_index = thread_index;
+  hc->version = HTTP_VERSION_2;
+  hc->state = HTTP_CONN_STATE_ESTABLISHED;
+  hc->timer_handle = ~0;
+  hc->flags = HTTP_CONN_F_HAS_REQUEST | HTTP_CONN_F_UDP_TUNNEL_DGRAM;
+  hc->rx_expect = HTTP2_RX_EXPECT_DEFAULT;
+  hc->settings.max_frame_size = 16384;
+  hc->our_window = 65535;
+  hc->sched_list.next = hc->sched_list.prev = CLIB_LLIST_INVALID_INDEX;
+  hc->new_tx_streams = new_head;
+  hc->old_tx_streams = old_head;
+  hc->pending_ctrl_frames = clib_llist_make_head (wrk->ctrl_msg_pool, sched_list);
+  hc->req_by_stream_id = hash_create (0, sizeof (uword));
+  ts->opaque = ((http_conn_handle_t) { .version = HTTP_VERSION_2, .conn_index = hc_index }).as_u32;
+  req->c_s_index = as_index;
+  req->c_thread_index = thread_index;
+  req->stream_id = clib_host_to_net_u32 (1);
+  req->stream_state = HTTP2_STREAM_STATE_OPEN;
+  req->req_flags = HTTP_REQ_F_IS_TUNNEL;
+  req->req_state = HTTP_REQ_STATE_UDP_TUNNEL;
+  hash_set (hc->req_by_stream_id, req->stream_id, req - wrk->ctx_pool);
+
+  for (u32 i = 0; i < ARRAY_LEN (frames); i++)
+    {
+      const typeof (frames[0]) *test = &frames[i];
+      if (test->initial_window)
+	req->our_stream_window = test->initial_window;
+      u8 frame[HTTP2_FRAME_HEADER_SIZE + sizeof (test->payload)];
+      u32 data_len = HTTP2_FRAME_HEADER_SIZE + test->len;
+      u32 remaining = req->our_stream_window - test->len;
+      write_data_header (test->len, req->stream_id, test->flags, frame);
+      clib_memcpy_fast (frame + HTTP2_FRAME_HEADER_SIZE, test->payload, test->len);
+      if (!HTTP_TEST_I (svm_fifo_enqueue (rx, data_len, frame) == data_len,
+			"%s: receive DATA frame", test->name))
+	goto done;
+      http_app->cb_fns.builtin_app_rx_callback (ts);
+      if (!HTTP_TEST_I (req->our_stream_window == remaining &&
+			  svm_fifo_max_dequeue (app_rx) == sizeof (buffered) + test->app_bytes &&
+			  svm_fifo_is_empty (rx),
+			"%s: drain transport DATA and account for credit and app RX bytes",
+			test->name))
+	goto done;
+
+      run_scheduler (vlib_time_now (vm), thread_index);
+      if (test->update)
+	{
+	  http2_frame_header_t fh;
+	  u32 target = test->target_window ? test->target_window : window;
+	  if (!HTTP_TEST_I (svm_fifo_dequeue (tx, HTTP2_WINDOW_UPDATE_FRAME_SIZE, frame) ==
+			      HTTP2_WINDOW_UPDATE_FRAME_SIZE,
+			    "%s: send stream WINDOW_UPDATE", test->name))
+	    goto done;
+	  read_frame_header (frame, &fh);
+	  u32 increment =
+	    clib_net_to_host_u32 (clib_mem_unaligned (frame + HTTP2_FRAME_HEADER_SIZE, u32));
+	  if (!HTTP_TEST_I (fh.type == HTTP2_FRAME_TYPE_WINDOW_UPDATE &&
+			      fh.stream_id == req->stream_id && increment == target - remaining &&
+			      req->our_stream_window == target,
+			    "%s: restore credit up to available RX FIFO space", test->name))
+	    goto done;
+	}
+      if (!HTTP_TEST_I (!svm_fifo_max_dequeue (tx), "%s: no extra frames", test->name))
+	goto done;
+    }
+  svm_fifo_dequeue_drop (app_rx, sizeof (buffered));
+  if (!HTTP_TEST_I (app_recv_dgram_raw (app_rx, datagram, sizeof (datagram), &transport, 0, 0) ==
+			sizeof (datagram) &&
+		      !memcmp (datagram, expected, sizeof (expected)) && svm_fifo_is_empty (app_rx),
+		    "app dequeues the complete datagram after the window update"))
+    goto done;
+
+  hc->flags &= ~HTTP_CONN_F_UDP_TUNNEL_DGRAM;
+  hc->peer_settings.initial_window_size = fifo_size;
+  hc->peer_settings.max_frame_size = hc->settings.max_frame_size;
+  hc->settings.max_header_list_size = fifo_size;
+  hc->peer_window = req->our_stream_window = fifo_size;
+  vec_validate (wrk->header_list, fifo_size - 1);
+  req->hr_hc_index = hc_index;
+  req->hr_req_handle =
+    ((http_req_handle_t) { .version = HTTP_VERSION_2, .req_index = req - wrk->ctx_pool }).as_u32;
+  as->connection_index = req->hr_req_handle;
+  req->req_flags = 0;
+  req->req_state = HTTP_REQ_STATE_WAIT_APP_METHOD;
+  req->stream_state = HTTP2_STREAM_STATE_IDLE;
+  req->stream_sched_list.next = req->stream_sched_list.prev = CLIB_LLIST_INVALID_INDEX;
+
+  static const u8 authority[] = "127.0.0.1:443";
+  http_msg_t msg = { .type = HTTP_MSG_REQUEST,
+		     .method_type = HTTP_REQ_CONNECT_UDP,
+		     .data = { .target_path_len = sizeof (authority) - 1 } };
+  if (!HTTP_TEST_I (svm_fifo_enqueue (app_tx, sizeof (msg), (u8 *) &msg) == sizeof (msg) &&
+		      svm_fifo_enqueue (app_tx, sizeof (authority) - 1, authority) ==
+			sizeof (authority) - 1,
+		    "enqueue a legacy CONNECT-UDP request in capsule mode"))
+    goto done;
+  const transport_proto_vft_t *vft = &tp_vfts[TRANSPORT_PROTO_HTTP];
+  transport_send_params_t sp = { .max_burst_size = 1 };
+  vft->custom_tx (as, &sp);
+  run_scheduler (vlib_time_now (vm), thread_index);
+  if (!HTTP_TEST_I (req->req_state == HTTP_REQ_STATE_WAIT_TRANSPORT_REPLY &&
+		      svm_fifo_max_dequeue (tx) > HTTP2_FRAME_HEADER_SIZE,
+		    "send the legacy CONNECT-UDP request"))
+    goto done;
+  svm_fifo_dequeue_drop_all (tx);
+
+  u8 reply[HTTP2_FRAME_HEADER_SIZE + 1];
+  write_headers_header (1, req->stream_id, HTTP2_FRAME_FLAG_END_HEADERS, reply);
+  reply[HTTP2_FRAME_HEADER_SIZE] = 0x88; /* HPACK static entry for :status 200. */
+  if (!HTTP_TEST_I (svm_fifo_enqueue (rx, sizeof (reply), reply) == sizeof (reply),
+		    "receive the legacy CONNECT-UDP response"))
+    goto done;
+  http_app->cb_fns.builtin_app_rx_callback (ts);
+  if (!HTTP_TEST_I (svm_fifo_dequeue (app_rx, sizeof (msg), (u8 *) &msg) == sizeof (msg) &&
+		      msg.code == HTTP_STATUS_OK && req->req_state == HTTP_REQ_STATE_TUNNEL,
+		    "legacy CONNECT-UDP uses raw capsules after a successful response"))
+    goto done;
+  svm_fifo_dequeue_drop (app_rx, msg.data.len);
+
+  u8 padded[HTTP2_FRAME_HEADER_SIZE + 2] = { [HTTP2_FRAME_HEADER_SIZE] = 1 };
+  req->our_stream_window = sizeof (padded) - HTTP2_FRAME_HEADER_SIZE;
+  write_data_header (req->our_stream_window, req->stream_id, HTTP2_FRAME_FLAG_PADED, padded);
+  if (!HTTP_TEST_I (svm_fifo_enqueue (rx, sizeof (padded), padded) == sizeof (padded),
+		    "receive padding-only DATA on a raw tunnel"))
+    goto done;
+  http_app->cb_fns.builtin_app_rx_callback (ts);
+  if (!HTTP_TEST_I (!req->our_stream_window && svm_fifo_is_empty (app_rx) && svm_fifo_is_empty (rx),
+		    "padding uses the remaining stream credit without publishing app bytes"))
+    goto done;
+  run_scheduler (vlib_time_now (vm), thread_index);
+  u8 update[HTTP2_WINDOW_UPDATE_FRAME_SIZE];
+  if (!HTTP_TEST_I (svm_fifo_dequeue (tx, sizeof (update), update) == sizeof (update),
+		    "raw tunnel sends WINDOW_UPDATE without an app dequeue"))
+    goto done;
+  http2_frame_header_t fh;
+  read_frame_header (update, &fh);
+  u32 increment = clib_net_to_host_u32 (clib_mem_unaligned (update + HTTP2_FRAME_HEADER_SIZE, u32));
+  if (!HTTP_TEST_I (fh.type == HTTP2_FRAME_TYPE_WINDOW_UPDATE && fh.stream_id == req->stream_id &&
+		      req->our_stream_window == fifo_size && increment == fifo_size,
+		    "discarding padding restores the full raw tunnel stream window"))
+    goto done;
+
+  const u8 capsule[] = { 0x40, 0x40, 0x01, 0x56 }; /* Unknown type and one-byte value. */
+  u8 data[HTTP2_FRAME_HEADER_SIZE + sizeof (capsule)];
+  write_data_header (sizeof (capsule), req->stream_id, 0, data);
+  clib_memcpy_fast (data + HTTP2_FRAME_HEADER_SIZE, capsule, sizeof (capsule));
+  if (!HTTP_TEST_I (svm_fifo_enqueue (rx, sizeof (data), data) == sizeof (data),
+		    "receive a raw capsule"))
+    goto done;
+  http_app->cb_fns.builtin_app_rx_callback (ts);
+  u8 received[sizeof (capsule)];
+  if (!HTTP_TEST_I (svm_fifo_dequeue (app_rx, sizeof (received), received) == sizeof (received) &&
+		      !memcmp (received, capsule, sizeof (capsule)) && svm_fifo_is_empty (app_rx),
+		    "legacy CONNECT-UDP receives the capsule byte for byte"))
+    goto done;
+  vft->app_rx_evt (&req->connection);
+  run_scheduler (vlib_time_now (vm), thread_index);
+  if (!HTTP_TEST_I (req->our_stream_window == fifo_size &&
+		      svm_fifo_max_dequeue (tx) == HTTP2_WINDOW_UPDATE_FRAME_SIZE,
+		    "raw capsule dequeue restores the full FIFO window"))
+    goto done;
+  svm_fifo_dequeue_drop_all (tx);
+  if (!HTTP_TEST_I (svm_fifo_enqueue (app_tx, sizeof (capsule), capsule) == sizeof (capsule),
+		    "enqueue a raw capsule from the app"))
+    goto done;
+  http2_req_update_peer_window (wrk, hc, req, -1 - req->peer_stream_window);
+  sp = (transport_send_params_t) { .max_burst_size = 1 };
+  vft->custom_tx (as, &sp);
+  run_scheduler (vlib_time_now (vm), thread_index);
+  if (!HTTP_TEST_I (req->peer_stream_window == -1 && svm_fifo_is_empty (tx) &&
+		      svm_fifo_max_dequeue (app_tx) == sizeof (capsule),
+		    "legacy CONNECT-UDP waits while stream credit is negative"))
+    goto done;
+  http2_req_update_peer_window (wrk, hc, req, 1 + sizeof (capsule));
+  run_scheduler (vlib_time_now (vm), thread_index);
+  u8 sent[sizeof (data)];
+  if (!HTTP_TEST_I (svm_fifo_dequeue (tx, sizeof (sent), sent) == sizeof (sent) &&
+		      !memcmp (sent, data, sizeof (data)) && svm_fifo_is_empty (app_tx),
+		    "legacy CONNECT-UDP transmits the capsule byte for byte"))
+    goto done;
+
+  static const struct
+  {
+    const char *name;
+    http_req_state_t next_state;
+    u32 expected_window;
+  } pending_replies[] = {
+    { "UDP tunnel", HTTP_REQ_STATE_UDP_TUNNEL, fifo_size / 2 },
+    { "draft-03 UDP tunnel", HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03, fifo_size / 2 },
+    { "byte-stream tunnel", HTTP_REQ_STATE_TUNNEL, fifo_size },
+  };
+
+  /* Simulate the dequeue notification after the app has read the CONNECT request. */
+  req->req_state = HTTP_REQ_STATE_WAIT_APP_REPLY;
+  for (u32 i = 0; i < ARRAY_LEN (pending_replies); i++)
+    {
+      req->app_reply_next_state = pending_replies[i].next_state;
+      req->our_stream_window = fifo_size / 4;
+      vft->app_rx_evt (&req->connection);
+      run_scheduler (vlib_time_now (vm), thread_index);
+      if (!HTTP_TEST_I (req->our_stream_window == pending_replies[i].expected_window &&
+			  svm_fifo_max_dequeue (tx) == HTTP2_WINDOW_UPDATE_FRAME_SIZE,
+			"pending %s reply advertises window %u", pending_replies[i].name,
+			pending_replies[i].expected_window))
+	goto done;
+      svm_fifo_dequeue_drop_all (tx);
+    }
+
+  svm_fifo_shared_t large_rx_shared = { .size = 1U << 31 };
+  svm_fifo_t large_rx = { .shr = &large_rx_shared, .signals = app_rx->signals };
+  as->rx_fifo = &large_rx;
+  hc->flags |= HTTP_CONN_F_UDP_TUNNEL_DGRAM;
+  req->req_state = HTTP_REQ_STATE_TUNNEL;
+  req->our_stream_window = HTTP2_WIN_SIZE_MAX - 1;
+  vft->app_rx_evt (&req->connection);
+  run_scheduler (vlib_time_now (vm), thread_index);
+  as->rx_fifo = app_rx;
+  if (!HTTP_TEST_I (
+	req->our_stream_window == HTTP2_WIN_SIZE_MAX &&
+	  svm_fifo_dequeue (tx, sizeof (update), update) == sizeof (update) &&
+	  clib_net_to_host_u32 (clib_mem_unaligned (update + HTTP2_FRAME_HEADER_SIZE, u32)) == 1,
+	"empty 2 GiB FIFO grants credit up to the HTTP/2 window limit"))
+    goto done;
+
+  /* Model the raw CONNECT-UDP request after delivery to the server app. */
+  http_listener_metadata_t listener_metadata = {};
+  hc->hc_listener_metadata = &listener_metadata;
+  hc->flags = HTTP_CONN_F_HAS_REQUEST | HTTP_CONN_F_IS_SERVER | HTTP_CONN_F_CONNECT_UDP_DRAFT03;
+  hc->hc_parent_req_index = SESSION_INVALID_INDEX;
+  hc->req_num = 2;
+  hc->last_opened_stream_id = 3;
+  as->session_state = SESSION_STATE_TRANSPORT_DELETED; /* The fixture owns cleanup. */
+  req->method = HTTP_REQ_CONNECT_UDP;
+  req->app_reply_next_state = HTTP_REQ_STATE_TUNNEL;
+  req->peer_stream_window = fifo_size;
+
+  /* A sibling POST is waiting for its request body. */
+  sibling->c_s_index = sibling_as_index;
+  sibling->c_thread_index = thread_index;
+  sibling->stream_id = clib_host_to_net_u32 (3);
+  sibling->stream_state = HTTP2_STREAM_STATE_OPEN;
+  sibling->req_state = HTTP_REQ_STATE_TRANSPORT_IO_MORE_DATA;
+  sibling->req_flags = HTTP_REQ_F_RX_HEADERS_RECEIVED;
+  sibling->method = HTTP_REQ_POST;
+  sibling->our_stream_window = fifo_size;
+  sibling->to_recv = 1;
+  hash_set (hc->req_by_stream_id, sibling->stream_id, sibling - wrk->ctx_pool);
+
+  u8 pending_data[2][HTTP2_FRAME_HEADER_SIZE + 1] = {
+    { [HTTP2_FRAME_HEADER_SIZE] = 0x12 },
+    { [HTTP2_FRAME_HEADER_SIZE] = 0x34 },
+  };
+  const http_status_code_t statuses[] = { HTTP_STATUS_OK, HTTP_STATUS_FORBIDDEN };
+  for (u32 i = 0; i < ARRAY_LEN (statuses); i++)
+    {
+      u8 accepted = statuses[i] == HTTP_STATUS_OK;
+      req->req_state = HTTP_REQ_STATE_WAIT_APP_REPLY;
+      req->req_flags = HTTP_REQ_F_IS_TUNNEL;
+      msg = (http_msg_t) {
+	.type = HTTP_MSG_REPLY,
+	.code = statuses[i],
+	.data.type = accepted ? HTTP_MSG_DATA_INLINE : HTTP_MSG_DATA_STREAMING,
+      };
+      if (!HTTP_TEST_I (svm_fifo_enqueue (app_tx, sizeof (msg), (u8 *) &msg) == sizeof (msg),
+			"enqueue legacy CONNECT-UDP %s", accepted ? "acceptance" : "rejection"))
+	goto done;
+      sp = (transport_send_params_t) { .max_burst_size = 1 };
+      vft->custom_tx (as, &sp);
+      if (!accepted)
+	{
+	  u32 conn_window = hc->our_window, stream_window = req->our_stream_window;
+	  write_data_header (1, req->stream_id, 0, pending_data[0]);
+	  write_data_header (1, sibling->stream_id, HTTP2_FRAME_FLAG_END_STREAM, pending_data[1]);
+	  if (!HTTP_TEST_I (svm_fifo_enqueue (rx, sizeof (pending_data), (u8 *) pending_data) ==
+			      sizeof (pending_data),
+			    "receive tunnel and sibling DATA while rejection HEADERS are queued"))
+	    goto done;
+	  http_app->cb_fns.builtin_app_rx_callback (ts);
+	  if (!HTTP_TEST_I (hc->state == HTTP_CONN_STATE_ESTABLISHED && svm_fifo_is_empty (rx) &&
+			      svm_fifo_is_empty (tx) && svm_fifo_is_empty (app_rx) &&
+			      hc->our_window == conn_window - 2 &&
+			      req->our_stream_window == stream_window - 1,
+			    "discard rejected tunnel DATA and account for flow control"))
+	    goto done;
+	  u8 byte;
+	  if (!HTTP_TEST_I (sibling->req_state == HTTP_REQ_STATE_WAIT_APP_REPLY &&
+			      svm_fifo_dequeue (sibling_rx, 1, &byte) == 1 &&
+			      byte == pending_data[1][HTTP2_FRAME_HEADER_SIZE],
+			    "deliver the sibling request body"))
+	    goto done;
+	}
+      run_scheduler (vlib_time_now (vm), thread_index);
+      if (!HTTP_TEST_I (
+	    (req->req_flags & HTTP_REQ_F_IS_TUNNEL) == (accepted ? HTTP_REQ_F_IS_TUNNEL : 0) &&
+	      req->req_state ==
+		(accepted ? HTTP_REQ_STATE_TUNNEL : HTTP_REQ_STATE_APP_IO_MORE_STREAMING_DATA),
+	    "legacy CONNECT-UDP enters raw tunnel state only on acceptance"))
+	goto done;
+      u8 frame[HTTP2_FRAME_HEADER_SIZE], block[256], decoded[256];
+      hpack_response_control_data_t response = {};
+      if (!HTTP_TEST_I (svm_fifo_dequeue (tx, sizeof (frame), frame) == sizeof (frame),
+			"legacy CONNECT-UDP sends response HEADERS"))
+	goto done;
+      read_frame_header (frame, &fh);
+      if (!HTTP_TEST_I (
+	    fh.type == HTTP2_FRAME_TYPE_HEADERS && fh.stream_id == req->stream_id &&
+	      fh.flags == HTTP2_FRAME_FLAG_END_HEADERS && fh.length <= sizeof (block) &&
+	      svm_fifo_dequeue (tx, fh.length, block) == fh.length &&
+	      parse_response (block, fh.length, decoded, sizeof (decoded), &response,
+			      &response_headers,
+			      &hc->decoder_dynamic_table) == HTTP2_ERROR_NO_ERROR &&
+	      response.sc == statuses[i] && response.content_len_header_index == (uword) ~0 &&
+	      svm_fifo_is_empty (tx),
+	    "legacy CONNECT-UDP response sends the expected status and leaves the stream open"))
+	goto done;
+      vec_reset_length (response_headers);
+    }
+
+  write_data_header (1, req->stream_id, HTTP2_FRAME_FLAG_END_STREAM, pending_data[0]);
+  if (!HTTP_TEST_I (svm_fifo_enqueue (rx, sizeof (pending_data[0]), pending_data[0]) ==
+		      sizeof (pending_data[0]),
+		    "receive final tunnel DATA while the rejection body is pending"))
+    goto done;
+  http_app->cb_fns.builtin_app_rx_callback (ts);
+  if (!HTTP_TEST_I (req->stream_state == HTTP2_STREAM_STATE_HALF_CLOSED &&
+		      (req->req_flags & HTTP_REQ_F_PEER_CLOSED) && svm_fifo_is_empty (app_rx) &&
+		      svm_fifo_is_empty (rx),
+		    "discard final tunnel DATA and record END_STREAM"))
+    goto done;
+
+  static const u8 body[] = "tunnel forbidden";
+  if (!HTTP_TEST_I (svm_fifo_enqueue (app_tx, sizeof (body) - 1, body) == sizeof (body) - 1,
+		    "enqueue streamed rejection body after HEADERS"))
+    goto done;
+  vft->half_close (req->hr_req_handle, thread_index, 0);
+  run_scheduler (vlib_time_now (vm), thread_index);
+  u8 rejection[HTTP2_FRAME_HEADER_SIZE + sizeof (body) - 1];
+  if (!HTTP_TEST_I (svm_fifo_dequeue (tx, sizeof (rejection), rejection) == sizeof (rejection),
+		    "legacy CONNECT-UDP sends the rejection body"))
+    goto done;
+  read_frame_header (rejection, &fh);
+  if (!HTTP_TEST_I (fh.type == HTTP2_FRAME_TYPE_DATA && fh.stream_id == req->stream_id &&
+		      fh.flags == HTTP2_FRAME_FLAG_END_STREAM && fh.length == sizeof (body) - 1 &&
+		      !memcmp (rejection + HTTP2_FRAME_HEADER_SIZE, body, fh.length) &&
+		      svm_fifo_is_empty (tx) && svm_fifo_is_empty (app_tx) && hc->req_num == 1,
+		    "legacy CONNECT-UDP sends the streamed rejection body and ends the stream"))
+    goto done;
+  result = 0;
+
+done:
+  vec_free (response_headers);
+  vec_free (req->target);
+  vec_free (wrk->header_list);
+  hash_free (hc->req_by_stream_id);
+  pool_free (wrk->ctx_pool);
+  pool_free (wrk->ctrl_msg_pool);
+  *wrk = saved_worker;
+  vlib_worker_thread_barrier_release (vm);
+  session_free (session_get (as_index, thread_index));
+  session_free (session_get (sibling_as_index, thread_index));
+  session_free (ts);
+free_fifos:
+  if (sibling_rx)
+    fifo_segment_free_fifo (fs, sibling_rx);
+  if (app_tx)
+    fifo_segment_free_fifo (fs, app_tx);
+  if (app_rx)
+    fifo_segment_free_fifo (fs, app_rx);
+  if (tx)
+    fifo_segment_free_fifo (fs, tx);
+  if (rx)
+    fifo_segment_free_fifo (fs, rx);
+  fifo_segment_delete (&fsm, fs);
+free_segment_pool:
+  vec_free (args.new_segment_indices);
+  pool_free (fsm.segments);
+  return result;
+}
+
+static int
 http_test_empty_udp_tunnel_tx (vlib_main_t *vm)
 {
   const u8 h1_capsule[] = { 0x00, 0x02, 0x00, 0x12 };
@@ -910,6 +1415,48 @@ http_test_empty_udp_tunnel_tx (vlib_main_t *vm)
 			    "send only the leading payload, if present"))
 	    goto done;
 	  svm_fifo_dequeue_drop_all (transport_fifo);
+	}
+
+      /* Start the capsule with one byte of connection credit, then reduce the stream window. */
+      hc->peer_window = 1;
+      req->peer_stream_window = -1;
+      req->req_flags &= ~HTTP_REQ_F_NEED_WINDOW_UPDATE;
+      transport_send_params_t fragment_sp = { .max_burst_size = 1 };
+      if (!HTTP_TEST_I (svm_fifo_enqueue_segments (app_fifo, segs, ARRAY_LEN (segs), 0) ==
+			  sizeof (datagram) + 1,
+			"queue a datagram with a negative stream window"))
+	goto done;
+      vft->custom_tx (as, &fragment_sp);
+      run_scheduler (vlib_time_now (vm), thread_index);
+      if (!HTTP_TEST_I (req->peer_stream_window == -1 && svm_fifo_is_empty (transport_fifo) &&
+			  svm_fifo_max_dequeue (app_fifo) == sizeof (datagram) + 1,
+			"wait for positive stream credit before starting the capsule"))
+	goto done;
+      http2_req_update_peer_window (wrk, hc, req, 16385);
+
+      const u8 fragment_lengths[] = { 1, 1, 2 };
+      u32 capsule_offset = 0;
+      for (u32 j = 0; j < ARRAY_LEN (fragment_lengths); j++)
+	{
+	  u32 len = fragment_lengths[j];
+	  u32 frame_len = HTTP2_FRAME_HEADER_SIZE + len;
+	  run_scheduler (vlib_time_now (vm), thread_index);
+	  if (!HTTP_TEST_I (
+		svm_fifo_max_dequeue (transport_fifo) == frame_len &&
+		  svm_fifo_dequeue (transport_fifo, frame_len, wire) == frame_len &&
+		  wire[2] == len &&
+		  !memcmp (wire + HTTP2_FRAME_HEADER_SIZE, h1_capsule + capsule_offset, len),
+		"send capsule fragment %u within current credit", j))
+	    goto done;
+	  capsule_offset += len;
+	  if (j == 0)
+	    {
+	      hc->peer_window = 16384;
+	      http2_req_update_peer_window (wrk, hc, req, 1 - req->peer_stream_window);
+	      http2_conn_schedule_w_worker (wrk, hc);
+	    }
+	  else if (j == 1)
+	    http2_req_update_peer_window (wrk, hc, req, 2);
 	}
 
       hc->peer_window = req->peer_stream_window = second_req->peer_stream_window = 16384;
@@ -7492,6 +8039,8 @@ test_http_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	res = http_test_h2_frame (vm);
       else if (unformat (input, "h2-capsule-rx"))
 	res = http_test_capsule_rx (vm);
+      else if (unformat (input, "h2-discarded-capsule-credit"))
+	res = http_test_h2_capsule_rx_credit (vm);
       else if (unformat (input, "h2-window-update-scheduling"))
 	res = http_test_h2_window_update_scheduling (vm);
       else if (unformat (input, "h2-data-scheduling"))
@@ -7565,6 +8114,8 @@ test_http_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	  if ((res = http_test_h2_frame (vm)))
 	    goto done;
 	  if ((res = http_test_capsule_rx (vm)))
+	    goto done;
+	  if ((res = http_test_h2_capsule_rx_credit (vm)))
 	    goto done;
 	  if ((res = http_test_h2_window_update_scheduling (vm)))
 	    goto done;

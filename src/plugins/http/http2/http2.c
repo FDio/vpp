@@ -380,13 +380,22 @@ http2_schedule_end_stream (http_ctx_t *hc, u32 stream_id)
 }
 
 always_inline void
-http2_schedule_win_update (http_ctx_t *hc, u32 stream_id)
+http2_queue_win_update (http_ctx_t *hc, u32 stream_id)
 {
   ASSERT (hc->c_thread_index == vlib_get_thread_index ());
   http_ctrl_msg_t *ctrl_msg = http_conn_alloc_ctrl_msg (hc);
   ctrl_msg->msg_type = HTTP_CTRL_MSG_WIN_UPDATE;
   ctrl_msg->stream_id = stream_id;
   http2_conn_schedule (hc, hc->c_thread_index);
+}
+
+static_always_inline void
+http2_req_schedule_win_update (http_ctx_t *hc, http_ctx_t *req)
+{
+  if (req->req_flags & (HTTP_REQ_F_PEER_CLOSED | HTTP_REQ_F_PENDING_SND_WIN_UPDATE))
+    return;
+  req->req_flags |= HTTP_REQ_F_PENDING_SND_WIN_UPDATE;
+  http2_queue_win_update (hc, req->stream_id);
 }
 
 static_always_inline void
@@ -658,22 +667,37 @@ http2_try_send_ping_response (http_ctx_t *hc, u8 *payload, u32 *fifo_space)
 }
 
 always_inline u32
-http2_req_get_win_increment (http_ctx_t *req, http_ctx_t *hc)
+http2_req_get_win_increment (http_ctx_t *req)
 {
   u32 increment;
   u32 max_write = http_io_as_max_write (req);
+  u8 is_udp_tunnel = http_req_state_is_udp_tunnel (req->req_state);
 
-  /* keep some space for dgram headers */
-  if ((req->req_flags & HTTP_REQ_F_IS_TUNNEL) && (hc->flags & HTTP_CONN_F_UDP_TUNNEL_DGRAM))
+  /* Reading the CONNECT request can trigger a window update before the reply. */
+  if (is_udp_tunnel || (req->req_state == HTTP_REQ_STATE_WAIT_APP_REPLY &&
+			http_req_state_is_udp_tunnel (req->app_reply_next_state)))
     {
-      max_write = max_write >> 1;
+      u32 capsule_credit = 0;
+      if (is_udp_tunnel && req->capsule_rx.state == HTTP_CAPSULE_RX_PAYLOAD)
+	{
+	  u32 dgram_size = sizeof (session_dgram_hdr_t) + req->capsule_rx.payload_len;
+	  if (max_write >= dgram_size)
+	    {
+	      /* Reserve the full FIFO record and grant credit for the remaining payload. */
+	      max_write -= dgram_size;
+	      capsule_credit = req->capsule_rx.value_left;
+	    }
+	}
+
+      /* Leave room for datagram headers when decoding capsules into the FIFO. */
+      max_write = (max_write >> 1) + capsule_credit;
       if (max_write <= req->our_stream_window)
 	return 0;
     }
+  max_write = clib_min (max_write, (u32) HTTP2_WIN_SIZE_MAX);
   ASSERT (max_write >= req->our_stream_window);
   increment = max_write - req->our_stream_window;
   HTTP_DBG (1, "stream %u window increment %u", clib_net_to_host_u32 (req->stream_id), increment);
-  ASSERT ((req->our_stream_window + increment) <= HTTP2_WIN_SIZE_MAX);
   return increment;
 }
 
@@ -887,7 +911,7 @@ http2_sched_dispatch_tunnel (http_ctx_t *req, http_ctx_t *hc, u8 *n_emissions)
 	transport_connection_reschedule (&req->connection);
       return 0;
     }
-  if (req->peer_stream_window == 0)
+  if (req->peer_stream_window <= 0)
     {
       /* mark that we need window update on stream */
       HTTP_DBG (1, "stream window is full");
@@ -992,6 +1016,8 @@ http2_sched_dispatch_udp_tunnel_inline (http_ctx_t *req, http_ctx_t *hc, u8 *n_e
   u8 *capsule_hdr_end;
   svm_fifo_seg_t segs[2 + n_app_segs];
 
+  if (req->peer_stream_window <= 0)
+    req->req_flags |= HTTP_REQ_F_NEED_WINDOW_UPDATE;
   if ((req->req_flags & HTTP_REQ_F_NEED_WINDOW_UPDATE) && !http2_req_tx_empty_dgram (req))
     return 0;
 
@@ -999,9 +1025,7 @@ http2_sched_dispatch_udp_tunnel_inline (http_ctx_t *req, http_ctx_t *hc, u8 *n_e
   /* we always keep free space in underlying transport fifo */
   ASSERT (max_write > HTTP2_FRAME_HEADER_SIZE);
   max_write -= HTTP2_FRAME_HEADER_SIZE;
-  /* DATA frame size is limited only by SETTINGS_MAX_FRAME_SIZE and connection window, stream level
-   * window check is done before we start sending capsule (this is not prohibited by RFC9113, we are
-   * able to select any algorithm that suits our needs) */
+  max_write = clib_min (max_write, (u32) req->peer_stream_window);
   max_write = clib_min (max_write, hc->peer_window);
   max_write = clib_min (max_write, hc->peer_settings.max_frame_size);
 
@@ -1037,7 +1061,8 @@ http2_sched_dispatch_udp_tunnel_inline (http_ctx_t *req, http_ctx_t *hc, u8 *n_e
 	  return 0;
 	}
       /* check stream level window */
-      if (req->peer_stream_window < (hdr.data_length + HTTP_UDP_PROXY_DATAGRAM_CAPSULE_OVERHEAD))
+      if ((u32) req->peer_stream_window <
+	  hdr.data_length + HTTP_UDP_PROXY_DATAGRAM_CAPSULE_OVERHEAD)
 	{
 	  HTTP_DBG (1, "not enough space in stream window (%d) for capsule",
 		    req->peer_stream_window);
@@ -1075,7 +1100,7 @@ http2_sched_dispatch_udp_tunnel_inline (http_ctx_t *req, http_ctx_t *hc, u8 *n_e
       if (PREDICT_FALSE (frame_size < req->capsule_ctx_tx.hdr_left))
 	{
 	  req->capsule_ctx_tx.hdr_left -= frame_size;
-	  req->capsule_ctx_tx.hdr_offset += req->capsule_ctx_tx.hdr_left;
+	  req->capsule_ctx_tx.hdr_offset += frame_size;
 	  break;
 	}
       req->capsule_ctx_tx.hdr_left = 0;
@@ -1270,18 +1295,11 @@ http2_respond_early (http_ctx_t *hc, http_ctx_t *req, http_status_code_t status)
 }
 
 static_always_inline void
-http2_req_init_udp_capsule_rx (http_ctx_t *req)
-{
-  req->capsule_rx = (http_capsule_rx_ctx_t) {};
-}
-
-static_always_inline void
 http2_req_setup_server_tunnel (http_ctx_t *req)
 {
   http_req_state_t tunnel_state = req->app_reply_next_state;
 
-  if (tunnel_state == HTTP_REQ_STATE_UDP_TUNNEL ||
-      tunnel_state == HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03)
+  if (http_req_state_is_udp_tunnel (tunnel_state))
     {
       req->dispatch_data_cb = tunnel_state == HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03 ?
 				http2_sched_dispatch_udp_tunnel_draft03 :
@@ -1402,24 +1420,9 @@ http2_sched_dispatch_resp_headers (http_ctx_t *req, http_ctx_t *hc, u8 *n_emissi
   control_data.date = date;
   control_data.date_len = vec_len (date);
 
-  if (req->req_flags & HTTP_REQ_F_IS_TUNNEL)
-    {
-      switch (msg.code)
-	{
-	case HTTP_STATUS_SWITCHING_PROTOCOLS:
-	  /* remap status code for extended connect response */
-	  msg.code = HTTP_STATUS_OK;
-	case HTTP_STATUS_OK:
-	case HTTP_STATUS_CREATED:
-	case HTTP_STATUS_ACCEPTED:
-	  /* tunnel established if 2xx (Successful) response to CONNECT */
-	  break;
-	default:
-	  /* tunnel not established */
-	  req->req_flags &= ~HTTP_REQ_F_IS_TUNNEL;
-	  break;
-	}
-    }
+  /* Remap an accepted extended CONNECT response. */
+  if ((req->req_flags & HTTP_REQ_F_IS_TUNNEL) && msg.code == HTTP_STATUS_SWITCHING_PROTOCOLS)
+    msg.code = HTTP_STATUS_OK;
   control_data.sc = msg.code;
   if (http_reply_get_framing (req, &msg, &framing))
     {
@@ -1607,8 +1610,12 @@ http2_sched_dispatch_req_headers (http_ctx_t *req, http_ctx_t *hc, u8 *n_emissio
 	      control_data.scheme = HTTP_URL_SCHEME_MASQUE;
 	      control_data.parsed_bitmap |= HPACK_PSEUDO_HEADER_SCHEME_PARSED;
 	      req->req_flags |= HTTP_REQ_F_CONNECT_UDP_DRAFT03;
-	      req->dispatch_data_cb = http2_sched_dispatch_udp_tunnel_draft03;
-	      req->capsule_ctx_tx = (http2_capsule_tx_ctx_t) { .state = HTTP2_CAPSULE_TX_START };
+	      if (hc->flags & HTTP_CONN_F_UDP_TUNNEL_DGRAM)
+		{
+		  req->dispatch_data_cb = http2_sched_dispatch_udp_tunnel_draft03;
+		  req->capsule_ctx_tx =
+		    (http2_capsule_tx_ctx_t) { .state = HTTP2_CAPSULE_TX_START };
+		}
 	    }
 	}
     }
@@ -1758,14 +1765,9 @@ http2_sched_dispatch_ctrl_msg (http_ctrl_msg_t *ctrl_msg, http_ctx_t *hc, u32 *f
       req = http2_conn_get_req (hc, ctrl_msg->stream_id);
       if (!req)
 	return 0;
-      increment = http2_req_get_win_increment (req, hc);
-      if (PREDICT_FALSE (!increment))
-	{
-	  req->req_flags &= ~HTTP_REQ_F_PENDING_SND_WIN_UPDATE;
-	  break;
-	}
-      if (PREDICT_FALSE (
-	    http2_try_send_window_update (hc, increment, ctrl_msg->stream_id, fifo_space)))
+      increment = http2_req_get_win_increment (req);
+      if (increment &&
+	  http2_try_send_window_update (hc, increment, ctrl_msg->stream_id, fifo_space))
 	return 1;
       req->req_flags &= ~HTTP_REQ_F_PENDING_SND_WIN_UPDATE;
       req->our_stream_window += increment;
@@ -1960,13 +1962,7 @@ http2_req_state_wait_transport_reply (http_ctx_t *hc, http_ctx_t *req, transport
 
   if ((req->req_flags & HTTP_REQ_F_IS_TUNNEL) && http_status_code_str[req->status_code][0] == '2')
     {
-      if (req->upgrade_proto == HTTP_UPGRADE_PROTO_CONNECT_UDP &&
-	  (hc->flags & HTTP_CONN_F_UDP_TUNNEL_DGRAM))
-	new_state = HTTP_REQ_STATE_UDP_TUNNEL;
-      else if (req->req_flags & HTTP_REQ_F_CONNECT_UDP_DRAFT03)
-	new_state = HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03;
-      else
-	new_state = HTTP_REQ_STATE_TUNNEL;
+      new_state = http_req_connect_tunnel_state (hc, req);
       http_io_as_add_want_read_ntf (req);
       if (transport_connection_is_descheduled (&req->connection))
 	transport_connection_reschedule (&req->connection);
@@ -2044,8 +2040,8 @@ http2_req_state_wait_transport_reply (http_ctx_t *hc, http_ctx_t *req, transport
   HTTP_DBG (3, "%U", format_http_bytes, wrk->header_list, (uword) req->control_data_len);
   http_io_as_write_segs (req, segs, 2);
   req->req_flags |= HTTP_REQ_F_RX_HEADERS_RECEIVED;
-  if (new_state == HTTP_REQ_STATE_UDP_TUNNEL || new_state == HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03)
-    http2_req_init_udp_capsule_rx (req);
+  if (http_req_state_is_udp_tunnel (new_state))
+    req->capsule_rx = (http_capsule_rx_ctx_t) {};
   http_app_worker_rx_notify (req);
   http_req_state_change (req, new_state);
 
@@ -2164,15 +2160,13 @@ http2_req_state_wait_transport_method (http_ctx_t *hc, http_ctx_t *req, transpor
 	  return HTTP_SM_STOP;
 	}
       req->req_flags |= HTTP_REQ_F_IS_TUNNEL;
-      /* HTTPS form uses RFC capsules with authority routing */
-      if (control_data.scheme == HTTP_URL_SCHEME_HTTPS &&
-	  (hc->flags & HTTP_CONN_F_UDP_TUNNEL_DGRAM))
+      if (!(hc->flags & HTTP_CONN_F_UDP_TUNNEL_DGRAM))
+	req->app_reply_next_state = HTTP_REQ_STATE_TUNNEL;
+      /* HTTPS form uses RFC capsules with authority routing. */
+      else if (control_data.scheme == HTTP_URL_SCHEME_HTTPS)
 	req->app_reply_next_state = HTTP_REQ_STATE_UDP_TUNNEL;
       else
-	{
-	  req->req_flags |= HTTP_REQ_F_CONNECT_UDP_DRAFT03;
-	  req->app_reply_next_state = HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03;
-	}
+	req->app_reply_next_state = HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03;
       req->upgrade_proto = HTTP_UPGRADE_PROTO_NA;
       http_io_as_add_want_read_ntf (req);
     }
@@ -2385,11 +2379,11 @@ http2_req_state_tunnel_rx (http_ctx_t *hc, http_ctx_t *req, transport_send_param
 }
 
 static_always_inline http_sm_result_t
-http2_req_state_udp_tunnel_rx_inline (http_ctx_t *hc, http_ctx_t *req, transport_send_params_t *sp,
-				      http2_error_t *error, u8 is_draft03)
+http2_req_state_udp_tunnel_rx_inline (http_ctx_t *hc, http_ctx_t *req, u8 is_draft03)
 {
   http_capsule_rx_ctx_t *rx = &req->capsule_rx;
   u8 *p = req->payload;
+  u8 update_window = 0;
 
   HTTP_DBG (1, "udp tunnel received data from peer");
 
@@ -2400,81 +2394,94 @@ http2_req_state_udp_tunnel_rx_inline (http_ctx_t *hc, http_ctx_t *req, transport
   u8 *end = p + req->payload_len;
   while (p < end)
     {
-      session_dgram_hdr_t hdr;
-      svm_fifo_seg_t segs[2];
-      u8 n_segs = 0;
-      u32 enqueue_len = 0;
-
       if (rx->state != HTTP_CAPSULE_RX_PAYLOAD && rx->state != HTTP_CAPSULE_RX_SKIP)
 	{
 	  switch (http_capsule_parse_header (rx, &p, end, is_draft03))
 	    {
 	    case HTTP_CAPSULE_INCOMPLETE:
+	      update_window |= req->our_stream_window == 0;
 	      goto check_fin;
 	    case HTTP_CAPSULE_INVALID:
 	      HTTP_DBG (1, "invalid capsule");
 	      http2_stream_error (hc, req, HTTP2_ERROR_PROTOCOL_ERROR);
 	      return HTTP_SM_STOP;
 	    case HTTP_CAPSULE_SKIP:
-	      break;
 	    case HTTP_CAPSULE_NO_ERROR:
-	      hdr.data_length = rx->value_left;
-	      hdr.data_offset = 0;
-	      hdr.gso_size = 0;
-	      segs[n_segs++] = (svm_fifo_seg_t) { (u8 *) &hdr, sizeof (hdr) };
-	      enqueue_len = sizeof (hdr);
 	      break;
 	    }
 	}
 
       u32 n_read = clib_min (rx->value_left, (u64) (end - p));
-      if (rx->state == HTTP_CAPSULE_RX_PAYLOAD && n_read)
+      if (rx->state == HTTP_CAPSULE_RX_PAYLOAD)
 	{
-	  segs[n_segs++] = (svm_fifo_seg_t) { p, n_read };
-	  enqueue_len += n_read;
+	  u32 dgram_size = sizeof (session_dgram_hdr_t) + rx->payload_len;
+	  u32 offset = dgram_size - rx->value_left;
+	  /* Check the whole record, including after an RX FIFO resize. */
+	  if (PREDICT_FALSE (http_io_as_max_write (req) < dgram_size ||
+			     http_io_as_rx_stage (req, offset, p, n_read)))
+	    {
+	      HTTP_DBG (1, "skip datagram that cannot fit in app rx fifo (%u)", dgram_size);
+	      rx->state = HTTP_CAPSULE_RX_SKIP;
+	    }
 	}
+      if (rx->state == HTTP_CAPSULE_RX_SKIP)
+	update_window = 1;
 
       p += n_read;
       rx->value_left -= n_read;
-      if (rx->value_left == 0)
-	rx->state = HTTP_CAPSULE_RX_TYPE;
+      if (rx->value_left)
+	break;
 
-      if (n_segs)
+      u8 deliver = rx->state == HTTP_CAPSULE_RX_PAYLOAD;
+      rx->state = HTTP_CAPSULE_RX_TYPE;
+      if (deliver)
 	{
-	  if (http_io_as_max_write (req) < enqueue_len)
+	  session_dgram_hdr_t hdr = { .data_length = rx->payload_len };
+	  if (PREDICT_FALSE (
+		http_io_as_rx_publish_with_header (req, &hdr, sizeof (hdr), hdr.data_length)))
 	    {
-	      HTTP_DBG (1, "not enough space in app fifo for datagram (%u)", enqueue_len);
-	      http2_stream_error (hc, req, HTTP2_ERROR_INTERNAL_ERROR);
-	      return HTTP_SM_STOP;
+	      update_window = 1;
+	      continue;
 	    }
-	  http_io_as_write_segs (req, segs, n_segs);
 	  http_app_worker_rx_notify (req);
 	}
     }
 
 check_fin:
+  /* Capsule parsing can consume credit without an app FIFO dequeue. */
+  if (update_window ||
+      (rx->state == HTTP_CAPSULE_RX_PAYLOAD && req->our_stream_window < rx->value_left))
+    http2_req_schedule_win_update (hc, req);
+
   if (req->stream_state == HTTP2_STREAM_STATE_HALF_CLOSED &&
       (req->req_flags & HTTP_REQ_F_PEER_CLOSED))
     {
       HTTP_DBG (1, "peer want to close tunnel");
       session_transport_closing_notify (&req->connection);
     }
+  else if (req->stream_state == HTTP2_STREAM_STATE_CLOSED)
+    {
+      HTTP_DBG (1, "peer closed tunnel");
+      http2_stream_close (req, hc);
+    }
 
   return HTTP_SM_STOP;
 }
 
 static http_sm_result_t
-http2_req_state_udp_tunnel_rx (http_ctx_t *hc, http_ctx_t *req, transport_send_params_t *sp,
-			       http2_error_t *error)
+http2_req_state_udp_tunnel_rx (http_ctx_t *hc, http_ctx_t *req,
+			       CLIB_UNUSED (transport_send_params_t *sp),
+			       CLIB_UNUSED (http2_error_t *error))
 {
-  return http2_req_state_udp_tunnel_rx_inline (hc, req, sp, error, 0);
+  return http2_req_state_udp_tunnel_rx_inline (hc, req, 0);
 }
 
 static http_sm_result_t
-http2_req_state_udp_tunnel_draft03_rx (http_ctx_t *hc, http_ctx_t *req, transport_send_params_t *sp,
-				       http2_error_t *error)
+http2_req_state_udp_tunnel_draft03_rx (http_ctx_t *hc, http_ctx_t *req,
+				       CLIB_UNUSED (transport_send_params_t *sp),
+				       CLIB_UNUSED (http2_error_t *error))
 {
-  return http2_req_state_udp_tunnel_rx_inline (hc, req, sp, error, 1);
+  return http2_req_state_udp_tunnel_rx_inline (hc, req, 1);
 }
 
 /*************************************/
@@ -2487,8 +2494,29 @@ http2_req_state_wait_app_reply (http_ctx_t *hc, http_ctx_t *req, transport_send_
 {
   http_worker_t *wrk = http_worker_get (hc->c_thread_index);
   http_ctx_t *he;
+  http_req_state_t next_state = req->app_reply_next_state;
 
   ASSERT (!clib_llist_elt_is_linked (req, stream_sched_list));
+
+  if (req->req_flags & HTTP_REQ_F_IS_TUNNEL)
+    {
+      http_msg_t msg;
+      /* A rejected CONNECT can carry a response body. */
+      http_get_app_msg (req, &msg, 1);
+      switch (msg.code)
+	{
+	case HTTP_STATUS_SWITCHING_PROTOCOLS:
+	case HTTP_STATUS_OK:
+	case HTTP_STATUS_CREATED:
+	case HTTP_STATUS_ACCEPTED:
+	  break;
+	default:
+	  req->req_flags &= ~HTTP_REQ_F_IS_TUNNEL;
+	  req->req_flags |= HTTP_REQ_F_TUNNEL_REJECTED;
+	  next_state = HTTP_REQ_STATE_APP_IO_MORE_DATA;
+	  break;
+	}
+    }
 
   /* add response to stream scheduler */
   HTTP_DBG (1, "adding to headers queue req_index %x",
@@ -2498,10 +2526,9 @@ http2_req_state_wait_app_reply (http_ctx_t *hc, http_ctx_t *req, transport_send_
   req->dispatch_headers_cb = http2_sched_dispatch_resp_headers;
   http2_conn_schedule (hc, hc->c_thread_index);
 
-  if (req->app_reply_next_state == HTTP_REQ_STATE_UDP_TUNNEL ||
-      req->app_reply_next_state == HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03)
-    http2_req_init_udp_capsule_rx (req);
-  http_req_state_change (req, req->app_reply_next_state);
+  if (http_req_state_is_udp_tunnel (next_state))
+    req->capsule_rx = (http_capsule_rx_ctx_t) {};
+  http_req_state_change (req, next_state);
   http_req_deschedule (req, sp);
 
   return HTTP_SM_STOP;
@@ -2976,10 +3003,11 @@ http2_handle_data_frame (http_ctx_t *hc, http2_frame_header_t *fh)
     }
   req->our_stream_window -= fh->length;
 
-  /* app may reject streamed request before EOF (e.g. 411) */
-  if ((hc->flags & HTTP_CONN_F_IS_SERVER) && (req->req_flags & HTTP_REQ_F_RX_STREAMING) &&
-      !(req->req_flags & HTTP_REQ_F_RX_EOF) &&
-      req->req_state != HTTP_REQ_STATE_TRANSPORT_IO_MORE_STREAMING_DATA)
+  /* Discard DATA while sending a tunnel rejection or an early streamed-request reply. */
+  if ((hc->flags & HTTP_CONN_F_IS_SERVER) &&
+      ((req->req_flags & HTTP_REQ_F_TUNNEL_REJECTED) ||
+       ((req->req_flags & HTTP_REQ_F_RX_STREAMING) && !(req->req_flags & HTTP_REQ_F_RX_EOF) &&
+	req->req_state != HTTP_REQ_STATE_TRANSPORT_IO_MORE_STREAMING_DATA)))
     {
       if (fh->flags & HTTP2_FRAME_FLAG_END_STREAM)
 	{
@@ -3046,12 +3074,10 @@ http2_handle_data_frame (http_ctx_t *hc, http2_frame_header_t *fh)
   if (rv != HTTP2_ERROR_NO_ERROR)
     return rv;
 
-  if ((req->req_flags & HTTP_REQ_F_RX_STREAMING) && fh->length > req->payload_len &&
-      !(req->req_flags & (HTTP_REQ_F_PEER_CLOSED | HTTP_REQ_F_PENDING_SND_WIN_UPDATE)))
-    {
-      req->req_flags |= HTTP_REQ_F_PENDING_SND_WIN_UPDATE;
-      http2_schedule_win_update (hc, req->stream_id);
-    }
+  if (fh->length > req->payload_len &&
+      ((req->req_flags & HTTP_REQ_F_RX_STREAMING) || req->req_state == HTTP_REQ_STATE_TUNNEL ||
+       http_req_state_is_udp_tunnel (req->req_state)))
+    http2_req_schedule_win_update (hc, req);
 
   HTTP_DBG (1, "run state machine '%U' req_index %x", format_http_req_state, req->req_state,
 	    ((http_req_handle_t) req->hr_req_handle).req_index);
@@ -3164,7 +3190,7 @@ http2_handle_settings_frame (http_ctx_t *hc, http2_frame_header_t *fh)
 	  if (hc->flags & HTTP_CONN_F_HAS_REQUEST)
 	    hc->decoder_dynamic_table.max_size = hc->settings.header_table_size;
 	  if (hc->state != HTTP_CONN_STATE_CLOSED)
-	    http2_schedule_win_update (hc, 0);
+	    http2_queue_win_update (hc, 0);
 	}
     }
   else
@@ -3614,14 +3640,10 @@ http2_app_rx_evt_callback (http_ctx_t *hc, u32 req_index, clib_thread_index_t th
   if (!(req->req_flags & HTTP_REQ_F_PEER_CLOSED))
     {
       http_io_as_reset_has_read_ntf (req);
-      increment = http2_req_get_win_increment (req, hc);
+      increment = http2_req_get_win_increment (req);
       if (increment == 0)
 	return;
-      if (!(req->req_flags & HTTP_REQ_F_PENDING_SND_WIN_UPDATE))
-	{
-	  req->req_flags |= HTTP_REQ_F_PENDING_SND_WIN_UPDATE;
-	  http2_schedule_win_update (hc, req->stream_id);
-	}
+      http2_req_schedule_win_update (hc, req);
     }
 }
 
@@ -4101,7 +4123,7 @@ http2_transport_rx_callback (http_ctx_t *hc)
   if (hc->our_window < HTTP2_CONNECTION_WINDOW_SIZE / 2 &&
       prev_window >= HTTP2_CONNECTION_WINDOW_SIZE / 2 && hc->state != HTTP_CONN_STATE_CLOSED &&
       (hc->flags & HTTP_CONN_F_H2_SETTINGS_ACKED))
-    http2_schedule_win_update (hc, 0);
+    http2_queue_win_update (hc, 0);
 
   if (!http2_conn_maybe_retire (hc))
     http_conn_timer_update (hc);

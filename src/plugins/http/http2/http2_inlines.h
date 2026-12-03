@@ -46,8 +46,7 @@ http2_req_tx_empty_dgram (http_ctx_t *req)
 {
   session_dgram_pre_hdr_t hdr;
 
-  if ((req->req_state != HTTP_REQ_STATE_UDP_TUNNEL &&
-       req->req_state != HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03) ||
+  if (!http_req_state_is_udp_tunnel (req->req_state) ||
       req->capsule_ctx_tx.state != HTTP2_CAPSULE_TX_START ||
       http_io_as_max_read (req) < SESSION_CONN_HDR_LEN)
     return 0;
