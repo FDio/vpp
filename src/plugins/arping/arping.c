@@ -771,9 +771,7 @@ static clib_error_t *
 arping_cli_init (vlib_main_t *vm)
 {
   /* initialize binary API */
-  arping_plugin_api_hookup (vm);
-
-  return 0;
+  return arping_plugin_api_hookup (vm);
 }
 
 VLIB_INIT_FUNCTION (arping_cli_init);
