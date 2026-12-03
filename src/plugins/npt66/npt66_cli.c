@@ -109,7 +109,7 @@ show_npt66_bindings_command_fn (vlib_main_t *vm, unformat_input_t *input,
   /* Get a line of input. */
   pool_foreach (b, nm->bindings)
     {
-      vlib_cli_output (vm, "%U", format_npt66_binding, b - nm->bindings, b);
+      vlib_cli_output (vm, "%U", format_npt66_binding, (u32) (b - nm->bindings), b);
     }
   return error;
 }
