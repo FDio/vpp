@@ -1262,6 +1262,8 @@ typedef
 ubuntu
 udp
 UDP
+uet
+Uet
 ufwd
 ufwd
 uid
