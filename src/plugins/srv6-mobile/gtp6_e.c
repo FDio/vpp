@@ -152,8 +152,8 @@ srv6_end_m_gtp6_e_init (vlib_main_t * vm)
 				      clb_creation_srv6_end_m_gtp6_e,
 				      clb_removal_srv6_end_m_gtp6_e);
   if (rc < 0)
-    clib_error_return (0, "SRv6 Endpoint GTP6.E LocalSID function"
-		       "couldn't be registered");
+    return clib_error_return (0, "SRv6 Endpoint GTP6.E LocalSID function"
+				 "couldn't be registered");
   return 0;
 }
 

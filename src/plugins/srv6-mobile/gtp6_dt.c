@@ -169,8 +169,8 @@ srv6_end_m_gtp6_dt_init (vlib_main_t * vm)
 				      clb_creation_srv6_end_m_gtp6_dt,
 				      clb_removal_srv6_end_m_gtp6_dt);
   if (rc < 0)
-    clib_error_return (0, "SRv6 Endpoint GTP6.DT LocalSID function"
-		       "couldn't be registered");
+    return clib_error_return (0, "SRv6 Endpoint GTP6.DT LocalSID function"
+				 "couldn't be registered");
   return 0;
 }
 

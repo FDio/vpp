@@ -35,7 +35,7 @@ static inline uint16_t
 sr_plugin_localsid_fn_num_find_by (ip6_sr_main_t *sm, const char *keyword_str,
 				   size_t keyword_len)
 {
-  sr_localsid_fn_registration_t *plugin = 0, **vec_plugins = 0;
+  sr_localsid_fn_registration_t *plugin = 0, **vec_plugins __clib_vec_auto_free = 0;
   sr_localsid_fn_registration_t **plugin_it = 0;
   pool_foreach (plugin, sm->plugin_functions)
     {
@@ -57,7 +57,7 @@ static inline uint16_t
 sr_plugin_policy_fn_num_find_by (ip6_sr_main_t *sm, const char *keyword_str,
 				 size_t keyword_len)
 {
-  sr_policy_fn_registration_t *plugin = 0, **vec_plugins = 0;
+  sr_policy_fn_registration_t *plugin = 0, **vec_plugins __clib_vec_auto_free = 0;
   sr_policy_fn_registration_t **plugin_it = 0;
   pool_foreach (plugin, sm->policy_plugin_functions)
     {
