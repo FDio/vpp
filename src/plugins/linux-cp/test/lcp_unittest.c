@@ -15,7 +15,7 @@ lcp_add_pair_command_fn (vlib_main_t *vm, unformat_input_t *input,
 			 vlib_cli_command_t *cmd)
 {
   u32 phy_sw_if_index, host_sw_if_index;
-  u8 is_add, *host_name;
+  u8 is_add, *host_name __clib_vec_auto_free = 0;
   vnet_main_t *vnm = vnet_get_main ();
 
   ++host_vif;

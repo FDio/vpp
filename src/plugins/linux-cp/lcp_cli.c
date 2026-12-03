@@ -88,6 +88,7 @@ lcp_sync_command_fn (vlib_main_t *vm, unformat_input_t *input,
 		     vlib_cli_command_t *cmd)
 {
   unformat_input_t _line_input, *line_input = &_line_input;
+  clib_error_t *error = 0;
 
   if (!unformat_user (input, unformat_line_input, line_input))
     return 0;
@@ -100,12 +101,14 @@ lcp_sync_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	       unformat (line_input, "disable"))
 	lcp_set_sync (0);
       else
-	return clib_error_return (0, "unknown input `%U'",
-				  format_unformat_error, line_input);
+	{
+	  error = clib_error_return (0, "unknown input `%U'", format_unformat_error, line_input);
+	  break;
+	}
     }
 
   unformat_free (line_input);
-  return 0;
+  return error;
 }
 
 VLIB_CLI_COMMAND (lcp_sync_command, static) = {
@@ -118,6 +121,7 @@ static clib_error_t *
 lcp_sync_unnumbered_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
 {
   unformat_input_t _line_input, *line_input = &_line_input;
+  clib_error_t *error = 0;
 
   if (!unformat_user (input, unformat_line_input, line_input))
     return 0;
@@ -129,11 +133,14 @@ lcp_sync_unnumbered_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_c
       else if (unformat (line_input, "off") || unformat (line_input, "disable"))
 	lcp_set_sync_unnumbered (0);
       else
-	return clib_error_return (0, "unknown input `%U'", format_unformat_error, line_input);
+	{
+	  error = clib_error_return (0, "unknown input `%U'", format_unformat_error, line_input);
+	  break;
+	}
     }
 
   unformat_free (line_input);
-  return 0;
+  return error;
 }
 
 VLIB_CLI_COMMAND (lcp_sync_unnumbered_command, static) = {
@@ -147,6 +154,7 @@ lcp_auto_subint_command_fn (vlib_main_t *vm, unformat_input_t *input,
 			    vlib_cli_command_t *cmd)
 {
   unformat_input_t _line_input, *line_input = &_line_input;
+  clib_error_t *error = 0;
 
   if (!unformat_user (input, unformat_line_input, line_input))
     return 0;
@@ -159,12 +167,14 @@ lcp_auto_subint_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	       unformat (line_input, "disable"))
 	lcp_set_auto_subint (0);
       else
-	return clib_error_return (0, "unknown input `%U'",
-				  format_unformat_error, line_input);
+	{
+	  error = clib_error_return (0, "unknown input `%U'", format_unformat_error, line_input);
+	  break;
+	}
     }
 
   unformat_free (line_input);
-  return 0;
+  return error;
 }
 
 VLIB_CLI_COMMAND (lcp_auto_subint_command, static) = {
@@ -178,6 +188,7 @@ lcp_param_command_fn (vlib_main_t *vm, unformat_input_t *input,
 		      vlib_cli_command_t *cmd)
 {
   unformat_input_t _line_input, *line_input = &_line_input;
+  clib_error_t *error = 0;
 
   if (!unformat_user (input, unformat_line_input, line_input))
     return 0;
@@ -192,8 +203,11 @@ lcp_param_command_fn (vlib_main_t *vm, unformat_input_t *input,
 		   unformat (line_input, "disable"))
 	    lcp_set_del_static_on_link_down (0 /* is_del */);
 	  else
-	    return clib_error_return (0, "unknown input `%U'",
-				      format_unformat_error, line_input);
+	    {
+	      error =
+		clib_error_return (0, "unknown input `%U'", format_unformat_error, line_input);
+	      break;
+	    }
 	}
       else if (unformat (line_input, "del-dynamic-on-link-down"))
 	{
@@ -203,16 +217,21 @@ lcp_param_command_fn (vlib_main_t *vm, unformat_input_t *input,
 		   unformat (line_input, "disable"))
 	    lcp_set_del_dynamic_on_link_down (0 /* is_del */);
 	  else
-	    return clib_error_return (0, "unknown input `%U'",
-				      format_unformat_error, line_input);
+	    {
+	      error =
+		clib_error_return (0, "unknown input `%U'", format_unformat_error, line_input);
+	      break;
+	    }
 	}
       else
-	return clib_error_return (0, "unknown input `%U'",
-				  format_unformat_error, line_input);
+	{
+	  error = clib_error_return (0, "unknown input `%U'", format_unformat_error, line_input);
+	  break;
+	}
     }
 
   unformat_free (line_input);
-  return 0;
+  return error;
 }
 
 VLIB_CLI_COMMAND (lcp_param_command, static) = {
