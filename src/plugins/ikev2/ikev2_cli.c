@@ -112,10 +112,10 @@ format_ikev2_child_sa (u8 * s, va_list * va)
     }
   s = format (s, "%Utraffic selectors (i):", format_white_space, indent);
   vec_foreach (ts, child->tsi)
-    s = format (s, "%U", format_ikev2_traffic_selector, ts, ts - child->tsi);
+    s = format (s, "%U", format_ikev2_traffic_selector, ts, (u32) (ts - child->tsi));
   s = format (s, "%Utraffic selectors (r):", format_white_space, indent);
   vec_foreach (ts, child->tsr)
-    s = format (s, "%U", format_ikev2_traffic_selector, ts, ts - child->tsr);
+    s = format (s, "%U", format_ikev2_traffic_selector, ts, (u32) (ts - child->tsr));
   return s;
 }
 
@@ -729,8 +729,8 @@ show_ikev2_profile_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
                     format_ikev2_transform_encr_type, p->esp_ts.crypto_alg, p->esp_ts.crypto_key_size,
                     format_ikev2_transform_integ_type, p->esp_ts.integ_alg);
 
-    vlib_cli_output(vm, "  lifetime %d jitter %d handover %d maxdata %d",
-                    p->lifetime, p->lifetime_jitter, p->handover, p->lifetime_maxdata);
+    vlib_cli_output (vm, "  lifetime %ld jitter %d handover %d maxdata %ld", p->lifetime,
+		     p->lifetime_jitter, p->handover, p->lifetime_maxdata);
   }
 
   return 0;

@@ -705,14 +705,13 @@ vl_api_ikev2_profile_set_id_t_handler (vl_api_ikev2_profile_set_id_t * mp)
   int rv = 0;
   vlib_main_t *vm = vlib_get_main ();
   clib_error_t *error;
-  u8 *tmp = format (0, "%s", mp->name);
+  u8 *tmp __clib_vec_auto_free = format (0, "%s", mp->name);
   int data_len = mp->data_len;
   if (data_len > 0 && data_len <= IKEV2_MAX_DATA_LEN)
     {
       u8 *data = vec_new (u8, data_len);
       clib_memcpy (data, mp->data, data_len);
       error = ikev2_set_profile_id (vm, tmp, mp->id_type, data, mp->is_local);
-      vec_free (tmp);
       vec_free (data);
       if (error)
 	{

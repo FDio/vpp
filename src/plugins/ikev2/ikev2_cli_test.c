@@ -87,7 +87,7 @@ test_ikev2_delete_failure (vlib_main_t *vm, cli_ctx_t *ctx)
 	  ikev2_test_available_buffers (vm) != available)
 	{
 	  error =
-	    clib_error_return (0, "role %d: rc %d, SAs %u, available buffers %u/%u", initiator, rc,
+	    clib_error_return (0, "role %d: rc %d, SAs %wu, available buffers %u/%u", initiator, rc,
 			       pool_elts (km->sas), ikev2_test_available_buffers (vm), available);
 	  goto done;
 	}
