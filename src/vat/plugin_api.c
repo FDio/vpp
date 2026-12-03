@@ -11,7 +11,7 @@ unformat_sw_if_index (unformat_input_t * input, va_list * args)
 {
   vat_main_t *vam = va_arg (*args, vat_main_t *);
   u32 *result = va_arg (*args, u32 *);
-  u8 *if_name;
+  u8 *if_name __clib_vec_auto_free = 0;
   uword *p;
 
   if (!unformat (input, "%s", &if_name))

@@ -207,7 +207,7 @@ vat_json_print_internal (vat_print_ctx_t * ctx, vat_json_node_t * node)
 	}
       break;
     case VAT_JSON_INT:
-      P ("%d", node->sint);
+      P ("%ld", node->sint);
       break;
     case VAT_JSON_UINT:
       P ("%" PRIu64, node->uint);
@@ -222,7 +222,7 @@ vat_json_print_internal (vat_print_ctx_t * ctx, vat_json_node_t * node)
       P ("\"%U\"", vat_json_format_ip4_address, &node->ip4);
       break;
     case VAT_JSON_IPV6:
-      P ("\"%U\"", vat_json_format_ip6_address, &node->ip6);
+      P ("\"%U\"", vat_json_format_ip6_address, (ip6_address_t *) &node->ip6);
       break;
     default:
       break;

@@ -35,7 +35,7 @@ format_api_error (u8 * s, va_list * args)
   p = hash_get (vam->error_string_by_error_number, -error);
 
   if (p)
-    s = format (s, "%s", p[0]);
+    s = format (s, "%s", (char *) p[0]);
   else
     s = format (s, "%d", error);
   return s;

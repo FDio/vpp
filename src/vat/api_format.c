@@ -554,7 +554,7 @@ format_hex_bytes (u8 * s, va_list * va)
   for (i = 0; i < n_bytes; i++)
     {
       if (!short_form && (i % 32) == 0)
-	s = format (s, "%08x: ", i);
+	s = format (s, "%08wx: ", i);
       s = format (s, "%02x", bytes[i]);
       if (!short_form && ((i + 1) % 32) == 0 && (i + 1) < n_bytes)
 	s = format (s, "\n%U", format_white_space, indent);
@@ -1576,7 +1576,7 @@ unformat_ip6_match (unformat_input_t * input, va_list * args)
   u8 traffic_class = 0;
   u32 traffic_class_val = 0;
   u8 flow_label = 0;
-  u8 flow_label_val;
+  u32 flow_label_val;
   int src = 0, dst = 0;
   ip6_address_t src_val, dst_val;
   int proto = 0;
@@ -1908,7 +1908,7 @@ api_get_first_msg_id (vat_main_t *vam)
 {
   vl_api_get_first_msg_id_t *mp;
   unformat_input_t *i = vam->input;
-  u8 *name;
+  u8 *name __clib_vec_auto_free = 0;
   u8 name_set = 0;
   int ret;
 
@@ -2294,7 +2294,7 @@ macro_sort_cmp (void *a1, void *a2)
 static int
 dump_macro_table (vat_main_t * vam)
 {
-  macro_sort_t *sort_me = 0, *sm;
+  macro_sort_t *sort_me __clib_vec_auto_free = 0, *sm;
   int i;
   hash_pair_t *p;
 
