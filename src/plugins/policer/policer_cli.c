@@ -88,8 +88,8 @@ format_policer_config (u8 *s, va_list *va)
 {
   qos_pol_cfg_params_st *c = va_arg (*va, qos_pol_cfg_params_st *);
 
-  s = format (s, "type %U cir %u eir %u cb %u eb %u\n", format_policer_type, c, c->rb.kbps.cir_kbps,
-	      c->rb.kbps.eir_kbps, c->rb.kbps.cb_bytes, c->rb.kbps.eb_bytes);
+  s = format (s, "type %U cir %u eir %u cb %lu eb %lu\n", format_policer_type, c,
+	      c->rb.kbps.cir_kbps, c->rb.kbps.eir_kbps, c->rb.kbps.cb_bytes, c->rb.kbps.eb_bytes);
   s = format (s, "rate type %U, round type %U\n", format_policer_rate_type, c,
 	      format_policer_round_type, c);
   s = format (s, "conform action %U, exceed action %U, violate action %U\n",
@@ -212,7 +212,7 @@ unformat_policer_cb (unformat_input_t *input, va_list *va)
 {
   qos_pol_cfg_params_st *c = va_arg (*va, qos_pol_cfg_params_st *);
 
-  if (unformat (input, "cb %u", &c->rb.kbps.cb_bytes))
+  if (unformat (input, "cb %lu", &c->rb.kbps.cb_bytes))
     return 1;
   return 0;
 }
@@ -222,7 +222,7 @@ unformat_policer_eb (unformat_input_t *input, va_list *va)
 {
   qos_pol_cfg_params_st *c = va_arg (*va, qos_pol_cfg_params_st *);
 
-  if (unformat (input, "eb %u", &c->rb.kbps.eb_bytes))
+  if (unformat (input, "eb %lu", &c->rb.kbps.eb_bytes))
     return 1;
   return 0;
 }
@@ -758,7 +758,7 @@ show_policer_pools_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cl
 {
   policer_main_t *pm = &policer_main;
 
-  vlib_cli_output (vm, "pool sizes: configs=%d policers=%d", pool_elts (pm->configs),
+  vlib_cli_output (vm, "pool sizes: configs=%wd policers=%wd", pool_elts (pm->configs),
 		   pool_elts (pm->policers));
   return 0;
 }
