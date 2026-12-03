@@ -199,9 +199,8 @@ acl_fa_conn_list_delete_session (acl_main_t * am,
   /* we should never try to delete the session with another thread index */
   if (sess->thread_index != os_get_thread_index ())
     {
-      clib_error
-	("Attempting to delete session belonging to thread %d by thread %d",
-	 sess->thread_index, thread_index);
+      clib_error ("Attempting to delete session belonging to thread %d by thread %wd",
+		  sess->thread_index, thread_index);
     }
   if (FA_SESSION_BOGUS_INDEX != sess->link_prev_idx)
     {

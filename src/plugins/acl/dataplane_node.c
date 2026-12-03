@@ -713,7 +713,7 @@ format_acl_plugin_trace (u8 * s, va_list * args)
 	    t->packet_info[3], t->packet_info[4], t->packet_info[5]);
 
   /* Now also print out the packet_info in a form usable by humans */
-  s = format (s, "\n   %U", format_fa_5tuple, t->packet_info);
+  s = format (s, "\n   %U", format_fa_5tuple, (fa_5tuple_t *) t->packet_info);
   return s;
 }
 
