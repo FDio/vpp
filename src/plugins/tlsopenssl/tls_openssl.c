@@ -754,6 +754,7 @@ static void
 openssl_cleanup_certkey_int_ctx (app_certkey_int_ctx_t *cki)
 {
   X509_free (cki->cert);
+  sk_X509_pop_free (cki->chain, X509_free);
   EVP_PKEY_free (cki->key);
 }
 
@@ -762,12 +763,12 @@ openssl_init_certkey_init_ctx (app_cert_key_pair_t *ckpair,
 			       clib_thread_index_t thread_index)
 {
   app_certkey_int_ctx_t *cki = 0;
+  STACK_OF (X509) *chain = 0;
   EVP_PKEY *pkey;
-  X509 *cert;
+  X509 *cert, *ca;
+  unsigned long err;
   BIO *bio;
 
-  cki =
-    app_certkey_alloc_int_ctx (ckpair, thread_index, CRYPTO_ENGINE_OPENSSL);
   bio = BIO_new (BIO_s_mem ());
   BIO_write (bio, ckpair->cert, vec_len (ckpair->cert));
   cert = PEM_read_bio_X509 (bio, NULL, NULL, NULL);
@@ -775,26 +776,52 @@ openssl_init_certkey_init_ctx (app_cert_key_pair_t *ckpair,
     {
       clib_warning ("unable to parse certificate");
       BIO_free (bio);
-      return 0;
+      goto error;
     }
-  cki->cert = cert;
+  /* Certificates that follow the leaf are its chain */
+  while ((ca = PEM_read_bio_X509 (bio, NULL, NULL, NULL)))
+    {
+      if (!chain)
+	chain = sk_X509_new_null ();
+      if (!sk_X509_push (chain, ca))
+	break;
+    }
   BIO_free (bio);
+  /* Reading should stop at the end of the pem data, other errors mean a malformed certificate */
+  err = ERR_peek_last_error ();
+  if (ca || ERR_GET_LIB (err) != ERR_LIB_PEM || ERR_GET_REASON (err) != PEM_R_NO_START_LINE)
+    {
+      clib_warning ("unable to parse certificate chain");
+      X509_free (ca);
+      goto error;
+    }
+  ERR_clear_error ();
 
   bio = BIO_new (BIO_s_mem ());
   BIO_write (bio, ckpair->key, vec_len (ckpair->key));
   pkey = PEM_read_bio_PrivateKey (bio, NULL, NULL, NULL);
+  BIO_free (bio);
   if (!pkey)
     {
       clib_warning ("unable to parse pkey");
-      BIO_free (bio);
-      return 0;
+      goto error;
     }
-  cki->key = pkey;
-  BIO_free (bio);
 
+  /* Cache the pair only once complete */
+  cki = app_certkey_alloc_int_ctx (ckpair, thread_index, CRYPTO_ENGINE_OPENSSL);
+  cki->cert = cert;
+  cki->chain = chain;
+  cki->key = pkey;
   cki->cleanup_cb = openssl_cleanup_certkey_int_ctx;
 
   return cki;
+
+error:
+  X509_free (cert);
+  sk_X509_pop_free (chain, X509_free);
+  /* Parse errors left on the thread's queue would fail later ssl calls of other connections */
+  ERR_clear_error ();
+  return 0;
 }
 
 static int
@@ -825,8 +852,8 @@ openssl_set_ckpair (SSL *ssl, u32 ckpair_index,
 	}
     }
 
-  SSL_use_certificate (ssl, cki->cert);
-  SSL_use_PrivateKey (ssl, cki->key);
+  if (SSL_use_cert_and_key (ssl, cki->cert, cki->key, cki->chain, 1 /* override */) != 1)
+    return -1;
 
   TLS_DBG (1, "TLS client using ckpair index: %d", ckpair_index);
   return 0;
@@ -1303,6 +1330,7 @@ openssl_ctx_init_client (tls_ctx_t *ctx)
       if (openssl_set_ckpair (oc->ssl, ctx->ckpair_index, ctx->c_thread_index))
 	{
 	  TLS_DBG (1, "Couldn't set client certificate-key pair");
+	  return -1;
 	}
     }
 
@@ -1525,16 +1553,10 @@ openssl_start_listen (tls_ctx_t * lctx)
    */
   if (cki)
     {
-      rv = SSL_CTX_use_certificate (ssl_ctx, cki->cert);
+      rv = SSL_CTX_use_cert_and_key (ssl_ctx, cki->cert, cki->key, cki->chain, 1 /* override */);
       if (rv != 1)
 	{
-	  clib_warning ("unable to use SSL certificate");
-	  goto err;
-	}
-      rv = SSL_CTX_use_PrivateKey (ssl_ctx, cki->key);
-      if (rv != 1)
-	{
-	  clib_warning ("unable to use SSL PrivateKey");
+	  clib_warning ("unable to use SSL certificate/key pair");
 	  goto err;
 	}
     }
@@ -1616,23 +1638,10 @@ openssl_server_async_cert_cb (app_crypto_async_reply_t *reply)
 	}
     }
 
-  /* Set the certificate and private key */
-  if (SSL_use_certificate (oc->ssl, cki->cert) != 1)
+  /* Set the certificate, its chain and the private key, which must match the certificate */
+  if (SSL_use_cert_and_key (oc->ssl, cki->cert, cki->key, cki->chain, 1 /* override */) != 1)
     {
-      TLS_DBG (1, "Failed to set certificate");
-      goto error;
-    }
-
-  if (SSL_use_PrivateKey (oc->ssl, cki->key) != 1)
-    {
-      TLS_DBG (1, "Failed to set private key");
-      goto error;
-    }
-
-  /* Verify that the private key matches the certificate */
-  if (SSL_check_private_key (oc->ssl) != 1)
-    {
-      TLS_DBG (1, "Private key does not match certificate");
+      TLS_DBG (1, "Failed to set certificate and private key");
       goto error;
     }
 

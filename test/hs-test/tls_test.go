@@ -21,7 +21,8 @@ func init() {
 	RegisterTlsTests(TlsAlpMatchTest, TlsAlpnOverlapMatchTest, TlsAlpnServerPriorityMatchTest, TlsAlpnMismatchTest,
 		TlsAlpnEmptyServerListTest, TlsAlpnEmptyClientListTest, TlsCrlRejectThenAllowTest,
 		TlsPicotlsAlpnEmptyServerListTest, TlsPicotlsAlpnEmptyClientListTest, TlsPeerCertCloseTest, TlsIpSanTest,
-		TlsDtlsLostFlightTest, TlsDtlsPeerCloseTest, TlsServerNameTest)
+		TlsDtlsLostFlightTest, TlsDtlsPeerCloseTest, TlsServerNameTest, TlsCertChainTest,
+		TlsCertKeyMismatchTest)
 	RegisterTlsTapTests(TlsFinDrainTest)
 	RegisterVethStartupTests(TlsUseTestCertInCaTest)
 }
@@ -65,6 +66,35 @@ func TlsIpSanTest(s *TlsSuite) {
 		o = clientVpp.Vppctl(client + hostname)
 		AssertContains(o, "connect error failed tls handshake")
 	}
+}
+
+// The server sends the intermediate CA that follows the leaf in its cert/key pair, so a client
+// that only trusts the root can verify it
+func TlsCertChainTest(s *TlsSuite) {
+	serverVpp := s.Containers.ServerVpp.VppInstance
+	clientVpp := s.Containers.ClientVpp.VppInstance
+	serverIP := s.Interfaces.Server.Ip4AddressString()
+	uri := "tls://" + JoinHostPort(serverIP, s.Ports.Port1)
+	a := s.CreateTlsChainTestArtifacts("tls-chain", serverIP, s.Containers.ServerVpp, s.Containers.ClientVpp)
+
+	o := serverVpp.Vppctl("test tls server cert " + a.ServerCert + " key " + a.ServerKey + " uri " + uri)
+	AssertContains(o, "server started")
+	o = clientVpp.Vppctl("test tls client verify peer ca-cert " + a.CaCert + " uri " + uri)
+	Log(o)
+	AssertNotContains(o, "connect error")
+	AssertContains(o, "TLS version:")
+}
+
+// A listener whose key doesn't match its certificate fails to start
+func TlsCertKeyMismatchTest(s *TlsSuite) {
+	serverVpp := s.Containers.ServerVpp.VppInstance
+	serverIP := s.Interfaces.Server.Ip4AddressString()
+	uri := "tls://" + JoinHostPort(serverIP, s.Ports.Port1)
+	a := s.CreateTlsChainTestArtifacts("tls-key-mismatch", serverIP, s.Containers.ServerVpp)
+
+	o := serverVpp.Vppctl("test tls server cert " + a.ServerCert + " key " + a.MismatchedKey + " uri " + uri)
+	Log(o)
+	AssertNotContains(o, "server started")
 }
 
 // DTLS must retransmit lost handshake flights once their retransmit timers expire

@@ -17,6 +17,7 @@ typedef struct app_certkey_int_
 {
   void *cert;	    /**< cert of cert chain, possible format X509 */
   void *key;	    /**< key, possible format EVP_PKEY */
+  void *chain;	    /**< certs that follow cert, possible format STACK_OF (X509) */
   u32 ckpair_index; /**< parent certkey */
   app_certkey_cleanup_it_ctx_fn cleanup_cb; /**< cleanup callback */
   clib_thread_index_t thread_index;
