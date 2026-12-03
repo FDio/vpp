@@ -29,12 +29,17 @@ tracenode_feature_cmd_fn (vlib_main_t *vm, unformat_input_t *input,
 			 vnet_get_main (), &sw_if_index))
 	{
 	  if (sw_if_index == 0)
-	    return clib_error_return (0, "Local interface not supported...");
+	    {
+	      unformat_free (line_input);
+	      return clib_error_return (0, "Local interface not supported...");
+	    }
 	}
 
       else
 	break;
     }
+
+  unformat_free (line_input);
 
   if (sw_if_index == ~0)
     return clib_error_return (0, "Software interface required");
