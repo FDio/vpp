@@ -550,13 +550,10 @@ format_wg_peer (u8 * s, va_list * va)
   key_to_base64 (peer->remote.r_public, NOISE_PUBLIC_KEY_LEN, public_key);
   key_to_base64 (peer->remote.r_psk, NOISE_SYMMETRIC_KEY_LEN, preshared_key);
 
-  s = format (
-    s,
-    "[%d] endpoint:[%U->%U] %U keep-alive:%d flags: %d, api-clients count: %d",
-    peeri, format_wg_peer_endpoint, &peer->src, format_wg_peer_endpoint,
-    &peer->dst, format_vnet_sw_if_index_name, vnet_get_main (),
-    peer->wg_sw_if_index, peer->persistent_keepalive_interval, peer->flags,
-    pool_elts (peer->api_clients));
+  s = format (s, "[%d] endpoint:[%U->%U] %U keep-alive:%d flags: %d, api-clients count: %wd", peeri,
+	      format_wg_peer_endpoint, &peer->src, format_wg_peer_endpoint, &peer->dst,
+	      format_vnet_sw_if_index_name, vnet_get_main (), peer->wg_sw_if_index,
+	      peer->persistent_keepalive_interval, peer->flags, pool_elts (peer->api_clients));
   s = format (s, "\n  adj:");
   vec_foreach (adj_index, peer->adj_indices)
     {

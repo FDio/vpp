@@ -59,8 +59,8 @@ format_ip4_udp_header (u8 * s, va_list * args)
 {
   ip4_udp_header_t *hdr4 = va_arg (*args, ip4_udp_header_t *);
 
-  s = format (s, "%U:$U", format_ip4_header, &hdr4->ip4, format_udp_header,
-	      &hdr4->udp);
+  s = format (s, "%U:%U", format_ip4_header, &hdr4->ip4, (u32) sizeof (hdr4->ip4),
+	      format_udp_header, &hdr4->udp, (u32) sizeof (hdr4->udp));
   return (s);
 }
 
@@ -69,8 +69,8 @@ format_ip6_udp_header (u8 *s, va_list *args)
 {
   ip6_udp_header_t *hdr6 = va_arg (*args, ip6_udp_header_t *);
 
-  s = format (s, "%U:$U", format_ip6_header, &hdr6->ip6, format_udp_header,
-	      &hdr6->udp);
+  s = format (s, "%U:%U", format_ip6_header, &hdr6->ip6, (u32) sizeof (hdr6->ip6),
+	      format_udp_header, &hdr6->udp, (u32) sizeof (hdr6->udp));
   return (s);
 }
 
