@@ -1584,7 +1584,7 @@ unformat_dns_reply (unformat_input_t * input, va_list * args)
   if (unformat (input, "%U", unformat_ip6_address, &a6))
     {
       a6_set = 1;
-      if (unformat (input, "%U", unformat_ip4_address, &a6))
+      if (unformat (input, "%U", unformat_ip4_address, &a4))
 	a4_set = 1;
     }
 
@@ -1594,7 +1594,10 @@ unformat_dns_reply (unformat_input_t * input, va_list * args)
 
   /* Must have at least one address */
   if (!(a4_set + a6_set))
-    return 0;
+    {
+      vec_free (name);
+      return 0;
+    }
 
   /* Build a fake DNS cache entry string, one hemorrhoid at a time */
   ce = name_to_labels (name);
@@ -1975,8 +1978,7 @@ format_dns_reply_data (u8 * s, va_list * args)
 
     default:
       if (verbose > 1)
-	s = format (s, "type %d: len %d\n",
-		    (int) clib_net_to_host_u16 (rr->type),
+	s = format (s, "type %d: len %wd\n", (int) clib_net_to_host_u16 (rr->type),
 		    sizeof (*rr) + clib_net_to_host_u16 (rr->rdlength));
       pos += sizeof (*rr) + clib_net_to_host_u16 (rr->rdlength);
       break;
@@ -2136,7 +2138,7 @@ format_dns_cache (u8 * s, va_list * args)
       return s;
     }
 
-  s = format (s, "DNS cache contains %d entries\n", pool_elts (dm->entries));
+  s = format (s, "DNS cache contains %wd entries\n", pool_elts (dm->entries));
 
   if (verbose > 0)
     {
@@ -2191,7 +2193,7 @@ show_dns_cache_command_fn (vlib_main_t * vm,
 {
   dns_main_t *dm = &dns_main;
   int verbose = 0;
-  u8 *name = 0;
+  u8 *name __clib_vec_auto_free = 0;
   f64 now = vlib_time_now (vm);
 
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
@@ -2695,7 +2697,7 @@ test_dns_unfmt_command_fn (vlib_main_t * vm,
 	;
       else if (unformat (input, "verbose"))
 	verbose = 1;
-      else if (unformat (input, "%U", unformat_dns_reply, &dns_reply_data))
+      else if (unformat (input, "%U", unformat_dns_reply, &dns_reply_data, NULL))
 	reply_set = 1;
       else
 	return clib_error_return (0, "unknown input `%U'",
