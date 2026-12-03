@@ -21,24 +21,25 @@ DPDK_MLX_IBV_LINK            ?= static
 # On most of the systems, default value for max lcores is 128
 DPDK_MAX_LCORES              ?=
 
-dpdk_version                 ?= 26.07
+dpdk_version                 ?= 26.11
 dpdk_base_url                ?= http://fast.dpdk.org/rel
 dpdk_tarball                 := dpdk-$(dpdk_version).tar.xz
 
-dpdk_tarball_sha256sum_26.07 := 7141a8b5bad9d7d965483ac0d75317ac0c21dcee1d13d373693c655f9e3fabe6
+dpdk_tarball_sha256sum_26.11 := 392b7be5d830ecd6842ce12f5dbd530f8211c20efebc65e7992dfe15ee32ed33
 
 dpdk_tarball_sha256sum       := $(dpdk_tarball_sha256sum_$(dpdk_version))
 dpdk_url                     := $(dpdk_base_url)/$(dpdk_tarball)
 dpdk_tarball_strip_dirs      := 1
 ifeq ($(shell uname), FreeBSD)
 dpdk_depends		     := $(if $(ARCH_X86_64), ipsec-mb)
+DPDK_MLX_DEFAULT             := n
 else
 dpdk_depends		     := rdma-core $(if $(ARCH_X86_64), ipsec-mb)
-endif
 ifeq ($(rdma-core_version),)
 $(error Missing rdma-core_version)
 endif
 DPDK_MLX_DEFAULT             := $(shell if grep -q "rdma=$(rdma-core_version) dpdk=$(dpdk_version)" mlx_rdma_dpdk_matrix.txt; then echo 'y'; else echo 'n'; fi)
+endif
 DPDK_MLX4_PMD                ?= $(DPDK_MLX_DEFAULT)
 DPDK_MLX5_PMD                ?= $(DPDK_MLX_DEFAULT)
 DPDK_MLX5_COMMON_PMD         ?= $(DPDK_MLX_DEFAULT)
@@ -190,23 +191,23 @@ DPDK_MESON_ARGS = \
 	-Dplatform=$(DPDK_MACHINE) \
 	$(DPDK_MAX_LCORES_FLAG) \
 	--buildtype=$(DPDK_BUILD_TYPE) \
-	-Denable_kmods=false \
 	${DPDK_MLX_CONFIG_FLAG} \
 	"-Dc_args=-I$(dpdk_install_dir)/include" \
 	"-Dc_link_args=-L$(dpdk_install_dir)/lib -L$(dpdk_install_dir)/lib64"
 # The last two options are needed to find dependencies like ipsec-mb for QAT.
 
 PIP_DOWNLOAD_DIR = $(CURDIR)/downloads/
+DPDK_MESON_VERSION ?= 0.61.5
 
 define dpdk_config_cmds
-	cd $(dpdk_build_dir) && \
+	set -o pipefail && cd $(dpdk_build_dir) && \
 	echo "DPDK_MLX_DEFAULT=$(DPDK_MLX_DEFAULT)" > ../../../dpdk_mlx_default.sh && \
 	rm -rf ../dpdk-meson-venv && \
 	mkdir -p ../dpdk-meson-venv && \
 	python3 -m venv ../dpdk-meson-venv && \
 	source ../dpdk-meson-venv/bin/activate && \
-	(if ! ls $(PIP_DOWNLOAD_DIR)meson* ; then pip3 download -d $(PIP_DOWNLOAD_DIR) -f $(DL_CACHE_DIR) meson==0.57.2 setuptools wheel pyelftools; fi) && \
-	pip3 install --no-index --find-links=$(PIP_DOWNLOAD_DIR) meson==0.57.2 pyelftools && \
+	(if ! ls $(PIP_DOWNLOAD_DIR)meson-$(DPDK_MESON_VERSION)* ; then pip3 download -d $(PIP_DOWNLOAD_DIR) -f $(DL_CACHE_DIR) meson==$(DPDK_MESON_VERSION) setuptools wheel pyelftools; fi) && \
+	pip3 install --no-index --find-links=$(PIP_DOWNLOAD_DIR) meson==$(DPDK_MESON_VERSION) pyelftools && \
 	PKG_CONFIG_PATH=$(dpdk_install_dir)/lib/pkgconfig meson setup $(dpdk_src_dir) \
 		$(dpdk_build_dir) \
 		$(DPDK_MESON_ARGS) \
@@ -223,7 +224,7 @@ DPDK_VERBOSE_BUILD = --verbose
 endif
 
 define dpdk_build_cmds
-	cd $(dpdk_build_dir) && \
+	set -o pipefail && cd $(dpdk_build_dir) && \
 	source ../dpdk-meson-venv/bin/activate && \
 	meson compile $(DPDK_VERBOSE_BUILD) -C . | tee $(dpdk_build_log) && \
 	deactivate
