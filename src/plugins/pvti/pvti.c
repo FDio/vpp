@@ -346,8 +346,7 @@ pvti_show_tx_peers_command_fn (vlib_main_t *vm, unformat_input_t *input,
     {
       vec_foreach (ptd, pvti_main.per_thread_data[is_ip6])
 	{
-	  vlib_cli_output (vm, "thread %d (%s)",
-			   ptd - pvti_main.per_thread_data[is_ip6],
+	  vlib_cli_output (vm, "thread %wd (%s)", ptd - pvti_main.per_thread_data[is_ip6],
 			   is_ip6 ? "IPv6" : "IPv4");
 	  pvti_tx_peer_t *peer;
 	  vec_foreach (peer, ptd->tx_peers)
@@ -369,8 +368,7 @@ pvti_show_rx_peers_command_fn (vlib_main_t *vm, unformat_input_t *input,
     {
       vec_foreach (ptd, pvti_main.per_thread_data[is_ip6])
 	{
-	  vlib_cli_output (vm, "thread %d (%s)",
-			   ptd - pvti_main.per_thread_data[is_ip6],
+	  vlib_cli_output (vm, "thread %wd (%s)", ptd - pvti_main.per_thread_data[is_ip6],
 			   is_ip6 ? "IPv6" : "IPv4");
 	  pvti_rx_peer_t *peer;
 	  vec_foreach (peer, ptd->rx_peers)

@@ -159,7 +159,7 @@ pvti_if_admin_up_down (vnet_main_t *vnm, u32 hw_if_index, u32 flags)
   hw_flags =
     (flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP ? VNET_HW_INTERFACE_FLAG_LINK_UP :
 					       0);
-  vnet_hw_interface_set_flags (vnm, hw_if_index, hw_flags);
+  vnet_error_report (vnet_hw_interface_set_flags (vnm, hw_if_index, hw_flags));
 
   return (NULL);
 }
@@ -274,8 +274,8 @@ pvti_if_create (ip_address_t *local_ip, u16 local_port,
       clib_warning ("Not registering the port");
     }
 
-  vnet_hw_interface_set_flags (vnm, pvti_if->hw_if_index,
-			       VNET_HW_INTERFACE_FLAG_LINK_UP);
+  vnet_error_report (
+    vnet_hw_interface_set_flags (vnm, pvti_if->hw_if_index, VNET_HW_INTERFACE_FLAG_LINK_UP));
 
   return 0;
 }
