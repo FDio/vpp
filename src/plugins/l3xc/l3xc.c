@@ -188,7 +188,7 @@ l3xc_cmd (vlib_main_t * vm,
 	  unformat_input_t * main_input, vlib_cli_command_t * cmd)
 {
   unformat_input_t _line_input, *line_input = &_line_input;
-  fib_route_path_t *rpaths = NULL, rpath;
+  fib_route_path_t *rpaths __clib_vec_auto_free = NULL, rpath;
   u32 sw_if_index, is_del, is_ip6;
   dpo_proto_t payload_proto;
   vnet_main_t *vnm;
@@ -219,8 +219,12 @@ l3xc_cmd (vlib_main_t * vm,
 			 unformat_fib_route_path, &rpath, &payload_proto))
 	vec_add1 (rpaths, rpath);
       else
-	return (clib_error_return (0, "unknown input '%U'",
-				   format_unformat_error, line_input));
+	{
+	  clib_error_t *error =
+	    clib_error_return (0, "unknown input '%U'", format_unformat_error, line_input);
+	  unformat_free (line_input);
+	  return error;
+	}
     }
 
   if (~0 == sw_if_index)
@@ -270,9 +274,8 @@ format_l3xc (u8 * s, va_list * args)
   l3xc_t *l3xc = va_arg (*args, l3xc_t *);
   vnet_main_t *vnm = vnet_get_main ();
 
-  s = format (s, "l3xc:[%d]: %U",
-	      l3xc - l3xc_pool, format_vnet_sw_if_index_name,
-	      vnm, l3xc->l3xc_sw_if_index);
+  s = format (s, "l3xc:[%wd]: %U", l3xc - l3xc_pool, format_vnet_sw_if_index_name, vnm,
+	      l3xc->l3xc_sw_if_index);
   s = format (s, "\n");
   if (FIB_NODE_INDEX_INVALID == l3xc->l3xc_pl)
     {
