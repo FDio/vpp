@@ -321,7 +321,7 @@ iavf_virtchnl_req (vlib_main_t *vm, vnet_dev_t *dev, iavf_virtchnl_req_t *r)
 retry:
   if (!iavf_aq_arq_next_acq (vm, dev, &d, &b, 1.0))
     {
-      log_err (ad, "timeout waiting for virtchnl response");
+      log_err (dev, "timeout waiting for virtchnl response");
       return VNET_DEV_ERR_TIMEOUT;
     }
 
