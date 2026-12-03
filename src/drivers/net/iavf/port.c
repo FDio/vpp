@@ -220,7 +220,7 @@ iavf_port_set_rss_class (vlib_main_t *vm, vnet_dev_port_t *port, vnet_dev_rss_cl
 
   if (rv)
     log_err (port->dev, "failed to set rss class %U fields %U: %U", format_vnet_dev_rss_class,
-	     class, format_vnet_dev_rss_fields, f, format_vnet_dev_rv, rv);
+	     class, format_vnet_dev_rss_fields, f.as_u32, format_vnet_dev_rv, rv);
 
   return rv;
 }
@@ -280,7 +280,7 @@ iavf_port_set_rss_tunnel (vlib_main_t *vm, vnet_dev_port_t *port, vnet_dev_rss_c
 	if (rv)
 	  {
 	    log_err (port->dev, "failed to %s rss class %U fields %U: %U", add ? "set" : "remove",
-		     format_vnet_dev_rss_class, class, format_vnet_dev_rss_fields, f,
+		     format_vnet_dev_rss_class, class, format_vnet_dev_rss_fields, f.as_u32,
 		     format_vnet_dev_rv, rv);
 	    return rv;
 	  }
@@ -481,8 +481,7 @@ iavf_port_rx_irq_config (vlib_main_t *vm, vnet_dev_port_t *port, int enable)
   const u32 rxq_map_bits = BITS (im->vecmap[0].rxq_map);
   vnet_dev_rv_t rv;
 
-  log_debug (dev, "intr mode per queue bitmap 0x%x",
-	     ap->intr_mode_per_rxq_bitmap);
+  log_debug (dev, "intr mode per queue bitmap 0x%lx", ap->intr_mode_per_rxq_bitmap);
 
   for (u32 i = 0; i < n_rx_vectors; i++)
     n_intr_mode_queues_per_vector[i] = n_timer_or_queues_per_vector[i] = 0;
@@ -824,8 +823,7 @@ iavf_port_cfg_rxq_int_mode_change (vlib_main_t *vm, vnet_dev_port_t *port,
 	}
     }
 
-  log_debug (dev, "interrupt mode %sbled on %s, new bitmap is 0x%x", ed, qstr,
-	     new);
+  log_debug (dev, "interrupt mode %sbled on %s, new bitmap is 0x%lx", ed, qstr, new);
   return rv;
 }
 
