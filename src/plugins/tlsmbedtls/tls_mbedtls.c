@@ -648,11 +648,6 @@ tls_mbedtls_init (vlib_main_t * vm)
 
   num_threads = 1 /* main thread */  + vtm->n_threads;
 
-  if (tls_init_ca_chain ())
-    {
-      clib_warning ("failed to initialize TLS CA chain");
-      return 0;
-    }
   if (tls_init_mem ())
     {
       clib_warning ("failed to initialize mem");
@@ -675,6 +670,20 @@ tls_mbedtls_init (vlib_main_t * vm)
 VLIB_INIT_FUNCTION (tls_mbedtls_init) =
 {
   .runs_after = VLIB_INITS("tls_init"),
+};
+
+static clib_error_t *
+tls_mbedtls_main_loop_enter (vlib_main_t *vm)
+{
+  /* Load the ca chain only now, as the tls startup config that configures it is parsed after
+   * the init functions run. Don't fail, errors here would skip the remaining functions */
+  if (tls_init_ca_chain ())
+    clib_warning ("failed to initialize TLS CA chain");
+  return 0;
+}
+
+VLIB_MAIN_LOOP_ENTER_FUNCTION (tls_mbedtls_main_loop_enter) = {
+  .runs_before = VLIB_INITS ("start_workers"),
 };
 
 VLIB_PLUGIN_REGISTER () = {
