@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "858714df_c53fed62",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 6
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 3410
+      },
+      "writtenOn": "2026-12-04T05:18:14Z",
+      "side": 1,
+      "message": "We reproduced a null dereference in ip4_rewrite_inline (ip4-midchain node) on VPP 26.10 with DPDK, consistent with the backtrace in this change. Crash reproduces reliably when WireGuard interface MTU is set to ≥9,000 B on a 1,500 B WAN — the resulting ~1,430 B IP fragments require a chained vlib_buffer_t, and the second buffer\u0027s next_buffer pointer is null at the dereference site.\n\nConfig-only workaround that eliminates the crash with no measurable throughput regression:\n\nbuffers { default data-size 16384 }\n\nThis keeps every fragment in a single vlib_buffer_t, bypassing the chained-buffer path entirely. Tested n\u003d10 interleaved A/B at 10 Gbps; all confidence intervals overlap.\n\nHappy to share the full backtrace or test methodology if useful.",
+      "revId": "54fdf1c02710badeef5594108fe97bb35c74992e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
