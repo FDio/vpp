@@ -394,6 +394,9 @@ openssl_async_write_from_fifo_into_ssl (svm_fifo_t *f, SSL *ssl,
 
   wrote = SSL_write (ssl, NULL, 0);
   ossl_check_err_is_fatal (ssl, wrote);
+  /* Nothing written, e.g., the job paused again or the tls fifo is full */
+  if (wrote <= 0)
+    return wrote;
 
   oc->async_ctx.total_async_write -= wrote;
   TLS_DBG (1, "CTX: %p Wrote: %d Remaining: %d", oc, wrote,
@@ -765,6 +768,8 @@ tls_async_handshake_event_handler (void *async_evt, void *unused)
       ERR_error_string (ERR_get_error (), buf);
       TLS_DBG (2, "[SSL_ERROR_SSL]==>CTX: %p EVT: %p EIDX: %d Buf: %s", ctx,
 	       event, event->event_idx, buf);
+      /* Drop the errors not reported, they would fail later calls on other connections */
+      ERR_clear_error ();
       openssl_handle_handshake_failure (ctx);
       return 0;
     }
@@ -782,6 +787,7 @@ tls_async_handshake_event_handler (void *async_evt, void *unused)
 	{
 	  ctx->c_s_index = SESSION_INVALID_INDEX;
 	  tls_disconnect_transport (ctx);
+	  return -1;
 	}
     }
   else
@@ -814,7 +820,8 @@ tls_async_handshake_event_handler (void *async_evt, void *unused)
 
   ctx->flags |= TLS_CONN_F_HS_DONE;
 
-  /* Read early data */
+  /* Read early data. Allocating the app session might have grown the session pool */
+  tls_session = session_get_from_handle (ctx->tls_session_handle);
   openssl_ctx_read_tls (ctx, tls_session);
 
   return 1;
@@ -875,15 +882,15 @@ tls_async_read_event_handler (void *async_evt, void *unused)
     {
       if (err == SSL_ERROR_ZERO_RETURN)
 	goto ev_rd_eof;
+      /* Unrecoverable protocol error. Drop the errors, they would fail later calls on other
+       * connections, and reset the connection */
+      if (PREDICT_FALSE (err == SSL_ERROR_SSL))
+	{
+	  ERR_clear_error ();
+	  goto ev_rd_error;
+	}
       if (SSL_want_async (ssl))
 	return 0;
-      goto ev_rd_done;
-    }
-
-  /* Unrecoverable protocol error. Reset connection */
-  if (PREDICT_FALSE ((read <= 0) && (err == SSL_ERROR_SSL)))
-    {
-      tls_notify_app_io_error (ctx);
       goto ev_rd_done;
     }
 
@@ -911,17 +918,13 @@ tls_async_read_event_handler (void *async_evt, void *unused)
 		tls_notify_app_enqueue (ctx, app_session);
 	      goto ev_rd_eof;
 	    }
-	  /* Unrecoverable protocol error. Reset connection */
-	  if (SSL_get_error (ssl, read) == SSL_ERROR_SSL)
-	    {
-	      TLS_DBG (2, "Unrecoverable protocol error");
-	      goto ev_rd_done;
-	    }
+	  /* Unrecoverable protocol error, the read dropped its errors. Reset connection */
+	  goto ev_rd_error;
 	}
 
       /* If handshake just completed, session may still be in accepting
        * state */
-      if (read >= 0 && app_session->session_state >= SESSION_STATE_READY)
+      if (app_session->session_state >= SESSION_STATE_READY)
 	tls_notify_app_enqueue (ctx, app_session);
     }
 
@@ -938,6 +941,11 @@ ev_rd_done:
 ev_rd_eof:
   ctx->flags &= ~TLS_CONN_F_ASYNC_RD;
   session_transport_closing_notify (&ctx->connection);
+  return 1;
+
+ev_rd_error:
+  ctx->flags &= ~TLS_CONN_F_ASYNC_RD;
+  tls_notify_app_io_error (ctx);
   return 1;
 }
 
@@ -1005,7 +1013,7 @@ tls_async_write_event_handler (void *async_evt, void *unused)
     return 0;
 
   wrote = openssl_async_write_from_fifo_into_ssl (app_tx_fifo, ssl, oc);
-  if (PREDICT_FALSE (!wrote))
+  if (PREDICT_FALSE (wrote <= 0))
     {
       if (SSL_want_async (ssl))
 	{
