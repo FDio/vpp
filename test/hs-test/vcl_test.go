@@ -18,7 +18,7 @@ func init() {
 		VclQuicBidirectionalStreamTest, VclQuicUnidirectionalStreamClientResetTest,
 		VclQuicUnidirectionalStreamServerResetTest, VclQuicBidirectionalStreamClientResetTest,
 		VclQuicBidirectionalStreamServerResetTest, VclQuicClientCloseConnectionTest, VclQuicServerCloseConnectionTest,
-		VclDtlsOverMTUTest, VclRetryAttachTest, VclEpollLtSlowReaderTest)
+		VclDtlsOverMTUTest, VclRetryAttachTest, VclEpollLtSlowReaderTest, VclEpollAddClosedSessionTest)
 	RegisterVclMWTests(VclQuicUnidirectionalStreamsMWTest)
 }
 
@@ -430,4 +430,43 @@ func VclEpollLtSlowReaderTest(s *VclSuite) {
 	Log(o)
 	AssertNil(err, o)
 	AssertContains(o, "received ack from server")
+}
+
+// The client closes right after connecting. The server adds the closed session to epoll, so vcl
+// postpones a disconnect event, and closes it. Vpp's cleanup frees the session before the server's
+// next epoll wait, which must skip the event.
+func VclEpollAddClosedSessionTest(s *VclSuite) {
+	s.SetupAppContainers()
+
+	srvVppCont := s.Containers.ServerVpp
+	srvAppCont := s.Containers.ServerApp
+	srvAppCont.CreateFile("/vcl.conf", getVclConfig(srvVppCont))
+	srvAppCont.AddEnvVar("VCL_CONFIG", "/vcl.conf")
+	serverVethAddress := s.Interfaces.Server.Ip4AddressString()
+
+	srvLog := srvAppCont.GetContainerWorkDir() + "/vcl_test_server.log"
+	srvAppCont.ExecServer(true, WrapCmdWithLineBuffering(
+		fmt.Sprintf("vcl_test_app -s %s -p tcp -C > %s 2>&1", serverVethAddress, srvLog)))
+	srvVppCont.VppInstance.WaitForApp("vcl_test_app", 3)
+
+	cliVppCont := s.Containers.ClientVpp
+	cliAppCont := s.Containers.ClientApp
+	cliAppCont.CreateFile("/vcl.conf", getVclConfig(cliVppCont))
+	cliAppCont.AddEnvVar("VCL_CONFIG", "/vcl.conf")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	o, err := cliAppCont.ExecContext(ctx, true, fmt.Sprintf("vcl_test_app -c %s -p tcp -C", serverVethAddress))
+	Log(o)
+	AssertNil(err, o)
+
+	var oSrv string
+	for range 50 {
+		if oSrv, _ = srvAppCont.Exec(false, "cat %s", srvLog); strings.Contains(oSrv, "exiting") {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	Log("****** Server output:\n%s\n******", oSrv)
+	AssertContains(oSrv, "epoll wait after closed session cleanup returned 0")
 }
