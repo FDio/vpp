@@ -840,6 +840,7 @@ tls_async_read_event_handler (void *async_evt, void *unused)
   /* read event */
   svm_fifo_t *app_rx_fifo, *tls_rx_fifo;
   int read, err;
+  u32 eof_bytes;
 
   app_session = session_get_from_handle (ctx->app_session_handle);
   if ((app_session->flags & SESSION_F_APP_CLOSED))
@@ -861,7 +862,7 @@ tls_async_read_event_handler (void *async_evt, void *unused)
 
   /* continue the paused job */
   read = openssl_async_read_from_ssl_into_fifo (app_rx_fifo, ssl);
-  err = SSL_get_error (oc->ssl, read);
+  err = PREDICT_FALSE (read <= 0) ? SSL_get_error (oc->ssl, read) : SSL_ERROR_NONE;
 
   if (err == SSL_ERROR_WANT_ASYNC)
     {
@@ -872,6 +873,8 @@ tls_async_read_event_handler (void *async_evt, void *unused)
 
   if (read <= 0)
     {
+      if (err == SSL_ERROR_ZERO_RETURN)
+	goto ev_rd_eof;
       if (SSL_want_async (ssl))
 	return 0;
       goto ev_rd_done;
@@ -894,16 +897,26 @@ tls_async_read_event_handler (void *async_evt, void *unused)
   /* Try to read more data */
   while (read > 0)
     {
-      read = openssl_read_from_ssl_into_fifo (app_rx_fifo, ctx, max_len);
+      read = openssl_read_from_ssl_into_fifo (app_rx_fifo, ctx, max_len, &eof_bytes);
+
       if (!read)
 	goto ev_rd_done;
-
-      /* Unrecoverable protocol error. Reset connection */
-      if (PREDICT_FALSE ((read < 0) &&
-			 (SSL_get_error (ssl, read) == SSL_ERROR_SSL)))
+      if (PREDICT_FALSE (read < 0))
 	{
-	  TLS_DBG (2, "Unrecoverable protocol error");
-	  goto ev_rd_done;
+	  if (read == TLSO_READ_BLOCKED)
+	    goto ev_rd_done;
+	  if (read == TLSO_READ_EOF)
+	    {
+	      if (eof_bytes && app_session->session_state >= SESSION_STATE_READY)
+		tls_notify_app_enqueue (ctx, app_session);
+	      goto ev_rd_eof;
+	    }
+	  /* Unrecoverable protocol error. Reset connection */
+	  if (SSL_get_error (ssl, read) == SSL_ERROR_SSL)
+	    {
+	      TLS_DBG (2, "Unrecoverable protocol error");
+	      goto ev_rd_done;
+	    }
 	}
 
       /* If handshake just completed, session may still be in accepting
@@ -916,9 +929,15 @@ ev_rd_done:
   /* read done */
   ctx->flags &= ~TLS_CONN_F_ASYNC_RD;
 
-  if ((SSL_pending (ssl) > 0) || svm_fifo_max_dequeue_cons (tls_rx_fifo))
+  if (svm_fifo_max_dequeue_cons (tls_rx_fifo) ||
+      (read == TLSO_READ_BLOCKED ? SSL_has_pending (ssl) : SSL_pending (ssl) > 0))
     tls_add_vpp_q_builtin_rx_evt (tls_session);
 
+  return 1;
+
+ev_rd_eof:
+  ctx->flags &= ~TLS_CONN_F_ASYNC_RD;
+  session_transport_closing_notify (&ctx->connection);
   return 1;
 }
 

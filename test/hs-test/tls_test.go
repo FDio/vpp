@@ -1,7 +1,12 @@
 package main
 
 import (
+	"bytes"
+	"crypto/tls"
+	"fmt"
+	"io"
 	"net"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -25,7 +30,7 @@ func init() {
 		TlsPicotlsAlpnEmptyServerListTest, TlsPicotlsAlpnEmptyClientListTest, TlsPeerCertCloseTest, TlsIpSanTest,
 		TlsDtlsLostFlightTest, TlsDtlsPeerCloseTest, TlsServerNameTest, TlsCertChainTest,
 		TlsCertKeyMismatchTest)
-	RegisterTlsTapTests(TlsFinDrainTest)
+	RegisterTlsTapTests(TlsFinDrainTest, Tls12PeerCloseNotifyTest, Tls13PeerCloseNotifyTest)
 	RegisterVethStartupTests(TlsUseTestCertInCaTest)
 }
 
@@ -276,6 +281,124 @@ func TlsFinDrainTest(s *TlsTapSuite) {
 	}).WithTimeout(30 * time.Second).WithPolling(100 * time.Millisecond).
 		Should(ContainSubstring("received bytes 16777216"))
 	AssertContains(stats, "accepted connections 16")
+}
+
+// Go TLS also accepts a bare TCP FIN at a record boundary. Keep it distinct
+// from a close_notify so the test can require the alert before the FIN.
+type rawTlsCloseNotifyConn struct {
+	net.Conn
+	pending *bytes.Buffer
+}
+
+func (c *rawTlsCloseNotifyConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if err == io.EOF {
+		err = fmt.Errorf("TCP EOF before TLS close_notify")
+	}
+	return n, err
+}
+
+func (c *rawTlsCloseNotifyConn) Write(p []byte) (int, error) {
+	if c.pending != nil {
+		return c.pending.Write(p)
+	}
+	return c.Conn.Write(p)
+}
+
+func Tls12PeerCloseNotifyTest(s *TlsTapSuite) {
+	tlsPeerCloseNotify(s, tls.VersionTLS12)
+}
+
+func Tls13PeerCloseNotifyTest(s *TlsTapSuite) {
+	tlsPeerCloseNotify(s, tls.VersionTLS13)
+}
+
+func tlsPeerCloseNotify(s *TlsTapSuite, version uint16) {
+	const timeout = 10 * time.Second
+	server := s.Containers.ServerVpp.VppInstance
+	serverIf := s.Interfaces.Server
+	address := JoinHostPort(serverIf.Ip4AddressString(), s.Ports.Port1)
+	cmd := "test tls server uri tls://" + address
+	// TLS 1.3 can send the remaining echo after the peer's close_notify.
+	if version == tls.VersionTLS13 {
+		cmd += " echo"
+	} else {
+		AssertEmpty(server.Vppctl("tls openssl set-tls max-pipelines 2"))
+	}
+	AssertContains(server.Vppctl(cmd), "server started")
+	listeners := server.Vppctl("show session")
+
+	// The TAP bridge has no address for a Linux client by default.
+	clientPrefix, err := serverIf.Ip4AddrAllocator.NewIp4InterfaceAddress(serverIf.NetworkNumber)
+	AssertNil(err)
+	output, err := exec.Command("ip", "addr", "add", clientPrefix, "dev", serverIf.Bridge).CombinedOutput()
+	AssertNil(err, string(output))
+	defer func() {
+		output, err := exec.Command("ip", "addr", "del", clientPrefix, "dev", serverIf.Bridge).CombinedOutput()
+		AssertNil(err, string(output))
+	}()
+
+	socket, err := net.DialTimeout("tcp4", address, timeout)
+	AssertNil(err)
+	raw := socket.(*net.TCPConn)
+	defer raw.Close()
+	AssertNil(raw.SetReadBuffer(32 << 10))
+	AssertNil(raw.SetWriteBuffer(1 << 20))
+	AssertNil(raw.SetDeadline(time.Now().Add(timeout)))
+	wire := &rawTlsCloseNotifyConn{Conn: raw}
+	conn := tls.Client(wire, &tls.Config{
+		InsecureSkipVerify: true,
+		MinVersion:         version,
+		MaxVersion:         version,
+	})
+	data := bytes.Repeat([]byte("TLS data before close_notify\n"), 1<<15)
+	write := func(p []byte) {
+		n, err := conn.Write(p)
+		AssertNil(err)
+		AssertEqual(len(p), n)
+	}
+	checkReceived := func(size int) {
+		Eventually(func() string { return server.Vppctl("show test tls server") }, timeout, 100*time.Millisecond).
+			Should(MatchRegexp(fmt.Sprintf(`(?m)^received bytes %d\r?$`, size)))
+	}
+	if version == tls.VersionTLS12 {
+		// Give OpenSSL both final records in a single TCP write so read-ahead
+		// can consume the alert along with the last application record.
+		prefix := len(data) - 64
+		write(data[:prefix])
+		checkReceived(prefix)
+		var records bytes.Buffer
+		wire.pending = &records
+		write(data[prefix:])
+		AssertNil(conn.CloseWrite(), "build close_notify while TCP stays open")
+		wire.pending = nil
+		AssertNil(raw.SetWriteDeadline(time.Now().Add(timeout)))
+		_, err = records.WriteTo(raw)
+		AssertNil(err)
+	} else {
+		write(data)
+		AssertNil(conn.CloseWrite(), "send close_notify while TCP stays open")
+	}
+
+	AssertNil(raw.SetReadDeadline(time.Now().Add(timeout)))
+	reply, err := io.ReadAll(conn)
+	AssertNil(err, "expected the server's close_notify while client TCP stays open")
+	if version == tls.VersionTLS13 {
+		AssertEqual(len(data), len(reply))
+		Expect(bytes.Equal(data, reply)).To(BeTrue(), "server echoed all plaintext")
+	} else {
+		AssertEqual(0, len(reply))
+	}
+
+	AssertNil(raw.SetReadDeadline(time.Now().Add(timeout)))
+	var trailing [1]byte
+	n, err := raw.Read(trailing[:])
+	AssertEqual(0, n)
+	AssertEqual(io.EOF, err, "TCP FIN follows the server's close_notify")
+	AssertNil(raw.Close())
+	checkReceived(len(data))
+	Eventually(func() string { return server.Vppctl("show session") }, 20*time.Second, 100*time.Millisecond).
+		Should(Equal(listeners), "server cleaned up the accepted session")
 }
 
 func tlsCmd(cmd string, engine tlsTestEngine) string {

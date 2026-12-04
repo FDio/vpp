@@ -29,6 +29,9 @@
 #define TLSO_TIMER_MAX_TICKS 2047
 #define TLSO_TIMER_INVALID   ((u32) ~0)
 
+#define TLSO_READ_EOF	  (-2)
+#define TLSO_READ_BLOCKED (-3)
+
 /* Openssl reports errors on a per thread queue that SSL_get_error checks before the call's
  * result. Errors left there would make later calls of other connections look fatal */
 #define ossl_check_err_is_fatal(_ssl, _rv)                                                         \
@@ -126,8 +129,7 @@ clib_error_t *tls_openssl_api_init (vlib_main_t * vm);
 int tls_openssl_set_ciphers (char *ciphers);
 int openssl_provider_register (char *name);
 int vpp_openssl_is_inflight (tls_ctx_t * ctx);
-int openssl_read_from_ssl_into_fifo (svm_fifo_t *f, tls_ctx_t *ctx,
-				     u32 max_len);
+int openssl_read_from_ssl_into_fifo (svm_fifo_t *f, tls_ctx_t *ctx, u32 max_len, u32 *eof_bytes);
 void openssl_handle_handshake_failure (tls_ctx_t *ctx);
 void openssl_timer_stop (openssl_ctx_t *oc);
 void openssl_dtls_timer_update (openssl_ctx_t *oc);
