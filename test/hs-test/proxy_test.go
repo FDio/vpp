@@ -37,7 +37,8 @@ func init() {
 	RegisterVppProxyTests(VppProxyHttpGetTcpTest, VppProxyHttpGetTlsTest, VppProxyHttpPutTcpTest, VppProxyHttpPutTlsTest,
 		VppConnectProxyGetTest, VppConnectProxyPutTest, VppHttpsConnectProxyGetTest, VppH2ConnectProxyGetTest,
 		VppH2ConnectProxyPutTest, VppConnectProxyStressTest, VppConnectProxyHttp1FinDrainTcpTest,
-		VppHttpsConnectProxyHttp1FinDrainTcpTest, VppConnectProxyHttp1ClientFinDrainTcpTest)
+		VppHttpsConnectProxyHttp1FinDrainTcpTest, VppConnectProxyHttp1ClientFinDrainTcpTest,
+		VppHttpsConnectProxyHttp1ClientEofDrainTest)
 	RegisterVppProxyMWTests(VppProxyHttpGetTcpMWTest, VppProxyHttpGetTcpStartupConfigMWTest, VppProxyHttpPutTcpMWTest, VppProxyTcpIperfMWTest,
 		VppProxyUdpIperfMWTest, VppConnectProxyStressMWTest, VppConnectProxyConnectionFailedMWTest,
 		VppConnectProxyHttp3StopSendingAfterFinMWTest)
@@ -74,7 +75,7 @@ func init() {
 	var tcpConfig Stanza
 	tcpConfig.NewStanza("tcp").Append("closewait-time 60").Append("timewait-time 5").Close()
 	SetVppProxyTestStartupConfig(tcpConfig, VppConnectProxyHttp1FinDrainTcpTest, VppHttpsConnectProxyHttp1FinDrainTcpTest,
-		VppConnectProxyHttp1ClientFinDrainTcpTest)
+		VppConnectProxyHttp1ClientFinDrainTcpTest, VppHttpsConnectProxyHttp1ClientEofDrainTest)
 }
 
 func VppProxyHttpGetTcpMWTest(s *VppProxySuite) {
@@ -2186,6 +2187,14 @@ func (c tlsCloseNotifyConn) Read(p []byte) (int, error) {
 }
 
 func VppConnectProxyHttp1ClientFinDrainTcpTest(s *VppProxySuite) {
+	vppConnectProxyHttp1ClientDrain(s, false)
+}
+
+func VppHttpsConnectProxyHttp1ClientEofDrainTest(s *VppProxySuite) {
+	vppConnectProxyHttp1ClientDrain(s, true)
+}
+
+func vppConnectProxyHttp1ClientDrain(s *VppProxySuite, useTLS bool) {
 	const timeout = 30 * time.Second
 	vpp := s.Containers.VppProxy.VppInstance
 	proxyAddr := net.JoinHostPort(s.VppProxyAddr(), fmt.Sprint(s.Ports.Proxy))
@@ -2193,7 +2202,11 @@ func VppConnectProxyHttp1ClientFinDrainTcpTest(s *VppProxySuite) {
 	// Exceed the target receive window and 64 KiB proxy FIFO while leaving
 	// room for EOF to reach HTTP while the target is idle.
 	payload := bytes.Repeat([]byte("client data before EOF"), 16<<10)
-	Log(vpp.Vppctl("test proxy server fifo-size 64k max-fifo-size 64k server-uri http://%s", proxyAddr))
+	proxyScheme := "http"
+	if useTLS {
+		proxyScheme = "https"
+	}
+	Log(vpp.Vppctl("test proxy server fifo-size 64k max-fifo-size 64k server-uri %s://%s", proxyScheme, proxyAddr))
 	listenerSessions := vpp.Vppctl("show session")
 
 	allowRead := make(chan struct{})
@@ -2237,9 +2250,19 @@ func VppConnectProxyHttp1ClientFinDrainTcpTest(s *VppProxySuite) {
 	defer tcp.Close()
 	AssertNil(tcp.SetDeadline(time.Now().Add(timeout)))
 	transportEOF := `(?m)\[T\][^\n]*->` + regexp.QuoteMeta(tcp.LocalAddr().String()) + `[ \t]+CLOSE_WAIT[ \t]+[1-9][0-9]*[ \t]+[0-9]+[ \t]*\r?$`
-	_, err = fmt.Fprintf(tcp, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", targetAddr, targetAddr)
+	var conn net.Conn = tcp
+	closeWrite := tcp.CloseWrite
+	if useTLS {
+		secure := tls.Client(tlsCloseNotifyConn{tcp}, &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"http/1.1"}})
+		AssertNil(secure.Handshake())
+		conn = secure
+		// Send close_notify while keeping the underlying TCP write side open.
+		closeWrite = secure.CloseWrite
+		transportEOF = `(?m)\[TLS\][^\n]*[ \t]CLOSING[ \t]+[1-9][0-9]*[ \t]+[0-9]+[ \t]*\r?$`
+	}
+	_, err = fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", targetAddr, targetAddr)
 	AssertNil(err)
-	reader := bufio.NewReader(tcp)
+	reader := bufio.NewReader(conn)
 	response, err := http.ReadResponse(reader, &http.Request{Method: http.MethodConnect})
 	AssertNil(err)
 	AssertEqual("HTTP/1.1", response.Proto)
@@ -2253,9 +2276,9 @@ func VppConnectProxyHttp1ClientFinDrainTcpTest(s *VppProxySuite) {
 		AssertFail("timed out waiting for the TCP target to accept")
 	}
 	AssertNil(tcp.SetWriteDeadline(time.Now().Add(timeout)))
-	_, err = io.Copy(tcp, bytes.NewReader(payload))
+	_, err = io.Copy(conn, bytes.NewReader(payload))
 	AssertNil(err, "write tunnel payload")
-	AssertNil(tcp.CloseWrite(), "send client EOF")
+	AssertNil(closeWrite(), "send client EOF")
 	Eventually(func() string { return vpp.Vppctl("show session verbose 1") }, timeout, 100*time.Millisecond).
 		Should(And(
 			MatchRegexp(`\[H1\][^\n]*[ \t]TRANSPORT-CLOSED?[ \t]*[1-9][0-9]*[ \t]`),
