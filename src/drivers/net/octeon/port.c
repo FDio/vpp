@@ -433,6 +433,8 @@ oct_port_cq_irqs_register (vnet_dev_port_t *port)
       };
       h[v].fn = oct_cq_irq_handler;
       h[v].data = &cp->cq_irq[q];
+      /* called from the main loop, not deferred to the device process like ROC handlers */
+      cd->common.msix_direct = clib_bitmap_set (cd->common.msix_direct, v, 1);
       q++;
     }
 
