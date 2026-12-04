@@ -484,7 +484,11 @@ segment_manager_init_first (segment_manager_t * sm)
 
 	  fs = segment_manager_get_segment (sm, fs_index);
 	  if (i == 0)
-	    sm->event_queue = segment_manager_alloc_queue (fs, props);
+	    {
+	      sm->event_queue = segment_manager_alloc_queue (fs, props);
+	      if (!sm->event_queue)
+		return SESSION_E_ALLOC;
+	    }
 
 	  fifo_segment_preallocate_fifo_pairs (fs,
 					       props->rx_fifo_size,
@@ -506,6 +510,8 @@ segment_manager_init_first (segment_manager_t * sm)
 
   fs = segment_manager_get_segment (sm, fs_index);
   sm->event_queue = segment_manager_alloc_queue (fs, props);
+  if (!sm->event_queue)
+    return SESSION_E_ALLOC;
 
   if (props->prealloc_fifo_hdrs)
     {
@@ -1050,6 +1056,12 @@ segment_manager_alloc_queue (fifo_segment_t * segment,
   cfg->ring_cfgs = rc;
 
   q = fifo_segment_msg_q_alloc (segment, 0, cfg);
+  if (!q)
+    {
+      clib_warning ("event queue of size %u does not fit in segment of size %U", props->evt_q_size,
+		    format_memory_size, fifo_segment_size (segment));
+      return 0;
+    }
 
   if (props->use_mq_eventfd)
     {
