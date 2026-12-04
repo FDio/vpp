@@ -100,6 +100,12 @@ clib_macro_eval (clib_macro_main_t * mm, i8 * s, i32 complain, u16 level,
 	{
 	case '\\':
 	  s++;
+	  /* a trailing backslash escapes nothing, keep it */
+	  if (*s == 0)
+	    {
+	      vec_add1 (rv, '\\');
+	      break;
+	    }
 	  /* fallthrough */
 
 	default:
