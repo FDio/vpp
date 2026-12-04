@@ -23,7 +23,7 @@ func init() {
 		TlsAlpnEmptyServerListTest, TlsAlpnEmptyClientListTest, TlsCrlRejectThenAllowTest,
 		TlsPicotlsAlpnEmptyServerListTest, TlsPicotlsAlpnEmptyClientListTest, TlsPeerCertCloseTest, TlsIpSanTest,
 		TlsDtlsLostFlightTest, TlsDtlsPeerCloseTest, TlsServerNameTest, TlsCertChainTest,
-		TlsCertKeyMismatchTest)
+		TlsCertKeyMismatchTest, TlsAsyncCertTest)
 	RegisterTlsTapTests(TlsFinDrainTest)
 	RegisterVethStartupTests(TlsUseTestCertInCaTest)
 }
@@ -165,6 +165,26 @@ func tlsServerName(serverVpp, clientVpp *VppInstance, uri string, a TlsCrlTestAr
 	Log(o)
 	AssertContains(o, "accepted connections 1")
 	AssertContains(o, "server name "+tlsTestServerName)
+}
+
+// A listener without a cert asks the app for one only once, and the handshake resumes with it
+func TlsAsyncCertTest(s *TlsSuite) {
+	serverVpp := s.Containers.ServerVpp.VppInstance
+	clientVpp := s.Containers.ClientVpp.VppInstance
+	uri := "tls://" + JoinHostPort(s.Interfaces.Server.Ip4AddressString(), s.Ports.Port1)
+	a := s.CreateTlsTestArtifacts("tls-async-cert", tlsTestServerName, nil, []string{tlsTestServerName},
+		s.Containers.ServerVpp, s.Containers.ClientVpp)
+
+	o := serverVpp.Vppctl("test tls server async-cert cert " + a.ServerCert + " key " + a.ServerKey + " uri " + uri)
+	AssertContains(o, "server started")
+	o = clientVpp.Vppctl("test tls client verify hostname ca-cert " + a.CaCert + " uri " + uri +
+		" hostname " + tlsTestServerName)
+	Log(o)
+	AssertContains(o, "TLS version: 1.3")
+	o = serverVpp.Vppctl("show test tls server")
+	Log(o)
+	AssertContains(o, "accepted connections 1")
+	AssertContains(o, "async cert requests 1")
 }
 
 func TlsPeerCertCloseTest(s *TlsSuite) {
