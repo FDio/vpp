@@ -1040,6 +1040,36 @@ vlib_thread_stack_init (uword thread_index)
 #define PATH_MAX 4096
 #endif
 
+static clib_error_t *
+unix_config_before_plugins (vlib_main_t *vm, u8 *startup_config)
+{
+  vlib_global_main_t *vgm = vlib_get_global_main ();
+  unformat_input_t input, unix_input;
+  clib_error_t *error;
+  u8 *s, *v;
+
+  unformat_init_vector (&input, vec_dup (startup_config));
+  unformat_init (&unix_input, 0, 0);
+
+  while (unformat (&input, "%s %v", &s, &v))
+    {
+      if (strcmp ((char *) s, "unix") == 0)
+	{
+	  if (vec_len (unix_input.buffer) > 0)
+	    vec_add1 (unix_input.buffer, ' ');
+	  vec_add (unix_input.buffer, v, vec_len (v));
+	}
+      vec_free (s);
+      vec_free (v);
+    }
+
+  unformat_free (&input);
+  hash_set1 (vgm->init_functions_called, unix_config);
+  error = unix_config (vm, &unix_input);
+  unformat_free (&unix_input);
+  return error;
+}
+
 int
 vlib_unix_main (int argc, char *argv[], u8 *startup_config)
 {
@@ -1109,13 +1139,22 @@ vlib_unix_main (int argc, char *argv[], u8 *startup_config)
       unformat_free (&input);
     }
 
+  if (vgm->init_functions_called == 0)
+    vgm->init_functions_called = hash_create (0, /* value bytes */ 0);
+
+  /* daemonize before plugin constructors run, the child does not inherit
+   * memory they mark with madvise (MADV_DONTFORK) */
+  if ((e = unix_config_before_plugins (vm, startup_config)))
+    {
+      clib_error_report (e);
+      return 1;
+    }
+
   i = vlib_plugin_early_init (vm);
   if (i)
     return i;
 
   unformat_init_vector (&input, vec_dup (startup_config));
-  if (vgm->init_functions_called == 0)
-    vgm->init_functions_called = hash_create (0, /* value bytes */ 0);
   e = vlib_call_all_config_functions (vm, &input, 1 /* early */ );
   if (e != 0)
     {
