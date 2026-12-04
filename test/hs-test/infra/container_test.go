@@ -73,11 +73,12 @@ func newArchiveTestContainer(t *testing.T, dest, content string, mode int64, sta
 
 func TestContainerStart(t *testing.T) {
 	const (
-		apiVersion = "1.47"
-		created    = `{"State":{"Status":"created"}}`
-		restarting = `{"State":{"Status":"restarting","Running":true,"Restarting":true}}`
-		running    = `{"State":{"Status":"running","Running":true}}`
-		exited     = `{"State":{"Status":"exited","ExitCode":7}}`
+		apiVersion        = "1.47"
+		created           = `{"State":{"Status":"created"}}`
+		restarting        = `{"State":{"Status":"restarting","Running":true,"Restarting":true}}`
+		running           = `{"State":{"Status":"running","Running":true,"StartedAt":"2000-01-01T00:00:30Z"}}`
+		exited            = `{"State":{"Status":"exited","ExitCode":7}}`
+		startPastDeadline = containerStartupTimeout + time.Second
 	)
 	for _, test := range []struct {
 		name          string
@@ -105,10 +106,18 @@ func TestContainerStart(t *testing.T) {
 		{name: "missing container", inspectStatus: http.StatusNotFound, wantError: []string{"Docker inspect failed", "No such container", "state unavailable"}},
 		{name: "inspect error", inspectStatus: http.StatusInternalServerError, wantError: []string{"Docker inspect failed", "daemon unavailable"}},
 		{name: "missing state", states: []string{`{}`}, wantError: []string{"Docker inspect response has no container state"}},
-		{name: "start error", startStatus: http.StatusInternalServerError, states: []string{created},
-			wantError: []string{"Docker start failed", "failed to start process", `state="created"`}},
-		{name: "Docker start request times out", states: []string{created}, startDelay: 31 * time.Second, elapsed: 30 * time.Second,
+		{name: "start error with running container", startStatus: http.StatusInternalServerError, states: []string{running},
+			wantError: []string{"Docker start failed", "failed to start process", `state="running"`}},
+		{name: "Docker start request times out", states: []string{created}, startDelay: startPastDeadline, elapsed: containerStartupTimeout,
 			wantError: []string{"Docker start failed after 30s", "context deadline exceeded", `state="created"`}},
+		{name: "running after Docker start request times out", states: []string{running},
+			startDelay: startPastDeadline, elapsed: containerStartupTimeout},
+		{name: "Docker state error after start request times out", states: []string{`{"State":{"Status":"running","Running":true,"Error":"runtime failure"}}`},
+			startDelay: startPastDeadline, elapsed: containerStartupTimeout,
+			wantError: []string{"context deadline exceeded", `Docker error="runtime failure"`}},
+		{name: "OOM after Docker start request times out", states: []string{`{"State":{"Status":"running","Running":true,"OOMKilled":true}}`},
+			startDelay: startPastDeadline, elapsed: containerStartupTimeout,
+			wantError: []string{"context deadline exceeded", "OOM killed=true"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -193,6 +202,9 @@ func TestContainerStart(t *testing.T) {
 				if len(test.wantError) == 0 {
 					if err != nil || logRequests != 0 {
 						t.Errorf("Start returned %v and requested logs %d times", err, logRequests)
+					}
+					if c.startupDiagnosticsAttempted {
+						t.Error("successful start should allow later failure log collection")
 					}
 					return
 				}

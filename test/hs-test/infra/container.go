@@ -283,7 +283,6 @@ func (c *Container) Start() error {
 	}
 
 	// Give diagnostics their own deadline so they are available after a startup timeout.
-	c.startupDiagnosticsAttempted = true
 	diagnosticCtx, cancelDiagnostics := context.WithTimeout(c.ctx, containerStartupDiagnostics)
 	defer cancelDiagnostics()
 	if startErr != nil {
@@ -292,6 +291,12 @@ func (c *Container) Start() error {
 		state, inspectErr = c.inspectState(diagnosticCtx)
 		if inspectErr != nil {
 			err = fmt.Errorf("%w (could not inspect state: %v)", err, inspectErr)
+		} else if errors.Is(startErr, context.DeadlineExceeded) &&
+			state.Status == containerTypes.StateRunning && state.Error == "" && !state.OOMKilled {
+			deadline, _ := ctx.Deadline()
+			Log("Docker start for container %s (%s) timed out after %s. Inspection confirmed it is running (request deadline=%s, Docker StartedAt=%s)",
+				c.Name, c.ID, startElapsed.Round(time.Millisecond), deadline.UTC().Format(time.RFC3339Nano), state.StartedAt)
+			return nil
 		}
 	}
 
@@ -301,6 +306,7 @@ func (c *Container) Start() error {
 			state.Status, state.ExitCode, state.Error, state.OOMKilled)
 	}
 	err = fmt.Errorf("container %s (%s) startup failed: %w (%s)", c.Name, c.ID, err, details)
+	c.startupDiagnosticsAttempted = true
 	logs, logErr := c.log(diagnosticCtx, 20)
 	if logErr != nil {
 		logs += fmt.Sprintf("\nDocker logs error: %v", logErr)
