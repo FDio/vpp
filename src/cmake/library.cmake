@@ -95,6 +95,10 @@ macro(add_vpp_library lib)
     vpp_add_api_files(${lib} core vpp ${ARG_API_FILES})
     foreach(file ${ARG_API_FILES})
       get_filename_component(dir ${file} DIRECTORY)
+      # files of another component are installed by that component
+      if(dir MATCHES "^\\.\\.(/|$)")
+	continue()
+      endif()
       # the headers of a file which more than one library lists are
       # installed with the first one
       get_filename_component(abs_file ${file} ABSOLUTE)
