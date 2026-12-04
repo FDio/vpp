@@ -75,6 +75,8 @@ daq_vpp_destroy (void *handle)
 
   DEBUG ("destroying instance %u", instance_id);
   free (ctx->qpairs);
+  if (ctx->chain_data)
+    munmap (ctx->chain_data, (size_t) ctx->msg_pool_info.size * DAQ_VPP_MAX_PKT_LEN);
   if (ctx->epoll_fd != -1)
     close (ctx->epoll_fd);
   free (ctx);
@@ -384,6 +386,20 @@ daq_vpp_instantiate (DAQ_ModuleConfig_h modcfg, DAQ_ModuleInstance_h modinst,
   ctx->msg_pool_info.mem_size =
     msg_pool_size * sizeof (daq_vpp_msg_pool_entry_t);
 
+  /* Snort needs packet data in one piece, so chains of descriptors are copied. Pages are only
+   * allocated when first used */
+  if (vdm->chained_descs)
+    {
+      void *p = mmap (0, (size_t) msg_pool_size * DAQ_VPP_MAX_PKT_LEN, PROT_READ | PROT_WRITE,
+		      MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+      if (p == MAP_FAILED)
+	{
+	  rv = daq_vpp_err (ctx, "failed to map chained packet data");
+	  goto err;
+	}
+      ctx->chain_data = p;
+    }
+
   *ctxt_ptr = ctx;
 
   if (instance_id == n_instances)
@@ -510,15 +526,50 @@ daq_vpp_inject_relative (void *handle, DAQ_Msg_h msg, const uint8_t *data,
   return DAQ_SUCCESS;
 }
 
-const DAQ_Msg_t *
-daq_vpp_fill_msg (daq_vpp_ctx_t *ctx, daq_vpp_qpair_t *qp, uint32_t desc_index,
-		  struct timeval tv)
+/* Copy the data of a packet in a chain of descriptors, which follow the head in the ring, to the
+ * msg pool entry's chain data. Returns the new ring tail */
+static __attribute__ ((noinline)) daq_vpp_head_tail_t
+daq_vpp_gather (daq_vpp_ctx_t *ctx, daq_vpp_qpair_t *qp, daq_vpp_msg_pool_entry_t *pe,
+		daq_vpp_desc_t *d, daq_vpp_head_tail_t tail, daq_vpp_head_tail_t head)
+{
+  daq_vpp_main_t *vdm = &daq_vpp_main;
+  daq_vpp_head_tail_t mask = qp->queue_size - 1;
+  uint8_t *data = ctx->chain_data + (size_t) (pe - ctx->msg_pool) * DAQ_VPP_MAX_PKT_LEN;
+  uint32_t n_segs = d->n_segs, len = 0, pktlen = 0;
+
+  /* vpp enqueues all descriptors of a packet at once */
+  if (n_segs - 1 > head - tail)
+    n_segs = head - tail + 1;
+
+  for (uint32_t i = 0; i < n_segs; i++)
+    {
+      daq_vpp_desc_t *s = i ? qp->hdr->descs + qp->enq_ring[tail++ & mask] : d;
+      uint32_t n = s->length;
+
+      pktlen += n;
+      if (n > DAQ_VPP_MAX_PKT_LEN - len)
+	n = DAQ_VPP_MAX_PKT_LEN - len;
+      memcpy (data + len, vdm->bpools[s->buffer_pool].base + s->offset, n);
+      len += n;
+    }
+
+  pe->pkthdr.pktlen = pktlen;
+  pe->msg.data = data;
+  pe->msg.data_len = len;
+  return tail;
+}
+
+static inline __attribute__ ((always_inline)) const DAQ_Msg_t *
+daq_vpp_fill_msg (daq_vpp_ctx_t *ctx, daq_vpp_qpair_t *qp, daq_vpp_head_tail_t *tail,
+		  daq_vpp_head_tail_t head, struct timeval tv)
 {
   daq_vpp_main_t *vdm = &daq_vpp_main;
   daq_vpp_msg_pool_entry_t *pe;
+  daq_vpp_desc_index_t desc_index;
   daq_vpp_desc_t *d;
   uint8_t *data;
 
+  desc_index = qp->enq_ring[(*tail)++ & (qp->queue_size - 1)];
   d = qp->hdr->descs + desc_index;
   data = vdm->bpools[d->buffer_pool].base + d->offset;
 
@@ -537,6 +588,9 @@ daq_vpp_fill_msg (daq_vpp_ctx_t *ctx, daq_vpp_qpair_t *qp, uint32_t desc_index,
   pe->msg.data = data;
   pe->msg.data_len = d->length;
 
+  if (__builtin_expect (d->n_segs > 1, 0) && vdm->chained_descs)
+    *tail = daq_vpp_gather (ctx, qp, pe, d, *tail, head);
+
   DEBUG_DUMP_MSG (&pe->msg);
   return &pe->msg;
 }
@@ -545,8 +599,8 @@ uint32_t
 daq_vpp_msg_receive_one (daq_vpp_ctx_t *ctx, daq_vpp_qpair_t *qp,
 			 const DAQ_Msg_t *msgs[], unsigned max_recv)
 {
-  uint32_t n_recv, n_left, desc_index, next_desc_index;
-  daq_vpp_head_tail_t head, tail, mask = qp->queue_size - 1;
+  uint32_t n_recv;
+  daq_vpp_head_tail_t head, tail;
   struct timeval tv;
 
   if (max_recv == 0)
@@ -554,27 +608,14 @@ daq_vpp_msg_receive_one (daq_vpp_ctx_t *ctx, daq_vpp_qpair_t *qp,
 
   tail = qp->tail;
   head = __atomic_load_n (&qp->hdr->enq.head, __ATOMIC_ACQUIRE);
-  n_recv = head - tail;
 
-  if (n_recv == 0)
+  if (head == tail)
     return 0;
 
-  if (n_recv > max_recv)
-    n_recv = max_recv;
-
-  next_desc_index = qp->enq_ring[tail++ & mask];
-
+  /* a packet takes one ring slot per descriptor */
   gettimeofday (&tv, NULL);
-  for (n_left = n_recv; n_left > 1; n_left--, msgs++)
-    {
-      desc_index = next_desc_index;
-
-      msgs[0] = daq_vpp_fill_msg (ctx, qp, desc_index, tv);
-      next_desc_index = qp->enq_ring[tail++ & mask];
-    }
-
-  /* last packet */
-  msgs[0] = daq_vpp_fill_msg (ctx, qp, next_desc_index, tv);
+  for (n_recv = 0; n_recv < max_recv && tail != head; n_recv++)
+    msgs[n_recv] = daq_vpp_fill_msg (ctx, qp, &tail, head, tv);
 
   qp->tail = tail;
 

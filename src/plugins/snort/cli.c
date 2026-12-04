@@ -376,6 +376,7 @@ snort_show_clients_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
       vlib_cli_output (vm, "Client %wu", c - sm->clients);
       vlib_cli_output (vm, "  DAQ version: %U", format_snort_daq_version,
 		       c->daq_version);
+      vlib_cli_output (vm, "  DAQ VPP version: %u", c->daq_vpp_version);
       vlib_cli_output (vm, "  number of intstances: %u", c->n_instances);
       vlib_cli_output (vm, "  mode: %U", format_snort_mode, c->mode);
       vlib_cli_output (vm, "  inputs:");

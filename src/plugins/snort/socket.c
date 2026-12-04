@@ -48,14 +48,15 @@ static void
 snort_msg_connect (vlib_main_t *vm, snort_client_t *c, daq_vpp_msg_req_t *req,
 		   snort_client_msg_queue_elt *e)
 {
-  log_debug ("daq_version %U num_snort_instances %u mode %U",
-	     format_snort_daq_version, req->connect.daq_version,
-	     req->connect.num_snort_instances, format_snort_mode,
-	     req->connect.mode);
+  log_debug ("daq_version %U daq_vpp_version %u num_snort_instances %u mode %U",
+	     format_snort_daq_version, req->connect.daq_version, req->connect.daq_vpp_version,
+	     req->connect.num_snort_instances, format_snort_mode, req->connect.mode);
 
   e->msg.connect.num_bpools = vec_len (vm->buffer_main->buffer_pools);
+  e->msg.connect.daq_vpp_version = DAQ_VPP_VERSION;
   c->n_instances = req->connect.num_snort_instances;
   c->daq_version = req->connect.daq_version;
+  c->daq_vpp_version = req->connect.daq_vpp_version;
   c->mode = req->connect.mode;
 }
 
@@ -160,6 +161,9 @@ snort_msg_attach_qpair (snort_client_t *c, daq_vpp_msg_req_t *req,
       return;
     }
 
+  /* older clients take only packets in one descriptor */
+  if (c->daq_vpp_version >= DAQ_VPP_VERSION_CHAINS)
+    qp->max_segs = clib_min (CLIB_U8_MAX, 1 << qp->log2_queue_size);
   qp->client_index = c - sm->clients;
 
   base = (u8 *) si->shm_base;

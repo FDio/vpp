@@ -74,12 +74,12 @@ daq_vpp_sendmsg_data_string (daq_vpp_msg_req_t *req, ssize_t sz)
   switch (req->type)
     {
     case DAQ_VPP_MSG_TYPE_CONNECT:
-      n += snprintf (
-	buf + n, sizeof (buf) - n,
-	", connect: { num_snort_instances: %u, daq_version: %s, mode: %s }",
-	req->connect.num_snort_instances,
-	daq_vpp_daq_version_string (req->connect.daq_version),
-	daq_vpp_mode_string (req->connect.mode));
+      n += snprintf (buf + n, sizeof (buf) - n,
+		     ", connect: { num_snort_instances: %u, daq_version: %s, mode: %s, "
+		     "daq_vpp_version: %u }",
+		     req->connect.num_snort_instances,
+		     daq_vpp_daq_version_string (req->connect.daq_version),
+		     daq_vpp_mode_string (req->connect.mode), req->connect.daq_vpp_version);
       break;
     case DAQ_VPP_MSG_TYPE_GET_BUFFER_POOL:
       n += snprintf (buf + n, sizeof (buf) - n,
@@ -122,8 +122,8 @@ daq_vpp_recvmsg_data_string (daq_vpp_msg_reply_t *reply, ssize_t sz)
     {
     case DAQ_VPP_MSG_TYPE_CONNECT:
       n +=
-	snprintf (buf + n, sizeof (buf) - n, ", connect: { num_bpools: %u }",
-		  reply->connect.num_bpools);
+	snprintf (buf + n, sizeof (buf) - n, ", connect: { num_bpools: %u, daq_vpp_version: %u }",
+		  reply->connect.num_bpools, reply->connect.daq_vpp_version);
       break;
     case DAQ_VPP_MSG_TYPE_GET_BUFFER_POOL:
       n += snprintf (buf + n, sizeof (buf) - n,
@@ -283,6 +283,7 @@ daq_vpp_connect (daq_vpp_ctx_t *ctx, uint16_t num_instances, DAQ_Mode mode)
         .num_snort_instances = num_instances,
         .daq_version = daq_version_number(),
         .mode = (daq_vpp_mode_t)mode,
+        .daq_vpp_version = DAQ_VPP_VERSION,
         },
     },
     &reply, 0, 0);
@@ -295,6 +296,7 @@ daq_vpp_connect (daq_vpp_ctx_t *ctx, uint16_t num_instances, DAQ_Mode mode)
     }
 
   vdm->num_bpools = reply.connect.num_bpools;
+  vdm->chained_descs = reply.connect.daq_vpp_version >= DAQ_VPP_VERSION_CHAINS;
   vdm->bpools = calloc (vdm->num_bpools, sizeof (daq_vpp_buffer_pool_t));
 
   if (vdm->bpools == NULL)

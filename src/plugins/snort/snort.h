@@ -22,7 +22,9 @@ STATIC_ASSERT (VNET_BUFFER_OPAQUE_SIZE >= sizeof (daq_vpp_pkt_metadata_t),
 typedef struct
 {
   u32 buffer_index;
-  u16 next_index;
+  u8 next_index;
+  /* descriptors used by the packet, those of a chain stay linked by freelist_next */
+  u8 n_segs;
   daq_vpp_desc_index_t freelist_next;
 } snort_qpair_entry_t;
 
@@ -40,6 +42,7 @@ typedef struct
   daq_vpp_head_tail_t empty_buf_tail;
   u8 log2_queue_size;
   u8 log2_empty_buf_queue_size;
+  u8 max_segs; /* max descriptors per packet the client takes */
   u32 *empty_buffers;
   u8 cleanup_needed;
   daq_vpp_qpair_id_t qpair_id;
@@ -83,6 +86,7 @@ typedef struct
   clib_socket_t socket;
   u32 file_index;
   u32 daq_version;
+  u32 daq_vpp_version;
   u16 n_instances;
   u8 mode;
   snort_client_msg_queue_elt *msg_queue;
@@ -174,10 +178,11 @@ typedef struct
   u16 instance;
 } snort_arc_input_trace_t;
 
-#define foreach_snort_enq_error                                               \
-  _ (SOCKET_ERROR, "write socket error")                                      \
-  _ (NO_CLIENT, "no snort client attached")                                   \
-  _ (NO_ENQ_SLOTS, "no enqueue slots (packet dropped)")
+#define foreach_snort_enq_error                                                                    \
+  _ (SOCKET_ERROR, "write socket error")                                                           \
+  _ (NO_CLIENT, "no snort client attached")                                                        \
+  _ (NO_ENQ_SLOTS, "no enqueue slots (packet dropped)")                                            \
+  _ (NOT_LINEAR, "chain not supported by client")
 
 typedef enum
 {
@@ -227,7 +232,9 @@ snort_qpair_init (snort_qpair_t *qp)
     {
       qp->entries[j].freelist_next = (j + 1) & mask;
       qp->entries[j].buffer_index = VLIB_BUFFER_INVALID_INDEX;
+      qp->entries[j].n_segs = 1;
     }
+  qp->max_segs = 1;
   qp->next_free_desc = 0;
   qp->hdr->enq.head = qp->hdr->deq.head = 0;
   qp->hdr->enq.interrupt_pending = qp->hdr->deq.interrupt_pending = 0;
