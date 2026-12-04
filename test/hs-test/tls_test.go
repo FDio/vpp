@@ -19,6 +19,7 @@ var (
 
 func init() {
 	RegisterTlsTests(TlsAlpMatchTest, TlsAlpnOverlapMatchTest, TlsAlpnServerPriorityMatchTest, TlsAlpnMismatchTest,
+		TlsDtlsPeerCertTest,
 		TlsAlpnEmptyServerListTest, TlsAlpnEmptyClientListTest, TlsCrlRejectThenAllowTest,
 		TlsPicotlsAlpnEmptyServerListTest, TlsPicotlsAlpnEmptyClientListTest, TlsPeerCertCloseTest, TlsIpSanTest,
 		TlsDtlsLostFlightTest, TlsDtlsPeerCloseTest, TlsServerNameTest, TlsCertChainTest,
@@ -217,6 +218,19 @@ func tlsPeerCertClose(serverVpp, clientVpp *VppInstance, uri string, a TlsCrlTes
 	o = serverVpp.Vppctl("show test tls server")
 	Log(o)
 	AssertContains(o, "accepted connections 2")
+}
+
+// Dtls sessions provide the same attributes as tls ones, like the peer certificate
+func TlsDtlsPeerCertTest(s *TlsSuite) {
+	serverVpp := s.Containers.ServerVpp.VppInstance
+	clientVpp := s.Containers.ClientVpp.VppInstance
+	uri := "dtls://" + JoinHostPort(s.Interfaces.Server.Ip4AddressString(), s.Ports.Port1)
+
+	AssertContains(serverVpp.Vppctl("test tls server uri "+uri), "server started")
+	o := clientVpp.Vppctl("test tls client get-peer-cert uri " + uri)
+	Log(o)
+	AssertContains(o, "Peer certificate lookup succeeded")
+	AssertContains(o, "Cipher:")
 }
 
 // The client waits until TLS dequeues its plaintext, then half-closes. The

@@ -1469,6 +1469,7 @@ static const transport_proto_vft_t dtls_proto = {
   .custom_tx = tls_custom_tx_callback,
   .cleanup = dtls_cleanup_callback,
   .cleanup_ho = dtls_cleanup_ho,
+  .attribute = tls_session_attribute,
   .format_connection = format_tls_connection,
   .format_half_open = format_dtls_half_open,
   .format_listener = format_tls_listener,
