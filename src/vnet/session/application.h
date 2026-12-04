@@ -284,7 +284,7 @@ session_t *app_listener_select_wrk_cl_session (session_t *ls,
  * @param ls		listening session
  * @return		app listener or listening session handle
  */
-session_handle_t app_listen_session_handle (session_t * ls);
+__clib_export session_handle_t app_listen_session_handle (session_t *ls);
 /**
  * Get app listener for listener session handle
  *

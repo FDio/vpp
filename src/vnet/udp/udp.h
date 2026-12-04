@@ -165,7 +165,7 @@ typedef struct
 __clib_export extern udp_main_t udp_main;
 extern vlib_node_registration_t udp4_input_node;
 extern vlib_node_registration_t udp6_input_node;
-extern vlib_node_registration_t udp4_local_node;
+__clib_export extern vlib_node_registration_t udp4_local_node;
 extern vlib_node_registration_t udp6_local_node;
 __clib_export extern vlib_node_registration_t udp4_output_node;
 __clib_export extern vlib_node_registration_t udp6_output_node;
