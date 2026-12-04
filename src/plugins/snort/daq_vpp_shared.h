@@ -5,12 +5,16 @@
 #ifndef __DAQ_VPP_SHARED_H__
 #define __DAQ_VPP_SHARED_H__
 
-#define DAQ_VPP_VERSION		     3
+#define DAQ_VPP_VERSION		     4
 #define DAQ_VPP_DEFAULT_SOCKET_FILE "snort.sock"
 #define DAQ_VPP_DEFAULT_SOCKET_PATH "/run/vpp/" DAQ_VPP_DEFAULT_SOCKET_FILE
 #define DAQ_VPP_MAX_INST_NAME_LEN   32
 #define DAQ_VPP_COOKIE		    0xa196c3e82a4bc68f
 #define DAQ_VPP_PKT_FLAG_PRE_ROUTING (1 << 2)
+
+/* since version 4, packets up to DAQ_VPP_MAX_PKT_LEN can come in chains of descriptors */
+#define DAQ_VPP_VERSION_CHAINS 4
+#define DAQ_VPP_MAX_PKT_LEN    (1 << 16)
 
 typedef enum
 {
@@ -90,14 +94,16 @@ typedef struct
 
 typedef struct
 {
-  uint32_t daq_version;
+  uint32_t daq_version; /* libdaq version */
   uint16_t num_snort_instances;
   daq_vpp_mode_t mode; /* mode */
+  uint32_t daq_vpp_version; /* DAQ_VPP_VERSION of the client, 0 before version 4 */
 } daq_vpp_msg_req_connect_t;
 
 typedef struct
 {
   uint16_t num_bpools;
+  uint32_t daq_vpp_version; /* DAQ_VPP_VERSION of vpp, 0 before version 4 */
 } daq_vpp_msg_reply_connect_t;
 
 typedef struct
@@ -189,13 +195,20 @@ typedef struct
 _Static_assert (sizeof (daq_vpp_pkt_metadata_t) == 16,
 		"let it be 128-bits, so it fits into single load/store");
 
+/* Since version 4, a packet in n_segs > 1 buffers takes n_segs descriptors, one per buffer, in
+ * consecutive enqueue ring slots. The first one has the metadata and n_segs, and is the one that
+ * gets the verdict, which applies to the whole packet. The others only point to the data of the
+ * next buffers. Clients of older versions only get packets in one descriptor */
 typedef struct
 {
   daq_vpp_offset_t offset;
   uint16_t length;
   uint8_t buffer_pool;
+  uint8_t n_segs;
   daq_vpp_pkt_metadata_t metadata;
 } daq_vpp_desc_t;
+
+_Static_assert (sizeof (daq_vpp_desc_t) == 24, "layout must not change for older clients");
 
 typedef struct
 {

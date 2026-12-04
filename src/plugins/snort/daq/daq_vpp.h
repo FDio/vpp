@@ -151,6 +151,8 @@ typedef struct _vpp_context
   /* msg pool */
   DAQ_MsgPoolInfo_t msg_pool_info;
   daq_vpp_msg_pool_entry_t *msg_pool_freelist;
+  /* DAQ_VPP_MAX_PKT_LEN per msg pool entry, for the data of packets in chains of descriptors */
+  uint8_t *chain_data;
   daq_vpp_msg_pool_entry_t msg_pool[];
 } daq_vpp_ctx_t;
 
@@ -162,6 +164,7 @@ typedef struct
   uint32_t connected : 1;
   uint32_t buffer_pools_initialized : 1;
   uint32_t hangup : 1;
+  uint32_t chained_descs : 1; /* vpp may send packets in chains of descriptors */
 
   /* configured */
   uint32_t default_msg_pool_size;

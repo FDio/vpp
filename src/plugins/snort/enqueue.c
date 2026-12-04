@@ -23,6 +23,74 @@ typedef struct
   u8 use_flow_id_hash;
 } snort_enq_scalar_args_t;
 
+/* Returns the number of descriptors a chained packet needs, or 0 if it can't be sent. Linearizes
+ * chains with more buffers than the client takes descriptors per packet, e.g. for clients before
+ * version 4, which take one */
+static __clib_noinline u32
+snort_enq_chain_n_segs (vlib_main_t *vm, snort_qpair_t *qp, u32 bi, daq_vpp_desc_t *d)
+{
+  vlib_buffer_t *hb = vlib_get_buffer (vm, bi), *b = hb;
+  u32 n_segs = 1, len = d->length;
+
+  while (b->flags & VLIB_BUFFER_NEXT_PRESENT)
+    {
+      b = vlib_get_buffer (vm, b->next_buffer);
+      len += b->current_length;
+      n_segs++;
+    }
+
+  if (len > DAQ_VPP_MAX_PKT_LEN)
+    return 0;
+
+  if (n_segs > qp->max_segs)
+    {
+      u16 old_len = hb->current_length;
+      n_segs = vlib_buffer_chain_linearize (vm, hb);
+      d->length += hb->current_length - old_len;
+      if (n_segs == 0 || n_segs > qp->max_segs)
+	return 0;
+    }
+
+  d->n_segs = n_segs;
+  return n_segs;
+}
+
+/* Enqueue a packet in d->n_segs descriptors, one per buffer, taken from the freelist starting at
+ * desc_index. They stay linked by freelist_next, so dequeue can free them with the head. Returns
+ * the next free descriptor */
+static __clib_noinline daq_vpp_desc_index_t
+snort_enq_chain (vlib_main_t *vm, snort_qpair_t *qp, u32 bi, daq_vpp_desc_t *d, u16 next_index,
+		 daq_vpp_desc_index_t desc_index, daq_vpp_head_tail_t head)
+{
+  snort_main_t *sm = &snort_main;
+  daq_vpp_desc_index_t mask = pow2_mask (qp->log2_queue_size);
+  snort_qpair_entry_t *qpe = qp->entries + desc_index;
+  vlib_buffer_t *b = vlib_get_buffer (vm, bi);
+  u32 n_segs = d->n_segs;
+
+  qp->hdr->descs[desc_index] = *d;
+  qpe->buffer_index = bi;
+  qpe->next_index = next_index;
+  qpe->n_segs = n_segs;
+  qp->enq_ring[head++ & mask] = desc_index;
+
+  while (--n_segs)
+    {
+      b = vlib_get_buffer (vm, b->next_buffer);
+      desc_index = qpe->freelist_next;
+      qpe = qp->entries + desc_index;
+      qp->hdr->descs[desc_index] = (daq_vpp_desc_t) {
+	.offset =
+	  (u8 *) vlib_buffer_get_current (b) - sm->buffer_pool_base_addrs[b->buffer_pool_index],
+	.length = b->current_length,
+	.buffer_pool = b->buffer_pool_index,
+      };
+      qp->enq_ring[head++ & mask] = desc_index;
+    }
+
+  return qpe->freelist_next;
+}
+
 static_always_inline uword
 snort_enq_qpair (vlib_main_t *vm, vlib_node_runtime_t *node,
 		 snort_instance_t *si, snort_qpair_t *qp, u16 qpi, u32 *from,
@@ -33,6 +101,7 @@ snort_enq_qpair (vlib_main_t *vm, vlib_node_runtime_t *node,
   daq_vpp_desc_index_t mask = pow2_mask (qp->log2_queue_size);
   daq_vpp_head_tail_t head;
   u32 i, to_be_freed[VLIB_FRAME_SIZE], n_free = 0;
+  u32 not_sent[VLIB_FRAME_SIZE], n_not_sent = 0;
 
   if (PREDICT_FALSE (qp->client_index == SNORT_INVALID_CLIENT_INDEX))
     {
@@ -73,6 +142,30 @@ snort_enq_qpair (vlib_main_t *vm, vlib_node_runtime_t *node,
 
 	if (n_free_descs == 0)
 	  break;
+
+	if (PREDICT_FALSE (descs[i].n_segs != 1))
+	  {
+	    u32 n_segs = snort_enq_chain_n_segs (vm, qp, from[i], descs + i);
+
+	    if (n_segs == 0)
+	      {
+		not_sent[n_not_sent++] = from[i];
+		continue;
+	      }
+
+	    /* enqueue all descriptors of the packet or none */
+	    if (n_segs > n_free_descs)
+	      break;
+
+	    if (n_segs > 1)
+	      {
+		next_free_desc =
+		  snort_enq_chain (vm, qp, from[i], descs + i, next_index, desc_index, head);
+		n_free_descs -= n_segs;
+		head += n_segs;
+		continue;
+	      }
+	  }
 
 	/* take empty descriptor from freelist */
 	next_free_desc = qpe->freelist_next;
@@ -116,12 +209,22 @@ snort_enq_qpair (vlib_main_t *vm, vlib_node_runtime_t *node,
       n_enq = n_free;
     }
 
+  /* Like when no client is attached, drop or pass packets that can't be sent */
+  if (PREDICT_FALSE (n_not_sent))
+    {
+      if (si->drop_on_disconnect)
+	next_index = SNORT_ENQ_NEXT_DROP;
+      vlib_buffer_enqueue_to_single_next (vm, node, not_sent, next_index, n_not_sent);
+      vlib_node_increment_counter (vm, node->node_index, SNORT_ENQ_ERROR_NOT_LINEAR, n_not_sent);
+    }
+
   if (n_free_descs != 1U << qp->log2_queue_size)
     vlib_node_set_interrupt_pending (vm, si->dequeue_node_index);
 
   return old_n_free_descs - n_free_descs;
 }
 
+/* Chained packets get n_segs 0, to be resolved when they're enqueued */
 static_always_inline void
 snort_enq_prepare_descs (vlib_main_t *vm, vlib_buffer_t **b, daq_vpp_desc_t *d, void **iph,
 			 u32 n_left, int use_rewrite_length_offset, int with_hash)
@@ -134,12 +237,7 @@ snort_enq_prepare_descs (vlib_main_t *vm, vlib_buffer_t **b, daq_vpp_desc_t *d, 
   for (; n_left >= 8; b += 4, d += 4, iph += 4, n_left -= 4)
     {
       clib_prefetch_load (b[4]);
-      vlib_buffer_chain_linearize (vm, b[0]);
-      vlib_buffer_chain_linearize (vm, b[1]);
       clib_prefetch_load (b[5]);
-      vlib_buffer_chain_linearize (vm, b[2]);
-      vlib_buffer_chain_linearize (vm, b[3]);
-
       clib_prefetch_load (b[6]);
       d[0].buffer_pool = bpi[0] = b[0]->buffer_pool_index;
       d[1].buffer_pool = bpi[1] = b[1]->buffer_pool_index;
@@ -159,6 +257,11 @@ snort_enq_prepare_descs (vlib_main_t *vm, vlib_buffer_t **b, daq_vpp_desc_t *d, 
       d[1].length = b[1]->current_length - off[1];
       d[2].length = b[2]->current_length - off[2];
       d[3].length = b[3]->current_length - off[3];
+
+      d[0].n_segs = !(b[0]->flags & VLIB_BUFFER_NEXT_PRESENT);
+      d[1].n_segs = !(b[1]->flags & VLIB_BUFFER_NEXT_PRESENT);
+      d[2].n_segs = !(b[2]->flags & VLIB_BUFFER_NEXT_PRESENT);
+      d[3].n_segs = !(b[3]->flags & VLIB_BUFFER_NEXT_PRESENT);
 
       p[0] = (u8 *) b[0]->data + b[0]->current_data;
       p[1] = (u8 *) b[1]->data + b[1]->current_data;
@@ -186,13 +289,13 @@ snort_enq_prepare_descs (vlib_main_t *vm, vlib_buffer_t **b, daq_vpp_desc_t *d, 
 
   for (; n_left; b++, d++, iph++, n_left--)
     {
-      vlib_buffer_chain_linearize (vm, b[0]);
       d[0].buffer_pool = bpi[0] = b[0]->buffer_pool_index;
 
       if (use_rewrite_length_offset)
 	off[0] = vnet_buffer (b[0])->ip.save_rewrite_length;
 
       d[0].length = b[0]->current_length - off[0];
+      d[0].n_segs = !(b[0]->flags & VLIB_BUFFER_NEXT_PRESENT);
       p[0] = (u8 *) b[0]->data + b[0]->current_data;
       d[0].offset = p[0] + off[0] - sm->buffer_pool_base_addrs[bpi[0]];
 

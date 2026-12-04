@@ -65,7 +65,7 @@ snort_deq_node_inline (vlib_main_t *vm, vlib_node_runtime_t *node,
 {
   u32 buffer_indices[VLIB_FRAME_SIZE], *from;
   u16 next_indices[VLIB_FRAME_SIZE], *nexts;
-  u32 n_left, n_deq, error = 0, n_total = 0;
+  u32 n_left, n_deq, error = 0, n_total = 0, n_chained_descs = 0;
   daq_vpp_head_tail_t head, tail, old_tail;
   daq_vpp_desc_index_t next_free, mask = pow2_mask (qp->log2_queue_size);
   u32 drop_bitmap = si->drop_bitmap;
@@ -164,6 +164,16 @@ more:
       b = vlib_get_buffer (vm, bi);
       *snort_get_buffer_metadata (b) = d->metadata;
 
+      /* the other descriptors of a chain are linked from the head, put them all back */
+      if (PREDICT_FALSE (qpe->n_segs > 1))
+	{
+	  u32 n_segs = qpe->n_segs;
+	  qpe->n_segs = 1;
+	  n_chained_descs += n_segs - 1;
+	  while (--n_segs)
+	    qpe = qp->entries + qpe->freelist_next;
+	}
+
       /* put descriptor back to freelist */
       qpe->freelist_next = next_free;
       next_free = desc_index;
@@ -195,7 +205,7 @@ more:
     }
 
   qp->deq_tail = tail;
-  qp->n_free_descs += n_total;
+  qp->n_free_descs += n_total + n_chained_descs;
   qp->next_free_desc = next_free;
 
   if (n_total)
