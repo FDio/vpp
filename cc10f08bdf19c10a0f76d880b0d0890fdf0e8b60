@@ -1,0 +1,22 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "7a595756_2affe325",
+        "filename": "test/hs-test/http1_test.go",
+        "patchSetId": 4
+      },
+      "lineNbr": 3717,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-04T10:53:01Z",
+      "side": 1,
+      "message": "PS4 splits the request after the leading CR on the same keep-alive connection. It checks for silence until LF arrives and then checks the 200 response and body, using the existing quiet period. The targeted test passed against VPP with zero and one worker.",
+      "parentUuid": "b092c8fd_864a88cd",
+      "revId": "cc10f08bdf19c10a0f76d880b0d0890fdf0e8b60",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
