@@ -506,7 +506,18 @@ mbedtls_ctx_read (tls_ctx_t * ctx, session_t * tls_session)
   read = mbedtls_ssl_read (&mc->ssl, mm->rx_bufs[thread_index], enq_now);
   if (read <= 0)
     {
-      tls_add_vpp_q_builtin_rx_evt (tls_session);
+      /* Partial record. Reads return 0 too, as tls_net_recv does once the tls fifo is empty */
+      if (read == 0 || read == MBEDTLS_ERR_SSL_WANT_READ || read == MBEDTLS_ERR_SSL_WANT_WRITE)
+	{
+	  tls_add_vpp_q_builtin_rx_evt (tls_session);
+	  return 0;
+	}
+      /* Peer sent close_notify. The data that preceded it was read and notified already */
+      if (read == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY)
+	session_transport_closing_notify (&ctx->connection);
+      /* Unrecoverable protocol error. Reset connection */
+      else
+	tls_notify_app_io_error (ctx);
       return 0;
     }
 
