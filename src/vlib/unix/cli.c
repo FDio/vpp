@@ -135,6 +135,8 @@ typedef struct
   u8 **command_history;
   /** The command currently pointed at by the history cursor. */
   u8 *current_command;
+  /** The lines of a command which were continued with a trailing backslash. */
+  u8 *continued_command;
   /** How far from the end of the history array the user has browsed. */
   i32 excursion;
 
@@ -251,6 +253,7 @@ unix_cli_file_free (unix_cli_file_t * f)
   vec_free (f->input_vector);
   vec_free (f->name);
   vec_free (f->current_command);
+  vec_free (f->continued_command);
   unix_cli_pager_reset (f);
 }
 
@@ -271,28 +274,29 @@ typedef enum
   UNIX_CLI_PARSE_ACTION_WORDLEFT,	/**< Jump cursor to start of left word */
   UNIX_CLI_PARSE_ACTION_WORDRIGHT,	/**< Jump cursor to start of right word */
   UNIX_CLI_PARSE_ACTION_ERASELINELEFT,	/**< Erase line to left of cursor */
-  UNIX_CLI_PARSE_ACTION_ERASELINERIGHT,	/**< Erase line to right & including cursor */
+  UNIX_CLI_PARSE_ACTION_ERASELINERIGHT, /**< Erase line to right & including cursor */
   UNIX_CLI_PARSE_ACTION_ERASEWORDLEFT,	/**< Erase word left */
   UNIX_CLI_PARSE_ACTION_CLEAR,		/**< Clear the terminal */
   UNIX_CLI_PARSE_ACTION_REVSEARCH,	/**< Search backwards in command history */
   UNIX_CLI_PARSE_ACTION_FWDSEARCH,	/**< Search forwards in command history */
   UNIX_CLI_PARSE_ACTION_YANK,		/**< Undo last erase action */
   UNIX_CLI_PARSE_ACTION_TELNETIAC,	/**< Telnet control code */
+  UNIX_CLI_PARSE_ACTION_CANCEL,		/**< Drop the command being typed */
 
-  UNIX_CLI_PARSE_ACTION_PAGER_CRLF,	/**< Enter pressed (CR, CRLF, LF, etc) */
-  UNIX_CLI_PARSE_ACTION_PAGER_QUIT,	/**< Exit the pager session */
-  UNIX_CLI_PARSE_ACTION_PAGER_NEXT,	/**< Scroll to next page */
-  UNIX_CLI_PARSE_ACTION_PAGER_DN,	/**< Scroll to next line */
-  UNIX_CLI_PARSE_ACTION_PAGER_UP,	/**< Scroll to previous line */
-  UNIX_CLI_PARSE_ACTION_PAGER_TOP,	/**< Scroll to first line */
-  UNIX_CLI_PARSE_ACTION_PAGER_BOTTOM,	/**< Scroll to last line */
-  UNIX_CLI_PARSE_ACTION_PAGER_PGDN,	/**< Scroll to next page */
-  UNIX_CLI_PARSE_ACTION_PAGER_PGUP,	/**< Scroll to previous page */
-  UNIX_CLI_PARSE_ACTION_PAGER_REDRAW,	/**< Clear and redraw the page on the terminal */
-  UNIX_CLI_PARSE_ACTION_PAGER_SEARCH,	/**< Search the pager buffer */
+  UNIX_CLI_PARSE_ACTION_PAGER_CRLF,   /**< Enter pressed (CR, CRLF, LF, etc) */
+  UNIX_CLI_PARSE_ACTION_PAGER_QUIT,   /**< Exit the pager session */
+  UNIX_CLI_PARSE_ACTION_PAGER_NEXT,   /**< Scroll to next page */
+  UNIX_CLI_PARSE_ACTION_PAGER_DN,     /**< Scroll to next line */
+  UNIX_CLI_PARSE_ACTION_PAGER_UP,     /**< Scroll to previous line */
+  UNIX_CLI_PARSE_ACTION_PAGER_TOP,    /**< Scroll to first line */
+  UNIX_CLI_PARSE_ACTION_PAGER_BOTTOM, /**< Scroll to last line */
+  UNIX_CLI_PARSE_ACTION_PAGER_PGDN,   /**< Scroll to next page */
+  UNIX_CLI_PARSE_ACTION_PAGER_PGUP,   /**< Scroll to previous page */
+  UNIX_CLI_PARSE_ACTION_PAGER_REDRAW, /**< Clear and redraw the page on the terminal */
+  UNIX_CLI_PARSE_ACTION_PAGER_SEARCH, /**< Search the pager buffer */
 
-  UNIX_CLI_PARSE_ACTION_PARTIALMATCH,	/**< Action parser found a partial match */
-  UNIX_CLI_PARSE_ACTION_NOMATCH		/**< Action parser did not find any match */
+  UNIX_CLI_PARSE_ACTION_PARTIALMATCH, /**< Action parser found a partial match */
+  UNIX_CLI_PARSE_ACTION_NOMATCH	      /**< Action parser did not find any match */
 } unix_cli_parse_action_t;
 
 /** @brief Mapping of input buffer strings to action values.
@@ -324,61 +328,49 @@ typedef struct
  */
 static unix_cli_parse_actions_t unix_cli_parse_strings[] = {
   /* Line handling */
-  _("\r\n", UNIX_CLI_PARSE_ACTION_CRLF),	/* Must be before '\r' */
-  _("\n", UNIX_CLI_PARSE_ACTION_CRLF),
-  _("\r\0", UNIX_CLI_PARSE_ACTION_CRLF),	/* Telnet does this */
-  _("\r", UNIX_CLI_PARSE_ACTION_CRLF),
+  _ ("\r\n", UNIX_CLI_PARSE_ACTION_CRLF), /* Must be before '\r' */
+  _ ("\n", UNIX_CLI_PARSE_ACTION_CRLF),
+  _ ("\r\0", UNIX_CLI_PARSE_ACTION_CRLF), /* Telnet does this */
+  _ ("\r", UNIX_CLI_PARSE_ACTION_CRLF),
 
   /* Unix shell control codes */
-  _(CTL ('B'), UNIX_CLI_PARSE_ACTION_LEFT),
-  _(CTL ('F'), UNIX_CLI_PARSE_ACTION_RIGHT),
-  _(CTL ('P'), UNIX_CLI_PARSE_ACTION_UP),
-  _(CTL ('N'), UNIX_CLI_PARSE_ACTION_DOWN),
-  _(CTL ('A'), UNIX_CLI_PARSE_ACTION_HOME),
-  _(CTL ('E'), UNIX_CLI_PARSE_ACTION_END),
-  _(CTL ('D'), UNIX_CLI_PARSE_ACTION_ERASERIGHT),
-  _(CTL ('U'), UNIX_CLI_PARSE_ACTION_ERASELINELEFT),
-  _(CTL ('K'), UNIX_CLI_PARSE_ACTION_ERASELINERIGHT),
-  _(CTL ('W'), UNIX_CLI_PARSE_ACTION_ERASEWORDLEFT),
-  _(CTL ('Y'), UNIX_CLI_PARSE_ACTION_YANK),
-  _(CTL ('L'), UNIX_CLI_PARSE_ACTION_CLEAR),
-  _(ESC "b", UNIX_CLI_PARSE_ACTION_WORDLEFT),	/* Alt-B */
-  _(ESC "f", UNIX_CLI_PARSE_ACTION_WORDRIGHT),	/* Alt-F */
-  _("\b", UNIX_CLI_PARSE_ACTION_ERASE),	/* ^H */
-  _("\x7f", UNIX_CLI_PARSE_ACTION_ERASE),	/* Backspace */
-  _("\t", UNIX_CLI_PARSE_ACTION_TAB),	/* ^I */
+  _ (CTL ('B'), UNIX_CLI_PARSE_ACTION_LEFT), _ (CTL ('F'), UNIX_CLI_PARSE_ACTION_RIGHT),
+  _ (CTL ('P'), UNIX_CLI_PARSE_ACTION_UP), _ (CTL ('N'), UNIX_CLI_PARSE_ACTION_DOWN),
+  _ (CTL ('A'), UNIX_CLI_PARSE_ACTION_HOME), _ (CTL ('E'), UNIX_CLI_PARSE_ACTION_END),
+  _ (CTL ('D'), UNIX_CLI_PARSE_ACTION_ERASERIGHT),
+  _ (CTL ('U'), UNIX_CLI_PARSE_ACTION_ERASELINELEFT),
+  _ (CTL ('K'), UNIX_CLI_PARSE_ACTION_ERASELINERIGHT),
+  _ (CTL ('W'), UNIX_CLI_PARSE_ACTION_ERASEWORDLEFT), _ (CTL ('Y'), UNIX_CLI_PARSE_ACTION_YANK),
+  _ (CTL ('L'), UNIX_CLI_PARSE_ACTION_CLEAR), _ (CTL ('C'), UNIX_CLI_PARSE_ACTION_CANCEL),
+  _ (ESC "b", UNIX_CLI_PARSE_ACTION_WORDLEFT),	/* Alt-B */
+  _ (ESC "f", UNIX_CLI_PARSE_ACTION_WORDRIGHT), /* Alt-F */
+  _ ("\b", UNIX_CLI_PARSE_ACTION_ERASE),	/* ^H */
+  _ ("\x7f", UNIX_CLI_PARSE_ACTION_ERASE),	/* Backspace */
+  _ ("\t", UNIX_CLI_PARSE_ACTION_TAB),		/* ^I */
 
   /* VT100 Normal mode - Broadest support */
-  _(CSI "A", UNIX_CLI_PARSE_ACTION_UP),
-  _(CSI "B", UNIX_CLI_PARSE_ACTION_DOWN),
-  _(CSI "C", UNIX_CLI_PARSE_ACTION_RIGHT),
-  _(CSI "D", UNIX_CLI_PARSE_ACTION_LEFT),
-  _(CSI "H", UNIX_CLI_PARSE_ACTION_HOME),
-  _(CSI "F", UNIX_CLI_PARSE_ACTION_END),
-  _(CSI "3~", UNIX_CLI_PARSE_ACTION_ERASERIGHT),	/* Delete */
-  _(CSI "1;5D", UNIX_CLI_PARSE_ACTION_WORDLEFT),	/* C-Left */
-  _(CSI "1;5C", UNIX_CLI_PARSE_ACTION_WORDRIGHT),	/* C-Right */
+  _ (CSI "A", UNIX_CLI_PARSE_ACTION_UP), _ (CSI "B", UNIX_CLI_PARSE_ACTION_DOWN),
+  _ (CSI "C", UNIX_CLI_PARSE_ACTION_RIGHT), _ (CSI "D", UNIX_CLI_PARSE_ACTION_LEFT),
+  _ (CSI "H", UNIX_CLI_PARSE_ACTION_HOME), _ (CSI "F", UNIX_CLI_PARSE_ACTION_END),
+  _ (CSI "3~", UNIX_CLI_PARSE_ACTION_ERASERIGHT),  /* Delete */
+  _ (CSI "1;5D", UNIX_CLI_PARSE_ACTION_WORDLEFT),  /* C-Left */
+  _ (CSI "1;5C", UNIX_CLI_PARSE_ACTION_WORDRIGHT), /* C-Right */
 
   /* VT100 Application mode - Some Gnome Terminal functions use these */
-  _(ESC "OA", UNIX_CLI_PARSE_ACTION_UP),
-  _(ESC "OB", UNIX_CLI_PARSE_ACTION_DOWN),
-  _(ESC "OC", UNIX_CLI_PARSE_ACTION_RIGHT),
-  _(ESC "OD", UNIX_CLI_PARSE_ACTION_LEFT),
-  _(ESC "OH", UNIX_CLI_PARSE_ACTION_HOME),
-  _(ESC "OF", UNIX_CLI_PARSE_ACTION_END),
+  _ (ESC "OA", UNIX_CLI_PARSE_ACTION_UP), _ (ESC "OB", UNIX_CLI_PARSE_ACTION_DOWN),
+  _ (ESC "OC", UNIX_CLI_PARSE_ACTION_RIGHT), _ (ESC "OD", UNIX_CLI_PARSE_ACTION_LEFT),
+  _ (ESC "OH", UNIX_CLI_PARSE_ACTION_HOME), _ (ESC "OF", UNIX_CLI_PARSE_ACTION_END),
 
   /* ANSI X3.41-1974 - sent by Microsoft Telnet and PuTTY */
-  _(CSI "1~", UNIX_CLI_PARSE_ACTION_HOME),
-  _(CSI "4~", UNIX_CLI_PARSE_ACTION_END),
+  _ (CSI "1~", UNIX_CLI_PARSE_ACTION_HOME), _ (CSI "4~", UNIX_CLI_PARSE_ACTION_END),
 
   /* Emacs-ish history search */
-  _(CTL ('S'), UNIX_CLI_PARSE_ACTION_FWDSEARCH),
-  _(CTL ('R'), UNIX_CLI_PARSE_ACTION_REVSEARCH),
+  _ (CTL ('S'), UNIX_CLI_PARSE_ACTION_FWDSEARCH), _ (CTL ('R'), UNIX_CLI_PARSE_ACTION_REVSEARCH),
 
   /* Other protocol things */
-  _("\xff", UNIX_CLI_PARSE_ACTION_TELNETIAC),	/* IAC */
-  _("\0", UNIX_CLI_PARSE_ACTION_NOACTION),	/* NUL */
-  _(NULL, UNIX_CLI_PARSE_ACTION_NOMATCH)
+  _ ("\xff", UNIX_CLI_PARSE_ACTION_TELNETIAC), /* IAC */
+  _ ("\0", UNIX_CLI_PARSE_ACTION_NOACTION),    /* NUL */
+  _ (NULL, UNIX_CLI_PARSE_ACTION_NOMATCH)
 };
 
 /**
@@ -778,15 +770,33 @@ unix_vlib_cli_output_cursor_left (unix_cli_file_t * cf, clib_file_t * uf)
   cf->cursor_direction = 1;	/* going backwards now */
 }
 
-/** @brief Output the CLI prompt */
+/** @brief Output the prompt, or the continuation prompt of a command which
+ * is continued on more lines. Both are as wide, the cursor arithmetic only
+ * knows the width of the prompt. */
 static void
-unix_cli_cli_prompt (unix_cli_file_t * cf, clib_file_t * uf)
+unix_cli_prompt_raw (unix_cli_file_t *cf, clib_file_t *uf)
 {
   unix_cli_main_t *cm = &unix_cli_main;
+  u32 len = vec_len (cm->cli_prompt);
+  u8 *s;
 
+  if (vec_len (cf->continued_command) == 0 || len < 2)
+    {
+      unix_vlib_cli_output_raw (cf, uf, cm->cli_prompt, len);
+      return;
+    }
+
+  s = format (0, "%U> ", format_white_space, len - 2);
+  unix_vlib_cli_output_raw (cf, uf, s, vec_len (s));
+  vec_free (s);
+}
+
+/** @brief Output the CLI prompt */
+static void
+unix_cli_cli_prompt (unix_cli_file_t *cf, clib_file_t *uf)
+{
   if (cf->is_interactive)	/* Only interactive sessions get a prompt */
-    unix_vlib_cli_output_raw (cf, uf, cm->cli_prompt,
-			      vec_len (cm->cli_prompt));
+    unix_cli_prompt_raw (cf, uf);
 }
 
 /** @brief Output a pager prompt and show number of buffered lines */
@@ -1946,8 +1956,7 @@ unix_cli_line_process_one (unix_cli_main_t * cm,
       else
 	unix_vlib_cli_output_cooked (cf, uf, (u8 *) "\n", 1);
 
-      unix_vlib_cli_output_raw (cf, uf,
-				cm->cli_prompt, vec_len (cm->cli_prompt));
+      unix_cli_prompt_raw (cf, uf);
       unix_vlib_cli_output_cooked (cf, uf,
 				   cf->current_command,
 				   vec_len (cf->current_command));
@@ -1977,7 +1986,17 @@ unix_cli_line_process_one (unix_cli_main_t * cm,
 	      break;
 	    }
 	}
-      possible_commands = vlib_cli_get_completions (cf->current_command);
+      /* complete the whole command, the lines it was continued from included */
+      if (vec_len (cf->continued_command))
+	{
+	  u8 *line = vec_dup (cf->continued_command);
+
+	  vec_append (line, cf->current_command);
+	  possible_commands = vlib_cli_get_completions (line);
+	  vec_free (line);
+	}
+      else
+	possible_commands = vlib_cli_get_completions (cf->current_command);
       if (vec_len (possible_commands) == 1)
 	{
 	  u8 *completed = possible_commands[0].text;
@@ -2314,10 +2333,41 @@ unix_cli_line_process_one (unix_cli_main_t * cm,
       /* search forwards in the buffer */
       break;
 
+    case UNIX_CLI_PARSE_ACTION_CANCEL:
+      unix_vlib_cli_output_cooked (cf, uf, (u8 *) "^C\n", 3);
+      vec_reset_length (cf->current_command);
+      vec_reset_length (cf->continued_command);
+      cf->cursor = 0;
+      cf->search_mode = 0;
+      vec_reset_length (cf->search_key);
+      cf->excursion = vec_len (cf->command_history);
+      unix_cli_cli_prompt (cf, uf);
+      break;
 
     case UNIX_CLI_PARSE_ACTION_CRLF:
     crlf:
       unix_vlib_cli_output_cooked (cf, uf, (u8 *) "\n", 1);
+
+      /* a line which ends with a backslash continues on the next one */
+      j = vec_len (cf->current_command);
+      if (j && cf->current_command[j - 1] == '\\')
+	{
+	  cf->current_command[j - 1] = ' ';
+	  vec_append (cf->continued_command, cf->current_command);
+	  vec_reset_length (cf->current_command);
+	  cf->cursor = 0;
+	  cf->search_mode = 0;
+	  vec_reset_length (cf->search_key);
+	  unix_cli_cli_prompt (cf, uf);
+	  return 1;
+	}
+
+      if (vec_len (cf->continued_command))
+	{
+	  vec_insert_elts (cf->current_command, cf->continued_command,
+			   vec_len (cf->continued_command), 0);
+	  vec_reset_length (cf->continued_command);
+	}
 
       if (cf->has_history && cf->history_limit)
 	{
