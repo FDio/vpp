@@ -373,6 +373,38 @@ func (vpp *VppInstance) WaitForApp(appName string, timeout int) {
 	AssertNil(1, "Timeout while waiting for app '%s'", appName)
 }
 
+func (vpp *VppInstance) WaitForTCPListener(ctx context.Context, endpoint, appNamePrefix string) error {
+	Log("waiting for TCP listener on %s for app %q", endpoint, appNamePrefix)
+	poll := time.NewTicker(100 * time.Millisecond)
+	defer poll.Stop()
+
+	var listeners string
+	for {
+		output, err := vpp.execVppctl(ctx, "show session listeners tcp")
+		if err != nil {
+			return fmt.Errorf("query TCP listener on %s: %w\n%s\nLast listener output\n%s", endpoint, err, output, listeners)
+		}
+		listeners = output
+		for line := range strings.SplitSeq(listeners, "\n") {
+			fields := strings.Fields(line)
+			if len(fields) < 3 || !strings.HasPrefix(fields[2], appNamePrefix) {
+				continue
+			}
+			localEndpoint, _, _ := strings.Cut(fields[1], "->")
+			if localEndpoint == endpoint {
+				Log("TCP listener ready on %s for app %q", endpoint, fields[2])
+				return nil
+			}
+		}
+
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("wait for TCP listener on %s: %w\nLast listener output\n%s", endpoint, ctx.Err(), listeners)
+		case <-poll.C:
+		}
+	}
+}
+
 type AfPacketOption func(*af_packet.AfPacketCreateV3)
 
 func WithNumRxQueues(numRxQueues uint16) AfPacketOption {

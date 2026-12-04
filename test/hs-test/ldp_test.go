@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"time"
 
 	. "fd.io/hs-test/infra"
@@ -89,8 +91,6 @@ func LdpIperfUdpTest(s *LdpSuite) {
 func ldPreloadIperf(s *LdpSuite, extraClientArgs string, isReorder bool) float64 {
 	serverAddress := s.Interfaces.Server.Ip4AddressString()
 	var clientBindAddress string
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second*20)
-	defer cancel()
 
 	if isReorder {
 		clientBindAddress = s.Interfaces.Client.Host.Ip4AddressString()
@@ -98,23 +98,43 @@ func ldPreloadIperf(s *LdpSuite, extraClientArgs string, isReorder bool) float64
 		clientBindAddress = s.Interfaces.Client.Ip4AddressString()
 	}
 
+	serverApp := s.Containers.ServerApp
 	// running as daemon makes reorder tests unstable
 	cmd := fmt.Sprintf("sh -c \"iperf3 -4 -s --one-off -B %s -p %s --logfile %s\"",
-		serverAddress, s.Ports.Port1, IperfLogFileName(s.Containers.ServerApp))
-	s.Containers.ServerApp.ExecServer(true, cmd)
-	s.Containers.ServerVpp.VppInstance.WaitForApp("iperf", 3)
+		serverAddress, s.Ports.Port1, IperfLogFileName(serverApp))
+	serverApp.ExecServer(true, cmd)
+	defer logIperfServerOutput(serverApp)
 
+	appNamePrefix := "iperf3-ldp-"
+	if serverApp.EnvVars["LDP_TRANSPARENT_TLS"] == "1" {
+		// VPP's TLS application owns the underlying TCP listener.
+		appNamePrefix = "tls"
+	}
+	readyCtx, cancelReady := context.WithTimeout(context.Background(), 3*time.Second)
+	err := s.Containers.ServerVpp.VppInstance.WaitForTCPListener(readyCtx, serverAddress+":"+s.Ports.Port1, appNamePrefix)
+	cancelReady()
+	AssertNil(err, fmt.Sprint(err))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
 	cmd = fmt.Sprintf("iperf3 -c %s -B %s -l 1460 -p %s %s", serverAddress, clientBindAddress, s.Ports.Port1, extraClientArgs)
 	o, err := s.Containers.ClientApp.ExecContext(ctx, true, cmd)
-
-	fileLog, _ := s.Containers.ServerApp.Exec(false, "cat "+IperfLogFileName(s.Containers.ServerApp))
-	Log("*** Server logs: \n%s\n***", fileLog)
 
 	Log(o)
 	AssertNil(err, o)
 	result, err := ParseIperfText(o)
 	AssertNil(err)
 	return result.BitrateMbps
+}
+
+func logIperfServerOutput(serverApp *Container) {
+	logPath := filepath.Join(serverApp.GetHostWorkDir(), filepath.Base(IperfLogFileName(serverApp)))
+	fileLog, err := os.ReadFile(logPath)
+	if err != nil {
+		Log("Reading iperf3 server log failed: %v", err)
+		return
+	}
+	Log("*** Server logs: \n%s\n***", fileLog)
 }
 
 func RedisBenchmarkTest(s *LdpSuite) {
