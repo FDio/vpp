@@ -18,6 +18,8 @@ typedef struct
 {
   struct plt_pci_device plt_pci_dev;
   oct_msix_handler_info_t *msix_handler;
+  clib_bitmap_t *msix_direct;
+  clib_bitmap_t *msix_pending;
 } oct_dev_common_t;
 
 extern oct_plt_init_param_t oct_plt_init_param;

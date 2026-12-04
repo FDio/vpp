@@ -201,13 +201,40 @@ oct_plt_memzone_reserve_aligned (const char *name, u64 len, u8 socket,
 }
 
 static void
+oct_plt_msix_run_pending (vlib_main_t *vm, vnet_dev_t *dev)
+{
+  oct_dev_common_t *cd = vnet_dev_get_data (dev);
+  clib_bitmap_t *pending = cd->msix_pending;
+  uword line;
+
+  cd->msix_pending = 0;
+  clib_bitmap_foreach (line, pending)
+    if (cd->msix_handler && cd->msix_handler[line].fn)
+      cd->msix_handler[line].fn (cd->msix_handler[line].data);
+  clib_bitmap_free (pending);
+}
+
+static void
 plt_msix_handler (vlib_main_t *vm, vlib_pci_dev_handle_t handle, uint16_t line)
 {
   vnet_dev_t *dev = (vnet_dev_t *) vlib_pci_get_private_data (vm, handle);
   oct_dev_common_t *cd = vnet_dev_get_data (dev);
 
-  if (cd->msix_handler && cd->msix_handler[line].fn)
-    cd->msix_handler[line].fn (cd->msix_handler[line].data);
+  if (cd->msix_handler == 0 || cd->msix_handler[line].fn == 0)
+    return;
+
+  if (clib_bitmap_get (cd->msix_direct, line))
+    {
+      cd->msix_handler[line].fn (cd->msix_handler[line].data);
+      return;
+    }
+
+  /* ROC polls for mailbox replies in oct_plt_delay_us () and the process suspends there, so a
+   * ROC handler run from here could consume the reply it waits for. Run ROC handlers in the
+   * device process, after the ROC call in progress returns. */
+  if (cd->msix_pending == 0)
+    vnet_dev_process_call_op_no_wait (vm, dev, oct_plt_msix_run_pending);
+  cd->msix_pending = clib_bitmap_set (cd->msix_pending, line, 1);
 }
 
 static int
@@ -255,6 +282,8 @@ oct_plt_intr_enable (oct_pci_dev_handle_t handle, uint16_t start,
     {
       if (cd->msix_handler)
 	free (cd->msix_handler);
+      cd->msix_handler = 0;
+      clib_bitmap_free (cd->msix_direct);
     }
 
   return 0;
@@ -315,6 +344,7 @@ oct_plt_intr_config (oct_pci_dev_handle_t handle, uint32_t vec,
 	  cd->msix_handler[vec].fn = NULL;
 	  cd->msix_handler[vec].data = NULL;
 	}
+      cd->msix_direct = clib_bitmap_set (cd->msix_direct, vec, 0);
     }
 
   return 0;
