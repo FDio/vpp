@@ -38,6 +38,7 @@ app_worker_del_all_events (app_worker_t *app_wrk)
   clib_thread_index_t thread_index;
   session_t *s;
 
+again:
   for (thread_index = 0; thread_index < vec_len (app_wrk->wrk_evts);
        thread_index++)
     {
@@ -75,6 +76,12 @@ app_worker_del_all_events (app_worker_t *app_wrk)
       wrk = session_main_get_worker (thread_index);
       clib_bitmap_set (wrk->app_wrks_pending_ntf, app_wrk->wrk_index, 0);
     }
+
+  /* Cleanups can queue events on threads already drained, e.g., a session's cleanup that deletes
+   * its segment queues the del on main. Drain them too, or their pending bits outlive the worker */
+  for (thread_index = 0; thread_index < vec_len (app_wrk->wrk_evts); thread_index++)
+    if (clib_fifo_elts (app_wrk->wrk_evts[thread_index]))
+      goto again;
 }
 
 static void
