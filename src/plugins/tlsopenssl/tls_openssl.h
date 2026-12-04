@@ -29,9 +29,14 @@
 #define TLSO_TIMER_MAX_TICKS 2047
 #define TLSO_TIMER_INVALID   ((u32) ~0)
 
-#define ossl_check_err_is_fatal(_ssl, _rv)                                    \
-  if (PREDICT_FALSE (_rv < 0 && SSL_get_error (_ssl, _rv) == SSL_ERROR_SSL))  \
-    return -1;
+/* Openssl reports errors on a per thread queue that SSL_get_error checks before the call's
+ * result. Errors left there would make later calls of other connections look fatal */
+#define ossl_check_err_is_fatal(_ssl, _rv)                                                         \
+  if (PREDICT_FALSE (_rv < 0 && SSL_get_error (_ssl, _rv) == SSL_ERROR_SSL))                       \
+    {                                                                                              \
+      ERR_clear_error ();                                                                          \
+      return -1;                                                                                   \
+    }
 
 typedef struct tls_async_evt_
 {

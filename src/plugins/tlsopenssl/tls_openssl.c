@@ -265,7 +265,10 @@ openssl_write_from_fifo_into_ssl (svm_fifo_t *f, tls_ctx_t *ctx,
 	    {
 	      int err = SSL_get_error (ssl, rv);
 	      if (err == SSL_ERROR_SSL)
-		return -1;
+		{
+		  ERR_clear_error ();
+		  return -1;
+		}
 
 	      if (err == SSL_ERROR_WANT_WRITE)
 		break;
@@ -358,6 +361,8 @@ openssl_ctx_handshake_rx (tls_ctx_t *ctx, session_t *tls_session)
 	  char buf[512];
 	  ERR_error_string (ERR_get_error (), buf);
 	  clib_warning ("Err: %s", buf);
+	  /* Drop the errors not reported, they would fail later calls on other connections */
+	  ERR_clear_error ();
 	  openssl_handle_handshake_failure (ctx);
 	  return -1;
 	}
@@ -449,8 +454,9 @@ openssl_confirm_app_close (tls_ctx_t *ctx)
 {
   openssl_ctx_t *oc = (openssl_ctx_t *) ctx;
   int rv = SSL_shutdown (oc->ssl);
+  /* Fails if a fatal error ended the connection. Drop the error it queues */
   if (rv < 0)
-    (void) SSL_get_error (oc->ssl, rv);
+    ERR_clear_error ();
   if (ctx->flags & TLS_CONN_F_SHUTDOWN_TRANSPORT)
     tls_shutdown_transport (ctx);
   else
