@@ -1857,9 +1857,11 @@ tls_init_ca_chain (void)
   rv = X509_STORE_load_locations (om->cert_store, tm->ca_cert_path, 0);
 #endif
 
-  if (rv < 0)
+  /* Returns 1 on success and 0 on failure */
+  if (rv != 1)
     {
       clib_warning ("failed to load ca certificate");
+      rv = -1;
     }
 
   if (tm->use_test_cert_in_ca)
