@@ -195,7 +195,9 @@ tc_ts_connected_callback (u32 app_index, u32 api_context, session_t *s, session_
       svm_fifo_add_want_deq_ntf (s->tx_fifo, SVM_FIFO_WANT_DEQ_NOTIF);
       if (svm_fifo_set_event (s->tx_fifo))
 	session_program_tx_io_evt (s->handle, SESSION_IO_EVT_TX);
-      return 0;
+      /* Dtls cannot half-close, so close with the datagrams still queued */
+      if (session_get_transport_proto (s) != TRANSPORT_PROTO_DTLS)
+	return 0;
     }
 
   a->handle = session_handle (s);

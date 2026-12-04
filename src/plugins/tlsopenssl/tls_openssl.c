@@ -610,7 +610,7 @@ done:
     tls_add_vpp_q_tx_evt (us);
 
   if (PREDICT_FALSE ((ctx->flags & TLS_CONN_F_APP_CLOSED) &&
-		     !svm_fifo_max_enqueue_prod (us->rx_fifo)))
+		     !svm_fifo_max_dequeue_cons (app_session->tx_fifo)))
     openssl_confirm_app_close (ctx);
 
   return read;

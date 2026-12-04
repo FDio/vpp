@@ -21,6 +21,7 @@ func init() {
 	RegisterTlsTests(TlsAlpMatchTest, TlsAlpnOverlapMatchTest, TlsAlpnServerPriorityMatchTest, TlsAlpnMismatchTest,
 		TlsDtlsPeerCertTest,
 		TlsAlpnEmptyServerListTest, TlsAlpnEmptyClientListTest, TlsCrlRejectThenAllowTest,
+		TlsDtlsCloseQueuedTest,
 		TlsPicotlsAlpnEmptyServerListTest, TlsPicotlsAlpnEmptyClientListTest, TlsPeerCertCloseTest, TlsIpSanTest,
 		TlsDtlsLostFlightTest, TlsDtlsPeerCloseTest, TlsServerNameTest, TlsCertChainTest,
 		TlsCertKeyMismatchTest)
@@ -165,6 +166,29 @@ func tlsServerName(serverVpp, clientVpp *VppInstance, uri string, a TlsCrlTestAr
 	Log(o)
 	AssertContains(o, "accepted connections 1")
 	AssertContains(o, "server name "+tlsTestServerName)
+}
+
+// The client closes with its datagrams still queued. Dtls must send them, then close_notify, and
+// free the session.
+func TlsDtlsCloseQueuedTest(s *TlsSuite) {
+	serverVpp := s.Containers.ServerVpp.VppInstance
+	clientVpp := s.Containers.ClientVpp.VppInstance
+	uri := "dtls://" + JoinHostPort(s.Interfaces.Server.Ip4AddressString(), s.Ports.Port1)
+
+	AssertContains(serverVpp.Vppctl("test tls server uri "+uri), "server started")
+	clientSessions := clientVpp.Vppctl("show session")
+	o := clientVpp.Vppctl("test tls client uri " + uri + " send-bytes 4k")
+	Log(o)
+	AssertNotContains(o, "timeout")
+	AssertNotContains(o, "connect error")
+	Eventually(func() string {
+		return clientVpp.Vppctl("show session")
+	}).WithTimeout(5*time.Second).WithPolling(500*time.Millisecond).
+		Should(Equal(clientSessions), "client session not closed")
+	Eventually(func() string {
+		return serverVpp.Vppctl("show test tls server")
+	}).WithTimeout(5*time.Second).WithPolling(500*time.Millisecond).
+		Should(MatchRegexp("received bytes [1-9]"), "server did not receive the data")
 }
 
 func TlsPeerCertCloseTest(s *TlsSuite) {
