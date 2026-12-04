@@ -182,7 +182,7 @@ openssl_provision_pending (svm_fifo_t *f, tls_ctx_t *ctx, svm_fifo_seg_t *fs, u3
 }
 
 int
-openssl_read_from_ssl_into_fifo (svm_fifo_t *f, tls_ctx_t *ctx, u32 max_len)
+openssl_read_from_ssl_into_fifo (svm_fifo_t *f, tls_ctx_t *ctx, u32 max_len, u32 *eof_bytes)
 {
   int read, rv, n_fs, i;
   openssl_ctx_t *oc = (openssl_ctx_t *) ctx;
@@ -193,7 +193,7 @@ openssl_read_from_ssl_into_fifo (svm_fifo_t *f, tls_ctx_t *ctx, u32 max_len)
 
   max_enq = svm_fifo_max_enqueue_prod (f);
   if (!max_enq)
-    return 0;
+    return TLSO_READ_BLOCKED;
 
   max_enq = clib_min (max_len, max_enq);
   n_fs = svm_fifo_provision_chunks (f, fs, n_segs, max_enq);
@@ -208,15 +208,23 @@ openssl_read_from_ssl_into_fifo (svm_fifo_t *f, tls_ctx_t *ctx, u32 max_len)
   read = SSL_read (ssl, fs[0].data, fs[0].len);
   if (read <= 0)
     {
-      ossl_check_err_is_fatal (ssl, read);
-
-      if (openssl_main.async && SSL_want_async (oc->ssl))
+      int err = SSL_get_error (ssl, read);
+      if (err == SSL_ERROR_SSL)
+	{
+	  ERR_clear_error ();
+	  return -1;
+	}
+      if (err == SSL_ERROR_ZERO_RETURN)
+	{
+	  *eof_bytes = 0;
+	  return TLSO_READ_EOF;
+	}
+      if (openssl_main.async && err == SSL_ERROR_WANT_ASYNC)
 	{
 	  session_t *tls_session =
 	    session_get_from_handle (ctx->tls_session_handle);
 	  vpp_tls_async_init_event (ctx, tls_async_read_event_handler,
 				    tls_session, SSL_ASYNC_EVT_RD, NULL, 0);
-	  return 0;
 	}
       return 0;
     }
@@ -230,7 +238,21 @@ openssl_read_from_ssl_into_fifo (svm_fifo_t *f, tls_ctx_t *ctx, u32 max_len)
 
 	  if (rv < (int) fs[i].len)
 	    {
-	      ossl_check_err_is_fatal (ssl, rv);
+	      if (rv <= 0)
+		{
+		  int err = SSL_get_error (ssl, rv);
+		  if (err == SSL_ERROR_SSL)
+		    {
+		      ERR_clear_error ();
+		      return -1;
+		    }
+		  if (err == SSL_ERROR_ZERO_RETURN)
+		    {
+		      svm_fifo_enqueue_nocopy (f, read);
+		      *eof_bytes = read;
+		      return TLSO_READ_EOF;
+		    }
+		}
 	      break;
 	    }
 	}
@@ -633,6 +655,7 @@ openssl_ctx_read_tls (tls_ctx_t *ctx, session_t *tls_session)
   const u32 max_len = 32 << 10;
   session_t *app_session;
   svm_fifo_t *f;
+  u32 eof_bytes;
   int read;
 
   if (PREDICT_FALSE (SSL_in_init (oc->ssl)))
@@ -642,30 +665,39 @@ openssl_ctx_read_tls (tls_ctx_t *ctx, session_t *tls_session)
 
       /* Application might force a session pool realloc on accept */
       tls_session = session_get_from_handle (ctx->tls_session_handle);
-      if (!((SSL_pending (oc->ssl) > 0) || svm_fifo_max_dequeue_cons (tls_session->rx_fifo)))
+      if (!(SSL_has_pending (oc->ssl) || svm_fifo_max_dequeue_cons (tls_session->rx_fifo)))
 	return 0;
     }
 
   app_session = session_get_from_handle (ctx->app_session_handle);
   f = app_session->rx_fifo;
 
-  read = openssl_read_from_ssl_into_fifo (f, ctx, max_len);
+  read = openssl_read_from_ssl_into_fifo (f, ctx, max_len, &eof_bytes);
 
-  /* Unrecoverable protocol error. Reset connection */
-  if (PREDICT_FALSE (read < 0))
+  if (PREDICT_FALSE (read < 0 && read != TLSO_READ_BLOCKED))
     {
+      if (read == TLSO_READ_EOF)
+	{
+	  if (eof_bytes)
+	    tls_notify_app_enqueue (ctx, app_session);
+	  session_transport_closing_notify (&ctx->connection);
+	  return (int) eof_bytes;
+	}
+      /* Unrecoverable protocol error. Reset connection. */
       tls_notify_app_io_error (ctx);
       return 0;
     }
 
-  if (read)
+  if (read > 0)
     tls_notify_app_enqueue (ctx, app_session);
 
-  if ((SSL_pending (oc->ssl) > 0) ||
-      svm_fifo_max_dequeue_cons (tls_session->rx_fifo))
+  /* Read-ahead may hold an alert. Keep retrying while app RX is full, but
+   * wait for TCP data if a read could not process a partial record. */
+  if (svm_fifo_max_dequeue_cons (tls_session->rx_fifo) ||
+      (read ? SSL_has_pending (oc->ssl) : SSL_pending (oc->ssl) > 0))
     tls_add_vpp_q_builtin_rx_evt (tls_session);
 
-  return read;
+  return clib_max (read, 0);
 }
 
 static inline int
