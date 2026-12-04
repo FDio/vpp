@@ -531,10 +531,22 @@ pcap_add_buffer (pcap_main_t *pm, struct vlib_main_t *vm, u32 buffer_index,
   f64 time_now = vlib_time_now (vm);
   void *d;
 
-  if (PREDICT_TRUE (pm->n_packets_captured < pm->n_packets_to_capture))
+  if (PREDICT_TRUE (__atomic_load_n (&pm->n_packets_captured, __ATOMIC_RELAXED) <
+		    pm->n_packets_to_capture))
     {
       time_now += vm->clib_time.init_reference_time;
       clib_spinlock_lock_if_init (&pm->lock);
+      /* Other workers may have filled the capture while we waited. */
+      uword record_size = sizeof (pcap_packet_header_t) + n_left;
+      uword limit = clib_min ((u64) ~0U, (u64) pm->n_packets_to_capture *
+					   (sizeof (pcap_packet_header_t) + n_bytes_in_trace));
+      if (pm->n_packets_captured >= pm->n_packets_to_capture || record_size > limit ||
+	  vec_len (pm->pcap_data) > limit - record_size ||
+	  !pcap_data_reserve (pm, vec_len (pm->pcap_data) + record_size, limit))
+	{
+	  clib_spinlock_unlock_if_init (&pm->lock);
+	  return;
+	}
       d = pcap_add_packet (pm, time_now, n_left, n);
       while (1)
 	{

@@ -48,6 +48,7 @@ add_vpp_plugin(unittest
   mem_bulk_test.c
   mfib_test.c
   mpcap_node.c
+  pcap_test.c
   policer_test.c
   pool_cache_perf_test.c
   pool_cache_test.c

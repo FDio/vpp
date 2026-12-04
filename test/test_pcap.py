@@ -200,6 +200,249 @@ class TestPcap(VppTestCase):
                 sw_if_index=0xFFFFFF,
             )
 
+    def test_pcap_large_preallocate(self):
+        """The original 100000-packet reservation must work with enough heap."""
+        import shutil
+        import time
+        from scapy.utils import rdpcap
+
+        pid = self.vpp.pid
+        filename = f"capture-large-{pid}.pcap"
+        output = os.path.join("/tmp", filename)
+        packet = (
+            Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+            / IP(src=self.pg0.remote_ip4, dst=self.pg0.local_ip4)
+            / UDP(sport=1234, dport=2345)
+            / Raw(b"large-capture-regression" * 4)
+        )
+
+        # A small successful reservation would miss the original large size.
+        # Reserve the same 151600000 bytes on the normal, larger VPP heap.
+        started = time.monotonic()
+        self.vapi.pcap_trace_on(
+            capture_rx=True,
+            preallocate_data=True,
+            free_data=True,
+            max_packets=100000,
+            max_bytes_per_packet=1500,
+            sw_if_index=self.pg0.sw_if_index,
+            filename=filename,
+        )
+        allocation_ms = (time.monotonic() - started) * 1000
+        self.pg_send(self.pg0, packet * 64)
+        self.vapi.pcap_trace_off()
+
+        # Reading the actual file proves that a large reserve still produces
+        # ordinary records and can be stopped before reaching its count limit.
+        captured = rdpcap(output)
+        self.assertEqual(len(captured), 64)
+        self.assertTrue(all(bytes(p) == bytes(packet) for p in captured))
+        shutil.copyfile(output, os.path.join(self.tempdir, filename))
+        os.remove(output)
+        self.assertIsNone(self.vpp.poll())
+        self.assertEqual(self.vpp.pid, pid)
+        self.logger.info(
+            "Large capture PID=%s reserved_bytes=151600000 captured=64 "
+            "allocation_ms=%.3f",
+            pid,
+            allocation_ms,
+        )
+
+
+class TestPcapMemory(VppTestCase):
+    """Capture allocation failure must not stop forwarding."""
+
+    extra_vpp_heap_config = "128M"
+    extra_vpp_plugin_config = ["plugin default { disable }"]
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.create_pg_interfaces(range(2))
+        for interface in cls.pg_interfaces:
+            interface.admin_up()
+            interface.config_ip4()
+            interface.resolve_arp()
+
+    @classmethod
+    def tearDownClass(cls):
+        for interface in cls.pg_interfaces:
+            interface.unconfig_ip4()
+            interface.admin_down()
+        super().tearDownClass()
+
+    def test_capture_resource_failures(self):
+        """All capture preparation stages must roll back on allocation failure."""
+        # Private heaps reach each small allocation without starving the host.
+        # The CLI test also checks ownership and recovery in the same process.
+        result = self.vapi.cli("test pcap allocation")
+        self.assertIn("all 4 OOM stages and recovery passed", result)
+
+    def test_capture_capacity(self):
+        """Concurrent writers must respect count and byte limits."""
+        # Contend for the final slot in the real capture append path.
+        # The test rejects silent growth and verifies every stored payload.
+        result = self.vapi.cli("test pcap capacity")
+        self.assertIn("byte/count limits and 4 producers passed", result)
+
+    def test_capture_pressure_forwarding(self):
+        """Forward a paced stream while capture requests are rejected."""
+        import re
+        import time
+
+        pid = self.vpp.pid
+        count = 4000
+        packet = (
+            Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+            / IP(src=self.pg0.remote_ip4, dst=self.pg1.remote_ip4)
+            / UDP(sport=1234, dport=2345)
+            / Raw(b"capture-pressure" * 8)
+        )
+        worker = 0 if self.get_vpp_worker_count() else None
+        self.pg0.add_stream(packet * count, worker=worker)
+        name = self.pg0.get_cap_name(worker)
+        self.vapi.cli(f"packet-generator configure {name} rate 1000")
+        self.pg_enable_capture(self.pg_interfaces)
+
+        def generated():
+            status = self.vapi.cli("show packet-generator")
+            match = re.search(
+                rf"^{re.escape(name[:16])}\s+\w+\s+(\d+)", status, re.MULTILINE
+            )
+            self.assertIsNotNone(match, status)
+            return int(match.group(1))
+
+        # Keep traffic active across the rejection window, rather than only
+        # sending packets after the failed request has already returned.
+        self.vapi.cli("packet-generator enable")
+        time.sleep(0.1)
+        before = generated()
+        self.assertGreater(before, 0)
+        self.assertLess(before, count)
+        durations = []
+        for attempt in range(10):
+            started = time.monotonic()
+            with self.vapi.assert_negative_api_retval():
+                reply = self.vapi.pcap_trace_on(
+                    capture_rx=True,
+                    preallocate_data=True,
+                    max_packets=100000,
+                    max_bytes_per_packet=1500,
+                    sw_if_index=self.pg0.sw_if_index,
+                    filename=f"capture-pressure-{pid}.pcap",
+                )
+            durations.append(time.monotonic() - started)
+            self.assertEqual(reply.retval, -162)
+            self.assertIsNone(self.vpp.poll())
+            time.sleep(0.01)
+        during = generated()
+        self.assertGreater(during, before)
+        self.assertLess(during, count)
+
+        # An exact receive count detects loss; PCAP timestamps retain pause
+        # evidence without claiming that API worker barriers are pause-free.
+        received = self.pg1.get_capture(count)
+        # Match pg_start cleanup so the next test cannot replay this stream.
+        self.vapi.cli(f"packet-generator delete {name}")
+        type(self)._old_pcaps.extend(type(self)._pcaps)
+        type(self)._pcaps = []
+        self.assertEqual(len(received), count)
+        self.assertEqual(self.vpp.pid, pid)
+        timestamps = sorted(float(p.time) for p in received)
+        max_gap = max(b - a for a, b in zip(timestamps, timestamps[1:]))
+        self.logger.info(
+            "Pressure PID=%s generated_before=%s generated_during=%s "
+            "sent=%s received=%s lost=0 request_max_ms=%.3f max_gap_ms=%.3f",
+            pid,
+            before,
+            during,
+            count,
+            len(received),
+            max(durations) * 1000,
+            max_gap * 1000,
+        )
+
+    def test_capture_allocation_failure(self):
+        """Reject an oversized allocation and keep the same VPP alive."""
+        import shutil
+        from scapy.utils import rdpcap
+
+        pid = self.vpp.pid
+        packet = (
+            Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+            / IP(src=self.pg0.remote_ip4, dst=self.pg1.remote_ip4)
+            / UDP(sport=1234, dport=2345)
+            / Raw(b"capture-oom-regression" * 4)
+        )
+        filename = f"capture-oom-{pid}.pcap"
+        output = os.path.join("/tmp", filename)
+
+        # First prove the test route works, so an OOM cannot hide traffic loss.
+        self.send_and_expect(self.pg0, packet * 32, self.pg1)
+
+        # This capture needs more than the entire private 128 MiB VPP heap.
+        # Repeated rejections must leave the process and capture state usable.
+        for attempt in range(5):
+            with self.vapi.assert_negative_api_retval():
+                reply = self.vapi.pcap_trace_on(
+                    capture_rx=True,
+                    preallocate_data=True,
+                    max_packets=100000,
+                    max_bytes_per_packet=1500,
+                    sw_if_index=self.pg0.sw_if_index,
+                    filename=filename,
+                )
+            self.assertEqual(reply.retval, -162)
+            self.assertIsNone(self.vpp.poll())
+            self.assertEqual(self.vpp.pid, pid)
+            self.assertIn("disabled", self.vapi.cli("pcap trace status"))
+            self.send_and_expect(self.pg0, packet * 32, self.pg1)
+            self.logger.info("OOM retry=%s PID=%s forwarded=32", attempt, pid)
+
+        # A representational overflow is an invalid request, not allocator OOM.
+        # Reject it before the byte-vector length could wrap around.
+        with self.vapi.assert_negative_api_retval():
+            reply = self.vapi.pcap_trace_on(
+                capture_rx=True,
+                preallocate_data=True,
+                max_packets=0xFFFFFFFF,
+                max_bytes_per_packet=9000,
+                sw_if_index=self.pg0.sw_if_index,
+                filename=filename,
+            )
+        self.assertEqual(reply.retval, -70)
+        self.assertIsNone(self.vpp.poll())
+
+        # A failed large request must not poison later captures or restarts.
+        # Exercise eager and lazy allocation while packets keep being routed.
+        for preallocate in (True, False, True):
+            self.vapi.pcap_trace_on(
+                capture_rx=True,
+                preallocate_data=preallocate,
+                free_data=True,
+                max_packets=17,
+                max_bytes_per_packet=1500,
+                sw_if_index=self.pg0.sw_if_index,
+                filename=filename,
+            )
+            self.send_and_expect(self.pg0, packet * 64, self.pg1)
+            self.vapi.pcap_trace_off()
+            captured = rdpcap(output)
+            self.assertEqual(len(captured), 17)
+            self.assertTrue(all(bytes(p) == bytes(packet) for p in captured))
+            shutil.copyfile(
+                output,
+                os.path.join(self.tempdir, f"capture-{preallocate}-{pid}.pcap"),
+            )
+            os.remove(output)
+            self.assertIsNone(self.vpp.poll())
+            self.assertEqual(self.vpp.pid, pid)
+            self.logger.info(
+                "Recovered preallocate=%s PID=%s forwarded=64 captured=17",
+                preallocate,
+                pid,
+            )
+
 
 if __name__ == "__main__":
     unittest.main(testRunner=VppTestRunner)
