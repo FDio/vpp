@@ -10,7 +10,7 @@ func init() {
 		SessionFlushDetachTest, SessionForceDetachReuseTest, SessionCtStalePeerTest)
 	RegisterNoTopoMWTests(HttpListenerMetadataMWTest, SessionListenerWorkerUpdateMWTest,
 		SessionSegmentAddOrderMWTest, SessionMqCongestedMWTest, SessionDetachedSmsMWTest,
-		SessionCtAllocRetryMWTest)
+		SessionCtAllocRetryMWTest, SessionWrkFreeEvtsMWTest)
 }
 
 func runUnitTest(s *NoTopoSuite, vppCmd string) {
@@ -101,6 +101,12 @@ func SessionCtAllocRetryMWTest(s *NoTopoSuite) {
 	s.CpusPerVppContainer = 3
 	s.SetupTest()
 	runUnitTest(s, "test session ct-alloc-retry")
+}
+
+func SessionWrkFreeEvtsMWTest(s *NoTopoSuite) {
+	s.CpusPerVppContainer = 3
+	s.SetupTest()
+	runUnitTest(s, "test session wrk-free-evts")
 }
 
 func SessionUnitTest(s *NoTopoSuite) {

@@ -4765,6 +4765,105 @@ session_test_detached_sms (vlib_main_t *vm, unformat_input_t *input)
   return 0;
 }
 
+static volatile int session_test_wfe_done;
+static session_handle_t session_test_wfe_sh;
+
+/* Worker side of wrk-free-evts: the session's transport is gone, so its cleanup is queued for the
+ * app worker. The app's ctrl ring is full, so the cleanup waits */
+static void
+session_test_wfe_rpc (void *arg)
+{
+  session_program_cleanup (session_get_from_handle (session_test_wfe_sh));
+  session_test_wfe_done = 1;
+}
+
+/*
+ * Freeing an app worker drops its notifications thread by thread, and the cleanups run meanwhile
+ * can queue more on threads already drained. A session cleaned up from worker 1's notifications
+ * deletes the segment of its fifos, and that queues the segment's del on main. Its pending bit must
+ * not outlive the app worker, or main's session input flushes the freed app worker
+ */
+static int
+session_test_wrk_free_evts (vlib_main_t *vm, unformat_input_t *input)
+{
+  clib_socket_t _app_cs, *app_cs = &_app_cs;
+  u8 *name __clib_vec_auto_free = format (0, "session_test_wrk_free_evts");
+  session_app_add_segment_msg_t dummy = {};
+  svm_fifo_t *rx = 0, *tx = 0;
+  u32 app_index, wrk_index, i;
+  app_sapi_msg_t msg = {};
+  app_worker_t *app_wrk;
+  segment_manager_t *sm;
+  svm_msg_q_t *mq;
+  session_t *s;
+  int rv;
+
+  if (!vlib_num_workers () || !app_namespace_get (0)->sock_name)
+    {
+      vlib_cli_output (vm, "wrk free evts test needs a vpp worker and app socket api");
+      return 1;
+    }
+
+  SESSION_TEST (!session_test_sapi_connect (app_cs), "app socket connected");
+  msg.type = APP_SAPI_MSG_TYPE_ATTACH;
+  clib_memcpy (msg.attach.name, name, vec_len (name));
+  msg.attach.options[APP_OPTIONS_EVT_QUEUE_SIZE] = 128;
+  msg.attach.options[APP_OPTIONS_SEGMENT_SIZE] = 2 << 20;
+  msg.attach.options[APP_OPTIONS_ADD_SEGMENT_SIZE] = 2 << 20;
+  msg.attach.options[APP_OPTIONS_RX_FIFO_SIZE] = 4 << 10;
+  msg.attach.options[APP_OPTIONS_TX_FIFO_SIZE] = 4 << 10;
+  rv = session_test_sapi_request (vm, app_cs, &msg, APP_SAPI_MSG_TYPE_ATTACH_REPLY);
+  SESSION_TEST (!rv && !msg.attach_reply.retval, "app attached: %d", msg.attach_reply.retval);
+  app_index = msg.attach_reply.app_index;
+  app_wrk = application_get_default_worker (application_get (app_index));
+  wrk_index = app_wrk->wrk_index;
+  sm = app_worker_get_connect_segment_manager (app_wrk);
+  mq = app_wrk->event_queue;
+
+  /* Session on worker 1 with the only fifos of a new segment, which the app was told about */
+  rv = session_test_add_segment_w_fifos (sm, &rx, &tx);
+  SESSION_TEST (!rv, "segment added: %d", rv);
+  app_wrk_flush_wrk_events (app_wrk, 0);
+  SESSION_TEST (!app_wrk->n_seg_adds, "segment's add sent");
+  s = session_alloc (1);
+  session_set_state (s, SESSION_STATE_TRANSPORT_DELETED);
+  s->app_wrk_index = wrk_index;
+  rx->vpp_session_index = tx->vpp_session_index = s->session_index;
+  rx->master_thread_index = tx->master_thread_index = 1;
+  s->rx_fifo = rx;
+  s->tx_fifo = tx;
+  session_test_wfe_sh = session_handle (s);
+
+  /* App doesn't read its ctrl ring, so the session's cleanup waits on worker 1 */
+  while (!svm_msg_q_or_ring_is_full (mq, SESSION_MQ_CTRL_EVT_RING))
+    app_wrk_send_ctrl_evt (app_wrk, SESSION_CTRL_EVT_APP_ADD_SEGMENT, &dummy, sizeof (dummy));
+  session_test_wfe_done = 0;
+  session_send_rpc_evt_to_thread (1, session_test_wfe_rpc, 0);
+  for (i = 0; i < 100 && !session_test_wfe_done; i++)
+    {
+      vlib_worker_thread_barrier_release (vm);
+      vlib_process_suspend (vm, 10e-3);
+      vlib_worker_thread_barrier_sync (vm);
+    }
+  SESSION_TEST ((session_test_wfe_done && clib_fifo_elts (app_wrk->wrk_evts[1]) == 1),
+		"session's cleanup waits on worker 1");
+
+  /* Closing the socket frees the app worker, and the session's cleanup deletes its segment */
+  vnet_error_report (clib_socket_close (app_cs));
+  for (i = 0; i < 100 && application_lookup_name (name); i++)
+    {
+      vlib_worker_thread_barrier_release (vm);
+      vlib_process_suspend (vm, 10e-3);
+      vlib_worker_thread_barrier_sync (vm);
+    }
+  SESSION_TEST (!application_lookup_name (name), "app detached");
+  SESSION_TEST (!session_get_from_handle_if_valid (session_test_wfe_sh), "session cleaned up");
+  for (i = 0; i < vlib_get_n_threads (); i++)
+    SESSION_TEST (!clib_bitmap_get (session_main_get_worker (i)->app_wrks_pending_ntf, wrk_index),
+		  "no notifications pending on thread %u for the freed app worker", i);
+  return 0;
+}
+
 static volatile session_handle_t ct_deq_ntf_client_sh = SESSION_INVALID_HANDLE;
 static volatile u32 ct_deq_ntf_n_tx;
 
@@ -5273,6 +5372,8 @@ session_test (vlib_main_t * vm,
 	res = session_test_ct_stale_peer (vm, input);
       else if (unformat (input, "detached-sms"))
 	res = session_test_detached_sms (vm, input);
+      else if (unformat (input, "wrk-free-evts"))
+	res = session_test_wrk_free_evts (vm, input);
       else if (unformat (input, "worker-update"))
 	res = session_test_worker_update (vm, input);
       else if (unformat (input, "all"))
