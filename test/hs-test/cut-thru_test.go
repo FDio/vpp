@@ -362,11 +362,17 @@ func ldPreloadIperfCutThru(s *NoTopoSuite, extraClientArgs string) float64 {
 	s.Containers.ClientApp.Run()
 
 	serverAddress := s.Interfaces.Tap.Ip4AddressString()
+	serverApp := s.Containers.ServerApp
 
 	cmd := fmt.Sprintf("sh -c \"iperf3 -4 -s --one-off -B %s -p %s --logfile %s\"",
-		serverAddress, s.Ports.CutThru, IperfLogFileName(s.Containers.ServerApp))
-	s.Containers.ServerApp.ExecServer(true, cmd)
-	s.Containers.Vpp.VppInstance.WaitForApp("iperf", 3)
+		serverAddress, s.Ports.CutThru, IperfLogFileName(serverApp))
+	serverApp.ExecServer(true, cmd)
+	defer logIperfServerOutput(serverApp)
+
+	readyCtx, cancelReady := context.WithTimeout(ctx, 3*time.Second)
+	err := s.Containers.Vpp.VppInstance.WaitForTCPListener(readyCtx, serverAddress+":"+s.Ports.CutThru, "iperf3-ldp-")
+	cancelReady()
+	AssertNil(err, fmt.Sprint(err))
 
 	// check for sessions during test run
 	go func() {
@@ -383,9 +389,6 @@ func ldPreloadIperfCutThru(s *NoTopoSuite, extraClientArgs string) float64 {
 	cmd = fmt.Sprintf("iperf3 -c %s -t 5 -l 1460 -p %s %s",
 		serverAddress, s.Ports.CutThru, extraClientArgs)
 	o, err := s.Containers.ClientApp.ExecContext(ctx, true, cmd)
-
-	fileLog, _ := s.Containers.ServerApp.Exec(false, "cat "+IperfLogFileName(s.Containers.ServerApp))
-	Log("*** Server logs: \n%s\n***", fileLog)
 
 	Log(o)
 	AssertNil(err, o)
