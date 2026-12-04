@@ -1764,9 +1764,8 @@ format_vnet_pcap (u8 * s, va_list * args)
   return s;
 }
 
-
-int
-vnet_pcap_dispatch_trace_configure (vnet_pcap_dispatch_trace_args_t * a)
+__clib_export int
+vnet_pcap_dispatch_trace_configure (vnet_pcap_dispatch_trace_args_t *a)
 {
   vlib_main_t *vm = vlib_get_main ();
   vnet_main_t *vnm = vnet_get_main ();
@@ -1811,55 +1810,72 @@ vnet_pcap_dispatch_trace_configure (vnet_pcap_dispatch_trace_args_t * a)
 
   if (a->rx_enable + a->tx_enable + a->drop_enable)
     {
-      void *save_pcap_data;
+      u8 *data = pm->pcap_data, *new_data = 0, *placeholder = 0;
+      u8 *filename = a->filename, *new_filename = 0;
+      clib_spinlock_t lock = pm->lock, new_lock = 0;
+      vec_attr_t attr = { .elt_sz = 1 };
+      u64 budget;
 
-      /* Sanity check max bytes per pkt */
       if (a->max_bytes_per_pkt < 32 || a->max_bytes_per_pkt > 9000)
 	return VNET_API_ERROR_INVALID_MEMORY_SIZE;
+      budget = (u64) a->packets_to_capture * (sizeof (pcap_packet_header_t) + a->max_bytes_per_pkt);
+      /* Byte-vector lengths are u32 even on a 64-bit host. */
+      if (budget > (u64) ~0U)
+	return VNET_API_ERROR_INVALID_MEMORY_SIZE;
 
-      /* Clean up from previous run, if any */
-      vec_reset_length (pm->pcap_data);
-
-      /* Throw away the data buffer? */
+      /* Prepare everything before changing the previous capture state. */
       if (a->free_data)
+	data = 0;
+      if (a->preallocate_data && budget > vec_max_bytes (data))
+	{
+	  new_data = _vec_alloc_internal_or_null (budget, &attr);
+	  if (new_data == 0)
+	    goto no_memory;
+	  data = new_data;
+	}
+      if (vec_len (vnet_trace_placeholder) < 2049)
+	{
+	  attr.align = CLIB_CACHE_LINE_BYTES;
+	  placeholder = _vec_alloc_internal_or_null (2049, &attr);
+	  if (placeholder == 0)
+	    goto no_memory;
+	}
+      if (lock == 0)
+	{
+	  new_lock = clib_mem_alloc_aligned_or_null (CLIB_CACHE_LINE_BYTES, CLIB_CACHE_LINE_BYTES);
+	  if (new_lock == 0)
+	    goto no_memory;
+	  clib_memset (new_lock, 0, CLIB_CACHE_LINE_BYTES);
+	  lock = new_lock;
+	}
+      if (filename == 0)
+	{
+	  char name[32];
+	  int len = snprintf (name, sizeof (name), "/tmp/%s%s%s.pcap", a->rx_enable ? "rx" : "",
+			      a->tx_enable ? "tx" : "", a->drop_enable ? "drop" : "");
+	  attr.align = 0;
+	  new_filename = _vec_alloc_internal_or_null (len + 1, &attr);
+	  if (new_filename == 0)
+	    goto no_memory;
+	  clib_memcpy_fast (new_filename, name, len + 1);
+	  filename = new_filename;
+	}
+
+      if (pm->pcap_data != data)
 	vec_free (pm->pcap_data);
-
-      save_pcap_data = pm->pcap_data;
-
-      memset (pm, 0, sizeof (*pm));
-
-      pm->pcap_data = save_pcap_data;
-
-      vec_validate_aligned (vnet_trace_placeholder, 2048,
-			    CLIB_CACHE_LINE_BYTES);
-      if (pm->lock == 0)
-	clib_spinlock_init (&(pm->lock));
-
-      if (a->filename == 0)
+      vec_free (pm->file_name);
+      if (placeholder)
 	{
-	  u8 *stem = 0;
-
-	  if (a->rx_enable)
-	    stem = format (stem, "rx");
-	  if (a->tx_enable)
-	    stem = format (stem, "tx");
-	  if (a->drop_enable)
-	    stem = format (stem, "drop");
-	  a->filename = format (0, "/tmp/%v.pcap%c", stem, 0);
-	  vec_free (stem);
+	  vec_free (vnet_trace_placeholder);
+	  vnet_trace_placeholder = placeholder;
 	}
-
-      pm->file_name = (char *) a->filename;
-      pm->n_packets_captured = 0;
+      clib_memset (pm, 0, sizeof (*pm));
+      pm->pcap_data = data;
+      vec_reset_length (pm->pcap_data);
+      pm->lock = lock;
+      pm->file_name = (char *) filename;
+      a->filename = 0; /* Ownership passed to pm only after preparation. */
       pm->packet_type = PCAP_PACKET_TYPE_ethernet;
-      /* Preallocate the data vector? */
-      if (a->preallocate_data)
-	{
-	  vec_validate
-	    (pm->pcap_data, a->packets_to_capture
-	     * ((sizeof (pcap_packet_header_t) + a->max_bytes_per_pkt)));
-	  vec_reset_length (pm->pcap_data);
-	}
       pm->n_packets_to_capture = a->packets_to_capture;
       pp->pcap_sw_if_index = a->sw_if_index;
       if (a->filter && cm->classify_table_index_by_sw_if_index &&
@@ -1874,6 +1890,14 @@ vnet_pcap_dispatch_trace_configure (vnet_pcap_dispatch_trace_args_t * a)
       pp->pcap_tx_enable = a->tx_enable;
       pp->pcap_drop_enable = a->drop_enable;
       pp->max_bytes_per_pkt = a->max_bytes_per_pkt;
+      return 0;
+
+    no_memory:
+      vec_free (new_data);
+      vec_free (placeholder);
+      vec_free (new_filename);
+      clib_spinlock_free (&new_lock);
+      return VNET_API_ERROR_LIMIT_EXCEEDED;
     }
   else
     {
@@ -1883,6 +1907,7 @@ vnet_pcap_dispatch_trace_configure (vnet_pcap_dispatch_trace_args_t * a)
       pp->pcap_drop_enable = 0;
       pp->filter_classify_table_index = ~0;
       pp->pcap_error_index = ~0;
+      int rv = VNET_API_ERROR_NO_SUCH_ENTRY;
       if (pm->n_packets_captured)
 	{
 	  clib_error_t *error;
@@ -1892,19 +1917,15 @@ vnet_pcap_dispatch_trace_configure (vnet_pcap_dispatch_trace_args_t * a)
 	  error = pcap_write (pm);
 	  if (pm->flags & PCAP_MAIN_INIT_DONE)
 	    vnet_error_report (pcap_close (pm));
-	  /* Report I/O errors... */
+	  rv = error ? VNET_API_ERROR_SYSCALL_ERROR_1 : 0;
 	  if (error)
-	    {
-	      clib_error_report (error);
-	      return VNET_API_ERROR_SYSCALL_ERROR_1;
-	    }
-	  vec_free (pm->file_name);
-	  if (a->free_data)
-	    vec_free (pm->pcap_data);
-	  return 0;
+	    clib_error_report (error);
 	}
-      else
-	return VNET_API_ERROR_NO_SUCH_ENTRY;
+      /* Empty captures and write failures must release their resources too. */
+      vec_free (pm->file_name);
+      if (a->free_data)
+	vec_free (pm->pcap_data);
+      return rv;
     }
 
   return 0;
@@ -1934,6 +1955,7 @@ pcap_trace_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   a->drop_err = (v = cli_get (ctx, "error")) ? v->u64 : ~0;
 
   rv = vnet_pcap_dispatch_trace_configure (a);
+  vec_free (a->filename);
 
   switch (rv)
     {
@@ -1956,7 +1978,10 @@ pcap_trace_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
       return clib_error_return (0, "No packets captured...");
 
     case VNET_API_ERROR_INVALID_MEMORY_SIZE:
-      return clib_error_return (0, "Max bytes per pkt must be > 32, < 9000...");
+      return clib_error_return (0, "Invalid capture size or max bytes per pkt (32..9000)");
+
+    case VNET_API_ERROR_LIMIT_EXCEEDED:
+      return clib_error_return (0, "Insufficient memory for capture");
 
     default:
       vlib_cli_output (vm, "WARNING: trace configure returned %d", rv);

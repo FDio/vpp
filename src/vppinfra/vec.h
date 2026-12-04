@@ -79,6 +79,8 @@ typedef struct
 } vec_attr_t;
 
 void *_vec_alloc_internal (uword n_elts, const vec_attr_t *const attr);
+/* Returns NULL on failure; uses the same vector layout and free operation. */
+void *_vec_alloc_internal_or_null (uword n_elts, const vec_attr_t *const attr);
 void *_vec_realloc_internal (void *v, uword n_elts,
 			     const vec_attr_t *const attr);
 void *_vec_resize_internal (void *v, uword n_elts,

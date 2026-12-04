@@ -15,8 +15,8 @@ vec_mem_size (void *v)
   return v ? clib_mem_size (v - vec_get_header_size (v)) : 0;
 }
 
-__clib_export void *
-_vec_alloc_internal (uword n_elts, const vec_attr_t *const attr)
+static_always_inline void *
+_vec_alloc_internal_inline (uword n_elts, const vec_attr_t *const attr, int may_fail)
 {
   uword req_size, alloc_size, data_offset, align;
   uword elt_sz = attr->elt_sz;
@@ -31,8 +31,15 @@ _vec_alloc_internal (uword n_elts, const vec_attr_t *const attr)
   data_offset += heap ? sizeof (void *) : 0;
   data_offset = round_pow2 (data_offset, align);
 
+  if (may_fail &&
+      (n_elts > (uword) ~0U || elt_sz == 0 || n_elts > (((uword) ~0 - data_offset) / elt_sz)))
+    return 0;
+
   req_size = data_offset + n_elts * elt_sz;
-  p = clib_mem_heap_alloc_aligned (heap, req_size, align);
+  p = may_fail ? clib_mem_heap_alloc_aligned_or_null (heap, req_size, align) :
+		 clib_mem_heap_alloc_aligned (heap, req_size, align);
+  if (may_fail && p == 0)
+    return 0;
 
   /* zero out whole alocation */
   alloc_size = clib_mem_size (p);
@@ -56,6 +63,19 @@ _vec_alloc_internal (uword n_elts, const vec_attr_t *const attr)
   clib_mem_poison (p + req_size, alloc_size - req_size);
   _vec_set_grow_elts (v, (alloc_size - req_size) / elt_sz);
   return v;
+}
+
+__clib_export void *
+_vec_alloc_internal (uword n_elts, const vec_attr_t *const attr)
+{
+  return _vec_alloc_internal_inline (n_elts, attr, 0);
+}
+
+/* Optional allocations must not change the usual fatal vector contract. */
+__clib_export void *
+_vec_alloc_internal_or_null (uword n_elts, const vec_attr_t *const attr)
+{
+  return _vec_alloc_internal_inline (n_elts, attr, 1);
 }
 
 static inline void

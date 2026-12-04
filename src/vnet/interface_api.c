@@ -1644,7 +1644,7 @@ vl_api_pcap_trace_on_t_handler (vl_api_pcap_trace_on_t *mp)
 {
   vl_api_pcap_trace_on_reply_t *rmp;
   unformat_input_t filename, drop_err_name;
-  vnet_pcap_dispatch_trace_args_t capture_args;
+  vnet_pcap_dispatch_trace_args_t capture_args = { 0 };
   int rv = 0;
 
   unformat_init_cstring (&filename, (char *) mp->filename);
@@ -1679,6 +1679,7 @@ vl_api_pcap_trace_on_t_handler (vl_api_pcap_trace_on_t *mp)
   BAD_SW_IF_INDEX_LABEL;
 
 out:
+  vec_free (capture_args.filename);
   unformat_free (&filename);
 
   REPLY_MACRO_END (VL_API_PCAP_TRACE_ON_REPLY);
