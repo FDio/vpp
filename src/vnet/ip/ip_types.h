@@ -128,7 +128,7 @@ extern void ip4_prefix_max_address_host_order (ip4_address_t * ip, u8 plen,
 					       ip4_address_t * res);
 extern void ip6_prefix_max_address_host_order (ip6_address_t * ip, u8 plen,
 					       ip6_address_t * res);
-extern void ip6_preflen_to_mask (u8 pref_len, ip6_address_t * mask);
+__clib_export extern void ip6_preflen_to_mask (u8 pref_len, ip6_address_t *mask);
 extern u32 ip6_mask_to_preflen (ip6_address_t * mask);
 
 extern u8 ip4_is_local_host (ip4_address_t *ip4_address);
