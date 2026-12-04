@@ -657,17 +657,24 @@ ct_session_postponed_cleanup (ct_connection_t *ct)
   ct_connection_t *peer_ct;
   session_t *s;
 
-  s = session_get (ct->c_s_index, ct->c_thread_index);
+  /* No session if the app detached from it, e.g., refused the connect after the peer closed */
+  s = session_get_if_valid (ct->c_s_index, ct->c_thread_index);
 
   peer_ct = ct_connection_get (ct->peer_index, ct->c_thread_index);
   if (peer_ct)
     {
-      if (ct_close_is_reset (ct, s))
+      if (!s || ct_close_is_reset (ct, s))
 	session_transport_reset_notify (&peer_ct->connection);
       else
 	session_transport_closing_notify (&peer_ct->connection);
       /* Peer can outlive this connection */
       peer_ct->peer_index = ~0;
+    }
+
+  if (!s)
+    {
+      ct_connection_free (ct);
+      return;
     }
 
   session_transport_closed_notify (&ct->connection);
@@ -694,8 +701,8 @@ ct_handle_cleanups (void *args)
     {
       clib_fifo_sub2 (wrk->pending_cleanups, req);
       ct = ct_connection_get (req->ct_index, thread_index);
-      s = session_get (ct->c_s_index, ct->c_thread_index);
-      if (svm_fifo_has_event (s->tx_fifo) || (s->flags & SESSION_F_RX_EVT))
+      s = session_get_if_valid (ct->c_s_index, ct->c_thread_index);
+      if (s && (svm_fifo_has_event (s->tx_fifo) || (s->flags & SESSION_F_RX_EVT)))
 	clib_fifo_add1 (wrk->pending_cleanups, *req);
       else
 	ct_session_postponed_cleanup (ct);

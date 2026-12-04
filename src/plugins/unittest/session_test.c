@@ -5302,6 +5302,164 @@ session_test_ct_alloc_retry (vlib_main_t *vm, unformat_input_t *input)
   return 0;
 }
 
+static u32 ct_refuse_server_index, ct_refuse_client_index;
+static session_handle_t ct_refuse_server_sh, ct_refuse_client_sh;
+static volatile session_state_t ct_refuse_state;
+static volatile int ct_refuse_connected;
+static u32 ct_refuse_ct_index;
+static u8 ct_refuse_shutdown;
+
+static void
+ct_refuse_noop_rpc (void *arg)
+{
+}
+
+static void
+ct_refuse_close_rpc (void *arg)
+{
+  vnet_shutdown_args_t sa = { .handle = ct_refuse_server_sh, .app_index = ct_refuse_server_index };
+  vnet_disconnect_args_t da = { .handle = ct_refuse_server_sh,
+				.app_index = ct_refuse_server_index };
+
+  if (ct_refuse_shutdown)
+    vnet_shutdown_session (&sa);
+  else
+    vnet_disconnect_session (&da);
+}
+
+static void
+ct_refuse_add_rpc (app_worker_t *app_wrk, void *fp)
+{
+  session_event_t evt = { .event_type = SESSION_CTRL_EVT_RPC, .rpc_args = { fp, 0 } };
+  app_worker_add_event_custom (app_wrk, vlib_get_thread_index (), &evt);
+}
+
+static int
+ct_refuse_accept_cb (session_t *s)
+{
+  app_worker_t *client_wrk;
+  int i;
+
+  placeholder_session_accept_callback (s);
+  ct_refuse_server_sh = session_handle (s);
+
+  /* Server closes, or shuts down, right after it accepts. The client has other work queued, so it
+   * gets to the connect only after the close reached its session */
+  ct_refuse_add_rpc (app_worker_get (s->app_wrk_index), ct_refuse_close_rpc);
+  client_wrk = application_get_default_worker (application_get (ct_refuse_client_index));
+  for (i = 0; i < 8; i++)
+    ct_refuse_add_rpc (client_wrk, ct_refuse_noop_rpc);
+  return 0;
+}
+
+static int
+ct_refuse_connected_cb (u32 app_index, u32 api_context, session_t *s, session_error_t err)
+{
+  ct_refuse_connected = 1;
+  if (!s)
+    return 0;
+  ct_refuse_state = s->session_state;
+  ct_refuse_client_sh = session_handle (s);
+  ct_refuse_ct_index = s->connection_index;
+  return -1;
+}
+
+/* Server that only shut down its session is reset when the client goes away */
+static void
+ct_refuse_reset_cb (session_t *s)
+{
+  vnet_disconnect_args_t a = { .handle = session_handle (s),
+			       .app_index = app_worker_get (s->app_wrk_index)->app_index };
+  vnet_disconnect_session (&a);
+}
+
+/*
+ * A client that refuses a cut-through connect after the server closed, or shut down, detaches from
+ * a session whose transport is closing. The transport's cleanup must not need the session
+ */
+static int
+session_test_ct_refuse_closed (vlib_main_t *vm, unformat_input_t *input)
+{
+  u32 max_app_events = session_main.max_app_events, tries;
+  session_endpoint_cfg_t sep = SESSION_ENDPOINT_CFG_NULL;
+  session_cb_vft_t cbs = placeholder_session_cbs;
+  u64 options[APP_OPTIONS_N_OPTIONS] = {};
+  int rv;
+
+  /* The test relies on main handling the sessions' events */
+  if (vlib_num_workers ())
+    {
+      vlib_cli_output (vm, "ct refuse closed test needs no workers, skipping");
+      return 0;
+    }
+
+  cbs.session_accept_callback = ct_refuse_accept_cb;
+  cbs.session_connected_callback = ct_refuse_connected_cb;
+  cbs.session_reset_callback = ct_refuse_reset_cb;
+
+  options[APP_OPTIONS_FLAGS] = APP_OPTIONS_FLAGS_IS_BUILTIN | APP_OPTIONS_FLAGS_USE_LOCAL_SCOPE;
+  vnet_app_attach_args_t attach = { .api_client_index = ~0,
+				    .options = options,
+				    .session_cb_vft = &cbs,
+				    .name = format (0, "session_test_ct_refuse_server") };
+  rv = vnet_application_attach (&attach);
+  vec_free (attach.name);
+  SESSION_TEST (!rv, "server attached: %U", format_session_error, rv);
+  ct_refuse_server_index = attach.app_index;
+
+  sep.is_ip4 = 1;
+  sep.ip.ip4.as_u32 = clib_host_to_net_u32 (0x7f000001);
+  sep.port = clib_host_to_net_u16 (1237);
+  sep.transport_proto = TRANSPORT_PROTO_TCP;
+  vnet_listen_args_t listen = { .sep_ext = sep, .app_index = ct_refuse_server_index };
+  rv = vnet_listen (&listen);
+  SESSION_TEST (!rv, "server listening: %U", format_session_error, rv);
+
+  attach.name = format (0, "session_test_ct_refuse_client");
+  rv = vnet_application_attach (&attach);
+  vec_free (attach.name);
+  SESSION_TEST (!rv, "client attached: %U", format_session_error, rv);
+  ct_refuse_client_index = attach.app_index;
+
+  for (ct_refuse_shutdown = 0; ct_refuse_shutdown < 2; ct_refuse_shutdown++)
+    {
+      session_test_reset_placeholder_state ();
+      ct_refuse_connected = 0;
+      ct_refuse_state = SESSION_STATE_CREATED;
+      ct_refuse_client_sh = SESSION_INVALID_HANDLE;
+
+      /* One event per app per dispatch, so the close gets ahead of the client's connect */
+      session_main.max_app_events = 1;
+      vnet_connect_args_t connect = { .sep_ext = sep, .app_index = ct_refuse_client_index };
+      rv = vnet_connect (&connect);
+      SESSION_TEST (!rv, "connect started: %U", format_session_error, rv);
+
+      tries = 0;
+      while (++tries < 100 && (!ct_refuse_connected || accepted_session_index != ~0 ||
+			       session_get_from_handle_if_valid (ct_refuse_client_sh)))
+	{
+	  vlib_worker_thread_barrier_release (vm);
+	  vlib_process_suspend (vm, 10e-3);
+	  vlib_worker_thread_barrier_sync (vm);
+	}
+      session_main.max_app_events = max_app_events;
+
+      SESSION_TEST (ct_refuse_connected, "client got connect reply");
+      SESSION_TEST ((ct_refuse_state >= SESSION_STATE_TRANSPORT_CLOSING),
+		    "client got the connect after the server %s: state %u",
+		    ct_refuse_shutdown ? "shut down" : "closed", ct_refuse_state);
+      SESSION_TEST ((accepted_session_index == ~0 && !app_session_error),
+		    "server session cleaned up");
+      SESSION_TEST (!session_get_from_handle_if_valid (ct_refuse_client_sh),
+		    "client session cleaned up");
+      SESSION_TEST (!transport_get_connection (TRANSPORT_PROTO_CT, ct_refuse_ct_index, 0),
+		    "client ct connection freed");
+    }
+
+  ct_accept_error_detach (ct_refuse_server_index, ct_refuse_client_index);
+  return 0;
+}
+
 static clib_error_t *
 session_test (vlib_main_t * vm,
 	      unformat_input_t * input, vlib_cli_command_t * cmd_arg)
@@ -5370,6 +5528,8 @@ session_test (vlib_main_t * vm,
 	res = session_test_ct_alloc_retry (vm, input);
       else if (unformat (input, "ct-stale-peer"))
 	res = session_test_ct_stale_peer (vm, input);
+      else if (unformat (input, "ct-refuse-closed"))
+	res = session_test_ct_refuse_closed (vm, input);
       else if (unformat (input, "detached-sms"))
 	res = session_test_detached_sms (vm, input);
       else if (unformat (input, "wrk-free-evts"))
@@ -5413,6 +5573,8 @@ session_test (vlib_main_t * vm,
 	  if ((res = session_test_ct_stale_peer (vm, input)))
 	    goto done;
 	  if ((res = session_test_ct_self_connect (vm, input)))
+	    goto done;
+	  if ((res = session_test_ct_refuse_closed (vm, input)))
 	    goto done;
 	  if ((res = session_test_segment_handles (vm, input)))
 	    goto done;
