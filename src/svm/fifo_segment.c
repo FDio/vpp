@@ -1107,16 +1107,17 @@ fifo_segment_msg_q_alloc (fifo_segment_t *fs, u32 mq_index,
   void *base;
   u32 size;
 
+  size = svm_msg_q_size_to_alloc (cfg);
+  base = fsh_alloc_aligned (fsh, size, 8);
+  if (!base)
+    return 0;
+
+  /* Only on success. Segment cleanup closes the eventfds of all mqs and zeroed ones have fd 0 */
   if (!fs->mqs)
     {
       u32 n_mqs = clib_max (fs->h->n_mqs, 1);
       vec_validate (fs->mqs, n_mqs - 1);
     }
-
-  size = svm_msg_q_size_to_alloc (cfg);
-  base = fsh_alloc_aligned (fsh, size, 8);
-  if (!base)
-    return 0;
 
   fsh->n_reserved_bytes += size;
 

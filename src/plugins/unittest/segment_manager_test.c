@@ -743,6 +743,50 @@ segment_manager_test_prealloc_hdrs (vlib_main_t * vm,
   return 0;
 }
 
+/* The app's event queue is allocated in its first segment, so attach must fail if it doesn't fit */
+static int
+segment_manager_test_mq_no_space (vlib_main_t *vm, unformat_input_t *input)
+{
+  u8 *name __clib_vec_auto_free = format (0, "segment_manager_test_mq_no_space");
+  int rv, fd0_open = fcntl (0, F_GETFD) != -1;
+  u64 options[APP_OPTIONS_N_OPTIONS];
+
+  memset (&options, 0, sizeof (options));
+
+  vnet_app_attach_args_t attach_args = {
+    .api_client_index = ~0,
+    .options = options,
+    .namespace_id = 0,
+    .session_cb_vft = &placeholder_session_cbs,
+    .name = name,
+  };
+
+  /* A queue of 100k entries needs more than 4MB */
+  attach_args.options[APP_OPTIONS_SEGMENT_SIZE] = size_2MB;
+  attach_args.options[APP_OPTIONS_FLAGS] = APP_OPTIONS_FLAGS_IS_BUILTIN;
+  attach_args.options[APP_OPTIONS_EVT_QUEUE_SIZE] = 100000;
+  rv = vnet_application_attach (&attach_args);
+  SEG_MGR_TEST ((rv == SESSION_E_ALLOC), "attach with mq larger than segment should fail: %U",
+		format_session_error, rv);
+  SEG_MGR_TEST ((application_lookup_name (name) == 0), "failed attach should leave no app");
+  /* The mq that failed to allocate has no eventfd, so cleanup must not close fd 0 */
+  SEG_MGR_TEST ((!fd0_open || fcntl (0, F_GETFD) != -1), "failed attach should not close fd 0");
+
+  /* Same app with a queue that fits */
+  attach_args.options[APP_OPTIONS_EVT_QUEUE_SIZE] = 1024;
+  rv = vnet_application_attach (&attach_args);
+  SEG_MGR_TEST ((rv == 0), "attach with mq that fits should work: %U", format_session_error, rv);
+  SEG_MGR_TEST ((attach_args.app_evt_q != 0), "app has an event queue");
+
+  vnet_app_detach_args_t detach_args = {
+    .app_index = attach_args.app_index,
+    .api_client_index = ~0,
+  };
+  rv = vnet_application_detach (&detach_args);
+  SEG_MGR_TEST ((rv == 0), "vnet_application_detach %d", rv);
+  return 0;
+}
+
 static clib_error_t *
 segment_manager_test (vlib_main_t * vm,
 		      unformat_input_t * input, vlib_cli_command_t * cmd_arg)
@@ -766,6 +810,8 @@ segment_manager_test (vlib_main_t * vm,
 	res = segment_manager_test_fifo_balanced_alloc (vm, input);
       else if (unformat (input, "prealloc_hdrs"))
 	res = segment_manager_test_prealloc_hdrs (vm, input);
+      else if (unformat (input, "mq_no_space"))
+	res = segment_manager_test_mq_no_space (vm, input);
 
       else if (unformat (input, "all"))
 	{
@@ -776,6 +822,8 @@ segment_manager_test (vlib_main_t * vm,
 	  if ((res = segment_manager_test_fifo_balanced_alloc (vm, input)))
 	    goto done;
 	  if ((res = segment_manager_test_prealloc_hdrs (vm, input)))
+	    goto done;
+	  if ((res = segment_manager_test_mq_no_space (vm, input)))
 	    goto done;
 	}
       else
@@ -791,6 +839,6 @@ done:
 VLIB_CLI_COMMAND (tcp_test_command, static) = {
   .path = "test segment-manager",
   .short_help = "test segment manager [pressure_levels_1]"
-		"[pressure_level_2][alloc][fifo_ops][prealloc_hdrs][all]",
+		"[pressure_level_2][alloc][fifo_ops][prealloc_hdrs][mq_no_space][all]",
   .function = segment_manager_test,
 };
