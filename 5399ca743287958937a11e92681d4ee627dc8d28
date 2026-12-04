@@ -19,6 +19,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "51499584_289db71b",
+        "filename": "src/plugins/spdk/spdk_vpp_env.c",
+        "patchSetId": 5
+      },
+      "lineNbr": 189,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-04T10:51:54Z",
+      "side": 1,
+      "message": "Thanks, PS7 uses a fixed-size VPP heap over the VFIO-mapped region, with clib_mem_heap_alloc_aligned_or_null() for DMA allocations. This integration does not require the allocator metadata to be outside the DMA mapping; it now lives inside the region. I verified that SPDK reports ENOMEM when the heap is full and can allocate again after space is freed. Read/write I/O on Optane also passed with the VPP heap.",
+      "parentUuid": "0f63f292_4d6bb854",
+      "revId": "5399ca743287958937a11e92681d4ee627dc8d28",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "b35b1204_015bb4ee",
@@ -37,6 +55,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "8ff2a4b8_255e803d",
+        "filename": "src/plugins/spdk/spdk_vpp_env.c",
+        "patchSetId": 5
+      },
+      "lineNbr": 196,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-04T10:51:54Z",
+      "side": 1,
+      "message": "PS6 corrected the absolute-address alignment. PS7 removes the custom span allocator and delegates alignment to clib_mem_heap_alloc_aligned_or_null(). A focused test verified a 5 MiB allocation at a 4 MiB-aligned address within the supplied arena.",
+      "parentUuid": "b35b1204_015bb4ee",
+      "revId": "5399ca743287958937a11e92681d4ee627dc8d28",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "630688ff_46d81c45",
@@ -51,6 +87,24 @@
       "side": 1,
       "message": "Reject an already attached or attaching BDF before opening it. This path always allocates a new record, so the per-record `claimed` flag cannot detect an existing owner of the same controller. In a focused harness using the captured attach/claim functions and stubbed VPP hooks, two attaches of the same BDF both returned 0 and both claims succeeded. This matters especially for overlapping asynchronous controller-attach requests: `vlib_pci_device_open()` calls `add_device_vfio()`, which issues `VFIO_DEVICE_RESET` when supported, so a duplicate request can reset a controller already initializing or serving I/O. Please look up/reserve ownership by BDF before the open and reject duplicates until detach completes.",
       "tag": "prview:2fb552fa2a3e3e6caf6d9ee4e1d00c66:5399ca743287958937a11e92681d4ee627dc8d28",
+      "revId": "5399ca743287958937a11e92681d4ee627dc8d28",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "2a3ffb3b_8422c3b3",
+        "filename": "src/plugins/spdk/spdk_vpp_env.c",
+        "patchSetId": 5
+      },
+      "lineNbr": 1745,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-04T10:51:54Z",
+      "side": 1,
+      "message": "Fixed in PS6 and retained in PS7. The attach path records the BDF before vlib_pci_device_open() and returns -EBUSY for a duplicate, before it can reset the controller. The reservation stays in place until the VFIO handle is closed on detach and is released on an open failure.",
+      "parentUuid": "630688ff_46d81c45",
       "revId": "5399ca743287958937a11e92681d4ee627dc8d28",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
