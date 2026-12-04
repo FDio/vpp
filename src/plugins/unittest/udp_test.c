@@ -323,7 +323,7 @@ udp_test_port_refcnt (vlib_main_t *vm)
   session_endpoint_cfg_t sep = SESSION_ENDPOINT_CFG_NULL;
   u32 n_extra = 65534, server_index, sw_if_index, i;
   u16 port = 4321, port_ne = clib_host_to_net_u16 (port);
-  u64 options[APP_OPTIONS_N_OPTIONS], *handles = 0;
+  u64 options[APP_OPTIONS_N_OPTIONS], *handles __clib_vec_auto_free = 0;
   ip4_address_t lcl_ip, rmt_ip;
   udp_main_t *um = &udp_main;
   session_error_t error;
@@ -395,11 +395,10 @@ udp_test_port_refcnt (vlib_main_t *vm)
     .api_client_index = ~0,
   };
   vnet_application_detach (&detach_args);
-  vec_free (handles);
   for (i = 0; i < 100 && um->transport_ports_refcnt[1][port_ne]; i++)
     vlib_process_suspend (vm, 10e-3);
 
-  ip4_add_del_interface_address (vm, sw_if_index, &lcl_ip, 24, 1 /* is_del */);
+  (void) ip4_add_del_interface_address (vm, sw_if_index, &lcl_ip, 24, 1 /* is_del */);
   udp_delete_loopback (sw_if_index);
 
   if (!registered)
