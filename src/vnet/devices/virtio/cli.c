@@ -66,7 +66,7 @@ virtio_pci_create_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
     args.bind = VIRTIO_BIND_DEFAULT;
 
   if ((v = cli_get (ctx, "if-name")))
-    args.if_name = vec_dup (v->str);
+    args.if_name = format (0, "%v%c", v->str, 0);
 
   virtio_pci_create_if (vm, &args);
 
