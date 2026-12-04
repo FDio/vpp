@@ -20,12 +20,17 @@ static clib_error_t *
 memif_socket_filename_create_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   u32 socket_id = cli_u64 (ctx, "id", ~0);
-  u8 *socket_filename = cli_get (ctx, "filename")->str;
+  u8 *socket_filename;
+  clib_error_t *err;
 
   if (socket_id == 0 || socket_id == ~0)
     return clib_error_return (0, "Invalid socket id");
 
-  return memif_socket_filename_add_del (1, socket_id, (char *) socket_filename);
+  /* The string value is a vector without a NUL terminator. */
+  socket_filename = format (0, "%v%c", cli_get (ctx, "filename")->str, 0);
+  err = memif_socket_filename_add_del (1, socket_id, (char *) socket_filename);
+  vec_free (socket_filename);
+  return err;
 }
 
 VLIB_CLI_COMMAND (memif_socket_filename_create_command, static) = {
