@@ -25,6 +25,8 @@ typedef struct
   u64 received_bytes;
   u64 rx_fifo_size;
   u8 echo;
+  u8 async_cert;       /* listen without a cert and provide it on request */
+  u32 async_cert_reqs; /* cert requests received */
   u8 *server_name; /* SNI of the last accepted connection */
 } tls_server_main_t;
 
@@ -179,6 +181,33 @@ ts_del_segment_callback (u32 client_index, u64 segment_handle)
   return 0;
 }
 
+static void
+ts_crypto_async_reply (void *arg)
+{
+  tls_server_main_t *sm = &tls_server_main;
+  app_crypto_async_reply_t reply = {
+    .app_index = sm->app_index,
+    .req_index = pointer_to_uword (arg),
+    .handle.thread_index = vlib_get_thread_index (),
+    .req_type = APP_CRYPTO_ASYNC_REQ_TYPE_CERT,
+    .async_cert.ckpair_index = sm->ckpair_index,
+  };
+
+  app_crypto_async_reply (&reply);
+}
+
+static int
+ts_crypto_async_callback (app_crypto_async_req_t *req)
+{
+  tls_server_main_t *sm = &tls_server_main;
+
+  sm->async_cert_reqs++;
+  /* Reply later, like apps that look up certs, not from within the request */
+  session_send_rpc_evt_to_thread_force (req->handle.thread_index, ts_crypto_async_reply,
+					uword_to_pointer (req->req_index, void *));
+  return 0;
+}
+
 static session_cb_vft_t ts_session_cb_vft = {
   .session_accept_callback = ts_ts_accept_callback,
   .session_disconnect_callback = ts_ts_disconnect_callback,
@@ -189,6 +218,7 @@ static session_cb_vft_t ts_session_cb_vft = {
   .builtin_app_tx_callback = ts_ts_tx_callback,
   .session_reset_callback = ts_ts_reset_callback,
   .session_cleanup_callback = ts_ts_cleanup_callback,
+  .app_crypto_async = ts_crypto_async_callback,
 };
 
 static int
@@ -322,7 +352,8 @@ ts_listen ()
   ext_cfg =
     session_endpoint_add_ext_cfg (&a->sep_ext, TRANSPORT_ENDPT_EXT_CFG_CRYPTO,
 				  sizeof (transport_endpt_crypto_cfg_t));
-  ext_cfg->crypto.ckpair_index = sm->ckpair_index;
+  /* Without a cert, the tls engine requests one when a client connects */
+  ext_cfg->crypto.ckpair_index = sm->async_cert ? 0 : sm->ckpair_index;
   ext_cfg->crypto.tls_profile_index = sm->tls_profile_index;
   clib_memcpy (ext_cfg->crypto.alpn_protos, sm->alpn_protos, 4);
 
@@ -353,6 +384,7 @@ tls_server_create_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli
   sm->use_last_ckpair = 0;
   sm->rx_fifo_size = 8 << 10;
   sm->echo = 0;
+  sm->async_cert = 0;
   sm->alpn_protos[0] = sm->alpn_protos[1] = sm->alpn_protos[2] = sm->alpn_protos[3] =
     TLS_ALPN_PROTO_NONE;
 
@@ -389,6 +421,8 @@ tls_server_create_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli
 	;
       else if (unformat (line_input, "use-last-ckpair"))
 	sm->use_last_ckpair = 1;
+      else if (unformat (line_input, "async-cert"))
+	sm->async_cert = 1;
       else
 	{
 	  error = clib_error_return (0, "failed: unknown input `%U'",
@@ -430,7 +464,7 @@ VLIB_CLI_COMMAND (tls_server_create_command, static) = {
   .path = "test tls server",
   .short_help = "test tls server uri <tls://ip/port> [tls-engine %d] "
 		"[rx-fifo-size <bytes>[k|m]] [echo] "
-		"[profile-index %d] [cert <cert-file> key <key-file>]",
+		"[profile-index %d] [cert <cert-file> key <key-file>] [async-cert]",
   .function = tls_server_create_command_fn,
 };
 
@@ -445,6 +479,7 @@ show_tls_server_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t
 
   vlib_cli_output (vm, "accepted connections %u", sm->accepted_count);
   vlib_cli_output (vm, "received bytes %llu", sm->received_bytes);
+  vlib_cli_output (vm, "async cert requests %u", sm->async_cert_reqs);
   if (sm->server_name)
     vlib_cli_output (vm, "server name %v", sm->server_name);
   return 0;

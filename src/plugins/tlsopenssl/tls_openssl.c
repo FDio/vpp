@@ -1680,6 +1680,9 @@ openssl_server_async_cert_cb (app_crypto_async_reply_t *reply)
   TLS_DBG (2, "Successfully set certificate for server %s",
 	   SSL_get_servername (oc->ssl, TLSEXT_NAMETYPE_host_name));
 
+  /* The resumed handshake would otherwise call the cert callback and request a cert again */
+  SSL_set_cert_cb (oc->ssl, 0, 0);
+
   /* Continue handshake */
   while (1)
     {
@@ -1713,6 +1716,10 @@ openssl_server_cert_callback (SSL *ssl, void *arg)
 
   TLS_DBG (2, "Server certificate callback invoked for ctx %u",
 	   oc->openssl_ctx_index);
+
+  /* Handshake resumed while the cert request is pending */
+  if (oc->req_ticket.as_u64 != APP_CRYPTO_ASYNC_INVALID_TICKET.as_u64)
+    return -1;
 
   /* Get the requested server name from SNI extension */
   servername = SSL_get_servername (ssl, TLSEXT_NAMETYPE_host_name);
@@ -1791,6 +1798,7 @@ openssl_ctx_init_server (tls_ctx_t * ctx)
     {
       uword oc_index = oc->openssl_ctx_index;
       TLS_DBG (2, "Set async cert callback for ctx %u", oc_index);
+      oc->req_ticket = APP_CRYPTO_ASYNC_INVALID_TICKET;
       SSL_set_cert_cb (oc->ssl, openssl_server_cert_callback,
 		       uword_to_pointer (oc_index, void *));
       return 0;
