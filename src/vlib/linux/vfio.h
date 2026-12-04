@@ -27,6 +27,7 @@ typedef struct
   uword *iommu_pool_index_by_group;
 
   clib_bitmap_t *physmem_pages_mapped;
+  u8 physmem_map_lock;
 
   /* logging */
   vlib_log_class_t log_default;

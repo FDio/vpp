@@ -24,8 +24,8 @@
 
 linux_vfio_main_t vfio_main;
 
-clib_error_t *
-vfio_map_physmem_page (vlib_main_t * vm, void *addr)
+static clib_error_t *
+vfio_map_physmem_page_internal (vlib_main_t *vm, void *addr)
 {
   vlib_physmem_main_t *vpm = &vm->physmem_main;
   linux_vfio_main_t *lvm = &vfio_main;
@@ -64,6 +64,18 @@ vfio_map_physmem_page (vlib_main_t * vm, void *addr)
   lvm->physmem_pages_mapped = clib_bitmap_set (lvm->physmem_pages_mapped,
 					       page_index, 1);
   return 0;
+}
+
+clib_error_t *
+vfio_map_physmem_page (vlib_main_t *vm, void *addr)
+{
+  linux_vfio_main_t *lvm = &vfio_main;
+  clib_error_t *err;
+
+  CLIB_SPINLOCK_LOCK (lvm->physmem_map_lock);
+  err = vfio_map_physmem_page_internal (vm, addr);
+  CLIB_SPINLOCK_UNLOCK (lvm->physmem_map_lock);
+  return err;
 }
 
 static linux_pci_vfio_iommu_group_t *
