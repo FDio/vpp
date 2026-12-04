@@ -16,6 +16,23 @@
       "message": "Hi Dave, Damjan,\n\nAfter moving to clang 22, \"trace add dpdk-input N\" started crashing\nworkers with SIGSEGV in dpdk_device_class_tx_fn.\nDetails are in the commit message.\n\nThanks!",
       "revId": "d183425e247e5a4dfcd582c6be7353bfb53b33b2",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "7873afeb_223114ba",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 2267
+      },
+      "writtenOn": "2026-12-04T22:56:16Z",
+      "side": 1,
+      "message": "Hi Viacheslav,\n\nwe\u0027ve hit the same problem with TAP trace, and this patch indeed fixes it for us.\n\nThree suggestions for the commit message, none for the code:\n\n1. The list of affected trace types is longer. A scan of all vlib_add_trace() callers gives, besides dpdk, virtio, af_packet, vmxnet3 and pg: tap (tap_tx_trace_t holds a vlib_buffer_t), tcp (tcp_rx_trace_t and tcp_tx_trace_t hold a tcp_connection_t), udp (udp_tx_trace_t holds a udp_connection_t) and octeon (oct_rx_trace_t holds an oct_nix_rx_cqe_desc_t).\n2. \"The cost is up to 48 bytes of header\" holds for 64-byte cache lines. An aarch64 build has CLIB_CACHE_LINE_BYTES \u003d 128 by default (src/cmake/cpu.cmake), so there the header takes 128 bytes and each record is rounded to 128. For scale, on x86_64 the packet path of the test above goes from 1168 to 1664 bytes of trace per packet.\n3. The comment of n_data, \"Number of data words in this trace\", could say that a word is now sizeof (vlib_trace_header_t), i.e. a cache line.\n\nThanks!",
+      "revId": "d183425e247e5a4dfcd582c6be7353bfb53b33b2",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
