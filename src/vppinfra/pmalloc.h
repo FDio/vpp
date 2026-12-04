@@ -93,6 +93,11 @@ typedef struct
 
   /* last error */
   clib_error_t *error;
+
+  /* old copies of pages and lookup_table, kept for lockless readers */
+  void **retired_vecs;
+
+  u8 lock;
 } clib_pmalloc_main_t;
 
 

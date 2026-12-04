@@ -16,6 +16,7 @@
 
 #include <vppinfra/format.h>
 #include <vppinfra/format_table.h>
+#include <vppinfra/lock.h>
 #ifdef __linux__
 #include <vppinfra/linux/sysfs.h>
 
@@ -146,6 +147,31 @@ clib_pmalloc_init (clib_pmalloc_main_t * pm, uword base_addr, uword size)
   return 0;
 }
 
+/* readers use pages and lookup_table without the lock, so a vector which has to grow is copied
+   and the old one is never freed */
+static void
+_pmalloc_vec_reserve (clib_pmalloc_main_t *pm, void **vp, uword n_add, uword elt_sz, uword align)
+{
+  const vec_attr_t va = { .elt_sz = elt_sz, .align = align };
+  void *old = *vp, *new;
+  uword len = vec_len (old);
+
+  if (_vec_resize_will_expand (old, n_add, elt_sz) == 0)
+    return;
+
+  new = _vec_alloc_internal (2 * (len + n_add), &va);
+  _vec_set_len (new, len, elt_sz);
+  if (old)
+    {
+      clib_memcpy_fast (new, old, len * elt_sz);
+      vec_add1 (pm->retired_vecs, old);
+    }
+  __atomic_store_n (vp, new, __ATOMIC_RELEASE);
+}
+
+#define pmalloc_vec_reserve(pm, V, N, A)                                                           \
+  _pmalloc_vec_reserve (pm, (void **) &(V), N, _vec_elt_sz (V), _vec_align (V, A))
+
 static inline void *
 alloc_chunk_from_page (clib_pmalloc_main_t * pm, clib_pmalloc_page_t * pp,
 		       u32 n_blocks, u32 block_align, u32 numa_node)
@@ -256,6 +282,10 @@ pmalloc_update_lookup_table (clib_pmalloc_main_t *pm, u32 first, u32 count)
   int fd;
   u32 elts_per_page = 1U << (pm->def_log2_page_sz - pm->lookup_log2_page_sz);
 
+  if (vec_len (pm->pages) * elts_per_page > vec_len (pm->lookup_table))
+    pmalloc_vec_reserve (pm, pm->lookup_table,
+			 vec_len (pm->pages) * elts_per_page - vec_len (pm->lookup_table),
+			 CLIB_CACHE_LINE_BYTES);
   vec_validate_aligned (pm->lookup_table, vec_len (pm->pages) *
 			elts_per_page - 1, CLIB_CACHE_LINE_BYTES);
 
@@ -304,6 +334,10 @@ pmalloc_update_lookup_table (clib_pmalloc_main_t *pm, u32 first, u32 count)
   int fd;
   u32 elts_per_page = 1U << (pm->def_log2_page_sz - pm->lookup_log2_page_sz);
 
+  if (vec_len (pm->pages) * elts_per_page > vec_len (pm->lookup_table))
+    pmalloc_vec_reserve (pm, pm->lookup_table,
+			 vec_len (pm->pages) * elts_per_page - vec_len (pm->lookup_table),
+			 CLIB_CACHE_LINE_BYTES);
   vec_validate_aligned (pm->lookup_table,
 			vec_len (pm->pages) * elts_per_page - 1,
 			CLIB_CACHE_LINE_BYTES);
@@ -492,6 +526,7 @@ pmalloc_map_pages (clib_pmalloc_main_t * pm, clib_pmalloc_arena_t * a,
 	}
     }
 
+  pmalloc_vec_reserve (pm, pm->pages, n_pages, 0);
   for (i = 0; i < n_pages; i++)
     {
       vec_add2 (pm->pages, pp, 1);
@@ -542,9 +577,9 @@ error:
   return 0;
 }
 
-__clib_export void *
-clib_pmalloc_create_shared_arena (clib_pmalloc_main_t * pm, char *name,
-				  uword size, u32 log2_page_sz, u32 numa_node)
+static void *
+pmalloc_create_shared_arena (clib_pmalloc_main_t *pm, char *name, uword size, u32 log2_page_sz,
+			     u32 numa_node)
 {
   clib_pmalloc_arena_t *a;
   clib_pmalloc_page_t *pp;
@@ -589,9 +624,21 @@ clib_pmalloc_create_shared_arena (clib_pmalloc_main_t * pm, char *name,
   return pm->base + ((uword) pp->index << pm->def_log2_page_sz);
 }
 
-static inline void *
-clib_pmalloc_alloc_inline (clib_pmalloc_main_t *pm, clib_pmalloc_arena_t *a, uword size,
-			   uword align, u32 numa_node, u8 coherent)
+__clib_export void *
+clib_pmalloc_create_shared_arena (clib_pmalloc_main_t *pm, char *name, uword size, u32 log2_page_sz,
+				  u32 numa_node)
+{
+  void *rv;
+
+  CLIB_SPINLOCK_LOCK (pm->lock);
+  rv = pmalloc_create_shared_arena (pm, name, size, log2_page_sz, numa_node);
+  CLIB_SPINLOCK_UNLOCK (pm->lock);
+  return rv;
+}
+
+static void *
+pmalloc_alloc (clib_pmalloc_main_t *pm, clib_pmalloc_arena_t *a, uword size, uword align,
+	       u32 numa_node, u8 coherent)
 {
   clib_pmalloc_page_t *pp;
   u32 n_blocks, block_align, *page_index;
@@ -648,6 +695,22 @@ clib_pmalloc_alloc_inline (clib_pmalloc_main_t *pm, clib_pmalloc_arena_t *a, uwo
   return 0;
 }
 
+/* pmalloc can be called from worker threads, e.g. to allocate DMA memory for a crypto session */
+static inline void *
+clib_pmalloc_alloc_inline (clib_pmalloc_main_t *pm, void *arena_va, uword size, uword align,
+			   u32 numa_node, u8 coherent)
+{
+  clib_pmalloc_arena_t *a = 0;
+  void *rv;
+
+  CLIB_SPINLOCK_LOCK (pm->lock);
+  if (arena_va)
+    a = clib_pmalloc_get_arena (pm, arena_va);
+  rv = pmalloc_alloc (pm, a, size, align, numa_node, coherent);
+  CLIB_SPINLOCK_UNLOCK (pm->lock);
+  return rv;
+}
+
 __clib_export void *
 clib_pmalloc_alloc_aligned_on_numa (clib_pmalloc_main_t * pm, uword size,
 				    uword align, u32 numa_node)
@@ -672,8 +735,7 @@ __clib_export void *
 clib_pmalloc_alloc_from_arena (clib_pmalloc_main_t *pm, void *arena_va,
 			       uword size, uword align)
 {
-  clib_pmalloc_arena_t *a = clib_pmalloc_get_arena (pm, arena_va);
-  return clib_pmalloc_alloc_inline (pm, a, size, align, 0, 0);
+  return clib_pmalloc_alloc_inline (pm, arena_va, size, align, 0, 0);
 }
 
 static inline int
@@ -713,6 +775,7 @@ clib_pmalloc_free (clib_pmalloc_main_t * pm, void *va)
   uword *p;
   u32 chunk_index, page_index;
 
+  CLIB_SPINLOCK_LOCK (pm->lock);
   p = hash_get (pm->chunk_index_by_va, pointer_to_uword (va));
 
   if (p == 0)
@@ -754,6 +817,60 @@ clib_pmalloc_free (clib_pmalloc_main_t * pm, void *va)
       pool_put (pp->chunks, c);
       pp->n_free_chunks--;
     }
+  CLIB_SPINLOCK_UNLOCK (pm->lock);
+}
+
+/* copy the state so the formatters don't hold the lock while printing */
+static void
+pmalloc_snapshot (clib_pmalloc_main_t *pm, clib_pmalloc_main_t *copy)
+{
+  clib_pmalloc_page_t *pp;
+  clib_pmalloc_arena_t *a;
+  clib_error_t *e;
+
+  CLIB_SPINLOCK_LOCK (pm->lock);
+  *copy = (clib_pmalloc_main_t) {
+    .flags = pm->flags,
+    .base = pm->base,
+    .def_log2_page_sz = pm->def_log2_page_sz,
+    .max_pages = pm->max_pages,
+    .pages = vec_dup (pm->pages),
+    .arenas = pool_dup (pm->arenas),
+    .lookup_table = vec_dup (pm->lookup_table),
+    .linear_pa = pm->linear_pa,
+    .lookup_log2_page_sz = pm->lookup_log2_page_sz,
+    .error = vec_dup (pm->error),
+  };
+  vec_foreach (pp, copy->pages)
+    if (pp->chunks)
+      pp->chunks = pool_dup (pp->chunks);
+  pool_foreach (a, copy->arenas)
+    {
+      a->name = vec_dup (a->name);
+      a->page_indices = vec_dup (a->page_indices);
+    }
+  vec_foreach (e, copy->error)
+    e->what = vec_dup (e->what);
+  CLIB_SPINLOCK_UNLOCK (pm->lock);
+}
+
+static void
+pmalloc_snapshot_free (clib_pmalloc_main_t *copy)
+{
+  clib_pmalloc_page_t *pp;
+  clib_pmalloc_arena_t *a;
+
+  vec_foreach (pp, copy->pages)
+    pool_free (pp->chunks);
+  vec_free (copy->pages);
+  pool_foreach (a, copy->arenas)
+    {
+      vec_free (a->name);
+      vec_free (a->page_indices);
+    }
+  pool_free (copy->arenas);
+  vec_free (copy->lookup_table);
+  clib_error_free (copy->error);
 }
 
 static u8 *
@@ -795,13 +912,15 @@ format_pmalloc_page (u8 * s, va_list * va)
 __clib_export u8 *
 format_pmalloc (u8 * s, va_list * va)
 {
-  clib_pmalloc_main_t *pm = va_arg (*va, clib_pmalloc_main_t *);
+  clib_pmalloc_main_t *src = va_arg (*va, clib_pmalloc_main_t *);
+  clib_pmalloc_main_t copy, *pm = &copy;
   int verbose = va_arg (*va, int);
   u32 indent = format_get_indent (s);
 
   clib_pmalloc_page_t *pp;
   clib_pmalloc_arena_t *a;
 
+  pmalloc_snapshot (src, pm);
   s = format (s,
 	      "used-pages %u reserved-pages %u default-page-size %U "
 	      "lookup-page-size %U%s linear-pa %u",
@@ -836,13 +955,15 @@ format_pmalloc (u8 * s, va_list * va)
 	  }
     }
 
+  pmalloc_snapshot_free (pm);
   return s;
 }
 
 __clib_export u8 *
 format_pmalloc_map (u8 * s, va_list * va)
 {
-  clib_pmalloc_main_t *pm = va_arg (*va, clib_pmalloc_main_t *);
+  clib_pmalloc_main_t *src = va_arg (*va, clib_pmalloc_main_t *);
+  clib_pmalloc_main_t copy, *pm = &copy;
   clib_pmalloc_arena_t *a;
   table_t table = {};
   uword pa, map_va;
@@ -851,6 +972,7 @@ format_pmalloc_map (u8 * s, va_list * va)
   u8 first;
   int col;
 
+  pmalloc_snapshot (src, pm);
   table_add_hdr_row (&table, 5, "Arena", "NUMA", "Virtual address", "Physical address", "Size");
   elts_per_page = 1U << (pm->def_log2_page_sz - pm->lookup_log2_page_sz);
   pool_foreach (a, pm->arenas)
@@ -876,6 +998,7 @@ format_pmalloc_map (u8 * s, va_list * va)
 	  }
     }
 
+  pmalloc_snapshot_free (pm);
   s = format (s, "%U", format_table, &table);
   table_free (&table);
   return s;
