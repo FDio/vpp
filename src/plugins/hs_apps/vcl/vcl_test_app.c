@@ -20,6 +20,9 @@
  *              before the first write
  *   -E         Writer writes nonblocking and asks for EPOLLOUT only once a write would block
  *   -R         With tcp, the server sends and the client acks
+ *   -C         With tcp, the client closes right after connecting. The server adds the closed
+ *              session to epoll, closes it and accepts while vpp cleans it up, before it waits on
+ *              epoll again
  *
  * With tcp, client workers send VTA_TCP_BYTES and wait for an ack. Server
  * workers use level-triggered epoll and read at most VTA_TCP_SRV_READ bytes
@@ -73,6 +76,7 @@ typedef struct vta_main_
   vta_wait_t writer_wait;
   uint8_t reverse;
   uint8_t zero_copy;
+  uint8_t close_early;
   uint32_t read_delay_ms;
   int num_workers;
   pthread_t *worker_threads;
@@ -108,7 +112,7 @@ vta_parse_args (vta_main_t *vtam, int argc, char **argv)
   vtam->proto = VPPCOM_PROTO_UDP;
 
   opterr = 0;
-  while ((c = getopt (argc, argv, "s:c:w:d:p:D:ZWER")) != -1)
+  while ((c = getopt (argc, argv, "s:c:w:d:p:D:ZWERC")) != -1)
     switch (c)
       {
       case 'p':
@@ -158,6 +162,9 @@ vta_parse_args (vta_main_t *vtam, int argc, char **argv)
 	break;
       case 'R':
 	vtam->reverse = 1;
+	break;
+      case 'C':
+	vtam->close_early = 1;
 	break;
       }
 
@@ -501,6 +508,59 @@ vta_tcp_wait_ack (int sh, int worker_id, const char *peer)
   vperf_info ("Worker %d received ack from %s: %s", worker_id, peer, buf);
 }
 
+/* The peer closed the session before it is added to epoll, so vcl postpones a disconnect event for
+ * the next epoll wait. Close the session before that and, like apps that accept until EAGAIN,
+ * accept while vpp cleans it up. The session must stay until the event is handled */
+static void
+vta_tcp_server_epoll_add_closed (vta_main_t *vtam, int epfd, int listen_sh, int sh, int worker_id)
+{
+  struct epoll_event ev = { .events = EPOLLIN }, events[VTA_MAX_EPOLL_EVENTS];
+  uint32_t flags, flen = sizeof (flags);
+  char buf[VTA_TCP_SRV_READ];
+  int rv, i;
+
+  /* Session is not epolled, so epoll waits only handle its disconnect */
+  while ((rv = vppcom_session_read (sh, buf, sizeof (buf))) == VPPCOM_EWOULDBLOCK)
+    vppcom_epoll_wait (epfd, events, VTA_MAX_EPOLL_EVENTS, 10);
+  if (rv)
+    vperf_fail ("vppcom_session_read() waiting for close", rv);
+
+  rv = vppcom_epoll_ctl (epfd, EPOLL_CTL_ADD, sh, &ev);
+  if (rv < 0)
+    vperf_fail ("vppcom_epoll_ctl()", rv);
+  vppcom_session_close (sh);
+
+  for (i = 0; i < 300; i++)
+    {
+      if (vppcom_session_attr (sh, VPPCOM_ATTR_GET_FLAGS, &flags, &flen) == VPPCOM_EBADFD)
+	vperf_fail ("session freed before its postponed disconnect", VPPCOM_EBADFD);
+      rv = vppcom_session_accept (listen_sh, 0, O_NONBLOCK);
+      if (rv >= 0)
+	vppcom_session_close (rv);
+      usleep (1000);
+    }
+
+  rv = vppcom_epoll_wait (epfd, events, VTA_MAX_EPOLL_EVENTS, 0);
+  if (rv < 0)
+    vperf_fail ("vppcom_epoll_wait()", rv);
+
+  /* Event handled, so the session is freed by the wait or once vpp's cleanup is handled */
+  for (i = 0; i < 3000; i++)
+    {
+      if (vppcom_session_attr (sh, VPPCOM_ATTR_GET_FLAGS, &flags, &flen) == VPPCOM_EBADFD)
+	break;
+      rv = vppcom_session_accept (listen_sh, 0, O_NONBLOCK);
+      if (rv >= 0)
+	vppcom_session_close (rv);
+      usleep (1000);
+    }
+  if (i == 3000)
+    vperf_fail ("waiting for session cleanup", VPPCOM_ETIMEDOUT);
+
+  vperf_info ("Worker %d epoll wait after closed session cleanup returned %d", worker_id, rv);
+  vperf_atomic_add (&vtam->msgs_received, 1);
+}
+
 static void *
 vta_tcp_server_worker (void *arg)
 {
@@ -524,7 +584,7 @@ vta_tcp_server_worker (void *arg)
       return NULL;
     }
 
-  listen_sh = vppcom_session_create (VPPCOM_PROTO_TCP, 0 /* is_nonblocking */);
+  listen_sh = vppcom_session_create (VPPCOM_PROTO_TCP, vtam->close_early /* is_nonblocking */);
   if (listen_sh < 0)
     {
       vperf_err ("vppcom_session_create()", listen_sh);
@@ -588,6 +648,11 @@ vta_tcp_server_worker (void *arg)
 		  vta_tcp_wait_ack (rv, worker_id, "client");
 		  vppcom_session_close (rv);
 		  vperf_atomic_add (&vtam->msgs_received, 1);
+		  continue;
+		}
+	      if (vtam->close_early)
+		{
+		  vta_tcp_server_epoll_add_closed (vtam, epfd, listen_sh, rv, worker_id);
 		  continue;
 		}
 	      conn = calloc (1, sizeof (*conn));
@@ -669,6 +734,13 @@ vta_tcp_client_worker (void *arg)
   rv = vppcom_session_connect (sh, &vtam->endpt);
   if (rv < 0)
     vperf_fail ("vppcom_session_connect()", rv);
+
+  if (vtam->close_early)
+    {
+      vperf_info ("Worker %d closing after connect", worker_id);
+      vperf_atomic_add (&vtam->msgs_received, 1);
+      goto cleanup;
+    }
 
   vta_catch_sig (vta_sig_handler);
   if (setjmp (sig_jmp_buf))

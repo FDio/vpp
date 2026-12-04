@@ -206,10 +206,13 @@ vcl_worker_detach_sessions (vcl_worker_t *wrk)
       if ((s->flags & VCL_SESSION_F_IS_VEP))
 	continue;
 
-      /* App closed, vpp detached, free session */
+      /* App closed, vpp detached, free session, unless a postponed event still refers to it */
       if (s->session_state == VCL_STATE_CLOSED)
 	{
-	  vcl_session_free (wrk, s);
+	  if (s->flags & VCL_SESSION_F_PENDING_DISCONNECT)
+	    s->flags |= VCL_SESSION_F_PENDING_FREE;
+	  else
+	    vcl_session_free (wrk, s);
 	  continue;
 	}
 
@@ -217,10 +220,16 @@ vcl_worker_detach_sessions (vcl_worker_t *wrk)
       if (s->session_state == VCL_STATE_READY)
 	{
 	  hash_set (seg_indices_map, s->tx_fifo->app_segment_index, 1);
-	  vec_add2 (wrk->unhandled_evts_vector, e, 1);
-	  e->event_type = SESSION_CTRL_EVT_DISCONNECTED;
-	  e->session_index = s->session_index;
-	  e->postponed = 1;
+	  /* As for disconnects postponed by mq handling, only nonblocking sessions, which epoll and
+	   * select handle, get the event, and they're kept until it's handled */
+	  if (vcl_session_has_attr (s, VCL_SESS_ATTR_NONBLOCK))
+	    {
+	      vec_add2 (wrk->unhandled_evts_vector, e, 1);
+	      e->event_type = SESSION_CTRL_EVT_DISCONNECTED;
+	      e->session_index = s->session_index;
+	      e->postponed = 1;
+	      s->flags |= VCL_SESSION_F_PENDING_DISCONNECT;
+	    }
 	}
 
       s->session_state = VCL_STATE_DETACHED;

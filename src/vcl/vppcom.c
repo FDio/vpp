@@ -1926,6 +1926,14 @@ vcl_session_cleanup (vcl_worker_t * wrk, vcl_session_t * s,
     {
       VDBG (1, "session %u [0x%llx] disconnect skipped",
 	    s->session_index, s->vpp_handle);
+      /* Postponed disconnect or reset pending, free once it's handled */
+      if (s->flags & VCL_SESSION_F_PENDING_DISCONNECT)
+	{
+	  vcl_session_table_del_vpp_handle (wrk, s->vpp_handle);
+	  s->session_state = VCL_STATE_CLOSED;
+	  s->flags |= VCL_SESSION_F_PENDING_FREE;
+	  return rv;
+	}
       goto cleanup;
     }
 
@@ -3437,7 +3445,9 @@ vppcom_epoll_ctl (uint32_t vep_handle, int op, uint32_t session_handle,
 					     SESSION_IO_EVT_RX);
 	  add_evt = 1;
 	}
-      if (!add_evt && vcl_session_is_closing (s))
+      /* Report closing sessions on the next wait, unless a postponed disconnect or reset is
+       * already queued, and keep the session until the event is handled */
+      if (!add_evt && vcl_session_is_closing (s) && !(s->flags & VCL_SESSION_F_PENDING_DISCONNECT))
 	{
 	  session_event_t e = { 0 };
 	  if (s->session_state == VCL_STATE_VPP_CLOSING)
@@ -3447,6 +3457,7 @@ vppcom_epoll_ctl (uint32_t vep_handle, int op, uint32_t session_handle,
 	  e.session_index = s->session_index;
 	  e.postponed = 1;
 	  vec_add1 (wrk->unhandled_evts_vector, e);
+	  s->flags |= VCL_SESSION_F_PENDING_DISCONNECT;
 	}
       VDBG (1, "EPOLL_CTL_ADD: vep_sh %u, sh %u, events 0x%x, data 0x%llx!",
 	    vep_handle, session_handle, event->events, event->data.u64);
