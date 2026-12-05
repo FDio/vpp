@@ -124,7 +124,7 @@ Section                 Replaces
 *api*                   *api-segment* (as *memory-size* and *private-heap-size*), *socksvr* (as *socket*),
                         *api-trace* (as *trace*) and *api-queue* (as
                         *queue*).
-*crypto-engines*        *crypto-engines*.
+*crypto.engines*        *crypto-engines*.
 *crypto-sw-scheduler*   *crypto_sw_scheduler*.
 *ipsec*                 *ipsec*.
 ======================  =======================================================
