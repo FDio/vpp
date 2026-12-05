@@ -538,9 +538,9 @@ no_more_desc:
       vlib_put_next_frame (vm, node, next_index, n_left_to_next);
     }
 
-  vlib_increment_combined_counter (
-    vnm->interface_main.combined_sw_if_counters + VNET_INTERFACE_COUNTER_RX,
-    thr_idx, hw_if_index, n_rx_packets, n_rx_bytes);
+  vlib_increment_combined_counter (vnm->interface_main.combined_sw_if_counters +
+				     VNET_INTERFACE_COUNTER_RX,
+				   thr_idx, sw_if_index, n_rx_packets, n_rx_bytes);
 
 done:
   return n_rx_packets;
