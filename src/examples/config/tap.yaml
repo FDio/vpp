@@ -1,0 +1,55 @@
+# Tap interfaces, started with 'vpp -c tap.yaml'. A tap interface is an
+# Ethernet interface of VPP which has an interface in the Linux kernel as its
+# other end.
+#
+# tap0 connects the host to VPP. After the start the host has the interface
+# vpp0 with 10.10.0.2/24 and 2001:db8:10::2/64, and VPP is 10.10.0.1 and
+# 2001:db8:10::1, so
+#
+#   ping 10.10.0.1
+#   ping 2001:db8:10::1
+#
+# works from the host. The host does not get a default gateway, the routes
+# of the networks behind VPP are added with e.g.
+#
+#   ip route add 10.50.0.0/16 via 10.10.0.1
+#
+# tap1 is in the network namespace ns1, which has to exist:
+#
+#   ip netns add ns1
+#
+# Its default gateway is VPP, so the namespace can be used as a host which is
+# behind VPP, e.g. 'ip netns exec ns1 ping 10.20.0.1'. GSO and four queues
+# are for the throughput of the traffic of the namespace.
+
+interfaces:
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        mac-address: 02:fe:00:00:10:02
+        mtu: 1500
+        ip4: 10.10.0.2/24
+        ip6: 2001:db8:10::2/64
+    state: up
+    ip4:
+      address: 10.10.0.1/24
+    ip6:
+      address: 2001:db8:10::1/64
+
+  tap1:
+    type: tap
+    tap:
+      flags: [gso]
+      num-rx-queues: 4
+      num-tx-queues: 4
+      host:
+        name: vpp1
+        namespace: ns1
+        mac-address: 02:fe:00:00:20:02
+        ip4: 10.20.0.2/24
+        ip4-gw: 10.20.0.1
+    state: up
+    ip4:
+      address: 10.20.0.1/24
