@@ -27,6 +27,7 @@ unformat_sasc_service(unformat_input_t *input, va_list *args) {
     if (unformat(input, "%s", &node_name)) {
         vlib_main_t *vm = vlib_get_main();
         vlib_node_t *node = vlib_get_node_by_name(vm, (u8 *)node_name);
+        vec_free(node_name);
         if (node) {
             /* For arbitrary nodes, use a special index range */
             *result = ~0 - node->index;
