@@ -1044,8 +1044,8 @@ vl_api_sw_interface_set_interface_name_t_handler (
   error = vnet_rename_interface (vnm, si->hw_if_index, (char *) mp->name);
   if (error)
     {
+      rv = error->code ? (int) error->code : VNET_API_ERROR_INVALID_SW_IF_INDEX;
       clib_error_free (error);
-      rv = VNET_API_ERROR_INVALID_SW_IF_INDEX;
     }
 
 out:
