@@ -1,0 +1,59 @@
+# Snort inspecting the traffic between two hosts, started with
+# 'vpp -c snort.yaml'. The hosts are the network namespaces client and
+# server, each connected to VPP with a tap interface, and VPP routes between
+# them. Create the namespaces first:
+#
+#   ip netns add client
+#   ip netns add server
+#
+# The packets received on both tap interfaces are passed to the snort
+# instance ids0, so both directions of the traffic are inspected once. With
+# on-disconnect set to pass the packets are forwarded while Snort is not
+# running, so the traffic can be tried before it is started:
+#
+#   ip netns exec client ping 10.2.0.2
+#
+# Snort 3 with the DAQ module of VPP connects to the instance by its name
+# and inspects the packets inline:
+#
+#   snort -c /etc/snort/snort.lua --daq-dir /usr/local/lib/daq \
+#       --daq vpp --daq-var socket=/run/vpp/snort.sock -i ids0 -Q
+#
+# The DAQ module is built from src/plugins/snort/daq.
+
+snort:
+  instances:
+    ids0:
+      queue-size: 1024
+      on-disconnect: pass
+
+interfaces:
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        namespace: client
+        ip4: 10.1.0.2/24
+        ip4-gw: 10.1.0.1
+    state: up
+    ip4:
+      address: 10.1.0.1/24
+    snort:
+      instance: ids0
+      direction: input
+
+  tap1:
+    type: tap
+    tap:
+      host:
+        name: vpp1
+        namespace: server
+        ip4: 10.2.0.2/24
+        ip4-gw: 10.2.0.1
+    state: up
+    ip4:
+      address: 10.2.0.1/24
+    snort:
+      instance: ids0
+      direction: input

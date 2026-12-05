@@ -30,6 +30,7 @@ endif()
 add_vpp_plugin(snort
   SOURCES
   cli.c
+  config.c
   dequeue.c
   enqueue.c
   format.c
