@@ -190,7 +190,8 @@ intel_uncore_init (vlib_main_t *vm, perfmon_source_t *src)
   if (j == 0)
     {
       vec_free (src->instances_by_type);
-      return clib_error_return (0, "no uncore units found");
+      err = clib_error_return (0, "no uncore units found");
+      goto done;
     }
 
 done:
