@@ -176,6 +176,7 @@ ip6_neighbor_syslog (vlib_main_t * vm, int priority, char *fmt, ...)
       ed->s[0] =
 	elog_string (vlib_get_elog_main (), log_level_strings[priority]);
       ed->s[1] = elog_string (vlib_get_elog_main (), (char *) what);
+      vec_free (what);
     }
   va_end (va);
   return;
