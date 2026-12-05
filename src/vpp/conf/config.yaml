@@ -1,0 +1,41 @@
+process:
+  use-current-dir: true
+
+cli:
+  interactive: true
+  # log: vpp.log
+  # listen: cli.sock
+  # exec: startup.vpp
+
+api:
+  trace: { enable: true }
+
+memory:
+  main-heap:
+    size: 1G
+    # page-size: 1G
+
+# threads:
+#   main: { cpu: 1 }
+#   workers:
+#     cpus: 2-3,18-19
+#   barrier-timeout: 5
+
+# buffers:
+#   per-numa: 128000
+#   page-size: default-hugepage
+
+plugins:
+  plugin:
+    dpdk: { enable: false }
+    unittest: { enable: true }
+
+statistics:
+  size: 32M
+  # page-size: 4K
+  # socket: stats.sock
+
+# logging:
+#   default: { syslog-level: debug }
+#   class:
+#     dpdk/cryptodev: { rate-limit: 100, level: debug, syslog-level: error }

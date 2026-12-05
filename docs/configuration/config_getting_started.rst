@@ -4,8 +4,20 @@
 Getting started with the configuration
 =======================================
 
-After a successful installation, VPP installs a startup config file named
-*startup.conf* in the */etc/vpp/* directory. This file can be tailored to
+VPP has two kinds of configuration:
+
+* the legacy startup config, a file or the command line with sections of
+  parameters which are parsed by the modules,
+* the YAML configuration, a YAML file which describes the settings of VPP and
+  also its state, i.e. interfaces, routes and more, see :ref:`config_yaml`.
+
+A file given with *-c* is a YAML config if its name ends with *.yaml* or
+*.yml*, any other file is a legacy config. The two are never mixed. The rest
+of this page and the :ref:`configuration_reference` are about the legacy
+configuration.
+
+After a successful installation, VPP installs a legacy startup config file
+in the */etc/vpp/* directory. This file can be tailored to
 make VPP run as desired, but contains default values for typical installations.
 
 Below are more details about this file and some of the the parameters and values

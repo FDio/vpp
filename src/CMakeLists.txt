@@ -473,13 +473,13 @@ endif()
 ##############################################################################
 
 add_custom_target(run
-  COMMAND ./${VPP_RUNTIME_DIR}/vpp -c startup.conf
+  COMMAND ./${VPP_RUNTIME_DIR}/vpp -c config.yaml
   COMMENT "Starting VPP..."
   USES_TERMINAL
 )
 
 add_custom_target(debug
-  COMMAND gdb --args ./${VPP_RUNTIME_DIR}/vpp -c startup.conf
+  COMMAND gdb --args ./${VPP_RUNTIME_DIR}/vpp -c config.yaml
   COMMENT "Starting VPP in the debugger..."
   USES_TERMINAL
 )

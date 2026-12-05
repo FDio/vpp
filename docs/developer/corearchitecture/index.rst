@@ -13,6 +13,7 @@ Core Architecture
     vnet
     featurearcs
     cli
+    config
     buffer_metadata
     multiarch/index
     bihash

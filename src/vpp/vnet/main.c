@@ -107,6 +107,7 @@ main (int argc, char *argv[])
   void *main_heap;
   u32 cfg_len = 0;
   char *config_file = 0;
+  int config_is_yaml = 0;
   int opt;
   int config_arg_index = 1;
   enum
@@ -178,10 +179,14 @@ main (int argc, char *argv[])
 
   if (config_file)
     {
+      uword len = strlen (config_file);
       int fd = open (config_file, O_RDONLY);
       ssize_t n_read;
       u8 buf[4096];
       int skip_line = 0;
+
+      config_is_yaml = (len > 5 && !strcmp (config_file + len - 5, ".yaml")) ||
+		       (len > 4 && !strcmp (config_file + len - 4, ".yml"));
 
       if (fd < 0)
 	{
@@ -196,6 +201,20 @@ main (int argc, char *argv[])
 	  for (u32 j = 0; j < n_read; j++)
 	    {
 	      u8 c = buf[j];
+
+	      /* a YAML config is read as it is */
+	      if (config_is_yaml)
+		{
+		  if (cfg_len + 1 >= config_max_size)
+		    {
+		      fprintf (stderr, "startup config file is too large\n");
+		      close (fd);
+		      munmap (config, config_max_size);
+		      return 1;
+		    }
+		  config[cfg_len++] = c;
+		  continue;
+		}
 
 	      if (skip_line)
 		{
@@ -244,7 +263,7 @@ main (int argc, char *argv[])
 	  return 1;
 	}
 
-      if (cfg_len && config[cfg_len - 1] == ' ')
+      if (cfg_len && config[cfg_len - 1] == ' ' && !config_is_yaml)
 	cfg_len--;
 
       config[cfg_len] = 0;
@@ -268,7 +287,29 @@ main (int argc, char *argv[])
       config[cfg_len] = 0;
     }
 
-  unformat_init_string (&input, (const char *) config, (int) cfg_len);
+  if (config_is_yaml)
+    {
+      vlib_config_pre_heap_t pc;
+      clib_error_t *err = vlib_config_yaml_pre_heap (config, cfg_len, &pc);
+
+      if (err)
+	{
+	  fformat (stderr, "%s: %v\n", config_file, err->what);
+	  clib_error_free (err);
+	  munmap (config, config_max_size);
+	  return 1;
+	}
+      if (pc.main_heap_size)
+	mem_init_args.memory_size = pc.main_heap_size;
+      if (pc.main_heap_page_size)
+	mem_init_args.log2_page_sz = pc.main_heap_page_size;
+      default_log2_hugepage_sz = pc.default_hugepage_size;
+      main_core = pc.main_core;
+      cpu_translate = pc.relative;
+    }
+
+  /* the sections of a YAML config are not given to the legacy parsers */
+  unformat_init_string (&input, (const char *) config, config_is_yaml ? 0 : (int) cfg_len);
 
   while (unformat_check_input (&input) != UNFORMAT_END_OF_INPUT)
     {
@@ -389,6 +430,12 @@ main (int argc, char *argv[])
 
   /* and use the main heap as that numa's numa heap */
   vlib_main_init ();
+
+  if (config_is_yaml)
+    {
+      vlib_global_main.startup_config_is_yaml = 1;
+      vlib_global_main.startup_config_file = config_file;
+    }
 
   if (CLIB_DEBUG > 0)
     vlib_unix_cli_set_prompt ("DBGvpp# ");

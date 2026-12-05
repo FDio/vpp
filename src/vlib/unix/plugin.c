@@ -1266,3 +1266,124 @@ plugins_config (vlib_main_t * vm, unformat_input_t * input)
 }
 
 VLIB_CONFIG_FUNCTION (plugins_config, "plugins");
+
+/* the plugins section of a YAML config */
+
+typedef struct
+{
+  u8 *name;
+  u8 enable, skip_version_check;
+} plugins_one_config_t;
+
+typedef struct
+{
+  u8 **path, **additional_path, *name_filter;
+  u8 default_disable;
+  plugins_one_config_t *plugins;
+} plugins_config_t;
+
+static clib_config_field_t plugins_one_config_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("enable", plugins_one_config_t, enable, clib_config_type_bool,
+		     .absent_is_ones = 1, .help = "load the plugin or not, the default if absent"),
+  CLIB_CONFIG_VALUE ("skip-version-check", plugins_one_config_t, skip_version_check,
+		     clib_config_type_bool, .help = "load the plugin built for another version"));
+
+static clib_config_field_t plugins_config_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_LIST ("path", plugins_config_t, path, u8 *, clib_config_type_string,
+		    .help = "directories with plugins, instead of the default ones"),
+  CLIB_CONFIG_LIST ("additional-path", plugins_config_t, additional_path, u8 *,
+		    clib_config_type_string, .help = "directories searched in addition to path"),
+  CLIB_CONFIG_VALUE ("name-filter", plugins_config_t, name_filter, clib_config_type_string,
+		     .help = "load only plugins with names starting with it"),
+  CLIB_CONFIG_VALUE ("default", plugins_config_t, default_disable, clib_config_type_enum,
+		     .def = "enable",
+		     .choices = (clib_config_choice_t[]) { { "enable", 0 }, { "disable", 1 }, {} },
+		     .help = "plugins not listed are loaded or not"),
+  CLIB_CONFIG_MAP ("plugin", plugins_config_t, plugins, plugins_one_config_t, name,
+		   clib_config_type_string, plugins_one_config_fields,
+		   .help = "settings of plugins, keyed by the name without _plugin.so"));
+
+/* the directories separated by ':', without a terminating 0 */
+static u8 *
+plugins_join_path (u8 **dirs)
+{
+  u8 *s = 0;
+
+  for (u32 i = 0; i < vec_len (dirs); i++)
+    s = format (s, "%s%v", i ? ":" : "", dirs[i]);
+  return s;
+}
+
+static clib_error_t *
+plugins_yaml_config_apply (vlib_main_t *vm, plugins_config_t *c)
+{
+  plugin_main_t *pm = &vlib_plugin_main;
+  plugins_one_config_t *o;
+  plugin_config_t *pc;
+
+  if (c->path)
+    pm->plugin_path = plugins_join_path (c->path);
+  if (c->additional_path)
+    {
+      pm->plugin_path_add = plugins_join_path (c->additional_path);
+      vec_add1 (pm->plugin_path_add, 0);
+    }
+  if (c->name_filter)
+    pm->plugin_name_filter = format (0, "%v%c", c->name_filter, 0);
+  pm->plugins_default_disable = c->default_disable;
+
+  if (pm->config_index_by_name == 0)
+    pm->config_index_by_name = hash_create_string (0, sizeof (uword));
+
+  vec_foreach (o, c->plugins)
+    {
+      char *name;
+
+      if (vec_len (o->name) > 3 && !strncmp ((char *) o->name + vec_len (o->name) - 3, ".so", 3))
+	return clib_error_return (0, "plugin '%v': the name is given without _plugin.so", o->name);
+
+      name = (char *) format (0, "%v_plugin.so%c", o->name, 0);
+
+      if (hash_get_mem (pm->config_index_by_name, name))
+	{
+	  clib_error_t *err = clib_error_return (0, "plugin '%s' already configured", name);
+	  vec_free (name);
+	  return err;
+	}
+
+      vec_add2 (pm->configs, pc, 1);
+      pc->is_enabled = o->enable == 1;
+      pc->is_disabled = o->enable == 0;
+      pc->skip_version_check = o->skip_version_check;
+      pc->name = name;
+      hash_set_mem (pm->config_index_by_name, pc->name, pc - pm->configs);
+    }
+  return 0;
+}
+
+/* The plugins section of a YAML config is applied before the plugins are
+   loaded, before the config functions are called. */
+clib_error_t *
+vlib_plugin_yaml_config (vlib_main_t *vm, clib_yaml_doc_t *d)
+{
+  plugins_config_t c = {};
+  clib_error_t *err;
+  u32 node = clib_yaml_map_get (d, d->root, "plugins");
+
+  err = clib_config_decode (plugins_config_fields, d, node, &c);
+  if (err == 0)
+    err = plugins_yaml_config_apply (vm, &c);
+  clib_config_free (plugins_config_fields, &c);
+  return err;
+}
+
+/* the plugins section was applied by vlib_plugin_yaml_config */
+static clib_error_t *
+plugins_yaml_config (vlib_main_t *vm, void *data)
+{
+  return 0;
+}
+
+VLIB_YAML_CONFIG (plugins_yaml_config_reg, "plugins", .replaces = "plugins",
+		  .fields = plugins_config_fields, .data_size = sizeof (plugins_config_t),
+		  .handler = plugins_yaml_config);

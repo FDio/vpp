@@ -1786,6 +1786,38 @@ vlib_main_configure (vlib_main_t * vm, unformat_input_t * input)
 
 VLIB_EARLY_CONFIG_FUNCTION (vlib_main_configure, "vlib");
 
+/* the event-logger section of a YAML config */
+
+typedef struct
+{
+  u32 events;
+  u8 post_mortem_dump;
+} elog_yaml_config_t;
+
+static clib_config_field_t elog_yaml_config_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("events", elog_yaml_config_t, events, clib_config_type_uint, .min = 1,
+		     .absent_is_ones = 1,
+		     .help = "number of events in the ring, rounded up to a power of 2"),
+  CLIB_CONFIG_VALUE ("post-mortem-dump", elog_yaml_config_t, post_mortem_dump,
+		     clib_config_type_bool, .help = "save the event log when vpp crashes"));
+
+static clib_error_t *
+elog_yaml_config_apply (vlib_main_t *vm, void *data)
+{
+  vlib_global_main_t *vgm = vlib_get_global_main ();
+  elog_yaml_config_t *c = data;
+
+  if (c->events != ~0)
+    vgm->configured_elog_ring_size = 1 << max_log2 (c->events);
+  if (c->post_mortem_dump)
+    vlib_add_del_post_mortem_callback (elog_post_mortem_dump, /* is_add */ 1);
+  return 0;
+}
+
+VLIB_YAML_CONFIG (elog_yaml_config, "event-logger", .is_early = 1,
+		  .fields = elog_yaml_config_fields, .data_size = sizeof (elog_yaml_config_t),
+		  .handler = elog_yaml_config_apply);
+
 static void
 placeholder_queue_signal_callback (vlib_main_t * vm)
 {

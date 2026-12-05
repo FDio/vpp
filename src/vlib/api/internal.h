@@ -78,6 +78,7 @@ int vl_mem_api_handle_msg_main (vlib_main_t *vm, vlib_node_runtime_t *node);
 int vl_mem_api_handle_msg_private (vlib_main_t *vm, vlib_node_runtime_t *node, u32 reg_index);
 
 /* socket_api.c */
+#define API_SOCKET_FILENAME "api.sock"
 extern socket_main_t socket_main;
 void vl_socket_api_send (vl_api_registration_t *rp, u8 *elem);
 clib_error_t *vl_sock_api_init (vlib_main_t *vm);

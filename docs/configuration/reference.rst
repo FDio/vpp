@@ -6,6 +6,9 @@ Configuration Reference
 Below is the list of some section names and their associated parameters.
 This is not an exhaustive list, but should give you an idea of how VPP can be configured.
 
+This is the reference of the legacy startup config syntax. The keys of a YAML
+config are listed by *show config schema*, see :ref:`config_yaml`.
+
 For all of the configuration parameters search the source code for instances of
 **VLIB_CONFIG_FUNCTION** and **VLIB_EARLY_CONFIG_FUNCTION**.
 

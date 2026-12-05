@@ -134,6 +134,7 @@ typedef struct
 extern plugin_main_t vlib_plugin_main;
 
 clib_error_t *vlib_plugin_config (vlib_main_t * vm, unformat_input_t * input);
+clib_error_t *vlib_plugin_yaml_config (vlib_main_t *vm, clib_yaml_doc_t *d);
 int vlib_plugin_early_init (vlib_main_t * vm);
 int vlib_load_new_plugins (plugin_main_t * pm, int from_early_init);
 void *vlib_get_plugin_symbol (const char *plugin_name,

@@ -176,6 +176,49 @@ statseg_config (vlib_main_t *vm, unformat_input_t *input)
 
 VLIB_EARLY_CONFIG_FUNCTION (statseg_config, "statseg");
 
+/* the statistics section of a YAML config */
+
+typedef struct
+{
+  u8 *socket_name;
+  uword size;
+  clib_mem_page_sz_t page_size;
+  u8 per_node_counters;
+  f64 update_interval;
+} statseg_config_t;
+
+static clib_config_field_t statseg_config_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("socket", statseg_config_t, socket_name, clib_config_type_string,
+		     .help = "path of the stats socket"),
+  CLIB_CONFIG_VALUE ("size", statseg_config_t, size, clib_config_type_size,
+		     .help = "size of the stats segment"),
+  CLIB_CONFIG_VALUE ("page-size", statseg_config_t, page_size, clib_config_type_page_size,
+		     .help = "page size of the stats segment"),
+  CLIB_CONFIG_VALUE ("per-node-counters", statseg_config_t, per_node_counters,
+		     clib_config_type_bool, .help = "keep counters of each graph node"),
+  CLIB_CONFIG_VALUE ("update-interval", statseg_config_t, update_interval, clib_config_type_float,
+		     .def = "10", .help = "seconds between updates of the counters"));
+
+static clib_error_t *
+statseg_config_apply (vlib_main_t *vm, void *data)
+{
+  vlib_stats_segment_t *sm = vlib_stats_get_segment ();
+  statseg_config_t *c = data;
+
+  /* clib_socket_init ()->socket_config () uses C strings */
+  if (vec_len (c->socket_name))
+    sm->socket_name = format (0, "%v%c", c->socket_name, 0);
+  sm->memory_size = c->size;
+  sm->log2_page_sz = c->page_size;
+  sm->node_counters_enabled = c->per_node_counters;
+  sm->update_interval = c->update_interval;
+  return 0;
+}
+
+VLIB_YAML_CONFIG (statseg_yaml_config, "statistics", .is_early = 1, .replaces = "statseg",
+		  .fields = statseg_config_fields, .data_size = sizeof (statseg_config_t),
+		  .handler = statseg_config_apply);
+
 /*
  * Accept connection on the socket and exchange the fd for the shared
  * memory segment.
