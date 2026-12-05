@@ -158,6 +158,29 @@ test_unformat_integer_width (void)
     }
   unformat_free (&in);
 
+#if uword_bits == 64
+  {
+    u64 v = 0;
+
+    /* 10 * 3000000000000000000 wraps to a value larger than the previous one */
+    unformat_init_cstring (&in, "30000000000000000000");
+    if (unformat (&in, "%lu", &v))
+      {
+	fformat (stdout, "FAIL: %%lu 30000000000000000000 must be rejected, got %lu\n", v);
+	ret = 1;
+      }
+    unformat_free (&in);
+
+    unformat_init_cstring (&in, "18446744073709551615");
+    if (!unformat (&in, "%lu", &v) || v != CLIB_U64_MAX)
+      {
+	fformat (stdout, "FAIL: %%lu 18446744073709551615\n");
+	ret = 1;
+      }
+    unformat_free (&in);
+  }
+#endif
+
   return ret;
 }
 
