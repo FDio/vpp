@@ -1062,10 +1062,37 @@ tcp_session_push_header (transport_connection_t *tconn, vlib_buffer_t **bs, u32 
   return 0;
 }
 
+/* Fast recovery uses PRR, unless the cc algo supplies its own paced allowance */
+static inline u32
+tcp_cc_recovery_snd_space (tcp_connection_t *tc)
+{
+  if (tcp_in_recovery (tc))
+    return tcp_available_cc_snd_space (tc);
+
+  if (PREDICT_FALSE (tc->cc_algo->get_recovery_snd_space != 0))
+    return tc->cc_algo->get_recovery_snd_space (tc);
+
+  return (u32) tcp_fastrecovery_prr_snd_space (tc);
+}
+
+/* Check if recovery space and the peer's window fit the next segment: up to an mss of unsent
+ * data, or a byte if none is queued, as tcp_n_segs_fit counts in the retransmit paths */
+static inline u8
+tcp_recovery_can_send_app_data (tcp_connection_t *tc, u32 unsent)
+{
+  u32 outstanding = tc->snd_nxt - tc->snd_una, seg = unsent ? clib_min (unsent, tc->snd_mss) : 1;
+  u32 av_wnd = tc->snd_wnd > outstanding ? tc->snd_wnd - outstanding : 0;
+
+  if (seg > av_wnd)
+    return 0;
+  return tcp_cc_recovery_snd_space (tc) >= seg;
+}
+
 /* Send new data in up to max_burst segments and use the send params flags
- * to ask the session layer for rescheduling */
+ * to ask the session layer for rescheduling. queued is the tx fifo length
+ * custom tx read in recovery, before the retransmit path ran */
 static u32
-tcp_session_send_data (tcp_connection_t *tc, u32 max_burst, transport_send_params_t *sp)
+tcp_session_send_data (tcp_connection_t *tc, u32 max_burst, transport_send_params_t *sp, u32 queued)
 {
   transport_connection_t *tconn = &tc->connection;
   session_tx_burst_t burst, *b = &burst;
@@ -1078,6 +1105,16 @@ tcp_session_send_data (tcp_connection_t *tc, u32 max_burst, transport_send_param
    * reschedules it once it can send again. */
   if (!sp->snd_space)
     {
+      /* In recovery, if nothing is unsent or the app wrote after custom tx read the fifo, and
+       * recovery could send it, don't DESCHED, which keeps the fifo event set and mutes app writes
+       * until an ack. The session layer clears the event and rechecks the fifo */
+      if (tcp_in_cong_recovery (tc))
+	{
+	  u32 fifo_bytes = transport_max_tx_dequeue (tconn), flight = tc->snd_nxt - tc->snd_una;
+	  u32 unsent = fifo_bytes > flight ? fifo_bytes - flight : 0;
+	  if ((!unsent || fifo_bytes > queued) && tcp_recovery_can_send_app_data (tc, unsent))
+	    return 0;
+	}
       transport_connection_deschedule (tconn);
       sp->flags |= TRANSPORT_SND_F_DESCHED;
       return 0;
@@ -2164,20 +2201,6 @@ tcp_fastrecovery_prr_snd_space (tcp_connection_t * tc)
   return clib_max (space, 0);
 }
 
-/* Fast recovery uses PRR unless the congestion-control algorithm supplies its
- * own paced send allowance. */
-static inline u32
-tcp_cc_recovery_snd_space (tcp_connection_t *tc)
-{
-  if (tcp_in_recovery (tc))
-    return tcp_available_cc_snd_space (tc);
-
-  if (PREDICT_FALSE (tc->cc_algo->get_recovery_snd_space != 0))
-    return tc->cc_algo->get_recovery_snd_space (tc);
-
-  return (u32) tcp_fastrecovery_prr_snd_space (tc);
-}
-
 #define scoreboard_rescue_rxt_valid(_sb, _tc)			\
     (seq_geq (_sb->rescue_rxt, _tc->snd_una) 			\
 	&& seq_leq (_sb->rescue_rxt, _tc->snd_congestion))
@@ -2239,7 +2262,7 @@ tcp_retransmit_sack_inline (tcp_worker_ctx_t *wrk, tcp_connection_t *tc, u32 bur
 			    tcp_rxt_backend_t backend)
 {
   u32 n_written = 0, offset, max_bytes, n_segs = 0;
-  u8 snd_limited = 0, can_rescue = 0, cc_limited = 0, have_unsent;
+  u8 snd_limited = 0, can_rescue = 0, cc_limited = 0, have_unsent, short_room;
   u32 bi, max_deq, burst_bytes, sent_bytes = 0, av_wnd, outstanding;
   tcp_rxt_cursor_t cursor = {};
   tcp_rxt_range_t *range = 0;
@@ -2264,8 +2287,10 @@ tcp_retransmit_sack_inline (tcp_worker_ctx_t *wrk, tcp_connection_t *tc, u32 bur
   snd_space = tcp_cc_recovery_snd_space (tc);
   cc_limited = snd_space < burst_bytes;
 
-  if (snd_space < tc->snd_mss)
+  /* Less than an mss of room sends only a segment that fits whole */
+  if (!snd_space)
     goto done;
+  short_room = snd_space < tc->snd_mss;
 
   TCP_EVT (TCP_EVT_CC_EVT, tc, 0);
   if (backend == TCP_RXT_BACKEND_SCOREBOARD)
@@ -2289,17 +2314,22 @@ tcp_retransmit_sack_inline (tcp_worker_ctx_t *wrk, tcp_connection_t *tc, u32 bur
 	  /* We are out of lost holes to retransmit so send some new data. */
 	  if (have_unsent)
 	    {
-	      u32 n_segs_new, n_bytes_new;
+	      u32 n_segs_new, n_bytes_new, n_segs_fit;
 
-	      /* tcp_transmit_unsent also keeps the burst within the window */
-	      burst_size = clib_min (burst_size - n_segs, tcp_n_segs_fit (tc, max_deq, snd_space));
+	      /* tcp_transmit_unsent also keeps the burst within the window. If nothing fits the
+	       * room, wait for an ack */
+	      n_segs_fit = tcp_n_segs_fit (tc, max_deq, snd_space);
+	      burst_size = clib_min (burst_size - n_segs, n_segs_fit);
+	      if (!burst_size)
+		goto done;
 	      /* A model-owned recovery allowance is already bounded by the pacer. */
 	      if (!tc->cc_algo->get_recovery_snd_space)
 		burst_size = clib_min (burst_size, TCP_RXT_MAX_BURST);
 	      n_segs_new = tcp_transmit_unsent (wrk, tc, burst_size, max_deq);
 	      n_bytes_new = n_segs_new * tc->snd_mss;
 	      sent_bytes += clib_min (max_deq, n_bytes_new);
-	      if (max_deq > n_bytes_new)
+	      /* Rerun if data left fits the room. Else wait for an ack, which brings room */
+	      if (max_deq > n_bytes_new && n_segs_new < n_segs_fit)
 		tcp_program_retransmit (tc);
 
 	      n_segs += n_segs_new;
@@ -2318,7 +2348,13 @@ tcp_retransmit_sack_inline (tcp_worker_ctx_t *wrk, tcp_connection_t *tc, u32 bur
 	  if (!range)
 	    break;
 	  max_bytes = clib_min (tc->snd_mss, range->end - range->start);
-	  max_bytes = clib_min (max_bytes, snd_space);
+	  /* With less than an mss of room at the start, send the rescue only whole */
+	  if (max_bytes > snd_space)
+	    {
+	      if (short_room)
+		goto done;
+	      max_bytes = snd_space;
+	    }
 	  offset = range->end - tc->snd_una - max_bytes;
 	  n_written = tcp_prepare_retransmit_segment (wrk, tc, offset, max_bytes, &b);
 	  if (!n_written)
@@ -2333,9 +2369,12 @@ tcp_retransmit_sack_inline (tcp_worker_ctx_t *wrk, tcp_connection_t *tc, u32 bur
 	}
 
       max_bytes = range->end - sb->high_rxt;
-      /* Avoid retransmitting segment less than mss if possible */
+      /* Avoid retransmitting less than an mss if possible. Wait for an ack, which brings room */
       if (snd_space < tc->snd_mss && max_bytes > snd_space)
-	break;
+	{
+	  range = 0;
+	  break;
+	}
       max_bytes = clib_min (max_bytes, snd_space);
       max_bytes = snd_limited ? clib_min (max_bytes, tc->snd_mss) : max_bytes;
       if (max_bytes == 0)
@@ -2366,7 +2405,8 @@ tcp_retransmit_sack_inline (tcp_worker_ctx_t *wrk, tcp_connection_t *tc, u32 bur
       n_segs += 1;
     }
 
-  if (range)
+  /* Ranges and room left, so the burst ran out. Else an ack brings room */
+  if (range && snd_space)
     tcp_program_retransmit (tc);
 
 done:
@@ -2491,11 +2531,16 @@ send_unsent:
   max_deq = max_deq > tc->snd_nxt - tc->snd_una ? max_deq - (tc->snd_nxt - tc->snd_una) : 0;
   if (max_deq)
     {
+      u32 outstanding = tc->snd_nxt - tc->snd_una;
+      u32 av_wnd = tc->snd_wnd > outstanding ? tc->snd_wnd - outstanding : 0;
+
+      /* Fewer segments than fit the room and window means no buffers. Retry, as with data left */
       burst_size = clib_min (burst_size - n_segs, tcp_n_segs_fit (tc, max_deq, snd_space));
+      burst_size = clib_min (burst_size, tcp_n_segs_fit (tc, max_deq, av_wnd));
       if (!burst_size)
 	goto done;
       n_segs_now = tcp_transmit_unsent (wrk, tc, burst_size, max_deq);
-      if (n_segs_now && max_deq > n_segs_now * tc->snd_mss)
+      if (n_segs_now < burst_size || (n_segs_now && max_deq > n_segs_now * tc->snd_mss))
 	tcp_program_retransmit (tc);
       sent_bytes += clib_min (max_deq, n_segs_now * tc->snd_mss);
       n_segs += n_segs_now;
@@ -2664,13 +2709,27 @@ int
 tcp_session_custom_tx (void *conn, transport_send_params_t *sp)
 {
   tcp_connection_t *tc = (tcp_connection_t *) conn;
-  u32 n_segs = 0;
+  u32 n_segs = 0, queued = 0;
 
   if (PREDICT_FALSE (sp->flags & TRANSPORT_SND_F_FLUSH))
     tcp_session_flush_data (tc);
 
-  if (PREDICT_FALSE (tc->flags & (TCP_CONN_RXT_PENDING | TCP_CONN_SNDACK)))
+  if (PREDICT_FALSE (tc->flags & (TCP_CONN_RXT_PENDING | TCP_CONN_SNDACK | TCP_CONN_FAST_RECOVERY |
+				  TCP_CONN_RECOVERY)))
     {
+      /* In recovery the retransmit path sends new data. Program it if recovery can send the
+       * unsent data, and note the fifo length for tcp_session_send_data */
+      if (tcp_in_cong_recovery (tc) && !(sp->flags & TRANSPORT_SND_F_CTRL_ONLY))
+	{
+	  u32 flight = tc->snd_nxt - tc->snd_una, unsent;
+
+	  queued = transport_max_tx_dequeue (&tc->connection);
+	  unsent = queued > flight ? queued - flight : 0;
+	  if (!(tc->flags & TCP_CONN_RXT_PENDING) && unsent &&
+	      tcp_recovery_can_send_app_data (tc, unsent))
+	    tc->flags |= TCP_CONN_RXT_PENDING;
+	}
+
       n_segs = tcp_send_programmed (tc, sp->max_burst_size);
 
       if (PREDICT_FALSE (sp->flags & TRANSPORT_SND_F_CTRL_ONLY))
@@ -2686,7 +2745,7 @@ tcp_session_custom_tx (void *conn, transport_send_params_t *sp)
   else if (PREDICT_FALSE (sp->flags & TRANSPORT_SND_F_CTRL_ONLY))
     return 0;
 
-  return n_segs + tcp_session_send_data (tc, sp->max_burst_size - n_segs, sp);
+  return n_segs + tcp_session_send_data (tc, sp->max_burst_size - n_segs, sp, queued);
 }
 #endif /* CLIB_MARCH_VARIANT */
 
