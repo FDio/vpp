@@ -47,7 +47,7 @@ format_arm_config (u8 *s, va_list *args)
 {
   u64 config = va_arg (*args, u64);
 
-  s = format (s, "event=0x%02x", config & 0xff);
+  s = format (s, "event=0x%02lx", config & 0xff);
 
   return s;
 }
@@ -105,6 +105,7 @@ arm_init (vlib_main_t *vm, perfmon_source_t *src)
       err =
 	clib_error_return_unix (0, "error listing directory: %s", event_path);
       log_err ("%U", format_clib_error, err);
+      clib_bitmap_free (bitmap);
       return err;
     }
 
@@ -119,6 +120,7 @@ arm_init (vlib_main_t *vm, perfmon_source_t *src)
 
 	  s = format (s, "%s/%s%c", event_path, dir_entry->d_name, 0);
 	  err = clib_sysfs_read ((char *) s, "%s", &tmpstr);
+	  vec_free (s);
 	  if (err)
 	    {
 	      log_err ("%U", format_clib_error, err);
@@ -140,8 +142,8 @@ arm_init (vlib_main_t *vm, perfmon_source_t *src)
 	      err = clib_error_create ("error parsing event: %s %s",
 				       dir_entry->d_name, tmpstr);
 	      log_err ("%U", format_clib_error, err);
-	      continue;
 	    }
+	  unformat_free (&input);
 	}
     }
   closedir (event_dir);
