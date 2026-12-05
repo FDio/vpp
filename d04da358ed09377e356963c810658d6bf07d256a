@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "450e2a25_b561bcbc",
+        "filename": "src/vnet/ip/ip4_forward.c",
+        "patchSetId": 1
+      },
+      "lineNbr": 1501,
+      "author": {
+        "id": 193
+      },
+      "writtenOn": "2026-12-05T01:38:32Z",
+      "side": 1,
+      "message": "This is fast path code, we expect whatever runs before to do the right thing. We can assert here if need be, to catch issues in debug images.",
+      "revId": "d04da358ed09377e356963c810658d6bf07d256a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
