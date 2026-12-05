@@ -1,0 +1,89 @@
+# A WireGuard tunnel of VPP to a peer, started with 'vpp -c wireguard.yaml'.
+# Both sides are Linux network namespaces which are connected to VPP with tap
+# interfaces:
+#
+#   lan -- tap0 -- VPP -- tap1 -- peer
+#   10.10.0.2     wg0 10.99.0.1   172.16.0.2, wg0 10.99.0.2, 10.20.0.0/24
+#
+# tap0 is the network of the hosts which use the tunnel, tap1 is the network
+# which carries the tunnel, and the peer is the other end of it, a kernel
+# WireGuard interface with the network 10.20.0.0/24 behind it. Create the
+# namespaces first:
+#
+#   ip netns add lan
+#   ip netns add peer
+#
+# The peer is configured after VPP has started, as its interface vpp1 is
+# created by VPP:
+#
+#   echo uLj8RXfviHlJktgDGtSWeJe4YM2WVbR5M7MPQCBnpWQ= > peer.key
+#   ip netns exec peer ip link add wg0 type wireguard
+#   ip netns exec peer wg set wg0 listen-port 51820 private-key peer.key \
+#       peer iulkjlTUgW4mhpTEwK4ga7dnWoHFTadlWORK9AZqSXQ= \
+#       allowed-ips 10.10.0.0/24,10.99.0.1/32 endpoint 172.16.0.1:51820
+#   ip netns exec peer ip address add 10.99.0.2/30 dev wg0
+#   ip netns exec peer ip address add 10.20.0.1/24 dev lo
+#   ip netns exec peer ip link set lo up
+#   ip netns exec peer ip link set wg0 up
+#   ip netns exec peer ip route add 10.10.0.0/24 dev wg0
+#
+# The host in lan reaches the network of the peer through the tunnel:
+#
+#   ip netns exec lan ping 10.20.0.1
+#
+# The allowed IPs of a peer are what is accepted from it and which peer gets
+# a packet, the routes to them are not added by WireGuard, so the network
+# 10.20.0.0/24 is routed through wg0 with a static route.
+#
+# The keys are the ones of this example, create your own with 'wg genkey'
+# and 'wg pubkey', or let VPP create the private key with 'generate-key: true'
+# and read the public key with 'show wireguard interface'.
+
+interfaces:
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        namespace: lan
+        ip4: 10.10.0.2/24
+        ip4-gw: 10.10.0.1
+    state: up
+    ip4:
+      address: 10.10.0.1/24
+
+  tap1:
+    type: tap
+    tap:
+      host:
+        name: vpp1
+        namespace: peer
+        ip4: 172.16.0.2/30
+    state: up
+    ip4:
+      address: 172.16.0.1/30
+
+  wg0:
+    type: wireguard
+    wireguard:
+      private-key: WOrb3AAoyQJPs3B2qOhw/hR482pLtB1LXrl2yd8YNEs=
+      listen-port: 51820
+      src: 172.16.0.1
+      peers:
+        ZAisBQA+2fq5mAVkj+F8aNbTJYOb5q2z7oARTRa2BVk=:
+          endpoint: 172.16.0.2
+          port: 51820
+          allowed-ips:
+            - 10.99.0.2/32
+            - 10.20.0.0/24
+          persistent-keepalive: 25
+    state: up
+    ip4:
+      address: 10.99.0.1/30
+
+router:
+  ip4:
+    static:
+      10.20.0.0/24:
+        via: 10.99.0.2
+        interface: wg0
