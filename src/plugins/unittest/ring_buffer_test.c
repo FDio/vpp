@@ -28,7 +28,7 @@ static clib_error_t *
 ring_buffer_gen_command_fn (vlib_main_t *vm, unformat_input_t *input,
 			    vlib_cli_command_t *cmd)
 {
-  u8 *name = 0;
+  u8 *name __clib_vec_auto_free = 0;
   u32 count = 1000;
   u32 interval_usec = 1000;
   u32 ring_size = 16; // Default ring size
@@ -125,7 +125,7 @@ static clib_error_t *
 ring_buffer_show_schema_command_fn (vlib_main_t *vm, unformat_input_t *input,
 				    vlib_cli_command_t *cmd)
 {
-  u8 *name = 0;
+  u8 *name __clib_vec_auto_free = 0;
   u32 entry_index;
   u32 schema_size, schema_version;
 
@@ -177,7 +177,7 @@ static clib_error_t *
 ring_buffer_test_schema_command_fn (vlib_main_t *vm, unformat_input_t *input,
 				    vlib_cli_command_t *cmd)
 {
-  u8 *name = 0;
+  u8 *name __clib_vec_auto_free = 0;
   u32 entry_index;
   u32 schema_size, schema_version;
 

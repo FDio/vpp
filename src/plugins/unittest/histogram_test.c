@@ -96,7 +96,7 @@ static clib_error_t *
 histogram_clear_command_fn (vlib_main_t *vm, unformat_input_t *input,
 			    vlib_cli_command_t *cmd)
 {
-  u8 *name = 0;
+  u8 *name __clib_vec_auto_free = 0;
   u32 entry_index;
 
   if (!unformat (input, "%s", &name))
