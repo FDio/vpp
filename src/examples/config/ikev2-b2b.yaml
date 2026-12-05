@@ -1,0 +1,164 @@
+# A test of IKEv2 on one machine, started with 'vpp -c ikev2-b2b.yaml'. The
+# two sites, A and B, are VRFs of one VPP, which is both the initiator and
+# the responder of the IKE SA between them, back to back. It sets up the
+# IPsec SAs which ipsec-tunnel-test.yaml configures with static keys.
+# ikev2-site-a.yaml and ikev2-site-b.yaml are the same test with a VPP
+# instance for each site. The hosts are the network namespaces client and
+# server, each connected to VPP with a tap interface. Create the namespaces
+# first:
+#
+#   ip netns add client
+#   ip netns add server
+#
+# The wire between the sites is a pipe, pp0.0 is the end of site A and pp0.1
+# the one of site B, each in a VRF of its own. Site A initiates the IKE SA
+# with its profile site_b once VPP is started. Site B answers with the profile
+# site_a, which only takes peers in the VRF wire-b. The child SA protects the
+# ipip tunnels between the sites, which carry the traffic of the LANs:
+#
+#   ip netns exec client ping 10.2.0.2
+#
+# Both ends of the IKE SA are in this VPP, so each SA is shown twice, once
+# for each site:
+#
+#   vpp# show ikev2 sa details
+#   vpp# show ipsec sa
+#
+# The key is shared and for a test only.
+
+router:
+  vrfs:
+    lan-a:
+      table-id: 10
+      ip4:
+        static:
+          10.2.0.0/24:
+            interface: ipip0
+    lan-b:
+      table-id: 20
+      ip4:
+        static:
+          10.1.0.0/24:
+            interface: ipip1
+    wire-a:
+      table-id: 30
+    wire-b:
+      table-id: 40
+
+interfaces:
+  pp0:
+    type: pipe
+    state: up
+
+  pp0.0:
+    vrf: wire-a
+    state: up
+    ip4:
+      address: 192.168.0.1/24
+
+  pp0.1:
+    vrf: wire-b
+    state: up
+    ip4:
+      address: 192.168.0.2/24
+
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        namespace: client
+        ip4: 10.1.0.2/24
+        ip4-gw: 10.1.0.1
+    vrf: lan-a
+    state: up
+    ip4:
+      address: 10.1.0.1/24
+
+  tap1:
+    type: tap
+    tap:
+      host:
+        name: vpp1
+        namespace: server
+        ip4: 10.2.0.2/24
+        ip4-gw: 10.2.0.1
+    vrf: lan-b
+    state: up
+    ip4:
+      address: 10.2.0.1/24
+
+  ipip0:
+    type: ipip
+    ipip:
+      src: 192.168.0.1
+      dst: 192.168.0.2
+      outer-table-id: 30
+    vrf: lan-a
+    unnumbered: tap0
+    state: up
+    ikev2:
+      profile: site_b
+
+  ipip1:
+    type: ipip
+    ipip:
+      src: 192.168.0.2
+      dst: 192.168.0.1
+      outer-table-id: 40
+    vrf: lan-b
+    unnumbered: tap1
+    state: up
+    ikev2:
+      profile: site_a
+
+ikev2:
+  profiles:
+    # site B, the responder
+    site_a:
+      vrf: wire-b
+      auth:
+        method: shared-key-mic
+        key: test-only-key
+      local-id:
+        type: fqdn
+        data: site-b.example.com
+      remote-id:
+        type: fqdn
+        data: site-a.example.com
+      local-ts:
+        start-addr: 10.2.0.0
+        end-addr: 10.2.0.255
+      remote-ts:
+        start-addr: 10.1.0.0
+        end-addr: 10.1.0.255
+
+    # site A, the initiator
+    site_b:
+      vrf: wire-a
+      auth:
+        method: shared-key-mic
+        key: test-only-key
+      local-id:
+        type: fqdn
+        data: site-a.example.com
+      remote-id:
+        type: fqdn
+        data: site-b.example.com
+      local-ts:
+        start-addr: 10.1.0.0
+        end-addr: 10.1.0.255
+      remote-ts:
+        start-addr: 10.2.0.0
+        end-addr: 10.2.0.255
+      responder:
+        interface: pp0.0
+        address: 192.168.0.2
+      ike:
+        crypto-alg: aes-gcm-16
+        key-size: 256
+        dh: modp-2048
+      esp:
+        crypto-alg: aes-gcm-16
+        key-size: 256
+      initiate: true
