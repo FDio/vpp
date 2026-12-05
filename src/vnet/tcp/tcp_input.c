@@ -656,8 +656,10 @@ tcp_loss_account_recovery_ack (tcp_connection_t *tc, tcp_ack_ctx_t *ac, u8 has_s
       if (ac->ack_flags & TCP_ACK_F_DUPACK)
 	tc->prr_delivered += clib_min (tc->snd_mss, tc->snd_nxt - tc->snd_una);
       else
+	/* A partial ack delivered at least the resent segment, dupacks counted the rest */
 	tc->prr_delivered +=
-	  ac->bytes_acked - clib_min (ac->bytes_acked, tc->snd_mss * tc->rcv_dupacks);
+	  clib_max (ac->bytes_acked - clib_min (ac->bytes_acked, tc->snd_mss * tc->rcv_dupacks),
+		    clib_min (ac->bytes_acked, tc->snd_mss));
 
       /* If partial ack, assume that the first un-acked segment was lost */
       if (ac->bytes_acked || tc->rcv_dupacks == TCP_DUPACK_THRESHOLD)
@@ -677,7 +679,7 @@ tcp_loss_try_exit_recovery (tcp_connection_t *tc, tcp_ack_ctx_t *ac, u8 has_sack
   tcp_loss_exit_recovery (tc, ac);
 
   if (tcp_loss_should_reenter_recovery (tc, ac, has_sack))
-    tcp_loss_enter_recovery (tc);
+    tcp_loss_enter_recovery_on_ack (tc, ac);
   else
     tcp_cc_rcv_ack (tc, ac);
 }
@@ -736,7 +738,7 @@ tcp_cc_handle_event (tcp_connection_t *tc, tcp_ack_ctx_t *ac)
 	    {
 	      tc->rcv_dupacks = 0;
 	      tc->tsecr_last_ack = tc->rcv_opts.tsecr;
-	      tcp_loss_enter_recovery (tc);
+	      tcp_loss_enter_recovery_on_ack (tc, ac);
 	    }
 	  else
 	    tcp_cc_update (tc, ac);
@@ -758,7 +760,7 @@ tcp_cc_handle_event (tcp_connection_t *tc, tcp_ack_ctx_t *ac)
 	tcp_cc_rcv_cong_ack (tc, TCP_CC_DUPACK, ac);
 
       if (enter_recovery)
-	tcp_loss_enter_recovery (tc);
+	tcp_loss_enter_recovery_on_ack (tc, ac);
 
       return;
     }

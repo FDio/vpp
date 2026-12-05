@@ -491,7 +491,7 @@ typedef struct _tcp_connection
   u32 prr_delivered;	/**< RFC6937 bytes delivered during current event */
   u32 prr_start;	/**< snd_una when prr starts */
   u32 rxt_delivered;	/**< Rxt bytes delivered during current cc event */
-  u32 prev_prr_delivered; /**< prr_delivered snapshot at last prr send */
+  u32 prev_prr_delivered; /**< prr_delivered when prr_cwnd was last set */
   u32 tsecr_last_ack;	/**< Timestamp echoed to us in last healthy ACK */
   u32 snd_congestion;	/**< snd_nxt when congestion is detected */
   u32 tx_fifo_size;	/**< Tx fifo size. Used to constrain cwnd */
@@ -530,7 +530,7 @@ typedef struct _tcp_connection
   tcp_errors_t errors;	/**< Soft connection errors */
 
   tcp_dsack_undo_t dsack_undo; /**< Retransmit budget for D-SACK undo */
-  u32 unused1;		       /**< Unused, keeps the layout */
+  u32 prr_cwnd;		       /**< Pipe prr allows until more is delivered, 0 until set */
   u32 unused2;		       /**< Unused, keeps the layout */
 
   u32 iss;		/**< initial sent sequence */

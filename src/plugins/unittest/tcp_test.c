@@ -2014,6 +2014,131 @@ tcp_test_dupack (void)
   return 0;
 }
 
+/* PRR sizes its allowance when data is delivered and keeps it as a cwnd, as RFC 9937. Sends spend
+ * it until the next delivery and losses marked meanwhile free room for their retransmits */
+static int
+tcp_test_prr_cwnd (void)
+{
+  tcp_connection_t _tc, *tc = &_tc;
+  int space;
+
+  clib_memset (tc, 0, sizeof (*tc));
+  tc->snd_mss = 100;
+  tc->snd_una = 1000;
+  tc->snd_nxt = tc->snd_congestion = 2000;
+  tc->ssthresh = 1000;
+  tc->prev_cwnd = 1400;
+  tc->rcv_opts.flags = TCP_OPTS_FLAG_SACK_PERMITTED;
+  /* In flight 600, below ssthresh, so the slow start reduction bound applies */
+  tc->sack_sb.sacked_bytes = 300;
+  tc->sack_sb.lost_bytes = 100;
+
+  space = tcp_fastrecovery_prr_snd_space (tc);
+  TCP_TEST (space == 100, "recovery entry allows the fast retransmit (space %d)", space);
+  tc->snd_rxt_bytes += 100;
+  space = tcp_fastrecovery_prr_snd_space (tc);
+  TCP_TEST (space == 0, "the retransmit spends it, a rerun adds no mss (space %d)", space);
+
+  /* Two segments delivered: max (200 - 100, 200) + 100, as in flight is 500 */
+  tc->sack_sb.sacked_bytes += 200;
+  tc->prr_delivered += 200;
+  space = tcp_fastrecovery_prr_snd_space (tc);
+  TCP_TEST (space == 300, "a delivery sizes it (space %d)", space);
+  tc->snd_nxt += 100;
+  space = tcp_fastrecovery_prr_snd_space (tc);
+  TCP_TEST (space == 200, "a short send leaves the rest for the next (space %d)", space);
+  tc->snd_nxt += 200;
+  space = tcp_fastrecovery_prr_snd_space (tc);
+  TCP_TEST (space == 0, "sending the rest spends it (space %d)", space);
+
+  /* A segment marked lost, e.g., on a rack reorder timeout, leaves the pipe */
+  tc->sack_sb.lost_bytes += 100;
+  space = tcp_fastrecovery_prr_snd_space (tc);
+  TCP_TEST (space == 100, "a loss marked between acks frees room to resend (space %d)", space);
+  tc->snd_rxt_bytes += 100;
+  space = tcp_fastrecovery_prr_snd_space (tc);
+  TCP_TEST (space == 0, "and resending it spends that (space %d)", space);
+
+  /* One more delivered: max (300 - 500, 100) + 100, as in flight is 700 */
+  tc->sack_sb.sacked_bytes += 100;
+  tc->prr_delivered += 100;
+  space = tcp_fastrecovery_prr_snd_space (tc);
+  TCP_TEST (space == 200, "the next delivery sizes it again (space %d)", space);
+
+  return 0;
+}
+
+/* Above ssthresh, a delivery's share, ssthresh / RecoverFS of what was delivered less what was
+ * sent, is kept the same way until the next delivery */
+static int
+tcp_test_prr_cwnd_proportional (void)
+{
+  tcp_connection_t _tc, *tc = &_tc;
+  int space;
+
+  clib_memset (tc, 0, sizeof (*tc));
+  tc->snd_mss = 100;
+  tc->snd_una = 1000;
+  tc->snd_nxt = tc->snd_congestion = 3000;
+  tc->ssthresh = 1000;
+  tc->prev_cwnd = 2000;
+  tc->rcv_opts.flags = TCP_OPTS_FLAG_SACK_PERMITTED;
+  /* In flight 1700, above ssthresh */
+  tc->sack_sb.sacked_bytes = 200;
+  tc->sack_sb.lost_bytes = 100;
+
+  space = tcp_fastrecovery_prr_snd_space (tc);
+  TCP_TEST (space == 100, "recovery entry allows the fast retransmit (space %d)", space);
+  tc->snd_rxt_bytes += 100;
+  space = tcp_fastrecovery_prr_snd_space (tc);
+  TCP_TEST (space == 0, "the retransmit spends it (space %d)", space);
+
+  /* 400 delivered: 400 * 1000 / 2000 - 100, as in flight is 1400 */
+  tc->sack_sb.sacked_bytes += 400;
+  tc->prr_delivered += 400;
+  space = tcp_fastrecovery_prr_snd_space (tc);
+  TCP_TEST (space == 100, "a delivery sizes its share (space %d)", space);
+  tc->snd_nxt += 100;
+  space = tcp_fastrecovery_prr_snd_space (tc);
+  TCP_TEST (space == 0, "a send spends it (space %d)", space);
+
+  /* Two segments marked lost between acks leave the pipe, in flight 1300 */
+  tc->sack_sb.lost_bytes += 200;
+  space = tcp_fastrecovery_prr_snd_space (tc);
+  TCP_TEST (space == 200, "a loss marked between acks frees room to resend (space %d)", space);
+
+  /* Reneging takes the pipe, 1600, above the 1500 kept */
+  tc->sack_sb.sacked_bytes -= 300;
+  space = tcp_fastrecovery_prr_snd_space (tc);
+  TCP_TEST (space == 0, "a pipe above the allowance leaves no room (space %d)", space);
+
+  /* 200 more delivered: 600 * 1000 / 2000 - 200, as in flight is 1400 */
+  tc->sack_sb.sacked_bytes += 200;
+  tc->prr_delivered += 200;
+  space = tcp_fastrecovery_prr_snd_space (tc);
+  TCP_TEST (space == 100, "the next delivery sizes it again (space %d)", space);
+
+  /* Send it, and resend two segments marked lost, so 500 is sent against 600 delivered */
+  tc->snd_nxt += 100;
+  tc->sack_sb.lost_bytes += 200;
+  tc->snd_rxt_bytes += 200;
+  space = tcp_fastrecovery_prr_snd_space (tc);
+  TCP_TEST (space == 0, "the sends spend it (space %d)", space);
+
+  /* 100 more delivered: 700 * 1000 / 2000 - 500 is debt, as in flight is 1400 */
+  tc->sack_sb.sacked_bytes += 100;
+  tc->prr_delivered += 100;
+  space = tcp_fastrecovery_prr_snd_space (tc);
+  TCP_TEST (space == 0, "a share below what was sent leaves debt (space %d)", space);
+
+  /* Two segments marked lost between acks first pay the 150 debt, in flight 1200 */
+  tc->sack_sb.lost_bytes += 200;
+  space = tcp_fastrecovery_prr_snd_space (tc);
+  TCP_TEST (space == 50, "a loss marked while in debt pays it first (space %d)", space);
+
+  return 0;
+}
+
 static int
 tcp_test_sack (vlib_main_t * vm, unformat_input_t * input)
 {
@@ -2043,6 +2168,16 @@ tcp_test_sack (vlib_main_t * vm, unformat_input_t * input)
 	}
 
       if (tcp_test_dupack ())
+	{
+	  return -1;
+	}
+
+      if (tcp_test_prr_cwnd ())
+	{
+	  return -1;
+	}
+
+      if (tcp_test_prr_cwnd_proportional ())
 	{
 	  return -1;
 	}
@@ -6769,6 +6904,118 @@ tcp_test_tamper_queued_data_loss_bt (vlib_main_t *vm)
   return tcp_test_tamper_queued_data_loss_mode (vm, 1 /* bt_mode */);
 }
 
+/* The ack that starts recovery can sack the whole flight but the hole. Only what it delivered can
+ * then pay for new data after the fast retransmit. Without new data, losing that retransmit leaves
+ * nothing in flight to clock recovery, so the hole waits for the rto */
+static int
+tcp_test_tamper_entry_credit (vlib_main_t *vm)
+{
+  tcp_e2e_params_t params = {
+    .name = "entry_credit",
+    .client_addr = 0x38383801,
+    .server_addr = 0x39393901,
+    .client_vrf = 0,
+    .server_vrf = 2,
+    .server_port = 2291,
+    .client_port = 0, /* ephemeral */
+    .secret = 2290,
+    .rx_fifo_size = 256 << 10,
+    .tx_fifo_size = 256 << 10,
+  };
+  tcp_e2e_ctx_t _ctx, *ctx = &_ctx;
+  tcp_connection_t *client_tc;
+  tcp_tamper_rule_t *r;
+  session_t *client_s, *server_s;
+  u32 tries, mss, seq, multiplier, total_bytes = 64 << 10, drained = 0, fr_before;
+  u64 tr_before;
+  u8 *data = 0;
+  int error, rv = 0, i;
+
+  tcp_tamper_reset ();
+  /* A small first flight, sent unpaced, so the server gets it at once and sacks all of it */
+  multiplier = tcp_cfg.initial_cwnd_multiplier;
+  tcp_cfg.initial_cwnd_multiplier = 8;
+
+  if (!TCP_TEST_I ((tcp_e2e_setup (vm, ctx, &params) == 0), "entry_credit: e2e setup"))
+    {
+      rv = 1;
+      goto cleanup;
+    }
+  client_tc = ctx->client_tc;
+  client_s = ctx->client_s;
+  server_s = session_get_if_valid (accepted_session_index, accepted_session_thread);
+  if (!TCP_TEST_I ((server_s != 0), "entry_credit: server session resolvable"))
+    {
+      rv = 1;
+      goto cleanup;
+    }
+  client_tc->connection.flags &= ~TRANSPORT_CONNECTION_F_IS_TX_PACED;
+  mss = client_tc->snd_mss;
+  fr_before = client_tc->fr_occurences;
+  tr_before = client_tc->tr_occurences;
+
+  /* Lose the second segment and its fast retransmit */
+  seq = client_tc->snd_una + mss;
+  tcp_tamper_drop_seq (client_tc, seq, 2);
+  r = &tcp_tamper_main.rules[0];
+  tcp_tamper_enable (client_tc);
+
+  vec_validate (data, total_bytes - 1);
+  for (i = 0; i < (int) total_bytes; i++)
+    data[i] = i & 0xff;
+  error = svm_fifo_enqueue (client_s->tx_fifo, total_bytes, data);
+  if (!TCP_TEST_I ((error == (int) total_bytes), "entry_credit: client queued %u bytes",
+		   total_bytes))
+    {
+      rv = 1;
+      goto cleanup;
+    }
+  error = session_program_tx_io_evt (client_s->handle, SESSION_IO_EVT_TX);
+  if (!TCP_TEST_I ((error == 0), "entry_credit: client tx event programmed"))
+    {
+      rv = 1;
+      goto cleanup;
+    }
+
+  for (tries = 0; drained < total_bytes && tries < 2000; tries++)
+    {
+      drained += session_test_drain_rx_fifo (server_s);
+      if (drained >= total_bytes)
+	break;
+      tcp_e2e_pump (vm, 5e-3);
+    }
+
+  if (!TCP_TEST_I ((r->n_dropped == 2),
+		   "entry_credit: segment and its fast retransmit dropped (%u)", r->n_dropped))
+    {
+      rv = 1;
+      goto cleanup;
+    }
+  if (!TCP_TEST_I ((drained == total_bytes), "entry_credit: all %u bytes delivered (got %u)",
+		   total_bytes, drained))
+    {
+      rv = 1;
+      goto cleanup;
+    }
+  if (!TCP_TEST_I (
+	((client_tc->fr_occurences - fr_before) >= 1 && client_tc->tr_occurences == tr_before),
+	"entry_credit: fast recovery repairs the lost retransmit without an rto (fr "
+	"delta %u, tr delta %llu)",
+	client_tc->fr_occurences - fr_before, client_tc->tr_occurences - tr_before))
+    {
+      rv = 1;
+      goto cleanup;
+    }
+
+cleanup:
+  tcp_cfg.initial_cwnd_multiplier = multiplier;
+  tcp_tamper_reset ();
+  vec_free (data);
+  if (!tcp_e2e_teardown (vm, ctx))
+    rv = 1;
+  return rv;
+}
+
 /* Lose data above the recovery point and verify recovery exit and re-entry. */
 static int
 tcp_test_tamper_recovery_point (vlib_main_t *vm)
@@ -11287,6 +11534,7 @@ tcp_test_tamper (vlib_main_t *vm, unformat_input_t *input)
     { "queued-data-loss", tcp_test_tamper_queued_data_loss },
     { "queued-data-loss-bt", tcp_test_tamper_queued_data_loss_bt },
     { "recov-pt", tcp_test_tamper_recovery_point },
+    { "entry-credit", tcp_test_tamper_entry_credit },
     { "dsack-early", tcp_test_tamper_dsack_early_undo },
     { "strand-head", tcp_test_tamper_stranded_head },
     { "full-wnd", tcp_test_tamper_full_window },
