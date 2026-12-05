@@ -2407,11 +2407,11 @@ tcp_retransmit_no_sack (tcp_worker_ctx_t * wrk, tcp_connection_t * tc,
 			u32 burst_size)
 {
   u32 n_written = 0, offset = 0, bi, max_deq, n_segs_now, max_bytes;
-  u32 burst_bytes, sent_bytes;
+  u32 burst_bytes, sent_bytes = 0;
   vlib_main_t *vm = wrk->vm;
   u32 snd_space;
   int n_segs = 0;
-  u8 cc_limited = 0;
+  u8 cc_limited = 0, rxt_waits = 0;
   vlib_buffer_t *b;
 
   ASSERT (tcp_in_cong_recovery (tc));
@@ -2443,34 +2443,47 @@ tcp_retransmit_no_sack (tcp_worker_ctx_t * wrk, tcp_connection_t * tc,
       if (!max_bytes)
 	break;
       /* As with sacks, stay within the space, which is unsigned, and avoid retransmitting less
-       * than an mss if possible */
+       * than an mss if possible. If the first segment waits, new data waits too */
       if (snd_space < tc->snd_mss && max_bytes > snd_space)
-	break;
+	{
+	  rxt_waits = !n_segs;
+	  break;
+	}
       max_bytes = clib_min (max_bytes, snd_space);
       n_written = tcp_prepare_retransmit_segment (wrk, tc, offset, max_bytes,
 						  &b);
 
-      /* Nothing left to retransmit */
+      /* Nothing left to retransmit, or, if data was left, out of buffers. Retry the first segment
+       * then, with the room kept for it, not spent on new data */
       if (n_written == 0)
-	break;
+	{
+	  if (!n_segs && transport_max_tx_dequeue (&tc->connection) > offset)
+	    {
+	      tcp_program_retransmit (tc);
+	      rxt_waits = 1;
+	    }
+	  break;
+	}
 
       bi = vlib_get_buffer_index (vm, b);
       tcp_enqueue_to_output (wrk, b, bi, tc->c_is_ip4);
       snd_space -= n_written;
       offset += n_written;
+      sent_bytes += n_written;
       n_segs += 1;
     }
 
   if (n_segs)
     tcp_fastrecovery_first_off (tc);
 
-  if (n_segs == burst_size)
+  if (n_segs == burst_size || rxt_waits)
     goto done;
 
 send_unsent:
 
-  /* RFC 6582: Send a new segment if permitted by the new value of cwnd. */
-  if (snd_space < tc->snd_mss || tc->snd_mss == 0)
+  /* RFC 6582: Send a new segment if permitted by the new value of cwnd. Less than an mss of room
+   * sends a short one, if it fits, see tcp_n_segs_fit */
+  if (!snd_space || tc->snd_mss == 0)
     goto done;
 
   /* A sent fin counts in snd_nxt but not in the fifo */
@@ -2478,16 +2491,18 @@ send_unsent:
   max_deq = max_deq > tc->snd_nxt - tc->snd_una ? max_deq - (tc->snd_nxt - tc->snd_una) : 0;
   if (max_deq)
     {
-      snd_space = clib_min (max_deq, snd_space);
-      burst_size = clib_min (burst_size - n_segs, snd_space / tc->snd_mss);
+      burst_size = clib_min (burst_size - n_segs, tcp_n_segs_fit (tc, max_deq, snd_space));
+      if (!burst_size)
+	goto done;
       n_segs_now = tcp_transmit_unsent (wrk, tc, burst_size, max_deq);
       if (n_segs_now && max_deq > n_segs_now * tc->snd_mss)
 	tcp_program_retransmit (tc);
+      sent_bytes += clib_min (max_deq, n_segs_now * tc->snd_mss);
       n_segs += n_segs_now;
     }
 
 done:
-  sent_bytes = clib_min (n_segs * tc->snd_mss, burst_bytes);
+  sent_bytes = clib_min (sent_bytes, burst_bytes);
   sent_bytes = cc_limited ? burst_bytes : sent_bytes;
   if (transport_connection_is_tx_paced (&tc->connection))
     transport_connection_tx_pacer_update_bytes (&tc->connection, sent_bytes);

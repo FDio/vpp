@@ -11533,6 +11533,108 @@ tcp_test_tamper_prr_safe_ack (vlib_main_t *vm)
   return rv;
 }
 
+/* Without sack, recovery sends new data shorter than an mss, e.g., the tail of a write, if it
+ * fits, also in less than an mss of room, but not while the first unacked segment waits to be
+ * resent. Runs on the connection's thread, see tcp_e2e_call_on_thread */
+static int
+tcp_test_nosack_tail_steps (void *arg)
+{
+  tcp_test_e2e_steps_args_t *a = arg;
+  vlib_main_t *vm = vlib_get_main ();
+  tcp_connection_t *tc = a->ctx->client_tc, saved = *tc;
+  svm_fifo_t *tx_fifo = a->ctx->client_s->tx_fifo;
+  u8 payload[1050] = {};
+  u32 base = tc->snd_una;
+  int ok;
+
+  ok = svm_fifo_enqueue (tx_fifo, sizeof (payload), payload) == (int) sizeof (payload);
+
+  /* 10 segments out and 50 bytes left, three dupacks without sack */
+  tc->snd_nxt = base + 1000;
+  tc->bytes_out += 1000;
+  tc->snd_mss = 100;
+  tc->snd_wnd = tc->snd_wnd_max = 4000;
+  tc->cwnd = 1000;
+  tc->cc_algo = tcp_cc_algo_get (TCP_CC_NEWRENO);
+  tc->rcv_opts.flags = 0;
+  tc->connection.flags &= ~TRANSPORT_CONNECTION_F_IS_TX_PACED;
+  tc->rcv_dupacks = 3;
+  tcp_loss_enter_recovery (tc);
+
+  /* In flight 700, so 75 bytes of room up to ssthresh. As nothing was sent, recovery allows an
+   * mss, which resends the first segment, and the tail waits */
+  tc->ssthresh = 775;
+  tc->prr_delivered = 2 * tc->snd_mss;
+  tcp_test_sack_tx_acks (vm, tc, 0);
+  ok = TCP_TEST_I ((ok && tc->snd_rxt_bytes == 100 && tc->snd_nxt == base + 1000),
+		   "nosack_tail: the first segment is resent (rxt %u, sent %u)", tc->snd_rxt_bytes,
+		   tc->snd_nxt - base - 1000);
+
+  /* A dupack delivers a segment, so in flight 700 again and 75 bytes of room. The 50 byte tail
+   * fits */
+  tc->rcv_dupacks += 1;
+  tc->prr_delivered += tc->snd_mss;
+  tc->flags |= TCP_CONN_RXT_PENDING;
+  tcp_test_sack_tx_acks (vm, tc, 0);
+  ok = TCP_TEST_I ((ok && tcp_in_fastrecovery (tc) && tc->snd_nxt == base + 1050),
+		   "nosack_tail: the 50 byte tail goes out in 75 bytes of room (sent %u)",
+		   tc->snd_nxt - base - 1000);
+
+  /* As if a partial ack asked to resend the first unacked segment, which doesn't fit the 25 bytes
+   * left. A 20 byte write would fit, but waits for it */
+  ok = ok && svm_fifo_enqueue (tx_fifo, 20, payload) == 20;
+  tcp_fastrecovery_first_on (tc);
+  tc->flags |= TCP_CONN_RXT_PENDING;
+  tcp_test_sack_tx_acks (vm, tc, 0);
+  ok = TCP_TEST_I ((ok && tc->snd_rxt_bytes == 100 && tc->snd_nxt == base + 1050),
+		   "nosack_tail: a write waits for the first segment's resend (rxt %u, sent %u)",
+		   tc->snd_rxt_bytes, tc->snd_nxt - base - 1050);
+
+  /* A dupack delivers a segment, so in flight 650 and 125 bytes of room. The first segment is
+   * resent and the write goes in the 25 bytes left, though the next old segment wouldn't fit */
+  tc->rcv_dupacks += 1;
+  tc->prr_delivered += tc->snd_mss;
+  tc->flags |= TCP_CONN_RXT_PENDING;
+  tcp_test_sack_tx_acks (vm, tc, 0);
+  ok =
+    TCP_TEST_I ((ok && tc->snd_rxt_bytes == 200 && tc->snd_nxt == base + 1070),
+		"nosack_tail: after the first segment's resend, the write fits (rxt %u, sent %u)",
+		tc->snd_rxt_bytes, tc->snd_nxt - base - 1050);
+
+  tcp_connection_timers_reset (tc);
+  svm_fifo_dequeue_drop_all (tx_fifo);
+  *tc = saved;
+  return !ok;
+}
+
+static int
+tcp_test_tamper_nosack_tail (vlib_main_t *vm)
+{
+  tcp_e2e_params_t params = {
+    .name = "nosack_tail",
+    .client_addr = 0x3e3e3e01,
+    .server_addr = 0x3f3f3f01,
+    .client_vrf = 0,
+    .server_vrf = 2,
+    .server_port = 2299,
+    .secret = 2298,
+  };
+  tcp_test_e2e_steps_args_t args;
+  tcp_e2e_ctx_t ctx;
+  int rv = 1;
+
+  if (TCP_TEST_I (!tcp_e2e_setup (vm, &ctx, &params), "nosack_tail: e2e setup"))
+    {
+      args = (tcp_test_e2e_steps_args_t) { .ctx = &ctx };
+      rv = tcp_e2e_call_on_thread (vm, ctx.client_tc->c_thread_index, tcp_test_nosack_tail_steps,
+				   &args);
+    }
+
+  if (!tcp_e2e_teardown (vm, &ctx))
+    rv = 1;
+  return rv;
+}
+
 /* The dsack the connection reports next: the pending one, else the newest postponed ack's, see
  * tcp_ack_sacks */
 static sack_block_t *
@@ -13224,6 +13326,7 @@ tcp_test_tamper (vlib_main_t *vm, unformat_input_t *input)
     { "lost-rxt-evidence", tcp_test_tamper_lost_rxt_evidence },
     { "rescue", tcp_test_tamper_rescue },
     { "prr-safe-ack", tcp_test_tamper_prr_safe_ack },
+    { "nosack-tail", tcp_test_tamper_nosack_tail },
     { "rto", tcp_test_tamper_rto },
     { "rto-head", tcp_test_tamper_rto_head },
     { "dupack-run", tcp_test_tamper_dupack_run },
