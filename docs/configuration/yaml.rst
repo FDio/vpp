@@ -204,19 +204,19 @@ Key                               Meaning
 ================================  ============================================================
 *type*                            Type to create, see *show config schema interfaces*.
 *state*                           *up* or *down*.
-*max-frame-size*                  Largest frame of the interface including the L2 header, as
-                                  802.3 knows it, if the driver can set it. Not for
-                                  sub-interfaces.
-*promiscuous*                     Receive packets of any destination MAC address.
-*secondary-macs*                  MAC addresses received in addition to the one of the
-                                  interface.
+*ethernet*                        MAC *address* of the interface, *sec-addrs*, a
+                                  list of MAC addresses received in addition to it,
+                                  *promiscuous* to receive packets of any destination MAC
+                                  address, and *max-frame-size*, the largest frame including
+                                  the L2 header, as 802.3 knows it, if the driver can set
+                                  it. Not for sub-interfaces.
 *link-speed*                      Speed of the link, e.g. *100M*, *2.5G* or *10G*, if the
                                   driver can set it.
 *tag*                             Free text which is shown with the interface.
 *vrf*                             Table which the interface is bound to, by its name in *router.vrfs*, or *default*. Set
                                   before the addresses.
 *ip4*, *ip6*                      *address*, the primary address with its prefix length,
-                                  *secondary*, a list of more addresses, and *mtu* of the
+                                  *secondary-addresses*, a list of more addresses, and *mtu* of the
                                   protocol, up to the frame size minus the L2 header.
 *unnumbered*                      Interface whose addresses are used.
 *mpls*                            *enable* accepts and forwards MPLS, needs the table 0 of

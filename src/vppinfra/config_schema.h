@@ -105,6 +105,8 @@ typedef struct clib_config_variant_t
   /* name of the module of the variant if it is not the shared object it is
    * in, see format_clib_config_module */
   const char *module;
+  /* free for the user of the variant, e.g. properties of it */
+  u32 flags;
   struct clib_config_variant_t *next;
 } clib_config_variant_t;
 
