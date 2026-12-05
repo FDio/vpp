@@ -24,6 +24,28 @@ test_macros_main (unformat_input_t *input)
 			    0 /* recursion_level */ ,
 			    8 /* max recursion level */ ));
 
+  clib_macro_set_value (mm, "baz", "bar");
+  clib_macro_set_value (mm, "qux", "other");
+
+  {
+    static const char *cases[] = {
+      "$(if $(bar) == $(baz))",				    /* uncomment */
+      "$(if $(bar) != $(baz))",				    /* comment */
+      "$(if $(bar) == $(qux))",				    /* comment */
+      "$(if $(bar) != $(qux))",				    /* uncomment */
+      "x $(if $(foo) == this is foo which contains bar) y", /* uncomment */
+      "$(if $(bar) eq $(baz))",				    /* comment (bad operator) */
+      "$(if eq == eq)",					    /* uncomment (eq is just a value) */
+    };
+    int i;
+    for (i = 0; i < ARRAY_LEN (cases); i++)
+      {
+	i8 *r = clib_macro_eval (mm, (i8 *) cases[i], 0, 0, 8);
+	fformat (stdout, "%s -> %s\n", cases[i], r);
+	vec_free (r);
+      }
+  }
+
   clib_macro_free (mm);
 
   return 0;

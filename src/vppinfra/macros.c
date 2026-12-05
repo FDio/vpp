@@ -5,6 +5,7 @@
 /* macros.c - a simple macro expander */
 
 #include <vppinfra/macros.h>
+#include <ctype.h>
 
 static inline int
 macro_isalnum (i8 c)
@@ -75,6 +76,71 @@ clib_macro_get_value (clib_macro_main_t * mm, char *name)
     return 0;
 }
 
+/* Trim leading/trailing whitespace of a NUL terminated string in place */
+static char *
+macro_trim (char *s)
+{
+  char *e;
+
+  while (isspace ((u8) *s))
+    s++;
+  e = s + strlen (s);
+  while (e > s && isspace ((u8) e[-1]))
+    *--e = 0;
+  return s;
+}
+
+/*
+ * $(if <lhs> ==|!= <rhs>): evaluate both sides (which may contain nested
+ * macro references), compare them with surrounding whitespace trimmed, and
+ * return "uncomment" when the requested relation holds, else "comment".
+ * "body" is the text after "if" up to the closing paren, NUL terminated.
+ */
+static i8 *
+macro_eval_if (clib_macro_main_t *mm, char *body, i32 complain, u16 level, u16 max_level)
+{
+  char *p, *op = 0;
+  i8 *lhs_s, *rhs_s, *lhs_v, *rhs_v, *rv;
+  int depth = 0, equal, want_equal;
+
+  /* First whitespace-delimited ==/!= outside nested parens */
+  for (p = body; *p; p++)
+    {
+      if (*p == '(')
+	depth++;
+      else if (*p == ')')
+	depth--;
+      else if (depth == 0 && p > body && isspace ((u8) p[-1]) &&
+	       (!strncmp (p, "==", 2) || !strncmp (p, "!=", 2)) && isspace ((u8) p[2]))
+	{
+	  op = p;
+	  break;
+	}
+    }
+
+  if (op == 0)
+    {
+      if (complain)
+	clib_warning ("$(if ...) requires '==' or '!=': %s", body);
+      return (i8 *) format (0, "comment%c", 0);
+    }
+
+  want_equal = (op[0] == '=');
+  lhs_s = (i8 *) format (0, "%.*s%c", (int) (op - body), body, 0);
+  rhs_s = (i8 *) format (0, "%s%c", op + 2, 0);
+  lhs_v = clib_macro_eval (mm, lhs_s, complain, level + 1, max_level);
+  rhs_v = clib_macro_eval (mm, rhs_s, complain, level + 1, max_level);
+
+  equal = !strcmp (macro_trim ((char *) lhs_v), macro_trim ((char *) rhs_v));
+  rv = (i8 *) format (0, "%s%c", equal == want_equal ? "uncomment" : "comment", 0);
+
+  vec_free (lhs_s);
+  vec_free (rhs_s);
+  vec_free (lhs_v);
+  vec_free (rhs_v);
+  return rv;
+}
+
 /*
  * eval: takes a string, returns a vector.
  * looks up $foobar in the variable table.
@@ -115,6 +181,32 @@ clib_macro_eval (clib_macro_main_t * mm, i8 * s, i32 complain, u16 level,
 
 	case '$':
 	  s++;
+	  /* $(if <a> ==|!= <b>) needs balanced-paren parsing */
+	  if (s[0] == '(' && s[1] == 'i' && s[2] == 'f' && isspace ((u8) s[3]))
+	    {
+	      i8 *body = 0, *ifrv;
+	      int depth = 1;
+
+	      s += 3; /* skip "(if", keep leading whitespace */
+	      while (*s)
+		{
+		  if (*s == '(')
+		    depth++;
+		  else if (*s == ')' && --depth == 0)
+		    break;
+		  vec_add1 (body, *s);
+		  s++;
+		}
+	      if (*s)
+		s++; /* skip ')' */
+	      vec_add1 (body, 0);
+	      ifrv = macro_eval_if (mm, (char *) body, complain, level, max_level);
+	      vec_free (body);
+	      vec_append (rv, ifrv);
+	      vec_set_len (rv, vec_len (rv) - 1);
+	      vec_free (ifrv);
+	      break;
+	    }
 	  varname = 0;
 	  /*
 	   * Make vector with variable name in it.
