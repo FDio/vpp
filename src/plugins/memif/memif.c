@@ -504,8 +504,8 @@ memif_init_regions_and_queues (memif_if_t * mif)
     }
 
   msf = pool_elt_at_index (memif_main.socket_files, mif->socket_file_index);
-  r->shm = clib_mem_vm_map_shared (0, r->region_size, fd, 0, "memif%lu/%lu:0",
-				   msf->socket_id, mif->id);
+  r->shm =
+    clib_mem_vm_map_shared (0, r->region_size, fd, 0, "memif%u/%u:0", msf->socket_id, mif->id);
 
   if (r->shm == CLIB_MEM_VM_MAP_FAILED)
     {
