@@ -125,7 +125,7 @@ Section                 Replaces
                         *api-trace* (as *trace*) and *api-queue* (as
                         *queue*).
 *crypto.engines*        *crypto-engines*.
-*crypto-sw-scheduler*   *crypto_sw_scheduler*.
+*crypto.sw-scheduler*   *crypto_sw_scheduler*.
 *ipsec*                 *ipsec*.
 ======================  =======================================================
 
