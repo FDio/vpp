@@ -373,7 +373,7 @@ alloc_cli_process (hcs_cli_args_t *args)
 	.runtime_data_bytes = sizeof (void *),
       };
 
-      vlib_register_node (vm, &r, "http-cli-%d", l);
+      vlib_register_node (vm, &r, "http-cli-%lu", l);
 
       n = vlib_get_node (vm, r.index);
     }
