@@ -65,7 +65,7 @@ _pool_cache_format_threads (u8 *s, vlib_pool_cache_t *c)
   vec_foreach (pt, c->per_thread)
     {
       int col = 0;
-      table_format_cell (t, row, col++, "%u", pt - c->per_thread);
+      table_format_cell (t, row, col++, "%ld", pt - c->per_thread);
       table_format_cell (t, row, col++, "%u", clib_atomic_load_relax_n (&pt->n_cached));
       table_format_cell (t, row, col++, "%llu", clib_atomic_load_relax_n (&pt->refills));
       table_format_cell (t, row, col++, "%llu", clib_atomic_load_relax_n (&pt->flushes));
