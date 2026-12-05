@@ -929,6 +929,10 @@ I:	tracepath
 M:	Hadi Rayan Al-Sandid <halsandi@cisco.com>
 F:	src/plugins/tracepath
 
+Plugin - Trace dump
+I:	tracedump
+F:	src/plugins/tracedump/
+
 Plugin - Packet Vector Tunnel Interface
 I:	pvti
 M:	Andrew Yourtchenko <ayourtch@gmail.com>
