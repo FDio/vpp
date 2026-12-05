@@ -4,6 +4,7 @@
 
 #include <vppinfra/pool.h>
 #include <vppinfra/json.h>
+#include <vppinfra/unicode.h>
 #include <math.h>
 #include <float.h>
 
@@ -647,32 +648,6 @@ clib_json_unformat_hex4 (unformat_input_t *i, u32 *result)
   return 1;
 }
 
-static u8 *
-clib_json_add_utf8 (u8 *s, u32 cp)
-{
-  if (cp < 0x80)
-    vec_add1 (s, cp);
-  else if (cp < 0x800)
-    {
-      vec_add1 (s, 0xc0 | (cp >> 6));
-      vec_add1 (s, 0x80 | (cp & 0x3f));
-    }
-  else if (cp < 0x10000)
-    {
-      vec_add1 (s, 0xe0 | (cp >> 12));
-      vec_add1 (s, 0x80 | ((cp >> 6) & 0x3f));
-      vec_add1 (s, 0x80 | (cp & 0x3f));
-    }
-  else
-    {
-      vec_add1 (s, 0xf0 | (cp >> 18));
-      vec_add1 (s, 0x80 | ((cp >> 12) & 0x3f));
-      vec_add1 (s, 0x80 | ((cp >> 6) & 0x3f));
-      vec_add1 (s, 0x80 | (cp & 0x3f));
-    }
-  return s;
-}
-
 __clib_export uword
 unformat_clib_json_string (unformat_input_t *i, va_list *args)
 {
@@ -742,7 +717,7 @@ unformat_clib_json_string (unformat_input_t *i, va_list *args)
 	      }
 	    else if (cp >= 0xdc00 && cp < 0xe000)
 	      goto error;
-	    s = clib_json_add_utf8 (s, cp);
+	    s = clib_unicode_add_utf8 (s, cp);
 	  }
 	  break;
 	default:
