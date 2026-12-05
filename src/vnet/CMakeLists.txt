@@ -371,6 +371,7 @@ list(APPEND VNET_SOURCES
   ip/ip_punt_drop.c
   ip/ip_types.c
   ip/config_types.c
+  ip/ip_config.c
   ip/ip_interface_config.c
   ip/lookup.c
   ip/punt_api.c
@@ -449,6 +450,7 @@ list(APPEND VNET_MULTIARCH_SOURCES
 ##############################################################################
 list(APPEND VNET_SOURCES
   ip-neighbor/ip_neighbor.c
+  ip-neighbor/ip_neighbor_config.c
   ip-neighbor/ip_neighbor_api.c
   ip-neighbor/ip_neighbor_dp.c
   ip-neighbor/ip_neighbor_types.c
@@ -660,6 +662,7 @@ list(APPEND VNET_HEADERS
 ##############################################################################
 list(APPEND VNET_SOURCES
   mpls/mpls.c
+  mpls/mpls_config.c
   mpls/mpls_lookup.c
   mpls/mpls_output.c
   mpls/mpls_features.c
@@ -984,6 +987,7 @@ list(APPEND VNET_SOURCES
   fib/ip6_fib.c
   fib/mpls_fib.c
   fib/fib_table.c
+  fib/fib_config.c
   fib/fib_walk.c
   fib/fib_types.c
   fib/fib_node.c
@@ -1139,6 +1143,7 @@ list(APPEND VNET_SOURCES
   mfib/mfib_entry_delegate.c
   mfib/mfib_entry_src.c
   mfib/mfib_entry_src_rr.c
+  mfib/mfib_config.c
   mfib/mfib_table.c
 )
 
@@ -1291,6 +1296,7 @@ list (APPEND VNET_SOURCES
   arp/arp_api.c
   arp/arp.c
   arp/arp_proxy.c
+  arp/arp_config.c
 )
 
 list(APPEND VNET_HEADERS
@@ -1309,6 +1315,7 @@ list (APPEND VNET_SOURCES
   ip6-nd/ip6_dad.api
   ip6-nd/ip6_nd_proxy.c
   ip6-nd/ip6_nd_mirror_proxy.c
+  ip6-nd/ip6_nd_config.c
   ip6-nd/ip6_ra.c
   ip6-nd/rd_cp.c
   ip6-nd/rd_cp_api.c

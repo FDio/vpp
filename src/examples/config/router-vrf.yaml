@@ -1,0 +1,101 @@
+# Two customers with overlapping addresses, started with 'vpp -c
+# router-vrf.yaml'. Each customer has a VRF, an own IPv4 table, so the same
+# network 10.0.0.0/24 can be used by both. The hosts are the network
+# namespaces cust-a and cust-b, create them first:
+#
+#   ip netns add cust-a
+#   ip netns add cust-b
+#
+# tap0 and tap1 are bound to their VRFs with 'vrf', before they get their
+# addresses. The hosts have VPP as their default gateway, so
+#
+#   ip netns exec cust-a ping 10.0.0.1
+#   ip netns exec cust-b ping 10.0.0.1
+#
+# reach the addresses of VPP in the two VRFs.
+#
+# The static routes show the keys of a path:
+#
+#  - 10.99.0.0/16 of customer-a is a blackhole.
+#  - 192.0.2.0/24 of customer-a has two next hops with the same weight, the
+#    traffic is spread over both.
+#  - 198.51.100.0/24 of customer-a uses 10.0.0.77 and, only when it is not
+#    resolved, the backup 10.0.0.88 which has a higher preference.
+#  - 0.0.0.0/0 of customer-b continues the lookup in the default VRF, which
+#    has the Internet side, so the customer reaches the networks of the
+#    default VRF without a route for each of them.
+#  - 172.16.0.0/12 of the default VRF is a route to the tap interface of the
+#    uplink host.
+#
+# 'show ip fib table 10' and 'show ip fib table 20' show the tables.
+
+router:
+  vrfs:
+    customer-a:
+      table-id: 10
+      ip4:
+        static:
+          10.99.0.0/16:
+            action: drop
+          192.0.2.0/24:
+            paths:
+              - via: 10.0.0.2
+                interface: tap0
+              - via: 10.0.0.3
+                interface: tap0
+          198.51.100.0/24:
+            paths:
+              - via: 10.0.0.77
+                interface: tap0
+                preference: 0
+              - via: 10.0.0.88
+                interface: tap0
+                preference: 10
+    customer-b:
+      table-id: 20
+      ip4:
+        static:
+          0.0.0.0/0:
+            lookup-vrf: default
+  ip4:
+    static:
+      172.16.0.0/12:
+        via: 192.168.0.2
+        interface: tap2
+
+interfaces:
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        namespace: cust-a
+        ip4: 10.0.0.2/24
+        ip4-gw: 10.0.0.1
+    vrf: customer-a
+    state: up
+    ip4:
+      address: 10.0.0.1/24
+
+  tap1:
+    type: tap
+    tap:
+      host:
+        name: vpp1
+        namespace: cust-b
+        ip4: 10.0.0.2/24
+        ip4-gw: 10.0.0.1
+    vrf: customer-b
+    state: up
+    ip4:
+      address: 10.0.0.1/24
+
+  tap2:
+    type: tap
+    tap:
+      host:
+        name: vpp2
+        ip4: 192.168.0.2/24
+    state: up
+    ip4:
+      address: 192.168.0.1/24

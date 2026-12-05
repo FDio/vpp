@@ -4,6 +4,7 @@ import unittest
 import os
 
 from config import config
+from vpp_yaml_testcase import VppYamlTestCase, VppYamlBadConfigTestCase
 from framework import VppTestCase
 from asfframework import VppTestRunner, tag_fixme_vpp_workers
 from vpp_neighbor import VppNeighbor, find_nbr
@@ -2883,6 +2884,35 @@ class NeighborFlush(VppTestCase):
                 self.assertFalse(
                     find_nbr(self, self.pg1.sw_if_index, self.pg1.remote_hosts[n].ip6)
                 )
+
+
+class TestNeighborYamlConfig(VppYamlTestCase):
+    """router.neighbors of a YAML config"""
+
+    @classmethod
+    def yaml_sections(cls):
+        return """
+interfaces:
+  lo0:
+    type: loopback
+    state: up
+    ip4: { address: 10.0.0.1/24 }
+    ip6: { address: 2001:db8::1/64 }
+router:
+  neighbors:
+    ip4: { limit: 1000, age: 10, recycle: true }
+    static:
+      - { ip: 10.0.0.2, mac-address: 02:fe:00:00:00:02, interface: lo0 }
+      - { ip: 2001:db8::2, mac-address: 02:fe:00:00:00:03, interface: lo0 }
+"""
+
+    def test_yaml_config(self):
+        """static entries and the limits of the ARP table"""
+        out = self.vapi.cli("show ip neighbor")
+        self.assertRegex(out, r"10\.0\.0\.2\s+S\s+02:fe:00:00:00:02")
+        self.assertRegex(out, r"2001:db8::2\s+S\s+02:fe:00:00:00:03")
+        out = self.vapi.cli("show ip neighbor-config")
+        self.assertIn("limit:1000, age:10, recycle:1", out)
 
 
 if __name__ == "__main__":

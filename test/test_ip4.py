@@ -34,6 +34,7 @@ from vpp_neighbor import VppNeighbor
 from vpp_lo_interface import VppLoInterface
 from vpp_policer import VppPolicer, PolicerAction
 from config import config
+from vpp_yaml_testcase import VppYamlTestCase, VppYamlBadConfigTestCase
 
 NUM_PKTS = 67
 
@@ -3685,6 +3686,206 @@ class TestIP4InterfaceRx(VppTestCase):
         route_in_dst.add_vpp_config()
 
         self.send_and_expect(self.pg0, pkts_dst, self.pg2)
+
+
+class TestIPRouteYamlConfig(VppYamlTestCase):
+    """the paths of the static routes of router in a YAML config"""
+
+    @classmethod
+    def yaml_sections(cls):
+        return """
+interfaces:
+  lo0:
+    type: loopback
+    state: up
+    ip4: { address: 10.0.0.1/24 }
+    ip6: { address: 2001:db8::1/64 }
+  lo1:
+    type: loopback
+    state: up
+    vrf: customer
+    ip4: { address: 10.1.0.1/24 }
+router:
+  vrfs:
+    customer:
+      table-id: 10
+      ip4:
+        static:
+          10.9.0.0/16: { via: 10.1.0.2, interface: lo1 }
+  ip4:
+    static:
+      10.50.0.0/16:
+        paths:
+          - { via: 10.0.0.2, interface: lo0 }
+          - { via: 10.0.0.3, interface: lo0, preference: 5 }
+      10.60.0.0/16: { lookup-vrf: customer }
+      10.70.0.0/16: { via: 10.0.0.9, resolve: attached }
+      10.71.0.0/16: { via: 10.0.0.9, resolve: host }
+  ip6:
+    static:
+      2001:db8:50::/48:
+        paths:
+          - { via: 2001:db8::2, interface: lo0, preference: 3 }
+          - { via: 2001:db8::3, interface: lo0 }
+      2001:db8:60::/48: { lookup-vrf: customer }
+"""
+
+    def test_schema_module(self):
+        """everything of the L3 config is in the module l3"""
+        out = self.vapi.cli("show config schema module l3 no-help")
+        for key in (
+            "router:",
+            "flow-hash:",
+            "proxy-arp:",
+            "static:",
+            "multicast:",
+            "neighbors:",
+            "mpls:",
+            "preference:",
+            "lookup-vrf:",
+            "resolve:",
+            "vrf:",
+            "ip4:",
+            "ip6:",
+            "unnumbered:",
+            "directed-broadcast:",
+            "nd-proxy:",
+            "urpf:",
+        ):
+            self.assertIn(key, out, key)
+
+    def test_preference(self):
+        """preference of the paths of a route"""
+        out = self.vapi.cli("show ip fib table 0 10.50.0.0/16")
+        self.assertIn("pref=0", out)
+        self.assertIn("pref=5", out)
+        out = self.vapi.cli("show ip6 fib table 0 2001:db8:50::/48")
+        self.assertIn("pref=3", out)
+        self.assertIn("pref=0", out)
+
+    def test_lookup_vrf(self):
+        """lookup-vrf: the lookup continues in the table of another VRF"""
+        out = self.vapi.cli("show ip fib table 0 10.60.0.0/16")
+        self.assertIn("deag", out)
+        self.assertIn("fib-index:1", out)
+        out = self.vapi.cli("show ip6 fib table 0 2001:db8:60::/48")
+        self.assertIn("deag", out)
+
+    def test_resolve(self):
+        """resolve: host or attached resolution of a next hop address"""
+        out = self.vapi.cli("show ip fib table 0 10.70.0.0/16")
+        self.assertIn("cfg-flags:resolve-attached", out)
+        out = self.vapi.cli("show ip fib table 0 10.71.0.0/16")
+        self.assertIn("cfg-flags:resolve-host", out)
+
+
+class TestIPRouteYamlConfigErrors(VppYamlBadConfigTestCase):
+    """the errors of the paths of the static routes"""
+
+    def test_yaml_config_errors(self):
+        """paths which do not fit"""
+        base = "interfaces:\n  lo0: { type: loopback, ip4: { address: 10.0.0.1/24 } }\n"
+        cases = [
+            (
+                "{ lookup-vrf: default, via: 10.0.0.2 }",
+                b"lookup-vrf can not be given with via, interface or labels",
+            ),
+            ("{ lookup-vrf: nosuch }", b"lookup-vrf nosuch is not in router.vrfs"),
+            (
+                "{ lookup-vrf: default, action: drop }",
+                b"an action can not be given with via, interface or lookup-vrf",
+            ),
+            (
+                "{ interface: lo0, resolve: host }",
+                b"resolve is for a next hop address, via is required",
+            ),
+        ]
+        for path, marker in cases:
+            text = (
+                base
+                + "router:\n  ip4:\n    static:\n      10.50.0.0/16: "
+                + path
+                + "\n"
+            )
+            self.assertIn(marker, self.start_until(text, marker))
+
+
+class TestIPRouterYamlConfig(VppYamlTestCase):
+    """the router section of a YAML config: routes, VRFs, flow hash, proxy ARP"""
+
+    @classmethod
+    def yaml_sections(cls):
+        return """
+interfaces:
+  lo0:
+    type: loopback
+    state: up
+    ip4:
+      address: 10.0.0.1/24
+      proxy-arp: true
+      directed-broadcast: true
+  lo1:
+    type: loopback
+    state: up
+    unnumbered: lo0
+  lo2:
+    type: loopback
+    state: up
+    vrf: customer-a
+    ip4: { address: 10.100.0.1/24 }
+router:
+  ip4:
+    flow-hash: [src, dst, proto]
+    proxy-arp: [10.0.0.100-10.0.0.110]
+    static:
+      192.168.0.0/16:
+        paths:
+          - { via: 10.0.0.2, interface: lo0, weight: 2 }
+          - { via: 10.0.0.3, interface: lo0 }
+      198.51.100.0/24: { action: drop }
+      203.0.113.0/24: { action: unreachable }
+      10.20.0.0/16: { via: 10.0.0.2, interface: lo0, labels: [100, 200], local-label: 500 }
+  vrfs:
+    customer-a:
+      table-id: 10
+      ip4:
+        static:
+          10.200.0.0/16: { via: 10.100.0.2, interface: lo2 }
+          0.0.0.0/0: { via: 10.0.0.2, via-vrf: default }
+"""
+
+    def test_routes(self):
+        """paths with weights, actions, labels and local labels"""
+        out = self.vapi.cli("show ip fib 192.168.0.0/16")
+        self.assertIn("weight=2", out)
+        self.assertIn("10.0.0.3", out)
+        self.assertIn("cfg-flags:drop", self.vapi.cli("show ip fib 198.51.100.0/24"))
+        self.assertIn("icmp-unreach", self.vapi.cli("show ip fib 203.0.113.0/24"))
+        out = self.vapi.cli("show ip fib 10.20.0.0/16")
+        self.assertIn("local-label:500", out)
+        self.assertIn("100", out)
+        self.assertIn("200", out)
+
+    def test_vrfs(self):
+        """the interface and the routes of a VRF"""
+        out = self.vapi.cli("show ip fib table 10 10.200.0.0/16")
+        self.assertIn("10.200.0.0/16", out)
+        self.assertIn("lo2", out)
+        self.assertIn("customer-a", self.vapi.cli("show ip fib table 10 0.0.0.0/0"))
+
+    def test_unnumbered(self):
+        """an interface which uses the addresses of another one"""
+        self.assertIn("unnumbered, use lo0", self.vapi.cli("show interface address"))
+
+    def test_flow_hash(self):
+        """the fields hashed to select a path"""
+        out = self.vapi.cli("show ip fib table 0 10.0.0.0/24")
+        self.assertIn("flow hash:[src dst proto ]", out)
+
+    def test_proxy_arp(self):
+        """the ranges answered by the interfaces with proxy-arp"""
+        out = self.vapi.cli("show arp proxy")
+        self.assertIn("10.0.0.100 - 10.0.0.110", out)
 
 
 if __name__ == "__main__":
