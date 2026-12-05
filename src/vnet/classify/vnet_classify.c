@@ -2139,17 +2139,17 @@ show_classify_filter_command_fn (vlib_main_t * vm,
 	{
 	case -1:
 	  table_index = vlib_global_main.trace_filter.classify_table_index;
-	  name = format (0, "packet tracer:");
+	  name = format (name, "packet tracer:");
 	  break;
 
 	case 0:
 	  table_index = cm->classify_table_index_by_sw_if_index[i];
-	  name = format (0, "pcap rx/tx/drop:");
+	  name = format (name, "pcap rx/tx/drop:");
 	  break;
 
 	default:
 	  table_index = cm->classify_table_index_by_sw_if_index[i];
-	  name = format (0, "%U:", format_vnet_sw_if_index_name, vnm, i);
+	  name = format (name, "%U:", format_vnet_sw_if_index_name, vnm, i);
 	  break;
 	}
 
