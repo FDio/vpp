@@ -4,6 +4,7 @@
 add_vpp_plugin(udp_echo
   SOURCES
   cli.c
+  config.c
   node.c
   format.c
 )
