@@ -521,6 +521,7 @@ vta_tcp_server_epoll_add_closed (vta_main_t *vtam, int epfd, int listen_sh, int 
 
   /* Session is not epolled, so epoll waits only handle its disconnect */
   while ((rv = vppcom_session_read (sh, buf, sizeof (buf))) == VPPCOM_EWOULDBLOCK)
+    /* coverity[check_return] - epfd stays valid and the event count is unused */
     vppcom_epoll_wait (epfd, events, VTA_MAX_EPOLL_EVENTS, 10);
   if (rv)
     vperf_fail ("vppcom_session_read() waiting for close", rv);
