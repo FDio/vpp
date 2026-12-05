@@ -64,6 +64,8 @@ typedef struct
   int current_value;
   u32 indent;
   u32 current_indent;
+  /* column the text starts at when formatted, indented with spaces */
+  u32 base_indent;
   /* output style, see the clib_json_set_* functions, 0 is the default */
   const char *key_separator;
   u8 indent_spaces;

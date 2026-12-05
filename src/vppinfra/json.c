@@ -424,6 +424,8 @@ format_json_indent (u8 *s, va_list *args)
   clib_json_text_t *j = va_arg (*args, clib_json_text_t *);
   u32 n = va_arg (*args, u32);
 
+  s = format (s, "%U", format_white_space, j->base_indent);
+
   if (!j->indent_spaces)
     {
       while (n--)
@@ -619,9 +621,10 @@ format_clib_json_text (u8 *s, va_list *args)
 {
   clib_json_text_t *j = va_arg (*args, clib_json_text_t *);
 
-  j->current_indent = format_get_indent (s);
-  s = format (s, "%U", format_clib_json_value, j, j->root_value);
+  j->base_indent = format_get_indent (s);
   j->current_indent = 0;
+  s = format (s, "%U", format_clib_json_value, j, j->root_value);
+  j->base_indent = 0;
 
   return s;
 }
