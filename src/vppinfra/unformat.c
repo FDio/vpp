@@ -494,14 +494,9 @@ unformat_integer (unformat_input_t * input,
 	  goto done;
 	}
 
-      {
-	uword new_value = base * value + digit;
-
-	/* Check for overflow. */
-	if (new_value < value)
-	  goto error;
-	value = new_value;
-      }
+      if (value > (~(uword) 0 - digit) / base)
+	goto error;
+      value = base * value + digit;
       n_digits += 1;
 
     next_digit:
