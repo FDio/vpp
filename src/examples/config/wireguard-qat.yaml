@@ -1,0 +1,129 @@
+# A WireGuard tunnel of VPP to a peer with the encryption done by Intel QAT,
+# started with 'vpp -c wireguard-qat.yaml'. The network is the one of
+# wireguard.yaml, which has the commands to create the namespaces and to
+# configure the peer, and the reason of the static route:
+#
+#   lan -- tap0 -- VPP -- tap1 -- peer
+#   10.10.0.2     wg0 10.99.0.1   172.16.0.2, wg0 10.99.0.2, 10.20.0.0/24
+#
+# The QAT devices are virtual functions of two QAT 4xxx, lspci shows them as
+# 4xxx Series QAT Virtual Function. The physical functions, 0000:6b:00.0 and
+# 0000:70:00.0 here, stay with the Linux driver qat_4xxx, which has to be
+# loaded, and their virtual functions are created and bound to vfio-pci:
+#
+#   echo 16 > /sys/bus/pci/devices/0000:6b:00.0/sriov_numvfs
+#
+# The throughput of QAT is limited per physical function, and more virtual
+# functions or ring pairs of the same one do not add to it, so the two
+# workers use a virtual function of each of two physical functions.
+#
+# The physical functions have to be configured for the symmetric crypto
+# service, which is also about twice as fast as 'sym;asym' when asymmetric
+# crypto is not needed. Check it with
+#
+#   cat /sys/bus/pci/devices/0000:70:00.0/qat/cfg_services
+#
+# and change it while the physical function is down and has no virtual
+# functions, which then have to be created and bound to vfio-pci again, e.g.
+# for a physical function which is configured as 'dc':
+#
+#   PF=/sys/bus/pci/devices/0000:70:00.0
+#   echo 0 > $PF/sriov_numvfs
+#   echo down > $PF/qat/state
+#   echo sym > $PF/qat/cfg_services
+#   echo up > $PF/qat/state
+#   echo 16 > $PF/sriov_numvfs
+#
+# The setting is lost at the reboot. See src/drivers/crypto/qat/qat.rst.
+#
+# Requests are completed by the thread which submitted them, so each queue
+# is used by the threads it is assigned to. The threads are numbered from the
+# main thread, which is 0, so the workers are 1 and 2. Without the 'queues'
+# the queues of all devices are spread over all the threads, also over the
+# main thread, which does not encrypt anything. Here every worker has a queue
+# of each device, and sends a request to the one with fewer requests in
+# flight. 'show device <id> queues' shows the threads of the queues.
+#
+# WireGuard uses the asynchronous crypto engines only with 'async: true',
+# otherwise it encrypts with the synchronous handlers of the software
+# engines. 'show crypto engines' lists the engines.
+
+threads:
+  main:
+    cpu: 1
+  workers:
+    cpus: 2,3
+
+devices:
+  pci/0000:6b:00.1:
+    driver: qat
+    bind: vfio-pci
+    crypto:
+      num-queues: 2
+      queues:
+        0:
+          threads: 1
+        1:
+          threads: 2
+  pci/0000:70:00.1:
+    driver: qat
+    bind: vfio-pci
+    crypto:
+      num-queues: 2
+      queues:
+        0:
+          threads: 1
+        1:
+          threads: 2
+
+wireguard:
+  async: true
+
+interfaces:
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        namespace: lan
+        ip4: 10.10.0.2/24
+        ip4-gw: 10.10.0.1
+    state: up
+    ip4:
+      address: 10.10.0.1/24
+
+  tap1:
+    type: tap
+    tap:
+      host:
+        name: vpp1
+        namespace: peer
+        ip4: 172.16.0.2/30
+    state: up
+    ip4:
+      address: 172.16.0.1/30
+
+  wg0:
+    type: wireguard
+    wireguard:
+      private-key: WOrb3AAoyQJPs3B2qOhw/hR482pLtB1LXrl2yd8YNEs=
+      listen-port: 51820
+      src: 172.16.0.1
+      peers:
+        ZAisBQA+2fq5mAVkj+F8aNbTJYOb5q2z7oARTRa2BVk=:
+          endpoint: 172.16.0.2
+          port: 51820
+          allowed-ips:
+            - 10.99.0.2/32
+            - 10.20.0.0/24
+          persistent-keepalive: 25
+    state: up
+    ip4:
+      address: 10.99.0.1/30
+
+router:
+  ip4:
+    static:
+      10.20.0.0/24:
+        via: 10.99.0.2
+        interface: wg0

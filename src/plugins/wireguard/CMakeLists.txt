@@ -45,6 +45,7 @@ add_vpp_plugin(wireguard
   wireguard_chachapoly.c
   wireguard_chachapoly.h
   wireguard_cli.c
+  wireguard_config.c
   wireguard_messages.h
   wireguard_noise.c
   wireguard_noise.h
