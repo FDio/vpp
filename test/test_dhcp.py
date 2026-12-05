@@ -219,9 +219,13 @@ class TestDHCP(VppTestCase):
         self.assertEqual(udp.sport, DHCP4_SERVER_PORT)
 
         self.verify_dhcp_msg_type(pkt, "offer")
-        data = self.validate_relay_options(
-            pkt, intf, intf.local_ip4, vpn_id, fib_id, oui
-        )
+
+        #
+        # RFC 3046 section 2.2: the relay removes the option 82 it added
+        # before it forwards the reply to the client
+        #
+        names = [o[0] for o in pkt[DHCP].options if isinstance(o, tuple)]
+        self.assertNotIn("relay_agent_information", names)
 
     def verify_orig_dhcp_pkt(self, pkt, intf, dscp, l2_bc=True):
         ether = pkt[Ether]
@@ -519,7 +523,8 @@ class TestDHCP(VppTestCase):
         #
         # Create an DHCP offer reply from the server with a correctly formatted
         # option 82. i.e. send back what we just captured
-        # The offer, sent mcast to the client, still has option 82.
+        # The offer, sent mcast to the client, no longer has option 82,
+        # and the options after it are kept.
         #
         p = (
             Ether(dst=self.pg0.local_mac, src=self.pg0.remote_mac)
@@ -530,6 +535,7 @@ class TestDHCP(VppTestCase):
                 options=[
                     ("message-type", "offer"),
                     ("relay_agent_information", option_82),
+                    ("router", "10.0.0.1"),
                     ("end"),
                 ]
             )
@@ -544,6 +550,46 @@ class TestDHCP(VppTestCase):
         rx = rx[0]
 
         self.verify_dhcp_offer(rx, self.pg3)
+        self.assertIn(("router", "10.0.0.1"), rx[DHCP].options)
+        self.assertEqual(rx[UDP].len, len(p[UDP]))
+
+        #
+        # An option 82 added below us (e.g. by a snooping switch) is
+        # echoed too. Whatever the order, only the one holding our
+        # circuit-id is removed; the other reaches the client unchanged.
+        #
+        other_82 = b"\x01\x06\x00\x04\x00\x14\x01\x03\x02\x02\xab\xcd"
+        for both in (
+            [option_82, other_82],
+            [other_82, option_82],
+        ):
+            p = (
+                Ether(dst=self.pg0.local_mac, src=self.pg0.remote_mac)
+                / IP(src=self.pg0.remote_ip4, dst=self.pg0.local_ip4)
+                / UDP(sport=DHCP4_SERVER_PORT, dport=DHCP4_SERVER_PORT)
+                / BOOTP(op=1)
+                / DHCP(
+                    options=[
+                        ("message-type", "offer"),
+                        ("relay_agent_information", both[0]),
+                        ("relay_agent_information", both[1]),
+                        ("router", "10.0.0.1"),
+                        ("end"),
+                    ]
+                )
+            )
+
+            rx = self.send_and_expect(self.pg0, [p], self.pg3)[0]
+
+            self.verify_dhcp_msg_type(rx, "offer")
+            rai = [
+                o
+                for o in rx[DHCP].options
+                if isinstance(o, tuple) and o[0] == "relay_agent_information"
+            ]
+            self.assertEqual(rai, [("relay_agent_information", other_82)])
+            self.assertIn(("router", "10.0.0.1"), rx[DHCP].options)
+            self.assertEqual(rx[UDP].len, len(p[UDP]))
 
         #
         # Bogus Option 82:
