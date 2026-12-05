@@ -85,7 +85,7 @@ handle_get_mactime (hss_url_handler_args_t *args)
     print:
       vec_reset_length (macstring);
 
-      macstring = format (0, "%U", format_mac_address, dp->mac_address);
+      macstring = format (macstring, "%U", format_mac_address, dp->mac_address);
 
       if (need_comma)
 	s = format (s, "},\n");
