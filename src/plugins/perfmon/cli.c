@@ -361,7 +361,7 @@ show_perfmon_stats_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
     {
       in = vec_elt_at_index (it->instances, i);
       r = vec_elt_at_index (readings, i);
-      table_format_cell (t, col, -1, "%s", in->name, b->active_type);
+      table_format_cell (t, col, -1, "%s", in->name);
       if (b->active_type == PERFMON_BUNDLE_TYPE_NODE)
 	{
 	  perfmon_thread_runtime_t *tr;
