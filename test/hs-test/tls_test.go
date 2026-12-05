@@ -25,6 +25,9 @@ var (
 func init() {
 	RegisterTlsTests(TlsAlpMatchTest, TlsAlpnOverlapMatchTest, TlsAlpnServerPriorityMatchTest, TlsAlpnMismatchTest,
 		TlsDtlsPeerCertTest,
+		TlsDtlsAlpnTest,
+		TlsDtlsVerifyPeerTest,
+		TlsDtlsHostnameTest,
 		TlsAlpnEmptyServerListTest, TlsAlpnEmptyClientListTest, TlsCrlRejectThenAllowTest,
 		TlsDtlsCloseQueuedTest,
 		TlsDtlsHandshakeFailTest,
@@ -320,6 +323,55 @@ func TlsDtlsPeerCertTest(s *TlsSuite) {
 	Log(o)
 	AssertContains(o, "Peer certificate lookup succeeded")
 	AssertContains(o, "Cipher:")
+}
+
+// Dtls clients offer the app's alpn protocols
+func TlsDtlsAlpnTest(s *TlsSuite) {
+	serverVpp := s.Containers.ServerVpp.VppInstance
+	clientVpp := s.Containers.ClientVpp.VppInstance
+	uri := "dtls://" + JoinHostPort(s.Interfaces.Server.Ip4AddressString(), s.Ports.Port1)
+
+	AssertContains(serverVpp.Vppctl("test tls server alpn-proto1 2 uri "+uri), "server started")
+	o := clientVpp.Vppctl("test tls client alpn-proto1 2 uri " + uri)
+	Log(o)
+	AssertNotContains(o, "connect error")
+	AssertContains(o, "ALPN selected: h2")
+}
+
+// Dtls clients verify the server's certificate, which is self-signed by default
+func TlsDtlsVerifyPeerTest(s *TlsSuite) {
+	serverVpp := s.Containers.ServerVpp.VppInstance
+	clientVpp := s.Containers.ClientVpp.VppInstance
+	uri := "dtls://" + JoinHostPort(s.Interfaces.Server.Ip4AddressString(), s.Ports.Port1)
+
+	AssertContains(serverVpp.Vppctl("test tls server uri "+uri), "server started")
+	o := clientVpp.Vppctl("test tls client verify peer uri " + uri)
+	Log(o)
+	AssertContains(o, "connect error failed tls handshake")
+	o = serverVpp.Vppctl("show test tls server")
+	Log(o)
+	AssertContains(o, "accepted connections 0")
+}
+
+// Dtls clients verify the server's hostname with the app's ca
+func TlsDtlsHostnameTest(s *TlsSuite) {
+	serverVpp := s.Containers.ServerVpp.VppInstance
+	clientVpp := s.Containers.ClientVpp.VppInstance
+	uri := "dtls://" + JoinHostPort(s.Interfaces.Server.Ip4AddressString(), s.Ports.Port1)
+	dnsName := "peer.example.test"
+	a := s.CreateTlsTestArtifacts("dtls-hostname", dnsName, nil, []string{dnsName},
+		s.Containers.ServerVpp, s.Containers.ClientVpp)
+
+	o := serverVpp.Vppctl("test tls server cert " + a.ServerCert + " key " + a.ServerKey + " uri " + uri)
+	AssertContains(o, "server started")
+	client := "test tls client verify hostname ca-cert " + a.CaCert + " uri " + uri + " hostname "
+	o = clientVpp.Vppctl(client + dnsName)
+	Log(o)
+	AssertNotContains(o, "connect error")
+	AssertContains(o, "Cipher:")
+	o = clientVpp.Vppctl(client + "other.example.test")
+	Log(o)
+	AssertContains(o, "connect error failed tls handshake")
 }
 
 // The client waits until TLS dequeues its plaintext, then half-closes. The

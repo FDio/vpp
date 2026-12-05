@@ -682,6 +682,44 @@ static session_cb_vft_t tls_app_cb_vft = {
   .session_cleanup_callback = tls_app_session_cleanup,
 };
 
+/* Init a tls or dtls client ctx with the app's connect config */
+static void
+tls_connect_ctx_init (tls_ctx_t *ctx, session_endpoint_cfg_t *sep,
+		      transport_endpt_crypto_cfg_t *ccfg, crypto_engine_type_t engine_type)
+{
+  const tls_alpn_proto_id_t *alpn_proto;
+  u8 *p;
+  int i;
+
+  ctx->parent_app_wrk_index = sep->app_wrk_index;
+  ctx->parent_app_api_context = sep->opaque;
+  ctx->ts_app_index = tls_main.app_index;
+  ctx->tcp_is_ip4 = sep->is_ip4;
+  ctx->tls_type = sep->transport_proto;
+  ctx->ckpair_index = ccfg->ckpair_index;
+  ctx->ca_trust_index = ccfg->ca_trust_index;
+  ctx->tls_profile_index = ccfg->tls_profile_index;
+  ctx->crypto_owner_app_wrk_index = ccfg->owner_app_wrk_index != ENDPOINT_INVALID_INDEX ?
+				      ccfg->owner_app_wrk_index :
+				      sep->app_wrk_index;
+  ctx->verify_cfg = ccfg->verify_cfg;
+  ctx->c_flags |= TRANSPORT_CONNECTION_F_NO_LOOKUP;
+  if (ccfg->hostname[0])
+    {
+      ctx->srv_hostname = format (0, "%s", ccfg->hostname);
+      vec_terminate_c_string (ctx->srv_hostname);
+    }
+  for (i = 0; i < sizeof (ccfg->alpn_protos) && ccfg->alpn_protos[i]; i++)
+    {
+      alpn_proto = &tls_alpn_proto_ids[ccfg->alpn_protos[i]];
+      vec_add2 (ctx->alpn_list, p, alpn_proto->len + 1);
+      *p++ = alpn_proto->len;
+      clib_memcpy_fast (p, alpn_proto->base, alpn_proto->len);
+    }
+
+  ctx->tls_ctx_engine = engine_type;
+}
+
 int
 tls_connect (transport_endpoint_cfg_t * tep)
 {
@@ -695,9 +733,7 @@ tls_connect (transport_endpoint_cfg_t * tep)
   tls_ctx_t *ctx;
   u32 ctx_index;
   transport_endpt_ext_cfg_t *ext_cfg;
-  int rv, i;
-  u8 *p;
-  const tls_alpn_proto_id_t *alpn_proto;
+  int rv;
 
   sep = (session_endpoint_cfg_t *) tep;
   ext_cfg = session_endpoint_get_ext_cfg (sep, TRANSPORT_ENDPT_EXT_CFG_CRYPTO);
@@ -719,34 +755,8 @@ tls_connect (transport_endpoint_cfg_t * tep)
   ctx_index = tls_ctx_half_open_alloc (engine_type);
   ctx = tls_ctx_half_open_get (ctx_index);
   ctx->tls_ctx_handle = ctx_index;
-  ctx->parent_app_wrk_index = sep->app_wrk_index;
-  ctx->parent_app_api_context = sep->opaque;
-  ctx->ts_app_index = tm->app_index;
-  ctx->tcp_is_ip4 = sep->is_ip4;
-  ctx->tls_type = sep->transport_proto;
-  ctx->ckpair_index = ccfg->ckpair_index;
-  ctx->ca_trust_index = ccfg->ca_trust_index;
-  ctx->tls_profile_index = ccfg->tls_profile_index;
-  ctx->crypto_owner_app_wrk_index = ccfg->owner_app_wrk_index != ENDPOINT_INVALID_INDEX ?
-				      ccfg->owner_app_wrk_index :
-				      sep->app_wrk_index;
-  ctx->verify_cfg = ccfg->verify_cfg;
   ctx->c_proto = TRANSPORT_PROTO_TLS;
-  ctx->c_flags |= TRANSPORT_CONNECTION_F_NO_LOOKUP;
-  if (ccfg->hostname[0])
-    {
-      ctx->srv_hostname = format (0, "%s", ccfg->hostname);
-      vec_terminate_c_string (ctx->srv_hostname);
-    }
-  for (i = 0; i < sizeof (ccfg->alpn_protos) && ccfg->alpn_protos[i]; i++)
-    {
-      alpn_proto = &tls_alpn_proto_ids[ccfg->alpn_protos[i]];
-      vec_add2 (ctx->alpn_list, p, alpn_proto->len + 1);
-      *p++ = alpn_proto->len;
-      clib_memcpy_fast (p, alpn_proto->base, alpn_proto->len);
-    }
-
-  ctx->tls_ctx_engine = engine_type;
+  tls_connect_ctx_init (ctx, sep, ccfg, engine_type);
 
   clib_memcpy_fast (&cargs->sep, sep, sizeof (session_endpoint_t));
   cargs->sep.transport_proto = TRANSPORT_PROTO_TCP;
@@ -1384,24 +1394,9 @@ dtls_connect (transport_endpoint_cfg_t *tep)
 
   ctx_handle = tls_ctx_alloc_w_thread (engine_type, transport_cl_thread ());
   ctx = tls_ctx_get_w_thread (ctx_handle, transport_cl_thread ());
-  ctx->parent_app_wrk_index = sep->app_wrk_index;
-  ctx->parent_app_api_context = sep->opaque;
-  ctx->tcp_is_ip4 = sep->is_ip4;
-  ctx->ckpair_index = ccfg->ckpair_index;
-  ctx->crypto_owner_app_wrk_index = ccfg->owner_app_wrk_index != ENDPOINT_INVALID_INDEX ?
-				      ccfg->owner_app_wrk_index :
-				      sep->app_wrk_index;
-  ctx->tls_type = sep->transport_proto;
   ctx->tls_ctx_handle = ctx_handle;
   ctx->c_proto = TRANSPORT_PROTO_DTLS;
-  ctx->c_flags |= TRANSPORT_CONNECTION_F_NO_LOOKUP;
-  if (ccfg->hostname[0])
-    {
-      ctx->srv_hostname = format (0, "%s", ccfg->hostname);
-      vec_terminate_c_string (ctx->srv_hostname);
-    }
-
-  ctx->tls_ctx_engine = engine_type;
+  tls_connect_ctx_init (ctx, sep, ccfg, engine_type);
 
   clib_memcpy_fast (&cargs->sep, sep, sizeof (session_endpoint_t));
   cargs->sep.transport_proto = TRANSPORT_PROTO_UDP;
@@ -1410,7 +1405,10 @@ dtls_connect (transport_endpoint_cfg_t *tep)
   cargs->sep_ext.ns_index = app->ns_index;
   cargs->sep_ext.transport_flags = TRANSPORT_CFG_F_CONNECTED;
   if ((rv = vnet_connect (cargs)))
-    return rv;
+    {
+      tls_ctx_free (ctx);
+      return rv;
+    }
 
   TLS_DBG (1, "New DTLS connect request %x engine %d", ctx_handle,
 	   engine_type);
