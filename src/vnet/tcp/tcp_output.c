@@ -2090,6 +2090,9 @@ done:
 
 /**
  * Estimate send space using proportional rate reduction (RFC6937)
+ *
+ * As RFC 9937, size it when data is delivered and keep it as a cwnd, pipe plus space. Sends spend
+ * it until more is delivered and losses marked meanwhile leave room for their retransmits.
  */
 int
 tcp_fastrecovery_prr_snd_space (tcp_connection_t * tc)
@@ -2098,6 +2101,9 @@ tcp_fastrecovery_prr_snd_space (tcp_connection_t * tc)
   int space;
 
   pipe = tcp_flight_size (tc);
+  if (tc->prr_cwnd && tc->prr_delivered == tc->prev_prr_delivered)
+    return clib_max ((int) (tc->prr_cwnd - pipe), 0);
+
   prr_out = tc->snd_rxt_bytes + (tc->snd_nxt - tc->snd_congestion);
 
   if (pipe > tc->ssthresh)
@@ -2107,15 +2113,19 @@ tcp_fastrecovery_prr_snd_space (tcp_connection_t * tc)
     }
   else
     {
-      /* Slow start reduction bound (RFC 6937): allow one extra segment per data delivered since
-       * last time we sent, on top of packet conservation, so the pipe re-inflates to ssthresh after
-       * heavy loss */
+      /* Slow start reduction bound (RFC 6937): allow one extra segment per delivery, on top of
+       * packet conservation, so the pipe re-inflates to ssthresh after heavy loss */
       int delivered_data = tc->prr_delivered - tc->prev_prr_delivered;
       int limit = clib_max ((int) (tc->prr_delivered - prr_out), delivered_data) + tc->snd_mss;
       space = clib_min ((int) tc->ssthresh - pipe, limit);
     }
-  space = clib_max (space, prr_out ? 0 : tc->snd_mss);
-  return space;
+  if (!prr_out)
+    space = clib_max (space, (int) tc->snd_mss);
+  /* A negative share is debt, which losses marked before the next delivery pay first, as RFC
+   * 9937. At least 1, as 0 means unsized */
+  tc->prr_cwnd = clib_max ((int) pipe + space, 1);
+  tc->prev_prr_delivered = tc->prr_delivered;
+  return clib_max (space, 0);
 }
 
 /* Fast recovery uses PRR unless the congestion-control algorithm supplies its
@@ -2329,10 +2339,6 @@ done:
   sent_bytes = cc_limited ? burst_bytes : sent_bytes;
   if (transport_connection_is_tx_paced (&tc->connection))
     transport_connection_tx_pacer_update_bytes (&tc->connection, sent_bytes);
-  /* Snapshot delivered so the next prr send only credits data delivered
-   * since we actually put bytes on the wire this round */
-  if (n_segs)
-    tc->prev_prr_delivered = tc->prr_delivered;
   return n_segs;
 }
 
@@ -2449,10 +2455,6 @@ done:
   sent_bytes = cc_limited ? burst_bytes : sent_bytes;
   if (transport_connection_is_tx_paced (&tc->connection))
     transport_connection_tx_pacer_update_bytes (&tc->connection, sent_bytes);
-  /* Snapshot delivered so the next prr send only credits data delivered
-   * since we actually put bytes on the wire this round */
-  if (n_segs)
-    tc->prev_prr_delivered = tc->prr_delivered;
 
   return n_segs;
 }

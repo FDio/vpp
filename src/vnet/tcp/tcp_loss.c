@@ -111,6 +111,7 @@ tcp_loss_enter_recovery (tcp_connection_t *tc)
   tc->rxt_delivered = 0;
   tc->prr_delivered = 0;
   tc->prev_prr_delivered = 0;
+  tc->prr_cwnd = 0;
   tc->prr_start = tc->snd_una;
   tc->prev_ssthresh = tc->ssthresh;
   tc->prev_cwnd = tc->cwnd;
@@ -124,6 +125,21 @@ tcp_loss_enter_recovery (tcp_connection_t *tc)
 
   tcp_connection_tx_pacer_reset (tc, tc->cwnd, 0 /* start bucket */);
   tcp_program_retransmit (tc);
+}
+
+/* RFC 9937 runs PRR on the ack that starts recovery too, so credit what it delivered. If it
+ * sacked all of the flight, nothing else clocks recovery and the fast retransmit alone, if lost,
+ * waits for the rto */
+void
+tcp_loss_enter_recovery_on_ack (tcp_connection_t *tc, tcp_ack_ctx_t *ac)
+{
+  tcp_loss_enter_recovery (tc);
+  if (tcp_opts_sack_permitted (&tc->rcv_opts))
+    tc->prr_delivered = ac->acked_and_sacked;
+  else if (ac->ack_flags & TCP_ACK_F_DUPACK)
+    tc->prr_delivered = clib_min (tc->snd_mss, tc->snd_nxt - tc->snd_una);
+  else
+    tc->prr_delivered = ac->bytes_acked;
 }
 
 /* Tear down the current recovery episode and notify the cc algorithm. */
@@ -148,6 +164,7 @@ tcp_loss_exit_recovery (tcp_connection_t *tc, tcp_ack_ctx_t *ac)
   tc->snd_rxt_ts = 0;
   tc->prr_delivered = 0;
   tc->prev_prr_delivered = 0;
+  tc->prr_cwnd = 0;
   tc->rtt_ts = 0;
   tc->flags &=
     ~(TCP_CONN_RECOVERY | TCP_CONN_FAST_RECOVERY | TCP_CONN_FRXT_FIRST | TCP_CONN_RXT_PENDING);
@@ -185,7 +202,7 @@ tcp_loss_tlp_recovery (tcp_connection_t *tc, tcp_ack_ctx_t *ac)
    * It performs the congestion response and schedules that retransmission. */
   if (ac->last_lost)
     {
-      tcp_loss_enter_recovery (tc);
+      tcp_loss_enter_recovery_on_ack (tc, ac);
       return;
     }
 

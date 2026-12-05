@@ -140,8 +140,9 @@ format_tcp_congestion (u8 * s, va_list * args)
   s = format (s, "%Urxt_bytes %u rxt_delivered %u prev_prr_delivered %u rxt_ts %u\n",
 	      format_white_space, indent, tc->snd_rxt_bytes, tc->rxt_delivered,
 	      tc->prev_prr_delivered, tcp_tstamp (tc) - tc->snd_rxt_ts);
-  if (tcp_in_fastrecovery (tc))
-    prr_space = tcp_fastrecovery_prr_snd_space (tc);
+  /* What's left, as sizing it would change prr state. Rto recovery doesn't use prr */
+  if (tcp_in_fastrecovery (tc) && !tcp_in_recovery (tc) && tc->prr_cwnd > tcp_flight_size (tc))
+    prr_space = tc->prr_cwnd - tcp_flight_size (tc);
   s = format (s, "%Uprr_start %u prr_delivered %u prr space %u\n",
 	      format_white_space, indent, tc->prr_start - tc->iss,
 	      tc->prr_delivered, prr_space);
