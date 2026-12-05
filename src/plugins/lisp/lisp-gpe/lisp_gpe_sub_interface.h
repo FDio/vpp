@@ -106,7 +106,7 @@ lisp_gpe_sub_interface_find_ip6 (const ip6_address_t * addr, u32 vni)
   ip_addr_version (&key.local_rloc) = AF_IP6;
   key.vni = vni;
 
-  p = hash_get_mem (&lisp_gpe_sub_interfaces_sw_if_index, &key);
+  p = hash_get_mem (lisp_gpe_sub_interfaces_sw_if_index, &key);
 
   if (NULL != p)
     return p[0];
@@ -129,7 +129,7 @@ lisp_gpe_sub_interface_find_ip4 (const ip4_address_t * addr, u32 vni)
   key.local_rloc.version = AF_IP4;
   key.vni = vni;
 
-  p = hash_get_mem (&lisp_gpe_sub_interfaces_sw_if_index, &key);
+  p = hash_get_mem (lisp_gpe_sub_interfaces_sw_if_index, &key);
 
   if (NULL != p)
     return p[0];
