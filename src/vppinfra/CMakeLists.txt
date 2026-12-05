@@ -123,6 +123,7 @@ set(VPPINFRA_SRCS
   vec.c
   vector.c
   vector/toeplitz.c
+  yaml.c
 )
 
 if (VPP_ALLOC_FREE_INTERCEPT)
@@ -244,6 +245,7 @@ set(VPPINFRA_HEADERS
   vector_sse42.h
   warnings.h
   xxhash.h
+  yaml.h
   linux/sysfs.h
   linux/netns.h
 )
@@ -311,6 +313,7 @@ if(VPP_BUILD_VPPINFRA_TESTS)
     tw_timer
     valloc
     vec
+    yaml
   )
     add_vpp_test(test_${test}
       SOURCES test_${test}.c
