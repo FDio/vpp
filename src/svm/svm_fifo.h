@@ -853,10 +853,13 @@ svm_fifo_unset_event (svm_fifo_t * f)
  * checks the fifo again, while the consumer dequeues and then checks for requests. Each side stores
  * and then loads what the other stores, so each store must be ordered before the load that follows
  * it, or both sides can miss each other and nobody notifies. Acquire and release don't order that.
- * Requests and has_deq_ntf resets are seq-cst rmws, which later loads can't pass on x86 or Arm.
- * Consumers load requests seq-cst, which on Arm orders them after the dequeue's store-release of
- * head. On x86 only a locked instruction or a fence would order the dequeue, so a short window
- * remains there, while the head store is in the store buffer.
+ * Requests and has_deq_ntf resets are seq-cst rmws, which later loads can't pass. The consumer's
+ * dequeue is a store-release, so it needs a full barrier before the consumer checks for requests.
+ * A request the consumer misses is seen on its next dequeue, so only dequeues a waiting producer
+ * may depend on last need it: those that drain the fifo, for notify on dequeue and if empty, and
+ * those from a full fifo, for notify if full, which later dequeues don't check. Arm could skip the
+ * barrier, as its seq-cst load of requests can't pass the dequeue's store-release of head, so
+ * revisit it there if its cost shows.
  */
 
 /**
@@ -959,8 +962,8 @@ svm_fifo_reset_has_deq_ntf (svm_fifo_t * f)
  * Check if fifo needs dequeue notification
  *
  * Determines based on notification request flags and state of the fifo if
- * an event should be generated. Requests are loaded seq-cst, see above, so
- * the loads that follow are ordered after the dequeue too
+ * an event should be generated. Dequeues that drained the fifo, or that
+ * dequeued from a full one, are ordered before the checks, see above
  *
  * @param f		fifo
  * @param n_last_deq	number of bytes last dequeued
@@ -969,19 +972,29 @@ svm_fifo_reset_has_deq_ntf (svm_fifo_t * f)
 static inline u8
 svm_fifo_needs_deq_ntf (svm_fifo_t * f, u32 n_last_deq)
 {
-  u32 want_ntf = __atomic_load_n (&f->signals->want_deq_ntf, __ATOMIC_SEQ_CST);
+  svm_fifo_shared_t *shr = f->shr;
+  u32 want_ntf, head = shr->head, size = shr->size, max_deq;
 
+  /* Drained or dequeued from a full fifo, see above */
+  max_deq = clib_atomic_load_acq_n (&shr->tail) - head;
+  if (PREDICT_FALSE (!max_deq || max_deq + n_last_deq >= size))
+    __atomic_thread_fence (__ATOMIC_SEQ_CST);
+
+  want_ntf = __atomic_load_n (&f->signals->want_deq_ntf, __ATOMIC_SEQ_CST);
   if (want_ntf == SVM_FIFO_NO_DEQ_NOTIF)
     return 0;
   else if (want_ntf & SVM_FIFO_WANT_DEQ_NOTIF)
     return (svm_fifo_max_enqueue (f) >= f->signals->deq_thresh);
   if (want_ntf & SVM_FIFO_WANT_DEQ_NOTIF_IF_FULL)
     {
-      u32 max_deq = svm_fifo_max_dequeue_cons (f);
-      u32 size = f->shr->size;
-      if (max_deq < size && max_deq + n_last_deq >= size &&
-	  !svm_fifo_has_deq_ntf (f))
-	return 1;
+      /* Tail again, the producer may have filled the fifo while the dequeue copied */
+      max_deq = svm_fifo_max_dequeue_cons (f);
+      if (max_deq < size && max_deq + n_last_deq >= size)
+	{
+	  __atomic_thread_fence (__ATOMIC_SEQ_CST);
+	  if (!svm_fifo_has_deq_ntf (f))
+	    return 1;
+	}
     }
   if (want_ntf & SVM_FIFO_WANT_DEQ_NOTIF_IF_EMPTY)
     {
