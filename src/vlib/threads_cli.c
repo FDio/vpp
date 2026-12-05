@@ -55,7 +55,7 @@ show_threads_fn (vlib_main_t *vm, cli_ctx_t *ctx)
       table_format_cell (&table, i, col++, "%d", i);
       table_format_cell (&table, i, col, "%s", w->name ? w->name : (u8 *) "");
       table_set_cell_align (&table, i, col++, TTAA_LEFT);
-      table_format_cell (&table, i, col++, "%d", w->lwp);
+      table_format_cell (&table, i, col++, "%ld", w->lwp);
       table_format_cell (&table, i, col++, "%d", w->cpu_id);
       table_format_cell (&table, i, col, "%U", format_sched_policy_and_priority, w->lwp);
       table_set_cell_align (&table, i, col++, TTAA_LEFT);
