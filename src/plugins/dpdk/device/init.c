@@ -158,6 +158,7 @@ check_l3cache ()
 	  p = format (p, "%s/%s/%s%c", sys_cache_dir, dp->d_name, "level", 0);
 	  if ((err = clib_sysfs_read ((char *) p, "%d", &level_cache)))
 	    clib_error_free (err);
+	  vec_free (p);
 
 	  if (level_cache == 3)
 	    {
