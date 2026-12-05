@@ -1,0 +1,159 @@
+# A test of IPsec tunnel mode on one machine, started with 'vpp -c
+# ipsec-tunnel-test.yaml'. The traffic between two hosts is encrypted and
+# decrypted by VPP, so the IPsec path can be tried, traced and measured
+# without a second node. See ipsec-transport-test.yaml for transport mode.
+# The hosts are the network namespaces client and server, each connected to
+# VPP with a tap interface. Create the namespaces first:
+#
+#   ip netns add client
+#   ip netns add server
+#
+# A packet of the client for the server is routed to the tunnel ipsec0 and
+# encrypted with the SA 10. The outer packet is sent into one end of a pipe,
+# pp0.0, which is the wire between the two tunnel ends, and received on the
+# other end, pp0.1, as ipsec1 receives it from the network. ipsec1 decrypts it
+# with the SA 11, which is the same SA, but for the receiving side, and the
+# inner packet leaves on the tap interface of the server. The reverse
+# direction takes the SAs 20 and 21 the same way, from ipsec1 to ipsec0:
+#
+#   ip netns exec client ping 10.2.0.2
+#
+# The VRFs are what makes the traffic take this path. The client is in the VRF
+# lan-a and the server in lan-b, and each reaches the other network only with
+# its tunnel, so a packet can not be routed from tap0 to tap1 without being
+# encrypted. The ends of the pipe are in two more VRFs, wire-a and wire-b,
+# because both have the address of the other end in their own network, which
+# are the local addresses of the tunnel ends. Watch the path with
+#
+#   vpp# show ipsec sa
+#   vpp# trace add tap-rx 10
+#   vpp# show trace
+#
+# The algorithm of the SAs is AES-128-GCM, the keys are static and for a test
+# only. ipsec-tunnel-qat-test.yaml is the same test
+# with the encryption done by Intel QuickAssist.
+
+ipsec:
+  security-associations:
+    10:
+      spi: 1000
+      crypto-alg: aes-gcm-128
+      crypto-key: 4a506a794f574265564551694d653768
+      salt: 0x2e6c7a3b
+      tunnel:
+        src: 192.168.0.1
+        dst: 192.168.0.2
+        table-id: 30
+    11:
+      spi: 1000
+      crypto-alg: aes-gcm-128
+      crypto-key: 4a506a794f574265564551694d653768
+      salt: 0x2e6c7a3b
+      flags:
+        - inbound
+      tunnel:
+        src: 192.168.0.1
+        dst: 192.168.0.2
+        table-id: 40
+    20:
+      spi: 2000
+      crypto-alg: aes-gcm-128
+      crypto-key: 6c3f89d2a1b04e7755c2e8f09a3b1d46
+      salt: 0x7d11a4c9
+      tunnel:
+        src: 192.168.0.2
+        dst: 192.168.0.1
+        table-id: 40
+    21:
+      spi: 2000
+      crypto-alg: aes-gcm-128
+      crypto-key: 6c3f89d2a1b04e7755c2e8f09a3b1d46
+      salt: 0x7d11a4c9
+      flags:
+        - inbound
+      tunnel:
+        src: 192.168.0.2
+        dst: 192.168.0.1
+        table-id: 30
+
+router:
+  vrfs:
+    lan-a:
+      table-id: 10
+      ip4:
+        static:
+          10.2.0.0/24:
+            interface: ipsec0
+    lan-b:
+      table-id: 20
+      ip4:
+        static:
+          10.1.0.0/24:
+            interface: ipsec1
+    wire-a:
+      table-id: 30
+    wire-b:
+      table-id: 40
+
+interfaces:
+  pp0:
+    type: pipe
+    state: up
+
+  pp0.0:
+    vrf: wire-a
+    state: up
+    ip4:
+      address: 192.168.0.1/24
+
+  pp0.1:
+    vrf: wire-b
+    state: up
+    ip4:
+      address: 192.168.0.2/24
+
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        namespace: client
+        ip4: 10.1.0.2/24
+        ip4-gw: 10.1.0.1
+    vrf: lan-a
+    state: up
+    ip4:
+      address: 10.1.0.1/24
+
+  tap1:
+    type: tap
+    tap:
+      host:
+        name: vpp1
+        namespace: server
+        ip4: 10.2.0.2/24
+        ip4-gw: 10.2.0.1
+    vrf: lan-b
+    state: up
+    ip4:
+      address: 10.2.0.1/24
+
+  ipsec0:
+    type: ipsec
+    ipsec-protect:
+      sa-out: 10
+      sa-in:
+        - 21
+    vrf: lan-a
+    unnumbered: tap0
+    state: up
+
+  ipsec1:
+    type: ipsec
+    ipsec-protect:
+      sa-out: 20
+      sa-in:
+        - 11
+    vrf: lan-b
+    unnumbered: tap1
+    state: up

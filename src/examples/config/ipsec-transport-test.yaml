@@ -1,0 +1,148 @@
+# A test of IPsec transport mode on one machine, started with 'vpp -c
+# ipsec-transport-test.yaml'. The traffic between two hosts is encrypted and
+# decrypted by VPP, so the IPsec path can be tried, traced and measured
+# without a second node. See ipsec-tunnel-test.yaml for tunnel mode. The
+# hosts are the network namespaces client and server, each connected to VPP
+# with a tap interface. Create the namespaces first:
+#
+#   ip netns add client
+#   ip netns add server
+#
+# In transport mode the outer packet has the addresses of the inner one, so
+# the policies of an SPD, not tunnel interfaces, select the packets which are
+# protected. A packet of the client for the server is routed to pp0.0, one end
+# of a pipe, and the outbound policy of the SPD 1, which is bound to pp0.0,
+# encrypts it with the SA 10. The pipe is the wire to its other end, pp0.1,
+# which has the SPD 2, whose inbound policy decrypts the packet with the
+# SA 11, which is the same SA, but for the receiving side. The packet leaves
+# on the tap interface of the server. The reverse direction takes the SAs 20
+# and 21 the same way, from pp0.1 to pp0.0:
+#
+#   ip netns exec client ping 10.2.0.2
+#
+# The VRFs are what makes the traffic take this path. The client and pp0.0 are
+# in the VRF lan-a and the server and pp0.1 in lan-b, and each reaches the
+# other network only through the pipe, so a packet can not be routed from tap0
+# to tap1 without being encrypted. Watch the path with
+#
+#   vpp# show ipsec sa
+#   vpp# trace add tap-rx 10
+#   vpp# show trace
+#
+# The algorithm of the SAs is AES-128-GCM, the keys are static and for a test
+# only. ipsec-transport-qat-test.yaml is the same test
+# with the encryption done by Intel QuickAssist.
+
+ipsec:
+  security-associations:
+    10:
+      spi: 1000
+      crypto-alg: aes-gcm-128
+      crypto-key: 4a506a794f574265564551694d653768
+      salt: 0x2e6c7a3b
+    11:
+      spi: 1000
+      crypto-alg: aes-gcm-128
+      crypto-key: 4a506a794f574265564551694d653768
+      salt: 0x2e6c7a3b
+      flags:
+        - inbound
+    20:
+      spi: 2000
+      crypto-alg: aes-gcm-128
+      crypto-key: 6c3f89d2a1b04e7755c2e8f09a3b1d46
+      salt: 0x7d11a4c9
+    21:
+      spi: 2000
+      crypto-alg: aes-gcm-128
+      crypto-key: 6c3f89d2a1b04e7755c2e8f09a3b1d46
+      salt: 0x7d11a4c9
+      flags:
+        - inbound
+  security-policy-databases:
+    1:
+      policies:
+        - direction: outbound
+          priority: 100
+          action: protect
+          sa: 10
+          local-ip-range: 10.1.0.0/24
+          remote-ip-range: 10.2.0.0/24
+        - direction: inbound
+          priority: 100
+          action: protect
+          sa: 21
+          local-ip-range: 10.1.0.0/24
+          remote-ip-range: 10.2.0.0/24
+    2:
+      policies:
+        - direction: outbound
+          priority: 100
+          action: protect
+          sa: 20
+          local-ip-range: 10.2.0.0/24
+          remote-ip-range: 10.1.0.0/24
+        - direction: inbound
+          priority: 100
+          action: protect
+          sa: 11
+          local-ip-range: 10.2.0.0/24
+          remote-ip-range: 10.1.0.0/24
+
+router:
+  vrfs:
+    lan-a:
+      table-id: 10
+      ip4:
+        static:
+          10.2.0.0/24:
+            interface: pp0.0
+    lan-b:
+      table-id: 20
+      ip4:
+        static:
+          10.1.0.0/24:
+            interface: pp0.1
+
+interfaces:
+  pp0:
+    type: pipe
+    state: up
+
+  pp0.0:
+    vrf: lan-a
+    state: up
+    ipsec-spd: 1
+    unnumbered: tap0
+
+  pp0.1:
+    vrf: lan-b
+    state: up
+    ipsec-spd: 2
+    unnumbered: tap1
+
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        namespace: client
+        ip4: 10.1.0.2/24
+        ip4-gw: 10.1.0.1
+    vrf: lan-a
+    state: up
+    ip4:
+      address: 10.1.0.1/24
+
+  tap1:
+    type: tap
+    tap:
+      host:
+        name: vpp1
+        namespace: server
+        ip4: 10.2.0.2/24
+        ip4-gw: 10.2.0.1
+    vrf: lan-b
+    state: up
+    ip4:
+      address: 10.2.0.1/24
