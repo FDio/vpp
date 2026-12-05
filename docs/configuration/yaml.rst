@@ -238,8 +238,8 @@ Key                               Meaning
 ================================  ============================================================
 
 Features which attach to interfaces add keys of their own. The keys of a type are
-under a key of the same name, e.g. *native: { device: pci/0000:01:00.0, port: 0 }*,
-where *device* is a key of the devices of the driver (e.g. *devices*). The ports of
+under a key of the same name, e.g. *device: { id: pci/0000:01:00.0, port: 0 }*,
+where *id* is a key of the devices of the driver (e.g. *devices*). The ports of
 the devices are the interfaces of this type, see *show config schema*.
 Sub-interfaces are named *<parent>.<id>*.
 

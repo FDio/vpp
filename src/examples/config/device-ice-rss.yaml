@@ -1,0 +1,122 @@
+# An Intel E810 (ice driver of vnet/dev) with four workers and receive side
+# scaling which is not the default, started with 'vpp -c device-ice-rss.yaml'.
+# VPP routes between the ports, 10.1.0.0/24 on lan0 and 10.2.0.0/24 on wan0.
+# Change the PCI addresses, 'lspci' lists them, and the cpus, which should be
+# on the NUMA node of the NIC and are not used by anything else.
+#
+# The NIC is bound to vfio-pci, which needs the IOMMU enabled in the kernel
+# and the module loaded (modprobe vfio-pci).
+#
+# Every port has four receive queues, which are assigned to the four workers
+# one by one, the queue 0 to the first worker and so on. The NIC hashes the
+# packets and a 64 entry lookup table (LUT) maps the hash to a queue, so the
+# entries of a queue are its share of the flows. This LUT is not even: the
+# queue 3 gets half of the flows, the queue 2 a quarter and the queues 0 and 1
+# an eighth each, e.g. when its worker is on a faster cpu. Packets of a class
+# which is not hashed, 'no-hash', go to the queue of the first entry of the
+# LUT, which is the queue 0 which has the fewest flows.
+#
+# The key is 6d5a repeated, which makes the hash the same for both directions
+# of a flow when the fields are symmetric, source and destination of the
+# addresses and the ports, so a stateful feature sees a flow and its replies
+# on one worker. Each class has its own fields, a class which is not set
+# uses the ones of its parent:
+#
+#   default         not IP, goes to the queue 0
+#   ipv4            the addresses, also for the fragments and ESP
+#   ipv4-tcp        the addresses and the ports
+#   ipv4-udp        the destination address and port: all flows to a
+#                   service stay on one worker, e.g. DNS or syslog
+#   ipv4-sctp       not hashed, goes to the queue 0
+#   ipv4-ipip-gre   the addresses and ports of the inner packet, so the
+#                   traffic of a tunnel is spread over all the workers
+#   ipv6, ipv6-tcp  the addresses, and the ports for TCP
+#   ipv6-udp        the addresses and the destination port
+#
+# 'show device rss' shows the function, the key, the LUT and the classes of a
+# port, 'show device capabilities' what the NIC can hash and
+# 'show device driver ice rss' its RSS profiles. The classes, the key and the
+# LUT can be changed at run time with 'set interface rss'.
+
+threads:
+  main:
+    cpu: 1
+  workers:
+    cpus: 2-5
+
+buffers:
+  per-numa:
+    default: 256000
+
+devices:
+  pci/0000:b1:00.0:
+    bind: vfio-pci
+    ports:
+      0:
+        num-rx-queues: 4
+        num-tx-queues: 4
+        rx-queue-size: 2048
+        tx-queue-size: 2048
+        rss:
+          function: toeplitz
+          key: 6d5a6d5a6d5a6d5a6d5a6d5a6d5a6d5a6d5a6d5a6d5a6d5a6d5a6d5a6d5a6d5a6d5a6d5a6d5a6d5a
+          lut: [
+            0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1,
+            2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+            3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+            3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3
+          ]
+          classes:
+            default: no-hash
+            ipv4: 2-tuple
+            ipv4-tcp: 4-tuple
+            ipv4-udp: dst-ip,dst-port
+            ipv4-sctp: no-hash
+            ipv4-ipip-gre: inner,4-tuple
+            ipv6: 2-tuple
+            ipv6-tcp: 4-tuple
+            ipv6-udp: src-ip,dst-ip,dst-port
+  pci/0000:b1:00.1:
+    bind: vfio-pci
+    ports:
+      0:
+        num-rx-queues: 4
+        num-tx-queues: 4
+        rx-queue-size: 2048
+        tx-queue-size: 2048
+        rss:
+          function: toeplitz
+          key: 6d5a6d5a6d5a6d5a6d5a6d5a6d5a6d5a6d5a6d5a6d5a6d5a6d5a6d5a6d5a6d5a6d5a6d5a6d5a6d5a
+          lut: [
+            0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1,
+            2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+            3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+            3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3
+          ]
+          classes:
+            default: no-hash
+            ipv4: 2-tuple
+            ipv4-tcp: 4-tuple
+            ipv4-udp: dst-ip,dst-port
+            ipv4-sctp: no-hash
+            ipv4-ipip-gre: inner,4-tuple
+            ipv6: 2-tuple
+            ipv6-tcp: 4-tuple
+            ipv6-udp: src-ip,dst-ip,dst-port
+
+interfaces:
+  lan0:
+    type: device
+    device:
+      id: pci/0000:b1:00.0
+    state: up
+    ip4:
+      address: 10.1.0.1/24
+
+  wan0:
+    type: device
+    device:
+      id: pci/0000:b1:00.1
+    state: up
+    ip4:
+      address: 10.2.0.1/24
