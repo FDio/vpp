@@ -17,6 +17,20 @@ typedef struct adj_midchain_tx_trace_t_
     adj_index_t ai;
 } adj_midchain_tx_trace_t;
 
+/*
+ * A midchain rewrite stores the egress sw_if_index in [VLIB_TX] so that
+ * output features run on the tunnel interface. Once the encapsulated
+ * packet is handed to the DPO on which the midchain is stacked, that
+ * value is stale: if the packet is locally delivered, the receive node
+ * must not interpret it as a FIB index.
+ */
+static_always_inline void
+adj_midchain_reset_tx (vlib_buffer_t * b, const dpo_id_t * dpo)
+{
+    if (PREDICT_FALSE (DPO_RECEIVE == dpo->dpoi_type))
+        vnet_buffer (b)->sw_if_index[VLIB_TX] = (u32) ~0;
+}
+
 always_inline uword
 adj_midchain_tx_inline (vlib_main_t * vm,
 			vlib_node_runtime_t * node,
@@ -77,6 +91,11 @@ adj_midchain_tx_inline (vlib_main_t * vm,
         vnet_buffer(b[1])->ip.adj_index[VLIB_TX] = dpo1->dpoi_index;
         vnet_buffer(b[2])->ip.adj_index[VLIB_TX] = dpo2->dpoi_index;
         vnet_buffer(b[3])->ip.adj_index[VLIB_TX] = dpo3->dpoi_index;
+
+        adj_midchain_reset_tx (b[0], dpo0);
+        adj_midchain_reset_tx (b[1], dpo1);
+        adj_midchain_reset_tx (b[2], dpo2);
+        adj_midchain_reset_tx (b[3], dpo3);
 
         if (interface_count)
         {
@@ -150,6 +169,7 @@ adj_midchain_tx_inline (vlib_main_t * vm,
         dpo0 = &adj0->sub_type.midchain.next_dpo;
         next[0] = dpo0->dpoi_next_node;
         vnet_buffer(b[0])->ip.adj_index[VLIB_TX] = dpo0->dpoi_index;
+        adj_midchain_reset_tx (b[0], dpo0);
 
         if (interface_count)
         {

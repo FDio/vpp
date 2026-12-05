@@ -1485,6 +1485,8 @@ ip4_local_check_src (vlib_buffer_t *b, ip4_header_t *ip0, ip4_local_last_check_t
   vnet_buffer (b)->ip.fib_index =
     vnet_buffer (b)->sw_if_index[VLIB_TX] != ~0 ?
     vnet_buffer (b)->sw_if_index[VLIB_TX] : vnet_buffer (b)->ip.fib_index;
+  ASSERT (vnet_buffer (b)->sw_if_index[VLIB_TX] == (u32) ~0 ||
+	  !pool_is_free_index (ip4_fibs, vnet_buffer (b)->sw_if_index[VLIB_TX]));
 
   vnet_buffer (b)->ip.rx_sw_if_index = vnet_buffer (b)->sw_if_index[VLIB_RX];
   if (is_receive_dpo)
@@ -1574,6 +1576,10 @@ ip4_local_check_src_x2 (vlib_buffer_t **b, ip4_header_t **ip, ip4_local_last_che
     vnet_buffer (b[1])->sw_if_index[VLIB_TX] != ~0 ?
     vnet_buffer (b[1])->sw_if_index[VLIB_TX] :
     vnet_buffer (b[1])->ip.fib_index;
+  ASSERT (vnet_buffer (b[0])->sw_if_index[VLIB_TX] == (u32) ~0 ||
+	  !pool_is_free_index (ip4_fibs, vnet_buffer (b[0])->sw_if_index[VLIB_TX]));
+  ASSERT (vnet_buffer (b[1])->sw_if_index[VLIB_TX] == (u32) ~0 ||
+	  !pool_is_free_index (ip4_fibs, vnet_buffer (b[1])->sw_if_index[VLIB_TX]));
 
   not_last_hit |= vnet_buffer (b[0])->ip.fib_index ^ last_check->fib_index;
   not_last_hit |= vnet_buffer (b[1])->ip.fib_index ^ last_check->fib_index;
