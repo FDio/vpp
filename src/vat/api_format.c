@@ -2052,6 +2052,7 @@ elog_save (vat_main_t * vam)
   if (strstr (file, "..") || strchr (file, '/'))
     {
       errmsg ("illegal characters in filename '%s'", file);
+      vec_free (file);
       return 0;
     }
 
