@@ -134,7 +134,7 @@ jobs:
       - name: AWS S3 Publish Logs
         if: ${{ always() }}
         # yamllint disable-line rule:line-length
-        uses: fdio/.github/.github/actions/aws-s3-publish-logs@1b8eff3ffd9d355b28052be9ad22acc57b3430b5
+        uses: fdio/.github/.github/actions/aws-s3-publish-logs@5e54d044983f85e83f46f889df7a6ecf931c4b82
         with:
           aws_access_key_id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws_secret_access_key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
@@ -142,3 +142,4 @@ jobs:
           s3_bucket: ${{ vars.S3_BUCKET }}
           s3_path: gha-vpp-periodic/${{ env.LOG_NAME }}
           archives_path: ${{ env.LOG_DIR }}
+          upload_parallelism: "4"
