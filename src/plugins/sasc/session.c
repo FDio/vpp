@@ -284,7 +284,7 @@ sasc_session_clear(void) {
         session = sasc_session_at_index(sasc, *session_index);
         sasc_session_remove(sasc, session, session->thread_index, *session_index);
     }
-    vec_reset_length(to_delete);
+    vec_free(to_delete);
 }
 
 int
