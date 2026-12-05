@@ -328,7 +328,7 @@ pvti_show_interface_command_fn (vlib_main_t *vm, unformat_input_t *input,
 				vlib_cli_command_t *cmd)
 {
   pvti_if_t *pvti_if;
-  vec_foreach (pvti_if, pvti_main.if_pool)
+  pool_foreach (pvti_if, pvti_main.if_pool)
     {
       int index = pvti_if - pvti_main.if_pool;
       vlib_cli_output (vm, "%U", format_pvti_if, index);
