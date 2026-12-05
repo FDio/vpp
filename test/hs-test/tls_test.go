@@ -27,6 +27,8 @@ func init() {
 		TlsDtlsPeerCertTest,
 		TlsAlpnEmptyServerListTest, TlsAlpnEmptyClientListTest, TlsCrlRejectThenAllowTest,
 		TlsDtlsCloseQueuedTest,
+		TlsDtlsHandshakeFailTest,
+		TlsDtlsDetachPendingTest,
 		TlsPicotlsAlpnEmptyServerListTest, TlsPicotlsAlpnEmptyClientListTest, TlsPeerCertCloseTest, TlsIpSanTest,
 		TlsDtlsLostFlightTest, TlsDtlsPeerCloseTest, TlsServerNameTest, TlsCertChainTest,
 		TlsCertKeyMismatchTest, TlsAsyncCertTest)
@@ -148,6 +150,44 @@ func TlsDtlsPeerCloseTest(s *TlsSuite) {
 	Log(o)
 	AssertContains(o, "accepted connections 1")
 	AssertContains(o, "received bytes 4096")
+}
+
+// A dtls client that sets a hostname fails to verify the default self-signed server certificate.
+// The failed handshake must not crash vpp when the client app detaches.
+func TlsDtlsHandshakeFailTest(s *TlsSuite) {
+	serverVpp := s.Containers.ServerVpp.VppInstance
+	clientVpp := s.Containers.ClientVpp.VppInstance
+	uri := "dtls://" + JoinHostPort(s.Interfaces.Server.Ip4AddressString(), s.Ports.Port1)
+
+	AssertContains(serverVpp.Vppctl("test tls server uri "+uri), "server started")
+	clientSessions := clientVpp.Vppctl("show session")
+	o := clientVpp.Vppctl("test tls client hostname " + tlsTestServerName + " uri " + uri)
+	Log(o)
+	AssertContains(o, "connect error failed tls handshake")
+	Eventually(func() string {
+		return clientVpp.Vppctl("show session")
+	}).WithTimeout(5*time.Second).WithPolling(500*time.Millisecond).
+		Should(Equal(clientSessions), "client session not closed")
+	AssertContains(clientVpp.Vppctl("show version"), "vpp")
+}
+
+// A dtls client app that gives up on a handshake, here because the server's replies are dropped,
+// must not leave its udp session behind when it detaches
+func TlsDtlsDetachPendingTest(s *TlsSuite) {
+	serverVpp := s.Containers.ServerVpp.VppInstance
+	clientVpp := s.Containers.ClientVpp.VppInstance
+	uri := "dtls://" + JoinHostPort(s.Interfaces.Server.Ip4AddressString(), s.Ports.Port1)
+
+	AssertContains(serverVpp.Vppctl("test tls server uri "+uri), "server started")
+	AssertEmpty(serverVpp.Vppctl("ip route add " + s.Interfaces.Client.Ip4AddressString() + "/32 via drop"))
+	clientSessions := clientVpp.Vppctl("show session")
+	o := clientVpp.Vppctl("test tls client uri " + uri)
+	Log(o)
+	AssertContains(o, "timeout")
+	Eventually(func() string {
+		return clientVpp.Vppctl("show session")
+	}).WithTimeout(5*time.Second).WithPolling(500*time.Millisecond).
+		Should(Equal(clientSessions), "client session not closed")
 }
 
 func TlsServerNameTest(s *TlsSuite) {

@@ -289,9 +289,9 @@ tls_notify_app_connected (tls_ctx_t * ctx, session_error_t err)
       return -1;
     }
 
-  /* App half-open moved to this context on tcp connect */
-  if (ctx->tls_type == TRANSPORT_PROTO_TLS)
-    session_half_open_delete_notify (&ctx->connection);
+  /* Done with the app's half-open. Tls moved it to this context on tcp connect and dtls uses the
+   * context as half-open */
+  session_half_open_delete_notify (&ctx->connection);
 
   if (err)
     {
@@ -305,8 +305,6 @@ tls_notify_app_connected (tls_ctx_t * ctx, session_error_t err)
 
   if (ctx->tls_type == TRANSPORT_PROTO_DTLS)
     {
-      /* Cleanup half-open session as we don't get notification from udp */
-      session_half_open_delete_notify (&ctx->connection);
       app_session->session_type =
 	session_type_from_proto_and_ip (TRANSPORT_PROTO_DTLS, ctx->tcp_is_ip4);
     }
@@ -541,12 +539,23 @@ dtls_session_connected_cb (u32 app_wrk_index, u32 ctx_handle, session_t *us,
 
   ctx->tls_session_handle = session_handle (us);
   ctx->c_flags |= TRANSPORT_CONNECTION_F_NO_LOOKUP;
+  ctx->flags |= TLS_CONN_F_HO_DONE;
   us->opaque = ctx_handle;
 
   /* We don't preallocate the app session because the udp session might
    * actually migrate to a different worker at the end of the handshake */
 
-  return tls_ctx_init_client (ctx);
+  /* The udp session owns the ctx from now on and frees it on cleanup. If the app detached before
+   * this notification, dtls_cleanup_ho marked the ctx */
+  if (ctx->flags & TLS_CONN_F_NO_APP_SESSION)
+    tls_disconnect_transport (ctx);
+  else if (tls_ctx_init_client (ctx))
+    {
+      tls_notify_app_connected (ctx, SESSION_E_TLS_HANDSHAKE);
+      tls_disconnect_transport (ctx);
+    }
+
+  return 0;
 }
 
 int
@@ -1426,8 +1435,13 @@ static void
 dtls_cleanup_ho (u32 ho_index)
 {
   tls_ctx_t *ctx;
+
+  /* App detached during the handshake. The udp session frees the ctx on cleanup, so close it. If
+   * udp's connect notification is still pending, dtls_session_connected_cb closes it */
   ctx = tls_ctx_get_w_thread (ho_index, transport_cl_thread ());
-  tls_ctx_free (ctx);
+  ctx->flags |= TLS_CONN_F_NO_APP_SESSION;
+  if (ctx->flags & TLS_CONN_F_HO_DONE)
+    tls_disconnect_transport (ctx);
 }
 
 u8 *
