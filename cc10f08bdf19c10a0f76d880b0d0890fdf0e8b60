@@ -1,6 +1,23 @@
 {
   "comments": [
     {
+      "unresolved": true,
+      "key": {
+        "uuid": "bf48a590_02050b7e",
+        "filename": "test/hs-test/http1_test.go",
+        "patchSetId": 4
+      },
+      "lineNbr": 3695,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-05T10:46:25Z",
+      "side": 1,
+      "message": "The original request sequence put an absolute-form request’s headers across a 4 KiB receive FIFO chunk boundary. After the split, the short requests stay within one chunk, and the long requests cross the boundary in the target. Could you pad a warm-up request on one connection so the next request’s headers straddle the boundary? That would preserve coverage of http1_identify_headers_chunk while keeping the checks parallel.",
+      "revId": "cc10f08bdf19c10a0f76d880b0d0890fdf0e8b60",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": false,
       "key": {
         "uuid": "7a595756_2affe325",
