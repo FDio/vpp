@@ -207,7 +207,7 @@ jobs:
       - name: AWS S3 Publish Docs
         if: ${{ steps.make-docs.outcome == 'success' && inputs.FDIO_NAMESPACE == 'prod' }}
         # yamllint disable-line rule:line-length
-        uses: fdio/.github/.github/actions/aws-s3-publish-logs@1b8eff3ffd9d355b28052be9ad22acc57b3430b5
+        uses: fdio/.github/.github/actions/aws-s3-publish-logs@5e54d044983f85e83f46f889df7a6ecf931c4b82
         with:
           aws_access_key_id: ${{ secrets.AWS_DOCS_ACCESS_KEY_ID }}
           aws_secret_access_key: ${{ secrets.AWS_DOCS_SECRET_ACCESS_KEY }}
@@ -217,12 +217,13 @@ jobs:
           s3_url: ${{ env.S3_DOCS_URL }}
           jenkins_hostname: ""
           archives_path: "${{ env.WORKSPACE }}/build-root/docs/html"
+          upload_parallelism: "4"
           compress_files: false
 
       - name: AWS S3 Publish Logs
         if: always()
         # yamllint disable-line rule:line-length
-        uses: fdio/.github/.github/actions/aws-s3-publish-logs@1b8eff3ffd9d355b28052be9ad22acc57b3430b5
+        uses: fdio/.github/.github/actions/aws-s3-publish-logs@5e54d044983f85e83f46f889df7a6ecf931c4b82
         with:
           aws_access_key_id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws_secret_access_key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
@@ -230,3 +231,4 @@ jobs:
           s3_bucket: ${{ vars.S3_BUCKET }}
           s3_path: ${{ env.LOG_NAME }}
           archives_path: ${{ env.LOG_DIR }}
+          upload_parallelism: "4"
