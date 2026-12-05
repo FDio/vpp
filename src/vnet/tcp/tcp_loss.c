@@ -112,6 +112,7 @@ tcp_loss_enter_recovery (tcp_connection_t *tc)
   tc->prr_delivered = 0;
   tc->prev_prr_delivered = 0;
   tc->prr_cwnd = 0;
+  tc->prr_safe_acks = 0;
   tc->prev_ssthresh = tc->ssthresh;
   tc->prev_cwnd = tc->cwnd;
   tc->snd_rxt_ts = tcp_tstamp (tc);
@@ -164,6 +165,7 @@ tcp_loss_exit_recovery (tcp_connection_t *tc, tcp_ack_ctx_t *ac)
   tc->prr_delivered = 0;
   tc->prev_prr_delivered = 0;
   tc->prr_cwnd = 0;
+  tc->prr_safe_acks = 0;
   tc->rtt_ts = 0;
   tc->flags &=
     ~(TCP_CONN_RECOVERY | TCP_CONN_FAST_RECOVERY | TCP_CONN_FRXT_FIRST | TCP_CONN_RXT_PENDING);
@@ -250,11 +252,11 @@ tcp_loss_prepare_rto (tcp_connection_t *tc, u8 *sack_reneged)
 
 /* The highest sack passed the bound, see tcp_loss_check_lost_rxt. Count the
  * sacked bytes, and if they show the copies lost, retire and resend them */
-void
+u8
 tcp_loss_check_lost_rxt_slow (tcp_connection_t *tc)
 {
   if (tcp_sack_bytes_above (tc, tc->rxt_snd_nxt) <= (tc->sack_sb.reorder - 1) * tc->snd_mss)
-    return;
+    return 0;
 
   /* The copies are presumed lost, not delivered, so Eifel can no longer show
    * the recovery spurious */
@@ -262,6 +264,7 @@ tcp_loss_check_lost_rxt_slow (tcp_connection_t *tc)
   tc->snd_rxt_ts = 0;
   tcp_sack_rxt_rewind (tc);
   tcp_worker_stats_inc (tcp_get_worker (tc->c_thread_index), lost_rxt_events, 1);
+  return 1;
 }
 
 void

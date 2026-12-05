@@ -2090,7 +2090,9 @@ tcp_test_dupack (void)
 }
 
 /* PRR sizes its allowance when data is delivered and keeps it as a cwnd, as RFC 9937. Sends spend
- * it until the next delivery and losses marked meanwhile free room for their retransmits */
+ * it until the next delivery and losses marked meanwhile free room for their retransmits. The
+ * slow start reduction bound adds a segment for each safe ack since the last sizing, which ack
+ * accounting counts */
 static int
 tcp_test_prr_cwnd (void)
 {
@@ -2104,7 +2106,7 @@ tcp_test_prr_cwnd (void)
   tc->ssthresh = 1000;
   tc->prev_cwnd = 1400;
   tc->rcv_opts.flags = TCP_OPTS_FLAG_SACK_PERMITTED;
-  /* In flight 600, below ssthresh, so the slow start reduction bound applies */
+  /* In flight 600, below ssthresh, so a reduction bound applies */
   tc->sack_sb.sacked_bytes = 300;
   tc->sack_sb.lost_bytes = 100;
 
@@ -2114,11 +2116,12 @@ tcp_test_prr_cwnd (void)
   space = tcp_fastrecovery_prr_snd_space (tc);
   TCP_TEST (space == 0, "the retransmit spends it, a rerun adds no mss (space %d)", space);
 
-  /* Two segments delivered: max (200 - 100, 200) + 100, as in flight is 500 */
+  /* Two segments delivered by a safe ack: max (200 - 100, 200) + 100, as in flight is 500 */
   tc->sack_sb.sacked_bytes += 200;
   tc->prr_delivered += 200;
+  tc->prr_safe_acks = 1;
   space = tcp_fastrecovery_prr_snd_space (tc);
-  TCP_TEST (space == 300, "a delivery sizes it (space %d)", space);
+  TCP_TEST (space == 300, "a safe ack sizes it with the slow start bound (space %d)", space);
   tc->snd_nxt += 100;
   space = tcp_fastrecovery_prr_snd_space (tc);
   TCP_TEST (space == 200, "a short send leaves the rest for the next (space %d)", space);
@@ -2134,11 +2137,56 @@ tcp_test_prr_cwnd (void)
   space = tcp_fastrecovery_prr_snd_space (tc);
   TCP_TEST (space == 0, "and resending it spends that (space %d)", space);
 
-  /* One more delivered: max (300 - 500, 100) + 100, as in flight is 700 */
+  /* One more delivered, only sacked: max (300 - 500, 100), as in flight is 700 */
   tc->sack_sb.sacked_bytes += 100;
   tc->prr_delivered += 100;
   space = tcp_fastrecovery_prr_snd_space (tc);
-  TCP_TEST (space == 200, "the next delivery sizes it again (space %d)", space);
+  TCP_TEST (space == 100, "without a safe ack, only what was delivered (space %d)", space);
+
+  /* And one by a safe ack: max (400 - 500, 100) + 100, as in flight is 600 */
+  tc->sack_sb.sacked_bytes += 100;
+  tc->prr_delivered += 100;
+  tc->prr_safe_acks = 1;
+  space = tcp_fastrecovery_prr_snd_space (tc);
+  TCP_TEST (space == 200, "a safe ack adds the mss again (space %d)", space);
+
+  /* Two safe acks before the next send add a segment each: max (600 - 500, 200) + 200, as in
+   * flight is 400 */
+  tc->sack_sb.sacked_bytes += 200;
+  tc->prr_delivered += 200;
+  tc->prr_safe_acks = 2;
+  space = tcp_fastrecovery_prr_snd_space (tc);
+  TCP_TEST (space == 400 && !tc->prr_safe_acks,
+	    "two safe acks add two segments, and sizing consumes them (space %d)", space);
+
+  /* An unsafe ack sacks a 50 byte tail sent after the recovery point and shows the rest lost, so
+   * nothing is in flight and nothing was owed: max (550 - 550, 50). Nothing else would bring an
+   * ack, so a segment is still allowed */
+  tc->snd_nxt = tc->snd_congestion + 50;
+  tc->snd_rxt_bytes = tc->rxt_delivered = 500;
+  tc->sack_sb.sacked_bytes = 550;
+  tc->sack_sb.lost_bytes = tc->snd_nxt - tc->snd_una - 550;
+  tc->prr_delivered = 550;
+  tc->prev_prr_delivered = 500;
+  space = tcp_fastrecovery_prr_snd_space (tc);
+  TCP_TEST (space == 100, "with nothing in flight, an unsafe ack still allows a segment (space %d)",
+	    space);
+
+  /* Of a 75 byte tail, an unsafe ack sacks 25 and leaves 50 in flight: max (525 - 575, 25) */
+  tc->snd_nxt = tc->snd_congestion + 75;
+  tc->sack_sb.sacked_bytes = 525;
+  tc->sack_sb.lost_bytes = tc->snd_nxt - tc->snd_una - 525 - 50;
+  tc->prr_delivered = 525;
+  tc->prev_prr_delivered = 500;
+  space = tcp_fastrecovery_prr_snd_space (tc);
+  TCP_TEST (space == 25, "less than an mss delivered, some still in flight (space %d)", space);
+
+  /* Rack's reorder timer marks those 50 bytes lost before the next ack. Nothing is in flight, so
+   * the room kept until then still allows a segment */
+  tc->sack_sb.lost_bytes += 50;
+  space = tcp_fastrecovery_prr_snd_space (tc);
+  TCP_TEST (space == 100, "a loss that empties the pipe between acks allows a segment (space %d)",
+	    space);
 
   return 0;
 }
@@ -11233,7 +11281,7 @@ tcp_test_rescue_steps (void *arg)
       ok = ok && sb->lost_bytes == 100;
       tcp_loss_enter_recovery (tc);
 
-      /* Room for three segments, as if data was delivered */
+      /* Room for two segments, as if data was delivered */
       tc->ssthresh = 8 * tc->snd_mss;
       tc->prr_delivered = 2 * tc->snd_mss;
       tcp_test_sack_tx_acks (vm, tc, 0);
@@ -11312,6 +11360,172 @@ tcp_test_tamper_rescue (vlib_main_t *vm)
     {
       args = (tcp_test_e2e_steps_args_t) { .ctx = &ctx };
       rv = tcp_e2e_call_on_thread (vm, ctx.client_tc->c_thread_index, tcp_test_rescue_steps, &args);
+    }
+
+  if (!tcp_e2e_teardown (vm, &ctx))
+    rv = 1;
+  return rv;
+}
+
+/* As per RFC 9937, an ack that delivers data is safe if it makes cumulative progress and shows no
+ * new loss, lost retransmits included. Ack accounting counts those, and the slow start reduction
+ * bound adds a segment for each. Recovery entry and exit clear the count. Runs on the
+ * connection's thread, see tcp_e2e_call_on_thread */
+static int
+tcp_test_prr_safe_ack_steps (void *arg)
+{
+  /* Acks and sack blocks, relative to the first byte */
+  static const struct
+  {
+    const char *what;
+    u32 ack, start, end;
+    u8 safe;
+  } steps[] = {
+    { "cumulative progress with no new loss is safe", 500, 0, 0, 1 },
+    { "an ack that only sacks is not", 500, 700, 800, 0 },
+    { "cumulative progress that shows a new loss is not", 600, 900, 1200, 0 },
+    { "cumulative progress up to a known loss is safe again", 800, 900, 1200, 1 },
+  };
+  tcp_test_e2e_steps_args_t *a = arg;
+  tcp_worker_ctx_t *wrk = tcp_get_worker (vlib_get_thread_index ());
+  vlib_main_t *vm = vlib_get_main ();
+  tcp_connection_t *tc = a->ctx->client_tc, saved = *tc;
+  svm_fifo_t *tx_fifo = a->ctx->client_s->tx_fifo;
+  sack_scoreboard_t *sb = &tc->sack_sb;
+  tcp_test_sack_backend_t backend;
+  u32 base, i, j, events, safe_acks;
+  const char *name;
+  u8 payload[2000] = {};
+  tcp_ack_ctx_t ac;
+  int ok = 1;
+
+  if (!TCP_TEST_I ((!sb->holes && !tc->rcv_opts.sacks && !tc->bt),
+		   "prr_safe_ack: fresh connection"))
+    return 1;
+
+  for (i = 0; ok && i < TCP_TEST_N_SACK_BACKENDS; i++)
+    {
+      backend = i;
+      name = tcp_test_sack_backend_names[backend];
+      base = tc->snd_una;
+      ok = svm_fifo_enqueue (tx_fifo, 1200, payload) == 1200;
+
+      /* 12 segments out, nothing left to send. The peer sacks the second to the fifth, so the
+       * first is lost */
+      tc->snd_nxt = base + 1200;
+      tc->bytes_out += 1200;
+      tc->snd_mss = 100;
+      tc->snd_wnd = tc->snd_wnd_max = 4000;
+      tc->cwnd = 1000;
+      tc->cc_algo = tcp_cc_algo_get (TCP_CC_NEWRENO);
+      tc->rcv_opts.flags = TCP_OPTS_FLAG_SACK_PERMITTED | TCP_OPTS_FLAG_SACK;
+      tc->connection.flags &= ~TRANSPORT_CONNECTION_F_IS_TX_PACED;
+      tcp_test_sack_backend_init (tc, backend);
+      vec_add1 (tc->rcv_opts.sacks, ((sack_block_t) { base + 100, base + 500 }));
+      tc->rcv_opts.n_sack_blocks = 1;
+      tcp_test_rcv_sacks (tc, base, &ac);
+      tc->prr_safe_acks = 1;
+      tcp_loss_enter_recovery (tc);
+      ok = TCP_TEST_I ((ok && sb->lost_bytes == 100 && !tc->prr_safe_acks),
+		       "prr_safe_ack: %s: recovery starts with no safe ack", name);
+
+      /* Resend the head */
+      tc->ssthresh = 8 * tc->snd_mss;
+      tc->prr_delivered = 2 * tc->snd_mss;
+      tcp_test_sack_tx_acks (vm, tc, 0);
+
+      for (j = 0; ok && j < ARRAY_LEN (steps); j++)
+	{
+	  /* Nothing is sent between the acks, so the count keeps growing */
+	  safe_acks = tc->prr_safe_acks;
+	  ok =
+	    !tcp_test_lost_rxt_inject (vm, tc, base, steps[j].ack, steps[j].start, steps[j].end, 0);
+	  ok = TCP_TEST_I (
+	    (ok && tcp_in_fastrecovery (tc) && tc->prr_safe_acks == safe_acks + steps[j].safe),
+	    "prr_safe_ack: %s: %s (lost %u, delivered %u)", name, steps[j].what, sb->lost_bytes,
+	    tc->prr_delivered);
+	}
+
+      ok = ok && !tcp_test_lost_rxt_inject (vm, tc, base, 1200, 0, 0, 0);
+      ok = TCP_TEST_I ((ok && !tcp_in_cong_recovery (tc) && !tc->prr_safe_acks),
+		       "prr_safe_ack: %s: recovery exit clears it", name);
+
+      tcp_connection_timers_reset (tc);
+      tcp_test_sack_backend_cleanup (tc, backend);
+      svm_fifo_dequeue_drop_all (tx_fifo);
+      *tc = saved;
+
+      /* Only the scoreboard checks the copies, see tcp_loss_check_lost_rxt */
+      if (!ok || backend != TCP_TEST_SACK_BACKEND_SCOREBOARD)
+	continue;
+
+      /* 10 segments out. The peer sacks all but the first and the sixth, both lost and resent,
+       * then new data follows the copies */
+      base = tc->snd_una;
+      ok = svm_fifo_enqueue (tx_fifo, sizeof (payload), payload) == (int) sizeof (payload);
+      tc->snd_nxt = base + 1000;
+      tc->bytes_out += 1000;
+      tc->snd_mss = 100;
+      tc->snd_wnd = tc->snd_wnd_max = 4000;
+      tc->cwnd = 1000;
+      tc->cc_algo = tcp_cc_algo_get (TCP_CC_NEWRENO);
+      tc->rcv_opts.flags = TCP_OPTS_FLAG_SACK_PERMITTED | TCP_OPTS_FLAG_SACK;
+      tc->connection.flags &= ~TRANSPORT_CONNECTION_F_IS_TX_PACED;
+      tcp_test_sack_backend_init (tc, backend);
+      vec_add1 (tc->rcv_opts.sacks, ((sack_block_t) { base + 100, base + 500 }));
+      vec_add1 (tc->rcv_opts.sacks, ((sack_block_t) { base + 600, base + 1000 }));
+      tc->rcv_opts.n_sack_blocks = 2;
+      tcp_test_rcv_sacks (tc, base, &ac);
+      tcp_loss_enter_recovery (tc);
+      tc->ssthresh = 4 * tc->snd_mss;
+      tc->prr_delivered = 2 * tc->snd_mss;
+      tcp_test_sack_tx_acks_n (vm, tc, 0, 2);
+      ok =
+	ok && sb->lost_bytes == 200 && tc->snd_rxt_bytes == 200 && tc->rxt_snd_nxt == base + 1000;
+      tc->snd_nxt = base + 2000;
+      tc->bytes_out += 1000;
+
+      /* The first copy is acked, and the ack sacks more than reorder - 1 segments of the new
+       * data. No new segment is lost, but the second copy is presumed lost */
+      events = wrk->stats.lost_rxt_events;
+      safe_acks = tc->prr_safe_acks;
+      ok = ok && !tcp_test_lost_rxt_inject (vm, tc, base, 500, 1000, 1300, 0);
+      events = wrk->stats.lost_rxt_events - events;
+      ok = TCP_TEST_I ((ok && tcp_in_fastrecovery (tc) && tc->snd_una == base + 500 &&
+			sb->lost_bytes == 100 && events == 1 && tc->prr_safe_acks == safe_acks),
+		       "prr_safe_ack: %s: cumulative progress that shows a copy lost is not "
+		       "(lost %u, events %u)",
+		       name, sb->lost_bytes, events);
+
+      tcp_connection_timers_reset (tc);
+      tcp_test_sack_backend_cleanup (tc, backend);
+      svm_fifo_dequeue_drop_all (tx_fifo);
+      *tc = saved;
+    }
+  return !ok;
+}
+
+static int
+tcp_test_tamper_prr_safe_ack (vlib_main_t *vm)
+{
+  tcp_e2e_params_t params = {
+    .name = "prr_safe_ack",
+    .client_addr = 0x3c3c3c01,
+    .server_addr = 0x3d3d3d01,
+    .client_vrf = 0,
+    .server_vrf = 2,
+    .server_port = 2297,
+    .secret = 2296,
+  };
+  tcp_test_e2e_steps_args_t args;
+  tcp_e2e_ctx_t ctx;
+  int rv = 1;
+
+  if (TCP_TEST_I (!tcp_e2e_setup (vm, &ctx, &params), "prr_safe_ack: e2e setup"))
+    {
+      args = (tcp_test_e2e_steps_args_t) { .ctx = &ctx };
+      rv = tcp_e2e_call_on_thread (vm, ctx.client_tc->c_thread_index, tcp_test_prr_safe_ack_steps,
+				   &args);
     }
 
   if (!tcp_e2e_teardown (vm, &ctx))
@@ -12988,6 +13202,7 @@ tcp_test_tamper (vlib_main_t *vm, unformat_input_t *input)
     { "lost-rxt-late", tcp_test_tamper_lost_rxt_late },
     { "lost-rxt-evidence", tcp_test_tamper_lost_rxt_evidence },
     { "rescue", tcp_test_tamper_rescue },
+    { "prr-safe-ack", tcp_test_tamper_prr_safe_ack },
     { "rto", tcp_test_tamper_rto },
     { "rto-head", tcp_test_tamper_rto_head },
     { "dupack-run", tcp_test_tamper_dupack_run },

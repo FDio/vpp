@@ -475,6 +475,7 @@ typedef struct _tcp_connection
   sack_scoreboard_t sack_sb;	/**< SACK "scoreboard" that tracks holes */
 
   u16 rcv_dupacks;	/**< Number of recent DUPACKs received */
+  u16 prr_safe_acks;	/**< Safe acks since prr_cwnd was last set, see RFC 9937 */
   u32 dupacks_in;	/**< RFC4898 tcpEStatsStackDupAcksIn*/
   u8 pending_dupacks;	/**< A dupack is owed, it reports the kept blocks once scheduled */
   u8 rcv_nxt_dupacks;	/**< Acks that signaled the hole at rcv_nxt, see tcp_program_sack_ack */
@@ -491,7 +492,7 @@ typedef struct _tcp_connection
   u32 snd_rxt_bytes;	/**< Retransmitted bytes during current cc event */
   u32 snd_rxt_ts;	/**< Timestamp when first packet is retransmitted */
   u32 prr_delivered;	/**< RFC6937 bytes delivered during current event */
-  u32 protect_index;	/**< in the protect pool of the thread, if PROTECTED */
+  u32 prr_cwnd;		/**< Pipe prr allows until more is delivered, 0 until set */
   u32 rxt_delivered;	/**< Rxt bytes delivered during current cc event */
   u32 prev_prr_delivered; /**< prr_delivered when prr_cwnd was last set */
   u32 tsecr_last_ack;	/**< Timestamp echoed to us in last healthy ACK */
@@ -532,7 +533,7 @@ typedef struct _tcp_connection
   tcp_errors_t errors;	/**< Soft connection errors */
 
   tcp_dsack_undo_t dsack_undo; /**< Retransmit budget for D-SACK undo */
-  u32 prr_cwnd;		       /**< Pipe prr allows until more is delivered, 0 until set */
+  u32 protect_index;	       /**< in the protect pool of the thread, if PROTECTED */
   u32 unused2;		       /**< Unused, keeps the layout */
 
   u32 iss;		/**< initial sent sequence */
@@ -591,6 +592,7 @@ always_inline void
 tcp_cong_recovery_off (tcp_connection_t * tc)
 {
   tc->flags &= ~(TCP_CONN_FAST_RECOVERY | TCP_CONN_RECOVERY);
+  tc->prr_safe_acks = 0;
   tcp_fastrecovery_first_off (tc);
 }
 
