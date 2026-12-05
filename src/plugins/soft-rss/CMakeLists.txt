@@ -3,6 +3,7 @@ add_vpp_plugin(soft_rss
   main.c
   format.c
   cli.c
+  config.c
   node.c
 
   INSTALL_HEADERS
