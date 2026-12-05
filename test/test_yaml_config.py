@@ -19,6 +19,36 @@ from vpp_papi_provider import CliFailedCommandError
 class TestYamlConfig(VppYamlTestCase):
     """YAML startup config of vlib and vnet, VPP is started with it"""
 
+    @classmethod
+    def yaml_sections(cls):
+        return """
+interfaces:
+  lo0:
+    type: loopback
+    loopback: { mac: 02:fe:00:00:00:01 }
+    state: up
+    max-frame-size: 9022
+    tag: uplink
+    promiscuous: true
+    ip4: { address: 10.0.0.1/24, secondary: [10.0.1.1/24], mtu: 1500 }
+    ip6: { address: 2001:db8::1/64, mtu: 1280 }
+  lo2:
+    type: loopback
+    state: up
+    ip4: { address: 10.100.0.1/24 }
+  lo2.100:
+    type: sub
+    sub: { vlan: 100 }
+    state: up
+    ip4: { address: 10.101.0.1/24 }
+"""
+
+    def interface(self, name):
+        for d in self.vapi.sw_interface_dump():
+            if d.interface_name == name:
+                return d
+        self.fail("interface %s does not exist" % name)
+
     # vlib
 
     def test_on_startup(self):
@@ -44,7 +74,7 @@ class TestYamlConfig(VppYamlTestCase):
         out = self.vapi.cli("show config schema memory")
         self.assertIn("main-heap", out)
         schema = json.loads(self.vapi.cli("show config schema | json"))
-        for section in ("memory", "threads", "buffers"):
+        for section in ("memory", "threads", "buffers", "interfaces"):
             self.assertIn(section, schema["properties"])
 
     def test_memory(self):
@@ -88,6 +118,22 @@ class TestYamlConfig(VppYamlTestCase):
         self.assertIn("%s/plugins1:%s/plugins2," % (self.tempdir, self.tempdir), out)
 
     # vnet
+
+    def test_interface_basics(self):
+        """interfaces: state, MTUs, tag, addresses"""
+        d = self.interface("lo0")
+        self.assertTrue(d.flags & 1)
+        self.assertEqual(d.mtu[1:3], [1500, 1280])
+        self.assertEqual(d.tag, "uplink")
+        out = self.vapi.cli("show interface address")
+        self.assertIn("L3 10.0.0.1/24", out)
+        self.assertIn("L3 10.0.1.1/24", out)
+        self.assertIn("L3 2001:db8::1/64", out)
+
+    def test_sub_interface(self):
+        """interfaces: sub-interface of an interface of the config"""
+        d = self.interface("lo2.100")
+        self.assertTrue(d.flags & 1)
 
 
 class TestYamlConfigErrors(VppTestCase):
@@ -185,6 +231,15 @@ class TestYamlConfigErrors(VppTestCase):
     def test_duplicate_key(self):
         """a duplicate key is an error, VPP does not start with the defaults"""
         self.assert_refused("memory: {}\nmemory: {}\n", "duplicate key 'memory'")
+
+    def test_interface_errors(self):
+        """interface settings which can not be applied"""
+        rc, out, _ = self.start(
+            "plugins: { default: disable }\n"
+            "interfaces:\n"
+            "  lo0: { type: loopback, link-speed: 10X }\n"
+        )
+        self.assertIn("interfaces.lo0.link-speed", out)
 
 
 if __name__ == "__main__":
