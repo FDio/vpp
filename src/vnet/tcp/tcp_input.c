@@ -650,13 +650,22 @@ tcp_loss_account_recovery_ack (tcp_connection_t *tc, tcp_ack_ctx_t *ac, u8 has_s
 {
   if (has_sack)
     {
+      u8 lost_rxt = 0;
+
       tc->rxt_delivered += ac->rxt_sacked;
       tc->prr_delivered += ac->acked_and_sacked;
       ASSERT (tcp_loss_recovery_state_is_sane (tc));
 
       /* Sacks of data sent after the copies in flight can show them lost */
       if (ac->last_sacked_bytes)
-	tcp_loss_check_lost_rxt (tc);
+	lost_rxt = tcp_loss_check_lost_rxt (tc);
+
+      /* As per RFC 9937, an ack that delivers data is safe if it makes cumulative progress and
+       * shows no new loss, lost retransmits included. Count them, as the next sizing adds a
+       * segment for each, as if sent after every ack. Without sack none is, as a partial ack
+       * implies the next segment was lost */
+      if (ac->acked_and_sacked && ac->bytes_acked && !ac->last_lost && !lost_rxt)
+	tc->prr_safe_acks += 1;
     }
   else
     {

@@ -2129,7 +2129,12 @@ tcp_fastrecovery_prr_snd_space (tcp_connection_t * tc)
 
   pipe = tcp_flight_size (tc);
   if (tc->prr_cwnd && tc->prr_delivered == tc->prev_prr_delivered)
-    return clib_max ((int) (tc->prr_cwnd - pipe), 0);
+    {
+      /* As below, nothing in flight allows a segment, e.g., if rack's reorder timer marked the rest
+       * lost between acks */
+      space = (int) (tc->prr_cwnd - pipe);
+      return pipe ? clib_max (space, 0) : clib_max (space, (int) tc->snd_mss);
+    }
 
   prr_out = tc->snd_rxt_bytes + (tc->snd_nxt - tc->snd_congestion);
 
@@ -2140,18 +2145,22 @@ tcp_fastrecovery_prr_snd_space (tcp_connection_t * tc)
     }
   else
     {
-      /* Slow start reduction bound (RFC 6937): allow one extra segment per delivery, on top of
-       * packet conservation, so the pipe re-inflates to ssthresh after heavy loss */
+      /* Conservation, plus a segment for each safe ack since the last sizing, the slow start
+       * reduction bound, so the pipe re-inflates to ssthresh (RFC 9937) */
       int delivered_data = tc->prr_delivered - tc->prev_prr_delivered;
-      int limit = clib_max ((int) (tc->prr_delivered - prr_out), delivered_data) + tc->snd_mss;
+      int limit = clib_max ((int) (tc->prr_delivered - prr_out), delivered_data) +
+		  tc->prr_safe_acks * tc->snd_mss;
       space = clib_min ((int) tc->ssthresh - pipe, limit);
     }
-  if (!prr_out)
+  /* Nothing sent yet, or nothing in flight to bring the next ack, e.g., after an unsafe ack that
+   * delivered less than an mss and emptied the pipe. Allow a segment, else only the rto sends */
+  if (!prr_out || !pipe)
     space = clib_max (space, (int) tc->snd_mss);
   /* A negative share is debt, which losses marked before the next delivery pay first, as RFC
    * 9937. At least 1, as 0 means unsized */
   tc->prr_cwnd = clib_max ((int) pipe + space, 1);
   tc->prev_prr_delivered = tc->prr_delivered;
+  tc->prr_safe_acks = 0;
   return clib_max (space, 0);
 }
 
