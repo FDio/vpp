@@ -1,6 +1,29 @@
 {
   "comments": [
     {
+      "unresolved": true,
+      "key": {
+        "uuid": "35ee527a_2cd1049f",
+        "filename": ".github/workflows/vpp-verify-maketest.yml",
+        "patchSetId": 1
+      },
+      "lineNbr": 314,
+      "author": {
+        "id": 10
+      },
+      "writtenOn": "2026-12-05T13:35:21Z",
+      "side": 1,
+      "message": "Because the merge strategy for vpp is \u0027rebase on merge\u0027, this hash may be different after merging.  In the future, you can skip pushing pinned updates for gha changes because whomever merges them will push and merge a \u0027pin to latest\u0027 gerrit change after merging reusable workflows and actions.\n\nI will update this change (if necessary) and merge it after merging [48668](https://gerrit.fd.io/r/c/vpp/+/48668?usp\u003dsearch)",
+      "range": {
+        "startLine": 314,
+        "startChar": 63,
+        "endLine": 314,
+        "endChar": 103
+      },
+      "revId": "d1399c9eaa7e5ddb91c20213a6f030642566330c",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": false,
       "key": {
         "uuid": "5d65e8fd_6b8122eb",
