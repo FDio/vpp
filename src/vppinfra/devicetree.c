@@ -236,7 +236,7 @@ clib_dt_get_child_node (clib_dt_node_t *n, char *fmt, ...)
 __clib_export clib_dt_node_t *
 clib_dt_get_node_with_path (clib_dt_main_t *dm, char *fmt, ...)
 {
-  u8 *s;
+  u8 *s __clib_vec_auto_free;
   uword *p;
 
   va_list va;
