@@ -2400,6 +2400,11 @@ tcp_retransmit_no_sack (tcp_worker_ctx_t * wrk, tcp_connection_t * tc,
 			    tc->snd_congestion - tc->snd_una - offset);
       if (!max_bytes)
 	break;
+      /* As with sacks, stay within the space, which is unsigned, and avoid retransmitting less
+       * than an mss if possible */
+      if (snd_space < tc->snd_mss && max_bytes > snd_space)
+	break;
+      max_bytes = clib_min (max_bytes, snd_space);
       n_written = tcp_prepare_retransmit_segment (wrk, tc, offset, max_bytes,
 						  &b);
 
