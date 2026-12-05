@@ -51,6 +51,7 @@ list(APPEND VNET_SOURCES
   interface.c
   interface_api.c
   interface/cli_types.c
+  interface/config.c
   ip/cli_types.c
   interface_cli.c
   interface_format.c
@@ -96,6 +97,7 @@ list(APPEND VNET_HEADERS
   interface.h
   interface_funcs.h
   interface/cli_types.h
+  interface/config.h
   ip/cli_types.h
   interface_output.h
   ip/ip4_to_ip6.h
@@ -136,7 +138,9 @@ list(APPEND VNET_SOURCES
   ethernet/format.c
   ethernet/init.c
   ethernet/interface.c
+  ethernet/ethernet_config.c
   ethernet/mac_address.c
+  ethernet/config_types.c
   ethernet/node.c
   ethernet/pg.c
   ethernet/sfp.c
@@ -152,6 +156,7 @@ list(APPEND VNET_HEADERS
   ethernet/error.def
   ethernet/ethernet.h
   ethernet/mac_address.h
+  ethernet/config_types.h
   ethernet/packet.h
   ethernet/types.def
   ethernet/sfp.h
@@ -364,6 +369,8 @@ list(APPEND VNET_SOURCES
   ip/ip_path_mtu_node.c
   ip/ip_punt_drop.c
   ip/ip_types.c
+  ip/config_types.c
+  ip/ip_interface_config.c
   ip/lookup.c
   ip/punt_api.c
   ip/punt.c
@@ -413,6 +420,7 @@ list(APPEND VNET_HEADERS
   ip/ip_psh_cksum.h
   ip/ip_source_and_port_range_check.h
   ip/ip_types.h
+  ip/config_types.h
   ip/lookup.h
   ip/ports.def
   ip/protocols.def
