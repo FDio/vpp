@@ -621,3 +621,51 @@ crypto_sw_scheduler_config (vlib_main_t *vm, unformat_input_t *input)
 }
 
 VLIB_CONFIG_FUNCTION (crypto_sw_scheduler_config, "crypto_sw_scheduler");
+
+/* the crypto.sw-scheduler section of a YAML config */
+
+typedef struct
+{
+  u32 queue_size;
+} crypto_sw_scheduler_config_t;
+
+static clib_config_field_t crypto_sw_scheduler_config_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("queue-size", crypto_sw_scheduler_config_t, queue_size, clib_config_type_uint,
+		     .def = CLIB_STRINGIFY (CRYPTO_SW_SCHEDULER_QUEUE_SIZE), .min = 1,
+		     .help = "size of the job queues of each thread, a power of 2"));
+
+static clib_error_t *
+crypto_sw_scheduler_yaml_config_apply (vlib_main_t *vm, void *data)
+{
+  crypto_sw_scheduler_main_t *cm = &crypto_sw_scheduler_main;
+  vlib_thread_main_t *tm = vlib_get_thread_main ();
+  crypto_sw_scheduler_config_t *c = data;
+  crypto_sw_scheduler_per_thread_data_t *ptd;
+
+  if (!is_pow2 (c->queue_size))
+    return clib_error_return (0, "%u is not a power of 2", c->queue_size);
+
+  cm->crypto_sw_scheduler_queue_mask = c->queue_size - 1;
+  vec_validate_aligned (cm->per_thread_data, tm->n_vlib_mains - 1, CLIB_CACHE_LINE_BYTES);
+
+  for (u32 i = 0; i < tm->n_vlib_mains; i++)
+    {
+      ptd = cm->per_thread_data + i;
+      ptd->self_crypto_enabled = i > 0 || vlib_num_workers () < 1;
+      ptd->last_serve_encrypt = 0;
+      ptd->last_return_queue = 0;
+
+      for (u32 q = 0; q < CRYPTO_SW_SCHED_QUEUE_N_TYPES; q++)
+	{
+	  ptd->queue[q].head = 0;
+	  ptd->queue[q].tail = 0;
+	  vec_validate_aligned (ptd->queue[q].jobs, c->queue_size - 1, CLIB_CACHE_LINE_BYTES);
+	}
+    }
+  return 0;
+}
+
+VLIB_YAML_CONFIG (crypto_sw_scheduler_yaml_config, "crypto.sw-scheduler",
+		  .replaces = "crypto_sw_scheduler", .fields = crypto_sw_scheduler_config_fields,
+		  .data_size = sizeof (crypto_sw_scheduler_config_t),
+		  .handler = crypto_sw_scheduler_yaml_config_apply);
