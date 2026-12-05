@@ -47,6 +47,7 @@ from vpp_gre_interface import VppGreInterface
 from vpp_ip_route import VppIpRoute, VppRoutePath
 from vpp_papi import VppEnum
 from vpp_papi_exceptions import CliFailedCommandError
+from vpp_yaml_testcase import VppYamlTestCase, VppYamlBadConfigTestCase
 
 try:
     text_type = unicode
@@ -5600,6 +5601,106 @@ class TestMalformedMessages(TemplateResponder, Ikev2Params):
         self.pkt_count = 254
         self.verify_bad_packet_length()
         self.verify_bad_sa_payload_length()
+
+
+@unittest.skipIf(
+    "ikev2" in config.excluded_plugins or "ipip" in config.excluded_plugins,
+    "Exclude tests requiring IKEv2 plugin and IPIP plugin",
+)
+class TestIkev2YamlConfig(VppYamlTestCase):
+    """the ikev2 section and the ikev2 key of the interfaces in a YAML config"""
+
+    @classmethod
+    def yaml_sections(cls):
+        return """
+interfaces:
+  lo0:
+    type: loopback
+    state: up
+    ip4: { address: 192.168.0.1/24 }
+  ipip0:
+    type: ipip
+    ipip: { src: 192.168.0.1, dst: 192.168.0.2 }
+    unnumbered: lo0
+    state: up
+    ikev2: { profile: site_b }
+ikev2:
+  liveness-period: 10
+  profiles:
+    site_b:
+      auth: { method: shared-key-mic, key: test-only-key }
+      local-id: { type: fqdn, data: site-a.example.com }
+      remote-id: { type: ip4-addr, data: 192.168.0.2 }
+      local-ts: { start-addr: 10.1.0.0, end-addr: 10.1.0.255 }
+      remote-ts: { start-addr: 10.2.0.0, end-addr: 10.2.0.255, protocol: 17 }
+      responder: { interface: lo0, address: 192.168.0.2 }
+      ike: { crypto-alg: aes-gcm-16, key-size: 256, dh: modp-2048 }
+      esp: { crypto-alg: aes-cbc, key-size: 128, integ-alg: sha1-96 }
+      lifetime: { seconds: 3600, jitter: 10, handover: 5 }
+"""
+
+    def test_yaml_config(self):
+        """a profile with all its settings and the tunnel it protects"""
+        out = self.vapi.cli("show ikev2 profile")
+        for s in (
+            "profile site_b",
+            "auth-method shared-key-mic auth data test-only-key",
+            "local id-type fqdn data site-a.example.com",
+            "remote id-type ip4-addr data 192.168.0.2",
+            "local traffic-selector addr 10.1.0.0 - 10.1.0.255 port 0 - 65535 protocol 0",
+            "remote traffic-selector addr 10.2.0.0 - 10.2.0.255 port 0 - 65535 protocol 17",
+            "protected tunnel ipip0",
+            "responder lo0 192.168.0.2",
+            "ike-crypto-alg aes-gcm-16 256 ike-integ-alg none ike-dh modp-2048",
+            "esp-crypto-alg aes-cbc 128 esp-integ-alg sha1-96",
+            "lifetime 3600 jitter 10 handover 5",
+        ):
+            self.assertIn(s, out)
+
+
+@unittest.skipIf(
+    "ikev2" in config.excluded_plugins or "ipip" in config.excluded_plugins,
+    "Exclude tests requiring IKEv2 plugin and IPIP plugin",
+)
+class TestIkev2YamlConfigErrors(VppYamlBadConfigTestCase):
+    """the errors of the ikev2 section of a YAML config"""
+
+    def test_yaml_config_errors(self):
+        """profile names, references to profiles and settings which do not fit"""
+        tun = (
+            "interfaces:\n"
+            "  lo0: { type: loopback, ip4: { address: 192.168.0.1/24 } }\n"
+            "  ipip0:\n"
+            "    type: ipip\n"
+            "    ipip: { src: 192.168.0.1, dst: 192.168.0.2 }\n"
+            "    ikev2: { profile: %s }\n"
+        )
+        cases = [
+            (
+                "ikev2: { profiles: { site-b: {} } }\n",
+                b"'site-b' is not a profile name, only letters, digits and '_'",
+            ),
+            (
+                tun % "nosuch" + "ikev2: { profiles: { site_b: {} } }\n",
+                b"protected by profile nosuch which does not exist",
+            ),
+            (
+                "ikev2: { profiles: { site_b: { initiate: true } } }\n",
+                b"responder is required to initiate",
+            ),
+            (
+                "ikev2: { profiles: { site_b: { auth: { method: shared-key-mic } } } }\n",
+                b"key or key-hex is required by the method",
+            ),
+            (
+                "ikev2:\n  profiles:\n    site_b:\n"
+                "      remote-id: { type: ip4-addr, data: 2001:db8::1 }\n",
+                b"is not an address of the identity type",
+            ),
+        ]
+        for text, marker in cases:
+            out = self.start_until(text, marker, plugins=("ikev2", "ipip"))
+            self.assertIn(marker, out)
 
 
 if __name__ == "__main__":
