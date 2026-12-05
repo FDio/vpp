@@ -101,6 +101,26 @@ test_json_checks (void)
   clib_json_free (&to);
   clib_json_free (&j);
 
+  /* empty names are names */
+  str = "{\"\": {\"\": [1]}}";
+  TEST_ASSERT (clib_json_init_from_string (&j, str, strlen (str)) == 0);
+  clib_json_set_indent (&j, 0);
+  s = format (0, "%U%c", format_clib_json_text, &j, 0);
+  TEST_ASSERT (strcmp ((char *) s, "{\"\":{\"\":[1]}}") == 0);
+  vec_free (s);
+  idx = clib_json_find_object_value_by_name (&j, j.root_value, "");
+  TEST_ASSERT (idx >= 0 && clib_json_value_is_type (&j, idx, CLIB_JSON_VALUE_OBJECT));
+  clib_json_init (&to);
+  TEST_ASSERT (clib_json_add_object (&to, 0) >= 0);
+  TEST_ASSERT (clib_json_add_true (&to, "%s", "") >= 0);
+  TEST_ASSERT (clib_json_append (&to, &j, "%s", "") >= 0);
+  clib_json_set_indent (&to, 0);
+  s = format (0, "%U%c", format_clib_json_text, &to, 0);
+  TEST_ASSERT (strcmp ((char *) s, "{\"\":true,\"\":{\"\":{\"\":[1]}}}") == 0);
+  vec_free (s);
+  clib_json_free (&to);
+  clib_json_free (&j);
+
   /* lines of a text which does not start at column 0 are aligned to it */
   str = "{\"a\": [1]}";
   TEST_ASSERT (clib_json_init_from_string (&j, str, strlen (str)) == 0);
