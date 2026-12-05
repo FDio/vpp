@@ -101,6 +101,14 @@ test_json_checks (void)
   clib_json_free (&to);
   clib_json_free (&j);
 
+  /* lines of a text which does not start at column 0 are aligned to it */
+  str = "{\"a\": [1]}";
+  TEST_ASSERT (clib_json_init_from_string (&j, str, strlen (str)) == 0);
+  s = format (0, "ab %U%c", format_clib_json_text, &j, 0);
+  TEST_ASSERT (strcmp ((char *) s, "ab {\n   \t\"a\":\t[1]\n   }") == 0);
+  vec_free (s);
+  clib_json_free (&j);
+
   return 0;
 }
 
