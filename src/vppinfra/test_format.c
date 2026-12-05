@@ -181,6 +181,30 @@ test_unformat_integer_width (void)
   }
 #endif
 
+  {
+    char *bad_sizes[] = { "-1", "20000000000G" };
+    uword size = 0;
+
+    for (int i = 0; i < ARRAY_LEN (bad_sizes); i++)
+      {
+	unformat_init_cstring (&in, bad_sizes[i]);
+	if (unformat (&in, "%U", unformat_memory_size, &size))
+	  {
+	    fformat (stdout, "FAIL: size %s must be rejected, got %lu\n", bad_sizes[i], size);
+	    ret = 1;
+	  }
+	unformat_free (&in);
+      }
+
+    unformat_init_cstring (&in, "4M");
+    if (!unformat (&in, "%U", unformat_memory_size, &size) || size != 4 << 20)
+      {
+	fformat (stdout, "FAIL: size 4M\n");
+	ret = 1;
+      }
+    unformat_free (&in);
+  }
+
   return ret;
 }
 

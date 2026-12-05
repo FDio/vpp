@@ -272,7 +272,7 @@ unformat_memory_size (unformat_input_t * input, va_list * va)
   uword amount, shift, c;
   uword *result = va_arg (*va, uword *);
 
-  if (!unformat (input, "%wd%_", &amount))
+  if (!unformat (input, "%wu%_", &amount))
     return 0;
 
   c = unformat_get_input (input);
@@ -295,6 +295,9 @@ unformat_memory_size (unformat_input_t * input, va_list * va)
       unformat_put_input (input);
       break;
     }
+
+  if (amount > (~(uword) 0 >> shift))
+    return 0;
 
   *result = amount << shift;
   return 1;
