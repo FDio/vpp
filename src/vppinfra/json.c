@@ -38,17 +38,18 @@ clib_json_get_current_value (clib_json_text_t *j)
 }
 
 /* Creates new value as a child of the current value, name is a vector
- * which is consumed (only object members have names). Returns index of the
- * new value or -1 if the value cannot be added at the current position. */
+ * which is consumed. Only object members are named, an empty name is a 0
+ * vector. Returns index of the new value or -1 if the value cannot be added
+ * at the current position. */
 static int
-clib_json_new_value (clib_json_text_t *j, clib_json_value_type_t type, u8 *name)
+clib_json_new_value (clib_json_text_t *j, clib_json_value_type_t type, int named, u8 *name)
 {
   clib_json_value_t *v, *p;
   clib_json_parent_type_t parent = clib_json_get_parent_type (j);
   int index;
 
   /* only object members have names, and they must have one */
-  if ((parent == CLIB_JSON_PARENT_OBJECT) != (name != 0))
+  if ((parent == CLIB_JSON_PARENT_OBJECT) != (named != 0))
     goto error;
 
   /* the root value is the only one without a parent */
@@ -89,7 +90,7 @@ error:
 static int
 clib_json_new_value_va (clib_json_text_t *j, clib_json_value_type_t type, char *nfmt, va_list *va)
 {
-  return clib_json_new_value (j, type, nfmt ? va_format (0, nfmt, va) : 0);
+  return clib_json_new_value (j, type, nfmt != 0, nfmt ? va_format (0, nfmt, va) : 0);
 }
 
 __clib_export int
@@ -557,14 +558,15 @@ clib_json_parent (clib_json_text_t *j)
 }
 
 static int
-clib_json_append_internal (clib_json_text_t *to, clib_json_text_t *from, u32 index, u8 *name)
+clib_json_append_internal (clib_json_text_t *to, clib_json_text_t *from, u32 index, int named,
+			   u8 *name)
 {
   clib_json_value_t *fv, *tv;
   int to_index;
   u32 i;
 
   fv = pool_elt_at_index (from->values, index);
-  to_index = clib_json_new_value (to, fv->type, name);
+  to_index = clib_json_new_value (to, fv->type, named, name);
 
   if (to_index < 0)
     return to_index;
@@ -581,13 +583,13 @@ clib_json_append_internal (clib_json_text_t *to, clib_json_text_t *from, u32 ind
     case CLIB_JSON_VALUE_ARRAY:
       to->current_value = to_index;
       vec_foreach_index (i, fv->array_val_indices)
-	clib_json_append_internal (to, from, fv->array_val_indices[i], 0);
+	clib_json_append_internal (to, from, fv->array_val_indices[i], 0, 0);
       clib_json_parent (to);
       break;
     case CLIB_JSON_VALUE_OBJECT:
       to->current_value = to_index;
       for (i = 0; i < vec_len (fv->nvpairs); i++)
-	clib_json_append_internal (to, from, fv->nvpairs[i].value_index,
+	clib_json_append_internal (to, from, fv->nvpairs[i].value_index, 1,
 				   vec_dup (fv->nvpairs[i].name));
       clib_json_parent (to);
       break;
@@ -613,7 +615,7 @@ clib_json_append (clib_json_text_t *to, clib_json_text_t *from, char *nfmt, ...)
       va_end (va);
     }
 
-  return clib_json_append_internal (to, from, from->root_value, name);
+  return clib_json_append_internal (to, from, from->root_value, nfmt != 0, name);
 }
 
 __clib_export u8 *
@@ -808,7 +810,8 @@ done:
 static int
 clib_json_new_container (clib_json_text_t *j, clib_json_value_type_t type, u8 **name)
 {
-  int index = clib_json_new_value (j, type, *name);
+  int index =
+    clib_json_new_value (j, type, clib_json_get_parent_type (j) == CLIB_JSON_PARENT_OBJECT, *name);
 
   *name = 0;
   if (index >= 0)
@@ -919,7 +922,7 @@ unformat_clib_json_value (unformat_input_t *i, va_list *args)
 
 	    if ((expect & EXP_VALUE) == 0 || unformat (i, lit) == 0)
 	      goto error;
-	    index = clib_json_new_value (j, type, name);
+	    index = clib_json_new_value (j, type, parent == CLIB_JSON_PARENT_OBJECT, name);
 	    name = 0;
 	    if (index < 0)
 	      goto error;
@@ -931,7 +934,8 @@ unformat_clib_json_value (unformat_input_t *i, va_list *args)
 	case '0' ... '9':
 	  if ((expect & EXP_VALUE) == 0 || clib_json_unformat_number (i, &number) == 0)
 	    goto error;
-	  index = clib_json_new_value (j, CLIB_JSON_VALUE_NUMBER, name);
+	  index = clib_json_new_value (j, CLIB_JSON_VALUE_NUMBER, parent == CLIB_JSON_PARENT_OBJECT,
+				       name);
 	  name = 0;
 	  if (index < 0)
 	    goto error;
@@ -946,7 +950,8 @@ unformat_clib_json_value (unformat_input_t *i, va_list *args)
 
 	  if (expect & EXP_VALUE)
 	    {
-	      index = clib_json_new_value (j, CLIB_JSON_VALUE_STRING, name);
+	      index = clib_json_new_value (j, CLIB_JSON_VALUE_STRING,
+					   parent == CLIB_JSON_PARENT_OBJECT, name);
 	      name = 0;
 	      if (index < 0)
 		goto error;
