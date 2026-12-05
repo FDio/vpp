@@ -7,6 +7,7 @@ from vpp_papi import VppEnum
 from ipaddress import IPv4Address
 
 from vpp_ipsec import VppIpsecSA
+from vpp_yaml_testcase import VppYamlTestCase
 
 
 class IpsecApiTestCase(VppTestCase):
@@ -144,6 +145,56 @@ class IpsecApiTestCase(VppTestCase):
         self.assertEqual(dump.thread_index, 2)
 
         sa.remove_vpp_config()
+
+
+class TestIpsecYamlConfig(VppYamlTestCase):
+    """the ipsec section and the ipsec-spd key of a YAML config"""
+
+    @classmethod
+    def yaml_sections(cls):
+        return """
+ipsec:
+  ipv4-inbound-spd-fast-path: false
+  security-associations:
+    10:
+      spi: 1000
+      crypto-alg: aes-gcm-256
+      crypto-key: 6541346f2e2d3e7b1c9a0d5f8e2b4c6a7d1e3f5a9b8c0d2e4f6a1b3c5d7e9f02
+      salt: 0x12345678
+      tunnel: { src: 192.0.2.1, dst: 192.0.2.2 }
+  security-policy-databases:
+    1:
+      policies:
+        - { direction: outbound, priority: 100, action: bypass, protocol: 50 }
+interfaces:
+  lo0:
+    type: loopback
+    state: up
+    ipsec-spd: 1
+    ip4: { address: 10.0.0.1/24 }
+"""
+
+    def test_ipsec(self):
+        """ipsec.security-associations and security-policy-databases"""
+        self.assertIn("spi 1000", self.vapi.cli("show ipsec sa 0"))
+        out = self.vapi.cli("show ipsec spd")
+        self.assertIn("bypass", out)
+        lo0 = [
+            d.sw_if_index
+            for d in self.vapi.sw_interface_dump()
+            if d.interface_name == "lo0"
+        ]
+        self.assertIn("spd 1", out)
+        bound = [b.sw_if_index for b in self.vapi.ipsec_spd_interface_dump()]
+        self.assertEqual(bound, lo0)
+
+    def test_schema_module(self):
+        """the ipsec keys are in module ipsec, not in l3"""
+        out = self.vapi.cli("show config schema module ipsec no-help")
+        self.assertIn("ipsec-spd:", out)
+        self.assertIn("security-associations:", out)
+        out = self.vapi.cli("show config schema module l3 no-help")
+        self.assertNotIn("ipsec-spd:", out)
 
 
 if __name__ == "__main__":
