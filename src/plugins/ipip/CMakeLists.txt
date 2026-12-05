@@ -16,6 +16,7 @@ add_vpp_plugin(ipip
   ipip.c
   ipip_api.c
   ipip_cli.c
+  ipip_config.c
   node.c
   ipip.h
   sixrd.c

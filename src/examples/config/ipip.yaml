@@ -1,0 +1,77 @@
+# An IP in IP tunnel of VPP to a peer, started with 'vpp -c ipip.yaml'. Both
+# sides are Linux network namespaces which are connected to VPP with tap
+# interfaces:
+#
+#   lan -- tap0 -- VPP -- tap1 -- peer
+#   10.10.0.2     ipip0 10.99.0.1   172.16.0.2, ipip1 10.99.0.2, 10.20.0.0/24
+#
+# tap0 is the network of the hosts which use the tunnel, tap1 is the network
+# which carries the tunnel, and the peer is the other end of it, a kernel IP
+# in IP interface with the network 10.20.0.0/24 behind it. Create the
+# namespaces first:
+#
+#   ip netns add lan
+#   ip netns add peer
+#
+# The peer is configured after VPP has started, as its interface vpp1 is
+# created by VPP:
+#
+#   ip netns exec peer ip tunnel add ipip1 mode ipip local 172.16.0.2 \
+#       remote 172.16.0.1
+#   ip netns exec peer ip address add 10.99.0.2/30 dev ipip1
+#   ip netns exec peer ip address add 10.20.0.1/24 dev lo
+#   ip netns exec peer ip link set lo up
+#   ip netns exec peer ip link set ipip1 up
+#   ip netns exec peer ip route add 10.10.0.0/24 dev ipip1
+#
+# The host in lan reaches the network of the peer through the tunnel:
+#
+#   ip netns exec lan ping 10.20.0.1
+#
+# 'src' and 'dst' are both IPv4 or both IPv6, the tunnel carries IP packets of
+# either version. 'mode: p2mp' is a tunnel without a 'dst', which has one next
+# hop per peer. 'outer-table-id' is the table of 'src' and 'dst', when it is
+# not the default one, which has to exist. 'flags' sets how the fields of the
+# inner header are used, e.g. [encap-copy-dscp, encap-copy-ecn], and 'dscp'
+# is the DSCP of the outer header when it is not copied.
+
+interfaces:
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        namespace: lan
+        ip4: 10.10.0.2/24
+        ip4-gw: 10.10.0.1
+    state: up
+    ip4:
+      address: 10.10.0.1/24
+
+  tap1:
+    type: tap
+    tap:
+      host:
+        name: vpp1
+        namespace: peer
+        ip4: 172.16.0.2/30
+    state: up
+    ip4:
+      address: 172.16.0.1/30
+
+  ipip0:
+    type: ipip
+    ipip:
+      src: 172.16.0.1
+      dst: 172.16.0.2
+      flags: [encap-copy-dscp]
+    state: up
+    ip4:
+      address: 10.99.0.1/30
+
+router:
+  ip4:
+    static:
+      10.20.0.0/24:
+        via: 10.99.0.2
+        interface: ipip0
