@@ -262,10 +262,14 @@ vlib_vmbus_bind_to_uio (vlib_vmbus_addr_t * addr)
 
   s = format (s, "%v/net%c", dev_dir_name, 0);
   dir = opendir ((char *) s);
-  vec_reset_length (s);
 
   if (!dir)
-    return clib_error_return (0, "VMBUS failed to open %s", s);
+    {
+      error = clib_error_return (0, "VMBUS failed to open %s", s);
+      goto done;
+    }
+
+  vec_reset_length (s);
 
   while ((e = readdir (dir)))
     {
