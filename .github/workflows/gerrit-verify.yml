@@ -128,7 +128,7 @@ jobs:
     name: Checkstyle
     needs:
       - start-verify
-    uses: fdio/vpp/.github/workflows/vpp-verify-checkstyle.yml@79d9bb725f9e4deffebe0171b0ad48f8bb20df99
+    uses: fdio/vpp/.github/workflows/vpp-verify-checkstyle.yml@eccba2515b959b1a3b3a91cc37342683b95ae2a7
     with:
       FDIO_NAMESPACE: ${{ inputs.FDIO_NAMESPACE }}
       GERRIT_BRANCH: ${{ inputs.GERRIT_BRANCH }}
@@ -151,7 +151,7 @@ jobs:
       - start-verify
       - verify-checkstyle
     if: ${{ needs.verify-checkstyle.result == 'success' }}
-    uses: fdio/vpp/.github/workflows/vpp-verify-maketest.yml@31358f687e1e5c3f3ebee44863bc256ecd8f16a9
+    uses: fdio/vpp/.github/workflows/vpp-verify-maketest.yml@eccba2515b959b1a3b3a91cc37342683b95ae2a7
     with:
       FDIO_NAMESPACE: ${{ inputs.FDIO_NAMESPACE }}
       GERRIT_BRANCH: ${{ inputs.GERRIT_BRANCH }}
@@ -171,7 +171,7 @@ jobs:
       - start-verify
       - verify-checkstyle
     if: ${{ needs.verify-checkstyle.result == 'success' }}
-    uses: fdio/vpp/.github/workflows/vpp-verify-gcc.yml@79d9bb725f9e4deffebe0171b0ad48f8bb20df99
+    uses: fdio/vpp/.github/workflows/vpp-verify-gcc.yml@eccba2515b959b1a3b3a91cc37342683b95ae2a7
     with:
       FDIO_NAMESPACE: ${{ inputs.FDIO_NAMESPACE }}
       GERRIT_BRANCH: ${{ inputs.GERRIT_BRANCH }}
@@ -194,7 +194,7 @@ jobs:
       - start-verify
       - verify-checkstyle
     if: ${{ needs.verify-checkstyle.result == 'success' }}
-    uses: fdio/vpp/.github/workflows/vpp-csit-verify-api.yml@79d9bb725f9e4deffebe0171b0ad48f8bb20df99
+    uses: fdio/vpp/.github/workflows/vpp-csit-verify-api.yml@eccba2515b959b1a3b3a91cc37342683b95ae2a7
     with:
       FDIO_NAMESPACE: ${{ inputs.FDIO_NAMESPACE }}
       GERRIT_BRANCH: ${{ inputs.GERRIT_BRANCH }}
@@ -214,7 +214,7 @@ jobs:
       - start-verify
       - verify-checkstyle
     if: ${{ needs.verify-checkstyle.result == 'success' }}
-    uses: fdio/vpp/.github/workflows/vpp-verify-arm-drivers.yml@79d9bb725f9e4deffebe0171b0ad48f8bb20df99
+    uses: fdio/vpp/.github/workflows/vpp-verify-arm-drivers.yml@eccba2515b959b1a3b3a91cc37342683b95ae2a7
     with:
       FDIO_NAMESPACE: ${{ inputs.FDIO_NAMESPACE }}
       GERRIT_BRANCH: ${{ inputs.GERRIT_BRANCH }}
@@ -234,7 +234,7 @@ jobs:
       - start-verify
       - verify-checkstyle
     if: ${{ needs.verify-checkstyle.result == 'success' }}
-    uses: fdio/vpp/.github/workflows/vpp-verify-hst.yml@31358f687e1e5c3f3ebee44863bc256ecd8f16a9
+    uses: fdio/vpp/.github/workflows/vpp-verify-hst.yml@eccba2515b959b1a3b3a91cc37342683b95ae2a7
     with:
       FDIO_NAMESPACE: ${{ inputs.FDIO_NAMESPACE }}
       GERRIT_BRANCH: ${{ inputs.GERRIT_BRANCH }}
@@ -317,7 +317,7 @@ jobs:
       - detect-docs-changes
       - verify-checkstyle
     if: ${{ needs.verify-checkstyle.result == 'success' && needs.detect-docs-changes.outputs.docs_changed == 'true' }}
-    uses: fdio/vpp/.github/workflows/vpp-verify-docs.yml@79d9bb725f9e4deffebe0171b0ad48f8bb20df99
+    uses: fdio/vpp/.github/workflows/vpp-verify-docs.yml@eccba2515b959b1a3b3a91cc37342683b95ae2a7
     with:
       FDIO_NAMESPACE: ${{ inputs.FDIO_NAMESPACE }}
       GERRIT_BRANCH: ${{ inputs.GERRIT_BRANCH }}
