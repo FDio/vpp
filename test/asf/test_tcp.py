@@ -169,6 +169,7 @@ class TestTCPUnitTests(VppAsfTestCase):
             "tamper lost-rxt-late",
             "tamper lost-rxt-evidence",
             "tamper rescue",
+            "tamper recovery-app-data",
             "tamper rto",
             "tamper rto-head",
             "tamper dupack-run",

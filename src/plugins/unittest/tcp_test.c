@@ -11487,6 +11487,77 @@ tcp_test_rescue_steps (void *arg)
   return !ok;
 }
 
+/* A run that starts with at least an mss of room clamps the rescue to the room its retransmits
+ * leave, so an ack still comes if theirs is lost. Runs on the connection's thread, see
+ * tcp_e2e_call_on_thread */
+static int
+tcp_test_rescue_clamp_steps (void *arg)
+{
+  tcp_test_e2e_steps_args_t *a = arg;
+  vlib_main_t *vm = vlib_get_main ();
+  tcp_connection_t *tc = a->ctx->client_tc, saved = *tc;
+  svm_fifo_t *tx_fifo = a->ctx->client_s->tx_fifo;
+  sack_scoreboard_t *sb = &tc->sack_sb;
+  tcp_test_sack_backend_t backend;
+  const char *name;
+  u8 payload[1000] = {};
+  tcp_ack_ctx_t ac;
+  u32 base;
+  int ok = 1;
+
+  if (!TCP_TEST_I ((!sb->holes && !tc->rcv_opts.sacks && !tc->bt),
+		   "rescue: clamp: fresh connection"))
+    return 1;
+
+  for (backend = 0; ok && backend < TCP_TEST_N_SACK_BACKENDS; backend++)
+    {
+      name = tcp_test_sack_backend_names[backend];
+      base = tc->snd_una;
+      ok = svm_fifo_enqueue (tx_fifo, sizeof (payload), payload) == (int) sizeof (payload);
+
+      /* 10 segments out, nothing left to send. The peer sacks the second to the fifth, so the
+       * first is lost */
+      tc->snd_nxt = base + 1000;
+      tc->bytes_out += 1000;
+      tc->snd_mss = 100;
+      tc->snd_wnd = tc->snd_wnd_max = 4000;
+      tc->cwnd = 1000;
+      tc->cc_algo = tcp_cc_algo_get (TCP_CC_NEWRENO);
+      tc->rcv_opts.flags = TCP_OPTS_FLAG_SACK_PERMITTED | TCP_OPTS_FLAG_SACK;
+      tc->connection.flags &= ~TRANSPORT_CONNECTION_F_IS_TX_PACED;
+      tcp_test_sack_backend_init (tc, backend);
+      vec_add1 (tc->rcv_opts.sacks, ((sack_block_t) { base + 100, base + 500 }));
+      tc->rcv_opts.n_sack_blocks = 1;
+      tcp_test_rcv_sacks (tc, base, &ac);
+      tcp_loss_enter_recovery (tc);
+
+      /* Room for the head, which is resent */
+      tc->ssthresh = 2 * tc->snd_mss + tc->snd_mss / 2;
+      tc->prr_delivered = 2 * tc->snd_mss;
+      tcp_test_sack_tx_acks (vm, tc, 0);
+      ok = TCP_TEST_I ((ok && sb->lost_bytes == 100 && tc->snd_rxt_bytes == 100),
+		       "rescue: %s: clamp: the head is resent (lost %u, rxt %u)", name,
+		       sb->lost_bytes, tc->snd_rxt_bytes);
+
+      /* The head's copy is acked and the seventh to ninth are sacked, so the sixth is lost. With
+       * 1.5 segments of room, the sixth is resent and the rescue, clamped to the half left */
+      ok = ok && !tcp_test_lost_rxt_inject (vm, tc, base, 500, 600, 900, 0);
+      if (ok)
+	tcp_test_sack_tx_acks (vm, tc, 0);
+      ok = TCP_TEST_I ((ok && tcp_in_fastrecovery (tc) && tc->snd_rxt_bytes == 250 &&
+			sb->rescue_rxt == tc->snd_congestion),
+		       "rescue: %s: clamp: a lost hole is resent and the rescue fills the room "
+		       "left (rxt %u, rescue rxt %u)",
+		       name, tc->snd_rxt_bytes, sb->rescue_rxt - base);
+
+      tcp_connection_timers_reset (tc);
+      tcp_test_sack_backend_cleanup (tc, backend);
+      svm_fifo_dequeue_drop_all (tx_fifo);
+      *tc = saved;
+    }
+  return !ok;
+}
+
 static int
 tcp_test_tamper_rescue (vlib_main_t *vm)
 {
@@ -11507,6 +11578,9 @@ tcp_test_tamper_rescue (vlib_main_t *vm)
     {
       args = (tcp_test_e2e_steps_args_t) { .ctx = &ctx };
       rv = tcp_e2e_call_on_thread (vm, ctx.client_tc->c_thread_index, tcp_test_rescue_steps, &args);
+      if (!rv)
+	rv = tcp_e2e_call_on_thread (vm, ctx.client_tc->c_thread_index, tcp_test_rescue_clamp_steps,
+				     &args);
     }
 
   if (!tcp_e2e_teardown (vm, &ctx))
@@ -11775,6 +11849,246 @@ tcp_test_tamper_nosack_tail (vlib_main_t *vm)
       args = (tcp_test_e2e_steps_args_t) { .ctx = &ctx };
       rv = tcp_e2e_call_on_thread (vm, ctx.client_tc->c_thread_index, tcp_test_nosack_tail_steps,
 				   &args);
+    }
+
+  if (!tcp_e2e_teardown (vm, &ctx))
+    rv = 1;
+  return rv;
+}
+
+/* Custom tx as for app writes, with the session worker's send params. Frees what it sent */
+static u32
+tcp_test_custom_tx (vlib_main_t *vm, tcp_connection_t *tc)
+{
+  session_worker_t *swrk = session_main_get_worker (vm->thread_index);
+  transport_send_params_t *sp = &swrk->ctx.sp;
+  u32 n_bufs;
+
+  swrk->ctx.s = session_get (tc->c_s_index, tc->c_thread_index);
+  clib_memset (sp, 0, sizeof (*sp));
+  sp->max_burst_size = 256;
+  transport_custom_tx (TRANSPORT_PROTO_TCP, tc, sp);
+  n_bufs = vec_len (swrk->pending_tx_buffers);
+  vlib_buffer_free (vm, swrk->pending_tx_buffers, n_bufs);
+  vec_reset_length (swrk->pending_tx_buffers);
+  vec_reset_length (swrk->pending_tx_nexts);
+  return sp->flags;
+}
+
+/* In recovery, custom tx sends app writes that fit the room, also less than an mss, and doesn't
+ * deschedule while one would fit. An ack may never come, e.g., after a lost retransmit with all
+ * above it sacked. Runs on the connection's thread, see tcp_e2e_call_on_thread */
+static int
+tcp_test_recovery_app_data_steps (void *arg)
+{
+  tcp_test_e2e_steps_args_t *a = arg;
+  vlib_main_t *vm = vlib_get_main ();
+  tcp_connection_t *tc = a->ctx->client_tc, saved = *tc;
+  svm_fifo_t *tx_fifo = a->ctx->client_s->tx_fifo;
+  u32 base = tc->snd_una, mss = tc->snd_mss, flags;
+  u8 *data = 0;
+  tcp_ack_ctx_t ac;
+  int ok;
+
+  if (!TCP_TEST_I ((!tc->sack_sb.holes && !tc->rcv_opts.sacks),
+		   "recovery_app_data: fresh connection"))
+    return 1;
+
+  vec_validate (data, 12 * mss - 1);
+  ok = svm_fifo_enqueue (tx_fifo, 10 * mss, data) == (int) (10 * mss);
+
+  /* 10 segments out, nothing left to send. The peer sacks all but the first */
+  tc->snd_nxt = base + 10 * mss;
+  tc->bytes_out += 10 * mss;
+  tc->snd_wnd = tc->snd_wnd_max = 100 * mss;
+  tc->cwnd = 10 * mss;
+  tc->cc_algo = tcp_cc_algo_get (TCP_CC_NEWRENO);
+  tc->rcv_opts.flags |= TCP_OPTS_FLAG_SACK_PERMITTED | TCP_OPTS_FLAG_SACK;
+  tc->connection.flags &= ~TRANSPORT_CONNECTION_F_IS_TX_PACED;
+  tcp_test_sack_backend_init (tc, TCP_TEST_SACK_BACKEND_SCOREBOARD);
+  vec_add1 (tc->rcv_opts.sacks, ((sack_block_t) { base + mss, base + 10 * mss }));
+  tc->rcv_opts.n_sack_blocks = 1;
+  tcp_test_rcv_sacks (tc, base, &ac);
+  tcp_loss_enter_recovery (tc);
+
+  /* Resend the head, with 2.5 segments delivered */
+  tc->ssthresh = 8 * mss;
+  tc->prr_delivered = 2 * mss + mss / 2;
+  tcp_test_sack_tx_acks (vm, tc, 0);
+  ok = TCP_TEST_I ((ok && tc->snd_rxt_bytes == mss && tc->snd_nxt == base + 10 * mss),
+		   "recovery_app_data: the head is resent (rxt %u)", tc->snd_rxt_bytes);
+
+  /* Room for a segment, nothing to send. Custom tx doesn't deschedule */
+  flags = tcp_test_custom_tx (vm, tc);
+  ok = TCP_TEST_I (
+    (ok && tc->snd_mss == mss && !(flags & TRANSPORT_SND_F_DESCHED) && !tcp_is_descheduled (tc)),
+    "recovery_app_data: with room, custom tx doesn't deschedule (flags 0x%x)", flags);
+
+  /* The app writes a segment, which goes out without an ack */
+  ok = ok && svm_fifo_enqueue (tx_fifo, mss, data) == (int) mss;
+  flags = tcp_test_custom_tx (vm, tc);
+  ok = TCP_TEST_I ((ok && tcp_in_fastrecovery (tc) && tc->snd_nxt == base + 11 * mss),
+		   "recovery_app_data: an app write in recovery is sent (sent %u)",
+		   tc->snd_nxt - base - 10 * mss);
+
+  /* Half a segment of room fits a short write, so no deschedule */
+  ok = TCP_TEST_I ((ok && !(flags & TRANSPORT_SND_F_DESCHED) && !tcp_is_descheduled (tc)),
+		   "recovery_app_data: with less than an mss of room, custom tx doesn't deschedule "
+		   "(flags 0x%x)",
+		   flags);
+
+  /* A quarter segment write goes out without an ack */
+  ok = ok && svm_fifo_enqueue (tx_fifo, mss / 4, data) == (int) (mss / 4);
+  flags = tcp_test_custom_tx (vm, tc);
+  ok = TCP_TEST_I ((ok && tcp_in_fastrecovery (tc) && tc->snd_nxt == base + 11 * mss + mss / 4),
+		   "recovery_app_data: a short app write in less than an mss of room is sent "
+		   "(sent %u)",
+		   tc->snd_nxt - base - 11 * mss);
+
+  /* A half segment write doesn't fit the quarter left, so custom tx deschedules */
+  ok = ok && svm_fifo_enqueue (tx_fifo, mss / 2, data) == (int) (mss / 2);
+  flags = tcp_test_custom_tx (vm, tc);
+  ok = TCP_TEST_I (
+    (ok && (flags & TRANSPORT_SND_F_DESCHED) && tc->snd_nxt == base + 11 * mss + mss / 4),
+    "recovery_app_data: out of room for the next segment, custom tx deschedules "
+    "(flags 0x%x)",
+    flags);
+
+  /* A retransmit run in that room sends nothing and programs no other */
+  tc->flags |= TCP_CONN_RXT_PENDING;
+  flags = tcp_test_custom_tx (vm, tc);
+  ok = TCP_TEST_I ((ok && tc->snd_nxt == base + 11 * mss + mss / 4 &&
+		    !(tc->flags & TCP_CONN_RXT_PENDING) && !(flags & TRANSPORT_SND_F_POSTPONE)),
+		   "recovery_app_data: a run in less room than the next segment waits for an ack "
+		   "(flags 0x%x)",
+		   flags);
+
+  /* The app writes 1.5 segments and a delivery brings 1.75 of room. New data fills it and, with
+   * the rest not fitting, programs no other run */
+  ok = ok && svm_fifo_enqueue (tx_fifo, mss + mss / 2, data) == (int) (mss + mss / 2);
+  tc->prr_delivered += mss + mss / 2;
+  tc->flags |= TCP_CONN_RXT_PENDING;
+  flags = tcp_test_custom_tx (vm, tc);
+  ok =
+    TCP_TEST_I ((ok && tc->snd_nxt == base + 12 * mss + mss / 4 &&
+		 !(tc->flags & TCP_CONN_RXT_PENDING) && !(flags & TRANSPORT_SND_F_POSTPONE)),
+		"recovery_app_data: new data that fills the room programs no other run (sent %u, "
+		"flags 0x%x)",
+		tc->snd_nxt - base - 11 * mss - mss / 4, flags);
+
+  tcp_connection_timers_reset (tc);
+  tcp_test_sack_backend_cleanup (tc, TCP_TEST_SACK_BACKEND_SCOREBOARD);
+  svm_fifo_dequeue_drop_all (tx_fifo);
+  if (tcp_is_descheduled (tc))
+    transport_connection_tx_reactivate (&tc->connection);
+  *tc = saved;
+  vec_free (data);
+  return !ok;
+}
+
+/* In less than an mss of room, recovery resends a hole that fits whole, even with more new data
+ * queued than fits, else waits for an ack and programs no run. Runs on the connection's thread,
+ * see tcp_e2e_call_on_thread */
+static int
+tcp_test_recovery_short_room_steps (void *arg)
+{
+  tcp_test_e2e_steps_args_t *a = arg;
+  vlib_main_t *vm = vlib_get_main ();
+  tcp_connection_t *tc = a->ctx->client_tc, saved = *tc;
+  svm_fifo_t *tx_fifo = a->ctx->client_s->tx_fifo;
+  sack_scoreboard_t *sb = &tc->sack_sb;
+  u32 base = tc->snd_una, mss = tc->snd_mss;
+  u8 *data = 0;
+  tcp_ack_ctx_t ac;
+  int ok;
+
+  if (!TCP_TEST_I ((!sb->holes && !tc->rcv_opts.sacks),
+		   "recovery_app_data: short room: fresh connection"))
+    return 1;
+
+  vec_validate (data, 12 * mss - 1);
+  ok = svm_fifo_enqueue (tx_fifo, 10 * mss + mss + mss / 2, data) == (int) (11 * mss + mss / 2);
+
+  /* 10 segments out, 1.5 unsent. The peer sacks all but the first segment, the last quarter of
+   * the second and the fourth, all lost */
+  tc->snd_nxt = base + 10 * mss;
+  tc->bytes_out += 10 * mss;
+  tc->snd_wnd = tc->snd_wnd_max = 100 * mss;
+  tc->cwnd = 10 * mss;
+  tc->cc_algo = tcp_cc_algo_get (TCP_CC_NEWRENO);
+  tc->rcv_opts.flags |= TCP_OPTS_FLAG_SACK_PERMITTED | TCP_OPTS_FLAG_SACK;
+  tc->connection.flags &= ~TRANSPORT_CONNECTION_F_IS_TX_PACED;
+  tcp_test_sack_backend_init (tc, TCP_TEST_SACK_BACKEND_SCOREBOARD);
+  vec_add1 (tc->rcv_opts.sacks, ((sack_block_t) { base + mss, base + 2 * mss - mss / 4 }));
+  vec_add1 (tc->rcv_opts.sacks, ((sack_block_t) { base + 2 * mss, base + 3 * mss }));
+  vec_add1 (tc->rcv_opts.sacks, ((sack_block_t) { base + 4 * mss, base + 10 * mss }));
+  tc->rcv_opts.n_sack_blocks = 3;
+  tcp_test_rcv_sacks (tc, base, &ac);
+  tcp_loss_enter_recovery (tc);
+
+  /* A segment of room resends the first hole and, with none left, programs nothing */
+  tc->ssthresh = 8 * mss;
+  tc->prr_delivered = mss;
+  tcp_test_sack_tx_acks (vm, tc, 0);
+  ok = TCP_TEST_I ((ok && sb->lost_bytes == 2 * mss + mss / 4 && tc->snd_rxt_bytes == mss &&
+		    !(tc->flags & TCP_CONN_RXT_PENDING)),
+		   "recovery_app_data: short room: the first hole is resent (lost %u, rxt %u)",
+		   sb->lost_bytes, tc->snd_rxt_bytes);
+
+  /* Half a segment of room resends the short second hole, despite more unsent data. The third,
+   * full, waits */
+  tc->prr_delivered += mss / 2;
+  tc->flags |= TCP_CONN_RXT_PENDING;
+  tcp_test_sack_tx_acks (vm, tc, 0);
+  ok = TCP_TEST_I ((ok && tc->snd_rxt_bytes == mss + mss / 4 && tc->snd_nxt == base + 10 * mss &&
+		    !(tc->flags & TCP_CONN_RXT_PENDING)),
+		   "recovery_app_data: short room: a short hole that fits is resent, a full one "
+		   "waits (rxt %u)",
+		   tc->snd_rxt_bytes);
+
+  /* Another run in the quarter segment left sends nothing and programs nothing */
+  tc->flags |= TCP_CONN_RXT_PENDING;
+  tcp_test_sack_tx_acks (vm, tc, 0);
+  ok = TCP_TEST_I ((ok && tc->snd_rxt_bytes == mss + mss / 4 && tc->snd_nxt == base + 10 * mss &&
+		    !(tc->flags & TCP_CONN_RXT_PENDING)),
+		   "recovery_app_data: short room: a run in less room than the hole waits for an "
+		   "ack (rxt %u)",
+		   tc->snd_rxt_bytes);
+
+  tcp_connection_timers_reset (tc);
+  tcp_test_sack_backend_cleanup (tc, TCP_TEST_SACK_BACKEND_SCOREBOARD);
+  svm_fifo_dequeue_drop_all (tx_fifo);
+  *tc = saved;
+  vec_free (data);
+  return !ok;
+}
+
+static int
+tcp_test_tamper_recovery_app_data (vlib_main_t *vm)
+{
+  tcp_e2e_params_t params = {
+    .name = "recovery_app_data",
+    .client_addr = 0x40404001,
+    .server_addr = 0x41414101,
+    .client_vrf = 0,
+    .server_vrf = 2,
+    .server_port = 2301,
+    .secret = 2300,
+    .rx_fifo_size = 256 << 10,
+    .tx_fifo_size = 256 << 10,
+  };
+  tcp_test_e2e_steps_args_t args;
+  tcp_e2e_ctx_t ctx;
+  int rv = 1;
+
+  if (TCP_TEST_I (!tcp_e2e_setup (vm, &ctx, &params), "recovery_app_data: e2e setup"))
+    {
+      args = (tcp_test_e2e_steps_args_t) { .ctx = &ctx };
+      rv = tcp_e2e_call_on_thread (vm, ctx.client_tc->c_thread_index,
+				   tcp_test_recovery_app_data_steps, &args);
+      if (!rv)
+	rv = tcp_e2e_call_on_thread (vm, ctx.client_tc->c_thread_index,
+				     tcp_test_recovery_short_room_steps, &args);
     }
 
   if (!tcp_e2e_teardown (vm, &ctx))
@@ -13474,6 +13788,7 @@ tcp_test_tamper (vlib_main_t *vm, unformat_input_t *input)
     { "rescue", tcp_test_tamper_rescue },
     { "prr-safe-ack", tcp_test_tamper_prr_safe_ack },
     { "nosack-tail", tcp_test_tamper_nosack_tail },
+    { "recovery-app-data", tcp_test_tamper_recovery_app_data },
     { "rto", tcp_test_tamper_rto },
     { "rto-head", tcp_test_tamper_rto_head },
     { "dupack-run", tcp_test_tamper_dupack_run },
