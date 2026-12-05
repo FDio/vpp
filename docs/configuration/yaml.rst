@@ -224,21 +224,19 @@ Key                               Meaning
 *link-speed*                      Speed of the link, e.g. *100M*, *2.5G* or *10G*, if the
                                   driver can set it.
 *tag*                             Free text which is shown with the interface.
-*vrf*                             Table which the interface is bound to, by its name in *router.vrfs*, or *default*. Set
-                                  before the addresses.
+*vrf*                             Table which the interface is bound to, by its name in *router.vrfs*, or
+                                  *default*. It is applied before the addresses.
 *ip4*, *ip6*                      *address*, the primary address with its prefix length,
-                                  *secondary-addresses*, a list of more addresses, and *mtu* of the
-                                  protocol, up to the frame size minus the L2 header.
+                                  *sec-addrs*, a list of more addresses, and *mtu* of the
+                                  protocol, up to the frame size minus the L2 header. *ip4*
+                                  also has *proxy-arp*, which answers ARP requests for the
+                                  ranges of *router.ip4*, and *directed-broadcast*, which
+                                  forwards IP directed broadcasts. *ip6* also has *nd-proxy*,
+                                  IPv6 addresses for which the interface answers neighbor
+                                  solicitations.
 *unnumbered*                      Interface whose addresses are used.
 *mpls*                            *enable* accepts and forwards MPLS, needs the table 0 of
                                   *router.mpls*, and *mtu* of MPLS.
-*proxy-arp*                       Answer ARP requests for the ranges of the
-                                  *router.ip4* has.
-*directed-broadcast*              Forward IP directed broadcasts.
-*ip6-nd-proxy*                    IPv6 addresses for which the interface answers
-                                  neighbor solicitations.
-*reassembly*                      *ip4* and *ip6*, the families whose fragments
-                                  are reassembled.
 *urpf*                            Reverse path check, *rx* and *tx* of *ip4* and
                                   *ip6*: *strict*, *loose* or *off*.
 ================================  ============================================================
@@ -287,9 +285,21 @@ interface or both, and *via-vrf* looks the next hop up in another VRF.
 several, and *action* (*drop*, *unreachable*, *prohibit* or *local*) replaces
 the next hop. *local-label* gives the MPLS label which resolves to the route.
 
+*multicast* of *ip4* and *ip6* is a list of multicast routes, each with a *group*,
+an address or a prefix, and optionally a *source* for a route of a single source.
+*accept-from* are the interfaces which the packets are accepted from, the RPF check,
+*forward-to* the interfaces they are replicated to, *local* also delivers them to
+VPP and *rpf-id* is the RPF id of the route.
+*preference* of a path makes the paths with the lowest value the ones which are
+used, the others take over when they are unresolved, e.g. a floating static
+route. *lookup-vrf* continues the lookup in the table of another VRF instead of
+giving a next hop, to leak the routes of the VRF, and *resolve* (*host* or
+*attached*) resolves the next hop address with a host route or an attached
+prefix.
+
 The tables have settings of their own: *flow-hash* gives the fields hashed to
 select a path, and *proxy-arp* of *ip4* the IPv4 ranges answered by the
-interfaces with *proxy-arp: true*.
+interfaces with *proxy-arp: true* in their *ip4*.
 
 .. code-block:: yaml
 
@@ -306,10 +316,6 @@ The MPLS table 0 is created when an interface or a route needs it.
 
 *neighbors* gives the *limit*, *age* in minutes and *recycle* of the ARP table
 (*ip4*) and the IPv6 neighbor table (*ip6*), and the *static* entries of both.
-The *reassembly* section is not part of *router*. It gives the *timeout-ms*,
-*max-reassemblies*, *max-length* and *expire-walk-interval-ms* of the full
-reassembly of *ip4* and *ip6*, which the interfaces enable with their
-*reassembly* key.
 
 .. code-block:: yaml
 
@@ -320,7 +326,7 @@ reassembly of *ip4* and *ip6*, which the interfaces enable with their
       neighbors:
         ip4: { limit: 10000 }
         static:
-          - { ip: 10.0.0.2, mac: 02:fe:00:00:00:02, interface: lo0 }
+          - { ip: 10.0.0.2, mac-address: 02:fe:00:00:00:02, interface: lo0 }
 
 Restrictions
 ============

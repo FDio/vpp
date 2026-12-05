@@ -26,6 +26,7 @@ from vpp_ip_route import (
 from vpp_mpls_tunnel_interface import VppMPLSTunnelInterface
 from vpp_papi import VppEnum
 from config import config
+from vpp_yaml_testcase import VppYamlTestCase, VppYamlBadConfigTestCase
 
 import scapy.compat
 from scapy.packet import Raw
@@ -2972,6 +2973,51 @@ class TestMPLSL2(VppTestCase):
         self.vapi.sw_interface_set_l2_bridge(
             rx_sw_if_index=self.pg1.sw_if_index, bd_id=1, enable=0
         )
+
+
+class TestMplsYamlConfig(VppYamlTestCase):
+    """router.mpls of a YAML config: tables, routes and the MPLS of interfaces"""
+
+    @classmethod
+    def yaml_sections(cls):
+        return """
+interfaces:
+  lo0:
+    type: loopback
+    state: up
+    ip4: { address: 10.0.0.1/24 }
+    mpls: { enable: true, mtu: 1400 }
+router:
+  mpls:
+    tables: { 0: { name: default } }
+    static:
+      600: { via: 10.0.0.2, interface: lo0, labels: [700] }
+  neighbors:
+    static:
+      - { ip: 10.0.0.2, mac-address: 02:fe:00:00:00:02, interface: lo0 }
+"""
+
+    def test_yaml_config(self):
+        """MPLS is enabled with its MTU and the static route swaps the label"""
+        self.assertIn("MPLS enabled", self.vapi.cli("show mpls interface"))
+        lo0 = [d for d in self.vapi.sw_interface_dump() if d.interface_name == "lo0"]
+        self.assertEqual(lo0[0].mtu[3], 1400)
+        out = self.vapi.cli("show mpls fib 600")
+        self.assertIn("700", out)
+        self.assertIn("10.0.0.2", out)
+
+
+class TestMplsYamlConfigErrors(VppYamlBadConfigTestCase):
+    """the errors of router.mpls"""
+
+    def test_yaml_config_errors(self):
+        """a route without a next hop"""
+        marker = b"via or action is required"
+        text = (
+            "interfaces: { lo0: { type: loopback } }\n"
+            "router: { mpls: { static: { 601: { interface: lo0 } } } }\n"
+        )
+        self.assertIn(marker, self.start_until(text, marker))
 
 
 if __name__ == "__main__":

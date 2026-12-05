@@ -269,7 +269,7 @@ vnet_interface_config_check_mode (vnet_interface_config_t *c, u32 sw_if_index)
   u32 flags = 0;
   const char *name = 0;
 
-  if (c->type.variant && !name && (c->type.variant->flags & VNET_INTERFACE_CONFIG_L3_ONLY))
+  if (c->type.variant && (c->type.variant->flags & VNET_INTERFACE_CONFIG_L3_ONLY))
     {
       flags = VNET_INTERFACE_CONFIG_L3_ONLY;
       name = c->type.variant->name;
@@ -324,13 +324,21 @@ vnet_interface_config_set (vlib_main_t *vm, vnet_interface_config_t *c, u32 sw_i
   if (c->tag)
     vnet_set_sw_interface_tag (vnm, format (0, "%v%c", c->tag, 0), sw_if_index);
 
-  /* the keys of the link come first, the ones of the layers above it depend on them */
-  for (int link = 1; link >= 0; link--)
+  /* the keys of the link come first, the ones of the layers above it depend on them, the
+     ones which bind the interface to tables before the ones which add addresses */
+  for (int pass = 0; pass < 3; pass++)
     vec_foreach (e, c->extensions)
       {
 	vnet_interface_config_extension_fn_t *fn = e->variant->opaque;
+	u32 flags = e->variant->flags;
+	int e_pass = 2;
 
-	if (!!(e->variant->flags & VNET_INTERFACE_CONFIG_LINK) != link)
+	if (flags & VNET_INTERFACE_CONFIG_LINK)
+	  e_pass = 0;
+	else if (flags & VNET_INTERFACE_CONFIG_BIND)
+	  e_pass = 1;
+
+	if (e_pass != pass)
 	  continue;
 
 	if ((err = fn (vm, sw_if_index, e->data)))

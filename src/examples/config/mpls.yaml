@@ -1,0 +1,58 @@
+# MPLS label switching, started with 'vpp -c mpls.yaml'. VPP is a label
+# switching router between two neighbors, which are given as static ARP
+# entries, so nothing has to be connected for the routes to show up in the
+# tables. The neighbors are the two ends of a link of the loopbacks, lo0 is
+# the side towards the ingress and lo1 the side towards the egress.
+#
+# Packets with the label 100 are swapped to 200 and sent to 10.1.0.2, those
+# with 101 are popped, which is the penultimate hop pop, and sent to
+# 10.1.0.3 as they are. IPv4 packets for 192.0.2.0/24 get the labels 300 and
+# 400 pushed and are sent to 10.1.0.2.
+#
+# 'show mpls fib' and 'show ip fib 192.0.2.0/24' show the result. MPLS has
+# to be enabled on the interfaces and needs the table 0 of router.mpls.
+
+router:
+  mpls:
+    tables:
+      0:
+        name: default
+    static:
+      100:
+        via: 10.1.0.2
+        interface: lo1
+        labels: [200]
+      101:
+        via: 10.1.0.3
+        interface: lo1
+  ip4:
+    static:
+      192.0.2.0/24:
+        via: 10.1.0.2
+        interface: lo1
+        labels: [300, 400]
+  neighbors:
+    static:
+      - ip: 10.1.0.2
+        mac-address: 02:fe:00:00:01:02
+        interface: lo1
+      - ip: 10.1.0.3
+        mac-address: 02:fe:00:00:01:03
+        interface: lo1
+
+interfaces:
+  lo0:
+    type: loopback
+    state: up
+    ip4:
+      address: 10.0.0.1/24
+    mpls:
+      enable: true
+
+  lo1:
+    type: loopback
+    state: up
+    ip4:
+      address: 10.1.0.1/24
+    mpls:
+      enable: true

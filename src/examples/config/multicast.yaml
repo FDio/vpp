@@ -1,0 +1,81 @@
+# Multicast routes, started with 'vpp -c multicast.yaml'. VPP replicates the
+# packets of a multicast group to the interfaces of the route, which has the
+# interface the packets are accepted from, the RPF check, and the interfaces
+# they are forwarded to. The hosts are network namespaces, create them first:
+#
+#   ip netns add source
+#   ip netns add recv1
+#   ip netns add recv2
+#
+# The route of the group 232.1.1.1 of the source 10.1.0.2 accepts the packets
+# from tap0 and sends a copy to tap1 and to tap2. Packets of the group which
+# come from another interface or another source do not match the route and
+# are dropped. The route of the IPv6 group ff0e::1 has no source, it matches
+# the packets of any source, and 'local' also delivers them to VPP.
+#
+# 'show ip mfib' and 'show ip6 mfib' show the routes and the replication.
+# The receivers need a route for the group, e.g.
+#
+#   ip netns exec recv1 ip route add 224.0.0.0/4 dev vpp1
+#   ip netns exec source ip route add 224.0.0.0/4 dev vpp0
+#
+# and the source then sends with e.g.
+#
+#   ip netns exec source ping -t 5 232.1.1.1
+
+router:
+  ip4:
+    multicast:
+      - group: 232.1.1.1/32
+        source: 10.1.0.2
+        accept-from: [tap0]
+        forward-to: [tap1, tap2]
+  ip6:
+    multicast:
+      - group: ff0e::1/128
+        accept-from: [tap0]
+        forward-to: [tap1, tap2]
+        local: true
+
+interfaces:
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        namespace: source
+        ip4: 10.1.0.2/24
+        ip6: 2001:db8:1::2/64
+    state: up
+    ip4:
+      address: 10.1.0.1/24
+    ip6:
+      address: 2001:db8:1::1/64
+
+  tap1:
+    type: tap
+    tap:
+      host:
+        name: vpp1
+        namespace: recv1
+        ip4: 10.2.0.2/24
+        ip6: 2001:db8:2::2/64
+    state: up
+    ip4:
+      address: 10.2.0.1/24
+    ip6:
+      address: 2001:db8:2::1/64
+
+  tap2:
+    type: tap
+    tap:
+      host:
+        name: vpp2
+        namespace: recv2
+        ip4: 10.3.0.2/24
+        ip6: 2001:db8:3::2/64
+    state: up
+    ip4:
+      address: 10.3.0.1/24
+    ip6:
+      address: 2001:db8:3::1/64

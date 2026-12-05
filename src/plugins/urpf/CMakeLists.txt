@@ -14,6 +14,7 @@
 add_vpp_plugin(urpf
   SOURCES
   urpf.c
+  config.c
   urpf_api.c
   ip4_urpf.c
   ip6_urpf.c

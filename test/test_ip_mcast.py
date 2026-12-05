@@ -15,6 +15,7 @@ from vpp_ip_route import (
 from vpp_gre_interface import VppGreInterface
 from vpp_papi import VppEnum
 from config import config
+from vpp_yaml_testcase import VppYamlTestCase, VppYamlBadConfigTestCase
 
 from scapy.packet import Raw
 from scapy.layers.l2 import Ether, GRE
@@ -1354,6 +1355,102 @@ class TestIPMcast(VppTestCase):
         self.verify_capture_ip4(self.pg2, tx)
         self.verify_capture_ip4(self.pg3, tx)
         self.pg0.assert_nothing_captured(remark="IP multicast packets forwarded on PG0")
+
+
+class TestIPMcastYamlConfig(VppYamlTestCase):
+    """the multicast routes of a YAML config"""
+
+    @classmethod
+    def yaml_sections(cls):
+        return """
+router:
+  ip4:
+    multicast:
+      - group: 232.1.1.1/32
+        source: 10.0.0.5
+        accept-from: [lo0]
+        forward-to: [lo1, lo2]
+        local: true
+      - group: 239.0.0.0/8
+        rpf-id: 7
+        forward-to: [lo2]
+      - group: 224.9.0.0/16
+        forward-to: [lo1]
+  ip6:
+    multicast:
+      - group: ff0e::1/128
+        accept-from: [lo0]
+        forward-to: [lo1]
+  vrfs:
+    red:
+      table-id: 10
+      ip4:
+        multicast:
+          - group: 232.2.2.2/32
+            accept-from: [lo3]
+            forward-to: [lo3]
+interfaces:
+  lo0: { type: loopback, state: up }
+  lo1: { type: loopback, state: up }
+  lo2: { type: loopback, state: up }
+  lo3: { type: loopback, state: up, vrf: red }
+"""
+
+    def mfib_entries(self, cmd):
+        """the text of the entries of the output of a show command, by their heads"""
+        entries = {}
+        head = None
+        for line in self.vapi.cli(cmd).split("\n"):
+            if line.startswith("("):
+                head = line.split("):")[0] + ")"
+                entries[head] = ""
+            elif head:
+                entries[head] += line + "\n"
+        return entries
+
+    def test_yaml_config(self):
+        """(S,G) and (*,G) routes of the default VRF, of IPv6 and of a VRF"""
+        e = self.mfib_entries("show ip mfib")
+        out = e["(10.0.0.5, 232.1.1.1/32)"]
+        self.assertIn("lo0: Accept", out)
+        self.assertIn("lo1: Forward", out)
+        self.assertIn("lo2: Forward", out)
+        self.assertIn("has-local", out)
+        self.assertIn("RPF-ID:7", e["(*, 239.0.0.0/8)"])
+        self.assertIn("lo2: Forward", e["(*, 239.0.0.0/8)"])
+        self.assertIn("lo1: Forward", e["(*, 224.9.0.0/16)"])
+
+        e = self.mfib_entries("show ip6 mfib")
+        self.assertIn("lo0: Accept", e["(*, ff0e::1/128)"])
+        self.assertIn("lo1: Forward", e["(*, ff0e::1/128)"])
+
+        e = self.mfib_entries("show ip mfib table 10")
+        self.assertIn("lo3: Accept,Forward", e["(*, 232.2.2.2/32)"])
+
+
+class TestIPMcastYamlConfigErrors(VppYamlBadConfigTestCase):
+    """the errors of the multicast routes"""
+
+    def test_yaml_config_errors(self):
+        """routes which do not fit"""
+        base = "interfaces:\n  lo0: { type: loopback }\n"
+        cases = [
+            (
+                "{ group: 232.1.1.0/24, source: 10.0.0.5, forward-to: [lo0] }",
+                b"the group of a route with a source is an address",
+            ),
+            (
+                "{ group: 232.1.1.1/32, forward-to: [nosuch] }",
+                b"interface nosuch does not exist",
+            ),
+            (
+                "{ group: ff0e::1/128, forward-to: [lo0] }",
+                b"not an IPv4 group",
+            ),
+        ]
+        for route, marker in cases:
+            text = base + "router:\n  ip4:\n    multicast:\n      - " + route + "\n"
+            self.assertIn(marker, self.start_until(text, marker))
 
 
 if __name__ == "__main__":

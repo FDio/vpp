@@ -62,6 +62,10 @@ typedef clib_error_t *(vnet_interface_config_extension_fn_t) (vlib_main_t *vm, u
 /* the key sets up the link, it is applied before the keys of the other extensions */
 #define VNET_INTERFACE_CONFIG_LINK (1 << 2)
 
+/* the key binds the interface to tables, it is applied after the keys of the link and
+   before the other keys, which can not change the tables once the interface has addresses */
+#define VNET_INTERFACE_CONFIG_BIND (1 << 3)
+
 /* keys added to interfaces by modules, the apply function is the opaque of
    the variant; they are applied after the frame size and before the state, in the
    order of the config */

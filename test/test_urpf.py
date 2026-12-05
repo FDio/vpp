@@ -4,6 +4,7 @@ import unittest
 
 from framework import VppTestCase
 from asfframework import VppTestRunner
+from vpp_yaml_testcase import VppYamlTestCase
 
 from scapy.packet import Raw
 from scapy.layers.l2 import Ether
@@ -373,6 +374,26 @@ class TestURPF(VppTestCase):
             af=e.vl_api_address_family_t.ADDRESS_IP6,
             sw_if_index=self.loop2.sw_if_index,
         )
+
+
+@unittest.skipIf("urpf" in config.excluded_plugins, "Exclude URPF plugin tests")
+class TestURPFYamlConfig(VppYamlTestCase):
+    """the urpf key of the interfaces of a YAML config"""
+
+    @classmethod
+    def yaml_sections(cls):
+        return """
+interfaces:
+  lo0:
+    type: loopback
+    state: up
+    urpf: { ip4: { rx: strict }, ip6: { rx: loose } }
+"""
+
+    def test_urpf(self):
+        features = self.vapi.cli("show interface features lo0")
+        self.assertIn("ip4-rx-urpf-strict", features)
+        self.assertIn("ip6-rx-urpf-loose", features)
 
 
 if __name__ == "__main__":
