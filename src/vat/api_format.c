@@ -2210,7 +2210,7 @@ help (vat_main_t * vam)
 
       hs = hash_get_mem (vam->help_by_name, name);
       if (hs)
-	print (vam->ofp, "usage: %s %s", name, hs[0]);
+	print (vam->ofp, "usage: %s %s", name, (char *) hs[0]);
       else if (vat_api_msg_exists ((char *) name))
 	vat_api_msg_help (vam, (char *) name);
       else
