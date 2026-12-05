@@ -1560,8 +1560,9 @@ vnet_rename_interface (vnet_main_t * vnm, u32 hw_if_index, char *new_name)
   vlib_main_t *vm = vnm->vlib_main;
   vnet_hw_interface_t *hw;
   vnet_device_class_t *dev_class;
-  u8 *old_name;
+  u8 *old_name, *name;
   clib_error_t *error = 0;
+  uword *p;
 
   hw = vnet_get_hw_interface (vnm, hw_if_index);
   if (!hw)
@@ -1571,10 +1572,17 @@ vnet_rename_interface (vnet_main_t * vnm, u32 hw_if_index, char *new_name)
 				hw_if_index);
     }
 
-  old_name = hw->name;
+  name = format (0, "%s", new_name);
+  p = hash_get_mem (im->hw_interface_by_name, name);
+  if (p && p[0] != hw_if_index)
+    {
+      vec_free (name);
+      return clib_error_return_code (0, VNET_ERR_ENTRY_ALREADY_EXISTS, 0,
+				     "interface name '%s' is already in use", new_name);
+    }
 
-  /* set new hw->name */
-  hw->name = format (0, "%s", new_name);
+  old_name = hw->name;
+  hw->name = name;
 
   /* remove the old name to hw_if_index mapping and install the new one */
   hash_unset_mem (im->hw_interface_by_name, old_name);
