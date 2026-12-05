@@ -1,0 +1,26 @@
+# Tun interfaces, started with 'vpp -c tun.yaml'. A tun interface has the
+# settings of a tap interface, but it carries IP packets without an Ethernet
+# header, so it has no MAC address and is not in a bridge. It is the way for
+# an application which has a tun device, e.g. a VPN daemon or a routing
+# daemon, to send and receive packets of VPP.
+#
+# After the start the host has the interface tun0 with 10.30.0.2/24 and
+# 2001:db8:30::2/64, and VPP is 10.30.0.1 and 2001:db8:30::1:
+#
+#   ping 10.30.0.1
+#   ping 2001:db8:30::1
+
+interfaces:
+  tun0:
+    type: tun
+    tun:
+      host:
+        name: tun0
+        mtu: 1500
+        ip4: 10.30.0.2/24
+        ip6: 2001:db8:30::2/64
+    state: up
+    ip4:
+      address: 10.30.0.1/24
+    ip6:
+      address: 2001:db8:30::1/64
