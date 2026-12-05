@@ -1,0 +1,22 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "62b96792_d080b7b9",
+        "filename": "src/vnet/ip/ip4_forward.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 1488,
+      "author": {
+        "id": 3412
+      },
+      "writtenOn": "2026-12-05T04:48:49Z",
+      "side": 1,
+      "message": "Agreed. Patch set 2 removes the runtime check and fixes the producer instead: adj-midchain-tx clears [VLIB_TX] when the midchain is stacked on a receive DPO. This ASSERT only runs in debug images to catch violations of the contract. Thanks!",
+      "parentUuid": "450e2a25_b561bcbc",
+      "revId": "22c43b8d6d08906aec9936e7e98950bd69f61aab",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
