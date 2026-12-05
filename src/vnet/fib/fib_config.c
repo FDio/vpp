@@ -45,7 +45,7 @@ typedef struct
 /* the router section, for the names of VRFs */
 static fib_router_config_t *fib_router_config;
 
-u32
+__clib_export u32
 fib_router_vrf_table_id (const u8 *name)
 {
   fib_router_vrf_config_t *v;

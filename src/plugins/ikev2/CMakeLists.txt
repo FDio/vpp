@@ -24,6 +24,7 @@ add_vpp_plugin(ikev2
   ikev2.c
   ikev2_api.c
   ikev2_cli.c
+  ikev2_config.c
   ikev2_crypto.c
   ikev2_format.c
   ikev2_payload.c
