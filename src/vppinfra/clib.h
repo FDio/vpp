@@ -71,6 +71,8 @@
 
 /* Make a string from the macro's argument */
 #define CLIB_STRING_MACRO(x) #x
+/* the expansion of macro x as a string, e.g. CLIB_STRINGIFY (FOO_SIZE) */
+#define CLIB_STRINGIFY(x) CLIB_STRING_MACRO (x)
 
 #define CLIB_STRING_ARRAY(...)                                                \
   (char *[]) { __VA_ARGS__, 0 }

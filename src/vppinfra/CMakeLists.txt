@@ -69,6 +69,7 @@ set(VPPINFRA_SRCS
   cli.c
   cli_output.c
   cli_types.c
+  config_schema.c
   cpu.c
   devicetree.c
   dlmalloc.c
@@ -154,6 +155,7 @@ set(VPPINFRA_HEADERS
   clib_error.h
   clib.h
   cli.h
+  config_schema.h
   cpu.h
   crc32.h
   crypto/sha2.h
@@ -293,6 +295,7 @@ if(VPP_BUILD_VPPINFRA_TESTS)
     heap
     interrupt
     cli
+    config_schema
     json
     longjmp
     macros
