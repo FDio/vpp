@@ -138,6 +138,8 @@ add_vpp_library(vlib
   api/memclnt_api.c
   api/vlib_api_cli.c
   api/vlib_api.c
+  api/config.c
+  config.c
 
   MULTIARCH_SOURCES
   buffer_funcs.c

@@ -18,6 +18,7 @@
 #include <vlib/vlib.h>
 
 #include <vlib/threads.h>
+#include <vlib/unix/unix.h>
 
 #include <vlib/stats/stats.h>
 
@@ -405,6 +406,15 @@ vlib_thread_init (vlib_main_t * vm)
 	      tr->coremask = clib_bitmap_set (tr->coremask, c, 1);
 	    }
 	}
+
+      /* an order of the cpus is given by the config, or ascending */
+      if (tr->cpus == 0)
+	{
+	  uword c;
+
+	  clib_bitmap_foreach (c, tr->coremask)
+	    vec_add1 (tr->cpus, c);
+	}
     }
 
   clib_bitmap_free (avail_cpu);
@@ -457,7 +467,12 @@ vlib_worker_thread_init (vlib_worker_thread_t * w)
 
   clib_mem_set_heap (w->thread_mheap);
 
-  if (vec_len (tm->thread_prefix) && w->registration->short_name)
+  if (w->registration->name_prefix)
+    {
+      w->name = format (0, "%v_%d%c", w->registration->name_prefix, w->instance_id, '\0');
+      vlib_set_thread_name ((char *) w->name);
+    }
+  else if (vec_len (tm->thread_prefix) && w->registration->short_name)
     {
       w->name = format (0, "%v_%s_%d%c", tm->thread_prefix,
 			w->registration->short_name, w->instance_id, '\0');
@@ -590,7 +605,12 @@ start_workers (vlib_main_t * vm)
   w->elog_track.name = "main thread";
   elog_track_register (vlib_get_elog_main (), &w->elog_track);
 
-  if (vec_len (tm->thread_prefix))
+  if (tm->main_name)
+    {
+      w->name = format (0, "%v%c", tm->main_name, '\0');
+      vlib_set_thread_name ((char *) w->name);
+    }
+  else if (vec_len (tm->thread_prefix))
     {
       w->name = format (0, "%v_main%c", tm->thread_prefix, '\0');
       vlib_set_thread_name ((char *) w->name);
@@ -838,14 +858,15 @@ start_workers (vlib_main_t * vm)
 	}
       else
 	{
-	  uword c;
-          clib_bitmap_foreach (c, tr->coremask)  {
-            w = vlib_worker_threads + worker_thread_index++;
-	    err = vlib_launch_thread_int (vlib_worker_thread_bootstrap_fn,
-					  w, c);
-	    if (err)
-	      clib_unix_error ("%U, thread %s init on cpu %d failed",
-			       format_clib_error, err, tr->name, c);
+	  u32 *c;
+
+	  vec_foreach (c, tr->cpus)
+	    {
+	      w = vlib_worker_threads + worker_thread_index++;
+	      err = vlib_launch_thread_int (vlib_worker_thread_bootstrap_fn, w, *c);
+	      if (err)
+		clib_unix_error ("%U, thread %s init on cpu %d failed", format_clib_error, err,
+				 tr->name, *c);
 	    }
 	}
     }
@@ -1288,6 +1309,225 @@ error:
 }
 
 VLIB_EARLY_CONFIG_FUNCTION (cpu_config, "cpu");
+
+/* the threads section of a YAML config */
+
+typedef struct
+{
+  u8 *name;
+  u32 cpu;
+} threads_main_config_t;
+
+typedef struct
+{
+  u8 *name_prefix;
+  u32 count, skip_cpus;
+  u32 *cpus;
+} threads_workers_config_t;
+
+typedef struct
+{
+  u32 policy, priority;
+} threads_scheduler_config_t;
+
+typedef struct
+{
+  u8 pin, relative;
+  f64 barrier_timeout;
+  threads_main_config_t main;
+  threads_workers_config_t workers;
+  threads_scheduler_config_t scheduler;
+} threads_config_t;
+
+static const clib_config_choice_t sched_policy_config_choices[] = {
+#define _(v, f, s) { s, SCHED_POLICY_##f },
+  foreach_sched_policy
+#undef _
+  {},
+};
+
+static clib_config_field_t threads_main_config_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("cpu", threads_main_config_t, cpu, clib_config_type_uint, .absent_is_ones = 1,
+		     .help = "cpu of the main thread"),
+  CLIB_CONFIG_VALUE ("name", threads_main_config_t, name, clib_config_type_string,
+		     .def = "vpp_main", .help = "name of the main thread, 15 characters at most"));
+
+static clib_config_field_t threads_workers_config_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("count", threads_workers_config_t, count, clib_config_type_uint,
+		     .help = "number of workers, placed on the first free cpus"),
+  CLIB_CONFIG_VALUE ("skip-cpus", threads_workers_config_t, skip_cpus, clib_config_type_uint,
+		     .help = "cpus skipped when placing the workers, only with count"),
+  CLIB_CONFIG_VALUE ("cpus", threads_workers_config_t, cpus, clib_config_type_cpu_list,
+		     .help = "cpus of the workers in the order given, worker 0 runs on the first, "
+			     "e.g. 7,3,5-8, instead of count"),
+  CLIB_CONFIG_VALUE ("name-prefix", threads_workers_config_t, name_prefix, clib_config_type_string,
+		     .def = "vpp_wk",
+		     .help = "prefix of the names of the workers, which end with their number"));
+
+static clib_config_field_t threads_scheduler_config_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("policy", threads_scheduler_config_t, policy, clib_config_type_enum,
+		     .choices = sched_policy_config_choices, .absent_is_ones = 1,
+		     .help = "scheduling policy of the threads"),
+  CLIB_CONFIG_VALUE ("priority", threads_scheduler_config_t, priority, clib_config_type_uint,
+		     .absent_is_ones = 1, .help = "scheduling priority of the threads"));
+
+static clib_config_field_t threads_config_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_SECTION ("main", threads_config_t, main, threads_main_config_fields,
+		       .help = "the main thread"),
+  CLIB_CONFIG_SECTION ("workers", threads_config_t, workers, threads_workers_config_fields,
+		       .help = "the worker threads"),
+  CLIB_CONFIG_VALUE ("pin", threads_config_t, pin, clib_config_type_bool, .def = "true",
+		     .help = "pin the threads to cpus, false lets the OS place them"),
+  CLIB_CONFIG_VALUE ("relative", threads_config_t, relative, clib_config_type_bool,
+		     .help = "cpu numbers count within the cpus the process may use"),
+  CLIB_CONFIG_SECTION ("scheduler", threads_config_t, scheduler, threads_scheduler_config_fields,
+		       .help = "scheduling of the threads"),
+  CLIB_CONFIG_VALUE ("barrier-timeout", threads_config_t, barrier_timeout, clib_config_type_float,
+		     .help = "seconds waited for workers at a barrier"));
+
+static clib_error_t *
+threads_yaml_config_apply (vlib_main_t *vm, void *data)
+{
+  vlib_thread_main_t *tm = &vlib_thread_main;
+  vlib_thread_registration_t *tr, *workers_tr;
+  threads_workers_config_t *w = &((threads_config_t *) data)->workers;
+  threads_config_t *c = data;
+  uword *p;
+
+  tm->thread_registrations_by_name = hash_create_string (0, sizeof (uword));
+
+  tm->n_thread_stacks = 1; /* account for main thread */
+  tm->use_pthreads = !c->pin;
+  tm->cpu_translate = c->relative;
+  tm->main_lcore = c->main.cpu;
+  tm->skip_cores = c->workers.skip_cpus;
+  tm->sched_policy = c->scheduler.policy;
+  tm->sched_priority = c->scheduler.priority;
+  tm->main_name = vec_dup (c->main.name);
+  /* 0 is the default, other values are checked below */
+  if (c->barrier_timeout != 0)
+    barrier_sync_timeout = c->barrier_timeout;
+
+  for (tr = tm->next; tr; tr = tr->next)
+    hash_set_mem (tm->thread_registrations_by_name, tr->name, (uword) tr);
+
+  p = hash_get_mem (tm->thread_registrations_by_name, "workers");
+  if (p == 0)
+    return clib_error_return (0, "this VPP has no worker threads");
+  tr = workers_tr = (vlib_thread_registration_t *) p[0];
+  tr->name_prefix = vec_dup (w->name_prefix);
+
+  if (w->cpus && w->count)
+    return clib_error_return (0, "workers: count and cpus are both given");
+  if (w->cpus && w->skip_cpus)
+    return clib_error_return (0, "workers: skip-cpus cannot be used with cpus");
+  if (tr->count)
+    return clib_error_return (0, "workers are already configured");
+
+  if (w->cpus)
+    {
+      if (tm->main_lcore == ~0)
+	return clib_error_return (0, "main.cpu must be given when workers.cpus is");
+      tr->cpus = vec_dup (w->cpus);
+      tr->count = vec_len (tr->cpus);
+      for (u32 i = 0; i < tr->count; i++)
+	tr->coremask = clib_bitmap_set (tr->coremask, tr->cpus[i], 1);
+    }
+  else
+    {
+      if (tr->fixed_count)
+	return clib_error_return (0, "number of workers is not configurable");
+      tr->count = w->count;
+    }
+
+  if (barrier_sync_timeout <= 0)
+    return clib_error_return (0, "barrier-timeout must be greater than zero");
+
+  if (tm->skip_cores != 0 && tm->main_lcore == ~0)
+    return clib_error_return (0, "main.cpu must be given when workers.skip-cpus is");
+
+  if (tm->sched_priority != ~0)
+    {
+      if (tm->sched_policy == SCHED_FIFO || tm->sched_policy == SCHED_RR)
+	{
+	  u32 prio_max = sched_get_priority_max (tm->sched_policy);
+	  u32 prio_min = sched_get_priority_min (tm->sched_policy);
+	  if (tm->sched_priority > prio_max)
+	    tm->sched_priority = prio_max;
+	  if (tm->sched_priority < prio_min)
+	    tm->sched_priority = prio_min;
+	}
+      else
+	{
+	  return clib_error_return (
+	    0, "scheduling priority (%d) is not allowed for `normal` scheduling policy",
+	    tm->sched_priority);
+	}
+    }
+
+  for (tr = tm->next; tr; tr = tr->next)
+    {
+      tm->n_thread_stacks += tr->count;
+      tm->n_pthreads += tr->count * tr->use_pthreads;
+      tm->n_threads += tr->count * (tr->use_pthreads == 0);
+    }
+
+  if (tm->cpu_translate)
+    {
+      int cpu;
+
+      if (tm->main_lcore == ~0)
+	return clib_error_return (0, "main.cpu must be given when relative is set");
+
+      cpu = os_translate_cpu_to_affinity_bitmap (tm->main_lcore);
+      if (cpu == -1)
+	return clib_error_return (0, "cpu %u of main.cpu is not available in relative mode",
+				  tm->main_lcore);
+      tm->main_lcore = cpu;
+
+      if (workers_tr->cpus)
+	{
+	  clib_bitmap_free (workers_tr->coremask);
+	  workers_tr->coremask = 0;
+	  for (u32 i = 0; i < vec_len (workers_tr->cpus); i++)
+	    {
+	      cpu = os_translate_cpu_to_affinity_bitmap (workers_tr->cpus[i]);
+	      if (cpu == -1)
+		return clib_error_return (
+		  0, "cpu %u of workers.cpus is not available in relative mode",
+		  workers_tr->cpus[i]);
+	      workers_tr->cpus[i] = cpu;
+	      workers_tr->coremask = clib_bitmap_set (workers_tr->coremask, cpu, 1);
+	    }
+	}
+    }
+
+  return 0;
+}
+
+VLIB_YAML_CONFIG (threads_yaml_config, "threads", .is_early = 1, .replaces = "cpu",
+		  .fields = threads_config_fields, .data_size = sizeof (threads_config_t),
+		  .handler = threads_yaml_config_apply);
+
+/* the main core is needed before the main heap is created, errors in the
+   section are reported when it is applied */
+void
+vlib_threads_config_pre_heap (clib_yaml_doc_t *d, u32 node, u32 *main_core, u8 *relative)
+{
+  threads_config_t c = {};
+  clib_error_t *err;
+
+  *main_core = ~0;
+  *relative = 0;
+  if ((err = clib_config_decode (threads_config_fields, d, node, &c)))
+    clib_error_free (err);
+  else
+    {
+      *main_core = c.main.cpu;
+      *relative = c.relative;
+    }
+  clib_config_free (threads_config_fields, &c);
+}
 
   /*
    * Enforce minimum open time to minimize packet loss due to Rx overflow,

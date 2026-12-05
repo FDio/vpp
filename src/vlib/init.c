@@ -396,6 +396,22 @@ vlib_call_all_main_loop_exit_functions (vlib_main_t * vm)
     1 /* is_global */);
 }
 
+__clib_export clib_error_t *
+vlib_call_config_registration (vlib_main_t *vm, vlib_config_function_runtime_t *r)
+{
+  vlib_global_main_t *vgm = vlib_get_global_main ();
+
+  if (vgm->startup_config_is_yaml)
+    return vlib_config_yaml_call_registration (vm, r);
+
+  /* already called? */
+  if (hash_get (vgm->init_functions_called, r->function))
+    return 0;
+  hash_set1 (vgm->init_functions_called, r->function);
+
+  return r->function (vm, &r->input);
+}
+
 clib_error_t *
 vlib_call_all_config_functions (vlib_main_t * vm,
 				unformat_input_t * input, int is_early)
@@ -406,6 +422,9 @@ vlib_call_all_config_functions (vlib_main_t * vm,
   uword *hash = 0, *p;
   uword i;
 
+  if (vgm->startup_config_is_yaml)
+    return vlib_call_all_yaml_config_functions (vm, is_early);
+
   hash = hash_create_string (0, sizeof (uword));
   all = 0;
 
@@ -413,7 +432,9 @@ vlib_call_all_config_functions (vlib_main_t * vm,
 
   while (c)
     {
-      hash_set_mem (hash, c->name, vec_len (all));
+      /* sections of a YAML config only may have the name of a legacy one */
+      if (c->function)
+	hash_set_mem (hash, c->name, vec_len (all));
       vec_add1 (all, c);
       unformat_init (&c->input, 0, 0);
       c = c->next_registration;
@@ -444,15 +465,10 @@ vlib_call_all_config_functions (vlib_main_t * vm,
       c = all[i];
 
       /* Is this an early config? Are we doing early configs? */
-      if (is_early ^ c->is_early)
+      if (is_early ^ c->is_early || !c->function)
 	continue;
 
-      /* Already called? */
-      if (hash_get (vgm->init_functions_called, c->function))
-	continue;
-      hash_set1 (vgm->init_functions_called, c->function);
-
-      error = c->function (vm, &c->input);
+      error = vlib_call_config_registration (vm, c);
       if (error)
 	goto done;
     }

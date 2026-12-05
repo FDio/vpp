@@ -1020,6 +1020,83 @@ vlib_buffers_configure (vlib_main_t * vm, unformat_input_t * input)
 
 VLIB_EARLY_CONFIG_FUNCTION (vlib_buffers_configure, "buffers");
 
+/* the buffers section of a YAML config */
+
+/* the node of the entry for all nodes which are not given */
+#define VLIB_BUFFERS_NUMA_DEFAULT (~0U)
+
+typedef struct
+{
+  u32 node;
+  u32 buffers;
+} vlib_buffers_numa_config_t;
+
+typedef struct
+{
+  clib_mem_page_sz_t page_size;
+  u32 default_data_size;
+  u32 layout;
+  vlib_buffers_numa_config_t *per_numa;
+} vlib_buffers_config_t;
+
+STATIC_ASSERT (VLIB_BUFFER_DEFAULT_DATA_SIZE == 2048, "default data-size in buffers_config_fields");
+
+static clib_config_field_t buffers_numa_config_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("buffers", vlib_buffers_numa_config_t, buffers, clib_config_type_uint,
+		     .whole = 1, .help = "number of buffers, 0 for no buffers on the node"));
+
+static clib_config_field_t buffers_config_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("page-size", vlib_buffers_config_t, page_size, clib_config_type_page_size,
+		     .help = "page size of the buffer memory"),
+  CLIB_CONFIG_VALUE ("default-data-size", vlib_buffers_config_t, default_data_size,
+		     clib_config_type_uint, .def = "2048", .min = 1,
+		     .help = "size of the data area of a buffer"),
+  CLIB_CONFIG_VALUE ("layout", vlib_buffers_config_t, layout, clib_config_type_enum,
+		     .def = VLIB_BUFFER_NATURAL_ALIGN_DEFAULT ? "natural" : "packed",
+		     .choices =
+		       (clib_config_choice_t[]) {
+			 { "packed", VLIB_BUFFER_LAYOUT_PACKED },
+			 { "natural", VLIB_BUFFER_LAYOUT_NATURAL },
+			 {},
+		       },
+		     .help = "layout of the buffer metadata and data"),
+  CLIB_CONFIG_MAP (
+    "per-numa", vlib_buffers_config_t, per_numa, vlib_buffers_numa_config_t, node,
+    clib_config_type_uint, buffers_numa_config_fields,
+    .choices = (clib_config_choice_t[]) { { "default", VLIB_BUFFERS_NUMA_DEFAULT }, {} },
+    .scalar_key = "default", .max = VLIB_BUFFER_MAX_NUMA_NODES - 1,
+    .help = "number of buffers allocated on the numa nodes, by the numa node, default is for "
+	    "the nodes which are not given"));
+
+static clib_error_t *
+vlib_buffers_yaml_config_apply (vlib_main_t *vm, void *data)
+{
+  vlib_buffers_config_t *c = data;
+  vlib_buffers_numa_config_t *n;
+  vlib_buffer_main_t *bm;
+
+  vlib_buffer_main_alloc (vm);
+
+  bm = vm->buffer_main;
+  bm->log2_page_size = c->page_size;
+  bm->default_data_size = c->default_data_size;
+  bm->layout = c->layout;
+  memset (bm->buffers_per_numa, ~0, sizeof (bm->buffers_per_numa));
+
+  vec_foreach (n, c->per_numa)
+    {
+      if (n->node == VLIB_BUFFERS_NUMA_DEFAULT)
+	bm->default_buffers_per_numa = n->buffers;
+      else
+	bm->buffers_per_numa[n->node] = n->buffers;
+    }
+  return 0;
+}
+
+VLIB_YAML_CONFIG (vlib_buffers_yaml_config, "buffers", .is_early = 1, .replaces = "buffers",
+		  .fields = buffers_config_fields, .data_size = sizeof (vlib_buffers_config_t),
+		  .handler = vlib_buffers_yaml_config_apply);
+
 #if VLIB_BUFFER_ALLOC_FAULT_INJECTOR > 0
 u32
 vlib_buffer_alloc_may_fail (vlib_main_t * vm, u32 n_buffers)

@@ -32,8 +32,6 @@ VLIB_REGISTER_LOG_CLASS (api_log, static) = {
 
 socket_main_t socket_main;
 
-#define API_SOCKET_FILENAME "api.sock"
-
 always_inline clib_file_t *
 vl_api_registration_file (vl_api_registration_t *reg)
 {

@@ -278,6 +278,18 @@ typedef struct vlib_global_main_t
   /* startup config */
   u8 *startup_config;
 
+  /* startup_config is the text of a YAML config, read from this file */
+  u8 startup_config_is_yaml;
+  char *startup_config_file;
+
+  /* the YAML config while its sections are applied */
+  clib_yaml_doc_t *startup_config_doc;
+
+  /* sections applied in the main loop, and processes waiting for that */
+  vlib_config_function_runtime_t **config_main_loop_registrations;
+  u32 *config_applied_waiters;
+  u8 config_applied;
+
   /* post-mortem callbacks */
   void (**post_mortem_callbacks) (void);
 

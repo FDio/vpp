@@ -38,6 +38,13 @@ typedef struct vlib_thread_registration_
   int use_pthreads;
   u32 first_index;
   uword *coremask;
+
+  /* cpus of the threads in the order of the threads, from coremask if not
+     given by a YAML config */
+  u32 *cpus;
+
+  /* prefix of the thread names, ends with the instance, set by YAML config */
+  u8 *name_prefix;
 } vlib_thread_registration_t;
 
 #define VLIB_LOG2_THREAD_STACK_SIZE (21)
@@ -221,6 +228,9 @@ typedef struct
 
   /* Thread prefix name */
   u8 *thread_prefix;
+
+  /* name of the main thread, set by YAML config */
+  u8 *main_name;
 
   /* main thread lcore */
   u32 main_lcore;
@@ -468,5 +478,8 @@ vlib_thread_wakeup (clib_thread_index_t thread_index)
 	}
     }
 }
+
+/* reads the main core of the cpu section of a YAML config, ~0 if not given */
+void vlib_threads_config_pre_heap (clib_yaml_doc_t *d, u32 node, u32 *main_core, u8 *relative);
 
 #endif /* included_vlib_threads_h */

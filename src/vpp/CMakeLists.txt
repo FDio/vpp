@@ -134,11 +134,12 @@ install(FILES conf/80-vpp.conf DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/sysctl.d 
 
 
 ##############################################################################
-# minimal interactive startup.conf  - only if not present
+# minimal interactive config.yaml  - only if not present
 ##############################################################################
-if(NOT EXISTS ${CMAKE_BINARY_DIR}/startup.conf)
+if(NOT EXISTS ${CMAKE_BINARY_DIR}/config.yaml)
   configure_file(
-    ${CMAKE_CURRENT_SOURCE_DIR}/conf/startup.conf.in
-    ${CMAKE_BINARY_DIR}/startup.conf
+    ${CMAKE_CURRENT_SOURCE_DIR}/conf/config.yaml
+    ${CMAKE_BINARY_DIR}/config.yaml
+    COPYONLY
   )
 endif()

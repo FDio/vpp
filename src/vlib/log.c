@@ -915,3 +915,132 @@ log_config (vlib_main_t * vm, unformat_input_t * input)
 }
 
 VLIB_EARLY_CONFIG_FUNCTION (log_config, "logging");
+
+/* the logging section of a YAML config */
+
+typedef struct
+{
+  u8 *name;
+  vlib_log_level_t level, syslog_level, kmsg_level;
+  u32 rate_limit;
+} log_class_config_t;
+
+typedef struct
+{
+  vlib_log_level_t level, syslog_level, kmsg_level;
+} log_default_config_t;
+
+typedef struct
+{
+  u32 size, unthrottle_time;
+  log_default_config_t def;
+  vlib_log_timestamp_format_t timestamp;
+  u8 add_to_elog;
+  log_class_config_t *classes;
+} log_config_t;
+
+static const clib_config_choice_t log_level_config_choices[] = {
+#define _(uc, lc) { #lc, VLIB_LOG_LEVEL_##uc },
+  foreach_vlib_log_level
+#undef _
+  {},
+};
+
+static const clib_config_choice_t log_timestamp_config_choices[] = {
+#define _(uc, lc) { #lc, VLIB_LOG_TIMESTAMP_##uc },
+  foreach_vlib_log_timestamp_format
+#undef _
+  {},
+};
+
+#define _(n, m, ...)                                                                               \
+  CLIB_CONFIG_VALUE (n, log_class_config_t, m, clib_config_type_enum,                              \
+		     .choices = log_level_config_choices, .absent_is_ones = 1, __VA_ARGS__)
+static clib_config_field_t log_class_config_fields[] = CLIB_CONFIG_FIELDS (
+  _ ("level", level, .help = "lowest level of messages which are logged"),
+  _ ("syslog-level", syslog_level, .help = "lowest level of messages sent to syslog"),
+  _ ("kmsg-level", kmsg_level, .help = "lowest level of messages sent to the kernel log"),
+  CLIB_CONFIG_VALUE ("rate-limit", log_class_config_t, rate_limit, clib_config_type_uint,
+		     .absent_is_ones = 1, .help = "messages per second"));
+#undef _
+
+#define _(n, m, d, ...)                                                                            \
+  CLIB_CONFIG_VALUE (n, log_default_config_t, m, clib_config_type_enum, .def = d,                  \
+		     .choices = log_level_config_choices, __VA_ARGS__)
+static clib_config_field_t log_default_config_fields[] = CLIB_CONFIG_FIELDS (
+  _ ("level", level, "notice", .help = "lowest level of messages which are logged"),
+  _ ("syslog-level", syslog_level, "warn", .help = "lowest level of messages sent to syslog"),
+  _ ("kmsg-level", kmsg_level, "disabled",
+     .help = "lowest level of messages sent to the kernel log"));
+#undef _
+
+static clib_config_field_t log_config_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("size", log_config_t, size, clib_config_type_uint, .def = "512", .min = 1,
+		     .help = "number of messages kept"),
+  CLIB_CONFIG_VALUE ("unthrottle-time", log_config_t, unthrottle_time, clib_config_type_uint,
+		     .def = "3", .help = "seconds after which a rate limited class logs again"),
+  CLIB_CONFIG_SECTION ("default", log_config_t, def, log_default_config_fields,
+		       .help = "levels of the classes which are not configured"),
+  CLIB_CONFIG_VALUE ("timestamp", log_config_t, timestamp, clib_config_type_enum, .def = "uptime",
+		     .choices = log_timestamp_config_choices, .help = "timestamp of messages"),
+  CLIB_CONFIG_VALUE ("add-to-elog", log_config_t, add_to_elog, clib_config_type_bool,
+		     .help = "also add messages to the event log"),
+  CLIB_CONFIG_MAP ("class", log_config_t, classes, log_class_config_t, name,
+		   clib_config_type_string, log_class_config_fields,
+		   .help = "settings of log classes, keyed by the class name"));
+
+static clib_error_t *
+log_yaml_config_class (log_class_config_t *c)
+{
+  vlib_log_main_t *lm = &log_main;
+  vlib_log_class_config_t *cc;
+  char *name = (char *) format (0, "%v%c", c->name, 0);
+
+  if (lm->config_index_by_name == 0)
+    lm->config_index_by_name = hash_create_string (0, sizeof (uword));
+
+  if (hash_get_mem (lm->config_index_by_name, name))
+    {
+      clib_error_t *err = clib_error_return (0, "logging class '%s' already configured", name);
+      vec_free (name);
+      return err;
+    }
+
+  vec_add2 (lm->configs, cc, 1);
+  *cc = (vlib_log_class_config_t) {
+    .level = c->level,
+    .syslog_level = c->syslog_level,
+    .kmsg_level = c->kmsg_level,
+    .rate_limit = c->rate_limit,
+    .name = name,
+  };
+  hash_set_mem (lm->config_index_by_name, name, cc - lm->configs);
+  return 0;
+}
+
+static clib_error_t *
+log_config_apply (vlib_main_t *vm, void *data)
+{
+  vlib_log_main_t *lm = &log_main;
+  log_config_t *c = data;
+  log_class_config_t *cc;
+  clib_error_t *err;
+
+  lm->size = c->size;
+  log_size_validate (lm);
+  lm->unthrottle_time = c->unthrottle_time;
+  lm->default_log_level = c->def.level;
+  lm->default_syslog_log_level = c->def.syslog_level;
+  lm->default_kmsg_log_level = c->def.kmsg_level;
+  lm->timestamp_format = c->timestamp;
+  lm->add_to_elog = c->add_to_elog;
+
+  vec_foreach (cc, c->classes)
+    if ((err = log_yaml_config_class (cc)))
+      return err;
+  return 0;
+}
+
+VLIB_YAML_CONFIG (log_yaml_config, "logging", .is_early = 1, .replaces = "logging",
+		  .fields = log_config_fields, .data_size = sizeof (log_config_t),
+		  .handler = log_config_apply);

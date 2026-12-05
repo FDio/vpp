@@ -356,6 +356,9 @@ startup_config_process (vlib_main_t * vm,
       return 0;
     }
 
+  /* the commands may use what the YAML config creates, e.g. interfaces */
+  vlib_config_wait_until_applied (vm);
+
   unformat_init_vector (&in,
 			format (0, "exec %s", um->startup_config_filename));
 
@@ -659,6 +662,292 @@ unix_config (vlib_main_t * vm, unformat_input_t * input)
 ?*/
 VLIB_EARLY_CONFIG_FUNCTION (unix_config, "unix");
 
+/* the cli and process sections of a YAML config replace the unix section */
+typedef struct
+{
+  uword size;
+  u8 is_set;
+} unix_coredump_size_t;
+
+typedef struct
+{
+  u8 interactive, line_mode, banner, pager, plain_text_only;
+  u8 *listen, *prompt, *exec, *log;
+  u32 pager_buffer_limit, history_limit;
+} unix_cli_config_t;
+
+typedef struct
+{
+  u8 daemon, syslog, use_current_dir;
+  u8 *runtime_dir, *config_dir, *pidfile, *gid;
+  struct
+  {
+    unix_coredump_size_t size;
+    u8 full;
+  } coredump;
+} unix_process_config_t;
+
+static u8 *
+unix_config_cstring (u8 *v)
+{
+  return v ? format (0, "%v%c", v, 0) : 0;
+}
+
+static clib_error_t *
+unix_cli_config_apply (vlib_main_t *vm, void *data)
+{
+  unix_main_t *um = &unix_main;
+  unix_cli_config_t *c = data;
+
+  um->flags |=
+    (c->interactive ? UNIX_FLAG_INTERACTIVE : 0) | (c->plain_text_only ? UNIX_FLAG_NOCOLOR : 0);
+  um->cli_line_mode = c->line_mode;
+  um->cli_no_banner = !c->banner;
+  um->cli_no_pager = !c->pager;
+  um->cli_pager_buffer_limit = c->pager_buffer_limit;
+  um->cli_history_limit = c->history_limit;
+  um->cli_listen_socket.config = (char *) unix_config_cstring (c->listen);
+  um->startup_config_filename = unix_config_cstring (c->exec);
+
+  if (c->prompt)
+    vlib_unix_cli_set_prompt ((char *) unix_config_cstring (c->prompt));
+
+  if (c->log)
+    {
+      um->log_filename = unix_config_cstring (c->log);
+      um->log_fd = open ((char *) um->log_filename, O_CREAT | O_WRONLY | O_APPEND, 0644);
+      if (um->log_fd < 0)
+	{
+	  clib_warning ("couldn't open log '%s'\n", um->log_filename);
+	  um->log_fd = 0;
+	}
+      else
+	{
+	  u8 *lv = 0;
+	  lv = format (0, "%U: ***** Start: PID %d *****\n", format_timeval,
+		       NULL /* current bat-format */, 0 /* current bat-time */, getpid ());
+	  {
+	    int rv __attribute__ ((unused)) = write (um->log_fd, lv, vec_len (lv));
+	  }
+	  vec_free (lv);
+	}
+    }
+
+  return 0;
+}
+
+static clib_error_t *
+unix_process_config_apply (vlib_main_t *vm, void *data)
+{
+  vlib_global_main_t *vgm = vlib_get_global_main ();
+  unix_main_t *um = &unix_main;
+  unix_process_config_t *c = data;
+  clib_error_t *error = 0;
+  int pidfd = -1;
+
+  um->flags |= (c->daemon ? 0 : UNIX_FLAG_NODAEMON) | (c->syslog ? 0 : UNIX_FLAG_NOSYSLOG);
+  um->runtime_dir = unix_config_cstring (c->runtime_dir);
+  um->config_dir = unix_config_cstring (c->config_dir);
+  um->pidfile = unix_config_cstring (c->pidfile);
+
+  if (c->coredump.size.is_set)
+    {
+      const struct rlimit new_limit = { c->coredump.size.size, c->coredump.size.size };
+
+      if (0 != setrlimit (RLIMIT_CORE, &new_limit))
+	clib_unix_warning ("prlimit() failed");
+    }
+
+  if (c->coredump.full)
+    {
+      int fd;
+
+      fd = open ("/proc/self/coredump_filter", O_WRONLY);
+      if (fd >= 0)
+	{
+	  if (write (fd, "0x6f\n", 5) != 5)
+	    clib_unix_warning ("coredump filter write failed!");
+	  close (fd);
+	}
+      else
+	clib_unix_warning ("couldn't open /proc/self/coredump_filter");
+    }
+
+  if (c->gid)
+    {
+      unformat_input_t in;
+      gid_t gid;
+      int ok;
+
+      unformat_init_vector (&in, vec_dup (c->gid));
+      ok = unformat (&in, "%U", unformat_unix_gid, &gid);
+      unformat_free (&in);
+      if (!ok)
+	return clib_error_return (0, "unknown group '%v'", c->gid);
+      if (setegid (gid) == -1)
+	return clib_error_return_unix (0, "setegid");
+    }
+
+  if (c->use_current_dir)
+    {
+      char cwd[PATH_MAX];
+      if (getcwd (cwd, PATH_MAX))
+	{
+	  um->runtime_dir = format (um->runtime_dir, "%s%c", cwd, 0);
+	  if (um->config_dir == 0)
+	    um->config_dir = format (0, "%s%c", cwd, 0);
+	}
+    }
+
+  if (um->runtime_dir == 0)
+    {
+      uid_t uid = geteuid ();
+      if (uid == 00)
+	um->runtime_dir = format (0, "/run/%s%c", vlib_default_runtime_dir, 0);
+      else
+	um->runtime_dir = format (0, "/run/user/%u/%s%c", uid, vlib_default_runtime_dir, 0);
+    }
+
+  if (um->config_dir == 0)
+    um->config_dir = unix_default_config_dir ();
+
+  /* Ensure the runtime directory is created */
+  error = vlib_unix_recursive_mkdir ((char *) um->runtime_dir);
+  if (error)
+    return error;
+
+  if (chdir ((char *) um->runtime_dir) < 0)
+    return clib_error_return_unix (0, "chdir('%s')", um->runtime_dir);
+
+  error = setup_signal_handlers (um);
+  if (error)
+    return error;
+
+  if (um->pidfile)
+    {
+      if ((error = vlib_unix_validate_runtime_file (um, (char *) um->pidfile, &um->pidfile)))
+	return error;
+
+      if (((pidfd = open ((char *) um->pidfile, O_CREAT | O_WRONLY | O_TRUNC, 0644)) < 0))
+	{
+	  return clib_error_return_unix (0, "open");
+	}
+    }
+
+  if (!(um->flags & (UNIX_FLAG_INTERACTIVE | UNIX_FLAG_NOSYSLOG)))
+    {
+      openlog (vgm->name, LOG_CONS | LOG_PERROR | LOG_PID, LOG_DAEMON);
+      clib_error_register_handler (unix_error_handler, um);
+
+      if (!(um->flags & UNIX_FLAG_NODAEMON) && daemon (/* chdir to / */ 0,
+						       /* stdin/stdout/stderr -> /dev/null */
+						       0) < 0)
+	return clib_error_return (0, "daemon () fails");
+    }
+
+  if (pidfd >= 0)
+    {
+      u8 *lv = format (0, "%d", getpid ());
+      if (write (pidfd, (char *) lv, vec_len (lv)) != vec_len (lv))
+	{
+	  vec_free (lv);
+	  close (pidfd);
+	  return clib_error_return_unix (0, "write");
+	}
+      vec_free (lv);
+      close (pidfd);
+    }
+
+  um->unix_config_complete = 1;
+
+  return 0;
+}
+
+static u8 *
+unix_config_parse_coredump_size (const clib_config_field_t *f, u8 *text, void *dst, u32 size)
+{
+  unix_coredump_size_t *cs = dst;
+  u8 *err = 0;
+
+  if (vec_is_cstr (text, "unlimited"))
+    cs->size = RLIM_INFINITY;
+  else
+    err = clib_config_type_size.parse (f, text, &cs->size, sizeof (cs->size));
+
+  cs->is_set = err == 0;
+  return err;
+}
+
+static u8 *
+unix_config_format_coredump_size (u8 *s, const clib_config_field_t *f, void *src, u32 size)
+{
+  unix_coredump_size_t *cs = src;
+
+  if (cs->size == RLIM_INFINITY)
+    return format (s, "unlimited");
+  return clib_config_type_size.format (s, f, &cs->size, sizeof (cs->size));
+}
+
+static const clib_config_type_t unix_config_type_coredump_size = {
+  .name = "coredump-size",
+  .json_types = CLIB_CONFIG_JSON_STRING | CLIB_CONFIG_JSON_INTEGER,
+  .help = "'unlimited' or amount of memory, e.g. 512M",
+  .parse = unix_config_parse_coredump_size,
+  .format = unix_config_format_coredump_size,
+};
+
+#define _(n, m, t, ...)                                                                            \
+  CLIB_CONFIG_VALUE (n, unix_cli_config_t, m, clib_config_type_##t, __VA_ARGS__)
+static clib_config_field_t unix_cli_config_fields[] = CLIB_CONFIG_FIELDS (
+  _ ("listen", listen, string, .help = "socket path or address:port of the CLI"),
+  _ ("interactive", interactive, bool,
+     .help = "use stdin and stdout as a CLI, implies process.daemon: false"),
+  _ ("prompt", prompt, string, .help = "CLI prompt"),
+  _ ("line-mode", line_mode, bool, .help = "no character mode on CLI sessions"),
+  _ ("banner", banner, bool, .def = "true", .help = "show the banner on CLI sessions"),
+  _ ("plain-text-only", plain_text_only, bool, .help = "no colors in the output"),
+  _ ("pager", pager, bool, .def = "true", .help = "page the output on CLI sessions"),
+  _ ("pager-buffer-limit", pager_buffer_limit, uint, .def = "100000",
+     .help = "lines kept by the pager, 0 disables it"),
+  _ ("history-limit", history_limit, uint, .def = "50",
+     .help = "commands kept in the history, 0 disables it"),
+  _ ("exec", exec, string, .help = "file with CLI commands run at startup"),
+  _ ("log", log, string, .help = "file where the CLI commands are logged"));
+#undef _
+
+STATIC_ASSERT (UNIX_CLI_DEFAULT_PAGER_LIMIT == 100000 && UNIX_CLI_DEFAULT_HISTORY == 50,
+	       "defaults in unix_cli_config_fields");
+
+static clib_config_field_t unix_coredump_config_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("size", typeof (((unix_process_config_t *) 0)->coredump), size,
+		     unix_config_type_coredump_size, .help = "maximum size of a core file"),
+  CLIB_CONFIG_VALUE ("full", typeof (((unix_process_config_t *) 0)->coredump), full,
+		     clib_config_type_bool, .help = "dump all mapped memory in a core file"));
+
+#define _(n, m, t, ...)                                                                            \
+  CLIB_CONFIG_VALUE (n, unix_process_config_t, m, clib_config_type_##t, __VA_ARGS__)
+static clib_config_field_t unix_process_config_fields[] = CLIB_CONFIG_FIELDS (
+  _ ("daemon", daemon, bool, .def = "true", .help = "run in the background"),
+  _ ("syslog", syslog, bool, .def = "true", .help = "send messages to syslog"),
+  _ ("pidfile", pidfile, string, .help = "file where the pid is written"),
+  _ ("gid", gid, string, .help = "group name or id to run as"),
+  _ ("runtime-dir", runtime_dir, string, .help = "directory of runtime files"),
+  _ ("use-current-dir", use_current_dir, bool, .help = "use the current directory as runtime-dir"),
+  _ ("config-dir", config_dir, string, .help = "directory of configuration files"),
+  CLIB_CONFIG_SECTION ("coredump", unix_process_config_t, coredump, unix_coredump_config_fields,
+		       .help = "core files"));
+#undef _
+
+VLIB_YAML_CONFIG (unix_cli_yaml_config, "cli", .is_early = 1, .replaces = "unix",
+		  .fields = unix_cli_config_fields, .data_size = sizeof (unix_cli_config_t),
+		  .handler = unix_cli_config_apply);
+
+/* the interactive CLI decides whether the process runs as a daemon */
+VLIB_YAML_CONFIG (unix_process_yaml_config, "process", .is_early = 1, .replaces = "unix",
+		  .fields = unix_process_config_fields, .data_size = sizeof (unix_process_config_t),
+		  .handler = unix_process_config_apply,
+		  .apply_after = (const char *[]) { "cli", 0 });
+
 static clib_error_t *
 unix_exit (vlib_main_t * vm)
 {
@@ -747,13 +1036,34 @@ vlib_unix_main (int argc, char *argv[], u8 *startup_config)
   elog_init (vgm->elog_main, vgm->configured_elog_ring_size);
   elog_enable_disable (vgm->elog_main, 1);
 
-  unformat_init_vector (&input, vec_dup (startup_config));
-  if ((e = vlib_plugin_config (vm, &input)))
+  if (vgm->startup_config_is_yaml)
     {
-      clib_error_report (e);
-      return 1;
+      clib_yaml_doc_t d;
+
+      /* errors in the document are reported with the other sections */
+      if ((e = clib_yaml_parse (&d, startup_config, vec_len (startup_config))))
+	clib_error_free (e);
+      else
+	{
+	  e = vlib_plugin_yaml_config (vm, &d);
+	  clib_yaml_free (&d);
+	  if (e)
+	    {
+	      fformat (stderr, "%s: %v\n", vgm->startup_config_file, e->what);
+	      return 1;
+	    }
+	}
     }
-  unformat_free (&input);
+  else
+    {
+      unformat_init_vector (&input, vec_dup (startup_config));
+      if ((e = vlib_plugin_config (vm, &input)))
+	{
+	  clib_error_report (e);
+	  return 1;
+	}
+      unformat_free (&input);
+    }
 
   i = vlib_plugin_early_init (vm);
   if (i)

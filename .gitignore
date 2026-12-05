@@ -185,6 +185,7 @@ calicovppversion
 /build.ninja
 /cmake_install.cmake
 /startup.conf
+/config.yaml
 /startup.vpp
 /install_manifest.txt
 

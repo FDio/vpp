@@ -142,6 +142,7 @@ For more details click on the links below or press next.
     :maxdepth: 2
 
     configuration/config_getting_started
+    configuration/yaml
     configuration/reference
 
 
