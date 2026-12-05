@@ -182,6 +182,9 @@ dump_stats_result (stat_segment_data_t *res)
 	default:;
 	}
     }
+
+  vec_free (counter);
+  vec_free (vcounter);
 }
 
 static int
