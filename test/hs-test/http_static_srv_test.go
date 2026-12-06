@@ -777,7 +777,7 @@ func HttpStaticMacTimeTest(s *HttpStaticSrvSuite) {
 	vpp := s.Containers.Vpp.VppInstance
 	serverAddress := s.VppAddr() + ":" + s.Ports.Http
 	Log(vpp.Vppctl("http static server uri tcp://" + serverAddress + " url-handlers debug"))
-	Log(vpp.Vppctl("mactime enable-disable " + s.VppIfName()))
+	Log(vpp.Vppctl("mactime enable " + s.VppIfName()))
 
 	client := NewHttpClient(defaultHttpTimeout, false)
 	req, err := http.NewRequest("GET", "http://"+serverAddress+"/mactime.json", nil)

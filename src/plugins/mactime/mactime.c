@@ -86,11 +86,10 @@ mactime_enable_disable (mactime_main_t * mm, u32 sw_if_index,
 }
 
 static clib_error_t *
-mactime_enable_disable_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+mactime_enable_disable_command (cli_ctx_t *ctx, int enable_disable)
 {
   mactime_main_t *mm = &mactime_main;
   u32 sw_if_index = cli_index (ctx, "interface");
-  int enable_disable = !cli_flag (ctx, "disable");
   int rv;
 
   rv = mactime_enable_disable (mm, sw_if_index, enable_disable);
@@ -111,13 +110,34 @@ mactime_enable_disable_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   return 0;
 }
 
-VLIB_CLI_COMMAND (mactime_enable_disable_command, static) = {
-  .path = "mactime enable-disable",
-  .short_help = "Enable or disable the time-based MAC source address filter on an interface",
-  .args = CLI_ARGS (CLI_VALUE ("interface", cli_type_sw_interface, .alt_keyword = "sw_if_index",
-			       .help = "physical interface"),
-		    CLI_FLAG ("disable", .help = "disable the filter")),
-  .handler = mactime_enable_disable_command_fn,
+static clib_error_t *
+mactime_enable_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  return mactime_enable_disable_command (ctx, 1);
+}
+
+static clib_error_t *
+mactime_disable_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  return mactime_enable_disable_command (ctx, 0);
+}
+
+#define MACTIME_INTERFACE_ARGS                                                                     \
+  CLI_VALUE ("interface", cli_type_sw_interface, .alt_keyword = "sw_if_index",                     \
+	     .help = "physical interface")
+
+VLIB_CLI_COMMAND (mactime_enable_command, static) = {
+  .path = "mactime enable",
+  .short_help = "Enable the time-based MAC source address filter on an interface",
+  .args = CLI_ARGS (MACTIME_INTERFACE_ARGS),
+  .handler = mactime_enable_command_fn,
+};
+
+VLIB_CLI_COMMAND (mactime_disable_command, static) = {
+  .path = "mactime disable",
+  .short_help = "Disable the time-based MAC source address filter on an interface",
+  .args = CLI_ARGS (MACTIME_INTERFACE_ARGS),
+  .handler = mactime_disable_command_fn,
 };
 
 /** Enable / disable time-base src mac filtration on an interface
@@ -395,23 +415,29 @@ vl_api_mactime_add_del_range_t_handler (vl_api_mactime_add_del_range_t *mp)
 }
 
 static clib_error_t *
-mactime_add_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+mactime_range_command (cli_ctx_t *ctx, u8 is_add)
 {
   mactime_main_t *mm = &mactime_main;
-  cli_value_t *name = cli_get (ctx, "name"), *v;
+  cli_value_t *name = cli_get (ctx, "name"), *allow_range = cli_get (ctx, "allow-range");
+  cli_value_t *drop_range = cli_get (ctx, "drop-range");
+  cli_value_t *allow_quota_range = cli_get (ctx, "allow-quota-range"), *ranges;
   mactime_add_del_args_t a = {
-    .mac_address = cli_get (ctx, "mac-address")->prefix.addr,
-    .data_quota = cli_u64 (ctx, "quota", 0),
-    .is_add = 1,
-    .drop = cli_flag (ctx, "drop"),
-    .allow = cli_flag (ctx, "allow"),
-    .allow_quota = cli_flag (ctx, "allow-quota"),
+    .mac_address = cli_get (ctx, "mac")->prefix.addr,
+    .data_quota = cli_u64 (ctx, "data-quota", 0),
+    .is_add = is_add,
+    .drop = cli_flag (ctx, "drop-static") || drop_range,
+    .allow = cli_flag (ctx, "allow-static") || allow_range,
+    .allow_quota = allow_quota_range != 0,
   };
   u8 *device_name = 0;
 
   if (name && vec_len (name->str) > MACTIME_DEVICE_NAME_MAX_LEN)
     return clib_error_return (0, "the name is longer than %u characters",
 			      MACTIME_DEVICE_NAME_MAX_LEN);
+
+  ranges = allow_range ? allow_range : drop_range ? drop_range : allow_quota_range;
+  if (ranges)
+    a.ranges = (clib_timebase_range_t *) ranges->str;
 
   if (name)
     device_name = format (0, "%v%c", name->str, 0);
@@ -420,53 +446,54 @@ mactime_add_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 
   a.device_name = (char *) device_name;
 
-  cli_foreach (v, ctx, "range") vec_append (a.ranges, (clib_timebase_range_t *) v->str);
+  if (mactime_add_del_device (mm, &a))
+    {
+      vec_free (device_name);
+      return clib_error_return (0, "no rule for %U", format_mac_address, a.mac_address);
+    }
 
-  mactime_add_del_device (mm, &a);
-
-  vec_free (a.ranges);
   vec_free (device_name);
   return 0;
 }
 
-VLIB_CLI_COMMAND (mactime_add_command, static) = {
-  .path = "mactime add",
-  .short_help = "Add or replace the rule of a source MAC address",
-  .args = CLI_ARGS (
-    CLI_VALUE ("mac-address", cli_type_mac_address, .help = "source MAC address of the device"),
-    CLI_ONEOF ("rule", 0, CLI_FLAG ("allow", .help = "pass, with ranges only during them"),
-	       CLI_FLAG ("drop", .help = "drop, with ranges only during them"),
-	       CLI_FLAG ("allow-quota", .requires = "range,quota",
-			 .help = "pass up to the quota during each range, pass at other times")),
-    CLI_OPT_KEYWORD ("name", cli_type_string,
-		     .help = "device name, \"mac <mac-address>\" if not given"),
-    CLI_OPT_KEYWORD_F ("range", cli_type_time_range, CLI_F_REPEAT,
-		       .help = "when the rule applies, always if not given"),
-    CLI_OPT_KEYWORD ("quota", cli_type_size, .min = 1, .requires = "range", .excludes = "drop",
-		     .help = "bytes, e.g. 500M")),
-  .handler = mactime_add_command_fn,
-};
-
 static clib_error_t *
-mactime_del_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+mactime_add_range_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  mactime_main_t *mm = &mactime_main;
-  mactime_add_del_args_t a = {
-    .mac_address = cli_get (ctx, "mac-address")->prefix.addr,
-  };
-
-  if (mactime_add_del_device (mm, &a))
-    return clib_error_return (0, "no rule for %U", format_mac_address, a.mac_address);
-
-  return 0;
+  return mactime_range_command (ctx, 1);
 }
 
-VLIB_CLI_COMMAND (mactime_del_command, static) = {
-  .path = "mactime del",
+static clib_error_t *
+mactime_del_range_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  return mactime_range_command (ctx, 0);
+}
+
+/* the arguments of the old binary-api command mactime_add_del_range */
+#define MACTIME_RANGE_ARGS(rule_flags)                                                             \
+  CLI_OPT_KEYWORD ("name", cli_type_string,                                                        \
+		   .help = "device name, \"mac <mac-address>\" if not given"),                     \
+    CLI_KEYWORD ("mac", cli_type_mac_address, .help = "source MAC address of the device"),         \
+    CLI_OPT_KEYWORD ("data-quota", cli_type_size, .help = "bytes, e.g. 500M"),                     \
+    CLI_ONEOF (                                                                                    \
+      "rule", rule_flags, CLI_FLAG ("allow-static", .help = "always pass"),                        \
+      CLI_FLAG ("drop-static", .help = "always drop"),                                             \
+      CLI_KEYWORD ("allow-range", cli_type_time_ranges, .help = "pass only during the ranges"),    \
+      CLI_KEYWORD ("drop-range", cli_type_time_ranges, .help = "drop only during the ranges"),     \
+      CLI_KEYWORD ("allow-quota-range", cli_type_time_ranges,                                      \
+		   .help = "pass up to the quota during each range, pass at other times"))
+
+VLIB_CLI_COMMAND (mactime_add_range_command, static) = {
+  .path = "mactime add-range",
+  .short_help = "Add or replace the rule of a source MAC address",
+  .args = CLI_ARGS (MACTIME_RANGE_ARGS (0)),
+  .handler = mactime_add_range_command_fn,
+};
+
+VLIB_CLI_COMMAND (mactime_del_range_command, static) = {
+  .path = "mactime del-range",
   .short_help = "Delete the rule of a source MAC address",
-  .args = CLI_ARGS (CLI_VALUE ("mac-address", cli_type_mac_address,
-			       .help = "source MAC address of the device")),
-  .handler = mactime_del_command_fn,
+  .args = CLI_ARGS (MACTIME_RANGE_ARGS (CLI_F_OPTIONAL)),
+  .handler = mactime_del_range_command_fn,
 };
 
 #include <mactime/mactime.api.c>
@@ -618,9 +645,7 @@ show_mactime_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   ip_neighbor_t *ipn;
 
   if (mm->feature_initialized == 0)
-    return clib_error_return
-      (0,
-       "Feature not initialized, suggest 'help mactime enable-disable'...");
+    return clib_error_return (0, "Feature not initialized, suggest 'help mactime enable'...");
 
   if (pool_elts (mm->devices) == 0)
     return clib_error_return (0, "No device data...");
@@ -773,9 +798,7 @@ clear_mactime_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   mactime_main_t *mm = &mactime_main;
 
   if (mm->feature_initialized == 0)
-    return clib_error_return
-      (0,
-       "Feature not initialized, suggest 'help mactime enable-disable'...");
+    return clib_error_return (0, "Feature not initialized, suggest 'help mactime enable'...");
 
   vlib_clear_combined_counters (&mm->allow_counters);
   vlib_clear_combined_counters (&mm->drop_counters);
