@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "b52c867d_9539a232",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 3121
+      },
+      "writtenOn": "2026-12-06T19:42:36Z",
+      "side": 1,
+      "message": "The fix is too expensive ... all single-threaded apps will pay the price for the session spinlocks and MQ mutex on every operation 😕",
+      "revId": "cb4b0928fe0a54decf2711d4b7818b95f839813d",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
