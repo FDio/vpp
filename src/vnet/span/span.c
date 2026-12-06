@@ -14,14 +14,6 @@
 
 span_main_t span_main;
 
-typedef enum
-{
-  SPAN_DISABLE = 0,
-  SPAN_RX = 1,
-  SPAN_TX = 2,
-  SPAN_BOTH = SPAN_RX | SPAN_TX
-} span_state_t;
-
 static_always_inline u32
 span_dst_set (span_mirror_t * sm, u32 dst_sw_if_index, int enable)
 {

@@ -1,0 +1,59 @@
+# Port mirroring, started with 'vpp -c span.yaml'. VPP routes between two
+# hosts, the network namespaces client and server, which are connected to VPP
+# with tap interfaces. Create the namespaces first:
+#
+#   ip netns add client
+#   ip netns add server
+#
+# Everything which tap0 and tap1 receive and send is copied to the tap
+# interface mon0, which is the interface vpp2 of the host. Bring it up and
+# capture the traffic of both hosts on it:
+#
+#   ip link set vpp2 up
+#   tcpdump -n -i vpp2
+#
+# while the hosts talk to each other:
+#
+#   ip netns exec client ping 10.2.0.2
+#
+# 'direction' is rx, tx or both, the default. A mirror of an interface which
+# is a member of a bridge, e.g. a port of a VM, has 'l2: true' to copy the
+# frames of the bridge, the ones which VPP does not route.
+
+interfaces:
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        namespace: client
+        ip4: 10.1.0.2/24
+        ip4-gw: 10.1.0.1
+    state: up
+    ip4:
+      address: 10.1.0.1/24
+    span:
+      - destination: mon0
+        direction: both
+
+  tap1:
+    type: tap
+    tap:
+      host:
+        name: vpp1
+        namespace: server
+        ip4: 10.2.0.2/24
+        ip4-gw: 10.2.0.1
+    state: up
+    ip4:
+      address: 10.2.0.1/24
+    span:
+      - destination: mon0
+        direction: both
+
+  mon0:
+    type: tap
+    tap:
+      host:
+        name: vpp2
+    state: up

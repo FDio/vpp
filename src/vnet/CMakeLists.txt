@@ -785,6 +785,7 @@ list(APPEND VNET_HEADERS
 list(APPEND VNET_SOURCES
   span/span_api.c
   span/span.c
+  span/span_config.c
   span/node.c
 )
 
