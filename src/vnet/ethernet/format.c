@@ -141,8 +141,8 @@ format_ethernet_header_with_length (u8 * s, va_list * args)
   return s;
 }
 
-u8 *
-format_ethernet_header (u8 * s, va_list * args)
+__clib_export u8 *
+format_ethernet_header (u8 *s, va_list *args)
 {
   ethernet_max_header_t *m = va_arg (*args, ethernet_max_header_t *);
   return format (s, "%U", format_ethernet_header_with_length, m, 0);

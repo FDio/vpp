@@ -1170,7 +1170,7 @@ vnet_hw_interface_walk_sw (vnet_main_t * vnm,
   }));
 }
 
-void
+__clib_export void
 vnet_hw_interface_walk (vnet_main_t *vnm, vnet_hw_interface_walk_t fn, void *ctx)
 {
   vnet_interface_main_t *im;
