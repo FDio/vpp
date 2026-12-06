@@ -21,6 +21,11 @@
 #include <vlib/api/internal.h>
 #include <vlibapi/api_helper_macros.h>
 
+VLIB_REGISTER_LOG_CLASS (api_log, static) = {
+  .class_name = "api",
+  .subclass_name = "client",
+};
+
 /**
  * @file
  * @brief Binary API messaging via shared memory
@@ -389,14 +394,14 @@ vl_api_clnt_process (vlib_main_t *vm, vlib_node_runtime_t *node,
 
   if ((error = vl_sock_api_init (vm)))
     {
-      clib_error_report (error);
-      clib_warning ("socksvr_api_init failed, quitting...");
+      log_err ("socket api init failed [%U]", format_clib_error, error);
+      clib_error_free (error);
       return 0;
     }
 
   if ((rv = vlib_api_init ()) < 0)
     {
-      clib_warning ("vlib_api_init returned %d, quitting...", rv);
+      log_err ("api init returned %d, quitting", rv);
       return 0;
     }
 
@@ -406,7 +411,10 @@ vl_api_clnt_process (vlib_main_t *vm, vlib_node_runtime_t *node,
   e = vlib_call_init_exit_functions (vm, &vgm->api_init_function_registrations,
 				     1 /* call_once */, 1 /* is_global */);
   if (e)
-    clib_error_report (e);
+    {
+      log_err ("%U", format_clib_error, e);
+      clib_error_free (e);
+    }
 
   sleep_time = 10.0;
   dead_client_scan_time = vlib_time_now (vm) + 10.0;
