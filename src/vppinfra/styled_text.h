@@ -87,6 +87,8 @@ typedef enum
   ST_R_TABLE_ROW_HEADING, /* heading of a row, on its left */
   ST_R_TABLE_CELL,
   ST_R_COMMENT, /* text which explains the rest, e.g. help next to values */
+  ST_R_KEY,	/* name of a key or a field, shown with its value */
+  ST_R_TYPE,	/* kind of a value, e.g. uint or section */
   ST_N_ROLES,
 } styled_text_role_t;
 
