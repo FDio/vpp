@@ -31,6 +31,7 @@ from vpp_mpls_tunnel_interface import VppMPLSTunnelInterface
 from util import ppp, ppc
 from vpp_papi import VppEnum
 from config import config
+from vpp_yaml_testcase import VppYamlTestCase
 
 
 @tag_fixme_vpp_workers
@@ -1474,6 +1475,52 @@ class TestGRE(VppTestCase):
             gre_if.unconfig_ip4()
             itf.unconfig_ip6()
         self.pg0.unconfig_ip6()
+
+
+@unittest.skipIf("gre" in config.excluded_plugins, "Exclude GRE plugin tests")
+class TestGREYamlConfig(VppYamlTestCase):
+    """the interfaces of type gre of a YAML config"""
+
+    @classmethod
+    def yaml_sections(cls):
+        return """
+bridges:
+  br0:
+    members:
+      - { interface: gre1 }
+interfaces:
+  lo0: { type: loopback, state: up, ip4: { address: 10.1.1.1/24 } }
+  gre0:
+    type: gre
+    gre: { src: 10.1.1.1, dst: 10.1.1.2, key: 5, instance: 7 }
+    state: up
+    ip4: { address: 192.168.50.1/30 }
+  gre1:
+    type: gre
+    gre: { src: 10.1.1.1, dst: 10.1.1.3, type: teb }
+    mode: l2
+    state: up
+  gre2:
+    type: gre
+    gre: { src: 10.1.1.1, dst: 10.1.1.4, type: erspan, session-id: 9 }
+    state: up
+  gre3:
+    type: gre
+    gre: { src: 10.1.1.1, mode: p2mp }
+    state: up
+    ip4: { address: 192.168.60.1/24 }
+"""
+
+    def test_yaml_config(self):
+        """tunnels of the types l3, teb and erspan, p2p and p2mp, and a teb tunnel in a bridge"""
+        out = self.vapi.cli("show gre tunnel")
+        self.assertIn("instance 7 src 10.1.1.1 dst 10.1.1.2", out)
+        self.assertIn("payload L3 point-to-point key 5", out)
+        self.assertIn("payload TEB point-to-point", out)
+        self.assertIn("payload ERSPAN point-to-point session 9", out)
+        self.assertIn("payload L3 multi-point", out)
+        self.assertIn("l2 bridge gre1", self.vapi.cli("show mode"))
+        self.assertIn("L3 192.168.50.1/30", self.vapi.cli("show interface address"))
 
 
 if __name__ == "__main__":
