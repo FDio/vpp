@@ -102,6 +102,8 @@ clib_mem_init_internal (clib_mem_init_ex_args_t *a)
   h = clib_mem_create_heap_internal (a->base_addr, a->memory_size,
 				     a->log2_page_sz, 1 /*is_locked */,
 				     "main heap");
+  if (h == 0)
+    return 0;
 
   ASSERT (clib_mem_main.main_heap == 0);
   ASSERT (clib_mem_main.heaps == 0);
