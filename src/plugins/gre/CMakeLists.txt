@@ -16,6 +16,7 @@ add_vpp_plugin(gre
   gre.c
   node.c
   gre_api.c
+  config.c
   interface.c
   pg.c
   plugin.c
