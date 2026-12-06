@@ -90,22 +90,33 @@ macro_trim (char *s)
   return s;
 }
 
+static i8 *macro_eval_internal (clib_macro_main_t *mm, i8 *s, i32 complain, u16 level,
+				u16 max_level, int *errors);
+
 /*
  * $(if <lhs> ==|!= <rhs>): evaluate both sides (which may contain nested
  * macro references), compare them with surrounding whitespace trimmed, and
  * return "uncomment" when the requested relation holds, else "comment".
  * "body" is the text after "if" up to the closing paren, NUL terminated.
+ * If either side fails to expand (undefined or circular macro) the result
+ * is "comment" whatever the operator, and *errors is incremented.
  */
 static i8 *
-macro_eval_if (clib_macro_main_t *mm, char *body, i32 complain, u16 level, u16 max_level)
+macro_eval_if (clib_macro_main_t *mm, char *body, i32 complain, u16 level, u16 max_level,
+	       int *errors)
 {
   char *p, *op = 0;
   i8 *lhs_s, *rhs_s, *lhs_v, *rhs_v, *rv;
-  int depth = 0, equal, want_equal;
+  int depth = 0, equal, want_equal, sub_errors = 0;
 
   /* First whitespace-delimited ==/!= outside nested parens */
   for (p = body; *p; p++)
     {
+      if (*p == '\\' && p[1])
+	{
+	  p++;
+	  continue;
+	}
       if (*p == '(')
 	depth++;
       else if (*p == ')')
@@ -122,17 +133,24 @@ macro_eval_if (clib_macro_main_t *mm, char *body, i32 complain, u16 level, u16 m
     {
       if (complain)
 	clib_warning ("$(if ...) requires '==' or '!=': %s", body);
+      (*errors)++;
       return (i8 *) format (0, "comment%c", 0);
     }
 
   want_equal = (op[0] == '=');
   lhs_s = (i8 *) format (0, "%.*s%c", (int) (op - body), body, 0);
   rhs_s = (i8 *) format (0, "%s%c", op + 2, 0);
-  lhs_v = clib_macro_eval (mm, lhs_s, complain, level + 1, max_level);
-  rhs_v = clib_macro_eval (mm, rhs_s, complain, level + 1, max_level);
+  lhs_v = macro_eval_internal (mm, lhs_s, complain, level + 1, max_level, &sub_errors);
+  rhs_v = macro_eval_internal (mm, rhs_s, complain, level + 1, max_level, &sub_errors);
 
   equal = !strcmp (macro_trim ((char *) lhs_v), macro_trim ((char *) rhs_v));
-  rv = (i8 *) format (0, "%s%c", equal == want_equal ? "uncomment" : "comment", 0);
+  if (sub_errors)
+    {
+      *errors += sub_errors;
+      rv = (i8 *) format (0, "comment%c", 0);
+    }
+  else
+    rv = (i8 *) format (0, "%s%c", equal == want_equal ? "uncomment" : "comment", 0);
 
   vec_free (lhs_s);
   vec_free (rhs_s);
@@ -145,9 +163,9 @@ macro_eval_if (clib_macro_main_t *mm, char *body, i32 complain, u16 level, u16 m
  * eval: takes a string, returns a vector.
  * looks up $foobar in the variable table.
  */
-__clib_export i8 *
-clib_macro_eval (clib_macro_main_t * mm, i8 * s, i32 complain, u16 level,
-		 u16 max_level)
+static i8 *
+macro_eval_internal (clib_macro_main_t *mm, i8 *s, i32 complain, u16 level, u16 max_level,
+		     int *errors)
 {
   i8 *rv = 0;
   i8 *varname, *varvalue;
@@ -157,7 +175,8 @@ clib_macro_eval (clib_macro_main_t * mm, i8 * s, i32 complain, u16 level,
     {
       if (complain)
 	clib_warning ("circular definition, level %d", level);
-      return (i8 *) format (0, " CIRCULAR ");
+      (*errors)++;
+      return (i8 *) format (0, " CIRCULAR%c", 0);
     }
 
   while (*s)
@@ -190,17 +209,32 @@ clib_macro_eval (clib_macro_main_t * mm, i8 * s, i32 complain, u16 level,
 	      s += 3; /* skip "(if", keep leading whitespace */
 	      while (*s)
 		{
-		  if (*s == '(')
+		  if (*s == '\\' && s[1])
+		    {
+		      /* keep the escape for the later evaluation of each side */
+		      vec_add1 (body, *s);
+		      s++;
+		    }
+		  else if (*s == '(')
 		    depth++;
 		  else if (*s == ')' && --depth == 0)
 		    break;
 		  vec_add1 (body, *s);
 		  s++;
 		}
-	      if (*s)
-		s++; /* skip ')' */
 	      vec_add1 (body, 0);
-	      ifrv = macro_eval_if (mm, (char *) body, complain, level, max_level);
+	      if (*s == 0)
+		{
+		  if (complain)
+		    clib_warning ("$(if ...) missing closing paren: %s", body);
+		  (*errors)++;
+		  ifrv = (i8 *) format (0, "comment%c", 0);
+		}
+	      else
+		{
+		  s++; /* skip ')' */
+		  ifrv = macro_eval_if (mm, (char *) body, complain, level, max_level, errors);
+		}
 	      vec_free (body);
 	      vec_append (rv, ifrv);
 	      vec_set_len (rv, vec_len (rv) - 1);
@@ -255,8 +289,7 @@ clib_macro_eval (clib_macro_main_t * mm, i8 * s, i32 complain, u16 level,
 	  if (varvalue)
 	    {
 	      /* recursively evaluate */
-	      ts = clib_macro_eval (mm, varvalue, complain, level + 1,
-				    max_level);
+	      ts = macro_eval_internal (mm, varvalue, complain, level + 1, max_level, errors);
 	      vec_free (varvalue);
 	      /* add results to answer */
 	      vec_append (rv, ts);
@@ -266,6 +299,7 @@ clib_macro_eval (clib_macro_main_t * mm, i8 * s, i32 complain, u16 level,
 	    }
 	  else
 	    {
+	      (*errors)++;
 	      if (complain)
 		clib_warning ("Undefined Variable Reference: %s\n", varname);
 	      vec_append (rv, format (0, "UNSET "));
@@ -276,6 +310,14 @@ clib_macro_eval (clib_macro_main_t * mm, i8 * s, i32 complain, u16 level,
     }
   vec_add1 (rv, 0);
   return (rv);
+}
+
+__clib_export i8 *
+clib_macro_eval (clib_macro_main_t *mm, i8 *s, i32 complain, u16 level, u16 max_level)
+{
+  int errors = 0;
+
+  return macro_eval_internal (mm, s, complain, level, max_level, &errors);
 }
 
 /*

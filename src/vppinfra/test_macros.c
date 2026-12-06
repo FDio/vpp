@@ -10,6 +10,7 @@ __clib_export int
 test_macros_main (unformat_input_t *input)
 {
   clib_macro_main_t *mm = &clib_macro_main;
+  int rv = 0;
 
   clib_macro_init (mm);
 
@@ -27,28 +28,48 @@ test_macros_main (unformat_input_t *input)
   clib_macro_set_value (mm, "baz", "bar");
   clib_macro_set_value (mm, "qux", "other");
 
+  clib_macro_set_value (mm, "loop", "$(loop)");
+  clib_macro_set_value (mm, "paren", "a\\(b");
+
   {
-    static const char *cases[] = {
-      "$(if $(bar) == $(baz))",				    /* uncomment */
-      "$(if $(bar) != $(baz))",				    /* comment */
-      "$(if $(bar) == $(qux))",				    /* comment */
-      "$(if $(bar) != $(qux))",				    /* uncomment */
-      "x $(if $(foo) == this is foo which contains bar) y", /* uncomment */
-      "$(if $(bar) eq $(baz))",				    /* comment (bad operator) */
-      "$(if eq == eq)",					    /* uncomment (eq is just a value) */
+    static const struct
+    {
+      const char *in, *out;
+    } cases[] = {
+      { "$(if $(bar) == $(baz))", "uncomment" },
+      { "$(if $(bar) != $(baz))", "comment" },
+      { "$(if $(bar) == $(qux))", "comment" },
+      { "$(if $(bar) != $(qux))", "uncomment" },
+      { "x $(if $(foo) == this is foo which contains bar) y", "x uncomment y" },
+      { "$(if eq == eq)", "uncomment" },
+      { "$(if $(bar) eq $(baz))", "comment" },
+      { "$(if $(if $(bar) == $(baz)) == uncomment)", "uncomment" },
+      /* failed expansions never satisfy either operator */
+      { "$(if $(nosuch) != INACTIVE)", "comment" },
+      { "$(if $(nosuch) == UNSET)", "comment" },
+      { "$(if $(loop) != INACTIVE)", "comment" },
+      { "$(if $(loop) == $(loop))", "comment" },
+      /* unterminated */
+      { "$(if $(bar) == $(baz)", "comment" },
+      /* escaped parens are not delimiters */
+      { "$(if $(paren) == a\\(b)", "uncomment" },
+      { "$(if a\\) == a\\))", "uncomment" },
     };
     int i;
     for (i = 0; i < ARRAY_LEN (cases); i++)
       {
-	i8 *r = clib_macro_eval (mm, (i8 *) cases[i], 0, 0, 8);
-	fformat (stdout, "%s -> %s\n", cases[i], r);
+	i8 *r = clib_macro_eval (mm, (i8 *) cases[i].in, 0, 0, 8);
+	int bad = strcmp ((char *) r, cases[i].out);
+	fformat (stdout, "%s: %s -> %s\n", bad ? "FAIL" : "ok", cases[i].in, r);
 	vec_free (r);
+	if (bad)
+	  rv = 1;
       }
   }
 
   clib_macro_free (mm);
 
-  return 0;
+  return rv;
 }
 
 #ifdef CLIB_UNIX
