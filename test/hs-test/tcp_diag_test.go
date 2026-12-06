@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -306,9 +307,11 @@ func TcpCubicStartupConfigDiagTest(s *VethsSuite) {
 			serverAddress, s.Ports.Port1)
 	}()
 
-	sessionDetail := waitForTcpDiagOutput(serverVpp, "show session verbose 2 proto tcp",
-		"ssthresh 12345", "Byte tracker")
+	command := fmt.Sprintf("show session verbose 2 proto tcp state ready lcl %s:%s",
+		serverAddress, s.Ports.Port1)
+	sessionDetail := waitForTcpDiagOutput(serverVpp, command, "ESTABLISHED")
 	Log(sessionDetail)
+	AssertContains(sessionDetail, "ESTABLISHED", "expected the server control connection to establish")
 	AssertContains(sessionDetail, "algo cubic")
 	AssertContains(sessionDetail, "ssthresh 12345")
 	AssertContains(sessionDetail, "Byte tracker")
