@@ -635,6 +635,170 @@ CLIB_CLI_TYPE (cli_type_time_range) = {
   .parse = parse_time_range,
 };
 
+/* a day of the week, see find_day */
+static uword
+unformat_day (unformat_input_t *in, va_list *args)
+{
+  int *day = va_arg (*args, int *);
+  u8 name[16];
+  u32 len = 0;
+  uword c;
+
+  while ((c = unformat_get_input (in)) != UNFORMAT_END_OF_INPUT && (c | 0x20) >= 'a' &&
+	 (c | 0x20) <= 'z')
+    {
+      if (len < sizeof (name))
+	name[len] = c;
+      len++;
+    }
+
+  if (c != UNFORMAT_END_OF_INPUT)
+    unformat_put_input (in);
+
+  if (len > sizeof (name))
+    return 0;
+
+  *day = find_day (name, len);
+  return *day >= 0;
+}
+
+/* hh, hh:mm or hh:mm:ss, as seconds since midnight, up to 24:00 */
+static uword
+unformat_hours (unformat_input_t *in, va_list *args)
+{
+  u32 *seconds = va_arg (*args, u32 *);
+  u32 h;
+
+  if (unformat (in, "%U", unformat_time_of_day, seconds))
+    return 1;
+
+  if (!unformat (in, "%u", &h) || h > 24)
+    return 0;
+
+  *seconds = h * 3600;
+  return 1;
+}
+
+/* the number of the words which end at or before offset, ends are the offsets of the
+ * ends of the words */
+static u32
+words_before (u32 *ends, u32 offset)
+{
+  u32 n = 0;
+
+  while (n < vec_len (ends) && ends[n] <= offset)
+    n++;
+  return n;
+}
+
+/* <day> [- <day>] <hours> - <hours>, repeated, e.g. Mon - Fri 09:00 - 17:00 Sat 10:00 - 14:00.
+ * The value ends at the first word which does not start with a day. */
+static u8 *
+parse_time_ranges (const cli_arg_t *a, u8 **words, u32 n_words, cli_value_t *v, u32 *n_used)
+{
+  clib_timebase_range_t *ranges = 0, *r;
+  u32 *ends = 0, n = 0, start, stop;
+  u8 *line = 0, *err = 0;
+  unformat_input_t in;
+  int first, last;
+
+  for (u32 i = 0; i < n_words; i++)
+    {
+      line = format (line, "%s%v", i ? " " : "", words[i]);
+      vec_add1 (ends, vec_len (line));
+    }
+
+  unformat_init_vector (&in, line);
+
+  while (n < n_words)
+    {
+      if (unformat (&in, "%U - %U %U - %U", unformat_day, &first, unformat_day, &last,
+		    unformat_hours, &start, unformat_hours, &stop))
+	;
+      else if (unformat (&in, "%U %U - %U", unformat_day, &first, unformat_hours, &start,
+			 unformat_hours, &stop))
+	last = first;
+      else
+	{
+	  if (unformat (&in, "%U", unformat_day, &first))
+	    err = format (0, "'%v' is not days and hours like Mon - Fri 09:00 - 17:00", words[n]);
+	  break;
+	}
+
+      /* a match ends with the white space after it, if there is any, the range has to
+       * end with a word */
+      if (in.index < vec_len (line) && line[in.index - 1] != ' ')
+	{
+	  n = words_before (ends, in.index);
+	  err = format (0, "'%v' is not days and hours like Mon - Fri 09:00 - 17:00", words[n]);
+	  break;
+	}
+
+      if (last < first)
+	{
+	  err = format (0, "'%v': the week starts on Sunday, the last day is before the first",
+			words[n]);
+	  break;
+	}
+
+      if (stop <= start)
+	{
+	  err = format (0, "'%v': the end time is not after the start time", words[n]);
+	  break;
+	}
+
+      for (int day = first; day <= last; day++)
+	{
+	  vec_add2 (ranges, r, 1);
+	  r->start = day * 86400 + start;
+	  r->end = day * 86400 + stop;
+	}
+
+      n = words_before (ends, in.index);
+    }
+
+  if (!err && n == 0)
+    err = format (0, "'%v' is not days and hours like Mon - Fri 09:00 - 17:00", words[0]);
+
+  unformat_free (&in);
+  vec_free (ends);
+  *n_used = n;
+
+  if (err)
+    {
+      vec_free (ranges);
+      return err;
+    }
+
+  v->str = (u8 *) ranges;
+  return 0;
+}
+
+static void
+complete_day (const cli_arg_t *a, u8 *prefix, cli_candidate_t **out)
+{
+  static const char *names[][2] = {
+    { "Sun", "Sunday" },   { "Mon", "Monday" }, { "Tue", "Tuesday" },  { "Wed", "Wednesday" },
+    { "Thu", "Thursday" }, { "Fri", "Friday" }, { "Sat", "Saturday" },
+  };
+
+  /* after a day come hours, only a word which was started can be a day */
+  if (vec_len (prefix) == 0)
+    return;
+
+  for (int i = 0; i < ARRAY_LEN (names); i++)
+    if (vec_len (prefix) <= 3 && strncasecmp (names[i][0], (char *) prefix, vec_len (prefix)) == 0)
+      cli_candidate_add (out, names[i][0], names[i][1]);
+}
+
+CLIB_CLI_TYPE (cli_type_time_ranges) = {
+  .name = "time-ranges",
+  .help = "days and hours, e.g. Mon - Fri 09:00 - 17:00 Sat 10:00 - 14:00",
+  .owns_str = 1,
+  .parse_words = parse_time_ranges,
+  .complete = complete_day,
+};
+
 /* the names of flags and the words typed are compared in upper case, with
  * '-' and '_' the same */
 static u8

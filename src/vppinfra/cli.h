@@ -119,6 +119,11 @@ struct cli_type_t
    * is one. The value has to be the last argument of its list, and the returned
    * arguments have to stay valid as long as the values which were parsed. */
   const cli_arg_t *(*next_args) (const cli_arg_t *arg, const cli_value_t *v, const char **help);
+  /* For a value of several words, e.g. "Mon - Fri 09:00 - 17:00", used in place of parse:
+   * called with the words left on the line, returns 0 and sets *n_used to the number of
+   * words the value takes, at least 1, or returns an error message and sets *n_used to
+   * the index of the word which is wrong, without changing v. */
+  u8 *(*parse_words) (const cli_arg_t *arg, u8 **words, u32 n_words, cli_value_t *v, u32 *n_used);
 
   /* private */
   struct cli_type_t *next;
@@ -260,6 +265,9 @@ __clib_export extern cli_type_t cli_type_percent;
 /* days and hours within a week, mon-fri/09:00-17:00. v->str is a vector of
  * clib_timebase_range_t, one per day, in seconds since Sunday midnight */
 __clib_export extern cli_type_t cli_type_time_range;
+/* the same, in words: Mon - Fri 09:00 - 17:00 Sat 10:00 - 14:00, the hours can also be
+ * hh or hh:mm:ss. The value ends at the first word which does not start with a day. */
+__clib_export extern cli_type_t cli_type_time_ranges;
 /* v->u64 is the or of the values of the choices which were given, a comma
  * separated list. Case is ignored and '-' is the same as '_' */
 __clib_export extern cli_type_t cli_type_flags;
