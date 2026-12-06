@@ -3,15 +3,15 @@
  */
 
 /*
- * p2p_ethernet_api.c - p2p ethernet api
+ * api.c - p2p ethernet api
  */
 
 #include <vnet/vnet.h>
 #include <vlib/api/api.h>
-#include <vnet/ethernet/p2p_ethernet.h>
+#include <p2p-eth/p2p_ethernet.h>
 
-#include <vnet/ethernet/p2p_ethernet.api_enum.h>
-#include <vnet/ethernet/p2p_ethernet.api_types.h>
+#include <p2p-eth/p2p_ethernet.api_enum.h>
+#include <p2p-eth/p2p_ethernet.api_types.h>
 
 #define REPLY_MSG_ID_BASE p2p_main.msg_id_base
 #include <vlibapi/api_helper_macros.h>
@@ -72,7 +72,7 @@ vl_api_p2p_ethernet_del_t_handler (vl_api_p2p_ethernet_del_t * mp)
   REPLY_MACRO_END (VL_API_P2P_ETHERNET_DEL_REPLY);
 }
 
-#include <vnet/ethernet/p2p_ethernet.api.c>
+#include <p2p-eth/p2p_ethernet.api.c>
 static clib_error_t *
 p2p_ethernet_api_hookup (vlib_main_t * vm)
 {

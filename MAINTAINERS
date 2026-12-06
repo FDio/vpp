@@ -115,6 +115,11 @@ Y:	src/plugins/pipe/FEATURE.yaml
 M:	Damjan Marion <dmarion@0xa5.net>
 F:	src/plugins/pipe/
 
+Plugin - p2p ethernet sub-interfaces
+I:	p2p-eth
+M:	Damjan Marion <dmarion@0xa5.net>
+F:	src/plugins/p2p-eth/
+
 VNET Device Drivers
 I:	devices
 M:	Damjan Marion <dmarion@0xa5.net>

@@ -142,14 +142,10 @@ list(APPEND VNET_SOURCES
   ethernet/sfp.c
   ethernet/sfp_sff8472.c
   ethernet/sfp_sff8636.c
-  ethernet/p2p_ethernet.c
-  ethernet/p2p_ethernet_input.c
-  ethernet/p2p_ethernet_api.c
 )
 
 list(APPEND VNET_MULTIARCH_SOURCES
   ethernet/node.c
-  ethernet/p2p_ethernet_input.c
 )
 
 list(APPEND VNET_HEADERS
@@ -159,12 +155,10 @@ list(APPEND VNET_HEADERS
   ethernet/packet.h
   ethernet/types.def
   ethernet/sfp.h
-  ethernet/p2p_ethernet.h
   ethernet/arp_packet.h
 )
 
 list(APPEND VNET_API_FILES
-  ethernet/p2p_ethernet.api
   ethernet/ethernet_types.api)
 
 ##############################################################################

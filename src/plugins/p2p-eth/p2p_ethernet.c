@@ -6,7 +6,7 @@
 
 #include <vppinfra/bihash_16_8.h>
 #include <vnet/vnet.h>
-#include <vnet/ethernet/p2p_ethernet.h>
+#include <p2p-eth/p2p_ethernet.h>
 #include <vnet/ethernet/cli_types.h>
 #include <vnet/interface/cli_types.h>
 #include <vnet/l2/l2_input.h>
@@ -262,3 +262,15 @@ p2p_ethernet_init (vlib_main_t * vm)
 }
 
 VLIB_INIT_FUNCTION (p2p_ethernet_init);
+
+VNET_FEATURE_INIT (p2p_ethernet_device_input, static) = {
+  .arc_name = "device-input",
+  .node_name = "p2p-ethernet-input",
+  .runs_before = VNET_FEATURES ("ethernet-input"),
+};
+
+VNET_FEATURE_INIT (p2p_ethernet_port_rx_eth, static) = {
+  .arc_name = "port-rx-eth",
+  .node_name = "p2p-ethernet-input",
+  .runs_before = VNET_FEATURES ("ethernet-input"),
+};

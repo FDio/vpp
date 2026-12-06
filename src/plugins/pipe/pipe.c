@@ -4,7 +4,6 @@
  */
 
 #include <pipe/pipe.h>
-#include <vnet/ethernet/p2p_ethernet.h>
 #include <vnet/interface/cli_types.h>
 
 #include <vppinfra/sparse_vec.h>
