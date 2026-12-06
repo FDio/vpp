@@ -1,0 +1,22 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "d4062c75_3b942c5f",
+        "filename": "test/hs-test/http1_test.go",
+        "patchSetId": 5
+      },
+      "lineNbr": 3695,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-06T12:23:51Z",
+      "side": 1,
+      "message": "PS5 adds a padded warm-up on the absolute-form connection so the next request\u0027s Host header crosses the 4 KiB receive FIFO boundary. I verified the actual FIFO segments with an instrumented VPP. The PS4 control stayed within one chunk. PS5 split the 21-byte header block into 10 and 11 bytes with zero and one worker. The test passed at about 13.1 seconds in both PS5 runs.",
+      "parentUuid": "bf48a590_02050b7e",
+      "revId": "49bfe1e042c247866f67f06fce72aee8b5525fe4",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
