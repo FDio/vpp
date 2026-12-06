@@ -16,6 +16,7 @@ from vpp_ip_route import VppIpRoute, VppRoutePath
 from vpp_neighbor import VppNeighbor
 from vpp_papi import VppEnum
 from config import config
+from vpp_yaml_testcase import VppYamlTestCase
 
 
 @tag_run_solo
@@ -558,6 +559,36 @@ class TestMemif(VppTestCase):
         memif.remove_vpp_config()
         remote_memif.remove_vpp_config()
         remote_socket.remove_vpp_config()
+
+
+@unittest.skipIf("memif" in config.excluded_plugins, "Exclude Memif plugin tests")
+class TestMemifYamlConfig(VppYamlTestCase):
+    """the memif section and the interfaces of type memif of a YAML config"""
+
+    @classmethod
+    def yaml_sections(cls):
+        return """
+memif:
+  sockets:
+    5: { filename: yaml-test-memif.sock }
+interfaces:
+  mif0:
+    type: memif
+    memif: { id: 3, socket: 5, role: master, ring-size: 256, mode: ip, secret: abc }
+    state: up
+    ip4: { address: 10.70.0.1/24 }
+"""
+
+    def test_yaml_config(self):
+        """sockets and an interface in IP mode"""
+        out = self.vapi.cli("show memif")
+        self.assertIn("yaml-test-memif.sock", out)
+        self.assertIn("socket-id 5 id 3 mode ip", out)
+        for d in self.vapi.sw_interface_dump():
+            if d.interface_name == "mif0":
+                self.assertTrue(d.flags & 1)
+                return
+        self.fail("mif0 does not exist")
 
 
 if __name__ == "__main__":
