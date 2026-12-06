@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "b746e7aa_0993ca1d",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 7
+      },
+      "writtenOn": "2026-12-06T01:01:52Z",
+      "side": 1,
+      "message": "Misc. cleanup of previous patch",
+      "revId": "f68343ea72efd74c4a5e2eba2f91dd9f050eaf82",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
