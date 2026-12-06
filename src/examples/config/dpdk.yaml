@@ -1,0 +1,70 @@
+# A router between two 10G ports of a NIC with DPDK, two worker threads and
+# receive side scaling, started with 'vpp -c dpdk.yaml'. Change the PCI
+# addresses, 'lspci' lists them, and the cpus, which should be on the NUMA
+# node of the NIC and are not used by anything else.
+#
+# Each port has two receive queues, one for each worker, and the NIC hashes
+# the TCP and UDP flows to them, so a flow is always handled by the same
+# worker. The main thread runs on cpu 1, the workers on cpus 2 and 3.
+#
+# The NIC is bound to vfio-pci, which needs the IOMMU enabled in the kernel
+# and the module loaded (modprobe vfio-pci). The ports are the interfaces
+# wan0 and lan0, VPP routes between 10.1.0.0/24 and 10.2.0.0/24.
+
+threads:
+  main:
+    cpu: 1
+  workers:
+    cpus: 2,3
+
+buffers:
+  per-numa:
+    default: 128000
+
+dpdk:
+  devices:
+    pci/0000:03:00.0:
+      bind: vfio-pci
+      ports:
+        0:
+          num-rx-queues: 2
+          num-rx-desc: 2048
+          num-tx-desc: 2048
+          workers: 0-1
+          rss:
+            - ipv4-tcp
+            - ipv4-udp
+            - ipv6-tcp
+            - ipv6-udp
+    pci/0000:03:00.1:
+      bind: vfio-pci
+      ports:
+        0:
+          num-rx-queues: 2
+          num-rx-desc: 2048
+          num-tx-desc: 2048
+          workers: 0-1
+          rss:
+            - ipv4-tcp
+            - ipv4-udp
+            - ipv6-tcp
+            - ipv6-udp
+
+interfaces:
+  wan0:
+    type: dpdk
+    dpdk:
+      device: pci/0000:03:00.0
+      port: 0
+    state: up
+    ip4:
+      address: 10.1.0.1/24
+
+  lan0:
+    type: dpdk
+    dpdk:
+      device: pci/0000:03:00.1
+      port: 0
+    state: up
+    ip4:
+      address: 10.2.0.1/24
