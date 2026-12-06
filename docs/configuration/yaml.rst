@@ -19,9 +19,7 @@ A file ending with *.yaml* or *.yml* given with *-c* is a YAML config:
 
 Any other file is a legacy startup config, which is parsed as before. The two
 are never mixed: with a YAML config the section arguments of the command line
-and the sections of the legacy startup config are not accepted. A setting which cannot
-be given in YAML yet, e.g. the *dpdk* section, can be set by CLI commands
-which are run after the config is applied, with *cli: { exec: <file> }*.
+and the sections of the legacy startup config are not accepted.
 
 VPP creates no socket and no file which the config does not name. The CLI
 socket (*cli.listen*), the API socket (*api.socket*), the stats socket

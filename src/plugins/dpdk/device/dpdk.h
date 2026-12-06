@@ -273,6 +273,17 @@ typedef struct
 #define DPDK_DEVICE_TSO_ON  2
 } dpdk_device_config_t;
 
+/* the config of a port of a device of a YAML config, the device is
+   bus/name, e.g. pci/0000:01:00.0, the port its number among the ports of the
+   device, ~0 for all ports of the device which have no config of their own */
+typedef struct
+{
+  u8 *device;
+  u32 index;
+  u8 used;
+  dpdk_device_config_t conf;
+} dpdk_port_config_t;
+
 typedef struct
 {
 
@@ -304,6 +315,11 @@ typedef struct
   u32 *blacklist_by_pci_vendor_and_device;
   /* devices blacklist by VMBUS address */
   vlib_vmbus_addr_t *blacklist_by_vmbus_addr;
+
+  /* the config is a YAML config: interfaces are created by the interfaces
+     section, with the config of their ports */
+  u8 yaml;
+  dpdk_port_config_t *port_confs;
 
 } dpdk_config_main_t;
 
@@ -343,6 +359,9 @@ typedef struct
    */
   u8 admin_up_down_in_progress;
 
+  /* data of the threads and the defaults of the ports are set */
+  u8 ports_initialized;
+
   /* control interval of dpdk link state and stat polling */
   f64 link_state_poll_interval;
   f64 stat_poll_interval;
@@ -381,6 +400,15 @@ typedef struct
 } dpdk_rx_trace_t;
 
 void dpdk_device_setup (dpdk_device_t * xd);
+void dpdk_ports_init (dpdk_main_t *dm);
+clib_error_t *dpdk_port_create (dpdk_main_t *dm, u16 port_id, const char *name, u32 *sw_if_index);
+clib_error_t *dpdk_device_config (dpdk_config_main_t *conf, void *addr,
+				  dpdk_device_addr_type_t addr_type, unformat_input_t *input,
+				  u8 is_default);
+clib_error_t *dpdk_set_link_state_poll_interval (f64 interval);
+clib_error_t *dpdk_set_stat_poll_interval (f64 interval);
+/* the config of the port of a YAML config, 0 if it has none */
+dpdk_device_config_t *dpdk_port_config_find (u16 port_id, struct rte_eth_dev_info *di);
 void dpdk_device_start (dpdk_device_t * xd);
 void dpdk_device_stop (dpdk_device_t * xd);
 int dpdk_port_state_callback (dpdk_portid_t port_id,

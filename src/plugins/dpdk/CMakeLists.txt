@@ -154,6 +154,7 @@ add_vpp_plugin(dpdk
   main.c
   device/cli.c
   device/common.c
+  device/config.c
   device/device.c
   device/driver.c
   device/eeprom.c
