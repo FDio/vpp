@@ -139,7 +139,8 @@ jobs:
           - os: 'ubuntu2604'
             executor_arch: 'aarch64'
             build_type: 'release'
-            run_tests: true
+            # Stable branches have no periodic make-test coverage.
+            run_tests: ${{ inputs.GERRIT_BRANCH != 'master' }}
           - os: 'ubuntu2604'
             executor_arch: 'x86_64'
             build_type: 'release'

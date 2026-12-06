@@ -152,7 +152,7 @@ jobs:
             executor_arch: 'x86_64'
             build_type: 'release'
             class: 'builder'
-            run_tests: false
+            run_tests: true
           - os: 'ubuntu2604'
             executor_arch: 'aarch64'
             build_type: 'debug'

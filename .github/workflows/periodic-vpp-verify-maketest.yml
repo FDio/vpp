@@ -2,7 +2,7 @@ name: periodic-vpp-verify-maketest
 
 on:
   schedule:
-    - cron: '0 5 * * *'  # Runs daily at 5am UTC
+    - cron: '0 5,17 * * *'  # Runs daily at 5am and 5pm UTC
   workflow_dispatch:
     inputs:
       FDIO_NAMESPACE:
@@ -61,6 +61,10 @@ jobs:
             os: 'ubuntu2404'
             class: 'builder'
           - build_type: 'debug'
+            executor_arch: 'aarch64'
+            os: 'ubuntu2604'
+            class: 'builder'
+          - build_type: 'release'
             executor_arch: 'aarch64'
             os: 'ubuntu2604'
             class: 'builder'
