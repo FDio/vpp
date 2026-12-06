@@ -353,37 +353,12 @@ gid <number | name>
 **The following parameters should only be set by those that are familiar with the
 interworkings of VPP.**
 
-baseva <x>
-^^^^^^^^^^
+baseva <x>, global-size <n>, global-pvt-heap-size <n>
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-     Set the base address for SVM global region. If not set, on AArch64, the
-     code will try to determine the base address. All other default to
-     0x30000000.
-
-.. code-block:: console
-
-    baseva 0x20000000
-
-global-size <n>G | <n>M | <n>
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-     Set the global memory size, memory shared across all router instances,
-     packet buffers, etc. If not set, defaults to 64M. The input value can be
-     set in GB, MB or bytes.
-
-.. code-block:: console
-
-    global-size 2G
-
-global-pvt-heap-size <n>M | size <n>
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-     Set the size of the global VM private mheap. If not set, defaults to 128k.
-     The input value can be set in MB or bytes.
-
-.. code-block:: console
-
-    global-pvt-heap-size size 262144
+     Deprecated and ignored, there is no global SVM region anymore. They are
+     still accepted, with a warning, so that existing configuration files
+     keep working.
 
 api-pvt-heap-size <n>M | size <n>
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

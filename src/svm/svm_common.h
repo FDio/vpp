@@ -19,8 +19,6 @@
 #define SVM_VERSION ((1<<16) | 1)	/* set to declare region ready. */
 
 #define SVM_FLAGS_MHEAP (1<<0)	/* region contains an mheap */
-#define SVM_FLAGS_NODATA (1<<2)	/* region will be further subdivided */
-#define SVM_FLAGS_NEED_DATA_INIT (1<<3)
 
 #define SVM_PVT_MHEAP_SIZE (128<<10)	/* region's private mheap (128k) */
 
@@ -77,35 +75,10 @@ typedef struct svm_map_region_args_
 #define HIGH_SEGMENT_BASEVA (3584UL << 20) /* 3.5GB */
 #endif
 
-/*
- * Memory shared across all router instances. Packet buffers, etc
- * Base should be "out of the way," and size should be big enough to
- * cover everything we plan to put here.
- */
-#define SVM_GLOBAL_REGION_SIZE    (64<<20)
-#define SVM_GLOBAL_REGION_NAME "/global_vm"
-u64 svm_get_global_region_base_va ();
-
-typedef struct
-{
-  u8 *subregion_name;
-} svm_subregion_t;
-
-typedef struct
-{
-  svm_subregion_t *subregions;	/* subregion pool */
-  uword *name_hash;
-} svm_main_region_t;
-
-
-void *svm_region_find_or_create (svm_map_region_args_t * a);
 void svm_region_init_mapped_region (svm_map_region_args_t * a,
 				    svm_region_t * rp);
-void svm_region_init_args (svm_map_region_args_t * a);
-void svm_region_exit (void);
+void *svm_region_create (svm_map_region_args_t *a);
 void svm_region_unmap (void *rp_arg);
 void svm_client_scan_this_region_nolock (svm_region_t * rp);
-
-svm_region_t *svm_get_root_rp (void);
 
 #endif /* __included_svm_common_h__ */

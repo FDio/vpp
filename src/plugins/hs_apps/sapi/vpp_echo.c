@@ -1416,7 +1416,6 @@ main (int argc, char **argv)
 
   if (connect_to_vpp (em))
     {
-      svm_region_exit ();
       ECHO_FAIL (ECHO_FAIL_CONNECT_TO_VPP, "Couldn't connect to vpp");
       goto exit_on_error;
     }

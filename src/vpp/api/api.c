@@ -223,7 +223,6 @@ vpe_api_init (vlib_main_t * vm)
   foreach_registration_hash;
 #undef _
 
-  vl_set_memory_region_name ("/vpe-api");
   vlib_api_enable_disable (vm, 1 /* enable it */);
 
   return 0;
@@ -252,19 +251,14 @@ api_segment_config (vlib_main_t * vm, unformat_input_t * input)
 	vl_set_memory_uid (uid);
       else if (unformat (input, "gid %d", &gid))
 	vl_set_memory_gid (gid);
-      else if (unformat (input, "baseva %llx", &baseva))
-	vl_set_global_memory_baseva (baseva);
-      else if (unformat (input, "global-size %lldM", &size))
-	vl_set_global_memory_size (size * (1ULL << 20));
-      else if (unformat (input, "global-size %lldG", &size))
-	vl_set_global_memory_size (size * (1ULL << 30));
-      else if (unformat (input, "global-size %lld", &size))
-	vl_set_global_memory_size (size);
-      else if (unformat (input, "global-pvt-heap-size %lldM", &pvt_heap_size))
-	vl_set_global_pvt_heap_size (pvt_heap_size * (1ULL << 20));
-      else if (unformat (input, "global-pvt-heap-size size %lld",
-			 &pvt_heap_size))
-	vl_set_global_pvt_heap_size (pvt_heap_size);
+      else if (unformat (input, "baseva %llx", &baseva) ||
+	       unformat (input, "global-size %lldM", &size) ||
+	       unformat (input, "global-size %lldG", &size) ||
+	       unformat (input, "global-size %lld", &size) ||
+	       unformat (input, "global-pvt-heap-size %lldM", &pvt_heap_size) ||
+	       unformat (input, "global-pvt-heap-size size %lld", &pvt_heap_size))
+	clib_warning ("api-segment baseva, global-size and global-pvt-heap-size "
+		      "are deprecated and ignored");
       else if (unformat (input, "api-pvt-heap-size %lldM", &pvt_heap_size))
 	vl_set_api_pvt_heap_size (pvt_heap_size * (1ULL << 20));
       else if (unformat (input, "api-pvt-heap-size size %lld",

@@ -31,60 +31,11 @@
 
 #include "svm.h"
 
-static svm_region_t *root_rp;
-static int root_rp_refcount;
-
 #define MAXLOCK 2
 static pthread_mutex_t *mutexes_held[MAXLOCK];
 static int nheld;
 
-svm_region_t *
-svm_get_root_rp (void)
-{
-  return root_rp;
-}
-
 #define MUTEX_DEBUG
-
-u64
-svm_get_global_region_base_va ()
-{
-#if __aarch64__
-  /* On AArch64 VA space can have different size, from 36 to 48 bits.
-     Here we are trying to detect VA bits by parsing /proc/self/maps
-     address ranges */
-  int fd;
-  unformat_input_t input;
-  u64 start, end = 0;
-  u8 bits = 0;
-
-  if ((fd = open ("/proc/self/maps", 0)) < 0)
-    clib_unix_error ("open '/proc/self/maps'");
-
-  unformat_init_clib_file (&input, fd);
-  while (unformat_check_input (&input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat (&input, "%llx-%llx", &start, &end))
-	end--;
-      unformat_skip_line (&input);
-    }
-  unformat_free (&input);
-  close (fd);
-
-  bits = count_leading_zeros (end);
-  bits = 64 - bits;
-  if (bits >= 36 && bits <= 48)
-    return ((1ul << bits) / 4) - (2 * SVM_GLOBAL_REGION_SIZE);
-  else
-    clib_unix_error ("unexpected va bits '%u'", bits);
-#endif
-
-#ifdef CLIB_SANITIZE_ADDR
-  return 0x200000000000;
-#endif
-  /* default value */
-  return 0x130000000ULL;
-}
 
 static void
 region_lock (svm_region_t * rp, int tag)
@@ -230,9 +181,6 @@ svm_region_init_mapped_region (svm_map_region_args_t * a, svm_region_t * rp)
   bit = 0;
   data_base = (uword) rp->virtual_base;
 
-  if (a->flags & SVM_FLAGS_NODATA)
-    rp->flags |= SVM_FLAGS_NEED_DATA_INIT;
-
   do
     {
       clib_bitmap_set_no_check (rp->bitmap, bit, 1);
@@ -286,7 +234,7 @@ svm_map_region (svm_map_region_args_t * a)
       return 0;
     }
   rp = mmap (uword_to_pointer (a->baseva, void *), a->size, PROT_READ | PROT_WRITE,
-	     MAP_SHARED | MAP_FIXED, svm_fd, 0);
+	     MAP_SHARED | (a->baseva ? MAP_FIXED : 0), svm_fd, 0);
   close (svm_fd);
   if (rp == (svm_region_t *) MAP_FAILED)
     {
@@ -294,6 +242,7 @@ svm_map_region (svm_map_region_args_t * a)
       return 0;
     }
   clib_mem_unpoison (rp, a->size);
+  a->baseva = pointer_to_uword (rp);
   svm_region_init_mapped_region (a, rp);
   return (void *) rp;
 }
@@ -308,168 +257,41 @@ svm_mutex_cleanup (void)
     }
 }
 
-static int
-svm_region_init_internal (svm_map_region_args_t * a)
-{
-  svm_region_t *rp;
-  u64 ticks = clib_cpu_time_now ();
-  uword randomize_baseva;
-
-  /* guard against klutz calls */
-  if (root_rp)
-    return -1;
-
-  root_rp_refcount++;
-
-  atexit (svm_mutex_cleanup);
-
-  /* Randomize the shared-VM base at init time */
-  if (MMAP_PAGESIZE <= (4 << 10))
-    randomize_baseva = (ticks & 15) * MMAP_PAGESIZE;
-  else
-    randomize_baseva = (ticks & 3) * MMAP_PAGESIZE;
-
-  a->baseva += randomize_baseva;
-
-  rp = svm_map_region (a);
-  if (!rp)
-    return -1;
-
-  region_lock (rp, 3);
-
-  /* Set up the main region data structures */
-  if (rp->flags & SVM_FLAGS_NEED_DATA_INIT)
-    {
-      svm_main_region_t *mp = 0;
-      void *oldheap;
-
-      rp->flags &= ~(SVM_FLAGS_NEED_DATA_INIT);
-
-      oldheap = svm_push_pvt_heap (rp);
-      vec_validate (mp, 0);
-      mp->name_hash = hash_create_string (0, sizeof (uword));
-      rp->data_base = mp;
-      svm_pop_heap (oldheap);
-    }
-  region_unlock (rp);
-  root_rp = rp;
-
-  return 0;
-}
-
-void
-svm_region_init_args (svm_map_region_args_t * a)
-{
-  svm_region_init_internal (a);
-}
-
+/*
+ * svm_region_create
+ *
+ * Map a new region at an address picked by the kernel
+ */
 void *
-svm_region_find_or_create (svm_map_region_args_t * a)
+svm_region_create (svm_map_region_args_t *a)
 {
-  svm_main_region_t *mp;
-  svm_region_t *rp;
-  uword need_nbits;
-  int index;
-  void *oldheap;
-  u8 *name;
-  svm_subregion_t *subp;
+  static int cleanup_registered;
 
-  ASSERT (root_rp);
+  if (!cleanup_registered)
+    {
+      atexit (svm_mutex_cleanup);
+      cleanup_registered = 1;
+    }
 
-  a->size += MMAP_PAGESIZE +
-    ((a->pvt_heap_size != 0) ? a->pvt_heap_size : SVM_PVT_MHEAP_SIZE);
+  a->size += MMAP_PAGESIZE + ((a->pvt_heap_size != 0) ? a->pvt_heap_size : SVM_PVT_MHEAP_SIZE);
   a->size = rnd_pagesize (a->size);
+  a->baseva = 0;
 
-  region_lock (root_rp, 4);
-  oldheap = svm_push_pvt_heap (root_rp);
-  mp = root_rp->data_base;
-
-  ASSERT (mp);
-
-  /* an anonymous region can't be attached to, so it is only created once */
-  if (hash_get_mem (mp->name_hash, a->name))
-    {
-      clib_warning ("region %s already exists", a->name);
-      region_unlock (root_rp);
-      svm_pop_heap (oldheap);
-      return 0;
-    }
-
-  /* Create the region. */
-  ASSERT ((a->size & ~(MMAP_PAGESIZE - 1)) == a->size);
-
-  need_nbits = a->size / MMAP_PAGESIZE;
-
-  /*
-   * Scan the virtual space allocation bitmap, looking for a large
-   * enough chunk
-   */
-  index = 0;
-  for (;;)
-    {
-      index = clib_bitmap_next_clear (root_rp->bitmap, index);
-      uword n = clib_bitmap_next_set (root_rp->bitmap, index + 1);
-      /* if we reach the end of the bitmap, clib_bitmap_next_set() returns ~0
-       * in that case, check the remaining is enough */
-      if (~0 == n &&
-	  vec_len (root_rp->bitmap) * BITS (root_rp->bitmap[0]) - index <
-	    need_nbits)
-	{
-	  clib_warning ("region %s: not enough VM to allocate 0x%llx (%lld)",
-			root_rp->region_name, a->size, a->size);
-	  svm_pop_heap (oldheap);
-	  region_unlock (root_rp);
-	  return 0;
-	}
-      if (n - index >= need_nbits)
-	break; /* found */
-      /* continue looking for next */
-      index = n + 1;
-    }
-
-  /*
-   * Mark virtual space allocated
-   */
-#if CLIB_DEBUG > 1
-  clib_warning ("set %d bits at index %d", need_nbits, index);
-#endif
-  clib_bitmap_set_region (root_rp->bitmap, index, 1, need_nbits);
-
-  /* Place this region where it goes... */
-  a->baseva = root_rp->virtual_base + index * MMAP_PAGESIZE;
-
-  rp = svm_map_region (a);
-
-  pool_get (mp->subregions, subp);
-  name = format (0, "%s%c", a->name, 0);
-  subp->subregion_name = name;
-
-  hash_set_mem (mp->name_hash, name, subp - mp->subregions);
-
-  svm_pop_heap (oldheap);
-
-  region_unlock (root_rp);
-
-  return (rp);
+  return svm_map_region (a);
 }
 
 /*
  * svm_region_unmap
  *
- * Let go of the indicated region. If the calling process
- * is the last customer, throw it away completely.
- * The root region mutex guarantees atomicity with respect to
- * a new region client showing up at the wrong moment.
+ * Let go of the indicated region, it is thrown away
+ * when the calling process is the last customer.
  */
 void
 svm_region_unmap (void *rp_arg)
 {
-  int i, mypid = getpid ();
-  int nclients_left;
-  void *oldheap;
-  uword virtual_base, virtual_size;
   svm_region_t *rp = rp_arg;
-  char *name;
+  int i, mypid = getpid ();
+  void *oldheap;
 
   /*
    * If we take a signal while holding one or more shared-memory
@@ -481,15 +303,10 @@ svm_region_unmap (void *rp_arg)
     return;
 
   ASSERT (rp);
-  ASSERT (root_rp);
 
-  if (CLIB_DEBUG > 1)
-    clib_warning ("[%d] unmap region %s", getpid (), rp->region_name);
-
-  region_lock (root_rp, 5);
   region_lock (rp, 6);
 
-  oldheap = svm_push_pvt_heap (rp);	/* nb vec_delete() in the loop */
+  oldheap = svm_push_pvt_heap (rp); /* nb vec_delete() in the loop */
 
   /* Remove the caller from the list of mappers */
   clib_mem_unpoison (rp->client_pids, vec_bytes (rp->client_pids));
@@ -507,125 +324,11 @@ found:
 
   svm_pop_heap (oldheap);
 
-  nclients_left = vec_len (rp->client_pids);
-  virtual_base = rp->virtual_base;
-  virtual_size = rp->virtual_size;
-
-  if (nclients_left == 0)
-    {
-      int index, nbits, i;
-      svm_main_region_t *mp;
-      uword *p;
-      svm_subregion_t *subp;
-
-      /* Kill the region, last guy on his way out */
-
-      oldheap = svm_push_pvt_heap (root_rp);
-      name = vec_dup (rp->region_name);
-
-      virtual_base = rp->virtual_base;
-      virtual_size = rp->virtual_size;
-
-      /* Figure out which bits to clear in the root region bitmap */
-      index = (virtual_base - root_rp->virtual_base) / MMAP_PAGESIZE;
-
-      nbits = (virtual_size + MMAP_PAGESIZE - 1) / MMAP_PAGESIZE;
-
-#if CLIB_DEBUG > 1
-      clib_warning ("clear %d bits at index %d", nbits, index);
-#endif
-      /* Give back the allocated VM */
-      for (i = 0; i < nbits; i++)
-	{
-	  clib_bitmap_set_no_check (root_rp->bitmap, index + i, 0);
-	}
-
-      mp = root_rp->data_base;
-
-      p = hash_get_mem (mp->name_hash, name);
-
-      /* Better never happen ... */
-      if (p == NULL)
-	{
-	  clib_warning ("Region name '%s' not found?", name);
-	  vec_free (name);
-	  region_unlock (rp);
-	  region_unlock (root_rp);
-	  svm_pop_heap (oldheap);
-	  return;
-	}
-
-      /* Remove from the root region subregion pool */
-      subp = mp->subregions + p[0];
-      pool_put (mp->subregions, subp);
-
-      hash_unset_mem (mp->name_hash, name);
-
-      vec_free (name);
-
-      region_unlock (rp);
-
-      munmap ((void *) virtual_base, virtual_size);
-      region_unlock (root_rp);
-      svm_pop_heap (oldheap);
-      return;
-    }
+  uword virtual_base = rp->virtual_base;
+  uword virtual_size = rp->virtual_size;
 
   region_unlock (rp);
-  region_unlock (root_rp);
 
-  munmap ((void *) virtual_base, virtual_size);
-}
-
-/*
- * svm_region_exit
- */
-void
-svm_region_exit (void)
-{
-  void *oldheap;
-  int i, mypid = getpid ();
-  uword virtual_base, virtual_size;
-
-  /* It felt so nice we did it twice... */
-  if (root_rp == 0)
-    return;
-
-  if (--root_rp_refcount > 0)
-    return;
-
-  /*
-   * If we take a signal while holding one or more shared-memory
-   * mutexes, we may end up back here from an otherwise
-   * benign exit handler. Bail out to avoid a recursive
-   * mutex screw-up.
-   */
-  if (nheld)
-    return;
-
-  region_lock (root_rp, 7);
-  oldheap = svm_push_pvt_heap (root_rp);
-
-  virtual_base = root_rp->virtual_base;
-  virtual_size = root_rp->virtual_size;
-
-  clib_mem_unpoison (root_rp->client_pids, vec_bytes (root_rp->client_pids));
-  for (i = 0; i < vec_len (root_rp->client_pids); i++)
-    {
-      if (root_rp->client_pids[i] == mypid)
-	{
-	  vec_delete (root_rp->client_pids, 1, i);
-	  goto found;
-	}
-    }
-  clib_warning ("pid %d AWOL", mypid);
-
-found:
-
-  region_unlock (root_rp);
-  svm_pop_heap (oldheap);
-
-  root_rp = 0;
   munmap ((void *) virtual_base, virtual_size);
 }
 

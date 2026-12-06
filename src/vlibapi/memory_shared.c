@@ -323,35 +323,11 @@ vl_set_memory_gid (int gid)
 }
 
 void
-vl_set_global_memory_baseva (u64 baseva)
-{
-  api_main_t *am = vlibapi_get_main ();
-
-  am->global_baseva = baseva;
-}
-
-void
-vl_set_global_memory_size (u64 size)
-{
-  api_main_t *am = vlibapi_get_main ();
-
-  am->global_size = size;
-}
-
-void
 vl_set_api_memory_size (u64 size)
 {
   api_main_t *am = vlibapi_get_main ();
 
   am->api_size = size;
-}
-
-void
-vl_set_global_pvt_heap_size (u64 size)
-{
-  api_main_t *am = vlibapi_get_main ();
-
-  am->global_pvt_heap_size = size;
 }
 
 void
@@ -490,19 +466,19 @@ vl_init_shmem (svm_region_t * vlib_rp, vl_api_shm_elem_config_t * config,
 }
 
 int
-vl_map_shmem (const char *region_name)
+vl_map_shmem (void)
 {
   svm_map_region_args_t _a, *a = &_a;
   api_main_t *am = vlibapi_get_main ();
   svm_region_t *vlib_rp;
 
   clib_memset (a, 0, sizeof (*a));
-  a->name = region_name;
+  a->name = "vpe-api";
   a->size = am->api_size ? am->api_size : (16 << 20);
   a->flags = SVM_FLAGS_MHEAP;
   a->pvt_heap_size = am->api_pvt_heap_size;
 
-  vlib_rp = svm_region_find_or_create (a);
+  vlib_rp = svm_region_create (a);
   if (vlib_rp == 0)
     return (-2);
 
@@ -528,9 +504,6 @@ vl_unmap_shmem (void)
   int i;
   api_main_t *am = vlibapi_get_main ();
 
-  if (!svm_get_root_rp ())
-    return;
-
   for (i = 0; i < vec_len (am->mapped_shmem_regions); i++)
     {
       rp = am->mapped_shmem_regions[i];
@@ -539,8 +512,6 @@ vl_unmap_shmem (void)
 
   vec_free (am->mapped_shmem_regions);
   am->shmem_hdr = 0;
-
-  svm_region_exit ();
 
   vec_free (am->msg_data);
 }

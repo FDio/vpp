@@ -472,7 +472,7 @@ vl_api_memclnt_keepalive_t_handler (vl_api_memclnt_keepalive_t * mp)
  * memory_api_init
  */
 static int
-vl_mem_api_init (const char *region_name)
+vl_mem_api_init (void)
 {
   int rv;
   api_main_t *am = vlibapi_get_main ();
@@ -483,7 +483,7 @@ vl_mem_api_init (const char *region_name)
 
   clib_memset (c, 0, sizeof (*c));
 
-  if ((rv = vl_map_shmem (region_name)) < 0)
+  if ((rv = vl_map_shmem ()) < 0)
     return rv;
 
 #define _(N, n, t)                                                                                 \
@@ -1050,31 +1050,9 @@ VLIB_CLI_COMMAND (cli_show_api_ring_command, static) =
 clib_error_t *
 vlib_api_server_init (vlib_main_t *vm)
 {
-  api_main_t *am = vlibapi_get_main ();
-  svm_map_region_args_t _a, *a = &_a;
-
-  clib_memset (a, 0, sizeof (*a));
-  a->name = SVM_GLOBAL_REGION_NAME;
-  a->baseva = (am->global_baseva != 0) ?
-    am->global_baseva : +svm_get_global_region_base_va ();
-  a->size = (am->global_size != 0) ? am->global_size : SVM_GLOBAL_REGION_SIZE;
-  a->flags = SVM_FLAGS_NODATA;
-  a->pvt_heap_size =
-    (am->global_pvt_heap_size !=
-     0) ? am->global_pvt_heap_size : SVM_PVT_MHEAP_SIZE;
-
-  svm_region_init_args (a);
-
-  /* the API segment is a subregion of the global region */
-  if (vl_mem_api_init (am->region_name) < 0)
-    return clib_error_return (0, "vl_mem_api_init (%s) failed", am->region_name);
+  if (vl_mem_api_init () < 0)
+    return clib_error_return (0, "vl_mem_api_init () failed");
 
   return 0;
 }
 
-void
-vl_set_memory_region_name (const char *name)
-{
-  api_main_t *am = vlibapi_get_main ();
-  am->region_name = name;
-}

@@ -297,17 +297,8 @@ typedef struct api_main_t
   /** gid for the api shared memory region */
   int api_gid;
 
-  /** base virtual address for global VM region */
-  u64 global_baseva;
-
-  /** size of the global VM region */
-  u64 global_size;
-
   /** size of the API region */
   u64 api_size;
-
-  /** size of the global VM private mheap */
-  u64 global_pvt_heap_size;
 
   /** size of the api private mheap */
   u64 api_pvt_heap_size;
@@ -337,9 +328,6 @@ typedef struct api_main_t
 
   /** api version list */
   api_version_t *api_version_list;
-
-  /** Shared VM binary API region name */
-  const char *region_name;
 
   /** Chroot path to the shared memory API files */
   const char *root_path;

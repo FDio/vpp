@@ -20,7 +20,6 @@
 #include <vppinfra/callback.h>
 
 static api_main_t api_global_main = {
-  .region_name = "/unset",
   .api_uid = -1,
   .api_gid = -1,
 };
