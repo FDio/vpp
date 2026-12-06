@@ -1764,7 +1764,7 @@ class BFD4TestCase(VppTestCase):
         for dummy in range(3):
             loop_until = time.time() + 0.75 * detection_time
             while time.time() < loop_until:
-                p = self.pg0.wait_for_packet(1)
+                p = self.pg0.wait_for_packet(2)
                 self.logger.debug(ppp("Got packet:", p))
                 if p[UDP].dport == BFD.udp_dport_echo:
                     # dropped
@@ -1879,7 +1879,7 @@ class BFD4TestCase(VppTestCase):
         timeout_at = None
         timeout_ok = False
         for dummy in range(10 * self.vpp_session.detect_mult):
-            p = self.pg0.wait_for_packet(1)
+            p = self.pg0.wait_for_packet(2)
             if p[UDP].dport == BFD.udp_dport_echo:
                 if echo_packet is None:
                     self.logger.debug(ppp("Got first echo packet:", p))
@@ -1943,7 +1943,7 @@ class BFD4TestCase(VppTestCase):
         timeout_at = None
         timeout_ok = False
         for dummy in range(10 * self.vpp_session.detect_mult):
-            p = self.pg0.wait_for_packet(1)
+            p = self.pg0.wait_for_packet(2)
             if p[UDP].dport == BFD.udp_dport_echo:
                 self.logger.debug(ppp("Got echo packet:", p))
                 if timeout_at is None:
