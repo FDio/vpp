@@ -534,27 +534,30 @@ NAT "inside" interfaces:
 
 .. code-block:: c
 
-   mactime enable-disable GigabitEthernet0/14/0
-   mactime enable-disable GigabitEthernet0/14/1
+   mactime enable GigabitEthernet0/14/0
+   mactime enable GigabitEthernet0/14/1
    ...
 
 Create the required src-mac-address rule database. A rule does one of:
 
--  ``allow`` - pass traffic from this mac address
--  ``drop`` - drop traffic from this mac address
--  ``allow-quota`` - pass up to ``quota`` bytes in each time range
+-  ``allow-static`` - pass traffic from this mac address
+-  ``drop-static`` - drop traffic from this mac address
+-  ``allow-range`` - pass traffic in the time ranges which follow it
+-  ``drop-range`` - drop traffic in the time ranges which follow it
+-  ``allow-quota-range`` - pass up to ``data-quota`` bytes in each of the
+   time ranges which follow it
 
-Without ``range`` a rule applies all the time. With one or more of them,
-such as ``range mon-fri/09:00-17:00``, it applies at these times only.
-``mactime del`` removes the rule of an address.
+A time range is days and hours, such as ``Mon - Fri 09:00 - 17:00`` or
+``Sat 10:00 - 14:00``, several of them can follow each other.
+``mactime del-range`` removes the rule of an address.
 
 Here are some examples:
 
 .. code-block:: c
 
-   mactime add 00:de:ad:be:ef:00 allow name alarm-system
-   mactime add 00:de:ad:be:ef:01 drop name unwelcome
-   mactime add <mac> drop range mon-fri/07:59-18:01 name not-during-business-hours
-   mactime add <mac> allow range mon/07:59-18:01 name monday-business-hours
-   mactime add <mac> allow-quota range sat/08:00-20:00 quota 500M name guest
-   mactime del <mac>
+   mactime add-range name alarm-system mac 00:de:ad:be:ef:00 allow-static
+   mactime add-range name unwelcome mac 00:de:ad:be:ef:01 drop-static
+   mactime add-range name not-during-business-hours mac <mac> drop-range Mon - Fri 07:59 - 18:01
+   mactime add-range name monday-business-hours mac <mac> allow-range Mon 07:59 - 18:01
+   mactime add-range name guest mac <mac> allow-quota-range Sat 08:00 - 20:00 data-quota 500M
+   mactime del-range mac <mac>
