@@ -16,6 +16,7 @@ from vpp_ip_route import VppIpRoute, VppRoutePath
 from vpp_neighbor import VppNeighbor
 from vpp_papi import VppEnum
 from config import config
+from vpp_yaml_testcase import VppYamlTestCase
 
 
 @tag_run_solo
@@ -558,6 +559,57 @@ class TestMemif(VppTestCase):
         memif.remove_vpp_config()
         remote_memif.remove_vpp_config()
         remote_socket.remove_vpp_config()
+
+
+@unittest.skipIf("memif" in config.excluded_plugins, "Exclude Memif plugin tests")
+class TestMemifYamlConfig(VppYamlTestCase):
+    """the interfaces of type memif of a YAML config"""
+
+    @classmethod
+    def yaml_sections(cls):
+        return """
+interfaces:
+  mif0:
+    type: memif
+    memif:
+      id: 3
+      socket: yaml-test-memif.sock
+      role: master
+      ring-size: 256
+      mode: ip
+      secret: abc
+    state: up
+    ip4: { address: 10.70.0.1/24 }
+  mif1:
+    type: memif
+    memif: { id: 4, socket: yaml-test-memif.sock, role: master }
+  mif2:
+    type: memif
+"""
+
+    def test_yaml_config(self):
+        """an interface in IP mode, interfaces which share a socket file, and
+        the default socket"""
+        out = self.vapi.cli("show memif")
+        self.assertIn("yaml-test-memif.sock", out)
+        names = {d.sw_if_index: d.interface_name for d in self.vapi.sw_interface_dump()}
+        sockets = {
+            d.socket_id: d.socket_filename
+            for d in self.vapi.memif_socket_filename_dump()
+        }
+        mifs = {names[d.sw_if_index]: d for d in self.vapi.memif_dump()}
+        self.assertEqual(sorted(mifs), ["mif0", "mif1", "mif2"])
+        self.assertEqual(mifs["mif0"].id, 3)
+        self.assertTrue(mifs["mif0"].flags & 1)
+        # the interfaces of one file share its socket, which is not the default
+        self.assertEqual(mifs["mif0"].socket_id, mifs["mif1"].socket_id)
+        self.assertNotEqual(mifs["mif0"].socket_id, 0)
+        self.assertTrue(
+            sockets[mifs["mif0"].socket_id].endswith("/yaml-test-memif.sock")
+        )
+        # without a socket file the interface is on the default socket 0
+        self.assertEqual(mifs["mif2"].socket_id, 0)
+        self.assertIn("socket-id %u id 3 mode ip" % mifs["mif0"].socket_id, out)
 
 
 if __name__ == "__main__":
