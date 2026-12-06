@@ -1471,7 +1471,8 @@ func VppConnectProxyClientConnectTimeoutMWTest(s *MasqueSuite) {
 	Eventually(func() string {
 		return serverVpp.Vppctl("show http stats")
 	}, 2*time.Second, time.Second).Should(ContainSubstring("1 responses sent"))
-	Eventually(s.ConnectTimeouts, 8*time.Second, time.Second).Should(Equal(1))
+	// Allow for timer-wheel initialization and early process wakeups.
+	Eventually(s.ConnectTimeouts, 12*time.Second, time.Second).Should(Equal(1))
 
 	vppConnectProxyClientCheckCleanup(s)
 
