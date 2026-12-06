@@ -1139,6 +1139,20 @@ _vec_is_equal (void *v1, void *v2, uword v1_elt_sz, uword v2_elt_sz)
   _vec_is_equal ((void *) (v1), (void *) (v2), _vec_elt_sz (v1),              \
 		 _vec_elt_sz (v2))
 
+/** \brief Compare a vector of bytes, which is not a C string, with a C string
+
+    @param v Pointer to a vector of u8, may be NULL
+    @param s C string
+    @return 1 if equal, 0 if unequal
+*/
+static_always_inline int
+vec_is_cstr (const u8 *v, const char *s)
+{
+  uword n = strlen (s);
+
+  return vec_len (v) == n && memcmp (v, s, n) == 0;
+}
+
 /** \brief Compare two vectors (only applicable to vectors of signed numbers).
    Used in qsort compare functions.
 
