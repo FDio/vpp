@@ -82,18 +82,18 @@ clib_error_t *clib_json_init_from_string (clib_json_text_t *j, char *str, int le
 void clib_json_free (clib_json_text_t *j);
 /* The style of the text which format_clib_json_text () creates. The text
  * starts at the indentation of the last line of the vector it is formatted
- * into. The default is a tab per nesting level, ":\t" between the name and the
+ * into. The default is 2 spaces per nesting level, ": " between the name and the
  * value of a member, arrays on one line, an empty object over two lines and
- * numbers which are not integers with 15 significant digits, which is what
- * the JSON text of VPP has always been. The setters change it. */
+ * numbers which are not integers with 15 significant digits. The setters
+ * change it. */
 
 /* Number of indentation characters of a nesting level, 0 makes the text
  * without white space. */
 void clib_json_set_indent (clib_json_text_t *j, u32 indent);
-/* The indentation characters are tabs, which is the default, or spaces. */
+/* The indentation characters are tabs, or spaces, which is the default. */
 void clib_json_set_indent_tabs (clib_json_text_t *j, int tabs);
 /* Text between the name and the value of a member. The string has to be
- * valid as long as the text is formatted, 0 is the default. */
+ * valid as long as the text is formatted, ": " is the default. */
 void clib_json_set_key_separator (clib_json_text_t *j, const char *separator);
 /* The elements of an array are on one line, separated by ", ", which is the
  * default, or on a line each. */

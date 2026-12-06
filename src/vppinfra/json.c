@@ -271,7 +271,9 @@ __clib_export void
 clib_json_init (clib_json_text_t *j)
 {
   clib_memset_u8 (j, 0, sizeof (j[0]));
-  j->indent = 1;
+  j->indent = 2;
+  j->indent_spaces = 1;
+  j->key_separator = ": ";
   j->current_value = -1;
   j->root_value = -1;
 }
@@ -496,7 +498,7 @@ format_clib_json_value (u8 *s, va_list *args)
       if (pool_elts (v->nvpairs) || (j->indent && !j->compact_empty))
 	{
 	  clib_json_nvpair_t *nvp;
-	  const char *sep = j->indent ? (j->key_separator ? j->key_separator : ":\t") : ":";
+	  const char *sep = j->indent ? (j->key_separator ? j->key_separator : ": ") : ":";
 
 	  j->current_indent += j->indent;
 	  pool_foreach (nvp, v->nvpairs)
