@@ -112,7 +112,6 @@ tcp_loss_enter_recovery (tcp_connection_t *tc)
   tc->prr_delivered = 0;
   tc->prev_prr_delivered = 0;
   tc->prr_cwnd = 0;
-  tc->prr_start = tc->snd_una;
   tc->prev_ssthresh = tc->ssthresh;
   tc->prev_cwnd = tc->cwnd;
   tc->snd_rxt_ts = tcp_tstamp (tc);
