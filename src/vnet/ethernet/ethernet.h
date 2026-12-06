@@ -309,6 +309,10 @@ typedef struct ethernet_main_t_
   /** Default interface MTU */
   u32 default_mtu;
 
+  /* sub-interface configs of the sub-interfaces of type p2p, which have no
+     config of their own in a parent interface */
+  subint_config_t *p2p_subints;
+
 } ethernet_main_t;
 
 __clib_export extern ethernet_main_t ethernet_main;

@@ -1768,16 +1768,13 @@ ethernet_sw_interface_get_config (vnet_main_t * vnm,
 
   if (si->type == VNET_SW_INTERFACE_TYPE_P2P)
     {
-      p2p_ethernet_main_t *p2pm = &p2p_main;
-      u32 p2pe_sw_if_index =
-	p2p_ethernet_lookup (hi->hw_if_index, si->p2p.client_mac);
-      if (p2pe_sw_if_index == ~0)
+      if (si->p2p.pool_index == ~0)
 	{
-	  pool_get (p2pm->p2p_subif_pool, subint);
-	  si->p2p.pool_index = subint - p2pm->p2p_subif_pool;
+	  pool_get (em->p2p_subints, subint);
+	  si->p2p.pool_index = subint - em->p2p_subints;
 	}
       else
-	subint = vec_elt_at_index (p2pm->p2p_subif_pool, si->p2p.pool_index);
+	subint = vec_elt_at_index (em->p2p_subints, si->p2p.pool_index);
       *flags = SUBINT_CONFIG_P2P;
     }
   else if (si->type == VNET_SW_INTERFACE_TYPE_PIPE)
