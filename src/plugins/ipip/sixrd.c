@@ -239,10 +239,11 @@ sixrd_interface_admin_up_down (vnet_main_t * vnm, u32 hw_if_index, u32 flags)
   return /* no error */ 0;
 }
 
-VNET_HW_INTERFACE_CLASS(sixrd_hw_interface_class) = {
-    .name = "ip6ip-6rd",
-    .build_rewrite = sixrd_build_rewrite,
-    .update_adjacency = sixrd_update_adj,
+VNET_HW_INTERFACE_CLASS (sixrd_hw_interface_class) = {
+  .link_encap = VNET_LINK_ENCAP_RAW_IP,
+  .name = "ip6ip-6rd",
+  .build_rewrite = sixrd_build_rewrite,
+  .update_adjacency = sixrd_update_adj,
 };
 
 VNET_DEVICE_CLASS(sixrd_device_class) = {

@@ -164,7 +164,8 @@ VNET_DEVICE_CLASS (wg_if_device_class) = {
   .admin_up_down_function = wg_if_admin_up_down,
 };
 
-VNET_HW_INTERFACE_CLASS(wg_hw_interface_class) = {
+VNET_HW_INTERFACE_CLASS (wg_hw_interface_class) = {
+  .link_encap = VNET_LINK_ENCAP_RAW_IP,
   .name = "Wireguard",
   .update_adjacency = wg_if_update_adj,
   .flags = VNET_HW_INTERFACE_CLASS_FLAG_NBMA,

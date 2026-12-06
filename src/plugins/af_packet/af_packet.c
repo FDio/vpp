@@ -31,6 +31,7 @@
 af_packet_main_t af_packet_main;
 
 VNET_HW_INTERFACE_CLASS (af_packet_ip_device_hw_interface_class, static) = {
+  .link_encap = VNET_LINK_ENCAP_RAW_IP,
   .name = "af-packet-ip-device",
   .flags = VNET_HW_INTERFACE_CLASS_FLAG_P2P,
 };

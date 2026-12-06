@@ -151,6 +151,7 @@ llc_build_rewrite (vnet_main_t * vnm,
 }
 
 VNET_HW_INTERFACE_CLASS (llc_hw_interface_class) = {
+  .link_encap = VNET_LINK_ENCAP_LLC,
   .name = "LLC",
   .format_header = format_llc_header_with_length,
   .unformat_header = unformat_llc_header,

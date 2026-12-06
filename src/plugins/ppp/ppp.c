@@ -166,6 +166,7 @@ ppp_build_rewrite (vnet_main_t * vnm,
 }
 
 VNET_HW_INTERFACE_CLASS (ppp_hw_interface_class) = {
+  .link_encap = VNET_LINK_ENCAP_PPP,
   .name = "PPP",
   .format_header = format_ppp_header_with_length,
   .unformat_header = unformat_ppp_header,

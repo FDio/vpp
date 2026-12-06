@@ -312,6 +312,7 @@ ethernet_set_max_frame_size (vnet_main_t *vnm, vnet_hw_interface_t *hi,
 }
 
 VNET_HW_INTERFACE_CLASS (ethernet_hw_interface_class) = {
+  .link_encap = VNET_LINK_ENCAP_ETHERNET,
   .name = "Ethernet",
   .tx_hash_fn_type = VNET_HASH_FN_TYPE_ETHERNET,
   .format_address = format_ethernet_address,

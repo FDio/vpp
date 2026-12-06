@@ -240,8 +240,8 @@ pppoe_update_adj (vnet_main_t * vnm, u32 sw_if_index, adj_index_t ai)
   dpo_reset (&dpo);
 }
 
-VNET_HW_INTERFACE_CLASS (pppoe_hw_class) =
-{
+VNET_HW_INTERFACE_CLASS (pppoe_hw_class) = {
+  .link_encap = VNET_LINK_ENCAP_PPPOE,
   .name = "PPPoE",
   .format_header = format_pppoe_header_with_length,
   .build_rewrite = pppoe_build_rewrite,

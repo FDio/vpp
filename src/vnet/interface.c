@@ -1965,3 +1965,19 @@ VLIB_CLI_COMMAND (collect_detailed_interface_stats_command, static) = {
   .args = CLI_ARGS (CLI_VALUE ("state", cli_type_bool, .help = "enable or disable")),
   .handler = collect_detailed_interface_stats_cli,
 };
+
+u8 *
+format_vnet_link_encap (u8 *s, va_list *args)
+{
+  vnet_link_encap_t e = va_arg (*args, vnet_link_encap_t);
+
+  switch (e)
+    {
+#define _(n, str)                                                                                  \
+  case VNET_LINK_ENCAP_##n:                                                                        \
+    return format (s, str);
+      foreach_vnet_link_encap
+#undef _
+	default : return format (s, "none");
+    }
+}
