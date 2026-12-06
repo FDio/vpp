@@ -9,6 +9,7 @@ from scapy.layers.inet import IP, UDP
 
 from framework import VppTestCase
 from asfframework import VppTestRunner
+from vpp_yaml_testcase import VppYamlTestCase
 from util import Host, ppp
 
 
@@ -237,6 +238,28 @@ class TestL2xc(VppTestCase):
         """
 
         self.run_l2xc_test(self.dl_pkts_per_burst)
+
+
+class TestL2xcYamlConfig(VppYamlTestCase):
+    """the xconnects of a YAML config"""
+
+    @classmethod
+    def yaml_sections(cls):
+        return """
+interfaces:
+  lo0: { type: loopback, mode: l2, state: up }
+  lo1: { type: loopback, mode: l2, state: up }
+xconnects:
+  p1:
+    interfaces: [lo0, lo1]
+"""
+
+    def test_yaml_config(self):
+        """xconnects: both directions of a pair are cross-connected"""
+        out = self.vapi.cli("show mode")
+        self.assertIn("l2 xconnect lo0 lo1", out)
+        self.assertIn("l2 xconnect lo1 lo0", out)
+        self.assertEqual(len(self.vapi.l2_xconnect_dump()), 2)
 
 
 if __name__ == "__main__":

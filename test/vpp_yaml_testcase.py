@@ -4,6 +4,8 @@
 """Base of the tests which start VPP with a YAML startup config"""
 
 import os
+import subprocess
+import tempfile
 
 from config import config
 from framework import VppTestCase
@@ -80,3 +82,38 @@ plugins:
         with open(cls.yaml_path, "w") as f:
             f.write(text)
         cls.vpp_cmdline = [config.vpp, "-c", cls.yaml_path]
+
+
+class VppYamlBadConfigTestCase(VppTestCase):
+    """The tests of a config which is applied with errors, VPP is started
+    with it by the test"""
+
+    def start_until(self, text, marker):
+        """starts VPP with the sections of text and returns its output up to
+        the line with marker"""
+        d = tempfile.mkdtemp()
+        path = os.path.join(d, "bad.yaml")
+        with open(path, "w") as f:
+            f.write(
+                "process: { mode: foreground, runtime-dir: %s }\n"
+                "api: { socket: %s/api.sock }\n"
+                "statistics: { socket: %s/stats.sock }\n"
+                "cli: { listen: %s/cli.sock }\n"
+                "plugins: { default: disable }\n" % (d, d, d, d) + text
+            )
+        p = subprocess.Popen(
+            [config.vpp, "-c", path],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+        try:
+            out = b""
+            for line in p.stdout:
+                out += line
+                if marker in line:
+                    break
+        finally:
+            p.kill()
+            p.wait(timeout=60)
+        return out

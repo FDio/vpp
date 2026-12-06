@@ -174,6 +174,7 @@ list(APPEND VNET_SOURCES
   l2/l2_api.c
   l2/l2_arp_term.c
   l2/l2_bd.c
+  l2/l2_config.c
   l2/l2_bvi.c
   l2/l2_bvi_node.c
   l2/l2_input_classify.c

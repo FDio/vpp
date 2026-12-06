@@ -208,6 +208,7 @@ Key                               Meaning
 ================================  ============================================================
 *type*                            Type to create, see *show config schema interfaces*.
 *state*                           *up* or *down*.
+*mode*                            *l3*, or *l2* for the members of a bridge or an xconnect.
 *ethernet*                        MAC *address* of the interface, *sec-addrs*, a
                                   list of MAC addresses received in addition to it,
                                   *promiscuous* to receive packets of any destination MAC
@@ -241,6 +242,13 @@ under a key of the same name, e.g. *native: { device: pci/0000:01:00.0, port: 0 
 where *device* is a key of the devices of the driver (e.g. *devices*). The ports of
 the devices are the interfaces of this type, see *show config schema*.
 Sub-interfaces are named *<parent>.<id>*.
+
+An interface has *mode* *l3*, unless it is set to *l2* for the interfaces which the
+bridges of *bridges* and the cross-connects of *xconnects* forward the Ethernet
+frames of. Keys which are for interfaces in L3 mode, e.g. *ip4*, are refused on an
+interface with mode *l2*, and the other way round. Keys of modules declare their
+mode, a key which does not is accepted on every interface. The routed port of a
+bridge is an interface of type *bvi*.
 
 router
 ~~~~~~

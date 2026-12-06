@@ -1,0 +1,93 @@
+# Cross-connects, started with 'vpp -c xconnect.yaml'. A cross-connect sends
+# the Ethernet frames which one interface receives out of another one and the
+# other way round, with no MAC learning and no bridge domain, like a cable
+# between two ports. Here three tap interfaces connect hosts to VPP, which are
+# the network namespaces host1, host2 and trunk. Create them first:
+#
+#   ip netns add host1
+#   ip netns add host2
+#   ip netns add trunk
+#
+# tap2 is a trunk port which carries two VLANs, and every VLAN is connected
+# to a host as by a cable. The sub-interface tap2.100 of VPP receives the
+# frames with the VLAN id 100 and is cross-connected with tap0, tap2.200 with
+# the VLAN id 200 and tap1. They pop the tag, so the hosts get the frames
+# untagged, and the frames of the hosts get the tag back when they are sent
+# out of the sub-interface.
+#
+# After the start the trunk host has the interface vpp2, which has to be up
+# and gets a VLAN interface for each VLAN, with an address of the network of
+# the host on the other end:
+#
+#   ip netns exec trunk ip link set vpp2 up
+#   ip netns exec trunk ip link add link vpp2 name vpp2.100 type vlan id 100
+#   ip netns exec trunk ip link add link vpp2 name vpp2.200 type vlan id 200
+#   ip netns exec trunk ip addr add 10.1.0.3/24 dev vpp2.100
+#   ip netns exec trunk ip addr add 10.2.0.3/24 dev vpp2.200
+#   ip netns exec trunk ip link set vpp2.100 up
+#   ip netns exec trunk ip link set vpp2.200 up
+#
+# Then host1 with 10.1.0.2 reaches the VLAN 100 of the trunk host and host2
+# with 10.2.0.2 the VLAN 200, whatever frames they send:
+#
+#   ip netns exec host1 ping 10.1.0.3
+#   ip netns exec host2 ping 10.2.0.3
+#
+# 'show mode' shows the cross-connects of the interfaces.
+
+xconnects:
+  x0:
+    interfaces:
+      - tap0
+      - tap2.100
+  x1:
+    interfaces:
+      - tap1
+      - tap2.200
+
+interfaces:
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        namespace: host1
+        ip4: 10.1.0.2/24
+    mode: l2
+    state: up
+
+  tap1:
+    type: tap
+    tap:
+      host:
+        name: vpp1
+        namespace: host2
+        ip4: 10.2.0.2/24
+    mode: l2
+    state: up
+
+  tap2:
+    type: tap
+    tap:
+      host:
+        name: vpp2
+        namespace: trunk
+    state: up
+
+  tap2.100:
+    type: sub
+    sub:
+      vlan: 100
+    tag-rewrite:
+      pop: 1
+    mode: l2
+    state: up
+
+  tap2.200:
+    type: sub
+    sub:
+      vlan: 200
+    tag-rewrite:
+      pop: 1
+    mode: l2
+    state: up
