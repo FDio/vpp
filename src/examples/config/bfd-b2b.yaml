@@ -1,0 +1,59 @@
+# A test of BFD on one machine, started with 'vpp -c bfd-b2b.yaml'. The two
+# routers, A and B, are VRFs of one VPP, connected back to back by a pipe:
+# pp0.0 is the end of router A and pp0.1 the one of router B, each in a VRF
+# of its own. Each end has a BFD session with the address of the other end,
+# authenticated with the key 1 of the bfd section, so both sessions come up
+# once VPP is started:
+#
+#   vpp# show bfd sessions
+#
+# Taking one end down takes both sessions down, the one of the other end
+# within the detection time, 3 times 100 ms here:
+#
+#   vpp# set interface state pp0.1 down
+#
+# and they come up again with it:
+#
+#   vpp# set interface state pp0.1 up
+#
+# The secret is for a test only.
+
+router:
+  vrfs:
+    router-a:
+      table-id: 10
+    router-b:
+      table-id: 20
+
+interfaces:
+  pp0:
+    type: pipe
+    state: up
+
+  pp0.0:
+    vrf: router-a
+    state: up
+    ip4:
+      address: 192.168.0.1/24
+    bfd:
+      - peer: 192.168.0.2
+        auth:
+          key: 1
+          key-id: 5
+
+  pp0.1:
+    vrf: router-b
+    state: up
+    ip4:
+      address: 192.168.0.2/24
+    bfd:
+      - peer: 192.168.0.1
+        auth:
+          key: 1
+          key-id: 5
+
+bfd:
+  keys:
+    1:
+      type: keyed-sha1
+      secret: 0102030405060708090a0b0c0d0e0f1011121314

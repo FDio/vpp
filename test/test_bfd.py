@@ -21,6 +21,7 @@ from scapy.layers.l2 import Ether, GRE
 from scapy.packet import Raw
 
 from config import config
+from vpp_yaml_testcase import VppYamlTestCase
 from bfd import (
     VppBFDAuthKey,
     BFD,
@@ -4359,6 +4360,55 @@ class BFDCLITestCase(VppTestCase):
         cli_del = "bfd udp echo-source del"
         self.cli_verify_no_response(cli_del)
         self.cli_verify_response("show bfd echo-source", "UDP echo source is not set.")
+
+
+@unittest.skipIf("bfd" in config.excluded_plugins, "Exclude BFD plugin tests")
+class BFDYamlConfigTestCase(VppYamlTestCase):
+    """the bfd section of a YAML config"""
+
+    @classmethod
+    def yaml_sections(cls):
+        return """
+interfaces:
+  lo0:
+    type: loopback
+    state: up
+    bfd:
+      - { peer: 10.0.0.2, auth: { key: 1, key-id: 5 } }
+      - { peer: 10.0.0.3, admin: down, detect-mult: 5 }
+    ip4: { address: 10.0.0.1/24 }
+    ip6: { address: 2001:db8::1/64 }
+bfd:
+  keys:
+    1: { type: keyed-sha1, secret: 0102030405060708090a0b0c0d0e0f1011121314 }
+  echo-source: lo0
+  multihop:
+    - { local: 10.0.0.1, peer: 192.0.2.9 }
+    - { local: 2001:db8::1, peer: 2001:db8:ffff::9 }
+"""
+
+    def test_yaml_config(self):
+        """keys, echo source, sessions of an interface and multihop sessions"""
+        self.assertIn("Keyed SHA1", self.vapi.cli("show bfd keys"))
+        self.assertIn("lo0", self.vapi.cli("show bfd echo-source"))
+        out = self.vapi.cli("show bfd sessions")
+        self.assertIn("Number of configured BFD sessions: 4", out)
+        # the local address of an interface session is its primary address
+        self.assertIn("10.0.0.1             10.0.0.2", out)
+        self.assertIn("BFD_HOP_TYPE_SINGLE", out)
+        self.assertIn("BFD_HOP_TYPE_MULTI", out)
+        self.assertIn("2001:db8:ffff::9", out)
+        self.assertIn("AdminDown", out)
+
+    def test_schema_module(self):
+        """show config schema module bfd shows the keys of bfd only"""
+        out = self.vapi.cli("show config schema module bfd")
+        self.assertIn("multihop:", out)
+        self.assertNotIn("memory:", out)
+        # the key which bfd adds to the interfaces, and nothing else of them
+        out = self.vapi.cli("show config schema interfaces module bfd")
+        self.assertIn("bfd: list of sections", out)
+        self.assertNotIn("state:", out)
 
 
 if __name__ == "__main__":
