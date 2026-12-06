@@ -289,7 +289,7 @@ dpdk_counters_xstats_init (dpdk_device_t *xd)
  * if it is given, otherwise it is made of the speed and the address of the
  * device or given by its config. *sw_if_index is not set if the port is
  * skipped, e.g. because its device is blacklisted. */
-static clib_error_t *
+clib_error_t *
 dpdk_port_create (dpdk_main_t *dm, u16 port_id, const char *name, u32 *sw_if_index)
 {
   vnet_main_t *vnm = vnet_get_main ();
@@ -323,7 +323,8 @@ dpdk_port_create (dpdk_main_t *dm, u16 port_id, const char *name, u32 *sw_if_ind
       return 0;
     }
 
-  devconf = dpdk_find_startup_config (&di);
+  if ((devconf = dpdk_port_config_find (port_id, &di)) == 0)
+    devconf = dpdk_find_startup_config (&di);
 
   /* If device is blacklisted, we should skip it */
   if (devconf->is_blacklisted)
@@ -357,7 +358,14 @@ dpdk_port_create (dpdk_main_t *dm, u16 port_id, const char *name, u32 *sw_if_ind
   else
     dpdk_log_warn ("[%u] unknown driver '%s'", port_id, di.driver_name);
 
-  if (devconf->name)
+  if (name)
+    {
+      xd->name = format (0, "%s", name);
+      if ((di.switch_info.domain_id != RTE_ETH_DEV_SWITCH_DOMAIN_ID_INVALID) &&
+	  (di.switch_info.port_id != (uint16_t) -1))
+	dpdk_device_flag_set (xd, DPDK_DEVICE_FLAG_REPRESENTOR, 1);
+    }
+  else if (devconf->name)
     {
       xd->name = devconf->name;
     }
@@ -609,10 +617,14 @@ dpdk_port_create (dpdk_main_t *dm, u16 port_id, const char *name, u32 *sw_if_ind
 
 /* the data of the threads and the defaults of the ports, before the first
  * port is created */
-static void
+void
 dpdk_ports_init (dpdk_main_t *dm)
 {
   vlib_thread_main_t *tm = vlib_get_thread_main ();
+
+  if (dm->ports_initialized)
+    return;
+  dm->ports_initialized = 1;
 
   /* vlib_buffer_t template */
   vec_validate_aligned (dm->per_thread_data, tm->n_vlib_mains - 1, CLIB_CACHE_LINE_BYTES);
@@ -642,6 +654,10 @@ dpdk_lib_init (dpdk_main_t *dm)
   u16 port_id;
 
   dpdk_ports_init (dm);
+
+  /* a YAML config creates the interfaces with the interfaces section */
+  if (dm->conf->yaml)
+    return 0;
 
   RTE_ETH_FOREACH_DEV (port_id)
     {
@@ -969,10 +985,9 @@ error:
   return 0;
 }
 
-static clib_error_t *
-dpdk_device_config (dpdk_config_main_t *conf, void *addr,
-		    dpdk_device_addr_type_t addr_type, unformat_input_t *input,
-		    u8 is_default)
+clib_error_t *
+dpdk_device_config (dpdk_config_main_t *conf, void *addr, dpdk_device_addr_type_t addr_type,
+		    unformat_input_t *input, u8 is_default)
 {
   clib_error_t *error = 0;
   uword *p;
@@ -1148,7 +1163,7 @@ dpdk_log_read_ready (clib_file_t * uf)
   return 0;
 }
 
-static clib_error_t *
+clib_error_t *
 dpdk_set_stat_poll_interval (f64 interval)
 {
   if (interval < DPDK_MIN_STATS_POLL_INTERVAL)
@@ -1158,7 +1173,7 @@ dpdk_set_stat_poll_interval (f64 interval)
   return 0;
 }
 
-static clib_error_t *
+clib_error_t *
 dpdk_set_link_state_poll_interval (f64 interval)
 {
   if (interval < DPDK_MIN_LINK_POLL_INTERVAL)
@@ -1242,10 +1257,11 @@ dpdk_config_finish (vlib_main_t *vm, dpdk_config_state_t *st)
     }
 #endif
 
-  if (no_pci == 0 && geteuid () == 0)
+  /* a YAML config binds only the devices which ask for it */
+  if (!conf->yaml && no_pci == 0 && geteuid () == 0)
     dpdk_bind_devices_to_uio (conf);
 
-  if (no_vmbus == 0 && geteuid () == 0)
+  if (!conf->yaml && no_vmbus == 0 && geteuid () == 0)
     dpdk_bind_vmbus_devices_to_uio (conf);
 
 #define _(x)                                                                                       \
