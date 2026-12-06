@@ -26,6 +26,8 @@ __clib_export const styled_text_profile_t styled_text_default_profile = {
     [ST_R_TABLE_ROW_HEADING] = { .bold = ST_A_ON },
     [ST_R_TABLE_CELL] = { .fg = ST_C_256_BASE + 153 }, /* light blue */
     [ST_R_COMMENT] = { .fg = ST_C_256_BASE + 245, .italic = ST_A_ON }, /* gray */
+    [ST_R_KEY] = { .fg = ST_C_256_BASE + 222 },	 /* light orange */
+    [ST_R_TYPE] = { .fg = ST_C_256_BASE + 114 }, /* light green */
   },
 };
 
