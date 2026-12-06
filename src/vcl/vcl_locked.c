@@ -352,7 +352,6 @@ vls_mt_add (void)
 {
   u32 n_threads;
 
-  vlsl->vls_mt_needs_locks = 1;
   n_threads =
     __atomic_add_fetch (&vlsl->vls_mt_n_threads, 1, __ATOMIC_RELAXED);
   vlspt->locks_acq = 0;
@@ -2289,6 +2288,8 @@ vls_app_create (char *app_name)
     VDBG (0, "failed to setup key value");
   clib_rwlock_init (&vlsl->vls_pool_lock);
   vls_mt_locks_init ();
+  /* Lock from first use: a new thread can join during MQ processing. */
+  vlsl->vls_mt_needs_locks = 1;
   vcm->wrk_rpc_fn = vls_rpc_handler;
   /* For multi threaded apps where sessions are implicitly shared, ask vcl
    * to use these callbacks prior and after blocking on io operations */
