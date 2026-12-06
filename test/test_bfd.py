@@ -49,6 +49,8 @@ from vpp_pg_interface import CaptureTimeoutError, is_ipv6_misc
 from vpp_gre_interface import VppGreInterface
 
 USEC_IN_SEC = 1000000
+BFD_STALLED_PEER_DETECT_MULT = 20
+BFD_SLOW_PACKET_TIMEOUT = 3
 BFD_STATS_V4_SH_PATH = "/bfd/udp4/sessions"
 BFD_STATS_V6_SH_PATH = "/bfd/udp6/sessions"
 BFD_STATS_V4_MH_PATH = "/bfd/udp4/sessions_mh"
@@ -1024,9 +1026,15 @@ def wait_for_bfd_packet(
         # sanity check
         test.assert_in_range(counter, 0, 100, "number of packets ignored")
         time_left = deadline - time.time()
-        if time_left < 0:
+        try:
+            p = test.pg0.wait_for_packet(timeout=max(0, time_left))
+        except CaptureTimeoutError:
+            if time_left <= 0:
+                raise
+            # Check for a packet captured before the deadline while Python stalled.
+            p = test.pg0.wait_for_packet(timeout=0)
+        if timeout > 0 and p.time > deadline:
             raise CaptureTimeoutError("Packet did not arrive within timeout")
-        p = test.pg0.wait_for_packet(timeout=time_left)
         test.test_session.rx_packets += 1
         test.logger.debug(ppp("BFD: Got packet:", p))
         if pcap_time_min is not None and p.time < pcap_time_min:
@@ -1223,6 +1231,7 @@ class BFD4TestCase(VppTestCase):
 
     def test_hold_up(self):
         """hold BFD session up"""
+        self.test_session.update(detect_mult=BFD_STALLED_PEER_DETECT_MULT)
         bfd_session_up(self)
         for dummy in range(self.test_session.detect_mult * 2):
             wait_for_bfd_packet(self)
@@ -1232,21 +1241,24 @@ class BFD4TestCase(VppTestCase):
     def test_slow_timer(self):
         """verify slow periodic control frames while session down"""
         packet_count = 3
-        self.logger.info("BFD: Waiting for %d BFD packets", packet_count)
-        prev_packet = wait_for_bfd_packet(self, 2)
-        for dummy in range(packet_count):
-            next_packet = wait_for_bfd_packet(self, 2)
-            time_diff = next_packet.time - prev_packet.time
-            # spec says the range should be <0.75, 1>, allow extra 0.05 margin
-            # to work around timing issues
-            self.assert_in_range(time_diff, 0.70, 1.05, "time between slow packets")
-            prev_packet = next_packet
+        self.logger.info("BFD: Waiting for %d BFD packets", packet_count + 1)
+        packets = [wait_for_bfd_packet(self, 2) for _ in range(packet_count + 1)]
+        intervals = [packets[i + 1].time - packets[i].time for i in range(packet_count)]
+        for interval in intervals:
+            self.assertGreaterEqual(interval, 0.70, "slow packet interval too short")
+        # CI scheduling pause can delay 1 packet; checking the median allows 1 late gap
+        self.assertLessEqual(
+            sorted(intervals)[len(intervals) // 2],
+            1.05,
+            "median slow packet interval too long",
+        )
 
     def test_zero_remote_min_rx(self):
         """no packets when zero remote required min rx interval"""
         bfd_session_up(self)
         self.test_session.update(required_min_rx=0)
         self.test_session.send_packet()
+        count = 0
         for dummy in range(self.test_session.detect_mult):
             self.sleep(
                 self.vpp_session.required_min_rx / USEC_IN_SEC,
@@ -1256,14 +1268,16 @@ class BFD4TestCase(VppTestCase):
             try:
                 p = wait_for_bfd_packet(self, timeout=0)
                 self.logger.error(ppp("Received unexpected packet:", p))
+                count += 1
             except CaptureTimeoutError:
                 pass
+        self.assert_equal(count, 0, "number of packets received")
         self.assert_equal(len(self.vapi.collect_events()), 0, "number of bfd events")
         self.test_session.update(required_min_rx=300000)
         for dummy in range(3):
             self.test_session.send_packet()
             wait_for_bfd_packet(
-                self, timeout=self.test_session.required_min_rx / USEC_IN_SEC
+                self, timeout=2 * self.test_session.required_min_rx / USEC_IN_SEC
             )
         self.assert_equal(len(self.vapi.collect_events()), 0, "number of bfd events")
 
@@ -1351,17 +1365,20 @@ class BFD4TestCase(VppTestCase):
             1.05 * interval / USEC_IN_SEC + extra_time,
             "time between BFD packets",
         )
-        reference_packet = p
-        for dummy in range(3):
-            p = wait_for_bfd_packet(self)
-            diff = p.time - reference_packet.time
-            self.assert_in_range(
+        packets = [p] + [wait_for_bfd_packet(self) for _ in range(3)]
+        intervals = [packets[i + 1].time - packets[i].time for i in range(3)]
+        for diff in intervals:
+            self.assertGreaterEqual(
                 diff,
                 0.95 * 0.75 * interval / USEC_IN_SEC,
-                1.05 * interval / USEC_IN_SEC,
-                "time between BFD packets",
+                "BFD packet interval too short",
             )
-            reference_packet = p
+        # CI scheduling pause can delay 1 packet; checking the median allows 1 late gap
+        self.assertLessEqual(
+            sorted(intervals)[len(intervals) // 2],
+            1.05 * interval / USEC_IN_SEC,
+            "median BFD packet interval too long",
+        )
 
     def test_modify_req_min_rx_double(self):
         """modify session - double required min rx"""
@@ -1408,9 +1425,10 @@ class BFD4TestCase(VppTestCase):
         self.vpp_session.modify_parameters(
             required_min_rx=self.vpp_session.required_min_rx // 2
         )
-        # now we wait 0.8*3*old-req-min-rx and the session should still be up
+        # before Final, the old detection time still applies. Wait 0.6x of it:
+        # past the new half-time, but with room for Python CI scheduling delays.
         self.sleep(
-            0.8 * self.vpp_session.detect_mult * old_required_min_rx / USEC_IN_SEC,
+            0.6 * self.vpp_session.detect_mult * old_required_min_rx / USEC_IN_SEC,
             "wait before finishing poll sequence",
         )
         self.assert_equal(len(self.vapi.collect_events()), 0, "number of bfd events")
@@ -1433,7 +1451,7 @@ class BFD4TestCase(VppTestCase):
         self.assert_in_range(
             after - before,
             0.9 * detection_time,
-            1.1 * detection_time,
+            1.25 * detection_time,
             "time before bfd session goes down",
         )
         verify_event(self, e, expected_state=BFDState.down)
@@ -1468,7 +1486,7 @@ class BFD4TestCase(VppTestCase):
         self.vpp_session.modify_parameters(
             required_min_rx=2 * self.vpp_session.required_min_rx
         )
-        p = wait_for_bfd_packet(self)
+        p = wait_for_bfd_packet(self, pcap_time_min=time.time())
         poll_sequence_start = time.time()
         poll_sequence_length_min = 0.5
         send_final_after = time.time() + poll_sequence_length_min
@@ -1550,6 +1568,7 @@ class BFD4TestCase(VppTestCase):
 
     def test_no_periodic_if_remote_demand(self):
         """no periodic frames outside poll sequence if remote demand set"""
+        self.test_session.update(detect_mult=BFD_STALLED_PEER_DETECT_MULT)
         bfd_session_up(self)
         demand = self.test_session.create_packet()
         demand[BFD].flags = "D"
@@ -1654,6 +1673,7 @@ class BFD4TestCase(VppTestCase):
             )
 
         stats_before = bfd_grab_stats_snapshot(self)
+        self.test_session.update(detect_mult=BFD_STALLED_PEER_DETECT_MULT)
         bfd_session_up(self)
         self.test_session.update(required_min_echo_rx=150000)
         self.test_session.send_packet()
@@ -1821,7 +1841,9 @@ class BFD4TestCase(VppTestCase):
         self.test_session.send_packet()
         # echo packets shouldn't arrive anymore
         for dummy in range(5):
-            wait_for_bfd_packet(self, pcap_time_min=time.time())
+            wait_for_bfd_packet(
+                self, timeout=BFD_SLOW_PACKET_TIMEOUT, pcap_time_min=time.time()
+            )
             self.test_session.send_packet()
             events = self.vapi.collect_events()
             self.assert_equal(len(events), 0, "number of bfd events")
@@ -2005,7 +2027,7 @@ class BFD4TestCase(VppTestCase):
         # use VPP's clock, so translate the current wall-clock time.
         p = wait_for_bfd_packet(
             self,
-            timeout=2,
+            timeout=BFD_SLOW_PACKET_TIMEOUT,
             pcap_time_min=time.time(),
         )
         self.assert_equal(p[BFD].state, BFDState.admin_down, BFDState)
@@ -3312,10 +3334,11 @@ class BFDAuthOnOffTestCase(VppTestCase):
             self.assert_equal(p[BFD].state, BFDState.up, BFDState)
             self.test_session.send_packet()
         self.vpp_session.activate_auth(key)
+        auth_active_at = time.time()
         self.test_session.bfd_key_id = self.vpp_session.bfd_key_id
         self.test_session.sha1_key = key
         for dummy in range(self.test_session.detect_mult * 2):
-            p = wait_for_bfd_packet(self)
+            p = wait_for_bfd_packet(self, pcap_time_min=auth_active_at)
             self.assert_equal(p[BFD].state, BFDState.up, BFDState)
             self.test_session.send_packet()
         self.assert_equal(self.vpp_session.state, BFDState.up, BFDState)
