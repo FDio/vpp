@@ -499,6 +499,30 @@ typedef enum vnet_hw_interface_class_flags_t_
   VNET_HW_INTERFACE_CLASS_FLAG_NBMA = (1 << 1),
 } vnet_hw_interface_class_flags_t;
 
+/**
+ * @brief The first header of a packet as it crosses an interface of a class.
+ * Tunnels are classified by what they carry, e.g. VXLAN is Ethernet and IPIP is
+ * raw IP, the outer headers are added below the interface. A class which does
+ * not say it is not trusted to be any of them.
+ */
+#define foreach_vnet_link_encap                                                                    \
+  _ (ETHERNET, "ethernet")                                                                         \
+  _ (RAW_IP, "raw-ip")                                                                             \
+  _ (HDLC, "hdlc")                                                                                 \
+  _ (PPP, "ppp")                                                                                   \
+  _ (PPPOE, "pppoe")                                                                               \
+  _ (LLC, "llc")
+
+typedef enum vnet_link_encap_t_
+{
+  VNET_LINK_ENCAP_UNSPECIFIED = 0,
+#define _(n, s) VNET_LINK_ENCAP_##n,
+  foreach_vnet_link_encap
+#undef _
+} vnet_link_encap_t;
+
+format_function_t format_vnet_link_encap;
+
 /* Layer-2 (e.g. Ethernet) interface class. */
 typedef struct _vnet_hw_interface_class
 {
@@ -510,6 +534,9 @@ typedef struct _vnet_hw_interface_class
 
   /* Flags */
   vnet_hw_interface_class_flags_t flags;
+
+  /* Format of the packets of interfaces of this hw class */
+  vnet_link_encap_t link_encap;
 
   /* tx hash type for interfaces of this hw class */
   vnet_hash_fn_type_t tx_hash_fn_type;

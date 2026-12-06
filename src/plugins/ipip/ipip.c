@@ -550,22 +550,24 @@ VNET_DEVICE_CLASS(ipip_device_class) = {
 #endif
 };
 
-VNET_HW_INTERFACE_CLASS(ipip_hw_interface_class) = {
-    .name = "IPIP",
-    //.format_header = format_ipip_header_with_length,
-    //.unformat_header = unformat_ipip_header,
-    .build_rewrite = ipip_build_rewrite,
-    .update_adjacency = ipip_update_adj,
-    .flags = VNET_HW_INTERFACE_CLASS_FLAG_P2P,
+VNET_HW_INTERFACE_CLASS (ipip_hw_interface_class) = {
+  .link_encap = VNET_LINK_ENCAP_RAW_IP,
+  .name = "IPIP",
+  //.format_header = format_ipip_header_with_length,
+  //.unformat_header = unformat_ipip_header,
+  .build_rewrite = ipip_build_rewrite,
+  .update_adjacency = ipip_update_adj,
+  .flags = VNET_HW_INTERFACE_CLASS_FLAG_P2P,
 };
 
-VNET_HW_INTERFACE_CLASS(mipip_hw_interface_class) = {
-    .name = "mIPIP",
-    //.format_header = format_ipip_header_with_length,
-    //.unformat_header = unformat_ipip_header,
-    .build_rewrite = ipip_build_rewrite,
-    .update_adjacency = mipip_update_adj,
-    .flags = VNET_HW_INTERFACE_CLASS_FLAG_NBMA,
+VNET_HW_INTERFACE_CLASS (mipip_hw_interface_class) = {
+  .link_encap = VNET_LINK_ENCAP_RAW_IP,
+  .name = "mIPIP",
+  //.format_header = format_ipip_header_with_length,
+  //.unformat_header = unformat_ipip_header,
+  .build_rewrite = ipip_build_rewrite,
+  .update_adjacency = mipip_update_adj,
+  .flags = VNET_HW_INTERFACE_CLASS_FLAG_NBMA,
 };
 
 ipip_tunnel_t *

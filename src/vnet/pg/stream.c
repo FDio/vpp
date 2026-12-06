@@ -216,6 +216,7 @@ format_pg_tun_tx_trace (u8 *s, va_list *args)
 }
 
 VNET_HW_INTERFACE_CLASS (pg_tun_hw_interface_class) = {
+  .link_encap = VNET_LINK_ENCAP_RAW_IP,
   .name = "PG-tun",
   .build_rewrite = NULL,
   .flags = VNET_HW_INTERFACE_CLASS_FLAG_P2P,

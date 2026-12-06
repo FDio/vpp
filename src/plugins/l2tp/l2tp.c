@@ -243,6 +243,7 @@ format_l2tp_header_with_length (u8 * s, va_list * args)
 }
 
 VNET_HW_INTERFACE_CLASS (l2tpv3_hw_class) = {
+  .link_encap = VNET_LINK_ENCAP_ETHERNET,
   .name = "L2TPV3",
   .format_header = format_l2tp_header_with_length,
   .build_rewrite = default_build_rewrite,

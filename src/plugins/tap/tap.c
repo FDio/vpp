@@ -50,6 +50,7 @@ const static u64 virtio_features = VIRTIO_NET_F_MRG_RXBUF_BIT |
     }
 
 VNET_HW_INTERFACE_CLASS (tun_device_hw_interface_class, static) = {
+  .link_encap = VNET_LINK_ENCAP_RAW_IP,
   .name = "tun",
   .flags = VNET_HW_INTERFACE_CLASS_FLAG_P2P,
   .tx_hash_fn_type = VNET_HASH_FN_TYPE_IP,

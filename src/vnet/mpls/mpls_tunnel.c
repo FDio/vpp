@@ -583,6 +583,7 @@ VNET_DEVICE_CLASS (mpls_tunnel_class) = {
 };
 
 VNET_HW_INTERFACE_CLASS (mpls_tunnel_hw_interface_class) = {
+  .link_encap = VNET_LINK_ENCAP_RAW_IP,
   .name = "MPLS-Tunnel",
   .update_adjacency = mpls_tunnel_update_adj,
   .build_rewrite = mpls_tunnel_build_rewrite,

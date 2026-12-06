@@ -185,13 +185,15 @@ VNET_DEVICE_CLASS (ipsec_itf_device_class) = {
   .ip_tun_desc = ipsec_itf_tunnel_desc,
 };
 
-VNET_HW_INTERFACE_CLASS(ipsec_hw_interface_class) = {
+VNET_HW_INTERFACE_CLASS (ipsec_hw_interface_class) = {
+  .link_encap = VNET_LINK_ENCAP_RAW_IP,
   .name = "IPSec",
   .build_rewrite = ipsec_itf_build_rewrite_i,
   .update_adjacency = ipsec_itf_update_adj,
   .flags = VNET_HW_INTERFACE_CLASS_FLAG_P2P,
 };
-VNET_HW_INTERFACE_CLASS(ipsec_p2mp_hw_interface_class) = {
+VNET_HW_INTERFACE_CLASS (ipsec_p2mp_hw_interface_class) = {
+  .link_encap = VNET_LINK_ENCAP_RAW_IP,
   .name = "IPSec",
   .build_rewrite = ipsec_itf_build_rewrite_i,
   .update_adjacency = ipsec_itf_update_adj,

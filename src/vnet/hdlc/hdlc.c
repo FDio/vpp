@@ -166,6 +166,7 @@ hdlc_build_rewrite (vnet_main_t * vnm,
 }
 
 VNET_HW_INTERFACE_CLASS (hdlc_hw_interface_class) = {
+  .link_encap = VNET_LINK_ENCAP_HDLC,
   .name = "HDLC",
   .format_header = format_hdlc_header_with_length,
   .unformat_header = unformat_hdlc_header,

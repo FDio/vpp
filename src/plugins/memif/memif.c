@@ -932,6 +932,7 @@ memif_delete_if (vlib_main_t *vm, memif_if_t *mif)
 }
 
 VNET_HW_INTERFACE_CLASS (memif_ip_hw_if_class, static) = {
+  .link_encap = VNET_LINK_ENCAP_RAW_IP,
   .name = "memif-ip",
   .flags = VNET_HW_INTERFACE_CLASS_FLAG_P2P,
   .tx_hash_fn_type = VNET_HASH_FN_TYPE_IP,
