@@ -26,6 +26,24 @@
     {
       "unresolved": false,
       "key": {
+        "uuid": "b9e9e556_6f7b516a",
+        "filename": ".github/workflows/vpp-verify-maketest.yml",
+        "patchSetId": 1
+      },
+      "lineNbr": 314,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-06T12:06:04Z",
+      "side": 1,
+      "message": "Thanks Dave, understood. 48667 updates the reusable workflow and pins the shared action already merged in FDio/.github (48267). 48668 pins the VPP workflow and is the change whose SHA may need to be refreshed after 48667 lands. I\u0027ll leave the final pin update to you.",
+      "parentUuid": "35ee527a_2cd1049f",
+      "revId": "d1399c9eaa7e5ddb91c20213a6f030642566330c",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
         "uuid": "5d65e8fd_6b8122eb",
         "filename": "/PATCHSET_LEVEL",
         "patchSetId": 1
