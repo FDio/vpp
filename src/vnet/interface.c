@@ -1171,8 +1171,7 @@ vnet_hw_interface_walk_sw (vnet_main_t * vnm,
 }
 
 void
-vnet_hw_interface_walk (vnet_main_t * vnm,
-			vnet_hw_interface_walk_t fn, void *ctx)
+vnet_hw_interface_walk (vnet_main_t *vnm, vnet_hw_interface_walk_t fn, void *ctx)
 {
   vnet_interface_main_t *im;
   vnet_hw_interface_t *hi;
@@ -1341,8 +1340,7 @@ vnet_sw_interface_is_p2p (vnet_main_t * vnm, u32 sw_if_index)
   if (si == NULL)
     return -1;
 
-  if ((si->type == VNET_SW_INTERFACE_TYPE_P2P) ||
-      (si->type == VNET_SW_INTERFACE_TYPE_PIPE))
+  if (si->type == VNET_SW_INTERFACE_TYPE_P2P)
     return 1;
 
   vnet_hw_interface_t *hw = vnet_get_sup_hw_interface (vnm, sw_if_index);

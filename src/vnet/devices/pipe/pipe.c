@@ -17,7 +17,6 @@
  */
 const static pipe_t PIPE_INVALID = {
   .sw_if_index = ~0,
-  .subint = {0},
 };
 
 /**
@@ -80,12 +79,12 @@ VNET_HW_INTERFACE_CLASS (pipe_hw_interface_class) = {
   .flags = VNET_HW_INTERFACE_CLASS_FLAG_P2P,
 };
 
-pipe_t *
-pipe_get (u32 sw_if_index)
+/* the config of the sub-interface is allocated by the ethernet code when the interface is
+   put in L2 mode */
+static_always_inline u32
+pipe_is_l2 (u32 sw_if_index)
 {
-  vec_validate_init_empty (pipe_main.pipes, sw_if_index, PIPE_INVALID);
-
-  return (&pipe_main.pipes[sw_if_index]);
+  return ethernet_p2p_subint_is_l2 (vnet_get_sw_interface (vnet_get_main (), sw_if_index));
 }
 
 uword
@@ -293,7 +292,6 @@ pipe_rx (vlib_main_t * vm,
 	  pipe_rx_next_t next0, next1;
 	  ethernet_header_t *e0, *e1;
 	  vlib_buffer_t *b0, *b1;
-	  pipe_t *pipe0, *pipe1;
 	  u8 is_l20, is_l21;
 	  u16 type0, type1;
 
@@ -327,8 +325,6 @@ pipe_rx (vlib_main_t * vm,
 	  sw_if_index1 = vnet_buffer (b1)->sw_if_index[VLIB_RX];
 	  type0 = clib_net_to_host_u16 (e0->type);
 	  type1 = clib_net_to_host_u16 (e1->type);
-	  pipe0 = &pipe_main.pipes[sw_if_index0];
-	  pipe1 = &pipe_main.pipes[sw_if_index1];
 
 	  vnet_buffer (b0)->l2_hdr_offset = b0->current_data;
 	  vnet_buffer (b1)->l2_hdr_offset = b1->current_data;
@@ -344,8 +340,8 @@ pipe_rx (vlib_main_t * vm,
 	    VNET_BUFFER_F_L2_HDR_OFFSET_VALID |
 	    VNET_BUFFER_F_L3_HDR_OFFSET_VALID;
 
-	  is_l20 = pipe0->subint.flags & SUBINT_CONFIG_L2;
-	  is_l21 = pipe1->subint.flags & SUBINT_CONFIG_L2;
+	  is_l20 = pipe_is_l2 (sw_if_index0);
+	  is_l21 = pipe_is_l2 (sw_if_index1);
 
 	  /*
 	   * from discussion with Neale - we do not support the tagged traffic.
@@ -371,7 +367,6 @@ pipe_rx (vlib_main_t * vm,
 	  vlib_buffer_t *b0;
 	  pipe_rx_next_t next0;
 	  ethernet_header_t *e0;
-	  pipe_t *pipe0;
 	  u16 type0;
 	  u8 is_l20;
 
@@ -387,7 +382,6 @@ pipe_rx (vlib_main_t * vm,
 	  e0 = vlib_buffer_get_current (b0);
 	  sw_if_index0 = vnet_buffer (b0)->sw_if_index[VLIB_RX];
 	  type0 = clib_net_to_host_u16 (e0->type);
-	  pipe0 = &pipe_main.pipes[sw_if_index0];
 
 	  vnet_buffer (b0)->l2_hdr_offset = b0->current_data;
 	  vnet_buffer (b0)->l3_hdr_offset =
@@ -396,7 +390,7 @@ pipe_rx (vlib_main_t * vm,
 	    VNET_BUFFER_F_L2_HDR_OFFSET_VALID |
 	    VNET_BUFFER_F_L3_HDR_OFFSET_VALID;
 
-	  is_l20 = pipe0->subint.flags & SUBINT_CONFIG_L2;
+	  is_l20 = pipe_is_l2 (sw_if_index0);
 
 	  vnet_buffer (b0)->l2.l2_len = sizeof (ethernet_header_t);
 	  vlib_buffer_advance (b0, is_l20 ? 0 : sizeof (ethernet_header_t));
@@ -497,7 +491,8 @@ pipe_create_sub_interface (vnet_hw_interface_t * hi,
   vnet_sw_interface_t template;
 
   clib_memset (&template, 0, sizeof (template));
-  template.type = VNET_SW_INTERFACE_TYPE_PIPE;
+  template.type = VNET_SW_INTERFACE_TYPE_P2P;
+  template.p2p.pool_index = ~0;
   template.flood_class = VNET_FLOOD_CLASS_NORMAL;
   template.sup_sw_if_index = hi->sw_if_index;
   template.sub.id = sub_id;
@@ -689,11 +684,11 @@ vnet_delete_pipe_interface (u32 sw_if_index)
       return VNET_API_ERROR_INVALID_SW_IF_INDEX;
     }
 
-  hash_foreach (id, sw_if_index, hi->sub_interface_sw_if_index_by_id,
-  ({
-    vnet_delete_sub_interface(sw_if_index);
-    pipe_main.pipes[sw_if_index] = PIPE_INVALID;
-  }));
+  hash_foreach (id, sw_if_index, hi->sub_interface_sw_if_index_by_id, ({
+		  ethernet_p2p_subint_free (vnet_get_sw_interface (vnm, sw_if_index));
+		  vnet_delete_sub_interface (sw_if_index);
+		  pipe_main.pipes[sw_if_index] = PIPE_INVALID;
+		}));
 
   ethernet_delete_interface (vnm, hw_if_index);
 

@@ -238,9 +238,6 @@ send_sw_interface_details (vpe_api_main_t * am,
     case VNET_SW_INTERFACE_TYPE_P2P:
       mp->type = IF_API_TYPE_P2P;
       break;
-    case VNET_SW_INTERFACE_TYPE_PIPE:
-      mp->type = IF_API_TYPE_PIPE;
-      break;
     default:
       mp->type = IF_API_TYPE_HARDWARE;
     }

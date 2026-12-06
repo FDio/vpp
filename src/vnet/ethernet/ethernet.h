@@ -317,6 +317,25 @@ typedef struct ethernet_main_t_
 
 __clib_export extern ethernet_main_t ethernet_main;
 
+/* 1 if the sub-interface of type p2p is in L2 mode */
+static_always_inline u32
+ethernet_p2p_subint_is_l2 (const vnet_sw_interface_t *si)
+{
+  if (si->p2p.pool_index == ~0)
+    return 0;
+  return (ethernet_main.p2p_subints[si->p2p.pool_index].flags & SUBINT_CONFIG_L2) != 0;
+}
+
+/* frees the config which the ethernet input allocated for the sub-interface */
+static_always_inline void
+ethernet_p2p_subint_free (vnet_sw_interface_t *si)
+{
+  if (si->p2p.pool_index == ~0)
+    return;
+  pool_put_index (ethernet_main.p2p_subints, si->p2p.pool_index);
+  si->p2p.pool_index = ~0;
+}
+
 always_inline ethernet_type_info_t *
 ethernet_get_type_info (ethernet_main_t * em, ethernet_type_t type)
 {
