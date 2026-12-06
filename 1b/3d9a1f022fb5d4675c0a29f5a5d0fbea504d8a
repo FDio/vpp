@@ -1,0 +1,7 @@
+Code-Review+2: Dave Barach <vpp2@barachs.net>
+Verified+1: FDio GitHub Actions <releng+fdio-github@linuxfoundation.org>
+Submitted-by: Dave Barach <vpp2@barachs.net>
+Submitted-at: Sun, 06 Dec 2026 12:58:28 +0000
+Reviewed-on: https://gerrit.fd.io/r/c/vpp/+/48700
+Project: vpp
+Branch: refs/heads/master
