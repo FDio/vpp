@@ -2,13 +2,13 @@
  * Copyright (c) 2016 Cisco and/or its affiliates.
  */
 
-/* node.c: p2p ethernet vpp node */
+/* input.c: p2p ethernet vpp node */
 
 #include <vlib/vlib.h>
 #include <vnet/vnet.h>
 #include <vppinfra/error.h>
 
-#include <vnet/ethernet/p2p_ethernet.h>
+#include <p2p-eth/p2p_ethernet.h>
 
 #include <vppinfra/error.h>
 #include <vppinfra/elog.h>
