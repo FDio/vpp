@@ -15,9 +15,6 @@ typedef struct pipe_t_
 {
   /** the SW if_index of the other end of the pipe */
   u32 sw_if_index;
-
-  /** Sub-interface config */
-  subint_config_t subint;
 } pipe_t;
 
 /**
@@ -33,11 +30,6 @@ extern int vnet_create_pipe_interface (u8 is_specified,
 				       u32 * parent_sw_if_index,
 				       u32 pipe_sw_if_index[2]);
 extern int vnet_delete_pipe_interface (u32 parent_sw_if_index);
-
-/**
- * Get the pipe instnace based on one end
- */
-extern pipe_t *pipe_get (u32 sw_if_index);
 
 /**
  * Call back function when walking all the pipes

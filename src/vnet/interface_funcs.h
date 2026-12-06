@@ -50,7 +50,6 @@ vnet_get_sup_sw_interface (vnet_main_t * vnm, u32 sw_if_index)
 {
   vnet_sw_interface_t *sw = vnet_get_sw_interface (vnm, sw_if_index);
   if (sw->type == VNET_SW_INTERFACE_TYPE_SUB ||
-      sw->type == VNET_SW_INTERFACE_TYPE_PIPE ||
       sw->type == VNET_SW_INTERFACE_TYPE_P2P)
     sw = vnet_get_sw_interface (vnm, sw->sup_sw_if_index);
   return sw;
@@ -60,8 +59,7 @@ always_inline vnet_hw_interface_t *
 vnet_get_sup_hw_interface (vnet_main_t * vnm, u32 sw_if_index)
 {
   vnet_sw_interface_t *sw = vnet_get_sup_sw_interface (vnm, sw_if_index);
-  ASSERT ((sw->type == VNET_SW_INTERFACE_TYPE_HARDWARE) ||
-	  (sw->type == VNET_SW_INTERFACE_TYPE_PIPE));
+  ASSERT (sw->type == VNET_SW_INTERFACE_TYPE_HARDWARE);
   return vnet_get_hw_interface (vnm, sw->hw_if_index);
 }
 
@@ -76,8 +74,7 @@ vnet_get_sup_hw_interface_api_visible_or_null (vnet_main_t * vnm,
   si = vnet_get_sup_sw_interface (vnm, sw_if_index);
   if (PREDICT_FALSE (si->flags & VNET_SW_INTERFACE_FLAG_HIDDEN))
     return NULL;
-  ASSERT ((si->type == VNET_SW_INTERFACE_TYPE_HARDWARE) ||
-	  (si->type == VNET_SW_INTERFACE_TYPE_PIPE));
+  ASSERT (si->type == VNET_SW_INTERFACE_TYPE_HARDWARE);
   return vnet_get_hw_interface (vnm, si->hw_if_index);
 }
 
