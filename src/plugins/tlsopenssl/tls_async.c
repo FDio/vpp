@@ -869,17 +869,15 @@ tls_async_read_event_handler (void *async_evt, void *unused)
 
   /* continue the paused job */
   read = openssl_async_read_from_ssl_into_fifo (app_rx_fifo, ssl);
-  err = PREDICT_FALSE (read <= 0) ? SSL_get_error (oc->ssl, read) : SSL_ERROR_NONE;
-
-  if (err == SSL_ERROR_WANT_ASYNC)
+  if (PREDICT_FALSE (read <= 0))
     {
-      vpp_tls_async_init_event (ctx, tls_async_read_event_handler, tls_session,
-				SSL_ASYNC_EVT_RD, NULL, 0);
-      return 0;
-    }
-
-  if (read <= 0)
-    {
+      err = SSL_get_error (oc->ssl, read);
+      if (err == SSL_ERROR_WANT_ASYNC)
+	{
+	  vpp_tls_async_init_event (ctx, tls_async_read_event_handler, tls_session,
+				    SSL_ASYNC_EVT_RD, NULL, 0);
+	  return 0;
+	}
       if (err == SSL_ERROR_ZERO_RETURN)
 	goto ev_rd_eof;
       /* Unrecoverable protocol error. Drop the errors, they would fail later calls on other
