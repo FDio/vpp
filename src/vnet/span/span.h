@@ -12,6 +12,14 @@
 
 typedef enum
 {
+  SPAN_DISABLE = 0,
+  SPAN_RX = 1,
+  SPAN_TX = 2,
+  SPAN_BOTH = SPAN_RX | SPAN_TX
+} span_state_t;
+
+typedef enum
+{
   SPAN_FEAT_DEVICE,
   SPAN_FEAT_L2,
   SPAN_FEAT_N

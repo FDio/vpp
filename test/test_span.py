@@ -21,6 +21,7 @@ from vpp_papi_exceptions import UnexpectedApiReturnValueError
 from collections import namedtuple
 from vpp_papi import VppEnum
 from config import config
+from vpp_yaml_testcase import VppYamlTestCase, VppYamlBadConfigTestCase
 
 Tag = namedtuple("Tag", ["dot1", "vlan"])
 DOT1AD = 0x88A8
@@ -731,6 +732,53 @@ class TestSpan(VppTestCase):
         )
 
         self.verify_capture(pg0_pkts + pg1_pkts, pg2_pkts)
+
+
+class TestSpanYamlConfig(VppYamlTestCase):
+    """the span key of the interfaces of a YAML config"""
+
+    @classmethod
+    def yaml_sections(cls):
+        return """
+interfaces:
+  lo0:
+    type: loopback
+    state: up
+    span:
+      - { destination: lo1 }
+  lo1: { type: loopback, state: up }
+  lo2: { type: loopback, state: up }
+  lo3:
+    type: loopback
+    mode: l2
+    state: up
+    span:
+      - { destination: lo2, direction: rx, l2: true }
+bridges:
+  br0:
+    members:
+      - { interface: lo3 }
+"""
+
+    def test_yaml_config(self):
+        """span: mirrors at the device and the L2 layer"""
+        out = self.vapi.cli("show interface span")
+        self.assertRegex(out, r"lo0\s+lo1\s+\(\s*both\)\s+\(\s*none\)")
+        self.assertRegex(out, r"lo3\s+lo2\s+\(\s*none\)\s+\(\s*rx\)")
+
+
+class TestSpanYamlConfigErrors(VppYamlBadConfigTestCase):
+    """the errors of the span key of a YAML config"""
+
+    def test_yaml_config_errors(self):
+        """a destination which does not exist is refused"""
+        marker = b"interface nosuch does not exist"
+        out = self.start_until(
+            "interfaces:\n"
+            "  lo0: { type: loopback, span: [ { destination: nosuch } ] }\n",
+            marker,
+        )
+        self.assertIn(marker, out)
 
 
 if __name__ == "__main__":
