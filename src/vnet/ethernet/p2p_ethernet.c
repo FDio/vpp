@@ -78,7 +78,8 @@ p2p_ethernet_add_del (vlib_main_t * vm, u32 parent_if_index,
 	    .type = VNET_SW_INTERFACE_TYPE_P2P,
 	    .flood_class = VNET_FLOOD_CLASS_NORMAL,
 	    .sup_sw_if_index = hi->sw_if_index,
-	    .sub.id = p2pe_subif_id
+	    .sub.id = p2pe_subif_id,
+	    .p2p.pool_index = ~0,
 	  };
 
 	  clib_memcpy (template.p2p.client_mac, client_mac,

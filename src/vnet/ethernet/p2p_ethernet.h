@@ -18,9 +18,6 @@ typedef struct {
 
   u32 *p2p_ethernet_by_sw_if_index;
 
-  // Pool of p2p subifs;
-  subint_config_t *p2p_subif_pool;
-
   /* convenience */
   vlib_main_t * vlib_main;
   vnet_main_t * vnet_main;
