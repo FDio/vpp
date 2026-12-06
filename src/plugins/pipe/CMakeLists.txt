@@ -5,6 +5,7 @@ add_vpp_plugin(pipe
   SOURCES
   pipe.c
   pipe_api.c
+  config.c
   plugin.c
 
   API_FILES
