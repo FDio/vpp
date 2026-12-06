@@ -1,0 +1,76 @@
+# A GRE tunnel of VPP to a peer, started with 'vpp -c gre.yaml'. Both sides
+# are Linux network namespaces which are connected to VPP with tap
+# interfaces:
+#
+#   lan -- tap0 -- VPP -- tap1 -- peer
+#   10.10.0.2     gre0 10.99.0.1   172.16.0.2, gre1 10.99.0.2, 10.20.0.0/24
+#
+# tap0 is the network of the hosts which use the tunnel, tap1 is the network
+# which carries the tunnel, and the peer is the other end of it, a kernel GRE
+# interface with the network 10.20.0.0/24 behind it. Create the namespaces
+# first:
+#
+#   ip netns add lan
+#   ip netns add peer
+#
+# The peer is configured after VPP has started, as its interface vpp1 is
+# created by VPP:
+#
+#   ip netns exec peer ip tunnel add gre1 mode gre local 172.16.0.2 \
+#       remote 172.16.0.1 key 100
+#   ip netns exec peer ip address add 10.99.0.2/30 dev gre1
+#   ip netns exec peer ip address add 10.20.0.1/24 dev lo
+#   ip netns exec peer ip link set lo up
+#   ip netns exec peer ip link set gre1 up
+#   ip netns exec peer ip route add 10.10.0.0/24 dev gre1
+#
+# The host in lan reaches the network of the peer through the tunnel:
+#
+#   ip netns exec lan ping 10.20.0.1
+#
+# 'type' is l3 for IP packets, which is the default, teb for Ethernet frames,
+# so that the tunnel can be a member of a bridge, and erspan for the mirrored
+# traffic of a switch. 'mode: p2mp' is a tunnel without a 'dst', which has
+# one next hop per peer. 'outer-table-id' is the table of 'src' and 'dst',
+# when it is not the default one, and 'key' has to be the same on both ends.
+
+interfaces:
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        namespace: lan
+        ip4: 10.10.0.2/24
+        ip4-gw: 10.10.0.1
+    state: up
+    ip4:
+      address: 10.10.0.1/24
+
+  tap1:
+    type: tap
+    tap:
+      host:
+        name: vpp1
+        namespace: peer
+        ip4: 172.16.0.2/30
+    state: up
+    ip4:
+      address: 172.16.0.1/30
+
+  gre0:
+    type: gre
+    gre:
+      src: 172.16.0.1
+      dst: 172.16.0.2
+      key: 100
+    state: up
+    ip4:
+      address: 10.99.0.1/30
+
+router:
+  ip4:
+    static:
+      10.20.0.0/24:
+        via: 10.99.0.2
+        interface: gre0
