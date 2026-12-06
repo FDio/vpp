@@ -1063,6 +1063,19 @@ test_vec_main (unformat_input_t * input)
 	}
     }
 
+  {
+    u8 *v = 0;
+
+    ASSERT (vec_is_cstr (v, ""));
+    ASSERT (!vec_is_cstr (v, "a"));
+    vec_add (v, "abc", 3);
+    ASSERT (vec_is_cstr (v, "abc"));
+    ASSERT (!vec_is_cstr (v, "ab"));
+    ASSERT (!vec_is_cstr (v, "abcd"));
+    ASSERT (!vec_is_cstr (v, "abd"));
+    vec_free (v);
+  }
+
   /* Cause a deliberate heap botch */
   if (ugly)
     {
