@@ -597,6 +597,54 @@ collect (cli_parse_t *p, const cli_arg_t *seq, u32 n, u64 done, u32 pos, u32 cur
 
 static int parse_seq (cli_parse_t *p, const cli_arg_t *seq, int top);
 
+/* A value of several words, see cli_type_t.parse_words */
+static int
+parse_value_words (cli_parse_t *p, const cli_arg_t *a, cli_value_t *v)
+{
+  u32 n_words = p->n_tok - p->i, n_used = 0;
+  u8 **words = 0, *err;
+
+  /* the word under the cursor is not finished, the value is in the words before it */
+  if (p->complete)
+    n_words--;
+
+  if (n_words == 0)
+    {
+      if (a->type->complete)
+	a->type->complete (a, p->tok[p->i].s, &p->cands);
+      return P_STOP;
+    }
+
+  for (u32 i = 0; i < n_words; i++)
+    vec_add1 (words, p->tok[p->i + i].s);
+
+  err = a->type->parse_words (a, words, n_words, v, &n_used);
+  vec_free (words);
+
+  if (err && p->complete)
+    {
+      vec_free (err);
+      if (a->type->complete)
+	a->type->complete (a, p->tok[p->n_tok - 1].s, &p->cands);
+      return P_STOP;
+    }
+
+  if (err)
+    {
+      set_err (p, p->i + n_used, err);
+      return P_NOMATCH;
+    }
+
+  /* the value can go on at the cursor, the arguments after it can come there too */
+  if (p->complete && n_used == n_words && a->type->complete)
+    a->type->complete (a, p->tok[p->n_tok - 1].s, &p->cands);
+
+  v->tok = p->i;
+  vec_add1 (p->values, *v);
+  p->i += n_used;
+  return P_OK;
+}
+
 static int
 parse_value (cli_parse_t *p, const cli_arg_t *a)
 {
@@ -654,6 +702,9 @@ parse_value (cli_parse_t *p, const cli_arg_t *a)
       p->i += 2;
       return P_OK;
     }
+
+  if (a->type->parse_words)
+    return parse_value_words (p, a, &v);
 
   if (p->complete && p->i == p->n_tok - 1)
     {
@@ -1257,6 +1308,34 @@ check_constraints (const cli_arg_t *args, cli_value_t *values, u32 *err_tok)
   return 0;
 }
 
+/* The default of a value of several words, see cli_type_t.parse_words */
+static u8 *
+parse_words_default (const cli_arg_t *a, u8 *def, cli_value_t *v)
+{
+  cli_tok_t *toks = tokenize (def, 0), *t;
+  u8 **words = 0, *err;
+  u32 n_used = 0;
+
+  vec_foreach (t, toks)
+    vec_add1 (words, t->s);
+
+  if (vec_len (words) == 0)
+    err = format (0, "it is empty");
+  else
+    err = a->type->parse_words (a, words, vec_len (words), v, &n_used);
+
+  if (!err && n_used < vec_len (words))
+    {
+      err = format (0, "'%v' is not part of the value", words[n_used]);
+      if (a->type->owns_str)
+	vec_free (v->str);
+    }
+
+  vec_free (words);
+  tokens_free (toks);
+  return err;
+}
+
 /* the arguments of a group, and those of a sequence, have defaults only when the
  * group is given, the alternatives of a oneof do not have any */
 static u8 *
@@ -1297,7 +1376,10 @@ apply_defaults (const cli_arg_t *args, cli_value_t **values, u32 group)
 	  vec_add1 (*values, v);
 	  continue;
 	}
-      err = a->type->parse (a, def, &v);
+      if (a->type->parse_words)
+	err = parse_words_default (a, def, &v);
+      else
+	err = a->type->parse (a, def, &v);
       vec_free (def);
       if (err)
 	{
@@ -1554,6 +1636,8 @@ cli_types_to_json (clib_json_text_t *j)
 	clib_json_add_string (j, "help", "%s", t->help);
       if (t->complete)
 	clib_json_add_true (j, "completes");
+      if (t->parse_words)
+	clib_json_add_true (j, "words");
       clib_json_parent (j);
     }
 }

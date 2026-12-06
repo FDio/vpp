@@ -966,6 +966,99 @@ test_time_range (void)
   return 0;
 }
 
+static const cli_arg_t time_ranges_args[] = {
+  CLI_OPT_KEYWORD ("range", cli_type_time_ranges),
+  CLI_OPT_KEYWORD ("count", cli_type_u32),
+  CLI_OPT_KEYWORD ("weekend", cli_type_time_ranges, .def = "Sun 10 - 12 Sat 10 - 12"),
+  {},
+};
+
+static u8 *
+complete_time_ranges (char *line)
+{
+  cli_candidate_t *c, *cands = 0;
+  u8 *l = format (0, "%s", line), *s = 0;
+
+  cli_complete_args (time_ranges_args, l, &cands);
+  vec_foreach (c, cands)
+    s = format (s, "%s%v", c == cands ? "" : ",", c->text);
+  s = format (s, "%c", 0);
+  cli_candidates_free (cands);
+  vec_free (l);
+  return s;
+}
+
+/* a value of several words, see cli_type_t.parse_words */
+static clib_error_t *
+test_time_ranges (void)
+{
+  static const char *bad[][2] = {
+    { "range", "missing value" },
+    { "range count 3", "'count' is not days and hours" },
+    { "range Mon", "'Mon' is not days and hours" },
+    { "range Mon 09:00", "'Mon' is not days and hours" },
+    { "range Mon - 09:00 - 17:00", "'Mon' is not days and hours" },
+    { "range Mon 09:00 - 17:00x", "'17:00x' is not days and hours" },
+    { "range Mon 09:00 - 17:00 Tue 10:00", "'Tue' is not days and hours" },
+    { "range Mon 25 - 26", "'Mon' is not days and hours" },
+    { "range Fri - Mon 9 - 17", "the last day is before the first" },
+    { "range Mon 17:00 - 09:00", "the end time is not after the start time" },
+    { "range Mon 9 - 17 bogus", "unexpected argument 'bogus'" },
+  };
+  static const char *completions[][2] = {
+    { "range ", "" },
+    { "range m", "Mon" },
+    { "range Mon - ", "" },
+    { "range Mon - Fri 9 - 17 ", "count,weekend" },
+    { "range Mon - Fri 9 - 17 s", "Sat,Sun" },
+    { "range Mon - Fri 9 - 17 c", "count" },
+  };
+  clib_timebase_range_t *r;
+  cli_ctx_t ctx = {};
+  clib_error_t *e;
+  cli_value_t *v;
+  u8 *s, *line = format (0, "range Mon - Wed 09:00 - 17:00 sat 8-20:30:15 count 3");
+
+  e = cli_parse_line (time_ranges_args, line, &ctx);
+  TEST_ASSERT (e == 0);
+  v = cli_get (&ctx, "range");
+  TEST_ASSERT (v->tok == 0);
+  r = (clib_timebase_range_t *) v->str;
+  TEST_ASSERT (vec_len (r) == 4);
+  TEST_ASSERT (r[0].start == 86400 + 32400 && r[0].end == 86400 + 61200);
+  TEST_ASSERT (r[2].start == 3 * 86400 + 32400 && r[2].end == 3 * 86400 + 61200);
+  TEST_ASSERT (r[3].start == 6 * 86400 + 28800 && r[3].end == 6 * 86400 + 73815);
+  TEST_ASSERT (cli_u64 (&ctx, "count", 0) == 3);
+  v = cli_get (&ctx, "weekend");
+  TEST_ASSERT (v->is_default);
+  r = (clib_timebase_range_t *) v->str;
+  TEST_ASSERT (vec_len (r) == 2 && r[0].start == 36000 && r[1].end == 6 * 86400 + 43200);
+  cli_ctx_free (&ctx);
+
+  for (u32 i = 0; i < ARRAY_LEN (bad); i++)
+    {
+      vec_reset_length (line);
+      line = format (line, "%s", bad[i][0]);
+      e = cli_parse_line (time_ranges_args, line, &ctx);
+      TEST_ASSERT (contains (e, (char *) bad[i][1]));
+      clib_error_free (e);
+      cli_ctx_free (&ctx);
+    }
+
+  for (u32 i = 0; i < ARRAY_LEN (completions); i++)
+    {
+      int ok;
+
+      s = complete_time_ranges ((char *) completions[i][0]);
+      ok = strcmp ((char *) s, completions[i][1]) == 0;
+      vec_free (s);
+      TEST_ASSERT (ok);
+    }
+
+  vec_free (line);
+  return 0;
+}
+
 /* a group with a keyword of its own name */
 static const cli_arg_t same_name_args[] = {
   CLI_GROUP ("list", "a group", CLI_OPT_KEYWORD_F ("list", cli_type_u32, CLI_F_REPEAT)),
@@ -1274,7 +1367,7 @@ main (int argc, char *argv[])
       (err = test_help_and_schema ()) || (err = test_constraints ()) || (err = test_types ()) ||
       (err = test_alt_keyword ()) || (err = test_next_args ()) || (err = test_group_same_name ()) ||
       (err = test_group_shared_name ()) || (err = test_group_nested ()) ||
-      (err = test_time_range ()) || (err = test_leaks ()))
+      (err = test_time_range ()) || (err = test_time_ranges ()) || (err = test_leaks ()))
     {
       fformat (stdout, "%U\n", format_clib_error, err);
       clib_error_free (err);
