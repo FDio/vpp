@@ -370,7 +370,8 @@ vnet_interfaces_config_apply (vlib_main_t *vm, void *data)
       {
 	u32 *sw_if_index = sw_if_indices + (c - cfg->interfaces);
 
-	if ((c->type.variant == &vnet_sub_interface_config_type) != is_sub)
+	/* the interfaces without a type are looked up after the others are created */
+	if ((c->type.variant == &vnet_sub_interface_config_type || !c->type.variant) != is_sub)
 	  continue;
 
 	if (c->type.variant)

@@ -12,6 +12,7 @@ from vpp_interface import VppInterface
 from vpp_ip_route import VppIpTable, VppIpRoute, VppRoutePath
 from vpp_acl import AclRule, VppAcl, VppAclInterface
 from config import config
+from vpp_yaml_testcase import VppYamlTestCase
 
 NUM_PKTS = 67
 
@@ -280,6 +281,38 @@ class TestPipe(VppTestCase):
         self.pg3.set_table_ip4(0)
         self.vapi.sw_interface_set_table(pipes[1].west, 0, 0)
         self.vapi.sw_interface_set_table(pipes[1].east, 0, 0)
+
+
+class TestPipeYamlConfig(VppYamlTestCase):
+    """the interfaces of type pipe of a YAML config"""
+
+    @classmethod
+    def yaml_sections(cls):
+        return """
+interfaces:
+  pp0.0:
+    state: up
+    ip4: { address: 10.8.0.1/24 }
+  pp0.1:
+    state: up
+    vrf: peer
+    ip4: { address: 10.8.0.2/24 }
+  pp0:
+    type: pipe
+    state: up
+router:
+  vrfs:
+    peer: { table-id: 7 }
+"""
+
+    def test_yaml_config(self):
+        """a pipe, its ends are configured by their names"""
+        self.assertEqual(len(self.vapi.pipe_dump()), 1)
+        out = self.vapi.cli("show interface address")
+        self.assertIn("pp0.0", out)
+        self.assertIn("L3 10.8.0.1/24", out)
+        self.assertIn("L3 10.8.0.2/24", out)
+        self.assertIn("up", self.vapi.cli("show interface pp0.1"))
 
 
 if __name__ == "__main__":
