@@ -88,7 +88,7 @@ test_json_checks (void)
   clib_json_parent (&j);
   TEST_ASSERT (clib_json_add_true (&j, 0) < 0); /* second root value */
   s = format (0, "%U", format_clib_json_text, &j);
-  TEST_ASSERT (strstr ((char *) format (s, "%c", 0), "\"n1\":\t42") != 0);
+  TEST_ASSERT (strstr ((char *) format (s, "%c", 0), "\"n1\": 42") != 0);
   TEST_ASSERT (strstr ((char *) s, "\"a\\\"b\"") != 0);
   vec_free (s);
 
@@ -125,17 +125,16 @@ test_json_checks (void)
   str = "{\"a\": [1]}";
   TEST_ASSERT (clib_json_init_from_string (&j, str, strlen (str)) == 0);
   s = format (0, "ab %U%c", format_clib_json_text, &j, 0);
-  TEST_ASSERT (strcmp ((char *) s, "ab {\n   \t\"a\":\t[1]\n   }") == 0);
+  TEST_ASSERT (strcmp ((char *) s, "ab {\n     \"a\": [1]\n   }") == 0);
   vec_free (s);
   clib_json_free (&j);
 
   return 0;
 }
 
-/* The text of the default style, tabs, one member of an object on a line,
- * ":\t", arrays on one line and an empty object with the bracket on the next
- * line, and the compact text. The texts were created by a JSON library which
- * has that style. */
+/* The text of the default style, 2 spaces per level, one member of an object
+ * on a line, ": ", arrays on one line and an empty object with the bracket on
+ * the next line, and the compact text. */
 static const struct
 {
   const char *input, *styled, *compact;
@@ -182,23 +181,23 @@ static const struct
   },
   {
     "[{}]",	/* input */
-    "[{\n\t}]", /* styled */
+    "[{\n  }]", /* styled */
     "[{}]",	/* compact */
   },
   {
-    "{\"a\": {}}",	      /* input */
-    "{\n\t\"a\":\t{\n\t}\n}", /* styled */
-    "{\"a\":{}}",	      /* compact */
+    "{\"a\": {}}",	     /* input */
+    "{\n  \"a\": {\n  }\n}", /* styled */
+    "{\"a\":{}}",	     /* compact */
   },
   {
-    "{\"a\": []}",	  /* input */
-    "{\n\t\"a\":\t[]\n}", /* styled */
-    "{\"a\":[]}",	  /* compact */
+    "{\"a\": []}",	 /* input */
+    "{\n  \"a\": []\n}", /* styled */
+    "{\"a\":[]}",	 /* compact */
   },
   {
-    "{\"a\": [[], {}, [[1]], {\"b\": {}}]}",					 /* input */
-    "{\n\t\"a\":\t[[], {\n\t\t}, [[1]], {\n\t\t\t\"b\":\t{\n\t\t\t}\n\t\t}]\n}", /* styled */
-    "{\"a\":[[],{},[[1]],{\"b\":{}}]}",						 /* compact */
+    "{\"a\": [[], {}, [[1]], {\"b\": {}}]}",				       /* input */
+    "{\n  \"a\": [[], {\n    }, [[1]], {\n      \"b\": {\n      }\n    }]\n}", /* styled */
+    "{\"a\":[[],{},[[1]],{\"b\":{}}]}",					       /* compact */
   },
   {
     "[0, -0, 1, -1, 7, 2147483647, 2147483648, -2147483648, -2147483649]", /* input */
@@ -227,23 +226,23 @@ static const struct
     "[0.3,100.25,1e+21,12345678.9]",			 /* compact */
   },
   {
-    "[1, \"two\", null, true, false, [3], {\"four\": 4}]",	      /* input */
-    "[1, \"two\", null, true, false, [3], {\n\t\t\"four\":\t4\n\t}]", /* styled */
-    "[1,\"two\",null,true,false,[3],{\"four\":4}]",		      /* compact */
+    "[1, \"two\", null, true, false, [3], {\"four\": 4}]",	     /* input */
+    "[1, \"two\", null, true, false, [3], {\n    \"four\": 4\n  }]", /* styled */
+    "[1,\"two\",null,true,false,[3],{\"four\":4}]",		     /* compact */
   },
   {
     "{\"_msgname\": \"x\", \"_crc\": \"0x1234\", \"n\": [1, 2, {\"deep\": [{\"x\": []}]}], \"s\": "
     "\"\"}", /* input */
-    "{\n\t\"_msgname\":\t\"x\",\n\t\"_crc\":\t\"0x1234\",\n\t\"n\":\t[1, 2, "
-    "{\n\t\t\t\"deep\":\t[{\n\t\t\t\t\t\"x\":\t[]\n\t\t\t\t}]\n\t\t}],\n\t\"s\":\t\"\"\n}", /* styled
-											     */
+    "{\n  \"_msgname\": \"x\",\n  \"_crc\": \"0x1234\",\n  \"n\": [1, 2, "
+    "{\n      \"deep\": [{\n          \"x\": []\n        }]\n    }],\n  \"s\": \"\"\n}", /* styled
+											  */
     "{\"_msgname\":\"x\",\"_crc\":\"0x1234\",\"n\":[1,2,{\"deep\":[{\"x\":[]}]}],\"s\":\"\"}", /* compact
 												*/
   },
   {
     "{\"a\": 1, \"b\": {\"c\": [1, 2, 3], \"d\": {\"e\": {\"f\": \"g\"}}}, \"h\": []}", /* input */
-    "{\n\t\"a\":\t1,\n\t\"b\":\t{\n\t\t\"c\":\t[1, 2, "
-    "3],\n\t\t\"d\":\t{\n\t\t\t\"e\":\t{\n\t\t\t\t\"f\":\t\"g\"\n\t\t\t}\n\t\t}\n\t},\n\t\"h\":\t[]"
+    "{\n  \"a\": 1,\n  \"b\": {\n    \"c\": [1, 2, "
+    "3],\n    \"d\": {\n      \"e\": {\n        \"f\": \"g\"\n      }\n    }\n  },\n  \"h\": []"
     "\n}",								    /* styled */
     "{\"a\":1,\"b\":{\"c\":[1,2,3],\"d\":{\"e\":{\"f\":\"g\"}}},\"h\":[]}", /* compact */
   },
@@ -295,9 +294,6 @@ test_json_setters (void)
   u8 *s;
 
   TEST_ASSERT (clib_json_init_from_string (&j, input, strlen (input)) == 0);
-  clib_json_set_indent (&j, 2);
-  clib_json_set_indent_tabs (&j, 0);
-  clib_json_set_key_separator (&j, ": ");
   clib_json_set_inline_arrays (&j, 0);
   clib_json_set_expand_empty (&j, 0);
   clib_json_set_number_digits (&j, 0);
