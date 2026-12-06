@@ -16,6 +16,7 @@ add_vpp_plugin(ssh
   SOURCES
   ssh.c
   config.c
+  yaml_config.c
   cli.c
 
   LINK_LIBRARIES

@@ -26,6 +26,20 @@ startup configuration:
      }
    }
 
+With a YAML startup configuration the same settings are the ``ssh`` section,
+and the users are a mapping:
+
+.. code-block:: yaml
+
+   ssh:
+     port: 2222
+     users:
+       alice:
+         keys: ['ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExampleExampleExampleExample']
+
+The keys of the section are the ones below, with ``listen-address`` and
+``host-key`` written the same way.
+
 ``port``
    TCP port to listen on, the default is 2222.
 
