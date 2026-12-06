@@ -309,6 +309,15 @@ typedef struct
 
 extern dpdk_config_main_t dpdk_config_main;
 
+/* what the config of EAL depends on besides dpdk_config_main_t */
+typedef struct
+{
+  u8 eal_no_hugetlb, no_pci, no_vmbus, file_prefix;
+  int num_whitelisted;
+} dpdk_config_state_t;
+
+clib_error_t *dpdk_config_finish (vlib_main_t *vm, dpdk_config_state_t *st);
+
 #define DPDK_RX_BURST_SZ VLIB_FRAME_SIZE
 
 typedef struct
