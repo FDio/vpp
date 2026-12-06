@@ -1,0 +1,97 @@
+# Two bridge domains, started with 'vpp -c bridge-domain.yaml'. A bridge
+# domain forwards the Ethernet frames between its member interfaces like a
+# switch and learns the MAC addresses behind them. Here three tap interfaces
+# connect hosts to VPP, which are the network namespaces host1, host2 and
+# trunk. Create them first:
+#
+#   ip netns add host1
+#   ip netns add host2
+#   ip netns add trunk
+#
+# tap0 is a port of bd1 and tap1 a port of bd2, both with untagged frames.
+# tap2 is a trunk port which carries two VLANs, one for each bridge domain.
+# The sub-interface tap2.100 of VPP receives the frames with the VLAN id 100
+# and is a port of bd1, tap2.200 receives the VLAN id 200 and is a port of
+# bd2. They pop the tag, so the frames are untagged in the bridge domains,
+# and the frames get the tag back when they are sent out of the
+# sub-interface.
+#
+# After the start the trunk host has the interface vpp2, which has to be up
+# and gets a VLAN interface for each VLAN, with an address of the network of
+# its bridge domain:
+#
+#   ip netns exec trunk ip link set vpp2 up
+#   ip netns exec trunk ip link add link vpp2 name vpp2.100 type vlan id 100
+#   ip netns exec trunk ip link add link vpp2 name vpp2.200 type vlan id 200
+#   ip netns exec trunk ip addr add 10.1.0.3/24 dev vpp2.100
+#   ip netns exec trunk ip addr add 10.2.0.3/24 dev vpp2.200
+#   ip netns exec trunk ip link set vpp2.100 up
+#   ip netns exec trunk ip link set vpp2.200 up
+#
+# Then host1 with 10.1.0.2 reaches the VLAN 100 of the trunk host and host2
+# with 10.2.0.2 the VLAN 200, but the bridge domains do not reach each other:
+#
+#   ip netns exec host1 ping 10.1.0.3
+#   ip netns exec host2 ping 10.2.0.3
+#
+# 'show bridge-domain 1 detail' and 'show l2fib all' show the members and the
+# learned addresses.
+
+bridges:
+  bd1:
+    id: 1
+    members:
+      - interface: tap0
+      - interface: tap2.100
+  bd2:
+    id: 2
+    members:
+      - interface: tap1
+      - interface: tap2.200
+
+interfaces:
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        namespace: host1
+        ip4: 10.1.0.2/24
+    mode: l2
+    state: up
+
+  tap1:
+    type: tap
+    tap:
+      host:
+        name: vpp1
+        namespace: host2
+        ip4: 10.2.0.2/24
+    mode: l2
+    state: up
+
+  tap2:
+    type: tap
+    tap:
+      host:
+        name: vpp2
+        namespace: trunk
+    state: up
+
+  tap2.100:
+    type: sub
+    sub:
+      vlan: 100
+    tag-rewrite:
+      pop: 1
+    mode: l2
+    state: up
+
+  tap2.200:
+    type: sub
+    sub:
+      vlan: 200
+    tag-rewrite:
+      pop: 1
+    mode: l2
+    state: up

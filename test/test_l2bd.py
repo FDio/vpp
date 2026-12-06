@@ -9,6 +9,7 @@ from scapy.layers.inet import IP, UDP
 
 from framework import VppTestCase
 from asfframework import VppTestRunner
+from vpp_yaml_testcase import VppYamlTestCase, VppYamlBadConfigTestCase
 from util import Host, ppp
 from vpp_sub_interface import VppDot1QSubint, VppDot1ADSubint
 from vpp_ip_route import VppRoutePath, VppMplsLabel
@@ -394,6 +395,112 @@ class TestL2bdL3Tunnels(VppTestCase):
         # Nothing is cross-connected
         #
         self.assertEqual(len(self.vapi.l2_xconnect_dump()), 0)
+
+
+class TestL2bdYamlConfig(VppYamlTestCase):
+    """the bridges of a YAML config"""
+
+    @classmethod
+    def yaml_sections(cls):
+        return """
+interfaces:
+  lo0: { type: loopback, mode: l2, state: up }
+  lo1: { type: loopback, state: up }
+  lo1.200:
+    type: sub
+    sub: { vlan: 200 }
+    mode: l2
+    tag-rewrite: { pop: 1, push: [300] }
+    state: up
+  bvi0:
+    type: bvi
+    bvi: { bridge: br0 }
+    state: up
+    ip4: { address: 10.60.0.1/24 }
+bridges:
+  br0:
+    id: 10
+    mac-age: 5
+    tag: lan
+    arp-term: true
+    members:
+      - { interface: lo0, split-horizon-group: 1 }
+    fdb:
+      - { mac-address: 02:fe:00:00:00:10, interface: lo0 }
+      - { mac-address: 02:fe:00:00:00:66, action: drop }
+    arp:
+      - { ip: 10.60.0.9, mac-address: 02:fe:00:00:00:09 }
+  br1:
+    learn: false
+    members:
+      - { interface: lo1.200 }
+"""
+
+    def br1_id(self):
+        for line in self.vapi.cli("show bridge-domain").splitlines():
+            f = line.split()
+            if f and f[0].isdigit() and f[0] != "10":
+                return int(f[0])
+        self.fail("br1 does not exist")
+
+    def test_yaml_config(self):
+        """bridges: flags, members, BVI, static addresses and ARP entries"""
+        out = self.vapi.cli("show bridge-domain 10 detail")
+        self.assertIn("bvi0", out)
+        self.assertIn("lo0", out)
+        self.assertIn("BD-Tag: lan", out)
+        self.assertIn("10.60.0.9", out)
+        self.assertIn("02:fe:00:00:00:09", out)
+        out = self.vapi.cli("show l2fib all")
+        self.assertIn("02:fe:00:00:00:10", out)
+        self.assertIn("02:fe:00:00:00:66", out)
+        # br1 got an id of its own and does not learn
+        out = self.vapi.cli("show bridge-domain")
+        self.assertEqual(len(out.strip().splitlines()), 3)
+
+    def test_yaml_config_modes(self):
+        """the mode of the members and the tag-rewrite of a sub-interface"""
+        out = self.vapi.cli("show mode")
+        self.assertIn("l3 lo1", out)
+        self.assertIn("l2 bridge lo0 bd_id 10 shg 1", out)
+        out = self.vapi.cli("show bridge-domain %d detail" % self.br1_id())
+        self.assertIn("lo1.200", out)
+        self.assertIn("trans-1-1 dot1q 300", out)
+
+
+class TestL2bdYamlConfigErrors(VppYamlBadConfigTestCase):
+    """the errors of the bridges and the L2 mode of a YAML config"""
+
+    def test_yaml_config_errors(self):
+        """keys of the L3 mode are refused in L2 mode, and unknown bridges"""
+        cases = [
+            (
+                "interfaces:\n"
+                "  lo0: { type: loopback, mode: l2, ip4: { address: 10.0.0.1/24 } }\n",
+                b"ip4 is for interfaces in L3 mode",
+            ),
+            (
+                "bridges: { br0: {} }\n"
+                "interfaces:\n"
+                "  bvi0: { type: bvi, bvi: { bridge: br0 }, mode: l2 }\n",
+                b"bvi is for interfaces in L3 mode",
+            ),
+            (
+                "interfaces:\n  bvi0: { type: bvi, bvi: { bridge: nosuch } }\n",
+                b"bridge nosuch is not in bridges",
+            ),
+            (
+                "interfaces:\n  lo0: { type: loopback, mode: l2 }\n",
+                b"has mode l2 and is in no bridge or xconnect",
+            ),
+            (
+                "bridges: { br0: { members: [ { interface: lo0 } ] } }\n"
+                "interfaces:\n  lo0: { type: loopback }\n",
+                b"does not have mode l2",
+            ),
+        ]
+        for text, marker in cases:
+            self.assertIn(marker, self.start_until(text, marker))
 
 
 if __name__ == "__main__":
