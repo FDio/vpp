@@ -64,6 +64,10 @@ jobs:
             executor_arch: 'aarch64'
             os: 'ubuntu2604'
             class: 'builder'
+          - build_type: 'release'
+            executor_arch: 'aarch64'
+            os: 'ubuntu2604'
+            class: 'builder'
 
     env:
       MATRIX_BUILD_TYPE: ${{ matrix.build_type }}
