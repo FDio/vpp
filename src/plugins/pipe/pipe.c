@@ -3,7 +3,8 @@
  * Copyright (c) 2018 Cisco and/or its affiliates.
  */
 
-#include <vnet/devices/pipe/pipe.h>
+#include <pipe/pipe.h>
+#include <vnet/ethernet/p2p_ethernet.h>
 #include <vnet/interface/cli_types.h>
 
 #include <vppinfra/sparse_vec.h>
@@ -85,27 +86,6 @@ static_always_inline u32
 pipe_is_l2 (u32 sw_if_index)
 {
   return ethernet_p2p_subint_is_l2 (vnet_get_sw_interface (vnet_get_main (), sw_if_index));
-}
-
-uword
-unformat_pipe_interface (unformat_input_t * input, va_list * args)
-{
-  vnet_main_t *vnm = va_arg (*args, vnet_main_t *);
-  u32 *result = va_arg (*args, u32 *);
-  u32 hw_if_index;
-  ethernet_main_t *em = &ethernet_main;
-  ethernet_interface_t *eif;
-
-  if (!unformat_user (input, unformat_vnet_hw_interface, vnm, &hw_if_index))
-    return 0;
-
-  eif = ethernet_get_interface (em, hw_if_index);
-  if (eif)
-    {
-      *result = hw_if_index;
-      return 1;
-    }
-  return 0;
 }
 
 #define VNET_PIPE_TX_NEXT_ETHERNET_INPUT VNET_INTERFACE_TX_N_NEXT

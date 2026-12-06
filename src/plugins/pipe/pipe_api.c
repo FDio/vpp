@@ -4,10 +4,10 @@
 
 #include <vnet/vnet.h>
 #include <vlib/api/api.h>
-#include <vnet/devices/pipe/pipe.h>
+#include <pipe/pipe.h>
 
-#include <vnet/devices/pipe/pipe.api_enum.h>
-#include <vnet/devices/pipe/pipe.api_types.h>
+#include <pipe/pipe.api_enum.h>
+#include <pipe/pipe.api_types.h>
 
 #define REPLY_MSG_ID_BASE msg_id_base
 #include <vlibapi/api_helper_macros.h>
@@ -93,7 +93,7 @@ vl_api_pipe_dump_t_handler (vl_api_pipe_dump_t * mp)
   pipe_walk (pipe_send_details, &ctx);
 }
 
-#include <vnet/devices/pipe/pipe.api.c>
+#include <pipe/pipe.api.c>
 static clib_error_t *
 pipe_api_hookup (vlib_main_t * vm)
 {

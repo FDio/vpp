@@ -109,9 +109,14 @@ I:	dev
 M:	Damjan Marion <dmarion@0xa5.net>
 F:	src/vnet/dev/
 
+Plugin - pipe device
+I:	pipe
+Y:	src/plugins/pipe/FEATURE.yaml
+M:	Damjan Marion <dmarion@0xa5.net>
+F:	src/plugins/pipe/
+
 VNET Device Drivers
 I:	devices
-Y:	src/vnet/devices/pipe/FEATURE.yaml
 M:	Damjan Marion <dmarion@0xa5.net>
 F:	src/vnet/devices/
 
