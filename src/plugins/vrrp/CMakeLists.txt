@@ -9,6 +9,7 @@ add_vpp_plugin(vrrp
   vrrp.c 
   vrrp_api.c
   vrrp_cli.c
+  config.c
   vrrp_format.c
   node.c 
   vrrp_packet.c

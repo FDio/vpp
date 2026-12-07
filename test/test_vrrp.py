@@ -32,6 +32,7 @@ from scapy.contrib.igmpv3 import IGMPv3, IGMPv3mr
 from scapy.layers.vrrp import IPPROTO_VRRP, VRRPv3
 from scapy.utils6 import in6_getnsma, in6_getnsmac
 from config import config
+from vpp_yaml_testcase import VppYamlTestCase, VppYamlBadConfigTestCase
 from framework import VppTestCase
 from asfframework import VppTestRunner
 from util import ip6_normalize
@@ -1608,6 +1609,108 @@ class TestVRRP6(VppTestCase):
         self.assertEqual(rx[VRRPv3].priority, prio)
         self.assertEqual(rx[VRRPv3].ipcount, 1)
         self.assertEqual(rx[VRRPv3].addrlist, [vip])
+
+
+@unittest.skipIf("vrrp" in config.excluded_plugins, "Exclude VRRP plugin tests")
+class TestVRRPYamlConfig(VppYamlTestCase):
+    """the vrrp key of the interfaces of a YAML config"""
+
+    @classmethod
+    def yaml_sections(cls):
+        return """
+interfaces:
+  lo0:
+    type: loopback
+    ip4: { address: 10.5.0.1/24 }
+    vrrp:
+      - vr-id: 1
+        priority: 255
+        addresses: [10.5.0.1]
+      - vr-id: 2
+        priority: 100
+        interval-cs: 50
+        preempt: false
+        accept-mode: true
+        addresses: [10.5.0.100, 10.5.0.101]
+        track-interfaces:
+          - { interface: lo1, priority: 20 }
+      - vr-id: 3
+        unicast: true
+        enable: false
+        addresses: [10.5.0.102]
+        peers: [10.5.0.2]
+    state: up
+  lo1: { type: loopback, state: up }
+"""
+
+    def vr(self, vr_id):
+        out = self.vapi.cli("show vrrp vr")
+        for block in out.split("\n["):
+            if "VR ID %u " % vr_id in block:
+                return block
+        self.fail("VR ID %u is not in: %s" % (vr_id, out))
+
+    def test_yaml_config(self):
+        """routers: the owner is the master, the others have their settings"""
+        out = self.vr(1)
+        self.assertIn("state Master", out)
+        self.assertIn("configured 255", out)
+        self.assertIn("addresses 10.5.0.1 ", out)
+        out = self.vr(2)
+        self.assertIn("state Backup", out)
+        self.assertIn("preempt no accept yes unicast no", out)
+        self.assertIn("configured 100", out)
+        self.assertIn("adv interval 50", out)
+        self.assertIn("addresses 10.5.0.100 10.5.0.101", out)
+        self.assertRegex(out, r"tracked interfaces sw_if_index \d+ priority 20")
+        # enable: false leaves the router stopped
+        out = self.vr(3)
+        self.assertIn("state Initialize", out)
+        self.assertIn("unicast yes", out)
+        self.assertIn("peer addresses 10.5.0.2", out)
+
+
+class TestVRRPYamlConfigErrors(VppYamlBadConfigTestCase):
+    """the errors of the vrrp key"""
+
+    def test_yaml_config_errors(self):
+        """settings which do not fit, an owner without its addresses"""
+        cases = [
+            (
+                "interfaces:\n"
+                "  lo0: { type: loopback, ip4: { address: 10.5.0.1/24 },\n"
+                "         vrrp: [ { vr-id: 1, unicast: true, addresses: [10.5.0.100] } ] }\n",
+                b"unicast needs peers",
+            ),
+            (
+                "interfaces:\n"
+                "  lo0: { type: loopback, ip4: { address: 10.5.0.1/24 },\n"
+                "         vrrp: [ { vr-id: 1, peers: [10.5.0.2], addresses: [10.5.0.100] } ] }\n",
+                b"peers are for unicast",
+            ),
+            (
+                "interfaces:\n"
+                "  lo0: { type: loopback, ip4: { address: 10.5.0.1/24 },\n"
+                "         vrrp: [ { vr-id: 1, addresses: [10.5.0.100, 2001:db8::1] } ] }\n",
+                b"not of the same address family",
+            ),
+            (
+                "interfaces:\n"
+                "  lo0: { type: loopback,\n"
+                "         vrrp: [ { vr-id: 1, priority: 255, addresses: [10.5.0.1] } ],\n"
+                "         ip4: { address: 10.5.0.1/24 } }\n",
+                b"have to be given before vrrp",
+            ),
+            (
+                "interfaces:\n"
+                "  lo0: { type: loopback, ip4: { address: 10.5.0.1/24 },\n"
+                "         vrrp: [ { vr-id: 1, addresses: [10.5.0.100],\n"
+                "                   track-interfaces: [ { interface: nosuch, priority: 10 } ] } ] }\n",
+                b"interface nosuch does not exist",
+            ),
+        ]
+        for text, marker in cases:
+            self.assertIn(marker, self.start_until(text, marker, plugins=["vrrp"]))
 
 
 if __name__ == "__main__":
