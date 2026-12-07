@@ -20,6 +20,7 @@ add_vpp_plugin(af_packet
   node.c
   cli.c
   af_packet_api.c
+  config.c
 
   MULTIARCH_SOURCES
   node.c
