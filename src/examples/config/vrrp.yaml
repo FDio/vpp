@@ -1,0 +1,81 @@
+# A VRRP router pair, started with 'vpp -c vrrp.yaml' on the first node. Two
+# VPP nodes share the address 10.1.0.1 of the LAN, the gateway of the hosts,
+# and the one which is the master answers for it. When the master fails or its
+# uplink goes down the backup takes over within a few seconds, with the same
+# virtual MAC address, so the hosts do not notice it. Each node has the LAN
+# port lan0 and the uplink port wan0:
+#
+#   node A:  lan0 10.1.0.2/24, wan0 10.2.0.2/24, priority 200, the master
+#   node B:  lan0 10.1.0.3/24, wan0 10.2.0.3/24, priority 100, the backup
+#
+# The second node has the same file with its addresses, the PCI addresses of
+# its NIC, and 'priority: 100' in vrrp. Change the PCI addresses, 'lspci'
+# lists them. The NIC is bound to vfio-pci, which needs the IOMMU enabled in
+# the kernel and the module loaded (modprobe vfio-pci).
+#
+# The virtual router 1 of lan0 has the address 10.1.0.1 which is not the one
+# of an interface, so the master accepts packets for it only with 'accept-
+# mode', e.g. to answer ping, and its priority is below 255, which is for the
+# node which owns the address. The advertisements are sent every 100
+# centiseconds, a second, to the multicast group of VRRP, 'unicast: true' with
+# 'peers' sends them to the other nodes instead, for networks without
+# multicast. The 'track-interfaces' lower the priority of the router by 120
+# when wan0 is down, to 80, below the 100 of the backup, which then becomes
+# the master. 'preempt' lets a node which comes back with the higher priority
+# take the address again.
+#
+# 'vrrp' has to come after the addresses of the interface in the file, as a
+# router of priority 255 needs its addresses on the interface. 'show vrrp vr'
+# lists the routers and their states, Master, Backup or Interface Down.
+
+threads:
+  main:
+    cpu: 1
+  workers:
+    cpus: 2,3
+
+buffers:
+  per-numa:
+    default: 128000
+
+devices:
+  pci/0000:03:00.0:
+    bind: vfio-pci
+    ports:
+      0:
+        num-rx-queues: 1
+  pci/0000:03:00.1:
+    bind: vfio-pci
+    ports:
+      0:
+        num-rx-queues: 1
+
+interfaces:
+  lan0:
+    type: device
+    device:
+      id: pci/0000:03:00.0
+      port: 0
+    state: up
+    ip4:
+      address: 10.1.0.2/24
+    vrrp:
+      - vr-id: 1
+        priority: 200
+        interval-cs: 100
+        preempt: true
+        accept-mode: true
+        addresses:
+          - 10.1.0.1
+        track-interfaces:
+          - interface: wan0
+            priority: 120
+
+  wan0:
+    type: device
+    device:
+      id: pci/0000:03:00.1
+      port: 0
+    state: up
+    ip4:
+      address: 10.2.0.2/24
