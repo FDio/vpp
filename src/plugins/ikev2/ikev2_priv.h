@@ -330,6 +330,10 @@ typedef struct
   u8 *last_res_packet_data;
 
   u8 is_initiator;
+  /* this side set the SA up from profile_index, whose lifetimes, tunnel and
+     re-initiation apply to it, also once a rekey by the peer made this side
+     the responder (RFC 7296 section 2.18) */
+  u8 profile_initiated;
   /* SIGNATURE_HASH_ALGORITHMS (RFC 7427): IKEV2_SIG_HASH_NOTIFY when the peer
    * sent the notify, plus one bit per hash identifier this plugin supports */
   u8 peer_sig_hashes;
