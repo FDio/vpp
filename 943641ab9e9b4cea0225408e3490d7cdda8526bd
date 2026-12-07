@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "667a2a63_6b9d43b2",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 9
+      },
+      "writtenOn": "2026-12-07T10:06:43Z",
+      "side": 1,
+      "message": "The patch\u0027s notify-if-full fence runs after want_deq_ntf has already been loaded, so on x86 the consumer can still read a stale \"no notification\" and never wake a producer waiting on a full fifo.\n\nInstead of this patch, replacing the all 3 occurrences of:\n\nclib_atomic_store_rel_n (\u0026f-\u003eshr-\u003ehead, head);\n\nwith:\n\n__atomic_store_n (\u0026f-\u003eshr-\u003ehead, head, __ATOMIC_SEQ_CST);\n\nshould fix the issue.",
+      "revId": "943641ab9e9b4cea0225408e3490d7cdda8526bd",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
