@@ -68,7 +68,9 @@ typedef struct
 
 extern crypto_sw_scheduler_main_t crypto_sw_scheduler_main;
 
-extern int crypto_sw_scheduler_set_worker_crypto (u32 worker_idx, u8 enabled);
+#define CRYPTO_SW_SCHEDULER_PLUGIN_INTERNAL 1
+#include <crypto_sw_scheduler/export.h>
+#undef CRYPTO_SW_SCHEDULER_PLUGIN_INTERNAL
 
 extern clib_error_t *crypto_sw_scheduler_api_init (vlib_main_t * vm);
 

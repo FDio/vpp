@@ -16,6 +16,9 @@ add_vpp_plugin(crypto_sw_scheduler
   main.c
   api.c
 
+  INSTALL_HEADERS
+  export.h
+
   API_FILES
   crypto_sw_scheduler.api
 )
