@@ -1,0 +1,52 @@
+# Two guests connected to VPP with vhost-user, started with
+# 'vpp -c vhost-user.yaml'. The guests are in one bridge, and VPP is their
+# gateway, 10.10.0.1.
+#
+# VPP is the server of the sockets, QEMU connects to them. The memory of the
+# guest has to be shared, as VPP maps it into its own address space:
+#
+#   qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 4G \
+#       -object memory-backend-memfd,id=mem,size=4G,share=on \
+#       -numa node,memdev=mem \
+#       -chardev socket,id=c0,path=/tmp/vm0.sock \
+#       -netdev type=vhost-user,id=n0,chardev=c0 \
+#       -device virtio-net-pci,netdev=n0,mac=52:54:00:00:00:10 \
+#       -drive file=vm0.qcow2,if=virtio
+#
+# The second guest is the same with vm1.sock and mac=52:54:00:00:00:11.
+# With libvirt it is an interface of type 'vhostuser', whose source is the
+# socket with mode 'client', and shared memory.
+
+interfaces:
+  vm0:
+    type: vhost-user
+    vhost-user:
+      socket: /tmp/vm0.sock
+      server: true
+      gso: true
+    mode: l2
+    state: up
+
+  vm1:
+    type: vhost-user
+    vhost-user:
+      socket: /tmp/vm1.sock
+      server: true
+      gso: true
+    mode: l2
+    state: up
+
+  # gateway of the guests
+  bvi0:
+    type: bvi
+    bvi:
+      bridge: guests
+    state: up
+    ip4:
+      address: 10.10.0.1/24
+
+bridges:
+  guests:
+    members:
+      - interface: vm0
+      - interface: vm1

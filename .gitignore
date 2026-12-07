@@ -49,7 +49,6 @@
 /tools/
 # start autotools ignore
 autom4te.cache/
-config/
 Makefile.in
 aclocal.m4
 app.info

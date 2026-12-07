@@ -17,6 +17,7 @@ add_vpp_plugin(vhost-user
   vhost_user.c
   api.c
   cli.c
+  config.c
   input.c
   output.c
   vhost_std.h
