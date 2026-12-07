@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 
 from asfframework import VppTestRunner
@@ -238,6 +239,44 @@ class TestYamlConfigErrors(VppTestCase):
     def test_duplicate_key(self):
         """a duplicate key is an error, VPP does not start with the defaults"""
         self.assert_refused("memory: {}\nmemory: {}\n", "duplicate key 'memory'")
+
+    def test_no_sockets_by_default(self):
+        """VPP creates no socket which the config does not name"""
+        d = tempfile.mkdtemp()
+        path = os.path.join(d, "min.yaml")
+        cli = os.path.join(d, "cli.sock")
+        with open(path, "w") as f:
+            f.write(
+                "process: { mode: foreground, runtime-dir: %s, syslog: false }\n"
+                "cli: { listen: %s }\n"
+                "plugins: { default: disable }\n" % (d, cli)
+            )
+        vppctl = os.path.join(os.path.dirname(config.vpp), "vppctl")
+        p = subprocess.Popen(
+            [config.vpp, "-c", path],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.STDOUT,
+        )
+        try:
+            # the answer of the CLI says that the startup is done
+            deadline = time.time() + 60
+            out = ""
+            while "vpp v" not in out and time.time() < deadline:
+                if os.path.exists(cli):
+                    r = subprocess.run(
+                        [vppctl, "-s", cli, "show version"],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL,
+                        timeout=30,
+                    )
+                    out = r.stdout.decode(errors="replace")
+                time.sleep(0.2)
+            self.assertIn("vpp v", out)
+            self.assertEqual(sorted(os.listdir(d)), ["cli.sock", "min.yaml"])
+        finally:
+            p.kill()
+            p.wait(timeout=60)
 
     def test_interface_errors(self):
         """interface settings which can not be applied"""

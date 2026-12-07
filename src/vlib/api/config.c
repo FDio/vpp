@@ -63,9 +63,10 @@ typedef struct
   u8 *name;
 } api_socket_config_t;
 
-static clib_config_field_t api_socket_config_fields[] =
-  CLIB_CONFIG_FIELDS (CLIB_CONFIG_VALUE ("name", api_socket_config_t, name, clib_config_type_string,
-					 .whole = 1, .help = "path of the API socket"));
+static clib_config_field_t api_socket_config_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("name", api_socket_config_t, name, clib_config_type_string, .whole = 1,
+		     .help = "path of the API socket or abstract:<name>[,netns_name=<netns>] for "
+			     "an abstract one, there is no socket without it"));
 
 static clib_error_t *
 api_socket_config_apply (vlib_main_t *vm, void *data)
@@ -74,10 +75,10 @@ api_socket_config_apply (vlib_main_t *vm, void *data)
   socket_main_t *sm = &socket_main;
 
   if (c->name)
-    sm->socket_name = format (0, "%v", c->name);
-  else
-    sm->socket_name = format (0, "%s/%s", vlib_unix_get_runtime_dir (), API_SOCKET_FILENAME);
-  vec_terminate_c_string (sm->socket_name);
+    {
+      sm->socket_name = format (0, "%v", c->name);
+      vec_terminate_c_string (sm->socket_name);
+    }
   return 0;
 }
 

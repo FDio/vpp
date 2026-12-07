@@ -189,7 +189,8 @@ typedef struct
 
 static clib_config_field_t statseg_config_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("socket", statseg_config_t, socket_name, clib_config_type_string,
-		     .help = "path of the stats socket"),
+		     .help = "path of the stats socket or abstract:<name>[,netns_name=<netns>] for "
+			     "an abstract one, there is no socket without it"),
   CLIB_CONFIG_VALUE ("size", statseg_config_t, size, clib_config_type_size,
 		     .help = "size of the stats segment"),
   CLIB_CONFIG_VALUE ("page-size", statseg_config_t, page_size, clib_config_type_page_size,
@@ -253,8 +254,12 @@ stats_segment_socket_init (void)
 {
   vlib_stats_segment_t *sm = vlib_stats_get_segment ();
   clib_error_t *error;
-  clib_socket_t *s = clib_mem_alloc (sizeof (clib_socket_t));
+  clib_socket_t *s;
 
+  if (!vec_len (sm->socket_name))
+    return 0;
+
+  s = clib_mem_alloc (sizeof (clib_socket_t));
   memset (s, 0, sizeof (clib_socket_t));
   s->config = (char *) sm->socket_name;
   s->flags = CLIB_SOCKET_F_IS_SERVER | CLIB_SOCKET_F_SEQPACKET |
@@ -285,7 +290,8 @@ stats_segment_socket_exit (vlib_main_t *vm)
    * cleanup the listener socket on exit.
    */
   vlib_stats_segment_t *sm = vlib_stats_get_segment ();
-  unlink ((char *) sm->socket_name);
+  if (sm->socket && sm->socket->type == CLIB_SOCKET_TYPE_UNIX)
+    unlink ((char *) sm->socket_name);
   return 0;
 }
 
@@ -296,8 +302,8 @@ statseg_init (vlib_main_t *vm)
 {
   vlib_stats_segment_t *sm = vlib_stats_get_segment ();
 
-  /* set default socket file name when statseg config stanza is empty. */
-  if (!vec_len (sm->socket_name))
+  /* a YAML config has a socket only if it is given */
+  if (!vec_len (sm->socket_name) && !vlib_get_global_main ()->startup_config_is_yaml)
     sm->socket_name = format (0, "%s/%s%c", vlib_unix_get_runtime_dir (),
 			      STAT_SEGMENT_SOCKET_FILENAME, 0);
   return stats_segment_socket_init ();
