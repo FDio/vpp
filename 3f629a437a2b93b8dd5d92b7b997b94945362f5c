@@ -1,0 +1,40 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "9a3450dd_44e0e2f8",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 6
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-07T11:06:40Z",
+      "side": 1,
+      "message": "Rebased PS6 onto master at 8ecf097db.",
+      "parentUuid": "e4eeed40_1c5fcc5b",
+      "revId": "3f629a437a2b93b8dd5d92b7b997b94945362f5c",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "08b015ec_252c9d8c",
+        "filename": "test/hs-test/http1_test.go",
+        "patchSetId": 6
+      },
+      "lineNbr": 3711,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-07T11:06:40Z",
+      "side": 1,
+      "message": "PS6 adds the leading CRLF to the padded warm-up. The next absolute-form request still crosses the 4 KiB FIFO boundary. I observed the same 10/11-byte split with zero and one VPP worker, and the targeted test passed in 13.08 and 13.18 seconds, respectively.",
+      "parentUuid": "673901d1_55eb1e8b",
+      "revId": "3f629a437a2b93b8dd5d92b7b997b94945362f5c",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
