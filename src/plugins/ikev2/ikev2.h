@@ -384,6 +384,7 @@ vnet_api_error_t ikev2_set_profile_ipsec_udp_port (vlib_main_t * vm,
 						   u8 * name, u16 port,
 						   u8 is_set);
 clib_error_t *ikev2_set_profile_udp_encap (vlib_main_t * vm, u8 * name);
+clib_error_t *ikev2_set_profile_table (vlib_main_t *vm, u8 *name, u32 table_id);
 clib_error_t *ikev2_initiate_sa_init (vlib_main_t * vm, u8 * name);
 clib_error_t *ikev2_initiate_delete_child_sa (vlib_main_t * vm, u32 ispi);
 clib_error_t *ikev2_initiate_delete_ike_sa (vlib_main_t * vm, u64 ispi);

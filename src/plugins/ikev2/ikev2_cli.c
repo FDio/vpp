@@ -566,6 +566,8 @@ ikev2_profile_set_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
     return ikev2_profile_set_responder (vm, ctx, name);
   if (cli_get (ctx, "tunnel"))
     return ikev2_set_profile_tunnel_interface (vm, name, cli_index (ctx, "tunnel"));
+  if (cli_get (ctx, "table-id"))
+    return ikev2_set_profile_table (vm, name, cli_u64 (ctx, "table-id", 0));
   if (cli_flag (ctx, "ike-crypto-alg"))
     return ikev2_set_profile_ike_transforms (
       vm, name, cli_index (ctx, "ike-alg"),
@@ -636,6 +638,7 @@ VLIB_CLI_COMMAND (ikev2_profile_set_command, static) = {
 			       CLI_VALUE ("responder-address", cli_type_ip_address),
 			       CLI_VALUE ("responder-hostname", cli_type_string))),
       CLI_KEYWORD ("tunnel", cli_type_sw_interface, .help = "interface protected by the profile"),
+      CLI_KEYWORD ("table-id", cli_type_u32, .help = "IP table of the peers of the profile"),
       CLI_SEQ_LEAD (CLI_FLAG ("ike-crypto-alg", .help = "IKE SA transforms"),
 		    CLI_VALUE ("ike-alg", cli_type_enum, .choices = ikev2_encr_choices),
 		    CLI_VALUE ("ike-key-size", cli_type_u32, .help = "key size in bits"),
@@ -709,6 +712,8 @@ show_ikev2_profile_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 		       format_vnet_sw_if_index_name, vnet_get_main (),
 		       p->responder.sw_if_index, format_ip_address,
 		       &p->responder.addr, p->responder.hostname);
+    if (~0 != p->table_id)
+      vlib_cli_output (vm, "  table-id %u", p->table_id);
     if (p->udp_encap)
       vlib_cli_output(vm, "  udp-encap");
 
