@@ -1211,7 +1211,13 @@ l2fib_scan (vlib_main_t * vm, f64 start_time, u8 event_only)
 	      if (bd_config->mac_age == 0)
 		continue;	/* skip aging */
 
-	      i16 delta = l2fib_time_to_timestamp (start_time) - result.fields.timestamp;
+	      /* Compare against the current minute, not start_time: the
+	       * scan can run across a minute boundary, and l2-learn may
+	       * already have stamped this entry with the new minute.
+	       * Against start_time that entry would look 255 minutes old
+	       * and be aged out while it is still active. */
+	      u8 now_min = l2fib_time_to_timestamp (vlib_time_now (vm));
+	      i16 delta = now_min - result.fields.timestamp;
 	      delta += delta < 0 ? 256 : 0;
 
 	      if (delta < bd_config->mac_age)
