@@ -1,0 +1,118 @@
+# VPP as an OSPF router, started with 'vpp -c ospf.yaml'. VPP exchanges
+# routes with an OSPF router in a Linux network namespace, and has a network
+# of hosts of its own:
+#
+#   lan -- tap0 -- VPP -- tap1 -- peer
+#   10.10.0.2     10.10.0.1  172.16.0.1   172.16.0.2, 10.20.0.0/24
+#
+# The peer runs BIRD, any other OSPFv2 router works the same way. Create the
+# namespaces first:
+#
+#   ip netns add lan
+#   ip netns add peer
+#
+# After VPP has started, its interface vpp1 is in the peer namespace, give
+# the peer a network and start BIRD there with this peer.conf:
+#
+#   router id 10.0.0.2;
+#   protocol device { }
+#   protocol kernel { ipv4 { export all; }; }
+#   protocol ospf v2 {
+#     ipv4 { import all; export all; };
+#     area 0 {
+#       interface "vpp1" {
+#         hello 5; dead 20;
+#         authentication cryptographic;
+#         password "change-me" { id 1; algorithm hmac sha256; };
+#       };
+#       interface "lo" { stub yes; };
+#     };
+#   }
+#
+#   ip netns exec peer ip address add 10.20.0.1/24 dev lo
+#   ip netns exec peer ip link set lo up
+#   ip netns exec peer bird -c peer.conf -s /run/bird-peer.ctl
+#
+# 'show ospf neighbor' shows the peer in the state full, 'show ospf route'
+# the network 10.20.0.0/24 of the peer, which VPP installs in its FIB, so
+#
+#   ip netns exec lan ping 10.20.0.1
+#
+# reaches the peer, which learned 10.10.0.0/24 from VPP. The packets between
+# VPP and the peer are authenticated with an HMAC-SHA-256 key of RFC 5709.
+#
+# The host side of tap1 has the MTU of the VPP side, OSPF routers do not
+# become adjacent when the MTUs of a network differ.
+#
+# tap0 is passive: its network is advertised, but there is no OSPF router on
+# it, so VPP sends no hellos there. The static route 192.168.0.0/16 is
+# described to the peer in an AS-external-LSA, as are the networks under
+# externals, so VPP is an AS boundary router. 'type: 1' adds the cost of the
+# path to VPP to the metric, the default type 2 does not.
+#
+# Area 1 shows the settings of an area: a stub area gets no AS-external-LSAs,
+# the area border routers advertise a default route into it instead, and the
+# networks of the area in a range are advertised to the other areas as one.
+# VPP becomes an area border router when an interface of it is in the area.
+# A VRF has an OSPF instance of its own under 'router.vrfs.<name>.ip4.ospf'.
+
+interfaces:
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        namespace: lan
+        ip4: 10.10.0.2/24
+        ip4-gw: 10.10.0.1
+    state: up
+    ip4:
+      address: 10.10.0.1/24
+
+  tap1:
+    type: tap
+    tap:
+      host:
+        name: vpp1
+        namespace: peer
+        mtu: 9000
+        ip4: 172.16.0.2/24
+    state: up
+    ip4:
+      address: 172.16.0.1/24
+
+router:
+  ip4:
+    static:
+      192.168.0.0/16:
+        action: drop
+    ospf:
+      router-id: 10.0.0.1
+      interfaces:
+        tap0:
+          area: 0
+          passive: true
+        tap1:
+          area: 0
+          cost: 10
+          hello-interval: 5
+          dead-interval: 20
+          authentication:
+            keys:
+              1:
+                algorithm: hmac-sha-256
+                key: change-me
+      areas:
+        1:
+          stub: true
+          default-cost: 10
+          ranges:
+            10.30.0.0/16: {}
+      externals:
+        203.0.113.0/24:
+          metric: 100
+          type: 1
+          tag: 65000
+      redistribute:
+        static:
+          metric: 20

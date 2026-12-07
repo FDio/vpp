@@ -219,7 +219,7 @@ __clib_export u16 ip4_tcp_udp_compute_checksum (vlib_main_t *vm, vlib_buffer_t *
 						ip4_header_t *ip0);
 
 __clib_export void ip4_register_protocol (u32 protocol, u32 node_index);
-void ip4_unregister_protocol (u32 protocolx);
+__clib_export void ip4_unregister_protocol (u32 protocolx);
 
 serialize_function_t serialize_vnet_ip4_main, unserialize_vnet_ip4_main;
 
