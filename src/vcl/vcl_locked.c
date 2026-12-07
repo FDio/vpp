@@ -1314,22 +1314,23 @@ vls_mt_detect (void)
     vls_mt_add ();
 }
 
-#define vls_mt_guard(_vls, _op)                                               \
-  if (vls_mt_wrk_supported ())                                                \
-    {                                                                         \
-      if (PREDICT_FALSE (_vls &&                                              \
-			 ((vcl_locked_session_t *) _vls)->vcl_wrk_index !=    \
-			   vcl_get_worker_index ()))                          \
-	{                                                                     \
-	  _vls = vls_mt_session_migrate (_vls);                               \
-	  if (PREDICT_FALSE (!_vls))                                          \
-	    return VPPCOM_EBADFD;                                             \
-	}                                                                     \
-    }                                                                         \
-  else                                                                        \
-    {                                                                         \
-      if (PREDICT_FALSE (vlsl->vls_mt_needs_locks))                           \
-	vls_mt_acq_locks (_vls, _op);                                         \
+#define vls_mt_guard(_vls, _op)                                                                    \
+  if (vls_mt_wrk_supported ())                                                                     \
+    {                                                                                              \
+      if (PREDICT_FALSE (_vls && ((vcl_locked_session_t *) _vls)->vcl_wrk_index !=                 \
+				   vcl_get_worker_index ()))                                       \
+	{                                                                                          \
+	  _vls = vls_mt_session_migrate (_vls);                                                    \
+	  if (PREDICT_FALSE (!_vls))                                                               \
+	    return VPPCOM_EBADFD;                                                                  \
+	}                                                                                          \
+    }                                                                                              \
+  else                                                                                             \
+    {                                                                                              \
+      /* Poll calls handle mq events, so they lock even before locks are needed. Another pthread   \
+       * may start using vls while they run */                                                     \
+      if (PREDICT_FALSE (vlsl->vls_mt_needs_locks) || _op == VLS_MT_OP_XPOLL)                      \
+	vls_mt_acq_locks (_vls, _op);                                                              \
     }
 
 #define vls_mt_unguard()                                                      \
