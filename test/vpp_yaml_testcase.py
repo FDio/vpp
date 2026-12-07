@@ -88,9 +88,10 @@ class VppYamlBadConfigTestCase(VppTestCase):
     """The tests of a config which is applied with errors, VPP is started
     with it by the test"""
 
-    def start_until(self, text, marker):
-        """starts VPP with the sections of text and returns its output up to
-        the line with marker"""
+    def start_until(self, text, marker, plugins=()):
+        """starts VPP with the sections of text and the plugins, which are the
+        ones which are not disabled, and returns its output up to the line
+        with marker"""
         d = tempfile.mkdtemp()
         path = os.path.join(d, "bad.yaml")
         with open(path, "w") as f:
@@ -99,7 +100,9 @@ class VppYamlBadConfigTestCase(VppTestCase):
                 "api: { socket: %s/api.sock }\n"
                 "statistics: { socket: %s/stats.sock }\n"
                 "cli: { listen: %s/cli.sock }\n"
-                "plugins: { default: disable }\n" % (d, d, d, d) + text
+                "plugins: { default: disable, plugin: { %s } }\n"
+                % (d, d, d, d, ", ".join("%s: { enable: true }" % p for p in plugins))
+                + text
             )
         p = subprocess.Popen(
             [config.vpp, "-c", path],
