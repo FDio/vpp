@@ -4,7 +4,10 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <limits.h>
 #include <pthread.h>
+#include <stddef.h>
+#include <stdlib.h>
 
 #include <spdk/env.h>
 #include <spdk/log.h>
@@ -28,6 +31,7 @@
 #include <vlib/threads.h>
 #include <vnet/session/application.h>
 #include <vnet/session/application_interface.h>
+#include <vnet/session/segment_manager.h>
 #include <vnet/session/session.h>
 #include <vppinfra/hash.h>
 
@@ -35,6 +39,38 @@
 
 typedef struct spdk_vpp_sock spdk_vpp_sock_t;
 typedef struct spdk_vpp_group spdk_vpp_group_t;
+typedef struct spdk_vpp_rx_batch spdk_vpp_rx_batch_t;
+typedef struct spdk_vpp_rx_token spdk_vpp_rx_token_t;
+struct spdk_vpp_rx_batch
+{
+  spdk_vpp_group_t *group;
+  session_dio_rx_batch_t deferred;
+  svm_fifo_t *tx_fifo;
+  u32 refcnt;
+  u32 n_buffer_refs;
+  u32 n_buffers;
+  u8 buffer_pool_index;
+  u32 n_bytes;
+  u32 owner_thread;
+  u64 take_tsc;
+};
+
+struct spdk_vpp_rx_token
+{
+  struct spdk_sock_buf_token base;
+  spdk_vpp_rx_batch_t *batch;
+  void *buf;
+  u32 len;
+  u8 fifo_owned;
+  STAILQ_ENTRY (spdk_vpp_rx_token) link;
+};
+
+typedef struct
+{
+  spdk_vpp_rx_token_t token;
+  _Alignas (max_align_t) u8 data[];
+} spdk_vpp_rx_copy_t;
+
 struct spdk_vpp_sock
 {
   struct spdk_sock base;
@@ -46,6 +82,7 @@ struct spdk_vpp_sock
 
   u8 connected;
   u8 closed;
+  u8 rx_eof;
   u8 is_listener;
   u8 is_ipv6;
   u8 event_queued;
@@ -62,6 +99,7 @@ struct spdk_vpp_sock
 
   spdk_vpp_group_t *group;
   TAILQ_HEAD (, spdk_vpp_sock) acceptq;
+  STAILQ_HEAD (, spdk_vpp_rx_token) rx_segments;
   u64 tx_async_reqs;
   u64 tx_flush_calls;
   u64 tx_flush_cb_busy;
@@ -74,6 +112,13 @@ struct spdk_vpp_sock
   u64 tx_events_coalesced;
   u64 rx_calls;
   u64 rx_bytes;
+  u64 rx_direct_callbacks;
+  u64 rx_direct_bytes;
+  u64 rx_direct_fallbacks;
+  u64 rx_zcopy_segments;
+  u64 rx_zcopy_bytes;
+  u64 rx_copy_segments;
+  u64 rx_copy_bytes;
   TAILQ_ENTRY (spdk_vpp_sock) accept_link;
   TAILQ_ENTRY (spdk_vpp_sock) event_link;
   TAILQ_ENTRY (spdk_vpp_sock) flush_link;
@@ -86,13 +131,30 @@ struct spdk_vpp_group
   TAILQ_HEAD (, spdk_vpp_sock) events;
   TAILQ_HEAD (, spdk_vpp_sock) flush_socks;
   u32 flush_count;
-  u32 listener_count;
   u32 lcore;
   u32 vpp_thread_index;
+  struct spdk_thread *thread;
   u64 polls;
   u64 full_sweeps;
   u64 rx_sweep_ready;
   u64 tx_sweep_queued;
+  u64 rx_zcopy_releases;
+  u64 rx_loan_batches;
+  u64 rx_loan_limit_fallbacks;
+  u64 rx_loan_buffer_fallbacks;
+  u64 rx_loan_current_refs;
+  u64 rx_loan_current_buffers;
+  u64 rx_loan_current_bytes;
+  u64 rx_loan_peak_refs;
+  u64 rx_loan_peak_buffers;
+  u64 rx_loan_peak_bytes;
+  u64 rx_loan_released_refs;
+  u64 rx_loan_lifetime_tsc;
+  u64 rx_loan_lifetime_max_tsc;
+  u64 rx_loan_lifetime_hist[32];
+  u64 rx_direct_tokens_live;
+  u64 rx_copy_tokens_live;
+  u32 rx_copy_max_segment;
   TAILQ_ENTRY (spdk_vpp_group) link;
 };
 
@@ -104,17 +166,37 @@ typedef struct
   u32 next_opaque;
   uword *sock_by_handle;
   uword *sock_by_opaque;
-  spdk_vpp_sock_t ***sock_by_session;
   TAILQ_HEAD (, spdk_vpp_group) groups;
   u64 placement_hits;
   u64 placement_misses;
   u64 affinity_errors;
+  u64 rx_group_closes;
+  u64 rx_group_close_violations;
+  u32 rx_pool_loan_buffers[256];
   clib_spinlock_t lock;
 } spdk_vpp_main_t;
 
 static spdk_vpp_main_t spdk_vpp_main = {
   .app_index = APP_INVALID_INDEX,
 };
+
+static uword spdk_vpp_direct_rx_enabled = 1;
+static uword spdk_vpp_rx_group_loan_limit = 256ULL << 20;
+/* Zero selects one quarter of each pool. Explicit limits still leave at
+ * least one input burst and one quarter of the pool for the dataplane. */
+static u32 spdk_vpp_rx_pool_loan_limit;
+
+static inline u8
+spdk_vpp_direct_rx_is_enabled (void)
+{
+  return !!clib_atomic_load_acq_n (&spdk_vpp_direct_rx_enabled);
+}
+
+static inline void
+spdk_vpp_direct_rx_enable (u8 enabled)
+{
+  clib_atomic_store_rel_n (&spdk_vpp_direct_rx_enabled, !!enabled);
+}
 
 static int spdk_vpp_sock_close (struct spdk_sock_group_impl *_group, struct spdk_sock *_sock);
 
@@ -150,6 +232,7 @@ spdk_vpp_check_impl_opts (const struct spdk_sock_impl_opts *opts, size_t len)
 #define __vpp_sock(s)		      ((spdk_vpp_sock_t *) (s))
 #define __vpp_group(g)		      ((spdk_vpp_group_t *) (g))
 #define SPDK_VPP_GROUP_SWEEP_INTERVAL 1024
+#define SPDK_VPP_RX_COPY_SEGMENT_SIZE (64 << 10)
 
 static void spdk_vpp_sock_event (spdk_vpp_sock_t *sock);
 static int spdk_vpp_sock_group_impl_add_sock (struct spdk_sock_group_impl *_group,
@@ -168,7 +251,6 @@ spdk_vpp_main_init (void)
 
   clib_spinlock_init (&vm->lock);
   TAILQ_INIT (&vm->groups);
-  vec_validate (vm->sock_by_session, vlib_get_n_threads () - 1);
   vm->locks_inited = 1;
 }
 
@@ -223,71 +305,28 @@ static spdk_vpp_sock_t *
 spdk_vpp_sock_get_by_handle (session_handle_t handle)
 {
   spdk_vpp_main_t *vm = &spdk_vpp_main;
+  spdk_vpp_sock_t *sock;
   uword *p;
 
   clib_spinlock_lock (&vm->lock);
   p = hash_get (vm->sock_by_handle, handle);
+  sock = p ? uword_to_pointer (*p, spdk_vpp_sock_t *) : 0;
   clib_spinlock_unlock (&vm->lock);
-  return p ? uword_to_pointer (*p, spdk_vpp_sock_t *) : 0;
-}
-
-static spdk_vpp_sock_t *
-spdk_vpp_sock_get_by_session (session_t *s)
-{
-  spdk_vpp_main_t *vm = &spdk_vpp_main;
-  spdk_vpp_sock_t **socks;
-
-  if (PREDICT_FALSE (s->thread_index >= vec_len (vm->sock_by_session)))
-    return 0;
-
-  socks = vm->sock_by_session[s->thread_index];
-  if (PREDICT_FALSE (s->session_index >= vec_len (socks)))
-    return 0;
-
-  return socks[s->session_index];
-}
-
-static void
-spdk_vpp_sock_map_session (spdk_vpp_sock_t *sock, session_t *s)
-{
-  spdk_vpp_main_t *vm = &spdk_vpp_main;
-  spdk_vpp_sock_t **socks;
-
-  ASSERT (s->thread_index < vec_len (vm->sock_by_session));
-  socks = vm->sock_by_session[s->thread_index];
-  if (s->session_index >= vec_len (socks))
-    vec_validate (socks, s->session_index);
-  ASSERT (socks[s->session_index] == 0);
-  socks[s->session_index] = sock;
-  vm->sock_by_session[s->thread_index] = socks;
-}
-
-static void
-spdk_vpp_sock_unmap_session (spdk_vpp_sock_t *sock)
-{
-  spdk_vpp_main_t *vm = &spdk_vpp_main;
-  spdk_vpp_sock_t **socks;
-  session_handle_tu_t handle = { .handle = sock->handle };
-
-  if (sock->handle == SESSION_INVALID_HANDLE ||
-      handle.thread_index >= vec_len (vm->sock_by_session))
-    return;
-
-  socks = vm->sock_by_session[handle.thread_index];
-  if (handle.session_index < vec_len (socks) && socks[handle.session_index] == sock)
-    socks[handle.session_index] = 0;
+  return sock;
 }
 
 static spdk_vpp_sock_t *
 spdk_vpp_sock_get_by_opaque (u32 opaque)
 {
   spdk_vpp_main_t *vm = &spdk_vpp_main;
+  spdk_vpp_sock_t *sock;
   uword *p;
 
   clib_spinlock_lock (&vm->lock);
   p = hash_get (vm->sock_by_opaque, opaque);
+  sock = p ? uword_to_pointer (*p, spdk_vpp_sock_t *) : 0;
   clib_spinlock_unlock (&vm->lock);
-  return p ? uword_to_pointer (*p, spdk_vpp_sock_t *) : 0;
+  return sock;
 }
 
 static void
@@ -347,19 +386,6 @@ spdk_vpp_group_enqueue (spdk_vpp_group_t *group, spdk_vpp_sock_t *sock)
   if (!group)
     return;
 
-  /* Data sockets and their SPDK groups are deliberately placed on the same
-   * VPP worker.  Listener notifications are the only events that may cross
-   * workers, so keep those on the locked path. */
-  if (PREDICT_TRUE (!sock->is_listener && group->vpp_thread_index == vlib_get_thread_index ()))
-    {
-      if (!sock->event_queued)
-	{
-	  TAILQ_INSERT_TAIL (&group->events, sock, event_link);
-	  sock->event_queued = 1;
-	}
-      return;
-    }
-
   clib_spinlock_lock (&group->lock);
   if (!sock->event_queued)
     {
@@ -375,45 +401,30 @@ spdk_vpp_group_enqueue_flush (spdk_vpp_group_t *group, spdk_vpp_sock_t *sock)
   if (!group)
     return;
 
-  /* SPDK invokes writev_async and group polling on the group's bound worker.
-   * The flush queue therefore has a single producer and a single consumer on
-   * the same thread. */
-  ASSERT (group->vpp_thread_index == vlib_get_thread_index ());
+  clib_spinlock_lock (&group->lock);
   if (!sock->flush_queued)
     {
       TAILQ_INSERT_TAIL (&group->flush_socks, sock, flush_link);
       sock->flush_queued = 1;
       group->flush_count++;
     }
+  clib_spinlock_unlock (&group->lock);
 }
 
 static void
 spdk_vpp_sock_event (spdk_vpp_sock_t *sock)
 {
-  spdk_vpp_group_t *group;
-
-  if (PREDICT_TRUE (!sock->is_listener &&
+  if (PREDICT_TRUE (!sock->is_listener && sock->handle != SESSION_INVALID_HANDLE &&
 		    session_thread_from_handle (sock->handle) == vlib_get_thread_index ()))
     {
-      group = sock->group;
-      spdk_vpp_group_enqueue (group, sock);
+      spdk_vpp_group_enqueue (sock->group, sock);
       return;
     }
 
-  /* Publish the listener's group and event atomically with respect to group
-   * removal.  Listener callbacks may arrive on any VPP worker. */
+  /* Accept notifications can originate on a different VPP worker. Keep
+   * the group lookup and publication atomic with respect to listener removal. */
   clib_spinlock_lock (&sock->lock);
-  group = sock->group;
-  if (group)
-    {
-      clib_spinlock_lock (&group->lock);
-      if (!sock->event_queued)
-	{
-	  TAILQ_INSERT_TAIL (&group->events, sock, event_link);
-	  sock->event_queued = 1;
-	}
-      clib_spinlock_unlock (&group->lock);
-    }
+  spdk_vpp_group_enqueue (sock->group, sock);
   clib_spinlock_unlock (&sock->lock);
 }
 
@@ -481,6 +492,7 @@ spdk_vpp_sock_alloc (void)
   TAILQ_INIT (&sock->base.queued_reqs);
   TAILQ_INIT (&sock->base.pending_reqs);
   TAILQ_INIT (&sock->acceptq);
+  STAILQ_INIT (&sock->rx_segments);
   clib_spinlock_init (&sock->lock);
   sock->handle = SESSION_INVALID_HANDLE;
   sock->listener_handle = SESSION_INVALID_HANDLE;
@@ -488,8 +500,90 @@ spdk_vpp_sock_alloc (void)
 }
 
 static void
+spdk_vpp_rx_token_release (spdk_vpp_rx_token_t *token)
+{
+  spdk_vpp_rx_batch_t *batch = token->batch;
+  spdk_vpp_group_t *group;
+  svm_fifo_t *rx_fifo;
+  vlib_main_t *vlib_vm;
+  u64 lifetime, lifetime_us;
+  u32 bucket;
+
+  if (!batch)
+    {
+      /* Copied tokens own their payload in the same allocation. */
+      group = __vpp_group (token->base.group_impl);
+      ASSERT (group->rx_copy_tokens_live > 0);
+      group->rx_copy_tokens_live--;
+      free (token);
+      return;
+    }
+
+  group = batch->group;
+  ASSERT (batch->refcnt > 0 && group != 0);
+  ASSERT (group->rx_direct_tokens_live > 0);
+  group->rx_direct_tokens_live--;
+  ASSERT (batch->owner_thread == group->vpp_thread_index);
+  if (!token->fifo_owned)
+    group->rx_zcopy_releases++;
+  if (--batch->refcnt)
+    return;
+
+  rx_fifo = batch->deferred.fifo;
+  vlib_vm = vlib_get_main ();
+  ASSERT (batch->owner_thread == vlib_get_thread_index ());
+  ASSERT (group->rx_loan_current_refs >= batch->n_buffer_refs);
+  ASSERT (group->rx_loan_current_buffers >= batch->n_buffers);
+  ASSERT (group->rx_loan_current_bytes >= batch->n_bytes);
+
+  session_dio_rx_release (&batch->deferred);
+  segment_manager_dealloc_fifos (rx_fifo, batch->tx_fifo);
+  group->rx_loan_current_refs -= batch->n_buffer_refs;
+  group->rx_loan_current_buffers -= batch->n_buffers;
+  group->rx_loan_current_bytes -= batch->n_bytes;
+  if (batch->n_buffers)
+    clib_atomic_fetch_sub_rel (&spdk_vpp_main.rx_pool_loan_buffers[batch->buffer_pool_index],
+			       batch->n_buffers);
+  group->rx_loan_released_refs += batch->n_buffer_refs;
+
+  lifetime = clib_cpu_time_now () - batch->take_tsc;
+  group->rx_loan_lifetime_tsc += lifetime * batch->n_buffer_refs;
+  group->rx_loan_lifetime_max_tsc = clib_max (group->rx_loan_lifetime_max_tsc, lifetime);
+  lifetime_us = vlib_vm->clib_time.clocks_per_second ?
+		  (lifetime * 1000000ULL) / vlib_vm->clib_time.clocks_per_second :
+		  0;
+  bucket = lifetime_us ? clib_min ((u32) max_log2 ((uword) lifetime_us), 31U) : 0;
+  group->rx_loan_lifetime_hist[bucket] += batch->n_buffer_refs;
+  free (batch);
+}
+
+static_always_inline spdk_vpp_group_t *
+spdk_vpp_rx_token_group (spdk_vpp_rx_token_t *token)
+{
+  return token->batch ? token->batch->group : __vpp_group (token->base.group_impl);
+}
+
+static void
 spdk_vpp_sock_free (spdk_vpp_sock_t *sock)
 {
+  spdk_vpp_rx_token_t *token;
+
+  while ((token = STAILQ_FIRST (&sock->rx_segments)) != NULL)
+    {
+      spdk_vpp_group_t *group = spdk_vpp_rx_token_group (token);
+
+      /* Socket close cannot be retried after SPDK clears its socket pointer.
+       * Stop before touching a FIFO owned by another VPP worker. */
+      if (PREDICT_FALSE (group->vpp_thread_index != vlib_get_thread_index ()))
+	{
+	  SPDK_ERRLOG ("RX token on VPP thread %u, owner is %u\n", vlib_get_thread_index (),
+		       group->vpp_thread_index);
+	  abort ();
+	}
+      STAILQ_REMOVE_HEAD (&sock->rx_segments, link);
+      spdk_vpp_rx_token_release (token);
+    }
+
   clib_spinlock_free (&sock->lock);
   free (sock);
 }
@@ -498,11 +592,14 @@ static void
 spdk_vpp_disconnect_handle_rpc (void *arg)
 {
   session_handle_t handle = pointer_to_uword (arg);
+  session_t *s = session_get_from_handle_if_valid (handle);
   vnet_disconnect_args_t a = {
     .handle = handle,
     .app_index = spdk_vpp_main.app_index,
   };
 
+  if (s && s->rx_fifo && (s->flags & SESSION_F_DIO_RX))
+    session_dio_rx_discard (s);
   vnet_disconnect_session (&a);
 }
 
@@ -512,10 +609,20 @@ typedef struct
   pthread_cond_t cond;
   int done;
   int rv;
-  vnet_listen_args_t listen_args;
-  vnet_unlisten_args_t unlisten_args;
   vnet_connect_args_t connect_args;
 } spdk_vpp_rpc_op_t;
+
+typedef struct
+{
+  spdk_vpp_sock_t *sock;
+  u32 done;
+  int rv;
+  union
+  {
+    vnet_listen_args_t listen_args;
+    vnet_unlisten_args_t unlisten_args;
+  };
+} spdk_vpp_listener_op_t;
 
 static void
 spdk_vpp_rpc_done (spdk_vpp_rpc_op_t *op, int rv)
@@ -556,15 +663,45 @@ spdk_vpp_rpc_wait (void (*fn) (void *), spdk_vpp_rpc_op_t *op)
 static void
 spdk_vpp_listen_rpc (void *arg)
 {
-  spdk_vpp_rpc_op_t *op = arg;
-  spdk_vpp_rpc_done (op, vnet_listen (&op->listen_args));
+  spdk_vpp_listener_op_t *op;
+  clib_memcpy_fast (&op, arg, sizeof (op));
+
+  op->rv = vnet_listen (&op->listen_args);
+  if (!op->rv)
+    {
+      spdk_vpp_sock_t *sock = op->sock;
+      sock->handle = sock->listener_handle = op->listen_args.handle;
+      sock->connected = 1;
+      spdk_vpp_sock_map_handle (sock, sock->handle);
+    }
+  clib_atomic_store_rel_n (&op->done, 1);
 }
 
 static void
 spdk_vpp_unlisten_rpc (void *arg)
 {
-  spdk_vpp_rpc_op_t *op = arg;
-  spdk_vpp_rpc_done (op, vnet_unlisten (&op->unlisten_args));
+  spdk_vpp_listener_op_t *op;
+  clib_memcpy_fast (&op, arg, sizeof (op));
+
+  op->rv = vnet_unlisten (&op->unlisten_args);
+  /* Workers are quiescent. Once resumed they can no longer obtain this
+   * listener from a queued accept callback. */
+  spdk_vpp_sock_unmap_handle (op->unlisten_args.handle);
+  clib_atomic_store_rel_n (&op->done, 1);
+}
+
+static int
+spdk_vpp_listener_rpc_wait (void (*fn) (void *), spdk_vpp_listener_op_t *op)
+{
+  /* vnet_listen/unlisten require main with its worker barrier. A worker
+   * joining this synchronous control operation must still service the barrier. */
+  vlib_rpc_call_main_thread (fn, (u8 *) &op, sizeof (op));
+  while (!clib_atomic_load_acq_n (&op->done))
+    {
+      vlib_worker_thread_barrier_check ();
+      CLIB_PAUSE ();
+    }
+  return op->rv;
 }
 
 static void
@@ -574,14 +711,245 @@ spdk_vpp_connect_rpc (void *arg)
   spdk_vpp_rpc_done (op, vnet_connect (&op->connect_args));
 }
 
+static u32
+spdk_vpp_rx_pool_loan_cap (vlib_main_t *vlib_vm, u8 pool_index)
+{
+  vlib_buffer_pool_t *bp = vlib_get_buffer_pool (vlib_vm, pool_index);
+  u32 configured = clib_atomic_load_acq_n (&spdk_vpp_rx_pool_loan_limit);
+  u32 reserve = clib_min (bp->n_buffers, 2 * VLIB_FRAME_SIZE);
+  u32 maximum = clib_min (bp->n_buffers - reserve, bp->n_buffers - bp->n_buffers / 4);
+
+  return clib_min (configured ? configured : bp->n_buffers / 4, maximum);
+}
+
+/* A segment with a valid opaque value owns the root of one buffer chain.
+ * Count the whole chain, including any zero-length buffers, so the pool
+ * reservation covers every packet buffer retained by the batch. Mixed-pool
+ * batches use the copied fallback instead of under-accounting either pool. */
+static u32
+spdk_vpp_rx_count_pool_buffers (vlib_main_t *vlib_vm, const session_dio_segment_t *segs,
+				u8 *pool_index)
+{
+  const session_dio_segment_t *seg;
+  vlib_buffer_t *b;
+  u32 n_buffers = 0, pool_size = 0;
+  u8 first_pool = 0;
+
+  for (seg = segs; seg; seg = seg->next)
+    {
+      if (svm_fifo_async_segment_is_fifo_owned (seg) ||
+	  seg->opaque == SVM_FIFO_ASYNC_OPAQUE_INVALID)
+	continue;
+
+      b = vlib_get_buffer (vlib_vm, seg->opaque);
+      while (1)
+	{
+	  if (n_buffers)
+	    {
+	      if (b->buffer_pool_index != first_pool)
+		return 0;
+	    }
+	  else
+	    {
+	      first_pool = b->buffer_pool_index;
+	      pool_size = vlib_get_buffer_pool (vlib_vm, first_pool)->n_buffers;
+	    }
+	  if (PREDICT_FALSE (++n_buffers > pool_size))
+	    return 0;
+	  if (!(b->flags & VLIB_BUFFER_NEXT_PRESENT))
+	    break;
+	  b = vlib_get_buffer (vlib_vm, b->next_buffer);
+	}
+    }
+
+  *pool_index = first_pool;
+  return n_buffers;
+}
+
+static u8
+spdk_vpp_rx_reserve_pool_buffers (spdk_vpp_main_t *vm, u8 pool_index, u32 n_buffers, u32 cap)
+{
+  u32 *current = &vm->rx_pool_loan_buffers[pool_index];
+  u32 old;
+
+  if (!n_buffers)
+    return 1;
+
+  do
+    {
+      old = clib_atomic_load_relax_n (current);
+      if (n_buffers > cap || old > cap - n_buffers)
+	return 0;
+    }
+  while (clib_atomic_cmp_and_swap (current, old, old + n_buffers) != old);
+
+  return 1;
+}
+
+static u32
+spdk_vpp_take_deferred_rx (spdk_vpp_sock_t *sock, session_t *s, const session_dio_segment_t *segs,
+			   u32 n_segs)
+{
+  spdk_vpp_main_t *vm = &spdk_vpp_main;
+  spdk_vpp_group_t *group = sock->group;
+  spdk_vpp_rx_batch_t *batch;
+  spdk_vpp_rx_token_t *tokens, *token;
+  const session_dio_segment_t *seg;
+  uword token_addr, loan_limit;
+  size_t alloc_size;
+  u32 i, n_bytes = 0, n_buffer_refs = 0, n_buffers, n_direct_bytes = 0;
+  u8 pool_index;
+  int rv;
+
+  if (!group || !group->thread || sock->closed || !n_segs)
+    return 0;
+  if (s->thread_index != vlib_get_thread_index () || s->thread_index != group->vpp_thread_index)
+    return 0;
+
+  /* Acquired FIFO-owned segments must survive session cleanup. The FIFO
+   * reference counts are signed bytes; materialize if another pin cannot fit. */
+  if (PREDICT_FALSE (s->rx_fifo->refcnt == CLIB_I8_MAX || s->tx_fifo->refcnt == CLIB_I8_MAX))
+    return 0;
+
+  /* The deferred segments form the FIFO prefix; ordinary chunks may follow. */
+  for (i = 0, seg = segs; seg; i++, seg = seg->next)
+    {
+      if (PREDICT_FALSE (seg->len > INT_MAX - n_bytes))
+	return 0;
+      n_bytes += seg->len;
+      if (!svm_fifo_async_segment_is_fifo_owned (seg))
+	{
+	  n_buffer_refs++;
+	  n_direct_bytes += seg->len;
+	}
+    }
+  if (PREDICT_FALSE (i != n_segs))
+    return 0;
+
+  loan_limit = clib_atomic_load_acq_n (&spdk_vpp_rx_group_loan_limit);
+  if (n_bytes > loan_limit || group->rx_loan_current_bytes > loan_limit - n_bytes)
+    {
+      group->rx_loan_limit_fallbacks++;
+      return 0;
+    }
+
+  n_buffers = spdk_vpp_rx_count_pool_buffers (vlib_get_main (), segs, &pool_index);
+  if (n_buffer_refs && !n_buffers)
+    {
+      group->rx_loan_buffer_fallbacks++;
+      return 0;
+    }
+
+  alloc_size = sizeof (*batch) + __alignof__ (spdk_vpp_rx_token_t) - 1 + n_segs * sizeof (*tokens);
+  batch = calloc (1, alloc_size);
+  if (!batch)
+    return 0;
+
+  if (n_buffers &&
+      !spdk_vpp_rx_reserve_pool_buffers (vm, pool_index, n_buffers,
+					 spdk_vpp_rx_pool_loan_cap (vlib_get_main (), pool_index)))
+    {
+      group->rx_loan_buffer_fallbacks++;
+      free (batch);
+      return 0;
+    }
+
+  rv = session_dio_rx_acquire (s, &batch->deferred);
+  if (PREDICT_FALSE (rv != n_bytes))
+    {
+      if (rv > 0)
+	session_dio_rx_release (&batch->deferred);
+      if (n_buffers)
+	clib_atomic_fetch_sub_rel (&vm->rx_pool_loan_buffers[pool_index], n_buffers);
+      free (batch);
+      return 0;
+    }
+
+  segs = batch->deferred.segments;
+  ASSERT (batch->deferred.n_segments == n_segs);
+  batch->group = group;
+  batch->tx_fifo = s->tx_fifo;
+  s->rx_fifo->refcnt++;
+  s->tx_fifo->refcnt++;
+  batch->refcnt = n_segs;
+  batch->n_buffer_refs = n_buffer_refs;
+  batch->n_buffers = n_buffers;
+  batch->buffer_pool_index = pool_index;
+  batch->n_bytes = n_bytes;
+  batch->owner_thread = s->thread_index;
+  token_addr = (uword) (batch + 1);
+  token_addr = round_pow2 (token_addr, __alignof__ (spdk_vpp_rx_token_t));
+  tokens = uword_to_pointer (token_addr, spdk_vpp_rx_token_t *);
+
+  for (i = 0, seg = segs; i < n_segs; i++, seg = seg->next)
+    {
+      ASSERT (seg != 0);
+      token = &tokens[i];
+      token->base.group_impl = &group->base;
+      token->batch = batch;
+      token->buf = (void *) seg->data;
+      token->len = seg->len;
+      /* FIFO-owned copies share the batch release, never free their data
+       * individually as the ordinary recv_next copied tokens do. */
+      token->fifo_owned = svm_fifo_async_segment_is_fifo_owned (seg);
+    }
+
+  batch->take_tsc = clib_cpu_time_now ();
+  for (i = 0; i < n_segs; i++)
+    STAILQ_INSERT_TAIL (&sock->rx_segments, &tokens[i], link);
+
+  group->rx_loan_batches++;
+  group->rx_direct_tokens_live += n_segs;
+  group->rx_loan_current_refs += n_buffer_refs;
+  group->rx_loan_current_buffers += n_buffers;
+  group->rx_loan_current_bytes += n_bytes;
+  group->rx_loan_peak_refs = clib_max (group->rx_loan_peak_refs, group->rx_loan_current_refs);
+  group->rx_loan_peak_buffers =
+    clib_max (group->rx_loan_peak_buffers, group->rx_loan_current_buffers);
+  group->rx_loan_peak_bytes = clib_max (group->rx_loan_peak_bytes, group->rx_loan_current_bytes);
+
+  sock->rx_direct_callbacks++;
+  sock->rx_direct_bytes += n_direct_bytes;
+  sock->rx_zcopy_segments += n_buffer_refs;
+  sock->rx_zcopy_bytes += n_direct_bytes;
+  sock->rx_copy_segments += n_segs - n_buffer_refs;
+  sock->rx_copy_bytes += n_bytes - n_direct_bytes;
+  return n_bytes;
+}
+
+/* Resolve the buffer-backed FIFO prefix before an ordinary read.  Both RX
+ * dispatch and recv_next may be first to observe it; use the same ownership
+ * decision on the session's worker.  Taking never copies the payload. */
+static int
+spdk_vpp_resolve_deferred_rx (spdk_vpp_sock_t *sock, session_t *s)
+{
+  const session_dio_segment_t *segs;
+  u32 n_segs;
+
+  segs = session_dio_rx_get_segments (s, &n_segs);
+  if (!n_segs ||
+      (spdk_vpp_direct_rx_is_enabled () && spdk_vpp_take_deferred_rx (sock, s, segs, n_segs)))
+    return 0;
+
+  if (session_dio_rx_flush (s) < 0)
+    return -EAGAIN;
+  sock->rx_direct_fallbacks++;
+  return 0;
+}
+
 static int
 spdk_vpp_app_rx_callback (session_t *s)
 {
-  spdk_vpp_sock_t *sock = spdk_vpp_sock_get_by_session (s);
+  spdk_vpp_sock_t *sock = spdk_vpp_sock_get_by_handle (session_handle (s));
 
-  if (sock)
-    spdk_vpp_sock_event (sock);
+  if (!sock)
+    return 0;
 
+  /* On a failed materialization the prefix remains pending; schedule the
+   * socket so recv_next can retry without advancing the stream. */
+  spdk_vpp_resolve_deferred_rx (sock, s);
+
+  spdk_vpp_sock_event (sock);
   return 0;
 }
 
@@ -627,7 +995,6 @@ spdk_vpp_session_accept_callback (session_t *s)
   sock->listener_handle = s->listener_handle;
   sock->connected = 1;
   spdk_vpp_save_endpoints (sock, s);
-  spdk_vpp_sock_map_session (sock, s);
   spdk_vpp_sock_map_handle (sock, sock->handle);
 
   clib_spinlock_lock (&listener->lock);
@@ -656,11 +1023,12 @@ spdk_vpp_session_connected_callback (u32 app_wrk_index, u32 opaque, session_t *s
   if (!status)
     {
       s->session_state = SESSION_STATE_READY;
+      if (spdk_vpp_direct_rx_is_enabled ())
+	session_dio_rx_enable_disable (s, 1);
       sock->session = s;
       sock->handle = session_handle (s);
       sock->connected = 1;
       spdk_vpp_save_endpoints (sock, s);
-      spdk_vpp_sock_map_session (sock, s);
       spdk_vpp_sock_map_handle (sock, sock->handle);
     }
   else
@@ -684,7 +1052,23 @@ spdk_vpp_session_connected_callback (u32 app_wrk_index, u32 opaque, session_t *s
 static void
 spdk_vpp_session_disconnect_callback (session_t *s)
 {
-  spdk_vpp_sock_t *sock = spdk_vpp_sock_get_by_session (s);
+  spdk_vpp_sock_t *sock = spdk_vpp_sock_get_by_handle (session_handle (s));
+
+  if (!sock)
+    return;
+
+  /* The peer sent FIN. Let SPDK drain the RX FIFO and release its loans
+   * before sock_close acknowledges the disconnect to the session layer. */
+  clib_spinlock_lock (&sock->lock);
+  sock->rx_eof = 1;
+  clib_spinlock_unlock (&sock->lock);
+  spdk_vpp_sock_event (sock);
+}
+
+static void
+spdk_vpp_session_reset_callback (session_t *s)
+{
+  spdk_vpp_sock_t *sock = spdk_vpp_sock_get_by_handle (session_handle (s));
 
   if (!sock)
     return;
@@ -698,25 +1082,30 @@ spdk_vpp_session_disconnect_callback (session_t *s)
 }
 
 static void
-spdk_vpp_session_reset_callback (session_t *s)
-{
-  spdk_vpp_session_disconnect_callback (s);
-}
-
-static void
 spdk_vpp_session_cleanup_callback (session_t *s, session_cleanup_ntf_t ntf)
 {
-  spdk_vpp_sock_t *sock = spdk_vpp_sock_get_by_session (s);
+  spdk_vpp_sock_t *sock;
 
-  (void) ntf;
+  if (ntf == SESSION_CLEANUP_TRANSPORT)
+    {
+      spdk_vpp_session_disconnect_callback (s);
+      return;
+    }
 
+  if (ntf == SESSION_CLEANUP_SESSION && s->rx_fifo && (s->flags & SESSION_F_DIO_RX))
+    session_dio_rx_discard (s);
+
+  sock = spdk_vpp_sock_get_by_handle (session_handle (s));
   if (!sock)
     return;
 
   clib_spinlock_lock (&sock->lock);
-  spdk_vpp_sock_unmap_session (sock);
   sock->session = 0;
   sock->closed = 1;
+  /* The session pool can reuse this handle before SPDK closes its socket.
+   * Retire the mapping now so late close cannot disconnect its successor. */
+  spdk_vpp_sock_unmap_handle (sock->handle);
+  sock->handle = SESSION_INVALID_HANDLE;
   clib_spinlock_unlock (&sock->lock);
   spdk_vpp_sock_event (sock);
 }
@@ -841,7 +1230,7 @@ spdk_vpp_sock_listen (const char *ip, int port, struct spdk_sock_opts *opts)
 {
   struct spdk_sock_group_impl *group;
   spdk_vpp_sock_t *sock;
-  spdk_vpp_rpc_op_t op = {};
+  spdk_vpp_listener_op_t op = {};
   int rv;
 
   if (spdk_vpp_check_impl_opts (opts->impl_opts, opts->impl_opts_size))
@@ -872,25 +1261,22 @@ spdk_vpp_sock_listen (const char *ip, int port, struct spdk_sock_opts *opts)
       return 0;
     }
 
-  op.listen_args.app_index = spdk_vpp_main.app_index;
-  rv = spdk_vpp_rpc_wait (spdk_vpp_listen_rpc, &op);
-  if (rv)
-    {
-      spdk_vpp_sock_free (sock);
-      errno = -rv;
-      return 0;
-    }
-
-  sock->handle = op.listen_args.handle;
-  sock->listener_handle = op.listen_args.handle;
-  sock->connected = 1;
   sock->is_ipv6 = !op.listen_args.sep_ext.is_ip4;
   if (ip)
     spdk_strcpy_pad (sock->lcl_addr, ip, sizeof (sock->lcl_addr), '\0');
   else
     spdk_strcpy_pad (sock->lcl_addr, "0.0.0.0", sizeof (sock->lcl_addr), '\0');
   sock->lcl_port = port;
-  spdk_vpp_sock_map_handle (sock, sock->handle);
+
+  op.sock = sock;
+  op.listen_args.app_index = spdk_vpp_main.app_index;
+  rv = spdk_vpp_listener_rpc_wait (spdk_vpp_listen_rpc, &op);
+  if (rv)
+    {
+      spdk_vpp_sock_free (sock);
+      errno = -rv;
+      return 0;
+    }
   rv = spdk_vpp_sock_group_impl_add_sock (group, &sock->base);
   if (rv)
     {
@@ -994,7 +1380,6 @@ static int
 spdk_vpp_sock_close (struct spdk_sock_group_impl *_group, struct spdk_sock *_sock)
 {
   spdk_vpp_sock_t *sock = __vpp_sock (_sock);
-  spdk_vpp_rpc_op_t op = {};
   spdk_vpp_sock_t *accepted;
 
   if (_group)
@@ -1004,21 +1389,20 @@ spdk_vpp_sock_close (struct spdk_sock_group_impl *_group, struct spdk_sock *_soc
 
   clib_spinlock_lock (&sock->lock);
   sock->closed = 1;
-  spdk_vpp_sock_unmap_session (sock);
   if (sock->handle != SESSION_INVALID_HANDLE)
     {
       if (sock->is_listener)
 	{
+	  spdk_vpp_listener_op_t op = {};
 	  op.unlisten_args.app_index = spdk_vpp_main.app_index;
 	  op.unlisten_args.handle = sock->handle;
 	  clib_spinlock_unlock (&sock->lock);
-	  spdk_vpp_rpc_wait (spdk_vpp_unlisten_rpc, &op);
-	  spdk_vpp_sock_unmap_handle (sock->handle);
+	  spdk_vpp_listener_rpc_wait (spdk_vpp_unlisten_rpc, &op);
 	  clib_spinlock_lock (&sock->lock);
 	}
       else
 	{
-	  session_send_rpc_evt_to_thread_force (transport_cl_thread (),
+	  session_send_rpc_evt_to_thread_force (session_thread_from_handle (sock->handle),
 						spdk_vpp_disconnect_handle_rpc,
 						uword_to_pointer (sock->handle, void *));
 	  spdk_vpp_sock_unmap_handle (sock->handle);
@@ -1060,13 +1444,25 @@ spdk_vpp_sock_recv (struct spdk_sock *_sock, void *buf, size_t len)
   s = sock->handle != SESSION_INVALID_HANDLE ? session_get_from_handle_if_valid (sock->handle) : 0;
   if (!s || !s->rx_fifo)
     {
+      rv = sock->rx_eof ? 0 : -EAGAIN;
       clib_spinlock_unlock (&sock->lock);
-      return -EAGAIN;
+      return rv;
+    }
+  /* A copied recv cannot read the buffer-backed FIFO prefix.  Materialize
+   * it first; recv_next can instead acquire the buffers directly. */
+  if (svm_fifo_n_async_segments (s->rx_fifo))
+    {
+      if (session_dio_rx_flush (s) < 0)
+	{
+	  clib_spinlock_unlock (&sock->lock);
+	  return -EAGAIN;
+	}
+      sock->rx_direct_fallbacks++;
     }
   max_deq = svm_fifo_max_dequeue_cons (s->rx_fifo);
   if (!max_deq)
     {
-      rv = sock->closed ? 0 : -EAGAIN;
+      rv = sock->rx_eof ? 0 : -EAGAIN;
       clib_spinlock_unlock (&sock->lock);
       return rv;
     }
@@ -1077,7 +1473,7 @@ spdk_vpp_sock_recv (struct spdk_sock *_sock, void *buf, size_t len)
       svm_fifo_clear_deq_ntf (s->rx_fifo);
       session_program_transport_io_evt (s->handle, SESSION_IO_EVT_RX);
     }
-  if (rv > 0 && svm_fifo_max_dequeue_cons (s->rx_fifo))
+  if (rv > 0 && (sock->rx_eof || svm_fifo_max_dequeue_cons (s->rx_fifo)))
     {
       group = sock->group;
       requeue = 1;
@@ -1227,7 +1623,8 @@ spdk_vpp_sock_flush (struct spdk_sock *_sock)
       spdk_sock_request_pend (_sock, req);
       rc = spdk_sock_request_put (_sock, req, 0);
       if (rc)
-	return 0;
+	/* A completion callback can close and free the socket here. */
+	return rc;
     }
 
   return 0;
@@ -1252,11 +1649,112 @@ spdk_vpp_sock_writev (struct spdk_sock *_sock, struct iovec *iov, int iovcnt)
   return rv;
 }
 
+static int
+spdk_vpp_sock_recv_next (struct spdk_sock *_sock, void **buf,
+			 struct spdk_sock_buf_token **token_out)
+{
+  spdk_vpp_sock_t *sock = __vpp_sock (_sock);
+  spdk_vpp_group_t *group = sock->group;
+  spdk_vpp_rx_copy_t *copy;
+  spdk_vpp_rx_token_t *token;
+  session_t *s = 0;
+  u32 readable, capacity;
+  ssize_t rv;
+
+  token = STAILQ_FIRST (&sock->rx_segments);
+  if (!token)
+    {
+      rv = spdk_vpp_sock_check_affinity (sock);
+      if (rv)
+	return rv;
+
+      if (sock->handle != SESSION_INVALID_HANDLE)
+	s = session_get_from_handle_if_valid (sock->handle);
+      if (s && s->rx_fifo)
+	{
+	  rv = spdk_vpp_resolve_deferred_rx (sock, s);
+	  if (rv)
+	    return rv;
+	  token = STAILQ_FIRST (&sock->rx_segments);
+	}
+    }
+  if (token)
+    {
+      STAILQ_REMOVE_HEAD (&sock->rx_segments, link);
+      *buf = token->buf;
+      *token_out = &token->base;
+      /* SPDK may parse the next PDU, including EOF, on a later poll. */
+      if (PREDICT_FALSE (sock->rx_eof))
+	spdk_vpp_sock_event (sock);
+      return token->len;
+    }
+
+  /* EOF is returned only after the queued segments and FIFO data drain. */
+  if (sock->closed || !group)
+    return -ENOTCONN;
+  if (!s || !s->rx_fifo || !(readable = svm_fifo_max_dequeue_cons (s->rx_fifo)))
+    return sock->rx_eof ? 0 : -EAGAIN;
+
+  /* Small PDUs and incomplete stream reads must not each pin 64 KiB until
+   * SPDK completes their request. Allocate only the bytes currently readable,
+   * in the same allocation as the token. */
+  capacity = clib_min (readable, SPDK_VPP_RX_COPY_SEGMENT_SIZE);
+  copy = malloc (sizeof (*copy) + capacity);
+  if (!copy)
+    return -ENOBUFS;
+
+  rv = spdk_vpp_sock_recv (_sock, copy->data, capacity);
+  if (rv <= 0)
+    {
+      free (copy);
+      if (rv == 0 && sock->closed)
+	return -ENOTCONN;
+      return rv;
+    }
+
+  token = &copy->token;
+  *token = (spdk_vpp_rx_token_t) {
+    .base.group_impl = &group->base,
+    .buf = copy->data,
+    .len = rv,
+  };
+  group->rx_copy_max_segment = clib_max (group->rx_copy_max_segment, capacity);
+  group->rx_copy_tokens_live++;
+  sock->rx_copy_segments++;
+  sock->rx_copy_bytes += rv;
+  *buf = copy->data;
+  *token_out = &token->base;
+  return rv;
+}
+
+static int
+spdk_vpp_sock_group_impl_release_buf (struct spdk_sock_group_impl *_group, void *buf,
+				      struct spdk_sock_buf_token *token_out)
+{
+  spdk_vpp_group_t *group = __vpp_group (_group);
+  spdk_vpp_rx_token_t *token = (spdk_vpp_rx_token_t *) token_out;
+
+  if (!token || token->buf != buf)
+    return -EINVAL;
+  /* SPDK keeps the token live when a backend release fails, so the owner can
+   * retry without crossing VPP's worker-local FIFO and buffer state. */
+  if (PREDICT_FALSE (group->vpp_thread_index != vlib_get_thread_index ()))
+    {
+      SPDK_ERRLOG ("RX token release on VPP thread %u, owner is %u\n", vlib_get_thread_index (),
+		   group->vpp_thread_index);
+      return -EXDEV;
+    }
+  spdk_vpp_rx_token_release (token);
+  return 0;
+}
+
 static struct spdk_memory_domain *
 spdk_vpp_sock_get_memory_domain (struct spdk_sock *_sock)
 {
   (void) _sock;
-  return NULL;
+  if (!spdk_vpp_direct_rx_is_enabled ())
+    return 0;
+  return spdk_memory_domain_get_system_domain ();
 }
 
 static void
@@ -1270,7 +1768,8 @@ spdk_vpp_sock_writev_async (struct spdk_sock *sock, struct spdk_sock_request *re
   if (sock->queued_iovcnt >= IOV_BATCH_SIZE)
     {
       int rv = spdk_vpp_sock_flush (sock);
-      if (rv < 0 && rv != -EAGAIN)
+      /* -EBADF means the completion callback freed sock. */
+      if (rv < 0 && rv != -EAGAIN && rv != -EBADF)
 	spdk_sock_abort_requests (sock);
     }
 }
@@ -1396,12 +1895,28 @@ spdk_vpp_sock_group_impl_create (void)
 
   thread = spdk_get_thread ();
   if (thread)
-    spdk_thread_bind (thread, true);
+    {
+      spdk_thread_bind (thread, true);
+      group->thread = thread;
+    }
 
   clib_spinlock_lock (&vm->lock);
   TAILQ_INSERT_TAIL (&vm->groups, group, link);
   clib_spinlock_unlock (&vm->lock);
   return &group->base;
+}
+
+static u8
+spdk_vpp_sock_rx_ready (spdk_vpp_sock_t *sock, session_t *s)
+{
+  if (sock->is_listener)
+    return !TAILQ_EMPTY (&sock->acceptq);
+
+  /* The peer can close before SPDK attaches the accepted socket to a
+   * poll group. No RX bytes are needed to deliver a pending FIN or reset. */
+  return sock->rx_eof || sock->closed || !STAILQ_EMPTY (&sock->rx_segments) ||
+	 (s && s->rx_fifo &&
+	  (svm_fifo_max_dequeue_cons (s->rx_fifo) || svm_fifo_n_async_segments (s->rx_fifo)));
 }
 
 static int
@@ -1424,18 +1939,15 @@ spdk_vpp_sock_group_impl_add_sock (struct spdk_sock_group_impl *_group, struct s
       return -EXDEV;
     }
 
-  if (sock->is_listener)
-    {
-      clib_spinlock_lock (&group->lock);
-      group->listener_count++;
-      clib_spinlock_unlock (&group->lock);
-    }
-
   clib_spinlock_lock (&sock->lock);
   sock->group = group;
   s = sock->handle != SESSION_INVALID_HANDLE ? session_get_from_handle_if_valid (sock->handle) : 0;
-  if ((sock->is_listener && !TAILQ_EMPTY (&sock->acceptq)) ||
-      (!sock->is_listener && s && svm_fifo_max_dequeue_cons (s->rx_fifo)))
+  /* Accepted sockets are first visible without a backend poll group.  Enable
+   * deferred RX only after the socket has an owner that can take the buffers;
+   * bytes received during the accept-to-group window remain in the FIFO. */
+  if (!sock->is_listener && s && spdk_vpp_direct_rx_is_enabled () && !(s->flags & SESSION_F_DIO_RX))
+    session_dio_rx_enable_disable (s, 1);
+  if (spdk_vpp_sock_rx_ready (sock, s))
     spdk_vpp_group_enqueue (group, sock);
   if (!TAILQ_EMPTY (&sock->base.queued_reqs))
     spdk_vpp_group_enqueue_flush (group, sock);
@@ -1451,8 +1963,7 @@ spdk_vpp_sock_group_impl_remove_sock (struct spdk_sock_group_impl *_group, struc
   spdk_vpp_sock_t *sock = __vpp_sock (_sock);
   spdk_vpp_sock_t *it, *next;
 
-  if (sock->is_listener)
-    clib_spinlock_lock (&sock->lock);
+  clib_spinlock_lock (&sock->lock);
   clib_spinlock_lock (&group->lock);
   if (sock->flush_queued)
     {
@@ -1471,22 +1982,9 @@ spdk_vpp_sock_group_impl_remove_sock (struct spdk_sock_group_impl *_group, struc
 	  break;
 	}
     }
-  if (sock->is_listener)
-    {
-      ASSERT (group->listener_count > 0);
-      group->listener_count--;
-      sock->group = 0;
-    }
+  sock->group = 0;
   clib_spinlock_unlock (&group->lock);
-
-  if (sock->is_listener)
-    clib_spinlock_unlock (&sock->lock);
-  else
-    {
-      clib_spinlock_lock (&sock->lock);
-      sock->group = 0;
-      clib_spinlock_unlock (&sock->lock);
-    }
+  clib_spinlock_unlock (&sock->lock);
   spdk_sock_abort_requests (_sock);
   return 0;
 }
@@ -1508,18 +2006,27 @@ spdk_vpp_sock_group_impl_poll (struct spdk_sock_group_impl *_group, int max_even
   /* Process only sockets with queued TX work on the hot path.  Bound the
    * pass to the number that was pending at entry so a socket blocked on FIFO
    * space is retried by the next poll instead of spinning in this one. */
+  clib_spinlock_lock (&group->lock);
   flush_budget = group->flush_count;
+  clib_spinlock_unlock (&group->lock);
   while (flush_budget--)
     {
+      clib_spinlock_lock (&group->lock);
       sock = TAILQ_FIRST (&group->flush_socks);
       if (!sock)
-	break;
+	{
+	  clib_spinlock_unlock (&group->lock);
+	  break;
+	}
       TAILQ_REMOVE (&group->flush_socks, sock, flush_link);
       sock->flush_queued = 0;
       ASSERT (group->flush_count > 0);
       group->flush_count--;
+      clib_spinlock_unlock (&group->lock);
 
       rv = spdk_vpp_sock_flush (&sock->base);
+      if (rv == -EBADF)
+	continue; /* The callback closed and freed sock. */
       if (rv < 0 && rv != -EAGAIN)
 	spdk_sock_abort_requests (&sock->base);
       else if (!TAILQ_EMPTY (&sock->base.queued_reqs))
@@ -1543,9 +2050,7 @@ spdk_vpp_sock_group_impl_poll (struct spdk_sock_group_impl *_group, int max_even
 	  session = sock->handle != SESSION_INVALID_HANDLE ?
 		      session_get_from_handle_if_valid (sock->handle) :
 		      0;
-	  rx_ready = (sock->is_listener && !TAILQ_EMPTY (&sock->acceptq)) ||
-		     (!sock->is_listener && session && session->rx_fifo &&
-		      svm_fifo_max_dequeue_cons (session->rx_fifo));
+	  rx_ready = spdk_vpp_sock_rx_ready (sock, session);
 	  clib_spinlock_unlock (&sock->lock);
 	  if (rx_ready)
 	    {
@@ -1562,16 +2067,14 @@ spdk_vpp_sock_group_impl_poll (struct spdk_sock_group_impl *_group, int max_even
 	}
     }
 
-  if (PREDICT_FALSE (group->listener_count))
-    clib_spinlock_lock (&group->lock);
+  clib_spinlock_lock (&group->lock);
   while (count < max_events && (sock = TAILQ_FIRST (&group->events)) != NULL)
     {
       TAILQ_REMOVE (&group->events, sock, event_link);
       sock->event_queued = 0;
       socks[count++] = &sock->base;
     }
-  if (PREDICT_FALSE (group->listener_count))
-    clib_spinlock_unlock (&group->lock);
+  clib_spinlock_unlock (&group->lock);
 
   return count;
 }
@@ -1584,10 +2087,62 @@ spdk_vpp_sock_group_impl_get_interruptfd (struct spdk_sock_group_impl *_group)
 }
 
 static int
+spdk_vpp_sock_group_impl_can_close (struct spdk_sock_group_impl *_group)
+{
+  spdk_vpp_main_t *vm = &spdk_vpp_main;
+  spdk_vpp_group_t *group = __vpp_group (_group);
+
+  if (group->rx_direct_tokens_live || group->rx_copy_tokens_live || group->rx_loan_current_refs ||
+      group->rx_loan_current_buffers || group->rx_loan_current_bytes)
+    {
+      clib_spinlock_lock (&vm->lock);
+      vm->rx_group_close_violations++;
+      clib_spinlock_unlock (&vm->lock);
+      SPDK_ERRLOG ("VPP RX group for thread %u still owns tokens or packet buffers\n",
+		   group->vpp_thread_index);
+      return -EBUSY;
+    }
+
+  return 0;
+}
+
+static int
 spdk_vpp_sock_group_impl_close (struct spdk_sock_group_impl *_group)
 {
   spdk_vpp_main_t *vm = &spdk_vpp_main;
   spdk_vpp_group_t *group = __vpp_group (_group);
+  u64 direct_tokens = group->rx_direct_tokens_live;
+  u64 copy_tokens = group->rx_copy_tokens_live;
+
+  clib_spinlock_lock (&vm->lock);
+  vm->rx_group_closes++;
+  if (direct_tokens || copy_tokens)
+    vm->rx_group_close_violations++;
+  clib_spinlock_unlock (&vm->lock);
+  SPDK_NOTICELOG ("VPP RX group close: vpp%u direct tokens %llu copied tokens %llu\n",
+		  group->vpp_thread_index, (unsigned long long) direct_tokens,
+		  (unsigned long long) copy_tokens);
+
+  /* recv_next() buffers are owned by the socket group, not by their socket.
+   * SPDK must release all of them before closing the group.  Do not free the
+   * backend accounting object if that lifecycle contract is violated. */
+  if (PREDICT_FALSE (direct_tokens || copy_tokens || group->rx_loan_current_refs ||
+		     group->rx_loan_current_buffers || group->rx_loan_current_bytes))
+    {
+      SPDK_ERRLOG ("refusing to close VPP socket group for thread %u with "
+		   "%llu direct and %llu copied RX tokens, %llu refs, %llu buffers "
+		   "and %llu bytes still on loan\n",
+		   group->vpp_thread_index, (unsigned long long) direct_tokens,
+		   (unsigned long long) copy_tokens,
+		   (unsigned long long) group->rx_loan_current_refs,
+		   (unsigned long long) group->rx_loan_current_buffers,
+		   (unsigned long long) group->rx_loan_current_bytes);
+      /* The SPDK group close has already unlinked this backend.  Returning
+       * an error here would leave outstanding tokens referencing a group
+       * that SPDK can destroy, so this impossible post-preflight mismatch
+       * must fail closed in this backend, including release builds. */
+      abort ();
+    }
 
   clib_spinlock_lock (&vm->lock);
   TAILQ_REMOVE (&vm->groups, group, link);
@@ -1595,6 +2150,25 @@ spdk_vpp_sock_group_impl_close (struct spdk_sock_group_impl *_group)
   clib_spinlock_free (&group->lock);
   free (group);
   return 0;
+}
+
+static u64
+spdk_vpp_rx_loan_p99_us (spdk_vpp_group_t *group)
+{
+  u64 cumulative = 0;
+  u64 target;
+  u32 i;
+
+  if (!group->rx_loan_released_refs)
+    return 0;
+  target = (group->rx_loan_released_refs * 99 + 99) / 100;
+  for (i = 0; i < ARRAY_LEN (group->rx_loan_lifetime_hist); i++)
+    {
+      cumulative += group->rx_loan_lifetime_hist[i];
+      if (cumulative >= target)
+	return 1ULL << i;
+    }
+  return 1ULL << (ARRAY_LEN (group->rx_loan_lifetime_hist) - 1);
 }
 
 u8 *
@@ -1606,8 +2180,26 @@ format_spdk_vpp_state (u8 *s)
   spdk_vpp_main_init ();
   clib_spinlock_lock (&vm->lock);
   s = format (s, "socket backend: vpp hoststack\n");
+  s = format (s, "direct-rx runtime: %s\n", spdk_vpp_direct_rx_is_enabled () ? "on" : "off");
+  s = format (s, "direct-rx loan limit: %U per socket group\n", format_memory_size,
+	      clib_atomic_load_acq_n (&spdk_vpp_rx_group_loan_limit));
+  {
+    u32 configured = clib_atomic_load_acq_n (&spdk_vpp_rx_pool_loan_limit);
+    vlib_buffer_pool_t *bp;
+    vlib_main_t *vlib_vm = vlib_get_main ();
+
+    s = configured ?
+	  format (s, "direct-rx buffer limit: %u per pool (shared by workers)\n", configured) :
+	  format (s, "direct-rx buffer limit: auto (25%% of each pool)\n");
+    vec_foreach (bp, vlib_vm->buffer_main->buffer_pools)
+      s = format (s, "    pool %u loans %u/%u buffers\n", bp->index,
+		  clib_atomic_load_acq_n (&vm->rx_pool_loan_buffers[bp->index]),
+		  spdk_vpp_rx_pool_loan_cap (vlib_vm, bp->index));
+  }
   s = format (s, "placements: hits %llu misses %llu affinity-errors %llu\n", vm->placement_hits,
 	      vm->placement_misses, vm->affinity_errors);
+  s = format (s, "rx group closes %llu live-token violations %llu\n", vm->rx_group_closes,
+	      vm->rx_group_close_violations);
   s = format (s, "socket groups:");
   TAILQ_FOREACH (group, &vm->groups, link)
   s = format (s, " vpp%u=lcore%u", group->vpp_thread_index, group->lcore);
@@ -1622,6 +2214,10 @@ format_spdk_vpp_state (u8 *s)
     u64 tx_bytes_enqueued = 0, tx_fifo_wraps = 0;
     u64 tx_events_programmed = 0, tx_events_coalesced = 0;
     u64 rx_calls = 0, rx_bytes = 0;
+    u64 rx_direct_callbacks = 0, rx_direct_bytes = 0;
+    u64 rx_direct_fallbacks = 0;
+    u64 rx_zcopy_segments = 0, rx_zcopy_bytes = 0;
+    u64 rx_copy_segments = 0, rx_copy_bytes = 0;
     u32 n_socks = 0, queued_socks = 0, queued_iovs = 0;
     u32 cb_busy_socks = 0, rx_ready_socks = 0;
 
@@ -1641,6 +2237,13 @@ format_spdk_vpp_state (u8 *s)
       tx_events_coalesced += sock->tx_events_coalesced;
       rx_calls += sock->rx_calls;
       rx_bytes += sock->rx_bytes;
+      rx_direct_callbacks += sock->rx_direct_callbacks;
+      rx_direct_bytes += sock->rx_direct_bytes;
+      rx_direct_fallbacks += sock->rx_direct_fallbacks;
+      rx_zcopy_segments += sock->rx_zcopy_segments;
+      rx_zcopy_bytes += sock->rx_zcopy_bytes;
+      rx_copy_segments += sock->rx_copy_segments;
+      rx_copy_bytes += sock->rx_copy_bytes;
       if (!TAILQ_EMPTY (&base_sock->queued_reqs))
 	{
 	  queued_socks++;
@@ -1651,7 +2254,9 @@ format_spdk_vpp_state (u8 *s)
       session = sock->handle != SESSION_INVALID_HANDLE ?
 		  session_get_from_handle_if_valid (sock->handle) :
 		  0;
-      if (session && session->rx_fifo && svm_fifo_max_dequeue_cons (session->rx_fifo))
+      if (!STAILQ_EMPTY (&sock->rx_segments) || (session && session->rx_fifo &&
+						 (svm_fifo_max_dequeue_cons (session->rx_fifo) ||
+						  svm_fifo_n_async_segments (session->rx_fifo))))
 	rx_ready_socks++;
     }
     s = format (s,
@@ -1673,10 +2278,162 @@ format_spdk_vpp_state (u8 *s)
 		"coalesced %llu; rx calls %llu bytes %llu\n",
 		tx_bytes_enqueued, tx_fifo_wraps, tx_events_programmed, tx_events_coalesced,
 		rx_calls, rx_bytes);
+    s = format (s, "    direct-rx callbacks %llu bytes %llu fallbacks %llu\n", rx_direct_callbacks,
+		rx_direct_bytes, rx_direct_fallbacks);
+    s = format (s,
+		"    recv-next direct segments %llu bytes %llu releases %llu; "
+		"copied segments %llu bytes %llu\n",
+		rx_zcopy_segments, rx_zcopy_bytes, group->rx_zcopy_releases, rx_copy_segments,
+		rx_copy_bytes);
+    {
+      vlib_main_t *worker_vm = vlib_get_main_by_index (group->vpp_thread_index);
+      f64 cps = worker_vm->clib_time.clocks_per_second;
+      f64 avg_us =
+	group->rx_loan_released_refs && cps ?
+	  (f64) group->rx_loan_lifetime_tsc * 1e6 / ((f64) group->rx_loan_released_refs * cps) :
+	  0;
+      f64 max_us = cps ? (f64) group->rx_loan_lifetime_max_tsc * 1e6 / cps : 0;
+
+      s = format (s,
+		  "    rx loans current refs %llu buffers %llu bytes %U; "
+		  "peak refs %llu buffers %llu bytes %U\n",
+		  group->rx_loan_current_refs, group->rx_loan_current_buffers, format_memory_size,
+		  group->rx_loan_current_bytes, group->rx_loan_peak_refs,
+		  group->rx_loan_peak_buffers, format_memory_size, group->rx_loan_peak_bytes);
+      s = format (s,
+		  "    rx loan batches %llu released-refs %llu limit-fallbacks %llu "
+		  "buffer-fallbacks %llu; lifetime avg %.3f us p99<=%llu us max %.3f us\n",
+		  group->rx_loan_batches, group->rx_loan_released_refs,
+		  group->rx_loan_limit_fallbacks, group->rx_loan_buffer_fallbacks, avg_us,
+		  spdk_vpp_rx_loan_p99_us (group), max_us);
+    }
+    s = format (s, "    recv-next copy max-segment %u bytes\n", group->rx_copy_max_segment);
+    s = format (s, "    rx tokens live direct %llu copied %llu\n", group->rx_direct_tokens_live,
+		group->rx_copy_tokens_live);
   }
   clib_spinlock_unlock (&vm->lock);
   return s;
 }
+
+static clib_error_t *
+test_spdk_direct_rx_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
+{
+  u8 enabled;
+
+  if (unformat (input, "on") || unformat (input, "enable"))
+    enabled = 1;
+  else if (unformat (input, "off") || unformat (input, "disable"))
+    enabled = 0;
+  else
+    return clib_error_return (0, "expected on|off");
+
+  if (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
+    return clib_error_return (0, "unknown input `%U'", format_unformat_error, input);
+
+  spdk_vpp_direct_rx_enable (enabled);
+  vlib_cli_output (vm, "SPDK direct RX %s", enabled ? "enabled" : "disabled");
+  return 0;
+}
+
+VLIB_CLI_COMMAND (test_spdk_direct_rx_command, static) = {
+  .path = "test spdk direct-rx",
+  .short_help = "test spdk direct-rx on|off",
+  .function = test_spdk_direct_rx_command_fn,
+};
+
+static clib_error_t *
+test_spdk_rx_loan_limit_command_fn (vlib_main_t *vm, unformat_input_t *input,
+				    vlib_cli_command_t *cmd)
+{
+  uword limit;
+
+  if (!unformat (input, "%U", unformat_memory_size, &limit) || !limit)
+    return clib_error_return (0, "expected a non-zero memory size");
+  if (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
+    return clib_error_return (0, "unknown input `%U'", format_unformat_error, input);
+
+  clib_atomic_store_rel_n (&spdk_vpp_rx_group_loan_limit, limit);
+  vlib_cli_output (vm, "SPDK RX loan limit set to %U per socket group", format_memory_size, limit);
+  return 0;
+}
+
+VLIB_CLI_COMMAND (test_spdk_rx_loan_limit_command, static) = {
+  .path = "test spdk rx-loan-limit",
+  .short_help = "test spdk rx-loan-limit <memory-size>",
+  .function = test_spdk_rx_loan_limit_command_fn,
+};
+
+static clib_error_t *
+test_spdk_rx_loan_buffer_limit_command_fn (vlib_main_t *vm, unformat_input_t *input,
+					   vlib_cli_command_t *cmd)
+{
+  u32 limit;
+
+  if (unformat (input, "auto"))
+    limit = 0;
+  else if (!unformat (input, "%u", &limit) || !limit)
+    return clib_error_return (0, "expected a positive buffer count or auto");
+  if (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
+    return clib_error_return (0, "unknown input `%U'", format_unformat_error, input);
+
+  clib_atomic_store_rel_n (&spdk_vpp_rx_pool_loan_limit, limit);
+  if (limit)
+    vlib_cli_output (vm, "SPDK RX pool loan limit set to %u buffers per pool", limit);
+  else
+    vlib_cli_output (vm, "SPDK RX pool loan limit set to auto (25%% of each pool)");
+  return 0;
+}
+
+VLIB_CLI_COMMAND (test_spdk_rx_loan_buffer_limit_command, static) = {
+  .path = "test spdk rx-loan-buffer-limit",
+  .short_help = "test spdk rx-loan-buffer-limit <count|auto>",
+  .function = test_spdk_rx_loan_buffer_limit_command_fn,
+};
+
+static clib_error_t *
+test_spdk_rx_loan_stats_reset_command_fn (vlib_main_t *vlib_vm, unformat_input_t *input,
+					  vlib_cli_command_t *cmd)
+{
+  spdk_vpp_main_t *vm = &spdk_vpp_main;
+  spdk_vpp_group_t *group;
+
+  if (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
+    return clib_error_return (0, "unexpected input `%U'", format_unformat_error, input);
+
+  spdk_vpp_main_init ();
+  clib_spinlock_lock (&vm->lock);
+  TAILQ_FOREACH (group, &vm->groups, link)
+  {
+    if (group->rx_loan_current_buffers)
+      {
+	clib_spinlock_unlock (&vm->lock);
+	return clib_error_return (0, "cannot reset with outstanding group RX loans");
+      }
+  }
+  TAILQ_FOREACH (group, &vm->groups, link)
+  {
+    group->rx_loan_batches = 0;
+    group->rx_loan_limit_fallbacks = 0;
+    group->rx_loan_buffer_fallbacks = 0;
+    group->rx_loan_peak_refs = 0;
+    group->rx_loan_peak_buffers = 0;
+    group->rx_loan_peak_bytes = 0;
+    group->rx_loan_released_refs = 0;
+    group->rx_loan_lifetime_tsc = 0;
+    group->rx_loan_lifetime_max_tsc = 0;
+    clib_memset (group->rx_loan_lifetime_hist, 0, sizeof (group->rx_loan_lifetime_hist));
+  }
+  clib_spinlock_unlock (&vm->lock);
+
+  vlib_cli_output (vlib_vm, "SPDK RX loan statistics reset");
+  return 0;
+}
+
+VLIB_CLI_COMMAND (test_spdk_rx_loan_stats_reset_command, static) = {
+  .path = "test spdk rx-loan-stats reset",
+  .short_help = "test spdk rx-loan-stats reset",
+  .function = test_spdk_rx_loan_stats_reset_command_fn,
+};
 
 static int
 spdk_vpp_sock_impl_get_opts (struct spdk_sock_impl_opts *opts, size_t *len)
@@ -1714,6 +2471,7 @@ static struct spdk_net_impl g_vpp_net_impl = {
   .close = spdk_vpp_sock_close,
   .recv = spdk_vpp_sock_recv,
   .readv = spdk_vpp_sock_readv,
+  .recv_next = spdk_vpp_sock_recv_next,
   .writev = spdk_vpp_sock_writev,
   .writev_async = spdk_vpp_sock_writev_async,
   .readv_async = NULL,
@@ -1730,7 +2488,9 @@ static struct spdk_net_impl g_vpp_net_impl = {
   .group_impl_remove_sock = spdk_vpp_sock_group_impl_remove_sock,
   .group_impl_poll = spdk_vpp_sock_group_impl_poll,
   .group_impl_get_interruptfd = spdk_vpp_sock_group_impl_get_interruptfd,
+  .group_impl_can_close = spdk_vpp_sock_group_impl_can_close,
   .group_impl_close = spdk_vpp_sock_group_impl_close,
+  .group_impl_release_buf = spdk_vpp_sock_group_impl_release_buf,
   .get_opts = spdk_vpp_sock_impl_get_opts,
   .set_opts = spdk_vpp_sock_impl_set_opts,
   .get_memory_domain = spdk_vpp_sock_get_memory_domain
