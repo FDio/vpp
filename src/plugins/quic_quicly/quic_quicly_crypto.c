@@ -1024,6 +1024,7 @@ quic_quicly_crypto_decrypt_packet (quic_ctx_t *qctx,
   uint8_t hpmask[5] = { 0 };
   uint32_t pnbits = 0;
   size_t pnlen, ptlen, i;
+  u8 plaintext[QUIC_MAX_PACKET_SIZE];
 
   /* decipher the header protection, as well as obtaining pnbits, pnlen */
   if (encrypted_len < header_protection->algo->iv_size + QUICLY_MAX_PN_SIZE)
@@ -1038,7 +1039,8 @@ quic_quicly_crypto_decrypt_packet (quic_ctx_t *qctx,
   hp_ctx->op.dst = hpmask;
   hp_ctx->op.len = sizeof (hpmask);
   vnet_crypto_process_ops (vm, &(hp_ctx->op), 0, 1);
-  assert (hp_ctx->op.status == VNET_CRYPTO_OP_STATUS_COMPLETED);
+  if (PREDICT_FALSE (hp_ctx->op.status != VNET_CRYPTO_OP_STATUS_COMPLETED))
+    return;
   pctx->packet.octets.base[0] ^= hpmask[0] & 0x1f;
   pnlen = (pctx->packet.octets.base[0] & 0x3) + 1;
   for (i = 0; i != pnlen; ++i)
@@ -1054,22 +1056,18 @@ quic_quicly_crypto_decrypt_packet (quic_ctx_t *qctx,
   pn = quicly_determine_packet_number (pnbits, pnlen * 8,
 				       next_expected_packet_number);
 
-  int key_phase_bit =
-    (pctx->packet.octets.base[0] & QUICLY_KEY_PHASE_BIT) != 0;
-
+  int key_phase_bit = (pctx->packet.octets.base[0] & QUICLY_KEY_PHASE_BIT) != 0;
   if (key_phase_bit != (qctx->key_phase_ingress & 1))
-    {
-      pctx->packet.octets.base[0] ^= hpmask[0] & 0x1f;
-      for (i = 0; i != pnlen; ++i)
-	{
-	  pctx->packet.octets.base[pctx->packet.encrypted_off + i] ^=
-	    hpmask[i + 1];
-	}
-      return;
-    }
+    goto restore_header;
 
   /* AEAD decrypt */
   aead_crctx = (struct aead_crypto_context_t *) ptls_aead_ctx;
+  size_t tag_size = aead_crctx->super.algo->tag_size;
+  if (PREDICT_FALSE (encrypted_len < pnlen + tag_size))
+    goto restore_header;
+  ptlen = encrypted_len - pnlen - tag_size;
+  ASSERT (ptlen <= sizeof (plaintext));
+
   vnet_crypto_op_init (0, &aead_crctx->op);
   aead_crctx->op.type = aead_crctx->type;
   aead_crctx->op.aad = pctx->packet.octets.base;
@@ -1077,25 +1075,30 @@ quic_quicly_crypto_decrypt_packet (quic_ctx_t *qctx,
   aead_crctx->op.iv = aead_crctx->iv;
   ptls_aead__build_iv (aead_crctx->super.algo, aead_crctx->op.iv, aead_crctx->static_iv, pn);
   aead_crctx->op.src = pctx->packet.octets.base + aead_off;
-  aead_crctx->op.dst = pctx->packet.octets.base + aead_off;
+  /* Preserve the ciphertext for quicly to handle a failed fast-path attempt,
+   * including stateless resets and decryption with a different key. */
+  aead_crctx->op.dst = plaintext;
   QUIC_DBG (3, "type %u, vnet_ctx %p", aead_crctx->type, aead_crctx->vnet_ctx);
   aead_crctx->op.ctx = aead_crctx->vnet_ctx;
-  aead_crctx->op.len = pctx->packet.octets.len - aead_off - aead_crctx->super.algo->tag_size;
-  aead_crctx->op.auth_len = aead_crctx->super.algo->tag_size;
+  aead_crctx->op.len = ptlen;
+  aead_crctx->op.auth_len = tag_size;
   aead_crctx->op.auth = aead_crctx->op.src + aead_crctx->op.len;
   vnet_crypto_process_ops (vm, &(aead_crctx->op), 0, 1);
-  ptlen = aead_crctx->op.len;
-  if (ptlen == SIZE_MAX)
-    {
-      QUIC_ERR ("aead decryption failure (pn: %llu)", (unsigned long long) pn);
-      return;
-    }
+  if (PREDICT_FALSE (aead_crctx->op.status != VNET_CRYPTO_OP_STATUS_COMPLETED))
+    goto restore_header;
 
+  clib_memcpy_fast (pctx->packet.octets.base + aead_off, plaintext, ptlen);
   pctx->packet.encrypted_off = aead_off;
   pctx->packet.octets.len = ptlen + aead_off;
 
   pctx->packet.decrypted.pn = pn;
   pctx->packet.decrypted.key_phase = qctx->key_phase_ingress;
+  return;
+
+restore_header:
+  pctx->packet.octets.base[0] ^= hpmask[0] & 0x1f;
+  for (i = 0; i < pnlen; ++i)
+    pctx->packet.octets.base[pctx->packet.encrypted_off + i] ^= hpmask[i + 1];
 }
 
 static void
