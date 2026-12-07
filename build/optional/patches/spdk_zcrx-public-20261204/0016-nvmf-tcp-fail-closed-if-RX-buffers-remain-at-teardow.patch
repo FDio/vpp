@@ -1,0 +1,82 @@
+From 77332dbbbf6f7c1f67f6b44d71544efd7dc1c980 Mon Sep 17 00:00:00 2001
+From: Jerome Tollet <jtollet@cisco.com>
+Date: Tue, 8 Dec 2026 22:46:37 +0100
+Subject: [PATCH 16/16] nvmf/tcp: fail closed if RX buffers remain at teardown
+
+Change-Id: Iddee4a4731a0989ce037ee5f5bdb18a146bca998
+---
+ lib/nvmf/tcp.c                    |  6 +++++-
+ test/unit/lib/nvmf/tcp.c/tcp_ut.c | 33 +++++++++++++++++++++++++++++++
+ 2 files changed, 38 insertions(+), 1 deletion(-)
+
+diff --git a/lib/nvmf/tcp.c b/lib/nvmf/tcp.c
+index 840bf14bf..e3364a979 100644
+--- a/lib/nvmf/tcp.c
++++ b/lib/nvmf/tcp.c
+@@ -1968,7 +1968,11 @@ nvmf_tcp_poll_group_destroy(struct spdk_nvmf_transport_poll_group *group)
+ 	rc = spdk_sock_group_close(&tgroup->sock_group);
+ 	if (rc < 0) {
+ 		SPDK_ERRLOG("spdk_sock_group_close() failed, rc %d: %s\n", rc, spdk_strerror(-rc));
+-		assert(false);
++		/* poll_group_destroy cannot report an error to its caller, which will
++		 * release the transport. Continuing would free the group while RX
++		 * tokens can still refer to it. Fail closed instead of leaving a UAF.
++		 */
++		abort();
+ 	}
+ 
+ 	if (tgroup->control_msg_list) {
+diff --git a/test/unit/lib/nvmf/tcp.c/tcp_ut.c b/test/unit/lib/nvmf/tcp.c/tcp_ut.c
+index 16f2e982a..b80fb57f5 100644
+--- a/test/unit/lib/nvmf/tcp.c/tcp_ut.c
++++ b/test/unit/lib/nvmf/tcp.c/tcp_ut.c
+@@ -596,6 +596,38 @@ test_nvmf_tcp_poll_group_remove_releases_stream(void)
+ 	nvmf_tcp_poll_group_destroy(&tgroup->group);
+ }
+ 
++static void
++test_nvmf_tcp_poll_group_destroy_busy_fails_closed(void)
++{
++	pid_t pid;
++	int status;
++
++	pid = fork();
++	SPDK_CU_ASSERT_FATAL(pid >= 0);
++	if (pid == 0) {
++		struct spdk_nvmf_tcp_poll_group *tgroup;
++		struct spdk_sock_group_opts opts = {.size = sizeof(opts)};
++		struct rlimit core_limit = {0, 0};
++
++		setrlimit(RLIMIT_CORE, &core_limit);
++		tgroup = calloc(1, sizeof(*tgroup));
++		if (tgroup == NULL) {
++			_exit(1);
++		}
++		tgroup->sock_group = spdk_sock_group_create(&opts);
++		if (tgroup->sock_group == NULL) {
++			_exit(1);
++		}
++		MOCK_ENQUEUE(spdk_sock_group_close, -EBUSY);
++		nvmf_tcp_poll_group_destroy(&tgroup->group);
++		_exit(0);
++	}
++
++	SPDK_CU_ASSERT_FATAL(waitpid(pid, &status, 0) == pid);
++	CU_ASSERT(WIFSIGNALED(status));
++	CU_ASSERT_EQUAL(WTERMSIG(status), SIGABRT);
++}
++
+ static void
+ test_nvmf_tcp_send_c2h_data(void)
+ {
+@@ -2308,6 +2340,7 @@ main(int argc, char **argv)
+ 	CU_ADD_TEST(suite, test_nvmf_tcp_destroy);
+ 	CU_ADD_TEST(suite, test_nvmf_tcp_poll_group_create);
+ 	CU_ADD_TEST(suite, test_nvmf_tcp_poll_group_remove_releases_stream);
++	CU_ADD_TEST(suite, test_nvmf_tcp_poll_group_destroy_busy_fails_closed);
+ 	CU_ADD_TEST(suite, test_nvmf_tcp_send_c2h_data);
+ 	CU_ADD_TEST(suite, test_nvmf_tcp_h2c_data_hdr_handle);
+ 	CU_ADD_TEST(suite, test_nvmf_tcp_in_capsule_data_handle);
+-- 
+2.56.1
+
