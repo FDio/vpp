@@ -36,6 +36,7 @@ RDMA_BUILD_TYPE:=Debug
 endif
 
 define  rdma-core_config_cmds
+	set -o pipefail; \
 	cd $(rdma-core_build_dir) && \
 	  $(CMAKE) -G Ninja $(rdma-core_src_dir) \
 	    -DENABLE_STATIC=1 -DENABLE_RESOLVE_NEIGH=0 -DNO_PYVERBS=1 -DENABLE_VALGRIND=0\
@@ -47,10 +48,12 @@ define  rdma-core_config_cmds
 endef
 
 define  rdma-core_build_cmds
+	set -o pipefail; \
 	$(CMAKE) --build $(rdma-core_build_dir) | tee $(rdma-core_build_log)
 endef
 
 define  rdma-core_install_cmds
+	set -o pipefail; \
 	$(CMAKE) --install $(rdma-core_build_dir) | tee $(rdma-core_install_log)
 endef
 
