@@ -52,6 +52,7 @@ add_vpp_plugin(af_xdp
   SOURCES
   api.c
   cli.c
+  config.c
   device.c
   format.c
   unformat.c
