@@ -1194,7 +1194,7 @@ class RunTestIpsecEspAll(ConfigIpsecESP, IpsecTra4, IpsecTra6, IpsecTun4, IpsecT
         if flag & saf.IPSEC_API_SAD_FLAG_USE_ANTI_REPLAY:
             if (
                 not self.async_mode
-                and engine in ("native", "openssl")
+                and engine in ("native", "ipsecmb", "openssl")
                 and not self.get_vpp_worker_count()
             ):
                 # PG completes main-thread forwarding and capture before
