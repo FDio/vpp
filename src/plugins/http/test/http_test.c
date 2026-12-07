@@ -3360,27 +3360,12 @@ http_test_h2_frame (vlib_main_t *vm)
 	     "WINDOW_UPDATE frame written");
   vec_free (buf);
 
-  vlib_cli_output (vm, "http2_frame_read_rst_stream");
-
-  static http2_error_t (*_http2_frame_read_rst_stream) (
-    u32 * error_code, u8 * payload, u32 payload_len);
-
-  _http2_frame_read_rst_stream =
-    vlib_get_plugin_symbol ("http_plugin.so", "http2_frame_read_rst_stream");
-
-  u32 error_code;
   u8 rst_stream[] = { 0x0, 0x0, 0x4, 0x3, 0x0, 0x0, 0x0,
 		      0x0, 0x5, 0x0, 0x0, 0x0, 0x01 };
   _http2_frame_header_read (rst_stream, &fh);
   HTTP_TEST ((fh.flags == 0 && fh.type == HTTP2_FRAME_TYPE_RST_STREAM &&
 	      clib_net_to_host_u32 (fh.stream_id) == 5 && fh.length == 4),
 	     "frame identified as RST_STREAM");
-
-  rv = _http2_frame_read_rst_stream (
-    &error_code, rst_stream + HTTP2_FRAME_HEADER_SIZE, fh.length);
-  HTTP_TEST (
-    (rv == HTTP2_ERROR_NO_ERROR && error_code == HTTP2_ERROR_PROTOCOL_ERROR),
-    "RST_STREAM frame payload parsed")
 
   vlib_cli_output (vm, "http2_frame_write_rst_stream");
 
@@ -3403,7 +3388,7 @@ http_test_h2_frame (vlib_main_t *vm)
   _http2_frame_read_goaway =
     vlib_get_plugin_symbol ("http_plugin.so", "http2_frame_read_goaway");
 
-  u32 last_stream_id;
+  u32 error_code, last_stream_id;
   u8 goaway[] = { 0x0, 0x0, 0x8, 0x7, 0x0, 0x0, 0x0, 0x0, 0x0,
 		  0x0, 0x0, 0x0, 0x5, 0x0, 0x0, 0x0, 0x2 };
 

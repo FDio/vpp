@@ -219,6 +219,17 @@ http_ctx_free_w_index (u32 hc_index, clib_thread_index_t thread_index)
   pool_put (wrk->ctx_pool, hc);
 }
 
+void
+http_req_free (transport_connection_t *tc)
+{
+  http_ctx_t *req = (http_ctx_t *) tc;
+
+  vec_free (req->headers);
+  vec_free (req->target);
+  http_buffer_free (&req->tx_buf);
+  http_ctx_free (req);
+}
+
 static void
 http_add_postponed_ho_cleanups (u32 ho_hc_index)
 {

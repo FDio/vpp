@@ -3,7 +3,6 @@
  */
 
 #include <vnet/vnet.h>
-#include <vlib/api/api.h>
 #include <vnet/session/application.h>
 #include <vnet/session/application_interface.h>
 #include <hs_apps/proxy.h>
@@ -14,6 +13,9 @@
 proxy_main_t proxy_main;
 
 #define TCP_MSS 1460
+#define PROXY_DRAIN_TIMEOUT 5.0 /* seconds */
+
+static vlib_node_registration_t proxy_drain_node;
 
 static const char masque_udp_uri_prefix[] = ".well-known/masque/udp/";
 #define MASQUE_UDP_URI_PREFIX_LEN (sizeof (masque_udp_uri_prefix) - 1)
@@ -35,14 +37,28 @@ proxy_session_side_ctx_alloc (proxy_worker_t *wrk)
   pool_get_zero (wrk->ctx_pool, ctx);
   ctx->sc_index = ctx - wrk->ctx_pool;
   ctx->ps_index = ~0;
+  ctx->drain_timer_index = CLIB_LLIST_INVALID_INDEX;
 
   return ctx;
+}
+
+static void
+proxy_drain_timer_stop (proxy_worker_t *wrk, proxy_session_side_ctx_t *sc)
+{
+  if (sc->drain_timer_index == CLIB_LLIST_INVALID_INDEX)
+    return;
+
+  proxy_drain_timer_t *timer = clib_llist_elt (wrk->drain_timers, sc->drain_timer_index);
+  clib_llist_remove (wrk->drain_timers, link, timer);
+  clib_llist_put (wrk->drain_timers, timer);
+  sc->drain_timer_index = CLIB_LLIST_INVALID_INDEX;
 }
 
 static void
 proxy_session_side_ctx_free (proxy_worker_t *wrk,
 			     proxy_session_side_ctx_t *ctx)
 {
+  proxy_drain_timer_stop (wrk, ctx);
   pool_put (wrk->ctx_pool, ctx);
 }
 
@@ -121,10 +137,10 @@ proxy_session_free (proxy_session_t *ps)
   pool_put (pm->sessions, ps);
 }
 
-static int
+static void
 proxy_session_postponed_free_rpc (void *arg)
 {
-  uword ps_index = pointer_to_uword (arg);
+  u32 ps_index = pointer_to_uword (arg);
   proxy_main_t *pm = &proxy_main;
   proxy_session_t *ps = 0;
 
@@ -137,8 +153,6 @@ proxy_session_postponed_free_rpc (void *arg)
   proxy_session_free (ps);
 
   clib_spinlock_unlock_if_init (&pm->sessions_lock);
-
-  return 0;
 }
 
 static void
@@ -146,9 +160,9 @@ proxy_session_postponed_free (proxy_session_t *ps)
 {
   /* Passive open session handle has been invalidated so we don't have thread
    * index at this point */
-  session_send_rpc_evt_to_thread (ps->po.rx_fifo->master_thread_index,
-				  proxy_session_postponed_free_rpc,
-				  uword_to_pointer (ps->ps_index, void *));
+  session_send_rpc_evt_to_thread_force (ps->po.rx_fifo->master_thread_index,
+					proxy_session_postponed_free_rpc,
+					uword_to_pointer (ps->ps_index, void *));
 }
 
 static void
@@ -166,6 +180,47 @@ proxy_session_close_po (proxy_session_t *ps)
   vnet_disconnect_session (a);
 
   ps->po_disconnected = 1;
+}
+
+static void
+proxy_drain_close_po_rpc (void *arg)
+{
+  u32 ps_index = pointer_to_uword (arg);
+  proxy_main_t *pm = &proxy_main;
+
+  clib_spinlock_lock_if_init (&pm->sessions_lock);
+  if (!pool_is_free_index (pm->sessions, ps_index))
+    {
+      proxy_session_t *ps = proxy_session_get (ps_index);
+      if ((ps->flags & PROXY_SESSION_F_PO_DRAIN_CLOSE_PENDING) &&
+	  ps->po.session_handle != SESSION_INVALID_HANDLE &&
+	  session_thread_from_handle (ps->po.session_handle) == vlib_get_thread_index ())
+	{
+	  ps->flags &= ~PROXY_SESSION_F_PO_DRAIN_CLOSE_PENDING;
+	  proxy_session_close_po (ps);
+	}
+    }
+  clib_spinlock_unlock_if_init (&pm->sessions_lock);
+}
+
+static void
+proxy_drain_close_po (proxy_session_t *ps)
+{
+  if (ps->po_disconnected)
+    return;
+
+  clib_thread_index_t thread_index = session_thread_from_handle (ps->po.session_handle);
+  if (thread_index == vlib_get_thread_index ())
+    {
+      proxy_session_close_po (ps);
+      return;
+    }
+
+  /* The retired client session remains allocated until the proxy closes it. */
+  ps->po_disconnected = 1;
+  ps->flags |= PROXY_SESSION_F_PO_DRAIN_CLOSE_PENDING;
+  session_send_rpc_evt_to_thread_force (thread_index, proxy_drain_close_po_rpc,
+					uword_to_pointer (ps->ps_index, void *));
 }
 
 static void
@@ -257,6 +312,12 @@ proxy_try_close_session (session_t *s, int is_active_open)
 
   if (is_active_open)
     {
+      if (ps->flags & PROXY_SESSION_F_AO_RESET_AFTER_DRAIN)
+	{
+	  /* A backend FIN can arrive while it is still receiving the upload. */
+	  clib_spinlock_unlock_if_init (&pm->sessions_lock);
+	  return;
+	}
       if (ps->po.is_http && !ps->po_disconnected)
 	{
 	  transport_proto_t ao_tp;
@@ -326,7 +387,117 @@ proxy_do_reset_rpc (void *handlep)
 }
 
 static void
-proxy_reset_session (session_t *s, int is_active_open)
+proxy_finish_ao_drain (session_t *s, proxy_session_side_ctx_t *sc)
+{
+  proxy_main_t *pm = &proxy_main;
+  proxy_session_t *ps;
+
+  proxy_drain_timer_stop (proxy_worker_get (s->thread_index), sc);
+  sc->state = PROXY_SC_S_CLOSED;
+  clib_spinlock_lock_if_init (&pm->sessions_lock);
+  ps = proxy_session_get (sc->ps_index);
+  ps->flags &= ~PROXY_SESSION_F_AO_RESET_AFTER_DRAIN;
+  if (!ps->ao_disconnected)
+    {
+      session_reset (s);
+      ps->ao_disconnected = 1;
+    }
+  proxy_drain_close_po (ps);
+  clib_spinlock_unlock_if_init (&pm->sessions_lock);
+}
+
+static bool
+proxy_try_finish_ao_drain (session_t *s, proxy_session_side_ctx_t *sc)
+{
+  if (s->session_state >= SESSION_STATE_TRANSPORT_CLOSED || (s->flags & SESSION_F_APP_CLOSED) ||
+      svm_fifo_is_empty_cons (s->tx_fifo))
+    {
+      proxy_finish_ao_drain (s, sc);
+      return true;
+    }
+
+  /* TCP dequeues the shared upload FIFO as the backend ACKs it. */
+  svm_fifo_reset_has_deq_ntf (s->tx_fifo);
+  svm_fifo_add_want_deq_ntf (s->tx_fifo, SVM_FIFO_WANT_DEQ_NOTIF_IF_EMPTY);
+  return false;
+}
+
+static void
+proxy_start_ao_reset_rpc (void *arg)
+{
+  u32 ps_index = pointer_to_uword (arg);
+  proxy_main_t *pm = &proxy_main;
+  clib_thread_index_t thread_index = vlib_get_thread_index ();
+  session_t *s = 0;
+
+  clib_spinlock_lock_if_init (&pm->sessions_lock);
+  if (!pool_is_free_index (pm->sessions, ps_index))
+    {
+      proxy_session_t *ps = proxy_session_get (ps_index);
+      if ((ps->flags & PROXY_SESSION_F_AO_RESET_AFTER_DRAIN) && !ps->ao_disconnected &&
+	  ps->ao.session_handle != SESSION_INVALID_HANDLE &&
+	  session_thread_from_handle (ps->ao.session_handle) == thread_index)
+	s = session_get_from_handle (ps->ao.session_handle);
+    }
+  clib_spinlock_unlock_if_init (&pm->sessions_lock);
+
+  if (!s)
+    return;
+
+  proxy_worker_t *wrk = proxy_worker_get (thread_index);
+  proxy_session_side_ctx_t *sc = proxy_session_side_ctx_get (wrk, s->opaque);
+  if (sc->state == PROXY_SC_S_DRAINING || proxy_try_finish_ao_drain (s, sc))
+    return;
+  sc->state = PROXY_SC_S_DRAINING;
+
+  /* Every drain gets the same grace period, so insertion order is deadline order. */
+  vlib_main_t *vm = vlib_get_main ();
+  proxy_drain_timer_t *timer;
+  clib_llist_get (wrk->drain_timers, timer);
+  timer->deadline = vlib_time_now (vm) + PROXY_DRAIN_TIMEOUT;
+  timer->session_index = s->session_index;
+  sc->drain_timer_index = clib_llist_entry_index (wrk->drain_timers, timer);
+  clib_llist_add_tail (wrk->drain_timers, link, timer,
+		       clib_llist_elt (wrk->drain_timers, wrk->drain_head));
+  if (!vlib_node_is_scheduled (vm, proxy_drain_node.index))
+    vlib_node_schedule (vm, proxy_drain_node.index, PROXY_DRAIN_TIMEOUT);
+
+  if (svm_fifo_set_event (s->tx_fifo))
+    session_program_tx_io_evt (session_handle (s), SESSION_IO_EVT_TX);
+}
+
+static uword
+proxy_drain_node_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame)
+{
+  proxy_worker_t *wrk = proxy_worker_get (vm->thread_index);
+  proxy_drain_timer_t *head = clib_llist_elt (wrk->drain_timers, wrk->drain_head);
+  f64 now = vlib_time_now (vm);
+  while (!clib_llist_is_empty (wrk->drain_timers, link, head))
+    {
+      proxy_drain_timer_t *timer = clib_llist_next (wrk->drain_timers, link, head);
+      if (timer->deadline > now)
+	{
+	  vlib_node_schedule (vm, node->node_index, timer->deadline - now);
+	  break;
+	}
+
+      /* Session cleanup unlinks the timer before freeing the session index. */
+      session_t *s = session_get (timer->session_index, vm->thread_index);
+      proxy_finish_ao_drain (s, proxy_session_side_ctx_get (wrk, s->opaque));
+    }
+
+  return 0;
+}
+
+VLIB_REGISTER_NODE (proxy_drain_node, static) = {
+  .function = proxy_drain_node_fn,
+  .name = "proxy-drain",
+  .type = VLIB_NODE_TYPE_SCHED,
+  .state = VLIB_NODE_STATE_INTERRUPT,
+};
+
+static void
+proxy_reset_session (session_t *s, int is_active_open, bool drain)
 {
   proxy_main_t *pm = &proxy_main;
   proxy_session_side_ctx_t *sc;
@@ -345,9 +516,17 @@ proxy_reset_session (session_t *s, int is_active_open)
 
   if (is_active_open)
     {
+      bool was_draining = ps->flags & PROXY_SESSION_F_AO_RESET_AFTER_DRAIN;
+      ps->flags &= ~PROXY_SESSION_F_AO_RESET_AFTER_DRAIN;
       proxy_session_close_ao (ps);
 
-      if (!ps->po_disconnected)
+      if (was_draining)
+	{
+	  proxy_drain_timer_stop (wrk, sc);
+	  sc->state = PROXY_SC_S_CLOSED;
+	  proxy_drain_close_po (ps);
+	}
+      else if (!ps->po_disconnected)
 	{
 	  ASSERT (ps->po.session_handle != SESSION_INVALID_HANDLE);
 	  session_send_rpc_evt_to_thread_force (
@@ -355,6 +534,19 @@ proxy_reset_session (session_t *s, int is_active_open)
 	    proxy_do_reset_rpc,
 	    uword_to_pointer (ps->po.session_handle, void *));
 	  ps->po_disconnected = 1;
+	}
+    }
+  else if (drain && !ps->po_disconnected && !ps->ao_disconnected &&
+	   ps->ao.session_handle != SESSION_INVALID_HANDLE && !ps->active_open_establishing &&
+	   session_get_transport_proto (session_get_from_handle (ps->ao.session_handle)) ==
+	     TRANSPORT_PROTO_TCP)
+    {
+      if (!(ps->flags & PROXY_SESSION_F_AO_RESET_AFTER_DRAIN))
+	{
+	  ps->flags |= PROXY_SESSION_F_AO_RESET_AFTER_DRAIN;
+	  session_send_rpc_evt_to_thread_force (session_thread_from_handle (ps->ao.session_handle),
+						proxy_start_ao_reset_rpc,
+						uword_to_pointer (ps->ps_index, void *));
 	}
     }
   else
@@ -394,11 +586,15 @@ proxy_try_side_ctx_cleanup (session_t *s)
 
   ps = proxy_session_get (sc->ps_index);
 
-  if (!ps->po_disconnected)
-    proxy_session_close_po (ps);
-
-  if (!ps->ao_disconnected)
-    proxy_session_close_ao (ps);
+  /* The client transport has retired. Keep the sessions until the backend
+   * finishes reading the shared upload FIFO or closes. */
+  if (!(ps->flags & PROXY_SESSION_F_AO_RESET_AFTER_DRAIN))
+    {
+      if (!ps->po_disconnected)
+	proxy_session_close_po (ps);
+      if (!ps->ao_disconnected)
+	proxy_session_close_ao (ps);
+    }
 
   clib_spinlock_unlock_if_init (&pm->sessions_lock);
 }
@@ -556,16 +752,34 @@ proxy_accept_callback (session_t * s)
   return 0;
 }
 
+static bool
+proxy_http_tunnel_reset (session_t *s)
+{
+  if (session_get_transport_proto (s) != TRANSPORT_PROTO_HTTP)
+    return false;
+
+  /* HTTP/3 parent sessions have a separate cleanup path. */
+  if (http_session_get_version (s) == HTTP_VERSION_3 && !(s->flags & SESSION_F_STREAM))
+    return false;
+
+  return session_get_transport (s)->flags & TRANSPORT_CONNECTION_F_ERROR;
+}
+
 static void
 proxy_disconnect_callback (session_t * s)
 {
+  /* A peer FIN can queue a disconnect just before a reset retires the
+   * tunnel. The transport-closed callback will handle that reset. */
+  if (proxy_http_tunnel_reset (s))
+    return;
+
   proxy_try_close_session (s, 0 /* is_active_open */ );
 }
 
 static void
 proxy_reset_callback (session_t * s)
 {
-  proxy_reset_session (s, 0 /* is_active_open */);
+  proxy_reset_session (s, 0 /* is_active_open */, proxy_http_tunnel_reset (s));
 }
 
 static int
@@ -902,6 +1116,13 @@ proxy_transport_closed_callback (session_t *s)
   proxy_worker_t *wrk;
   proxy_session_t *ps;
 
+  if (proxy_http_tunnel_reset (s))
+    {
+      if (!(s->flags & SESSION_F_APP_CLOSED))
+	proxy_reset_session (s, 0 /* is_active_open */, true);
+      return;
+    }
+
   wrk = proxy_worker_get (s->thread_index);
   sc = proxy_session_side_ctx_get (wrk, s->opaque);
 
@@ -1222,7 +1443,7 @@ active_open_migrate_callback (session_t *s, session_handle_t new_sh)
 static void
 active_open_reset_callback (session_t * s)
 {
-  proxy_reset_session (s, 1 /* is_active_open */);
+  proxy_reset_session (s, 1 /* is_active_open */, false);
 }
 
 static int
@@ -1240,10 +1461,17 @@ active_open_disconnect_callback (session_t * s)
 static int
 active_open_rx_callback (session_t *s)
 {
+  proxy_worker_t *wrk;
+  proxy_session_side_ctx_t *sc;
   svm_fifo_t *proxy_tx_fifo;
 
   if (s->flags & SESSION_F_APP_CLOSED)
     return -1;
+
+  wrk = proxy_worker_get (s->thread_index);
+  sc = proxy_session_side_ctx_get (wrk, s->opaque);
+  if (sc->state == PROXY_SC_S_DRAINING)
+    return 0;
 
   proxy_tx_fifo = s->rx_fifo;
 
@@ -1267,15 +1495,22 @@ active_open_tx_callback (session_t * ao_s)
   proxy_worker_t *wrk;
   u32 min_free;
 
+  wrk = proxy_worker_get (ao_s->thread_index);
+  sc = proxy_session_side_ctx_get (wrk, ao_s->opaque);
+  if (sc->state == PROXY_SC_S_DRAINING)
+    {
+      proxy_try_finish_ao_drain (ao_s, sc);
+      return 0;
+    }
+  if (ao_s->flags & SESSION_F_APP_CLOSED)
+    return 0;
+
   min_free = clib_min (svm_fifo_size (ao_s->tx_fifo) >> 3, 128 << 10);
   if (svm_fifo_max_enqueue (ao_s->tx_fifo) < min_free)
     {
       svm_fifo_add_want_deq_ntf (ao_s->tx_fifo, SVM_FIFO_WANT_DEQ_NOTIF);
       return 0;
     }
-
-  wrk = proxy_worker_get (ao_s->thread_index);
-  sc = proxy_session_side_ctx_get (wrk, ao_s->opaque);
 
   if (sc->state < PROXY_SC_S_ESTABLISHED)
     return 0;
@@ -1317,6 +1552,12 @@ active_open_transport_closed_callback (session_t *s)
 
   wrk = proxy_worker_get (s->thread_index);
   sc = proxy_session_side_ctx_get (wrk, s->opaque);
+
+  if (sc->state == PROXY_SC_S_DRAINING)
+    {
+      proxy_finish_ao_drain (s, sc);
+      return;
+    }
 
   PROXY_DBG ("[%u] ps %u ao transport closed", s->thread_index, sc->ps_index);
 
@@ -1593,6 +1834,9 @@ proxy_server_create (vlib_main_t * vm)
     vec_validate (pm->rx_buf[i], pm->rcv_buffer_size);
 
   vec_validate (pm->workers, vlib_num_workers ());
+  proxy_worker_t *wrk;
+  vec_foreach (wrk, pm->workers)
+    wrk->drain_head = clib_llist_make_head (wrk->drain_timers, link);
 
   pm->ckpair_index = proxy_server_add_ckpair (NULL, NULL);
 

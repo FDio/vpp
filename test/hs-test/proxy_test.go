@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	. "fd.io/hs-test/infra"
@@ -38,7 +39,12 @@ func init() {
 		VppConnectProxyGetTest, VppConnectProxyPutTest, VppHttpsConnectProxyGetTest, VppH2ConnectProxyGetTest,
 		VppH2ConnectProxyPutTest, VppConnectProxyStressTest, VppConnectProxyHttp1FinDrainTcpTest,
 		VppHttpsConnectProxyHttp1FinDrainTcpTest, VppConnectProxyHttp1ClientFinDrainTcpTest,
-		VppHttpsConnectProxyHttp1ClientEofDrainTest)
+		VppHttpsConnectProxyHttp1ClientEofDrainTest, VppConnectProxyHttp1CancelDrainTest,
+		VppHttpsConnectProxyHttp1CancelDrainTest, VppConnectProxyHttp1CancelCleanupTest,
+		VppConnectProxyHttp2CancelDrainTest, VppConnectProxyHttp2ResetAfterEndStreamTest,
+		VppConnectProxyHttp2CancelCleanupTest, VppConnectProxyHttp2CancelDrainTimeoutTest,
+		VppConnectProxyHttp3CancelDrainTest, VppConnectProxyHttp3StopSendingDrainTest,
+		VppConnectProxyHttp3CancelCleanupTest)
 	RegisterVppProxyMWTests(VppProxyHttpGetTcpMWTest, VppProxyHttpGetTcpStartupConfigMWTest, VppProxyHttpPutTcpMWTest, VppProxyTcpIperfMWTest,
 		VppProxyUdpIperfMWTest, VppConnectProxyStressMWTest, VppConnectProxyConnectionFailedMWTest,
 		VppConnectProxyHttp3StopSendingAfterFinMWTest)
@@ -76,6 +82,11 @@ func init() {
 	tcpConfig.NewStanza("tcp").Append("closewait-time 60").Append("timewait-time 5").Close()
 	SetVppProxyTestStartupConfig(tcpConfig, VppConnectProxyHttp1FinDrainTcpTest, VppHttpsConnectProxyHttp1FinDrainTcpTest,
 		VppConnectProxyHttp1ClientFinDrainTcpTest, VppHttpsConnectProxyHttp1ClientEofDrainTest)
+	var h2ResetConfig Stanza
+	h2ResetConfig.NewStanza("http").NewStanza("http2").Append("initial-window-size 327680").Close().Close()
+	SetVppProxyTestStartupConfig(h2ResetConfig, VppConnectProxyHttp2CancelDrainTest,
+		VppConnectProxyHttp2ResetAfterEndStreamTest, VppConnectProxyHttp2CancelCleanupTest,
+		VppConnectProxyHttp2CancelDrainTimeoutTest)
 }
 
 func VppProxyHttpGetTcpMWTest(s *VppProxySuite) {
@@ -271,6 +282,207 @@ func VppH2ConnectProxyPutTest(s *VppProxySuite) {
 	_, log := s.CurlUploadResourceViaTunnel(targetUri, proxyUri, CurlContainerTestFile, "--proxy-http2")
 	// ALPN result check
 	AssertContains(log, "CONNECT: 'h2' negotiated")
+}
+
+func VppConnectProxyHttp2CancelDrainTest(s *VppProxySuite) {
+	vppConnectProxyHttp2Reset(s, http2.ErrCodeCancel, false, proxyResetBackendDrain)
+}
+
+func VppConnectProxyHttp2ResetAfterEndStreamTest(s *VppProxySuite) {
+	vppConnectProxyHttp2Reset(s, http2.ErrCodeConnect, true, proxyResetBackendDrain)
+}
+
+func VppConnectProxyHttp2CancelCleanupTest(s *VppProxySuite) {
+	vppConnectProxyHttp2Reset(s, http2.ErrCodeInternal, false, proxyResetBackendClose)
+}
+
+func VppConnectProxyHttp2CancelDrainTimeoutTest(s *VppProxySuite) {
+	vppConnectProxyHttp2Reset(s, http2.ErrCodeCancel, false, proxyResetBackendStall)
+}
+
+func proxyActiveFifos(vpp *VppInstance) int {
+	total := 0
+	for _, line := range strings.Split(vpp.Vppctl("show segment-manager segments"), "\n") {
+		if _, count, found := strings.Cut(line, "active fifos:"); found {
+			value, err := strconv.Atoi(strings.TrimSpace(count))
+			AssertNil(err)
+			total += value
+		}
+	}
+	return total
+}
+
+type proxyResetBackendAction int
+
+const (
+	proxyResetBackendDrain proxyResetBackendAction = iota
+	proxyResetBackendClose
+	proxyResetBackendStall
+)
+
+func connectProxyResetPayload() []byte {
+	// Fit the advertised HTTP/2 window and exceed the blocked TCP receive window.
+	payload := make([]byte, 256<<10)
+	rand.New(rand.NewSource(1)).Read(payload)
+	return payload
+}
+
+func runConnectProxyResetBackend(targetAddr string, timeout time.Duration, payload []byte, action proxyResetBackendAction) (
+	backendReady <-chan struct{}, releaseBackend chan<- struct{}, serverDone <-chan error, stopServer func(),
+) {
+	ready, release := make(chan struct{}), make(chan struct{})
+	serverDone, serverReady, stopServer := runFinDrainTcpServer(targetAddr, timeout, func(ctx context.Context, conn *net.TCPConn) error {
+		if err := conn.SetReadBuffer(16 << 10); err != nil {
+			return err
+		}
+		close(ready)
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		switch action {
+		case proxyResetBackendClose:
+			return conn.SetLinger(0)
+		case proxyResetBackendDrain:
+			if err := conn.SetReadBuffer(1 << 20); err != nil {
+				return err
+			}
+		}
+		if err := conn.SetReadDeadline(time.Now().Add(timeout)); err != nil {
+			return err
+		}
+		got, err := io.ReadAll(conn)
+		if action == proxyResetBackendStall {
+			if len(got) >= len(payload) || !bytes.HasPrefix(payload, got) {
+				return fmt.Errorf("stalled backend received %d bytes, expected a prefix shorter than %d bytes", len(got), len(payload))
+			}
+		} else if !bytes.Equal(payload, got) {
+			return fmt.Errorf("backend received %d bytes, expected %d in order (read error %v)", len(got), len(payload), err)
+		}
+		if !errors.Is(err, syscall.ECONNRESET) {
+			return fmt.Errorf("backend read ended with %v, expected a TCP reset", err)
+		}
+		return nil
+	})
+	<-serverReady
+	return ready, release, serverDone, stopServer
+}
+
+func connectProxyBackendEstablished(targetAddr string) string {
+	return `(?m)^\[[0-9]+:[0-9]+\]\[T\][^\r\n]*->` + regexp.QuoteMeta(targetAddr) + `[ \t]+ESTABLISHED`
+}
+
+const connectProxyBackendUploadDetails = `\r?\n[^\r\n]*\r?\n[ \t]+snd_una ([0-9]+)[^\r\n]*\r?\n(?:[ \t][^\r\n]*\r?\n|\r?\n)*?[ \t]+Tx fifo: cursize `
+
+func waitForConnectProxyAcceptedUpload(vpp *VppInstance, backend string, size int, timeout time.Duration) {
+	// The backend ACK position includes its SYN. The remaining accepted bytes
+	// are still in the backend TX FIFO, which is also the HTTP app RX FIFO.
+	backendUpload := regexp.MustCompile(backend + connectProxyBackendUploadDetails + `([0-9]+) `)
+	EventuallyWithOffset(1, func() int {
+		match := backendUpload.FindStringSubmatch(vpp.Vppctl("show session verbose 2"))
+		if len(match) == 0 || match[2] == "0" {
+			return 0
+		}
+		acked, err := strconv.Atoi(match[1])
+		AssertNil(err)
+		queued, err := strconv.Atoi(match[2])
+		AssertNil(err)
+		return acked - 1 + queued
+	}, timeout, 100*time.Millisecond).Should(Equal(size), "HTTP must accept the full upload before reset with data still queued")
+}
+
+func vppConnectProxyHttp2Reset(s *VppProxySuite, code http2.ErrCode, endStream bool, action proxyResetBackendAction) {
+	const timeout = 15 * time.Second
+	vpp := s.Containers.VppProxy.VppInstance
+	proxyAddr := net.JoinHostPort(s.VppProxyAddr(), fmt.Sprint(s.Ports.Proxy))
+	targetAddr := net.JoinHostPort(s.ServerAddr(), fmt.Sprint(s.Ports.Server))
+	Log(vpp.Vppctl("test proxy server fifo-size 512k max-fifo-size 512k server-uri https://%s", proxyAddr))
+	sessionBaseline, fifoBaseline := vpp.Vppctl("show session"), proxyActiveFifos(vpp)
+
+	payload := connectProxyResetPayload()
+	backendReady, releaseBackend, serverDone, stopServer := runConnectProxyResetBackend(targetAddr, timeout, payload, action)
+	defer stopServer()
+
+	raw, err := net.DialTimeout("tcp", proxyAddr, timeout)
+	AssertNil(err)
+	defer raw.Close()
+	tcp := raw.(*net.TCPConn)
+	AssertNil(tcp.SetLinger(0))
+	conn := tls.Client(tcp, &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"h2"}})
+	peer := http2RxHandshake(conn)
+	AssertEqual("h2", conn.ConnectionState().NegotiatedProtocol)
+	AssertNil(conn.SetDeadline(time.Now().Add(timeout)))
+	AssertNil(peer.headers(1, []hpack.HeaderField{
+		{Name: ":method", Value: "CONNECT"}, {Name: ":authority", Value: targetAddr},
+	}, false, false))
+	for {
+		frame, err := peer.framer.ReadFrame()
+		AssertNil(err)
+		if headers, ok := frame.(*http2.MetaHeadersFrame); ok {
+			AssertEqual(uint32(1), headers.StreamID)
+			AssertEqual("200", headers.PseudoValue("status"))
+			AssertEqual(false, headers.StreamEnded())
+			break
+		}
+		_, err = peer.control(frame)
+		AssertNil(err)
+	}
+	select {
+	case <-backendReady:
+	case err := <-serverDone:
+		AssertFail(fmt.Sprintf("TCP backend setup failed: %v", err))
+	case <-time.After(timeout):
+		AssertFail("timed out waiting for the TCP backend")
+	}
+	AssertNil(conn.SetDeadline(time.Now().Add(timeout)))
+	AssertNil(peer.data(1, payload, false, 0))
+	backend := connectProxyBackendEstablished(targetAddr)
+	waitForConnectProxyAcceptedUpload(vpp, backend, len(payload), timeout)
+
+	tunnel := `(?m)\[H2\] stream_id 1[ \t]`
+	queuedUpload := backend + `[ \t]+[0-9]+[ \t]+[1-9][0-9]*[ \t]*\r?$`
+	AssertNil(conn.SetDeadline(time.Now().Add(timeout)))
+	if endStream {
+		// Put both frames in one TLS write so the first END_STREAM queues its
+		// half-close notification before the reset can supersede it.
+		var batch bytes.Buffer
+		writer := http2.NewFramer(&batch, nil)
+		AssertNil(writer.WriteData(1, true, nil))
+		AssertNil(writer.WriteRSTStream(1, code))
+		_, err := conn.Write(batch.Bytes())
+		AssertNil(err)
+	} else {
+		AssertNil(peer.framer.WriteRSTStream(1, code))
+	}
+	Eventually(func() string { return vpp.Vppctl("show session verbose 1") }, timeout, 100*time.Millisecond).
+		Should(And(Not(MatchRegexp(tunnel)), MatchRegexp(queuedUpload)), "the HTTP/2 stream must retire while the backend still has queued bytes")
+
+	if action == proxyResetBackendStall {
+		// Keep the backend socket open without reading until VPP releases the
+		// stalled connection. Only then read the buffered data and reset.
+		backend := `(?m)\[T\][^\n]*->` + regexp.QuoteMeta(targetAddr) + `[ \t]`
+		Eventually(func() string { return vpp.Vppctl("show session verbose 1") }, timeout, 100*time.Millisecond).
+			Should(And(Not(ContainSubstring("Verbose output suppressed")), Not(MatchRegexp(backend))),
+				"the proxy must reset the stalled backend while it still isn't reading")
+	}
+	close(releaseBackend)
+	select {
+	case err := <-serverDone:
+		AssertNil(err, "TCP backend result")
+	case <-time.After(timeout):
+		AssertFail("timed out waiting for the TCP backend result")
+	}
+	AssertNil(conn.SetDeadline(time.Now().Add(timeout)))
+	AssertNil(peer.headers(3, http2RxRequest(proxyAddr, "GET"), true, false))
+	_, status, err := peer.response(3)
+	AssertNil(err, "a sibling stream must still work")
+	AssertEqual("400", status)
+	AssertNil(raw.Close())
+	Eventually(func() string { return vpp.Vppctl("show session") }, timeout, 100*time.Millisecond).
+		Should(Equal(sessionBaseline), "only the original listeners should remain")
+	Eventually(func() int { return proxyActiveFifos(vpp) }, timeout, 100*time.Millisecond).
+		Should(Equal(fifoBaseline), "all tunnel FIFOs must be released")
 }
 
 func vppConnectProxyStressLoad(s *VppProxySuite, proxyPort string) {
@@ -2195,6 +2407,83 @@ func VppHttpsConnectProxyHttp1ClientEofDrainTest(s *VppProxySuite) {
 	vppConnectProxyHttp1ClientDrain(s, true)
 }
 
+func VppConnectProxyHttp1CancelDrainTest(s *VppProxySuite) {
+	vppConnectProxyHttp1Reset(s, false, proxyResetBackendDrain)
+}
+
+func VppHttpsConnectProxyHttp1CancelDrainTest(s *VppProxySuite) {
+	vppConnectProxyHttp1Reset(s, true, proxyResetBackendDrain)
+}
+
+func VppConnectProxyHttp1CancelCleanupTest(s *VppProxySuite) {
+	vppConnectProxyHttp1Reset(s, false, proxyResetBackendClose)
+}
+
+func vppConnectProxyHttp1Reset(s *VppProxySuite, useTLS bool, action proxyResetBackendAction) {
+	const timeout = 15 * time.Second
+	vpp := s.Containers.VppProxy.VppInstance
+	proxyAddr := net.JoinHostPort(s.VppProxyAddr(), fmt.Sprint(s.Ports.Proxy))
+	targetAddr := net.JoinHostPort(s.ServerAddr(), fmt.Sprint(s.Ports.Server))
+	scheme := "http"
+	if useTLS {
+		scheme = "https"
+	}
+	Log(vpp.Vppctl("test proxy server fifo-size 512k max-fifo-size 512k server-uri %s://%s", scheme, proxyAddr))
+	sessionBaseline, fifoBaseline := vpp.Vppctl("show session"), proxyActiveFifos(vpp)
+
+	payload := connectProxyResetPayload()
+	backendReady, releaseBackend, serverDone, stopServer := runConnectProxyResetBackend(targetAddr, timeout, payload, action)
+	defer stopServer()
+
+	raw, err := net.DialTimeout("tcp", proxyAddr, timeout)
+	AssertNil(err)
+	tcp := raw.(*net.TCPConn)
+	defer tcp.Close()
+	AssertNil(tcp.SetDeadline(time.Now().Add(timeout)))
+	var conn net.Conn = tcp
+	if useTLS {
+		conn = tls.Client(tcp, &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"http/1.1"}})
+	}
+	_, err = fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", targetAddr, targetAddr)
+	AssertNil(err)
+	response, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
+	AssertNil(err)
+	AssertEqual("HTTP/1.1", response.Proto)
+	AssertEqual(http.StatusOK, response.StatusCode)
+	select {
+	case <-backendReady:
+	case err := <-serverDone:
+		AssertFail(fmt.Sprintf("TCP backend setup failed: %v", err))
+	case <-time.After(timeout):
+		AssertFail("timed out waiting for the TCP backend")
+	}
+	AssertNil(conn.SetWriteDeadline(time.Now().Add(timeout)))
+	_, err = io.Copy(conn, bytes.NewReader(payload))
+	AssertNil(err)
+
+	backend := connectProxyBackendEstablished(targetAddr)
+	waitForConnectProxyAcceptedUpload(vpp, backend, len(payload), timeout)
+
+	clientTransport := `(?m)\[T\][^\r\n]*->` + regexp.QuoteMeta(tcp.LocalAddr().String()) + `[ \t]`
+	AssertNil(tcp.SetLinger(0))
+	AssertNil(tcp.Close(), "reset the underlying TCP connection")
+	queuedUpload := backend + `[ \t]+[0-9]+[ \t]+[1-9][0-9]*[ \t]*\r?$`
+	Eventually(func() string { return vpp.Vppctl("show session verbose 1") }, timeout, 100*time.Millisecond).
+		Should(And(Not(MatchRegexp(clientTransport)), Not(ContainSubstring("[H1]")), MatchRegexp(queuedUpload)),
+			"the client transport and tunnel must retire while the backend still has queued bytes")
+	close(releaseBackend)
+	select {
+	case err := <-serverDone:
+		AssertNil(err, "TCP backend result")
+	case <-time.After(timeout):
+		AssertFail("timed out waiting for the TCP backend result")
+	}
+	Eventually(func() string { return vpp.Vppctl("show session") }, timeout, 100*time.Millisecond).
+		Should(Equal(sessionBaseline), "only the original listeners should remain")
+	Eventually(func() int { return proxyActiveFifos(vpp) }, timeout, 100*time.Millisecond).
+		Should(Equal(fifoBaseline), "all tunnel FIFOs must be released")
+}
+
 func vppConnectProxyHttp1ClientDrain(s *VppProxySuite, useTLS bool) {
 	const timeout = 30 * time.Second
 	vpp := s.Containers.VppProxy.VppInstance
@@ -2381,6 +2670,123 @@ func vppConnectProxyHttp1FinDrain(s *VppProxySuite, useTLS bool) {
 	}
 	Eventually(func() string { return vpp.Vppctl("show session") }, timeout, 100*time.Millisecond).
 		Should(Equal(listenerSessions), "only the proxy listeners should remain")
+}
+
+func VppConnectProxyHttp3CancelDrainTest(s *VppProxySuite) {
+	vppConnectProxyHttp3Reset(s, false, proxyResetBackendDrain)
+}
+
+func VppConnectProxyHttp3StopSendingDrainTest(s *VppProxySuite) {
+	vppConnectProxyHttp3Reset(s, true, proxyResetBackendDrain)
+}
+
+func VppConnectProxyHttp3CancelCleanupTest(s *VppProxySuite) {
+	vppConnectProxyHttp3Reset(s, false, proxyResetBackendClose)
+}
+
+func vppConnectProxyHttp3Reset(s *VppProxySuite, stopSending bool, action proxyResetBackendAction) {
+	const timeout = 15 * time.Second
+	vpp := s.Containers.VppProxy.VppInstance
+	proxyAddr := net.JoinHostPort(s.VppProxyAddr(), fmt.Sprint(s.Ports.Proxy))
+	targetAddr := net.JoinHostPort(s.ServerAddr(), fmt.Sprint(s.Ports.Server))
+	Log(vpp.Vppctl("test proxy server fifo-size 512k max-fifo-size 512k server-uri https://%s http3", proxyAddr))
+	checkCleanup := quicCleanupCheck(timeout, vpp)
+	sessionBaseline, fifoBaseline := vpp.Vppctl("show session"), proxyActiveFifos(vpp)
+	payload := connectProxyResetPayload()
+	backendReady, releaseBackend, serverDone, stopServer := runConnectProxyResetBackend(targetAddr, timeout, payload, action)
+	defer stopServer()
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	conn, err := quic.DialAddr(ctx, proxyAddr,
+		&tls.Config{InsecureSkipVerify: true, NextProtos: []string{"h3"}}, nil)
+	cancel()
+	AssertNil(err)
+	defer conn.CloseWithError(0, "")
+	client := (&http3.Transport{}).NewClientConn(conn)
+	ctx, cancel = context.WithTimeout(context.Background(), timeout)
+	stream, err := client.OpenRequestStream(ctx)
+	defer cancel()
+	AssertNil(err)
+	AssertNil(stream.SetDeadline(time.Now().Add(timeout)))
+	req, err := http.NewRequest(http.MethodConnect, "https://"+targetAddr, nil)
+	AssertNil(err)
+	AssertNil(stream.SendRequestHeader(req))
+	resp, err := stream.ReadResponse()
+	AssertNil(err)
+	AssertHttpStatus(resp, http.StatusOK)
+	select {
+	case <-backendReady:
+	case err := <-serverDone:
+		AssertFail(fmt.Sprintf("TCP backend setup failed: %v", err))
+	case <-time.After(timeout):
+		AssertFail("timed out waiting for the TCP backend")
+	}
+	AssertNil(stream.SetWriteDeadline(time.Now().Add(timeout)))
+	n, err := stream.Write(payload)
+	AssertNil(err)
+	AssertEqual(len(payload), n)
+	backend := connectProxyBackendEstablished(targetAddr)
+	waitForConnectProxyAcceptedUpload(vpp, backend, len(payload), timeout)
+
+	if stopSending {
+		stream.CancelRead(quic.StreamErrorCode(http3.ErrCodeRequestCanceled))
+	} else {
+		stream.CancelWrite(quic.StreamErrorCode(http3.ErrCodeRequestCanceled))
+	}
+	queuedUpload := backend + connectProxyBackendUploadDetails + `[1-9][0-9]* `
+	Eventually(func() string { return vpp.Vppctl("show session verbose 2") }, timeout, 100*time.Millisecond).
+		Should(And(
+			Not(ContainSubstring("Verbose output suppressed")),
+			WithTransform(http3QuicStreamSession(stream.StreamID()), BeEmpty()),
+			WithTransform(func(output string) int { return strings.Count(output, "[H3]") }, Equal(1)),
+			MatchRegexp(queuedUpload),
+		), "the HTTP/3 request and QUIC stream must retire while the backend still has queued bytes")
+	close(releaseBackend)
+
+	if stopSending {
+		stopCtx, cancelStop := context.WithTimeout(stream.Context(), timeout)
+		defer cancelStop()
+		<-stopCtx.Done()
+		AssertMatchError(context.Cause(stopCtx), &quic.StreamError{
+			StreamID:  stream.StreamID(),
+			ErrorCode: quic.StreamErrorCode(http3.ErrCodeRequestCanceled),
+			Remote:    true,
+		}, "expected STOP_SENDING with H3_REQUEST_CANCELLED")
+	} else {
+		AssertNil(stream.SetReadDeadline(time.Now().Add(timeout)))
+		_, err = stream.Read(make([]byte, 1))
+		var streamErr *quic.StreamError
+		Expect(errors.As(err, &streamErr)).To(BeTrue(), "the proxy must reset the response, got %v", err)
+		AssertEqual(true, streamErr.Remote)
+		AssertEqual(stream.StreamID(), streamErr.StreamID)
+	}
+
+	ctx, cancelSibling := context.WithTimeout(context.Background(), timeout)
+	defer cancelSibling()
+	sibling, err := client.OpenRequestStream(ctx)
+	AssertNil(err)
+	AssertNil(sibling.SetDeadline(time.Now().Add(timeout)))
+	req, err = http.NewRequest(http.MethodGet, "https://"+proxyAddr, nil)
+	AssertNil(err)
+	AssertNil(sibling.SendRequestHeader(req))
+	AssertNil(sibling.Close())
+	resp, err = sibling.ReadResponse()
+	AssertNil(err, "a sibling stream must still work")
+	AssertHttpStatus(resp, http.StatusBadRequest)
+	AssertNil(resp.Body.Close())
+
+	select {
+	case err := <-serverDone:
+		AssertNil(err, "TCP backend result")
+	case <-time.After(timeout):
+		AssertFail("timed out waiting for the TCP backend result")
+	}
+	AssertNil(conn.CloseWithError(0, ""))
+	checkCleanup()
+	Eventually(func() string { return vpp.Vppctl("show session") }, timeout, 100*time.Millisecond).
+		Should(Equal(sessionBaseline), "only the original listeners should remain")
+	Eventually(func() int { return proxyActiveFifos(vpp) }, timeout, 100*time.Millisecond).
+		Should(Equal(fifoBaseline), "all tunnel FIFOs must be released")
 }
 
 func VppConnectProxyHttp3StopSendingAfterFinMWTest(s *VppProxySuite) {

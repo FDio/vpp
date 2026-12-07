@@ -267,17 +267,6 @@ http2_req_set_stream_id (http_ctx_t *req, http_ctx_t *hc, u32 stream_id, u8 unse
   hash_set (hc->req_by_stream_id, stream_id, ((http_req_handle_t) req->hr_req_handle).req_index);
 }
 
-static void
-http2_req_free (transport_connection_t *tc)
-{
-  http_ctx_t *req = (http_ctx_t *) tc;
-
-  vec_free (req->headers);
-  vec_free (req->target);
-  http_buffer_free (&req->tx_buf);
-  http_ctx_free (req);
-}
-
 static inline void
 http2_conn_free_req (http_ctx_t *hc, http_ctx_t *req, clib_thread_index_t thread_index)
 {
@@ -299,9 +288,9 @@ http2_conn_free_req (http_ctx_t *hc, http_ctx_t *req, clib_thread_index_t thread
     }
   /* keep the transport valid until queued app notifications are handled */
   if (req->c_s_index != SESSION_INVALID_INDEX)
-    session_transport_delete_request (&req->connection, http2_req_free);
+    session_transport_delete_request (&req->connection, http_req_free);
   else
-    http2_req_free (&req->connection);
+    http_req_free (&req->connection);
 }
 
 static inline void
@@ -3253,10 +3242,7 @@ http2_handle_settings_frame (http_ctx_t *hc, http2_frame_header_t *fh)
 static http2_error_t
 http2_handle_rst_stream_frame (http_ctx_t *hc, http2_frame_header_t *fh)
 {
-  u8 *rx_buf;
-  http2_error_t rv;
   http_ctx_t *req;
-  u32 error_code;
 
   if (fh->length != HTTP2_RST_STREAM_LENGTH)
     {
@@ -3267,12 +3253,8 @@ http2_handle_rst_stream_frame (http_ctx_t *hc, http2_frame_header_t *fh)
   if (fh->stream_id == 0)
     return HTTP2_ERROR_PROTOCOL_ERROR;
 
-  rx_buf = http_get_rx_buf (hc);
-  http_io_ts_read (hc, rx_buf, fh->length, 0);
-
-  rv = http2_frame_read_rst_stream (&error_code, rx_buf, fh->length);
-  if (rv != HTTP2_ERROR_NO_ERROR)
-    return rv;
+  /* Any error code can cancel the stream. */
+  http_io_ts_drain (hc, fh->length);
 
   req = http2_conn_get_req (hc, fh->stream_id);
   if (!req)
@@ -3315,7 +3297,19 @@ http2_handle_rst_stream_frame (http_ctx_t *hc, http2_frame_header_t *fh)
   req->stream_state = HTTP2_STREAM_STATE_CLOSED;
   http_stats_stream_reset_by_peer_inc (hc->c_thread_index);
 
-  if (!(req->req_flags & HTTP_REQ_F_APP_CLOSED))
+  if ((hc->flags & HTTP_CONN_F_IS_SERVER) && http_req_is_tcp_tunnel (req))
+    {
+      session_t *as = session_get (req->c_s_index, req->c_thread_index);
+
+      if (!(as->flags & SESSION_F_APP_CLOSED))
+	{
+	  /* The application owns the queued tunnel bytes. The closed notification
+	   * carries the error if a preceding END_STREAM already notified it. */
+	  req->c_flags |= TRANSPORT_CONNECTION_F_ERROR;
+	  session_transport_reset_notify (&req->connection);
+	}
+    }
+  else if (!(req->req_flags & HTTP_REQ_F_APP_CLOSED))
     {
       http_io_as_drain_unread (req);
       session_transport_reset_notify (&req->connection);
