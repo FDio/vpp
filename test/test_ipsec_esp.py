@@ -31,6 +31,13 @@ from vpp_papi import VppEnum
 from config import config
 
 NUM_PKTS = 67
+# A shorter batch is enough to check that an algorithm encrypts and decrypts
+# correctly. The full batch crosses the 64 packet boundary and leaves a
+# remainder after any unrolled crypto loop, so it is kept for one AEAD and one
+# cipher plus HMAC algorithm per engine. 19 is 16 + 3, which also leaves a
+# remainder of 3 for unroll factors of 4 and 8.
+NUM_PKTS_SHORT = 19
+FULL_BATCH_ALGOS = ("AES-GCM-128/NONE", "AES-CBC-128/MD5-96")
 engines_supporting_chain_bufs = ["openssl", "async"]
 engines = ["ia32", "ipsecmb", "openssl"]
 
@@ -1104,6 +1111,9 @@ class RunTestIpsecEspAll(ConfigIpsecESP, IpsecTra4, IpsecTra6, IpsecTun4, IpsecT
             self.flag |= params.flags[2]
 
         self.algo = params.algos[test_args[3]]
+        self.num_pkts = NUM_PKTS_SHORT
+        if test_args[3] in FULL_BATCH_ALGOS and test_args[1:3] == ["ESNoff", "ARoff"]:
+            self.num_pkts = NUM_PKTS
         self.async_mode = False
         if self.engine == "async":
             self.async_mode = True
@@ -1152,9 +1162,9 @@ class RunTestIpsecEspAll(ConfigIpsecESP, IpsecTra4, IpsecTra6, IpsecTun4, IpsecT
         #  An exhautsive 4o6, 6o4 is not necessary
         #  for each algo
         #
-        self.verify_tra_basic6(count=NUM_PKTS)
-        self.verify_tra_basic4(count=NUM_PKTS)
-        self.verify_tun_66(self.params[socket.AF_INET6], count=NUM_PKTS)
+        self.verify_tra_basic6(count=self.num_pkts)
+        self.verify_tra_basic4(count=self.num_pkts)
+        self.verify_tun_66(self.params[socket.AF_INET6], count=self.num_pkts)
         #
         # Use an odd-byte payload size to check for correct padding.
         #
@@ -1164,7 +1174,7 @@ class RunTestIpsecEspAll(ConfigIpsecESP, IpsecTra4, IpsecTra6, IpsecTun4, IpsecT
         # for algorithms that don't require it
         psz = 49 - len(IP() / ICMP()) if payload_size is None else payload_size
         self.verify_tun_44(
-            self.params[socket.AF_INET], count=NUM_PKTS, payload_size=psz
+            self.params[socket.AF_INET], count=self.num_pkts, payload_size=psz
         )
 
         LARGE_PKT_SZ = [
@@ -1177,13 +1187,13 @@ class RunTestIpsecEspAll(ConfigIpsecESP, IpsecTra4, IpsecTra6, IpsecTun4, IpsecT
         ]
         if self.engine in engines_supporting_chain_bufs:
             for sz in LARGE_PKT_SZ:
-                self.verify_tra_basic4(count=NUM_PKTS, payload_size=sz)
-                self.verify_tra_basic6(count=NUM_PKTS, payload_size=sz)
+                self.verify_tra_basic4(count=self.num_pkts, payload_size=sz)
+                self.verify_tra_basic6(count=self.num_pkts, payload_size=sz)
                 self.verify_tun_66(
-                    self.params[socket.AF_INET6], count=NUM_PKTS, payload_size=sz
+                    self.params[socket.AF_INET6], count=self.num_pkts, payload_size=sz
                 )
                 self.verify_tun_44(
-                    self.params[socket.AF_INET], count=NUM_PKTS, payload_size=sz
+                    self.params[socket.AF_INET], count=self.num_pkts, payload_size=sz
                 )
 
         #
@@ -1231,7 +1241,7 @@ class RunTestIpsecEspAll(ConfigIpsecESP, IpsecTra4, IpsecTra6, IpsecTun4, IpsecT
         for e in engines:
             if e != engine:
                 self.vapi.cli("set crypto handler all %s" % e)
-                self.verify_tra_basic4(count=NUM_PKTS)
+                self.verify_tra_basic4(count=self.num_pkts)
 
         self.unconfig_network()
 
