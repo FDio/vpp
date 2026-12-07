@@ -612,6 +612,33 @@ VLIB_REGISTER_NODE (bond_process_node) = {
   .name = "bond-process",
 };
 
+/* a MAC address which is set on the bond is the one of its members too */
+static clib_error_t *
+bond_set_mac_address (vnet_hw_interface_t *hi, const u8 *old_address, const u8 *address)
+{
+  vnet_main_t *vnm = vnet_get_main ();
+  bond_if_t *bif = bond_get_bond_if_by_dev_instance (hi->dev_instance);
+  clib_error_t *error;
+  u32 *member;
+
+  /* the address which the bond takes from its first member is in place already */
+  if (!memcmp (bif->hw_address, address, 6))
+    return 0;
+
+  clib_memcpy (bif->hw_address, address, 6);
+  bif->use_custom_mac = 1;
+
+  vec_foreach (member, bif->members)
+    {
+      vnet_hw_interface_t *mhi = vnet_get_sup_hw_interface (vnm, *member);
+
+      error = vnet_hw_interface_change_mac_address (vnm, mhi->hw_if_index, address);
+      if (error)
+	return error;
+    }
+  return 0;
+}
+
 VNET_DEVICE_CLASS (bond_dev_class) = {
   .name = "bond",
   .tx_function_n_errors = BOND_TX_N_ERROR,
@@ -621,8 +648,8 @@ VNET_DEVICE_CLASS (bond_dev_class) = {
   .admin_up_down_function = bond_interface_admin_up_down,
   .format_tx_trace = format_bond_tx_trace,
   .mac_addr_add_del_function = bond_add_del_mac_address,
+  .mac_addr_change_function = bond_set_mac_address,
 };
-
 
 static clib_error_t *
 bond_member_interface_add_del (vnet_main_t * vnm, u32 sw_if_index, u32 is_add)

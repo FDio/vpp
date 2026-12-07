@@ -175,6 +175,50 @@ class TestBondInterface(VppTestCase):
 
         bond0.remove_vpp_config()
 
+    def test_bond_set_mac_address(self):
+        """a MAC address set on the bond is set on its members too"""
+
+        def l2_address(sw_if_index):
+            return str(
+                self.vapi.sw_interface_dump(sw_if_index=sw_if_index)[0].l2_address
+            )
+
+        bond0 = VppBondInterface(
+            self, mode=VppEnum.vl_api_bond_mode_t.BOND_API_MODE_ROUND_ROBIN
+        )
+        bond0.add_vpp_config()
+        pg0_mac = l2_address(self.pg0.sw_if_index)
+        pg1_mac = l2_address(self.pg1.sw_if_index)
+        for pg in (self.pg0, self.pg1):
+            bond0.add_member_vpp_bond_interface(
+                sw_if_index=pg.sw_if_index, is_passive=0, is_long_timeout=0
+            )
+        # the bond has the address of its first member, the others get it
+        self.assertEqual(l2_address(bond0.sw_if_index), pg0_mac)
+        self.assertEqual(l2_address(self.pg1.sw_if_index), pg0_mac)
+
+        mac = "02:fe:00:00:0b:01"
+        self.vapi.sw_interface_set_mac_address(bond0.sw_if_index, mac)
+        for sw_if_index in (
+            bond0.sw_if_index,
+            self.pg0.sw_if_index,
+            self.pg1.sw_if_index,
+        ):
+            self.assertEqual(l2_address(sw_if_index), mac)
+
+        # a member added later gets it as well
+        bond0.detach_vpp_bond_interface(sw_if_index=self.pg1.sw_if_index)
+        self.assertEqual(l2_address(self.pg1.sw_if_index), pg1_mac)
+        bond0.add_member_vpp_bond_interface(
+            sw_if_index=self.pg1.sw_if_index, is_passive=0, is_long_timeout=0
+        )
+        self.assertEqual(l2_address(self.pg1.sw_if_index), mac)
+
+        for pg in (self.pg0, self.pg1):
+            bond0.detach_vpp_bond_interface(sw_if_index=pg.sw_if_index)
+        self.assertEqual(l2_address(self.pg0.sw_if_index), pg0_mac)
+        bond0.remove_vpp_config()
+
     @unittest.skipIf(
         "lacp" in config.excluded_plugins, "Exclude tests requiring LACP plugin"
     )
