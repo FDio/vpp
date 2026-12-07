@@ -1,0 +1,29 @@
+# An af_xdp interface, started with 'vpp -c af_xdp.yaml'. VPP sends and
+# receives the Ethernet frames of an interface of the Linux kernel with AF_XDP
+# sockets, which is faster than a packet socket and needs libxdp. The XDP
+# program which redirects the packets of the host interface to VPP is loaded
+# by VPP.
+#
+# The interface of the host is not created by VPP. Here it is one end of a
+# veth pair, which has to exist before VPP starts. VPP takes vpp0, and the
+# host keeps vpp1 as its own end with the address of the network of VPP:
+#
+#   ip link add vpp0 type veth peer name vpp1
+#   ip link set vpp0 up
+#   ip link set vpp1 up
+#   ip addr add 10.10.0.2/24 dev vpp1
+#
+# After the start 'ping 10.10.0.1' works from the host. A veth has no zero
+# copy mode, so the mode is copy. With the NIC of a server 'zero-copy' or the
+# default 'auto' is what gives the speed, and 'num-rx-queues: all' receives on
+# all its queues, one for every worker.
+
+interfaces:
+  xdp0:
+    type: af_xdp
+    af_xdp:
+      host-if: vpp0
+      mode: copy
+    state: up
+    ip4:
+      address: 10.10.0.1/24
