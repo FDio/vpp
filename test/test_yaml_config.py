@@ -159,7 +159,7 @@ class TestYamlConfigErrors(VppTestCase):
         path = os.path.join(d, "bad.yaml")
         with open(path, "w") as f:
             f.write(
-                "process: { daemon: false, runtime-dir: %s }\n"
+                "process: { mode: foreground, runtime-dir: %s }\n"
                 "api: { socket: %s/api.sock }\n"
                 "statistics: { socket: %s/stats.sock }\n"
                 "cli: { listen: %s/cli.sock }\n" % (d, d, d, d) + text

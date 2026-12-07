@@ -43,7 +43,7 @@ class VppYamlTestCase(VppTestCase):
             ]
         text = """
 process:
-  daemon: false
+  mode: foreground
   syslog: false
   runtime-dir: %(tempdir)s
   coredump: { size: unlimited, full: true }
