@@ -1737,19 +1737,21 @@ quic_quicly_format_connection_stats (u8 *s, va_list *args)
 
 static_always_inline quic_quicly_rx_error_t
 quic_quicly_receive_a_packet (quic_ctx_t *ctx, quic_quicly_rx_packet_ctx_t *pctx,
-			      struct sockaddr *src_addr, u8 is_vpp_crypto, u8 try_establish)
+			      struct sockaddr *src_addr, u8 *plaintext, u8 try_establish)
 {
+  quicly_decoded_packet_t decrypted, *packet = &pctx->packet;
+
   QUIC_DBG (2, "ctx_index %u, thread_index %u, vpp_crypto %u, try_establish %u", ctx->c_c_index,
-	    ctx->c_thread_index, is_vpp_crypto, try_establish);
+	    ctx->c_thread_index, plaintext != 0, try_establish);
 
   ASSERT (ctx->conn);
 
   u32 ctx_index = ctx->c_c_index;
   clib_thread_index_t thread_index = ctx->c_thread_index;
-  if (is_vpp_crypto)
-    quic_quicly_crypto_decrypt_packet (ctx, pctx);
+  if (plaintext && quic_quicly_crypto_decrypt_packet (ctx, packet, &decrypted, plaintext))
+    packet = &decrypted;
 
-  quicly_error_t rv = quicly_receive (ctx->conn, NULL, src_addr, &pctx->packet);
+  quicly_error_t rv = quicly_receive (ctx->conn, NULL, src_addr, packet);
   ctx = quic_quicly_get_quic_ctx (ctx_index, thread_index);
   /* bail out if fatal error */
   if (rv == QUICLY_ERROR_STATE_EXHAUSTION || rv == PTLS_ERROR_NO_MEMORY)
@@ -1790,14 +1792,18 @@ static quic_quicly_rx_error_t
 quic_quicly_rx_state_ready_vpp_crypto (quic_ctx_t *ctx, quic_quicly_rx_packet_ctx_t *pctx,
 				       struct sockaddr *src_addr)
 {
-  return quic_quicly_receive_a_packet (ctx, pctx, src_addr, 1, 0);
+  u8 plaintext[QUIC_MAX_PACKET_SIZE];
+
+  return quic_quicly_receive_a_packet (ctx, pctx, src_addr, plaintext, 0);
 }
 
 static quic_quicly_rx_error_t
 quic_quicly_rx_state_handshake_vpp_crypto (quic_ctx_t *ctx, quic_quicly_rx_packet_ctx_t *pctx,
 					   struct sockaddr *src_addr)
 {
-  return quic_quicly_receive_a_packet (ctx, pctx, src_addr, 1, 1);
+  u8 plaintext[QUIC_MAX_PACKET_SIZE];
+
+  return quic_quicly_receive_a_packet (ctx, pctx, src_addr, plaintext, 1);
 }
 
 static_always_inline int
