@@ -2304,6 +2304,10 @@ ikev2_sa_match_ts (ikev2_sa_t * sa)
         id_loc = &sa->r_id;
       }
 
+    /* an initiator takes the profile it started the exchange with */
+    if (sa->is_initiator && p - km->profiles != sa->profile_index)
+      continue;
+
     if (!ikev2_match_profile (p, id_loc, id_rem, sa->is_initiator))
       continue;
 
