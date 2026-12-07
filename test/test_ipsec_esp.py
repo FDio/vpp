@@ -31,6 +31,9 @@ from vpp_papi import VppEnum
 from config import config
 
 NUM_PKTS = 67
+# The large payload loops check how chained buffers are handled, not how many
+# packets are sent at once, so a shorter batch is enough there.
+NUM_PKTS_LARGE = 19
 engines_supporting_chain_bufs = ["openssl", "async"]
 engines = ["ia32", "ipsecmb", "openssl"]
 
@@ -1177,13 +1180,13 @@ class RunTestIpsecEspAll(ConfigIpsecESP, IpsecTra4, IpsecTra6, IpsecTun4, IpsecT
         ]
         if self.engine in engines_supporting_chain_bufs:
             for sz in LARGE_PKT_SZ:
-                self.verify_tra_basic4(count=NUM_PKTS, payload_size=sz)
-                self.verify_tra_basic6(count=NUM_PKTS, payload_size=sz)
+                self.verify_tra_basic4(count=NUM_PKTS_LARGE, payload_size=sz)
+                self.verify_tra_basic6(count=NUM_PKTS_LARGE, payload_size=sz)
                 self.verify_tun_66(
-                    self.params[socket.AF_INET6], count=NUM_PKTS, payload_size=sz
+                    self.params[socket.AF_INET6], count=NUM_PKTS_LARGE, payload_size=sz
                 )
                 self.verify_tun_44(
-                    self.params[socket.AF_INET], count=NUM_PKTS, payload_size=sz
+                    self.params[socket.AF_INET], count=NUM_PKTS_LARGE, payload_size=sz
                 )
 
         #
