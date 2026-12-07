@@ -1,8 +1,8 @@
 process:
+  mode: interactive
   use-current-dir: true
 
 cli:
-  interactive: true
   # log: vpp.log
   # listen: cli.sock
   # exec: startup.vpp

@@ -109,9 +109,9 @@ Section                 Replaces
 *cli*                   *unix*: *cli-listen*, *cli-prompt*, *cli-line-mode*,
                         *cli-no-banner*, *cli-no-pager*,
                         *cli-pager-buffer-limit*, *cli-history-limit*,
-                        *interactive*, *nocolor*, *log* and *exec*
+                        *nocolor*, *log* and *exec*
                         (also *startup-config*).
-*process*               *unix*: *nodaemon*, *nosyslog*, *pidfile*, *gid*,
+*process*               *unix*: *interactive*, *nodaemon*, *nosyslog*, *pidfile*, *gid*,
                         *runtime-dir*, *config-dir*, *use-current-dir*,
                         *coredump-size* and *full-coredump*.
 *memory*                *memory* and *physmem*, and *memory-trace* of *vlib*.
@@ -130,7 +130,7 @@ Section                 Replaces
 ======================  =======================================================
 
 Two things are different from the legacy startup config. Switches are written with the
-setting which is wanted, e.g. *process: { daemon: false }* instead of
+setting which is wanted, e.g. *process: { mode: foreground }* instead of
 *nodaemon*, and things which were given as repeated keywords are mappings
 keyed by their names:
 
@@ -151,6 +151,10 @@ keyed by their names:
       default: disable
       plugin:
         ikev2: { enable: true }   # ikev2_plugin.so
+
+*process: { mode: ... }* sets how VPP runs. *interactive*, the default, keeps VPP in the
+foreground with its CLI on the terminal. *foreground* does not read a CLI from the terminal,
+as a service manager wants it, and *daemon* runs VPP in the background.
 
 Sizes are written with a unit, e.g. *size: 2G* of *main-heap* or *size: 64M* of *statistics*.
 Page sizes are *4K*, *2M*, *1G*, *default* or *default-hugepage*.

@@ -669,16 +669,24 @@ typedef struct
   u8 is_set;
 } unix_coredump_size_t;
 
+enum
+{
+  UNIX_PROCESS_MODE_INTERACTIVE,
+  UNIX_PROCESS_MODE_FOREGROUND,
+  UNIX_PROCESS_MODE_DAEMON,
+};
+
 typedef struct
 {
-  u8 interactive, line_mode, banner, pager, plain_text_only;
+  u8 line_mode, banner, pager, plain_text_only;
   u8 *listen, *prompt, *exec, *log;
   u32 pager_buffer_limit, history_limit;
 } unix_cli_config_t;
 
 typedef struct
 {
-  u8 daemon, syslog, use_current_dir;
+  u32 mode;
+  u8 syslog, use_current_dir;
   u8 *runtime_dir, *config_dir, *pidfile, *gid;
   struct
   {
@@ -699,8 +707,7 @@ unix_cli_config_apply (vlib_main_t *vm, void *data)
   unix_main_t *um = &unix_main;
   unix_cli_config_t *c = data;
 
-  um->flags |=
-    (c->interactive ? UNIX_FLAG_INTERACTIVE : 0) | (c->plain_text_only ? UNIX_FLAG_NOCOLOR : 0);
+  um->flags |= c->plain_text_only ? UNIX_FLAG_NOCOLOR : 0;
   um->cli_line_mode = c->line_mode;
   um->cli_no_banner = !c->banner;
   um->cli_no_pager = !c->pager;
@@ -745,7 +752,11 @@ unix_process_config_apply (vlib_main_t *vm, void *data)
   clib_error_t *error = 0;
   int pidfd = -1;
 
-  um->flags |= (c->daemon ? 0 : UNIX_FLAG_NODAEMON) | (c->syslog ? 0 : UNIX_FLAG_NOSYSLOG);
+  if (c->mode == UNIX_PROCESS_MODE_INTERACTIVE)
+    um->flags |= UNIX_FLAG_INTERACTIVE;
+  else if (c->mode == UNIX_PROCESS_MODE_FOREGROUND)
+    um->flags |= UNIX_FLAG_NODAEMON;
+  um->flags |= c->syslog ? 0 : UNIX_FLAG_NOSYSLOG;
   um->runtime_dir = unix_config_cstring (c->runtime_dir);
   um->config_dir = unix_config_cstring (c->config_dir);
   um->pidfile = unix_config_cstring (c->pidfile);
@@ -900,8 +911,6 @@ static const clib_config_type_t unix_config_type_coredump_size = {
   CLIB_CONFIG_VALUE (n, unix_cli_config_t, m, clib_config_type_##t, __VA_ARGS__)
 static clib_config_field_t unix_cli_config_fields[] = CLIB_CONFIG_FIELDS (
   _ ("listen", listen, string, .help = "socket path or address:port of the CLI"),
-  _ ("interactive", interactive, bool,
-     .help = "use stdin and stdout as a CLI, implies process.daemon: false"),
   _ ("prompt", prompt, string, .help = "CLI prompt"),
   _ ("line-mode", line_mode, bool, .help = "no character mode on CLI sessions"),
   _ ("banner", banner, bool, .def = "true", .help = "show the banner on CLI sessions"),
@@ -927,7 +936,17 @@ static clib_config_field_t unix_coredump_config_fields[] = CLIB_CONFIG_FIELDS (
 #define _(n, m, t, ...)                                                                            \
   CLIB_CONFIG_VALUE (n, unix_process_config_t, m, clib_config_type_##t, __VA_ARGS__)
 static clib_config_field_t unix_process_config_fields[] = CLIB_CONFIG_FIELDS (
-  _ ("daemon", daemon, bool, .def = "true", .help = "run in the background"),
+  CLIB_CONFIG_VALUE (
+    "mode", unix_process_config_t, mode, clib_config_type_enum, .def = "interactive",
+    .choices =
+      (clib_config_choice_t[]) {
+	{ "interactive", UNIX_PROCESS_MODE_INTERACTIVE },
+	{ "foreground", UNIX_PROCESS_MODE_FOREGROUND },
+	{ "daemon", UNIX_PROCESS_MODE_DAEMON },
+	{},
+      },
+    .help = "interactive: stdin and stdout are a CLI, foreground: no CLI on stdin, "
+	    "daemon: run in the background"),
   _ ("syslog", syslog, bool, .def = "true", .help = "send messages to syslog"),
   _ ("pidfile", pidfile, string, .help = "file where the pid is written"),
   _ ("gid", gid, string, .help = "group name or id to run as"),
@@ -942,11 +961,9 @@ VLIB_YAML_CONFIG (unix_cli_yaml_config, "cli", .is_early = 1, .replaces = "unix"
 		  .fields = unix_cli_config_fields, .data_size = sizeof (unix_cli_config_t),
 		  .handler = unix_cli_config_apply);
 
-/* the interactive CLI decides whether the process runs as a daemon */
 VLIB_YAML_CONFIG (unix_process_yaml_config, "process", .is_early = 1, .replaces = "unix",
 		  .fields = unix_process_config_fields, .data_size = sizeof (unix_process_config_t),
-		  .handler = unix_process_config_apply,
-		  .apply_after = (const char *[]) { "cli", 0 });
+		  .handler = unix_process_config_apply);
 
 static clib_error_t *
 unix_exit (vlib_main_t * vm)
