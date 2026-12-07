@@ -1,0 +1,62 @@
+From a902488a33f182c344f5950c5c587a100ff6a38d Mon Sep 17 00:00:00 2001
+From: Ben Walker <ben@nvidia.com>
+Date: Tue, 24 Nov 2026 10:02:24 -0700
+Subject: [PATCH 05/13] sock/xlio: Take a closed socket off the group's rx list
+
+xlio_sock_close() drops the socket's pending receive data but leaves it
+on group->pending_rx with events.rx set. Only
+xlio_sock_group_remove_sock() unlinks it, and spdk_sock_close() doesn't
+call that for a socket that's still in a group. A socket closed with
+unread data stays on the list after the TERMINATED event frees it, and
+the next xlio_sock_group_poll() hands it back to lib/sock, which calls
+the rx callback with the closed socket's stale cb_arg.
+
+Drop the pending data and unlink the socket after waiting for
+TERMINATED, since the rx callback can queue more data, and the socket
+again, while close polls the group.
+
+Change-Id: I990aa514a2bb0e2f1cf31a55962d87472cc1033c
+Signed-off-by: Ben Walker <ben@nvidia.com>
+---
+ module/sock/xlio/xlio.c | 21 ++++++++++++++-------
+ 1 file changed, 14 insertions(+), 7 deletions(-)
+
+diff --git a/module/sock/xlio/xlio.c b/module/sock/xlio/xlio.c
+index e76cea6e3..f93a7652e 100644
+--- a/module/sock/xlio/xlio.c
++++ b/module/sock/xlio/xlio.c
+@@ -750,13 +750,6 @@ xlio_sock_close(struct spdk_sock_group_impl *_group, struct spdk_sock *_sock)
+ 		xlio_socket_flush(sock->xlio_sock);
+ 	}
+ 
+-	/* Dump all data that is waiting to be received. This is safe. */
+-	STAILQ_FOREACH_SAFE(segment, &sock->pending_stream, link, tsegment) {
+-		STAILQ_REMOVE_HEAD(&sock->pending_stream, link);
+-		xlio_poll_group_buf_free(group->xlio_group, segment->xlio_buf);
+-		STAILQ_INSERT_HEAD(&group->segment_pool, segment, link);
+-	}
+-
+ 	/* This is actually asynchronous. The remainder of the process will occur
+ 	 * in the event callback. */
+ 	rc = xlio_socket_destroy(sock->xlio_sock);
+@@ -773,6 +766,20 @@ xlio_sock_close(struct spdk_sock_group_impl *_group, struct spdk_sock *_sock)
+ 	while (!xlio_sock_is_destroyed(sock)) {
+ 		xlio_poll_group_poll(group->xlio_group);
+ 	}
++
++	/* Dump all data that is waiting to be received, including anything that arrived
++	 * while polling above. spdk_sock_close() doesn't call group_impl_remove_sock(), so
++	 * take the socket off the rx list here or the group will poll it after it's freed. */
++	STAILQ_FOREACH_SAFE(segment, &sock->pending_stream, link, tsegment) {
++		STAILQ_REMOVE_HEAD(&sock->pending_stream, link);
++		xlio_poll_group_buf_free(group->xlio_group, segment->xlio_buf);
++		STAILQ_INSERT_HEAD(&group->segment_pool, segment, link);
++	}
++	if (sock->events.rx) {
++		STAILQ_REMOVE(&group->pending_rx, sock, spdk_xlio_sock, link);
++		sock->events.rx = false;
++	}
++
+ 	xlio_sock_put(sock);
+ 
+ 	return 0;

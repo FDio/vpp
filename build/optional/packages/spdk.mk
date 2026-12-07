@@ -3,10 +3,11 @@
 
 SPDK_DEBUG ?= n
 
-spdk_version := 4828014884dcfafaaae1a741d613a45c57b64816
-spdk_tarball := spdk-$(spdk_version).tar.gz
-spdk_tarball_sha256sum := cc206b53805dd136fdde93fdad1a87bec6e888538015c2e8a8d71eb8cd0408ed
-spdk_url := https://github.com/spdk/spdk/archive/$(spdk_version).tar.gz
+spdk_version := zcrx-public-20261204
+spdk_source_commit := 4049fee977ab4fb01076bf8170192af50ccc87ee
+spdk_tarball := spdk-$(spdk_source_commit).tar.gz
+spdk_tarball_sha256sum := b368ee1fb73f93a5c893036428509aa4a3684393b3bb5259554b3a8957c5635f
+spdk_url := https://github.com/spdk/spdk/archive/$(spdk_source_commit).tar.gz
 spdk_tarball_strip_dirs := 1
 spdk_env_dir := $(CURDIR)/spdk-env-vpp
 spdk_target_arch := $(if $(AARCH64),armv8-a+crc,native)

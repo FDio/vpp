@@ -1,0 +1,161 @@
+From 689767272ff46b67070fbae16f121679259db69e Mon Sep 17 00:00:00 2001
+From: Ben Walker <ben@nvidia.com>
+Date: Mon, 30 Nov 2026 12:19:55 -0700
+Subject: [PATCH 03/13] sock: Make spdk_sock_recv_next() report no data the
+ same way everywhere
+
+The modules disagree on what spdk_sock_recv_next() returns when it has
+nothing to hand out. uring returns 0 when no data is queued, including
+when the buffer ring is empty and the kernel can't place more. xlio
+returns -EAGAIN for both no data and a socket that's still connecting,
+and returns -ENOTCONN as soon as the peer closes, dropping data that
+arrived before the FIN. The header describes zero as both "no buffer"
+and "no data", so callers can't tell running out of buffers from an
+idle socket.
+
+Follow recv() and readv(): return -EAGAIN when no data is available
+and 0 once the peer has closed the connection and all of its data has
+been returned. -ENOBUFS means the socket has no free buffers to
+receive into, and any other negative errno means the connection is
+gone. uring returns -ENOBUFS when its buffer ring is empty. xlio hands
+out queued data before reporting a graceful close, and returns -EAGAIN
+while connecting.
+
+Change-Id: I9349c2373c5129abd6f072422c66c056f136e55e
+Signed-off-by: Ben Walker <ben@nvidia.com>
+---
+ include/spdk/sock.h                   | 11 ++++-----
+ module/sock/uring/uring.c             | 14 +++++++-----
+ module/sock/xlio/xlio.c               | 12 +++++-----
+ test/unit/lib/sock/uring.c/uring_ut.c | 32 +++++++++++++++++++++++++++
+ 4 files changed, 51 insertions(+), 18 deletions(-)
+
+diff --git a/include/spdk/sock.h b/include/spdk/sock.h
+index 65694b581..5a0654135 100644
+--- a/include/spdk/sock.h
++++ b/include/spdk/sock.h
+@@ -562,11 +562,12 @@ struct spdk_sock_buf_token;
+  * \param buf Populated with the next portion of the stream
+  * \param token Populated with the token for the buffer
+  *
+- * \return On success, the length of the buffer placed into buf. Zero means no buffer is
+- * available now. -EAGAIN and -ENOBUFS are retriable failures; other negative errno values
+- * indicate socket errors. A peer that closed the connection is reported as -ENOTCONN,
+- * because zero already means the stream has no data right now. spdk_sock_recv() and
+- * spdk_sock_readv() report the same condition as a zero length read.
++ * \return On success, the length of the buffer placed into buf. -EAGAIN means no data is
++ * available right now. -ENOBUFS means the socket has no free buffers to receive into, and
++ * more data can arrive only after buffers are released with spdk_sock_group_release_buf().
++ * Zero means the peer closed the connection and all of the data it sent has been returned.
++ * Other negative errno values mean the connection is gone. This matches spdk_sock_recv()
++ * and spdk_sock_readv().
+  */
+ int spdk_sock_recv_next(struct spdk_sock *sock, void **buf, struct spdk_sock_buf_token **token);
+ 
+diff --git a/module/sock/uring/uring.c b/module/sock/uring/uring.c
+index 980d25592..bcdc9df09 100644
+--- a/module/sock/uring/uring.c
++++ b/module/sock/uring/uring.c
+@@ -895,15 +895,17 @@ uring_sock_recv_next(struct spdk_sock *_sock, void **buf, struct spdk_sock_buf_t
+ 
+ 	tr = STAILQ_FIRST(&sock->recv_stream);
+ 	if (tr == NULL) {
+-		/* A zero return means no buffer is available right now, so the end of the
+-		 * stream has to be reported as an error here. readv() reports it as a zero
+-		 * length read instead, which is what the POSIX API does. */
+ 		if (spdk_unlikely(sock->eof)) {
+-			return -ENOTCONN;
++			return 0;
+ 		}
+ 
+-		*buf = NULL;
+-		return 0;
++		/* The kernel can't place more data until the user releases buffers back to
++		 * the ring. */
++		if (sock->group == NULL || sock->group->buf_ring_count == 0) {
++			return -ENOBUFS;
++		}
++
++		return -EAGAIN;
+ 	}
+ 
+ 	STAILQ_REMOVE_HEAD(&sock->recv_stream, link);
+diff --git a/module/sock/xlio/xlio.c b/module/sock/xlio/xlio.c
+index 1b2e75968..f0176d86c 100644
+--- a/module/sock/xlio/xlio.c
++++ b/module/sock/xlio/xlio.c
+@@ -898,19 +898,17 @@ xlio_sock_recv_next(struct spdk_sock *_sock, void **buf, struct spdk_sock_buf_to
+ 	struct spdk_xlio_sock_group *group;
+ 	struct spdk_xlio_stream_segment *segment;
+ 
+-	if (sock->rc != 0) {
+-		return sock->rc == ENXIO ? -EAGAIN : -sock->rc;
+-	}
+-
+-	if (!sock->events.rx) {
+-		return -EAGAIN;
++	if (spdk_unlikely(sock->rc != 0 && sock->rc != ENXIO && sock->rc != ENOTCONN)) {
++		return -sock->rc;
+ 	}
+ 
+ 	segment = STAILQ_FIRST(&sock->pending_stream);
+ 	if (segment == NULL) {
+-		return -EAGAIN;
++		/* Data that arrived before the peer closed the connection is returned first. */
++		return sock->rc == ENOTCONN ? 0 : -EAGAIN;
+ 	}
+ 
++	assert(sock->events.rx);
+ 	group = sock->group;
+ 
+ 	/* We are going to give this segment over to the user, but some of it may have already
+diff --git a/test/unit/lib/sock/uring.c/uring_ut.c b/test/unit/lib/sock/uring.c/uring_ut.c
+index 4f7f19bbc..9ea19c309 100644
+--- a/test/unit/lib/sock/uring.c/uring_ut.c
++++ b/test/unit/lib/sock/uring.c/uring_ut.c
+@@ -438,6 +438,37 @@ test_recv_next_token_owner(void)
+ 	CU_ASSERT_EQUAL(tracker.len, 0);
+ }
+ 
++static void
++test_recv_next_no_data(void)
++{
++	struct spdk_uring_sock_group_impl group = {};
++	struct spdk_uring_sock sock = {};
++	struct spdk_sock_buf_token *token = NULL;
++	void *buf = NULL;
++	int rc;
++
++	STAILQ_INIT(&sock.recv_stream);
++	sock.group = &group;
++
++	/* No data, but the ring has buffers for more. */
++	group.buf_ring_count = 1;
++	rc = uring_sock_recv_next(&sock.base, &buf, &token);
++	CU_ASSERT_EQUAL(rc, -EAGAIN);
++
++	/* No data, and nothing for the kernel to place more into. */
++	group.buf_ring_count = 0;
++	rc = uring_sock_recv_next(&sock.base, &buf, &token);
++	CU_ASSERT_EQUAL(rc, -ENOBUFS);
++
++	sock.eof = true;
++	rc = uring_sock_recv_next(&sock.base, &buf, &token);
++	CU_ASSERT_EQUAL(rc, 0);
++
++	sock.connection_status = -ECONNRESET;
++	rc = uring_sock_recv_next(&sock.base, &buf, &token);
++	CU_ASSERT_EQUAL(rc, -ECONNRESET);
++}
++
+ int
+ main(int argc, char **argv)
+ {
+@@ -455,6 +486,7 @@ main(int argc, char **argv)
+ 	CU_ADD_TEST(suite, test_uring_sock_connect_cb_is_connected);
+ 	CU_ADD_TEST(suite, test_uring_sock_connect_cb_readv);
+ 	CU_ADD_TEST(suite, test_recv_next_token_owner);
++	CU_ADD_TEST(suite, test_recv_next_no_data);
+ 
+ 	num_failures = spdk_ut_run_tests(argc, argv, NULL);
+ 
