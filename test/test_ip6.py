@@ -67,6 +67,7 @@ from ipaddress import IPv6Network, IPv6Address
 from vpp_gre_interface import VppGreInterface
 from vpp_teib import VppTeib
 from config import config
+from vpp_yaml_testcase import VppYamlTestCase, VppYamlBadConfigTestCase
 
 AF_INET6 = socket.AF_INET6
 
@@ -4574,6 +4575,74 @@ class TestIP6InterfaceRx(VppTestCase):
         route_in_dst.add_vpp_config()
 
         self.send_and_expect(self.pg0, pkts_dst, self.pg2)
+
+
+class TestIP6YamlConfig(VppYamlTestCase):
+    """link-local addresses, router advertisements, autoconfig and DAD"""
+
+    @classmethod
+    def yaml_sections(cls):
+        return """
+router:
+  ip6-dad:
+    transmits: 3
+    delay: 0.5
+interfaces:
+  lo0:
+    type: loopback
+    state: up
+    ip6:
+      address: 2001:db8:1::1/64
+      link-local: fe80::1
+      router-advertisements:
+        managed-config: true
+        lifetime: 1800
+        max-interval: 100
+        prefixes:
+          2001:db8:1::/64: { valid-lifetime: 86400, preferred-lifetime: 3600 }
+          2001:db8:2::/64: { off-link: true, no-autoconfig: true }
+  lo1:
+    type: loopback
+    state: up
+    ip6:
+      autoconfig: { default-route: true }
+"""
+
+    def test_yaml_config(self):
+        """the settings of the interfaces and of the DAD are applied"""
+        out = self.vapi.cli("show ip6 interface lo0")
+        self.assertIn("fe80::1", out)
+        self.assertIn("2001:db8:1::1/64", out)
+        self.assertIn("sent every 100.0 seconds", out)
+        self.assertIn("live for 1800 seconds", out)
+        self.assertIn("prefix 2001:db8:1::, length 64", out)
+        self.assertIn("prefix 2001:db8:2::, length 64", out)
+
+        # an interface which only has the autoconfiguration is enabled for IPv6
+        out = self.vapi.cli("show ip6 interface lo1")
+        self.assertIn("Link-local address(es):", out)
+
+        out = self.vapi.cli("show ip6 dad")
+        self.assertIn("Enabled: yes", out)
+        self.assertIn("Transmits: 3", out)
+        self.assertIn("Delay: .5 seconds", out)
+
+
+class TestIP6YamlConfigErrors(VppYamlBadConfigTestCase):
+    """the errors of the IPv6 keys"""
+
+    def test_yaml_config_errors(self):
+        """values which do not fit"""
+        base = "interfaces:\n  lo0: { type: loopback, ip6: { %s } }\n"
+        cases = [
+            ("link-local: 10.0.0.1", b"10.0.0.1 is not an IPv6 address"),
+            (
+                "router-advertisements: { lifetime: 100, max-interval: 200 }",
+                b"the lifetime is longer than max-interval",
+            ),
+        ]
+        for keys, marker in cases:
+            self.assertIn(marker, self.start_until(base % keys, marker))
 
 
 if __name__ == "__main__":

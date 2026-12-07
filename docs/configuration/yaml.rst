@@ -233,7 +233,13 @@ Key                               Meaning
                                   ranges of *router.ip4*, and *directed-broadcast*, which
                                   forwards IP directed broadcasts. *ip6* also has *nd-proxy*,
                                   IPv6 addresses for which the interface answers neighbor
-                                  solicitations.
+                                  solicitations, *link-local*, the link-local address instead
+                                  of one derived from the MAC address, *router-advertisements*,
+                                  which makes VPP send them with the flags, the intervals, the
+                                  *lifetime* of the default router and the *prefixes* it
+                                  advertises, and *autoconfig*, which configures addresses from
+                                  the advertisements of the link, and with *default-route* a
+                                  default route to their routers. They are in the module *ip6*.
 *unnumbered*                      Interface whose addresses are used.
 *mpls*                            *enable* accepts and forwards MPLS, needs the table 0 of
                                   *router.mpls*, and *mtu* of MPLS.
@@ -327,6 +333,9 @@ The MPLS table 0 is created when an interface or a route needs it.
         ip4: { limit: 10000 }
         static:
           - { ip: 10.0.0.2, mac-address: 02:fe:00:00:00:02, interface: lo0 }
+
+*ip6-dad* turns on the duplicate address detection of the IPv6 addresses of the
+interfaces, with the number of *transmits* and the *delay* between them in seconds.
 
 Restrictions
 ============

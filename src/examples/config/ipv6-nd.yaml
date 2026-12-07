@@ -1,0 +1,59 @@
+# IPv6 neighbor discovery, started with 'vpp -c ipv6-nd.yaml'. VPP is the
+# router of a network of hosts on tap0 and a host itself on tap1.
+#
+# tap0 has a link-local address which is set, not derived from the MAC
+# address, and advertises itself and a prefix with router advertisements.
+# The hosts of the network, here the network namespace lan, configure an
+# address of 2001:db8:1::/64 from them and use VPP as their default router.
+# The prefix 2001:db8:2::/64 is advertised too, but the hosts do not
+# configure addresses of it and it is not on the link. Create the namespace
+# first:
+#
+#   ip netns add lan
+#
+# tap1 is connected to a router of the upstream network, which sends
+# advertisements itself. VPP configures an address from them and adds a
+# default route to the router.
+#
+# Before an address is used VPP checks that no other node has it, with 3
+# neighbor solicitations 0.5 seconds apart.
+#
+# 'show ip6 interface' shows the addresses, the advertisements and the
+# prefixes, 'show ip6 dad' the settings of the check of the addresses.
+
+router:
+  ip6-dad:
+    transmits: 3
+    delay: 0.5
+
+interfaces:
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        namespace: lan
+    state: up
+    ip6:
+      address: 2001:db8:1::1/64
+      link-local: fe80::1
+      router-advertisements:
+        lifetime: 1800
+        max-interval: 100
+        prefixes:
+          2001:db8:1::/64:
+            valid-lifetime: 86400
+            preferred-lifetime: 3600
+          2001:db8:2::/64:
+            off-link: true
+            no-autoconfig: true
+
+  tap1:
+    type: tap
+    tap:
+      host:
+        name: vpp1
+    state: up
+    ip6:
+      autoconfig:
+        default-route: true
