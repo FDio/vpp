@@ -65,48 +65,6 @@ http3_stream_alloc_req (u32 stream_index, clib_thread_index_t thread_index, u8 i
 }
 
 static_always_inline void
-http3_req_free (http_ctx_t *req)
-{
-  vec_free (req->headers);
-  vec_free (req->target);
-  http_buffer_free (&req->tx_buf);
-  http_ctx_free (req);
-}
-
-static_always_inline void
-http3_stream_free_req (http_ctx_t *stream)
-{
-  http_ctx_t *req;
-  http_ctx_t *hc;
-
-  req = http_ctx_get_w_thread (stream->http_req_index, stream->c_thread_index);
-  HTTP_DBG (1, "req [%u]%x", stream->c_thread_index,
-	    ((http_req_handle_t) req->hr_req_handle).req_index);
-  stream->http_req_index = SESSION_INVALID_INDEX;
-  if (req->req_flags & HTTP_REQ_F_IS_PARENT)
-    {
-      hc = http_ctx_get_w_thread (stream->hc_http_conn_index, stream->c_thread_index);
-      hc->hc_parent_req_index = SESSION_INVALID_INDEX;
-    }
-  http3_req_free (req);
-}
-
-static_always_inline void
-http3_stream_free_req_w_index (u32 req_index, clib_thread_index_t thread_index, http_ctx_t *stream)
-{
-  http_ctx_t *hc;
-  http_ctx_t *req = http_ctx_get_w_thread (req_index, thread_index);
-
-  HTTP_DBG (1, "req [%u]%x", thread_index, ((http_req_handle_t) req->hr_req_handle).req_index);
-  if (req->req_flags & HTTP_REQ_F_IS_PARENT)
-    {
-      hc = http_ctx_get_w_thread (stream->hc_http_conn_index, stream->c_thread_index);
-      hc->hc_parent_req_index = SESSION_INVALID_INDEX;
-    }
-  http3_req_free (req);
-}
-
-static_always_inline void
 http3_stream_close (http_ctx_t *stream, http_ctx_t *req)
 {
   http_ctx_t *hc;
@@ -161,6 +119,36 @@ http3_stream_notify_error (http_ctx_t *stream, http_ctx_t *req)
       ((stream->flags & HTTP_CONN_F_IS_SERVER) || !(req->req_flags & HTTP_REQ_F_RX_EOF)))
     session_transport_reset_notify (&req->connection);
   session_transport_closed_notify (&req->connection);
+}
+
+static bool
+http3_stream_mark_tunnel_reset (http_ctx_t *stream, http_ctx_t *req, bool reset_notified)
+{
+  session_t *as, *ts;
+
+  if (!(stream->flags & HTTP_CONN_F_IS_SERVER) || (stream->flags & HTTP_CONN_F_NO_APP_SESSION) ||
+      !http_req_is_tcp_tunnel (req))
+    return false;
+
+  as = session_get (req->c_s_index, req->c_thread_index);
+  if (as->flags & SESSION_F_APP_CLOSED)
+    return false;
+
+  if (!reset_notified)
+    {
+      /* A peer abort can be reported through closure after an earlier FIN. */
+      ts = session_get_from_handle (stream->hc_tc_session_handle);
+      if (!(session_get_transport (ts)->flags & TRANSPORT_CONNECTION_F_ERROR))
+	return false;
+    }
+
+  if (!(req->c_flags & TRANSPORT_CONNECTION_F_ERROR))
+    {
+      /* The application still owns the queued upload bytes. */
+      req->c_flags |= TRANSPORT_CONNECTION_F_ERROR;
+      http_stats_stream_reset_by_peer_inc (stream->c_thread_index);
+    }
+  return true;
 }
 
 static_always_inline int
@@ -3085,6 +3073,12 @@ http3_transport_stream_close_callback (http_ctx_t *stream)
 	      return;
 	    }
 	  req = http_ctx_get_w_thread (stream->http_req_index, stream->c_thread_index);
+	  if (http3_stream_mark_tunnel_reset (stream, req, false))
+	    {
+	      http3_stream_notify_error (stream, req);
+	      http_reset_transport_stream (stream);
+	      return;
+	    }
 	  hc = http_ctx_get_w_thread_if_valid (stream->hc_http_conn_index, thread_index);
 	  if (!hc || hc->state == HTTP_CONN_STATE_CLOSED)
 	    {
@@ -3186,6 +3180,7 @@ http3_transport_stream_closed_callback (http_ctx_t *stream)
     return;
   if (req->req_flags & HTTP_REQ_F_IS_PARENT)
     http_req_app_close (req, 0 /* is_shutdown */);
+  http3_stream_mark_tunnel_reset (stream, req, false);
   session_transport_closed_notify (&req->connection);
 }
 
@@ -3225,6 +3220,12 @@ http3_transport_stream_reset_callback (http_ctx_t *stream)
 	  http_stats_app_streams_closed_inc (stream->c_thread_index);
 	  return;
 	}
+      if (http3_stream_mark_tunnel_reset (stream, req, true))
+	{
+	  http3_stream_notify_error (stream, req);
+	  http_reset_transport_stream (stream);
+	  return;
+	}
       http_stats_stream_reset_by_peer_inc (stream->c_thread_index);
       if (!(req->req_flags & HTTP_REQ_F_APP_CLOSED) &&
 	  ((stream->flags & HTTP_CONN_F_IS_SERVER) || !(req->req_flags & HTTP_REQ_F_RX_EOF)))
@@ -3259,7 +3260,8 @@ http3_conn_accept_callback (http_ctx_t *hc)
   hc = http_ctx_get_w_thread (hc_index, thread_index);
   if (http_conn_accept_request (hc, parent_req, 0))
     {
-      http3_stream_free_req_w_index (hc->hc_parent_req_index, hc->c_thread_index, hc);
+      hc->hc_parent_req_index = SESSION_INVALID_INDEX;
+      http_req_free (&parent_req->connection);
       http_disconnect_transport (hc);
       return;
     }
@@ -3314,8 +3316,8 @@ http3_conn_cleanup_callback (http_ctx_t *hc)
     {
       parent_req = http_ctx_get_w_thread (hc->hc_parent_req_index, hc->c_thread_index);
       session_transport_delete_notify (&parent_req->connection);
-      http3_stream_free_req_w_index (hc->hc_parent_req_index, hc->c_thread_index, hc);
       hc->hc_parent_req_index = SESSION_INVALID_INDEX;
+      http_req_free (&parent_req->connection);
     }
 }
 
@@ -3330,26 +3332,28 @@ http3_stream_cleanup_callback (http_ctx_t *stream)
    * or client is already doing another request on new stream */
   if (stream->http_req_index == SESSION_INVALID_INDEX)
     return;
-  if (stream->flags & HTTP_CONN_F_BIDIRECTIONAL_STREAM)
+  req = http_ctx_get_w_thread (stream->http_req_index, stream->c_thread_index);
+  /* Parent requests belong to the connection. */
+  if ((stream->flags & HTTP_CONN_F_BIDIRECTIONAL_STREAM) && (req->req_flags & HTTP_REQ_F_IS_PARENT))
     {
-      req = http_ctx_get_w_thread (stream->http_req_index, stream->c_thread_index);
-      /* parent request will be deleted with connection */
-      if (req->req_flags & HTTP_REQ_F_IS_PARENT)
+      req->hr_hc_index = stream->hc_http_conn_index;
+      if (req->req_flags & HTTP_REQ_F_APP_CLOSED)
 	{
-	  req->hr_hc_index = stream->hc_http_conn_index;
-	  if (req->req_flags & HTTP_REQ_F_APP_CLOSED)
-	    {
-	      http_ctx_t *hc =
-		http_ctx_get_w_thread (stream->hc_http_conn_index, stream->c_thread_index);
-	      if (hc->state != HTTP_CONN_STATE_CLOSED)
-		http_disconnect_transport (hc);
-	    }
-	  return;
+	  http_ctx_t *hc =
+	    http_ctx_get_w_thread (stream->hc_http_conn_index, stream->c_thread_index);
+	  if (hc->state != HTTP_CONN_STATE_CLOSED)
+	    http_disconnect_transport (hc);
 	}
-      if (!(stream->flags & HTTP_CONN_F_NO_APP_SESSION))
-	session_transport_delete_notify (&req->connection);
+      return;
     }
-  http3_stream_free_req (stream);
+
+  stream->http_req_index = SESSION_INVALID_INDEX;
+  if ((stream->flags & HTTP_CONN_F_BIDIRECTIONAL_STREAM) &&
+      !(stream->flags & HTTP_CONN_F_NO_APP_SESSION))
+    /* The app can still inspect the request in its queued notifications. */
+    session_transport_delete_request (&req->connection, http_req_free);
+  else
+    http_req_free (&req->connection);
 }
 
 const static http_engine_vft_t http3_engine = {

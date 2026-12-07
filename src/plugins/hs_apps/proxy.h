@@ -8,12 +8,7 @@
 #ifndef __included_proxy_h__
 #define __included_proxy_h__
 
-#include <vnet/vnet.h>
-#include <vnet/ip/ip.h>
-
-#include <vppinfra/hash.h>
-#include <vppinfra/error.h>
-#include <vnet/session/session.h>
+#include <vppinfra/llist.h>
 #include <vnet/session/application_interface.h>
 
 #include <http/http.h>
@@ -23,6 +18,7 @@
   _ (CONNECTING, "connecting")                                                                     \
   _ (ESTABLISHED, "establiehed")                                                                   \
   _ (CLOSING, "closing")                                                                           \
+  _ (DRAINING, "draining")                                                                         \
   _ (CLOSED, "closed")
 
 typedef enum proxy_session_side_state_
@@ -42,10 +38,17 @@ typedef struct proxy_session_side_
 typedef struct proxy_session_side_ctx_
 {
   proxy_session_side_t pair;
+  clib_llist_index_t drain_timer_index;
   proxy_session_side_state_t state;
   u32 sc_index;
   u32 ps_index;
 } proxy_session_side_ctx_t;
+
+typedef enum
+{
+  PROXY_SESSION_F_AO_RESET_AFTER_DRAIN = 1 << 0,
+  PROXY_SESSION_F_PO_DRAIN_CLOSE_PENDING = 1 << 1,
+} proxy_session_flags_t;
 
 typedef struct
 {
@@ -55,14 +58,24 @@ typedef struct
   volatile int active_open_establishing;
   volatile int po_disconnected;
   volatile int ao_disconnected;
+  proxy_session_flags_t flags;
 
   u32 ps_index;
   u32 cfg_index;
 } proxy_session_t;
 
+typedef struct
+{
+  clib_llist_anchor_t link;
+  f64 deadline;
+  u32 session_index;
+} proxy_drain_timer_t;
+
 typedef struct proxy_worker_
 {
   proxy_session_side_ctx_t *ctx_pool;
+  proxy_drain_timer_t *drain_timers;
+  clib_llist_index_t drain_head;
 } proxy_worker_t;
 
 typedef enum

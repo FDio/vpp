@@ -598,6 +598,18 @@ typedef struct http_ctx_
 
 STATIC_ASSERT_FITS_IN (http_ctx_t, timer_expiry_slot, TRANSPORT_CONN_ID_LEN);
 
+static_always_inline bool
+http_req_is_tcp_connect (const http_ctx_t *req)
+{
+  return req->method == HTTP_REQ_CONNECT && req->upgrade_proto == HTTP_UPGRADE_PROTO_NA;
+}
+
+static_always_inline bool
+http_req_is_tcp_tunnel (const http_ctx_t *req)
+{
+  return req->req_state == HTTP_REQ_STATE_TUNNEL && http_req_is_tcp_connect (req);
+}
+
 static_always_inline http_req_state_t
 http_req_connect_tunnel_state (const http_ctx_t *hc, const http_ctx_t *req)
 {
@@ -820,6 +832,7 @@ http_ctx_t *http_ctx_get_w_thread (u32 hc_index, clib_thread_index_t thread_inde
 http_ctx_t *http_ctx_get_w_thread_if_valid (u32 hc_index, clib_thread_index_t thread_index);
 void http_ctx_free (http_ctx_t *hc);
 void http_ctx_free_w_index (u32 hc_index, clib_thread_index_t thread_index);
+void http_req_free (transport_connection_t *tc);
 
 http_ctx_t *http_ho_conn_get (u32 ho_hc_index);
 
