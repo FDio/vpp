@@ -44,7 +44,7 @@ from vpp_ikev2 import Profile, IDType, AuthMethod
 from vpp_ipip_tun_interface import VppIpIpTunInterface
 from vpp_ipsec import VppIpsecSA
 from vpp_gre_interface import VppGreInterface
-from vpp_ip_route import VppIpRoute, VppRoutePath
+from vpp_ip_route import VppIpRoute, VppIpTable, VppRoutePath
 from vpp_papi import VppEnum
 from vpp_papi_exceptions import CliFailedCommandError
 
@@ -5600,6 +5600,112 @@ class TestMalformedMessages(TemplateResponder, Ikev2Params):
         self.pkt_count = 254
         self.verify_bad_packet_length()
         self.verify_bad_sa_payload_length()
+
+
+@unittest.skipIf(
+    "ikev2" in config.excluded_plugins or "ipip" in config.excluded_plugins,
+    "Exclude tests requiring IKEv2 plugin and IPIP plugin",
+)
+class TestInitiatorResponderOneInstance(VppTestCase):
+    """test ikev2 - initiator and responder of an IKE SA in one instance"""
+
+    @classmethod
+    def setUpClass(cls):
+        super(TestInitiatorResponderOneInstance, cls).setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super(TestInitiatorResponderOneInstance, cls).tearDownClass()
+
+    def setUp(self):
+        super(TestInitiatorResponderOneInstance, self).setUp()
+        # the sites A and B are the VRFs 10 and 20, the ends of the pipe pipe0
+        # are the wire between them, in the VRFs 30 and 40
+        # the interfaces stay in the tables, which go with the instance
+        for t in (10, 20, 30, 40):
+            VppIpTable(self, t, register=False).add_vpp_config()
+        self.create_loopback_interfaces(2)
+        for lo, table, addr in zip(
+            self.lo_interfaces, (10, 20), ("10.1.0.1", "10.2.0.1")
+        ):
+            lo.set_table_ip4(table)
+            lo.admin_up()
+            self.vapi.cli("set interface ip address %s %s/24" % (lo.name, addr))
+        for cmd in (
+            "pipe create",
+            "set interface state pipe0 up",
+            "set interface state pipe0.0 up",
+            "set interface state pipe0.1 up",
+            "set interface ip table pipe0.0 30",
+            "set interface ip table pipe0.1 40",
+            "set interface ip address pipe0.0 192.168.0.1/24",
+            "set interface ip address pipe0.1 192.168.0.2/24",
+        ):
+            self.vapi.cli(cmd)
+        sites = (
+            ("a", "b", "192.168.0.1", "192.168.0.2", 30, 10, "10.1.0.0", "10.2.0.0"),
+            ("b", "a", "192.168.0.2", "192.168.0.1", 40, 20, "10.2.0.0", "10.1.0.0"),
+        )
+        self.tunnels = []
+        for i, (me, peer, src, dst, outer, inner, lan, rlan) in enumerate(sites):
+            tun = VppIpIpTunInterface(
+                self, self.lo_interfaces[i], src, dst, table_id=outer
+            )
+            tun.add_vpp_config()
+            tun.set_table_ip4(inner)
+            tun.admin_up()
+            tun.set_unnumbered(self.lo_interfaces[i].sw_if_index)
+            self.tunnels.append(tun)
+            name = "to_%s" % peer
+            for cmd in (
+                "ikev2 profile add %s" % name,
+                "ikev2 profile set %s auth shared-key-mic string test-only-key" % name,
+                "ikev2 profile set %s id local fqdn %s.example.com" % (name, me),
+                "ikev2 profile set %s id remote fqdn %s.example.com" % (name, peer),
+                "ikev2 profile set %s traffic-selector local ip-range %s - %s.255 "
+                "port-range 0 - 65535 protocol 0" % (name, lan, lan[:-2]),
+                "ikev2 profile set %s traffic-selector remote ip-range %s - %s.255 "
+                "port-range 0 - 65535 protocol 0" % (name, rlan, rlan[:-2]),
+                "ikev2 profile set %s tunnel %s" % (name, tun.name),
+                "ip route add %s/24 table %u via %s" % (rlan, inner, tun.name),
+            ):
+                self.vapi.cli(cmd)
+        for cmd in (
+            "ikev2 profile set to_b responder pipe0.0 192.168.0.2",
+            "ikev2 profile set to_b ike-crypto-alg aes-gcm-16 256 ike-dh modp-2048",
+            "ikev2 profile set to_b esp-crypto-alg aes-gcm-16 256",
+        ):
+            self.vapi.cli(cmd)
+
+    def tearDown(self):
+        for p in ("to_b", "to_a"):
+            self.vapi.cli("ikev2 profile del %s" % p)
+        super(TestInitiatorResponderOneInstance, self).tearDown()
+
+    def authenticated_sas(self):
+        state = VppEnum.vl_api_ikev2_state_t.AUTHENTICATED
+        return [d.sa for d in self.vapi.ikev2_sa_v3_dump() if d.sa.state == state]
+
+    def test_one_instance(self):
+        """both ends of an IKE SA, the SPIs of the two are the same"""
+        self.vapi.cli("ikev2 initiate sa-init to_b")
+        # the exchanges run in the main loop, each API call lets it run
+        for _ in range(100):
+            if len(self.authenticated_sas()) == 2:
+                break
+            self.sleep(0.05)
+        sas = self.authenticated_sas()
+        self.assertEqual(len(sas), 2)
+        self.assertEqual({sa.profile_name for sa in sas}, {"to_a", "to_b"})
+        self.assertEqual(sas[0].ispi, sas[1].ispi)
+        self.assertEqual(sas[0].rspi, sas[1].rspi)
+        self.assertEqual(len(self.vapi.ipsec_sa_v5_dump()), 4)
+
+        out = self.vapi.cli("ping 10.2.0.1 source loop0 table-id 10 repeat 3")
+        self.assertIn("3 sent, 3 received", out)
+        # each of the four ESP SAs carries the 3 packets of one direction
+        for i in range(4):
+            self.assertIn("packets:3 ", self.vapi.cli("show ipsec sa %u" % i))
 
 
 if __name__ == "__main__":

@@ -27,8 +27,8 @@ test_ikev2_delete_failure (vlib_main_t *vm, cli_ctx_t *ctx)
       pool_elts (km->sais))
     return clib_error_return (0, "IKEv2 delete test requires no workers, profiles or SAs");
   /* Initialize crypto through the public CLI before installing isolated SAs. */
-  const char *setup[] = { "ikev2 profile add delete-failure-test",
-			  "ikev2 profile del delete-failure-test" };
+  const char *setup[] = { "ikev2 profile add delete_failure_test",
+			  "ikev2 profile del delete_failure_test" };
   for (int i = 0; i < ARRAY_LEN (setup); i++)
     {
       unformat_input_t cli_input;
@@ -39,7 +39,7 @@ test_ikev2_delete_failure (vlib_main_t *vm, cli_ctx_t *ctx)
 	return clib_error_return (0, "test profile setup failed: %s", setup[i]);
     }
   ikev2_sa_t *saved_sas = km->sas, *sa;
-  uword *saved_hash = km->sa_by_rspi;
+  uword *saved_hash = km->sa_by_local_spi;
   clib_error_t *error = 0;
   u32 bi, previous_index = ~0;
   if (vlib_buffer_alloc (vm, &bi, 1) != 1)
@@ -47,11 +47,11 @@ test_ikev2_delete_failure (vlib_main_t *vm, cli_ctx_t *ctx)
   vlib_buffer_free (vm, &bi, 1);
   u32 available = ikev2_test_available_buffers (vm);
   km->sas = 0;
-  km->sa_by_rspi = 0;
+  km->sa_by_local_spi = 0;
   pool_get_zero (km->sas, sa);
   sa->ispi = 0x1234;
   sa->rspi = 0x5678;
-  hash_set (km->sa_by_rspi, sa->rspi, sa - km->sas);
+  hash_set (km->sa_by_local_spi, sa->rspi, sa - km->sas);
 
   for (int initiator = 0; initiator <= 1; initiator++)
     {
@@ -73,16 +73,18 @@ test_ikev2_delete_failure (vlib_main_t *vm, cli_ctx_t *ctx)
       transform->encr_type = IKEV2_TRANSFORM_ENCR_TYPE_AES_GCM_16;
       u8 attrs[] = { 0x80, 14, 1, 0 };
       vec_add (transform->attrs, attrs, sizeof (attrs));
-      hash_set (km->sa_by_rspi, sa->rspi, index);
+      hash_set (km->sa_by_local_spi, ikev2_sa_local_spi (sa), index);
       /* Missing encryption keys force the real message generator to fail. */
       unformat_input_t cli_input;
       unformat_init_cstring (&cli_input, "ikev2 initiate del-sa 11223344");
       int rc = vlib_cli_input (vm, &cli_input, 0, 0);
       unformat_free (&cli_input);
-      uword *neighbor = hash_get (km->sa_by_rspi, 0x5678);
-      if (rc || !pool_is_free_index (km->sas, index) || hash_get (km->sa_by_rspi, 0x55667788) ||
-	  pool_elts (km->sas) != 1 || hash_elts (km->sa_by_rspi) != 1 || !neighbor ||
-	  neighbor[0] != 0 || pool_is_free_index (km->sas, 0) || km->sas[0].ispi != 0x1234 ||
+      uword *neighbor = hash_get (km->sa_by_local_spi, 0x5678);
+      if (rc || !pool_is_free_index (km->sas, index) ||
+	  hash_get (km->sa_by_local_spi, 0x55667788) ||
+	  hash_get (km->sa_by_local_spi, 0x11223344) || pool_elts (km->sas) != 1 ||
+	  hash_elts (km->sa_by_local_spi) != 1 || !neighbor || neighbor[0] != 0 ||
+	  pool_is_free_index (km->sas, 0) || km->sas[0].ispi != 0x1234 ||
 	  km->sas[0].rspi != 0x5678 || (initiator && index != previous_index) ||
 	  ikev2_test_available_buffers (vm) != available)
 	{
@@ -109,9 +111,9 @@ done:
       vec_free (sa->del);
     }
   pool_free (km->sas);
-  hash_free (km->sa_by_rspi);
+  hash_free (km->sa_by_local_spi);
   km->sas = saved_sas;
-  km->sa_by_rspi = saved_hash;
+  km->sa_by_local_spi = saved_hash;
   return error;
 }
 
