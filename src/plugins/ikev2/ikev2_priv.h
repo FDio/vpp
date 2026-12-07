@@ -241,6 +241,8 @@ typedef struct
   u32 tun_itf;
   u8 udp_encap;
   u8 natt_disabled;
+  /* the IP table of the peers of the profile, ~0 for any */
+  u32 table_id;
 } ikev2_profile_t;
 
 typedef enum

@@ -14,6 +14,7 @@
 #include <vnet/udp/udp.h>
 #include <vnet/ipsec/ipsec.h>
 #include <vnet/ipsec/ipsec_tun.h>
+#include <vnet/fib/fib_table.h>
 #include <plugins/ikev2/ikev2.h>
 #include <plugins/ikev2/ikev2_priv.h>
 #include <plugins/dns/dns.h>
@@ -1309,6 +1310,21 @@ ikev2_is_id_equal (const ikev2_id_t *i1, const ikev2_id_t *i2)
   return 1;
 }
 
+static fib_protocol_t
+ikev2_sa_fib_proto (const ikev2_sa_t *sa)
+{
+  return ip_addr_version (&sa->iaddr) == AF_IP4 ? FIB_PROTOCOL_IP4 : FIB_PROTOCOL_IP6;
+}
+
+/* the FIB of the peer of the SA, the one of the interface it is reached on */
+static u32
+ikev2_sa_fib_index (const ikev2_sa_t *sa)
+{
+  if (sa->sw_if_index == ~0)
+    return 0;
+  return fib_table_get_index_for_sw_if_index (ikev2_sa_fib_proto (sa), sa->sw_if_index);
+}
+
 static void
 ikev2_initial_contact_cleanup_internal (ikev2_sa_t *sa)
 {
@@ -1316,10 +1332,14 @@ ikev2_initial_contact_cleanup_internal (ikev2_sa_t *sa)
   ikev2_sa_t *tmp;
   u32 i, *delete = 0;
 
-  /* find old IKE SAs with the same authenticated identity */
+  /* find old IKE SAs with the same authenticated identity, which identifies
+     a peer in the table it is reached in */
   pool_foreach (tmp, km->sas)
     {
       if (!ikev2_is_id_equal (&tmp->i_id, &sa->i_id) || !ikev2_is_id_equal (&tmp->r_id, &sa->r_id))
+	continue;
+
+      if (ikev2_sa_fib_index (tmp) != ikev2_sa_fib_index (sa))
 	continue;
 
       if (sa->rspi != tmp->rspi)
@@ -2267,6 +2287,14 @@ ikev2_match_profile (const ikev2_profile_t *p, const ikev2_id_t *id_loc,
   return 1;
 }
 
+/* a profile with a table only takes the peers in it */
+static int
+ikev2_profile_in_sa_table (const ikev2_profile_t *p, const ikev2_sa_t *sa)
+{
+  return p->table_id == ~0 ||
+	 fib_table_find (ikev2_sa_fib_proto (sa), p->table_id) == ikev2_sa_fib_index (sa);
+}
+
 static int
 ikev2_ts_cmp (ikev2_ts_t * ts1, ikev2_ts_t * ts2)
 {
@@ -2308,7 +2336,8 @@ ikev2_sa_match_ts (ikev2_sa_t * sa)
     if (sa->is_initiator && p - km->profiles != sa->profile_index)
       continue;
 
-    if (!ikev2_match_profile (p, id_loc, id_rem, sa->is_initiator))
+    if (!ikev2_profile_in_sa_table (p, sa) ||
+	!ikev2_match_profile (p, id_loc, id_rem, sa->is_initiator))
       continue;
 
     sa->profile_index = p - km->profiles;
@@ -2379,6 +2408,9 @@ ikev2_select_profile (vlib_main_t *vm, ikev2_main_t *km, ikev2_sa_t *sa,
       /* an initiator authenticates the responder against the profile it
        * started the exchange with, not against any profile that matches */
       if (sa->is_initiator && p - km->profiles != sa->profile_index)
+	continue;
+
+      if (!ikev2_profile_in_sa_table (p, sa))
 	continue;
 
       if (!ikev2_match_profile (p, id_loc, id_rem, sa->is_initiator))
@@ -2645,6 +2677,7 @@ typedef struct
   u16 src_port;
   u16 dst_port;
   u32 anti_replay_window_size;
+  u32 fib_index;
   int status;
 } ikev2_add_ipsec_tunnel_args_t;
 
@@ -2655,12 +2688,15 @@ ikev2_add_tunnel_from_main (ikev2_add_ipsec_tunnel_args_t * a)
   u32 sw_if_index;
   int rv = 0;
   u8 created_ipip = 0;
+  fib_protocol_t fproto =
+    ip_addr_version (&a->local_ip) == AF_IP4 ? FIB_PROTOCOL_IP4 : FIB_PROTOCOL_IP6;
+  u32 table_id = fib_table_get_table_id (a->fib_index, fproto);
   tunnel_t tun_in = {
     .t_flags = TUNNEL_FLAG_NONE,
     .t_encap_decap_flags = TUNNEL_ENCAP_DECAP_FLAG_NONE,
     .t_dscp = 0,
     .t_mode = TUNNEL_MODE_P2P,
-    .t_table_id = 0,
+    .t_table_id = table_id,
     .t_hop_limit = 255,
     .t_src = a->remote_ip,
     .t_dst = a->local_ip,
@@ -2670,7 +2706,7 @@ ikev2_add_tunnel_from_main (ikev2_add_ipsec_tunnel_args_t * a)
     .t_encap_decap_flags = TUNNEL_ENCAP_DECAP_FLAG_NONE,
     .t_dscp = 0,
     .t_mode = TUNNEL_MODE_P2P,
-    .t_table_id = 0,
+    .t_table_id = table_id,
     .t_hop_limit = 255,
     .t_src = a->local_ip,
     .t_dst = a->remote_ip,
@@ -2679,9 +2715,9 @@ ikev2_add_tunnel_from_main (ikev2_add_ipsec_tunnel_args_t * a)
   if (~0 == a->sw_if_index)
     {
       /* no tunnel associated with the SA/profile - create a new one */
-      rv = km->ipip_add_tunnel_fn_ptr (IPIP_TRANSPORT_IP4, ~0, &ip_addr_46 (&a->local_ip),
-				       &ip_addr_46 (&a->remote_ip), 0, TUNNEL_ENCAP_DECAP_FLAG_NONE,
-				       IP_DSCP_CS0, TUNNEL_MODE_P2P, &sw_if_index);
+      rv = km->ipip_add_tunnel_fn_ptr (
+	IPIP_TRANSPORT_IP4, ~0, &ip_addr_46 (&a->local_ip), &ip_addr_46 (&a->remote_ip),
+	a->fib_index, TUNNEL_ENCAP_DECAP_FLAG_NONE, IP_DSCP_CS0, TUNNEL_MODE_P2P, &sw_if_index);
       created_ipip = rv == 0;
 
       if (rv == VNET_API_ERROR_IF_ALREADY_EXISTS)
@@ -3142,6 +3178,7 @@ ikev2_create_tunnel_interface (vlib_main_t *vm, ikev2_sa_t *sa, ikev2_child_sa_t
   child->remote_sa_id = a.remote_sa_id = remote_sa_id;
 
   a.sw_if_index = (sa->is_tun_itf_set ? sa->tun_itf : ~0);
+  a.fib_index = ikev2_sa_fib_index (sa);
   a.ipsec_over_udp_port = sa->ipsec_over_udp_port;
 
   vlib_rpc_call_main_thread (ikev2_add_tunnel_from_main, (u8 *) &a, sizeof (a));
@@ -3169,6 +3206,7 @@ typedef struct
   u32 local_sa_id;
   u32 survivor_local_sa_id;
   u32 sw_if_index;
+  u32 fib_index;
   int status;
 } ikev2_del_ipsec_tunnel_args_t;
 
@@ -3185,7 +3223,7 @@ ikev2_del_tunnel_from_main (ikev2_del_ipsec_tunnel_args_t *a)
 	.src = a->local_ip,
 	.dst = a->remote_ip,
 	.transport = IPIP_TRANSPORT_IP4,
-	.fib_index = 0,
+	.fib_index = a->fib_index,
       };
       sw_if_index = ipip_sw_if_index = km->ipip_tunnel_db_find_sw_if_index_fn_ptr (&key);
     }
@@ -3286,6 +3324,7 @@ ikev2_delete_tunnel_interface (vnet_main_t *vnm, ikev2_sa_t *sa, ikev2_child_sa_
 	break;
       }
   a.sw_if_index = (sa->is_tun_itf_set ? sa->tun_itf : ~0);
+  a.fib_index = ikev2_sa_fib_index (sa);
 
   vlib_rpc_call_main_thread (ikev2_del_tunnel_from_main, (u8 *) &a, sizeof (a));
   if (a.status)
@@ -5245,6 +5284,7 @@ ikev2_add_del_profile (vlib_main_t * vm, u8 * name, int is_add)
       p->ipsec_over_udp_port = IPSEC_UDP_PORT_NONE;
       p->responder.sw_if_index = ~0;
       p->tun_itf = ~0;
+      p->table_id = ~0;
       uword index = p - km->profiles;
       mhash_set_mem (&km->profile_index_by_name, name, &index, 0);
 
@@ -5557,6 +5597,18 @@ ikev2_set_profile_ipsec_udp_port (vlib_main_t * vm, u8 * name, u16 port,
       ikev2_unregister_udp_port (p);
     }
   return rv;
+}
+
+clib_error_t *
+ikev2_set_profile_table (vlib_main_t *vm, u8 *name, u32 table_id)
+{
+  ikev2_profile_t *p = ikev2_profile_index_by_name (name);
+
+  if (!p)
+    return clib_error_return (0, "unknown profile %v", name);
+
+  p->table_id = table_id;
+  return 0;
 }
 
 clib_error_t *
@@ -6284,7 +6336,7 @@ ikev2_mngr_process_del_old_remote_id (vlib_main_t *vm, ikev2_sa_t *sa)
 	.src = local_ip,
 	.dst = remote_ip,
 	.transport = IPIP_TRANSPORT_IP4,
-	.fib_index = 0,
+	.fib_index = ikev2_sa_fib_index (sa),
       };
       sw_if_index = km->ipip_tunnel_db_find_sw_if_index_fn_ptr (&key);
       if (INDEX_INVALID == sw_if_index)

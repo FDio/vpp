@@ -5870,5 +5870,97 @@ class TestInitiatorResponderOneInstance(VppTestCase):
             self.assertIn("packets:3 ", self.vapi.cli("show ipsec sa %u" % i))
 
 
+class TestIkev2PerVrf(VppTestCase):
+    """test ikev2 - tenants in VRFs with the same addresses and IDs"""
+
+    @classmethod
+    def setUpClass(cls):
+        super(TestIkev2PerVrf, cls).setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super(TestIkev2PerVrf, cls).tearDownClass()
+
+    def setUp(self):
+        super(TestIkev2PerVrf, self).setUp()
+        # each tenant has a pipe, whose ends are the initiator and the
+        # responder in two VRFs, the tenants use the same addresses and IDs
+        # and only the traffic selectors of their profiles differ
+        self.tenants = (
+            (0, 30, 40, "10.1.0.0", "10.2.0.0"),
+            (1, 50, 60, "10.3.0.0", "10.4.0.0"),
+        )
+        for t in (30, 40, 50, 60):
+            VppIpTable(self, t, register=False).add_vpp_config()
+        for n, i_table, r_table, i_lan, r_lan in self.tenants:
+            for cmd in (
+                "pipe create",
+                "set interface state pipe%u up" % n,
+                "set interface state pipe%u.0 up" % n,
+                "set interface state pipe%u.1 up" % n,
+                "set interface ip table pipe%u.0 %u" % (n, i_table),
+                "set interface ip table pipe%u.1 %u" % (n, r_table),
+                "set interface ip address pipe%u.0 192.168.0.1/24" % n,
+                "set interface ip address pipe%u.1 192.168.0.2/24" % n,
+            ):
+                self.vapi.cli(cmd)
+            for name, me, peer, lan, rlan in (
+                ("init%u" % n, "a", "b", i_lan, r_lan),
+                ("resp%u" % n, "b", "a", r_lan, i_lan),
+            ):
+                for cmd in (
+                    "ikev2 profile add %s" % name,
+                    "ikev2 profile set %s auth shared-key-mic string test-only-key"
+                    % name,
+                    "ikev2 profile set %s id local fqdn %s.example.com" % (name, me),
+                    "ikev2 profile set %s id remote fqdn %s.example.com" % (name, peer),
+                    "ikev2 profile set %s traffic-selector local ip-range %s - "
+                    "%s.255 port-range 0 - 65535 protocol 0" % (name, lan, lan[:-2]),
+                    "ikev2 profile set %s traffic-selector remote ip-range %s - "
+                    "%s.255 port-range 0 - 65535 protocol 0" % (name, rlan, rlan[:-2]),
+                ):
+                    self.vapi.cli(cmd)
+            for cmd in (
+                "ikev2 profile set init%u responder pipe%u.0 192.168.0.2" % (n, n),
+                "ikev2 profile set init%u ike-crypto-alg aes-gcm-16 256 "
+                "ike-dh modp-2048" % n,
+                "ikev2 profile set init%u esp-crypto-alg aes-gcm-16 256" % n,
+            ):
+                self.vapi.cli(cmd)
+        self.vapi.cli("ikev2 profile set resp0 table-id 40")
+        self.vapi.cli("ikev2 profile set resp1 table-id 60")
+
+    def tearDown(self):
+        for n, _, _, _, _ in self.tenants:
+            for p in ("init%u" % n, "resp%u" % n):
+                self.vapi.cli("ikev2 profile del %s" % p)
+        super(TestIkev2PerVrf, self).tearDown()
+
+    def authenticated_sas(self):
+        state = VppEnum.vl_api_ikev2_state_t.AUTHENTICATED
+        return [d.sa for d in self.vapi.ikev2_sa_v3_dump() if d.sa.state == state]
+
+    def test_per_vrf(self):
+        """the responder takes the profile of the table of the peer"""
+        self.assertIn("table-id 40", self.vapi.cli("show ikev2 profile"))
+        self.vapi.cli("ikev2 initiate sa-init init0")
+        self.vapi.cli("ikev2 initiate sa-init init1")
+        # the exchanges run in the main loop, each API call lets it run
+        for _ in range(100):
+            if len(self.authenticated_sas()) == 4:
+                break
+            self.sleep(0.05)
+        sas = self.authenticated_sas()
+        self.assertEqual(
+            sorted(sa.profile_name for sa in sas), ["init0", "init1", "resp0", "resp1"]
+        )
+        self.assertEqual(len(self.vapi.ipsec_sa_v5_dump()), 8)
+
+        # the profiles have no tunnel, each end has a tunnel of its own in
+        # the table of its peer
+        tables = sorted(t.tunnel.table_id for t in self.vapi.ipip_tunnel_dump())
+        self.assertEqual(tables, [30, 40, 50, 60])
+
+
 if __name__ == "__main__":
     unittest.main(testRunner=VppTestRunner)
