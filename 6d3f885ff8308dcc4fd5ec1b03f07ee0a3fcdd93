@@ -1,0 +1,89 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "2a48766c_22e9d19c",
+        "filename": "src/vnet/interface_cli.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 1823,
+      "author": {
+        "id": 3386
+      },
+      "writtenOn": "2026-12-07T17:17:13Z",
+      "side": 1,
+      "message": "Could this worst-case size rejection apply only when `preallocate_data` is enabled? Without preallocation, one million packets with a 9000-byte snaplen are now rejected even when the actual packets are small",
+      "revId": "6d3f885ff8308dcc4fd5ec1b03f07ee0a3fcdd93",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "6e0a7a82_7e6361ba",
+        "filename": "src/vnet/interface_cli.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 1853,
+      "author": {
+        "id": 3386
+      },
+      "writtenOn": "2026-12-07T17:17:13Z",
+      "side": 1,
+      "message": "magic number?",
+      "revId": "6d3f885ff8308dcc4fd5ec1b03f07ee0a3fcdd93",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "d4b869d7_c5af4271",
+        "filename": "src/vnet/interface_cli.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 1854,
+      "author": {
+        "id": 3386
+      },
+      "writtenOn": "2026-12-07T17:17:13Z",
+      "side": 1,
+      "message": "why do we need to snprintf?",
+      "revId": "6d3f885ff8308dcc4fd5ec1b03f07ee0a3fcdd93",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "21d5fc5a_8f23e496",
+        "filename": "src/vnet/interface_cli.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 1984,
+      "author": {
+        "id": 3386
+      },
+      "writtenOn": "2026-12-07T17:17:13Z",
+      "side": 1,
+      "message": "`clib_error_return()` itself allocates an error vector and message using fatal allocations. If setup failed because the heap is exhausted, reporting this error can still abort VPP. could we verify the actual CLI failure path and ensure reporting the allocation failure remains safe?",
+      "revId": "6d3f885ff8308dcc4fd5ec1b03f07ee0a3fcdd93",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "0daf0f1a_f0dcf6a4",
+        "filename": "src/vnet/interface_funcs.h",
+        "patchSetId": 2
+      },
+      "lineNbr": 545,
+      "author": {
+        "id": 3386
+      },
+      "writtenOn": "2026-12-07T17:17:13Z",
+      "side": 1,
+      "message": "After a failed allocation, capture remains enabled and its packet count stays below the limit. Every subsequent matching packet therefore takes the shared lock and retries allocation, potentially twice per packet. Under sustained memory pressure this can hurt forwarding across workers. Could we add bounded retries or backoff?",
+      "revId": "6d3f885ff8308dcc4fd5ec1b03f07ee0a3fcdd93",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
