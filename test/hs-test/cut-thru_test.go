@@ -13,7 +13,8 @@ import (
 func init() {
 	RegisterNoTopoTests(BuiltinVperfVclClientCutThruTest, RedisCutThruTest,
 		LdpIperfTcpCutThruTest, LdpIperfUdpCutThruTest, VclCutThruSegmentsReaderTest,
-		VclCutThruEpolloutAfterEagainTest, VclCutThruServerEpolloutAfterEagainTest)
+		VclCutThruEpolloutAfterEagainTest, VclCutThruServerEpolloutAfterEagainTest,
+		LdpCutThruLateThreadTest)
 	RegisterNoTopoMWTests(RedisCutThruMWTest, LdpIperfTcpCutThruMWTest, LdpIperfUdpCutThruMWTest,
 		BuiltinVperfVclClientCutThruMWTest)
 	RegisterVppProxyTests(LdpWgetVppProxyNginxCutThruTest, LdpWgetVppProxyNginxCutThruSmallFifoTest)
@@ -161,6 +162,28 @@ func vclCutThruWaitWritable(s *NoTopoSuite, srvArgs, clnArgs, srvExpect string) 
 	AssertNil(err, o)
 	AssertContains(oSrv, srvExpect)
 	return o
+}
+
+// The main thread blocks in recv before a second thread first calls ldp, so
+// it runs without vls locks. It must still be able to close sessions after.
+func LdpCutThruLateThreadTest(s *NoTopoSuite) {
+	s.SkipIfLDPreloadASan()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	s.CreateGenericVclConfig(s.Containers.Vpp)
+	app := s.Containers.ClientApp
+	app.AddEnvVar("VCL_CONFIG", s.Containers.Vpp.GetContainerWorkDir()+"/vcl.conf")
+	app.AddEnvVar("LD_PRELOAD", "/usr/lib/libvcl_ldpreload.so")
+	defer delete(app.EnvVars, "VCL_CONFIG")
+	defer delete(app.EnvVars, "LD_PRELOAD")
+	app.Run()
+
+	o, err := app.ExecContext(ctx, true, "vcl_ldp_mt_test "+s.Ports.CutThru)
+	Log(o)
+	AssertNil(ctx.Err(), o)
+	AssertNil(err, o)
+	AssertContains(o, "closed sessions")
 }
 
 // redis-benchmark (client) core dumps when --threads > 1

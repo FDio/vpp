@@ -2212,8 +2212,8 @@ vls_mt_mq_wait_lock (vcl_session_handle_t vcl_sh)
   vls_worker_t *wrk;
   uword *vlshp;
 
-  /* If mt wrk supported or single threaded just return */
-  if (vls_mt_wrk_supported () || !vlsl->vls_mt_needs_locks)
+  /* If mt wrk supported or mq not locked by this thread just return */
+  if (vls_mt_wrk_supported () || !(vlspt->locks_acq & VLS_MT_LOCK_MQ))
     return;
 
   wrk = vls_worker_get_current ();
@@ -2246,16 +2246,24 @@ vls_mt_mq_wait_lock (vcl_session_handle_t vcl_sh)
 static inline void
 vls_mt_mq_wait_unlock (vcl_session_handle_t vcl_sh)
 {
-  if (vls_mt_wrk_supported () || !vlsl->vls_mt_needs_locks)
+  vls_mt_lock_type_t spool;
+
+  if (vls_mt_wrk_supported () || (vlspt->locks_acq & VLS_MT_LOCK_MQ))
     return;
 
-  vls_mt_spool_runlock ();
+  /* Lock the mq before vcl handles its events, also if the call started without locks, as another
+   * pthread may have started using vls since */
+  spool = vlspt->locks_acq & (VLS_MT_RLOCK_SPOOL | VLS_MT_WLOCK_SPOOL);
+  vls_mt_spool_unlock ();
 
   /* No locks should be taken by pthread at this point. So writers to spool,
    * which were blocked until now, should be able to proceed */
 
   vls_mt_mq_lock ();
-  vls_mt_spool_rlock ();
+  if (spool == VLS_MT_WLOCK_SPOOL)
+    vls_mt_spool_wlock ();
+  else
+    vls_mt_spool_rlock ();
 }
 
 int

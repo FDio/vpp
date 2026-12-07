@@ -84,6 +84,11 @@ if(VPP_BUILD_VCL_TESTS)
     NO_INSTALL
   )
 
+  add_vpp_test(vcl_ldp_mt_test SOURCES "vcl/vcl_ldp_mt_test.c"
+    LINK_LIBRARIES pthread
+    NO_INSTALL
+  )
+
   add_vpp_test(evt_collector_sink
     SOURCES vcl/evt_collector_sink.c
     LINK_LIBRARIES vppcom pthread ${EPOLL_LIB}
