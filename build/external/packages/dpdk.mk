@@ -199,6 +199,7 @@ DPDK_MESON_ARGS = \
 PIP_DOWNLOAD_DIR = $(CURDIR)/downloads/
 
 define dpdk_config_cmds
+	set -o pipefail; \
 	cd $(dpdk_build_dir) && \
 	echo "DPDK_MLX_DEFAULT=$(DPDK_MLX_DEFAULT)" > ../../../dpdk_mlx_default.sh && \
 	rm -rf ../dpdk-meson-venv && \
@@ -223,6 +224,7 @@ DPDK_VERBOSE_BUILD = --verbose
 endif
 
 define dpdk_build_cmds
+	set -o pipefail; \
 	cd $(dpdk_build_dir) && \
 	source ../dpdk-meson-venv/bin/activate && \
 	meson compile $(DPDK_VERBOSE_BUILD) -C . | tee $(dpdk_build_log) && \
