@@ -90,6 +90,7 @@ baseva
 bb
 bc
 bd
+BDR
 behaviour
 benchmarking
 bfd
@@ -302,6 +303,7 @@ dpdk
 dpkg
 dpo
 dport
+DR
 dropmon
 DROPMON
 dryrun
@@ -466,6 +468,8 @@ Headend
 heapsize
 Heapsize
 Heric
+HMAC
+hmac
 hostname
 hostnames
 hostNetwork
@@ -668,6 +672,9 @@ Loopback
 loopId
 lpc
 lru
+LSA
+lsa
+LSAs
 lshw
 lstack
 lt
@@ -761,6 +768,7 @@ Multicore
 Multihoming
 multipass
 multipath
+multipoint
 multiprotocol
 multiqueue
 Multiqueue
@@ -785,6 +793,7 @@ natively
 nats
 natted
 nBackingPages
+NBMA
 nbr
 nbytes
 nBytes
@@ -827,6 +836,8 @@ nsh
 Nsh
 NSH
 nsim
+NSSA
+nssa
 Nstrings
 nthrottle
 nullptr
@@ -858,6 +869,9 @@ Optimisations
 optimised
 os
 osi
+OSPF
+ospf
+Ospf
 outacl
 packagecloud
 papi

@@ -828,6 +828,11 @@ I:	vrrp
 M:	Matthew Smith <mgsmith@netgate.com>
 F:	src/plugins/vrrp
 
+Plugin - OSPF
+I:	ospf
+M:	Damjan Marion <dmarion@0xa5.net>
+F:	src/plugins/ospf/
+
 Plugin - Unicast Reverse Path forwarding
 I:	urpf
 M:	Neale Ranns <neale.ranns@gmail.com>
