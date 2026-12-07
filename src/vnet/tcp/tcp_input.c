@@ -920,6 +920,11 @@ tcp_rcv_ack (tcp_worker_ctx_t *wrk, tcp_connection_t *tc, vlib_buffer_t *b, tcp_
 
       tcp_handle_old_ack (tc, &ac, ack);
 
+      /* Old acks ack no data and skip tcp_update_snd_wnd, but rack takes their sacks, and a dsack
+       * undo restores cwnd, either of which can let output send */
+      if (!tcp_in_cong_recovery (tc) && tcp_is_descheduled (tc))
+	tcp_reschedule (tc);
+
       /* Don't drop yet */
       return 0;
     }
@@ -964,6 +969,11 @@ tcp_rcv_ack (tcp_worker_ctx_t *wrk, tcp_connection_t *tc, vlib_buffer_t *b, tcp_
       tc->dupacks_in += !!(ac.ack_flags & TCP_ACK_F_DUPACK);
       if (!tcp_in_cong_recovery (tc))
 	{
+	  /* tcp_update_snd_wnd reschedules only if output can send, but checked before this ack's
+	   * sacks and dupack, which limited transmit sends on, were counted. Acks of data recheck
+	   * after their dequeue */
+	  if (!ac.bytes_acked && tcp_is_descheduled (tc))
+	    tcp_reschedule (tc);
 	  *error = TCP_ERROR_ACK_OK;
 	  return 0;
 	}
