@@ -3056,6 +3056,9 @@ class TestInitiatorPeerRekeyAfterRefusal(TestInitiatorPeerRekey):
         request = self.get_ike_header(self.pg0.get_capture(1)[0])
         self.assertEqual(request.exch_type, 36)  # CREATE_CHILD_SA
         self.assertNotIn("Response", request.flags)
+        # every exchange has a fresh nonce, VPP keeps the one it sent
+        plain = self.sa.hmac_and_decrypt(request)
+        self.sa.i_nonce = ikev2.IKEv2_payload_SA(plain)[ikev2.IKEv2_payload_Nonce].load
         self.before_refusal(request)
         header = ikev2.IKEv2(
             init_SPI=self.sa.ispi,
@@ -3113,6 +3116,165 @@ class TestInitiatorPeerPfsRekey(TestInitiatorPeerRekey):
     """Peer-initiated Child SA rekey with ECP-384 PFS."""
 
     pfs_group = 20
+
+
+class TestInitiatorPeerRekeySA(TestInitiatorPsk):
+    """The original IKE responder rekeys the IKE SA and becomes the
+    initiator of the new one (RFC 7296 section 2.18)"""
+
+    vpp_worker_count = 2
+
+    def new_ike_sa(self):
+        """the new IKE SA of the peer, which is its initiator"""
+        old = self.sa
+        newsa = copy(old)
+        newsa.is_initiator = True
+        newsa.ispi = os.urandom(8)
+        newsa.rspi = 8 * b"\x00"
+        newsa.i_nonce = os.urandom(32)
+        newsa.msg_id = 0
+        newsa.i_id, newsa.r_id = old.r_id, old.i_id
+        c = copy(old.child_sas[0])
+        c.ispi, c.rspi = c.rspi, c.ispi
+        for i, r in (("sk_ei", "sk_er"), ("sk_ai", "sk_ar"), ("salt_ei", "salt_er")):
+            if hasattr(c, i):
+                vi, vr = getattr(c, i), getattr(c, r)
+                setattr(c, i, vr)
+                setattr(c, r, vi)
+        newsa.child_sas = [c]
+        newsa.generate_dh_data()
+        return newsa
+
+    def verify_del_sa(self, packet):
+        if self.sa.is_initiator:
+            TemplateResponder.verify_del_sa(self, packet)
+        else:
+            super().verify_del_sa(packet)
+
+    def initiate_del_sa_from_initiator(self):
+        """VPP deletes the IKE SA, also as the responder of it"""
+        if not self.sa.is_initiator:
+            return super().initiate_del_sa_from_initiator()
+        self.pg0.enable_capture()
+        self.pg_start()
+        self.vapi.ikev2_initiate_del_ike_sa(ispi=int.from_bytes(self.sa.ispi, "little"))
+        ih = self.get_ike_header(self.pg0.get_capture(1)[0])
+        self.assertNotIn("Response", ih.flags)
+        self.assertNotIn("Initiator", ih.flags)
+        self.assertEqual(ih.init_SPI, self.sa.ispi)
+        self.assertEqual(ih.resp_SPI, self.sa.rspi)
+        d = ikev2.IKEv2_payload_Delete(self.sa.hmac_and_decrypt(ih))
+        self.assertEqual(d.proto, 1)  # IKEv2
+        header = ikev2.IKEv2(
+            init_SPI=self.sa.ispi,
+            resp_SPI=self.sa.rspi,
+            flags="Initiator+Response",
+            exch_type="INFORMATIONAL",
+            id=ih.id,
+            next_payload="Encrypted",
+        )
+        resp = self.encrypt_ike_msg(header, b"", None)
+        self.send_and_assert_no_replies(self.pg0, resp)
+
+    def rekey_ike_sa_from_responder(self, newsa):
+        sa = TemplateResponder.generate_sa_init_payload(
+            self, spi=newsa.ispi, dh_pub_key=newsa.i_dh_data, nonce=newsa.i_nonce
+        )
+        header = ikev2.IKEv2(
+            init_SPI=self.sa.ispi,
+            resp_SPI=self.sa.rspi,
+            id=self.sa.new_msg_id(),
+            flags=0,
+            exch_type="CREATE_CHILD_SA",
+        )
+        packet = self.create_packet(
+            self.pg0,
+            self.encrypt_ike_msg(header, sa, "SA"),
+            self.sa.sport,
+            self.sa.dport,
+            self.sa.natt,
+            self.ip6,
+        )
+        ih = self.get_ike_header(self.send_and_expect(self.pg0, packet, self.pg0)[0])
+        self.assertIn("Response", ih.flags)
+        self.assertIn("Initiator", ih.flags)
+        plain = self.sa.hmac_and_decrypt(ih)
+        resp = ikev2.IKEv2_payload_SA(plain)
+        newsa.rspi = resp[ikev2.IKEv2_payload_Proposal].SPI
+        newsa.r_nonce = resp[ikev2.IKEv2_payload_Nonce].load
+        newsa.r_dh_data = resp[ikev2.IKEv2_payload_KE].load
+        newsa.complete_dh_data()
+        newsa.calc_keys(sk_d=self.sa.sk_d)
+
+    def rekey_child_from_vpp(self):
+        """VPP, the responder of the IKE SA, rekeys the Child SA"""
+        c = self.sa.child_sas[0]
+        old_vpp_spi = c.rspi
+        self.pg0.enable_capture()
+        self.pg_start()
+        self.vapi.ikev2_initiate_rekey_child_sa(ispi=int.from_bytes(c.ispi, "little"))
+        ih = self.get_ike_header(self.pg0.get_capture(1)[0])
+        self.assertEqual(ih.exch_type, 36)  # CREATE_CHILD_SA
+        self.assertNotIn("Response", ih.flags)
+        self.assertNotIn("Initiator", ih.flags)
+        self.assertEqual(ih.init_SPI, self.sa.ispi)
+        self.assertEqual(ih.resp_SPI, self.sa.rspi)
+        plain = self.sa.hmac_and_decrypt(ih)
+        sa = ikev2.IKEv2_payload_SA(plain)
+        notify = sa[ikev2.IKEv2_payload_Notify]
+        self.assertEqual(notify.type, 16393)  # REKEY_SA
+        self.assertEqual(notify.SPI, old_vpp_spi)
+        vpp_nonce = sa[ikev2.IKEv2_payload_Nonce].load
+        my_nonce = os.urandom(32)
+        my_spi = os.urandom(4)
+        c.rspi = sa[ikev2.IKEv2_payload_Proposal].SPI
+        c.ispi = my_spi
+        sa[ikev2.IKEv2_payload_Proposal].SPI = my_spi
+        sa[ikev2.IKEv2_payload_Nonce].load = my_nonce
+
+        # the KEYMAT of the exchange VPP initiated, its keys come first; VPP
+        # keeps its own nonce as the one of the responder of the IKE SA
+        i_nonce = self.sa.i_nonce
+        self.sa.i_nonce, self.sa.r_nonce = vpp_nonce, my_nonce
+        self.sa.calc_child_keys()
+        self.sa.i_nonce, self.sa.r_nonce = i_nonce, vpp_nonce
+        c.sk_ei, c.sk_er = c.sk_er, c.sk_ei
+        c.sk_ai, c.sk_ar = c.sk_ar, c.sk_ai
+        if hasattr(c, "salt_ei"):
+            c.salt_ei, c.salt_er = c.salt_er, c.salt_ei
+
+        header = ikev2.IKEv2(
+            init_SPI=self.sa.ispi,
+            resp_SPI=self.sa.rspi,
+            flags="Initiator+Response",
+            exch_type=36,
+            id=ih.id,
+            next_payload="Encrypted",
+        )
+        resp = self.encrypt_ike_msg(header, sa, "SA")
+        packet = self.create_packet(
+            self.pg0, resp, self.sa.sport, self.sa.dport, self.sa.natt, self.ip6
+        )
+        self.send_and_assert_no_replies(self.pg0, packet)
+
+    def test_initiator(self):
+        super().test_initiator()
+        newsa = self.new_ike_sa()
+        self.rekey_ike_sa_from_responder(newsa)
+        self.assertEqual(len(self.vapi.ikev2_sa_dump()), 2)
+
+        # the old IKE SA goes, the Child SA stays with the new one
+        self.initiate_del_sa_from_responder()
+        self.sa = newsa
+        self.idi, self.idr = self.idr, self.idi
+        self.verify_ike_sas()
+        self.verify_ike_sas_v2()
+        self.verify_ipsec_sas()
+
+        # VPP sends as the responder of the new IKE SA
+        self.rekey_child_from_vpp()
+        self.verify_ike_sas()
+        self.verify_ipsec_sas(is_rekey=True)
 
 
 class TestInitiatorPeerChildDelete(TestInitiatorPsk):
