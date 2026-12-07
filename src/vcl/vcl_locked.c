@@ -175,7 +175,8 @@ typedef struct vls_mt_pthread_local_
   vls_mt_lock_type_t locks_acq;
 } vls_mt_pthread_local_t;
 
-static __thread vls_mt_pthread_local_t vls_mt_pthread_local;
+static __thread vls_mt_pthread_local_t vls_mt_pthread_local
+  __attribute__ ((tls_model ("initial-exec")));
 #define vlspt (&vls_mt_pthread_local)
 
 typedef enum

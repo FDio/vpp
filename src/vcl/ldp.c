@@ -95,7 +95,7 @@ typedef struct ldp_worker_ctx_
   int vcl_mq_epfd;
 } ldp_worker_ctx_t;
 
-__thread ldp_worker_ctx_t _ldp_worker = {};
+__thread ldp_worker_ctx_t _ldp_worker __attribute__ ((tls_model ("initial-exec"))) = {};
 
 /* clib_bitmap_t, fd_mask and vcl_si_set are used interchangeably. Make sure
  * they are the same size */

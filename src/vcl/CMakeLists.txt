@@ -53,6 +53,9 @@ else()
   )
 endif()
 
+# Calls within vppcom, e.g., from vls to vppcom_*, need not go through the plt
+target_link_options(vppcom PRIVATE -Wl,-Bsymbolic-functions)
+
 option(LDP_HAS_GNU_SOURCE "LDP configured to use _GNU_SOURCE" ON)
 if (LDP_HAS_GNU_SOURCE)
   add_compile_definitions(HAVE_GNU_SOURCE)

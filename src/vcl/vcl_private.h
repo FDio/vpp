@@ -24,7 +24,7 @@
 #define VCL_EP_SAPIFD_EVT ((u32) ~0)
 #define VCL_EP_PIPEFD_EVT ((u32) (~0 - 1))
 
-extern __thread uword __vcl_worker_index;
+extern __thread uword __vcl_worker_index __attribute__ ((tls_model ("initial-exec")));
 
 static inline void
 vcl_set_worker_index (uword wrk_index)
