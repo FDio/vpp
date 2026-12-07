@@ -1,0 +1,37 @@
+From c8252221ec599beb0e4cd78e66865d20482a7390 Mon Sep 17 00:00:00 2001
+From: Ben Walker <ben@nvidia.com>
+Date: Tue, 17 Nov 2026 10:04:03 -0700
+Subject: [PATCH 01/13] sock/xlio: Drop the hooks argument to
+ spdk_rdma_utils_create_mem_map
+
+Commit 20333fc018 ("nvme, nvmf: remove RDMA transport hooks") removed
+the hooks parameter from spdk_rdma_utils_create_mem_map(), but the xlio
+sock module merged two days earlier and still passes NULL for it. Any
+build with --with-xlio now fails with -Wint-conversion and "too many
+arguments".
+
+CI doesn't build the xlio module, so nothing caught it.
+
+Change-Id: I9d873774738b014555b51cac841560a419fae82d
+Signed-off-by: Ben Walker <ben@nvidia.com>
+Reviewed-on: https://review.spdk.io/c/spdk/spdk/+/29740
+Reviewed-by: Jacek Kalwas <jacek.kalwas@nutanix.com>
+Tested-by: SPDK Automated Test System <spdkbot@gmail.com>
+Reviewed-by: Jim Harris <jim.harris@nvidia.com>
+---
+ module/sock/xlio/xlio.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/module/sock/xlio/xlio.c b/module/sock/xlio/xlio.c
+index 6bbf50cca..1b2e75968 100644
+--- a/module/sock/xlio/xlio.c
++++ b/module/sock/xlio/xlio.c
+@@ -130,7 +130,7 @@ xlio_sock_get_domain(struct spdk_xlio_sock *sock)
+ 		return -ENOMEM;
+ 	}
+ 
+-	sock->mem_map = spdk_rdma_utils_create_mem_map(pd, NULL, IBV_ACCESS_LOCAL_WRITE);
++	sock->mem_map = spdk_rdma_utils_create_mem_map(pd, IBV_ACCESS_LOCAL_WRITE);
+ 	if (sock->mem_map == NULL) {
+ 		spdk_rdma_utils_put_memory_domain(sock->domain);
+ 		sock->domain = NULL;

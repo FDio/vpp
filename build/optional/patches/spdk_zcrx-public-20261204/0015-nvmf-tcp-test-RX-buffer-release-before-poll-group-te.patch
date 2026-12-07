@@ -1,0 +1,74 @@
+From b2ac193e8e913e48f88a562f985ba939b94947ce Mon Sep 17 00:00:00 2001
+From: Jerome Tollet <jtollet@cisco.com>
+Date: Tue, 8 Dec 2026 19:05:47 +0100
+Subject: [PATCH 15/16] nvmf/tcp: test RX buffer release before poll group
+ teardown
+
+Change-Id: Ia56c86b3eebbfbd4ea99b196d10bee8dc53830af
+---
+ test/unit/lib/nvmf/tcp.c/tcp_ut.c | 42 +++++++++++++++++++++++++++++++
+ 1 file changed, 42 insertions(+)
+
+diff --git a/test/unit/lib/nvmf/tcp.c/tcp_ut.c b/test/unit/lib/nvmf/tcp.c/tcp_ut.c
+index c17b36db6..16f2e982a 100644
+--- a/test/unit/lib/nvmf/tcp.c/tcp_ut.c
++++ b/test/unit/lib/nvmf/tcp.c/tcp_ut.c
+@@ -555,6 +555,47 @@ test_nvmf_tcp_poll_group_create(void)
+ 	spdk_thread_destroy(thread);
+ }
+ 
++static void
++test_nvmf_tcp_poll_group_remove_releases_stream(void)
++{
++	struct spdk_nvmf_tcp_poll_group *tgroup = calloc(1, sizeof(*tgroup));
++	struct spdk_nvmf_tcp_stream_segment *segment;
++	struct spdk_nvmf_tcp_qpair tqpair = {};
++	struct spdk_sock_group_opts opts = {.size = sizeof(opts)};
++	struct spdk_sock *sock = calloc(1, sizeof(*sock));
++	int rc;
++
++	SPDK_CU_ASSERT_FATAL(tgroup != NULL);
++	SPDK_CU_ASSERT_FATAL(sock != NULL);
++	tgroup->sock_group = spdk_sock_group_create(&opts);
++	SPDK_CU_ASSERT_FATAL(tgroup->sock_group != NULL);
++	STAILQ_INIT(&tgroup->free_segments);
++	TAILQ_INIT(&tgroup->qpairs);
++	SPDK_CU_ASSERT_FATAL(nvmf_tcp_stream_segment_pool_grow(tgroup) == 0);
++	segment = STAILQ_FIRST(&tgroup->free_segments);
++	SPDK_CU_ASSERT_FATAL(segment != NULL);
++	STAILQ_REMOVE_HEAD(&tgroup->free_segments, link);
++	TAILQ_INIT(&tqpair.tcp_req_working_queue);
++	tqpair.group = tgroup;
++	tqpair.sock = sock;
++	tqpair.recv_state = NVME_TCP_PDU_RECV_STATE_QUIESCING;
++	tqpair.stream_segment = segment;
++	segment->refcnt = 1;
++	TAILQ_INSERT_TAIL(&tgroup->qpairs, &tqpair, link);
++	MOCK_ENQUEUE(spdk_sock_group_release_buf, 0);
++
++	rc = nvmf_tcp_poll_group_remove(&tgroup->group, &tqpair.qpair);
++	CU_ASSERT_EQUAL(rc, 0);
++	CU_ASSERT(tqpair.sock == NULL);
++	CU_ASSERT(tqpair.stream_segment == NULL);
++	CU_ASSERT_EQUAL(segment->refcnt, 0);
++	CU_ASSERT(STAILQ_FIRST(&tgroup->free_segments) == segment);
++	CU_ASSERT(TAILQ_EMPTY(&ut_mqh_spdk_sock_group_release_buf));
++	CU_ASSERT(TAILQ_EMPTY(&tgroup->qpairs));
++
++	nvmf_tcp_poll_group_destroy(&tgroup->group);
++}
++
+ static void
+ test_nvmf_tcp_send_c2h_data(void)
+ {
+@@ -2266,6 +2307,7 @@ main(int argc, char **argv)
+ 	CU_ADD_TEST(suite, test_nvmf_tcp_create);
+ 	CU_ADD_TEST(suite, test_nvmf_tcp_destroy);
+ 	CU_ADD_TEST(suite, test_nvmf_tcp_poll_group_create);
++	CU_ADD_TEST(suite, test_nvmf_tcp_poll_group_remove_releases_stream);
+ 	CU_ADD_TEST(suite, test_nvmf_tcp_send_c2h_data);
+ 	CU_ADD_TEST(suite, test_nvmf_tcp_h2c_data_hdr_handle);
+ 	CU_ADD_TEST(suite, test_nvmf_tcp_in_capsule_data_handle);
+-- 
+2.56.1
+
