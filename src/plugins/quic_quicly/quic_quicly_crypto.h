@@ -115,9 +115,9 @@ void quic_quicly_set_initial_cwnd_packets (u32 packets);
 void quic_quicly_crypto_context_list (vlib_main_t *vm);
 quic_quicly_crypto_ctx_t *quic_quicly_crypto_context_get_or_alloc (quic_ctx_t *ctx);
 void quic_quicly_crypto_context_free (u32 crypto_context_index);
-extern void
-quic_quicly_crypto_decrypt_packet (quic_ctx_t *qctx,
-				   quic_quicly_rx_packet_ctx_t *pctx);
+/* On success, decrypted references the caller's QUIC_MAX_PACKET_SIZE buffer. */
+u8 quic_quicly_crypto_decrypt_packet (quic_ctx_t *qctx, const quicly_decoded_packet_t *packet,
+				      quicly_decoded_packet_t *decrypted, u8 *plaintext);
 extern X509 *quic_quicly_crypto_get_peer_cert (quic_ctx_t *ctx);
 
 #endif /* __included_quic_quicly_crypto_h__ */
