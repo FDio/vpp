@@ -1,0 +1,35 @@
+# An af_packet interface, started with 'vpp -c af_packet.yaml'. VPP sends
+# and receives the Ethernet frames of an interface of the Linux kernel with a
+# packet socket, so it can use any interface of the host without a driver of
+# its own, e.g. a veth, a bridge or a NIC which VPP has no driver for.
+#
+# The interface of the host is not created by VPP. Here it is one end of a
+# veth pair, which has to exist before VPP starts. VPP takes vpp0, and the
+# host keeps vpp1 as its own end with the address of the network of VPP:
+#
+#   ip link add vpp0 type veth peer name vpp1
+#   ip link set vpp0 up
+#   ip link set vpp1 up
+#   ip addr add 10.10.0.2/24 dev vpp1
+#
+# After the start 'ping 10.10.0.1' works from the host. The host interface
+# has to be up, VPP does not change its state. Two queues spread the traffic
+# of the interface over two workers, the number of queues of the host
+# interface does not matter.
+
+threads:
+  main:
+    cpu: 1
+  workers:
+    cpus: 2,3
+
+interfaces:
+  ap0:
+    type: af_packet
+    af_packet:
+      host-if: vpp0
+      num-rx-queues: 2
+      num-tx-queues: 2
+    state: up
+    ip4:
+      address: 10.10.0.1/24
