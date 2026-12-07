@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "3c915457_6f81c584",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 2267
+      },
+      "writtenOn": "2026-12-07T15:21:41Z",
+      "side": 1,
+      "message": "This adds test for the fix done in https://gerrit.fd.io/r/c/vpp/+/47823 (not my CR)",
+      "revId": "9929b6fe755b52c0af86693c7322bd6a6e45f357",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
