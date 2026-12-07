@@ -23,6 +23,12 @@ and the sections of the legacy startup config are not accepted. A setting which 
 be given in YAML yet, e.g. the *dpdk* section, can be set by CLI commands
 which are run after the config is applied, with *cli: { exec: <file> }*.
 
+VPP creates no socket and no file which the config does not name. The CLI
+socket (*cli.listen*), the API socket (*api.socket*), the stats socket
+(*statistics.socket*) and the files of *process.pidfile* and *cli.log* exist
+only if they are in the file. Without the API socket nothing can connect to
+VPP with the API, so give the sockets which the tools of the node use.
+
 The format
 ==========
 
