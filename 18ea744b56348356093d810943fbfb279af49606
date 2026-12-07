@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "3e1c6c2f_fe6114e9",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 10
+      },
+      "writtenOn": "2026-12-07T16:25:57Z",
+      "side": 1,
+      "message": "This appears to replicate logic already present in https://github.com/FDio/vpp/blob/master/.github/actions/vpp-install-ext-deps/action.yml\n\nIf there is missing logic in this action, then it should be fixed there, not in the build environment residing in the repo.",
+      "revId": "18ea744b56348356093d810943fbfb279af49606",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
