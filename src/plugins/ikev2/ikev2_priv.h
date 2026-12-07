@@ -387,8 +387,9 @@ typedef struct
 
   /* pool of IKEv2 Security Associations */
   ikev2_sa_t *sas;
-  /* hash */
-  uword *sa_by_rspi;
+  /* SAs by the SPI which this side chose, so the two ends of an IKE SA
+     can be in one instance */
+  uword *sa_by_local_spi;
 
   EVP_CIPHER_CTX *evp_ctx;
   HMAC_CTX *hmac_ctx;
@@ -526,6 +527,21 @@ ikev2_notify_free (ikev2_notify_t **n)
     vec_free (n[0]->data);
   vec_free (*n);
 }
+/* the SPI of the SA which this side chose */
+static_always_inline u64
+ikev2_sa_local_spi (ikev2_sa_t *sa)
+{
+  return sa->is_initiator ? sa->ispi : sa->rspi;
+}
+
+/* the SPI of the receiver of the message, RFC 7296 section 2.6: the I flag
+   is set by the original initiator, so its peer chose the responder SPI */
+static_always_inline u64
+ikev2_hdr_local_spi (ike_header_t *ike)
+{
+  return clib_net_to_host_u64 (ike_hdr_is_initiator (ike) ? ike->rspi : ike->ispi);
+}
+
 u8 *ikev2_find_ike_notify_payload (ike_header_t * ike, u32 msg_type);
 void ikev2_disable_dpd (void);
 clib_error_t *ikev2_profile_natt_disable (u8 * name);

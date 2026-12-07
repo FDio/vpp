@@ -497,16 +497,27 @@ static void
 ikev2_delete_sa (ikev2_sa_t *sa)
 {
   ikev2_main_t *km = &ikev2_main;
+  u64 spi = ikev2_sa_local_spi (sa);
   uword *p;
 
   ikev2_sa_free_all_vec (sa);
 
-  p = hash_get (km->sa_by_rspi, sa->rspi);
+  p = hash_get (km->sa_by_local_spi, spi);
   if (p)
     {
-    hash_unset (km->sa_by_rspi, sa->rspi);
-    pool_put (km->sas, sa);
+      hash_unset (km->sa_by_local_spi, spi);
+      pool_put (km->sas, sa);
     }
+}
+
+/* SPIs are chosen by each side and identify its SAs, also when both ends
+   of an IKE SA are in this instance */
+static int
+ikev2_local_spi_is_free (u64 spi)
+{
+  ikev2_main_t *km = &ikev2_main;
+
+  return spi && !hash_get (km->sa_by_local_spi, spi) && !hash_get (km->sa_by_ispi, spi);
 }
 
 static ikev2_generate_sa_error_t
@@ -536,8 +547,9 @@ ikev2_generate_sa_init_data (ikev2_sa_t * sa)
 
   if (sa->is_initiator)
     {
-      /* generate rspi */
-      RAND_bytes ((u8 *) & sa->ispi, 8);
+      do
+	RAND_bytes ((u8 *) &sa->ispi, 8);
+      while (!ikev2_local_spi_is_free (sa->ispi));
 
       /* generate nonce */
       sa->i_nonce = vec_new (u8, IKEV2_NONCE_SIZE);
@@ -545,8 +557,9 @@ ikev2_generate_sa_init_data (ikev2_sa_t * sa)
     }
   else
     {
-      /* generate rspi */
-      RAND_bytes ((u8 *) & sa->rspi, 8);
+      do
+	RAND_bytes ((u8 *) &sa->rspi, 8);
+      while (!ikev2_local_spi_is_free (sa->rspi));
 
       /* generate nonce */
       sa->r_nonce = vec_new (u8, vec_len (sa->i_nonce));
@@ -1760,6 +1773,10 @@ ikev2_process_sa_rekey (ikev2_sa_t *sa_new, ikev2_sa_t *sa_old,
 
   sa_new->r_proposals =
     ikev2_select_proposal (sa_new->i_proposals, IKEV2_PROTOCOL_IKE);
+
+  /* the responder SPI of the new IKE SA is the one of this side */
+  while (sa_new->r_proposals && !ikev2_local_spi_is_free (sa_new->r_proposals[0].spi))
+    RAND_bytes ((u8 *) &sa_new->r_proposals[0].spi, sizeof (sa_new->r_proposals[0].spi));
 
   tr = ikev2_sa_get_td_for_type (sa_new->r_proposals, IKEV2_TRANSFORM_TYPE_DH);
   if (!tr || tr->dh_type != sa_new->dh_group)
@@ -3693,9 +3710,8 @@ ikev2_retransmit_sa_init_one (ikev2_sa_t * sa, ike_header_t * ike,
   ike_header_t *tmp;
   u8 payload = ike->nextpayload;
 
-  if (sa->ispi != clib_net_to_host_u64 (ike->ispi) ||
-      ip_address_cmp (&sa->iaddr, &iaddr) ||
-      ip_address_cmp (&sa->raddr, &raddr))
+  if (sa->is_initiator || sa->ispi != clib_net_to_host_u64 (ike->ispi) ||
+      ip_address_cmp (&sa->iaddr, &iaddr) || ip_address_cmp (&sa->raddr, &raddr))
     {
       return 0;
     }
@@ -4042,7 +4058,7 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 
       /* Only the manager retries a retained SA: unauthenticated packets must
 	 not drive repeated cleanup under the worker barrier. */
-      uword *retained = hash_get (km->sa_by_rspi, clib_net_to_host_u64 (ike0->rspi));
+      uword *retained = hash_get (km->sa_by_local_spi, ikev2_hdr_local_spi (ike0));
       if (retained && pool_elt_at_index (km->sas, retained[0])->state == IKEV2_STATE_DELETED)
 	{
 	  vlib_node_increment_counter (vm, node->node_index, IKEV2_ERROR_IKE_REQ_IGNORE, 1);
@@ -4118,7 +4134,7 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 		      pool_get (km->sas, sa0);
 		      clib_memcpy_fast (sa0, &sa, sizeof (*sa0));
 		      ikev2_init_sa (vm, sa0);
-		      hash_set (km->sa_by_rspi, sa0->rspi, sa0 - km->sas);
+		      hash_set (km->sa_by_local_spi, sa0->rspi, sa0 - km->sas);
 		    }
 		  else
 		    {
@@ -4188,7 +4204,7 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 		  /* add SA to the pool */
 		  pool_get (km->sas, sa0);
 		  clib_memcpy_fast (sa0, &sa, sizeof (*sa0));
-		  hash_set (km->sa_by_rspi, sa0->rspi, sa0 - km->sas);
+		  hash_set (km->sa_by_local_spi, sa0->ispi, sa0 - km->sas);
 		}
 	      else
 		{
@@ -4199,7 +4215,7 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
       else if (ike0->exchange == IKEV2_EXCHANGE_IKE_AUTH)
 	{
 	  uword *p;
-	  p = hash_get (km->sa_by_rspi, clib_net_to_host_u64 (ike0->rspi));
+	  p = hash_get (km->sa_by_local_spi, ikev2_hdr_local_spi (ike0));
 	  if (p)
 	    {
 	      sa0 = pool_elt_at_index (km->sas, p[0]);
@@ -4231,7 +4247,7 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 	      if (sa0->state == IKEV2_STATE_AUTHENTICATED)
 		{
 		  ikev2_initial_contact_cleanup (sa0);
-		  p = hash_get (km->sa_by_rspi, clib_net_to_host_u64 (ike0->rspi));
+		  p = hash_get (km->sa_by_local_spi, ikev2_hdr_local_spi (ike0));
 		  ikev2_sa_match_ts (sa0);
 		  if (sa0->state != IKEV2_STATE_TS_UNACCEPTABLE &&
 		      ikev2_create_tunnel_interface (vm, sa0, &sa0->childs[0], p[0], 0, 0, 0, 0, 0,
@@ -4271,7 +4287,7 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
       else if (ike0->exchange == IKEV2_EXCHANGE_INFORMATIONAL)
 	{
 	  uword *p;
-	  p = hash_get (km->sa_by_rspi, clib_net_to_host_u64 (ike0->rspi));
+	  p = hash_get (km->sa_by_local_spi, ikev2_hdr_local_spi (ike0));
 	  if (p)
 	    {
 	      sa0 = pool_elt_at_index (km->sas, p[0]);
@@ -4366,7 +4382,7 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
       else if (ike0->exchange == IKEV2_EXCHANGE_CREATE_CHILD_SA)
 	{
 	  uword *p;
-	  p = hash_get (km->sa_by_rspi, clib_net_to_host_u64 (ike0->rspi));
+	  p = hash_get (km->sa_by_local_spi, ikev2_hdr_local_spi (ike0));
 	  if (p)
 	    {
 	      sa0 = pool_elt_at_index (km->sas, p[0]);
@@ -4534,10 +4550,10 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 		      clib_memcpy_fast (tmp, sa0, sizeof (*tmp));
 		      sar = sa0;
 		      sa0 = tmp;
-		      hash_set (km->sa_by_rspi, sa0->rspi, sa0 - km->sas);
-		      p = hash_get (km->sa_by_rspi, sa0->rspi);
+		      hash_set (km->sa_by_local_spi, ikev2_sa_local_spi (sa0), sa0 - km->sas);
+		      p = hash_get (km->sa_by_local_spi, ikev2_sa_local_spi (sa0));
 		      ikev2_complete_sa_rekey (sar, sa0, &sa0->sa_rekey[0]);
-		      hash_set (km->sa_by_rspi, sar->rspi, sar - km->sas);
+		      hash_set (km->sa_by_local_spi, ikev2_sa_local_spi (sar), sar - km->sas);
 		    }
 		  if (ike_hdr_is_response (ike0))
 		    {
@@ -5053,12 +5069,12 @@ delete_sa:
   if (rv)
     return rv;
 
-  u64 rspi = sa->rspi;
+  u64 spi = ikev2_sa_local_spi (sa);
   ikev2_sa_free_all_vec (sa);
-  uword *p = hash_get (km->sa_by_rspi, rspi);
+  uword *p = hash_get (km->sa_by_local_spi, spi);
   if (p)
     {
-      hash_unset (km->sa_by_rspi, rspi);
+      hash_unset (km->sa_by_local_spi, spi);
       pool_put (km->sas, sa);
     }
   return 0;
@@ -6599,7 +6615,7 @@ ikev2_mngr_process_fn (vlib_main_t * vm, vlib_node_runtime_t * rt,
 	  if (!ikev2_delete_all_childs (sa))
 	    {
 	      ikev2_sa_free_all_vec (sa);
-	      hash_unset (km->sa_by_rspi, sa->rspi);
+	      hash_unset (km->sa_by_local_spi, ikev2_sa_local_spi (sa));
 	      pool_put (km->sas, sa);
 	    }
 
@@ -6659,7 +6675,7 @@ ikev2_lazy_init (ikev2_main_t *km)
 #endif
 
   km->sa_by_ispi = hash_create (0, sizeof (uword));
-  km->sa_by_rspi = hash_create (0, sizeof (uword));
+  km->sa_by_local_spi = hash_create (0, sizeof (uword));
   km->sw_if_indices = hash_create (0, 0);
 
   km->punt_hdl = vlib_punt_client_register ("ikev2");
