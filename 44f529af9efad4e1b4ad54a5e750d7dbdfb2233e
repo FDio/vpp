@@ -1,0 +1,27 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "a157508b_66bbb95e",
+        "filename": "/COMMIT_MSG",
+        "patchSetId": 1
+      },
+      "lineNbr": 20,
+      "author": {
+        "id": 10
+      },
+      "writtenOn": "2026-12-07T16:54:10Z",
+      "side": 1,
+      "message": "Test results should not be included in the commit message. Ading it to a gerrit comment is more appropriate.\n\nNote: VPP_240-2 is a local hostname, thus is meaningless to anyone unable to reach it. It should either be removed, or the name replaced with the hostname hardware configuration (e.g. cpu type, clock freq, memory capacity, etc.) that provides context for the performance improvement.",
+      "range": {
+        "startLine": 17,
+        "startChar": 0,
+        "endLine": 20,
+        "endChar": 0
+      },
+      "revId": "44f529af9efad4e1b4ad54a5e750d7dbdfb2233e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
