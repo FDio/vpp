@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "ed749c8e_7d619d33",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 2832
+      },
+      "writtenOn": "2026-12-07T16:16:03Z",
+      "side": 1,
+      "message": "csit-2n-icx-perftest mrrANDnic_*AND1cANDethip?-ip?base",
+      "revId": "a46ec48cbf07437e4a2c875e976635c493948804",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
