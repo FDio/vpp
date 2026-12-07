@@ -10984,6 +10984,293 @@ cleanup:
   return rv;
 }
 
+/* One ack can sack all of a flight but the hole. Limited transmit must send new data on it, else
+ * with rack waiting for its reorder timer, the pipe drains and recovery starts with nothing in
+ * flight to clock it */
+static int
+tcp_test_tamper_limited_tx (vlib_main_t *vm)
+{
+  tcp_e2e_params_t params = {
+    .name = "limited_tx",
+    .client_addr = 0x3a3a3a01,
+    .server_addr = 0x3b3b3b01,
+    .client_vrf = 0,
+    .server_vrf = 2,
+    .server_port = 2293,
+    .client_port = 0, /* ephemeral */
+    .secret = 2292,
+    .rx_fifo_size = 256 << 10,
+    .tx_fifo_size = 256 << 10,
+  };
+  tcp_e2e_ctx_t _ctx, *ctx = &_ctx;
+  tcp_connection_t *client_tc;
+  tcp_tamper_rule_t *r;
+  session_t *client_s, *server_s;
+  u32 tries, mss, start, multiplier, total_bytes = 64 << 10, drained = 0, fr_before;
+  u64 tr_before;
+  u8 enable_rack = tcp_cfg.enable_rack;
+  u8 *data = 0;
+  int error, rv = 0, i;
+
+  tcp_tamper_reset ();
+  tcp_cfg.enable_rack = 1;
+  /* A small first flight, sent unpaced, so the server gets it at once and sacks all of it */
+  multiplier = tcp_cfg.initial_cwnd_multiplier;
+  tcp_cfg.initial_cwnd_multiplier = 8;
+
+  if (!TCP_TEST_I ((tcp_e2e_setup (vm, ctx, &params) == 0), "limited_tx: e2e setup"))
+    {
+      rv = 1;
+      goto cleanup;
+    }
+  client_tc = ctx->client_tc;
+  client_s = ctx->client_s;
+  server_s = session_get_if_valid (accepted_session_index, accepted_session_thread);
+  if (!TCP_TEST_I ((server_s != 0), "limited_tx: server session resolvable"))
+    {
+      rv = 1;
+      goto cleanup;
+    }
+  if (!TCP_TEST_I (tcp_rack_enabled (client_tc), "limited_tx: rack enabled"))
+    {
+      rv = 1;
+      goto cleanup;
+    }
+  /* A path that reordered before, with a reorder window long enough for limited transmit to send
+   * all the data before the timer marks the hole lost */
+  tcp_rack_get_state (client_tc)->flags |= TCP_RACK_F_REORDERED;
+  tcp_rack_get_state (client_tc)->reo_wnd_mult = 128;
+  client_tc->srtt = 100000;
+  client_tc->connection.flags &= ~TRANSPORT_CONNECTION_F_IS_TX_PACED;
+  mss = client_tc->snd_mss;
+  start = client_tc->snd_nxt;
+  fr_before = client_tc->fr_occurences;
+  tr_before = client_tc->tr_occurences;
+
+  /* Lose the second segment once */
+  tcp_tamper_drop_seq (client_tc, start + mss, 1);
+  r = &tcp_tamper_main.rules[0];
+  tcp_tamper_enable (client_tc);
+
+  vec_validate (data, total_bytes - 1);
+  for (i = 0; i < (int) total_bytes; i++)
+    data[i] = i & 0xff;
+  error = svm_fifo_enqueue (client_s->tx_fifo, total_bytes, data);
+  if (!TCP_TEST_I ((error == (int) total_bytes), "limited_tx: client queued %u bytes", total_bytes))
+    {
+      rv = 1;
+      goto cleanup;
+    }
+  error = session_program_tx_io_evt (client_s->handle, SESSION_IO_EVT_TX);
+  if (!TCP_TEST_I ((error == 0), "limited_tx: client tx event programmed"))
+    {
+      rv = 1;
+      goto cleanup;
+    }
+
+  for (tries = 0; drained < total_bytes && tries < 2000; tries++)
+    {
+      drained += session_test_drain_rx_fifo (server_s);
+      if (drained >= total_bytes)
+	break;
+      tcp_e2e_pump (vm, 5e-3);
+    }
+
+  if (!TCP_TEST_I ((r->n_dropped == 1), "limited_tx: segment dropped (%u)", r->n_dropped))
+    {
+      rv = 1;
+      goto cleanup;
+    }
+  if (!TCP_TEST_I ((drained == total_bytes), "limited_tx: all %u bytes delivered (got %u)",
+		   total_bytes, drained))
+    {
+      rv = 1;
+      goto cleanup;
+    }
+  if (!TCP_TEST_I (
+	((client_tc->fr_occurences - fr_before) == 1 && client_tc->tr_occurences == tr_before),
+	"limited_tx: one fast recovery, no rto (fr delta %u, tr delta %llu)",
+	client_tc->fr_occurences - fr_before, client_tc->tr_occurences - tr_before))
+    {
+      rv = 1;
+      goto cleanup;
+    }
+  /* The recovery point is snd_nxt when recovery started */
+  if (!TCP_TEST_I ((client_tc->snd_congestion - start == total_bytes),
+		   "limited_tx: all data sent before the reorder timer started recovery (%u of %u)",
+		   client_tc->snd_congestion - start, total_bytes))
+    {
+      rv = 1;
+      goto cleanup;
+    }
+
+cleanup:
+  tcp_cfg.enable_rack = enable_rack;
+  tcp_cfg.initial_cwnd_multiplier = multiplier;
+  tcp_tamper_reset ();
+  vec_free (data);
+  if (!tcp_e2e_teardown (vm, ctx))
+    rv = 1;
+  return rv;
+}
+
+typedef struct
+{
+  tcp_connection_t *tc;
+  u32 base, ack, start, end;
+} tcp_test_old_ack_tx_args_t;
+
+static int
+tcp_test_old_ack_tx_inject (void *arg)
+{
+  tcp_test_old_ack_tx_args_t *a = arg;
+
+  return tcp_test_lost_rxt_inject (vlib_get_main (), a->tc, a->base, a->ack, a->start, a->end, 0);
+}
+
+/* With rack, old acks are not only checked for dsacks, their sacks count too. One that sacks new
+ * data while the sender waits for cwnd must let limited transmit send. Only the crafted acks
+ * reach the sender */
+static int
+tcp_test_tamper_old_ack_tx (vlib_main_t *vm)
+{
+  tcp_e2e_params_t params = {
+    .name = "old_ack_tx",
+    .client_addr = 0x3a3a3a01,
+    .server_addr = 0x3b3b3b01,
+    .client_vrf = 0,
+    .server_vrf = 2,
+    .server_port = 2295,
+    .client_port = 0, /* ephemeral */
+    .secret = 2294,
+    .rx_fifo_size = 256 << 10,
+    .tx_fifo_size = 256 << 10,
+  };
+  tcp_test_old_ack_tx_args_t args;
+  tcp_e2e_ctx_t _ctx, *ctx = &_ctx;
+  tcp_connection_t *client_tc, *server_tc;
+  session_t *client_s, *server_s;
+  u32 tries, mss, base, snd_nxt, total_bytes, fr_before;
+  u8 enable_rack = tcp_cfg.enable_rack;
+  u8 *data = 0;
+  int error, rv = 0;
+
+  tcp_tamper_reset ();
+  tcp_cfg.enable_rack = 1;
+
+  if (!TCP_TEST_I ((tcp_e2e_setup (vm, ctx, &params) == 0), "old_ack_tx: e2e setup"))
+    {
+      rv = 1;
+      goto cleanup;
+    }
+  client_tc = ctx->client_tc;
+  client_s = ctx->client_s;
+  server_s = session_get_if_valid (accepted_session_index, accepted_session_thread);
+  if (!TCP_TEST_I ((server_s != 0), "old_ack_tx: server session resolvable"))
+    {
+      rv = 1;
+      goto cleanup;
+    }
+  server_tc = (tcp_connection_t *) session_get_transport (server_s);
+  if (!TCP_TEST_I ((tcp_rack_enabled (client_tc) && tcp_opts_sack_permitted (&client_tc->rcv_opts)),
+		   "old_ack_tx: rack and sack on"))
+    {
+      rv = 1;
+      goto cleanup;
+    }
+  /* A reorder window long enough that nothing is marked lost below. It scales with the min rtt,
+   * so take that from the injected ack, not the handshake */
+  tcp_rack_get_state (client_tc)->flags |= TCP_RACK_F_REORDERED;
+  tcp_rack_get_state (client_tc)->reo_wnd_mult = 128;
+  client_tc->srtt = 100000;
+  tcp_rack_get_state (client_tc)->min_rtt = 1.0;
+  client_tc->cfg_flags |= TCP_CFG_F_NO_TSO;
+  client_tc->cfg_flags &= ~TCP_CFG_F_TSO;
+  client_tc->connection.flags &= ~TRANSPORT_CONNECTION_F_IS_TX_PACED;
+  mss = client_tc->snd_mss;
+  client_tc->cwnd = 4 * mss;
+  total_bytes = 32 * mss;
+  base = client_tc->snd_una;
+  fr_before = client_tc->fr_occurences;
+
+  tcp_tamper_drop_pure_ack (server_tc, ~0u);
+  tcp_tamper_enable (server_tc);
+
+  vec_validate (data, total_bytes - 1);
+  error = svm_fifo_enqueue (client_s->tx_fifo, total_bytes, data);
+  if (!TCP_TEST_I ((error == (int) total_bytes), "old_ack_tx: client queued %u bytes", total_bytes))
+    {
+      rv = 1;
+      goto cleanup;
+    }
+  error = session_program_tx_io_evt (client_s->handle, SESSION_IO_EVT_TX);
+  if (!TCP_TEST_I ((error == 0), "old_ack_tx: client tx event programmed"))
+    {
+      rv = 1;
+      goto cleanup;
+    }
+  for (tries = 0; !tcp_is_descheduled (client_tc) && tries < 100; tries++)
+    tcp_e2e_pump (vm, 1e-3);
+
+  /* Ack two segments, so an ack below snd_una is old, not out of the window */
+  args = (tcp_test_old_ack_tx_args_t) { .tc = client_tc, .base = base, .ack = 2 * mss };
+  if (!TCP_TEST_I (
+	!tcp_e2e_call_on_thread (vm, client_tc->c_thread_index, tcp_test_old_ack_tx_inject, &args),
+	"old_ack_tx: ack injected"))
+    {
+      rv = 1;
+      goto cleanup;
+    }
+  for (tries = 0; tries < 5 || (!tcp_is_descheduled (client_tc) && tries < 100); tries++)
+    tcp_e2e_pump (vm, 1e-3);
+  snd_nxt = client_tc->snd_nxt;
+  if (!TCP_TEST_I ((client_tc->snd_una == base + 2 * mss && tcp_is_descheduled (client_tc) &&
+		    !tcp_in_cong_recovery (client_tc)),
+		   "old_ack_tx: sender waits for cwnd (una %u, nxt %u, cwnd %u)",
+		   client_tc->snd_una - base, snd_nxt - base, client_tc->cwnd))
+    {
+      rv = 1;
+      goto cleanup;
+    }
+
+  /* An old ack that sacks the segment above snd_una */
+  args = (tcp_test_old_ack_tx_args_t) {
+    .tc = client_tc, .base = base, .ack = mss, .start = 3 * mss, .end = 4 * mss
+  };
+  if (!TCP_TEST_I (
+	!tcp_e2e_call_on_thread (vm, client_tc->c_thread_index, tcp_test_old_ack_tx_inject, &args),
+	"old_ack_tx: old ack injected"))
+    {
+      rv = 1;
+      goto cleanup;
+    }
+  for (tries = 0; tries < 5; tries++)
+    tcp_e2e_pump (vm, 1e-3);
+  if (!TCP_TEST_I ((client_tc->sack_sb.sacked_bytes == mss && !tcp_in_cong_recovery (client_tc) &&
+		    client_tc->fr_occurences == fr_before),
+		   "old_ack_tx: the old ack sacked a segment and started no recovery (sacked %u)",
+		   client_tc->sack_sb.sacked_bytes))
+    {
+      rv = 1;
+      goto cleanup;
+    }
+  if (!TCP_TEST_I ((client_tc->snd_nxt == snd_nxt + mss),
+		   "old_ack_tx: limited transmit sent a segment for it (sent %u, expected %u)",
+		   client_tc->snd_nxt - snd_nxt, mss))
+    {
+      rv = 1;
+      goto cleanup;
+    }
+
+cleanup:
+  tcp_cfg.enable_rack = enable_rack;
+  tcp_tamper_reset ();
+  vec_free (data);
+  if (!tcp_e2e_teardown (vm, ctx))
+    rv = 1;
+  return rv;
+}
+
 static int
 tcp_test_tamper (vlib_main_t *vm, unformat_input_t *input)
 {
@@ -11020,6 +11307,8 @@ tcp_test_tamper (vlib_main_t *vm, unformat_input_t *input)
     { "rcv-wnd-retract", tcp_test_tamper_rcv_wnd_retract },
     { "snd-small-wnd", tcp_test_tamper_snd_small_wnd },
     { "rcv-wnd-update", tcp_test_tamper_rcv_wnd_update },
+    { "limited-tx", tcp_test_tamper_limited_tx },
+    { "old-ack-tx", tcp_test_tamper_old_ack_tx },
   };
   int res = 0, i;
 
