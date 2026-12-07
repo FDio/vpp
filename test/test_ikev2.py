@@ -3234,6 +3234,98 @@ class TestInitiatorEarlyCreateChild(TestInitiatorPsk):
         self.assertEqual(len(self.vapi.ipsec_sa_dump()), 2)
 
 
+class TestInitiatorChildAfterRejectedTs(TestInitiatorPsk):
+    """CREATE_CHILD_SA must not match an uninstalled Child SA after TS_UNACCEPTABLE."""
+
+    def tearDown(self):
+        self.del_sa_from_responder = True
+        super().tearDown()
+
+    def _send_create_child(self, rekey_spi=None):
+        tr_attr = self.sa.esp_crypto_attr()
+        trans = self.sa.encr_transform(self.sa.esp_crypto, tr_attr)
+        trans_nb = 3
+        integ = self.sa.integ_transform(self.sa.esp_integ)
+        if integ is not None:
+            trans /= integ
+            trans_nb += 1
+        trans /= ikev2.IKEv2_payload_Transform(
+            transform_type="Extended Sequence Number", transform_id="No ESN"
+        )
+        trans /= ikev2.IKEv2_payload_Transform(
+            transform_type="Extended Sequence Number", transform_id="ESN"
+        )
+        proposal = ikev2.IKEv2_payload_Proposal(
+            proposal=1,
+            proto="ESP",
+            SPIsize=4,
+            SPI=os.urandom(4),
+            trans_nb=trans_nb,
+            trans=trans,
+        )
+        tsi, tsr = self.sa.generate_ts(self.p.ts_is_ip4)
+        plain = (
+            ikev2.IKEv2_payload_Nonce(load=os.urandom(32), next_payload="SA")
+            / ikev2.IKEv2_payload_SA(prop=proposal, next_payload="TSi")
+            / ikev2.IKEv2_payload_TSi(
+                number_of_TSs=len(tsr), traffic_selector=tsr, next_payload="TSr"
+            )
+            / ikev2.IKEv2_payload_TSr(number_of_TSs=len(tsi), traffic_selector=tsi)
+        )
+        first_payload = "Nonce"
+        if rekey_spi is not None:
+            plain = (
+                ikev2.IKEv2_payload_Notify(
+                    next_payload="Nonce",
+                    proto="ESP",
+                    SPIsize=4,
+                    type="REKEY_SA",
+                    SPI=rekey_spi,
+                    length=8 + len(rekey_spi),
+                )
+                / plain
+            )
+            first_payload = "Notify"
+        header = ikev2.IKEv2(
+            init_SPI=self.sa.ispi,
+            resp_SPI=self.sa.rspi,
+            id=self.sa.new_msg_id(),
+            flags=0,
+            exch_type="CREATE_CHILD_SA",
+        )
+        packet = self.create_packet(
+            self.pg0, self.encrypt_ike_msg(header, plain, first_payload)
+        )
+        return self.get_ike_header(self.send_and_expect(self.pg0, packet, self.pg0)[0])
+
+    def test_initiator(self):
+        self.initiate_sa_init()
+        self.sa.auth_init()
+        self.sa.calc_child_keys()
+        child = self.sa.child_sas[0]
+        child.remote_ts = {
+            "start_addr": "198.51.100.1",
+            "end_addr": "198.51.100.1",
+        }
+        self.send_auth_response()
+        self.assertEqual(len(self.vapi.ikev2_sa_dump()), 1)
+        self.assertEqual(len(self.vapi.ipsec_sa_dump()), 0)
+
+        # 1. Additional Child SA (no REKEY_SA) carrying the rejected selectors.
+        reply = self._send_create_child()
+        self.assertEqual(len(self.vapi.ipsec_sa_dump()), 0)
+        self.assertEqual(reply.exch_type, 36)  # CREATE_CHILD_SA
+        notify = ikev2.IKEv2_payload_Notify(self.sa.hmac_and_decrypt(reply))
+        self.assertEqual(notify.type, 38)  # TS_UNACCEPTABLE
+
+        # 2. Rekey (with REKEY_SA) naming the rejected Child SA's SPI.
+        reply = self._send_create_child(rekey_spi=child.rspi)
+        self.assertEqual(len(self.vapi.ipsec_sa_dump()), 0)
+        self.assertEqual(reply.exch_type, 36)  # CREATE_CHILD_SA
+        notify = ikev2.IKEv2_payload_Notify(self.sa.hmac_and_decrypt(reply))
+        self.assertEqual(notify.type, 44)  # CHILD_SA_NOT_FOUND
+
+
 class TestInitiatorDelSAFromResponder(TemplateInitiator, Ikev2Params):
     """test ikev2 initiator - delete IKE SA from responder"""
 

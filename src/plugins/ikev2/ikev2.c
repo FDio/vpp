@@ -1944,13 +1944,15 @@ ikev2_process_create_child_sa_req (vlib_main_t *vm, ikev2_sa_t *sa, ike_header_t
       rekey = &peer->child;
       rekey->protocol_id = IKEV2_PROTOCOL_ESP;
       child_sa = n ? ikev2_sa_get_child (sa, n->spi, n->protocol_id, 0) : 0;
+      if (child_sa && !child_sa->local_sa_id)
+	child_sa = 0;
       peer->additional_child = n == 0;
       if (!n)
 	{
 	  ikev2_child_sa_t *existing;
 	  vec_foreach (existing, sa->childs)
-	    if (vec_len (tsi) == 1 && vec_len (tsr) == 1 && ikev2_ts_cmp (tsi, existing->tsr) &&
-		ikev2_ts_cmp (tsr, existing->tsi))
+	    if (existing->local_sa_id && vec_len (tsi) == 1 && vec_len (tsr) == 1 &&
+		ikev2_ts_cmp (tsi, existing->tsr) && ikev2_ts_cmp (tsr, existing->tsi))
 	      {
 		child_sa = existing;
 		break;
