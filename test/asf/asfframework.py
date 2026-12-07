@@ -663,17 +663,21 @@ class VppAsfTestCase(CPUInterface, unittest.TestCase):
             else:
                 cls.logger.error("Coredump complete: %s, size %d", corefile, curr_size)
 
+    # The sockets are relative to the temporary directory, which is the
+    # working directory of VPP, its runtime-dir, and of the test, so their
+    # paths fit in sun_path whatever the length of the name of the test case.
+
     @classmethod
     def get_stats_sock_path(cls):
-        return "%s/stats.sock" % cls.tempdir
+        return "stats.sock"
 
     @classmethod
     def get_api_sock_path(cls):
-        return "%s/api.sock" % cls.tempdir
+        return "api.sock"
 
     @classmethod
     def get_cli_sock_path(cls):
-        return "%s/cli.sock" % cls.tempdir
+        return "cli.sock"
 
     @classmethod
     def get_memif_sock_path(cls):
@@ -732,7 +736,7 @@ class VppAsfTestCase(CPUInterface, unittest.TestCase):
         cls.logger.info(
             "Temporary dir is %s, api socket is %s",
             cls.tempdir,
-            cls.get_api_sock_path(),
+            os.path.join(cls.tempdir, cls.get_api_sock_path()),
         )
         cls.logger.debug("Random seed is %s", config.rnd_seed)
         cls.setUpConstants()
