@@ -16,6 +16,24 @@
       "message": "The patch\u0027s notify-if-full fence runs after want_deq_ntf has already been loaded, so on x86 the consumer can still read a stale \"no notification\" and never wake a producer waiting on a full fifo.\n\nInstead of this patch, replacing the all 3 occurrences of:\n\nclib_atomic_store_rel_n (\u0026f-\u003eshr-\u003ehead, head);\n\nwith:\n\n__atomic_store_n (\u0026f-\u003eshr-\u003ehead, head, __ATOMIC_SEQ_CST);\n\nshould fix the issue.",
       "revId": "943641ab9e9b4cea0225408e3490d7cdda8526bd",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "28f3011f_5f7807a4",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 193
+      },
+      "writtenOn": "2026-12-07T16:11:22Z",
+      "side": 1,
+      "message": "Problem is cost, locked mov vs xchg, hence this \"pretty\" thing. VCL waits after finding the fifo full and asks for SVM_FIFO_WANT_DEQ_NOTIF (not the IF_FULL version which is used generically). Producers should not use IF_FULL on EGAIN, i.e., when they find the fifo full.",
+      "parentUuid": "667a2a63_6b9d43b2",
+      "revId": "943641ab9e9b4cea0225408e3490d7cdda8526bd",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
