@@ -1,0 +1,309 @@
+From a04b9dbf4a1650df1b3008b12267b2ada96adadf Mon Sep 17 00:00:00 2001
+From: Jerome Tollet <jtollet@cisco.com>
+Date: Wed, 25 Nov 2026 08:11:34 +0100
+Subject: [PATCH 13/13] nvmf/tcp: avoid receive stream tracker starvation
+
+All descriptors in a poll group can be held by requests that still
+need more input to complete. Grow the descriptor pool when the parser
+needs another descriptor and the free list is empty.
+
+Keep descriptors contiguous within each allocation and link additional
+blocks, so references held by requests remain valid. An allocation
+failure returns backpressure before reading from the socket. Free all
+blocks at poll group destruction.
+
+Exercise exhaustion of the initial pool, allocation failure and
+recovery, and release of descriptors from both blocks.
+
+Change-Id: I3a921e3906d7b0bfe6d4aca4194cc325f8e79566
+Signed-off-by: Jerome Tollet <jtollet@cisco.com>
+---
+ lib/nvmf/tcp.c                    | 81 ++++++++++++++++++++-----------
+ test/unit/lib/nvmf/tcp.c/tcp_ut.c | 72 ++++++++++++++++++++++++++-
+ 2 files changed, 122 insertions(+), 31 deletions(-)
+
+diff --git a/lib/nvmf/tcp.c b/lib/nvmf/tcp.c
+index 517dc99a4..840bf14bf 100644
+--- a/lib/nvmf/tcp.c
++++ b/lib/nvmf/tcp.c
+@@ -276,6 +276,11 @@ struct spdk_nvmf_tcp_stream_segment {
+ 	STAILQ_ENTRY(spdk_nvmf_tcp_stream_segment)	link;
+ };
+ 
++struct spdk_nvmf_tcp_stream_segment_block {
++	SLIST_ENTRY(spdk_nvmf_tcp_stream_segment_block)	link;
++	struct spdk_nvmf_tcp_stream_segment		segments[SPDK_NVMF_TCP_DEFAULT_STREAM_SEGMENTS_PER_POLL_GROUP];
++};
++
+ struct spdk_nvmf_tcp_qpair {
+ 	struct spdk_nvmf_qpair			qpair;
+ 	struct spdk_nvmf_tcp_poll_group		*group;
+@@ -365,7 +370,7 @@ struct spdk_nvmf_tcp_poll_group {
+ 	struct spdk_sock_group			*sock_group;
+ 	struct spdk_interrupt			*intr;
+ 
+-	struct spdk_nvmf_tcp_stream_segment		*segments;
++	SLIST_HEAD(, spdk_nvmf_tcp_stream_segment_block)	segment_blocks;
+ 	STAILQ_HEAD(, spdk_nvmf_tcp_stream_segment)	free_segments;
+ 
+ 	TAILQ_HEAD(, spdk_nvmf_tcp_qpair)	qpairs;
+@@ -681,6 +686,26 @@ nvmf_tcp_qpair_stream_release(struct spdk_nvmf_tcp_qpair *tqpair)
+ 	tqpair->stream_offset = 0;
+ }
+ 
++static int
++nvmf_tcp_stream_segment_pool_grow(struct spdk_nvmf_tcp_poll_group *tgroup)
++{
++	struct spdk_nvmf_tcp_stream_segment_block *block;
++	uint32_t i;
++
++	/* Requests hold descriptor pointers, so existing blocks must not move. */
++	block = calloc(1, sizeof(*block));
++	if (block == NULL) {
++		return -ENOMEM;
++	}
++
++	SLIST_INSERT_HEAD(&tgroup->segment_blocks, block, link);
++	for (i = 0; i < SPDK_COUNTOF(block->segments); i++) {
++		STAILQ_INSERT_TAIL(&tgroup->free_segments, &block->segments[i], link);
++	}
++
++	return 0;
++}
++
+ /* Make sure stream_segment is set, pulling the next buffer from the socket if needed.
+  * Returns -EAGAIN when no data or no segment tracker is available yet. */
+ static int
+@@ -695,8 +720,12 @@ nvmf_tcp_qpair_stream_get(struct spdk_nvmf_tcp_qpair *tqpair)
+ 	}
+ 
+ 	segment = STAILQ_FIRST(&tgroup->free_segments);
+-	if (segment == NULL) {
+-		return -EAGAIN;
++	if (spdk_unlikely(segment == NULL)) {
++		/* The holders may all need more data before they can return a descriptor. */
++		if (nvmf_tcp_stream_segment_pool_grow(tgroup) != 0) {
++			return -EAGAIN;
++		}
++		segment = STAILQ_FIRST(&tgroup->free_segments);
+ 	}
+ 
+ 	rc = spdk_sock_recv_next(tqpair->sock, &segment->buf, &segment->token);
+@@ -1823,13 +1852,15 @@ nvmf_tcp_poll_group_create(struct spdk_nvmf_transport *transport,
+ 	struct spdk_nvmf_tcp_transport	*ttransport;
+ 	struct spdk_nvmf_tcp_poll_group *tgroup;
+ 	struct spdk_sock_group_opts sock_group_opts;
+-	uint32_t i;
+ 
+ 	tgroup = calloc(1, sizeof(*tgroup));
+ 	if (!tgroup) {
+ 		return NULL;
+ 	}
+ 
++	SLIST_INIT(&tgroup->segment_blocks);
++	STAILQ_INIT(&tgroup->free_segments);
++
+ 	sock_group_opts.size = SPDK_SIZEOF(&sock_group_opts, rx_cb);
+ 	sock_group_opts.ctx = &tgroup->group;
+ 	sock_group_opts.rx_cb = nvmf_tcp_sock_cb;
+@@ -1839,7 +1870,6 @@ nvmf_tcp_poll_group_create(struct spdk_nvmf_transport *transport,
+ 	}
+ 
+ 	TAILQ_INIT(&tgroup->qpairs);
+-	STAILQ_INIT(&tgroup->free_segments);
+ 
+ 	ttransport = SPDK_CONTAINEROF(transport, struct spdk_nvmf_tcp_transport, transport);
+ 
+@@ -1859,11 +1889,6 @@ nvmf_tcp_poll_group_create(struct spdk_nvmf_transport *transport,
+ 		goto cleanup;
+ 	}
+ 
+-	TAILQ_INSERT_TAIL(&ttransport->poll_groups, tgroup, link);
+-	if (ttransport->next_pg == NULL) {
+-		ttransport->next_pg = tgroup;
+-	}
+-
+ 	if (spdk_interrupt_mode_is_enabled()) {
+ 		tgroup->intr = SPDK_INTERRUPT_REGISTER_FOR_EVENTS(spdk_sock_group_get_interruptfd(
+ 					tgroup->sock_group),
+@@ -1875,14 +1900,13 @@ nvmf_tcp_poll_group_create(struct spdk_nvmf_transport *transport,
+ 		}
+ 	}
+ 
+-	tgroup->segments = calloc(SPDK_NVMF_TCP_DEFAULT_STREAM_SEGMENTS_PER_POLL_GROUP,
+-				  sizeof(*tgroup->segments));
+-	if (tgroup->segments == NULL) {
++	if (nvmf_tcp_stream_segment_pool_grow(tgroup) != 0) {
+ 		goto cleanup;
+ 	}
+ 
+-	for (i = 0; i < SPDK_NVMF_TCP_DEFAULT_STREAM_SEGMENTS_PER_POLL_GROUP; i++) {
+-		STAILQ_INSERT_TAIL(&tgroup->free_segments, &tgroup->segments[i], link);
++	TAILQ_INSERT_TAIL(&ttransport->poll_groups, tgroup, link);
++	if (ttransport->next_pg == NULL) {
++		ttransport->next_pg = tgroup;
+ 	}
+ 
+ 	return &tgroup->group;
+@@ -1935,7 +1959,8 @@ nvmf_tcp_poll_group_destroy(struct spdk_nvmf_transport_poll_group *group)
+ 	struct spdk_nvmf_tcp_poll_group *tgroup, *next_tgroup;
+ 	struct spdk_nvmf_tcp_transport *ttransport;
+ 	struct spdk_nvmf_tcp_stream_segment *segment;
+-	uint32_t count;
++	struct spdk_nvmf_tcp_stream_segment_block *block;
++	size_t count = 0, expected = 0;
+ 	int rc;
+ 
+ 	tgroup = SPDK_CONTAINEROF(group, struct spdk_nvmf_tcp_poll_group, group);
+@@ -1954,19 +1979,17 @@ nvmf_tcp_poll_group_destroy(struct spdk_nvmf_transport_poll_group *group)
+ 		spdk_put_io_channel(tgroup->accel_channel);
+ 	}
+ 
+-	if (tgroup->segments != NULL) {
+-		count = 0;
+-		STAILQ_FOREACH(segment, &tgroup->free_segments, link) {
+-			count++;
+-		}
+-
+-		if (count != SPDK_NVMF_TCP_DEFAULT_STREAM_SEGMENTS_PER_POLL_GROUP) {
+-			SPDK_ERRLOG("tgroup=%p free_segments count is %u but should be %u\n", tgroup, count,
+-				    SPDK_NVMF_TCP_DEFAULT_STREAM_SEGMENTS_PER_POLL_GROUP);
+-			assert(false);
+-		}
+-
+-		free(tgroup->segments);
++	STAILQ_FOREACH(segment, &tgroup->free_segments, link) {
++		count++;
++	}
++	while ((block = SLIST_FIRST(&tgroup->segment_blocks)) != NULL) {
++		SLIST_REMOVE_HEAD(&tgroup->segment_blocks, link);
++		expected += SPDK_COUNTOF(block->segments);
++		free(block);
++	}
++	if (count != expected) {
++		SPDK_ERRLOG("tgroup=%p free_segments count is %zu but should be %zu\n", tgroup, count, expected);
++		assert(false);
+ 	}
+ 
+ 	if (tgroup->group.transport == NULL) {
+diff --git a/test/unit/lib/nvmf/tcp.c/tcp_ut.c b/test/unit/lib/nvmf/tcp.c/tcp_ut.c
+index 0fa84a7d0..c17b36db6 100644
+--- a/test/unit/lib/nvmf/tcp.c/tcp_ut.c
++++ b/test/unit/lib/nvmf/tcp.c/tcp_ut.c
+@@ -1731,6 +1731,7 @@ zcopy_rx_ddgst(bool in_capsule)
+ 	struct spdk_nvmf_tcp_req tcp_req = {};
+ 	union nvmf_c2h_msg rsp = {};
+ 	struct spdk_nvmf_tcp_stream_segment *segment;
++	struct spdk_nvmf_tcp_stream_segment spare = {};
+ 	struct spdk_nvmf_tcp_stream_segment *segment_refs[NVMF_REQ_MAX_BUFFERS] = {};
+ 	struct nvme_tcp_pdu pdu = {};
+ 	uint32_t data_len = 512;
+@@ -1756,6 +1757,7 @@ zcopy_rx_ddgst(bool in_capsule)
+ 	MAKE_DIGEST_WORD(buf + data_len, crc32c);
+ 
+ 	STAILQ_INIT(&tgroup.free_segments);
++	STAILQ_INSERT_HEAD(&tgroup.free_segments, &spare, link);
+ 	tqpair.group = &tgroup;
+ 	tqpair.qpair.transport = &ttransport.transport;
+ 	tqpair.sock = (struct spdk_sock *)0xDEADBEEF;
+@@ -1792,7 +1794,7 @@ zcopy_rx_ddgst(bool in_capsule)
+ 	/* The request still holds the segment that its data points into. */
+ 	CU_ASSERT(tcp_req.segment_cnt == 1);
+ 	CU_ASSERT(segment->refcnt == 1);
+-	CU_ASSERT(STAILQ_EMPTY(&tgroup.free_segments));
++	CU_ASSERT(STAILQ_FIRST(&tgroup.free_segments) == &spare);
+ 	free(segment);
+ 	free(buf);
+ }
+@@ -1831,10 +1833,12 @@ test_nvmf_tcp_zcopy_rx_recv_next(void)
+ 	nvmf_tcp_qpair_stream_release(&tqpair);
+ 	CU_ASSERT(STAILQ_FIRST(&tgroup.free_segments) == &segment);
+ 
+-	/* Without a free tracker, the socket isn't read at all. */
++	/* With no tracker and no memory to grow, the socket isn't read at all. */
+ 	STAILQ_REMOVE_HEAD(&tgroup.free_segments, link);
++	MOCK_SET(calloc, NULL);
+ 	MOCK_SET(spdk_sock_recv_next, -ENOTCONN);
+ 	rc = nvmf_tcp_read_data(&tqpair, sizeof(buf), buf);
++	MOCK_CLEAR(calloc);
+ 	CU_ASSERT(rc == 0);
+ 	STAILQ_INSERT_TAIL(&tgroup.free_segments, &segment, link);
+ 
+@@ -1863,6 +1867,69 @@ test_nvmf_tcp_zcopy_rx_recv_next(void)
+ 	MOCK_CLEAR(spdk_sock_recv_next);
+ }
+ 
++static void
++test_nvmf_tcp_zcopy_rx_grow_segment_pool(void)
++{
++	struct spdk_nvmf_tcp_poll_group *tgroup;
++	struct spdk_nvmf_tcp_qpair tqpair = {};
++	struct spdk_nvmf_tcp_req tcp_req = {};
++	struct spdk_nvmf_tcp_stream_segment *refs[NVMF_REQ_MAX_BUFFERS] = {};
++	struct spdk_nvmf_tcp_stream_segment_block *initial;
++	struct spdk_nvmf_tcp_stream_segment *segment;
++	struct nvme_tcp_pdu pdu = {};
++	uint8_t data[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
++	uint32_t i;
++	int rc;
++
++	tgroup = calloc(1, sizeof(*tgroup));
++	SPDK_CU_ASSERT_FATAL(tgroup != NULL);
++	SLIST_INIT(&tgroup->segment_blocks);
++	STAILQ_INIT(&tgroup->free_segments);
++	SPDK_CU_ASSERT_FATAL(nvmf_tcp_stream_segment_pool_grow(tgroup) == 0);
++	initial = SLIST_FIRST(&tgroup->segment_blocks);
++	tqpair.group = tgroup;
++	tqpair.sock = (struct spdk_sock *)0xDEADBEEF;
++	tqpair.use_zero_copy_rx = true;
++	tcp_req.segment_refs = refs;
++	pdu.data_len = sizeof(data);
++
++	/* Simulate other incomplete requests holding every initial descriptor. */
++	for (i = 0; i < SPDK_COUNTOF(initial->segments); i++) {
++		segment = STAILQ_FIRST(&tgroup->free_segments);
++		SPDK_CU_ASSERT_FATAL(segment == &initial->segments[i]);
++		STAILQ_REMOVE_HEAD(&tgroup->free_segments, link);
++		segment->refcnt = 1;
++	}
++	SPDK_CU_ASSERT_FATAL(STAILQ_EMPTY(&tgroup->free_segments));
++
++	ut_sock_recv_next_queue(data, sizeof(data));
++	MOCK_SET(calloc, NULL);
++	rc = nvmf_tcp_read_data_zcopy(&tqpair, &tcp_req, &pdu);
++	MOCK_CLEAR(calloc);
++	CU_ASSERT(rc == 0);
++	CU_ASSERT(ut_sock_recv_next_queued() == 1);
++	CU_ASSERT(SLIST_FIRST(&tgroup->segment_blocks) == initial);
++	CU_ASSERT(tqpair.stream_segment == NULL);
++
++	/* Retry without releasing any of the original descriptors first. */
++	rc = nvmf_tcp_read_data_zcopy(&tqpair, &tcp_req, &pdu);
++	CU_ASSERT(rc == sizeof(data));
++	CU_ASSERT(ut_sock_recv_next_queued() == 0);
++	CU_ASSERT(SLIST_FIRST(&tgroup->segment_blocks) != initial);
++	CU_ASSERT(SLIST_NEXT(SLIST_FIRST(&tgroup->segment_blocks), link) == initial);
++	SPDK_CU_ASSERT_FATAL(tcp_req.segment_cnt == 1);
++	CU_ASSERT(tcp_req.req.iov[0].iov_base == data);
++	CU_ASSERT(tcp_req.req.iov[0].iov_len == sizeof(data));
++
++	nvmf_tcp_segment_put(&tqpair, tcp_req.segment_refs[0]);
++	for (i = 0; i < SPDK_COUNTOF(initial->segments); i++) {
++		CU_ASSERT(initial->segments[i].refcnt == 1);
++		nvmf_tcp_segment_put(&tqpair, &initial->segments[i]);
++	}
++	/* Exercise teardown of both blocks before the group is registered. */
++	nvmf_tcp_poll_group_destroy(&tgroup->group);
++}
++
+ static void
+ test_nvmf_tcp_zcopy_rx_double_buffer(void)
+ {
+@@ -2218,6 +2285,7 @@ main(int argc, char **argv)
+ 	CU_ADD_TEST(suite, test_nvmf_tcp_poll_group_remove);
+ 	CU_ADD_TEST(suite, test_nvmf_tcp_zcopy_rx_ddgst);
+ 	CU_ADD_TEST(suite, test_nvmf_tcp_zcopy_rx_recv_next);
++	CU_ADD_TEST(suite, test_nvmf_tcp_zcopy_rx_grow_segment_pool);
+ 	CU_ADD_TEST(suite, test_nvmf_tcp_zcopy_rx_double_buffer);
+ 	CU_ADD_TEST(suite, test_nvmf_tcp_zcopy_rx_h2c_iov_limit);
+ 	CU_ADD_TEST(suite, test_nvmf_tcp_zcopy_rx_split_capsule);

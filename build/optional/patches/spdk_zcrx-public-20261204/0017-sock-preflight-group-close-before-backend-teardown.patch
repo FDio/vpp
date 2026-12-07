@@ -1,0 +1,153 @@
+From 479108bde2309ee84ff6f3d34d3885d2797afd2d Mon Sep 17 00:00:00 2001
+From: Jerome Tollet <jtollet@cisco.com>
+Date: Wed, 9 Dec 2026 12:57:12 +0100
+Subject: [PATCH] sock: preflight group close before backend teardown
+
+Allow a socket backend to reject group closure before any implementation is unlinked. This lets an external backend protect RX buffers still owned by its group without changing post-close error behavior for existing backends.
+
+Cover busy and multi-backend preflight cases.
+
+Change-Id: I6f65a880008049161bd2226ff149557d1dad46da
+Signed-off-by: Jerome Tollet <jtollet@cisco.com>
+---
+ include/spdk_internal/sock_module.h |  4 ++
+ lib/sock/sock.c                     |  8 +++-
+ test/unit/lib/sock/sock.c/sock_ut.c | 74 +++++++++++++++++++++++++++++
+ 3 files changed, 85 insertions(+), 1 deletion(-)
+
+diff --git a/include/spdk_internal/sock_module.h b/include/spdk_internal/sock_module.h
+index ede7fe6bd..1be1a51b0 100644
+--- a/include/spdk_internal/sock_module.h
++++ b/include/spdk_internal/sock_module.h
+@@ -117,6 +117,10 @@ struct spdk_net_impl {
+ 	int (*group_impl_poll)(struct spdk_sock_group_impl *group, int max_events,
+ 			       struct spdk_sock **socks);
+ 	int (*group_impl_get_interruptfd)(struct spdk_sock_group_impl *group);
++	/* Optional, side-effect-free preflight. All backends are checked before any
++	 * group_impl_close call or group unlink. Return a negative errno if the
++	 * backend still owns resources that require the group to stay alive. */
++	int (*group_impl_can_close)(struct spdk_sock_group_impl *group);
+ 	int (*group_impl_close)(struct spdk_sock_group_impl *group);
+ 	int (*group_impl_release_buf)(struct spdk_sock_group_impl *group, void *buf,
+ 				      struct spdk_sock_buf_token *token);
+diff --git a/lib/sock/sock.c b/lib/sock/sock.c
+index a92dfbc1d..de52856cb 100644
+--- a/lib/sock/sock.c
++++ b/lib/sock/sock.c
+@@ -1236,6 +1236,12 @@ spdk_sock_group_close(struct spdk_sock_group **_group)
+ 		if (!TAILQ_EMPTY(&group_impl->socks) || group_impl->outstanding_recv_tokens != 0) {
+ 			return -EBUSY;
+ 		}
++		if (group_impl->net_impl->group_impl_can_close != NULL) {
++			rc = group_impl->net_impl->group_impl_can_close(group_impl);
++			if (rc != 0) {
++				return rc;
++			}
++		}
+ 	}
+ 
+ 	STAILQ_FOREACH_SAFE(group_impl, &group->group_impls, link, tmp) {
+@@ -1249,7 +1255,7 @@ spdk_sock_group_close(struct spdk_sock_group **_group)
+ 		STAILQ_REMOVE_HEAD(&group->group_impls, link);
+ 		rc = group_impl->net_impl->group_impl_close(group_impl);
+ 		if (rc != 0) {
+-			SPDK_ERRLOG("group_impl_close for net failed\n");
++			SPDK_ERRLOG("group_impl_close for net failed, rc %d\n", rc);
+ 		}
+ 	}
+ 
+diff --git a/test/unit/lib/sock/sock.c/sock_ut.c b/test/unit/lib/sock/sock.c/sock_ut.c
+index 3fa01f076..2e4f8c539 100644
+--- a/test/unit/lib/sock/sock.c/sock_ut.c
++++ b/test/unit/lib/sock/sock.c/sock_ut.c
+@@ -1442,6 +1442,78 @@ ut_borrowed_group_close(struct spdk_sock_group_impl *group_impl)
+ 	return 0;
+ }
+ 
++static int
++ut_busy_group_close(struct spdk_sock_group_impl *group_impl)
++{
++	return -EBUSY;
++}
++
++static void
++sock_group_close_backend_busy(void)
++{
++	struct spdk_net_impl impl = {
++		.group_impl_can_close = ut_busy_group_close,
++		.group_impl_close = ut_borrowed_group_close,
++	};
++	struct spdk_sock_group *group = calloc(1, sizeof(*group));
++	struct spdk_sock_group_impl *group_impl = calloc(1, sizeof(*group_impl));
++	int rc;
++
++	SPDK_CU_ASSERT_FATAL(group != NULL);
++	SPDK_CU_ASSERT_FATAL(group_impl != NULL);
++	STAILQ_INIT(&group->group_impls);
++	TAILQ_INIT(&group_impl->socks);
++	group_impl->group = group;
++	group_impl->net_impl = &impl;
++	STAILQ_INSERT_TAIL(&group->group_impls, group_impl, link);
++
++	rc = spdk_sock_group_close(&group);
++	CU_ASSERT_EQUAL(rc, -EBUSY);
++	CU_ASSERT_PTR_NOT_NULL(group);
++	CU_ASSERT(group == group_impl->group);
++	impl.group_impl_can_close = NULL;
++	rc = spdk_sock_group_close(&group);
++	CU_ASSERT_EQUAL(rc, 0);
++	CU_ASSERT_PTR_NULL(group);
++}
++
++static void
++sock_group_close_preflights_all_backends(void)
++{
++	struct spdk_net_impl first_impl = {.group_impl_close = ut_borrowed_group_close};
++	struct spdk_net_impl second_impl = {
++		.group_impl_can_close = ut_busy_group_close,
++		.group_impl_close = ut_borrowed_group_close,
++	};
++	struct spdk_sock_group *group = calloc(1, sizeof(*group));
++	struct spdk_sock_group_impl *first = calloc(1, sizeof(*first));
++	struct spdk_sock_group_impl *second = calloc(1, sizeof(*second));
++	int rc;
++
++	SPDK_CU_ASSERT_FATAL(group != NULL);
++	SPDK_CU_ASSERT_FATAL(first != NULL);
++	SPDK_CU_ASSERT_FATAL(second != NULL);
++	STAILQ_INIT(&group->group_impls);
++	TAILQ_INIT(&first->socks);
++	TAILQ_INIT(&second->socks);
++	first->group = group;
++	first->net_impl = &first_impl;
++	second->group = group;
++	second->net_impl = &second_impl;
++	STAILQ_INSERT_TAIL(&group->group_impls, first, link);
++	STAILQ_INSERT_TAIL(&group->group_impls, second, link);
++
++	rc = spdk_sock_group_close(&group);
++	CU_ASSERT_EQUAL(rc, -EBUSY);
++	CU_ASSERT_PTR_NOT_NULL(group);
++	CU_ASSERT(STAILQ_FIRST(&group->group_impls) == first);
++	CU_ASSERT(STAILQ_NEXT(first, link) == second);
++	second_impl.group_impl_can_close = NULL;
++	rc = spdk_sock_group_close(&group);
++	CU_ASSERT_EQUAL(rc, 0);
++	CU_ASSERT_PTR_NULL(group);
++}
++
+ static void
+ sock_group_close_with_borrowed_buf(void)
+ {
+@@ -1721,6 +1793,8 @@ main(int argc, char **argv)
+ 	CU_ADD_TEST(suite, sock_impl_supports_recv_next);
+ 	CU_ADD_TEST(suite, sock_group_release_owned_buf);
+ 	CU_ADD_TEST(suite, sock_group_close_with_borrowed_buf);
++	CU_ADD_TEST(suite, sock_group_close_backend_busy);
++	CU_ADD_TEST(suite, sock_group_close_preflights_all_backends);
+ 
+ 
+ 	num_failures = spdk_ut_run_tests(argc, argv, NULL);
+-- 
+2.56.1
+

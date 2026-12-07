@@ -1,0 +1,67 @@
+From df97a6cd4ebdfbe3a3a411a9dda72c9489cd8a39 Mon Sep 17 00:00:00 2001
+From: Ben Walker <ben@nvidia.com>
+Date: Mon, 30 Nov 2026 12:18:08 -0700
+Subject: [PATCH 02/13] sock: Document that spdk_sock_close() always clears the
+ pointer
+
+spdk_sock_close() sets *sock to NULL before it can fail, so it's always
+cleared on return unless it was already NULL. The callers in nvme/tcp
+and nvmf/tcp still check the pointer after the call and clear it again
+by hand, left over from when the function returned -1 with errno set.
+
+Document the behavior and drop the extra checks.
+
+Change-Id: I530d66f7fb2ae40a45a869f4e28675e9cca50c9e
+Signed-off-by: Ben Walker <ben@nvidia.com>
+---
+ include/spdk/sock.h | 3 ++-
+ lib/nvme/nvme_tcp.c | 4 +---
+ lib/nvmf/tcp.c      | 4 +---
+ 3 files changed, 4 insertions(+), 7 deletions(-)
+
+diff --git a/include/spdk/sock.h b/include/spdk/sock.h
+index 5f12cdaa6..65694b581 100644
+--- a/include/spdk/sock.h
++++ b/include/spdk/sock.h
+@@ -461,7 +461,8 @@ int32_t spdk_sock_get_numa_id(struct spdk_sock *sock);
+ /**
+  * Close a socket.
+  *
+- * This will automatically remove the socket from its group.
++ * This will automatically remove the socket from its group. *sock is set to NULL even
++ * if this fails, and the socket must not be used afterward.
+  *
+  * \param sock Socket to close.
+  *
+diff --git a/lib/nvme/nvme_tcp.c b/lib/nvme/nvme_tcp.c
+index 8aa14c9c7..ad6e7584b 100644
+--- a/lib/nvme/nvme_tcp.c
++++ b/lib/nvme/nvme_tcp.c
+@@ -450,10 +450,8 @@ nvme_tcp_ctrlr_disconnect_qpair(struct spdk_nvme_ctrlr *ctrlr, struct spdk_nvme_
+ 	struct nvme_tcp_poll_group *group;
+ 
+ 	rc = spdk_sock_close(&tqpair->sock);
+-	if (rc < 0 || tqpair->sock) {
++	if (rc < 0) {
+ 		NVME_TQPAIR_ERRLOG(tqpair, "spdk_sock_close() failed, rc %d: %s\n", rc, spdk_strerror(-rc));
+-		/* Set it to NULL manually */
+-		tqpair->sock = NULL;
+ 	}
+ 
+ 	if (qpair->poll_group) {
+diff --git a/lib/nvmf/tcp.c b/lib/nvmf/tcp.c
+index dff3765e8..595bb852f 100644
+--- a/lib/nvmf/tcp.c
++++ b/lib/nvmf/tcp.c
+@@ -633,10 +633,8 @@ _nvmf_tcp_qpair_destroy(void *_tqpair)
+ 	SPDK_DEBUGLOG(nvmf_tcp, "enter\n");
+ 
+ 	rc = spdk_sock_close(&tqpair->sock);
+-	if (rc < 0 || tqpair->sock) {
++	if (rc < 0) {
+ 		SPDK_ERRLOG("spdk_sock_close() failed, rc %d: %s\n", rc, spdk_strerror(-rc));
+-		/* Set it to NULL manually */
+-		tqpair->sock = NULL;
+ 	}
+ 
+ 	assert(err == 0);

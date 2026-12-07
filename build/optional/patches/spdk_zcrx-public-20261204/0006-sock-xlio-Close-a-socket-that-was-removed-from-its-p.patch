@@ -1,0 +1,199 @@
+From f7c2698d3d2520f8844b375335b7a17b4893604c Mon Sep 17 00:00:00 2001
+From: Ben Walker <ben@nvidia.com>
+Date: Tue, 24 Nov 2026 13:04:04 -0700
+Subject: [PATCH 06/13] sock/xlio: Close a socket that was removed from its
+ poll group
+
+nvmf/tcp removes an accepted socket from the listen group right away
+and adds it to a poll group later. If the qpair is destroyed before it
+joins a poll group, spdk_sock_close() passes a NULL group, and
+xlio_sock_close() dereferences it to poll for the TERMINATED event.
+
+Destroying the socket directly doesn't work either. Detaching a socket
+from its poll group deletes its transmit path, and libxlio crashes in
+xlio_socket_destroy() sending the FIN. So attach a detached socket to
+a temporary poll group and close it there, the same way as a socket that
+was never removed. xlio_sock_close() now uses sock->group, which is NULL
+exactly when the socket is detached. Creating a poll group is expensive,
+but this only happens when a socket is closed without ever joining its
+next group.
+
+For that to hold, group_impl_remove_sock() has to keep sock->group set
+when the socket stays in the xlio group. It used to clear it and return
+success for a socket with an error, without detaching it, so a later
+close would leave xlio delivering TERMINATED for freed memory. Return
+the socket's error instead, since xlio only detaches connected sockets,
+and return -errno when the detach fails rather than -1.
+
+Change-Id: I04925f9284b942d2722739d962a58660562cd9f4
+Signed-off-by: Ben Walker <ben@nvidia.com>
+---
+ module/sock/xlio/xlio.c | 111 +++++++++++++++++++++++++++++++++-------
+ 1 file changed, 92 insertions(+), 19 deletions(-)
+
+diff --git a/module/sock/xlio/xlio.c b/module/sock/xlio/xlio.c
+index f93a7652e..6fa101f0e 100644
+--- a/module/sock/xlio/xlio.c
++++ b/module/sock/xlio/xlio.c
+@@ -739,10 +739,8 @@ xlio_sock_accept(struct spdk_sock *_sock)
+ }
+ 
+ static int
+-xlio_sock_close(struct spdk_sock_group_impl *_group, struct spdk_sock *_sock)
++xlio_sock_close_in_group(struct spdk_xlio_sock *sock, struct spdk_xlio_sock_group *group)
+ {
+-	struct spdk_xlio_sock *sock = __xlio_sock(_sock);
+-	struct spdk_xlio_sock_group *group = __xlio_group(_group);
+ 	struct spdk_xlio_stream_segment *segment, *tsegment;
+ 	int rc;
+ 
+@@ -785,6 +783,73 @@ xlio_sock_close(struct spdk_sock_group_impl *_group, struct spdk_sock *_sock)
+ 	return 0;
+ }
+ 
++static int xlio_sock_poll_group_create(xlio_poll_group_t *xlio_group);
++
++/* Detaching a socket from its poll group deletes its transmit path, and libxlio crashes
++ * destroying a socket without one, since closing sends a FIN. So attach the socket to a
++ * temporary group and close it there. */
++static int
++xlio_sock_close_detached(struct spdk_xlio_sock *sock)
++{
++	struct spdk_xlio_sock_group group = {};
++	struct spdk_xlio_stream_segment *segment, *tsegment;
++	int rc;
++
++	STAILQ_INIT(&group.pending_accept);
++	STAILQ_INIT(&group.pending_rx);
++	STAILQ_INIT(&group.segment_pool);
++
++	rc = xlio_sock_poll_group_create(&group.xlio_group);
++	if (rc != 0) {
++		SPDK_ERRLOG("Can't create a group to close sock %p, leaking it: %s\n", sock,
++			    spdk_strerror(-rc));
++		return rc;
++	}
++
++	rc = xlio_socket_attach_group(sock->xlio_sock, group.xlio_group);
++	if (rc != 0) {
++		rc = -errno;
++		SPDK_ERRLOG("Can't attach sock %p to close it, leaking it: %s\n", sock, spdk_strerror(-rc));
++		xlio_poll_group_destroy(group.xlio_group);
++		return rc;
++	}
++
++	sock->group = &group;
++	if (sock->events.rx) {
++		STAILQ_INSERT_TAIL(&group.pending_rx, sock, link);
++	}
++
++	rc = xlio_sock_close_in_group(sock, &group);
++	if (rc != 0) {
++		/* The socket is still in the group, so the group can't be destroyed either. */
++		SPDK_ERRLOG("Can't destroy sock %p, leaking it: %s\n", sock, spdk_strerror(-rc));
++		return rc;
++	}
++
++	/* Segments of data received before the socket was detached are freed here too. */
++	STAILQ_FOREACH_SAFE(segment, &group.segment_pool, link, tsegment) {
++		free(segment);
++	}
++
++	return xlio_poll_group_destroy(group.xlio_group);
++}
++
++static int
++xlio_sock_close(struct spdk_sock_group_impl *_group, struct spdk_sock *_sock)
++{
++	struct spdk_xlio_sock *sock = __xlio_sock(_sock);
++	struct spdk_xlio_sock_group *group = sock->group;
++
++	assert(_group == NULL || __xlio_group(_group) == group);
++
++	/* group_impl_remove_sock() detached it */
++	if (group == NULL) {
++		return xlio_sock_close_detached(sock);
++	}
++
++	return xlio_sock_close_in_group(sock, group);
++}
++
+ static int
+ xlio_sock_flush(struct spdk_sock *_sock)
+ {
+@@ -1299,11 +1364,9 @@ spdk_xlio_socket_accept_cb(xlio_socket_t xlio_sock, xlio_socket_t parent,
+ 	}
+ }
+ 
+-static struct spdk_sock_group_impl *
+-xlio_sock_group_create(void)
++static int
++xlio_sock_poll_group_create(xlio_poll_group_t *xlio_group)
+ {
+-	int rc;
+-	struct spdk_xlio_sock_group *group;
+ 	struct xlio_poll_group_attr attr = {
+ 		.flags = XLIO_GROUP_FLAG_DIRTY,
+ 		.socket_event_cb = spdk_xlio_socket_event_cb,
+@@ -1312,6 +1375,15 @@ xlio_sock_group_create(void)
+ 		.socket_accept_cb = spdk_xlio_socket_accept_cb,
+ 	};
+ 
++	return xlio_poll_group_create(&attr, xlio_group) == 0 ? 0 : -errno;
++}
++
++static struct spdk_sock_group_impl *
++xlio_sock_group_create(void)
++{
++	int rc;
++	struct spdk_xlio_sock_group *group;
++
+ 	if (!spdk_xlio_is_initialized()) {
+ 		if (spdk_xlio_init()) {
+ 			SPDK_ERRLOG("Failed to initialize XLIO\n");
+@@ -1327,7 +1399,7 @@ xlio_sock_group_create(void)
+ 		return NULL;
+ 	}
+ 
+-	rc = xlio_poll_group_create(&attr, &group->xlio_group);
++	rc = xlio_sock_poll_group_create(&group->xlio_group);
+ 	if (rc != 0) {
+ 		free(group);
+ 		return NULL;
+@@ -1379,6 +1451,17 @@ xlio_sock_group_remove_sock(struct spdk_sock_group_impl *_group, struct spdk_soc
+ 	struct spdk_xlio_sock *sock = __xlio_sock(_sock);
+ 	int rc;
+ 
++	/* xlio can only detach a connected socket. Leave anything else in the group, so
++	 * xlio_sock_close() can still wait for it to be destroyed there. */
++	if (sock->rc != 0) {
++		return -sock->rc;
++	}
++
++	rc = xlio_socket_detach_group(sock->xlio_sock);
++	if (rc != 0) {
++		return -errno;
++	}
++
+ 	if (sock->events.rx) {
+ 		STAILQ_REMOVE(&group->pending_rx, sock, spdk_xlio_sock, link);
+ 	}
+@@ -1389,17 +1472,7 @@ xlio_sock_group_remove_sock(struct spdk_sock_group_impl *_group, struct spdk_soc
+ 
+ 	sock->group = NULL;
+ 
+-	if (sock->rc != 0) {
+-		/* sockets with errors are already removed */
+-		return 0;
+-	}
+-
+-	rc = xlio_socket_detach_group(sock->xlio_sock);
+-	if (rc < 0) {
+-		return rc;
+-	}
+-
+-	return rc;
++	return 0;
+ }
+ 
+ static int
