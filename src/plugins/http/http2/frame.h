@@ -143,18 +143,6 @@ http2_error_t http2_frame_read_window_update (u32 *increment, u8 *payload,
 void http2_frame_write_window_update (u32 increment, u32 stream_id, u8 **dst);
 
 /**
- * Parse RST_STREAM frame payload
- *
- * @param error_code  Parsed error code
- * @param payload     Payload to parse
- * @param payload_len Payload length
- *
- * @return @c HTTP2_ERROR_NO_ERROR on success, error otherwise
- */
-http2_error_t http2_frame_read_rst_stream (u32 *error_code, u8 *payload,
-					   u32 payload_len);
-
-/**
  * Write RST_STREAM frame to the end of given vector
  *
  * @param error_code Error code

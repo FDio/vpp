@@ -163,19 +163,6 @@ http2_frame_write_window_update (u32 increment, u32 stream_id, u8 **dst)
   clib_memcpy_fast (p, &value, HTTP2_WINDOW_UPDATE_LENGTH);
 }
 
-__clib_export http2_error_t
-http2_frame_read_rst_stream (u32 *error_code, u8 *payload, u32 payload_len)
-{
-  u32 value;
-
-  if (payload_len != HTTP2_RST_STREAM_LENGTH)
-    return HTTP2_ERROR_FRAME_SIZE_ERROR;
-
-  clib_memcpy_fast (&value, payload, sizeof (value));
-  *error_code = clib_net_to_host_u32 (value);
-  return HTTP2_ERROR_NO_ERROR;
-}
-
 __clib_export void
 http2_frame_write_rst_stream (http2_error_t error_code, u32 stream_id,
 			      u8 **dst)

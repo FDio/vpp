@@ -108,23 +108,24 @@ http1_conn_get_req (http_ctx_t *hc)
 always_inline void
 http1_conn_free_req (http_ctx_t *hc)
 {
-  http_ctx_t *req;
-  session_t *as;
+  http_ctx_t *req = http1_conn_get_req (hc);
 
-  req = http_ctx_get_w_thread (hc->hc_parent_req_index, hc->c_thread_index);
-  if (req->c_s_index != SESSION_INVALID_INDEX && (hc->flags & HTTP_CONN_F_NO_APP_SESSION))
+  hc->flags &= ~HTTP_CONN_F_HAS_REQUEST;
+  if (req->c_s_index != SESSION_INVALID_INDEX)
     {
-      as = session_get (req->c_s_index, req->c_thread_index);
+      if (!(hc->flags & HTTP_CONN_F_NO_APP_SESSION))
+	{
+	  /* The app can inspect the transport during queued close notifications. */
+	  session_transport_delete_request (&req->connection, http_req_free);
+	  return;
+	}
+
+      session_t *as = session_get (req->c_s_index, req->c_thread_index);
       hc->hc_pa_session_handle = as->listener_handle;
       segment_manager_dealloc_fifos (as->rx_fifo, as->tx_fifo);
       session_free (as);
-      req->c_s_index = SESSION_INVALID_INDEX;
     }
-  vec_free (req->headers);
-  vec_free (req->target);
-  http_buffer_free (&req->tx_buf);
-  http_ctx_free (req);
-  hc->flags &= ~HTTP_CONN_F_HAS_REQUEST;
+  http_req_free (&req->connection);
 }
 
 static_always_inline int
@@ -135,22 +136,10 @@ http1_req_state_is_body_tx (const http_ctx_t *req)
 }
 
 static_always_inline bool
-http1_req_is_tcp_connect (const http_ctx_t *req)
-{
-  return req->method == HTTP_REQ_CONNECT && req->upgrade_proto == HTTP_UPGRADE_PROTO_NA;
-}
-
-static_always_inline bool
-http1_req_is_tcp_tunnel (const http_ctx_t *req)
-{
-  return req->req_state == HTTP_REQ_STATE_TUNNEL && http1_req_is_tcp_connect (req);
-}
-
-static_always_inline bool
 http1_server_reply_pending (const http_ctx_t *hc, const http_ctx_t *req)
 {
   return (hc->flags & HTTP_CONN_F_IS_SERVER) && !(req->req_flags & HTTP_REQ_F_RX_STREAMING) &&
-	 (!(req->req_flags & HTTP_REQ_F_IS_TUNNEL) || http1_req_is_tcp_connect (req)) &&
+	 (!(req->req_flags & HTTP_REQ_F_IS_TUNNEL) || http_req_is_tcp_connect (req)) &&
 	 (req->req_state == HTTP_REQ_STATE_WAIT_APP_REPLY || http1_req_state_is_body_tx (req));
 }
 
@@ -203,7 +192,7 @@ http1_response_tx_complete (http_ctx_t *hc, http_ctx_t *req)
 
   if (hc->state == HTTP_CONN_STATE_TRANSPORT_CLOSED && (hc->flags & HTTP_CONN_F_IS_SERVER))
     {
-      if (http1_req_is_tcp_tunnel (req))
+      if (http_req_is_tcp_tunnel (req))
 	http1_tunnel_transport_close (hc, req, false);
       else if (req->req_state == HTTP_REQ_STATE_WAIT_TRANSPORT_METHOD)
 	session_transport_closing_notify (&req->connection);
@@ -2701,7 +2690,7 @@ http1_transport_close_callback (http_ctx_t *hc, bool is_timeout)
   if ((hc->flags & HTTP_CONN_F_HAS_REQUEST) && !(hc->flags & HTTP_CONN_F_NO_APP_SESSION))
     {
       req = http1_conn_get_req (hc);
-      if (http1_req_is_tcp_tunnel (req))
+      if (http_req_is_tcp_tunnel (req))
 	{
 	  http1_tunnel_transport_close (hc, req, is_timeout);
 	  return;
@@ -2788,7 +2777,7 @@ http1_transport_conn_closed_callback (http_ctx_t *hc)
       session_transport_closed_notify (&req->connection);
       return false;
     }
-  if (!http1_req_is_tcp_tunnel (req))
+  if (!http_req_is_tcp_tunnel (req))
     return false;
 
   hc->state = HTTP_CONN_STATE_TRANSPORT_CLOSED;
@@ -2807,6 +2796,9 @@ http1_transport_reset_callback (http_ctx_t *hc)
   hc->flags &= ~HTTP_CONN_F_PENDING_LAST_CHUNK;
   if (req->c_s_index != SESSION_INVALID_INDEX && !(hc->flags & HTTP_CONN_F_NO_APP_SESSION))
     {
+      if ((hc->flags & HTTP_CONN_F_IS_SERVER) && http_req_is_tcp_tunnel (req) &&
+	  !(session_get (req->c_s_index, req->c_thread_index)->flags & SESSION_F_APP_CLOSED))
+	req->c_flags |= TRANSPORT_CONNECTION_F_ERROR;
       session_transport_reset_notify (&req->connection);
       session_transport_closed_notify (&req->connection);
     }
@@ -2837,15 +2829,8 @@ http1_conn_accept_callback (http_ctx_t *hc)
 static void
 http1_conn_cleanup_callback (http_ctx_t *hc)
 {
-  http_ctx_t *req;
-  if (!(hc->flags & HTTP_CONN_F_HAS_REQUEST))
-    return;
-
-  req = http1_conn_get_req (hc);
-  /* do not notify if accept or connect failed */
-  if (req->c_s_index != SESSION_INVALID_INDEX && !(hc->flags & HTTP_CONN_F_NO_APP_SESSION))
-    session_transport_delete_notify (&req->connection);
-  http1_conn_free_req (hc);
+  if (hc->flags & HTTP_CONN_F_HAS_REQUEST)
+    http1_conn_free_req (hc);
 }
 
 static uword http1_unformat_config_callback (unformat_input_t *input);
