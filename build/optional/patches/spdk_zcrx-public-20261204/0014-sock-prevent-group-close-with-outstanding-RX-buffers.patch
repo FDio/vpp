@@ -1,0 +1,237 @@
+From 85a377c1d284b2d173f0084a26fa563102b905e5 Mon Sep 17 00:00:00 2001
+From: Jerome Tollet <jtollet@cisco.com>
+Date: Tue, 8 Dec 2026 16:04:02 +0100
+Subject: [PATCH 14/16] sock: prevent group close with outstanding RX buffers
+
+Track recv_next loans per socket group implementation and reject group close before any implementation is destroyed while loans remain. A release only retires a loan after the backend successfully returns the buffer.
+
+Add a regression test that closes the socket with an outstanding buffer, verifies EBUSY, retries a failed release, then releases the buffer and closes the group.
+
+Change-Id: I717d68ec43c4ac805a14f5a039d2bbaaea824d82
+Signed-off-by: Jerome Tollet <jtollet@cisco.com>
+---
+ include/spdk/sock.h                 |  2 +
+ include/spdk_internal/sock_module.h |  2 +
+ lib/sock/sock.c                     | 33 ++++++++++-
+ test/unit/lib/sock/sock.c/sock_ut.c | 92 ++++++++++++++++++++++++++++-
+ 4 files changed, 125 insertions(+), 4 deletions(-)
+
+diff --git a/include/spdk/sock.h b/include/spdk/sock.h
+index 5a0654135..a2c2c4fc9 100644
+--- a/include/spdk/sock.h
++++ b/include/spdk/sock.h
+@@ -736,6 +736,8 @@ int spdk_sock_group_poll(struct spdk_sock_group *group);
+  *
+  * If any sockets were added to the group by \ref spdk_sock_group_add_sock
+  * these must be removed first by using \ref spdk_sock_group_remove_sock.
++ * Buffers returned by \ref spdk_sock_recv_next must also be released before
++ * closing the group. Otherwise, the group is left intact and -EBUSY is returned.
+  *
+  * \param group Group to close.
+  *
+diff --git a/include/spdk_internal/sock_module.h b/include/spdk_internal/sock_module.h
+index 0e7deeeaa..ede7fe6bd 100644
+--- a/include/spdk_internal/sock_module.h
++++ b/include/spdk_internal/sock_module.h
+@@ -60,6 +60,8 @@ struct spdk_sock_group {
+ struct spdk_sock_group_impl {
+ 	struct spdk_net_impl			*net_impl;
+ 	struct spdk_sock_group			*group;
++	/* recv_next buffers may outlive their socket, but not this group. */
++	uint64_t				outstanding_recv_tokens;
+ 	TAILQ_HEAD(, spdk_sock)			socks;
+ 	STAILQ_ENTRY(spdk_sock_group_impl)	link;
+ };
+diff --git a/lib/sock/sock.c b/lib/sock/sock.c
+index 1668b9657..a92dfbc1d 100644
+--- a/lib/sock/sock.c
++++ b/lib/sock/sock.c
+@@ -858,13 +858,32 @@ spdk_sock_readv(struct spdk_sock *sock, struct iovec *iov, int iovcnt)
+ int
+ spdk_sock_recv_next(struct spdk_sock *sock, void **buf, struct spdk_sock_buf_token **token)
+ {
++	struct spdk_sock_group_impl *group_impl;
++	int rc;
++
+ 	if (sock == NULL || sock->flags.closed) {
+ 		return -EBADF;
+ 	}
++	if (buf == NULL || token == NULL) {
++		return -EINVAL;
++	}
++	group_impl = sock->group_impl;
++	if (group_impl == NULL) {
++		return -EINVAL;
++	}
+ 
+ 	assert(sock->net_impl->recv_next != NULL);
+ 
+-	return sock->net_impl->recv_next(sock, buf, token);
++	rc = sock->net_impl->recv_next(sock, buf, token);
++	if (rc > 0) {
++		if (*token == NULL || (*token)->group_impl != group_impl) {
++			SPDK_ERRLOG("recv_next returned a buffer without a valid group token\n");
++			return -EIO;
++		}
++		group_impl->outstanding_recv_tokens++;
++	}
++
++	return rc;
+ }
+ 
+ bool
+@@ -887,6 +906,7 @@ spdk_sock_group_release_buf(struct spdk_sock_group *group, void *buf,
+ 			    struct spdk_sock_buf_token *token)
+ {
+ 	struct spdk_sock_group_impl *group_impl;
++	int rc;
+ 
+ 	if (group == NULL || token == NULL) {
+ 		return -EINVAL;
+@@ -896,9 +916,16 @@ spdk_sock_group_release_buf(struct spdk_sock_group *group, void *buf,
+ 	if (group_impl == NULL || group_impl->group != group) {
+ 		return -EINVAL;
+ 	}
++	if (group_impl->outstanding_recv_tokens == 0) {
++		return -EINVAL;
++	}
+ 
+ 	assert(group_impl->net_impl->group_impl_release_buf != NULL);
+-	return group_impl->net_impl->group_impl_release_buf(group_impl, buf, token);
++	rc = group_impl->net_impl->group_impl_release_buf(group_impl, buf, token);
++	if (rc == 0) {
++		group_impl->outstanding_recv_tokens--;
++	}
++	return rc;
+ }
+ 
+ ssize_t
+@@ -1206,7 +1233,7 @@ spdk_sock_group_close(struct spdk_sock_group **_group)
+ 	group = *_group;
+ 
+ 	STAILQ_FOREACH_SAFE(group_impl, &group->group_impls, link, tmp) {
+-		if (!TAILQ_EMPTY(&group_impl->socks)) {
++		if (!TAILQ_EMPTY(&group_impl->socks) || group_impl->outstanding_recv_tokens != 0) {
+ 			return -EBUSY;
+ 		}
+ 	}
+diff --git a/test/unit/lib/sock/sock.c/sock_ut.c b/test/unit/lib/sock/sock.c/sock_ut.c
+index 9ff9f3cde..3fa01f076 100644
+--- a/test/unit/lib/sock/sock.c/sock_ut.c
++++ b/test/unit/lib/sock/sock.c/sock_ut.c
+@@ -1411,6 +1411,93 @@ ut_release_buf(struct spdk_sock_group_impl *group, void *buf,
+ 	return 0;
+ }
+ 
++static int
++ut_release_buf_retry(struct spdk_sock_group_impl *group, void *buf,
++		     struct spdk_sock_buf_token *token)
++{
++	return -EAGAIN;
++}
++
++struct ut_borrowed_sock {
++	struct spdk_sock sock;
++	struct spdk_sock_buf_token token;
++	char data[4];
++};
++
++static int
++ut_borrowed_recv_next(struct spdk_sock *sock, void **buf,
++		      struct spdk_sock_buf_token **token)
++{
++	struct ut_borrowed_sock *borrowed = SPDK_CONTAINEROF(sock, struct ut_borrowed_sock, sock);
++
++	*buf = borrowed->data;
++	*token = &borrowed->token;
++	return sizeof(borrowed->data);
++}
++
++static int
++ut_borrowed_group_close(struct spdk_sock_group_impl *group_impl)
++{
++	free(group_impl);
++	return 0;
++}
++
++static void
++sock_group_close_with_borrowed_buf(void)
++{
++	struct spdk_net_impl impl = {
++		.recv_next = ut_borrowed_recv_next,
++		.group_impl_release_buf = ut_release_buf,
++		.group_impl_close = ut_borrowed_group_close,
++	};
++	struct spdk_sock_group *group = calloc(1, sizeof(*group));
++	struct spdk_sock_group_impl *group_impl = calloc(1, sizeof(*group_impl));
++	struct ut_borrowed_sock borrowed = {};
++	struct spdk_sock_buf_token *token = NULL;
++	void *buf = NULL;
++	int rc;
++
++	SPDK_CU_ASSERT_FATAL(group != NULL);
++	SPDK_CU_ASSERT_FATAL(group_impl != NULL);
++	STAILQ_INIT(&group->group_impls);
++	TAILQ_INIT(&group_impl->socks);
++	group_impl->group = group;
++	group_impl->net_impl = &impl;
++	STAILQ_INSERT_TAIL(&group->group_impls, group_impl, link);
++	borrowed.sock.net_impl = &impl;
++	borrowed.sock.group_impl = group_impl;
++	borrowed.token.group_impl = group_impl;
++
++	CU_ASSERT_EQUAL(spdk_sock_recv_next(&borrowed.sock, NULL, &token), -EINVAL);
++	CU_ASSERT_EQUAL(spdk_sock_recv_next(&borrowed.sock, &buf, NULL), -EINVAL);
++	rc = spdk_sock_recv_next(&borrowed.sock, &buf, &token);
++	CU_ASSERT_EQUAL(rc, sizeof(borrowed.data));
++	CU_ASSERT(buf == borrowed.data);
++	CU_ASSERT(token == &borrowed.token);
++	CU_ASSERT_EQUAL(group_impl->outstanding_recv_tokens, 1);
++
++	/* Closing the socket does not release the buffer loan. */
++	borrowed.sock.flags.closed = true;
++	rc = spdk_sock_group_close(&group);
++	CU_ASSERT_EQUAL(rc, -EBUSY);
++	CU_ASSERT(group != NULL);
++	CU_ASSERT_EQUAL(group_impl->outstanding_recv_tokens, 1);
++
++	impl.group_impl_release_buf = ut_release_buf_retry;
++	rc = spdk_sock_group_release_buf(group, buf, token);
++	CU_ASSERT_EQUAL(rc, -EAGAIN);
++	CU_ASSERT_EQUAL(group_impl->outstanding_recv_tokens, 1);
++	rc = spdk_sock_group_close(&group);
++	CU_ASSERT_EQUAL(rc, -EBUSY);
++	impl.group_impl_release_buf = ut_release_buf;
++	rc = spdk_sock_group_release_buf(group, buf, token);
++	CU_ASSERT_EQUAL(rc, 0);
++	CU_ASSERT_EQUAL(group_impl->outstanding_recv_tokens, 0);
++	rc = spdk_sock_group_close(&group);
++	CU_ASSERT_EQUAL(rc, 0);
++	CU_ASSERT(group == NULL);
++}
++
+ static void
+ sock_impl_supports_recv_next(void)
+ {
+@@ -1476,7 +1563,9 @@ sock_group_release_owned_buf(void)
+ 		.close = ut_owned_buf_sock_close,
+ 	};
+ 	struct spdk_net_impl other_impl = {.group_impl_release_buf = ut_other_buf_release};
+-	struct spdk_sock_group_impl owner = {.group = &group, .net_impl = &owner_impl};
++	struct spdk_sock_group_impl owner = {
++		.group = &group, .net_impl = &owner_impl, .outstanding_recv_tokens = 3,
++	};
+ 	struct spdk_sock_group_impl other = {.group = &group, .net_impl = &other_impl};
+ 	struct spdk_sock_buf_token token = {.group_impl = &owner};
+ 	struct spdk_sock_buf_token invalid_token = {};
+@@ -1631,6 +1720,7 @@ main(int argc, char **argv)
+ 	CU_ADD_TEST(suite, sock_writev_async_dispatch);
+ 	CU_ADD_TEST(suite, sock_impl_supports_recv_next);
+ 	CU_ADD_TEST(suite, sock_group_release_owned_buf);
++	CU_ADD_TEST(suite, sock_group_close_with_borrowed_buf);
+ 
+ 
+ 	num_failures = spdk_ut_run_tests(argc, argv, NULL);
+-- 
+2.56.1
+

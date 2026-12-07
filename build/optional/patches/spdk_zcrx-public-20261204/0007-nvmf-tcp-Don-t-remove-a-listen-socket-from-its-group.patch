@@ -1,0 +1,41 @@
+From bdb75937076be7f9550eaa7cedf60cc30f0c5e35 Mon Sep 17 00:00:00 2001
+From: Ben Walker <ben@nvidia.com>
+Date: Tue, 24 Nov 2026 13:04:04 -0700
+Subject: [PATCH 07/13] nvmf/tcp: Don't remove a listen socket from its group
+ before closing it
+
+spdk_sock_close() already removes a socket from its group, so the
+remove in nvmf_tcp_stop_listen() isn't needed. With xlio it fails,
+since xlio can't detach a listen socket, and every stop_listen logs an
+error.
+
+Change-Id: I2fd8560a9782b06b7cf54a7d2351665c44829816
+Signed-off-by: Ben Walker <ben@nvidia.com>
+---
+ lib/nvmf/tcp.c | 6 ------
+ 1 file changed, 6 deletions(-)
+
+diff --git a/lib/nvmf/tcp.c b/lib/nvmf/tcp.c
+index 595bb852f..2f60d1f9c 100644
+--- a/lib/nvmf/tcp.c
++++ b/lib/nvmf/tcp.c
+@@ -1101,7 +1101,6 @@ nvmf_tcp_stop_listen(struct spdk_nvmf_transport *transport,
+ {
+ 	struct spdk_nvmf_tcp_transport *ttransport;
+ 	struct spdk_nvmf_tcp_port *port;
+-	int rc;
+ 
+ 	ttransport = SPDK_CONTAINEROF(transport, struct spdk_nvmf_tcp_transport, transport);
+ 
+@@ -1110,11 +1109,6 @@ nvmf_tcp_stop_listen(struct spdk_nvmf_transport *transport,
+ 
+ 	port = nvmf_tcp_find_port(ttransport, trid);
+ 	if (port) {
+-		rc = spdk_sock_group_remove_sock(ttransport->listen_sock_group, port->listen_sock);
+-		if (rc < 0) {
+-			SPDK_ERRLOG("spdk_sock_group_remove_sock() failed, rc %d: %s\n", rc, spdk_strerror(-rc));
+-		}
+-
+ 		TAILQ_REMOVE(&ttransport->ports, port, link);
+ 		spdk_sock_close(&port->listen_sock);
+ 		free(port);

@@ -1,0 +1,514 @@
+From 63b5248b8c61cf25a29ea4319d49c94cbfc02313 Mon Sep 17 00:00:00 2001
+From: Ben Walker <ben@nvidia.com>
+Date: Mon, 16 Sep 2024 10:18:51 -0700
+Subject: [PATCH 09/13] nvmf/tcp: Use new zero copy API (inefficiently)
+
+As a starting point, use spdk_sock_recv_next API, but just copy the data
+to the destination. The next patches will move to a true zero copy
+model.
+
+Only sockets that report a memory domain and support recv_next use this
+path, which today means xlio. posix and uring stay on spdk_sock_recv()
+for now. uring supports recv_next, but the kernel copies into its
+buffers either way, so switching it over waits until it's measured.
+
+The qpair pulls the next buffer from the socket only when the parser
+needs more data, so it holds at most one buffer at a time. When
+spdk_sock_recv_next() has no data or no free buffers, the parser waits
+for more, as it does for -EAGAIN from spdk_sock_recv(). Other errors are
+reported the same way as spdk_sock_recv() errors.
+
+Change-Id: Ic0f7b492791e96cd3eb63f075997cd5560cc2d4e
+Signed-off-by: Ben Walker <ben@nvidia.com>
+---
+ lib/nvmf/tcp.c                    | 100 +++++++++++++
+ test/common/lib/test_sock.c       |  36 +++++
+ test/unit/lib/nvmf/tcp.c/tcp_ut.c | 234 +++++++++++++++++++++++++++++-
+ 3 files changed, 369 insertions(+), 1 deletion(-)
+
+diff --git a/lib/nvmf/tcp.c b/lib/nvmf/tcp.c
+index 33844a401..13846ca7f 100644
+--- a/lib/nvmf/tcp.c
++++ b/lib/nvmf/tcp.c
+@@ -306,6 +306,13 @@ struct spdk_nvmf_tcp_qpair {
+ 	uint32_t				resource_count;
+ 	uint32_t				recv_buf_size;
+ 
++	/* The unparsed portion of the last buffer from spdk_sock_recv_next() */
++	void					*stream_buf;
++	struct spdk_sock_buf_token		*stream_token;
++	uint32_t				stream_len;
++	uint32_t				stream_offset;
++	bool					use_zero_copy_rx;
++
+ 	struct spdk_nvmf_tcp_port		*port;
+ 
+ 	/* IP address */
+@@ -620,6 +627,31 @@ nvmf_tcp_dump_qpair_req_contents(struct spdk_nvmf_tcp_qpair *tqpair)
+ 	}
+ }
+ 
++static void
++nvmf_tcp_qpair_stream_release(struct spdk_nvmf_tcp_qpair *tqpair)
++{
++	int rc;
++
++	rc = spdk_sock_group_release_buf(tqpair->group->sock_group, tqpair->stream_buf,
++					 tqpair->stream_token);
++	if (spdk_unlikely(rc != 0)) {
++		SPDK_ERRLOG("spdk_sock_group_release_buf() failed, rc %d: %s\n", rc, spdk_strerror(-rc));
++		assert(false);
++	}
++
++	tqpair->stream_buf = NULL;
++	tqpair->stream_token = NULL;
++	tqpair->stream_len = 0;
++	tqpair->stream_offset = 0;
++}
++
++static bool
++nvmf_tcp_use_zcopy_rx(struct spdk_sock *sock)
++{
++	return spdk_sock_get_memory_domain(sock) != NULL &&
++	       spdk_sock_impl_supports_recv_next(spdk_sock_get_impl_name(sock));
++}
++
+ static void
+ _nvmf_tcp_qpair_destroy(void *_tqpair)
+ {
+@@ -632,6 +664,8 @@ _nvmf_tcp_qpair_destroy(void *_tqpair)
+ 
+ 	SPDK_DEBUGLOG(nvmf_tcp, "enter\n");
+ 
++	assert(tqpair->stream_buf == NULL);
++
+ 	/* The group is set only by poll_group_add(), and poll_group_remove() closes the
+ 	 * socket, so the qpair still has its socket only if it never joined a poll group. */
+ 	assert(!tqpair->group != !tqpair->sock);
+@@ -1498,6 +1532,7 @@ nvmf_tcp_handle_connect(struct spdk_nvmf_tcp_port *port, struct spdk_sock *sock)
+ 	tqpair->qpair.transport = port->transport;
+ 	tqpair->qpair.numa.id_valid = 1;
+ 	tqpair->qpair.numa.id = spdk_sock_get_numa_id(sock);
++	tqpair->use_zero_copy_rx = nvmf_tcp_use_zcopy_rx(sock);
+ 
+ 	rc = spdk_sock_getaddr(tqpair->sock, tqpair->target_addr,
+ 			       sizeof(tqpair->target_addr), &tqpair->target_port,
+@@ -2517,12 +2552,67 @@ err:
+ 	nvmf_tcp_send_c2h_term_req(tqpair, pdu, fes, error_offset);
+ }
+ 
++static int
++nvmf_tcp_read_stream(struct spdk_nvmf_tcp_qpair *tqpair, struct iovec *iov, int iovcnt)
++{
++	struct spdk_iov_xfer ix;
++	size_t len, remaining = 0;
++	int i, rc, total = 0;
++
++	for (i = 0; i < iovcnt; i++) {
++		remaining += iov[i].iov_len;
++	}
++
++	spdk_iov_xfer_init(&ix, iov, iovcnt);
++
++	while (remaining > 0) {
++		if (tqpair->stream_buf != NULL) {
++			/* For now, we do a data copy. This is not efficient. */
++			len = spdk_iov_xfer_from_buf(&ix, (uint8_t *)tqpair->stream_buf + tqpair->stream_offset,
++						     tqpair->stream_len - tqpair->stream_offset);
++			tqpair->stream_offset += len;
++			remaining -= len;
++			total += len;
++
++			if (tqpair->stream_offset == tqpair->stream_len) {
++				nvmf_tcp_qpair_stream_release(tqpair);
++			}
++			continue;
++		}
++
++		rc = spdk_sock_recv_next(tqpair->sock, &tqpair->stream_buf, &tqpair->stream_token);
++		if (rc == -EAGAIN || rc == -ENOBUFS || (rc <= 0 && total > 0)) {
++			break;
++		}
++
++		if (rc <= 0) {
++			/* Zero means the peer closed the connection */
++			if (rc < 0 && rc != -ECONNRESET) {
++				SPDK_ERRLOG("spdk_sock_recv_next() failed, rc %d: %s\n", rc, spdk_strerror(-rc));
++			}
++
++			return NVME_TCP_CONNECTION_FATAL;
++		}
++
++		tqpair->stream_len = rc;
++		tqpair->stream_offset = 0;
++	}
++
++	return total;
++}
++
+ static int
+ nvmf_tcp_read_data(struct spdk_nvmf_tcp_qpair *tqpair, int bytes,
+ 		   void *buf)
+ {
+ 	int rc;
+ 
++	if (tqpair->use_zero_copy_rx) {
++		struct iovec iov = { .iov_base = buf, .iov_len = bytes };
++
++		return nvmf_tcp_read_stream(tqpair, &iov, 1);
++	}
++
+ 	rc = spdk_sock_recv(tqpair->sock, buf, bytes);
+ 
+ 	if (rc > 0) {
+@@ -2573,6 +2663,11 @@ end:
+ 	iovcnt = NVME_TCP_MAX_SGL_DESCRIPTORS + 1 - sgl.iovcnt;
+ 	assert(iovcnt > 0);
+ 
++	if (tqpair->use_zero_copy_rx) {
++		/* A readv on the socket would skip the unparsed part of stream_buf */
++		return nvmf_tcp_read_stream(tqpair, iov, iovcnt);
++	}
++
+ 	if (iovcnt == 1) {
+ 		return nvmf_tcp_read_data(tqpair, iov->iov_len, iov->iov_base);
+ 	}
+@@ -3477,6 +3572,11 @@ nvmf_tcp_poll_group_remove(struct spdk_nvmf_transport_poll_group *group,
+ 	/* Try to force out any pending writes, intentionally do not check rc as it is best effort try. */
+ 	spdk_sock_flush(tqpair->sock);
+ 
++	/* Nothing will parse the rest of this buffer once the qpair leaves the group */
++	if (tqpair->stream_buf != NULL) {
++		nvmf_tcp_qpair_stream_release(tqpair);
++	}
++
+ 	/* Remove only happens when the qpair is destroyed. Close the socket while it's still
+ 	 * in the group, since closing a socket after it's been removed from its group is
+ 	 * expensive for some sock modules. Closing also removes it. */
+diff --git a/test/common/lib/test_sock.c b/test/common/lib/test_sock.c
+index d0a20ed51..82ba102df 100644
+--- a/test/common/lib/test_sock.c
++++ b/test/common/lib/test_sock.c
+@@ -37,14 +37,50 @@ DEFINE_STUB(spdk_sock_is_connected, bool, (struct spdk_sock *sock), true);
+ DEFINE_STUB(spdk_sock_group_release_buf, int, (struct spdk_sock_group *group, void *buf,
+ 		struct spdk_sock_buf_token *token), 0);
+ DEFINE_STUB(spdk_sock_get_default_impl, const char *, (void), "posix");
++DEFINE_STUB(spdk_sock_get_memory_domain, struct spdk_memory_domain *, (struct spdk_sock *sock),
++	    NULL);
+ DEFINE_STUB(spdk_sock_impl_supports_recv_next, bool, (const char *impl_name), false);
+ 
+ static uint8_t g_buf[0x1000] = {};
+ 
++/* Buffers queued by a test are returned by spdk_sock_recv_next() in order, before the mock. */
++static struct iovec g_recv_next_queue[1024];
++static uint32_t g_recv_next_head, g_recv_next_tail;
++
++void ut_sock_recv_next_queue(void *buf, size_t len);
++uint32_t ut_sock_recv_next_queued(void);
++
++void
++ut_sock_recv_next_queue(void *buf, size_t len)
++{
++	SPDK_CU_ASSERT_FATAL(g_recv_next_tail < SPDK_COUNTOF(g_recv_next_queue));
++	g_recv_next_queue[g_recv_next_tail].iov_base = buf;
++	g_recv_next_queue[g_recv_next_tail].iov_len = len;
++	g_recv_next_tail++;
++}
++
++uint32_t
++ut_sock_recv_next_queued(void)
++{
++	return g_recv_next_tail - g_recv_next_head;
++}
++
+ DEFINE_RETURN_MOCK(spdk_sock_recv_next, int);
+ int
+ spdk_sock_recv_next(struct spdk_sock *sock, void **buf, struct spdk_sock_buf_token **token)
+ {
++	size_t len;
++
++	if (g_recv_next_head < g_recv_next_tail) {
++		*buf = g_recv_next_queue[g_recv_next_head].iov_base;
++		*token = NULL;
++		len = g_recv_next_queue[g_recv_next_head].iov_len;
++		if (++g_recv_next_head == g_recv_next_tail) {
++			g_recv_next_head = g_recv_next_tail = 0;
++		}
++		return len;
++	}
++
+ 	HANDLE_RETURN_MOCK(spdk_sock_recv_next);
+ 
+ 	*buf = g_buf;
+diff --git a/test/unit/lib/nvmf/tcp.c/tcp_ut.c b/test/unit/lib/nvmf/tcp.c/tcp_ut.c
+index 07450110a..8e1f766b7 100644
+--- a/test/unit/lib/nvmf/tcp.c/tcp_ut.c
++++ b/test/unit/lib/nvmf/tcp.c/tcp_ut.c
+@@ -1668,6 +1668,7 @@ test_nvmf_tcp_poll_group_remove(void)
+ 	struct spdk_nvmf_tcp_qpair *tqpair;
+ 	struct test_sock_group *sgroup;
+ 	struct spdk_sock *sock;
++	uint8_t stream[8];
+ 	int rc;
+ 
+ 	tgroup.sock_group = spdk_sock_group_create(NULL);
+@@ -1689,13 +1690,19 @@ test_nvmf_tcp_poll_group_remove(void)
+ 	SPDK_CU_ASSERT_FATAL(rc == 0);
+ 	tqpair->sock = sock;
+ 	tqpair->group = &tgroup;
++	tqpair->use_zero_copy_rx = true;
++	tqpair->stream_buf = stream;
++	tqpair->stream_len = sizeof(stream);
++	tqpair->stream_offset = 2;
+ 	TAILQ_INSERT_TAIL(&tgroup.qpairs, tqpair, link);
+ 
+-	/* Remove closes the socket, which takes it out of the sock group. */
++	/* Remove closes the socket, which takes it out of the sock group, and releases the
++	 * buffer the parser was in the middle of. */
+ 	rc = nvmf_tcp_poll_group_remove(&tgroup.group, &tqpair->qpair);
+ 	CU_ASSERT(rc == 0);
+ 	CU_ASSERT(tqpair->sock == NULL);
+ 	CU_ASSERT(sgroup->num_entries == 0);
++	CU_ASSERT(tqpair->stream_buf == NULL);
+ 	CU_ASSERT(tqpair->group == &tgroup);
+ 	CU_ASSERT(TAILQ_EMPTY(&tgroup.qpairs));
+ 
+@@ -1705,6 +1712,228 @@ test_nvmf_tcp_poll_group_remove(void)
+ 	spdk_sock_group_close(&tgroup.sock_group);
+ }
+ 
++static void
++test_nvmf_tcp_zcopy_rx_ddgst(void)
++{
++	struct spdk_nvmf_tcp_transport ttransport = {};
++	struct spdk_nvmf_tcp_poll_group tgroup = {};
++	struct spdk_nvmf_tcp_qpair tqpair = {};
++	struct spdk_nvmf_tcp_req tcp_req = {};
++	union nvmf_c2h_msg rsp = {};
++	struct nvme_tcp_pdu pdu = {};
++	uint8_t data[512];
++	uint8_t *buf;
++	uint32_t crc32c;
++	int rc;
++
++	/* One buffer holding the whole payload followed by its data digest. */
++	buf = calloc(1, sizeof(data) + SPDK_NVME_TCP_DIGEST_LEN);
++	SPDK_CU_ASSERT_FATAL(buf != NULL);
++	memset(buf, 0xa5, sizeof(data));
++
++	pdu.data_len = sizeof(data);
++	pdu.data_iov[0].iov_base = buf;
++	pdu.data_iov[0].iov_len = sizeof(data);
++	pdu.data_iovcnt = 1;
++	crc32c = nvme_tcp_pdu_calc_data_digest(&pdu) ^ SPDK_CRC32C_XOR;
++	MAKE_DIGEST_WORD(buf + sizeof(data), crc32c);
++
++	tqpair.group = &tgroup;
++	tqpair.qpair.transport = &ttransport.transport;
++	tqpair.sock = (struct spdk_sock *)0xDEADBEEF;
++	tqpair.use_zero_copy_rx = true;
++	tqpair.host_ddgst_enable = true;
++	tqpair.stream_buf = buf;
++	tqpair.stream_len = sizeof(data) + SPDK_NVME_TCP_DIGEST_LEN;
++	tqpair.recv_state = NVME_TCP_PDU_RECV_STATE_AWAIT_PDU_PAYLOAD;
++	tqpair.pdu_in_progress = &pdu;
++
++	tcp_req.req.rsp = &rsp;
++	pdu.req = &tcp_req;
++	pdu.qpair = &tqpair;
++	/* Unknown type, so the payload handler stops after the digest check. */
++	pdu.hdr.common.pdu_type = 0xff;
++	pdu.data_iov[0].iov_base = data;
++
++	/* Nothing must be read with readv, only from the stream buffer. */
++	MOCK_SET(spdk_sock_readv, -EAGAIN);
++	MOCK_SET(spdk_sock_recv_next, -EAGAIN);
++	rc = nvmf_tcp_sock_process(&tqpair);
++	MOCK_CLEAR(spdk_sock_recv_next);
++	MOCK_CLEAR(spdk_sock_readv);
++
++	CU_ASSERT(rc == 0);
++	CU_ASSERT(tqpair.recv_state == NVME_TCP_PDU_RECV_STATE_AWAIT_PDU_CH);
++	CU_ASSERT(tqpair.stream_buf == NULL);
++	CU_ASSERT(tqpair.stream_offset == 0);
++	/* A digest mismatch would fail the request with a transient transport error. */
++	CU_ASSERT(rsp.nvme_cpl.status.sc == SPDK_NVME_SC_SUCCESS);
++
++	free(buf);
++}
++
++static void
++test_nvmf_tcp_zcopy_rx_recv_next(void)
++{
++	struct spdk_nvmf_tcp_poll_group tgroup = {};
++	struct spdk_nvmf_tcp_qpair tqpair = {};
++	uint8_t stream[4] = { 1, 2, 3, 4 };
++	uint8_t buf[8] = {};
++	int rc;
++
++	tqpair.group = &tgroup;
++	tqpair.sock = (struct spdk_sock *)0xDEADBEEF;
++	tqpair.use_zero_copy_rx = true;
++
++	/* A buffer is only pulled from the socket when the parser needs more data. */
++	rc = nvmf_tcp_read_data(&tqpair, sizeof(buf), buf);
++	CU_ASSERT(rc == sizeof(buf));
++	CU_ASSERT(tqpair.stream_buf != NULL);
++	CU_ASSERT(tqpair.stream_len == 0x1000);
++	CU_ASSERT(tqpair.stream_offset == sizeof(buf));
++	nvmf_tcp_qpair_stream_release(&tqpair);
++
++	MOCK_SET(spdk_sock_recv_next, -EAGAIN);
++	rc = nvmf_tcp_read_data(&tqpair, sizeof(buf), buf);
++	CU_ASSERT(rc == 0);
++
++	/* Data already received is returned before the peer's close. */
++	tqpair.stream_buf = stream;
++	tqpair.stream_len = sizeof(stream);
++	MOCK_SET(spdk_sock_recv_next, 0);
++	rc = nvmf_tcp_read_data(&tqpair, sizeof(buf), buf);
++	CU_ASSERT(rc == sizeof(stream));
++	CU_ASSERT(memcmp(buf, stream, sizeof(stream)) == 0);
++	CU_ASSERT(tqpair.stream_buf == NULL);
++	rc = nvmf_tcp_read_data(&tqpair, sizeof(buf), buf);
++	CU_ASSERT(rc == NVME_TCP_CONNECTION_FATAL);
++
++	MOCK_SET(spdk_sock_recv_next, -ECONNRESET);
++	rc = nvmf_tcp_read_data(&tqpair, sizeof(buf), buf);
++	CU_ASSERT(rc == NVME_TCP_CONNECTION_FATAL);
++	MOCK_CLEAR(spdk_sock_recv_next);
++}
++
++#define UT_SPLIT_DATA_LEN 512
++
++/* Feed a capsule command with in-capsule data, header and data digests, and the start of
++ * the next PDU through recv_next in the given segment lengths. A zero length list means
++ * one byte per segment. */
++static void
++zcopy_rx_split_capsule(const uint32_t *seg_lens, uint32_t nsegs)
++{
++	struct spdk_nvmf_tcp_transport ttransport = {};
++	struct spdk_nvmf_tcp_poll_group tgroup = {};
++	struct spdk_nvmf_tcp_qpair tqpair = {};
++	struct spdk_nvmf_tcp_req *tcp_req;
++	struct spdk_nvme_tcp_cmd *capsule;
++	struct nvme_tcp_pdu wire = {};
++	uint8_t data[UT_SPLIT_DATA_LEN];
++	uint8_t stream[sizeof(struct spdk_nvme_tcp_cmd) + 2 * SPDK_NVME_TCP_DIGEST_LEN +
++				     UT_SPLIT_DATA_LEN + 3];
++	uint32_t hlen = sizeof(struct spdk_nvme_tcp_cmd);
++	uint32_t pdo = hlen + SPDK_NVME_TCP_DIGEST_LEN;
++	uint32_t i, off, len;
++	int rc;
++
++	for (i = 0; i < sizeof(data); i++) {
++		data[i] = (uint8_t)(i * 7 + 1);
++	}
++
++	/* Build the PDU as it appears on the wire. */
++	capsule = &wire.hdr.capsule_cmd;
++	capsule->common.pdu_type = SPDK_NVME_TCP_PDU_TYPE_CAPSULE_CMD;
++	capsule->common.flags = SPDK_NVME_TCP_CH_FLAGS_HDGSTF | SPDK_NVME_TCP_CH_FLAGS_DDGSTF;
++	capsule->common.hlen = hlen;
++	capsule->common.pdo = pdo;
++	capsule->common.plen = pdo + sizeof(data) + SPDK_NVME_TCP_DIGEST_LEN;
++	capsule->ccsqe.opc = SPDK_NVME_OPC_WRITE;
++	/* A fused FIRST command waits at READY_TO_EXECUTE for its partner, with its data
++	 * received and checked. */
++	capsule->ccsqe.fuse = SPDK_NVME_CMD_FUSE_FIRST;
++	capsule->ccsqe.cid = 0x1234;
++	capsule->ccsqe.nsid = 1;
++	capsule->ccsqe.dptr.sgl1.generic.type = SPDK_NVME_SGL_TYPE_DATA_BLOCK;
++	capsule->ccsqe.dptr.sgl1.unkeyed.subtype = SPDK_NVME_SGL_SUBTYPE_OFFSET;
++	capsule->ccsqe.dptr.sgl1.unkeyed.length = sizeof(data);
++	memcpy(stream, wire.hdr.raw, hlen);
++	MAKE_DIGEST_WORD(stream + hlen, nvme_tcp_pdu_calc_header_digest(&wire));
++	memcpy(stream + pdo, data, sizeof(data));
++	wire.data_iov[0].iov_base = data;
++	wire.data_iov[0].iov_len = sizeof(data);
++	wire.data_iovcnt = 1;
++	wire.data_len = sizeof(data);
++	MAKE_DIGEST_WORD(stream + pdo + sizeof(data),
++			 nvme_tcp_pdu_calc_data_digest(&wire) ^ SPDK_CRC32C_XOR);
++	/* The first bytes of the next common header */
++	memset(stream + capsule->common.plen, 0, 3);
++
++	off = 0;
++	for (i = 0; off < sizeof(stream); i++) {
++		len = nsegs == 0 ? 1 : spdk_min(seg_lens[i % nsegs], (uint32_t)sizeof(stream) - off);
++		ut_sock_recv_next_queue(stream + off, len);
++		off += len;
++	}
++
++	ttransport.transport.opts.max_queue_depth = 4;
++	ttransport.transport.opts.in_capsule_data_size = UT_IN_CAPSULE_DATA_SIZE;
++	ttransport.transport.opts.max_io_size = UT_MAX_IO_SIZE;
++	tqpair.qpair.transport = &ttransport.transport;
++	/* The admin queue calculates the data digest inline rather than through accel */
++	tqpair.qpair.qid = 0;
++	tqpair.qpair.state = SPDK_NVMF_QPAIR_ENABLED;
++	tqpair.state = NVMF_TCP_QPAIR_STATE_RUNNING;
++	tqpair.group = &tgroup;
++	tqpair.sock = (struct spdk_sock *)0xDEADBEEF;
++	tqpair.use_zero_copy_rx = true;
++	nvmf_tcp_qpair_init(&tqpair.qpair);
++	rc = nvmf_tcp_qpair_init_mem_resource(&tqpair);
++	SPDK_CU_ASSERT_FATAL(rc == 0);
++	tqpair.recv_state = NVME_TCP_PDU_RECV_STATE_AWAIT_PDU_READY;
++
++	MOCK_SET(spdk_sock_recv_next, -EAGAIN);
++	rc = nvmf_tcp_sock_process(&tqpair);
++	MOCK_CLEAR(spdk_sock_recv_next);
++
++	CU_ASSERT(rc == 0);
++	CU_ASSERT(ut_sock_recv_next_queued() == 0);
++	CU_ASSERT(tqpair.recv_state == NVME_TCP_PDU_RECV_STATE_AWAIT_PDU_CH);
++	CU_ASSERT(tqpair.pdu_in_progress->ch_valid_bytes == 3);
++	CU_ASSERT(tqpair.state_cntr[TCP_REQUEST_STATE_READY_TO_EXECUTE] == 1);
++
++	tcp_req = TAILQ_FIRST(&tqpair.tcp_req_working_queue);
++	SPDK_CU_ASSERT_FATAL(tcp_req != NULL);
++	CU_ASSERT(tcp_req->state == TCP_REQUEST_STATE_READY_TO_EXECUTE);
++	CU_ASSERT(tcp_req->cmd.cid == 0x1234);
++	CU_ASSERT(tcp_req->req.rsp->nvme_cpl.status.sc == SPDK_NVME_SC_SUCCESS);
++	CU_ASSERT(tcp_req->req.length == sizeof(data));
++
++	off = 0;
++	for (i = 0; i < tcp_req->req.iovcnt; i++) {
++		SPDK_CU_ASSERT_FATAL(off + tcp_req->req.iov[i].iov_len <= sizeof(data));
++		CU_ASSERT(memcmp(tcp_req->req.iov[i].iov_base, data + off, tcp_req->req.iov[i].iov_len) == 0);
++		off += tcp_req->req.iov[i].iov_len;
++	}
++	CU_ASSERT(off == sizeof(data));
++
++	spdk_dma_free(tqpair.pdus);
++	free(tqpair.reqs);
++	spdk_free(tqpair.bufs);
++}
++
++static void
++test_nvmf_tcp_zcopy_rx_split_capsule(void)
++{
++	/* The whole stream in one segment */
++	const uint32_t whole[] = { UINT32_MAX };
++	/* Cuts inside the common header, the PSH, both digests and the data */
++	const uint32_t cuts[] = { 3, 30, 41, 2, 100, 1, 300, 113, 2, 5 };
++
++	zcopy_rx_split_capsule(whole, SPDK_COUNTOF(whole));
++	zcopy_rx_split_capsule(cuts, SPDK_COUNTOF(cuts));
++	zcopy_rx_split_capsule(NULL, 0);
++}
++
+ int
+ main(int argc, char **argv)
+ {
+@@ -1735,6 +1964,9 @@ main(int argc, char **argv)
+ 	CU_ADD_TEST(suite, test_nvmf_tcp_tls_generate_tls_psk);
+ 	CU_ADD_TEST(suite, test_nvmf_tcp_get_request_resuse_flags);
+ 	CU_ADD_TEST(suite, test_nvmf_tcp_poll_group_remove);
++	CU_ADD_TEST(suite, test_nvmf_tcp_zcopy_rx_ddgst);
++	CU_ADD_TEST(suite, test_nvmf_tcp_zcopy_rx_recv_next);
++	CU_ADD_TEST(suite, test_nvmf_tcp_zcopy_rx_split_capsule);
+ 
+ 	num_failures = spdk_ut_run_tests(argc, argv, NULL);
+ 	CU_cleanup_registry();

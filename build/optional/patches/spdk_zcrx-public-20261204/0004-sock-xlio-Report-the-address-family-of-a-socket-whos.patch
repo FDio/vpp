@@ -1,0 +1,50 @@
+From 535466408a6b2cbc2d1e8259f11747ad4c9781cf Mon Sep 17 00:00:00 2001
+From: Ben Walker <ben@nvidia.com>
+Date: Mon, 23 Nov 2026 13:13:22 -0700
+Subject: [PATCH 04/13] sock/xlio: Report the address family of a socket whose
+ peer closed
+
+xlio_sock_is_ipv4() and xlio_sock_is_ipv6() return false whenever
+sock->rc is set, and the module sets sock->rc to ENOTCONN as soon as the
+peer closes the connection. nvmf_tcp_qpair_get_trid() asserts when a
+socket is neither IPv4 nor IPv6, and nvmf_subsystem_remove_listener
+calls it on every qpair. Removing a listener disconnects the host's
+first qpair, the host closes its others, and the target hits the assert
+on the next one.
+
+The address family doesn't depend on the connection state, and
+xlio_socket_getsockname() still works after the peer closes. Drop the
+check, which matches the posix module.
+
+Change-Id: Ib7fcb21373904fb4fd14400f0a85a03556941fbf
+Signed-off-by: Ben Walker <ben@nvidia.com>
+---
+ module/sock/xlio/xlio.c | 8 --------
+ 1 file changed, 8 deletions(-)
+
+diff --git a/module/sock/xlio/xlio.c b/module/sock/xlio/xlio.c
+index f0176d86c..e76cea6e3 100644
+--- a/module/sock/xlio/xlio.c
++++ b/module/sock/xlio/xlio.c
+@@ -1109,10 +1109,6 @@ xlio_sock_is_ipv6(struct spdk_sock *_sock)
+ 	socklen_t salen;
+ 	int rc;
+ 
+-	if (sock->rc != 0) {
+-		return false;
+-	}
+-
+ 	memset(&sa, 0, sizeof(sa));
+ 	salen = sizeof(sa);
+ 	rc = xlio_socket_getsockname(sock->xlio_sock, (struct sockaddr *)&sa, &salen);
+@@ -1132,10 +1128,6 @@ xlio_sock_is_ipv4(struct spdk_sock *_sock)
+ 	socklen_t salen;
+ 	int rc;
+ 
+-	if (sock->rc != 0) {
+-		return false;
+-	}
+-
+ 	memset(&sa, 0, sizeof(sa));
+ 	salen = sizeof(sa);
+ 	rc = xlio_socket_getsockname(sock->xlio_sock, (struct sockaddr *)&sa, &salen);
