@@ -1,0 +1,64 @@
+# An active-backup bond of two tap interfaces, started with 'vpp -c
+# bond.yaml'. All traffic uses the member with the highest weight, port0, and
+# switches to port1 when port0 goes down. The other end is a Linux network
+# namespace with a bond of its own, so the failover can be tried on one
+# machine:
+#
+#   host -- vpp0, vpp1 -- bond0 -- VPP
+#   10.1.0.2                      10.1.0.1
+#
+# Create the namespace first:
+#
+#   ip netns add host
+#
+# The bond of the namespace is created after VPP has started, as its
+# interfaces vpp0 and vpp1 are created by VPP:
+#
+#   ip netns exec host ip link add bond0 type bond mode active-backup miimon 100
+#   ip netns exec host ip link set vpp0 down
+#   ip netns exec host ip link set vpp1 down
+#   ip netns exec host ip link set vpp0 master bond0
+#   ip netns exec host ip link set vpp1 master bond0
+#   ip netns exec host ip address add 10.1.0.2/24 dev bond0
+#   ip netns exec host ip link set bond0 up
+#   ip netns exec host ping 10.1.0.1
+#
+# Then take the primary member down in VPP and ping again:
+#
+#   vpp# set interface state port0 down
+#
+# The members have the key 'bond-member', and the bond is the interface bond0,
+# which is routed as any other interface. The traffic is distributed in the
+# other modes too: 'round-robin', 'broadcast', 'xor' and 'lacp', see lacp.yaml
+# for the last one.
+
+interfaces:
+  port0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        namespace: host
+    bond-member:
+      bond: bond0
+      weight: 100
+    state: up
+
+  port1:
+    type: tap
+    tap:
+      host:
+        name: vpp1
+        namespace: host
+    bond-member:
+      bond: bond0
+      weight: 50
+    state: up
+
+  bond0:
+    type: bond
+    bond:
+      mode: active-backup
+    state: up
+    ip4:
+      address: 10.1.0.1/24

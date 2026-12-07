@@ -11,6 +11,7 @@ from asfframework import VppTestRunner
 from vpp_bond_interface import VppBondInterface
 from vpp_papi import MACAddress, VppEnum
 from config import config
+from vpp_yaml_testcase import VppYamlTestCase, VppYamlBadConfigTestCase
 
 
 class TestBondInterface(VppTestCase):
@@ -466,6 +467,105 @@ class TestBondInterface(VppTestCase):
         # delete BondEthernet0
         self.logger.info("Deleting BondEthernet0")
         bond0.remove_vpp_config()
+
+
+@unittest.skipIf(
+    "lacp" in config.excluded_plugins, "Exclude tests requiring LACP plugin"
+)
+class TestBondYamlConfig(VppYamlTestCase):
+    """the interfaces of type bond and the bond-member key of a YAML config"""
+
+    @classmethod
+    def yaml_sections(cls):
+        return """
+interfaces:
+  bond0:
+    type: bond
+    bond: { mode: active-backup }
+    ethernet: { address: 02:fe:00:00:0b:01 }
+    state: up
+    ip4: { address: 10.5.0.1/24 }
+  m0:
+    type: loopback
+    bond-member: { bond: bond0, weight: 100 }
+    state: up
+  m1:
+    type: loopback
+    bond-member: { bond: bond0, weight: 50 }
+    state: up
+  m2:
+    type: loopback
+    bond-member: { bond: bond1, passive: true, long-timeout: true }
+    state: up
+  m3:
+    type: loopback
+    bond-member: { bond: bond1 }
+    state: up
+  bond1:
+    type: bond
+    bond: { mode: lacp, load-balance: l34 }
+    ethernet: { address: 02:fe:00:00:0b:02 }
+    state: up
+"""
+
+    def l2_address(self, name):
+        for d in self.vapi.sw_interface_dump():
+            if d.interface_name == name:
+                return str(d.l2_address)
+        self.fail("interface %s does not exist" % name)
+
+    def test_yaml_config(self):
+        """the members, their weights and the address of the bond, which is
+        set before the members of bond0 and after the ones of bond1"""
+        out = self.vapi.cli("show bond details")
+        for name in ("m0", "m1", "m2", "m3"):
+            self.assertIn(name, out)
+        self.assertIn("mode: active-backup", out)
+        self.assertIn("mode: lacp", out)
+        self.assertIn("load balance: l34", out)
+        for name in ("bond0", "m0", "m1"):
+            self.assertEqual(self.l2_address(name), "02:fe:00:00:0b:01")
+        for name in ("bond1", "m2", "m3"):
+            self.assertEqual(self.l2_address(name), "02:fe:00:00:0b:02")
+        self.assertIn("L3 10.5.0.1/24", self.vapi.cli("show interface address"))
+
+
+class TestBondYamlConfigErrors(VppYamlBadConfigTestCase):
+    """the errors of the bond type and the bond-member key"""
+
+    def test_yaml_config_errors(self):
+        """keys which do not fit the mode, and a member of what is no bond"""
+        cases = [
+            (
+                "interfaces:\n"
+                "  b0: { type: bond, bond: { mode: round-robin, load-balance: l34 } }\n",
+                b"load-balance is for the modes lacp and xor",
+            ),
+            (
+                "interfaces:\n"
+                "  b0: { type: bond, bond: { mode: xor, numa-only: true } }\n",
+                b"numa-only is for the mode lacp",
+            ),
+            (
+                "interfaces:\n"
+                "  b0: { type: bond, bond: { mode: xor } }\n"
+                "  m0: { type: loopback, bond-member: { bond: b0, passive: true } }\n",
+                b"passive and long-timeout are for the mode lacp",
+            ),
+            (
+                "interfaces:\n"
+                "  lo0: { type: loopback }\n"
+                "  m0: { type: loopback, bond-member: { bond: lo0 } }\n",
+                b"lo0 is not a bond",
+            ),
+            (
+                "interfaces:\n"
+                "  m0: { type: loopback, bond-member: { bond: nosuch } }\n",
+                b"interface nosuch does not exist",
+            ),
+        ]
+        for text, marker in cases:
+            self.assertIn(marker, self.start_until(text, marker))
 
 
 if __name__ == "__main__":

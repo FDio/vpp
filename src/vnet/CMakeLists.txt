@@ -281,6 +281,7 @@ list(APPEND VNET_HEADERS
 ##############################################################################
 list(APPEND VNET_SOURCES
   bonding/cli.c
+  bonding/config.c
   bonding/node.c
   bonding/device.c
   bonding/bond_api.c

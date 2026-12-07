@@ -1,0 +1,76 @@
+# An LACP bond of two ports of a NIC, started with 'vpp -c lacp.yaml'. VPP and
+# the switch agree on the ports which are a link aggregation group with the
+# Link Aggregation Control Protocol, and the traffic is distributed over the
+# ports which are in it. Change the PCI addresses, 'lspci' lists them, and the
+# cpus, which should be on the NUMA node of the NIC and are not used by
+# anything else.
+#
+# The ports of the NIC are bound to vfio-pci, which needs the IOMMU enabled in
+# the kernel and the module loaded (modprobe vfio-pci). On the switch the two
+# ports are members of one port channel in LACP mode, the VLAN of which has
+# the network 10.1.0.0/24, and VPP is 10.1.0.1.
+#
+# The bond is the interface bond0, which is routed as any other interface. Its
+# members are the interfaces which have the key 'bond-member', and they have
+# the MAC address of the bond. 'load-balance' selects the headers which choose
+# the member of a packet, 'l2' is the default, 'l34' hashes the addresses and
+# ports of a flow, so a flow stays on one port. 'passive' does not start the
+# LACP exchange, VPP waits for the switch, and 'long-timeout' uses the 30
+# seconds of the slow LACP timer instead of 1 second. Set the MAC address of
+# the bond with the key 'ethernet: address' if the switch needs a fixed one.
+#
+# 'show lacp' lists the state of the members, a member which is in the group
+# has 'Collecting' and 'Distributing', and 'show bond details' lists the
+# members of the bond and the ones which are active.
+
+threads:
+  main:
+    cpu: 1
+  workers:
+    cpus: 2,3
+
+buffers:
+  per-numa:
+    default: 128000
+
+devices:
+  pci/0000:03:00.0:
+    bind: vfio-pci
+    ports:
+      0:
+        num-rx-queues: 2
+        rx-queue-assignment: queue-per-thread
+  pci/0000:03:00.1:
+    bind: vfio-pci
+    ports:
+      0:
+        num-rx-queues: 2
+        rx-queue-assignment: queue-per-thread
+
+interfaces:
+  port0:
+    type: device
+    device:
+      id: pci/0000:03:00.0
+      port: 0
+    bond-member:
+      bond: bond0
+    state: up
+
+  port1:
+    type: device
+    device:
+      id: pci/0000:03:00.1
+      port: 0
+    bond-member:
+      bond: bond0
+    state: up
+
+  bond0:
+    type: bond
+    bond:
+      mode: lacp
+      load-balance: l34
+    state: up
+    ip4:
+      address: 10.1.0.1/24
