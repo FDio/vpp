@@ -587,12 +587,16 @@ class TestWg(VppTestCase):
     ):
         self.pg_send(intf, pkts)
 
+        # Without VPP workers the packet generator completes forwarding and
+        # capture on the main thread before pg_send() returns, so there is
+        # nothing left to wait for.
+        sync = not timeout and not self.get_vpp_worker_count()
         try:
             if not timeout:
                 timeout = 1
             for i in self.pg_interfaces:
                 i.assert_nothing_captured(
-                    timeout=timeout,
+                    timeout=None if sync else timeout,
                     remark=remark,
                     filter_out_fn=filter_out_misc_and_handshake_init,
                 )
