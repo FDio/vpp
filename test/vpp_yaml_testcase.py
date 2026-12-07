@@ -54,7 +54,7 @@ api:
   trace: { enable: true, size: 4096 }
   queue: { length: 2048 }
 statistics: { socket: %(stats)s }
-memory: { main-heap: { size: 1536M, trace: false }, dma: { max-size: 32M } }
+memory: { main-heap: { size: 1536M, trace: false } }
 event-logger: { events: 131072 }
 buffers: { per-numa: 12000, default-data-size: 2048 }
 logging:
