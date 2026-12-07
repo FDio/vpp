@@ -22,6 +22,30 @@
       },
       "revId": "9c0a9a9e42b082c20024d7a552c4b7013b92e255",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "9f05a9af_7282db4b",
+        "filename": "src/vlib/linux/vmbus.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 217,
+      "author": {
+        "id": 2854
+      },
+      "writtenOn": "2026-12-07T10:08:18Z",
+      "side": 1,
+      "message": "Yes, thanks Dave. A more specific check on device and vendor id is now there in v2 onwards.",
+      "parentUuid": "60afe47f_58c7fe47",
+      "range": {
+        "startLine": 216,
+        "startChar": 0,
+        "endLine": 217,
+        "endChar": 88
+      },
+      "revId": "9c0a9a9e42b082c20024d7a552c4b7013b92e255",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
