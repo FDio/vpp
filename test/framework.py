@@ -455,7 +455,40 @@ class VppTestCase(VppAsfTestCase):
             if info.dst == dst_index:
                 return info
 
+    @staticmethod
+    def _packet_checksums_valid_fast(packet, ignore_zero_udp_checksums):
+        """Return True only if every checksum is provably correct.
+
+        Delete each checksum field on a re-dissected copy and rebuild it: the
+        rebuilt bytes are identical to the received ones iff all checksums were
+        valid. On any doubt return False so the detailed check below runs.
+        """
+        raw_bytes = scapy.compat.raw(packet)
+        temp = packet.__class__(raw_bytes)
+        found = False
+        counter = 0
+        while True:
+            layer = temp.getlayer(counter)
+            if not layer:
+                break
+            for cf in ("cksum", "chksum"):
+                if cf in layer.fieldtype:
+                    if (
+                        ignore_zero_udp_checksums
+                        and 0 == getattr(layer, cf)
+                        and layer.name in ("UDP", "UDPerror")
+                    ):
+                        continue
+                    delattr(layer, cf)
+                    found = True
+            counter += 1
+        if not found:
+            return True
+        return scapy.compat.raw(temp) == raw_bytes
+
     def assert_packet_checksums_valid(self, packet, ignore_zero_udp_checksums=True):
+        if self._packet_checksums_valid_fast(packet, ignore_zero_udp_checksums):
+            return
         received = packet.__class__(scapy.compat.raw(packet))
         udp_layers = ["UDP", "UDPerror"]
         checksum_fields = ["cksum", "chksum"]
