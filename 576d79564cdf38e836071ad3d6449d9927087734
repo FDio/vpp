@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "c929cdd1_30a96894",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 3121
+      },
+      "writtenOn": "2026-12-07T08:32:57Z",
+      "side": 1,
+      "message": "Removed the explicit DMA cap because this fixture requests 12,000 buffers per NUMA node. Without hugepages, those buffers require approximately 47 MiB per pool, exceeding the 32 MiB limit and preventing VPP from starting.\n\nThe existing test framework’s default fallback buffer count fits within its 32 MiB cap; the larger count explicitly configured here does not. Using the allocator default avoids tying this test to hugepage availability or a particular NUMA topology.",
+      "revId": "576d79564cdf38e836071ad3d6449d9927087734",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
