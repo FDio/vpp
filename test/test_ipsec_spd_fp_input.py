@@ -190,7 +190,7 @@ class IPSec4SpdTestCaseBypass(SpdFastPathInbound):
         self.verify_policy_match(pkt_count, policy_2)
 
 
-class IPSec4SpdTestCaseDiscard(SpdFastPathInbound):
+class IPSec4SpdTestCaseDiscardFastPath(SpdFastPathInbound):
     """ IPSec/IPv4 inbound: Policy mode test case with fast path \
             (add discard)"""
 
