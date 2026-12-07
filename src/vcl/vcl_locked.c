@@ -1148,6 +1148,10 @@ vcl_session_is_write_nonblk (vcl_session_t *s)
   if (!s->is_dgram)
     return rv != 0;
 
+  /* Unbound session. Sendto binds it first, which waits for vpp on the mq */
+  if (s->session_state == VCL_STATE_CLOSED)
+    return 0;
+
   /* Probably not common, but without knowing the actual write size, this is
    * the only way we can guarantee the write won't block */
   return rv < 0 ? 1 : (rv > (64 << 10));
@@ -1421,6 +1425,22 @@ vls_recvfrom (vls_handle_t vlsh, void *buffer, uint32_t buflen, int flags,
   return rv;
 }
 
+static inline u8
+vls_attr_waits_on_mq (uint32_t op)
+{
+  /* Transport attributes are fetched from vpp and the reply is handled from the mq */
+  switch (op)
+    {
+    case VPPCOM_ATTR_GET_TCP_USER_MSS:
+    case VPPCOM_ATTR_SET_TCP_USER_MSS:
+    case VPPCOM_ATTR_GET_APP_PROTO_ERR_CODE:
+    case VPPCOM_ATTR_SET_APP_PROTO_ERR_CODE:
+      return 1;
+    default:
+      return 0;
+    }
+}
+
 int
 vls_attr (vls_handle_t vlsh, uint32_t op, void *buffer, uint32_t * buflen)
 {
@@ -1436,7 +1456,16 @@ vls_attr (vls_handle_t vlsh, uint32_t op, void *buffer, uint32_t * buflen)
       if (PREDICT_FALSE (!vls))
 	return VPPCOM_EBADFD;
     }
-  rv = vppcom_session_attr (vls_to_sh_tu (vls), op, buffer, buflen);
+
+  if (PREDICT_FALSE (vls_attr_waits_on_mq (op)))
+    {
+      vls_mt_guard (vls, VLS_MT_OP_XPOLL);
+      rv = vppcom_session_attr (vls_to_sh_tu (vls), op, buffer, buflen);
+      vls_mt_unguard ();
+    }
+  else
+    rv = vppcom_session_attr (vls_to_sh_tu (vls), op, buffer, buflen);
+
   vls_get_and_unlock (vlsh);
   return rv;
 }
@@ -1450,7 +1479,10 @@ vls_bind (vls_handle_t vlsh, vppcom_endpt_t * ep)
   vls_mt_detect ();
   if (!(vls = vls_get_w_dlock (vlsh)))
     return VPPCOM_EBADFD;
+  /* Binding connectionless sessions also listens and waits for vpp on the mq */
+  vls_mt_guard (vls, VLS_MT_OP_XPOLL);
   rv = vppcom_session_bind (vls_to_sh_tu (vls), ep);
+  vls_mt_unguard ();
   vls_get_and_unlock (vlsh);
   return rv;
 }
@@ -1684,12 +1716,15 @@ vls_shutdown (vls_handle_t vlsh, int how)
 vls_handle_t
 vls_epoll_create (void)
 {
+  vcl_locked_session_t *vls = NULL;
   vcl_session_handle_t sh;
   vls_handle_t vlsh;
 
   vls_mt_detect ();
 
+  vls_mt_guard (vls, VLS_MT_OP_SPOOL);
   sh = vppcom_epoll_create ();
+  vls_mt_unguard ();
   if (sh == INVALID_SESSION_ID)
     return VLS_INVALID_HANDLE;
 
