@@ -96,6 +96,14 @@ else()
     endif()
 
     ##############################################################################
+    # libcrypto for qat
+    ##############################################################################
+    if("${CMAKE_SYSTEM_NAME}" STREQUAL "Linux")
+      vpp_plugin_find_library(dpdk CRYPTO_LIB "libcrypto")
+      list(APPEND DPDK_LINK_LIBRARIES ${CRYPTO_LIB})
+    endif()
+
+    ##############################################################################
     # libarchive (EAL firmware loader, when DPDK was built with it)
     ##############################################################################
     if(NOT DPDK_IS_SHARED_LIB AND DPDK_RTE_HAS_LIBARCHIVE)
