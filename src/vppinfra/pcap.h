@@ -124,7 +124,7 @@ typedef struct
  */
 typedef struct
 {
-  /** spinlock to protect e.g. pcap_data */
+  /** spinlock to protect e.g. the buffer */
   clib_spinlock_t lock;
 
   /** File name of pcap output. */
@@ -146,11 +146,16 @@ typedef struct
   /** File descriptor for reading/writing. */
   int file_descriptor;
 
-  /** Bytes written */
-  u32 n_pcap_data_written;
+  /** Bytes of the buffer written */
+  uword n_pcap_data_written;
 
-  /** Vector of pcap data. */
-  u8 *pcap_data;
+  /** Buffer of the captured packets, outside of the heap so that a large
+   * capture does not exhaust it, its address space is reserved and mapped
+   * in chunks as packets come */
+  u8 *buffer;
+  uword buffer_size;
+  uword n_buffer_mapped;
+  uword n_buffer_bytes;
 
   /** Packets read from file. */
   u8 **packets_read;
@@ -163,5 +168,8 @@ typedef struct
 } pcap_main_t;
 
 #define PCAP_DEF_PKT_TO_CAPTURE (100)
+
+/* the buffer of the captured packets is mapped in chunks of this size */
+#define PCAP_BUFFER_CHUNK_SIZE (16ULL << 20)
 
 #endif /* included_vppinfra_pcap_h */

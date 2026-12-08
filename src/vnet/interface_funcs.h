@@ -533,7 +533,7 @@ pcap_add_buffer (pcap_main_t *pm, struct vlib_main_t *vm, u32 buffer_index,
       time_now += vm->clib_time.init_reference_time;
       clib_spinlock_lock_if_init (&pm->lock);
       d = pcap_add_packet (pm, time_now, n_left, n);
-      while (1)
+      while (d)
 	{
 	  u32 copy_length = clib_min ((u32) n_left, b->current_length);
 	  clib_memcpy_fast (d, b->data + b->current_data, copy_length);

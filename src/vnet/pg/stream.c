@@ -350,6 +350,7 @@ pg_interface_delete (u32 sw_if_index)
   if (p)
     hash_unset (pm->if_index_by_if_id, pi->id);
 
+  pcap_buffer_free (&pi->pcap_main);
   clib_memset (pi, 0, sizeof (*pi));
   pool_put (pm->interfaces, pi);
   return 0;
