@@ -1566,7 +1566,12 @@ quic_quicly_connect (quic_ctx_t *ctx, u32 ctx_index,
 			ptls_iovec_init (NULL, 0), &hs_properties, NULL,
 			(void *) (((u64) ctx->c_thread_index) << 32 | (u64) ctx->c_c_index));
   ++qqm->next_cid[thread_index].master_id;
-  ASSERT (ret == 0);
+  if (PREDICT_FALSE (ret))
+    {
+      quic_quicly_notify_app_connected (ctx, SESSION_E_TLS_HANDSHAKE);
+      quic_quicly_connection_delete (ctx);
+      return 0;
+    }
 
   conn = ctx->conn;
 
