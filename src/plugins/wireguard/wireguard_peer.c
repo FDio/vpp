@@ -105,16 +105,21 @@ wg_peer_adj_stack (wg_peer_t *peer, adj_index_t ai)
 
   adj = adj_get (ai);
   sw_if_index = adj->rewrite_header.sw_if_index;
-  u8 is_ip4 = ip46_address_is_ip4 (&peer->src.addr);
-  fib_proto = is_ip4 ? FIB_PROTOCOL_IP4 : FIB_PROTOCOL_IP6;
 
   wgi = wg_if_get (wg_if_find_by_sw_if_index (sw_if_index));
 
   if (!wgi)
     return;
 
+  /* Without its table, or in another address family than the interface
+   * source, the endpoint is unreachable */
+  u8 is_ip4;
+  bool reachable = wg_peer_get_outer_af (peer, &is_ip4);
+  fib_proto = is_ip4 ? FIB_PROTOCOL_IP4 : FIB_PROTOCOL_IP6;
+  u32 fib_index = fib_table_find (fib_proto, peer->table_id);
+
   if (!vnet_sw_interface_is_admin_up (vnet_get_main (), wgi->sw_if_index) ||
-      !wg_peer_can_send (peer))
+      !wg_peer_can_send (peer) || !reachable || ~0 == fib_index)
     {
       wg_peer_adj_reset_stacking (ai);
     }
@@ -125,9 +130,6 @@ wg_peer_adj_stack (wg_peer_t *peer, adj_index_t ai)
 	.fp_proto = fib_proto,
 	.fp_addr = peer->dst.addr,
       };
-      u32 fib_index;
-
-      fib_index = fib_table_find (fib_proto, peer->table_id);
 
       adj_midchain_delegate_stack (ai, fib_index, &dst);
     }
@@ -380,8 +382,14 @@ void
 wg_peer_update_endpoint (index_t peeri, const ip46_address_t *addr, u16 port)
 {
   wg_peer_t *peer = wg_peer_get (peeri);
+  u8 is_ip4;
 
   if (ip46_address_is_equal (&peer->dst.addr, addr) && peer->dst.port == port)
+    return;
+
+  /* The endpoint cannot roam out of the family of the interface source */
+  wg_peer_get_outer_af (peer, &is_ip4);
+  if (is_ip4 != ip46_address_is_ip4 (addr))
     return;
 
   wg_log_info ("peer %u: endpoint changes from %U port %u to %U port %u", peeri,
@@ -389,7 +397,6 @@ wg_peer_update_endpoint (index_t peeri, const ip46_address_t *addr, u16 port)
 	       format_ip46_address, addr, IP46_TYPE_ANY, port);
   wg_peer_endpoint_init (&peer->dst, addr, port);
 
-  u8 is_ip4 = ip46_address_is_ip4 (&peer->dst.addr);
   vec_free (peer->rewrite);
   peer->rewrite = wg_build_rewrite (&peer->src.addr, peer->src.port,
 				    &peer->dst.addr, peer->dst.port, is_ip4);

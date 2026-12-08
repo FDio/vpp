@@ -5,6 +5,7 @@
 
 #include <vnet/vnet.h>
 #include <vnet/ip/ip6_link.h>
+#include <vnet/fib/fib_table.h>
 #include <vppinfra/error.h>
 #include <vlib/api/api.h>
 #include <wireguard/wireguard.h>
@@ -72,12 +73,29 @@ wg_buffer_prepend_rewrite (vlib_main_t *vm, vlib_buffer_t *b0,
     }
 }
 
+static u32
+wg_peer_fib_index (const wg_peer_t *peer, u8 *is_ip4)
+{
+  if (!wg_peer_get_outer_af (peer, is_ip4))
+    return ~0;
+
+  return fib_table_find (*is_ip4 ? FIB_PROTOCOL_IP4 : FIB_PROTOCOL_IP6, peer->table_id);
+}
+
 static bool
-wg_create_buffer (vlib_main_t *vm, const u8 *rewrite, const u8 *packet,
-		  u32 packet_len, u32 *bi, u8 is_ip4)
+wg_create_buffer (vlib_main_t *vm, const u8 *rewrite, const u8 *packet, u32 packet_len, u32 *bi,
+		  u8 is_ip4, u32 fib_index)
 {
   u32 n_buf0 = 0;
   vlib_buffer_t *b0;
+
+  /* An unknown or deleted table is a send failure, never the default FIB */
+  if (pool_is_free_index (is_ip4 ? ip4_main.fibs : ip6_main.fibs, fib_index))
+    return false;
+
+  /* So is a missing rewrite, or one built for the other address family */
+  if (vec_len (rewrite) != (is_ip4 ? sizeof (ip4_udp_wg_header_t) : sizeof (ip6_udp_wg_header_t)))
+    return false;
 
   n_buf0 = vlib_buffer_alloc (vm, bi, 1);
   if (!n_buf0)
@@ -94,6 +112,9 @@ wg_create_buffer (vlib_main_t *vm, const u8 *rewrite, const u8 *packet,
   b0->current_length = packet_len;
 
   wg_buffer_prepend_rewrite (vm, b0, rewrite, is_ip4);
+
+  /* Tell ip[46]-lookup which FIB to use; RX stays local0 (default FIB) */
+  vnet_buffer (b0)->sw_if_index[VLIB_TX] = fib_index;
 
   return true;
 }
@@ -189,10 +210,11 @@ wg_send_handshake (vlib_main_t * vm, wg_peer_t * peer, bool is_retry)
   wg_log_debug ("peer %wd: sending handshake initiation to %U port %u", peer - wg_peer_pool,
 		format_ip46_address, &peer->dst.addr, IP46_TYPE_ANY, peer->dst.port);
 
-  u8 is_ip4 = ip46_address_is_ip4 (&peer->dst.addr);
+  u8 is_ip4;
+  u32 fib_index = wg_peer_fib_index (peer, &is_ip4);
   u32 bi0 = 0;
-  if (!wg_create_buffer (vm, peer->rewrite, (u8 *) &packet, sizeof (packet),
-			 &bi0, is_ip4))
+  if (!wg_create_buffer (vm, peer->rewrite, (u8 *) &packet, sizeof (packet), &bi0, is_ip4,
+			 fib_index))
     return false;
 
   ip46_enqueue_packet (vm, bi0, is_ip4);
@@ -282,11 +304,11 @@ wg_send_keepalive (vlib_main_t * vm, wg_peer_t * peer)
       goto out;
     }
 
-  u8 is_ip4 = ip46_address_is_ip4 (&peer->dst.addr);
+  u8 is_ip4;
+  u32 fib_index = wg_peer_fib_index (peer, &is_ip4);
   packet->header.type = MESSAGE_DATA;
 
-  if (!wg_create_buffer (vm, peer->rewrite, (u8 *) packet, size_of_packet,
-			 &bi0, is_ip4))
+  if (!wg_create_buffer (vm, peer->rewrite, (u8 *) packet, size_of_packet, &bi0, is_ip4, fib_index))
     {
       ret = false;
       goto out;
@@ -328,9 +350,10 @@ wg_send_handshake_response (vlib_main_t * vm, wg_peer_t * peer)
 	  wg_timers_any_authenticated_packet_traversal (peer);
 
 	  u32 bi0 = 0;
-	  u8 is_ip4 = ip46_address_is_ip4 (&peer->dst.addr);
-	  if (!wg_create_buffer (vm, peer->rewrite, (u8 *) &packet,
-				 sizeof (packet), &bi0, is_ip4))
+	  u8 is_ip4;
+	  u32 fib_index = wg_peer_fib_index (peer, &is_ip4);
+	  if (!wg_create_buffer (vm, peer->rewrite, (u8 *) &packet, sizeof (packet), &bi0, is_ip4,
+				 fib_index))
 	    return false;
 
 	  ip46_enqueue_packet (vm, bi0, is_ip4);
@@ -346,11 +369,9 @@ wg_send_handshake_response (vlib_main_t * vm, wg_peer_t * peer)
 }
 
 bool
-wg_send_handshake_cookie (vlib_main_t *vm, u32 sender_index,
-			  cookie_checker_t *cookie_checker,
-			  message_macs_t *macs, ip46_address_t *wg_if_addr,
-			  u16 wg_if_port, ip46_address_t *remote_addr,
-			  u16 remote_port)
+wg_send_handshake_cookie (vlib_main_t *vm, u32 sender_index, cookie_checker_t *cookie_checker,
+			  message_macs_t *macs, ip46_address_t *wg_if_addr, u16 wg_if_port,
+			  ip46_address_t *remote_addr, u16 remote_port, u8 is_ip4, u32 fib_index)
 {
   message_handshake_cookie_t packet;
   u8 *rewrite;
@@ -363,13 +384,11 @@ wg_send_handshake_cookie (vlib_main_t *vm, u32 sender_index,
 				 remote_port);
 
   u32 bi0 = 0;
-  u8 is_ip4 = ip46_address_is_ip4 (remote_addr);
   bool ret;
   rewrite = wg_build_rewrite (wg_if_addr, wg_if_port, remote_addr, remote_port,
 			      is_ip4);
 
-  ret = wg_create_buffer (vm, rewrite, (u8 *) &packet, sizeof (packet), &bi0,
-			  is_ip4);
+  ret = wg_create_buffer (vm, rewrite, (u8 *) &packet, sizeof (packet), &bi0, is_ip4, fib_index);
   vec_free (rewrite);
   if (!ret)
     return false;
