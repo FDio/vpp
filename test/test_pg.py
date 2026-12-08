@@ -192,6 +192,21 @@ class TestPgDelete(VppTestCase):
         self.virtual_sleep(0.1)
         self.assertRegex(self.vapi.cli("show interface pg11"), r"rx packets\s+5")
 
+    def test_pg_stream_rx_interface(self):
+        """a stream which is received on an interface which is not pg"""
+        lo = self.vapi.create_loopback()
+        for i in (12, 13):
+            self.vapi.cli(f"create packet-generator interface pg{i}")
+        self.vapi.cli("delete packet-generator interface pg12")
+        self.vapi.cli(
+            "packet-generator new name s13 source pg13 limit 5 "
+            "interface loop0 node ethernet-input "
+            "data { hex 0x000102030405060708090a0b0c0d }"
+        )
+        self.vapi.cli("packet-generator enable-stream s13")
+        self.virtual_sleep(0.1)
+        self.assertRegex(self.vapi.cli("show packet-generator"), r"s13\s+\S+\s+5")
+
 
 class TestPgApi(VppTestCase):
     """PG API"""
