@@ -35,6 +35,12 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "amd64.*|x86_64.*|AMD64.*")
     intel/bundle/topdown_icelake.c
     intel/bundle/topdown_metrics.c
     intel/bundle/topdown_tremont.c
+    amd/core.c
+    amd/bundle/branch_mispred.c
+    amd/bundle/cache_hierarchy.c
+    amd/bundle/inst_and_clock.c
+    amd/bundle/tlb.c
+    amd/bundle/topdown.c
   )
 endif()
 
