@@ -1,0 +1,1 @@
+../../src/plugins/isis/isis.rst
