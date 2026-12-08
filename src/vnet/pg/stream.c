@@ -296,7 +296,7 @@ pg_interface_add_or_get (pg_main_t *pg, pg_interface_args_t *args)
 
       hash_set (pg->if_index_by_if_id, pi->id, i);
 
-      vec_validate (pg->if_index_by_sw_if_index, hi->sw_if_index);
+      vec_validate_init_empty (pg->if_index_by_sw_if_index, hi->sw_if_index, ~0);
       pg->if_index_by_sw_if_index[hi->sw_if_index] = i;
 
       if (vlib_num_workers ())
@@ -641,10 +641,15 @@ pg_stream_add (pg_main_t * pg, pg_stream_t * s_init)
        */
       s->sw_if_index[VLIB_RX] = pi->sw_if_index;
     }
-  else if (vec_len (pg->if_index_by_sw_if_index) <= s->sw_if_index[VLIB_RX])
+  else
     {
-      vec_validate (pg->if_index_by_sw_if_index, s->sw_if_index[VLIB_RX]);
-      pg->if_index_by_sw_if_index[s->sw_if_index[VLIB_RX]] = s->pg_if_index;
+      /* packets of an interface which is not pg are filtered as if they
+	 came from the pg interface of the stream */
+      u32 rx = s->sw_if_index[VLIB_RX];
+
+      vec_validate_init_empty (pg->if_index_by_sw_if_index, rx, ~0);
+      if (vnet_get_sup_hw_interface (vnet_get_main (), rx)->dev_class_index != pg_dev_class.index)
+	pg->if_index_by_sw_if_index[rx] = s->pg_if_index;
     }
 
   /* Connect the graph. */
