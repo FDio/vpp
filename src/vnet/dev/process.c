@@ -365,9 +365,27 @@ done:
   return rv;
 }
 
+static void
+vnet_dev_process_drain_events (vlib_main_t *vm, vnet_dev_t *dev)
+{
+  if (vlib_get_current_process_node_index (vm) == dev->process_node_index)
+    {
+      vnet_dev_event_data_t **event_data, **edp;
+      uword event_type;
+      while ((event_data = vlib_process_get_event_data (vm, &event_type)))
+	{
+	  ASSERT (event_type == 0);
+	  vec_foreach (edp, event_data)
+	    vnet_dev_process_one_event (vm, dev, *edp);
+	  vlib_process_put_event_data (vm, event_data);
+	}
+    }
+}
+
 void
 vnet_dev_process_quit (vlib_main_t *vm, vnet_dev_t *dev)
 {
+  vnet_dev_process_drain_events (vm, dev);
   vnet_dev_event_data_t *ed = vnet_dev_event_data_alloc (vm, dev);
   *ed = (vnet_dev_event_data_t){ .event = VNET_DEV_EVENT_PROCESS_QUIT };
   vnet_dev_process_event_send_and_wait (vm, dev, ed);
