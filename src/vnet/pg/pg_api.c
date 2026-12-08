@@ -227,12 +227,18 @@ vl_api_pg_enable_disable_t_handler (vl_api_pg_enable_disable_t * mp)
     {
       u8 *stream_name = vl_api_from_api_to_new_vec (mp, &mp->stream_name);
       uword *p = hash_get_mem (pg->stream_index_by_name, stream_name);
-      if (p)
-	stream_index = *p;
       vec_free (stream_name);
+      if (p == 0)
+	{
+	  rv = VNET_API_ERROR_NO_SUCH_ENTRY;
+	  goto done;
+	}
+      stream_index = *p;
     }
 
   pg_enable_disable (stream_index, is_enable);
+
+done:
 
   REPLY_MACRO_END (VL_API_PG_ENABLE_DISABLE_REPLY);
 }

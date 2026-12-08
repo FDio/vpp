@@ -286,6 +286,18 @@ class TestPgApi(VppTestCase):
                 create(interface_id=20, mode=5)
         self.assertNotIn("pg20", self.vapi.cli("show interface"))
 
+    def test_pg_enable_unknown_stream(self):
+        """enabling an unknown stream fails and enables no other"""
+        self.vapi.cli("create packet-generator interface pg21")
+        self.vapi.cli(
+            "packet-generator new name s21 source pg21 limit 5 "
+            "node ethernet-input data { hex 0x000102030405060708090a0b0c0d }"
+        )
+        with self.vapi.assert_negative_api_retval():
+            self.vapi.pg_enable_disable(is_enabled=1, stream_name="nosuch")
+        self.assertRegex(self.vapi.cli("show packet-generator"), r"s21\s+No")
+        self.vapi.cli("packet-generator delete s21")
+
     def test_pg_coalesce_not_pg(self):
         """coalesce is rejected on an interface which is not pg"""
         lo = self.vapi.create_loopback()
