@@ -10,7 +10,10 @@ VERSION = $(shell dpkg-parsechangelog | sed -nr '/^Version:/s/Version: //p')
 BASE_VER = $(word 1, $(subst -, ,$(VERSION)))
 
 export BUILD_DIR=$(CURDIR)/_build
-export INSTALL_DIR=$(CURDIR)/debian/tmp/opt/vpp/external/$(shell uname -m)/
+export EXT_DEP_DIR=/opt/vpp/external/$(shell uname -m)
+export EXT_DEP_DIRS=$(EXT_DEP_DIR)/lib:$(EXT_DEP_DIR)/lib64
+export OPT_DEP_DIR=/opt/vpp/optional/$(shell uname -m)
+export OPT_DEP_DIRS=$(OPT_DEP_DIR)/lib:$(OPT_DEP_DIR)/lib64
 
 MAKE_ARGS=-C ..
 
@@ -26,8 +29,8 @@ override_dh_auto_configure:
 
 override_dh_install:
 	make $(MAKE_ARGS) install
-	@mkdir -p $(INSTALL_DIR)
+	@mkdir -p $(EXT_DEP_DIR)
 	dh_install -p$(PKG) --autodest /opt
 
 override_dh_shlibdeps:
-	dh_shlibdeps -l$(INSTALL_DIR)lib/:$(INSTALL_DIR)lib64
+	dh_shlibdeps -l$(EXT_DEP_DIRS):$(OPT_DEP_DIRS)
