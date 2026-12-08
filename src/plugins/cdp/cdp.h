@@ -97,6 +97,8 @@ typedef struct
 extern cdp_main_t cdp_main;
 extern vlib_node_registration_t cdp_process_node;
 
+int cdp_enable_disable (cdp_main_t *cm, int enable_disable);
+
 /* Packet counters */
 #define foreach_cdp_error                                       \
 _ (NONE, "good cdp packets (processed)")	                \

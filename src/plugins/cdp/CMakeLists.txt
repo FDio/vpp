@@ -17,6 +17,7 @@ add_vpp_plugin(cdp
   cdp_input.c
   cdp_node.c
   cdp_periodic.c
+  config.c
 
   API_FILES
   cdp.api
