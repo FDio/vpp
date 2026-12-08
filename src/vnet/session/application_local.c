@@ -864,7 +864,8 @@ ct_app_rx_evt (transport_connection_t * tc)
   if (!peer_ct || (peer_ct->flags & CT_CONN_F_HALF_OPEN))
     return -1;
   ps = session_get (peer_ct->c_s_index, peer_ct->c_thread_index);
-  if (ps->session_state >= SESSION_STATE_TRANSPORT_CLOSING)
+  /* A producer this side shut down on keeps sending, so it still needs to learn of freed space */
+  if (ps->session_state >= SESSION_STATE_CLOSING)
     return -1;
   svm_fifo_reset_has_deq_ntf (s->rx_fifo);
 
@@ -1075,7 +1076,10 @@ static const transport_proto_vft_t cut_thru_proto = {
 static inline int
 ct_session_can_tx (session_t *s)
 {
+  /* Transport closing if the peer shut down its tx, which still lets this side send. A peer that
+   * closed is closing or no longer linked */
   return (s->session_state == SESSION_STATE_READY ||
+	  s->session_state == SESSION_STATE_TRANSPORT_CLOSING ||
 	  s->session_state == SESSION_STATE_CLOSING ||
 	  s->session_state == SESSION_STATE_APP_CLOSED);
 }
