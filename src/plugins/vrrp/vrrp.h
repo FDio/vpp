@@ -173,6 +173,13 @@ typedef struct
 } vrrp_main_t;
 
 extern vrrp_main_t vrrp_main;
+extern vlib_log_class_registration_t vrrp_log;
+
+#define vrrp_log_err(...)    vlib_log_err (vrrp_log.class, __VA_ARGS__)
+#define vrrp_log_warn(...)   vlib_log_warn (vrrp_log.class, __VA_ARGS__)
+#define vrrp_log_notice(...) vlib_log_notice (vrrp_log.class, __VA_ARGS__)
+#define vrrp_log_info(...)   vlib_log_info (vrrp_log.class, __VA_ARGS__)
+#define vrrp_log_debug(...)  vlib_log_debug (vrrp_log.class, __VA_ARGS__)
 
 extern vlib_node_registration_t vrrp_node;
 extern vlib_node_registration_t vrrp_periodic_node;

@@ -138,8 +138,7 @@ vrrp_input_process_master (vrrp_vr_t *vr, vrrp_input_process_args_t *args)
    */
   if (args->priority == 0)
     {
-      clib_warning ("Received shutdown message from a peer on VR %U",
-		    format_vrrp_vr_key, vr);
+      vrrp_log_notice ("Received shutdown message from a peer on VR %U", format_vrrp_vr_key, vr);
       vrrp_incr_stat_counter (VRRP_STAT_COUNTER_PRIO0_RCVD, vr->stat_index);
       vrrp_adv_send (vr, 0);
       vrrp_vr_timer_set (vr, VRRP_VR_TIMER_ADV);
@@ -179,8 +178,7 @@ vrrp_input_process_backup (vrrp_vr_t *vr, vrrp_input_process_args_t *args)
   /* master shutting down, ready for election */
   if (args->priority == 0)
     {
-      clib_warning ("Master for VR %U is shutting down", format_vrrp_vr_key,
-		    vr);
+      vrrp_log_notice ("Master for VR %U is shutting down", format_vrrp_vr_key, vr);
       vrrp_incr_stat_counter (VRRP_STAT_COUNTER_PRIO0_RCVD, vr->stat_index);
       vrt->master_down_int = vrt->skew;
       vrrp_vr_timer_set (vr, VRRP_VR_TIMER_MASTER_DOWN);
@@ -212,7 +210,7 @@ vrrp_input_process (vrrp_input_process_args_t * args)
 
   if (!vr)
     {
-      clib_warning ("Error retrieving VR with index %u", args->vr_index);
+      vrrp_log_err ("Error retrieving VR with index %u", args->vr_index);
       return;
     }
 
@@ -231,8 +229,8 @@ vrrp_input_process (vrrp_input_process_args_t * args)
       vrrp_input_process_master (vr, args);
       break;
     default:
-      clib_warning ("Received advertisement for VR %U in unknown state %d",
-		    format_vrrp_vr_key, vr, vr->runtime.state);
+      vrrp_log_err ("Received advertisement for VR %U in unknown state %d", format_vrrp_vr_key, vr,
+		    vr->runtime.state);
       break;
     }
 

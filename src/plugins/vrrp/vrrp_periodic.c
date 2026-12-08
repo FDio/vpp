@@ -118,7 +118,7 @@ vrrp_vr_timer_set (vrrp_vr_t * vr, vrrp_vr_timer_type_t type)
       break;
     default:
       /* should never reach here */
-      clib_warning ("Unrecognized VRRP timer type (%d)", type);
+      vrrp_log_err ("Unrecognized VRRP timer type (%d)", type);
       return;
     }
 
@@ -139,7 +139,7 @@ vrrp_vr_timer_timeout (u32 timer_index)
 
   if (pool_is_free_index (vmp->vr_timers, timer_index))
     {
-      clib_warning ("Timeout on free timer index %u", timer_index);
+      vrrp_log_err ("Timeout on free timer index %u", timer_index);
       return;
     }
 
@@ -159,7 +159,7 @@ vrrp_vr_timer_timeout (u32 timer_index)
       vrrp_vr_transition (vr, VRRP_VR_STATE_MASTER, NULL);
       break;
     default:
-      clib_warning ("Unrecognized timer type %d", timer->type);
+      vrrp_log_err ("Unrecognized timer type %d", timer->type);
       return;
     }
 

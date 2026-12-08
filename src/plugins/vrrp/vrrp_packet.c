@@ -298,16 +298,14 @@ vrrp_adv_send (vrrp_vr_t * vr, int shutdown)
       /* A unicast VR will not start without peers added so this should
        * not happen. Just avoiding a crash if it happened somehow.
        */
-      clib_warning ("Unicast VR configuration corrupted for %U",
-		    format_vrrp_vr_key, vr);
+      vrrp_log_err ("Unicast VR configuration corrupted for %U", format_vrrp_vr_key, vr);
       return -1;
     }
 
   vec_validate (bi, n_buffers - 1);
   if (vlib_buffer_alloc (vm, bi, n_buffers) != n_buffers)
     {
-      clib_warning ("Buffer allocation failed for %U", format_vrrp_vr_key,
-		    vr);
+      vrrp_log_warn ("Buffer allocation failed for %U", format_vrrp_vr_key, vr);
       vec_free (bi);
       return -1;
     }
@@ -493,8 +491,8 @@ vrrp_garp_or_na_send (vrrp_vr_t * vr)
   n_buffers = vec_len (vr->config.vr_addrs);
   if (!n_buffers)
     {
-      clib_warning ("Unable to send gratuitous ARP for VR %U - no addresses",
-		    format_vrrp_vr_key, vr);
+      vrrp_log_warn ("Unable to send gratuitous ARP for VR %U - no addresses", format_vrrp_vr_key,
+		     vr);
       return -1;
     }
 
@@ -503,8 +501,7 @@ vrrp_garp_or_na_send (vrrp_vr_t * vr)
 
   if (vlib_buffer_alloc (vm, bi, n_buffers) != n_buffers)
     {
-      clib_warning ("Buffer allocation failed for %U", format_vrrp_vr_key,
-		    vr);
+      vrrp_log_warn ("Buffer allocation failed for %U", format_vrrp_vr_key, vr);
       vec_free (bi);
       return -1;
     }
@@ -731,8 +728,7 @@ vrrp_vr_multicast_group_join (vrrp_vr_t * vr)
 
   if (vlib_buffer_alloc (vm, &bi, n_buffers) != n_buffers)
     {
-      clib_warning ("Buffer allocation failed for %U", format_vrrp_vr_key,
-		    vr);
+      vrrp_log_warn ("Buffer allocation failed for %U", format_vrrp_vr_key, vr);
       return -1;
     }
 
@@ -755,8 +751,7 @@ vrrp_vr_multicast_group_join (vrrp_vr_t * vr)
     {
       if (-1 == vrrp_igmp_pkt_build (vr, b))
 	{
-	  clib_warning ("IGMP packet build failed for %U", format_vrrp_vr_key,
-			vr);
+	  vrrp_log_err ("IGMP packet build failed for %U", format_vrrp_vr_key, vr);
 	  vlib_buffer_free (vm, &bi, 1);
 	  return -1;
 	}
