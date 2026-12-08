@@ -25,6 +25,7 @@ typedef struct
   u64 received_bytes;
   u64 rx_fifo_size;
   u8 echo;
+  u8 shutdown;	       /* send a greeting and shut down on accept */
   u8 async_cert;       /* listen without a cert and provide it on request */
   u32 async_cert_reqs; /* cert requests received */
   u8 *server_name; /* SNI of the last accepted connection */
@@ -39,6 +40,19 @@ ts_disconnect (session_t *s)
 			       .app_index = tls_server_main.app_index };
 
   vnet_disconnect_session (&a);
+}
+
+/* Close only the write side and keep receiving until the peer closes */
+static void
+ts_shutdown (session_t *s)
+{
+  static const char greeting[] = "hello from test tls server\n";
+  vnet_shutdown_args_t a = { .handle = session_handle (s), .app_index = tls_server_main.app_index };
+
+  svm_fifo_enqueue (s->tx_fifo, sizeof (greeting) - 1, (u8 *) greeting);
+  if (svm_fifo_set_event (s->tx_fifo))
+    session_program_tx_io_evt (s->handle, SESSION_IO_EVT_TX);
+  vnet_shutdown_session (&a);
 }
 
 /* Drop whole datagrams and return the number of payload bytes dropped */
@@ -138,6 +152,9 @@ ts_ts_accept_callback (session_t *ts)
       sm->server_name = attr.tls_server_name;
     }
   sm->accepted_count++;
+
+  if (sm->shutdown)
+    ts_shutdown (ts);
 
   return 0;
 }
@@ -384,6 +401,7 @@ tls_server_create_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli
   sm->use_last_ckpair = 0;
   sm->rx_fifo_size = 8 << 10;
   sm->echo = 0;
+  sm->shutdown = 0;
   sm->async_cert = 0;
   sm->alpn_protos[0] = sm->alpn_protos[1] = sm->alpn_protos[2] = sm->alpn_protos[3] =
     TLS_ALPN_PROTO_NONE;
@@ -401,6 +419,8 @@ tls_server_create_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli
 	;
       else if (unformat (line_input, "echo"))
 	sm->echo = 1;
+      else if (unformat (line_input, "shutdown"))
+	sm->shutdown = 1;
       else if (unformat (line_input, "alpn-proto1 %d", &tmp))
 	sm->alpn_protos[0] = tmp;
       else if (unformat (line_input, "alpn-proto2 %d", &tmp))
@@ -463,7 +483,7 @@ done:
 VLIB_CLI_COMMAND (tls_server_create_command, static) = {
   .path = "test tls server",
   .short_help = "test tls server uri <tls://ip/port> [tls-engine %d] "
-		"[rx-fifo-size <bytes>[k|m]] [echo] "
+		"[rx-fifo-size <bytes>[k|m]] [echo] [shutdown] "
 		"[profile-index %d] [cert <cert-file> key <key-file>] [async-cert]",
   .function = tls_server_create_command_fn,
 };

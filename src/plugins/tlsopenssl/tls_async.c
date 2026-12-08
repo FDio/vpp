@@ -1087,7 +1087,7 @@ check_tls_fifo:
   /* we got here, async write is done */
   oc->async_ctx.total_async_write = 0;
 
-  if (PREDICT_FALSE ((ctx->flags & TLS_CONN_F_APP_CLOSED) &&
+  if (PREDICT_FALSE ((ctx->flags & (TLS_CONN_F_APP_CLOSED | TLS_CONN_F_SHUTDOWN_TRANSPORT)) &&
 		     !svm_fifo_max_dequeue_cons (app_tx_fifo) && BIO_ctrl_pending (oc->rbio) <= 0))
     openssl_confirm_app_close (ctx);
 

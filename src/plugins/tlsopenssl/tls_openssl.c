@@ -475,14 +475,27 @@ void
 openssl_confirm_app_close (tls_ctx_t *ctx)
 {
   openssl_ctx_t *oc = (openssl_ctx_t *) ctx;
-  int rv = SSL_shutdown (oc->ssl);
-  /* Fails if a fatal error ended the connection. Drop the error it queues */
-  if (rv < 0)
-    ERR_clear_error ();
-  if (ctx->flags & TLS_CONN_F_SHUTDOWN_TRANSPORT)
-    tls_shutdown_transport (ctx);
-  else
-    tls_disconnect_transport (ctx);
+  int rv;
+
+  /* After a shutdown, another call would discard received records waiting for close_notify */
+  if (!(SSL_get_shutdown (oc->ssl) & SSL_SENT_SHUTDOWN))
+    {
+      rv = SSL_shutdown (oc->ssl);
+      /* Fails if a fatal error ended the connection. Drop the error it queues */
+      if (rv < 0)
+	ERR_clear_error ();
+    }
+
+  /* After a shutdown, the peer's close_notify or FIN reports the close. Clear the flag so
+   * later writes don't shut down again */
+  if (!(ctx->flags & TLS_CONN_F_APP_CLOSED))
+    {
+      ctx->flags &= ~TLS_CONN_F_SHUTDOWN_TRANSPORT;
+      tls_shutdown_transport (ctx);
+      return;
+    }
+
+  tls_disconnect_transport (ctx);
   session_transport_closed_notify (&ctx->connection);
 }
 
@@ -546,7 +559,7 @@ openssl_ctx_write_tls (tls_ctx_t *ctx, session_t *app_session,
 
 check_tls_fifo:
 
-  if (PREDICT_FALSE ((ctx->flags & TLS_CONN_F_APP_CLOSED) &&
+  if (PREDICT_FALSE ((ctx->flags & (TLS_CONN_F_APP_CLOSED | TLS_CONN_F_SHUTDOWN_TRANSPORT)) &&
 		     !svm_fifo_max_dequeue_cons (app_session->tx_fifo) &&
 		     BIO_ctrl_pending (oc->rbio) <= 0))
     openssl_confirm_app_close (ctx);
@@ -2113,6 +2126,7 @@ const static tls_engine_vft_t openssl_engine = {
   .ctx_transport_close = openssl_transport_close,
   .ctx_transport_reset = openssl_transport_reset,
   .ctx_app_close = openssl_app_close,
+  .ctx_app_shutdown = openssl_app_close,
   .ctx_attribute = openssl_tls_ctx_attribute,
   .ctx_reinit_cachain = openssl_reinit_ca_chain,
   .unformat_cfg = openssl_unformat_cfg,
