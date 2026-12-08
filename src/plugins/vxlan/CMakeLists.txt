@@ -17,6 +17,7 @@ add_vpp_plugin(vxlan
   encap.c
   decap.c
   vxlan_api.c
+  config.c
   plugin.c
   vxlan.h
   vxlan_packet.h

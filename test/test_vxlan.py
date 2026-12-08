@@ -21,6 +21,7 @@ from vpp_vxlan_tunnel import VppVxlanTunnel
 from vpp_ip import INVALID_INDEX
 from vpp_neighbor import VppNeighbor
 from config import config
+from vpp_yaml_testcase import VppYamlTestCase
 
 
 @unittest.skipIf("vxlan" in config.excluded_plugins, "Exclude VXLAN plugin tests")
@@ -687,6 +688,66 @@ class TestVxlanRouting(VppTestCase):
         tunnels[2].admin_down()
         tunnels[2].remove_vpp_config()
         self.assertFalse(table.query_vpp_config())
+
+
+@unittest.skipIf("vxlan" in config.excluded_plugins, "Exclude VXLAN plugin tests")
+class TestVxlanYamlConfig(VppYamlTestCase):
+    """the interfaces of type vxlan of a YAML config"""
+
+    @classmethod
+    def yaml_sections(cls):
+        return """
+bridges:
+  br0:
+    members:
+      - { interface: vx0 }
+interfaces:
+  lo0:
+    type: loopback
+    state: up
+    ip4: { address: 10.1.1.1/24 }
+    ip6: { address: fd01::1/64 }
+    vxlan-bypass: { ip4: true }
+  vx0:
+    type: vxlan
+    vxlan: { src: 10.1.1.1, dst: 10.1.1.2, vni: 13, instance: 7 }
+    mode: l2
+    state: up
+  vx1:
+    type: vxlan
+    vxlan:
+      src: 10.1.1.1
+      dst: 239.1.1.1
+      mcast-interface: lo0
+      vni: 14
+      src-port: 5000
+      dst-port: 5001
+    state: up
+  vx2:
+    type: vxlan
+    vxlan: { src: fd01::1, dst: fd01::2, vni: 15, l3: true }
+    state: up
+    ip4: { address: 192.168.50.1/30 }
+"""
+
+    def test_yaml_config(self):
+        """unicast, multicast and l3 tunnels, a tunnel in a bridge and the bypass"""
+        out = self.vapi.cli("show vxlan tunnel")
+        self.assertIn(
+            "instance 7 src 10.1.1.1 dst 10.1.1.2 src_port 4789 dst_port 4789 vni 13 ",
+            out,
+        )
+        self.assertIn("dst 239.1.1.1 src_port 5000 dst_port 5001 vni 14 ", out)
+        self.assertIn("mcast-sw-if-idx", out)
+        self.assertIn(
+            "src fd01::1 dst fd01::2 src_port 4789 dst_port 4789 vni 15 ", out
+        )
+        self.assertIn("decap-next-index", out)
+        self.assertIn("l2 bridge vx0", self.vapi.cli("show mode"))
+        self.assertIn("L3 192.168.50.1/30", self.vapi.cli("show interface address"))
+        features = self.vapi.cli("show interface features lo0")
+        self.assertIn("ip4-vxlan-bypass", features)
+        self.assertNotIn("ip6-vxlan-bypass", features)
 
 
 if __name__ == "__main__":
