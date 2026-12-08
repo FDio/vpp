@@ -16,6 +16,24 @@
       "message": "Let\u0027s keep this scoped to HTTP only for now. If final response arrives while HTTP/3 is still waiting for 100 Continue, keep request body unsent and deliver response through the existing rx path. Cover just case where vpp receive complete response through FIN before STOP_SENDING. Existing reset behavior when STOP_SENDING arrives first is acceptable for now, maybe not 100% RFC compliant but simplify everything. Please drop quic and session-layer changes, we can do this as improvement later.",
       "revId": "eafa58177789f6835e80bd5997742a40a6f80683",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "3fe0f93e_e682cbb2",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 9
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-08T08:29:00Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "47cceab9_35747b53",
+      "revId": "eafa58177789f6835e80bd5997742a40a6f80683",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
