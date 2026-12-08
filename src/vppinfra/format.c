@@ -947,7 +947,8 @@ format_float (u8 * s, f64 x, uword n_fraction_digits, uword output_style)
     {
       if (expon < 0)
 	{
-	  /* Add decimal point and leading zeros. */
+	  /* Add zero, decimal point and leading zeros, e.g. 0.05 */
+	  vec_add1 (s, '0');
 	  vec_add1 (s, '.');
 	  n_fraction_done = clib_min (-(expon + 1), n_fraction_digits);
 	  s = add_some_zeros (s, n_fraction_done);
