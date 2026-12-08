@@ -8,6 +8,10 @@
 #include <vnet/ethernet/packet.h>
 #include <lacp/node.h>
 
+VLIB_REGISTER_LOG_CLASS (lacp_log, static) = {
+  .class_name = "lacp",
+};
+
 lacp_state_struct lacp_state_array[] = {
 #define _(b, s, n) {.bit = b, .str = #s, },
   foreach_lacp_state_flag
@@ -194,7 +198,7 @@ lacp_process (vlib_main_t * vm, vlib_node_runtime_t * rt, vlib_frame_t * f)
 	    }
 	  break;
 	default:
-	  clib_warning ("BUG: event type 0x%wx", event_type);
+	  vlib_log_err (lacp_log.class, "BUG: event type 0x%wx", event_type);
 	  break;
 	}
       vec_reset_length (event_data);
