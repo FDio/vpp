@@ -784,12 +784,21 @@ tls_shutdown (u32 ctx_handle, clib_thread_index_t thread_index, u8 is_rx)
   if (PREDICT_FALSE (is_rx))
     return;
 
-  TLS_DBG (1, "Disconnecting %x", ctx_handle);
+  TLS_DBG (1, "Shutting down %x", ctx_handle);
 
   ctx = tls_ctx_get (ctx_handle);
-  ctx->flags |= TLS_CONN_F_APP_CLOSED;
+
+  /* Engines without half-close support close the connection */
+  if (!tls_vfts[ctx->tls_ctx_engine].ctx_app_shutdown)
+    {
+      ctx->flags |= TLS_CONN_F_APP_CLOSED;
+      tls_ctx_app_close (ctx);
+      return;
+    }
+
+  /* Only the write side closes. Keep delivering received data until the peer closes too */
   ctx->flags |= TLS_CONN_F_SHUTDOWN_TRANSPORT;
-  tls_ctx_app_close (ctx);
+  tls_ctx_app_shutdown (ctx);
 }
 
 void

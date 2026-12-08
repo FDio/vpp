@@ -123,6 +123,12 @@ tls_ctx_app_close (tls_ctx_t *ctx)
 }
 
 static inline int
+tls_ctx_app_shutdown (tls_ctx_t *ctx)
+{
+  return tls_vfts[ctx->tls_ctx_engine].ctx_app_shutdown (ctx);
+}
+
+static inline int
 tls_ctx_attribute (tls_ctx_t *ctx, u8 is_get, transport_endpt_attr_t *attr)
 {
   if (!tls_vfts[ctx->tls_ctx_engine].ctx_attribute)

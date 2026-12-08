@@ -35,7 +35,8 @@ func init() {
 		TlsPicotlsAlpnEmptyServerListTest, TlsPicotlsAlpnEmptyClientListTest, TlsPeerCertCloseTest, TlsIpSanTest,
 		TlsDtlsLostFlightTest, TlsDtlsPeerCloseTest, TlsServerNameTest, TlsCertChainTest,
 		TlsCertKeyMismatchTest, TlsAsyncCertTest)
-	RegisterTlsTapTests(TlsFinDrainTest, Tls12PeerCloseNotifyTest, Tls13PeerCloseNotifyTest)
+	RegisterTlsTapTests(TlsFinDrainTest, Tls12PeerCloseNotifyTest, Tls13PeerCloseNotifyTest,
+		Tls12ShutdownRxTest, Tls13ShutdownRxTest)
 	RegisterVethStartupTests(TlsUseTestCertInCaTest)
 }
 
@@ -439,16 +440,7 @@ func tlsPeerCloseNotify(s *TlsTapSuite, version uint16) {
 	}
 	AssertContains(server.Vppctl(cmd), "server started")
 	listeners := server.Vppctl("show session")
-
-	// The TAP bridge has no address for a Linux client by default.
-	clientPrefix, err := serverIf.Ip4AddrAllocator.NewIp4InterfaceAddress(serverIf.NetworkNumber)
-	AssertNil(err)
-	output, err := exec.Command("ip", "addr", "add", clientPrefix, "dev", serverIf.Bridge).CombinedOutput()
-	AssertNil(err, string(output))
-	defer func() {
-		output, err := exec.Command("ip", "addr", "del", clientPrefix, "dev", serverIf.Bridge).CombinedOutput()
-		AssertNil(err, string(output))
-	}()
+	defer tlsTapAddClientAddress(s)()
 
 	socket, err := net.DialTimeout("tcp4", address, timeout)
 	AssertNil(err)
@@ -509,6 +501,69 @@ func tlsPeerCloseNotify(s *TlsTapSuite, version uint16) {
 	AssertEqual(io.EOF, err, "TCP FIN follows the server's close_notify")
 	AssertNil(raw.Close())
 	checkReceived(len(data))
+	Eventually(func() string { return server.Vppctl("show session") }, 20*time.Second, 100*time.Millisecond).
+		Should(Equal(listeners), "server cleaned up the accepted session")
+}
+
+// The TAP bridge has no address for a Linux client by default. Returns the
+// function that removes it again.
+func tlsTapAddClientAddress(s *TlsTapSuite) func() {
+	serverIf := s.Interfaces.Server
+	clientPrefix, err := serverIf.Ip4AddrAllocator.NewIp4InterfaceAddress(serverIf.NetworkNumber)
+	AssertNil(err)
+	output, err := exec.Command("ip", "addr", "add", clientPrefix, "dev", serverIf.Bridge).CombinedOutput()
+	AssertNil(err, string(output))
+	return func() {
+		output, err := exec.Command("ip", "addr", "del", clientPrefix, "dev", serverIf.Bridge).CombinedOutput()
+		AssertNil(err, string(output))
+	}
+}
+
+func Tls12ShutdownRxTest(s *TlsTapSuite) {
+	tlsShutdownRx(s, tls.VersionTLS12)
+}
+
+func Tls13ShutdownRxTest(s *TlsTapSuite) {
+	tlsShutdownRx(s, tls.VersionTLS13)
+}
+
+// The server sends a greeting and shuts down its side on accept. It must
+// keep receiving after its close_notify and FIN until the client closes.
+func tlsShutdownRx(s *TlsTapSuite, version uint16) {
+	const timeout = 10 * time.Second
+	server := s.Containers.ServerVpp.VppInstance
+	address := JoinHostPort(s.Interfaces.Server.Ip4AddressString(), s.Ports.Port1)
+	AssertContains(server.Vppctl("test tls server uri tls://"+address+" shutdown"), "server started")
+	listeners := server.Vppctl("show session")
+	defer tlsTapAddClientAddress(s)()
+
+	socket, err := net.DialTimeout("tcp4", address, timeout)
+	AssertNil(err)
+	raw := socket.(*net.TCPConn)
+	defer raw.Close()
+	AssertNil(raw.SetDeadline(time.Now().Add(timeout)))
+	conn := tls.Client(&rawTlsCloseNotifyConn{Conn: raw}, &tls.Config{
+		InsecureSkipVerify: true,
+		MinVersion:         version,
+		MaxVersion:         version,
+	})
+	greeting, err := io.ReadAll(conn)
+	AssertNil(err, "expected the server's close_notify before its TCP FIN")
+	AssertEqual("hello from test tls server\n", string(greeting))
+	var trailing [1]byte
+	n, err := raw.Read(trailing[:])
+	AssertEqual(0, n)
+	AssertEqual(io.EOF, err, "TCP FIN follows the server's close_notify")
+
+	data := bytes.Repeat([]byte("TLS data after the server's shutdown\n"), 1<<12)
+	n, err = conn.Write(data)
+	AssertNil(err)
+	AssertEqual(len(data), n)
+	Eventually(func() string { return server.Vppctl("show test tls server") }, timeout, 100*time.Millisecond).
+		Should(MatchRegexp(fmt.Sprintf(`(?m)^received bytes %d\r?$`, len(data))),
+			"server receives after its shutdown")
+
+	AssertNil(conn.Close())
 	Eventually(func() string { return server.Vppctl("show session") }, 20*time.Second, 100*time.Millisecond).
 		Should(Equal(listeners), "server cleaned up the accepted session")
 }
