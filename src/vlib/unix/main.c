@@ -1143,8 +1143,9 @@ vlib_unix_main (int argc, char *argv[], u8 *startup_config)
     vgm->init_functions_called = hash_create (0, /* value bytes */ 0);
 
   /* daemonize before plugin constructors run, the child does not inherit
-   * memory they mark with madvise (MADV_DONTFORK) */
-  if ((e = unix_config_before_plugins (vm, startup_config)))
+   * memory they mark with madvise (MADV_DONTFORK). The process section of a
+   * YAML config decides it later, the legacy section would daemonize. */
+  if (!vgm->startup_config_is_yaml && (e = unix_config_before_plugins (vm, startup_config)))
     {
       clib_error_report (e);
       return 1;
