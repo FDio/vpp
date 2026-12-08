@@ -27,6 +27,7 @@ from bfd import (
     VppBFDAuthKey,
     BFD,
     BFDAuthType,
+    bfd_is_sha1_used,
     VppBFDUDPSession,
     BFDDiagCode,
     BFDState,
@@ -810,13 +811,8 @@ class BFDTestSession(object):
         self.tx_packets += 1
         self.test.pg_start()
 
-    def verify_sha1_auth(self, packet):
-        """Verify correctness of authentication in BFD layer."""
-        bfd = packet[BFD]
-        self.test.assert_equal(bfd.auth_len, 28, "Auth section length")
-        self.test.assert_equal(bfd.auth_type, self.sha1_key.auth_type, BFDAuthType)
-        self.test.assert_equal(bfd.auth_key_id, self.bfd_key_id, "Key ID")
-        self.test.assert_equal(bfd.auth_reserved, 0, "Reserved")
+    def verify_sha1_seq_num(self, bfd):
+        """Verify the authentication sequence number of a BFD packet."""
         if self.vpp_seq_number is None:
             self.vpp_seq_number = bfd.auth_seq_num
             self.test.logger.debug(
@@ -850,6 +846,15 @@ class BFDTestSession(object):
                         "(%s, 0)" % self.vpp_seq_number,
                     )
             self.vpp_seq_number = recvd_seq_num
+
+    def verify_sha1_auth(self, packet):
+        """Verify correctness of authentication in BFD layer."""
+        bfd = packet[BFD]
+        self.test.assert_equal(bfd.auth_len, 28, "Auth section length")
+        self.test.assert_equal(bfd.auth_type, self.sha1_key.auth_type, BFDAuthType)
+        self.test.assert_equal(bfd.auth_key_id, self.bfd_key_id, "Key ID")
+        self.test.assert_equal(bfd.auth_reserved, 0, "Reserved")
+        self.verify_sha1_seq_num(bfd)
         # last 20 bytes represent the hash - so replace them with the key,
         # pad the result with zeros and hash the result
         hash_material = (
@@ -1018,6 +1023,9 @@ def wait_for_bfd_packet(
             and pcap_time < ts.stale_hello_time
             and p[BFD].your_discriminator == 0
         ):
+            # vpp used a sequence number for this packet as well
+            if ts.sha1_key and bfd_is_sha1_used(p[BFD]):
+                ts.verify_sha1_seq_num(p[BFD])
             return True
         return ignore is not None and ignore(p)
 
