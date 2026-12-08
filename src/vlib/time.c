@@ -60,8 +60,8 @@ vlib_time_virtual_adjust_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 			 VLIB_NODE_STATE_POLLING);
 
   vlib_worker_thread_barrier_release (vm);
-  while ((val = vlib_process_wait_for_event_or_clock (vm, val)) >= 0.001)
-    ;
+  while ((val = vlib_time_virtual_stop - vlib_time_now (vm)) > 0.001)
+    vlib_process_suspend (vm, val);
   /* this barrier sync will resynchronize all the clocks, so even if the main
    * thread was faster than some workers, this will make sure the workers will
    * disable their virtual-time-input node on their next iteration (as stop

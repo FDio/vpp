@@ -4,9 +4,11 @@ import unittest
 import pexpect
 import time
 import signal
+import threading
 from config import config
 from framework import VppTestCase
 from asfframework import VppTestRunner
+from vpp_papi_provider import VppPapiProvider
 from scapy.layers.inet import IP, ICMP
 from scapy.layers.l2 import Ether
 from scapy.packet import Raw
@@ -386,6 +388,41 @@ class TestVlibFrameLeak(VppTestCase):
             alloc = int(spl[2])
             key = (thread, size)
             self.assertEqual(frame_allocated[key], alloc)
+
+
+class TestVlibClockAdjust(VppTestCase):
+    """Virtual-time adjustment tests"""
+
+    vpp_worker_count = 0
+
+    def test_clock_adjust_concurrent_api_call(self):
+        """API message handling while `set clock adjust` is being executed"""
+        second = VppPapiProvider(
+            "clock-adjust-second", self, self.vapi_response_timeout
+        )
+        second.connect()
+        reply = {}
+        error = {}
+
+        def send_second():
+            time.sleep(0.1)
+            try:
+                reply["reply"] = second.cli("show version")
+            except Exception as e:
+                error["error"] = e
+
+        sender = threading.Thread(target=send_second)
+        sender.start()
+        try:
+            r = self.vapi.cli_return_response("set clock adjust 500")
+            self.assertEqual(r.retval, 0, "set clock adjust failed")
+        finally:
+            sender.join(timeout=self.vapi_response_timeout + 5)
+            second.disconnect()
+
+        self.assertFalse(error, f"second API message failed: {error}")
+        self.assertIn("reply", reply, "second API reply did not arrive")
+        self.assertIn("vpp", reply["reply"].lower())
 
 
 if __name__ == "__main__":
