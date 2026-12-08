@@ -62,6 +62,7 @@ endif()
 add_vpp_plugin(perfmon
   SOURCES
   cli.c
+  config.c
   linux.c
   perfmon.c
   ${ARCH_PMU_SOURCES}

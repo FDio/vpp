@@ -262,6 +262,47 @@ perfmon_start (vlib_main_t *vm, perfmon_bundle_t *b)
   return 0;
 }
 
+/* the type is PERFMON_BUNDLE_TYPE_UNKNOWN if not given, the only one of the
+ * bundle is taken then */
+u8 *
+format_perfmon_bundle_type (u8 *s, va_list *args)
+{
+  perfmon_bundle_type_t type = va_arg (*args, u32);
+  const char *names[PERFMON_BUNDLE_TYPE_MAX] = {
+#define _(t, pstr) [t] = pstr,
+    foreach_perfmon_bundle_type
+#undef _
+  };
+
+  if (type < PERFMON_BUNDLE_TYPE_MAX && names[type])
+    return format (s, "%s", names[type]);
+  return format (s, "unknown");
+}
+
+clib_error_t *
+perfmon_start_bundle (vlib_main_t *vm, perfmon_bundle_t *b, perfmon_bundle_type_t type)
+{
+  perfmon_main_t *pm = &perfmon_main;
+
+  if (pm->is_running)
+    return clib_error_return (0, "please stop first");
+
+  if (type == PERFMON_BUNDLE_TYPE_UNKNOWN)
+    {
+      if (count_set_bits (b->type_flags) > 1)
+	return clib_error_return (0, "bundle %s has more than one type, please specify one",
+				  b->name);
+      type = count_trailing_zeros (b->type_flags);
+    }
+  else if ((b->type_flags & 1 << type) == 0)
+    return clib_error_return (0, "bundle %s has no type %U", b->name, format_perfmon_bundle_type,
+			      type);
+
+  b->active_type = type;
+
+  return perfmon_start (vm, b);
+}
+
 clib_error_t *
 perfmon_stop (vlib_main_t *vm)
 {
