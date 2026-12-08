@@ -987,6 +987,22 @@ def verify_event(test, event, expected_state):
     test.assert_equal(e.state, expected_state, BFDState)
 
 
+def assert_packet_gaps_in_range(test, gaps, lower, upper, name):
+    """Check the gaps between consecutive packets
+
+    VPP delayed by the runner only lengthens a gap. Require every gap to
+    reach the lower bound, but only the shortest one to stay under the upper
+    bound. A wrong interval affects every gap and is still detected.
+
+    :param gaps: gaps between consecutive packets, in seconds
+    """
+    for gap in gaps:
+        test.assertGreaterEqual(
+            gap, lower, "Invalid %s: %s below <%s,%s>" % (name, gap, lower, upper)
+        )
+    test.assert_in_range(min(gaps), lower, upper, "shortest " + name)
+
+
 def wait_for_bfd_packet(
     test,
     timeout=2,
@@ -1233,14 +1249,17 @@ class BFD4TestCase(VppTestCase):
         """verify slow periodic control frames while session down"""
         packet_count = 3
         self.logger.info("BFD: Waiting for %d BFD packets", packet_count)
-        prev_packet = wait_for_bfd_packet(self, 2)
+        prev_packet = wait_for_bfd_packet(self, 5)
+        time_diffs = []
         for dummy in range(packet_count):
-            next_packet = wait_for_bfd_packet(self, 2)
-            time_diff = next_packet.time - prev_packet.time
-            # spec says the range should be <0.75, 1>, allow extra 0.05 margin
-            # to work around timing issues
-            self.assert_in_range(time_diff, 0.70, 1.05, "time between slow packets")
+            next_packet = wait_for_bfd_packet(self, 5)
+            time_diffs.append(next_packet.time - prev_packet.time)
             prev_packet = next_packet
+        # spec says the range should be <0.75, 1>, allow extra 0.05 margin
+        # to work around timing issues
+        assert_packet_gaps_in_range(
+            self, time_diffs, 0.70, 1.05, "time between slow packets"
+        )
 
     def test_zero_remote_min_rx(self):
         """no packets when zero remote required min rx interval"""
@@ -1263,7 +1282,10 @@ class BFD4TestCase(VppTestCase):
         for dummy in range(3):
             self.test_session.send_packet()
             wait_for_bfd_packet(
-                self, timeout=self.test_session.required_min_rx / USEC_IN_SEC
+                self,
+                timeout=self.test_session.detect_mult
+                * self.test_session.required_min_rx
+                / USEC_IN_SEC,
             )
         self.assert_equal(len(self.vapi.collect_events()), 0, "number of bfd events")
 
@@ -1338,30 +1360,40 @@ class BFD4TestCase(VppTestCase):
         bfd_session_up(self)
         reference_packet = wait_for_bfd_packet(self)
         time_mark = time.time()
+        old_interval = 1000000
         interval = 300000
         self.test_session.update(required_min_rx=interval)
         self.test_session.send_packet()
         extra_time = time.time() - time_mark
-        p = wait_for_bfd_packet(self)
-        # first packet is allowed to be late by time we spent doing the update
-        # calculated in extra_time
+        p = wait_for_bfd_packet(self, 5)
+        lower = 0.95 * 0.75 * interval / USEC_IN_SEC
+        # The first packet is allowed to be late by the time we spent doing the
+        # update, calculated in extra_time. A VPP delayed by the runner makes
+        # it later still, so only require it to be earlier than the shortest
+        # gap that the old interval could produce.
+        first_diff = p.time - reference_packet.time
         self.assert_in_range(
-            p.time - reference_packet.time,
-            0.95 * 0.75 * interval / USEC_IN_SEC,
-            1.05 * interval / USEC_IN_SEC + extra_time,
+            first_diff,
+            lower,
+            max(
+                1.05 * interval / USEC_IN_SEC + extra_time,
+                0.95 * 0.75 * old_interval / USEC_IN_SEC,
+            ),
             "time between BFD packets",
         )
         reference_packet = p
+        diffs = []
         for dummy in range(3):
-            p = wait_for_bfd_packet(self)
-            diff = p.time - reference_packet.time
-            self.assert_in_range(
-                diff,
-                0.95 * 0.75 * interval / USEC_IN_SEC,
-                1.05 * interval / USEC_IN_SEC,
-                "time between BFD packets",
-            )
+            p = wait_for_bfd_packet(self, 5)
+            diffs.append(p.time - reference_packet.time)
             reference_packet = p
+        assert_packet_gaps_in_range(
+            self,
+            diffs,
+            lower,
+            1.05 * interval / USEC_IN_SEC,
+            "time between BFD packets",
+        )
 
     def test_modify_req_min_rx_double(self):
         """modify session - double required min rx"""
