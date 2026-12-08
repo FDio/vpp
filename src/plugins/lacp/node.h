@@ -34,13 +34,6 @@ typedef enum
   LACP_PROCESS_EVENT_STOP = 2,
 } lacp_process_event_t;
 
-#define LACP_DBG(n, args...)			\
-  {						\
-    lacp_main_t *_lm = &lacp_main;              \
-    if (_lm->debug || n->debug)			\
-      clib_warning (args);			\
-  }
-
 #define LACP_DBG2(n, e, s, m, t)   		  \
   {						  \
     lacp_main_t *_lm = &lacp_main;                \

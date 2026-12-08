@@ -81,3 +81,4 @@ interfaces:
 #     pci: { level: debug, syslog-level: debug }
 #     vfio: { level: debug, syslog-level: debug }
 #     interface: { level: debug, syslog-level: debug }
+#     lacp: { level: debug, syslog-level: debug }
