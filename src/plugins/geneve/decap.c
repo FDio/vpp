@@ -1285,3 +1285,15 @@ VLIB_REGISTER_NODE (ip6_geneve_bypass_node) =
   .format_buffer = format_ip6_header,
   .format_trace = format_ip6_forward_next_trace,
 };
+
+VNET_FEATURE_INIT (ip4_geneve_bypass, static) = {
+  .arc_name = "ip4-unicast",
+  .node_name = "ip4-geneve-bypass",
+  .runs_before = VNET_FEATURES ("ip4-lookup"),
+};
+
+VNET_FEATURE_INIT (ip6_geneve_bypass, static) = {
+  .arc_name = "ip6-unicast",
+  .node_name = "ip6-geneve-bypass",
+  .runs_before = VNET_FEATURES ("ip6-lookup"),
+};
