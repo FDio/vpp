@@ -380,8 +380,11 @@ new_stream (vlib_main_t * vm,
 			 &s.sw_if_index[VLIB_TX]))
 	;
 
-      else if (unformat (input, "pcap %s", &pcap_file_name))
-	;
+      else if (unformat (input, "pcap %s", &tmp))
+	{
+	  vec_free (pcap_file_name);
+	  pcap_file_name = (char *) tmp;
+	}
 
       else if (!sub_input_given
 	       && unformat (input, "data %U", unformat_input, &sub_input))
@@ -460,12 +463,14 @@ new_stream (vlib_main_t * vm,
 
   error = validate_stream (&s);
   if (error)
-    return error;
+    goto done;
 
   pg_stream_add (pg, &s);
+  unformat_free (&sub_input);
   return 0;
 
 done:
+  vec_free (pcap_file_name);
   pg_stream_free (&s);
   unformat_free (&sub_input);
   return error;
