@@ -248,7 +248,6 @@ static void vl_api_ipsec_spd_entry_add_del_t_handler
   /* policy action resolve unsupported */
   if (p.policy == IPSEC_POLICY_ACTION_RESOLVE)
     {
-      clib_warning ("unsupported action: 'resolve'");
       rv = VNET_API_ERROR_UNIMPLEMENTED;
       goto out;
     }
@@ -307,7 +306,6 @@ vl_api_ipsec_spd_entry_add_del_v2_t_handler (
   /* policy action resolve unsupported */
   if (p.policy == IPSEC_POLICY_ACTION_RESOLVE)
     {
-      clib_warning ("unsupported action: 'resolve'");
       rv = VNET_API_ERROR_UNIMPLEMENTED;
       goto out;
     }
