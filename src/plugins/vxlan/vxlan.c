@@ -16,6 +16,8 @@
 #include <vnet/flow/flow.h>
 #include <vnet/udp/udp_local.h>
 #include <vlib/vlib.h>
+#include <vnet/interface/cli_types.h>
+#include <vnet/ip/cli_types.h>
 
 /**
  * @file
@@ -694,169 +696,132 @@ get_decap_next_for_node (u32 node_index, u32 ipv4_set)
   return vlib_node_add_next (vm, input_node, node_index);
 }
 
-static uword
-unformat_decap_next (unformat_input_t * input, va_list * args)
+/* the value of decap-next: v->range.start is the node index or the next index */
+typedef enum
 {
-  u32 *result = va_arg (*args, u32 *);
-  u32 ipv4_set = va_arg (*args, int);
-  vxlan_main_t *vxm = &vxlan_main;
-  vlib_main_t *vm = vxm->vlib_main;
-  u32 node_index;
-  u32 tmp;
+  VXLAN_CLI_DECAP_NEXT_L2,
+  VXLAN_CLI_DECAP_NEXT_NODE,
+  VXLAN_CLI_DECAP_NEXT_INDEX,
+} vxlan_cli_decap_next_t;
 
-  if (unformat (input, "l2"))
-    *result = VXLAN_INPUT_NEXT_L2_INPUT;
-  else if (unformat (input, "node %U", unformat_vlib_node, vm, &node_index))
-    *result = get_decap_next_for_node (node_index, ipv4_set);
-  else if (unformat (input, "%d", &tmp))
-    *result = tmp;
+static u8 *
+vxlan_cli_parse_decap_next (const cli_arg_t *a, u8 **words, u32 n_words, cli_value_t *v,
+			    u32 *n_used)
+{
+  u8 *w = words[0], *err;
+
+  *n_used = 1;
+  if (vec_len (w) == 2 && memcmp (w, "l2", 2) == 0)
+    v->range.stop = VXLAN_CLI_DECAP_NEXT_L2;
+  else if (vec_len (w) == 4 && memcmp (w, "node", 4) == 0)
+    {
+      if (n_words < 2)
+	{
+	  *n_used = 0;
+	  return format (0, "node name missing after 'node'");
+	}
+      if ((err = cli_type_node.parse (a, words[1], v)))
+	return err;
+      v->range.stop = VXLAN_CLI_DECAP_NEXT_NODE;
+      *n_used = 2;
+    }
+  else if (cli_type_u32.parse (a, w, v) == 0)
+    v->range.stop = VXLAN_CLI_DECAP_NEXT_INDEX;
   else
-    return 0;
-  return 1;
+    {
+      *n_used = 0;
+      return format (0, "'%v' is not l2, node <name> or a next index", w);
+    }
+  return 0;
+}
+
+static void
+vxlan_cli_complete_decap_next (const cli_arg_t *a, u8 *prefix, cli_candidate_t **out)
+{
+  cli_candidate_add (out, "l2", "Ethernet frames to l2-input");
+  cli_candidate_add (out, "node", "packets to the given node");
+}
+
+CLIB_CLI_TYPE (cli_type_vxlan_decap_next, static) = {
+  .name = "vxlan-decap-next",
+  .help = "l2, node <name> or the index of a next node of vxlan4-input or vxlan6-input",
+  .usage = "{l2|node <name>|<index>}",
+  .parse_words = vxlan_cli_parse_decap_next,
+  .complete = vxlan_cli_complete_decap_next,
+};
+
+static void
+vxlan_cli_address (cli_value_t *v, ip46_address_t *a)
+{
+  if (v->prefix.is_ip6)
+    clib_memcpy (&a->ip6, v->prefix.addr, 16);
+  else
+    ip46_address_set_ip4 (a, (ip4_address_t *) v->prefix.addr);
 }
 
 static clib_error_t *
-vxlan_add_del_tunnel_command_fn (vlib_main_t * vm,
-				 unformat_input_t * input,
-				 vlib_cli_command_t * cmd)
+vxlan_add_del_tunnel_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  unformat_input_t _line_input, *line_input = &_line_input;
-  ip46_address_t src = ip46_address_initializer, dst =
-    ip46_address_initializer;
-  u8 is_add = 1;
-  u8 src_set = 0;
-  u8 dst_set = 0;
-  u8 grp_set = 0;
-  u8 ipv4_set = 0;
-  u8 ipv6_set = 0;
-  u8 is_l3 = 0;
-  u32 instance = ~0;
-  u32 encap_fib_index = 0;
-  u32 mcast_sw_if_index = ~0;
-  u32 decap_next_index = VXLAN_INPUT_NEXT_L2_INPUT;
-  u32 vni = 0;
-  u32 src_port = 0;
-  u32 dst_port = 0;
-  u32 table_id;
-  clib_error_t *parse_error = NULL;
+  cli_value_t *vsrc = cli_get (ctx, "src"), *vdst = cli_get (ctx, "dst");
+  cli_value_t *vgrp = cli_get (ctx, "group"), *vnext = cli_get (ctx, "decap-next");
+  u32 table_id = cli_u64 (ctx, "encap-vrf-id", 0);
+  int is_ip6 = vsrc->prefix.is_ip6;
+  vnet_vxlan_add_del_tunnel_args_t a = {
+    .is_add = !cli_flag (ctx, "del"),
+    .is_ip6 = is_ip6,
+    .is_l3 = cli_flag (ctx, "l3"),
+    .instance = cli_u64 (ctx, "instance", ~0),
+    .mcast_sw_if_index = ~0,
+    .decap_next_index = VXLAN_INPUT_NEXT_L2_INPUT,
+    .vni = cli_u64 (ctx, "vni", 0),
+    .src_port = cli_u64 (ctx, "src-port", 0),
+    .dst_port = cli_u64 (ctx, "dst-port", 0),
+  };
+  u32 tunnel_sw_if_index;
+  int rv;
 
-  /* Get a line of input. */
-  if (!unformat_user (input, unformat_line_input, line_input))
-    return 0;
+  if (vgrp)
+    vdst = vgrp;
 
-  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat (line_input, "del"))
-	{
-	  is_add = 0;
-	}
-      else if (unformat (line_input, "instance %d", &instance))
-	;
-      else if (unformat (line_input, "src %U",
-			 unformat_ip46_address, &src, IP46_TYPE_ANY))
-	{
-	  src_set = 1;
-	  ip46_address_is_ip4 (&src) ? (ipv4_set = 1) : (ipv6_set = 1);
-	}
-      else if (unformat (line_input, "dst %U",
-			 unformat_ip46_address, &dst, IP46_TYPE_ANY))
-	{
-	  dst_set = 1;
-	  ip46_address_is_ip4 (&dst) ? (ipv4_set = 1) : (ipv6_set = 1);
-	}
-      else if (unformat (line_input, "group %U %U",
-			 unformat_ip46_address, &dst, IP46_TYPE_ANY,
-			 unformat_vnet_sw_interface,
-			 vnet_get_main (), &mcast_sw_if_index))
-	{
-	  grp_set = dst_set = 1;
-	  ip46_address_is_ip4 (&dst) ? (ipv4_set = 1) : (ipv6_set = 1);
-	}
-      else if (unformat (line_input, "encap-vrf-id %d", &table_id))
-	{
-	  encap_fib_index =
-	    fib_table_find (fib_ip_proto (ipv6_set), table_id);
-	}
-      else if (unformat (line_input, "l3"))
-	is_l3 = 1;
-      else if (unformat (line_input, "decap-next %U", unformat_decap_next,
-			 &decap_next_index, ipv4_set))
-	;
-      else if (unformat (line_input, "vni %d", &vni))
-	;
-      else if (unformat (line_input, "src_port %d", &src_port))
-	;
-      else if (unformat (line_input, "dst_port %d", &dst_port))
-	;
-      else
-	{
-	  parse_error = clib_error_return (0, "parse error: '%U'",
-					   format_unformat_error, line_input);
-	  break;
-	}
-    }
-
-  unformat_free (line_input);
-
-  if (parse_error)
-    return parse_error;
-
-  if (is_l3 && decap_next_index == VXLAN_INPUT_NEXT_L2_INPUT)
-    {
-      vlib_node_t *node = vlib_get_node_by_name (
-	vm, (u8 *) (ipv4_set ? "ip4-input" : "ip6-input"));
-      decap_next_index = get_decap_next_for_node (node->index, ipv4_set);
-    }
-
-  if (encap_fib_index == ~0)
-    return clib_error_return (0, "nonexistent encap-vrf-id %d", table_id);
-
-  if (src_set == 0)
-    return clib_error_return (0, "tunnel src address not specified");
-
-  if (dst_set == 0)
-    return clib_error_return (0, "tunnel dst address not specified");
-
-  if (grp_set && !ip46_address_is_multicast (&dst))
-    return clib_error_return (0, "tunnel group address not multicast");
-
-  if (grp_set == 0 && ip46_address_is_multicast (&dst))
-    return clib_error_return (0, "dst address must be unicast");
-
-  if (grp_set && mcast_sw_if_index == ~0)
-    return clib_error_return (0, "tunnel nonexistent multicast device");
-
-  if (ipv4_set && ipv6_set)
+  if (vdst->prefix.is_ip6 != is_ip6)
     return clib_error_return (0, "both IPv4 and IPv6 addresses specified");
 
-  if (ip46_address_cmp (&src, &dst) == 0)
+  vxlan_cli_address (vsrc, &a.src);
+  vxlan_cli_address (vdst, &a.dst);
+
+  if (vgrp && !ip46_address_is_multicast (&a.dst))
+    return clib_error_return (0, "tunnel group address not multicast");
+
+  if (vgrp == 0 && ip46_address_is_multicast (&a.dst))
+    return clib_error_return (0, "dst address must be unicast");
+
+  if (ip46_address_cmp (&a.src, &a.dst) == 0)
     return clib_error_return (0, "src and dst addresses are identical");
 
-  if (decap_next_index == ~0)
-    return clib_error_return (0, "next node not found");
+  if (vgrp)
+    a.mcast_sw_if_index = cli_index (ctx, "mcast-interface");
 
-  if (vni == 0)
-    return clib_error_return (0, "vni not specified");
+  a.encap_fib_index = fib_table_find (fib_ip_proto (is_ip6), table_id);
+  if (a.encap_fib_index == ~0)
+    return clib_error_return (0, "nonexistent encap-vrf-id %u", table_id);
 
-  if (vni >> 24)
-    return clib_error_return (0, "vni %d out of range", vni);
+  if (vnext && vnext->range.stop == VXLAN_CLI_DECAP_NEXT_NODE)
+    a.decap_next_index = get_decap_next_for_node (vnext->range.start, !is_ip6);
+  else if (vnext && vnext->range.stop == VXLAN_CLI_DECAP_NEXT_INDEX)
+    a.decap_next_index = vnext->range.start;
 
-  vnet_vxlan_add_del_tunnel_args_t a = { .is_add = is_add,
-					 .is_ip6 = ipv6_set,
-					 .is_l3 = is_l3,
-					 .instance = instance,
-#define _(x) .x = x,
-					 foreach_copy_field
-#undef _
-  };
+  if (a.is_l3 && a.decap_next_index == VXLAN_INPUT_NEXT_L2_INPUT)
+    {
+      vlib_node_t *node = vlib_get_node_by_name (vm, (u8 *) (is_ip6 ? "ip6-input" : "ip4-input"));
+      a.decap_next_index = get_decap_next_for_node (node->index, !is_ip6);
+    }
 
-  u32 tunnel_sw_if_index;
-  int rv = vnet_vxlan_add_del_tunnel (&a, &tunnel_sw_if_index);
+  rv = vnet_vxlan_add_del_tunnel (&a, &tunnel_sw_if_index);
 
   switch (rv)
     {
     case 0:
-      if (is_add)
+      if (a.is_add)
 	vlib_cli_output (vm, "%U\n", format_vnet_sw_if_index_name,
 			 vnet_get_main (), tunnel_sw_if_index);
       break;
@@ -910,32 +875,36 @@ vxlan_add_del_tunnel_command_fn (vlib_main_t * vm,
  ?*/
 VLIB_CLI_COMMAND (create_vxlan_tunnel_command, static) = {
   .path = "create vxlan tunnel",
-  .short_help =
-    "create vxlan tunnel src <local-vtep-addr>"
-    " {dst <remote-vtep-addr>|group <mcast-vtep-addr> <intf-name>} vni <nn>"
-    " [instance <id>]"
-    " [encap-vrf-id <nn>] [decap-next [l2|node <name>]] [del] [l3]"
-    " [src_port <local-vtep-udp-port>] [dst_port <remote-vtep-udp-port>]",
-  .function = vxlan_add_del_tunnel_command_fn,
+  .short_help = "Create or delete a VXLAN tunnel",
+  .args = CLI_ARGS (
+    CLI_KEYWORD ("src", cli_type_ip_address, .help = "local VTEP address"),
+    CLI_ONEOF ("remote", 0, CLI_KEYWORD ("dst", cli_type_ip_address, .help = "remote VTEP address"),
+	       CLI_SEQ_LEAD (CLI_KEYWORD ("group", cli_type_ip_address,
+					  .help = "multicast group of the remote VTEPs"),
+			     CLI_VALUE ("mcast-interface", cli_type_sw_interface,
+					.help = "interface of the multicast group"))),
+    CLI_KEYWORD ("vni", cli_type_u32, .min = 1, .max = (1 << 24) - 1,
+		 .help = "VXLAN network identifier"),
+    CLI_OPT_KEYWORD ("instance", cli_type_u32, .max = CLIB_U32_MAX - 1,
+		     .help = "instance of the interface, the next free one if not given"),
+    CLI_OPT_KEYWORD ("encap-vrf-id", cli_type_u32, .help = "table of the tunnel addresses"),
+    CLI_OPT_KEYWORD (
+      "decap-next", cli_type_vxlan_decap_next,
+      .help = "next of the decapsulated packets: l2, the default, node <name> or an index"),
+    CLI_FLAG ("l3", .help = "the tunnel carries IP packets, not Ethernet frames"),
+    CLI_OPT_KEYWORD ("src-port", cli_type_u32, .alias = "src_port", .max = CLIB_U16_MAX,
+		     .help = "local UDP port, 4789 if not given"),
+    CLI_OPT_KEYWORD ("dst-port", cli_type_u32, .alias = "dst_port", .max = CLIB_U16_MAX,
+		     .help = "remote UDP port, 4789 if not given"),
+    CLI_FLAG ("del", .help = "delete the tunnel with these parameters")),
+  .handler = vxlan_add_del_tunnel_command_fn,
 };
 
 static clib_error_t *
-show_vxlan_tunnel_command_fn (vlib_main_t * vm,
-			      unformat_input_t * input,
-			      vlib_cli_command_t * cmd)
+show_vxlan_tunnel_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   vxlan_main_t *vxm = &vxlan_main;
   vxlan_tunnel_t *t;
-  int raw = 0;
-
-  while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat (input, "raw"))
-	raw = 1;
-      else
-	return clib_error_return (0, "parse error: '%U'",
-				  format_unformat_error, input);
-    }
 
   if (pool_elts (vxm->tunnels) == 0)
     vlib_cli_output (vm, "No vxlan tunnels configured...");
@@ -945,7 +914,7 @@ show_vxlan_tunnel_command_fn (vlib_main_t * vm,
     vlib_cli_output (vm, "%U", format_vxlan_tunnel, t);
   }
 
-  if (raw)
+  if (cli_flag (ctx, "raw"))
     {
       vlib_cli_output (vm, "Raw IPv4 Hash Table:\n%U\n",
 		       format_bihash_16_8, &vxm->vxlan4_tunnel_by_key,
@@ -969,11 +938,11 @@ show_vxlan_tunnel_command_fn (vlib_main_t * vm,
  * @cliexend
  ?*/
 VLIB_CLI_COMMAND (show_vxlan_tunnel_command, static) = {
-    .path = "show vxlan tunnel",
-    .short_help = "show vxlan tunnel [raw]",
-    .function = show_vxlan_tunnel_command_fn,
+  .path = "show vxlan tunnel",
+  .short_help = "Show the VXLAN tunnels",
+  .args = CLI_ARGS (CLI_FLAG ("raw", .help = "also the hash tables of the tunnels")),
+  .handler = show_vxlan_tunnel_command_fn,
 };
-
 
 void
 vnet_int_vxlan_bypass_mode (u32 sw_if_index, u8 is_ip6, u8 is_enable)
@@ -1012,56 +981,15 @@ vnet_int_vxlan_bypass_mode (u32 sw_if_index, u8 is_ip6, u8 is_enable)
     }
 }
 
+#define VXLAN_CLI_BYPASS_ARGS                                                                      \
+  CLI_ARGS (CLI_VALUE ("interface", cli_type_sw_interface),                                        \
+	    CLI_FLAG ("del", .help = "disable the bypass"))
 
 static clib_error_t *
-set_ip_vxlan_bypass (u32 is_ip6,
-		     unformat_input_t * input, vlib_cli_command_t * cmd)
+set_ip4_vxlan_bypass (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  unformat_input_t _line_input, *line_input = &_line_input;
-  vnet_main_t *vnm = vnet_get_main ();
-  clib_error_t *error = 0;
-  u32 sw_if_index, is_enable;
-
-  sw_if_index = ~0;
-  is_enable = 1;
-
-  if (!unformat_user (input, unformat_line_input, line_input))
-    return 0;
-
-  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat_user
-	  (line_input, unformat_vnet_sw_interface, vnm, &sw_if_index))
-	;
-      else if (unformat (line_input, "del"))
-	is_enable = 0;
-      else
-	{
-	  error = unformat_parse_error (line_input);
-	  goto done;
-	}
-    }
-
-  if (~0 == sw_if_index)
-    {
-      error = clib_error_return (0, "unknown interface `%U'",
-				 format_unformat_error, line_input);
-      goto done;
-    }
-
-  vnet_int_vxlan_bypass_mode (sw_if_index, is_ip6, is_enable);
-
-done:
-  unformat_free (line_input);
-
-  return error;
-}
-
-static clib_error_t *
-set_ip4_vxlan_bypass (vlib_main_t * vm,
-		      unformat_input_t * input, vlib_cli_command_t * cmd)
-{
-  return set_ip_vxlan_bypass (0, input, cmd);
+  vnet_int_vxlan_bypass_mode (cli_index (ctx, "interface"), 0, !cli_flag (ctx, "del"));
+  return 0;
 }
 
 /*?
@@ -1108,15 +1036,16 @@ set_ip4_vxlan_bypass (vlib_main_t * vm,
 ?*/
 VLIB_CLI_COMMAND (set_interface_ip_vxlan_bypass_command, static) = {
   .path = "set interface ip vxlan-bypass",
-  .function = set_ip4_vxlan_bypass,
-  .short_help = "set interface ip vxlan-bypass <interface> [del]",
+  .short_help = "Enable or disable the IPv4 VXLAN bypass of an interface",
+  .args = VXLAN_CLI_BYPASS_ARGS,
+  .handler = set_ip4_vxlan_bypass,
 };
 
 static clib_error_t *
-set_ip6_vxlan_bypass (vlib_main_t * vm,
-		      unformat_input_t * input, vlib_cli_command_t * cmd)
+set_ip6_vxlan_bypass (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  return set_ip_vxlan_bypass (1, input, cmd);
+  vnet_int_vxlan_bypass_mode (cli_index (ctx, "interface"), 1, !cli_flag (ctx, "del"));
+  return 0;
 }
 
 /*?
@@ -1163,8 +1092,9 @@ set_ip6_vxlan_bypass (vlib_main_t * vm,
 ?*/
 VLIB_CLI_COMMAND (set_interface_ip6_vxlan_bypass_command, static) = {
   .path = "set interface ip6 vxlan-bypass",
-  .function = set_ip6_vxlan_bypass,
-  .short_help = "set interface ip6 vxlan-bypass <interface> [del]",
+  .short_help = "Enable or disable the IPv6 VXLAN bypass of an interface",
+  .args = VXLAN_CLI_BYPASS_ARGS,
+  .handler = set_ip6_vxlan_bypass,
 };
 
 int
@@ -1236,44 +1166,12 @@ vnet_vxlan_get_tunnel_index (u32 sw_if_index)
 }
 
 static clib_error_t *
-vxlan_offload_command_fn (vlib_main_t * vm,
-			  unformat_input_t * input, vlib_cli_command_t * cmd)
+vxlan_offload_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  unformat_input_t _line_input, *line_input = &_line_input;
-
-  /* Get a line of input. */
-  if (!unformat_user (input, unformat_line_input, line_input))
-    return 0;
-
   vnet_main_t *vnm = vnet_get_main ();
-  u32 rx_sw_if_index = ~0;
-  u32 hw_if_index = ~0;
-  int is_add = 1;
-
-  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat (line_input, "hw %U", unformat_vnet_hw_interface, vnm,
-		    &hw_if_index))
-	continue;
-      if (unformat (line_input, "rx %U", unformat_vnet_sw_interface, vnm,
-		    &rx_sw_if_index))
-	continue;
-      if (unformat (line_input, "del"))
-	{
-	  is_add = 0;
-	  continue;
-	}
-      clib_error_t *error =
-	clib_error_return (0, "unknown input `%U'", format_unformat_error, line_input);
-      unformat_free (line_input);
-      return error;
-    }
-  unformat_free (line_input);
-
-  if (rx_sw_if_index == ~0)
-    return clib_error_return (0, "missing rx interface");
-  if (hw_if_index == ~0)
-    return clib_error_return (0, "missing hw interface");
+  u32 rx_sw_if_index = cli_index (ctx, "rx");
+  u32 hw_if_index = cli_index (ctx, "hw");
+  int is_add = !cli_flag (ctx, "del");
 
   u32 t_index = vnet_vxlan_get_tunnel_index (rx_sw_if_index);;
   if (t_index == ~0)
@@ -1303,10 +1201,12 @@ vxlan_offload_command_fn (vlib_main_t * vm,
 }
 
 VLIB_CLI_COMMAND (vxlan_offload_command, static) = {
-    .path = "set flow-offload vxlan",
-    .short_help =
-    "set flow-offload vxlan hw <interface-name> rx <tunnel-name> [del]",
-    .function = vxlan_offload_command_fn,
+  .path = "set flow-offload vxlan",
+  .short_help = "Offload the decapsulation of a VXLAN tunnel to a device",
+  .args = CLI_ARGS (CLI_KEYWORD ("hw", cli_type_hw_interface, .help = "device of the flow"),
+		    CLI_KEYWORD ("rx", cli_type_sw_interface, .help = "the VXLAN tunnel"),
+		    CLI_FLAG ("del", .help = "remove the offload")),
+  .handler = vxlan_offload_command_fn,
 };
 
 #define VXLAN_HASH_NUM_BUCKETS (2 * 1024)
