@@ -1,0 +1,22 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "8bb70016_a648c584",
+        "filename": "/COMMIT_MSG",
+        "patchSetId": 2
+      },
+      "lineNbr": 16,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-08T06:50:13Z",
+      "side": 1,
+      "message": "Thanks, Dave. PS2 moves the benchmark here. The Intel Xeon Platinum 8168 (2.70 GHz) host ran the same release VPP build for both versions. The median wall time for the two targeted IPv4 and IPv6 punt cases went from 6.45 s to 4.41 s across three runs per version. All six punt tests passed on both versions. The two targeted cases also passed with two VPP workers. All 16 replayed PCAPs matched byte for byte.",
+      "parentUuid": "c3389937_43fe5317",
+      "revId": "e86ed7735eeafe3c809e0f15dc04478b214b380a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
