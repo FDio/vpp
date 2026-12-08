@@ -4625,7 +4625,7 @@ interfaces:
         out = self.vapi.cli("show ip6 dad")
         self.assertIn("Enabled: yes", out)
         self.assertIn("Transmits: 3", out)
-        self.assertIn("Delay: .5 seconds", out)
+        self.assertIn("Delay: 0.5 seconds", out)
 
 
 class TestIP6YamlConfigErrors(VppYamlBadConfigTestCase):
