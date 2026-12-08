@@ -39,8 +39,7 @@ format_cryptodev_inst (u8 *s, va_list *args)
 }
 
 static clib_error_t *
-cryptodev_show_assignment_fn (vlib_main_t *vm, unformat_input_t *input __clib_unused,
-			      vlib_cli_command_t *cmd __clib_unused)
+cryptodev_show_assignment_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   cryptodev_main_t *cmt = &cryptodev_main;
   u32 inst;
@@ -64,13 +63,12 @@ cryptodev_show_assignment_fn (vlib_main_t *vm, unformat_input_t *input __clib_un
 
 VLIB_CLI_COMMAND (show_cryptodev_assignment, static) = {
   .path = "show dpdk cryptodev assignment",
-  .short_help = "show dpdk cryptodev assignment",
-  .function = cryptodev_show_assignment_fn,
+  .short_help = "Show the threads the cryptodev queues are assigned to",
+  .handler = cryptodev_show_assignment_fn,
 };
 
 static clib_error_t *
-cryptodev_show_cache_rings_fn (vlib_main_t *vm, unformat_input_t *input __clib_unused,
-			       vlib_cli_command_t *cmd __clib_unused)
+cryptodev_show_cache_rings_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   cryptodev_main_t *cmt = &cryptodev_main;
   clib_thread_index_t thread_index = 0;
@@ -134,8 +132,8 @@ cryptodev_show_cache_rings_fn (vlib_main_t *vm, unformat_input_t *input __clib_u
 
 VLIB_CLI_COMMAND (show_cryptodev_sw_rings, static) = {
   .path = "show dpdk cryptodev cache status",
-  .short_help = "show status of all dpdk cryptodev cache rings",
-  .function = cryptodev_show_cache_rings_fn,
+  .short_help = "Show the status of the cryptodev cache rings",
+  .handler = cryptodev_show_cache_rings_fn,
 };
 
 static u8 *
@@ -209,8 +207,7 @@ cryptodev_show_capability (vlib_main_t *vm, const struct rte_cryptodev_capabilit
 }
 
 static clib_error_t *
-cryptodev_show_capabilities_fn (vlib_main_t *vm, unformat_input_t *input __clib_unused,
-				vlib_cli_command_t *cmd __clib_unused)
+cryptodev_show_capabilities_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   cryptodev_main_t *cmt = &cryptodev_main;
   cryptodev_inst_t *cit;
@@ -255,42 +252,19 @@ cryptodev_show_capabilities_fn (vlib_main_t *vm, unformat_input_t *input __clib_
 
 VLIB_CLI_COMMAND (show_cryptodev_capabilities, static) = {
   .path = "show dpdk cryptodev capabilities",
-  .short_help = "show dpdk cryptodev capabilities",
-  .function = cryptodev_show_capabilities_fn,
+  .short_help = "Show the capabilities of the cryptodev devices",
+  .handler = cryptodev_show_capabilities_fn,
 };
 
 static clib_error_t *
-cryptodev_set_assignment_fn (vlib_main_t *vm, unformat_input_t *input,
-			     vlib_cli_command_t *cmd __clib_unused)
+cryptodev_set_assignment_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   cryptodev_main_t *cmt = &cryptodev_main;
   cryptodev_engine_thread_t *cet;
-  unformat_input_t _line_input, *line_input = &_line_input;
-  u32 thread_index, inst_index;
-  u32 thread_present = 0, inst_present = 0;
+  u32 thread_index = cli_u64 (ctx, "thread", 0);
+  u32 inst_index = cli_u64 (ctx, "resource", 0);
   clib_error_t *error = 0;
   int ret;
-
-  if (!unformat_user (input, unformat_line_input, line_input))
-    return 0;
-
-  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat (line_input, "thread %u", &thread_index))
-	thread_present = 1;
-      else if (unformat (line_input, "resource %u", &inst_index))
-	inst_present = 1;
-      else
-	{
-	  error = clib_error_return (0, "unknown input `%U'", format_unformat_error, line_input);
-	  unformat_free (line_input);
-	  return error;
-	}
-    }
-  unformat_free (line_input);
-
-  if (!thread_present || !inst_present)
-    return clib_error_return (0, "mandatory argument(s) missing");
 
   if (thread_index == 0 && vlib_num_workers () > 0)
     return clib_error_return (0, "assign crypto resource for master thread");
@@ -311,6 +285,9 @@ cryptodev_set_assignment_fn (vlib_main_t *vm, unformat_input_t *input,
 
 VLIB_CLI_COMMAND (set_cryptodev_assignment, static) = {
   .path = "set dpdk cryptodev assignment",
-  .short_help = "set dpdk cryptodev assignment thread <thread_index> resource <inst_index>",
-  .function = cryptodev_set_assignment_fn,
+  .short_help = "Assign a cryptodev queue to a thread",
+  .args = CLI_ARGS (CLI_KEYWORD ("thread", cli_type_u32, .help = "index of the thread"),
+		    CLI_KEYWORD ("resource", cli_type_u32,
+				 .help = "index of the cryptodev queue, see the assignment")),
+  .handler = cryptodev_set_assignment_fn,
 };
