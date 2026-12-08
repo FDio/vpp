@@ -11,6 +11,8 @@
 #include <vnet/adj/adj_mcast.h>
 #include <vnet/interface.h>
 #include <vlib/vlib.h>
+#include <vnet/interface/cli_types.h>
+#include <vnet/ip/cli_types.h>
 
 /**
  * @file
@@ -617,230 +619,136 @@ get_decap_next_for_node (u32 node_index, u32 ipv4_set)
   return vlib_node_add_next (vm, input_node, node_index);
 }
 
-static uword
-unformat_decap_next (unformat_input_t * input, va_list * args)
+/* the value of decap-next: v->range.start is the node index or the next index */
+typedef enum
 {
-  u32 *result = va_arg (*args, u32 *);
-  u32 ipv4_set = va_arg (*args, int);
-  geneve_main_t *vxm = &geneve_main;
-  vlib_main_t *vm = vxm->vlib_main;
-  u32 node_index;
-  u32 tmp;
+  GENEVE_CLI_DECAP_NEXT_L2,
+  GENEVE_CLI_DECAP_NEXT_NODE,
+  GENEVE_CLI_DECAP_NEXT_INDEX,
+} geneve_cli_decap_next_t;
 
-  if (unformat (input, "l2"))
-    *result = GENEVE_INPUT_NEXT_L2_INPUT;
-  else if (unformat (input, "node %U", unformat_vlib_node, vm, &node_index))
-    *result = get_decap_next_for_node (node_index, ipv4_set);
-  else if (unformat (input, "%d", &tmp))
-    *result = tmp;
+static u8 *
+geneve_cli_parse_decap_next (const cli_arg_t *a, u8 **words, u32 n_words, cli_value_t *v,
+			     u32 *n_used)
+{
+  u8 *w = words[0], *err;
+
+  *n_used = 1;
+  if (vec_len (w) == 2 && memcmp (w, "l2", 2) == 0)
+    v->range.stop = GENEVE_CLI_DECAP_NEXT_L2;
+  else if (vec_len (w) == 4 && memcmp (w, "node", 4) == 0)
+    {
+      if (n_words < 2)
+	{
+	  *n_used = 0;
+	  return format (0, "node name missing after 'node'");
+	}
+      if ((err = cli_type_node.parse (a, words[1], v)))
+	return err;
+      v->range.stop = GENEVE_CLI_DECAP_NEXT_NODE;
+      *n_used = 2;
+    }
+  else if (cli_type_u32.parse (a, w, v) == 0)
+    v->range.stop = GENEVE_CLI_DECAP_NEXT_INDEX;
   else
-    return 0;
-  return 1;
+    {
+      *n_used = 0;
+      return format (0, "'%v' is not l2, node <name> or a next index", w);
+    }
+  return 0;
+}
+
+static void
+geneve_cli_complete_decap_next (const cli_arg_t *a, u8 *prefix, cli_candidate_t **out)
+{
+  cli_candidate_add (out, "l2", "Ethernet frames to l2-input");
+  cli_candidate_add (out, "node", "packets to the given node");
+}
+
+CLIB_CLI_TYPE (cli_type_geneve_decap_next, static) = {
+  .name = "geneve-decap-next",
+  .help = "l2, node <name> or the index of a next node of geneve4-input or geneve6-input",
+  .usage = "{l2|node <name>|<index>}",
+  .parse_words = geneve_cli_parse_decap_next,
+  .complete = geneve_cli_complete_decap_next,
+};
+
+static void
+geneve_cli_address (cli_value_t *v, ip46_address_t *a)
+{
+  if (v->prefix.is_ip6)
+    clib_memcpy (&a->ip6, v->prefix.addr, 16);
+  else
+    ip46_address_set_ip4 (a, (ip4_address_t *) v->prefix.addr);
 }
 
 static clib_error_t *
-geneve_add_del_tunnel_command_fn (vlib_main_t * vm,
-				  unformat_input_t * input,
-				  vlib_cli_command_t * cmd)
+geneve_add_del_tunnel_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  unformat_input_t _line_input, *line_input = &_line_input;
-  ip46_address_t local, remote;
-  u8 is_add = 1;
-  u8 local_set = 0;
-  u8 remote_set = 0;
-  u8 grp_set = 0;
-  u8 ipv4_set = 0;
-  u8 ipv6_set = 0;
-  u8 l3_mode = 0;
-  u32 encap_fib_index = 0;
-  u32 mcast_sw_if_index = ~0;
-  u32 decap_next_index = GENEVE_INPUT_NEXT_L2_INPUT;
-  u32 vni = 0;
-  u32 tmp;
-  int rv;
-  vnet_geneve_add_del_tunnel_args_t _a, *a = &_a;
+  cli_value_t *vlocal = cli_get (ctx, "local"), *vremote = cli_get (ctx, "remote");
+  cli_value_t *vgrp = cli_get (ctx, "group"), *vnext = cli_get (ctx, "decap-next");
+  u32 table_id = cli_u64 (ctx, "encap-vrf-id", 0);
+  int is_ip6 = vlocal->prefix.is_ip6;
+  vnet_geneve_add_del_tunnel_args_t a = {
+    .is_add = !cli_flag (ctx, "del"),
+    .is_ip6 = is_ip6,
+    .mcast_sw_if_index = ~0,
+    .decap_next_index = GENEVE_INPUT_NEXT_L2_INPUT,
+    .vni = cli_u64 (ctx, "vni", 0),
+    .l3_mode = cli_flag (ctx, "l3-mode"),
+  };
   u32 tunnel_sw_if_index;
-  clib_error_t *error = NULL;
+  int rv;
 
-  /* Cant "universally zero init" (={0}) due to GCC bug 53119 */
-  clib_memset (&local, 0, sizeof local);
-  clib_memset (&remote, 0, sizeof remote);
+  if (vgrp)
+    vremote = vgrp;
 
-  /* Get a line of input. */
-  if (!unformat_user (input, unformat_line_input, line_input))
-    return 0;
+  if (vremote->prefix.is_ip6 != is_ip6)
+    return clib_error_return (0, "both IPv4 and IPv6 addresses specified");
 
-  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat (line_input, "del"))
-	{
-	  is_add = 0;
-	}
-      else if (unformat (line_input, "local %U",
-			 unformat_ip4_address, &local.ip4))
-	{
-	  local_set = 1;
-	  ipv4_set = 1;
-	}
-      else if (unformat (line_input, "remote %U",
-			 unformat_ip4_address, &remote.ip4))
-	{
-	  remote_set = 1;
-	  ipv4_set = 1;
-	}
-      else if (unformat (line_input, "local %U",
-			 unformat_ip6_address, &local.ip6))
-	{
-	  local_set = 1;
-	  ipv6_set = 1;
-	}
-      else if (unformat (line_input, "remote %U",
-			 unformat_ip6_address, &remote.ip6))
-	{
-	  remote_set = 1;
-	  ipv6_set = 1;
-	}
-      else if (unformat (line_input, "group %U %U",
-			 unformat_ip4_address, &remote.ip4,
-			 unformat_vnet_sw_interface,
-			 vnet_get_main (), &mcast_sw_if_index))
-	{
-	  grp_set = remote_set = 1;
-	  ipv4_set = 1;
-	}
-      else if (unformat (line_input, "group %U %U",
-			 unformat_ip6_address, &remote.ip6,
-			 unformat_vnet_sw_interface,
-			 vnet_get_main (), &mcast_sw_if_index))
-	{
-	  grp_set = remote_set = 1;
-	  ipv6_set = 1;
-	}
-      else if (unformat (line_input, "encap-vrf-id %d", &tmp))
-	{
-	  encap_fib_index = fib_table_find (fib_ip_proto (ipv6_set), tmp);
-	  if (encap_fib_index == ~0)
-	    {
-	      error =
-		clib_error_return (0, "nonexistent encap-vrf-id %d", tmp);
-	      goto done;
-	    }
-	}
-      else if (unformat (line_input, "decap-next %U", unformat_decap_next,
-			 &decap_next_index, ipv4_set))
-	;
-      else if (unformat (line_input, "vni %d", &vni))
-	{
-	  if (vni >> 24)
-	    {
-	      error = clib_error_return (0, "vni %d out of range", vni);
-	      goto done;
-	    }
-	}
-      else if (unformat (line_input, "l3-mode"))
-	{
-	  l3_mode = 1;
-	}
-      else
-	{
-	  error = clib_error_return (0, "parse error: '%U'",
-				     format_unformat_error, line_input);
-	  goto done;
-	}
-    }
+  geneve_cli_address (vlocal, &a.local);
+  geneve_cli_address (vremote, &a.remote);
 
-  if (local_set == 0)
-    {
-      error = clib_error_return (0, "tunnel local address not specified");
-      goto done;
-    }
+  if (vgrp && !ip46_address_is_multicast (&a.remote))
+    return clib_error_return (0, "tunnel group address not multicast");
 
-  if (remote_set == 0)
-    {
-      error = clib_error_return (0, "tunnel remote address not specified");
-      goto done;
-    }
+  if (vgrp == 0 && ip46_address_is_multicast (&a.remote))
+    return clib_error_return (0, "remote address must be unicast");
 
-  if (grp_set && !ip46_address_is_multicast (&remote))
-    {
-      error = clib_error_return (0, "tunnel group address not multicast");
-      goto done;
-    }
+  if (ip46_address_cmp (&a.local, &a.remote) == 0)
+    return clib_error_return (0, "local and remote addresses are identical");
 
-  if (grp_set == 0 && ip46_address_is_multicast (&remote))
-    {
-      error = clib_error_return (0, "remote address must be unicast");
-      goto done;
-    }
+  if (vgrp)
+    a.mcast_sw_if_index = cli_index (ctx, "mcast-interface");
 
-  if (grp_set && mcast_sw_if_index == ~0)
-    {
-      error = clib_error_return (0, "tunnel nonexistent multicast device");
-      goto done;
-    }
+  a.encap_fib_index = fib_table_find (fib_ip_proto (is_ip6), table_id);
+  if (a.encap_fib_index == ~0)
+    return clib_error_return (0, "nonexistent encap-vrf-id %u", table_id);
 
-  if (ipv4_set && ipv6_set)
-    {
-      error = clib_error_return (0, "both IPv4 and IPv6 addresses specified");
-      goto done;
-    }
+  if (vnext && vnext->range.stop == GENEVE_CLI_DECAP_NEXT_NODE)
+    a.decap_next_index = get_decap_next_for_node (vnext->range.start, !is_ip6);
+  else if (vnext && vnext->range.stop == GENEVE_CLI_DECAP_NEXT_INDEX)
+    a.decap_next_index = vnext->range.start;
 
-  if (ip46_address_cmp (&local, &remote) == 0)
-    {
-      error =
-	clib_error_return (0, "local and remote addresses are identical");
-      goto done;
-    }
-
-  if (decap_next_index == ~0)
-    {
-      error = clib_error_return (0, "next node not found");
-      goto done;
-    }
-
-  if (vni == 0)
-    {
-      error = clib_error_return (0, "vni not specified");
-      goto done;
-    }
-
-  clib_memset (a, 0, sizeof (*a));
-
-  a->is_add = is_add;
-  a->is_ip6 = ipv6_set;
-
-#define _(x) a->x = x;
-  foreach_copy_field;
-#undef _
-
-  rv = vnet_geneve_add_del_tunnel (a, &tunnel_sw_if_index);
+  rv = vnet_geneve_add_del_tunnel (&a, &tunnel_sw_if_index);
 
   switch (rv)
     {
     case 0:
-      if (is_add)
+      if (a.is_add)
 	vlib_cli_output (vm, "%U\n", format_vnet_sw_if_index_name,
 			 vnet_get_main (), tunnel_sw_if_index);
-      break;
+      return 0;
 
     case VNET_API_ERROR_TUNNEL_EXIST:
-      error = clib_error_return (0, "tunnel already exists...");
-      goto done;
+      return clib_error_return (0, "tunnel already exists...");
 
     case VNET_API_ERROR_NO_SUCH_ENTRY:
-      error = clib_error_return (0, "tunnel does not exist...");
-      goto done;
+      return clib_error_return (0, "tunnel does not exist...");
 
     default:
-      error = clib_error_return
-	(0, "vnet_geneve_add_del_tunnel returned %d", rv);
-      goto done;
+      return clib_error_return (0, "vnet_geneve_add_del_tunnel returned %d", rv);
     }
-
-done:
-  unformat_free (line_input);
-
-  return error;
 }
 
 /*?
@@ -865,17 +773,28 @@ done:
  ?*/
 VLIB_CLI_COMMAND (create_geneve_tunnel_command, static) = {
   .path = "create geneve tunnel",
-  .short_help =
-  "create geneve tunnel local <local-vtep-addr>"
-  " {remote <remote-vtep-addr>|group <mcast-vtep-addr> <intf-name>} vni <nn>"
-  " [encap-vrf-id <nn>] [decap-next [l2|node <name>]] [l3-mode] [del]",
-  .function = geneve_add_del_tunnel_command_fn,
+  .short_help = "Create or delete a GENEVE tunnel",
+  .args = CLI_ARGS (
+    CLI_KEYWORD ("local", cli_type_ip_address, .help = "local VTEP address"),
+    CLI_ONEOF ("peer", 0,
+	       CLI_KEYWORD ("remote", cli_type_ip_address, .help = "remote VTEP address"),
+	       CLI_SEQ_LEAD (CLI_KEYWORD ("group", cli_type_ip_address,
+					  .help = "multicast group of the remote VTEPs"),
+			     CLI_VALUE ("mcast-interface", cli_type_sw_interface,
+					.help = "interface of the multicast group"))),
+    CLI_KEYWORD ("vni", cli_type_u32, .min = 1, .max = (1 << 24) - 1,
+		 .help = "GENEVE network identifier"),
+    CLI_OPT_KEYWORD ("encap-vrf-id", cli_type_u32, .help = "table of the tunnel addresses"),
+    CLI_OPT_KEYWORD (
+      "decap-next", cli_type_geneve_decap_next,
+      .help = "next of the decapsulated packets: l2, the default, node <name> or an index"),
+    CLI_FLAG ("l3-mode", .help = "the tunnel carries IP packets, not Ethernet frames"),
+    CLI_FLAG ("del", .help = "delete the tunnel with these parameters")),
+  .handler = geneve_add_del_tunnel_command_fn,
 };
 
 static clib_error_t *
-show_geneve_tunnel_command_fn (vlib_main_t * vm,
-			       unformat_input_t * input,
-			       vlib_cli_command_t * cmd)
+show_geneve_tunnel_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   geneve_main_t *vxm = &geneve_main;
   geneve_tunnel_t *t;
@@ -901,11 +820,10 @@ show_geneve_tunnel_command_fn (vlib_main_t * vm,
  * @cliexend
  ?*/
 VLIB_CLI_COMMAND (show_geneve_tunnel_command, static) = {
-    .path = "show geneve tunnel",
-    .short_help = "show geneve tunnel",
-    .function = show_geneve_tunnel_command_fn,
+  .path = "show geneve tunnel",
+  .short_help = "Show the GENEVE tunnels",
+  .handler = show_geneve_tunnel_command_fn,
 };
-
 
 void
 vnet_int_geneve_bypass_mode (u32 sw_if_index, u8 is_ip6, u8 is_enable)
@@ -918,56 +836,15 @@ vnet_int_geneve_bypass_mode (u32 sw_if_index, u8 is_ip6, u8 is_enable)
 				 sw_if_index, is_enable, 0, 0);
 }
 
+#define GENEVE_CLI_BYPASS_ARGS                                                                     \
+  CLI_ARGS (CLI_VALUE ("interface", cli_type_sw_interface),                                        \
+	    CLI_FLAG ("del", .help = "disable the bypass"))
 
 static clib_error_t *
-set_ip_geneve_bypass (u32 is_ip6,
-		      unformat_input_t * input, vlib_cli_command_t * cmd)
+set_ip4_geneve_bypass (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  unformat_input_t _line_input, *line_input = &_line_input;
-  vnet_main_t *vnm = vnet_get_main ();
-  clib_error_t *error = 0;
-  u32 sw_if_index, is_enable;
-
-  sw_if_index = ~0;
-  is_enable = 1;
-
-  if (!unformat_user (input, unformat_line_input, line_input))
-    return 0;
-
-  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat_user
-	  (line_input, unformat_vnet_sw_interface, vnm, &sw_if_index))
-	;
-      else if (unformat (line_input, "del"))
-	is_enable = 0;
-      else
-	{
-	  error = unformat_parse_error (line_input);
-	  goto done;
-	}
-    }
-
-  if (~0 == sw_if_index)
-    {
-      error = clib_error_return (0, "unknown interface `%U'",
-				 format_unformat_error, line_input);
-      goto done;
-    }
-
-  vnet_int_geneve_bypass_mode (sw_if_index, is_ip6, is_enable);
-
-done:
-  unformat_free (line_input);
-
-  return error;
-}
-
-static clib_error_t *
-set_ip4_geneve_bypass (vlib_main_t * vm,
-		       unformat_input_t * input, vlib_cli_command_t * cmd)
-{
-  return set_ip_geneve_bypass (0, input, cmd);
+  vnet_int_geneve_bypass_mode (cli_index (ctx, "interface"), 0, !cli_flag (ctx, "del"));
+  return 0;
 }
 
 /*?
@@ -1014,15 +891,16 @@ set_ip4_geneve_bypass (vlib_main_t * vm,
 ?*/
 VLIB_CLI_COMMAND (set_interface_ip_geneve_bypass_command, static) = {
   .path = "set interface ip geneve-bypass",
-  .function = set_ip4_geneve_bypass,
-  .short_help = "set interface ip geneve-bypass <interface> [del]",
+  .short_help = "Enable or disable the IPv4 GENEVE bypass of an interface",
+  .args = GENEVE_CLI_BYPASS_ARGS,
+  .handler = set_ip4_geneve_bypass,
 };
 
 static clib_error_t *
-set_ip6_geneve_bypass (vlib_main_t * vm,
-		       unformat_input_t * input, vlib_cli_command_t * cmd)
+set_ip6_geneve_bypass (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  return set_ip_geneve_bypass (1, input, cmd);
+  vnet_int_geneve_bypass_mode (cli_index (ctx, "interface"), 1, !cli_flag (ctx, "del"));
+  return 0;
 }
 
 /*?
@@ -1069,8 +947,9 @@ set_ip6_geneve_bypass (vlib_main_t * vm,
 ?*/
 VLIB_CLI_COMMAND (set_interface_ip6_geneve_bypass_command, static) = {
   .path = "set interface ip6 geneve-bypass",
-  .function = set_ip6_geneve_bypass,
-  .short_help = "set interface ip6 geneve-bypass <interface> [del]",
+  .short_help = "Enable or disable the IPv6 GENEVE bypass of an interface",
+  .args = GENEVE_CLI_BYPASS_ARGS,
+  .handler = set_ip6_geneve_bypass,
 };
 
 clib_error_t *
