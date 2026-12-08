@@ -5176,6 +5176,124 @@ session_test_ct_stale_peer (vlib_main_t *vm, unformat_input_t *input)
   return 0;
 }
 
+static volatile u32 ct_hc_n_rx, ct_hc_n_tx;
+
+static int
+ct_hc_rx_cb (session_t *s)
+{
+  ct_hc_n_rx += 1;
+  return 0;
+}
+
+static int
+ct_hc_tx_cb (session_t *s)
+{
+  ct_hc_n_tx += 1;
+  return 0;
+}
+
+/*
+ * A ct peer that shuts down its tx leaves this side transport closing, as a tcp FIN does. This
+ * side must still be able to send, so the peer is notified of its data, and learn when the peer
+ * frees fifo space
+ */
+static int
+session_test_ct_half_close (vlib_main_t *vm, unformat_input_t *input)
+{
+  session_endpoint_cfg_t sep = SESSION_ENDPOINT_CFG_NULL;
+  session_cb_vft_t cbs = placeholder_session_cbs;
+  u64 options[APP_OPTIONS_N_OPTIONS] = { 0 };
+  u32 server_index, client_index, tries = 0, size;
+  session_handle_t cs_handle, ss_handle;
+  u8 *data __clib_vec_auto_free = 0;
+  transport_send_params_t sp = {};
+  ct_connection_t *cct;
+  session_t *cs, *ss;
+  int rv;
+
+  /* The test calls into ct sessions from main, so they must be on main too */
+  if (vlib_num_workers ())
+    {
+      vlib_cli_output (vm, "ct half close test needs no workers, skipping");
+      return 0;
+    }
+
+  ct_hc_n_rx = ct_hc_n_tx = 0;
+  cbs.session_connected_callback = ct_sp_connected_cb;
+  cbs.session_accept_callback = ct_sp_accept_cb;
+  cbs.session_disconnect_callback = ct_sp_disconnect_cb;
+  cbs.session_reset_callback = ct_sp_disconnect_cb;
+  cbs.session_cleanup_callback = ct_sp_cleanup_cb;
+  cbs.builtin_app_rx_callback = ct_hc_rx_cb;
+  cbs.builtin_app_tx_callback = ct_hc_tx_cb;
+
+  options[APP_OPTIONS_FLAGS] = APP_OPTIONS_FLAGS_IS_BUILTIN | APP_OPTIONS_FLAGS_USE_LOCAL_SCOPE;
+  vnet_app_attach_args_t attach = { .api_client_index = ~0,
+				    .options = options,
+				    .session_cb_vft = &cbs,
+				    .name = format (0, "session_test_ct_hc_server") };
+  rv = vnet_application_attach (&attach);
+  vec_free (attach.name);
+  SESSION_TEST (!rv, "server attached: %d", rv);
+  server_index = attach.app_index;
+
+  sep.is_ip4 = 1;
+  sep.ip.ip4.as_u32 = clib_host_to_net_u32 (0x7f000001);
+  sep.port = clib_host_to_net_u16 (1237);
+  sep.transport_proto = TRANSPORT_PROTO_TCP;
+  vnet_listen_args_t listen = { .sep_ext = sep, .app_index = server_index };
+  rv = vnet_listen (&listen);
+  SESSION_TEST (!rv, "server listening: %d", rv);
+
+  attach.name = format (0, "session_test_ct_hc_client");
+  rv = vnet_application_attach (&attach);
+  vec_free (attach.name);
+  SESSION_TEST (!rv, "client attached: %d", rv);
+  client_index = attach.app_index;
+
+  vnet_connect_args_t connect = { .sep_ext = sep, .app_index = client_index };
+  rv = ct_sp_connect (vm, &connect);
+  SESSION_TEST (!rv, "connect: %U", format_session_error, rv);
+  cs_handle = ct_sp_client_sh;
+  ss_handle = ct_sp_server_sh;
+
+  /* The client shuts down its tx and the server is told, as if it got a FIN */
+  ct_sp_closed_sh = SESSION_INVALID_HANDLE;
+  vnet_shutdown_args_t shutdown = { .handle = cs_handle, .app_index = client_index };
+  rv = vnet_shutdown_session (&shutdown);
+  SESSION_TEST (!rv, "client shut down: %d", rv);
+  while (ct_sp_closed_sh != ss_handle && ++tries < 100)
+    ct_sp_run (vm);
+  ss = session_get_from_handle (ss_handle);
+  SESSION_TEST (ct_sp_closed_sh == ss_handle &&
+		  ss->session_state == SESSION_STATE_TRANSPORT_CLOSING,
+		"server should be told of the shutdown: state %u", ss->session_state);
+
+  /* The server replies with a fifo full of data and asks to be told of space, e.g., for EPOLLOUT */
+  size = svm_fifo_size (ss->tx_fifo);
+  vec_validate (data, size - 1);
+  SESSION_TEST ((svm_fifo_enqueue (ss->tx_fifo, size, data) == size), "server fifo filled");
+  svm_fifo_add_want_deq_ntf (ss->tx_fifo, SVM_FIFO_WANT_DEQ_NOTIF_IF_FULL);
+  transport_custom_tx (TRANSPORT_PROTO_CT, ss, &sp);
+  tries = 0;
+  while (!ct_hc_n_rx && ++tries < 10)
+    ct_sp_run (vm);
+  SESSION_TEST ((ct_hc_n_rx == 1), "client should be told of the server's data: %u", ct_hc_n_rx);
+
+  /* The client reads the data and its dequeue from the full fifo tells the server */
+  cs = session_get_from_handle (cs_handle);
+  cct = (ct_connection_t *) session_get_transport (cs);
+  svm_fifo_dequeue_drop (cct->client_rx_fifo, size);
+  transport_app_rx_evt (TRANSPORT_PROTO_CT, cs->connection_index, cs->thread_index);
+  tries = 0;
+  while (!ct_hc_n_tx && ++tries < 10)
+    ct_sp_run (vm);
+  SESSION_TEST ((ct_hc_n_tx == 1), "server should be told of the freed space: %u", ct_hc_n_tx);
+
+  ct_accept_error_detach (server_index, client_index);
+  return 0;
+}
+
 static volatile int session_test_ctr_connected;
 static volatile session_error_t session_test_ctr_err;
 static vnet_connect_args_t session_test_ctr_connect;
@@ -5528,6 +5646,8 @@ session_test (vlib_main_t * vm,
 	res = session_test_ct_alloc_retry (vm, input);
       else if (unformat (input, "ct-stale-peer"))
 	res = session_test_ct_stale_peer (vm, input);
+      else if (unformat (input, "ct-half-close"))
+	res = session_test_ct_half_close (vm, input);
       else if (unformat (input, "ct-refuse-closed"))
 	res = session_test_ct_refuse_closed (vm, input);
       else if (unformat (input, "detached-sms"))
@@ -5571,6 +5691,8 @@ session_test (vlib_main_t * vm,
 	  if ((res = session_test_ct_deq_ntf (vm, input)))
 	    goto done;
 	  if ((res = session_test_ct_stale_peer (vm, input)))
+	    goto done;
+	  if ((res = session_test_ct_half_close (vm, input)))
 	    goto done;
 	  if ((res = session_test_ct_self_connect (vm, input)))
 	    goto done;
