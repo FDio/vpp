@@ -206,6 +206,14 @@ class TestPgApi(VppTestCase):
                 create(interface_id=20, mode=5)
         self.assertNotIn("pg20", self.vapi.cli("show interface"))
 
+    def test_pg_coalesce_not_pg(self):
+        """coalesce is rejected on an interface which is not pg"""
+        lo = self.vapi.create_loopback()
+        with self.vapi.assert_negative_api_retval():
+            self.vapi.pg_interface_enable_disable_coalesce(
+                sw_if_index=lo.sw_if_index, coalesce_enabled=1
+            )
+
 
 if __name__ == "__main__":
     unittest.main(testRunner=VppTestRunner)
