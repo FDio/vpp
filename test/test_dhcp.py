@@ -1789,5 +1789,91 @@ class TestDHCP(VppTestCase):
         )
 
 
+@tag_run_solo
+@unittest.skipIf("dhcp" in config.excluded_plugins, "Exclude DHCP plugin tests")
+class TestDHCPClientWorker(VppTestCase):
+    """DHCP Client with a worker thread"""
+
+    vpp_worker_count = 1
+
+    def setUp(self):
+        super(TestDHCPClientWorker, self).setUp()
+        self.create_pg_interfaces(range(1))
+        self.pg0.admin_up()
+
+    def tearDown(self):
+        self.pg0.admin_down()
+        super(TestDHCPClientWorker, self).tearDown()
+
+    def msg_type(self, pkt):
+        for o in pkt[DHCP].options:
+            if isinstance(o, tuple) and o[0] == "message-type":
+                return DHCPTypes[o[1]]
+
+    def reply(self, msg_type, options=[]):
+        return (
+            Ether(dst=self.pg0.local_mac, src=self.pg0.remote_mac)
+            / IP(src=self.pg0.remote_ip4, dst="255.255.255.255")
+            / UDP(sport=DHCP4_SERVER_PORT, dport=DHCP4_CLIENT_PORT)
+            / BOOTP(
+                op=1, yiaddr=self.pg0.local_ip4, chaddr=mac_pton(self.pg0.local_mac)
+            )
+            / DHCP(
+                options=[("message-type", msg_type)]
+                + options
+                + [("server_id", self.pg0.remote_ip4), "end"]
+            )
+        )
+
+    def send(self, pkts):
+        self.pg0.add_stream(pkts, worker=0)
+        self.pg_enable_capture(self.pg_interfaces)
+        self.pg_start()
+
+    def request(self):
+        self.pg_enable_capture(self.pg_interfaces)
+        self.client = VppDHCPClient(self, self.pg0.sw_if_index, "universal-dp")
+        self.client.add_vpp_config()
+        rx = self.pg0.get_capture(1)
+        self.assertEqual(self.msg_type(rx[0]), "discover")
+
+        self.send(self.reply("offer"))
+        rx = self.pg0.get_capture(1)
+        self.assertEqual(self.msg_type(rx[0]), "request")
+
+    def test_dhcp_client_nak(self):
+        """DHCP Client NAK received on a worker"""
+
+        self.request()
+        self.send(self.reply("nak"))
+
+        rx = self.pg0.get_capture(1)
+        self.assertEqual(self.msg_type(rx[0]), "discover")
+        self.assertEqual(self.client.get_vpp_dump().lease.state, 0)
+
+        self.client.remove_vpp_config()
+
+    def test_dhcp_client_nak_ack(self):
+        """DHCP Client NAK and ACK in one frame"""
+
+        self.request()
+        ack = self.reply(
+            "ack",
+            [
+                ("subnet_mask", "255.255.255.0"),
+                ("router", self.pg0.remote_ip4),
+                ("lease_time", 43200),
+            ],
+        )
+        self.send([self.reply("nak"), ack])
+
+        rx = self.pg0.get_capture(1)
+        self.assertEqual(rx[0][ARP].pdst, self.pg0.remote_ip4)
+        self.assertEqual(self.client.get_vpp_dump().lease.state, 2)
+        self.assertTrue(find_route(self, self.pg0.local_ip4, 32))
+
+        self.client.remove_vpp_config()
+
+
 if __name__ == "__main__":
     unittest.main(testRunner=VppTestRunner)

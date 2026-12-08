@@ -251,6 +251,26 @@ dhcp_client_reset (dhcp_client_main_t * dcm, dhcp_client_t * c)
   vec_free (c->domain_server_address);
 }
 
+static void
+dhcp_client_nak_callback (u32 *cindex)
+{
+  dhcp_client_main_t *dcm = &dhcp_client_main;
+  dhcp_client_t *c;
+
+  if (pool_is_free_index (dcm->clients, *cindex))
+    return;
+
+  c = pool_elt_at_index (dcm->clients, *cindex);
+
+  /* an ACK may have got here first */
+  if (c->state == DHCP_BOUND && c->retry_count == 0)
+    return;
+
+  dhcp_client_reset (dcm, c);
+  vlib_process_signal_event (dcm->vlib_main, dhcp_client_process_node.index,
+			     EVENT_DHCP_CLIENT_WAKEUP, *cindex);
+}
+
 /*
  * dhcp_client_for_us - server-to-client callback.
  * Called from proxy_node.c:dhcp_proxy_to_client_input().
@@ -398,11 +418,11 @@ dhcp_client_for_us (u32 bi, vlib_buffer_t * b,
     case DHCP_REQUEST:
       if (dhcp_message_type == DHCP_PACKET_NAK)
 	{
+	  u32 cindex = c - dcm->clients;
+
 	  vlib_node_increment_counter (vm, dhcp_client_process_node.index,
 				       DHCP_STAT_NAK, 1);
-	  /* Probably never happens in bound state, but anyhow...
-	     Wipe out any memory of the address we had... */
-	  dhcp_client_reset (dcm, c);
+	  vlib_rpc_call_main_thread (dhcp_client_nak_callback, (u8 *) &cindex, sizeof (cindex));
 	  break;
 	}
 
