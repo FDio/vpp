@@ -803,7 +803,7 @@ show_pg_if_cmd_fn (vlib_main_t *vm, unformat_input_t *input,
 		   pid.hw_if_index);
   vlib_cli_output (vm, "  id: %d", pid.id);
   vlib_cli_output (vm, "  mode: %U", format_pg_interface_mode, pid.mode);
-  if ((pid.mode & PG_MODE_ETHERNET) == PG_MODE_ETHERNET)
+  if (pid.mode == PG_MODE_ETHERNET)
     vlib_cli_output (vm, "  hw-addr: %U", format_ethernet_address,
 		     pid.hw_addr.bytes);
   vlib_cli_output (vm, "  csum_offload_enabled: %d", pid.csum_offload_enabled);
