@@ -8,6 +8,8 @@ from scapy.layers.inet import IP, UDP, TCP
 from scapy.layers.inet6 import IPv6
 
 from framework import VppTestCase
+from vpp_ip_route import VppIpMRoute, VppMRoutePath
+from vpp_papi import VppEnum
 from asfframework import VppTestRunner
 
 
@@ -191,6 +193,84 @@ class TestPgDelete(VppTestCase):
         self.vapi.cli("packet-generator enable-stream s11")
         self.virtual_sleep(0.1)
         self.assertRegex(self.vapi.cli("show interface pg11"), r"rx packets\s+5")
+
+
+class TestPgMacFilter(VppTestCase):
+    """PG MAC Filter"""
+
+    def setUp(self):
+        super().setUp()
+        self.create_pg_interfaces(range(3))
+        for i in self.pg_interfaces:
+            i.admin_up()
+        self.vapi.cli("packet-generator mac-filter pg0 on")
+
+    def tearDown(self):
+        self.vapi.cli("packet-generator mac-filter pg0 off")
+        for i in self.pg_interfaces:
+            i.admin_down()
+        super().tearDown()
+
+    def l2_pkt(self, dst):
+        return (
+            Ether(dst=dst, src=self.pg0.remote_mac)
+            / IP(src="10.0.0.1", dst="10.0.0.2")
+            / UDP(sport=1234, dport=1234)
+            / Raw(b"\xa5" * 64)
+        )
+
+    def test_pg_mac_filter_l2(self):
+        """unicast and broadcast pass, a group nobody joined does not"""
+        for i in (self.pg0, self.pg1):
+            self.vapi.sw_interface_set_l2_bridge(rx_sw_if_index=i.sw_if_index, bd_id=1)
+        for dst in ("02:00:00:00:00:99", "ff:ff:ff:ff:ff:ff"):
+            self.send_and_expect(self.pg0, self.l2_pkt(dst) * 5, self.pg1)
+        self.send_and_assert_no_replies(
+            self.pg0, self.l2_pkt("01:00:5e:01:01:09") * 5, remark="filtered"
+        )
+        for i in (self.pg0, self.pg1):
+            self.vapi.sw_interface_set_l2_bridge(
+                rx_sw_if_index=i.sw_if_index, bd_id=1, enable=0
+            )
+
+    def test_pg_mac_filter_joined(self):
+        """the group of an mroute accepted on the interface passes"""
+        for i in (self.pg0, self.pg1):
+            i.config_ip4()
+        route = VppIpMRoute(
+            self,
+            "0.0.0.0",
+            "232.1.1.1",
+            32,
+            VppEnum.vl_api_mfib_entry_flags_t.MFIB_API_ENTRY_FLAG_NONE,
+            [
+                VppMRoutePath(
+                    self.pg0.sw_if_index,
+                    VppEnum.vl_api_mfib_itf_flags_t.MFIB_API_ITF_FLAG_ACCEPT,
+                ),
+                VppMRoutePath(
+                    self.pg1.sw_if_index,
+                    VppEnum.vl_api_mfib_itf_flags_t.MFIB_API_ITF_FLAG_FORWARD,
+                ),
+            ],
+        )
+        route.add_vpp_config()
+        p = (
+            Ether(dst="01:00:5e:01:01:01", src=self.pg0.remote_mac)
+            / IP(src="1.1.1.1", dst="232.1.1.1")
+            / UDP(sport=1234, dport=1234)
+            / Raw(b"\xa5" * 64)
+        )
+        self.send_and_expect(self.pg0, p * 5, self.pg1)
+        route.remove_vpp_config()
+        for i in (self.pg0, self.pg1):
+            i.unconfig_ip4()
+
+    def test_pg_mac_filter_not_pg(self):
+        """the filter is only for pg interfaces"""
+        lo = self.vapi.create_loopback()
+        r = self.vapi.cli_return_response("packet-generator mac-filter loop0 on")
+        self.assertNotEqual(r.retval, 0)
 
 
 class TestPgApi(VppTestCase):

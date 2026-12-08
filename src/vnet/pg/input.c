@@ -1873,8 +1873,8 @@ VLIB_NODE_FN (pg_input_mac_filter) (vlib_main_t * vm,
   while (n_left)
     {
       const ethernet_header_t *eth;
+      mac_address_t in, *allowed;
       pg_interface_t *pi;
-      mac_address_t in;
 
       pi = pool_elt_at_index (
 	pg->interfaces,
@@ -1883,22 +1883,19 @@ VLIB_NODE_FN (pg_input_mac_filter) (vlib_main_t * vm,
 
       mac_address_from_bytes (&in, eth->dst_address);
 
-      if (PREDICT_FALSE (ethernet_address_cast (in.bytes)))
+      /* like a NIC, drop only the multicast which nobody joined */
+      if (PREDICT_FALSE (ethernet_address_cast (in.bytes)) &&
+	  ethernet_address_is_broadcast (in.bytes) == 0)
 	{
-	  mac_address_t *allowed;
-
-	  if (0 != vec_len (pi->allowed_mcast_macs))
-	    {
-	      vec_foreach (allowed, pi->allowed_mcast_macs)
+	  vec_foreach (allowed, pi->allowed_mcast_macs)
+	    if (mac_address_equal (allowed, &in))
 	      {
-		if (0 != mac_address_cmp (allowed, &in))
-		  break;
-	      }
-
-	      if (vec_is_member (allowed, pi->allowed_mcast_macs))
 		vnet_feature_next_u16 (&next[0], b[0]);
-	    }
+		break;
+	      }
 	}
+      else
+	vnet_feature_next_u16 (&next[0], b[0]);
 
       b += 1;
       next += 1;
@@ -1929,6 +1926,8 @@ pg_input_mac_filter_cfg (vlib_main_t * vm,
 			 unformat_input_t * input, vlib_cli_command_t * cmd)
 {
   unformat_input_t _line_input, *line_input = &_line_input;
+  vnet_main_t *vnm = vnet_get_main ();
+  clib_error_t *error;
   u32 sw_if_index = ~0;
   int is_enable = 1;
 
@@ -1937,23 +1936,25 @@ pg_input_mac_filter_cfg (vlib_main_t * vm,
 
   while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
     {
-      if (unformat (line_input, "%U",
-		    unformat_vnet_sw_interface,
-		    vnet_get_main (), &sw_if_index))
+      if (unformat (line_input, "%U", unformat_vnet_sw_interface, vnm, &sw_if_index))
 	;
       else if (unformat (line_input, "%U",
 			 unformat_vlib_enable_disable, &is_enable))
 	;
       else
 	{
+	  error = clib_error_create ("unknown input `%U'", format_unformat_error, line_input);
 	  unformat_free (line_input);
-	  return clib_error_create ("unknown input `%U'", format_unformat_error, line_input);
+	  return error;
 	}
     }
   unformat_free (line_input);
 
   if (~0 == sw_if_index)
     return clib_error_create ("specify interface");
+
+  if (vnet_get_sup_hw_interface (vnm, sw_if_index)->dev_class_index != pg_dev_class.index)
+    return clib_error_create ("not a packet-generator interface");
 
   vnet_feature_enable_disable ("device-input",
 			       "pg-input-mac-filter",
