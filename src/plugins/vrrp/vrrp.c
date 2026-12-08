@@ -22,6 +22,10 @@
 
 #include <vpp/app/version.h>
 
+VLIB_REGISTER_LOG_CLASS (vrrp_log) = {
+  .class_name = "vrrp",
+};
+
 vrrp_main_t vrrp_main;
 
 static const mac_address_t ipv4_vmac = {
@@ -72,8 +76,7 @@ vrrp_incr_err_counter (vrrp_err_counter_t err_type)
 {
   if (err_type >= VRRP_ERR_COUNTER_MAX)
     {
-      clib_warning ("Attempt to increse error counter of unknown type %u",
-		    err_type);
+      vrrp_log_err ("Attempt to increase error counter of unknown type %u", err_type);
       return;
     }
   vlib_increment_simple_counter (&vrrp_errs[err_type],
@@ -127,8 +130,7 @@ vrrp_incr_stat_counter (vrrp_stat_counter_t stat_type, u32 stat_index)
 {
   if (stat_type >= VRRP_STAT_COUNTER_MAX)
     {
-      clib_warning ("Attempt to increse stat counter of unknown type %u",
-		    stat_type);
+      vrrp_log_err ("Attempt to increase stat counter of unknown type %u", stat_type);
       return;
     }
   vlib_increment_simple_counter (
@@ -220,10 +222,9 @@ vrrp_vr_transition_vmac (vrrp_vr_t * vr, vrrp_vr_state_t new_state)
   /* enable only if current master vrs is 0, disable only if 0 or 1 */
   if ((enable && !n_master_vrs) || (!enable && (n_master_vrs < 2)))
     {
-      clib_warning ("%s virtual MAC address %U on hardware interface %u",
-		    (enable) ? "Adding" : "Deleting",
-		    format_ethernet_address, vr->runtime.mac.bytes,
-		    hw->hw_if_index);
+      vrrp_log_info ("%s virtual MAC address %U on hardware interface %u",
+		     (enable) ? "Adding" : "Deleting", format_ethernet_address,
+		     vr->runtime.mac.bytes, hw->hw_if_index);
 
       error = vnet_hw_interface_add_del_mac_address
 	(vnm, hw->hw_if_index, vr->runtime.mac.bytes, enable);
@@ -337,8 +338,8 @@ vrrp_vr_transition_addrs (vrrp_vr_t * vr, vrrp_vr_state_t new_state)
 
   is_del = (new_state != VRRP_VR_STATE_MASTER);
 
-  clib_warning ("%s VR addresses on sw_if_index %u",
-		(is_del) ? "Deleting" : "Adding", vr->config.sw_if_index);
+  vrrp_log_info ("%s VR addresses on sw_if_index %u", (is_del) ? "Deleting" : "Adding",
+		 vr->config.sw_if_index);
 
   vec_foreach (vr_addr, vr->config.vr_addrs)
   {
@@ -378,8 +379,8 @@ void
 vrrp_vr_transition (vrrp_vr_t * vr, vrrp_vr_state_t new_state, void *data)
 {
 
-  clib_warning ("VR %U transitioning to %U", format_vrrp_vr_key, vr,
-		format_vrrp_vr_state, new_state);
+  vrrp_log_notice ("VR %U transitioning to %U", format_vrrp_vr_key, vr, format_vrrp_vr_state,
+		   new_state);
 
   /* Don't do anything if transitioning to the state VR is already in.
    * This should never happen, just covering our bases.
@@ -745,18 +746,18 @@ vrrp_vr_update (index_t *vrrp_index, vrrp_vr_config_t *vr_conf)
   if (vr_conf->vr_id != key.vr_id || vr_conf->sw_if_index != key.sw_if_index ||
       !!(vr_conf->flags & VRRP_VR_IPV6) != key.is_ipv6)
     {
-      clib_warning ("Attempt to change VR ID, IP version or interface index "
-		    "for VRRP instance with index %u",
-		    index);
+      vrrp_log_debug ("Attempt to change VR ID, IP version or interface index "
+		      "for VRRP instance with index %u",
+		      index);
       return VNET_API_ERROR_INVALID_ARGUMENT;
     }
 
   /* were IPvX addresses included ? */
   if (!vec_len (vr_conf->vr_addrs))
     {
-      clib_warning ("Conf of VR %u for IPv%d on sw_if_index %u "
-		    " does not contain IP addresses",
-		    key.vr_id, key.is_ipv6 ? 6 : 4, key.sw_if_index);
+      vrrp_log_debug ("Conf of VR %u for IPv%d on sw_if_index %u "
+		      " does not contain IP addresses",
+		      key.vr_id, key.is_ipv6 ? 6 : 4, key.sw_if_index);
       return VNET_API_ERROR_INVALID_SRC_ADDRESS;
     }
 
@@ -886,17 +887,17 @@ vrrp_vr_add_del (u8 is_add, vrrp_vr_config_t *vr_conf, index_t *ret_index)
       /* does a VR matching this key already exist ? */
       if (p)
 	{
-	  clib_warning ("VR %u for IPv%d already exists on sw_if_index %u",
-			key.vr_id, (key.is_ipv6) ? 6 : 4, key.sw_if_index);
+	  vrrp_log_debug ("VR %u for IPv%d already exists on sw_if_index %u", key.vr_id,
+			  (key.is_ipv6) ? 6 : 4, key.sw_if_index);
 	  return VNET_API_ERROR_ENTRY_ALREADY_EXISTS;
 	}
 
       /* were IPvX addresses included ? */
       if (!vec_len (vr_conf->vr_addrs))
 	{
-	  clib_warning ("Conf of VR %u for IPv%d on sw_if_index %u "
-			" does not contain IP addresses",
-			key.vr_id, (key.is_ipv6) ? 6 : 4, key.sw_if_index);
+	  vrrp_log_debug ("Conf of VR %u for IPv%d on sw_if_index %u "
+			  " does not contain IP addresses",
+			  key.vr_id, (key.is_ipv6) ? 6 : 4, key.sw_if_index);
 	  return VNET_API_ERROR_INVALID_SRC_ADDRESS;
 	}
 
@@ -939,8 +940,8 @@ vrrp_vr_add_del (u8 is_add, vrrp_vr_config_t *vr_conf, index_t *ret_index)
     {
       if (!p)
 	{
-	  clib_warning ("No VR %u for IPv%d exists on sw_if_index %u",
-			key.vr_id, (key.is_ipv6) ? 6 : 4, key.sw_if_index);
+	  vrrp_log_debug ("No VR %u for IPv%d exists on sw_if_index %u", key.vr_id,
+			  (key.is_ipv6) ? 6 : 4, key.sw_if_index);
 	  return VNET_API_ERROR_NO_SUCH_ENTRY;
 	}
 
@@ -973,16 +974,14 @@ vrrp_vr_start_stop (u8 is_start, vrrp_vr_key_t * vr_key)
     case VRRP_VR_STATE_INIT:
       if (!is_start)
 	{
-	  clib_warning ("Attempting to stop already stopped VR (%U)",
-			format_vrrp_vr_key, vr);
+	  vrrp_log_debug ("Attempting to stop already stopped VR (%U)", format_vrrp_vr_key, vr);
 	  return 0;
 	}
       break;
     default:
       if (is_start)
 	{
-	  clib_warning ("Attempting to start already started VR (%U)",
-			format_vrrp_vr_key, vr);
+	  vrrp_log_debug ("Attempting to start already started VR (%U)", format_vrrp_vr_key, vr);
 	  return 0;
 	}
       break;
@@ -992,7 +991,7 @@ vrrp_vr_start_stop (u8 is_start, vrrp_vr_key_t * vr_key)
     {
       if (vrrp_vr_is_unicast (vr) && vec_len (vr->config.peer_addrs) == 0)
 	{
-	  clib_warning ("Cannot start unicast VR without peers");
+	  vrrp_log_debug ("Cannot start unicast VR without peers");
 	  return VNET_API_ERROR_INIT_FAILED;
 	}
 
@@ -1001,8 +1000,7 @@ vrrp_vr_start_stop (u8 is_start, vrrp_vr_key_t * vr_key)
       if (!vrrp_intf_is_up (vr->config.sw_if_index, vrrp_vr_is_ipv6 (vr),
 			    NULL))
 	{
-	  clib_warning ("VRRP VR started on down interface (%U)",
-			format_vrrp_vr_key, vr);
+	  vrrp_log_notice ("VRRP VR started on down interface (%U)", format_vrrp_vr_key, vr);
 	  vrrp_vr_transition (vr, VRRP_VR_STATE_INTF_DOWN, NULL);
 	}
       else if (vrrp_vr_is_owner (vr))
@@ -1017,7 +1015,7 @@ vrrp_vr_start_stop (u8 is_start, vrrp_vr_key_t * vr_key)
       vrrp_vr_transition (vr, VRRP_VR_STATE_INIT, NULL);
     }
 
-  clib_warning ("%wd VRs configured, %d VRs running", pool_elts (vmp->vrs), vmp->n_vrs_started);
+  vrrp_log_info ("%wd VRs configured, %d VRs running", pool_elts (vmp->vrs), vmp->n_vrs_started);
 
   return 0;
 }
@@ -1027,19 +1025,19 @@ vrrp_vr_set_peers_validate (vrrp_vr_t * vr, ip46_address_t * peers)
 {
   if (!vrrp_vr_is_unicast (vr))
     {
-      clib_warning ("Peers can only be set on a unicast VR");
+      vrrp_log_debug ("Peers can only be set on a unicast VR");
       return VNET_API_ERROR_INVALID_ARGUMENT;
     }
 
   if (vr->runtime.state != VRRP_VR_STATE_INIT)
     {
-      clib_warning ("Cannot set peers on a running VR");
+      vrrp_log_debug ("Cannot set peers on a running VR");
       return VNET_API_ERROR_RSRC_IN_USE;
     }
 
   if (vec_len (peers) == 0)
     {
-      clib_warning ("No peer addresses provided");
+      vrrp_log_debug ("No peer addresses provided");
       return VNET_API_ERROR_INVALID_DST_ADDRESS;
     }
 
@@ -1190,9 +1188,8 @@ vrrp_vr_tracking_ifs_compute (vrrp_vr_t * vr, vrrp_intf_update_t * pending)
 
   if (total_priority != vr->tracking.interfaces_dec)
     {
-      clib_warning ("VR %U interface track adjustment change from %u to %u",
-		    format_vrrp_vr_key, vr, vr->tracking.interfaces_dec,
-		    total_priority);
+      vrrp_log_info ("VR %U interface track adjustment change from %u to %u", format_vrrp_vr_key,
+		     vr, vr->tracking.interfaces_dec, total_priority);
       vr->tracking.interfaces_dec = total_priority;
     }
 }

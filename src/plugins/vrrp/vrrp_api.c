@@ -85,17 +85,17 @@ vl_api_vrrp_vr_update_t_handler (vl_api_vrrp_vr_update_t *mp)
 
   if (vr_conf.priority == 0)
     {
-      clib_warning ("VR priority must be > 0");
+      vrrp_log_debug ("VR priority must be > 0");
       rv = VNET_API_ERROR_INVALID_VALUE;
     }
   else if (vr_conf.adv_interval == 0)
     {
-      clib_warning ("VR advertisement interval must be > 0");
+      vrrp_log_debug ("VR advertisement interval must be > 0");
       rv = VNET_API_ERROR_INVALID_VALUE;
     }
   else if (vr_conf.vr_id == 0)
     {
-      clib_warning ("VR ID must be > 0");
+      vrrp_log_debug ("VR ID must be > 0");
       rv = VNET_API_ERROR_INVALID_VALUE;
     }
   else
@@ -191,17 +191,17 @@ vl_api_vrrp_vr_add_del_t_handler (vl_api_vrrp_vr_add_del_t * mp)
 
   if (vr_conf.priority == 0)
     {
-      clib_warning ("VR priority must be > 0");
+      vrrp_log_debug ("VR priority must be > 0");
       rv = VNET_API_ERROR_INVALID_VALUE;
     }
   else if (vr_conf.adv_interval == 0)
     {
-      clib_warning ("VR advertisement interval must be > 0");
+      vrrp_log_debug ("VR advertisement interval must be > 0");
       rv = VNET_API_ERROR_INVALID_VALUE;
     }
   else if (vr_conf.vr_id == 0)
     {
-      clib_warning ("VR ID must be > 0");
+      vrrp_log_debug ("VR ID must be > 0");
       rv = VNET_API_ERROR_INVALID_VALUE;
     }
   else
