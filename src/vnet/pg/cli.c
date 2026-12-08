@@ -647,13 +647,12 @@ create_pg_if_cmd_fn (vlib_main_t * vm,
 
   args.if_id = ~0;
   args.flags = 0;
-  args.rv = -1;
   args.hw_addr_set = 0;
   args.gso_size = 0;
   args.mode = PG_MODE_ETHERNET;
 
   if (!unformat_user (input, unformat_line_input, line_input))
-    return 0;
+    return clib_error_create ("missing pg<id>");
 
   while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
     {
@@ -687,6 +686,12 @@ create_pg_if_cmd_fn (vlib_main_t * vm,
 				     format_unformat_error, line_input);
 	  goto done;
 	}
+    }
+
+  if (args.if_id == ~0)
+    {
+      error = clib_error_create ("missing pg<id>");
+      goto done;
     }
 
   pg_interface_add_or_get (pg, &args);

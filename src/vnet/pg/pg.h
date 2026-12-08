@@ -353,7 +353,6 @@ typedef struct
   u32 gso_size;
   mac_address_t hw_addr;
   u8 hw_addr_set;
-  int rv;
 } pg_interface_args_t;
 
 typedef struct

@@ -110,7 +110,7 @@ vl_api_pg_create_interface_v3_t_handler (vl_api_pg_create_interface_v3_t *mp)
   pg_if_id = pg_interface_add_or_get (pg, &args);
   sw_if_index = pool_elt_at_index (pg->interfaces, pg_if_id)->sw_if_index;
 
-  rv = args.rv;
+  rv = 0;
 done:
   REPLY_MACRO2_END (VL_API_PG_CREATE_INTERFACE_V3_REPLY, ({ rmp->sw_if_index = sw_if_index; }));
 }
