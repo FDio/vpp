@@ -763,35 +763,15 @@ static const cli_choice_t perfmon_type_choices[] = {
 static clib_error_t *
 perfmon_start_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  perfmon_main_t *pm = &perfmon_main;
   perfmon_bundle_t *b = uword_to_pointer (cli_get (ctx, "bundle")->u64, perfmon_bundle_t *);
   perfmon_bundle_type_t bundle_type = PERFMON_BUNDLE_TYPE_UNKNOWN;
   cli_value_t *v = cli_get (ctx, "type");
-
-  if (pm->is_running)
-    return clib_error_return (0, "please stop first");
 
   /* a type the bundle does not have counts as not given */
   if (v && (b->type_flags & 1 << v->index))
     bundle_type = v->index;
 
-  /* if there is more than one valid mode */
-  if (count_set_bits (b->type_flags) > 1)
-    {
-      /* what did the user indicate */
-      if (!bundle_type)
-	return clib_error_return (0, "please specify a valid type");
-    }
-  /* otherwise just use the default  */
-  else if (!bundle_type)
-    {
-      bundle_type =
-	(perfmon_bundle_type_t) count_trailing_zeros (b->type_flags);
-    }
-
-  b->active_type = bundle_type;
-
-  return perfmon_start (vm, b);
+  return perfmon_start_bundle (vm, b, bundle_type);
 }
 
 VLIB_CLI_COMMAND (perfmon_start_command, static) = {
