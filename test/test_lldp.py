@@ -1,5 +1,6 @@
 from asfframework import VppTestRunner
 from framework import VppTestCase
+from vpp_yaml_testcase import VppYamlTestCase
 import unittest
 from struct import pack
 from config import config
@@ -472,6 +473,44 @@ class TestLldpDump(VppTestCase):
         details = list(self.vapi.vpp.details_iter(self.vapi.lldp_dump))
         for d in details:
             self.assert_equal(d.active, False)
+
+
+@unittest.skipIf("lldp" in config.excluded_plugins, "Exclude lldp plugin tests")
+class TestLldpYamlConfig(VppYamlTestCase):
+    """the lldp section and the lldp key of the interfaces of a YAML config"""
+
+    @classmethod
+    def yaml_sections(cls):
+        return """
+lldp:
+  system-name: yaml-vpp
+  tx-hold: 5
+  tx-interval: 7
+interfaces:
+  loop0:
+    type: loopback
+    state: up
+    lldp:
+      port-desc: uplink
+      mgmt-ip4: 192.0.2.1
+      mgmt-ip6: 2001:db8::1
+      mgmt-oid: 1.2.3
+  loop1:
+    type: loopback
+    state: up
+"""
+
+    def test_lldp_yaml(self):
+        out = self.vapi.cli("show lldp detail")
+        self.assertIn("Configured system name: yaml-vpp", out)
+        self.assertIn("Configured tx-hold: 5", out)
+        self.assertIn("Configured tx-interval: 7", out)
+        self.assertIn("Local Interface name: loop0", out)
+        self.assertIn("Local Port Description: uplink", out)
+        self.assertIn("192.0.2.1", out)
+        self.assertIn("2001:db8::1", out)
+        self.assertIn("Local Management address OID: 1.2.3", out)
+        self.assertNotIn("loop1", out)
 
 
 if __name__ == "__main__":

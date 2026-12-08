@@ -19,6 +19,7 @@ add_vpp_plugin(lldp
   lldp_output.c
   lldp_cli.c
   lldp_api.c
+  config.c
 
   API_FILES
   lldp.api
