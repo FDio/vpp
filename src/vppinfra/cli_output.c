@@ -274,7 +274,14 @@ format_cell (u8 *s, clib_json_text_t *j, int index)
     case CLIB_JSON_VALUE_NUMBER:
       if (v->number == (f64) (i64) v->number)
 	return format (s, "%lld", (i64) v->number);
-      return format (s, "%g", v->number);
+      else
+	{
+	  /* vppinfra %g has a fixed number of decimals */
+	  char buf[32];
+
+	  snprintf (buf, sizeof (buf), "%.15g", v->number);
+	  return format (s, "%s", buf);
+	}
     case CLIB_JSON_VALUE_ARRAY:
       for (u32 i = 0; i < vec_len (v->array_val_indices); i++)
 	{
