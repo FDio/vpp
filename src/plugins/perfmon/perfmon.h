@@ -263,6 +263,9 @@ perfmon_cpu_update_bundle_type (perfmon_bundle_t *b)
 
 void perfmon_reset (vlib_main_t *vm);
 clib_error_t *perfmon_start (vlib_main_t *vm, perfmon_bundle_t *);
+format_function_t format_perfmon_bundle_type;
+clib_error_t *perfmon_start_bundle (vlib_main_t *vm, perfmon_bundle_t *b,
+				    perfmon_bundle_type_t type);
 clib_error_t *perfmon_stop (vlib_main_t *vm);
 
 #define PERFMON_STRINGS(...)                                                  \
