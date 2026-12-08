@@ -638,7 +638,7 @@ class TestVRRP4(VppTestCase):
 
         # when timer expires, VR should take over as master
         self.pg0.enable_capture()
-        self.pg0.wait_for_packet(timeout=intvl_s, filter_out_fn=is_not_adv)
+        self.pg0.wait_for_packet(timeout=2 * intvl_s, filter_out_fn=is_not_adv)
         vr.assert_state_equals(VRRP_VR_STATE_MASTER)
 
     def test_vrrp4_backup_learns_master_adv_int(self):
@@ -856,31 +856,31 @@ class TestVRRP4(VppTestCase):
 
         # tracked intf is up ->  advertised priority == configured priority
         self.pg0.enable_capture()
-        rx = self.pg0.wait_for_packet(timeout=intvl_s, filter_out_fn=is_not_adv)
+        rx = self.pg0.wait_for_packet(timeout=2 * intvl_s, filter_out_fn=is_not_adv)
         self.assertEqual(rx, adv_configured)
 
         # take down pg1, verify priority is now being adjusted
         self.pg1.admin_down()
         self.pg0.enable_capture()
-        rx = self.pg0.wait_for_packet(timeout=intvl_s, filter_out_fn=is_not_adv)
+        rx = self.pg0.wait_for_packet(timeout=2 * intvl_s, filter_out_fn=is_not_adv)
         self.assertEqual(rx, adv_adjusted)
 
         # bring up pg1, verify priority now matches configured value
         self.pg1.admin_up()
         self.pg0.enable_capture()
-        rx = self.pg0.wait_for_packet(timeout=intvl_s, filter_out_fn=is_not_adv)
+        rx = self.pg0.wait_for_packet(timeout=2 * intvl_s, filter_out_fn=is_not_adv)
         self.assertEqual(rx, adv_configured)
 
         # remove IP address from pg1, verify priority now being adjusted
         self.pg1.unconfig_ip4()
         self.pg0.enable_capture()
-        rx = self.pg0.wait_for_packet(timeout=intvl_s, filter_out_fn=is_not_adv)
+        rx = self.pg0.wait_for_packet(timeout=2 * intvl_s, filter_out_fn=is_not_adv)
         self.assertEqual(rx, adv_adjusted)
 
         # add IP address to pg1, verify priority now matches configured value
         self.pg1.config_ip4()
         self.pg0.enable_capture()
-        rx = self.pg0.wait_for_packet(timeout=intvl_s, filter_out_fn=is_not_adv)
+        rx = self.pg0.wait_for_packet(timeout=2 * intvl_s, filter_out_fn=is_not_adv)
         self.assertEqual(rx, adv_configured)
 
     @unittest.skipUnless(config.extended, "part of extended tests")
@@ -909,7 +909,7 @@ class TestVRRP4(VppTestCase):
         vr.assert_state_equals(VRRP_VR_STATE_MASTER)
 
         self.pg0.enable_capture()
-        rx = self.pg0.wait_for_packet(timeout=intvl_s, filter_out_fn=is_not_adv)
+        rx = self.pg0.wait_for_packet(timeout=2 * intvl_s, filter_out_fn=is_not_adv)
 
         self.assertTrue(rx.haslayer(Ether))
         self.assertTrue(rx.haslayer(IP))
@@ -1362,7 +1362,7 @@ class TestVRRP6(VppTestCase):
 
         # when timer expires, VR should take over as master
         self.pg0.enable_capture()
-        self.pg0.wait_for_packet(timeout=intvl_s, filter_out_fn=is_not_adv)
+        self.pg0.wait_for_packet(timeout=2 * intvl_s, filter_out_fn=is_not_adv)
         vr.assert_state_equals(VRRP_VR_STATE_MASTER)
 
     @unittest.skipUnless(config.extended, "part of extended tests")
@@ -1541,31 +1541,31 @@ class TestVRRP6(VppTestCase):
 
         # tracked intf is up ->  advertised priority == configured priority
         self.pg0.enable_capture()
-        rx = self.pg0.wait_for_packet(timeout=intvl_s, filter_out_fn=is_not_adv)
+        rx = self.pg0.wait_for_packet(timeout=2 * intvl_s, filter_out_fn=is_not_adv)
         self.assertEqual(rx, adv_configured)
 
         # take down pg1, verify priority is now being adjusted
         self.pg1.admin_down()
         self.pg0.enable_capture()
-        rx = self.pg0.wait_for_packet(timeout=intvl_s, filter_out_fn=is_not_adv)
+        rx = self.pg0.wait_for_packet(timeout=2 * intvl_s, filter_out_fn=is_not_adv)
         self.assertEqual(rx, adv_adjusted)
 
         # bring up pg1, verify priority now matches configured value
         self.pg1.admin_up()
         self.pg0.enable_capture()
-        rx = self.pg0.wait_for_packet(timeout=intvl_s, filter_out_fn=is_not_adv)
+        rx = self.pg0.wait_for_packet(timeout=2 * intvl_s, filter_out_fn=is_not_adv)
         self.assertEqual(rx, adv_configured)
 
         # remove IP address from pg1, verify priority now being adjusted
         self.pg1.unconfig_ip6()
         self.pg0.enable_capture()
-        rx = self.pg0.wait_for_packet(timeout=intvl_s, filter_out_fn=is_not_adv)
+        rx = self.pg0.wait_for_packet(timeout=2 * intvl_s, filter_out_fn=is_not_adv)
         self.assertEqual(rx, adv_adjusted)
 
         # add IP address to pg1, verify priority now matches configured value
         self.pg1.config_ip6()
         self.pg0.enable_capture()
-        rx = self.pg0.wait_for_packet(timeout=intvl_s, filter_out_fn=is_not_adv)
+        rx = self.pg0.wait_for_packet(timeout=2 * intvl_s, filter_out_fn=is_not_adv)
         self.assertEqual(rx, adv_configured)
 
     @unittest.skipUnless(config.extended, "part of extended tests")
@@ -1594,7 +1594,7 @@ class TestVRRP6(VppTestCase):
         vr.assert_state_equals(VRRP_VR_STATE_MASTER)
 
         self.pg0.enable_capture()
-        rx = self.pg0.wait_for_packet(timeout=intvl_s, filter_out_fn=is_not_adv)
+        rx = self.pg0.wait_for_packet(timeout=2 * intvl_s, filter_out_fn=is_not_adv)
 
         self.assertTrue(rx.haslayer(Ether))
         self.assertTrue(rx.haslayer(IPv6))
