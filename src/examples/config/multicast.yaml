@@ -79,3 +79,9 @@ interfaces:
       address: 10.3.0.1/24
     ip6:
       address: 2001:db8:3::1/64
+
+# logging:
+#   class:
+#     mfib: { level: debug, syslog-level: debug }
+#     tap: { level: debug, syslog-level: debug }
+#     interface: { level: debug, syslog-level: debug }

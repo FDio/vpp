@@ -57,3 +57,8 @@ interfaces:
       host:
         name: vpp2
     state: up
+
+# logging:
+#   class:
+#     tap: { level: debug, syslog-level: debug }
+#     interface: { level: debug, syslog-level: debug }

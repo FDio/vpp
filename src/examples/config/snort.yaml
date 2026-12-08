@@ -57,3 +57,9 @@ interfaces:
     snort:
       instance: ids0
       direction: input
+
+# logging:
+#   class:
+#     snort: { level: debug, syslog-level: debug }
+#     tap: { level: debug, syslog-level: debug }
+#     interface: { level: debug, syslog-level: debug }

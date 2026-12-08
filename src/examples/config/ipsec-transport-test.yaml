@@ -146,3 +146,11 @@ interfaces:
     state: up
     ip4:
       address: 10.2.0.1/24
+
+# logging:
+#   class:
+#     ipsec: { level: debug, syslog-level: debug }
+#     crypto: { level: debug, syslog-level: debug }
+#     tap: { level: debug, syslog-level: debug }
+#     fib: { level: debug, syslog-level: debug }
+#     interface: { level: debug, syslog-level: debug }

@@ -56,3 +56,8 @@ interfaces:
       address: 10.1.0.1/24
     mpls:
       enable: true
+
+# logging:
+#   class:
+#     fib: { level: debug, syslog-level: debug }
+#     interface: { level: debug, syslog-level: debug }

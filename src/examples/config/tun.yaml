@@ -24,3 +24,8 @@ interfaces:
       address: 10.30.0.1/24
     ip6:
       address: 2001:db8:30::1/64
+
+# logging:
+#   class:
+#     tap: { level: debug, syslog-level: debug }
+#     interface: { level: debug, syslog-level: debug }

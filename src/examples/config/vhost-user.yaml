@@ -50,3 +50,8 @@ bridges:
     members:
       - interface: vm0
       - interface: vm1
+
+# logging:
+#   class:
+#     vhost-user: { level: debug, syslog-level: debug }
+#     interface: { level: debug, syslog-level: debug }
