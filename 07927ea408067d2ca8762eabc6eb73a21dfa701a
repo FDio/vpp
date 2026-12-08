@@ -19,6 +19,42 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "66a7c08d_8dc7806f",
+        "filename": "test/vpp_pg_interface.py",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-08T20:00:35Z",
+      "side": 1,
+      "message": "Done in PS3: add_stream() now annotates pkts as Iterable[Packet] | CachedPcap and the :param line is gone.",
+      "parentUuid": "c4858be5_dee01c4c",
+      "revId": "07927ea408067d2ca8762eabc6eb73a21dfa701a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "486aa448_9f882408",
+        "filename": "test/vpp_pg_interface.py",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-08T20:00:35Z",
+      "side": 1,
+      "message": "Done in PS3: renamed to CachedPcap and used your docstring as is. The note about not modifying the packets while the stream is in use went away with the old comment.",
+      "parentUuid": "d2d9d76c_e68fff6f",
+      "revId": "07927ea408067d2ca8762eabc6eb73a21dfa701a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "d2d9d76c_e68fff6f",
