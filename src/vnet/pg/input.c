@@ -18,6 +18,7 @@
 #include <vnet/vnet.h>
 #include <vnet/ethernet/ethernet.h>
 #include <vnet/feature/feature.h>
+#include <vnet/interface/cli_types.h>
 #include <vnet/ip/ip4_packet.h>
 #include <vnet/ip/ip6_packet.h>
 #include <vnet/udp/udp_packet.h>
@@ -1920,49 +1921,24 @@ VNET_FEATURE_INIT (pg_input_mac_filter_feat, static) = {
 };
 
 static clib_error_t *
-pg_input_mac_filter_cfg (vlib_main_t * vm,
-			 unformat_input_t * input, vlib_cli_command_t * cmd)
+pg_input_mac_filter_cfg (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  unformat_input_t _line_input, *line_input = &_line_input;
   vnet_main_t *vnm = vnet_get_main ();
-  clib_error_t *error;
-  u32 sw_if_index = ~0;
-  int is_enable = 1;
-
-  if (!unformat_user (input, unformat_line_input, line_input))
-    return 0;
-
-  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat (line_input, "%U", unformat_vnet_sw_interface, vnm, &sw_if_index))
-	;
-      else if (unformat (line_input, "%U",
-			 unformat_vlib_enable_disable, &is_enable))
-	;
-      else
-	{
-	  error = clib_error_create ("unknown input `%U'", format_unformat_error, line_input);
-	  unformat_free (line_input);
-	  return error;
-	}
-    }
-  unformat_free (line_input);
-
-  if (~0 == sw_if_index)
-    return clib_error_create ("specify interface");
+  u32 sw_if_index = cli_index (ctx, "interface");
 
   if (vnet_get_sup_hw_interface (vnm, sw_if_index)->dev_class_index != pg_dev_class.index)
     return clib_error_create ("not a packet-generator interface");
 
-  vnet_feature_enable_disable ("device-input",
-			       "pg-input-mac-filter",
-			       sw_if_index, is_enable, 0, 0);
+  vnet_feature_enable_disable ("device-input", "pg-input-mac-filter", sw_if_index,
+			       cli_index (ctx, "state"), 0, 0);
 
   return NULL;
 }
 
 VLIB_CLI_COMMAND (enable_streams_cli, static) = {
   .path = "packet-generator mac-filter",
-  .short_help = "packet-generator mac-filter <INTERFACE> <on|off>",
-  .function = pg_input_mac_filter_cfg,
+  .short_help = "Drop the multicast packets a packet-generator interface did not join",
+  .args = CLI_ARGS (CLI_VALUE ("interface", cli_type_sw_interface),
+		    CLI_VALUE ("state", cli_type_bool, .flags = CLI_F_OPTIONAL, .def = "on")),
+  .handler = pg_input_mac_filter_cfg,
 };

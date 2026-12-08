@@ -355,5 +355,54 @@ class TestPgApi(VppTestCase):
             )
 
 
+class TestPgCli(VppTestCase):
+    """PG CLI"""
+
+    data = "data { hex 0x000102030405060708090a0b0c0d }"
+
+    def test_pg_cli_new_lines(self):
+        """a stream in braces can span lines"""
+        self.vapi.cli(
+            "packet-generator new {\n"
+            "  name s30\n"
+            "  limit 5\n"
+            "  node ethernet-input\n"
+            f"  {self.data}\n"
+            "}\n"
+        )
+        self.assertRegex(self.vapi.cli("show packet-generator"), r"s30.*limit 5")
+        self.vapi.cli("packet-generator delete s30")
+
+    def test_pg_cli_configure(self):
+        """configure changes the parameters of a stream"""
+        self.vapi.cli(f"packet-generator new name s31 node ethernet-input {self.data}")
+        self.vapi.cli("packet-generator configure s31 limit 7 rate 1e3 size 70+80")
+        self.assertRegex(
+            self.vapi.cli("show packet-generator"),
+            r"s31.*limit 7, rate 1.00e3 pps, size 70\+80",
+        )
+        for cmd in ("s31 size 80", "s31 size 90-80", "nosuch limit 1"):
+            r = self.vapi.cli_return_response("packet-generator configure " + cmd)
+            self.assertNotEqual(r.retval, 0)
+        self.vapi.cli("packet-generator delete s31")
+
+    def test_pg_cli_interface(self):
+        """interfaces are created, shown and deleted"""
+        self.vapi.cli(
+            "create packet-generator interface pg32 hw-addr 02:00:00:00:00:32 "
+            "gso-enabled gso-size 1000"
+        )
+        out = self.vapi.cli("show packet-generator interface pg32")
+        self.assertIn("hw-addr: 02:00:00:00:00:32", out)
+        self.assertIn("gso_size: 1000", out)
+        for cmd in ("pg33 gso-enabled", "foo"):
+            r = self.vapi.cli_return_response(
+                "create packet-generator interface " + cmd
+            )
+            self.assertNotEqual(r.retval, 0)
+        self.vapi.cli("delete packet-generator interface pg32")
+        self.assertNotIn("pg32", self.vapi.cli("show interface"))
+
+
 if __name__ == "__main__":
     unittest.main(testRunner=VppTestRunner)

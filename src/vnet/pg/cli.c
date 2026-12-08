@@ -10,6 +10,8 @@
 #include <vnet/vnet.h>
 #include <vnet/ethernet/ethernet.h>
 #include <vnet/pg/pg.h>
+#include <vnet/interface/cli_types.h>
+#include <vnet/ethernet/cli_types.h>
 
 #include <strings.h>
 #include <vppinfra/pcap.h>
@@ -83,49 +85,68 @@ pg_capture (pg_capture_args_t * a)
   return 0;
 }
 
-static clib_error_t *
-enable_disable_stream (vlib_main_t * vm,
-		       unformat_input_t * input, vlib_cli_command_t * cmd)
+static u8 *
+parse_pg_stream (const cli_arg_t *a, u8 *tok, cli_value_t *v)
 {
-  unformat_input_t _line_input, *line_input = &_line_input;
-  pg_main_t *pg = &pg_main;
-  int is_enable = cmd->function_arg != 0;
-  u32 stream_index = ~0;
+  uword *p = hash_get_mem (pg_main.stream_index_by_name, tok);
 
-  if (!unformat_user (input, unformat_line_input, line_input))
-    goto doit;
+  if (!p)
+    return format (0, "unknown stream '%v'", tok);
 
-  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
+  v->index = p[0];
+  return 0;
+}
+
+static void
+complete_pg_stream (const cli_arg_t *a, u8 *prefix, cli_candidate_t **out)
+{
+  pg_stream_t *s;
+
+  pool_foreach (s, pg_main.streams)
     {
-      if (unformat (line_input, "%U", unformat_hash_vec_string,
-		    pg->stream_index_by_name, &stream_index))
-	;
-      else
-	{
-	  unformat_free (line_input);
-	  return clib_error_create ("unknown input `%U'", format_unformat_error, line_input);
-	}
+      u8 *name = format (0, "%v%c", s->name, 0);
+
+      if (cli_prefix_match ((char *) name, prefix))
+	cli_candidate_add (out, (char *) name, 0);
+      vec_free (name);
     }
-  unformat_free (line_input);
+}
 
-doit:
-  pg_enable_disable (stream_index, is_enable);
+CLIB_CLI_TYPE (cli_type_pg_stream, static) = {
+  .name = "stream",
+  .help = "name of a packet generator stream",
+  .parse = parse_pg_stream,
+  .complete = complete_pg_stream,
+};
 
+static clib_error_t *
+enable_stream (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  pg_enable_disable (cli_index (ctx, "stream"), 1);
+  return 0;
+}
+
+static clib_error_t *
+disable_stream (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  pg_enable_disable (cli_index (ctx, "stream"), 0);
   return 0;
 }
 
 VLIB_CLI_COMMAND (enable_streams_cli, static) = {
   .path = "packet-generator enable-stream",
   .short_help = "Enable packet generator streams",
-  .function = enable_disable_stream,
-  .function_arg = 1,		/* is_enable */
+  .long_help = "Enables the stream, or all streams if none is given.",
+  .args = CLI_ARGS (CLI_VALUE ("stream", cli_type_pg_stream, .flags = CLI_F_OPTIONAL)),
+  .handler = enable_stream,
 };
 
 VLIB_CLI_COMMAND (disable_streams_cli, static) = {
   .path = "packet-generator disable-stream",
   .short_help = "Disable packet generator streams",
-  .function = enable_disable_stream,
-  .function_arg = 0,		/* is_enable */
+  .long_help = "Disables the stream, or all streams if none is given.",
+  .args = CLI_ARGS (CLI_VALUE ("stream", cli_type_pg_stream, .flags = CLI_F_OPTIONAL)),
+  .handler = disable_stream,
 };
 
 static u8 *
@@ -191,20 +212,11 @@ format_pg_stream (u8 * s, va_list * va)
 }
 
 static clib_error_t *
-show_streams (vlib_main_t * vm,
-	      unformat_input_t * input, vlib_cli_command_t * cmd)
+show_streams (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   pg_main_t *pg = &pg_main;
   pg_stream_t *s;
-  int verbose = 0;
-
-  while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat (input, "verbose"))
-	verbose = 1;
-      else
-	break;
-    }
+  int verbose = cli_flag (ctx, "verbose");
 
   if (pool_elts (pg->streams) == 0)
     {
@@ -222,9 +234,10 @@ done:
 }
 
 VLIB_CLI_COMMAND (show_streams_cli, static) = {
-  .path = "show packet-generator ",
-  .short_help = "show packet-generator [verbose]",
-  .function = show_streams,
+  .path = "show packet-generator",
+  .short_help = "Show packet generator streams",
+  .args = CLI_ARGS (CLI_FLAG ("verbose", .help = "show the edits of the streams")),
+  .handler = show_streams,
 };
 
 static clib_error_t *
@@ -310,8 +323,7 @@ pg_interface_get_input_node (pg_interface_t *pi)
 }
 
 static clib_error_t *
-new_stream (vlib_main_t * vm,
-	    unformat_input_t * input, vlib_cli_command_t * cmd)
+new_stream_from_input (vlib_main_t *vm, unformat_input_t *input)
 {
   clib_error_t *error = 0;
   u8 *tmp = 0;
@@ -480,73 +492,118 @@ done:
   return error;
 }
 
+/* the parameters, with the data of the packets, keep the syntax they had
+ * before the declarative CLI and are parsed by the code of the nodes */
+static clib_error_t *
+new_stream (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  unformat_input_t input;
+  clib_error_t *error;
+
+  unformat_init_vector (&input, vec_dup (cli_get (ctx, "parameters")->str));
+  error = new_stream_from_input (vm, &input);
+  unformat_free (&input);
+  return error;
+}
+
 VLIB_CLI_COMMAND (new_stream_cli, static) = {
   .path = "packet-generator new",
-  .function = new_stream,
+  .args = CLI_ARGS (CLI_VALUE ("parameters", cli_type_rest,
+			       .help = "parameters and data of the stream")),
+  .handler = new_stream,
   .short_help = "Create packet generator stream",
   .long_help =
-  "Create packet generator stream\n"
-  "\n"
-  "Arguments:\n"
-  "\n"
-  "name STRING          sets stream name\n"
-  "interface STRING     interface for stream output \n"
-  "node NODE-NAME       node for stream output\n"
-  "data STRING          specifies packet data\n"
-  "pcap FILENAME        read packet data from pcap file\n"
-  "rate PPS             rate to transfer packet data\n"
-  "maxframe NPKTS       maximum number of packets per frame\n",
+    "The parameters of the stream, in any order:\n"
+    "\n"
+    "  name <name>                  name of the stream\n"
+    "  data { <headers> }           headers and payload of the packets\n"
+    "  pcap <file>                  packets read from a pcap file, in place of data\n"
+    "  node <node>|<interface>      node, or output of the interface, which gets the packets\n"
+    "  source pg<id>                packet-generator interface of the stream\n"
+    "  interface <interface>        rx interface of the packets\n"
+    "  tx-interface <interface>     tx interface of the packets\n"
+    "  limit <n>                    number of packets, 0 for no limit\n"
+    "  rate <pps>                   packets per second\n"
+    "  size <min>-<max>             increasing size of the packets\n"
+    "  size <min>+<max>             random size of the packets\n"
+    "  worker <n>                   worker which sends the packets\n"
+    "  maxframe <n>                 maximum number of packets in a frame\n"
+    "  buffer-flags <flags> [gso-size <n>]\n"
+    "  buffer-offload-flags <flags>\n",
 };
 
 static clib_error_t *
-del_stream (vlib_main_t * vm,
-	    unformat_input_t * input, vlib_cli_command_t * cmd)
+del_stream (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  pg_main_t *pg = &pg_main;
-  u32 i;
-
-  if (!unformat (input, "%U",
-		 &unformat_hash_vec_string, pg->stream_index_by_name, &i))
-    return clib_error_create ("expected stream name `%U'",
-			      format_unformat_error, input);
-
-  pg_stream_del (pg, i);
+  pg_stream_del (&pg_main, cli_index (ctx, "stream"));
   return 0;
 }
 
 VLIB_CLI_COMMAND (del_stream_cli, static) = {
   .path = "packet-generator delete",
-  .function = del_stream,
+  .args = CLI_ARGS (CLI_VALUE ("stream", cli_type_pg_stream)),
+  .handler = del_stream,
   .short_help = "Delete stream with given name",
 };
 
+typedef struct
+{
+  u32 min, max;
+  u8 is_random;
+} pg_cli_size_t;
+
+static u8 *
+parse_pg_size (const cli_arg_t *a, u8 *tok, cli_value_t *v)
+{
+  pg_cli_size_t sz = {};
+  unformat_input_t in;
+  int ok;
+
+  unformat_init_vector (&in, vec_dup (tok));
+  if (unformat (&in, "%u+%u", &sz.min, &sz.max))
+    ok = sz.is_random = 1;
+  else
+    ok = unformat (&in, "%u-%u", &sz.min, &sz.max);
+  ok = ok && unformat_check_input (&in) == UNFORMAT_END_OF_INPUT;
+  unformat_free (&in);
+
+  if (!ok)
+    return format (0, "'%v' is not a size, expected <min>-<max> or <min>+<max>", tok);
+
+  vec_add (v->str, (u8 *) &sz, sizeof (sz));
+  return 0;
+}
+
+CLIB_CLI_TYPE (cli_type_pg_size, static) = {
+  .name = "pg-size",
+  .help = "packet size, <min>-<max> increments it and <min>+<max> makes it random",
+  .usage = "<min>{-|+}<max>",
+  .owns_str = 1,
+  .parse = parse_pg_size,
+};
+
 static clib_error_t *
-change_stream_parameters (vlib_main_t * vm,
-			  unformat_input_t * input, vlib_cli_command_t * cmd)
+change_stream_parameters (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   pg_main_t *pg = &pg_main;
   pg_stream_t *s, s_new;
-  u32 stream_index = ~0;
+  cli_value_t *v;
   clib_error_t *error;
 
-  if (unformat (input, "%U", unformat_hash_vec_string,
-		pg->stream_index_by_name, &stream_index))
-    ;
-  else
-    return clib_error_create ("expecting stream name; got `%U'",
-			      format_unformat_error, input);
-
-  s = pool_elt_at_index (pg->streams, stream_index);
+  s = pool_elt_at_index (pg->streams, cli_index (ctx, "stream"));
   s_new = s[0];
 
-  while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
+  if ((v = cli_get (ctx, "limit")))
+    s_new.n_packets_limit = v->u64;
+  if ((v = cli_get (ctx, "rate")))
+    s_new.rate_packets_per_second = v->f64;
+  if ((v = cli_get (ctx, "size")))
     {
-      if (unformat_user (input, unformat_pg_stream_parameter, &s_new))
-	;
+      pg_cli_size_t *sz = (pg_cli_size_t *) v->str;
 
-      else
-	return clib_error_create ("unknown input `%U'",
-				  format_unformat_error, input);
+      s_new.min_packet_bytes = sz->min;
+      s_new.max_packet_bytes = sz->max;
+      s_new.packet_size_edit_type = sz->is_random ? PG_EDIT_RANDOM : PG_EDIT_INCREMENT;
     }
 
   error = validate_stream (&s_new);
@@ -562,199 +619,132 @@ change_stream_parameters (vlib_main_t * vm,
 VLIB_CLI_COMMAND (change_stream_parameters_cli, static) = {
   .path = "packet-generator configure",
   .short_help = "Change packet generator stream parameters",
-  .function = change_stream_parameters,
+  .args = CLI_ARGS (CLI_VALUE ("stream", cli_type_pg_stream),
+		    CLI_OPT_KEYWORD ("limit", cli_type_u64,
+				     .help = "number of packets, 0 for no limit"),
+		    CLI_OPT_KEYWORD ("rate", cli_type_f64, .help = "packets per second"),
+		    CLI_OPT_KEYWORD ("size", cli_type_pg_size)),
+  .handler = change_stream_parameters,
 };
 
 static clib_error_t *
-pg_capture_cmd_fn (vlib_main_t * vm,
-		   unformat_input_t * input, vlib_cli_command_t * cmd)
+pg_capture_cmd_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  clib_error_t *error = 0;
   vnet_main_t *vnm = vnet_get_main ();
-  unformat_input_t _line_input, *line_input = &_line_input;
-  vnet_hw_interface_t *hi = 0;
+  u32 hw_if_index = cli_index (ctx, "interface");
+  vnet_hw_interface_t *hi = vnet_get_hw_interface (vnm, hw_if_index);
+  cli_value_t *pcap = cli_get (ctx, "pcap");
   u8 *pcap_file_name = 0;
-  u32 hw_if_index;
-  u32 is_disable = 0;
-  u32 count = ~0;
-
-  if (!unformat_user (input, unformat_line_input, line_input))
-    return 0;
-
-  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat (line_input, "%U",
-		    unformat_vnet_hw_interface, vnm, &hw_if_index))
-	{
-	  hi = vnet_get_hw_interface (vnm, hw_if_index);
-	}
-
-      else if (unformat (line_input, "pcap %s", &pcap_file_name))
-	;
-      else if (unformat (line_input, "count %u", &count))
-	;
-      else if (unformat (line_input, "disable"))
-	is_disable = 1;
-
-      else
-	{
-	  error = clib_error_create ("unknown input `%U'",
-				     format_unformat_error, line_input);
-	  goto done;
-	}
-    }
-
-  if (!hi)
-    {
-      error = clib_error_return (0, "Please specify interface name");
-      goto done;
-    }
+  clib_error_t *error;
 
   if (hi->dev_class_index != pg_dev_class.index)
-    {
-      error =
-	clib_error_return (0, "Please specify packet-generator interface");
-      goto done;
-    }
+    return clib_error_return (0, "%v is not a packet-generator interface", hi->name);
 
-  if (!pcap_file_name && is_disable == 0)
-    {
-      error = clib_error_return (0, "Please specify pcap file name");
-      goto done;
-    }
+  if (!pcap && !cli_flag (ctx, "disable"))
+    return clib_error_return (0, "Please specify pcap file name");
 
+  if (pcap)
+    pcap_file_name = format (0, "%v%c", pcap->str, 0);
 
-  pg_capture_args_t _a, *a = &_a;
+  error = pg_capture (&(pg_capture_args_t) {
+    .hw_if_index = hw_if_index,
+    .dev_instance = hi->dev_instance,
+    .is_enabled = !cli_flag (ctx, "disable"),
+    .pcap_file_name = (char *) pcap_file_name,
+    .count = cli_u64 (ctx, "count", ~0),
+  });
 
-  a->hw_if_index = hw_if_index;
-  a->dev_instance = hi->dev_instance;
-  a->is_enabled = !is_disable;
-  a->pcap_file_name = (char *) pcap_file_name;
-  a->count = count;
-
-  error = pg_capture (a);
-
-done:
   vec_free (pcap_file_name);
-  unformat_free (line_input);
-
   return error;
 }
 
 VLIB_CLI_COMMAND (pg_capture_cmd, static) = {
   .path = "packet-generator capture",
-  .short_help = "packet-generator capture <interface name> pcap <filename> [count <n>]",
-  .function = pg_capture_cmd_fn,
+  .short_help = "Capture the packets sent by a packet-generator interface",
+  .args = CLI_ARGS (CLI_VALUE ("interface", cli_type_hw_interface),
+		    CLI_OPT_KEYWORD ("pcap", cli_type_file, .help = "file to write the packets to"),
+		    CLI_OPT_KEYWORD ("count", cli_type_u32, .help = "number of packets to capture"),
+		    CLI_FLAG ("disable", .help = "stop capturing")),
+  .handler = pg_capture_cmd_fn,
+};
+
+static u8 *
+parse_pg_name (const cli_arg_t *a, u8 *tok, cli_value_t *v)
+{
+  unformat_input_t in;
+  int ok;
+
+  unformat_init_vector (&in, vec_dup (tok));
+  ok = unformat (&in, "pg%u", &v->index) && unformat_check_input (&in) == UNFORMAT_END_OF_INPUT;
+  unformat_free (&in);
+
+  if (!ok)
+    return format (0, "'%v' is not a packet-generator interface name, expected pg<id>", tok);
+  return 0;
+}
+
+CLIB_CLI_TYPE (cli_type_pg_name, static) = {
+  .name = "pg-name",
+  .help = "name of a packet-generator interface, pg<id>",
+  .usage = "pg<id>",
+  .parse = parse_pg_name,
+};
+
+static const cli_choice_t pg_mode_choices[] = {
+  { "ethernet", "ethernet frames", PG_MODE_ETHERNET },
+  { "ip4", "IPv4 packets", PG_MODE_IP4 },
+  { "ip6", "IPv6 packets", PG_MODE_IP6 },
+  {},
 };
 
 static clib_error_t *
-create_pg_if_cmd_fn (vlib_main_t * vm,
-		     unformat_input_t * input, vlib_cli_command_t * cmd)
+create_pg_if_cmd_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  pg_main_t *pg = &pg_main;
-  unformat_input_t _line_input, *line_input = &_line_input;
-  pg_interface_args_t args = { 0 };
-  clib_error_t *error = NULL;
+  cli_value_t *hw_addr = cli_get (ctx, "hw-addr");
+  pg_interface_args_t args = {
+    .if_id = cli_index (ctx, "name"),
+    .gso_size = cli_u64 (ctx, "gso-size", 0),
+    .mode = cli_index (ctx, "mode"),
+  };
 
-  args.if_id = ~0;
-  args.flags = 0;
-  args.hw_addr_set = 0;
-  args.gso_size = 0;
-  args.mode = PG_MODE_ETHERNET;
+  if (cli_flag (ctx, "coalesce-enabled"))
+    args.flags |= PG_INTERFACE_FLAG_GRO_COALESCE;
+  if (cli_flag (ctx, "gso-enabled"))
+    args.flags |= PG_INTERFACE_FLAG_GSO;
+  if (cli_flag (ctx, "csum-offload-enabled"))
+    args.flags |= PG_INTERFACE_FLAG_CSUM_OFFLOAD;
 
-  if (!unformat_user (input, unformat_line_input, line_input))
-    return clib_error_create ("missing pg<id>");
-
-  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
+  if (hw_addr)
     {
-      if (unformat (line_input, "pg%u", &args.if_id))
-	;
-      else if (unformat (line_input, "coalesce-enabled"))
-	args.flags |= PG_INTERFACE_FLAG_GRO_COALESCE;
-      else if (unformat (line_input, "gso-enabled"))
-	{
-	  args.flags |= PG_INTERFACE_FLAG_GSO;
-	  if (unformat (line_input, "gso-size %u", &args.gso_size))
-	    ;
-	  else
-	    {
-	      error = clib_error_create ("gso enabled but gso size missing");
-	      goto done;
-	    }
-	}
-      else if (unformat (line_input, "csum-offload-enabled"))
-	args.flags |= PG_INTERFACE_FLAG_CSUM_OFFLOAD;
-      else if (unformat (line_input, "hw-addr %U", unformat_ethernet_address,
-			 args.hw_addr.bytes))
-	args.hw_addr_set = 1;
-      else if (unformat (line_input, "mode ip4"))
-	args.mode = PG_MODE_IP4;
-      else if (unformat (line_input, "mode ip6"))
-	args.mode = PG_MODE_IP6;
-      else
-	{
-	  error = clib_error_create ("unknown input `%U'",
-				     format_unformat_error, line_input);
-	  goto done;
-	}
+      clib_memcpy (args.hw_addr.bytes, hw_addr->prefix.addr, sizeof (args.hw_addr.bytes));
+      args.hw_addr_set = 1;
     }
 
-  if (args.if_id == ~0)
-    {
-      error = clib_error_create ("missing pg<id>");
-      goto done;
-    }
-
-  pg_interface_add_or_get (pg, &args);
-
-done:
-  unformat_free (line_input);
-
-  return error;
+  pg_interface_add_or_get (&pg_main, &args);
+  return 0;
 }
 
 VLIB_CLI_COMMAND (create_pg_if_cmd, static) = {
   .path = "create packet-generator interface",
-  .short_help =
-    "create packet-generator interface <interface name>"
-    " [hw-addr <addr>] [gso-enabled gso-size <size> [coalesce-enabled]]"
-    " [csum-offload-enabled] [mode <ethernet | ip4 | ip6>]",
-  .function = create_pg_if_cmd_fn,
+  .short_help = "Create a packet-generator interface",
+  .args = CLI_ARGS (CLI_VALUE ("name", cli_type_pg_name),
+		    CLI_OPT_KEYWORD ("hw-addr", cli_type_mac_address, .help = "MAC address"),
+		    CLI_FLAG ("gso-enabled", .help = "send GSO packets", .requires = "gso-size"),
+		    CLI_OPT_KEYWORD ("gso-size", cli_type_u32, .help = "GSO segment size",
+				     .requires = "gso-enabled"),
+		    CLI_FLAG ("coalesce-enabled", .help = "coalesce the received packets"),
+		    CLI_FLAG ("csum-offload-enabled", .help = "offload the checksums"),
+		    CLI_OPT_KEYWORD ("mode", cli_type_enum, .choices = pg_mode_choices,
+				     .def = "ethernet",
+				     .help = "what the interface sends and receives")),
+  .handler = create_pg_if_cmd_fn,
 };
 
 static clib_error_t *
-delete_pg_if_cmd_fn (vlib_main_t *vm, unformat_input_t *input,
-		     vlib_cli_command_t *cmd)
+delete_pg_if_cmd_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  vnet_main_t *vnm = vnet_get_main ();
-  unformat_input_t _line_input, *line_input = &_line_input;
-  u32 sw_if_index = ~0;
-  int rv = 0;
+  int rv = pg_interface_delete (cli_index (ctx, "interface"));
 
-  if (!unformat_user (input, unformat_line_input, line_input))
-    return clib_error_return (0, "Missing <interface>");
-
-  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat (line_input, "sw_if_index %d", &sw_if_index))
-	;
-      else if (unformat (line_input, "%U", unformat_vnet_sw_interface, vnm,
-			 &sw_if_index))
-	;
-      else
-	{
-	  unformat_free (line_input);
-	  return clib_error_create ("unknown input `%U'",
-				    format_unformat_error, input);
-	}
-    }
-  unformat_free (line_input);
-
-  if (sw_if_index == ~0)
-    return clib_error_return (0,
-			      "please specify interface name or sw_if_index");
-
-  rv = pg_interface_delete (sw_if_index);
   if (rv == VNET_API_ERROR_INVALID_SW_IF_INDEX)
     return clib_error_return (0, "not a pg interface");
   else if (rv != 0)
@@ -765,9 +755,9 @@ delete_pg_if_cmd_fn (vlib_main_t *vm, unformat_input_t *input,
 
 VLIB_CLI_COMMAND (delete_pg_if_cmd, static) = {
   .path = "delete packet-generator interface",
-  .short_help = "delete packet-generator interface {<interface name> | "
-		"sw_if_index <sw_idx>}",
-  .function = delete_pg_if_cmd_fn,
+  .short_help = "Delete a packet-generator interface",
+  .args = CLI_ARGS (CLI_VALUE ("interface", cli_type_sw_interface, .alt_keyword = "sw_if_index")),
+  .handler = delete_pg_if_cmd_fn,
 };
 
 static u8 *
@@ -785,31 +775,12 @@ format_pg_interface_mode (u8 *s, va_list *va)
 }
 
 static clib_error_t *
-show_pg_if_cmd_fn (vlib_main_t *vm, unformat_input_t *input,
-		   vlib_cli_command_t *cmd)
+show_pg_if_cmd_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   vnet_main_t *vnm = vnet_get_main ();
-  u32 sw_if_index = ~0;
-  pg_interface_details_t pid = { 0 };
-  int rv = 0;
-
-  while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat (input, "sw_if_index %d", &sw_if_index))
-	;
-      else if (unformat (input, "%U", unformat_vnet_sw_interface, vnm,
-			 &sw_if_index))
-	;
-      else
-	{
-	  return clib_error_create ("unknown input `%U'",
-				    format_unformat_error, input);
-	}
-    }
-
-  if (sw_if_index == ~0)
-    return clib_error_return (0,
-			      "please specify interface name or sw_if_index");
+  u32 sw_if_index = cli_index (ctx, "interface");
+  pg_interface_details_t pid = {};
+  int rv;
 
   rv = pg_interface_details (sw_if_index, &pid);
   if (rv == VNET_API_ERROR_INVALID_SW_IF_INDEX)
@@ -833,9 +804,9 @@ show_pg_if_cmd_fn (vlib_main_t *vm, unformat_input_t *input,
 
 VLIB_CLI_COMMAND (show_pg_if_cmd, static) = {
   .path = "show packet-generator interface",
-  .short_help = "show packet-generator interface {<interface name> | "
-		"sw_if_index <sw_idx>}",
-  .function = show_pg_if_cmd_fn,
+  .short_help = "Show a packet-generator interface",
+  .args = CLI_ARGS (CLI_VALUE ("interface", cli_type_sw_interface, .alt_keyword = "sw_if_index")),
+  .handler = show_pg_if_cmd_fn,
 };
 
 /* Dummy init function so that we can be linked in. */
