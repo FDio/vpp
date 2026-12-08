@@ -165,7 +165,8 @@ func vclCutThruWaitWritable(s *NoTopoSuite, srvArgs, clnArgs, srvExpect string) 
 }
 
 // The main thread blocks in recv before a second thread first calls ldp, so
-// it runs without vls locks. It must still be able to close sessions after.
+// it runs without vls locks, and the second thread creates sessions while it
+// waits. Main must still be able to close sessions after.
 func LdpCutThruLateThreadTest(s *NoTopoSuite) {
 	ldpCutThruMtTest(s, "")
 }
