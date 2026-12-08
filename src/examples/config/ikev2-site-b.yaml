@@ -1,0 +1,66 @@
+# Site B of the IKEv2 test of ikev2-site-a.yaml, the responder. It waits for
+# site A to initiate the IKE SA, and takes the SA of the profile site_a, the
+# one whose remote-id and key match the ones site A sends. Start it first:
+#
+#   vpp -c ikev2-site-b.yaml
+#
+# and see the SAs with
+#
+#   vpp# show ikev2 sa details
+#   vpp# show ipsec sa
+
+interfaces:
+  wire0:
+    type: memif
+    memif:
+      role: master
+    state: up
+    ip4:
+      address: 192.168.0.2/24
+
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        namespace: server
+        ip4: 10.2.0.2/24
+        ip4-gw: 10.2.0.1
+    state: up
+    ip4:
+      address: 10.2.0.1/24
+
+  ipip0:
+    type: ipip
+    ipip:
+      src: 192.168.0.2
+      dst: 192.168.0.1
+    unnumbered: tap0
+    state: up
+    ikev2:
+      profile: site_a
+
+router:
+  ip4:
+    static:
+      10.1.0.0/24:
+        interface: ipip0
+
+ikev2:
+  profiles:
+    site_a:
+      auth:
+        method: shared-key-mic
+        key: test-only-key
+      local-id:
+        type: fqdn
+        data: site-b.example.com
+      remote-id:
+        type: fqdn
+        data: site-a.example.com
+      local-ts:
+        start-addr: 10.2.0.0
+        end-addr: 10.2.0.255
+      remote-ts:
+        start-addr: 10.1.0.0
+        end-addr: 10.1.0.255
