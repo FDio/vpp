@@ -235,7 +235,9 @@ ptls_load_certificate_chain (const char *cert_data, int cert_len)
 int
 ptls_assign_private_key (ptls_openssl_sign_certificate_t *sc, ptls_context_t *ctx, EVP_PKEY *pkey)
 {
-  ptls_openssl_init_sign_certificate (sc, pkey);
+  int rv = ptls_openssl_init_sign_certificate (sc, pkey);
+  if (rv)
+    return rv;
 
   ctx->sign_certificate = &sc->super;
   return 0;
