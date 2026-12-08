@@ -106,7 +106,7 @@ unformat_pg_payload (unformat_input_t * input, va_list * args)
     {
       vec_resize (v, len);
       for (i = 0; i < len; i++)
-	v[i] = i % len;
+	v[i] = i;
     }
   else if (unformat (input, "hex 0x%U", unformat_hex_string, &v))
     ;
@@ -135,7 +135,10 @@ unformat_pg_payload (unformat_input_t * input, va_list * args)
       len = s->max_packet_bytes - max_len;
     }
 
-  vec_resize (v, len);
+  /* the data fills the rest of the packet, cut or padded with zeros */
+  if (len > vec_len (v))
+    vec_validate (v, len - 1);
+  vec_set_len (v, len);
 
   e = pg_create_edit_group (s, sizeof (e[0]), len, 0);
 
