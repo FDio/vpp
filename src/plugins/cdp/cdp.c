@@ -44,42 +44,20 @@ cdp_enable_disable (cdp_main_t * cm, int enable_disable)
 }
 
 static clib_error_t *
-cdp_command_fn (vlib_main_t * vm,
-		unformat_input_t * input, vlib_cli_command_t * cmd)
+cdp_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  cdp_main_t *cm = &cdp_main;
-  int enable_disable = 1;
+  int rv = cdp_enable_disable (&cdp_main, cli_index (ctx, "state"));
 
-  int rv;
-
-  while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat (input, "disable"))
-	enable_disable = 0;
-      else if (unformat (input, "enable"))
-	enable_disable = 1;
-      else
-	break;
-    }
-
-  rv = cdp_enable_disable (cm, enable_disable);
-
-  switch (rv)
-    {
-    case 0:
-      break;
-
-    default:
-      return clib_error_return (0, "cdp_enable_disable returned %d", rv);
-    }
+  if (rv)
+    return clib_error_return (0, "cdp_enable_disable returned %d", rv);
   return 0;
 }
 
-VLIB_CLI_COMMAND (cdp_command, static) =
-{
+VLIB_CLI_COMMAND (cdp_command, static) = {
   .path = "cdp",
-  .short_help = "cdp enable | disable",
-  .function = cdp_command_fn,
+  .short_help = "Enable or disable CDP",
+  .args = CLI_ARGS (CLI_VALUE ("state", cli_type_bool, .flags = CLI_F_OPTIONAL, .def = "enable")),
+  .handler = cdp_command_fn,
 };
 
 /* API message handler */

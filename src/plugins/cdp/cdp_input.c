@@ -438,8 +438,7 @@ format_cdp_neighbors (u8 * s, va_list * va)
 }
 
 static clib_error_t *
-show_cdp (vlib_main_t * vm,
-	  unformat_input_t * input, vlib_cli_command_t * cmd)
+show_cdp (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   cdp_main_t *cm = &cdp_main;
 
@@ -453,10 +452,9 @@ show_cdp (vlib_main_t * vm,
 
 VLIB_CLI_COMMAND (show_cdp_command, static) = {
   .path = "show cdp",
-  .short_help = "Show cdp command",
-  .function = show_cdp,
+  .short_help = "Show the CDP neighbors",
+  .handler = show_cdp,
 };
-
 
 /*
  * packet trace format function, very similar to
