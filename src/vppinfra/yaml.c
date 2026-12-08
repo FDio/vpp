@@ -1196,20 +1196,21 @@ format_clib_yaml_path (u8 *s, va_list *args)
        i = clib_yaml_node (d, i)->parent)
     vec_add1 (path, i);
 
-  for (int j = vec_len (path) - 1; j >= 0; j--)
+  for (u32 j = vec_len (path); j > 0; j--)
     {
-      clib_yaml_node_t *n = clib_yaml_node (d, path[j]), *parent = clib_yaml_node (d, n->parent);
+      u32 pi = path[j - 1];
+      clib_yaml_node_t *n = clib_yaml_node (d, pi), *parent = clib_yaml_node (d, n->parent);
 
       if (parent->type == CLIB_YAML_NODE_SEQ)
 	{
 	  for (u32 k = 0; k < vec_len (parent->items); k++)
-	    if (parent->items[k] == path[j])
+	    if (parent->items[k] == pi)
 	      s = format (s, "[%u]", k);
 	}
       else
 	{
-	  u32 key = n->is_key ? path[j] : n->key;
-	  if (j != vec_len (path) - 1)
+	  u32 key = n->is_key ? pi : n->key;
+	  if (j != vec_len (path))
 	    vec_add1 (s, '.');
 	  s = format (s, "%v", clib_yaml_node (d, key)->scalar);
 	}
