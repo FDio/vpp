@@ -167,5 +167,31 @@ class TestPg(VppTestCase):
         self.assertNotEqual(outcome, -1)
 
 
+class TestPgDelete(VppTestCase):
+    """PG Interface Delete"""
+
+    def test_pg_delete(self):
+        """the streams go with the interface, the others still work"""
+        data = (
+            "data { IP4: 1.2.3 -> 4.5.6 UDP: 1.1.1.1 -> 2.2.2.2 "
+            "UDP: 1234 -> 1234 incrementing 30 }"
+        )
+        for i in (10, 11):
+            self.vapi.cli(f"create packet-generator interface pg{i}")
+            self.vapi.cli(
+                f"packet-generator new name s{i} source pg{i} limit 5 "
+                f"node ethernet-input {data}"
+            )
+
+        self.vapi.cli("delete packet-generator interface pg10")
+        out = self.vapi.cli("show packet-generator")
+        self.assertNotIn("s10", out)
+        self.assertIn("s11", out)
+
+        self.vapi.cli("packet-generator enable-stream s11")
+        self.virtual_sleep(0.1)
+        self.assertRegex(self.vapi.cli("show interface pg11"), r"rx packets\s+5")
+
+
 if __name__ == "__main__":
     unittest.main(testRunner=VppTestRunner)
