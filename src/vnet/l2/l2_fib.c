@@ -21,6 +21,11 @@
 #include <vnet/l2/l2.api_enum.h>
 #include <vnet/l2/l2.api_types.h>
 
+VLIB_REGISTER_LOG_CLASS (l2fib_log, static) = {
+  .class_name = "l2",
+  .subclass_name = "fib",
+};
+
 /**
  * @file
  * @brief Ethernet MAC Address FIB Table Management.
@@ -643,7 +648,7 @@ l2fib_test_command_fn (vlib_main_t * vm,
 	  kv.key = l2fib_make_key (mac, bd_index);
 	  if (BV (clib_bihash_search) (&mp->mac_table, &kv, &kv))
 	    {
-	      clib_warning ("key %U AWOL", format_ethernet_address, mac);
+	      vlib_log_err (l2fib_log.class, "key %U AWOL", format_ethernet_address, mac);
 	      break;
 	    }
 	  incr_mac_address (mac);
@@ -1157,9 +1162,10 @@ l2fib_scan (vlib_main_t * vm, f64 start_time, u8 event_only)
 		      else
 			{
 			  if (reg)
-			    clib_warning ("MAC event to pid %d queue stuffed!"
-					  " %d MAC entries lost",
-					  lm->client_pid, evt_idx);
+			    vlib_log_warn (l2fib_log.class,
+					   "MAC event to pid %d queue stuffed!"
+					   " %d MAC entries lost",
+					   lm->client_pid, evt_idx);
 			}
 		      evt_idx = 0;
 		    }
@@ -1260,9 +1266,10 @@ l2fib_scan (vlib_main_t * vm, f64 start_time, u8 event_only)
     }
   else
     {
-      clib_warning ("Global learn count not updated due to datapath learning during l2fib_scan: "
-		    "glc-at-start %d, glc-at-end %d",
-		    global_at_start, l2learn_main.global_learn_count);
+      vlib_log_debug (l2fib_log.class,
+		      "Global learn count not updated due to datapath learning during l2fib_scan: "
+		      "glc-at-start %d, glc-at-end %d",
+		      global_at_start, l2learn_main.global_learn_count);
     }
 
   if (mp)
@@ -1279,9 +1286,10 @@ l2fib_scan (vlib_main_t * vm, f64 start_time, u8 event_only)
 	  else
 	    {
 	      if (reg)
-		clib_warning ("MAC event to pid %d queue stuffed!"
-			      " %d MAC entries lost",
-			      lm->client_pid, evt_idx);
+		vlib_log_warn (l2fib_log.class,
+			       "MAC event to pid %d queue stuffed!"
+			       " %d MAC entries lost",
+			       lm->client_pid, evt_idx);
 	      vl_msg_api_free (mp);
 	    }
 	}

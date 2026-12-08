@@ -26,6 +26,11 @@
 #include <vnet/l2/l2.api_enum.h>
 #include <vnet/l2/l2.api_types.h>
 
+VLIB_REGISTER_LOG_CLASS (l2_api_log, static) = {
+  .class_name = "l2",
+  .subclass_name = "api",
+};
+
 #define REPLY_MSG_ID_BASE l2input_main.msg_id_base
 #include <vlibapi/api_helper_macros.h>
 
@@ -1391,7 +1396,7 @@ vl_api_want_l2_arp_term_events_t_handler (vl_api_want_l2_arp_term_events_t *
     {
       if (mp->enable)
 	{
-	  clib_warning ("pid %d: already enabled...", mp->pid);
+	  vlib_log_debug (l2_api_log.class, "pid %d: already enabled...", mp->pid);
 	  rv = VNET_API_ERROR_INVALID_REGISTRATION;
 	  goto reply;
 	}
@@ -1408,7 +1413,7 @@ vl_api_want_l2_arp_term_events_t_handler (vl_api_want_l2_arp_term_events_t *
     }
   if (mp->enable == 0)
     {
-      clib_warning ("pid %d: already disabled...", mp->pid);
+      vlib_log_debug (l2_api_log.class, "pid %d: already disabled...", mp->pid);
       rv = VNET_API_ERROR_INVALID_REGISTRATION;
       goto reply;
     }

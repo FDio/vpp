@@ -75,3 +75,4 @@ interfaces:
 #   class:
 #     tap: { level: debug, syslog-level: debug }
 #     interface: { level: debug, syslog-level: debug }
+#     l2: { level: debug, syslog-level: debug }
