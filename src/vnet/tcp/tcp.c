@@ -421,8 +421,13 @@ tcp_connection_close (tcp_connection_t * tc)
 	tc->flags |= TCP_CONN_FINPNDG;
       break;
     case TCP_STATE_FIN_WAIT_1:
+      /* App closes after a half-close, so data no longer extends a fin-wait-2 wait */
+      tc->flags &= ~TCP_CONN_HALF_CLOSED;
       tcp_timer_update (&wrk->timer_wheel, tc, TCP_TIMER_WAITCLOSE,
 			tcp_cfg.finwait1_time);
+      break;
+    case TCP_STATE_FIN_WAIT_2:
+      tc->flags &= ~TCP_CONN_HALF_CLOSED;
       break;
     case TCP_STATE_CLOSED:
       /* Cleanup should've been programmed already */
@@ -451,6 +456,8 @@ tcp_session_half_close (u32 conn_index, clib_thread_index_t thread_index, u8 is_
 	tcp_send_fin (tc);
       else
 	tc->flags |= TCP_CONN_FINPNDG;
+      /* App still reads until it closes */
+      tc->flags |= TCP_CONN_HALF_CLOSED;
       tcp_connection_set_state (tc, TCP_STATE_FIN_WAIT_1);
       /* Set a timer in case the peer stops responding. Otherwise the
        * connection will be stuck here forever. */

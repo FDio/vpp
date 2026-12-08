@@ -2376,7 +2376,17 @@ tcp46_rcv_process_inline (vlib_main_t *vm, vlib_node_runtime_t *node,
 	case TCP_STATE_FIN_WAIT_1:
 	case TCP_STATE_FIN_WAIT_2:
 	  if (vnet_buffer (b[0])->tcp.data_len)
-	    error = tcp_segment_rcv (wrk, tc, b[0]);
+	    {
+	      u32 prev_rcv_nxt = tc->rcv_nxt;
+
+	      error = tcp_segment_rcv (wrk, tc, b[0]);
+	      /* App only shut down its tx side and still reads. The fin-wait-2 timer guards against
+	       * an idle peer, so restart it while data keeps arriving. */
+	      if (PREDICT_FALSE (tc->state == TCP_STATE_FIN_WAIT_2 &&
+				 (tc->flags & TCP_CONN_HALF_CLOSED) && tc->rcv_nxt != prev_rcv_nxt))
+		tcp_timer_update (&wrk->timer_wheel, tc, TCP_TIMER_WAITCLOSE,
+				  tcp_cfg.finwait2_time);
+	    }
 	  /* Don't accept out of order fins lower */
 	  if (vnet_buffer (b[0])->tcp.seq_end != tc->rcv_nxt)
 	    goto drop;

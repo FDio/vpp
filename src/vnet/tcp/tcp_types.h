@@ -124,7 +124,8 @@ typedef enum tcp_cfg_flag_
   _ (PSH_PENDING, "PSH pending")                                                                   \
   _ (FINRCVD, "FIN received")                                                                      \
   _ (SMALL_RWND_SENT, "Small RWND sent")                                                           \
-  _ (TLP_PENDING, "TLP outcome pending")
+  _ (TLP_PENDING, "TLP outcome pending")                                                           \
+  _ (HALF_CLOSED, "App half-closed")
 
 typedef enum tcp_connection_flag_bits_
 {
