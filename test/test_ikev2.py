@@ -5959,7 +5959,10 @@ class TestIkev2PerVrf(VppTestCase):
 
         # the profiles have no tunnel, each end has a tunnel of its own in
         # the table of its peer
-        tables = sorted(t.tunnel.table_id for t in self.vapi.ipip_tunnel_dump())
+        tables = sorted(
+            t.tunnel.table_id
+            for t in self.vapi.ipip_tunnel_dump(sw_if_index=0xFFFFFFFF)
+        )
         self.assertEqual(tables, [30, 40, 50, 60])
 
 
