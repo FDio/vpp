@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "c8ed62aa_7e67f70f",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 10
+      },
+      "writtenOn": "2026-12-08T17:30:46Z",
+      "side": 1,
+      "message": "Retry failed jobs via GitHub UI",
+      "revId": "d37940eb75dee5507ba5d81ed2ae9c5c451c75ad",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
