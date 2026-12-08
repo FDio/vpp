@@ -437,8 +437,12 @@ new_stream (vlib_main_t * vm,
     else
       n = 0;
 
-    if (s.worker_index >= vlib_num_workers ())
-      s.worker_index = 0;
+    /* without workers, worker 0 is the main thread */
+    if (s.worker_index >= clib_max (vlib_num_workers (), 1))
+      {
+	error = clib_error_create ("worker %u does not exist", s.worker_index);
+	goto done;
+      }
 
     if (pcap_file_name != 0)
       {
