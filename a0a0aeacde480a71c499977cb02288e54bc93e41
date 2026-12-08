@@ -1,0 +1,22 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "eae8d243_d03f061b",
+        "filename": "test/test_bfd.py",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-08T16:50:47Z",
+      "side": 1,
+      "message": "Done in PS3 for the lines this change touches. I left the other occurrences in the file alone to keep the diff focused; happy to send a separate cleanup if you want them all converted.",
+      "parentUuid": "ef304c13_c3c921ce",
+      "revId": "a0a0aeacde480a71c499977cb02288e54bc93e41",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
