@@ -115,7 +115,7 @@ ts_ts_rx_callback (session_t *ts)
 
   /* Acknowledging the peer's close disables TX dequeue notifications.
    * Keep them enabled until all buffered input has been copied to TX. */
-  if (ts->session_state == SESSION_STATE_TRANSPORT_CLOSING && svm_fifo_is_empty_cons (ts->rx_fifo))
+  if (ts->session_state >= SESSION_STATE_TRANSPORT_CLOSING && svm_fifo_is_empty_cons (ts->rx_fifo))
     ts_disconnect (ts);
   return 0;
 }
@@ -153,7 +153,8 @@ ts_ts_accept_callback (session_t *ts)
     }
   sm->accepted_count++;
 
-  if (sm->shutdown)
+  /* The option is app wide, so dtls listeners of the same app skip it */
+  if (sm->shutdown && session_get_transport_proto (ts) == TRANSPORT_PROTO_TLS)
     ts_shutdown (ts);
 
   return 0;
@@ -450,6 +451,10 @@ tls_server_create_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli
 	  goto done;
 	}
     }
+
+  /* Shut down sessions can't write after the greeting */
+  if (sm->shutdown)
+    sm->echo = 0;
 
   session_enable_disable_args_t args = { .is_en = 1,
 					 .rt_engine_type =

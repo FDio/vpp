@@ -598,7 +598,14 @@ tls_app_session_cleanup (session_t * s, session_cleanup_ntf_t ntf)
     {
       /* Allow cleanup of tcp session */
       if (s->session_state == SESSION_STATE_TRANSPORT_DELETED)
-	session_close (s);
+	{
+	  /* Tcp went away while the app could not take more data. Unread records are lost, so
+	   * report a reset. The app keeps the data it already got */
+	  ctx = tls_ctx_get (s->opaque);
+	  if (ctx->flags & TLS_CONN_F_RX_RESCHEDULED)
+	    tls_ctx_transport_reset (ctx);
+	  session_close (s);
+	}
       return;
     }
 
@@ -663,6 +670,11 @@ tls_session_transport_closed_callback (session_t *ts)
   tls_ctx_t *ctx;
 
   ctx = tls_ctx_get_w_thread (ts->opaque, ts->thread_index);
+
+  /* Engines report the close once the app got all data still being read */
+  if (ctx->flags & TLS_CONN_F_RX_RESCHEDULED)
+    return;
+
   if (!(ctx->flags & TLS_CONN_F_NO_APP_SESSION))
     session_transport_closed_notify (&ctx->connection);
 }
