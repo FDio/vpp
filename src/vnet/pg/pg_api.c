@@ -149,7 +149,7 @@ static void
   vnet_hw_interface_t *hw =
     vnet_get_sup_hw_interface_api_visible_or_null (vnm, sw_if_index);
 
-  if (hw)
+  if (hw && hw->dev_class_index == pg_dev_class.index)
     {
       pg_interface_t *pi =
 	pool_elt_at_index (pg->interfaces, hw->dev_instance);
