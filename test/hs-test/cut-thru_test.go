@@ -14,7 +14,7 @@ func init() {
 	RegisterNoTopoTests(BuiltinVperfVclClientCutThruTest, RedisCutThruTest,
 		LdpIperfTcpCutThruTest, LdpIperfUdpCutThruTest, VclCutThruSegmentsReaderTest,
 		VclCutThruEpolloutAfterEagainTest, VclCutThruServerEpolloutAfterEagainTest,
-		LdpCutThruLateThreadTest)
+		LdpCutThruLateThreadTest, LdpCutThruCloseBlockedTest)
 	RegisterNoTopoMWTests(RedisCutThruMWTest, LdpIperfTcpCutThruMWTest, LdpIperfUdpCutThruMWTest,
 		BuiltinVperfVclClientCutThruMWTest)
 	RegisterVppProxyTests(LdpWgetVppProxyNginxCutThruTest, LdpWgetVppProxyNginxCutThruSmallFifoTest)
@@ -167,6 +167,17 @@ func vclCutThruWaitWritable(s *NoTopoSuite, srvArgs, clnArgs, srvExpect string) 
 // The main thread blocks in recv before a second thread first calls ldp, so
 // it runs without vls locks. It must still be able to close sessions after.
 func LdpCutThruLateThreadTest(s *NoTopoSuite) {
+	ldpCutThruMtTest(s, "")
+}
+
+// As above, but a second thread blocks writing to main's session. Main must
+// not release the writer's session lock, so its close fails the write.
+func LdpCutThruCloseBlockedTest(s *NoTopoSuite) {
+	o := ldpCutThruMtTest(s, " close-blocked")
+	AssertContains(o, "recv returned 1")
+}
+
+func ldpCutThruMtTest(s *NoTopoSuite, args string) string {
 	s.SkipIfLDPreloadASan()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -179,11 +190,12 @@ func LdpCutThruLateThreadTest(s *NoTopoSuite) {
 	defer delete(app.EnvVars, "LD_PRELOAD")
 	app.Run()
 
-	o, err := app.ExecContext(ctx, true, "vcl_ldp_mt_test "+s.Ports.CutThru)
+	o, err := app.ExecContext(ctx, true, "vcl_ldp_mt_test "+s.Ports.CutThru+args)
 	Log(o)
 	AssertNil(ctx.Err(), o)
 	AssertNil(err, o)
 	AssertContains(o, "closed sessions")
+	return o
 }
 
 // redis-benchmark (client) core dumps when --threads > 1

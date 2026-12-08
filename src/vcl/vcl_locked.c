@@ -110,6 +110,7 @@ typedef struct vcl_locked_session_
   uword *vcl_wrk_index_to_session_index; /**< map vcl wrk to session */
   int libc_epfd;			 /**< epoll fd for libc epoll */
   vls_flags_t flags;			 /**< vls flags */
+  void *lock_owner;			 /**< pthread that holds the lock */
 } vcl_locked_session_t;
 
 typedef struct vls_worker_
@@ -502,22 +503,34 @@ static inline void
 vls_lock (vcl_locked_session_t * vls)
 {
   if (vlsl->vls_mt_needs_locks || vls_is_shared (vls))
-    clib_spinlock_lock (&vls->lock);
+    {
+      clib_spinlock_lock (&vls->lock);
+      vls->lock_owner = vlspt;
+    }
 }
 
 static inline int
 vls_trylock (vcl_locked_session_t *vls)
 {
   if (vlsl->vls_mt_needs_locks || vls_is_shared (vls))
-    return !clib_spinlock_trylock (&vls->lock);
+    {
+      if (!clib_spinlock_trylock (&vls->lock))
+	return 1;
+      vls->lock_owner = vlspt;
+    }
   return 0;
 }
 
 static inline void
 vls_unlock (vcl_locked_session_t * vls)
 {
-  if (vlsl->vls_mt_needs_locks || vls_is_shared (vls))
-    clib_spinlock_unlock (&vls->lock);
+  /* Only if this pthread locked it. A call that started before vls needed locks did not, and
+   * another pthread may hold the lock by now */
+  if (vls->lock_owner == vlspt)
+    {
+      vls->lock_owner = 0;
+      clib_spinlock_unlock (&vls->lock);
+    }
 }
 
 static inline vcl_session_handle_t
@@ -1030,6 +1043,7 @@ vls_share_session (vls_worker_t * vls_wrk, vcl_locked_session_t * vls)
 
   /* Reinit session lock */
   clib_spinlock_init (&vls->lock);
+  vls->lock_owner = 0;
 
   vls_shared_data_pool_rlock ();
 

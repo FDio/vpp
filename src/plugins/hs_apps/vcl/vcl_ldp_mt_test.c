@@ -4,11 +4,17 @@
 
 /*
  * Run with LD_PRELOAD=libvcl_ldpreload.so. The main thread blocks in recv
- * before any other thread calls ldp, so it runs without vls locks. A second
- * thread's first call, a write, wakes it up. Main must then still be able to
- * close a session, which takes the session pool write lock.
+ * before any other thread calls ldp, so it runs without vls locks.
  *
- * Usage: vcl_ldp_mt_test <port>
+ * By default, a second thread's first call, a write, wakes main up. Main must
+ * then still be able to close a session, which takes the session pool write
+ * lock.
+ *
+ * With close-blocked, a second thread blocks writing to main's session, as the
+ * peer never reads, and a third thread wakes main up. Main must not release the
+ * session lock the writer holds, so its close waits for the write to fail.
+ *
+ * Usage: vcl_ldp_mt_test <port> [close-blocked]
  */
 
 #include <arpa/inet.h>
@@ -18,11 +24,13 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
-static int port, c1;
+static int port, c1, s1;
+static int blocked_wr_rv, blocked_wr_errno;
 
 static void *
 vlmt_writer (void *arg)
@@ -32,6 +40,53 @@ vlmt_writer (void *arg)
   if (write (c1, "x", 1) != 1)
     perror ("write");
   return 0;
+}
+
+static void *
+vlmt_blocked_writer (void *arg)
+{
+  static char buf[1 << 20];
+  int rv;
+
+  /* Let main block in recv first */
+  usleep (200000);
+  /* The peer never reads, so this blocks once the fifo is full */
+  while ((rv = write (s1, buf, sizeof (buf))) > 0)
+    ;
+  blocked_wr_errno = errno;
+  blocked_wr_rv = rv;
+  return 0;
+}
+
+static void *
+vlmt_waker (void *arg)
+{
+  /* Let the writer block first */
+  usleep (400000);
+  if (write (c1, "x", 1) != 1)
+    perror ("write");
+  return 0;
+}
+
+static int
+vlmt_close_blocked (void)
+{
+  pthread_t writer, waker;
+  char buf[64];
+  int rv;
+
+  pthread_create (&writer, 0, vlmt_blocked_writer, 0);
+  pthread_create (&waker, 0, vlmt_waker, 0);
+  rv = recv (s1, buf, sizeof (buf), 0);
+  printf ("recv returned %d\n", rv);
+  pthread_join (waker, 0);
+
+  /* The writer is still blocked on s1 */
+  close (s1);
+  pthread_join (writer, 0);
+  printf ("blocked write returned %d errno %d\n", blocked_wr_rv, blocked_wr_errno);
+  printf ("closed sessions\n");
+  return rv == 1 && blocked_wr_rv < 0 ? 0 : 1;
 }
 
 static int
@@ -69,13 +124,13 @@ int
 main (int argc, char **argv)
 {
   struct sockaddr_in a = { .sin_family = AF_INET };
-  int l, s1, c2, s2, one = 1, rv;
+  int l, c2, s2, one = 1, rv;
   pthread_t writer;
   char buf[64];
 
   if (argc < 2)
     {
-      fprintf (stderr, "usage: %s <port>\n", argv[0]);
+      fprintf (stderr, "usage: %s <port> [close-blocked]\n", argv[0]);
       return 1;
     }
   /* Show progress even if the test is killed */
@@ -91,6 +146,8 @@ main (int argc, char **argv)
       return 1;
     }
   c1 = vlmt_connect (l, &s1);
+  if (argc > 2 && !strcmp (argv[2], "close-blocked"))
+    return vlmt_close_blocked ();
   c2 = vlmt_connect (l, &s2);
 
   pthread_create (&writer, 0, vlmt_writer, 0);
