@@ -200,4 +200,18 @@ wg_peer_can_send (wg_peer_t *peer)
   return peer && peer->rewrite;
 }
 
+/*
+ * A peer is reached from the source address of its interface, so that
+ * address gives the outer address family. False if the endpoint is not in
+ * that family: the two cannot share an IP header nor a FIB.
+ */
+static inline bool
+wg_peer_get_outer_af (const wg_peer_t *peer, u8 *is_ip4)
+{
+  const wg_if_t *wgi = wg_if_get (wg_if_find_by_sw_if_index (peer->wg_sw_if_index));
+
+  *is_ip4 = wgi && AF_IP4 == ip_addr_version (&wgi->src_ip);
+  return wgi && *is_ip4 == ip46_address_is_ip4 (&peer->dst.addr);
+}
+
 #endif // __included_wg_peer_h__
