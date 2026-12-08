@@ -59,6 +59,13 @@ typedef struct
 extern wg_async_post_next_t wg_encrypt_async_next;
 extern wg_async_post_next_t wg_decrypt_async_next;
 extern wg_main_t wg_main;
+extern vlib_log_class_registration_t wg_log;
+
+#define wg_log_err(...)	   vlib_log_err (wg_log.class, __VA_ARGS__)
+#define wg_log_warn(...)   vlib_log_warn (wg_log.class, __VA_ARGS__)
+#define wg_log_notice(...) vlib_log_notice (wg_log.class, __VA_ARGS__)
+#define wg_log_info(...)   vlib_log_info (wg_log.class, __VA_ARGS__)
+#define wg_log_debug(...)  vlib_log_debug (wg_log.class, __VA_ARGS__)
 
 /**
  * Wireguard operation mode

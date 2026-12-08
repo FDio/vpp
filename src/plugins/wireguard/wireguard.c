@@ -16,6 +16,10 @@ wg_main_t wg_main;
 wg_async_post_next_t wg_encrypt_async_next;
 wg_async_post_next_t wg_decrypt_async_next;
 
+VLIB_REGISTER_LOG_CLASS (wg_log) = {
+  .class_name = "wireguard",
+};
+
 void
 wg_set_async_mode (u32 is_enabled)
 {

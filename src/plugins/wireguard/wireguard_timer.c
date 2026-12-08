@@ -102,6 +102,8 @@ wg_expired_retransmit_handshake (vlib_main_t * vm, wg_peer_t * peer)
 
   if (peer->timer_handshake_attempts > MAX_TIMER_HANDSHAKES)
     {
+      wg_log_notice ("peer %wd: no handshake response after %u attempts, giving up",
+		     peer - wg_peer_pool, peer->timer_handshake_attempts + 1);
       stop_timer (peer, WG_TIMER_SEND_KEEPALIVE);
 
       /* We set a timer for destroying any residue that might be left
@@ -113,6 +115,8 @@ wg_expired_retransmit_handshake (vlib_main_t * vm, wg_peer_t * peer)
   else
     {
       ++peer->timer_handshake_attempts;
+      wg_log_debug ("peer %wd: no handshake response, retry %u", peer - wg_peer_pool,
+		    peer->timer_handshake_attempts);
       wg_send_handshake (vm, peer, true);
     }
 }
@@ -172,6 +176,8 @@ wg_expired_new_handshake (vlib_main_t * vm, wg_peer_t * peer)
       return;
     }
 
+  wg_log_debug ("peer %wd: no data received after data was sent, new handshake",
+		peer - wg_peer_pool);
   wg_send_handshake (vm, peer, false);
 }
 
@@ -188,6 +194,7 @@ wg_expired_zero_key_material (vlib_main_t * vm, wg_peer_t * peer)
 
   if (!wg_peer_is_dead (peer))
     {
+      wg_log_info ("peer %wd: no new session, keys zeroed", peer - wg_peer_pool);
       noise_remote_clear (vm, &peer->remote);
     }
 }
@@ -387,7 +394,7 @@ wg_timer_mngr_fn (vlib_main_t * vm, vlib_node_runtime_t * rt,
 	}
       else
 	{
-	  clib_warning ("Unknown event type %wd", event_type);
+	  wg_log_err ("unknown event type %wd", event_type);
 	}
     }
   /*

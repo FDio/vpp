@@ -381,6 +381,8 @@ noise_remote_begin_session (vlib_main_t * vm, noise_remote_t * r)
   kp.recv_ctx = vnet_crypto_ctx_create (VNET_CRYPTO_ALG_CHACHA20_POLY1305_ICV16_AAD0);
   if (kp.recv_ctx)
     vnet_crypto_ctx_set_cipher_key (kp.recv_ctx, key_recv, NOISE_SYMMETRIC_KEY_LEN);
+  if (!kp.send_ctx || !kp.recv_ctx)
+    wg_log_err ("peer %u: no crypto context for the session keys", r->r_peer_idx);
   kp.kp_local_index = hs->hs_local_index;
   kp.kp_remote_index = hs->hs_remote_index;
   kp.kp_birthdate = vlib_time_now (vm);
