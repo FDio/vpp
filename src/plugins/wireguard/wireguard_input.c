@@ -166,12 +166,20 @@ wg_handshake_process (vlib_main_t *vm, wg_main_t *wmp, vlib_buffer_t *b,
       if (entry)
 	peer = wg_peer_get (*entry);
       else
-	return WG_INPUT_ERROR_PEER;
+	{
+	  wg_log_debug ("cookie reply from %U port %u for an unknown peer", format_ip46_address,
+			&src_ip, IP46_TYPE_ANY, udp_src_port);
+	  return WG_INPUT_ERROR_PEER;
+	}
 
       if (!cookie_maker_consume_payload (
 	    vm, &peer->cookie_maker, packet->nonce, packet->encrypted_cookie))
-	return WG_INPUT_ERROR_COOKIE_DECRYPTION;
+	{
+	  wg_log_debug ("peer %u: cookie reply not decrypted", *entry);
+	  return WG_INPUT_ERROR_COOKIE_DECRYPTION;
+	}
 
+      wg_log_debug ("peer %u: cookie reply received", *entry);
       return WG_INPUT_ERROR_NONE;
     }
 
@@ -185,7 +193,11 @@ wg_handshake_process (vlib_main_t *vm, wg_main_t *wmp, vlib_buffer_t *b,
   index_t *ii;
   wg_ifs = wg_if_indexes_get_by_port (udp_dst_port);
   if (NULL == wg_ifs)
-    return WG_INPUT_ERROR_INTERFACE;
+    {
+      wg_log_debug ("handshake from %U port %u to port %u of no interface", format_ip46_address,
+		    &src_ip, IP46_TYPE_ANY, udp_src_port, udp_dst_port);
+      return WG_INPUT_ERROR_INTERFACE;
+    }
 
   vec_foreach (ii, wg_ifs)
     {
@@ -207,7 +219,11 @@ wg_handshake_process (vlib_main_t *vm, wg_main_t *wmp, vlib_buffer_t *b,
     }
 
   if (NULL == wg_if)
-    return WG_INPUT_ERROR_HANDSHAKE_MAC;
+    {
+      wg_log_debug ("handshake from %U port %u with an invalid mac", format_ip46_address, &src_ip,
+		    IP46_TYPE_ANY, udp_src_port);
+      return WG_INPUT_ERROR_HANDSHAKE_MAC;
+    }
 
   if ((under_load && mac_state == VALID_MAC_WITH_COOKIE)
       || (!under_load && mac_state == VALID_MAC_BUT_NO_COOKIE))
@@ -215,9 +231,17 @@ wg_handshake_process (vlib_main_t *vm, wg_main_t *wmp, vlib_buffer_t *b,
   else if (under_load && mac_state == VALID_MAC_BUT_NO_COOKIE)
     packet_needs_cookie = true;
   else if (mac_state == VALID_MAC_WITH_COOKIE_BUT_RATELIMITED)
-    return WG_INPUT_ERROR_HANDSHAKE_RATELIMITED;
+    {
+      wg_log_debug ("handshake from %U port %u rate limited", format_ip46_address, &src_ip,
+		    IP46_TYPE_ANY, udp_src_port);
+      return WG_INPUT_ERROR_HANDSHAKE_RATELIMITED;
+    }
   else
-    return WG_INPUT_ERROR_HANDSHAKE_MAC;
+    {
+      wg_log_debug ("handshake from %U port %u with an invalid cookie", format_ip46_address,
+		    &src_ip, IP46_TYPE_ANY, udp_src_port);
+      return WG_INPUT_ERROR_HANDSHAKE_MAC;
+    }
 
   switch (header->type)
     {
@@ -247,8 +271,13 @@ wg_handshake_process (vlib_main_t *vm, wg_main_t *wmp, vlib_buffer_t *b,
 	  }
 	else
 	  {
+	    wg_log_debug ("handshake initiation from %U port %u not accepted", format_ip46_address,
+			  &src_ip, IP46_TYPE_ANY, udp_src_port);
 	    return WG_INPUT_ERROR_PEER;
 	  }
+
+	wg_log_debug ("peer %u: handshake initiation received from %U port %u", rp->r_peer_idx,
+		      format_ip46_address, &src_ip, IP46_TYPE_ANY, udp_src_port);
 
 	wg_peer_update_endpoint (rp->r_peer_idx, &src_ip, udp_src_port);
 
@@ -283,18 +312,29 @@ wg_handshake_process (vlib_main_t *vm, wg_main_t *wmp, vlib_buffer_t *b,
 	    peeri = *entry;
 	    peer = wg_peer_get (peeri);
 	    if (wg_peer_is_dead (peer))
-	      return WG_INPUT_ERROR_PEER;
+	      {
+		wg_log_debug ("peer %u: handshake response for a removed peer", peeri);
+		return WG_INPUT_ERROR_PEER;
+	      }
 	  }
 	else
-	  return WG_INPUT_ERROR_PEER;
+	  {
+	    wg_log_debug ("handshake response from %U port %u for an unknown handshake",
+			  format_ip46_address, &src_ip, IP46_TYPE_ANY, udp_src_port);
+	    return WG_INPUT_ERROR_PEER;
+	  }
 
 	if (!noise_consume_response
 	    (vm, &peer->remote, resp->sender_index,
 	     resp->receiver_index, resp->unencrypted_ephemeral,
 	     resp->encrypted_nothing))
 	  {
+	    wg_log_debug ("peer %u: handshake response not accepted", peeri);
 	    return WG_INPUT_ERROR_PEER;
 	  }
+
+	wg_log_debug ("peer %u: handshake response received from %U port %u", peeri,
+		      format_ip46_address, &src_ip, IP46_TYPE_ANY, udp_src_port);
 
 	wg_peer_update_endpoint (peeri, &src_ip, udp_src_port);
 
@@ -316,6 +356,8 @@ wg_handshake_process (vlib_main_t *vm, wg_main_t *wmp, vlib_buffer_t *b,
 	break;
       }
     default:
+      wg_log_debug ("message of unknown type %u from %U port %u", header->type, format_ip46_address,
+		    &src_ip, IP46_TYPE_ANY, udp_src_port);
       return WG_INPUT_ERROR_HANDSHAKE_RECEIVE;
     }
 

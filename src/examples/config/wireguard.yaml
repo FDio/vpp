@@ -93,3 +93,4 @@ router:
 #     tap: { level: debug, syslog-level: debug }
 #     fib: { level: debug, syslog-level: debug }
 #     interface: { level: debug, syslog-level: debug }
+#     wireguard: { level: debug, syslog-level: debug }

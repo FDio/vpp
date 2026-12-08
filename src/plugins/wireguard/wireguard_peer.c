@@ -255,10 +255,12 @@ wg_peer_if_admin_state_change (index_t peeri, void *data)
 
   if (vnet_sw_interface_is_admin_up (vnet_get_main (), peer->wg_sw_if_index))
     {
+      wg_log_info ("peer %u: enabled, the interface is up", peeri);
       wg_peer_enable (vm, peer);
     }
   else
     {
+      wg_log_info ("peer %u: disabled, the interface is down", peeri);
       wg_peer_disable (vm, peer);
     }
 
@@ -369,6 +371,8 @@ wg_peer_update_flags (index_t peeri, wg_peer_flags flag, bool add_del)
     }
 
   peer->flags ^= flag;
+  if (flag == WG_PEER_ESTABLISHED)
+    wg_log_notice ("peer %u: %s", peeri, add_del ? "established" : "not established");
   wg_api_peer_event (peeri, peer->flags);
 }
 
@@ -380,6 +384,9 @@ wg_peer_update_endpoint (index_t peeri, const ip46_address_t *addr, u16 port)
   if (ip46_address_is_equal (&peer->dst.addr, addr) && peer->dst.port == port)
     return;
 
+  wg_log_info ("peer %u: endpoint changes from %U port %u to %U port %u", peeri,
+	       format_ip46_address, &peer->dst.addr, IP46_TYPE_ANY, peer->dst.port,
+	       format_ip46_address, addr, IP46_TYPE_ANY, port);
   wg_peer_endpoint_init (&peer->dst, addr, port);
 
   u8 is_ip4 = ip46_address_is_ip4 (&peer->dst.addr);
@@ -454,12 +461,16 @@ wg_peer_add (u32 tun_sw_if_index, const u8 preshared_key[NOISE_SYMMETRIC_KEY_LEN
    {
     if (!memcmp (peer->remote.r_public, public_key, NOISE_PUBLIC_KEY_LEN))
     {
+      wg_log_debug ("peer %wd has the public key of the new peer", peer - wg_peer_pool);
       return (VNET_API_ERROR_ENTRY_ALREADY_EXISTS);
     }
   }
 
   if (pool_elts (wg_peer_pool) > MAX_PEERS)
-    return (VNET_API_ERROR_LIMIT_EXCEEDED);
+    {
+      wg_log_debug ("no new peer, %u is the limit", MAX_PEERS);
+      return (VNET_API_ERROR_LIMIT_EXCEEDED);
+    }
 
   pool_get_zero (wg_peer_pool, peer);
 
@@ -470,6 +481,7 @@ wg_peer_add (u32 tun_sw_if_index, const u8 preshared_key[NOISE_SYMMETRIC_KEY_LEN
 
   if (rv)
     {
+      wg_log_debug ("new peer not set up: %U", format_vnet_api_errno, rv);
       wg_peer_clear (vm, peer);
       pool_put (wg_peer_pool, peer);
       return (rv);
@@ -486,6 +498,9 @@ wg_peer_add (u32 tun_sw_if_index, const u8 preshared_key[NOISE_SYMMETRIC_KEY_LEN
 
   *peer_index = peer - wg_peer_pool;
   wg_if_peer_add (wg_if, *peer_index);
+  wg_log_info ("peer %u: added to %U, endpoint %U port %u", *peer_index,
+	       format_vnet_sw_if_index_name, vnet_get_main (), tun_sw_if_index, format_ip46_address,
+	       endpoint, IP46_TYPE_ANY, port);
 
   return (0);
 }
@@ -501,6 +516,7 @@ wg_peer_remove (index_t peeri)
     return VNET_API_ERROR_NO_SUCH_ENTRY;
 
   peer = pool_elt_at_index (wg_peer_pool, peeri);
+  wg_log_info ("peer %u: removed", peeri);
 
   wgi = wg_if_get (wg_if_find_by_sw_if_index (peer->wg_sw_if_index));
   wg_if_peer_remove (wgi, peeri);

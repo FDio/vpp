@@ -258,7 +258,10 @@ wg_if_create (u32 user_instance,
    */
   instance = wg_if_instance_alloc (user_instance);
   if (instance == ~0)
-    return VNET_API_ERROR_INVALID_REGISTRATION;
+    {
+      wg_log_debug ("instance %u is in use", user_instance);
+      return VNET_API_ERROR_INVALID_REGISTRATION;
+    }
 
   struct noise_upcall upcall =  {
     .u_remote_get = wg_remote_get,
@@ -271,6 +274,7 @@ wg_if_create (u32 user_instance,
   noise_local_init (local, &upcall);
   if (!noise_local_set_private (local, private_key))
     {
+      wg_log_debug ("private key of instance %u not usable", instance);
       pool_put (noise_local_pool, local);
       wg_if_instance_free (instance);
       return VNET_API_ERROR_INVALID_REGISTRATION;
@@ -316,6 +320,8 @@ wg_if_create (u32 user_instance,
   wg_if->sw_if_index = *sw_if_indexp = hi->sw_if_index;
   vnet_set_interface_l3_output_node (vnm->vlib_main, hi->sw_if_index,
 				     (u8 *) "tunnel-output");
+  wg_log_info ("%U created, %U port %u", format_vnet_sw_if_index_name, vnm, hi->sw_if_index,
+	       format_ip_address, src_ip, port);
 
   return 0;
 }
@@ -340,6 +346,8 @@ wg_if_delete (u32 sw_if_index)
 
   if (wg_if_instance_free (wg_if->user_instance) < 0)
     return VNET_API_ERROR_INVALID_VALUE_2;
+
+  wg_log_info ("%U deleted", format_vnet_sw_if_index_name, vnm, sw_if_index);
 
   // Remove peers before interface deletion
   wg_if_peer_walk (wg_if, wg_peer_if_delete, NULL);

@@ -81,7 +81,10 @@ wg_create_buffer (vlib_main_t *vm, const u8 *rewrite, const u8 *packet,
 
   n_buf0 = vlib_buffer_alloc (vm, bi, 1);
   if (!n_buf0)
-    return false;
+    {
+      wg_log_warn ("no buffer for a message of type %u", ((message_header_t *) packet)->type);
+      return false;
+    }
 
   b0 = vlib_get_buffer (vm, *bi);
 
@@ -178,7 +181,13 @@ wg_send_handshake (vlib_main_t * vm, wg_peer_t * peer, bool is_retry)
       peer->last_sent_handshake = vlib_time_now (vm);
     }
   else
-    return false;
+    {
+      wg_log_err ("peer %wd: handshake initiation not created", peer - wg_peer_pool);
+      return false;
+    }
+
+  wg_log_debug ("peer %wd: sending handshake initiation to %U port %u", peer - wg_peer_pool,
+		format_ip46_address, &peer->dst.addr, IP46_TYPE_ANY, peer->dst.port);
 
   u8 is_ip4 = ip46_address_is_ip4 (&peer->dst.addr);
   u32 bi0 = 0;
@@ -249,6 +258,7 @@ wg_send_keepalive (vlib_main_t * vm, wg_peer_t * peer)
 
   if (!peer->remote.r_current)
     {
+      wg_log_debug ("peer %wd: no session for a keepalive, new handshake", peer - wg_peer_pool);
       wg_send_handshake (vm, peer, false);
       goto out;
     }
@@ -261,10 +271,12 @@ wg_send_keepalive (vlib_main_t * vm, wg_peer_t * peer)
 
   if (PREDICT_FALSE (state == SC_KEEP_KEY_FRESH))
     {
+      wg_log_debug ("peer %wd: keys are old, new handshake", peer - wg_peer_pool);
       wg_send_handshake (vm, peer, false);
     }
   else if (PREDICT_FALSE (state == SC_FAILED))
     {
+      wg_log_debug ("peer %wd: keepalive not encrypted, session is not valid", peer - wg_peer_pool);
       wg_peer_update_flags (peer - wg_peer_pool, WG_PEER_ESTABLISHED, false);
       ret = false;
       goto out;
@@ -281,6 +293,7 @@ wg_send_keepalive (vlib_main_t * vm, wg_peer_t * peer)
     }
 
   ip46_enqueue_packet (vm, bi0, is_ip4);
+  wg_log_debug ("peer %wd: keepalive sent", peer - wg_peer_pool);
 
   wg_timers_any_authenticated_packet_sent (peer);
   wg_timers_any_authenticated_packet_traversal (peer);
@@ -321,10 +334,14 @@ wg_send_handshake_response (vlib_main_t * vm, wg_peer_t * peer)
 	    return false;
 
 	  ip46_enqueue_packet (vm, bi0, is_ip4);
+	  wg_log_debug ("peer %wd: handshake response sent to %U port %u", peer - wg_peer_pool,
+			format_ip46_address, &peer->dst.addr, IP46_TYPE_ANY, peer->dst.port);
 	  return true;
 	}
+      wg_log_debug ("peer %wd: session not derived from the handshake", peer - wg_peer_pool);
       return false;
     }
+  wg_log_debug ("peer %wd: handshake response not created", peer - wg_peer_pool);
   return false;
 }
 
@@ -358,6 +375,8 @@ wg_send_handshake_cookie (vlib_main_t *vm, u32 sender_index,
     return false;
 
   ip46_enqueue_packet (vm, bi0, is_ip4);
+  wg_log_debug ("cookie reply sent to %U port %u, the interface is under load", format_ip46_address,
+		remote_addr, IP46_TYPE_ANY, remote_port);
 
   return true;
 }
