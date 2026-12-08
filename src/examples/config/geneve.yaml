@@ -1,0 +1,77 @@
+# A GENEVE segment of VPP and a peer, started with 'vpp -c geneve.yaml'. Both
+# sides are Linux network namespaces which are connected to VPP with tap
+# interfaces:
+#
+#   lan -- tap0 -- VPP -- tap1 -- peer
+#   10.10.0.2    br0: tap0, geneve0   172.16.0.2, geneve1 10.10.0.3
+#
+# tap0 is the network of the hosts which use the segment, it is bridged to
+# the tunnel geneve0. tap1 is the network which carries the tunnel, and the
+# peer is the other end of it, a kernel GENEVE interface in the same segment
+# as lan. Create the namespaces first:
+#
+#   ip netns add lan
+#   ip netns add peer
+#
+# The peer is configured after VPP has started, as its interface vpp1 is
+# created by VPP:
+#
+#   ip netns exec peer ip link add geneve1 type geneve id 13 \
+#       remote 172.16.0.1
+#   ip netns exec peer ip address add 10.10.0.3/24 dev geneve1
+#   ip netns exec peer ip link set geneve1 up
+#
+# The host in lan reaches the peer through the tunnel:
+#
+#   ip netns exec lan ping 10.10.0.3
+#
+# 'remote' can also be a multicast group, which needs 'mcast-interface', the
+# interface the group is joined on. 'l3: true' is a tunnel for IP packets
+# instead of Ethernet frames, it gets addresses instead of being a member of
+# a bridge. 'outer-table-id' is the table of 'local' and 'remote', when it is
+# not the default one. 'geneve-bypass' on the interface which receives the
+# tunnel packets skips the IP lookup of those packets.
+
+bridges:
+  br0:
+    members:
+      - interface: tap0
+      - interface: geneve0
+
+interfaces:
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        namespace: lan
+        ip4: 10.10.0.2/24
+    mode: l2
+    state: up
+
+  tap1:
+    type: tap
+    tap:
+      host:
+        name: vpp1
+        namespace: peer
+        ip4: 172.16.0.2/30
+    state: up
+    ip4:
+      address: 172.16.0.1/30
+    geneve-bypass:
+      ip4: true
+
+  geneve0:
+    type: geneve
+    geneve:
+      local: 172.16.0.1
+      remote: 172.16.0.2
+      vni: 13
+    mode: l2
+    state: up
+
+# logging:
+#   class:
+#     tap: { level: debug, syslog-level: debug }
+#     interface: { level: debug, syslog-level: debug }
