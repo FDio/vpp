@@ -17,6 +17,7 @@ add_vpp_plugin(geneve
   encap.c
   decap.c
   geneve_api.c
+  config.c
 
   MULTIARCH_SOURCES
   encap.c

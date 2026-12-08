@@ -14,6 +14,7 @@ from scapy.contrib.geneve import GENEVE
 import util
 from vpp_ip_route import VppIpRoute, VppRoutePath
 from vpp_ip import INVALID_INDEX
+from vpp_yaml_testcase import VppYamlTestCase
 
 
 @unittest.skipIf("geneve" in config.excluded_plugins, "Exclude GENEVE plugin tests")
@@ -456,6 +457,55 @@ class TestGeneveSecurity(VppTestCase):
             "/err/geneve4-input/packets with invalid options length"
         )
         self.assertEqual(error_counter_after, error_counter_before + 1)
+
+
+@unittest.skipIf("geneve" in config.excluded_plugins, "Exclude GENEVE plugin tests")
+class TestGeneveYamlConfig(VppYamlTestCase):
+    """the interfaces of type geneve of a YAML config"""
+
+    @classmethod
+    def yaml_sections(cls):
+        return """
+bridges:
+  br0:
+    members:
+      - { interface: gnv0 }
+interfaces:
+  lo0:
+    type: loopback
+    state: up
+    ip4: { address: 10.1.1.1/24 }
+    ip6: { address: fd01::1/64 }
+    geneve-bypass: { ip6: true }
+  gnv0:
+    type: geneve
+    geneve: { local: 10.1.1.1, remote: 10.1.1.2, vni: 13 }
+    mode: l2
+    state: up
+  gnv1:
+    type: geneve
+    geneve: { local: 10.1.1.1, remote: 239.1.1.1, mcast-interface: lo0, vni: 14 }
+    state: up
+  gnv2:
+    type: geneve
+    geneve: { local: fd01::1, remote: fd01::2, vni: 15, l3: true }
+    state: up
+    ip4: { address: 192.168.50.1/30 }
+"""
+
+    def test_yaml_config(self):
+        """unicast, multicast and l3 tunnels, a tunnel in a bridge and the bypass"""
+        out = self.vapi.cli("show geneve tunnel")
+        self.assertIn("lcl 10.1.1.1 rmt 10.1.1.2 vni 13 ", out)
+        self.assertIn("lcl 10.1.1.1 rmt 239.1.1.1 vni 14 ", out)
+        self.assertIn("mcast-sw-if-idx", out)
+        self.assertIn("lcl fd01::1 rmt fd01::2 vni 15 ", out)
+        self.assertIn("l3-mode 1", out)
+        self.assertIn("l2 bridge gnv0", self.vapi.cli("show mode"))
+        self.assertIn("L3 192.168.50.1/30", self.vapi.cli("show interface address"))
+        features = self.vapi.cli("show interface features lo0")
+        self.assertIn("ip6-geneve-bypass", features)
+        self.assertNotIn("ip4-geneve-bypass", features)
 
 
 if __name__ == "__main__":
