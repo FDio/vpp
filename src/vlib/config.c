@@ -351,7 +351,7 @@ vlib_config_yaml_call_registration (vlib_main_t *vm, vlib_config_function_runtim
 
   /* the sections of a YAML config replacing a legacy one are applied
      instead, also for those which call it to have it applied first */
-  if (vgm->startup_config_is_yaml && r->function)
+  if (vgm->startup_config_is_yaml)
     {
       vlib_config_function_runtime_t *c;
       clib_error_t *err;
