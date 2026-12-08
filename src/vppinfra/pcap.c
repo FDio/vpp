@@ -6,6 +6,7 @@
 /* pcap.c: libpcap packet capture format */
 
 #include <fcntl.h>
+#include <vppinfra/format.h>
 #include <vppinfra/pcap.h>
 
 /**
@@ -44,6 +45,89 @@ pcap_close (pcap_main_t * pm)
   close (pm->file_descriptor);
   pm->flags &= ~PCAP_MAIN_INIT_DONE;
   pm->file_descriptor = -1;
+  return 0;
+}
+
+/**
+ * @brief Free the buffer of the captured packets
+ */
+__clib_export void
+pcap_buffer_free (pcap_main_t *pm)
+{
+  uword page_sz = clib_mem_get_page_size ();
+
+  /* clib_mem_vm_reserve leaves a guard page before the start */
+  if (pm->buffer)
+    munmap (pm->buffer - page_sz, pm->buffer_size + page_sz);
+
+  pm->buffer = 0;
+  pm->buffer_size = 0;
+  pm->n_buffer_mapped = 0;
+  pm->n_buffer_bytes = 0;
+  pm->n_pcap_data_written = 0;
+}
+
+/**
+ * @brief Map the reserved buffer up to n_bytes, in chunks of
+ * PCAP_BUFFER_CHUNK_SIZE
+ *
+ * @return 0 if the buffer is full or there is no memory
+ *
+ */
+__clib_export int
+pcap_buffer_map (pcap_main_t *pm, uword n_bytes)
+{
+  int flags = MAP_FIXED | MAP_PRIVATE | MAP_ANONYMOUS;
+  uword size;
+  void *base;
+
+  if (n_bytes > pm->buffer_size)
+    return 0;
+
+  size = round_pow2 (n_bytes - pm->n_buffer_mapped, PCAP_BUFFER_CHUNK_SIZE);
+  size = clib_min (size, pm->buffer_size - pm->n_buffer_mapped);
+  base = pm->buffer + pm->n_buffer_mapped;
+
+  /* the pages are faulted in here, not while packets are copied */
+#ifdef MAP_POPULATE
+  flags |= MAP_POPULATE;
+#endif
+
+  if (mmap (base, size, PROT_READ | PROT_WRITE, flags, -1, 0) == MAP_FAILED)
+    return 0;
+
+  pm->n_buffer_mapped += size;
+  return 1;
+}
+
+/**
+ * @brief Allocate the buffer of the captured packets
+ *
+ * @return rc - clib_error_t
+ *
+ */
+__clib_export clib_error_t *
+pcap_buffer_alloc (pcap_main_t *pm, uword size)
+{
+  uword base;
+
+  pcap_buffer_free (pm);
+
+  size = round_pow2 (size, clib_mem_get_page_size ());
+  base = clib_mem_vm_reserve (0, size, 0);
+  if (base == ~0)
+    return clib_error_return (0, "failed to reserve %U for the capture buffer", format_memory_size,
+			      size);
+
+  pm->buffer = uword_to_pointer (base, u8 *);
+  pm->buffer_size = size;
+
+  if (size && pcap_buffer_map (pm, 1) == 0)
+    {
+      pcap_buffer_free (pm);
+      return clib_error_return (0, "not enough memory for the capture buffer");
+    }
+
   return 0;
 }
 
@@ -103,13 +187,11 @@ pcap_write (pcap_main_t * pm)
 	}
     }
 
-  while (vec_len (pm->pcap_data) > pm->n_pcap_data_written)
+  while (pm->n_buffer_bytes > pm->n_pcap_data_written)
     {
-      i64 n = vec_len (pm->pcap_data) - pm->n_pcap_data_written;
+      i64 n = pm->n_buffer_bytes - pm->n_pcap_data_written;
 
-      n = write (pm->file_descriptor,
-		 vec_elt_at_index (pm->pcap_data, pm->n_pcap_data_written),
-		 n);
+      n = write (pm->file_descriptor, pm->buffer + pm->n_pcap_data_written, n);
 
       if (n < 0 && unix_error_is_fatal (errno))
 	{
@@ -119,9 +201,9 @@ pcap_write (pcap_main_t * pm)
       pm->n_pcap_data_written += n;
     }
 
-  if (pm->n_pcap_data_written >= vec_len (pm->pcap_data))
+  if (pm->n_pcap_data_written >= pm->n_buffer_bytes)
     {
-      vec_reset_length (pm->pcap_data);
+      pm->n_buffer_bytes = 0;
       pm->n_pcap_data_written = 0;
     }
 

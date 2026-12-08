@@ -3,6 +3,7 @@
 
 #include <vlib/vlib.h>
 #include <vnet/vnet.h>
+#include <vnet/ethernet/ethernet.h>
 #include <vppinfra/error.h>
 #include "pcap.h"
 
@@ -48,6 +49,11 @@ sasc_pcap_start_command_fn(vlib_main_t *vm, unformat_input_t *input, vlib_cli_co
     pcm->pcap_main.packet_type = PCAP_PACKET_TYPE_ethernet; /* Default to IP packets */
     pcm->pcap_main.n_packets_captured = 0;
     pcm->pcap_main.flags = 0;
+
+    err = pcap_buffer_alloc(&pcm->pcap_main,
+                            (uword)max_packets * (sizeof(pcap_packet_header_t) + ETHERNET_MAX_PACKET_BYTES));
+    if (err)
+        goto done;
 
     /* Enable the service */
     pcm->enabled = true;
@@ -103,6 +109,7 @@ sasc_pcap_stop_command_fn(vlib_main_t *vm, unformat_input_t *input, vlib_cli_com
         clib_warning("Error closing PCAP file: %U", format_clib_error, close_error);
         clib_error_free(close_error);
     }
+    pcap_buffer_free(&pcm->pcap_main);
 
     /* Disable the service */
     pcm->enabled = false;

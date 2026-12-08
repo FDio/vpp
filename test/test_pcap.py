@@ -6,6 +6,7 @@ import unittest
 from scapy.layers.l2 import Ether
 from scapy.layers.inet import IP, UDP
 from scapy.packet import Raw
+from scapy.utils import rdpcap
 
 from framework import VppTestCase
 from asfframework import VppTestRunner
@@ -199,6 +200,49 @@ class TestPcap(VppTestCase):
                 max_packets=1000,
                 sw_if_index=0xFFFFFF,
             )
+
+
+class TestPcapLarge(VppTestCase):
+    """Pcap capture larger than the main heap"""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.create_pg_interfaces(range(1))
+        cls.pg0.admin_up()
+        cls.pg0.config_ip4()
+        cls.pg0.resolve_arp()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.pg0.admin_down()
+        super().tearDownClass()
+
+    def test_pcap_trace_larger_than_heap(self):
+        """PCAP capture buffer larger than the main heap"""
+        pkt = (
+            Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+            / IP(src=self.pg0.remote_ip4, dst=self.pg0.local_ip4)
+            / UDP(sport=1234, dport=2345)
+            / Raw(b"\xa5" * 8100)
+        )
+
+        # room for 200000 packets of 9000 bytes, about 1.8 GB, more than the
+        # 1 GB main heap
+        self.vapi.pcap_trace_on(
+            capture_rx=True,
+            preallocate_data=True,
+            max_packets=200000,
+            max_bytes_per_packet=9000,
+            sw_if_index=0,
+            filename="trace_large.pcap",
+        )
+        # more than the first chunk of 16 MB of the buffer
+        self.pg_send(self.pg0, pkt * 2100)
+        self.vapi.pcap_trace_off()
+
+        self.assertEqual(len(rdpcap("/tmp/trace_large.pcap")), 2100)
+        os.remove("/tmp/trace_large.pcap")
 
 
 if __name__ == "__main__":
