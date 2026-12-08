@@ -1,0 +1,435 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "5263fbe1_8e3861bb",
+        "filename": "src/plugins/hs_apps/http_cli.c",
+        "patchSetId": 10
+      },
+      "lineNbr": 11,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-08T22:00:11Z",
+      "side": 1,
+      "message": "this can be removed",
+      "revId": "e7838ef90c0507a7f061e257912583fff984604a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "9e0469c4_d5cd7f36",
+        "filename": "src/plugins/http/http.c",
+        "patchSetId": 10
+      },
+      "lineNbr": 12,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-08T22:00:11Z",
+      "side": 1,
+      "message": "this is not needed here",
+      "revId": "e7838ef90c0507a7f061e257912583fff984604a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "3a6c4797_04e55792",
+        "filename": "src/plugins/http/http.c",
+        "patchSetId": 10
+      },
+      "lineNbr": 566,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-08T22:00:11Z",
+      "side": 1,
+      "message": "inline function in http_private.h",
+      "revId": "e7838ef90c0507a7f061e257912583fff984604a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "aa449343_5c9b24bf",
+        "filename": "src/plugins/http/http.c",
+        "patchSetId": 10
+      },
+      "lineNbr": 1734,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-08T22:00:11Z",
+      "side": 1,
+      "message": "tx flush can arrive before request metadata sets hold flag. on http/2 this can happen even after normal tx event because headers scheduler parses the metadata later. please latch flush for current request so metadata parsing can honor release and single flush is sufficient",
+      "revId": "e7838ef90c0507a7f061e257912583fff984604a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "a09b5cd1_574014d2",
+        "filename": "src/plugins/http/http.h",
+        "patchSetId": 10
+      },
+      "lineNbr": 1097,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-08T22:00:11Z",
+      "side": 1,
+      "message": "value can have quoted string, you can\u0027t treat every comma as list separator\nhttps://datatracker.ietf.org/doc/html/rfc9110#name-expect",
+      "revId": "e7838ef90c0507a7f061e257912583fff984604a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "322ec9b2_99e1cefb",
+        "filename": "src/plugins/http/http1/http1.c",
+        "patchSetId": 10
+      },
+      "lineNbr": 266,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-08T22:00:11Z",
+      "side": 1,
+      "message": "this cap reserves second http_msg_t even after application has consumed 100 Continue and the rx fifo is empty. http1_stage_to_length() can then reject final headers that fit with one metadata record. please use actual free space for final response and defer processing if unread interim record temporarily prevents it from fitting",
+      "revId": "e7838ef90c0507a7f061e257912583fff984604a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "92c9c927_4e4315ff",
+        "filename": "src/plugins/http/http2/hpack_inlines.h",
+        "patchSetId": 10
+      },
+      "lineNbr": 896,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-08T22:00:11Z",
+      "side": 1,
+      "message": "this can be removed, already validated in http2.c:2007 and http3.c:1455",
+      "range": {
+        "startLine": 895,
+        "startChar": 0,
+        "endLine": 896,
+        "endChar": 22
+      },
+      "revId": "e7838ef90c0507a7f061e257912583fff984604a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "ccf27433_814d2279",
+        "filename": "src/plugins/http/http2/http2.c",
+        "patchSetId": 10
+      },
+      "lineNbr": 526,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-08T22:00:11Z",
+      "side": 1,
+      "message": "when final reply cancels held pointer backed upload, this reset leaves TX_CANCELLED set on the idle request. next request on same app session is then silently drained by http2_app_tx_callback(). canceled pointer backed upload has no remaining body producer, so please clear its cancellation flag when resetting request for reuse",
+      "revId": "e7838ef90c0507a7f061e257912583fff984604a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "5fe0baec_a454db79",
+        "filename": "src/plugins/http/http2/http2.c",
+        "patchSetId": 10
+      },
+      "lineNbr": 2034,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-08T22:00:11Z",
+      "side": 1,
+      "message": "this condition cancel opted-in fixed length upload on early 2xx even after DATA has started. abort waits for response to finish, so exchange can stall if peer wait for rest of the body before finishing response. please let started upload continue on 2xx and track request tx completion independently of response rx",
+      "revId": "e7838ef90c0507a7f061e257912583fff984604a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "9cf32dd4_6c095d7c",
+        "filename": "src/plugins/http/http2/http2.c",
+        "patchSetId": 10
+      },
+      "lineNbr": 3811,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-08T22:00:11Z",
+      "side": 1,
+      "message": "full disconnect can fall through to waiting for tx to drain while pointer backed upload is still held. disconnected application can no longer flush pointer, so stream may linger until peer respond or connection times out. please discard held pointer on full disconnect and use existing parent or child close path",
+      "revId": "e7838ef90c0507a7f061e257912583fff984604a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "12854aca_a4cd1ac9",
+        "filename": "src/plugins/http/http2/http2_inlines.h",
+        "patchSetId": 10
+      },
+      "lineNbr": 106,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-08T22:00:11Z",
+      "side": 1,
+      "message": "stream window update can requeue DATA while HTTP_REQ_F_TX_PTR_WAIT_CONTINUE is set, that bypass app tx gate and can send held body before app releases it. please keep updating window and suppress DATA scheduling while hold is set",
+      "revId": "e7838ef90c0507a7f061e257912583fff984604a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "a7417eff_153f7b30",
+        "filename": "src/plugins/http/http3/http3.c",
+        "patchSetId": 10
+      },
+      "lineNbr": 393,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-08T22:00:11Z",
+      "side": 1,
+      "message": "maybe comment why we need this?",
+      "revId": "e7838ef90c0507a7f061e257912583fff984604a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "3777849d_ca35e592",
+        "filename": "src/plugins/http/http3/http3.c",
+        "patchSetId": 10
+      },
+      "lineNbr": 849,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-08T22:00:11Z",
+      "side": 1,
+      "message": "can we call http3_stream_tx_complete() when TX_EOF is set and then use single return HTTP_SM_STOP for both paths? Also, http3_client_tx_complete() don’t use stream argument, so we can drop",
+      "revId": "e7838ef90c0507a7f061e257912583fff984604a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "06a880ae_ecf10749",
+        "filename": "src/plugins/http/http3/http3.c",
+        "patchSetId": 10
+      },
+      "lineNbr": 1476,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-08T22:00:11Z",
+      "side": 1,
+      "message": "once opted-in streaming upload starts sending DATA, this skip non-2xx cancellation check. app stop producing on rejection, but QUIC still needs request FIN. exchange can stall if peer waits for that FIN before finishing its response. please apply streaming rejection check independently of pre-body cancellation check",
+      "revId": "e7838ef90c0507a7f061e257912583fff984604a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "2b8cb5f2_adf9e842",
+        "filename": "src/plugins/http/http3/http3.c",
+        "patchSetId": 10
+      },
+      "lineNbr": 2491,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-08T22:00:11Z",
+      "side": 1,
+      "message": "fresh request zero initialized status_code is HTTP_STATUS_CONTINUE, so nonempty DATA before the first response HEADERS takes stream reset path. RFC-9114 require connection level H3_FRAME_UNEXPECTED in that case. please make this check conditional on having parsed informational response",
+      "revId": "e7838ef90c0507a7f061e257912583fff984604a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "38f74f79_750a5193",
+        "filename": "src/plugins/http/http_private.h",
+        "patchSetId": 10
+      },
+      "lineNbr": 138,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-08T22:00:11Z",
+      "side": 1,
+      "message": "we can drop this, HTTP/2 already sets dispatch_headers_cb when it queues initial headers and clears it after last fragment, use callback as the source of truth",
+      "revId": "e7838ef90c0507a7f061e257912583fff984604a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "fe1b9c96_a6251988",
+        "filename": "src/plugins/http/http_private.h",
+        "patchSetId": 10
+      },
+      "lineNbr": 568,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-08T22:00:11Z",
+      "side": 1,
+      "message": "header parser already record the field offsets, can we use it instead of flag?",
+      "revId": "e7838ef90c0507a7f061e257912583fff984604a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "8f60b7ec_29b31375",
+        "filename": "test/hs-test/http1_test.go",
+        "patchSetId": 10
+      },
+      "lineNbr": 123,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-08T22:00:11Z",
+      "side": 1,
+      "message": "app return before calling body producer and EOF is generated after release. can we rename the case or use fixture that explicitly signals EOF while body is held?",
+      "revId": "e7838ef90c0507a7f061e257912583fff984604a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "45ac7d28_e979b12e",
+        "filename": "test/hs-test/http1_test.go",
+        "patchSetId": 10
+      },
+      "lineNbr": 366,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-08T22:00:11Z",
+      "side": 1,
+      "message": "all 3 cases expect 200. can we drop status field and assert 200 directly in HTTP/2 and HTTP/3 tests, as HTTP/1 test already do?",
+      "revId": "e7838ef90c0507a7f061e257912583fff984604a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "523d2e3e_e72f1b4e",
+        "filename": "test/hs-test/http2_test.go",
+        "patchSetId": 10
+      },
+      "lineNbr": 1766,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-08T22:00:11Z",
+      "side": 1,
+      "message": "both window update cases use stream, so we haven’t queued any body bytes while waiting for 100. can we add use-ptr case that exercise flow control with held pointer?",
+      "revId": "e7838ef90c0507a7f061e257912583fff984604a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "2021761f_1e0d803c",
+        "filename": "test/hs-test/http2_test.go",
+        "patchSetId": 10
+      },
+      "lineNbr": 1770,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-08T22:00:11Z",
+      "side": 1,
+      "message": "peer sends RST_STREAM immediately after response, and fixture accepts EOF or quiet interval. case can pass without observing any cancellation by VPP. can peer keep stream open on its side and assert how VPP ends request?",
+      "revId": "e7838ef90c0507a7f061e257912583fff984604a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "610e4fb7_0d77fd71",
+        "filename": "test/hs-test/http2_test.go",
+        "patchSetId": 10
+      },
+      "lineNbr": 1992,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-08T22:00:11Z",
+      "side": 1,
+      "message": "server can suppress 100 once body is complete, so this can pass even if expectation is misclassified. can we check expectation while body is still outstanding?",
+      "revId": "e7838ef90c0507a7f061e257912583fff984604a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "54ea6da2_013a774e",
+        "filename": "test/hs-test/http3_test.go",
+        "patchSetId": 10
+      },
+      "lineNbr": 232,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-08T22:00:11Z",
+      "side": 1,
+      "message": "http3ReadExpectFrame() returns (nil, io.EOF) both at frame boundary and after reading DATA type with no length, upload loop accepts both as clean FIN. can we accept EOF only before starting the next frame?",
+      "revId": "e7838ef90c0507a7f061e257912583fff984604a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "ad6f2d5d_fb398348",
+        "filename": "test/hs-test/http3_test.go",
+        "patchSetId": 10
+      },
+      "lineNbr": 1189,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-08T22:00:11Z",
+      "side": 1,
+      "message": "server can suppress 100 once body is complete, so this can pass even if expectation is misclassified. can we check expectation while body is still outstanding?",
+      "revId": "e7838ef90c0507a7f061e257912583fff984604a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "9588bd50_ab161310",
+        "filename": "test/hs-test/unittests_test.go",
+        "patchSetId": 10
+      },
+      "lineNbr": 26,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-08T22:00:11Z",
+      "side": 1,
+      "message": "why we need unit tests for testing app?",
+      "revId": "e7838ef90c0507a7f061e257912583fff984604a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
