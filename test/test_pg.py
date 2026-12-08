@@ -3,6 +3,7 @@
 import unittest
 
 from scapy.packet import Raw
+from scapy.utils import wrpcap
 from scapy.layers.l2 import Ether
 from scapy.layers.inet import IP, UDP, TCP
 from scapy.layers.inet6 import IPv6
@@ -208,6 +209,23 @@ class TestPgDelete(VppTestCase):
         self.vapi.cli("packet-generator enable-stream s13")
         self.virtual_sleep(0.1)
         self.assertRegex(self.vapi.cli("show packet-generator"), r"s13\s+\S+\s+5")
+
+
+class TestPgPcapSource(VppTestCase):
+    """PG Pcap Stream Source"""
+
+    def test_pg_pcap_source_ip4(self):
+        """a pcap stream from an ip4 interface goes to ip4-input"""
+        # the pool index of pg1 is 0 and the one of pg0 is 1
+        self.vapi.cli("create packet-generator interface pg1 mode ip4")
+        self.vapi.cli("create packet-generator interface pg0")
+        pcap = f"{self.tempdir}/ip4.pcap"
+        wrpcap(pcap, IP(src="1.1.1.1", dst="2.2.2.2") / UDP() / Raw(b"\xa5" * 32))
+        self.vapi.cli(f"packet-generator new name s1 pcap {pcap} source pg1")
+        self.vapi.cli("trace add pg-input 1")
+        self.vapi.cli("packet-generator enable-stream s1")
+        self.virtual_sleep(0.1)
+        self.assertIn("next_node ip4-input", self.vapi.cli("show trace"))
 
 
 class TestPgMacFilter(VppTestCase):

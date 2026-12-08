@@ -408,11 +408,13 @@ new_stream (vlib_main_t * vm,
     {
       if (pcap_file_name != 0)
 	{
+	  uword *p = hash_get (pg->if_index_by_if_id, s.if_id);
 	  vlib_node_t *n;
 
-	  if (s.if_id != ~0)
-	    n = vlib_get_node_by_name (vm, (u8 *) pg_interface_get_input_node (
-					     &pg->interfaces[s.if_id]));
+	  /* a new interface of the stream is an ethernet one */
+	  if (p)
+	    n = vlib_get_node_by_name (
+	      vm, (u8 *) pg_interface_get_input_node (pool_elt_at_index (pg->interfaces, p[0])));
 	  else
 	    n = vlib_get_node_by_name (vm, (u8 *) "ethernet-input");
 	  s.node_index = n->index;
