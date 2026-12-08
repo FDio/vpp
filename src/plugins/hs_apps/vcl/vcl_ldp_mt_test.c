@@ -6,9 +6,9 @@
  * Run with LD_PRELOAD=libvcl_ldpreload.so. The main thread blocks in recv
  * before any other thread calls ldp, so it runs without vls locks.
  *
- * By default, a second thread's first call, a write, wakes main up. Main must
- * then still be able to close a session, which takes the session pool write
- * lock.
+ * By default, a second thread creates sessions while main waits, and then wakes
+ * main up with a write. Main must then still be able to close a session, which
+ * takes the session pool write lock.
  *
  * With close-blocked, a second thread blocks writing to main's session, as the
  * peer never reads, and a third thread wakes main up. Main must not release the
@@ -35,10 +35,17 @@ static int blocked_wr_rv, blocked_wr_errno;
 static void *
 vlmt_writer (void *arg)
 {
+  int i, fds[4];
+
   /* Let main block in recv first */
   usleep (200000);
+  /* New sessions may grow the session pool while main waits */
+  for (i = 0; i < 4; i++)
+    fds[i] = socket (AF_INET, SOCK_STREAM, 0);
   if (write (c1, "x", 1) != 1)
     perror ("write");
+  for (i = 0; i < 4; i++)
+    close (fds[i]);
   return 0;
 }
 

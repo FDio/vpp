@@ -2263,35 +2263,47 @@ vls_mt_mq_wait_lock (vcl_session_handle_t vcl_sh)
   vls_worker_t *wrk;
   uword *vlshp;
 
-  /* If mt wrk supported or mq not locked by this thread just return */
-  if (vls_mt_wrk_supported () || !(vlspt->locks_acq & VLS_MT_LOCK_MQ))
+  if (vls_mt_wrk_supported ())
     return;
 
-  wrk = vls_worker_get_current ();
-  /* Expect current thread to have dropped lock before calling vcl */
-  vls_mt_pool_rlock ();
-
-  vlshp = vls_sh_to_vlsh_table_get (wrk, vcl_sh);
-  if (vlshp)
+  /* Mq not locked by this pthread, e.g., the call started before vls needed locks. Hold at least
+   * a spool reader lock while waiting, as vcl touches the session and another pthread may grow
+   * the session pool meanwhile */
+  if (!(vlspt->locks_acq & VLS_MT_LOCK_MQ))
     {
-      vls = vls_get (*vlshp);
-      /* Handle case here other threads might've closed the session */
-      if (vls->flags & VLS_F_APP_CLOSED)
-	{
-	  vcl_session_t *s;
-	  s = vcl_session_get_w_handle (vcl_worker_get_current (), vcl_sh);
-	  s->flags |= VCL_SESSION_F_APP_CLOSING;
-	  vls_mt_pool_runlock ();
-	  return;
-	}
+      if (!(vlspt->locks_acq & (VLS_MT_RLOCK_SPOOL | VLS_MT_WLOCK_SPOOL)))
+	vls_mt_spool_rlock ();
+      return;
     }
 
-  vls_mt_pool_runlock ();
+  /* Other pthreads, if any, might've closed the session */
+  if (vlsl->vls_mt_needs_locks)
+    {
+      wrk = vls_worker_get_current ();
+      /* Expect current thread to have dropped lock before calling vcl */
+      vls_mt_pool_rlock ();
+
+      vlshp = vls_sh_to_vlsh_table_get (wrk, vcl_sh);
+      if (vlshp)
+	{
+	  vls = vls_get (*vlshp);
+	  if (vls->flags & VLS_F_APP_CLOSED)
+	    {
+	      vcl_session_t *s;
+	      s = vcl_session_get_w_handle (vcl_worker_get_current (), vcl_sh);
+	      s->flags |= VCL_SESSION_F_APP_CLOSING;
+	      vls_mt_pool_runlock ();
+	      return;
+	    }
+	}
+
+      vls_mt_pool_runlock ();
+    }
 
   vls_mt_mq_unlock ();
 
-  /* Only lock taken should be spool reader. Needed because VCL is probably
-   * touching a session while waiting for events */
+  /* Keep the spool lock, a reader lock or, for accepts, a writer lock. Needed because VCL is
+   * probably touching a session while waiting for events */
 }
 
 static inline void
@@ -2299,11 +2311,14 @@ vls_mt_mq_wait_unlock (vcl_session_handle_t vcl_sh)
 {
   vls_mt_lock_type_t spool;
 
-  if (vls_mt_wrk_supported () || (vlspt->locks_acq & VLS_MT_LOCK_MQ))
+  if (vls_mt_wrk_supported ())
     return;
 
+  /* The pre-wait hook keeps the mq only if the session was closed, and vcl then skips this */
+  ASSERT (!(vlspt->locks_acq & VLS_MT_LOCK_MQ));
+
   /* Lock the mq before vcl handles its events, also if the call started without locks, as another
-   * pthread may have started using vls since */
+   * pthread may have started using vls since. Retake the spool lock after it, keeping its type */
   spool = vlspt->locks_acq & (VLS_MT_RLOCK_SPOOL | VLS_MT_WLOCK_SPOOL);
   vls_mt_spool_unlock ();
 
