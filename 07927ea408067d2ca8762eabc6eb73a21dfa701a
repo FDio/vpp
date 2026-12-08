@@ -1,0 +1,22 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "76aeea28_6dcd1da7",
+        "filename": "/COMMIT_MSG",
+        "patchSetId": 2
+      },
+      "lineNbr": 20,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-08T05:53:13Z",
+      "side": 1,
+      "message": "Thanks, Dave. PS2 removes the benchmark results from the commit message.\n\nBenchmark setup: Intel Xeon Platinum 8168 at 2.70 GHz, zero VPP workers, Scapy 2.4.5, and PCAPs on tmpfs. The median wall time for the two mGRE cases went from 38.85 s to 28.42 s (two runs per version, about 10.4 s saved). All 23 GRE, MPLS and L2 FIB cases passed on both versions. All 66 replayed PCAPs matched their freshly serialized counterparts byte for byte.",
+      "parentUuid": "a157508b_66bbb95e",
+      "revId": "07927ea408067d2ca8762eabc6eb73a21dfa701a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
