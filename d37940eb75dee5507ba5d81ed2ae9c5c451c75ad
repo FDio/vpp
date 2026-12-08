@@ -16,6 +16,23 @@
       "message": "Retry failed jobs via GitHub UI",
       "revId": "d37940eb75dee5507ba5d81ed2ae9c5c451c75ad",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "3d08920a_a2b87677",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 3121
+      },
+      "writtenOn": "2026-12-08T18:15:56Z",
+      "side": 1,
+      "message": "Jerome has better fixes for some of the tests in [48796](https://gerrit.fd.io/r/c/vpp/+/48796) and [48831](https://gerrit.fd.io/r/c/vpp/+/48831).\n\nMarking WIP for now ... will rebase and reopen once those are merged.",
+      "revId": "d37940eb75dee5507ba5d81ed2ae9c5c451c75ad",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
