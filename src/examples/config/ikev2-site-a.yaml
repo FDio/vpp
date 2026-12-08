@@ -1,0 +1,92 @@
+# A test of IKEv2 on one machine: two VPP instances, the sites A and B, set up
+# an IPsec tunnel between their LANs with IKEv2. This is site A, the
+# initiator, ikev2-site-b.yaml is the responder. ikev2-b2b.yaml is the same
+# test with both sites in one VPP, as VRFs.
+#
+# The wire between the sites is a memif link on the default socket,
+# /run/vpp/memif.sock, which both instances share. The LAN of each site is a
+# network namespace connected with a tap interface. Create the namespaces and
+# start the responder first, each instance in a shell of its own, which is its
+# CLI:
+#
+#   ip netns add client
+#   ip netns add server
+#   vpp -c ikev2-site-b.yaml
+#   vpp -c ikev2-site-a.yaml
+#
+# Site A initiates the IKE SA once it is started. The child SA protects the
+# ipip tunnel between the sites, which carries the traffic of the LANs:
+#
+#   ip netns exec client ping 10.2.0.2
+#
+# See the SAs with
+#
+#   vpp# show ikev2 sa details
+#   vpp# show ipsec sa
+#
+# The key is shared and for a test only.
+
+interfaces:
+  wire0:
+    type: memif
+    state: up
+    ip4:
+      address: 192.168.0.1/24
+
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        namespace: client
+        ip4: 10.1.0.2/24
+        ip4-gw: 10.1.0.1
+    state: up
+    ip4:
+      address: 10.1.0.1/24
+
+  ipip0:
+    type: ipip
+    ipip:
+      src: 192.168.0.1
+      dst: 192.168.0.2
+    unnumbered: tap0
+    state: up
+    ikev2:
+      profile: site_b
+
+router:
+  ip4:
+    static:
+      10.2.0.0/24:
+        interface: ipip0
+
+ikev2:
+  profiles:
+    site_b:
+      auth:
+        method: shared-key-mic
+        key: test-only-key
+      local-id:
+        type: fqdn
+        data: site-a.example.com
+      remote-id:
+        type: fqdn
+        data: site-b.example.com
+      local-ts:
+        start-addr: 10.1.0.0
+        end-addr: 10.1.0.255
+      remote-ts:
+        start-addr: 10.2.0.0
+        end-addr: 10.2.0.255
+      responder:
+        interface: wire0
+        address: 192.168.0.2
+      ike:
+        crypto-alg: aes-gcm-16
+        key-size: 256
+        dh: modp-2048
+      esp:
+        crypto-alg: aes-gcm-16
+        key-size: 256
+      initiate: true
