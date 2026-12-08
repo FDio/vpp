@@ -245,6 +245,25 @@ class TestGeneve(BridgeDomain, VppTestCase):
     def tearDown(self):
         super(TestGeneve, self).tearDown()
 
+    def test_bypass(self):
+        """Decapsulation with the geneve bypass"""
+        self.vapi.sw_interface_set_geneve_bypass(
+            sw_if_index=self.pg0.sw_if_index, is_ipv6=False, enable=True
+        )
+        self.assertIn("ip4-geneve-bypass", self.vapi.cli("show interface features pg0"))
+
+        self.test_decap()
+
+        trace = self.vapi.cli("show trace")
+        self.assertIn("ip4-geneve-bypass", trace)
+        self.assertNotIn("ip4-lookup", trace)
+        self.vapi.sw_interface_set_geneve_bypass(
+            sw_if_index=self.pg0.sw_if_index, is_ipv6=False, enable=False
+        )
+        self.assertNotIn(
+            "ip4-geneve-bypass", self.vapi.cli("show interface features pg0")
+        )
+
     def show_commands_at_teardown(self):
         self.logger.info(self.vapi.cli("show bridge-domain 1 detail"))
         self.logger.info(self.vapi.cli("show bridge-domain 2 detail"))
