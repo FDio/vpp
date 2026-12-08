@@ -157,3 +157,11 @@ interfaces:
     vrf: lan-b
     unnumbered: tap1
     state: up
+
+# logging:
+#   class:
+#     ipsec: { level: debug, syslog-level: debug }
+#     crypto: { level: debug, syslog-level: debug }
+#     tap: { level: debug, syslog-level: debug }
+#     fib: { level: debug, syslog-level: debug }
+#     interface: { level: debug, syslog-level: debug }

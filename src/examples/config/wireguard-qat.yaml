@@ -127,3 +127,14 @@ router:
       10.20.0.0/24:
         via: 10.99.0.2
         interface: wg0
+
+# logging:
+#   class:
+#     crypto: { level: debug, syslog-level: debug }
+#     qat: { level: debug, syslog-level: debug }
+#     dev: { level: debug, syslog-level: debug }
+#     pci: { level: debug, syslog-level: debug }
+#     vfio: { level: debug, syslog-level: debug }
+#     tap: { level: debug, syslog-level: debug }
+#     fib: { level: debug, syslog-level: debug }
+#     interface: { level: debug, syslog-level: debug }

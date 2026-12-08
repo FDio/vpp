@@ -74,3 +74,10 @@ interfaces:
     state: up
     ip4:
       address: 10.1.0.1/24
+
+# logging:
+#   class:
+#     dev: { level: debug, syslog-level: debug }
+#     pci: { level: debug, syslog-level: debug }
+#     vfio: { level: debug, syslog-level: debug }
+#     interface: { level: debug, syslog-level: debug }

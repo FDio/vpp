@@ -64,3 +64,12 @@ ikev2:
       remote-ts:
         start-addr: 10.1.0.0
         end-addr: 10.1.0.255
+
+# logging:
+#   class:
+#     ikev2: { level: debug, syslog-level: debug }
+#     ipsec: { level: debug, syslog-level: debug }
+#     memif_plugin: { level: debug, syslog-level: debug }
+#     tap: { level: debug, syslog-level: debug }
+#     fib: { level: debug, syslog-level: debug }
+#     interface: { level: debug, syslog-level: debug }

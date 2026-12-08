@@ -162,3 +162,11 @@ ikev2:
         crypto-alg: aes-gcm-16
         key-size: 256
       initiate: true
+
+# logging:
+#   class:
+#     ikev2: { level: debug, syslog-level: debug }
+#     ipsec: { level: debug, syslog-level: debug }
+#     tap: { level: debug, syslog-level: debug }
+#     fib: { level: debug, syslog-level: debug }
+#     interface: { level: debug, syslog-level: debug }

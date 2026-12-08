@@ -27,3 +27,8 @@ interfaces:
     state: up
     ip4:
       address: 10.10.0.1/24
+
+# logging:
+#   class:
+#     af_xdp: { level: debug, syslog-level: debug }
+#     interface: { level: debug, syslog-level: debug }

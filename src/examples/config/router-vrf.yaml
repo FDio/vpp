@@ -99,3 +99,9 @@ interfaces:
     state: up
     ip4:
       address: 192.168.0.1/24
+
+# logging:
+#   class:
+#     tap: { level: debug, syslog-level: debug }
+#     fib: { level: debug, syslog-level: debug }
+#     interface: { level: debug, syslog-level: debug }

@@ -57,3 +57,9 @@ bfd:
     1:
       type: keyed-sha1
       secret: 0102030405060708090a0b0c0d0e0f1011121314
+
+# logging:
+#   class:
+#     bfd: { level: debug, syslog-level: debug }
+#     fib: { level: debug, syslog-level: debug }
+#     interface: { level: debug, syslog-level: debug }

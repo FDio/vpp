@@ -57,3 +57,9 @@ interfaces:
     ip6:
       autoconfig:
         default-route: true
+
+# logging:
+#   class:
+#     ip6: { level: debug, syslog-level: debug }
+#     tap: { level: debug, syslog-level: debug }
+#     interface: { level: debug, syslog-level: debug }
