@@ -635,7 +635,7 @@ class BFDTestSession(object):
         self.state = BFDState.down
         self.stale_hello_time = None
         # clock to compare with the timestamps of captured packets
-        self.capture_time = time.time
+        self.capture_time = getattr(test, "vpp_capture_time", time.time)
         self.auth_type = BFDAuthType.no_auth
         self.tunnel_header = tunnel_header
         self.tx_packets = 0
@@ -990,6 +990,27 @@ def verify_event(test, event, expected_state):
     test.assert_equal(e.state, expected_state, BFDState)
 
 
+def next_captured_packet(test, timeout):
+    """Return the next captured packet
+
+    A test with a virtual_time_step does not wait for the packet in real
+    time: it moves VPP time by that step until the packet shows up, or until
+    timeout seconds of VPP time have passed.
+    """
+    step = getattr(test, "virtual_time_step", None)
+    if step is None:
+        return test.pg0.wait_for_packet(timeout=timeout)
+    waited = 0.0
+    while True:
+        try:
+            return test.pg0.wait_for_packet(timeout=0.005)
+        except CaptureTimeoutError:
+            if waited >= timeout:
+                raise
+            test.virtual_sleep(step, "next BFD packet")
+            waited += step
+
+
 def wait_for_bfd_packet(
     test,
     timeout=2,
@@ -1029,7 +1050,7 @@ def wait_for_bfd_packet(
         time_left = deadline - time.time()
         if time_left < 0:
             raise CaptureTimeoutError("Packet did not arrive within timeout")
-        p = test.pg0.wait_for_packet(timeout=time_left)
+        p = next_captured_packet(test, time_left)
         test.test_session.rx_packets += 1
         test.logger.debug(ppp("BFD: Got packet:", p))
         if pcap_time_min is not None and p.time < pcap_time_min:
@@ -1086,6 +1107,41 @@ def bfd_stats_diff(stats_before, stats_after):
     tx = stats_after.tx - stats_before.tx
     tx_echo = stats_after.tx_echo - stats_before.tx_echo
     return BFDStats(rx, rx_echo, tx, tx_echo)
+
+
+class BFDVirtualTimeMixin(object):
+    """Support for tests that move VPP time instead of waiting for it
+
+    The VPP clock then stays ahead of the wall clock until the end of the
+    class, so the timestamps of captured packets are compared with
+    vpp_capture_time() and not with time.time().
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        # offset between the wall clock and the VPP clock, taken from the
+        # sample with the shortest round trip to VPP
+        best = None
+        for dummy in range(5):
+            before = time.time()
+            vpp_time = cls.vpp_clock()
+            after = time.time()
+            if best is None or after - before < best[0]:
+                best = (after - before, (before + after) / 2 - vpp_time)
+        cls.vpp_clock_ref = best[1]
+
+    @classmethod
+    def vpp_clock(cls):
+        """VPP time, including the offset added by virtual time"""
+        out = cls.vapi.cli("show clock")
+        now = float(re.search(r"Time now ([0-9.]+)", out).group(1))
+        offset = float(re.search(r"Thread 0 offset ([-0-9.]+)", out).group(1))
+        return now + offset
+
+    def vpp_capture_time(self):
+        """Current time, as found in the timestamps of captured packets"""
+        return self.vpp_clock_ref + self.vpp_clock()
 
 
 class BFD4TestBase(VppTestCase):
@@ -2080,45 +2136,12 @@ class BFD4TestCase(BFD4TestBase):
     ]
 )
 @tag_run_solo
-class BFD4VirtualTimeTestCase(BFD4TestBase):
+class BFD4VirtualTimeTestCase(BFDVirtualTimeMixin, BFD4TestBase):
     """BFD v4 virtual time test
 
     VPP time is moved instead of waited for, so the intervals measured here
-    are the ones VPP computes, whatever the load of the machine. The VPP clock
-    then stays ahead of the wall clock until the end of the class, so the
-    timestamps of captured packets are compared with vpp_capture_time() and
-    not with time.time().
+    are the ones VPP computes, whatever the load of the machine.
     """
-
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        # offset between the wall clock and the VPP clock, taken from the
-        # sample with the shortest round trip to VPP
-        best = None
-        for dummy in range(5):
-            before = time.time()
-            vpp_time = cls.vpp_clock()
-            after = time.time()
-            if best is None or after - before < best[0]:
-                best = (after - before, (before + after) / 2 - vpp_time)
-        cls.vpp_clock_ref = best[1]
-
-    @classmethod
-    def vpp_clock(cls):
-        """VPP time, including the offset added by virtual time"""
-        out = cls.vapi.cli("show clock")
-        now = float(re.search(r"Time now ([0-9.]+)", out).group(1))
-        offset = float(re.search(r"Thread 0 offset ([-0-9.]+)", out).group(1))
-        return now + offset
-
-    def setUp(self):
-        super().setUp()
-        self.test_session.capture_time = self.vpp_capture_time
-
-    def vpp_capture_time(self):
-        """Current time, as found in the timestamps of captured packets"""
-        return self.vpp_clock_ref + self.vpp_clock()
 
     def test_immediate_remote_min_rx_reduction(self):
         """immediately honor remote required min rx reduction"""
@@ -3311,9 +3334,11 @@ class BFDSHA1TestCase(VppTestCase):
     ]
 )
 @tag_run_solo
-class BFDAuthOnOffTestCase(VppTestCase):
+class BFDAuthOnOffTestCase(BFDVirtualTimeMixin, VppTestCase):
     """BFD Auth On/Off test"""
 
+    # these tests wait for the packets of VPP, in lockstep with their own
+    virtual_time_step = 0.05
     pg0 = None
     vpp_session = None
     test_session = None
