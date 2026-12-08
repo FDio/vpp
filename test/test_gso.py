@@ -347,7 +347,7 @@ class TestGSO(VppTestCase):
             / Raw(b"\xa5" * 65200)
         )
 
-        rxs = self.send_and_expect_some(self.pg2, 5 * [p63], self.pg2, 5)
+        rxs = self.send_and_expect_some(self.pg2, 5 * [p63], self.pg2)
         for rx in rxs:
             self.assertEqual(rx[Ether].src, self.pg2.local_mac)
             self.assertEqual(rx[Ether].dst, self.pg2.remote_mac)
@@ -429,7 +429,7 @@ class TestGSO(VppTestCase):
         size -= 20 * 5  # TCP header
         self.assertEqual(size, 65200 * 5)
 
-        rxs = self.send_and_expect_some(self.pg4, 5 * [p64], self.pg4, 5)
+        rxs = self.send_and_expect_some(self.pg4, 5 * [p64], self.pg4)
         for rx in rxs:
             self.assertEqual(rx[Ether].src, self.pg4.local_mac)
             self.assertEqual(rx[Ether].dst, self.pg4.remote_mac)

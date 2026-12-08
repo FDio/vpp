@@ -337,6 +337,15 @@ class TestPgApi(VppTestCase):
             r = self.vapi.cli_return_response("create packet-generator interface" + cmd)
             self.assertNotEqual(r.retval, 0)
 
+    def test_pg_stream_no_worker(self):
+        """a stream on a worker which does not exist is refused"""
+        r = self.vapi.cli_return_response(
+            "packet-generator new name s22 limit 1 worker 5 node ethernet-input "
+            "data { hex 0x000102030405060708090a0b0c0d }"
+        )
+        self.assertNotEqual(r.retval, 0)
+        self.assertNotIn("s22", self.vapi.cli("show packet-generator"))
+
     def test_pg_coalesce_not_pg(self):
         """coalesce is rejected on an interface which is not pg"""
         lo = self.vapi.create_loopback()
