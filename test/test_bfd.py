@@ -49,6 +49,7 @@ from vpp_ip_route import VppIpRoute, VppRoutePath, VppIpTable
 from vpp_lo_interface import VppLoInterface
 from vpp_papi_provider import UnexpectedApiReturnValueError, CliFailedCommandError
 from vpp_pg_interface import CaptureTimeoutError, is_ipv6_misc
+from virtual_time import VirtualTimeMixin
 from vpp_gre_interface import VppGreInterface
 
 USEC_IN_SEC = 1000000
@@ -637,7 +638,7 @@ class BFDTestSession(object):
         self.state = BFDState.down
         self.stale_hello_time = None
         # clock to compare with the timestamps of captured packets
-        self.capture_time = time.time
+        self.capture_time = test.capture_time
         self.auth_type = BFDAuthType.no_auth
         self.tunnel_header = tunnel_header
         self.tx_packets = 0
@@ -1038,7 +1039,7 @@ def wait_for_bfd_packet(
         time_left = deadline - time.time()
         if time_left < 0:
             raise CaptureTimeoutError("Packet did not arrive within timeout")
-        p = test.pg0.wait_for_packet(timeout=time_left)
+        p = test.wait_for_captured_packet(test.pg0, time_left)
         test.test_session.rx_packets += 1
         test.logger.debug(ppp("BFD: Got packet:", p))
         if pcap_time_min is not None and p.time < pcap_time_min:
@@ -2094,45 +2095,12 @@ class BFD4TestCase(BFD4TestBase):
     ]
 )
 @tag_run_solo
-class BFD4VirtualTimeTestCase(BFD4TestBase):
+class BFD4VirtualTimeTestCase(VirtualTimeMixin, BFD4TestBase):
     """BFD v4 virtual time test
 
     VPP time is moved instead of waited for, so the intervals measured here
-    are the ones VPP computes, whatever the load of the machine. The VPP clock
-    then stays ahead of the wall clock until the end of the class, so the
-    timestamps of captured packets are compared with vpp_capture_time() and
-    not with time.time().
+    are the ones VPP computes, whatever the load of the machine.
     """
-
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        # offset between the wall clock and the VPP clock, taken from the
-        # sample with the shortest round trip to VPP
-        best = None
-        for dummy in range(5):
-            before = time.time()
-            vpp_time = cls.vpp_clock()
-            after = time.time()
-            if best is None or after - before < best[0]:
-                best = (after - before, (before + after) / 2 - vpp_time)
-        cls.vpp_clock_ref = best[1]
-
-    @classmethod
-    def vpp_clock(cls):
-        """VPP time, including the offset added by virtual time"""
-        out = cls.vapi.cli("show clock")
-        now = float(re.search(r"Time now ([0-9.]+)", out).group(1))
-        offset = float(re.search(r"Thread 0 offset ([-0-9.]+)", out).group(1))
-        return now + offset
-
-    def setUp(self):
-        super().setUp()
-        self.test_session.capture_time = self.vpp_capture_time
-
-    def vpp_capture_time(self):
-        """Current time, as found in the timestamps of captured packets"""
-        return self.vpp_clock_ref + self.vpp_clock()
 
     def test_immediate_remote_min_rx_reduction(self):
         """immediately honor remote required min rx reduction"""
@@ -2212,7 +2180,7 @@ class BFD4VirtualTimeTestCase(BFD4TestBase):
         self.test_session.update(required_min_rx=300000)
         interval = self.test_session.required_min_rx / USEC_IN_SEC
         self.test_session.send_packet()
-        sent_time = self.vpp_capture_time()
+        sent_time = self.capture_time()
         self.virtual_sleep(interval, "first packet at new interval")
         p = wait_for_bfd_packet(self)
         # VPP has to resume sending within one interval of our packet
@@ -3325,9 +3293,11 @@ class BFDSHA1TestCase(VppTestCase):
     ]
 )
 @tag_run_solo
-class BFDAuthOnOffTestCase(VppTestCase):
+class BFDAuthOnOffTestCase(VirtualTimeMixin, VppTestCase):
     """BFD Auth On/Off test"""
 
+    # these tests wait for the packets of VPP, in lockstep with their own
+    virtual_time_step = 0.05
     pg0 = None
     vpp_session = None
     test_session = None

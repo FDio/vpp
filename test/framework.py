@@ -144,6 +144,16 @@ class VppTestCase(VppAsfTestCase):
         cls.reset_packet_infos()
         super(VppTestCase, cls).tearDownClass()
 
+    def capture_time(self) -> float:
+        """Current time, as found in the timestamps of captured packets"""
+        return time.time()
+
+    def wait_for_captured_packet(
+        self, interface: VppPGInterface, timeout: float
+    ) -> Packet:
+        """Return the next packet captured on an interface"""
+        return interface.wait_for_packet(timeout=timeout)
+
     @classmethod
     def pg_enable_capture(cls, interfaces=None):
         """
