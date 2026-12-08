@@ -134,7 +134,8 @@ vnet_dev_rt_exec_ops (vlib_main_t *vm, vnet_dev_t *dev, vnet_dev_rt_op_t *ops,
   if (n_ops == 0)
     return VNET_DEV_OK;
 
-  for (op = ops; op < (ops + n_ops); op++)
+  /* the ops which were not executed above */
+  for (vnet_dev_rt_op_t *end = op + n_ops; op < end; op++)
     {
       if (op->thread_index == vm->thread_index &&
 	  (op->in_order == 0 || vec_len (remote_ops) == 0))
