@@ -47,6 +47,7 @@ pg_capture (pg_capture_args_t * a)
 {
   pg_main_t *pg = &pg_main;
   pg_interface_t *pi;
+  clib_error_t *error;
 
   if (a->is_enabled == 1)
     {
@@ -60,11 +61,18 @@ pg_capture (pg_capture_args_t * a)
   vec_free (pi->pcap_file_name);
   if ((pi->pcap_main.flags & PCAP_MAIN_INIT_DONE))
     vnet_error_report (pcap_close (&pi->pcap_main));
+  pcap_buffer_free (&pi->pcap_main);
   clib_memset (&pi->pcap_main, 0, sizeof (pi->pcap_main));
   pi->pcap_main.file_descriptor = -1;
 
   if (a->is_enabled == 0)
     return 0;
+
+  /* the packets of a frame, they are written after each one */
+  error = pcap_buffer_alloc (
+    &pi->pcap_main, VLIB_FRAME_SIZE * (sizeof (pcap_packet_header_t) + ETHERNET_MAX_PACKET_BYTES));
+  if (error)
+    return error;
 
   /* the caller keeps its own copy of the name */
   pi->pcap_file_name = (char *) format (0, "%s%c", a->pcap_file_name, 0);

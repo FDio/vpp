@@ -25,6 +25,10 @@ dispatch_trace_main_t dispatch_trace_main;
 #define VLIB_PCAP_MAJOR_VERSION 1
 #define VLIB_PCAP_MINOR_VERSION 0
 
+/* the largest record of a packet, the capture buffer has room for the
+ * configured number of them */
+#define DISPATCH_TRACE_MAX_BYTES 16384
+
 typedef struct
 {
   u8 *filename;
@@ -165,15 +169,20 @@ dispatch_pcap_trace (vlib_main_t *vm, vlib_node_runtime_t *node,
 	    vec_len (dtt->pcap_buffer) + +vlib_buffer_length_in_chain (vm, b);
 
 	  clib_spinlock_lock_if_init (&pm->lock);
-	  n_left = clib_min (capture_size, 16384);
+	  n_left = clib_min (capture_size, DISPATCH_TRACE_MAX_BYTES);
 	  d = pcap_add_packet (pm, time_now, n_left, capture_size);
+	  if (d == 0)
+	    {
+	      clib_spinlock_unlock_if_init (&pm->lock);
+	      continue;
+	    }
 
 	  /* Copy the header */
 	  clib_memcpy_fast (d, dtt->pcap_buffer, vec_len (dtt->pcap_buffer));
 	  d += vec_len (dtt->pcap_buffer);
 
 	  n_left = clib_min (vlib_buffer_length_in_chain (vm, b),
-			     (16384 - vec_len (dtt->pcap_buffer)));
+			     (DISPATCH_TRACE_MAX_BYTES - vec_len (dtt->pcap_buffer)));
 	  /* Copy the packet data */
 	  while (1)
 	    {
@@ -201,7 +210,7 @@ pcap_postmortem_reset (vlib_main_t *vm)
 
   /* Reset the trace buffer and capture count */
   clib_spinlock_lock_if_init (&pm->lock);
-  vec_reset_length (pm->pcap_data);
+  pm->n_buffer_bytes = 0;
   pm->n_packets_captured = 0;
   if (vec_len (vlib_worker_threads) == 1 && dtm->epoll_input_node_index)
     {
@@ -309,10 +318,20 @@ vlib_pcap_dispatch_trace_configure (vlib_pcap_dispatch_trace_args_t *a)
 
   if (a->enable)
     {
+      clib_error_t *error;
+
       /* Clean up from previous run, if any */
       vec_free (pm->file_name);
-      vec_free (pm->pcap_data);
+      pcap_buffer_free (pm);
       memset (pm, 0, sizeof (*pm));
+
+      error = pcap_buffer_alloc (pm, (uword) a->packets_to_capture *
+				       (sizeof (pcap_packet_header_t) + DISPATCH_TRACE_MAX_BYTES));
+      if (error)
+	{
+	  clib_error_free (error);
+	  return VNET_API_ERROR_NO_MEMORY;
+	}
 
       vec_validate_aligned (vnet_trace_placeholder, 2048,
 			    CLIB_CACHE_LINE_BYTES);
@@ -354,6 +373,7 @@ vlib_pcap_dispatch_trace_configure (vlib_pcap_dispatch_trace_args_t *a)
 	  error = pcap_write (pm);
 	  if (pm->flags & PCAP_MAIN_INIT_DONE)
 	    vnet_error_report (pcap_close (pm));
+	  pcap_buffer_free (pm);
 	  /* Report I/O errors... */
 	  if (error)
 	    {
@@ -363,7 +383,10 @@ vlib_pcap_dispatch_trace_configure (vlib_pcap_dispatch_trace_args_t *a)
 	  return 0;
 	}
       else
-	return VNET_API_ERROR_NO_SUCH_ENTRY;
+	{
+	  pcap_buffer_free (pm);
+	  return VNET_API_ERROR_NO_SUCH_ENTRY;
+	}
     }
 
   vlib_node_t *epoll_input_node =
@@ -471,6 +494,9 @@ dispatch_trace_command_fn (vlib_main_t *vm, unformat_input_t *input,
 
     case -6:
       return clib_error_return (0, "No packets captured...");
+
+    case VNET_API_ERROR_NO_MEMORY:
+      return clib_error_return (0, "not enough memory for the capture buffer");
 
     default:
       vlib_cli_output (vm, "WARNING: trace configure returned %d", rv);
