@@ -743,6 +743,7 @@ static void
 ct_session_half_close (u32 ct_index, clib_thread_index_t thread_index, u8 is_rx)
 {
   ct_connection_t *ct, *peer_ct;
+  session_t *s;
 
   if (PREDICT_FALSE (is_rx))
     return;
@@ -752,8 +753,16 @@ ct_session_half_close (u32 ct_index, clib_thread_index_t thread_index, u8 is_rx)
     return;
 
   peer_ct = ct_connection_get (ct->peer_index, thread_index);
-  if (peer_ct)
-    session_transport_closing_notify (&peer_ct->connection);
+  if (!peer_ct)
+    return;
+
+  /* Shutdowns are handled before tx events, and once told of the shutdown the peer gets no more
+   * data notifications. Tell it first of the data written before the shutdown */
+  s = session_get (ct->c_s_index, ct->c_thread_index);
+  if (svm_fifo_has_event (s->tx_fifo))
+    ct_session_tx (s);
+
+  session_transport_closing_notify (&peer_ct->connection);
 }
 
 static void
