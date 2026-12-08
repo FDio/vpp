@@ -35,8 +35,11 @@ ospf_timer_start (u32 *handle, ospf_timer_kind_t kind, u32 index, f64 interval)
   *handle = TW (tw_timer_start) (&om->timer_wheel, kind << OSPF_TIMER_INDEX_BITS | index, 0,
 				 clib_max (ticks, 1));
 
-  /* the process sleeps until the first timer which was running before */
-  if (vlib_get_current_process_node_index (vm) != om->process_node_index)
+  /* the process sleeps until the first timer which was running before, a
+   * timer is also started outside of any process, e.g. by an interface
+   * deleted at exit */
+  if (vlib_in_process_context (vm) == 0 ||
+      vlib_get_current_process_node_index (vm) != om->process_node_index)
     ospf_signal (OSPF_EVENT_KICK, 0);
 }
 
