@@ -275,7 +275,7 @@ delete_sixrd_tunnel_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   int rv = sixrd_del_tunnel (ipip_cli_sw_if_index (ctx));
 
   if (rv)
-    return clib_error_return (0, "deleting the tunnel failed: %d", rv);
+    return clib_error_return (0, "deleting the tunnel failed: %U", format_vnet_api_errno, rv);
   return 0;
 }
 

@@ -366,11 +366,7 @@ sixrd_del_tunnel (u32 sw_if_index)
   ipip_tunnel_key_t key;
 
   if (!t)
-    {
-      clib_warning ("SIXRD tunnel delete: tunnel does not exist: %d",
-		    sw_if_index);
-      return -1;
-    }
+    return VNET_API_ERROR_NO_SUCH_ENTRY;
 
   fib_prefix_t pfx6 = {
     .fp_proto = FIB_PROTOCOL_IP6,
