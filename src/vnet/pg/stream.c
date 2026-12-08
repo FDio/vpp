@@ -318,6 +318,8 @@ pg_interface_delete (u32 sw_if_index)
   pg_main_t *pm = &pg_main;
   pg_interface_t *pi;
   vnet_hw_interface_t *hw;
+  pg_stream_t *s;
+  u32 *streams = 0, *si;
   uword *p;
 
   hw = vnet_get_sup_hw_interface_api_visible_or_null (vnm, sw_if_index);
@@ -325,6 +327,14 @@ pg_interface_delete (u32 sw_if_index)
     return VNET_API_ERROR_INVALID_SW_IF_INDEX;
 
   pi = pool_elt_at_index (pm->interfaces, hw->dev_instance);
+
+  /* the streams of the interface go with it */
+  pool_foreach (s, pm->streams)
+    if (s->pg_if_index == hw->dev_instance)
+      vec_add1 (streams, s - pm->streams);
+  vec_foreach (si, streams)
+    pg_stream_del (pm, si[0]);
+  vec_free (streams);
 
   vnet_error_report (vnet_hw_interface_set_flags (vnm, pi->hw_if_index, 0));
   vnet_error_report (vnet_sw_interface_set_flags (vnm, pi->sw_if_index, 0));
@@ -345,7 +355,7 @@ pg_interface_delete (u32 sw_if_index)
       pi->lockp = 0;
     }
 
-  vec_del1 (pm->if_index_by_sw_if_index, sw_if_index);
+  pm->if_index_by_sw_if_index[pi->sw_if_index] = ~0;
   p = hash_get (pm->if_index_by_if_id, pi->id);
   if (p)
     hash_unset (pm->if_index_by_if_id, pi->id);
