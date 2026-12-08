@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "ef304c13_c3c921ce",
+        "filename": "test/test_bfd.py",
+        "patchSetId": 2
+      },
+      "lineNbr": 1107,
+      "author": {
+        "id": 601
+      },
+      "writtenOn": "2026-12-08T16:21:44Z",
+      "side": 0,
+      "message": "Since we\u0027re touching this, we can just use the simpler super().setUpClass() syntax. No point keep \"python2 syntax\".\nApplies all over the place.",
+      "revId": "28549d57ff3048e8877ec678afbcb77afff273c8",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
