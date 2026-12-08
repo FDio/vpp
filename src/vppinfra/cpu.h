@@ -399,12 +399,29 @@ clib_cpu_march_priority_scalar ()
 }
 
 #define X86_CPU_ARCH_PERF_FUNC 0xA
+#define AMD_CPU_PERF_MON_FUNC  0x80000022
 
 static inline int
 clib_get_pmu_counter_count (u8 *fixed, u8 *general)
 {
 #if defined(__x86_64__)
   u32 __clib_unused eax = 0, ebx = 0, ecx = 0, edx = 0;
+
+  if (clib_cpu_is_amd ())
+    {
+      /* no fixed counters, the core counters are given by PerfMonV2, else
+       * PerfCtrExtCore tells if there are 6 of them instead of 4 */
+      *fixed = 0;
+      if (clib_get_cpuid (AMD_CPU_PERF_MON_FUNC, &eax, &ebx, &ecx, &edx))
+	*general = ebx & 0xF;
+      else
+	{
+	  clib_get_cpuid (0x80000001, &eax, &ebx, &ecx, &edx);
+	  *general = ecx & (1 << 23) ? 6 : 4;
+	}
+      return 1;
+    }
+
   clib_get_cpuid (X86_CPU_ARCH_PERF_FUNC, &eax, &ebx, &ecx, &edx);
 
   *general = (eax & 0xFF00) >> 8;
