@@ -18,6 +18,11 @@
 #include <vppinfra/error.h>
 #include <vlib/cli.h>
 
+VLIB_REGISTER_LOG_CLASS (l2_vtr_log, static) = {
+  .class_name = "l2",
+  .subclass_name = "vtr",
+};
+
 /**
  * @file
  * @brief Ethernet VLAN Tag Rewrite.
@@ -343,7 +348,7 @@ l2vtr_get (vlib_main_t * vlib_main, vnet_main_t * vnet_main, u32 sw_if_index, u3
 
   if (!vtr_op || !push_dot1q || !vtr_tag1 || !vtr_tag2)
     {
-      clib_warning ("invalid arguments");
+      vlib_log_err (l2_vtr_log.class, "invalid arguments");
       error = VNET_API_ERROR_INVALID_ARGUMENT;
       goto done;
     }
@@ -404,8 +409,7 @@ l2vtr_get (vlib_main_t * vlib_main, vnet_main_t * vnet_main, u32 sw_if_index, u3
 	     clib_host_to_net_u16 (in_config->tags[0].type));
 	  break;
 	default:
-	  clib_warning ("invalid push_bytes count: %d",
-			in_config->push_bytes);
+	  vlib_log_err (l2_vtr_log.class, "invalid push_bytes count: %d", in_config->push_bytes);
 	  error = VNET_API_ERROR_UNEXPECTED_INTF_STATE;
 	  goto done;
 	}
@@ -436,8 +440,7 @@ l2vtr_get (vlib_main_t * vlib_main, vnet_main_t * vnet_main, u32 sw_if_index, u3
 	     clib_host_to_net_u16 (in_config->tags[0].type));
 	  break;
 	default:
-	  clib_warning ("invalid push_bytes count: %d",
-			in_config->push_bytes);
+	  vlib_log_err (l2_vtr_log.class, "invalid push_bytes count: %d", in_config->push_bytes);
 	  error = VNET_API_ERROR_UNEXPECTED_INTF_STATE;
 	  goto done;
 	}
@@ -468,15 +471,14 @@ l2vtr_get (vlib_main_t * vlib_main, vnet_main_t * vnet_main, u32 sw_if_index, u3
 	     clib_host_to_net_u16 (in_config->tags[0].type));
 	  break;
 	default:
-	  clib_warning ("invalid push_bytes count: %d",
-			in_config->push_bytes);
+	  vlib_log_err (l2_vtr_log.class, "invalid push_bytes count: %d", in_config->push_bytes);
 	  error = VNET_API_ERROR_UNEXPECTED_INTF_STATE;
 	  goto done;
 	}
       break;
 
     default:
-      clib_warning ("invalid pop_bytes count: %d", in_config->pop_bytes);
+      vlib_log_err (l2_vtr_log.class, "invalid pop_bytes count: %d", in_config->pop_bytes);
       error = VNET_API_ERROR_UNEXPECTED_INTF_STATE;
       goto done;
     }
@@ -679,7 +681,7 @@ l2pbb_get (vlib_main_t * vlib_main, vnet_main_t * vnet_main, u32 sw_if_index,
 
   if (!vtr_op || !outer_tag || !b_vlanid || !i_sid)
     {
-      clib_warning ("invalid arguments");
+      vlib_log_err (l2_vtr_log.class, "invalid arguments");
       error = VNET_API_ERROR_INVALID_ARGUMENT;
       goto done;
     }
