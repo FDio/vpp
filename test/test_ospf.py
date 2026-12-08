@@ -592,6 +592,26 @@ class TestOSPF(VppTestCase):
             remark="interface up",
         )
 
+    def test_mtu_change(self):
+        """OSPF starts the adjacencies again with a new MTU"""
+        self.full_p2p()
+        l3 = self.vapi.sw_interface_dump(sw_if_index=self.pg1.sw_if_index)[0].mtu[0]
+        hello = self.hello(self.pg1, [VPP_ROUTER_ID], dead_interval=40)
+
+        # the neighbor rejects the database descriptions with a larger MTU
+        # than its own, they have the new one
+        self.vapi.cli(f"set interface mtu packet 1400 {self.pg1.name}")
+        try:
+            self.wait_for(
+                lambda: self.nbr_state() == "exstart",
+                remark="exstart",
+                keepalive=(self.pg1, hello),
+            )
+            dd = self.expect(self.pg1, OSPF_DBDesc, timeout=6)[OSPF_DBDesc]
+            self.assertEqual(dd.mtu, 1400)
+        finally:
+            self.vapi.cli(f"set interface mtu packet {l3} {self.pg1.name}")
+
     def check_lsa_checksums(self, lsu):
         for lsa in lsu[OSPF_LSUpd].lsalist:
             raw = bytes(lsa)

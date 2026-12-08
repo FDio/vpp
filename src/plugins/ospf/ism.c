@@ -371,6 +371,7 @@ ospf_if_update (ospf_if_t *oif)
   ospf_instance_t *inst = ospf_if_instance (oif);
   ip_interface_address_t *ia = 0;
   ip4_address_t *addr = 0;
+  u32 mtu = 0;
   int up;
 
   /* the routing table calculation brings virtual links up and down */
@@ -386,15 +387,20 @@ ospf_if_update (ospf_if_t *oif)
       up = addr != 0;
     }
 
-  if (oif->state != OSPF_ISM_DOWN &&
-      (up == 0 || addr->as_u32 != oif->addr.as_u32 || ia->address_length != oif->plen))
+  if (up)
+    mtu = vnet_sw_interface_get_mtu (vnm, oif->sw_if_index, VNET_MTU_IP4);
+
+  /* the neighbors check the mtu in the database description packets, a new
+   * one starts the interface again like a new address */
+  if (oif->state != OSPF_ISM_DOWN && (up == 0 || addr->as_u32 != oif->addr.as_u32 ||
+				      ia->address_length != oif->plen || mtu != oif->mtu))
     ospf_ism_event (oif, OSPF_ISM_EV_INTERFACE_DOWN);
 
   if (oif->state == OSPF_ISM_DOWN && up)
     {
       oif->addr = *addr;
       oif->plen = ia->address_length;
-      oif->mtu = vnet_sw_interface_get_mtu (vnm, oif->sw_if_index, VNET_MTU_IP4);
+      oif->mtu = mtu;
       ospf_ism_event (oif, OSPF_ISM_EV_INTERFACE_UP);
     }
 }

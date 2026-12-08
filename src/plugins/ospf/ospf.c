@@ -864,6 +864,16 @@ ospf_sw_interface_admin_up_down (vnet_main_t *vnm, u32 sw_if_index, u32 flags)
 VNET_SW_INTERFACE_ADMIN_UP_DOWN_FUNCTION (ospf_sw_interface_admin_up_down);
 
 static clib_error_t *
+ospf_sw_interface_mtu_change (vnet_main_t *vnm, u32 sw_if_index, u32 flags)
+{
+  if (ospf_if_get_by_sw_if_index (sw_if_index))
+    ospf_signal (OSPF_EVENT_IF_CHANGE, sw_if_index);
+  return 0;
+}
+
+VNET_SW_INTERFACE_MTU_CHANGE_FUNCTION (ospf_sw_interface_mtu_change);
+
+static clib_error_t *
 ospf_hw_interface_link_up_down (vnet_main_t *vnm, u32 hw_if_index, u32 flags)
 {
   if (pool_elts (ospf_main.interfaces))
