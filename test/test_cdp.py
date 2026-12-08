@@ -13,6 +13,7 @@ from scapy.contrib.cdp import (
 )
 
 from framework import VppTestCase
+from vpp_yaml_testcase import VppYamlTestCase
 from scapy.all import raw
 from re import compile
 from time import sleep
@@ -161,3 +162,18 @@ class TestCDP(VppTestCase):
                 pass
             else:
                 yield port, system
+
+
+@unittest.skipIf("cdp" in config.excluded_plugins, "Exclude CDP plugin tests")
+class TestCDPYamlConfig(VppYamlTestCase):
+    """the cdp section of a YAML config"""
+
+    @classmethod
+    def yaml_sections(cls):
+        return """
+cdp:
+  enable: true
+"""
+
+    def test_cdp_yaml(self):
+        self.assertNotIn("not enabled", self.vapi.cli("show cdp"))
