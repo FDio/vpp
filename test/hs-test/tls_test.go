@@ -528,7 +528,8 @@ func Tls13ShutdownRxTest(s *TlsTapSuite) {
 }
 
 // The server sends a greeting and shuts down its side on accept. It must
-// keep receiving after its close_notify and FIN until the client closes.
+// keep receiving after its close_notify and FIN, and get all data before the
+// client's close.
 func tlsShutdownRx(s *TlsTapSuite, version uint16) {
 	const timeout = 10 * time.Second
 	server := s.Containers.ServerVpp.VppInstance
@@ -555,15 +556,15 @@ func tlsShutdownRx(s *TlsTapSuite, version uint16) {
 	AssertEqual(0, n)
 	AssertEqual(io.EOF, err, "TCP FIN follows the server's close_notify")
 
-	data := bytes.Repeat([]byte("TLS data after the server's shutdown\n"), 1<<12)
+	// Close right away, so the FIN can arrive while the server still decrypts
+	data := bytes.Repeat([]byte("TLS data after the server's shutdown\n"), 1<<14)
 	n, err = conn.Write(data)
 	AssertNil(err)
 	AssertEqual(len(data), n)
+	AssertNil(conn.Close())
 	Eventually(func() string { return server.Vppctl("show test tls server") }, timeout, 100*time.Millisecond).
 		Should(MatchRegexp(fmt.Sprintf(`(?m)^received bytes %d\r?$`, len(data))),
-			"server receives after its shutdown")
-
-	AssertNil(conn.Close())
+			"server receives all data sent after its shutdown")
 	Eventually(func() string { return server.Vppctl("show session") }, 20*time.Second, 100*time.Millisecond).
 		Should(Equal(listeners), "server cleaned up the accepted session")
 }

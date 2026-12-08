@@ -1838,6 +1838,8 @@ openssl_ctx_init_server (tls_ctx_t * ctx)
 static int
 openssl_transport_close (tls_ctx_t * ctx)
 {
+  session_t *ts;
+
   if (openssl_main.async && vpp_openssl_is_inflight (ctx))
     {
       TLS_DBG (2, "Close Transport but evts inflight: Flags: %ld", ctx->flags);
@@ -1850,6 +1852,12 @@ openssl_transport_close (tls_ctx_t * ctx)
       return 0;
     }
   session_transport_closing_notify (&ctx->connection);
+
+  /* Tcp may have closed already, e.g., after a shutdown. Report it now that the app got all data */
+  ts = session_get_from_handle (ctx->tls_session_handle);
+  if (ts->session_state >= SESSION_STATE_TRANSPORT_CLOSED)
+    session_transport_closed_notify (&ctx->connection);
+
   return 0;
 }
 
