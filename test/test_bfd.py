@@ -1469,7 +1469,8 @@ class BFD4TestCase(VppTestCase):
         self.vpp_session.modify_parameters(
             required_min_rx=2 * self.vpp_session.required_min_rx
         )
-        p = wait_for_bfd_packet(self)
+        # a packet sent before the modification does not have the poll bit
+        p = wait_for_bfd_packet(self, pcap_time_min=time.time())
         poll_sequence_start = time.time()
         poll_sequence_length_min = 0.5
         send_final_after = time.time() + poll_sequence_length_min
@@ -1483,13 +1484,14 @@ class BFD4TestCase(VppTestCase):
         self.vpp_session.modify_parameters(
             required_min_rx=2 * self.vpp_session.required_min_rx
         )
+        queued_time = time.time()
         # 2nd poll sequence should be queued now
         # don't send the reply back yet, wait for some time to emulate
         # longer round-trip time
         packet_count = 0
         while time.time() < send_final_after:
             self.test_session.send_packet()
-            p = wait_for_bfd_packet(self)
+            p = wait_for_bfd_packet(self, pcap_time_min=queued_time)
             self.assert_equal(
                 len(self.vapi.collect_events()), 0, "number of bfd events"
             )
@@ -1505,13 +1507,15 @@ class BFD4TestCase(VppTestCase):
             )
         final = self.test_session.create_packet()
         final[BFD].flags = "F"
+        final_time = time.time()
         self.test_session.send_packet(final)
         # finish 1st with final
         poll_sequence_length = time.time() - poll_sequence_start
         # vpp must wait for some time before starting new poll sequence
         poll_no_2_started = False
-        for dummy in range(2 * packet_count):
-            p = wait_for_bfd_packet(self)
+        for dummy in range(max(2 * packet_count, 5)):
+            # a packet sent before the final still belongs to the 1st sequence
+            p = wait_for_bfd_packet(self, pcap_time_min=final_time)
             self.assert_equal(
                 len(self.vapi.collect_events()), 0, "number of bfd events"
             )
@@ -1529,8 +1533,9 @@ class BFD4TestCase(VppTestCase):
         # finish 2nd with final
         final = self.test_session.create_packet()
         final[BFD].flags = "F"
+        final_time = time.time()
         self.test_session.send_packet(final)
-        p = wait_for_bfd_packet(self)
+        p = wait_for_bfd_packet(self, pcap_time_min=final_time)
         # poll bit must not be set
         self.assertNotIn("P", p.sprintf("%BFD.flags%"), "Poll bit set in BFD packet")
 
