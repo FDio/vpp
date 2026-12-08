@@ -1,0 +1,22 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "a2907d5b_83e5679f",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 3
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-08T06:56:55Z",
+      "side": 1,
+      "message": "Thanks, Dave. PS3 implements the lookup in vpp-install-ext-deps. The action reads the package version from the checkout\u0027s Makefile and uses the signed Packagecloud index to download that exact version. If the recipes differ from the target branch or the package is unavailable, it calls the existing install target for a source build.\n\nI verified real signed downloads for Ubuntu 26.04 arm64 and amd64, and exercised the source fallback with a missing version, a signature failure, and changed recipes with the same version. The workflow callers still pin the current action. They will need a follow-up pin update to the merged SHA. Could you take another look at PS3?",
+      "parentUuid": "3e1c6c2f_fe6114e9",
+      "revId": "0f617cbe7162218bc0e6151eb62024e7a234fd61",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
