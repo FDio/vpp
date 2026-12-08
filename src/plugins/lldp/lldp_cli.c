@@ -38,8 +38,8 @@ lldp_cfg_err_to_clib_err (lldp_cfg_err_t e)
 }
 
 lldp_cfg_err_t
-lldp_cfg_intf_set (u32 hw_if_index, u8 ** port_desc, u8 ** mgmt_ip4,
-		   u8 ** mgmt_ip6, u8 ** mgmt_oid, int enable)
+lldp_cfg_intf_set (u32 sw_if_index, u8 **port_desc, u8 **mgmt_ip4, u8 **mgmt_ip6, u8 **mgmt_oid,
+		   int enable)
 {
   clib_error_t *error = 0;
   lldp_main_t *lm = &lldp_main;
@@ -47,13 +47,21 @@ lldp_cfg_intf_set (u32 hw_if_index, u8 ** port_desc, u8 ** mgmt_ip4,
   ethernet_main_t *em = &ethernet_main;
   const vnet_hw_interface_t *hi;
   const ethernet_interface_t *eif;
+  u32 hw_if_index;
 
-  if (pool_is_free_index (vnm->interface_main.hw_interfaces, hw_if_index))
+  if (!vnet_sw_interface_is_valid (vnm, sw_if_index))
     {
       return lldp_invalid_arg;
     }
 
-  hi = vnet_get_hw_interface (vnm, hw_if_index);
+  /* LLDP is sent and received on the ports */
+  if (vnet_get_sw_interface (vnm, sw_if_index)->type != VNET_SW_INTERFACE_TYPE_HARDWARE)
+    {
+      return lldp_not_supported;
+    }
+
+  hi = vnet_get_sup_hw_interface (vnm, sw_if_index);
+  hw_if_index = hi->hw_if_index;
   eif = ethernet_get_interface (em, hw_if_index);
   if (!eif)
     {
@@ -119,7 +127,7 @@ lldp_cfg_intf_set (u32 hw_if_index, u8 ** port_desc, u8 ** mgmt_ip4,
     }
   else
     {
-      lldp_intf_t *n = lldp_get_intf (lm, hi->sw_if_index);
+      lldp_intf_t *n = lldp_get_intf (lm, hw_if_index);
       lldp_delete_intf (lm, n);
       /* Remove MAC address from the interface's filter */
       if ((n) && (hi->caps & VNET_HW_IF_CAP_MAC_FILTER))

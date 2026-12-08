@@ -15,6 +15,7 @@ from scapy.contrib.lldp import (
 )
 
 from ipaddress import IPv4Address, IPv6Address
+from vpp_sub_interface import VppDot1QSubint
 
 
 @unittest.skipIf("lldp" in config.excluded_plugins, "Exclude lldp plugin tests")
@@ -99,6 +100,23 @@ class TestLldpCli(VppTestCase):
         self.vapi.cli("set interface lldp pg0 disable")
         reply = self.vapi.cli("show lldp")
         self.assertNotIn("pg0", reply)
+
+    def test_lldp_index(self):
+        """an interface whose sw_if_index is not its hw_if_index"""
+        sub = VppDot1QSubint(self, self.pg0, 10)
+        lo = self.vapi.create_loopback()
+        self.vapi.cli("set interface state loop0 up")
+
+        self.vapi.cli("set interface lldp loop0")
+        self.assertIn("loop0", self.vapi.cli("show lldp"))
+        self.vapi.cli("set interface lldp loop0 disable")
+        self.assertNotIn("loop0", self.vapi.cli("show lldp"))
+
+        with self.vapi.assert_negative_api_retval():
+            self.vapi.sw_interface_set_lldp(sw_if_index=sub.sw_if_index)
+
+        self.vapi.delete_loopback(sw_if_index=lo.sw_if_index)
+        sub.remove_vpp_config()
 
     def test_lldp_truncated_optional_tlv_bounds(self):
         """Optional TLV length must not exceed the buffer"""
