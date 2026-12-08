@@ -214,6 +214,9 @@ class TestIPMcast(VppTestCase):
         self.vapi.cli("packet mac-filter pg6 on")
         self.vapi.cli("packet mac-filter pg7 on")
 
+        # pg0 has not joined the group yet, without the MAC filter for
+        # the packets to reach the RPF check
+        self.vapi.cli("packet mac-filter pg0 off")
         tx = self.create_stream_ip4(self.pg0, "1.1.1.1", "232.1.1.1")
         self.pg0.add_stream(tx)
 
@@ -225,6 +228,7 @@ class TestIPMcast(VppTestCase):
         )
         count = self.statistics.get_err_counter("/err/ip4-input/rpf_failure")
         self.assertEqual(count, len(tx))
+        self.vapi.cli("packet mac-filter pg0 on")
 
         #
         # A (*,G).
@@ -404,9 +408,11 @@ class TestIPMcast(VppTestCase):
         #
         # a stream that matches the route for (*,232.0.0.0/8)
         # Send packets with the 9th bit set so we test the correct clearing
-        # of that bit in the mac rewrite
+        # of that bit in the mac rewrite, without the MAC filter as a range
+        # of groups is not joined by MAC
         #
         self.vapi.cli("clear trace")
+        self.vapi.cli("packet mac-filter pg0 off")
         tx = self.create_stream_ip4(self.pg0, "1.1.1.1", "232.255.255.255")
         self.pg0.add_stream(tx)
 
@@ -421,6 +427,7 @@ class TestIPMcast(VppTestCase):
         self.pg0.assert_nothing_captured(remark="IP multicast packets forwarded on PG0")
         self.pg2.assert_nothing_captured(remark="IP multicast packets forwarded on PG2")
         self.pg3.assert_nothing_captured(remark="IP multicast packets forwarded on PG3")
+        self.vapi.cli("packet mac-filter pg0 on")
 
         #
         # a stream that matches the route for (*,232.1.1.1)
@@ -571,19 +578,24 @@ class TestIPMcast(VppTestCase):
 
         #
         # a stream that matches the route for (*, ff01::/16)
-        # sent on the non-accepting interface
+        # sent on the non-accepting interface, which has not joined the
+        # group, so without the MAC filter for it to reach the RPF check
         #
         self.vapi.cli("clear trace")
+        self.vapi.cli("packet mac-filter pg1 off")
         tx = self.create_stream_ip6(self.pg1, "2002::1", "ff01:2::255")
         self.send_and_assert_no_replies(self.pg1, tx, "RPF miss")
         count = self.statistics.get_err_counter("/err/ip6-input/rpf_failure")
         self.assertEqual(count, 2 * len(tx))
+        self.vapi.cli("packet mac-filter pg1 on")
 
         #
         # a stream that matches the route for (*, ff01::/16)
-        # sent on the accepting interface
+        # sent on the accepting interface, without the MAC filter as a
+        # range of groups is not joined by MAC
         #
         self.vapi.cli("clear trace")
+        self.vapi.cli("packet mac-filter pg0 off")
         tx = self.create_stream_ip6(self.pg0, "2002::1", "ff01:2::255")
         self.pg0.add_stream(tx)
 
@@ -614,6 +626,7 @@ class TestIPMcast(VppTestCase):
         self.pg_enable_capture(self.pg_interfaces)
         self.pg_start()
         self.verify_capture_ip6(self.pg1, tx)
+        self.vapi.cli("packet mac-filter pg0 on")
 
         #
         # a stream that matches the route for (*,ff01::1)
