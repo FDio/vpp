@@ -47,7 +47,6 @@ PERFMON_REGISTER_BUNDLE (inst_and_clock) = {
   .events[2] = INTEL_CORE_E_CPU_CLK_UNHALTED_REF_TSC,
   .n_events = 3,
   .format_fn = format_inst_and_clock,
-  .column_headers = PERFMON_STRINGS ("Calls", "Packets", "Packets/Call",
-				     "Clocks/Packet", "Instructions/Packet",
+  .column_headers = PERFMON_STRINGS ("Calls", "Pckts", "Pckts/Call", "Clks/Pckt", "Instr/Pckt",
 				     "IPC"),
 };
