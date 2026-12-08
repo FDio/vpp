@@ -313,6 +313,12 @@ class TestPgApi(VppTestCase):
         self.assertRegex(self.vapi.cli("show packet-generator"), r"s21\s+No")
         self.vapi.cli("packet-generator delete s21")
 
+    def test_pg_create_no_id(self):
+        """creating an interface needs its pg<id>"""
+        for cmd in ("", " mode ip4"):
+            r = self.vapi.cli_return_response("create packet-generator interface" + cmd)
+            self.assertNotEqual(r.retval, 0)
+
     def test_pg_coalesce_not_pg(self):
         """coalesce is rejected on an interface which is not pg"""
         lo = self.vapi.create_loopback()
