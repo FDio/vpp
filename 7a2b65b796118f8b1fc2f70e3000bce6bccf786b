@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "34c391f0_821006ac",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 4
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 9
+      },
+      "writtenOn": "2026-12-08T15:50:06Z",
+      "side": 1,
+      "message": "this should be better approach, please test:\n\nhttps://gerrit.fd.io/r/c/vpp/+/48830",
+      "revId": "7a2b65b796118f8b1fc2f70e3000bce6bccf786b",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
