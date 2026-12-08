@@ -2266,6 +2266,7 @@ tcp46_rcv_process_inline (vlib_main_t *vm, vlib_node_runtime_t *node,
 	       * FIN but not indefinitely. */
 	      tcp_timer_set (&wrk->timer_wheel, tc, TCP_TIMER_WAITCLOSE,
 			     tcp_cfg.finwait2_time);
+	      tc->finwait2_rcv_nxt = tc->rcv_nxt;
 
 	      /* Don't try to deq the FIN acked */
 	      if (tc->burst_acked > 1)

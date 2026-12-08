@@ -124,7 +124,8 @@ typedef enum tcp_cfg_flag_
   _ (PSH_PENDING, "PSH pending")                                                                   \
   _ (FINRCVD, "FIN received")                                                                      \
   _ (SMALL_RWND_SENT, "Small RWND sent")                                                           \
-  _ (TLP_PENDING, "TLP outcome pending")
+  _ (TLP_PENDING, "TLP outcome pending")                                                           \
+  _ (HALF_CLOSED, "App half-closed")
 
 typedef enum tcp_connection_flag_bits_
 {
@@ -541,6 +542,8 @@ typedef struct _tcp_connection
   u32 ipv6_flow_label;	/**< flow label for ipv6 header */
 
 #define rst_state snd_wl1
+/* Send window is no longer updated once our FIN is acked */
+#define finwait2_rcv_nxt snd_wl1
 } tcp_connection_t;
 
 struct _tcp_cc_algorithm

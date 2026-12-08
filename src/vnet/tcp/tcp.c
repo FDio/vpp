@@ -421,8 +421,13 @@ tcp_connection_close (tcp_connection_t * tc)
 	tc->flags |= TCP_CONN_FINPNDG;
       break;
     case TCP_STATE_FIN_WAIT_1:
+      /* App closes after a half-close, so data no longer extends the fin-wait-2 wait */
+      tc->flags &= ~TCP_CONN_HALF_CLOSED;
       tcp_timer_update (&wrk->timer_wheel, tc, TCP_TIMER_WAITCLOSE,
 			tcp_cfg.finwait1_time);
+      break;
+    case TCP_STATE_FIN_WAIT_2:
+      tc->flags &= ~TCP_CONN_HALF_CLOSED;
       break;
     case TCP_STATE_CLOSED:
       /* Cleanup should've been programmed already */
@@ -451,6 +456,8 @@ tcp_session_half_close (u32 conn_index, clib_thread_index_t thread_index, u8 is_
 	tcp_send_fin (tc);
       else
 	tc->flags |= TCP_CONN_FINPNDG;
+      /* App still reads until it closes */
+      tc->flags |= TCP_CONN_HALF_CLOSED;
       tcp_connection_set_state (tc, TCP_STATE_FIN_WAIT_1);
       /* Set a timer in case the peer stops responding. Otherwise the
        * connection will be stuck here forever. */
@@ -1186,6 +1193,14 @@ tcp_timer_waitclose_handler (tcp_connection_t * tc)
       tcp_worker_stats_inc (wrk, to_closing, 1);
       break;
     case TCP_STATE_FIN_WAIT_2:
+      /* App only shut down its tx side and still reads. The timer guards against an idle peer,
+       * so keep waiting if data arrived since it was armed */
+      if ((tc->flags & TCP_CONN_HALF_CLOSED) && tc->rcv_nxt != tc->finwait2_rcv_nxt)
+	{
+	  tc->finwait2_rcv_nxt = tc->rcv_nxt;
+	  tcp_timer_set (&wrk->timer_wheel, tc, TCP_TIMER_WAITCLOSE, tcp_cfg.finwait2_time);
+	  break;
+	}
       tcp_send_reset (tc);
       tcp_connection_timers_reset (tc);
       tcp_connection_set_state (tc, TCP_STATE_CLOSED);

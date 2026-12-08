@@ -5852,6 +5852,250 @@ tcp_test_fin_rst_burst (vlib_main_t *vm, unformat_input_t *input)
   return rv;
 }
 
+/* An app that only shut down its tx side keeps reading. While the peer keeps sending, the
+ * connection must stay in FIN_WAIT_2 past the fin-wait-2 timeout. Once the peer goes idle, or once
+ * the app fully closes, the timeout applies again. */
+#define TCP_TEST_HALF_CLOSE_FW2_TIME 0.3
+#define TCP_TEST_HALF_CLOSE_STEP     0.1
+#define TCP_TEST_HALF_CLOSE_N_SENDS  10
+#define TCP_TEST_HALF_CLOSE_SEND_LEN 100
+
+static u32 tcp_test_half_close_n_rx;
+
+static int
+tcp_test_half_close_rx_callback (session_t *s)
+{
+  tcp_test_half_close_n_rx += svm_fifo_max_dequeue_cons (s->rx_fifo);
+  svm_fifo_dequeue_drop_all (s->rx_fifo);
+  return 0;
+}
+
+/* The server keeps sending after the client's FIN */
+static void
+tcp_test_half_close_disconnect_callback (session_t *s)
+{
+}
+
+static void
+tcp_test_half_close_reset_callback (session_t *s)
+{
+  vnet_disconnect_args_t da = {
+    .handle = session_handle (s),
+    .app_index = app_worker_get (s->app_wrk_index)->app_index,
+  };
+  vnet_disconnect_session (&da);
+}
+
+static u64
+tcp_test_finwait2_timeouts (void)
+{
+  tcp_main_t *tm = vnet_get_tcp_main ();
+  u64 total = 0;
+  u32 i;
+
+  for (i = 0; i < vec_len (tm->wrk); i++)
+    total += tcp_get_worker (i)->stats.to_finwait2;
+  return total;
+}
+
+typedef struct
+{
+  session_handle_t sh;
+  u32 app_index;
+  u8 is_close;
+} tcp_test_half_close_app_args_t;
+
+/* Runs on the session's thread, see tcp_e2e_call_on_thread */
+static int
+tcp_test_half_close_app_close (void *arg)
+{
+  tcp_test_half_close_app_args_t *a = arg;
+
+  if (a->is_close)
+    {
+      vnet_disconnect_args_t da = { .handle = a->sh, .app_index = a->app_index };
+      return vnet_disconnect_session (&da);
+    }
+
+  vnet_shutdown_args_t sa = { .handle = a->sh, .app_index = a->app_index };
+  return vnet_shutdown_session (&sa);
+}
+
+/* Runs on the session's thread, see tcp_e2e_call_on_thread */
+static int
+tcp_test_half_close_send (void *arg)
+{
+  session_handle_t *sh = arg;
+  u8 data[TCP_TEST_HALF_CLOSE_SEND_LEN] = {};
+  session_t *s;
+
+  if (!(s = session_get_from_handle_if_valid (*sh)))
+    return -1;
+  if (svm_fifo_enqueue (s->tx_fifo, sizeof (data), data) != sizeof (data))
+    return -1;
+  if (svm_fifo_set_event (s->tx_fifo))
+    session_program_tx_io_evt (s->handle, SESSION_IO_EVT_TX);
+  return 0;
+}
+
+/* Pump for secs. Send from the server every step if send_sh is valid. Returns the number of sends
+ * that failed */
+static int
+tcp_test_half_close_run (vlib_main_t *vm, f64 secs, session_handle_t send_sh,
+			 clib_thread_index_t server_thread)
+{
+  int n_steps = secs / TCP_TEST_HALF_CLOSE_STEP + 0.5, n_fails = 0, i, j;
+
+  for (i = 0; i < n_steps; i++)
+    {
+      if (send_sh != SESSION_INVALID_HANDLE &&
+	  tcp_e2e_call_on_thread (vm, server_thread, tcp_test_half_close_send, &send_sh))
+	n_fails++;
+      for (j = 0; j < 10; j++)
+	tcp_e2e_pump (vm, TCP_TEST_HALF_CLOSE_STEP / 10);
+    }
+  return n_fails;
+}
+
+static int
+tcp_test_half_close_one (vlib_main_t *vm, u8 app_closes)
+{
+  tcp_e2e_params_t params = {
+    .name = "half_close",
+    .client_addr = 0x3c3c3c01,
+    .server_addr = 0x3d3d3d01,
+    .client_vrf = 0,
+    .server_vrf = 2,
+    .server_port = 2297,
+    .client_port = 0,
+    .secret = 2296,
+  };
+  const char *what = app_closes ? "app closes" : "app reads";
+  tcp_test_half_close_app_args_t args;
+  tcp_e2e_ctx_t _ctx, *ctx = &_ctx;
+  u32 client_c_index, finwait2_time, closewait_time, tries;
+  clib_thread_index_t client_thread, server_thread;
+  session_handle_t client_sh, server_sh;
+  u64 n_timeouts;
+  tcp_connection_t *tc;
+  application_t *app;
+  int rv = 0;
+
+  finwait2_time = tcp_cfg.finwait2_time;
+  closewait_time = tcp_cfg.closewait_time;
+  tcp_cfg.finwait2_time = TCP_TEST_HALF_CLOSE_FW2_TIME / TCP_TIMER_TICK;
+  /* The server stays in CLOSE_WAIT for the whole test */
+  tcp_cfg.closewait_time = 60 / TCP_TIMER_TICK;
+  tcp_test_half_close_n_rx = 0;
+
+  if (!TCP_TEST_I ((tcp_e2e_setup (vm, ctx, &params) == 0), "half_close %s: e2e setup", what))
+    {
+      rv = 1;
+      goto done;
+    }
+
+  app = application_get (ctx->client_index);
+  app->cb_fns.builtin_app_rx_callback = tcp_test_half_close_rx_callback;
+  app = application_get (ctx->server_index);
+  app->cb_fns.session_disconnect_callback = tcp_test_half_close_disconnect_callback;
+  app->cb_fns.session_reset_callback = tcp_test_half_close_reset_callback;
+
+  client_sh = session_handle (ctx->client_s);
+  client_c_index = ctx->client_tc->c_c_index;
+  client_thread = ctx->client_tc->c_thread_index;
+  server_sh = session_make_handle (accepted_session_index, accepted_session_thread);
+  server_thread = accepted_session_thread;
+  n_timeouts = tcp_test_finwait2_timeouts ();
+
+  args = (tcp_test_half_close_app_args_t) { .sh = client_sh, .app_index = ctx->client_index };
+  if (!TCP_TEST_I (
+	(tcp_e2e_call_on_thread (vm, client_thread, tcp_test_half_close_app_close, &args) == 0),
+	"half_close %s: client shuts down tx", what))
+    {
+      rv = 1;
+      goto done;
+    }
+
+  for (tries = 0; tries < 100; tries++)
+    {
+      tc = tcp_connection_get_if_valid (client_c_index, client_thread);
+      if (!tc || tc->state == TCP_STATE_FIN_WAIT_2)
+	break;
+      tcp_e2e_pump (vm, 1e-3);
+    }
+  if (!TCP_TEST_I ((tc && tc->state == TCP_STATE_FIN_WAIT_2), "half_close %s: client in FIN_WAIT_2",
+		   what))
+    {
+      rv = 1;
+      goto done;
+    }
+
+  /* Peer keeps sending for more than three fin-wait-2 timeouts */
+  if (!TCP_TEST_I ((tcp_test_half_close_run (vm, 3.5 * TCP_TEST_HALF_CLOSE_FW2_TIME, server_sh,
+					     server_thread) == 0),
+		   "half_close %s: server sends", what))
+    rv = 1;
+  tc = tcp_connection_get_if_valid (client_c_index, client_thread);
+  if (!TCP_TEST_I ((tc && tc->state == TCP_STATE_FIN_WAIT_2),
+		   "half_close %s: client still in FIN_WAIT_2 while data arrives (state %U)", what,
+		   format_tcp_state, tc ? tc->state : TCP_STATE_CLOSED))
+    {
+      rv = 1;
+      goto done;
+    }
+  if (!TCP_TEST_I ((tcp_test_finwait2_timeouts () == n_timeouts),
+		   "half_close %s: no fin-wait-2 timeout while data arrives", what))
+    rv = 1;
+  if (!TCP_TEST_I ((tcp_test_half_close_n_rx > 0), "half_close %s: client read %u bytes", what,
+		   tcp_test_half_close_n_rx))
+    rv = 1;
+
+  if (app_closes)
+    {
+      args.is_close = 1;
+      if (!TCP_TEST_I (
+	    (tcp_e2e_call_on_thread (vm, client_thread, tcp_test_half_close_app_close, &args) == 0),
+	    "half_close %s: client closes", what))
+	{
+	  rv = 1;
+	  goto done;
+	}
+    }
+  else
+    server_sh = SESSION_INVALID_HANDLE;
+
+  /* Data that keeps arriving after the app closed, or an idle peer, must not keep the connection
+   * around */
+  (void) tcp_test_half_close_run (vm, 3 * TCP_TEST_HALF_CLOSE_FW2_TIME, server_sh, server_thread);
+  if (!TCP_TEST_I ((tcp_test_finwait2_timeouts () == n_timeouts + 1),
+		   "half_close %s: one fin-wait-2 timeout (got %lu)", what,
+		   tcp_test_finwait2_timeouts () - n_timeouts))
+    rv = 1;
+
+done:
+  if (!tcp_e2e_teardown (vm, ctx))
+    rv = 1;
+  tcp_cfg.finwait2_time = finwait2_time;
+  tcp_cfg.closewait_time = closewait_time;
+  return rv;
+}
+
+static int
+tcp_test_half_close (vlib_main_t *vm, unformat_input_t *input)
+{
+  int rv;
+
+  while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
+    {
+      vlib_cli_output (vm, "parse error: '%U'", format_unformat_error, input);
+      return -1;
+    }
+
+  rv = tcp_test_half_close_one (vm, 0 /* app_closes */);
+  rv |= tcp_test_half_close_one (vm, 1 /* app_closes */);
+  return rv;
+}
+
 /* Two SYNs can be resolved to the same TIME_WAIT connection before the
  * listen node processes either one. The first SYN replaces the lookup entry
  * and postpones transport cleanup. The second must not free that transport
@@ -16241,6 +16485,8 @@ tcp_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd_arg)
 	{
 	  res = tcp_test_timewait_syn_burst (vm, input);
 	}
+      else if (unformat (input, "half-close"))
+	res = tcp_test_half_close (vm, input);
       else if (unformat (input, "cubic"))
 	{
 	  res = tcp_test_cubic (vm, input);
@@ -16290,6 +16536,8 @@ tcp_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd_arg)
 	  if ((res = tcp_test_syn_data (vm, input)))
 	    goto done;
 	  if ((res = tcp_test_timewait_syn_burst (vm, input)))
+	    goto done;
+	  if ((res = tcp_test_half_close (vm, input)))
 	    goto done;
 	  if ((res = tcp_test_cubic (vm, input)))
 	    goto done;
