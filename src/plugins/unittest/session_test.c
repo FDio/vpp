@@ -5176,26 +5176,37 @@ session_test_ct_stale_peer (vlib_main_t *vm, unformat_input_t *input)
   return 0;
 }
 
-static volatile u32 ct_hc_n_rx, ct_hc_n_tx;
+static volatile u32 ct_hc_srv_rx, ct_hc_srv_rx_at_close, ct_hc_srv_tx, ct_hc_cli_rx;
 
 static int
 ct_hc_rx_cb (session_t *s)
 {
-  ct_hc_n_rx += 1;
+  if (session_handle (s) == ct_sp_server_sh)
+    ct_hc_srv_rx += 1;
+  else
+    ct_hc_cli_rx += 1;
   return 0;
 }
 
 static int
 ct_hc_tx_cb (session_t *s)
 {
-  ct_hc_n_tx += 1;
+  if (session_handle (s) == ct_sp_server_sh)
+    ct_hc_srv_tx += 1;
   return 0;
+}
+
+static void
+ct_hc_disconnect_cb (session_t *s)
+{
+  ct_hc_srv_rx_at_close = ct_hc_srv_rx;
+  ct_sp_disconnect_cb (s);
 }
 
 /*
  * A ct peer that shuts down its tx leaves this side transport closing, as a tcp FIN does. This
- * side must still be able to send, so the peer is notified of its data, and learn when the peer
- * frees fifo space
+ * side must be told of the data written before the shutdown first. It must still be able to
+ * send, so the peer is notified of its data, and learn when the peer frees fifo space
  */
 static int
 session_test_ct_half_close (vlib_main_t *vm, unformat_input_t *input)
@@ -5207,6 +5218,7 @@ session_test_ct_half_close (vlib_main_t *vm, unformat_input_t *input)
   session_handle_t cs_handle, ss_handle;
   u8 *data __clib_vec_auto_free = 0;
   transport_send_params_t sp = {};
+  u8 req[64] = {};
   ct_connection_t *cct;
   session_t *cs, *ss;
   int rv;
@@ -5218,10 +5230,10 @@ session_test_ct_half_close (vlib_main_t *vm, unformat_input_t *input)
       return 0;
     }
 
-  ct_hc_n_rx = ct_hc_n_tx = 0;
+  ct_hc_srv_rx = ct_hc_srv_rx_at_close = ct_hc_srv_tx = ct_hc_cli_rx = 0;
   cbs.session_connected_callback = ct_sp_connected_cb;
   cbs.session_accept_callback = ct_sp_accept_cb;
-  cbs.session_disconnect_callback = ct_sp_disconnect_cb;
+  cbs.session_disconnect_callback = ct_hc_disconnect_cb;
   cbs.session_reset_callback = ct_sp_disconnect_cb;
   cbs.session_cleanup_callback = ct_sp_cleanup_cb;
   cbs.builtin_app_rx_callback = ct_hc_rx_cb;
@@ -5257,7 +5269,14 @@ session_test_ct_half_close (vlib_main_t *vm, unformat_input_t *input)
   cs_handle = ct_sp_client_sh;
   ss_handle = ct_sp_server_sh;
 
-  /* The client shuts down its tx and the server is told, as if it got a FIN */
+  /* The client writes a request, shuts down its tx right after, and the server is told as if it
+   * got a FIN. The shutdown is handled before the tx event, but must reach the server after it */
+  cs = session_get_from_handle (cs_handle);
+  cct = (ct_connection_t *) session_get_transport (cs);
+  SESSION_TEST ((svm_fifo_enqueue (cct->client_tx_fifo, sizeof (req), req) == sizeof (req)),
+		"client request written");
+  if (svm_fifo_set_event (cs->tx_fifo))
+    session_program_tx_io_evt (cs_handle, SESSION_IO_EVT_TX);
   ct_sp_closed_sh = SESSION_INVALID_HANDLE;
   vnet_shutdown_args_t shutdown = { .handle = cs_handle, .app_index = client_index };
   rv = vnet_shutdown_session (&shutdown);
@@ -5268,6 +5287,10 @@ session_test_ct_half_close (vlib_main_t *vm, unformat_input_t *input)
   SESSION_TEST (ct_sp_closed_sh == ss_handle &&
 		  ss->session_state == SESSION_STATE_TRANSPORT_CLOSING,
 		"server should be told of the shutdown: state %u", ss->session_state);
+  SESSION_TEST ((ct_hc_srv_rx_at_close == 1),
+		"server should be told of the request before the shutdown: %u",
+		ct_hc_srv_rx_at_close);
+  svm_fifo_dequeue_drop (ss->rx_fifo, sizeof (req));
 
   /* The server replies with a fifo full of data and asks to be told of space, e.g., for EPOLLOUT */
   size = svm_fifo_size (ss->tx_fifo);
@@ -5276,9 +5299,10 @@ session_test_ct_half_close (vlib_main_t *vm, unformat_input_t *input)
   svm_fifo_add_want_deq_ntf (ss->tx_fifo, SVM_FIFO_WANT_DEQ_NOTIF_IF_FULL);
   transport_custom_tx (TRANSPORT_PROTO_CT, ss, &sp);
   tries = 0;
-  while (!ct_hc_n_rx && ++tries < 10)
+  while (!ct_hc_cli_rx && ++tries < 10)
     ct_sp_run (vm);
-  SESSION_TEST ((ct_hc_n_rx == 1), "client should be told of the server's data: %u", ct_hc_n_rx);
+  SESSION_TEST ((ct_hc_cli_rx == 1), "client should be told of the server's data: %u",
+		ct_hc_cli_rx);
 
   /* The client reads the data and its dequeue from the full fifo tells the server */
   cs = session_get_from_handle (cs_handle);
@@ -5286,9 +5310,9 @@ session_test_ct_half_close (vlib_main_t *vm, unformat_input_t *input)
   svm_fifo_dequeue_drop (cct->client_rx_fifo, size);
   transport_app_rx_evt (TRANSPORT_PROTO_CT, cs->connection_index, cs->thread_index);
   tries = 0;
-  while (!ct_hc_n_tx && ++tries < 10)
+  while (!ct_hc_srv_tx && ++tries < 10)
     ct_sp_run (vm);
-  SESSION_TEST ((ct_hc_n_tx == 1), "server should be told of the freed space: %u", ct_hc_n_tx);
+  SESSION_TEST ((ct_hc_srv_tx == 1), "server should be told of the freed space: %u", ct_hc_srv_tx);
 
   ct_accept_error_detach (server_index, client_index);
   return 0;
