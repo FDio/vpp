@@ -193,5 +193,19 @@ class TestPgDelete(VppTestCase):
         self.assertRegex(self.vapi.cli("show interface pg11"), r"rx packets\s+5")
 
 
+class TestPgApi(VppTestCase):
+    """PG API"""
+
+    def test_pg_create_bad_mode(self):
+        """an unknown mode is rejected"""
+        for create in (
+            self.vapi.pg_create_interface_v2,
+            self.vapi.pg_create_interface_v3,
+        ):
+            with self.vapi.assert_negative_api_retval():
+                create(interface_id=20, mode=5)
+        self.assertNotIn("pg20", self.vapi.cli("show interface"))
+
+
 if __name__ == "__main__":
     unittest.main(testRunner=VppTestRunner)

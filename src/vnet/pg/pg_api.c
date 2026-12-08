@@ -49,11 +49,17 @@ vl_api_pg_create_interface_v2_t_handler (vl_api_pg_create_interface_v2_t *mp)
 {
   vl_api_pg_create_interface_v2_reply_t *rmp;
   int rv = 0;
-  u32 pg_if_id = ~0;
+  u32 pg_if_id = ~0, sw_if_index = ~0;
 
   pg_main_t *pg = &pg_main;
 
   pg_interface_args_t args = { 0 };
+
+  if (mp->mode > PG_API_MODE_IP6)
+    {
+      rv = VNET_API_ERROR_INVALID_VALUE;
+      goto done;
+    }
 
   args.mode = (pg_interface_mode_t) mp->mode;
   args.gso_size = 0;
@@ -68,9 +74,10 @@ vl_api_pg_create_interface_v2_t_handler (vl_api_pg_create_interface_v2_t *mp)
     }
 
   pg_if_id = pg_interface_add_or_get (pg, &args);
-  pg_interface_t *pi = pool_elt_at_index (pg->interfaces, pg_if_id);
+  sw_if_index = pool_elt_at_index (pg->interfaces, pg_if_id)->sw_if_index;
 
-  REPLY_MACRO2_END (VL_API_PG_CREATE_INTERFACE_V2_REPLY, ({ rmp->sw_if_index = pi->sw_if_index; }));
+done:
+  REPLY_MACRO2_END (VL_API_PG_CREATE_INTERFACE_V2_REPLY, ({ rmp->sw_if_index = sw_if_index; }));
 }
 
 static void
@@ -78,10 +85,15 @@ vl_api_pg_create_interface_v3_t_handler (vl_api_pg_create_interface_v3_t *mp)
 {
   vl_api_pg_create_interface_v3_reply_t *rmp;
   pg_main_t *pg = &pg_main;
-  pg_interface_t *pi;
   pg_interface_args_t args = { 0 };
-  u32 pg_if_id = ~0;
+  u32 pg_if_id = ~0, sw_if_index = ~0;
   int rv;
+
+  if (mp->mode > PG_API_MODE_IP6)
+    {
+      rv = VNET_API_ERROR_INVALID_VALUE;
+      goto done;
+    }
 
   args.mode = (pg_interface_mode_t) mp->mode;
   if (mp->pg_flags & PG_API_FLAG_CSUM_OFFLOAD)
@@ -96,11 +108,11 @@ vl_api_pg_create_interface_v3_t_handler (vl_api_pg_create_interface_v3_t *mp)
   args.if_id = mp->interface_id;
 
   pg_if_id = pg_interface_add_or_get (pg, &args);
-  pi = pool_elt_at_index (pg->interfaces, pg_if_id);
+  sw_if_index = pool_elt_at_index (pg->interfaces, pg_if_id)->sw_if_index;
 
   rv = args.rv;
-  REPLY_MACRO2_END (VL_API_PG_CREATE_INTERFACE_V3_REPLY,
-		    ({ rmp->sw_if_index = pi->sw_if_index; }));
+done:
+  REPLY_MACRO2_END (VL_API_PG_CREATE_INTERFACE_V3_REPLY, ({ rmp->sw_if_index = sw_if_index; }));
 }
 
 static void
