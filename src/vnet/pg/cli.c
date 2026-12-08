@@ -176,7 +176,6 @@ format_pg_stream (u8 * s, va_list * va)
 	      t->min_packet_bytes,
 	      t->packet_size_edit_type == PG_EDIT_RANDOM ? '+' : '-',
 	      t->max_packet_bytes);
-  s = format (s, "buffer-size %d, ", t->buffer_bytes);
   s = format (s, "worker %d, ", t->worker_index);
 
   if (verbose)
@@ -243,7 +242,6 @@ pg_pcap_read (pg_stream_t * s, char *file_name)
   s->replay_packet_timestamps = pm.timestamps;
   s->min_packet_bytes = pm.min_packet_bytes;
   s->max_packet_bytes = pm.max_packet_bytes;
-  s->buffer_bytes = pm.max_packet_bytes;
 
   if (s->n_packets_limit == 0)
     s->n_packets_limit = vec_len (pm.packets_read);
@@ -272,9 +270,6 @@ unformat_pg_stream_parameter (unformat_input_t * input, va_list * args)
 		     &s->max_packet_bytes))
     s->packet_size_edit_type = PG_EDIT_RANDOM;
 
-  else if (unformat (input, "buffer-size %d", &s->buffer_bytes))
-    ;
-
   else
     return 0;
 
@@ -290,8 +285,6 @@ validate_stream (pg_stream_t * s)
   u32 hdr_size = pg_edit_group_n_bytes (s, 0);
   if (s->min_packet_bytes < hdr_size)
     return clib_error_create ("min-size < total header size %d", hdr_size);
-  if (s->buffer_bytes == 0)
-    return clib_error_create ("buffer-size must be positive");
 
   if (s->rate_packets_per_second < 0)
     return clib_error_create ("negative rate");
@@ -333,7 +326,6 @@ new_stream (vlib_main_t * vm,
   s.sw_if_index[VLIB_RX] = s.sw_if_index[VLIB_TX] = ~0;
   s.node_index = ~0;
   s.max_packet_bytes = s.min_packet_bytes = 64;
-  s.buffer_bytes = vlib_buffer_get_default_data_size (vm);
   s.if_id = ~0;
   s.n_max_frame = VLIB_FRAME_SIZE;
   pcap_file_name = 0;
