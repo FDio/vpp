@@ -66,7 +66,8 @@ pg_capture (pg_capture_args_t * a)
   if (a->is_enabled == 0)
     return 0;
 
-  pi->pcap_file_name = a->pcap_file_name;
+  /* the caller keeps its own copy of the name */
+  pi->pcap_file_name = (char *) format (0, "%s%c", a->pcap_file_name, 0);
   pi->pcap_main.file_name = (char *) pi->pcap_file_name;
   pi->pcap_main.n_packets_to_capture = a->count;
   pi->pcap_main.packet_type = PCAP_PACKET_TYPE_ethernet;
@@ -623,6 +624,7 @@ pg_capture_cmd_fn (vlib_main_t * vm,
   error = pg_capture (a);
 
 done:
+  vec_free (pcap_file_name);
   unformat_free (line_input);
 
   return error;
