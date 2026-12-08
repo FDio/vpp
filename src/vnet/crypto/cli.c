@@ -668,6 +668,7 @@ show_crypto_algorithm_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 	return show_crypto_algorithms_json (ctx);
       if (v->index & CRYPTO_CLI_HASH_ALG)
 	return show_crypto_hash_algorithm_json (ctx, v->index & ~CRYPTO_CLI_HASH_ALG);
+      /* coverity[overflow_sink] - index of a crypto algorithm, the hash flag is not set */
       return show_crypto_algorithm_json (ctx, v->index);
     }
 
