@@ -104,6 +104,46 @@ log_one_line ()
   vec_reset_length (syslog_msg);
 }
 
+/* the sender of SIGTERM, logged by the main loop on its way out */
+static volatile pid_t unix_sigterm_pid;
+static volatile uid_t unix_sigterm_uid;
+static volatile int unix_sigterm_received;
+
+static clib_error_t *
+unix_sigterm_exit (vlib_main_t *vm)
+{
+  if (unix_sigterm_received)
+    {
+      syslog_msg = format (syslog_msg, "received SIGTERM from PID %d UID %d, exiting...",
+			   unix_sigterm_pid, unix_sigterm_uid);
+      log_one_line ();
+    }
+  return 0;
+}
+
+VLIB_MAIN_LOOP_EXIT_FUNCTION (unix_sigterm_exit);
+
+/* SIGTERM is not an error, it may come while the thread is in syslog () or
+ * holds the heap lock, so the handler only asks the main loop to exit */
+static void
+unix_sigterm_handler (siginfo_t *si)
+{
+  static const char early[] = "IGNORE early SIGTERM...\n";
+
+  if (unix_main.vlib_main && unix_main.vlib_main->main_loop_exit_set)
+    {
+      unix_sigterm_pid = si->si_pid;
+      unix_sigterm_uid = si->si_uid;
+      unix_sigterm_received = 1;
+      unix_main.vlib_main->main_loop_exit_now = 1;
+    }
+  else
+    {
+      /* nothing to do if stderr is gone */
+      ssize_t __clib_unused rv = write (2, early, sizeof (early) - 1);
+    }
+}
+
 static void
 unix_signal_handler (int signum, siginfo_t * si, ucontext_t * uc)
 {
@@ -111,6 +151,12 @@ unix_signal_handler (int signum, siginfo_t * si, ucontext_t * uc)
   int color =
     (unix_main.flags & (UNIX_FLAG_INTERACTIVE | UNIX_FLAG_NOSYSLOG)) &&
     (unix_main.flags & UNIX_FLAG_NOCOLOR) == 0;
+
+  if (signum == SIGTERM)
+    {
+      unix_sigterm_handler (si);
+      return;
+    }
 
   /* These come in handy when looking at core files from optimized images */
   vlib_last_signum = signum;
@@ -133,25 +179,6 @@ unix_signal_handler (int signum, siginfo_t * si, ucontext_t * uc)
   switch (signum)
     {
       /* these (caught) signals cause the application to exit */
-    case SIGTERM:
-      /*
-       * Ignore SIGTERM if it's sent before we're ready.
-       */
-      if (unix_main.vlib_main && unix_main.vlib_main->main_loop_exit_set)
-	{
-	  syslog_msg = format (
-	    syslog_msg, "received SIGTERM from PID %d UID %d, exiting...",
-	    si->si_pid, si->si_uid);
-	  log_one_line ();
-	  unix_main.vlib_main->main_loop_exit_now = 1;
-	}
-      else
-	{
-	  syslog_msg = format (syslog_msg, "IGNORE early SIGTERM...");
-	  log_one_line ();
-	}
-      break;
-      /* fall through */
     case SIGQUIT:
     case SIGINT:
     case SIGILL:
