@@ -1267,7 +1267,18 @@ class TestOSPF(VppTestCase):
         self.options[self.pg1.name] = "E+O"
         self.full_p2p(lsas=[nbr])
         self.wait_for(lambda: self.route("10.130.0.0/16"), remark="route")
-        lsu = self.expect(self.pg1, OSPF_LSUpd, timeout=7)[OSPF_LSUpd]
+        # the router-LSA of VPP may have been flooded during the exchange,
+        # before it listed the neighbor, the instance with the neighbor is
+        # the one which must be acknowledged
+        seq = int(self.db_find("router", VPP_ROUTER_ID, VPP_ROUTER_ID)["seq"], 16)
+
+        def own(p):
+            return any(
+                l.type == 1 and l.adrouter == VPP_ROUTER_ID and l.seq == seq
+                for l in p[OSPF_LSUpd].lsalist
+            )
+
+        lsu = self.expect(self.pg1, OSPF_LSUpd, timeout=7, match=own)[OSPF_LSUpd]
         ack = OSPF_LSAck(lsaheaders=[self.lsa_header(l) for l in lsu.lsalist])
         self.send(self.pg1, self.ospf(self.pg1, ack))
 
