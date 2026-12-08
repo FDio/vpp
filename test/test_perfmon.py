@@ -9,6 +9,7 @@ import unittest
 from asfframework import VppTestRunner
 from config import config
 from framework import VppTestCase
+from vpp_yaml_testcase import VppYamlBadConfigTestCase
 
 
 @unittest.skipIf(
@@ -49,6 +50,31 @@ class TestPerfmonShow(VppTestCase):
         )
 
         self.assertIn("no active bundle", self.vapi.cli("show perfmon active-bundle"))
+
+
+@unittest.skipIf(
+    "perfmon" in config.excluded_plugins, "Exclude tests requiring perfmon plugin"
+)
+class TestPerfmonYamlConfigErrors(VppYamlBadConfigTestCase):
+    """the errors of the perfmon section of a YAML config"""
+
+    def test_yaml_config_errors(self):
+        """bundles which do not exist, types which do not fit"""
+        cases = [
+            ("perfmon: { bundle: nosuch }\n", b"nosuch is not a bundle of this CPU"),
+            ("perfmon: { type: node }\n", b"type is given without a bundle"),
+            (
+                "perfmon: { bundle: context-switches, type: node }\n",
+                b"bundle context-switches has no type node",
+            ),
+            (
+                "perfmon: { bundle: context-switches, type: bogus }\n",
+                b"'bogus' is not one of node, thread, system",
+            ),
+        ]
+        for text, marker in cases:
+            out = self.start_until(text, marker, plugins=("perfmon",))
+            self.assertIn(marker, out)
 
 
 if __name__ == "__main__":

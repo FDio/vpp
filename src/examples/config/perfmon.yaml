@@ -1,0 +1,52 @@
+# Performance counters of the packet path, started with 'vpp -c
+# perfmon.yaml'. One port of an Intel E830, with the native ice driver, has
+# the address 10.10.0.1/24, and udp-echo sends the UDP packets to port 1234
+# back to their sender, so a traffic generator on the other side of the link
+# gets them back. Change the PCI address, 'lspci' lists it, and the cpus,
+# which should be on the NUMA node of the NIC and are not used by anything
+# else. The NIC is bound to vfio-pci, which needs the IOMMU enabled in the
+# kernel and the module loaded (modprobe vfio-pci).
+#
+# perfmon starts the bundle inst-and-clock once VPP runs. It counts the
+# instructions and the clock cycles of each node of the graph, for the calls
+# which have packets, so the cost of a node is given per packet:
+#
+#   vpp# show perfmon statistics
+#   vpp# show perfmon statistics | where node == ip4-udp-lookup
+#
+# ip4-udp-lookup is the UDP input node, which finds the handler of the
+# destination port, udp-echo for 1234. 'perfmon stop' and 'perfmon start
+# bundle inst-and-clock' start the counts again from zero, e.g. once the
+# traffic runs at the rate to measure, and 'show perfmon bundle' lists the
+# other bundles of the CPU. The counters are read by VPP from user
+# space, which the kernel allows to a process with access to perf events: as
+# root, or with a lower kernel.perf_event_paranoid.
+
+threads:
+  main:
+    cpu: 1
+  workers:
+    cpus: 2
+
+buffers:
+  per-numa:
+    default: 64000
+
+devices:
+  pci/0000:01:00.0:
+    bind: vfio-pci
+
+interfaces:
+  eth0:
+    type: device
+    device:
+      id: pci/0000:01:00.0
+    state: up
+    ip4:
+      address: 10.10.0.1/24
+
+udp-echo:
+  port: 1234
+
+perfmon:
+  bundle: inst-and-clock
