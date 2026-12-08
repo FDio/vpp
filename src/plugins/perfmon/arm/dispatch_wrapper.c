@@ -94,13 +94,17 @@ perfmon_dispatch_wrapper (vlib_main_t *vm, vlib_node_runtime_t *node,
   perfmon_main_t *pm = &perfmon_main;
   perfmon_thread_runtime_t *rt =
     vec_elt_at_index (pm->thread_runtimes, vm->thread_index);
-  perfmon_node_stats_t *s =
-    vec_elt_at_index (rt->node_stats, node->node_index);
+  perfmon_node_stats_t *s;
   u8 n_events = rt->n_events;
   u64 before[n_events];
   u64 after[n_events];
-
   uword rv;
+
+  /* nodes created after the start have no stats */
+  if (PREDICT_FALSE (node->node_index >= vec_len (rt->node_stats)))
+    return node->function (vm, node, frame);
+
+  s = rt->node_stats + node->node_index;
 
   clib_prefetch_load (s);
 
