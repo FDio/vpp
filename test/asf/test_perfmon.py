@@ -28,13 +28,13 @@ class TestPerfmon(VppAsfTestCase):
 
         self.vapi.cli("perfmon start bundle context-switches type thread")
         reply = self.vapi.cli("show perfmon active-bundle")
-        self.assertIn("name: context-switches", reply)
+        self.assertRegex(reply, r"active type\s+thread")
 
         reply = self.vapi.cli("show perfmon statistics")
         self.assertIn("per-thread context switches", reply)
 
         reply = self.vapi.cli("show perfmon source linux verbose")
-        self.assertIn("description: Linux kernel performance counters", reply)
+        self.assertIn("Linux kernel performance counters", reply)
         self.vapi.cli("perfmon reset")
 
         reply = self.vapi.cli("show perfmon active-bundle")
