@@ -17,6 +17,40 @@
       "parentUuid": "a157508b_66bbb95e",
       "revId": "07927ea408067d2ca8762eabc6eb73a21dfa701a",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "d2d9d76c_e68fff6f",
+        "filename": "test/vpp_pg_interface.py",
+        "patchSetId": 2
+      },
+      "lineNbr": 64,
+      "author": {
+        "id": 601
+      },
+      "writtenOn": "2026-12-08T17:17:17Z",
+      "side": 1,
+      "message": "This comment is weird. How does this class do this? I\u0027d trim it, looks like AI musing about what it\u0027s planning.\n\nAlso the name of the class is a bit misleading, it\u0027s not replaying a pcap at all.\n\nHow about:\n\n```\nclass CachedPcap(Sequence):\n\"\"\"Render a pcap from a sequence of packets using scapy, keeping it cached for reuse.\"\"\"\n```",
+      "revId": "07927ea408067d2ca8762eabc6eb73a21dfa701a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "c4858be5_dee01c4c",
+        "filename": "test/vpp_pg_interface.py",
+        "patchSetId": 2
+      },
+      "lineNbr": 294,
+      "author": {
+        "id": 601
+      },
+      "writtenOn": "2026-12-08T17:17:17Z",
+      "side": 1,
+      "message": "This could be an annotation. The docstrings never seem to have caught on and at this point, I\u0027d rather have them converted to annotations.",
+      "revId": "07927ea408067d2ca8762eabc6eb73a21dfa701a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
