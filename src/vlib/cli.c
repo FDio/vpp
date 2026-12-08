@@ -718,6 +718,13 @@ vlib_cli_dispatch_sub_commands (vlib_main_t * vm,
 	      if (PREDICT_FALSE (vec_len (cm->perf_counter_cbs) != 0))
 		clib_call_callbacks (cm->perf_counter_cbs, cm, c->index, 0 /* before */);
 
+	      /* a declarative command takes one line, in braces its arguments
+	       * can be on several lines */
+	      if (c->handler && si == &sub_input)
+		for (u8 *p = sub_input.buffer; p < vec_end (sub_input.buffer); p++)
+		  if (p[0] == '\n')
+		    p[0] = ' ';
+
 	      c->hit_counter++;
 	      c_error = vlib_cli_call_function (vm, si, c);
 	      cm->error_from_declarative_command = c->handler && c_error;
