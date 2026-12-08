@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "b3593e1c_95108ba7",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 198
+      },
+      "writtenOn": "2026-12-08T11:15:19Z",
+      "side": 1,
+      "message": "I tested this commit on my octeon10 device and it fixed the issue correctly.\n\nAI spotted a very rare race condition so I added one commit on top to fix it",
+      "revId": "dc0e7a41227933f1cf101d67590ca0654cb88afb",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
