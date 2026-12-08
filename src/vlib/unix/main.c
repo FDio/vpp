@@ -560,7 +560,11 @@ unix_config (vlib_main_t * vm, unformat_input_t * input)
       if (!(um->flags & UNIX_FLAG_NODAEMON) && daemon ( /* chdir to / */ 0,
 						       /* stdin/stdout/stderr -> /dev/null */
 						       0) < 0)
-	return clib_error_return (0, "daemon () fails");
+	{
+	  if (pidfd >= 0)
+	    close (pidfd);
+	  return clib_error_return (0, "daemon () fails");
+	}
     }
 
   if (pidfd >= 0)
@@ -853,7 +857,11 @@ unix_process_config_apply (vlib_main_t *vm, void *data)
       if (!(um->flags & UNIX_FLAG_NODAEMON) && daemon (/* chdir to / */ 0,
 						       /* stdin/stdout/stderr -> /dev/null */
 						       0) < 0)
-	return clib_error_return (0, "daemon () fails");
+	{
+	  if (pidfd >= 0)
+	    close (pidfd);
+	  return clib_error_return (0, "daemon () fails");
+	}
     }
 
   if (pidfd >= 0)
