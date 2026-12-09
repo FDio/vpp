@@ -595,7 +595,7 @@ class TestOSPF(VppTestCase):
     def check_lsa_checksums(self, lsu):
         for lsa in lsu[OSPF_LSUpd].lsalist:
             raw = bytes(lsa)
-            self.assertEqual(int.from_bytes(ospf_lsa_checksum(raw)), lsa.chksum)
+            self.assertEqual(int.from_bytes(ospf_lsa_checksum(raw), "big"), lsa.chksum)
 
     def test_exchange_slave(self):
         """OSPF database exchange as the slave"""
