@@ -633,19 +633,21 @@ quic_quicly_on_receive (quicly_stream_t *stream, size_t off, const void *src,
   /* handle overlapping data */
   if (off < stream_data->app_rx_data_len)
     {
+      size_t overlap = stream_data->app_rx_data_len - off;
+
       QUIC_DBG (3,
 		"Session [idx %u, app_wrk %u, thread %u, rx-fifo %p]: "
 		"DUPLICATE PACKET (max_enq %u, len %wu, "
 		"app_rx_data_len %u, off %wu, ToBeNQ %wu)",
 		stream_session->session_index, stream_session->app_wrk_index,
 		stream_session->thread_index, (void *) f, max_enq, (uword) len,
-		stream_data->app_rx_data_len, (uword) off,
-		(uword) (len - clib_min (len, stream_data->app_rx_data_len - off)));
-      /* do we already have exactly same piece of the data? */
-      if ((off + len) <= stream_data->app_rx_data_len)
+		stream_data->app_rx_data_len, (uword) off, (uword) (len - clib_min (len, overlap)));
+      if (overlap >= len)
 	return;
-      /* if we get something new adjust offset and length before enqueue (partially overlapping) */
-      len = (off + len) - stream_data->app_rx_data_len;
+
+      /* Skip the bytes already present in the FIFO. */
+      src = (const u8 *) src + overlap;
+      len -= overlap;
       off = stream_data->app_rx_data_len;
     }
   if (PREDICT_FALSE ((off - stream_data->app_rx_data_len + len) > max_enq))
