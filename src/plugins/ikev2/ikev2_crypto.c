@@ -13,6 +13,7 @@
 #include <openssl/ec.h>
 #include <openssl/x509.h>
 #include <openssl/pem.h>
+#include <openssl/x509v3.h>
 #include <openssl/bn.h>
 #include <openssl/dh.h>
 
@@ -1216,6 +1217,114 @@ ikev2_load_cert_der (u8 *file)
 
   X509_free (x509);
   return der;
+}
+
+X509_STORE *
+ikev2_load_ca_file (u8 *file)
+{
+  FILE *fp = fopen ((char *) file, "r");
+  X509_STORE *store;
+  int n_certs = 0;
+  X509 *x509;
+
+  if (!fp)
+    {
+      log_err ("open %s failed", file);
+      return 0;
+    }
+
+  store = X509_STORE_new ();
+  while (store && (x509 = PEM_read_X509 (fp, NULL, NULL, NULL)))
+    {
+      if (X509_STORE_add_cert (store, x509) == 1)
+	n_certs++;
+      X509_free (x509);
+    }
+  fclose (fp);
+
+  if (store && !n_certs)
+    {
+      log_err ("read CA %s failed", file);
+      X509_STORE_free (store);
+      store = 0;
+    }
+
+  return store;
+}
+
+/* RFC 4945 section 3.1: the identity is in the subjectAltName */
+static int
+ikev2_cert_matches_id (X509 *x509, ikev2_id_t *id)
+{
+  switch (id->type)
+    {
+    case IKEV2_ID_TYPE_ID_FQDN:
+      return X509_check_host (x509, (char *) id->data, vec_len (id->data), 0, 0) == 1;
+    case IKEV2_ID_TYPE_ID_RFC822_ADDR:
+      return X509_check_email (x509, (char *) id->data, vec_len (id->data), 0) == 1;
+    case IKEV2_ID_TYPE_ID_IPV4_ADDR:
+    case IKEV2_ID_TYPE_ID_IPV6_ADDR:
+      return X509_check_ip (x509, id->data, vec_len (id->data), 0) == 1;
+    default:
+      return 0;
+    }
+}
+
+/* the public key of the end entity certificate of the peer, when it chains
+   to a CA of the store and names the identity of the peer */
+EVP_PKEY *
+ikev2_verify_peer_cert (X509_STORE *store, u8 **certs, ikev2_id_t *id)
+{
+  STACK_OF (X509) *chain = sk_X509_new_null ();
+  X509_STORE_CTX *ctx = X509_STORE_CTX_new ();
+  EVP_PKEY *key = 0;
+  X509 *leaf = 0;
+  u8 **c;
+
+  if (!chain || !ctx)
+    goto done;
+
+  if (!vec_len (certs))
+    {
+      log_err ("CERT: the peer sent no certificate");
+      goto done;
+    }
+
+  vec_foreach (c, certs)
+    {
+      const u8 *der = c[0];
+      X509 *x509 = d2i_X509 (0, &der, vec_len (c[0]));
+
+      if (!x509)
+	{
+	  log_err ("CERT: invalid X.509 certificate");
+	  goto done;
+	}
+      if (!leaf)
+	leaf = x509;
+      else
+	sk_X509_push (chain, x509);
+    }
+
+  if (X509_STORE_CTX_init (ctx, store, leaf, chain) != 1 || X509_verify_cert (ctx) != 1)
+    {
+      log_err ("CERT: %s", X509_verify_cert_error_string (X509_STORE_CTX_get_error (ctx)));
+      goto done;
+    }
+
+  if (!ikev2_cert_matches_id (leaf, id))
+    {
+      log_err ("CERT: the certificate does not name the identity of the peer");
+      goto done;
+    }
+
+  key = X509_get_pubkey (leaf);
+
+done:
+  X509_STORE_CTX_free (ctx);
+  X509_free (leaf);
+  sk_X509_pop_free (chain, X509_free);
+  return key;
 }
 
 EVP_PKEY *

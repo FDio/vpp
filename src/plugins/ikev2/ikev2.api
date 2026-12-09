@@ -402,6 +402,25 @@ autoreply define ikev2_set_local_key
   option status="in_progress";
 };
 
+/** \brief IKEv2: Verify the peer of a profile with the certificate it
+           sends, which a CA of the file issues for the peer identity
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param name - IKEv2 profile name
+    @param auth_method - a signature method, rsa-sig or digital-signature
+    @param ca_file - PEM file of the CA certificates, absolute path
+*/
+autoreply define ikev2_profile_set_auth_ca
+{
+  u32 client_index;
+  u32 context;
+
+  string name[64];
+  u8 auth_method;
+  string ca_file[256];
+  option status="in_progress";
+};
+
 /** \brief IKEv2: Set the local certificate, sent with signatures
     @param client_index - opaque cookie to identify the sender
     @param context - sender context, to match reply w/ request

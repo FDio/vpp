@@ -788,6 +788,26 @@ vl_api_ikev2_set_local_key_t_handler (vl_api_ikev2_set_local_key_t * mp)
 }
 
 static void
+vl_api_ikev2_profile_set_auth_ca_t_handler (vl_api_ikev2_profile_set_auth_ca_t *mp)
+{
+  vl_api_ikev2_profile_set_auth_ca_reply_t *rmp;
+  u8 *name = format (0, "%s", mp->name);
+  u8 *file = format (0, "%s%c", mp->ca_file, 0);
+  clib_error_t *error = ikev2_set_profile_auth_ca (vlib_get_main (), name, mp->auth_method, file);
+  int rv = 0;
+
+  vec_free (name);
+  vec_free (file);
+  if (error)
+    {
+      log_err ("%U", format_clib_error, error);
+      clib_error_free (error);
+      rv = VNET_API_ERROR_UNSPECIFIED;
+    }
+  REPLY_MACRO_END (VL_API_IKEV2_PROFILE_SET_AUTH_CA_REPLY);
+}
+
+static void
 vl_api_ikev2_set_local_cert_t_handler (vl_api_ikev2_set_local_cert_t *mp)
 {
   vl_api_ikev2_set_local_cert_reply_t *rmp;

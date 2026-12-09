@@ -479,6 +479,16 @@ ikev2_sa_del_child_sa (ikev2_sa_t * sa, ikev2_child_sa_t * child)
 }
 
 static void
+ikev2_sa_free_peer_certs (ikev2_sa_t *sa)
+{
+  u8 **c;
+
+  vec_foreach (c, sa->peer_certs)
+    vec_free (c[0]);
+  vec_free (sa->peer_certs);
+}
+
+static void
 ikev2_sa_rekey_free (ikev2_sa_rekey_t *sr)
 {
   vec_free (sr->i_nonce);
@@ -560,6 +570,7 @@ ikev2_sa_free_all_vec (ikev2_sa_t * sa)
 
   vec_free (sa->last_res_packet_data);
   vec_free (sa->req_packet_data);
+  ikev2_sa_free_peer_certs (sa);
 
   ikev2_sa_free_all_child_sa (&sa->childs);
 }
@@ -1574,6 +1585,8 @@ ikev2_process_auth_req (vlib_main_t * vm, ikev2_sa_t * sa,
       goto malformed;
     }
 
+  ikev2_sa_free_peer_certs (sa);
+
   /* select or create 1st child SA */
   if (sa->is_initiator)
     {
@@ -1618,6 +1631,21 @@ ikev2_process_auth_req (vlib_main_t * vm, ikev2_sa_t * sa,
 	{
 	  if (!ikev2_parse_id_payload (ikep, current_length, &sa->r_id))
 	    goto malformed;
+	}
+      else if (payload == IKEV2_PAYLOAD_CERT) /* 37 */
+	{
+	  ike_cert_payload_header_t *cp = (ike_cert_payload_header_t *) ikep;
+	  u8 *der = 0;
+
+	  if (plen < sizeof (*cp))
+	    goto malformed;
+
+	  /* other encodings are not used to verify the peer */
+	  if (cp->encoding == IKEV2_CERT_ENCODING_X509_SIGNATURE)
+	    {
+	      vec_add (der, cp->payload, plen - sizeof (*cp));
+	      vec_add1 (sa->peer_certs, der);
+	    }
 	}
       else if (payload == IKEV2_PAYLOAD_AUTH)	/* 39 */
 	{
@@ -1830,6 +1858,7 @@ ikev2_complete_sa_rekey (ikev2_sa_t *sa_new, ikev2_sa_t *sa_old, ikev2_sa_rekey_
   sa_new->sa_rekey = 0;
   sa_new->local_sa_rekey = 0;
   sa_new->ike_rekey_time = 0;
+  sa_new->peer_certs = 0;
   sa_new->last_sa_init_req_packet_data = 0;
   sa_new->last_sa_init_res_packet_data = 0;
   sa_new->last_msg_id = ~0;
@@ -2617,22 +2646,31 @@ ikev2_select_profile (vlib_main_t *vm, ikev2_main_t *km, ikev2_sa_t *sa,
 	}
       else if (ikev2_auth_method_is_signature (sa_auth->method))
 	{
+	  EVP_PKEY *key = p->auth.key;
 	  int verified;
 
 	  if (!ikev2_auth_method_is_signature (p->auth.method))
 	    continue;
 
+	  if (p->ca_store)
+	    key = ikev2_verify_peer_cert (p->ca_store, sa->peer_certs, id_rem);
+	  if (!key)
+	    continue;
+
 	  if (sa_auth->method == IKEV2_AUTH_METHOD_DIGITAL_SIGNATURE)
 	    /* never without the notify exchange */
 	    verified = ikev2_sa_sig_hashes_exchanged (sa) &&
-		       ikev2_verify_digital_sign (p->auth.key, sa_auth->data, authmsg);
+		       ikev2_verify_digital_sign (key, sa_auth->data, authmsg);
 	  else
 	    /* Method 1 is accepted for an rsa-sig profile even after the
 	     * notify exchange: releases of this plugin that announce the
 	     * hashes without implementing method 14 sign this way. A
 	     * digital-signature profile takes method 14 only. */
 	    verified = p->auth.method == IKEV2_AUTH_METHOD_RSA_SIG &&
-		       ikev2_verify_sign (p->auth.key, sa_auth->data, authmsg) == 1;
+		       ikev2_verify_sign (key, sa_auth->data, authmsg) == 1;
+
+	  if (p->ca_store)
+	    EVP_PKEY_free (key);
 
 	  if (verified)
 	    {
@@ -2751,6 +2789,7 @@ ikev2_sa_auth (ikev2_sa_t *sa, vlib_main_t *vm)
       log_debug ("ispi %lx SA state changed to AUTH_FAILED", sa->ispi);
     }
   vec_free (key_pad);
+  ikev2_sa_free_peer_certs (sa);
 }
 
 static void
@@ -5658,6 +5697,7 @@ ikev2_profile_free (ikev2_profile_t * p)
   vec_free (p->auth.data);
   if (p->auth.key)
     EVP_PKEY_free (p->auth.key);
+  X509_STORE_free (p->ca_store);
 
   ikev2_profile_responder_free (&p->responder);
 
@@ -5763,6 +5803,8 @@ ikev2_set_profile_auth (vlib_main_t * vm, u8 * name, u8 auth_method,
   if (p->auth.key)
     EVP_PKEY_free (p->auth.key);
   vec_free (p->auth.data);
+  X509_STORE_free (p->ca_store);
+  p->ca_store = 0;
 
   p->auth.method = auth_method;
   p->auth.data = vec_dup (auth_data);
@@ -5776,6 +5818,35 @@ ikev2_set_profile_auth (vlib_main_t * vm, u8 * name, u8 auth_method,
 	return clib_error_return (0, "load cert '%s' failed", p->auth.data);
     }
 
+  return 0;
+}
+
+clib_error_t *
+ikev2_set_profile_auth_ca (vlib_main_t *vm, u8 *name, u8 auth_method, u8 *ca_file)
+{
+  ikev2_profile_t *p = ikev2_profile_index_by_name (name);
+  X509_STORE *store;
+
+  if (!p)
+    return clib_error_return (0, "unknown profile %v", name);
+
+  if (!ikev2_auth_method_is_signature (auth_method))
+    return clib_error_return (0, "a CA verifies signatures only");
+
+  store = ikev2_load_ca_file (ca_file);
+  if (!store)
+    return clib_error_return (0, "load CA '%s' failed", ca_file);
+
+  if (p->auth.key)
+    EVP_PKEY_free (p->auth.key);
+  vec_free (p->auth.data);
+  X509_STORE_free (p->ca_store);
+
+  p->auth.method = auth_method;
+  p->auth.data = format (0, "%s%c", ca_file, 0);
+  p->auth.hex = 0;
+  p->auth.key = 0;
+  p->ca_store = store;
   return 0;
 }
 

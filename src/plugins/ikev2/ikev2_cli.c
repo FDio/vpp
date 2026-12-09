@@ -479,11 +479,20 @@ ikev2_profile_set_auth (vlib_main_t *vm, cli_ctx_t *ctx, u8 *name)
   if (cli_flag (ctx, "rsa-sig") || cli_flag (ctx, "digital-signature"))
     {
       ikev2_auth_method_t method = IKEV2_AUTH_METHOD_DIGITAL_SIGNATURE;
-      u8 *file = format (0, "%v%c", cli_get (ctx, "cert-file")->str, 0);
+      cli_value_t *ca = cli_get (ctx, "ca-file");
+      u8 *file;
       clib_error_t *err;
 
       if (cli_flag (ctx, "rsa-sig"))
 	method = IKEV2_AUTH_METHOD_RSA_SIG;
+      if (ca)
+	{
+	  file = format (0, "%v%c", ca->str, 0);
+	  err = ikev2_set_profile_auth_ca (vm, name, method, file);
+	  vec_free (file);
+	  return err;
+	}
+      file = format (0, "%v%c", cli_get (ctx, "cert-file")->str, 0);
       err = ikev2_set_profile_auth (vm, name, method, file, 0);
       vec_free (file);
       return err;
@@ -617,10 +626,18 @@ VLIB_CLI_COMMAND (ikev2_profile_set_command, static) = {
 	CLI_FLAG ("auth", .help = "authentication method and credentials"),
 	CLI_ONEOF (
 	  "auth-method", 0,
-	  CLI_SEQ_LEAD (CLI_FLAG ("rsa-sig", .help = "RSA signature"),
-			CLI_KEYWORD ("cert-file", cli_type_file, .help = "certificate file")),
-	  CLI_SEQ_LEAD (CLI_FLAG ("digital-signature", .help = "RFC 7427 digital signature"),
-			CLI_KEYWORD ("cert-file", cli_type_file, .help = "certificate file")),
+	  CLI_SEQ_LEAD (
+	    CLI_FLAG ("rsa-sig", .help = "RSA signature"),
+	    CLI_ONEOF ("peer-cert", 0,
+		       CLI_KEYWORD ("cert-file", cli_type_file, .help = "certificate of the peer"),
+		       CLI_KEYWORD ("ca-file", cli_type_file,
+				    .help = "CAs which issue the certificate of the peer"))),
+	  CLI_SEQ_LEAD (
+	    CLI_FLAG ("digital-signature", .help = "RFC 7427 digital signature"),
+	    CLI_ONEOF ("peer-cert", 0,
+		       CLI_KEYWORD ("cert-file", cli_type_file, .help = "certificate of the peer"),
+		       CLI_KEYWORD ("ca-file", cli_type_file,
+				    .help = "CAs which issue the certificate of the peer"))),
 	  CLI_SEQ_LEAD (CLI_FLAG ("shared-key-mic", .help = "pre-shared key"),
 			CLI_ONEOF ("key", 0, CLI_KEYWORD ("string", cli_type_string),
 				   CLI_KEYWORD ("hex", cli_type_hex))))),
@@ -693,6 +710,9 @@ show_ikev2_profile_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
           vlib_cli_output(vm, "  auth-method %U auth data %v",
                    format_ikev2_auth_method, p->auth.method, p->auth.data);
       }
+
+    if (p->ca_store)
+      vlib_cli_output (vm, "  the peer certificate is verified with the CAs of the file");
 
     if (p->loc_id.data)
       vlib_cli_output(vm, "  local %U", format_ikev2_id_type_and_data, &p->loc_id);

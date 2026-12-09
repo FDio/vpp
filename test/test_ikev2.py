@@ -2,8 +2,10 @@ import os
 import socket
 import time
 from copy import copy
+from datetime import datetime, timedelta, timezone
 from socket import inet_pton
 from cryptography import x509
+from cryptography.x509.oid import NameOID
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives.cmac import CMAC
 from cryptography.hazmat.primitives import hashes, hmac
@@ -920,6 +922,21 @@ class IkePeer(VppTestCase):
     # VPP sends its certificate in a CERT payload, RFC 7296 section 3.6
     send_local_cert = False
     local_cert = None
+    # DER of the certificates the test sends, end entity first
+    test_certs = ()
+
+    def cert_payloads(self, next_payload):
+        """the CERT payloads of the test, followed by next_payload"""
+        certs = None
+        for i, der in enumerate(self.test_certs):
+            last = i + 1 == len(self.test_certs)
+            c = ikev2.IKEv2_payload_CERT_STR(
+                next_payload=next_payload if last else "CERT",
+                cert_type=4,  # X.509 Certificate - Signature
+                cert_data=der,
+            )
+            certs = c if certs is None else certs / c
+        return certs
 
     def skip_local_cert(self, next_payload, rest):
         """checks the CERT payload of VPP if expected, returns what follows"""
@@ -1750,13 +1767,17 @@ class TemplateInitiator(IkePeer):
         )
 
         tsi, tsr = self.sa.generate_ts(self.p.ts_is_ip4)
+        plain = ikev2.IKEv2_payload_IDi(
+            next_payload="IDr", IDtype=self.sa.id_type, load=self.sa.i_id
+        ) / ikev2.IKEv2_payload_IDr(
+            next_payload="CERT" if self.test_certs else "AUTH",
+            IDtype=self.sa.id_type,
+            load=self.sa.r_id,
+        )
+        if self.test_certs:
+            plain = plain / self.cert_payloads("AUTH")
         plain = (
-            ikev2.IKEv2_payload_IDi(
-                next_payload="IDr", IDtype=self.sa.id_type, load=self.sa.i_id
-            )
-            / ikev2.IKEv2_payload_IDr(
-                next_payload="AUTH", IDtype=self.sa.id_type, load=self.sa.r_id
-            )
+            plain
             / ikev2.IKEv2_payload_AUTH(
                 next_payload="SA",
                 auth_type=self.sa.wire_auth_method,
@@ -2027,14 +2048,16 @@ class TemplateResponder(IkePeer):
             plain /= self.last_notify("ESP_TFC_PADDING_NOT_SUPPORTED")
         else:
             first_payload = "IDi"
-            if self.no_idr_auth:
-                ids = ikev2.IKEv2_payload_IDi(
-                    next_payload="AUTH", IDtype=self.sa.id_type, load=self.sa.i_id
-                )
-            else:
-                ids = ikev2.IKEv2_payload_IDi(
-                    next_payload="IDr", IDtype=self.sa.id_type, load=self.sa.i_id
-                ) / ikev2.IKEv2_payload_IDr(
+            after_idi = "AUTH" if self.no_idr_auth else "IDr"
+            ids = ikev2.IKEv2_payload_IDi(
+                next_payload="CERT" if self.test_certs else after_idi,
+                IDtype=self.sa.id_type,
+                load=self.sa.i_id,
+            )
+            if self.test_certs:
+                ids = ids / self.cert_payloads(after_idi)
+            if not self.no_idr_auth:
+                ids = ids / ikev2.IKEv2_payload_IDr(
                     next_payload="AUTH", IDtype=self.sa.id_type, load=self.sa.r_id
                 )
             plain = ids / plain
@@ -4880,6 +4903,106 @@ class TestResponderRsaSign(TemplateResponder, Ikev2Params):
         )
 
 
+def make_test_cert(subject_key, name, issuer=None, dns=None):
+    """a certificate for name, a CA one without issuer"""
+    now = datetime.now(timezone.utc)
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
+    issuer_cert, issuer_key = issuer or (None, subject_key)
+    builder = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer_cert.subject if issuer_cert else subject)
+        .public_key(subject_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(
+            x509.BasicConstraints(ca=issuer is None, path_length=None), critical=True
+        )
+    )
+    if dns:
+        builder = builder.add_extension(
+            x509.SubjectAlternativeName([x509.DNSName(dns)]), critical=False
+        )
+    return builder.sign(issuer_key, hashes.SHA256())
+
+
+class PeerCA:
+    """VPP verifies the certificate the test sends with a CA, RFC 7296
+    section 3.6, instead of a configured certificate of the test"""
+
+    # the name in the certificate of the test, its identity when it matches
+    cert_dns = None
+    # the certificate is issued by the CA VPP has
+    trusted_issuer = True
+    # the test sends its certificate
+    sends_cert = True
+
+    def setUp(self):
+        super().setUp()
+        ca_key = ec.generate_private_key(ec.SECP256R1())
+        ca = make_test_cert(ca_key, "IKEv2 test CA")
+        issuer = (ca, ca_key)
+        if not self.trusted_issuer:
+            other_key = ec.generate_private_key(ec.SECP256R1())
+            issuer = (make_test_cert(other_key, "other CA"), other_key)
+        cert = make_test_cert(
+            self.sa.priv_key, self.cert_dns, issuer=issuer, dns=self.cert_dns
+        )
+        if self.sends_cert:
+            self.test_certs = (cert.public_bytes(Encoding.DER),)
+        ca_file = os.path.join(self.tempdir, "ca.pem")
+        with open(ca_file, "wb") as f:
+            f.write(ca.public_bytes(Encoding.PEM))
+        self.vapi.ikev2_profile_set_auth_ca(
+            name=self.p.profile_name, auth_method=1, ca_file=ca_file
+        )
+
+
+class TestResponderPeerCA(PeerCA, TestResponderRsaSign):
+    """test ikev2 responder - the certificate of the peer is verified with
+    a CA"""
+
+    cert_dns = "roadwarrior.example.com"
+
+
+class TestResponderPeerCARejected(PeerCA, TestResponderRsaSign):
+    """A certificate for another identity is rejected; base of the cases
+    the responder answers with AUTHENTICATION_FAILED"""
+
+    cert_dns = "other.example.com"
+
+    def tearDown(self):
+        super(IkePeer, self).tearDown()
+        self.p.remove_vpp_config()
+
+    def verify_sa_auth_resp(self, packet):
+        ih = self.get_ike_header(packet)
+        self.assertEqual(ih.exch_type, 35)  # IKE_AUTH
+        self.assertIn("Response", ih.flags)
+        notify = ikev2.IKEv2_payload_Notify(self.sa.hmac_and_decrypt(ih))
+        self.assertEqual(notify.type, 24)  # AUTHENTICATION_FAILED
+
+    def test_responder(self):
+        self.send_sa_init_req()
+        self.send_sa_auth()
+        self.assertEqual(len(self.vapi.ipsec_sa_dump()), 0)
+
+
+class TestResponderPeerCAUntrusted(TestResponderPeerCARejected):
+    """A certificate of another CA is rejected"""
+
+    cert_dns = "roadwarrior.example.com"
+    trusted_issuer = False
+
+
+class TestResponderPeerCANoCert(TestResponderPeerCARejected):
+    """A peer which sends no certificate is rejected"""
+
+    cert_dns = "roadwarrior.example.com"
+    sends_cert = False
+
+
 class TestResponderLocalCert(TestResponderRsaSign):
     """test ikev2 responder - the certificate of VPP goes with its AUTH"""
 
@@ -5609,6 +5732,12 @@ class TestInitiatorDigitalSignature(TemplateInitiator, Ikev2Params):
             + self.sa.r_nonce
             + self.sa.calc_prf(self.sa.sk_pi, idi),
         )
+
+
+class TestInitiatorPeerCA(PeerCA, TestInitiatorDigitalSignature):
+    """The initiator verifies the certificate of the responder with a CA"""
+
+    cert_dns = "vpp.home"
 
 
 class TestInitiatorLocalCert(TestInitiatorDigitalSignature):
