@@ -763,7 +763,7 @@ def libmemif_test_app(memif_sock_path, logger):
             os.makedirs(libmemif_app_dir, exist_ok=True)
             os.chdir(libmemif_app_dir)
             subprocess.run(["cmake", ".."], check=True)
-            subprocess.run(["make"], check=True)
+            subprocess.run(["make", "test_app"], check=True)
 
     def start_libmemif_app():
         """Restart once if the initial run fails."""
