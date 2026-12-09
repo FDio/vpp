@@ -114,7 +114,8 @@ typedef struct
 
 /* algs.c */
 extern const oct_crypto_alg_data_t oct_crypto_algs[VNET_CRYPTO_N_ALGS];
-vnet_dev_crypto_alg_handlers_t *oct_crypto_get_alg_handlers (union cpt_eng_caps *caps);
+__clib_returns_owned vnet_dev_crypto_alg_handlers_t *
+oct_crypto_get_alg_handlers (union cpt_eng_caps *caps);
 
 /* key.c */
 void oct_crypto_key_change_handler (vnet_crypto_ctx_t *ctx, vnet_crypto_key_change_args_t *args);
@@ -141,8 +142,10 @@ foreach_oct_crypto_enqueue_node
   styled_format_fn_t styled_format_oct_cpt_dev_info;
 styled_format_fn_t styled_format_oct_cpt_dev_caps;
 styled_format_fn_t styled_format_oct_cpt_queue_info;
-format_function_t format_oct_cpt_enq_trace;
-format_function_t format_oct_cpt_deq_trace;
+format_function_t format_oct_cpt_enq_trace
+  __clib_va_args ("vlib_main_t *, vlib_node_t *, oct_crypto_enq_trace_t *");
+format_function_t format_oct_cpt_deq_trace
+  __clib_va_args ("vlib_main_t *, vlib_node_t *, oct_crypto_deq_trace_t *");
 
 /* queue.c */
 vnet_dev_rv_t oct_crypto_queue_init (vlib_main_t *vm, vnet_dev_crypto_queue_t *cq);

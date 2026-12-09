@@ -168,8 +168,7 @@ vnet_dev_counter_t oct_txq_counters[] = {
   VNET_DEV_CTR_VENDOR (OCT_TXQ_CTR_DROP_BYTES, TX, BYTES, "drop bytes"),
 };
 
-static vnet_dev_rv_t
-oct_roc_err (vnet_dev_t *dev, int rv, char *fmt, ...)
+static __clib_format_fn (3) vnet_dev_rv_t oct_roc_err (vnet_dev_t *dev, int rv, char *fmt, ...)
 {
   u8 *s = 0;
   va_list va;

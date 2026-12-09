@@ -163,16 +163,18 @@ vnp_rss_supported_types (vnp_dev_t *vd)
 }
 
 /* format.c */
-format_function_t format_vnp_ctrl_cmd;
-format_function_t format_vnp_ctrl_ack;
+format_function_t format_vnp_ctrl_cmd __clib_va_args ("u32, u32");
+format_function_t format_vnp_ctrl_ack __clib_va_args ("u32");
 styled_format_fn_t styled_format_vnp_dev_info;
 styled_format_fn_t styled_format_vnp_dev_caps;
 styled_format_fn_t styled_format_vnp_port_status;
 styled_format_fn_t styled_format_vnp_port_rss;
 styled_format_fn_t styled_format_vnp_rx_queue;
 styled_format_fn_t styled_format_vnp_tx_queue;
-format_function_t format_vnp_rx_trace;
-format_function_t format_vnp_tx_trace;
+format_function_t
+  format_vnp_rx_trace __clib_va_args ("vlib_main_t *, vlib_node_t *, vnp_rx_trace_t *");
+format_function_t
+  format_vnp_tx_trace __clib_va_args ("vlib_main_t *, vlib_node_t *, vnp_tx_trace_t *");
 
 /* init.c */
 extern vnet_dev_node_t vnp_rx_node;

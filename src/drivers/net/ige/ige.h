@@ -231,15 +231,17 @@ vnet_dev_rv_t ige_port_counters_init (vlib_main_t *, vnet_dev_port_t *);
 void ige_port_counter_poll (vlib_main_t *, vnet_dev_port_t *);
 
 /* format.c */
-format_function_t format_ige_reg_write;
-format_function_t format_ige_reg_read;
-format_function_t format_ige_reg_diff;
+format_function_t format_ige_reg_write __clib_va_args ("u32, u32");
+format_function_t format_ige_reg_read __clib_va_args ("u32, u32");
+format_function_t format_ige_reg_diff __clib_va_args ("u32, u32, u32");
 styled_format_fn_t styled_format_ige_port_status;
-format_function_t format_ige_rx_desc;
-format_function_t format_ige_rx_trace;
-format_function_t format_ige_tx_desc;
-format_function_t format_ige_tx_trace;
-format_function_t format_ige_receive_addr_table;
+format_function_t format_ige_rx_desc __clib_va_args ("const ige_rx_desc_t *");
+format_function_t
+  format_ige_rx_trace __clib_va_args ("vlib_main_t *, vlib_node_t *, ige_rx_trace_t *");
+format_function_t format_ige_tx_desc __clib_va_args ("const ige_tx_desc_t *");
+format_function_t
+  format_ige_tx_trace __clib_va_args ("vlib_main_t *, vlib_node_t *, ige_tx_trace_t *");
+format_function_t format_ige_receive_addr_table __clib_va_args ("vnet_dev_t *");
 
 /* phy.c */
 vnet_dev_rv_t ige_phy_init (vlib_main_t *, vnet_dev_t *);

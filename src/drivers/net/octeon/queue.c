@@ -15,8 +15,7 @@ VLIB_REGISTER_LOG_CLASS (oct_log, static) = {
   .subclass_name = "queue",
 };
 
-static vnet_dev_rv_t
-oct_roc_err (vnet_dev_t *dev, int rv, char *fmt, ...)
+static __clib_format_fn (3) vnet_dev_rv_t oct_roc_err (vnet_dev_t *dev, int rv, char *fmt, ...)
 {
   u8 *s = 0;
   va_list va;

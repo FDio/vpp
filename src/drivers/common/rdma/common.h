@@ -248,10 +248,10 @@ vnet_dev_rv_t rdma_program_flow_state (struct ibv_qp *qp, rdma_rx_flow_t ***flow
 void rdma_rxq_remove_flow_index (rdma_rx_flow_t ***flows, u32 idx);
 void rdma_rxq_destroy_flows (rdma_rx_flow_t ***flows);
 
-format_function_t format_rdma_ibv_wc;
+format_function_t format_rdma_ibv_wc __clib_va_args ("struct ibv_wc *");
 styled_format_fn_t styled_format_rdma_ibv_dev_info;
 styled_format_fn_t styled_format_rdma_ibv_dev_caps;
-format_function_t format_rdma_cap_list;
+format_function_t format_rdma_cap_list __clib_va_args ("rdma_cap_name_t *, u32, u64");
 styled_format_fn_t styled_format_rdma_port_status;
 enum
 {

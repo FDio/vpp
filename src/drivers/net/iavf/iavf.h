@@ -105,12 +105,13 @@ vnet_dev_rv_t iavf_aq_atq_enq (vlib_main_t *, vnet_dev_t *, iavf_aq_desc_t *,
 int iavf_aq_arq_next_acq (vlib_main_t *, vnet_dev_t *, iavf_aq_desc_t **,
 			  u8 **, f64);
 void iavf_aq_arq_next_rel (vlib_main_t *, vnet_dev_t *);
-format_function_t format_virtchnl_op_name;
-format_function_t format_virtchnl_status;
+format_function_t format_virtchnl_op_name __clib_va_args ("virtchnl_op_t");
+format_function_t format_virtchnl_status __clib_va_args ("virtchnl_status_t");
 
 /* format.c */
-format_function_t format_iavf_vf_cap_flags;
-format_function_t format_iavf_rx_trace;
+format_function_t format_iavf_vf_cap_flags __clib_va_args ("u32");
+format_function_t
+  format_iavf_rx_trace __clib_va_args ("vlib_main_t *, vlib_node_t *, iavf_rx_trace_t *");
 styled_format_fn_t styled_format_iavf_port_status;
 styled_format_fn_t styled_format_iavf_dev_caps;
 styled_format_fn_t styled_format_iavf_port_rss;

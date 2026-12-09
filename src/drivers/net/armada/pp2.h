@@ -244,17 +244,20 @@ void mvpp2_port_interrupts_disable (vnet_dev_port_t *);
 void mvpp2_port_restore_fc_isr (vnet_dev_port_t *);
 
 /* format.c */
-format_function_t format_mvpp2_port_link_info;
+format_function_t
+  format_mvpp2_port_link_info __clib_va_args ("mvpp2_port_link_info_t *, mvpp2_port_t *");
 styled_format_fn_t styled_format_mvpp2_port_status;
 styled_format_fn_t styled_format_mvpp2_dev_info;
 styled_format_fn_t styled_format_mvpp2_parser_tables;
 styled_format_fn_t styled_format_mvpp2_classifier_tables;
 styled_format_fn_t styled_format_mvpp2_rxq_info;
 styled_format_fn_t styled_format_mvpp2_txq_info;
-format_function_t format_mvpp2_rx_trace;
-format_function_t format_mvpp2_rx_desc;
-format_function_t format_mvpp2_tx_trace;
-format_function_t format_mvpp2_tx_desc;
+format_function_t
+  format_mvpp2_rx_trace __clib_va_args ("vlib_main_t *, vlib_node_t *, mvpp2_rx_trace_t *");
+format_function_t format_mvpp2_rx_desc __clib_va_args ("mvpp2_rx_desc_t *");
+format_function_t
+  format_mvpp2_tx_trace __clib_va_args ("vlib_main_t *, vlib_node_t *, mvpp2_tx_trace_t *");
+format_function_t format_mvpp2_tx_desc __clib_va_args ("mvpp2_tx_desc_t *, u32");
 
 /* gop.c */
 void mvpp2_gop_get_link_info (vnet_dev_port_t *, mvpp2_port_link_info_t *);

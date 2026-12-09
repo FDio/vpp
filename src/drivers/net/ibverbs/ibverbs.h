@@ -173,6 +173,8 @@ styled_format_fn_t styled_format_ibv_port_status;
 styled_format_fn_t styled_format_ibv_dev_caps;
 styled_format_fn_t styled_format_ibv_port_rss;
 styled_format_fn_t styled_format_ibv_rxq_info;
-format_function_t format_ibv_rx_trace;
-format_function_t format_ibv_tx_trace;
+format_function_t
+  format_ibv_rx_trace __clib_va_args ("vlib_main_t *, vlib_node_t *, ibv_rx_trace_t *");
+format_function_t
+  format_ibv_tx_trace __clib_va_args ("vlib_main_t *, vlib_node_t *, ibv_tx_trace_t *");
 styled_format_fn_t styled_format_ibv_dev_info;

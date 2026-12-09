@@ -149,7 +149,7 @@ ice_aq_send (vlib_main_t *vm, vnet_dev_t *dev, ice_aq_desc_t *desc, void *data, 
     log_debug (dev, "submit %U slot %u flags %U len %u timeout %.3fs params %U",
 	       format_ice_adminq_opcode, desc->opcode, slot, format_ice_aq_flags,
 	       desc->flags.as_u16, len, timeout, format_hex_bytes, &desc->params,
-	       sizeof (desc->params));
+	       (int) sizeof (desc->params));
 
   if (len && desc->flags.read)
     log_debug_noisy (dev, "%U request payload:\n%U", format_ice_adminq_opcode, desc->opcode,
@@ -211,7 +211,7 @@ ice_aq_send (vlib_main_t *vm, vnet_dev_t *dev, ice_aq_desc_t *desc, void *data, 
 	       "rv %u params %U",
 	       format_ice_adminq_opcode, d->opcode, slot, vlib_time_now (vm) - start,
 	       format_ice_aq_flags, d->flags.as_u16, d->datalen, d->retval, format_hex_bytes,
-	       &d->params, sizeof (d->params));
+	       &d->params, (int) sizeof (d->params));
 
   if (len)
     log_debug_noisy (dev, "%U response payload:\n%U", format_ice_adminq_opcode, d->opcode,

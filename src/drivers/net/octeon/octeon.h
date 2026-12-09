@@ -158,8 +158,10 @@ extern oct_main_t oct_main;
 
 /* format.c */
 styled_format_fn_t styled_format_oct_port_status;
-format_function_t format_oct_rx_trace;
-format_function_t format_oct_tx_trace;
+format_function_t
+  format_oct_rx_trace __clib_va_args ("vlib_main_t *, vlib_node_t *, oct_rx_trace_t *");
+format_function_t
+  format_oct_tx_trace __clib_va_args ("vlib_main_t *, vlib_node_t *, oct_tx_trace_t *");
 styled_format_fn_t styled_format_oct_port_flow;
 
 /* port.c */

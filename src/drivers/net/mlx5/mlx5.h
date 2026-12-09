@@ -262,13 +262,16 @@ vnet_dev_rv_t mlx5_rxq_irq_enable (vlib_main_t *vm, vnet_dev_rx_queue_t *rxq);
 void mlx5_rxq_irq_disable (vlib_main_t *vm, vnet_dev_rx_queue_t *rxq);
 vnet_dev_rv_t mlx5_txq_alloc (vlib_main_t *vm, vnet_dev_tx_queue_t *txq);
 void mlx5_txq_free (vlib_main_t *vm, vnet_dev_tx_queue_t *txq);
-format_function_t format_mlx5_tx_trace;
-format_function_t format_mlx5_cqe64;
+format_function_t
+  format_mlx5_tx_trace __clib_va_args ("vlib_main_t *, vlib_node_t *, mlx5_tx_trace_t *");
+format_function_t format_mlx5_cqe64 __clib_va_args ("struct mlx5_cqe64 *");
 styled_format_fn_t styled_format_mlx5_port_status;
 styled_format_fn_t styled_format_mlx5_dev_caps;
 styled_format_fn_t styled_format_mlx5_port_rss;
 styled_format_fn_t styled_format_mlx5_rxq_info;
-format_function_t format_mlx5_rx_legacy_trace;
-format_function_t format_mlx5_rx_striding_trace;
+format_function_t format_mlx5_rx_legacy_trace
+  __clib_va_args ("vlib_main_t *, vlib_node_t *, mlx5_rx_legacy_trace_t *");
+format_function_t format_mlx5_rx_striding_trace
+  __clib_va_args ("vlib_main_t *, vlib_node_t *, mlx5_rx_striding_trace_t *");
 styled_format_fn_t styled_format_mlx5_txq_info;
 styled_format_fn_t styled_format_mlx5_dev_info;
