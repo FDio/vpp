@@ -39,7 +39,8 @@ typedef enum http_udp_tunnel_mode_ : u8
 
 #define foreach_http_endpt_cfg_flags                                                               \
   _ (HTTP2_PRIOR_KNOWLEDGE)	 /**< HTTP/2 connections over cleartext TCP */                     \
-  _ (ENABLE_CONNECT_UDP_DRAFT03) /**< enable masque-connect-udp-draft-03 */
+  _ (ENABLE_CONNECT_UDP_DRAFT03) /**< enable masque-connect-udp-draft-03 */                        \
+  _ (TCP_CONNECT_RX_WATERMARK)	 /**< batch HTTP/2 TCP CONNECT credit for same-worker FIFO drains */
 
 typedef enum http_endpt_cfg_flags_bit_
 {
@@ -59,9 +60,14 @@ typedef struct transport_endpt_cfg_http
 {
   u32 timeout; /**< HTTP session timeout in seconds */
   http_udp_tunnel_mode_t udp_tunnel_mode; /**< connect-udp mode */
+  /** For TCP_CONNECT_RX_WATERMARK the listener app must drain the HTTP RX FIFO
+   * on the owning HTTP worker and honor its dequeue notifications. */
   http_endpt_cfg_flags_t flags;
   /** HTTP/3 port, in host byte order, zero if not set. */
   u16 h3_alt_svc_port;
+  /** HTTP/2 TCP CONNECT dequeue threshold in bytes for TCP_CONNECT_RX_WATERMARK.
+   * Zero selects one-eighth of the RX FIFO size, capped at 128 KiB. */
+  u32 tcp_connect_rx_deq_threshold;
 } transport_endpt_cfg_http_t;
 
 typedef struct

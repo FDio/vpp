@@ -300,14 +300,20 @@ http_ho_conn_alloc (void)
 }
 
 static http_listener_metadata_t *
-http_listener_metadata_alloc (u8 *app_name, u8 *h3_alt_svc_port)
+http_listener_metadata_alloc (const http_listener_metadata_t *config)
 {
   http_listener_metadata_t *metadata;
 
   metadata = clib_mem_alloc_aligned (sizeof (*metadata), CLIB_CACHE_LINE_BYTES);
+  *metadata = (http_listener_metadata_t) {};
   metadata->refcnt = 1; /* listener reference */
-  metadata->app_name = vec_dup (app_name);
-  metadata->h3_alt_svc_port = vec_dup (h3_alt_svc_port);
+  if (config)
+    {
+      metadata->tcp_connect_rx_deq_threshold = config->tcp_connect_rx_deq_threshold;
+      metadata->endpt_flags = config->endpt_flags;
+      metadata->app_name = vec_dup (config->app_name);
+      metadata->h3_alt_svc_port = vec_dup (config->h3_alt_svc_port);
+    }
   return metadata;
 }
 
@@ -351,7 +357,7 @@ http_listener_alloc (void)
   lhc->version = HTTP_VERSION_NA;
   lhc->hc_tl_handle_tcp = SESSION_INVALID_HANDLE;
   lhc->hc_tl_handle_quic = SESSION_INVALID_HANDLE;
-  vec_add1 (lhc->hl_metadata_by_thread, http_listener_metadata_alloc (0, 0));
+  vec_add1 (lhc->hl_metadata_by_thread, http_listener_metadata_alloc (0));
   return lhc->hc_hc_index;
 }
 
@@ -1391,19 +1397,27 @@ http_start_listen (u32 app_listener_index, transport_endpoint_cfg_t *tep)
 	    app_listener_index, lhc_index);
 
   ext_cfg = session_endpoint_get_ext_cfg (sep, TRANSPORT_ENDPT_EXT_CFG_HTTP);
-  if (ext_cfg && ext_cfg->opaque)
+  if (ext_cfg)
     {
-      transport_endpt_cfg_http_t *http_cfg = (transport_endpt_cfg_http_t *) ext_cfg->data;
-      HTTP_DBG (1, "app set timeout %u", http_cfg->timeout);
-      lhc->hc_timeout = http_cfg->timeout;
-      if (http_cfg->h3_alt_svc_port)
-	metadata->h3_alt_svc_port = format (0, "h3=\":%u\"", http_cfg->h3_alt_svc_port);
-      lhc->flags |=
-	http_cfg->udp_tunnel_mode == HTTP_UDP_TUNNEL_DGRAM ? HTTP_CONN_F_UDP_TUNNEL_DGRAM : 0;
-      if (http_cfg->flags & HTTP_ENDPT_CFG_F_ENABLE_CONNECT_UDP_DRAFT03)
+      const transport_endpt_cfg_http_t *http_cfg =
+	(const transport_endpt_cfg_http_t *) ext_cfg->data;
+      metadata->endpt_flags = http_cfg->flags;
+      metadata->tcp_connect_rx_deq_threshold = http_cfg->tcp_connect_rx_deq_threshold;
+
+      /* A zero timeout historically skips the Alt-Svc and CONNECT-UDP options. */
+      if (http_cfg->timeout)
 	{
-	  HTTP_DBG (1, "app enabled masque-connect-udp-draft-03");
-	  lhc->flags |= HTTP_CONN_F_CONNECT_UDP_DRAFT03;
+	  HTTP_DBG (1, "app set timeout %u", http_cfg->timeout);
+	  lhc->hc_timeout = http_cfg->timeout;
+	  if (http_cfg->h3_alt_svc_port)
+	    metadata->h3_alt_svc_port = format (0, "h3=\":%u\"", http_cfg->h3_alt_svc_port);
+	  lhc->flags |=
+	    http_cfg->udp_tunnel_mode == HTTP_UDP_TUNNEL_DGRAM ? HTTP_CONN_F_UDP_TUNNEL_DGRAM : 0;
+	  if (http_cfg->flags & HTTP_ENDPT_CFG_F_ENABLE_CONNECT_UDP_DRAFT03)
+	    {
+	      HTTP_DBG (1, "app enabled masque-connect-udp-draft-03");
+	      lhc->flags |= HTTP_CONN_F_CONNECT_UDP_DRAFT03;
+	    }
 	}
     }
 
@@ -1531,8 +1545,7 @@ http_start_listen (u32 app_listener_index, transport_endpoint_cfg_t *tep)
   lhc->app_name = metadata->app_name;
 
   for (u32 i = 1; i < vec_len (hm->wrk); i++)
-    vec_add1 (lhc->hl_metadata_by_thread,
-	      http_listener_metadata_alloc (metadata->app_name, metadata->h3_alt_svc_port));
+    vec_add1 (lhc->hl_metadata_by_thread, http_listener_metadata_alloc (metadata));
 
   return lhc_index;
 }

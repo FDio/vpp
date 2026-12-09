@@ -1001,9 +1001,109 @@ http_test_h2_capsule_rx_credit (vlib_main_t *vm)
 	"empty 2 GiB FIFO grants credit up to the HTTP/2 window limit"))
     goto done;
 
-  /* Model the raw CONNECT-UDP request after delivery to the server app. */
-  http_listener_metadata_t listener_metadata = {};
+  http_listener_metadata_t listener_metadata = {
+    .endpt_flags = HTTP_ENDPT_CFG_F_TCP_CONNECT_RX_WATERMARK,
+    .tcp_connect_rx_deq_threshold = fifo_size / 2,
+  };
   hc->hc_listener_metadata = &listener_metadata;
+  hc->flags |= HTTP_CONN_F_IS_SERVER;
+  req->method = HTTP_REQ_CONNECT;
+  req->upgrade_proto = HTTP_UPGRADE_PROTO_NA;
+  req->our_stream_window = fifo_size / 2;
+  svm_fifo_add_want_deq_ntf (app_rx,
+			     SVM_FIFO_WANT_DEQ_NOTIF_IF_FULL | SVM_FIFO_WANT_DEQ_NOTIF_IF_EMPTY);
+  vft->app_rx_evt (&req->connection);
+  if (!HTTP_TEST_I ((req->req_flags & HTTP_REQ_F_PENDING_SND_WIN_UPDATE) && svm_fifo_is_empty (tx),
+		    "TCP CONNECT queues a stream window update before the scheduler runs"))
+    goto done;
+
+  /* Deliver an app dequeue event while the first window update is still queued. */
+  svm_fifo_clear_deq_ntf (app_rx);
+  vft->app_rx_evt (&req->connection);
+  if (!HTTP_TEST_I (!svm_fifo_has_deq_ntf (app_rx),
+		    "TCP CONNECT acknowledges dequeue notifications with a pending window update"))
+    goto done;
+  run_scheduler (vlib_time_now (vm), thread_index);
+  if (!HTTP_TEST_I (req->our_stream_window == fifo_size &&
+		      svm_fifo_max_dequeue (tx) == HTTP2_WINDOW_UPDATE_FRAME_SIZE,
+		    "TCP CONNECT sends a single window update for both dequeue events"))
+    goto done;
+  svm_fifo_dequeue_drop_all (tx);
+
+  listener_metadata.tcp_connect_rx_deq_threshold = 3;
+  u8 padded_data[HTTP2_FRAME_HEADER_SIZE + 3] = { [HTTP2_FRAME_HEADER_SIZE] = 1,
+						  [HTTP2_FRAME_HEADER_SIZE + 1] = 0x12 };
+  write_data_header (3, req->stream_id, HTTP2_FRAME_FLAG_PADED, padded_data);
+  for (u32 i = 0; i < 2; i++)
+    {
+      if (!HTTP_TEST_I (svm_fifo_enqueue (rx, sizeof (padded_data), padded_data) ==
+			  sizeof (padded_data),
+			"receive padded TCP CONNECT DATA"))
+	goto done;
+      http_app->cb_fns.builtin_app_rx_callback (ts);
+      run_scheduler (vlib_time_now (vm), thread_index);
+      if (!HTTP_TEST_I (svm_fifo_max_dequeue (app_rx) == i + 1 &&
+			  req->our_stream_window == (i ? fifo_size - 2 : fifo_size - 3) &&
+			  svm_fifo_max_dequeue (tx) == i * HTTP2_WINDOW_UPDATE_FRAME_SIZE,
+			"TCP CONNECT batches padding credit after accounting for payload"))
+	goto done;
+    }
+  svm_fifo_dequeue_drop_all (tx);
+  svm_fifo_dequeue_drop_all (app_rx);
+
+  listener_metadata.tcp_connect_rx_deq_threshold = fifo_size / 2;
+  if (!HTTP_TEST_I (!svm_fifo_provision_chunks (app_rx, 0, 0, fifo_size - 2),
+		    "provision app RX data for the zero-credit cases"))
+    goto done;
+  svm_fifo_enqueue_nocopy (app_rx, fifo_size - 2);
+  req->our_stream_window = 2;
+  if (!HTTP_TEST_I (svm_fifo_enqueue (rx, sizeof (padded), padded) == sizeof (padded),
+		    "receive padding-only DATA that exhausts stream credit"))
+    goto done;
+  http_app->cb_fns.builtin_app_rx_callback (ts);
+  run_scheduler (vlib_time_now (vm), thread_index);
+  if (!HTTP_TEST_I (req->our_stream_window == 2 && svm_fifo_max_dequeue (app_rx) == fifo_size - 2 &&
+		      svm_fifo_max_dequeue (tx) == HTTP2_WINDOW_UPDATE_FRAME_SIZE,
+		    "padding-only DATA restores credit at zero window without an app dequeue"))
+    goto done;
+  svm_fifo_dequeue_drop_all (tx);
+
+  for (u32 i = 0; i < 2; i++)
+    {
+      u32 payload = i ? 1 : 2;
+      u32 frame_len = HTTP2_FRAME_HEADER_SIZE + payload;
+      write_data_header (payload, req->stream_id, 0, padded_data);
+      if (!HTTP_TEST_I (svm_fifo_enqueue (rx, frame_len, padded_data) == frame_len,
+			"receive the last bytes of TCP CONNECT stream credit"))
+	goto done;
+      http_app->cb_fns.builtin_app_rx_callback (ts);
+      if (!HTTP_TEST_I (!req->our_stream_window && !svm_fifo_max_enqueue_prod (app_rx),
+			"TCP CONNECT reaches zero credit with a full FIFO"))
+	goto done;
+
+      u32 drained = i ? fifo_size : 1;
+      u32 credit = i ? fifo_size / 4 : 1;
+      svm_fifo_dequeue_drop (app_rx, drained);
+      if (i)
+	svm_fifo_set_size (app_rx, credit);
+      if (!HTTP_TEST_I (svm_fifo_needs_deq_ntf (app_rx, drained),
+			"TCP CONNECT wakes at zero window after %s",
+			i ? "a drain and shrink" : "one byte drains"))
+	goto done;
+      svm_fifo_clear_deq_ntf (app_rx);
+      vft->app_rx_evt (&req->connection);
+      run_scheduler (vlib_time_now (vm), thread_index);
+      if (!HTTP_TEST_I (req->our_stream_window == credit &&
+			  svm_fifo_max_dequeue (tx) == HTTP2_WINDOW_UPDATE_FRAME_SIZE,
+			"zero-window fallback restores available stream credit"))
+	goto done;
+      svm_fifo_dequeue_drop_all (tx);
+    }
+  svm_fifo_set_size (app_rx, fifo_size);
+  req->our_stream_window = fifo_size;
+
+  /* Model the raw CONNECT-UDP request after delivery to the server app. */
+  listener_metadata.endpt_flags = 0;
   hc->flags = HTTP_CONN_F_HAS_REQUEST | HTTP_CONN_F_IS_SERVER | HTTP_CONN_F_CONNECT_UDP_DRAFT03;
   hc->hc_parent_req_index = SESSION_INVALID_INDEX;
   hc->req_num = 2;
@@ -7523,7 +7623,13 @@ http_test_listener_metadata (vlib_main_t *vm)
   fifo_segment_t *fs = 0;
   svm_fifo_t *fifo = 0;
   transport_endpt_ext_cfg_t *ext_cfg;
-  transport_endpt_cfg_http_t http_cfg = { .timeout = 60, .h3_alt_svc_port = 8443 };
+  transport_endpt_cfg_http_t http_cfg = {
+    .udp_tunnel_mode = HTTP_UDP_TUNNEL_DGRAM,
+    .flags =
+      HTTP_ENDPT_CFG_F_TCP_CONNECT_RX_WATERMARK | HTTP_ENDPT_CFG_F_ENABLE_CONNECT_UDP_DRAFT03,
+    .h3_alt_svc_port = 8443,
+    .tcp_connect_rx_deq_threshold = 16 << 10,
+  };
   http_wrk_stats_t saved_stats = {};
   clib_error_t *error;
   u32 lhc_index = SESSION_INVALID_INDEX;
@@ -7562,7 +7668,24 @@ http_test_listener_metadata (vlib_main_t *vm)
   ASSERT (vlib_thread_is_main_w_barrier ());
   s = listen_session_alloc (0, session_type_from_proto_and_ip (TRANSPORT_PROTO_HTTP, 1));
   listener = session_handle (s);
-  lhc_index = vft->start_listen (s->session_index, (transport_endpoint_cfg_t *) &sep);
+  u32 listener_index = s->session_index;
+  lhc_index = vft->start_listen (listener_index, (transport_endpoint_cfg_t *) &sep);
+  METADATA_TEST (lhc_index != SESSION_INVALID_INDEX, "HTTP listener created with zero timeout");
+  lhc = (http_ctx_t *) vft->get_listener (lhc_index);
+  METADATA_TEST (!(lhc->flags & (HTTP_CONN_F_UDP_TUNNEL_DGRAM | HTTP_CONN_F_CONNECT_UDP_DRAFT03)) &&
+		   !lhc->hl_metadata_by_thread[0]->h3_alt_svc_port,
+		 "zero timeout preserves legacy CONNECT-UDP and Alt-Svc defaults");
+  METADATA_TEST (
+    (lhc->hl_metadata_by_thread[0]->endpt_flags & HTTP_ENDPT_CFG_F_TCP_CONNECT_RX_WATERMARK) &&
+      lhc->hl_metadata_by_thread[0]->tcp_connect_rx_deq_threshold ==
+	http_cfg.tcp_connect_rx_deq_threshold,
+    "zero timeout allows TCP CONNECT dequeue watermark configuration");
+  METADATA_TEST (!vft->stop_listen (lhc_index), "HTTP listener stopped");
+  lhc_index = SESSION_INVALID_INDEX;
+
+  http_cfg.timeout = 60;
+  clib_memcpy (ext_cfg->data, &http_cfg, sizeof (http_cfg));
+  lhc_index = vft->start_listen (listener_index, (transport_endpoint_cfg_t *) &sep);
   METADATA_TEST (lhc_index != SESSION_INVALID_INDEX, "HTTP listener created");
   lhc = (http_ctx_t *) vft->get_listener (lhc_index);
   metadata = vec_dup (lhc->hl_metadata_by_thread);
@@ -7588,6 +7711,11 @@ http_test_listener_metadata (vlib_main_t *vm)
       METADATA_TEST (hc->hc_listener_metadata == metadata[i] && metadata[i]->refcnt == 2 &&
 		       hc->app_name == metadata[i]->app_name,
 		     "accepted connection references its worker's metadata");
+      METADATA_TEST (hc->hc_listener_metadata->endpt_flags == http_cfg.flags,
+		     "accepted connection inherits its listener endpoint flags");
+      METADATA_TEST (hc->hc_listener_metadata->tcp_connect_rx_deq_threshold ==
+		       http_cfg.tcp_connect_rx_deq_threshold,
+		     "accepted connection inherits its TCP CONNECT RX dequeue threshold");
     }
 
   ti = vec_len (hm->wrk) - 1;
