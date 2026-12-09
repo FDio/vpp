@@ -16,6 +16,7 @@ VLIB_REGISTER_LOG_CLASS (if_default_log, static) = {
 
 #define log_debug(fmt, ...)                                                   \
   vlib_log_debug (if_default_log.class, fmt, __VA_ARGS__)
+#define log_notice(fmt, ...) vlib_log_notice (if_default_log.class, fmt, __VA_ARGS__)
 #define log_warn(fmt, ...)                                                    \
   vlib_log_warn (if_default_log.class, fmt, __VA_ARGS__)
 #define log_err(fmt, ...) vlib_log_err (if_default_log.class, fmt, __VA_ARGS__)
@@ -82,9 +83,10 @@ arm_init (vlib_main_t *vm, perfmon_source_t *src)
     log_debug ("user access to perf counters is enabled in %s", path);
   else
     {
-      return clib_error_create (
-	"user access to perf counters is not enabled: run"
-	" \'sudo sysctl kernel/perf_user_access=1\'");
+      log_notice ("user access to perf counters is not enabled in %s, run 'sudo sysctl "
+		  "kernel/perf_user_access=1' to use them",
+		  path);
+      return clib_error_create ("user access to perf counters is not enabled");
     }
 
   /*
