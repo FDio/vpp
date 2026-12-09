@@ -1,0 +1,607 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright (c) 2026 Damjan Marion
+ */
+
+#pragma once
+
+#include <vnet/vnet.h>
+#include <vnet/ip/ip.h>
+#include <vnet/session/session.h>
+#include <vnet/session/application.h>
+#include <vppinfra/bihash_24_8.h>
+#include <vnet/fib/fib_node.h>
+#include <vnet/fib/fib_source.h>
+#include <bgp/protocol.h>
+
+#define BGP_DEFAULT_HOLD_TIME	  90
+#define BGP_DEFAULT_CONNECT_RETRY 30
+
+/* hold time while a connection waits for the OPEN, RFC 4271 section 8 */
+#define BGP_OPEN_HOLD_TIME 240
+
+/* seconds before a peer connects again after an established session went
+   down, a failed connect waits for the connect retry time */
+#define BGP_IDLE_HOLD_TIME 5
+
+/* size of the rx and tx fifo of a session */
+#define BGP_FIFO_SIZE (256 << 10)
+
+/* bytes read from a session before the others get their turn */
+#define BGP_RX_BUDGET (64 << 10)
+
+/* destinations whose best path is chosen, or which are flushed to a
+   connection, in a run of the RIB before the other processes get their turn */
+#define BGP_RIB_BUDGET 1024
+
+extern vlib_log_class_registration_t bgp_log;
+
+#define bgp_log_debug(f, ...)  vlib_log_debug (bgp_log.class, f, ##__VA_ARGS__)
+#define bgp_log_info(f, ...)   vlib_log_info (bgp_log.class, f, ##__VA_ARGS__)
+#define bgp_log_notice(f, ...) vlib_log_notice (bgp_log.class, f, ##__VA_ARGS__)
+#define bgp_log_warn(f, ...)   vlib_log_warn (bgp_log.class, f, ##__VA_ARGS__)
+
+#define foreach_bgp_state                                                                          \
+  _ (IDLE, "idle")                                                                                 \
+  _ (CONNECT, "connect")                                                                           \
+  _ (ACTIVE, "active")                                                                             \
+  _ (OPENSENT, "open-sent")                                                                        \
+  _ (OPENCONFIRM, "open-confirm")                                                                  \
+  _ (ESTABLISHED, "established")
+
+typedef enum
+{
+#define _(f, s) BGP_STATE_##f,
+  foreach_bgp_state
+#undef _
+    BGP_N_STATES,
+} __clib_packed bgp_state_t;
+
+/* address families, with their AFI and SAFI */
+#define foreach_bgp_af                                                                             \
+  _ (IP4_UNICAST, "ipv4-unicast", BGP_AFI_IP4, BGP_SAFI_UNICAST)                                   \
+  _ (IP6_UNICAST, "ipv6-unicast", BGP_AFI_IP6, BGP_SAFI_UNICAST)
+
+typedef enum
+{
+#define _(f, s, afi, safi) BGP_AF_##f,
+  foreach_bgp_af
+#undef _
+    BGP_N_AFS,
+} bgp_af_t;
+
+static_always_inline u16
+bgp_af_afi (bgp_af_t af)
+{
+  static const u16 afi[] = {
+#define _(f, s, a, sa) [BGP_AF_##f] = a,
+    foreach_bgp_af
+#undef _
+  };
+
+  return afi[af];
+}
+
+static_always_inline u8
+bgp_af_safi (bgp_af_t af)
+{
+  static const u8 safi[] = {
+#define _(f, s, a, sa) [BGP_AF_##f] = sa,
+    foreach_bgp_af
+#undef _
+  };
+
+  return safi[af];
+}
+
+/* BGP_N_AFS if the AFI and SAFI are not known */
+static_always_inline bgp_af_t
+bgp_af_from_afi_safi (u16 afi, u8 safi)
+{
+  for (bgp_af_t af = 0; af < BGP_N_AFS; af++)
+    if (bgp_af_afi (af) == afi && bgp_af_safi (af) == safi)
+      return af;
+  return BGP_N_AFS;
+}
+
+/* capabilities which the peer sent in its OPEN */
+typedef enum
+{
+  BGP_PEER_CAP_ROUTE_REFRESH = 1 << 0,
+  BGP_PEER_CAP_AS4 = 1 << 1,
+  BGP_PEER_CAP_MP = 1 << 2,
+} __clib_packed bgp_peer_caps_t;
+
+/* A set of path attributes, the paths which have the same share it */
+typedef struct
+{
+  u32 refcount;
+  u8 origin;
+  u8 has_med : 1;
+  u8 has_local_pref : 1;
+  u8 atomic_aggregate : 1;
+  u32 med, local_pref;
+  ip46_address_t next_hop;
+  /* the link-local next hop of IPv6, RFC 2545, 0 if none */
+  ip6_address_t next_hop_ll;
+  /* segments of type, number of ASNs and ASNs of 4 octets in network
+     order, as in AS_PATH of a speaker with 4-octet ASNs */
+  u8 *as_path;
+  u32 aggregator_as;
+  ip4_address_t aggregator_addr;
+  u32 *communities;
+  /* the optional transitive attributes which are not known, they are passed
+     on with the partial flag */
+  u8 *unknown;
+  /* the attributes encoded, the key of the set in the hash */
+  u8 *key;
+} bgp_attr_t;
+
+typedef struct
+{
+  /* ~0 for a network of the speaker */
+  u32 peer_index;
+  /* the attributes as received and after the import policy */
+  u32 attr_in, attr_index;
+  /* the tracked next hop, ~0 for a network of the speaker */
+  u32 nh_index;
+  /* by the import policy, a path from an eBGP peer without one, RFC 8212.
+     It is kept for a change of the policy. */
+  u8 rejected;
+} bgp_path_t;
+
+/* the key of a destination in the RIB */
+typedef struct
+{
+  ip46_address_t addr;
+  u32 table_id;
+  u8 len;
+  u8 af;
+  u16 pad;
+} bgp_prefix_t;
+
+STATIC_ASSERT_SIZEOF (bgp_prefix_t, 24);
+
+/* A prefix of a VRF with the paths which the peers and the speaker have for
+   it */
+typedef struct
+{
+  bgp_prefix_t pfx;
+  bgp_path_t *paths;
+  /* index of the best path in paths, ~0 if there is none */
+  u32 best;
+  /* peer and attributes of the best path when it was chosen last */
+  u32 best_peer, best_attr;
+  /* number of connections which advertised it, or which have it pending */
+  u32 n_adj_out, n_pending;
+  u8 in_queue;
+  /* the best path is in the FIB, from an eBGP peer if fib_ebgp */
+  u8 in_fib : 1;
+  u8 fib_ebgp : 1;
+} bgp_dest_t;
+
+/* A next hop of the paths of a VRF, which the FIB tracks. The paths with
+   an unreachable one are not used, RFC 4271 section 9.1.2.1. */
+typedef struct
+{
+  fib_node_t node;
+  u32 table_id;
+  u8 is_ip4;
+  u8 reachable;
+  u8 in_queue;
+  ip46_address_t addr;
+  /* ~0 if the VRF has no table of the family */
+  u32 fib_index;
+  fib_node_index_t fei;
+  u32 sibling;
+  /* number of paths of each destination which have it */
+  uword *dests;
+  u32 refcount;
+} bgp_nh_t;
+
+/* sources of the routes in the FIB which the speaker originates */
+#define foreach_bgp_redistribute                                                                   \
+  _ (CONNECTED, "connected")                                                                       \
+  _ (STATIC, "static")                                                                             \
+  _ (OSPF, "ospf")                                                                                 \
+  _ (ISIS, "isis")
+
+typedef enum
+{
+#define _(f, s) BGP_REDISTRIBUTE_##f,
+  foreach_bgp_redistribute
+#undef _
+    BGP_N_REDISTRIBUTE,
+} bgp_redistribute_t;
+
+typedef struct
+{
+  u32 table_id;
+  u8 af;
+  u8 source;
+  u8 has_med;
+  u32 med;
+} bgp_redist_t;
+
+/* a network which the speaker originates */
+typedef struct
+{
+  u32 table_id;
+  bgp_prefix_t pfx;
+} bgp_network_t;
+
+/* A TCP connection with a peer. Two exist while the connections of both
+   sides collide, RFC 4271 section 6.8. */
+typedef struct
+{
+  /* the session lives on a worker, the process of the main thread reads and
+     writes its fifos until it asks the worker to close it */
+  session_handle_t sh;
+  svm_fifo_t *rx_fifo, *tx_fifo;
+  /* the half-open session while TCP connects, which is aborted when the
+     connection is dropped */
+  session_handle_t ho_sh;
+  /* the api_context of the connect while TCP connects, 0 otherwise */
+  u32 connect_id;
+  u32 peer_index;
+  /* CONNECT while TCP connects, then OPENSENT, OPENCONFIRM and ESTABLISHED */
+  bgp_state_t state;
+  u8 is_outgoing;
+  u8 in_rx_queue;
+  u8 in_tx_queue;
+  /* the bytes of an incomplete message, and the ones which did not fit into
+     the tx fifo */
+  u8 *rx, *tx;
+
+  /* from the OPEN of the peer */
+  u32 remote_as;
+  ip4_address_t remote_id;
+  bgp_peer_caps_t caps;
+  /* negotiated, 0 if there are no keepalives */
+  u16 hold_time, keepalive;
+  /* bitmap of bgp_af_t of both sides */
+  u8 afs;
+
+  /* 0 if the timer does not run */
+  f64 hold_expires, keepalive_at;
+
+  /* the local address of the session */
+  ip46_address_t lcl_ip;
+  /* Adj-RIB-Out, the attributes which were sent by the index of the
+     destination, and the destinations whose advertisement may change */
+  uword *adj_out[BGP_N_AFS];
+  uword *pending[BGP_N_AFS];
+  /* the pending destinations which are flushed, in batches from flush_next,
+     those which change meanwhile are pending again */
+  u32 *flushing[BGP_N_AFS];
+  u32 flush_next[BGP_N_AFS];
+  /* bitmap of bgp_af_t whose End-of-RIB is sent after the pending
+     destinations, RFC 4724 */
+  u8 eor_pending;
+  u8 in_out_queue;
+} bgp_conn_t;
+
+/* the ASN and router ID of the speaker in a VRF which does not use the
+   global ones */
+typedef struct
+{
+  u32 table_id;
+  u32 asn;
+  ip4_address_t router_id;
+} bgp_vrf_t;
+
+typedef struct
+{
+  ip_address_t addr;
+  /* source of the connections, chosen by the route to the peer if 0 */
+  ip_address_t local_addr;
+  u32 table_id;
+  u32 remote_as;
+  /* 0 for the default */
+  u16 hold_time, keepalive, connect_retry;
+  /* hops of GTSM, RFC 5082, 0 if it is not used */
+  u8 ttl_security;
+  /* bitmap of bgp_af_t, 0 for the unicast one of the address */
+  u8 afs;
+  u8 passive;
+  u8 shutdown;
+  u8 *description;
+  /* TCP-MD5 or TCP-AO keys, for the address of the peer */
+  transport_ao_key_t *keys;
+  /* names of the policies, routes of an eBGP peer without one are not
+     exchanged, RFC 8212 */
+  u8 *import_policy, *export_policy;
+} bgp_peer_config_t;
+
+/* A term of a policy, a route matches it if it matches all of its
+   conditions. The first term which matches decides, a route which matches
+   none is rejected. */
+typedef struct
+{
+  u32 seq;
+  /* any of them, with a length from ge to le, the length of the prefix if
+     both are 0 */
+  ip_prefix_t *prefixes;
+  u8 ge, le;
+  u8 has_community : 1;
+  u8 reject : 1;
+  u8 has_local_pref : 1;
+  u8 has_med : 1;
+  u32 community;
+  /* 0 if it is not matched */
+  u32 as_path_contains;
+  u32 local_pref, med;
+  /* times the local AS is prepended */
+  u8 prepend;
+  u32 *add_communities;
+} bgp_policy_term_t;
+
+typedef struct
+{
+  u8 *name;
+  /* by seq */
+  bgp_policy_term_t *terms;
+} bgp_policy_t;
+
+typedef struct
+{
+  bgp_peer_config_t cfg;
+  u32 fib_index;
+  /* of the VRF when the peer started */
+  u32 local_as;
+  ip4_address_t local_id;
+  /* IDLE, CONNECT or ACTIVE, a connection has the states after these */
+  bgp_state_t state;
+  /* the connection it accepted [0] and the one it initiated [1], ~0 if none */
+  u32 conn_by_dir[2];
+  /* 0 if the timer does not run */
+  f64 connect_retry_at;
+  f64 established_at;
+  u32 n_established;
+  /* the established connection, ~0 if none */
+  u32 established_conn;
+  ip4_address_t remote_id;
+  u32 n_msgs_in[BGP_N_MSG_TYPES], n_msgs_out[BGP_N_MSG_TYPES];
+  /* the error of the last NOTIFICATION, 0 if none */
+  bgp_error_t last_error;
+  u8 last_error_sent;
+} bgp_peer_t;
+
+/* port 179 in a VRF for an IP version */
+typedef struct
+{
+  u32 fib_index;
+  u8 is_ip4;
+  u8 min_ttl;
+  session_handle_t handle;
+  transport_ao_key_t *keys;
+} bgp_listener_t;
+
+/* what the callbacks of the sessions, which run on the workers, pass to the
+   main thread */
+typedef enum
+{
+  BGP_SESSION_EVT_ACCEPTED,
+  /* the connect started, with the half-open session */
+  BGP_SESSION_EVT_CONNECTING,
+  BGP_SESSION_EVT_CONNECTED,
+  BGP_SESSION_EVT_CONNECT_FAILED,
+  BGP_SESSION_EVT_CLOSED,
+} bgp_session_evt_type_t;
+
+typedef struct
+{
+  bgp_session_evt_type_t type;
+  /* of CONNECTING, CONNECTED and CONNECT_FAILED */
+  u32 connect_id;
+  u32 fib_index;
+  session_handle_t sh;
+  svm_fifo_t *rx_fifo, *tx_fifo;
+  ip46_address_t rmt_ip, lcl_ip;
+  u8 is_ip4;
+} bgp_session_evt_t;
+
+typedef struct
+{
+  u8 is_enabled;
+  u32 asn;
+  ip4_address_t router_id;
+  bgp_vrf_t *vrfs;
+
+  bgp_peer_t *peers;
+  bgp_conn_t *conns;
+  bgp_listener_t *listeners;
+  /* connections with a session, by its handle */
+  uword *conn_by_handle;
+  /* the connections which TCP connects, by the id of the connect, which is
+     not reused, so the result of the connect of a dropped one is not taken
+     for that of another */
+  uword *conn_by_connect_id;
+  u32 last_connect_id;
+
+  u32 app_index;
+  u32 process_node_index;
+  bgp_session_evt_t *session_events;
+  /* connections which have data to read or to write */
+  u32 *rx_queue, *tx_queue;
+  /* the message which is built */
+  u8 *msg;
+
+  bgp_attr_t *attrs;
+  uword *attr_by_key;
+  bgp_dest_t *dests;
+  clib_bihash_24_8_t dest_by_prefix;
+  /* destinations whose best path is chosen again, from dest_queue_next */
+  u32 *dest_queue;
+  u32 dest_queue_next;
+  /* connections whose Adj-RIB-Out has pending destinations, from
+     out_queue_next */
+  u32 *out_queue;
+  u32 out_queue_next;
+  bgp_network_t *networks;
+
+  bgp_nh_t *nhs;
+  uword *nh_by_key;
+  /* next hops whose reachability is checked again */
+  u32 *nh_queue;
+  fib_node_type_t fib_node_type;
+  fib_source_t fib_source_ebgp, fib_source_ibgp;
+  /* tables with routes of BGP, by fib_proto << 32 | table_id */
+  uword *fib_tables;
+
+  bgp_policy_t *policies;
+  uword *policy_by_name;
+
+  bgp_redist_t *redists;
+  /* the redistributed routes which are originated, sorted */
+  bgp_prefix_t *redist_prefixes;
+  /* when the FIB is walked for them next */
+  f64 redist_at;
+} bgp_main_t;
+
+extern bgp_main_t bgp_main;
+
+static_always_inline bgp_peer_t *
+bgp_peer_get (u32 index)
+{
+  return pool_elt_at_index (bgp_main.peers, index);
+}
+
+static_always_inline bgp_conn_t *
+bgp_conn_get (u32 index)
+{
+  return pool_elt_at_index (bgp_main.conns, index);
+}
+
+static_always_inline bgp_attr_t *
+bgp_attr_get (u32 index)
+{
+  return pool_elt_at_index (bgp_main.attrs, index);
+}
+
+static_always_inline bgp_dest_t *
+bgp_dest_get (u32 index)
+{
+  return pool_elt_at_index (bgp_main.dests, index);
+}
+
+static_always_inline u8
+bgp_peer_is_ibgp (bgp_peer_t *p)
+{
+  return p->cfg.remote_as == p->local_as;
+}
+
+/* bgp.c */
+void bgp_kick (void);
+clib_error_t *bgp_enable (u32 asn, ip4_address_t router_id);
+void bgp_disable (void);
+clib_error_t *bgp_vrf_set (u32 table_id, u32 asn, ip4_address_t router_id);
+clib_error_t *bgp_vrf_del (u32 table_id);
+void bgp_vrf_local (u32 table_id, u32 *asn, ip4_address_t *router_id);
+
+/* peer.c */
+clib_error_t *bgp_peer_add (bgp_peer_config_t *cfg);
+clib_error_t *bgp_peer_del (ip_address_t *addr, u32 table_id);
+clib_error_t *bgp_peer_clear (ip_address_t *addr, u32 table_id);
+bgp_peer_t *bgp_peer_find (ip46_address_t *addr, u8 is_ip4, u32 fib_index);
+clib_error_t *bgp_key_init (transport_ao_key_t *key, transport_ao_alg_t alg, u8 send_id, u8 recv_id,
+			    u8 *secret, u8 exclude_options);
+void bgp_peers_update_local (void);
+void bgp_peers_del_all (void);
+bgp_state_t bgp_peer_state (bgp_peer_t *p);
+void bgp_conn_accepted (bgp_conn_t *c);
+void bgp_conn_connected (bgp_conn_t *c);
+void bgp_conn_connect_failed (bgp_conn_t *c);
+void bgp_conn_closed (bgp_conn_t *c);
+int bgp_conn_input (bgp_conn_t *c);
+f64 bgp_timers_run (f64 now);
+void bgp_msg_start (bgp_msg_type_t type);
+u8 *bgp_msg_put (u32 n);
+void bgp_msg_send (bgp_conn_t *c);
+void bgp_conn_error (bgp_conn_t *c, bgp_error_t err, u8 *data, u32 data_len);
+
+/* session.c */
+clib_error_t *bgp_session_attach (void);
+void bgp_session_detach (void);
+void bgp_listeners_update (void);
+void bgp_session_connect (bgp_peer_t *p, bgp_conn_t *c);
+void bgp_session_connect_abort (bgp_conn_t *c);
+void bgp_session_close (bgp_conn_t *c);
+void bgp_session_set_min_ttl (bgp_conn_t *c, u8 min_ttl);
+void bgp_session_set_keys (bgp_conn_t *c, transport_ao_key_t *add, transport_ao_key_t *del);
+u32 bgp_session_read (bgp_conn_t *c, u32 max);
+void bgp_session_write (bgp_conn_t *c, u8 *data, u32 len);
+void bgp_session_events_run (void);
+
+/* attr.c */
+u32 bgp_attr_intern (bgp_attr_t *a);
+void bgp_attr_lock (u32 index);
+void bgp_attr_unlock (u32 index);
+void bgp_attr_free (bgp_attr_t *a);
+u32 bgp_as_path_len (u8 *as_path);
+u32 bgp_as_path_first (u8 *as_path);
+int bgp_as_path_contains (u8 *as_path, u32 asn);
+void bgp_as_path_prepend (u8 **as_path, u32 asn);
+int bgp_attr_has_community (bgp_attr_t *a, u32 community);
+clib_error_t *bgp_community_parse (u8 *s, u32 *community);
+format_function_t format_bgp_community __clib_va_args ("u32");
+format_function_t format_bgp_as_path __clib_va_args ("u8 *");
+format_function_t format_bgp_origin __clib_va_args ("int");
+format_function_t format_bgp_prefix __clib_va_args ("bgp_prefix_t *");
+
+/* rib.c */
+void bgp_rib_path_add (bgp_prefix_t *pfx, u32 peer_index, u32 attr_index);
+void bgp_rib_peer_reimport (u32 peer_index);
+void bgp_rib_peer_reexport (u32 peer_index);
+void bgp_rib_path_del (bgp_prefix_t *pfx, u32 peer_index);
+void bgp_rib_conn_up (bgp_conn_t *c);
+void bgp_rib_conn_down (bgp_conn_t *c);
+void bgp_rib_refresh (bgp_conn_t *c, bgp_af_t af);
+int bgp_rib_run (void);
+void bgp_rib_enable (void);
+void bgp_rib_disable (void);
+void bgp_dest_queue (bgp_dest_t *d);
+bgp_network_t *bgp_network_find (bgp_prefix_t *pfx);
+
+/* redist.c */
+clib_error_t *bgp_redistribute_set (u32 table_id, bgp_af_t af, bgp_redistribute_t source,
+				    int is_add, u8 has_med, u32 med);
+void bgp_redist_schedule (void);
+f64 bgp_redist_run (f64 now);
+void bgp_redist_disable (void);
+void bgp_network_add (u32 table_id, ip_prefix_t *pfx);
+clib_error_t *bgp_network_del (u32 table_id, ip_prefix_t *pfx);
+
+/* fib.c */
+u32 bgp_nh_lock (u32 table_id, ip46_address_t *addr, u8 is_ip4, u32 dest_index);
+void bgp_nh_unlock (u32 nh_index, u32 dest_index);
+void bgp_nh_run (void);
+void bgp_fib_update (bgp_dest_t *d);
+void bgp_fib_disable (void);
+void bgp_fib_init (void);
+
+static_always_inline int
+bgp_nh_is_reachable (u32 nh_index)
+{
+  return nh_index == ~0 || pool_elt_at_index (bgp_main.nhs, nh_index)->reachable;
+}
+
+/* policy.c */
+clib_error_t *bgp_policy_term_set (u8 *name, bgp_policy_term_t *t);
+clib_error_t *bgp_policy_del (u8 *name, u32 seq);
+void bgp_policies_del_all (void);
+bgp_policy_term_t *bgp_policy_eval (u8 *name, bgp_prefix_t *pfx, bgp_attr_t *a);
+int bgp_policy_term_modifies (bgp_policy_term_t *t);
+void bgp_policy_term_apply (bgp_policy_term_t *t, bgp_attr_t *a, u32 local_as);
+
+/* update.c */
+void bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len);
+void bgp_route_refresh_input (bgp_conn_t *c, u8 *msg);
+void bgp_update_send (bgp_conn_t *c, bgp_af_t af, u32 attr_index, u32 *dests);
+void bgp_withdraw_send (bgp_conn_t *c, bgp_af_t af, u32 *dests);
+void bgp_eor_send (bgp_conn_t *c, bgp_af_t af);
+
+/* format.c */
+format_function_t format_bgp_state __clib_va_args ("int");
+format_function_t format_bgp_afs __clib_va_args ("int");
+format_function_t format_bgp_error __clib_va_args ("int");
+format_function_t format_bgp_peer __clib_va_args ("bgp_peer_t *");

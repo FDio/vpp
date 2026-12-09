@@ -1,0 +1,771 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright (c) 2026 Damjan Marion
+ */
+
+#include <vnet/ip/cli_types.h>
+#include <vppinfra/format_table.h>
+#include <bgp/bgp.h>
+
+static void
+bgp_cli_address (cli_value_t *v, ip_address_t *a)
+{
+  ip_address_set (a, v->prefix.addr, v->prefix.is_ip6 ? AF_IP6 : AF_IP4);
+}
+
+static clib_error_t *
+bgp_cli_router_id (cli_ctx_t *ctx, ip4_address_t *id)
+{
+  cli_value_t *v = cli_get (ctx, "router-id");
+
+  if (v->prefix.is_ip6)
+    return clib_error_return (0, "the router ID is an IPv4 address");
+  clib_memcpy (id, v->prefix.addr, sizeof (*id));
+  return 0;
+}
+
+static clib_error_t *
+set_bgp_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  cli_value_t *vrf = cli_get (ctx, "vrf");
+  u32 asn = cli_u64 (ctx, "asn", 0);
+  ip4_address_t id;
+  clib_error_t *err;
+
+  err = bgp_cli_router_id (ctx, &id);
+  if (err)
+    return err;
+
+  if (vrf)
+    return bgp_vrf_set (vrf->u64, asn, id);
+  return bgp_enable (asn, id);
+}
+
+VLIB_CLI_COMMAND (set_bgp_command, static) = {
+  .path = "set bgp",
+  .short_help = "Enable BGP, or set the ASN and router ID of a VRF",
+  .args = CLI_ARGS (CLI_KEYWORD ("asn", cli_type_u32, .min = 1),
+		    CLI_KEYWORD ("router-id", cli_type_ip_address, .help = "IPv4 address"),
+		    CLI_OPT_KEYWORD ("vrf", cli_type_u32,
+				     .help = "table id of a VRF with its own ASN and router ID")),
+  .handler = set_bgp_command_fn,
+};
+
+static clib_error_t *
+delete_bgp_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  cli_value_t *vrf = cli_get (ctx, "vrf");
+
+  if (vrf)
+    return bgp_vrf_del (vrf->u64);
+  bgp_disable ();
+  return 0;
+}
+
+VLIB_CLI_COMMAND (delete_bgp_command, static) = {
+  .path = "delete bgp",
+  .short_help = "Disable BGP, or remove the own ASN and router ID of a VRF",
+  .args = CLI_ARGS (CLI_OPT_KEYWORD ("vrf", cli_type_u32, .help = "table id")),
+  .handler = delete_bgp_command_fn,
+};
+
+static const cli_choice_t bgp_cli_afs[] = {
+#define _(f, s, afi, safi) { s, 0, BGP_AF_##f },
+  foreach_bgp_af
+#undef _
+  {},
+};
+
+static const cli_choice_t bgp_cli_key_algs[] = {
+  { "hmac-sha-1-96", "TCP-AO HMAC-SHA-1-96, RFC 5926", TRANSPORT_AO_ALG_HMAC_SHA1_96 },
+  { "aes-128-cmac-96", "TCP-AO AES-128-CMAC-96, RFC 5926", TRANSPORT_AO_ALG_AES_128_CMAC_96 },
+  { "tcp-md5", "TCP MD5 signature, RFC 2385", TRANSPORT_AO_ALG_TCP_MD5 },
+  {},
+};
+
+/* the value of the keyword name of the key group, 0 if it is not given.
+   The values of a group have its index + 1 as their group. */
+static cli_value_t *
+bgp_cli_key_get (cli_ctx_t *ctx, cli_value_t *key, const char *name)
+{
+  cli_value_t *v;
+
+  vec_foreach (v, ctx->values)
+    if (v->group == key - ctx->values + 1 && strcmp (v->arg->name, name) == 0)
+      return v;
+  return 0;
+}
+
+/* adds the key of the key group key to keys */
+static clib_error_t *
+bgp_cli_key (cli_ctx_t *ctx, cli_value_t *key, transport_ao_key_t **keys)
+{
+  cli_value_t *secret = bgp_cli_key_get (ctx, key, "secret");
+  cli_value_t *send_id = bgp_cli_key_get (ctx, key, "send-id");
+  cli_value_t *recv_id = bgp_cli_key_get (ctx, key, "recv-id");
+  transport_ao_key_t *k;
+
+  if (secret == 0)
+    secret = bgp_cli_key_get (ctx, key, "secret-hex");
+  if (secret == 0)
+    return clib_error_return (0, "the key needs secret or secret-hex");
+
+  vec_add2 (*keys, k, 1);
+  return bgp_key_init (k, bgp_cli_key_get (ctx, key, "algorithm")->index,
+		       send_id ? send_id->u64 : 0, recv_id ? recv_id->u64 : 0, secret->str,
+		       bgp_cli_key_get (ctx, key, "exclude-options") != 0);
+}
+
+static clib_error_t *
+set_bgp_neighbor_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  cli_value_t *description = cli_get (ctx, "description"), *v;
+  cli_value_t *local = cli_get (ctx, "local-address");
+  cli_value_t *import = cli_get (ctx, "import-policy"), *export = cli_get (ctx, "export-policy");
+  bgp_peer_config_t cfg = {
+    .table_id = cli_u64 (ctx, "vrf", 0),
+    .remote_as = cli_u64 (ctx, "remote-as", 0),
+    .hold_time = cli_u64 (ctx, "hold-time", 0),
+    .keepalive = cli_u64 (ctx, "keepalive", 0),
+    .connect_retry = cli_u64 (ctx, "connect-retry", 0),
+    .ttl_security = cli_u64 (ctx, "ttl-security", 0),
+    .passive = cli_flag (ctx, "passive"),
+    .shutdown = cli_flag (ctx, "shutdown"),
+    .description = description ? description->str : 0,
+    .import_policy = import ? import->str : 0,
+    .export_policy = export ? export->str : 0,
+  };
+  clib_error_t *err = 0;
+
+  bgp_cli_address (cli_get (ctx, "address"), &cfg.addr);
+  if (local)
+    bgp_cli_address (local, &cfg.local_addr);
+
+  cli_foreach (v, ctx, "address-family") cfg.afs |= 1 << v->index;
+
+  for (v = cli_get (ctx, "key"); v && err == 0; v = cli_get_next (ctx, v))
+    err = bgp_cli_key (ctx, v, &cfg.keys);
+
+  if (err == 0)
+    err = bgp_peer_add (&cfg);
+
+  vec_zero (cfg.keys);
+  vec_free (cfg.keys);
+  return err;
+}
+
+VLIB_CLI_COMMAND (set_bgp_neighbor_command, static) = {
+  .path = "set bgp neighbor",
+  .short_help = "Add a peer, or change it, which restarts its session unless only its "
+		"description, policies or TCP-AO keys change",
+  .args = CLI_ARGS (
+    CLI_VALUE ("address", cli_type_ip_address), CLI_KEYWORD ("remote-as", cli_type_u32, .min = 1),
+    CLI_OPT_KEYWORD ("vrf", cli_type_u32, .help = "table id, 0 if not given"),
+    CLI_OPT_KEYWORD ("local-address", cli_type_ip_address,
+		     .help = "source of the connections, chosen by the route to the peer if not "
+			     "given"),
+    CLI_OPT_KEYWORD ("description", cli_type_string),
+    CLI_OPT_KEYWORD ("hold-time", cli_type_u32, .min = 3, .max = 65535,
+		     .def = CLIB_STRINGIFY (BGP_DEFAULT_HOLD_TIME), .help = "seconds"),
+    CLI_OPT_KEYWORD ("keepalive", cli_type_u32, .min = 1, .max = 65535,
+		     .help = "seconds, a third of the hold time if not given"),
+    CLI_OPT_KEYWORD ("connect-retry", cli_type_u32, .min = 1, .max = 65535,
+		     .def = CLIB_STRINGIFY (BGP_DEFAULT_CONNECT_RETRY), .help = "seconds"),
+    CLI_OPT_KEYWORD ("ttl-security", cli_type_u32, .min = 1, .max = 254,
+		     .help = "hops to the peer, segments with a lower TTL are dropped, RFC 5082"),
+    CLI_FLAG ("passive", .help = "wait for the peer to connect"),
+    CLI_FLAG ("shutdown", .help = "no session with the peer"),
+    CLI_OPT_KEYWORD_F ("address-family", cli_type_enum, CLI_F_REPEAT, .choices = bgp_cli_afs,
+		       .help = "the unicast family of the address if not given"),
+    CLI_OPT_KEYWORD ("import-policy", cli_type_string,
+		     .help = "policy of the received routes, an eBGP peer needs one"),
+    CLI_OPT_KEYWORD ("export-policy", cli_type_string,
+		     .help = "policy of the advertised routes, an eBGP peer needs one"),
+    CLI_GROUP_REPEAT (
+      "key", "TCP-AO key of RFC 5925, the first one is the preferred one, or one TCP-MD5 key",
+      CLI_KEYWORD ("algorithm", cli_type_enum, .choices = bgp_cli_key_algs),
+      CLI_OPT_KEYWORD ("send-id", cli_type_u32, .max = 255,
+		       .help = "TCP-AO KeyID of the segments which are sent"),
+      CLI_OPT_KEYWORD ("recv-id", cli_type_u32, .max = 255,
+		       .help = "TCP-AO KeyID of the segments which are received"),
+      CLI_OPT_KEYWORD ("secret", cli_type_string, .excludes = "secret-hex"),
+      CLI_OPT_KEYWORD ("secret-hex", cli_type_hex, .help = "the secret as hex digits"),
+      CLI_FLAG ("exclude-options",
+		.help = "the TCP-AO MAC does not cover the TCP options other than TCP-AO"))),
+  .handler = set_bgp_neighbor_command_fn,
+};
+
+static clib_error_t *
+delete_bgp_neighbor_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  ip_address_t addr = {};
+
+  bgp_cli_address (cli_get (ctx, "address"), &addr);
+  return bgp_peer_del (&addr, cli_u64 (ctx, "vrf", 0));
+}
+
+VLIB_CLI_COMMAND (delete_bgp_neighbor_command, static) = {
+  .path = "delete bgp neighbor",
+  .short_help = "Delete a peer",
+  .args = CLI_ARGS (CLI_VALUE ("address", cli_type_ip_address),
+		    CLI_OPT_KEYWORD ("vrf", cli_type_u32, .help = "table id, 0 if not given")),
+  .handler = delete_bgp_neighbor_command_fn,
+};
+
+static clib_error_t *
+clear_bgp_neighbor_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  ip_address_t addr = {};
+
+  bgp_cli_address (cli_get (ctx, "address"), &addr);
+  return bgp_peer_clear (&addr, cli_u64 (ctx, "vrf", 0));
+}
+
+VLIB_CLI_COMMAND (clear_bgp_neighbor_command, static) = {
+  .path = "clear bgp neighbor",
+  .short_help = "Restart the session with a peer",
+  .args = CLI_ARGS (CLI_VALUE ("address", cli_type_ip_address),
+		    CLI_OPT_KEYWORD ("vrf", cli_type_u32, .help = "table id, 0 if not given")),
+  .handler = clear_bgp_neighbor_command_fn,
+};
+
+static clib_error_t *
+bgp_network_command (cli_ctx_t *ctx, int is_add)
+{
+  cli_value_t *v = cli_get (ctx, "prefix");
+  u32 table_id = cli_u64 (ctx, "vrf", 0);
+  ip_prefix_t pfx = { .len = v->prefix.len };
+
+  ip_address_set (&pfx.addr, v->prefix.addr, v->prefix.is_ip6 ? AF_IP6 : AF_IP4);
+  if (!is_add)
+    return bgp_network_del (table_id, &pfx);
+  bgp_network_add (table_id, &pfx);
+  return 0;
+}
+
+static clib_error_t *
+set_bgp_network_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  return bgp_network_command (ctx, 1);
+}
+
+VLIB_CLI_COMMAND (set_bgp_network_command, static) = {
+  .path = "set bgp network",
+  .short_help = "Originate a route of the network",
+  .args = CLI_ARGS (CLI_VALUE ("prefix", cli_type_ip_prefix),
+		    CLI_OPT_KEYWORD ("vrf", cli_type_u32, .help = "table id, 0 if not given")),
+  .handler = set_bgp_network_command_fn,
+};
+
+static clib_error_t *
+delete_bgp_network_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  return bgp_network_command (ctx, 0);
+}
+
+VLIB_CLI_COMMAND (delete_bgp_network_command, static) = {
+  .path = "delete bgp network",
+  .short_help = "Stop originating the route of the network",
+  .args = CLI_ARGS (CLI_VALUE ("prefix", cli_type_ip_prefix),
+		    CLI_OPT_KEYWORD ("vrf", cli_type_u32, .help = "table id, 0 if not given")),
+  .handler = delete_bgp_network_command_fn,
+};
+
+static const cli_choice_t bgp_cli_redistribute[] = {
+#define _(f, s) { s, 0, BGP_REDISTRIBUTE_##f },
+  foreach_bgp_redistribute
+#undef _
+  {},
+};
+
+static clib_error_t *
+bgp_redistribute_command (cli_ctx_t *ctx, int is_add)
+{
+  cli_value_t *med = cli_get (ctx, "med");
+
+  return bgp_redistribute_set (cli_u64 (ctx, "vrf", 0), cli_index (ctx, "address-family"),
+			       cli_index (ctx, "source"), is_add, med != 0, med ? med->u64 : 0);
+}
+
+static clib_error_t *
+set_bgp_redistribute_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  return bgp_redistribute_command (ctx, 1);
+}
+
+VLIB_CLI_COMMAND (set_bgp_redistribute_command, static) = {
+  .path = "set bgp redistribute",
+  .short_help = "Originate the routes of a source in the FIB, connected: the networks of the "
+		"interfaces, static: routes from the API and the CLI, ospf and isis: routes of "
+		"the OSPF and IS-IS plugins",
+  .args = CLI_ARGS (CLI_VALUE ("source", cli_type_enum, .choices = bgp_cli_redistribute),
+		    CLI_OPT_KEYWORD ("address-family", cli_type_enum, .choices = bgp_cli_afs,
+				     .def = "ipv4-unicast"),
+		    CLI_OPT_KEYWORD ("vrf", cli_type_u32, .help = "table id, 0 if not given"),
+		    CLI_OPT_KEYWORD ("med", cli_type_u32)),
+  .handler = set_bgp_redistribute_command_fn,
+};
+
+static clib_error_t *
+delete_bgp_redistribute_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  return bgp_redistribute_command (ctx, 0);
+}
+
+VLIB_CLI_COMMAND (delete_bgp_redistribute_command, static) = {
+  .path = "delete bgp redistribute",
+  .short_help = "Stop originating the routes of a source",
+  .args = CLI_ARGS (CLI_VALUE ("source", cli_type_enum, .choices = bgp_cli_redistribute),
+		    CLI_OPT_KEYWORD ("address-family", cli_type_enum, .choices = bgp_cli_afs,
+				     .def = "ipv4-unicast"),
+		    CLI_OPT_KEYWORD ("vrf", cli_type_u32, .help = "table id, 0 if not given")),
+  .handler = delete_bgp_redistribute_command_fn,
+};
+
+static clib_error_t *
+set_bgp_policy_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  cli_value_t *community = cli_get (ctx, "community"), *v;
+  bgp_policy_term_t t = {
+    .seq = cli_u64 (ctx, "term", 0),
+    .ge = cli_u64 (ctx, "ge", 0),
+    .le = cli_u64 (ctx, "le", 0),
+    .reject = cli_flag (ctx, "reject"),
+    .as_path_contains = cli_u64 (ctx, "as-path-contains", 0),
+    .prepend = cli_u64 (ctx, "prepend", 0),
+  };
+  clib_error_t *err = 0;
+
+  cli_foreach (v, ctx, "prefix")
+  {
+    ip_prefix_t *pfx;
+
+    vec_add2 (t.prefixes, pfx, 1);
+    pfx->len = v->prefix.len;
+    ip_address_set (&pfx->addr, v->prefix.addr, v->prefix.is_ip6 ? AF_IP6 : AF_IP4);
+  }
+
+  if ((v = cli_get (ctx, "local-pref")))
+    {
+      t.has_local_pref = 1;
+      t.local_pref = v->u64;
+    }
+
+  if ((v = cli_get (ctx, "med")))
+    {
+      t.has_med = 1;
+      t.med = v->u64;
+    }
+
+  if (community)
+    {
+      t.has_community = 1;
+      err = bgp_community_parse (community->str, &t.community);
+    }
+
+  cli_foreach (v, ctx, "add-community")
+  {
+    u32 c;
+
+    if (err == 0 && (err = bgp_community_parse (v->str, &c)) == 0)
+      vec_add1 (t.add_communities, c);
+  }
+
+  if (err)
+    {
+      vec_free (t.prefixes);
+      vec_free (t.add_communities);
+      return err;
+    }
+
+  return bgp_policy_term_set (cli_get (ctx, "name")->str, &t);
+}
+
+VLIB_CLI_COMMAND (set_bgp_policy_command, static) = {
+  .path = "set bgp policy",
+  .short_help = "Add a term to a policy, or replace it, the first term which matches a route "
+		"decides, a route which matches none is rejected",
+  .args = CLI_ARGS (
+    CLI_VALUE ("name", cli_type_string), CLI_KEYWORD ("term", cli_type_u32, .help = "order"),
+    CLI_OPT_KEYWORD_F ("prefix", cli_type_ip_prefix, CLI_F_REPEAT,
+		       .help = "the route is in one of the prefixes"),
+    CLI_OPT_KEYWORD ("ge", cli_type_u32, .max = 128,
+		     .help = "shortest length of the route, the length of the prefix if neither "
+			     "ge nor le is given"),
+    CLI_OPT_KEYWORD ("le", cli_type_u32, .max = 128, .help = "longest length of the route"),
+    CLI_OPT_KEYWORD ("community", cli_type_string,
+		     .help = "the route has the community, ASN:value or a well-known one"),
+    CLI_OPT_KEYWORD ("as-path-contains", cli_type_u32, .min = 1,
+		     .help = "the AS path of the route has the ASN"),
+    CLI_FLAG ("reject", .help = "the route is rejected, accepted if not given"),
+    CLI_OPT_KEYWORD ("local-pref", cli_type_u32), CLI_OPT_KEYWORD ("med", cli_type_u32),
+    CLI_OPT_KEYWORD ("prepend", cli_type_u32, .max = 16,
+		     .help = "times the local AS is prepended to the AS path"),
+    CLI_OPT_KEYWORD_F ("add-community", cli_type_string, CLI_F_REPEAT)),
+  .handler = set_bgp_policy_command_fn,
+};
+
+static clib_error_t *
+delete_bgp_policy_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  return bgp_policy_del (cli_get (ctx, "name")->str, cli_u64 (ctx, "term", ~0));
+}
+
+VLIB_CLI_COMMAND (delete_bgp_policy_command, static) = {
+  .path = "delete bgp policy",
+  .short_help = "Delete a term of a policy, or the policy, which then rejects all routes",
+  .args = CLI_ARGS (CLI_VALUE ("name", cli_type_string), CLI_OPT_KEYWORD ("term", cli_type_u32)),
+  .handler = delete_bgp_policy_command_fn,
+};
+
+/* the output of the show commands, JSON if structured output is asked for, a
+ * table otherwise, cells are given by the key of their column */
+typedef struct
+{
+  cli_ctx_t *ctx;
+  const cli_column_t *cols;
+  int structured;
+  clib_json_text_t j;
+  table_t t;
+  int row;
+} bgp_show_t;
+
+static void
+bgp_show_init (bgp_show_t *s, cli_ctx_t *ctx, const cli_column_t *cols)
+{
+  *s = (bgp_show_t) {
+    .ctx = ctx,
+    .cols = cols,
+    .structured = cli_is_structured (ctx),
+    .row = -1,
+  };
+
+  if (s->structured)
+    {
+      clib_json_init (&s->j);
+      clib_json_add_array (&s->j, 0);
+      return;
+    }
+
+  table_add_hdr_row (&s->t, 0);
+
+  for (int c = 0; cols[c].key; c++)
+    {
+      table_format_cell (&s->t, -1, c, "%s", cols[c].header);
+      table_set_cell_align (&s->t, -1, c, TTAA_LEFT);
+    }
+}
+
+static void
+bgp_show_row (bgp_show_t *s)
+{
+  s->row++;
+  if (s->structured)
+    clib_json_add_object (&s->j, 0);
+}
+
+static void
+bgp_show_row_end (bgp_show_t *s)
+{
+  if (s->structured)
+    clib_json_parent (&s->j);
+}
+
+static int
+bgp_show_col (bgp_show_t *s, char *key)
+{
+  int c = 0;
+
+  while (strcmp (s->cols[c].key, key))
+    c++;
+  return c;
+}
+
+static void
+bgp_show_str (bgp_show_t *s, char *key, char *fmt, ...)
+{
+  va_list va;
+  int c;
+  u8 *v;
+
+  va_start (va, fmt);
+  v = va_format (0, fmt, &va);
+  va_end (va);
+
+  if (s->structured)
+    clib_json_add_string (&s->j, key, "%v", v);
+  else
+    {
+      c = bgp_show_col (s, key);
+      table_format_cell (&s->t, s->row, c, "%v", v);
+      table_set_cell_align (&s->t, s->row, c, TTAA_LEFT);
+    }
+
+  vec_free (v);
+}
+
+/* numbers are aligned to the right, so is the heading of their column */
+static void
+bgp_show_num (bgp_show_t *s, char *key, u64 n)
+{
+  int c;
+
+  if (s->structured)
+    {
+      clib_json_add_number (&s->j, key, n);
+      return;
+    }
+
+  c = bgp_show_col (s, key);
+  table_format_cell (&s->t, s->row, c, "%lu", n);
+  table_set_cell_align (&s->t, s->row, c, TTAA_RIGHT);
+  table_set_cell_align (&s->t, -1, c, TTAA_RIGHT);
+}
+
+static clib_error_t *
+bgp_show_emit (vlib_main_t *vm, bgp_show_t *s)
+{
+  styled_text_t st = { .output = s->ctx->plain_text_only ? ST_O_PLAIN : ST_O_UNKNOWN };
+
+  if (s->structured)
+    {
+      clib_json_parent (&s->j);
+      return cli_emit_table (s->ctx, &s->j, s->cols);
+    }
+
+  styled_text_add (&st, "%T", format_styled_table, &s->t);
+  table_free (&s->t);
+  if (vec_len (st.string))
+    vlib_cli_output (vm, "%U", format_styled_text, &st);
+  styled_text_free (&st);
+  return 0;
+}
+
+static const cli_column_t bgp_columns[] = {
+  { "vrf", "VRF" },
+  { "asn", "AS" },
+  { "router_id", "Router ID" },
+  { "peers", "Peers" },
+  { "established", "Established" },
+  {},
+};
+
+static void
+bgp_show_vrf (bgp_show_t *show, u32 table_id, u32 asn, ip4_address_t *router_id)
+{
+  u32 n_peers = 0, n_established = 0;
+  bgp_peer_t *p;
+
+  pool_foreach (p, bgp_main.peers)
+    if (p->cfg.table_id == table_id)
+      {
+	n_peers++;
+	n_established += bgp_peer_state (p) == BGP_STATE_ESTABLISHED;
+      }
+
+  bgp_show_row (show);
+  bgp_show_num (show, "vrf", table_id);
+  bgp_show_num (show, "asn", asn);
+  bgp_show_str (show, "router_id", "%U", format_ip4_address, router_id);
+  bgp_show_num (show, "peers", n_peers);
+  bgp_show_num (show, "established", n_established);
+  bgp_show_row_end (show);
+}
+
+static clib_error_t *
+show_bgp_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  bgp_main_t *bm = &bgp_main;
+  bgp_show_t show;
+  bgp_vrf_t *v;
+
+  bgp_show_init (&show, ctx, bgp_columns);
+
+  if (bm->is_enabled)
+    {
+      bgp_show_vrf (&show, 0, bm->asn, &bm->router_id);
+      vec_foreach (v, bm->vrfs)
+	if (v->table_id)
+	  bgp_show_vrf (&show, v->table_id, v->asn, &v->router_id);
+    }
+
+  return bgp_show_emit (vm, &show);
+}
+
+VLIB_CLI_COMMAND (show_bgp_command, static) = {
+  .path = "show bgp",
+  .short_help = "Show the ASN and router ID of the VRFs which have their own and of VRF 0",
+  .handler = show_bgp_command_fn,
+  .is_structured = 1,
+};
+
+static const cli_column_t bgp_neighbor_columns[] = {
+  { "vrf", "VRF" },
+  { "address", "Neighbor" },
+  { "remote_as", "AS" },
+  { "state", "State" },
+  { "uptime", "Up/Down" },
+  { "msgs_in", "MsgRcvd" },
+  { "msgs_out", "MsgSent" },
+  { "afs", "Families" },
+  { "last_error", "Last Error" },
+  { "description", "Description" },
+  {},
+};
+
+static u8 *
+format_bgp_duration (u8 *s, va_list *args)
+{
+  u64 secs = va_arg (*args, f64);
+
+  if (secs >= 86400)
+    s = format (s, "%lud", secs / 86400);
+  return format (s, "%02lu:%02lu:%02lu", secs / 3600 % 24, secs / 60 % 60, secs % 60);
+}
+
+static clib_error_t *
+show_bgp_neighbors_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  bgp_main_t *bm = &bgp_main;
+  f64 now = vlib_time_now (vm);
+  bgp_show_t show;
+  bgp_peer_t *p;
+
+  bgp_show_init (&show, ctx, bgp_neighbor_columns);
+
+  pool_foreach (p, bm->peers)
+    {
+      bgp_state_t state = bgp_peer_state (p);
+      u32 n_in = 0, n_out = 0, afs = 0;
+
+      for (int i = 0; i < BGP_N_MSG_TYPES; i++)
+	{
+	  n_in += p->n_msgs_in[i];
+	  n_out += p->n_msgs_out[i];
+	}
+
+      for (int i = 0; i < 2; i++)
+	if (p->conn_by_dir[i] != ~0 && bgp_conn_get (p->conn_by_dir[i])->state == state)
+	  afs = bgp_conn_get (p->conn_by_dir[i])->afs;
+
+      bgp_show_row (&show);
+      bgp_show_num (&show, "vrf", p->cfg.table_id);
+      bgp_show_str (&show, "address", "%U", format_ip_address, &p->cfg.addr);
+      bgp_show_num (&show, "remote_as", p->cfg.remote_as);
+      bgp_show_str (&show, "state", "%U", format_bgp_state, state);
+
+      if (state == BGP_STATE_ESTABLISHED)
+	bgp_show_str (&show, "uptime", "%U", format_bgp_duration, now - p->established_at);
+      else
+	bgp_show_str (&show, "uptime", p->n_established ? "-" : "never");
+
+      bgp_show_num (&show, "msgs_in", n_in);
+      bgp_show_num (&show, "msgs_out", n_out);
+      bgp_show_str (&show, "afs", "%U", format_bgp_afs, state == BGP_STATE_ESTABLISHED ? afs : 0);
+
+      if (p->last_error)
+	bgp_show_str (&show, "last_error", "%s %U", p->last_error_sent ? "sent" : "received",
+		      format_bgp_error, p->last_error);
+      else
+	bgp_show_str (&show, "last_error", "-");
+
+      bgp_show_str (&show, "description", "%v", p->cfg.description);
+      bgp_show_row_end (&show);
+    }
+
+  return bgp_show_emit (vm, &show);
+}
+
+VLIB_CLI_COMMAND (show_bgp_neighbors_command, static) = {
+  .path = "show bgp neighbors",
+  .short_help = "Show the peers and the state of their sessions",
+  .handler = show_bgp_neighbors_command_fn,
+  .is_structured = 1,
+};
+
+static const cli_column_t bgp_route_columns[] = {
+  { "vrf", "VRF" },
+  { "prefix", "Network" },
+  { "best", "Best" },
+  { "from", "From" },
+  { "next_hop", "Next Hop" },
+  { "local_pref", "LocPrf" },
+  { "med", "MED" },
+  { "as_path", "AS Path" },
+  { "origin", "Origin" },
+  { "communities", "Communities" },
+  {},
+};
+
+static u8 *
+format_bgp_communities (u8 *s, va_list *args)
+{
+  u32 *communities = va_arg (*args, u32 *), *c;
+
+  vec_foreach (c, communities)
+    s = format (s, "%s%U", c > communities ? " " : "", format_bgp_community, *c);
+  return s;
+}
+
+static clib_error_t *
+show_bgp_routes_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  bgp_main_t *bm = &bgp_main;
+  bgp_show_t show;
+  bgp_dest_t *d;
+
+  bgp_show_init (&show, ctx, bgp_route_columns);
+
+  pool_foreach (d, bm->dests)
+    {
+      bgp_path_t *path;
+
+      vec_foreach (path, d->paths)
+	{
+	  bgp_attr_t *a = bgp_attr_get (path->attr_index);
+	  char *best = path - d->paths == d->best ? "*" : "";
+
+	  if (path->rejected)
+	    best = "rejected";
+	  else if (!bgp_nh_is_reachable (path->nh_index))
+	    best = "unreachable";
+
+	  bgp_show_row (&show);
+	  bgp_show_num (&show, "vrf", d->pfx.table_id);
+	  bgp_show_str (&show, "prefix", "%U", format_bgp_prefix, &d->pfx);
+	  bgp_show_str (&show, "best", best);
+
+	  if (path->peer_index == ~0)
+	    {
+	      bgp_show_str (&show, "from", "local");
+	      bgp_show_str (&show, "next_hop", "-");
+	    }
+	  else
+	    {
+	      bgp_show_str (&show, "from", "%U", format_ip_address,
+			    &bgp_peer_get (path->peer_index)->cfg.addr);
+	      bgp_show_str (&show, "next_hop", "%U", format_ip46_address, &a->next_hop,
+			    IP46_TYPE_ANY);
+	    }
+
+	  bgp_show_num (&show, "local_pref",
+			a->has_local_pref ? a->local_pref : BGP_DEFAULT_LOCAL_PREF);
+	  if (a->has_med)
+	    bgp_show_num (&show, "med", a->med);
+	  else
+	    bgp_show_str (&show, "med", "-");
+	  bgp_show_str (&show, "as_path", "%U", format_bgp_as_path, a->as_path);
+	  bgp_show_str (&show, "origin", "%U", format_bgp_origin, a->origin);
+	  bgp_show_str (&show, "communities", "%U", format_bgp_communities, a->communities);
+	  bgp_show_row_end (&show);
+	}
+    }
+
+  return bgp_show_emit (vm, &show);
+}
+
+VLIB_CLI_COMMAND (show_bgp_routes_command, static) = {
+  .path = "show bgp routes",
+  .short_help = "Show the paths of the destinations, * marks the best one",
+  .handler = show_bgp_routes_command_fn,
+  .is_structured = 1,
+};

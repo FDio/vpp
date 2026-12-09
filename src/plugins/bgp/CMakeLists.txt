@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Damjan Marion
+
+add_vpp_plugin(bgp
+  SOURCES
+  attr.c
+  bgp.c
+  cli.c
+  config.c
+  fib.c
+  format.c
+  peer.c
+  policy.c
+  redist.c
+  rib.c
+  session.c
+  update.c
+)

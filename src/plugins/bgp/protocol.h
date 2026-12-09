@@ -1,0 +1,175 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright (c) 2026 Damjan Marion
+ */
+
+/* The messages of BGP-4, RFC 4271 */
+
+#pragma once
+
+#include <vppinfra/error_bootstrap.h>
+
+#define BGP_PORT	   179
+#define BGP_VERSION	   4
+#define BGP_HDR_LEN	   19
+#define BGP_MAX_MSG_LEN	   4096
+#define BGP_OPEN_MIN_LEN   29
+#define BGP_NOTIF_MIN_LEN  21
+#define BGP_RR_LEN	   23
+#define BGP_UPDATE_MIN_LEN 23
+
+/* the AS of the OPEN of a speaker with a 4-octet AS, RFC 6793 */
+#define BGP_AS_TRANS 23456
+
+#define foreach_bgp_msg_type                                                                       \
+  _ (1, OPEN, "open")                                                                              \
+  _ (2, UPDATE, "update")                                                                          \
+  _ (3, NOTIFICATION, "notification")                                                              \
+  _ (4, KEEPALIVE, "keepalive")                                                                    \
+  _ (5, ROUTE_REFRESH, "route-refresh")
+
+typedef enum
+{
+#define _(n, f, s) BGP_MSG_##f = n,
+  foreach_bgp_msg_type
+#undef _
+    BGP_N_MSG_TYPES,
+} bgp_msg_type_t;
+
+typedef struct
+{
+  u8 marker[16];
+  u16 length;
+  u8 type;
+} __clib_packed bgp_header_t;
+
+STATIC_ASSERT_SIZEOF (bgp_header_t, BGP_HDR_LEN);
+
+typedef struct
+{
+  bgp_header_t hdr;
+  u8 version;
+  u16 my_as;
+  u16 hold_time;
+  u32 bgp_id;
+  u8 opt_params_len;
+  u8 opt_params[0];
+} __clib_packed bgp_open_t;
+
+STATIC_ASSERT_SIZEOF (bgp_open_t, BGP_OPEN_MIN_LEN);
+
+/* the optional parameters are in the extended format of RFC 9072 if the
+   length and the type of the first one are this */
+#define BGP_OPEN_EXT_PARAMS 255
+
+#define BGP_OPEN_PARAM_CAPABILITIES 2
+
+#define foreach_bgp_capability                                                                     \
+  _ (1, MP, "multiprotocol")                                                                       \
+  _ (2, ROUTE_REFRESH, "route-refresh")                                                            \
+  _ (65, AS4, "4-octet-as")
+
+typedef enum
+{
+#define _(n, f, s) BGP_CAP_##f = n,
+  foreach_bgp_capability
+#undef _
+} bgp_capability_t;
+
+#define BGP_AFI_IP4	 1
+#define BGP_AFI_IP6	 2
+#define BGP_SAFI_UNICAST 1
+
+typedef struct
+{
+  bgp_header_t hdr;
+  u8 code;
+  u8 subcode;
+  u8 data[0];
+} __clib_packed bgp_notification_t;
+
+STATIC_ASSERT_SIZEOF (bgp_notification_t, BGP_NOTIF_MIN_LEN);
+
+/* code, subcode and name of the errors of a NOTIFICATION, RFC 4271 section
+   4.5, RFC 4486 and RFC 6608. A subcode of 0 is the code. */
+#define foreach_bgp_error                                                                          \
+  _ (1, 0, HDR, "message header error")                                                            \
+  _ (1, 1, HDR_SYNC, "connection not synchronized")                                                \
+  _ (1, 2, HDR_LENGTH, "bad message length")                                                       \
+  _ (1, 3, HDR_TYPE, "bad message type")                                                           \
+  _ (2, 0, OPEN, "open message error")                                                             \
+  _ (2, 1, OPEN_VERSION, "unsupported version number")                                             \
+  _ (2, 2, OPEN_PEER_AS, "bad peer AS")                                                            \
+  _ (2, 3, OPEN_BGP_ID, "bad BGP identifier")                                                      \
+  _ (2, 4, OPEN_PARAM, "unsupported optional parameter")                                           \
+  _ (2, 6, OPEN_HOLD_TIME, "unacceptable hold time")                                               \
+  _ (3, 0, UPDATE, "update message error")                                                         \
+  _ (3, 1, UPDATE_ATTR_LIST, "malformed attribute list")                                           \
+  _ (3, 2, UPDATE_WELL_KNOWN, "unrecognized well-known attribute")                                 \
+  _ (3, 4, UPDATE_ATTR_FLAGS, "attribute flags error")                                             \
+  _ (3, 5, UPDATE_ATTR_LEN, "attribute length error")                                              \
+  _ (3, 9, UPDATE_OPT_ATTR, "optional attribute error")                                            \
+  _ (3, 10, UPDATE_NETWORK, "invalid network field")                                               \
+  _ (4, 0, HOLD_TIMER, "hold timer expired")                                                       \
+  _ (5, 0, FSM, "finite state machine error")                                                      \
+  _ (5, 1, FSM_OPENSENT, "unexpected message in OpenSent")                                         \
+  _ (5, 2, FSM_OPENCONFIRM, "unexpected message in OpenConfirm")                                   \
+  _ (5, 3, FSM_ESTABLISHED, "unexpected message in Established")                                   \
+  _ (6, 0, CEASE, "cease")                                                                         \
+  _ (6, 2, CEASE_SHUTDOWN, "administrative shutdown")                                              \
+  _ (6, 3, CEASE_DECONFIGURED, "peer de-configured")                                               \
+  _ (6, 4, CEASE_RESET, "administrative reset")                                                    \
+  _ (6, 5, CEASE_REJECTED, "connection rejected")                                                  \
+  _ (6, 6, CEASE_CONFIG_CHANGE, "other configuration change")                                      \
+  _ (6, 7, CEASE_COLLISION, "connection collision resolution")
+
+typedef enum
+{
+#define _(c, s, f, n) BGP_ERR_##f = (c) << 8 | (s),
+  foreach_bgp_error
+#undef _
+} bgp_error_t;
+
+/* the path attributes of UPDATE, RFC 4271, RFC 1997, RFC 4760 and RFC
+   6793 */
+#define foreach_bgp_attr                                                                           \
+  _ (1, ORIGIN, "origin")                                                                          \
+  _ (2, AS_PATH, "as-path")                                                                        \
+  _ (3, NEXT_HOP, "next-hop")                                                                      \
+  _ (4, MED, "med")                                                                                \
+  _ (5, LOCAL_PREF, "local-pref")                                                                  \
+  _ (6, ATOMIC_AGGREGATE, "atomic-aggregate")                                                      \
+  _ (7, AGGREGATOR, "aggregator")                                                                  \
+  _ (8, COMMUNITIES, "communities")                                                                \
+  _ (14, MP_REACH_NLRI, "mp-reach-nlri")                                                           \
+  _ (15, MP_UNREACH_NLRI, "mp-unreach-nlri")                                                       \
+  _ (17, AS4_PATH, "as4-path")                                                                     \
+  _ (18, AS4_AGGREGATOR, "as4-aggregator")
+
+typedef enum
+{
+#define _(n, f, s) BGP_ATTR_##f = n,
+  foreach_bgp_attr
+#undef _
+} bgp_attr_type_t;
+
+#define BGP_ATTR_F_OPTIONAL   0x80
+#define BGP_ATTR_F_TRANSITIVE 0x40
+#define BGP_ATTR_F_PARTIAL    0x20
+#define BGP_ATTR_F_EXT_LEN    0x10
+
+#define BGP_ORIGIN_IGP	      0
+#define BGP_ORIGIN_EGP	      1
+#define BGP_ORIGIN_INCOMPLETE 2
+
+#define BGP_AS_SET	1
+#define BGP_AS_SEQUENCE 2
+
+/* well-known communities, RFC 1997 */
+#define BGP_COMMUNITY_NO_EXPORT		  0xffffff01
+#define BGP_COMMUNITY_NO_ADVERTISE	  0xffffff02
+#define BGP_COMMUNITY_NO_EXPORT_SUBCONFED 0xffffff03
+
+#define BGP_DEFAULT_LOCAL_PREF 100
+
+#define bgp_error_code(e)    ((e) >> 8)
+#define bgp_error_subcode(e) ((e) & 0xff)
