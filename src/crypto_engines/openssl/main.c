@@ -165,6 +165,7 @@ typedef struct
 #endif
 
 #define foreach_openssl_hash_op                                                                    \
+  _ (MD5, EVP_md5, 16)                                                                             \
   _ (SHA1_160, EVP_sha1, 20)                                                                       \
   _ (SHA2_224, EVP_sha224, 28)                                                                     \
   _ (SHA2_256, EVP_sha256, 32)                                                                     \
