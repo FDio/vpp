@@ -208,7 +208,7 @@ typedef cli_candidate_t vlib_cli_completion_t;
 /* Return a vector of completion candidates for a given input string, this
  * includes argument completion for commands registered with
  * VLIB_CLI_COMMAND with a handler. Free with vlib_cli_completions_free (). */
-vlib_cli_completion_t *vlib_cli_get_completions (u8 *input_str);
+__clib_returns_owned vlib_cli_completion_t *vlib_cli_get_completions (u8 *input_str);
 void vlib_cli_completions_free (vlib_cli_completion_t *c);
 
 #endif /* included_vlib_cli_h */

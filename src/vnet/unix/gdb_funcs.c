@@ -362,6 +362,7 @@ gdb_validate_buffer (vlib_buffer_t * b)
   if (s)
     {
       fformat (stderr, "gdb_validate_buffer(): %v", s);
+      vec_free (s);
       return -1;
     }
   fformat (stderr, "gdb_validate_buffer(): no error found\n");
