@@ -221,8 +221,8 @@ vnet_dev_rv_t ice_aq_add_txq (vlib_main_t *, vnet_dev_tx_queue_t *, const ice_tx
 vnet_dev_rv_t ice_aq_dis_txq (vlib_main_t *, vnet_dev_tx_queue_t *);
 
 /* adminq_format.c */
-format_function_t format_ice_aq_flags;
-format_function_t format_ice_aq_event;
+format_function_t format_ice_aq_flags __clib_va_args ("u32");
+format_function_t format_ice_aq_event __clib_va_args ("const ice_aq_event_t *");
 vnet_dev_op_with_ptr_t ice_dump_aq;
 
 /* counters.c */
@@ -234,20 +234,22 @@ vnet_dev_op_with_ptr_t ice_dump_capabilities;
 styled_format_fn_t styled_format_ice_port_status;
 styled_format_fn_t styled_format_ice_dev_info;
 styled_format_fn_t styled_format_ice_dev_caps;
-format_function_t format_ice_family;
-format_function_t format_ice_adminq_opcode;
+format_function_t format_ice_family __clib_va_args ("int");
+format_function_t format_ice_adminq_opcode __clib_va_args ("u32");
 styled_format_fn_t styled_format_ice_rx_queue_info;
-format_function_t format_ice_rx_trace;
+format_function_t
+  format_ice_rx_trace __clib_va_args ("vlib_main_t *, vlib_node_t *, ice_rx_trace_t *");
 styled_format_fn_t styled_format_ice_tx_queue_info;
-format_function_t format_ice_tx_desc;
-format_function_t format_ice_tx_trace;
+format_function_t format_ice_tx_desc __clib_va_args ("ice_tx_desc_t *");
+format_function_t
+  format_ice_tx_trace __clib_va_args ("vlib_main_t *, vlib_node_t *, ice_tx_trace_t *");
 
 /* phy.c */
 vnet_dev_rv_t ice_phy_type_for_speed (u32, ice_phy_type_low_t *, ice_phy_type_high_t *);
 
 /* phy_format.c */
-format_function_t format_ice_phy_types;
-format_function_t format_ice_phy_status;
+format_function_t format_ice_phy_types __clib_va_args ("u64, u64");
+format_function_t format_ice_phy_status __clib_va_args ("vnet_dev_port_t *");
 
 /* port.c */
 void ice_port_update_link_state (vlib_main_t *, vnet_dev_port_t *, u8, u32);

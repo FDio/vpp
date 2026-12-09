@@ -295,21 +295,23 @@ extern vnet_dev_node_t qat_deq_node;
 /* format.c */
 styled_format_fn_t styled_format_qat_dev_info;
 styled_format_fn_t styled_format_qat_dev_caps;
-format_function_t format_qat_enq_trace;
-format_function_t format_qat_deq_trace;
+format_function_t
+  format_qat_enq_trace __clib_va_args ("vlib_main_t *, vlib_node_t *, qat_enq_trace_t *");
+format_function_t
+  format_qat_deq_trace __clib_va_args ("vlib_main_t *, vlib_node_t *, qat_deq_trace_t *");
 styled_format_fn_t styled_format_qat_queue_info;
-format_function_t format_qat_svc;
-format_function_t format_qat_capabilities;
-format_function_t format_qat_pf2vf_msgtype;
-format_function_t format_qat_vf2pf_msgtype;
-format_function_t format_qat_pf2vf_compat;
-format_function_t format_qat_blkmsg_type;
-format_function_t format_qat_ring_to_svc_map;
-format_function_t format_qat_ring_csrs;
-format_function_t format_qat_ring_dump;
-format_function_t format_qat_fw_req;
-format_function_t format_qat_fw_resp;
-format_function_t format_qat_session;
+format_function_t format_qat_svc __clib_va_args ("u32");
+format_function_t format_qat_capabilities __clib_va_args ("u32");
+format_function_t format_qat_pf2vf_msgtype __clib_va_args ("u32");
+format_function_t format_qat_vf2pf_msgtype __clib_va_args ("u32");
+format_function_t format_qat_pf2vf_compat __clib_va_args ("u32");
+format_function_t format_qat_blkmsg_type __clib_va_args ("u32");
+format_function_t format_qat_ring_to_svc_map __clib_va_args ("u32");
+format_function_t format_qat_ring_csrs __clib_va_args ("qat_device_t *, u32, u32");
+format_function_t format_qat_ring_dump __clib_va_args ("vnet_dev_crypto_queue_t *, u32");
+format_function_t format_qat_fw_req __clib_va_args ("qat_fw_la_req_t *");
+format_function_t format_qat_fw_resp __clib_va_args ("qat_fw_resp_t *");
+format_function_t format_qat_session __clib_va_args ("qat_key_t *, u32");
 
 static_always_inline u32
 qat_reg_read (void *bar, u32 reg)
