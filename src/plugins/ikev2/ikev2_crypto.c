@@ -1184,6 +1184,40 @@ end:
   return pkey;
 }
 
+u8 *
+ikev2_load_cert_der (u8 *file)
+{
+  FILE *fp = fopen ((char *) file, "r");
+  u8 *der = 0, *p;
+  X509 *x509;
+  int len;
+
+  if (!fp)
+    {
+      log_err ("open %s failed", file);
+      return 0;
+    }
+
+  x509 = PEM_read_X509 (fp, NULL, NULL, NULL);
+  fclose (fp);
+  if (!x509)
+    {
+      log_err ("read cert %s failed", file);
+      return 0;
+    }
+
+  len = i2d_X509 (x509, 0);
+  if (len > 0)
+    {
+      vec_validate (der, len - 1);
+      p = der;
+      i2d_X509 (x509, &p);
+    }
+
+  X509_free (x509);
+  return der;
+}
+
 EVP_PKEY *
 ikev2_load_key_file (u8 * file)
 {

@@ -917,6 +917,20 @@ class IkePeer(VppTestCase):
     use_transport_mode = False
     # protect a GRE interface instead of the automatically created ipip one
     gre_tunnel = False
+    # VPP sends its certificate in a CERT payload, RFC 7296 section 3.6
+    send_local_cert = False
+    local_cert = None
+
+    def skip_local_cert(self, next_payload, rest):
+        """checks the CERT payload of VPP if expected, returns what follows"""
+        if not self.local_cert:
+            self.assertNotEqual(next_payload, 37)  # CERT
+            return next_payload, rest
+        self.assertEqual(next_payload, 37)  # CERT
+        length = int.from_bytes(rest[2:4], "big")
+        self.assertEqual(rest[4], 4)  # X.509 Certificate - Signature
+        self.assertEqual(rest[5:length], self.local_cert)
+        return rest[0], rest[length:]
 
     @staticmethod
     def has_notify(ike, plain, notify_type):
@@ -1603,10 +1617,11 @@ class TemplateInitiator(IkePeer):
         plain = self.sa.hmac_and_decrypt(ih)
         idi = ikev2.IKEv2_payload_IDi(plain)
         self.assertEqual(idi.load, self.sa.i_id)
+        next_payload, rest = self.skip_local_cert(idi.next_payload, bytes(idi.payload))
         if self.no_idr_auth:
-            self.assertEqual(idi.next_payload, 39)  # AUTH
+            self.assertEqual(next_payload, 39)  # AUTH
         else:
-            idr = ikev2.IKEv2_payload_IDr(bytes(idi.payload))
+            idr = ikev2.IKEv2_payload_IDr(rest)
             self.assertEqual(idr.load, self.sa.r_id)
         self.assertEqual(
             self.has_notify(ih, plain, USE_TRANSPORT_MODE),
@@ -2066,6 +2081,7 @@ class TemplateResponder(IkePeer):
         self.assertEqual(ike.id, self.sa.msg_id)
         plain = self.sa.hmac_and_decrypt(ike)
         idr = ikev2.IKEv2_payload_IDr(plain)
+        self.skip_local_cert(idr.next_payload, bytes(idr.payload))
         self.assertEqual(
             self.has_notify(ike, plain, USE_TRANSPORT_MODE),
             self.expect_transport_mode_resp(),
@@ -2164,6 +2180,11 @@ class Ikev2Params(object):
             self.peer_cert = x509.load_pem_x509_certificate(
                 str.encode(server_pem), default_backend()
             )
+            if self.send_local_cert:
+                self.vapi.ikev2_set_local_cert(
+                    cert_file=work_dir + params["server-cert"]
+                )
+                self.local_cert = self.peer_cert.public_bytes(Encoding.DER)
             self.p.add_auth(method="rsa-sig", data=str.encode(client_file))
             auth_data = None
         else:
@@ -4786,6 +4807,12 @@ class TestResponderRsaSign(TemplateResponder, Ikev2Params):
         )
 
 
+class TestResponderLocalCert(TestResponderRsaSign):
+    """test ikev2 responder - the certificate of VPP goes with its AUTH"""
+
+    send_local_cert = True
+
+
 @unittest.skipIf(
     "gre" in config.excluded_plugins, "Exclude tests depending on GRE plugin"
 )
@@ -5509,6 +5536,12 @@ class TestInitiatorDigitalSignature(TemplateInitiator, Ikev2Params):
             + self.sa.r_nonce
             + self.sa.calc_prf(self.sa.sk_pi, idi),
         )
+
+
+class TestInitiatorLocalCert(TestInitiatorDigitalSignature):
+    """The initiator sends its certificate between IDi and IDr"""
+
+    send_local_cert = True
 
 
 class TestInitiatorDigitalSignatureNoNotify(TestInitiatorDigitalSignature):
