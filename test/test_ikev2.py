@@ -1119,7 +1119,18 @@ class IkePeer(VppTestCase):
         self.assertEqual(delete.SPIs, old_spi)
         return ih
 
+    def verify_udp6_checksum(self, packet):
+        """UDP over IPv6 always has a checksum, RFC 8200 section 8.1"""
+        if IPv6 not in packet or UDP not in packet:
+            return
+        chksum = packet[UDP].chksum
+        self.assertNotEqual(chksum, 0)
+        ip = packet[IPv6].copy()
+        del ip[UDP].chksum
+        self.assertEqual(IPv6(raw(ip))[UDP].chksum, chksum)
+
     def get_ike_header(self, packet):
+        self.verify_udp6_checksum(packet)
         try:
             ih = packet[ikev2.IKEv2]
             ih = self.verify_and_remove_non_esp_marker(ih)
