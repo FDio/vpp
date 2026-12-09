@@ -376,7 +376,10 @@ os_translate_cpu_bmp_to_affinity_bitmap (clib_bitmap_t *cpu_bmp)
   u32 cpu_max_corelist = clib_bitmap_last_set (cpu_bmp);
 
   if (cpu_count_relative <= cpu_max_corelist)
-    return NULL;
+    {
+      vec_free (affinity_bmp);
+      return NULL;
+    }
 
   uword *translated_cpulist;
   clib_bitmap_alloc (translated_cpulist, CPU_SETSIZE);
