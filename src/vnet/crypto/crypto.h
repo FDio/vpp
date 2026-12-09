@@ -107,6 +107,9 @@ vnet_crypto_buffer_metadata_pre_data_off (vlib_buffer_t *b)
   _ (SHA2_384_ICV24, "sha2-384-icv24", NONE, SHA2, 24, 128)                                        \
   _ (SHA2_512_ICV32, "sha2-512-icv32", NONE, SHA2, 32, 128)
 
+/* CRYPTO_ID, PRETTY_NAME, AUTH_FAMILY, KEY_LEN, ICV_LEN, BLOCK_LEN */
+#define foreach_crypto_cmac_alg _ (AES_128_CMAC, "aes-128-cmac", AES_CMAC, 16, 16, 16)
+
 #define foreach_crypto_op_type                                                                     \
   _ (ENCRYPT, "encrypt")                                                                           \
   _ (DECRYPT, "decrypt")                                                                           \
@@ -266,6 +269,7 @@ typedef enum
   _ (AES_GCM, "aes-gcm")                                                                           \
   _ (AES_NULL_GMAC, "aes-null-gmac")                                                               \
   _ (CHACHA20_POLY1305, "chacha20-poly1305")                                                       \
+  _ (AES_CMAC, "aes-cmac")                                                                         \
   _ (MD5, "md5")                                                                                   \
   _ (SHA1, "sha-1")                                                                                \
   _ (SHA2, "sha-2")
@@ -307,16 +311,19 @@ typedef enum
 #define _(n, s, cf, inf, d, b) VNET_CRYPTO_ALG_##n,
 	foreach_crypto_hash_fixed_alg
 #undef _
+#define _(n, s, f, k, d, b) VNET_CRYPTO_ALG_##n,
+	  foreach_crypto_cmac_alg
+#undef _
 #define _(n, s, f, k, t, a, b) VNET_CRYPTO_ALG_##n##_ICV##t##_AAD##a,
-	  foreach_crypto_aead_async_alg
+	    foreach_crypto_aead_async_alg
 #undef _
 #define _(c, h, s, cf, inf, k, d, ak, b) VNET_CRYPTO_ALG_##c##_##h,
-	    foreach_crypto_combined_alg
+	      foreach_crypto_combined_alg
 #undef _
 #define _(c, h, s, cf, inf, k, d, ak, b) VNET_CRYPTO_ALG_##c##_##h##_ICV##d,
-	      foreach_crypto_combined_fixed_alg
+		foreach_crypto_combined_fixed_alg
 #undef _
-		VNET_CRYPTO_N_ALGS,
+		  VNET_CRYPTO_N_ALGS,
 } __clib_packed vnet_crypto_alg_t;
 
 /* scalar data of frames to crypto-enq */

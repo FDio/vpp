@@ -76,6 +76,7 @@ crypto_alg_iv_len (vnet_crypto_alg_data_t *ad)
     case VNET_CRYPTO_ALG_FAMILY_CHACHA20_POLY1305:
       return 12;
     case VNET_CRYPTO_ALG_FAMILY_NONE:
+    case VNET_CRYPTO_ALG_FAMILY_AES_CMAC:
     case VNET_CRYPTO_ALG_FAMILY_MD5:
     case VNET_CRYPTO_ALG_FAMILY_SHA1:
     case VNET_CRYPTO_ALG_FAMILY_SHA2:
