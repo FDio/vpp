@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "4773f2d9_8262fef4",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 10
+      },
+      "writtenOn": "2026-12-09T01:58:50Z",
+      "side": 1,
+      "message": "Please rebase on master HEAD and resolve merge conflicts",
+      "revId": "2faf39b389cccebe1698e53285ebbef474c78631",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
