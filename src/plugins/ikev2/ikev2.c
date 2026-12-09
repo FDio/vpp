@@ -3555,6 +3555,16 @@ ikev2_add_create_child_resp (ikev2_sa_t *sa, ikev2_rekey_t *rekey,
     ikev2_payload_add_notify (chain, IKEV2_NOTIFY_MSG_USE_TRANSPORT_MODE, 0);
 }
 
+/* RFC 7296 section 3.6: a signature goes with the certificate of its key */
+static void
+ikev2_payload_add_local_cert (ikev2_payload_chain_t *chain, ikev2_auth_t *auth)
+{
+  ikev2_main_t *km = &ikev2_main;
+
+  if (km->local_cert && auth->method != IKEV2_AUTH_METHOD_SHARED_KEY_MIC)
+    ikev2_payload_add_cert (chain, km->local_cert);
+}
+
 static u32
 ikev2_generate_message (vlib_main_t *vm, u32 room, ikev2_sa_t *sa, ike_header_t *ike, void *user,
 			udp_header_t *udp, ikev2_stats_t *stats)
@@ -3641,6 +3651,7 @@ ikev2_generate_message (vlib_main_t *vm, u32 room, ikev2_sa_t *sa, ike_header_t 
       if (sa->state == IKEV2_STATE_AUTHENTICATED)
 	{
 	  ikev2_payload_add_id (chain, &sa->r_id, IKEV2_PAYLOAD_IDR);
+	  ikev2_payload_add_local_cert (chain, &sa->r_auth);
 	  ikev2_payload_add_auth (chain, &sa->r_auth);
 	  ikev2_payload_add_sa (chain, sa->childs[0].r_proposals, 0);
 	  ikev2_payload_add_ts (chain, sa->childs[0].tsi, IKEV2_PAYLOAD_TSI);
@@ -3661,6 +3672,7 @@ ikev2_generate_message (vlib_main_t *vm, u32 room, ikev2_sa_t *sa, ike_header_t 
 	  ikev2_payload_add_notify (chain, IKEV2_NOTIFY_MSG_TS_UNACCEPTABLE,
 				    0);
 	  ikev2_payload_add_id (chain, &sa->r_id, IKEV2_PAYLOAD_IDR);
+	  ikev2_payload_add_local_cert (chain, &sa->r_auth);
 	  ikev2_payload_add_auth (chain, &sa->r_auth);
 	}
       else if (sa->state == IKEV2_STATE_NO_PROPOSAL_CHOSEN)
@@ -3668,6 +3680,7 @@ ikev2_generate_message (vlib_main_t *vm, u32 room, ikev2_sa_t *sa, ike_header_t 
 	  ikev2_payload_add_notify (chain,
 				    IKEV2_NOTIFY_MSG_NO_PROPOSAL_CHOSEN, 0);
 	  ikev2_payload_add_id (chain, &sa->r_id, IKEV2_PAYLOAD_IDR);
+	  ikev2_payload_add_local_cert (chain, &sa->r_auth);
 	  ikev2_payload_add_auth (chain, &sa->r_auth);
 	  ikev2_payload_add_ts (chain, sa->childs[0].tsi, IKEV2_PAYLOAD_TSI);
 	  ikev2_payload_add_ts (chain, sa->childs[0].tsr, IKEV2_PAYLOAD_TSR);
@@ -3685,6 +3698,7 @@ ikev2_generate_message (vlib_main_t *vm, u32 room, ikev2_sa_t *sa, ike_header_t 
       else if (sa->state == IKEV2_STATE_SA_INIT)
 	{
 	  ikev2_payload_add_id (chain, &sa->i_id, IKEV2_PAYLOAD_IDI);
+	  ikev2_payload_add_local_cert (chain, &sa->i_auth);
 	  /* IDr is optional when sending INIT from the initiator */
 	  ASSERT (sa->r_id.type != 0 || sa->is_initiator);
 	  if (sa->r_id.type != 0)
@@ -5475,6 +5489,20 @@ ikev2_set_local_key (vlib_main_t * vm, u8 * file)
   if (km->pkey == NULL)
     return clib_error_return (0, "load key '%s' failed", file);
 
+  return 0;
+}
+
+clib_error_t *
+ikev2_set_local_cert (vlib_main_t *vm, u8 *file)
+{
+  ikev2_main_t *km = &ikev2_main;
+  u8 *der = ikev2_load_cert_der (file);
+
+  if (!der)
+    return clib_error_return (0, "load cert '%s' failed", file);
+
+  vec_free (km->local_cert);
+  km->local_cert = der;
   return 0;
 }
 

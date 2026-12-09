@@ -402,6 +402,20 @@ autoreply define ikev2_set_local_key
   option status="in_progress";
 };
 
+/** \brief IKEv2: Set the local certificate, sent with signatures
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param cert_file - PEM certificate file absolute path
+*/
+autoreply define ikev2_set_local_cert
+{
+  u32 client_index;
+  u32 context;
+
+  string cert_file[256];
+  option status="in_progress";
+};
+
 /** \brief IKEv2: Set the tunnel interface which will be protected by IKE
     If this API is not called, a new tunnel will be created
     @param client_index - opaque cookie to identify the sender
