@@ -70,6 +70,20 @@ vnet_crypto_main_t crypto_main =
   foreach_crypto_hash_fixed_alg
 #undef _
 
+#define _(n, s, f, k, d, b)                                                                        \
+  [VNET_CRYPTO_ALG_##n] = {                                                                        \
+    .name = (s),                                                                                   \
+    .auth_key_len = (k),                                                                           \
+    .block_len = (b),                                                                              \
+    .op_type_mask = VNET_CRYPTO_OP_TYPE_MASK_HMAC,                                                 \
+    .alg_type = VNET_CRYPTO_ALG_T_AUTH,                                                            \
+    .cipher_family = VNET_CRYPTO_ALG_FAMILY_NONE,                                                  \
+    .auth_family = VNET_CRYPTO_ALG_FAMILY_##f,                                                     \
+    .auth_len = d,                                                                                 \
+  },
+  foreach_crypto_cmac_alg
+#undef _
+
 #define _(n, s, f, k, t, a, b)                                                                     \
   [VNET_CRYPTO_ALG_##n##_ICV##t##_AAD##a] = {                                                      \
     .name = (s),                                                                                   \
