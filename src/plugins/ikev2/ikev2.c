@@ -944,6 +944,17 @@ ikev2_check_payload_length (const ike_payload_header_t * ikep, int rlen,
   return 1;
 }
 
+/* RFC 7296 section 2.5: a payload that is not critical is skipped, which is
+   normal for ones like CERTREQ or CP */
+static void
+ikev2_log_unknown_payload (ike_payload_header_t *ikep, u8 payload)
+{
+  if (ikep->flags & IKEV2_PAYLOAD_FLAG_CRITICAL)
+    log_err ("Unknown payload! type=%d", payload);
+  else
+    log_debug ("Unknown payload skipped, type=%d", payload);
+}
+
 static int
 ikev2_process_sa_init_req (vlib_main_t *vm, ikev2_sa_t *sa, ike_header_t *ike,
 			   udp_header_t *udp, u32 len, u32 sw_if_index)
@@ -1050,7 +1061,7 @@ ikev2_process_sa_init_req (vlib_main_t *vm, ikev2_sa_t *sa, ike_header_t *ike,
 	}
       else
 	{
-	  log_err ("Unknown payload! type=%d", payload);
+	  ikev2_log_unknown_payload (ikep, payload);
 	  if (ikep->flags & IKEV2_PAYLOAD_FLAG_CRITICAL)
 	    {
 	      sa->state = IKEV2_STATE_NOTIFY_AND_DELETE;
@@ -1182,7 +1193,7 @@ ikev2_process_sa_init_resp (vlib_main_t * vm,
 	}
       else
 	{
-	  log_err ("Unknown payload! type=%d", payload);
+	  ikev2_log_unknown_payload (ikep, payload);
 	  if (ikep->flags & IKEV2_PAYLOAD_FLAG_CRITICAL)
 	    {
 	      sa->state = IKEV2_STATE_NOTIFY_AND_DELETE;
@@ -1235,7 +1246,7 @@ ikev2_decrypt_sk_payload (ikev2_sa_t * sa, ike_header_t * ike,
 	}
       else
 	{
-	  log_err ("Unknown payload! type=%d", *payload);
+	  ikev2_log_unknown_payload (ikep, *payload);
 	  if (ikep->flags & IKEV2_PAYLOAD_FLAG_CRITICAL)
 	    {
 	      sa->unsupported_cp = *payload;
@@ -1574,7 +1585,7 @@ ikev2_process_auth_req (vlib_main_t * vm, ikev2_sa_t * sa,
 	}
       else
 	{
-	  log_err ("Unknown payload! type=%d", payload);
+	  ikev2_log_unknown_payload (ikep, payload);
 
 	  if (ikep->flags & IKEV2_PAYLOAD_FLAG_CRITICAL)
 	    {
@@ -1658,7 +1669,7 @@ ikev2_process_informational_req (vlib_main_t * vm,
 	}
       else
 	{
-	  log_err ("Unknown payload! type=%d", payload);
+	  ikev2_log_unknown_payload (ikep, payload);
 	  if (ikep->flags & IKEV2_PAYLOAD_FLAG_CRITICAL)
 	    {
 	      sa->unsupported_cp = payload;
@@ -1975,7 +1986,7 @@ ikev2_process_create_child_sa_req (vlib_main_t *vm, ikev2_sa_t *sa, ike_header_t
 	}
       else
 	{
-	  log_err ("Unknown payload! type=%d", payload);
+	  ikev2_log_unknown_payload (ikep, payload);
 	  if (ikep->flags & IKEV2_PAYLOAD_FLAG_CRITICAL)
 	    {
 	      sa->unsupported_cp = payload;
