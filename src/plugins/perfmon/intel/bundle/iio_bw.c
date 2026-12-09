@@ -152,7 +152,10 @@ init_intel_uncore_iio_bw (vlib_main_t *vm, struct perfmon_bundle *b)
 	continue;
 
       if (d->device_class != PCI_CLASS_NETWORK_ETHERNET)
-	continue;
+	{
+	  vlib_pci_free_device_info (d);
+	  continue;
+	}
 
       s = format (
 	s, "%-10U%-5U%-13U%04x:%04x   %-14U%-16s%v\n", format_stack_socket, p,
