@@ -3,6 +3,7 @@
  */
 
 #include <echo/echo.h>
+#include <vnet/ip/config_types.h>
 
 typedef struct
 {
@@ -27,16 +28,52 @@ static clib_config_field_t udp_echo_config_fields[] = CLIB_CONFIG_FIELDS (
 
 typedef struct
 {
+  ip_prefix_t peer;
+  u32 send_id, recv_id, alg;
+  u8 *secret, *secret_hex;
+  u8 exclude_options;
+} tcp_echo_config_ao_key_t;
+
+typedef struct
+{
   u32 fifo_size;
   u16 port;
+  tcp_echo_config_ao_key_t *ao_keys;
 } tcp_echo_config_t;
+
+static clib_config_field_t tcp_echo_config_ao_key_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("peer", tcp_echo_config_ao_key_t, peer, vnet_config_type_ip_prefix,
+		     .help = "the key is for the peers of the prefix, all if absent"),
+  CLIB_CONFIG_VALUE ("send-id", tcp_echo_config_ao_key_t, send_id, clib_config_type_uint,
+		     .required = 1, .max = 255, .help = "KeyID of the segments which are sent"),
+  CLIB_CONFIG_VALUE ("recv-id", tcp_echo_config_ao_key_t, recv_id, clib_config_type_uint,
+		     .required = 1, .max = 255, .help = "KeyID of the segments which are received"),
+  CLIB_CONFIG_VALUE ("algorithm", tcp_echo_config_ao_key_t, alg, clib_config_type_enum,
+		     .required = 1,
+		     .choices =
+		       (clib_config_choice_t[]) {
+			 { "hmac-sha-1-96", TRANSPORT_AO_ALG_HMAC_SHA1_96 },
+			 { "aes-128-cmac-96", TRANSPORT_AO_ALG_AES_128_CMAC_96 },
+			 {},
+		       },
+		     .help = "MAC algorithm, RFC 5926"),
+  CLIB_CONFIG_VALUE ("secret", tcp_echo_config_ao_key_t, secret, clib_config_type_string,
+		     .help = "the key, secret or secret-hex is needed"),
+  CLIB_CONFIG_VALUE ("secret-hex", tcp_echo_config_ao_key_t, secret_hex, clib_config_type_hex,
+		     .help = "the key, as hex digits"),
+  CLIB_CONFIG_VALUE ("exclude-options", tcp_echo_config_ao_key_t, exclude_options,
+		     clib_config_type_bool,
+		     .help = "the MAC does not cover the TCP options other than TCP-AO"));
 
 static clib_config_field_t tcp_echo_config_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("port", tcp_echo_config_t, port, clib_config_type_uint, .min = 1,
 		     .help = "TCP port to listen on"),
   CLIB_CONFIG_VALUE ("fifo-size", tcp_echo_config_t, fifo_size, clib_config_type_size, .def = "64K",
 		     .min = 4 << 10, .max = 1 << 30,
-		     .help = "size of the rx and tx fifo of each session"));
+		     .help = "size of the rx and tx fifo of each session"),
+  CLIB_CONFIG_LIST_OF_SECTIONS ("ao-keys", tcp_echo_config_t, ao_keys, tcp_echo_config_ao_key_t,
+				tcp_echo_config_ao_key_fields,
+				.help = "TCP-AO keys of the sessions, RFC 5925"));
 
 typedef struct
 {
@@ -49,6 +86,40 @@ static clib_config_field_t echo_config_fields[] = CLIB_CONFIG_FIELDS (
 		       .help = "UDP echo, swaps the addresses and ports of received packets"),
   CLIB_CONFIG_SECTION ("tcp", echo_config_t, tcp, tcp_echo_config_fields,
 		       .help = "TCP echo server, sends back the bytestream of each session"));
+
+static clib_error_t *
+tcp_echo_config_enable (vlib_main_t *vm, tcp_echo_config_t *c)
+{
+  transport_ao_key_t *ao_keys = 0, *key;
+  tcp_echo_config_ao_key_t *k;
+  clib_error_t *err = 0;
+
+  vec_foreach (k, c->ao_keys)
+    {
+      u8 *secret = k->secret ? k->secret : k->secret_hex;
+      u32 i = k - c->ao_keys;
+
+      if ((k->secret == 0) == (k->secret_hex == 0))
+	{
+	  err = clib_error_return (0, "TCP-AO key %u: one of secret and secret-hex is needed", i);
+	  goto done;
+	}
+
+      vec_add2 (ao_keys, key, 1);
+      /* an absent peer is a prefix of length 0, it has all peers */
+      err = tcp_echo_ao_key_init (key, &k->peer, k->send_id, k->recv_id, k->alg, secret,
+				  k->exclude_options);
+      if (err)
+	goto done;
+    }
+
+  err = tcp_echo_enable (vm, c->port, c->fifo_size, ao_keys);
+
+done:
+  vec_zero (ao_keys);
+  vec_free (ao_keys);
+  return err;
+}
 
 static clib_error_t *
 echo_config_apply (vlib_main_t *vm, void *data)
@@ -66,7 +137,7 @@ echo_config_apply (vlib_main_t *vm, void *data)
     }
 
   if (c->tcp.port)
-    return tcp_echo_enable (vm, c->tcp.port, c->tcp.fifo_size);
+    return tcp_echo_config_enable (vm, &c->tcp);
 
   return 0;
 }
