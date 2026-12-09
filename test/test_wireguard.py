@@ -42,7 +42,7 @@ from vpp_l2 import VppBridgeDomain, VppBridgeDomainPort
 from vpp_vxlan_tunnel import VppVxlanTunnel
 from vpp_object import VppObject
 from vpp_papi import VppEnum
-from asfframework import tag_run_solo, tag_fixme_vpp_debug
+from asfframework import tag_run_solo, tag_fixme_vpp_debug, tag_extended
 from framework import VppTestCase
 from re import compile
 import unittest
@@ -2811,7 +2811,7 @@ class TestWg(VppTestCase):
 
 @tag_fixme_vpp_debug
 # TODO: Temporarily remove due to non-related test failures in CI
-@unittest.skipUnless(config.extended, "part of extended tests")
+@tag_extended
 class WireguardHandoffTests(TestWg):
     """Wireguard Tests in multi worker setup"""
 

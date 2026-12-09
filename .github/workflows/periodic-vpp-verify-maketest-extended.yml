@@ -62,7 +62,7 @@ jobs:
       MAKE_TEST_OS: 'ubuntu-26.04'
       VPPAPIGEN_TEST_OS: 'ubuntu-26.04'
       TEST_JOBS: 4
-      TEST_RETRIES: 3
+      TEST_RETRIES: 0
       SHM_SIZE: '2048M'
       TUI_LINE: "*******************************************************************"
 
@@ -148,7 +148,7 @@ jobs:
         uses: fdio/vpp/.github/actions/vpp-make-test@79d9bb725f9e4deffebe0171b0ad48f8bb20df99
         timeout-minutes: 180
         env:
-          EXTENDED_TESTS: '1'
+          EXTENDED_TESTS: 'only'
         with:
           LOG_DIR: ${{ env.LOG_DIR }}
           WORKSPACE: ${{ env.WORKSPACE }}

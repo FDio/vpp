@@ -32,6 +32,7 @@ from asfframework import (
     get_test_description,
     get_failed_testcase_linkname,
     get_testcase_dirname,
+    is_extended_test,
 )
 from framework import VppTestCase
 from test_result_code import TestResultCode
@@ -1051,8 +1052,9 @@ def list_filtered_tests(config):
     skip_filters = [t for t in skip_filters if t != (None, None, None)]
 
     universe = _CollectAllCallback()
+    predicate = is_extended_test if config.extended_only else None
     for d in config.test_src_dir:
-        discover_tests(d, universe)
+        discover_tests(d, universe, predicate=predicate)
     all_tests = universe.tests
 
     combined = FilterByTestOption(filters, skip_filters)
@@ -1433,9 +1435,10 @@ if __name__ == "__main__":
     filter_cb = FilterByTestOption(filters, skip_filters)
 
     cb = SplitToSuitesCallback(filter_cb)
+    predicate = is_extended_test if config.extended_only else None
     for d in config.test_src_dir:
         print("Adding tests from directory tree %s" % d)
-        discover_tests(d, cb)
+        discover_tests(d, cb, predicate=predicate)
 
     # suites are not hashable, need to use list
     suites = []
@@ -1474,7 +1477,9 @@ if __name__ == "__main__":
         print("No tests matched the specified filter, exiting with failure.")
         sys.exit(1)
 
-    if not config.extended:
+    if config.extended_only:
+        print("Running only extended tests")
+    elif not config.extended:
         print("Not running extended tests (some tests will be skipped)")
 
     attempts = config.retries + 1

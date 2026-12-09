@@ -39,6 +39,7 @@ from bfd import (
 )
 from framework import VppTestCase
 from asfframework import (
+    tag_extended,
     tag_fixme_vpp_workers,
     tag_run_solo,
     VppTestRunner,
@@ -1475,7 +1476,7 @@ class BFD4TestCase(BFD4TestBase):
         self.assertNotIn("P", p.sprintf("%BFD.flags%"), "Poll bit set in BFD packet")
 
     # returning inconsistent results requiring retries in per-patch tests
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     def test_poll_response(self):
         """test correct response to control frame with poll bit set"""
         bfd_session_up(self)
@@ -2851,7 +2852,7 @@ class BFDFIBTestCase(VppTestCase):
             self.assertEqual(captured[IPv6].dst, packet[IPv6].dst)
 
 
-@unittest.skipUnless(config.extended, "part of extended tests")
+@tag_extended
 class BFDTunTestCase(VppTestCase):
     """BFD over GRE tunnel"""
 
