@@ -402,6 +402,8 @@ typedef struct
 
   /* local private key */
   EVP_PKEY *pkey;
+  /* DER of the local certificate, sent with signatures */
+  u8 *local_cert;
 
   /* pool of IKEv2 Security Associations created in initiator mode */
   ikev2_sa_t *sais;
@@ -512,6 +514,7 @@ u8 *ikev2_calc_digital_sign (EVP_PKEY *pkey, u8 peer_hashes, u8 *data);
 u8 *ikev2_calc_sign (EVP_PKEY * pkey, u8 * data);
 EVP_PKEY *ikev2_load_cert_file (u8 * file);
 EVP_PKEY *ikev2_load_key_file (u8 * file);
+u8 *ikev2_load_cert_der (u8 *file);
 void ikev2_crypto_init (ikev2_main_t * km);
 
 /* ikev2_payload.c */
@@ -540,6 +543,7 @@ void ikev2_payload_add_nonce (ikev2_payload_chain_t * c, u8 * nonce);
 void ikev2_payload_add_id (ikev2_payload_chain_t * c, ikev2_id_t * id,
 			   u8 type);
 void ikev2_payload_add_auth (ikev2_payload_chain_t * c, ikev2_auth_t * auth);
+void ikev2_payload_add_cert (ikev2_payload_chain_t *c, u8 *cert);
 void ikev2_payload_add_ts (ikev2_payload_chain_t * c, ikev2_ts_t * ts,
 			   u8 type);
 void ikev2_payload_add_delete (ikev2_payload_chain_t * c, ikev2_delete_t * d);

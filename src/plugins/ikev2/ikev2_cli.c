@@ -821,6 +821,23 @@ VLIB_CLI_COMMAND (set_ikev2_local_key_command, static) = {
 };
 
 static clib_error_t *
+set_ikev2_local_cert_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  u8 *file = format (0, "%v%c", cli_get (ctx, "file")->str, 0);
+  clib_error_t *err = ikev2_set_local_cert (vm, file);
+
+  vec_free (file);
+  return err;
+}
+
+VLIB_CLI_COMMAND (set_ikev2_local_cert_command, static) = {
+  .path = "set ikev2 local cert",
+  .short_help = "Set the local certificate, sent with signatures",
+  .args = CLI_ARGS (CLI_VALUE ("file", cli_type_file, .help = "PEM certificate file")),
+  .handler = set_ikev2_local_cert_command_fn,
+};
+
+static clib_error_t *
 ikev2_initiate_sa_init_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   return ikev2_initiate_sa_init (vm, cli_get (ctx, "profile")->str);
