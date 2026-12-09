@@ -68,6 +68,13 @@ oct_crypto_key_change_handler (vnet_crypto_ctx_t *ctx, vnet_crypto_key_change_ar
 
   ASSERT (args->action == VNET_CRYPTO_KEY_DATA_ADD);
 
+  /* for a combined algorithm, wait until both keys have been before issuing
+   * oct_crypto_session_init */
+  if (ctx->cipher_key_sz == 0 ||
+      (crypto_main.algs[ctx->alg].alg_type == VNET_CRYPTO_ALG_T_COMBINED &&
+	ctx->auth_key_sz == 0))
+    return;
+
   if (ckey->enc_ctx || (e = oct_crypto_ctx_engine (ctx)) == 0)
     return;
 
