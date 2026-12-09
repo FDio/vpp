@@ -3644,6 +3644,43 @@ class TestResponderPsk(TemplateResponder, Ikev2Params):
         self.config_params()
 
 
+class TestResponderDelChild(TestResponderPsk):
+    """VPP, the responder of the IKE SA, deletes the Child SA with the SPI
+    it expects on its inbound SA, RFC 7296 section 3.11"""
+
+    vpp_worker_count = 0
+
+    def test_responder(self):
+        super().test_responder()
+        c = self.sa.child_sas[0]
+        self.pg0.enable_capture()
+        self.pg_start()
+        self.vapi.ikev2_initiate_del_child_sa(ispi=int.from_bytes(c.ispi, "little"))
+        ih = self.get_ike_header(self.pg0.get_capture(1)[0])
+        self.assertEqual(ih.exch_type, 37)  # INFORMATIONAL
+        self.assertNotIn("Response", ih.flags)
+        delete = ikev2.IKEv2_payload_Delete(self.sa.hmac_and_decrypt(ih))
+        self.assertEqual(delete.proto, 3)  # ESP
+        self.assertEqual(delete.SPIs, c.rspi)
+        header = ikev2.IKEv2(
+            init_SPI=self.sa.ispi,
+            resp_SPI=self.sa.rspi,
+            flags="Initiator+Response",
+            exch_type="INFORMATIONAL",
+            id=ih.id,
+            next_payload="Encrypted",
+        )
+        delete = ikev2.IKEv2_payload_Delete(
+            proto="ESP", SPIsize=4, SPInum=1, SPIs=c.ispi
+        )
+        resp = self.encrypt_ike_msg(header, delete, "Delete")
+        packet = self.create_packet(
+            self.pg0, resp, self.sa.sport, self.sa.dport, self.sa.natt, self.ip6
+        )
+        self.send_and_assert_no_replies(self.pg0, packet)
+        self.assertEqual(len(self.vapi.ipsec_sa_dump()), 0)
+
+
 class TestResponderFragmentedAuth(TestResponderPsk):
     """An IKE_AUTH request that comes in IP fragments is reassembled into a
     chain of buffers, and answered."""
