@@ -2,6 +2,7 @@
  * Copyright (c) 2024-2026 Cisco Systems, Inc.
  */
 
+#include <openssl/cmac.h>
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
 #include <openssl/rand.h>
@@ -28,6 +29,11 @@ typedef struct
 {
   HMAC_CTX *hmac_ctx;
 } openssl_hmac_key_data_t;
+
+typedef struct
+{
+  CMAC_CTX *cmac_ctx;
+} openssl_cmac_key_data_t;
 
 #define foreach_openssl_aes_evp_op                                                                 \
   _ (cbc, DES_CBC, EVP_des_cbc, 0, 0)                                                              \
@@ -756,6 +762,61 @@ openssl_ops_hmac (vnet_crypto_op_t *ops[], vnet_crypto_op_chunk_t *chunks, u32 n
   return n_ops - n_fail;
 }
 
+static_always_inline u32
+openssl_ops_cmac (vnet_crypto_op_t *ops[], vnet_crypto_op_chunk_t *chunks, u32 n_ops,
+		  clib_thread_index_t thread_index)
+{
+  u8 buffer[16];
+  u32 n_fail = 0;
+
+  for (u32 i = 0; i < n_ops; i++)
+    {
+      vnet_crypto_op_t *op = ops[i];
+      openssl_cmac_key_data_t *kd =
+	chunks ?
+	  (openssl_cmac_key_data_t *) vnet_crypto_get_chained_key_data_for_thread (op->ctx,
+										   thread_index) :
+	  (openssl_cmac_key_data_t *) vnet_crypto_get_simple_key_data_for_thread (op->ctx,
+										  thread_index);
+      CMAC_CTX *ctx = kd->cmac_ctx;
+      u32 sz = op->auth_len ? op->auth_len : sizeof (buffer);
+      size_t out_len = 0;
+
+      /* a context without a key, or a key OpenSSL refused */
+      if (ctx == 0 || CMAC_Init (ctx, 0, 0, 0, 0) != 1)
+	{
+	  op->status = VNET_CRYPTO_OP_STATUS_FAIL_ENGINE_ERR;
+	  n_fail++;
+	  continue;
+	}
+
+      if (op->flags & VNET_CRYPTO_OP_FLAG_CHAINED_BUFFERS)
+	{
+	  vnet_crypto_op_chunk_t *chp = chunks + op->auth_chunk_index;
+
+	  for (u32 j = 0; j < op->auth_n_chunks; j++, chp++)
+	    CMAC_Update (ctx, chp->src, chp->len);
+	}
+      else
+	CMAC_Update (ctx, op->auth_src, op->auth_src_len);
+      CMAC_Final (ctx, buffer, &out_len);
+
+      if (op->flags & VNET_CRYPTO_OP_FLAG_HMAC_CHECK)
+	{
+	  if (memcmp (op->auth, buffer, sz) != 0)
+	    {
+	      n_fail++;
+	      op->status = VNET_CRYPTO_OP_STATUS_FAIL_BAD_HMAC;
+	      continue;
+	    }
+	}
+      else
+	clib_memcpy_fast (op->auth, buffer, sz);
+      op->status = VNET_CRYPTO_OP_STATUS_COMPLETED;
+    }
+  return n_ops - n_fail;
+}
+
 static_always_inline void
 openssl_ctx_cipher_add (const u8 *key_bytes, u8 *key_data, const EVP_CIPHER *cipher, int is_gcm)
 {
@@ -1023,6 +1084,25 @@ openssl_ctx_del_hmac_key_data (vnet_crypto_ctx_t *ctx, u8 *key_data, void *arg _
   openssl_ctx_hmac_del (ctx, key_data);
 }
 
+static void
+openssl_ctx_add_cmac_key_data (vnet_crypto_ctx_t *ctx, u8 *key_data)
+{
+  openssl_cmac_key_data_t *kd = (openssl_cmac_key_data_t *) key_data;
+
+  if (kd->cmac_ctx == 0)
+    kd->cmac_ctx = CMAC_CTX_new ();
+  CMAC_Init (kd->cmac_ctx, vnet_crypto_get_auth_key (ctx), ctx->auth_key_sz, EVP_aes_128_cbc (), 0);
+}
+
+static void
+openssl_ctx_del_cmac_key_data (u8 *key_data)
+{
+  openssl_cmac_key_data_t *kd = (openssl_cmac_key_data_t *) key_data;
+
+  CMAC_CTX_free (kd->cmac_ctx);
+  kd->cmac_ctx = 0;
+}
+
 static vnet_crypto_key_data_t
 openssl_ctx_get_change_data (vnet_crypto_key_change_args_t *args)
 {
@@ -1074,6 +1154,31 @@ openssl_ctx_change_hmac_group (vnet_crypto_ctx_t *ctx, vnet_crypto_key_change_ar
     openssl_ctx_add_hmac_key_data (ctx, key_data, 0);
   else
     openssl_ctx_del_hmac_key_data (ctx, key_data, 0);
+}
+
+static void
+openssl_ctx_change_cmac_group (vnet_crypto_ctx_t *ctx, vnet_crypto_key_change_args_t *args)
+{
+  u8 *key_data = openssl_ctx_get_change_data (args);
+
+  if (args->action == VNET_CRYPTO_KEY_DATA_ADD || args->action == VNET_CRYPTO_THREAD_KEY_DATA_ADD)
+    openssl_ctx_add_cmac_key_data (ctx, key_data);
+  else
+    openssl_ctx_del_cmac_key_data (key_data);
+}
+
+static u32
+openssl_ops_aes_128_cmac (vnet_crypto_op_t *ops[], vnet_crypto_op_chunk_t *chunks __clib_unused,
+			  u32 n_ops, clib_thread_index_t thread_index)
+{
+  return openssl_ops_cmac (ops, 0, n_ops, thread_index);
+}
+
+static u32
+openssl_ops_chained_aes_128_cmac (vnet_crypto_op_t *ops[], vnet_crypto_op_chunk_t *chunks,
+				  u32 n_ops, clib_thread_index_t thread_index)
+{
+  return openssl_ops_cmac (ops, chunks, n_ops, thread_index);
 }
 
 #define _(m, a, b, f, l)                                                                           \
@@ -1326,6 +1431,12 @@ VNET_CRYPTO_REGISTER_ALG_GROUP (openssl_hmac_group) = {
   .key_change_fn = openssl_ctx_change_hmac_group,
 };
 
+VNET_CRYPTO_REGISTER_ALG_GROUP (openssl_cmac_group) = {
+  .max_key_data_sz = sizeof (openssl_cmac_key_data_t),
+  .key_data_per_thread = 1,
+  .key_change_fn = openssl_ctx_change_cmac_group,
+};
+
 VNET_CRYPTO_REGISTER_HASH_ALG_GROUP (openssl_hash_group) = {};
 
 #define _(m, a, b, f, l)                                                                           \
@@ -1426,6 +1537,13 @@ VNET_CRYPTO_REGISTER_ALG (openssl_hmac_sha512_icv32) = {
   .alg_id = VNET_CRYPTO_ALG_SHA2_512_ICV32,
   .simple = { .hmac_fn = openssl_ops_hmac_sha2_512_icv32, },
   .chained = { .hmac_fn = openssl_ops_hmac_chained_sha2_512_icv32, },
+};
+
+VNET_CRYPTO_REGISTER_ALG (openssl_aes_128_cmac) = {
+  .group = &openssl_cmac_group,
+  .alg_id = VNET_CRYPTO_ALG_AES_128_CMAC,
+  .simple = { .hmac_fn = openssl_ops_aes_128_cmac, },
+  .chained = { .hmac_fn = openssl_ops_chained_aes_128_cmac, },
 };
 
 #define _(a, b, d)                                                                                 \

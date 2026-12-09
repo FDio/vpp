@@ -78,3 +78,19 @@ UNITTEST_REGISTER_CRYPTO_TEST (rfc4493_ex64_mac96) = {
   .plaintext = TEST_DATA (msg),
   .digest = TEST_DATA (ex64_mac96),
 };
+
+/* OpenSSL computes the MAC of these, other engines are compared with it */
+#define _(n)                                                                                       \
+  UNITTEST_REGISTER_CRYPTO_TEST (aes_128_cmac_inc##n) = {                                          \
+    .name = "AES-128-CMAC incremental (" #n " B)",                                                 \
+    .alg = VNET_CRYPTO_ALG_AES_128_CMAC,                                                           \
+    .plaintext_incremental = n,                                                                    \
+    .key.length = 16,                                                                              \
+    .digest.length = 16,                                                                           \
+  };
+
+_ (1)
+_ (15)
+_ (17)
+_ (1023)
+#undef _
