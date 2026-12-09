@@ -8,7 +8,7 @@
 #include <vnet/ip/ip.h>
 #include <vnet/udp/udp_packet.h>
 #include <vppinfra/error.h>
-#include <udp-echo/udp_echo.h>
+#include <echo/echo.h>
 
 vlib_node_registration_t udp_echo_node;
 #define foreach_udp_echo_error                                                                     \
