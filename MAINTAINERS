@@ -838,6 +838,11 @@ I:	ospf
 M:	Damjan Marion <dmarion@0xa5.net>
 F:	src/plugins/ospf/
 
+Plugin - IS-IS
+I:	isis
+M:	Damjan Marion <dmarion@0xa5.net>
+F:	src/plugins/isis/
+
 Plugin - Unicast Reverse Path forwarding
 I:	urpf
 M:	Neale Ranns <neale.ranns@gmail.com>
