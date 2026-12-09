@@ -3,7 +3,7 @@
  */
 
 #include <vnet/vnet.h>
-#include <udp-echo/udp_echo.h>
+#include <echo/echo.h>
 
 u8 *
 format_udp_echo_trace (u8 *s, va_list *args)

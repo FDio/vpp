@@ -924,10 +924,10 @@ M:	Florin Coras <florin.coras@gmail.com>
 M:	Matus Fabian <mfabianlf@pm.me>
 F:	src/plugins/http
 
-Plugin - UDP Echo
-I:	udp-echo
+Plugin - Echo
+I:	echo
 M:	Damjan Marion <dmarion@0xa5.net>
-F:	src/plugins/udp-echo/
+F:	src/plugins/echo/
 
 Plugin - Prom
 I:	prom
