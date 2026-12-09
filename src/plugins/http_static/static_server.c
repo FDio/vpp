@@ -1582,8 +1582,7 @@ format_hss_listener (u8 *s, va_list *args)
 
   s = format (s, "listener %d, uri %U:%u, www-root %s, cache-size %U, url-handlers %d", l->l_index,
 	      format_ip46_address, &l->sep.ip, l->sep.is_ip4, clib_net_to_host_u16 (l->sep.port),
-	      l->www_root, format_memory_size, l->cache_size, l->enable_url_handlers,
-	      l->h3_alt_svc_port);
+	      l->www_root, format_memory_size, l->cache_size, l->enable_url_handlers);
 
   if (l->h3_alt_svc_port)
     s = format (s, ", h3-alt-svc-port %d", l->h3_alt_svc_port);

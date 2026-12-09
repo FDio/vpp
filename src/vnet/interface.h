@@ -521,7 +521,7 @@ typedef enum vnet_link_encap_t_
 #undef _
 } vnet_link_encap_t;
 
-format_function_t format_vnet_link_encap;
+format_function_t format_vnet_link_encap __clib_va_args ("vnet_link_encap_t");
 
 /* Layer-2 (e.g. Ethernet) interface class. */
 typedef struct _vnet_hw_interface_class

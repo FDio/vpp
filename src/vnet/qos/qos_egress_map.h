@@ -35,7 +35,7 @@ typedef struct qos_egress_map_t_
   qos_bits_t qem_output[QOS_N_SOURCES][256];
 } qos_egress_map_t;
 
-extern u8 *format_qos_egress_map (u8 * s, va_list * args);
+extern u8 *format_qos_egress_map (u8 *s, va_list *args) __clib_va_args ("qos_egress_map_t *, u32");
 
 /**
  * Add a qos-egress map to an interface. If sw_if_index = ~0

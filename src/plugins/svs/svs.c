@@ -493,7 +493,7 @@ static clib_error_t *
 svs_route_cli (vlib_main_t * vm,
 	       unformat_input_t * input, vlib_cli_command_t * cmd)
 {
-  u32 table_id, src_table_id;
+  u32 table_id, src_table_id, len;
   fib_prefix_t pfx;
   int rv;
   u8 add;
@@ -512,15 +512,15 @@ svs_route_cli (vlib_main_t * vm,
 	;
       else if (unformat (input, "src-table-id %d", &src_table_id))
 	;
-      else if (unformat (input, "%U/%d",
-			 unformat_ip4_address, &pfx.fp_addr.ip4, &pfx.fp_len))
+      else if (unformat (input, "%U/%d", unformat_ip4_address, &pfx.fp_addr.ip4, &len))
 	{
+	  pfx.fp_len = len;
 	  pfx.fp_proto = FIB_PROTOCOL_IP4;
 	  pfx_set = 1;
 	}
-      else if (unformat (input, "%U/%d",
-			 unformat_ip6_address, &pfx.fp_addr.ip6, &pfx.fp_len))
+      else if (unformat (input, "%U/%d", unformat_ip6_address, &pfx.fp_addr.ip6, &len))
 	{
+	  pfx.fp_len = len;
 	  pfx.fp_proto = FIB_PROTOCOL_IP6;
 	  pfx_set = 1;
 	}

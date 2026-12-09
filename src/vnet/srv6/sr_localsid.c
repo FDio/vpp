@@ -586,10 +586,8 @@ show_sr_localsid_command_fn (vlib_main_t * vm, unformat_input_t * input,
 			   ls->localsid_prefix_len);
 	  break;
 	case SR_BEHAVIOR_END_UN_PERF:
-	  vlib_cli_output (
-	    vm, "\tAddress: \t%U/%u\n\tBehavior: \tuN [End with uSID]",
-	    format_ip6_address, &ls->localsid, ls->localsid_prefix_len,
-	    ls->usid_len * 8);
+	  vlib_cli_output (vm, "\tAddress: \t%U/%u\n\tBehavior: \tuN [End with uSID]",
+			   format_ip6_address, &ls->localsid, ls->localsid_prefix_len);
 	  break;
 	case SR_BEHAVIOR_UA:
 	  vlib_cli_output (vm,

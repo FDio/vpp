@@ -361,8 +361,8 @@ void ethernet_register_l2_input (vlib_main_t * vm, u32 node_index);
 void ethernet_register_l3_redirect (vlib_main_t * vm, u32 node_index);
 
 /* Formats ethernet address X:X:X:X:X:X */
-__clib_export u8 *format_mac_address (u8 *s, va_list *args);
-__clib_export u8 *format_ethernet_address (u8 *s, va_list *args);
+__clib_export u8 *format_mac_address (u8 *s, va_list *args) __clib_va_args ("u8 *");
+__clib_export u8 *format_ethernet_address (u8 *s, va_list *args) __clib_va_args ("u8 *");
 u8 *format_ethernet_type (u8 *s, va_list *args) __clib_va_args ("u32");
 __clib_export u8 *format_ethernet_vlan_tci (u8 *s, va_list *va) __clib_va_args ("u32");
 u8 *format_ethernet_header (u8 *s, va_list *args) __clib_va_args ("ethernet_max_header_t *");
@@ -370,15 +370,16 @@ __clib_export u8 *format_ethernet_header_with_length (u8 *s, va_list *args)
   __clib_va_args ("ethernet_max_header_t *, u32");
 
 /* Parse ethernet address in either X:X:X:X:X:X unix or X.X.X cisco format. */
-__clib_export uword unformat_ethernet_address (unformat_input_t *input, va_list *args);
-__clib_export uword unformat_mac_address (unformat_input_t *input, va_list *args);
+__clib_export uword unformat_ethernet_address (unformat_input_t *input, va_list *args)
+  __clib_va_args ("u8 *");
+__clib_export uword unformat_mac_address (unformat_input_t *input, va_list *args)
+  __clib_va_args ("u8 *");
 
 /* Parse ethernet type as 0xXXXX or type name from ethernet/types.def.
    In either host or network byte order. */
 uword __clib_export unformat_ethernet_type_host_byte_order (unformat_input_t *input, va_list *args);
-uword
-unformat_ethernet_type_net_byte_order (unformat_input_t * input,
-				       va_list * args);
+uword unformat_ethernet_type_net_byte_order (unformat_input_t *input, va_list *args)
+  __clib_va_args ("u16 *");
 
 /* Parse ethernet header. */
 __clib_export uword unformat_ethernet_header (unformat_input_t *input, va_list *args)

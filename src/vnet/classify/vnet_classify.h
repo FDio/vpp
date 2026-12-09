@@ -593,19 +593,19 @@ __clib_export int vnet_classify_add_del_table (vnet_classify_main_t *cm, const u
 void vnet_classify_delete_table_index (vnet_classify_main_t *cm,
 				       u32 table_index, int del_chain);
 
-unformat_function_t unformat_ip4_mask;
-unformat_function_t unformat_ip6_mask;
-unformat_function_t unformat_l3_mask;
-unformat_function_t unformat_l2_mask;
-unformat_function_t unformat_classify_mask;
+unformat_function_t unformat_ip4_mask __clib_va_args ("u8 **");
+unformat_function_t unformat_ip6_mask __clib_va_args ("u8 **");
+unformat_function_t unformat_l3_mask __clib_va_args ("u8 **");
+unformat_function_t unformat_l2_mask __clib_va_args ("u8 **");
+unformat_function_t unformat_classify_mask __clib_va_args ("u8 **, u32 *, u32 *");
 unformat_function_t unformat_l2_next_index __clib_va_args ("u32 *");
 unformat_function_t unformat_ip_next_index __clib_va_args ("u32 *");
-unformat_function_t unformat_ip4_match;
-unformat_function_t unformat_ip6_match;
-__clib_export unformat_function_t unformat_l3_match;
-__clib_export unformat_function_t unformat_l4_match;
-unformat_function_t unformat_vlan_tag;
-__clib_export unformat_function_t unformat_l2_match;
+unformat_function_t unformat_ip4_match __clib_va_args ("u8 **");
+unformat_function_t unformat_ip6_match __clib_va_args ("u8 **");
+__clib_export unformat_function_t unformat_l3_match __clib_va_args ("u8 **");
+__clib_export unformat_function_t unformat_l4_match __clib_va_args ("u8 **");
+unformat_function_t unformat_vlan_tag __clib_va_args ("u8 *");
+__clib_export unformat_function_t unformat_l2_match __clib_va_args ("u8 **");
 __clib_export
   unformat_function_t unformat_classify_match __clib_va_args ("vnet_classify_main_t *, u8 **, u32");
 

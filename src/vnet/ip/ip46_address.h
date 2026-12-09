@@ -34,7 +34,8 @@ typedef CLIB_PACKED (union ip46_address_t_ {
   u64 as_u64[2];
 }) ip46_address_t;
 
-__clib_export format_function_t format_ip46_address;
+__clib_export
+  format_function_t format_ip46_address __clib_va_args ("ip46_address_t *, ip46_type_t");
 
 #define ip46_address_initializer {{{ 0 }}}
 

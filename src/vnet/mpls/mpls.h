@@ -54,10 +54,11 @@ __clib_export extern mpls_main_t mpls_main;
 
 extern clib_error_t *mpls_feature_init (vlib_main_t * vm);
 
-__clib_export format_function_t format_mpls_eos_bit;
-format_function_t format_mpls_unicast_header_net_byte_order;
-__clib_export format_function_t format_mpls_unicast_label;
-format_function_t format_mpls_header;
+__clib_export format_function_t format_mpls_eos_bit __clib_va_args ("mpls_eos_bit_t");
+format_function_t
+  format_mpls_unicast_header_net_byte_order __clib_va_args ("mpls_unicast_header_t *");
+__clib_export format_function_t format_mpls_unicast_label __clib_va_args ("mpls_label_t");
+format_function_t format_mpls_header __clib_va_args ("mpls_unicast_header_t");
 
 extern vlib_node_registration_t mpls_input_node;
 extern vlib_node_registration_t mpls_output_node;
@@ -66,7 +67,7 @@ extern vlib_node_registration_t mpls_midchain_node;
 /* Parse mpls protocol as 0xXXXX or protocol name.
    In either host or network byte order. */
 unformat_function_t unformat_mpls_label_net_byte_order __clib_va_args ("u32 *");
-__clib_export unformat_function_t unformat_mpls_unicast_label;
+__clib_export unformat_function_t unformat_mpls_unicast_label __clib_va_args ("mpls_label_t *");
 
 /* Parse mpls header. */
 unformat_function_t unformat_mpls_header __clib_va_args ("u8 **");

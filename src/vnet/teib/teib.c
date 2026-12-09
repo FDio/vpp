@@ -284,8 +284,7 @@ format_teib_entry (u8 * s, va_list * args)
   s = format (s, "[%d] ", tei);
   s = format (s, "%U:", format_vnet_sw_if_index_name,
 	      vnm, te->te_key->tk_sw_if_index);
-  s = format (s, "%U", format_ip_address,
-	      &te->te_key->tk_peer, IP46_TYPE_ANY);
+  s = format (s, "%U", format_ip_address, &te->te_key->tk_peer);
   s = format (s, " via [%d]:%U",
 	      fib_table_get_table_id (te->te_nh_fib_index, te->te_nh.fp_proto),
 	      format_fib_prefix, &te->te_nh);

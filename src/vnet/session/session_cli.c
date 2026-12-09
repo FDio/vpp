@@ -304,10 +304,10 @@ unformat_ip_port (unformat_input_t *input, va_list *args)
 {
   ip46_address_t *ip = va_arg (*args, ip46_address_t *);
   u16 *port = va_arg (*args, u16 *);
+  u32 p;
 
-  if (unformat (input, "%U:%d", unformat_ip46_address, ip, IP46_TYPE_ANY,
-		port))
-    ;
+  if (unformat (input, "%U:%d", unformat_ip46_address, ip, IP46_TYPE_ANY, &p))
+    *port = p;
   else if (unformat (input, "%U", unformat_ip46_address, ip, IP46_TYPE_ANY))
     {
       *port = 0;

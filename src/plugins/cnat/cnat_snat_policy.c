@@ -70,7 +70,7 @@ format_cnat_snat_prefix (u8 *s, va_list *args)
   if (AF_IP4 == af)
     s = format (s, "%U/%d", format_ip4_address, &kv->key[0], len);
   else
-    s = format (s, "%U/%d", format_ip6_address, &kv->key[0], len);
+    s = format (s, "%U/%d", format_ip6_address, (ip6_address_t *) &kv->key[0], len);
   s = format (s, " %s", is_src ? "src" : "dst");
   return (s);
 }

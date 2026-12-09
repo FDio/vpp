@@ -537,14 +537,12 @@ format_lldp_intfs_detail (u8 * s, vlib_main_t * vm, const lldp_main_t * lm)
 	}
 	if (n->mgmt_ip4)
 	{
-	  s = format (s, "Local Management address: %U\n", format_ip4_address, n->mgmt_ip4,
-		      vec_len (n->mgmt_ip4));
+	  s = format (s, "Local Management address: %U\n", format_ip4_address, n->mgmt_ip4);
 	}
 
 	if (n->mgmt_ip6)
 	{
-	  s = format (s, "Local Management address IPV6: %U\n", format_ip6_address, n->mgmt_ip6,
-		      vec_len (n->mgmt_ip6));
+	  s = format (s, "Local Management address IPV6: %U\n", format_ip6_address, n->mgmt_ip6);
 	}
 
 	if (n->mgmt_oid)

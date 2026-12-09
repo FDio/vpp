@@ -204,7 +204,7 @@ vnet_mpls_local_label (vlib_main_t * vm,
                        vlib_cli_command_t * cmd)
 {
   unformat_input_t _line_input, * line_input = &_line_input;
-  u32 table_id, is_del, is_ip, payload_proto;
+  u32 table_id, is_del, is_ip, payload_proto, len;
   fib_route_path_t *rpaths = NULL, rpath;
   mpls_label_t local_label;
   clib_error_t * error;
@@ -236,22 +236,18 @@ vnet_mpls_local_label (vlib_main_t * vm,
 	pfx.fp_eos = MPLS_EOS;
       else if (unformat (line_input, "non-eos"))
 	pfx.fp_eos = MPLS_NON_EOS;
-      else if (unformat (line_input, "%U/%d",
-			 unformat_ip4_address,
-			 &pfx.fp_addr.ip4,
-			 &pfx.fp_len))
-      {
+      else if (unformat (line_input, "%U/%d", unformat_ip4_address, &pfx.fp_addr.ip4, &len))
+	{
+	  pfx.fp_len = len;
 	  pfx.fp_proto = FIB_PROTOCOL_IP4;
           is_ip = 1;
-      }
-      else if (unformat (line_input, "%U/%d",
-			 unformat_ip6_address,
-			 &pfx.fp_addr.ip6,
-			 &pfx.fp_len))
-      {
+	}
+      else if (unformat (line_input, "%U/%d", unformat_ip6_address, &pfx.fp_addr.ip6, &len))
+	{
+	  pfx.fp_len = len;
 	  pfx.fp_proto = FIB_PROTOCOL_IP6;
           is_ip = 1;
-      }
+	}
       else if (unformat (line_input, "via %U",
 			 unformat_fib_route_path,
 			 &rpath, &payload_proto))

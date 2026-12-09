@@ -132,9 +132,8 @@ handle_get_mactime (hss_url_handler_args_t *args)
 	  if (!memcmp (dp->mac_address,
 		       ip_neighbor_get_mac (n), sizeof (mac_address_t)))
 	    {
-	      s = format (s, ", %sip4_address%s: %s%U%s", q, q,
-			  q, format_ip46_address,
-			  ip_neighbor_get_ip (n), IP46_TYPE_IP4, q);
+	      s = format (s, ", %sip4_address%s: %s%U%s", q, q, q, format_ip_address,
+			  ip_neighbor_get_ip (n), q);
 	      break;
 	    }
 	}

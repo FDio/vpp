@@ -1084,7 +1084,7 @@ echo_process_opts (int argc, char **argv)
 	;
       else if (unformat (a, "uri %s", &uri))
 	em->uri = format (0, "%s%c", uri, 0);
-      else if (unformat (a, "lcl %U", unformat_ip46_address, &em->lcl_ip))
+      else if (unformat (a, "lcl %U", unformat_ip46_address, &em->lcl_ip, IP46_TYPE_ANY))
 	em->lcl_ip_set = 1;
       else if (unformat (a, "nuris %u", &em->n_uris))
 	em->n_sessions = em->n_clients + em->n_uris;

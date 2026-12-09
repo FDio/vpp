@@ -760,8 +760,7 @@ show_mactime_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 	  if (!memcmp
 	      (dp->mac_address, ipn->ipn_mac.bytes, sizeof (ipn->ipn_mac)))
 	    {
-	      vlib_cli_output (vm, "%17s%U", " ", format_ip46_address,
-			       ip_neighbor_get_ip (ipn), IP46_TYPE_IP4);
+	      vlib_cli_output (vm, "%17s%U", " ", format_ip_address, ip_neighbor_get_ip (ipn));
 	    }
 	}
 

@@ -48,8 +48,9 @@ ip6_dad_autoremove_duplicate_callback (u32 sw_if_index, const ip6_address_t *add
 
   if (error)
     {
-      AUTOREMOVE_ERR ("Failed to remove duplicate address %U/%u on sw_if_index %u: %v",
-		      format_ip6_address, address, address_length, sw_if_index, error);
+      AUTOREMOVE_ERR ("Failed to remove duplicate address %U/%u on sw_if_index %u: %U",
+		      format_ip6_address, address, address_length, sw_if_index, format_clib_error,
+		      error);
       clib_error_free (error);
     }
   else

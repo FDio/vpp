@@ -38,8 +38,8 @@ lpm_32_add (lpm_t *lpm, void *addr_v, u8 pfxlen,
   hash = lpm->hash[pfxlen];
   result = hash_get (hash, key);
   if (result) /* Entry exists */
-    clib_warning("%U/%d already exists in table for domain %d",
-		 format_ip4_address, addr, pfxlen, result[0]);
+    clib_warning ("%U/%d already exists in table for domain %lu", format_ip4_address, addr, pfxlen,
+		  result[0]);
 
   /*
    * adding a new entry

@@ -60,8 +60,6 @@ extern u32 mpls_fib_table_create_and_lock(fib_source_t src);
 // extern mpls_fib_t * mpls_fib_find(u32 table_id);
 __clib_export extern u32 mpls_fib_index_from_table_id(u32 table_id);
 
-extern u8 *format_mpls_fib_table_name(u8 * s, va_list * args);
-
 extern fib_node_index_t mpls_fib_table_entry_add_from_ip_fib_entry (
     u32 table_id,
     mpls_label_t label,

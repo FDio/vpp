@@ -480,7 +480,7 @@ format_ioam_cache_entry (u8 * s, va_list * args)
   ioam_cache_main_t *cm = &ioam_cache_main;
   int rewrite_len = vec_len (e->ioam_rewrite_string);
 
-  s = format (s, "%wd: %U:%d to  %U:%d seq_no %lu\n", (e - cm->ioam_rewrite_pool),
+  s = format (s, "%wd: %U:%d to  %U:%d seq_no %u\n", (e - cm->ioam_rewrite_pool),
 	      format_ip6_address, &e->src_address, e->src_port, format_ip6_address, &e->dst_address,
 	      e->dst_port, e->seq_no);
 

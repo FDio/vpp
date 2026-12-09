@@ -218,6 +218,7 @@ vnet_ip_route_cmd (vlib_main_t * vm,
   fib_route_path_t *rpaths = NULL, rpath;
   fib_prefix_t *prefixs = NULL, pfx;
   clib_error_t *error = NULL;
+  u32 len;
   f64 count;
   int i;
 
@@ -239,15 +240,15 @@ vnet_ip_route_cmd (vlib_main_t * vm,
       else if (unformat (line_input, "count %f", &count))
 	;
 
-      else if (unformat (line_input, "%U/%d",
-			 unformat_ip4_address, &pfx.fp_addr.ip4, &pfx.fp_len))
+      else if (unformat (line_input, "%U/%d", unformat_ip4_address, &pfx.fp_addr.ip4, &len))
 	{
+	  pfx.fp_len = len;
 	  payload_proto = pfx.fp_proto = FIB_PROTOCOL_IP4;
 	  vec_add1 (prefixs, pfx);
 	}
-      else if (unformat (line_input, "%U/%d",
-			 unformat_ip6_address, &pfx.fp_addr.ip6, &pfx.fp_len))
+      else if (unformat (line_input, "%U/%d", unformat_ip6_address, &pfx.fp_addr.ip6, &len))
 	{
+	  pfx.fp_len = len;
 	  payload_proto = pfx.fp_proto = FIB_PROTOCOL_IP6;
 	  vec_add1 (prefixs, pfx);
 	}
@@ -758,7 +759,7 @@ vnet_ip_mroute_cmd (vlib_main_t * vm,
   mfib_prefix_t pfx;
   u32 fib_index;
   mfib_entry_flags_t eflags = 0;
-  u32 gcount, scount, ss, gg, incr;
+  u32 gcount, scount, ss, gg, incr, len;
   f64 timet[2];
   u32 rpf_id = MFIB_RPF_ID_NONE;
 
@@ -803,17 +804,15 @@ vnet_ip_mroute_cmd (vlib_main_t * vm,
 	  payload_proto = pfx.fp_proto = FIB_PROTOCOL_IP6;
 	  pfx.fp_len = 256;
 	}
-      else if (unformat (line_input, "%U/%d",
-			 unformat_ip4_address,
-			 &pfx.fp_grp_addr.ip4, &pfx.fp_len))
+      else if (unformat (line_input, "%U/%d", unformat_ip4_address, &pfx.fp_grp_addr.ip4, &len))
 	{
+	  pfx.fp_len = len;
 	  clib_memset (&pfx.fp_src_addr.ip4, 0, sizeof (pfx.fp_src_addr.ip4));
 	  payload_proto = pfx.fp_proto = FIB_PROTOCOL_IP4;
 	}
-      else if (unformat (line_input, "%U/%d",
-			 unformat_ip6_address,
-			 &pfx.fp_grp_addr.ip6, &pfx.fp_len))
+      else if (unformat (line_input, "%U/%d", unformat_ip6_address, &pfx.fp_grp_addr.ip6, &len))
 	{
+	  pfx.fp_len = len;
 	  clib_memset (&pfx.fp_src_addr.ip6, 0, sizeof (pfx.fp_src_addr.ip6));
 	  payload_proto = pfx.fp_proto = FIB_PROTOCOL_IP6;
 	}

@@ -90,8 +90,9 @@ __clib_export extern void ip_address_set (ip_address_t *dst, const void *src,
 					  ip_address_family_t version);
 __clib_export extern u16 ip_address_size (const ip_address_t *a);
 __clib_export extern u16 ip_version_to_size (ip_address_family_t af);
-__clib_export extern u8 *format_ip_address (u8 *s, va_list *args);
-__clib_export extern uword unformat_ip_address (unformat_input_t *input, va_list *args);
+__clib_export extern u8 *format_ip_address (u8 *s, va_list *args) __clib_va_args ("ip_address_t *");
+__clib_export extern uword unformat_ip_address (unformat_input_t *input, va_list *args)
+  __clib_va_args ("ip_address_t *");
 __clib_export extern fib_protocol_t ip_address_to_46 (const ip_address_t *addr, ip46_address_t *a);
 extern void ip_address_from_46 (const ip46_address_t * a,
 				fib_protocol_t fproto, ip_address_t * addr);
@@ -117,8 +118,9 @@ __clib_export extern void ip_address_to_fib_prefix (const ip_address_t *addr, fi
 extern void ip_address_to_prefix (const ip_address_t *addr,
 				  ip_prefix_t *prefix);
 __clib_export extern void ip_prefix_to_fib_prefix (const ip_prefix_t *ipp, fib_prefix_t *fibp);
-__clib_export extern u8 *format_ip_prefix (u8 *s, va_list *args);
-__clib_export extern uword unformat_ip_prefix (unformat_input_t *input, va_list *args);
+__clib_export extern u8 *format_ip_prefix (u8 *s, va_list *args) __clib_va_args ("ip_prefix_t *");
+__clib_export extern uword unformat_ip_prefix (unformat_input_t *input, va_list *args)
+  __clib_va_args ("ip_prefix_t *");
 
 __clib_export extern bool ip_prefix_validate (const ip_prefix_t *ip);
 __clib_export extern void ip4_address_normalize (ip4_address_t *ip4, u8 preflen);

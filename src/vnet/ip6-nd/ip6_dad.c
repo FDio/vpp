@@ -763,7 +763,8 @@ ip6_dad_delegate_ll_change (u32 iddi, const ip6_address_t *address)
   dad_err = ip6_dad_start (sw_if_index, address, 128);
   if (dad_err)
     {
-      DAD_INFO ("DAD start failed for link-local %U: %v", format_ip6_address, address, dad_err);
+      DAD_INFO ("DAD start failed for link-local %U: %U", format_ip6_address, address,
+		format_clib_error, dad_err);
       clib_error_free (dad_err);
     }
 }
@@ -789,7 +790,8 @@ ip6_dad_delegate_addr_add (u32 iddi, const ip6_address_t *address, u8 address_le
   dad_err = ip6_dad_start (sw_if_index, address, address_length);
   if (dad_err)
     {
-      DAD_INFO ("DAD start failed for %U: %v", format_ip6_address, address, dad_err);
+      DAD_INFO ("DAD start failed for %U: %U", format_ip6_address, address, format_clib_error,
+		dad_err);
       clib_error_free (dad_err);
     }
 }

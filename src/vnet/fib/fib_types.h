@@ -442,7 +442,7 @@ typedef enum fib_mpls_lsp_mode_t_
 /**
  * Format an LSP mode type
  */
-extern u8 * format_fib_mpls_lsp_mode(u8 *s, va_list *ap);
+extern u8 * format_fib_mpls_lsp_mode(u8 *s, va_list *ap) __clib_va_args ("int");
 
 /**
  * Configuration for each label value in the output-stack

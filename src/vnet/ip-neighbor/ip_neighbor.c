@@ -569,11 +569,9 @@ ip_neighbor_add (const ip_address_t * ip,
 
   if (ipn)
     {
-      IP_NEIGHBOR_DBG ("update: %U, %U",
-		       format_vnet_sw_if_index_name, vnet_get_main (),
-		       sw_if_index, format_ip_address, ip,
-		       format_ip_neighbor_flags, flags, format_mac_address_t,
-		       mac);
+      IP_NEIGHBOR_DBG ("update: %U, %U, %U, %U", format_vnet_sw_if_index_name, vnet_get_main (),
+		       sw_if_index, format_ip_address, ip, format_ip_neighbor_flags, flags,
+		       format_mac_address_t, mac);
 
       ip_neighbor_touch (ipn);
 
@@ -616,11 +614,9 @@ ip_neighbor_add (const ip_address_t * ip,
     }
   else
     {
-      IP_NEIGHBOR_INFO ("add: %U, %U",
-			format_vnet_sw_if_index_name, vnet_get_main (),
-			sw_if_index, format_ip_address, ip,
-			format_ip_neighbor_flags, flags, format_mac_address_t,
-			mac);
+      IP_NEIGHBOR_INFO ("add: %U, %U, %U, %U", format_vnet_sw_if_index_name, vnet_get_main (),
+			sw_if_index, format_ip_address, ip, format_ip_neighbor_flags, flags,
+			format_mac_address_t, mac);
 
       ipn = ip_neighbor_alloc (&key, mac, flags);
 

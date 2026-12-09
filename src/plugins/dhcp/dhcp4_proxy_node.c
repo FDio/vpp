@@ -60,8 +60,7 @@ format_dhcp_proxy_trace (u8 * s, va_list * args)
   dhcp_proxy_trace_t *t = va_arg (*args, dhcp_proxy_trace_t *);
 
   if (t->which == 0)
-    s = format (s, "DHCP proxy: sent to server %U\n",
-		format_ip4_address, &t->trace_ip4_address, t->error);
+    s = format (s, "DHCP proxy: sent to server %U\n", format_ip4_address, &t->trace_ip4_address);
   else
     s = format (s, "DHCP proxy: broadcast to client from %U\n",
 		format_ip4_address, &t->trace_ip4_address);

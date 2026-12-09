@@ -540,7 +540,6 @@ extern vlib_node_registration_t sfdp_lookup_ip4_icmp_node;
 extern vlib_node_registration_t sfdp_lookup_ip6_icmp_node;
 __clib_export extern vlib_node_registration_t sfdp_lookup_ip4_node;
 __clib_export extern vlib_node_registration_t sfdp_lookup_ip6_node;
-format_function_t format_sfdp_session;
 __clib_export
   format_function_t format_sfdp_ipv4_context_id __clib_va_args ("sfdp_session_ip4_key_t *");
 __clib_export

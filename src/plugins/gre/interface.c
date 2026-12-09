@@ -668,9 +668,9 @@ create_gre_tunnel_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	is_add = 0;
       else if (unformat (line_input, "instance %d", &instance))
 	;
-      else if (unformat (line_input, "src %U", unformat_ip46_address, &src))
+      else if (unformat (line_input, "src %U", unformat_ip46_address, &src, IP46_TYPE_ANY))
 	;
-      else if (unformat (line_input, "dst %U", unformat_ip46_address, &dst))
+      else if (unformat (line_input, "dst %U", unformat_ip46_address, &dst, IP46_TYPE_ANY))
 	;
       else if (unformat (line_input, "outer-table-id %d", &outer_table_id))
 	;

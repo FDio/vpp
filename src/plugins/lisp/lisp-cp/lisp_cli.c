@@ -1502,8 +1502,8 @@ lisp_show_petr_command_fn (vlib_main_t * vm,
         {
           ls = pool_elt_at_index(lcm->locator_set_pool, m->locator_set_index);
           loc = pool_elt_at_index (lcm->locator_pool, ls->locator_indices[0]);
-          tmp_str = format (0, "%U", format_ip_address, &loc->address);
-        }
+	  tmp_str = format (0, "%U", format_ip_address, &gid_address_ip (&loc->address));
+	}
       else
         {
           tmp_str = format (0, "N/A");

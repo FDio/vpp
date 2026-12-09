@@ -1404,8 +1404,7 @@ ip6_show_ioam_summary_cmd_fn (vlib_main_t * vm,
   if (!is_zero_ip6_address (&hm->adj))
     {
       s = format (s, "              REWRITE FLOW CONFIGS - \n");
-      s = format (s, "               Destination Address : %U\n",
-		  format_ip6_address, &hm->adj, sizeof (ip6_address_t));
+      s = format (s, "               Destination Address : %U\n", format_ip6_address, &hm->adj);
       s =
 	format (s, "                    Flow operation : %d (%s)\n",
 		hm->ioam_flag,

@@ -1041,14 +1041,15 @@ __clib_export format_function_t format_vnet_dev_hw_addr __clib_va_args ("vnet_de
 __clib_export u8 *vnet_dev_format_in_process (u8 *, vnet_dev_t *, char *, ...) __clib_format_fn (3);
 u8 *vnet_dev_styled_format_in_process (u8 *, vnet_dev_format_args_t *, vnet_dev_t *,
 				       styled_format_fn_t *, ...);
-format_function_t format_vnet_dev_info;
+format_function_t format_vnet_dev_info __clib_va_args ("vnet_dev_format_args_t *, vnet_dev_t *");
 format_function_t format_vnet_dev_value;
 format_function_t format_vnet_dev_interface_info __clib_va_args ("u32");
 format_function_t format_vnet_dev_interface_name __clib_va_args ("u32");
 __clib_export format_function_t format_vnet_dev_log __clib_va_args ("vnet_dev_t *, char *");
 format_function_t format_vnet_dev_port_caps __clib_va_args ("vnet_dev_port_caps_t *");
 format_function_t format_vnet_dev_port_flags __clib_va_args ("vnet_dev_port_flags_t *");
-format_function_t format_vnet_dev_port_info;
+format_function_t
+  format_vnet_dev_port_info __clib_va_args ("vnet_dev_format_args_t *, vnet_dev_port_t *");
 format_function_t format_vnet_dev_port_rx_offloads __clib_va_args ("vnet_dev_port_rx_offloads_t *");
 format_function_t format_vnet_dev_port_tx_offloads __clib_va_args ("vnet_dev_port_tx_offloads_t *");
 format_function_t format_vnet_dev_port_primary_intf_name __clib_va_args ("vnet_dev_port_t *");

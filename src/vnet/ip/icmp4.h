@@ -11,7 +11,6 @@ typedef struct
   u8 packet_data[64];
 } icmp_input_trace_t;
 
-format_function_t format_icmp4_input_trace;
 __clib_export void ip4_icmp_register_type (vlib_main_t *vm, icmp4_type_t type, u32 node_index);
 
 static_always_inline void

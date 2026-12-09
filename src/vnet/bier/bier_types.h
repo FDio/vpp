@@ -468,6 +468,6 @@ extern void bier_bift_id_decode(bier_bift_id_t id,
                                 bier_table_sub_domain_id_t *sd,
                                 bier_hdr_len_id_t *bsl);
 
-extern u8* format_bier_bift_id(u8 *s, va_list *ap);
+extern u8 *format_bier_bift_id (u8 *s, va_list *ap) __clib_va_args ("bier_bift_id_t");
 
 #endif /* __BIER_TYPES_H__ */

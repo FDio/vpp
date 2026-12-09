@@ -315,8 +315,8 @@ typedef walk_rc_t (*ipsec_sa_walk_cb_t) (ipsec_sa_t *sa, void *ctx);
 extern void ipsec_sa_walk (ipsec_sa_walk_cb_t cd, void *ctx);
 
 extern u8 *format_ipsec_replay_window (u8 *s, va_list *args) __clib_va_args ("u64");
-extern u8 *format_ipsec_crypto_alg (u8 *s, va_list *args);
-extern u8 *format_ipsec_integ_alg (u8 *s, va_list *args);
+extern u8 *format_ipsec_crypto_alg (u8 *s, va_list *args) __clib_va_args ("u32");
+extern u8 *format_ipsec_integ_alg (u8 *s, va_list *args) __clib_va_args ("u32");
 extern u8 *format_ipsec_sa (u8 *s, va_list *args) __clib_va_args ("u32, ipsec_format_flags_t");
 extern u8 *format_ipsec_key (u8 *s, va_list *args) __clib_va_args ("ipsec_key_t *");
 extern uword unformat_ipsec_crypto_alg (unformat_input_t *input, va_list *args)

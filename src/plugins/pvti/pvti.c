@@ -28,16 +28,14 @@ format_pvti_tx_peer_ptr (u8 *s, va_list *args)
 {
   pvti_tx_peer_t *peer = va_arg (*args, pvti_tx_peer_t *);
 
-  s = format (
-    s,
-    "[%p]%s local:%U:%d remote:%U:%d underlay_mtu:%d underlay_fib_idx:%d "
-    "pvti_idx:%d b0_max_clen:%d cseq:%d chunk_count:%d reass_chunk_count:%d",
-    peer, peer->deleted ? " DELETED" : "", format_ip46_address,
-    &peer->local_ip, IP46_TYPE_ANY, peer->local_port, format_ip46_address,
-    &peer->remote_ip, IP46_TYPE_ANY, peer->remote_port, peer->underlay_mtu,
-    peer->underlay_fib_index, peer->pvti_if_index,
-    peer->bo0_max_current_length, peer->current_tx_seq, peer->chunk_count,
-    peer->reass_chunk_count);
+  s = format (s,
+	      "[%p]%s local:%U:%d remote:%U:%d underlay_mtu:%d underlay_fib_idx:%d "
+	      "pvti_idx:%d b0_max_clen:%d cseq:%d chunk_count:%d reass_chunk_count:%d",
+	      peer, peer->deleted ? " DELETED" : "", format_ip_address, &peer->local_ip,
+	      peer->local_port, format_ip_address, &peer->remote_ip, peer->remote_port,
+	      peer->underlay_mtu, peer->underlay_fib_index, peer->pvti_if_index,
+	      peer->bo0_max_current_length, peer->current_tx_seq, peer->chunk_count,
+	      peer->reass_chunk_count);
 
   return (s);
 }
@@ -48,10 +46,8 @@ format_pvti_rx_peer_ptr (u8 *s, va_list *args)
   pvti_rx_peer_t *peer = va_arg (*args, pvti_rx_peer_t *);
 
   s = format (s, "[%p]%s local:%U:%d remote:%U:%d pvti_idx:%d", peer,
-	      peer->deleted ? " DELETED" : "", format_ip46_address,
-	      &peer->local_ip, IP46_TYPE_ANY, peer->local_port,
-	      format_ip46_address, &peer->remote_ip, IP46_TYPE_ANY,
-	      peer->remote_port, peer->pvti_if_index);
+	      peer->deleted ? " DELETED" : "", format_ip_address, &peer->local_ip, peer->local_port,
+	      format_ip_address, &peer->remote_ip, peer->remote_port, peer->pvti_if_index);
 
   return (s);
 }

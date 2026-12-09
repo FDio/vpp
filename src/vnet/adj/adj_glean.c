@@ -498,7 +498,7 @@ format_adj_glean (u8* s, va_list *ap)
                adj_proto_to_46(adj->ia_nh_proto),
                adj->sub_type.glean.rx_pfx.fp_len,
                format_vnet_rewrite,
-               &adj->rewrite_header, sizeof (adj->rewrite_data), 0);
+               &adj->rewrite_header, (u32) sizeof (adj->rewrite_data), 0);
 
     return (s);
 }

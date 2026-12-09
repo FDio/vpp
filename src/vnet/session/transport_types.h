@@ -215,7 +215,7 @@ transport_fmt_req_is_explicit (transport_fmt_req_t fmt)
     return !!(fmt.as_u32 & ~TRANSPORT_FMT_REQ_LEVEL_MASK);
 }
 
-__clib_export u8 *format_transport_proto (u8 *s, va_list *args);
+__clib_export u8 *format_transport_proto (u8 *s, va_list *args) __clib_va_args ("u32");
 u8 *format_transport_proto_short (u8 *s, va_list *args) __clib_va_args ("u32");
 u8 *format_transport_flags (u8 *s, va_list *args) __clib_va_args ("u32");
 u8 *format_transport_connection (u8 *s, va_list *args) __clib_va_args ("u32, u32, u32, u32");
@@ -223,7 +223,8 @@ u8 *format_transport_listen_connection (u8 *s, va_list *args) __clib_va_args ("u
 u8 *format_transport_half_open_connection (u8 *s, va_list *args)
   __clib_va_args ("u32, u32, u32, u32");
 
-__clib_export uword unformat_transport_proto (unformat_input_t *input, va_list *args);
+__clib_export uword unformat_transport_proto (unformat_input_t *input, va_list *args)
+  __clib_va_args ("u32 *");
 u8 *format_transport_protos (u8 *s, va_list *args) __clib_va_args ("");
 u8 *format_transport_state (u8 *s, va_list *args) __clib_va_args ("");
 

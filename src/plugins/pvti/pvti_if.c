@@ -23,13 +23,11 @@ format_pvti_if (u8 *s, va_list *args)
   index_t pvtii = va_arg (*args, u32);
   pvti_if_t *pvti_if = pvti_if_get (pvtii);
 
-  s = format (
-    s, "[%d] %U local:%U:%d remote:%U:%d underlay_mtu:%d underlay_fib_idx:%d",
-    pvtii, format_vnet_sw_if_index_name, vnet_get_main (),
-    pvti_if->sw_if_index, format_ip46_address, &pvti_if->local_ip,
-    IP46_TYPE_ANY, pvti_if->local_port, format_ip46_address,
-    &pvti_if->remote_ip, IP46_TYPE_ANY, pvti_if->remote_port,
-    pvti_if->underlay_mtu, pvti_if->underlay_fib_index);
+  s =
+    format (s, "[%d] %U local:%U:%d remote:%U:%d underlay_mtu:%d underlay_fib_idx:%d", pvtii,
+	    format_vnet_sw_if_index_name, vnet_get_main (), pvti_if->sw_if_index, format_ip_address,
+	    &pvti_if->local_ip, pvti_if->local_port, format_ip_address, &pvti_if->remote_ip,
+	    pvti_if->remote_port, pvti_if->underlay_mtu, pvti_if->underlay_fib_index);
 
   return (s);
 }

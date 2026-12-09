@@ -207,9 +207,9 @@ __clib_export extern u8 * format_mfib_prefix(u8 * s, va_list * args) __clib_va_a
 __clib_export extern u8 *format_mfib_entry_flags(u8 * s, va_list * args) __clib_va_args ("mfib_entry_flags_t");
 __clib_export extern u8 *format_mfib_itf_flags(u8 * s, va_list * args) __clib_va_args ("mfib_itf_flags_t");
 __clib_export extern uword unformat_mfib_itf_flags(unformat_input_t * input,
-                                     va_list * args);
+                                     va_list * args) __clib_va_args ("mfib_itf_flags_t *");
 __clib_export extern uword unformat_mfib_entry_flags(unformat_input_t * input,
-                                       va_list * args);
+                                       va_list * args) __clib_va_args ("mfib_entry_flags_t *");
 /**
  * \brief Compare two prefixes for covering relationship
  *

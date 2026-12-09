@@ -435,8 +435,8 @@ lisp_show_ndp_entries_command_fn (vlib_main_t * vm,
 
     vec_foreach (e, entries)
       {
-        vlib_cli_output (vm, "\t%U -> %U", format_ip6_address, &e->ip6,
-                         format_mac_address, e->mac);
+	vlib_cli_output (vm, "\t%U -> %U", format_ip6_address, (ip6_address_t *) e->ip6,
+			 format_mac_address, e->mac);
       }
     vec_free (entries);
   }));
@@ -2015,8 +2015,8 @@ lisp_show_petr_command_fn (vlib_main_t * vm,
         {
           ls = pool_elt_at_index(lcm->locator_set_pool, m->locator_set_index);
           loc = pool_elt_at_index (lcm->locator_pool, ls->locator_indices[0]);
-          tmp_str = format (0, "%U", format_ip_address, &loc->address);
-        }
+	  tmp_str = format (0, "%U", format_ip_address, &gid_address_ip (&loc->address));
+	}
       else
         {
           tmp_str = format (0, "N/A");

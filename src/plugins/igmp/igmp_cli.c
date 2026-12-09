@@ -92,11 +92,10 @@ igmp_listen_command_fn (vlib_main_t * vm, unformat_input_t * input,
 	if (unformat
 	    (line_input, "int %U", unformat_vnet_sw_interface, vnm,
 	     &sw_if_index));
-      else
-	if (unformat (line_input, "saddr %U", unformat_ip46_address, &saddr))
+      else if (unformat (line_input, "saddr %U", unformat_ip46_address, &saddr, IP46_TYPE_ANY))
 	vec_add1 (saddrs, saddr);
-      else
-	if (unformat (line_input, "gaddr %U", unformat_ip46_address, &gaddr));
+      else if (unformat (line_input, "gaddr %U", unformat_ip46_address, &gaddr, IP46_TYPE_ANY))
+	;
       else
 	{
 	  error =

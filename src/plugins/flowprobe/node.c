@@ -74,8 +74,7 @@ format_flowprobe_trace (u8 * s, va_list * args)
 	      t->timestamp, t->buffer_size);
 
   if (t->which == FLOW_VARIANT_L2)
-    s = format (s, "\n%U -> %U", format_white_space, indent,
-		format_ethernet_address, &t->src_mac,
+    s = format (s, "\n%U%U -> %U", format_white_space, indent, format_ethernet_address, &t->src_mac,
 		format_ethernet_address, &t->dst_mac);
 
   if (t->protocol > 0

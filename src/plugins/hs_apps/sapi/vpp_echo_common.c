@@ -460,10 +460,11 @@ uword
 unformat_ip46_address (unformat_input_t * input, va_list * args)
 {
   ip46_address_t *ip = va_arg (*args, ip46_address_t *);
+  ip46_type_t type = va_arg (*args, ip46_type_t);
 
-  if (unformat (input, "%U", unformat_ip4_address, &ip->ip4))
+  if (type != IP46_TYPE_IP6 && unformat (input, "%U", unformat_ip4_address, &ip->ip4))
     ;
-  else if (unformat (input, "%U", unformat_ip6_address, &ip->ip6))
+  else if (type != IP46_TYPE_IP4 && unformat (input, "%U", unformat_ip6_address, &ip->ip6))
     ;
   else
     return 0;
