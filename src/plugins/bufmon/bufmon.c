@@ -279,7 +279,7 @@ show_buffer_traces (vlib_main_t *vm, unformat_input_t *input,
       return 0;
     }
 
-  vlib_cli_output (vm, "%U\n\n", format_vlib_buffer_pool_all, vm);
+  vlib_cli_output (vm, "%U\n\n", format_vlib_buffer_pool_all, vm, 0);
   vlib_cli_output (vm, "%30s%20s%20s%20s%20s%20s", "Node", "Allocated",
 		   "Freed", "In", "Out", "Buffered");
   vec_foreach (ptd, bm->ptd)
@@ -293,9 +293,9 @@ show_buffer_traces (vlib_main_t *vm, unformat_input_t *input,
 	    continue; /* skip nodes w/o activity */
 	  if (0 == buffered && !verbose)
 	    continue; /* if not verbose, skip nodes w/o buffered buffers */
-	  vlib_cli_output (vm, "%30U%20lu%20lu%20lu%20lu%20ld",
-			   format_vlib_node_name, vm, pnd - ptd->pnd,
-			   pnd->alloc, pnd->free, pnd->in, pnd->out, buffered);
+	  vlib_cli_output (vm, "%30U%20lu%20lu%20lu%20lu%20ld", format_vlib_node_name, vm,
+			   (u32) (pnd - ptd->pnd), pnd->alloc, pnd->free, pnd->in, pnd->out,
+			   buffered);
 	}
     }
 

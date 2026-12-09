@@ -32,7 +32,7 @@ format_virtio_log_name (u8 * s, va_list * args)
 {
   virtio_if_t *vif = va_arg (*args, virtio_if_t *);
 
-  s = format (s, "%U", format_vlib_pci_addr, &vif->pci_addr);
+  s = format (s, "%U", format_vlib_pci_addr, (vlib_pci_addr_t *) &vif->pci_addr);
 
   return s;
 }

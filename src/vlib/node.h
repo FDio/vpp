@@ -222,7 +222,7 @@ static __clib_unused vlib_node_registration_t __clib_unused_##x
   }                                                                                                \
   uword CLIB_MARCH_SFX (node##_fn)
 
-unformat_function_t unformat_vlib_node_variant;
+unformat_function_t unformat_vlib_node_variant __clib_va_args ("u32 *");
 
 typedef struct
 {

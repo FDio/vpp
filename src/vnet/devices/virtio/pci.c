@@ -1563,9 +1563,8 @@ virtio_pci_create_if (vlib_main_t * vm, virtio_pci_create_if_args_t * args)
 	args->rv = VNET_API_ERROR_ADDRESS_IN_USE;
 	args->error =
 	  clib_error_return (error, "PCI address in use");
-	  vlib_log (VLIB_LOG_LEVEL_ERR, vim->log_default, "%U: %s",
-                format_vlib_pci_addr, &args->addr,
-                " PCI address in use");
+	vlib_log (VLIB_LOG_LEVEL_ERR, vim->log_default, "%U: %s", format_vlib_pci_addr,
+		  (vlib_pci_addr_t *) &args->addr, " PCI address in use");
 	return;
       }
   }
@@ -1605,12 +1604,10 @@ virtio_pci_create_if (vlib_main_t * vm, virtio_pci_create_if_args_t * args)
 				     virtio_pci_device_ids, &h)))
     {
       args->rv = VNET_API_ERROR_INVALID_INTERFACE;
-      args->error =
-	clib_error_return (error, "pci-addr %U", format_vlib_pci_addr,
-			   &vif->pci_addr);
-      vlib_log (VLIB_LOG_LEVEL_ERR, vim->log_default, "%U: %s",
-		format_vlib_pci_addr, &vif->pci_addr,
-		"error encountered on pci device open");
+      args->error = clib_error_return (error, "pci-addr %U", format_vlib_pci_addr,
+				       (vlib_pci_addr_t *) &vif->pci_addr);
+      vlib_log (VLIB_LOG_LEVEL_ERR, vim->log_default, "%U: %s", format_vlib_pci_addr,
+		(vlib_pci_addr_t *) &vif->pci_addr, "error encountered on pci device open");
       pool_put (vim->interfaces, vif);
       return;
     }

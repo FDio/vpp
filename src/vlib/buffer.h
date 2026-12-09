@@ -514,7 +514,7 @@ typedef struct
 
 clib_error_t *vlib_buffer_main_init (struct vlib_main_t *vm);
 
-format_function_t format_vlib_buffer_pool_all;
+format_function_t format_vlib_buffer_pool_all __clib_va_args ("vlib_main_t *, int");
 
 int vlib_buffer_set_alloc_free_callback (
   struct vlib_main_t *vm, vlib_buffer_alloc_free_callback_t *alloc_callback_fn,

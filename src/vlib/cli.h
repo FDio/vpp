@@ -193,8 +193,9 @@ int vlib_cli_input (struct vlib_main_t *vm, unformat_input_t *input,
 clib_error_t *vlib_cli_register (struct vlib_main_t *vm, vlib_cli_command_t *c);
 clib_error_t *vlib_cli_register_parse_rule (struct vlib_main_t *vm, vlib_cli_parse_rule_t *c);
 
-unformat_function_t unformat_vlib_cli_line;
-uword unformat_vlib_cli_sub_input (unformat_input_t *i, va_list *args);
+unformat_function_t unformat_vlib_cli_line __clib_va_args ("unformat_input_t *");
+uword unformat_vlib_cli_sub_input (unformat_input_t *i, va_list *args)
+  __clib_va_args ("unformat_input_t *");
 
 /* Return an vector of strings consisting of possible auto-completions
  * for a given input string */

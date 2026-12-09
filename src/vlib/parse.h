@@ -174,8 +174,6 @@ typedef struct
 vlib_parse_match_t
 vlib_parse_eval (u8 * input);
 
-     format_function_t format_vlib_parse_value;
-
 /* FIXME need these to be global? */
      vlib_parse_match_function_t rule_match, eof_match, word_match,
        number_match;

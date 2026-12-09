@@ -625,9 +625,8 @@ vmxnet3_create_if (vlib_main_t * vm, vmxnet3_create_if_args_t * args)
       args->error =
 	clib_error_return (error, "number of rx queues must be <= %u",
 			   VMXNET3_RXQ_MAX);
-      vlib_log (VLIB_LOG_LEVEL_ERR, vmxm->log_default, "%U: %s",
-		format_vlib_pci_addr, &args->addr,
-		"number of rx queues must be <= %u", VMXNET3_RXQ_MAX);
+      vlib_log (VLIB_LOG_LEVEL_ERR, vmxm->log_default, "%U: number of rx queues must be <= %u",
+		format_vlib_pci_addr, &args->addr, VMXNET3_RXQ_MAX);
       return;
     }
 
@@ -638,10 +637,10 @@ vmxnet3_create_if (vlib_main_t * vm, vmxnet3_create_if_args_t * args)
 	clib_error_return (error,
 			   "number of tx queues must be <= %u and <= number of "
 			   "CPU's assigned to VPP", VMXNET3_TXQ_MAX);
-      vlib_log (VLIB_LOG_LEVEL_ERR, vmxm->log_default, "%U: %s",
-		format_vlib_pci_addr, &args->addr,
-		"number of tx queues must be <= %u and <= number of "
-		"CPU's assigned to VPP", VMXNET3_TXQ_MAX);
+      vlib_log (VLIB_LOG_LEVEL_ERR, vmxm->log_default,
+		"%U: number of tx queues must be <= %u and <= number of "
+		"CPU's assigned to VPP",
+		format_vlib_pci_addr, &args->addr, VMXNET3_TXQ_MAX);
       return;
     }
   if (args->rxq_size == 0)

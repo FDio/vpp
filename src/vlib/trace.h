@@ -100,7 +100,7 @@ typedef enum __clib_packed
   VLIB_TRACE_TIMESTAMP_DATETIME,     /* ISO 8601 datetime */
 } vlib_trace_timestamp_format_t;
 
-format_function_t format_vlib_trace;
+format_function_t format_vlib_trace __clib_va_args ("vlib_main_t *, vlib_trace_header_t *");
 vlib_trace_timestamp_format_t vlib_trace_get_timestamp_format (void);
 void vlib_trace_set_timestamp_format (vlib_trace_timestamp_format_t fmt);
 
@@ -136,7 +136,7 @@ void trace_update_capture_options (u32 add, u32 node_index,
 void trace_filter_set (u32 node_index, u32 flag, u32 count);
 void clear_trace_buffer (void);
 void vlib_set_trace_filter_function (vlib_is_packet_traced_fn_t *x);
-uword unformat_vlib_trace_filter_function (unformat_input_t *input,
-					   va_list *args);
+uword unformat_vlib_trace_filter_function (unformat_input_t *input, va_list *args)
+  __clib_va_args ("vlib_is_packet_traced_fn_t **");
 
 #endif /* included_vlib_trace_h */

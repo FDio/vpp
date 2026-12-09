@@ -29,12 +29,12 @@ extern void punt_reason_walk (punt_reason_walk_cb_t cb, void *cxt);
 /**
  * @brief Format a punt reason
  */
-extern u8 *format_vlib_punt_reason (u8 * s, va_list * args);
+extern u8 *format_vlib_punt_reason (u8 *s, va_list *args) __clib_va_args ("int");
 
 /**
  * @brief Unformat a punt reason
  */
-extern uword unformat_punt_reason (unformat_input_t *input, va_list *args);
+extern uword unformat_punt_reason (unformat_input_t *input, va_list *args) __clib_va_args ("u32 *");
 
 /**
  * Typedef for a client handle

@@ -370,8 +370,7 @@ show_perfmon_stats_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 	    if (tr->node_stats[j].n_calls)
 	      {
 		perfmon_node_stats_t ns;
-		table_format_cell (t, ++col, -1, "%U", format_vlib_node_name,
-				   vm, j, b->active_type);
+		table_format_cell (t, ++col, -1, "%U", format_vlib_node_name, vm, j);
 		table_set_cell_align (t, col, -1, TTAA_RIGHT);
 		table_set_cell_fg_color (t, col, -1, TTAC_CYAN);
 

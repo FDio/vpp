@@ -254,12 +254,12 @@ clib_error_t *vlib_pci_bus_master_disable (vlib_main_t *,
 clib_error_t *vlib_pci_function_level_reset (vlib_main_t *,
 					     vlib_pci_dev_handle_t);
 
-unformat_function_t unformat_vlib_pci_addr;
-format_function_t format_vlib_pci_addr;
-format_function_t format_vlib_pci_link_speed;
-format_function_t format_vlib_pci_link_speed_cap;
-format_function_t format_vlib_pci_link_port;
-format_function_t format_vlib_pci_vpd;
-format_function_t format_vlib_pci_log;
+unformat_function_t unformat_vlib_pci_addr __clib_va_args ("vlib_pci_addr_t *");
+format_function_t format_vlib_pci_addr __clib_va_args ("vlib_pci_addr_t *");
+format_function_t format_vlib_pci_link_speed __clib_va_args ("vlib_pci_config_t *");
+format_function_t format_vlib_pci_link_speed_cap __clib_va_args ("vlib_pci_config_t *");
+format_function_t format_vlib_pci_link_port __clib_va_args ("vlib_pci_config_t *");
+format_function_t format_vlib_pci_vpd __clib_va_args ("u8 *, u8 *");
+format_function_t format_vlib_pci_log __clib_va_args ("vlib_pci_dev_handle_t");
 
 #endif /* included_vlib_pci_h */

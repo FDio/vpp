@@ -102,7 +102,7 @@ pool_cache_test_verify_registry (pool_cache_test_main_t *ptm, const char *test_n
       if (c == &ptm->pool)
 	{
 	  found = 1;
-	  s = format (s, "%U", format_vlib_pool_cache, c, 0);
+	  s = format (s, "%U", format_vlib_pool_cache, c, (uword) 0);
 	  break;
 	}
     }

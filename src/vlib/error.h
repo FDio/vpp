@@ -50,6 +50,6 @@ void vlib_register_errors (struct vlib_main_t *vm, u32 node_index,
 void vlib_unregister_errors (struct vlib_main_t *vm, u32 node_index);
 void vlib_node_update_runtime_errors (struct vlib_main_t *vm, u32 node_index);
 
-unformat_function_t unformat_vlib_error;
+unformat_function_t unformat_vlib_error __clib_va_args ("vlib_main_t *, vlib_error_t *");
 
 #endif /* included_vlib_error_h */

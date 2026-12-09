@@ -1385,14 +1385,14 @@ clib_error_t *vlib_node_main_init (vlib_main_t * vm);
  * as a named next for a node with VLIB_NODE_FLAG_ALLOW_LAZY_NEXT_NODES */
 void vlib_node_main_lazy_next_update (vlib_main_t *vm);
 
-format_function_t format_vlib_node_graph;
-format_function_t format_vlib_node_name;
-format_function_t format_vlib_next_node_name;
-format_function_t format_vlib_node_and_next;
-format_function_t format_vlib_cpu_time;
-format_function_t format_vlib_time;
+format_function_t format_vlib_node_graph __clib_va_args ("vlib_node_main_t *, vlib_node_t *");
+format_function_t format_vlib_node_name __clib_va_args ("vlib_main_t *, u32");
+format_function_t format_vlib_next_node_name __clib_va_args ("vlib_main_t *, u32, u32");
+format_function_t format_vlib_node_and_next __clib_va_args ("vlib_main_t *, vlib_node_t *, u32");
+format_function_t format_vlib_cpu_time __clib_va_args ("vlib_main_t *, u64");
+format_function_t format_vlib_time __clib_va_args ("vlib_main_t *, f64");
 /* Parse node name -> node index. */
-unformat_function_t unformat_vlib_node;
+unformat_function_t unformat_vlib_node __clib_va_args ("vlib_main_t *, u32 *");
 
 always_inline void
 vlib_node_increment_counter (vlib_main_t * vm, u32 node_index,

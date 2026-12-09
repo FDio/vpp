@@ -154,9 +154,8 @@ test_rdma_dump_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   if ((rd->flags & RDMA_DEVICE_F_MLX5DV) == 0)
     return clib_error_return (0, "not a mlx5 interface");
 
-  vlib_cli_output (vm, "netdev %s pci-addr %U lkey 0x%x",
-		   rd->linux_ifname, format_vlib_pci_addr, &rd->pci->addr,
-		   &rd->lkey);
+  vlib_cli_output (vm, "netdev %s pci-addr %U lkey 0x%x", rd->linux_ifname, format_vlib_pci_addr,
+		   &rd->pci->addr, rd->lkey);
 
   vec_foreach_index (i, rd->rxqs)
   {

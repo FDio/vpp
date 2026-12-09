@@ -1616,8 +1616,10 @@ vlib_buffer_chain_append_data_with_alloc (vlib_main_t * vm,
 					  u16 data_len);
 void vlib_buffer_chain_validate (vlib_main_t * vm, vlib_buffer_t * first);
 
-format_function_t format_vlib_buffer, format_vlib_buffer_and_data,
-  format_vlib_buffer_contents, format_vlib_buffer_no_chain;
+format_function_t format_vlib_buffer __clib_va_args ("vlib_buffer_t *");
+format_function_t format_vlib_buffer_and_data __clib_va_args ("vlib_buffer_t *");
+format_function_t format_vlib_buffer_contents __clib_va_args ("vlib_main_t *, vlib_buffer_t *");
+format_function_t format_vlib_buffer_no_chain __clib_va_args ("vlib_buffer_t *");
 
 typedef struct
 {

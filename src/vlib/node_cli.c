@@ -29,7 +29,7 @@ show_node_graph (vlib_main_t *vm, cli_ctx_t *ctx)
   vlib_node_t *n;
   u32 node_index = cli_index (ctx, "node");
 
-  vlib_cli_output (vm, "%U\n", format_vlib_node_graph, nm, 0);
+  vlib_cli_output (vm, "%U\n", format_vlib_node_graph, nm, NULL);
 
   if (node_index != ~0)
     {

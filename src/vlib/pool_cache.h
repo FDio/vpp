@@ -128,7 +128,7 @@ int pool_cache_prefill (vlib_pool_cache_t *c, u32 n_elts);
 void _pool_cache_refill (vlib_pool_cache_t *c, vlib_pool_cache_thread_t *pt);
 void _pool_cache_flush (vlib_pool_cache_t *c, vlib_pool_cache_thread_t *pt, u32 n_cached);
 u8 *pool_cache_format_element (u8 *s, vlib_pool_cache_t *c, u32 index);
-u8 *format_vlib_pool_cache (u8 *s, va_list *args);
+u8 *format_vlib_pool_cache (u8 *s, va_list *args) __clib_va_args ("vlib_pool_cache_t *, uword");
 
 static_always_inline u32
 _pool_cache_encode_index (const vlib_pool_cache_t *c, u32 subpool_index, u32 elt_index)

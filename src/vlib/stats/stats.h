@@ -159,7 +159,7 @@ void vlib_stats_remove_entry (u32 entry_index);
 u32 vlib_stats_find_entry_index (char *fmt, ...) __clib_format_fn (1);
 void vlib_stats_register_collector_fn (vlib_stats_collector_reg_t *r);
 
-format_function_t format_vlib_stats_symlink;
+format_function_t format_vlib_stats_symlink __clib_va_args ("u8 *");
 
 /* log2 histogram */
 u32 vlib_stats_add_histogram_log2 (char *fmt, ...) __clib_format_fn (1);

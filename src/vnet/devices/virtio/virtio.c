@@ -279,7 +279,7 @@ virtio_show (vlib_main_t *vm, u32 *hw_if_indices, u8 show_descr)
 		       format_vnet_hw_if_index_name, vnm,
 		       hw_if_indices[hw_if_index], vif->hw_if_index);
       vlib_cli_output (vm, "  PCI Address: %U", format_vlib_pci_addr,
-		       &vif->pci_addr);
+		       (vlib_pci_addr_t *) &vif->pci_addr);
       vlib_cli_output (vm, "  gso-enabled %d", vif->gso_enabled);
       vlib_cli_output (vm, "  csum-enabled %d", vif->csum_offload_enabled);
       vlib_cli_output (vm, "  packet-buffering %d", vif->packet_buffering);

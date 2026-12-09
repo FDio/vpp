@@ -40,7 +40,7 @@ clib_error_t *vfio_map_physmem_page (vlib_main_t * vm, void *addr);
 clib_error_t *linux_vfio_group_get_device_fd (vlib_pci_addr_t * addr,
 					      int *fd, int *is_noiommu);
 
-format_function_t format_vfio_region_info;
-format_function_t format_vfio_irq_set;
+format_function_t format_vfio_region_info __clib_va_args ("struct vfio_region_info *");
+format_function_t format_vfio_irq_set __clib_va_args ("struct vfio_irq_set *");
 
 #endif /* included_vlib_linux_vfio_h */

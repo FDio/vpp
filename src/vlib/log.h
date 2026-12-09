@@ -143,11 +143,14 @@ __clib_borrows __clib_format_fn (3) void vlib_log (vlib_log_level_t level, vlib_
 void vlib_log_va (vlib_log_level_t level, vlib_log_class_t class, char *fmt,
 		  va_list *va);
 int last_log_entry ();
-u8 *format_vlib_log_class (u8 * s, va_list * args);
-u8 *format_vlib_log_level (u8 * s, va_list * args);
-u8 *format_vlib_log_timestamp (u8 *s, va_list *args);
-u8 *format_vlib_log_timestamp_format (u8 *s, va_list *args);
-uword unformat_vlib_log_timestamp_format (unformat_input_t *input, va_list *args);
+u8 *format_vlib_log_class (u8 *s, va_list *args) __clib_va_args ("vlib_log_class_t");
+u8 *format_vlib_log_level (u8 *s, va_list *args) __clib_va_args ("vlib_log_level_t");
+u8 *format_vlib_log_timestamp (u8 *s, va_list *args)
+  __clib_va_args ("vlib_log_timestamp_format_t, f64, f64");
+u8 *format_vlib_log_timestamp_format (u8 *s, va_list *args)
+  __clib_va_args ("vlib_log_timestamp_format_t");
+uword unformat_vlib_log_timestamp_format (unformat_input_t *input, va_list *args)
+  __clib_va_args ("vlib_log_timestamp_format_t *");
 
 #define vlib_log_emerg(...) vlib_log(VLIB_LOG_LEVEL_EMERG, __VA_ARGS__)
 #define vlib_log_alert(...) vlib_log(VLIB_LOG_LEVEL_ALERT, __VA_ARGS__)

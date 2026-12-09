@@ -25,7 +25,7 @@ uword vlib_vmbus_get_private_data (vlib_vmbus_dev_handle_t h);
 void vlib_vmbus_set_private_data (vlib_vmbus_dev_handle_t h,
 				  uword private_data);
 
-format_function_t format_vlib_vmbus_addr;
-unformat_function_t unformat_vlib_vmbus_addr;
+format_function_t format_vlib_vmbus_addr __clib_va_args ("vlib_vmbus_addr_t *");
+unformat_function_t unformat_vlib_vmbus_addr __clib_va_args ("vlib_vmbus_addr_t *");
 clib_error_t *vlib_vmbus_bind_to_uio (vlib_vmbus_addr_t * addr);
 #endif /* included_vlib_vmbus_h */

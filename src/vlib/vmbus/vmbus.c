@@ -23,12 +23,14 @@ vlib_vmbus_get_all_dev_addrs ()
 u8 *__clib_weak
 format_vlib_vmbus_addr (u8 *s, va_list *va)
 {
+  va_arg (*va, vlib_vmbus_addr_t *);
   return 0;
 }
 
 uword __clib_weak
 unformat_vlib_vmbus_addr (unformat_input_t *input, va_list *args)
 {
+  va_arg (*args, vlib_vmbus_addr_t *);
   return 0;
 }
 
