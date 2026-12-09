@@ -362,7 +362,7 @@ serialize_function_t serialize_pool, unserialize_pool,
 serialize_function_t serialize_heap, unserialize_heap;
 
 void serialize_bitmap (serialize_main_t * m, uword * b);
-uword *unserialize_bitmap (serialize_main_t * m);
+__clib_returns_owned uword *unserialize_bitmap (serialize_main_t *m);
 
 void serialize_cstring (serialize_main_t * m, char *string);
 void unserialize_cstring (serialize_main_t * m, char **string);

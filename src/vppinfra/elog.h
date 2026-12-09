@@ -478,7 +478,7 @@ elog_event_t *elog_get_events (elog_main_t * em);
     @return event vector with timestamps in f64 seconds
     @note no side effects
 */
-elog_event_t *elog_peek_events (elog_main_t * em);
+__clib_returns_owned elog_event_t *elog_peek_events (elog_main_t *em);
 
 /* Merge two logs, add supplied track tags. */
 void elog_merge (elog_main_t * dst, u8 * dst_tag,
