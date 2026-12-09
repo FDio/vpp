@@ -129,7 +129,9 @@ http_req_state_is_udp_tunnel (http_req_state_t state)
   _ (RX_TRAILERS, "rx-trailers")                                                                   \
   _ (TX_CANCELLED, "tx-cancelled")                                                                 \
   _ (RX_REPLY_PENDING, "rx-reply-pending")                                                         \
-  _ (TUNNEL_REJECTED, "tunnel-rejected")
+  _ (TUNNEL_REJECTED, "tunnel-rejected")                                                           \
+  _ (HTTP1_0, "http1-0")                                                                           \
+  _ (HTTP1_CLOSE, "http1-close")
 
 typedef enum http_req_flags_bit_
 {

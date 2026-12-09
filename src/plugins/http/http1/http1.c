@@ -182,7 +182,9 @@ http1_close_completed_reply (http_ctx_t *hc, http_ctx_t *req)
 static int
 http1_response_tx_complete (http_ctx_t *hc, http_ctx_t *req)
 {
-  if (req->req_flags & HTTP_REQ_F_RX_STREAMING)
+  if ((req->req_flags & HTTP_REQ_F_RX_STREAMING) ||
+      ((req->req_flags & HTTP_REQ_F_HTTP1_CLOSE) &&
+       req->req_state == HTTP_REQ_STATE_WAIT_TRANSPORT_METHOD))
     {
       http_req_state_change (req, HTTP_REQ_STATE_IDLE);
       session_transport_closed_notify (&req->connection);
@@ -644,6 +646,8 @@ http1_parse_request_line (http_ctx_t *hc, http_ctx_t *req, http_status_code_t *e
 	    {
 	      if (!isdigit (c))
 		return HTTP1_PARSE_ERROR;
+	      if (c == '0')
+		req->req_flags |= HTTP_REQ_F_HTTP1_0;
 	    }
 	  else if (c != (u8) "HTTP/1.1"[pos])
 	    return HTTP1_PARSE_ERROR;
@@ -1054,6 +1058,41 @@ http1_identify_message_body (http_ctx_t *hc, http_ctx_t *req, u8 *rx_buf, http_s
   return HTTP1_PARSE_OK;
 }
 
+static int
+http1_keep_alive (http_ctx_t *req, u8 *rx_buf)
+{
+  int keep_alive = 0;
+  const char *headers = (const char *) rx_buf + req->headers_offset;
+
+  if (req->connection_header_index == ~0)
+    return 0;
+
+  for (u32 i = req->connection_header_index; i < vec_len (req->headers); i++)
+    {
+      const http_field_line_t *field = vec_elt_at_index (req->headers, i);
+      if (!http_token_is_case (headers + field->name_offset, field->name_len,
+			       http_header_name_token (HTTP_HEADER_CONNECTION)))
+	continue;
+
+      const char *value = headers + field->value_offset;
+      const char *end = value + field->value_len;
+      while (value < end)
+	{
+	  const char *comma = memchr (value, ',', end - value);
+	  const char *last = comma ? comma : end;
+	  while (value < last && (*value == ' ' || *value == '\t'))
+	    value++;
+	  while (last > value && (last[-1] == ' ' || last[-1] == '\t'))
+	    last--;
+	  if (http_token_is_case (value, last - value, http_token_lit ("close")))
+	    return 0;
+	  keep_alive |= http_token_is_case (value, last - value, http_token_lit ("keep-alive"));
+	  value = comma ? comma + 1 : end;
+	}
+    }
+  return keep_alive;
+}
+
 static void
 http1_check_connection_upgrade (http_ctx_t *req, u8 *rx_buf)
 {
@@ -1343,6 +1382,7 @@ http1_req_state_wait_transport_method (http_ctx_t *hc, http_ctx_t *req, transpor
 	  ec = HTTP_STATUS_REQUEST_HEADER_FIELDS_TOO_LARGE;
 	  goto error;
 	}
+      req->req_flags &= ~(HTTP_REQ_F_HTTP1_0 | HTTP_REQ_F_HTTP1_CLOSE);
       req->http1_parse_state = HTTP1_PARSE_STATE_REQUEST_START;
       req->rx_buf_offset = 0;
     }
@@ -1408,6 +1448,10 @@ http1_req_state_wait_transport_method (http_ctx_t *hc, http_ctx_t *req, transpor
   rv = http1_identify_message_body (hc, req, rx_buf, &ec);
   if (rv != HTTP1_PARSE_OK)
     goto error;
+
+  /* Keep the HTTP/1.0 compatibility path to requests without uploads. */
+  if ((req->req_flags & HTTP_REQ_F_HTTP1_0) && !req->body_len && !http1_keep_alive (req, rx_buf))
+    req->req_flags |= HTTP_REQ_F_HTTP1_CLOSE;
 
   if (http1_stage_to_length (hc, req, req->control_data_len))
     {
@@ -1919,8 +1963,10 @@ http1_req_state_wait_app_reply (http_ctx_t *hc, http_ctx_t *req, transport_send_
     {
       if (framing.send_content_length)
 	http_tx_buf (hc) = format (http_tx_buf (hc), content_len_template, msg.data.body_len);
-      if (req->req_flags & HTTP_REQ_F_RX_STREAMING)
+      if (req->req_flags & (HTTP_REQ_F_RX_STREAMING | HTTP_REQ_F_HTTP1_CLOSE))
 	http_tx_buf (hc) = format (http_tx_buf (hc), "Connection: close\r\n");
+      else if ((req->req_flags & HTTP_REQ_F_HTTP1_0) && !req->body_len)
+	http_tx_buf (hc) = format (http_tx_buf (hc), "Connection: keep-alive\r\n");
     }
 
   /* Add headers from app (if any) */
