@@ -391,6 +391,7 @@ clib_error_t *ikev2_set_profile_sa_lifetime (vlib_main_t * vm, u8 * name,
 					     u64 lifetime, u32 jitter,
 					     u32 handover, u64 maxdata);
 clib_error_t *ikev2_set_local_cert (vlib_main_t *vm, u8 *file);
+clib_error_t *ikev2_set_profile_auth_ca (vlib_main_t *vm, u8 *name, u8 auth_method, u8 *ca_file);
 clib_error_t *ikev2_set_profile_ike_lifetime (u8 *name, u64 lifetime, u32 jitter);
 clib_error_t *ikev2_set_profile_anti_replay_window (u8 *name, u32 window_size);
 clib_error_t *ikev2_set_profile_tunnel_interface (vlib_main_t * vm, u8 * name,
