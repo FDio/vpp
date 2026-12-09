@@ -15,6 +15,15 @@ u8 *vlib_validate_buffers (vlib_main_t * vm,
 			   uword follow_buffer_next);
 
 static clib_error_t *
+validate_error (u8 *res)
+{
+  clib_error_t *error = clib_error_return (0, "%v", res);
+
+  vec_free (res);
+  return error;
+}
+
+static clib_error_t *
 test_vlib_command_fn (vlib_main_t * vm,
 		      unformat_input_t * input, vlib_cli_command_t * cmd)
 {
@@ -85,14 +94,14 @@ test_vlib_command_fn (vlib_main_t * vm,
   /* Validate it one way */
   res = vlib_validate_buffer (vm, bi, 1 /* follow_buffer_next */ );
   if (res)
-    return clib_error_return (0, "%v", res);
+    return validate_error (res);
 
   /* Validate it a different way */
   res = vlib_validate_buffers (vm, &bi, 0 /* stride */ ,
 			       1, VLIB_BUFFER_KNOWN_ALLOCATED,
 			       1 /* follow_buffer_next */ );
   if (res)
-    return clib_error_return (0, "%v", res);
+    return validate_error (res);
 
   /* Free it */
   vlib_buffer_free_one (vm, bi);
@@ -101,7 +110,7 @@ test_vlib_command_fn (vlib_main_t * vm,
 			       1, VLIB_BUFFER_KNOWN_FREE,
 			       1 /* follow_buffer_next */ );
   if (res)
-    return clib_error_return (0, "%v", res);
+    return validate_error (res);
 
   /* Misc */
   vlib_cli_output
@@ -113,7 +122,7 @@ test_vlib_command_fn (vlib_main_t * vm,
 			       1, VLIB_BUFFER_KNOWN_ALLOCATED,
 			       1 /* follow_buffer_next */ );
   if (res)
-    return clib_error_return (0, "%v", res);
+    return validate_error (res);
 
   /* NOTREACHED */
   return 0;
