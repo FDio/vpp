@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "730a71cf_4965f58e",
+        "filename": "test/test_af_packet_checksum.py",
+        "patchSetId": 2
+      },
+      "lineNbr": 193,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-09T17:17:21Z",
+      "side": 1,
+      "message": "The rebase picked up eee8ea68d, which changed set_interfaces_mtu to take only mtu and return None. The extra keyword arguments now raise TypeError before any of the 16 checksum cases can send traffic. Please replace the entire assertTrue(...) block with self.set_interfaces_mtu(1500). The helper raises if MTU setup fails.",
+      "revId": "547f95595352633d51666d41c0978530b352afaa",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
