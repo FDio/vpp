@@ -91,7 +91,8 @@ typedef enum _tcp_timers
   _ (TSO, "TSO")                                                                                   \
   _ (NO_ENDPOINT, "No endpoint")                                                                   \
   _ (TRACKED, "Tracked connection")                                                                \
-  _ (RACK, "RACK")
+  _ (RACK, "RACK")                                                                                 \
+  _ (PROTECTED, "Protected")
 
 typedef enum tcp_cfg_flag_bits_
 {
@@ -490,7 +491,7 @@ typedef struct _tcp_connection
   u32 snd_rxt_bytes;	/**< Retransmitted bytes during current cc event */
   u32 snd_rxt_ts;	/**< Timestamp when first packet is retransmitted */
   u32 prr_delivered;	/**< RFC6937 bytes delivered during current event */
-  u32 unused1;		/**< Unused, keeps the layout */
+  u32 protect_index;	/**< in the protect pool of the thread, if PROTECTED */
   u32 rxt_delivered;	/**< Rxt bytes delivered during current cc event */
   u32 prev_prr_delivered; /**< prr_delivered when prr_cwnd was last set */
   u32 tsecr_last_ack;	/**< Timestamp echoed to us in last healthy ACK */
