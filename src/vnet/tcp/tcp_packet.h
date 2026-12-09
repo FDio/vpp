@@ -103,12 +103,13 @@ typedef enum tcp_option_type
   TCP_OPTION_AO = 29,			/**< Authentication Option. */
 } tcp_option_type_t;
 
-#define foreach_tcp_options_flag                                        \
-  _ (MSS)               /**< MSS advertised in SYN */                   \
-  _ (TSTAMP)            /**< Timestamp capability advertised in SYN */  \
-  _ (WSCALE)            /**< Wnd scale capability advertised in SYN */  \
-  _ (SACK_PERMITTED)    /**< SACK capability advertised in SYN */       \
-  _ (SACK)		/**< SACK present */
+#define foreach_tcp_options_flag                                                                   \
+  _ (MSS)	     /**< MSS advertised in SYN */                                                 \
+  _ (TSTAMP)	     /**< Timestamp capability advertised in SYN */                                \
+  _ (WSCALE)	     /**< Wnd scale capability advertised in SYN */                                \
+  _ (SACK_PERMITTED) /**< SACK capability advertised in SYN */                                     \
+  _ (SACK)	     /**< SACK present */                                                          \
+  _ (AO)	     /**< TCP-AO, RFC 5925 */
 
 enum
 {
@@ -148,6 +149,7 @@ typedef struct
 #define tcp_opts_wscale(_to) ((_to)->flags & TCP_OPTS_FLAG_WSCALE)
 #define tcp_opts_sack(_to) ((_to)->flags & TCP_OPTS_FLAG_SACK)
 #define tcp_opts_sack_permitted(_to) ((_to)->flags & TCP_OPTS_FLAG_SACK_PERMITTED)
+#define tcp_opts_ao(_to)	     ((_to)->flags & TCP_OPTS_FLAG_AO)
 
 /* TCP option lengths */
 #define TCP_OPTION_LEN_EOL              1
@@ -157,6 +159,8 @@ typedef struct
 #define TCP_OPTION_LEN_SACK_PERMITTED   2
 #define TCP_OPTION_LEN_TIMESTAMP        10
 #define TCP_OPTION_LEN_SACK_BLOCK        8
+/* with a MAC of 96 bits, the only length of the algorithms of RFC 5926 */
+#define TCP_OPTION_LEN_AO 16
 
 #define TCP_HDR_LEN_MAX			60
 #define TCP_WND_MAX                     65535U
@@ -397,6 +401,17 @@ tcp_options_write (u8 * data, tcp_options_t * opts)
 {
   u32 opts_len = 0;
   u32 buf, seq_len = 4;
+
+  /* first, tcp_ao_sign looks for it there */
+  if (tcp_opts_ao (opts))
+    {
+      *data++ = TCP_OPTION_AO;
+      *data++ = TCP_OPTION_LEN_AO;
+      /* the KeyIDs and the MAC are set by tcp_ao_sign */
+      clib_memset (data, 0, TCP_OPTION_LEN_AO - 2);
+      data += TCP_OPTION_LEN_AO - 2;
+      opts_len += TCP_OPTION_LEN_AO;
+    }
 
   if (tcp_opts_mss (opts))
     {

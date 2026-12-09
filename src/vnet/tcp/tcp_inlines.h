@@ -626,6 +626,11 @@ static inline u16
 tcp_compute_checksum (tcp_connection_t *tc, vlib_buffer_t *b)
 {
   u16 checksum = 0;
+
+  /* the checksum covers the MAC */
+  if (PREDICT_FALSE (tc->ao != 0))
+    tcp_ao_sign (tc, b);
+
   if (PREDICT_FALSE (tc->cfg_flags & TCP_CFG_F_NO_CSUM_OFFLOAD))
     {
       tcp_worker_ctx_t *wrk = tcp_get_worker (tc->c_thread_index);

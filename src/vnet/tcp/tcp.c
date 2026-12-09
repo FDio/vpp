@@ -156,7 +156,18 @@ tcp_connection_bind (u32 session_index, transport_endpoint_cfg_t *lcl)
 static u32
 tcp_session_bind (u32 session_index, transport_endpoint_cfg_t *tep)
 {
-  return tcp_connection_bind (session_index, tep);
+  tcp_connection_t *listener;
+  tcp_ao_conn_t *ao;
+  int rv;
+
+  rv = tcp_ao_conn_create (tep, 1 /* is_listen */, &ao);
+  if (rv)
+    return rv;
+
+  rv = tcp_connection_bind (session_index, tep);
+  listener = tcp_listener_get (rv);
+  listener->ao = ao;
+  return rv;
 }
 
 static void
@@ -326,6 +337,8 @@ tcp_connection_alloc_w_base (u8 thread_index, tcp_connection_t **base)
   clib_memcpy_fast (tc, *base, sizeof (*tc));
   tc->c_c_index = tc - wrk->connections;
   tc->c_thread_index = thread_index;
+  if (PREDICT_FALSE (tc->ao != 0))
+    tcp_ao_conn_dup (tc);
   return tc;
 }
 
@@ -333,6 +346,13 @@ void
 tcp_connection_free (tcp_connection_t * tc)
 {
   tcp_worker_ctx_t *wrk = tcp_get_worker (tc->c_thread_index);
+
+  if (PREDICT_FALSE (tc->ao != 0))
+    {
+      tcp_ao_conn_free (tc->ao);
+      tc->ao = 0;
+    }
+
   if (CLIB_DEBUG)
     {
       clib_memset (tc, 0xFA, sizeof (*tc));
@@ -861,8 +881,13 @@ tcp_session_open (transport_endpoint_cfg_t * rmt)
 {
   tcp_connection_t *tc;
   ip46_address_t lcl_addr;
+  tcp_ao_conn_t *ao;
   u16 lcl_port;
   int rv;
+
+  rv = tcp_ao_conn_create (rmt, 0 /* is_listen */, &ao);
+  if (rv)
+    return rv;
 
   /*
    * Allocate local endpoint
@@ -875,7 +900,11 @@ tcp_session_open (transport_endpoint_cfg_t * rmt)
 					 &lcl_port);
 
   if (rv)
-    return rv;
+    {
+      if (ao)
+	tcp_ao_conn_free (ao);
+      return rv;
+    }
 
   /*
    * Create connection and send SYN
@@ -900,6 +929,7 @@ tcp_session_open (transport_endpoint_cfg_t * rmt)
   TCP_EVT (TCP_EVT_OPEN, tc);
   tc->state = TCP_STATE_SYN_SENT;
   tcp_init_snd_vars (tc);
+  tc->ao = ao;
   tcp_send_syn (tc);
 
   return tc->c_c_index;
@@ -1060,6 +1090,12 @@ tcp_set_attribute (tcp_connection_t *tc, transport_endpt_attr_t *attr)
 	tcp_enable_pacing (tc);
       tcp_connection_tx_pacer_update (tc);
       break;
+    case TRANSPORT_ENDPT_ATTR_AO_KEY_ADD:
+      rv = tcp_ao_key_add (tc, attr->ao_key_add);
+      break;
+    case TRANSPORT_ENDPT_ATTR_AO_KEY_DEL:
+      rv = tcp_ao_key_del (tc, attr->ao_key_del);
+      break;
     default:
       rv = -1;
       break;
@@ -1094,6 +1130,9 @@ tcp_get_attribute (tcp_connection_t *tc, transport_endpt_attr_t *attr)
       break;
     case TRANSPORT_ENDPT_ATTR_CC_ALGO:
       attr->cc_algo = tc->cc_algo - tcp_main.cc_algos;
+      break;
+    case TRANSPORT_ENDPT_ATTR_AO_INFO:
+      tcp_ao_info (tc, &attr->ao_info);
       break;
     default:
       rv = -1;

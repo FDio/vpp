@@ -145,6 +145,7 @@ class TestTCPUnitTests(VppAsfTestCase):
             "bt",
             "rack",
             "startup",
+            "ao",
             "tamper fin",
             "tamper lost-ack",
             "tamper peer-fin",

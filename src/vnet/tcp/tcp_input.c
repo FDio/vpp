@@ -1742,7 +1742,8 @@ tcp_check_tx_offload (tcp_connection_t * tc, int is_ipv4)
     return;
 
   hw_if = vnet_get_sup_hw_interface (vnm, sw_if_idx);
-  if (hw_if->caps & VNET_HW_IF_CAP_TCP_GSO)
+  /* TCP-AO signs each segment */
+  if ((hw_if->caps & VNET_HW_IF_CAP_TCP_GSO) && tc->ao == 0)
     tc->cfg_flags |= TCP_CFG_F_TSO;
 }
 
@@ -2704,6 +2705,22 @@ tcp46_listen_inline (vlib_main_t *vm, vlib_node_runtime_t *node,
       child->state = TCP_STATE_SYN_RCVD;
       child->c_fib_index = lc->c_fib_index;
       child->cc_algo = lc->cc_algo;
+
+      if (PREDICT_FALSE (lc->ao != 0))
+	{
+	  int rv = tcp_ao_conn_init_from_listener (child, lc);
+	  u32 error = TCP_ERROR_AO_KEY;
+
+	  if (rv > 0)
+	    error = tcp_ao_verify (child, b[0]);
+	  if (rv && error != TCP_ERROR_NONE)
+	    {
+	      tcp_inc_counter (listen, error, 1);
+	      tcp_connection_free (child);
+	      goto done;
+	    }
+	}
+
       /* do not attempt to cleanup local endpoint */
       child->cfg_flags |= TCP_CFG_F_NO_ENDPOINT;
 
@@ -2875,6 +2892,18 @@ tcp_input_dispatch_buffer (tcp_main_t *tm, tcp_connection_t *tc, vlib_buffer_t *
    * to the existing tcp connection and not the listener
    */
   vnet_buffer (b)->tcp.flags = tc->state;
+
+  /* the listen node checks a SYN with the keys of the peer */
+  if (PREDICT_FALSE (tc->ao != 0) && tc->state != TCP_STATE_LISTEN)
+    {
+      u32 ao_error = tcp_ao_verify (tc, b);
+
+      if (ao_error != TCP_ERROR_NONE)
+	{
+	  *next = TCP_INPUT_NEXT_DROP;
+	  error = ao_error;
+	}
+    }
 
   if (PREDICT_FALSE (error != TCP_ERROR_NONE))
     {

@@ -17,6 +17,7 @@
 #include <vnet/tcp/tcp_bt.h>
 #include <vnet/tcp/tcp_cc.h>
 #include <vnet/tcp/tcp_sdl.h>
+#include <vnet/tcp/tcp_ao.h>
 
 typedef void (timer_expiration_handler) (tcp_connection_t * tc);
 

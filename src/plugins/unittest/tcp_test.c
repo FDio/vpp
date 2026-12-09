@@ -13,6 +13,7 @@
 #include <unittest/session/test_session_helpers.h>
 #include <unittest/tcp/tcp_tamper.h>
 #include <unittest/tcp/tcp_e2e_helpers.h>
+#include <unittest/tcp/tcp_ao_test.h>
 
 #define TCP_TEST_I(_cond, _comment, _args...)			\
 ({								\
@@ -16515,6 +16516,8 @@ tcp_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd_arg)
 	res = tcp_test_dsack_undo ();
       else if (unformat (input, "dsack-rx"))
 	res = tcp_test_dsack_rx_e2e (vm);
+      else if (unformat (input, "ao"))
+	res = tcp_test_ao (vm, input);
       else if (unformat (input, "all"))
 	{
 	  if ((res = tcp_test_sack (vm, input)))
@@ -16554,6 +16557,8 @@ tcp_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd_arg)
 	  if ((res = tcp_test_dsack_undo ()))
 	    goto done;
 	  if ((res = tcp_test_dsack_rx_e2e (vm)))
+	    goto done;
+	  if ((res = tcp_test_ao (vm, input)))
 	    goto done;
 	}
       else

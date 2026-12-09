@@ -210,6 +210,12 @@ tcp_make_syn_options (tcp_connection_t * tc, tcp_options_t * opts)
       len += TCP_OPTION_LEN_SACK_PERMITTED;
     }
 
+  if (PREDICT_FALSE (tc->ao != 0))
+    {
+      opts->flags |= TCP_OPTS_FLAG_AO;
+      len += TCP_OPTION_LEN_AO;
+    }
+
   /* Align to needed boundary */
   len += (TCP_OPTS_ALIGN - len % TCP_OPTS_ALIGN) % TCP_OPTS_ALIGN;
   return len;
@@ -243,6 +249,12 @@ tcp_make_synack_options (tcp_connection_t * tc, tcp_options_t * opts)
     {
       opts->flags |= TCP_OPTS_FLAG_SACK_PERMITTED;
       len += TCP_OPTION_LEN_SACK_PERMITTED;
+    }
+
+  if (PREDICT_FALSE (tc->ao != 0))
+    {
+      opts->flags |= TCP_OPTS_FLAG_AO;
+      len += TCP_OPTION_LEN_AO;
     }
 
   /* Align to needed boundary */
@@ -295,6 +307,20 @@ tcp_make_established_options (tcp_connection_t *tc, tcp_options_t *opts, u8 is_a
 	  /* Acks, unlike burst options, are always sent, so the peer sees all kept blocks */
 	  if (is_ack)
 	    tc->snd_sack_changes = 0;
+	}
+    }
+
+  if (PREDICT_FALSE (tc->ao != 0))
+    {
+      /* the blocks which fit in the 40 bytes of options next to TCP-AO */
+      u8 max_blocks = tcp_opts_tstamp (opts) ? 1 : 2;
+
+      opts->flags |= TCP_OPTS_FLAG_AO;
+      len += TCP_OPTION_LEN_AO;
+      if (tcp_opts_sack (opts) && opts->n_sack_blocks > max_blocks)
+	{
+	  len -= TCP_OPTION_LEN_SACK_BLOCK * (opts->n_sack_blocks - max_blocks);
+	  opts->n_sack_blocks = max_blocks;
 	}
     }
 
@@ -670,6 +696,8 @@ tcp_send_reset_w_pkt (tcp_connection_t *tc, vlib_buffer_t *pkt,
   u32 seq, ack, bi;
   ip4_header_t *pkt_ih4;
   ip6_header_t *pkt_ih6;
+  /* the keys of a listener are for its children */
+  u8 use_ao = tc->ao != 0 && tc->state != TCP_STATE_LISTEN;
 
   if (PREDICT_FALSE (!vlib_buffer_alloc (vm, &bi, 1)))
     {
@@ -683,6 +711,8 @@ tcp_send_reset_w_pkt (tcp_connection_t *tc, vlib_buffer_t *pkt,
 
   /* Make and write options */
   tcp_hdr_len = sizeof (tcp_header_t);
+  if (PREDICT_FALSE (use_ao))
+    tcp_hdr_len += TCP_OPTION_LEN_AO;
 
   if (is_ip4)
     {
@@ -711,6 +741,11 @@ tcp_send_reset_w_pkt (tcp_connection_t *tc, vlib_buffer_t *pkt,
 
   th = vlib_buffer_push_tcp_net_order (b, pkt_th->dst_port, pkt_th->src_port,
 				       seq, ack, tcp_hdr_len, flags, 0);
+  if (PREDICT_FALSE (use_ao))
+    {
+      tcp_options_t opts = { .flags = TCP_OPTS_FLAG_AO };
+      tcp_options_write ((u8 *) (th + 1), &opts);
+    }
   th->checksum = tcp_compute_checksum (tc, b);
 
   tcp_enqueue_half_open (wrk, tc, b, bi);
@@ -2960,7 +2995,7 @@ tcp46_reset_inline (vlib_main_t *vm, vlib_node_runtime_t *node,
 {
   vlib_buffer_t *bufs[VLIB_FRAME_SIZE], **b;
   u16 nexts[VLIB_FRAME_SIZE], *next;
-  u32 n_left_from, *from;
+  u32 n_left_from, *from, n_ao_rst = 0;
 
   from = vlib_frame_vector_args (frame);
   n_left_from = frame->n_vectors;
@@ -2971,6 +3006,16 @@ tcp46_reset_inline (vlib_main_t *vm, vlib_node_runtime_t *node,
 
   while (n_left_from > 0)
     {
+      /* the sender of a segment with TCP-AO drops a reset without it, RFC
+	 5925 section 7.7 */
+      if (PREDICT_FALSE (tcp_ao_is_enabled ()) && tcp_ao_option (tcp_buffer_hdr (b[0])))
+	{
+	  next[0] = TCP_RESET_NEXT_DROP;
+	  b[0]->error = node->errors[TCP_ERROR_AO_RST];
+	  n_ao_rst++;
+	  goto next;
+	}
+
       tcp_buffer_make_reset (vm, b[0], is_ip4);
 
       /* IP lookup in fib where it was received. Previous value
@@ -2987,6 +3032,7 @@ tcp46_reset_inline (vlib_main_t *vm, vlib_node_runtime_t *node,
       b[0]->flags |= VNET_BUFFER_F_LOCALLY_ORIGINATED;
       next[0] = TCP_RESET_NEXT_IP_LOOKUP;
 
+    next:
       b += 1;
       next += 1;
       n_left_from -= 1;
@@ -2998,7 +3044,7 @@ tcp46_reset_inline (vlib_main_t *vm, vlib_node_runtime_t *node,
   vlib_buffer_enqueue_to_next (vm, node, from, nexts, frame->n_vectors);
 
   vlib_node_increment_counter (vm, node->node_index, TCP_ERROR_RST_SENT,
-			       frame->n_vectors);
+			       frame->n_vectors - n_ao_rst);
 
   return frame->n_vectors;
 }

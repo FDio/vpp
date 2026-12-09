@@ -291,7 +291,54 @@ typedef enum transport_endpt_ext_cfg_type_
   TRANSPORT_ENDPT_EXT_CFG_CRYPTO,
   TRANSPORT_ENDPT_EXT_CFG_HTTP,
   TRANSPORT_ENDPT_EXT_CFG_QUIC,
+  /* transport_ao_key_t of TCP-AO, as many as fit in the length */
+  TRANSPORT_ENDPT_EXT_CFG_TCP_AO,
 } transport_endpt_ext_cfg_type_t;
+
+/* A master key tuple of TCP-AO, RFC 5925, with the algorithms of RFC 5926 */
+typedef enum
+{
+  TRANSPORT_AO_ALG_HMAC_SHA1_96,
+  TRANSPORT_AO_ALG_AES_128_CMAC_96,
+} __clib_packed transport_ao_alg_t;
+
+#define TRANSPORT_AO_MAX_KEY_LEN 80
+
+typedef enum
+{
+  /* the MAC does not cover the TCP options other than TCP-AO */
+  TRANSPORT_AO_KEY_F_EXCLUDE_OPTIONS = 1 << 0,
+  /* the segments are sent with the key from now on */
+  TRANSPORT_AO_KEY_F_CURRENT = 1 << 1,
+  /* the peer is asked to send with the key, its RecvID is the RNextKeyID */
+  TRANSPORT_AO_KEY_F_RNEXT = 1 << 2,
+} __clib_packed transport_ao_key_flags_t;
+
+typedef struct transport_ao_key_
+{
+  ip46_address_t peer; /**< the key is for the peers of the prefix */
+  u8 peer_len;
+  u8 is_ip4;
+  u8 send_id; /**< KeyID of the segments which are sent */
+  u8 recv_id; /**< KeyID of the segments which are received */
+  transport_ao_alg_t alg;
+  transport_ao_key_flags_t flags;
+  u8 key_len;
+  u8 key[TRANSPORT_AO_MAX_KEY_LEN];
+} transport_ao_key_t;
+
+/* TCP-AO of a connection */
+typedef struct transport_ao_info_
+{
+  u8 is_enabled;
+  u8 current_send_id; /**< SendID of the key the segments are sent with */
+  u8 rnext_id;	      /**< RNextKeyID of the segments which are sent */
+  u8 n_keys;
+  u32 n_good;	 /**< segments with a good MAC */
+  u32 n_bad;	 /**< segments with a bad MAC */
+  u32 n_no_key;	 /**< segments with an unknown KeyID */
+  u32 n_missing; /**< segments without TCP-AO */
+} transport_ao_info_t;
 
 #define foreach_tls_verify_cfg                                                                     \
   _ (NONE, "none")                                                                                 \
@@ -460,7 +507,10 @@ typedef struct transport_endpt_ext_cfgs_
   _ (u64, next_transport, NEXT_TRANSPORT)                                                          \
   _ (u64, app_proto_err_code, APP_PROTO_ERR_CODE)                                                  \
   _ (u8 *, tls_server_name, TLS_SERVER_NAME)                                                       \
-  _ (u64, app_proto_err_code_rx, APP_PROTO_ERR_CODE_RX)
+  _ (u64, app_proto_err_code_rx, APP_PROTO_ERR_CODE_RX)                                            \
+  _ (transport_ao_key_t *, ao_key_add, AO_KEY_ADD)                                                 \
+  _ (transport_ao_key_t *, ao_key_del, AO_KEY_DEL)                                                 \
+  _ (transport_ao_info_t, ao_info, AO_INFO)
 
 typedef enum transport_endpt_attr_type_
 {

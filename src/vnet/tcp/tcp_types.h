@@ -540,6 +540,7 @@ typedef struct _tcp_connection
   u32 last_fib_check;	/**< Last time we checked fib route for peer */
   u16 mss;		/**< Our max seg size that includes options */
   u32 ipv6_flow_label;	/**< flow label for ipv6 header */
+  struct tcp_ao_conn_ *ao; /**< TCP-AO state, 0 if the connection does not use it */
 
 #define rst_state snd_wl1
 /* Send window is no longer updated once our FIN is acked */

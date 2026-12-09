@@ -32,6 +32,8 @@ typedef struct
   u32 rx_fifo_size; /**< 0 -> 4 KB */
   u32 tx_fifo_size; /**< 0 -> 4 KB */
   u8 client_only;   /**< Return after creating the client half-open, no routes */
+  transport_endpt_ext_cfgs_t client_ext_cfgs; /**< of the connect, owned by the caller */
+  transport_endpt_ext_cfgs_t server_ext_cfgs; /**< of the listen, owned by the caller */
 } tcp_e2e_params_t;
 
 typedef struct
@@ -375,6 +377,7 @@ tcp_e2e_setup (vlib_main_t *vm, tcp_e2e_ctx_t *ctx, tcp_e2e_params_t *p)
   session_endpoint_cfg_t server_sep = SESSION_ENDPOINT_CFG_NULL;
   server_sep.is_ip4 = 1;
   server_sep.port = p->server_port;
+  server_sep.ext_cfgs = p->server_ext_cfgs;
   vnet_listen_args_t bind_args = {
     .sep_ext = server_sep,
     .app_index = ctx->server_index,
@@ -395,6 +398,7 @@ tcp_e2e_setup (vlib_main_t *vm, tcp_e2e_ctx_t *ctx, tcp_e2e_params_t *p)
   client_sep.peer.ip.ip4.as_u32 = ctx->intf_addr[0].as_u32;
   client_sep.peer.port = p->client_port;
   client_sep.transport_proto = TRANSPORT_PROTO_TCP;
+  client_sep.ext_cfgs = p->client_ext_cfgs;
 
   vnet_connect_args_t connect_args = {
     .sep_ext = client_sep,
