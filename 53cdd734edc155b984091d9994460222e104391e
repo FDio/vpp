@@ -19,6 +19,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "db34a458_d9dd0b6c",
+        "filename": "src/plugins/dpdk/device/flow.c",
+        "patchSetId": 28
+      },
+      "lineNbr": 536,
+      "author": {
+        "id": 2450
+      },
+      "writtenOn": "2026-12-09T09:01:36Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "00f8221c_cfdbea44",
+      "revId": "53cdd734edc155b984091d9994460222e104391e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "bb768e51_1f9b98d8",
@@ -37,6 +55,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "6d630b94_32d81bf8",
+        "filename": "src/plugins/dpdk/device/flow.c",
+        "patchSetId": 28
+      },
+      "lineNbr": 1957,
+      "author": {
+        "id": 2450
+      },
+      "writtenOn": "2026-12-09T09:01:36Z",
+      "side": 1,
+      "message": "Checking every member against its template would slow down the fast path. As documented in `reference.rst`, members must use the template\u0027s match layout, including the outer and inner L4 protocols. Sending a member that doesn\u0027t is a caller error, like a duplicate index on disable.",
+      "parentUuid": "bb768e51_1f9b98d8",
+      "revId": "53cdd734edc155b984091d9994460222e104391e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "89a650a9_d0bddf7e",
@@ -51,6 +87,24 @@
       "side": 1,
       "message": "Async disable can count a duplicate index twice. With batch size 1 and a two-entry queue, the first occurrence completes and clears the binding. The second occurrence is then counted as a success without a destroy. The mock PMD probe supplied one successful completion and the driver returned two, which makes the binary API report full success for this request. Reject duplicate indices before processing or count each requested binding only once, while distinguishing flows removed during recovery of earlier requests.",
       "tag": "prview:b3511dc87e590e86e8e552c4b9b0623c:53cdd734edc155b984091d9994460222e104391e",
+      "revId": "53cdd734edc155b984091d9994460222e104391e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "a30d88bc_fd79b122",
+        "filename": "src/plugins/dpdk/device/flow.c",
+        "patchSetId": 28
+      },
+      "lineNbr": 2034,
+      "author": {
+        "id": 2450
+      },
+      "writtenOn": "2026-12-09T09:01:36Z",
+      "side": 1,
+      "message": "`vnet_flow_async_range_disable()` expects a list of distinct flow indices, and a duplicate is a caller error. The driver doesn\u0027t destroy anything twice. The second occurrence finds the binding already cleared, so only the reported success count is off for a malformed request.",
+      "parentUuid": "89a650a9_d0bddf7e",
       "revId": "53cdd734edc155b984091d9994460222e104391e",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
