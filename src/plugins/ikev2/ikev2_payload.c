@@ -285,6 +285,16 @@ ikev2_payload_add_auth (ikev2_payload_chain_t * c, ikev2_auth_t * auth)
   ikev2_payload_add_data (c, auth->data);
 }
 
+void
+ikev2_payload_add_cert (ikev2_payload_chain_t *c, u8 *cert)
+{
+  ike_cert_payload_header_t *cp =
+    (ike_cert_payload_header_t *) ikev2_payload_add_hdr (c, IKEV2_PAYLOAD_CERT, sizeof (*cp));
+
+  cp->encoding = IKEV2_CERT_ENCODING_X509_SIGNATURE;
+  ikev2_payload_add_data (c, cert);
+}
+
 static void
 ikev2_payload_add_ts_entry (u8 ** data, ikev2_ts_t * ts)
 {

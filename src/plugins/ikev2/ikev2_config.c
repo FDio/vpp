@@ -129,7 +129,7 @@ typedef struct
 
 typedef struct
 {
-  u8 *local_key;
+  u8 *local_key, *local_cert;
   u32 liveness_period, liveness_max_retries;
   f64 sleep_interval;
   u8 dpd;
@@ -251,6 +251,8 @@ static clib_config_field_t ikev2_profile_config_fields[] = CLIB_CONFIG_FIELDS (
 static clib_config_field_t ikev2_config_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("local-key", ikev2_config_t, local_key, clib_config_type_string,
 		     .help = "file of the local private key"),
+  CLIB_CONFIG_VALUE ("local-cert", ikev2_config_t, local_cert, clib_config_type_string,
+		     .help = "file of the local certificate, sent with signatures"),
   CLIB_CONFIG_VALUE ("liveness-period", ikev2_config_t, liveness_period, clib_config_type_uint,
 		     .def = "30", .min = 1, .help = "seconds between liveness checks"),
   CLIB_CONFIG_VALUE ("liveness-max-retries", ikev2_config_t, liveness_max_retries,
@@ -508,6 +510,16 @@ ikev2_config_apply (vlib_main_t *vm, void *data)
       u8 *file = format (0, "%v%c", cfg->local_key, 0);
 
       err = ikev2_set_local_key (vm, file);
+      vec_free (file);
+      if (err)
+	return err;
+    }
+
+  if (cfg->local_cert)
+    {
+      u8 *file = format (0, "%v%c", cfg->local_cert, 0);
+
+      err = ikev2_set_local_cert (vm, file);
       vec_free (file);
       if (err)
 	return err;
