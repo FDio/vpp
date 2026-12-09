@@ -103,10 +103,10 @@ ipfix_classify_delete_table (u32 index)
   fcm->tables[index].classify_table_index = ~0;
 }
 
-u8 *ipfix_classify_template_rewrite (ipfix_exporter_t *exp, flow_report_t *fr,
-				     u16 collector_port,
-				     ipfix_report_element_t *elts, u32 n_elts,
-				     u32 *stream_index);
+__clib_returns_owned u8 *ipfix_classify_template_rewrite (ipfix_exporter_t *exp, flow_report_t *fr,
+							  u16 collector_port,
+							  ipfix_report_element_t *elts, u32 n_elts,
+							  u32 *stream_index);
 
 vlib_frame_t *ipfix_classify_send_flows (flow_report_main_t *frm,
 					 ipfix_exporter_t *exp,
