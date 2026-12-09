@@ -11,7 +11,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-set (COMPILE_FILES aes_cbc.c aes_gcm.c aes_ctr.c sha2.c)
+set (COMPILE_FILES aes_cbc.c aes_cmac.c aes_gcm.c aes_ctr.c sha2.c)
 set (COMPILE_OPTS -Wall -fno-common)
 
 if(DEFINED VPP_PLATFORM)
