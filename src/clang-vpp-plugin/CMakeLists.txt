@@ -44,8 +44,12 @@ endif()
 
 enable_language(CXX)
 
-# options meant for VPP C code do not apply to a plugin loaded by the compiler
-set_directory_properties(PROPERTIES COMPILE_OPTIONS "" COMPILE_DEFINITIONS "")
+# The host compiler loads this plugin, so keep VPP's ASan flags out of it.
+set_directory_properties(PROPERTIES
+  COMPILE_OPTIONS ""
+  COMPILE_DEFINITIONS ""
+  LINK_OPTIONS ""
+)
 
 set(sources
   main.cpp common.cpp format.cpp unformat.cpp va_args.cpp
