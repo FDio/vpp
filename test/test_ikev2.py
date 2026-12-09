@@ -1102,6 +1102,17 @@ class IkePeer(VppTestCase):
         self.assertEqual(udp.sport, self.sa.sport)
         self.assertEqual(udp.dport, self.sa.dport)
 
+    def send_expect_old_child_delete(self, packet, old_spi):
+        """RFC 7296 section 2.8: VPP, which initiated the Child SA rekey,
+        deletes the old Child SA once the new one is installed"""
+        ih = self.get_ike_header(self.send_and_expect(self.pg0, packet, self.pg0)[0])
+        self.assertEqual(ih.exch_type, 37)  # INFORMATIONAL
+        self.assertNotIn("Response", ih.flags)
+        delete = ikev2.IKEv2_payload_Delete(self.sa.hmac_and_decrypt(ih))
+        self.assertEqual(delete.proto, 3)  # ESP
+        self.assertEqual(delete.SPIs, old_spi)
+        return ih
+
     def get_ike_header(self, packet):
         try:
             ih = packet[ikev2.IKEv2]
@@ -2655,6 +2666,7 @@ class TestInitiatorRequestWindowSize(TestInitiatorPsk):
         ih = self.get_ike_header(req)
         plain = self.sa.hmac_and_decrypt(ih)
         sa = ikev2.IKEv2_payload_SA(plain)
+        old_spi = self.sa.child_sas[0].ispi
         if update_child_sa_data:
             prop = sa[ikev2.IKEv2_payload_Proposal]
             self.sa.i_nonce = sa[ikev2.IKEv2_payload_Nonce].load
@@ -2675,7 +2687,7 @@ class TestInitiatorRequestWindowSize(TestInitiatorPsk):
         packet = self.create_packet(
             self.pg0, resp, self.sa.sport, self.sa.dport, self.sa.natt, self.ip6
         )
-        self.send_and_assert_no_replies(self.pg0, packet)
+        self.send_expect_old_child_delete(packet, old_spi)
 
     def test_initiator(self):
         super(TestInitiatorRequestWindowSize, self).test_initiator()
@@ -2721,6 +2733,7 @@ class TestInitiatorRekey(TestInitiatorPsk):
         prop = sa[ikev2.IKEv2_payload_Proposal]
         self.sa.i_nonce = sa[ikev2.IKEv2_payload_Nonce].load
         self.sa.r_nonce = self.sa.i_nonce
+        self.old_child = self.sa.child_sas[0].ispi, self.sa.child_sas[0].rspi
         # update new responder SPI
         self.sa.child_sas[0].ispi = prop.SPI
         self.sa.child_sas[0].rspi = prop.SPI
@@ -2737,7 +2750,9 @@ class TestInitiatorRekey(TestInitiatorPsk):
         packet = self.create_packet(
             self.pg0, resp, self.sa.sport, self.sa.dport, self.sa.natt, self.ip6
         )
-        self.send_and_assert_no_replies(self.pg0, packet)
+        self.old_child_delete = self.send_expect_old_child_delete(
+            packet, self.old_child[0]
+        )
 
     def test_initiator(self):
         super(TestInitiatorRekey, self).test_initiator()
@@ -2759,6 +2774,37 @@ class TestInitiatorRekeyDuringGrace(TestInitiatorRekey):
             self.vapi.ikev2_initiate_rekey_child_sa(ispi=ispi)
         self.pg0.assert_nothing_captured()
         self.verify_ipsec_sas(is_rekey=True)
+
+
+class TestInitiatorRekeyDeleteOld(TestInitiatorRekey):
+    """The old inbound SA of a local rekey goes once the peer answers the
+    Delete of the old Child SA (RFC 7296 section 2.8)."""
+
+    def test_initiator(self):
+        super().test_initiator()
+        ih = self.old_child_delete
+        header = ikev2.IKEv2(
+            init_SPI=self.sa.ispi,
+            resp_SPI=self.sa.rspi,
+            flags="Response",
+            exch_type="INFORMATIONAL",
+            id=ih.id,
+            next_payload="Encrypted",
+        )
+        delete = ikev2.IKEv2_payload_Delete(
+            proto="ESP", SPIsize=4, SPInum=1, SPIs=self.old_child[1]
+        )
+        resp = self.encrypt_ike_msg(header, delete, "Delete")
+        packet = self.create_packet(
+            self.pg0, resp, self.sa.sport, self.sa.dport, self.sa.natt, self.ip6
+        )
+        self.send_and_assert_no_replies(self.pg0, packet)
+        # removed by the next run of the IKEv2 manager process
+        for _ in range(50):
+            if len(self.vapi.ipsec_sa_dump()) == 2:
+                break
+            self.sleep(0.1)
+        self.verify_ipsec_sas()
 
 
 class TestInitiatorNATPortRekey(TestInitiatorRekey):
@@ -3242,7 +3288,7 @@ class TestInitiatorPeerRekeySA(TestInitiatorPsk):
         packet = self.create_packet(
             self.pg0, resp, self.sa.sport, self.sa.dport, self.sa.natt, self.ip6
         )
-        self.send_and_assert_no_replies(self.pg0, packet)
+        self.send_expect_old_child_delete(packet, old_vpp_spi)
 
     def test_initiator(self):
         super().test_initiator()
