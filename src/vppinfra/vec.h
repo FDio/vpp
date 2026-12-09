@@ -79,10 +79,9 @@ typedef struct
 } vec_attr_t;
 
 __clib_returns_owned void *_vec_alloc_internal (uword n_elts, const vec_attr_t *const attr);
-void *_vec_realloc_internal (void *v, uword n_elts,
-			     const vec_attr_t *const attr);
-void *_vec_resize_internal (void *v, uword n_elts,
-			    const vec_attr_t *const attr);
+__clib_vec_resized void *_vec_realloc_internal (void *v, uword n_elts,
+						const vec_attr_t *const attr);
+__clib_vec_resized void *_vec_resize_internal (void *v, uword n_elts, const vec_attr_t *const attr);
 
 /* calculate minimum alignment out of data natural alignment and provided
  * value, should not be < VEC_MIN_ALIGN */
@@ -111,7 +110,7 @@ _vec_update_pointer (void **vp, void *v)
     vp[0] = v;
 }
 
-static_always_inline void *
+__clib_vec_uses static_always_inline void *
 vec_get_heap (void *v)
 {
   if (v == 0 || _vec_find (v)->default_heap == 1)
@@ -119,7 +118,7 @@ vec_get_heap (void *v)
   return _vec_heap (v);
 }
 
-static_always_inline uword
+__clib_vec_uses static_always_inline uword
 vec_get_align (void *v)
 {
   return 1ULL << _vec_find (v)->log2_align;
@@ -170,7 +169,7 @@ _vec_prealloc (void **vp, uword n_elts, uword hdr_sz, uword align, void *heap, u
 */
 #define vec_prealloc_heap(V, N, P) vec_prealloc_hap (V, N, 0, 0, P)
 
-always_inline int
+__clib_vec_uses always_inline int
 _vec_resize_will_expand (void *v, uword n_elts, uword elt_sz)
 {
   if (v == 0)
@@ -370,7 +369,7 @@ _vec_auto_free (void *vp)
 */
 #define __clib_vec_auto_free __attribute__ ((cleanup (_vec_auto_free)))
 
-void vec_free_not_inline (void *v);
+__clib_vec_frees void vec_free_not_inline (void *v);
 
 /**\brief Free vector user header (syntactic sugar)
    @param h vector header
@@ -456,7 +455,7 @@ _vec_clone (void **v1p, void *v2, uword align, uword elt_sz)
     @return V (value-result macro parameter)
 */
 
-always_inline void
+__clib_vec_uses always_inline void
 _vec_zero_elts (void *v, uword first, uword count, uword elt_sz)
 {
   clib_memset_u8 (v + (first * elt_sz), 0, count * elt_sz);
@@ -1139,7 +1138,7 @@ _vec_is_equal (void *v1, void *v2, uword v1_elt_sz, uword v2_elt_sz)
     @param s C string
     @return 1 if equal, 0 if unequal
 */
-static_always_inline int
+__clib_vec_uses static_always_inline int
 vec_is_cstr (const u8 *v, const char *s)
 {
   uword n = strlen (s);

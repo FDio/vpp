@@ -24,7 +24,7 @@ typedef struct
   u8 *range_flags;
 } sparse_vec_header_t;
 
-always_inline sparse_vec_header_t *
+__clib_vec_uses always_inline sparse_vec_header_t *
 sparse_vec_header (void *v)
 {
   return vec_header (v);
@@ -35,7 +35,7 @@ sparse_vec_header (void *v)
    known you'll get 0 back as an index. */
 #define SPARSE_VEC_INVALID_INDEX (0)
 
-always_inline void *
+__clib_returns_owned always_inline void *
 sparse_vec_new (uword elt_bytes, uword sparse_index_bits)
 {
   void *v;
@@ -62,7 +62,7 @@ sparse_vec_new (uword elt_bytes, uword sparse_index_bits)
   return v;
 }
 
-always_inline uword
+__clib_vec_uses always_inline uword
 sparse_vec_index_internal (void *v, uword sparse_index, uword maybe_range, u32 *insert)
 {
   sparse_vec_header_t *h;
@@ -114,7 +114,7 @@ sparse_vec_index_internal (void *v, uword sparse_index, uword maybe_range, u32 *
   return is_member ? d + 1 : SPARSE_VEC_INVALID_INDEX;
 }
 
-always_inline uword
+__clib_vec_uses always_inline uword
 sparse_vec_index (void *v, uword sparse_index)
 {
   return sparse_vec_index_internal (v, sparse_index,
@@ -122,7 +122,7 @@ sparse_vec_index (void *v, uword sparse_index)
 				    /* insert? */ 0);
 }
 
-always_inline void
+__clib_vec_uses always_inline void
 sparse_vec_index2 (void *v, u32 si0, u32 si1, u32 *i0_return, u32 *i1_return)
 {
   sparse_vec_header_t *h;
@@ -183,19 +183,22 @@ sparse_vec_index2 (void *v, u32 si0, u32 si1, u32 *i0_return, u32 *i1_return)
   *i1_return = is_member1 ? d1 + 1 : SPARSE_VEC_INVALID_INDEX;
 }
 
-#define sparse_vec_free(V)                                                                         \
-  do                                                                                               \
-    {                                                                                              \
-      if (V)                                                                                       \
-	{                                                                                          \
-	  sparse_vec_header_t *_h = sparse_vec_header (V);                                         \
-	  vec_free (_h->is_member_bitmap);                                                         \
-	  vec_free (_h->member_counts);                                                            \
-	  clib_mem_free (_h);                                                                      \
-	  V = 0;                                                                                   \
-	}                                                                                          \
-    }                                                                                              \
-  while (0)
+__clib_vec_frees always_inline void
+_sparse_vec_free (void **vp)
+{
+  sparse_vec_header_t *h;
+
+  if (vp[0] == 0)
+    return;
+
+  h = sparse_vec_header (vp[0]);
+  vec_free (h->is_member_bitmap);
+  vec_free (h->member_counts);
+  clib_mem_free (h);
+  vp[0] = 0;
+}
+
+#define sparse_vec_free(V) _sparse_vec_free ((void **) &(V))
 
 #define sparse_vec_elt_at_index(v, i) vec_elt_at_index ((v), sparse_vec_index ((v), (i)))
 

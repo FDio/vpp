@@ -73,8 +73,8 @@ heap_prev (heap_elt_t * e)
   return e + e->prev;
 }
 
-always_inline uword
-heap_elt_size (void *v, heap_elt_t * e)
+__clib_vec_uses always_inline uword
+heap_elt_size (void *v, heap_elt_t *e)
 {
   heap_elt_t *n = heap_next (e);
   uword next_offset = n != e ? heap_offset (n) : vec_len (v);
@@ -125,7 +125,7 @@ typedef struct
 /* Start of heap elements is always cache aligned. */
 #define HEAP_DATA_ALIGN (CLIB_CACHE_LINE_BYTES)
 
-always_inline heap_header_t *
+__clib_vec_uses always_inline heap_header_t *
 heap_header (void *v)
 {
   return vec_header (v);
@@ -149,7 +149,7 @@ heap_dup_header (heap_header_t * old, heap_header_t * new)
 /* Make a duplicate copy of a heap. */
 #define heap_dup(v) _heap_dup(v, vec_len (v) * sizeof (v[0]))
 
-always_inline void *
+__clib_returns_owned __clib_vec_uses always_inline void *
 _heap_dup (void *v_old, uword v_bytes)
 {
   heap_header_t *h_old, *h_new;
@@ -170,16 +170,16 @@ _heap_dup (void *v_old, uword v_bytes)
   return v_new;
 }
 
-always_inline uword
+__clib_vec_uses always_inline uword
 heap_elts (void *v)
 {
   heap_header_t *h = heap_header (v);
   return h->used_count;
 }
 
-uword heap_bytes (void *v);
+__clib_vec_uses uword heap_bytes (void *v);
 
-always_inline void *
+__clib_returns_owned always_inline void *
 _heap_new (u32 len, u32 n_elt_bytes)
 {
   vec_attr_t va = { .align = HEAP_DATA_ALIGN,
@@ -192,21 +192,21 @@ _heap_new (u32 len, u32 n_elt_bytes)
 
 #define heap_new(v) (v) = _heap_new (0, sizeof ((v)[0]))
 
-always_inline void
-heap_set_format (void *v, format_function_t * format_elt)
+__clib_vec_uses always_inline void
+heap_set_format (void *v, format_function_t *format_elt)
 {
   ASSERT (v);
   heap_header (v)->format_elt = format_elt;
 }
 
-always_inline void
+__clib_vec_uses always_inline void
 heap_set_max_len (void *v, uword max_len)
 {
   ASSERT (v);
   heap_header (v)->max_len = max_len;
 }
 
-always_inline uword
+__clib_vec_uses always_inline uword
 heap_get_max_len (void *v)
 {
   return v ? heap_header (v)->max_len : 0;
@@ -237,7 +237,7 @@ do {							\
 
 #define heap_elt_at_index(v,index) vec_elt_at_index(v,index)
 
-always_inline heap_elt_t *
+__clib_vec_uses always_inline heap_elt_t *
 heap_get_elt (void *v, uword handle)
 {
   heap_header_t *h = heap_header (v);
@@ -252,7 +252,7 @@ heap_get_elt (void *v, uword handle)
   (v) + heap_offset (_e);				\
 })
 
-always_inline uword
+__clib_vec_uses always_inline uword
 heap_is_free_handle (void *v, uword heap_handle)
 {
   heap_header_t *h = heap_header (v);
@@ -260,11 +260,11 @@ heap_is_free_handle (void *v, uword heap_handle)
   return heap_is_free (e);
 }
 
-extern uword heap_len (void *v, word handle);
+__clib_vec_uses extern uword heap_len (void *v, word handle);
 
 /* Low level allocation call. */
-extern void *_heap_alloc (void *v, uword size, uword alignment,
-			  uword elt_bytes, uword * offset, uword * handle);
+__clib_vec_resized __clib_vec_grows extern void *
+_heap_alloc (void *v, uword size, uword alignment, uword elt_bytes, uword *offset, uword *handle);
 
 #define heap_alloc_aligned(v,size,align,handle)			\
 ({								\
@@ -278,13 +278,13 @@ extern void *_heap_alloc (void *v, uword size, uword alignment,
 
 #define heap_alloc(v,size,handle) heap_alloc_aligned((v),(size),0,(handle))
 
-extern void heap_dealloc (void *v, uword handle);
-extern void heap_validate (void *v);
+__clib_vec_uses extern void heap_dealloc (void *v, uword handle);
+__clib_vec_uses extern void heap_validate (void *v);
 
 /* Format heap internal data structures as string. */
 extern u8 *format_heap (u8 *s, va_list *va) __clib_va_args ("void *, uword");
 
-void *_heap_free (void *v);
+__clib_vec_frees void *_heap_free (void *v);
 
 #define heap_free(v) (v)=_heap_free(v)
 
