@@ -96,6 +96,8 @@ benchmarking
 bfd
 Bfd
 BGP
+bgp
+Bgp
 bift
 bigly
 bihash
@@ -611,6 +613,7 @@ jsonfiles
 Jumpstart
 kb
 kbps
+keepalive
 keepalives
 keychain
 kflows

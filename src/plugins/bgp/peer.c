@@ -1,0 +1,1084 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright (c) 2026 Damjan Marion
+ */
+
+/* The peers, their connections and the finite state machine, RFC 4271
+ * section 8. The connections of a peer have the states from OpenSent on, the
+ * peer itself is Idle, Connect or Active. */
+
+#include <vnet/fib/fib_table.h>
+#include <bgp/bgp.h>
+
+static f64
+bgp_now (void)
+{
+  return vlib_time_now (vlib_get_main ());
+}
+
+static u16
+bgp_peer_hold_time (bgp_peer_t *p)
+{
+  return p->cfg.hold_time ? p->cfg.hold_time : BGP_DEFAULT_HOLD_TIME;
+}
+
+static u16
+bgp_peer_connect_retry (bgp_peer_t *p)
+{
+  return p->cfg.connect_retry ? p->cfg.connect_retry : BGP_DEFAULT_CONNECT_RETRY;
+}
+
+static u8
+bgp_peer_afs (bgp_peer_t *p)
+{
+  if (p->cfg.afs)
+    return p->cfg.afs;
+  if (ip_addr_version (&p->cfg.addr) == AF_IP4)
+    return 1 << BGP_AF_IP4_UNICAST;
+  return 1 << BGP_AF_IP6_UNICAST;
+}
+
+bgp_peer_t *
+bgp_peer_find (ip46_address_t *addr, u8 is_ip4, u32 fib_index)
+{
+  bgp_peer_t *p;
+
+  pool_foreach (p, bgp_main.peers)
+    {
+      ip46_address_t a;
+
+      if (p->fib_index != fib_index || (ip_addr_version (&p->cfg.addr) == AF_IP4) != is_ip4)
+	continue;
+      ip_address_to_46 (&p->cfg.addr, &a);
+      if (ip46_address_cmp (&a, addr) == 0)
+	return p;
+    }
+
+  return 0;
+}
+
+static bgp_peer_t *
+bgp_peer_find_by_config (ip_address_t *addr, u32 table_id)
+{
+  bgp_peer_t *p;
+
+  pool_foreach (p, bgp_main.peers)
+    if (p->cfg.table_id == table_id && ip_address_cmp (&p->cfg.addr, addr) == 0)
+      return p;
+
+  return 0;
+}
+
+bgp_state_t
+bgp_peer_state (bgp_peer_t *p)
+{
+  bgp_state_t state = p->state;
+
+  for (int i = 0; i < 2; i++)
+    if (p->conn_by_dir[i] != ~0)
+      state = clib_max (state, bgp_conn_get (p->conn_by_dir[i])->state);
+
+  return state;
+}
+
+u8 *
+bgp_msg_put (u32 n)
+{
+  bgp_main_t *bm = &bgp_main;
+  u8 *p;
+
+  vec_add2 (bm->msg, p, n);
+  return p;
+}
+
+void
+bgp_msg_start (bgp_msg_type_t type)
+{
+  bgp_header_t *h;
+
+  vec_reset_length (bgp_main.msg);
+  h = (bgp_header_t *) bgp_msg_put (sizeof (*h));
+  clib_memset (h->marker, 0xff, sizeof (h->marker));
+  h->type = type;
+}
+
+void
+bgp_msg_send (bgp_conn_t *c)
+{
+  bgp_main_t *bm = &bgp_main;
+  bgp_header_t *h = (bgp_header_t *) bm->msg;
+
+  h->length = clib_host_to_net_u16 (vec_len (bm->msg));
+  bgp_session_write (c, bm->msg, vec_len (bm->msg));
+  bgp_peer_get (c->peer_index)->n_msgs_out[h->type]++;
+}
+
+static void
+bgp_send_open (bgp_conn_t *c)
+{
+  bgp_main_t *bm = &bgp_main;
+  bgp_peer_t *p = bgp_peer_get (c->peer_index);
+  u8 afs = bgp_peer_afs (p), *cap;
+  u32 params, caps;
+  bgp_open_t *o;
+
+  bgp_msg_start (BGP_MSG_OPEN);
+  bgp_msg_put (sizeof (*o) - sizeof (o->hdr));
+
+  params = vec_len (bm->msg);
+  bgp_msg_put (2)[0] = BGP_OPEN_PARAM_CAPABILITIES;
+  caps = vec_len (bm->msg);
+
+  for (int af = 0; af < BGP_N_AFS; af++)
+    {
+      if ((afs & 1 << af) == 0)
+	continue;
+      cap = bgp_msg_put (6);
+      cap[0] = BGP_CAP_MP;
+      cap[1] = 4;
+      *(u16u *) (cap + 2) = clib_host_to_net_u16 (bgp_af_afi (af));
+      cap[4] = 0;
+      cap[5] = bgp_af_safi (af);
+    }
+
+  cap = bgp_msg_put (2);
+  cap[0] = BGP_CAP_ROUTE_REFRESH;
+  cap[1] = 0;
+
+  cap = bgp_msg_put (6);
+  cap[0] = BGP_CAP_AS4;
+  cap[1] = 4;
+  *(u32u *) (cap + 2) = clib_host_to_net_u32 (p->local_as);
+
+  bm->msg[params + 1] = vec_len (bm->msg) - caps;
+
+  o = (bgp_open_t *) bm->msg;
+  o->version = BGP_VERSION;
+  o->my_as = clib_host_to_net_u16 (p->local_as > 0xffff ? BGP_AS_TRANS : p->local_as);
+  o->hold_time = clib_host_to_net_u16 (bgp_peer_hold_time (p));
+  o->bgp_id = p->local_id.as_u32;
+  o->opt_params_len = vec_len (bm->msg) - params;
+  bgp_msg_send (c);
+}
+
+static void
+bgp_send_keepalive (bgp_conn_t *c)
+{
+  bgp_msg_start (BGP_MSG_KEEPALIVE);
+  bgp_msg_send (c);
+}
+
+static void
+bgp_send_notification (bgp_conn_t *c, bgp_error_t err, u8 *data, u32 data_len)
+{
+  u8 *m;
+
+  bgp_msg_start (BGP_MSG_NOTIFICATION);
+  m = bgp_msg_put (2 + data_len);
+  m[0] = bgp_error_code (err);
+  m[1] = bgp_error_subcode (err);
+  clib_memcpy (m + 2, data, data_len);
+  bgp_msg_send (c);
+}
+
+static void
+bgp_conn_free (bgp_conn_t *c)
+{
+  bgp_main_t *bm = &bgp_main;
+  bgp_peer_t *p = bgp_peer_get (c->peer_index);
+  u32 ci = c - bm->conns;
+
+  bgp_session_connect_abort (c);
+  bgp_session_close (c);
+  vec_free (c->rx);
+  vec_free (c->tx);
+
+  if (c->state == BGP_STATE_ESTABLISHED)
+    bgp_rib_conn_down (c);
+
+  if (p->conn_by_dir[c->is_outgoing] == ci)
+    p->conn_by_dir[c->is_outgoing] = ~0;
+  if (p->established_conn == ci)
+    p->established_conn = ~0;
+
+  pool_put (bm->conns, c);
+}
+
+static bgp_conn_t *
+bgp_peer_conn (bgp_peer_t *p, u32 dir)
+{
+  return p->conn_by_dir[dir] == ~0 ? 0 : bgp_conn_get (p->conn_by_dir[dir]);
+}
+
+/* the peer waits for a new connection once it has none */
+static void
+bgp_peer_down (bgp_peer_t *p, u32 delay)
+{
+  if (p->conn_by_dir[0] != ~0 || p->conn_by_dir[1] != ~0)
+    return;
+
+  p->connect_retry_at = 0;
+  if (p->cfg.shutdown)
+    {
+      p->state = BGP_STATE_IDLE;
+      return;
+    }
+
+  p->state = BGP_STATE_ACTIVE;
+  if (p->cfg.passive == 0)
+    {
+      p->connect_retry_at = bgp_now () + delay;
+      bgp_kick ();
+    }
+}
+
+static void
+bgp_conn_down (bgp_conn_t *c)
+{
+  bgp_peer_t *p = bgp_peer_get (c->peer_index);
+  u8 was_established = c->state == BGP_STATE_ESTABLISHED;
+
+  bgp_conn_free (c);
+
+  if (was_established)
+    bgp_log_notice ("peer %U is down", format_bgp_peer, p);
+
+  bgp_peer_down (p, was_established ? BGP_IDLE_HOLD_TIME : bgp_peer_connect_retry (p));
+}
+
+/* sends a NOTIFICATION and closes the connection */
+void
+bgp_conn_error (bgp_conn_t *c, bgp_error_t err, u8 *data, u32 data_len)
+{
+  bgp_peer_t *p = bgp_peer_get (c->peer_index);
+
+  bgp_log_info ("peer %U: %U sent", format_bgp_peer, p, format_bgp_error, err);
+  bgp_send_notification (c, err, data, data_len);
+  p->last_error = err;
+  p->last_error_sent = 1;
+  bgp_conn_down (c);
+}
+
+/* closes a connection which lost the collision, the connect of one which
+   TCP still connects is aborted, its SYNs may carry the old keys of a peer
+   whose keys changed */
+static void
+bgp_conn_drop (bgp_conn_t *c, bgp_error_t err)
+{
+  if (c->state != BGP_STATE_CONNECT)
+    bgp_conn_error (c, err, 0, 0);
+  else
+    bgp_conn_free (c);
+}
+
+static void
+bgp_conn_fsm_error (bgp_conn_t *c)
+{
+  static const bgp_error_t err[] = {
+    [BGP_STATE_OPENSENT] = BGP_ERR_FSM_OPENSENT,
+    [BGP_STATE_OPENCONFIRM] = BGP_ERR_FSM_OPENCONFIRM,
+    [BGP_STATE_ESTABLISHED] = BGP_ERR_FSM_ESTABLISHED,
+  };
+
+  bgp_conn_error (c, err[c->state], 0, 0);
+}
+
+static void
+bgp_conn_set_hold_timer (bgp_conn_t *c, u32 hold_time)
+{
+  c->hold_expires = hold_time ? bgp_now () + hold_time : 0;
+}
+
+void
+bgp_conn_accepted (bgp_conn_t *c)
+{
+  bgp_peer_t *p = bgp_peer_get (c->peer_index);
+  bgp_conn_t *old = bgp_peer_conn (p, 0), *out = bgp_peer_conn (p, 1);
+
+  /* a peer which opens a new connection does not use its old one */
+  if (old)
+    {
+      bgp_log_debug ("peer %U: connection replaced", format_bgp_peer, p);
+      if (old->state == BGP_STATE_ESTABLISHED)
+	{
+	  bgp_conn_free (c);
+	  return;
+	}
+      bgp_conn_free (old);
+    }
+
+  if (p->cfg.shutdown || (out && out->state == BGP_STATE_ESTABLISHED))
+    {
+      bgp_conn_free (c);
+      return;
+    }
+
+  bgp_log_debug ("peer %U: connection accepted", format_bgp_peer, p);
+  p->conn_by_dir[0] = c - bgp_main.conns;
+  c->state = BGP_STATE_OPENSENT;
+  if (p->cfg.ttl_security)
+    bgp_session_set_min_ttl (c, 256 - p->cfg.ttl_security);
+  bgp_send_open (c);
+  bgp_conn_set_hold_timer (c, BGP_OPEN_HOLD_TIME);
+}
+
+void
+bgp_conn_connected (bgp_conn_t *c)
+{
+  bgp_peer_t *p = bgp_peer_get (c->peer_index);
+  bgp_conn_t *in = bgp_peer_conn (p, 0);
+
+  if (in && in->state == BGP_STATE_ESTABLISHED)
+    {
+      bgp_conn_free (c);
+      return;
+    }
+
+  bgp_log_debug ("peer %U: connected", format_bgp_peer, p);
+  c->state = BGP_STATE_OPENSENT;
+  bgp_send_open (c);
+  bgp_conn_set_hold_timer (c, BGP_OPEN_HOLD_TIME);
+}
+
+void
+bgp_conn_connect_failed (bgp_conn_t *c)
+{
+  bgp_peer_t *p = bgp_peer_get (c->peer_index);
+
+  bgp_conn_free (c);
+  bgp_log_debug ("peer %U: connect failed", format_bgp_peer, p);
+  bgp_peer_down (p, bgp_peer_connect_retry (p));
+}
+
+void
+bgp_conn_closed (bgp_conn_t *c)
+{
+  u32 ci = c - bgp_main.conns;
+
+  /* the close can arrive before the notification of the data which the
+     peer sent before it, e.g. a NOTIFICATION */
+  while (svm_fifo_max_dequeue_cons (c->rx_fifo))
+    {
+      if (bgp_conn_input (c) == 0)
+	return;
+      c = bgp_conn_get (ci);
+    }
+
+  bgp_log_debug ("peer %U: connection closed by the peer", format_bgp_peer,
+		 bgp_peer_get (c->peer_index));
+  bgp_conn_down (c);
+}
+
+static void
+bgp_peer_connect (bgp_peer_t *p)
+{
+  bgp_main_t *bm = &bgp_main;
+  bgp_conn_t *in = bgp_peer_conn (p, 0), *c;
+
+  p->connect_retry_at = bgp_now () + bgp_peer_connect_retry (p);
+
+  if (p->conn_by_dir[1] != ~0 || (in && in->state == BGP_STATE_ESTABLISHED))
+    return;
+
+  pool_get_zero (bm->conns, c);
+  c->peer_index = p - bm->peers;
+  c->sh = c->ho_sh = SESSION_INVALID_HANDLE;
+  c->is_outgoing = 1;
+  c->state = BGP_STATE_CONNECT;
+  p->conn_by_dir[1] = c - bm->conns;
+  if (in == 0)
+    p->state = BGP_STATE_CONNECT;
+  bgp_session_connect (p, c);
+}
+
+/* the connection with the lower BGP identifier is closed, RFC 4271 section
+   6.8, c has received the OPEN, returns 0 if it is closed */
+static int
+bgp_conn_collision (bgp_conn_t *c)
+{
+  bgp_peer_t *p = bgp_peer_get (c->peer_index);
+  bgp_conn_t *other = bgp_peer_conn (p, !c->is_outgoing), *loser;
+  u8 keep_outgoing;
+
+  if (other == 0 || other->state < BGP_STATE_OPENSENT)
+    return 1;
+
+  keep_outgoing =
+    clib_net_to_host_u32 (p->local_id.as_u32) > clib_net_to_host_u32 (c->remote_id.as_u32);
+  if (other->state == BGP_STATE_ESTABLISHED)
+    loser = c;
+  else
+    loser = c->is_outgoing == keep_outgoing ? other : c;
+
+  bgp_conn_error (loser, BGP_ERR_CEASE_COLLISION, 0, 0);
+  return loser != c;
+}
+
+static void
+bgp_open_input (bgp_conn_t *c, u8 *msg, u32 len)
+{
+  bgp_peer_t *p = bgp_peer_get (c->peer_index);
+  bgp_open_t *o = (bgp_open_t *) msg;
+  u32 n_params = o->opt_params_len, hdr_len = 2, remote_as, as4 = 0;
+  u8 *param = o->opt_params, peer_afs = 0, ext = 0;
+  u16 hold_time = clib_net_to_host_u16 (o->hold_time);
+  bgp_peer_caps_t caps = 0;
+
+  if (c->state != BGP_STATE_OPENSENT)
+    {
+      bgp_conn_fsm_error (c);
+      return;
+    }
+
+  if (o->version != BGP_VERSION)
+    {
+      u8 version[2] = { 0, BGP_VERSION };
+
+      bgp_conn_error (c, BGP_ERR_OPEN_VERSION, version, sizeof (version));
+      return;
+    }
+
+  /* the extended optional parameters of RFC 9072 */
+  if (n_params == BGP_OPEN_EXT_PARAMS && len >= sizeof (*o) + 3 && param[0] == BGP_OPEN_EXT_PARAMS)
+    {
+      n_params = clib_net_to_host_u16 (*(u16u *) (param + 1));
+      param += 3;
+      hdr_len = 3;
+      ext = 1;
+    }
+
+  if (param + n_params != msg + len)
+    {
+      bgp_conn_error (c, BGP_ERR_OPEN, 0, 0);
+      return;
+    }
+
+  while (n_params)
+    {
+      u32 param_len, n;
+      u8 *cap;
+
+      if (n_params < hdr_len)
+	goto bad_open;
+      param_len = ext ? clib_net_to_host_u16 (*(u16u *) (param + 1)) : param[1];
+      if (hdr_len + param_len > n_params)
+	goto bad_open;
+
+      if (param[0] != BGP_OPEN_PARAM_CAPABILITIES)
+	{
+	  bgp_conn_error (c, BGP_ERR_OPEN_PARAM, 0, 0);
+	  return;
+	}
+
+      for (cap = param + hdr_len, n = param_len; n; n -= 2 + cap[1], cap += 2 + cap[1])
+	{
+	  if (n < 2 || n < 2 + cap[1])
+	    goto bad_open;
+
+	  if (cap[0] == BGP_CAP_MP && cap[1] == 4)
+	    {
+	      bgp_af_t af =
+		bgp_af_from_afi_safi (clib_net_to_host_u16 (*(u16u *) (cap + 2)), cap[5]);
+
+	      caps |= BGP_PEER_CAP_MP;
+	      if (af < BGP_N_AFS)
+		peer_afs |= 1 << af;
+	    }
+	  else if (cap[0] == BGP_CAP_ROUTE_REFRESH)
+	    caps |= BGP_PEER_CAP_ROUTE_REFRESH;
+	  else if (cap[0] == BGP_CAP_AS4 && cap[1] == 4)
+	    {
+	      caps |= BGP_PEER_CAP_AS4;
+	      as4 = clib_net_to_host_u32 (*(u32u *) (cap + 2));
+	    }
+	}
+
+      param += hdr_len + param_len;
+      n_params -= hdr_len + param_len;
+    }
+
+  remote_as = caps & BGP_PEER_CAP_AS4 ? as4 : clib_net_to_host_u16 (o->my_as);
+  if (remote_as != p->cfg.remote_as)
+    {
+      bgp_log_info ("peer %U: AS %u, expected %u", format_bgp_peer, p, remote_as, p->cfg.remote_as);
+      bgp_conn_error (c, BGP_ERR_OPEN_PEER_AS, 0, 0);
+      return;
+    }
+
+  if (hold_time == 1 || hold_time == 2)
+    {
+      bgp_conn_error (c, BGP_ERR_OPEN_HOLD_TIME, 0, 0);
+      return;
+    }
+
+  /* the identifiers of the speakers of an AS differ, RFC 6286 */
+  if (o->bgp_id == 0 || (bgp_peer_is_ibgp (p) && o->bgp_id == p->local_id.as_u32))
+    {
+      bgp_conn_error (c, BGP_ERR_OPEN_BGP_ID, 0, 0);
+      return;
+    }
+
+  /* a speaker without multiprotocol extensions has IPv4 unicast, RFC 4760 */
+  if ((caps & BGP_PEER_CAP_MP) == 0)
+    peer_afs = 1 << BGP_AF_IP4_UNICAST;
+
+  c->remote_as = remote_as;
+  c->remote_id.as_u32 = o->bgp_id;
+  c->caps = caps;
+  c->afs = bgp_peer_afs (p) & peer_afs;
+  c->hold_time = clib_min (hold_time, bgp_peer_hold_time (p));
+  c->keepalive = c->hold_time / 3;
+  if (p->cfg.keepalive)
+    c->keepalive = clib_min (c->keepalive, p->cfg.keepalive);
+  if (c->hold_time)
+    c->keepalive = clib_max (c->keepalive, 1);
+
+  if (bgp_conn_collision (c) == 0)
+    return;
+
+  bgp_send_keepalive (c);
+  c->state = BGP_STATE_OPENCONFIRM;
+  bgp_conn_set_hold_timer (c, c->hold_time);
+  c->keepalive_at = c->keepalive ? bgp_now () + c->keepalive : 0;
+  return;
+
+bad_open:
+  bgp_conn_error (c, BGP_ERR_OPEN, 0, 0);
+}
+
+static void
+bgp_conn_established (bgp_conn_t *c)
+{
+  bgp_peer_t *p = bgp_peer_get (c->peer_index);
+  bgp_conn_t *other = bgp_peer_conn (p, !c->is_outgoing);
+
+  if (other)
+    bgp_conn_drop (other, BGP_ERR_CEASE_COLLISION);
+
+  c->state = BGP_STATE_ESTABLISHED;
+  p->connect_retry_at = 0;
+  p->established_at = bgp_now ();
+  p->n_established++;
+  p->established_conn = c - bgp_main.conns;
+  p->remote_id = c->remote_id;
+  bgp_log_notice ("peer %U is up, AS %u router ID %U %U", format_bgp_peer, p, c->remote_as,
+		  format_ip4_address, &c->remote_id, format_bgp_afs, c->afs);
+  bgp_rib_conn_up (c);
+}
+
+static void
+bgp_notification_input (bgp_conn_t *c, u8 *msg, u32 len)
+{
+  bgp_peer_t *p = bgp_peer_get (c->peer_index);
+  bgp_notification_t *n = (bgp_notification_t *) msg;
+
+  p->last_error = n->code << 8 | n->subcode;
+  p->last_error_sent = 0;
+  bgp_log_info ("peer %U: %U received", format_bgp_peer, p, format_bgp_error, p->last_error);
+  bgp_conn_down (c);
+}
+
+/* returns 0 if the header is bad, the connection is closed then */
+static int
+bgp_header_check (bgp_conn_t *c, bgp_header_t *h)
+{
+  static const u16 min_len[BGP_N_MSG_TYPES] = {
+    [BGP_MSG_OPEN] = BGP_OPEN_MIN_LEN,		[BGP_MSG_UPDATE] = BGP_UPDATE_MIN_LEN,
+    [BGP_MSG_NOTIFICATION] = BGP_NOTIF_MIN_LEN, [BGP_MSG_KEEPALIVE] = BGP_HDR_LEN,
+    [BGP_MSG_ROUTE_REFRESH] = BGP_RR_LEN,
+  };
+  u16 len = clib_net_to_host_u16 (h->length);
+
+  for (int i = 0; i < sizeof (h->marker); i++)
+    if (h->marker[i] != 0xff)
+      {
+	bgp_conn_error (c, BGP_ERR_HDR_SYNC, 0, 0);
+	return 0;
+      }
+
+  if (h->type == 0 || h->type >= BGP_N_MSG_TYPES)
+    {
+      bgp_conn_error (c, BGP_ERR_HDR_TYPE, &h->type, 1);
+      return 0;
+    }
+
+  if (len < min_len[h->type] || len > BGP_MAX_MSG_LEN ||
+      (h->type == BGP_MSG_KEEPALIVE && len != BGP_HDR_LEN) ||
+      (h->type == BGP_MSG_ROUTE_REFRESH && len != BGP_RR_LEN))
+    {
+      bgp_conn_error (c, BGP_ERR_HDR_LENGTH, (u8 *) &h->length, sizeof (h->length));
+      return 0;
+    }
+
+  return 1;
+}
+
+/* returns 0 if the connection is closed */
+static int
+bgp_msg_input (bgp_conn_t *c, u8 *msg, u32 len)
+{
+  bgp_main_t *bm = &bgp_main;
+  bgp_peer_t *p = bgp_peer_get (c->peer_index);
+  u32 ci = c - bm->conns;
+  u8 type = ((bgp_header_t *) msg)->type;
+
+  p->n_msgs_in[type]++;
+
+  /* KEEPALIVE and UPDATE restart the hold timer, RFC 4271 section 4.4 */
+  if (c->state >= BGP_STATE_OPENCONFIRM)
+    bgp_conn_set_hold_timer (c, c->hold_time);
+
+  switch (type)
+    {
+    case BGP_MSG_OPEN:
+      bgp_open_input (c, msg, len);
+      break;
+
+    case BGP_MSG_KEEPALIVE:
+      if (c->state == BGP_STATE_OPENSENT)
+	bgp_conn_fsm_error (c);
+      else if (c->state == BGP_STATE_OPENCONFIRM)
+	bgp_conn_established (c);
+      break;
+
+    case BGP_MSG_NOTIFICATION:
+      bgp_notification_input (c, msg, len);
+      break;
+
+    case BGP_MSG_UPDATE:
+      if (c->state != BGP_STATE_ESTABLISHED)
+	bgp_conn_fsm_error (c);
+      else
+	bgp_update_input (c, msg, len);
+      break;
+
+    case BGP_MSG_ROUTE_REFRESH:
+      if (c->state != BGP_STATE_ESTABLISHED)
+	bgp_conn_fsm_error (c);
+      else
+	bgp_route_refresh_input (c, msg);
+      break;
+    }
+
+  return pool_is_free_index (bm->conns, ci) == 0 && bgp_conn_get (ci)->sh != SESSION_INVALID_HANDLE;
+}
+
+/* returns 0 if the connection is closed */
+int
+bgp_conn_input (bgp_conn_t *c)
+{
+  bgp_main_t *bm = &bgp_main;
+  u32 ci = c - bm->conns, off = 0;
+
+  bgp_session_read (c, BGP_RX_BUDGET);
+
+  while (vec_len (c->rx) - off >= BGP_HDR_LEN)
+    {
+      bgp_header_t *h = (bgp_header_t *) (c->rx + off);
+      u16 len = clib_net_to_host_u16 (h->length);
+
+      if (bgp_header_check (c, h) == 0)
+	return 0;
+      if (vec_len (c->rx) - off < len)
+	break;
+      if (bgp_msg_input (c, c->rx + off, len) == 0)
+	return 0;
+
+      c = bgp_conn_get (ci);
+      off += len;
+    }
+
+  vec_delete (c->rx, off, 0);
+
+  if (svm_fifo_max_dequeue_cons (c->rx_fifo) && c->in_rx_queue == 0)
+    {
+      c->in_rx_queue = 1;
+      vec_add1 (bm->rx_queue, ci);
+    }
+
+  return 1;
+}
+
+f64
+bgp_timers_run (f64 now)
+{
+  bgp_main_t *bm = &bgp_main;
+  u32 *expired = 0, *i;
+  f64 next = 0;
+  bgp_conn_t *c;
+  bgp_peer_t *p;
+
+  pool_foreach (c, bm->conns)
+    {
+      if (c->hold_expires && now >= c->hold_expires)
+	vec_add1 (expired, c - bm->conns);
+      else if (c->keepalive_at && now >= c->keepalive_at)
+	{
+	  bgp_send_keepalive (c);
+	  c->keepalive_at = now + c->keepalive;
+	}
+    }
+
+  vec_foreach (i, expired)
+    {
+      c = bgp_conn_get (*i);
+      bgp_log_info ("peer %U: hold timer expired", format_bgp_peer, bgp_peer_get (c->peer_index));
+      bgp_conn_error (c, BGP_ERR_HOLD_TIMER, 0, 0);
+    }
+  vec_free (expired);
+
+  pool_foreach (p, bm->peers)
+    if (p->connect_retry_at && now >= p->connect_retry_at)
+      bgp_peer_connect (p);
+
+#define _(t)                                                                                       \
+  if ((t) && (next == 0 || (t) < next))                                                            \
+    next = (t);
+  pool_foreach (c, bm->conns)
+    {
+      _ (c->hold_expires)
+      _ (c->keepalive_at)
+    }
+  pool_foreach (p, bm->peers)
+    _ (p->connect_retry_at)
+#undef _
+
+  return next;
+}
+
+static void
+bgp_peer_start (bgp_peer_t *p)
+{
+  bgp_vrf_local (p->cfg.table_id, &p->local_as, &p->local_id);
+  p->state = BGP_STATE_IDLE;
+  p->connect_retry_at = 0;
+  if (p->cfg.shutdown)
+    return;
+
+  /* the process connects */
+  p->state = BGP_STATE_ACTIVE;
+  if (p->cfg.passive == 0)
+    {
+      p->connect_retry_at = bgp_now ();
+      bgp_kick ();
+    }
+}
+
+static void
+bgp_peer_stop (bgp_peer_t *p, bgp_error_t err)
+{
+  for (int i = 0; i < 2; i++)
+    {
+      bgp_conn_t *c = bgp_peer_conn (p, i);
+
+      if (c == 0)
+	continue;
+
+      if (c->state == BGP_STATE_ESTABLISHED)
+	bgp_log_notice ("peer %U is down", format_bgp_peer, p);
+      if (c->state != BGP_STATE_CONNECT)
+	{
+	  bgp_send_notification (c, err, 0, 0);
+	  p->last_error = err;
+	  p->last_error_sent = 1;
+	  bgp_conn_free (c);
+	}
+      else
+	bgp_conn_drop (c, err);
+    }
+
+  p->state = BGP_STATE_IDLE;
+  p->connect_retry_at = 0;
+}
+
+static void
+bgp_peer_config_free (bgp_peer_config_t *cfg)
+{
+  vec_free (cfg->description);
+  vec_free (cfg->import_policy);
+  vec_free (cfg->export_policy);
+  vec_zero (cfg->keys);
+  vec_free (cfg->keys);
+}
+
+/* the address of the peer is set when the peer is added */
+clib_error_t *
+bgp_key_init (transport_ao_key_t *key, transport_ao_alg_t alg, u8 send_id, u8 recv_id, u8 *secret,
+	      u8 exclude_options)
+{
+  if (vec_len (secret) == 0 || vec_len (secret) > TRANSPORT_AO_MAX_KEY_LEN)
+    return clib_error_return (0, "the secret has to have 1 to %u bytes", TRANSPORT_AO_MAX_KEY_LEN);
+
+  *key = (transport_ao_key_t) {
+    .send_id = send_id,
+    .recv_id = recv_id,
+    .alg = alg,
+    .flags = exclude_options ? TRANSPORT_AO_KEY_F_EXCLUDE_OPTIONS : 0,
+    .key_len = vec_len (secret),
+  };
+  clib_memcpy (key->key, secret, key->key_len);
+  return 0;
+}
+
+static clib_error_t *
+bgp_peer_config_check (bgp_peer_config_t *cfg)
+{
+  transport_ao_key_t *k;
+
+  if (cfg->remote_as == 0 || cfg->remote_as == BGP_AS_TRANS)
+    return clib_error_return (0, "remote AS %u can not be used", cfg->remote_as);
+  if (cfg->hold_time && cfg->hold_time < 3)
+    return clib_error_return (0, "the hold time is 0 or at least 3 seconds");
+  if (cfg->keepalive && cfg->hold_time && cfg->keepalive >= cfg->hold_time)
+    return clib_error_return (0, "the keepalive time has to be lower than the hold time");
+  if (cfg->ttl_security > 254)
+    return clib_error_return (0, "ttl-security has 1 to 254 hops");
+  if ((cfg->afs & (1 << BGP_AF_IP4_UNICAST | 1 << BGP_AF_IP6_UNICAST)) != cfg->afs)
+    return clib_error_return (0, "unknown address family");
+
+  vec_foreach (k, cfg->keys)
+    if (k->alg == TRANSPORT_AO_ALG_TCP_MD5 && vec_len (cfg->keys) > 1)
+      return clib_error_return (0, "a peer with a TCP-MD5 key has no other keys");
+
+  return 0;
+}
+
+static void
+bgp_peer_config_copy (bgp_peer_config_t *dst, bgp_peer_config_t *src)
+{
+  transport_ao_key_t *k;
+
+  *dst = *src;
+  dst->description = vec_dup (src->description);
+  dst->import_policy = vec_dup (src->import_policy);
+  dst->export_policy = vec_dup (src->export_policy);
+  dst->keys = vec_dup (src->keys);
+
+  /* the keys are for the address of the peer */
+  vec_foreach (k, dst->keys)
+    {
+      k->is_ip4 = ip_addr_version (&dst->addr) == AF_IP4;
+      k->peer_len = k->is_ip4 ? 32 : 128;
+      ip_address_to_46 (&dst->addr, &k->peer);
+    }
+}
+
+/* 1 if the connections of the peer do not change, but for their keys if
+   ignore_keys is set */
+static int
+bgp_peer_config_equal (bgp_peer_config_t *a, bgp_peer_config_t *b, int ignore_keys)
+{
+  return a->remote_as == b->remote_as && ip_address_cmp (&a->local_addr, &b->local_addr) == 0 &&
+	 a->hold_time == b->hold_time && a->keepalive == b->keepalive &&
+	 a->connect_retry == b->connect_retry && a->ttl_security == b->ttl_security &&
+	 a->afs == b->afs && a->passive == b->passive && a->shutdown == b->shutdown &&
+	 (ignore_keys ||
+	  (vec_len (a->keys) == vec_len (b->keys) &&
+	   (vec_len (a->keys) == 0 ||
+	    memcmp (a->keys, b->keys, vec_len (a->keys) * sizeof (a->keys[0])) == 0)));
+}
+
+/* the key of keys with the KeyIDs of k, 0 if there is none */
+static transport_ao_key_t *
+bgp_key_find (transport_ao_key_t *keys, transport_ao_key_t *k)
+{
+  transport_ao_key_t *i;
+
+  vec_foreach (i, keys)
+    if (i->send_id == k->send_id && i->recv_id == k->recv_id)
+      return i;
+  return 0;
+}
+
+/* The TCP-AO keys of the peer change on its established connection
+   without a restart, RFC 5925 section 7.5.2, if nothing else of the
+   connections changes and the peer has no other. Returns 1 if they do. */
+static int
+bgp_peer_keys_change (bgp_peer_t *p, bgp_peer_config_t *new)
+{
+  transport_ao_key_t *k, *o, *add = 0, *del = 0;
+  u8 flags = TRANSPORT_AO_KEY_F_CURRENT | TRANSPORT_AO_KEY_F_RNEXT;
+
+  if (!bgp_peer_config_equal (&p->cfg, new, 1 /* ignore_keys */) || p->established_conn == ~0 ||
+      (p->conn_by_dir[0] != ~0 && p->conn_by_dir[1] != ~0) || vec_len (p->cfg.keys) == 0 ||
+      vec_len (new->keys) == 0)
+    return 0;
+
+  /* an MD5 key does not change on a connection */
+  vec_foreach (k, p->cfg.keys)
+    if (k->alg == TRANSPORT_AO_ALG_TCP_MD5)
+      return 0;
+  vec_foreach (k, new->keys)
+    if (k->alg == TRANSPORT_AO_ALG_TCP_MD5)
+      return 0;
+
+  /* a key with the KeyIDs of an old one only changes its flags */
+  vec_foreach (k, new->keys)
+    {
+      o = bgp_key_find (p->cfg.keys, k);
+      if (o && (o->alg != k->alg || (o->flags & ~flags) != (k->flags & ~flags) ||
+		o->key_len != k->key_len || memcmp (o->key, k->key, k->key_len)))
+	{
+	  vec_zero (add);
+	  vec_free (add);
+	  return 0;
+	}
+      vec_add1 (add, *k);
+    }
+  vec_foreach (k, p->cfg.keys)
+    if (bgp_key_find (new->keys, k) == 0)
+      vec_add1 (del, *k);
+
+  /* the first key is the preferred one, a new connection starts with it.
+     The peer is asked to send with it, RNextKeyID, and the connection sends
+     with the key the peer asks for. */
+  if (bgp_key_find (p->cfg.keys, add) != p->cfg.keys)
+    add[0].flags |= TRANSPORT_AO_KEY_F_RNEXT;
+
+  bgp_log_info ("peer %U: %u keys added or updated, %u deleted", format_bgp_peer, p, vec_len (add),
+		vec_len (del));
+  bgp_session_set_keys (bgp_conn_get (p->established_conn), add, del);
+  return 1;
+}
+
+clib_error_t *
+bgp_peer_add (bgp_peer_config_t *cfg)
+{
+  bgp_main_t *bm = &bgp_main;
+  fib_protocol_t proto = ip_address_family_to_fib_proto (ip_addr_version (&cfg->addr));
+  u32 fib_index = fib_table_find (proto, cfg->table_id);
+  bgp_peer_config_t new;
+  clib_error_t *err;
+  bgp_peer_t *p;
+
+  if (bm->is_enabled == 0)
+    return clib_error_return (0, "BGP is not enabled");
+  if (fib_index == ~0)
+    return clib_error_return (0, "the %U table %u does not exist", format_fib_protocol, proto,
+			      cfg->table_id);
+  if (ip_address_is_zero (&cfg->addr))
+    return clib_error_return (0, "the address of the peer can not be 0");
+  if (!ip_address_is_zero (&cfg->local_addr) &&
+      ip_addr_version (&cfg->local_addr) != ip_addr_version (&cfg->addr))
+    return clib_error_return (0, "the local address is not of the family of the peer");
+
+  err = bgp_peer_config_check (cfg);
+  if (err)
+    return err;
+
+  bgp_peer_config_copy (&new, cfg);
+  p = bgp_peer_find_by_config (&cfg->addr, cfg->table_id);
+
+  if (p == 0)
+    {
+      pool_get_zero (bm->peers, p);
+      p->conn_by_dir[0] = p->conn_by_dir[1] = p->established_conn = ~0;
+      p->fib_index = fib_index;
+      p->cfg = new;
+      bgp_log_info ("peer %U added, AS %u", format_bgp_peer, p, new.remote_as);
+      bgp_listeners_update ();
+      bgp_peer_start (p);
+      return 0;
+    }
+
+  /* the description, the policies and the TCP-AO keys change without a
+     restart */
+  if (bgp_peer_config_equal (&p->cfg, &new, 0 /* ignore_keys */) || bgp_peer_keys_change (p, &new))
+    {
+      int import_changed = !vec_is_equal (p->cfg.import_policy, new.import_policy);
+      int export_changed = !vec_is_equal (p->cfg.export_policy, new.export_policy);
+      int keys_changed = !bgp_peer_config_equal (&p->cfg, &new, 0 /* ignore_keys */);
+
+      bgp_peer_config_free (&p->cfg);
+      p->cfg = new;
+      /* the connections which are accepted from now on take the new keys */
+      if (keys_changed)
+	bgp_listeners_update ();
+      if (import_changed)
+	bgp_rib_peer_reimport (p - bm->peers);
+      if (export_changed)
+	bgp_rib_peer_reexport (p - bm->peers);
+      bgp_kick ();
+      return 0;
+    }
+
+  bgp_peer_stop (p, new.shutdown && !p->cfg.shutdown ? BGP_ERR_CEASE_SHUTDOWN :
+						       BGP_ERR_CEASE_CONFIG_CHANGE);
+  bgp_peer_config_free (&p->cfg);
+  p->cfg = new;
+  bgp_listeners_update ();
+  bgp_peer_start (p);
+  return 0;
+}
+
+static void
+bgp_peer_free (bgp_peer_t *p)
+{
+  bgp_peer_stop (p, BGP_ERR_CEASE_DECONFIGURED);
+  bgp_log_info ("peer %U deleted", format_bgp_peer, p);
+  bgp_peer_config_free (&p->cfg);
+  pool_put (bgp_main.peers, p);
+}
+
+clib_error_t *
+bgp_peer_del (ip_address_t *addr, u32 table_id)
+{
+  bgp_peer_t *p = bgp_peer_find_by_config (addr, table_id);
+
+  if (p == 0)
+    return clib_error_return (0, "peer %U in table %u not found", format_ip_address, addr,
+			      table_id);
+
+  bgp_peer_free (p);
+  bgp_listeners_update ();
+  return 0;
+}
+
+clib_error_t *
+bgp_peer_clear (ip_address_t *addr, u32 table_id)
+{
+  bgp_peer_t *p = bgp_peer_find_by_config (addr, table_id);
+
+  if (p == 0)
+    return clib_error_return (0, "peer %U in table %u not found", format_ip_address, addr,
+			      table_id);
+
+  bgp_peer_stop (p, BGP_ERR_CEASE_RESET);
+  bgp_peer_start (p);
+  return 0;
+}
+
+/* restarts the peers whose ASN or router ID changed */
+void
+bgp_peers_update_local (void)
+{
+  bgp_peer_t *p;
+
+  pool_foreach (p, bgp_main.peers)
+    {
+      u32 asn;
+      ip4_address_t id;
+
+      bgp_vrf_local (p->cfg.table_id, &asn, &id);
+      if (asn == p->local_as && id.as_u32 == p->local_id.as_u32)
+	continue;
+
+      bgp_peer_stop (p, BGP_ERR_CEASE_CONFIG_CHANGE);
+      bgp_peer_start (p);
+    }
+}
+
+void
+bgp_peers_del_all (void)
+{
+  bgp_main_t *bm = &bgp_main;
+  u32 *indices = 0, *i;
+  bgp_peer_t *p;
+
+  pool_foreach (p, bm->peers)
+    vec_add1 (indices, p - bm->peers);
+  vec_foreach (i, indices)
+    bgp_peer_free (bgp_peer_get (*i));
+
+  ASSERT (pool_elts (bm->conns) == 0);
+  vec_free (indices);
+}

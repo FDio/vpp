@@ -1,0 +1,265 @@
+.. _bgp_plugin:
+
+BGP
+===
+
+The bgp plugin implements BGP-4 (RFC 4271), the routing protocol between
+autonomous systems. VPP exchanges IPv4 and IPv6 unicast routes with its
+peers, chooses the best path of each network and installs it in the FIB.
+
+The plugin supports:
+
+* eBGP and iBGP peers, in any VRF, with 4-octet ASNs (RFC 6793)
+* IPv4 and IPv6 unicast (RFC 4760), on sessions over IPv4 or IPv6
+* route refresh (RFC 2918) and End-of-RIB markers (RFC 4724)
+* the error handling of RFC 7606: an UPDATE with invalid attributes
+  withdraws its routes instead of closing the session
+* TCP-AO (RFC 5925) and TCP-MD5 (RFC 2385) keys, and GTSM (RFC 5082)
+* sessions sent with DSCP CS6, network control
+* tracking of the next hops in the FIB, a path whose next hop is unreachable
+  is not used
+* import and export policies, and the default of RFC 8212: no routes are
+  exchanged with an eBGP peer without them
+* originating networks and the connected and static routes of the FIB
+* communities (RFC 1997), and the meaning of the well-known ones
+
+Route reflection, confederations, graceful restart, add-path, multipath,
+large and extended communities, VPNs and BFD are not supported.
+
+Getting started
+---------------
+
+BGP starts when it gets an ASN and a router ID, which is an IPv4 address.
+A peer is added with its address and AS:
+
+.. code-block:: console
+
+   vpp# set bgp asn 65000 router-id 10.0.0.1
+   vpp# set bgp neighbor 192.0.2.2 remote-as 65001 import-policy all export-policy all
+   vpp# set bgp policy all term 10
+   vpp# set bgp network 10.10.0.0/24
+
+The peer is eBGP, its AS differs, so it needs the policies to exchange
+routes. ``delete bgp`` stops BGP, closes the sessions and removes its routes
+from the FIB. Its configuration is gone with it.
+
+The commands take ``vrf <table-id>`` for a VRF other than 0. A VRF uses the
+ASN and router ID of VRF 0, or its own ones from
+``set bgp asn <asn> router-id <address> vrf <table-id>``.
+
+Neighbors
+---------
+
+``set bgp neighbor <address> remote-as <asn>`` adds a peer, or changes it. A
+change restarts the session, unless only the description, the policies or
+the TCP-AO keys changed. The other parameters are:
+
+``local-address <address>``
+   Source of the connections to the peer. The route to the peer chooses it if
+   it is not given.
+
+``description <text>``
+   Shown with the peer.
+
+``hold-time <seconds>``, ``keepalive <seconds>``
+   90 seconds by default, the lower hold time of the two speakers is used, the
+   keepalive time is a third of it if not given.
+
+``connect-retry <seconds>``
+   Time between the attempts to connect, 30 seconds by default.
+
+``passive``
+   VPP does not connect, it waits for the peer.
+
+``shutdown``
+   No session with the peer, an established one is closed.
+
+``address-family ipv4-unicast|ipv6-unicast``
+   The families of the session, repeated for both. The unicast family of the
+   address of the peer by default. IPv6 routes go only over a session over
+   IPv6, their next hop is the address of the session.
+
+``ttl-security <hops>``
+   GTSM of RFC 5082: VPP sends with TTL 255 and drops the segments from the
+   peer which come with a TTL below 255 minus the hops.
+
+``import-policy <name>``, ``export-policy <name>``
+   Policies of the routes received from the peer and of those advertised to
+   it, see below.
+
+``key algorithm <algorithm> secret <text>|secret-hex <hex> ...``
+   A key which signs the TCP segments of the session. The algorithm is
+   ``tcp-md5`` for the TCP MD5 signature option, or ``hmac-sha-1-96`` or
+   ``aes-128-cmac-96`` for TCP-AO, which also takes ``send-id <n>`` and
+   ``recv-id <n>``, the KeyIDs of the key, and ``exclude-options``. ``key``
+   is repeated for several TCP-AO keys, the first one is the preferred one:
+   a new connection sends with it. A peer has one TCP-MD5 key.
+
+When only the TCP-AO keys of a peer change, its established session goes on,
+as RFC 5925 section 7.5.2 describes: the new keys are added, the peer is
+asked to send with the preferred one, then the keys which are gone are
+deleted. A key which is in use can not be deleted, and a key can not keep
+its KeyIDs with another secret, such changes restart the session, as a
+change of a TCP-MD5 key does. To change a key without a restart, set the
+neighbor with the new key first and the old one after it, then with the new
+one alone once both sides send with it, which ``show session verbose 2``
+shows. The other parameters stay as they are:
+
+.. code-block:: console
+
+   vpp# set bgp neighbor 192.0.2.2 remote-as 65001 import-policy all export-policy all key algorithm aes-128-cmac-96 secret new send-id 2 recv-id 2 key algorithm aes-128-cmac-96 secret old send-id 1 recv-id 1
+   vpp# set bgp neighbor 192.0.2.2 remote-as 65001 import-policy all export-policy all key algorithm aes-128-cmac-96 secret new send-id 2 recv-id 2
+
+``delete bgp neighbor <address>`` removes a peer, ``clear bgp neighbor
+<address>`` restarts its session.
+
+Routes
+------
+
+``set bgp network <prefix>`` originates a route of a network, ``delete bgp
+network <prefix>`` withdraws it. The network does not have to be in the FIB.
+
+``set bgp redistribute connected|static|ospf|isis [address-family <family>]
+[med <n>]`` originates the routes of a source in the FIB: ``connected`` the
+networks of the interfaces, ``static`` the routes from the API and the CLI,
+``ospf`` and ``isis`` the routes of the OSPF and IS-IS plugins, none while the
+plugin is not loaded. The FIB is walked every 5 seconds while a source is
+redistributed. A network wins over a redistributed route of the same prefix.
+
+The best path of a network is chosen as RFC 4271 describes: the highest
+LOCAL_PREF, a route of VPP itself, the shortest AS path, the lowest origin,
+the lowest MED of the routes from the same neighbor AS, eBGP over iBGP, the
+lowest router ID and the lowest address of the peer.
+
+The best paths of the peers are installed in the FIB with the ``bgp-ebgp``
+source, which wins over OSPF and loses to the routes of the API and the CLI,
+or with the ``bgp-ibgp`` source, which loses to OSPF. Their next hops are
+resolved recursively. A path whose next hop has no route in the FIB is not
+used until it has one again.
+
+The routes of eBGP peers go to iBGP peers with their next hop, the routes
+of iBGP peers only to eBGP peers. VPP is the next hop of the routes it
+originates and of all routes to eBGP peers, which get its AS prepended. A route with the NO_ADVERTISE community goes to no peer, one with
+NO_EXPORT to no eBGP peer.
+
+Policies
+--------
+
+A policy is a list of terms. The first term which matches a route accepts
+or rejects it, a route which matches no term is rejected, as is any route of
+a policy which does not exist:
+
+.. code-block:: console
+
+   vpp# set bgp policy from-isp term 10 prefix 10.0.0.0/8 le 32 reject
+   vpp# set bgp policy from-isp term 20 community 65001:100 local-pref 200
+   vpp# set bgp policy from-isp term 30
+
+``set bgp policy <name> term <n>`` adds a term, or replaces the term with the
+number, the terms are in the order of their numbers. A route matches a term
+if it matches all of its conditions:
+
+``prefix <prefix>``
+   The route is in the prefix, repeated for several, with the length of the
+   prefix, or a length from ``ge <n>`` to ``le <n>``.
+
+``community <community>``
+   The route has the community, ``<asn>:<value>`` or one of ``no-export``,
+   ``no-advertise`` and ``no-export-subconfed``.
+
+``as-path-contains <asn>``
+   The AS path of the route has the ASN.
+
+A term which accepts a route can change it:
+
+``local-pref <n>``, ``med <n>``
+   Set LOCAL_PREF and MED.
+
+``prepend <n>``
+   Prepend the local AS n times, in addition to the AS an eBGP peer gets.
+
+``add-community <community>``
+   Add a community, repeated for several.
+
+``reject`` rejects the routes which match. ``delete bgp policy <name> [term
+<n>]`` deletes a term or the policy. A change of a policy applies to the
+routes at once, without a route refresh, VPP keeps the received routes for
+it.
+
+YAML configuration
+------------------
+
+The ``bgp`` key of the ``router`` section enables BGP with its neighbors and
+policies, the ``bgp`` key of ``ip4`` and ``ip6`` of a VRF has its networks
+and redistributed sources:
+
+.. code-block:: yaml
+
+   router:
+     vrfs:
+       blue:
+         table-id: 1
+         ip4:
+           bgp:
+             networks: [203.0.113.0/24]
+     ip4:
+       bgp:
+         networks: [10.10.0.0/24]
+         redistribute:
+           connected: { med: 10 }
+           static: {}
+     ip6:
+       bgp:
+         networks: ["2001:db8:10::/48"]
+     bgp:
+       asn: 65000
+       router-id: 10.0.0.1
+       vrfs:
+         blue: { asn: 65100, router-id: 10.0.0.2 }
+       policies:
+         from-peer:
+           terms:
+             - { prefixes: [10.0.0.0/8], le: 32, action: reject }
+             - { community: "65001:100", local-pref: 200 }
+             - {}
+         to-peer:
+           terms:
+             - { prefixes: [10.10.0.0/16], le: 24, add-communities: ["65000:1"] }
+       neighbors:
+         - address: 192.0.2.2
+           remote-as: 65001
+           import-policy: from-peer
+           export-policy: to-peer
+           keys:
+             - { algorithm: aes-128-cmac-96, send-id: 1, recv-id: 1, secret: change-me }
+         - address: 2001:db8::2
+           remote-as: 65000
+           address-families: [ipv6-unicast]
+         - address: 198.51.100.2
+           vrf: blue
+           remote-as: 65200
+           passive: true
+
+The keys of the neighbors and of the terms are the parameters of the
+commands, with the same defaults, ``vrf`` of a neighbor is the name of a VRF
+of the ``router`` section. The terms of a policy are numbered in their order.
+``src/examples/config/bgp.yaml`` is a complete example.
+
+Showing the state
+-----------------
+
+``show bgp``
+   The ASN and router ID of VRF 0 and of the VRFs which have their own ones,
+   with the number of peers and established sessions.
+
+``show bgp neighbors``
+   The peers with the state of their session, the time since it came up or
+   went down, the messages received and sent, the negotiated families and the
+   last NOTIFICATION, received or sent.
+
+``show bgp routes``
+   The paths of each network with their attributes. The best one is marked
+   with ``*``, a path is ``rejected`` by the import policy or ``unreachable``
+   if its next hop is.
+
+All of them take ``| json``.

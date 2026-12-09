@@ -1,0 +1,795 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright (c) 2026 Damjan Marion
+ */
+
+/* UPDATE messages, RFC 4271 section 4.3, with the multiprotocol extensions of
+ * RFC 4760 and the 4-octet ASNs of RFC 6793. Errors in attributes are
+ * handled as RFC 7606 asks: an UPDATE whose attributes are not valid
+ * withdraws its routes, only one which can not be parsed closes the
+ * session. */
+
+#include <bgp/bgp.h>
+
+typedef struct
+{
+  bgp_attr_t a;
+  u8 seen[256];
+  u8 *mp_reach, *mp_unreach, *as4_path;
+  u32 mp_reach_len, mp_unreach_len, as4_path_len;
+  ip4_address_t next_hop;
+  /* the routes are withdrawn, RFC 7606 */
+  u8 withdraw;
+  /* the session is closed with it if set */
+  bgp_error_t err;
+} bgp_update_parse_t;
+
+/* the optional and transitive flags of the known attributes */
+static const u8 bgp_attr_flags[256] = {
+  [BGP_ATTR_ORIGIN] = BGP_ATTR_F_TRANSITIVE,
+  [BGP_ATTR_AS_PATH] = BGP_ATTR_F_TRANSITIVE,
+  [BGP_ATTR_NEXT_HOP] = BGP_ATTR_F_TRANSITIVE,
+  [BGP_ATTR_MED] = BGP_ATTR_F_OPTIONAL,
+  [BGP_ATTR_LOCAL_PREF] = BGP_ATTR_F_TRANSITIVE,
+  [BGP_ATTR_ATOMIC_AGGREGATE] = BGP_ATTR_F_TRANSITIVE,
+  [BGP_ATTR_AGGREGATOR] = BGP_ATTR_F_OPTIONAL | BGP_ATTR_F_TRANSITIVE,
+  [BGP_ATTR_COMMUNITIES] = BGP_ATTR_F_OPTIONAL | BGP_ATTR_F_TRANSITIVE,
+  [BGP_ATTR_MP_REACH_NLRI] = BGP_ATTR_F_OPTIONAL,
+  [BGP_ATTR_MP_UNREACH_NLRI] = BGP_ATTR_F_OPTIONAL,
+  [BGP_ATTR_AS4_PATH] = BGP_ATTR_F_OPTIONAL | BGP_ATTR_F_TRANSITIVE,
+  [BGP_ATTR_AS4_AGGREGATOR] = BGP_ATTR_F_OPTIONAL | BGP_ATTR_F_TRANSITIVE,
+};
+
+/* an AS_PATH of ASNs of as_size octets into one of 4 octets, 0 if it is
+   malformed */
+static int
+bgp_as_path_parse (u8 *v, u32 len, u32 as_size, u8 **as_path)
+{
+  u8 *end = v + len, *p = 0;
+
+  while (v < end)
+    {
+      u8 type = v[0], n;
+
+      if (end - v < 2 || (type != BGP_AS_SET && type != BGP_AS_SEQUENCE) || v[1] == 0)
+	goto bad;
+      n = v[1];
+      if (end - v < 2 + n * as_size)
+	goto bad;
+
+      vec_add1 (p, type);
+      vec_add1 (p, n);
+      for (int i = 0; i < n; i++)
+	{
+	  u32 asn = as_size == 4 ? clib_net_to_host_u32 (((u32u *) (v + 2))[i]) :
+				   clib_net_to_host_u16 (((u16u *) (v + 2))[i]);
+
+	  asn = clib_host_to_net_u32 (asn);
+	  vec_add (p, (u8 *) &asn, 4);
+	}
+      v += 2 + n * as_size;
+    }
+
+  *as_path = p;
+  return 1;
+
+bad:
+  vec_free (p);
+  return 0;
+}
+
+/* the AS_PATH of a speaker without 4-octet ASNs with its AS4_PATH, RFC
+   6793 section 4.2.3 */
+static void
+bgp_as_path_merge4 (bgp_update_parse_t *u)
+{
+  u8 *as4 = 0, *path = 0, *seg;
+  u32 n, n4;
+
+  if (bgp_as_path_parse (u->as4_path, u->as4_path_len, 4, &as4) == 0)
+    return;
+
+  n = bgp_as_path_len (u->a.as_path);
+  n4 = bgp_as_path_len (as4);
+  if (n < n4)
+    {
+      vec_free (as4);
+      return;
+    }
+
+  /* the leading ASes of AS_PATH which AS4_PATH does not have */
+  for (seg = u->a.as_path; n > n4 && seg < vec_end (u->a.as_path); seg += 2 + 4 * seg[1])
+    {
+      u32 take = seg[0] == BGP_AS_SET ? seg[1] : clib_min (seg[1], n - n4);
+
+      vec_add1 (path, seg[0]);
+      vec_add1 (path, take);
+      vec_add (path, seg + 2, 4 * take);
+      n -= seg[0] == BGP_AS_SET ? 1 : take;
+    }
+
+  vec_append (path, as4);
+  vec_free (as4);
+  vec_free (u->a.as_path);
+  u->a.as_path = path;
+}
+
+static void
+bgp_attrs_parse (bgp_conn_t *c, u8 *p, u32 len, bgp_update_parse_t *u)
+{
+  u8 as4 = (c->caps & BGP_PEER_CAP_AS4) != 0;
+
+  while (len)
+    {
+      u8 flags, type, *v;
+      u32 hdr_len, alen;
+
+      if (len < 3)
+	goto bad_list;
+      flags = p[0];
+      type = p[1];
+      hdr_len = flags & BGP_ATTR_F_EXT_LEN ? 4 : 3;
+      if (len < hdr_len)
+	goto bad_list;
+      alen = hdr_len == 4 ? clib_net_to_host_u16 (*(u16u *) (p + 2)) : p[2];
+      if (hdr_len + alen > len)
+	goto bad_list;
+      v = p + hdr_len;
+      p += hdr_len + alen;
+      len -= hdr_len + alen;
+
+      /* only the first of the same attributes counts, RFC 7606 section 3 */
+      if (u->seen[type])
+	{
+	  if (type == BGP_ATTR_MP_REACH_NLRI || type == BGP_ATTR_MP_UNREACH_NLRI)
+	    goto bad_list;
+	  continue;
+	}
+      u->seen[type] = 1;
+
+      if (bgp_attr_flags[type] &&
+	  (flags & (BGP_ATTR_F_OPTIONAL | BGP_ATTR_F_TRANSITIVE)) != bgp_attr_flags[type])
+	{
+	  if (type == BGP_ATTR_MP_REACH_NLRI || type == BGP_ATTR_MP_UNREACH_NLRI)
+	    goto bad_list;
+	  u->withdraw = 1;
+	  continue;
+	}
+
+      switch (type)
+	{
+	case BGP_ATTR_ORIGIN:
+	  if (alen != 1 || v[0] > BGP_ORIGIN_INCOMPLETE)
+	    u->withdraw = 1;
+	  else
+	    u->a.origin = v[0];
+	  break;
+
+	case BGP_ATTR_AS_PATH:
+	  if (bgp_as_path_parse (v, alen, as4 ? 4 : 2, &u->a.as_path) == 0)
+	    u->withdraw = 1;
+	  break;
+
+	case BGP_ATTR_NEXT_HOP:
+	  if (alen != 4)
+	    u->withdraw = 1;
+	  else
+	    u->next_hop.as_u32 = *(u32u *) v;
+	  break;
+
+	case BGP_ATTR_MED:
+	  if (alen != 4)
+	    u->withdraw = 1;
+	  else
+	    {
+	      u->a.has_med = 1;
+	      u->a.med = clib_net_to_host_u32 (*(u32u *) v);
+	    }
+	  break;
+
+	case BGP_ATTR_LOCAL_PREF:
+	  if (alen != 4)
+	    u->withdraw = 1;
+	  else
+	    {
+	      u->a.has_local_pref = 1;
+	      u->a.local_pref = clib_net_to_host_u32 (*(u32u *) v);
+	    }
+	  break;
+
+	/* the attribute is discarded if it is malformed, RFC 7606 */
+	case BGP_ATTR_ATOMIC_AGGREGATE:
+	  u->a.atomic_aggregate = alen == 0;
+	  break;
+
+	case BGP_ATTR_AGGREGATOR:
+	  if (alen == (as4 ? 8 : 6))
+	    {
+	      u->a.aggregator_as =
+		as4 ? clib_net_to_host_u32 (*(u32u *) v) : clib_net_to_host_u16 (*(u16u *) v);
+	      u->a.aggregator_addr.as_u32 = *(u32u *) (v + alen - 4);
+	    }
+	  break;
+
+	case BGP_ATTR_AS4_AGGREGATOR:
+	  if (!as4 && alen == 8 && u->a.aggregator_as == BGP_AS_TRANS)
+	    {
+	      u->a.aggregator_as = clib_net_to_host_u32 (*(u32u *) v);
+	      u->a.aggregator_addr.as_u32 = *(u32u *) (v + 4);
+	    }
+	  break;
+
+	case BGP_ATTR_COMMUNITIES:
+	  if (alen % 4)
+	    u->withdraw = 1;
+	  else
+	    for (int i = 0; i < alen / 4; i++)
+	      vec_add1 (u->a.communities, clib_net_to_host_u32 (((u32u *) v)[i]));
+	  break;
+
+	case BGP_ATTR_MP_REACH_NLRI:
+	  if (alen < 5)
+	    goto bad_list;
+	  u->mp_reach = v;
+	  u->mp_reach_len = alen;
+	  break;
+
+	case BGP_ATTR_MP_UNREACH_NLRI:
+	  if (alen < 3)
+	    goto bad_list;
+	  u->mp_unreach = v;
+	  u->mp_unreach_len = alen;
+	  break;
+
+	/* a speaker with 4-octet ASNs ignores it, RFC 6793 */
+	case BGP_ATTR_AS4_PATH:
+	  if (!as4)
+	    {
+	      u->as4_path = v;
+	      u->as4_path_len = alen;
+	    }
+	  break;
+
+	default:
+	  if ((flags & BGP_ATTR_F_OPTIONAL) == 0)
+	    {
+	      u->err = BGP_ERR_UPDATE_WELL_KNOWN;
+	      return;
+	    }
+
+	  /* the unknown transitive ones are passed on as partial */
+	  if (flags & BGP_ATTR_F_TRANSITIVE)
+	    {
+	      vec_add1 (u->a.unknown, flags | BGP_ATTR_F_PARTIAL);
+	      vec_add (u->a.unknown, v - hdr_len + 1, hdr_len - 1 + alen);
+	    }
+	  break;
+	}
+    }
+
+  if (u->as4_path && u->a.as_path)
+    bgp_as_path_merge4 (u);
+  return;
+
+bad_list:
+  u->err = BGP_ERR_UPDATE_ATTR_LIST;
+}
+
+/* the prefixes of NLRI, 0 if they are malformed */
+static int
+bgp_nlri_parse (u8 *p, u32 len, u32 table_id, bgp_af_t af, bgp_prefix_t **prefixes)
+{
+  u32 max_len = af == BGP_AF_IP4_UNICAST ? 32 : 128;
+
+  while (len)
+    {
+      u8 plen = p[0], n = (plen + 7) / 8;
+      bgp_prefix_t *pfx;
+
+      if (plen > max_len || 1 + n > len)
+	return 0;
+
+      vec_add2 (*prefixes, pfx, 1);
+      *pfx = (bgp_prefix_t) {
+	.table_id = table_id,
+	.len = plen,
+	.af = af,
+      };
+      if (af == BGP_AF_IP4_UNICAST)
+	{
+	  clib_memcpy (&pfx->addr.ip4, p + 1, n);
+	  ip4_address_normalize (&pfx->addr.ip4, plen);
+	}
+      else
+	{
+	  clib_memcpy (&pfx->addr.ip6, p + 1, n);
+	  ip6_address_normalize (&pfx->addr.ip6, plen);
+	}
+
+      p += 1 + n;
+      len -= 1 + n;
+    }
+
+  return 1;
+}
+
+static void
+bgp_update_error (bgp_conn_t *c, bgp_update_parse_t *u, bgp_error_t err)
+{
+  bgp_log_info ("peer %U: UPDATE with %U", format_bgp_peer, bgp_peer_get (c->peer_index),
+		format_bgp_error, err);
+  bgp_attr_free (&u->a);
+  bgp_conn_error (c, err, 0, 0);
+}
+
+void
+bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len)
+{
+  bgp_peer_t *p = bgp_peer_get (c->peer_index);
+  bgp_prefix_t *withdrawn = 0, *reach = 0, *pfx;
+  u8 *v = msg + BGP_HDR_LEN, *end = msg + len, ibgp = bgp_peer_is_ibgp (p);
+  bgp_update_parse_t u = {};
+  ip46_address_t mp_next_hop = {};
+  ip6_address_t mp_next_hop_ll = {};
+  u32 n, table_id = p->cfg.table_id, n_v4_reach;
+
+  /* withdrawn routes, path attributes and NLRI */
+  n = clib_net_to_host_u16 (*(u16u *) v);
+  if (v + 2 + n + 2 > end)
+    goto bad_list;
+  if (bgp_nlri_parse (v + 2, n, table_id, BGP_AF_IP4_UNICAST, &withdrawn) == 0)
+    goto bad_network;
+  v += 2 + n;
+
+  n = clib_net_to_host_u16 (*(u16u *) v);
+  if (v + 2 + n > end)
+    goto bad_list;
+  bgp_attrs_parse (c, v + 2, n, &u);
+  if (u.err)
+    goto error;
+  v += 2 + n;
+
+  if (bgp_nlri_parse (v, end - v, table_id, BGP_AF_IP4_UNICAST, &reach) == 0)
+    goto bad_network;
+  n_v4_reach = vec_len (reach);
+
+  /* the NLRI of other families than the negotiated ones are ignored */
+  if ((c->afs & 1 << BGP_AF_IP4_UNICAST) == 0)
+    {
+      vec_reset_length (withdrawn);
+      vec_reset_length (reach);
+      n_v4_reach = 0;
+    }
+
+  if (u.mp_unreach)
+    {
+      bgp_af_t af =
+	bgp_af_from_afi_safi (clib_net_to_host_u16 (*(u16u *) u.mp_unreach), u.mp_unreach[2]);
+
+      if (af < BGP_N_AFS && (c->afs & 1 << af) &&
+	  bgp_nlri_parse (u.mp_unreach + 3, u.mp_unreach_len - 3, table_id, af, &withdrawn) == 0)
+	goto bad_list;
+    }
+
+  if (u.mp_reach)
+    {
+      u8 *r = u.mp_reach, nh_len = r[3];
+      bgp_af_t af = bgp_af_from_afi_safi (clib_net_to_host_u16 (*(u16u *) r), r[2]);
+
+      if (5 + nh_len > u.mp_reach_len)
+	goto bad_list;
+
+      if (af < BGP_N_AFS && (c->afs & 1 << af))
+	{
+	  if (af == BGP_AF_IP4_UNICAST && nh_len == 4)
+	    ip46_address_set_ip4 (&mp_next_hop, (ip4_address_t *) (r + 4));
+	  else if (af == BGP_AF_IP6_UNICAST && (nh_len == 16 || nh_len == 32))
+	    {
+	      clib_memcpy (&mp_next_hop.ip6, r + 4, 16);
+	      if (nh_len == 32)
+		clib_memcpy (&mp_next_hop_ll, r + 20, 16);
+	    }
+	  else
+	    goto bad_list;
+
+	  if (bgp_nlri_parse (r + 5 + nh_len, u.mp_reach_len - 5 - nh_len, table_id, af, &reach) ==
+	      0)
+	    goto bad_list;
+	}
+    }
+
+  if (vec_len (reach))
+    {
+      /* the mandatory attributes, RFC 7606 section 3 */
+      if (!u.seen[BGP_ATTR_ORIGIN] || !u.seen[BGP_ATTR_AS_PATH] ||
+	  (n_v4_reach && !u.seen[BGP_ATTR_NEXT_HOP]))
+	u.withdraw = 1;
+
+      /* the first AS of a route of an eBGP peer is the AS of the peer, and
+	 a route whose path has the local AS is a loop */
+      if (!ibgp && bgp_as_path_first (u.a.as_path) != p->cfg.remote_as)
+	u.withdraw = 1;
+      if (bgp_as_path_contains (u.a.as_path, p->local_as))
+	u.withdraw = 1;
+
+      /* LOCAL_PREF of an eBGP peer is ignored, RFC 4271 section 5.1.5 */
+      if (!ibgp)
+	{
+	  u.a.has_local_pref = 0;
+	  u.a.local_pref = 0;
+	}
+
+      if (n_v4_reach && (u.next_hop.as_u32 == 0 || (ip46_address_is_ip4 (&c->lcl_ip) &&
+						    u.next_hop.as_u32 == c->lcl_ip.ip4.as_u32)))
+	u.withdraw = 1;
+    }
+
+  vec_foreach (pfx, withdrawn)
+    bgp_rib_path_del (pfx, c->peer_index);
+
+  if (u.withdraw)
+    {
+      if (vec_len (reach))
+	bgp_log_info ("peer %U: UPDATE with invalid attributes, %u routes withdrawn",
+		      format_bgp_peer, p, vec_len (reach));
+      vec_foreach (pfx, reach)
+	bgp_rib_path_del (pfx, c->peer_index);
+    }
+  else if (vec_len (reach))
+    {
+      u32 attr_index[BGP_N_AFS] = { ~0, ~0 };
+
+      vec_foreach (pfx, reach)
+	{
+	  if (attr_index[pfx->af] == ~0)
+	    {
+	      bgp_attr_t a = u.a;
+
+	      a.as_path = vec_dup (u.a.as_path);
+	      a.communities = vec_dup (u.a.communities);
+	      a.unknown = vec_dup (u.a.unknown);
+	      if (pfx - reach < n_v4_reach)
+		ip46_address_set_ip4 (&a.next_hop, &u.next_hop);
+	      else
+		{
+		  a.next_hop = mp_next_hop;
+		  a.next_hop_ll = mp_next_hop_ll;
+		}
+	      attr_index[pfx->af] = bgp_attr_intern (&a);
+	    }
+	  else
+	    bgp_attr_lock (attr_index[pfx->af]);
+
+	  bgp_rib_path_add (pfx, c->peer_index, attr_index[pfx->af]);
+	}
+    }
+
+  bgp_attr_free (&u.a);
+  vec_free (withdrawn);
+  vec_free (reach);
+  return;
+
+bad_network:
+  u.err = BGP_ERR_UPDATE_NETWORK;
+  goto error;
+bad_list:
+  u.err = BGP_ERR_UPDATE_ATTR_LIST;
+error:
+  vec_free (withdrawn);
+  vec_free (reach);
+  bgp_update_error (c, &u, u.err);
+}
+
+void
+bgp_route_refresh_input (bgp_conn_t *c, u8 *msg)
+{
+  u8 *v = msg + BGP_HDR_LEN;
+  bgp_af_t af = bgp_af_from_afi_safi (clib_net_to_host_u16 (*(u16u *) v), v[3]);
+
+  /* a family which was not negotiated is ignored, RFC 2918 */
+  if (af < BGP_N_AFS && (c->afs & 1 << af))
+    {
+      bgp_log_debug ("peer %U: route refresh of %U", format_bgp_peer, bgp_peer_get (c->peer_index),
+		     format_bgp_afs, 1 << af);
+      bgp_rib_refresh (c, af);
+    }
+}
+
+static void
+bgp_attr_put (u8 **buf, u8 flags, u8 type, void *data, u32 len)
+{
+  u8 *p;
+
+  if (len > 255)
+    {
+      vec_add2 (*buf, p, 4);
+      p[0] = flags | BGP_ATTR_F_EXT_LEN;
+      *(u16u *) (p + 2) = clib_host_to_net_u16 (len);
+    }
+  else
+    {
+      vec_add2 (*buf, p, 3);
+      p[0] = flags;
+      p[2] = len;
+    }
+
+  p[1] = type;
+  vec_add (*buf, (u8 *) data, len);
+}
+
+/* AS_PATH of 2-octet ASNs for a speaker without 4-octet ASNs, 1 if an ASN
+   did not fit, the path needs AS4_PATH then, RFC 6793 section 4.2.2 */
+static int
+bgp_as_path_encode2 (u8 *as_path, u8 **out)
+{
+  int needs_as4 = 0;
+
+  for (u8 *seg = as_path; seg < vec_end (as_path); seg += 2 + 4 * seg[1])
+    {
+      vec_add (*out, seg, 2);
+      for (int i = 0; i < seg[1]; i++)
+	{
+	  u32 asn = clib_net_to_host_u32 (((u32u *) (seg + 2))[i]);
+	  u16 as2 = clib_host_to_net_u16 (asn > 0xffff ? BGP_AS_TRANS : asn);
+
+	  needs_as4 |= asn > 0xffff;
+	  vec_add (*out, (u8 *) &as2, 2);
+	}
+    }
+
+  return needs_as4;
+}
+
+/* the path attributes of the message without the next hop of MP_REACH_NLRI */
+static void
+bgp_attrs_encode (bgp_conn_t *c, bgp_attr_t *a, bgp_af_t af, u8 **buf)
+{
+  u8 as4 = (c->caps & BGP_PEER_CAP_AS4) != 0, *as_path = 0;
+  u32 v;
+
+  bgp_attr_put (buf, BGP_ATTR_F_TRANSITIVE, BGP_ATTR_ORIGIN, &a->origin, 1);
+
+  if (as4 || bgp_as_path_encode2 (a->as_path, &as_path) == 0)
+    {
+      bgp_attr_put (buf, BGP_ATTR_F_TRANSITIVE, BGP_ATTR_AS_PATH, as4 ? a->as_path : as_path,
+		    vec_len (as4 ? a->as_path : as_path));
+    }
+  else
+    {
+      bgp_attr_put (buf, BGP_ATTR_F_TRANSITIVE, BGP_ATTR_AS_PATH, as_path, vec_len (as_path));
+      bgp_attr_put (buf, BGP_ATTR_F_OPTIONAL | BGP_ATTR_F_TRANSITIVE, BGP_ATTR_AS4_PATH, a->as_path,
+		    vec_len (a->as_path));
+    }
+  vec_free (as_path);
+
+  if (af == BGP_AF_IP4_UNICAST && ip46_address_is_ip4 (&a->next_hop))
+    bgp_attr_put (buf, BGP_ATTR_F_TRANSITIVE, BGP_ATTR_NEXT_HOP, &a->next_hop.ip4, 4);
+
+  if (a->has_med)
+    {
+      v = clib_host_to_net_u32 (a->med);
+      bgp_attr_put (buf, BGP_ATTR_F_OPTIONAL, BGP_ATTR_MED, &v, 4);
+    }
+
+  if (a->has_local_pref)
+    {
+      v = clib_host_to_net_u32 (a->local_pref);
+      bgp_attr_put (buf, BGP_ATTR_F_TRANSITIVE, BGP_ATTR_LOCAL_PREF, &v, 4);
+    }
+
+  if (a->atomic_aggregate)
+    bgp_attr_put (buf, BGP_ATTR_F_TRANSITIVE, BGP_ATTR_ATOMIC_AGGREGATE, 0, 0);
+
+  if (a->aggregator_as)
+    {
+      u8 aggr[8];
+
+      if (as4 || a->aggregator_as <= 0xffff)
+	{
+	  if (as4)
+	    *(u32u *) aggr = clib_host_to_net_u32 (a->aggregator_as);
+	  else
+	    *(u16u *) aggr = clib_host_to_net_u16 (a->aggregator_as);
+	  *(u32u *) (aggr + (as4 ? 4 : 2)) = a->aggregator_addr.as_u32;
+	  bgp_attr_put (buf, BGP_ATTR_F_OPTIONAL | BGP_ATTR_F_TRANSITIVE, BGP_ATTR_AGGREGATOR, aggr,
+			as4 ? 8 : 6);
+	}
+      else
+	{
+	  *(u16u *) aggr = clib_host_to_net_u16 (BGP_AS_TRANS);
+	  *(u32u *) (aggr + 2) = a->aggregator_addr.as_u32;
+	  bgp_attr_put (buf, BGP_ATTR_F_OPTIONAL | BGP_ATTR_F_TRANSITIVE, BGP_ATTR_AGGREGATOR, aggr,
+			6);
+	  *(u32u *) aggr = clib_host_to_net_u32 (a->aggregator_as);
+	  *(u32u *) (aggr + 4) = a->aggregator_addr.as_u32;
+	  bgp_attr_put (buf, BGP_ATTR_F_OPTIONAL | BGP_ATTR_F_TRANSITIVE, BGP_ATTR_AS4_AGGREGATOR,
+			aggr, 8);
+	}
+    }
+
+  if (vec_len (a->communities))
+    {
+      u32 *comm = 0, *ci;
+
+      vec_foreach (ci, a->communities)
+	vec_add1 (comm, clib_host_to_net_u32 (*ci));
+      bgp_attr_put (buf, BGP_ATTR_F_OPTIONAL | BGP_ATTR_F_TRANSITIVE, BGP_ATTR_COMMUNITIES, comm,
+		    vec_len (comm) * 4);
+      vec_free (comm);
+    }
+
+  vec_append (*buf, a->unknown);
+}
+
+static u32
+bgp_prefix_len (bgp_prefix_t *pfx)
+{
+  return 1 + (pfx->len + 7) / 8;
+}
+
+static void
+bgp_prefix_put (bgp_prefix_t *pfx)
+{
+  u8 *p = bgp_msg_put (bgp_prefix_len (pfx));
+  u8 *addr = pfx->af == BGP_AF_IP4_UNICAST ? pfx->addr.ip4.as_u8 : pfx->addr.ip6.as_u8;
+
+  p[0] = pfx->len;
+  clib_memcpy (p + 1, addr, (pfx->len + 7) / 8);
+}
+
+/* starts an UPDATE with the attributes, an IPv6 one with MP_REACH_NLRI or
+   MP_UNREACH_NLRI of no NLRI yet, returns the offset of the length of the
+   attributes */
+static u32
+bgp_update_start (bgp_af_t af, u8 *attrs, u8 mp_type, ip46_address_t *next_hop)
+{
+  bgp_main_t *bm = &bgp_main;
+  u32 off;
+  u8 *p;
+
+  bgp_msg_start (BGP_MSG_UPDATE);
+  p = bgp_msg_put (4);
+  p[0] = p[1] = 0;
+  *(u16u *) (p + 2) = clib_host_to_net_u16 (vec_len (attrs));
+  off = vec_len (bm->msg) - 2;
+  vec_append (bm->msg, attrs);
+
+  if (mp_type)
+    {
+      u8 nh_len = mp_type == BGP_ATTR_MP_REACH_NLRI ? 16 : 0;
+
+      /* the extended length leaves room for the NLRI */
+      p = bgp_msg_put (4 + 3 + (nh_len ? 2 + nh_len : 0));
+      p[0] = BGP_ATTR_F_OPTIONAL | BGP_ATTR_F_EXT_LEN;
+      p[1] = mp_type;
+      *(u16u *) (p + 4) = clib_host_to_net_u16 (bgp_af_afi (af));
+      p[6] = bgp_af_safi (af);
+      if (nh_len)
+	{
+	  p[7] = nh_len;
+	  clib_memcpy (p + 8, &next_hop->ip6, 16);
+	  p[8 + nh_len] = 0;
+	}
+    }
+
+  return off;
+}
+
+/* the NLRI of MP_REACH_NLRI or MP_UNREACH_NLRI, the last attribute, are
+   in the lengths of it and of the attributes */
+static void
+bgp_update_finish (bgp_conn_t *c, u32 attrs_off, u32 mp_off)
+{
+  bgp_main_t *bm = &bgp_main;
+  u32 end = vec_len (bm->msg);
+
+  if (mp_off)
+    {
+      *(u16u *) (bm->msg + attrs_off) = clib_host_to_net_u16 (end - attrs_off - 2);
+      *(u16u *) (bm->msg + mp_off + 2) = clib_host_to_net_u16 (end - mp_off - 4);
+    }
+  bgp_msg_send (c);
+}
+
+void
+bgp_update_send (bgp_conn_t *c, bgp_af_t af, u32 attr_index, u32 *dests)
+{
+  bgp_main_t *bm = &bgp_main;
+  bgp_attr_t *a = bgp_attr_get (attr_index);
+  u8 mp = af != BGP_AF_IP4_UNICAST, *attrs = 0;
+  u32 attrs_off = 0, mp_off = 0, *di;
+
+  bgp_attrs_encode (c, a, af, &attrs);
+
+  vec_foreach (di, dests)
+    {
+      bgp_prefix_t *pfx = &bgp_dest_get (*di)->pfx;
+
+      if (attrs_off && vec_len (bm->msg) + bgp_prefix_len (pfx) > BGP_MAX_MSG_LEN)
+	{
+	  bgp_update_finish (c, attrs_off, mp_off);
+	  attrs_off = 0;
+	}
+
+      if (attrs_off == 0)
+	{
+	  attrs_off = bgp_update_start (af, attrs, mp ? BGP_ATTR_MP_REACH_NLRI : 0, &a->next_hop);
+	  mp_off = mp ? attrs_off + 2 + vec_len (attrs) : 0;
+	}
+
+      bgp_prefix_put (pfx);
+    }
+
+  if (attrs_off)
+    bgp_update_finish (c, attrs_off, mp_off);
+  vec_free (attrs);
+}
+
+static void
+bgp_withdraw_finish (bgp_conn_t *c, u8 mp, u32 off)
+{
+  bgp_main_t *bm = &bgp_main;
+  u8 *p;
+
+  if (mp)
+    {
+      bgp_update_finish (c, off, off + 2);
+      return;
+    }
+
+  *(u16u *) (bm->msg + off) = clib_host_to_net_u16 (vec_len (bm->msg) - off - 2);
+  p = bgp_msg_put (2);
+  p[0] = p[1] = 0;
+  bgp_msg_send (c);
+}
+
+void
+bgp_withdraw_send (bgp_conn_t *c, bgp_af_t af, u32 *dests)
+{
+  bgp_main_t *bm = &bgp_main;
+  u8 mp = af != BGP_AF_IP4_UNICAST;
+  u32 off = 0, *di;
+
+  vec_foreach (di, dests)
+    {
+      bgp_prefix_t *pfx = &bgp_dest_get (*di)->pfx;
+
+      /* IPv4 needs the length of the attributes after the prefixes */
+      if (off && vec_len (bm->msg) + bgp_prefix_len (pfx) + 2 > BGP_MAX_MSG_LEN)
+	{
+	  bgp_withdraw_finish (c, mp, off);
+	  off = 0;
+	}
+
+      if (off == 0 && mp)
+	off = bgp_update_start (af, 0, BGP_ATTR_MP_UNREACH_NLRI, 0);
+      else if (off == 0)
+	{
+	  bgp_msg_start (BGP_MSG_UPDATE);
+	  bgp_msg_put (2);
+	  off = BGP_HDR_LEN;
+	}
+
+      bgp_prefix_put (pfx);
+    }
+
+  if (off)
+    bgp_withdraw_finish (c, mp, off);
+}
+
+/* an UPDATE without routes, RFC 4724 section 2 */
+void
+bgp_eor_send (bgp_conn_t *c, bgp_af_t af)
+{
+  u32 off;
+
+  if (af != BGP_AF_IP4_UNICAST)
+    {
+      off = bgp_update_start (af, 0, BGP_ATTR_MP_UNREACH_NLRI, 0);
+      bgp_update_finish (c, off, off + 2);
+      return;
+    }
+
+  bgp_msg_start (BGP_MSG_UPDATE);
+  clib_memset (bgp_msg_put (4), 0, 4);
+  bgp_msg_send (c);
+}

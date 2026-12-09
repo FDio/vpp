@@ -1,0 +1,110 @@
+# VPP as a BGP speaker, started with 'vpp -c bgp.yaml'. VPP in AS 65000
+# exchanges routes with a router of AS 65001 in a Linux network namespace,
+# and has a network of hosts of its own:
+#
+#   lan -- tap0 -- VPP -- tap1 -- peer
+#   10.10.0.2     10.10.0.1  172.16.0.1   172.16.0.2, 10.20.0.0/24
+#
+# The peer runs BIRD, any other BGP speaker works the same way. Create the
+# namespaces first:
+#
+#   ip netns add lan
+#   ip netns add peer
+#
+# After VPP has started, its interface vpp1 is in the peer namespace, give
+# the peer a network and start BIRD there with this peer.conf:
+#
+#   router id 10.0.0.2;
+#   protocol device { }
+#   protocol direct { ipv4; interface "lo"; }
+#   protocol kernel { ipv4 { export all; }; }
+#   protocol bgp vpp {
+#     local 172.16.0.2 as 65001;
+#     neighbor 172.16.0.1 as 65000;
+#     password "change-me";
+#     ipv4 { import all; export where source = RTS_DEVICE; };
+#   }
+#
+#   ip netns exec peer ip address add 10.20.0.1/24 dev lo
+#   ip netns exec peer ip link set lo up
+#   ip netns exec peer bird -c peer.conf -s /run/bird-peer.ctl
+#
+# 'show bgp neighbors' shows the peer established, 'show bgp routes' the
+# network 10.20.0.0/24 of the peer, which VPP installs in its FIB, so
+#
+#   ip netns exec lan ping 10.20.0.1
+#
+# reaches the peer, which learned 10.10.0.0/24 from VPP. The TCP segments of
+# the session are signed with TCP-MD5, RFC 2385, a key of TCP-AO, RFC 5925,
+# is used the same way if the peer supports it.
+#
+# Routes are exchanged with an eBGP peer only through policies, RFC 8212.
+# from-peer accepts the networks of 10.20.0.0/16 up to /24 and prefers them
+# with a higher LOCAL_PREF, to-peer advertises the networks of 10.10.0.0/16
+# with a community. A route which matches no term of a policy is rejected.
+#
+# The network of the lan is originated under 'router.ip4.bgp', which can
+# also redistribute the connected and static routes of the FIB. A VRF has
+# its own routes under 'router.vrfs.<name>.ip4.bgp', its peers name it with
+# 'vrf', and it can have an ASN and router ID of its own under
+# 'router.bgp.vrfs'.
+
+interfaces:
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        namespace: lan
+        ip4: 10.10.0.2/24
+        ip4-gw: 10.10.0.1
+    state: up
+    ip4:
+      address: 10.10.0.1/24
+
+  tap1:
+    type: tap
+    tap:
+      host:
+        name: vpp1
+        namespace: peer
+        ip4: 172.16.0.2/24
+    state: up
+    ip4:
+      address: 172.16.0.1/24
+
+router:
+  ip4:
+    bgp:
+      networks:
+        - 10.10.0.0/24
+  bgp:
+    asn: 65000
+    router-id: 10.0.0.1
+    policies:
+      from-peer:
+        terms:
+          - prefixes: [10.20.0.0/16]
+            le: 24
+            local-pref: 200
+      to-peer:
+        terms:
+          - prefixes: [10.10.0.0/16]
+            le: 24
+            add-communities: ["65000:100"]
+    neighbors:
+      - address: 172.16.0.2
+        remote-as: 65001
+        description: peer
+        hold-time: 30
+        keys:
+          - algorithm: tcp-md5
+            secret: change-me
+        import-policy: from-peer
+        export-policy: to-peer
+
+# logging:
+#   class:
+#     bgp: { level: debug, syslog-level: debug }
+#     tap: { level: debug, syslog-level: debug }
+#     fib: { level: debug, syslog-level: debug }

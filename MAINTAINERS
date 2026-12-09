@@ -833,6 +833,11 @@ I:	vrrp
 M:	Matthew Smith <mgsmith@netgate.com>
 F:	src/plugins/vrrp
 
+Plugin - BGP
+I:	bgp
+M:	Damjan Marion <dmarion@0xa5.net>
+F:	src/plugins/bgp/
+
 Plugin - OSPF
 I:	ospf
 M:	Damjan Marion <dmarion@0xa5.net>

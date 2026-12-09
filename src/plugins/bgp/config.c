@@ -1,0 +1,465 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright (c) 2026 Damjan Marion
+ */
+
+#include <vnet/fib/fib_config.h>
+#include <bgp/bgp.h>
+
+typedef struct
+{
+  u32 alg, send_id, recv_id;
+  u8 *secret, *secret_hex;
+  u8 exclude_options;
+} bgp_config_key_t;
+
+typedef struct
+{
+  ip_address_t address, local_address;
+  u8 *vrf, *description, *import_policy, *export_policy;
+  u32 remote_as, *afs;
+  u16 hold_time, keepalive, connect_retry;
+  u8 ttl_security, passive, shutdown;
+  bgp_config_key_t *keys;
+} bgp_config_neighbor_t;
+
+typedef struct
+{
+  u8 *name;
+  u32 asn;
+  ip_address_t router_id;
+} bgp_config_vrf_t;
+
+typedef struct
+{
+  ip_prefix_t *prefixes;
+  u32 ge, le, as_path_contains, action, local_pref, med, prepend;
+  u8 *community, **add_communities;
+} bgp_config_term_t;
+
+typedef struct
+{
+  u8 *name;
+  bgp_config_term_t *terms;
+} bgp_config_policy_t;
+
+typedef struct
+{
+  u32 asn;
+  ip_address_t router_id;
+  bgp_config_vrf_t *vrfs;
+  bgp_config_policy_t *policies;
+  bgp_config_neighbor_t *neighbors;
+} bgp_config_t;
+
+static clib_config_choice_t bgp_config_key_algs[] = {
+  { "hmac-sha-1-96", TRANSPORT_AO_ALG_HMAC_SHA1_96 },
+  { "aes-128-cmac-96", TRANSPORT_AO_ALG_AES_128_CMAC_96 },
+  { "tcp-md5", TRANSPORT_AO_ALG_TCP_MD5 },
+  {},
+};
+
+static clib_config_choice_t bgp_config_afs[] = {
+#define _(f, s, afi, safi) { s, BGP_AF_##f },
+  foreach_bgp_af
+#undef _
+  {},
+};
+
+static clib_config_field_t bgp_config_key_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("algorithm", bgp_config_key_t, alg, clib_config_type_enum, .required = 1,
+		     .choices = bgp_config_key_algs,
+		     .help =
+		       "TCP-AO MAC algorithm of RFC 5926, or the TCP MD5 signature of RFC 2385"),
+  CLIB_CONFIG_VALUE ("send-id", bgp_config_key_t, send_id, clib_config_type_uint, .max = 255,
+		     .help = "TCP-AO KeyID of the segments which are sent"),
+  CLIB_CONFIG_VALUE ("recv-id", bgp_config_key_t, recv_id, clib_config_type_uint, .max = 255,
+		     .help = "TCP-AO KeyID of the segments which are received"),
+  CLIB_CONFIG_VALUE ("secret", bgp_config_key_t, secret, clib_config_type_string,
+		     .help = "the key, secret or secret-hex is needed"),
+  CLIB_CONFIG_VALUE ("secret-hex", bgp_config_key_t, secret_hex, clib_config_type_hex,
+		     .help = "the key, as hex digits"),
+  CLIB_CONFIG_VALUE ("exclude-options", bgp_config_key_t, exclude_options, clib_config_type_bool,
+		     .help = "the TCP-AO MAC does not cover the TCP options other than TCP-AO"));
+
+static clib_config_field_t bgp_config_neighbor_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("address", bgp_config_neighbor_t, address, vnet_config_type_ip_address,
+		     .required = 1),
+  CLIB_CONFIG_VALUE ("vrf", bgp_config_neighbor_t, vrf, clib_config_type_string,
+		     .help = "name of the VRF of the router section, the default VRF if absent"),
+  CLIB_CONFIG_VALUE ("remote-as", bgp_config_neighbor_t, remote_as, clib_config_type_uint,
+		     .required = 1, .min = 1),
+  CLIB_CONFIG_VALUE ("local-address", bgp_config_neighbor_t, local_address,
+		     vnet_config_type_ip_address,
+		     .help = "source of the connections to the peer, chosen by the route to the "
+			     "peer if absent"),
+  CLIB_CONFIG_VALUE ("description", bgp_config_neighbor_t, description, clib_config_type_string),
+  CLIB_CONFIG_VALUE ("hold-time", bgp_config_neighbor_t, hold_time, clib_config_type_uint,
+		     .def = CLIB_STRINGIFY (BGP_DEFAULT_HOLD_TIME), .min = 3, .help = "seconds"),
+  CLIB_CONFIG_VALUE ("keepalive", bgp_config_neighbor_t, keepalive, clib_config_type_uint, .min = 1,
+		     .help = "seconds, a third of the hold time if absent"),
+  CLIB_CONFIG_VALUE ("connect-retry", bgp_config_neighbor_t, connect_retry, clib_config_type_uint,
+		     .def = CLIB_STRINGIFY (BGP_DEFAULT_CONNECT_RETRY), .min = 1,
+		     .help = "seconds between the attempts to connect"),
+  CLIB_CONFIG_VALUE ("ttl-security", bgp_config_neighbor_t, ttl_security, clib_config_type_uint,
+		     .min = 1, .max = 254,
+		     .help = "hops to the peer, segments with a lower TTL are dropped, RFC 5082"),
+  CLIB_CONFIG_VALUE ("passive", bgp_config_neighbor_t, passive, clib_config_type_bool,
+		     .help = "wait for the peer to connect"),
+  CLIB_CONFIG_VALUE ("shutdown", bgp_config_neighbor_t, shutdown, clib_config_type_bool,
+		     .help = "no session with the peer"),
+  CLIB_CONFIG_LIST ("address-families", bgp_config_neighbor_t, afs, u32, clib_config_type_enum,
+		    .choices = bgp_config_afs,
+		    .help = "the unicast family of the address of the peer if absent"),
+  CLIB_CONFIG_LIST_OF_SECTIONS (
+    "keys", bgp_config_neighbor_t, keys, bgp_config_key_t, bgp_config_key_fields,
+    .help = "TCP-AO keys of RFC 5925, the first one is the preferred one, or one TCP-MD5 key"),
+  CLIB_CONFIG_VALUE ("import-policy", bgp_config_neighbor_t, import_policy, clib_config_type_string,
+		     .help = "policy of the received routes, an eBGP peer needs one"),
+  CLIB_CONFIG_VALUE ("export-policy", bgp_config_neighbor_t, export_policy, clib_config_type_string,
+		     .help = "policy of the advertised routes, an eBGP peer needs one"));
+
+static clib_config_choice_t bgp_config_actions[] = {
+  { "accept", 0 },
+  { "reject", 1 },
+  {},
+};
+
+static clib_config_field_t bgp_config_term_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_LIST ("prefixes", bgp_config_term_t, prefixes, ip_prefix_t,
+		    vnet_config_type_ip_prefix, .help = "the route is in one of them"),
+  CLIB_CONFIG_VALUE ("ge", bgp_config_term_t, ge, clib_config_type_uint, .max = 128,
+		     .help = "shortest length of the route, the length of the prefix if neither "
+			     "ge nor le is given"),
+  CLIB_CONFIG_VALUE ("le", bgp_config_term_t, le, clib_config_type_uint, .max = 128,
+		     .help = "longest length of the route"),
+  CLIB_CONFIG_VALUE ("community", bgp_config_term_t, community, clib_config_type_string,
+		     .help = "the route has the community, ASN:value or a well-known one"),
+  CLIB_CONFIG_VALUE ("as-path-contains", bgp_config_term_t, as_path_contains, clib_config_type_uint,
+		     .min = 1, .help = "the AS path of the route has the ASN"),
+  CLIB_CONFIG_VALUE ("action", bgp_config_term_t, action, clib_config_type_enum,
+		     .choices = bgp_config_actions, .def = "accept"),
+  CLIB_CONFIG_VALUE ("local-pref", bgp_config_term_t, local_pref, clib_config_type_uint,
+		     .absent_is_ones = 1),
+  CLIB_CONFIG_VALUE ("med", bgp_config_term_t, med, clib_config_type_uint, .absent_is_ones = 1),
+  CLIB_CONFIG_VALUE ("prepend", bgp_config_term_t, prepend, clib_config_type_uint, .max = 16,
+		     .help = "times the local AS is prepended to the AS path"),
+  CLIB_CONFIG_LIST ("add-communities", bgp_config_term_t, add_communities, u8 *,
+		    clib_config_type_string));
+
+static clib_config_field_t bgp_config_policy_fields[] =
+  CLIB_CONFIG_FIELDS (CLIB_CONFIG_LIST_OF_SECTIONS (
+    "terms", bgp_config_policy_t, terms, bgp_config_term_t, bgp_config_term_fields,
+    .help = "the first one which matches a route decides, a route which "
+	    "matches none is rejected"));
+
+static clib_config_field_t bgp_config_vrf_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("asn", bgp_config_vrf_t, asn, clib_config_type_uint, .required = 1, .min = 1),
+  CLIB_CONFIG_VALUE ("router-id", bgp_config_vrf_t, router_id, vnet_config_type_ip_address,
+		     .required = 1, .help = "IPv4 address"));
+
+static clib_config_field_t bgp_config_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("asn", bgp_config_t, asn, clib_config_type_uint, .required = 1, .min = 1,
+		     .help = "autonomous system number, 4 octets"),
+  CLIB_CONFIG_VALUE ("router-id", bgp_config_t, router_id, vnet_config_type_ip_address,
+		     .required = 1, .help = "BGP identifier, an IPv4 address"),
+  CLIB_CONFIG_MAP ("vrfs", bgp_config_t, vrfs, bgp_config_vrf_t, name, clib_config_type_string,
+		   bgp_config_vrf_fields,
+		   .help = "VRFs of the router section with their own ASN and router ID"),
+  CLIB_CONFIG_MAP ("policies", bgp_config_t, policies, bgp_config_policy_t, name,
+		   clib_config_type_string, bgp_config_policy_fields,
+		   .help = "policies of the routes of the neighbors, by name"),
+  CLIB_CONFIG_LIST_OF_SECTIONS ("neighbors", bgp_config_t, neighbors, bgp_config_neighbor_t,
+				bgp_config_neighbor_fields, .help = "the peers"));
+
+static clib_error_t *
+bgp_config_router_id (ip_address_t *a, ip4_address_t *id)
+{
+  if (ip_addr_version (a) != AF_IP4)
+    return clib_error_return (0, "the router ID %U is not an IPv4 address", format_ip_address, a);
+  *id = ip_addr_v4 (a);
+  return 0;
+}
+
+static u32
+bgp_config_table_id (u8 *vrf)
+{
+  return vrf ? fib_router_vrf_table_id (vrf) : 0;
+}
+
+static clib_error_t *
+bgp_config_neighbor_add (bgp_config_neighbor_t *n)
+{
+  bgp_peer_config_t cfg = {
+    .addr = n->address,
+    .local_addr = n->local_address,
+    .table_id = bgp_config_table_id (n->vrf),
+    .remote_as = n->remote_as,
+    .hold_time = n->hold_time,
+    .keepalive = n->keepalive,
+    .connect_retry = n->connect_retry,
+    .ttl_security = n->ttl_security,
+    .passive = n->passive,
+    .shutdown = n->shutdown,
+    .description = n->description,
+    .import_policy = n->import_policy,
+    .export_policy = n->export_policy,
+  };
+  bgp_config_key_t *k;
+  clib_error_t *err = 0;
+  u32 *af;
+
+  if (cfg.table_id == ~0)
+    return clib_error_return (0, "VRF %v is not in the router section", n->vrf);
+
+  vec_foreach (af, n->afs)
+    cfg.afs |= 1 << *af;
+
+  vec_foreach (k, n->keys)
+    {
+      transport_ao_key_t *key;
+
+      if ((k->secret == 0) == (k->secret_hex == 0))
+	{
+	  err = clib_error_return (0, "key %u: one of secret and secret-hex is needed",
+				   (u32) (k - n->keys));
+	  goto done;
+	}
+
+      vec_add2 (cfg.keys, key, 1);
+      err = bgp_key_init (key, k->alg, k->send_id, k->recv_id,
+			  k->secret ? k->secret : k->secret_hex, k->exclude_options);
+      if (err)
+	goto done;
+    }
+
+  err = bgp_peer_add (&cfg);
+
+done:
+  vec_zero (cfg.keys);
+  vec_free (cfg.keys);
+  return err;
+}
+
+static clib_error_t *
+bgp_config_policy_add (bgp_config_policy_t *p)
+{
+  bgp_config_term_t *ct;
+  clib_error_t *err;
+  u8 **s;
+
+  vec_foreach (ct, p->terms)
+    {
+      bgp_policy_term_t t = {
+	.seq = (ct - p->terms + 1) * 10,
+	.prefixes = vec_dup (ct->prefixes),
+	.ge = ct->ge,
+	.le = ct->le,
+	.reject = ct->action,
+	.has_local_pref = ct->local_pref != ~0,
+	.local_pref = ct->local_pref,
+	.has_med = ct->med != ~0,
+	.med = ct->med,
+	.as_path_contains = ct->as_path_contains,
+	.prepend = ct->prepend,
+      };
+
+      err = 0;
+      if (ct->community)
+	{
+	  t.has_community = 1;
+	  err = bgp_community_parse (ct->community, &t.community);
+	}
+
+      vec_foreach (s, ct->add_communities)
+	{
+	  u32 c;
+
+	  if (err == 0 && (err = bgp_community_parse (*s, &c)) == 0)
+	    vec_add1 (t.add_communities, c);
+	}
+
+      if (err)
+	{
+	  vec_free (t.prefixes);
+	  vec_free (t.add_communities);
+	}
+      else
+	err = bgp_policy_term_set (p->name, &t);
+
+      if (err)
+	{
+	  clib_error_t *e = clib_error_return (0, "policy %v term %u: %v", p->name,
+					       (u32) (ct - p->terms), err->what);
+
+	  clib_error_free (err);
+	  return e;
+	}
+    }
+
+  return 0;
+}
+
+static clib_error_t *
+bgp_config_late (vlib_main_t *vm, void *data)
+{
+  bgp_config_t *c = data;
+  bgp_config_policy_t *p;
+  bgp_config_neighbor_t *n;
+  bgp_config_vrf_t *v;
+  ip4_address_t id;
+  clib_error_t *err;
+
+  err = bgp_config_router_id (&c->router_id, &id);
+  if (err)
+    return err;
+
+  err = bgp_enable (c->asn, id);
+  if (err)
+    return err;
+
+  vec_foreach (v, c->vrfs)
+    {
+      u32 table_id = fib_router_vrf_table_id (v->name);
+
+      if (table_id == ~0)
+	return clib_error_return (0, "VRF %v is not in the router section", v->name);
+
+      err = bgp_config_router_id (&v->router_id, &id);
+      if (err == 0)
+	err = bgp_vrf_set (table_id, v->asn, id);
+      if (err)
+	return err;
+    }
+
+  vec_foreach (p, c->policies)
+    {
+      err = bgp_config_policy_add (p);
+      if (err)
+	return err;
+    }
+
+  vec_foreach (n, c->neighbors)
+    {
+      err = bgp_config_neighbor_add (n);
+      if (err)
+	{
+	  clib_error_t *e =
+	    clib_error_return (0, "neighbor %U: %v", format_ip_address, &n->address, err->what);
+
+	  clib_error_free (err);
+	  return e;
+	}
+    }
+
+  return 0;
+}
+
+typedef struct
+{
+  u32 source;
+  u32 med;
+} bgp_config_redistribute_t;
+
+typedef struct
+{
+  ip_prefix_t *networks;
+  bgp_config_redistribute_t *redistribute;
+} bgp_config_af_t;
+
+static clib_config_choice_t bgp_config_redistribute_sources[] = {
+#define _(f, s) { s, BGP_REDISTRIBUTE_##f },
+  foreach_bgp_redistribute
+#undef _
+  {},
+};
+
+static clib_config_field_t bgp_config_redistribute_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("med", bgp_config_redistribute_t, med, clib_config_type_uint,
+		     .absent_is_ones = 1, .help = "MED of the routes, none if absent"));
+
+static clib_config_field_t bgp_config_af_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_LIST ("networks", bgp_config_af_t, networks, ip_prefix_t, vnet_config_type_ip_prefix,
+		    .help = "networks whose routes are originated"),
+  CLIB_CONFIG_MAP ("redistribute", bgp_config_af_t, redistribute, bgp_config_redistribute_t, source,
+		   clib_config_type_enum, bgp_config_redistribute_fields,
+		   .choices = bgp_config_redistribute_sources,
+		   .help = "sources of routes in the FIB which are originated, connected: the "
+			   "networks of the interfaces, static: routes from the API and the CLI"));
+
+static clib_error_t *
+bgp_config_af_apply (vlib_main_t *vm, u32 table_id, void *data, ip_address_family_t af)
+{
+  bgp_config_af_t *c = data;
+  bgp_config_redistribute_t *r;
+  clib_error_t *err;
+  ip_prefix_t *p;
+
+  vec_foreach (p, c->networks)
+    if (ip_prefix_version (p) != af)
+      return clib_error_return (0, "network %U is not of the family", format_ip_prefix, p);
+
+  vec_foreach (p, c->networks)
+    bgp_network_add (table_id, p);
+
+  vec_foreach (r, c->redistribute)
+    {
+      err = bgp_redistribute_set (table_id, af == AF_IP4 ? BGP_AF_IP4_UNICAST : BGP_AF_IP6_UNICAST,
+				  r->source, 1, r->med != ~0, r->med);
+      if (err)
+	return err;
+    }
+
+  return 0;
+}
+
+static clib_error_t *
+bgp_config_ip4_apply (vlib_main_t *vm, u32 table_id, void *data)
+{
+  return bgp_config_af_apply (vm, table_id, data, AF_IP4);
+}
+
+static clib_error_t *
+bgp_config_ip6_apply (vlib_main_t *vm, u32 table_id, void *data)
+{
+  return bgp_config_af_apply (vm, table_id, data, AF_IP6);
+}
+
+static fib_router_af_config_ops_t bgp_config_ip4_ops = {
+  .apply = bgp_config_ip4_apply,
+  .is_protocol = 1,
+};
+
+static fib_router_af_config_ops_t bgp_config_ip6_ops = {
+  .apply = bgp_config_ip6_apply,
+  .is_protocol = 1,
+};
+
+/* the routes of the family of the VRF which BGP originates, the speaker is
+   enabled by the bgp key of the router section */
+FIB_ROUTER_IP4_CONFIG_EXTENSION (bgp_config_ip4_extension) = {
+  .name = "bgp",
+  .help = "BGP routes of the VRF",
+  .fields = bgp_config_af_fields,
+  .data_size = sizeof (bgp_config_af_t),
+  .opaque = &bgp_config_ip4_ops,
+};
+
+FIB_ROUTER_IP6_CONFIG_EXTENSION (bgp_config_ip6_extension) = {
+  .name = "bgp",
+  .help = "BGP routes of the VRF",
+  .fields = bgp_config_af_fields,
+  .data_size = sizeof (bgp_config_af_t),
+  .opaque = &bgp_config_ip6_ops,
+};
+
+static fib_router_config_ops_t bgp_config_ops = {
+  .late = bgp_config_late,
+};
+
+FIB_ROUTER_CONFIG_EXTENSION (bgp_router_config_extension) = {
+  .name = "bgp",
+  .help = "BGP-4 speaker, RFC 4271",
+  .fields = bgp_config_fields,
+  .data_size = sizeof (bgp_config_t),
+  .opaque = &bgp_config_ops,
+};
