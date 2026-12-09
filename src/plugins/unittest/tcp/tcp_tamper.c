@@ -107,7 +107,8 @@ tcp_tamper_parse (vlib_buffer_t *b, u32 *seq, u32 *data_len, u8 *flags, u8 *is_i
  * Connection indices are worker-local, so a connection-scoped rule must match
  * the worker too. */
 static_always_inline int
-tcp_tamper_should_drop (u32 thread_index, u32 conn_index, u32 seq, u32 data_len, u8 flags)
+tcp_tamper_should_drop (u32 thread_index, u32 conn_index, u32 seq, u32 data_len, u8 flags,
+			u8 *set_ttl)
 {
   tcp_tamper_main_t *im = &tcp_tamper_main;
   /* The connection may be gone during teardown. */
@@ -140,6 +141,11 @@ tcp_tamper_should_drop (u32 thread_index, u32 conn_index, u32 seq, u32 data_len,
       else if (r->seq != ~0u && r->seq != seq)
 	continue;
       r->n_matched += 1;
+      if (r->set_ttl)
+	{
+	  *set_ttl = r->set_ttl;
+	  return 0;
+	}
       if (r->n_drop)
 	{
 	  /* Record sender state at the first drop. */
@@ -162,6 +168,20 @@ tcp_tamper_should_drop (u32 thread_index, u32 conn_index, u32 seq, u32 data_len,
   return 0;
 }
 
+static_always_inline void
+tcp_tamper_rewrite_ttl (vlib_buffer_t *b, u8 is_ip4, u8 ttl)
+{
+  if (is_ip4)
+    {
+      ip4_header_t *ip4 = vlib_buffer_get_current (b);
+
+      ip4->ttl = ttl;
+      ip4->checksum = ip4_header_checksum (ip4);
+    }
+  else
+    ((ip6_header_t *) vlib_buffer_get_current (b))->hop_limit = ttl;
+}
+
 VLIB_NODE_FN (tcp_tamper_node)
 (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame)
 {
@@ -181,10 +201,10 @@ VLIB_NODE_FN (tcp_tamper_node)
     {
       u32 seq = 0, data_len = 0;
       u32 conn_index = vnet_buffer (b[0])->tcp.connection_index;
-      u8 flags = 0, is_ip4 = 1, drop;
+      u8 flags = 0, is_ip4 = 1, drop, set_ttl = 0;
 
       tcp_tamper_parse (b[0], &seq, &data_len, &flags, &is_ip4);
-      drop = tcp_tamper_should_drop (vm->thread_index, conn_index, seq, data_len, flags);
+      drop = tcp_tamper_should_drop (vm->thread_index, conn_index, seq, data_len, flags, &set_ttl);
 
       if (drop)
 	{
@@ -194,6 +214,8 @@ VLIB_NODE_FN (tcp_tamper_node)
 	}
       else
 	{
+	  if (set_ttl)
+	    tcp_tamper_rewrite_ttl (b[0], is_ip4, set_ttl);
 	  next[0] = is_ip4 ? TCP_TAMPER_NEXT_IP4_LOOKUP : TCP_TAMPER_NEXT_IP6_LOOKUP;
 	  n_passed += 1;
 	}
@@ -325,6 +347,15 @@ tcp_tamper_drop_pure_ack (tcp_connection_t *tc, u32 n_drop)
   r->flags_mask = TCP_FLAG_ACK | TCP_FLAG_FIN | TCP_FLAG_SYN | TCP_FLAG_RST;
   r->flags_match = TCP_FLAG_ACK;
   r->n_drop = n_drop;
+  return r;
+}
+
+tcp_tamper_rule_t *
+tcp_tamper_set_ttl (tcp_connection_t *tc, u8 ttl)
+{
+  tcp_tamper_rule_t *r = tcp_tamper_add_rule ();
+  tcp_tamper_rule_set_conn (r, tc);
+  r->set_ttl = ttl;
   return r;
 }
 
