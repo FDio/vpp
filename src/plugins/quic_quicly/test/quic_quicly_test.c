@@ -951,6 +951,71 @@ done:
 }
 
 static int
+quicly_test_rx_overlap (vlib_main_t *vm, quic_quicly_main_t *qqm,
+			const quicly_stream_callbacks_t *callbacks)
+{
+  static const u8 payload[] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+  const u32 fifo_size = 4096, prefix_len = 4, overlap_offset = 2;
+  fifo_segment_main_t fsm = {};
+  fifo_segment_create_args_t args = { .segment_type = SSVM_SEGMENT_PRIVATE,
+				      .segment_size = 1 << 20,
+				      .segment_name = "quicly-rx-overlap" };
+  u32 thread_index = vlib_get_thread_index ();
+  quic_main_t *qm = qqm->qm;
+  quic_stream_data_t data = { .thread_index = thread_index };
+  quicly_range_t range = { .end = prefix_len };
+  quicly_stream_t stream = { .data = &data,
+			     .recvstate = { .received = { .ranges = &range, .num_ranges = 1 },
+					    .eos = UINT64_MAX },
+			     ._recv_aux = { .window = fifo_size } };
+  fifo_segment_t *fs = 0;
+  svm_fifo_t *fifo = 0;
+  session_t *session = 0;
+  quic_ctx_t *ctx = 0;
+  u8 received[sizeof (payload)];
+  int res = 0;
+
+  fifo_segment_main_init (&fsm, 0);
+  QUICLY_TEST (!fifo_segment_create (&fsm, &args), "RX overlap FIFO segment created");
+  fs = fifo_segment_get_segment (&fsm, args.new_segment_indices[0]);
+  fifo = fifo_segment_alloc_fifo_w_slice (fs, 0, fifo_size, FIFO_SEGMENT_RX_FIFO);
+  QUICLY_TEST (fifo != 0, "RX overlap FIFO allocated");
+  session = session_alloc (thread_index);
+  session->rx_fifo = fifo;
+  /* Model a pending RX event without dispatching app callbacks. */
+  session->flags = SESSION_F_RX_READY | SESSION_F_RX_EVT;
+  data.ctx_id = quic_ctx_alloc (qm, thread_index);
+  ctx = pool_elt_at_index (qm->wrk_ctx[thread_index].ctx_pool, data.ctx_id);
+  ctx->c_s_index = session->session_index;
+
+  callbacks->on_receive (&stream, 0, payload, prefix_len);
+  callbacks->on_receive (&stream, overlap_offset, payload + overlap_offset,
+			 prefix_len - overlap_offset);
+  QUICLY_TEST (svm_fifo_max_dequeue_cons (fifo) == prefix_len,
+	       "a fully overlapping receive adds no bytes");
+  range.end = sizeof (payload);
+  callbacks->on_receive (&stream, overlap_offset, payload + overlap_offset,
+			 sizeof (payload) - overlap_offset);
+  QUICLY_TEST (svm_fifo_max_dequeue_cons (fifo) == sizeof (payload) &&
+		 svm_fifo_dequeue (fifo, sizeof (received), received) == sizeof (received) &&
+		 !memcmp (payload, received, sizeof (payload)),
+	       "a partially overlapping receive preserves the exact stream bytes");
+
+done:
+  if (ctx)
+    quic_ctx_free (qm, ctx);
+  if (session)
+    session_free (session);
+  if (fifo)
+    fifo_segment_free_fifo (fs, fifo);
+  if (fs)
+    fifo_segment_delete (&fsm, fs);
+  pool_free (fsm.segments);
+  vec_free (args.new_segment_indices);
+  return res;
+}
+
+static int
 quicly_test_rx_fin (vlib_main_t *vm, quic_quicly_main_t *qqm,
 		    const quicly_stream_callbacks_t *callbacks, const quic_engine_vft_t *engine)
 {
@@ -1211,6 +1276,7 @@ quicly_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
     TEST_CANCEL_RX,
     TEST_RX_FIN,
     TEST_RX_CREDIT,
+    TEST_RX_OVERLAP,
     TEST_CERTIFICATES,
     TEST_ALL,
   } test = TEST_NONE;
@@ -1225,6 +1291,8 @@ quicly_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
     test = TEST_RX_FIN;
   else if (unformat (input, "rx-credit"))
     test = TEST_RX_CREDIT;
+  else if (unformat (input, "rx-overlap"))
+    test = TEST_RX_OVERLAP;
   else if (unformat (input, "rx"))
     test = TEST_RX;
   else if (unformat (input, "cancel-rx"))
@@ -1236,7 +1304,7 @@ quicly_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
   if (test == TEST_NONE || unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     return clib_error_return (0, "expected exactly one of stream-close, stream-reset, "
 				 "connection-close, rx, cancel-rx, rx-fin, "
-				 "rx-credit, certificates or all");
+				 "rx-credit, rx-overlap, certificates or all");
   if (test == TEST_CERTIFICATES || test == TEST_ALL)
     {
       if (quicly_test_certificates (vm))
@@ -1253,7 +1321,7 @@ quicly_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
   QUIC_LOAD_SYMBOL_FROM_PLUGIN_TO ("quic_quicly_plugin.so", quic_quicly_stream_callbacks,
 				   callbacks);
   if ((test == TEST_RX || test == TEST_RX_FIN || test == TEST_RX_CREDIT ||
-       test == TEST_STREAM_RESET || test == TEST_ALL) &&
+       test == TEST_RX_OVERLAP || test == TEST_STREAM_RESET || test == TEST_ALL) &&
       (qm->app_index == APP_INVALID_INDEX || !qm->engine_is_initialized[QUIC_ENGINE_QUICLY]))
     return clib_error_return (0, "QUIC RX tests require an enabled quicly engine (session enable)");
   quic_node = vlib_get_node_by_name (vm, (u8 *) "quic-input");
@@ -1309,6 +1377,8 @@ quicly_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
     res = quicly_test_rx_fin (vm, qqm, callbacks, &(*engines)[QUIC_ENGINE_QUICLY]);
   if (!res && (test == TEST_RX_CREDIT || test == TEST_ALL))
     res = quicly_test_rx_credit (vm, qqm, callbacks, &(*engines)[QUIC_ENGINE_QUICLY]);
+  if (!res && (test == TEST_RX_OVERLAP || test == TEST_ALL))
+    res = quicly_test_rx_overlap (vm, qqm, callbacks);
   qm->wrk_ctx = saved_workers;
   qm->quic_input_node = saved_node;
   session_main.wrk = saved_sessions;
@@ -1339,7 +1409,8 @@ VLIB_CLI_COMMAND (quicly_test_command, static) = {
   .path = "test quicly",
   .short_help =
     "test quicly "
-    "[stream-close|stream-reset|connection-close|rx|cancel-rx|rx-fin|rx-credit|certificates|all]",
+    "[stream-close|stream-reset|connection-close|rx|cancel-rx|rx-fin|rx-credit|rx-overlap|"
+    "certificates|all]",
   .function = quicly_test,
 };
 
