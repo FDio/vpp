@@ -59,6 +59,16 @@ tcp_buffer_hdr (vlib_buffer_t * b)
 			   + vnet_buffer (b)->tcp.hdr_offset);
 }
 
+/* the TTL or the hop limit of a received segment, the current data of b is
+   its IP header */
+always_inline u8
+tcp_buffer_ttl (vlib_buffer_t *b, u8 is_ip4)
+{
+  if (is_ip4)
+    return ((ip4_header_t *) vlib_buffer_get_current (b))->ttl;
+  return ((ip6_header_t *) vlib_buffer_get_current (b))->hop_limit;
+}
+
 always_inline tcp_connection_t *
 tcp_worker_connection_get (tcp_worker_ctx_t *wrk, u32 conn_index)
 {
@@ -92,6 +102,26 @@ always_inline tcp_connection_t *
 tcp_listener_get (u32 tli)
 {
   return tcp_connection_get (tli, 0);
+}
+
+/* the protection of a connection with the PROTECTED flag */
+always_inline tcp_protect_t *
+tcp_protect_get (tcp_connection_t *tc)
+{
+  return pool_elt_at_index (tcp_get_worker (tc->c_thread_index)->protect, tc->protect_index);
+}
+
+/* the protection of a connection with TCP-AO or MD5 keys, 0 if it has
+   none */
+always_inline tcp_protect_t *
+tcp_ao_get (tcp_connection_t *tc)
+{
+  tcp_protect_t *p;
+
+  if (PREDICT_TRUE (!(tc->cfg_flags & TCP_CFG_F_PROTECTED)))
+    return 0;
+  p = tcp_protect_get (tc);
+  return p->keys ? p : 0;
 }
 
 always_inline tcp_connection_t *
@@ -622,10 +652,11 @@ ip4_tcp_compute_checksum_custom (vlib_main_t *vm, vlib_buffer_t *p0, ip46_addres
 /**
  * Compute TCP checksum for a segment without ip header, or request offload
  */
-static inline u16
-tcp_compute_checksum (tcp_connection_t *tc, vlib_buffer_t *b)
+static_always_inline u16
+tcp_compute_checksum_inline (tcp_connection_t *tc, vlib_buffer_t *b)
 {
   u16 checksum = 0;
+
   if (PREDICT_FALSE (tc->cfg_flags & TCP_CFG_F_NO_CSUM_OFFLOAD))
     {
       tcp_worker_ctx_t *wrk = tcp_get_worker (tc->c_thread_index);
@@ -641,6 +672,25 @@ tcp_compute_checksum (tcp_connection_t *tc, vlib_buffer_t *b)
       vnet_buffer_offload_flags_set (b, VNET_BUFFER_OFFLOAD_F_TCP_CKSUM);
     }
   return checksum;
+}
+
+/* the checksum covers the MAC */
+static never_inline u16
+tcp_compute_checksum_protected (tcp_connection_t *tc, vlib_buffer_t *b)
+{
+  if (tcp_protect_get (tc)->keys != 0)
+    tcp_ao_sign (tc, b);
+  return tcp_compute_checksum_inline (tc, b);
+}
+
+/* out of line for the protected connections, else the call of tcp_ao_sign
+   costs the others the saving of registers */
+static inline u16
+tcp_compute_checksum (tcp_connection_t *tc, vlib_buffer_t *b)
+{
+  if (PREDICT_FALSE (tc->cfg_flags & TCP_CFG_F_PROTECTED))
+    return tcp_compute_checksum_protected (tc, b);
+  return tcp_compute_checksum_inline (tc, b);
 }
 
 /**

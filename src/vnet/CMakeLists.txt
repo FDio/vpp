@@ -555,6 +555,7 @@ list(APPEND VNET_HEADERS
 # Layer 4 protocol: tcp
 ##############################################################################
 list(APPEND VNET_SOURCES
+  tcp/tcp_ao.c
   tcp/tcp_api.c
   tcp/tcp_format.c
   tcp/tcp_pg.c
@@ -582,6 +583,7 @@ list(APPEND VNET_MULTIARCH_SOURCES
 )
 
 list(APPEND VNET_HEADERS
+  tcp/tcp_ao.h
   tcp/tcp_packet.h
   tcp/tcp_timer.h
   tcp/tcp_bt.h

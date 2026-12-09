@@ -33,6 +33,7 @@ typedef struct
   u8 above_rp_in_recovery; /**< match only in recovery and seq >= snd_congestion */
   u8 data_only;		   /**< match only segments with nonzero TCP payload */
   u8 pin_seq;		   /**< after the first drop, match only its seq */
+  u8 set_ttl;		   /**< if set, the matching segments pass with this TTL or hop limit */
   u32 seq;	    /**< exact host-order seq to match, or ~0 for any */
   u32 min_seq;	    /**< lower bound (host order) when seq_is_min is set */
   u32 conn_index;   /**< only match this connection (c_c_index), or ~0 for any */
@@ -83,6 +84,9 @@ tcp_tamper_rule_t *tcp_tamper_drop_above_rp (tcp_connection_t *tc, u32 n_drop);
 /* Convenience: drop the first n_drop pure-ACK segments (ACK set, FIN/SYN/RST
  * clear) on connection tc. Used for the lost-final-ack teardown case. */
 tcp_tamper_rule_t *tcp_tamper_drop_pure_ack (tcp_connection_t *tc, u32 n_drop);
+
+/* The segments of connection tc pass with the TTL or hop limit ttl. */
+tcp_tamper_rule_t *tcp_tamper_set_ttl (tcp_connection_t *tc, u8 ttl);
 
 /* Route this connection's egress through the tamper node, and back. */
 void tcp_tamper_enable (tcp_connection_t *tc);
