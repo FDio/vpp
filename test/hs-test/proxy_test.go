@@ -1573,9 +1573,17 @@ func VppConnectProxyIperfUdpTest(s *MasqueSuite) {
 	vppConnectProxyIperfUdp(s)
 }
 
-func VppConnectProxyIperfTcpMWTest(s *MasqueSuite) {
+func setupMasqueIperfTcpMW(s *MasqueSuite, serverExtraArgs ...string) {
 	s.CpusPerVppContainer = 3
-	s.SetupTest()
+	// A half-closed TCP flow can rearm FIN_WAIT_2 after receiving data.
+	// Keep both timer intervals within the proxy session cleanup deadline.
+	var tcpConfig Stanza
+	tcpConfig.NewStanza("tcp").Append("finwait2-time 5").Close()
+	s.SetupTestWithClientConfig(tcpConfig, serverExtraArgs...)
+}
+
+func VppConnectProxyIperfTcpMWTest(s *MasqueSuite) {
+	setupMasqueIperfTcpMW(s)
 	vppConnectProxyIperfTcp(s)
 	// test server send rst_stream (iperf data flows)
 	vppConnectProxyClientCheckCleanup(s)
@@ -1845,10 +1853,9 @@ func vppConnectProxyClientHttp3CheckCleanup(s *MasqueSuite) {
 }
 
 func VppConnectProxyHttp3IperfTcpMWTest(s *MasqueSuite) {
-	s.CpusPerVppContainer = 3
-	s.SetupTest("http3")
+	setupMasqueIperfTcpMW(s, "http3")
 	vppConnectProxyIperfTcp(s, "http3")
-	// test clenup, ipeprf server might send tcp rst for data flows
+	// The iperf server may reset data connections during teardown.
 	vppConnectProxyClientHttp3CheckCleanup(s)
 }
 
