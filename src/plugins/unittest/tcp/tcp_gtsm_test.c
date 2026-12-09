@@ -1,0 +1,119 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright (c) 2026 Damjan Marion
+ */
+
+/* Unit test of the minimum TTL of the received segments, GTSM, RFC 5082 */
+
+#include <vnet/tcp/tcp.h>
+#include <vnet/tcp/tcp_inlines.h>
+#include <unittest/session/test_session_helpers.h>
+#include <unittest/tcp/tcp_e2e_helpers.h>
+#include <unittest/tcp/tcp_tamper.h>
+#include <unittest/tcp/tcp_gtsm_test.h>
+
+#define TCP_GTSM_TEST(_cond, _comment, _args...)                                                   \
+  ({                                                                                               \
+    int _ok = (_cond);                                                                             \
+    if (!_ok)                                                                                      \
+      fformat (stderr, "FAIL:%d: gtsm: " _comment "\n", __LINE__, ##_args);                        \
+    _ok;                                                                                           \
+  })
+
+static int
+tcp_gtsm_test_rx_callback (session_t *s __clib_unused)
+{
+  return 0;
+}
+
+/* the segments of all threads which are dropped for their TTL */
+static u64
+tcp_gtsm_test_drops (vlib_main_t *vm)
+{
+  vlib_node_t *n = vlib_get_node_by_name (vm, (u8 *) "tcp4-input");
+  u64 sum = 0;
+
+  for (u32 i = 0; i < vlib_get_n_threads (); i++)
+    sum += vlib_get_main_by_index (i)->error_main.counters[n->error_heap_index + TCP_ERROR_MIN_TTL];
+  return sum;
+}
+
+int
+tcp_test_gtsm (vlib_main_t *vm, unformat_input_t *input)
+{
+  tcp_e2e_params_t params = {
+    .name = "gtsm",
+    .client_addr = 0x3c3c3c01,
+    .server_addr = 0x3d3d3d01,
+    .client_vrf = 0,
+    .server_vrf = 2,
+    .server_port = 2410,
+    .secret = 2410,
+    .client_min_ttl = 255,
+    .server_min_ttl = 255,
+  };
+  session_handle_t client_sh, server_sh;
+  tcp_e2e_ctx_t _ctx, *ctx = &_ctx;
+  tcp_connection_t *server_tc;
+  application_t *app;
+  session_t *s;
+  u64 n_drops;
+  int rv = 1;
+
+  if (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
+    {
+      vlib_cli_output (vm, "parse error: '%U'", format_unformat_error, input);
+      return -1;
+    }
+
+  tcp_tamper_reset ();
+
+  /* VPP sends with TTL 255, the minimum lets the handshake through */
+  if (!TCP_GTSM_TEST (tcp_e2e_setup (vm, ctx, &params) == 0, "connection with minimum 255"))
+    goto done;
+
+  app = application_get (ctx->client_index);
+  app->cb_fns.builtin_app_rx_callback = tcp_gtsm_test_rx_callback;
+  app = application_get (ctx->server_index);
+  app->cb_fns.builtin_app_rx_callback = tcp_gtsm_test_rx_callback;
+  client_sh = session_handle (ctx->client_s);
+  server_sh = session_make_handle (accepted_session_index, accepted_session_thread);
+
+  s = session_get_from_handle (server_sh);
+  server_tc = tcp_connection_get (s->connection_index, s->thread_index);
+  if (!TCP_GTSM_TEST (ctx->client_tc->min_ttl == 255 && server_tc->min_ttl == 255,
+		      "client minimum %u, server takes the one of the listener %u",
+		      ctx->client_tc->min_ttl, server_tc->min_ttl))
+    goto done;
+
+  if (!TCP_GTSM_TEST (tcp_e2e_send (vm, client_sh) == 0 &&
+			tcp_e2e_wait_rx (vm, server_sh, 100) == 0,
+		      "data with TTL 255"))
+    goto done;
+
+  /* the segments of the client arrive with TTL 254, the server drops them */
+  n_drops = tcp_gtsm_test_drops (vm);
+  tcp_tamper_set_ttl (ctx->client_tc, 254);
+  tcp_tamper_enable (ctx->client_tc);
+  if (!TCP_GTSM_TEST (tcp_e2e_send (vm, client_sh) == 0 && tcp_e2e_wait_rx (vm, server_sh, 50) != 0,
+		      "no data with TTL 254"))
+    goto done;
+  if (!TCP_GTSM_TEST (tcp_gtsm_test_drops (vm) > n_drops, "server drops the segments"))
+    goto done;
+
+  /* with TTL 255 again, a retransmission arrives */
+  tcp_tamper_reset ();
+  if (!TCP_GTSM_TEST (
+	tcp_e2e_wait_rx (vm, server_sh, tcp_e2e_rxt_wait_iters (ctx->client_tc, 10e-3)) == 0,
+	"data after the TTL is 255 again"))
+    goto done;
+
+  rv = 0;
+
+done:
+  if (ctx->client_tc)
+    tcp_tamper_disable (ctx->client_tc);
+  tcp_tamper_reset ();
+  if (!tcp_e2e_teardown (vm, ctx))
+    rv = 1;
+  return rv;
+}

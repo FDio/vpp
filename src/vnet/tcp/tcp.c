@@ -167,6 +167,7 @@ tcp_session_bind (u32 session_index, transport_endpoint_cfg_t *tep)
   rv = tcp_connection_bind (session_index, tep);
   listener = tcp_listener_get (rv);
   listener->ao = ao;
+  listener->min_ttl = tep->min_ttl;
   return rv;
 }
 
@@ -930,6 +931,7 @@ tcp_session_open (transport_endpoint_cfg_t * rmt)
   tc->state = TCP_STATE_SYN_SENT;
   tcp_init_snd_vars (tc);
   tc->ao = ao;
+  tc->min_ttl = rmt->min_ttl;
   tcp_send_syn (tc);
 
   return tc->c_c_index;
@@ -1096,6 +1098,9 @@ tcp_set_attribute (tcp_connection_t *tc, transport_endpt_attr_t *attr)
     case TRANSPORT_ENDPT_ATTR_AO_KEY_DEL:
       rv = tcp_ao_key_del (tc, attr->ao_key_del);
       break;
+    case TRANSPORT_ENDPT_ATTR_MIN_TTL:
+      tc->min_ttl = attr->min_ttl;
+      break;
     default:
       rv = -1;
       break;
@@ -1133,6 +1138,9 @@ tcp_get_attribute (tcp_connection_t *tc, transport_endpt_attr_t *attr)
       break;
     case TRANSPORT_ENDPT_ATTR_AO_INFO:
       tcp_ao_info (tc, &attr->ao_info);
+      break;
+    case TRANSPORT_ENDPT_ATTR_MIN_TTL:
+      attr->min_ttl = tc->min_ttl;
       break;
     default:
       rv = -1;

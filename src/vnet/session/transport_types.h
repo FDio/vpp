@@ -255,7 +255,8 @@ typedef enum transport_endpt_cfg_flags_
   _ (u32, next_node_opaque)						\
   _ (u16, mss)           						\
   _ (u8, dscp) \
-  _ (u8, transport_flags)						\
+  _ (u8, min_ttl) /* of the received segments, 0 for any, RFC 5082 */	\
+  _ (u8, transport_flags)
 /* clang-format on */
 
 typedef struct transport_endpoint_pair_
@@ -510,7 +511,8 @@ typedef struct transport_endpt_ext_cfgs_
   _ (u64, app_proto_err_code_rx, APP_PROTO_ERR_CODE_RX)                                            \
   _ (transport_ao_key_t *, ao_key_add, AO_KEY_ADD)                                                 \
   _ (transport_ao_key_t *, ao_key_del, AO_KEY_DEL)                                                 \
-  _ (transport_ao_info_t, ao_info, AO_INFO)
+  _ (transport_ao_info_t, ao_info, AO_INFO)                                                        \
+  _ (u8, min_ttl, MIN_TTL)
 
 typedef enum transport_endpt_attr_type_
 {

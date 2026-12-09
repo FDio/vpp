@@ -22,7 +22,6 @@
 /* the KeyIDs of the client of RFC 9235, the server has them swapped */
 #define TCP_AO_TEST_CLIENT_SEND_ID 61
 #define TCP_AO_TEST_CLIENT_RECV_ID 84
-#define TCP_AO_TEST_XFER_LEN	   2000
 
 /* RFC 9235: the ISNs of the client and the server of each section */
 static const u32 tcp_ao_test_isns[][2] = {
@@ -362,45 +361,13 @@ tcp_ao_test_listen_errors (vlib_main_t *vm, u32 code)
   return sum;
 }
 
-/* Runs on the session's thread, see tcp_e2e_call_on_thread */
-static int
-tcp_ao_test_send (void *arg)
-{
-  session_handle_t *sh = arg;
-  u8 data[TCP_AO_TEST_XFER_LEN];
-  session_t *s;
-
-  for (u32 i = 0; i < sizeof (data); i++)
-    data[i] = i;
-  if (!(s = session_get_from_handle_if_valid (*sh)))
-    return -1;
-  if (svm_fifo_enqueue (s->tx_fifo, sizeof (data), data) != sizeof (data))
-    return -1;
-  if (svm_fifo_set_event (s->tx_fifo))
-    session_program_tx_io_evt (s->handle, SESSION_IO_EVT_TX);
-  return 0;
-}
-
 /* Sends from one session to the other, returns 0 once all has arrived */
 static int
 tcp_ao_test_xfer (vlib_main_t *vm, session_handle_t from, session_handle_t to)
 {
-  session_t *s;
-
-  if (tcp_e2e_call_on_thread (vm, session_thread_from_handle (from), tcp_ao_test_send, &from))
+  if (tcp_e2e_send (vm, from))
     return -1;
-
-  for (u32 tries = 0; tries < 100; tries++)
-    {
-      s = session_get_from_handle_if_valid (to);
-      if (s && svm_fifo_max_dequeue (s->rx_fifo) == TCP_AO_TEST_XFER_LEN)
-	{
-	  svm_fifo_dequeue_drop_all (s->rx_fifo);
-	  return 0;
-	}
-      tcp_e2e_pump (vm, 10e-3);
-    }
-  return -1;
+  return tcp_e2e_wait_rx (vm, to, 100);
 }
 
 typedef struct

@@ -54,3 +54,4 @@ tcp_error (AO_MISSING, ao_missing, ERROR, "No TCP-AO option, the connection requ
 tcp_error (AO_KEY, ao_key, ERROR, "No TCP-AO key with the KeyID")
 tcp_error (AO_MAC, ao_mac, ERROR, "TCP-AO MAC check failed")
 tcp_error (AO_RST, ao_rst, INFO, "Reset not sent, the peer requires TCP-AO")
+tcp_error (MIN_TTL, min_ttl, ERROR, "TTL or hop limit below the minimum, RFC 5082")

@@ -541,6 +541,7 @@ typedef struct _tcp_connection
   u16 mss;		/**< Our max seg size that includes options */
   u32 ipv6_flow_label;	/**< flow label for ipv6 header */
   struct tcp_ao_conn_ *ao; /**< TCP-AO state, 0 if the connection does not use it */
+  u8 min_ttl;		   /**< of the received segments, 0 for any, RFC 5082 */
 
 #define rst_state snd_wl1
 /* Send window is no longer updated once our FIN is acked */

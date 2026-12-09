@@ -59,6 +59,16 @@ tcp_buffer_hdr (vlib_buffer_t * b)
 			   + vnet_buffer (b)->tcp.hdr_offset);
 }
 
+/* the TTL or the hop limit of a received segment, the current data of b is
+   its IP header */
+always_inline u8
+tcp_buffer_ttl (vlib_buffer_t *b, u8 is_ip4)
+{
+  if (is_ip4)
+    return ((ip4_header_t *) vlib_buffer_get_current (b))->ttl;
+  return ((ip6_header_t *) vlib_buffer_get_current (b))->hop_limit;
+}
+
 always_inline tcp_connection_t *
 tcp_worker_connection_get (tcp_worker_ctx_t *wrk, u32 conn_index)
 {

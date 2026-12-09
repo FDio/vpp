@@ -2705,6 +2705,7 @@ tcp46_listen_inline (vlib_main_t *vm, vlib_node_runtime_t *node,
       child->state = TCP_STATE_SYN_RCVD;
       child->c_fib_index = lc->c_fib_index;
       child->cc_algo = lc->cc_algo;
+      child->min_ttl = lc->min_ttl;
 
       if (PREDICT_FALSE (lc->ao != 0))
 	{
@@ -2893,8 +2894,14 @@ tcp_input_dispatch_buffer (tcp_main_t *tm, tcp_connection_t *tc, vlib_buffer_t *
    */
   vnet_buffer (b)->tcp.flags = tc->state;
 
+  /* GTSM, RFC 5082, also for the SYNs of a listener */
+  if (PREDICT_FALSE (tc->min_ttl != 0) && tcp_buffer_ttl (b, tc->c_is_ip4) < tc->min_ttl)
+    {
+      *next = TCP_INPUT_NEXT_DROP;
+      error = TCP_ERROR_MIN_TTL;
+    }
   /* the listen node checks a SYN with the keys of the peer */
-  if (PREDICT_FALSE (tc->ao != 0) && tc->state != TCP_STATE_LISTEN)
+  else if (PREDICT_FALSE (tc->ao != 0) && tc->state != TCP_STATE_LISTEN)
     {
       u32 ao_error = tcp_ao_verify (tc, b);
 

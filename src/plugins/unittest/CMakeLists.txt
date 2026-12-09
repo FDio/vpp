@@ -61,6 +61,7 @@ add_vpp_plugin(unittest
   svm_fifo_test.c
   segment_manager_test.c
   tcp/tcp_ao_test.c
+  tcp/tcp_gtsm_test.c
   tcp/tcp_tamper.c
   tcp_test.c
   test_buffer.c
