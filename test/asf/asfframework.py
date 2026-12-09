@@ -24,6 +24,7 @@ from traceback import format_exception
 from logging import FileHandler, DEBUG, Formatter
 from enum import Enum
 from abc import ABC, abstractmethod
+from typing import TypeVar
 from vpp_running import use_running
 
 from config import available_cpus, config, max_vpp_cores
@@ -224,6 +225,7 @@ class TestCaseTag(Enum):
     FIXME_ASAN = 3
     # marks suites broken on debug vpp image
     FIXME_VPP_DEBUG = 4
+    EXTENDED = 5
 
 
 def create_tag_decorator(e):
@@ -239,6 +241,22 @@ def create_tag_decorator(e):
 
 tag_run_solo = create_tag_decorator(TestCaseTag.RUN_SOLO)
 tag_fixme_vpp_workers = create_tag_decorator(TestCaseTag.FIXME_VPP_WORKERS)
+
+_Test = TypeVar("_Test")
+
+
+def tag_extended(test: _Test) -> _Test:
+    """Retain extended-test identity when unittest removes its skip gate."""
+    test = create_tag_decorator(TestCaseTag.EXTENDED)(test)
+    return unittest.skipUnless(config.extended, "part of extended tests")(test)
+
+
+def is_extended_test(cls: type, method: str) -> bool:
+    """Recognize extended classes and methods, including inherited markers."""
+    return TestCaseTag.EXTENDED in getattr(
+        cls, "test_tags", []
+    ) or TestCaseTag.EXTENDED in getattr(getattr(cls, method), "test_tags", [])
+
 
 _is_asan_build = None
 

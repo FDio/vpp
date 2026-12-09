@@ -15,6 +15,7 @@ from scapy.contrib.lacp import SlowProtocol, LACP
 from config import config
 from framework import VppTestCase
 from asfframework import (
+    tag_extended,
     tag_fixme_vpp_workers,
     tag_run_solo,
     VppTestRunner,
@@ -414,9 +415,7 @@ class Flowprobe(MethodHolder):
         ipfix.remove_vpp_config()
         self.logger.info("FFP_TEST_FINISH_0001")
 
-    @unittest.skipUnless(
-        config.extended, "Test is unstable (assertion error, needs to be fixed"
-    )
+    @tag_extended
     def test_0002(self):
         """timer greater than template timeout [UNSTABLE, FIX ME]"""
         self.logger.info("FFP_TEST_START_0002")
@@ -1316,7 +1315,7 @@ class DatapathRx(MethodHolder, DatapathTestsHolder):
     direction = "rx"
 
 
-@unittest.skipUnless(config.extended, "part of extended tests")
+@tag_extended
 @unittest.skipIf(
     "flowprobe" in config.excluded_plugins, "Exclude Flowprobe plugin tests"
 )
@@ -1367,7 +1366,7 @@ class DisableIPFIX(MethodHolder):
         self.logger.info("FFP_TEST_FINISH_0001")
 
 
-@unittest.skipUnless(config.extended, "part of extended tests")
+@tag_extended
 @unittest.skipIf(
     "flowprobe" in config.excluded_plugins, "Exclude Flowprobe plugin tests"
 )
@@ -1437,7 +1436,7 @@ class ReenableIPFIX(MethodHolder):
         self.logger.info("FFP_TEST_FINISH_0001")
 
 
-@unittest.skipUnless(config.extended, "part of extended tests")
+@tag_extended
 @unittest.skipIf(
     "flowprobe" in config.excluded_plugins, "Exclude Flowprobe plugin tests"
 )
@@ -1548,7 +1547,7 @@ class DisableFP(MethodHolder):
         ipfix.remove_vpp_config()
 
 
-@unittest.skipUnless(config.extended, "part of extended tests")
+@tag_extended
 @unittest.skipIf(
     "flowprobe" in config.excluded_plugins, "Exclude Flowprobe plugin tests"
 )
