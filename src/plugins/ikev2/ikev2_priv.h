@@ -21,6 +21,7 @@
 #include <openssl/dh.h>
 #include <openssl/hmac.h>
 #include <openssl/evp.h>
+#include <openssl/x509.h>
 
 #define IKEV2_LOG_SENSITIVE_DATA 0
 
@@ -224,6 +225,9 @@ typedef struct
   u8 *name;
 
   ikev2_auth_t auth;
+  /* the peer certificate is verified against these CAs instead of being
+     the configured one */
+  X509_STORE *ca_store;
   ikev2_id_t loc_id;
   ikev2_id_t rem_id;
   ikev2_ts_t loc_ts;
@@ -344,6 +348,9 @@ typedef struct
   u8 peer_sig_hashes;
   /* this side sent the notify */
   u8 sig_hashes_sent;
+  /* DER of the X.509 CERT payloads of the peer, end entity first, kept
+     until the AUTH is verified */
+  u8 **peer_certs;
   /* last message id that was used for an initiated request */
   u32 last_init_msg_id;
   u32 profile_index;
@@ -515,6 +522,8 @@ u8 *ikev2_calc_sign (EVP_PKEY * pkey, u8 * data);
 EVP_PKEY *ikev2_load_cert_file (u8 * file);
 EVP_PKEY *ikev2_load_key_file (u8 * file);
 u8 *ikev2_load_cert_der (u8 *file);
+X509_STORE *ikev2_load_ca_file (u8 *file);
+EVP_PKEY *ikev2_verify_peer_cert (X509_STORE *store, u8 **certs, ikev2_id_t *id);
 void ikev2_crypto_init (ikev2_main_t * km);
 
 /* ikev2_payload.c */
