@@ -272,6 +272,19 @@ ikev2_buffer_set_data (vlib_main_t *vm, vlib_buffer_t *b, u8 *data, u32 len)
   return vlib_buffer_chain_append_data_with_alloc (vm, b, &last, data, len) == len;
 }
 
+/* UDP over IPv6 always has a checksum, RFC 8200 section 8.1; b is 0 for
+   a message linear behind ip */
+static void
+ikev2_udp6_checksum (vlib_main_t *vm, vlib_buffer_t *b, ip6_header_t *ip, udp_header_t *udp)
+{
+  int bogus;
+
+  udp->checksum = 0;
+  udp->checksum = ip6_tcp_udp_icmp_compute_checksum (vm, b, ip, &bogus);
+  if (udp->checksum == 0)
+    udp->checksum = 0xffff;
+}
+
 static ikev2_sa_transform_t *
 ikev2_find_transform_data (ikev2_sa_transform_t * t)
 {
@@ -4922,6 +4935,7 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 	  else
 	    {
 	      ip60->payload_length = clib_host_to_net_u16 (plen - sizeof (*ip60));
+	      ikev2_udp6_checksum (vm, 0, ip60, udp0);
 	    }
 
 	  if (!ikev2_buffer_set_data (vm, b0, km->msg, plen))
@@ -5238,6 +5252,7 @@ ikev2_send_ike (vlib_main_t * vm, ip_address_t * src, ip_address_t * dst,
 			sizeof (ip60->src_address));
       clib_memcpy_fast (ip60->dst_address.as_u8, ip_addr_v6 (dst).as_u8,
 			sizeof (ip60->src_address));
+      ikev2_udp6_checksum (vm, b0, ip60, udp0);
     }
 
   b0->flags |= VNET_BUFFER_F_LOCALLY_ORIGINATED;
