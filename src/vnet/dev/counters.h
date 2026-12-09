@@ -89,8 +89,9 @@ typedef struct vnet_dev_counter_main
     .dir = VNET_DEV_CTR_DIR_##d, .unit = VNET_DEV_CTR_UNIT_##u, __VA_ARGS__   \
   }
 
-vnet_dev_counter_main_t *vnet_dev_counters_alloc (vlib_main_t *, vnet_dev_counter_t *, u16, char *,
-						  ...) __clib_format_fn (4);
+__clib_returns_owned vnet_dev_counter_main_t *
+vnet_dev_counters_alloc (vlib_main_t *, vnet_dev_counter_t *, u16, char *, ...)
+  __clib_format_fn (4);
 __clib_export void vnet_dev_counters_clear (vlib_main_t *, vnet_dev_counter_main_t *);
 void vnet_dev_counters_free (vlib_main_t *, vnet_dev_counter_main_t *);
 

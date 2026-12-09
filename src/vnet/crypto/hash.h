@@ -60,7 +60,8 @@ typedef struct vnet_crypto_hash_alg_data_t_
 
 __clib_export u32 vnet_crypto_process_hash_ops (vlib_main_t *vm, vnet_crypto_hash_op_t ops[],
 						vnet_crypto_op_chunk_t *chunks, u32 n_ops);
-__clib_export vnet_crypto_hash_ctx_t *vnet_crypto_hash_ctx_create (vnet_crypto_hash_alg_t alg);
+__clib_returns_owned __clib_export vnet_crypto_hash_ctx_t *
+vnet_crypto_hash_ctx_create (vnet_crypto_hash_alg_t alg);
 __clib_export void vnet_crypto_hash_ctx_destroy (vnet_crypto_hash_ctx_t *ctx);
 __clib_export void vnet_crypto_hash_ctx_set_engine (vnet_crypto_hash_ctx_t *ctx,
 						    vnet_crypto_handler_type_t t,

@@ -58,10 +58,10 @@ typedef u8 *(vnet_flow_rewrite_callback_t) (struct ipfix_exporter *exp,
 					    u16, ipfix_report_element_t *elts,
 					    u32 n_elts, u32 *stream_index);
 
-u8 *vnet_flow_rewrite_generic_callback (struct ipfix_exporter *exp,
-					struct flow_report *, u16,
-					ipfix_report_element_t *elts,
-					u32 n_elts, u32 *stream_index);
+__clib_returns_owned u8 *vnet_flow_rewrite_generic_callback (struct ipfix_exporter *exp,
+							     struct flow_report *, u16,
+							     ipfix_report_element_t *elts,
+							     u32 n_elts, u32 *stream_index);
 
 typedef union
 {
