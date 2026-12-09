@@ -27,6 +27,7 @@ VLIB_REGISTER_LOG_CLASS (if_default_log, static) = {
 
 #define log_debug(fmt, ...)                                                   \
   vlib_log_debug (if_default_log.class, fmt, __VA_ARGS__)
+#define log_info(fmt, ...) vlib_log_info (if_default_log.class, fmt, __VA_ARGS__)
 #define log_warn(fmt, ...)                                                    \
   vlib_log_warn (if_default_log.class, fmt, __VA_ARGS__)
 #define log_err(fmt, ...) vlib_log_err (if_default_log.class, fmt, __VA_ARGS__)
@@ -307,8 +308,7 @@ perfmon_init (vlib_main_t *vm)
 	clib_panic ("duplicate source name '%s'", s->name);
       if (s->init_fn && ((err = (s->init_fn) (vm, s))))
 	{
-	  log_warn ("skipping source '%s' - %U", s->name, format_clib_error,
-		    err);
+	  log_info ("skipping source '%s' - %U", s->name, format_clib_error, err);
 	  clib_error_free (err);
 	  s = s->next;
 	  continue;
