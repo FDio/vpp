@@ -1,0 +1,34 @@
+# UDP and TCP echo, started with 'vpp -c echo.yaml'. VPP sends back the UDP
+# packets to port 1234, and listens on TCP port 1234 and sends back the
+# bytestream it receives on each connection.
+#
+# tap0 connects the host to VPP. After the start the host has the interface
+# vpp0 with 10.10.0.2/24 and VPP is 10.10.0.1, so
+#
+#   nc -u 10.10.0.1 1234
+#   nc 10.10.0.1 1234
+#
+# from the host echo every line which is typed.
+
+interfaces:
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        ip4: 10.10.0.2/24
+    state: up
+    ip4:
+      address: 10.10.0.1/24
+
+echo:
+  udp:
+    port: 1234
+  tcp:
+    port: 1234
+    fifo-size: 256K
+
+# logging:
+#   class:
+#     echo: { level: debug, syslog-level: debug }
+#     session: { level: debug, syslog-level: debug }
