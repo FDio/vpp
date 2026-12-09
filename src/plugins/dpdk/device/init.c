@@ -886,6 +886,7 @@ dpdk_bind_devices_to_uio (dpdk_config_main_t * conf)
       }
   }
   vec_free (pci_addr);
+  vec_free (addrs);
   vlib_pci_free_device_info (d);
 }
 
@@ -963,6 +964,7 @@ dpdk_bind_vmbus_devices_to_uio (dpdk_config_main_t * conf)
 	  clib_error_report (error);
 	}
     }
+  vec_free (addrs);
 }
 
 uword
