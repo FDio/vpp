@@ -364,6 +364,10 @@ typedef struct
   f64 req_retransmit_time;
   u8 req_n_sent;
 
+  /* the Delete of the Child SA replaced by our rekey waits for its response;
+     the old inbound SA is kept until then */
+  u8 old_child_delete_pending;
+
   f64 liveness_period_check;
 
   u16 dst_port;

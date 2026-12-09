@@ -1741,6 +1741,7 @@ ikev2_complete_sa_rekey (ikev2_sa_t *sa_new, ikev2_sa_t *sa_old, ikev2_sa_rekey_
   sa_new->last_res_packet_data = 0;
   sa_new->req_packet_data = 0;
   sa_new->req_n_sent = 0;
+  sa_new->old_child_delete_pending = 0;
   sa_new->last_init_msg_id = 0;
   clib_memset (&sa_new->stats, 0, sizeof (sa_new->stats));
 
@@ -1806,6 +1807,7 @@ ikev2_complete_sa_rekey (ikev2_sa_t *sa_new, ikev2_sa_t *sa_old, ikev2_sa_rekey_
   sa_old->current_remote_id_mask = 0;
   sa_old->old_remote_id = 0;
   sa_old->old_remote_id_present = 0;
+  sa_old->old_child_delete_pending = 0;
   sa_old->childs = 0;
   sa_old->sw_if_index = ~0;
 }
@@ -4473,7 +4475,16 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 		  goto dispatch0;
 		}
 	      if (ike_hdr_is_response (ike0))
-		ikev2_req_done (vm, sa0);
+		{
+		  ikev2_req_done (vm, sa0);
+		  /* the peer deleted the old Child SA of our rekey, its inbound
+		     SA goes with the next manager run */
+		  if (sa0->old_child_delete_pending)
+		    {
+		      sa0->old_child_delete_pending = 0;
+		      sa0->old_id_expiration = -1;
+		    }
+		}
 
 	      if (sa0->del)
 		{
@@ -4601,6 +4612,7 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 	      if (rekey)
 		{
 		  u8 install_failed = 0;
+		  u32 old_inbound_spi = 0;
 		  /* the exchange was initiated by the responder of the IKE SA, the
 		     Child SA is stored relative to the initiator of the IKE SA */
 		  ikev2_sa_t *exchange = vec_len (peer.keys.i_nonce) ? &peer.keys : 0;
@@ -4626,6 +4638,10 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 			  child = &sa0->childs[replace_index];
 			  old_local_sa_id = child->local_sa_id;
 			  old_remote_sa_id = child->remote_sa_id;
+			  if (sa0->is_initiator)
+			    old_inbound_spi = child->i_proposals[0].spi;
+			  else
+			    old_inbound_spi = child->r_proposals[0].spi;
 			}
 		      replacement.r_proposals = exchange ? rekey->i_proposal : rekey->r_proposal;
 		      replacement.i_proposals = exchange ? rekey->r_proposal : rekey->i_proposal;
@@ -4664,6 +4680,15 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 			 the new SA instead of leaving it dangling. */
 		      if (install_failed)
 			ikev2_send_informational_delete (vm, sa0, IKEV2_PROTOCOL_ESP, rekey->spi);
+		      /* RFC 7296 section 2.8: the initiator of the rekey deletes
+			 the old Child SA; its inbound SA stays until the peer
+			 answers, as the peer may send on it until then */
+		      else if (old_inbound_spi)
+			{
+			  ikev2_send_informational_delete (vm, sa0, IKEV2_PROTOCOL_ESP,
+							   old_inbound_spi);
+			  sa0->old_child_delete_pending = ikev2_req_pending (sa0);
+			}
 		      vec_free (sa0->rekey);
 		    }
 		  else
@@ -5112,8 +5137,8 @@ ikev2_send_ike (vlib_main_t * vm, ip_address_t * src, ip_address_t * dst,
   vnet_buffer (b0)->sw_if_index[VLIB_RX] = sw_if_index;
   vnet_buffer (b0)->sw_if_index[VLIB_TX] = ~0;
 
-  u32 next_index = (ip_addr_version (dst) == AF_IP4) ?
-    ip4_lookup_node.index : ip6_lookup_node.index;
+  u32 next_index =
+    (ip_addr_version (dst) == AF_IP4) ? ip4_lookup_node.index : ip6_lookup_node.index;
 
   /* send the request */
   f = vlib_get_frame_to_node (vm, next_index);
@@ -5121,11 +5146,10 @@ ikev2_send_ike (vlib_main_t * vm, ip_address_t * src, ip_address_t * dst,
   to_next[0] = bi0;
   f->n_vectors = 1;
   vlib_put_frame_to_node (vm, next_index, f);
-
 }
 
 static u32
-ikev2_get_new_ike_header_buff (vlib_main_t * vm, vlib_buffer_t ** b)
+ikev2_get_new_ike_header_buff (vlib_main_t *vm, vlib_buffer_t **b)
 {
   u32 bi0;
   if (vlib_buffer_alloc (vm, &bi0, 1) != 1)
@@ -6142,7 +6166,7 @@ ikev2_delete_child_sa_internal (vlib_main_t *vm, ikev2_sa_t *sa, ikev2_child_sa_
 }
 
 clib_error_t *
-ikev2_initiate_delete_child_sa (vlib_main_t * vm, u32 ispi)
+ikev2_initiate_delete_child_sa (vlib_main_t *vm, u32 ispi)
 {
   clib_error_t *r;
   ikev2_main_t *km = &ikev2_main;
@@ -6605,8 +6629,7 @@ ikev2_mngr_process_ipsec_sa (vlib_main_t *vm, ipsec_sa_t *ipsec_sa)
 	  break;
 	}
     }
-  vlib_get_combined_counter (&ipsec_sa_counters,
-			     ipsec_sa->stat_index, &counts);
+  vlib_get_combined_counter (&ipsec_sa_counters, ipsec_sa->stat_index, &counts);
 
   if (fsa && fsa->profile_index != ~0 && fsa->profile_initiated)
     p = pool_elt_at_index (km->profiles, fsa->profile_index);
@@ -6672,17 +6695,13 @@ ikev2_process_pending_sa_init_one (vlib_main_t *vm, ikev2_main_t *km,
 	return;
 
       /* update NAT detection payload */
-      np =
-	ikev2_find_ike_notify_payload
-	((ike_header_t *) sa->last_sa_init_req_packet_data,
-	 IKEV2_NOTIFY_MSG_NAT_DETECTION_SOURCE_IP);
+      np = ikev2_find_ike_notify_payload ((ike_header_t *) sa->last_sa_init_req_packet_data,
+					  IKEV2_NOTIFY_MSG_NAT_DETECTION_SOURCE_IP);
       if (np)
 	{
-	  nat_sha =
-	    ikev2_compute_nat_sha1 (clib_host_to_net_u64 (sa->ispi),
-				    clib_host_to_net_u64 (sa->rspi),
-				    &sa->iaddr,
-				    clib_host_to_net_u16 (IKEV2_PORT));
+	  nat_sha = ikev2_compute_nat_sha1 (clib_host_to_net_u64 (sa->ispi),
+					    clib_host_to_net_u64 (sa->rspi), &sa->iaddr,
+					    clib_host_to_net_u16 (IKEV2_PORT));
 	  clib_memcpy_fast (np, nat_sha, vec_len (nat_sha));
 	  vec_free (nat_sha);
 	}
@@ -6854,7 +6873,7 @@ ikev2_mngr_process_fn (vlib_main_t * vm, vlib_node_runtime_t * rt,
 	      sa->old_remote_id_present = 0;
 	      del_old_ids = 1;
 	    }
-	  else
+	  else if (!sa->old_child_delete_pending)
 	    sa->old_id_expiration -= 1;
 
 	  vec_foreach_backwards (c, sa->childs)
