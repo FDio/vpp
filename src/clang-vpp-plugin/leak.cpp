@@ -523,6 +523,13 @@ class Analysis {
     return D && D->getDecl()->getName() == "unformat_input_t";
   }
 
+  static bool isError(QualType T) {
+    const auto *P = T->getAs<PointerType>();
+    const auto *D = P ? P->getPointeeType()->getAs<TypedefType>() : nullptr;
+
+    return D && D->getDecl()->getName() == "clib_error_t";
+  }
+
   /* flag named by E, null if it is something else */
   const VarDecl *flag(const Expr *E) {
     const VarDecl *V = local_var(E);
@@ -643,6 +650,12 @@ class Analysis {
         Cond = U->getSubExpr();
         Truth = !Truth;
       } else if (const auto *B = dyn_cast<BinaryOperator>(Cond)) {
+        /* if ((p = f ())) tests p */
+        if (B->getOpcode() == BO_Assign) {
+          Cond = B->getLHS();
+          continue;
+        }
+
         /* x > 0 is x != 0 for a length */
         if (B->getOpcode() == BO_GT && isNull(B->getRHS())) {
           Cond = B->getLHS();
@@ -668,6 +681,18 @@ class Analysis {
         Cond = C->getArg(0);
       } else
         break;
+    }
+
+    /* a call which returns an error through &err allocates nothing then */
+    if (const VarDecl *V = local_var(Cond);
+        V && Truth && isError(V->getType())) {
+      auto SetsV = [V](const Expr *A) { return address_of(A) == V; };
+
+      for (auto I = S.Held.begin(); I != S.Held.end();)
+        if (I->second && llvm::any_of(I->second->arguments(), SetsV))
+          I = S.Held.erase(I);
+        else
+          ++I;
     }
 
     if (const VarDecl *V = local_var(Cond)) {
