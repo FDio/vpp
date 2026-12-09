@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "095484fb_1cfaf9be",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 4
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 601
+      },
+      "writtenOn": "2026-12-09T09:40:12Z",
+      "side": 1,
+      "message": "I\u0027ve skimmed this change so far before diving deeper. It looks like this would be better placed as a generic mechanism in its own file. This way it could be added to future tests easily. Can we have the mixin a generic mechanism? The step time idea is fine, the getattr() is not to my liking. The mixin can define a None default for classes using it or if that\u0027s not viable, a simple Protocol could do it.",
+      "revId": "6b4f0a1f9a378205bbfa9638de8f550bc318b806",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
