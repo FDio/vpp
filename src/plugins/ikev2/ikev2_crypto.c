@@ -514,7 +514,7 @@ ikev2_encrypt_data (ikev2_sa_t *sa, ikev2_sa_transform_t *tr_encr, v8 *src, u8 *
   return out_len + bs;
 }
 
-#ifndef BN_bn2binpad
+#if OPENSSL_VERSION_NUMBER < 0x10100000L
 int
 BN_bn2binpad (const BIGNUM * a, unsigned char *to, int tolen)
 {
