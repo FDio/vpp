@@ -377,6 +377,7 @@ clib_error_t *ikev2_set_profile_esp_transforms (vlib_main_t * vm, u8 * name,
 clib_error_t *ikev2_set_profile_sa_lifetime (vlib_main_t * vm, u8 * name,
 					     u64 lifetime, u32 jitter,
 					     u32 handover, u64 maxdata);
+clib_error_t *ikev2_set_profile_ike_lifetime (u8 *name, u64 lifetime, u32 jitter);
 clib_error_t *ikev2_set_profile_anti_replay_window (u8 *name, u32 window_size);
 clib_error_t *ikev2_set_profile_tunnel_interface (vlib_main_t * vm, u8 * name,
 						  u32 sw_if_index);
@@ -389,6 +390,7 @@ clib_error_t *ikev2_initiate_sa_init (vlib_main_t * vm, u8 * name);
 clib_error_t *ikev2_initiate_delete_child_sa (vlib_main_t * vm, u32 ispi);
 clib_error_t *ikev2_initiate_delete_ike_sa (vlib_main_t * vm, u64 ispi);
 clib_error_t *ikev2_initiate_rekey_child_sa (vlib_main_t * vm, u32 ispi);
+clib_error_t *ikev2_initiate_rekey_ike_sa (vlib_main_t *vm, u64 ispi);
 
 /* ikev2_format.c */
 u8 *format_ikev2_auth_method (u8 * s, va_list * args);

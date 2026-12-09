@@ -27,6 +27,8 @@
 #define IKEV2_LIVENESS_PERIOD_CHECK 30
 #define IKEV2_SLEEP_INTERVAL	    2.0
 #define IKEV2_REQ_TIMEOUT	    1.0
+/* seconds to the next attempt of a refused IKE SA rekey */
+#define IKEV2_IKE_REKEY_RETRY 10.0
 /* the largest IP packet, the space of the message processed by the node */
 #define IKEV2_MSG_SPACE 65535
 
@@ -464,6 +466,19 @@ ikev2_sa_del_child_sa (ikev2_sa_t * sa, ikev2_child_sa_t * child)
 }
 
 static void
+ikev2_sa_rekey_free (ikev2_sa_rekey_t *sr)
+{
+  vec_free (sr->i_nonce);
+  vec_free (sr->r_nonce);
+  vec_free (sr->dh_shared_key);
+  vec_free (sr->dh_private_key);
+  vec_free (sr->i_dh_data);
+  vec_free (sr->r_dh_data);
+  ikev2_sa_free_proposal_vector (&sr->i_proposals);
+  ikev2_sa_free_proposal_vector (&sr->r_proposals);
+}
+
+static void
 ikev2_sa_free_all_vec (ikev2_sa_t * sa)
 {
   vec_free (sa->i_nonce);
@@ -521,17 +536,11 @@ ikev2_sa_free_all_vec (ikev2_sa_t * sa)
   /* free sa_rekey internal fields */
   ikev2_sa_rekey_t *sr;
   vec_foreach (sr, sa->sa_rekey)
-    {
-    vec_free (sr->i_nonce);
-    vec_free (sr->r_nonce);
-    vec_free (sr->dh_shared_key);
-    vec_free (sr->dh_private_key);
-    vec_free (sr->i_dh_data);
-    vec_free (sr->r_dh_data);
-    ikev2_sa_free_proposal_vector (&sr->i_proposals);
-    ikev2_sa_free_proposal_vector (&sr->r_proposals);
-    }
+    ikev2_sa_rekey_free (sr);
   vec_free (sa->sa_rekey);
+  vec_foreach (sr, sa->local_sa_rekey)
+    ikev2_sa_rekey_free (sr);
+  vec_free (sa->local_sa_rekey);
 
   vec_free (sa->last_sa_init_req_packet_data);
   vec_free (sa->last_sa_init_res_packet_data);
@@ -1788,12 +1797,15 @@ ikev2_process_create_child_sa_rekey (ikev2_sa_t *sa, ikev2_sa_t *sar, ikev2_reke
 }
 
 static void
-ikev2_complete_sa_rekey (ikev2_sa_t *sa_new, ikev2_sa_t *sa_old, ikev2_sa_rekey_t *sa_rekey)
+ikev2_complete_sa_rekey (ikev2_sa_t *sa_new, ikev2_sa_t *sa_old, ikev2_sa_rekey_t *sa_rekey,
+			 u8 is_initiator)
 {
   sa_new->del = 0;
   sa_new->rekey = 0;
   sa_new->new_child = 0;
   sa_new->sa_rekey = 0;
+  sa_new->local_sa_rekey = 0;
+  sa_new->ike_rekey_time = 0;
   sa_new->last_sa_init_req_packet_data = 0;
   sa_new->last_sa_init_res_packet_data = 0;
   sa_new->last_msg_id = ~0;
@@ -1838,14 +1850,14 @@ ikev2_complete_sa_rekey (ikev2_sa_t *sa_new, ikev2_sa_t *sa_old, ikev2_sa_rekey_
   sa_new->i_id.data = vec_dup (sa_old->i_id.data);
   sa_new->r_id.data = vec_dup (sa_old->r_id.data);
 
-  /* RFC 7296 section 2.18: the peer, which initiated the rekey, is the
+  /* RFC 7296 section 2.18: the side which initiated the rekey is the
      original initiator of the new IKE SA, and its Child SAs are stored
      relative to it */
-  if (sa_new->is_initiator)
+  if (sa_new->is_initiator != is_initiator)
     {
       ikev2_child_sa_t *c;
 
-      sa_new->is_initiator = 0;
+      sa_new->is_initiator = is_initiator;
       CLIB_SWAP (sa_new->iaddr, sa_new->raddr);
       CLIB_SWAP (sa_new->i_auth, sa_new->r_auth);
       CLIB_SWAP (sa_new->i_id, sa_new->r_id);
@@ -1860,6 +1872,7 @@ ikev2_complete_sa_rekey (ikev2_sa_t *sa_new, ikev2_sa_t *sa_old, ikev2_sa_rekey_
     }
 
   sa_old->profile_initiated = 0;
+  sa_old->ike_rekey_time = 0;
   sa_old->is_tun_itf_set = 0;
   sa_old->tun_itf = ~0;
   sa_old->old_id_expiration = 0;
@@ -1918,6 +1931,40 @@ ikev2_process_sa_rekey (ikev2_sa_t *sa_new, ikev2_sa_t *sa_old,
   sa_new->r_dh_data = 0;
   sa_new->i_proposals = 0;
   sa_new->r_proposals = 0;
+}
+
+/* the IKE SA rekey of this side ended without a new SA; a lifetime retries it */
+static void
+ikev2_local_sa_rekey_failed (vlib_main_t *vm, ikev2_sa_t *sa)
+{
+  log_err ("ispi %lx IKE SA rekey failed", sa->ispi);
+  ikev2_sa_rekey_free (sa->local_sa_rekey);
+  vec_free (sa->local_sa_rekey);
+  if (sa->ike_rekey_time)
+    sa->ike_rekey_time = vlib_time_now (vm) + IKEV2_IKE_REKEY_RETRY;
+}
+
+/* the response takes the one suite offered, with an SPI of the peer */
+static int
+ikev2_sa_rekey_resp_ok (ikev2_sa_proposal_t *offer, ikev2_sa_proposal_t *resp)
+{
+  ikev2_sa_transform_t *t, *o;
+
+  if (vec_len (resp) != 1 || resp->protocol_id != IKEV2_PROTOCOL_IKE || !resp->spi ||
+      vec_len (resp->transforms) != vec_len (offer->transforms))
+    return 0;
+
+  vec_foreach (t, resp->transforms)
+    {
+      vec_foreach (o, offer->transforms)
+	if (o->type == t->type && o->transform_id == t->transform_id &&
+	    vec_is_equal (o->attrs, t->attrs))
+	  break;
+      if (o == vec_end (offer->transforms))
+	return 0;
+    }
+
+  return 1;
 }
 
 static int
@@ -2061,6 +2108,8 @@ ikev2_process_create_child_sa_req (vlib_main_t *vm, ikev2_sa_t *sa, ike_header_t
 	{
 	  if (vec_len (sa->rekey) && clib_net_to_host_u32 (ike->msgid) == sa->rekey[0].msg_id)
 	    vec_reset_length (sa->rekey);
+	  if (error_notify && vec_len (sa->local_sa_rekey))
+	    ikev2_local_sa_rekey_failed (vm, sa);
 	  handled = error_notify ? 2 : 0;
 	}
       goto cleanup_and_exit;
@@ -2096,7 +2145,7 @@ ikev2_process_create_child_sa_req (vlib_main_t *vm, ikev2_sa_t *sa, ike_header_t
 	  rekey->spi = n->spi;
 	}
       /* shortcut: one additional Child until Delete; widen with multi-Child rekey support. */
-      else if (vec_len (sa->rekey) || sa->old_remote_id_present)
+      else if (vec_len (sa->rekey) || vec_len (sa->local_sa_rekey) || sa->old_remote_id_present)
 	rekey->notify_type = IKEV2_NOTIFY_MSG_TEMPORARY_FAILURE;
       else if (peer->additional_child && vec_len (sa->childs) != 1)
 	rekey->notify_type = IKEV2_NOTIFY_MSG_NO_ADDITIONAL_SAS;
@@ -2166,6 +2215,35 @@ ikev2_process_create_child_sa_req (vlib_main_t *vm, ikev2_sa_t *sa, ike_header_t
 	  rekey->use_transport_mode = use_transport_mode;
 	}
     }
+  else if (ike_hdr_is_response (ike) && vec_len (sa->local_sa_rekey))
+    {
+      /* RFC 7296 section 2.18: the response to the IKE SA rekey of this side */
+      ikev2_sa_rekey_t *sr = sa->local_sa_rekey;
+      ikev2_sa_t keys = {
+	.dh_group = sr->dh_group,
+	.dh_private_key = sr->dh_private_key,
+	.r_dh_data = sar.i_dh_data,
+      };
+      ikev2_sa_transform_t *dh = ikev2_sa_get_td_for_type (proposal, IKEV2_TRANSFORM_TYPE_DH);
+
+      if (tsi || tsr || !ikev2_sa_rekey_resp_ok (sr->i_proposals, proposal) || !dh ||
+	  sar.dh_group != sr->dh_group || ikev2_complete_dh (&keys, dh) < 0)
+	{
+	  vec_free (keys.dh_shared_key);
+	  ikev2_sa_free_proposal_vector (&proposal);
+	  ikev2_local_sa_rekey_failed (vm, sa);
+	  handled = 2;
+	  goto cleanup_and_exit;
+	}
+
+      sr->rspi = proposal->spi;
+      sr->r_proposals = proposal;
+      proposal = 0;
+      vec_add (sr->r_nonce, nonce, nonce_len);
+      sr->r_dh_data = sar.i_dh_data;
+      sar.i_dh_data = 0;
+      sr->dh_shared_key = keys.dh_shared_key;
+    }
   else if (ike_hdr_is_response (ike))
     {
       rekey = sa->rekey;
@@ -2198,10 +2276,10 @@ ikev2_process_create_child_sa_req (vlib_main_t *vm, ikev2_sa_t *sa, ike_header_t
 	  child_sa->rekey_retries = 0;
 	}
     }
-  else if (vec_len (sa->rekey))
+  else if (vec_len (sa->rekey) || vec_len (sa->local_sa_rekey))
     {
-      /* RFC 7296 section 2.25: a request while a Child SA rekey of this side
-	 is in progress is refused, the peer retries */
+      /* RFC 7296 section 2.25: a request while a rekey of this side is in
+	 progress is refused, the peer retries */
       peer->child.protocol_id = proposal->protocol_id;
       peer->child.notify_type = IKEV2_NOTIFY_MSG_TEMPORARY_FAILURE;
       ikev2_sa_free_proposal_vector (&proposal);
@@ -3697,6 +3775,14 @@ ikev2_generate_message (vlib_main_t *vm, u32 room, ikev2_sa_t *sa, ike_header_t 
 	      ikev2_add_create_child_resp (&peer->keys, &peer->child, chain);
 	    }
 	}
+      else if (ike_hdr_is_request (ike) && vec_len (sa->local_sa_rekey))
+	{
+	  ikev2_sa_rekey_t *sr = sa->local_sa_rekey;
+
+	  ikev2_payload_add_sa (chain, sr->i_proposals, 1);
+	  ikev2_payload_add_nonce (chain, sr->i_nonce);
+	  ikev2_payload_add_ke (chain, sr->dh_group, sr->i_dh_data);
+	}
       else if (ike_hdr_is_request (ike))
 	{
 	  /* the request of a Child SA rekey of this side, in either role of
@@ -4820,7 +4906,7 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 		      sa0 = tmp;
 		      hash_set (km->sa_by_local_spi, ikev2_sa_local_spi (sa0), sa0 - km->sas);
 		      p = hash_get (km->sa_by_local_spi, ikev2_sa_local_spi (sa0));
-		      ikev2_complete_sa_rekey (sar, sa0, &sa0->sa_rekey[0]);
+		      ikev2_complete_sa_rekey (sar, sa0, &sa0->sa_rekey[0], 0);
 		      hash_set (km->sa_by_local_spi, ikev2_sa_local_spi (sar), sar - km->sas);
 		    }
 		  if (ike_hdr_is_response (ike0))
@@ -4837,6 +4923,27 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 			vlib_node_increment_counter (
 			  vm, node->node_index, IKEV2_ERROR_NO_BUFF_SPACE, 1);
 		    }
+		}
+	      else if (ike_hdr_is_response (ike0) && vec_len (sa0->local_sa_rekey))
+		{
+		  /* RFC 7296 section 2.18: the new IKE SA takes the slot, and with
+		     it the IPsec SAs, of the old one, which this side deletes; the
+		     Delete goes out while the old SA still has its interface, and
+		     the state it sets is only the one of the old SA */
+		  ikev2_state_t state = sa0->state;
+		  ikev2_sa_t *sar, *tmp;
+		  ikev2_send_informational_delete (vm, sa0, IKEV2_PROTOCOL_IKE, 0);
+		  pool_get (km->sas, tmp);
+		  sa0 = pool_elt_at_index (km->sas, p[0]);
+		  *tmp = *sa0;
+		  sar = sa0;
+		  sar->state = state;
+		  sa0 = tmp;
+		  hash_set (km->sa_by_local_spi, ikev2_sa_local_spi (sa0), sa0 - km->sas);
+		  ikev2_complete_sa_rekey (sar, sa0, sa0->local_sa_rekey, 1);
+		  hash_set (km->sa_by_local_spi, ikev2_sa_local_spi (sar), sar - km->sas);
+		  vec_free (sa0->local_sa_rekey);
+		  sa0->state = IKEV2_STATE_DELETED;
 		}
 	    }
 	}
@@ -5918,6 +6025,27 @@ ikev2_set_profile_sa_lifetime (vlib_main_t * vm, u8 * name,
 }
 
 clib_error_t *
+ikev2_set_profile_ike_lifetime (u8 *name, u64 lifetime, u32 jitter)
+{
+  ikev2_main_t *km = &ikev2_main;
+  ikev2_profile_t *p = ikev2_profile_index_by_name (name);
+  ikev2_sa_t *sa;
+
+  if (!p)
+    return clib_error_return (0, "unknown profile %v", name);
+
+  p->ike_lifetime = lifetime;
+  p->ike_lifetime_jitter = jitter;
+
+  /* the SAs of the profile take the new lifetime */
+  pool_foreach (sa, km->sas)
+    if (sa->profile_index == p - km->profiles)
+      sa->ike_rekey_time = 0;
+
+  return 0;
+}
+
+clib_error_t *
 ikev2_set_profile_anti_replay_window (u8 *name, u32 window_size)
 {
   ikev2_profile_t *p = ikev2_profile_index_by_name (name);
@@ -6390,6 +6518,94 @@ ikev2_rekey_child_sa_internal (vlib_main_t * vm, ikev2_sa_t * sa,
     }
 
   ikev2_send_req (vm, sa, bi0, len);
+}
+
+static int
+ikev2_rekey_ike_sa_internal (vlib_main_t *vm, ikev2_sa_t *sa)
+{
+  /* RFC 7296 section 2.18: this side is the initiator of the new IKE SA */
+  ikev2_sa_t new = { .is_initiator = 1, .dh_group = sa->dh_group };
+  ikev2_sa_proposal_t *proposal;
+  ikev2_sa_transform_t *t;
+  ikev2_sa_rekey_t *sr;
+  ike_header_t *ike0;
+  vlib_buffer_t *b0;
+  u32 bi0;
+  int len;
+
+  if (ikev2_generate_sa_init_data (&new) != IKEV2_GENERATE_SA_INIT_OK)
+    {
+      ikev2_sa_free_all_vec (&new);
+      return -1;
+    }
+
+  bi0 = ikev2_get_new_ike_header_buff (vm, &b0);
+  if (!bi0)
+    {
+      ikev2_sa_free_all_vec (&new);
+      return -1;
+    }
+
+  vec_add2 (sa->local_sa_rekey, sr, 1);
+  sr->dh_group = new.dh_group;
+  sr->ispi = new.ispi;
+  sr->i_nonce = new.i_nonce;
+  sr->i_dh_data = new.i_dh_data;
+  sr->dh_private_key = new.dh_private_key;
+  new.i_nonce = new.i_dh_data = new.dh_private_key = 0;
+  ikev2_sa_free_all_vec (&new);
+
+  /* the suite of the IKE SA, with the SPI of this side */
+  vec_add2 (sr->i_proposals, proposal, 1);
+  proposal->proposal_num = 1;
+  proposal->protocol_id = IKEV2_PROTOCOL_IKE;
+  proposal->spi = sr->ispi;
+  proposal->transforms = vec_dup (sa->r_proposals->transforms);
+  vec_foreach (t, proposal->transforms)
+    t->attrs = vec_dup (t->attrs);
+
+  ike0 = vlib_buffer_get_current (b0);
+  ike0->version = IKE_VERSION_2;
+  ike0->flags = 0;
+  ike0->exchange = IKEV2_EXCHANGE_CREATE_CHILD_SA;
+  ike0->ispi = clib_host_to_net_u64 (sa->ispi);
+  ike0->rspi = clib_host_to_net_u64 (sa->rspi);
+  ike0->msgid = clib_host_to_net_u32 (sa->last_init_msg_id);
+  sa->last_init_msg_id += 1;
+
+  len = ikev2_generate_message (vm, ikev2_buffer_room (vm), sa, ike0, 0, 0, 0);
+  if (~0 == len)
+    {
+      vlib_buffer_free_one (vm, bi0);
+      ikev2_sa_rekey_free (sr);
+      vec_free (sa->local_sa_rekey);
+      return -1;
+    }
+
+  ikev2_send_req (vm, sa, bi0, len);
+  return 0;
+}
+
+clib_error_t *
+ikev2_initiate_rekey_ike_sa (vlib_main_t *vm, u64 ispi)
+{
+  ikev2_main_t *km = &ikev2_main;
+  ikev2_sa_t *sa;
+
+  pool_foreach (sa, km->sas)
+    {
+      if (sa->ispi != ispi)
+	continue;
+      if (sa->state != IKEV2_STATE_AUTHENTICATED)
+	return clib_error_return (0, "IKE SA is not established");
+      if (ikev2_req_pending (sa))
+	return clib_error_return (0, "IKE SA has a request waiting for its response");
+      if (ikev2_rekey_ike_sa_internal (vm, sa))
+	return clib_error_return (0, "IKE SA rekey failed");
+      return 0;
+    }
+
+  return clib_error_return (0, "IKE SA not found");
 }
 
 clib_error_t *
@@ -6916,6 +7132,31 @@ ikev2_mngr_process_req (vlib_main_t *vm, ikev2_sa_t *sa)
   return 0;
 }
 
+/* when an IKE SA set up from a profile with an IKE lifetime is rekeyed, 0 never */
+static f64
+ikev2_ike_rekey_time (vlib_main_t *vm, ikev2_sa_t *sa)
+{
+  ikev2_main_t *km = &ikev2_main;
+  ikev2_profile_t *p;
+  f64 t;
+
+  if (!sa->profile_initiated || sa->profile_index == ~0)
+    return 0;
+
+  p = pool_elt_at_index (km->profiles, sa->profile_index);
+  if (!p->ike_lifetime)
+    return 0;
+
+  t = vlib_time_now (vm) + p->ike_lifetime;
+  if (p->ike_lifetime_jitter)
+    {
+      u32 seed = vlib_time_now (vm) * 1e6;
+      t += 1 + random_u32 (&seed) % p->ike_lifetime_jitter;
+    }
+
+  return t;
+}
+
 static uword
 ikev2_mngr_process_fn (vlib_main_t * vm, vlib_node_runtime_t * rt,
 		       vlib_frame_t * f)
@@ -6996,6 +7237,11 @@ ikev2_mngr_process_fn (vlib_main_t * vm, vlib_node_runtime_t * rt,
 
 	  if (del_old_ids)
 	    ikev2_mngr_process_del_old_remote_id (vm, sa);
+
+	  if (!sa->ike_rekey_time)
+	    sa->ike_rekey_time = ikev2_ike_rekey_time (vm, sa);
+	  else if (vlib_time_now (vm) >= sa->ike_rekey_time && !ikev2_req_pending (sa))
+	    ikev2_rekey_ike_sa_internal (vm, sa);
 
 	  if (ikev2_mngr_process_req (vm, sa))
 	    vec_add1 (to_be_deleted, sa - km->sas);
