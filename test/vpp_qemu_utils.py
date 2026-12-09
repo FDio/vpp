@@ -505,6 +505,9 @@ def create_host_interface(
             )
 
         for host_ip_prefix in host_ip_prefixes:
+            # Duplicate address detection is not what the tests check, it
+            # would only delay the use of the IPv6 addresses.
+            flags = ["nodad"] if ":" in host_ip_prefix else []
             result = _run_network_command(
                 [
                     "ip",
@@ -517,6 +520,7 @@ def create_host_interface(
                     host_ip_prefix,
                     "dev",
                     host_if_name,
+                    *flags,
                 ],
                 capture_output=True,
             )
