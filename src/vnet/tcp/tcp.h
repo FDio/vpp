@@ -17,6 +17,7 @@
 #include <vnet/tcp/tcp_bt.h>
 #include <vnet/tcp/tcp_cc.h>
 #include <vnet/tcp/tcp_sdl.h>
+#include <vnet/tcp/tcp_ao.h>
 
 typedef void (timer_expiration_handler) (tcp_connection_t * tc);
 
@@ -133,6 +134,9 @@ typedef struct tcp_worker_ctx_
 
   /** Postponed acks of the worker's connections, see tcp_postpone_ack */
   tcp_postponed_ack_t *postponed_acks;
+
+  /** pool of the protections of the connections, see tcp_protect_t */
+  tcp_protect_t *protect;
 
   CLIB_CACHE_LINE_ALIGN_MARK (cacheline2);
 

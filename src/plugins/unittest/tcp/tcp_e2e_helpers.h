@@ -32,6 +32,10 @@ typedef struct
   u32 rx_fifo_size; /**< 0 -> 4 KB */
   u32 tx_fifo_size; /**< 0 -> 4 KB */
   u8 client_only;   /**< Return after creating the client half-open, no routes */
+  transport_endpt_ext_cfgs_t client_ext_cfgs; /**< of the connect, owned by the caller */
+  transport_endpt_ext_cfgs_t server_ext_cfgs; /**< of the listen, owned by the caller */
+  u8 client_min_ttl;			      /**< of the connect, 0 for any */
+  u8 server_min_ttl;			      /**< of the listen, 0 for any */
 } tcp_e2e_params_t;
 
 typedef struct
@@ -99,6 +103,54 @@ tcp_e2e_call_on_thread (vlib_main_t *vm, clib_thread_index_t thread_index, int (
 
 /* Workers grow their session and connection pools by having main reallocate
  * them, which moves the elements */
+#define TCP_E2E_DATA_LEN 2000
+
+/* Runs on the session's thread, see tcp_e2e_call_on_thread */
+static inline int
+tcp_e2e_send_rpc (void *arg)
+{
+  session_handle_t *sh = arg;
+  u8 data[TCP_E2E_DATA_LEN];
+  session_t *s;
+
+  for (u32 i = 0; i < sizeof (data); i++)
+    data[i] = i;
+  if (!(s = session_get_from_handle_if_valid (*sh)))
+    return -1;
+  if (svm_fifo_enqueue (s->tx_fifo, sizeof (data), data) != sizeof (data))
+    return -1;
+  if (svm_fifo_set_event (s->tx_fifo))
+    session_program_tx_io_evt (s->handle, SESSION_IO_EVT_TX);
+  return 0;
+}
+
+/* Sends TCP_E2E_DATA_LEN bytes on the session */
+static inline int
+tcp_e2e_send (vlib_main_t *vm, session_handle_t sh)
+{
+  return tcp_e2e_call_on_thread (vm, session_thread_from_handle (sh), tcp_e2e_send_rpc, &sh);
+}
+
+/* Returns 0 once the session has received TCP_E2E_DATA_LEN bytes, which are
+   dropped, -1 if they have not arrived after n_iters steps of 10 ms */
+static inline int
+tcp_e2e_wait_rx (vlib_main_t *vm, session_handle_t sh, u32 n_iters)
+{
+  session_t *s;
+
+  for (u32 i = 0; i < n_iters; i++)
+    {
+      s = session_get_from_handle_if_valid (sh);
+      if (s && svm_fifo_max_dequeue (s->rx_fifo) == TCP_E2E_DATA_LEN)
+	{
+	  svm_fifo_dequeue_drop_all (s->rx_fifo);
+	  return 0;
+	}
+      tcp_e2e_pump (vm, 10e-3);
+    }
+  return -1;
+}
+
 static inline int
 tcp_e2e_pools_realloc_pending (void)
 {
@@ -375,6 +427,8 @@ tcp_e2e_setup (vlib_main_t *vm, tcp_e2e_ctx_t *ctx, tcp_e2e_params_t *p)
   session_endpoint_cfg_t server_sep = SESSION_ENDPOINT_CFG_NULL;
   server_sep.is_ip4 = 1;
   server_sep.port = p->server_port;
+  server_sep.ext_cfgs = p->server_ext_cfgs;
+  server_sep.min_ttl = p->server_min_ttl;
   vnet_listen_args_t bind_args = {
     .sep_ext = server_sep,
     .app_index = ctx->server_index,
@@ -395,6 +449,8 @@ tcp_e2e_setup (vlib_main_t *vm, tcp_e2e_ctx_t *ctx, tcp_e2e_params_t *p)
   client_sep.peer.ip.ip4.as_u32 = ctx->intf_addr[0].as_u32;
   client_sep.peer.port = p->client_port;
   client_sep.transport_proto = TRANSPORT_PROTO_TCP;
+  client_sep.ext_cfgs = p->client_ext_cfgs;
+  client_sep.min_ttl = p->client_min_ttl;
 
   vnet_connect_args_t connect_args = {
     .sep_ext = client_sep,
