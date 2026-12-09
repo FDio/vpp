@@ -277,7 +277,8 @@ __clib_export extern cli_type_t cli_type_u32_list;
 __clib_export extern cli_type_t cli_type_dash;
 
 /* parse and complete of the types which have next_name */
-__clib_export u8 *cli_names_parse (const cli_arg_t *a, u8 *tok, cli_value_t *v);
+__clib_returns_owned __clib_export u8 *cli_names_parse (const cli_arg_t *a, u8 *tok,
+							cli_value_t *v);
 __clib_export void cli_names_complete (const cli_arg_t *a, u8 *prefix, cli_candidate_t **out);
 
 __clib_export void cli_type_registration_helper (cli_type_t *x);
@@ -423,10 +424,11 @@ __clib_export clib_error_t *cli_parse_pipeline (u8 *text, cli_ctx_t *ctx);
 __clib_export clib_error_t *cli_check_output (cli_ctx_t *ctx);
 
 /* Parses the tokens following a '|' */
-u8 *cli_parse_filters (cli_ctx_t *ctx, cli_tok_t *toks, u32 n_tok, u32 *err_tok);
+__clib_returns_owned u8 *cli_parse_filters (cli_ctx_t *ctx, cli_tok_t *toks, u32 n_tok,
+					    u32 *err_tok);
 __clib_export int cli_has_text_filters (cli_ctx_t *ctx);
 /* Applies grep, head, tail and count to text. */
-__clib_export u8 *cli_apply_text_filters (cli_ctx_t *ctx, u8 *text);
+__clib_returns_owned __clib_export u8 *cli_apply_text_filters (cli_ctx_t *ctx, u8 *text);
 __clib_export void cli_ctx_free (cli_ctx_t *ctx);
 __clib_export void cli_candidate_add (cli_candidate_t **out, const char *text, const char *help);
 __clib_export void cli_candidates_free (cli_candidate_t *c);

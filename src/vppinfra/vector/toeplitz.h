@@ -16,7 +16,7 @@ typedef struct
   u8 data[] __clib_aligned (16);
 } clib_toeplitz_hash_key_t;
 
-clib_toeplitz_hash_key_t *clib_toeplitz_hash_key_init (u8 *key, u32 keylen);
+__clib_returns_owned clib_toeplitz_hash_key_t *clib_toeplitz_hash_key_init (u8 *key, u32 keylen);
 void clib_toeplitz_hash_key_free (clib_toeplitz_hash_key_t *k);
 
 #if defined(__PCLMUL__) || defined(__ARM_FEATURE_CRYPTO)

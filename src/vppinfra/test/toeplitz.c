@@ -296,7 +296,6 @@ perftest_variable_size (test_perf_t *tp)
   u32 *res = test_mem_alloc (sizeof (u32));
   clib_toeplitz_hash_key_t *k = clib_toeplitz_hash_key_init (0, 0);
 
-  k = clib_toeplitz_hash_key_init (0, 0);
   key_len = k->key_length;
   n_keys = ((n + 4) / k->key_length) + 1;
   key = test_mem_alloc_and_splat (n_keys, key_len, k->data);
@@ -485,7 +484,6 @@ perftest_variable_size_x4 (test_perf_t *tp)
   u32 *h3 = test_mem_alloc (sizeof (u32));
   clib_toeplitz_hash_key_t *k = clib_toeplitz_hash_key_init (0, 0);
 
-  k = clib_toeplitz_hash_key_init (0, 0);
   key_len = k->key_length;
   n_keys = ((n + 4) / k->key_length) + 1;
   key = test_mem_alloc_and_splat (n_keys, key_len, k->data);
