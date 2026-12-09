@@ -6267,7 +6267,8 @@ ikev2_delete_child_sa_internal (vlib_main_t *vm, ikev2_sa_t *sa, ikev2_child_sa_
   ike0->flags = 0;
   vec_resize (sa->del, 1);
   sa->del->protocol_id = IKEV2_PROTOCOL_ESP;
-  sa->del->spi = csa->i_proposals->spi;
+  /* the SPI the peer sends to, RFC 7296 section 3.11 */
+  sa->del->spi = sa->is_initiator ? csa->i_proposals->spi : csa->r_proposals->spi;
   ike0->msgid = clib_host_to_net_u32 (sa->last_init_msg_id);
   sa->last_init_msg_id += 1;
   len = ikev2_generate_message (vm, ikev2_buffer_room (vm), sa, ike0, 0, 0, 0);
