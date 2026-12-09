@@ -996,14 +996,18 @@ class IkePeer(VppTestCase):
             n = n.payload
         return None
 
+    # the scheme VPP signs method 14 with for a peer listing SHA2-256: an
+    # rsa-sig profile RSASSA-PKCS1-v1_5, which peers without RSASSA-PSS
+    # verify, a digital-signature profile RSASSA-PSS, RFC 8247 section 3.2
+    vpp_sig_algid = SHA256_WITH_RSA
+
     def verify_vpp_digital_signature(self, auth, signed):
         """auth: AUTH payload of VPP, signed: the octets of RFC 7296 2.15."""
         self.assertEqual(auth.auth_type, 14)
         # RFC 7427 section 3: length octet, AlgorithmIdentifier, signature
         algid_len = auth.load[0]
         algid = auth.load[1 : 1 + algid_len]
-        # RFC 8247 section 3.2: RSASSA-PSS with SHA-256 for a peer listing SHA2-256
-        self.assertEqual(algid, PSS_SHA256_DER)
+        self.assertEqual(algid, self.vpp_sig_algid)
         certs = os.path.join(config.vpp_ws_dir, "src/plugins/ikev2/test/certs")
         with open(os.path.join(certs, "server-key.pem"), "rb") as f:
             public_key = load_pem_private_key(f.read(), None).public_key()
@@ -5776,6 +5780,16 @@ class TestInitiatorDigitalSignature(TemplateInitiator, Ikev2Params):
         )
 
 
+class TestInitiatorDigitalSignatureProfile(TestInitiatorDigitalSignature):
+    """A digital-signature profile signs with RSASSA-PSS"""
+
+    vpp_sig_algid = PSS_SHA256_DER
+
+    def config_tc(self):
+        super().config_tc()
+        self.p.add_auth(method="digital-signature", data=self.p.auth["data"])
+
+
 class TestInitiatorPeerCA(PeerCA, TestInitiatorDigitalSignature):
     """The initiator verifies the certificate of the responder with a CA"""
 
@@ -6116,6 +6130,16 @@ class TestResponderDigitalSignature(TestResponderRsaSign):
             + self.sa.i_nonce
             + self.sa.calc_prf(self.sa.sk_pr, idr),
         )
+
+
+class TestResponderDigitalSignatureProfilePss(TestResponderDigitalSignature):
+    """A digital-signature profile answers with RSASSA-PSS"""
+
+    vpp_sig_algid = PSS_SHA256_DER
+
+    def config_tc(self):
+        super().config_tc()
+        self.p.add_auth(method="digital-signature", data=self.p.auth["data"])
 
 
 class TestResponderDigitalSignaturePss(TestResponderDigitalSignature):
