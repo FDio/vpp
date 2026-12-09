@@ -1724,6 +1724,10 @@ tcp_check_tx_offload (tcp_connection_t * tc, int is_ipv4)
   vnet_hw_interface_t *hw_if;
   u32 sw_if_idx, lb_idx;
 
+  /* TCP-AO and MD5 sign each segment */
+  if (PREDICT_FALSE (tc->cfg_flags & TCP_CFG_F_PROTECTED) && tcp_protect_get (tc)->keys != 0)
+    return;
+
   if (is_ipv4)
     {
       ip4_address_t *dst_addr = &(tc->c_rmt_ip.ip4);
@@ -2708,6 +2712,19 @@ tcp46_listen_inline (vlib_main_t *vm, vlib_node_runtime_t *node,
       child->state = TCP_STATE_SYN_RCVD;
       child->c_fib_index = lc->c_fib_index;
       child->cc_algo = lc->cc_algo;
+
+      if (PREDICT_FALSE (lc->cfg_flags & TCP_CFG_F_PROTECTED))
+	{
+	  u32 error = tcp_protect_init_from_listener (child, lc, b[0]);
+
+	  if (error != TCP_ERROR_NONE)
+	    {
+	      tcp_inc_counter (listen, error, 1);
+	      tcp_connection_free (child);
+	      goto done;
+	    }
+	}
+
       /* do not attempt to cleanup local endpoint */
       child->cfg_flags |= TCP_CFG_F_NO_ENDPOINT;
 
@@ -2858,6 +2875,40 @@ tcp_input_set_error_next (tcp_main_t * tm, u16 * next, u32 * error, u8 is_ip4)
     }
 }
 
+/* the exception path, out of line, else the call of tcp_ao_verify costs
+   the other segments the saving of registers */
+static never_inline void
+tcp_input_dispatch_exception (tcp_connection_t *tc, vlib_buffer_t *b, u16 *next, u32 error,
+			      u8 flags, tcp_error_counters_t *err_counters)
+{
+  if (tc->cfg_flags & TCP_CFG_F_PROTECTED)
+    {
+      tcp_protect_t *p = tcp_protect_get (tc);
+      u32 protect_error = TCP_ERROR_NONE;
+
+      /* GTSM, RFC 5082, also for the SYNs of a listener */
+      if (p->min_ttl != 0 && tcp_buffer_ttl (b, tc->c_is_ip4) < p->min_ttl)
+	protect_error = TCP_ERROR_MIN_TTL;
+      /* the listen node checks a SYN with the keys of the peer */
+      else if (p->keys != 0 && tc->state != TCP_STATE_LISTEN)
+	protect_error = tcp_ao_verify (tc, b);
+
+      if (protect_error != TCP_ERROR_NONE)
+	{
+	  *next = TCP_INPUT_NEXT_DROP;
+	  error = protect_error;
+	}
+    }
+
+  if (error != TCP_ERROR_NONE)
+    {
+      tcp_inc_err_counter (err_counters, error, 1);
+      if (error == TCP_ERROR_DISPATCH)
+	clib_warning ("tcp conn %u disp error state %U flags %U", tc->c_c_index, format_tcp_state,
+		      tc->state, format_tcp_flags, (int) flags);
+    }
+}
+
 static inline void
 tcp_input_dispatch_buffer (tcp_main_t *tm, tcp_connection_t *tc, vlib_buffer_t *b, u16 *next,
 			   tcp_error_counters_t *err_counters)
@@ -2880,14 +2931,8 @@ tcp_input_dispatch_buffer (tcp_main_t *tm, tcp_connection_t *tc, vlib_buffer_t *
    */
   vnet_buffer (b)->tcp.flags = tc->state;
 
-  if (PREDICT_FALSE (error != TCP_ERROR_NONE))
-    {
-      tcp_inc_err_counter (err_counters, error, 1);
-      if (error == TCP_ERROR_DISPATCH)
-	clib_warning ("tcp conn %u disp error state %U flags %U",
-		      tc->c_c_index, format_tcp_state, tc->state,
-		      format_tcp_flags, (int) flags);
-    }
+  if (PREDICT_FALSE ((error != TCP_ERROR_NONE) | (tc->cfg_flags & TCP_CFG_F_PROTECTED)))
+    tcp_input_dispatch_exception (tc, b, next, error, flags, err_counters);
 }
 
 always_inline uword

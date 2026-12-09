@@ -234,6 +234,8 @@ format_tcp_vars (u8 * s, va_list * args)
     s = format (s, " sacks tx: %U\n", format_tcp_sacks, tc);
   else if (tc->state < TCP_STATE_ESTABLISHED)
     s = format (s, "\n");
+  if (tcp_ao_get (tc))
+    s = format (s, " ao:     %U\n", format_tcp_ao_conn, tcp_ao_get (tc));
 
   return s;
 }
