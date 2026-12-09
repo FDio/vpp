@@ -517,7 +517,7 @@ int ikev2_verify_sign (EVP_PKEY * pkey, u8 * sigbuf, u8 * data);
 int ikev2_parse_sig_hashes (u8 *data, u8 *hashes);
 u8 *ikev2_sig_hashes_notify_data (void);
 int ikev2_verify_digital_sign (EVP_PKEY *pkey, u8 *auth_data, u8 *data);
-u8 *ikev2_calc_digital_sign (EVP_PKEY *pkey, u8 peer_hashes, u8 *data);
+u8 *ikev2_calc_digital_sign (EVP_PKEY *pkey, u8 peer_hashes, int pss, u8 *data);
 u8 *ikev2_calc_sign (EVP_PKEY * pkey, u8 * data);
 EVP_PKEY *ikev2_load_cert_file (u8 * file);
 EVP_PKEY *ikev2_load_key_file (u8 * file);

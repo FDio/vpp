@@ -2679,8 +2679,10 @@ ikev2_sa_auth (ikev2_sa_t *sa, vlib_main_t *vm)
 	       * method 14 answer. */
 	      if (sa->i_auth.method == IKEV2_AUTH_METHOD_DIGITAL_SIGNATURE)
 		{
+		  int pss = sel_p->auth.method == IKEV2_AUTH_METHOD_DIGITAL_SIGNATURE;
+
 		  sa->r_auth.data =
-		    ikev2_calc_digital_sign (km->pkey, sa->peer_sig_hashes, authmsg);
+		    ikev2_calc_digital_sign (km->pkey, sa->peer_sig_hashes, pss, authmsg);
 		  sa->r_auth.method = IKEV2_AUTH_METHOD_DIGITAL_SIGNATURE;
 		}
 	      else
@@ -2764,7 +2766,8 @@ ikev2_sa_auth_init (ikev2_sa_t * sa)
       vec_free (sa->i_auth.data);
       if (ikev2_sa_sig_hashes_exchanged (sa))
 	{
-	  sa->i_auth.data = ikev2_calc_digital_sign (km->pkey, sa->peer_sig_hashes, authmsg);
+	  sa->i_auth.data =
+	    ikev2_calc_digital_sign (km->pkey, sa->peer_sig_hashes, strict, authmsg);
 	  sa->i_auth.method = IKEV2_AUTH_METHOD_DIGITAL_SIGNATURE;
 	}
       else if (!strict)

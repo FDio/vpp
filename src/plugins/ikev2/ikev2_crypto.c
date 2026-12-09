@@ -1106,11 +1106,12 @@ ikev2_verify_digital_sign (EVP_PKEY *pkey, u8 *auth_data, u8 *data)
 }
 
 /* Authentication Data of method 14, or 0 when it could not be produced.
- * RSASSA-PSS with SHA-256 is the scheme RFC 8247 section 3.2 requires; it is
- * used whenever the peer accepts SHA2-256, otherwise RSASSA-PKCS1-v1_5 with
- * the strongest hash the peer listed. */
+ * With pss, RSASSA-PSS with SHA-256, the scheme RFC 8247 section 3.2
+ * requires, when the peer accepts SHA2-256. Otherwise RSASSA-PKCS1-v1_5,
+ * which implementations without RSASSA-PSS (Cisco IOS XE) verify, with
+ * SHA2-256 or the next hash the peer listed. */
 u8 *
-ikev2_calc_digital_sign (EVP_PKEY *pkey, u8 peer_hashes, u8 *data)
+ikev2_calc_digital_sign (EVP_PKEY *pkey, u8 peer_hashes, int pss, u8 *data)
 {
   const ikev2_sig_scheme_t *s = 0;
   const EVP_MD *md;
@@ -1123,10 +1124,10 @@ ikev2_calc_digital_sign (EVP_PKEY *pkey, u8 peer_hashes, u8 *data)
   if (!pkey || EVP_PKEY_base_id (pkey) != EVP_PKEY_RSA)
     return 0;
 
-  if (peer_hashes & IKEV2_SIG_HASH_BIT (2))
+  if (pss && peer_hashes & IKEV2_SIG_HASH_BIT (2))
     s = &ikev2_sig_schemes[IKEV2_SIG_SCHEME_PSS_SHA256];
   else
-    for (i = IKEV2_SIG_SCHEME_N_SENT - 1; i >= 0 && !s; i--)
+    for (i = 0; i < IKEV2_SIG_SCHEME_N_SENT && !s; i++)
       if (!ikev2_sig_schemes[i].is_pss &&
 	  peer_hashes & IKEV2_SIG_HASH_BIT (ikev2_sig_schemes[i].hash_id))
 	s = &ikev2_sig_schemes[i];
