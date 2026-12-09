@@ -1056,6 +1056,7 @@ tcp_rcv_fin (tcp_worker_ctx_t * wrk, tcp_connection_t * tc, vlib_buffer_t * b,
   tcp_program_disconnect (wrk, tc);
   tcp_timer_update (&wrk->timer_wheel, tc, TCP_TIMER_WAITCLOSE,
 		    tcp_cfg.closewait_time);
+  tc->closewait_snd_una = tc->snd_una;
   TCP_EVT (TCP_EVT_FIN_RCVD, tc);
   *error = TCP_ERROR_FIN_RCVD;
 }
@@ -2407,6 +2408,7 @@ tcp46_rcv_process_inline (vlib_main_t *vm, vlib_node_runtime_t *node,
 	  tcp_program_disconnect (wrk, tc);
 	  tcp_timer_update (&wrk->timer_wheel, tc, TCP_TIMER_WAITCLOSE,
 			    tcp_cfg.closewait_time);
+	  tc->closewait_snd_una = tc->snd_una;
 	  break;
 	case TCP_STATE_SYN_RCVD:
 	  /* Send FIN-ACK and enter TIME-WAIT, as opposed to LAST-ACK,

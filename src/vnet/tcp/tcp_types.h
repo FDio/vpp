@@ -544,6 +544,9 @@ typedef struct _tcp_connection
 #define rst_state snd_wl1
 /* Send window is no longer updated once our FIN is acked */
 #define finwait2_rcv_nxt snd_wl1
+/* Initial remote sequence is only displayed once established, and nothing is received after the
+ * peer's FIN */
+#define closewait_snd_una irs
 } tcp_connection_t;
 
 struct _tcp_cc_algorithm
