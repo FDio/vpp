@@ -387,6 +387,46 @@ http2_req_schedule_win_update (http_ctx_t *hc, http_ctx_t *req)
   http2_queue_win_update (hc, req->stream_id);
 }
 
+static_always_inline bool
+http2_req_uses_tunnel_rx_watermark (const http_ctx_t *hc, const http_ctx_t *req)
+{
+  return (hc->flags & HTTP_CONN_F_IS_SERVER) && hc->hc_listener_metadata &&
+	 (hc->hc_listener_metadata->endpt_flags & HTTP_ENDPT_CFG_F_TCP_CONNECT_RX_WATERMARK) &&
+	 http_req_is_tcp_tunnel (req);
+}
+
+static void
+http2_req_check_tunnel_win_update (http_ctx_t *hc, http_ctx_t *req)
+{
+  if (req->stream_state == HTTP2_STREAM_STATE_CLOSED ||
+      (req->req_flags & (HTTP_REQ_F_PEER_CLOSED | HTTP_REQ_F_PENDING_SND_WIN_UPDATE)))
+    return;
+
+  session_t *as = session_get (req->c_s_index, req->c_thread_index);
+  svm_fifo_t *fifo = as->rx_fifo;
+  u32 remaining = req->our_stream_window;
+  u32 space = svm_fifo_max_enqueue_prod (fifo);
+  u32 credit = clib_min (space, (u32) HTTP2_WIN_SIZE_MAX);
+  if (credit <= remaining)
+    return;
+
+  /* The peer may need more credit before the app can drain another batch.
+   * When the FIFO is full, the existing dequeue notification retries this. */
+  if (remaining)
+    {
+      u32 capacity = svm_fifo_size (fifo);
+      u32 threshold = hc->hc_listener_metadata->tcp_connect_rx_deq_threshold;
+      u32 low_credit = clib_min (16 << 10, capacity / 2);
+
+      if (!threshold)
+	threshold = clib_min (capacity / 8, 128 << 10);
+      if (credit - remaining < threshold && (space != capacity || remaining > low_credit))
+	return;
+    }
+
+  http2_req_schedule_win_update (hc, req);
+}
+
 static_always_inline void
 http2_req_cancel_tx (http_ctx_t *hc, http_ctx_t *req)
 {
@@ -1722,12 +1762,40 @@ http2_sched_dispatch_req_headers (http_ctx_t *req, http_ctx_t *hc, u8 *n_emissio
   return 0;
 }
 
+static_always_inline int
+http2_sched_dispatch_win_update (http_ctx_t *hc, u32 stream_id, u32 *fifo_space)
+{
+  u32 increment;
+
+  if (!stream_id)
+    {
+      ASSERT (hc->flags & HTTP_CONN_F_H2_SETTINGS_ACKED);
+      increment = HTTP2_CONNECTION_WINDOW_SIZE - hc->our_window;
+      if (http2_try_send_window_update (hc, increment, 0, fifo_space))
+	return 1;
+      hc->our_window += increment;
+      return 0;
+    }
+
+  http_ctx_t *req = http2_conn_get_req (hc, stream_id);
+  if (!req)
+    return 0;
+  if ((req->req_flags & HTTP_REQ_F_PEER_CLOSED) && http2_req_uses_tunnel_rx_watermark (hc, req))
+    {
+      req->req_flags &= ~HTTP_REQ_F_PENDING_SND_WIN_UPDATE;
+      return 0;
+    }
+  increment = http2_req_get_win_increment (req);
+  if (increment && http2_try_send_window_update (hc, increment, stream_id, fifo_space))
+    return 1;
+  req->req_flags &= ~HTTP_REQ_F_PENDING_SND_WIN_UPDATE;
+  req->our_stream_window += increment;
+  return 0;
+}
+
 static int
 http2_sched_dispatch_ctrl_msg (http_ctrl_msg_t *ctrl_msg, http_ctx_t *hc, u32 *fifo_space)
 {
-  http_ctx_t *req;
-  u32 increment;
-
   switch (ctrl_msg->msg_type)
     {
     case HTTP_CTRL_MSG_RST_STREAM:
@@ -1742,25 +1810,7 @@ http2_sched_dispatch_ctrl_msg (http_ctrl_msg_t *ctrl_msg, http_ctx_t *hc, u32 *f
 	return 1;
       break;
     case HTTP_CTRL_MSG_WIN_UPDATE:
-      if (!ctrl_msg->stream_id)
-	{
-	  ASSERT (hc->flags & HTTP_CONN_F_H2_SETTINGS_ACKED);
-	  increment = HTTP2_CONNECTION_WINDOW_SIZE - hc->our_window;
-	  if (http2_try_send_window_update (hc, increment, 0, fifo_space))
-	    return 1;
-	  hc->our_window += increment;
-	  break;
-	}
-      req = http2_conn_get_req (hc, ctrl_msg->stream_id);
-      if (!req)
-	return 0;
-      increment = http2_req_get_win_increment (req);
-      if (increment &&
-	  http2_try_send_window_update (hc, increment, ctrl_msg->stream_id, fifo_space))
-	return 1;
-      req->req_flags &= ~HTTP_REQ_F_PENDING_SND_WIN_UPDATE;
-      req->our_stream_window += increment;
-      break;
+      return http2_sched_dispatch_win_update (hc, ctrl_msg->stream_id, fifo_space);
     case HTTP_CTRL_MSG_ACK_SETTINGS:
       if (PREDICT_FALSE (http2_try_send_ack_settings (hc, fifo_space)))
 	return 1;
@@ -2348,6 +2398,8 @@ http2_req_state_tunnel_rx (http_ctx_t *hc, http_ctx_t *req, transport_send_param
       return HTTP_SM_STOP;
     }
   http_io_as_write (req, req->payload, req->payload_len);
+  if (http2_req_uses_tunnel_rx_watermark (hc, req))
+    http2_req_check_tunnel_win_update (hc, req);
   http_app_worker_rx_notify (req);
 
   switch (req->stream_state)
@@ -2518,6 +2570,8 @@ http2_req_state_wait_app_reply (http_ctx_t *hc, http_ctx_t *req, transport_send_
   if (http_req_state_is_udp_tunnel (next_state))
     req->capsule_rx = (http_capsule_rx_ctx_t) {};
   http_req_state_change (req, next_state);
+  if (http2_req_uses_tunnel_rx_watermark (hc, req))
+    http2_req_check_tunnel_win_update (hc, req);
   http_req_deschedule (req, sp);
 
   return HTTP_SM_STOP;
@@ -3065,7 +3119,8 @@ http2_handle_data_frame (http_ctx_t *hc, http2_frame_header_t *fh)
 
   if (fh->length > req->payload_len &&
       ((req->req_flags & HTTP_REQ_F_RX_STREAMING) || req->req_state == HTTP_REQ_STATE_TUNNEL ||
-       http_req_state_is_udp_tunnel (req->req_state)))
+       http_req_state_is_udp_tunnel (req->req_state)) &&
+      !http2_req_uses_tunnel_rx_watermark (hc, req))
     http2_req_schedule_win_update (hc, req);
 
   HTTP_DBG (1, "run state machine '%U' req_index %x", format_http_req_state, req->req_state,
@@ -3634,6 +3689,11 @@ http2_app_rx_evt_callback (http_ctx_t *hc, u32 req_index, clib_thread_index_t th
   if (!(req->req_flags & HTTP_REQ_F_PEER_CLOSED))
     {
       http_io_as_reset_has_read_ntf (req);
+      if (http2_req_uses_tunnel_rx_watermark (hc, req))
+	{
+	  http2_req_check_tunnel_win_update (hc, req);
+	  return;
+	}
       increment = http2_req_get_win_increment (req);
       if (increment == 0)
 	return;

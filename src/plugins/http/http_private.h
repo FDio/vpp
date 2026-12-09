@@ -428,6 +428,8 @@ typedef struct
   CLIB_CACHE_LINE_ALIGN_MARK (cacheline0);
   /* Each worker owns its count, listener references are dropped under the barrier. */
   u32 refcnt;
+  u32 tcp_connect_rx_deq_threshold;
+  http_endpt_cfg_flags_t endpt_flags;
   u8 *app_name;
   u8 *h3_alt_svc_port;
 } http_listener_metadata_t;
