@@ -1132,6 +1132,14 @@ tcp_timer_waitclose_handler (tcp_connection_t * tc)
   switch (tc->state)
     {
     case TCP_STATE_CLOSE_WAIT:
+      /* The peer still reads what we send. The timer guards against an idle connection, so keep
+       * waiting if our data was acked since it was armed */
+      if (tc->snd_una != tc->closewait_snd_una)
+	{
+	  tc->closewait_snd_una = tc->snd_una;
+	  tcp_timer_set (&wrk->timer_wheel, tc, TCP_TIMER_WAITCLOSE, tcp_cfg.closewait_time);
+	  break;
+	}
       tcp_connection_timers_reset (tc);
       /* App never returned with a close */
       if (!(tc->flags & TCP_CONN_FINPNDG))
