@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "217f2d39_9c2c556d",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 601
+      },
+      "writtenOn": "2026-12-09T09:35:10Z",
+      "side": 1,
+      "message": "No idea. Glad it\u0027s not required anymore.",
+      "revId": "4a04ae435dbc6bb2481aa54ad8b677833dba9fa9",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
