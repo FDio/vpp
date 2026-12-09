@@ -4371,6 +4371,15 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 	    }
 	  else			//received sa_init without initiator flag
 	    {
+	      /* The request went to port 500 and its response comes back
+		 there, RFC 7296 section 2.23. */
+	      if (natt)
+		{
+		  vlib_node_increment_counter (vm, node->node_index, IKEV2_ERROR_IKE_RESP_IGNORE,
+					       1);
+		  goto dispatch0;
+		}
+
 	      if (is_ip4)
 		ikev2_set_ip_address (sa0, &ip40->dst_address,
 				      &ip40->src_address, AF_IP4);

@@ -2588,6 +2588,31 @@ class TestInitiatorPsk(TemplateInitiator, Ikev2Params):
         )
 
 
+class TestInitiatorInitResponseNatPort(TestInitiatorPsk):
+    """VPP sends its IKE_SA_INIT to port 500, the response comes back to
+    port 500, RFC 7296 section 2.23: one on port 4500 is dropped"""
+
+    vpp_worker_count = 0
+
+    def tearDown(self):
+        super(IkePeer, self).tearDown()
+        self.p.remove_vpp_config()
+
+    def test_initiator(self):
+        self.pg0.enable_capture()
+        self.pg_start()
+        self.vapi.ikev2_initiate_sa_init(name=self.p.profile_name)
+        self.verify_sa_init_request(self.pg0.get_capture(1)[0])
+        resp = self.create_init_response()
+        packet = self.create_packet(
+            self.pg0, resp[ikev2.IKEv2], self.sa.sport, 4500, True, self.ip6
+        )
+        self.send_and_assert_no_replies(self.pg0, packet)
+        self.assertEqual(
+            1, self.statistics.get_err_counter("/err/ikev2-ip4-natt/ike_resp_ignore")
+        )
+
+
 class TestInitiatorEcp384(TemplateInitiator, Ikev2Params):
     """test ikev2 initiator - ecp384 key exchange (RFC 5903 shared secret)"""
 
