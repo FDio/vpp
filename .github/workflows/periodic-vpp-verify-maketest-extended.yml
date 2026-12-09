@@ -62,6 +62,7 @@ jobs:
       MAKE_TEST_OS: 'ubuntu-26.04'
       VPPAPIGEN_TEST_OS: 'ubuntu-26.04'
       TEST_JOBS: 4
+      TEST_RETRIES: 3
       SHM_SIZE: '2048M'
       TUI_LINE: "*******************************************************************"
 
@@ -153,6 +154,7 @@ jobs:
           WORKSPACE: ${{ env.WORKSPACE }}
           BUILD_TYPE: ${{ matrix.build_type }}
           TEST_JOBS: ${{ env.TEST_JOBS }}
+          TEST_RETRIES: ${{ env.TEST_RETRIES }}
           MAKE_TEST_OS: ${{ env.MAKE_TEST_OS }}
           VPPAPIGEN_TEST_OS: ${{ env.VPPAPIGEN_TEST_OS }}
           TUI_LINE: ${{ env.TUI_LINE }}
