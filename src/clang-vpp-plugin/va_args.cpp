@@ -204,6 +204,18 @@ QualType parse_type(ASTContext &Ctx, StringRef Text) {
       }
   }
 
+  if (T.isNull() && Text.consume_front("struct ")) {
+    /* a structure without a typedef, such as struct timeval */
+    IdentifierInfo &Id = Ctx.Idents.get(Text.ltrim());
+
+    for (const NamedDecl *D :
+         Ctx.getTranslationUnitDecl()->lookup(DeclarationName(&Id)))
+      if (const auto *R = dyn_cast<RecordDecl>(D); R && R->isStruct()) {
+        T = Ctx.getRecordType(R);
+        break;
+      }
+  }
+
   if (T.isNull())
     return T;
 
