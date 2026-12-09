@@ -30,7 +30,7 @@ from ipaddress import IPv4Address, IPv6Address, ip_address
 import unittest
 from config import config
 from scapy.layers.ipsec import ESP, SecurityAssociation
-from scapy.layers.inet import IP, UDP, Ether
+from scapy.layers.inet import IP, UDP, Ether, fragment
 from scapy.layers.inet6 import IPv6
 from scapy.layers.l2 import GRE
 from scapy.packet import raw, Raw
@@ -2821,6 +2821,31 @@ class TestInitiatorPeerDeleteReinit(TestInitiatorPsk):
         self.assertIsNone(self.p.query_vpp_config())
 
 
+class TestInitiatorSmallBuffers(TestInitiatorPsk):
+    """Messages larger than a buffer are sent and received in chains of
+    buffers; a retransmitted IKE_SA_INIT request is sent again in full."""
+
+    extra_vpp_config = ["buffers", "{", "default data-size 512", "}"]
+
+    def test_initiator(self):
+        self.pg0.enable_capture()
+        self.pg_start()
+        self.vapi.ikev2_initiate_sa_init(name=self.p.profile_name)
+        first = self.pg0.get_capture(1)[0]
+        self.pg0.enable_capture()
+        self.pg_start()
+        again = self.pg0.get_capture(1, timeout=10)[0]
+        self.assertGreater(len(first[ikev2.IKEv2]), 512)
+        self.assertEqual(bytes(again[ikev2.IKEv2]), bytes(first[ikev2.IKEv2]))
+        self.verify_sa_init_request(first)
+        self.send_init_response()
+        self.sa.auth_init()
+        self.sa.calc_child_keys()
+        self.send_auth_response()
+        self.verify_ike_sas()
+        self.verify_ipsec_sas()
+
+
 class TestInitiatorRekeyDeleteOld(TestInitiatorRekey):
     """The old inbound SA of a local rekey goes once the peer answers the
     Delete of the old Child SA (RFC 7296 section 2.8)."""
@@ -3617,6 +3642,45 @@ class TestResponderPsk(TemplateResponder, Ikev2Params):
 
     def config_tc(self):
         self.config_params()
+
+
+class TestResponderFragmentedAuth(TestResponderPsk):
+    """An IKE_AUTH request that comes in IP fragments is reassembled into a
+    chain of buffers, and answered."""
+
+    def send_sa_auth(self):
+        plain, first_payload = self.generate_auth_payload(last_payload="VendorID")
+        plain = (
+            plain
+            / ikev2.IKEv2_payload_VendorID(next_payload="Notify", vendorID=3000 * b"v")
+            / self.last_notify("INITIAL_CONTACT")
+        )
+        header = ikev2.IKEv2(
+            init_SPI=self.sa.ispi,
+            resp_SPI=self.sa.rspi,
+            id=self.sa.new_msg_id(),
+            flags="Initiator",
+            exch_type="IKE_AUTH",
+        )
+        ike_msg = self.encrypt_ike_msg(header, plain, first_payload)
+        packet = self.create_packet(
+            self.pg0, ike_msg, self.sa.sport, self.sa.dport, self.sa.natt, self.ip6
+        )
+        eth = Ether(src=packet[Ether].src, dst=packet[Ether].dst)
+        frags = [eth / f for f in fragment(packet[IP], fragsize=1200)]
+        self.assertGreater(len(frags), 2)
+        self.pg0.add_stream(frags)
+        self.pg0.enable_capture()
+        self.pg_start()
+        capture = self.pg0.get_capture(1)
+        self.verify_sa_auth_resp(capture[0])
+
+
+class TestResponderSmallBuffers(TestResponderPsk):
+    """Messages larger than a buffer, as reassembled packets are, are
+    received and answered in chains of buffers."""
+
+    extra_vpp_config = ["buffers", "{", "default data-size 512", "}"]
 
 
 class TestResponderRekeyInstallFailure(TestResponderPsk):

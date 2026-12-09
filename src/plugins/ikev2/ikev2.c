@@ -27,6 +27,8 @@
 #define IKEV2_LIVENESS_PERIOD_CHECK 30
 #define IKEV2_SLEEP_INTERVAL	    2.0
 #define IKEV2_REQ_TIMEOUT	    1.0
+/* the largest IP packet, the space of the message processed by the node */
+#define IKEV2_MSG_SPACE 65535
 
 ikev2_main_t ikev2_main;
 
@@ -211,6 +213,63 @@ ikev2_insert_non_esp_marker (ike_header_t *ike, int len)
   memmove ((u8 *) ike + sizeof (ikev2_non_esp_marker), ike, len);
   clib_memset (ike, 0, sizeof (ikev2_non_esp_marker));
   return len + sizeof (ikev2_non_esp_marker);
+}
+
+/* The room for a message built in a fresh buffer; the non-ESP marker may
+   still be inserted in front of it. */
+static u32
+ikev2_buffer_room (vlib_main_t *vm)
+{
+  return vlib_buffer_get_default_data_size (vm) - sizeof (ikev2_non_esp_marker);
+}
+
+/* Copies the packet, which may be a chain of buffers, to the message space
+   of the node: the IP and UDP headers, then the UDP payload. Returns the
+   length of the UDP payload, ~0 when it does not fit. */
+static u32
+ikev2_linearize (vlib_main_t *vm, vlib_buffer_t *b, void *ip, u32 ip_hdr_sz, udp_header_t *udp)
+{
+  ikev2_main_t *km = &ikev2_main;
+  u8 *data = (u8 *) (udp + 1), *dst;
+  u32 n = vlib_buffer_get_tail (b) - data, len = 0;
+  u32 max = IKEV2_MSG_SPACE - ip_hdr_sz - sizeof (*udp);
+
+  vec_validate (km->msg, IKEV2_MSG_SPACE - 1);
+  clib_memcpy_fast (km->msg, ip, ip_hdr_sz);
+  clib_memcpy_fast (km->msg + ip_hdr_sz, udp, sizeof (*udp));
+  dst = km->msg + ip_hdr_sz + sizeof (*udp);
+
+  while (1)
+    {
+      if (len + n > max)
+	return ~0;
+      clib_memcpy_fast (dst + len, data, n);
+      len += n;
+      if (!(b->flags & VLIB_BUFFER_NEXT_PRESENT))
+	return len;
+      b = vlib_get_buffer (vm, b->next_buffer);
+      data = vlib_buffer_get_current (b);
+      n = b->current_length;
+    }
+}
+
+/* Writes the packet to the buffer, from its start, in a chain of buffers
+   when it does not fit one; IP fragments it on the way out. */
+static int
+ikev2_buffer_set_data (vlib_main_t *vm, vlib_buffer_t *b, u8 *data, u32 len)
+{
+  vlib_buffer_t *last = b;
+
+  if (b->flags & VLIB_BUFFER_NEXT_PRESENT)
+    {
+      vlib_buffer_free_one (vm, b->next_buffer);
+      b->flags &= ~VLIB_BUFFER_NEXT_PRESENT;
+    }
+  b->current_data = 0;
+  b->current_length = 0;
+  b->total_length_not_including_first_buffer = 0;
+  b->flags |= VLIB_BUFFER_TOTAL_LENGTH_VALID;
+  return vlib_buffer_chain_append_data_with_alloc (vm, b, &last, data, len) == len;
 }
 
 static ikev2_sa_transform_t *
@@ -3406,10 +3465,9 @@ ikev2_add_create_child_resp (ikev2_sa_t *sa, ikev2_rekey_t *rekey,
 }
 
 static u32
-ikev2_generate_message (vlib_main_t *vm, vlib_buffer_t *b, ikev2_sa_t *sa, ike_header_t *ike,
-			void *user, udp_header_t *udp, ikev2_stats_t *stats)
+ikev2_generate_message (vlib_main_t *vm, u32 room, ikev2_sa_t *sa, ike_header_t *ike, void *user,
+			udp_header_t *udp, ikev2_stats_t *stats)
 {
-  u16 buffer_data_size = vlib_buffer_get_default_data_size (vm);
   v8 *integ = 0;
   ike_payload_header_t *ph;
   u16 plen;
@@ -3728,7 +3786,7 @@ ikev2_generate_message (vlib_main_t *vm, vlib_buffer_t *b, ikev2_sa_t *sa, ike_h
       ike->nextpayload = chain->first_payload_type;
       ike->length = clib_host_to_net_u32 (tlen);
 
-      if (tlen + b->current_length + b->current_data > buffer_data_size)
+      if (tlen > room)
 	{
 	  tlen = ~0;
 	  goto done;
@@ -3760,7 +3818,7 @@ ikev2_generate_message (vlib_main_t *vm, vlib_buffer_t *b, ikev2_sa_t *sa, ike_h
 	plen += IKEV2_GCM_ICV_SIZE;
       tlen += plen;
 
-      if (tlen + b->current_length + b->current_data > buffer_data_size)
+      if (tlen > room)
 	{
 	  tlen = ~0;
 	  goto done;
@@ -4152,7 +4210,7 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
       ike_header_t *ike0;
       ikev2_sa_t *sa0 = 0;
       ikev2_sa_t sa;		/* temporary store for SA */
-      u32 rlen, slen = 0;
+      u32 rlen, slen = 0, msg_room;
       int ip_hdr_sz = 0;
       int is_req = 0;
       if (natt)
@@ -4185,7 +4243,21 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 	  vlib_buffer_advance (b0, -ip_hdr_sz);
 	}
 
-      rlen = b0->current_length - ip_hdr_sz - sizeof (*udp0);
+      /* The message is processed and answered in a linear copy: a
+	 reassembled packet is a chain of buffers, and the response may not
+	 fit the buffer of the request. */
+      rlen = ikev2_linearize (vm, b0, is_ip4 ? (void *) ip40 : (void *) ip60, ip_hdr_sz, udp0);
+      if (~0 == rlen)
+	{
+	  vlib_node_increment_counter (vm, node->node_index, IKEV2_ERROR_BAD_LENGTH, 1);
+	  goto dispatch0;
+	}
+      if (is_ip4)
+	ip40 = (ip4_header_t *) km->msg;
+      else
+	ip60 = (ip6_header_t *) km->msg;
+      udp0 = (udp_header_t *) (km->msg + ip_hdr_sz);
+      ike0 = (ike_header_t *) (udp0 + 1);
 
       /* check for non-esp marker */
       if (natt)
@@ -4195,6 +4267,7 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 	    (ike_header_t *) ((u8 *) ike0 + sizeof (ikev2_non_esp_marker));
 	  rlen -= sizeof (ikev2_non_esp_marker);
 	}
+      msg_room = IKEV2_MSG_SPACE - ((u8 *) ike0 - km->msg) - sizeof (ikev2_non_esp_marker);
 
       if (clib_net_to_host_u32 (ike0->length) != rlen)
 	{
@@ -4275,7 +4348,7 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 		      || sa0->state == IKEV2_STATE_NOTIFY_AND_DELETE)
 		    {
 		      ike0->flags = IKEV2_HDR_FLAG_RESPONSE;
-		      slen = ikev2_generate_message (vm, b0, sa0, ike0, 0, udp0, stats);
+		      slen = ikev2_generate_message (vm, msg_room, sa0, ike0, 0, udp0, stats);
 		      if (~0 == slen)
 			vlib_node_increment_counter (vm, node->node_index,
 						     IKEV2_ERROR_NO_BUFF_SPACE,
@@ -4340,7 +4413,7 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 			  ike0->flags = IKEV2_HDR_FLAG_INITIATOR;
 			  ike0->msgid = clib_net_to_host_u32 (sai->last_init_msg_id);
 			  sa0->last_init_msg_id = sai->last_init_msg_id + 1;
-			  slen = ikev2_generate_message (vm, b0, sa0, ike0, 0, udp0, stats);
+			  slen = ikev2_generate_message (vm, msg_room, sa0, ike0, 0, udp0, stats);
 			  if (~0 == slen)
 			    vlib_node_increment_counter (vm, node->node_index,
 							 IKEV2_ERROR_NO_BUFF_SPACE, 1);
@@ -4441,7 +4514,7 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 		  sa0->stats.n_sa_auth_req++;
 		  stats->n_sa_auth_req++;
 		  ike0->flags = IKEV2_HDR_FLAG_RESPONSE;
-		  slen = ikev2_generate_message (vm, b0, sa0, ike0, 0, udp0, stats);
+		  slen = ikev2_generate_message (vm, msg_room, sa0, ike0, 0, udp0, stats);
 		  if (~0 == slen)
 		    vlib_node_increment_counter (vm, node->node_index,
 						 IKEV2_ERROR_NO_BUFF_SPACE,
@@ -4554,7 +4627,7 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 	      if (ike_hdr_is_request (ike0))
 		{
 		  ike0->flags = IKEV2_HDR_FLAG_RESPONSE;
-		  slen = ikev2_generate_message (vm, b0, sa0, ike0, 0, udp0, stats);
+		  slen = ikev2_generate_message (vm, msg_room, sa0, ike0, 0, udp0, stats);
 		  if (~0 == slen)
 		    vlib_node_increment_counter (vm, node->node_index,
 						 IKEV2_ERROR_NO_BUFF_SPACE,
@@ -4708,7 +4781,7 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 		      sa0->stats.n_rekey_req++;
 		      ike0->flags = IKEV2_HDR_FLAG_RESPONSE;
 		      slen = ikev2_generate_message (
-			vm, b0, sa0, ike0, peer.child.protocol_id ? &peer : 0, udp0, stats);
+			vm, msg_room, sa0, ike0, peer.child.protocol_id ? &peer : 0, udp0, stats);
 		      if (~0 == slen)
 			vlib_node_increment_counter (vm, node->node_index,
 						     IKEV2_ERROR_NO_BUFF_SPACE, 1);
@@ -4739,7 +4812,7 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 		  if (ike_hdr_is_request (ike0))
 		    {
 		      ike0->flags = IKEV2_HDR_FLAG_RESPONSE;
-		      slen = ikev2_generate_message (vm, b0, sa0, ike0, 0, udp0, 0);
+		      slen = ikev2_generate_message (vm, msg_room, sa0, ike0, 0, udp0, 0);
 		      if (~0 == slen)
 			vlib_node_increment_counter (vm, node->node_index,
 						     IKEV2_ERROR_NO_BUFF_SPACE, 1);
@@ -4770,7 +4843,7 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 		      stats->n_rekey_req++;
 		      sa0->stats.n_rekey_req++;
 		      ike0->flags = IKEV2_HDR_FLAG_RESPONSE;
-		      slen = ikev2_generate_message (vm, b0, sa0, ike0, 0, udp0, stats);
+		      slen = ikev2_generate_message (vm, msg_room, sa0, ike0, 0, udp0, stats);
 		      if (~0 == slen)
 			vlib_node_increment_counter (
 			  vm, node->node_index, IKEV2_ERROR_NO_BUFF_SPACE, 1);
@@ -4829,16 +4902,23 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 
 	  udp0->length = clib_host_to_net_u16 (slen + sizeof (udp_header_t));
 	  udp0->checksum = 0;
-	  b0->current_length = slen + ip_hdr_sz + sizeof (udp_header_t);
+	  u32 plen = slen + ip_hdr_sz + sizeof (udp_header_t);
 	  if (is_ip4)
 	    {
-	      ip40->length = clib_host_to_net_u16 (b0->current_length);
+	      /* a response larger than the request is fragmented */
+	      ip40->flags_and_fragment_offset = 0;
+	      ip40->length = clib_host_to_net_u16 (plen);
 	      ip40->checksum = ip4_header_checksum (ip40);
 	    }
 	  else
 	    {
-	      ip60->payload_length =
-		clib_host_to_net_u16 (b0->current_length - sizeof (*ip60));
+	      ip60->payload_length = clib_host_to_net_u16 (plen - sizeof (*ip60));
+	    }
+
+	  if (!ikev2_buffer_set_data (vm, b0, km->msg, plen))
+	    {
+	      vlib_node_increment_counter (vm, node->node_index, IKEV2_ERROR_NO_BUFF_SPACE, 1);
+	      next[0] = is_ip4 ? IKEV2_NEXT_IP4_ERROR_DROP : IKEV2_NEXT_IP6_ERROR_DROP;
 	    }
 	}
       /* delete sa */
@@ -5111,6 +5191,8 @@ ikev2_send_ike (vlib_main_t * vm, ip_address_t * src, ip_address_t * dst,
   u32 *to_next;
 
   b0 = vlib_get_buffer (vm, bi0);
+  if (!(b0->flags & VLIB_BUFFER_NEXT_PRESENT))
+    b0->current_length = len;
   vlib_buffer_advance (b0, -sizeof (udp_header_t));
   udp0 = vlib_buffer_get_current (b0);
   udp0->dst_port = clib_host_to_net_u16 (dst_port);
@@ -5130,9 +5212,7 @@ ikev2_send_ike (vlib_main_t * vm, ip_address_t * src, ip_address_t * dst,
       ip40->protocol = IP_PROTOCOL_UDP;
       ip40->dst_address.as_u32 = ip_addr_v4 (dst).as_u32;
       ip40->src_address.as_u32 = ip_addr_v4 (src).as_u32;
-      b0->current_length =
-	len + sizeof (ip4_header_t) + sizeof (udp_header_t);
-      ip40->length = clib_host_to_net_u16 (b0->current_length);
+      ip40->length = clib_host_to_net_u16 (len + sizeof (ip4_header_t) + sizeof (udp_header_t));
       ip40->checksum = ip4_header_checksum (ip40);
     }
   else
@@ -5140,11 +5220,9 @@ ikev2_send_ike (vlib_main_t * vm, ip_address_t * src, ip_address_t * dst,
       vlib_buffer_advance (b0, -sizeof (ip6_header_t));
       ip60 = vlib_buffer_get_current (b0);
 
-      b0->current_length = len + sizeof (*ip60) + sizeof (udp_header_t);
       ip60->ip_version_traffic_class_and_flow_label =
 	clib_host_to_net_u32 (0x6 << 28);
-      ip60->payload_length =
-	clib_host_to_net_u16 (b0->current_length - sizeof (*ip60));
+      ip60->payload_length = clib_host_to_net_u16 (len + sizeof (udp_header_t));
       ip60->protocol = IP_PROTOCOL_UDP;
       ip60->hop_limit = 0xff;
       clib_memcpy_fast (ip60->src_address.as_u8, ip_addr_v6 (src).as_u8,
@@ -5181,12 +5259,37 @@ ikev2_get_new_ike_header_buff (vlib_main_t *vm, vlib_buffer_t **b)
   return bi0;
 }
 
-/* Sends a message of this side of the IKE SA; the buffer holds the IKE
-   message of length len. */
+/* A new buffer, or a chain of buffers when it does not fit one, holding the
+   message, behind the non-ESP marker with NAT traversal. 0 when buffers run
+   out. */
+static u32
+ikev2_buffer_from_data (vlib_main_t *vm, int natt, u8 *data, u32 len)
+{
+  ikev2_non_esp_marker marker = 0;
+  vlib_buffer_t *b, *last;
+  u32 bi = ikev2_get_new_ike_header_buff (vm, &b);
+
+  if (!bi)
+    return 0;
+
+  b->current_length = 0;
+  last = b;
+  if (natt)
+    vlib_buffer_chain_append_data_with_alloc (vm, b, &last, &marker, sizeof (marker));
+
+  if (vlib_buffer_chain_append_data_with_alloc (vm, b, &last, data, len) != len)
+    {
+      vlib_buffer_free_one (vm, bi);
+      return 0;
+    }
+  return bi;
+}
+
+/* Sends a message of this side of the IKE SA; the buffer, or the chain of
+   buffers, holds len bytes of UDP payload. */
 static void
 ikev2_send_sa_msg (vlib_main_t *vm, ikev2_sa_t *sa, u32 bi0, u32 len)
 {
-  ike_header_t *ike = vlib_buffer_get_current (vlib_get_buffer (vm, bi0));
   ip_address_t *src = &sa->iaddr, *dst = &sa->raddr;
   u16 dp = sa->dst_port ? sa->dst_port : ikev2_get_port (sa);
 
@@ -5196,8 +5299,6 @@ ikev2_send_sa_msg (vlib_main_t *vm, ikev2_sa_t *sa, u32 bi0, u32 len)
       dst = &sa->iaddr;
     }
 
-  if (ikev2_natt_active (sa))
-    len = ikev2_insert_non_esp_marker (ike, len);
   ikev2_send_ike (vm, src, dst, bi0, len, ikev2_get_port (sa), dp, sa->sw_if_index);
 }
 
@@ -5205,7 +5306,11 @@ ikev2_send_sa_msg (vlib_main_t *vm, ikev2_sa_t *sa, u32 bi0, u32 len)
 static void
 ikev2_send_req (vlib_main_t *vm, ikev2_sa_t *sa, u32 bi0, u32 len)
 {
-  ikev2_keep_req (vm, sa, vlib_buffer_get_current (vlib_get_buffer (vm, bi0)), len);
+  ike_header_t *ike = vlib_buffer_get_current (vlib_get_buffer (vm, bi0));
+
+  ikev2_keep_req (vm, sa, ike, len);
+  if (ikev2_natt_active (sa))
+    len = ikev2_insert_non_esp_marker (ike, len);
   ikev2_send_sa_msg (vm, sa, bi0, len);
 }
 
@@ -5213,9 +5318,9 @@ ikev2_send_req (vlib_main_t *vm, ikev2_sa_t *sa, u32 bi0, u32 len)
 static void
 ikev2_resend_req (vlib_main_t *vm, ikev2_sa_t *sa)
 {
-  vlib_buffer_t *b0;
+  int natt = ikev2_natt_active (sa);
   u32 len = vec_len (sa->req_packet_data);
-  u32 bi0 = ikev2_get_new_ike_header_buff (vm, &b0);
+  u32 bi0 = ikev2_buffer_from_data (vm, natt, sa->req_packet_data, len);
 
   if (!bi0)
     {
@@ -5223,7 +5328,8 @@ ikev2_resend_req (vlib_main_t *vm, ikev2_sa_t *sa)
       return;
     }
 
-  clib_memcpy_fast (vlib_buffer_get_current (b0), sa->req_packet_data, len);
+  if (natt)
+    len += sizeof (ikev2_non_esp_marker);
   ikev2_send_sa_msg (vm, sa, bi0, len);
 }
 
@@ -5298,7 +5404,7 @@ ikev2_initiate_delete_ike_sa_internal (vlib_main_t *vm, ikev2_sa_t *sa, u8 send_
       ike0->flags = 0;
       ike0->msgid = clib_host_to_net_u32 (sa->last_init_msg_id);
       sa->last_init_msg_id += 1;
-      len = ikev2_generate_message (vm, b0, sa, ike0, 0, 0, 0);
+      len = ikev2_generate_message (vm, ikev2_buffer_room (vm), sa, ike0, 0, 0, 0);
       if (~0 == len)
 	{
 	  vlib_buffer_free (vm, &bi0, 1);
@@ -5902,7 +6008,6 @@ ikev2_initiate_sa_init (vlib_main_t * vm, u8 * name)
   ikev2_profile_t *p;
   clib_error_t *r;
   ikev2_main_t *km = &ikev2_main;
-  vlib_buffer_t *b0;
   ike_header_t *ike0;
   u32 bi0 = 0;
   int len = sizeof (ike_header_t), valid_ip = 0;
@@ -6028,19 +6133,11 @@ ikev2_initiate_sa_init (vlib_main_t * vm, u8 * name)
       sa.sig_hashes_sent = 1;
     }
 
-  bi0 = ikev2_get_new_ike_header_buff (vm, &b0);
-  if (!bi0)
-    {
-      ikev2_sa_free_all_vec (&sa);
-      ikev2_payload_destroy_chain (chain);
-      char *errmsg = "buffer alloc failure";
-      log_err (errmsg);
-      return clib_error_return (0, errmsg);
-    }
-  ike0 = vlib_buffer_get_current (b0);
-
-  /* Buffer update and boilerplate */
+  /* the whole message is kept, for the AUTH payload and retransmission */
   len += vec_len (chain->data);
+  vec_reset_length (sa.last_sa_init_req_packet_data);
+  vec_validate (sa.last_sa_init_req_packet_data, len - 1);
+  ike0 = (ike_header_t *) sa.last_sa_init_req_packet_data;
   ike0->nextpayload = chain->first_payload_type;
   ike0->length = clib_host_to_net_u32 (len);
   clib_memcpy_fast (ike0->payload, chain->data, vec_len (chain->data));
@@ -6053,10 +6150,6 @@ ikev2_initiate_sa_init (vlib_main_t * vm, u8 * name)
   ike0->rspi = 0;
   ike0->msgid = 0;
   sa.last_init_msg_id += 1;
-
-  /* store whole IKE payload - needed for PSK auth */
-  vec_reset_length (sa.last_sa_init_req_packet_data);
-  vec_add (sa.last_sa_init_req_packet_data, ike0, len);
 
   /* add data to the SA then add it to the pool */
   ip_address_copy (&sa.iaddr, &src_if_ip);
@@ -6081,6 +6174,8 @@ ikev2_initiate_sa_init (vlib_main_t * vm, u8 * name)
   hash_set (km->sa_by_ispi, sa0->ispi, sa0 - km->sais);
 
   if (valid_ip)
+    bi0 = ikev2_buffer_from_data (vm, 0, sa0->last_sa_init_req_packet_data, len);
+  if (bi0)
     {
       ikev2_send_ike (vm, &src_if_ip, &p->responder.addr, bi0, len, IKEV2_PORT,
 		      sa.dst_port, sa.sw_if_index);
@@ -6130,7 +6225,7 @@ ikev2_send_informational_delete (vlib_main_t *vm, ikev2_sa_t *sa, ikev2_protocol
   sa->del->spi = spi;
   ike0->msgid = clib_host_to_net_u32 (sa->last_init_msg_id);
   sa->last_init_msg_id += 1;
-  len = ikev2_generate_message (vm, b0, sa, ike0, 0, 0, 0);
+  len = ikev2_generate_message (vm, ikev2_buffer_room (vm), sa, ike0, 0, 0, 0);
   if (~0 != len)
     ikev2_send_req (vm, sa, bi0, len);
   else
@@ -6175,7 +6270,7 @@ ikev2_delete_child_sa_internal (vlib_main_t *vm, ikev2_sa_t *sa, ikev2_child_sa_
   sa->del->spi = csa->i_proposals->spi;
   ike0->msgid = clib_host_to_net_u32 (sa->last_init_msg_id);
   sa->last_init_msg_id += 1;
-  len = ikev2_generate_message (vm, b0, sa, ike0, 0, 0, 0);
+  len = ikev2_generate_message (vm, ikev2_buffer_room (vm), sa, ike0, 0, 0, 0);
   if (~0 != len)
     ikev2_send_req (vm, sa, bi0, len);
   else
@@ -6297,7 +6392,7 @@ ikev2_rekey_child_sa_internal (vlib_main_t * vm, ikev2_sa_t * sa,
   proposals[0].spi &= 0xffffffff;
   rekey->spi = proposals[0].spi;
   rekey->ispi = csa->i_proposals->spi;
-  len = ikev2_generate_message (vm, b0, sa, ike0, proposals, 0, 0);
+  len = ikev2_generate_message (vm, ikev2_buffer_room (vm), sa, ike0, proposals, 0, 0);
   vec_free (proposals);
   if (~0 == len)
     {
@@ -6727,13 +6822,10 @@ ikev2_process_pending_sa_init_one (vlib_main_t *vm, ikev2_main_t *km,
 	}
     }
 
-  if (vlib_buffer_alloc (vm, &bi0, 1) != 1)
+  bi0 = ikev2_buffer_from_data (vm, 0, sa->last_sa_init_req_packet_data,
+				vec_len (sa->last_sa_init_req_packet_data));
+  if (!bi0)
     return;
-
-  vlib_buffer_t *b = vlib_get_buffer (vm, bi0);
-  clib_memcpy_fast (vlib_buffer_get_current (b),
-		    sa->last_sa_init_req_packet_data,
-		    vec_len (sa->last_sa_init_req_packet_data));
 
   ikev2_send_ike (vm, &sa->iaddr, &sa->raddr, bi0, vec_len (sa->last_sa_init_req_packet_data),
 		  ikev2_get_port (sa), IKEV2_PORT, sa->sw_if_index);
@@ -6781,7 +6873,7 @@ ikev2_send_informational_request (vlib_main_t *vm, ikev2_sa_t *sa)
   ike0->msgid = clib_host_to_net_u32 (sa->last_init_msg_id);
   ike0->flags = 0;
   sa->last_init_msg_id += 1;
-  len = ikev2_generate_message (vm, b0, sa, ike0, 0, 0, 0);
+  len = ikev2_generate_message (vm, ikev2_buffer_room (vm), sa, ike0, 0, 0, 0);
   if (~0 == len)
     {
       vlib_buffer_free_one (vm, bi0);
