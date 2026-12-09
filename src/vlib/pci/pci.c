@@ -196,7 +196,10 @@ show_pci_fn (vlib_main_t *vm, cli_ctx_t *ctx)
         continue;
 
       if (d->device_class != PCI_CLASS_NETWORK_ETHERNET && !show_all)
-	continue;
+	{
+	  vlib_pci_free_device_info (d);
+	  continue;
+	}
 
       vec_reset_length (s);
       if (d->numa_node >= 0)

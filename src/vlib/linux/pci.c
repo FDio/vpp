@@ -627,6 +627,7 @@ err0:
   vec_free (s);
   vec_free (dev_dir_name);
   vec_free (driver_name);
+  vlib_pci_free_device_info (di);
   return error;
 }
 
@@ -1893,6 +1894,7 @@ pci_bus_init (vlib_main_t *vm)
 	      vlib_pci_free_device_info (d);
 	    }
 	}
+      vec_free (addrs);
     }
 
   return 0;
