@@ -4646,6 +4646,10 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 			}
 		    }
 		}
+	      /* sa0->del is what the next INFORMATIONAL message deletes; the
+		 Delete of a response is done with */
+	      if (ike_hdr_is_response (ike0))
+		vec_free (sa0->del);
 	      if (ike_hdr_is_request (ike0))
 		{
 		  ike0->flags = IKEV2_HDR_FLAG_RESPONSE;

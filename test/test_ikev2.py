@@ -3713,8 +3713,50 @@ class TestResponderDelChild(TestResponderPsk):
         packet = self.create_packet(
             self.pg0, resp, self.sa.sport, self.sa.dport, self.sa.natt, self.ip6
         )
+        self.before_delete_response()
         self.send_and_assert_no_replies(self.pg0, packet)
         self.assertEqual(len(self.vapi.ipsec_sa_dump()), 0)
+        self.after_delete()
+
+    def before_delete_response(self):
+        pass
+
+    def after_delete(self):
+        pass
+
+
+class TestResponderDelChildLiveness(TestResponderDelChild):
+    """The Delete payload of the peer's response is not repeated in the
+    next request of VPP, a liveness check"""
+
+    def config_tc(self):
+        self.config_params({"dpd_disabled": False})
+
+    def before_delete_response(self):
+        # the response sets the next liveness check a period later
+        self.vapi.ikev2_profile_set_liveness(period=1, max_retries=3)
+
+    def after_delete(self):
+        self.pg0.enable_capture()
+        self.pg_start()
+        ih = self.get_ike_header(self.pg0.get_capture(1, timeout=10)[0])
+        self.vapi.ikev2_profile_set_liveness(period=30, max_retries=3)
+        self.assertEqual(ih.exch_type, 37)  # INFORMATIONAL
+        self.assertNotIn("Response", ih.flags)
+        self.assertEqual(self.sa.hmac_and_decrypt(ih), b"")
+        header = ikev2.IKEv2(
+            init_SPI=self.sa.ispi,
+            resp_SPI=self.sa.rspi,
+            flags="Initiator+Response",
+            exch_type="INFORMATIONAL",
+            id=ih.id,
+            next_payload="Encrypted",
+        )
+        resp = self.encrypt_ike_msg(header, b"", None)
+        packet = self.create_packet(
+            self.pg0, resp, self.sa.sport, self.sa.dport, self.sa.natt, self.ip6
+        )
+        self.send_and_assert_no_replies(self.pg0, packet)
 
 
 class TestResponderFragmentedAuth(TestResponderPsk):
