@@ -477,13 +477,18 @@ ikev2_profile_set_auth (vlib_main_t *vm, cli_ctx_t *ctx, u8 *name)
   cli_value_t *key;
   int hex = 0;
 
-  if (cli_flag (ctx, "rsa-sig"))
-    return ikev2_set_profile_auth (vm, name, IKEV2_AUTH_METHOD_RSA_SIG,
-				   cli_get (ctx, "cert-file")->str, 0);
+  if (cli_flag (ctx, "rsa-sig") || cli_flag (ctx, "digital-signature"))
+    {
+      ikev2_auth_method_t method = IKEV2_AUTH_METHOD_DIGITAL_SIGNATURE;
+      u8 *file = format (0, "%v%c", cli_get (ctx, "cert-file")->str, 0);
+      clib_error_t *err;
 
-  if (cli_flag (ctx, "digital-signature"))
-    return ikev2_set_profile_auth (vm, name, IKEV2_AUTH_METHOD_DIGITAL_SIGNATURE,
-				   cli_get (ctx, "cert-file")->str, 0);
+      if (cli_flag (ctx, "rsa-sig"))
+	method = IKEV2_AUTH_METHOD_RSA_SIG;
+      err = ikev2_set_profile_auth (vm, name, method, file, 0);
+      vec_free (file);
+      return err;
+    }
 
   key = cli_get (ctx, "string");
   if (!key)
@@ -793,7 +798,11 @@ VLIB_CLI_COMMAND (show_ikev2_sleep_interval_command, static) = {
 static clib_error_t *
 set_ikev2_local_key_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  return ikev2_set_local_key (vm, cli_get (ctx, "file")->str);
+  u8 *file = format (0, "%v%c", cli_get (ctx, "file")->str, 0);
+  clib_error_t *err = ikev2_set_local_key (vm, file);
+
+  vec_free (file);
+  return err;
 }
 
 VLIB_CLI_COMMAND (set_ikev2_local_key_command, static) = {
