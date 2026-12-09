@@ -993,8 +993,9 @@ elf_swap_u64 (elf_main_t * em, u64 x)
 #define FORMAT_ELF_MAIN_RELOCATIONS (1 << 1)
 #define FORMAT_ELF_MAIN_DYNAMIC (1 << 2)
 
-format_function_t format_elf_main;
-format_function_t format_elf_symbol;
+format_function_t format_elf_main __clib_va_args ("elf_main_t *, u32");
+format_function_t
+  format_elf_symbol __clib_va_args ("elf_main_t *, elf_symbol_table_t *, elf64_symbol_t *");
 
 clib_error_t *elf_read_file (elf_main_t * em, char *file_name);
 clib_error_t *elf_write_file (elf_main_t * em, char *file_name);

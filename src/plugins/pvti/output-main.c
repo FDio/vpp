@@ -20,9 +20,8 @@ format_pvti_output_trace (u8 *s, va_list *args)
   s = format (s, "\n%U stream_index %d, bi0_max_current_length %d, tx_seq %d",
 	      format_white_space, indent, t->stream_index,
 	      t->bi0_max_current_length, t->tx_seq);
-  s = format (s, "\n%U%U", format_white_space, indent,
-	      format_ip_adjacency_packet_data, t->packet_data,
-	      sizeof (t->packet_data));
+  s = format (s, "\n%U%U", format_white_space, indent, format_ip_adjacency_packet_data,
+	      t->packet_data, (u32) sizeof (t->packet_data));
 
   return s;
 }

@@ -120,8 +120,8 @@ void *clib_pmalloc_create_shared_arena (clib_pmalloc_main_t * pm, char *name,
 void *clib_pmalloc_alloc_from_arena (clib_pmalloc_main_t * pm, void *arena_va,
 				     uword size, uword align);
 
-format_function_t format_pmalloc;
-format_function_t format_pmalloc_map;
+format_function_t format_pmalloc __clib_va_args ("clib_pmalloc_main_t *, int");
+format_function_t format_pmalloc_map __clib_va_args ("clib_pmalloc_main_t *");
 
 always_inline clib_error_t *
 clib_pmalloc_last_error (clib_pmalloc_main_t * pm)

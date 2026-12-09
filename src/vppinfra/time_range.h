@@ -54,10 +54,10 @@ f64 clib_timebase_find_sunday_midnight (f64 start_time);
 f64 clib_timebase_offset_from_sunday (u8 * day);
 f64 clib_timebase_summer_offset (clib_timebase_t * tb, f64 now);
 
-unformat_function_t unformat_clib_timebase_range_hms;
-unformat_function_t unformat_clib_timebase_range_vector;
+unformat_function_t unformat_clib_timebase_range_hms __clib_va_args ("clib_timebase_range_t *");
+unformat_function_t unformat_clib_timebase_range_vector __clib_va_args ("clib_timebase_range_t **");
 
-format_function_t format_clib_timebase_time;
+format_function_t format_clib_timebase_time __clib_va_args ("f64");
 
 static inline f64 clib_timebase_summer_offset_fastpath
   (clib_timebase_t * tb, f64 now)

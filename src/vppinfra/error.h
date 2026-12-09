@@ -79,7 +79,7 @@ extern clib_error_t *_clib_error_report (clib_error_t * errors);
 
 #define clib_error_report(e) do { (e) = _clib_error_report (e); } while (0)
 
-u8 *format_clib_error (u8 * s, va_list * va);
+u8 *format_clib_error (u8 *s, va_list *va) __clib_va_args ("clib_error_t *");
 
 always_inline word
 unix_error_is_fatal (word error)

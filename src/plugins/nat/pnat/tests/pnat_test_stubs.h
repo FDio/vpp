@@ -116,7 +116,7 @@ u8 *format_tcp_header(u8 *s, va_list *args) {
                clib_net_to_host_u32(tcp->ack_number));
 
     s = format(s, "\n%Utcp header: %d bytes", format_white_space, indent,
-               tcp->flags, header_bytes);
+               header_bytes);
 
     s = format(s, "\n%Uwindow %d, checksum 0x%04x", format_white_space, indent,
                clib_net_to_host_u16(tcp->window),

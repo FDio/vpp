@@ -1874,7 +1874,7 @@ format_svm_fifo (u8 * s, va_list * args)
 
   if (verbose)
     {
-      s = format (s, "%Uooo pool %d active elts\n", format_white_space, indent,
+      s = format (s, "%Uooo pool %lu active elts\n", format_white_space, indent,
 		  pool_elts (f->ooo_segments));
       if (svm_fifo_has_ooo_data (f))
 	s = format (s, " %U", format_ooo_list, f, indent);

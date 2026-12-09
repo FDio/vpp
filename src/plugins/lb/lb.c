@@ -235,10 +235,7 @@ u8 *format_lb_vip_detailed (u8 * s, va_list * args)
                lbm->vip_counters[i].name,
                vlib_get_simple_counter(&lbm->vip_counters[i], vip - lbm->vips));
 
-
-  s = format(s, "%U  #as:%u\n",
-             format_white_space, indent,
-             pool_elts(vip->as_indexes));
+  s = format (s, "%U  #as:%lu\n", format_white_space, indent, pool_elts (vip->as_indexes));
 
   //Let's count the buckets for each AS
   u32 *count = 0;

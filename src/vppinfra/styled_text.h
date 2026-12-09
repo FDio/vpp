@@ -168,4 +168,4 @@ void styled_text_set_output (styled_text_t *t, styled_text_output_t output);
 void styled_text_free (styled_text_t *t);
 
 /* %U with styled_text_t * */
-format_function_t format_styled_text;
+format_function_t format_styled_text __clib_va_args ("styled_text_t *");

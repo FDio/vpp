@@ -1691,8 +1691,8 @@ quic_quicly_format_rx_frame_stats (u8 *s, va_list *args)
 	      quicly_stats->num_frames_received.transport_close,
 	      quicly_stats->num_frames_received.application_close);
   s =
-    format (s, "%Unew-conn-id %lu retire-conn-id %lu crypto %lu new-token %u\n", format_white_space,
-	    indent, quicly_stats->num_frames_received.new_connection_id,
+    format (s, "%Unew-conn-id %lu retire-conn-id %lu crypto %lu new-token %lu\n",
+	    format_white_space, indent, quicly_stats->num_frames_received.new_connection_id,
 	    quicly_stats->num_frames_received.retire_connection_id,
 	    quicly_stats->num_frames_received.crypto, quicly_stats->num_frames_received.new_token);
   return s;
@@ -1713,7 +1713,7 @@ quic_quicly_format_tx_frame_stats (u8 *s, va_list *args)
 	      quicly_stats->num_frames_sent.stream_data_blocked,
 	      quicly_stats->num_frames_sent.transport_close,
 	      quicly_stats->num_frames_sent.application_close);
-  s = format (s, "%Unew-conn-id %lu retire-conn-id %lu crypto %lu new-token %u\n",
+  s = format (s, "%Unew-conn-id %lu retire-conn-id %lu crypto %lu new-token %lu\n",
 	      format_white_space, indent, quicly_stats->num_frames_sent.new_connection_id,
 	      quicly_stats->num_frames_sent.retire_connection_id,
 	      quicly_stats->num_frames_sent.crypto, quicly_stats->num_frames_sent.new_token);

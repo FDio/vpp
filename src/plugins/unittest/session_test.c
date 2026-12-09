@@ -569,8 +569,7 @@ session_test_endpoint_cfg (vlib_main_t * vm, unformat_input_t * input)
   attach_args.options[APP_OPTIONS_ADD_SEGMENT_SIZE] = 32 << 20;
   attach_args.options[APP_OPTIONS_NAMESPACE_SECRET] = placeholder_secret;
   error = vnet_application_attach (&attach_args);
-  SESSION_TEST ((error == 0), "server app attached: %U", format_clib_error,
-		error);
+  SESSION_TEST ((error == 0), "server app attached: %U", format_session_error, error);
   vec_free (attach_args.name);
   server_index = attach_args.app_index;
 

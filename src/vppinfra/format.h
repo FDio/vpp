@@ -69,31 +69,30 @@ format_newline (u8 *s, u32 indent)
   return s;
 }
 
-#define _(f) __clib_export u8 * f (u8 * s, va_list * va)
+#define _(f, t) __clib_export u8 *f (u8 *s, va_list *va) __clib_va_args (t)
 
 /* Standard user-defined formats. */
-_(format_vec32);
-_(format_vec_uword);
-_(format_ascii_bytes);
-_(format_hex_bytes);
-_(format_hex_bytes_no_wrap);
-_(format_white_space);
-_(format_f64);
-_(format_time_interval);
-_ (format_duration);
+_ (format_vec32, "u32 *, char *");
+_ (format_vec_uword, "uword *, char *");
+_ (format_ascii_bytes, "u8 *, uword");
+_ (format_hex_bytes, "u8 *, int");
+_ (format_hex_bytes_no_wrap, "u8 *, int");
+_ (format_white_space, "u32");
+_ (format_time_interval, "u8 *, f64");
+_ (format_duration, "f64");
 
 #ifdef CLIB_UNIX
 /* Unix specific formats. */
-_(format_address_family);
-_(format_network_address);
-_(format_network_protocol);
-_(format_network_port);
-_(format_sockaddr);
-_(format_timeval);
-_(format_time_float);
-_(format_signal);
-_(format_ucontext_pc);
-_ (format_backtrace);
+_ (format_address_family, "uword");
+_ (format_network_address, "int, u8 *");
+_ (format_network_protocol, "uword, uword");
+_ (format_network_port, "int, int");
+_ (format_sockaddr, "void *");
+_ (format_timeval, "char *, struct timeval *");
+_ (format_time_float, "u8 *, f64");
+_ (format_signal, "uword");
+_ (format_ucontext_pc, "ucontext_t *");
+_ (format_backtrace, "void **, int");
 #endif
 
 #undef _
@@ -259,30 +258,30 @@ unformat_init_cstring (unformat_input_t *input, const char *string)
 void unformat_init_vector (unformat_input_t * input, u8 * vector_string);
 
 /* Unformat u8 */
-unformat_function_t unformat_u8;
+unformat_function_t unformat_u8 __clib_va_args ("u8 *");
 
 /* Unformat u16 */
-unformat_function_t unformat_u16;
+unformat_function_t unformat_u16 __clib_va_args ("u16 *");
 
 /* Format function for unformat input usable when an unformat error
    has occurred. */
-u8 *format_unformat_error (u8 * s, va_list * va);
+u8 *format_unformat_error (u8 *s, va_list *va) __clib_va_args ("unformat_input_t *");
 
 #define unformat_parse_error(input)						\
   clib_error_return (0, "parse error `%U'", format_unformat_error, input)
 
 /* Print all input: not just error context. */
-u8 *format_unformat_input (u8 * s, va_list * va);
+u8 *format_unformat_input (u8 *s, va_list *va) __clib_va_args ("unformat_input_t *");
 
 /* Unformat (parse) function which reads a %s string and converts it
    to and unformat_input_t. */
-unformat_function_t unformat_input;
+unformat_function_t unformat_input __clib_va_args ("unformat_input_t *");
 
 /* Parse a line ending with \n and return it. */
-unformat_function_t unformat_line;
+unformat_function_t unformat_line __clib_va_args ("u8 **");
 
 /* Parse a line ending with \n and return it as an unformat_input_t. */
-unformat_function_t unformat_line_input;
+unformat_function_t unformat_line_input __clib_va_args ("unformat_input_t *");
 
 /* Parse a token containing given set of characters. */
 unformat_function_t unformat_token __clib_va_args ("u8 *, u8 **");
@@ -292,7 +291,7 @@ unformat_function_t unformat_hex_string __clib_va_args ("u8 **");
 
 /* Returns non-zero match if input is exhausted.
    Useful to ensure that the entire input matches with no trailing junk. */
-unformat_function_t unformat_eof;
+unformat_function_t unformat_eof __clib_va_args ("");
 
 /* Parse memory size uword(!) e.g. 100, 100k, 100m, 100g. (base 2) */
 unformat_function_t unformat_memory_size __clib_va_args ("uword *");
@@ -301,38 +300,38 @@ unformat_function_t unformat_memory_size __clib_va_args ("uword *");
 unformat_function_t unformat_base10 __clib_va_args ("u64 *"); /* unsigned */
 
 /* Unformat C string array, takes array length as 2nd argument */
-unformat_function_t unformat_c_string_array;
+unformat_function_t unformat_c_string_array __clib_va_args ("char *, u32");
 
 /* Unformat sigle and double quoted string */
-unformat_function_t unformat_single_quoted_string;
-unformat_function_t unformat_double_quoted_string;
+unformat_function_t unformat_single_quoted_string __clib_va_args ("u8 **");
+unformat_function_t unformat_double_quoted_string __clib_va_args ("u8 **");
 
 /* Format base 10 e.g. 100, 100K, 100M, 100G */
-u8 *format_base10 (u8 *s, va_list *va);
+u8 *format_base10 (u8 *s, va_list *va) __clib_va_args ("u64");
 
 /* Unparse memory size uword(!) e.g. 100, 100k, 100m, 100g. (base 2) */
 u8 *format_memory_size (u8 *s, va_list *va) __clib_va_args ("uword");
 
 /* Parse memory page size e.g. 4K, 2M */
-unformat_function_t unformat_log2_page_size;
+unformat_function_t unformat_log2_page_size __clib_va_args ("clib_mem_page_sz_t *");
 
 /* Unparse memory page size e.g. 4K, 2M */
-u8 *format_log2_page_size (u8 * s, va_list * va);
+u8 *format_log2_page_size (u8 *s, va_list *va) __clib_va_args ("clib_mem_page_sz_t");
 
 /* Format c identifier: e.g. a_name -> "a name". */
 u8 *format_c_identifier (u8 *s, va_list *va) __clib_va_args ("u8 *");
 
 /* Format hexdump with both hex and printable chars - compatible with text2pcap */
 u8 *format_hexdump (u8 *s, va_list *va) __clib_va_args ("u8 *, u32");
-u8 *format_hexdump_u16 (u8 *s, va_list *va);
-u8 *format_hexdump_u32 (u8 *s, va_list *va);
-u8 *format_hexdump_u64 (u8 *s, va_list *va);
+u8 *format_hexdump_u16 (u8 *s, va_list *va) __clib_va_args ("u16 *, u32");
+u8 *format_hexdump_u32 (u8 *s, va_list *va) __clib_va_args ("u32 *, u32");
+u8 *format_hexdump_u64 (u8 *s, va_list *va) __clib_va_args ("u64 *, u32");
 
 /* Format bitmap of array of uword numbers */
-u8 *format_uword_bitmap (u8 *s, va_list *va);
+u8 *format_uword_bitmap (u8 *s, va_list *va) __clib_va_args ("uword *, int");
 
 /* Format hexdump with both hex and printable chars and buffer tail */
-u8 *format_hexdump_trunc (u8 *s, va_list *va);
+u8 *format_hexdump_trunc (u8 *s, va_list *va) __clib_va_args ("u8 *, u32, u32, u32");
 
 /* Unix specific formats. */
 #ifdef CLIB_UNIX
@@ -347,10 +346,10 @@ __clib_format_fn (2) uword unformat_init_file (unformat_input_t *input, char *fm
 uword unformat_init_unix_env (unformat_input_t * input, char *var);
 
 /* Unformat unix group id (gid) specified as integer or string */
-unformat_function_t unformat_unix_gid;
+unformat_function_t unformat_unix_gid __clib_va_args ("gid_t *");
 #endif /* CLIB_UNIX */
 
-uword unformat_data_size (unformat_input_t * input, va_list * args);
+uword unformat_data_size (unformat_input_t *input, va_list *args) __clib_va_args ("u64 *");
 
 /* Test code. */
 int test_format_main (unformat_input_t * input);
@@ -360,6 +359,7 @@ int test_unformat_main (unformat_input_t * input);
 created circular dependency problems. */
 int test_vec_main (unformat_input_t * input);
 
-__clib_vec_resized __clib_borrows char *format_c_string (u8 *s, const char *fmt, ...);
+__clib_vec_resized __clib_borrows char *format_c_string (u8 *s, const char *fmt, ...)
+  __clib_format_fn (2);
 
 #endif /* included_format_h */

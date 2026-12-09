@@ -34,11 +34,10 @@ format_udp4_encap_trace (u8 * s, va_list * args)
 
   t = va_arg (*args, udp4_encap_trace_t *);
 
-  s = format (s, "flags: %U, flow hash: 0x%08x\n%U%U\n%U%U",
-	      format_udp_encap_fixup_flags, t->flags, t->flow_hash,
-	      format_white_space, indent, format_ip4_header, &t->ip,
-	      sizeof (t->ip), format_white_space, indent, format_udp_header,
-	      &t->udp, sizeof (t->udp));
+  s = format (s, "flags: %U, flow hash: 0x%08x\n%U%U\n%U%U", format_udp_encap_fixup_flags, t->flags,
+	      t->flow_hash, format_white_space, indent, format_ip4_header, &t->ip,
+	      (u32) sizeof (t->ip), format_white_space, indent, format_udp_header, &t->udp,
+	      (u32) sizeof (t->udp));
   return (s);
 }
 
@@ -52,11 +51,10 @@ format_udp6_encap_trace (u8 * s, va_list * args)
 
   t = va_arg (*args, udp6_encap_trace_t *);
 
-  s = format (s, "flags: %U, flow hash: 0x%08x\n%U%U\n%U%U",
-	      format_udp_encap_fixup_flags, t->flags, t->flow_hash,
-	      format_white_space, indent, format_ip6_header, &t->ip,
-	      sizeof (t->ip), format_white_space, indent, format_udp_header,
-	      &t->udp, sizeof (t->udp));
+  s = format (s, "flags: %U, flow hash: 0x%08x\n%U%U\n%U%U", format_udp_encap_fixup_flags, t->flags,
+	      t->flow_hash, format_white_space, indent, format_ip6_header, &t->ip,
+	      (u32) sizeof (t->ip), format_white_space, indent, format_udp_header, &t->udp,
+	      (u32) sizeof (t->udp));
   return (s);
 }
 

@@ -139,7 +139,7 @@ format_ice_phy_diagnostics (u8 *s, va_list *args)
 
       s = format (s, "PHY ID %02x:%02x:%02x:%02x, firmware %U", p->phy_id_oui[0], p->phy_id_oui[1],
 		  p->phy_id_oui[2], p->phy_id_oui[3], format_hex_bytes, p->phy_fw_ver,
-		  sizeof (p->phy_fw_ver));
+		  (int) sizeof (p->phy_fw_ver));
       s = format_newline (s, indent);
       s = format (s, "module type %02x:%02x:%02x, compliance 0x%02x", p->module_type[0],
 		  p->module_type[1], p->module_type[2], p->extended_compliance_code);

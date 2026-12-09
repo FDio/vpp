@@ -106,9 +106,9 @@ u32 clib_args_get_uint32_val_by_name (clib_args_handle_t h, char *fmt, ...) __cl
 int clib_args_get_bool_val_by_name (clib_args_handle_t h, char *fmt, ...) __clib_format_fn (2);
 int clib_args_get_enum_val_by_name (clib_args_handle_t h, char *fmt, ...) __clib_format_fn (2);
 clib_error_t *clib_args_parse (clib_args_handle_t h, u8 *str);
-format_function_t format_clib_arg_type;
-format_function_t format_clib_arg_value;
-format_function_t format_clib_args;
+format_function_t format_clib_arg_type __clib_va_args ("u32");
+format_function_t format_clib_arg_value __clib_va_args ("clib_arg_t *, clib_arg_value_t *");
+format_function_t format_clib_args __clib_va_args ("clib_args_handle_t");
 styled_format_fn_t styled_format_clib_args; /* %T with a clib_args_handle_t */
 clib_args_handle_t clib_args_init (clib_arg_t *args);
 clib_args_handle_t clib_args_clone (clib_args_handle_t h);

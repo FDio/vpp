@@ -39,7 +39,7 @@ u8 *
 format_rdma_bit_flag (u8 * s, va_list * args)
 {
   u64 flags = va_arg (*args, u64);
-  char **strs = va_arg (*args, char **);
+  const char **strs = va_arg (*args, const char **);
   u32 n_strs = va_arg (*args, u32);
   int i = 0;
 
@@ -140,10 +140,8 @@ format_rdma_device (u8 * s, va_list * args)
 
       s = format (s, "\n%Umlx5: version %u", format_white_space, indent,
 		  c.version);
-      s = format (s, "\n%Udevice flags: %U",
-		  format_white_space, indent + 2,
-		  format_rdma_bit_flag, c.flags, str_flags,
-		  ARRAY_LEN (str_flags));
+      s = format (s, "\n%Udevice flags: %U", format_white_space, indent + 2, format_rdma_bit_flag,
+		  c.flags, str_flags, (u32) ARRAY_LEN (str_flags));
       if (rd->flags & RDMA_DEVICE_F_EMPW)
 	{
 	  s = format (s, "\n%UeMPW inline: device limit %u bytes, ", format_white_space, indent + 2,
@@ -252,7 +250,7 @@ u8 *
 format_mlx5_cqe_rx (u8 * s, va_list * args)
 {
   void *cqe = va_arg (*args, void *);
-  uword indent = format_get_indent (s);
+  u32 indent = format_get_indent (s);
   int line = 0;
 
 #define _(a, b, c, d) \

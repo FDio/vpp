@@ -91,8 +91,7 @@ format_igmp_parse_query_trace (u8 * s, va_list * va)
 	      t->sw_if_index, t->next_index, t->len);
   s = format (s, "\n%U", format_igmp_query_v3, t->packet_data,
 	      sizeof (t->packet_data));
-  s = format (s, "\n%U", format_hex_bytes,
-	      t->packet_data, sizeof (t->packet_data));
+  s = format (s, "\n%U", format_hex_bytes, t->packet_data, (int) sizeof (t->packet_data));
   return s;
 }
 

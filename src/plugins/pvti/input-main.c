@@ -53,9 +53,8 @@ format_pvti_input_trace (u8 *s, va_list *args)
     {
       s = format (s, "    %02d: sz %d\n", i, t->chunks[i].total_chunk_length);
     }
-  s = format (s, "\n%U%U", format_white_space, indent,
-	      format_ip_adjacency_packet_data, t->packet_data,
-	      sizeof (t->packet_data));
+  s = format (s, "\n%U%U", format_white_space, indent, format_ip_adjacency_packet_data,
+	      t->packet_data, (u32) sizeof (t->packet_data));
 
   return s;
 }

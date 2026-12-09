@@ -382,9 +382,8 @@ format_tcp_scoreboard (u8 * s, va_list * args)
 
   hole = scoreboard_first_hole (sb);
   if (hole)
-    s = format (s, "\n%Uhead %u tail %u %u holes:\n%U", format_white_space,
-		indent, sb->head, sb->tail, pool_elts (sb->holes),
-		format_white_space, indent);
+    s = format (s, "\n%Uhead %u tail %u %lu holes:\n%U", format_white_space, indent, sb->head,
+		sb->tail, pool_elts (sb->holes), format_white_space, indent);
 
   while (hole)
     {

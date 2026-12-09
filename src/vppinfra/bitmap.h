@@ -710,9 +710,9 @@ clib_bitmap_next_clear (uword *ai, uword i)
   return i;
 }
 
-uword unformat_bitmap_mask (unformat_input_t *input, va_list *va);
-uword unformat_bitmap_list (unformat_input_t *input, va_list *va);
-u8 *format_bitmap_hex (u8 *s, va_list *args);
-u8 *format_bitmap_list (u8 *s, va_list *args);
+uword unformat_bitmap_mask (unformat_input_t *input, va_list *va) __clib_va_args ("uword **");
+uword unformat_bitmap_list (unformat_input_t *input, va_list *va) __clib_va_args ("uword **");
+u8 *format_bitmap_hex (u8 *s, va_list *args) __clib_va_args ("uword *");
+u8 *format_bitmap_list (u8 *s, va_list *args) __clib_va_args ("uword *");
 
 #endif /* included_clib_bitmap_h */

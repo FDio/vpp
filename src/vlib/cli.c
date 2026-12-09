@@ -654,8 +654,7 @@ vlib_cli_dispatch_sub_commands (vlib_main_t * vm,
 	}
 
       (void) clib_mem_trace_enable_disable (0);
-      leak_report = format (0, "%U", format_clib_mem_heap, 0,
-			    1 /* verbose, i.e. print leaks */ );
+      leak_report = format (0, "%U", format_clib_mem_heap, NULL, 1 /* verbose, i.e. print leaks */);
       clib_mem_trace (0);
       vlib_cli_output (vm, "%v", leak_report);
       vec_free (leak_report);
@@ -898,7 +897,7 @@ show_memory_usage (vlib_main_t *vm, cli_ctx_t *ctx)
     {
       void *oldheap = vl_msg_push_heap ();
       was_enabled = clib_mem_trace_enable_disable (0);
-      u8 *s_in_svm = format (0, "%U\n", format_clib_mem_heap, 0, 1);
+      u8 *s_in_svm = format (0, "%U\n", format_clib_mem_heap, NULL, 1);
       vl_msg_pop_heap (oldheap);
       u8 *s = vec_dup (s_in_svm);
 
@@ -914,7 +913,7 @@ show_memory_usage (vlib_main_t *vm, cli_ctx_t *ctx)
     {
       void *oldheap = vlib_stats_set_heap ();
       was_enabled = clib_mem_trace_enable_disable (0);
-      u8 *s_in_svm = format (0, "%U\n", format_clib_mem_heap, 0, 1);
+      u8 *s_in_svm = format (0, "%U\n", format_clib_mem_heap, NULL, 1);
       if (oldheap)
 	clib_mem_set_heap (oldheap);
       u8 *s = vec_dup (s_in_svm);

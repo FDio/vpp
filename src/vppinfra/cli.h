@@ -439,7 +439,8 @@ extern const char *cli_filter_names[];
 __clib_export void cli_complete_args (const cli_arg_t *args, u8 *rest, cli_candidate_t **out);
 
 /* usage and help of a command: path, short help, long help and arguments */
-__clib_export format_function_t format_cli_help;
+__clib_export format_function_t format_cli_help
+  __clib_va_args ("const char *, const char *, const char *, const cli_arg_t *");
 
 /* schema of arguments, adds an array element for each argument, and of all
  * registered types, to the current array of j */

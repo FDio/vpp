@@ -112,8 +112,7 @@ sfdp_table_format_insert_session (table_t *t, u32 n, u32 session_index,
   sfdp_parser_main_t *pm = &sfdp_parser_main;
   sfdp_parser_data_t *parser;
   /* Session id */
-  table_format_cell (t, n, 0, "0x%U", format_hex_bytes, &session_net,
-		     sizeof (session_net));
+  table_format_cell (t, n, 0, "0x%U", format_hex_bytes, &session_net, (int) sizeof (session_net));
   /* Tenant id */
   table_format_cell (t, n, 1, "%d", tenant_id);
   /* Owning thread */
@@ -260,8 +259,7 @@ format_sfdp_session_detail (u8 *s, va_list *args)
       parser->normalize_key_fn (session, kdata, SFDP_SESSION_KEY_PRIMARY);
     }
 
-  s = format (s, "  session id: 0x%U\n", format_hex_bytes, &session_net,
-	      sizeof (u64));
+  s = format (s, "  session id: 0x%U\n", format_hex_bytes, &session_net, (int) sizeof (u64));
   s = format (s, "  thread index: %wd\n",
 	      (thread_index == SFDP_UNBOUND_THREAD_INDEX) ? -1 : thread_index);
   s = format (s, "  session index: %d\n", session_index);
@@ -346,17 +344,15 @@ format_sfdp_tenant_extra (u8 *s, va_list *args)
   s = format (s, "%U%s: %llu\n", format_white_space, indent + 2, z, ctr);
   foreach_sfdp_tenant_session_counter
 #undef _
-#define _(x, y, z)                                                            \
-  vlib_get_combined_counter (                                                 \
-    &sfdp->tenant_data_ctr[SFDP_TENANT_DATA_COUNTER_##x], tenant_idx, &ctr2); \
-  s = format (s, "%U%s: %llu packets\n", format_white_space, indent + 2, z,   \
-	      ctr2.packets);                                                  \
-  s = format (s, "%U  %llu bytes\n", format_white_space,                      \
-	      indent + strlen (z) + 2, ctr2.bytes);
+#define _(x, y, z)                                                                                 \
+  vlib_get_combined_counter (&sfdp->tenant_data_ctr[SFDP_TENANT_DATA_COUNTER_##x], tenant_idx,     \
+			     &ctr2);                                                               \
+  s = format (s, "%U%s: %llu packets\n", format_white_space, indent + 2, z, ctr2.packets);         \
+  s = format (s, "%U  %llu bytes\n", format_white_space, (u32) (indent + strlen (z) + 2),          \
+	      ctr2.bytes);
     foreach_sfdp_tenant_data_counter
 #undef _
-      s = format (s, "%U%s\n", format_white_space, indent,
-		  "Configured Timeout:");
+      s = format (s, "%U%s\n", format_white_space, indent, "Configured Timeout:");
 
   sfdp_foreach_timeout (sfdp, timeout)
   {

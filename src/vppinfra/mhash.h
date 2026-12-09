@@ -140,9 +140,9 @@ do {								\
   }));								\
 } while (0)
 
-u8 *format_mhash (u8 *s, va_list *va);
+u8 *format_mhash (u8 *s, va_list *va) __clib_va_args ("mhash_t *, int");
 
-format_function_t format_mhash_key;
+format_function_t format_mhash_key __clib_va_args ("mhash_t *, u32");
 
 /* Main test routine. */
 int test_mhash_main (unformat_input_t *input);

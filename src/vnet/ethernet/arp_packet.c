@@ -78,8 +78,8 @@ format_ethernet_arp_header (u8 * s, va_list * va)
     }
   else
     {
-      uword n2 = a->n_l2_address_bytes;
-      uword n3 = a->n_l3_address_bytes;
+      u32 n2 = a->n_l2_address_bytes;
+      u32 n3 = a->n_l3_address_bytes;
       s = format (s, "\n%U%U/%U -> %U/%U",
 		  format_white_space, indent,
 		  format_hex_bytes, a->data + 0 * n2 + 0 * n3, n2,

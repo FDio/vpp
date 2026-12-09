@@ -595,7 +595,7 @@ CLIB_MARCH_SFX(fn ## _march_constructor) (void)				\
 
 #define CLIB_MARCH_FN_SELECT(fn) (* fn ## _selected)
 
-format_function_t format_cpu_uarch;
-format_function_t format_cpu_model_name;
-format_function_t format_cpu_flags;
-format_function_t format_march_variant;
+format_function_t format_cpu_uarch __clib_va_args ("");
+format_function_t format_cpu_model_name __clib_va_args ("");
+format_function_t format_cpu_flags __clib_va_args ("");
+format_function_t format_march_variant __clib_va_args ("clib_march_variant_type_t");

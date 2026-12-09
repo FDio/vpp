@@ -1997,6 +1997,6 @@ format_tcp_bt_stats (u8 *s, va_list *args)
 
   s = format (s, "delivered %lu lost %lu app-limited %s\n", tc->delivered, tc->lost,
 	      tc->app_limited ? "yes" : "no");
-  s = format (s, "%Usamples active %u", format_white_space, indent, pool_elts (bt->samples));
+  s = format (s, "%Usamples active %lu", format_white_space, indent, pool_elts (bt->samples));
   return s;
 }

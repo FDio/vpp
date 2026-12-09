@@ -557,8 +557,8 @@ format_bfd_pkt (u8 *s, va_list *args)
 	      s = format (s, "    seq num: %u\n",
 			  clib_net_to_host_u32 (sha1->seq_num));
 	      s = format (s, "    key id: %u\n", sha1->key_id);
-	      s = format (s, "    hash: %U", format_hex_bytes, sha1->hash,
-			  sizeof (sha1->hash));
+	      s =
+		format (s, "    hash: %U", format_hex_bytes, sha1->hash, (int) sizeof (sha1->hash));
 	    }
 	}
     }

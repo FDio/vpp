@@ -34,8 +34,8 @@ format_l2_rw_entry (u8 * s, va_list * args)
   l2_rw_entry_t *e = va_arg (*args, l2_rw_entry_t *);
   l2_rw_main_t *rw = &l2_rw_main;
   s = format (s, "%ld -  mask:%U value:%U\n", e - rw->entries, format_hex_bytes, e->mask,
-	      e->rewrite_n_vectors * sizeof (u32x4), format_hex_bytes, e->value,
-	      e->rewrite_n_vectors * sizeof (u32x4));
+	      (int) (e->rewrite_n_vectors * sizeof (u32x4)), format_hex_bytes, e->value,
+	      (int) (e->rewrite_n_vectors * sizeof (u32x4)));
   s =
     format (s, "      hits:%lld skip_bytes:%ld", e->hit_count, e->skip_n_vectors * sizeof (u32x4));
   return s;

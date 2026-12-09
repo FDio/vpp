@@ -312,7 +312,7 @@ ice_start_rx_queue (vlib_main_t *vm, vnet_dev_rx_queue_t *rxq)
 	     "thread %u chained %u context %U",
 	     rxq->port->port_id, rxq->queue_id, q, ctx.base << ICE_QUEUE_BASE_SHIFT, bpi,
 	     rxq->rx_thread_index, iq->maybe_chained, format_hex_bytes, ctx.as_u32,
-	     sizeof (ctx.as_u32));
+	     (int) sizeof (ctx.as_u32));
   ice_reg_write (dev, ICE_QRXFLXP_CNTXT (q), flxp.as_u32);
 
   for (u32 i = 0; i < ARRAY_LEN (ctx.as_u32); i++)
@@ -362,7 +362,7 @@ ice_start_tx_queue (vlib_main_t *vm, vnet_dev_tx_queue_t *txq)
 	     "descs %u VSI %u lport %u PF %u TSO %u context %U",
 	     txq->port->port_id, txq->queue_id, q, ctx.base << ICE_QUEUE_BASE_SHIFT, txq->size,
 	     ip->vsi.num, ip->lport, id->pf_id, ctx.tso_ena, format_hex_bytes, ctx.as_u8,
-	     sizeof (ctx.as_u8));
+	     (int) sizeof (ctx.as_u8));
 
   vnet_dev_rv_t rv = ice_aq_add_txq (vm, txq, &ctx);
   if (rv != VNET_DEV_OK)

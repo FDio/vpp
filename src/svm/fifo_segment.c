@@ -1598,8 +1598,8 @@ format_fifo_segment (u8 * s, va_list * args)
 	    }
 
 	  chunk_size = fs_freelist_index_to_size (i);
-	  s = format (s, "%U%-5u kB: %u/%u\n", format_white_space, indent + 2,
-		      chunk_size >> 10, count, fss->num_chunks[i]);
+	  s = format (s, "%U%-5lu kB: %u/%u\n", format_white_space, indent + 2, chunk_size >> 10,
+		      count, fss->num_chunks[i]);
 
 	  chunk_bytes += count * chunk_size;
 	}
@@ -1627,9 +1627,8 @@ format_fifo_segment (u8 * s, va_list * args)
 	      format_memory_size, chunk_bytes, chunk_bytes,
 	      format_memory_size, est_chunk_bytes, est_chunk_bytes,
 	      format_memory_size, tracked_cached_bytes, tracked_cached_bytes);
-  s = format (s, "%Ufifo active: %u hdr free: %u bytes: %U (%u) \n",
-	      format_white_space, indent + 2, fsh->n_active_fifos, free_fifos,
-	      format_memory_size, fifo_hdr, fifo_hdr);
+  s = format (s, "%Ufifo active: %u hdr free: %u bytes: %U (%lu) \n", format_white_space,
+	      indent + 2, fsh->n_active_fifos, free_fifos, format_memory_size, fifo_hdr, fifo_hdr);
   s = format (s, "%Usegment usage: %.2f%% (%U / %U) virt: %U status: %s\n",
 	      format_white_space, indent + 2, usage, format_memory_size,
 	      in_use, format_memory_size, allocated, format_memory_size, virt,

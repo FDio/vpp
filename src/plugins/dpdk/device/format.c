@@ -256,7 +256,7 @@ if (bitmap & v) {                                            \
 u8 *
 format_dpdk_rx_offload_caps (u8 * s, va_list * args)
 {
-  u64 bitmap = va_arg (*args, u32);
+  u64 bitmap = va_arg (*args, u64);
   u32 indent = format_get_indent (s);
   uword i;
 
@@ -275,7 +275,7 @@ format_dpdk_rx_offload_caps (u8 * s, va_list * args)
 u8 *
 format_dpdk_tx_offload_caps (u8 * s, va_list * args)
 {
-  u64 bitmap = va_arg (*args, u32);
+  u64 bitmap = va_arg (*args, u64);
   u32 indent = format_get_indent (s);
   uword i;
 
@@ -585,13 +585,11 @@ format_dpdk_tx_trace (u8 * s, va_list * va)
   s = format (s, "\n%Ubuffer 0x%x: %U", format_white_space, indent,
 	      t->buffer_index, format_vnet_buffer_no_chain, &t->buffer);
 
-  s = format (s, "\n%U%U",
-	      format_white_space, indent,
-	      format_dpdk_rte_mbuf, &t->mb, &t->data);
+  s = format (s, "\n%U%U", format_white_space, indent, format_dpdk_rte_mbuf, &t->mb,
+	      (ethernet_header_t *) t->data);
 
-  s = format (s, "\n%U%U", format_white_space, indent,
-	      format_ethernet_header_with_length, t->buffer.pre_data,
-	      sizeof (t->buffer.pre_data));
+  s = format (s, "\n%U%U", format_white_space, indent, format_ethernet_header_with_length,
+	      t->buffer.pre_data, (u32) sizeof (t->buffer.pre_data));
 
   return s;
 }
@@ -614,18 +612,16 @@ format_dpdk_rx_trace (u8 * s, va_list * va)
   s = format (s, "\n%Ubuffer 0x%x: %U", format_white_space, indent,
 	      t->buffer_index, format_vnet_buffer_no_chain, &t->buffer);
 
-  s = format (s, "\n%U%U",
-	      format_white_space, indent,
-	      format_dpdk_rte_mbuf, &t->mb, &t->data);
+  s = format (s, "\n%U%U", format_white_space, indent, format_dpdk_rte_mbuf, &t->mb,
+	      (ethernet_header_t *) t->data);
 
   if (vm->trace_main.verbose)
     {
       s = format (s, "\n%UPacket Dump%s", format_white_space, indent + 2,
 		  t->mb.data_len > sizeof (t->data) ? " (truncated)" : "");
-      s = format (s, "\n%U%U", format_white_space, indent + 4,
-		  format_hexdump, &t->data,
-		  t->mb.data_len >
-		  sizeof (t->data) ? sizeof (t->data) : t->mb.data_len);
+      s =
+	format (s, "\n%U%U", format_white_space, indent + 4, format_hexdump, &t->data,
+		t->mb.data_len > (u32) sizeof (t->data) ? (u32) sizeof (t->data) : t->mb.data_len);
     }
   f = node->format_buffer;
   if (!f)
@@ -673,11 +669,11 @@ format_dpdk_pkt_offload_flags (u8 * s, va_list * va)
 
   s = format (s, "Packet Offload Flags");
 
-#define _(F, S)                                                               \
-  if ((*ol_flags & RTE_MBUF_F_##F) == RTE_MBUF_F_##F)                         \
-    {                                                                         \
-      s = format (s, "\n%U%s (0x%04x) %s", format_white_space, indent,        \
-		  "PKT_" #F, RTE_MBUF_F_##F, S);                              \
+#define _(F, S)                                                                                    \
+  if ((*ol_flags & RTE_MBUF_F_##F) == RTE_MBUF_F_##F)                                              \
+    {                                                                                              \
+      s = format (s, "\n%U%s (0x%04lx) %s", format_white_space, indent, "PKT_" #F, RTE_MBUF_F_##F, \
+		  S);                                                                              \
     }
 
   foreach_dpdk_pkt_offload_flag
@@ -740,19 +736,17 @@ format_dpdk_rte_mbuf (u8 * s, va_list * va)
   ethernet_header_t *eth_hdr = va_arg (*va, ethernet_header_t *);
   u32 indent = format_get_indent (s) + 2;
 
-  s = format (
-    s,
-    "PKT MBUF: port %d, nb_segs %d, pkt_len %d"
-    "\n%Ubuf_len %d, data_len %d, ol_flags 0x%lx, data_off %d, phys_addr 0x%x"
-    "\n%Upacket_type 0x%x l2_len %u l3_len %u outer_l2_len %u outer_l3_len %u "
-    "%U"
-    "\n%Urss 0x%x fdir.hi 0x%x fdir.lo 0x%x",
-    mb->port, mb->nb_segs, mb->pkt_len, format_white_space, indent,
-    mb->buf_len, mb->data_len, mb->ol_flags, mb->data_off, mb->buf_iova,
-    format_white_space, indent, mb->packet_type, mb->l2_len, mb->l3_len,
-    mb->outer_l2_len, mb->outer_l3_len, format_dpdk_rte_mbuf_tso, mb,
-    format_white_space, indent, mb->hash.rss, mb->hash.fdir.hi,
-    mb->hash.fdir.lo);
+  s = format (s,
+	      "PKT MBUF: port %d, nb_segs %d, pkt_len %d"
+	      "\n%Ubuf_len %d, data_len %d, ol_flags 0x%lx, data_off %d, phys_addr 0x%lx"
+	      "\n%Upacket_type 0x%x l2_len %u l3_len %u outer_l2_len %u outer_l3_len %u "
+	      "%U"
+	      "\n%Urss 0x%x fdir.hi 0x%x fdir.lo 0x%x",
+	      mb->port, mb->nb_segs, mb->pkt_len, format_white_space, indent, mb->buf_len,
+	      mb->data_len, mb->ol_flags, mb->data_off, mb->buf_iova, format_white_space, indent,
+	      mb->packet_type, mb->l2_len, mb->l3_len, mb->outer_l2_len, mb->outer_l3_len,
+	      format_dpdk_rte_mbuf_tso, mb, format_white_space, indent, mb->hash.rss,
+	      mb->hash.fdir.hi, mb->hash.fdir.lo);
 
   if (mb->ol_flags)
     s = format (s, "\n%U%U", format_white_space, indent,

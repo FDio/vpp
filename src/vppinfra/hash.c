@@ -697,7 +697,7 @@ vec_key_format_pair (u8 * s, va_list * args)
       }
 
     default:
-      s = format (s, "0x%U", format_hex_bytes, u, vec_len (u) * h->user);
+      s = format (s, "0x%U", format_hex_bytes, u, (int) (vec_len (u) * h->user));
       break;
     }
 
@@ -749,9 +749,7 @@ string_key_format_pair (u8 * s, va_list * args)
   s = format (s, "%s", u);
 
   if (hash_value_bytes (h) > 0)
-    s =
-      format (s, " -> 0x%8U", format_hex_bytes, &p->value[0],
-	      hash_value_bytes (h));
+    s = format (s, " -> 0x%8U", format_hex_bytes, &p->value[0], (int) hash_value_bytes (h));
 
   return s;
 }
@@ -766,9 +764,7 @@ hash_format_pair_default (u8 * s, va_list * args)
 
   s = format (s, "0x%08wx", p->key);
   if (hash_value_bytes (h) > 0)
-    s =
-      format (s, " -> 0x%8U", format_hex_bytes, &p->value[0],
-	      hash_value_bytes (h));
+    s = format (s, " -> 0x%8U", format_hex_bytes, &p->value[0], (int) hash_value_bytes (h));
   return s;
 }
 

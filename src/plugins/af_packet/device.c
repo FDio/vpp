@@ -283,9 +283,8 @@ format_af_packet_tx_trace (u8 *s, va_list *va)
   s = format (s, "\n%Ubuffer 0x%x:\n%U%U", format_white_space, indent + 2,
 	      t->buffer_index, format_white_space, indent + 4,
 	      format_vnet_buffer_no_chain, &t->buffer);
-  s = format (s, "\n%U%U", format_white_space, indent + 2,
-	      format_ethernet_header_with_length, t->buffer.pre_data,
-	      sizeof (t->buffer.pre_data));
+  s = format (s, "\n%U%U", format_white_space, indent + 2, format_ethernet_header_with_length,
+	      t->buffer.pre_data, (u32) sizeof (t->buffer.pre_data));
   return s;
 }
 

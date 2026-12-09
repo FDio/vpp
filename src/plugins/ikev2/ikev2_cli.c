@@ -36,8 +36,7 @@ format_ikev2_id_type_and_data (u8 * s, va_list * args)
       s = format (s, "%v", id->data);
       break;
     default:
-      s = format (s, "0x%U", format_hex_bytes, &id->data,
-		  (uword) (vec_len (id->data)));
+      s = format (s, "0x%U", format_hex_bytes, &id->data, (int) (vec_len (id->data)));
       break;
     }
 
@@ -212,8 +211,8 @@ format_ikev2_sa (u8 * s, va_list * va)
 
   vec_foreach (child, sa->childs)
   {
-    s = format (s, "%U%U", format_white_space, indent + 2,
-		format_ikev2_child_sa, child, child - sa->childs);
+    s = format (s, "%U%U", format_white_space, indent + 2, format_ikev2_child_sa, child,
+		(u32) (child - sa->childs));
   }
 
   s = format (s, "Stats:\n");

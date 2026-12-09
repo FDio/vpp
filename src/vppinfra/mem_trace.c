@@ -235,7 +235,8 @@ format_clib_mem_trace (u8 *s, va_list *va)
 	    s = format (s, "%=10s%=10s %=10s Traceback\n", "Bytes", "Count", "Sample");
 	  s = format (s, "%10Lu%10Lu %p", (unsigned long long) t->n_bytes,
 		      (unsigned long long) t->n_allocations, t->offset);
-	  s = format (s, "\n         %U", format_backtrace, t->callers, ARRAY_LEN (t->callers));
+	  s =
+	    format (s, "\n         %U", format_backtrace, t->callers, (int) ARRAY_LEN (t->callers));
 	}
 
       s = format (s, "%Lu total traced objects\n", (unsigned long long) total_objects_traced);

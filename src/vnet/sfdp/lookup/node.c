@@ -882,16 +882,15 @@ format_sfdp_lookup_trace (u8 *s, va_list *args)
 		t->sw_if_index, t->next_index, t->hash, t->flow_id, t->flow_id >> 1,
 		t->flow_id & 0x1 ? "reverse" : "forward", format_hex_bytes_no_wrap,
 		t->is_ip6 ? (u8 *) &t->k6 : (u8 *) &t->k4,
-		t->is_ip6 ? sizeof (t->k6) : sizeof (t->k4));
+		t->is_ip6 ? (int) sizeof (t->k6) : (int) sizeof (t->k4));
   else
-    s = format (s,
-		"sfdp-lookup: sw_if_index %d, slow-path (%U) "
-		"slow-path node %U key 0x%U",
-		t->sw_if_index, format_sfdp_sp_node, t->sp_index,
-		format_vlib_node_name, vm, t->sp_node_index,
-		format_hex_bytes_no_wrap,
-		t->is_ip6 ? (u8 *) &t->k6 : (u8 *) &t->k4,
-		t->is_ip6 ? sizeof (t->k6) : sizeof (t->k4));
+    s =
+      format (s,
+	      "sfdp-lookup: sw_if_index %d, slow-path (%U) "
+	      "slow-path node %U key 0x%U",
+	      t->sw_if_index, format_sfdp_sp_node, t->sp_index, format_vlib_node_name, vm,
+	      t->sp_node_index, format_hex_bytes_no_wrap, t->is_ip6 ? (u8 *) &t->k6 : (u8 *) &t->k4,
+	      t->is_ip6 ? (int) sizeof (t->k6) : (int) sizeof (t->k4));
   return s;
 }
 

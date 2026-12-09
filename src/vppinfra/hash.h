@@ -641,7 +641,8 @@ extern uword mem_key_equal (hash_t * h, uword key1, uword key2);
 
 extern uword vec_key_sum (hash_t * h, uword key);
 extern uword vec_key_equal (hash_t * h, uword key1, uword key2);
-extern u8 *vec_key_format_pair (u8 * s, va_list * args);
+extern u8 *vec_key_format_pair (u8 *s, va_list *args)
+  __clib_va_args ("void *, void *, hash_pair_t *");
 
 #define hash_create_vec(elts,key_bytes,value_bytes)	\
   hash_create2((elts),(key_bytes),(value_bytes),\
@@ -649,7 +650,8 @@ extern u8 *vec_key_format_pair (u8 * s, va_list * args);
 
 extern uword string_key_sum (hash_t * h, uword key);
 extern uword string_key_equal (hash_t * h, uword key1, uword key2);
-extern u8 *string_key_format_pair (u8 * s, va_list * args);
+extern u8 *string_key_format_pair (u8 *s, va_list *args)
+  __clib_va_args ("void *, void *, hash_pair_t *");
 
 /*
  * Note: if you plan to put a hash into shared memory,
@@ -689,12 +691,12 @@ extern u8 *string_key_format_pair (u8 * s, va_list * args);
                (hash_key_equal_function_t *) KEY_FUNC_POINTER_U32,	\
                0,0)
 
-u8 *format_hash (u8 * s, va_list * va);
+u8 *format_hash (u8 *s, va_list *va) __clib_va_args ("void *, int");
 
 /* Looks up input in hash table indexed by either vec string or
    c string (null terminated). */
-unformat_function_t unformat_hash_vec_string;
-unformat_function_t unformat_hash_string;
+unformat_function_t unformat_hash_vec_string __clib_va_args ("uword *, int *");
+unformat_function_t unformat_hash_string __clib_va_args ("uword *, int *");
 
 /* Main test routine. */
 int test_hash_main (unformat_input_t * input);

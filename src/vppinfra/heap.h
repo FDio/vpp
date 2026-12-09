@@ -282,7 +282,7 @@ extern void heap_dealloc (void *v, uword handle);
 extern void heap_validate (void *v);
 
 /* Format heap internal data structures as string. */
-extern u8 *format_heap (u8 * s, va_list * va);
+extern u8 *format_heap (u8 *s, va_list *va) __clib_va_args ("void *, uword");
 
 void *_heap_free (void *v);
 

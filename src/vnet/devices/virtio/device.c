@@ -101,10 +101,8 @@ format_virtio_tx_trace (u8 * s, va_list * va)
   s =
     format (s, "%U%U\n", format_white_space, indent,
 	    format_generic_header_offset, &t->gho);
-  s =
-    format (s, "%U%U", format_white_space, indent,
-	    format_ethernet_header_with_length, t->buffer.pre_data,
-	    sizeof (t->buffer.pre_data));
+  s = format (s, "%U%U", format_white_space, indent, format_ethernet_header_with_length,
+	      t->buffer.pre_data, (u32) sizeof (t->buffer.pre_data));
   return s;
 }
 

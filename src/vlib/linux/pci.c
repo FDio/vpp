@@ -407,8 +407,7 @@ vlib_pci_get_device_root_bus (vlib_pci_addr_t *addr, vlib_pci_addr_t *root_bus)
   vec_free (link_path);
   if (!unformat (&input, SYSFS_DEVICES_PCI "%x:%x/%s", &domain, &bus, &link_path))
     {
-      err = clib_error_return (0, "unknown input '%U'", format_unformat_error,
-			       input);
+      err = clib_error_return (0, "unknown input '%U'", format_unformat_error, &input);
       goto done;
     }
 

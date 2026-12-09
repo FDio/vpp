@@ -104,7 +104,7 @@ void clib_maplog_update_header (clib_maplog_main_t * mm);
 void clib_maplog_close (clib_maplog_main_t * mm);
 int clib_maplog_process (char *file_basename, void *fp_arg);
 
-format_function_t format_maplog_header;
+format_function_t format_maplog_header __clib_va_args ("clib_maplog_header_t *, int");
 
 u8 *_clib_maplog_get_entry_slowpath (clib_maplog_main_t * mm,
 				     u64 my_record_index);

@@ -318,12 +318,12 @@ format_lldp_port_id (u8 * s, va_list * va)
     case LLDP_PORT_ID_SUBTYPE_NAME (intf_name):
       if (detail)
 	{
-	  s = format (s, "%U(%s)", format_ascii_bytes, id, len,
+	  s = format (s, "%U(%s)", format_ascii_bytes, id, (uword) len,
 		      lldp_port_id_subtype_str (subtype));
 	}
       else
 	{
-	  s = format (s, "%U", format_ascii_bytes, id, len);
+	  s = format (s, "%U", format_ascii_bytes, id, (uword) len);
 	}
       break;
     case LLDP_PORT_ID_SUBTYPE_NAME (mac_addr):
@@ -393,12 +393,12 @@ format_lldp_chassis_id (u8 * s, va_list * va)
     case LLDP_CHASS_ID_SUBTYPE_NAME (intf_name):
       if (detail)
 	{
-	  s = format (s, "%U(%s)", format_ascii_bytes, id, len,
+	  s = format (s, "%U(%s)", format_ascii_bytes, id, (uword) len,
 		      lldp_chassis_id_subtype_str (subtype));
 	}
       else
 	{
-	  s = format (s, "%U", format_ascii_bytes, id, len);
+	  s = format (s, "%U", format_ascii_bytes, id, (uword) len);
 	}
       break;
     case LLDP_CHASS_ID_SUBTYPE_NAME (mac_addr):
@@ -483,7 +483,7 @@ format_lldp_tlv (u8 * s, va_list * va)
     case LLDP_TLV_NAME (sys_name):
       /* fallthrough */
     case LLDP_TLV_NAME (sys_desc):
-      s = format (s, "%U", format_ascii_bytes, tlv->v, l);
+      s = format (s, "%U", format_ascii_bytes, tlv->v, (uword) l);
       break;
     default:
       s = format (s, "%U", format_hex_bytes, tlv->v, l);
@@ -514,8 +514,8 @@ format_lldp_intfs_detail (u8 * s, vlib_main_t * vm, const lldp_main_t * lm)
   s = format (s, "LLDP configuration:\n");
   if (lm->sys_name)
     {
-      s = format (s, "Configured system name: %U\n", format_ascii_bytes,
-		  lm->sys_name, vec_len (lm->sys_name));
+      s = format (s, "Configured system name: %U\n", format_ascii_bytes, lm->sys_name,
+		  (uword) vec_len (lm->sys_name));
     }
 
   s = format (s, "Configured tx-hold: %d\n", (int) lm->msg_tx_hold);
@@ -550,7 +550,7 @@ format_lldp_intfs_detail (u8 * s, vlib_main_t * vm, const lldp_main_t * lm)
 	if (n->mgmt_oid)
 	{
 	  s = format (s, "Local Management address OID: %U\n", format_ascii_bytes, n->mgmt_oid,
-		      vec_len (n->mgmt_oid));
+		      (uword) vec_len (n->mgmt_oid));
 	}
 
 	/* Interface shutdown */

@@ -130,7 +130,7 @@ u32 *timing_wheel_advance (timing_wheel_t * w, u64 advance_cpu_time,
 u64 timing_wheel_next_expiring_elt_time (timing_wheel_t * w);
 
 /* Format a timing wheel. */
-format_function_t format_timing_wheel;
+format_function_t format_timing_wheel __clib_va_args ("timing_wheel_t *, int");
 
 /* Testing function to validate wheel. */
 void timing_wheel_validate (timing_wheel_t * w);

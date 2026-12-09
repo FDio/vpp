@@ -244,7 +244,7 @@ typedef struct
 
 /* 1 if the whole of the len bytes at p match the unformat format, for
  * parse functions of types */
-int clib_config_unformat (u8 *p, uword len, char *fmt, ...);
+int clib_config_unformat (u8 *p, uword len, char *fmt, ...) __clib_unformat_fn (3);
 
 /* unsigned integer of the size of the member, decimal or 0x hex */
 extern const clib_config_type_t clib_config_type_uint;
@@ -284,9 +284,9 @@ void clib_config_free (const clib_config_field_t *fields, void *dst);
 
 /* args: const clib_config_field_t *fields, void *src; writes the values of
  * the struct as a YAML mapping */
-format_function_t format_clib_config;
+format_function_t format_clib_config __clib_va_args ("const clib_config_field_t *, void *");
 /* as format_clib_config, the values which are the default are not written */
-format_function_t format_clib_config_changed;
+format_function_t format_clib_config_changed __clib_va_args ("const clib_config_field_t *, void *");
 
 /* 1 if format_clib_config writes any key of src, i.e. a key is given or
    has a default, with changed 1 if format_clib_config_changed writes any */
@@ -295,7 +295,7 @@ int clib_config_is_set (const clib_config_field_t *fields, void *src, int change
  * 0, as the data gives it, otherwise the shared object which contains addr,
  * e.g. vlib of libvlib.so, or bfd of bfd_plugin.so. args: const void *addr,
  * const char *name */
-format_function_t format_clib_config_module;
+format_function_t format_clib_config_module __clib_va_args ("const void *, const char *");
 
 /* 1 if the data at addr, with the name of its module, is in the module */
 int clib_config_module_is (const void *addr, const char *name, const char *module);

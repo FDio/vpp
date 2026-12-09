@@ -661,7 +661,7 @@ format_classify_entry (u8 *s, va_list *args)
 	      e->action, e->metadata);
 
   s = format (s, "        k: %U\n", format_hex_bytes, e->key,
-	      t->match_n_vectors * sizeof (u32x4));
+	      (int) (t->match_n_vectors * sizeof (u32x4)));
 
   if (vnet_classify_entry_is_busy (e))
     s = format (s, "        hits %lld, last_heard %.2f\n",
@@ -2224,7 +2224,7 @@ format_vnet_classify_table (u8 *s, va_list *args)
 	      t->nbuckets, t->skip_n_vectors, t->match_n_vectors,
 	      t->current_data_flag, t->current_data_offset);
   s = format (s, "\n  mask %U", format_hex_bytes, t->mask,
-	      t->match_n_vectors * sizeof (u32x4));
+	      (int) (t->match_n_vectors * sizeof (u32x4)));
   s = format (s, "\n  linear-search buckets %d\n", t->linear_buckets);
 
   if (verbose == 0)

@@ -165,8 +165,8 @@ unix_signal_handler (int signum, siginfo_t * si, ucontext_t * uc)
   if (color)
     syslog_msg = format (syslog_msg, ANSI_FG_BR_RED);
 
-  syslog_msg = format (syslog_msg, "received signal %U, PC %U",
-		       format_signal, signum, format_ucontext_pc, uc);
+  syslog_msg = format (syslog_msg, "received signal %U, PC %U", format_signal, (uword) signum,
+		       format_ucontext_pc, uc);
 
   if (signum == SIGSEGV || signum == SIGBUS)
     syslog_msg = format (syslog_msg, ", faulting address %p", si->si_addr);
@@ -506,9 +506,8 @@ unix_config (vlib_main_t * vm, unformat_input_t * input)
 	  else
 	    {
 	      u8 *lv = 0;
-	      lv = format (0, "%U: ***** Start: PID %d *****\n",
-			   format_timeval, NULL /* current bat-format */,
-			   0 /* current bat-time */, getpid ());
+	      lv = format (0, "%U: ***** Start: PID %d *****\n", format_timeval,
+			   NULL /* current bat-format */, NULL /* current bat-time */, getpid ());
 	      {
 		int rv __attribute__ ((unused)) =
 		  write (um->log_fd, lv, vec_len (lv));
@@ -759,7 +758,7 @@ unix_cli_config_apply (vlib_main_t *vm, void *data)
 	{
 	  u8 *lv = 0;
 	  lv = format (0, "%U: ***** Start: PID %d *****\n", format_timeval,
-		       NULL /* current bat-format */, 0 /* current bat-time */, getpid ());
+		       NULL /* current bat-format */, NULL /* current bat-time */, getpid ());
 	  {
 	    int rv __attribute__ ((unused)) = write (um->log_fd, lv, vec_len (lv));
 	  }

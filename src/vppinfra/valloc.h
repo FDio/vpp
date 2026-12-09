@@ -44,7 +44,7 @@ void
 clib_valloc_add_chunk (clib_valloc_main_t * vam,
 		       clib_valloc_chunk_t * template);
 
-format_function_t format_valloc;
+format_function_t format_valloc __clib_va_args ("clib_valloc_main_t *, int");
 
 uword clib_valloc_free (clib_valloc_main_t * vam, uword baseva);
 uword clib_valloc_alloc (clib_valloc_main_t * vam, uword size,

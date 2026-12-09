@@ -80,15 +80,14 @@ format_pg_output_trace (u8 * s, va_list * va)
 	      t->buffer_index, format_vnet_buffer_no_chain, &t->buffer);
 
   if (t->mode == PG_MODE_IP4)
-    s = format (s, "\n%U%U", format_white_space, indent, format_ip4_header,
-		t->buffer.pre_data, sizeof (t->buffer.pre_data));
+    s = format (s, "\n%U%U", format_white_space, indent, format_ip4_header, t->buffer.pre_data,
+		(u32) sizeof (t->buffer.pre_data));
   else if (t->mode == PG_MODE_IP6)
-    s = format (s, "\n%U%U", format_white_space, indent, format_ip6_header,
-		t->buffer.pre_data, sizeof (t->buffer.pre_data));
+    s = format (s, "\n%U%U", format_white_space, indent, format_ip6_header, t->buffer.pre_data,
+		(u32) sizeof (t->buffer.pre_data));
   else
-    s = format (s, "\n%U%U", format_white_space, indent,
-		format_ethernet_header_with_length, t->buffer.pre_data,
-		sizeof (t->buffer.pre_data));
+    s = format (s, "\n%U%U", format_white_space, indent, format_ethernet_header_with_length,
+		t->buffer.pre_data, (u32) sizeof (t->buffer.pre_data));
 
   return s;
 }

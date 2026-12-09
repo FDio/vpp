@@ -1422,9 +1422,8 @@ format_pg_input_trace (u8 * s, va_list * va)
     s = format (s, "%U", n->format_buffer,
 		t->buffer.pre_data, sizeof (t->buffer.pre_data));
   else
-    s = format (s, "%U",
-		format_hex_bytes, t->buffer.pre_data,
-		ARRAY_LEN (t->buffer.pre_data));
+    s =
+      format (s, "%U", format_hex_bytes, t->buffer.pre_data, (int) ARRAY_LEN (t->buffer.pre_data));
   return s;
 }
 

@@ -195,19 +195,15 @@ format_memif_queue (u8 * s, va_list * args)
   uword i = va_arg (*args, uword);
   u32 indent = format_get_indent (s);
 
-  s = format (s, "%U%s ring %u:\n",
-	      format_white_space, indent,
-	      (mq->type == MEMIF_RING_S2M) ?
-	      "slave-to-master" : "master-to-slave", i);
+  s = format (s, "%U%s ring %lu:\n", format_white_space, indent,
+	      (mq->type == MEMIF_RING_S2M) ? "slave-to-master" : "master-to-slave", i);
   s = format (s, "%Uregion %u offset %u ring-size %u int-fd %d\n",
 	      format_white_space, indent + 4,
 	      mq->region, mq->offset, (1 << mq->log2_ring_size), mq->int_fd);
 
   if (mq->ring)
-    s = format (s, "%Uhead %u tail %u flags 0x%04x interrupts %u\n",
-		format_white_space, indent + 4,
-		mq->ring->head, mq->ring->tail, mq->ring->flags,
-		mq->int_count);
+    s = format (s, "%Uhead %u tail %u flags 0x%04x interrupts %lu\n", format_white_space,
+		indent + 4, mq->ring->head, mq->ring->tail, mq->ring->flags, mq->int_count);
 
   return s;
 }

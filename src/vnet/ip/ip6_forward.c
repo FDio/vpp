@@ -919,9 +919,8 @@ format_ip6_forward_next_trace (u8 * s, va_list * args)
 
   s = format (s, "%Ufib:%d adj:%d flow:0x%08x", format_white_space, indent,
 	      t->fib_index, t->adj_index, t->flow_hash);
-  s = format (s, "\n%U%U",
-	      format_white_space, indent,
-	      format_ip6_header, t->packet_data, sizeof (t->packet_data));
+  s = format (s, "\n%U%U", format_white_space, indent, format_ip6_header, t->packet_data,
+	      (u32) sizeof (t->packet_data));
   return s;
 }
 #endif
@@ -936,9 +935,8 @@ format_ip6_lookup_trace (u8 * s, va_list * args)
 
   s = format (s, "fib %d dpo-idx %d flow hash: 0x%08x",
 	      t->fib_index, t->adj_index, t->flow_hash);
-  s = format (s, "\n%U%U",
-	      format_white_space, indent,
-	      format_ip6_header, t->packet_data, sizeof (t->packet_data));
+  s = format (s, "\n%U%U", format_white_space, indent, format_ip6_header, t->packet_data,
+	      (u32) sizeof (t->packet_data));
   return s;
 }
 
@@ -954,10 +952,8 @@ format_ip6_rewrite_trace (u8 * s, va_list * args)
   s = format (s, "tx_sw_if_index %d adj-idx %d : %U flow hash: 0x%08x",
 	      t->fib_index, t->adj_index, format_ip_adjacency,
 	      t->adj_index, FORMAT_IP_ADJACENCY_NONE, t->flow_hash);
-  s = format (s, "\n%U%U",
-	      format_white_space, indent,
-	      format_ip_adjacency_packet_data,
-	      t->packet_data, sizeof (t->packet_data));
+  s = format (s, "\n%U%U", format_white_space, indent, format_ip_adjacency_packet_data,
+	      t->packet_data, (u32) sizeof (t->packet_data));
   return s;
 }
 

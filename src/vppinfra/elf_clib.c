@@ -345,7 +345,7 @@ format_clib_elf_symbol (u8 *s, va_list *args)
 
   if (!sym)
     /* Just print table headings. */
-    return format (s, "%U", format_elf_symbol, 0, 0, 0);
+    return format (s, "%U", format_elf_symbol, NULL, NULL, NULL);
 
   else
     {

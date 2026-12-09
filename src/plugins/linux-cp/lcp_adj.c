@@ -159,9 +159,9 @@ format_lcp_adj_kvp (u8 *s, va_list *args)
   CLIB_UNUSED (int verbose) = va_arg (*args, int);
   lcp_adj_kv_t *akv = (lcp_adj_kv_t *) kv;
 
-  s = format (s, "  %U:%U\n    %U", format_vnet_sw_if_index_name,
-	      vnet_get_main (), akv->k.sw_if_index, format_hex_bytes,
-	      akv->k.rewrite, 18, format_adj_nbr, akv->v, 4);
+  s = format (s, "  %U:%U\n    %U", format_vnet_sw_if_index_name, vnet_get_main (),
+	      akv->k.sw_if_index, format_hex_bytes, akv->k.rewrite, 18, format_adj_nbr,
+	      (index_t) akv->v, 4);
 
   return (s);
 }

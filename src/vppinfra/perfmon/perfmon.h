@@ -89,7 +89,7 @@ void clib_perfmon_warmup (clib_perfmon_ctx_t *ctx);
 void clib_perfmon_clear (clib_perfmon_ctx_t *ctx);
 u64 *clib_perfmon_capture (clib_perfmon_ctx_t *ctx, u32 n_ops, char *fmt, ...) __clib_format_fn (3);
 void clib_perfmon_capture_group (clib_perfmon_ctx_t *ctx, char *fmt, ...) __clib_format_fn (2);
-format_function_t format_perfmon_bundle;
+format_function_t format_perfmon_bundle __clib_va_args ("clib_perfmon_ctx_t *");
 
 #ifdef __linux__
 static_always_inline void

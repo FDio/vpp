@@ -71,8 +71,8 @@ vnet_dev_config_one_interface (vlib_main_t *vm, unformat_input_t *input,
     {
       u32 n;
 
-      if (unformat (input, "name %U", unformat_c_string_array,
-		    args->intf.intf_name, sizeof (args->intf.intf_name)))
+      if (unformat (input, "name %U", unformat_c_string_array, args->intf.intf_name,
+		    (u32) sizeof (args->intf.intf_name)))
 	;
       else if (unformat (input, "num-rx-queues %u", &n))
 	args->intf.num_rx_queues = n;
@@ -192,8 +192,8 @@ vnet_dev_config_one_device (vlib_main_t *vm, unformat_input_t *input,
       unformat_input_t sub_input;
       u32 n;
 
-      if (unformat (input, "driver %U", unformat_c_string_array,
-		    args.driver_name, sizeof (args.driver_name)))
+      if (unformat (input, "driver %U", unformat_c_string_array, args.driver_name,
+		    (u32) sizeof (args.driver_name)))
 	;
       else if (unformat (input, "flags %U", unformat_vnet_dev_flags,
 			 &args.flags))
@@ -280,23 +280,21 @@ dev_config_process_node_fn (vlib_main_t *vm, vlib_node_runtime_t *rt,
       unformat_input_t sub_input;
       vnet_dev_device_id_t device_id;
       if (unformat (&input, "dev %U %U", unformat_c_string_array, device_id,
-		    sizeof (device_id), unformat_vlib_cli_sub_input,
-		    &sub_input))
+		    (u32) sizeof (device_id), unformat_vlib_cli_sub_input, &sub_input))
 	{
 	  err = vnet_dev_config_one_device (vm, &sub_input, device_id);
 	  unformat_free (&sub_input);
 	}
       else if (unformat (&input, "dev %U", unformat_c_string_array, device_id,
-			 sizeof (device_id)))
+			 (u32) sizeof (device_id)))
 	{
 	  unformat_input_t no_input = {};
 	  unformat_init_vector (&no_input, 0);
 	  err = vnet_dev_config_one_device (vm, &no_input, device_id);
 	  unformat_free (&no_input);
 	}
-      else if (unformat (&input, "driver %U %U", unformat_c_string_array,
-			 driver_name, sizeof (driver_name),
-			 unformat_vlib_cli_sub_input, &sub_input))
+      else if (unformat (&input, "driver %U %U", unformat_c_string_array, driver_name,
+			 (u32) sizeof (driver_name), unformat_vlib_cli_sub_input, &sub_input))
 	{
 	  err = vnet_dev_config_driver_args (vm, &sub_input, driver_name);
 	  unformat_free (&sub_input);

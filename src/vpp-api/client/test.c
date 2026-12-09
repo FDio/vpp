@@ -159,8 +159,7 @@ test_stats (void)
   vec_free(dir);
 
   (void) clib_mem_trace_enable_disable (0);
-  u8 *leak_report = format (0, "%U", format_clib_mem_heap, 0,
-                            1 /* verbose, i.e. print leaks */ );
+  u8 *leak_report = format (0, "%U", format_clib_mem_heap, NULL, 1 /* verbose, i.e. print leaks */);
   printf("%s", leak_report);
   vec_free (leak_report);
   clib_mem_trace (0);

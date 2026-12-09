@@ -485,9 +485,9 @@ void elog_merge (elog_main_t * dst, u8 * dst_tag,
 		 elog_main_t * src, u8 * src_tag, f64 align_tweak);
 
 /* 2 arguments elog_main_t and elog_event_t to format event or track name. */
-u8 *format_elog_event (u8 * s, va_list * va);
-u8 *format_elog_track_name (u8 * s, va_list * va);
-u8 *format_elog_track (u8 * s, va_list * args);
+u8 *format_elog_event (u8 *s, va_list *va) __clib_va_args ("elog_main_t *, elog_event_t *");
+u8 *format_elog_track_name (u8 *s, va_list *va) __clib_va_args ("elog_main_t *, elog_event_t *");
+u8 *format_elog_track (u8 *s, va_list *args) __clib_va_args ("elog_main_t *, f64, int");
 
 void serialize_elog_main (serialize_main_t * m, va_list * va);
 void unserialize_elog_main (serialize_main_t * m, va_list * va);

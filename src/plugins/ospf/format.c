@@ -301,7 +301,7 @@ format_ospf_opaque_lsa (u8 *s, va_list *args)
 
   if (ospf_lsa_is_grace (h))
     return format (s, "%U", format_ospf_grace_lsa, h, len);
-  return format (s, "%U", format_hex_bytes, (u8 *) (h + 1), len - sizeof (*h));
+  return format (s, "%U", format_hex_bytes, (u8 *) (h + 1), (int) (len - sizeof (*h)));
 }
 
 u8 *
@@ -354,7 +354,7 @@ format_ospf_lsa_body (u8 *s, va_list *args)
     case OSPF_LSA_OPAQUE_AS:
       return format (s, "%U", format_ospf_opaque_lsa, h, len);
     default:
-      return format (s, "%U", format_hex_bytes, (u8 *) (h + 1), len - sizeof (*h));
+      return format (s, "%U", format_hex_bytes, (u8 *) (h + 1), (int) (len - sizeof (*h)));
     }
 }
 

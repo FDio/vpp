@@ -41,7 +41,7 @@ typedef struct
 
 } clib_time_t;
 
-format_function_t format_clib_time;
+format_function_t format_clib_time __clib_va_args ("clib_time_t *, int");
 
 /* Return CPU time stamp as 64bit number. */
 #if defined(__x86_64__) || defined(i386)

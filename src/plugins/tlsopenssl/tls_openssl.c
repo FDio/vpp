@@ -321,7 +321,7 @@ format_openssl_alpn_proto (u8 *s, va_list *va)
 {
   const unsigned char *proto = va_arg (*va, const unsigned char *);
   unsigned int proto_len = va_arg (*va, unsigned int);
-  return format (s, "%U", format_ascii_bytes, proto, proto_len);
+  return format (s, "%U", format_ascii_bytes, proto, (uword) proto_len);
 }
 
 void

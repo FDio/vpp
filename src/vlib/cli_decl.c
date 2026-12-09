@@ -203,7 +203,7 @@ cli_dispatch (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *c)
 	{
 	  u8 *path = format (0, "%s %v%c", cmd->path, ctx.help_words, 0);
 
-	  vlib_cli_output (vm, "%U", format_cli_help, path, 0, ctx.help_text, ctx.help_args);
+	  vlib_cli_output (vm, "%U", format_cli_help, path, NULL, ctx.help_text, ctx.help_args);
 	  vec_free (path);
 	}
       else

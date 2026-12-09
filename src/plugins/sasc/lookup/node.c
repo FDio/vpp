@@ -272,7 +272,7 @@ format_sasc_lookup_trace(u8 *s, va_list *args) {
         else
             s = format(s, "missed session:");
     }
-    s = format(s, "\n%Urx ifindex %d, hash 0x%x flow-id %u", format_white_space, indent, t->sw_if_index, t->hash,
+    s = format(s, "\n%Urx ifindex %d, hash 0x%lx flow-id %u", format_white_space, indent, t->sw_if_index, t->hash,
                t->flow_id);
     s = format(s, "\n%Uerror: %u", format_white_space, indent, t->error);
     return s;

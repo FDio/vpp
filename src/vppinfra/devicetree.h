@@ -55,8 +55,7 @@ clib_dt_node_t *clib_dt_dereference_node (clib_dt_node_t *, char *);
 clib_error_t *clib_dt_read_from_sysfs (clib_dt_main_t *dm);
 #endif
 
-format_function_t format_clib_dt_desc;
-format_function_t format_clib_dt_property_data;
+format_function_t format_clib_dt_property_data __clib_va_args ("clib_dt_property_t *");
 
 static_always_inline int
 clib_dt_property_is_u32 (clib_dt_property_t *p)

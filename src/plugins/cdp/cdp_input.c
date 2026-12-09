@@ -58,8 +58,7 @@ format_generic_tlv (u8 * s, va_list * va)
   cdp_tlv_t *t = va_arg (*va, cdp_tlv_t *);
   tlv_handler_t *h = &tlv_handlers[t->t];
 
-  s = format (s, "%s(%d): %U\n", h->name,
-	      t->t, format_hex_bytes, t->v, t->l - sizeof (*t));
+  s = format (s, "%s(%d): %U\n", h->name, t->t, format_hex_bytes, t->v, (int) (t->l - sizeof (*t)));
   return s;
 }
 

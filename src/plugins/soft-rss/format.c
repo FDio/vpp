@@ -97,8 +97,8 @@ format_soft_rss_if (u8 *s, va_list *args)
     {
       s = format_newline (s, indent + 4);
       s = format (s, "[%u] mask %U match %U key-offset %u key-length %u", (u32) (m - rt->match4),
-		  format_hex_bytes, &m->mask, sizeof (m->mask), format_hex_bytes, &m->match,
-		  sizeof (m->match), m->key_start, m->key_len);
+		  format_hex_bytes, &m->mask, (int) sizeof (m->mask), format_hex_bytes, &m->match,
+		  (int) sizeof (m->match), m->key_start, m->key_len);
     }
   s = format_newline (s, indent + 2);
   s = format (s, "match6:");
@@ -106,8 +106,8 @@ format_soft_rss_if (u8 *s, va_list *args)
     {
       s = format_newline (s, indent + 4);
       s = format (s, "[%u] mask %U match %U key-offset %u key-length %u", (u32) (m - rt->match6),
-		  format_hex_bytes, &m->mask, sizeof (m->mask), format_hex_bytes, &m->match,
-		  sizeof (m->match), m->key_start, m->key_len);
+		  format_hex_bytes, &m->mask, (int) sizeof (m->mask), format_hex_bytes, &m->match,
+		  (int) sizeof (m->match), m->key_start, m->key_len);
     }
 
   return s;

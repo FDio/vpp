@@ -153,9 +153,8 @@ format_bier_imp (u8* s, va_list *args)
         s = format(s, "\n%U%U",
                    format_white_space, indent,
                    format_bier_bit_string, &bbs);
-        s = format(s, "\n%U%U",
-                   format_white_space, indent,
-                   format_dpo_id, &bi->bi_dpo, indent+2);
+	s = format (s, "\n%U%U", format_white_space, indent, format_dpo_id, &bi->bi_dpo[0],
+		    indent + 2);
     }
 
     return (s);

@@ -82,11 +82,11 @@ clib_yaml_node (clib_yaml_doc_t *d, u32 index)
 }
 
 /* args: clib_yaml_doc_t *, u32 node index; writes the node in block style */
-format_function_t format_clib_yaml_node;
+format_function_t format_clib_yaml_node __clib_va_args ("clib_yaml_doc_t *, u32");
 /* args: clib_yaml_doc_t * */
-format_function_t format_clib_yaml_doc;
+format_function_t format_clib_yaml_doc __clib_va_args ("clib_yaml_doc_t *");
 /* args: u8 * vector; writes it plain if that reads back the same, otherwise
  * double quoted */
-format_function_t format_clib_yaml_scalar;
+format_function_t format_clib_yaml_scalar __clib_va_args ("u8 *");
 /* args: clib_yaml_doc_t *, u32 node index; e.g. dpdk.dev[1].name */
-format_function_t format_clib_yaml_path;
+format_function_t format_clib_yaml_path __clib_va_args ("clib_yaml_doc_t *, u32");

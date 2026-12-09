@@ -377,8 +377,7 @@ mhash_format_pair_default (u8 *s, va_list *args)
 
   s = format (s, "%U", format_mhash_key, mh, (u32) p->key);
   if (hash_value_bytes (h) > 0)
-    s = format (s, " -> 0x%8U", format_hex_bytes, &p->value[0],
-		hash_value_bytes (h));
+    s = format (s, " -> 0x%8U", format_hex_bytes, &p->value[0], (int) hash_value_bytes (h));
   return s;
 }
 
@@ -390,7 +389,7 @@ format_mhash (u8 *s, va_list *va)
 
   s = format (s, "mhash %p, %wd elts, \n", h, mhash_elts (h));
   if (mhash_key_vector_is_heap (h))
-    s = format (s, "  %U", format_heap, h->key_vector_or_heap, verbose);
+    s = format (s, "  %U", format_heap, h->key_vector_or_heap, (uword) verbose);
   else
     s = format (s, "  keys %u elts, %u size, %u free, %wd bytes used\n",
 		vec_len (h->key_vector_or_heap) / h->n_key_bytes, h->n_key_bytes,

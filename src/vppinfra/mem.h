@@ -273,10 +273,10 @@ void *clib_mem_get_heap_base (clib_mem_heap_t * heap);
 uword clib_mem_get_heap_size (clib_mem_heap_t * heap);
 uword clib_mem_get_heap_free_space (clib_mem_heap_t * heap);
 
-u8 *format_clib_mem_usage (u8 * s, va_list * args);
-u8 *format_clib_mem_heap (u8 * s, va_list * va);
-u8 *format_clib_mem_heap_name (u8 *s, va_list *va);
-u8 *format_clib_mem_page_stats (u8 * s, va_list * va);
+u8 *format_clib_mem_usage (u8 *s, va_list *args) __clib_va_args ("int");
+u8 *format_clib_mem_heap (u8 *s, va_list *va) __clib_va_args ("clib_mem_heap_t *, int");
+u8 *format_clib_mem_heap_name (u8 *s, va_list *va) __clib_va_args ("clib_mem_heap_t *");
+u8 *format_clib_mem_page_stats (u8 *s, va_list *va) __clib_va_args ("clib_mem_page_stats_t *");
 
 /* Allocate virtual address space. */
 always_inline void *
@@ -374,7 +374,7 @@ void clib_mem_trace_get (const clib_mem_heap_t *heap, uword offset,
 void clib_mem_trace_put (const clib_mem_heap_t *heap, uword offset,
 			 uword size);
 clib_mem_trace_main_t *clib_mem_trace_get_main ();
-u8 *format_clib_mem_trace (u8 *s, va_list *args);
+u8 *format_clib_mem_trace (u8 *s, va_list *args) __clib_va_args ("clib_mem_trace_main_t *, int");
 
 typedef struct
 {
@@ -434,7 +434,7 @@ clib_mem_bulk_handle_t clib_mem_bulk_init (u32 elt_sz, u32 align,
 void clib_mem_bulk_destroy (clib_mem_bulk_handle_t h);
 void *clib_mem_bulk_alloc (clib_mem_bulk_handle_t h);
 void clib_mem_bulk_free (clib_mem_bulk_handle_t h, void *p);
-u8 *format_clib_mem_bulk (u8 *s, va_list *args);
+u8 *format_clib_mem_bulk (u8 *s, va_list *args) __clib_va_args ("clib_mem_bulk_handle_t");
 
 #include <vppinfra/error.h>	/* clib_panic */
 

@@ -204,7 +204,7 @@ format_sasc_session_detail(u8 *s, va_list *args) {
         s = sasc_format_text_session(s, session - sasc_main.sessions);
         s = format(s, "\n");
     } else {
-        s = format(s, "%Upackets: %llu / %llu", format_white_space, 2, session->pkts[SASC_FLOW_FORWARD],
+        s = format(s, "%Upackets: %u / %u", format_white_space, 2, session->pkts[SASC_FLOW_FORWARD],
                    session->pkts[SASC_FLOW_REVERSE]);
         s = format(s, "\n%Ubytes: %llu / %llu", format_white_space, 2, session->bytes[SASC_FLOW_FORWARD],
                    session->bytes[SASC_FLOW_REVERSE]);

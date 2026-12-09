@@ -225,8 +225,8 @@ format_udp_punt_trace (u8 * s, va_list * args)
       s = format (s, "\n%U(buffer is part of chain)", format_white_space,
 		  indent);
     }
-  s = format (s, "\n%U%U", format_white_space, indent,
-	      format_hex_bytes, t->packet_data, sizeof (t->packet_data));
+  s = format (s, "\n%U%U", format_white_space, indent, format_hex_bytes, t->packet_data,
+	      (int) sizeof (t->packet_data));
 
   return s;
 }

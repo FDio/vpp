@@ -688,7 +688,7 @@ ice_read_tx_queue_context (vlib_main_t *vm, vnet_dev_t *dev, void *data)
     query->words[i] = ice_reg_read (dev, ICE_GLCOMM_QTX_CNTX_DATA (i));
 
   log_debug (dev, "txq %u hw context: %U", query->queue_id, format_hex_bytes, query->words,
-	     sizeof (query->words));
+	     (int) sizeof (query->words));
   return VNET_DEV_OK;
 }
 

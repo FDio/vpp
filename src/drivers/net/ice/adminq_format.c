@@ -747,7 +747,7 @@ format_ice_aq_event (u8 *s, va_list *args)
 
     default:
       s = format (s, "unrecognized event, descriptor parameters: %U", format_hex_bytes, &d->params,
-		  sizeof (d->params));
+		  (int) sizeof (d->params));
       break;
     }
 

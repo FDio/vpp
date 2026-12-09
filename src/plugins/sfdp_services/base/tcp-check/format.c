@@ -33,8 +33,7 @@ sfdp_table_format_insert_tcp_check_session (
   u8 kdata[SFDP_PARSER_MAX_KEY_SIZE];
   sfdp_parser_data_t *parser;
   /* Session id */
-  table_format_cell (t, n, 0, "0x%U", format_hex_bytes, &session_net,
-		     sizeof (session_net));
+  table_format_cell (t, n, 0, "0x%U", format_hex_bytes, &session_net, (int) sizeof (session_net));
   /* Tenant id */
   table_format_cell (t, n, 1, "%d", tenant->tenant_id);
   /* Session index */

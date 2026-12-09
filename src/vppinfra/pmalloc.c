@@ -896,12 +896,9 @@ format_pmalloc_page (u8 * s, va_list * va)
 		  "chunk offset", "size", "used", "index", "prev", "next");
       while (1)
 	{
-	  s = format (s, "\n%U%12u%12u%8s%8d%8d%8d",
-		      format_white_space, indent + 2,
-		      c->start << PMALLOC_LOG2_BLOCK_SZ,
-		      c->size << PMALLOC_LOG2_BLOCK_SZ,
-		      c->used ? "yes" : "no",
-		      c - pp->chunks, c->prev, c->next);
+	  s = format (s, "\n%U%12u%12u%8s%8ld%8d%8d", format_white_space, indent + 2,
+		      c->start << PMALLOC_LOG2_BLOCK_SZ, c->size << PMALLOC_LOG2_BLOCK_SZ,
+		      c->used ? "yes" : "no", c - pp->chunks, c->prev, c->next);
 	  if (c->next == ~0)
 	    break;
 	  c = pool_elt_at_index (pp->chunks, c->next);

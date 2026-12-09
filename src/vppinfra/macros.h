@@ -33,6 +33,6 @@ i8 *clib_macro_eval_dollar (clib_macro_main_t * mm, i8 * s, i32 complain);
 void clib_macro_init (clib_macro_main_t * mm);
 void clib_macro_free (clib_macro_main_t * mm);
 
-format_function_t format_clib_macro_main;
+format_function_t format_clib_macro_main __clib_va_args ("clib_macro_main_t *, int");
 
 #endif /* included_macros_h */

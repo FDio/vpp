@@ -68,22 +68,18 @@ format_memif_device (u8 * s, va_list * args)
       vec_foreach_index (i, mif->tx_queues)
 	{
 	  mq = vec_elt_at_index (mif->tx_queues, i);
-	  s = format (s, "\n%U master-to-slave ring %u", format_white_space,
-		      indent + 4, i);
-	  s = format (s, "\n%U packets sent: %u", format_white_space,
-		      indent + 6, mq->n_packets);
-	  s = format (s, "\n%U no tx slot: %u", format_white_space, indent + 6,
-		      mq->no_free_tx);
+	  s = format (s, "\n%U master-to-slave ring %lu", format_white_space, indent + 4, i);
+	  s = format (s, "\n%U packets sent: %lu", format_white_space, indent + 6, mq->n_packets);
+	  s = format (s, "\n%U no tx slot: %lu", format_white_space, indent + 6, mq->no_free_tx);
 	  s = format (s, "\n%U max no tx slot: %u", format_white_space,
 		      indent + 6, mq->max_no_free_tx);
 	}
       vec_foreach_index (i, mif->rx_queues)
 	{
 	  mq = vec_elt_at_index (mif->rx_queues, i);
-	  s = format (s, "\n%U slave-to-master ring %u", format_white_space,
-		      indent + 4, i);
-	  s = format (s, "\n%U packets received: %u", format_white_space,
-		      indent + 6, mq->n_packets);
+	  s = format (s, "\n%U slave-to-master ring %lu", format_white_space, indent + 4, i);
+	  s =
+	    format (s, "\n%U packets received: %lu", format_white_space, indent + 6, mq->n_packets);
 	}
     }
   return s;

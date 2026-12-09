@@ -273,7 +273,7 @@ format_mlx5_tx_trace (u8 *s, va_list *args)
     {
       s = format_newline (s, indent + 4);
       s = format (s, "inline: %U", format_hex_bytes, t->wqe + MLX5_TX_INLINE_OFF,
-		  clib_min (inl, t->n_ds * 16 - MLX5_TX_INLINE_OFF));
+		  (int) clib_min (inl, t->n_ds * 16 - MLX5_TX_INLINE_OFF));
     }
   off = round_pow2 (MLX5_TX_INLINE_OFF + inl, 16);
   for (u32 i = 0; off + 16 <= t->n_ds * 16; off += 16, i++)

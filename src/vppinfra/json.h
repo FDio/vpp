@@ -126,10 +126,10 @@ uword clib_json_unformat_string (clib_json_text_t *j, int value_index, char *fmt
   __clib_unformat_fn (3);
 
 /* format and unformat functions */
-format_function_t format_clib_json_text;
-format_function_t format_clib_json_value;
-unformat_function_t unformat_clib_json_string;
-unformat_function_t unformat_clib_json_value;
+format_function_t format_clib_json_text __clib_va_args ("clib_json_text_t *");
+format_function_t format_clib_json_value __clib_va_args ("clib_json_text_t *, u32");
+unformat_function_t unformat_clib_json_string __clib_va_args ("u8 **");
+unformat_function_t unformat_clib_json_value __clib_va_args ("clib_json_text_t *");
 
 #define _(n, N)                                                                                    \
   static_always_inline int clib_json_value_is_##n (clib_json_text_t *j, int value_index)           \

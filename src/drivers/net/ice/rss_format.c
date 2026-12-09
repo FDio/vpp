@@ -823,12 +823,12 @@ ice_dump_rss (vlib_main_t *vm, vnet_dev_t *dev, void *data)
 
       *s = format (*s, "    Hash key:");
       *s = format_newline (*s, 6);
-      *s =
-	format (*s, "standard: %U", format_hex_bytes, key.standard_key, sizeof (key.standard_key));
+      *s = format (*s, "standard: %U", format_hex_bytes, key.standard_key,
+		   (int) sizeof (key.standard_key));
       *s = format_word_wrap_last_line_with_indent (*s, 100, 2);
       *s = format_newline (*s, 6);
-      *s =
-	format (*s, "extended: %U", format_hex_bytes, key.extended_key, sizeof (key.extended_key));
+      *s = format (*s, "extended: %U", format_hex_bytes, key.extended_key,
+		   (int) sizeof (key.extended_key));
       *s = format_newline (*s, 0);
       ice_rss_dump_lut (port, control, s);
       rv = ice_rss_dump_selection (vm, port, &addresses, profiles, s);

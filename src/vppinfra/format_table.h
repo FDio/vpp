@@ -83,7 +83,7 @@ typedef struct
   table_text_attr_t default_header_row;
 } table_t;
 
-__clib_export format_function_t format_table;
+__clib_export format_function_t format_table __clib_va_args ("table_t *");
 
 /*
  * %T with a table_t *, the table as format_table () lays it out, added to a

@@ -875,7 +875,7 @@ selog_client_format_events (selog_client_ctx_t *ctx, selog_event_t *events,
   selog_client_scan_and_update_events (ictx, events, n_events);
   for (uint32_t i = 0; i < n_events; i++)
     {
-      s = format (0, "%U%c", format_elog_event, em, &events[i], 0);
+      s = format (0, "%U%c", format_elog_event, em, (elog_event_t *) &events[i], 0);
       result[i] = (char *) s;
     }
   clib_spinlock_unlock_if_init (&ictx->lock);
