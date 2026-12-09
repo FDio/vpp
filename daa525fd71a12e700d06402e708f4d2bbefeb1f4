@@ -1,0 +1,22 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "21b54fbe_99515d3a",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 5
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-09T12:37:33Z",
+      "side": 1,
+      "message": "Done in PS5. The mixin is now VirtualTimeMixin in its own file, test/virtual_time.py, so other tests can use it. It defines virtual_time_step \u003d None, and getattr() is gone: the classes that do not use the mixin go through two small helpers in the same file, capture_clock() and wait_for_captured_packet(), which test isinstance(test, VirtualTimeMixin). The BFD behavior is unchanged: the full BFD suite gives the same result as before on an aarch64 build with an older test tree (139 passed, 14 skipped, no failure outside the YAML section test class, which cannot run there).",
+      "parentUuid": "095484fb_1cfaf9be",
+      "revId": "daa525fd71a12e700d06402e708f4d2bbefeb1f4",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
