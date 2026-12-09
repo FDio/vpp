@@ -2,9 +2,8 @@
 
 import unittest
 
-from config import config
 from framework import VppTestCase
-from asfframework import VppTestRunner
+from asfframework import VppTestRunner, tag_extended
 from vpp_ip import DpoProto
 from vpp_ip_route import (
     VppIpRoute,
@@ -215,22 +214,22 @@ class TestBier(VppTestCase):
         for nhr in nh_routes:
             nhr.remove_vpp_config()
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     def test_bier_midpoint_1024(self):
         """BIER midpoint BSL:1024"""
         self.bier_midpoint(BIERLength.BIER_LEN_1024, 128, 1024)
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     def test_bier_midpoint_512(self):
         """BIER midpoint BSL:512"""
         self.bier_midpoint(BIERLength.BIER_LEN_512, 64, 512)
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     def test_bier_midpoint_256(self):
         """BIER midpoint BSL:256"""
         self.bier_midpoint(BIERLength.BIER_LEN_256, 32, 256)
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     def test_bier_midpoint_128(self):
         """BIER midpoint BSL:128"""
         self.bier_midpoint(BIERLength.BIER_LEN_128, 16, 128)
@@ -843,22 +842,22 @@ class TestBier(VppTestCase):
         self.assertEqual(rx[0][IP].src, "1.1.1.1")
         self.assertEqual(rx[0][IP].dst, "232.1.1.2")
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     def test_bier_e2e_1024(self):
         """BIER end-to-end BSL:1024"""
         self.bier_e2e(BIERLength.BIER_LEN_1024, 128, 1024)
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     def test_bier_e2e_512(self):
         """BIER end-to-end BSL:512"""
         self.bier_e2e(BIERLength.BIER_LEN_512, 64, 512)
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     def test_bier_e2e_256(self):
         """BIER end-to-end BSL:256"""
         self.bier_e2e(BIERLength.BIER_LEN_256, 32, 256)
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     def test_bier_e2e_128(self):
         """BIER end-to-end BSL:128"""
         self.bier_e2e(BIERLength.BIER_LEN_128, 16, 128)

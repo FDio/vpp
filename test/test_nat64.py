@@ -11,6 +11,7 @@ import scapy.compat
 from config import config
 from framework import VppTestCase
 from asfframework import (
+    tag_extended,
     tag_fixme_vpp_workers,
     VppTestRunner,
 )
@@ -1928,6 +1929,7 @@ class TestNAT64(VppTestCase):
         )
 
     @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     def test_ipfix_max_bibs_sessions(self):
         """IPFIX logging maximum session and BIB entries exceeded"""
         max_bibs = 1280

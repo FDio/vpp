@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+from asfframework import tag_extended
 import socket
 import struct
 import unittest
@@ -660,7 +661,7 @@ class TestDET44(VppTestCase):
         self.assertEqual(0, dms[0].ses_num)
 
     # TODO: ipfix needs to be separated from NAT base plugin
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     def test_session_limit_per_user(self):
         """Deterministic NAT maximum sessions per user limit"""
         self.vapi.det44_add_del_map(
