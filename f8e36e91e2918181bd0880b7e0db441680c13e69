@@ -1,5 +1,23 @@
 {
-  "comments": [],
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "dc49ca1b_f13365d8",
+        "filename": ".github/workflows/periodic-vpp-verify-maketest-extended.yml",
+        "patchSetId": 1
+      },
+      "lineNbr": 65,
+      "author": {
+        "id": 3121
+      },
+      "writtenOn": "2026-12-09T10:17:50Z",
+      "side": 1,
+      "message": "Shouldn\u0027t this have been `TEST_RETRIES: 0` if we don\u0027t want to retry failed extended tests?",
+      "revId": "f8e36e91e2918181bd0880b7e0db441680c13e69",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ],
   "submitRequirementResults": [
     {
       "submitRequirement": {
