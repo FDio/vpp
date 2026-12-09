@@ -6,12 +6,12 @@ import socket
 import unittest
 
 from asfframework import (
+    tag_extended,
     VppAsfTestCase,
     VppTestRunner,
     tag_fixme_vpp_workers,
     tag_run_solo,
 )
-from config import config
 from ipaddress import IPv4Network, IPv6Network
 from vpp_acl import AclRule, VppAcl, VppAclInterface
 
@@ -61,7 +61,7 @@ class TestAutoSDLUnitTests(VppAsfTestCase):
 
 
 @tag_fixme_vpp_workers
-@unittest.skipUnless(config.extended, "part of extended tests")
+@tag_extended
 class TestAutoSDL(VppAsfTestCase):
     """Auto SDL Baasic Test Case"""
 

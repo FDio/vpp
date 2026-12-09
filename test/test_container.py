@@ -2,9 +2,8 @@
 """Container integration tests"""
 
 import unittest
-from config import config
 from framework import VppTestCase
-from asfframework import VppTestRunner
+from asfframework import VppTestRunner, tag_extended
 from scapy.layers.inet import UDP
 from socket import AF_INET, AF_INET6
 from util import L4_Conn
@@ -15,7 +14,7 @@ class Conn(L4_Conn):
     pass
 
 
-@unittest.skipUnless(config.extended, "part of extended tests")
+@tag_extended
 class ContainerIntegrationTestCase(VppTestCase):
     """Container integration extended testcases"""
 

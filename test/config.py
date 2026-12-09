@@ -247,6 +247,11 @@ parser.add_argument(
 
 parser.add_argument("--extended", action="store_true", help="run extended tests")
 parser.add_argument(
+    "--extended-only",
+    action="store_true",
+    help="run only extended tests, excluding normal tests",
+)
+parser.add_argument(
     "--skip-netns-tests",
     action="store_true",
     help="skip tests involving netns operations",
@@ -489,6 +494,9 @@ parser.add_argument(
 )
 
 config = parser.parse_args()
+
+if config.extended_only:
+    config.extended = True
 
 if config.net_helper_lock_timeout is None:
     config.net_helper_lock_timeout = config.timeout / 2

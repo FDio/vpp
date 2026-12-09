@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """ACL plugin extended stateful tests"""
 
+from asfframework import tag_extended
 import unittest
-from config import config
 from framework import VppTestCase
 from scapy.layers.inet import IP, UDP, TCP
 from scapy.packet import Packet
@@ -124,7 +124,7 @@ class Conn(L4_Conn):
         return new_rule
 
 
-@unittest.skipUnless(config.extended, "part of extended tests")
+@tag_extended
 class ACLPluginConnTestCase(VppTestCase):
     """ACL plugin connection-oriented extended testcases"""
 

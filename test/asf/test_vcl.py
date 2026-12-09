@@ -9,6 +9,7 @@ import glob
 import time
 from config import config
 from asfframework import (
+    tag_extended,
     VppAsfTestCase,
     VppTestRunner,
     Worker,
@@ -517,7 +518,7 @@ class LDPCutThruTestCase(VCLTestCase):
         self.logger.debug(self.vapi.cli("show session verbose 2"))
         self.logger.debug(self.vapi.cli("show app mq"))
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     def test_ldp_cut_thru_echo(self):
         """run LDP cut thru echo test"""
 
@@ -536,7 +537,7 @@ class LDPCutThruTestCase(VCLTestCase):
             iperf3, self.server_iperf3_args, iperf3, self.client_iperf3_args
         )
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     def test_ldp_cut_thru_uni_dir_nsock(self):
         """run LDP cut thru uni-directional (multiple sockets) test"""
 
@@ -548,7 +549,7 @@ class LDPCutThruTestCase(VCLTestCase):
             self.client_uni_dir_nsock_test_args,
         )
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     @unittest.skip("sock test apps need to be improved")
     def test_ldp_cut_thru_bi_dir_nsock(self):
         """run LDP cut thru bi-directional (multiple sockets) test"""
@@ -1112,7 +1113,7 @@ class VCLThruHostStackQUIC(VCLTestCase):
             self.server_port,
         ]
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     def test_vcl_thru_host_stack_quic_uni_dir(self):
         """run VCL thru host stack uni-directional QUIC test"""
 
@@ -1124,7 +1125,7 @@ class VCLThruHostStackQUIC(VCLTestCase):
             self.client_uni_dir_quic_test_args,
         )
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     def test_vcl_thru_host_stack_quic_bi_dir_multi_stream(self):
         """run VCL thru host stack bi-directional multi stream QUIC test"""
 
@@ -1571,7 +1572,7 @@ class LDPIpv6CutThruTestCase(VCLTestCase):
         super(LDPIpv6CutThruTestCase, self).tearDown()
         self.cut_thru_tear_down()
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     def test_ldp_ipv6_cut_thru_echo(self):
         """run LDP IPv6 cut thru echo test"""
 
@@ -1591,7 +1592,7 @@ class LDPIpv6CutThruTestCase(VCLTestCase):
             iperf3, self.server_ipv6_iperf3_args, iperf3, self.client_ipv6_iperf3_args
         )
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     def test_ldp_ipv6_cut_thru_uni_dir_nsock(self):
         """run LDP IPv6 cut thru uni-directional (multiple sockets) test"""
 
@@ -1603,7 +1604,7 @@ class LDPIpv6CutThruTestCase(VCLTestCase):
             self.client_ipv6_uni_dir_nsock_test_args,
         )
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     @unittest.skip("sock test apps need to be improved")
     def test_ldp_ipv6_cut_thru_bi_dir_nsock(self):
         """run LDP IPv6 cut thru bi-directional (multiple sockets) test"""
@@ -1690,7 +1691,7 @@ class VCLIpv6CutThruTestCase(VCLTestCase):
             self.client_ipv6_echo_test_args,
         )
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     def test_vcl_ipv6_cut_thru_uni_dir_nsock(self):
         """run VCL IPv6 cut thru uni-directional (multiple sockets) test"""
 
@@ -1702,7 +1703,7 @@ class VCLIpv6CutThruTestCase(VCLTestCase):
             self.client_ipv6_uni_dir_nsock_test_args,
         )
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     def test_vcl_ipv6_cut_thru_bi_dir_nsock(self):
         """run VCL IPv6 cut thru bi-directional (multiple sockets) test"""
 

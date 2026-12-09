@@ -4,15 +4,22 @@ import sys
 import os
 import unittest
 import importlib
+from typing import Callable
 
 
-def discover_tests(directory, callback):
+def discover_tests(
+    directory: str,
+    callback: Callable[[str, type[unittest.TestCase], str], None],
+    *,
+    predicate: Callable[[type[unittest.TestCase], str], bool] | None = None,
+) -> None:
+    """Discover test methods accepted by an optional class/method predicate."""
     do_insert = True
     for _f in os.listdir(directory):
         f = "%s/%s" % (directory, _f)
         if os.path.isdir(f):
             if not _f.startswith("hs-test"):
-                discover_tests(f, callback)
+                discover_tests(f, callback, predicate=predicate)
             continue
         if not os.path.isfile(f):
             continue
@@ -38,6 +45,8 @@ def discover_tests(directory, callback):
                 if not callable(getattr(cls, method)):
                     continue
                 if method.startswith("test_"):
+                    if predicate is not None and not predicate(cls, method):
+                        continue
                     callback(_f, cls, method)
 
 

@@ -7,7 +7,7 @@ from random import randint, choice
 import re
 import scapy.compat
 from framework import VppTestCase, VppLoInterface
-from asfframework import VppTestRunner
+from asfframework import VppTestRunner, tag_extended
 from scapy.data import IP_PROTOS
 from scapy.layers.inet import IP, TCP, UDP, ICMP, GRE
 from scapy.layers.inet import IPerror, TCPerror
@@ -2607,7 +2607,7 @@ class TestNAT44ED(VppTestCase):
 
 
 # FIXME: this test crashes VPP in the CI with 'worker thread deadlock'
-@unittest.skipUnless(config.extended, "part of extended tests")
+@tag_extended
 @unittest.skipIf("nat" in config.excluded_plugins, "Exclude NAT plugin tests")
 class TestNAT44EDMW(TestNAT44ED):
     """NAT44ED MW Test Case"""

@@ -6,6 +6,7 @@ import os
 import signal
 from config import config
 from asfframework import (
+    tag_extended,
     VppAsfTestCase,
     VppTestRunner,
     Worker,
@@ -233,7 +234,7 @@ class QUICEchoIntMStreamTestCase(QUICEchoIntTestCase):
 
 
 # TODO: deprecate
-@unittest.skipUnless(config.extended, "part of extended tests")
+@tag_extended
 class QUICEchoExtTestCase(QUICTestCase):
     quic_setup = "default"
     test_bytes = "test-bytes:assert"
@@ -392,7 +393,7 @@ class QUICEchoExtTransferBigTestCase(QUICEchoExtTestCase):
     test_bytes = ""
     timeout = 60
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     def test_quic_ext_transfer_big(self):
         """QUIC external transfer, big stream"""
         self.server("TX=0", "RX=2G")
@@ -403,7 +404,7 @@ class QUICEchoExtTransferBigTestCase(QUICEchoExtTestCase):
 class QUICEchoExtQcloseRxTestCase(QUICEchoExtTestCase):
     """QUIC Echo External Transfer Qclose Rx Test Case"""
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     @unittest.skip("testcase under development")
     def test_quic_ext_qclose_rx(self):
         """QUIC external transfer, rx close"""
@@ -415,7 +416,7 @@ class QUICEchoExtQcloseRxTestCase(QUICEchoExtTestCase):
 class QUICEchoExtQcloseTxTestCase(QUICEchoExtTestCase):
     """QUIC Echo External Transfer Qclose Tx Test Case"""
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     @unittest.skip("testcase under development")
     def test_quic_ext_qclose_tx(self):
         """QUIC external transfer, tx close"""
@@ -427,7 +428,7 @@ class QUICEchoExtQcloseTxTestCase(QUICEchoExtTestCase):
 class QUICEchoExtEarlyQcloseRxTestCase(QUICEchoExtTestCase):
     """QUIC Echo External Transfer Early Qclose Rx Test Case"""
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     @unittest.skip("testcase under development")
     def test_quic_ext_early_qclose_rx(self):
         """QUIC external transfer, early rx close"""
@@ -439,7 +440,7 @@ class QUICEchoExtEarlyQcloseRxTestCase(QUICEchoExtTestCase):
 class QUICEchoExtEarlyQcloseTxTestCase(QUICEchoExtTestCase):
     """QUIC Echo External Transfer Early Qclose Tx Test Case"""
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     @unittest.skip("testcase under development")
     def test_quic_ext_early_qclose_tx(self):
         """QUIC external transfer, early tx close"""
@@ -451,7 +452,7 @@ class QUICEchoExtEarlyQcloseTxTestCase(QUICEchoExtTestCase):
 class QUICEchoExtScloseRxTestCase(QUICEchoExtTestCase):
     """QUIC Echo External Transfer Sclose Rx Test Case"""
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     @unittest.skip("testcase under development")
     def test_quic_ext_sclose_rx(self):
         """QUIC external transfer, rx stream close"""
@@ -463,7 +464,7 @@ class QUICEchoExtScloseRxTestCase(QUICEchoExtTestCase):
 class QUICEchoExtScloseTxTestCase(QUICEchoExtTestCase):
     """QUIC Echo External Transfer Sclose Tx Test Case"""
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     @unittest.skip("testcase under development")
     def test_quic_ext_sclose_tx(self):
         """QUIC external transfer, tx stream close"""
@@ -475,7 +476,7 @@ class QUICEchoExtScloseTxTestCase(QUICEchoExtTestCase):
 class QUICEchoExtEarlyScloseRxTestCase(QUICEchoExtTestCase):
     """QUIC Echo External Transfer Early Sclose Rx Test Case"""
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     @unittest.skip("testcase under development")
     def test_quic_ext_early_sclose_rx(self):
         """QUIC external transfer, early rx stream close"""
@@ -487,7 +488,7 @@ class QUICEchoExtEarlyScloseRxTestCase(QUICEchoExtTestCase):
 class QUICEchoExtEarlyScloseTxTestCase(QUICEchoExtTestCase):
     """QUIC Echo External Transfer Early Sclose Tx Test Case"""
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     @unittest.skip("testcase under development")
     def test_quic_ext_early_sclose_tx(self):
         """QUIC external transfer, early tx stream close"""
@@ -518,7 +519,7 @@ class QUICEchoExtServerStreamBigTestCase(QUICEchoExtTestCase):
     test_bytes = ""
     timeout = 60
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     def test_quic_ext_transfer_server_stream_big(self):
         """QUIC external server transfer, big stream"""
         self.server("TX=2G", "RX=0")
@@ -531,7 +532,7 @@ class QUICEchoExtServerStreamQcloseRxTestCase(QUICEchoExtTestCase):
 
     quic_setup = "serverstream"
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     @unittest.skip("testcase under development")
     def test_quic_ext_server_stream_qclose_rx(self):
         """QUIC external server transfer, rx close"""
@@ -545,7 +546,7 @@ class QUICEchoExtServerStreamQcloseTxTestCase(QUICEchoExtTestCase):
 
     quic_setup = "serverstream"
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     @unittest.skip("testcase under development")
     def test_quic_ext_server_stream_qclose_tx(self):
         """QUIC external server transfer, tx close"""
@@ -559,7 +560,7 @@ class QUICEchoExtServerStreamEarlyQcloseRxTestCase(QUICEchoExtTestCase):
 
     quic_setup = "serverstream"
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     @unittest.skip("testcase under development")
     def test_quic_ext_server_stream_early_qclose_rx(self):
         """QUIC external server transfer, early rx close"""
@@ -573,7 +574,7 @@ class QUICEchoExtServerStreamEarlyQcloseTxTestCase(QUICEchoExtTestCase):
 
     quic_setup = "serverstream"
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     @unittest.skip("testcase under development")
     def test_quic_ext_server_stream_early_qclose_tx(self):
         """QUIC external server transfer, early tx close"""
@@ -587,7 +588,7 @@ class QUICEchoExtServerStreamScloseRxTestCase(QUICEchoExtTestCase):
 
     quic_setup = "serverstream"
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     @unittest.skip("testcase under development")
     def test_quic_ext_server_stream_sclose_rx(self):
         """QUIC external server transfer, rx stream close"""
@@ -601,7 +602,7 @@ class QUICEchoExtServerStreamScloseTxTestCase(QUICEchoExtTestCase):
 
     quic_setup = "serverstream"
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     @unittest.skip("testcase under development")
     def test_quic_ext_server_stream_sclose_tx(self):
         """QUIC external server transfer, tx stream close"""
@@ -615,7 +616,7 @@ class QUICEchoExtServerStreamEarlyScloseRxTestCase(QUICEchoExtTestCase):
 
     quic_setup = "serverstream"
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     @unittest.skip("testcase under development")
     def test_quic_ext_server_stream_early_sclose_rx(self):
         """QUIC external server transfer, early rx stream close"""
@@ -629,7 +630,7 @@ class QUICEchoExtServerStreamEarlyScloseTxTestCase(QUICEchoExtTestCase):
 
     quic_setup = "serverstream"
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     @unittest.skip("testcase under development")
     def test_quic_ext_server_stream_early_sclose_tx(self):
         """QUIC external server transfer, early tx stream close"""
@@ -643,7 +644,7 @@ class QUICEchoExtServerStreamWorkersTestCase(QUICEchoExtTestCase):
 
     quic_setup = "serverstream"
 
-    @unittest.skipUnless(config.extended, "part of extended tests")
+    @tag_extended
     @unittest.skip("testcase under development")
     def test_quic_ext_transfer_server_stream_multi_workers(self):
         """QUIC external server transfer, multi-worker"""
@@ -979,42 +980,42 @@ class QUICEchoIntTransferIpsecmbTestCase(QUICEchoIntTransferTestCase):
     crypto_handler = "ipsecmb"
 
 
-@unittest.skipUnless(config.extended, "part of extended tests")
+@tag_extended
 class QUICEchoIntSerialIpsecmbTestCase(QUICEchoIntSerialTestCase):
     """QUIC Echo Internal Serial Transfer Test Case (vpp/ipsecmb)"""
 
     crypto_handler = "ipsecmb"
 
 
-@unittest.skipUnless(config.extended, "part of extended tests")
+@tag_extended
 class QUICEchoIntMStreamIpsecmbTestCase(QUICEchoIntMStreamTestCase):
     """QUIC Echo Internal MultiStream Test Case (vpp/ipsecmb)"""
 
     crypto_handler = "ipsecmb"
 
 
-@unittest.skipUnless(config.extended, "part of extended tests")
+@tag_extended
 class QUICEchoExtTransferIpsecmbTestCase(QUICEchoExtTransferTestCase):
     """QUIC Echo External Transfer Test Case (vpp/ipsecmb)"""
 
     crypto_handler = "ipsecmb"
 
 
-@unittest.skipUnless(config.extended, "part of extended tests")
+@tag_extended
 class QUICEchoExtServerStreamIpsecmbTestCase(QUICEchoExtServerStreamTestCase):
     """QUIC Echo External Transfer Server Stream Test Case (vpp/ipsecmb)"""
 
     crypto_handler = "ipsecmb"
 
 
-@unittest.skipUnless(config.extended, "part of extended tests")
+@tag_extended
 class QUICKeyUpdateIpsecmbTestCase(QUICKeyUpdateVppTestCase):
     """QUIC Key Update Test Case (vpp/ipsecmb)"""
 
     crypto_handler = "ipsecmb"
 
 
-@unittest.skipUnless(config.extended, "part of extended tests")
+@tag_extended
 @unittest.skipIf("nsim" in config.excluded_plugins, "Exclude NSIM plugin tests")
 class QUICNsimTransferIpsecmbTestCase(QUICNsimTestCase):
     """QUIC Nsim Transfer Test Case (vpp/ipsecmb)"""
@@ -1022,7 +1023,7 @@ class QUICNsimTransferIpsecmbTestCase(QUICNsimTestCase):
     crypto_handler = "ipsecmb"
 
 
-@unittest.skipUnless(config.extended, "part of extended tests")
+@tag_extended
 @unittest.skipIf("nsim" in config.excluded_plugins, "Exclude NSIM plugin tests")
 class QUICNsimKeyUpdateIpsecmbTestCase(QUICNsimKeyUpdateTestCase):
     """QUIC Nsim Key Update Test Case (vpp/ipsecmb)"""
@@ -1039,42 +1040,42 @@ class QUICEchoIntTransferOpensslTestCase(QUICEchoIntTransferTestCase):
     crypto_handler = "openssl"
 
 
-@unittest.skipUnless(config.extended, "part of extended tests")
+@tag_extended
 class QUICEchoIntSerialOpensslTestCase(QUICEchoIntSerialTestCase):
     """QUIC Echo Internal Serial Transfer Test Case (vpp/openssl)"""
 
     crypto_handler = "openssl"
 
 
-@unittest.skipUnless(config.extended, "part of extended tests")
+@tag_extended
 class QUICEchoIntMStreamOpensslTestCase(QUICEchoIntMStreamTestCase):
     """QUIC Echo Internal MultiStream Test Case (vpp/openssl)"""
 
     crypto_handler = "openssl"
 
 
-@unittest.skipUnless(config.extended, "part of extended tests")
+@tag_extended
 class QUICEchoExtTransferOpensslTestCase(QUICEchoExtTransferTestCase):
     """QUIC Echo External Transfer Test Case (vpp/openssl)"""
 
     crypto_handler = "openssl"
 
 
-@unittest.skipUnless(config.extended, "part of extended tests")
+@tag_extended
 class QUICEchoExtServerStreamOpensslTestCase(QUICEchoExtServerStreamTestCase):
     """QUIC Echo External Transfer Server Stream Test Case (vpp/openssl)"""
 
     crypto_handler = "openssl"
 
 
-@unittest.skipUnless(config.extended, "part of extended tests")
+@tag_extended
 class QUICKeyUpdateOpensslTestCase(QUICKeyUpdateVppTestCase):
     """QUIC Key Update Test Case (vpp/openssl)"""
 
     crypto_handler = "openssl"
 
 
-@unittest.skipUnless(config.extended, "part of extended tests")
+@tag_extended
 @unittest.skipIf("nsim" in config.excluded_plugins, "Exclude NSIM plugin tests")
 class QUICNsimTransferOpensslTestCase(QUICNsimTestCase):
     """QUIC Nsim Transfer Test Case (vpp/openssl)"""
@@ -1082,7 +1083,7 @@ class QUICNsimTransferOpensslTestCase(QUICNsimTestCase):
     crypto_handler = "openssl"
 
 
-@unittest.skipUnless(config.extended, "part of extended tests")
+@tag_extended
 @unittest.skipIf("nsim" in config.excluded_plugins, "Exclude NSIM plugin tests")
 class QUICNsimKeyUpdateOpensslTestCase(QUICNsimKeyUpdateTestCase):
     """QUIC Nsim Key Update Test Case (vpp/openssl)"""
