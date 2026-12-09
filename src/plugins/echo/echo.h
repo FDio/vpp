@@ -7,6 +7,7 @@
 #include <vnet/vnet.h>
 #include <vnet/ip/ip.h>
 #include <vnet/udp/udp_local.h>
+#include <vnet/session/transport_types.h>
 #include <vlib/vlib.h>
 
 typedef struct
@@ -47,11 +48,19 @@ typedef struct
   u32 fifo_size;
   u16 port;
   u8 enabled;
+  /* the TCP-AO keys of the listener, the sessions with their peers use them */
+  transport_ao_key_t *ao_keys;
 } tcp_echo_main_t;
 
 extern tcp_echo_main_t tcp_echo_main;
 
 /* listens on port and echoes back the received bytestream, also when it
- * already listens on another port */
-clib_error_t *tcp_echo_enable (vlib_main_t *vm, u16 port, u32 fifo_size);
+ * already listens on another port. The sessions with the peers of the TCP-AO
+ * keys, a vector which is copied, use TCP-AO. */
+clib_error_t *tcp_echo_enable (vlib_main_t *vm, u16 port, u32 fifo_size,
+			       transport_ao_key_t *ao_keys);
+/* a TCP-AO key for the peers of the prefix, for all peers if it is 0 */
+clib_error_t *tcp_echo_ao_key_init (transport_ao_key_t *key, ip_prefix_t *peer, u8 send_id,
+				    u8 recv_id, transport_ao_alg_t alg, u8 *secret,
+				    u8 exclude_options);
 void tcp_echo_disable (void);
