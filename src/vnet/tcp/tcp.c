@@ -12,6 +12,7 @@
 #include <vnet/tcp/tcp_inlines.h>
 #include <vnet/tcp/tcp_rack.h>
 #include <vnet/session/session.h>
+#include <vnet/session/application_interface.h>
 #include <vnet/fib/fib.h>
 #include <vnet/dpo/load_balance.h>
 #include <math.h>
@@ -153,9 +154,32 @@ tcp_connection_bind (u32 session_index, transport_endpoint_cfg_t *lcl)
   return listener->c_c_index;
 }
 
+/* the endpoint has a minimum TTL or TCP-AO keys */
+static_always_inline int
+tcp_protect_is_configured (transport_endpoint_cfg_t *tep)
+{
+  return tep->min_ttl != 0 || session_endpoint_get_ext_cfg ((session_endpoint_cfg_t *) tep,
+							    TRANSPORT_ENDPT_EXT_CFG_TCP_AO) != 0;
+}
+
 static u32
 tcp_session_bind (u32 session_index, transport_endpoint_cfg_t *tep)
 {
+  if (PREDICT_FALSE (tcp_protect_is_configured (tep)))
+    {
+      tcp_protect_t protect;
+      u32 tli;
+      int rv;
+
+      rv = tcp_protect_init (&protect, tep, 1 /* is_listen */);
+      if (rv)
+	return rv;
+
+      tli = tcp_connection_bind (session_index, tep);
+      tcp_protect_attach (tcp_listener_get (tli), &protect);
+      return tli;
+    }
+
   return tcp_connection_bind (session_index, tep);
 }
 
@@ -326,6 +350,8 @@ tcp_connection_alloc_w_base (u8 thread_index, tcp_connection_t **base)
   clib_memcpy_fast (tc, *base, sizeof (*tc));
   tc->c_c_index = tc - wrk->connections;
   tc->c_thread_index = thread_index;
+  if (PREDICT_FALSE (tc->cfg_flags & TCP_CFG_F_PROTECTED))
+    tcp_protect_dup (tc, base_thread);
   return tc;
 }
 
@@ -333,6 +359,10 @@ void
 tcp_connection_free (tcp_connection_t * tc)
 {
   tcp_worker_ctx_t *wrk = tcp_get_worker (tc->c_thread_index);
+
+  if (PREDICT_FALSE (tc->cfg_flags & TCP_CFG_F_PROTECTED))
+    tcp_protect_free (tc);
+
   if (CLIB_DEBUG)
     {
       clib_memset (tc, 0xFA, sizeof (*tc));
@@ -897,6 +927,21 @@ tcp_session_open (transport_endpoint_cfg_t * rmt)
   tc->next_node_index = rmt->next_node_index;
   tc->next_node_opaque = rmt->next_node_opaque;
 
+  if (PREDICT_FALSE (tcp_protect_is_configured (rmt)))
+    {
+      tcp_protect_t protect;
+
+      rv = tcp_protect_init (&protect, rmt, 0 /* is_listen */);
+      if (rv)
+	{
+	  transport_release_local_endpoint (TRANSPORT_PROTO_TCP, tc->c_fib_index, &tc->c_lcl_ip,
+					    tc->c_lcl_port);
+	  tcp_half_open_connection_free (tc);
+	  return rv;
+	}
+      tcp_protect_attach (tc, &protect);
+    }
+
   TCP_EVT (TCP_EVT_OPEN, tc);
   tc->state = TCP_STATE_SYN_SENT;
   tcp_init_snd_vars (tc);
@@ -1060,6 +1105,15 @@ tcp_set_attribute (tcp_connection_t *tc, transport_endpt_attr_t *attr)
 	tcp_enable_pacing (tc);
       tcp_connection_tx_pacer_update (tc);
       break;
+    case TRANSPORT_ENDPT_ATTR_AO_KEY_ADD:
+      rv = tcp_ao_key_add (tc, attr->ao_key_add);
+      break;
+    case TRANSPORT_ENDPT_ATTR_AO_KEY_DEL:
+      rv = tcp_ao_key_del (tc, attr->ao_key_del);
+      break;
+    case TRANSPORT_ENDPT_ATTR_MIN_TTL:
+      tcp_protect_set_min_ttl (tc, attr->min_ttl);
+      break;
     default:
       rv = -1;
       break;
@@ -1094,6 +1148,14 @@ tcp_get_attribute (tcp_connection_t *tc, transport_endpt_attr_t *attr)
       break;
     case TRANSPORT_ENDPT_ATTR_CC_ALGO:
       attr->cc_algo = tc->cc_algo - tcp_main.cc_algos;
+      break;
+    case TRANSPORT_ENDPT_ATTR_AO_INFO:
+      tcp_ao_info (tc, &attr->ao_info);
+      break;
+    case TRANSPORT_ENDPT_ATTR_MIN_TTL:
+      attr->min_ttl = 0;
+      if (tc->cfg_flags & TCP_CFG_F_PROTECTED)
+	attr->min_ttl = tcp_protect_get (tc)->min_ttl;
       break;
     default:
       rv = -1;
