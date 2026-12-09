@@ -1520,7 +1520,13 @@ router:
         nbrs = [(n["address"], n["state"]) for n in self.show("neighbor")]
         self.assertEqual(nbrs, [("10.1.0.9", "down")])
 
-        areas = {(a["vrf"], a["area"]): a for a in self.show("area")}
+        # a range is active once the SPF, which runs after a delay, found an
+        # intra-area route in it
+        for _ in range(20):
+            areas = {(a["vrf"], a["area"]): a for a in self.show("area")}
+            if areas[0, "0.0.0.1"]["ranges"].endswith(" active"):
+                break
+            self.virtual_sleep(0.1)
         self.assertEqual(areas[0, "0.0.0.1"]["ranges"], "172.16.0.0/16 cost 30 active")
         self.assertEqual(areas[0, "0.0.0.2"]["type"], "stub no-summary default-cost 7")
         self.assertTrue(
