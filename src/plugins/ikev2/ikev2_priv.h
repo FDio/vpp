@@ -431,6 +431,10 @@ typedef struct
   u32 mngr_node_index;
   u32 *reinit_profiles;
 
+  /* the message processed by the node, a linear copy of the packet, on the
+     main thread only */
+  u8 *msg;
+
   /* how often a liveness check will be performed */
   u32 liveness_period;
 
