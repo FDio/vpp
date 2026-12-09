@@ -82,7 +82,7 @@ static const clib_config_type_t ikev2_config_type_profile_name = {
 typedef struct
 {
   u32 method;
-  u8 *key, *key_hex, *cert_file;
+  u8 *key, *key_hex, *cert_file, *ca_file;
 } ikev2_auth_config_t;
 
 typedef struct
@@ -144,7 +144,10 @@ static clib_config_field_t ikev2_auth_config_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("key-hex", ikev2_auth_config_t, key_hex, clib_config_type_hex,
 		     .help = "pre-shared key of shared-key-mic as a hex string"),
   CLIB_CONFIG_VALUE ("cert-file", ikev2_auth_config_t, cert_file, clib_config_type_string,
-		     .help = "certificate file of rsa-sig and digital-signature"));
+		     .help = "certificate file of rsa-sig and digital-signature"),
+  CLIB_CONFIG_VALUE ("ca-file", ikev2_auth_config_t, ca_file, clib_config_type_string,
+		     .help = "file of the CAs which issue the certificate of the peer, "
+			     "instead of cert-file"));
 
 static clib_config_field_t ikev2_id_config_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("type", ikev2_id_config_t, type, clib_config_type_enum, .required = 1,
@@ -375,8 +378,19 @@ ikev2_auth_config_set (vlib_main_t *vm, u8 *name, ikev2_auth_config_t *c)
     {
       clib_error_t *err;
 
+      if (c->ca_file)
+	{
+	  u8 *ca = format (0, "%v%c", c->ca_file, 0);
+
+	  if (cert)
+	    err = clib_error_return (0, "cert-file and ca-file exclude each other");
+	  else
+	    err = ikev2_set_profile_auth_ca (vm, name, c->method, ca);
+	  vec_free (ca);
+	  return err;
+	}
       if (!cert)
-	return clib_error_return (0, "cert-file is required by the method");
+	return clib_error_return (0, "cert-file or ca-file is required by the method");
       cert = format (0, "%v%c", cert, 0);
       err = ikev2_set_profile_auth (vm, name, c->method, cert, 0);
       vec_free (cert);
