@@ -357,7 +357,13 @@ typedef struct
 
   ikev2_child_sa_t *childs;
 
-  u8 liveness_retries;
+  /* the request of this side which waits for its response, as sent, for its
+     retransmission (RFC 7296 section 2.1); a new request waits until it is
+     answered */
+  u8 *req_packet_data;
+  f64 req_retransmit_time;
+  u8 req_n_sent;
+
   f64 liveness_period_check;
 
   u16 dst_port;

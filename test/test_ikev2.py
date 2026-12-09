@@ -1730,7 +1730,7 @@ class TemplateInitiator(IkePeer):
         header = ikev2.IKEv2(
             init_SPI=self.sa.ispi,
             resp_SPI=self.sa.rspi,
-            id=self.sa.new_msg_id(),
+            id=self.sa.msg_id,
             flags="Response",
             exch_type="IKE_AUTH",
         )
@@ -2683,14 +2683,13 @@ class TestInitiatorRequestWindowSize(TestInitiatorPsk):
         self.pg_start()
         ispi = int.from_bytes(self.sa.child_sas[0].ispi, "little")
         self.vapi.ikev2_initiate_rekey_child_sa(ispi=ispi)
-        self.vapi.ikev2_initiate_rekey_child_sa(ispi=ispi)
-        capture = self.pg0.get_capture(2)
+        # one request at a time: the second waits for the first response
+        with self.vapi.assert_negative_api_retval():
+            self.vapi.ikev2_initiate_rekey_child_sa(ispi=ispi)
+        capture = self.pg0.get_capture(1)
 
-        # reply in reverse order
-        self.rekey_respond(capture[1], True)
-        self.rekey_respond(capture[0], False)
+        self.rekey_respond(capture[0], True)
 
-        # verify that only the second request was accepted
         self.verify_ike_sas()
         self.verify_ike_sas_v2()
         self.verify_ipsec_sas(is_rekey=True)
@@ -3080,8 +3079,9 @@ class TestInitiatorPeerRekeyAfterRefusal(TestInitiatorPeerRekey):
 
 
 class TestInitiatorPeerRekeyRefusalAfterProbe(TestInitiatorPeerRekeyAfterRefusal):
-    """A liveness probe sent between the rekey request and its refusal does
-    not keep the refused rekey pending."""
+    """An unanswered rekey request is retransmitted unchanged, and no
+    liveness probe is sent while it waits for its response (RFC 7296
+    section 2.1)."""
 
     def config_params(self, params={}):
         super().config_params({**params, "dpd_disabled": False})
@@ -3090,27 +3090,13 @@ class TestInitiatorPeerRekeyRefusalAfterProbe(TestInitiatorPeerRekeyAfterRefusal
         self.vapi.ikev2_profile_set_liveness(period=2, max_retries=10)
         super().test_initiator()
 
-    def answer_probe(self):
-        probe = self.get_ike_header(self.pg0.get_capture(1, timeout=10)[0])
-        self.assertEqual(probe.exch_type, 37)  # INFORMATIONAL
-        self.assertNotIn("Response", probe.flags)
-        self.assertEqual(self.sa.hmac_and_decrypt(probe), b"")
-        header = ikev2.IKEv2(
-            init_SPI=self.sa.ispi,
-            resp_SPI=self.sa.rspi,
-            flags="Response",
-            exch_type=37,
-            id=probe.id,
-            next_payload="Encrypted",
-        )
-        packet = self.create_packet(self.pg0, self.encrypt_ike_msg(header, b"", None))
-        self.send_and_assert_no_replies(self.pg0, packet)
-        return probe.id
-
     def before_refusal(self, request):
         self.pg0.enable_capture()
         self.pg_start()
-        self.assertNotEqual(self.answer_probe(), request.id)
+        again = self.get_ike_header(self.pg0.get_capture(1, timeout=10)[0])
+        self.assertEqual(again.exch_type, 36)  # CREATE_CHILD_SA
+        self.assertEqual(again.id, request.id)
+        self.assertEqual(bytes(again), bytes(request))
 
 
 class TestInitiatorPeerPfsRekey(TestInitiatorPeerRekey):

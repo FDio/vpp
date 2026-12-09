@@ -643,6 +643,12 @@ counters ikev2 {
     units "packets";
     description "IKE request ignore (old msgid)";
   };
+  ike_resp_ignore {
+    severity error;
+    type counter64;
+    units "packets";
+    description "IKE response ignore (no such request)";
+  };
   not_ikev2 {
     severity error;
     type counter64;

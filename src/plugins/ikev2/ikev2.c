@@ -26,6 +26,7 @@
 #define IKEV2_LIVENESS_RETRIES 3
 #define IKEV2_LIVENESS_PERIOD_CHECK 30
 #define IKEV2_SLEEP_INTERVAL	    2.0
+#define IKEV2_REQ_TIMEOUT	    1.0
 
 ikev2_main_t ikev2_main;
 
@@ -137,6 +138,11 @@ static vlib_error_desc_t ikev2_node_error_counters[] = {
   [IKEV2_ERROR_IKE_REQ_IGNORE] = {
     .name = "ike_req_ignore",
     .desc = "IKE request ignore (old msgid)",
+    .severity = VL_COUNTER_SEVERITY_ERROR,
+  },
+  [IKEV2_ERROR_IKE_RESP_IGNORE] = {
+    .name = "ike_resp_ignore",
+    .desc = "IKE response ignore (no such request)",
     .severity = VL_COUNTER_SEVERITY_ERROR,
   },
   [IKEV2_ERROR_NOT_IKEV2] = {
@@ -472,6 +478,7 @@ ikev2_sa_free_all_vec (ikev2_sa_t * sa)
   vec_free (sa->last_sa_init_res_packet_data);
 
   vec_free (sa->last_res_packet_data);
+  vec_free (sa->req_packet_data);
 
   ikev2_sa_free_all_child_sa (&sa->childs);
 }
@@ -1605,7 +1612,6 @@ ikev2_process_informational_req (vlib_main_t * vm,
   u32 dlen = 0;
   ikev2_notify_t *n = 0;
 
-  sa->liveness_retries = 0;
   if (ip_addr_version (&sa->iaddr) == AF_IP4)
     log_debug ("ispi %lx rspi %lx INFORMATIONAL received from %U", clib_host_to_net_u64 (ike->ispi),
 	       clib_host_to_net_u64 (ike->rspi), format_ip4_address, &ip_addr_v4 (&sa->iaddr));
@@ -1733,6 +1739,8 @@ ikev2_complete_sa_rekey (ikev2_sa_t *sa_new, ikev2_sa_t *sa_old, ikev2_sa_rekey_
   sa_new->last_sa_init_res_packet_data = 0;
   sa_new->last_msg_id = ~0;
   sa_new->last_res_packet_data = 0;
+  sa_new->req_packet_data = 0;
+  sa_new->req_n_sent = 0;
   sa_new->last_init_msg_id = 0;
   clib_memset (&sa_new->stats, 0, sizeof (sa_new->stats));
 
@@ -3888,6 +3896,51 @@ ikev2_retransmit_sa_init (ike_header_t * ike, ip_address_t iaddr,
   return 0;
 }
 
+/* The time to wait for the response to the n-th transmission of a request,
+   doubled with each one, up to the liveness period. */
+static f64
+ikev2_req_timeout (u8 n_sent)
+{
+  f64 timeout = IKEV2_REQ_TIMEOUT * (1 << clib_min (n_sent - 1, 16));
+
+  return clib_max (IKEV2_REQ_TIMEOUT, clib_min (timeout, (f64) ikev2_main.liveness_period));
+}
+
+static_always_inline int
+ikev2_req_pending (ikev2_sa_t *sa)
+{
+  return vec_len (sa->req_packet_data) > 0;
+}
+
+/* Keeps a request of this side, as sent, for its retransmission. */
+static void
+ikev2_keep_req (vlib_main_t *vm, ikev2_sa_t *sa, ike_header_t *ike, u32 len)
+{
+  vec_reset_length (sa->req_packet_data);
+  vec_add (sa->req_packet_data, ike, len);
+  sa->req_n_sent = 1;
+  sa->req_retransmit_time = vlib_time_now (vm) + ikev2_req_timeout (1);
+}
+
+/* The outstanding request is answered; the peer is alive, so the next
+   liveness check is a period later. */
+static void
+ikev2_req_done (vlib_main_t *vm, ikev2_sa_t *sa)
+{
+  vec_reset_length (sa->req_packet_data);
+  sa->liveness_period_check = vlib_time_now (vm) + ikev2_main.liveness_period;
+}
+
+/* The response to the outstanding request of this side. */
+static int
+ikev2_is_req_response (ikev2_sa_t *sa, ike_header_t *ike)
+{
+  ike_header_t *req = (ike_header_t *) sa->req_packet_data;
+
+  return ike_hdr_is_response (ike) && ikev2_req_pending (sa) && req->msgid == ike->msgid &&
+	 req->exchange == ike->exchange;
+}
+
 static u32
 ikev2_retransmit_resp (ikev2_sa_t * sa, ike_header_t * ike)
 {
@@ -4278,6 +4331,8 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 			  if (~0 == slen)
 			    vlib_node_increment_counter (vm, node->node_index,
 							 IKEV2_ERROR_NO_BUFF_SPACE, 1);
+			  else
+			    ikev2_keep_req (vm, sa0, ike0, slen);
 			}
 		      else
 			{
@@ -4325,8 +4380,17 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 		  goto dispatch0;
 		}
 
+	      if (ike_hdr_is_response (ike0) && !ikev2_is_req_response (sa0, ike0))
+		{
+		  vlib_node_increment_counter (vm, node->node_index, IKEV2_ERROR_IKE_RESP_IGNORE,
+					       1);
+		  goto dispatch0;
+		}
+
 	      sa0->dst_port = clib_net_to_host_u16 (udp0->src_port);
 	      res = ikev2_process_auth_req (vm, sa0, ike0, rlen);
+	      if (res && ike_hdr_is_response (ike0))
+		ikev2_req_done (vm, sa0);
 	      if (res)
 		ikev2_sa_auth (sa0, vm);
 	      else
@@ -4392,6 +4456,13 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 		  goto dispatch0;
 		}
 
+	      if (ike_hdr_is_response (ike0) && !ikev2_is_req_response (sa0, ike0))
+		{
+		  vlib_node_increment_counter (vm, node->node_index, IKEV2_ERROR_IKE_RESP_IGNORE,
+					       1);
+		  goto dispatch0;
+		}
+
 	      res = ikev2_process_informational_req (vm, sa0, ike0, rlen);
 	      if (!res)
 		{
@@ -4401,6 +4472,8 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 		  slen = ~0;
 		  goto dispatch0;
 		}
+	      if (ike_hdr_is_response (ike0))
+		ikev2_req_done (vm, sa0);
 
 	      if (sa0->del)
 		{
@@ -4496,6 +4569,13 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 		  goto dispatch0;
 		}
 
+	      if (ike_hdr_is_response (ike0) && !ikev2_is_req_response (sa0, ike0))
+		{
+		  vlib_node_increment_counter (vm, node->node_index, IKEV2_ERROR_IKE_RESP_IGNORE,
+					       1);
+		  goto dispatch0;
+		}
+
 	      ikev2_peer_rekey_t peer = { 0 };
 	      res = ikev2_process_create_child_sa_req (vm, sa0, ike0, rlen, &peer);
 	      if (!res)
@@ -4507,6 +4587,8 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 		  slen = ~0;
 		  goto dispatch0;
 		}
+	      if (ike_hdr_is_response (ike0))
+		ikev2_req_done (vm, sa0);
 	      /* 2: an error response that is fully handled; nothing to install or send */
 	      if (res == 2)
 		{
@@ -5053,6 +5135,52 @@ ikev2_get_new_ike_header_buff (vlib_main_t * vm, vlib_buffer_t ** b)
     }
   *b = vlib_get_buffer (vm, bi0);
   return bi0;
+}
+
+/* Sends a message of this side of the IKE SA; the buffer holds the IKE
+   message of length len. */
+static void
+ikev2_send_sa_msg (vlib_main_t *vm, ikev2_sa_t *sa, u32 bi0, u32 len)
+{
+  ike_header_t *ike = vlib_buffer_get_current (vlib_get_buffer (vm, bi0));
+  ip_address_t *src = &sa->iaddr, *dst = &sa->raddr;
+  u16 dp = sa->dst_port ? sa->dst_port : ikev2_get_port (sa);
+
+  if (!sa->is_initiator)
+    {
+      src = &sa->raddr;
+      dst = &sa->iaddr;
+    }
+
+  if (ikev2_natt_active (sa))
+    len = ikev2_insert_non_esp_marker (ike, len);
+  ikev2_send_ike (vm, src, dst, bi0, len, ikev2_get_port (sa), dp, sa->sw_if_index);
+}
+
+/* Sends a request of this side, which is kept until its response arrives. */
+static void
+ikev2_send_req (vlib_main_t *vm, ikev2_sa_t *sa, u32 bi0, u32 len)
+{
+  ikev2_keep_req (vm, sa, vlib_buffer_get_current (vlib_get_buffer (vm, bi0)), len);
+  ikev2_send_sa_msg (vm, sa, bi0, len);
+}
+
+/* Sends the outstanding request again, unchanged (RFC 7296 section 2.1). */
+static void
+ikev2_resend_req (vlib_main_t *vm, ikev2_sa_t *sa)
+{
+  vlib_buffer_t *b0;
+  u32 len = vec_len (sa->req_packet_data);
+  u32 bi0 = ikev2_get_new_ike_header_buff (vm, &b0);
+
+  if (!bi0)
+    {
+      log_err ("buffer alloc failure");
+      return;
+    }
+
+  clib_memcpy_fast (vlib_buffer_get_current (b0), sa->req_packet_data, len);
+  ikev2_send_sa_msg (vm, sa, bi0, len);
 }
 
 clib_error_t *
@@ -5912,6 +6040,8 @@ ikev2_initiate_sa_init (vlib_main_t * vm, u8 * name)
     {
       ikev2_send_ike (vm, &src_if_ip, &p->responder.addr, bi0, len, IKEV2_PORT,
 		      sa.dst_port, sa.sw_if_index);
+      sa0->req_n_sent = 1;
+      sa0->req_retransmit_time = vlib_time_now (vm) + ikev2_req_timeout (1);
 
       if (ip_addr_version (&p->responder.addr) == AF_IP4)
 	log_debug ("ispi %lx rspi %lx IKEV2_EXCHANGE_SA_INIT sent to %U",
@@ -5958,12 +6088,7 @@ ikev2_send_informational_delete (vlib_main_t *vm, ikev2_sa_t *sa, ikev2_protocol
   sa->last_init_msg_id += 1;
   len = ikev2_generate_message (vm, b0, sa, ike0, 0, 0, 0);
   if (~0 != len)
-    {
-      if (ikev2_natt_active (sa))
-	len = ikev2_insert_non_esp_marker (ike0, len);
-      ikev2_send_ike (vm, &sa->iaddr, &sa->raddr, bi0, len, ikev2_get_port (sa), sa->dst_port,
-		      sa->sw_if_index);
-    }
+    ikev2_send_req (vm, sa, bi0, len);
   else
     vlib_buffer_free_one (vm, bi0);
 }
@@ -6008,16 +6133,9 @@ ikev2_delete_child_sa_internal (vlib_main_t *vm, ikev2_sa_t *sa, ikev2_child_sa_
   sa->last_init_msg_id += 1;
   len = ikev2_generate_message (vm, b0, sa, ike0, 0, 0, 0);
   if (~0 != len)
-    {
-      if (ikev2_natt_active (sa))
-	len = ikev2_insert_non_esp_marker (ike0, len);
-      ikev2_send_ike (vm, &sa->iaddr, &sa->raddr, bi0, len, ikev2_get_port (sa), sa->dst_port,
-		      sa->sw_if_index);
-    }
+    ikev2_send_req (vm, sa, bi0, len);
   else
-    {
-      vlib_buffer_free_one (vm, bi0);
-    }
+    vlib_buffer_free_one (vm, bi0);
 
   ikev2_sa_del_child_sa (sa, csa);
   return 0;
@@ -6048,6 +6166,9 @@ ikev2_initiate_delete_child_sa (vlib_main_t * vm, u32 ispi)
       r = clib_error_return (0, "Child SA not found");
       return r;
     }
+
+  if (ikev2_req_pending (fsa))
+    return clib_error_return (0, "IKE SA has a request waiting for its response");
 
   int rv = ikev2_delete_child_sa_internal (vm, fsa, fchild);
   if (rv)
@@ -6133,18 +6254,14 @@ ikev2_rekey_child_sa_internal (vlib_main_t * vm, ikev2_sa_t * sa,
   rekey->spi = proposals[0].spi;
   rekey->ispi = csa->i_proposals->spi;
   len = ikev2_generate_message (vm, b0, sa, ike0, proposals, 0, 0);
-  if (~0 == len)
-    return;
-
-  if (ikev2_natt_active (sa))
-    len = ikev2_insert_non_esp_marker (ike0, len);
-  if (sa->is_initiator)
-    ikev2_send_ike (vm, &sa->iaddr, &sa->raddr, bi0, len, ikev2_get_port (sa), sa->dst_port,
-		    sa->sw_if_index);
-  else
-    ikev2_send_ike (vm, &sa->raddr, &sa->iaddr, bi0, len, ikev2_get_port (sa), sa->dst_port,
-		    sa->sw_if_index);
   vec_free (proposals);
+  if (~0 == len)
+    {
+      vlib_buffer_free_one (vm, bi0);
+      return;
+    }
+
+  ikev2_send_req (vm, sa, bi0, len);
 }
 
 clib_error_t *
@@ -6181,6 +6298,8 @@ ikev2_initiate_rekey_child_sa (vlib_main_t * vm, u32 ispi)
 	 locked. */
       if (fsa->old_remote_id_present)
 	return clib_error_return (0, "Previous Child SA rekey is in its grace period");
+      if (ikev2_req_pending (fsa))
+	return clib_error_return (0, "IKE SA has a request waiting for its response");
       ikev2_rekey_child_sa_internal (vm, fsa, fchild);
     }
 
@@ -6372,6 +6491,11 @@ ikev2_mngr_process_child_sa (vlib_main_t *vm, ikev2_sa_t *sa, ikev2_child_sa_t *
 
   if (sa->profile_initiated && p && csa->time_to_expiration && now > csa->time_to_expiration)
     {
+      /* one request at a time: the rekey or delete waits for the response
+	 to the outstanding one */
+      if (ikev2_req_pending (sa))
+	return res;
+
       if (vec_len (sa->childs) != 1)
 	{
 	  /* The callee logs a failure; the expired Child is retried next tick. */
@@ -6503,6 +6627,13 @@ ikev2_process_pending_sa_init_one (vlib_main_t *vm, ikev2_main_t *km,
   ikev2_profile_t *p;
   u32 bi0;
   u8 *nat_sha, *np;
+  f64 now = vlib_time_now (vm);
+
+  /* RFC 7296 section 2.1: retransmitted after a timeout, which is doubled
+     with each transmission */
+  if (sa->req_n_sent && now < sa->req_retransmit_time)
+    return;
+
   p = pool_elt_at_index (km->profiles, sa->profile_index);
 
   if (!p->responder.is_resolved)
@@ -6567,6 +6698,9 @@ ikev2_process_pending_sa_init_one (vlib_main_t *vm, ikev2_main_t *km,
 
   ikev2_send_ike (vm, &sa->iaddr, &sa->raddr, bi0, vec_len (sa->last_sa_init_req_packet_data),
 		  ikev2_get_port (sa), IKEV2_PORT, sa->sw_if_index);
+  if (sa->req_n_sent < 255)
+    sa->req_n_sent++;
+  sa->req_retransmit_time = now + ikev2_req_timeout (sa->req_n_sent);
 }
 
 static void
@@ -6589,11 +6723,9 @@ ikev2_process_pending_sa_init (vlib_main_t *vm, ikev2_main_t *km)
 static void
 ikev2_send_informational_request (vlib_main_t *vm, ikev2_sa_t *sa)
 {
-  ip_address_t *src, *dst;
   ike_header_t *ike0;
   vlib_buffer_t *b0;
   u32 bi0 = 0;
-  u16 dp;
   int len;
 
   bi0 = ikev2_get_new_ike_header_buff (vm, &b0);
@@ -6612,25 +6744,12 @@ ikev2_send_informational_request (vlib_main_t *vm, ikev2_sa_t *sa)
   sa->last_init_msg_id += 1;
   len = ikev2_generate_message (vm, b0, sa, ike0, 0, 0, 0);
   if (~0 == len)
-    return;
-
-  if (ikev2_natt_active (sa))
-    len = ikev2_insert_non_esp_marker (ike0, len);
-
-  if (sa->is_initiator)
     {
-      src = &sa->iaddr;
-      dst = &sa->raddr;
-    }
-  else
-    {
-      dst = &sa->iaddr;
-      src = &sa->raddr;
+      vlib_buffer_free_one (vm, bi0);
+      return;
     }
 
-  dp = sa->dst_port ? sa->dst_port : ikev2_get_port (sa);
-
-  ikev2_send_ike (vm, src, dst, bi0, len, ikev2_get_port (sa), dp, sa->sw_if_index);
+  ikev2_send_req (vm, sa, bi0, len);
 }
 
 void
@@ -6640,25 +6759,40 @@ ikev2_disable_dpd (void)
   km->dpd_disabled = 1;
 }
 
+/* Retransmits the outstanding request of this side, and checks the liveness
+   of the peer when there is none (RFC 7296 section 2.4). Returns 1 when the
+   peer is dead: it answered none of the transmissions of a request. With dead
+   peer detection disabled, an unanswered request is dropped instead. */
 static int
-ikev2_mngr_process_responder_sas (vlib_main_t *vm, ikev2_sa_t *sa)
+ikev2_mngr_process_req (vlib_main_t *vm, ikev2_sa_t *sa)
 {
   ikev2_main_t *km = &ikev2_main;
-
-  if (!sa->keys_generated)
-    return 0;
-
-  if (sa->liveness_retries >= km->liveness_max_retries)
-    return 1;
-
   f64 now = vlib_time_now (vm);
 
-  if (sa->liveness_period_check < now)
+  if (ikev2_req_pending (sa))
     {
-      sa->liveness_retries++;
-      sa->liveness_period_check = now + km->liveness_period;
-      ikev2_send_informational_request (vm, sa);
+      if (now < sa->req_retransmit_time)
+	return 0;
+
+      if (sa->req_n_sent >= km->liveness_max_retries)
+	{
+	  if (!km->dpd_disabled)
+	    return 1;
+	  vec_reset_length (sa->req_packet_data);
+	  return 0;
+	}
+
+      sa->req_n_sent++;
+      sa->req_retransmit_time = now + ikev2_req_timeout (sa->req_n_sent);
+      ikev2_resend_req (vm, sa);
+      return 0;
     }
+
+  if (km->dpd_disabled || sa->state != IKEV2_STATE_AUTHENTICATED || now < sa->liveness_period_check)
+    return 0;
+
+  sa->liveness_period_check = now + km->liveness_period;
+  ikev2_send_informational_request (vm, sa);
   return 0;
 }
 
@@ -6690,8 +6824,22 @@ ikev2_mngr_process_fn (vlib_main_t * vm, vlib_node_runtime_t * rt,
 
 	  if (sa->state == IKEV2_STATE_SA_INIT)
 	    {
-	      if (vec_len (sa->childs) > 0)
+	      int dead;
+
+	      /* the IKE_AUTH request of this side is retransmitted until the
+		 peer is considered dead */
+	      if (ikev2_req_pending (sa))
+		dead = ikev2_mngr_process_req (vm, sa);
+	      else if (sa->is_initiator)
+		dead = vec_len (sa->childs) > 0;
+	      else
+		/* the IKE_AUTH request of the peer never came */
+		dead = !km->dpd_disabled &&
+		       vlib_time_now (vm) > sa->liveness_period_check +
+					      (f64) km->liveness_period * km->liveness_max_retries;
+	      if (dead)
 		vec_add1 (to_be_deleted, sa - km->sas);
+	      continue;
 	    }
 	  else if (sa->state != IKEV2_STATE_AUTHENTICATED)
 	    {
@@ -6715,7 +6863,7 @@ ikev2_mngr_process_fn (vlib_main_t * vm, vlib_node_runtime_t * rt,
 	  if (del_old_ids)
 	    ikev2_mngr_process_del_old_remote_id (vm, sa);
 
-	  if (!km->dpd_disabled && ikev2_mngr_process_responder_sas (vm, sa))
+	  if (ikev2_mngr_process_req (vm, sa))
 	    vec_add1 (to_be_deleted, sa - km->sas);
 	}
 
