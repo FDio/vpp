@@ -70,6 +70,18 @@ typedef CLIB_PACKED (struct {
   u8 reserved[3]; u8 payload[0];
 }) ike_id_payload_header_t;
 
+/* RFC 7296 section 3.6: X.509 Certificate - Signature */
+#define IKEV2_CERT_ENCODING_X509_SIGNATURE 4
+
+typedef struct __clib_packed
+{
+  u8 nextpayload;
+  u8 flags;
+  u16 length;
+  u8 encoding;
+  u8 payload[0];
+} ike_cert_payload_header_t;
+
 #define IKE_VERSION_2                    0x20
 
 #define IKEV2_EXCHANGE_SA_INIT           34
@@ -90,6 +102,7 @@ typedef CLIB_PACKED (struct {
 #define IKEV2_PAYLOAD_KE        34
 #define IKEV2_PAYLOAD_IDI       35
 #define IKEV2_PAYLOAD_IDR       36
+#define IKEV2_PAYLOAD_CERT	37
 #define IKEV2_PAYLOAD_AUTH      39
 #define IKEV2_PAYLOAD_NONCE     40
 #define IKEV2_PAYLOAD_NOTIFY    41
@@ -377,6 +390,7 @@ clib_error_t *ikev2_set_profile_esp_transforms (vlib_main_t * vm, u8 * name,
 clib_error_t *ikev2_set_profile_sa_lifetime (vlib_main_t * vm, u8 * name,
 					     u64 lifetime, u32 jitter,
 					     u32 handover, u64 maxdata);
+clib_error_t *ikev2_set_local_cert (vlib_main_t *vm, u8 *file);
 clib_error_t *ikev2_set_profile_ike_lifetime (u8 *name, u64 lifetime, u32 jitter);
 clib_error_t *ikev2_set_profile_anti_replay_window (u8 *name, u32 window_size);
 clib_error_t *ikev2_set_profile_tunnel_interface (vlib_main_t * vm, u8 * name,

@@ -788,6 +788,24 @@ vl_api_ikev2_set_local_key_t_handler (vl_api_ikev2_set_local_key_t * mp)
 }
 
 static void
+vl_api_ikev2_set_local_cert_t_handler (vl_api_ikev2_set_local_cert_t *mp)
+{
+  vl_api_ikev2_set_local_cert_reply_t *rmp;
+  u8 *file = format (0, "%s%c", mp->cert_file, 0);
+  clib_error_t *error = ikev2_set_local_cert (vlib_get_main (), file);
+  int rv = 0;
+
+  vec_free (file);
+  if (error)
+    {
+      log_err ("%U", format_clib_error, error);
+      clib_error_free (error);
+      rv = VNET_API_ERROR_UNSPECIFIED;
+    }
+  REPLY_MACRO_END (VL_API_IKEV2_SET_LOCAL_CERT_REPLY);
+}
+
+static void
 vl_api_ikev2_set_responder_hostname_t_handler (
   vl_api_ikev2_set_responder_hostname_t *mp)
 {
