@@ -49,7 +49,7 @@ void _pool_init_fixed (void **pool_ptr, uword elt_sz, uword max_elts,
   _pool_init_fixed ((void **) &(P), _vec_elt_sz (P), E, _vec_align (P, 0));
 
 /** Validate a pool */
-always_inline void
+__clib_pool_uses always_inline void
 pool_validate (void *v)
 {
   pool_header_t *p = pool_header (v);
@@ -67,7 +67,7 @@ pool_validate (void *v)
 /** Number of active elements in a pool.
  * @return Number of active elements in a pool
  */
-always_inline uword
+__clib_pool_uses always_inline uword
 pool_elts (void *v)
 {
   uword ret = vec_len (v);
@@ -89,7 +89,7 @@ pool_elts (void *v)
 #define _pool_len(p)	_vec_len(p)
 
 /** Memory usage of pool header. */
-always_inline uword
+__clib_pool_uses always_inline uword
 pool_header_bytes (void *v)
 {
   pool_header_t *p = pool_header (v);
@@ -110,7 +110,7 @@ pool_header_bytes (void *v)
 #define pool_max_len(P) vec_max_len (P)
 
 /** Number of free elements in pool */
-static_always_inline uword
+__clib_pool_uses static_always_inline uword
 _pool_free_elts (void *p, uword elt_sz)
 {
   pool_header_t *ph;
@@ -200,7 +200,7 @@ done:
 /** Allocate an object E from a pool P and zero it */
 #define pool_get_zero(P,E) pool_get_aligned_zero(P,E,0)
 
-always_inline int
+__clib_pool_uses always_inline int
 _pool_get_will_expand (void *p, uword elt_sz)
 {
   pool_header_t *ph;
@@ -225,7 +225,7 @@ _pool_get_will_expand (void *p, uword elt_sz)
 
 #define pool_get_will_expand(P) _pool_get_will_expand (P, sizeof ((P)[0]))
 
-always_inline int
+__clib_pool_uses always_inline int
 _pool_put_will_expand (void *p, uword index, uword elt_sz)
 {
   pool_header_t *ph = pool_header (p);
@@ -315,7 +315,7 @@ _pool_alloc (void **pp, uword n_elts, uword align, void *heap, uword elt_sz)
 #define pool_alloc_aligned(P, N, A) pool_alloc_aligned_heap (P, N, A, 0)
 #define pool_alloc(P, N)	    pool_alloc_aligned_heap (P, N, 0, 0)
 
-static_always_inline void *
+__clib_returns_owned __clib_pool_uses static_always_inline void *
 _pool_dup (void *p, uword align, uword elt_sz)
 {
   pool_header_t *nph, *ph = pool_header (p);

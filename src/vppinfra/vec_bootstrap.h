@@ -55,7 +55,7 @@ always_inline uword __vec_elt_sz (uword elt_sz, int is_void);
   __vec_elt_sz (sizeof ((V)[0]), _vec_is_void (V)) /* NOLINT */
 #define _vec_align(V, A) __vec_align (__alignof__((V)[0]), A)
 
-always_inline __clib_nosanitize_addr uword
+__clib_vec_uses always_inline __clib_nosanitize_addr uword
 vec_get_header_size (void *v)
 {
   uword header_size = _vec_find (v)->hdr_size * VEC_MIN_ALIGN;
@@ -68,7 +68,7 @@ vec_get_header_size (void *v)
     the user pointer to the vector.
 */
 
-always_inline void *
+__clib_vec_uses always_inline void *
 vec_header (void *v)
 {
   return v ? v - vec_get_header_size (v) : 0;
@@ -80,7 +80,7 @@ vec_header (void *v)
     alignment given the user pointer to the vector.
 */
 
-always_inline void *
+__clib_vec_uses always_inline void *
 vec_header_end (void *v)
 {
   return v + vec_get_header_size (v);
@@ -101,7 +101,7 @@ __vec_len (void *v)
 #define _vec_len(v)	__vec_len ((void *) (v))
 #define vec_len(v)	((v) ? _vec_len(v) : 0)
 
-u32 vec_len_not_inline (void *v);
+__clib_vec_uses u32 vec_len_not_inline (void *v);
 
 /** \brief Number of data bytes in vector. */
 
@@ -124,13 +124,13 @@ __clib_vec_uses uword vec_mem_size (void *v);
  * @return number of elements that can fit into vector
  */
 
-always_inline uword
+__clib_vec_uses always_inline uword
 vec_max_bytes (void *v)
 {
   return v ? vec_mem_size (v) - vec_get_header_size (v) : 0;
 }
 
-always_inline uword
+__clib_vec_uses always_inline uword
 _vec_max_len (void *v, uword elt_sz)
 {
   return vec_max_bytes (v) / elt_sz;
@@ -138,7 +138,7 @@ _vec_max_len (void *v, uword elt_sz)
 
 #define vec_max_len(v) _vec_max_len (v, _vec_elt_sz (v))
 
-static_always_inline void
+__clib_vec_uses static_always_inline void
 _vec_set_grow_elts (void *v, uword n_elts)
 {
   uword max = pow2_mask (BITS (_vec_find (0)->grow_elts));

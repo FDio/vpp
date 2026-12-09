@@ -16,13 +16,13 @@ typedef struct
   u32 next, n_enq;
 } clib_ring_header_t;
 
-always_inline clib_ring_header_t *
+__clib_vec_uses always_inline clib_ring_header_t *
 clib_ring_header (void *v)
 {
   return vec_header (v);
 }
 
-always_inline void
+__clib_vec_uses always_inline void
 clib_ring_reset (void *v)
 {
   clib_ring_header_t *h = clib_ring_header (v);
@@ -30,7 +30,7 @@ clib_ring_reset (void *v)
   h->n_enq = 0;
 }
 
-always_inline void
+__clib_vec_grows always_inline void
 clib_ring_new_inline (void **p, u32 elt_bytes, u32 size, u32 align)
 {
   void *v;
@@ -52,14 +52,14 @@ clib_ring_new_inline (void **p, u32 elt_bytes, u32 size, u32 align)
 
 #define clib_ring_free(f) vec_free ((f))
 
-always_inline u32
+__clib_vec_uses always_inline u32
 clib_ring_n_enq (void *v)
 {
   clib_ring_header_t *h = clib_ring_header (v);
   return h->n_enq;
 }
 
-always_inline void *
+__clib_vec_uses always_inline void *
 clib_ring_get_last_inline (void *v, u32 elt_bytes, int enqueue)
 {
   clib_ring_header_t *h = clib_ring_header (v);
@@ -91,7 +91,7 @@ clib_ring_get_last_inline (ring, sizeof(ring[0]), 1)
 #define clib_ring_get_last(ring) \
 clib_ring_get_last_inline (ring, sizeof(ring[0]), 0)
 
-always_inline void *
+__clib_vec_uses always_inline void *
 clib_ring_get_first_inline (void *v, u32 elt_bytes, int dequeue)
 {
   clib_ring_header_t *h = clib_ring_header (v);

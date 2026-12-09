@@ -37,6 +37,7 @@ test_pool_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command
 	}
 
       ALWAYS_ASSERT (pool_free_elts (pool) == this_size);
+      pool_free (pool);
     }
 
   vlib_cli_output (vm, "Test succeeded...\n");
