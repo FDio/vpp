@@ -1,0 +1,50 @@
+# TCP echo with TCP-AO (RFC 5925), started with 'vpp -c echo-tcp-ao.yaml'.
+# VPP listens on TCP port 1234 and sends back the bytestream it receives on
+# each connection. The connections with the peers of a key sign each segment
+# with it and drop the segments of the peer which are not signed with it.
+#
+# tap0 connects the host to VPP. After the start the host has the interface
+# vpp0 with 10.255.0.2/24 and VPP is 10.255.0.1.
+#
+# A client on the host needs one of the keys with send-id and recv-id
+# swapped, Linux 6.7 or later adds it with the TCP_AO_ADD_KEY socket option
+# before connect. Tools like nc can not, echo-tcp-ao_host.py does, with the
+# first key, or with 'echo-tcp-ao_host.py cmac' with the second one, which is
+# for all hosts of the subnet. A client without a key, or with another one,
+# gets no answer, the reasons are counted:
+#
+#   vpp# show errors
+#   vpp# show echo tcp verbose
+#
+# The secrets are for a test only.
+
+interfaces:
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        ip4: 10.255.0.2/24
+    state: up
+    ip4:
+      address: 10.255.0.1/24
+
+echo:
+  tcp:
+    port: 1234
+    ao-keys:
+      - peer: 10.255.0.2/32
+        send-id: 1
+        recv-id: 2
+        algorithm: hmac-sha-1-96
+        secret: test-secret
+      - peer: 10.255.0.0/24
+        send-id: 3
+        recv-id: 4
+        algorithm: aes-128-cmac-96
+        secret-hex: 000102030405060708090a0b0c0d0e0f
+        exclude-options: true
+
+# logging:
+#   class:
+#     echo: { level: debug, syslog-level: debug }

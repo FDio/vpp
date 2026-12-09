@@ -19,6 +19,28 @@ tcp_echo_main_t tcp_echo_main = {
   .listener_handle = SESSION_INVALID_HANDLE,
 };
 
+static transport_ao_info_t
+tcp_echo_ao_info (session_t *s)
+{
+  transport_endpt_attr_t attr = { .type = TRANSPORT_ENDPT_ATTR_AO_INFO };
+
+  if (session_transport_attribute (s, 1 /* is_get */, &attr))
+    return (transport_ao_info_t) {};
+  return attr.ao_info;
+}
+
+static u8 *
+format_tcp_echo_ao (u8 *s, va_list *args)
+{
+  transport_ao_info_t *info = va_arg (*args, transport_ao_info_t *);
+
+  if (!info->is_enabled)
+    return format (s, "without TCP-AO");
+  return format (s, "TCP-AO send-id %u rnext-id %u good %u bad-mac %u no-key %u missing %u",
+		 info->current_send_id, info->rnext_id, info->n_good, info->n_bad, info->n_no_key,
+		 info->n_missing);
+}
+
 static void
 tcp_echo_disconnect (session_t *s)
 {
@@ -78,9 +100,11 @@ static int
 tcp_echo_accept_callback (session_t *s)
 {
   transport_connection_t *tc = session_get_transport (s);
+  transport_ao_info_t info = tcp_echo_ao_info (s);
 
-  log_debug ("[%u:%u] accepted from %U:%u", s->thread_index, s->session_index, format_ip46_address,
-	     &tc->rmt_ip, IP46_TYPE_ANY, clib_net_to_host_u16 (tc->rmt_port));
+  log_debug ("[%u:%u] accepted from %U:%u, %U", s->thread_index, s->session_index,
+	     format_ip46_address, &tc->rmt_ip, IP46_TYPE_ANY, clib_net_to_host_u16 (tc->rmt_port),
+	     format_tcp_echo_ao, &info);
   s->session_state = SESSION_STATE_READY;
   return 0;
 }
@@ -96,14 +120,20 @@ tcp_echo_connected_callback (__clib_unused u32 app_index, __clib_unused u32 api_
 static void
 tcp_echo_disconnect_callback (session_t *s)
 {
-  log_debug ("[%u:%u] closed by peer", s->thread_index, s->session_index);
+  transport_ao_info_t info = tcp_echo_ao_info (s);
+
+  log_debug ("[%u:%u] closed by peer, %U", s->thread_index, s->session_index, format_tcp_echo_ao,
+	     &info);
   tcp_echo_rx_callback (s);
 }
 
 static void
 tcp_echo_reset_callback (session_t *s)
 {
-  log_debug ("[%u:%u] reset by peer", s->thread_index, s->session_index);
+  transport_ao_info_t info = tcp_echo_ao_info (s);
+
+  log_debug ("[%u:%u] reset by peer, %U", s->thread_index, s->session_index, format_tcp_echo_ao,
+	     &info);
   tcp_echo_disconnect (s);
 }
 
@@ -192,7 +222,21 @@ tcp_echo_listen (u16 port)
   a.sep_ext.transport_proto = TRANSPORT_PROTO_TCP;
   a.sep_ext.port = clib_host_to_net_u16 (port);
 
+  if (vec_len (tem->ao_keys))
+    {
+      u32 len = vec_len (tem->ao_keys) * sizeof (tem->ao_keys[0]);
+      transport_endpt_ext_cfg_t *ext_cfg;
+
+      /* the chunk is larger than the configs it holds */
+      session_endpoint_init_ext_cfgs (&a.sep_ext, len + TRANSPORT_ENDPT_EXT_CFG_HEADER_SIZE + 1);
+      ext_cfg = session_endpoint_add_ext_cfg (&a.sep_ext, TRANSPORT_ENDPT_EXT_CFG_TCP_AO, len);
+      clib_memcpy (ext_cfg->data, tem->ao_keys, len);
+    }
+
   rv = vnet_listen (&a);
+  if (a.sep_ext.ext_cfgs.len)
+    clib_memset (a.sep_ext.ext_cfgs.data, 0, a.sep_ext.ext_cfgs.len);
+  session_endpoint_free_ext_cfgs (&a.sep_ext);
   if (rv)
     return clib_error_return (0, "listen on port %u failed: %U", port, format_session_error, rv);
 
@@ -212,6 +256,52 @@ tcp_echo_unlisten (session_handle_t handle)
   vnet_unlisten (&a);
 }
 
+static void
+tcp_echo_ao_keys_free (void)
+{
+  tcp_echo_main_t *tem = &tcp_echo_main;
+
+  vec_zero (tem->ao_keys);
+  vec_free (tem->ao_keys);
+}
+
+clib_error_t *
+tcp_echo_ao_key_init (transport_ao_key_t *key, ip_prefix_t *peer, u8 send_id, u8 recv_id,
+		      transport_ao_alg_t alg, u8 *secret, u8 exclude_options)
+{
+  if (vec_len (secret) == 0 || vec_len (secret) > TRANSPORT_AO_MAX_KEY_LEN)
+    return clib_error_return (0, "the TCP-AO secret has to have 1 to %u bytes",
+			      TRANSPORT_AO_MAX_KEY_LEN);
+
+  *key = (transport_ao_key_t) {
+    .send_id = send_id,
+    .recv_id = recv_id,
+    .alg = alg,
+    .flags = exclude_options ? TRANSPORT_AO_KEY_F_EXCLUDE_OPTIONS : 0,
+    .key_len = vec_len (secret),
+  };
+  clib_memcpy (key->key, secret, key->key_len);
+
+  if (peer)
+    {
+      key->peer_len = peer->len;
+      key->is_ip4 = ip_prefix_version (peer) == AF_IP4;
+      ip_address_to_46 (&peer->addr, &key->peer);
+    }
+  return 0;
+}
+
+/* 1 if the keys are the ones the listener has */
+static int
+tcp_echo_ao_keys_equal (transport_ao_key_t *ao_keys)
+{
+  tcp_echo_main_t *tem = &tcp_echo_main;
+
+  return vec_len (ao_keys) == vec_len (tem->ao_keys) &&
+	 (vec_len (ao_keys) == 0 ||
+	  memcmp (ao_keys, tem->ao_keys, vec_len (ao_keys) * sizeof (ao_keys[0])) == 0);
+}
+
 void
 tcp_echo_disable (void)
 {
@@ -222,13 +312,14 @@ tcp_echo_disable (void)
 
   tcp_echo_unlisten (tem->listener_handle);
   tcp_echo_detach ();
+  tcp_echo_ao_keys_free ();
   tem->listener_handle = SESSION_INVALID_HANDLE;
   tem->enabled = 0;
   log_info ("stopped listening on port %u", tem->port);
 }
 
 clib_error_t *
-tcp_echo_enable (vlib_main_t *vm, u16 port, u32 fifo_size)
+tcp_echo_enable (vlib_main_t *vm, u16 port, u32 fifo_size, transport_ao_key_t *ao_keys)
 {
   tcp_echo_main_t *tem = &tcp_echo_main;
   session_enable_disable_args_t sa = {
@@ -236,9 +327,10 @@ tcp_echo_enable (vlib_main_t *vm, u16 port, u32 fifo_size)
     .rt_engine_type = RT_BACKEND_ENGINE_RULE_TABLE,
   };
   session_handle_t old_handle = tem->listener_handle;
+  transport_ao_key_t *key;
   clib_error_t *err;
 
-  if (tem->enabled && tem->fifo_size == fifo_size)
+  if (tem->enabled && tem->fifo_size == fifo_size && tcp_echo_ao_keys_equal (ao_keys))
     {
       if (tem->port == port)
 	return 0;
@@ -253,7 +345,8 @@ tcp_echo_enable (vlib_main_t *vm, u16 port, u32 fifo_size)
       return 0;
     }
 
-  /* the fifo size is an attach option, so a new size needs a new app */
+  /* the fifo size is an attach option, so a new size needs a new app, and
+     the keys are those of the listener */
   tcp_echo_disable ();
 
   err = vnet_session_enable_disable (vm, &sa);
@@ -264,14 +357,22 @@ tcp_echo_enable (vlib_main_t *vm, u16 port, u32 fifo_size)
   if (err)
     return err;
 
+  tem->ao_keys = vec_dup (ao_keys);
   err = tcp_echo_listen (port);
   if (err)
     {
+      tcp_echo_ao_keys_free ();
       tcp_echo_detach ();
       return err;
     }
 
   tem->enabled = 1;
   log_info ("listening on port %u, fifo-size %U", port, format_memory_size, (uword) fifo_size);
+  vec_foreach (key, tem->ao_keys)
+    log_info ("TCP-AO key for %U/%u send-id %u recv-id %u %s%s", format_ip46_address, &key->peer,
+	      key->is_ip4 ? IP46_TYPE_IP4 : IP46_TYPE_IP6, key->peer_len, key->send_id,
+	      key->recv_id,
+	      key->alg == TRANSPORT_AO_ALG_HMAC_SHA1_96 ? "hmac-sha-1-96" : "aes-128-cmac-96",
+	      key->flags & TRANSPORT_AO_KEY_F_EXCLUDE_OPTIONS ? " exclude-options" : "");
   return 0;
 }
