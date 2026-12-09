@@ -235,6 +235,9 @@ typedef struct
   u64 lifetime_maxdata;
   u32 lifetime_jitter;
   u32 handover;
+  /* the IKE SAs set up from the profile are rekeyed after this, 0 never */
+  u64 ike_lifetime;
+  u32 ike_lifetime_jitter;
   u16 ipsec_over_udp_port;
   u32 anti_replay_window_size;
 
@@ -367,6 +370,10 @@ typedef struct
   /* the Delete of the Child SA replaced by our rekey waits for its response;
      the old inbound SA is kept until then */
   u8 old_child_delete_pending;
+
+  /* the rekey of this IKE SA started by this side, and when it is due */
+  ikev2_sa_rekey_t *local_sa_rekey;
+  f64 ike_rekey_time;
 
   f64 liveness_period_check;
 

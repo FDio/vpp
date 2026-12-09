@@ -527,6 +527,7 @@ ifndef
 igb
 ige
 igmp
+ike
 ikev
 Ikev
 IKEv2

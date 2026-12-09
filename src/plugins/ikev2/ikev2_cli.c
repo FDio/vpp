@@ -588,6 +588,9 @@ ikev2_profile_set_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
     return ikev2_set_profile_sa_lifetime (vm, name, cli_u64 (ctx, "seconds", 0),
 					  cli_u64 (ctx, "jitter", 0), cli_u64 (ctx, "handover", 0),
 					  cli_u64 (ctx, "max-bytes", 0));
+  if (cli_flag (ctx, "ike-lifetime"))
+    return ikev2_set_profile_ike_lifetime (name, cli_u64 (ctx, "ike-seconds", 0),
+					   cli_u64 (ctx, "ike-jitter", 0));
   if (cli_get (ctx, "anti-replay-window"))
     return ikev2_set_profile_anti_replay_window (name, cli_u64 (ctx, "anti-replay-window", 0));
   if (cli_flag (ctx, "udp-encap"))
@@ -658,6 +661,10 @@ VLIB_CLI_COMMAND (ikev2_profile_set_command, static) = {
       CLI_SEQ_LEAD (CLI_FLAG ("sa-lifetime", .help = "SA lifetime"),
 		    CLI_VALUE ("seconds", cli_type_u64), CLI_VALUE ("jitter", cli_type_u32),
 		    CLI_VALUE ("handover", cli_type_u32), CLI_VALUE ("max-bytes", cli_type_u64)),
+      CLI_SEQ_LEAD (CLI_FLAG ("ike-lifetime", .help = "IKE SA lifetime, 0 never rekeys"),
+		    CLI_VALUE ("ike-seconds", cli_type_u64),
+		    CLI_OPT_KEYWORD ("ike-jitter", cli_type_u32,
+				     .help = "random seconds added to the lifetime")),
       CLI_KEYWORD ("anti-replay-window", cli_type_u32, .help = "64..4096, power of two"),
       CLI_FLAG ("udp-encap", .help = "UDP encapsulation of the ESP"),
       CLI_SEQ_LEAD (CLI_FLAG ("ipsec-over-udp", .help = "UDP port of the ESP"),
@@ -740,6 +747,8 @@ show_ikev2_profile_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 
     vlib_cli_output (vm, "  lifetime %ld jitter %d handover %d maxdata %ld", p->lifetime,
 		     p->lifetime_jitter, p->handover, p->lifetime_maxdata);
+    if (p->ike_lifetime)
+      vlib_cli_output (vm, "  ike-lifetime %ld jitter %d", p->ike_lifetime, p->ike_lifetime_jitter);
   }
 
   return 0;
@@ -835,6 +844,12 @@ ikev2_initiate_rekey_child_sa_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   return ikev2_initiate_rekey_child_sa (vm, cli_get (ctx, "ispi")->u64);
 }
 
+static clib_error_t *
+ikev2_initiate_rekey_ike_sa_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  return ikev2_initiate_rekey_ike_sa (vm, cli_get (ctx, "ispi")->u64);
+}
+
 VLIB_CLI_COMMAND (ikev2_initiate_sa_init_command, static) = {
   .path = "ikev2 initiate sa-init",
   .short_help = "Initiate an IKE SA for a profile",
@@ -863,4 +878,11 @@ VLIB_CLI_COMMAND (ikev2_initiate_rekey_child_sa_command, static) = {
   .args = CLI_ARGS (CLI_VALUE ("ispi", cli_type_ikev2_spi, .max = CLIB_U32_MAX,
 			       .help = "child SA initiator SPI")),
   .handler = ikev2_initiate_rekey_child_sa_command_fn,
+};
+
+VLIB_CLI_COMMAND (ikev2_initiate_rekey_ike_sa_command, static) = {
+  .path = "ikev2 initiate rekey-ike-sa",
+  .short_help = "Rekey an IKE SA",
+  .args = CLI_ARGS (CLI_VALUE ("ispi", cli_type_ikev2_spi, .help = "IKE SA initiator SPI")),
+  .handler = ikev2_initiate_rekey_ike_sa_command_fn,
 };

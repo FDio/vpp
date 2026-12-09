@@ -122,7 +122,7 @@ typedef struct
   ikev2_ts_config_t local_ts, remote_ts;
   ikev2_responder_config_t responder;
   ikev2_transforms_config_t ike, esp;
-  ikev2_lifetime_config_t lifetime;
+  ikev2_lifetime_config_t lifetime, ike_lifetime;
   u32 anti_replay_window, ipsec_over_udp_port;
   u8 udp_encap, nat_traversal, initiate;
 } ikev2_profile_config_t;
@@ -204,6 +204,12 @@ static clib_config_field_t ikev2_lifetime_config_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("max-bytes", ikev2_lifetime_config_t, max_bytes, clib_config_type_uint,
 		     .help = "bytes after which the SA is rekeyed, 0 is no limit"));
 
+static clib_config_field_t ikev2_ike_lifetime_config_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("seconds", ikev2_lifetime_config_t, seconds, clib_config_type_uint,
+		     .required = 1, .help = "lifetime of the IKE SAs"),
+  CLIB_CONFIG_VALUE ("jitter", ikev2_lifetime_config_t, jitter, clib_config_type_uint,
+		     .help = "random seconds added to the lifetime"));
+
 static clib_config_field_t ikev2_profile_config_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_SECTION ("auth", ikev2_profile_config_t, auth, ikev2_auth_config_fields,
 		       .help = "authentication method and credentials"),
@@ -224,6 +230,9 @@ static clib_config_field_t ikev2_profile_config_fields[] = CLIB_CONFIG_FIELDS (
 		       .help = "transforms of the child SAs"),
   CLIB_CONFIG_SECTION ("lifetime", ikev2_profile_config_t, lifetime, ikev2_lifetime_config_fields,
 		       .help = "lifetime of the child SAs"),
+  CLIB_CONFIG_SECTION ("ike-lifetime", ikev2_profile_config_t, ike_lifetime,
+		       ikev2_ike_lifetime_config_fields,
+		       .help = "lifetime of the IKE SAs, rekeyed after it"),
   CLIB_CONFIG_VALUE ("anti-replay-window", ikev2_profile_config_t, anti_replay_window,
 		     clib_config_type_uint, .help = "64..4096, a power of two, 0 is the default"),
   CLIB_CONFIG_VALUE ("vrf", ikev2_profile_config_t, vrf, clib_config_type_string,
@@ -447,6 +456,9 @@ ikev2_profile_config_add (vlib_main_t *vm, ikev2_profile_config_t *c)
   if (c->lifetime.seconds &&
       (err = ikev2_set_profile_sa_lifetime (vm, name, c->lifetime.seconds, c->lifetime.jitter,
 					    c->lifetime.handover, c->lifetime.max_bytes)))
+    return err;
+  if (c->ike_lifetime.seconds && (err = ikev2_set_profile_ike_lifetime (
+				    name, c->ike_lifetime.seconds, c->ike_lifetime.jitter)))
     return err;
   if (c->anti_replay_window &&
       (err = ikev2_set_profile_anti_replay_window (name, c->anti_replay_window)))
