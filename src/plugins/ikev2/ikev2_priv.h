@@ -426,6 +426,11 @@ typedef struct
   /* sleep interval for ikev2_manager_process node, in seconds */
   f64 sleep_interval;
 
+  /* the manager process, and the profiles whose IKE SA the peer deleted, to
+     be initiated again by it */
+  u32 mngr_node_index;
+  u32 *reinit_profiles;
+
   /* how often a liveness check will be performed */
   u32 liveness_period;
 

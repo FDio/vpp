@@ -4834,6 +4834,15 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
       if (sa0 && (sa0->state == IKEV2_STATE_DELETED ||
 		  sa0->state == IKEV2_STATE_NOTIFY_AND_DELETE))
 	{
+	  /* the peer deleted the IKE SA of a profile we initiated; it is set
+	     up again, only a local delete takes it down */
+	  if (sa0->state == IKEV2_STATE_NOTIFY_AND_DELETE &&
+	      ike0->exchange == IKEV2_EXCHANGE_INFORMATIONAL && sa0->profile_initiated &&
+	      sa0->profile_index != ~0)
+	    {
+	      vec_add1 (km->reinit_profiles, sa0->profile_index);
+	      vlib_process_signal_event (vm, km->mngr_node_index, 0, 0);
+	    }
 	  if (!ikev2_delete_all_childs (sa0))
 	    ikev2_delete_sa (sa0);
 	}
@@ -6832,6 +6841,20 @@ ikev2_mngr_process_fn (vlib_main_t * vm, vlib_node_runtime_t * rt,
       vlib_process_wait_for_event_or_clock (vm, km->sleep_interval);
       vlib_process_get_events (vm, NULL);
 
+      vec_foreach (sai, km->reinit_profiles)
+	{
+	  if (pool_is_free_index (km->profiles, sai[0]))
+	    continue;
+	  p = pool_elt_at_index (km->profiles, sai[0]);
+	  clib_error_t *e = ikev2_initiate_sa_init (vm, p->name);
+	  if (e)
+	    {
+	      log_err ("%U", format_clib_error, e);
+	      clib_error_free (e);
+	    }
+	}
+      vec_reset_length (km->reinit_profiles);
+
       /* process ike child sas */
       ikev2_sa_t *sa;
       u32 *to_be_deleted = 0;
@@ -6978,6 +7001,7 @@ ikev2_lazy_init (ikev2_main_t *km)
   });
 
   /* wake up ikev2 process */
+  km->mngr_node_index = ikev2_mngr_process_node.index;
   vlib_process_signal_event (vlib_get_first_main (),
 			     ikev2_mngr_process_node.index, 0, 0);
 

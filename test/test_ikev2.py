@@ -39,7 +39,7 @@ from framework import VppTestCase
 from asfframework import (
     VppTestRunner,
 )
-from vpp_pg_interface import CaptureTimeoutError
+from vpp_pg_interface import CaptureTimeoutError, is_ipv6_misc
 from vpp_ikev2 import Profile, IDType, AuthMethod
 from vpp_ipip_tun_interface import VppIpIpTunInterface
 from vpp_ipsec import VppIpsecSA
@@ -904,6 +904,12 @@ class IKEv2SA(object):
     "ikev2" in config.excluded_plugins or "ipip" in config.excluded_plugins,
     "Exclude tests requiring IKEv2 plugin and IPIP plugin",
 )
+def is_sa_init_or_misc(p):
+    return is_ipv6_misc(p) or (
+        ikev2.IKEv2 in p and p[ikev2.IKEv2].exch_type == 34  # IKE_SA_INIT
+    )
+
+
 class IkePeer(VppTestCase):
     """common class for initiator and responder"""
 
@@ -1494,7 +1500,9 @@ class TemplateInitiator(IkePeer):
         self.pg0.add_stream(packet)
         self.pg0.enable_capture()
         self.pg_start()
-        capture = self.pg0.get_capture(1)
+        # VPP sets up the IKE SA of its profile again, see
+        # TestInitiatorPeerDeleteReinit
+        capture = self.pg0.get_capture(1, filter_out_fn=is_sa_init_or_misc)
         self.verify_del_sa(capture[0])
 
     def verify_nat_detection(self, packet):
@@ -2774,6 +2782,43 @@ class TestInitiatorRekeyDuringGrace(TestInitiatorRekey):
             self.vapi.ikev2_initiate_rekey_child_sa(ispi=ispi)
         self.pg0.assert_nothing_captured()
         self.verify_ipsec_sas(is_rekey=True)
+
+
+class TestInitiatorPeerDeleteReinit(TestInitiatorPsk):
+    """An IKE SA of a profile, deleted by the peer, is initiated again; only
+    a local delete takes it down."""
+
+    def test_initiator(self):
+        super().test_initiator()
+        header = ikev2.IKEv2(
+            init_SPI=self.sa.ispi,
+            resp_SPI=self.sa.rspi,
+            exch_type="INFORMATIONAL",
+            id=self.sa.new_msg_id(),
+        )
+        del_sa = ikev2.IKEv2_payload_Delete(proto="IKEv2")
+        ike_msg = self.encrypt_ike_msg(header, del_sa, "Delete")
+        packet = self.create_packet(
+            self.pg0, ike_msg, self.sa.sport, self.sa.dport, self.sa.natt, self.ip6
+        )
+        self.pg0.add_stream(packet)
+        self.pg0.enable_capture()
+        self.pg_start()
+        capture = self.pg0.get_capture(2)
+        ihs = sorted(
+            (self.get_ike_header(c) for c in capture), key=lambda ih: ih.exch_type
+        )
+        self.assertEqual(ihs[0].exch_type, 34)  # IKE_SA_INIT
+        self.assertIn("Initiator", ihs[0].flags)
+        self.assertNotIn("Response", ihs[0].flags)
+        self.assertNotEqual(ihs[0].init_SPI, self.sa.ispi)
+        self.verify_del_sa(ihs[1])
+        self.assertEqual(len(self.vapi.ikev2_sa_dump()), 0)
+
+    def delete_sas(self):
+        # the IKE SA is gone, removing the profile ends its new IKE_SA_INIT
+        self.p.remove_vpp_config()
+        self.assertIsNone(self.p.query_vpp_config())
 
 
 class TestInitiatorRekeyDeleteOld(TestInitiatorRekey):
