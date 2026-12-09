@@ -219,7 +219,9 @@ ARG1=--failfast
 endif
 
 ARG2=
-ifneq ($(findstring $(EXTENDED_TESTS),1 y yes),)
+ifeq ($(EXTENDED_TESTS),only)
+ARG2=--extended-only
+else ifneq ($(findstring $(EXTENDED_TESTS),1 y yes),)
 ARG2=--extended
 endif
 
@@ -680,8 +682,8 @@ help:
 	@echo "       disable parsing the API once before forking workers"
 	@echo "       (default: yes)"
 	@echo ""
-	@echo "   EXTENDED_TESTS=[1|y|yes]"
-	@echo "       run extended tests"
+	@echo "   EXTENDED_TESTS=[1|y|yes|only]"
+	@echo "       include extended tests, or select only extended tests"
 	@echo "       (default: no)"
 	@echo ""
 	@echo "   TEST=<filter>,[<filter>],..."

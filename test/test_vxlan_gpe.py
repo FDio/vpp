@@ -2,9 +2,8 @@
 
 from util import ip4_range
 import unittest
-from config import config
 from framework import VppTestCase
-from asfframework import VppTestRunner
+from asfframework import VppTestRunner, tag_extended
 from template_bd import BridgeDomain
 
 from scapy.layers.l2 import Ether
@@ -18,7 +17,7 @@ from vpp_vxlan_gpe_tunnel import VppVxlanGpeTunnel
 from vpp_ip import INVALID_INDEX
 
 
-@unittest.skipUnless(config.extended, "part of extended tests")
+@tag_extended
 class TestVxlanGpe(BridgeDomain, VppTestCase):
     """VXLAN-GPE Test Case"""
 

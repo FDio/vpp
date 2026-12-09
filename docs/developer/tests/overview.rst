@@ -55,6 +55,41 @@ Function flow when running a test case is:
    Method called once after running all of the test functions to perform
    the final cleanup.
 
+Extended tests
+##############
+
+Mark extended test methods with ``@tag_extended`` from ``asfframework``:
+
+.. code-block:: python
+
+   from asfframework import tag_extended
+   from framework import VppTestCase
+
+   class TestFeature(VppTestCase):
+       @tag_extended
+       def test_large_configuration(self) -> None:
+           """Exercise a configuration reserved for extended runs."""
+           ...
+
+Apply the decorator to a class when its entire test configuration is extended.
+Class markers include inherited test methods; method markers also survive
+inheritance and parameterized test generation. Existing skip decorators for
+unsupported conditions still apply.
+
+Use ``@tag_extended`` instead of
+``@unittest.skipUnless(config.extended, ...)``. The latter does not retain an
+extended marker when enabled, so extended-only discovery cannot select it.
+
+.. code-block:: shell
+
+   make test                       # normal tests; extended tests are skipped
+   make EXTENDED_TESTS=1 test       # normal and extended tests
+   make EXTENDED_TESTS=only test    # extended tests only
+
+The runner options are ``--extended`` and ``--extended-only``, respectively.
+The ``TEST`` and ``SKIP_TESTS`` filters further restrict the selected tests in
+each mode.
+
 Logging
 #######
 
