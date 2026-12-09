@@ -1,0 +1,97 @@
+# VPP as an IS-IS router, started with 'vpp -c isis.yaml'. VPP exchanges
+# routes with an IS-IS router in a Linux network namespace, and has a network
+# of hosts of its own:
+#
+#   lan -- tap0 -- VPP -- tap1 -- peer
+#   10.10.0.2     10.10.0.1  172.16.0.1   172.16.0.2, 10.20.0.0/24
+#
+# The peer runs the isisd of FRR, any other IS-IS router works the same way.
+# Create the namespaces first:
+#
+#   ip netns add lan
+#   ip netns add peer
+#
+# After VPP has started, its interface vpp1 is in the peer namespace, give
+# the peer a network and start FRR there with isisd enabled and this
+# frr.conf:
+#
+#   interface vpp1
+#    ip router isis 1
+#    isis network point-to-point
+#    isis hello-interval 5
+#    isis password clear change-me
+#   interface lo
+#    ip router isis 1
+#    isis passive
+#   router isis 1
+#    net 49.0001.0000.0000.0002.00
+#    is-type level-2-only
+#    metric-style wide
+#
+#   ip netns exec peer ip address add 10.20.0.1/24 dev lo
+#   ip netns exec peer ip link set lo up
+#
+# 'show isis adjacency' shows the peer in the state up, 'show isis route' the
+# network 10.20.0.0/24 of the peer, which VPP installs in its FIB, so
+#
+#   ip netns exec lan ping 10.20.0.1
+#
+# reaches the peer, which learned 10.10.0.0/24 from VPP. The hellos between
+# VPP and the peer carry a cleartext password.
+#
+# tap0 is passive: its network is advertised, but there is no IS-IS router on
+# it, so VPP sends no hellos there. The static route 192.168.0.0/16 is
+# described to the peer too. A VRF has an IS-IS instance of its own under
+# 'router.isis.instances.<name>'.
+
+interfaces:
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        namespace: lan
+        ip4: 10.10.0.2/24
+        ip4-gw: 10.10.0.1
+    state: up
+    ip4:
+      address: 10.10.0.1/24
+
+  tap1:
+    type: tap
+    tap:
+      host:
+        name: vpp1
+        namespace: peer
+        ip4: 172.16.0.2/24
+    state: up
+    ip4:
+      address: 172.16.0.1/24
+
+router:
+  ip4:
+    static:
+      192.168.0.0/16:
+        action: drop
+  isis:
+    instances:
+      default:
+        net: [49.0001.0000.0000.0001.00]
+        is-type: level-2-only
+        hostname: vpp
+        interfaces:
+          tap0:
+            passive: true
+          tap1:
+            network: point-to-point
+            metric: 10
+            hello-interval: 5
+            authentication:
+              password: change-me
+        redistribute:
+          static:
+            metric: 20
+
+# logging:
+#   class:
+#     isis: { level: debug, syslog-level: debug }

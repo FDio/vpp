@@ -158,9 +158,11 @@ Cisco
 cj
 cksum
 classful
+cleartext
 cli
 clib
 Clib
+CLNP
 cmake
 Cmake
 CMakeLists
@@ -218,6 +220,7 @@ Crypto
 cryptodev
 Cryptodev
 cryptographic
+CSNPs
 ctrl
 ctwo
 ctx
@@ -575,6 +578,7 @@ IPv4
 ipX
 irc
 isc
+isis
 isn
 isra
 itf
@@ -655,6 +659,7 @@ linux
 linuxapp
 Linuxcon
 liveness
+LLC
 lldp
 Lldp
 LLDP
@@ -676,6 +681,8 @@ LSA
 lsa
 LSAs
 lshw
+LSP
+LSPs
 lstack
 lt
 lua
@@ -813,6 +820,7 @@ netmap
 Netmap
 netplan
 Netplan
+NETs
 newfile
 nexthop
 nginx
@@ -892,6 +900,8 @@ pcap
 Pcap
 pci
 PCI
+PDU
+PDUs
 pe
 peerings
 pem
@@ -969,6 +979,7 @@ psample
 PSAMPLE
 pseudocode
 Pseudocode
+pseudonode
 psp
 PSP
 pthread
@@ -1126,6 +1137,7 @@ snapcraft
 Snapcraft
 snapshoot
 snat
+SNPs
 SoC
 socketsvr
 socksvr
