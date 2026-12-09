@@ -504,6 +504,25 @@ autoreply define ikev2_set_sa_lifetime
   option status="in_progress";
 };
 
+/** \brief IKEv2: Set the IKE SA lifetime of a profile
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param name - IKEv2 profile name
+    @param lifetime - seconds after which an IKE SA set up from the profile
+                      is rekeyed (0 to disable)
+    @param lifetime_jitter - random seconds added to the lifetime
+*/
+autoreply define ikev2_set_ike_sa_lifetime
+{
+  u32 client_index;
+  u32 context;
+
+  string name[64];
+  u64 lifetime;
+  u32 lifetime_jitter;
+  option status="in_progress";
+};
+
 /** \brief IKEv2: Initiate the SA_INIT exchange
     @param client_index - opaque cookie to identify the sender
     @param context - sender context, to match reply w/ request
@@ -561,6 +580,20 @@ autoreply define ikev2_initiate_rekey_child_sa
 
   u32 ispi;
   option vat_help = "<ispi>";
+  option status="in_progress";
+};
+
+/** \brief IKEv2: Initiate the rekey of an IKE SA
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param ispi - IKE SA initiator SPI
+*/
+autoreply define ikev2_initiate_rekey_ike_sa
+{
+  u32 client_index;
+  u32 context;
+
+  u64 ispi;
   option status="in_progress";
 };
 

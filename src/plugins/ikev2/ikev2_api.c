@@ -1047,6 +1047,42 @@ static void
   REPLY_MACRO_END (VL_API_IKEV2_INITIATE_REKEY_CHILD_SA_REPLY);
 }
 
+static void
+vl_api_ikev2_set_ike_sa_lifetime_t_handler (vl_api_ikev2_set_ike_sa_lifetime_t *mp)
+{
+  vl_api_ikev2_set_ike_sa_lifetime_reply_t *rmp;
+  u8 *name = format (0, "%s", mp->name);
+  clib_error_t *error = ikev2_set_profile_ike_lifetime (name, mp->lifetime, mp->lifetime_jitter);
+  int rv = 0;
+
+  vec_free (name);
+  if (error)
+    {
+      log_err ("%U", format_clib_error, error);
+      clib_error_free (error);
+      rv = VNET_API_ERROR_UNSPECIFIED;
+    }
+  REPLY_MACRO_END (VL_API_IKEV2_SET_IKE_SA_LIFETIME_REPLY);
+}
+
+static void
+vl_api_ikev2_initiate_rekey_ike_sa_t_handler (vl_api_ikev2_initiate_rekey_ike_sa_t *mp)
+{
+  vl_api_ikev2_initiate_rekey_ike_sa_reply_t *rmp;
+  /* the wire has host byte order here */
+  clib_error_t *error =
+    ikev2_initiate_rekey_ike_sa (vlib_get_main (), clib_host_to_net_u64 (mp->ispi));
+  int rv = 0;
+
+  if (error)
+    {
+      log_err ("%U", format_clib_error, error);
+      clib_error_free (error);
+      rv = VNET_API_ERROR_UNSPECIFIED;
+    }
+  REPLY_MACRO_END (VL_API_IKEV2_INITIATE_REKEY_IKE_SA_REPLY);
+}
+
 #include <ikev2/ikev2.api.c>
 static clib_error_t *
 ikev2_api_init (vlib_main_t * vm)
