@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "af166e56_b0faf7b2",
+        "filename": "src/vnet/tcp/tcp_types.h",
+        "patchSetId": 1
+      },
+      "lineNbr": 544,
+      "author": {
+        "id": 193
+      },
+      "writtenOn": "2026-12-09T23:39:35Z",
+      "side": 1,
+      "message": "Let\u0027s make this and tcp_ao_conn_, compile time options. We still have the space but I\u0027m trying to inline some other things and not grow these.",
+      "revId": "40749fdd72dc0ccdf6b1f652f92bf822ec00082e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
