@@ -3380,6 +3380,149 @@ class TestInitiatorPeerRekeySA(TestInitiatorPsk):
         self.verify_ipsec_sas(is_rekey=True)
 
 
+class TestInitiatorRekeyIkeSA(TestInitiatorRekey):
+    """VPP rekeys the IKE SA, deletes the old one and rekeys the Child SA
+    on the new one (RFC 7296 section 2.18)"""
+
+    rekey_timeout = None
+
+    def request_ike_sa_rekey(self):
+        self.vapi.ikev2_initiate_rekey_ike_sa(
+            ispi=int.from_bytes(self.sa.ispi, "little")
+        )
+
+    def rekey_requested(self):
+        pass
+
+    def rekey_ike_sa_from_vpp(self, refuse=False):
+        """the test is the responder of the new IKE SA"""
+        self.pg0.enable_capture()
+        self.pg_start()
+        self.request_ike_sa_rekey()
+        capture = self.pg0.get_capture(1, timeout=self.rekey_timeout)
+        self.rekey_requested()
+        ih = self.get_ike_header(capture[0])
+        self.assertEqual(ih.exch_type, 36)  # CREATE_CHILD_SA
+        self.assertNotIn("Response", ih.flags)
+        self.assertEqual(ih.init_SPI, self.sa.ispi)
+        self.assertEqual(ih.resp_SPI, self.sa.rspi)
+        req = ikev2.IKEv2_payload_SA(self.sa.hmac_and_decrypt(ih))
+        prop = req[ikev2.IKEv2_payload_Proposal]
+        self.assertEqual(prop.proto, 1)  # IKE
+        self.assertEqual(len(prop.SPI), 8)
+        header = ikev2.IKEv2(
+            init_SPI=self.sa.ispi,
+            resp_SPI=self.sa.rspi,
+            flags="Initiator+Response" if self.sa.is_initiator else "Response",
+            exch_type=36,
+            id=ih.id,
+            next_payload="Encrypted",
+        )
+        if refuse:
+            refusal = ikev2.IKEv2_payload_Notify(type=43)  # TEMPORARY_FAILURE
+            packet = self.create_packet(
+                self.pg0,
+                self.encrypt_ike_msg(header, refusal, "Notify"),
+                self.sa.sport,
+                self.sa.dport,
+                self.sa.natt,
+                self.ip6,
+            )
+            self.send_and_assert_no_replies(self.pg0, packet)
+            return
+
+        old = self.sa
+        newsa = copy(old)
+        newsa.is_initiator = False
+        newsa.ispi = prop.SPI
+        newsa.rspi = os.urandom(8)
+        newsa.i_nonce = req[ikev2.IKEv2_payload_Nonce].load
+        newsa.r_nonce = os.urandom(len(newsa.i_nonce))
+        newsa.i_dh_data = req[ikev2.IKEv2_payload_KE].load
+        newsa.msg_id = 0
+        newsa.generate_dh_data()
+        newsa.complete_dh_data()
+        newsa.calc_keys(sk_d=old.sk_d)
+        if old.is_initiator:
+            # VPP, the responder of the old IKE SA, initiates the new one
+            newsa.i_id, newsa.r_id = old.r_id, old.i_id
+            c = copy(old.child_sas[0])
+            c.ispi, c.rspi = c.rspi, c.ispi
+            for i, r in (
+                ("sk_ei", "sk_er"),
+                ("sk_ai", "sk_ar"),
+                ("salt_ei", "salt_er"),
+            ):
+                if hasattr(c, i):
+                    vi, vr = getattr(c, i), getattr(c, r)
+                    setattr(c, i, vr)
+                    setattr(c, r, vi)
+            newsa.child_sas = [c]
+            self.idi, self.idr = self.idr, self.idi
+
+        prop.SPI = newsa.rspi
+        req[ikev2.IKEv2_payload_Nonce].load = newsa.r_nonce
+        req[ikev2.IKEv2_payload_KE].load = newsa.r_dh_data
+        packet = self.create_packet(
+            self.pg0,
+            self.encrypt_ike_msg(header, req, "SA"),
+            self.sa.sport,
+            self.sa.dport,
+            self.sa.natt,
+            self.ip6,
+        )
+        ih = self.get_ike_header(self.send_and_expect(self.pg0, packet, self.pg0)[0])
+
+        # VPP deletes the old IKE SA
+        self.assertEqual(ih.exch_type, 37)  # INFORMATIONAL
+        self.assertNotIn("Response", ih.flags)
+        self.assertEqual(ih.init_SPI, old.ispi)
+        self.assertEqual(ih.resp_SPI, old.rspi)
+        d = ikev2.IKEv2_payload_Delete(old.hmac_and_decrypt(ih))
+        self.assertEqual(d.proto, 1)  # IKEv2
+        self.sa = newsa
+
+    def test_initiator(self):
+        super(TestInitiatorRekey, self).test_initiator()
+        self.rekey_ike_sa_from_vpp()
+        self.verify_ike_sas()
+        self.verify_ike_sas_v2()
+        self.verify_ipsec_sas()
+
+        # the Child SA is rekeyed under the keys of the new IKE SA
+        self.rekey_from_initiator()
+        self.verify_ike_sas()
+        self.verify_ipsec_sas(is_rekey=True)
+
+
+class TestInitiatorIkeLifetime(TestInitiatorRekeyIkeSA):
+    """VPP rekeys the IKE SA when the IKE lifetime of the profile ends"""
+
+    rekey_timeout = 10
+
+    def request_ike_sa_rekey(self):
+        self.vapi.ikev2_set_ike_sa_lifetime(name=self.p.profile_name, lifetime=1)
+
+    def rekey_requested(self):
+        # the new IKE SA is not rekeyed again during the test
+        self.vapi.ikev2_set_ike_sa_lifetime(name=self.p.profile_name, lifetime=0)
+
+
+class TestInitiatorRekeyIkeSARefused(TestInitiatorRekeyIkeSA):
+    """A refused IKE SA rekey keeps the old IKE SA, a later one succeeds"""
+
+    def test_initiator(self):
+        super(TestInitiatorRekey, self).test_initiator()
+        self.rekey_ike_sa_from_vpp(refuse=True)
+        self.verify_ike_sas()
+        self.verify_ipsec_sas()
+        self.assert_counter(0, "malformed_packet")
+
+        self.rekey_ike_sa_from_vpp()
+        self.verify_ike_sas()
+        self.verify_ipsec_sas()
+
+
 class TestInitiatorPeerChildDelete(TestInitiatorPsk):
     """A Child SA Delete request from the original responder is answered
     with the SPI of the paired SA, RFC 7296 section 1.4.1."""
@@ -4561,6 +4704,31 @@ class TestResponderRekeySA(TestResponderPsk):
         self.initiate_del_sa_from_initiator()
         self.sa = newsa
         self.verify_ike_sas()
+
+
+class TestResponderVppRekeySA(TestResponderPsk):
+    """VPP, the responder of the IKE SA, rekeys it and is the initiator of
+    the new one (RFC 7296 section 2.18)"""
+
+    vpp_worker_count = 2
+    rekey_timeout = None
+
+    def request_ike_sa_rekey(self):
+        TestInitiatorRekeyIkeSA.request_ike_sa_rekey(self)
+
+    def rekey_requested(self):
+        pass
+
+    def initiate_del_sa_from_initiator(self):
+        """VPP is the initiator of the new IKE SA and deletes it"""
+        TemplateInitiator.initiate_del_sa_from_initiator(self)
+
+    def test_responder(self):
+        super().test_responder()
+        TestInitiatorRekeyIkeSA.rekey_ike_sa_from_vpp(self)
+        self.verify_ike_sas()
+        self.verify_ike_sas_v2()
+        self.verify_ipsec_sas()
 
 
 class TestResponderVrf(TestResponderPsk, Ikev2Params):
