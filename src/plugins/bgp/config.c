@@ -15,7 +15,7 @@ typedef struct
 typedef struct
 {
   ip_address_t address, local_address;
-  u8 *vrf, *description, *import_policy, *export_policy;
+  u8 *interface, *vrf, *description, *import_policy, *export_policy;
   u32 remote_as, *afs;
   u16 hold_time, keepalive, connect_retry;
   u32 maximum_prefix, maximum_prefix_restart, add_path;
@@ -117,6 +117,8 @@ static clib_config_field_t bgp_config_neighbor_fields[] = CLIB_CONFIG_FIELDS (
 		     .help = "wait for the peer to connect"),
   CLIB_CONFIG_VALUE ("shutdown", bgp_config_neighbor_t, shutdown, clib_config_type_bool,
 		     .help = "no session with the peer"),
+  CLIB_CONFIG_VALUE ("interface", bgp_config_neighbor_t, interface, clib_config_type_string,
+		     .help = "the link of a peer on an IPv6 link-local address"),
   CLIB_CONFIG_VALUE ("maximum-prefix", bgp_config_neighbor_t, maximum_prefix, clib_config_type_uint,
 		     .help = "accepted routes of a family, the session closes when the peer sends "
 			     "more, RFC 4486"),
@@ -260,6 +262,7 @@ bgp_config_neighbor_add (bgp_config_neighbor_t *n)
 {
   bgp_peer_config_t cfg = {
     .addr = n->address,
+    .sw_if_index = ~0,
     .local_addr = n->local_address,
     .table_id = bgp_config_table_id (n->vrf),
     .remote_as = n->remote_as,
@@ -284,6 +287,11 @@ bgp_config_neighbor_add (bgp_config_neighbor_t *n)
 
   if (cfg.table_id == ~0)
     return clib_error_return (0, "VRF %v is not in the router section", n->vrf);
+
+  if (n->interface &&
+      !clib_config_unformat (n->interface, vec_len (n->interface), "%U", unformat_vnet_sw_interface,
+			     vnet_get_main (), &cfg.sw_if_index))
+    return clib_error_return (0, "interface %v does not exist", n->interface);
 
   vec_foreach (af, n->afs)
     cfg.afs |= 1 << *af;

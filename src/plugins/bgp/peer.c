@@ -38,7 +38,7 @@ bgp_peer_afs (bgp_peer_t *p)
 }
 
 bgp_peer_t *
-bgp_peer_find (ip46_address_t *addr, u8 is_ip4, u32 fib_index)
+bgp_peer_find (ip46_address_t *addr, u8 is_ip4, u32 fib_index, u32 sw_if_index)
 {
   bgp_peer_t *p;
 
@@ -46,7 +46,8 @@ bgp_peer_find (ip46_address_t *addr, u8 is_ip4, u32 fib_index)
     {
       ip46_address_t a;
 
-      if (p->fib_index != fib_index || (ip_addr_version (&p->cfg.addr) == AF_IP4) != is_ip4)
+      if (p->fib_index != fib_index || (ip_addr_version (&p->cfg.addr) == AF_IP4) != is_ip4 ||
+	  (p->cfg.sw_if_index != ~0 && p->cfg.sw_if_index != sw_if_index))
 	continue;
       ip_address_to_46 (&p->cfg.addr, &a);
       if (ip46_address_cmp (&a, addr) == 0)
@@ -57,12 +58,13 @@ bgp_peer_find (ip46_address_t *addr, u8 is_ip4, u32 fib_index)
 }
 
 static bgp_peer_t *
-bgp_peer_find_by_config (ip_address_t *addr, u32 table_id)
+bgp_peer_find_by_config (ip_address_t *addr, u32 table_id, u32 sw_if_index)
 {
   bgp_peer_t *p;
 
   pool_foreach (p, bgp_main.peers)
-    if (p->cfg.table_id == table_id && ip_address_cmp (&p->cfg.addr, addr) == 0)
+    if (p->cfg.table_id == table_id && p->cfg.sw_if_index == sw_if_index &&
+	ip_address_cmp (&p->cfg.addr, addr) == 0)
       return p;
 
   return 0;
@@ -1186,12 +1188,24 @@ bgp_peer_add (bgp_peer_config_t *cfg)
       ip_addr_version (&cfg->local_addr) != ip_addr_version (&cfg->addr))
     return clib_error_return (0, "the local address is not of the family of the peer");
 
+  /* a link-local address is on a link, RFC 4291 */
+  if (ip_addr_version (&cfg->addr) == AF_IP6 &&
+      ip6_address_is_link_local_unicast (&ip_addr_v6 (&cfg->addr)))
+    {
+      if (cfg->sw_if_index == ~0)
+	return clib_error_return (0, "a peer on a link-local address needs its interface");
+      if (fib_table_get_index_for_sw_if_index (FIB_PROTOCOL_IP6, cfg->sw_if_index) != fib_index)
+	return clib_error_return (0, "the interface is not in the table %u", cfg->table_id);
+    }
+  else if (cfg->sw_if_index != ~0)
+    return clib_error_return (0, "only a peer on a link-local address has an interface");
+
   err = bgp_peer_config_check (cfg);
   if (err)
     return err;
 
   bgp_peer_config_copy (&new, cfg);
-  p = bgp_peer_find_by_config (&cfg->addr, cfg->table_id);
+  p = bgp_peer_find_by_config (&cfg->addr, cfg->table_id, cfg->sw_if_index);
 
   if (p == 0)
     {
@@ -1250,9 +1264,9 @@ bgp_peer_free (bgp_peer_t *p)
 }
 
 clib_error_t *
-bgp_peer_del (ip_address_t *addr, u32 table_id)
+bgp_peer_del (ip_address_t *addr, u32 table_id, u32 sw_if_index)
 {
-  bgp_peer_t *p = bgp_peer_find_by_config (addr, table_id);
+  bgp_peer_t *p = bgp_peer_find_by_config (addr, table_id, sw_if_index);
 
   if (p == 0)
     return clib_error_return (0, "peer %U in table %u not found", format_ip_address, addr,
@@ -1264,9 +1278,9 @@ bgp_peer_del (ip_address_t *addr, u32 table_id)
 }
 
 clib_error_t *
-bgp_peer_clear (ip_address_t *addr, u32 table_id)
+bgp_peer_clear (ip_address_t *addr, u32 table_id, u32 sw_if_index)
 {
-  bgp_peer_t *p = bgp_peer_find_by_config (addr, table_id);
+  bgp_peer_t *p = bgp_peer_find_by_config (addr, table_id, sw_if_index);
 
   if (p == 0)
     return clib_error_return (0, "peer %U in table %u not found", format_ip_address, addr,

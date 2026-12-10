@@ -175,6 +175,17 @@ typedef struct
   u32 path_id, local_id;
 } bgp_path_t;
 
+/* a next hop of a destination in the FIB, a link-local one has the
+   interface of its peer, the others are resolved recursively with ~0 */
+typedef struct
+{
+  ip46_address_t addr;
+  u32 sw_if_index;
+  u32 pad;
+} bgp_fib_nh_t;
+
+STATIC_ASSERT_SIZEOF (bgp_fib_nh_t, 24);
+
 /* the key of a destination in the RIB */
 typedef struct
 {
@@ -207,7 +218,7 @@ typedef struct
   u8 fib_ebgp : 1;
   /* sorted next hops of the paths in the FIB, the best one and those
      which are equal to it, 0 if only the best one is used */
-  ip46_address_t *multipath;
+  bgp_fib_nh_t *multipath;
 } bgp_dest_t;
 
 /* A next hop of the paths of a VRF, which the FIB tracks. The paths with
@@ -365,6 +376,8 @@ typedef struct
 typedef struct
 {
   ip_address_t addr;
+  /* the interface of a peer on an IPv6 link-local address, ~0 for others */
+  u32 sw_if_index;
   /* source of the connections, chosen by the route to the peer if 0 */
   ip_address_t local_addr;
   u32 table_id;
@@ -499,6 +512,8 @@ typedef struct
   session_handle_t sh;
   svm_fifo_t *rx_fifo, *tx_fifo;
   ip46_address_t rmt_ip, lcl_ip;
+  /* of an accepted connection */
+  u32 sw_if_index;
   u8 is_ip4;
 } bgp_session_evt_t;
 
@@ -604,9 +619,9 @@ ip4_address_t bgp_cluster_id (bgp_speaker_config_t *cfg);
 
 /* peer.c */
 clib_error_t *bgp_peer_add (bgp_peer_config_t *cfg);
-clib_error_t *bgp_peer_del (ip_address_t *addr, u32 table_id);
-clib_error_t *bgp_peer_clear (ip_address_t *addr, u32 table_id);
-bgp_peer_t *bgp_peer_find (ip46_address_t *addr, u8 is_ip4, u32 fib_index);
+clib_error_t *bgp_peer_del (ip_address_t *addr, u32 table_id, u32 sw_if_index);
+clib_error_t *bgp_peer_clear (ip_address_t *addr, u32 table_id, u32 sw_if_index);
+bgp_peer_t *bgp_peer_find (ip46_address_t *addr, u8 is_ip4, u32 fib_index, u32 sw_if_index);
 clib_error_t *bgp_key_init (transport_ao_key_t *key, transport_ao_alg_t alg, u8 send_id, u8 recv_id,
 			    u8 *secret, u8 exclude_options);
 void bgp_peers_update_local (void);
@@ -673,6 +688,7 @@ int bgp_rib_run (void);
 void bgp_rib_enable (void);
 void bgp_rib_disable (void);
 void bgp_dest_queue (bgp_dest_t *d);
+void bgp_path_fib_nh (bgp_path_t *path, bgp_fib_nh_t *nh);
 void bgp_rib_queue_all (void);
 bgp_network_t *bgp_network_find (bgp_prefix_t *pfx);
 

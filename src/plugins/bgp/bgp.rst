@@ -11,6 +11,7 @@ The plugin supports:
 
 * eBGP and iBGP peers, in any VRF, with 4-octet ASNs (RFC 6793)
 * IPv4 and IPv6 unicast (RFC 4760), on sessions over IPv4 or IPv6
+* peers on IPv6 link-local addresses (RFC 2545)
 * route refresh (RFC 2918) and End-of-RIB markers (RFC 4724)
 * the error handling of RFC 7606: an UPDATE with invalid attributes
   withdraws its routes instead of closing the session
@@ -64,6 +65,16 @@ are:
 ``local-address <address>``
    Source of the connections to the peer. The route to the peer chooses it if
    it is not given.
+
+``interface <name>``
+   The link of a peer on an IPv6 link-local address, which it needs. The
+   interface is part of the peer, ``delete bgp neighbor`` and ``clear bgp
+   neighbor`` take it too. Over the session VPP sends the IPv6 unicast routes
+   with a global address of the interface and its link-local one as the next
+   hop, or the link-local one alone if the interface has no global address
+   of its own, those an unnumbered interface borrows are not on the link,
+   and installs the routes of the peer with its link-local next hop on the
+   interface.
 
 ``description <text>``
    Shown with the peer.

@@ -253,18 +253,22 @@ bgp_fib_update (bgp_dest_t *d)
     {
       fib_route_path_t rpath = {
 	.frp_proto = is_ip4 ? DPO_PROTO_IP4 : DPO_PROTO_IP6,
-	.frp_addr = bgp_attr_get (path->attr_index)->next_hop,
-	.frp_sw_if_index = ~0,
 	.frp_fib_index = fib_index,
 	.frp_weight = 1,
       }, *paths = 0;
-      ip46_address_t *nh;
+      bgp_fib_nh_t best, *nh;
 
       if (d->multipath == 0)
-	vec_add1 (paths, rpath);
+	{
+	  bgp_path_fib_nh (path, &best);
+	  rpath.frp_addr = best.addr;
+	  rpath.frp_sw_if_index = best.sw_if_index;
+	  vec_add1 (paths, rpath);
+	}
       vec_foreach (nh, d->multipath)
 	{
-	  rpath.frp_addr = *nh;
+	  rpath.frp_addr = nh->addr;
+	  rpath.frp_sw_if_index = nh->sw_if_index;
 	  vec_add1 (paths, rpath);
 	}
       src = ebgp ? bm->fib_source_ebgp : bm->fib_source_ibgp;

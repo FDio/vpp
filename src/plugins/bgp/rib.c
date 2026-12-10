@@ -121,6 +121,27 @@ bgp_path_count (bgp_dest_t *d, bgp_path_t *path, int n)
     bgp_peer_get (path->peer_index)->n_accepted[d->pfx.af] += n;
 }
 
+/* The next hop of the path in the FIB: of a peer on a link-local address,
+   the link-local next hop with the interface of the peer, RFC 2545 */
+void
+bgp_path_fib_nh (bgp_path_t *path, bgp_fib_nh_t *nh)
+{
+  bgp_attr_t *a = bgp_attr_get (path->attr_index);
+  u32 sw_if_index = path->peer_index == ~0 ? ~0 : bgp_peer_get (path->peer_index)->cfg.sw_if_index;
+
+  *nh = (bgp_fib_nh_t) {
+    .addr = a->next_hop,
+    .sw_if_index = ~0,
+  };
+
+  if (sw_if_index == ~0)
+    return;
+  if (!ip6_address_is_zero (&a->next_hop_ll))
+    nh->addr.ip6 = a->next_hop_ll;
+  if (ip6_address_is_link_local_unicast (&nh->addr.ip6))
+    nh->sw_if_index = sw_if_index;
+}
+
 /* the attributes of a route of the peer after its import policy, with a
    reference, the received ones if it is rejected */
 static u32
@@ -180,10 +201,17 @@ bgp_rib_path_add (bgp_prefix_t *pfx, u32 peer_index, u32 path_id, u32 attr_in)
     bgp_attr_lock (attr_in);
   else
     {
+      bgp_path_t tmp = { .peer_index = peer_index };
+      bgp_fib_nh_t nh;
+
       attr_index = bgp_import (bgp_peer_get (peer_index), pfx, attr_in, &rejected);
-      /* the new next hop is locked first, the same one stays tracked */
-      nh_index = bgp_nh_lock (pfx->table_id, &bgp_attr_get (attr_index)->next_hop,
-			      pfx->af == BGP_AF_IP4_UNICAST, di);
+      tmp.attr_index = attr_index;
+      bgp_path_fib_nh (&tmp, &nh);
+
+      /* the new next hop is locked first, the same one stays tracked. A
+	 link-local one is not tracked, it is there while the session is. */
+      if (nh.sw_if_index == ~0)
+	nh_index = bgp_nh_lock (pfx->table_id, &nh.addr, pfx->af == BGP_AF_IP4_UNICAST, di);
     }
 
   if (path)
@@ -412,19 +440,19 @@ bgp_path_sort_cmp (void *a, void *b)
 static int
 bgp_nh_sort_cmp (void *a, void *b)
 {
-  return memcmp (a, b, sizeof (ip46_address_t));
+  return memcmp (a, b, sizeof (bgp_fib_nh_t));
 }
 
 /* The sorted next hops of the paths which are used with the best one, at
    most max of them, 0 if there is only one. They are equal to the best
    path up to the router ID, and the routes of eBGP peers come from the
    same neighbor AS. */
-static ip46_address_t *
+static bgp_fib_nh_t *
 bgp_dest_multipath (bgp_dest_t *d, bgp_path_t *best, u32 max)
 {
   bgp_main_t *bm = &bgp_main;
   bgp_path_t *path, *paths = bm->multipath_paths;
-  ip46_address_t *nhs = 0, *nh;
+  bgp_fib_nh_t *nhs = 0, *nh;
   u32 first_as = bgp_as_path_first (bgp_attr_get (best->attr_index)->as_path);
   u8 ebgp = !bgp_peer_is_ibgp (bgp_peer_get (best->peer_index));
 
@@ -438,15 +466,16 @@ bgp_dest_multipath (bgp_dest_t *d, bgp_path_t *best, u32 max)
   vec_sort_with_function (paths, bgp_path_sort_cmp);
   vec_foreach (path, paths)
     {
-      ip46_address_t *a = &bgp_attr_get (path->attr_index)->next_hop;
+      bgp_fib_nh_t a;
 
       if (vec_len (nhs) == max)
 	break;
+      bgp_path_fib_nh (path, &a);
       vec_foreach (nh, nhs)
-	if (ip46_address_cmp (nh, a) == 0)
+	if (memcmp (nh, &a, sizeof (a)) == 0)
 	  break;
       if (nh == vec_end (nhs))
-	vec_add1 (nhs, *a);
+	vec_add1 (nhs, a);
     }
   bm->multipath_paths = paths;
 
@@ -465,7 +494,7 @@ bgp_dest_best (bgp_dest_t *d)
   bgp_path_t *path, *best = 0;
   u32 best_peer = ~0, best_attr = ~0;
   u8 max = bgp_speaker_config (d->pfx.table_id)->maximum_paths;
-  ip46_address_t *multipath = 0;
+  bgp_fib_nh_t *multipath = 0;
   int best_changed;
 
   vec_foreach (path, d->paths)
@@ -509,6 +538,23 @@ bgp_dest_best (bgp_dest_t *d)
   bgp_dest_advertise (d, 0 /* add_path_only */);
 }
 
+/* a global IPv6 address of the interface, 0 if it has none. Not one an
+   unnumbered interface borrows, which is not on the link of the peer. */
+static ip6_address_t *
+bgp_ip6_global (u32 sw_if_index)
+{
+  ip_lookup_main_t *lm = &ip6_main.lookup_main;
+  ip_interface_address_t *ia;
+  ip6_address_t *a, *global = 0;
+
+  foreach_ip_interface_address (lm, ia, sw_if_index, 0 /* unnumbered */, ({
+				  a = ip_interface_address_get_address (lm, ia);
+				  if (global == 0 && !ip6_address_is_link_local_unicast (a))
+				    global = a;
+				}));
+  return global;
+}
+
 /* the attributes of the path for the peer of the connection, with a
    reference, ~0 if the path is not advertised to it */
 static u32
@@ -517,6 +563,7 @@ bgp_export (bgp_conn_t *c, bgp_dest_t *d, bgp_path_t *path)
   bgp_peer_t *to = bgp_peer_get (c->peer_index), *from = 0;
   u8 is_ip4 = d->pfx.af == BGP_AF_IP4_UNICAST;
   bgp_attr_t *a, out = {};
+  ip6_address_t *global;
   u64 *ec;
 
   if (path->peer_index == c->peer_index)
@@ -602,17 +649,25 @@ bgp_export (bgp_conn_t *c, bgp_dest_t *d, bgp_path_t *path)
       bgp_as_path_prepend (&out.as_path, to->local_as);
     }
 
-  /* the next hop of an iBGP route is kept, the speaker is the next hop of
-     the others, which needs a local address of the family */
-  if (from && bgp_peer_is_ibgp (to))
+  /* the next hop of an iBGP route is kept, but a link-local one, the
+     speaker is the next hop of the others, which needs a local address of
+     the family. Over a link-local session it is a global address of the
+     interface with the link-local one, RFC 2545 section 3. */
+  if (from && bgp_peer_is_ibgp (to) &&
+      (is_ip4 || !ip6_address_is_link_local_unicast (&a->next_hop.ip6)))
     out.next_hop = a->next_hop;
-  else if (ip46_address_is_ip4 (&c->lcl_ip) == is_ip4)
-    out.next_hop = c->lcl_ip;
-  else
+  else if (ip46_address_is_ip4 (&c->lcl_ip) != is_ip4)
     {
       bgp_attr_free (&out);
       return ~0;
     }
+  else if (!is_ip4 && to->cfg.sw_if_index != ~0 && (global = bgp_ip6_global (to->cfg.sw_if_index)))
+    {
+      out.next_hop.ip6 = *global;
+      out.next_hop_ll = c->lcl_ip.ip6;
+    }
+  else
+    out.next_hop = c->lcl_ip;
 
   return bgp_attr_intern (&out);
 }
