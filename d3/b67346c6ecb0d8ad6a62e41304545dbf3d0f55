@@ -1,0 +1,8 @@
+Verified+1: FDio GitHub Actions <releng+fdio-github@linuxfoundation.org>
+Code-Review+1: Aritra Basu <aritrbas@cisco.com>
+Code-Review+2: Florin Coras <florin.coras@gmail.com>
+Submitted-by: Florin Coras <florin.coras@gmail.com>
+Submitted-at: Thu, 10 Dec 2026 02:35:26 +0000
+Reviewed-on: https://gerrit.fd.io/r/c/vpp/+/48236
+Project: vpp
+Branch: refs/heads/master
