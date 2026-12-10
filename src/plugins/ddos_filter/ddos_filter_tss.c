@@ -359,7 +359,7 @@ tuple_get_or_create (ddos_filter_main_t *fsm, const ddos_filter_tuple_mask_t *ma
   t->bound.index = ~0u;
   hash_set_mem_alloc (&fsm->tuple_by_mask, mask, t - fsm->tuples);
 
-  t->hash_name = format (0, "ddos-filter-tss-%u%c", t - fsm->tuples, 0);
+  t->hash_name = format (0, "ddos-filter-tss-%u%c", (u32) (t - fsm->tuples), 0);
   char *name = (char *) t->hash_name;
   t->width = tuple_width (&t->mask);
 
