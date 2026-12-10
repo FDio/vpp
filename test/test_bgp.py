@@ -16,6 +16,7 @@ from vpp_yaml_testcase import VppYamlTestCase
 
 AS_A = 65001
 AS_B = 4200000001
+AS_C = 65003
 ID_A = "10.0.0.1"
 ID_B = "10.0.0.2"
 ID_C = "10.0.0.3"
@@ -671,6 +672,50 @@ class TestBGP(VppTestCase):
         self.add_peers(f"{pol} maximum-prefix 5", pol)
         self.wait_established()
         self.wait_for(lambda: len(self.routes(0)) == 3, remark="three routes")
+
+    def test_add_path(self):
+        """More paths of a network with their identifiers, RFC 7911"""
+        a, b, c = (i.local_ip4 for i in self.lo_interfaces)
+        pol = "import-policy all export-policy all"
+        prefix = "192.0.2.0/24"
+        self.cli("set bgp policy all term 10")
+        self.cli(f"set bgp asn {AS_C} router-id {ID_C} vrf 2")
+        self.add_peers(f"{pol} add-path receive", f"{pol} add-path send")
+        self.cli(f"set bgp neighbor {c} remote-as {AS_C} vrf 1 local-address {b} {pol}")
+        self.cli(f"set bgp neighbor {b} remote-as {AS_B} vrf 2 local-address {c} {pol}")
+        self.cli(f"set bgp network {prefix} vrf 1")
+        self.cli(f"set bgp network {prefix} vrf 2")
+        self.wait_established()
+
+        def paths():
+            rows = json.loads(self.vapi.cli("show bgp routes | json"))
+            return sorted(
+                (r["as_path"], r["path_id"])
+                for r in rows
+                if r["vrf"] == 0 and r["prefix"] == prefix
+            )
+
+        def as_paths():
+            return [p[0] for p in paths()]
+
+        # B sends its own path and the one of C, with different identifiers
+        both = [f"{AS_B}", f"{AS_B} {AS_C}"]
+        self.wait_for(lambda: as_paths() == both, remark="both paths")
+        ids = [p[1] for p in paths()]
+        self.assertNotIn("-", ids)
+        self.assertNotEqual(ids[0], ids[1])
+
+        # the withdrawal of one of them leaves the other one
+        self.cli(f"delete bgp network {prefix} vrf 1")
+        self.wait_for(lambda: as_paths() == [both[1]], remark="the path of C")
+        self.assertEqual(paths()[0][1], ids[1])
+        self.cli(f"set bgp network {prefix} vrf 1")
+        self.wait_for(lambda: as_paths() == both, remark="both paths again")
+
+        # only the best path without add-path
+        self.add_peers(pol, f"{pol} add-path send")
+        self.wait_for(lambda: as_paths() == [both[0]], remark="the best path")
+        self.assertEqual(paths()[0][1], "-")
 
     def test_redistribute(self):
         """Routes of the FIB originated by BGP"""

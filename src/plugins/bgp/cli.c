@@ -106,6 +106,13 @@ static const cli_choice_t bgp_cli_graceful_restart[] = {
   {},
 };
 
+static const cli_choice_t bgp_cli_add_path[] = {
+  { "receive", "the peer may send more paths of a network", BGP_ADD_PATH_RECEIVE },
+  { "send", "all the usable paths of a network go to the peer", BGP_ADD_PATH_SEND },
+  { "both", "both directions", BGP_ADD_PATH_RECEIVE | BGP_ADD_PATH_SEND },
+  {},
+};
+
 static const cli_choice_t bgp_cli_key_algs[] = {
   { "hmac-sha-1-96", "TCP-AO HMAC-SHA-1-96, RFC 5926", TRANSPORT_AO_ALG_HMAC_SHA1_96 },
   { "aes-128-cmac-96", "TCP-AO AES-128-CMAC-96, RFC 5926", TRANSPORT_AO_ALG_AES_128_CMAC_96 },
@@ -165,6 +172,7 @@ set_bgp_neighbor_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
     .shutdown = cli_flag (ctx, "shutdown"),
     .route_reflector_client = cli_flag (ctx, "route-reflector-client"),
     .no_graceful_restart = cli_index (ctx, "graceful-restart") == 1,
+    .add_path = cli_get (ctx, "add-path") ? cli_index (ctx, "add-path") : 0,
     .description = description ? description->str : 0,
     .import_policy = import ? import->str : 0,
     .export_policy = export ? export->str : 0,
@@ -219,6 +227,8 @@ VLIB_CLI_COMMAND (set_bgp_neighbor_command, static) = {
 	      .help = "the iBGP peer is a client of the speaker as a route reflector"),
     CLI_OPT_KEYWORD ("graceful-restart", cli_type_enum, .choices = bgp_cli_graceful_restart,
 		     .help = "graceful restart of RFC 4724, enabled if not given"),
+    CLI_OPT_KEYWORD ("add-path", cli_type_enum, .choices = bgp_cli_add_path,
+		     .help = "more paths of a network with their identifiers, RFC 7911"),
     CLI_OPT_KEYWORD_F ("address-family", cli_type_enum, CLI_F_REPEAT, .choices = bgp_cli_afs,
 		       .help = "the unicast family of the address if not given"),
     CLI_OPT_KEYWORD ("import-policy", cli_type_string,
@@ -781,6 +791,7 @@ static const cli_column_t bgp_route_columns[] = {
   { "best", "Best" },
   { "stale", "Stale" },
   { "from", "From" },
+  { "path_id", "PathId" },
   { "next_hop", "Next Hop" },
   { "local_pref", "LocPrf" },
   { "med", "MED" },
@@ -867,12 +878,23 @@ show_bgp_routes_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 	  if (path->peer_index == ~0)
 	    {
 	      bgp_show_str (&show, "from", "local");
+	      bgp_show_str (&show, "path_id", "-");
 	      bgp_show_str (&show, "next_hop", "-");
 	    }
 	  else
 	    {
-	      bgp_show_str (&show, "from", "%U", format_ip_address,
-			    &bgp_peer_get (path->peer_index)->cfg.addr);
+	      bgp_peer_t *p = bgp_peer_get (path->peer_index);
+	      bgp_conn_t *c = 0;
+
+	      if (p->established_conn != ~0)
+		c = bgp_conn_get (p->established_conn);
+
+	      bgp_show_str (&show, "from", "%U", format_ip_address, &p->cfg.addr);
+	      /* 0 is a valid identifier when the peer sends them */
+	      if (path->path_id || (c && c->add_path_rx & 1 << d->pfx.af))
+		bgp_show_num (&show, "path_id", path->path_id);
+	      else
+		bgp_show_str (&show, "path_id", "-");
 	      bgp_show_str (&show, "next_hop", "%U", format_ip46_address, &a->next_hop,
 			    IP46_TYPE_ANY);
 	    }

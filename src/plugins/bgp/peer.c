@@ -149,6 +149,27 @@ bgp_send_open (bgp_conn_t *c)
   cap[1] = 4;
   *(u32u *) (cap + 2) = clib_host_to_net_u32 (p->local_as);
 
+  /* the families with the directions of the path identifiers, RFC 7911 */
+  if (p->cfg.add_path)
+    {
+      u32 n_afs = 0, i = 2;
+
+      for (int af = 0; af < BGP_N_AFS; af++)
+	n_afs += (afs & 1 << af) != 0;
+
+      cap = bgp_msg_put (2 + 4 * n_afs);
+      cap[0] = BGP_CAP_ADD_PATH;
+      cap[1] = 4 * n_afs;
+      for (int af = 0; af < BGP_N_AFS; af++)
+	if (afs & 1 << af)
+	  {
+	    *(u16u *) (cap + i) = clib_host_to_net_u16 (bgp_af_afi (af));
+	    cap[i + 2] = bgp_af_safi (af);
+	    cap[i + 3] = p->cfg.add_path;
+	    i += 4;
+	  }
+    }
+
   /* the forwarding state is preserved if VPP had a session with the peer
      before, only the session restarted then, RFC 4724 section 3 */
   if (!p->cfg.no_graceful_restart)
@@ -536,6 +557,7 @@ bgp_open_input (bgp_conn_t *c, u8 *msg, u32 len)
   bgp_open_t *o = (bgp_open_t *) msg;
   u32 n_params = o->opt_params_len, hdr_len = 2, remote_as, as4 = 0;
   u8 *param = o->opt_params, peer_afs = 0, ext = 0, gr_afs = 0, gr_forwarding_afs = 0;
+  u8 add_path_send = 0, add_path_receive = 0;
   u16 hold_time = clib_net_to_host_u16 (o->hold_time), gr_restart_time = 0;
   bgp_peer_caps_t caps = 0;
 
@@ -623,6 +645,19 @@ bgp_open_input (bgp_conn_t *c, u8 *msg, u32 len)
 		    gr_forwarding_afs |= 1 << af;
 		}
 	    }
+	  else if (cap[0] == BGP_CAP_ADD_PATH)
+	    for (u32 i = 2; i + 4 <= 2 + cap[1]; i += 4)
+	      {
+		bgp_af_t af =
+		  bgp_af_from_afi_safi (clib_net_to_host_u16 (*(u16u *) (cap + i)), cap[i + 2]);
+
+		if (af >= BGP_N_AFS)
+		  continue;
+		if (cap[i + 3] & BGP_ADD_PATH_SEND)
+		  add_path_send |= 1 << af;
+		if (cap[i + 3] & BGP_ADD_PATH_RECEIVE)
+		  add_path_receive |= 1 << af;
+	      }
 	}
 
       param += hdr_len + param_len;
@@ -658,6 +693,12 @@ bgp_open_input (bgp_conn_t *c, u8 *msg, u32 len)
   c->remote_id.as_u32 = o->bgp_id;
   c->caps = caps;
   c->afs = bgp_peer_afs (p) & peer_afs;
+  /* the path identifiers go where one side sends and the other receives
+     them, RFC 7911 section 4 */
+  if (p->cfg.add_path & BGP_ADD_PATH_RECEIVE)
+    c->add_path_rx = c->afs & add_path_send;
+  if (p->cfg.add_path & BGP_ADD_PATH_SEND)
+    c->add_path_tx = c->afs & add_path_receive;
   c->gr_restart_time = gr_restart_time;
   c->gr_afs = gr_afs;
   c->gr_forwarding_afs = gr_forwarding_afs;
@@ -1054,7 +1095,7 @@ bgp_peer_config_equal (bgp_peer_config_t *a, bgp_peer_config_t *b, int ignore_ke
 	 a->connect_retry == b->connect_retry && a->ttl_security == b->ttl_security &&
 	 a->afs == b->afs && a->passive == b->passive && a->shutdown == b->shutdown &&
 	 a->route_reflector_client == b->route_reflector_client &&
-	 a->no_graceful_restart == b->no_graceful_restart &&
+	 a->no_graceful_restart == b->no_graceful_restart && a->add_path == b->add_path &&
 	 (ignore_keys ||
 	  (vec_len (a->keys) == vec_len (b->keys) &&
 	   (vec_len (a->keys) == 0 ||

@@ -21,6 +21,7 @@ The plugin supports:
 * ECMP over the equal paths of a network
 * route reflection (RFC 4456)
 * graceful restart (RFC 4724) of the sessions
+* more paths of a network with their identifiers, add-path (RFC 7911)
 * a maximum number of routes of a peer (RFC 4486)
 * import and export policies, and the default of RFC 8212: no routes are
   exchanged with an eBGP peer without them
@@ -28,7 +29,7 @@ The plugin supports:
 * communities (RFC 1997), and the meaning of the well-known ones
 * extended (RFC 4360) and large (RFC 8092) communities
 
-Confederations, add-path, VPNs and BFD are not supported.
+Confederations, VPNs and BFD are not supported.
 
 Getting started
 ---------------
@@ -90,6 +91,12 @@ are:
 
 ``graceful-restart enable|disable``
    Graceful restart with the peer, see below, enabled by default.
+
+``add-path receive|send|both``
+   Path identifiers of RFC 7911 in the families of the peer, where it agrees.
+   With ``receive`` the peer may send more paths of a network, which count
+   for ECMP like the paths of different peers. With ``send`` VPP sends all
+   the usable paths of a network to the peer, not only the best one.
 
 ``shutdown``
    No session with the peer, an established one is closed.
