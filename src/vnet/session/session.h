@@ -342,7 +342,7 @@ session_main_get_worker (clib_thread_index_t thread_index)
 static inline session_worker_t *
 session_main_get_worker_if_valid (clib_thread_index_t thread_index)
 {
-  if (thread_index > vec_len (session_main.wrk))
+  if (thread_index >= vec_len (session_main.wrk))
     return 0;
   return session_main_get_worker (thread_index);
 }
