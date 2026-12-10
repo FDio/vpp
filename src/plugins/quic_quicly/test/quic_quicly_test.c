@@ -3,8 +3,10 @@
  */
 
 #include <quic_quicly/quic_quicly.h>
+#include <quic_quicly/quic_quicly_crypto.h>
 #include <quic/quic_timer.h>
 #include <vnet/session/application.h>
+#include <vnet/udp/udp.h>
 #include <vpp/app/version.h>
 
 #define QUICLY_TEST(cond, text)                                                                    \
@@ -615,6 +617,15 @@ done:
   return res;
 }
 
+static void
+quicly_test_free_timer_wheel (quic_timer_wheel_t *wheel)
+{
+  /* These fixtures own all the wheel's backing allocations. */
+  pool_free (wheel->timers);
+  vec_free (wheel->expired_timer_handles);
+  clib_bitmap_free (wheel->fast_slot_bitmap);
+}
+
 static int
 quicly_test_rx_credit (vlib_main_t *vm, quic_quicly_main_t *qqm,
 		       const quicly_stream_callbacks_t *callbacks, const quic_engine_vft_t *engine)
@@ -634,7 +645,6 @@ quicly_test_rx_credit (vlib_main_t *vm, quic_quicly_main_t *qqm,
   typeof (quicly_free) *free_conn;
   typeof (quicly_amend_ptls_context) *amend;
   typeof (tw_timer_wheel_init_quic_twslov) *wheel_init;
-  typeof (tw_timer_wheel_free_quic_twslov) *wheel_free;
   typeof (quic_conn_tx_timer_stop) *stop_timer;
   quicly_test_credit_stream_t opened = { .super = { quicly_test_credit_open } };
   quicly_cid_plaintext_t cid = {};
@@ -650,7 +660,6 @@ quicly_test_rx_credit (vlib_main_t *vm, quic_quicly_main_t *qqm,
   u32 thread = vlib_get_thread_index (), parent_index = ~0, stream_index = ~0;
   quic_worker_ctx_t *wc = &qqm->qm->wrk_ctx[thread];
   quic_ctx_t *parent, *child;
-  u8 wheel_ready = 0;
   int res = 0;
 
 #define CREDIT_SYMBOL(symbol) vlib_get_plugin_symbol ("quic_quicly_plugin.so", #symbol)
@@ -666,11 +675,10 @@ quicly_test_rx_credit (vlib_main_t *vm, quic_quicly_main_t *qqm,
   get_time = CREDIT_SYMBOL (ptls_get_time);
 #undef CREDIT_SYMBOL
   wheel_init = vlib_get_plugin_symbol ("quic_plugin.so", "tw_timer_wheel_init_quic_twslov");
-  wheel_free = vlib_get_plugin_symbol ("quic_plugin.so", "tw_timer_wheel_free_quic_twslov");
   stop_timer = vlib_get_plugin_symbol ("quic_plugin.so", "quic_conn_tx_timer_stop");
   QUICLY_TEST (spec && connect && open_stream && receive && free_conn && amend &&
 		 tls.random_bytes && tls.key_exchanges && tls.cipher_suites && get_time &&
-		 wheel_init && wheel_free && stop_timer,
+		 wheel_init && stop_timer,
 	       "RX credit fixture symbols loaded");
   tls.get_time = get_time;
   amend (&tls);
@@ -705,7 +713,6 @@ quicly_test_rx_credit (vlib_main_t *vm, quic_quicly_main_t *qqm,
   opened.data.ctx_id = stream_index;
   opened.data.thread_index = thread;
   wheel_init (&wc->timer_wheel, NULL, QUIC_TIMER_INTERVAL, ~0);
-  wheel_ready = 1;
   wc->time_now = tls.get_time->cb (tls.get_time);
   for (u32 i = 0; i < 4; i++)
     {
@@ -753,17 +760,17 @@ quicly_test_rx_credit (vlib_main_t *vm, quic_quicly_main_t *qqm,
 done:
   if (conn)
     free_conn (conn);
-  if (wheel_ready)
-    {
-      wheel_free (&wc->timer_wheel);
-      clib_memset (&wc->timer_wheel, 0, sizeof (wc->timer_wheel));
-    }
   if (session)
     session_free (session);
   if (stream_index != ~0)
     quic_ctx_free (qqm->qm, pool_elt_at_index (wc->ctx_pool, stream_index));
   if (parent_index != ~0)
-    quic_ctx_free (qqm->qm, pool_elt_at_index (wc->ctx_pool, parent_index));
+    {
+      parent = pool_elt_at_index (wc->ctx_pool, parent_index);
+      stop_timer (wc, parent);
+      quic_ctx_free (qqm->qm, parent);
+    }
+  quicly_test_free_timer_wheel (&wc->timer_wheel);
   if (txf)
     fifo_segment_free_fifo (fs, txf);
   if (fs)
@@ -781,32 +788,45 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
 				      .segment_size = 1 << 20,
 				      .segment_name = "quicly-retired-rx" };
   fifo_segment_t *fs = NULL;
-  svm_fifo_t *fifo = NULL;
+  svm_fifo_t *fifo = NULL, *tx_fifo = NULL;
   quicly_context_t *spec, quicly_ctx;
   ptls_context_t tls = {};
   ptls_get_time_t *get_time;
   typeof (quicly_connect) *connect;
+  typeof (quicly_close) *close_conn;
+  typeof (quicly_free) *free_conn;
+  typeof (quicly_get_first_timeout) *first_timeout;
   typeof (quicly_amend_ptls_context) *amend;
   typeof (quicly_decode_packet) *decode;
+  typeof (tw_timer_wheel_init_quic_twslov) *wheel_init;
   quicly_test_conn_count_t count = { .super = { quicly_test_conn_count } };
+  quicly_test_clock_t clock = { .super = { quicly_test_now }, .now = 1000 };
   quicly_cid_plaintext_t cid = {};
   struct sockaddr_in peer = { .sin_family = AF_INET,
 			      .sin_port = 1234,
 			      .sin_addr.s_addr = clib_host_to_net_u32 (0x7f000001) };
+  application_t *app;
   session_t *us = NULL;
+  udp_connection_t *udp_conn = NULL;
   session_dgram_hdr_t hdr = { .data_length = 1200 };
   u8 initial[1200] = { 0xc0, 0, 0, 0, 1, 8, [16] = 0x44, [17] = 0x9e };
+  u8 reset[5 + QUICLY_STATELESS_RESET_TOKEN_LEN] = { QUICLY_QUIC_BIT };
+  session_dgram_hdr_t reset_hdr = { .data_length = sizeof (reset) };
   quicly_decoded_packet_t packet;
   size_t offset = 0;
   quic_ctx_t *ctx;
   quicly_conn_t *conn = NULL;
   u32 ctx_index = ~0, thread_index = vlib_get_thread_index ();
+  u32 crypto_context_index = ~0;
   quic_worker_ctx_t *wc = &qqm->qm->wrk_ctx[thread_index];
   int res = 0;
 
 #define RX_SYMBOL(symbol) vlib_get_plugin_symbol ("quic_quicly_plugin.so", #symbol)
   spec = RX_SYMBOL (quicly_spec_context);
   connect = RX_SYMBOL (quicly_connect);
+  close_conn = RX_SYMBOL (quicly_close);
+  free_conn = RX_SYMBOL (quicly_free);
+  first_timeout = RX_SYMBOL (quicly_get_first_timeout);
   amend = RX_SYMBOL (quicly_amend_ptls_context);
   decode = RX_SYMBOL (quicly_decode_packet);
   tls.random_bytes = RX_SYMBOL (ptls_openssl_random_bytes);
@@ -814,13 +834,16 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
   tls.cipher_suites = RX_SYMBOL (ptls_openssl_cipher_suites);
   get_time = RX_SYMBOL (ptls_get_time);
 #undef RX_SYMBOL
-  QUICLY_TEST (spec && connect && amend && decode && tls.random_bytes && tls.key_exchanges &&
-		 tls.cipher_suites && get_time,
+  wheel_init = vlib_get_plugin_symbol ("quic_plugin.so", "tw_timer_wheel_init_quic_twslov");
+  QUICLY_TEST (spec && connect && close_conn && free_conn && first_timeout && amend && decode &&
+		 tls.random_bytes && tls.key_exchanges && tls.cipher_suites && get_time &&
+		 wheel_init,
 	       "real engine fixture symbols loaded");
   tls.get_time = get_time;
   amend (&tls);
   quicly_ctx = *spec;
   quicly_ctx.tls = &tls;
+  quicly_ctx.now = &clock.super;
   quicly_ctx.update_open_count = &count.super;
   QUICLY_TEST (decode (&quicly_ctx, &packet, initial, sizeof (initial), &offset) != SIZE_MAX &&
 		 offset == sizeof (initial) && packet.cid.dest.might_be_client_generated,
@@ -831,14 +854,14 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
   QUICLY_TEST (fifo != NULL, "late packet FIFO allocated");
   us = session_alloc (thread_index);
   us->rx_fifo = fifo;
-  us->app_wrk_index =
-    application_get_default_worker (application_get (qqm->qm->app_index))->wrk_index;
+  app = application_get (qqm->qm->app_index);
+  us->app_wrk_index = application_get_default_worker (app)->wrk_index;
   /* The UDP close has already been acknowledged. Suppress asynchronous close
    * events into the real session worker while these private pools are in use. */
   us->flags = SESSION_F_APP_CLOSED;
   ctx_index = quic_ctx_alloc (qqm->qm, thread_index);
   us->opaque = ctx_index;
-  for (u32 state = QUIC_QUICLY_RX_STATE_ACCEPT; state < QUIC_QUICLY_RX_STATE_CLOSED; state++)
+  for (u32 state = QUIC_QUICLY_RX_STATE_ACCEPT; state < QUIC_QUICLY_RX_STATE_DRAINING; state++)
     {
       ctx = pool_elt_at_index (wc->ctx_pool, ctx_index);
       ctx->c_c_index = ctx_index;
@@ -899,13 +922,149 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
 		     "late RX does not accept a connection after timeout");
     }
 
+  tx_fifo = fifo_segment_alloc_fifo_w_slice (fs, 0, 4096, FIFO_SEGMENT_TX_FIFO);
+  QUICLY_TEST (tx_fifo != NULL, "draining TX FIFO allocated");
+  us->tx_fifo = tx_fifo;
+  udp_conn = udp_connection_alloc (thread_index);
+  udp_conn->c_is_ip4 = 1;
+  udp_conn->c_rmt_ip4.as_u32 = peer.sin_addr.s_addr;
+  udp_conn->c_rmt_port = peer.sin_port;
+  us->session_type = session_type_from_proto_and_ip (TRANSPORT_PROTO_UDP, 1);
+  us->connection_index = udp_conn->c_c_index;
+  ctx->parent_app_id = qqm->qm->app_index;
+  ctx->crypto_owner_app_wrk_id = us->app_wrk_index;
+  ctx->ckpair_index = SESSION_INVALID_INDEX;
+  ctx->crypto_engine = CRYPTO_ENGINE_PICOTLS;
+  u8 key_was_set = app->crypto_ctx.quic_cid_key_set;
+  int rv = engine->crypto_context_acquire_connect (ctx);
+  if (!key_was_set)
+    {
+      clib_memset (app->crypto_ctx.quic_cid_key, 0, sizeof (app->crypto_ctx.quic_cid_key));
+      app->crypto_ctx.quic_cid_key_set = 0;
+    }
+  QUICLY_TEST (rv == 0, "crypto context acquired for UDP RX decoding");
+  crypto_context_index = ctx->crypto_context_index;
+  wheel_init (&wc->timer_wheel, NULL, QUIC_TIMER_INTERVAL, ~0);
+  wc->time_now = clock.now;
+  QUICLY_TEST (connect (&conn, &quicly_ctx, "localhost", (void *) &peer, NULL, &cid,
+			ptls_iovec_init (NULL, 0), NULL, NULL, NULL) == 0,
+	       "real engine connection created for draining");
+  ctx->conn = conn;
+  conn = NULL;
+  ctx->conn_state = QUIC_CONN_STATE_HANDSHAKE;
+  ctx->opaque = QUIC_QUICLY_RX_STATE_HANDSHAKE;
+
+  /* Leave the Initial datagram in the FIFO behind a pending TX event. */
+  svm_fifo_set_event (tx_fifo);
+  engine->send_packets (ctx, 0);
+  QUICLY_TEST (ctx->conn && svm_fifo_max_dequeue (tx_fifo) > 0, "Initial datagram is queued");
+  ctx->conn_state = QUIC_CONN_STATE_ACTIVE_CLOSING;
+  QUICLY_TEST (close_conn (ctx->conn, 0, "local close") == 0 &&
+		 first_timeout (ctx->conn) <= clock.now,
+	       "Quicly enters local closing with a pending close frame");
+
+  const struct _st_quicly_conn_public_t *closing_conn = ctx->conn;
+  const quicly_remote_cid_t *peer_cid = &closing_conn->remote.cid_set.cids[0];
+  clib_memcpy_fast (reset + 5, peer_cid->stateless_reset_token, QUICLY_STATELESS_RESET_TOKEN_LEN);
+  QUICLY_TEST (svm_fifo_enqueue (fifo, sizeof (reset_hdr), (void *) &reset_hdr) ==
+		   sizeof (reset_hdr) &&
+		 svm_fifo_enqueue (fifo, sizeof (reset), reset) == sizeof (reset),
+	       "peer stateless reset queued");
+  QUICLY_TEST (engine->udp_session_rx_packets (us) == -1 &&
+		 ctx->opaque == QUIC_QUICLY_RX_STATE_DRAINING && svm_fifo_max_dequeue (fifo) == 0,
+	       "receiving a peer reset enters draining");
+  QUICLY_TEST (svm_fifo_max_dequeue (tx_fifo) == 0,
+	       "receiving a peer reset purges queued TX and suppresses close output");
+
+  int64_t deadline = first_timeout (ctx->conn);
+  QUICLY_TEST (deadline > clock.now && deadline < INT64_MAX, "a finite closing deadline remains");
+  svm_fifo_unset_event (tx_fifo);
+  engine->send_packets (ctx, 0);
+  QUICLY_TEST (ctx->conn && count.count == 1 && svm_fifo_max_dequeue (tx_fifo) == 0 &&
+		 !svm_fifo_has_event (tx_fifo) &&
+		 ctx->timers[QUIC_TIMER_TX] != QUIC_TIMER_HANDLE_INVALID &&
+		 first_timeout (ctx->conn) == deadline,
+	       "VPP suppresses close output and keeps the drain timer");
+  QUICLY_TEST (svm_fifo_enqueue (fifo, sizeof (hdr), (void *) &hdr) == sizeof (hdr) &&
+		 svm_fifo_enqueue (fifo, sizeof (initial), initial) == sizeof (initial) &&
+		 engine->udp_session_rx_packets (us) == -1 && svm_fifo_max_dequeue (fifo) == 0,
+	       "VPP discards incoming datagrams while draining");
+  clock.now = deadline + 1;
+  wc->time_now = clock.now;
+  engine->send_packets (ctx, 0);
+  QUICLY_TEST (!ctx->conn && count.count == 0 && svm_fifo_max_dequeue (tx_fifo) == 0 &&
+		 ctx->timers[QUIC_TIMER_TX] == QUIC_TIMER_HANDLE_INVALID,
+	       "closing expiry retires VPP's draining connection without output");
+
+  quic_quicly_crypto_ctx_t *crctx = (quic_quicly_crypto_ctx_t *) engine->crypto_context_get (ctx);
+  quicly_ctx.cid_encryptor = crctx->quicly_ctx.cid_encryptor;
+  quicly_ctx.closed_by_remote = crctx->quicly_ctx.closed_by_remote;
+
+  const size_t reset_lengths[] = { sizeof (reset), QUICLY_STATELESS_RESET_PACKET_MIN_LEN };
+  void *conn_data = (void *) (((u64) thread_index << 32) | ctx_index);
+  for (u32 i = 0; i < ARRAY_LEN (reset_lengths); i++)
+    {
+      QUICLY_TEST (connect (&conn, &quicly_ctx, "localhost", (void *) &peer, NULL, &cid,
+			    ptls_iovec_init (NULL, 0), NULL, NULL, conn_data) == 0,
+		   "real engine connection created for a reset before local close");
+      ctx->conn = conn;
+      conn = NULL;
+      ctx->conn_state = QUIC_CONN_STATE_HANDSHAKE;
+      ctx->opaque = QUIC_QUICLY_RX_STATE_HANDSHAKE;
+      svm_fifo_set_event (tx_fifo);
+      engine->send_packets (ctx, 0);
+      QUICLY_TEST (ctx->conn && svm_fifo_max_dequeue (tx_fifo) > 0,
+		   "UDP TX is queued before the established connection receives a reset");
+
+      /* Model the post-handshake state with a peer-issued token. */
+      struct _st_quicly_conn_public_t *ready_conn = ctx->conn;
+      ready_conn->state = QUICLY_STATE_CONNECTED;
+      ctx->conn_state = QUIC_CONN_STATE_READY;
+      ctx->opaque = QUIC_QUICLY_RX_STATE_READY;
+      u8 *peer_token = ready_conn->remote.cid_set.cids[0].stateless_reset_token;
+      clib_memset (peer_token, 0x5a, QUICLY_STATELESS_RESET_TOKEN_LEN);
+
+      u8 ready_reset[QUICLY_STATELESS_RESET_PACKET_MIN_LEN] = { QUICLY_QUIC_BIT };
+      size_t reset_len = reset_lengths[i];
+      size_t token_offset = reset_len - QUICLY_STATELESS_RESET_TOKEN_LEN;
+      clib_memcpy_fast (ready_reset + token_offset, peer_token, QUICLY_STATELESS_RESET_TOKEN_LEN);
+      if (reset_len == sizeof (ready_reset))
+	{
+	  const quicly_cid_t *local_cid = &ready_conn->local.cid_set.cids[0].cid;
+	  QUICLY_TEST (local_cid->len && local_cid->len < token_offset,
+		       "issued local CID fits before the reset token");
+	  clib_memcpy_fast (ready_reset + 1, local_cid->cid, local_cid->len);
+	  const quicly_cid_plaintext_t *master_id = quicly_get_master_id (ctx->conn);
+	  offset = 0;
+	  QUICLY_TEST (decode (&crctx->quicly_ctx, &packet, ready_reset, reset_len, &offset) ==
+			   reset_len &&
+			 packet.cid.dest.plaintext.master_id == master_id->master_id &&
+			 packet.cid.dest.plaintext.thread_id == master_id->thread_id,
+		       "reset decodes to the local connection ID");
+	}
+
+      reset_hdr.data_length = reset_len;
+      QUICLY_TEST (svm_fifo_enqueue (fifo, sizeof (reset_hdr), (void *) &reset_hdr) ==
+		       sizeof (reset_hdr) &&
+		     svm_fifo_enqueue (fifo, reset_len, ready_reset) == reset_len,
+		   "peer stateless reset queued before local close");
+      rv = engine->udp_session_rx_packets (us);
+      QUICLY_TEST (ctx->conn == ready_conn && ready_conn->state == QUICLY_STATE_DRAINING,
+		   "Quicly enters draining on a reset before local close");
+      QUICLY_TEST (svm_fifo_max_dequeue (tx_fifo) == 0,
+		   "a reset before local close purges queued UDP TX");
+      QUICLY_TEST (rv == -1 && ctx->opaque == QUIC_QUICLY_RX_STATE_DRAINING &&
+		     svm_fifo_max_dequeue (fifo) == 0,
+		   "VPP stops processing UDP RX on the reset connection");
+
+      ctx->conn_state = QUIC_CONN_STATE_TRANSPORT_CLOSED;
+      engine->transport_closed (ctx);
+      QUICLY_TEST (!ctx->conn && count.count == 0, "draining connection is released");
+    }
+
 done:
   if (conn)
-    {
-      typeof (quicly_free) *free_conn =
-	vlib_get_plugin_symbol ("quic_quicly_plugin.so", "quicly_free");
-      free_conn (conn);
-    }
+    free_conn (conn);
   if (ctx_index != ~0)
     {
       ctx = pool_elt_at_index (wc->ctx_pool, ctx_index);
@@ -917,8 +1076,15 @@ done:
 	}
       quic_ctx_free (qqm->qm, ctx);
     }
+  if (crypto_context_index != ~0)
+    engine->crypto_context_release (crypto_context_index, thread_index);
+  quicly_test_free_timer_wheel (&wc->timer_wheel);
+  if (udp_conn)
+    udp_connection_free (udp_conn);
   if (us)
     session_free (us);
+  if (tx_fifo)
+    fifo_segment_free_fifo (fs, tx_fifo);
   if (fifo)
     fifo_segment_free_fifo (fs, fifo);
   if (fs)
@@ -1338,6 +1504,7 @@ quicly_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
   u32 counter_index;
   u64 saved_counter;
   u64 saved_closed_connections;
+  u64 saved_rx_packets, saved_tx_packets;
   clib_error_t *cancel_error = 0;
   const u64 stream_ids[] = { 0, 2, 3 }; /* bidi, sending uni, receiving uni */
   int res = 0;
@@ -1407,6 +1574,8 @@ quicly_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
   saved_counter = vm->error_main.counters[counter_index];
   saved_closed_connections =
     vm->error_main.counters[quic_node->error_heap_index + QUIC_ERROR_CLOSED_CONNECTION];
+  saved_rx_packets = vm->error_main.counters[quic_node->error_heap_index + QUIC_ERROR_RX_PACKETS];
+  saved_tx_packets = vm->error_main.counters[quic_node->error_heap_index + QUIC_ERROR_TX_PACKETS];
   saved_node = qm->quic_input_node;
   saved_workers = qm->wrk_ctx;
   saved_sessions = session_main.wrk;
@@ -1462,6 +1631,8 @@ quicly_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
   vm->error_main.counters[counter_index] = saved_counter;
   vm->error_main.counters[quic_node->error_heap_index + QUIC_ERROR_CLOSED_CONNECTION] =
     saved_closed_connections;
+  vm->error_main.counters[quic_node->error_heap_index + QUIC_ERROR_RX_PACKETS] = saved_rx_packets;
+  vm->error_main.counters[quic_node->error_heap_index + QUIC_ERROR_TX_PACKETS] = saved_tx_packets;
   for (u32 i = 0; i < 2; i++)
     {
       pool_free (workers[i].ctx_pool);

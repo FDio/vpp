@@ -7,25 +7,10 @@
 
 #include <quic/quic.h>
 #include <quic_quicly/ptls_certs.h>
-#include <vnet/session/session.h>
 #include <quicly.h>
-#include <quicly/constants.h>
 #include <quicly/defaults.h>
 #include <picotls.h>
 #include <picotls/openssl.h>
-
-/* Taken from quicly.c */
-#define QUICLY_QUIC_BIT 0x40
-
-#define QUICLY_PACKET_TYPE_INITIAL                                            \
-  (QUICLY_LONG_HEADER_BIT | QUICLY_QUIC_BIT | 0)
-#define QUICLY_PACKET_TYPE_0RTT                                               \
-  (QUICLY_LONG_HEADER_BIT | QUICLY_QUIC_BIT | 0x10)
-#define QUICLY_PACKET_TYPE_HANDSHAKE                                          \
-  (QUICLY_LONG_HEADER_BIT | QUICLY_QUIC_BIT | 0x20)
-#define QUICLY_PACKET_TYPE_RETRY                                              \
-  (QUICLY_LONG_HEADER_BIT | QUICLY_QUIC_BIT | 0x30)
-#define QUICLY_PACKET_TYPE_BITMASK 0xf0
 
 typedef enum quic_quicly_rx_state_
 {
@@ -34,8 +19,8 @@ typedef enum quic_quicly_rx_state_
   QUIC_QUICLY_RX_STATE_HANDSHAKE,
   QUIC_QUICLY_RX_STATE_READY_VPP_CRYPTO,
   QUIC_QUICLY_RX_STATE_HANDSHAKE_VPP_CRYPTO,
+  QUIC_QUICLY_RX_STATE_DRAINING,
   QUIC_QUICLY_RX_STATE_CLOSED,
-  QUIC_QUICLY_RX_N_STATES,
 } quic_quicly_rx_state_t;
 
 typedef struct quic_quicly_rx_packet_ctx_

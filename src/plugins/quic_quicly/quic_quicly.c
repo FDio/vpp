@@ -23,6 +23,9 @@ quic_plugin_methods_t quic_mvt;
 #define QUIC_QUICLY_RCV_MAX_PACKETS 64
 #define QUIC_QUICLY_TX_FIFO_MIN_ALLOC_CAP (16 << 10)
 
+/* RFC 9000, Section 10.3: at least five bytes precede the reset token. */
+#define QUIC_QUICLY_RX_STATELESS_RESET_MIN_LEN (5 + QUICLY_STATELESS_RESET_TOKEN_LEN)
+
 VLIB_PLUGIN_REGISTER () = {
   .version = VPP_BUILD_VER,
   .description = "Quicly QUIC Engine",
@@ -288,16 +291,19 @@ quic_quicly_send_packets (quic_ctx_t *ctx, u8 from_conn_tx)
   if (PREDICT_FALSE (udp_session->session_state == SESSION_STATE_TRANSPORT_DELETED))
     return;
 
-  max_packets = quic_quicly_sendable_packet_count (udp_session);
+  /* Keep driving Quicly's close timer without queuing datagrams while draining. */
+  u8 draining = ctx->opaque == QUIC_QUICLY_RX_STATE_DRAINING;
+  max_packets =
+    draining ? QUIC_QUICLY_SEND_PACKET_VEC_SIZE : quic_quicly_sendable_packet_count (udp_session);
   if (PREDICT_FALSE (max_packets < 2))
     {
-      svm_fifo_add_want_deq_ntf (udp_session->tx_fifo,
-				 SVM_FIFO_WANT_DEQ_NOTIF);
+      svm_fifo_add_want_deq_ntf (udp_session->tx_fifo, SVM_FIFO_WANT_DEQ_NOTIF);
       return;
     }
 
   /* If under memory pressure and chunks cannot be allocated try reschedule */
-  if (svm_fifo_provision_chunks (udp_session->tx_fifo, 0, 0,
+  if (!draining &&
+      svm_fifo_provision_chunks (udp_session->tx_fifo, 0, 0,
 				 max_packets * (QUIC_MAX_PACKET_SIZE + SESSION_CONN_HDR_LEN)))
     {
       quic_worker_ctx_t *wc = quic_wrk_ctx_get (quic_quicly_main.qm, ctx->c_thread_index);
@@ -317,7 +323,7 @@ quic_quicly_send_packets (quic_ctx_t *ctx, u8 from_conn_tx)
   QUIC_DBG (3, "num_packets %wu, packets %p, buf %p, buf_size %u", (uword) num_packets,
 	    (void *) packets, (void *) buf, vec_len (buf));
 
-  if (PREDICT_FALSE (!num_packets))
+  if (PREDICT_FALSE (draining || !num_packets))
     goto reschedule;
 
   hdr.data_offset = 0;
@@ -1036,11 +1042,24 @@ quic_quicly_on_stream_open (quicly_stream_open_t *self, quicly_stream_t *stream)
 }
 
 static void
+quic_quicly_enter_draining (quic_ctx_t *ctx)
+{
+  session_t *udp_session = session_get_from_handle (ctx->udp_session_handle);
+
+  ctx->opaque = QUIC_QUICLY_RX_STATE_DRAINING;
+  svm_fifo_dequeue_drop_all (udp_session->tx_fifo);
+}
+
+static void
 quic_quicly_on_closed_by_remote (quicly_closed_by_remote_t *self, quicly_conn_t *conn,
 				 quicly_error_t code, uint64_t frame_type, const char *reason,
 				 size_t reason_len)
 {
   quic_ctx_t *ctx = quic_quicly_get_conn_ctx (conn);
+
+  if (code == QUICLY_ERROR_RECEIVED_STATELESS_RESET)
+    quic_quicly_enter_draining (ctx);
+
 #if QUIC_DEBUG >= 2
   if (ctx->c_s_index == QUIC_SESSION_INVALID)
     {
@@ -1501,11 +1520,39 @@ quic_quicly_accept_connection (quic_ctx_t *ctx, quic_quicly_rx_packet_ctx_t *pct
   return QUIC_QUICLY_RX_ERROR_NONE;
 }
 
+static int
+quic_quicly_match_stateless_reset (quicly_conn_t *conn, quicly_decoded_packet_t *packet)
+{
+  const struct _st_quicly_conn_public_t *conn_public =
+    (const struct _st_quicly_conn_public_t *) conn;
+  const quicly_remote_cid_set_t *peers = &conn_public->remote.cid_set;
+  const u8 *token;
+
+  if (packet->octets.len < QUIC_QUICLY_RX_STATELESS_RESET_MIN_LEN ||
+      packet->octets.len != packet->datagram_size ||
+      QUICLY_PACKET_IS_LONG_HEADER (packet->octets.base[0]))
+    return 0;
+
+  token = packet->octets.base + packet->octets.len - QUICLY_STATELESS_RESET_TOKEN_LEN;
+  for (u32 i = 0; i < ARRAY_LEN (peers->cids); i++)
+    {
+      const quicly_remote_cid_t *cid = &peers->cids[i];
+
+      if (cid->state == QUICLY_REMOTE_CID_IN_USE &&
+	  ptls_mem_equal (cid->stateless_reset_token, token, QUICLY_STATELESS_RESET_TOKEN_LEN))
+	{
+	  packet->_is_stateless_reset_cached = QUICLY__DECODED_PACKET_CACHED_IS_STATELESS_RESET;
+	  return 1;
+	}
+    }
+  return 0;
+}
+
 static_always_inline int
 quic_quicly_process_one_rx_dgram (quic_ctx_t *ctx, quicly_context_t *quicly_ctx,
 				  svm_fifo_t *rx_fifo, u32 data_length, u32 fifo_offset,
 				  u32 *packets_num, quic_quicly_rx_dgram_ctx_t *dctx,
-				  session_handle_t udp_session_handle)
+				  quic_quicly_rx_packet_ctx_t **unroutable)
 {
   clib_thread_index_t thread_index = ctx->c_thread_index;
   size_t plen;
@@ -1552,24 +1599,24 @@ quic_quicly_process_one_rx_dgram (quic_ctx_t *ctx, quicly_context_t *quicly_ctx,
 		  if (!(odcid->len == pctx->packet.cid.dest.encrypted.len &&
 			0 == clib_memcmp (odcid->cid, pctx->packet.cid.dest.encrypted.base,
 					  odcid->len)))
-		    goto stateless_reset;
+		    goto cid_mismatch;
 		}
 	      else
-		goto stateless_reset;
+		goto cid_mismatch;
 	    }
 	}
       else
 	{
 	  if (!pctx->packet.cid.dest.might_be_client_generated ||
 	      !QUICLY_PACKET_IS_LONG_HEADER (pctx->packet.octets.base[0]))
-	    goto stateless_reset;
+	    goto cid_mismatch;
 	}
     }
   return 0;
 
-stateless_reset:
-  quic_quicly_stateless_reset (udp_session_handle, pctx);
-  (*packets_num)--;
+cid_mismatch:
+  /* End the batch here so earlier packets can update the peer CID set first. */
+  *unroutable = pctx;
   return 1;
 }
 
@@ -1814,11 +1861,33 @@ quic_quicly_receive_a_packet (quic_ctx_t *ctx, quic_quicly_rx_packet_ctx_t *pctx
 
   u32 ctx_index = ctx->c_c_index;
   clib_thread_index_t thread_index = ctx->c_thread_index;
-  if (plaintext && quic_quicly_crypto_decrypt_packet (ctx, packet, &decrypted, plaintext))
+
+  /* Quicly only checks unconfirmed resets of at least its send size. VPP also
+   * needs to recognize resets while Quicly is closing to suppress TX. */
+  if (PREDICT_FALSE (packet->_is_stateless_reset_cached ==
+		       QUICLY__DECODED_PACKET_CACHED_MAYBE_STATELESS_RESET &&
+		     (packet->octets.len < QUICLY_STATELESS_RESET_PACKET_MIN_LEN ||
+		      quicly_get_state (ctx->conn) == QUICLY_STATE_CLOSING)))
+    quic_quicly_match_stateless_reset (ctx->conn, packet);
+
+  if (plaintext &&
+      packet->_is_stateless_reset_cached != QUICLY__DECODED_PACKET_CACHED_IS_STATELESS_RESET &&
+      quic_quicly_crypto_decrypt_packet (ctx, packet, &decrypted, plaintext))
     packet = &decrypted;
 
   quicly_error_t rv = quicly_receive (ctx->conn, NULL, src_addr, packet);
   ctx = quic_quicly_get_quic_ctx (ctx_index, thread_index);
+  if (PREDICT_FALSE (ctx->opaque == QUIC_QUICLY_RX_STATE_DRAINING))
+    return QUIC_QUICLY_RX_ERROR_WARNING;
+
+  if (PREDICT_FALSE (rv == 0 && packet->_is_stateless_reset_cached ==
+				  QUICLY__DECODED_PACKET_CACHED_IS_STATELESS_RESET))
+    {
+      /* Quicly skips the remote close callback when already closing. */
+      quic_quicly_enter_draining (ctx);
+      return QUIC_QUICLY_RX_ERROR_WARNING;
+    }
+
   /* bail out if fatal error */
   if (rv == QUICLY_ERROR_STATE_EXHAUSTION || rv == PTLS_ERROR_NO_MEMORY)
     {
@@ -1974,20 +2043,12 @@ quic_quicly_engine_init (quic_main_t *qm)
     }
 }
 
-static quic_quicly_rx_error_t
-quic_quicly_rx_state_closed (quic_ctx_t *ctx, quic_quicly_rx_packet_ctx_t *pctx,
-			     struct sockaddr *src_addr)
-{
-  return QUIC_QUICLY_RX_ERROR_CRITICAL;
-}
-
-static quic_quicly_rx_handler quic_quicly_rx_state_funcs[QUIC_QUICLY_RX_N_STATES] = {
-  quic_quicly_accept_connection,
-  quic_quicly_rx_state_ready,
-  quic_quicly_rx_state_handshake,
-  quic_quicly_rx_state_ready_vpp_crypto,
-  quic_quicly_rx_state_handshake_vpp_crypto,
-  quic_quicly_rx_state_closed,
+static const quic_quicly_rx_handler quic_quicly_rx_state_funcs[] = {
+  [QUIC_QUICLY_RX_STATE_ACCEPT] = quic_quicly_accept_connection,
+  [QUIC_QUICLY_RX_STATE_READY] = quic_quicly_rx_state_ready,
+  [QUIC_QUICLY_RX_STATE_HANDSHAKE] = quic_quicly_rx_state_handshake,
+  [QUIC_QUICLY_RX_STATE_READY_VPP_CRYPTO] = quic_quicly_rx_state_ready_vpp_crypto,
+  [QUIC_QUICLY_RX_STATE_HANDSHAKE_VPP_CRYPTO] = quic_quicly_rx_state_handshake_vpp_crypto,
 };
 
 static int
@@ -2000,7 +2061,7 @@ quic_quicly_udp_session_rx_packets (session_t *us)
   session_handle_t udp_session_handle = session_handle (us);
   u32 fifo_offset, i, max_deq, left_deq, packets_num, full_len;
   quic_ctx_t *ctx;
-  quic_quicly_rx_packet_ctx_t *packet_ctx;
+  quic_quicly_rx_packet_ctx_t *packet_ctx, *unroutable;
   quic_quicly_rx_dgram_ctx_t *dgram_ctx;
   int rv;
   transport_connection_t *tc;
@@ -2022,6 +2083,7 @@ quic_quicly_udp_session_rx_packets (session_t *us)
   ctx = quic_quicly_get_quic_ctx (opaque, thread_index);
   ASSERT (!quic_ctx_is_stream (ctx));
   if (PREDICT_FALSE (ctx->conn_state == QUIC_CONN_STATE_CLOSED ||
+		     ctx->opaque == QUIC_QUICLY_RX_STATE_DRAINING ||
 		     ctx->opaque == QUIC_QUICLY_RX_STATE_CLOSED))
     goto retired;
 
@@ -2040,6 +2102,7 @@ quic_quicly_udp_session_rx_packets (session_t *us)
 
 rx_start:
   packets_num = 0;
+  unroutable = 0;
 
   /* expect worst case 4 coalesced quic packets in udp datagram (1-RTT packet can be only the last
    * because it doesn't have length field) */
@@ -2061,17 +2124,32 @@ rx_start:
       fifo_offset += SESSION_CONN_HDR_LEN;
       left_deq -= full_len;
       rv = quic_quicly_process_one_rx_dgram (ctx, quicly_ctx, rx_fifo, ph.data_length, fifo_offset,
-					     &packets_num, dgram_ctx, udp_session_handle);
+					     &packets_num, dgram_ctx, &unroutable);
       fifo_offset += ph.data_length;
       if (rv)
 	break;
     }
-  quic_increment_counter (qqm->qm, QUIC_ERROR_RX_PACKETS, packets_num);
+  quic_increment_counter (qqm->qm, QUIC_ERROR_RX_PACKETS, packets_num - (unroutable != 0));
 
   for (i = 0; i < packets_num; i++)
     {
-      packet_ctx = vec_elt_at_index (qqm->rx_packets[thread_index], i);
       ctx = quic_quicly_get_quic_ctx (opaque, thread_index);
+      if (PREDICT_FALSE (ctx->opaque == QUIC_QUICLY_RX_STATE_DRAINING ||
+			 ctx->opaque == QUIC_QUICLY_RX_STATE_CLOSED))
+	goto retired;
+
+      packet_ctx = vec_elt_at_index (qqm->rx_packets[thread_index], i);
+      if (PREDICT_FALSE (packet_ctx == unroutable))
+	{
+	  if (ctx->conn && quicly_get_state (ctx->conn) == QUICLY_STATE_DRAINING)
+	    break;
+	  if (!ctx->conn || !quic_quicly_match_stateless_reset (ctx->conn, &packet_ctx->packet))
+	    {
+	      quic_quicly_stateless_reset (udp_session_handle, packet_ctx);
+	      break;
+	    }
+	  quic_increment_counter (qqm->qm, QUIC_ERROR_RX_PACKETS, 1);
+	}
       rv = quic_quicly_rx_state_funcs[ctx->opaque](ctx, packet_ctx, &src_addr.sa);
       if (PREDICT_FALSE (rv))
 	{
@@ -2098,7 +2176,8 @@ send:
     }
 
   /* sending can retire connection */
-  if (PREDICT_FALSE (ctx->opaque == QUIC_QUICLY_RX_STATE_CLOSED))
+  if (PREDICT_FALSE (ctx->opaque == QUIC_QUICLY_RX_STATE_DRAINING ||
+		     ctx->opaque == QUIC_QUICLY_RX_STATE_CLOSED))
     goto retired;
   if (left_deq > SESSION_CONN_HDR_LEN)
     goto rx_start;
