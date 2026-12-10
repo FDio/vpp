@@ -1339,12 +1339,14 @@ session_endpoint_update_for_app (session_endpoint_cfg_t * sep,
     }
   else
     {
-      if (app_ns->sw_if_index != APP_NAMESPACE_INVALID_INDEX
-	  && sep->peer.sw_if_index != ENDPOINT_INVALID_INDEX
-	  && sep->peer.sw_if_index != app_ns->sw_if_index)
-	clib_warning ("Local sw_if_index different from app ns sw_if_index");
-
-      sep->peer.sw_if_index = app_ns->sw_if_index;
+      /* the interface of the connect stays if the namespace has none */
+      if (app_ns->sw_if_index != APP_NAMESPACE_INVALID_INDEX)
+	{
+	  if (sep->peer.sw_if_index != ENDPOINT_INVALID_INDEX &&
+	      sep->peer.sw_if_index != app_ns->sw_if_index)
+	    clib_warning ("Local sw_if_index different from app ns sw_if_index");
+	  sep->peer.sw_if_index = app_ns->sw_if_index;
+	}
     }
 }
 
