@@ -34,6 +34,23 @@
       "parentUuid": "8f83b5ac_2effc360",
       "revId": "b796b806c936bbcf371f68f94a8ee158a427bf27",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "028db25c_c8efbf94",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 9
+      },
+      "writtenOn": "2026-12-10T08:46:39Z",
+      "side": 1,
+      "message": "I don\u0027t think think is right thing to do. Beside the fact that it is impossible to happen on RX side (9k jumbo frame fits in 5) and extremely unlikely on tx side (packet needs to have 63 chained buffers - there is no single valid reason any VPP feature should produce such a big chain).\n\nI agree that it is ugly to have fixed size scratchpad, but that can be fixed simply by resizing on demand.",
+      "revId": "b796b806c936bbcf371f68f94a8ee158a427bf27",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
