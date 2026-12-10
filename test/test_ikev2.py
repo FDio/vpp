@@ -5857,6 +5857,12 @@ class TestInitiatorResponderOneInstance(VppTestCase):
             self.assertIn("packets:3 ", self.vapi.cli("show ipsec sa %u" % i))
 
 
+@unittest.skipIf(
+    "ikev2" in config.excluded_plugins
+    or "ipip" in config.excluded_plugins
+    or "pipe" in config.excluded_plugins,
+    "Exclude tests requiring IKEv2, IPIP and pipe plugins",
+)
 class TestIkev2PerVrf(VppTestCase):
     """test ikev2 - tenants in VRFs with the same addresses and IDs"""
 
