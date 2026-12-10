@@ -1339,6 +1339,12 @@ session_endpoint_update_for_app (session_endpoint_cfg_t * sep,
     }
   else
     {
+      /* a link-local address needs the interface of the connect, many apps
+	 leave it zeroed for other addresses */
+      if (app_ns->sw_if_index == APP_NAMESPACE_INVALID_INDEX && sep->is_ip4 == 0 &&
+	  ip6_address_is_link_local_unicast (&sep->ip.ip6))
+	return;
+
       if (app_ns->sw_if_index != APP_NAMESPACE_INVALID_INDEX
 	  && sep->peer.sw_if_index != ENDPOINT_INVALID_INDEX
 	  && sep->peer.sw_if_index != app_ns->sw_if_index)
