@@ -15046,6 +15046,106 @@ tcp_test_bt_dsack_untracked (void)
   return 0;
 }
 
+/* The tests rely on the sanity checks, so they must reject a corrupted
+ * tracker. Break one invariant at a time and restore it. */
+static int
+tcp_test_bt_sanity_checks (void)
+{
+  tcp_connection_t _tc = {}, *tc = &_tc;
+  tcp_bt_sample_t *a, *b, *c;
+  tcp_byte_tracker_t *bt;
+  u32 ai, bi, ci, free_index, i;
+  u8 sane;
+
+  tc->rcv_opts.flags = TCP_OPTS_FLAG_SACK_PERMITTED;
+  scoreboard_init (&tc->sack_sb);
+  tcp_bt_init (tc);
+  bt = tc->bt;
+  for (i = 0; i < 3; i++)
+    {
+      tcp_test_set_time (tc->c_thread_index, i + 1);
+      tcp_bt_track_tx (tc, 100);
+      tc->snd_nxt += 100;
+    }
+  TCP_TEST (pool_elts (bt->samples) == 3 && tcp_bt_is_sane (bt) &&
+	      tcp_bt_is_sane_post_recovery (tc),
+	    "BT tracks three sane samples");
+
+  pool_get (bt->samples, a);
+  free_index = a - bt->samples;
+  sane = tcp_bt_is_sane (bt);
+  pool_put_index (bt->samples, free_index);
+  TCP_TEST (!sane, "BT sanity catches a sample missing from the lookup tree");
+
+  ai = bt->head;
+  a = pool_elt_at_index (bt->samples, ai);
+  bi = a->next;
+  b = pool_elt_at_index (bt->samples, bi);
+  ci = b->next;
+  c = pool_elt_at_index (bt->samples, ci);
+
+  bt->head = TCP_BTS_INVALID_INDEX;
+  sane = tcp_bt_is_sane (bt);
+  bt->head = ai;
+  TCP_TEST (!sane, "BT sanity catches a tail without a head");
+  bt->head = bt->tail = TCP_BTS_INVALID_INDEX;
+  sane = tcp_bt_is_sane (bt);
+  bt->head = ai;
+  bt->tail = ci;
+  TCP_TEST (!sane, "BT sanity catches samples without a head");
+  bt->tail = free_index;
+  sane = tcp_bt_is_sane (bt);
+  bt->tail = ci;
+  TCP_TEST (!sane, "BT sanity catches a tail that is not a sample");
+  a->prev = ci;
+  sane = tcp_bt_is_sane (bt);
+  a->prev = TCP_BTS_INVALID_INDEX;
+  TCP_TEST (!sane, "BT sanity catches a head with a previous sample");
+  b->min_seq = 250;
+  sane = tcp_bt_is_sane (bt);
+  b->min_seq = 100;
+  TCP_TEST (!sane, "BT sanity catches a sample the lookup tree does not find");
+  c->prev = ai;
+  sane = tcp_bt_is_sane (bt);
+  c->prev = bi;
+  TCP_TEST (!sane, "BT sanity catches a broken previous link");
+  b->min_seq = 0;
+  sane = tcp_bt_is_sane (bt);
+  b->min_seq = 100;
+  TCP_TEST (!sane, "BT sanity catches samples out of sequence order");
+  bt->tail = bi;
+  sane = tcp_bt_is_sane (bt);
+  bt->tail = ci;
+  TCP_TEST (!sane, "BT sanity catches a tail that is not the last sample");
+  c->next = free_index;
+  sane = tcp_bt_is_sane (bt);
+  c->next = TCP_BTS_INVALID_INDEX;
+  TCP_TEST (!sane, "BT sanity catches a last sample with a next link");
+  TCP_TEST (tcp_bt_is_sane (bt), "BT sanity accepts the restored tracker");
+
+  tc->snd_una = 50;
+  sane = tcp_bt_is_sane_post_recovery (tc);
+  tc->snd_una = 0;
+  TCP_TEST (!sane, "BT post recovery sanity catches samples below snd_una");
+  tc->snd_nxt = 250;
+  sane = tcp_bt_is_sane_post_recovery (tc);
+  tc->snd_nxt = 300;
+  TCP_TEST (!sane, "BT post recovery sanity catches samples above snd_nxt");
+  bt->sack_loss_high = 150;
+  sane = tcp_bt_is_sane_post_recovery (tc);
+  bt->sack_loss_high = 0;
+  TCP_TEST (!sane, "BT post recovery sanity catches unmarked samples below the loss boundary");
+  tc->sack_sb.lost_bytes = 100;
+  sane = tcp_bt_is_sane_post_recovery (tc);
+  tc->sack_sb.lost_bytes = 0;
+  TCP_TEST (!sane, "BT post recovery sanity catches a loss count the samples do not match");
+  TCP_TEST (tcp_bt_is_sane_post_recovery (tc),
+	    "BT post recovery sanity accepts the restored state");
+
+  tcp_bt_cleanup (tc);
+  return 0;
+}
+
 static int
 tcp_test_bt_toggle (void)
 {
@@ -15096,6 +15196,8 @@ tcp_test_bt (vlib_main_t * vm, unformat_input_t * input)
   u32 head;
   u8 *bt_fmt __clib_vec_auto_free = 0;
 
+  if (tcp_test_bt_sanity_checks ())
+    return 1;
   if (tcp_test_bt_toggle ())
     return 1;
   if (tcp_test_sack_backends ())
