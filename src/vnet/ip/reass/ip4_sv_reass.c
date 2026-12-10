@@ -2158,6 +2158,27 @@ ip4_sv_reass_enable_disable_extended (bool is_enable)
     --ip4_sv_reass_main.extended_refcount;
 }
 
+/* Clear per-interface refcounts when the interface is deleted. */
+static clib_error_t *
+ip4_sv_reass_sw_interface_add_del (vnet_main_t *vnm, u32 sw_if_index, u32 is_add)
+{
+  ip4_sv_reass_main_t *rm = &ip4_sv_reass_main;
+
+  if (is_add)
+    return 0;
+
+  if (sw_if_index < vec_len (rm->feature_use_refcount_per_intf))
+    rm->feature_use_refcount_per_intf[sw_if_index] = 0;
+  if (sw_if_index < vec_len (rm->multicast_feature_use_refcount_per_intf))
+    rm->multicast_feature_use_refcount_per_intf[sw_if_index] = 0;
+  if (sw_if_index < vec_len (rm->output_feature_use_refcount_per_intf))
+    rm->output_feature_use_refcount_per_intf[sw_if_index] = 0;
+
+  return 0;
+}
+
+VNET_SW_INTERFACE_ADD_DEL_FUNCTION (ip4_sv_reass_sw_interface_add_del);
+
 int
 ip4_sv_reass_extended_lock (vlib_buffer_t *b,
 			    struct ip4_sv_lock_unlock_args *a)
