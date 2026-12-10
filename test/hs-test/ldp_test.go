@@ -15,7 +15,7 @@ import (
 func init() {
 	RegisterLdpTests(LdpIperfUdpTest, LdpIperfUdpVppInterruptModeTest, RedisBenchmarkTest,
 		LdpIperfTlsTcpTest, LdpIperfTcpTest, LdpIperfTcpReorderTest, LdpIperfReverseTcpReorderTest,
-		LdpIperfUdpReorderTest, LdpIperfReverseUdpReorderTest)
+		LdpIperfUdpReorderTest, LdpIperfReverseUdpReorderTest, LdpSocketBufSizesTest)
 	RegisterLdpMWTests(LdpIperfUdpMWTest)
 }
 
@@ -86,6 +86,14 @@ func LdpIperfTcpTest(s *LdpSuite) {
 
 func LdpIperfUdpTest(s *LdpSuite) {
 	AssertGreaterEqualUnlessASanOrCovBuild(ldPreloadIperf(s, "-u -b 1g", false), 100, "Iperf bitrate below threshold")
+}
+
+// getsockopt SO_SNDBUF and SO_RCVBUF fill only the int they are given
+func LdpSocketBufSizesTest(s *LdpSuite) {
+	o, err := s.Containers.ClientApp.Exec(true, "vcl_ldp_sockopt_test")
+	Log(o)
+	AssertNil(err, o)
+	AssertContains(o, "socket buffer sizes ok")
 }
 
 func ldPreloadIperf(s *LdpSuite, extraClientArgs string, isReorder bool) float64 {
