@@ -14946,6 +14946,106 @@ tcp_test_bt_dsack (void)
   return 0;
 }
 
+/* After reneging the peer can sack any part of what it still holds. A sack
+ * of the front of a reneged range splits it, and as those bytes were
+ * delivered before reneging they are not credited again. */
+static int
+tcp_test_bt_reneging_partial_resack (void)
+{
+  tcp_connection_t _tc = {}, *tc = &_tc;
+  sack_scoreboard_t *sb = &tc->sack_sb;
+  tcp_ack_ctx_t ac = {};
+  tcp_bt_sample_t *bts, *next;
+  sack_block_t block;
+
+  tc->snd_mss = 100;
+  tc->rcv_opts.flags = TCP_OPTS_FLAG_SACK_PERMITTED | TCP_OPTS_FLAG_SACK;
+  scoreboard_init (sb);
+  tcp_bt_init (tc);
+  tcp_bt_track_tx (tc, 400);
+  tc->snd_nxt = 400;
+
+  block = (sack_block_t) { 100, 200 };
+  vec_add1 (tc->rcv_opts.sacks, block);
+  block = (sack_block_t) { 250, 350 };
+  vec_add1 (tc->rcv_opts.sacks, block);
+  tc->rcv_opts.n_sack_blocks = 2;
+  tcp_test_rcv_sacks (tc, 0, &ac);
+  TCP_TEST (tc->delivered == 200, "BT credits the sacked bytes (%lu)", tc->delivered);
+
+  /* The ack stops at the first sacked block, so the peer reneged */
+  vec_reset_length (tc->rcv_opts.sacks);
+  tc->rcv_opts.flags &= ~TCP_OPTS_FLAG_SACK;
+  tc->rcv_opts.n_sack_blocks = 0;
+  tcp_test_rcv_sacks (tc, 100, &ac);
+  tc->snd_una = 100;
+  TCP_TEST (tcp_sack_handle_reneging (tc) && sb->sacked_bytes == 0 && sb->lost_bytes == 300 &&
+	      tc->delivered == 300,
+	    "BT marks everything lost on reneging (lost %u, delivered %lu)", sb->lost_bytes,
+	    tc->delivered);
+
+  block = (sack_block_t) { 250, 300 };
+  vec_add1 (tc->rcv_opts.sacks, block);
+  tc->rcv_opts.flags |= TCP_OPTS_FLAG_SACK;
+  tc->rcv_opts.n_sack_blocks = 1;
+  tcp_test_rcv_sacks (tc, 100, &ac);
+  TCP_TEST (ac.last_sacked_bytes == 50 && ac.last_bytes_delivered == 50 &&
+	      ac.acked_and_sacked == 0 && tc->delivered == 300,
+	    "BT does not credit the re-sacked front again (sacked %u, already delivered %u, "
+	    "delivered %lu)",
+	    ac.last_sacked_bytes, ac.last_bytes_delivered, tc->delivered);
+
+  bts = pool_elt_at_index (tc->bt->samples, tc->bt->head);
+  while (bts->min_seq != 250 && bts->next != TCP_BTS_INVALID_INDEX)
+    bts = pool_elt_at_index (tc->bt->samples, bts->next);
+  next = pool_elt_at_index (tc->bt->samples, bts->next);
+  TCP_TEST (bts->min_seq == 250 && bts->max_seq == 300 && (bts->flags & TCP_BTS_IS_SACKED) &&
+	      next->min_seq == 300 && next->max_seq == 350 &&
+	      (next->flags & (TCP_BTS_IS_SACKED | TCP_BTS_IS_DELIVERED | TCP_BTS_IS_LOST)) ==
+		(TCP_BTS_IS_DELIVERED | TCP_BTS_IS_LOST),
+	    "BT splits the reneged range at the end of the re-sack");
+  TCP_TEST (sb->sacked_bytes == 50 && sb->lost_bytes == 250 && tcp_bt_is_sane (tc->bt) &&
+	      tcp_bt_is_sane_post_recovery (tc),
+	    "BT counts the re-sacked front sacked, not lost (sacked %u, lost %u)", sb->sacked_bytes,
+	    sb->lost_bytes);
+
+  vec_free (tc->rcv_opts.sacks);
+  tcp_bt_cleanup (tc);
+  return 0;
+}
+
+/* A D-SACK earns credit only for bytes the tracker knows were retransmitted
+ * or sacked. A range that runs past the tracked data is rejected whole. */
+static int
+tcp_test_bt_dsack_untracked (void)
+{
+  tcp_connection_t _tc = {}, *tc = &_tc;
+  u32 rxt_bytes;
+
+  tc->snd_mss = 100;
+  tc->snd_una = tc->snd_nxt = 1000;
+  tc->rcv_opts.flags = TCP_OPTS_FLAG_SACK_PERMITTED;
+  scoreboard_init (&tc->sack_sb);
+  tcp_bt_init (tc);
+  tcp_test_set_time (tc->c_thread_index, 1);
+  tcp_bt_track_tx (tc, 300);
+  tc->snd_nxt = 1300;
+  tcp_test_set_time (tc->c_thread_index, 2);
+  tcp_test_track_rxt (tc, 1100, 1300);
+
+  TCP_TEST (tcp_bt_dsack_matches (tc, 1100, 1300, &rxt_bytes) && rxt_bytes == 200,
+	    "BT credits a retransmitted range (%u)", rxt_bytes);
+  TCP_TEST (!tcp_bt_dsack_matches (tc, 1000, 1200, &rxt_bytes),
+	    "BT rejects a range with bytes neither retransmitted nor sacked");
+  TCP_TEST (!tcp_bt_dsack_matches (tc, 1100, 1400, &rxt_bytes),
+	    "BT rejects a range that ends past the tracked data");
+  TCP_TEST (!tcp_bt_dsack_matches (tc, 1300, 1400, &rxt_bytes),
+	    "BT rejects a range above the tracked data");
+
+  tcp_bt_cleanup (tc);
+  return 0;
+}
+
 static int
 tcp_test_bt_toggle (void)
 {
@@ -15030,6 +15130,8 @@ tcp_test_bt (vlib_main_t * vm, unformat_input_t * input)
   if (tcp_test_bt_rxt_inside_sample () || tcp_test_bt_rxt_stale_head () || tcp_test_bt_split_at ())
     return 1;
   if (tcp_test_bt_dsack ())
+    return 1;
+  if (tcp_test_bt_reneging_partial_resack () || tcp_test_bt_dsack_untracked ())
     return 1;
 
   /* Init data structures */
