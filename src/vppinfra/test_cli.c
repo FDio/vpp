@@ -698,6 +698,7 @@ static const cli_arg_t type_args[] = {
   CLI_OPT_KEYWORD ("obj", test_type_obj),
   CLI_OPT_KEYWORD ("path", cli_type_file),
   CLI_OPT_KEYWORD ("interval", cli_type_u32, .implied = "1"),
+  CLI_OPT_KEYWORD ("rate", cli_type_base10, .max = 10000000000ULL),
   {},
 };
 
@@ -753,6 +754,15 @@ test_types (void)
   PARSE_FAIL ("size 100", "out of range");
   PARSE_FAIL ("size 2G", "out of range");
   PARSE_FAIL ("size 4Q", "not a size");
+
+  PARSE_OK ("rate 12m");
+  TEST_ASSERT (cli_get (&ctx, "rate")->u64 == 12000000);
+  cli_ctx_free (&ctx);
+  PARSE_OK ("rate 100000");
+  TEST_ASSERT (cli_get (&ctx, "rate")->u64 == 100000);
+  cli_ctx_free (&ctx);
+  PARSE_FAIL ("rate 11G", "out of range");
+  PARSE_FAIL ("rate 4MB", "not a number");
 
   /* a keyword with an implied value, alone, with a value and before another one */
   PARSE_OK ("interval");
