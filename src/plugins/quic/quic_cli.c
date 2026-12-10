@@ -270,8 +270,7 @@ format_quic_listener (u8 *s, va_list *args)
 }
 
 static clib_error_t *
-quic_list_crypto_context_command_fn (vlib_main_t *vm, unformat_input_t *input,
-				     vlib_cli_command_t *cmd)
+quic_list_crypto_context_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   quic_main_t *qm = &quic_main;
 
@@ -293,60 +292,23 @@ quic_list_crypto_context_command_fn (vlib_main_t *vm, unformat_input_t *input,
 }
 
 static clib_error_t *
-quic_set_max_packets_per_key_fn (vlib_main_t *vm, unformat_input_t *input,
-				 vlib_cli_command_t *cmd)
+quic_set_max_packets_per_key_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  unformat_input_t _line_input, *line_input = &_line_input;
-  clib_error_t *error = 0;
-  u64 tmp;
+  cli_value_t *packets;
 
-  if (!unformat_user (input, unformat_line_input, line_input))
-    return 0;
+  cli_foreach (packets, ctx, "packets") quic_main.max_packets_per_key = packets->u64;
 
-  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat (line_input, "%U", unformat_memory_size, &tmp))
-	{
-	  quic_main.max_packets_per_key = tmp;
-	}
-      else
-	{
-	  error = clib_error_return (0, "unknown input '%U'", format_unformat_error, line_input);
-	  break;
-	}
-    }
-
-  unformat_free (line_input);
-  return error;
+  return 0;
 }
 
 static clib_error_t *
-quic_set_cc_fn (vlib_main_t *vm, unformat_input_t *input,
-		vlib_cli_command_t *cmd)
+quic_set_cc_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  unformat_input_t _line_input, *line_input = &_line_input;
-  quic_main_t *qm = &quic_main;
-  clib_error_t *e = 0;
+  cli_value_t *algorithm;
 
-  if (!unformat_user (input, unformat_line_input, line_input))
-    return 0;
+  cli_foreach (algorithm, ctx, "algorithm") quic_main.default_quic_cc = algorithm->index;
 
-  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat (line_input, "reno"))
-	qm->default_quic_cc = QUIC_CC_RENO;
-      else if (unformat (line_input, "cubic"))
-	qm->default_quic_cc = QUIC_CC_CUBIC;
-      else
-	{
-	  e = clib_error_return (0, "unknown input '%U'",
-				 format_unformat_error, line_input);
-	  goto done;
-	}
-    }
-done:
-  unformat_free (line_input);
-  return e;
+  return 0;
 }
 
 static clib_error_t *
@@ -360,22 +322,10 @@ quic_validate_cwnd_packets (u32 packets)
 }
 
 static clib_error_t *
-quic_set_initial_cwnd_packets_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
+quic_set_initial_cwnd_packets_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   quic_main_t *qm = &quic_main;
-  unformat_input_t line_input;
-  clib_error_t *error;
-  u32 packets;
-
-  if (!unformat_user (input, unformat_line_input, &line_input))
-    return clib_error_return (0, "expected an initial congestion window in packets");
-
-  uword parsed = unformat (&line_input, "%u %U", &packets, unformat_eof);
-  unformat_free (&line_input);
-  if (!parsed)
-    return clib_error_return (0, "expected a packet count from 0 to %u", QUIC_MAX_CWND_PACKETS);
-  if ((error = quic_validate_cwnd_packets (packets)))
-    return error;
+  u32 packets = cli_u64 (ctx, "packets", 0);
 
   if (qm->engine_is_initialized[qm->engine_type])
     {
@@ -393,112 +343,125 @@ quic_set_initial_cwnd_packets_fn (vlib_main_t *vm, unformat_input_t *input, vlib
 }
 
 static clib_error_t *
-quic_plugin_crypto_command_fn (vlib_main_t *vm, unformat_input_t *input,
-			       vlib_cli_command_t *cmd)
+quic_plugin_crypto_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  unformat_input_t _line_input, *line_input = &_line_input;
   quic_main_t *qm = &quic_main;
-  clib_error_t *e = 0;
+  cli_value_t *crypto_api;
 
-  if (!unformat_user (input, unformat_line_input, line_input))
-    return 0;
-
-  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat (line_input, "vpp"))
-	{
-	  if (!qm->enable_vnet_crypto)
-	    {
-	      e = clib_error_return (0, "vnet crypto was not enabled");
-	      goto done;
-	    }
-	  qm->default_crypto_engine = CRYPTO_ENGINE_VPP;
-	}
-      else if (unformat (line_input, "engine-lib"))
-	{
-	  qm->default_crypto_engine =
-	    (qm->engine_type == QUIC_ENGINE_QUICLY) ?
-	      CRYPTO_ENGINE_PICOTLS :
-	      ((qm->engine_type == QUIC_ENGINE_OPENSSL) ? CRYPTO_ENGINE_OPENSSL :
-							  CRYPTO_ENGINE_NONE);
-	  if (qm->default_crypto_engine == CRYPTO_ENGINE_NONE)
-	    {
-	      e = clib_error_return (0, "No quic engine available");
-	      goto done;
-	    }
-	}
-      else
-	{
-	  e = clib_error_return (0, "unknown input '%U'",
-				 format_unformat_error, line_input);
-	  goto done;
-	}
-    }
-done:
-  unformat_free (line_input);
-  return e;
+  cli_foreach (crypto_api, ctx, "api")
+  {
+    if (crypto_api->index == CRYPTO_ENGINE_VPP)
+      {
+	if (!qm->enable_vnet_crypto)
+	  return clib_error_return (0, "vnet crypto was not enabled");
+	qm->default_crypto_engine = CRYPTO_ENGINE_VPP;
+      }
+    else
+      {
+	qm->default_crypto_engine =
+	  (qm->engine_type == QUIC_ENGINE_QUICLY) ?
+	    CRYPTO_ENGINE_PICOTLS :
+	    ((qm->engine_type == QUIC_ENGINE_OPENSSL) ? CRYPTO_ENGINE_OPENSSL : CRYPTO_ENGINE_NONE);
+	if (qm->default_crypto_engine == CRYPTO_ENGINE_NONE)
+	  return clib_error_return (0, "No quic engine available");
+      }
+  }
+  return 0;
 }
 
-u64 quic_fifosize = 0;
 static clib_error_t *
-quic_plugin_set_fifo_size_command_fn (vlib_main_t *vm, unformat_input_t *input,
-				      vlib_cli_command_t *cmd)
+quic_plugin_set_fifo_size_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  unformat_input_t _line_input, *line_input = &_line_input;
-  clib_error_t *error = 0;
-  uword tmp;
+  cli_value_t *size;
 
-  if (!unformat_user (input, unformat_line_input, line_input))
-    return 0;
+  cli_foreach (size, ctx, "size")
+  {
+    quic_main.udp_fifo_size = size->u64;
+    quic_update_fifo_size ();
+  }
 
-  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat (line_input, "%U", unformat_memory_size, &tmp))
-	{
-	  if (tmp >= 0x100000000ULL)
-	    {
-	      error = clib_error_return (0, "fifo-size %llu (0x%llx) too large", tmp, tmp);
-	      break;
-	    }
-	  quic_main.udp_fifo_size = tmp;
-	  quic_update_fifo_size ();
-	}
-      else
-	{
-	  error = clib_error_return (0, "unknown input '%U'", format_unformat_error, line_input);
-	  break;
-	}
-    }
-
-  unformat_free (line_input);
-  return error;
+  return 0;
 }
 
-static inline u64
-quic_get_counter_value (u32 event_code)
+static void
+quic_stats_sum (quic_worker_stats_t *total, const quic_worker_stats_t *stats)
 {
-  vlib_node_t *n;
-  vlib_main_t *vm;
-  vlib_error_main_t *em;
+  for (u32 i = 0; i < QUIC_N_STATS; i++)
+    total->counters[i] += stats->counters[i];
+  total->n_connections += stats->n_connections;
+  total->n_streams += stats->n_streams;
+}
 
-  u32 code, i;
-  u64 c, sum = 0;
+static void
+quic_show_stat (vlib_main_t *vm, const char *label, quic_stat_t stat,
+		const quic_worker_stats_t *total, const quic_worker_stats_t *thread)
+{
+  if (thread)
+    vlib_cli_output (vm, "%-41s %15lu %15lu", label, total->counters[stat], thread->counters[stat]);
+  else
+    vlib_cli_output (vm, "%-41s %15lu", label, total->counters[stat]);
+}
 
-  vm = vlib_get_main ();
-  em = &vm->error_main;
-  n = vlib_get_node (vm, quic_input_node.index);
-  code = event_code;
-  foreach_vlib_main ()
+static clib_error_t *
+quic_show_stats (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  quic_worker_stats_t *snapshot = 0, *stats, total = {};
+  const quic_worker_stats_t *thread = 0;
+  cli_value_t *selection = cli_get (ctx, "thread");
+  u32 n_threads = vec_len (quic_main.wrk_ctx);
+  u32 thread_id = selection ? selection->u64 : 0;
+
+  if (!n_threads)
     {
-      em = &this_vlib_main->error_main;
-      i = n->error_heap_index + code;
-      c = em->counters[i];
-
-      if (i < vec_len (em->counters_last_clear))
-	c -= em->counters_last_clear[i];
-      sum += c;
+      vlib_cli_output (vm, "QUIC is not initialized");
+      return 0;
     }
-  return sum;
+  if (selection && thread_id >= n_threads)
+    return clib_error_return (0, "invalid QUIC thread %u (expected 0 to %u)", thread_id,
+			      n_threads - 1);
+
+  vec_validate (snapshot, n_threads - 1);
+  vlib_worker_thread_barrier_sync (vm);
+  for (u32 i = 0; i < n_threads; i++)
+    snapshot[i] = quic_main.wrk_ctx[i].stats;
+  vlib_worker_thread_barrier_release (vm);
+
+  vec_foreach (stats, snapshot)
+    quic_stats_sum (&total, stats);
+
+  if (selection)
+    {
+      u8 *name = format (0, "Thread %u", thread_id);
+      thread = &snapshot[thread_id];
+      vlib_cli_output (vm, "%-41s %15s %15v", "Counter", "Total", name);
+      vec_free (name);
+    }
+  else
+    vlib_cli_output (vm, "%-41s %15s", "Counter", "Total");
+
+#define QUIC_STATS_GROUP(label) vlib_cli_output (vm, "\n%s", label);
+#define QUIC_STAT(name, label)	quic_show_stat (vm, label, QUIC_STAT_##name, &total, thread);
+  foreach_quic_stat (QUIC_STATS_GROUP, QUIC_STAT);
+#undef QUIC_STAT
+#undef QUIC_STATS_GROUP
+
+  vlib_cli_output (vm, "\nLive engine objects");
+  vlib_cli_output (vm, "%-41s %15ld", "Connections", total.n_connections);
+  vlib_cli_output (vm, "%-41s %15ld", "Streams", total.n_streams);
+
+  vec_free (snapshot);
+  return 0;
+}
+
+static clib_error_t *
+quic_clear_stats (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  quic_worker_ctx_t *worker;
+
+  vec_foreach (worker, quic_main.wrk_ctx)
+    clib_memset (worker->stats.counters, 0, sizeof (worker->stats.counters));
+
+  return 0;
 }
 
 static const char *quic_conn_state_names[] = {
@@ -594,8 +557,18 @@ quic_show_context_details (vlib_main_t *vm, quic_stats_t *agg_stats, u32 *nconn,
 static void
 quic_show_aggregated_stats (vlib_main_t *vm, u8 verbose)
 {
+  const char *engine = quic_engine_type_str (quic_main.engine_type);
+  quic_worker_ctx_t *worker;
+  quic_worker_stats_t total = {};
   quic_stats_t agg_stats;
   u32 nconn = 0, nstream = 0;
+
+  vec_foreach (worker, quic_main.wrk_ctx)
+    quic_stats_sum (&total, &worker->stats);
+
+  vlib_cli_output (vm, "------- Engine Objects ------");
+  vlib_cli_output (vm, "%s connections: %ld", engine, total.n_connections);
+  vlib_cli_output (vm, "%s streams:     %ld", engine, total.n_streams);
 
   if (verbose)
     quic_show_context_details (vm, &agg_stats, &nconn, &nstream);
@@ -603,21 +576,18 @@ quic_show_aggregated_stats (vlib_main_t *vm, u8 verbose)
   vlib_cli_output (vm, "-------- Connections --------");
   if (verbose)
     vlib_cli_output (vm, "Current:         %u", nconn);
-  vlib_cli_output (vm, "Accepted:        %lu",
-		   quic_get_counter_value (QUIC_ERROR_ACCEPTED_CONNECTION));
-  vlib_cli_output (vm, "Opened:          %lu",
-		   quic_get_counter_value (QUIC_ERROR_OPENED_CONNECTION));
-  vlib_cli_output (vm, "Closed:          %lu",
-		   quic_get_counter_value (QUIC_ERROR_CLOSED_CONNECTION));
+  vlib_cli_output (vm, "Accepted:        %lu", total.counters[QUIC_STAT_ACCEPTED_CONNECTION]);
+  vlib_cli_output (vm, "Opened:          %lu", total.counters[QUIC_STAT_OPENED_CONNECTION]);
+  vlib_cli_output (vm, "Closed:          %lu", total.counters[QUIC_STAT_CLOSED_CONNECTION]);
   vlib_cli_output (vm, "---------- Streams ----------");
   if (verbose)
     vlib_cli_output (vm, "Current:         %u", nstream);
-  vlib_cli_output (vm, "Accepted:        %lu", quic_get_counter_value (QUIC_ERROR_ACCEPTED_STREAM));
-  vlib_cli_output (vm, "Opened:          %lu", quic_get_counter_value (QUIC_ERROR_OPENED_STREAM));
-  vlib_cli_output (vm, "Closed:          %lu", quic_get_counter_value (QUIC_ERROR_CLOSED_STREAM));
+  vlib_cli_output (vm, "Accepted:        %lu", total.counters[QUIC_STAT_ACCEPTED_STREAM]);
+  vlib_cli_output (vm, "Opened:          %lu", total.counters[QUIC_STAT_OPENED_STREAM]);
+  vlib_cli_output (vm, "Closed:          %lu", total.counters[QUIC_STAT_CLOSED_STREAM]);
   vlib_cli_output (vm, "---------- Packets ----------");
-  vlib_cli_output (vm, "RX Total:        %lu", quic_get_counter_value (QUIC_ERROR_RX_PACKETS));
-  vlib_cli_output (vm, "TX Total:        %lu", quic_get_counter_value (QUIC_ERROR_TX_PACKETS));
+  vlib_cli_output (vm, "RX decoded QUIC packets:   %lu", total.counters[QUIC_STAT_RX_PACKETS]);
+  vlib_cli_output (vm, "TX UDP datagrams enqueued: %lu", total.counters[QUIC_STAT_TX_DGRAMS]);
   if (!verbose)
     return;
 
@@ -638,15 +608,13 @@ quic_show_aggregated_stats (vlib_main_t *vm, u8 verbose)
 }
 
 static clib_error_t *
-quic_show_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
+quic_show_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  unformat_input_t _line_input, *line_input = &_line_input;
-  clib_error_t *error = 0;
   quic_main_t *qm = &quic_main;
   u32 num_threads, i;
   vlib_thread_main_t *vtm = vlib_get_thread_main ();
   quic_worker_ctx_t *wrk;
-  u8 verbose = 0;
+  u8 verbose = cli_flag (ctx, "verbose");
 
   session_cli_return_if_not_enabled ();
   if (qm->engine_type == QUIC_ENGINE_NONE)
@@ -659,24 +627,6 @@ quic_show_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command
       vlib_cli_output (vm, "quic engine %s not initialized",
 		       quic_engine_type_str (qm->engine_type));
       return 0;
-    }
-
-  if (unformat_user (input, unformat_line_input, line_input))
-    {
-      while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
-	{
-	  if (unformat (line_input, "verbose"))
-	    verbose = 1;
-	  else
-	    {
-	      error =
-		clib_error_return (0, "unknown input `%U'", format_unformat_error, line_input);
-	      break;
-	    }
-	}
-      unformat_free (line_input);
-      if (error)
-	return error;
     }
 
   vlib_cli_output (vm, "------- Configuration -------");
@@ -709,49 +659,72 @@ quic_show_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command
 		       pool_len (wrk->ctx_pool));
     }
 
-  quic_eng_engine_show_stats (vm);
   quic_show_aggregated_stats (vm, verbose);
   return 0;
 }
 
-/* TODO: This command should not be engine specific.
- * Current implementation is for quicly engine!
- * Fix quicly specific syntax (e.g. picotls) to be generic.
- */
 VLIB_CLI_COMMAND (quic_plugin_crypto_command, static) = {
   .path = "quic set crypto api",
-  .short_help = "quic set crypto api [engine-lib|vpp]",
-  .function = quic_plugin_crypto_command_fn,
+  .short_help = "Set the default QUIC crypto API",
+  .args = CLI_ARGS (CLI_ENUM ("api", CLI_F_OPTIONAL | CLI_F_REPEAT,
+			      { "engine-lib", "use the QUIC engine's crypto library",
+				CRYPTO_ENGINE_NONE },
+			      { "vpp", "use VPP crypto", CRYPTO_ENGINE_VPP })),
+  .handler = quic_plugin_crypto_command_fn,
 };
 VLIB_CLI_COMMAND (quic_plugin_set_fifo_size_command, static) = {
   .path = "quic set fifo-size",
-  .short_help = "quic set fifo-size N[K|M|G] (default 512K)",
-  .function = quic_plugin_set_fifo_size_command_fn,
+  .short_help = "Set the QUIC UDP FIFO size",
+  .args = CLI_ARGS (CLI_VALUE ("size", cli_type_size, .flags = CLI_F_OPTIONAL | CLI_F_REPEAT,
+			       .max = CLIB_U32_MAX, .help = "FIFO size in bytes (default 512K)")),
+  .handler = quic_plugin_set_fifo_size_command_fn,
 };
 VLIB_CLI_COMMAND (quic_show_ctx_command, static) = {
   .path = "show quic",
-  .short_help = "show quic [verbose]",
-  .function = quic_show_command_fn,
+  .short_help = "Show QUIC configuration and context counts",
+  .args = CLI_ARGS (CLI_FLAG ("verbose", .flags = CLI_F_REPEAT,
+			      .help = "include live connection, stream, and timer details")),
+  .handler = quic_show_command_fn,
+};
+VLIB_CLI_COMMAND (quic_show_stats_command, static) = {
+  .path = "show quic stats",
+  .short_help = "Show QUIC statistics",
+  .args = CLI_ARGS (CLI_OPT_KEYWORD (
+    "thread", cli_type_u32, .help = "show counters for this VPP thread beside the totals")),
+  .handler = quic_show_stats,
+  .is_mp_safe = 1,
+};
+VLIB_CLI_COMMAND (quic_clear_stats_command, static) = {
+  .path = "clear quic stats",
+  .short_help = "Clear cumulative QUIC statistics",
+  .handler = quic_clear_stats,
 };
 VLIB_CLI_COMMAND (quic_list_crypto_context_command, static) = {
   .path = "show quic crypto context",
-  .short_help = "list quic crypto contextes",
-  .function = quic_list_crypto_context_command_fn,
+  .short_help = "Show shared QUIC TLS contexts",
+  .handler = quic_list_crypto_context_command_fn,
 };
 VLIB_CLI_COMMAND (quic_set_max_packets_per_key, static) = {
   .path = "set quic max_packets_per_key",
-  .short_help = "set quic max_packets_per_key 16777216",
-  .function = quic_set_max_packets_per_key_fn,
+  .short_help = "Set the QUIC packet limit per key",
+  .args = CLI_ARGS (CLI_VALUE ("packets", cli_type_size, .flags = CLI_F_OPTIONAL | CLI_F_REPEAT,
+			       .help = "maximum packets per key (default 16777216)")),
+  .handler = quic_set_max_packets_per_key_fn,
 };
 VLIB_CLI_COMMAND (quic_set_cc, static) = {
   .path = "set quic cc",
-  .short_help = "set quic cc [reno|cubic]",
-  .function = quic_set_cc_fn,
+  .short_help = "Set the default QUIC congestion control algorithm",
+  .args = CLI_ARGS (CLI_ENUM ("algorithm", CLI_F_OPTIONAL | CLI_F_REPEAT,
+			      { "reno", "use Reno congestion control", QUIC_CC_RENO },
+			      { "cubic", "use CUBIC congestion control", QUIC_CC_CUBIC })),
+  .handler = quic_set_cc_fn,
 };
 VLIB_CLI_COMMAND (quic_set_initial_cwnd_packets, static) = {
   .path = "set quic initial-cwnd-packets",
-  .short_help = "set quic initial-cwnd-packets <packets> (0 = engine default)",
-  .function = quic_set_initial_cwnd_packets_fn,
+  .short_help = "Set the initial QUIC congestion window for new connections",
+  .args = CLI_ARGS (CLI_VALUE ("packets", cli_type_u32, .max = QUIC_MAX_CWND_PACKETS,
+			       .help = "initial window in packets (0 = engine default)")),
+  .handler = quic_set_initial_cwnd_packets_fn,
 };
 
 static clib_error_t *

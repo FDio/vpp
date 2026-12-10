@@ -3,7 +3,6 @@
  */
 
 #include <quic_quicly/quic_quicly.h>
-#include <quic_quicly/quic_quicly_error.h>
 #include <quic_quicly/quic_quicly_crypto.h>
 #include <quic_quicly/quic_quicly_cid_enc.h>
 #include <vnet/session/application.h>
@@ -15,7 +14,6 @@
 #include <openssl/err.h>
 #include <openssl/pem.h>
 #include <openssl/rand.h>
-#include <pthread.h>
 
 #define QUICLY_EPOCH_1RTT 3
 
@@ -300,7 +298,11 @@ quic_quicly_on_client_hello_ptls (ptls_on_client_hello_t *self, ptls_t *tls,
 	}
       clib_warning ("unsupported alpn proto(s) requested by client: proto [%U]", format_ascii_bytes,
 		    client_alpn_list, (uword) vec_len (client_alpn_list));
+      vec_free (client_alpn_list);
 #endif
+      quicly_conn_t *conn = *ptls_get_data_ptr (tls);
+      if (conn)
+	quic_quicly_get_conn_ctx (conn)->handshake_error = QUIC_QUICLY_HANDSHAKE_ALPN;
       return PTLS_ALERT_NO_APPLICATION_PROTOCOL;
     alpn_proto_match:
       if ((ret = ptls_set_negotiated_protocol (tls, (char *) alpn_proto->base,
@@ -343,15 +345,20 @@ quic_quicly_verify_cert_cb (ptls_verify_certificate_t *_self, ptls_t *tls, const
   int ret;
 
   /* Get the specific quicly connection from the TLS data pointer */
-  void **data_ptr = ptls_get_data_ptr (tls);
-  quicly_conn_t *conn = data_ptr ? (quicly_conn_t *) *data_ptr : NULL;
+  quicly_conn_t *conn = *ptls_get_data_ptr (tls);
   quic_ctx_t *qctx = conn ? quic_quicly_get_conn_ctx (conn) : NULL;
 
   /* Call the original OpenSSL-based verification */
   ret = self->orig_cb (_self, tls, server_name, verifier, verify_data, certs, num_certs);
+  if (!qctx)
+    return ret;
 
-  /* If verification succeeded and we have certificates, store the peer cert */
-  if (ret == 0 && num_certs > 0 && qctx)
+  /* Quicly turns TLS allocation errors into a generic connection close. */
+  if (ret == PTLS_ERROR_NO_MEMORY)
+    qctx->handshake_error = QUIC_QUICLY_HANDSHAKE_NO_MEMORY;
+  else if (ret)
+    qctx->handshake_error = QUIC_QUICLY_HANDSHAKE_CERTIFICATE;
+  else if (num_certs > 0)
     {
       ASSERT (qctx->peer_cert == NULL);
 
@@ -945,6 +952,14 @@ quic_quicly_crypto_setup_cipher (quicly_crypto_engine_t *engine,
 Exit:
   if (ret)
     {
+      /* Quicly turns TLS allocation errors into a generic connection close. */
+      if (ret == PTLS_ERROR_NO_MEMORY)
+	{
+	  quic_ctx_t *qctx = quic_quicly_get_conn_ctx (conn);
+	  if (qctx->conn_state <= QUIC_CONN_STATE_HANDSHAKE &&
+	      qctx->handshake_error != QUIC_QUICLY_HANDSHAKE_RECORDED)
+	    qctx->handshake_error = QUIC_QUICLY_HANDSHAKE_NO_MEMORY;
+	}
       if (*packet_protect_ctx != NULL)
 	{
 	  ptls_aead_free (*packet_protect_ctx);

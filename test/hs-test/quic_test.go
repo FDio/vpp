@@ -36,8 +36,29 @@ func QuicEngineObjectCountMWTest(s *NoTopoSuite) {
 	QuicEngineObjectCountTest(s)
 }
 
+func quicStatValues(output, label string) []uint64 {
+	pattern := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(label) + `[ \t]+([0-9]+(?:[ \t]+[0-9]+)*)\r?$`)
+	match := pattern.FindStringSubmatch(output)
+	AssertEqual(2, len(match), "missing QUIC stat "+label+": "+output)
+	fields := strings.Fields(match[1])
+	counts := make([]uint64, len(fields))
+	for i, field := range fields {
+		count, err := strconv.ParseUint(field, 10, 64)
+		AssertNil(err)
+		counts[i] = count
+	}
+	return counts
+}
+
+func quicStatTotal(output, label string) uint64 {
+	counts := quicStatValues(output, label)
+	AssertEqual(1, len(counts), label)
+	return counts[0]
+}
+
 func quicEngineObjectCounts(vpp *VppInstance) []uint64 {
-	return quicParseEngineObjectCounts(vpp.Vppctl("show quic"))
+	stats := vpp.Vppctl("show quic stats")
+	return []uint64{quicStatTotal(stats, "Connections"), quicStatTotal(stats, "Streams")}
 }
 
 func quicParseEngineObjectCounts(o string) []uint64 {
@@ -167,6 +188,7 @@ func QuicEngineObjectCountTest(s *NoTopoSuite) {
 	verbose := func() string { return vpp.Vppctl("show quic verbose") }
 	o = verbose()
 	AssertContains(o, "Thread 0: connections 0 streams 0 listeners 1 reserved 1")
+	nThreads := len(quicReadCleanupCounts(o).ContextsPerThread)
 	AssertNotContains(o, "conn state ")
 	AssertContains(o, "Smoothed RTT")
 	timerCounts := func() []uint64 { return quicActiveTimerCounts(vpp) }
@@ -176,8 +198,6 @@ func QuicEngineObjectCountTest(s *NoTopoSuite) {
 	waitCounts := func(expected []uint64) {
 		Eventually(counts, 5*time.Second, 100*time.Millisecond).Should(Equal(expected))
 	}
-	streamStatsPattern := regexp.MustCompile(`(?s)---------- Streams ----------.*?---------- Packets ----------`)
-
 	for range 2 {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		conn, err := quic.DialAddr(ctx, address,
@@ -206,8 +226,14 @@ func QuicEngineObjectCountTest(s *NoTopoSuite) {
 			"only the connection should show timers, not its stream or listeners")
 		Eventually(verbose, 5*time.Second, 100*time.Millisecond).
 			Should(MatchRegexp(`Thread \d+: connections 1 streams 1 listeners \d+ reserved 1`))
-		Log(vpp.Vppctl("clear errors"))
-		waitCounts([]uint64{1, 1})
+		Eventually(func() uint64 {
+			return quicStatTotal(vpp.Vppctl("show quic stats"), "QUIC packets acknowledged")
+		}, 5*time.Second, 100*time.Millisecond).Should(BeNumerically(">", 0))
+		AssertEmpty(vpp.Vppctl("clear quic stats"))
+		o = vpp.Vppctl("show quic stats thread 0")
+		AssertEqual([]uint64{0, 0}, quicStatValues(o, "Accepted streams"))
+		AssertEqual(uint64(1), quicStatTotal(o, "Connections"))
+		AssertEqual(uint64(1), quicStatTotal(o, "Streams"))
 
 		stream.CancelRead(1)
 		stream.CancelWrite(1)
@@ -217,7 +243,6 @@ func QuicEngineObjectCountTest(s *NoTopoSuite) {
 			return quicReadCleanupCounts(verbose()).ContextsPerThread
 		}, 5*time.Second, 100*time.Millisecond).Should(Equal(connectionContexts),
 			"stream reset must release its VPP context")
-		Log(vpp.Vppctl("clear errors"))
 
 		// Closing a connection must also destroy any remaining streams.
 		stream, err = conn.OpenStream()
@@ -233,14 +258,42 @@ func QuicEngineObjectCountTest(s *NoTopoSuite) {
 			Not(ContainSubstring("conn state ")),
 			Not(MatchRegexp(`(?m)^Thread \d+: connections \d+ streams [1-9]`)),
 		), "verbose context counts must return to the listener baseline")
-		Eventually(func() string {
-			return streamStatsPattern.FindString(vpp.Vppctl("show quic"))
-		}, 5*time.Second, 100*time.Millisecond).Should(And(
-			MatchRegexp(`(?m)^Accepted:\s+1\r?$`),
-			MatchRegexp(`(?m)^Opened:\s+0\r?$`),
-			MatchRegexp(`(?m)^Closed:\s+1\r?$`),
-		), "peer-opened stream must increment accepted and closed counters")
+		o = vpp.Vppctl("show quic stats")
+		AssertEqual(uint64(1), quicStatTotal(o, "Accepted streams"))
+		AssertEqual(uint64(0), quicStatTotal(o, "Opened streams"))
+		// The first stream was already open at clear and both streams closed afterward.
+		AssertEqual(uint64(2), quicStatTotal(o, "Closed streams"))
+		AssertEqual(uint64(1), quicStatTotal(o, "Closed connections"))
+		AssertEqual(uint64(1), quicStatTotal(o, "Peer connection closes"))
+		AssertEqual(uint64(0), quicStatTotal(o, "RX stateless resets"))
+		// The handshake completed before clear, so each connection datagram
+		// after clear carried one 1-RTT packet.
+		sent := quicStatTotal(o, "QUIC packets sent")
+		Expect(sent).To(BeNumerically(">", 0))
+		AssertEqual(quicStatTotal(o, "TX UDP datagrams enqueued"), sent+quicStatTotal(o, "TX stateless resets enqueued"),
+			"teardown must preserve post-clear packet deltas")
 	}
+
+	header, _, _ := strings.Cut(o, "\n")
+	AssertEqual([]string{"Counter", "Total"}, strings.Fields(header))
+	labels := []string{"Accepted streams", "Closed streams", "Closed connections"}
+	sums := make([]uint64, len(labels))
+	for thread := range nThreads {
+		id := strconv.Itoa(thread)
+		stats := vpp.Vppctl("show quic stats thread " + id)
+		header, _, _ := strings.Cut(stats, "\n")
+		AssertEqual([]string{"Counter", "Total", "Thread", id}, strings.Fields(header))
+		for i, label := range labels {
+			counts := quicStatValues(stats, label)
+			AssertEqual(2, len(counts), label)
+			AssertEqual(quicStatTotal(o, label), counts[0], label)
+			sums[i] += counts[1]
+		}
+	}
+	for i, label := range labels {
+		AssertEqual(quicStatTotal(o, label), sums[i], label)
+	}
+	AssertContains(vpp.Vppctl("show quic stats thread "+strconv.Itoa(nThreads)), "invalid QUIC thread")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -475,6 +528,9 @@ func QuicCrlRejectThenAllowTest(s *QuicSuite) {
 	Log(o)
 	AssertContains(o, "connect error failed tls handshake")
 	checkCleanup()
+	stats := clientVpp.Vppctl("show quic stats")
+	AssertEqual(uint64(1), quicStatTotal(stats, "Client handshake certificate failures"))
+	AssertEqual(uint64(0), quicStatTotal(stats, "Client handshake other failures"))
 
 	o = serverVpp.Vppctl("show test tls server")
 	Log(o)
@@ -601,6 +657,12 @@ func QuicAlpnMismatchTest(s *QuicSuite) {
 	// connection refused on mismatch
 	AssertContains(o, "connect error failed tls handshake")
 	checkCleanup()
+	clientStats := clientVpp.Vppctl("show quic stats")
+	serverStats := serverVpp.Vppctl("show quic stats")
+	AssertEqual(uint64(1), quicStatTotal(clientStats, "Client handshake ALPN failures"))
+	AssertEqual(uint64(0), quicStatTotal(clientStats, "Client handshake other failures"))
+	AssertEqual(uint64(1), quicStatTotal(serverStats, "Server handshake ALPN failures"))
+	AssertEqual(uint64(0), quicStatTotal(serverStats, "Server handshake other failures"))
 	// The server retains its UDP/QUIC listeners and the client has no sessions.
 	o = serverVpp.Vppctl("show session verbose 2")
 	Log(o)
@@ -665,9 +727,10 @@ func QuicFailedHandshakeTest(s *NoTopoSuite) {
 		&quic.Config{Versions: []quic.Version{quic.Version2}},
 	)
 	AssertMatchError(err, context.DeadlineExceeded, "the unsupported QUIC version must time out")
-	Expect(vpp.Vppctl("show errors")).To(MatchRegexp(`(?m)^ *[1-9][0-9]* +udp4-input +Accepted session `),
-		"VPP must receive the handshake attempt before the client times out")
 	checkCleanup()
+	stats := vpp.Vppctl("show quic stats")
+	Expect(quicStatTotal(stats, "Unsupported QUIC version packets")).To(BeNumerically(">", 0))
+	AssertEqual(uint64(0), quicStatTotal(stats, "Other QUIC Initial rejects"))
 	Eventually(func() string { return vpp.Vppctl("show session") }, defaultHttpTimeout, 100*time.Millisecond).
 		Should(Equal(listenerSessions), "only the UDP and QUIC listeners should remain")
 }
@@ -701,6 +764,7 @@ func QuicConnectFailureTest(s *NoTopoSuite) {
 		AssertEqual(cryptoContexts, vpp.Vppctl("show quic crypto context"),
 			"failed connect must release the detached application's crypto context")
 	}
+	AssertEqual(uint64(3), quicStatTotal(vpp.Vppctl("show quic stats"), "UDP connect failures"))
 }
 
 func QuicAcceptTimeoutMWTest(s *NoTopoSuite) {
@@ -751,6 +815,10 @@ func QuicAcceptTimeoutMWTest(s *NoTopoSuite) {
 			"expired UDP session must be removed while listeners remain")
 	}
 	AssertContains(vpp.Vppctl("show test tls server"), "accepted connections 0")
+	stats := vpp.Vppctl("show quic stats")
+	AssertEqual(uint64(2), quicStatTotal(stats, "Accept timeouts before QUIC Initial"))
+	AssertEqual(uint64(2), quicStatTotal(stats, "Oversized RX UDP datagrams"))
+	AssertEqual(uint64(0), quicStatTotal(stats, "Server handshake timeouts"))
 }
 
 func quicTimeoutSetup(s *NoTopoSuite) *VppInstance {
@@ -782,7 +850,8 @@ func QuicHandshakeTimeoutMWTest(s *NoTopoSuite) {
 	pending.ContextsPerThread[1]++
 	pending.EngineConnections++
 	pending.TxTimers++
-	for range 2 {
+	var ptos uint64
+	for i := range 2 {
 		result := make(chan string, 1)
 		go func() { result <- vpp.Vppctl("test tls client uri " + uri) }()
 		var output string
@@ -807,6 +876,14 @@ func QuicHandshakeTimeoutMWTest(s *NoTopoSuite) {
 			2*time.Second, 100*time.Millisecond).Should(Equal(sessions))
 		AssertEqual(cryptoContexts, vpp.Vppctl("show quic crypto context"),
 			"handshake timeout must release the client's crypto context")
+		stats := vpp.Vppctl("show quic stats")
+		totalPtos := quicStatTotal(stats, "QUIC probe timeouts (PTOs)")
+		Expect(totalPtos).To(BeNumerically(">", ptos), "the silent peer must trigger probe timeouts")
+		ptos = totalPtos
+		// The engine can report idle expiry as a generic connection close.
+		timeouts := quicStatTotal(stats, "Client handshake timeouts")
+		other := quicStatTotal(stats, "Client handshake other failures")
+		AssertEqual(uint64(i+1), timeouts+other, "count each failed attempt once")
 	}
 }
 
@@ -978,17 +1055,10 @@ func QuicRxDatagramSizeTest(s *NoTopoSuite) {
 	checkCleanup := quicCleanupCheck(5*time.Second, vpp)
 	listenerSessions := vpp.Vppctl("show session")
 
-	counterPattern := regexp.MustCompile(`(?m)^\s*(\d+)\s+quic-input\s+quic RX datagrams too large\s+error\s*$`)
-	oversizedDatagrams := func() int {
-		total := 0
-		for _, match := range counterPattern.FindAllStringSubmatch(vpp.Vppctl("show errors"), -1) {
-			count, err := strconv.Atoi(match[1])
-			AssertNil(err)
-			total += count
-		}
-		return total
+	oversizedDatagrams := func() uint64 {
+		return quicStatTotal(vpp.Vppctl("show quic stats"), "Oversized RX UDP datagrams")
 	}
-	AssertEqual(0, oversizedDatagrams())
+	AssertEqual(uint64(0), oversizedDatagrams())
 
 	remoteAddr, err := net.ResolveUDPAddr("udp4", serverAddress)
 	AssertNil(err)
@@ -998,13 +1068,19 @@ func QuicRxDatagramSizeTest(s *NoTopoSuite) {
 
 	// Stay within the IP MTU to exercise the QUIC guard without fragmentation.
 	oversizedSizes := []int{maxPacketSize + 1, 1472, maxPacketSize + 1}
+	var payloadBytes uint64
 	for _, size := range oversizedSizes {
 		n, err := socket.WriteToUDP(make([]byte, size), remoteAddr)
 		AssertNil(err)
 		AssertEqual(size, n)
+		payloadBytes += uint64(n)
 	}
 	Eventually(oversizedDatagrams, 5*time.Second, 100*time.Millisecond).
-		Should(Equal(len(oversizedSizes)), "oversized UDP datagrams were not counted")
+		Should(Equal(uint64(len(oversizedSizes))), "oversized UDP datagrams were not counted")
+	stats := vpp.Vppctl("show quic stats")
+	AssertEqual(uint64(len(oversizedSizes)), quicStatTotal(stats, "RX UDP datagrams"))
+	AssertEqual(payloadBytes, quicStatTotal(stats, "RX UDP payload bytes"))
+	AssertEqual(uint64(0), quicStatTotal(stats, "RX decoded QUIC packets"))
 	o = vpp.Vppctl("show quic verbose")
 	AssertContains(o, "connections without engine: 1")
 	AssertContains(o, "conn state OPENED: 1")
@@ -1028,10 +1104,10 @@ func QuicRxDatagramSizeTest(s *NoTopoSuite) {
 	Eventually(func() string {
 		return vpp.Vppctl("show test tls server")
 	}, 5*time.Second, 100*time.Millisecond).Should(ContainSubstring("accepted connections 1"))
-	AssertEqual(len(oversizedSizes), oversizedDatagrams())
-	Log(vpp.Vppctl("show errors"))
+	AssertEqual(uint64(len(oversizedSizes)), oversizedDatagrams())
 	AssertNil(conn.CloseWithError(0, "test complete"))
 	checkCleanup()
+	AssertEqual(uint64(len(oversizedSizes)), oversizedDatagrams())
 	Eventually(func() string { return vpp.Vppctl("show session") }, defaultHttpTimeout, 100*time.Millisecond).
 		Should(Equal(listenerSessions))
 }
@@ -1234,6 +1310,8 @@ func QuicReorderTest(s *QuicSuite) {
 	Log(serverVpp.Vppctl("show nsim"))
 
 	quicBuiltinVperf(s, true)
+	Expect(quicStatTotal(clientVpp.Vppctl("show quic stats"), "QUIC packets marked lost")).
+		To(BeNumerically(">", 0))
 	Log(serverVpp.Vppctl("show session verbose 2"))
 	Log(clientVpp.Vppctl("show session verbose 2"))
 	Log(serverVpp.Vppctl("show error"))
