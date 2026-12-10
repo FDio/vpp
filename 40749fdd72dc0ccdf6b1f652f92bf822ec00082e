@@ -16,6 +16,24 @@
       "message": "Let\u0027s make this and tcp_ao_conn_, compile time options. We still have the space but I\u0027m trying to inline some other things and not grow these.",
       "revId": "40749fdd72dc0ccdf6b1f652f92bf822ec00082e",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "a5ab9ddc_cfa018f4",
+        "filename": "src/vnet/tcp/tcp_types.h",
+        "patchSetId": 1
+      },
+      "lineNbr": 544,
+      "author": {
+        "id": 9
+      },
+      "writtenOn": "2026-12-10T01:01:41Z",
+      "side": 1,
+      "message": "pahole says there is 24 bytes of holes in that structure, so will move it, structure size will stay same and yo u will still have 23 more bytes for your inlining.",
+      "parentUuid": "af166e56_b0faf7b2",
+      "revId": "40749fdd72dc0ccdf6b1f652f92bf822ec00082e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
