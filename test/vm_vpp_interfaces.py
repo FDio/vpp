@@ -254,6 +254,7 @@ class TestVPPInterfacesQemu:
 
         # Initialize teardown state before any setup operation can fail.
         self.tap_interfaces = []
+        self.af_xdp_interfaces = []
         self.memif_interfaces = []
         self.ingress_if_idxes = []
         self.egress_if_idxes = []
@@ -969,9 +970,6 @@ class TestVPPInterfacesQemu:
                     f"Host-side interface {unique_host_side_name} does not exist in namespace {namespace} after {max_check_attempts} checks"
                 )
 
-            # Add delay to ensure host interface is fully initialized
-            time.sleep(1)
-
             af_xdp_flags = VppEnum.vl_api_af_xdp_flag_t
             flags = 0
             if multi_buffer:
@@ -1021,6 +1019,7 @@ class TestVPPInterfacesQemu:
                 )
 
             sw_if_index = result.sw_if_index
+            self.af_xdp_interfaces.append(sw_if_index)
 
             if busy_poll_usecs or busy_poll_budget:
                 expected_usecs = busy_poll_usecs or 20
@@ -1038,11 +1037,6 @@ class TestVPPInterfacesQemu:
             self.vpp_interfaces.append(sw_if_index)
             self.linux_interfaces.append(["", unique_vpp_side_name])
             self.linux_interfaces.append([namespace, unique_host_side_name])
-
-            # Track AF_XDP interfaces for tearDown
-            if not hasattr(self, "af_xdp_interfaces"):
-                self.af_xdp_interfaces = []
-            self.af_xdp_interfaces.append(sw_if_index)
 
             # Add to ingress/egress lists based on namespace
             if namespace == self.client_namespace:
