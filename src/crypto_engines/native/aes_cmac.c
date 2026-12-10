@@ -154,10 +154,24 @@ aes_cmac_key_change (vnet_crypto_ctx_t *ctx, vnet_crypto_key_change_args_t *args
   kd->k2 = aes_cmac_dbl (kd->k1);
 }
 
+/* each variant checks the CPU for the instructions it is built with,
+   else all have the same priority and the first one is used */
 static int
 aes_cmac_probe ()
 {
-#if defined(__AES__)
+#if defined(__VAES__) && defined(__AVX512F__)
+  if (clib_cpu_supports_vaes () && clib_cpu_supports_avx512f ())
+    return 50;
+#elif defined(__VAES__)
+  if (clib_cpu_supports_vaes ())
+    return 40;
+#elif defined(__AVX512F__)
+  if (clib_cpu_supports_avx512f ())
+    return 30;
+#elif defined(__AVX2__)
+  if (clib_cpu_supports_avx2 ())
+    return 20;
+#elif defined(__AES__)
   if (clib_cpu_supports_aes ())
     return 10;
 #elif defined(__aarch64__)
