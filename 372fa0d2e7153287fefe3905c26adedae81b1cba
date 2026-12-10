@@ -1,0 +1,55 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "f3988ebf_367160a1",
+        "filename": "src/vnet/tcp/tcp_types.h",
+        "patchSetId": 1
+      },
+      "lineNbr": 465,
+      "author": {
+        "id": 193
+      },
+      "writtenOn": "2026-12-10T02:14:51Z",
+      "side": 0,
+      "message": "Definitely needed for proxies, let\u0027s not remove.",
+      "revId": "372fa0d2e7153287fefe3905c26adedae81b1cba",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "5d82b892_e787d896",
+        "filename": "src/vnet/tcp/tcp_types.h",
+        "patchSetId": 1
+      },
+      "lineNbr": 493,
+      "author": {
+        "id": 193
+      },
+      "writtenOn": "2026-12-10T02:14:51Z",
+      "side": 0,
+      "message": "as we\u0027ve discussed, not yet, we can revisit once we set more things in stone.",
+      "revId": "372fa0d2e7153287fefe3905c26adedae81b1cba",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "50c39b21_bba0f86a",
+        "filename": "src/vnet/tcp/tcp_types.h",
+        "patchSetId": 1
+      },
+      "lineNbr": 542,
+      "author": {
+        "id": 193
+      },
+      "writtenOn": "2026-12-10T02:14:51Z",
+      "side": 0,
+      "message": "Let\u0027s leave it, probably only used in proxies but we could change that.",
+      "revId": "372fa0d2e7153287fefe3905c26adedae81b1cba",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
