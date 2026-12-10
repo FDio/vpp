@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "4ec2d44c_5ff17b8a",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 3121
+      },
+      "writtenOn": "2026-12-10T02:23:01Z",
+      "side": 1,
+      "message": "`test_nsim_delay` has also failed multiple times in recent CI runs for the same reason. It checks the gap between the first and last captured packets. When VPP is descheduled, overdue packets can leave in the same poll, shrinking that gap even when the schedule is correct. Could you extend the fix to this test by checking the scheduled span and verifying that each packet is released at or after its deadline?",
+      "revId": "67f56ee683193db2db785fbc482760d130058260",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
