@@ -3623,6 +3623,97 @@ session_test_port_exhaust (vlib_main_t *vm, unformat_input_t *input)
   return 0;
 }
 
+/* A zero length dgram alone in a udp session's tx fifo is dropped and the session is not
+ * rescheduled for it */
+static int
+session_test_zero_len_dgram (vlib_main_t *vm, unformat_input_t *input)
+{
+  u64 options[APP_OPTIONS_N_OPTIONS];
+  app_session_transport_t at = {};
+  u32 sw_if_index, app_index, tries;
+  ip4_address_t intf_addr;
+  u8 data = 0;
+  session_t *s;
+  int error, rv;
+
+  intf_addr.as_u32 = clib_host_to_net_u32 (0x09090909);
+  if (session_create_lookpback (0, &sw_if_index, &intf_addr))
+    return 1;
+
+  session_test_reset_placeholder_state ();
+  clib_memset (options, 0, sizeof (options));
+  options[APP_OPTIONS_FLAGS] = APP_OPTIONS_FLAGS_IS_BUILTIN;
+  vnet_app_attach_args_t attach_args = {
+    .api_client_index = ~0,
+    .options = options,
+    .namespace_id = 0,
+    .session_cb_vft = &placeholder_session_cbs,
+    .name = format (0, "session_test_zero_len_dgram"),
+  };
+  error = vnet_application_attach (&attach_args);
+  vec_free (attach_args.name);
+  SESSION_TEST ((error == 0), "app attached: %U", format_session_error, error);
+  app_index = attach_args.app_index;
+
+  vnet_connect_args_t connect_args = {
+    .sep_ext = {
+      .is_ip4 = 1,
+      .ip.ip4.as_u32 = clib_host_to_net_u32 (0x0909090a),
+      .port = clib_host_to_net_u16 (1234),
+      .transport_proto = TRANSPORT_PROTO_UDP,
+      .peer.sw_if_index = ENDPOINT_INVALID_INDEX,
+    },
+    .app_index = app_index,
+  };
+  error = vnet_connect2 (&connect_args);
+  SESSION_TEST ((error == 0), "udp connect should start: %U", format_session_error, error);
+
+  tries = 0;
+  while (connected_session_index == ~0 && ++tries < 100)
+    {
+      vlib_worker_thread_barrier_release (vm);
+      vlib_process_suspend (vm, 10e-3);
+      vlib_worker_thread_barrier_sync (vm);
+    }
+  SESSION_TEST ((connected_session_index != ~0), "app should be notified of the connect");
+
+  /* Only a dgram header, with data length 0 */
+  s = session_get (connected_session_index, connected_session_thread);
+  at.is_ip4 = 1;
+  rv = app_send_dgram_raw (s->tx_fifo, &at, 0, &data, 0, SESSION_IO_EVT_TX, 0 /* do_evt */,
+			   0 /* noblock */);
+  SESSION_TEST ((rv == 0), "zero length dgram should be enqueued");
+  SESSION_TEST ((svm_fifo_max_dequeue (s->tx_fifo) == sizeof (session_dgram_hdr_t)),
+		"tx fifo should hold the dgram header");
+  if (svm_fifo_set_event (s->tx_fifo))
+    session_send_io_evt_to_thread (s->tx_fifo, SESSION_IO_EVT_TX);
+
+  tries = 0;
+  while (svm_fifo_max_dequeue (s->tx_fifo) && ++tries < 100)
+    {
+      vlib_worker_thread_barrier_release (vm);
+      vlib_process_suspend (vm, 10e-3);
+      vlib_worker_thread_barrier_sync (vm);
+      s = session_get (connected_session_index, connected_session_thread);
+    }
+
+  SESSION_TEST ((svm_fifo_max_dequeue (s->tx_fifo) == 0),
+		"zero length dgram should be dropped, tx fifo has %u bytes",
+		svm_fifo_max_dequeue (s->tx_fifo));
+  SESSION_TEST ((!svm_fifo_has_event (s->tx_fifo)), "session should not be rescheduled");
+
+  vnet_app_detach_args_t detach_args = {
+    .app_index = app_index,
+    .api_client_index = ~0,
+  };
+  vnet_application_detach (&detach_args);
+  vnet_error_report (
+    ip4_add_del_interface_address (vm, sw_if_index, &intf_addr, 24, 1 /* is_del */));
+  session_delete_loopback (sw_if_index);
+
+  return 0;
+}
+
 static volatile int ct_accept_error_connected;
 static volatile session_error_t ct_accept_error_err;
 
@@ -5673,6 +5764,8 @@ session_test (vlib_main_t * vm,
 	res = session_test_reconn_while_closed (vm, input);
       else if (unformat (input, "port-exhaust"))
 	res = session_test_port_exhaust (vm, input);
+      else if (unformat (input, "zero-len-dgram"))
+	res = session_test_zero_len_dgram (vm, input);
       else if (unformat (input, "ct-accept-error"))
 	res = session_test_ct_accept_error (vm, input);
       else if (unformat (input, "ct-deq-ntf"))
@@ -5736,6 +5829,8 @@ session_test (vlib_main_t * vm,
 	  if ((res = session_test_rx_chain (vm, input)))
 	    goto done;
 	  if ((res = session_test_pacer (vm, input)))
+	    goto done;
+	  if ((res = session_test_zero_len_dgram (vm, input)))
 	    goto done;
 	  if ((res = session_test_ct_accept_error (vm, input)))
 	    goto done;
