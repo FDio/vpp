@@ -276,6 +276,9 @@ tcp_segment_validate (tcp_worker_ctx_t * wrk, tcp_connection_t * tc0,
 	  if (tc0->state == TCP_STATE_SYN_RCVD)
 	    {
 	      tcp_send_synack (tc0);
+	      /* The ack may answer an earlier SYN-ACK, so do not time this one, see
+	       * tcp_estimate_initial_rtt */
+	      tc0->rtt_ts = 0;
 	      TCP_EVT (TCP_EVT_SYN_RCVD, tc0, 0);
 	      *error0 = TCP_ERROR_SYNS_RCVD;
 	    }
@@ -480,37 +483,45 @@ done:
   return 0;
 }
 
+/** First rtt estimate, when the handshake completes (RFC 6298) */
 static void
 tcp_estimate_initial_rtt (tcp_connection_t * tc)
 {
-  int mrtt;
+  u32 mrtt = 0, ts_mrtt;
+  f64 sample;
 
+  /* Only a SYN or SYN-ACK sent once is timed (Karn) */
   if (tc->rtt_ts)
     {
-      tc->mrtt_us = tcp_time_now_us (tc->c_thread_index) - tc->rtt_ts;
-      tc->mrtt_us = clib_max (tc->mrtt_us, 0.0001);
-      mrtt = clib_max ((u32) (tc->mrtt_us * THZ), 1);
+      sample = clib_max (tcp_time_now_us (tc->c_thread_index) - tc->rtt_ts, TCP_TICK);
+      mrtt = clib_max ((u32) (sample * THZ), 1);
       tc->rtt_ts = 0;
     }
-  else
+  /* Otherwise only timestamps tell which one is acked (RFC 7323) */
+  else if (tcp_opts_tstamp (&tc->rcv_opts) && tc->rcv_opts.tsecr)
     {
-      mrtt = tcp_tstamp (tc) - tc->rcv_opts.tsecr;
-      mrtt = clib_max (mrtt, 1) * TCP_TSTP_TO_HZ;
-      /* Due to retransmits we don't know the initial mrtt */
-      if (tc->rto_boff && mrtt > 1 * THZ)
-	mrtt = 1 * THZ;
-      tc->mrtt_us = (f64) mrtt *TCP_TICK;
+      ts_mrtt = tcp_tstamp (tc) - tc->rcv_opts.tsecr;
+      if (ts_mrtt < TCP_RTT_MAX / TCP_TSTP_TO_HZ)
+	mrtt = clib_max (ts_mrtt, 1) * TCP_TSTP_TO_HZ;
     }
 
-  if (mrtt > 0 && mrtt < TCP_RTT_MAX)
+  if (mrtt && mrtt < TCP_RTT_MAX)
     {
-      /* First measurement as per RFC 6298 */
-      tc->srtt = mrtt;
-      tc->rttvar = mrtt >> 1;
       if (tcp_rack_enabled (tc))
 	tcp_rack_note_rtt_sample (tcp_rack_get_state (tc), (f64) mrtt * TCP_TICK,
 				  tcp_time_now_us (tc->c_thread_index));
     }
+  else
+    {
+      /* No measurement, so assume the one that gives the rto RFC 6298 asks for, 1s or 3s if the
+       * SYN or SYN-ACK timed out (2.1 and 5.7). Measurements refine it */
+      mrtt = (tc->rto_boff ? 3 : 1) * THZ / 3;
+    }
+
+  /* First measurement (RFC 6298 2.2) */
+  tc->srtt = mrtt;
+  tc->rttvar = clib_max (mrtt >> 1, 1);
+  tc->mrtt_us = (f64) mrtt * TCP_TICK;
   tcp_update_rto (tc);
 }
 
