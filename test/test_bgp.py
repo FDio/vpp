@@ -673,6 +673,65 @@ class TestBGP(VppTestCase):
         self.wait_established()
         self.wait_for(lambda: len(self.routes(0)) == 3, remark="three routes")
 
+    def test_link_local(self):
+        """Peers on IPv6 link-local addresses, RFC 2545"""
+        ll_a, ll_b, global_b = "fe80::1", "fe80::2", "2001:db8:ff::2"
+        pipe = VppPipe(self)
+        pipe.add_vpp_config()
+        # removed before the tables
+        self.registry.register(pipe, self.logger)
+        pipe.admin_up()
+        names = []
+        for sw_if_index, table_id, ll in ((pipe.west, 0, ll_a), (pipe.east, 1, ll_b)):
+            self.vapi.sw_interface_set_table(sw_if_index, 1, table_id)
+            self.vapi.sw_interface_set_flags(sw_if_index, 1)
+            self.vapi.sw_interface_ip6_enable_disable(sw_if_index, 1)
+            self.vapi.sw_interface_ip6_set_link_local_address(sw_if_index, ll)
+            names.append(
+                self.vapi.sw_interface_dump(sw_if_index=sw_if_index)[0].interface_name
+            )
+        # only B has a global address on the link, A borrows the one of loop0,
+        # which is not on the link
+        self.vapi.sw_interface_add_del_address(
+            sw_if_index=pipe.east, is_add=1, prefix=f"{global_b}/64"
+        )
+        self.vapi.sw_interface_set_unnumbered(
+            sw_if_index=self.loop0.sw_if_index,
+            unnumbered_sw_if_index=pipe.west,
+            is_add=1,
+        )
+
+        with self.assertRaisesRegex(CliFailedCommandError, "needs its interface"):
+            self.vapi.cli(f"set bgp neighbor {ll_b} remote-as {AS_B}")
+
+        af = "address-family ipv6-unicast import-policy all export-policy all"
+        self.cli("set bgp policy all term 10")
+        self.cli("set bgp network 2001:db8:a::/48")
+        self.cli("set bgp network 2001:db8:b::/48 vrf 1")
+        self.cli(f"set bgp neighbor {ll_b} remote-as {AS_B} interface {names[0]} {af}")
+        self.cli(
+            f"set bgp neighbor {ll_a} remote-as {AS_A} vrf 1 interface {names[1]} {af}"
+        )
+        self.wait_established()
+        self.assertEqual(self.neighbor(0)["address"], f"{ll_b}%{names[0]}")
+
+        # B sends its global and link-local address, A only the link-local one
+        a = self.wait_for(lambda: self.routes(0).get("2001:db8:b::/48"), remark="B")
+        b = self.wait_for(lambda: self.routes(1).get("2001:db8:a::/48"), remark="A")
+        self.assertEqual(a["next_hop"], f"{global_b} {ll_b}")
+        self.assertEqual(b["next_hop"], ll_a)
+
+        # the FIB forwards on the link to the link-local addresses
+        fib_a = self.vapi.cli("show ip6 fib table 0 2001:db8:b::/48")
+        fib_b = self.vapi.cli("show ip6 fib table 1 2001:db8:a::/48")
+        self.assertIn(f"{ll_b} {names[0]}", fib_a)
+        self.assertIn(f"{ll_a} {names[1]}", fib_b)
+
+        self.cli(f"delete bgp neighbor {ll_b} interface {names[0]}")
+        self.wait_for(
+            lambda: "2001:db8:b::/48" not in self.routes(0), remark="the withdrawal"
+        )
+
     def test_add_path(self):
         """More paths of a network with their identifiers, RFC 7911"""
         a, b, c = (i.local_ip4 for i in self.lo_interfaces)

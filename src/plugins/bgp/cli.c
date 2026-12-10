@@ -3,6 +3,7 @@
  */
 
 #include <vnet/ip/cli_types.h>
+#include <vnet/interface/cli_types.h>
 #include <vppinfra/format_table.h>
 #include <bgp/bgp.h>
 
@@ -161,6 +162,7 @@ set_bgp_neighbor_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   cli_value_t *import = cli_get (ctx, "import-policy"), *export = cli_get (ctx, "export-policy");
   bgp_peer_config_t cfg = {
     .table_id = cli_u64 (ctx, "vrf", 0),
+    .sw_if_index = cli_index (ctx, "interface"),
     .remote_as = cli_u64 (ctx, "remote-as", 0),
     .hold_time = cli_u64 (ctx, "hold-time", 0),
     .keepalive = cli_u64 (ctx, "keepalive", 0),
@@ -203,6 +205,8 @@ VLIB_CLI_COMMAND (set_bgp_neighbor_command, static) = {
   .args = CLI_ARGS (
     CLI_VALUE ("address", cli_type_ip_address), CLI_KEYWORD ("remote-as", cli_type_u32, .min = 1),
     CLI_OPT_KEYWORD ("vrf", cli_type_u32, .help = "table id, 0 if not given"),
+    CLI_OPT_KEYWORD ("interface", cli_type_sw_interface,
+		     .help = "the link of a peer on an IPv6 link-local address"),
     CLI_OPT_KEYWORD ("local-address", cli_type_ip_address,
 		     .help = "source of the connections, chosen by the route to the peer if not "
 			     "given"),
@@ -255,14 +259,16 @@ delete_bgp_neighbor_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   ip_address_t addr = {};
 
   bgp_cli_address (cli_get (ctx, "address"), &addr);
-  return bgp_peer_del (&addr, cli_u64 (ctx, "vrf", 0));
+  return bgp_peer_del (&addr, cli_u64 (ctx, "vrf", 0), cli_index (ctx, "interface"));
 }
 
 VLIB_CLI_COMMAND (delete_bgp_neighbor_command, static) = {
   .path = "delete bgp neighbor",
   .short_help = "Delete a peer",
   .args = CLI_ARGS (CLI_VALUE ("address", cli_type_ip_address),
-		    CLI_OPT_KEYWORD ("vrf", cli_type_u32, .help = "table id, 0 if not given")),
+		    CLI_OPT_KEYWORD ("vrf", cli_type_u32, .help = "table id, 0 if not given"),
+		    CLI_OPT_KEYWORD ("interface", cli_type_sw_interface,
+				     .help = "of a peer on a link-local address")),
   .handler = delete_bgp_neighbor_command_fn,
 };
 
@@ -272,14 +278,16 @@ clear_bgp_neighbor_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   ip_address_t addr = {};
 
   bgp_cli_address (cli_get (ctx, "address"), &addr);
-  return bgp_peer_clear (&addr, cli_u64 (ctx, "vrf", 0));
+  return bgp_peer_clear (&addr, cli_u64 (ctx, "vrf", 0), cli_index (ctx, "interface"));
 }
 
 VLIB_CLI_COMMAND (clear_bgp_neighbor_command, static) = {
   .path = "clear bgp neighbor",
   .short_help = "Restart the session with a peer",
   .args = CLI_ARGS (CLI_VALUE ("address", cli_type_ip_address),
-		    CLI_OPT_KEYWORD ("vrf", cli_type_u32, .help = "table id, 0 if not given")),
+		    CLI_OPT_KEYWORD ("vrf", cli_type_u32, .help = "table id, 0 if not given"),
+		    CLI_OPT_KEYWORD ("interface", cli_type_sw_interface,
+				     .help = "of a peer on a link-local address")),
   .handler = clear_bgp_neighbor_command_fn,
 };
 
@@ -751,7 +759,11 @@ show_bgp_neighbors_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 
       bgp_show_row (&show);
       bgp_show_num (&show, "vrf", p->cfg.table_id);
-      bgp_show_str (&show, "address", "%U", format_ip_address, &p->cfg.addr);
+      if (p->cfg.sw_if_index != ~0)
+	bgp_show_str (&show, "address", "%U%%%U", format_ip_address, &p->cfg.addr,
+		      format_vnet_sw_if_index_name, vnet_get_main (), p->cfg.sw_if_index);
+      else
+	bgp_show_str (&show, "address", "%U", format_ip_address, &p->cfg.addr);
       bgp_show_num (&show, "remote_as", p->cfg.remote_as);
       bgp_show_str (&show, "state", "%U", format_bgp_state, state);
 
@@ -895,8 +907,12 @@ show_bgp_routes_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 		bgp_show_num (&show, "path_id", path->path_id);
 	      else
 		bgp_show_str (&show, "path_id", "-");
-	      bgp_show_str (&show, "next_hop", "%U", format_ip46_address, &a->next_hop,
-			    IP46_TYPE_ANY);
+	      if (ip6_address_is_zero (&a->next_hop_ll))
+		bgp_show_str (&show, "next_hop", "%U", format_ip46_address, &a->next_hop,
+			      IP46_TYPE_ANY);
+	      else
+		bgp_show_str (&show, "next_hop", "%U %U", format_ip46_address, &a->next_hop,
+			      IP46_TYPE_IP6, format_ip6_address, &a->next_hop_ll);
 	    }
 
 	  bgp_show_num (&show, "local_pref",

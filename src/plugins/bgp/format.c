@@ -66,6 +66,8 @@ format_bgp_peer (u8 *s, va_list *args)
   bgp_peer_t *p = va_arg (*args, bgp_peer_t *);
 
   s = format (s, "%U", format_ip_address, &p->cfg.addr);
+  if (p->cfg.sw_if_index != ~0)
+    s = format (s, "%%%U", format_vnet_sw_if_index_name, vnet_get_main (), p->cfg.sw_if_index);
   if (p->cfg.table_id)
     s = format (s, " vrf %u", p->cfg.table_id);
   return s;

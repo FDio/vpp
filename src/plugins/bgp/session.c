@@ -7,6 +7,8 @@
  * reads and writes the fifos until it asks the thread of a session to close
  * it. */
 
+#include <vnet/ip/ip6_link.h>
+#include <vnet/tcp/tcp_types.h>
 #include <bgp/bgp.h>
 
 static void
@@ -95,6 +97,8 @@ bgp_session_accept_callback (session_t *s)
     .lcl_ip = tc->lcl_ip,
     .is_ip4 = tc->is_ip4,
     .fib_index = tc->fib_index,
+    /* the interface the SYN came in on, BGP runs over TCP only */
+    .sw_if_index = tcp_get_connection_from_transport (tc)->sw_if_index,
   };
 
   s->session_state = SESSION_STATE_READY;
@@ -498,6 +502,11 @@ bgp_session_connect (bgp_peer_t *p, bgp_conn_t *c)
       a->sep_ext.peer.is_ip4 = a->sep_ext.is_ip4;
       ip_address_to_46 (&p->cfg.local_addr, &a->sep_ext.peer.ip);
     }
+  /* to a link-local peer from the link-local address of its interface */
+  else if (p->cfg.sw_if_index != ~0 && ip6_get_link_local_address (p->cfg.sw_if_index))
+    a->sep_ext.peer.ip.ip6 = *ip6_get_link_local_address (p->cfg.sw_if_index);
+  if (p->cfg.sw_if_index != ~0)
+    a->sep_ext.peer.sw_if_index = p->cfg.sw_if_index;
   a->sep_ext.fib_index = p->fib_index;
   a->sep_ext.transport_proto = TRANSPORT_PROTO_TCP;
   a->sep_ext.port = clib_host_to_net_u16 (BGP_PORT);
@@ -828,7 +837,7 @@ bgp_session_evt_run (bgp_session_evt_t *e)
   switch (e->type)
     {
     case BGP_SESSION_EVT_ACCEPTED:
-      p = bgp_peer_find (&e->rmt_ip, e->is_ip4, e->fib_index);
+      p = bgp_peer_find (&e->rmt_ip, e->is_ip4, e->fib_index, e->sw_if_index);
       if (bm->is_enabled == 0 || p == 0)
 	{
 	  bgp_log_debug ("connection from %U refused, it is not a peer", format_ip46_address,

@@ -780,9 +780,10 @@ bgp_prefix_put (bgp_prefix_t *pfx, int add_path, u32 path_id)
 
 /* starts an UPDATE with the attributes, an IPv6 one with MP_REACH_NLRI or
    MP_UNREACH_NLRI of no NLRI yet, returns the offset of the length of the
-   attributes */
+   attributes. a gives the next hop of MP_REACH_NLRI, the global and the
+   link-local one of RFC 2545 if it has both. */
 static u32
-bgp_update_start (bgp_af_t af, u8 *attrs, u8 mp_type, ip46_address_t *next_hop)
+bgp_update_start (bgp_af_t af, u8 *attrs, u8 mp_type, bgp_attr_t *a)
 {
   bgp_main_t *bm = &bgp_main;
   u32 off;
@@ -797,7 +798,10 @@ bgp_update_start (bgp_af_t af, u8 *attrs, u8 mp_type, ip46_address_t *next_hop)
 
   if (mp_type)
     {
-      u8 nh_len = mp_type == BGP_ATTR_MP_REACH_NLRI ? 16 : 0;
+      u8 nh_len = 0;
+
+      if (mp_type == BGP_ATTR_MP_REACH_NLRI)
+	nh_len = ip6_address_is_zero (&a->next_hop_ll) ? 16 : 32;
 
       /* the extended length leaves room for the NLRI */
       p = bgp_msg_put (4 + 3 + (nh_len ? 2 + nh_len : 0));
@@ -808,7 +812,9 @@ bgp_update_start (bgp_af_t af, u8 *attrs, u8 mp_type, ip46_address_t *next_hop)
       if (nh_len)
 	{
 	  p[7] = nh_len;
-	  clib_memcpy (p + 8, &next_hop->ip6, 16);
+	  clib_memcpy (p + 8, &a->next_hop.ip6, 16);
+	  if (nh_len == 32)
+	    clib_memcpy (p + 24, &a->next_hop_ll, 16);
 	  p[8 + nh_len] = 0;
 	}
     }
@@ -857,7 +863,7 @@ bgp_update_send (bgp_conn_t *c, bgp_af_t af, u32 attr_index, u64 *keys)
 
       if (attrs_off == 0)
 	{
-	  attrs_off = bgp_update_start (af, attrs, mp ? BGP_ATTR_MP_REACH_NLRI : 0, &a->next_hop);
+	  attrs_off = bgp_update_start (af, attrs, mp ? BGP_ATTR_MP_REACH_NLRI : 0, a);
 	  mp_off = mp ? attrs_off + 2 + vec_len (attrs) : 0;
 	}
 
