@@ -227,10 +227,11 @@ func (s *MasqueSuite) TeardownTest() {
 			CollectIperfLogs(s.Containers.IperfServer)
 			s.Containers.VppClient.logVppTeardown(
 				"show session verbose 2", "show error", "show http connect proxy client listeners sessions stats",
-				"show http stats", "show http", "show tcp stats", "show quic",
+				"show http stats", "show http", "show tcp stats", "show quic stats", "show quic",
 			)
 			s.Containers.VppServer.logVppTeardown(
-				"show session verbose 2", "show error", "show http stats", "show http", "show tcp stats", "show quic",
+				"show session verbose 2", "show error", "show http stats", "show http", "show tcp stats",
+				"show quic stats", "show quic",
 			)
 		}
 	}()

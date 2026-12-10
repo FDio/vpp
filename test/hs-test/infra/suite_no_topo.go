@@ -103,7 +103,7 @@ func (s *NoTopoSuite) TeardownTest() {
 	if CurrentSpecReport().Failed() {
 		CollectNginxLogs(s.Containers.NginxHttp3)
 		CollectRedisServerLogs(s.Containers.ServerApp)
-		s.Containers.Vpp.logVppTeardown("show error verbose")
+		s.Containers.Vpp.logVppTeardown("show error verbose", "show quic stats")
 	}
 }
 

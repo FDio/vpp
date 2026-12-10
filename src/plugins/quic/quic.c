@@ -3,7 +3,6 @@
  */
 
 #include <sys/socket.h>
-#include <sys/syscall.h>
 
 #include <vnet/session/application.h>
 #include <vnet/session/transport.h>
@@ -11,17 +10,9 @@
 #include <vlib/unix/plugin.h>
 #include <vpp/app/version.h>
 
-#include <vppinfra/lock.h>
-
 #include <quic/quic.h>
 #include <quic/quic_timer.h>
 #include <quic/quic_eng_inline.h>
-
-static vlib_error_desc_t quic_error_counters[] = {
-#define quic_error(f, n, s, d) { #n, d, VL_COUNTER_SEVERITY_##s },
-#include <quic/quic_error.def>
-#undef quic_error
-};
 
 quic_main_t quic_main;
 quic_engine_vft_t *quic_engine_vfts;
@@ -91,7 +82,10 @@ quic_connect_connection (transport_endpoint_cfg_t *tep)
 
   ext_cfg = session_endpoint_get_ext_cfg (sep, TRANSPORT_ENDPT_EXT_CFG_CRYPTO);
   if (!ext_cfg)
-    return SESSION_E_NOEXTCFG;
+    {
+      quic_stat_add (qm, QUIC_STAT_CRYPTO_SETUP_FAILED, 1);
+      return SESSION_E_NOEXTCFG;
+    }
 
   /* Use pool on thread 1 if we have workers because of UDP */
   thread_index = transport_cl_thread ();
@@ -151,11 +145,17 @@ quic_connect_connection (transport_endpoint_cfg_t *tep)
     }
   error = quic_eng_crypto_context_acquire_connect (ctx);
   if (error)
-    goto free_ctx;
+    {
+      quic_stat_add (qm, QUIC_STAT_CRYPTO_SETUP_FAILED, 1);
+      goto free_ctx;
+    }
 
   error = vnet_connect (cargs);
   if (error)
-    goto release_crypto_ctx;
+    {
+      quic_stat_add (qm, QUIC_STAT_UDP_CONNECT_FAILED, 1);
+      goto release_crypto_ctx;
+    }
 
   return ctx_index;
 
@@ -235,7 +235,7 @@ quic_connect_stream (transport_endpoint_cfg_t *tep, session_t *stream_session,
 		rv, conn, &stream, &stream_data, is_unidir);
       goto free_ctx;
     }
-  quic_increment_counter (qm, QUIC_ERROR_OPENED_STREAM, 1);
+  quic_stat_add (qm, QUIC_STAT_OPENED_STREAM, 1);
 
   sctx->stream = stream;
   stream_data->ctx_id = sctx->c_c_index;
@@ -304,7 +304,10 @@ quic_start_listen (u32 quic_listen_session_index,
   sep = (session_endpoint_cfg_t *) tep;
   ext_cfg = session_endpoint_get_ext_cfg (sep, TRANSPORT_ENDPT_EXT_CFG_CRYPTO);
   if (!ext_cfg)
-    return SESSION_E_NOEXTCFG;
+    {
+      quic_stat_add (qm, QUIC_STAT_CRYPTO_SETUP_FAILED, 1);
+      return SESSION_E_NOEXTCFG;
+    }
 
   ccfg = &ext_cfg->crypto;
   app_wrk = app_worker_get (sep->app_wrk_index);
@@ -318,7 +321,10 @@ quic_start_listen (u32 quic_listen_session_index,
   args->sep_ext.transport_proto = TRANSPORT_PROTO_UDP;
   args->sep_ext.transport_flags = TRANSPORT_CFG_F_CONNECTED;
   if ((rv = vnet_listen (args)))
-    return rv;
+    {
+      quic_stat_add (qm, QUIC_STAT_UDP_LISTEN_FAILED, 1);
+      return rv;
+    }
 
   lctx_index = quic_ctx_alloc (qm, 0);
   udp_handle = args->handle;
@@ -363,6 +369,7 @@ quic_start_listen (u32 quic_listen_session_index,
     }
   if ((rv = quic_eng_crypto_context_acquire_listen (lctx)))
     {
+      quic_stat_add (qm, QUIC_STAT_CRYPTO_SETUP_FAILED, 1);
       vnet_unlisten_args_t a = {
 	.handle = udp_handle,
 	.app_index = qm->app_index,
@@ -478,6 +485,7 @@ quic_udp_session_connected_callback (u32 quic_app_index, u32 ctx_index,
   ctx = quic_ctx_get (ctx_index, thread_index);
   if (err)
     {
+      quic_stat_add (&quic_main, QUIC_STAT_UDP_CONNECT_FAILED, 1);
       app_wrk = app_worker_get_if_valid (ctx->parent_app_wrk_id);
       if (app_wrk)
 	app_worker_connect_notify (app_wrk, 0, err, ctx->client_opaque);
@@ -824,6 +832,7 @@ quic_accept_timer_expired (u32 conn_index, clib_thread_index_t thread_index)
   ASSERT (!quic_ctx_is_stream (ctx));
   ASSERT (ctx->c_s_index == QUIC_SESSION_INVALID);
   ASSERT (ctx->conn == NULL);
+  quic_stat_add (qm, QUIC_STAT_ACCEPT_TIMEOUT, 1);
   ctx->timers[QUIC_TIMER_ACCEPT] = QUIC_TIMER_HANDLE_INVALID;
   ctx->flags |= QUIC_F_NO_APP_SESSION;
   ctx->conn_state = QUIC_CONN_STATE_CLOSED;
@@ -882,9 +891,8 @@ quic_enable (vlib_main_t *vm, u8 is_en)
   if (!is_en || qm->engine_is_initialized[qm->engine_type])
     return 0;
 
-  qm->quic_input_node = &quic_input_node;
   qm->num_threads = 1 /* main thread */ + vtm->n_threads;
-  vec_validate (quic_main.wrk_ctx, qm->num_threads - 1);
+  vec_validate_aligned (qm->wrk_ctx, qm->num_threads - 1, CLIB_CACHE_LINE_BYTES);
 
   for (i = 0; i < qm->num_threads; i++)
     {
@@ -1025,21 +1033,6 @@ quic_init (vlib_main_t * vm)
 }
 
 VLIB_INIT_FUNCTION (quic_init);
-
-static uword
-quic_node_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame)
-{
-  return 0;
-}
-
-VLIB_REGISTER_NODE (quic_input_node) = {
-  .function = quic_node_fn,
-  .name = "quic-input",
-  .vector_size = sizeof (u32),
-  .type = VLIB_NODE_TYPE_INTERNAL,
-  .n_errors = ARRAY_LEN (quic_error_counters),
-  .error_counters = quic_error_counters,
-};
 
 VLIB_PLUGIN_REGISTER () = {
   .version = VPP_BUILD_VER,

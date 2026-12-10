@@ -229,6 +229,7 @@ daddr
 daemonizing
 daemontools
 Daly
+datagram
 Datagram
 datagrams
 datapath

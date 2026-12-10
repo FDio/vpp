@@ -119,6 +119,50 @@ Example configuration:
        connection-timeout 30
    }
 
+QUIC telemetry
+^^^^^^^^^^^^^^
+
+Start with ``show quic stats`` for totals of setup failures, receive rejects,
+local failures, traffic, backpressure, path and peer events, and lifecycle
+events. Use ``show quic stats thread <id>`` to display one VPP thread's
+counters beside the totals. Thread 0 is the main thread.
+It snapshots the worker counters under the worker barrier without walking
+connection or timer pools. Counters survive the teardown of individual
+connections and streams. ``clear quic stats`` resets cumulative counts on all
+threads. QUIC counters are managed independently of ``show errors`` and
+``clear errors``.
+
+RX UDP counters include complete datagrams presented for QUIC processing,
+including datagrams subsequently rejected. TX UDP counters include datagrams
+enqueued to UDP session FIFOs. Both byte counts measure UDP payload. The RX
+decoded QUIC packet counter measures routed packets after decoding. A UDP
+datagram can contain multiple QUIC packets.
+
+Quicly reports packets sent, packets marked lost, and probe timeouts (PTOs).
+The acknowledged packet count includes late acknowledgments, which also have
+their own counter. Peer connection closes count Quicly notifications. A
+received stateless reset counts when it puts the connection into draining. An
+outgoing stateless reset counts once its UDP datagram is enqueued. After a
+clear, existing connections contribute only new events.
+
+Handshake failures are counted once per failed attempt. The timeout rows count
+timeouts reported by the QUIC engine. A handshake that ends without a specific
+cause reported by the engine is counted under other failures. The accept
+timeout counts expiration before a QUIC connection was created. A receive
+reject and a later accept timeout can both occur on the same UDP session.
+
+The stream event counters distinguish locally opened streams from peer-opened
+streams. The stream FIFO setup counter covers peer-opened streams. Engine
+connection acceptance can precede handshake completion and application
+handoff. The connection closed counter advances after ``quicly_free``
+completes.
+
+Live engine connection and stream totals are preserved by ``clear quic stats``.
+An object can be created on one worker and freed on another, so the CLI sums
+signed lifecycle deltas across threads. These totals include objects in transit
+during migration. Compare them with a pre-test baseline after allowing closing
+and draining to finish.
+
 Cleanup diagnostics
 ^^^^^^^^^^^^^^^^^^^
 
@@ -149,26 +193,11 @@ Half-open connections show only ``timers: TX active/inactive``. This status is
 read directly from the context's timer handles without walking the timer pool.
 Streams and listeners do not show this line.
 
+``show quic crypto context`` lists the shared TLS contexts.
+
 The context and timer pool walks and the round trip time and traffic statistics
 collected from live connections run only with ``verbose``. Plain ``show quic``
 reads pool usage and counters without walking either pool.
-
-The engine counts sum per-thread signed lifecycle deltas, so updates need no
-atomics. An object can be created on one worker and freed on another; summing
-the deltas preserves the live total across migration, including objects in
-transit. The CLI reads these counters under the worker barrier. They are not
-reset by ``clear errors``. Compare them with a pre-test baseline
-after allowing closing and draining to finish. Counting engine objects
-independently can expose leaks even when VPP contexts have already been freed.
-
-The stream event counters distinguish locally ``Opened`` streams from peer
-``Accepted`` streams; ``Closed`` includes both. These counters and the packet
-``RX Total`` and ``TX Total`` counters are reset by ``clear errors``. Compare
-event counter deltas over the same interval when checking lifecycle balance.
-
-The connection ``Closed`` counter advances after ``quicly_free`` completes.
-Requesting a UDP disconnect without deleting the engine connection does not
-increment it.
 
 Getting started
 ^^^^^^^^^^^^^^^
