@@ -88,6 +88,9 @@ typedef struct
   /* a callback to enable customized addition of a new trace */
   vlib_add_trace_callback_t *add_trace_callback;
 
+  /* takes the records which are not kept, see vlib_trace_placeholder () */
+  u8 *placeholder;
+
   vlib_is_packet_traced_fn_t *current_trace_filter_function;
 
 } vlib_trace_main_t;

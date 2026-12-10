@@ -8,8 +8,6 @@
 #ifndef included_vlib_trace_funcs_h
 #define included_vlib_trace_funcs_h
 
-extern u8 *vnet_trace_placeholder;
-
 always_inline void
 vlib_validate_trace (vlib_trace_main_t * tm, vlib_buffer_t * b)
 {
@@ -18,6 +16,15 @@ vlib_validate_trace (vlib_trace_main_t * tm, vlib_buffer_t * b)
 }
 
 int vlib_add_handoff_trace (vlib_main_t * vm, vlib_buffer_t * b);
+
+/* the callers of vlib_add_trace () write the record unconditionally, a
+ * record which is not kept goes to a per-thread vector large enough for it */
+static_always_inline void *
+vlib_trace_placeholder (vlib_trace_main_t *tm, u32 n_data_bytes)
+{
+  vec_validate_aligned (tm->placeholder, n_data_bytes, CLIB_CACHE_LINE_BYTES);
+  return tm->placeholder;
+}
 
 always_inline void *
 vlib_add_trace_inline (vlib_main_t * vm,
@@ -28,10 +35,8 @@ vlib_add_trace_inline (vlib_main_t * vm,
   vlib_trace_header_t *h;
   u32 n_data_words, trace_index;
 
-  ASSERT (vnet_trace_placeholder);
-
   if (PREDICT_FALSE ((b->flags & VLIB_BUFFER_IS_TRACED) == 0))
-    return vnet_trace_placeholder;
+    return vlib_trace_placeholder (tm, n_data_bytes);
 
   if (PREDICT_FALSE (tm->add_trace_callback != 0))
     {
@@ -41,15 +46,12 @@ vlib_add_trace_inline (vlib_main_t * vm,
 				     n_data_bytes);
     }
   else if (PREDICT_FALSE (tm->trace_enable == 0))
-    {
-      ASSERT (vec_len (vnet_trace_placeholder) >= n_data_bytes + sizeof (*h));
-      return vnet_trace_placeholder;
-    }
+    return vlib_trace_placeholder (tm, n_data_bytes);
 
   /* Are we trying to trace a handoff case? */
   if (PREDICT_FALSE (vlib_buffer_get_trace_thread (b) != vm->thread_index))
     if (PREDICT_FALSE (!vlib_add_handoff_trace (vm, b)))
-      return vnet_trace_placeholder;
+      return vlib_trace_placeholder (tm, n_data_bytes);
 
   /*
    * there is a small chance of a race condition with 'clear trace' here: if a
@@ -62,7 +64,7 @@ vlib_add_trace_inline (vlib_main_t * vm,
    */
   trace_index = vlib_buffer_get_trace_index (b);
   if (PREDICT_FALSE (pool_is_free_index (tm->trace_buffer_pool, trace_index)))
-    return vnet_trace_placeholder;
+    return vlib_trace_placeholder (tm, n_data_bytes);
 
   n_data_bytes = round_pow2 (n_data_bytes, sizeof (h[0]));
   n_data_words = n_data_bytes / sizeof (h[0]);
