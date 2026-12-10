@@ -455,6 +455,7 @@ bfd_notify_listeners (bfd_main_t * bm,
 {
   bfd_fib_notify (event, bs);
   bfd_adj_notify (event, bs);
+  bfd_export_notify (event, bs);
 }
 
 void
