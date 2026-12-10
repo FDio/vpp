@@ -19,6 +19,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "70de6b3c_d4011fea",
+        "filename": "src/plugins/spdk/README.md",
+        "patchSetId": 8
+      },
+      "lineNbr": 147,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-10T16:45:59Z",
+      "side": 1,
+      "message": "You are right, the README was wrong. The SSD joins the single VFIO container of VPP, where VPP maps the VLIB buffer pools when it opens a device with VA DMA, so the IOMMU does not limit the SSD to the arena.\n\nKeeping one container is deliberate though: data that a NIC receives into VLIB buffers can then be written to the SSD without a copy, which a dedicated container would rule out. PS9 describes this in the README, including the price: the IOMMU does not isolate the SSD from the other VFIO devices of VPP. SPDK itself only gets addresses in the arena, as spdk_vtophys() rejects the others, so direct I/O from VLIB buffers is not supported by this change yet.",
+      "parentUuid": "39ce67dd_89b9d602",
+      "revId": "99aae45861c61654c8daf938326ebd6b708c91a0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "90ab3496_84eb39d3",
@@ -37,6 +55,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "f1deb91d_77a2f4fe",
+        "filename": "src/plugins/spdk/spdk_plugin.c",
+        "patchSetId": 8
+      },
+      "lineNbr": 760,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-10T16:45:59Z",
+      "side": 1,
+      "message": "Done in PS9: spdk_plugin_start_app() returns -EALREADY before it prepares the arena when the app is running or stopping. Starts come from the CLI on the main thread, and the check under the lock that sets running is unchanged.",
+      "parentUuid": "90ab3496_84eb39d3",
+      "revId": "99aae45861c61654c8daf938326ebd6b708c91a0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "455cf1e2_6c461550",
@@ -51,6 +87,24 @@
       "side": 1,
       "message": "On a host with 1 GiB default hugepages, VPP\u0027s physmem allocator rejects this 2 MiB page request even when memory is available. That makes PCI-mode startup fail with `ENOMEM` before any device is opened. Could we use the configured physmem page size for both arena creation and the DMA mapping loop?",
       "tag": "prview:9ce0e6a24c45ad7e808122cab31e2afb:99aae45861c61654c8daf938326ebd6b708c91a0",
+      "revId": "99aae45861c61654c8daf938326ebd6b708c91a0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "0296fc7e_61ba18b3",
+        "filename": "src/plugins/spdk/spdk_vpp_env.c",
+        "patchSetId": 8
+      },
+      "lineNbr": 164,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-10T16:45:59Z",
+      "side": 1,
+      "message": "Done in PS9: the arena uses the default physmem page size (log2 page size 0), and the DMA mapping loop maps the pages of the arena map, n_pages pages of log2_page_size, as vlib does for the buffer pools, so a single 1 GiB page is mapped too.",
+      "parentUuid": "455cf1e2_6c461550",
       "revId": "99aae45861c61654c8daf938326ebd6b708c91a0",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
