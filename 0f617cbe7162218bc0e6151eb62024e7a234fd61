@@ -34,6 +34,24 @@
       "message": "What problem is this addressing?\nIf a patch has a change to external dependencies then it gets compiled in \u0027make build\u0027.\n\nThis is a very rare occurrence and this solution is a step backwards from the present workflow.",
       "revId": "0f617cbe7162218bc0e6151eb62024e7a234fd61",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "92cceac5_b6004203",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 3
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-10T19:22:07Z",
+      "side": 1,
+      "message": "Thanks Dave, fair question. I measured it on the CI logs of the last two days:\n\n- In vpp-merge-maketest, the release jobs (Debian 12 and Ubuntu 26.04) rebuilt vpp-ext-deps from source in all 36 runs I looked at, about 4 minutes each: the workflow calls pkg-verify without the vpp-install-ext-deps action, and the images ship 27.02-1 and 27.02-3 while master needs 27.02-4, which is published on Packagecloud.\n- In the verify Maketest jobs, the action installs the latest published version, and only a change based on a master older than the last ext-deps bump rebuilds the version it needs, about one release job in ten over the last day judging by the build times.\n\nSo you are right that it is rare in verify, and this change does not help the merge jobs, where the cost is systematic. I will abandon it and propose instead to call the existing vpp-install-ext-deps action in vpp-merge-maketest before pkg-verify. Would that be acceptable?",
+      "parentUuid": "c9e3579e_5c2114d7",
+      "revId": "0f617cbe7162218bc0e6151eb62024e7a234fd61",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
