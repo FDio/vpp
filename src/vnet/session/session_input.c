@@ -66,6 +66,9 @@ again:
 	      break;
 	    case SESSION_CTRL_EVT_HALF_CLEANUP:
 	      s = ho_session_get (evt->session_index);
+	      /* postponed transport cleanup requested */
+	      if (evt->as_u64[1])
+		transport_cleanup_cb ((void *) evt->as_u64[1], session_get_transport (s));
 	      pool_put_index (app_wrk->half_open_table, s->ho_index);
 	      session_free (s);
 	      break;

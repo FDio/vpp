@@ -4954,6 +4954,109 @@ session_test_wrk_free_evts (vlib_main_t *vm, unformat_input_t *input)
   return 0;
 }
 
+/* A failed tcp connect leaves the free of its half-open to the session layer's half-open cleanup.
+ * If the app worker is freed while that cleanup is still queued, the drain must still free it */
+static int
+session_test_drain_ho_cleanup (vlib_main_t *vm, unformat_input_t *input)
+{
+  clib_socket_t _app_cs, *app_cs = &_app_cs;
+  u8 *name __clib_vec_auto_free = format (0, "session_test_drain_ho_cleanup");
+  u32 app_index, wrk_index, sw_if_index[2], n_conns, cl_thread, peer_vrf = 21, i;
+  session_app_add_segment_msg_t dummy = {};
+  ip4_address_t intf_addr[2];
+  app_sapi_msg_t msg = {};
+  app_worker_t *app_wrk;
+  svm_msg_q_t *mq;
+  int rv;
+
+  if (!app_namespace_get (0)->sock_name)
+    {
+      vlib_cli_output (vm, "drain ho cleanup test needs app socket api");
+      return 1;
+    }
+
+  /* The peer is in another vrf, as packets from a local address to a local address are dropped */
+  intf_addr[0].as_u32 = clib_host_to_net_u32 (0x0a0a0a0a);
+  intf_addr[1].as_u32 = clib_host_to_net_u32 (0x0a0a140a);
+  if (session_create_lookpback (0, &sw_if_index[0], &intf_addr[0]) ||
+      session_create_lookpback (peer_vrf, &sw_if_index[1], &intf_addr[1]))
+    return 1;
+  session_add_del_route_via_lookup_in_table (0, peer_vrf, &intf_addr[1], 32, 1 /* is_add */);
+  session_add_del_route_via_lookup_in_table (peer_vrf, 0, &intf_addr[0], 32, 1 /* is_add */);
+
+  SESSION_TEST (!session_test_sapi_connect (app_cs), "app socket connected");
+  msg.type = APP_SAPI_MSG_TYPE_ATTACH;
+  clib_memcpy (msg.attach.name, name, vec_len (name));
+  msg.attach.options[APP_OPTIONS_EVT_QUEUE_SIZE] = 128;
+  msg.attach.options[APP_OPTIONS_SEGMENT_SIZE] = 2 << 20;
+  msg.attach.options[APP_OPTIONS_ADD_SEGMENT_SIZE] = 2 << 20;
+  msg.attach.options[APP_OPTIONS_RX_FIFO_SIZE] = 4 << 10;
+  msg.attach.options[APP_OPTIONS_TX_FIFO_SIZE] = 4 << 10;
+  rv = session_test_sapi_request (vm, app_cs, &msg, APP_SAPI_MSG_TYPE_ATTACH_REPLY);
+  SESSION_TEST (!rv && !msg.attach_reply.retval, "app attached: %d", msg.attach_reply.retval);
+  app_index = msg.attach_reply.app_index;
+  app_wrk = application_get_default_worker (application_get (app_index));
+  wrk_index = app_wrk->wrk_index;
+  mq = app_wrk->event_queue;
+
+  /* App doesn't read its ctrl ring, so the failed connect's notifications stay queued */
+  while (!svm_msg_q_or_ring_is_full (mq, SESSION_MQ_CTRL_EVT_RING))
+    app_wrk_send_ctrl_evt (app_wrk, SESSION_CTRL_EVT_APP_ADD_SEGMENT, &dummy, sizeof (dummy));
+
+  /* Nothing listens on the peer's port, so the connect is reset */
+  cl_thread = transport_cl_thread ();
+  n_conns = pool_elts (tcp_get_worker (cl_thread)->connections);
+  vnet_connect_args_t connect_args = {
+    .sep_ext = {
+      .is_ip4 = 1,
+      .ip.ip4 = intf_addr[1],
+      .port = clib_host_to_net_u16 (1234),
+      .transport_proto = TRANSPORT_PROTO_TCP,
+      .peer.is_ip4 = 1,
+      .peer.ip.ip4 = intf_addr[0],
+      .peer.sw_if_index = ENDPOINT_INVALID_INDEX,
+    },
+    .app_index = app_index,
+  };
+  rv = vnet_connect2 (&connect_args);
+  SESSION_TEST (!rv, "connect should start: %U", format_session_error, rv);
+
+  for (i = 0; i < 100 && clib_fifo_elts (app_worker_get (wrk_index)->wrk_evts[cl_thread]) < 2; i++)
+    {
+      vlib_worker_thread_barrier_release (vm);
+      vlib_process_suspend (vm, 10e-3);
+      vlib_worker_thread_barrier_sync (vm);
+    }
+  SESSION_TEST ((clib_fifo_elts (app_worker_get (wrk_index)->wrk_evts[cl_thread]) == 2),
+		"connect reply and half-open cleanup should wait");
+  SESSION_TEST ((pool_elts (tcp_get_worker (cl_thread)->connections) == n_conns + 1),
+		"tcp half-open should wait for its cleanup");
+
+  /* Closing the socket frees the app worker, which drains its notifications */
+  vnet_error_report (clib_socket_close (app_cs));
+  for (i = 0; i < 100 && application_lookup_name (name); i++)
+    {
+      vlib_worker_thread_barrier_release (vm);
+      vlib_process_suspend (vm, 10e-3);
+      vlib_worker_thread_barrier_sync (vm);
+    }
+  SESSION_TEST (!application_lookup_name (name), "app detached");
+  SESSION_TEST ((pool_elts (tcp_get_worker (cl_thread)->connections) == n_conns),
+		"tcp half-open should be freed, %wu connections left of %u",
+		pool_elts (tcp_get_worker (cl_thread)->connections), n_conns);
+
+  session_add_del_route_via_lookup_in_table (0, peer_vrf, &intf_addr[1], 32, 0 /* is_add */);
+  session_add_del_route_via_lookup_in_table (peer_vrf, 0, &intf_addr[0], 32, 0 /* is_add */);
+  for (i = 0; i < 2; i++)
+    {
+      vnet_error_report (
+	ip4_add_del_interface_address (vm, sw_if_index[i], &intf_addr[i], 24, 1 /* is_del */));
+      session_delete_loopback (sw_if_index[i]);
+    }
+
+  return 0;
+}
+
 static volatile session_handle_t ct_deq_ntf_client_sh = SESSION_INVALID_HANDLE;
 static volatile u32 ct_deq_ntf_n_tx;
 
@@ -5798,6 +5901,8 @@ session_test (vlib_main_t * vm,
 	res = session_test_detached_sms (vm, input);
       else if (unformat (input, "wrk-free-evts"))
 	res = session_test_wrk_free_evts (vm, input);
+      else if (unformat (input, "drain-ho-cleanup"))
+	res = session_test_drain_ho_cleanup (vm, input);
       else if (unformat (input, "worker-update"))
 	res = session_test_worker_update (vm, input);
       else if (unformat (input, "all"))
