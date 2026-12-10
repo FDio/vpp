@@ -17,6 +17,7 @@ from hook import Hook
 from vpp_papi_exceptions import (
     CliFailedCommandError,
     CliSyntaxError,
+    EventTimeoutError,
     UnexpectedApiReturnValueError,
 )
 
@@ -320,7 +321,7 @@ class VppPapiProvider(object):
         try:
             e = self._events.get(timeout=timeout)
         except queue.Empty:
-            raise Exception("Event did not occur within timeout")
+            raise EventTimeoutError("Event did not occur within timeout")
         msgname = type(e).__name__
         if name and msgname != name:
             raise Exception("Unexpected event received: %s, expected: %s" % msgname)

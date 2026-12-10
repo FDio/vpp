@@ -1188,8 +1188,11 @@ class BFD4TestBase(VppTestCase):
     ]
 )
 @tag_run_solo
-class BFD4TestCase(BFD4TestBase):
+class BFD4TestCase(VirtualTimeMixin, BFD4TestBase):
     """BFD v4 test"""
+
+    # these tests wait for the packets of VPP, in lockstep with their own
+    virtual_time_step = 0.05
 
     def test_session_up(self):
         """bring BFD session up"""
@@ -1210,7 +1213,7 @@ class BFD4TestCase(BFD4TestBase):
         self.test_session.update(my_discriminator=randint(0, 40000000))
         self.test_session.send_packet()
         self.pg0.enable_capture()
-        p = self.pg0.wait_for_packet(1)
+        p = self.wait_for_captured_packet(self.pg0, 1)
         self.assert_equal(
             p[BFD].your_discriminator,
             self.test_session.my_discriminator,
@@ -1254,8 +1257,8 @@ class BFD4TestCase(BFD4TestBase):
             * self.vpp_session.required_min_rx
             / USEC_IN_SEC
         )
-        self.sleep(detection_time, "waiting for BFD session time-out")
-        e = self.vapi.wait_for_event(1, "bfd_udp_session_event")
+        self.pass_time(detection_time, "waiting for BFD session time-out")
+        e = self.wait_for_api_event(1, "bfd_udp_session_event")
         verify_event(self, e, expected_state=BFDState.down)
 
     def test_peer_discr_reset_sess_down(self):
@@ -1266,9 +1269,9 @@ class BFD4TestCase(BFD4TestBase):
             * self.vpp_session.required_min_rx
             / USEC_IN_SEC
         )
-        self.sleep(detection_time, "waiting for BFD session time-out")
+        self.pass_time(detection_time, "waiting for BFD session time-out")
         self.test_session.my_discriminator = 0
-        wait_for_bfd_packet(self, pcap_time_min=time.time())
+        wait_for_bfd_packet(self, pcap_time_min=self.capture_time())
 
     def test_large_required_min_rx(self):
         """large remote required min rx interval"""
@@ -1278,12 +1281,12 @@ class BFD4TestCase(BFD4TestBase):
         # Keep the detection timeout below the requested transmit interval.
         self.test_session.update(required_min_rx=interval, detect_mult=3)
         self.test_session.send_packet()
-        time_mark = time.time()
+        time_mark = self.capture_time()
         count = 0
         # busy wait here, trying to collect a packet or event, vpp is not
         # allowed to send packets and the session will timeout first - so the
         # Up->Down event must arrive before any packets do
-        while time.time() < time_mark + interval / USEC_IN_SEC:
+        while self.capture_time() < time_mark + interval / USEC_IN_SEC:
             try:
                 p = wait_for_bfd_packet(self, timeout=0)
                 # if vpp managed to send a packet before we did the session
@@ -1310,7 +1313,7 @@ class BFD4TestCase(BFD4TestBase):
         self.vpp_session.modify_parameters(
             required_min_rx=2 * self.vpp_session.required_min_rx
         )
-        p = wait_for_bfd_packet(self, pcap_time_min=time.time())
+        p = wait_for_bfd_packet(self, pcap_time_min=self.capture_time())
         # poll bit needs to be set
         self.assertIn("P", p.sprintf("%BFD.flags%"), "Poll bit not set in BFD packet")
         # finish poll sequence with final packet
@@ -1322,10 +1325,10 @@ class BFD4TestCase(BFD4TestBase):
             / USEC_IN_SEC
         )
         self.test_session.send_packet(final)
-        time_mark = time.time()
-        e = self.vapi.wait_for_event(2 * timeout, "bfd_udp_session_event")
+        time_mark = self.capture_time()
+        e = self.wait_for_api_event(2 * timeout, "bfd_udp_session_event")
         verify_event(self, e, expected_state=BFDState.down)
-        time_to_event = time.time() - time_mark
+        time_to_event = self.capture_time() - time_mark
         self.assert_in_range(
             time_to_event, 0.9 * timeout, 1.25 * timeout, "session timeout"
         )
@@ -1339,14 +1342,14 @@ class BFD4TestCase(BFD4TestBase):
         p = wait_for_bfd_packet(self)
         self.test_session.update(desired_min_tx=10000, required_min_rx=10000)
         self.test_session.send_packet()
-        p = wait_for_bfd_packet(self, pcap_time_min=time.time())
+        p = wait_for_bfd_packet(self, pcap_time_min=self.capture_time())
         # halve required min rx
         old_required_min_rx = self.vpp_session.required_min_rx
         self.vpp_session.modify_parameters(
             required_min_rx=self.vpp_session.required_min_rx // 2
         )
         # now we wait 0.8*3*old-req-min-rx and the session should still be up
-        self.sleep(
+        self.pass_time(
             0.8 * self.vpp_session.detect_mult * old_required_min_rx / USEC_IN_SEC,
             "wait before finishing poll sequence",
         )
@@ -1364,9 +1367,9 @@ class BFD4TestCase(BFD4TestBase):
             * self.vpp_session.required_min_rx
             / USEC_IN_SEC
         )
-        before = time.time()
-        e = self.vapi.wait_for_event(2 * detection_time, "bfd_udp_session_event")
-        after = time.time()
+        before = self.capture_time()
+        e = self.wait_for_api_event(2 * detection_time, "bfd_udp_session_event")
+        after = self.capture_time()
         self.assert_in_range(
             after - before,
             0.9 * detection_time,
@@ -1380,7 +1383,7 @@ class BFD4TestCase(BFD4TestBase):
         bfd_session_up(self)
         p = wait_for_bfd_packet(self)
         self.vpp_session.modify_parameters(detect_mult=1)
-        p = wait_for_bfd_packet(self, pcap_time_min=time.time())
+        p = wait_for_bfd_packet(self, pcap_time_min=self.capture_time())
         self.assert_equal(
             self.vpp_session.detect_mult, p[BFD].detect_mult, "detect mult"
         )
@@ -1389,7 +1392,7 @@ class BFD4TestCase(BFD4TestBase):
             "P", p.sprintf("%BFD.flags%"), "Poll bit not set in BFD packet"
         )
         self.vpp_session.modify_parameters(detect_mult=10)
-        p = wait_for_bfd_packet(self, pcap_time_min=time.time())
+        p = wait_for_bfd_packet(self, pcap_time_min=self.capture_time())
         self.assert_equal(
             self.vpp_session.detect_mult, p[BFD].detect_mult, "detect mult"
         )
@@ -1406,10 +1409,10 @@ class BFD4TestCase(BFD4TestBase):
             required_min_rx=2 * self.vpp_session.required_min_rx
         )
         # a packet sent before the modification does not have the poll bit
-        p = wait_for_bfd_packet(self, pcap_time_min=time.time())
-        poll_sequence_start = time.time()
+        p = wait_for_bfd_packet(self, pcap_time_min=self.capture_time())
+        poll_sequence_start = self.capture_time()
         poll_sequence_length_min = 0.5
-        send_final_after = time.time() + poll_sequence_length_min
+        send_final_after = self.capture_time() + poll_sequence_length_min
         # poll bit needs to be set
         self.assertIn("P", p.sprintf("%BFD.flags%"), "Poll bit not set in BFD packet")
         self.assert_equal(
@@ -1420,12 +1423,12 @@ class BFD4TestCase(BFD4TestBase):
         self.vpp_session.modify_parameters(
             required_min_rx=2 * self.vpp_session.required_min_rx
         )
-        queued_time = time.time()
+        queued_time = self.capture_time()
         # 2nd poll sequence should be queued now
         # don't send the reply back yet, wait for some time to emulate
         # longer round-trip time
         packet_count = 0
-        while time.time() < send_final_after:
+        while self.capture_time() < send_final_after:
             self.test_session.send_packet()
             p = wait_for_bfd_packet(self, pcap_time_min=queued_time)
             self.assert_equal(
@@ -1443,10 +1446,10 @@ class BFD4TestCase(BFD4TestBase):
             )
         final = self.test_session.create_packet()
         final[BFD].flags = "F"
-        final_time = time.time()
+        final_time = self.capture_time()
         self.test_session.send_packet(final)
         # finish 1st with final
-        poll_sequence_length = time.time() - poll_sequence_start
+        poll_sequence_length = self.capture_time() - poll_sequence_start
         # vpp must wait for some time before starting new poll sequence
         poll_no_2_started = False
         for dummy in range(max(2 * packet_count, 5)):
@@ -1457,7 +1460,7 @@ class BFD4TestCase(BFD4TestBase):
             )
             if "P" in p.sprintf("%BFD.flags%"):
                 poll_no_2_started = True
-                if time.time() < poll_sequence_start + poll_sequence_length:
+                if self.capture_time() < poll_sequence_start + poll_sequence_length:
                     raise Exception("VPP started 2nd poll sequence too soon")
                 final = self.test_session.create_packet()
                 final[BFD].flags = "F"
@@ -1469,7 +1472,7 @@ class BFD4TestCase(BFD4TestBase):
         # finish 2nd with final
         final = self.test_session.create_packet()
         final[BFD].flags = "F"
-        final_time = time.time()
+        final_time = self.capture_time()
         self.test_session.send_packet(final)
         p = wait_for_bfd_packet(self, pcap_time_min=final_time)
         # poll bit must not be set
@@ -1485,7 +1488,7 @@ class BFD4TestCase(BFD4TestBase):
         # Record the cutoff before sending the poll.  VPP can produce the
         # final response before send_packet() returns; computing it afterwards
         # can therefore discard the response we are trying to validate.
-        pcap_time_min = time.time()
+        pcap_time_min = self.capture_time()
         self.test_session.send_packet(poll)
         final = wait_for_bfd_packet(self, pcap_time_min=pcap_time_min)
         self.assertIn("F", final.sprintf("%BFD.flags%"))
@@ -1503,7 +1506,7 @@ class BFD4TestCase(BFD4TestBase):
         )
         count = 0
         for dummy in range(self.test_session.detect_mult * 2):
-            self.sleep(transmit_time)
+            self.pass_time(transmit_time)
             self.test_session.send_packet(demand)
             try:
                 p = wait_for_bfd_packet(self, timeout=0)
@@ -1539,7 +1542,7 @@ class BFD4TestCase(BFD4TestBase):
             / Raw("this should be looped back")
         )
         for dummy in range(echo_packet_count):
-            self.sleep(0.01, "delay between echo packets")
+            self.pass_time(0.01, "delay between echo packets")
             echo_packet[UDP].sport = udp_sport_tx
             udp_sport_tx += 1
             self.logger.debug(ppp("Sending packet:", echo_packet))
@@ -1549,7 +1552,7 @@ class BFD4TestCase(BFD4TestBase):
         counter = 0
         bfd_control_packets_rx = 0
         while counter < echo_packet_count:
-            p = self.pg0.wait_for_packet(2)
+            p = self.wait_for_captured_packet(self.pg0, 2)
             self.logger.debug(ppp("Got packet:", p))
             ether = p[Ether]
             self.assert_equal(self.pg0.remote_mac, ether.dst, "Destination MAC")
@@ -1607,9 +1610,9 @@ class BFD4TestCase(BFD4TestBase):
         # echo shouldn't work without echo source set
         for dummy in range(10):
             sleep = self.vpp_session.required_min_rx / USEC_IN_SEC
-            self.sleep(sleep, "delay before sending bfd packet")
+            self.pass_time(sleep, "delay before sending bfd packet")
             self.test_session.send_packet()
-        p = wait_for_bfd_packet(self, pcap_time_min=time.time())
+        p = wait_for_bfd_packet(self, pcap_time_min=self.capture_time())
         self.assert_equal(
             p[BFD].required_min_rx_interval,
             self.vpp_session.required_min_rx,
@@ -1620,9 +1623,9 @@ class BFD4TestCase(BFD4TestBase):
         echo_seen = False
         # should be turned on - loopback echo packets
         for dummy in range(3):
-            loop_until = time.time() + 0.75 * detection_time
-            while time.time() < loop_until:
-                p = self.pg0.wait_for_packet(2)
+            loop_until = self.capture_time() + 0.75 * detection_time
+            while self.capture_time() < loop_until:
+                p = self.wait_for_captured_packet(self.pg0, 2)
                 self.logger.debug(ppp("Got packet:", p))
                 if p[UDP].dport == BFD.udp_dport_echo:
                     self.assert_equal(p[IP].dst, self.pg0.local_ip4, "BFD ECHO dst IP")
@@ -1704,9 +1707,9 @@ class BFD4TestCase(BFD4TestBase):
         # echo function should be used now, but we will drop the echo packets
         verified_diag = False
         for dummy in range(3):
-            loop_until = time.time() + 0.75 * detection_time
-            while time.time() < loop_until:
-                p = self.pg0.wait_for_packet(2)
+            loop_until = self.capture_time() + 0.75 * detection_time
+            while self.capture_time() < loop_until:
+                p = self.wait_for_captured_packet(self.pg0, 2)
                 self.logger.debug(ppp("Got packet:", p))
                 if p[UDP].dport == BFD.udp_dport_echo:
                     # dropped
@@ -1746,7 +1749,7 @@ class BFD4TestCase(BFD4TestBase):
         self.vapi.bfd_udp_set_echo_source(sw_if_index=self.loopback0.sw_if_index)
         # wait for first echo packet
         while True:
-            p = self.pg0.wait_for_packet(1)
+            p = self.wait_for_captured_packet(self.pg0, 1)
             self.logger.debug(ppp("Got packet:", p))
             if p[UDP].dport == BFD.udp_dport_echo:
                 self.logger.debug(ppp("Looping back packet:", p))
@@ -1763,7 +1766,7 @@ class BFD4TestCase(BFD4TestBase):
         self.test_session.send_packet()
         # echo packets shouldn't arrive anymore
         for dummy in range(5):
-            wait_for_bfd_packet(self, pcap_time_min=time.time())
+            wait_for_bfd_packet(self, pcap_time_min=self.capture_time())
             self.test_session.send_packet()
             events = self.vapi.collect_events()
             self.assert_equal(len(events), 0, "number of bfd events")
@@ -1782,7 +1785,7 @@ class BFD4TestCase(BFD4TestBase):
         self.vapi.bfd_udp_set_echo_source(sw_if_index=self.loopback0.sw_if_index)
         # wait for first echo packet
         while True:
-            p = self.pg0.wait_for_packet(1)
+            p = self.wait_for_captured_packet(self.pg0, 1)
             self.logger.debug(ppp("Got packet:", p))
             if p[UDP].dport == BFD.udp_dport_echo:
                 self.logger.debug(ppp("Looping back packet:", p))
@@ -1799,7 +1802,7 @@ class BFD4TestCase(BFD4TestBase):
         self.test_session.send_packet()
         # echo packets shouldn't arrive anymore
         for dummy in range(5):
-            wait_for_bfd_packet(self, pcap_time_min=time.time())
+            wait_for_bfd_packet(self, pcap_time_min=self.capture_time())
             self.test_session.send_packet()
             events = self.vapi.collect_events()
             self.assert_equal(len(events), 0, "number of bfd events")
@@ -1821,13 +1824,13 @@ class BFD4TestCase(BFD4TestBase):
         timeout_at = None
         timeout_ok = False
         for dummy in range(10 * self.vpp_session.detect_mult):
-            p = self.pg0.wait_for_packet(2)
+            p = self.wait_for_captured_packet(self.pg0, 2)
             if p[UDP].dport == BFD.udp_dport_echo:
                 if echo_packet is None:
                     self.logger.debug(ppp("Got first echo packet:", p))
                     echo_packet = p
                     timeout_at = (
-                        time.time()
+                        self.capture_time()
                         + self.vpp_session.detect_mult
                         * self.test_session.required_min_echo_rx
                         / USEC_IN_SEC
@@ -1849,7 +1852,7 @@ class BFD4TestCase(BFD4TestBase):
                         timeout_at,
                         "Session went down before first echo packet received",
                     )
-                    now = time.time()
+                    now = self.capture_time()
                     self.assertGreaterEqual(
                         now,
                         timeout_at,
@@ -1885,12 +1888,12 @@ class BFD4TestCase(BFD4TestBase):
         timeout_at = None
         timeout_ok = False
         for dummy in range(10 * self.vpp_session.detect_mult):
-            p = self.pg0.wait_for_packet(2)
+            p = self.wait_for_captured_packet(self.pg0, 2)
             if p[UDP].dport == BFD.udp_dport_echo:
                 self.logger.debug(ppp("Got echo packet:", p))
                 if timeout_at is None:
                     timeout_at = (
-                        time.time()
+                        self.capture_time()
                         + self.vpp_session.detect_mult
                         * self.test_session.required_min_echo_rx
                         / USEC_IN_SEC
@@ -1911,7 +1914,7 @@ class BFD4TestCase(BFD4TestBase):
                         timeout_at,
                         "Session went down before first echo packet received",
                     )
-                    now = time.time()
+                    now = self.capture_time()
                     self.assertGreaterEqual(
                         now,
                         timeout_at,
@@ -1944,11 +1947,11 @@ class BFD4TestCase(BFD4TestBase):
         self.test_session.update(state=BFDState.init)
         self.test_session.send_packet()
         # Only accept a packet captured after the peer's Init. PCAP timestamps
-        # use VPP's clock, so translate the current wall-clock time.
+        # use VPP's clock, so take the current time from the capture clock.
         p = wait_for_bfd_packet(
             self,
             timeout=2,
-            pcap_time_min=time.time(),
+            pcap_time_min=self.capture_time(),
         )
         self.assert_equal(p[BFD].state, BFDState.admin_down, BFDState)
         verify_bfd_session_config(self, self.vpp_session, state=BFDState.admin_down)
@@ -1956,16 +1959,16 @@ class BFD4TestCase(BFD4TestBase):
         self.test_session.update(state=BFDState.down)
         e = self.vapi.wait_for_event(1, "bfd_udp_session_event")
         verify_event(self, e, expected_state=BFDState.down)
-        p = wait_for_bfd_packet(self, pcap_time_min=time.time())
+        p = wait_for_bfd_packet(self, pcap_time_min=self.capture_time())
         self.assert_equal(p[BFD].state, BFDState.down, BFDState)
         self.test_session.send_packet()
-        p = wait_for_bfd_packet(self, pcap_time_min=time.time())
+        p = wait_for_bfd_packet(self, pcap_time_min=self.capture_time())
         self.assert_equal(p[BFD].state, BFDState.init, BFDState)
         e = self.vapi.wait_for_event(1, "bfd_udp_session_event")
         verify_event(self, e, expected_state=BFDState.init)
         self.test_session.update(state=BFDState.up)
         self.test_session.send_packet()
-        p = wait_for_bfd_packet(self, pcap_time_min=time.time())
+        p = wait_for_bfd_packet(self, pcap_time_min=self.capture_time())
         self.assert_equal(p[BFD].state, BFDState.up, BFDState)
         e = self.vapi.wait_for_event(1, "bfd_udp_session_event")
         verify_event(self, e, expected_state=BFDState.up)
@@ -1979,7 +1982,7 @@ class BFD4TestCase(BFD4TestBase):
         self.vpp_session.modify_parameters(
             required_min_rx=2 * self.vpp_session.required_min_rx
         )
-        p = wait_for_bfd_packet(self, pcap_time_min=time.time())
+        p = wait_for_bfd_packet(self, pcap_time_min=self.capture_time())
         # poll bit must be set
         self.assertIn("P", p.sprintf("%BFD.flags%"), "Poll bit not set")
         # terminate poll sequence
@@ -1994,7 +1997,7 @@ class BFD4TestCase(BFD4TestBase):
         )
         count = 0
         for dummy in range(self.test_session.detect_mult * 2):
-            self.sleep(transmit_time)
+            self.pass_time(transmit_time)
             self.test_session.send_packet(demand)
             try:
                 p = wait_for_bfd_packet(self, timeout=0)
@@ -2085,7 +2088,7 @@ class BFD4TestCase(BFD4TestBase):
                 # Send a response packet to keep the session alive
                 self.test_session.send_packet()
                 # Brief pause between tests
-                self.sleep(0.2, "brief pause between TOS tests")
+                self.pass_time(0.2, "brief pause between TOS tests")
 
 
 @parameterized_class(
@@ -2909,8 +2912,11 @@ class BFDTunTestCase(VppTestCase):
     ]
 )
 @tag_run_solo
-class BFDSHA1TestCase(VppTestCase):
+class BFDSHA1TestCase(VirtualTimeMixin, VppTestCase):
     """BFD SHA1 test"""
+
+    # these tests wait for the packets of VPP, in lockstep with their own
+    virtual_time_step = 0.05
 
     pg0 = None
     vpp_session = None
@@ -3074,10 +3080,10 @@ class BFDSHA1TestCase(VppTestCase):
             * self.vpp_session.required_min_rx
             / USEC_IN_SEC
         )
-        send_until = time.time() + 2 * detection_time
-        while time.time() < send_until:
+        send_until = self.capture_time() + 2 * detection_time
+        while self.capture_time() < send_until:
             self.test_session.send_packet()
-            self.sleep(
+            self.pass_time(
                 0.7 * self.vpp_session.required_min_rx / USEC_IN_SEC,
                 "time between bfd packets",
             )
@@ -3272,7 +3278,7 @@ class BFDSHA1TestCase(VppTestCase):
             * self.vpp_session.required_min_rx
             / USEC_IN_SEC
         )
-        self.sleep(2 * detection_time, "simulating peer restart")
+        self.pass_time(2 * detection_time, "simulating peer restart")
         events = self.vapi.collect_events()
         self.assert_equal(len(events), 1, "number of bfd events")
         verify_event(self, events[0], expected_state=BFDState.down)

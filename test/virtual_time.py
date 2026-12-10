@@ -8,6 +8,7 @@ import time
 
 from scapy.packet import Packet
 
+from vpp_papi_exceptions import EventTimeoutError
 from vpp_pg_interface import CaptureTimeoutError, VppPGInterface
 
 
@@ -19,8 +20,9 @@ class VirtualTimeMixin:
     and not from the wall clock.
     """
 
-    # Seconds of VPP time to move at each attempt when a test waits for a
-    # packet, see wait_for_captured_packet(). None means waiting in real time.
+    # Seconds of VPP time to move at each step when a test waits, see
+    # pass_time(), wait_for_captured_packet() and wait_for_api_event().
+    # None means waiting in real time.
     virtual_time_step: float | None = None
     # wall clock minus VPP clock, measured when the class starts
     vpp_clock_offset: float
@@ -70,4 +72,39 @@ class VirtualTimeMixin:
                 if waited >= timeout:
                     raise
                 self.virtual_sleep(step, "next captured packet")
+                waited += step
+
+    def pass_time(self, duration: float, remark: str | None = None) -> None:
+        """Let duration seconds pass for VPP
+
+        With a virtual_time_step, the test does not sleep: it moves VPP time
+        in steps no longer than that one, so that VPP runs its timers in the
+        same order as in real time.
+        """
+        step = self.virtual_time_step
+        if step is None:
+            self.sleep(duration, remark)
+            return
+        steps = math.ceil(duration / step - 1e-9)
+        for _ in range(steps):
+            self.virtual_sleep(duration / steps, remark)
+
+    def wait_for_api_event(self, timeout: float, name: str | None = None) -> tuple:
+        """Return the next API event
+
+        With a virtual_time_step, the test does not wait for the event in
+        real time: it moves VPP time by that step until the event shows up,
+        or until timeout seconds of VPP time have passed.
+        """
+        step = self.virtual_time_step
+        if step is None:
+            return self.vapi.wait_for_event(timeout, name)
+        waited = 0.0
+        while True:
+            try:
+                return self.vapi.wait_for_event(0.005, name)
+            except EventTimeoutError:
+                if waited >= timeout:
+                    raise
+                self.virtual_sleep(step, "next API event")
                 waited += step
