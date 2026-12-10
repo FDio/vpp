@@ -14703,6 +14703,135 @@ tcp_test_bt_rxt_merge_flags (void)
   return 0;
 }
 
+/* A retransmit strictly inside an original transmission splits it in three.
+ * The piece above the retransmit keeps the original send state and the next
+ * transmission now follows that piece. */
+static int
+tcp_test_bt_rxt_inside_sample (void)
+{
+  tcp_connection_t _tc = {}, *tc = &_tc;
+  tcp_bt_sample_t *bts, *next;
+
+  tc->snd_mss = 100;
+  tc->rcv_opts.flags = TCP_OPTS_FLAG_SACK_PERMITTED;
+  scoreboard_init (&tc->sack_sb);
+  tcp_bt_init (tc);
+  tcp_test_set_time (tc->c_thread_index, 1);
+  tcp_bt_track_tx (tc, 300);
+  tc->snd_nxt = 300;
+  tcp_test_set_time (tc->c_thread_index, 2);
+  tcp_bt_track_tx (tc, 100);
+  tc->snd_nxt = 400;
+
+  tcp_test_set_time (tc->c_thread_index, 3);
+  tcp_test_track_rxt (tc, 100, 200);
+  TCP_TEST (pool_elts (tc->bt->samples) == 4 && tcp_bt_is_sane (tc->bt),
+	    "BT splits the transmission around the retransmit");
+  bts = pool_elt_at_index (tc->bt->samples, tc->bt->head);
+  TCP_TEST (bts->min_seq == 0 && bts->max_seq == 100 && !(bts->flags & TCP_BTS_IS_RXT) &&
+	      bts->tx_time == 1,
+	    "BT keeps the original prefix [%u, %u)", bts->min_seq, bts->max_seq);
+  bts = pool_elt_at_index (tc->bt->samples, bts->next);
+  TCP_TEST (bts->min_seq == 100 && bts->max_seq == 200 && (bts->flags & TCP_BTS_IS_RXT) &&
+	      bts->tx_time == 3,
+	    "BT tracks the retransmit [%u, %u)", bts->min_seq, bts->max_seq);
+  bts = pool_elt_at_index (tc->bt->samples, bts->next);
+  TCP_TEST (bts->min_seq == 200 && bts->max_seq == 300 && !(bts->flags & TCP_BTS_IS_RXT) &&
+	      bts->tx_time == 1,
+	    "BT keeps the original suffix [%u, %u)", bts->min_seq, bts->max_seq);
+  next = pool_elt_at_index (tc->bt->samples, bts->next);
+  TCP_TEST (next->min_seq == 300 && next->prev == bts - tc->bt->samples &&
+	      tc->bt->tail == next - tc->bt->samples,
+	    "BT links the next transmission after the suffix");
+
+  tcp_bt_cleanup (tc);
+  return 0;
+}
+
+/* Acks in closing states move snd_una without the tracker, see
+ * tcp_rcv_ack_no_cc, so a later retransmit can find the head sample still
+ * starting below snd_una. The acked bytes leave the tracker and the loss
+ * count. */
+static int
+tcp_test_bt_rxt_stale_head (void)
+{
+  tcp_connection_t _tc = {}, *tc = &_tc;
+  sack_scoreboard_t *sb = &tc->sack_sb;
+  tcp_ack_ctx_t ac = {};
+  tcp_bt_sample_t *bts;
+
+  tc->snd_mss = 100;
+  tc->rcv_opts.flags = TCP_OPTS_FLAG_SACK_PERMITTED;
+  scoreboard_init (sb);
+  tcp_bt_init (tc);
+  tcp_test_set_time (tc->c_thread_index, 1);
+  tcp_bt_track_tx (tc, 400);
+  tc->snd_nxt = 400;
+
+  tc->flags = TCP_CONN_RECOVERY;
+  tc->snd_congestion = tc->snd_nxt;
+  tcp_sack_rxt_mark_lost (tc);
+  TCP_TEST (sb->lost_bytes == 400, "BT rto marks everything lost (%u)", sb->lost_bytes);
+
+  tc->snd_una = 100;
+  tcp_test_set_time (tc->c_thread_index, 2);
+  tcp_test_track_rxt (tc, 100, 200);
+  bts = pool_elt_at_index (tc->bt->samples, tc->bt->head);
+  TCP_TEST (bts->min_seq == 100 && bts->max_seq == 200 && (bts->flags & TCP_BTS_IS_RXT),
+	    "BT drops the acked bytes before the retransmit [%u, %u)", bts->min_seq, bts->max_seq);
+  TCP_TEST (sb->lost_bytes == 300 && tcp_bt_is_sane (tc->bt) && tcp_bt_is_sane_post_recovery (tc),
+	    "BT no longer counts the acked bytes lost (%u)", sb->lost_bytes);
+
+  /* An ack through the tracker keeps the counts in step */
+  tcp_test_rcv_sacks (tc, 300, &ac);
+  tc->snd_una = 300;
+  bts = pool_elt_at_index (tc->bt->samples, tc->bt->head);
+  TCP_TEST (bts->min_seq == 300 && sb->lost_bytes == 100 && tcp_bt_is_sane (tc->bt) &&
+	      tcp_bt_is_sane_post_recovery (tc),
+	    "BT keeps the loss count after the next ack (%u)", sb->lost_bytes);
+
+  tcp_bt_cleanup (tc);
+  return 0;
+}
+
+/* Only a sequence number strictly inside a sample splits it. Anything else,
+ * including a connection without a tracker, is a no-op. */
+static int
+tcp_test_bt_split_at (void)
+{
+  tcp_connection_t _tc = {}, *tc = &_tc;
+  tcp_bt_sample_t *bts, *next;
+  u32 seqs[] = { 900, 1000, 1100, 1200 }, i;
+
+  tc->snd_una = tc->snd_nxt = 1000;
+  tcp_bt_split_at (tc, 1050);
+  TCP_TEST (!tc->bt, "BT split without a tracker is a no-op");
+
+  tcp_bt_init (tc);
+  tcp_bt_split_at (tc, 1050);
+  TCP_TEST (pool_elts (tc->bt->samples) == 0 && tcp_bt_is_sane (tc->bt),
+	    "BT split of an empty tracker is a no-op");
+
+  tcp_test_set_time (tc->c_thread_index, 1);
+  tcp_bt_track_tx (tc, 100);
+  tc->snd_nxt = 1100;
+  for (i = 0; i < ARRAY_LEN (seqs); i++)
+    tcp_bt_split_at (tc, seqs[i]);
+  TCP_TEST (pool_elts (tc->bt->samples) == 1 && tcp_bt_is_sane (tc->bt),
+	    "BT does not split at the edges of a sample or outside it");
+
+  tcp_bt_split_at (tc, 1050);
+  bts = pool_elt_at_index (tc->bt->samples, tc->bt->head);
+  next = pool_elt_at_index (tc->bt->samples, bts->next);
+  TCP_TEST (pool_elts (tc->bt->samples) == 2 && bts->min_seq == 1000 && bts->max_seq == 1050 &&
+	      next->min_seq == 1050 && next->max_seq == 1100 && next->tx_time == bts->tx_time &&
+	      tcp_bt_is_sane (tc->bt),
+	    "BT splits a sample at an interior sequence number");
+
+  tcp_bt_cleanup (tc);
+  return 0;
+}
+
 static int
 tcp_test_bt_dsack (void)
 {
@@ -14897,6 +15026,8 @@ tcp_test_bt (vlib_main_t * vm, unformat_input_t * input)
       tcp_test_bt_rxt_merge_loss_boundary () || tcp_test_bt_rxt_across_sacked_island ())
     return 1;
   if (tcp_test_bt_rxt_merge_flags ())
+    return 1;
+  if (tcp_test_bt_rxt_inside_sample () || tcp_test_bt_rxt_stale_head () || tcp_test_bt_split_at ())
     return 1;
   if (tcp_test_bt_dsack ())
     return 1;
