@@ -2,9 +2,11 @@
 
 """Support for tests that move VPP time instead of waiting for it."""
 
+import math
 import re
 import time
 
+from vpp_papi_exceptions import EventTimeoutError
 from vpp_pg_interface import CaptureTimeoutError
 
 
@@ -16,8 +18,9 @@ class VirtualTimeMixin:
     vpp_capture_time() and not with time.time().
     """
 
-    # Seconds of VPP time to move at each attempt when the tests wait for a
-    # packet, see wait_for_captured_packet(). None means waiting in real time.
+    # Seconds of VPP time to move at each step when the tests wait, see
+    # pass_time(), wait_for_captured_packet() and wait_for_api_event().
+    # None means waiting in real time.
     virtual_time_step = None
 
     @classmethod
@@ -55,6 +58,29 @@ def capture_clock(test):
     return time.time
 
 
+def virtual_time_step(test):
+    """Return the virtual time step of a test, None if it uses real time"""
+    if isinstance(test, VirtualTimeMixin):
+        return test.virtual_time_step
+    return None
+
+
+def pass_time(test, duration, remark=None):
+    """Let duration seconds pass for VPP
+
+    A test with a virtual_time_step does not sleep: it moves VPP time in
+    steps no longer than that one, so that VPP runs its timers in the same
+    order as in real time.
+    """
+    step = virtual_time_step(test)
+    if step is None:
+        test.sleep(duration, remark)
+        return
+    steps = math.ceil(duration / step - 1e-9)
+    for dummy in range(steps):
+        test.virtual_sleep(duration / steps, remark)
+
+
 def wait_for_captured_packet(test, interface, timeout):
     """Return the next packet captured on an interface
 
@@ -62,7 +88,7 @@ def wait_for_captured_packet(test, interface, timeout):
     time: it moves VPP time by that step until the packet shows up, or until
     timeout seconds of VPP time have passed.
     """
-    step = test.virtual_time_step if isinstance(test, VirtualTimeMixin) else None
+    step = virtual_time_step(test)
     if step is None:
         return interface.wait_for_packet(timeout=timeout)
     waited = 0.0
@@ -73,4 +99,25 @@ def wait_for_captured_packet(test, interface, timeout):
             if waited >= timeout:
                 raise
             test.virtual_sleep(step, "next captured packet")
+            waited += step
+
+
+def wait_for_api_event(test, timeout, name=None):
+    """Return the next API event
+
+    A test with a virtual_time_step does not wait for the event in real
+    time: it moves VPP time by that step until the event shows up, or until
+    timeout seconds of VPP time have passed.
+    """
+    step = virtual_time_step(test)
+    if step is None:
+        return test.vapi.wait_for_event(timeout, name)
+    waited = 0.0
+    while True:
+        try:
+            return test.vapi.wait_for_event(0.005, name)
+        except EventTimeoutError:
+            if waited >= timeout:
+                raise
+            test.virtual_sleep(step, "next API event")
             waited += step
