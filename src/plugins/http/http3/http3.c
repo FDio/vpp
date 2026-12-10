@@ -3309,12 +3309,21 @@ http3_conn_connect_stream_callback (http_ctx_t *parent_stream, u32 *req_handle)
 static void
 http3_conn_cleanup_callback (http_ctx_t *hc)
 {
-  http_ctx_t *parent_req;
+  http_ctx_t *parent_req, *stream;
 
   HTTP_DBG (1, "hc [%u]%x", hc->c_thread_index, hc->hc_hc_index);
   if (hc->hc_parent_req_index != SESSION_INVALID_INDEX)
     {
       parent_req = http_ctx_get_w_thread (hc->hc_parent_req_index, hc->c_thread_index);
+      /* Connection cleanup can run before the client request stream cleanup. */
+      if (parent_req->hr_hc_index != hc->hc_hc_index)
+	{
+	  stream = http_ctx_get_w_thread_if_valid (parent_req->hr_hc_index, hc->c_thread_index);
+	  if (stream && (stream->flags & HTTP_CONN_F_BIDIRECTIONAL_STREAM) &&
+	      stream->hc_http_conn_index == hc->hc_hc_index &&
+	      stream->http_req_index == hc->hc_parent_req_index)
+	    stream->http_req_index = SESSION_INVALID_INDEX;
+	}
       session_transport_delete_notify (&parent_req->connection);
       hc->hc_parent_req_index = SESSION_INVALID_INDEX;
       http_req_free (&parent_req->connection);
@@ -3328,8 +3337,7 @@ http3_stream_cleanup_callback (http_ctx_t *stream)
 
   HTTP_DBG (1, "stream [%u]%x req %x", stream->c_thread_index, stream->hc_hc_index,
 	    stream->http_req_index);
-  /* we don't allocate req for unidirectional streams initiated by us
-   * or client is already doing another request on new stream */
+  /* The stream may have no request or have already detached from it. */
   if (stream->http_req_index == SESSION_INVALID_INDEX)
     return;
   req = http_ctx_get_w_thread (stream->http_req_index, stream->c_thread_index);
@@ -3347,7 +3355,6 @@ http3_stream_cleanup_callback (http_ctx_t *stream)
       return;
     }
 
-  stream->http_req_index = SESSION_INVALID_INDEX;
   if ((stream->flags & HTTP_CONN_F_BIDIRECTIONAL_STREAM) &&
       !(stream->flags & HTTP_CONN_F_NO_APP_SESSION))
     /* The app can still inspect the request in its queued notifications. */

@@ -11,8 +11,7 @@
 #include <vnet/session/session.h>
 
 #include <vppinfra/clib.h>
-#include <vppinfra/lock.h>
-#include <vppinfra/bihash_16_8.h>
+#include <vppinfra/llist.h>
 
 #include <vnet/crypto/crypto.h>
 
@@ -259,7 +258,8 @@ typedef struct quic_ctx_
   quic_app_err_code_t app_err_code;
   quic_app_err_code_t app_err_code_rx;
   u64 opaque; /* engine can store something here */
-  /* 8 bytes left to next cache line */
+  /* Head on a connection, list entry on a stream retained after engine destruction. */
+  clib_llist_anchor_t retained_streams;
 } quic_ctx_t;
 
 /* Make sure our custom fields don't overlap with the fields we use in
@@ -372,6 +372,7 @@ quic_ctx_alloc (quic_main_t *qm, clib_thread_index_t thread_index)
 
   clib_memset (ctx, 0, sizeof (quic_ctx_t));
   ctx->c_thread_index = thread_index;
+  ctx->retained_streams.next = ctx->retained_streams.prev = CLIB_LLIST_INVALID_INDEX;
   quic_ctx_timers_init (ctx);
   ctx_index = ctx - qm->wrk_ctx[thread_index].ctx_pool;
   QUIC_DBG (3, "Allocated quic_ctx %u on thread %u", ctx_index, thread_index);
