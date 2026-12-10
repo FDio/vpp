@@ -14,7 +14,7 @@ from vpp_qemu_utils import (
 )
 from vpp_iperf import start_iperf, stop_iperf
 from framework import VppTestCase
-from asfframework import VppTestRunner, tag_run_solo
+from asfframework import VppTestRunner
 from config import config
 from vpp_papi import VppEnum
 import time
@@ -22,7 +22,6 @@ import sys
 import os
 from vm_test_config import test_config
 import subprocess
-import fcntl
 
 #
 # Tests for:
@@ -78,41 +77,6 @@ class TestSelector:
 af_xdp_config = test_config["af_xdp"]
 layer2 = test_config["L2"]
 layer3 = test_config["L3"]
-
-
-@tag_run_solo
-class AfXDPTestLockMixin:
-    @classmethod
-    def setUpClass(cls):
-        cls.af_xdp_lock_file = open("/tmp/vpp_af_xdp_test.lock", "w")
-        attempt = 0
-        while True:
-            try:
-                fcntl.flock(cls.af_xdp_lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except OSError:
-                attempt += 1
-                if attempt > 120:
-                    cls.af_xdp_lock_file.close()
-                    raise Exception("Could not acquire lock for AF_XDP tests")
-                time.sleep(1)
-
-        try:
-            super().setUpClass()
-        except Exception:
-            fcntl.flock(cls.af_xdp_lock_file, fcntl.LOCK_UN)
-            cls.af_xdp_lock_file.close()
-            raise
-
-    @classmethod
-    def tearDownClass(cls):
-        try:
-            super().tearDownClass()
-        finally:
-            if hasattr(cls, "af_xdp_lock_file"):
-                fcntl.flock(cls.af_xdp_lock_file, fcntl.LOCK_UN)
-                cls.af_xdp_lock_file.close()
-                del cls.af_xdp_lock_file
 
 
 def create_test(test_name, test, ip_version, mtu):

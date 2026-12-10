@@ -3,7 +3,6 @@
 import unittest
 from framework import VppTestCase
 from vm_vpp_interfaces import (
-    AfXDPTestLockMixin,
     TestSelector,
     TestVPPInterfacesQemu,
     generate_vpp_interface_tests,
@@ -12,9 +11,7 @@ from asfframework import VppTestRunner
 from vm_test_config import test_config
 
 
-class TestVPPInterfacesQemuAfXDPL2(
-    AfXDPTestLockMixin, TestVPPInterfacesQemu, VppTestCase
-):
+class TestVPPInterfacesQemuAfXDPL2(TestVPPInterfacesQemu, VppTestCase):
     """Test af_xdp interfaces in L2 mode for IPv4/v6."""
 
     # Set test_id(s) to run from vm_test_config
