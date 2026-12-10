@@ -19,13 +19,14 @@ The plugin supports:
 * tracking of the next hops in the FIB, a path whose next hop is unreachable
   is not used
 * ECMP over the equal paths of a network
+* route reflection (RFC 4456)
 * import and export policies, and the default of RFC 8212: no routes are
   exchanged with an eBGP peer without them
 * originating networks and the connected and static routes of the FIB
 * communities (RFC 1997), and the meaning of the well-known ones
 
-Route reflection, confederations, graceful restart, add-path, large and
-extended communities, VPNs and BFD are not supported.
+Confederations, graceful restart, add-path, large and extended
+communities, VPNs and BFD are not supported.
 
 Getting started
 ---------------
@@ -72,6 +73,9 @@ the TCP-AO keys changed. The other parameters are:
 
 ``passive``
    VPP does not connect, it waits for the peer.
+
+``route-reflector-client``
+   The iBGP peer is a client of VPP as a route reflector, see below.
 
 ``shutdown``
    No session with the peer, an established one is closed.
@@ -131,7 +135,8 @@ redistributed. A network wins over a redistributed route of the same prefix.
 The best path of a network is chosen as RFC 4271 describes: the highest
 LOCAL_PREF, a route of VPP itself, the shortest AS path, the lowest origin,
 the lowest MED of the routes from the same neighbor AS, eBGP over iBGP, the
-lowest router ID and the lowest address of the peer.
+lowest router ID, which is the ORIGINATOR_ID of a reflected route, the
+shorter CLUSTER_LIST and the lowest address of the peer.
 
 ``maximum-paths <n>`` of ``set bgp`` installs up to n paths of a network in
 the FIB, ECMP: the best path and the paths which are equal to it up to the
@@ -146,9 +151,30 @@ resolved recursively. A path whose next hop has no route in the FIB is not
 used until it has one again.
 
 The routes of eBGP peers go to iBGP peers with their next hop, the routes
-of iBGP peers only to eBGP peers. VPP is the next hop of the routes it
+of iBGP peers only to eBGP peers, unless VPP reflects them. VPP is the next hop of the routes it
 originates and of all routes to eBGP peers, which get its AS prepended. A route with the NO_ADVERTISE community goes to no peer, one with
 NO_EXPORT to no eBGP peer.
+
+Route reflection
+----------------
+
+VPP is a route reflector of RFC 4456 for its iBGP peers with
+``route-reflector-client``, so they do not need sessions with each other.
+It reflects the routes of a client to all iBGP peers, and those of the other
+iBGP peers to the clients, with their next hop and attributes, and adds
+ORIGINATOR_ID and its cluster ID to CLUSTER_LIST. The cluster ID is the
+router ID, or ``cluster-id <address>`` of ``set bgp``. A route whose
+ORIGINATOR_ID is the router ID of VPP, or whose CLUSTER_LIST has its cluster
+ID, is a loop and is dropped, also when VPP is not a reflector.
+
+.. code-block:: console
+
+   vpp# set bgp asn 65000 router-id 10.0.0.1 cluster-id 10.0.0.100
+   vpp# set bgp neighbor 10.0.0.2 remote-as 65000 route-reflector-client
+   vpp# set bgp neighbor 10.0.0.3 remote-as 65000 route-reflector-client
+
+A change of the cluster ID restarts the sessions of the VRF, a change of
+``route-reflector-client`` the session of the peer.
 
 Policies
 --------

@@ -752,6 +752,7 @@ bgp_peer_start (bgp_peer_t *p)
 
   p->local_as = sc->asn;
   p->local_id = sc->router_id;
+  p->cluster_id = bgp_cluster_id (sc);
   p->state = BGP_STATE_IDLE;
   p->connect_retry_at = 0;
   if (p->cfg.shutdown)
@@ -837,6 +838,8 @@ bgp_peer_config_check (bgp_peer_config_t *cfg)
     return clib_error_return (0, "ttl-security has 1 to 254 hops");
   if ((cfg->afs & (1 << BGP_AF_IP4_UNICAST | 1 << BGP_AF_IP6_UNICAST)) != cfg->afs)
     return clib_error_return (0, "unknown address family");
+  if (cfg->route_reflector_client && cfg->remote_as != bgp_speaker_config (cfg->table_id)->asn)
+    return clib_error_return (0, "a route reflector client is an iBGP peer");
 
   vec_foreach (k, cfg->keys)
     if (k->alg == TRANSPORT_AO_ALG_TCP_MD5 && vec_len (cfg->keys) > 1)
@@ -874,6 +877,7 @@ bgp_peer_config_equal (bgp_peer_config_t *a, bgp_peer_config_t *b, int ignore_ke
 	 a->hold_time == b->hold_time && a->keepalive == b->keepalive &&
 	 a->connect_retry == b->connect_retry && a->ttl_security == b->ttl_security &&
 	 a->afs == b->afs && a->passive == b->passive && a->shutdown == b->shutdown &&
+	 a->route_reflector_client == b->route_reflector_client &&
 	 (ignore_keys ||
 	  (vec_len (a->keys) == vec_len (b->keys) &&
 	   (vec_len (a->keys) == 0 ||
@@ -1060,7 +1064,8 @@ bgp_peers_update_local (void)
     {
       bgp_speaker_config_t *sc = bgp_speaker_config (p->cfg.table_id);
 
-      if (sc->asn == p->local_as && sc->router_id.as_u32 == p->local_id.as_u32)
+      if (sc->asn == p->local_as && sc->router_id.as_u32 == p->local_id.as_u32 &&
+	  bgp_cluster_id (sc).as_u32 == p->cluster_id.as_u32)
 	continue;
 
       bgp_peer_stop (p, BGP_ERR_CEASE_CONFIG_CHANGE);

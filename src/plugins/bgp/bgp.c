@@ -81,6 +81,12 @@ bgp_speaker_config (u32 table_id)
   return v ? &v->cfg : &bgp_main.cfg;
 }
 
+ip4_address_t
+bgp_cluster_id (bgp_speaker_config_t *cfg)
+{
+  return cfg->cluster_id.as_u32 ? cfg->cluster_id : cfg->router_id;
+}
+
 static clib_error_t *
 bgp_check_config (bgp_speaker_config_t *cfg)
 {
@@ -91,12 +97,13 @@ bgp_check_config (bgp_speaker_config_t *cfg)
   return 0;
 }
 
-/* the peers restart with a new ASN or router ID, the other settings change
-   without a restart */
+/* the peers restart with a new ASN, router ID or cluster ID, the other
+   settings change without a restart */
 static void
 bgp_config_changed (bgp_speaker_config_t *old, bgp_speaker_config_t *new)
 {
-  if (old->asn != new->asn || old->router_id.as_u32 != new->router_id.as_u32)
+  if (old->asn != new->asn || old->router_id.as_u32 != new->router_id.as_u32 ||
+      bgp_cluster_id (old).as_u32 != bgp_cluster_id (new).as_u32)
     bgp_peers_update_local ();
   if (old->maximum_paths != new->maximum_paths)
     bgp_rib_queue_all ();

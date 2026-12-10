@@ -18,7 +18,7 @@ typedef struct
   u8 *vrf, *description, *import_policy, *export_policy;
   u32 remote_as, *afs;
   u16 hold_time, keepalive, connect_retry;
-  u8 ttl_security, passive, shutdown;
+  u8 ttl_security, passive, shutdown, route_reflector_client;
   bgp_config_key_t *keys;
 } bgp_config_neighbor_t;
 
@@ -26,7 +26,7 @@ typedef struct
 {
   u8 *name;
   u32 asn, maximum_paths;
-  ip_address_t router_id;
+  ip_address_t router_id, cluster_id;
 } bgp_config_vrf_t;
 
 typedef struct
@@ -45,7 +45,7 @@ typedef struct
 typedef struct
 {
   u32 asn, maximum_paths;
-  ip_address_t router_id;
+  ip_address_t router_id, cluster_id;
   bgp_config_vrf_t *vrfs;
   bgp_config_policy_t *policies;
   bgp_config_neighbor_t *neighbors;
@@ -107,6 +107,9 @@ static clib_config_field_t bgp_config_neighbor_fields[] = CLIB_CONFIG_FIELDS (
 		     .help = "wait for the peer to connect"),
   CLIB_CONFIG_VALUE ("shutdown", bgp_config_neighbor_t, shutdown, clib_config_type_bool,
 		     .help = "no session with the peer"),
+  CLIB_CONFIG_VALUE ("route-reflector-client", bgp_config_neighbor_t, route_reflector_client,
+		     clib_config_type_bool,
+		     .help = "the iBGP peer is a client of the speaker as a route reflector"),
   CLIB_CONFIG_LIST ("address-families", bgp_config_neighbor_t, afs, u32, clib_config_type_enum,
 		    .choices = bgp_config_afs,
 		    .help = "the unicast family of the address of the peer if absent"),
@@ -157,7 +160,9 @@ static clib_config_field_t bgp_config_vrf_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("router-id", bgp_config_vrf_t, router_id, vnet_config_type_ip_address,
 		     .required = 1, .help = "IPv4 address"),
   CLIB_CONFIG_VALUE ("maximum-paths", bgp_config_vrf_t, maximum_paths, clib_config_type_uint,
-		     .min = 1, .max = 64, .def = "1", .help = "paths of a route in the FIB, ECMP"));
+		     .min = 1, .max = 64, .def = "1", .help = "paths of a route in the FIB, ECMP"),
+  CLIB_CONFIG_VALUE ("cluster-id", bgp_config_vrf_t, cluster_id, vnet_config_type_ip_address,
+		     .help = "IPv4 address, of route reflection, the router ID if absent"));
 
 static clib_config_field_t bgp_config_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("asn", bgp_config_t, asn, clib_config_type_uint, .required = 1, .min = 1,
@@ -166,6 +171,8 @@ static clib_config_field_t bgp_config_fields[] = CLIB_CONFIG_FIELDS (
 		     .required = 1, .help = "BGP identifier, an IPv4 address"),
   CLIB_CONFIG_VALUE ("maximum-paths", bgp_config_t, maximum_paths, clib_config_type_uint, .min = 1,
 		     .max = 64, .def = "1", .help = "paths of a route in the FIB, ECMP"),
+  CLIB_CONFIG_VALUE ("cluster-id", bgp_config_t, cluster_id, vnet_config_type_ip_address,
+		     .help = "IPv4 address, of route reflection, the router ID if absent"),
   CLIB_CONFIG_MAP ("vrfs", bgp_config_t, vrfs, bgp_config_vrf_t, name, clib_config_type_string,
 		   bgp_config_vrf_fields,
 		   .help = "VRFs of the router section with their own settings"),
@@ -180,6 +187,18 @@ bgp_config_router_id (ip_address_t *a, ip4_address_t *id)
 {
   if (ip_addr_version (a) != AF_IP4)
     return clib_error_return (0, "the router ID %U is not an IPv4 address", format_ip_address, a);
+  *id = ip_addr_v4 (a);
+  return 0;
+}
+
+/* an absent one is 0 */
+static clib_error_t *
+bgp_config_cluster_id (ip_address_t *a, ip4_address_t *id)
+{
+  if (ip_address_is_zero (a))
+    return 0;
+  if (ip_addr_version (a) != AF_IP4)
+    return clib_error_return (0, "the cluster ID %U is not an IPv4 address", format_ip_address, a);
   *id = ip_addr_v4 (a);
   return 0;
 }
@@ -204,6 +223,7 @@ bgp_config_neighbor_add (bgp_config_neighbor_t *n)
     .ttl_security = n->ttl_security,
     .passive = n->passive,
     .shutdown = n->shutdown,
+    .route_reflector_client = n->route_reflector_client,
     .description = n->description,
     .import_policy = n->import_policy,
     .export_policy = n->export_policy,
@@ -317,6 +337,8 @@ bgp_config_late (vlib_main_t *vm, void *data)
   clib_error_t *err;
 
   err = bgp_config_router_id (&c->router_id, &sc.router_id);
+  if (err == 0)
+    err = bgp_config_cluster_id (&c->cluster_id, &sc.cluster_id);
   if (err)
     return err;
 
@@ -336,6 +358,8 @@ bgp_config_late (vlib_main_t *vm, void *data)
 	.maximum_paths = v->maximum_paths,
       };
       err = bgp_config_router_id (&v->router_id, &sc.router_id);
+      if (err == 0)
+	err = bgp_config_cluster_id (&v->cluster_id, &sc.cluster_id);
       if (err == 0)
 	err = bgp_vrf_set (table_id, &sc);
       if (err)

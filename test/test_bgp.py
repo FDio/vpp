@@ -9,6 +9,7 @@ import unittest
 from asfframework import VppTestRunner
 from config import config
 from framework import VppTestCase
+from vpp_papi_provider import CliFailedCommandError
 from test_pipe import VppPipe
 from vpp_ip_route import VppIpTable, VppIpRoute, VppRoutePath, find_route
 from vpp_yaml_testcase import VppYamlTestCase
@@ -491,6 +492,54 @@ class TestBGP(VppTestCase):
         )
         for n in self.neighbors():
             self.assertEqual(n["state"], "established")
+
+    def test_route_reflection(self):
+        """A reflects the routes of B to C, RFC 4456"""
+        a, b, c = (i.local_ip4 for i in self.lo_interfaces)
+        self.cli(f"set bgp asn {AS_A} router-id {ID_B} vrf 1")
+        self.cli(f"set bgp asn {AS_A} router-id {ID_C} vrf 2")
+        self.cli("set bgp network 192.0.2.0/24 vrf 1")
+
+        def add_peers(b_client, c_client):
+            for addr, vrf, client in ((b, 1, b_client), (c, 2, c_client)):
+                flag = "route-reflector-client" if client else ""
+                self.cli(
+                    f"set bgp neighbor {addr} remote-as {AS_A} local-address {a} {flag}"
+                )
+                self.cli(
+                    f"set bgp neighbor {a} remote-as {AS_A} vrf {vrf} local-address {addr}"
+                )
+            self.wait_established()
+
+        # the route of a client goes to the other clients
+        add_peers(True, True)
+        r = self.wait_for(
+            lambda: self.routes(2).get("192.0.2.0/24"), remark="route of B"
+        )
+        self.assertEqual(r["from"], a)
+        self.assertEqual(r["next_hop"], b)
+        self.assertEqual(r["originator_id"], ID_B)
+        self.assertEqual(r["cluster_list"], ID_A)
+        self.assertEqual(self.fib_next_hops("192.0.2.0/24", 2), [b])
+        self.assertNotIn("originator_id", self.routes(0)["192.0.2.0/24"])
+        # B does not get its own route back
+        self.assertEqual(list(self.routes(1)), ["192.0.2.0/24"])
+        self.assertEqual(self.routes(1)["192.0.2.0/24"]["from"], "local")
+
+        # not between two non-clients
+        add_peers(False, False)
+        self.virtual_sleep(2)
+        self.assertNotIn("192.0.2.0/24", self.routes(2))
+
+        # from a non-client to a client
+        add_peers(False, True)
+        self.wait_for(lambda: self.routes(2).get("192.0.2.0/24"), remark="route of B")
+
+        # a client is an iBGP peer
+        with self.assertRaisesRegex(CliFailedCommandError, "iBGP"):
+            self.vapi.cli(
+                f"set bgp neighbor 192.0.2.99 remote-as {AS_B} route-reflector-client"
+            )
 
     def test_redistribute(self):
         """Routes of the FIB originated by BGP"""
