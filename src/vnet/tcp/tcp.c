@@ -204,6 +204,8 @@ tcp_half_open_connection_free (tcp_connection_t * tc)
 {
   ASSERT (vlib_get_thread_index () == tc->c_thread_index ||
 	  vlib_thread_is_main_w_barrier ());
+  if (!tc->c_is_ip4 && ip6_address_is_link_local_unicast (&tc->c_rmt_ip6))
+    tcp_add_del_adjacency (tc, 0);
   return tcp_connection_free (tc);
 }
 
@@ -894,6 +896,10 @@ tcp_session_open (transport_endpoint_cfg_t * rmt)
   tc->mss = rmt->mss;
   if (rmt->peer.sw_if_index != ENDPOINT_INVALID_INDEX)
     tc->sw_if_index = rmt->peer.sw_if_index;
+  /* the SYN to a link-local peer needs the adjacency, the connection takes
+     its own lock once it is established */
+  if (!tc->c_is_ip4 && ip6_address_is_link_local_unicast (&tc->c_rmt_ip6))
+    tcp_add_del_adjacency (tc, 1);
   tc->next_node_index = rmt->next_node_index;
   tc->next_node_opaque = rmt->next_node_opaque;
 
