@@ -16310,6 +16310,77 @@ tcp_test_rack_timer_edges (clib_thread_index_t thread_index)
   return 0;
 }
 
+/* A RACK lost range that is not sent, for instance for lack of send space, is
+ * selected again from the cached range end. Original data RACK marked lost is
+ * outside the transmit order, and a late sack that splits it must not link
+ * the pieces back. */
+static int
+tcp_test_bt_rack_lost_ranges (clib_thread_index_t thread_index)
+{
+  tcp_connection_t _tc, *tc = &_tc;
+  sack_scoreboard_t *sb = &tc->sack_sb;
+  tcp_rack_state_t *rack;
+  tcp_rxt_range_t range;
+  tcp_ack_ctx_t ac = {};
+  sack_block_t block;
+  u8 have_range;
+  u32 cur_rxt;
+
+  tcp_test_rack_init (tc, thread_index);
+  rack = tcp_rack_get_state (tc);
+  rack->rtt = 0.05;
+  tcp_test_set_time (thread_index, 0.1);
+  tcp_bt_track_tx (tc, 300);
+  tc->snd_nxt = 300;
+  tcp_test_set_time (thread_index, 0.2);
+  TCP_TEST (tcp_rack_mark_losses_on_rto (tc) == 300 && sb->lost_bytes == 300,
+	    "RACK rto marks [0, 300) lost");
+  tc->flags = TCP_CONN_RECOVERY;
+  tc->snd_congestion = tc->snd_nxt;
+  tcp_rack_recovery_init (tc);
+
+  have_range = tcp_bt_next_rack_rxt_range (tc, &range);
+  TCP_TEST (have_range && range.start == 0 && range.end == 300,
+	    "RACK selects the lost range [%u, %u)", range.start, range.end);
+  cur_rxt = tc->bt->cur_rxt;
+  have_range = tcp_bt_next_rack_rxt_range (tc, &range);
+  TCP_TEST (have_range && range.start == 0 && range.end == 300 && tc->bt->cur_rxt == cur_rxt &&
+	      sb->high_rxt == 0,
+	    "RACK selects the unsent lost range again [%u, %u)", range.start, range.end);
+
+  /* One segment is resent, the rest of the range is selected next */
+  tcp_test_set_time (thread_index, 0.3);
+  tcp_test_track_rxt (tc, 0, 100);
+  sb->high_rxt = 100;
+  have_range = tcp_bt_next_rack_rxt_range (tc, &range);
+  TCP_TEST (have_range && range.start == 100 && range.end == 300,
+	    "RACK resumes the lost range after a partial resend [%u, %u)", range.start, range.end);
+  cur_rxt = tc->bt->cur_rxt;
+  have_range = tcp_bt_next_rack_rxt_range (tc, &range);
+  TCP_TEST (have_range && range.start == 100 && range.end == 300 && tc->bt->cur_rxt == cur_rxt &&
+	      sb->high_rxt == 100,
+	    "RACK selects the rest of the range again [%u, %u)", range.start, range.end);
+  TCP_TEST (rack->rxt_in_flight == 100 && tcp_test_bt_tx_order_is_sane (tc),
+	    "RACK transmit order holds only the resent segment");
+
+  /* The original [150, 250) arrives after all */
+  block = (sack_block_t) { 150, 250 };
+  vec_add1 (tc->rcv_opts.sacks, block);
+  tc->rcv_opts.n_sack_blocks = 1;
+  tcp_test_set_time (thread_index, 0.35);
+  tcp_test_rcv_sacks (tc, tc->snd_una, &ac);
+  TCP_TEST (sb->sacked_bytes == 100 && sb->lost_bytes == 200 && tcp_bt_is_sane (tc->bt) &&
+	      tcp_test_bt_tx_order_is_sane (tc),
+	    "late sack splits lost data outside the transmit order (sacked %u, lost %u)",
+	    sb->sacked_bytes, sb->lost_bytes);
+  have_range = tcp_bt_next_rack_rxt_range (tc, &range);
+  TCP_TEST (have_range && range.start == 100 && range.end == 150,
+	    "RACK lost range stops at the late sack [%u, %u)", range.start, range.end);
+
+  tcp_test_rack_cleanup (tc);
+  return 0;
+}
+
 static int
 tcp_test_tlp_probe_output (vlib_main_t *vm, tcp_connection_t *tc, clib_thread_index_t thread_index,
 			   u8 expect_retransmit)
@@ -16501,6 +16572,8 @@ tcp_test_rack (vlib_main_t *vm, unformat_input_t *input)
       tcp_test_tlp_probe_output (vm, tc, thread_index, 1 /* expect_retransmit */))
     return 1;
   if (tcp_test_rack_rto_edges (thread_index) || tcp_test_rack_timer_edges (thread_index))
+    return 1;
+  if (tcp_test_bt_rack_lost_ranges (thread_index))
     return 1;
 
   /* Report each RACK loss after lifetime accounting, preserving the state
