@@ -18,6 +18,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "392a81b6_b2d847e9",
+        "filename": "test/virtual_time.py",
+        "patchSetId": 6
+      },
+      "lineNbr": 21,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-10T16:34:15Z",
+      "side": 1,
+      "message": "Done in PS7: the mixin, its methods and the two new VppTestCase methods are annotated.",
+      "parentUuid": "35fc3213_43a70659",
+      "revId": "51ee313ef2d67536d7e7840a4a195391554aab4e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "93f3b051_927de699",
@@ -31,6 +49,24 @@
       "writtenOn": "2026-12-10T15:21:01Z",
       "side": 1,
       "message": "this takes a while to comprehend. While None is passable, it doesn\u0027t annotate well. It should annotate well. If you change None to tuple(), it\u0027s a tad better and can still be `if not best or ... ` tested.\n\nBut really, this should be two variables - the clock skew (see below) ideally an (annotated!) class member, while this one should be a local variable tracking the minimum delta seen so far.",
+      "revId": "51ee313ef2d67536d7e7840a4a195391554aab4e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "cc44981d_4830829c",
+        "filename": "test/virtual_time.py",
+        "patchSetId": 6
+      },
+      "lineNbr": 28,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-10T16:34:15Z",
+      "side": 1,
+      "message": "Done in PS7: vpp_clock_offset is an annotated class member, and the loop keeps the shortest round trip seen so far in a local variable that starts at math.inf.",
+      "parentUuid": "93f3b051_927de699",
       "revId": "51ee313ef2d67536d7e7840a4a195391554aab4e",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
@@ -58,6 +94,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "821dab7b_d2708736",
+        "filename": "test/virtual_time.py",
+        "patchSetId": 6
+      },
+      "lineNbr": 29,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-10T16:34:15Z",
+      "side": 1,
+      "message": "Done in PS7.",
+      "parentUuid": "513700e4_e831080d",
+      "revId": "51ee313ef2d67536d7e7840a4a195391554aab4e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "7b424e7a_ff192baa",
@@ -81,6 +135,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "e5e88f10_0f484c26",
+        "filename": "test/virtual_time.py",
+        "patchSetId": 6
+      },
+      "lineNbr": 35,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-10T16:34:15Z",
+      "side": 1,
+      "message": "Done in PS7, renamed to vpp_clock_offset.",
+      "parentUuid": "7b424e7a_ff192baa",
+      "revId": "51ee313ef2d67536d7e7840a4a195391554aab4e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "161028aa_01b80e58",
@@ -98,6 +170,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "2c84a8da_79e773b6",
+        "filename": "test/virtual_time.py",
+        "patchSetId": 6
+      },
+      "lineNbr": 50,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-10T16:34:15Z",
+      "side": 1,
+      "message": "Done in PS7: VppTestCase.capture_time() returns time.time() and VirtualTimeMixin overrides it, so capture_clock() is gone. A BFD test session takes test.capture_time.",
+      "parentUuid": "161028aa_01b80e58",
+      "revId": "51ee313ef2d67536d7e7840a4a195391554aab4e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "5936f33b_376a778e",
@@ -111,6 +201,24 @@
       "writtenOn": "2026-12-10T15:21:01Z",
       "side": 1,
       "message": "This again looks like a candidate for a thin wrapper in VppTestCase ala `def ...: return interface.wait_for_packet(timeout\u003dtimeout)` and the second part in the mixin.\n\nNo isinstance required.",
+      "revId": "51ee313ef2d67536d7e7840a4a195391554aab4e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "5fef1c55_2d15317d",
+        "filename": "test/virtual_time.py",
+        "patchSetId": 6
+      },
+      "lineNbr": 58,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-10T16:34:15Z",
+      "side": 1,
+      "message": "Done in PS7: VppTestCase.wait_for_captured_packet() waits in real time, and VirtualTimeMixin overrides it to move VPP time when virtual_time_step is set, falling back to the VppTestCase one otherwise. No isinstance left.",
+      "parentUuid": "5936f33b_376a778e",
       "revId": "51ee313ef2d67536d7e7840a4a195391554aab4e",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
