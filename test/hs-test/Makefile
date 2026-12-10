@@ -54,6 +54,10 @@ ifeq ($(REPEAT),)
 REPEAT=0
 endif
 
+ifeq ($(FLAKE_ATTEMPTS),)
+FLAKE_ATTEMPTS=1
+endif
+
 ifeq ($(CPU0),)
 CPU0=false
 endif
@@ -192,7 +196,7 @@ DOCKER_COMMON_ARGS:=$(DOCKER_TTY) --rm $(DOCKER_CAPABILITIES) $(DOCKER_DEVICES) 
 		--label io.fd.hs-test.run=$(RUN_ID) hs-test/ginkgo:$(RUN_ID) \
 		.$(HS_ROOT)/hs_test.sh --persist=$(PERSIST) --verbose=$(VERBOSE) \
 		--debug=$(DEBUG) --cpus=$(CPUS) --vppsrc=$(VPPSRC) --parallel=$(PARALLEL) \
-		--repeat=$(REPEAT) --cpu0=$(CPU0) --dryrun=$(DRYRUN) --skip=$(SKIP) --no_color=$(NO_COLOR) \
+		--repeat=$(REPEAT) --flake_attempts=$(FLAKE_ATTEMPTS) --cpu0=$(CPU0) --dryrun=$(DRYRUN) --skip=$(SKIP) --no_color=$(NO_COLOR) \
 		--timeout=$(TIMEOUT) --ginkgo_timeout=$(GINKGO_TIMEOUT) --vpp_cpus=$(VPP_CPUS) --hs_root=$(HS_ROOT) \
 		$(LABEL_ARG) --host_ppid=$$PPID --run_id=$(RUN_ID) --image_tag=$(RUN_ID) $(SEED_ARG) \
 		--hyperthread=$(HT) --mw_parallel=$(MW_PARALLEL) $(MW_WORKERS_PER_NUMA_ARG) --pcap=$(PCAP)
@@ -226,6 +230,7 @@ help:
 	@echo " CPUS=[n]                 - CPUs per non-VPP container (default = 1, other values require PARALLEL=1)"
 	@echo " DEBUG=[true|false]       - attach VPP to GDB"
 	@echo " DRYRUN=[true|false]      - set up containers but don't run tests"
+	@echo " FLAKE_ATTEMPTS=[n]       - run a failed test up to n times and list the ones passed on a retry (1 by default)"
 	@echo " GINKGO_TIMEOUT=[Ns/m/h]  - Ginkgo timeout override (3h by default)"
 	@echo " HT=[true|false]          - enable or disable hyperthread allocation (false by default)"
 	@echo " LABEL=[suite labels]     - filter by suite labels, case insensitive (https://onsi.github.io/ginkgo/#spec-labels)"

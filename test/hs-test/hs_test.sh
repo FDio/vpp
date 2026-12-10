@@ -23,6 +23,7 @@ mw_parallel=false
 mw_workers_per_numa=auto
 mw_workers_per_numa_set=0
 repeat=0
+flake_attempts=1
 
 for i in "$@"
 do
@@ -85,6 +86,9 @@ case "${i}" in
         ;;
     --repeat=*)
         repeat="${i#*=}"
+        ;;
+    --flake_attempts=*)
+        flake_attempts="${i#*=}"
         ;;
     --cpu0=*)
         cpu0="${i#*=}"
@@ -180,6 +184,14 @@ fi
 if [ -n "$parallel" ] && [ "$parallel" != "auto" ] && ! [[ "$parallel" =~ ^[1-9][0-9]*$ ]]; then
     echo -e "\e[1;31mPARALLEL must be 'auto' or a positive integer\e[1;0m"
     exit 2
+fi
+
+if ! [[ "$flake_attempts" =~ ^[1-9][0-9]*$ ]]; then
+    echo -e "\e[1;31mFLAKE_ATTEMPTS must be a positive integer\e[1;0m"
+    exit 2
+fi
+if [ "$flake_attempts" -gt 1 ]; then
+    ginkgo_args="$ginkgo_args --flake-attempts=$flake_attempts"
 fi
 
 if [ "$mw_parallel" = "true" ] && [ "$parallel" != "auto" ]; then
@@ -618,6 +630,28 @@ run_repeated_split_ginkgo() {
     done
 }
 
+# List the tests that failed and then passed on a retry, so that a retry
+# never hides a flaky test.
+report_flaky_specs() {
+    [ -f summary/report.json ] || return 0
+    jq -r '.[].SpecReports[] |
+        select(.LeafNodeType == "It" and .State == "passed" and .NumAttempts > 1) |
+        "\(.LeafNodeText) (\(.NumAttempts) attempts)"' summary/report.json > summary/flaky-summary.log
+    if [ ! -s summary/flaky-summary.log ]; then
+        rm -f summary/flaky-summary.log
+        return 0
+    fi
+    chmod 666 summary/flaky-summary.log
+    echo "**************************** FLAKY TESTS ****************************"
+    echo "Passed only after a retry:"
+    sed 's/^/    /' summary/flaky-summary.log
+    if [ -n "${GITHUB_REPO_URL}" ]; then
+        while read -r line; do
+            echo "::warning::HST test passed only after a retry: $line"
+        done < summary/flaky-summary.log
+    fi
+}
+
 exit_status=0
 run_start_seconds=$SECONDS
 generated_reports=()
@@ -656,6 +690,8 @@ if [ "$dryrun_set" = "1" ] || [ "$persist_set" = "1" ]; then
     echo -e "\e[1;33mDRYRUN=true or PERSIST=true, sleeping to keep Ginkgo container alive.\nPress 'Ctrl+C' to exit\e[1;0m"
     sleep infinity
 fi
+
+report_flaky_specs
 
 if [ $exit_status != 0 ]; then
     jq -r '.[] | .SpecReports[] | select((.State == "failed") or (.State == "timedout") or (.State == "panicked") or (.State == "aborted") or (.State == "interrupted")) | select(.Failure != null) |
