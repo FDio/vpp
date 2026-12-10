@@ -35,6 +35,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "6a5348e2_c96ec61a",
+        "filename": "src/vnet/session/transport_types.h",
+        "patchSetId": 3
+      },
+      "lineNbr": 259,
+      "author": {
+        "id": 9
+      },
+      "writtenOn": "2026-12-10T19:05:39Z",
+      "side": 1,
+      "message": "Done, it is the last field now.",
+      "parentUuid": "0f816915_40c2d741",
+      "revId": "4b706e31965294c2a5c3f13c0f62bdf7bc6e1705",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "e129160a_502d9997",
@@ -48,6 +66,24 @@
       "writtenOn": "2026-12-10T18:19:21Z",
       "side": 1,
       "message": "everything under a big predict_false before the tcp_connection_bind?",
+      "revId": "4b706e31965294c2a5c3f13c0f62bdf7bc6e1705",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "00f02a2b_d85efa9c",
+        "filename": "src/vnet/tcp/tcp.c",
+        "patchSetId": 3
+      },
+      "lineNbr": 159,
+      "author": {
+        "id": 9
+      },
+      "writtenOn": "2026-12-10T19:05:39Z",
+      "side": 1,
+      "message": "Done, all of it is under one PREDICT_FALSE (tcp_protect_is_configured (tep)) before the bind.",
+      "parentUuid": "e129160a_502d9997",
       "revId": "4b706e31965294c2a5c3f13c0f62bdf7bc6e1705",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
@@ -69,6 +105,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "e8bb9f99_9e2de756",
+        "filename": "src/vnet/tcp/tcp.c",
+        "patchSetId": 3
+      },
+      "lineNbr": 883,
+      "author": {
+        "id": 9
+      },
+      "writtenOn": "2026-12-10T19:05:39Z",
+      "side": 1,
+      "message": "Done, it is at the bottom now, under the same check. If the keys are invalid, it releases the local endpoint and frees the half-open connection.",
+      "parentUuid": "5a3730c8_387f422f",
+      "revId": "4b706e31965294c2a5c3f13c0f62bdf7bc6e1705",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "1000bea6_a10a2433",
@@ -82,6 +136,24 @@
       "writtenOn": "2026-12-10T18:19:21Z",
       "side": 1,
       "message": "why not do it in tcp_protect_init_from_listener?",
+      "revId": "4b706e31965294c2a5c3f13c0f62bdf7bc6e1705",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "da86add0_fe5e133d",
+        "filename": "src/vnet/tcp/tcp_input.c",
+        "patchSetId": 3
+      },
+      "lineNbr": 2716,
+      "author": {
+        "id": 9
+      },
+      "writtenOn": "2026-12-10T19:05:39Z",
+      "side": 1,
+      "message": "Done, tcp_protect_init_from_listener checks the SYN too and returns the error.",
+      "parentUuid": "1000bea6_a10a2433",
       "revId": "4b706e31965294c2a5c3f13c0f62bdf7bc6e1705",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
@@ -103,6 +175,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "fcf512ef_af47a2db",
+        "filename": "src/vnet/tcp/tcp_input.c",
+        "patchSetId": 3
+      },
+      "lineNbr": 2933,
+      "author": {
+        "id": 9
+      },
+      "writtenOn": "2026-12-10T19:05:39Z",
+      "side": 1,
+      "message": "Done, one check of the error and the flag, which calls tcp_input_dispatch_exception out of line.",
+      "parentUuid": "2277625b_991ef749",
+      "revId": "4b706e31965294c2a5c3f13c0f62bdf7bc6e1705",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "8cfe5948_c2acaf8b",
@@ -120,6 +210,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "069e28dc_bcc29bfd",
+        "filename": "src/vnet/tcp/tcp_output.c",
+        "patchSetId": 3
+      },
+      "lineNbr": 310,
+      "author": {
+        "id": 9
+      },
+      "writtenOn": "2026-12-10T19:05:39Z",
+      "side": 1,
+      "message": "Done, everywhere: the protection is fetched only inside the check of the flag.",
+      "parentUuid": "8cfe5948_c2acaf8b",
+      "revId": "4b706e31965294c2a5c3f13c0f62bdf7bc6e1705",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "5c9b23f7_3278c67a",
@@ -133,6 +241,24 @@
       "writtenOn": "2026-12-10T18:19:21Z",
       "side": 1,
       "message": "predict_false or you think cpu is smart enough? Would also love not to have the cost of md5 here, can we catch both with one if and then disambiguate inside?",
+      "revId": "4b706e31965294c2a5c3f13c0f62bdf7bc6e1705",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "302a14dd_77d9b3a4",
+        "filename": "src/vnet/tcp/tcp_packet.h",
+        "patchSetId": 3
+      },
+      "lineNbr": 410,
+      "author": {
+        "id": 9
+      },
+      "writtenOn": "2026-12-10T19:05:39Z",
+      "side": 1,
+      "message": "Done, one PREDICT_FALSE for both, the kind and the length are picked inside.",
+      "parentUuid": "5c9b23f7_3278c67a",
       "revId": "4b706e31965294c2a5c3f13c0f62bdf7bc6e1705",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
