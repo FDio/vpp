@@ -697,6 +697,7 @@ static const cli_arg_t type_args[] = {
   CLI_OPT_KEYWORD ("list", cli_type_u32_list, .max = 10),
   CLI_OPT_KEYWORD ("obj", test_type_obj),
   CLI_OPT_KEYWORD ("path", cli_type_file),
+  CLI_OPT_KEYWORD ("interval", cli_type_u32, .implied = "1"),
   {},
 };
 
@@ -752,6 +753,18 @@ test_types (void)
   PARSE_FAIL ("size 100", "out of range");
   PARSE_FAIL ("size 2G", "out of range");
   PARSE_FAIL ("size 4Q", "not a size");
+
+  /* a keyword with an implied value, alone, with a value and before another one */
+  PARSE_OK ("interval");
+  TEST_ASSERT (cli_get (&ctx, "interval")->u64 == 1);
+  cli_ctx_free (&ctx);
+  PARSE_OK ("interval 5");
+  TEST_ASSERT (cli_get (&ctx, "interval")->u64 == 5);
+  cli_ctx_free (&ctx);
+  PARSE_OK ("interval state off");
+  TEST_ASSERT (cli_get (&ctx, "interval")->u64 == 1 && cli_index (&ctx, "state") == 0);
+  cli_ctx_free (&ctx);
+  PARSE_FAIL ("interval 5x", "unexpected argument '5x'");
 
   PARSE_OK ("state off");
   TEST_ASSERT (cli_get (&ctx, "state") && cli_index (&ctx, "state") == 0);

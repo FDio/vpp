@@ -147,6 +147,10 @@ struct cli_arg_t
   /* default, as it would be typed. The argument has to be optional, if it is
    * not given the parsed default is its value, see cli_value_t.is_default. */
   const char *def;
+  /* KEYWORD only: the value of the keyword when it is given without one, as it
+   * would be typed. The word after the keyword is its value only if it parses
+   * as one. */
+  const char *implied;
   /* names of the arguments which have to be given with this one, and of those
    * which can not be given with it, separated by ',' */
   const char *requires;

@@ -155,6 +155,13 @@ Modifiers, set with designated fields after the type:
   keyword inside a ``CLI_GROUP`` applies only if the group is given. The help
   shows it as "(default 64)".
 
+``.implied``
+  Value of a keyword which is given without one, written as it would be
+  typed. With ``.implied = "1"``, ``report-interval`` alone is the same as
+  ``report-interval 1``. The word after the keyword is its value only if it
+  parses as one, otherwise it is the next argument. The usage shows the value
+  as optional, ``report-interval [<report-interval>]``.
+
 ``.requires``, ``.excludes``
   Names of other arguments, separated by ``,``. An argument with ``.requires``
   needs all of them, and one with ``.excludes`` can not be given together with

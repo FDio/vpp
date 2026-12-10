@@ -302,7 +302,10 @@ format_arg_usage (u8 *s, va_list *va)
 	s = format (s, "|%s <n>", a->alt_keyword);
       break;
     case CLI_K_KEYWORD:
-      s = format (s, "%s <%s>", a->name, a->name);
+      if (a->implied)
+	s = format (s, "%s [<%s>]", a->name, a->name);
+      else
+	s = format (s, "%s <%s>", a->name, a->name);
       break;
     case CLI_K_FLAG:
       s = format (s, "%s", a->name);
@@ -404,6 +407,8 @@ format_arg_table (u8 *s, const cli_arg_t *a, u32 width, u32 depth)
 	s = format (s, " %s", a->type->help);
       if (a->def)
 	s = format (s, " (default %s)", a->def);
+      if (a->implied)
+	s = format (s, " (%s without a value)", a->implied);
       if (a->requires)
 	s = format (s, " (needs %s)", a->requires);
       if (a->excludes)
@@ -749,6 +754,28 @@ parse_value (cli_parse_t *p, const cli_arg_t *a)
   return P_OK;
 }
 
+/* a keyword given without a value has the value of .implied */
+static int
+parse_implied (cli_parse_t *p, const cli_arg_t *a, u32 kw)
+{
+  cli_value_t v = { .arg = a, .tok = kw, .group = p->group };
+  u8 *word = format (0, "%s", a->implied), *err, *msg;
+
+  err = a->type->parse (a, word, &v);
+  vec_free (word);
+  if (err)
+    {
+      msg = format (0, "the implied value '%s' of '%s' is not valid: %v", a->implied, a->name, err);
+      vec_free (err);
+      set_err (p, kw, msg);
+      return P_ERR;
+    }
+
+  vec_free (p->err);
+  vec_add1 (p->values, v);
+  return P_OK;
+}
+
 static int
 parse_keyword (cli_parse_t *p, const cli_arg_t *a)
 {
@@ -766,6 +793,8 @@ parse_keyword (cli_parse_t *p, const cli_arg_t *a)
 
   n = vec_len (p->values);
   r = parse_value (p, a);
+  if (r == P_NOMATCH && a->implied)
+    return parse_implied (p, a, kw);
   if (r == P_NOMATCH)
     return P_ERR;
   if (r == P_OK)
@@ -1592,6 +1621,8 @@ cli_args_to_json (clib_json_text_t *j, const cli_arg_t *args)
 	clib_json_add_true (j, "hidden");
       if (a->def)
 	clib_json_add_string (j, "default", "%s", a->def);
+      if (a->implied)
+	clib_json_add_string (j, "implied", "%s", a->implied);
       if (a->requires)
 	clib_json_add_string (j, "requires", "%s", a->requires);
       if (a->excludes)
