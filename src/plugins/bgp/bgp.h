@@ -117,6 +117,12 @@ typedef enum
   BGP_PEER_CAP_GRACEFUL_RESTART = 1 << 3,
 } __clib_packed bgp_peer_caps_t;
 
+/* a large community, RFC 8092 */
+typedef struct
+{
+  u32 global, local1, local2;
+} bgp_large_community_t;
+
 /* A set of path attributes, the paths which have the same share it */
 typedef struct
 {
@@ -135,6 +141,9 @@ typedef struct
   u32 aggregator_as;
   ip4_address_t aggregator_addr;
   u32 *communities;
+  /* the type is in the high octet of an extended community */
+  u64 *ext_communities;
+  bgp_large_community_t *large_communities;
   /* of route reflection, RFC 4456, the ORIGINATOR_ID is 0 if there is
      none, the cluster IDs are in network order */
   ip4_address_t originator_id;
@@ -367,12 +376,18 @@ typedef struct
   u8 has_local_pref : 1;
   u8 has_med : 1;
   u32 community;
+  u8 has_ext_community : 1;
+  u8 has_large_community : 1;
+  u64 ext_community;
+  bgp_large_community_t large_community;
   /* 0 if it is not matched */
   u32 as_path_contains;
   u32 local_pref, med;
   /* times the local AS is prepended */
   u8 prepend;
   u32 *add_communities;
+  u64 *add_ext_communities;
+  bgp_large_community_t *add_large_communities;
 } bgp_policy_term_t;
 
 typedef struct
@@ -592,6 +607,12 @@ void bgp_as_path_prepend (u8 **as_path, u32 asn);
 int bgp_attr_has_community (bgp_attr_t *a, u32 community);
 clib_error_t *bgp_community_parse (u8 *s, u32 *community);
 format_function_t format_bgp_community __clib_va_args ("u32");
+int bgp_attr_has_ext_community (bgp_attr_t *a, u64 community);
+clib_error_t *bgp_ext_community_parse (u8 *s, u64 *community);
+format_function_t format_bgp_ext_community __clib_va_args ("u64");
+int bgp_attr_has_large_community (bgp_attr_t *a, bgp_large_community_t *community);
+clib_error_t *bgp_large_community_parse (u8 *s, bgp_large_community_t *community);
+format_function_t format_bgp_large_community __clib_va_args ("bgp_large_community_t *");
 format_function_t format_bgp_as_path __clib_va_args ("u8 *");
 format_function_t format_bgp_origin __clib_va_args ("int");
 format_function_t format_bgp_prefix __clib_va_args ("bgp_prefix_t *");
@@ -636,6 +657,7 @@ bgp_nh_is_reachable (u32 nh_index)
 }
 
 /* policy.c */
+void bgp_policy_term_free (bgp_policy_term_t *t);
 clib_error_t *bgp_policy_term_set (u8 *name, bgp_policy_term_t *t);
 clib_error_t *bgp_policy_del (u8 *name, u32 seq);
 void bgp_policies_del_all (void);

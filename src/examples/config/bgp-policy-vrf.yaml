@@ -1,0 +1,151 @@
+# The policies of BGP and a VRF with a speaker of its own, started with
+# 'vpp -c bgp-policy-vrf.yaml'. VPP in AS 65000 has an upstream peer of AS
+# 65001, and in the VRF customer, where VPP is in AS 65010, a customer of AS
+# 65100:
+#
+#   peer -- tap0 -- VPP -- tap1 -- cust
+#   172.16.0.2    172.16.0.1  10.1.0.1   10.1.0.2
+#                          (VRF customer)
+#
+# The peers run BIRD, any other BGP speaker works the same way. Create the
+# namespaces first:
+#
+#   ip netns add peer
+#   ip netns add cust
+#
+# After VPP has started, start BIRD in the peer namespace with this
+# peer.conf, the peer sends networks with the attributes the policy of VPP
+# looks at:
+#
+#   router id 10.0.0.2;
+#   protocol device { }
+#   protocol kernel { ipv4 { export all; }; }
+#   protocol static {
+#     ipv4;
+#     route 10.20.0.0/24 blackhole; route 10.21.0.0/24 blackhole;
+#     route 10.22.0.0/24 blackhole; route 10.23.0.0/24 blackhole;
+#     route 10.24.0.0/24 blackhole; route 10.25.0.0/25 blackhole;
+#   }
+#   filter to_vpp {
+#     if net = 10.20.0.0/24 then bgp_community.add((65001,666));
+#     if net = 10.21.0.0/24 then bgp_large_community.add((65001,1,1));
+#     if net = 10.22.0.0/24 then bgp_ext_community.add((rt,65001,7));
+#     if net = 10.23.0.0/24 then bgp_path.prepend(64999);
+#     accept;
+#   }
+#   protocol bgp vpp {
+#     local 172.16.0.2 as 65001;
+#     neighbor 172.16.0.1 as 65000;
+#     ipv4 { import all; export filter to_vpp; };
+#   }
+#
+#   ip netns exec peer bird -c peer.conf -s /run/bird-peer.ctl
+#
+# and in the cust namespace with this cust.conf:
+#
+#   router id 10.0.0.3;
+#   protocol device { }
+#   protocol kernel { ipv4 { export all; }; }
+#   protocol static {
+#     ipv4; route 10.100.0.0/24 blackhole; route 10.200.0.0/24 blackhole;
+#   }
+#   protocol bgp vpp {
+#     local 10.1.0.2 as 65100;
+#     neighbor 10.1.0.1 as 65010;
+#     ipv4 { import all; export where source = RTS_STATIC; };
+#   }
+#
+#   ip netns exec cust bird -c cust.conf -s /run/bird-cust.ctl
+#
+# The terms of from-peer are tried in their order. 'show bgp routes' has
+# 10.21.0.0/24 with LOCAL_PREF 200 for its large community, 10.22.0.0/24
+# with MED 50 for its route target, and 10.24.0.0/24, which the last term
+# accepts. 10.20.0.0/24 with the community 65001:666, 10.23.0.0/24 with AS
+# 64999 in its AS path and 10.25.0.0/25, longer than /24, are rejected.
+#
+# to-peer advertises the network 10.10.0.0/24 which VPP originates, with the
+# AS of VPP twice more in the AS path, a MED and communities of the three kinds, the routes
+# of the VRF and everything else are not advertised to the peer.
+#
+# The VRF customer has the table 10, its routes are not in the table of VRF
+# 0. VPP originates the network of tap1 there, as a redistributed connected
+# route with MED 5, and accepts only the networks of 10.100.0.0/16 from the
+# customer, 'show bgp routes' shows 10.200.0.0/24 of VRF 10 rejected.
+# 'show bgp' shows the ASN and router ID of the VRF.
+
+interfaces:
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        namespace: peer
+        ip4: 172.16.0.2/24
+    state: up
+    ip4:
+      address: 172.16.0.1/24
+
+  tap1:
+    type: tap
+    tap:
+      host:
+        name: vpp1
+        namespace: cust
+        ip4: 10.1.0.2/24
+    vrf: customer
+    state: up
+    ip4:
+      address: 10.1.0.1/24
+
+router:
+  vrfs:
+    customer:
+      table-id: 10
+      ip4:
+        bgp:
+          redistribute:
+            connected: { med: 5 }
+  ip4:
+    bgp:
+      networks: [10.10.0.0/24]
+  bgp:
+    asn: 65000
+    router-id: 10.0.0.1
+    vrfs:
+      customer: { asn: 65010, router-id: 10.0.0.10 }
+    policies:
+      from-peer:
+        terms:
+          - { community: "65001:666", action: reject }
+          - { as-path-contains: 64999, action: reject }
+          - { prefixes: [10.0.0.0/8], ge: 25, le: 32, action: reject }
+          - { large-community: "65001:1:1", local-pref: 200 }
+          - { ext-community: "rt:65001:7", med: 50 }
+          - {}
+      to-peer:
+        terms:
+          - prefixes: [10.10.0.0/16]
+            le: 24
+            prepend: 2
+            med: 10
+            add-communities: ["65000:100"]
+            add-ext-communities: ["rt:65000:1"]
+            add-large-communities: ["65000:1:1"]
+      from-customer:
+        terms:
+          - { prefixes: [10.100.0.0/16], le: 24 }
+      to-customer:
+        terms:
+          - {}
+    neighbors:
+      - address: 172.16.0.2
+        remote-as: 65001
+        description: upstream
+        import-policy: from-peer
+        export-policy: to-peer
+      - address: 10.1.0.2
+        vrf: customer
+        remote-as: 65100
+        description: customer
+        import-policy: from-customer
+        export-policy: to-customer

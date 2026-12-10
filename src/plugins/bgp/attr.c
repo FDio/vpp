@@ -12,6 +12,8 @@ bgp_attr_free (bgp_attr_t *a)
 {
   vec_free (a->as_path);
   vec_free (a->communities);
+  vec_free (a->ext_communities);
+  vec_free (a->large_communities);
   vec_free (a->cluster_list);
   vec_free (a->unknown);
   vec_free (a->key);
@@ -21,7 +23,8 @@ static void
 bgp_attr_key (bgp_attr_t *a)
 {
   u32 n_as_path = vec_len (a->as_path), n_communities = vec_len (a->communities);
-  u32 n_cluster_list = vec_len (a->cluster_list);
+  u32 n_cluster_list = vec_len (a->cluster_list), n_ext = vec_len (a->ext_communities);
+  u32 n_large = vec_len (a->large_communities);
   u8 flags = a->has_med | a->has_local_pref << 1 | a->atomic_aggregate << 2, *k = 0;
 
   vec_add1 (k, a->origin);
@@ -36,6 +39,10 @@ bgp_attr_key (bgp_attr_t *a)
   vec_append (k, a->as_path);
   vec_add (k, (u8 *) &n_communities, sizeof (n_communities));
   vec_add (k, (u8 *) a->communities, n_communities * sizeof (a->communities[0]));
+  vec_add (k, (u8 *) &n_ext, sizeof (n_ext));
+  vec_add (k, (u8 *) a->ext_communities, n_ext * sizeof (a->ext_communities[0]));
+  vec_add (k, (u8 *) &n_large, sizeof (n_large));
+  vec_add (k, (u8 *) a->large_communities, n_large * sizeof (a->large_communities[0]));
   vec_add (k, (u8 *) &a->originator_id, sizeof (a->originator_id));
   vec_add (k, (u8 *) &n_cluster_list, sizeof (n_cluster_list));
   vec_add (k, (u8 *) a->cluster_list, n_cluster_list * sizeof (a->cluster_list[0]));
@@ -258,4 +265,127 @@ format_bgp_community (u8 *s, va_list *args)
       return format (s, "%s", bgp_well_known_communities[i].name);
 
   return format (s, "%u:%u", community >> 16, community & 0xffff);
+}
+
+int
+bgp_attr_has_ext_community (bgp_attr_t *a, u64 community)
+{
+  u64 *c;
+
+  vec_foreach (c, a->ext_communities)
+    if (*c == community)
+      return 1;
+  return 0;
+}
+
+/* rt:<asn>:<n>, rt:<ipv4>:<n>, soo: for the route origin, or 0x and the 8
+   octets as hex digits */
+clib_error_t *
+bgp_ext_community_parse (u8 *s, u64 *community)
+{
+  unformat_input_t in;
+  ip4_address_t ip;
+  u32 asn, n;
+  u64 subtype;
+  int ok = 0;
+
+  unformat_init_string (&in, (char *) s, vec_len (s));
+  if (unformat (&in, "0x%lx", community))
+    {
+      ok = unformat_check_input (&in) == UNFORMAT_END_OF_INPUT;
+      goto done;
+    }
+  if (unformat (&in, "rt:"))
+    subtype = BGP_EXT_COMMUNITY_ROUTE_TARGET;
+  else if (unformat (&in, "soo:"))
+    subtype = BGP_EXT_COMMUNITY_ROUTE_ORIGIN;
+  else
+    goto done;
+
+  if (unformat (&in, "%U:%u", unformat_ip4_address, &ip, &n))
+    {
+      ok = n <= 0xffff;
+      *community = (u64) BGP_EXT_COMMUNITY_IP4 << 56 | subtype << 48 |
+		   (u64) clib_net_to_host_u32 (ip.as_u32) << 16 | n;
+    }
+  else if (unformat (&in, "%u:%u", &asn, &n))
+    {
+      ok = asn <= 0xffff || n <= 0xffff;
+      if (asn <= 0xffff)
+	*community = (u64) BGP_EXT_COMMUNITY_AS2 << 56 | subtype << 48 | (u64) asn << 32 | n;
+      else
+	*community = (u64) BGP_EXT_COMMUNITY_AS4 << 56 | subtype << 48 | (u64) asn << 16 | n;
+    }
+  ok = ok && unformat_check_input (&in) == UNFORMAT_END_OF_INPUT;
+
+done:
+  unformat_free (&in);
+  if (!ok)
+    return clib_error_return (0,
+			      "extended community %v is not rt:<asn>:<n>, rt:<ipv4>:<n>, "
+			      "soo: with them, or 0x<hex>",
+			      s);
+  return 0;
+}
+
+u8 *
+format_bgp_ext_community (u8 *s, va_list *args)
+{
+  u64 c = va_arg (*args, u64);
+  u8 type = c >> 56, subtype = c >> 48;
+  char *name = 0;
+  ip4_address_t ip;
+
+  if (subtype == BGP_EXT_COMMUNITY_ROUTE_TARGET)
+    name = "rt";
+  else if (subtype == BGP_EXT_COMMUNITY_ROUTE_ORIGIN)
+    name = "soo";
+
+  if (name && type == BGP_EXT_COMMUNITY_AS2)
+    return format (s, "%s:%u:%u", name, (u32) (c >> 32) & 0xffff, (u32) c);
+  if (name && type == BGP_EXT_COMMUNITY_AS4)
+    return format (s, "%s:%u:%u", name, (u32) (c >> 16), (u32) c & 0xffff);
+  if (name && type == BGP_EXT_COMMUNITY_IP4)
+    {
+      ip.as_u32 = clib_host_to_net_u32 (c >> 16);
+      return format (s, "%s:%U:%u", name, format_ip4_address, &ip, (u32) c & 0xffff);
+    }
+  return format (s, "0x%016lx", c);
+}
+
+int
+bgp_attr_has_large_community (bgp_attr_t *a, bgp_large_community_t *community)
+{
+  bgp_large_community_t *c;
+
+  vec_foreach (c, a->large_communities)
+    if (c->global == community->global && c->local1 == community->local1 &&
+	c->local2 == community->local2)
+      return 1;
+  return 0;
+}
+
+/* <asn>:<n>:<n> */
+clib_error_t *
+bgp_large_community_parse (u8 *s, bgp_large_community_t *community)
+{
+  unformat_input_t in;
+  int ok;
+
+  unformat_init_string (&in, (char *) s, vec_len (s));
+  ok = unformat (&in, "%u:%u:%u", &community->global, &community->local1, &community->local2) &&
+       unformat_check_input (&in) == UNFORMAT_END_OF_INPUT;
+  unformat_free (&in);
+
+  if (!ok)
+    return clib_error_return (0, "large community %v is not <asn>:<n>:<n>", s);
+  return 0;
+}
+
+u8 *
+format_bgp_large_community (u8 *s, va_list *args)
+{
+  bgp_large_community_t *c = va_arg (*args, bgp_large_community_t *);
+
+  return format (s, "%u:%u:%u", c->global, c->local1, c->local2);
 }

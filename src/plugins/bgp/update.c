@@ -33,6 +33,8 @@ static const u8 bgp_attr_flags[256] = {
   [BGP_ATTR_ATOMIC_AGGREGATE] = BGP_ATTR_F_TRANSITIVE,
   [BGP_ATTR_AGGREGATOR] = BGP_ATTR_F_OPTIONAL | BGP_ATTR_F_TRANSITIVE,
   [BGP_ATTR_COMMUNITIES] = BGP_ATTR_F_OPTIONAL | BGP_ATTR_F_TRANSITIVE,
+  [BGP_ATTR_EXTENDED_COMMUNITIES] = BGP_ATTR_F_OPTIONAL | BGP_ATTR_F_TRANSITIVE,
+  [BGP_ATTR_LARGE_COMMUNITY] = BGP_ATTR_F_OPTIONAL | BGP_ATTR_F_TRANSITIVE,
   [BGP_ATTR_ORIGINATOR_ID] = BGP_ATTR_F_OPTIONAL,
   [BGP_ATTR_CLUSTER_LIST] = BGP_ATTR_F_OPTIONAL,
   [BGP_ATTR_MP_REACH_NLRI] = BGP_ATTR_F_OPTIONAL,
@@ -226,6 +228,33 @@ bgp_attrs_parse (bgp_conn_t *c, u8 *p, u32 len, bgp_update_parse_t *u)
 	  else
 	    for (int i = 0; i < alen / 4; i++)
 	      vec_add1 (u->a.communities, clib_net_to_host_u32 (((u32u *) v)[i]));
+	  break;
+
+	case BGP_ATTR_EXTENDED_COMMUNITIES:
+	  if (alen % 8)
+	    u->withdraw = 1;
+	  else
+	    for (int i = 0; i < alen / 8; i++)
+	      vec_add1 (u->a.ext_communities, clib_net_to_host_u64 (((u64u *) v)[i]));
+	  break;
+
+	/* the duplicates are removed, RFC 8092 section 5 */
+	case BGP_ATTR_LARGE_COMMUNITY:
+	  if (alen % 12)
+	    u->withdraw = 1;
+	  else
+	    for (int i = 0; i < alen / 12; i++)
+	      {
+		u32u *x = (u32u *) (v + 12 * i);
+		bgp_large_community_t c = {
+		  .global = clib_net_to_host_u32 (x[0]),
+		  .local1 = clib_net_to_host_u32 (x[1]),
+		  .local2 = clib_net_to_host_u32 (x[2]),
+		};
+
+		if (!bgp_attr_has_large_community (&u->a, &c))
+		  vec_add1 (u->a.large_communities, c);
+	      }
 	  break;
 
 	case BGP_ATTR_ORIGINATOR_ID:
@@ -474,6 +503,8 @@ bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len)
 
 	      a.as_path = vec_dup (u.a.as_path);
 	      a.communities = vec_dup (u.a.communities);
+	      a.ext_communities = vec_dup (u.a.ext_communities);
+	      a.large_communities = vec_dup (u.a.large_communities);
 	      a.cluster_list = vec_dup (u.a.cluster_list);
 	      a.unknown = vec_dup (u.a.unknown);
 	      if (pfx - reach < n_v4_reach)
@@ -656,6 +687,36 @@ bgp_attrs_encode (bgp_conn_t *c, bgp_attr_t *a, bgp_af_t af, u8 **buf)
 	vec_add1 (comm, clib_host_to_net_u32 (*ci));
       bgp_attr_put (buf, BGP_ATTR_F_OPTIONAL | BGP_ATTR_F_TRANSITIVE, BGP_ATTR_COMMUNITIES, comm,
 		    vec_len (comm) * 4);
+      vec_free (comm);
+    }
+
+  if (vec_len (a->ext_communities))
+    {
+      u64 *comm = 0, *ci;
+
+      vec_foreach (ci, a->ext_communities)
+	vec_add1 (comm, clib_host_to_net_u64 (*ci));
+      bgp_attr_put (buf, BGP_ATTR_F_OPTIONAL | BGP_ATTR_F_TRANSITIVE, BGP_ATTR_EXTENDED_COMMUNITIES,
+		    comm, vec_len (comm) * 8);
+      vec_free (comm);
+    }
+
+  if (vec_len (a->large_communities))
+    {
+      bgp_large_community_t *comm = 0, *ci;
+
+      vec_foreach (ci, a->large_communities)
+	{
+	  bgp_large_community_t c = {
+	    .global = clib_host_to_net_u32 (ci->global),
+	    .local1 = clib_host_to_net_u32 (ci->local1),
+	    .local2 = clib_host_to_net_u32 (ci->local2),
+	  };
+
+	  vec_add1 (comm, c);
+	}
+      bgp_attr_put (buf, BGP_ATTR_F_OPTIONAL | BGP_ATTR_F_TRANSITIVE, BGP_ATTR_LARGE_COMMUNITY,
+		    comm, vec_len (comm) * sizeof (comm[0]));
       vec_free (comm);
     }
 

@@ -21,11 +21,13 @@ bgp_policy_find (u8 *name)
   return p ? pool_elt_at_index (bm->policies, p[0]) : 0;
 }
 
-static void
+void
 bgp_policy_term_free (bgp_policy_term_t *t)
 {
   vec_free (t->prefixes);
   vec_free (t->add_communities);
+  vec_free (t->add_ext_communities);
+  vec_free (t->add_large_communities);
 }
 
 /* the routes of the peers which use the policy are evaluated again */
@@ -208,6 +210,10 @@ bgp_policy_term_match (bgp_policy_term_t *t, bgp_prefix_t *pfx, bgp_attr_t *a)
 
   if (t->has_community && !bgp_attr_has_community (a, t->community))
     return 0;
+  if (t->has_ext_community && !bgp_attr_has_ext_community (a, t->ext_community))
+    return 0;
+  if (t->has_large_community && !bgp_attr_has_large_community (a, &t->large_community))
+    return 0;
   if (t->as_path_contains && !bgp_as_path_contains (a->as_path, t->as_path_contains))
     return 0;
   return 1;
@@ -233,12 +239,15 @@ bgp_policy_eval (u8 *name, bgp_prefix_t *pfx, bgp_attr_t *a)
 int
 bgp_policy_term_modifies (bgp_policy_term_t *t)
 {
-  return t->has_local_pref || t->has_med || t->prepend || vec_len (t->add_communities);
+  return t->has_local_pref || t->has_med || t->prepend || vec_len (t->add_communities) ||
+	 vec_len (t->add_ext_communities) || vec_len (t->add_large_communities);
 }
 
 void
 bgp_policy_term_apply (bgp_policy_term_t *t, bgp_attr_t *a, u32 local_as)
 {
+  bgp_large_community_t *lc;
+  u64 *ec;
   u32 *c;
 
   if (t->has_local_pref)
@@ -259,4 +268,12 @@ bgp_policy_term_apply (bgp_policy_term_t *t, bgp_attr_t *a, u32 local_as)
   vec_foreach (c, t->add_communities)
     if (!bgp_attr_has_community (a, *c))
       vec_add1 (a->communities, *c);
+
+  vec_foreach (ec, t->add_ext_communities)
+    if (!bgp_attr_has_ext_community (a, *ec))
+      vec_add1 (a->ext_communities, *ec);
+
+  vec_foreach (lc, t->add_large_communities)
+    if (!bgp_attr_has_large_community (a, lc))
+      vec_add1 (a->large_communities, *lc);
 }

@@ -82,6 +82,16 @@ typedef enum
 /* the largest restart time of the capability, 12 bits */
 #define BGP_GR_MAX_RESTART_TIME 4095
 
+/* the high octet of the type of an extended community, RFC 4360 section
+   2: the types of RFC 4360 and RFC 5668, and the bit of the ones which do
+   not leave the AS */
+#define BGP_EXT_COMMUNITY_AS2		 0x00
+#define BGP_EXT_COMMUNITY_IP4		 0x01
+#define BGP_EXT_COMMUNITY_AS4		 0x02
+#define BGP_EXT_COMMUNITY_NON_TRANSITIVE 0x40
+#define BGP_EXT_COMMUNITY_ROUTE_TARGET	 0x02
+#define BGP_EXT_COMMUNITY_ROUTE_ORIGIN	 0x03
+
 #define BGP_AFI_IP4	 1
 #define BGP_AFI_IP6	 2
 #define BGP_SAFI_UNICAST 1
@@ -136,8 +146,8 @@ typedef enum
 #undef _
 } bgp_error_t;
 
-/* the path attributes of UPDATE, RFC 4271, RFC 1997, RFC 4456, RFC 4760
-   and RFC 6793 */
+/* the path attributes of UPDATE, RFC 4271, RFC 1997, RFC 4360, RFC 4456,
+   RFC 4760, RFC 6793 and RFC 8092 */
 #define foreach_bgp_attr                                                                           \
   _ (1, ORIGIN, "origin")                                                                          \
   _ (2, AS_PATH, "as-path")                                                                        \
@@ -151,8 +161,10 @@ typedef enum
   _ (10, CLUSTER_LIST, "cluster-list")                                                             \
   _ (14, MP_REACH_NLRI, "mp-reach-nlri")                                                           \
   _ (15, MP_UNREACH_NLRI, "mp-unreach-nlri")                                                       \
+  _ (16, EXTENDED_COMMUNITIES, "extended-communities")                                             \
   _ (17, AS4_PATH, "as4-path")                                                                     \
-  _ (18, AS4_AGGREGATOR, "as4-aggregator")
+  _ (18, AS4_AGGREGATOR, "as4-aggregator")                                                         \
+  _ (32, LARGE_COMMUNITY, "large-community")
 
 typedef enum
 {

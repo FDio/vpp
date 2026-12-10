@@ -123,6 +123,8 @@ bgp_import (bgp_peer_t *p, bgp_prefix_t *pfx, u32 attr_in, u8 *rejected)
   a.key = 0;
   a.as_path = vec_dup (in->as_path);
   a.communities = vec_dup (in->communities);
+  a.ext_communities = vec_dup (in->ext_communities);
+  a.large_communities = vec_dup (in->large_communities);
   a.cluster_list = vec_dup (in->cluster_list);
   a.unknown = vec_dup (in->unknown);
   bgp_policy_term_apply (t, &a, p->local_as);
@@ -462,6 +464,7 @@ bgp_export (bgp_conn_t *c, bgp_dest_t *d)
   u8 is_ip4 = d->pfx.af == BGP_AF_IP4_UNICAST;
   bgp_attr_t *a, out = {};
   bgp_path_t *path;
+  u64 *ec;
 
   if (d->best == ~0)
     return ~0;
@@ -499,6 +502,12 @@ bgp_export (bgp_conn_t *c, bgp_dest_t *d)
   out.aggregator_addr = a->aggregator_addr;
   out.as_path = vec_dup (a->as_path);
   out.communities = vec_dup (a->communities);
+  out.large_communities = vec_dup (a->large_communities);
+  /* the non-transitive extended communities stay in the AS, RFC 4360
+     section 6 */
+  vec_foreach (ec, a->ext_communities)
+    if (bgp_peer_is_ibgp (to) || (*ec >> 56 & BGP_EXT_COMMUNITY_NON_TRANSITIVE) == 0)
+      vec_add1 (out.ext_communities, *ec);
   out.unknown = vec_dup (a->unknown);
 
   if (bgp_peer_is_ibgp (to))
