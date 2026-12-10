@@ -351,6 +351,60 @@ CLIB_CLI_TYPE (cli_type_size) = {
 };
 
 static u8 *
+parse_base10 (const cli_arg_t *a, u8 *tok, cli_value_t *v)
+{
+  u8 *z = format (0, "%v%c", tok, 0);
+  u8 *err = 0;
+  char *end;
+  u64 val, mul = 1;
+
+  errno = 0;
+  val = strtoull ((char *) z, &end, 10);
+  if (vec_len (tok) == 0 || !cli_is_digit (tok[0]) || errno)
+    err = format (0, "'%v' is not a number like 100, 10K, 12M or 2G", tok);
+  else
+    {
+      switch (end[0] ? cli_to_lower (end[0]) : 0)
+	{
+	case 0:
+	  break;
+	case 'k':
+	  mul = 1000ULL;
+	  end++;
+	  break;
+	case 'm':
+	  mul = 1000ULL * 1000;
+	  end++;
+	  break;
+	case 'g':
+	  mul = 1000ULL * 1000 * 1000;
+	  end++;
+	  break;
+	case 't':
+	  mul = 1000ULL * 1000 * 1000 * 1000;
+	  end++;
+	  break;
+	}
+
+      if (*end || val > (u64) ~0 / mul)
+	err = format (0, "'%v' is not a number like 100, 10K, 12M or 2G", tok);
+      else if (val * mul < a->min || (a->max && val * mul > a->max))
+	err =
+	  format (0, "'%v' is out of range (%llu - %llu)", tok, a->min, a->max ? a->max : (u64) ~0);
+      else
+	v->u64 = val * mul;
+    }
+  vec_free (z);
+  return err;
+}
+
+CLIB_CLI_TYPE (cli_type_base10) = {
+  .name = "base10",
+  .help = "number, with an optional unit: K, M, G, T (powers of 1000)",
+  .parse = parse_base10,
+};
+
+static u8 *
 parse_bool (const cli_arg_t *a, u8 *tok, cli_value_t *v)
 {
   static const struct
