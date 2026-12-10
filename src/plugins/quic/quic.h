@@ -60,12 +60,6 @@ typedef tw_timer_wheel_quic_twslov_t quic_timer_wheel_t;
 #define QUIC_INT_MAX  0x3FFFFFFFFFFFFFFF
 #define QUIC_DEFAULT_FIFO_SIZE (512 << 10)
 
-#define QUIC_MAX_COALESCED_PACKET 4
-
-#define QUIC_DECRYPT_PACKET_OK 0
-#define QUIC_DECRYPT_PACKET_NOTOFFLOADED 1
-#define QUIC_DECRYPT_PACKET_ERROR 2
-
 #define DEFAULT_MAX_PACKETS_PER_KEY	     16777216
 #define QUIC_CTX_POOL_PER_THREAD_SIZE	     256
 #define QUIC_CRYPTO_CTX_POOL_PER_THREAD_SIZE 256
@@ -120,7 +114,6 @@ quic_engine_type_str (quic_engine_type_t engine_type)
       return ("unknown");
     }
 }
-extern vlib_node_registration_t quic_input_node;
 
 typedef i64 quic_stream_id_t;
 #define QUIC_INVALID_STREAM_ID INT64_MAX
@@ -134,13 +127,68 @@ typedef struct transport_endpt_cfg_quic_
   u32 max_streams_uni;
 } transport_endpt_cfg_quic_t;
 
+#define foreach_quic_stat(GROUP, STAT)                                                             \
+  GROUP ("Setup failures")                                                                         \
+  STAT (UDP_CONNECT_FAILED, "UDP connect failures")                                                \
+  STAT (UDP_LISTEN_FAILED, "UDP listen failures")                                                  \
+  STAT (CRYPTO_SETUP_FAILED, "Crypto setup failures")                                              \
+  STAT (ACCEPT_TIMEOUT, "Accept timeouts before QUIC Initial")                                     \
+  STAT (CLIENT_HANDSHAKE_TIMEOUT, "Client handshake timeouts")                                     \
+  STAT (CLIENT_HANDSHAKE_ALPN, "Client handshake ALPN failures")                                   \
+  STAT (CLIENT_HANDSHAKE_CERT, "Client handshake certificate failures")                            \
+  STAT (CLIENT_HANDSHAKE_OTHER, "Client handshake other failures")                                 \
+  STAT (SERVER_HANDSHAKE_TIMEOUT, "Server handshake timeouts")                                     \
+  STAT (SERVER_HANDSHAKE_ALPN, "Server handshake ALPN failures")                                   \
+  STAT (SERVER_HANDSHAKE_CERT, "Server handshake certificate failures")                            \
+  STAT (SERVER_HANDSHAKE_OTHER, "Server handshake other failures")                                 \
+  GROUP ("Receive rejects")                                                                        \
+  STAT (RX_DGRAM_TOO_LARGE, "Oversized RX UDP datagrams")                                          \
+  STAT (RX_DGRAM_EMPTY, "Zero-length RX UDP datagrams")                                            \
+  STAT (RX_DECODE_FAILED, "QUIC packet decode failures")                                           \
+  STAT (RX_UNSUPPORTED_VERSION, "Unsupported QUIC version packets")                                \
+  STAT (RX_DECRYPT_FAILED, "QUIC packet decryption failures")                                      \
+  STAT (RX_INITIAL_REJECTED, "Other QUIC Initial rejects")                                         \
+  GROUP ("Local failures")                                                                         \
+  STAT (CONNECTION_FIFO_ALLOC_FAILED, "Connection FIFO setup failures")                            \
+  STAT (STREAM_FIFO_ALLOC_FAILED, "Peer stream FIFO setup failures")                               \
+  STAT (STREAM_RX_ENQUEUE_FAILED, "Stream RX FIFO enqueue failures")                               \
+  STAT (UDP_TX_FIFO_ALLOC_FAILED, "UDP TX FIFO provisioning failures")                             \
+  STAT (TX_EVENT_FAILED, "TX event enqueue failures")                                              \
+  STAT (ENGINE_NO_MEMORY, "QUIC engine memory failures")                                           \
+  STAT (ENGINE_STATE_EXHAUSTED, "QUIC engine state exhaustion")                                    \
+  STAT (ENGINE_SEND_FAILED, "Other QUIC engine send failures")                                     \
+  GROUP ("Traffic and backpressure")                                                               \
+  STAT (RX_DGRAMS, "RX UDP datagrams")                                                             \
+  STAT (RX_BYTES, "RX UDP payload bytes")                                                          \
+  STAT (RX_PACKETS, "RX decoded QUIC packets")                                                     \
+  STAT (TX_DGRAMS, "TX UDP datagrams enqueued")                                                    \
+  STAT (TX_BYTES, "TX UDP payload bytes enqueued")                                                 \
+  STAT (UDP_TX_BACKPRESSURE, "UDP TX FIFO backpressure")                                           \
+  GROUP ("Path and peer events")                                                                   \
+  STAT (PACKETS_SENT, "QUIC packets sent")                                                         \
+  STAT (PACKETS_ACKED, "QUIC packets acknowledged")                                                \
+  STAT (PACKETS_LOST, "QUIC packets marked lost")                                                  \
+  STAT (PACKETS_LATE_ACKED, "QUIC packets acknowledged late")                                      \
+  STAT (PTOS, "QUIC probe timeouts (PTOs)")                                                        \
+  STAT (PEER_CONNECTION_CLOSE, "Peer connection closes")                                           \
+  STAT (RX_STATELESS_RESET, "RX stateless resets")                                                 \
+  STAT (TX_STATELESS_RESET, "TX stateless resets enqueued")                                        \
+  GROUP ("Connection and stream events")                                                           \
+  STAT (OPENED_CONNECTION, "Opened connections")                                                   \
+  STAT (ACCEPTED_CONNECTION, "Accepted connections")                                               \
+  STAT (CLOSED_CONNECTION, "Closed connections")                                                   \
+  STAT (OPENED_STREAM, "Opened streams")                                                           \
+  STAT (ACCEPTED_STREAM, "Accepted streams")                                                       \
+  STAT (CLOSED_STREAM, "Closed streams")
+
 typedef enum
 {
-#define quic_error(f, n, s, d) QUIC_ERROR_##f,
-#include <plugins/quic/quic_error.def>
-#undef quic_error
-  QUIC_N_ERROR,
-} quic_error_t;
+#define QUIC_STATS_GROUP(label)
+#define QUIC_STAT(name, label) QUIC_STAT_##name,
+  foreach_quic_stat (QUIC_STATS_GROUP, QUIC_STAT) QUIC_N_STATS,
+#undef QUIC_STAT
+#undef QUIC_STATS_GROUP
+} quic_stat_t;
 
 #define foreach_quic_conn_state                                                                    \
   _ (OPENED)                                                                                       \
@@ -216,6 +264,7 @@ typedef struct quic_ctx_
       u8 *srv_hostname;
       quic_ctx_conn_state_t conn_state;
       u8 udp_is_ip4;
+      u8 handshake_error;
       u8 _qctx_end_marker;	/* Leave this at the end */
     };
     struct
@@ -311,17 +360,26 @@ typedef struct crypto_ctx_
   u8 crypto_engine;
 } quic_crypto_context_t;
 
+typedef struct
+{
+  u64 counters[QUIC_N_STATS];
+  /* Objects can be freed on a different worker from the one that allocated
+   * them. Sum these signed deltas to get the number of live objects. */
+  i64 n_connections;
+  i64 n_streams;
+} quic_worker_stats_t;
+
 typedef struct quic_worker_ctx_
 {
   CLIB_CACHE_LINE_ALIGN_MARK (cacheline0);
   int64_t time_now;
   quic_timer_wheel_t timer_wheel;
   quic_ctx_t *ctx_pool;
+  quic_worker_stats_t stats;
 } quic_worker_ctx_t;
 
 typedef struct quic_main_
 {
-  vlib_node_registration_t *quic_input_node;
   u32 app_index;
   quic_worker_ctx_t *wrk_ctx;
   u8 enable_vnet_crypto;
@@ -399,10 +457,9 @@ quic_ctx_free (quic_main_t *qm, quic_ctx_t *ctx)
 }
 
 static_always_inline void
-quic_increment_counter (quic_main_t *qm, u8 evt, u8 val)
+quic_stat_add (quic_main_t *qm, quic_stat_t stat, u64 count)
 {
-  vlib_main_t *vm = vlib_get_main ();
-  vlib_node_increment_counter (vm, qm->quic_input_node->index, evt, val);
+  quic_wrk_ctx_get (qm, vlib_get_thread_index ())->stats.counters[stat] += count;
 }
 
 static_always_inline int
@@ -487,7 +544,6 @@ typedef struct quic_engine_vft_
   void (*transport_closed) (quic_ctx_t *ctx);
   int (*ctx_attribute) (quic_ctx_t *ctx, u8 is_get, transport_endpt_attr_t *attr);
   void (*conn_tx_timer_expired) (u32 conn_index, clib_thread_index_t thread_index);
-  void (*engine_show_stats) (vlib_main_t *vm);
   void (*set_initial_cwnd_packets) (u32 packets);
 } quic_engine_vft_t;
 

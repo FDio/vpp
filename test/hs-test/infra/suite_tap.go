@@ -89,8 +89,8 @@ func (s *TapSuite) TeardownTest() {
 	if CurrentSpecReport().Failed() {
 		CollectVclTestSrvLogs(s.Containers.ServerApp)
 		CollectVclTestClnLogs(s.Containers.ClientApp)
-		s.Containers.ClientVpp.logVppTeardown("show session verbose 2", "show error")
-		s.Containers.ServerVpp.logVppTeardown("show session verbose 2", "show error")
+		s.Containers.ClientVpp.logVppTeardown("show session verbose 2", "show error", "show quic stats")
+		s.Containers.ServerVpp.logVppTeardown("show session verbose 2", "show error", "show quic stats")
 	}
 }
 

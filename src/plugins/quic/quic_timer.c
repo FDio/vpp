@@ -61,6 +61,7 @@ quic_conn_tx_timer_update (quic_worker_ctx_t *wc, quic_ctx_t *ctx, int64_t next_
 	      rv = session_program_tx_io_evt (quic_session->handle, SESSION_IO_EVT_TX);
 	      if (PREDICT_FALSE (rv))
 		{
+		  quic_stat_add (&quic_main, QUIC_STAT_TX_EVENT_FAILED, 1);
 		  QUIC_ERR ("Failed to enqueue builtin_tx %d", rv);
 		}
 	    }
