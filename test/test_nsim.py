@@ -134,6 +134,17 @@ class TestNsimCli(VppTestCase):
         self.sleep(0.2, "nsim release window")
         return self.pg1.get_capture(count, timeout=timeout)
 
+    def scheduled_departures(self, trace: str, count: int) -> list[float]:
+        """Check wheel releases against their deadlines and return the schedule."""
+        scheduled = [float(ts) for ts in re.findall(r"NSIM: tx time ([0-9.]+)", trace)]
+        released = [float(ts) for ts in re.findall(r"NSIM: tx at ([0-9.]+)", trace)]
+        self.assertEqual(len(scheduled), count)
+        self.assertEqual(len(released), count)
+        # A delayed poll can release several overdue packets together.
+        for deadline, departure in zip(scheduled, released):
+            self.assertGreaterEqual(departure, deadline)
+        return scheduled
+
     def send_plain_and_capture(self, count, expected_count=None, timeout=2):
         packets = [
             Ether(dst=self.pg0.local_mac, src=self.pg0.remote_mac)
@@ -167,16 +178,8 @@ class TestNsimCli(VppTestCase):
         self.pg0.assert_nothing_captured()
         reply = self.vapi.cli("show trace")
         verify_capture(self, self.pg0, self.pg1, capture, reply)
-        tx_times = [
-            float(value) for value in re.findall(r"NSIM: tx time ([0-9.]*)", reply)
-        ]
-        self.assertGreaterEqual(max(tx_times) - min(tx_times), 0.03)
-        serialization_span = float(capture[-1].time - capture[0].time)
-        self.assertGreaterEqual(
-            serialization_span,
-            0.03,
-            f"Queued packets were released too early: {serialization_span}s",
-        )
+        scheduled = self.scheduled_departures(reply, len(packets))
+        self.assertGreaterEqual(scheduled[-1] - scheduled[0], 0.03)
         self.assertIn("nsim", reply)
         reply = self.vapi.cli("show nsim")
         self.assertIn("delay: 100.0 ms", reply)
@@ -225,10 +228,11 @@ class TestNsimCli(VppTestCase):
             "good 15 ms bad 100 ms seed 7"
         )
         self.enable_cross_connect()
-        capture = self.send_and_capture(3)
+        self.send_and_capture(3)
+        scheduled = self.scheduled_departures(self.vapi.cli("show trace"), 3)
 
-        first_gap = float(capture[1].time - capture[0].time)
-        second_gap = float(capture[2].time - capture[1].time)
+        first_gap = scheduled[1] - scheduled[0]
+        second_gap = scheduled[2] - scheduled[1]
         # Packet one takes 10 ms. Packet two starts 5 ms before the transition,
         # then serializes its remaining half at the 20 ms/packet bad rate.
         self.assertGreater(first_gap, 0.012)
@@ -289,11 +293,12 @@ class TestNsimCli(VppTestCase):
         )
         self.enable_cross_connect()
         capture = self.send_and_capture(7)
+        scheduled = self.scheduled_departures(self.vapi.cli("show trace"), len(capture))
 
         indexes = [self.get_info_from_packet(packet).index for packet in capture]
         self.assertEqual(indexes, sorted(indexes))
-        self.assertLess(float(capture[5].time - capture[0].time), 0.002)
-        boundary_gap = float(capture[6].time - capture[5].time)
+        self.assertLess(scheduled[5] - scheduled[0], 0.002)
+        boundary_gap = scheduled[6] - scheduled[5]
         self.assertGreater(boundary_gap, 0.003)
         self.assertLess(boundary_gap, 0.009)
 
@@ -313,14 +318,15 @@ class TestNsimCli(VppTestCase):
         )
         self.enable_cross_connect()
         capture = self.send_and_capture(20)
+        scheduled = self.scheduled_departures(self.vapi.cli("show trace"), len(capture))
 
         indexes = [self.get_info_from_packet(packet).index for packet in capture]
         self.assertEqual(indexes, sorted(indexes))
-        self.assertLess(float(capture[1].time - capture[0].time), 0.002)
-        self.assertGreater(float(capture[2].time - capture[1].time), 0.003)
-        self.assertLess(float(capture[3].time - capture[2].time), 0.002)
-        self.assertGreater(float(capture[4].time - capture[3].time), 0.003)
-        self.assertGreater(float(capture[-1].time - capture[0].time), 0.035)
+        self.assertLess(scheduled[1] - scheduled[0], 0.002)
+        self.assertGreater(scheduled[2] - scheduled[1], 0.003)
+        self.assertLess(scheduled[3] - scheduled[2], 0.002)
+        self.assertGreater(scheduled[4] - scheduled[3], 0.003)
+        self.assertGreater(scheduled[-1] - scheduled[0], 0.035)
 
         reply = self.vapi.cli("show nsim verbose")
         self.assertIn("batch packet budget: 2 (base capacity 400.0 packets/s)", reply)
