@@ -147,6 +147,7 @@ bgp_disable (void)
     return;
 
   bgp_peers_del_all ();
+  bgp_bfd_disable ();
   bgp_policies_del_all ();
   bgp_redist_disable ();
   bgp_rib_disable ();

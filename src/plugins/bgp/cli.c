@@ -175,6 +175,9 @@ set_bgp_neighbor_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
     .route_reflector_client = cli_flag (ctx, "route-reflector-client"),
     .no_graceful_restart = cli_index (ctx, "graceful-restart") == 1,
     .add_path = cli_get (ctx, "add-path") ? cli_index (ctx, "add-path") : 0,
+    .bfd = cli_flag (ctx, "bfd"),
+    .bfd_interval = cli_u64 (ctx, "bfd-interval", 0),
+    .bfd_multiplier = cli_u64 (ctx, "bfd-multiplier", 0),
     .description = description ? description->str : 0,
     .import_policy = import ? import->str : 0,
     .export_policy = export ? export->str : 0,
@@ -233,6 +236,11 @@ VLIB_CLI_COMMAND (set_bgp_neighbor_command, static) = {
 		     .help = "graceful restart of RFC 4724, enabled if not given"),
     CLI_OPT_KEYWORD ("add-path", cli_type_enum, .choices = bgp_cli_add_path,
 		     .help = "more paths of a network with their identifiers, RFC 7911"),
+    CLI_FLAG ("bfd", .help = "the session closes when BFD finds the peer down, RFC 9384"),
+    CLI_OPT_KEYWORD ("bfd-interval", cli_type_u32, .min = 1, .max = 65535, .requires = "bfd",
+		     .help = "milliseconds between the BFD packets, 300 if not given"),
+    CLI_OPT_KEYWORD ("bfd-multiplier", cli_type_u32, .min = 1, .max = 255, .requires = "bfd",
+		     .help = "BFD packets which may be lost, 3 if not given"),
     CLI_OPT_KEYWORD_F ("address-family", cli_type_enum, CLI_F_REPEAT, .choices = bgp_cli_afs,
 		       .help = "the unicast family of the address if not given"),
     CLI_OPT_KEYWORD ("import-policy", cli_type_string,
@@ -714,6 +722,7 @@ static const cli_column_t bgp_neighbor_columns[] = {
   { "msgs_in", "MsgRcvd" },
   { "msgs_out", "MsgSent" },
   { "prefixes", "PfxAcc" },
+  { "bfd", "BFD" },
   { "afs", "Families" },
   { "last_error", "Last Error" },
   { "description", "Description" },
@@ -775,6 +784,10 @@ show_bgp_neighbors_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
       bgp_show_num (&show, "msgs_in", n_in);
       bgp_show_num (&show, "msgs_out", n_out);
       bgp_show_num (&show, "prefixes", n_accepted);
+      if (!p->bfd_active)
+	bgp_show_str (&show, "bfd", "-");
+      else
+	bgp_show_str (&show, "bfd", p->bfd_up ? "up" : "down");
       bgp_show_str (&show, "afs", "%U", format_bgp_afs, state == BGP_STATE_ESTABLISHED ? afs : 0);
 
       if (p->last_error)

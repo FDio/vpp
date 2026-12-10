@@ -143,7 +143,8 @@ STATIC_ASSERT_SIZEOF (bgp_notification_t, BGP_NOTIF_MIN_LEN);
   _ (6, 4, CEASE_RESET, "administrative reset")                                                    \
   _ (6, 5, CEASE_REJECTED, "connection rejected")                                                  \
   _ (6, 6, CEASE_CONFIG_CHANGE, "other configuration change")                                      \
-  _ (6, 7, CEASE_COLLISION, "connection collision resolution")
+  _ (6, 7, CEASE_COLLISION, "connection collision resolution")                                     \
+  _ (6, 10, CEASE_BFD_DOWN, "BFD down")
 
 typedef enum
 {

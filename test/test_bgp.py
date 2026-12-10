@@ -776,6 +776,74 @@ class TestBGP(VppTestCase):
         self.wait_for(lambda: as_paths() == [both[0]], remark="the best path")
         self.assertEqual(paths()[0][1], "-")
 
+    def test_bfd(self):
+        """BFD closes the session of a peer which is down, RFC 9384"""
+        a, b = "10.10.10.1", "10.10.10.2"
+        pipe = VppPipe(self)
+        pipe.add_vpp_config()
+        # removed before the tables
+        self.registry.register(pipe, self.logger)
+        pipe.admin_up()
+        names = []
+        for sw_if_index, table_id, addr in ((pipe.west, 0, a), (pipe.east, 1, b)):
+            self.vapi.sw_interface_set_table(sw_if_index, 0, table_id)
+            self.vapi.sw_interface_set_flags(sw_if_index, 1)
+            self.vapi.sw_interface_add_del_address(
+                sw_if_index=sw_if_index, is_add=1, prefix=f"{addr}/24"
+            )
+            names.append(
+                self.vapi.sw_interface_dump(sw_if_index=sw_if_index)[0].interface_name
+            )
+        # neighbors as on ethernet, whose /32 follow the adjacencies
+        self.cli(f"set ip neighbor {names[0]} {b} 02:fe:00:00:00:02")
+        self.cli(f"set ip neighbor {names[1]} {a} 02:fe:00:00:00:01")
+
+        opts = "bfd bfd-interval 100 connect-retry 1"
+        self.cli(f"set bgp neighbor {b} remote-as {AS_B} {opts}")
+        self.cli(f"set bgp neighbor {a} remote-as {AS_A} vrf 1 {opts}")
+        self.wait_established()
+        self.wait_for(
+            lambda: all(n["bfd"] == "up" for n in self.neighbors()), remark="BFD up"
+        )
+
+        # the link goes down, BFD finds it long before the hold time
+        self.vapi.sw_interface_set_flags(pipe.east, 0)
+        self.wait_for(
+            lambda: "BFD down" in self.neighbor(0)["last_error"],
+            timeout=5,
+            remark="BFD down",
+        )
+        self.assertNotEqual(self.neighbor(0)["state"], "established")
+
+        # the session and BFD come back with the link
+        self.vapi.sw_interface_set_flags(pipe.east, 1)
+        self.wait_established()
+        self.wait_for(
+            lambda: all(n["bfd"] == "up" for n in self.neighbors()),
+            remark="BFD up again",
+        )
+
+        # a peer without BFD has no session, B keeps its own
+        def n_sessions():
+            out = self.vapi.cli("show bfd sessions")
+            return int(re.search(r"BFD sessions: (\d+)", out).group(1))
+
+        self.assertEqual(n_sessions(), 2)
+        self.cli(f"set bgp neighbor {b} remote-as {AS_B} connect-retry 1")
+        self.wait_for(lambda: self.neighbor(0)["bfd"] == "-", remark="no BFD")
+        self.assertEqual(self.neighbor(0)["state"], "established")
+        self.assertEqual(n_sessions(), 1)
+
+        # the BFD session of B stays down, it does not block the BGP session,
+        # which comes back after its TCP connection fails
+        self.wait_for(lambda: self.neighbor(1)["bfd"] == "down", remark="BFD of B down")
+        self.clear_session(a)
+        self.wait_for(
+            lambda: self.neighbor(0)["state"] != "established", remark="session down"
+        )
+        self.wait_established()
+        self.assertEqual(self.neighbor(1)["bfd"], "down")
+
     def test_redistribute(self):
         """Routes of the FIB originated by BGP"""
         self.add_ibgp_peers()

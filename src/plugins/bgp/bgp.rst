@@ -23,6 +23,7 @@ The plugin supports:
 * route reflection (RFC 4456)
 * graceful restart (RFC 4724) of the sessions
 * more paths of a network with their identifiers, add-path (RFC 7911)
+* BFD of the peers with the bfd plugin (RFC 5882, RFC 9384)
 * a maximum number of routes of a peer (RFC 4486)
 * import and export policies, and the default of RFC 8212: no routes are
   exchanged with an eBGP peer without them
@@ -30,7 +31,7 @@ The plugin supports:
 * communities (RFC 1997), and the meaning of the well-known ones
 * extended (RFC 4360) and large (RFC 8092) communities
 
-Confederations, VPNs and BFD are not supported.
+Confederations and VPNs are not supported.
 
 Getting started
 ---------------
@@ -102,6 +103,15 @@ are:
 
 ``graceful-restart enable|disable``
    Graceful restart with the peer, see below, enabled by default.
+
+``bfd``, ``bfd-interval <ms>``, ``bfd-multiplier <n>``
+   A BFD session follows the established session, with 300 ms between the
+   packets and 3 of them which may be lost by default. When BFD finds the peer
+   down, VPP closes the session with the Cease of RFC 9384, without a graceful
+   restart. The session is single-hop on the interface of a peer on an attached
+   network, else multihop, which the bfd plugin has only in VRF 0. A BFD
+   session which exists already is used. BFD needs the bfd plugin, and changes
+   without a restart.
 
 ``add-path receive|send|both``
    Path identifiers of RFC 7911 in the families of the peer, where it agrees.
