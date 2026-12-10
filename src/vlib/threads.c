@@ -704,6 +704,7 @@ start_workers (vlib_main_t * vm)
 	      vm_clone->thread_index = worker_thread_index;
 	      clib_memset (&vm_clone->random_buffer, 0,
 			   sizeof (vm_clone->random_buffer));
+	      vm_clone->trace_main.placeholder = 0;
 	      clib_spinlock_init
 		(&vm_clone->worker_thread_main_loop_callback_lock);
 	      clib_callback_data_init

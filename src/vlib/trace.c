@@ -9,8 +9,6 @@
 #include <vlib/threads.h>
 #include <vlib/cli_decl.h>
 
-u8 *vnet_trace_placeholder;
-
 vlib_trace_timestamp_format_t
 vlib_trace_get_timestamp_format (void)
 {
@@ -403,10 +401,6 @@ cli_add_trace_buffer (vlib_main_t *vm, cli_ctx_t *ctx)
   u32 node_index = cli_index (ctx, "node");
   u32 add = cli_u64 (ctx, "count", 0);
   vlib_node_t *node;
-
-  if (vnet_trace_placeholder == 0)
-    vec_validate_aligned (vnet_trace_placeholder, 2048,
-			  CLIB_CACHE_LINE_BYTES);
 
   node = vlib_get_node (vm, node_index);
 
