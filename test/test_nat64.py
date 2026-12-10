@@ -1750,7 +1750,7 @@ class TestNAT64(VppTestCase):
             p[TCP].sport,
         )
         self.tcp_port_out = p[TCP].sport
-        self.assertEqual(data, p[Raw].load)
+        self.assertEqual(data, bytes(p[TCP].payload))
 
         # out2in
         data = b"A" * 4 + b"b" * 16 + b"C" * 3
@@ -1766,7 +1766,7 @@ class TestNAT64(VppTestCase):
         p = self.reass_frags_and_verify_ip6(frags, src, self.pg0.remote_ip6)
         self.assertEqual(p[TCP].sport, 20)
         self.assertEqual(p[TCP].dport, self.tcp_port_in)
-        self.assertEqual(data, p[Raw].load)
+        self.assertEqual(data, bytes(p[TCP].payload))
 
     def test_reass_hairpinning(self):
         """NAT64 fragments hairpinning"""
@@ -1821,7 +1821,7 @@ class TestNAT64(VppTestCase):
             p[TCP].sport,
         )
         self.assertEqual(p[TCP].dport, server_in_port)
-        self.assertEqual(data, p[Raw].load)
+        self.assertEqual(data, bytes(p[TCP].payload))
 
     def assert_bib(self, proto, inside_addr, inside_port, outside_addr, outside_port):
         """Check the mapping; a dynamically allocated port may be preserved."""
@@ -1869,7 +1869,7 @@ class TestNAT64(VppTestCase):
             p[TCP].sport,
         )
         self.tcp_port_out = p[TCP].sport
-        self.assertEqual(data, p[Raw].load)
+        self.assertEqual(data, bytes(p[TCP].payload))
 
         # out2in
         data = b"A" * 4 + b"B" * 16 + b"C" * 3
@@ -1885,7 +1885,7 @@ class TestNAT64(VppTestCase):
         p = self.reass_frags_and_verify_ip6(frags, src, self.pg0.remote_ip6)
         self.assertEqual(p[TCP].sport, 20)
         self.assertEqual(p[TCP].dport, self.tcp_port_in)
-        self.assertEqual(data, p[Raw].load)
+        self.assertEqual(data, bytes(p[TCP].payload))
 
     def test_interface_addr(self):
         """Acquire NAT64 pool addresses from interface"""
@@ -1908,6 +1908,24 @@ class TestNAT64(VppTestCase):
         self.pg4.unconfig_ip4()
         addresses = self.vapi.nat64_pool_addr_dump()
         self.assertEqual(0, len(addresses))
+
+    def enable_ipfix_logging(self) -> None:
+        """Configure the collector and register cleanup for its NAT reports."""
+        self.vapi.set_ipfix_exporter(
+            collector_address=self.pg3.remote_ip4,
+            src_address=self.pg3.local_ip4,
+            path_mtu=512,
+            template_interval=10,
+        )
+        self.vapi.nat_ipfix_enable_disable(
+            domain_id=self.ipfix_domain_id, src_port=self.ipfix_src_port, enable=1
+        )
+        self.addCleanup(
+            self.vapi.nat_ipfix_enable_disable,
+            domain_id=self.ipfix_domain_id,
+            src_port=self.ipfix_src_port,
+            enable=0,
+        )
 
     @unittest.skipUnless(config.extended, "part of extended tests")
     def test_ipfix_max_bibs_sessions(self):
@@ -1951,15 +1969,8 @@ class TestNAT64(VppTestCase):
         self.pg_start()
         self.pg1.get_capture(max_sessions)
 
-        self.vapi.set_ipfix_exporter(
-            collector_address=self.pg3.remote_ip4,
-            src_address=self.pg3.local_ip4,
-            path_mtu=512,
-            template_interval=10,
-        )
-        self.vapi.nat_ipfix_enable_disable(
-            domain_id=self.ipfix_domain_id, src_port=self.ipfix_src_port, enable=1
-        )
+        self.pg_enable_capture(self.pg_interfaces)
+        self.enable_ipfix_logging()
 
         p = (
             Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
@@ -1967,7 +1978,6 @@ class TestNAT64(VppTestCase):
             / TCP(sport=12345, dport=25)
         ) * 3
         self.pg0.add_stream(p)
-        self.pg_enable_capture(self.pg_interfaces)
         self.pg_start()
         self.pg1.assert_nothing_captured()
         self.vapi.ipfix_flush()
@@ -2034,15 +2044,8 @@ class TestNAT64(VppTestCase):
         self.vapi.nat64_add_del_interface(
             is_add=1, flags=0, sw_if_index=self.pg1.sw_if_index
         )
-        self.vapi.set_ipfix_exporter(
-            collector_address=self.pg3.remote_ip4,
-            src_address=self.pg3.local_ip4,
-            path_mtu=512,
-            template_interval=10,
-        )
-        self.vapi.nat_ipfix_enable_disable(
-            domain_id=self.ipfix_domain_id, src_port=self.ipfix_src_port, enable=1
-        )
+        self.pg_enable_capture(self.pg_interfaces)
+        self.enable_ipfix_logging()
 
         # Create
         p = (
@@ -2051,7 +2054,6 @@ class TestNAT64(VppTestCase):
             / TCP(sport=self.tcp_port_in, dport=25)
         )
         self.pg0.add_stream(p)
-        self.pg_enable_capture(self.pg_interfaces)
         self.pg_start()
         p = self.pg1.get_capture(1)
         self.tcp_port_out = p[0][TCP].sport
