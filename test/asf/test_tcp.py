@@ -106,6 +106,9 @@ class TestTCP(VppAsfTestCase):
 class TestTCPUnitTests(VppAsfTestCase):
     "TCP Unit Tests"
 
+    # Timer-driven CLI subtests can take more than five seconds on CI runners.
+    vapi_response_timeout = 15
+
     @classmethod
     def setUpClass(cls):
         super(TestTCPUnitTests, cls).setUpClass()
