@@ -234,7 +234,8 @@ bgp_peer_conn (bgp_peer_t *p, u32 dir)
   return p->conn_by_dir[dir] == ~0 ? 0 : bgp_conn_get (p->conn_by_dir[dir]);
 }
 
-/* the peer waits for a new connection once it has none */
+/* the peer waits for a new connection once it has none, unless it sent
+   more routes than it may */
 static void
 bgp_peer_down (bgp_peer_t *p, u32 delay)
 {
@@ -242,9 +243,14 @@ bgp_peer_down (bgp_peer_t *p, u32 delay)
     return;
 
   p->connect_retry_at = 0;
-  if (p->cfg.shutdown)
+  if (p->cfg.shutdown || p->over_prefix_limit)
     {
       p->state = BGP_STATE_IDLE;
+      if (p->over_prefix_limit && p->cfg.maximum_prefix_restart)
+	{
+	  p->prefix_restart_at = bgp_now () + p->cfg.maximum_prefix_restart;
+	  bgp_kick ();
+	}
       return;
     }
 
@@ -331,7 +337,7 @@ bgp_conn_accepted (bgp_conn_t *c)
       bgp_conn_free (old);
     }
 
-  if (p->cfg.shutdown || (out && out->state == BGP_STATE_ESTABLISHED))
+  if (p->cfg.shutdown || p->over_prefix_limit || (out && out->state == BGP_STATE_ESTABLISHED))
     {
       bgp_conn_free (c);
       return;
@@ -410,6 +416,45 @@ bgp_peer_flush_stale (bgp_peer_t *p, u8 afs)
   p->stale_afs &= ~afs;
   if (p->stale_afs == 0)
     p->restart_expires = p->stale_expires = 0;
+}
+
+/* The session closes when the peer has more accepted routes in a family
+   than it may, RFC 4486. A warning is logged at 90 % of them. */
+void
+bgp_peer_prefix_check (bgp_peer_t *p)
+{
+  u32 max = p->cfg.maximum_prefix;
+
+  if (max == 0 || p->established_conn == ~0)
+    return;
+
+  for (int af = 0; af < BGP_N_AFS; af++)
+    {
+      u32 n = p->n_accepted[af];
+      u8 data[7];
+
+      if (n > max)
+	{
+	  *(u16u *) data = clib_host_to_net_u16 (bgp_af_afi (af));
+	  data[2] = bgp_af_safi (af);
+	  *(u32u *) (data + 3) = clib_host_to_net_u32 (max);
+	  bgp_log_notice ("peer %U: %u routes of %U, more than %u", format_bgp_peer, p, n,
+			  format_bgp_afs, 1 << af, max);
+	  p->over_prefix_limit = 1;
+	  bgp_conn_error (bgp_conn_get (p->established_conn), BGP_ERR_CEASE_MAX_PREFIXES, data,
+			  sizeof (data));
+	  return;
+	}
+
+      if ((u64) n * 10 < (u64) max * 9)
+	p->prefix_warned &= ~(1 << af);
+      else if ((p->prefix_warned & 1 << af) == 0)
+	{
+	  p->prefix_warned |= 1 << af;
+	  bgp_log_warn ("peer %U: %u routes of %U, the maximum is %u", format_bgp_peer, p, n,
+			format_bgp_afs, 1 << af, max);
+	}
+    }
 }
 
 /* the End-of-RIB of the family ends the restart of the peer in it */
@@ -836,6 +881,15 @@ bgp_timers_run (f64 now)
       bgp_peer_connect (p);
 
   pool_foreach (p, bm->peers)
+    if (p->prefix_restart_at && now >= p->prefix_restart_at)
+      {
+	bgp_log_info ("peer %U: starts again after too many routes", format_bgp_peer, p);
+	p->over_prefix_limit = 0;
+	p->prefix_restart_at = 0;
+	bgp_peer_down (p, 0);
+      }
+
+  pool_foreach (p, bm->peers)
     if ((p->restart_expires && now >= p->restart_expires) ||
 	(p->stale_expires && now >= p->stale_expires))
       {
@@ -856,6 +910,7 @@ bgp_timers_run (f64 now)
       _ (p->connect_retry_at)
       _ (p->restart_expires)
       _ (p->stale_expires)
+      _ (p->prefix_restart_at)
     }
 #undef _
 
@@ -872,6 +927,9 @@ bgp_peer_start (bgp_peer_t *p)
   p->cluster_id = bgp_cluster_id (sc);
   p->state = BGP_STATE_IDLE;
   p->connect_retry_at = 0;
+  p->over_prefix_limit = 0;
+  p->prefix_restart_at = 0;
+  p->prefix_warned = 0;
   if (p->cfg.shutdown)
     return;
 
@@ -1106,8 +1164,9 @@ bgp_peer_add (bgp_peer_config_t *cfg)
       return 0;
     }
 
-  /* the description, the policies and the TCP-AO keys change without a
-     restart */
+  /* the description, the policies, the maximum number of prefixes and the
+     TCP-AO keys change without a restart, a peer which was over the limit
+     starts again */
   if (bgp_peer_config_equal (&p->cfg, &new, 0 /* ignore_keys */) || bgp_peer_keys_change (p, &new))
     {
       int import_changed = !vec_is_equal (p->cfg.import_policy, new.import_policy);
@@ -1123,6 +1182,10 @@ bgp_peer_add (bgp_peer_config_t *cfg)
 	bgp_rib_peer_reimport (p - bm->peers);
       if (export_changed)
 	bgp_rib_peer_reexport (p - bm->peers);
+      if (p->over_prefix_limit)
+	bgp_peer_start (p);
+      else
+	bgp_peer_prefix_check (p);
       bgp_kick ();
       return 0;
     }

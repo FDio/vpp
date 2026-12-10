@@ -539,6 +539,7 @@ bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len)
   bgp_attr_free (&u.a);
   vec_free (withdrawn);
   vec_free (reach);
+  bgp_peer_prefix_check (p);
   return;
 
 bad_network:

@@ -21,6 +21,7 @@ The plugin supports:
 * ECMP over the equal paths of a network
 * route reflection (RFC 4456)
 * graceful restart (RFC 4724) of the sessions
+* a maximum number of routes of a peer (RFC 4486)
 * import and export policies, and the default of RFC 8212: no routes are
   exchanged with an eBGP peer without them
 * originating networks and the connected and static routes of the FIB
@@ -55,8 +56,9 @@ Neighbors
 ---------
 
 ``set bgp neighbor <address> remote-as <asn>`` adds a peer, or changes it. A
-change restarts the session, unless only the description, the policies or
-the TCP-AO keys changed. The other parameters are:
+change restarts the session, unless only the description, the policies, the
+maximum number of prefixes or the TCP-AO keys changed. The other parameters
+are:
 
 ``local-address <address>``
    Source of the connections to the peer. The route to the peer chooses it if
@@ -71,6 +73,14 @@ the TCP-AO keys changed. The other parameters are:
 
 ``connect-retry <seconds>``
    Time between the attempts to connect, 30 seconds by default.
+
+``maximum-prefix <n>``
+   The routes of a family which the import policy accepts from the peer. When
+   the peer sends more, VPP closes the session with the Cease of RFC 4486 and
+   does not start it again until ``clear bgp neighbor`` or a change of the
+   peer, or until ``maximum-prefix-restart <seconds>`` passed. A warning is
+   logged at 90 % of the routes. ``show bgp neighbors`` shows the number of
+   accepted routes.
 
 ``passive``
    VPP does not connect, it waits for the peer.

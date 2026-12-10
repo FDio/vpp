@@ -1,0 +1,104 @@
+# VPP as a route reflector of iBGP, RFC 4456, started with
+# 'vpp -c bgp-ibgp.yaml'. VPP and its two clients are in AS 65000, the
+# clients have sessions with VPP only, VPP reflects the routes of each one to
+# the other:
+#
+#   client1 -- tap0 -- VPP -- tap1 -- client2
+#   172.16.1.2     172.16.1.1  172.16.2.1     172.16.2.2
+#   10.21.0.0/24                              10.22.0.0/24
+#   192.0.2.0/24                              192.0.2.0/24
+#
+# The clients run BIRD, any other BGP speaker works the same way. Create the
+# namespaces first:
+#
+#   ip netns add client1
+#   ip netns add client2
+#
+# After VPP has started, start BIRD in each namespace, with this client1.conf
+# in client1, and in client2 the same with 172.16.2.2, 172.16.2.1, router id
+# 10.0.0.3 and 10.22.0.0/24:
+#
+#   router id 10.0.0.2;
+#   protocol device { }
+#   protocol kernel { ipv4 { export all; }; }
+#   protocol static {
+#     ipv4;
+#     route 10.21.0.0/24 blackhole;
+#     route 192.0.2.0/24 blackhole;
+#     route 172.16.0.0/16 via 172.16.1.1;
+#   }
+#   protocol bgp vpp {
+#     local 172.16.1.2 as 65000;
+#     neighbor 172.16.1.1 as 65000;
+#     graceful restart on;
+#     ipv4 { import all; export where net ~ [ 10.0.0.0/8+, 192.0.2.0/24 ]; };
+#   }
+#
+#   ip netns exec client1 bird -c client1.conf -s /run/bird-client1.ctl
+#
+# 'show bgp routes' has 10.21.0.0/24 and 10.22.0.0/24, and 192.0.2.0/24 from
+# both clients. client1 gets 10.22.0.0/24 with the next hop of client2, which
+# a route reflector does not change, with ORIGINATOR_ID 10.0.0.3 and the
+# CLUSTER_LIST 10.0.0.100, the cluster-id of VPP, which the routers of a
+# cluster with more than one route reflector share. The static route to
+# 172.16.0.0/16 resolves the next hops of the other client.
+#
+# maximum-paths 2 installs both paths of 192.0.2.0/24 in the FIB of VPP, so
+# 'show ip fib 192.0.2.0/24' load balances between the clients.
+#
+# The clients restart gracefully, RFC 4724: when BIRD of a client stops with
+# 'birdc graceful restart' and starts again with 'bird -R', VPP keeps its
+# routes, shown stale, for restart-time seconds until the client is back,
+# and for stale-time more until the client sent all of its routes again.
+#
+# A client which sends more than maximum-prefix routes has its session
+# closed, maximum-prefix-restart starts it again after that many seconds.
+# client2 is passive, VPP waits for it to connect, and the hold time of its
+# session is lower than the default of 90 seconds.
+
+interfaces:
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        namespace: client1
+        ip4: 172.16.1.2/24
+    state: up
+    ip4:
+      address: 172.16.1.1/24
+
+  tap1:
+    type: tap
+    tap:
+      host:
+        name: vpp1
+        namespace: client2
+        ip4: 172.16.2.2/24
+    state: up
+    ip4:
+      address: 172.16.2.1/24
+
+router:
+  bgp:
+    asn: 65000
+    router-id: 10.0.0.1
+    cluster-id: 10.0.0.100
+    maximum-paths: 2
+    restart-time: 60
+    stale-time: 300
+    neighbors:
+      - address: 172.16.1.2
+        remote-as: 65000
+        description: client1
+        route-reflector-client: true
+        maximum-prefix: 100
+        maximum-prefix-restart: 60
+      - address: 172.16.2.2
+        remote-as: 65000
+        description: client2
+        route-reflector-client: true
+        maximum-prefix: 100
+        maximum-prefix-restart: 60
+        passive: true
+        hold-time: 30

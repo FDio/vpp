@@ -344,6 +344,9 @@ typedef struct
   u16 hold_time, keepalive, connect_retry;
   /* hops of GTSM, RFC 5082, 0 if it is not used */
   u8 ttl_security;
+  /* accepted routes of a family, 0 for no limit, and the seconds after
+     which the session starts again once there were more, 0 for never */
+  u32 maximum_prefix, maximum_prefix_restart;
   /* bitmap of bgp_af_t, 0 for the unicast one of the address */
   u8 afs;
   u8 passive;
@@ -424,6 +427,14 @@ typedef struct
      or stale_expires without its End-of-RIB, 0 if they do not run */
   u8 stale_afs;
   f64 restart_expires, stale_expires;
+  /* the paths of each family which the import policy accepted */
+  u32 n_accepted[BGP_N_AFS];
+  /* bitmap of bgp_af_t whose number of paths is near the limit */
+  u8 prefix_warned;
+  /* the peer sent more routes than it may, it stays down until
+     prefix_restart_at, if it is not 0 */
+  u8 over_prefix_limit;
+  f64 prefix_restart_at;
 } bgp_peer_t;
 
 /* port 179 in a VRF for an IP version */
@@ -569,6 +580,7 @@ clib_error_t *bgp_key_init (transport_ao_key_t *key, transport_ao_alg_t alg, u8 
 			    u8 *secret, u8 exclude_options);
 void bgp_peers_update_local (void);
 void bgp_peer_eor_input (bgp_peer_t *p, bgp_af_t af);
+void bgp_peer_prefix_check (bgp_peer_t *p);
 void bgp_peers_del_all (void);
 bgp_state_t bgp_peer_state (bgp_peer_t *p);
 void bgp_conn_accepted (bgp_conn_t *c);
