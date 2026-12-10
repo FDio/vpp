@@ -7,6 +7,7 @@ from asfframework import VppTestRunner, tag_extended
 from scapy.layers.inet import UDP
 from socket import AF_INET, AF_INET6
 from util import L4_Conn
+from vpp_ip_route import VppIpRoute, VppRoutePath
 
 
 class Conn(L4_Conn):
@@ -25,10 +26,22 @@ class ContainerIntegrationTestCase(VppTestCase):
         cls.create_pg_interfaces(range(2))
         for i in cls.pg_interfaces:
             i.admin_up()
+            # Keep the peer host addresses available for the loopbacks below.
+            i.local_ip4_prefix_len = 32
+            i.local_ip6_prefix_len = 128
             i.config_ip4()
             i.config_ip6()
-            i.resolve_arp()
-            i.resolve_ndp()
+            i.configure_ipv4_neighbors()
+            i.configure_ipv6_neighbors()
+            # Route directly to each peer until its address becomes local.
+            for address, prefix_len in ((i.remote_ip4, 32), (i.remote_ip6, 128)):
+                VppIpRoute(
+                    cls,
+                    address,
+                    prefix_len,
+                    [VppRoutePath(address, i.sw_if_index)],
+                    register=False,
+                ).add_vpp_config()
 
     @classmethod
     def tearDownClass(cls):
@@ -48,16 +61,10 @@ class ContainerIntegrationTestCase(VppTestCase):
         # the return packets should pass
         conn1.send_through(1)
 
-    def run_negative_conn_test(self, af, acl_side):
-        """Packets with local spoofed address"""
+    def run_negative_conn_test(self, af: int):
+        """Assert that a packet with a local source is dropped."""
         conn1 = Conn(self, self.pg0, self.pg1, af, UDP, 42001, 4242)
-        try:
-            p2 = conn1.send_through(0).command()
-        except:
-            # If we asserted while waiting, it's good.
-            # the conn should have timed out.
-            p2 = None
-        self.assert_equal(p2, None, ": packet should have been dropped")
+        conn1.send_and_assert_no_replies(0)
 
     def test_0010_basic_conn_test(self):
         """IPv4 basic connectivity test"""
@@ -68,7 +75,7 @@ class ContainerIntegrationTestCase(VppTestCase):
         self.run_basic_conn_test(AF_INET6, 0)
 
     def test_0050_loopback_prepare_test(self):
-        """Create loopbacks overlapping with remote addresses"""
+        """Assign the peer host addresses to loopbacks."""
         self.create_loopback_interfaces(2)
         for i in range(2):
             intf = self.lo_interfaces[i]
@@ -82,11 +89,11 @@ class ContainerIntegrationTestCase(VppTestCase):
 
     def test_0110_basic_conn_test(self):
         """IPv4 local-spoof connectivity test"""
-        self.run_negative_conn_test(AF_INET, 0)
+        self.run_negative_conn_test(AF_INET)
 
     def test_0111_basic_conn_test(self):
         """IPv6 local-spoof connectivity test"""
-        self.run_negative_conn_test(AF_INET, 1)
+        self.run_negative_conn_test(AF_INET6)
 
     def test_0200_basic_conn_test(self):
         """Configure container commands"""
@@ -133,8 +140,8 @@ class ContainerIntegrationTestCase(VppTestCase):
 
     def test_0410_spoof_test(self):
         """IPv4 local-spoof after unconfig test"""
-        self.run_negative_conn_test(AF_INET, 0)
+        self.run_negative_conn_test(AF_INET)
 
     def test_0411_spoof_test(self):
         """IPv6 local-spoof after unconfig test"""
-        self.run_negative_conn_test(AF_INET, 1)
+        self.run_negative_conn_test(AF_INET6)

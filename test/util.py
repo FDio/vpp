@@ -645,6 +645,10 @@ class L4_Conn:
         p = self.recv(1 - side)
         return p
 
+    def send_and_assert_no_replies(self, side: int):
+        """Send from the given side and assert that no replies are captured."""
+        self.testcase.send_and_assert_no_replies(self.ifs[side], [self.pkt(side)])
+
     def send_pingpong(self, side, flags1=None, flags2=None):
         p1 = self.send_through(side, flags1)
         p2 = self.send_through(1 - side, flags2)
