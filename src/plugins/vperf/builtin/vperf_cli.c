@@ -6,86 +6,55 @@
 #include <vperf/builtin/vperf_server.h>
 #include <vnet/session/application.h>
 
+#define VP_CLI_APPNS_ARGS                                                                          \
+  CLI_OPT_KEYWORD ("appns", cli_type_string, .help = "application namespace"),                     \
+    CLI_FLAG ("all-scope", .help = "local and global session scope"),                              \
+    CLI_FLAG ("local-scope", .help = "local session scope"),                                       \
+    CLI_FLAG ("global-scope", .help = "global session scope"),                                     \
+    CLI_OPT_KEYWORD ("secret", cli_type_u64, .help = "secret of the application namespace")
+
 static clib_error_t *
-vp_server_create_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
+vp_server_create_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   vp_server_main_t *vpsm = &vp_server_main;
-  u8 server_uri_set = 0, *appns_id = 0;
-  u64 appns_flags = 0, appns_secret = 0;
+  cli_value_t *uri = cli_get (ctx, "uri"), *appns = cli_get (ctx, "appns");
   char *default_uri = "tcp://0.0.0.0/1234";
-  int rv, is_stop = 0;
+  u64 appns_flags = 0;
   clib_error_t *error = 0;
-  u64 size;
-  u32 tmp;
+  int rv;
+
+  if (cli_flag (ctx, "stop"))
+    {
+      if (vpsm->app_index == APP_INVALID_INDEX)
+	return clib_error_return (0, "failed: server not running");
+      rv = vp_server_detach ();
+      if (rv)
+	return clib_error_return (0, "failed: server detach %d", rv);
+      return 0;
+    }
 
   vp_server_init (vm);
 
-  while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat (input, "uri %s", &vpsm->cfg.uri))
-	server_uri_set = 1;
-      else if (unformat (input, "fifo-size %U", unformat_memory_size, &size))
-	vpsm->cfg.fifo_size = size;
-      else if (unformat (input, "prealloc-fifos %d", &vpsm->cfg.prealloc_fifos))
-	;
-      else if (unformat (input, "fifo-pct-first-alloc %u", &tmp))
-	{
-	  if (tmp > 100)
-	    {
-	      error = clib_error_return (0, "fifo-pct-first-alloc can't be greater than 100");
-	      goto cleanup;
-	    }
-	  vpsm->cfg.fifo_pct_first_alloc = (u8) tmp;
-	}
-      else if (unformat (input, "private-segment-size %U", unformat_memory_size,
-			 &vpsm->cfg.private_segment_size))
-	;
-      else if (unformat (input, "appns %_%v%_", &appns_id))
-	;
-      else if (unformat (input, "all-scope"))
-	appns_flags |= (APP_OPTIONS_FLAGS_USE_GLOBAL_SCOPE | APP_OPTIONS_FLAGS_USE_LOCAL_SCOPE);
-      else if (unformat (input, "local-scope"))
-	appns_flags |= APP_OPTIONS_FLAGS_USE_LOCAL_SCOPE;
-      else if (unformat (input, "global-scope"))
-	appns_flags |= APP_OPTIONS_FLAGS_USE_GLOBAL_SCOPE;
-      else if (unformat (input, "secret %lu", &appns_secret))
-	;
-      else if (unformat (input, "stop"))
-	is_stop = 1;
-      else if (unformat (input, "tls-engine %d", &vpsm->cfg.tls_engine))
-	;
-      else if (unformat (input, "report-interval %llu", &vpsm->cfg.report_interval))
-	;
-      else if (unformat (input, "report-interval"))
-	vpsm->cfg.report_interval = 1;
-      else if (unformat (input, "connect-tcp"))
-	vpsm->cfg.http_connect_proto = VP_HTTP_CONNECT_PROTO_TCP;
-      else if (unformat (input, "connect-udp"))
-	vpsm->cfg.http_connect_proto = VP_HTTP_CONNECT_PROTO_UDP;
-      else
-	{
-	  error = clib_error_return (0, "failed: unknown input `%U'", format_unformat_error, input);
-	  goto cleanup;
-	}
-    }
-
-  if (is_stop)
-    {
-      if (vpsm->app_index == APP_INVALID_INDEX)
-	{
-	  vp_cli ("server not running");
-	  error = clib_error_return (0, "failed: server not running");
-	  goto cleanup;
-	}
-      rv = vp_server_detach ();
-      if (rv)
-	{
-	  vp_cli ("failed: detach");
-	  error = clib_error_return (0, "failed: server detach %d", rv);
-	  goto cleanup;
-	}
-      goto cleanup;
-    }
+  if (uri)
+    vpsm->cfg.uri = (char *) format (0, "%v%c", uri->str, 0);
+  vpsm->cfg.fifo_size = cli_u64 (ctx, "fifo-size", vpsm->cfg.fifo_size);
+  vpsm->cfg.prealloc_fifos = cli_u64 (ctx, "prealloc-fifos", vpsm->cfg.prealloc_fifos);
+  vpsm->cfg.fifo_pct_first_alloc =
+    cli_u64 (ctx, "fifo-pct-first-alloc", vpsm->cfg.fifo_pct_first_alloc);
+  vpsm->cfg.private_segment_size =
+    cli_u64 (ctx, "private-segment-size", vpsm->cfg.private_segment_size);
+  if (cli_flag (ctx, "all-scope"))
+    appns_flags |= (APP_OPTIONS_FLAGS_USE_GLOBAL_SCOPE | APP_OPTIONS_FLAGS_USE_LOCAL_SCOPE);
+  if (cli_flag (ctx, "local-scope"))
+    appns_flags |= APP_OPTIONS_FLAGS_USE_LOCAL_SCOPE;
+  if (cli_flag (ctx, "global-scope"))
+    appns_flags |= APP_OPTIONS_FLAGS_USE_GLOBAL_SCOPE;
+  vpsm->cfg.tls_engine = cli_u64 (ctx, "tls-engine", vpsm->cfg.tls_engine);
+  vpsm->cfg.report_interval = cli_u64 (ctx, "report-interval", vpsm->cfg.report_interval);
+  if (cli_flag (ctx, "connect-tcp"))
+    vpsm->cfg.http_connect_proto = VP_HTTP_CONNECT_PROTO_TCP;
+  if (cli_flag (ctx, "connect-udp"))
+    vpsm->cfg.http_connect_proto = VP_HTTP_CONNECT_PROTO_UDP;
 
   session_enable_disable_args_t args = { .is_en = 1,
 					 .rt_engine_type = RT_BACKEND_ENGINE_RULE_TABLE };
@@ -93,7 +62,7 @@ vp_server_create_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_
   if (error)
     goto cleanup;
 
-  if (!server_uri_set)
+  if (!uri)
     {
       vp_cli ("No uri provided! Using default: %s", default_uri);
       vpsm->cfg.uri = (char *) format (0, "%s%c", default_uri, 0);
@@ -107,7 +76,7 @@ vp_server_create_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_
   vp_test_set_proto (&vpsm->cfg);
 
   vlib_worker_thread_barrier_sync (vm);
-  rv = vp_server_create (vm, appns_id, appns_flags, appns_secret);
+  rv = vp_server_create (vm, appns ? appns->str : 0, appns_flags, cli_u64 (ctx, "secret", 0));
   vlib_worker_thread_barrier_release (vm);
   if (rv)
     {
@@ -159,8 +128,6 @@ vp_server_create_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_
     }
 
 cleanup:
-  vec_free (appns_id);
-
   return error;
 }
 
@@ -175,25 +142,34 @@ cleanup:
  ?*/
 VLIB_CLI_COMMAND (vp_server_create_command, static) = {
   .path = "vperf server",
-  .short_help = "vperf server [uri <proto://ip:port>] [fifo-size <bytes>[k|m|g]]\n"
-		"[private-segment-count <n>] [private-segment-size <bytes>[k|m|g]]\n"
-		"[all-scope|local-scope|global-scope] [secret <n>] [stop] [tls-engine <id>]\n"
-		"[prealloc-fifos <n>] [appns <id>] [report-interval [<seconds>]]\n"
-		"[fifo-pct-first-alloc <n>]",
-  .function = vp_server_create_command_fn,
+  .short_help = "Start a vperf server, which measures the throughput of TCP, UDP, TLS, QUIC or "
+		"HTTP",
+  .args = CLI_ARGS (
+    CLI_OPT_KEYWORD ("uri", cli_type_string,
+		     .help = "proto://ip/port to listen on, default tcp://0.0.0.0/1234"),
+    CLI_OPT_KEYWORD ("fifo-size", cli_type_size, .max = CLIB_U32_MAX),
+    CLI_OPT_KEYWORD ("prealloc-fifos", cli_type_u32, .help = "number of fifos to preallocate"),
+    CLI_OPT_KEYWORD ("fifo-pct-first-alloc", cli_type_u32, .max = 100,
+		     .help = "percent of the fifo size allocated first"),
+    CLI_OPT_KEYWORD ("private-segment-size", cli_type_size), VP_CLI_APPNS_ARGS,
+    CLI_OPT_KEYWORD ("tls-engine", cli_type_u32),
+    CLI_OPT_KEYWORD ("report-interval", cli_type_u64, .implied = "1",
+		     .help = "seconds between periodic reports"),
+    CLI_FLAG ("connect-tcp", .help = "HTTP CONNECT of TCP", .excludes = "connect-udp"),
+    CLI_FLAG ("connect-udp", .help = "HTTP CONNECT of UDP"),
+    CLI_FLAG ("stop", .help = "stop the server, the other arguments are not used")),
+  .handler = vp_server_create_command_fn,
   .is_mp_safe = 1,
 };
 
 static clib_error_t *
-vp_client_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
+vp_client_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  unformat_input_t _line_input = {}, *line_input = &_line_input;
   char *default_uri = "tcp://6.0.1.1/1234";
   vp_client_main_t *vpcm = &vp_client_main;
+  cli_value_t *v;
   clib_error_t *error = 0;
-  int rv, timed_run_conflict = 0, tput_conflict = 0, use_default_mode = 1;
-  u64 size;
-  u32 tmp;
+  int rv, use_default_mode;
 
   if (vpcm->test_client_attached)
     return clib_error_return (0, "failed: already running!");
@@ -204,112 +180,58 @@ vp_client_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command
       goto cleanup;
     }
 
-  if (!unformat_user (input, unformat_line_input, line_input))
-    goto parse_config;
-
-  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
+  if ((v = cli_get (ctx, "uri")))
+    vpcm->cfg.uri = (char *) format (0, "%v%c", v->str, 0);
+  vpcm->cfg.n_clients = cli_u64 (ctx, "nclients", vpcm->cfg.n_clients);
+  vpcm->cfg.n_streams = cli_u64 (ctx, "nstreams", vpcm->cfg.n_streams);
+  vpcm->cfg.bytes_to_send = cli_u64 (ctx, "bytes", vpcm->cfg.bytes_to_send);
+  if ((v = cli_get (ctx, "test-timeout")))
+    vpcm->test_timeout = v->f64;
+  if ((v = cli_get (ctx, "syn-timeout")))
+    vpcm->syn_timeout = v->f64;
+  if ((v = cli_get (ctx, "run-time")))
+    vpcm->test_timeout = vpcm->cfg.run_time = v->f64;
+  vpcm->cfg.echo_bytes = cli_flag (ctx, "echo-bytes");
+  vpcm->cfg.fifo_size = cli_u64 (ctx, "fifo-size", vpcm->cfg.fifo_size);
+  vpcm->cfg.private_segment_size =
+    cli_u64 (ctx, "private-segment-size", vpcm->cfg.private_segment_size);
+  vpcm->throughput = cli_u64 (ctx, "throughput", 0) / 8;
+  vpcm->max_chunk_bytes = cli_u64 (ctx, "max-tx-chunk", vpcm->max_chunk_bytes);
+  vpcm->prealloc_fifos = cli_flag (ctx, "preallocate-fifos");
+  vpcm->cfg.fifo_pct_first_alloc =
+    cli_u64 (ctx, "fifo-pct-first-alloc", vpcm->cfg.fifo_pct_first_alloc);
+  vpcm->prealloc_sessions = cli_flag (ctx, "preallocate-sessions");
+  vpcm->connections_per_batch = cli_u64 (ctx, "client-batch", vpcm->connections_per_batch);
+  vpcm->cfg.report_interval_jitter = cli_flag (ctx, "report-jitter");
+  if ((v = cli_get (ctx, "report-interval-total")))
     {
-      if (unformat (line_input, "uri %s", &vpcm->cfg.uri))
-	;
-      else if (unformat (line_input, "nclients %d", &vpcm->cfg.n_clients))
-	;
-      else if (unformat (line_input, "nstreams %d", &vpcm->cfg.n_streams))
-	;
-      else if (unformat (line_input, "bytes %U", unformat_memory_size, &vpcm->cfg.bytes_to_send))
-	{
-	  timed_run_conflict++;
-	  use_default_mode = 0;
-	}
-      else if (unformat (line_input, "test-timeout %f", &vpcm->test_timeout))
-	timed_run_conflict++;
-      else if (unformat (line_input, "syn-timeout %f", &vpcm->syn_timeout))
-	;
-      else if (unformat (line_input, "run-time %f", &vpcm->cfg.run_time))
-	{
-	  vpcm->test_timeout = vpcm->cfg.run_time;
-	  use_default_mode = 0;
-	}
-      else if (unformat (line_input, "echo-bytes"))
-	{
-	  vpcm->cfg.echo_bytes = 1;
-	  use_default_mode = 0;
-	}
-      else if (unformat (line_input, "fifo-size %U", unformat_memory_size, &size))
-	vpcm->cfg.fifo_size = size;
-      else if (unformat (line_input, "private-segment-size %U", unformat_memory_size,
-			 &vpcm->cfg.private_segment_size))
-	;
-      else if (unformat (line_input, "throughput %U", unformat_base10, &vpcm->throughput))
-	vpcm->throughput /= 8;
-      else if (unformat (line_input, "max-tx-chunk %U", unformat_memory_size,
-			 &vpcm->max_chunk_bytes))
-	tput_conflict = 1;
-      else if (unformat (line_input, "preallocate-fifos"))
-	vpcm->prealloc_fifos = 1;
-      else if (unformat (line_input, "fifo-pct-first-alloc %u", &tmp))
-	{
-	  if (tmp > 100)
-	    {
-	      error = clib_error_return (0, "fifo-pct-first-alloc can't be greater than 100");
-	      goto cleanup;
-	    }
-	  vpcm->cfg.fifo_pct_first_alloc = (u8) tmp;
-	}
-      else if (unformat (line_input, "preallocate-sessions"))
-	vpcm->prealloc_sessions = 1;
-      else if (unformat (line_input, "client-batch %u", &tmp))
-	{
-	  if (!tmp)
-	    {
-	      error = clib_error_return (0, "client-batch must be greater than 0");
-	      goto cleanup;
-	    }
-	  vpcm->connections_per_batch = tmp;
-	}
-      else if (unformat (line_input, "report-jitter"))
-	vpcm->cfg.report_interval_jitter = 1;
-      else if (unformat (line_input, "report-interval-total %llu", &vpcm->cfg.report_interval))
-	vpcm->cfg.report_interval_total = 1;
-      else if (unformat (line_input, "report-interval %llu", &vpcm->cfg.report_interval))
-	;
-      else if (unformat (line_input, "report-interval"))
-	vpcm->cfg.report_interval = 1;
-      else if (unformat (line_input, "appns %_%v%_", &vpcm->appns_id))
-	;
-      else if (unformat (line_input, "all-scope"))
-	vpcm->attach_flags |=
-	  (APP_OPTIONS_FLAGS_USE_GLOBAL_SCOPE | APP_OPTIONS_FLAGS_USE_LOCAL_SCOPE);
-      else if (unformat (line_input, "local-scope"))
-	vpcm->attach_flags |= APP_OPTIONS_FLAGS_USE_LOCAL_SCOPE;
-      else if (unformat (line_input, "global-scope"))
-	vpcm->attach_flags |= APP_OPTIONS_FLAGS_USE_GLOBAL_SCOPE;
-      else if (unformat (line_input, "secret %lu", &vpcm->appns_secret))
-	;
-      else if (unformat (line_input, "verbose"))
-	vpcm->cfg.test_cfg.verbose = 1;
-      else if (unformat (line_input, "test-bytes"))
-	vpcm->cfg.test_cfg.test_bytes = 1;
-      else if (unformat (line_input, "tls-engine %d", &vpcm->cfg.tls_engine))
-	;
-      else if (unformat (line_input, "http1"))
-	vpcm->cfg.http_version = HTTP_VERSION_1;
-      else if (unformat (line_input, "http2"))
-	vpcm->cfg.http_version = HTTP_VERSION_2;
-      else if (unformat (line_input, "http3"))
-	vpcm->cfg.http_version = HTTP_VERSION_3;
-      else if (unformat (line_input, "connect-tcp"))
-	vpcm->cfg.http_connect_proto = VP_HTTP_CONNECT_PROTO_TCP;
-      else if (unformat (line_input, "connect-udp"))
-	vpcm->cfg.http_connect_proto = VP_HTTP_CONNECT_PROTO_UDP;
-      else if (unformat (line_input, "uso"))
-	vpcm->cfg.uso = 1;
-      else
-	{
-	  error =
-	    clib_error_return (0, "failed: unknown input `%U'", format_unformat_error, line_input);
-	  goto cleanup;
-	}
+      vpcm->cfg.report_interval = v->u64;
+      vpcm->cfg.report_interval_total = 1;
     }
+  vpcm->cfg.report_interval = cli_u64 (ctx, "report-interval", vpcm->cfg.report_interval);
+  if ((v = cli_get (ctx, "appns")))
+    vpcm->appns_id = vec_dup (v->str);
+  if (cli_flag (ctx, "all-scope"))
+    vpcm->attach_flags |= (APP_OPTIONS_FLAGS_USE_GLOBAL_SCOPE | APP_OPTIONS_FLAGS_USE_LOCAL_SCOPE);
+  if (cli_flag (ctx, "local-scope"))
+    vpcm->attach_flags |= APP_OPTIONS_FLAGS_USE_LOCAL_SCOPE;
+  if (cli_flag (ctx, "global-scope"))
+    vpcm->attach_flags |= APP_OPTIONS_FLAGS_USE_GLOBAL_SCOPE;
+  vpcm->appns_secret = cli_u64 (ctx, "secret", 0);
+  vpcm->cfg.test_cfg.verbose = cli_flag (ctx, "verbose");
+  vpcm->cfg.test_cfg.test_bytes = cli_flag (ctx, "test-bytes");
+  vpcm->cfg.tls_engine = cli_u64 (ctx, "tls-engine", vpcm->cfg.tls_engine);
+  if (cli_flag (ctx, "http1"))
+    vpcm->cfg.http_version = HTTP_VERSION_1;
+  if (cli_flag (ctx, "http2"))
+    vpcm->cfg.http_version = HTTP_VERSION_2;
+  if (cli_flag (ctx, "http3"))
+    vpcm->cfg.http_version = HTTP_VERSION_3;
+  if (cli_flag (ctx, "connect-tcp"))
+    vpcm->cfg.http_connect_proto = VP_HTTP_CONNECT_PROTO_TCP;
+  if (cli_flag (ctx, "connect-udp"))
+    vpcm->cfg.http_connect_proto = VP_HTTP_CONNECT_PROTO_UDP;
+  vpcm->cfg.uso = cli_flag (ctx, "uso");
 
   if (vpcm->max_chunk_bytes > vec_len (vpcm->connect_test_data))
     {
@@ -319,29 +241,16 @@ vp_client_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command
     }
 
   /* if just uri provided do 10 seconds upload test with 1 second report interval */
+  use_default_mode =
+    !cli_flag (ctx, "bytes") && !cli_flag (ctx, "run-time") && !cli_flag (ctx, "echo-bytes");
   if (use_default_mode)
     {
       vpcm->test_timeout = vpcm->cfg.run_time = 10.0;
       vpcm->cfg.report_interval = 1;
     }
-  else
-    {
-      if (timed_run_conflict && vpcm->cfg.run_time)
-	{
-	  error = clib_error_return (0, "failed: invalid arguments for a timed run!");
-	  goto cleanup;
-	}
-      if (vpcm->throughput && tput_conflict)
-	{
-	  error = clib_error_return (0, "failed: can't set fixed tx chunk for a throughput run!");
-	  goto cleanup;
-	}
-      /* if running for given time do periodic stats by default */
-      if (vpcm->cfg.run_time && !vpcm->cfg.report_interval)
-	vpcm->cfg.report_interval = 1;
-    }
-
-parse_config:
+  /* if running for given time do periodic stats by default */
+  else if (vpcm->cfg.run_time && !vpcm->cfg.report_interval)
+    vpcm->cfg.report_interval = 1;
 
   vpcm->cfg.test_cfg.num_test_sessions = vpcm->expected_sessions =
     vpcm->cfg.n_clients * vpcm->cfg.n_streams;
@@ -382,7 +291,6 @@ cleanup:
     }
 
   vp_client_cleanup (vpcm);
-  unformat_free (line_input);
 
   if (error)
     vp_cli ("test failed");
@@ -402,15 +310,43 @@ cleanup:
  ?*/
 VLIB_CLI_COMMAND (vp_client_command, static) = {
   .path = "vperf client",
-  .short_help =
-    "vperf client [nclients <n>] [bytes <bytes>[k|m|g] | run-time <seconds>]\n"
-    "[test-timeout <seconds>] [syn-timeout <seconds>] [echo-bytes]\n"
-    "[fifo-size <bytes>[k|m|g]] [appns <id>] [http1|http2|http3] [tls-engine <id>]\n"
-    "[private-segment-size <bytes>[k|m|g]] [preallocate-fifos] [preallocate-sessions]\n"
-    "[client-batch <n>] [max-tx-chunk <bytes>[k|m]] [nstreams <n>]\n"
-    "[throughput <bytes>[k|m|g]] [report-interval[-total] [<seconds>]] [report-jitter]\n"
-    "[uri <proto://ip:port>] [test-bytes] [verbose] [all-scope|local-scope|global-scope]\n"
-    "[connect-tcp|connect-udp] [fifo-pct-first-alloc <n>]",
-  .function = vp_client_command_fn,
+  .short_help = "Run a vperf client, which measures the throughput of TCP, UDP, TLS, QUIC or "
+		"HTTP; with only the uri it sends for 10 seconds and reports every second",
+  .args = CLI_ARGS (
+    CLI_OPT_KEYWORD ("uri", cli_type_string,
+		     .help = "proto://ip/port to connect to, default tcp://6.0.1.1/1234"),
+    CLI_OPT_KEYWORD ("nclients", cli_type_u32, .min = 1, .help = "number of connections"),
+    CLI_OPT_KEYWORD ("nstreams", cli_type_u32, .min = 1,
+		     .help = "QUIC or HTTP streams per connection"),
+    CLI_OPT_KEYWORD ("bytes", cli_type_size, .help = "bytes to send by each client"),
+    CLI_OPT_KEYWORD ("run-time", cli_type_duration, .excludes = "bytes,test-timeout",
+		     .help = "length of a timed run"),
+    CLI_OPT_KEYWORD ("test-timeout", cli_type_duration),
+    CLI_OPT_KEYWORD ("syn-timeout", cli_type_duration),
+    CLI_FLAG ("echo-bytes", .help = "do not use zero copy, the server echoes the data"),
+    CLI_OPT_KEYWORD ("fifo-size", cli_type_size, .max = CLIB_U32_MAX),
+    CLI_OPT_KEYWORD ("private-segment-size", cli_type_size),
+    CLI_OPT_KEYWORD ("throughput", cli_type_base10, .help = "target bits per second"),
+    CLI_OPT_KEYWORD ("max-tx-chunk", cli_type_size, .excludes = "throughput",
+		     .help = "largest chunk sent at once"),
+    CLI_FLAG ("preallocate-fifos"), CLI_FLAG ("preallocate-sessions"),
+    CLI_OPT_KEYWORD ("fifo-pct-first-alloc", cli_type_u32, .max = 100,
+		     .help = "percent of the fifo size allocated first"),
+    CLI_OPT_KEYWORD ("client-batch", cli_type_u32, .min = 1,
+		     .help = "connections to rx and tx at once"),
+    CLI_OPT_KEYWORD ("report-interval", cli_type_u64, .implied = "1",
+		     .excludes = "report-interval-total",
+		     .help = "seconds between periodic reports"),
+    CLI_OPT_KEYWORD ("report-interval-total", cli_type_u64,
+		     .help = "seconds between periodic reports of the totals since the start"),
+    CLI_FLAG ("report-jitter", .help = "report the jitter in the periodic reports"),
+    VP_CLI_APPNS_ARGS, CLI_FLAG ("verbose"),
+    CLI_FLAG ("test-bytes", .help = "check the content of the received data"),
+    CLI_OPT_KEYWORD ("tls-engine", cli_type_u32), CLI_FLAG ("http1", .excludes = "http2,http3"),
+    CLI_FLAG ("http2", .excludes = "http3"), CLI_FLAG ("http3"),
+    CLI_FLAG ("connect-tcp", .help = "HTTP CONNECT of TCP", .excludes = "connect-udp"),
+    CLI_FLAG ("connect-udp", .help = "HTTP CONNECT of UDP"),
+    CLI_FLAG ("uso", .help = "UDP segmentation offload")),
+  .handler = vp_client_command_fn,
   .is_mp_safe = 1,
 };
