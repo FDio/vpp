@@ -1,0 +1,140 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "8ac35d68_3cb51a2f",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 3
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 193
+      },
+      "writtenOn": "2026-12-10T18:19:21Z",
+      "side": 1,
+      "message": "nits",
+      "revId": "4b706e31965294c2a5c3f13c0f62bdf7bc6e1705",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "0f816915_40c2d741",
+        "filename": "src/vnet/session/transport_types.h",
+        "patchSetId": 3
+      },
+      "lineNbr": 259,
+      "author": {
+        "id": 193
+      },
+      "writtenOn": "2026-12-10T18:19:21Z",
+      "side": 1,
+      "message": "any reason why not last?",
+      "revId": "4b706e31965294c2a5c3f13c0f62bdf7bc6e1705",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "e129160a_502d9997",
+        "filename": "src/vnet/tcp/tcp.c",
+        "patchSetId": 3
+      },
+      "lineNbr": 159,
+      "author": {
+        "id": 193
+      },
+      "writtenOn": "2026-12-10T18:19:21Z",
+      "side": 1,
+      "message": "everything under a big predict_false before the tcp_connection_bind?",
+      "revId": "4b706e31965294c2a5c3f13c0f62bdf7bc6e1705",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "5a3730c8_387f422f",
+        "filename": "src/vnet/tcp/tcp.c",
+        "patchSetId": 3
+      },
+      "lineNbr": 883,
+      "author": {
+        "id": 193
+      },
+      "writtenOn": "2026-12-10T18:19:21Z",
+      "side": 1,
+      "message": "can\u0027t we do all of this at the bottom?",
+      "revId": "4b706e31965294c2a5c3f13c0f62bdf7bc6e1705",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "1000bea6_a10a2433",
+        "filename": "src/vnet/tcp/tcp_input.c",
+        "patchSetId": 3
+      },
+      "lineNbr": 2716,
+      "author": {
+        "id": 193
+      },
+      "writtenOn": "2026-12-10T18:19:21Z",
+      "side": 1,
+      "message": "why not do it in tcp_protect_init_from_listener?",
+      "revId": "4b706e31965294c2a5c3f13c0f62bdf7bc6e1705",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "2277625b_991ef749",
+        "filename": "src/vnet/tcp/tcp_input.c",
+        "patchSetId": 3
+      },
+      "lineNbr": 2933,
+      "author": {
+        "id": 193
+      },
+      "writtenOn": "2026-12-10T18:19:21Z",
+      "side": 1,
+      "message": "can we or it with the `error !\u003d TCP_ERROR_NONE` lower to visually know we\u0027re on the exception path?",
+      "revId": "4b706e31965294c2a5c3f13c0f62bdf7bc6e1705",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "8cfe5948_c2acaf8b",
+        "filename": "src/vnet/tcp/tcp_output.c",
+        "patchSetId": 3
+      },
+      "lineNbr": 310,
+      "author": {
+        "id": 193
+      },
+      "writtenOn": "2026-12-10T18:19:21Z",
+      "side": 1,
+      "message": "anything against, and this holds for all code, doing something like \n`if (protected) {declare and grab ao, do stuff}` model?",
+      "revId": "4b706e31965294c2a5c3f13c0f62bdf7bc6e1705",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "5c9b23f7_3278c67a",
+        "filename": "src/vnet/tcp/tcp_packet.h",
+        "patchSetId": 3
+      },
+      "lineNbr": 410,
+      "author": {
+        "id": 193
+      },
+      "writtenOn": "2026-12-10T18:19:21Z",
+      "side": 1,
+      "message": "predict_false or you think cpu is smart enough? Would also love not to have the cost of md5 here, can we catch both with one if and then disambiguate inside?",
+      "revId": "4b706e31965294c2a5c3f13c0f62bdf7bc6e1705",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
