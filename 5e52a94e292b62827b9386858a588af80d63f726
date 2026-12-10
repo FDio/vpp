@@ -16,6 +16,24 @@
       "message": "This comment would be better placed in `remark` argument of `virtual_sleep`. That way it\u0027s seen in logs as well.\n\n```\nself.virtual_sleep(max_resp_time, remark\u003d\"waiting for full IGMP query response window\")\n```",
       "revId": "5e52a94e292b62827b9386858a588af80d63f726",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "3b61d9b7_a7df5c36",
+        "filename": "test/test_igmp.py",
+        "patchSetId": 2
+      },
+      "lineNbr": 186,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-10T16:02:06Z",
+      "side": 1,
+      "message": "Done, thanks.",
+      "parentUuid": "58cc0ce3_1cc008b9",
+      "revId": "5e52a94e292b62827b9386858a588af80d63f726",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
