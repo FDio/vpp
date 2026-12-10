@@ -407,10 +407,37 @@ set_bgp_policy_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
       vec_add1 (t.add_communities, c);
   }
 
+  if (err == 0 && (v = cli_get (ctx, "ext-community")))
+    {
+      t.has_ext_community = 1;
+      err = bgp_ext_community_parse (v->str, &t.ext_community);
+    }
+
+  if (err == 0 && (v = cli_get (ctx, "large-community")))
+    {
+      t.has_large_community = 1;
+      err = bgp_large_community_parse (v->str, &t.large_community);
+    }
+
+  cli_foreach (v, ctx, "add-ext-community")
+  {
+    u64 c;
+
+    if (err == 0 && (err = bgp_ext_community_parse (v->str, &c)) == 0)
+      vec_add1 (t.add_ext_communities, c);
+  }
+
+  cli_foreach (v, ctx, "add-large-community")
+  {
+    bgp_large_community_t c;
+
+    if (err == 0 && (err = bgp_large_community_parse (v->str, &c)) == 0)
+      vec_add1 (t.add_large_communities, c);
+  }
+
   if (err)
     {
-      vec_free (t.prefixes);
-      vec_free (t.add_communities);
+      bgp_policy_term_free (&t);
       return err;
     }
 
@@ -431,13 +458,20 @@ VLIB_CLI_COMMAND (set_bgp_policy_command, static) = {
     CLI_OPT_KEYWORD ("le", cli_type_u32, .max = 128, .help = "longest length of the route"),
     CLI_OPT_KEYWORD ("community", cli_type_string,
 		     .help = "the route has the community, ASN:value or a well-known one"),
+    CLI_OPT_KEYWORD ("ext-community", cli_type_string,
+		     .help = "the route has the extended community, rt:<asn|ipv4>:<n>, "
+			     "soo:<asn|ipv4>:<n> or 0x<16 hex digits>"),
+    CLI_OPT_KEYWORD ("large-community", cli_type_string,
+		     .help = "the route has the large community, <asn>:<n>:<n>"),
     CLI_OPT_KEYWORD ("as-path-contains", cli_type_u32, .min = 1,
 		     .help = "the AS path of the route has the ASN"),
     CLI_FLAG ("reject", .help = "the route is rejected, accepted if not given"),
     CLI_OPT_KEYWORD ("local-pref", cli_type_u32), CLI_OPT_KEYWORD ("med", cli_type_u32),
     CLI_OPT_KEYWORD ("prepend", cli_type_u32, .max = 16,
 		     .help = "times the local AS is prepended to the AS path"),
-    CLI_OPT_KEYWORD_F ("add-community", cli_type_string, CLI_F_REPEAT)),
+    CLI_OPT_KEYWORD_F ("add-community", cli_type_string, CLI_F_REPEAT),
+    CLI_OPT_KEYWORD_F ("add-ext-community", cli_type_string, CLI_F_REPEAT),
+    CLI_OPT_KEYWORD_F ("add-large-community", cli_type_string, CLI_F_REPEAT)),
   .handler = set_bgp_policy_command_fn,
 };
 
@@ -741,6 +775,8 @@ static const cli_column_t bgp_route_columns[] = {
   { "as_path", "AS Path" },
   { "origin", "Origin" },
   { "communities", "Communities" },
+  { "ext_communities", "Ext Communities" },
+  { "large_communities", "Large Communities" },
   { "originator_id", "Originator" },
   { "cluster_list", "Cluster List" },
   {},
@@ -753,6 +789,26 @@ format_bgp_communities (u8 *s, va_list *args)
 
   vec_foreach (c, communities)
     s = format (s, "%s%U", c > communities ? " " : "", format_bgp_community, *c);
+  return s;
+}
+
+static u8 *
+format_bgp_ext_communities (u8 *s, va_list *args)
+{
+  u64 *communities = va_arg (*args, u64 *), *c;
+
+  vec_foreach (c, communities)
+    s = format (s, "%s%U", c > communities ? " " : "", format_bgp_ext_community, *c);
+  return s;
+}
+
+static u8 *
+format_bgp_large_communities (u8 *s, va_list *args)
+{
+  bgp_large_community_t *communities = va_arg (*args, bgp_large_community_t *), *c;
+
+  vec_foreach (c, communities)
+    s = format (s, "%s%U", c > communities ? " " : "", format_bgp_large_community, c);
   return s;
 }
 
@@ -818,6 +874,10 @@ show_bgp_routes_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 	  bgp_show_str (&show, "as_path", "%U", format_bgp_as_path, a->as_path);
 	  bgp_show_str (&show, "origin", "%U", format_bgp_origin, a->origin);
 	  bgp_show_str (&show, "communities", "%U", format_bgp_communities, a->communities);
+	  bgp_show_str (&show, "ext_communities", "%U", format_bgp_ext_communities,
+			a->ext_communities);
+	  bgp_show_str (&show, "large_communities", "%U", format_bgp_large_communities,
+			a->large_communities);
 	  if (a->originator_id.as_u32)
 	    bgp_show_str (&show, "originator_id", "%U", format_ip4_address, &a->originator_id);
 	  if (vec_len (a->cluster_list))

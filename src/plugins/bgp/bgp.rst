@@ -25,9 +25,9 @@ The plugin supports:
   exchanged with an eBGP peer without them
 * originating networks and the connected and static routes of the FIB
 * communities (RFC 1997), and the meaning of the well-known ones
+* extended (RFC 4360) and large (RFC 8092) communities
 
-Confederations, add-path, large and extended communities, VPNs and BFD are
-not supported.
+Confederations, add-path, VPNs and BFD are not supported.
 
 Getting started
 ---------------
@@ -225,6 +225,14 @@ if it matches all of its conditions:
    The route is in the prefix, repeated for several, with the length of the
    prefix, or a length from ``ge <n>`` to ``le <n>``.
 
+``ext-community <community>``
+   The route has the extended community: ``rt:<asn>:<n>`` or
+   ``rt:<ipv4>:<n>`` for a route target, ``soo:`` with the same for a route
+   origin, or ``0x`` and the 8 octets of any type as hex digits.
+
+``large-community <asn>:<n>:<n>``
+   The route has the large community.
+
 ``community <community>``
    The route has the community, ``<asn>:<value>`` or one of ``no-export``,
    ``no-advertise`` and ``no-export-subconfed``.
@@ -240,8 +248,9 @@ A term which accepts a route can change it:
 ``prepend <n>``
    Prepend the local AS n times, in addition to the AS an eBGP peer gets.
 
-``add-community <community>``
-   Add a community, repeated for several.
+``add-community <community>``, ``add-ext-community <community>``, ``add-large-community <community>``
+   Add a community, repeated for several. The extended communities whose
+   type is not transitive do not go to eBGP peers.
 
 ``reject`` rejects the routes which match. ``delete bgp policy <name> [term
 <n>]`` deletes a term or the policy. A change of a policy applies to the

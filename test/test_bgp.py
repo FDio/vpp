@@ -593,6 +593,49 @@ class TestBGP(VppTestCase):
         self.wait_for(lambda: not self.routes(0), remark="the routes gone")
         self.assertFalse(find_route(self, "192.0.2.0", 24))
 
+    def test_large_and_ext_communities(self):
+        """Large and extended communities, in policies and to eBGP peers"""
+        a, b, c = (i.local_ip4 for i in self.lo_interfaces)
+        prefix = "192.0.2.0/24"
+        ext, ext_nt, large = "rt:65001:7", "0x4300000000000001", "65001:1:2"
+        self.cli(f"set bgp asn {AS_A} router-id {ID_B} vrf 1")
+        self.cli(f"set bgp asn {AS_B} router-id {ID_C} vrf 2")
+        self.cli("set bgp policy all term 10")
+        self.cli(
+            f"set bgp policy tag term 10 add-ext-community {ext} "
+            f"add-ext-community {ext_nt} add-large-community {large}"
+        )
+        self.cli(f"set bgp policy pref term 10 large-community {large} local-pref 200")
+        self.cli("set bgp policy pref term 20")
+        pol = "import-policy all export-policy all"
+        self.cli(
+            f"set bgp neighbor {b} remote-as {AS_A} local-address {a} "
+            "import-policy pref"
+        )
+        self.cli(
+            f"set bgp neighbor {a} remote-as {AS_A} vrf 1 local-address {b} "
+            "export-policy tag"
+        )
+        self.cli(f"set bgp neighbor {c} remote-as {AS_B} local-address {a} {pol}")
+        self.cli(f"set bgp neighbor {a} remote-as {AS_A} vrf 2 local-address {c} {pol}")
+        self.cli(f"set bgp network {prefix} vrf 1")
+        self.wait_established()
+
+        # A matches the large community of the route of B
+        r = self.wait_for(lambda: self.routes(0).get(prefix), remark="route of B")
+        self.assertEqual(r["ext_communities"], f"{ext} {ext_nt}")
+        self.assertEqual(r["large_communities"], large)
+        self.assertEqual(r["local_pref"], 200)
+
+        # and the extended one
+        self.cli(f"set bgp policy pref term 10 ext-community {ext} med 50")
+        self.wait_for(lambda: self.routes(0)[prefix]["med"] == 50, remark="med")
+
+        # the non-transitive extended community does not go to eBGP
+        r = self.wait_for(lambda: self.routes(2).get(prefix), remark="route at C")
+        self.assertEqual(r["ext_communities"], ext)
+        self.assertEqual(r["large_communities"], large)
+
     def test_redistribute(self):
         """Routes of the FIB originated by BGP"""
         self.add_ibgp_peers()

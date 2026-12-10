@@ -34,6 +34,8 @@ typedef struct
   ip_prefix_t *prefixes;
   u32 ge, le, as_path_contains, action, local_pref, med, prepend;
   u8 *community, **add_communities;
+  u8 *ext_community, **add_ext_communities;
+  u8 *large_community, **add_large_communities;
 } bgp_config_term_t;
 
 typedef struct
@@ -151,6 +153,15 @@ static clib_config_field_t bgp_config_term_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("prepend", bgp_config_term_t, prepend, clib_config_type_uint, .max = 16,
 		     .help = "times the local AS is prepended to the AS path"),
   CLIB_CONFIG_LIST ("add-communities", bgp_config_term_t, add_communities, u8 *,
+		    clib_config_type_string),
+  CLIB_CONFIG_VALUE ("ext-community", bgp_config_term_t, ext_community, clib_config_type_string,
+		     .help = "the route has the extended community, rt:<asn|ipv4>:<n>, "
+			     "soo:<asn|ipv4>:<n> or 0x<16 hex digits>"),
+  CLIB_CONFIG_LIST ("add-ext-communities", bgp_config_term_t, add_ext_communities, u8 *,
+		    clib_config_type_string),
+  CLIB_CONFIG_VALUE ("large-community", bgp_config_term_t, large_community, clib_config_type_string,
+		     .help = "the route has the large community, <asn>:<n>:<n>"),
+  CLIB_CONFIG_LIST ("add-large-communities", bgp_config_term_t, add_large_communities, u8 *,
 		    clib_config_type_string));
 
 static clib_config_field_t bgp_config_policy_fields[] =
@@ -320,11 +331,36 @@ bgp_config_policy_add (bgp_config_policy_t *p)
 	    vec_add1 (t.add_communities, c);
 	}
 
-      if (err)
+      if (err == 0 && ct->ext_community)
 	{
-	  vec_free (t.prefixes);
-	  vec_free (t.add_communities);
+	  t.has_ext_community = 1;
+	  err = bgp_ext_community_parse (ct->ext_community, &t.ext_community);
 	}
+
+      if (err == 0 && ct->large_community)
+	{
+	  t.has_large_community = 1;
+	  err = bgp_large_community_parse (ct->large_community, &t.large_community);
+	}
+
+      vec_foreach (s, ct->add_ext_communities)
+	{
+	  u64 c;
+
+	  if (err == 0 && (err = bgp_ext_community_parse (*s, &c)) == 0)
+	    vec_add1 (t.add_ext_communities, c);
+	}
+
+      vec_foreach (s, ct->add_large_communities)
+	{
+	  bgp_large_community_t c;
+
+	  if (err == 0 && (err = bgp_large_community_parse (*s, &c)) == 0)
+	    vec_add1 (t.add_large_communities, c);
+	}
+
+      if (err)
+	bgp_policy_term_free (&t);
       else
 	err = bgp_policy_term_set (p->name, &t);
 
