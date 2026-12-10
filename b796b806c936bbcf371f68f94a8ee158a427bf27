@@ -16,6 +16,24 @@
       "message": "Damjan, Jerome,\ndo either of you have armada hardware on which you can verify this change",
       "revId": "b796b806c936bbcf371f68f94a8ee158a427bf27",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "adcef6ed_13a9888c",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-10T08:33:39Z",
+      "side": 1,
+      "message": "Hi Dave, no, I do not have Armada hardware, so I cannot verify this change on a real device.",
+      "parentUuid": "8f83b5ac_2effc360",
+      "revId": "b796b806c936bbcf371f68f94a8ee158a427bf27",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
