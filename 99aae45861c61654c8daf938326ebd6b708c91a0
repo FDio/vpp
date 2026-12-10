@@ -1,0 +1,58 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "39ce67dd_89b9d602",
+        "filename": "src/plugins/spdk/README.md",
+        "patchSetId": 8
+      },
+      "lineNbr": 147,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-10T10:16:00Z",
+      "side": 1,
+      "message": "VPP’s VFIO open path maps VLIB packet buffers read/write in the shared container, so the NVMe controller can DMA outside the SPDK arena. Skipping that mapping during NVMe open would still leave any NIC mappings visible to the SSD. Could we put the NVMe controller’s IOMMU group in a dedicated VFIO container and map only the SPDK arena there?",
+      "tag": "prview:9ce0e6a24c45ad7e808122cab31e2afb:99aae45861c61654c8daf938326ebd6b708c91a0",
+      "revId": "99aae45861c61654c8daf938326ebd6b708c91a0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "90ab3496_84eb39d3",
+        "filename": "src/plugins/spdk/spdk_plugin.c",
+        "patchSetId": 8
+      },
+      "lineNbr": 760,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-10T10:16:00Z",
+      "side": 1,
+      "message": "If a no-PCI app is already running, a second start without `no-pci` can reserve 512 MiB of process-lifetime physmem before returning `EALREADY`. Could we check the app state before preparing the PCI arena so a rejected start leaves memory usage unchanged?",
+      "tag": "prview:9ce0e6a24c45ad7e808122cab31e2afb:99aae45861c61654c8daf938326ebd6b708c91a0",
+      "revId": "99aae45861c61654c8daf938326ebd6b708c91a0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "455cf1e2_6c461550",
+        "filename": "src/plugins/spdk/spdk_vpp_env.c",
+        "patchSetId": 8
+      },
+      "lineNbr": 164,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-10T10:16:00Z",
+      "side": 1,
+      "message": "On a host with 1 GiB default hugepages, VPP\u0027s physmem allocator rejects this 2 MiB page request even when memory is available. That makes PCI-mode startup fail with `ENOMEM` before any device is opened. Could we use the configured physmem page size for both arena creation and the DMA mapping loop?",
+      "tag": "prview:9ce0e6a24c45ad7e808122cab31e2afb:99aae45861c61654c8daf938326ebd6b708c91a0",
+      "revId": "99aae45861c61654c8daf938326ebd6b708c91a0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
