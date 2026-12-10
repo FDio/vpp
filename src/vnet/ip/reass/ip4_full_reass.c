@@ -2067,6 +2067,23 @@ ip4_full_reass_enable_disable_with_refcnt (u32 sw_if_index, int is_enable)
   return 0;
 }
 
+/* Clear per-interface refcounts when the interface is deleted. */
+static clib_error_t *
+ip4_full_reass_sw_interface_add_del (vnet_main_t *vnm, u32 sw_if_index, u32 is_add)
+{
+  ip4_full_reass_main_t *rm = &ip4_full_reass_main;
+
+  if (is_add)
+    return 0;
+
+  if (sw_if_index < vec_len (rm->feature_use_refcount_per_intf))
+    rm->feature_use_refcount_per_intf[sw_if_index] = 0;
+
+  return 0;
+}
+
+VNET_SW_INTERFACE_ADD_DEL_FUNCTION (ip4_full_reass_sw_interface_add_del);
+
 void
 ip4_local_full_reass_enable_disable (int enable)
 {
