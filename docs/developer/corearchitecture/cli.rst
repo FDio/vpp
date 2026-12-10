@@ -304,6 +304,10 @@ Generic types for values which are not tied to a component:
      - ``v->u64``, bytes
      - ``4096``, ``4K``, ``64M``, ``2G``, ``1T`` (powers of 1024), ``.min`` and
        ``.max`` are in bytes
+   * - ``cli_type_base10``
+     - ``v->u64``
+     - ``100``, ``10K``, ``12M``, ``2G``, ``1T`` (powers of 1000), for counts
+       and rates, ``.min`` and ``.max`` apply
    * - ``cli_type_bool``
      - ``v->index``, 0 or 1
      - ``on``, ``off``, also ``enable``, ``disable``, ``yes``, ``no``, ``true``,

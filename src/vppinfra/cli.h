@@ -258,6 +258,8 @@ __clib_export extern cli_type_t cli_type_bitmap;
 __clib_export extern cli_type_t cli_type_duration;
 /* v->u64 is bytes: 4096, 4K, 64M, 2G, 1T (powers of 1024), min and max apply */
 __clib_export extern cli_type_t cli_type_size;
+/* v->u64: 100, 10K, 12M, 2G, 1T (powers of 1000), min and max apply */
+__clib_export extern cli_type_t cli_type_base10;
 /* v->index is 1 for on, enable, yes, true and 0 for off, disable, no, false */
 __clib_export extern cli_type_t cli_type_bool;
 /* v->str is a vector of bytes: 0xdead, dead. max is the number of bytes */
