@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "8f83b5ac_2effc360",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 10
+      },
+      "writtenOn": "2026-12-10T02:26:26Z",
+      "side": 1,
+      "message": "Damjan, Jerome,\ndo either of you have armada hardware on which you can verify this change",
+      "revId": "b796b806c936bbcf371f68f94a8ee158a427bf27",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
