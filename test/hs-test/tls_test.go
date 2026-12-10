@@ -29,7 +29,7 @@ func init() {
 		TlsDtlsVerifyPeerTest,
 		TlsDtlsHostnameTest,
 		TlsAlpnEmptyServerListTest, TlsAlpnEmptyClientListTest, TlsCrlRejectThenAllowTest,
-		TlsDtlsCloseQueuedTest,
+		TlsDtlsCloseQueuedTest, TlsDtlsServerHandshakeFailTest,
 		TlsDtlsHandshakeFailTest,
 		TlsDtlsDetachPendingTest,
 		TlsPicotlsAlpnEmptyServerListTest, TlsPicotlsAlpnEmptyClientListTest, TlsPeerCertCloseTest, TlsIpSanTest,
@@ -238,6 +238,31 @@ func TlsDtlsCloseQueuedTest(s *TlsSuite) {
 		return serverVpp.Vppctl("show test tls server")
 	}).WithTimeout(5*time.Second).WithPolling(500*time.Millisecond).
 		Should(MatchRegexp("received bytes [1-9]"), "server did not receive the data")
+}
+
+// A dtls server that shares no cipher with the client fails the handshake on the client's first
+// flight. Nothing else arrives over udp, so the server must close its transport right away.
+func TlsDtlsServerHandshakeFailTest(s *TlsSuite) {
+	serverVpp := s.Containers.ServerVpp.VppInstance
+	clientVpp := s.Containers.ClientVpp.VppInstance
+	serverIp := s.Interfaces.Server.Ip4AddressString()
+	uri := "dtls://" + JoinHostPort(serverIp, s.Ports.Port2)
+
+	// The profile's only cipher needs an rsa certificate, the server's is ecdsa
+	o := serverVpp.Vppctl("test tls server cert-type ecdsa uri dtls://" + JoinHostPort(serverIp, s.Ports.Port1))
+	AssertContains(o, "server started")
+	o = serverVpp.Vppctl("app crypto add tls-profile app test_tls_server cipher-list AES128-SHA")
+	AssertContains(o, "profile 0")
+	AssertContains(serverVpp.Vppctl("test tls server cert-type ecdsa profile-index 0 uri "+uri),
+		"server started")
+	serverSessions := serverVpp.Vppctl("show session")
+	o = clientVpp.Vppctl("test tls client uri " + uri)
+	Log(o)
+	AssertNotContains(o, "ALPN selected")
+	Eventually(func() string {
+		return serverVpp.Vppctl("show session")
+	}).WithTimeout(5*time.Second).WithPolling(500*time.Millisecond).
+		Should(Equal(serverSessions), "server session not closed")
 }
 
 // A listener without a cert asks the app for one only once, and the handshake resumes with it

@@ -1827,6 +1827,14 @@ openssl_ctx_init_server (tls_ctx_t * ctx)
       if (err != SSL_ERROR_WANT_WRITE)
 	break;
     }
+  /* The client's first flight was already received and the handshake failed on it. Over udp
+   * nothing else may arrive, so let the caller close the transport */
+  if (err == SSL_ERROR_SSL)
+    {
+      /* Drop the errors not reported, they would fail later calls on other connections */
+      ERR_clear_error ();
+      return -1;
+    }
   if (ctx->tls_type == TRANSPORT_PROTO_DTLS)
     openssl_dtls_timer_update (oc);
 
