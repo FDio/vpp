@@ -6,12 +6,14 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 
+import ipaddress
 import unittest
 import time
 import socket
 from socket import inet_pton, inet_ntop
 
 from vpp_object import VppObject
+from vpp_ip_route import VppIpRoute, VppRoutePath
 
 from scapy.packet import raw
 from scapy.layers.l2 import Ether, ARP
@@ -817,6 +819,60 @@ class TestVRRP4(VppTestCase):
         self.assertEqual(icmptypes[rx_pkts[0][ICMP].type], "echo-reply")
         self.assertEqual(rx_pkts[0][ICMP].seq, 1)
         self.assertEqual(rx_pkts[0][ICMP].id, self.pg0.sw_if_index)
+
+    def test_vrrp4_master_glean_src(self):
+        """IPv4 Master VR does not resolve hosts from its virtual address"""
+
+        # a route to the prefix of pg0, as from a routing protocol, is in the
+        # table before pg0 has its address in it
+        prefix = ipaddress.ip_network(
+            "%s/%d" % (self.pg0.local_ip4, self.pg0.local_ip4_prefix_len),
+            strict=False,
+        )
+        self.pg0.unconfig_ip4()
+        route = VppIpRoute(
+            self,
+            str(prefix.network_address),
+            prefix.prefixlen,
+            [VppRoutePath(self.pg1.remote_ip4, self.pg1.sw_if_index)],
+        )
+        route.add_vpp_config()
+        self.pg0.config_ip4()
+
+        vr_id = 100
+        prio = 100
+        intvl = self._default_adv
+        vip = self.pg0.remote_hosts[4].ip4
+        flags = VRRP_VR_FLAG_PREEMPT | VRRP_VR_FLAG_ACCEPT
+        vr = VppVRRPVirtualRouter(
+            self, self.pg0, vr_id, prio=prio, intvl=intvl, flags=flags, vips=[vip]
+        )
+        self._vrs.append(vr)
+        vr.add_vpp_config()
+        vr.start_stop(is_start=1)
+        time.sleep(vr.start_time() + vr.master_down_seconds() - time.time())
+        vr.assert_state_equals(VRRP_VR_STATE_MASTER)
+
+        # forward to a host of pg0 that is not resolved yet: the ARP request
+        # is from the address of pg0, not from the virtual address
+        host = str(prefix.network_address + 100)
+        pkt = (
+            Ether(dst=self.pg1.local_mac, src=self.pg1.remote_mac)
+            / IP(src=self.pg1.remote_ip4, dst=host)
+            / ICMP(seq=1, type="echo-request")
+        )
+        self.pg_send(self.pg1, [pkt])
+        rx_pkts = self.pg0.get_capture(
+            expected_count=1,
+            timeout=1,
+            filter_out_fn=lambda p: not (
+                p.haslayer(ARP) and p[ARP].op == 1 and p[ARP].pdst == host
+            ),
+        )
+        self.assertEqual(rx_pkts[0][ARP].psrc, self.pg0.local_ip4)
+        self.assertEqual(rx_pkts[0][ARP].hwsrc, self.pg0.local_mac)
+
+        route.remove_vpp_config()
 
     @unittest.skipUnless(config.extended, "part of extended tests")
     def test_vrrp4_intf_tracking(self):

@@ -11243,6 +11243,208 @@ fib_test_join (void)
     return (res);
 }
 
+/*
+ * The source of the glean of a connected prefix is the address of the
+ * interface in the prefix that was added first, whatever the order in which
+ * the FIB sees the connected prefix and the local prefixes of its addresses.
+ */
+static ip4_address_t
+fib_test_glean_src_v4 (fib_node_index_t fib_index, const fib_prefix_t *pfx)
+{
+    const ip_adjacency_t *adj;
+    fib_node_index_t fei;
+    ip4_address_t none = { 0 };
+    adj_index_t ai;
+
+    fei = fib_table_lookup_exact_match(fib_index, pfx);
+    if (FIB_NODE_INDEX_INVALID == fei)
+        return (none);
+    ai = fib_entry_get_adj(fei);
+    if (ADJ_INDEX_INVALID == ai)
+        return (none);
+    adj = adj_get(ai);
+    if (IP_LOOKUP_NEXT_GLEAN != adj->lookup_next_index)
+        return (none);
+
+    return (adj->sub_type.glean.rx_pfx.fp_addr.ip4);
+}
+
+/*
+ * Add or delete a /24 address of an interface; 0 on success. The error, if
+ * any, is reported and freed.
+ */
+static int
+fib_test_glean_addr (u32 sw_if_index, ip4_address_t *addr, u8 is_del)
+{
+    clib_error_t *error;
+
+    error = ip4_add_del_interface_address(vlib_get_main(), sw_if_index,
+                                          addr, 24, is_del);
+    if (NULL == error)
+        return (0);
+
+    clib_error_report(error);
+    return (1);
+}
+
+static int
+fib_test_glean_src (void)
+{
+    const test_main_t *tm = &test_main;
+    u32 sw_if_index = tm->hw[1]->sw_if_index;
+    fib_node_index_t fib_index = 0;
+    int res = 0;
+
+    const int path_list_pool_size = fib_path_list_pool_size();
+    const int entry_pool_size = fib_entry_pool_size();
+    const int adj_nbr_size = adj_nbr_db_size();
+    const int adj_glean_size = adj_glean_db_size();
+
+    /* 10.20.0.0/24, its first address 10.20.0.2, a later one 10.20.0.1 */
+    const fib_prefix_t pfx_10_20_0_0_s_24 = {
+        .fp_len = 24,
+        .fp_proto = FIB_PROTOCOL_IP4,
+        .fp_addr.ip4.as_u32 = clib_host_to_net_u32(0x0a140000),
+    };
+    const fib_prefix_t pfx_10_20_0_0_s_28 = {
+        .fp_len = 28,
+        .fp_proto = FIB_PROTOCOL_IP4,
+        .fp_addr.ip4.as_u32 = clib_host_to_net_u32(0x0a140000),
+    };
+    ip4_address_t a_2 = { .as_u32 = clib_host_to_net_u32(0x0a140002) };
+    ip4_address_t a_1 = { .as_u32 = clib_host_to_net_u32(0x0a140001) };
+    const ip46_address_t nh_10_10_10_1 = {
+        .ip4.as_u32 = clib_host_to_net_u32(0x0a0a0a01),
+    };
+
+    /*
+     * The checks use FIB_TEST_I, which does not return: the addresses and
+     * routes are removed whatever the result, so that the tests that follow
+     * find the interfaces and the table as they were.
+     */
+
+    /*
+     * The addresses of an interface, without any other route
+     */
+    res = FIB_TEST_I((0 == fib_test_glean_addr(sw_if_index, &a_2, 0)),
+                     "10.20.0.2/24 added");
+    res = FIB_TEST_I((0 == fib_test_glean_addr(sw_if_index, &a_1, 0)),
+                     "10.20.0.1/24 added");
+    res = FIB_TEST_I((a_2.as_u32 ==
+                      fib_test_glean_src_v4(fib_index,
+                                            &pfx_10_20_0_0_s_24).as_u32),
+                     "glean source is the first address");
+
+    /* the first address goes: the other one is the source */
+    res = FIB_TEST_I((0 == fib_test_glean_addr(sw_if_index, &a_2, 1)),
+                     "10.20.0.2/24 deleted");
+    res = FIB_TEST_I((a_1.as_u32 ==
+                      fib_test_glean_src_v4(fib_index,
+                                            &pfx_10_20_0_0_s_24).as_u32),
+                     "glean source is the remaining address");
+
+    /* it comes back, after the other one, which is now the first */
+    res = FIB_TEST_I((0 == fib_test_glean_addr(sw_if_index, &a_2, 0)),
+                     "10.20.0.2/24 added again");
+    res = FIB_TEST_I((a_1.as_u32 ==
+                      fib_test_glean_src_v4(fib_index,
+                                            &pfx_10_20_0_0_s_24).as_u32),
+                     "glean source stays the first address");
+
+    res = FIB_TEST_I((0 == fib_test_glean_addr(sw_if_index, &a_1, 1)),
+                     "10.20.0.1/24 deleted");
+    res = FIB_TEST_I((0 == fib_test_glean_addr(sw_if_index, &a_2, 1)),
+                     "10.20.0.2/24 deleted");
+
+    /*
+     * The prefix is in the table from another source, a route of a routing
+     * protocol, before the interface has an address in it
+     */
+    fib_table_entry_update_one_path(fib_index, &pfx_10_20_0_0_s_24,
+                                    FIB_SOURCE_API,
+                                    FIB_ENTRY_FLAG_NONE,
+                                    DPO_PROTO_IP4,
+                                    &nh_10_10_10_1,
+                                    tm->hw[0]->sw_if_index,
+                                    ~0, // invalid fib index
+                                    1,
+                                    NULL,
+                                    FIB_ROUTE_PATH_FLAG_NONE);
+
+    res = FIB_TEST_I((0 == fib_test_glean_addr(sw_if_index, &a_2, 0)),
+                     "10.20.0.2/24 added, with a route");
+    res = FIB_TEST_I((a_2.as_u32 ==
+                      fib_test_glean_src_v4(fib_index,
+                                            &pfx_10_20_0_0_s_24).as_u32),
+                     "glean source is the address, not the prefix, "
+                     "with a route");
+
+    res = FIB_TEST_I((0 == fib_test_glean_addr(sw_if_index, &a_1, 0)),
+                     "10.20.0.1/24 added, with a route");
+    res = FIB_TEST_I((a_2.as_u32 ==
+                      fib_test_glean_src_v4(fib_index,
+                                            &pfx_10_20_0_0_s_24).as_u32),
+                     "glean source is the first address, with a route");
+
+    fib_table_entry_delete(fib_index, &pfx_10_20_0_0_s_24, FIB_SOURCE_API);
+    res = FIB_TEST_I((a_2.as_u32 ==
+                      fib_test_glean_src_v4(fib_index,
+                                            &pfx_10_20_0_0_s_24).as_u32),
+                     "glean source is the first address, without the route");
+
+    res = FIB_TEST_I((0 == fib_test_glean_addr(sw_if_index, &a_1, 1)),
+                     "10.20.0.1/24 deleted");
+    res = FIB_TEST_I((0 == fib_test_glean_addr(sw_if_index, &a_2, 1)),
+                     "10.20.0.2/24 deleted");
+
+    /*
+     * A more specific prefix covers the addresses for a while
+     */
+    res = FIB_TEST_I((0 == fib_test_glean_addr(sw_if_index, &a_2, 0)),
+                     "10.20.0.2/24 added");
+    res = FIB_TEST_I((0 == fib_test_glean_addr(sw_if_index, &a_1, 0)),
+                     "10.20.0.1/24 added");
+    fib_table_entry_update_one_path(fib_index, &pfx_10_20_0_0_s_28,
+                                    FIB_SOURCE_API,
+                                    FIB_ENTRY_FLAG_NONE,
+                                    DPO_PROTO_IP4,
+                                    &nh_10_10_10_1,
+                                    tm->hw[0]->sw_if_index,
+                                    ~0, // invalid fib index
+                                    1,
+                                    NULL,
+                                    FIB_ROUTE_PATH_FLAG_NONE);
+    fib_table_entry_delete(fib_index, &pfx_10_20_0_0_s_28, FIB_SOURCE_API);
+    res = FIB_TEST_I((a_2.as_u32 ==
+                      fib_test_glean_src_v4(fib_index,
+                                            &pfx_10_20_0_0_s_24).as_u32),
+                     "glean source is the first address, after a cover "
+                     "change");
+
+    res = FIB_TEST_I((0 == fib_test_glean_addr(sw_if_index, &a_1, 1)),
+                     "10.20.0.1/24 deleted");
+    res = FIB_TEST_I((0 == fib_test_glean_addr(sw_if_index, &a_2, 1)),
+                     "10.20.0.2/24 deleted");
+
+    /*
+     * Nothing is left
+     */
+    res = FIB_TEST_I((FIB_NODE_INDEX_INVALID ==
+                      fib_table_lookup_exact_match(fib_index,
+                                                   &pfx_10_20_0_0_s_24)),
+                     "connected prefix removed");
+    res = FIB_TEST_I((path_list_pool_size == fib_path_list_pool_size()),
+                     "path list pool size is %d", fib_path_list_pool_size());
+    res = FIB_TEST_I((entry_pool_size == fib_entry_pool_size()),
+                     "entry pool size is %d", fib_entry_pool_size());
+    res = FIB_TEST_I((adj_nbr_size == adj_nbr_db_size()),
+                     "ADJ DB size is %d", adj_nbr_db_size());
+    res = FIB_TEST_I((adj_glean_size == adj_glean_db_size()),
+                     "glean DB size is %d", adj_glean_db_size());
+
+    return (res);
+}
+
 static clib_error_t *
 fib_test (vlib_main_t * vm,
           unformat_input_t * input,
@@ -11308,6 +11510,10 @@ fib_test (vlib_main_t * vm,
     {
         res += fib_test_join();
     }
+    else if (unformat (input, "glean"))
+    {
+        res += fib_test_glean_src();
+    }
     else
     {
         res += fib_test_v4();
@@ -11318,6 +11524,7 @@ fib_test (vlib_main_t * vm,
         res += fib_test_label();
         res += fib_test_inherit();
         res += fib_test_join();
+        res += fib_test_glean_src();
         res += lfib_test();
 
         /*
