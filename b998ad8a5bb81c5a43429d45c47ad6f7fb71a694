@@ -17,6 +17,24 @@
       "tag": "prview:70550058936f5ba3f1522a3bdb4b29e8:b998ad8a5bb81c5a43429d45c47ad6f7fb71a694",
       "revId": "b998ad8a5bb81c5a43429d45c47ad6f7fb71a694",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "22257271_efdd4501",
+        "filename": "test/vm_vpp_interfaces.py",
+        "patchSetId": 3
+      },
+      "lineNbr": 864,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-10T15:58:34Z",
+      "side": 1,
+      "message": "Good point, thanks. It applies to every veth pair and namespace that create_host_interface() and create_namespace() record, for all the VM tests, so I fixed it in its own change: https://gerrit.fd.io/r/c/vpp/+/48931. They now delete what they just created and raise when the record cannot be written.\n\nPS4 of this change no longer moves that code: it drops the settling delay instead of overlapping it.",
+      "parentUuid": "f8e955d4_7852119a",
+      "revId": "b998ad8a5bb81c5a43429d45c47ad6f7fb71a694",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
