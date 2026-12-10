@@ -1,0 +1,38 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "c0e398f8_87469a80",
+        "filename": "src/plugins/af_packet/node.c",
+        "patchSetId": 4
+      },
+      "lineNbr": 195,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-10T13:55:20Z",
+      "side": 1,
+      "message": "setting IPv4 header checksum flag here also makes AF_PACKET TX recompute that checksum on non-GSO bridged frames",
+      "revId": "a9b4b4282ce761cf4a3b75e6326f8a2951e703d5",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "2f27fcd0_94b89440",
+        "filename": "test/test_af_packet_checksum.py",
+        "patchSetId": 4
+      },
+      "lineNbr": 62,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-10T13:55:20Z",
+      "side": 1,
+      "message": "add skip using config.excluded_plugins so suite honor build configuration",
+      "revId": "a9b4b4282ce761cf4a3b75e6326f8a2951e703d5",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
