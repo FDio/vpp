@@ -700,6 +700,7 @@ tcp_test_sack_rto_new_data (vlib_main_t *vm, int verbose)
   tc->cc_algo = tcp_cc_algo_get (TCP_CC_NEWRENO);
   tc->cwnd = tc->ssthresh = 10 * tc->snd_mss;
   tc->mrtt_us = 0.1;
+  tc->srtt = 0.1 / TCP_TICK;
   scoreboard_init (sb);
 
   /* rto retransmits the head of [1000, 2000] */
