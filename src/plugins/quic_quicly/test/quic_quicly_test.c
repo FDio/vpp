@@ -157,7 +157,7 @@ quicly_test_stream_close (vlib_main_t *vm, quic_quicly_main_t *qqm,
   data->ctx_id = ctx_index;
   data->thread_index = thread_index;
   stream.data = data;
-  qqm->worker_stats[thread_index].n_streams = 1;
+  worker->stats.n_streams = 1;
 
   vlib_cli_output (vm, "thread %u stream-id %lu close order %u", thread_index, stream_id, order);
   if (order == 0)
@@ -174,8 +174,7 @@ quicly_test_stream_close (vlib_main_t *vm, quic_quicly_main_t *qqm,
 
   callbacks->on_destroy (&stream, 0);
   stream.data = 0;
-  QUICLY_TEST (qqm->worker_stats[thread_index].n_streams == 0,
-	       "engine stream is counted closed once");
+  QUICLY_TEST (worker->stats.n_streams == 0, "engine stream is counted closed once");
   if (order == 1)
     {
       QUICLY_TEST (!pool_is_free_index (worker->ctx_pool, ctx_index),
@@ -201,8 +200,7 @@ quicly_test_stream_close (vlib_main_t *vm, quic_quicly_main_t *qqm,
   engine->proto_on_close (ctx_index, thread_index);
   QUICLY_TEST (pool_is_free_index (worker->ctx_pool, ctx_index),
 	       "late close acknowledgment is harmless");
-  QUICLY_TEST (qqm->worker_stats[thread_index].n_streams == 0,
-	       "late close does not decrement engine count");
+  QUICLY_TEST (worker->stats.n_streams == 0, "late close does not decrement engine count");
 
 done:
   if (stream.data)
@@ -263,7 +261,7 @@ quicly_test_stream_reset (vlib_main_t *vm, quic_quicly_main_t *qqm,
   quic_worker_ctx_t *worker = &qm->wrk_ctx[thread_index];
   session_event_t *saved_events = app_wrk->wrk_evts[thread_index];
   u8 saved_builtin = app_wrk->app_is_builtin;
-  i64 saved_streams = qqm->worker_stats[thread_index].n_streams;
+  i64 saved_streams = worker->stats.n_streams;
   struct _st_quicly_conn_public_t conn = {};
   u32 parent_index = quicly_test_parent_alloc (qm, thread_index, &conn);
   session_t *udp = session_alloc (thread_index);
@@ -320,7 +318,7 @@ quicly_test_stream_reset (vlib_main_t *vm, quic_quicly_main_t *qqm,
 	session->session_state = SESSION_STATE_READY;
 	session->app_wrk_index = app_wrk->wrk_index;
 	session->tx_fifo = &fifo;
-	qqm->worker_stats[thread_index].n_streams = 1;
+	worker->stats.n_streams = 1;
 	if (tests[i].after_fin)
 	  {
 	    /* No ranges and eos == 0 represent a completed receive side. */
@@ -355,7 +353,7 @@ quicly_test_stream_reset (vlib_main_t *vm, quic_quicly_main_t *qqm,
 	QUICLY_TEST (!ctx->stream && ctx->udp_session_handle == SESSION_INVALID_HANDLE &&
 		       (ctx->flags & QUIC_F_STREAM_TX_CLOSED),
 		     "destroyed engine stream is detached from the retained context");
-	QUICLY_TEST (qqm->worker_stats[thread_index].n_streams == 0,
+	QUICLY_TEST (worker->stats.n_streams == 0,
 		     "stream destruction decrements the engine count once");
 	if (tests[i].parent_close == PARENT_AFTER_STREAM)
 	  {
@@ -449,7 +447,7 @@ quicly_test_stream_reset (vlib_main_t *vm, quic_quicly_main_t *qqm,
 	engine->proto_on_reset (ctx_index, thread_index);
 	QUICLY_TEST (pool_is_free_index (worker->ctx_pool, ctx_index) &&
 		       clib_fifo_elts (app_wrk->wrk_evts[thread_index]) == 0 &&
-		       qqm->worker_stats[thread_index].n_streams == 0,
+		       worker->stats.n_streams == 0,
 		     "late confirmations do not free again, notify again, or change stream counts");
 	ctx_index = ~0;
 	session_free (session);
@@ -469,7 +467,7 @@ done:
   clib_fifo_free (app_wrk->wrk_evts[thread_index]);
   app_wrk->wrk_evts[thread_index] = saved_events;
   app_wrk->app_is_builtin = saved_builtin;
-  qqm->worker_stats[thread_index].n_streams = saved_streams;
+  worker->stats.n_streams = saved_streams;
   return res;
 }
 
@@ -961,6 +959,37 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
   svm_fifo_set_event (tx_fifo);
   engine->send_packets (ctx, 0);
   QUICLY_TEST (ctx->conn && svm_fifo_max_dequeue (tx_fifo) > 0, "Initial datagram is queued");
+  session_dgram_hdr_t empty_hdr = {};
+  QUICLY_TEST (svm_fifo_enqueue (fifo, sizeof (empty_hdr), (void *) &empty_hdr) ==
+		   sizeof (empty_hdr) &&
+		 engine->udp_session_rx_packets (us) == 0 && svm_fifo_max_dequeue (fifo) == 0,
+	       "header-only datagram is consumed");
+  QUICLY_TEST (wc->stats.counters[QUIC_STAT_RX_DGRAMS] == 1 &&
+		 wc->stats.counters[QUIC_STAT_RX_DGRAM_EMPTY] == 1 &&
+		 wc->stats.counters[QUIC_STAT_RX_BYTES] == 0 &&
+		 wc->stats.counters[QUIC_STAT_RX_PACKETS] == 0,
+	       "empty RX datagram counts without payload bytes or decoded packets");
+
+  /* The complete header has an unsupported version and a DCID that Quicly cannot decrypt. */
+  u8 unknown_version[] = { QUICLY_PACKET_TYPE_HANDSHAKE, 0xfa, 0xfa, 0xfa, 0xfa, 1, 0x11, 1, 0x22 };
+  u64 decode_failures = wc->stats.counters[QUIC_STAT_RX_DECODE_FAILED];
+  u64 unsupported_versions = wc->stats.counters[QUIC_STAT_RX_UNSUPPORTED_VERSION];
+  for (u32 len = 5; len <= sizeof (unknown_version); len++)
+    {
+      session_dgram_hdr_t version_hdr = { .data_length = len };
+      QUICLY_TEST (svm_fifo_enqueue (fifo, sizeof (version_hdr), (void *) &version_hdr) ==
+		       sizeof (version_hdr) &&
+		     svm_fifo_enqueue (fifo, len, unknown_version) == len &&
+		     engine->udp_session_rx_packets (us) == 0 && svm_fifo_max_dequeue (fifo) == 0,
+		   "unknown-version datagram is consumed");
+      if (len < sizeof (unknown_version))
+	decode_failures++;
+      else
+	unsupported_versions++;
+      QUICLY_TEST (wc->stats.counters[QUIC_STAT_RX_DECODE_FAILED] == decode_failures &&
+		     wc->stats.counters[QUIC_STAT_RX_UNSUPPORTED_VERSION] == unsupported_versions,
+		   "unknown version is counted only with a complete invariant header");
+    }
 
   /* Build a routable Initial with a payload too short for header protection. */
   const struct _st_quicly_conn_public_t *handshake_conn = ctx->conn;
@@ -1009,9 +1038,13 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
 		   sizeof (reset_hdr) &&
 		 svm_fifo_enqueue (fifo, sizeof (reset), reset) == sizeof (reset),
 	       "peer stateless reset queued");
+  u64 resets = wc->stats.counters[QUIC_STAT_RX_STATELESS_RESET];
   QUICLY_TEST (engine->udp_session_rx_packets (us) == -1 &&
 		 ctx->opaque == QUIC_QUICLY_RX_STATE_DRAINING && svm_fifo_max_dequeue (fifo) == 0,
 	       "receiving a peer reset enters draining");
+  resets++;
+  QUICLY_TEST (wc->stats.counters[QUIC_STAT_RX_STATELESS_RESET] == resets,
+	       "reset during local closing is counted once");
   QUICLY_TEST (svm_fifo_max_dequeue (tx_fifo) == 0,
 	       "receiving a peer reset purges queued TX and suppresses close output");
 
@@ -1088,6 +1121,9 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
 		     svm_fifo_enqueue (fifo, reset_len, ready_reset) == reset_len,
 		   "peer stateless reset queued before local close");
       rv = engine->udp_session_rx_packets (us);
+      resets++;
+      QUICLY_TEST (wc->stats.counters[QUIC_STAT_RX_STATELESS_RESET] == resets,
+		   "reset before local closing is counted once");
       QUICLY_TEST (ctx->conn == ready_conn && ready_conn->state == QUICLY_STATE_DRAINING,
 		   "Quicly enters draining on a reset before local close");
       QUICLY_TEST (svm_fifo_max_dequeue (tx_fifo) == 0,
@@ -1099,6 +1135,36 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
       ctx->conn_state = QUIC_CONN_STATE_TRANSPORT_CLOSED;
       engine->transport_closed (ctx);
       QUICLY_TEST (!ctx->conn && count.count == 0, "draining connection is released");
+    }
+
+  /* Exercise accept failures before a QUIC connection is created. */
+  u8 early_data[] = { QUICLY_PACKET_TYPE_0RTT, 0, 0, 0, 1, 0, 0, 1, 0 };
+  u8 version_negotiation[] = { QUICLY_PACKET_TYPE_INITIAL, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 };
+  u8 undersized_initial[] = { QUICLY_PACKET_TYPE_INITIAL, 0, 0, 0, 1, 0, 0, 0, 1, 0 };
+  const struct
+  {
+    svm_fifo_seg_t packet;
+    u8 initial_reject;
+  } reject_cases[] = {
+    { { early_data, sizeof (early_data) }, 0 },
+    { { version_negotiation, sizeof (version_negotiation) }, 0 },
+    { { undersized_initial, sizeof (undersized_initial) }, 1 },
+  };
+  u64 initial_rejects = wc->stats.counters[QUIC_STAT_RX_INITIAL_REJECTED];
+  for (u32 i = 0; i < ARRAY_LEN (reject_cases); i++)
+    {
+      hdr.data_length = reject_cases[i].packet.len;
+      ctx->conn_state = QUIC_CONN_STATE_OPENED;
+      ctx->opaque = QUIC_QUICLY_RX_STATE_ACCEPT;
+      QUICLY_TEST (svm_fifo_enqueue (fifo, sizeof (hdr), (void *) &hdr) == sizeof (hdr) &&
+		     svm_fifo_enqueue (fifo, hdr.data_length, reject_cases[i].packet.data) ==
+		       hdr.data_length,
+		   "datagram queued before connection acceptance");
+      QUICLY_TEST (engine->udp_session_rx_packets (us) == -1 && svm_fifo_max_dequeue (fifo) == 0,
+		   "accept path rejects and consumes the datagram");
+      initial_rejects += reject_cases[i].initial_reject;
+      QUICLY_TEST (wc->stats.counters[QUIC_STAT_RX_INITIAL_REJECTED] == initial_rejects,
+		   "only the supported-version Initial counts as an Initial reject");
     }
 
 done:
@@ -1324,7 +1390,7 @@ quicly_test_rx_fin (vlib_main_t *vm, quic_quicly_main_t *qqm,
   app_worker_t *app_wrk = application_get_default_worker (application_get (qm->app_index));
   u32 thread_index = vlib_get_thread_index ();
   quic_worker_ctx_t *worker = quic_wrk_ctx_get (qm, thread_index);
-  i64 saved_streams = qqm->worker_stats[thread_index].n_streams;
+  i64 saved_streams = worker->stats.n_streams;
   session_event_t *saved_events = app_wrk->wrk_evts[thread_index];
   session_event_t event;
   struct _st_quicly_conn_public_t conn = {};
@@ -1386,7 +1452,7 @@ quicly_test_rx_fin (vlib_main_t *vm, quic_quicly_main_t *qqm,
       ctx->bytes_written = 0;
       session->session_state = SESSION_STATE_READY;
       session->flags = SESSION_F_RX_READY;
-      qqm->worker_stats[thread_index].n_streams = 1;
+      worker->stats.n_streams = 1;
       if (tests[i].tx_shutdown)
 	ctx->flags |= QUIC_F_APP_CLOSED_TX;
       if (tests[i].pending_tx)
@@ -1509,7 +1575,7 @@ quicly_test_rx_fin (vlib_main_t *vm, quic_quicly_main_t *qqm,
     }
 
 done:
-  qqm->worker_stats[thread_index].n_streams = saved_streams;
+  worker->stats.n_streams = saved_streams;
   clib_fifo_free (app_wrk->wrk_evts[thread_index]);
   app_wrk->wrk_evts[thread_index] = saved_events;
   if (data)
@@ -1539,13 +1605,6 @@ quicly_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
   const quicly_stream_callbacks_t *callbacks;
   quic_worker_ctx_t *workers = 0, *saved_workers;
   session_worker_t *sessions = 0, *saved_sessions;
-  quic_quicly_worker_stats_t *stats = 0, *saved_stats;
-  vlib_node_registration_t node = {}, *saved_node;
-  vlib_node_t *quic_node;
-  u32 counter_index;
-  u64 saved_counter;
-  u64 saved_closed_connections;
-  u64 saved_rx_packets, saved_tx_packets;
   clib_error_t *cancel_error = 0;
   const u64 stream_ids[] = { 0, 2, 3 }; /* bidi, sending uni, receiving uni */
   int res = 0;
@@ -1607,24 +1666,13 @@ quicly_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
        test == TEST_RX_OVERLAP || test == TEST_STREAM_RESET || test == TEST_ALL) &&
       (qm->app_index == APP_INVALID_INDEX || !qm->engine_is_initialized[QUIC_ENGINE_QUICLY]))
     return clib_error_return (0, "QUIC RX tests require an enabled quicly engine (session enable)");
-  quic_node = vlib_get_node_by_name (vm, (u8 *) "quic-input");
-  if (!quic_node || vec_len (*engines) <= QUIC_ENGINE_QUICLY)
+  if (vec_len (*engines) <= QUIC_ENGINE_QUICLY)
     return clib_error_return (0, "QUIC engine is not registered");
-  node.index = quic_node->index;
-  counter_index = quic_node->error_heap_index + QUIC_ERROR_CLOSED_STREAM;
-  saved_counter = vm->error_main.counters[counter_index];
-  saved_closed_connections =
-    vm->error_main.counters[quic_node->error_heap_index + QUIC_ERROR_CLOSED_CONNECTION];
-  saved_rx_packets = vm->error_main.counters[quic_node->error_heap_index + QUIC_ERROR_RX_PACKETS];
-  saved_tx_packets = vm->error_main.counters[quic_node->error_heap_index + QUIC_ERROR_TX_PACKETS];
-  saved_node = qm->quic_input_node;
   saved_workers = qm->wrk_ctx;
   saved_sessions = session_main.wrk;
   saved_qm = qqm->qm;
-  saved_stats = qqm->worker_stats;
   vec_validate_aligned (workers, 1, CLIB_CACHE_LINE_BYTES);
   vec_validate_aligned (sessions, 1, CLIB_CACHE_LINE_BYTES);
-  vec_validate_aligned (stats, 1, CLIB_CACHE_LINE_BYTES);
   for (u32 i = 0; i < 2; i++)
     {
       pool_alloc_aligned (workers[i].ctx_pool, 2 * POOL_REALLOC_SAFE_ELT_THRESH,
@@ -1635,10 +1683,8 @@ quicly_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
     }
   /* CLI worker barrier protects the temporary session/context pools. */
   qm->wrk_ctx = workers;
-  qm->quic_input_node = &node;
   session_main.wrk = sessions;
   qqm->qm = qm;
-  qqm->worker_stats = stats;
   if (test == TEST_CONNECTION_CLOSE || test == TEST_ALL)
     res = quicly_test_connection_close (vm, &(*engines)[QUIC_ENGINE_QUICLY]);
   if (!res && (test == TEST_STREAM_CLOSE || test == TEST_ALL))
@@ -1665,15 +1711,8 @@ quicly_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
   if (!res && (test == TEST_RX_OVERLAP || test == TEST_ALL))
     res = quicly_test_rx_overlap (vm, qqm, callbacks);
   qm->wrk_ctx = saved_workers;
-  qm->quic_input_node = saved_node;
   session_main.wrk = saved_sessions;
   qqm->qm = saved_qm;
-  qqm->worker_stats = saved_stats;
-  vm->error_main.counters[counter_index] = saved_counter;
-  vm->error_main.counters[quic_node->error_heap_index + QUIC_ERROR_CLOSED_CONNECTION] =
-    saved_closed_connections;
-  vm->error_main.counters[quic_node->error_heap_index + QUIC_ERROR_RX_PACKETS] = saved_rx_packets;
-  vm->error_main.counters[quic_node->error_heap_index + QUIC_ERROR_TX_PACKETS] = saved_tx_packets;
   for (u32 i = 0; i < 2; i++)
     {
       pool_free (workers[i].ctx_pool);
@@ -1683,7 +1722,6 @@ quicly_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
     }
   vec_free (workers);
   vec_free (sessions);
-  vec_free (stats);
   if (cancel_error)
     return cancel_error;
   if (res)
