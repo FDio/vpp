@@ -107,7 +107,7 @@ bgp_redist_route_originate (bgp_redist_route_t *rt)
     .med = rt->med,
   };
 
-  bgp_rib_path_add (&rt->pfx, ~0, bgp_attr_intern (&a));
+  bgp_rib_path_add (&rt->pfx, ~0, 0, bgp_attr_intern (&a));
 }
 
 /* the routes which are wanted now are originated, the other ones which
@@ -155,7 +155,7 @@ bgp_redist_update (void)
       /* the old ones before it are not wanted any more */
       for (; o < vec_end (old) && memcmp (o, &rt->pfx, sizeof (*o)) < 0; o++)
 	if (!bgp_network_find (o))
-	  bgp_rib_path_del (o, ~0);
+	  bgp_rib_path_del (o, ~0, 0);
       if (o < vec_end (old) && memcmp (o, &rt->pfx, sizeof (*o)) == 0)
 	o++;
 
@@ -165,7 +165,7 @@ bgp_redist_update (void)
 
   for (pfx = o; pfx < vec_end (old); pfx++)
     if (!bgp_network_find (pfx))
-      bgp_rib_path_del (pfx, ~0);
+      bgp_rib_path_del (pfx, ~0, 0);
 
   vec_free (old);
   vec_free (w.want);
@@ -242,7 +242,7 @@ bgp_redist_disable (void)
 
   vec_foreach (pfx, bm->redist_prefixes)
     if (!bgp_network_find (pfx))
-      bgp_rib_path_del (pfx, ~0);
+      bgp_rib_path_del (pfx, ~0, 0);
   vec_free (bm->redist_prefixes);
   vec_free (bm->redists);
   bm->redist_at = 0;

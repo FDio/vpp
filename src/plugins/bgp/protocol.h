@@ -67,7 +67,8 @@ STATIC_ASSERT_SIZEOF (bgp_open_t, BGP_OPEN_MIN_LEN);
   _ (1, MP, "multiprotocol")                                                                       \
   _ (2, ROUTE_REFRESH, "route-refresh")                                                            \
   _ (64, GRACEFUL_RESTART, "graceful-restart")                                                     \
-  _ (65, AS4, "4-octet-as")
+  _ (65, AS4, "4-octet-as")                                                                        \
+  _ (69, ADD_PATH, "add-path")
 
 typedef enum
 {
@@ -75,6 +76,10 @@ typedef enum
   foreach_bgp_capability
 #undef _
 } bgp_capability_t;
+
+/* the directions of a family in the add-path capability, RFC 7911 */
+#define BGP_ADD_PATH_RECEIVE 1
+#define BGP_ADD_PATH_SEND    2
 
 /* the forwarding state of a family of the graceful restart capability is
    preserved, RFC 4724 section 3 */

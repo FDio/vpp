@@ -18,7 +18,7 @@ typedef struct
   u8 *vrf, *description, *import_policy, *export_policy;
   u32 remote_as, *afs;
   u16 hold_time, keepalive, connect_retry;
-  u32 maximum_prefix, maximum_prefix_restart;
+  u32 maximum_prefix, maximum_prefix_restart, add_path;
   u8 ttl_security, passive, shutdown, route_reflector_client, graceful_restart;
   bgp_config_key_t *keys;
 } bgp_config_neighbor_t;
@@ -58,6 +58,13 @@ static clib_config_choice_t bgp_config_key_algs[] = {
   { "hmac-sha-1-96", TRANSPORT_AO_ALG_HMAC_SHA1_96 },
   { "aes-128-cmac-96", TRANSPORT_AO_ALG_AES_128_CMAC_96 },
   { "tcp-md5", TRANSPORT_AO_ALG_TCP_MD5 },
+  {},
+};
+
+static clib_config_choice_t bgp_config_add_path[] = {
+  { "receive", BGP_ADD_PATH_RECEIVE },
+  { "send", BGP_ADD_PATH_SEND },
+  { "both", BGP_ADD_PATH_RECEIVE | BGP_ADD_PATH_SEND },
   {},
 };
 
@@ -123,6 +130,10 @@ static clib_config_field_t bgp_config_neighbor_fields[] = CLIB_CONFIG_FIELDS (
 		     clib_config_type_bool, .def = "true",
 		     .help = "graceful restart of RFC 4724, the routes stay when the session "
 			     "fails"),
+  CLIB_CONFIG_VALUE ("add-path", bgp_config_neighbor_t, add_path, clib_config_type_enum,
+		     .choices = bgp_config_add_path,
+		     .help = "more paths of a network with their identifiers, RFC 7911: receive, "
+			     "send or both"),
   CLIB_CONFIG_LIST ("address-families", bgp_config_neighbor_t, afs, u32, clib_config_type_enum,
 		    .choices = bgp_config_afs,
 		    .help = "the unicast family of the address of the peer if absent"),
@@ -262,6 +273,7 @@ bgp_config_neighbor_add (bgp_config_neighbor_t *n)
     .shutdown = n->shutdown,
     .route_reflector_client = n->route_reflector_client,
     .no_graceful_restart = !n->graceful_restart,
+    .add_path = n->add_path,
     .description = n->description,
     .import_policy = n->import_policy,
     .export_policy = n->export_policy,

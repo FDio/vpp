@@ -169,6 +169,10 @@ typedef struct
   /* the session of the peer restarts, RFC 4724, the path goes away unless
      the peer sends it again */
   u8 stale;
+  /* the identifier which the peer sent with the path, RFC 7911, 0 without
+     one, and the one which VPP sends, unique among the paths of the
+     destination */
+  u32 path_id, local_id;
 } bgp_path_t;
 
 /* the key of a destination in the RIB */
@@ -196,6 +200,8 @@ typedef struct
   /* number of connections which advertised it, or which have it pending */
   u32 n_adj_out, n_pending;
   u8 in_queue;
+  /* the highest local_id of the paths so far */
+  u32 max_local_id;
   /* the best path is in the FIB, from an eBGP peer if fib_ebgp */
   u8 in_fib : 1;
   u8 fib_ebgp : 1;
@@ -291,14 +297,17 @@ typedef struct
 
   /* the local address of the session */
   ip46_address_t lcl_ip;
-  /* Adj-RIB-Out, the attributes which were sent by the index of the
-     destination, and the destinations whose advertisement may change */
+  /* Adj-RIB-Out, the attributes which were sent by bgp_adj_out_key, and
+     the destinations whose advertisement may change */
   uword *adj_out[BGP_N_AFS];
   uword *pending[BGP_N_AFS];
   /* the pending destinations which are flushed, in batches from flush_next,
      those which change meanwhile are pending again */
   u32 *flushing[BGP_N_AFS];
   u32 flush_next[BGP_N_AFS];
+  /* bitmaps of bgp_af_t whose NLRI carry the path identifiers of RFC 7911,
+     those which VPP receives and those which it sends */
+  u8 add_path_rx, add_path_tx;
   /* of the graceful restart capability of the peer: its restart time, and
      bitmaps of bgp_af_t, the families in it and those whose forwarding
      state the peer preserved */
@@ -312,6 +321,26 @@ typedef struct
   u8 eor_pending;
   u8 in_out_queue;
 } bgp_conn_t;
+
+/* the key of a route in the Adj-RIB-Out of a connection, the index of the
+   destination, with the local ID of the path if it sends path identifiers */
+static_always_inline u64
+bgp_adj_out_key (u32 dest_index, u32 local_id)
+{
+  return (u64) local_id << 32 | dest_index;
+}
+
+static_always_inline u32
+bgp_adj_out_key_dest (u64 key)
+{
+  return key;
+}
+
+static_always_inline u32
+bgp_adj_out_key_id (u64 key)
+{
+  return key >> 32;
+}
 
 /* the settings of the speaker, the global ones or those of a VRF */
 typedef struct
@@ -356,6 +385,8 @@ typedef struct
   /* the speaker does not advertise graceful restart, RFC 4724, nor keep
      the routes of the peer when its session fails */
   u8 no_graceful_restart;
+  /* BGP_ADD_PATH_RECEIVE and BGP_ADD_PATH_SEND for all the families */
+  u8 add_path;
   u8 *description;
   /* TCP-MD5 or TCP-AO keys, for the address of the peer */
   transport_ao_key_t *keys;
@@ -630,10 +661,10 @@ format_function_t format_bgp_origin __clib_va_args ("int");
 format_function_t format_bgp_prefix __clib_va_args ("bgp_prefix_t *");
 
 /* rib.c */
-void bgp_rib_path_add (bgp_prefix_t *pfx, u32 peer_index, u32 attr_index);
+void bgp_rib_path_add (bgp_prefix_t *pfx, u32 peer_index, u32 path_id, u32 attr_index);
 void bgp_rib_peer_reimport (u32 peer_index);
 void bgp_rib_peer_reexport (u32 peer_index);
-void bgp_rib_path_del (bgp_prefix_t *pfx, u32 peer_index);
+void bgp_rib_path_del (bgp_prefix_t *pfx, u32 peer_index, u32 path_id);
 void bgp_rib_conn_up (bgp_conn_t *c);
 void bgp_rib_conn_down (bgp_conn_t *c);
 void bgp_rib_peer_flush_stale (u32 peer_index, u8 afs);
@@ -680,8 +711,8 @@ void bgp_policy_term_apply (bgp_policy_term_t *t, bgp_attr_t *a, u32 local_as);
 /* update.c */
 void bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len);
 void bgp_route_refresh_input (bgp_conn_t *c, u8 *msg);
-void bgp_update_send (bgp_conn_t *c, bgp_af_t af, u32 attr_index, u32 *dests);
-void bgp_withdraw_send (bgp_conn_t *c, bgp_af_t af, u32 *dests);
+void bgp_update_send (bgp_conn_t *c, bgp_af_t af, u32 attr_index, u64 *keys);
+void bgp_withdraw_send (bgp_conn_t *c, bgp_af_t af, u64 *keys);
 void bgp_eor_send (bgp_conn_t *c, bgp_af_t af);
 
 /* format.c */
