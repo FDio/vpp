@@ -16,6 +16,24 @@
       "message": "Do we need this for ipv6 as well? If yes, probably you need to hoist this above",
       "revId": "989336aba7d0ade5f05ad41ed4e4da16a3441b2a",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "8dc9a2d0_4b36db94",
+        "filename": "src/plugins/af_packet/node.c",
+        "patchSetId": 5
+      },
+      "lineNbr": 195,
+      "author": {
+        "id": 3325
+      },
+      "writtenOn": "2026-12-10T23:45:31Z",
+      "side": 1,
+      "message": "I think ipv6 has no ip header checksum like this.",
+      "parentUuid": "02ec05bc_8bc93358",
+      "revId": "989336aba7d0ade5f05ad41ed4e4da16a3441b2a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
