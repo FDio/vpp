@@ -270,7 +270,9 @@ tcp_segment_validate (tcp_worker_ctx_t * wrk, tcp_connection_t * tc0,
       if (tcp_syn (th0)
 	  && vnet_buffer (b0)->tcp.seq_number == tc0->rcv_nxt - 1)
 	{
-	  tcp_options_parse (th0, &tc0->rcv_opts, 1);
+	  /* The first SYN negotiated the options and the connection was set up for them, e.g.,
+	   * snd_sacks is only allocated if sack is permitted. So keep them, whatever the retransmit
+	   * carries. Its timestamps, if negotiated, were parsed above */
 	  if (tc0->state == TCP_STATE_SYN_RCVD)
 	    {
 	      tcp_send_synack (tc0);

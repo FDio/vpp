@@ -141,6 +141,7 @@ class TestTCPUnitTests(VppAsfTestCase):
             "timewait",
             "half-close",
             "close-wait",
+            "syn-rxt",
             "cubic",
             "bbr",
             "bt",

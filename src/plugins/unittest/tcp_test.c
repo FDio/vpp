@@ -9,6 +9,7 @@
 #include <vnet/tcp/tcp_rack.h>
 #include <vnet/tcp/tcp_timer.h>
 #include <vnet/tcp/tcp_tlp.h>
+#include <vnet/fib/ip4_fib.h>
 #include <svm/fifo_segment.h>
 #include <unittest/session/test_session_helpers.h>
 #include <unittest/tcp/tcp_tamper.h>
@@ -6546,6 +6547,290 @@ tcp_test_timewait_syn_burst (vlib_main_t *vm, unformat_input_t *input)
 
   if (!tcp_e2e_teardown (vm, ctx))
     rv = 1;
+  return rv;
+}
+
+/* A retransmitted SYN, one at rcv_nxt - 1, must keep the options the first SYN negotiated. The
+ * first SYN only carries an mss, the retransmit also permits sack and has window scale and
+ * timestamps. Had the retransmit enabled sack, the out-of-order byte that follows would be added
+ * as a sack block to snd_sacks, which is not allocated without sack */
+
+#define TCP_TEST_SYN_RXT_RMT_PORT 4311
+#define TCP_TEST_SYN_RXT_MSS	  1024
+#define TCP_TEST_SYN_RXT_LATE_OPTS                                                                 \
+  (TCP_OPTS_FLAG_SACK_PERMITTED | TCP_OPTS_FLAG_WSCALE | TCP_OPTS_FLAG_TSTAMP)
+
+typedef struct
+{
+  tcp_e2e_ctx_t *ctx;
+  const char *when;
+  u32 fib_index;
+  u16 lcl_port;	      /**< Network order */
+  u8 rxt_in_syn_rcvd; /**< Retransmit the SYN before the handshake completes */
+  u32 irs;
+  u32 c_index; /**< The connection the SYN creates */
+} tcp_test_syn_rxt_args_t;
+
+/* Connection the peer's segments match, the listener until the SYN creates one */
+static tcp_connection_t *
+tcp_test_syn_rxt_lookup (tcp_test_syn_rxt_args_t *a)
+{
+  transport_connection_t *tconn;
+  u8 result = 0;
+
+  tconn =
+    session_lookup_connection_wt4 (a->fib_index, &a->ctx->intf_addr[1], &a->ctx->intf_addr[0],
+				   a->lcl_port, clib_host_to_net_u16 (TCP_TEST_SYN_RXT_RMT_PORT),
+				   TRANSPORT_PROTO_TCP, vlib_get_thread_index (), &result);
+  return tcp_get_connection_from_transport (tconn);
+}
+
+/* Run a segment from the peer through the node tcp4-input dispatches it to */
+static int
+tcp_test_syn_rxt_inject (tcp_test_syn_rxt_args_t *a, u8 flags, u32 seq, u32 ack,
+			 tcp_options_t *opts, u16 data_len)
+{
+  vlib_main_t *vm = vlib_get_main ();
+  u32 bi, error = TCP_ERROR_NONE, opts_len = 0;
+  vlib_node_runtime_t *rt;
+  tcp_connection_t *tc;
+  vlib_frame_t *frame;
+  const char *name;
+  vlib_node_t *n;
+  tcp_header_t *tcp;
+  ip4_header_t *ip4;
+  vlib_buffer_t *b;
+
+  if (vlib_buffer_alloc (vm, &bi, 1) != 1)
+    return -1;
+
+  b = vlib_get_buffer (vm, bi);
+  vlib_buffer_reset (b);
+  ip4 = vlib_buffer_get_current (b);
+  clib_memset (ip4, 0, sizeof (*ip4) + sizeof (*tcp) + TCP_MAX_OPTION_SPACE + data_len);
+  ip4->ip_version_and_header_length = 0x45;
+  ip4->ttl = 64;
+  ip4->protocol = IP_PROTOCOL_TCP;
+  ip4->src_address = a->ctx->intf_addr[0];
+  ip4->dst_address = a->ctx->intf_addr[1];
+
+  tcp = ip4_next_header (ip4);
+  if (opts)
+    opts_len = tcp_options_write ((u8 *) (tcp + 1), opts);
+  tcp->src_port = clib_host_to_net_u16 (TCP_TEST_SYN_RXT_RMT_PORT);
+  tcp->dst_port = a->lcl_port;
+  tcp->seq_number = clib_host_to_net_u32 (seq);
+  tcp->ack_number = clib_host_to_net_u32 (ack);
+  tcp->data_offset_and_reserved = ((sizeof (*tcp) + opts_len) >> 2) << 4;
+  tcp->flags = flags;
+  tcp->window = clib_host_to_net_u16 (65535);
+
+  b->current_length = sizeof (*ip4) + sizeof (*tcp) + opts_len + data_len;
+  ip4->length = clib_host_to_net_u16 (b->current_length);
+  vnet_buffer (b)->ip.fib_index = a->fib_index;
+  vnet_buffer (b)->ip.rx_sw_if_index = a->ctx->sw_if_index[1];
+
+  tc = tcp_input_lookup_buffer (b, vm->thread_index, &error, 1 /* is_ip4 */, 0 /* is_nolookup */);
+  switch (tc ? tc->state : TCP_N_STATES)
+    {
+    case TCP_STATE_LISTEN:
+      name = "tcp4-listen";
+      break;
+    case TCP_STATE_SYN_RCVD:
+      name = "tcp4-rcv-process";
+      break;
+    case TCP_STATE_ESTABLISHED:
+      name = "tcp4-established";
+      break;
+    default:
+      vlib_buffer_free (vm, &bi, 1);
+      return -1;
+    }
+  /* As tcp-input sets them */
+  vnet_buffer (b)->tcp.connection_index = tc->c_c_index;
+  vnet_buffer (b)->tcp.flags = tc->state;
+
+  /* By name, as not all tcp nodes are exported */
+  n = vlib_get_node_by_name (vm, (u8 *) name);
+  rt = vlib_node_get_runtime (vm, n->index);
+  frame = vlib_get_frame_to_node (vm, n->index);
+  ((u32 *) vlib_frame_vector_args (frame))[0] = bi;
+  frame->n_vectors = 1;
+  /* Frees the buffer */
+  rt->function (vm, rt, frame);
+  vlib_frame_free (vm, frame);
+  return 0;
+}
+
+/* Retransmit the SYN with the options the first SYN did not carry and another mss */
+static int
+tcp_test_syn_rxt_send_rxt (tcp_test_syn_rxt_args_t *a)
+{
+  tcp_options_t opts = {
+    .flags = TCP_OPTS_FLAG_MSS | TCP_TEST_SYN_RXT_LATE_OPTS,
+    .mss = 1460,
+    .wscale = 7,
+    .tsval = 1,
+  };
+
+  return !TCP_TEST_I (!tcp_test_syn_rxt_inject (a, TCP_FLAG_SYN, a->irs, 0, &opts, 0),
+		      "syn_rxt %s: inject syn retransmit", a->when);
+}
+
+/* Runs on the thread that gets the connection, see tcp_e2e_call_on_thread */
+static int
+tcp_test_syn_rxt_handshake (void *arg)
+{
+  tcp_options_t opts = { .flags = TCP_OPTS_FLAG_MSS, .mss = TCP_TEST_SYN_RXT_MSS };
+  tcp_test_syn_rxt_args_t *a = arg;
+  tcp_connection_t *tc;
+  u32 iss;
+
+  if (!TCP_TEST_I (!tcp_test_syn_rxt_inject (a, TCP_FLAG_SYN, a->irs, 0, &opts, 0),
+		   "syn_rxt %s: inject syn", a->when))
+    return 1;
+
+  tc = tcp_test_syn_rxt_lookup (a);
+  if (!TCP_TEST_I ((tc && tc->state == TCP_STATE_SYN_RCVD), "syn_rxt %s: syn creates connection",
+		   a->when))
+    return 1;
+  a->c_index = tc->c_c_index;
+  iss = tc->iss;
+  if (!TCP_TEST_I ((!tcp_opts_sack_permitted (&tc->rcv_opts) && !tc->snd_sacks),
+		   "syn_rxt %s: sack not negotiated", a->when))
+    return 1;
+
+  if (a->rxt_in_syn_rcvd && tcp_test_syn_rxt_send_rxt (a))
+    return 1;
+
+  /* Ack the SYN-ACK */
+  if (!TCP_TEST_I (!tcp_test_syn_rxt_inject (a, TCP_FLAG_ACK, a->irs + 1, iss + 1, 0, 0),
+		   "syn_rxt %s: inject ack", a->when))
+    return 1;
+
+  tc = tcp_connection_get_if_valid (a->c_index, vlib_get_thread_index ());
+  return !TCP_TEST_I ((tc && tc->state == TCP_STATE_ESTABLISHED),
+		      "syn_rxt %s: ack establishes connection", a->when);
+}
+
+/* Runs on the connection's thread, see tcp_e2e_call_on_thread */
+static int
+tcp_test_syn_rxt_ooo (void *arg)
+{
+  clib_thread_index_t thread_index = vlib_get_thread_index ();
+  tcp_test_syn_rxt_args_t *a = arg;
+  tcp_connection_t *tc;
+  session_t *s;
+  int rv = 0;
+  u32 n_ooo;
+
+  if (!a->rxt_in_syn_rcvd && tcp_test_syn_rxt_send_rxt (a))
+    return 1;
+
+  tc = tcp_connection_get_if_valid (a->c_index, thread_index);
+  if (!TCP_TEST_I ((tc && tc->state == TCP_STATE_ESTABLISHED), "syn_rxt %s: connection established",
+		   a->when))
+    return 1;
+  /* Otherwise the out-of-order byte would be added to the snd_sacks never allocated */
+  if (!TCP_TEST_I ((!(tc->rcv_opts.flags & TCP_TEST_SYN_RXT_LATE_OPTS) && !tc->snd_wscale &&
+		    tc->rcv_opts.mss == TCP_TEST_SYN_RXT_MSS),
+		   "syn_rxt %s: options of first syn kept, flags 0x%x wscale %u mss %u", a->when,
+		   tc->rcv_opts.flags, tc->snd_wscale, tc->rcv_opts.mss))
+    return 1;
+
+  /* One byte after a gap */
+  if (!TCP_TEST_I (!tcp_test_syn_rxt_inject (a, TCP_FLAG_ACK, a->irs + 12, tc->iss + 1, 0, 1),
+		   "syn_rxt %s: inject out-of-order byte", a->when))
+    return 1;
+
+  tc = tcp_connection_get_if_valid (a->c_index, thread_index);
+  if (!TCP_TEST_I ((tc && tc->state == TCP_STATE_ESTABLISHED && tc->rcv_nxt == a->irs + 1),
+		   "syn_rxt %s: connection still established", a->when))
+    return 1;
+  s = session_get (tc->c_s_index, thread_index);
+  n_ooo = svm_fifo_n_ooo_segments (s->rx_fifo);
+  if (!TCP_TEST_I ((n_ooo == 1 && !svm_fifo_max_dequeue (s->rx_fifo)),
+		   "syn_rxt %s: byte enqueued out of order", a->when))
+    rv = 1;
+  if (!TCP_TEST_I ((tc->n_snd_sacks == 0), "syn_rxt %s: no sack blocks kept", a->when))
+    rv = 1;
+  return rv;
+}
+
+static int
+tcp_test_syn_rxt_one (vlib_main_t *vm, u8 rxt_in_syn_rcvd)
+{
+  tcp_e2e_params_t params = {
+    .name = "syn_rxt",
+    .client_addr = 0x46464601,
+    .server_addr = 0x47474701,
+    .client_vrf = 0,
+    .server_vrf = 2,
+    .server_port = 2311,
+    .client_port = 0,
+    .secret = 2311,
+    /* The peer is the test, without routes the connection's segments go nowhere */
+    .client_only = 1,
+  };
+  tcp_e2e_ctx_t _ctx, *ctx = &_ctx;
+  tcp_test_syn_rxt_args_t args = {
+    .ctx = ctx,
+    .when = rxt_in_syn_rcvd ? "syn-rcvd" : "established",
+    /* The e2e helpers hand the port to the session layer as is */
+    .lcl_port = params.server_port,
+    .rxt_in_syn_rcvd = rxt_in_syn_rcvd,
+    .irs = 1 << 20,
+    .c_index = ~0,
+  };
+  clib_thread_index_t thread_index;
+  u32 tries;
+  int rv = 0;
+
+  if (!TCP_TEST_I ((tcp_e2e_setup (vm, ctx, &params) == 0), "syn_rxt %s: setup", args.when))
+    {
+      rv = 1;
+      goto done;
+    }
+  args.fib_index = ip4_fib_table_get_index_for_sw_if_index (ctx->sw_if_index[1]);
+
+  /* Any worker can get the connection, use the one that runs connects */
+  thread_index = ctx->client_tc->c_thread_index;
+  if (tcp_e2e_call_on_thread (vm, thread_index, tcp_test_syn_rxt_handshake, &args))
+    {
+      rv = 1;
+      goto done;
+    }
+
+  /* Let the app accept the connection before the out-of-order byte arrives */
+  for (tries = 0; accepted_session_index == ~0 && tries < 100; tries++)
+    tcp_e2e_pump (vm, 1e-3);
+  if (!TCP_TEST_I ((accepted_session_index != ~0), "syn_rxt %s: app accepts connection", args.when))
+    {
+      rv = 1;
+      goto done;
+    }
+
+  rv = tcp_e2e_call_on_thread (vm, thread_index, tcp_test_syn_rxt_ooo, &args);
+
+done:
+  if (!tcp_e2e_teardown (vm, ctx))
+    rv = 1;
+  return rv;
+}
+
+static int
+tcp_test_syn_rxt (vlib_main_t *vm, unformat_input_t *input)
+{
+  int rv;
+
+  while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
+    {
+      vlib_cli_output (vm, "parse error: '%U'", format_unformat_error, input);
+      return -1;
+    }
+
+  rv = tcp_test_syn_rxt_one (vm, 1 /* rxt_in_syn_rcvd */);
+  rv |= tcp_test_syn_rxt_one (vm, 0 /* rxt_in_syn_rcvd */);
   return rv;
 }
 
@@ -16725,6 +17010,10 @@ tcp_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd_arg)
 	res = tcp_test_half_close (vm, input);
       else if (unformat (input, "close-wait"))
 	res = tcp_test_close_wait (vm, input);
+      else if (unformat (input, "syn-rxt"))
+	{
+	  res = tcp_test_syn_rxt (vm, input);
+	}
       else if (unformat (input, "cubic"))
 	{
 	  res = tcp_test_cubic (vm, input);
@@ -16778,6 +17067,8 @@ tcp_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd_arg)
 	  if ((res = tcp_test_half_close (vm, input)))
 	    goto done;
 	  if ((res = tcp_test_close_wait (vm, input)))
+	    goto done;
+	  if ((res = tcp_test_syn_rxt (vm, input)))
 	    goto done;
 	  if ((res = tcp_test_cubic (vm, input)))
 	    goto done;
