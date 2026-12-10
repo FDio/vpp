@@ -31,11 +31,19 @@ set_bgp_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
     .asn = cli_u64 (ctx, "asn", 0),
     .maximum_paths = cli_u64 (ctx, "maximum-paths", 1),
   };
+  cli_value_t *cluster_id = cli_get (ctx, "cluster-id");
   clib_error_t *err;
 
   err = bgp_cli_router_id (ctx, &cfg.router_id);
   if (err)
     return err;
+
+  if (cluster_id)
+    {
+      if (cluster_id->prefix.is_ip6)
+	return clib_error_return (0, "the cluster ID is an IPv4 address");
+      clib_memcpy (&cfg.cluster_id, cluster_id->prefix.addr, sizeof (cfg.cluster_id));
+    }
 
   if (vrf)
     return bgp_vrf_set (vrf->u64, &cfg);
@@ -49,6 +57,9 @@ VLIB_CLI_COMMAND (set_bgp_command, static) = {
 		    CLI_KEYWORD ("router-id", cli_type_ip_address, .help = "IPv4 address"),
 		    CLI_OPT_KEYWORD ("maximum-paths", cli_type_u32, .min = 1, .max = 64,
 				     .help = "paths of a route in the FIB, ECMP, 1 if not given"),
+		    CLI_OPT_KEYWORD ("cluster-id", cli_type_ip_address,
+				     .help = "IPv4 address, of route reflection, the router ID if "
+					     "not given"),
 		    CLI_OPT_KEYWORD ("vrf", cli_type_u32,
 				     .help = "table id of a VRF with its own settings")),
   .handler = set_bgp_command_fn,
@@ -134,6 +145,7 @@ set_bgp_neighbor_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
     .ttl_security = cli_u64 (ctx, "ttl-security", 0),
     .passive = cli_flag (ctx, "passive"),
     .shutdown = cli_flag (ctx, "shutdown"),
+    .route_reflector_client = cli_flag (ctx, "route-reflector-client"),
     .description = description ? description->str : 0,
     .import_policy = import ? import->str : 0,
     .export_policy = export ? export->str : 0,
@@ -178,6 +190,8 @@ VLIB_CLI_COMMAND (set_bgp_neighbor_command, static) = {
 		     .help = "hops to the peer, segments with a lower TTL are dropped, RFC 5082"),
     CLI_FLAG ("passive", .help = "wait for the peer to connect"),
     CLI_FLAG ("shutdown", .help = "no session with the peer"),
+    CLI_FLAG ("route-reflector-client",
+	      .help = "the iBGP peer is a client of the speaker as a route reflector"),
     CLI_OPT_KEYWORD_F ("address-family", cli_type_enum, CLI_F_REPEAT, .choices = bgp_cli_afs,
 		       .help = "the unicast family of the address if not given"),
     CLI_OPT_KEYWORD ("import-policy", cli_type_string,
@@ -549,6 +563,7 @@ static const cli_column_t bgp_columns[] = {
   { "asn", "AS" },
   { "router_id", "Router ID" },
   { "maximum_paths", "Max Paths" },
+  { "cluster_id", "Cluster ID" },
   { "peers", "Peers" },
   { "established", "Established" },
   {},
@@ -558,6 +573,7 @@ static void
 bgp_show_vrf (bgp_show_t *show, u32 table_id, bgp_speaker_config_t *cfg)
 {
   u32 n_peers = 0, n_established = 0;
+  ip4_address_t cluster_id = bgp_cluster_id (cfg);
   bgp_peer_t *p;
 
   pool_foreach (p, bgp_main.peers)
@@ -572,6 +588,7 @@ bgp_show_vrf (bgp_show_t *show, u32 table_id, bgp_speaker_config_t *cfg)
   bgp_show_num (show, "asn", cfg->asn);
   bgp_show_str (show, "router_id", "%U", format_ip4_address, &cfg->router_id);
   bgp_show_num (show, "maximum_paths", clib_max (cfg->maximum_paths, 1));
+  bgp_show_str (show, "cluster_id", "%U", format_ip4_address, &cluster_id);
   bgp_show_num (show, "peers", n_peers);
   bgp_show_num (show, "established", n_established);
   bgp_show_row_end (show);
@@ -699,6 +716,8 @@ static const cli_column_t bgp_route_columns[] = {
   { "as_path", "AS Path" },
   { "origin", "Origin" },
   { "communities", "Communities" },
+  { "originator_id", "Originator" },
+  { "cluster_list", "Cluster List" },
   {},
 };
 
@@ -709,6 +728,16 @@ format_bgp_communities (u8 *s, va_list *args)
 
   vec_foreach (c, communities)
     s = format (s, "%s%U", c > communities ? " " : "", format_bgp_community, *c);
+  return s;
+}
+
+static u8 *
+format_bgp_cluster_list (u8 *s, va_list *args)
+{
+  u32 *cluster_list = va_arg (*args, u32 *), *c;
+
+  vec_foreach (c, cluster_list)
+    s = format (s, "%s%U", c > cluster_list ? " " : "", format_ip4_address, c);
   return s;
 }
 
@@ -762,6 +791,10 @@ show_bgp_routes_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 	  bgp_show_str (&show, "as_path", "%U", format_bgp_as_path, a->as_path);
 	  bgp_show_str (&show, "origin", "%U", format_bgp_origin, a->origin);
 	  bgp_show_str (&show, "communities", "%U", format_bgp_communities, a->communities);
+	  if (a->originator_id.as_u32)
+	    bgp_show_str (&show, "originator_id", "%U", format_ip4_address, &a->originator_id);
+	  if (vec_len (a->cluster_list))
+	    bgp_show_str (&show, "cluster_list", "%U", format_bgp_cluster_list, a->cluster_list);
 	  bgp_show_row_end (&show);
 	}
     }

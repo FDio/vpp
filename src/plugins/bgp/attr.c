@@ -12,6 +12,7 @@ bgp_attr_free (bgp_attr_t *a)
 {
   vec_free (a->as_path);
   vec_free (a->communities);
+  vec_free (a->cluster_list);
   vec_free (a->unknown);
   vec_free (a->key);
 }
@@ -20,6 +21,7 @@ static void
 bgp_attr_key (bgp_attr_t *a)
 {
   u32 n_as_path = vec_len (a->as_path), n_communities = vec_len (a->communities);
+  u32 n_cluster_list = vec_len (a->cluster_list);
   u8 flags = a->has_med | a->has_local_pref << 1 | a->atomic_aggregate << 2, *k = 0;
 
   vec_add1 (k, a->origin);
@@ -34,6 +36,9 @@ bgp_attr_key (bgp_attr_t *a)
   vec_append (k, a->as_path);
   vec_add (k, (u8 *) &n_communities, sizeof (n_communities));
   vec_add (k, (u8 *) a->communities, n_communities * sizeof (a->communities[0]));
+  vec_add (k, (u8 *) &a->originator_id, sizeof (a->originator_id));
+  vec_add (k, (u8 *) &n_cluster_list, sizeof (n_cluster_list));
+  vec_add (k, (u8 *) a->cluster_list, n_cluster_list * sizeof (a->cluster_list[0]));
   vec_append (k, a->unknown);
   a->key = k;
 }

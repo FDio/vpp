@@ -33,6 +33,8 @@ static const u8 bgp_attr_flags[256] = {
   [BGP_ATTR_ATOMIC_AGGREGATE] = BGP_ATTR_F_TRANSITIVE,
   [BGP_ATTR_AGGREGATOR] = BGP_ATTR_F_OPTIONAL | BGP_ATTR_F_TRANSITIVE,
   [BGP_ATTR_COMMUNITIES] = BGP_ATTR_F_OPTIONAL | BGP_ATTR_F_TRANSITIVE,
+  [BGP_ATTR_ORIGINATOR_ID] = BGP_ATTR_F_OPTIONAL,
+  [BGP_ATTR_CLUSTER_LIST] = BGP_ATTR_F_OPTIONAL,
   [BGP_ATTR_MP_REACH_NLRI] = BGP_ATTR_F_OPTIONAL,
   [BGP_ATTR_MP_UNREACH_NLRI] = BGP_ATTR_F_OPTIONAL,
   [BGP_ATTR_AS4_PATH] = BGP_ATTR_F_OPTIONAL | BGP_ATTR_F_TRANSITIVE,
@@ -226,6 +228,20 @@ bgp_attrs_parse (bgp_conn_t *c, u8 *p, u32 len, bgp_update_parse_t *u)
 	      vec_add1 (u->a.communities, clib_net_to_host_u32 (((u32u *) v)[i]));
 	  break;
 
+	case BGP_ATTR_ORIGINATOR_ID:
+	  if (alen != 4)
+	    u->withdraw = 1;
+	  else
+	    u->a.originator_id.as_u32 = *(u32u *) v;
+	  break;
+
+	case BGP_ATTR_CLUSTER_LIST:
+	  if (alen % 4)
+	    u->withdraw = 1;
+	  else
+	    vec_add (u->a.cluster_list, (u32u *) v, alen / 4);
+	  break;
+
 	case BGP_ATTR_MP_REACH_NLRI:
 	  if (alen < 5)
 	    goto bad_list;
@@ -326,6 +342,7 @@ bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len)
 {
   bgp_peer_t *p = bgp_peer_get (c->peer_index);
   bgp_prefix_t *withdrawn = 0, *reach = 0, *pfx;
+  u32 *cl;
   u8 *v = msg + BGP_HDR_LEN, *end = msg + len, ibgp = bgp_peer_is_ibgp (p);
   bgp_update_parse_t u = {};
   ip46_address_t mp_next_hop = {};
@@ -411,12 +428,23 @@ bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len)
       if (bgp_as_path_contains (u.a.as_path, p->local_as))
 	u.withdraw = 1;
 
-      /* LOCAL_PREF of an eBGP peer is ignored, RFC 4271 section 5.1.5 */
+      /* LOCAL_PREF of an eBGP peer is ignored, RFC 4271 section 5.1.5, so
+	 are the attributes of route reflection, RFC 7606 section 7.9 */
       if (!ibgp)
 	{
 	  u.a.has_local_pref = 0;
 	  u.a.local_pref = 0;
+	  u.a.originator_id.as_u32 = 0;
+	  vec_free (u.a.cluster_list);
 	}
+
+      /* a route which a route reflector got from the speaker, or which was
+	 reflected in the cluster before, is a loop, RFC 4456 section 8 */
+      if (u.a.originator_id.as_u32 == p->local_id.as_u32)
+	u.withdraw = 1;
+      vec_foreach (cl, u.a.cluster_list)
+	if (*cl == p->cluster_id.as_u32)
+	  u.withdraw = 1;
 
       if (n_v4_reach && (u.next_hop.as_u32 == 0 || (ip46_address_is_ip4 (&c->lcl_ip) &&
 						    u.next_hop.as_u32 == c->lcl_ip.ip4.as_u32)))
@@ -446,6 +474,7 @@ bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len)
 
 	      a.as_path = vec_dup (u.a.as_path);
 	      a.communities = vec_dup (u.a.communities);
+	      a.cluster_list = vec_dup (u.a.cluster_list);
 	      a.unknown = vec_dup (u.a.unknown);
 	      if (pfx - reach < n_v4_reach)
 		ip46_address_set_ip4 (&a.next_hop, &u.next_hop);
@@ -616,6 +645,12 @@ bgp_attrs_encode (bgp_conn_t *c, bgp_attr_t *a, bgp_af_t af, u8 **buf)
 		    vec_len (comm) * 4);
       vec_free (comm);
     }
+
+  if (a->originator_id.as_u32)
+    bgp_attr_put (buf, BGP_ATTR_F_OPTIONAL, BGP_ATTR_ORIGINATOR_ID, &a->originator_id, 4);
+  if (vec_len (a->cluster_list))
+    bgp_attr_put (buf, BGP_ATTR_F_OPTIONAL, BGP_ATTR_CLUSTER_LIST, a->cluster_list,
+		  vec_len (a->cluster_list) * 4);
 
   vec_append (*buf, a->unknown);
 }

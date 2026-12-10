@@ -123,6 +123,7 @@ bgp_import (bgp_peer_t *p, bgp_prefix_t *pfx, u32 attr_in, u8 *rejected)
   a.key = 0;
   a.as_path = vec_dup (in->as_path);
   a.communities = vec_dup (in->communities);
+  a.cluster_list = vec_dup (in->cluster_list);
   a.unknown = vec_dup (in->unknown);
   bgp_policy_term_apply (t, &a, p->local_as);
   return bgp_attr_intern (&a);
@@ -273,10 +274,20 @@ bgp_path_cmp_multipath (bgp_path_t *pa, bgp_path_t *pb)
   return 0;
 }
 
+/* the BGP identifier of the speaker which advertised the route, the
+   ORIGINATOR_ID of a reflected one, RFC 4456 section 9 */
+static u32
+bgp_path_router_id (bgp_peer_t *p, bgp_attr_t *a)
+{
+  return clib_net_to_host_u32 (a->originator_id.as_u32 ? a->originator_id.as_u32 :
+							 p->remote_id.as_u32);
+}
+
 /* < 0 if path a is better than b, RFC 4271 section 9.1.2.2 */
 static int
 bgp_path_cmp (bgp_path_t *pa, bgp_path_t *pb)
 {
+  bgp_attr_t *a = bgp_attr_get (pa->attr_index), *b = bgp_attr_get (pb->attr_index);
   bgp_peer_t *peer_a, *peer_b;
   u32 x, y;
   int r;
@@ -287,8 +298,14 @@ bgp_path_cmp (bgp_path_t *pa, bgp_path_t *pb)
 
   peer_a = bgp_peer_get (pa->peer_index);
   peer_b = bgp_peer_get (pb->peer_index);
-  x = clib_net_to_host_u32 (peer_a->remote_id.as_u32);
-  y = clib_net_to_host_u32 (peer_b->remote_id.as_u32);
+  x = bgp_path_router_id (peer_a, a);
+  y = bgp_path_router_id (peer_b, b);
+  if (x != y)
+    return x < y ? -1 : 1;
+
+  /* the shorter CLUSTER_LIST, RFC 4456 section 9 */
+  x = vec_len (a->cluster_list);
+  y = vec_len (b->cluster_list);
   if (x != y)
     return x < y ? -1 : 1;
 
@@ -451,10 +468,16 @@ bgp_export (bgp_conn_t *c, bgp_dest_t *d)
   if (path->peer_index == c->peer_index)
     return ~0;
 
+  a = bgp_attr_get (path->attr_index);
   if (path->peer_index != ~0)
     {
       from = bgp_peer_get (path->peer_index);
-      if (bgp_peer_is_ibgp (from) && bgp_peer_is_ibgp (to))
+      /* a route of an iBGP peer goes to the other iBGP peers only if the
+	 speaker reflects it: from a client to all, from a non-client to the
+	 clients, RFC 4456 section 6. It does not go back to its originator. */
+      if (bgp_peer_is_ibgp (from) && bgp_peer_is_ibgp (to) &&
+	  ((!from->cfg.route_reflector_client && !to->cfg.route_reflector_client) ||
+	   bgp_path_router_id (from, a) == clib_net_to_host_u32 (to->remote_id.as_u32)))
 	return ~0;
     }
 
@@ -462,7 +485,6 @@ bgp_export (bgp_conn_t *c, bgp_dest_t *d)
   if (!bgp_peer_is_ibgp (to) && to->cfg.export_policy == 0)
     return ~0;
 
-  a = bgp_attr_get (path->attr_index);
   if (bgp_attr_has_community (a, BGP_COMMUNITY_NO_ADVERTISE))
     return ~0;
   if (!bgp_peer_is_ibgp (to) && (bgp_attr_has_community (a, BGP_COMMUNITY_NO_EXPORT) ||
@@ -483,6 +505,16 @@ bgp_export (bgp_conn_t *c, bgp_dest_t *d)
       out.local_pref = bgp_path_local_pref (a);
       out.has_med = a->has_med;
       out.med = a->med;
+    }
+
+  /* a reflected route gets the ORIGINATOR_ID and the cluster, RFC 4456
+     section 8 */
+  if (from && bgp_peer_is_ibgp (from) && bgp_peer_is_ibgp (to))
+    {
+      out.originator_id.as_u32 =
+	a->originator_id.as_u32 ? a->originator_id.as_u32 : from->remote_id.as_u32;
+      vec_add1 (out.cluster_list, to->cluster_id.as_u32);
+      vec_append (out.cluster_list, a->cluster_list);
     }
   else if (from == 0)
     {

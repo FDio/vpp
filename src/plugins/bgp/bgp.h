@@ -129,6 +129,10 @@ typedef struct
   u32 aggregator_as;
   ip4_address_t aggregator_addr;
   u32 *communities;
+  /* of route reflection, RFC 4456, the ORIGINATOR_ID is 0 if there is
+     none, the cluster IDs are in network order */
+  ip4_address_t originator_id;
+  u32 *cluster_list;
   /* the optional transitive attributes which are not known, they are passed
      on with the partial flag */
   u8 *unknown;
@@ -290,6 +294,8 @@ typedef struct
   ip4_address_t router_id;
   /* paths of a destination in the FIB, ECMP, 0 for 1 */
   u8 maximum_paths;
+  /* of route reflection, the router ID if 0 */
+  ip4_address_t cluster_id;
 } bgp_speaker_config_t;
 
 /* a VRF which does not use the global settings of the speaker */
@@ -314,6 +320,8 @@ typedef struct
   u8 afs;
   u8 passive;
   u8 shutdown;
+  /* the peer is a client of the speaker as a route reflector, RFC 4456 */
+  u8 route_reflector_client;
   u8 *description;
   /* TCP-MD5 or TCP-AO keys, for the address of the peer */
   transport_ao_key_t *keys;
@@ -358,7 +366,7 @@ typedef struct
   u32 fib_index;
   /* of the VRF when the peer started */
   u32 local_as;
-  ip4_address_t local_id;
+  ip4_address_t local_id, cluster_id;
   /* IDLE, CONNECT or ACTIVE, a connection has the states after these */
   bgp_state_t state;
   /* the connection it accepted [0] and the one it initiated [1], ~0 if none */
@@ -508,6 +516,7 @@ void bgp_disable (void);
 clib_error_t *bgp_vrf_set (u32 table_id, bgp_speaker_config_t *cfg);
 clib_error_t *bgp_vrf_del (u32 table_id);
 bgp_speaker_config_t *bgp_speaker_config (u32 table_id);
+ip4_address_t bgp_cluster_id (bgp_speaker_config_t *cfg);
 
 /* peer.c */
 clib_error_t *bgp_peer_add (bgp_peer_config_t *cfg);

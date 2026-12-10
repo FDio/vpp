@@ -129,8 +129,8 @@ typedef enum
 #undef _
 } bgp_error_t;
 
-/* the path attributes of UPDATE, RFC 4271, RFC 1997, RFC 4760 and RFC
-   6793 */
+/* the path attributes of UPDATE, RFC 4271, RFC 1997, RFC 4456, RFC 4760
+   and RFC 6793 */
 #define foreach_bgp_attr                                                                           \
   _ (1, ORIGIN, "origin")                                                                          \
   _ (2, AS_PATH, "as-path")                                                                        \
@@ -140,6 +140,8 @@ typedef enum
   _ (6, ATOMIC_AGGREGATE, "atomic-aggregate")                                                      \
   _ (7, AGGREGATOR, "aggregator")                                                                  \
   _ (8, COMMUNITIES, "communities")                                                                \
+  _ (9, ORIGINATOR_ID, "originator-id")                                                            \
+  _ (10, CLUSTER_LIST, "cluster-list")                                                             \
   _ (14, MP_REACH_NLRI, "mp-reach-nlri")                                                           \
   _ (15, MP_UNREACH_NLRI, "mp-unreach-nlri")                                                       \
   _ (17, AS4_PATH, "as4-path")                                                                     \
