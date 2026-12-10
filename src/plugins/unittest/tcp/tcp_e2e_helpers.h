@@ -37,6 +37,8 @@ typedef struct
   transport_endpt_ext_cfgs_t server_ext_cfgs; /**< of the listen, owned by the caller */
   u8 client_min_ttl;			      /**< of the connect, 0 for any */
   u8 server_min_ttl;			      /**< of the listen, 0 for any */
+  u8 client_dscp;			      /**< of the connect */
+  u8 server_dscp;			      /**< of the listen */
 } tcp_e2e_params_t;
 
 typedef struct
@@ -430,6 +432,7 @@ tcp_e2e_setup (vlib_main_t *vm, tcp_e2e_ctx_t *ctx, tcp_e2e_params_t *p)
   server_sep.port = p->server_port;
   server_sep.ext_cfgs = p->server_ext_cfgs;
   server_sep.min_ttl = p->server_min_ttl;
+  server_sep.dscp = p->server_dscp;
   vnet_listen_args_t bind_args = {
     .sep_ext = server_sep,
     .app_index = ctx->server_index,
@@ -452,6 +455,7 @@ tcp_e2e_setup (vlib_main_t *vm, tcp_e2e_ctx_t *ctx, tcp_e2e_params_t *p)
   client_sep.transport_proto = TRANSPORT_PROTO_TCP;
   client_sep.ext_cfgs = p->client_ext_cfgs;
   client_sep.min_ttl = p->client_min_ttl;
+  client_sep.dscp = p->client_dscp;
 
   vnet_connect_args_t connect_args = {
     .sep_ext = client_sep,

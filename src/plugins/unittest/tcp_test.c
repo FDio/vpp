@@ -16,6 +16,7 @@
 #include <unittest/tcp/tcp_e2e_helpers.h>
 #include <unittest/tcp/tcp_ao_test.h>
 #include <unittest/tcp/tcp_gtsm_test.h>
+#include <unittest/tcp/tcp_dscp_test.h>
 
 #define TCP_TEST_I(_cond, _comment, _args...)			\
 ({								\
@@ -18612,6 +18613,8 @@ tcp_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd_arg)
 	res = tcp_test_ao (vm, input);
       else if (unformat (input, "gtsm"))
 	res = tcp_test_gtsm (vm, input);
+      else if (unformat (input, "dscp"))
+	res = tcp_test_dscp (vm, input);
       else if (unformat (input, "all"))
 	{
 	  if ((res = tcp_test_sack (vm, input)))
@@ -18661,6 +18664,8 @@ tcp_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd_arg)
 	  if ((res = tcp_test_ao (vm, input)))
 	    goto done;
 	  if ((res = tcp_test_gtsm (vm, input)))
+	    goto done;
+	  if ((res = tcp_test_dscp (vm, input)))
 	    goto done;
 	}
       else

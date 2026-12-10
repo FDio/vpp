@@ -136,6 +136,7 @@ tcp_connection_bind (u32 session_index, transport_endpoint_cfg_t *lcl)
   listener->c_fib_index = lcl->fib_index;
   listener->state = TCP_STATE_LISTEN;
   listener->cc_algo = tcp_cc_algo_get (tcp_cfg.cc_algo);
+  listener->c_dscp = lcl->dscp;
 
   tcp_connection_timers_init (listener);
 
@@ -921,6 +922,7 @@ tcp_session_open (transport_endpoint_cfg_t * rmt)
   tc->c_proto = TRANSPORT_PROTO_TCP;
   tc->c_fib_index = rmt->fib_index;
   tc->cc_algo = tcp_cc_algo_get (tcp_cfg.cc_algo);
+  tc->c_dscp = rmt->dscp;
   /* The other connection vars will be initialized after SYN ACK */
   tcp_connection_timers_init (tc);
   tc->mss = rmt->mss;
