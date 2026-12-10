@@ -30,6 +30,8 @@ set_bgp_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   bgp_speaker_config_t cfg = {
     .asn = cli_u64 (ctx, "asn", 0),
     .maximum_paths = cli_u64 (ctx, "maximum-paths", 1),
+    .restart_time = cli_u64 (ctx, "restart-time", BGP_DEFAULT_RESTART_TIME),
+    .stale_time = cli_u64 (ctx, "stale-time", BGP_DEFAULT_STALE_TIME),
   };
   cli_value_t *cluster_id = cli_get (ctx, "cluster-id");
   clib_error_t *err;
@@ -53,15 +55,23 @@ set_bgp_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 VLIB_CLI_COMMAND (set_bgp_command, static) = {
   .path = "set bgp",
   .short_help = "Enable BGP, or set the ASN, router ID and settings of a VRF",
-  .args = CLI_ARGS (CLI_KEYWORD ("asn", cli_type_u32, .min = 1),
-		    CLI_KEYWORD ("router-id", cli_type_ip_address, .help = "IPv4 address"),
-		    CLI_OPT_KEYWORD ("maximum-paths", cli_type_u32, .min = 1, .max = 64,
-				     .help = "paths of a route in the FIB, ECMP, 1 if not given"),
-		    CLI_OPT_KEYWORD ("cluster-id", cli_type_ip_address,
-				     .help = "IPv4 address, of route reflection, the router ID if "
-					     "not given"),
-		    CLI_OPT_KEYWORD ("vrf", cli_type_u32,
-				     .help = "table id of a VRF with its own settings")),
+  .args = CLI_ARGS (
+    CLI_KEYWORD ("asn", cli_type_u32, .min = 1),
+    CLI_KEYWORD ("router-id", cli_type_ip_address, .help = "IPv4 address"),
+    CLI_OPT_KEYWORD ("maximum-paths", cli_type_u32, .min = 1, .max = 64,
+		     .help = "paths of a route in the FIB, ECMP, 1 if not given"),
+    CLI_OPT_KEYWORD ("cluster-id", cli_type_ip_address,
+		     .help = "IPv4 address, of route reflection, the router ID if "
+			     "not given"),
+    CLI_OPT_KEYWORD ("restart-time", cli_type_u32, .min = 1, .max = BGP_GR_MAX_RESTART_TIME,
+		     .def = CLIB_STRINGIFY (BGP_DEFAULT_RESTART_TIME),
+		     .help = "seconds of graceful restart in which the peers keep "
+			     "the routes when the session fails"),
+    CLI_OPT_KEYWORD ("stale-time", cli_type_u32, .min = 1, .max = 65535,
+		     .def = CLIB_STRINGIFY (BGP_DEFAULT_STALE_TIME),
+		     .help = "seconds in which a peer which restarted sends its "
+			     "routes again, its old ones are used until then"),
+    CLI_OPT_KEYWORD ("vrf", cli_type_u32, .help = "table id of a VRF with its own settings")),
   .handler = set_bgp_command_fn,
 };
 
@@ -87,6 +97,12 @@ static const cli_choice_t bgp_cli_afs[] = {
 #define _(f, s, afi, safi) { s, 0, BGP_AF_##f },
   foreach_bgp_af
 #undef _
+  {},
+};
+
+static const cli_choice_t bgp_cli_graceful_restart[] = {
+  { "enable", "advertise graceful restart, keep the routes when the session fails", 0 },
+  { "disable", "the routes go away with the session", 1 },
   {},
 };
 
@@ -146,6 +162,7 @@ set_bgp_neighbor_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
     .passive = cli_flag (ctx, "passive"),
     .shutdown = cli_flag (ctx, "shutdown"),
     .route_reflector_client = cli_flag (ctx, "route-reflector-client"),
+    .no_graceful_restart = cli_index (ctx, "graceful-restart") == 1,
     .description = description ? description->str : 0,
     .import_policy = import ? import->str : 0,
     .export_policy = export ? export->str : 0,
@@ -192,6 +209,8 @@ VLIB_CLI_COMMAND (set_bgp_neighbor_command, static) = {
     CLI_FLAG ("shutdown", .help = "no session with the peer"),
     CLI_FLAG ("route-reflector-client",
 	      .help = "the iBGP peer is a client of the speaker as a route reflector"),
+    CLI_OPT_KEYWORD ("graceful-restart", cli_type_enum, .choices = bgp_cli_graceful_restart,
+		     .help = "graceful restart of RFC 4724, enabled if not given"),
     CLI_OPT_KEYWORD_F ("address-family", cli_type_enum, CLI_F_REPEAT, .choices = bgp_cli_afs,
 		       .help = "the unicast family of the address if not given"),
     CLI_OPT_KEYWORD ("import-policy", cli_type_string,
@@ -564,6 +583,8 @@ static const cli_column_t bgp_columns[] = {
   { "router_id", "Router ID" },
   { "maximum_paths", "Max Paths" },
   { "cluster_id", "Cluster ID" },
+  { "restart_time", "Restart Time" },
+  { "stale_time", "Stale Time" },
   { "peers", "Peers" },
   { "established", "Established" },
   {},
@@ -589,6 +610,9 @@ bgp_show_vrf (bgp_show_t *show, u32 table_id, bgp_speaker_config_t *cfg)
   bgp_show_str (show, "router_id", "%U", format_ip4_address, &cfg->router_id);
   bgp_show_num (show, "maximum_paths", clib_max (cfg->maximum_paths, 1));
   bgp_show_str (show, "cluster_id", "%U", format_ip4_address, &cluster_id);
+  bgp_show_num (show, "restart_time",
+		cfg->restart_time ? cfg->restart_time : BGP_DEFAULT_RESTART_TIME);
+  bgp_show_num (show, "stale_time", cfg->stale_time ? cfg->stale_time : BGP_DEFAULT_STALE_TIME);
   bgp_show_num (show, "peers", n_peers);
   bgp_show_num (show, "established", n_established);
   bgp_show_row_end (show);
@@ -709,6 +733,7 @@ static const cli_column_t bgp_route_columns[] = {
   { "vrf", "VRF" },
   { "prefix", "Network" },
   { "best", "Best" },
+  { "stale", "Stale" },
   { "from", "From" },
   { "next_hop", "Next Hop" },
   { "local_pref", "LocPrf" },
@@ -768,6 +793,8 @@ show_bgp_routes_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 	  bgp_show_num (&show, "vrf", d->pfx.table_id);
 	  bgp_show_str (&show, "prefix", "%U", format_bgp_prefix, &d->pfx);
 	  bgp_show_str (&show, "best", best);
+	  if (path->stale)
+	    bgp_show_str (&show, "stale", "stale");
 
 	  if (path->peer_index == ~0)
 	    {

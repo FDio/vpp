@@ -66,6 +66,7 @@ STATIC_ASSERT_SIZEOF (bgp_open_t, BGP_OPEN_MIN_LEN);
 #define foreach_bgp_capability                                                                     \
   _ (1, MP, "multiprotocol")                                                                       \
   _ (2, ROUTE_REFRESH, "route-refresh")                                                            \
+  _ (64, GRACEFUL_RESTART, "graceful-restart")                                                     \
   _ (65, AS4, "4-octet-as")
 
 typedef enum
@@ -74,6 +75,12 @@ typedef enum
   foreach_bgp_capability
 #undef _
 } bgp_capability_t;
+
+/* the forwarding state of a family of the graceful restart capability is
+   preserved, RFC 4724 section 3 */
+#define BGP_GR_AF_F_FORWARDING 0x80
+/* the largest restart time of the capability, 12 bits */
+#define BGP_GR_MAX_RESTART_TIME 4095
 
 #define BGP_AFI_IP4	 1
 #define BGP_AFI_IP6	 2

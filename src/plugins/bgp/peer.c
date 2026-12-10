@@ -149,6 +149,31 @@ bgp_send_open (bgp_conn_t *c)
   cap[1] = 4;
   *(u32u *) (cap + 2) = clib_host_to_net_u32 (p->local_as);
 
+  /* the forwarding state is preserved if VPP had a session with the peer
+     before, only the session restarted then, RFC 4724 section 3 */
+  if (!p->cfg.no_graceful_restart)
+    {
+      bgp_speaker_config_t *sc = bgp_speaker_config (p->cfg.table_id);
+      u16 restart_time = sc->restart_time ? sc->restart_time : BGP_DEFAULT_RESTART_TIME;
+      u32 n_afs = 0, i = 4;
+
+      for (int af = 0; af < BGP_N_AFS; af++)
+	n_afs += (afs & 1 << af) != 0;
+
+      cap = bgp_msg_put (4 + 4 * n_afs);
+      cap[0] = BGP_CAP_GRACEFUL_RESTART;
+      cap[1] = 2 + 4 * n_afs;
+      *(u16u *) (cap + 2) = clib_host_to_net_u16 (restart_time);
+      for (int af = 0; af < BGP_N_AFS; af++)
+	if (afs & 1 << af)
+	  {
+	    *(u16u *) (cap + i) = clib_host_to_net_u16 (bgp_af_afi (af));
+	    cap[i + 2] = bgp_af_safi (af);
+	    cap[i + 3] = p->n_established ? BGP_GR_AF_F_FORWARDING : 0;
+	    i += 4;
+	  }
+    }
+
   bm->msg[params + 1] = vec_len (bm->msg) - caps;
 
   o = (bgp_open_t *) bm->msg;
@@ -349,6 +374,51 @@ bgp_conn_connect_failed (bgp_conn_t *c)
   bgp_peer_down (p, bgp_peer_connect_retry (p));
 }
 
+/* The established session failed without a NOTIFICATION, so the peer
+   restarts: the paths of the families of its graceful restart capability
+   stay as stale ones until it is back, RFC 4724 section 4.2 */
+static void
+bgp_conn_restart (bgp_conn_t *c)
+{
+  bgp_peer_t *p = bgp_peer_get (c->peer_index);
+
+  if (c->state != BGP_STATE_ESTABLISHED || p->cfg.no_graceful_restart ||
+      (c->caps & BGP_PEER_CAP_GRACEFUL_RESTART) == 0)
+    return;
+
+  c->stale_afs = c->gr_afs & c->afs;
+  if (c->stale_afs == 0)
+    return;
+
+  p->stale_afs = c->stale_afs;
+  p->restart_expires = bgp_now () + c->gr_restart_time;
+  p->stale_expires = 0;
+  bgp_log_notice ("peer %U restarts, its routes stay for %u seconds", format_bgp_peer, p,
+		  c->gr_restart_time);
+  bgp_kick ();
+}
+
+/* the stale paths of the peer in the families go away */
+static void
+bgp_peer_flush_stale (bgp_peer_t *p, u8 afs)
+{
+  afs &= p->stale_afs;
+  if (afs == 0)
+    return;
+
+  bgp_rib_peer_flush_stale (p - bgp_main.peers, afs);
+  p->stale_afs &= ~afs;
+  if (p->stale_afs == 0)
+    p->restart_expires = p->stale_expires = 0;
+}
+
+/* the End-of-RIB of the family ends the restart of the peer in it */
+void
+bgp_peer_eor_input (bgp_peer_t *p, bgp_af_t af)
+{
+  bgp_peer_flush_stale (p, 1 << af);
+}
+
 void
 bgp_conn_closed (bgp_conn_t *c)
 {
@@ -365,6 +435,7 @@ bgp_conn_closed (bgp_conn_t *c)
 
   bgp_log_debug ("peer %U: connection closed by the peer", format_bgp_peer,
 		 bgp_peer_get (c->peer_index));
+  bgp_conn_restart (c);
   bgp_conn_down (c);
 }
 
@@ -419,8 +490,8 @@ bgp_open_input (bgp_conn_t *c, u8 *msg, u32 len)
   bgp_peer_t *p = bgp_peer_get (c->peer_index);
   bgp_open_t *o = (bgp_open_t *) msg;
   u32 n_params = o->opt_params_len, hdr_len = 2, remote_as, as4 = 0;
-  u8 *param = o->opt_params, peer_afs = 0, ext = 0;
-  u16 hold_time = clib_net_to_host_u16 (o->hold_time);
+  u8 *param = o->opt_params, peer_afs = 0, ext = 0, gr_afs = 0, gr_forwarding_afs = 0;
+  u16 hold_time = clib_net_to_host_u16 (o->hold_time), gr_restart_time = 0;
   bgp_peer_caps_t caps = 0;
 
   if (c->state != BGP_STATE_OPENSENT)
@@ -490,6 +561,23 @@ bgp_open_input (bgp_conn_t *c, u8 *msg, u32 len)
 	      caps |= BGP_PEER_CAP_AS4;
 	      as4 = clib_net_to_host_u32 (*(u32u *) (cap + 2));
 	    }
+	  else if (cap[0] == BGP_CAP_GRACEFUL_RESTART && cap[1] >= 2)
+	    {
+	      caps |= BGP_PEER_CAP_GRACEFUL_RESTART;
+	      gr_restart_time =
+		clib_net_to_host_u16 (*(u16u *) (cap + 2)) & BGP_GR_MAX_RESTART_TIME;
+	      for (u32 i = 4; i + 4 <= 2 + cap[1]; i += 4)
+		{
+		  bgp_af_t af =
+		    bgp_af_from_afi_safi (clib_net_to_host_u16 (*(u16u *) (cap + i)), cap[i + 2]);
+
+		  if (af >= BGP_N_AFS)
+		    continue;
+		  gr_afs |= 1 << af;
+		  if (cap[i + 3] & BGP_GR_AF_F_FORWARDING)
+		    gr_forwarding_afs |= 1 << af;
+		}
+	    }
 	}
 
       param += hdr_len + param_len;
@@ -525,6 +613,9 @@ bgp_open_input (bgp_conn_t *c, u8 *msg, u32 len)
   c->remote_id.as_u32 = o->bgp_id;
   c->caps = caps;
   c->afs = bgp_peer_afs (p) & peer_afs;
+  c->gr_restart_time = gr_restart_time;
+  c->gr_afs = gr_afs;
+  c->gr_forwarding_afs = gr_forwarding_afs;
   c->hold_time = clib_min (hold_time, bgp_peer_hold_time (p));
   c->keepalive = c->hold_time / 3;
   if (p->cfg.keepalive)
@@ -560,6 +651,20 @@ bgp_conn_established (bgp_conn_t *c)
   p->n_established++;
   p->established_conn = c - bgp_main.conns;
   p->remote_id = c->remote_id;
+
+  /* the stale paths stay until the End-of-RIB of their family, if the peer
+     preserved its forwarding state, RFC 4724 section 4.2 */
+  if (p->stale_afs)
+    {
+      bgp_speaker_config_t *sc = bgp_speaker_config (p->cfg.table_id);
+      u8 keep = c->afs & (c->caps & BGP_PEER_CAP_GRACEFUL_RESTART ? c->gr_forwarding_afs : 0);
+
+      bgp_peer_flush_stale (p, ~keep);
+      p->restart_expires = 0;
+      if (p->stale_afs)
+	p->stale_expires = bgp_now () + (sc->stale_time ? sc->stale_time : BGP_DEFAULT_STALE_TIME);
+    }
+
   bgp_log_notice ("peer %U is up, AS %u router ID %U %U", format_bgp_peer, p, c->remote_as,
 		  format_ip4_address, &c->remote_id, format_bgp_afs, c->afs);
   bgp_rib_conn_up (c);
@@ -730,6 +835,14 @@ bgp_timers_run (f64 now)
     if (p->connect_retry_at && now >= p->connect_retry_at)
       bgp_peer_connect (p);
 
+  pool_foreach (p, bm->peers)
+    if ((p->restart_expires && now >= p->restart_expires) ||
+	(p->stale_expires && now >= p->stale_expires))
+      {
+	bgp_log_info ("peer %U: graceful restart timed out", format_bgp_peer, p);
+	bgp_peer_flush_stale (p, p->stale_afs);
+      }
+
 #define _(t)                                                                                       \
   if ((t) && (next == 0 || (t) < next))                                                            \
     next = (t);
@@ -739,7 +852,11 @@ bgp_timers_run (f64 now)
       _ (c->keepalive_at)
     }
   pool_foreach (p, bm->peers)
-    _ (p->connect_retry_at)
+    {
+      _ (p->connect_retry_at)
+      _ (p->restart_expires)
+      _ (p->stale_expires)
+    }
 #undef _
 
   return next;
@@ -790,6 +907,7 @@ bgp_peer_stop (bgp_peer_t *p, bgp_error_t err)
 	bgp_conn_drop (c, err);
     }
 
+  bgp_peer_flush_stale (p, p->stale_afs);
   p->state = BGP_STATE_IDLE;
   p->connect_retry_at = 0;
 }
@@ -878,6 +996,7 @@ bgp_peer_config_equal (bgp_peer_config_t *a, bgp_peer_config_t *b, int ignore_ke
 	 a->connect_retry == b->connect_retry && a->ttl_security == b->ttl_security &&
 	 a->afs == b->afs && a->passive == b->passive && a->shutdown == b->shutdown &&
 	 a->route_reflector_client == b->route_reflector_client &&
+	 a->no_graceful_restart == b->no_graceful_restart &&
 	 (ignore_keys ||
 	  (vec_len (a->keys) == vec_len (b->keys) &&
 	   (vec_len (a->keys) == 0 ||

@@ -16,6 +16,11 @@
 #define BGP_DEFAULT_HOLD_TIME	  90
 #define BGP_DEFAULT_CONNECT_RETRY 30
 
+/* of graceful restart, RFC 4724: the time a peer has to come back, and the
+   time its routes may stay stale after it did */
+#define BGP_DEFAULT_RESTART_TIME 120
+#define BGP_DEFAULT_STALE_TIME	 360
+
 /* hold time while a connection waits for the OPEN, RFC 4271 section 8 */
 #define BGP_OPEN_HOLD_TIME 240
 
@@ -109,6 +114,7 @@ typedef enum
   BGP_PEER_CAP_ROUTE_REFRESH = 1 << 0,
   BGP_PEER_CAP_AS4 = 1 << 1,
   BGP_PEER_CAP_MP = 1 << 2,
+  BGP_PEER_CAP_GRACEFUL_RESTART = 1 << 3,
 } __clib_packed bgp_peer_caps_t;
 
 /* A set of path attributes, the paths which have the same share it */
@@ -151,6 +157,9 @@ typedef struct
   /* by the import policy, a path from an eBGP peer without one, RFC 8212.
      It is kept for a change of the policy. */
   u8 rejected;
+  /* the session of the peer restarts, RFC 4724, the path goes away unless
+     the peer sends it again */
+  u8 stale;
 } bgp_path_t;
 
 /* the key of a destination in the RIB */
@@ -281,6 +290,14 @@ typedef struct
      those which change meanwhile are pending again */
   u32 *flushing[BGP_N_AFS];
   u32 flush_next[BGP_N_AFS];
+  /* of the graceful restart capability of the peer: its restart time, and
+     bitmaps of bgp_af_t, the families in it and those whose forwarding
+     state the peer preserved */
+  u16 gr_restart_time;
+  u8 gr_afs, gr_forwarding_afs;
+  /* bitmap of bgp_af_t whose paths stay as stale ones when the connection
+     goes away, the peer restarts gracefully */
+  u8 stale_afs;
   /* bitmap of bgp_af_t whose End-of-RIB is sent after the pending
      destinations, RFC 4724 */
   u8 eor_pending;
@@ -296,6 +313,8 @@ typedef struct
   u8 maximum_paths;
   /* of route reflection, the router ID if 0 */
   ip4_address_t cluster_id;
+  /* of graceful restart, seconds, the defaults if 0 */
+  u16 restart_time, stale_time;
 } bgp_speaker_config_t;
 
 /* a VRF which does not use the global settings of the speaker */
@@ -322,6 +341,9 @@ typedef struct
   u8 shutdown;
   /* the peer is a client of the speaker as a route reflector, RFC 4456 */
   u8 route_reflector_client;
+  /* the speaker does not advertise graceful restart, RFC 4724, nor keep
+     the routes of the peer when its session fails */
+  u8 no_graceful_restart;
   u8 *description;
   /* TCP-MD5 or TCP-AO keys, for the address of the peer */
   transport_ao_key_t *keys;
@@ -382,6 +404,11 @@ typedef struct
   /* the error of the last NOTIFICATION, 0 if none */
   bgp_error_t last_error;
   u8 last_error_sent;
+  /* the peer restarts gracefully, RFC 4724: bitmap of bgp_af_t with stale
+     paths, which go away when restart_expires passes without a new session,
+     or stale_expires without its End-of-RIB, 0 if they do not run */
+  u8 stale_afs;
+  f64 restart_expires, stale_expires;
 } bgp_peer_t;
 
 /* port 179 in a VRF for an IP version */
@@ -526,6 +553,7 @@ bgp_peer_t *bgp_peer_find (ip46_address_t *addr, u8 is_ip4, u32 fib_index);
 clib_error_t *bgp_key_init (transport_ao_key_t *key, transport_ao_alg_t alg, u8 send_id, u8 recv_id,
 			    u8 *secret, u8 exclude_options);
 void bgp_peers_update_local (void);
+void bgp_peer_eor_input (bgp_peer_t *p, bgp_af_t af);
 void bgp_peers_del_all (void);
 bgp_state_t bgp_peer_state (bgp_peer_t *p);
 void bgp_conn_accepted (bgp_conn_t *c);
@@ -575,6 +603,7 @@ void bgp_rib_peer_reexport (u32 peer_index);
 void bgp_rib_path_del (bgp_prefix_t *pfx, u32 peer_index);
 void bgp_rib_conn_up (bgp_conn_t *c);
 void bgp_rib_conn_down (bgp_conn_t *c);
+void bgp_rib_peer_flush_stale (u32 peer_index, u8 afs);
 void bgp_rib_refresh (bgp_conn_t *c, bgp_af_t af);
 int bgp_rib_run (void);
 void bgp_rib_enable (void);

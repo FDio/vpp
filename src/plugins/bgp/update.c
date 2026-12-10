@@ -492,6 +492,19 @@ bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len)
 	}
     }
 
+  /* End-of-RIB, RFC 4724 section 2 */
+  if (len == BGP_HDR_LEN + 4)
+    bgp_peer_eor_input (p, BGP_AF_IP4_UNICAST);
+  else if (u.mp_unreach && u.mp_unreach_len == 3 && !u.mp_reach && vec_len (withdrawn) == 0 &&
+	   vec_len (reach) == 0)
+    {
+      bgp_af_t af =
+	bgp_af_from_afi_safi (clib_net_to_host_u16 (*(u16u *) u.mp_unreach), u.mp_unreach[2]);
+
+      if (af < BGP_N_AFS)
+	bgp_peer_eor_input (p, af);
+    }
+
   bgp_attr_free (&u.a);
   vec_free (withdrawn);
   vec_free (reach);
