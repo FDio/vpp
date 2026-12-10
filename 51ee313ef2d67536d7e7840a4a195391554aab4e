@@ -1,0 +1,118 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "35fc3213_43a70659",
+        "filename": "test/virtual_time.py",
+        "patchSetId": 6
+      },
+      "lineNbr": 21,
+      "author": {
+        "id": 601
+      },
+      "writtenOn": "2026-12-10T15:21:01Z",
+      "side": 1,
+      "message": "Annotate! Annotate! Annotate!",
+      "revId": "51ee313ef2d67536d7e7840a4a195391554aab4e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "93f3b051_927de699",
+        "filename": "test/virtual_time.py",
+        "patchSetId": 6
+      },
+      "lineNbr": 28,
+      "author": {
+        "id": 601
+      },
+      "writtenOn": "2026-12-10T15:21:01Z",
+      "side": 1,
+      "message": "this takes a while to comprehend. While None is passable, it doesn\u0027t annotate well. It should annotate well. If you change None to tuple(), it\u0027s a tad better and can still be `if not best or ... ` tested.\n\nBut really, this should be two variables - the clock skew (see below) ideally an (annotated!) class member, while this one should be a local variable tracking the minimum delta seen so far.",
+      "revId": "51ee313ef2d67536d7e7840a4a195391554aab4e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "513700e4_e831080d",
+        "filename": "test/virtual_time.py",
+        "patchSetId": 6
+      },
+      "lineNbr": 29,
+      "author": {
+        "id": 601
+      },
+      "writtenOn": "2026-12-10T15:21:01Z",
+      "side": 1,
+      "message": "dummy-\u003e_",
+      "range": {
+        "startLine": 29,
+        "startChar": 0,
+        "endLine": 29,
+        "endChar": 11
+      },
+      "revId": "51ee313ef2d67536d7e7840a4a195391554aab4e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "7b424e7a_ff192baa",
+        "filename": "test/virtual_time.py",
+        "patchSetId": 6
+      },
+      "lineNbr": 35,
+      "author": {
+        "id": 601
+      },
+      "writtenOn": "2026-12-10T15:21:01Z",
+      "side": 1,
+      "message": "This would be better named vpp_clock_offset or vpp_clock_skew. vpp_clock_ref suggests it\u0027s a reference time of sorts, but it\u0027s delta.",
+      "range": {
+        "startLine": 35,
+        "startChar": 12,
+        "endLine": 35,
+        "endChar": 25
+      },
+      "revId": "51ee313ef2d67536d7e7840a4a195391554aab4e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "161028aa_01b80e58",
+        "filename": "test/virtual_time.py",
+        "patchSetId": 6
+      },
+      "lineNbr": 50,
+      "author": {
+        "id": 601
+      },
+      "writtenOn": "2026-12-10T15:21:01Z",
+      "side": 1,
+      "message": "This should be a property of VirtualTimeMixin and of VppTestCase. VppTestCase carries the default (e.g. capture_time_fn) set to time.time, while the mixin overrides it with vpp_capture_time. Then this helper goes away, replaced by the usual inheritance mechanism or whatever it\u0027s called.",
+      "revId": "51ee313ef2d67536d7e7840a4a195391554aab4e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "5936f33b_376a778e",
+        "filename": "test/virtual_time.py",
+        "patchSetId": 6
+      },
+      "lineNbr": 58,
+      "author": {
+        "id": 601
+      },
+      "writtenOn": "2026-12-10T15:21:01Z",
+      "side": 1,
+      "message": "This again looks like a candidate for a thin wrapper in VppTestCase ala `def ...: return interface.wait_for_packet(timeout\u003dtimeout)` and the second part in the mixin.\n\nNo isinstance required.",
+      "revId": "51ee313ef2d67536d7e7840a4a195391554aab4e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
