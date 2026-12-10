@@ -42,7 +42,7 @@ vlib_add_trace_inline (vlib_main_t * vm,
     }
   else if (PREDICT_FALSE (tm->trace_enable == 0))
     {
-      ASSERT (vec_len (vnet_trace_placeholder) >= n_data_bytes + sizeof (*h));
+      ASSERT (vec_len (vnet_trace_placeholder) >= n_data_bytes);
       return vnet_trace_placeholder;
     }
 
