@@ -18,6 +18,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "17b0aeef_6e9a12c2",
+        "filename": "src/plugins/af_packet/node.c",
+        "patchSetId": 4
+      },
+      "lineNbr": 195,
+      "author": {
+        "id": 3325
+      },
+      "writtenOn": "2026-12-10T14:19:43Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "c0e398f8_87469a80",
+      "revId": "a9b4b4282ce761cf4a3b75e6326f8a2951e703d5",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "2f27fcd0_94b89440",
@@ -31,6 +49,24 @@
       "writtenOn": "2026-12-10T13:55:20Z",
       "side": 1,
       "message": "add skip using config.excluded_plugins so suite honor build configuration",
+      "revId": "a9b4b4282ce761cf4a3b75e6326f8a2951e703d5",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "3c6c06b3_9386fdf8",
+        "filename": "test/test_af_packet_checksum.py",
+        "patchSetId": 4
+      },
+      "lineNbr": 62,
+      "author": {
+        "id": 3325
+      },
+      "writtenOn": "2026-12-10T14:19:43Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "2f27fcd0_94b89440",
       "revId": "a9b4b4282ce761cf4a3b75e6326f8a2951e703d5",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
