@@ -204,6 +204,12 @@ vrrp_vr_hwif_master_vrs_by_vrid (u32 hw_if_index, u8 vr_id, u8 is_ipv6)
  * Multiple subinterfaces may host the same VR ID. We should only add or
  * delete the virtual MAC if this is the first VR being enabled on the
  * hardware interface or the last one being disabled, respectively.
+ *
+ * Called before vr->runtime.state is updated: the count of VRs in master
+ * state includes this VR if, and only if, it is leaving the master state.
+ * A VR that is not master and changes between the other states (init,
+ * interface down, backup) neither enters nor leaves it, and must not touch
+ * the virtual MAC that another VR with the same VR ID may use as master.
  */
 void
 vrrp_vr_transition_vmac (vrrp_vr_t * vr, vrrp_vr_state_t new_state)
@@ -212,14 +218,19 @@ vrrp_vr_transition_vmac (vrrp_vr_t * vr, vrrp_vr_state_t new_state)
   clib_error_t *error = 0;
   vnet_hw_interface_t *hw;
   u8 enable = (new_state == VRRP_VR_STATE_MASTER);
+  u8 was_master = (vr->runtime.state == VRRP_VR_STATE_MASTER);
   u32 n_master_vrs;
+
+  if (enable == was_master)
+    return;
 
   hw = vnet_get_sup_hw_interface (vnm, vr->config.sw_if_index);
   n_master_vrs =
     vrrp_vr_hwif_master_vrs_by_vrid (hw->hw_if_index, vr->config.vr_id,
 				     vrrp_vr_is_ipv6 (vr));
 
-  /* enable only if current master vrs is 0, disable only if 0 or 1 */
+  /* enable only if no other VR is master, disable only if this VR is the
+   * last one in master state */
   if ((enable && !n_master_vrs) || (!enable && (n_master_vrs < 2)))
     {
       vrrp_log_info ("%s virtual MAC address %U on hardware interface %u",

@@ -12,9 +12,10 @@ import socket
 from socket import inet_pton, inet_ntop
 
 from vpp_object import VppObject
+from vpp_sub_interface import VppDot1QSubint
 
 from scapy.packet import raw
-from scapy.layers.l2 import Ether, ARP
+from scapy.layers.l2 import Ether, ARP, Dot1Q
 from scapy.layers.inet import IP, ICMP, icmptypes
 from scapy.layers.inet6 import (
     IPv6,
@@ -817,6 +818,80 @@ class TestVRRP4(VppTestCase):
         self.assertEqual(icmptypes[rx_pkts[0][ICMP].type], "echo-reply")
         self.assertEqual(rx_pkts[0][ICMP].seq, 1)
         self.assertEqual(rx_pkts[0][ICMP].id, self.pg0.sw_if_index)
+
+    def test_vrrp4_shared_vr_id_subintfs(self):
+        """IPv4 Master VRs with one VR ID on two sub-interfaces"""
+
+        # two VLANs of pg0, with a VR of the same VR ID on each: they share
+        # the virtual MAC on the NIC
+        # cleanups run in reverse order: the addresses go, then the
+        # sub-interfaces
+        subifs = []
+        for vlan in (200, 201):
+            subif = VppDot1QSubint(self, self.pg0, vlan)
+            self.addCleanup(subif.remove_vpp_config)
+            subifs.append(subif)
+        for subif in subifs:
+            subif.admin_up()
+            subif.config_ip4()
+            self.addCleanup(subif.unconfig_ip4)
+            subif.generate_remote_hosts(5)
+            subif.configure_ipv4_neighbors()
+
+        vr_id = 100
+        prio = 100
+        intvl = self._default_adv
+        flags = VRRP_VR_FLAG_PREEMPT | VRRP_VR_FLAG_ACCEPT
+        vrs = [
+            VppVRRPVirtualRouter(
+                self,
+                subif,
+                vr_id,
+                prio=prio,
+                intvl=intvl,
+                flags=flags,
+                vips=[subif.remote_hosts[4].ip4],
+            )
+            for subif in subifs
+        ]
+        for vr in vrs:
+            self._vrs.append(vr)
+            vr.add_vpp_config()
+
+        def check_echo(subif, vr):
+            vip = vr.virtual_ips()[0]
+            echo = (
+                Ether(dst=vr.virtual_mac(), src=self.pg0.remote_mac)
+                / Dot1Q(vlan=subif.vlan)
+                / IP(dst=vip, src=subif.remote_ip4)
+                / ICMP(seq=1, id=subif.sw_if_index, type="echo-request")
+            )
+            self.pg_send(self.pg0, [echo])
+            rx_pkts = self.pg0.get_capture(
+                expected_count=1, timeout=1, filter_out_fn=is_not_echo_reply
+            )
+            self.assertEqual(rx_pkts[0][Dot1Q].vlan, subif.vlan)
+            self.assertEqual(rx_pkts[0][IP].src, vip)
+
+        # the VR of the first VLAN takes over as master
+        vrs[0].start_stop(is_start=1)
+        time.sleep(vrs[0].start_time() + vrs[0].master_down_seconds() - time.time())
+        vrs[0].assert_state_equals(VRRP_VR_STATE_MASTER)
+        check_echo(subifs[0], vrs[0])
+
+        # the VR of the second VLAN starts as backup, then takes over as
+        # master: neither must take the virtual MAC away from the first one
+        vrs[1].start_stop(is_start=1)
+        vrs[1].assert_state_equals(VRRP_VR_STATE_BACKUP)
+        check_echo(subifs[0], vrs[0])
+        time.sleep(vrs[1].start_time() + vrs[1].master_down_seconds() - time.time())
+        vrs[1].assert_state_equals(VRRP_VR_STATE_MASTER)
+        check_echo(subifs[0], vrs[0])
+        check_echo(subifs[1], vrs[1])
+
+        # the second VR stops: the first one keeps the virtual MAC
+        vrs[1].start_stop(is_start=0)
+        check_echo(subifs[0], vrs[0])
 
     @unittest.skipUnless(config.extended, "part of extended tests")
     def test_vrrp4_intf_tracking(self):
