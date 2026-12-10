@@ -79,7 +79,7 @@ typedef enum
  * rather than assuming a fixed IP header size. The IP version comes from the
  * buffer flag. */
 static_always_inline void
-tcp_tamper_parse (vlib_buffer_t *b, u32 *seq, u32 *data_len, u8 *flags, u8 *is_ip4)
+tcp_tamper_parse (vlib_buffer_t *b, u32 *seq, u32 *data_len, u8 *flags, u8 *is_ip4, u8 *dscp)
 {
   tcp_header_t *th;
   u32 ip_payload_len;
@@ -94,11 +94,13 @@ tcp_tamper_parse (vlib_buffer_t *b, u32 *seq, u32 *data_len, u8 *flags, u8 *is_i
     {
       ip4_header_t *ip4 = vlib_buffer_get_current (b);
       ip_payload_len = clib_net_to_host_u16 (ip4->length) - ip4_header_bytes (ip4);
+      *dscp = ip4_header_get_dscp (ip4);
     }
   else
     {
       ip6_header_t *ip6 = vlib_buffer_get_current (b);
       ip_payload_len = clib_net_to_host_u16 (ip6->payload_length);
+      *dscp = ip6_dscp_network_order (ip6);
     }
   *data_len = ip_payload_len - tcp_header_bytes (th);
 }
@@ -107,7 +109,7 @@ tcp_tamper_parse (vlib_buffer_t *b, u32 *seq, u32 *data_len, u8 *flags, u8 *is_i
  * Connection indices are worker-local, so a connection-scoped rule must match
  * the worker too. */
 static_always_inline int
-tcp_tamper_should_drop (u32 thread_index, u32 conn_index, u32 seq, u32 data_len, u8 flags,
+tcp_tamper_should_drop (u32 thread_index, u32 conn_index, u32 seq, u32 data_len, u8 flags, u8 dscp,
 			u8 *set_ttl)
 {
   tcp_tamper_main_t *im = &tcp_tamper_main;
@@ -141,6 +143,7 @@ tcp_tamper_should_drop (u32 thread_index, u32 conn_index, u32 seq, u32 data_len,
       else if (r->seq != ~0u && r->seq != seq)
 	continue;
       r->n_matched += 1;
+      r->dscps |= 1ULL << dscp;
       if (r->set_ttl)
 	{
 	  *set_ttl = r->set_ttl;
@@ -201,10 +204,11 @@ VLIB_NODE_FN (tcp_tamper_node)
     {
       u32 seq = 0, data_len = 0;
       u32 conn_index = vnet_buffer (b[0])->tcp.connection_index;
-      u8 flags = 0, is_ip4 = 1, drop, set_ttl = 0;
+      u8 flags = 0, is_ip4 = 1, drop, set_ttl = 0, dscp = 0;
 
-      tcp_tamper_parse (b[0], &seq, &data_len, &flags, &is_ip4);
-      drop = tcp_tamper_should_drop (vm->thread_index, conn_index, seq, data_len, flags, &set_ttl);
+      tcp_tamper_parse (b[0], &seq, &data_len, &flags, &is_ip4, &dscp);
+      drop =
+	tcp_tamper_should_drop (vm->thread_index, conn_index, seq, data_len, flags, dscp, &set_ttl);
 
       if (drop)
 	{
@@ -356,6 +360,14 @@ tcp_tamper_set_ttl (tcp_connection_t *tc, u8 ttl)
   tcp_tamper_rule_t *r = tcp_tamper_add_rule ();
   tcp_tamper_rule_set_conn (r, tc);
   r->set_ttl = ttl;
+  return r;
+}
+
+tcp_tamper_rule_t *
+tcp_tamper_watch (tcp_connection_t *tc)
+{
+  tcp_tamper_rule_t *r = tcp_tamper_add_rule ();
+  tcp_tamper_rule_set_conn (r, tc);
   return r;
 }
 

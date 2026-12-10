@@ -2723,6 +2723,7 @@ tcp46_listen_inline (vlib_main_t *vm, vlib_node_runtime_t *node,
       child->state = TCP_STATE_SYN_RCVD;
       child->c_fib_index = lc->c_fib_index;
       child->cc_algo = lc->cc_algo;
+      child->c_dscp = lc->c_dscp;
 
       if (PREDICT_FALSE (lc->cfg_flags & TCP_CFG_F_PROTECTED))
 	{
