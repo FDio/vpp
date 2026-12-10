@@ -636,6 +636,42 @@ class TestBGP(VppTestCase):
         self.assertEqual(r["ext_communities"], ext)
         self.assertEqual(r["large_communities"], large)
 
+    def test_maximum_prefix(self):
+        """The session closes when a peer sends too many routes, RFC 4486"""
+        nets = ["192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24"]
+        pol = "import-policy all export-policy all"
+        limit = f"{pol} maximum-prefix 2 maximum-prefix-restart 10"
+        self.cli("set bgp policy all term 10")
+        for n in nets:
+            self.cli(f"set bgp network {n} vrf 1")
+        self.add_peers(limit, pol)
+
+        # A closes the session and does not take a new one
+        self.wait_for(
+            lambda: "maximum number of prefixes"
+            in self.neighbor(0).get("last_error", ""),
+            remark="the limit",
+        )
+        self.assertNotEqual(self.neighbor(0)["state"], "established")
+        self.assertEqual(self.routes(0), {})
+        self.virtual_sleep(6)
+        self.assertNotEqual(self.neighbor(0)["state"], "established")
+
+        # it starts again after the restart time
+        self.cli(f"delete bgp network {nets[2]} vrf 1")
+        self.wait_established()
+        self.wait_for(lambda: len(self.routes(0)) == 2, remark="two routes")
+        self.assertEqual(self.neighbor(0)["prefixes"], 2)
+
+        # a higher limit starts the session at once
+        self.cli(f"set bgp network {nets[2]} vrf 1")
+        self.wait_for(
+            lambda: self.neighbor(0)["state"] != "established", remark="the limit again"
+        )
+        self.add_peers(f"{pol} maximum-prefix 5", pol)
+        self.wait_established()
+        self.wait_for(lambda: len(self.routes(0)) == 3, remark="three routes")
+
     def test_redistribute(self):
         """Routes of the FIB originated by BGP"""
         self.add_ibgp_peers()

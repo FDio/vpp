@@ -159,6 +159,8 @@ set_bgp_neighbor_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
     .keepalive = cli_u64 (ctx, "keepalive", 0),
     .connect_retry = cli_u64 (ctx, "connect-retry", 0),
     .ttl_security = cli_u64 (ctx, "ttl-security", 0),
+    .maximum_prefix = cli_u64 (ctx, "maximum-prefix", 0),
+    .maximum_prefix_restart = cli_u64 (ctx, "maximum-prefix-restart", 0),
     .passive = cli_flag (ctx, "passive"),
     .shutdown = cli_flag (ctx, "shutdown"),
     .route_reflector_client = cli_flag (ctx, "route-reflector-client"),
@@ -205,6 +207,12 @@ VLIB_CLI_COMMAND (set_bgp_neighbor_command, static) = {
 		     .def = CLIB_STRINGIFY (BGP_DEFAULT_CONNECT_RETRY), .help = "seconds"),
     CLI_OPT_KEYWORD ("ttl-security", cli_type_u32, .min = 1, .max = 254,
 		     .help = "hops to the peer, segments with a lower TTL are dropped, RFC 5082"),
+    CLI_OPT_KEYWORD ("maximum-prefix", cli_type_u32, .min = 1,
+		     .help = "accepted routes of a family, the session closes when the peer "
+			     "sends more, RFC 4486"),
+    CLI_OPT_KEYWORD ("maximum-prefix-restart", cli_type_u32, .min = 1, .requires = "maximum-prefix",
+		     .help = "seconds after which the session starts again, only a clear or a "
+			     "change of the peer start it if not given"),
     CLI_FLAG ("passive", .help = "wait for the peer to connect"),
     CLI_FLAG ("shutdown", .help = "no session with the peer"),
     CLI_FLAG ("route-reflector-client",
@@ -687,6 +695,7 @@ static const cli_column_t bgp_neighbor_columns[] = {
   { "uptime", "Up/Down" },
   { "msgs_in", "MsgRcvd" },
   { "msgs_out", "MsgSent" },
+  { "prefixes", "PfxAcc" },
   { "afs", "Families" },
   { "last_error", "Last Error" },
   { "description", "Description" },
@@ -716,13 +725,15 @@ show_bgp_neighbors_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   pool_foreach (p, bm->peers)
     {
       bgp_state_t state = bgp_peer_state (p);
-      u32 n_in = 0, n_out = 0, afs = 0;
+      u32 n_in = 0, n_out = 0, afs = 0, n_accepted = 0;
 
       for (int i = 0; i < BGP_N_MSG_TYPES; i++)
 	{
 	  n_in += p->n_msgs_in[i];
 	  n_out += p->n_msgs_out[i];
 	}
+      for (int af = 0; af < BGP_N_AFS; af++)
+	n_accepted += p->n_accepted[af];
 
       for (int i = 0; i < 2; i++)
 	if (p->conn_by_dir[i] != ~0 && bgp_conn_get (p->conn_by_dir[i])->state == state)
@@ -741,6 +752,7 @@ show_bgp_neighbors_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 
       bgp_show_num (&show, "msgs_in", n_in);
       bgp_show_num (&show, "msgs_out", n_out);
+      bgp_show_num (&show, "prefixes", n_accepted);
       bgp_show_str (&show, "afs", "%U", format_bgp_afs, state == BGP_STATE_ESTABLISHED ? afs : 0);
 
       if (p->last_error)

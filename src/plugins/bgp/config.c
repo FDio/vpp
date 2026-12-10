@@ -18,6 +18,7 @@ typedef struct
   u8 *vrf, *description, *import_policy, *export_policy;
   u32 remote_as, *afs;
   u16 hold_time, keepalive, connect_retry;
+  u32 maximum_prefix, maximum_prefix_restart;
   u8 ttl_security, passive, shutdown, route_reflector_client, graceful_restart;
   bgp_config_key_t *keys;
 } bgp_config_neighbor_t;
@@ -109,6 +110,12 @@ static clib_config_field_t bgp_config_neighbor_fields[] = CLIB_CONFIG_FIELDS (
 		     .help = "wait for the peer to connect"),
   CLIB_CONFIG_VALUE ("shutdown", bgp_config_neighbor_t, shutdown, clib_config_type_bool,
 		     .help = "no session with the peer"),
+  CLIB_CONFIG_VALUE ("maximum-prefix", bgp_config_neighbor_t, maximum_prefix, clib_config_type_uint,
+		     .help = "accepted routes of a family, the session closes when the peer sends "
+			     "more, RFC 4486"),
+  CLIB_CONFIG_VALUE ("maximum-prefix-restart", bgp_config_neighbor_t, maximum_prefix_restart,
+		     clib_config_type_uint,
+		     .help = "seconds after which the session starts again, never if absent"),
   CLIB_CONFIG_VALUE ("route-reflector-client", bgp_config_neighbor_t, route_reflector_client,
 		     clib_config_type_bool,
 		     .help = "the iBGP peer is a client of the speaker as a route reflector"),
@@ -249,6 +256,8 @@ bgp_config_neighbor_add (bgp_config_neighbor_t *n)
     .keepalive = n->keepalive,
     .connect_retry = n->connect_retry,
     .ttl_security = n->ttl_security,
+    .maximum_prefix = n->maximum_prefix,
+    .maximum_prefix_restart = n->maximum_prefix_restart,
     .passive = n->passive,
     .shutdown = n->shutdown,
     .route_reflector_client = n->route_reflector_client,

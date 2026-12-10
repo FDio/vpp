@@ -93,6 +93,14 @@ bgp_dest_path (bgp_dest_t *d, u32 peer_index)
   return 0;
 }
 
+/* the accepted paths of the peers, for their maximum number of prefixes */
+static void
+bgp_path_count (bgp_dest_t *d, bgp_path_t *path, int n)
+{
+  if (path->peer_index != ~0 && !path->rejected)
+    bgp_peer_get (path->peer_index)->n_accepted[d->pfx.af] += n;
+}
+
 /* the attributes of a route of the peer after its import policy, with a
    reference, the received ones if it is rejected */
 static u32
@@ -160,6 +168,7 @@ bgp_rib_path_add (bgp_prefix_t *pfx, u32 peer_index, u32 attr_in)
 
   if (path)
     {
+      bgp_path_count (d, path, -1);
       bgp_attr_unlock (path->attr_in);
       bgp_attr_unlock (path->attr_index);
       if (path->nh_index != ~0)
@@ -174,6 +183,7 @@ bgp_rib_path_add (bgp_prefix_t *pfx, u32 peer_index, u32 attr_in)
   path->nh_index = nh_index;
   path->rejected = rejected;
   path->stale = 0;
+  bgp_path_count (d, path, 1);
   bgp_dest_queue (d);
 }
 
@@ -201,11 +211,15 @@ bgp_rib_peer_reimport (u32 peer_index)
 	  continue;
 	}
 
+      bgp_path_count (d, path, -1);
       bgp_attr_unlock (path->attr_index);
       path->attr_index = attr_index;
       path->rejected = rejected;
+      bgp_path_count (d, path, 1);
       bgp_dest_queue (d);
     }
+
+  bgp_peer_prefix_check (p);
 }
 
 static void
@@ -213,6 +227,7 @@ bgp_dest_path_del (bgp_dest_t *d, bgp_path_t *path)
 {
   bgp_attr_unlock (path->attr_in);
   bgp_attr_unlock (path->attr_index);
+  bgp_path_count (d, path, -1);
   if (path->nh_index != ~0)
     bgp_nh_unlock (path->nh_index, d - bgp_main.dests);
   vec_del1 (d->paths, path - d->paths);

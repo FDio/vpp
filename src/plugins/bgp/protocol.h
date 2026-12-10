@@ -132,6 +132,7 @@ STATIC_ASSERT_SIZEOF (bgp_notification_t, BGP_NOTIF_MIN_LEN);
   _ (5, 2, FSM_OPENCONFIRM, "unexpected message in OpenConfirm")                                   \
   _ (5, 3, FSM_ESTABLISHED, "unexpected message in Established")                                   \
   _ (6, 0, CEASE, "cease")                                                                         \
+  _ (6, 1, CEASE_MAX_PREFIXES, "maximum number of prefixes reached")                               \
   _ (6, 2, CEASE_SHUTDOWN, "administrative shutdown")                                              \
   _ (6, 3, CEASE_DECONFIGURED, "peer de-configured")                                               \
   _ (6, 4, CEASE_RESET, "administrative reset")                                                    \
