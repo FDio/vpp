@@ -6650,9 +6650,17 @@ http_test_h3_take_reuse_rpc (session_worker_t *wrk, u32 session_index, session_e
   return found;
 }
 
+typedef enum
+{
+  H3_CLEANUP_STREAM_AFTER_APP_CLOSE,
+  H3_CLEANUP_STREAM_BEFORE_APP_CLOSE,
+  H3_CLEANUP_CONNECTION_FIRST,
+} http_test_h3_cleanup_order_t;
+
 static int
 http_test_h3_stream_closed (vlib_main_t *vm, http_test_h3_lifecycle_t *test, http_ctx_t *req,
-			    http_ctx_t *stream, session_t *as, session_t *ts, u8 cleanup_first)
+			    http_ctx_t *stream, session_t *as, session_t *ts,
+			    http_test_h3_cleanup_order_t cleanup_order)
 {
   static const struct
   {
@@ -6793,7 +6801,7 @@ http_test_h3_stream_closed (vlib_main_t *vm, http_test_h3_lifecycle_t *test, htt
       }
 
   /* The last case is a streaming parent cancelled after response FIN. Drive
-   * its real session-node close confirmation in both cleanup orderings. */
+   * its real session-node close confirmation and both transport cleanups. */
   parent->hc_parent_req_index = req_index;
   parent->hc_http_conn_index = parent_index;
   parent->timer_handle = ~0; /* No timer was allocated for this mock connection. */
@@ -6809,7 +6817,7 @@ http_test_h3_stream_closed (vlib_main_t *vm, http_test_h3_lifecycle_t *test, htt
   swrk->new_head = heads[1];
   swrk->old_head = heads[2];
   isolated_queues = 1;
-  if (cleanup_first)
+  if (cleanup_order == H3_CLEANUP_STREAM_BEFORE_APP_CLOSE)
     app->cb_fns.session_cleanup_callback (ts, SESSION_CLEANUP_SESSION);
   node = vlib_get_node (vm, session_queue_node.index);
   session_half_close (as, 0 /* is_rx */);
@@ -6821,15 +6829,27 @@ http_test_h3_stream_closed (vlib_main_t *vm, http_test_h3_lifecycle_t *test, htt
   node->function (vm, vlib_node_get_runtime (vm, node->index), 0);
   CLOSED_TEST (as->session_state == SESSION_STATE_CLOSED && (as->flags & SESSION_F_APP_CLOSED),
 	       "session node confirms application close after full transport closure");
-  if (!cleanup_first)
+  if (cleanup_order == H3_CLEANUP_STREAM_AFTER_APP_CLOSE)
     app->cb_fns.session_cleanup_callback (ts, SESSION_CLEANUP_SESSION);
-  CLOSED_TEST (pool_is_free_index (wrk->ctx_pool, stream_index) &&
-		 req->hr_hc_index == parent_index && parent->state == HTTP_CONN_STATE_CLOSED,
-	       "stream cleanup retires the stream and disconnects the terminal parent");
+  if (cleanup_order == H3_CLEANUP_CONNECTION_FIRST)
+    parent->state = HTTP_CONN_STATE_CLOSED;
+  else
+    CLOSED_TEST (pool_is_free_index (wrk->ctx_pool, stream_index) &&
+		   req->hr_hc_index == parent_index && parent->state == HTTP_CONN_STATE_CLOSED,
+		 "stream cleanup retires the stream and disconnects the terminal parent");
   app->cb_fns.session_cleanup_callback (parent_ts, SESSION_CLEANUP_SESSION);
   CLOSED_TEST (pool_is_free_index (wrk->ctx_pool, req_index) &&
 		 pool_is_free_index (wrk->ctx_pool, parent_index),
 	       "connection cleanup releases the parent request and connection contexts");
+  if (cleanup_order == H3_CLEANUP_CONNECTION_FIRST)
+    {
+      CLOSED_TEST (!pool_is_free_index (wrk->ctx_pool, stream_index) &&
+		     stream->http_req_index == SESSION_INVALID_INDEX,
+		   "connection-first cleanup detaches the live stream from the parent request");
+      app->cb_fns.session_cleanup_callback (ts, SESSION_CLEANUP_SESSION);
+      CLOSED_TEST (pool_is_free_index (wrk->ctx_pool, stream_index),
+		   "stream cleanup releases the detached stream");
+    }
   CLOSED_TEST (as->session_state == SESSION_STATE_TRANSPORT_DELETED &&
 		 clib_fifo_elts (app_wrk->wrk_evts[vm->thread_index]) == 2,
 	       "parent deletion queues transport and session cleanup after application close");
@@ -6874,7 +6894,8 @@ done:
 }
 
 static int
-http_test_h3_streaming_lifecycle_case (vlib_main_t *vm, u8 queue_data, u8 cleanup_first, u8 head,
+http_test_h3_streaming_lifecycle_case (vlib_main_t *vm, u8 queue_data,
+				       http_test_h3_cleanup_order_t cleanup_order, u8 head,
 				       u8 fail_reuse)
 {
   http_test_h3_lifecycle_t test = { .new_session_index = ~0 };
@@ -7182,7 +7203,7 @@ http_test_h3_streaming_lifecycle_case (vlib_main_t *vm, u8 queue_data, u8 cleanu
 	   "replacement stream retains its own transport after pool relocation");
   if (!queue_data)
     {
-      result = http_test_h3_stream_closed (vm, &test, req, stream, as, ts, cleanup_first);
+      result = http_test_h3_stream_closed (vm, &test, req, stream, as, ts, cleanup_order);
       goto done;
     }
   as->session_state = SESSION_STATE_TRANSPORT_DELETED;
@@ -7306,12 +7327,13 @@ done:
 static int
 http_test_h3_streaming_lifecycle (vlib_main_t *vm)
 {
-  return http_test_h3_streaming_lifecycle_case (vm, 0, 0, 0, 0) ||
-	 http_test_h3_streaming_lifecycle_case (vm, 0, 1, 0, 0) ||
-	 http_test_h3_streaming_lifecycle_case (vm, 1, 0, 0, 0) ||
-	 http_test_h3_streaming_lifecycle_case (vm, 0, 0, 1, 0) ||
-	 http_test_h3_streaming_lifecycle_case (vm, 1, 0, 1, 0) ||
-	 http_test_h3_streaming_lifecycle_case (vm, 0, 0, 1, 1);
+  return http_test_h3_streaming_lifecycle_case (vm, 0, H3_CLEANUP_STREAM_AFTER_APP_CLOSE, 0, 0) ||
+	 http_test_h3_streaming_lifecycle_case (vm, 0, H3_CLEANUP_STREAM_BEFORE_APP_CLOSE, 0, 0) ||
+	 http_test_h3_streaming_lifecycle_case (vm, 0, H3_CLEANUP_CONNECTION_FIRST, 0, 0) ||
+	 http_test_h3_streaming_lifecycle_case (vm, 1, H3_CLEANUP_STREAM_AFTER_APP_CLOSE, 0, 0) ||
+	 http_test_h3_streaming_lifecycle_case (vm, 0, H3_CLEANUP_STREAM_AFTER_APP_CLOSE, 1, 0) ||
+	 http_test_h3_streaming_lifecycle_case (vm, 1, H3_CLEANUP_STREAM_AFTER_APP_CLOSE, 1, 0) ||
+	 http_test_h3_streaming_lifecycle_case (vm, 0, H3_CLEANUP_STREAM_AFTER_APP_CLOSE, 1, 1);
 }
 
 static int

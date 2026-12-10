@@ -6,7 +6,6 @@
 #include <vlib/unix/plugin.h>
 #include <vpp/app/version.h>
 #include <quic/quic.h>
-#include <quic/quic_timer.h>
 #include <quic_quicly/quic_quicly.h>
 #include <quic_quicly/quic_quicly_error.h>
 #include <quic_quicly/quic_quicly_crypto.h>
@@ -39,6 +38,8 @@ typedef enum quic_quicly_rx_error_
 typedef quic_quicly_rx_error_t (*quic_quicly_rx_handler) (quic_ctx_t *ctx,
 							  quic_quicly_rx_packet_ctx_t *pctx,
 							  struct sockaddr *src_addr);
+
+static void quic_quicly_close_retained_streams (quic_ctx_t *ctx);
 
 static_always_inline quicly_context_t *
 quic_quicly_get_quicly_ctx_from_ctx (quic_ctx_t *ctx)
@@ -99,6 +100,7 @@ quic_quicly_connection_delete (quic_ctx_t *ctx)
       quicly_free (conn);
       quic_increment_counter (qm, QUIC_ERROR_CLOSED_CONNECTION, 1);
     }
+  quic_quicly_close_retained_streams (ctx);
   if (ctx->c_s_index != QUIC_SESSION_INVALID && !(ctx->flags & QUIC_F_NO_APP_SESSION))
     session_transport_delete_notify (&ctx->connection);
 }
@@ -205,6 +207,7 @@ quic_quicly_connection_closed (quic_ctx_t *ctx)
 	 notification when the app has closed its session */
       if (!(ctx->flags & QUIC_F_NO_APP_SESSION))
 	session_transport_reset_notify (&ctx->connection);
+      quic_quicly_close_retained_streams (ctx);
       /* This ensures we delete the connection when the app confirms the close
        */
       ctx->conn_state = QUIC_CONN_STATE_PASSIVE_CLOSING_QUIC_CLOSED;
@@ -404,6 +407,12 @@ quic_quicly_stream_delete (quic_ctx_t *ctx)
   if (ctx->flags & QUIC_F_STREAM_DELETING)
     return;
 
+  if (clib_llist_elt_is_linked (ctx, retained_streams))
+    {
+      quic_ctx_t *pool = quic_wrk_ctx_get (quic_quicly_main.qm, ctx->c_thread_index)->ctx_pool;
+      clib_llist_remove (pool, retained_streams, ctx);
+    }
+
   session_transport_closed_notify (&ctx->connection);
   if (session_get (ctx->c_s_index, ctx->c_thread_index)->session_state ==
       SESSION_STATE_TRANSPORT_DELETED)
@@ -416,36 +425,62 @@ quic_quicly_stream_delete (quic_ctx_t *ctx)
 }
 
 static void
+quic_quicly_close_retained_streams (quic_ctx_t *ctx)
+{
+  if (!clib_llist_elt_is_linked (ctx, retained_streams))
+    return;
+
+  quic_ctx_t *pool = quic_wrk_ctx_get (quic_quicly_main.qm, ctx->c_thread_index)->ctx_pool;
+  while (!clib_llist_is_empty (pool, retained_streams, ctx))
+    quic_quicly_stream_delete (clib_llist_next (pool, retained_streams, ctx));
+}
+
+static void
 quic_quicly_on_stream_destroy (quicly_stream_t *stream, quicly_error_t err)
 {
   quic_stream_data_t *stream_data = (quic_stream_data_t *) stream->data;
+  quic_ctx_t *sctx;
   quic_quicly_get_worker_stats (stream_data->thread_index)->n_streams--;
-  quic_ctx_t *sctx =
-    quic_quicly_get_quic_ctx (stream_data->ctx_id, stream_data->thread_index);
-  app_worker_t *app_wrk =
-    app_worker_get_if_valid (session_get (sctx->c_s_index, sctx->c_thread_index)->app_wrk_index);
+  session_t *stream_session = get_stream_session_and_ctx_from_stream (stream, &sctx);
+  app_worker_t *app_wrk = app_worker_get_if_valid (stream_session->app_wrk_index);
+  bool builtin = app_wrk && app_worker_application_is_builtin (app_wrk);
+  quic_ctx_t *parent = (!app_wrk || builtin) ? quic_quicly_get_conn_ctx (stream->conn) : 0;
 
   QUIC_DBG (2,
 	    "DESTROYED_STREAM: stream_session handle 0x%lx, sctx_index %u, "
 	    "thread %u, flags 0x%x, err %U",
-	    session_handle (session_get (sctx->c_s_index, sctx->c_thread_index)), sctx->c_c_index,
-	    sctx->c_thread_index, sctx->flags, quic_quicly_format_err, err);
+	    session_handle (stream_session), sctx->c_c_index, sctx->c_thread_index, sctx->flags,
+	    quic_quicly_format_err, err);
 
   sctx->flags |= QUIC_F_STREAM_TX_CLOSED;
   sctx->stream = 0;
   sctx->udp_session_handle = SESSION_INVALID_HANDLE;
 
-  /* A peer reset after receive FIN must still report full closure and release
-   * the transport. A half-closed sender can retain unacknowledged TX bytes after
-   * STOP_SENDING; preserve its receive side until the app acknowledges full close. */
+  /* A parent close or peer reset after receive FIN must still report full
+   * closure to builtin apps. Direct deletion marks the parent CLOSED before
+   * quicly_free runs the stream callbacks, even if quicly is still connected.
+   * A half-closed sender can retain unacknowledged TX bytes after STOP_SENDING;
+   * preserve its receive side until the app acknowledges full close. */
   if ((sctx->flags & QUIC_F_APP_CLOSED) ||
-      ((sctx->c_flags & TRANSPORT_CONNECTION_F_ERROR) &&
-       (!app_wrk || app_worker_application_is_builtin (app_wrk))) ||
+      (parent && ((sctx->c_flags & TRANSPORT_CONNECTION_F_ERROR) ||
+		  quicly_get_state (stream->conn) >= QUICLY_STATE_CLOSING ||
+		  parent->conn_state >= QUIC_CONN_STATE_PASSIVE_CLOSING)) ||
       (!(sctx->flags & QUIC_F_APP_CLOSED_TX) &&
-       svm_fifo_max_dequeue_cons (get_stream_session_and_ctx_from_stream (stream, &sctx)->tx_fifo)))
+       svm_fifo_max_dequeue_cons (stream_session->tx_fifo)))
     quic_quicly_stream_delete (sctx);
   else
-    session_transport_closing_notify (&sctx->connection);
+    {
+      if (builtin)
+	{
+	  /* Quicly will no longer call on_destroy for this stream. */
+	  ASSERT (parent->c_thread_index == sctx->c_thread_index);
+	  quic_ctx_t *pool = quic_wrk_ctx_get (quic_quicly_main.qm, sctx->c_thread_index)->ctx_pool;
+	  if (!clib_llist_elt_is_linked (parent, retained_streams))
+	    clib_llist_anchor_init (pool, retained_streams, parent);
+	  clib_llist_add_tail (pool, retained_streams, sctx, parent);
+	}
+      session_transport_closing_notify (&sctx->connection);
+    }
 
   quic_increment_counter (quic_quicly_main.qm, QUIC_ERROR_CLOSED_STREAM, 1);
   clib_mem_free (stream->data);
@@ -1037,6 +1072,7 @@ quic_quicly_on_closed_by_remote (quicly_closed_by_remote_t *self, quicly_conn_t 
       ctx->app_err_code = QUICLY_ERROR_GET_ERROR_CODE (code);
       session_transport_closing_notify (&ctx->connection);
     }
+  quic_quicly_close_retained_streams (ctx);
 }
 
 static int64_t
@@ -1266,6 +1302,7 @@ quic_quicly_on_app_closed (u32 ctx_index, clib_thread_index_t thread_index)
 	conn, QUICLY_ERROR_FROM_APPLICATION_ERROR_CODE (ctx->app_err_code),
 	"shutting down");
       /* This also causes all streams to be closed (and the cb called) */
+      quic_quicly_close_retained_streams (ctx);
       quic_quicly_reschedule_ctx (ctx);
       break;
     case QUIC_CONN_STATE_PASSIVE_CLOSING:
