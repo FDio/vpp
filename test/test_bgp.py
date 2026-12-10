@@ -541,6 +541,58 @@ class TestBGP(VppTestCase):
                 f"set bgp neighbor 192.0.2.99 remote-as {AS_B} route-reflector-client"
             )
 
+    def clear_session(self, local_ip):
+        """closes the TCP connection of the BGP session from the address as
+        if it failed, no NOTIFICATION is sent"""
+        for line in self.vapi.cli("show session verbose").splitlines():
+            m = re.match(r"\[(\d+):(\d+)\]\[T\] (\S+):\d+->\S+\s+ESTABLISHED", line)
+            if m and m.group(3) == local_ip:
+                self.cli(f"clear session thread {m.group(1)} session {m.group(2)}")
+                return
+        self.fail(f"no session from {local_ip}")
+
+    def test_graceful_restart(self):
+        """The routes of a peer stay while its session restarts, RFC 4724"""
+        b = self.loop1.local_ip4
+        x, y = "192.0.2.0/24", "198.51.100.0/24"
+        pol = "import-policy all export-policy all"
+        self.cli(f"set bgp asn {AS_B} router-id {ID_B} restart-time 10 vrf 1")
+        self.cli("set bgp policy all term 10")
+        self.cli(f"set bgp network {x} vrf 1")
+        self.cli(f"set bgp network {y} vrf 1")
+        self.add_peers(pol, pol)
+        self.wait_established()
+        self.wait_for(lambda: sorted(self.routes(0)) == [x, y], remark="routes of B")
+
+        # the session fails, A keeps the routes of B as stale ones, and B
+        # deletes one of them while it is down
+        self.clear_session(b)
+        self.wait_for(
+            lambda: self.neighbor(0)["state"] != "established", remark="session down"
+        )
+        r = self.routes(0)
+        self.assertEqual(sorted(r), [x, y])
+        self.assertEqual([r[x]["stale"], r[y]["stale"]], ["stale", "stale"])
+        self.assertTrue(find_route(self, "198.51.100.0", 24))
+        self.cli(f"delete bgp network {y} vrf 1")
+
+        # the route which B does not send again goes with its End-of-RIB
+        self.wait_established()
+        self.wait_for(
+            lambda: list(self.routes(0)) == [x] and "stale" not in self.routes(0)[x],
+            remark="the routes after the restart",
+        )
+        self.assertTrue(find_route(self, "192.0.2.0", 24))
+        self.assertFalse(find_route(self, "198.51.100.0", 24))
+
+        # the routes go when B does not come back in its restart time
+        self.clear_session(b)
+        self.add_peers(pol, f"{pol} shutdown")
+        self.virtual_sleep(5)
+        self.assertEqual(list(self.routes(0)), [x])
+        self.wait_for(lambda: not self.routes(0), remark="the routes gone")
+        self.assertFalse(find_route(self, "192.0.2.0", 24))
+
     def test_redistribute(self):
         """Routes of the FIB originated by BGP"""
         self.add_ibgp_peers()
@@ -584,15 +636,32 @@ class TestBGP(VppTestCase):
         via = f"via {self.loop0.remote_ip4} {self.loop0.name}"
         self.cli(f"ip route add count {n} 10.128.0.0/32 {via}")
         self.cli("set bgp redistribute static")
-        self.add_ibgp_peers()
+        ia, ib = self.add_ibgp_peers()
         self.wait_established()
 
-        def routes():
-            return [p for p in self.routes(1) if p.startswith("10.128.")]
+        def routes(stale=False):
+            return [
+                p
+                for p, r in self.routes(1).items()
+                if p.startswith("10.128.") and ("stale" in r) == stale
+            ]
 
         self.wait_for(lambda: len(routes()) == n, remark=f"{n} routes")
+
+        # the session fails, B keeps the routes as stale ones, A deletes half
+        # of them meanwhile, the new connection gets the others again
+        self.clear_session(ib)
+        self.wait_for(
+            lambda: self.neighbor(1)["state"] != "established", remark="session down"
+        )
+        self.assertEqual(len(routes(stale=True)), n)
         self.cli(f"ip route del count {n // 2} 10.128.0.0/32 {via}")
-        self.wait_for(lambda: len(routes()) == n // 2, remark="half of the routes")
+        self.wait_established()
+        self.wait_for(
+            lambda: len(routes()) == n // 2 and not routes(stale=True),
+            remark="the routes after the restart",
+        )
+
         self.cli(f"ip route del count {n // 2} 10.128.9.196/32 {via}")
         self.wait_for(lambda: not routes(), remark="withdrawals")
 

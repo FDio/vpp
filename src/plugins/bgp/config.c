@@ -18,14 +18,14 @@ typedef struct
   u8 *vrf, *description, *import_policy, *export_policy;
   u32 remote_as, *afs;
   u16 hold_time, keepalive, connect_retry;
-  u8 ttl_security, passive, shutdown, route_reflector_client;
+  u8 ttl_security, passive, shutdown, route_reflector_client, graceful_restart;
   bgp_config_key_t *keys;
 } bgp_config_neighbor_t;
 
 typedef struct
 {
   u8 *name;
-  u32 asn, maximum_paths;
+  u32 asn, maximum_paths, restart_time, stale_time;
   ip_address_t router_id, cluster_id;
 } bgp_config_vrf_t;
 
@@ -44,7 +44,7 @@ typedef struct
 
 typedef struct
 {
-  u32 asn, maximum_paths;
+  u32 asn, maximum_paths, restart_time, stale_time;
   ip_address_t router_id, cluster_id;
   bgp_config_vrf_t *vrfs;
   bgp_config_policy_t *policies;
@@ -110,6 +110,10 @@ static clib_config_field_t bgp_config_neighbor_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("route-reflector-client", bgp_config_neighbor_t, route_reflector_client,
 		     clib_config_type_bool,
 		     .help = "the iBGP peer is a client of the speaker as a route reflector"),
+  CLIB_CONFIG_VALUE ("graceful-restart", bgp_config_neighbor_t, graceful_restart,
+		     clib_config_type_bool, .def = "true",
+		     .help = "graceful restart of RFC 4724, the routes stay when the session "
+			     "fails"),
   CLIB_CONFIG_LIST ("address-families", bgp_config_neighbor_t, afs, u32, clib_config_type_enum,
 		    .choices = bgp_config_afs,
 		    .help = "the unicast family of the address of the peer if absent"),
@@ -155,6 +159,17 @@ static clib_config_field_t bgp_config_policy_fields[] =
     .help = "the first one which matches a route decides, a route which "
 	    "matches none is rejected"));
 
+/* the times of graceful restart of the speaker and of a VRF */
+#define BGP_CONFIG_GR_TIMES(t)                                                                     \
+  CLIB_CONFIG_VALUE (                                                                              \
+    "restart-time", t, restart_time, clib_config_type_uint, .min = 1,                              \
+    .max = BGP_GR_MAX_RESTART_TIME, .def = CLIB_STRINGIFY (BGP_DEFAULT_RESTART_TIME),              \
+    .help = "seconds of graceful restart in which the peers keep the routes when "                 \
+	    "the session fails"),                                                                  \
+    CLIB_CONFIG_VALUE ("stale-time", t, stale_time, clib_config_type_uint, .min = 1, .max = 65535, \
+		       .def = CLIB_STRINGIFY (BGP_DEFAULT_STALE_TIME),                             \
+		       .help = "seconds in which a peer which restarted sends its routes again")
+
 static clib_config_field_t bgp_config_vrf_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("asn", bgp_config_vrf_t, asn, clib_config_type_uint, .required = 1, .min = 1),
   CLIB_CONFIG_VALUE ("router-id", bgp_config_vrf_t, router_id, vnet_config_type_ip_address,
@@ -162,7 +177,8 @@ static clib_config_field_t bgp_config_vrf_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("maximum-paths", bgp_config_vrf_t, maximum_paths, clib_config_type_uint,
 		     .min = 1, .max = 64, .def = "1", .help = "paths of a route in the FIB, ECMP"),
   CLIB_CONFIG_VALUE ("cluster-id", bgp_config_vrf_t, cluster_id, vnet_config_type_ip_address,
-		     .help = "IPv4 address, of route reflection, the router ID if absent"));
+		     .help = "IPv4 address, of route reflection, the router ID if absent"),
+  BGP_CONFIG_GR_TIMES (bgp_config_vrf_t));
 
 static clib_config_field_t bgp_config_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("asn", bgp_config_t, asn, clib_config_type_uint, .required = 1, .min = 1,
@@ -173,6 +189,7 @@ static clib_config_field_t bgp_config_fields[] = CLIB_CONFIG_FIELDS (
 		     .max = 64, .def = "1", .help = "paths of a route in the FIB, ECMP"),
   CLIB_CONFIG_VALUE ("cluster-id", bgp_config_t, cluster_id, vnet_config_type_ip_address,
 		     .help = "IPv4 address, of route reflection, the router ID if absent"),
+  BGP_CONFIG_GR_TIMES (bgp_config_t),
   CLIB_CONFIG_MAP ("vrfs", bgp_config_t, vrfs, bgp_config_vrf_t, name, clib_config_type_string,
 		   bgp_config_vrf_fields,
 		   .help = "VRFs of the router section with their own settings"),
@@ -224,6 +241,7 @@ bgp_config_neighbor_add (bgp_config_neighbor_t *n)
     .passive = n->passive,
     .shutdown = n->shutdown,
     .route_reflector_client = n->route_reflector_client,
+    .no_graceful_restart = !n->graceful_restart,
     .description = n->description,
     .import_policy = n->import_policy,
     .export_policy = n->export_policy,
@@ -333,6 +351,8 @@ bgp_config_late (vlib_main_t *vm, void *data)
   bgp_speaker_config_t sc = {
     .asn = c->asn,
     .maximum_paths = c->maximum_paths,
+    .restart_time = c->restart_time,
+    .stale_time = c->stale_time,
   };
   clib_error_t *err;
 
@@ -356,6 +376,8 @@ bgp_config_late (vlib_main_t *vm, void *data)
       sc = (bgp_speaker_config_t) {
 	.asn = v->asn,
 	.maximum_paths = v->maximum_paths,
+	.restart_time = v->restart_time,
+	.stale_time = v->stale_time,
       };
       err = bgp_config_router_id (&v->router_id, &sc.router_id);
       if (err == 0)

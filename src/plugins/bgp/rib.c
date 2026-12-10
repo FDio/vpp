@@ -142,6 +142,7 @@ bgp_rib_path_add (bgp_prefix_t *pfx, u32 peer_index, u32 attr_in)
   if (path && path->attr_in == attr_in)
     {
       bgp_attr_unlock (attr_in);
+      path->stale = 0;
       return;
     }
 
@@ -170,6 +171,7 @@ bgp_rib_path_add (bgp_prefix_t *pfx, u32 peer_index, u32 attr_in)
   path->attr_index = attr_index;
   path->nh_index = nh_index;
   path->rejected = rejected;
+  path->stale = 0;
   bgp_dest_queue (d);
 }
 
@@ -764,11 +766,14 @@ bgp_rib_conn_down (bgp_conn_t *c)
   hash_pair_t *hp;
   bgp_dest_t *d;
 
+  /* the paths of the families of a graceful restart stay as stale ones */
   pool_foreach (d, bm->dests)
     {
       bgp_path_t *path = bgp_dest_path (d, c->peer_index);
 
-      if (path)
+      if (path && (c->stale_afs & 1 << d->pfx.af))
+	path->stale = 1;
+      else if (path)
 	bgp_dest_path_del (d, path);
     }
 
@@ -799,6 +804,25 @@ bgp_rib_conn_down (bgp_conn_t *c)
 
   c->eor_pending = 0;
   vec_free (dests);
+}
+
+/* the stale paths of the peer in the families go away */
+void
+bgp_rib_peer_flush_stale (u32 peer_index, u8 afs)
+{
+  bgp_dest_t *d;
+
+  pool_foreach (d, bgp_main.dests)
+    {
+      bgp_path_t *path;
+
+      if ((afs & 1 << d->pfx.af) == 0)
+	continue;
+      path = bgp_dest_path (d, peer_index);
+      if (path && path->stale)
+	bgp_dest_path_del (d, path);
+    }
+  bgp_kick ();
 }
 
 /* returns 1 if the budget ran out before the queues were empty */

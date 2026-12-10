@@ -20,13 +20,14 @@ The plugin supports:
   is not used
 * ECMP over the equal paths of a network
 * route reflection (RFC 4456)
+* graceful restart (RFC 4724) of the sessions
 * import and export policies, and the default of RFC 8212: no routes are
   exchanged with an eBGP peer without them
 * originating networks and the connected and static routes of the FIB
 * communities (RFC 1997), and the meaning of the well-known ones
 
-Confederations, graceful restart, add-path, large and extended
-communities, VPNs and BFD are not supported.
+Confederations, add-path, large and extended communities, VPNs and BFD are
+not supported.
 
 Getting started
 ---------------
@@ -76,6 +77,9 @@ the TCP-AO keys changed. The other parameters are:
 
 ``route-reflector-client``
    The iBGP peer is a client of VPP as a route reflector, see below.
+
+``graceful-restart enable|disable``
+   Graceful restart with the peer, see below, enabled by default.
 
 ``shutdown``
    No session with the peer, an established one is closed.
@@ -175,6 +179,30 @@ ID, is a loop and is dropped, also when VPP is not a reflector.
 
 A change of the cluster ID restarts the sessions of the VRF, a change of
 ``route-reflector-client`` the session of the peer.
+
+Graceful restart
+----------------
+
+VPP advertises the graceful restart capability of RFC 4724 to its peers.
+When the session of a peer which advertised it fails without a NOTIFICATION,
+for example when the TCP connection is reset, VPP keeps the routes of the
+peer in the RIB and the FIB as stale ones, and the traffic is still
+forwarded. The routes which the peer does not send again go away with its
+End-of-RIB once the session is back. All of them go if the session is not
+back in the restart time of the peer, if the peer did not preserve its
+forwarding state, or if its End-of-RIB does not come in the stale time.
+``show bgp routes`` shows the stale routes.
+
+In the other direction, VPP tells a peer that it preserved its forwarding
+state when the session restarts, so the peer keeps the routes of VPP the
+same way. After a restart of VPP the FIB is gone, so VPP does not, and the
+peer removes its old routes at once.
+
+``restart-time <seconds>``, 120 by default, and ``stale-time <seconds>``,
+360 by default, of ``set bgp`` set the time a peer has to come back and the
+time its stale routes stay after it did. The routes go at once when VPP
+closes a session itself, by a NOTIFICATION, ``clear bgp neighbor``, a change
+of the peer or the expiry of the hold timer.
 
 Policies
 --------
