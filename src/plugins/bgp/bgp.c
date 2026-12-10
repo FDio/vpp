@@ -73,33 +73,43 @@ bgp_vrf_find (u32 table_id)
   return 0;
 }
 
-void
-bgp_vrf_local (u32 table_id, u32 *asn, ip4_address_t *router_id)
+bgp_speaker_config_t *
+bgp_speaker_config (u32 table_id)
 {
-  bgp_main_t *bm = &bgp_main;
   bgp_vrf_t *v = bgp_vrf_find (table_id);
 
-  *asn = v ? v->asn : bm->asn;
-  *router_id = v ? v->router_id : bm->router_id;
+  return v ? &v->cfg : &bgp_main.cfg;
 }
 
 static clib_error_t *
-bgp_check_ids (u32 asn, ip4_address_t router_id)
+bgp_check_config (bgp_speaker_config_t *cfg)
 {
-  if (asn == 0 || asn == BGP_AS_TRANS)
-    return clib_error_return (0, "ASN %u can not be used", asn);
-  if (router_id.as_u32 == 0)
+  if (cfg->asn == 0 || cfg->asn == BGP_AS_TRANS)
+    return clib_error_return (0, "ASN %u can not be used", cfg->asn);
+  if (cfg->router_id.as_u32 == 0)
     return clib_error_return (0, "the router ID can not be 0.0.0.0");
   return 0;
 }
 
+/* the peers restart with a new ASN or router ID, the other settings change
+   without a restart */
+static void
+bgp_config_changed (bgp_speaker_config_t *old, bgp_speaker_config_t *new)
+{
+  if (old->asn != new->asn || old->router_id.as_u32 != new->router_id.as_u32)
+    bgp_peers_update_local ();
+  if (old->maximum_paths != new->maximum_paths)
+    bgp_rib_queue_all ();
+}
+
 clib_error_t *
-bgp_enable (u32 asn, ip4_address_t router_id)
+bgp_enable (bgp_speaker_config_t *cfg)
 {
   bgp_main_t *bm = &bgp_main;
+  bgp_speaker_config_t old = bm->cfg;
   clib_error_t *err;
 
-  err = bgp_check_ids (asn, router_id);
+  err = bgp_check_config (cfg);
   if (err)
     return err;
 
@@ -109,16 +119,15 @@ bgp_enable (u32 asn, ip4_address_t router_id)
       if (err)
 	return err;
       bm->is_enabled = 1;
+      bm->cfg = *cfg;
       bgp_rib_enable ();
       bgp_redist_schedule ();
-      bgp_log_info ("enabled, AS %u router ID %U", asn, format_ip4_address, &router_id);
+      bgp_log_info ("enabled, AS %u router ID %U", cfg->asn, format_ip4_address, &cfg->router_id);
+      return 0;
     }
-  else if (bm->asn == asn && bm->router_id.as_u32 == router_id.as_u32)
-    return 0;
 
-  bm->asn = asn;
-  bm->router_id = router_id;
-  bgp_peers_update_local ();
+  bm->cfg = *cfg;
+  bgp_config_changed (&old, cfg);
   return 0;
 }
 
@@ -141,30 +150,30 @@ bgp_disable (void)
 }
 
 clib_error_t *
-bgp_vrf_set (u32 table_id, u32 asn, ip4_address_t router_id)
+bgp_vrf_set (u32 table_id, bgp_speaker_config_t *cfg)
 {
   bgp_main_t *bm = &bgp_main;
   bgp_vrf_t *v = bgp_vrf_find (table_id);
+  bgp_speaker_config_t old;
   clib_error_t *err;
 
   if (bm->is_enabled == 0)
     return clib_error_return (0, "BGP is not enabled");
 
-  err = bgp_check_ids (asn, router_id);
+  err = bgp_check_config (cfg);
   if (err)
     return err;
 
   if (v == 0)
-    vec_add2 (bm->vrfs, v, 1);
-  else if (v->asn == asn && v->router_id.as_u32 == router_id.as_u32)
-    return 0;
+    {
+      vec_add2 (bm->vrfs, v, 1);
+      v->table_id = table_id;
+      v->cfg = bm->cfg;
+    }
 
-  *v = (bgp_vrf_t) {
-    .table_id = table_id,
-    .asn = asn,
-    .router_id = router_id,
-  };
-  bgp_peers_update_local ();
+  old = v->cfg;
+  v->cfg = *cfg;
+  bgp_config_changed (&old, cfg);
   return 0;
 }
 
@@ -173,12 +182,14 @@ bgp_vrf_del (u32 table_id)
 {
   bgp_main_t *bm = &bgp_main;
   bgp_vrf_t *v = bgp_vrf_find (table_id);
+  bgp_speaker_config_t old;
 
   if (v == 0)
     return clib_error_return (0, "VRF %u does not have its own ASN", table_id);
 
+  old = v->cfg;
   vec_del1 (bm->vrfs, v - bm->vrfs);
-  bgp_peers_update_local ();
+  bgp_config_changed (&old, &bm->cfg);
   return 0;
 }
 

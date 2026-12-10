@@ -27,26 +27,30 @@ static clib_error_t *
 set_bgp_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   cli_value_t *vrf = cli_get (ctx, "vrf");
-  u32 asn = cli_u64 (ctx, "asn", 0);
-  ip4_address_t id;
+  bgp_speaker_config_t cfg = {
+    .asn = cli_u64 (ctx, "asn", 0),
+    .maximum_paths = cli_u64 (ctx, "maximum-paths", 1),
+  };
   clib_error_t *err;
 
-  err = bgp_cli_router_id (ctx, &id);
+  err = bgp_cli_router_id (ctx, &cfg.router_id);
   if (err)
     return err;
 
   if (vrf)
-    return bgp_vrf_set (vrf->u64, asn, id);
-  return bgp_enable (asn, id);
+    return bgp_vrf_set (vrf->u64, &cfg);
+  return bgp_enable (&cfg);
 }
 
 VLIB_CLI_COMMAND (set_bgp_command, static) = {
   .path = "set bgp",
-  .short_help = "Enable BGP, or set the ASN and router ID of a VRF",
+  .short_help = "Enable BGP, or set the ASN, router ID and settings of a VRF",
   .args = CLI_ARGS (CLI_KEYWORD ("asn", cli_type_u32, .min = 1),
 		    CLI_KEYWORD ("router-id", cli_type_ip_address, .help = "IPv4 address"),
+		    CLI_OPT_KEYWORD ("maximum-paths", cli_type_u32, .min = 1, .max = 64,
+				     .help = "paths of a route in the FIB, ECMP, 1 if not given"),
 		    CLI_OPT_KEYWORD ("vrf", cli_type_u32,
-				     .help = "table id of a VRF with its own ASN and router ID")),
+				     .help = "table id of a VRF with its own settings")),
   .handler = set_bgp_command_fn,
 };
 
@@ -544,13 +548,14 @@ static const cli_column_t bgp_columns[] = {
   { "vrf", "VRF" },
   { "asn", "AS" },
   { "router_id", "Router ID" },
+  { "maximum_paths", "Max Paths" },
   { "peers", "Peers" },
   { "established", "Established" },
   {},
 };
 
 static void
-bgp_show_vrf (bgp_show_t *show, u32 table_id, u32 asn, ip4_address_t *router_id)
+bgp_show_vrf (bgp_show_t *show, u32 table_id, bgp_speaker_config_t *cfg)
 {
   u32 n_peers = 0, n_established = 0;
   bgp_peer_t *p;
@@ -564,8 +569,9 @@ bgp_show_vrf (bgp_show_t *show, u32 table_id, u32 asn, ip4_address_t *router_id)
 
   bgp_show_row (show);
   bgp_show_num (show, "vrf", table_id);
-  bgp_show_num (show, "asn", asn);
-  bgp_show_str (show, "router_id", "%U", format_ip4_address, router_id);
+  bgp_show_num (show, "asn", cfg->asn);
+  bgp_show_str (show, "router_id", "%U", format_ip4_address, &cfg->router_id);
+  bgp_show_num (show, "maximum_paths", clib_max (cfg->maximum_paths, 1));
   bgp_show_num (show, "peers", n_peers);
   bgp_show_num (show, "established", n_established);
   bgp_show_row_end (show);
@@ -582,10 +588,10 @@ show_bgp_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 
   if (bm->is_enabled)
     {
-      bgp_show_vrf (&show, 0, bm->asn, &bm->router_id);
+      bgp_show_vrf (&show, 0, bgp_speaker_config (0));
       vec_foreach (v, bm->vrfs)
 	if (v->table_id)
-	  bgp_show_vrf (&show, v->table_id, v->asn, &v->router_id);
+	  bgp_show_vrf (&show, v->table_id, &v->cfg);
     }
 
   return bgp_show_emit (vm, &show);

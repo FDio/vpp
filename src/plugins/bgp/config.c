@@ -25,7 +25,7 @@ typedef struct
 typedef struct
 {
   u8 *name;
-  u32 asn;
+  u32 asn, maximum_paths;
   ip_address_t router_id;
 } bgp_config_vrf_t;
 
@@ -44,7 +44,7 @@ typedef struct
 
 typedef struct
 {
-  u32 asn;
+  u32 asn, maximum_paths;
   ip_address_t router_id;
   bgp_config_vrf_t *vrfs;
   bgp_config_policy_t *policies;
@@ -155,16 +155,20 @@ static clib_config_field_t bgp_config_policy_fields[] =
 static clib_config_field_t bgp_config_vrf_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("asn", bgp_config_vrf_t, asn, clib_config_type_uint, .required = 1, .min = 1),
   CLIB_CONFIG_VALUE ("router-id", bgp_config_vrf_t, router_id, vnet_config_type_ip_address,
-		     .required = 1, .help = "IPv4 address"));
+		     .required = 1, .help = "IPv4 address"),
+  CLIB_CONFIG_VALUE ("maximum-paths", bgp_config_vrf_t, maximum_paths, clib_config_type_uint,
+		     .min = 1, .max = 64, .def = "1", .help = "paths of a route in the FIB, ECMP"));
 
 static clib_config_field_t bgp_config_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("asn", bgp_config_t, asn, clib_config_type_uint, .required = 1, .min = 1,
 		     .help = "autonomous system number, 4 octets"),
   CLIB_CONFIG_VALUE ("router-id", bgp_config_t, router_id, vnet_config_type_ip_address,
 		     .required = 1, .help = "BGP identifier, an IPv4 address"),
+  CLIB_CONFIG_VALUE ("maximum-paths", bgp_config_t, maximum_paths, clib_config_type_uint, .min = 1,
+		     .max = 64, .def = "1", .help = "paths of a route in the FIB, ECMP"),
   CLIB_CONFIG_MAP ("vrfs", bgp_config_t, vrfs, bgp_config_vrf_t, name, clib_config_type_string,
 		   bgp_config_vrf_fields,
-		   .help = "VRFs of the router section with their own ASN and router ID"),
+		   .help = "VRFs of the router section with their own settings"),
   CLIB_CONFIG_MAP ("policies", bgp_config_t, policies, bgp_config_policy_t, name,
 		   clib_config_type_string, bgp_config_policy_fields,
 		   .help = "policies of the routes of the neighbors, by name"),
@@ -306,14 +310,17 @@ bgp_config_late (vlib_main_t *vm, void *data)
   bgp_config_policy_t *p;
   bgp_config_neighbor_t *n;
   bgp_config_vrf_t *v;
-  ip4_address_t id;
+  bgp_speaker_config_t sc = {
+    .asn = c->asn,
+    .maximum_paths = c->maximum_paths,
+  };
   clib_error_t *err;
 
-  err = bgp_config_router_id (&c->router_id, &id);
+  err = bgp_config_router_id (&c->router_id, &sc.router_id);
   if (err)
     return err;
 
-  err = bgp_enable (c->asn, id);
+  err = bgp_enable (&sc);
   if (err)
     return err;
 
@@ -324,9 +331,13 @@ bgp_config_late (vlib_main_t *vm, void *data)
       if (table_id == ~0)
 	return clib_error_return (0, "VRF %v is not in the router section", v->name);
 
-      err = bgp_config_router_id (&v->router_id, &id);
+      sc = (bgp_speaker_config_t) {
+	.asn = v->asn,
+	.maximum_paths = v->maximum_paths,
+      };
+      err = bgp_config_router_id (&v->router_id, &sc.router_id);
       if (err == 0)
-	err = bgp_vrf_set (table_id, v->asn, id);
+	err = bgp_vrf_set (table_id, &sc);
       if (err)
 	return err;
     }

@@ -60,6 +60,17 @@ bgp_dest_maybe_free (bgp_dest_t *d)
   pool_put (bm->dests, d);
 }
 
+/* the best paths of all destinations are chosen again */
+void
+bgp_rib_queue_all (void)
+{
+  bgp_dest_t *d;
+
+  pool_foreach (d, bgp_main.dests)
+    bgp_dest_queue (d);
+  bgp_kick ();
+}
+
 void
 bgp_dest_queue (bgp_dest_t *d)
 {
@@ -219,10 +230,11 @@ bgp_path_local_pref (bgp_attr_t *a)
   return a->has_local_pref ? a->local_pref : BGP_DEFAULT_LOCAL_PREF;
 }
 
-/* < 0 if path a is better than b, RFC 4271 section 9.1.2.2, a network of
-   the speaker comes first after the local preference */
+/* < 0 if path a is better than b, RFC 4271 section 9.1.2.2, up to the
+   steps which decide between the paths which are used together, ECMP. A
+   network of the speaker comes first after the local preference. */
 static int
-bgp_path_cmp (bgp_path_t *pa, bgp_path_t *pb)
+bgp_path_cmp_multipath (bgp_path_t *pa, bgp_path_t *pb)
 {
   bgp_attr_t *a = bgp_attr_get (pa->attr_index), *b = bgp_attr_get (pb->attr_index);
   bgp_peer_t *peer_a, *peer_b;
@@ -258,6 +270,23 @@ bgp_path_cmp (bgp_path_t *pa, bgp_path_t *pb)
   if (bgp_peer_is_ibgp (peer_a) != bgp_peer_is_ibgp (peer_b))
     return bgp_peer_is_ibgp (peer_a) ? 1 : -1;
 
+  return 0;
+}
+
+/* < 0 if path a is better than b, RFC 4271 section 9.1.2.2 */
+static int
+bgp_path_cmp (bgp_path_t *pa, bgp_path_t *pb)
+{
+  bgp_peer_t *peer_a, *peer_b;
+  u32 x, y;
+  int r;
+
+  r = bgp_path_cmp_multipath (pa, pb);
+  if (r || pa->peer_index == ~0)
+    return r;
+
+  peer_a = bgp_peer_get (pa->peer_index);
+  peer_b = bgp_peer_get (pb->peer_index);
   x = clib_net_to_host_u32 (peer_a->remote_id.as_u32);
   y = clib_net_to_host_u32 (peer_b->remote_id.as_u32);
   if (x != y)
@@ -295,15 +324,79 @@ bgp_dest_advertise (bgp_dest_t *d)
     }
 }
 
+static int
+bgp_path_is_usable (bgp_path_t *path)
+{
+  return !path->rejected && bgp_nh_is_reachable (path->nh_index);
+}
+
+static int
+bgp_path_sort_cmp (void *a, void *b)
+{
+  return bgp_path_cmp (a, b);
+}
+
+static int
+bgp_nh_sort_cmp (void *a, void *b)
+{
+  return memcmp (a, b, sizeof (ip46_address_t));
+}
+
+/* The sorted next hops of the paths which are used with the best one, at
+   most max of them, 0 if there is only one. They are equal to the best
+   path up to the router ID, and the routes of eBGP peers come from the
+   same neighbor AS. */
+static ip46_address_t *
+bgp_dest_multipath (bgp_dest_t *d, bgp_path_t *best, u32 max)
+{
+  bgp_main_t *bm = &bgp_main;
+  bgp_path_t *path, *paths = bm->multipath_paths;
+  ip46_address_t *nhs = 0, *nh;
+  u32 first_as = bgp_as_path_first (bgp_attr_get (best->attr_index)->as_path);
+  u8 ebgp = !bgp_peer_is_ibgp (bgp_peer_get (best->peer_index));
+
+  vec_reset_length (paths);
+  vec_foreach (path, d->paths)
+    if (bgp_path_is_usable (path) && bgp_path_cmp_multipath (path, best) == 0 &&
+	(!ebgp || bgp_as_path_first (bgp_attr_get (path->attr_index)->as_path) == first_as))
+      vec_add1 (paths, *path);
+
+  /* the best of them when there are more than max */
+  vec_sort_with_function (paths, bgp_path_sort_cmp);
+  vec_foreach (path, paths)
+    {
+      ip46_address_t *a = &bgp_attr_get (path->attr_index)->next_hop;
+
+      if (vec_len (nhs) == max)
+	break;
+      vec_foreach (nh, nhs)
+	if (ip46_address_cmp (nh, a) == 0)
+	  break;
+      if (nh == vec_end (nhs))
+	vec_add1 (nhs, *a);
+    }
+  bm->multipath_paths = paths;
+
+  if (vec_len (nhs) < 2)
+    {
+      vec_free (nhs);
+      return 0;
+    }
+  vec_sort_with_function (nhs, bgp_nh_sort_cmp);
+  return nhs;
+}
+
 static void
 bgp_dest_best (bgp_dest_t *d)
 {
   bgp_path_t *path, *best = 0;
   u32 best_peer = ~0, best_attr = ~0;
+  u8 max = bgp_speaker_config (d->pfx.table_id)->maximum_paths;
+  ip46_address_t *multipath = 0;
+  int best_changed;
 
   vec_foreach (path, d->paths)
-    if (!path->rejected && bgp_nh_is_reachable (path->nh_index) &&
-	(best == 0 || bgp_path_cmp (path, best) < 0))
+    if (bgp_path_is_usable (path) && (best == 0 || bgp_path_cmp (path, best) < 0))
       best = path;
 
   d->best = best ? best - d->paths : ~0;
@@ -311,10 +404,24 @@ bgp_dest_best (bgp_dest_t *d)
     {
       best_peer = best->peer_index;
       best_attr = best->attr_index;
+      if (max > 1 && best_peer != ~0)
+	multipath = bgp_dest_multipath (d, best, max);
     }
 
-  if (best_peer == d->best_peer && best_attr == d->best_attr)
-    return;
+  best_changed = best_peer != d->best_peer || best_attr != d->best_attr;
+  if (!best_changed && vec_is_equal (multipath, d->multipath))
+    {
+      vec_free (multipath);
+      return;
+    }
+
+  vec_free (d->multipath);
+  d->multipath = multipath;
+  if (!best_changed)
+    {
+      bgp_fib_update (d);
+      return;
+    }
 
   /* the reference keeps the index of the attributes from being reused */
   if (best_attr != ~0)
@@ -818,6 +925,7 @@ bgp_rib_disable (void)
   vec_free (bm->dest_queue);
   vec_free (bm->out_queue);
   vec_free (bm->nh_queue);
+  vec_free (bm->multipath_paths);
   bgp_fib_disable ();
 
   ASSERT (pool_elts (bm->dests) == 0);

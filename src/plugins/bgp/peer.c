@@ -748,7 +748,10 @@ bgp_timers_run (f64 now)
 static void
 bgp_peer_start (bgp_peer_t *p)
 {
-  bgp_vrf_local (p->cfg.table_id, &p->local_as, &p->local_id);
+  bgp_speaker_config_t *sc = bgp_speaker_config (p->cfg.table_id);
+
+  p->local_as = sc->asn;
+  p->local_id = sc->router_id;
   p->state = BGP_STATE_IDLE;
   p->connect_retry_at = 0;
   if (p->cfg.shutdown)
@@ -1055,11 +1058,9 @@ bgp_peers_update_local (void)
 
   pool_foreach (p, bgp_main.peers)
     {
-      u32 asn;
-      ip4_address_t id;
+      bgp_speaker_config_t *sc = bgp_speaker_config (p->cfg.table_id);
 
-      bgp_vrf_local (p->cfg.table_id, &asn, &id);
-      if (asn == p->local_as && id.as_u32 == p->local_id.as_u32)
+      if (sc->asn == p->local_as && sc->router_id.as_u32 == p->local_id.as_u32)
 	continue;
 
       bgp_peer_stop (p, BGP_ERR_CEASE_CONFIG_CHANGE);

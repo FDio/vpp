@@ -177,6 +177,9 @@ typedef struct
   /* the best path is in the FIB, from an eBGP peer if fib_ebgp */
   u8 in_fib : 1;
   u8 fib_ebgp : 1;
+  /* sorted next hops of the paths in the FIB, the best one and those
+     which are equal to it, 0 if only the best one is used */
+  ip46_address_t *multipath;
 } bgp_dest_t;
 
 /* A next hop of the paths of a VRF, which the FIB tracks. The paths with
@@ -280,13 +283,20 @@ typedef struct
   u8 in_out_queue;
 } bgp_conn_t;
 
-/* the ASN and router ID of the speaker in a VRF which does not use the
-   global ones */
+/* the settings of the speaker, the global ones or those of a VRF */
+typedef struct
+{
+  u32 asn;
+  ip4_address_t router_id;
+  /* paths of a destination in the FIB, ECMP, 0 for 1 */
+  u8 maximum_paths;
+} bgp_speaker_config_t;
+
+/* a VRF which does not use the global settings of the speaker */
 typedef struct
 {
   u32 table_id;
-  u32 asn;
-  ip4_address_t router_id;
+  bgp_speaker_config_t cfg;
 } bgp_vrf_t;
 
 typedef struct
@@ -403,8 +413,7 @@ typedef struct
 typedef struct
 {
   u8 is_enabled;
-  u32 asn;
-  ip4_address_t router_id;
+  bgp_speaker_config_t cfg;
   bgp_vrf_t *vrfs;
 
   bgp_peer_t *peers;
@@ -433,6 +442,8 @@ typedef struct
   /* destinations whose best path is chosen again, from dest_queue_next */
   u32 *dest_queue;
   u32 dest_queue_next;
+  /* the candidates for ECMP of a destination */
+  bgp_path_t *multipath_paths;
   /* connections whose Adj-RIB-Out has pending destinations, from
      out_queue_next */
   u32 *out_queue;
@@ -492,11 +503,11 @@ bgp_peer_is_ibgp (bgp_peer_t *p)
 
 /* bgp.c */
 void bgp_kick (void);
-clib_error_t *bgp_enable (u32 asn, ip4_address_t router_id);
+clib_error_t *bgp_enable (bgp_speaker_config_t *cfg);
 void bgp_disable (void);
-clib_error_t *bgp_vrf_set (u32 table_id, u32 asn, ip4_address_t router_id);
+clib_error_t *bgp_vrf_set (u32 table_id, bgp_speaker_config_t *cfg);
 clib_error_t *bgp_vrf_del (u32 table_id);
-void bgp_vrf_local (u32 table_id, u32 *asn, ip4_address_t *router_id);
+bgp_speaker_config_t *bgp_speaker_config (u32 table_id);
 
 /* peer.c */
 clib_error_t *bgp_peer_add (bgp_peer_config_t *cfg);
@@ -560,6 +571,7 @@ int bgp_rib_run (void);
 void bgp_rib_enable (void);
 void bgp_rib_disable (void);
 void bgp_dest_queue (bgp_dest_t *d);
+void bgp_rib_queue_all (void);
 bgp_network_t *bgp_network_find (bgp_prefix_t *pfx);
 
 /* redist.c */
