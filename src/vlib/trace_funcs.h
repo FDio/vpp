@@ -10,6 +10,11 @@
 
 extern u8 *vnet_trace_placeholder;
 
+/* vlib_add_trace() returns the placeholder when it cannot add a trace record,
+   and the caller writes the record there.  A trace record of up to this many
+   bytes fits the placeholder. */
+#define VLIB_TRACE_PLACEHOLDER_MAX_DATA_BYTES 2048
+
 always_inline void
 vlib_validate_trace (vlib_trace_main_t * tm, vlib_buffer_t * b)
 {

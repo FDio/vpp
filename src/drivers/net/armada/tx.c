@@ -325,7 +325,8 @@ mvpp2_txq_enqueue (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_tx_queue
 
 	  if (b0->flags & VLIB_BUFFER_IS_TRACED)
 	    {
-	      u32 trace_size = sizeof (mvpp2_tx_trace_t) + n_pkt_desc * sizeof (mvpp2_tx_desc_t);
+	      u16 n_traced = clib_min (n_pkt_desc, MVPP2_TRACE_MAX_BUFS);
+	      u32 trace_size = sizeof (mvpp2_tx_trace_t) + n_traced * sizeof (mvpp2_tx_desc_t);
 	      mvpp2_tx_trace_t *tr = vlib_add_trace (vm, node, b0, trace_size);
 
 	      *tr = (mvpp2_tx_trace_t) {
@@ -334,7 +335,7 @@ mvpp2_txq_enqueue (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_tx_queue
 		.queue_id = txq->queue_id,
 		.n_desc = n_pkt_desc,
 	      };
-	      for (u16 j = 0; j < n_pkt_desc; j++)
+	      for (u16 j = 0; j < n_traced; j++)
 		tr->desc[j] = hif_descs[(desc_index + j) & hif_mask];
 	    }
 	  desc_index = (desc_index + n_pkt_desc) & hif_mask;

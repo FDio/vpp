@@ -848,7 +848,7 @@ format_mvpp2_rx_trace (u8 *s, va_list *args)
   s = format (s, "\n%U%U", format_white_space, indent + 2,
 	      format_mvpp2_rx_desc, d);
 
-  for (u16 i = 0; i < t->n_buf_hdrs; i++)
+  for (u16 i = 0; i < clib_min (t->n_buf_hdrs, MVPP2_TRACE_MAX_BUFS); i++)
     {
       mvpp2_rx_buf_hdr_t *h = t->buf_hdrs + i;
 
@@ -858,6 +858,11 @@ format_mvpp2_rx_trace (u8 *s, va_list *args)
 	((u64) h->next_phys_addr_high << 32) | h->next_phys_addr,
 	((u64) h->next_dma_addr_high << 32) | h->next_dma_addr, h->byte_count, h->info.mc_id,
 	h->info.last);
+    }
+  if (t->n_buf_hdrs > MVPP2_TRACE_MAX_BUFS)
+    {
+      s = format_newline (s, indent + 2);
+      s = format (s, "%u more buffer headers not traced", t->n_buf_hdrs - MVPP2_TRACE_MAX_BUFS);
     }
 
   return s;
@@ -913,10 +918,15 @@ format_mvpp2_tx_trace (u8 *s, va_list *args)
 
   s = format (s, "pp2: %U (%u) queue %u buffer %u descriptors %u", format_vnet_sw_if_index_name,
 	      vnm, t->sw_if_index, t->sw_if_index, t->queue_id, t->buffer_index, t->n_desc);
-  for (u16 i = 0; i < t->n_desc; i++)
+  for (u16 i = 0; i < clib_min (t->n_desc, MVPP2_TRACE_MAX_BUFS); i++)
     {
       s = format_newline (s, indent);
       s = format (s, "%U", format_mvpp2_tx_desc, t->desc + i, i);
+    }
+  if (t->n_desc > MVPP2_TRACE_MAX_BUFS)
+    {
+      s = format_newline (s, indent);
+      s = format (s, "%u more descriptors not traced", t->n_desc - MVPP2_TRACE_MAX_BUFS);
     }
 
   return s;

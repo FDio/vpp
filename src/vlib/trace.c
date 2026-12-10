@@ -405,7 +405,7 @@ cli_add_trace_buffer (vlib_main_t *vm, cli_ctx_t *ctx)
   vlib_node_t *node;
 
   if (vnet_trace_placeholder == 0)
-    vec_validate_aligned (vnet_trace_placeholder, 2048,
+    vec_validate_aligned (vnet_trace_placeholder, VLIB_TRACE_PLACEHOLDER_MAX_DATA_BYTES,
 			  CLIB_CACHE_LINE_BYTES);
 
   node = vlib_get_node (vm, node_index);

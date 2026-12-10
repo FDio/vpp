@@ -73,7 +73,7 @@ vl_api_trace_capture_packets_t_handler (vl_api_trace_capture_packets_t * mp)
   int rv = 0;
 
   if (!vnet_trace_placeholder)
-    vec_validate_aligned (vnet_trace_placeholder, 2048,
+    vec_validate_aligned (vnet_trace_placeholder, VLIB_TRACE_PLACEHOLDER_MAX_DATA_BYTES,
 			  CLIB_CACHE_LINE_BYTES);
 
   vlib_node_t *node;

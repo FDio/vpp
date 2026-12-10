@@ -212,6 +212,13 @@ vnet_dev_rv_t mvpp2_netdev_set_priv_flags (vnet_dev_port_t *, u32);
 vnet_dev_rv_t mvpp2_netdev_set_vlan_filtering (vnet_dev_port_t *, int);
 vnet_dev_rv_t mvpp2_netdev_clear_vlan (vnet_dev_port_t *, u16);
 
+/* A trace record holds the buffer headers (rx) or the descriptors (tx) of at
+ * most this many buffers of a packet.  The counts in the record are those of
+ * the whole packet.  The limit keeps the record smaller than the trace
+ * placeholder, which vlib_add_trace() returns when it cannot add a record:
+ * see the asserts below. */
+#define MVPP2_TRACE_MAX_BUFS 16
+
 typedef struct
 {
   mvpp2_rx_desc_t desc;
@@ -229,6 +236,13 @@ typedef struct
   u16 n_desc;
   mvpp2_tx_desc_t desc[];
 } mvpp2_tx_trace_t;
+
+STATIC_ASSERT (sizeof (mvpp2_rx_trace_t) + MVPP2_TRACE_MAX_BUFS * sizeof (mvpp2_rx_buf_hdr_t) <=
+		 VLIB_TRACE_PLACEHOLDER_MAX_DATA_BYTES,
+	       "the largest rx trace record must fit the trace placeholder");
+STATIC_ASSERT (sizeof (mvpp2_tx_trace_t) + MVPP2_TRACE_MAX_BUFS * sizeof (mvpp2_tx_desc_t) <=
+		 VLIB_TRACE_PLACEHOLDER_MAX_DATA_BYTES,
+	       "the largest tx trace record must fit the trace placeholder");
 
 /* counters.c */
 void mvpp2_port_add_counters (vlib_main_t *, vnet_dev_port_t *);

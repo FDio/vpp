@@ -272,7 +272,7 @@ mrvl_pp2_rx_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_rx_queu
 	    {
 	      vlib_buffer_t *seg = b;
 	      mvpp2_rx_trace_t *tr;
-	      u16 n_buf_hdrs = 0;
+	      u16 n_buf_hdrs = 0, n_traced;
 
 	      if (statuses[i].buf_header)
 		do
@@ -284,8 +284,8 @@ mrvl_pp2_rx_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_rx_queu
 		  }
 		while (1);
 
-	      tr =
-		vlib_add_trace (vm, node, b, sizeof (*tr) + n_buf_hdrs * sizeof (tr->buf_hdrs[0]));
+	      n_traced = clib_min (n_buf_hdrs, MVPP2_TRACE_MAX_BUFS);
+	      tr = vlib_add_trace (vm, node, b, sizeof (*tr) + n_traced * sizeof (tr->buf_hdrs[0]));
 
 	      *tr = (mvpp2_rx_trace_t) {
 		.desc = *desc,
@@ -295,7 +295,7 @@ mrvl_pp2_rx_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_rx_queu
 	      };
 
 	      seg = b;
-	      for (u16 j = 0; j < n_buf_hdrs; j++)
+	      for (u16 j = 0; j < n_traced; j++)
 		{
 		  tr->buf_hdrs[j] =
 		    *(mvpp2_rx_buf_hdr_t *) (seg->data - MVPP2_RX_PACKET_OFFSET_BYTES);
