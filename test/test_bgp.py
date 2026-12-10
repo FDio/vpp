@@ -17,6 +17,7 @@ AS_A = 65001
 AS_B = 4200000001
 ID_A = "10.0.0.1"
 ID_B = "10.0.0.2"
+ID_C = "10.0.0.3"
 
 
 @unittest.skipIf("bgp" in config.excluded_plugins, "Exclude BGP plugin tests")
@@ -25,12 +26,13 @@ class TestBGP(VppTestCase):
 
     Two speakers, A in VRF 0 and B with its own ASN in VRF 1, peer over
     loopbacks which reach each other through routes between the tables.
+    Some tests add a third one, C in VRF 2, which reaches both over IPv4.
     """
 
     @classmethod
     def setUpClass(cls):
         super(TestBGP, cls).setUpClass()
-        cls.create_loopback_interfaces(2)
+        cls.create_loopback_interfaces(3)
         for i in cls.lo_interfaces:
             i.admin_up()
 
@@ -77,6 +79,19 @@ class TestBGP(VppTestCase):
             [VppRoutePath("::", 0xFFFFFFFF, nh_table_id=0)],
             table_id=1,
         ).add_vpp_config()
+        for i, table_id, nh_table_id in [
+            (self.loop2, 0, 2),
+            (self.loop2, 1, 2),
+            (self.loop0, 2, 0),
+            (self.loop1, 2, 1),
+        ]:
+            VppIpRoute(
+                self,
+                i.local_ip4,
+                32,
+                [VppRoutePath("0.0.0.0", 0xFFFFFFFF, nh_table_id=nh_table_id)],
+                table_id=table_id,
+            ).add_vpp_config()
         self.cli(f"set bgp asn {AS_A} router-id {ID_A}")
         self.cli(f"set bgp asn {AS_B} router-id {ID_B} vrf 1")
 
@@ -426,6 +441,56 @@ class TestBGP(VppTestCase):
         self.virtual_sleep(2)
         self.assertEqual(list(self.routes(0)), ["192.0.2.0/24"])
         self.assertEqual(list(self.routes(1)), ["203.0.113.0/24"])
+
+    def fib_next_hops(self, prefix, table_id=0):
+        """the next hops of the speakers of the route in the FIB"""
+        out = self.vapi.cli(f"show ip fib table {table_id} {prefix}")
+        addrs = [i.local_ip4 for i in self.lo_interfaces]
+        return sorted(a for a in addrs if f"via {a} " in out)
+
+    def test_multipath(self):
+        """ECMP of the routes of two eBGP peers"""
+        a, b, c = (i.local_ip4 for i in self.lo_interfaces)
+        pol = "import-policy all export-policy all"
+        self.cli(f"set bgp asn {AS_A} router-id {ID_A} maximum-paths 4")
+        self.cli(f"set bgp asn {AS_B} router-id {ID_C} vrf 2")
+        self.cli("set bgp policy all term 10")
+        self.cli(f"set bgp neighbor {b} remote-as {AS_B} local-address {a} {pol}")
+        self.cli(f"set bgp neighbor {c} remote-as {AS_B} local-address {a} {pol}")
+        self.cli(f"set bgp neighbor {a} remote-as {AS_A} vrf 1 local-address {b} {pol}")
+        self.cli(f"set bgp neighbor {a} remote-as {AS_A} vrf 2 local-address {c} {pol}")
+        self.cli("set bgp network 192.0.2.0/24 vrf 1")
+        self.cli("set bgp network 192.0.2.0/24 vrf 2")
+        self.wait_established()
+
+        # the routes of B and C are equal up to the router ID
+        prefix = "192.0.2.0/24"
+        self.wait_for(
+            lambda: self.fib_next_hops(prefix) == sorted([b, c]), remark="both paths"
+        )
+        rows = json.loads(self.vapi.cli("show bgp routes | json"))
+        best = [r["from"] for r in rows if r["vrf"] == 0 and r["best"] == "*"]
+        self.assertEqual(best, [b])
+
+        # only the best one with one path
+        self.cli(f"set bgp asn {AS_A} router-id {ID_A} maximum-paths 1")
+        self.wait_for(lambda: self.fib_next_hops(prefix) == [b], remark="the best path")
+        self.cli(f"set bgp asn {AS_A} router-id {ID_A} maximum-paths 4")
+        self.wait_for(
+            lambda: self.fib_next_hops(prefix) == sorted([b, c]), remark="both again"
+        )
+
+        # a longer AS path is not used
+        self.cli("set bgp policy longer term 10 prepend 1")
+        self.cli(
+            f"set bgp neighbor {a} remote-as {AS_A} vrf 2 local-address {c} "
+            "import-policy all export-policy longer"
+        )
+        self.wait_for(
+            lambda: self.fib_next_hops(prefix) == [b], remark="the shorter path"
+        )
+        for n in self.neighbors():
+            self.assertEqual(n["state"], "established")
 
     def test_redistribute(self):
         """Routes of the FIB originated by BGP"""

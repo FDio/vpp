@@ -258,8 +258,15 @@ bgp_fib_update (bgp_dest_t *d)
 	.frp_fib_index = fib_index,
 	.frp_weight = 1,
       }, *paths = 0;
+      ip46_address_t *nh;
 
-      vec_add1 (paths, rpath);
+      if (d->multipath == 0)
+	vec_add1 (paths, rpath);
+      vec_foreach (nh, d->multipath)
+	{
+	  rpath.frp_addr = *nh;
+	  vec_add1 (paths, rpath);
+	}
       src = ebgp ? bm->fib_source_ebgp : bm->fib_source_ibgp;
       fib_table_entry_update (fib_index, &pfx, src, FIB_ENTRY_FLAG_NONE, paths);
       vec_free (paths);

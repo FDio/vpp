@@ -18,13 +18,14 @@ The plugin supports:
 * sessions sent with DSCP CS6, network control
 * tracking of the next hops in the FIB, a path whose next hop is unreachable
   is not used
+* ECMP over the equal paths of a network
 * import and export policies, and the default of RFC 8212: no routes are
   exchanged with an eBGP peer without them
 * originating networks and the connected and static routes of the FIB
 * communities (RFC 1997), and the meaning of the well-known ones
 
-Route reflection, confederations, graceful restart, add-path, multipath,
-large and extended communities, VPNs and BFD are not supported.
+Route reflection, confederations, graceful restart, add-path, large and
+extended communities, VPNs and BFD are not supported.
 
 Getting started
 ---------------
@@ -44,8 +45,9 @@ routes. ``delete bgp`` stops BGP, closes the sessions and removes its routes
 from the FIB. Its configuration is gone with it.
 
 The commands take ``vrf <table-id>`` for a VRF other than 0. A VRF uses the
-ASN and router ID of VRF 0, or its own ones from
-``set bgp asn <asn> router-id <address> vrf <table-id>``.
+settings of VRF 0, or its own ones from
+``set bgp asn <asn> router-id <address> ... vrf <table-id>``, with the
+defaults of those it does not give.
 
 Neighbors
 ---------
@@ -130,6 +132,12 @@ The best path of a network is chosen as RFC 4271 describes: the highest
 LOCAL_PREF, a route of VPP itself, the shortest AS path, the lowest origin,
 the lowest MED of the routes from the same neighbor AS, eBGP over iBGP, the
 lowest router ID and the lowest address of the peer.
+
+``maximum-paths <n>`` of ``set bgp`` installs up to n paths of a network in
+the FIB, ECMP: the best path and the paths which are equal to it up to the
+router ID, those of eBGP peers only from the same neighbor AS. Paths with the
+same next hop count once, the traffic is shared equally between the next
+hops. Only the best path is advertised to the peers. It is 1 by default.
 
 The best paths of the peers are installed in the FIB with the ``bgp-ebgp``
 source, which wins over OSPF and loses to the routes of the API and the CLI,
