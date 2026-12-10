@@ -1163,7 +1163,8 @@ session_tx_set_dgram_params (vlib_main_t *vm, session_tx_context_t *ctx, session
   ctx->dgram_offset = 0;
   ctx->dgram_len = 0;
 
-  if (max_dequeue <= sizeof (ctx->hdr))
+  /* A lone header may be a zero length dgram, which must reach the drop below */
+  if (max_dequeue < sizeof (ctx->hdr))
     {
       ctx->max_len_to_snd = 0;
       return;
