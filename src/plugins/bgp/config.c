@@ -18,8 +18,8 @@ typedef struct
   u8 *interface, *vrf, *description, *import_policy, *export_policy;
   u32 remote_as, *afs;
   u16 hold_time, keepalive, connect_retry;
-  u32 maximum_prefix, maximum_prefix_restart, add_path;
-  u8 ttl_security, passive, shutdown, route_reflector_client, graceful_restart;
+  u32 maximum_prefix, maximum_prefix_restart, add_path, bfd_interval, bfd_multiplier;
+  u8 bfd, ttl_security, passive, shutdown, route_reflector_client, graceful_restart;
   bgp_config_key_t *keys;
 } bgp_config_neighbor_t;
 
@@ -136,6 +136,12 @@ static clib_config_field_t bgp_config_neighbor_fields[] = CLIB_CONFIG_FIELDS (
 		     .choices = bgp_config_add_path,
 		     .help = "more paths of a network with their identifiers, RFC 7911: receive, "
 			     "send or both"),
+  CLIB_CONFIG_VALUE ("bfd", bgp_config_neighbor_t, bfd, clib_config_type_bool,
+		     .help = "the session closes when BFD finds the peer down, RFC 9384"),
+  CLIB_CONFIG_VALUE ("bfd-interval", bgp_config_neighbor_t, bfd_interval, clib_config_type_uint,
+		     .help = "milliseconds between the BFD packets, 300 if absent"),
+  CLIB_CONFIG_VALUE ("bfd-multiplier", bgp_config_neighbor_t, bfd_multiplier, clib_config_type_uint,
+		     .help = "BFD packets which may be lost, 3 if absent"),
   CLIB_CONFIG_LIST ("address-families", bgp_config_neighbor_t, afs, u32, clib_config_type_enum,
 		    .choices = bgp_config_afs,
 		    .help = "the unicast family of the address of the peer if absent"),
@@ -277,6 +283,9 @@ bgp_config_neighbor_add (bgp_config_neighbor_t *n)
     .route_reflector_client = n->route_reflector_client,
     .no_graceful_restart = !n->graceful_restart,
     .add_path = n->add_path,
+    .bfd = n->bfd,
+    .bfd_interval = n->bfd_interval,
+    .bfd_multiplier = n->bfd_multiplier,
     .description = n->description,
     .import_policy = n->import_policy,
     .export_policy = n->export_policy,

@@ -4,6 +4,7 @@
 add_vpp_plugin(bgp
   SOURCES
   attr.c
+  bfd.c
   bgp.c
   cli.c
   config.c

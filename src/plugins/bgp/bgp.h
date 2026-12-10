@@ -11,6 +11,7 @@
 #include <vppinfra/bihash_24_8.h>
 #include <vnet/fib/fib_node.h>
 #include <vnet/fib/fib_source.h>
+#include <bfd/export.h>
 #include <bgp/protocol.h>
 
 #define BGP_DEFAULT_HOLD_TIME	  90
@@ -20,6 +21,9 @@
    time its routes may stay stale after it did */
 #define BGP_DEFAULT_RESTART_TIME 120
 #define BGP_DEFAULT_STALE_TIME	 360
+/* of BFD, in ms */
+#define BGP_DEFAULT_BFD_INTERVAL   300
+#define BGP_DEFAULT_BFD_MULTIPLIER 3
 
 /* hold time while a connection waits for the OPEN, RFC 4271 section 8 */
 #define BGP_OPEN_HOLD_TIME 240
@@ -400,6 +404,11 @@ typedef struct
   u8 no_graceful_restart;
   /* BGP_ADD_PATH_RECEIVE and BGP_ADD_PATH_SEND for all the families */
   u8 add_path;
+  /* a BFD session follows the peer, RFC 5882, with the interval in ms and
+     the detection multiplier, the defaults if 0 */
+  u8 bfd;
+  u8 bfd_multiplier;
+  u16 bfd_interval;
   u8 *description;
   /* TCP-MD5 or TCP-AO keys, for the address of the peer */
   transport_ao_key_t *keys;
@@ -479,6 +488,12 @@ typedef struct
      prefix_restart_at, if it is not 0 */
   u8 over_prefix_limit;
   f64 prefix_restart_at;
+  /* the BFD session of the established session, which VPP added if
+     bfd_own, by the interface and the local address. It was up if bfd_up,
+     and went down after it if bfd_failed. */
+  u8 bfd_active, bfd_own, bfd_up, bfd_failed;
+  u32 bfd_sw_if_index;
+  ip46_address_t bfd_local;
 } bgp_peer_t;
 
 /* port 179 in a VRF for an IP version */
@@ -574,6 +589,11 @@ typedef struct
   bgp_prefix_t *redist_prefixes;
   /* when the FIB is walked for them next */
   f64 redist_at;
+
+  /* of the bfd plugin, 0 until a peer has BFD */
+  bfd_export_session_add_fn_t *bfd_session_add;
+  bfd_export_session_del_fn_t *bfd_session_del;
+  bfd_export_listener_unregister_fn_t *bfd_listener_unregister;
 } bgp_main_t;
 
 extern bgp_main_t bgp_main;
@@ -674,6 +694,12 @@ format_function_t format_bgp_large_community __clib_va_args ("bgp_large_communit
 format_function_t format_bgp_as_path __clib_va_args ("u8 *");
 format_function_t format_bgp_origin __clib_va_args ("int");
 format_function_t format_bgp_prefix __clib_va_args ("bgp_prefix_t *");
+
+/* bfd.c */
+clib_error_t *bgp_bfd_enable (void);
+void bgp_bfd_disable (void);
+void bgp_peer_bfd_start (bgp_peer_t *p, bgp_conn_t *c);
+void bgp_peer_bfd_stop (bgp_peer_t *p);
 
 /* rib.c */
 void bgp_rib_path_add (bgp_prefix_t *pfx, u32 peer_index, u32 path_id, u32 attr_index);

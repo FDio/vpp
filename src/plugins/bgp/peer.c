@@ -246,7 +246,10 @@ bgp_conn_free (bgp_conn_t *c)
   if (p->conn_by_dir[c->is_outgoing] == ci)
     p->conn_by_dir[c->is_outgoing] = ~0;
   if (p->established_conn == ci)
-    p->established_conn = ~0;
+    {
+      p->established_conn = ~0;
+      bgp_peer_bfd_stop (p);
+    }
 
   pool_put (bm->conns, c);
 }
@@ -755,6 +758,7 @@ bgp_conn_established (bgp_conn_t *c)
 
   bgp_log_notice ("peer %U is up, AS %u router ID %U %U", format_bgp_peer, p, c->remote_as,
 		  format_ip4_address, &c->remote_id, format_bgp_afs, c->afs);
+  bgp_peer_bfd_start (p, c);
   bgp_rib_conn_up (c);
 }
 
@@ -923,6 +927,16 @@ bgp_timers_run (f64 now)
     if (p->connect_retry_at && now >= p->connect_retry_at)
       bgp_peer_connect (p);
 
+  /* the session closes when BFD found the peer down, RFC 9384 */
+  pool_foreach (p, bm->peers)
+    if (p->bfd_failed)
+      {
+	p->bfd_failed = 0;
+	bgp_log_notice ("peer %U: BFD is down", format_bgp_peer, p);
+	if (p->established_conn != ~0)
+	  bgp_conn_error (bgp_conn_get (p->established_conn), BGP_ERR_CEASE_BFD_DOWN, 0, 0);
+      }
+
   pool_foreach (p, bm->peers)
     if (p->prefix_restart_at && now >= p->prefix_restart_at)
       {
@@ -1064,6 +1078,8 @@ bgp_peer_config_check (bgp_peer_config_t *cfg)
     if (k->alg == TRANSPORT_AO_ALG_TCP_MD5 && vec_len (cfg->keys) > 1)
       return clib_error_return (0, "a peer with a TCP-MD5 key has no other keys");
 
+  if (cfg->bfd)
+    return bgp_bfd_enable ();
   return 0;
 }
 
@@ -1219,14 +1235,16 @@ bgp_peer_add (bgp_peer_config_t *cfg)
       return 0;
     }
 
-  /* the description, the policies, the maximum number of prefixes and the
-     TCP-AO keys change without a restart, a peer which was over the limit
-     starts again */
+  /* the description, the policies, the maximum number of prefixes, BFD and
+     the TCP-AO keys change without a restart, a peer which was over the
+     limit starts again */
   if (bgp_peer_config_equal (&p->cfg, &new, 0 /* ignore_keys */) || bgp_peer_keys_change (p, &new))
     {
       int import_changed = !vec_is_equal (p->cfg.import_policy, new.import_policy);
       int export_changed = !vec_is_equal (p->cfg.export_policy, new.export_policy);
       int keys_changed = !bgp_peer_config_equal (&p->cfg, &new, 0 /* ignore_keys */);
+      int bfd_changed = p->cfg.bfd != new.bfd || p->cfg.bfd_interval != new.bfd_interval ||
+			p->cfg.bfd_multiplier != new.bfd_multiplier;
 
       bgp_peer_config_free (&p->cfg);
       p->cfg = new;
@@ -1241,6 +1259,11 @@ bgp_peer_add (bgp_peer_config_t *cfg)
 	bgp_peer_start (p);
       else
 	bgp_peer_prefix_check (p);
+      if (bfd_changed && p->established_conn != ~0)
+	{
+	  bgp_peer_bfd_stop (p);
+	  bgp_peer_bfd_start (p, bgp_conn_get (p->established_conn));
+	}
       bgp_kick ();
       return 0;
     }
