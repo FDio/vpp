@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "02ec05bc_8bc93358",
+        "filename": "src/plugins/af_packet/node.c",
+        "patchSetId": 5
+      },
+      "lineNbr": 195,
+      "author": {
+        "id": 193
+      },
+      "writtenOn": "2026-12-10T20:47:34Z",
+      "side": 1,
+      "message": "Do we need this for ipv6 as well? If yes, probably you need to hoist this above",
+      "revId": "989336aba7d0ade5f05ad41ed4e4da16a3441b2a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
