@@ -14140,6 +14140,251 @@ tcp_test_bt_initial_high_sacked (void)
   return 0;
 }
 
+/* Send len bytes of new data as one transmission at time t */
+static void
+tcp_test_sack_backend_send (tcp_connection_t *tc, tcp_test_sack_backend_t backend, f64 t, u32 len)
+{
+  tcp_test_set_time (tc->c_thread_index, t);
+  if (backend == TCP_TEST_SACK_BACKEND_BT)
+    tcp_bt_track_tx (tc, len);
+  tc->snd_nxt += len;
+}
+
+static u8
+tcp_test_sack_last_rxt (tcp_connection_t *tc, tcp_test_sack_backend_t backend,
+			tcp_rxt_range_t *range)
+{
+  sack_scoreboard_hole_t *hole;
+
+  if (backend == TCP_TEST_SACK_BACKEND_BT)
+    return tcp_bt_last_rxt_range (tc, range);
+
+  hole = scoreboard_last_hole (&tc->sack_sb);
+  if (!hole)
+    return 0;
+  *range = hole->range;
+  return 1;
+}
+
+/* NextSeg returns nothing once every lost range is retransmitted, whether the
+ * rest is sacked or an rto marked everything lost, and with nothing
+ * outstanding. Ranges that are not lost wait for unsent data (RFC 6675,
+ * Rule 2). The byte tracker must select what the scoreboard selects. */
+static int
+tcp_test_bt_next_rxt_none (tcp_test_sack_backend_t backend)
+{
+  const char *name = tcp_test_sack_backend_names[backend];
+  tcp_connection_t _tc, *tc = &_tc;
+  sack_scoreboard_t *sb = &tc->sack_sb;
+  tcp_rxt_range_t range;
+  tcp_ack_ctx_t ac = {};
+  sack_block_t block;
+  u8 have_range, can_rescue;
+  u32 seq;
+  int rv = 1;
+
+  /* All but the first segment is sacked, so the first is lost */
+  clib_memset (tc, 0, sizeof (*tc));
+  tc->snd_nxt = 1000;
+  tc->snd_mss = 100;
+  tc->rcv_opts.flags = TCP_OPTS_FLAG_SACK_PERMITTED | TCP_OPTS_FLAG_SACK;
+  tcp_test_sack_backend_init (tc, backend);
+  block = (sack_block_t) { 100, 1000 };
+  vec_add1 (tc->rcv_opts.sacks, block);
+  tc->rcv_opts.n_sack_blocks = 1;
+  tcp_test_rcv_sacks (tc, 0, &ac);
+  tc->flags = TCP_CONN_FAST_RECOVERY | TCP_CONN_RECOVERY;
+  tc->snd_congestion = tc->snd_nxt;
+  tcp_sack_init_rxt (tc, tc->snd_una);
+  have_range = tcp_test_sack_next_rxt (tc, backend, 0 /* have_unsent */, &range, &can_rescue);
+  if (!TCP_TEST_I (have_range && range.start == 0 && range.end == 100 && range.is_lost,
+		   "%s: the lost head is selected [%u, %u)", name, range.start, range.end))
+    goto done;
+
+  tcp_test_track_rxt (tc, 0, 100);
+  sb->high_rxt = 100;
+  have_range = tcp_test_sack_next_rxt (tc, backend, 0 /* have_unsent */, &range, &can_rescue);
+  if (!TCP_TEST_I (!have_range && !can_rescue,
+		   "%s: with the lost head resent and the rest sacked nothing is left", name))
+    goto done;
+
+  /* An rto marks everything lost and it is resent one segment at a time */
+  tcp_test_sack_backend_cleanup (tc, backend);
+  clib_memset (tc, 0, sizeof (*tc));
+  tc->snd_nxt = 300;
+  tc->snd_mss = 100;
+  tc->rcv_opts.flags = TCP_OPTS_FLAG_SACK_PERMITTED;
+  tcp_test_sack_backend_init (tc, backend);
+  tc->flags = TCP_CONN_RECOVERY;
+  tc->snd_congestion = tc->snd_nxt;
+  tcp_sack_rxt_mark_lost (tc);
+  tcp_sack_init_rxt (tc, tc->snd_una);
+  for (seq = 0; seq < 300; seq += 100)
+    {
+      have_range = tcp_test_sack_next_rxt (tc, backend, 0 /* have_unsent */, &range, &can_rescue);
+      if (!TCP_TEST_I (have_range && range.start == seq && range.end == 300 && range.is_lost,
+		       "%s: rto loss resumes at %u [%u, %u)", name, seq, range.start, range.end))
+	goto done;
+      tcp_test_track_rxt (tc, seq, seq + 100);
+      sb->high_rxt = seq + 100;
+    }
+  have_range = tcp_test_sack_next_rxt (tc, backend, 0 /* have_unsent */, &range, &can_rescue);
+  if (!TCP_TEST_I (!have_range && !can_rescue, "%s: nothing is left once all rto loss is resent",
+		   name))
+    goto done;
+
+  /* A sack too small to mark the hole below it lost */
+  tcp_test_sack_backend_cleanup (tc, backend);
+  clib_memset (tc, 0, sizeof (*tc));
+  tc->snd_nxt = 1000;
+  tc->snd_mss = 100;
+  tc->rcv_opts.flags = TCP_OPTS_FLAG_SACK_PERMITTED | TCP_OPTS_FLAG_SACK;
+  tcp_test_sack_backend_init (tc, backend);
+  block = (sack_block_t) { 500, 600 };
+  vec_add1 (tc->rcv_opts.sacks, block);
+  tc->rcv_opts.n_sack_blocks = 1;
+  tcp_test_rcv_sacks (tc, 0, &ac);
+  tc->flags = TCP_CONN_FAST_RECOVERY | TCP_CONN_RECOVERY;
+  tc->snd_congestion = tc->snd_nxt;
+  tcp_sack_init_rxt (tc, tc->snd_una);
+  have_range = tcp_test_sack_next_rxt (tc, backend, 1 /* have_unsent */, &range, &can_rescue);
+  if (!TCP_TEST_I (!have_range && !can_rescue,
+		   "%s: unsent data goes before a hole that is not lost", name))
+    goto done;
+  have_range = tcp_test_sack_next_rxt (tc, backend, 0 /* have_unsent */, &range, &can_rescue);
+  if (!TCP_TEST_I (have_range && range.start == 0 && range.end == 500 && !range.is_lost,
+		   "%s: without unsent data the hole below the sack is resent [%u, %u)", name,
+		   range.start, range.end))
+    goto done;
+
+  /* Only a fin is outstanding. There is nothing to retransmit or rescue */
+  tcp_test_sack_backend_cleanup (tc, backend);
+  clib_memset (tc, 0, sizeof (*tc));
+  tc->snd_una = tc->snd_nxt = 1000;
+  tc->snd_mss = 100;
+  tc->rcv_opts.flags = TCP_OPTS_FLAG_SACK_PERMITTED;
+  tcp_test_sack_backend_init (tc, backend);
+  tc->snd_nxt += 1;
+  tc->flags = TCP_CONN_RECOVERY;
+  tc->snd_congestion = tc->snd_nxt;
+  tcp_sack_init_rxt (tc, tc->snd_una);
+  if (!TCP_TEST_I (sb->high_rxt == 1000 && sb->rescue_rxt == 1000,
+		   "%s: with only a fin outstanding HighRxt starts at snd_una (%u, rescue %u)",
+		   name, sb->high_rxt, sb->rescue_rxt))
+    goto done;
+  if (backend == TCP_TEST_SACK_BACKEND_BT &&
+      !TCP_TEST_I (tc->bt->cur_rxt == TCP_BTS_INVALID_INDEX,
+		   "%s: with only a fin outstanding there is no retransmit cursor", name))
+    goto done;
+  have_range = tcp_test_sack_next_rxt (tc, backend, 0 /* have_unsent */, &range, &can_rescue);
+  if (!TCP_TEST_I (!have_range && !can_rescue && !tcp_test_sack_last_rxt (tc, backend, &range),
+		   "%s: with only a fin outstanding there is no range to resend", name))
+    goto done;
+
+  rv = 0;
+
+done:
+  tcp_test_sack_backend_cleanup (tc, backend);
+  return rv;
+}
+
+/* The rescue range is the last unsacked range. It ends below a sacked tail
+ * and starts where the unsacked bytes do, across all the transmissions that
+ * sent them. */
+static int
+tcp_test_bt_last_rxt_range (tcp_test_sack_backend_t backend)
+{
+  const char *name = tcp_test_sack_backend_names[backend];
+  tcp_connection_t _tc, *tc = &_tc;
+  tcp_rxt_range_t range;
+  tcp_ack_ctx_t ac = {};
+  sack_block_t block;
+  u8 have_range;
+  int rv = 1;
+
+  clib_memset (tc, 0, sizeof (*tc));
+  tc->snd_mss = 100;
+  tc->rcv_opts.flags = TCP_OPTS_FLAG_SACK_PERMITTED | TCP_OPTS_FLAG_SACK;
+  tcp_test_sack_backend_init (tc, backend);
+  tcp_test_sack_backend_send (tc, backend, 1, 200);
+  tcp_test_sack_backend_send (tc, backend, 2, 200);
+  tcp_test_sack_backend_send (tc, backend, 3, 100);
+  if (backend == TCP_TEST_SACK_BACKEND_BT &&
+      !TCP_TEST_I (pool_elts (tc->bt->samples) == 3, "%s: three transmissions are tracked", name))
+    goto done;
+
+  block = (sack_block_t) { 400, 500 };
+  vec_add1 (tc->rcv_opts.sacks, block);
+  tc->rcv_opts.n_sack_blocks = 1;
+  tcp_test_rcv_sacks (tc, 0, &ac);
+  have_range = tcp_test_sack_last_rxt (tc, backend, &range);
+  if (!TCP_TEST_I (have_range && range.start == 0 && range.end == 400 && !range.is_lost,
+		   "%s: the rescue range ends below the sacked tail [%u, %u)", name, range.start,
+		   range.end))
+    goto done;
+
+  /* Everything acked, so there is no rescue range */
+  vec_reset_length (tc->rcv_opts.sacks);
+  tc->rcv_opts.flags &= ~TCP_OPTS_FLAG_SACK;
+  tc->rcv_opts.n_sack_blocks = 0;
+  tcp_test_rcv_sacks (tc, 500, &ac);
+  tc->snd_una = 500;
+  if (!TCP_TEST_I (!tcp_test_sack_last_rxt (tc, backend, &range),
+		   "%s: with everything acked there is no rescue range", name))
+    goto done;
+
+  rv = 0;
+
+done:
+  tcp_test_sack_backend_cleanup (tc, backend);
+  return rv;
+}
+
+/* Until reneging is handled, a sacked head stays sacked. The retransmit
+ * cursor and HighRxt start after it, at the first byte that is not sacked. */
+static int
+tcp_test_bt_init_rxt_sacked_head (void)
+{
+  tcp_connection_t _tc = {}, *tc = &_tc;
+  sack_scoreboard_t *sb = &tc->sack_sb;
+  tcp_ack_ctx_t ac = {};
+  tcp_bt_sample_t *bts;
+  sack_block_t block;
+
+  tc->snd_mss = 100;
+  tc->rcv_opts.flags = TCP_OPTS_FLAG_SACK_PERMITTED | TCP_OPTS_FLAG_SACK;
+  scoreboard_init (sb);
+  tcp_bt_init (tc);
+  tcp_bt_track_tx (tc, 1000);
+  tc->snd_nxt = 1000;
+
+  block = (sack_block_t) { 500, 600 };
+  vec_add1 (tc->rcv_opts.sacks, block);
+  tc->rcv_opts.n_sack_blocks = 1;
+  tcp_test_rcv_sacks (tc, 0, &ac);
+
+  /* The ack stops at the sacked block */
+  vec_reset_length (tc->rcv_opts.sacks);
+  tc->rcv_opts.flags &= ~TCP_OPTS_FLAG_SACK;
+  tc->rcv_opts.n_sack_blocks = 0;
+  tcp_test_rcv_sacks (tc, 500, &ac);
+  tc->snd_una = 500;
+  bts = pool_elt_at_index (tc->bt->samples, tc->bt->head);
+  TCP_TEST ((bts->flags & TCP_BTS_IS_SACKED) && tcp_scoreboard_is_reneging (sb),
+	    "BT keeps the sacked head and flags reneging");
+
+  tcp_bt_init_rxt (tc, tc->snd_una);
+  bts = pool_elt_at_index (tc->bt->samples, tc->bt->cur_rxt);
+  TCP_TEST (bts->min_seq == 600 && sb->high_rxt == 600 && sb->rescue_rxt == 600 &&
+	      tc->bt->cur_rxt_end == 600,
+	    "BT starts retransmits after the sacked head (cursor %u, HighRxt %u)", bts->min_seq,
+	    sb->high_rxt);
+
+  vec_free (tc->rcv_opts.sacks);
+  tcp_bt_cleanup (tc);
+  return 0;
+}
+
 /* An rto head retransmit always covers a full mss, so it spans bytes the peer
  * already sacked as soon as the first outstanding sample is shorter than mss.
  * Those bytes must keep their sacked classification and both aggregates must
@@ -14642,6 +14887,11 @@ tcp_test_bt (vlib_main_t * vm, unformat_input_t * input)
   if (tcp_test_bt_reorder ())
     return 1;
   if (tcp_test_bt_rescue_range () || tcp_test_bt_initial_high_sacked ())
+    return 1;
+  if (tcp_test_bt_next_rxt_none (TCP_TEST_SACK_BACKEND_SCOREBOARD) ||
+      tcp_test_bt_next_rxt_none (TCP_TEST_SACK_BACKEND_BT) ||
+      tcp_test_bt_last_rxt_range (TCP_TEST_SACK_BACKEND_SCOREBOARD) ||
+      tcp_test_bt_last_rxt_range (TCP_TEST_SACK_BACKEND_BT) || tcp_test_bt_init_rxt_sacked_head ())
     return 1;
   if (tcp_test_bt_rxt_over_sacked () || tcp_test_bt_rxt_merge_over_sacked () ||
       tcp_test_bt_rxt_merge_loss_boundary () || tcp_test_bt_rxt_across_sacked_island ())
