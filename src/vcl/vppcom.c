@@ -4322,9 +4322,9 @@ vppcom_session_attr (uint32_t session_handle, uint32_t op,
 	  *buflen = sizeof (u32);
 
 	  VDBG (2,
-		"VPPCOM_ATTR_GET_TX_FIFO_LEN: %wu (0x%wx), buflen %d,"
+		"VPPCOM_ATTR_GET_TX_FIFO_LEN: %u (0x%x), buflen %d,"
 		" #VPP-TBD#",
-		*(size_t *) buffer, *(size_t *) buffer, *buflen);
+		*(u32 *) buffer, *(u32 *) buffer, *buflen);
 	}
       else
 	rv = VPPCOM_EINVAL;
@@ -4360,16 +4360,15 @@ vppcom_session_attr (uint32_t session_handle, uint32_t op,
 	{
 
 	  /* VPP-TBD */
-	  *(size_t *) buffer = (session->rcvbuf_size ? session->rcvbuf_size :
-				session->rx_fifo ?
-				svm_fifo_size (session->rx_fifo) :
-				vcm->cfg.rx_fifo_size);
+	  *(u32 *) buffer = (session->rcvbuf_size ? session->rcvbuf_size :
+			     session->rx_fifo	  ? svm_fifo_size (session->rx_fifo) :
+						    vcm->cfg.rx_fifo_size);
 	  *buflen = sizeof (u32);
 
 	  VDBG (2,
-		"VPPCOM_ATTR_GET_RX_FIFO_LEN: %wu (0x%wx), buflen %d, "
+		"VPPCOM_ATTR_GET_RX_FIFO_LEN: %u (0x%x), buflen %d, "
 		"#VPP-TBD#",
-		*(size_t *) buffer, *(size_t *) buffer, *buflen);
+		*(u32 *) buffer, *(u32 *) buffer, *buflen);
 	}
       else
 	rv = VPPCOM_EINVAL;
