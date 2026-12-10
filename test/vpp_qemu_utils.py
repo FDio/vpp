@@ -57,6 +57,22 @@ def can_create_namespaces(namespace="vpp_chk_4212"):
             return False
 
 
+def _record_network_fixture(
+    history_file: str, names: list[str], delete_args: list[str]
+) -> None:
+    """Record names in a history file for the teardown to delete them
+
+    If the record cannot be written, delete the fixture with delete_args
+    and raise, so that nothing the teardown does not know about is left.
+    """
+    try:
+        with open(history_file, "a") as history:
+            history.write("".join(f"{name}\n" for name in names))
+    except OSError:
+        _run_network_command(delete_args, capture_output=True)
+        raise
+
+
 def create_namespace(history_file, ns=None, prefix="vpp_ns"):
     """Create one or more namespaces."""
 
@@ -76,8 +92,11 @@ def create_namespace(history_file, ns=None, prefix="vpp_ns"):
                     text=True,
                 )
                 if result.returncode == 0:
-                    with open(history_file, "a") as ns_file:
-                        ns_file.write(f"{new_namespace_name}\n")
+                    _record_network_fixture(
+                        history_file,
+                        [new_namespace_name],
+                        ["ip", "netns", "del", new_namespace_name],
+                    )
                     return new_namespace_name
             error_message = result.stderr if result else "Unknown error"
             raise Exception(
@@ -98,8 +117,9 @@ def create_namespace(history_file, ns=None, prefix="vpp_ns"):
                 )
 
                 if result.returncode == 0:
-                    with open(history_file, "a") as ns_file:
-                        ns_file.write(f"{namespace}\n")
+                    _record_network_fixture(
+                        history_file, [namespace], ["ip", "netns", "del", namespace]
+                    )
                     break
                 if attempt >= retries - 1:
                     raise Exception(
@@ -459,8 +479,12 @@ def create_host_interface(
             if result.returncode == 0:
                 host_if_name = if_name
                 vpp_if_name = new_vpp_if_name
-                with open(history_file, "a") as if_file:
-                    if_file.write(f"{host_if_name}\n{vpp_if_name}\n")
+                # deleting one end of a veth pair deletes the pair
+                _record_network_fixture(
+                    history_file,
+                    [host_if_name, vpp_if_name],
+                    ["ip", "link", "del", vpp_if_name],
+                )
                 break
             if attempt >= retries - 1:
                 raise Exception(
