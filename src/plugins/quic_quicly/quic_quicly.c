@@ -1578,6 +1578,9 @@ quic_quicly_process_one_rx_dgram (quic_ctx_t *ctx, quicly_context_t *quicly_ctx,
   /* quic packets might be coalesced into single udp datagram */
   while (off < data_length)
     {
+      /* Finish this datagram even if it exceeds the usual batch capacity. */
+      if (PREDICT_FALSE (*packets_num == vec_len (qqm->rx_packets[thread_index])))
+	vec_validate (qqm->rx_packets[thread_index], *packets_num);
       pctx = vec_elt_at_index (qqm->rx_packets[thread_index], *packets_num);
       plen = quicly_decode_packet (quicly_ctx, &pctx->packet, dctx->data, data_length, &off);
       if (plen == SIZE_MAX)
@@ -2072,7 +2075,6 @@ quic_quicly_udp_session_rx_packets (session_t *us)
   session_dgram_pre_hdr_t ph; /* only pre-header dgram because the session is connected */
 
   ASSERT (thread_index == vlib_get_thread_index ());
-  ASSERT (vec_len (qqm->rx_packets[thread_index]) >= QUIC_QUICLY_RCV_MAX_PACKETS);
 
   if (PREDICT_FALSE (us->flags & SESSION_F_IS_MIGRATING))
     {
@@ -2104,8 +2106,7 @@ rx_start:
   packets_num = 0;
   unroutable = 0;
 
-  /* expect worst case 4 coalesced quic packets in udp datagram (1-RTT packet can be only the last
-   * because it doesn't have length field) */
+  /* Leave room for common combinations of coalesced packets. */
   for (i = 0; i < QUIC_QUICLY_RCV_MAX_DGRAMS && packets_num < (QUIC_QUICLY_RCV_MAX_PACKETS - 4) &&
 	      left_deq > SESSION_CONN_HDR_LEN;
        i++)

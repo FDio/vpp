@@ -819,7 +819,10 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
   u32 ctx_index = ~0, thread_index = vlib_get_thread_index ();
   u32 crypto_context_index = ~0;
   quic_worker_ctx_t *wc = &qqm->qm->wrk_ctx[thread_index];
+  quic_quicly_rx_packet_ctx_t *saved_packets = qqm->rx_packets[thread_index];
   int res = 0;
+
+  qqm->rx_packets[thread_index] = 0;
 
 #define RX_SYMBOL(symbol) vlib_get_plugin_symbol ("quic_quicly_plugin.so", #symbol)
   spec = RX_SYMBOL (quicly_spec_context);
@@ -958,6 +961,42 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
   svm_fifo_set_event (tx_fifo);
   engine->send_packets (ctx, 0);
   QUICLY_TEST (ctx->conn && svm_fifo_max_dequeue (tx_fifo) > 0, "Initial datagram is queued");
+
+  /* Build a routable Initial with a payload too short for header protection. */
+  const struct _st_quicly_conn_public_t *handshake_conn = ctx->conn;
+  const quicly_cid_t *dcid = quicly_get_original_dcid (ctx->conn);
+  u8 short_initial[5 + 2 * (1 + sizeof (dcid->cid)) + 3] = { 0xc0, 0, 0, 0, 1 };
+  u8 *p = short_initial + 5;
+  QUICLY_TEST (dcid->len <= sizeof (dcid->cid), "Initial connection ID fits the fixture");
+  *p++ = dcid->len;
+  clib_memcpy_fast (p, dcid->cid, dcid->len);
+  p += dcid->len;
+  /* Use the peer's current CID as the source CID to keep it unchanged. */
+  *p++ = dcid->len;
+  clib_memcpy_fast (p, dcid->cid, dcid->len);
+  p += dcid->len;
+  *p++ = 0; /* token length */
+  *p++ = 1; /* protected payload length */
+  *p++ = 0; /* protected payload */
+
+  u32 initial_len = p - short_initial;
+  session_dgram_hdr_t coalesced_hdr = { .data_length = 2 * initial_len };
+  svm_fifo_seg_t segs[] = { { (u8 *) &coalesced_hdr, sizeof (coalesced_hdr) },
+			    { short_initial, initial_len },
+			    { short_initial, initial_len } };
+  QUICLY_TEST (svm_fifo_enqueue_segments (fifo, segs, ARRAY_LEN (segs), 0) ==
+		 sizeof (coalesced_hdr) + coalesced_hdr.data_length,
+	       "two Initial packets queued in one datagram");
+  /* The first packet fills the only slot and the second forces growth. */
+  vec_validate (qqm->rx_packets[thread_index], 0);
+  u64 failed = handshake_conn->stats.num_packets.decryption_failed;
+  QUICLY_TEST (engine->udp_session_rx_packets (us) == 0 && svm_fifo_max_dequeue (fifo) == 0 &&
+		 vec_len (qqm->rx_packets[thread_index]) == 2,
+	       "RX batch grows to hold both coalesced Initial packets");
+  QUICLY_TEST (ctx->conn == handshake_conn &&
+		 handshake_conn->stats.num_packets.decryption_failed == failed + 2,
+	       "Quicly processes both coalesced Initial packets");
+
   ctx->conn_state = QUIC_CONN_STATE_ACTIVE_CLOSING;
   QUICLY_TEST (close_conn (ctx->conn, 0, "local close") == 0 &&
 		 first_timeout (ctx->conn) <= clock.now,
@@ -1063,6 +1102,8 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
     }
 
 done:
+  vec_free (qqm->rx_packets[thread_index]);
+  qqm->rx_packets[thread_index] = saved_packets;
   if (conn)
     free_conn (conn);
   if (ctx_index != ~0)
