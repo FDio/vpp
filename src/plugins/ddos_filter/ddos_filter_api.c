@@ -190,7 +190,6 @@ vl_api_ddos_filter_rule_dump_t_handler (vl_api_ddos_filter_rule_dump_t *mp)
   pool_foreach (rule, fsm->rules)
     {
       vl_api_ddos_filter_rule_details_t *rmp;
-      rmp = vl_msg_api_alloc (sizeof (*rmp));
       REPLY_MACRO_DETAILS4_END (VL_API_DDOS_FILTER_RULE_DETAILS, reg, context, ({
 				  rmp->rule_index = rule->index;
 				  rmp->order = rule->order;
