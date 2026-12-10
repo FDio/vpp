@@ -493,6 +493,7 @@ const char *bfd_hop_type_string (bfd_hop_type_e state);
  */
 void bfd_fib_notify (bfd_listen_event_e event, const bfd_session_t *session);
 void bfd_adj_notify (bfd_listen_event_e event, const bfd_session_t *session);
+void bfd_export_notify (bfd_listen_event_e event, const bfd_session_t *session);
 
 typedef enum
 {

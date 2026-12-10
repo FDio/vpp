@@ -20,6 +20,7 @@ add_vpp_plugin(bfd
   bfd_main.c
   bfd_protocol.c
   bfd_udp.c
+  export.c
   yaml_config.c
 
   API_FILES
@@ -30,4 +31,5 @@ add_vpp_plugin(bfd
   bfd_main.h
   bfd_protocol.h
   bfd_udp.h
+  export.h
 )
