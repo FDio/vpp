@@ -426,6 +426,7 @@ typedef struct _tcp_connection
   CLIB_CACHE_LINE_ALIGN_MARK (cacheline0);
   transport_connection_t connection;  /**< Common transport data. First! */
 
+  CLIB_ALIGN_MARK (cacheline2, 64);
   u8 state;			/**< TCP state as per tcp_state_t */
   u8 cfg_flags;			/**< Connection configuration flags */
   u16 flags;			/**< Connection flags (see tcp_conn_flags_e) */
@@ -440,6 +441,7 @@ typedef struct _tcp_connection
   /** Send sequence variables RFC793 */
   u32 snd_una;		/**< oldest unacknowledged sequence number */
   u32 snd_wnd;		/**< send window */
+  CLIB_ALIGN_MARK (cacheline3, 64);
   u32 snd_wl1;		/**< seq number used for last snd.wnd update */
   u32 snd_wl2;		/**< ack number used for last snd.wnd update */
   u32 snd_nxt;		/**< next seq number to be sent */
@@ -462,8 +464,8 @@ typedef struct _tcp_connection
   u8 snd_wscale;		/**< Window scale to use when sending */
   u32 tsval_recent;		/**< Last timestamp received */
   u32 tsval_recent_age;		/**< When last updated tstamp_recent*/
-  u32 timestamp_delta;		/**< Offset for timestamp */
   u32 snd_wnd_max;		/**< RFC 5961 MAX.SND.WND */
+  CLIB_ALIGN_MARK (cacheline4, 64);
   tcp_options_t snd_opts;	/**< Tx options for connection */
   tcp_options_t rcv_opts;	/**< Rx options for connection */
 
@@ -471,6 +473,7 @@ typedef struct _tcp_connection
   u8 n_snd_sacks;		/**< Kept sack blocks, see tcp_snd_kept_sacks */
   u8 n_postponed_acks;		/**< Postponed acks, see tcp_postpone_ack */
   u16 postponed_acks_tail;	/**< Last postponed ack, it links to the first */
+  CLIB_ALIGN_MARK (cacheline5, 64);
   sack_scoreboard_t sack_sb;	/**< SACK "scoreboard" that tracks holes */
 
   u16 rcv_dupacks;	/**< Number of recent DUPACKs received */
@@ -480,6 +483,7 @@ typedef struct _tcp_connection
   u32 dupacks_out;	/**< RFC4898 tcpEStatsPathDupAcksOut */
 
   /* Congestion control */
+  CLIB_ALIGN_MARK (cacheline6, 64);
   u32 cwnd;		/**< Congestion window */
   u32 cwnd_limited_seq; /**< End of last flight eligible for cwnd growth */
   u32 cwnd_acc_bytes;	/**< Bytes accumulated for cwnd increment */
@@ -490,12 +494,12 @@ typedef struct _tcp_connection
   u32 snd_rxt_bytes;	/**< Retransmitted bytes during current cc event */
   u32 snd_rxt_ts;	/**< Timestamp when first packet is retransmitted */
   u32 prr_delivered;	/**< RFC6937 bytes delivered during current event */
-  u32 unused1;		/**< Unused, keeps the layout */
   u32 rxt_delivered;	/**< Rxt bytes delivered during current cc event */
   u32 prev_prr_delivered; /**< prr_delivered when prr_cwnd was last set */
   u32 tsecr_last_ack;	/**< Timestamp echoed to us in last healthy ACK */
   u32 snd_congestion;	/**< snd_nxt when congestion is detected */
   u32 tx_fifo_size;	/**< Tx fifo size. Used to constrain cwnd */
+  CLIB_ALIGN_MARK (cacheline7, 64);
   tcp_cc_algorithm_t *cc_algo;	/**< Congestion control algorithm */
   u8 cc_data[TCP_CC_DATA_SZ];	/**< Congestion control algo private data */
 
@@ -508,6 +512,7 @@ typedef struct _tcp_connection
   /* RTT and RTO */
   u32 rto;		/**< Retransmission timeout */
   u32 rto_boff;		/**< Index for RTO backoff */
+  CLIB_ALIGN_MARK (cacheline8, 64);
   u32 srtt;		/**< Smoothed RTT measured in @ref TCP_TICK */
   u32 rttvar;		/**< Smoothed mean RTT difference. Approximates variance */
   u32 rtt_seq;		/**< Sequence number for tracked ACK */
@@ -522,6 +527,7 @@ typedef struct _tcp_connection
 
   /* Delivery rate estimation */
   u64 delivered;		/**< Total bytes delivered to peer */
+  CLIB_ALIGN_MARK (cacheline9, 64);
   u64 app_limited;		/**< Delivered when app-limited detected */
   f64 delivered_time;		/**< Time last bytes were acked */
   f64 first_tx_time;		/**< Send time for recently delivered/sent */
@@ -530,21 +536,21 @@ typedef struct _tcp_connection
 
   tcp_errors_t errors;	/**< Soft connection errors */
 
+  CLIB_ALIGN_MARK (cacheline10, 64);
   tcp_dsack_undo_t dsack_undo; /**< Retransmit budget for D-SACK undo */
   u32 prr_cwnd;		       /**< Pipe prr allows until more is delivered, 0 until set */
-  u32 unused2;		       /**< Unused, keeps the layout */
 
   u32 iss;		/**< initial sent sequence */
   u32 irs;		/**< initial remote sequence */
   f64 start_ts;		/**< Timestamp when connection initialized */
-  u32 last_fib_check;	/**< Last time we checked fib route for peer */
   u16 mss;		/**< Our max seg size that includes options */
-  u32 ipv6_flow_label;	/**< flow label for ipv6 header */
 
 #define rst_state snd_wl1
 /* Send window is no longer updated once our FIN is acked */
 #define finwait2_rcv_nxt snd_wl1
 } tcp_connection_t;
+
+STATIC_ASSERT_SIZEOF (tcp_connection_t, CLIB_CACHE_LINE_ROUND (11 * 64));
 
 struct _tcp_cc_algorithm
 {

@@ -188,7 +188,7 @@ tcp_rack_rxt_sample_acked (tcp_connection_t *tc, tcp_rack_state_t *rack, tcp_bt_
   if (tcp_opts_tstamp (&tc->rcv_opts))
     {
       /* Derive the retransmission TSval from its tracked send time. */
-      u32 tx_tsval = (u32) ((u64) (bts->tx_time * TCP_TSTP_HZ)) - tc->timestamp_delta;
+      u32 tx_tsval = (u32) ((u64) (bts->tx_time * TCP_TSTP_HZ));
       if (timestamp_lt (tc->rcv_opts.tsecr, tx_tsval))
 	return 0;
     }

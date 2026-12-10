@@ -387,7 +387,7 @@ tcp_time_tstamp (clib_thread_index_t thread_index)
 always_inline u32
 tcp_tstamp (tcp_connection_t * tc)
 {
-  return (tcp_main.wrk[tc->c_thread_index].time_tstamp - tc->timestamp_delta);
+  return tcp_main.wrk[tc->c_thread_index].time_tstamp;
 }
 
 always_inline f64
