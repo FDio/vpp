@@ -17,6 +17,23 @@
       "parentUuid": "3e1c6c2f_fe6114e9",
       "revId": "0f617cbe7162218bc0e6151eb62024e7a234fd61",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "c9e3579e_5c2114d7",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 3
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 10
+      },
+      "writtenOn": "2026-12-10T19:06:12Z",
+      "side": 1,
+      "message": "What problem is this addressing?\nIf a patch has a change to external dependencies then it gets compiled in \u0027make build\u0027.\n\nThis is a very rare occurrence and this solution is a step backwards from the present workflow.",
+      "revId": "0f617cbe7162218bc0e6151eb62024e7a234fd61",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
