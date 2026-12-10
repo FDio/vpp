@@ -1,0 +1,55 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "ada3cea0_3813880d",
+        "filename": "src/vnet/tcp/tcp_inlines.h",
+        "patchSetId": 1
+      },
+      "lineNbr": 631,
+      "author": {
+        "id": 193
+      },
+      "writtenOn": "2026-12-10T00:52:09Z",
+      "side": 1,
+      "message": "Fold into test lower `cfg_flags \u0026 (NO_CSUM_OFFLOAD | AO)`",
+      "revId": "b52bce863e941e353c79e7601c0402c96c173188",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "5af38f21_bb703d36",
+        "filename": "src/vnet/tcp/tcp_input.c",
+        "patchSetId": 1
+      },
+      "lineNbr": 2897,
+      "author": {
+        "id": 193
+      },
+      "writtenOn": "2026-12-10T00:52:09Z",
+      "side": 1,
+      "message": "TCP_CFG_F_AO in tc-\u003ecfg_flags test to avoid touching bottom cache line. Use this flag everywhere. Maybe fold this into the predict false under \n```\nif (PREDICT_FALSE (error | (tc-\u003ecfg_flags \u0026 TCP_CFG_F_AO)))\n```",
+      "revId": "b52bce863e941e353c79e7601c0402c96c173188",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "9b180bab_23e716aa",
+        "filename": "src/vnet/tcp/tcp_types.h",
+        "patchSetId": 1
+      },
+      "lineNbr": 543,
+      "author": {
+        "id": 193
+      },
+      "writtenOn": "2026-12-10T00:52:09Z",
+      "side": 1,
+      "message": "This combined with min_ttl expands into the next cache line. Need to re-roganize (there\u0027s an unused2 above) but if we can make it u32 (index) even better.",
+      "revId": "b52bce863e941e353c79e7601c0402c96c173188",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
