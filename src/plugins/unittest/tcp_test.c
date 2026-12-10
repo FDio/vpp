@@ -6834,6 +6834,250 @@ tcp_test_syn_rxt (vlib_main_t *vm, unformat_input_t *input)
   return rv;
 }
 
+/* The first rtt estimate, when the handshake completes, as per RFC 6298. A SYN-ACK sent again for a
+ * retransmitted SYN is not timed, the ack may answer an earlier one, so only timestamps can measure
+ * the rtt. Without them, the estimate is the rtt that gives the rto of 1s, or 3s if the SYN-ACK
+ * timed out, and measurements, here of data, refine it */
+
+#define TCP_TEST_SYNACK_RTT_TS_MS   1500
+#define TCP_TEST_SYNACK_RTT_DATA_MS 50
+
+typedef enum
+{
+  TCP_TEST_SYNACK_RTT_DUP,     /**< SYN sent again, no timestamps */
+  TCP_TEST_SYNACK_RTT_DUP_TS,  /**< SYN sent again, timestamps */
+  TCP_TEST_SYNACK_RTT_TIMEOUT, /**< SYN-ACK timed out, no timestamps */
+  TCP_TEST_SYNACK_RTT_N_MODES,
+} tcp_test_synack_rtt_mode_t;
+
+static const char *tcp_test_synack_rtt_modes[] = { "dup syn", "dup syn tstamp", "syn-ack timeout" };
+
+typedef struct
+{
+  tcp_test_syn_rxt_args_t rxt;
+  tcp_test_synack_rtt_mode_t mode;
+  session_handle_t sh; /**< The accepted session */
+} tcp_test_synack_rtt_args_t;
+
+/* Runs on the thread that gets the connection, see tcp_e2e_call_on_thread */
+static int
+tcp_test_synack_rtt_handshake (void *arg)
+{
+  tcp_test_synack_rtt_args_t *ra = arg;
+  tcp_test_syn_rxt_args_t *a = &ra->rxt;
+  tcp_options_t opts = { .flags = TCP_OPTS_FLAG_MSS, .mss = TCP_TEST_SYN_RXT_MSS, .tsval = 1 };
+  clib_thread_index_t thread_index = vlib_get_thread_index ();
+  u8 tstamp = ra->mode == TCP_TEST_SYNACK_RTT_DUP_TS;
+  u32 iss, srtt_ms, rto_ms, expect_ms;
+  tcp_options_t *ack_opts;
+  tcp_connection_t *tc;
+  int rv = 0;
+
+  if (tstamp)
+    opts.flags |= TCP_OPTS_FLAG_TSTAMP;
+
+  if (!TCP_TEST_I (!tcp_test_syn_rxt_inject (a, TCP_FLAG_SYN, a->irs, 0, &opts, 0),
+		   "synack_rtt %s: inject syn", a->when))
+    return 1;
+  tc = tcp_test_syn_rxt_lookup (a);
+  if (!TCP_TEST_I ((tc && tc->state == TCP_STATE_SYN_RCVD && tc->rtt_ts),
+		   "synack_rtt %s: syn creates connection, syn-ack timed", a->when))
+    return 1;
+  a->c_index = tc->c_c_index;
+  iss = tc->iss;
+
+  if (ra->mode == TCP_TEST_SYNACK_RTT_TIMEOUT)
+    {
+      /* As if the retransmit timer fired */
+      tcp_timer_reset (&tcp_get_worker (thread_index)->timer_wheel, tc, TCP_TIMER_RETRANSMIT);
+      tcp_timer_retransmit_handler (tc);
+    }
+  else
+    {
+      /* The first SYN-ACK went out 500ms before the retransmit */
+      tc->rtt_ts -= 0.5;
+      opts.tsval += 1;
+      if (!TCP_TEST_I (!tcp_test_syn_rxt_inject (a, TCP_FLAG_SYN, a->irs, 0, &opts, 0),
+		       "synack_rtt %s: inject syn retransmit", a->when))
+	return 1;
+    }
+  tc = tcp_connection_get_if_valid (a->c_index, thread_index);
+  if (!TCP_TEST_I ((tc && tc->state == TCP_STATE_SYN_RCVD),
+		   "synack_rtt %s: connection still in SYN_RCVD", a->when))
+    return 1;
+  /* Not fatal, so the estimate is reported */
+  if (!TCP_TEST_I ((!tc->rtt_ts), "synack_rtt %s: syn-ack sent again is not timed", a->when))
+    rv = 1;
+
+  /* With timestamps, the ack echoes a SYN-ACK sent TCP_TEST_SYNACK_RTT_TS_MS ago */
+  opts.flags &= ~TCP_OPTS_FLAG_MSS;
+  opts.tsval += 1;
+  opts.tsecr = tcp_tstamp (tc) - TCP_TEST_SYNACK_RTT_TS_MS;
+  ack_opts = tstamp ? &opts : 0;
+  if (!TCP_TEST_I (!tcp_test_syn_rxt_inject (a, TCP_FLAG_ACK, a->irs + 1, iss + 1, ack_opts, 0),
+		   "synack_rtt %s: inject ack", a->when))
+    return 1;
+
+  tc = tcp_connection_get_if_valid (a->c_index, thread_index);
+  if (!TCP_TEST_I ((tc && tc->state == TCP_STATE_ESTABLISHED),
+		   "synack_rtt %s: ack establishes connection", a->when))
+    return 1;
+  srtt_ms = tc->srtt / (THZ / 1000);
+  rto_ms = tc->rto / (THZ / 1000);
+  if (tstamp)
+    {
+      if (!TCP_TEST_I ((srtt_ms >= TCP_TEST_SYNACK_RTT_TS_MS &&
+			srtt_ms <= TCP_TEST_SYNACK_RTT_TS_MS + 10 && tc->rttvar == tc->srtt >> 1),
+		       "synack_rtt %s: timestamps measure srtt %ums expected %ums", a->when,
+		       srtt_ms, TCP_TEST_SYNACK_RTT_TS_MS))
+	rv = 1;
+      return rv;
+    }
+  /* As if the rtt were a third of the rto */
+  expect_ms = ra->mode == TCP_TEST_SYNACK_RTT_TIMEOUT ? 3000 : 1000;
+  if (!TCP_TEST_I ((srtt_ms == expect_ms / 3 && rto_ms + 1 >= expect_ms && rto_ms <= expect_ms),
+		   "synack_rtt %s: not measured, srtt %ums rto %ums expected %ums %ums", a->when,
+		   srtt_ms, rto_ms, expect_ms / 3, expect_ms))
+    rv = 1;
+  return rv;
+}
+
+/* Runs on the connection's thread. Acks the data the app sent, the first rtt measurement */
+static int
+tcp_test_synack_rtt_ack_data (void *arg)
+{
+  tcp_test_synack_rtt_args_t *ra = arg;
+  tcp_test_syn_rxt_args_t *a = &ra->rxt;
+  clib_thread_index_t thread_index = vlib_get_thread_index ();
+  u32 srtt, srtt_ms, rto_ms, snd_nxt;
+  tcp_connection_t *tc;
+
+  tc = tcp_connection_get_if_valid (a->c_index, thread_index);
+  if (!TCP_TEST_I ((tc && tc->rtt_ts && seq_gt (tc->snd_nxt, tc->snd_una)),
+		   "synack_rtt %s: data sent and timed", a->when))
+    return 1;
+  srtt = tc->srtt;
+  /* The data went out at least TCP_TEST_SYNACK_RTT_DATA_MS ago */
+  tc->rtt_ts -= TCP_TEST_SYNACK_RTT_DATA_MS / 1000.0;
+  snd_nxt = tc->snd_nxt;
+  if (!TCP_TEST_I (!tcp_test_syn_rxt_inject (a, TCP_FLAG_ACK, a->irs + 1, snd_nxt, 0, 0),
+		   "synack_rtt %s: inject data ack", a->when))
+    return 1;
+
+  tc = tcp_connection_get_if_valid (a->c_index, thread_index);
+  if (!tc)
+    return 1;
+  /* Averaged with the assumed rtt, which is larger, and the rto stays above the measurement */
+  srtt_ms = tc->srtt / (THZ / 1000);
+  rto_ms = tc->rto / (THZ / 1000);
+  return !TCP_TEST_I (
+    (tc->srtt < srtt && tc->srtt > srtt - srtt / 8 && rto_ms > TCP_TEST_SYNACK_RTT_DATA_MS),
+    "synack_rtt %s: measurement refines srtt %ums from %ums, rto %ums", a->when, srtt_ms,
+    srtt / (THZ / 1000), rto_ms);
+}
+
+/* Runs on the connection's thread. Frees the connection if a failed step left it in SYN_RCVD, as
+ * teardown only resets what the app accepted */
+static int
+tcp_test_syn_rxt_cleanup (void *arg)
+{
+  tcp_test_syn_rxt_args_t *a = arg;
+  tcp_connection_t *tc;
+
+  tc = tcp_connection_get_if_valid (a->c_index, vlib_get_thread_index ());
+  if (tc && tc->state == TCP_STATE_SYN_RCVD)
+    tcp_connection_cleanup_and_notify (tc);
+  return 0;
+}
+
+static int
+tcp_test_synack_rtt_one (vlib_main_t *vm, tcp_test_synack_rtt_mode_t mode)
+{
+  tcp_e2e_params_t params = {
+    .name = "synack_rtt",
+    .client_addr = 0x48484801,
+    .server_addr = 0x49494901,
+    .client_vrf = 0,
+    .server_vrf = 2,
+    .server_port = 2312,
+    .client_port = 0,
+    .secret = 2312,
+    /* The peer is the test, without routes the connection's segments go nowhere */
+    .client_only = 1,
+  };
+  tcp_e2e_ctx_t _ctx, *ctx = &_ctx;
+  tcp_test_synack_rtt_args_t args = {
+    .rxt = {
+      .ctx = ctx,
+      .when = tcp_test_synack_rtt_modes[mode],
+      /* The e2e helpers hand the port to the session layer as is */
+      .lcl_port = params.server_port,
+      .irs = 1 << 20,
+      .c_index = ~0,
+    },
+    .mode = mode,
+  };
+  clib_thread_index_t thread_index;
+  u32 tries;
+  int rv = 0;
+
+  if (!TCP_TEST_I ((tcp_e2e_setup (vm, ctx, &params) == 0), "synack_rtt %s: setup", args.rxt.when))
+    {
+      rv = 1;
+      goto done;
+    }
+  args.rxt.fib_index = ip4_fib_table_get_index_for_sw_if_index (ctx->sw_if_index[1]);
+
+  thread_index = ctx->client_tc->c_thread_index;
+  rv = tcp_e2e_call_on_thread (vm, thread_index, tcp_test_synack_rtt_handshake, &args);
+
+  /* Let the app accept the connection, so teardown resets it */
+  for (tries = 0; args.rxt.c_index != ~0 && accepted_session_index == ~0 && tries < 100; tries++)
+    tcp_e2e_pump (vm, 1e-3);
+  if (args.rxt.c_index != ~0 && accepted_session_index == ~0)
+    {
+      tcp_e2e_call_on_thread (vm, thread_index, tcp_test_syn_rxt_cleanup, &args.rxt);
+      goto done;
+    }
+  if (rv || mode != TCP_TEST_SYNACK_RTT_DUP)
+    goto done;
+
+  /* The app sends and the ack of that data is the first measurement */
+  args.sh = session_make_handle (accepted_session_index, accepted_session_thread);
+  if (!TCP_TEST_I (
+	(tcp_e2e_call_on_thread (vm, thread_index, tcp_test_close_wait_fill, &args.sh) == 0),
+	"synack_rtt %s: app sends", args.rxt.when))
+    {
+      rv = 1;
+      goto done;
+    }
+  for (tries = 0; tries < 10; tries++)
+    tcp_e2e_pump (vm, 1e-3);
+  rv = tcp_e2e_call_on_thread (vm, thread_index, tcp_test_synack_rtt_ack_data, &args);
+
+done:
+  if (!tcp_e2e_teardown (vm, ctx))
+    rv = 1;
+  return rv;
+}
+
+static int
+tcp_test_synack_rtt (vlib_main_t *vm, unformat_input_t *input)
+{
+  tcp_test_synack_rtt_mode_t mode;
+  int rv = 0;
+
+  while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
+    {
+      vlib_cli_output (vm, "parse error: '%U'", format_unformat_error, input);
+      return -1;
+    }
+
+  for (mode = 0; mode < TCP_TEST_SYNACK_RTT_N_MODES; mode++)
+    rv |= tcp_test_synack_rtt_one (vm, mode);
+  return rv;
+}
+
 /*
  * Tampering-based end-to-end cases. Each drives a real connection through the
  * test tampering node and asserts the connection tolerates a specific dropped
@@ -17014,6 +17258,10 @@ tcp_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd_arg)
 	{
 	  res = tcp_test_syn_rxt (vm, input);
 	}
+      else if (unformat (input, "synack-rtt"))
+	{
+	  res = tcp_test_synack_rtt (vm, input);
+	}
       else if (unformat (input, "cubic"))
 	{
 	  res = tcp_test_cubic (vm, input);
@@ -17069,6 +17317,8 @@ tcp_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd_arg)
 	  if ((res = tcp_test_close_wait (vm, input)))
 	    goto done;
 	  if ((res = tcp_test_syn_rxt (vm, input)))
+	    goto done;
+	  if ((res = tcp_test_synack_rtt (vm, input)))
 	    goto done;
 	  if ((res = tcp_test_cubic (vm, input)))
 	    goto done;
