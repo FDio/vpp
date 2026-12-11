@@ -456,6 +456,11 @@ cnat_output_feature_svc_chain (vlib_main_t *vm, cnat_main_t *cm, vlib_buffer_t *
   cnat_timestamp_rewrite_t *rw;
   u32 iph_offset = vnet_buffer (b)->ip.save_rewrite_length;
 
+  /* Locally generated neighbor solicitations can inherit session metadata
+   * from the packet that triggered them. The zero flow ID has no session. */
+  if (PREDICT_FALSE (b->flow_id == 0))
+    return 0;
+
   if (vnet_buffer2 (b)->session.state == CNAT_LOOKUP_IS_OK)
     {
       rw = &ts->cts_rewrites[CNAT_LOCATION_OUTPUT];

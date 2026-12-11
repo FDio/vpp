@@ -26,7 +26,7 @@ from scapy.layers.inet import IP, UDP, TCP, ICMP
 from scapy.layers.inet import IPerror, TCPerror, UDPerror, ICMPerror
 from scapy.layers.inet6 import IPv6, IPerror6, ICMPv6DestUnreach
 from scapy.layers.inet6 import ICMPv6EchoRequest, ICMPv6EchoReply
-from scapy.layers.inet6 import ICMPv6TimeExceeded
+from scapy.layers.inet6 import ICMPv6ND_NS, ICMPv6TimeExceeded
 
 from ipaddress import ip_network
 
@@ -1827,6 +1827,50 @@ class TestCNatDHCP(CnatCommonTestCase):
 
     def test_dhcp_snat_output_drops_unresolved_address_v6(self):
         self._test_dhcp_snat_output_drops_unresolved_address(True)
+
+
+@unittest.skipIf(
+    "cnat" in config.excluded_plugins or "npol" in config.excluded_plugins,
+    "Requires CNAT and NPOL plugins",
+)
+class TestCNatOutput(CnatCommonTestCase):
+    """CNAT output feature"""
+
+    def test_ipv6_neighbor_solicitation_with_egress_deny(self) -> None:
+        """The first IPv6 SNAT flow can solicit a neighbor under egress deny."""
+        self.create_pg_interfaces(range(2))
+        for pg in self.pg_interfaces:
+            pg.admin_up()
+            pg.config_ip6()
+            self.vapi.feature_cnat_enable_disable(
+                sw_if_index=pg.sw_if_index, enable_disable=True
+            )
+
+        self.vapi.cnat_set_snat_addresses(
+            snat_ip6=self.pg0.local_ip6, sw_if_index=INVALID_INDEX
+        )
+        defaults = VppEnum.vl_api_npol_policy_default_t
+        self.vapi.npol_configure_policies(
+            sw_if_index=self.pg1.sw_if_index,
+            policy_default_tx=defaults.NPOL_DEFAULT_DENY,
+            policy_ids=[],
+        )
+
+        packet = (
+            Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+            / IPv6(src=self.pg0.remote_ip6, dst=self.pg1.remote_ip6)
+            / UDP(sport=1234, dport=6661)
+        )
+
+        # The solicitation inherits the new flow's CNAT state but has flow ID 0.
+        (rx,) = self.send_and_expect(self.pg0, packet, self.pg1)
+        self.assertTrue(rx.haslayer(ICMPv6ND_NS))
+        self.assertEqual(rx[ICMPv6ND_NS].tgt, self.pg1.remote_ip6)
+
+        # A fresh data flow must hit the deny policy once the neighbor is known.
+        self.pg1.configure_ipv6_neighbors()
+        packet[UDP].sport += 1
+        self.send_and_assert_no_replies(self.pg0, packet, self.pg1)
 
 
 if __name__ == "__main__":
