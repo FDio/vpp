@@ -900,16 +900,16 @@ class IKEv2SA(object):
         return sa
 
 
-@unittest.skipIf(
-    "ikev2" in config.excluded_plugins or "ipip" in config.excluded_plugins,
-    "Exclude tests requiring IKEv2 plugin and IPIP plugin",
-)
 def is_sa_init_or_misc(p):
     return is_ipv6_misc(p) or (
         ikev2.IKEv2 in p and p[ikev2.IKEv2].exch_type == 34  # IKE_SA_INIT
     )
 
 
+@unittest.skipIf(
+    "ikev2" in config.excluded_plugins or "ipip" in config.excluded_plugins,
+    "Exclude tests requiring IKEv2 plugin and IPIP plugin",
+)
 class IkePeer(VppTestCase):
     """common class for initiator and responder"""
 
