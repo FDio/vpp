@@ -25,6 +25,7 @@ from scapy.packet import Raw
 from scapy.layers.l2 import Ether, ARP, Dot1Q
 from scapy.layers.inet import IP, UDP, TCP
 from scapy.layers.inet6 import IPv6
+from scapy.layers.inet6 import ICMPv6ND_NS
 from scapy.contrib.mpls import MPLS
 from scapy.layers.inet6 import IPv6
 
@@ -2035,6 +2036,43 @@ class ARPTestCase(VppTestCase):
         # processing but it should be small
         #
         self.assertLess(len(rx), 64)
+
+    def test_nd_throttle_per_address(self):
+        """ND throttling of different addresses"""
+
+        #
+        # The throttle drops a solicitation for an address that was just
+        # solicited.  Solicitations for different addresses of a subnet
+        # are not repeats of each other.
+        #
+        route = VppIpRoute(
+            self,
+            "2001:db8:7::",
+            64,
+            [VppRoutePath("::", self.pg1.sw_if_index, proto=DpoProto.DPO_PROTO_IP6)],
+        ).add_vpp_config()
+
+        n_dst = 64
+        pkts = [
+            Ether(dst=self.pg0.local_mac, src=self.pg0.remote_mac)
+            / IPv6(src=self.pg0.remote_ip6, dst="2001:db8:7::%x" % (0x100 + i))
+            / UDP(sport=1234, dport=1234)
+            / Raw()
+            for i in range(n_dst)
+        ]
+        self.pg0.add_stream(pkts)
+        self.pg_enable_capture(self.pg_interfaces)
+        self.pg_start()
+        rx = self.pg1._get_capture()
+        tgts = {ns[ICMPv6ND_NS].tgt for ns in rx if ICMPv6ND_NS in ns}
+
+        #
+        # all the packets arrive within one throttle interval, so a few
+        # addresses can share a throttle bucket, but not most of them
+        #
+        self.assertGreater(len(tgts), n_dst // 2)
+
+        route.remove_vpp_config()
 
     def test_arp_forus(self):
         """ARP for for-us"""
