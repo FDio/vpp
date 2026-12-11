@@ -84,6 +84,24 @@
       "message": "I have to take my +1 back: with the larger header, an assert in vlib_add_trace_inline() rejects trace records that passed before.\n\nsrc/vlib/trace_funcs.h, the trace_enable \u003d\u003d 0 branch:\n\n    ASSERT (vec_len (vnet_trace_placeholder) \u003e\u003d n_data_bytes + sizeof (*h));\n    return vnet_trace_placeholder;\n\nThe function returns the placeholder itself there, and the caller writes n_data_bytes to it, so the \"+ sizeof (*h)\" was never needed. It did no harm with a 16-byte header. Now sizeof (*h) is a cache line, and with the 2049-byte placeholder the limit goes from 2033 bytes to 1985 (1921 with 128-byte cache lines).\n\nA real case: the rx trace of the Armada driver (src/drivers/armada/pp2/rx.c) is sizeof (mvpp2_rx_trace_t) + n * sizeof (mvpp2_rx_buf_hdr_t) \u003d 40 + 24 * n bytes for a frame of n buffers.\nA frame of 82 or 83 buffers gives 2008 or 2032 bytes: fine before this change, an assert failure in a debug build with it.\n\nCould you add this to the change?\n\n-      ASSERT (vec_len (vnet_trace_placeholder) \u003e\u003d n_data_bytes + sizeof (*h));\n+      ASSERT (vec_len (vnet_trace_placeholder) \u003e\u003d n_data_bytes);\n\nWith that the limit is the size of the placeholder, which is what the assert is there to check.",
       "revId": "d183425e247e5a4dfcd582c6be7353bfb53b33b2",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "ab649e96_b092d24f",
+        "filename": "src/vlib/trace.h",
+        "patchSetId": 1
+      },
+      "lineNbr": 28,
+      "author": {
+        "id": 2267
+      },
+      "writtenOn": "2026-12-11T16:09:45Z",
+      "side": 1,
+      "message": "Taking my -1 back: https://gerrit.fd.io/r/c/vpp/+/48975 removed the assert I objected to and\nfixed the placeholder overflow as well, so I abandoned 48914 and 48915. This change still\napplies to current master. The suggestions for the commit message from my first review still stand.",
+      "parentUuid": "8a89c7bd_a4426fe8",
+      "revId": "d183425e247e5a4dfcd582c6be7353bfb53b33b2",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
