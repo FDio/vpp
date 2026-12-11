@@ -7,6 +7,11 @@
 #include <vnet/session/application_interface.h>
 #include <vnet/session/session.h>
 
+VLIB_REGISTER_LOG_CLASS (app_worker_log, static) = {
+  .class_name = "session",
+  .subclass_name = "app-worker",
+};
+
 /**
  * Pool of workers associated to apps
  */
@@ -1103,6 +1108,10 @@ app_worker_set_mq_wrk_congested (app_worker_t *app_wrk,
   ASSERT (thread_index == vlib_get_thread_index ());
   if (!app_wrk->wrk_mq_congested[thread_index])
     {
+      /* The mq's fill level tells a full ring from a busy lock */
+      vlib_log_warn (app_worker_log.class, "app %v wrk %u mq congested on thread %u:%U",
+		     application_get (app_wrk->app_index)->name, app_wrk->wrk_index, thread_index,
+		     format_svm_msg_q, app_wrk->event_queue);
       clib_atomic_fetch_add_relax (&app_wrk->mq_congested, 1);
       app_wrk->wrk_mq_congested[thread_index] = 1;
     }
