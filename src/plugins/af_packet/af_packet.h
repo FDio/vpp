@@ -104,6 +104,9 @@ typedef struct
   u16 num_rx_pkts;
   u8 is_rx_pending;
   u8 is_tx_pending;
+  /* V3: drop the block at next_rx_block once user owned (it holds packets
+   * queued before the last admin down) */
+  u8 drop_next_rx_block;
   vnet_hw_if_rx_mode mode;
 } af_packet_queue_t;
 
@@ -182,5 +185,111 @@ int af_packet_dump_ifs (af_packet_if_detail_t ** out_af_packet_ifs);
 u32 af_packet_get_if_capabilities (u8 *host_if_name);
 
 format_function_t format_af_packet_device_name;
+
+/*
+ * RX ring purge across an admin down/up cycle, see af_packet_purge_rx_rings ()
+ * in device.c. The helpers only touch the queue state and the ring memory, so
+ * the af_packet_unittest plugin can exercise them on a fake ring.
+ */
+
+/* TPACKET_V3: return all user owned blocks of one RX queue to the kernel,
+ * starting at next_rx_block, and keep next_rx_block in sync. If the walk stops
+ * on a kernel owned block that already holds packets, mark it in
+ * drop_next_rx_block. Returns the number of discarded packets. */
+static_always_inline u32
+af_packet_v3_purge_rx_queue (af_packet_queue_t *rxq)
+{
+  u32 block_nr = rxq->rx_req->req3.tp_block_nr;
+  u32 block = rxq->next_rx_block;
+  block_desc_t *bd;
+  u32 n_pkts = 0;
+  u32 i;
+
+  rxq->drop_next_rx_block = 0;
+
+  for (i = 0; i < block_nr; i++)
+    {
+      bd = (block_desc_t *) rxq->rx_ring[block];
+      if (!(__atomic_load_n (&bd->hdr.bh1.block_status, __ATOMIC_ACQUIRE) & TP_STATUS_USER))
+	break;
+
+      /* a partially consumed first block only has num_rx_pkts left */
+      if (i == 0 && rxq->is_rx_pending)
+	n_pkts += rxq->num_rx_pkts;
+      else
+	n_pkts += bd->hdr.bh1.num_pkts;
+
+      __atomic_store_n (&bd->hdr.bh1.block_status, TP_STATUS_KERNEL, __ATOMIC_RELEASE);
+      block = (block + 1) % block_nr;
+    }
+  rxq->next_rx_block = block;
+
+  /* Stopped on a kernel owned block: it is the block the kernel is filling,
+   * and it already holds pre-down packets if num_pkts > 0. Not checked after
+   * a full wrap: the block there was just returned by us and its num_pkts is
+   * stale until the kernel reopens it. */
+  bd = (block_desc_t *) rxq->rx_ring[block];
+  if (i < block_nr && __atomic_load_n (&bd->hdr.bh1.num_pkts, __ATOMIC_ACQUIRE) > 0)
+    rxq->drop_next_rx_block = 1;
+
+  rxq->is_rx_pending = 0;
+  rxq->num_rx_pkts = 0;
+  rxq->rx_frame_offset = 0;
+
+  return n_pkts;
+}
+
+/* TPACKET_V2: frames are handed over one by one, there is no open block.
+ * Return all user owned frames of one RX queue to the kernel, starting at
+ * next_rx_frame, and keep next_rx_frame in sync. Returns the number of
+ * discarded packets. */
+static_always_inline u32
+af_packet_v2_purge_rx_queue (af_packet_queue_t *rxq)
+{
+  u32 frame_size = rxq->rx_req->req.tp_frame_size;
+  u32 frame_nr = rxq->rx_req->req.tp_frame_nr;
+  u8 *ring_start = rxq->rx_ring[0];
+  u32 frame = rxq->next_rx_frame;
+  u32 n_pkts = 0;
+
+  for (u32 i = 0; i < frame_nr; i++)
+    {
+      tpacket2_hdr_t *tph = (tpacket2_hdr_t *) (ring_start + frame * frame_size);
+      if (!(__atomic_load_n (&tph->tp_status, __ATOMIC_ACQUIRE) & TP_STATUS_USER))
+	break;
+
+      n_pkts++;
+      __atomic_store_n (&tph->tp_status, TP_STATUS_KERNEL, __ATOMIC_RELEASE);
+      frame = (frame + 1) % frame_nr;
+    }
+  rxq->next_rx_frame = frame;
+
+  rxq->is_rx_pending = 0;
+  rxq->num_rx_pkts = 0;
+  rxq->rx_frame_offset = 0;
+
+  return n_pkts;
+}
+
+/* TPACKET_V3 input side, called when drop_next_rx_block is set: the block at
+ * next_rx_block holds packets queued before the last admin down. Returns 0 if
+ * it is still kernel owned (nothing to read yet). Otherwise drop it as a whole,
+ * even if fresh packets share it, advance next_rx_block, clear the mark, store
+ * the number of dropped packets in *n_pkts and return 1. */
+static_always_inline int
+af_packet_v3_drop_stale_block (af_packet_queue_t *rxq, u32 *n_pkts)
+{
+  u32 block_nr = rxq->rx_req->req3.tp_block_nr;
+  block_desc_t *bd = (block_desc_t *) rxq->rx_ring[rxq->next_rx_block];
+
+  if (!(__atomic_load_n (&bd->hdr.bh1.block_status, __ATOMIC_ACQUIRE) & TP_STATUS_USER))
+    return 0;
+
+  *n_pkts = bd->hdr.bh1.num_pkts;
+  __atomic_store_n (&bd->hdr.bh1.block_status, TP_STATUS_KERNEL, __ATOMIC_RELEASE);
+  rxq->next_rx_block = (rxq->next_rx_block + 1) % block_nr;
+  rxq->drop_next_rx_block = 0;
+  return 1;
+}
 
 #define MIN(x, y) (((x) < (y)) ? (x) : (y))
