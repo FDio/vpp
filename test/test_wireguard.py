@@ -44,6 +44,7 @@ from vpp_object import VppObject
 from vpp_papi import VppEnum
 from asfframework import tag_run_solo, tag_fixme_vpp_debug
 from framework import VppTestCase
+from virtual_time import VirtualTimeMixin
 from re import compile, search
 import unittest
 
@@ -523,9 +524,10 @@ def filter_out_misc_and_handshake_init(p):
     "wireguard" in config.excluded_plugins, "Exclude Wireguard plugin tests"
 )
 @tag_run_solo
-class TestWg(VppTestCase):
+class TestWg(VirtualTimeMixin, VppTestCase):
     """Wireguard Test Case"""
 
+    virtual_time_step = 0.5
     error_str = compile(r"Error")
 
     wg4_output_node_name = "/err/wg4-output-tun/"
@@ -735,7 +737,8 @@ class TestWg(VppTestCase):
         self.pg_send(self.pg1, [cookie])
 
         # wait for the peer to send a handshake initiation with mac2 set
-        rxs = self.pg1.get_capture(1, timeout=30)
+        self.wait_for_captured_packet(self.pg1, 30)
+        rxs = self.pg1.get_capture(1)
 
         # verify the initiation and its mac2
         peer_1.consume_init(rxs[0], self.pg1, is_ip6=is_ip6, is_mac2=True)
@@ -830,7 +833,7 @@ class TestWg(VppTestCase):
         peer_1.consume_response(rxs[0], is_ip6=is_ip6)
 
         # clear up under load state
-        self.sleep(UNDER_LOAD_INTERVAL)
+        self.pass_time(UNDER_LOAD_INTERVAL)
 
         # remove configs
         peer_1.remove_vpp_config()
@@ -884,7 +887,7 @@ class TestWg(VppTestCase):
 
         # sleep till the next counting interval
         # expect under load state is still active
-        self.sleep(HANDSHAKE_COUNTING_INTERVAL)
+        self.pass_time(HANDSHAKE_COUNTING_INTERVAL)
 
         # prepare and send a handshake initiation with wrong mac2
         # expect a cookie reply
@@ -897,7 +900,7 @@ class TestWg(VppTestCase):
 
         # sleep till the end of being under load
         # expect under load state is over
-        self.sleep(UNDER_LOAD_INTERVAL - HANDSHAKE_COUNTING_INTERVAL)
+        self.pass_time(UNDER_LOAD_INTERVAL - HANDSHAKE_COUNTING_INTERVAL)
 
         # prepare and send a handshake initiation with wrong mac2
         # expect a handshake response
@@ -991,7 +994,7 @@ class TestWg(VppTestCase):
             peer_1.consume_response(rxs[0], is_ip6=is_ip6)
 
         # clear up under load state
-        self.sleep(UNDER_LOAD_INTERVAL)
+        self.pass_time(UNDER_LOAD_INTERVAL)
 
         # remove configs
         peer_1.remove_vpp_config()
@@ -1082,7 +1085,7 @@ class TestWg(VppTestCase):
         peer_2.consume_response(rxs[1])
 
         # clear up under load state
-        self.sleep(UNDER_LOAD_INTERVAL)
+        self.pass_time(UNDER_LOAD_INTERVAL)
 
         # remove configs
         peer_1.remove_vpp_config()
