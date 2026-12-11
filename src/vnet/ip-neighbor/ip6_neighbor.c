@@ -136,7 +136,8 @@ ip6_discover_neighbor_inline (vlib_main_t * vm,
 
       while (n_left_from > 0 && n_left_to_next_drop > 0)
 	{
-	  u32 pi0, adj_index0, sw_if_index0, drop0, r0;
+	  u32 pi0, adj_index0, sw_if_index0, drop0;
+	  u64 r0;
 	  vnet_hw_interface_t *hw_if0;
 	  vlib_buffer_t *p0, *b0;
 	  ip_adjacency_t *adj0;
