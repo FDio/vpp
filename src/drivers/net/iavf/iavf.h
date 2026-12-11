@@ -203,26 +203,17 @@ typedef struct
   iavf_rx_tail_t tails[IAVF_RX_VECTOR_SZ];
 } iavf_rt_data_t;
 
-#define foreach_iavf_tx_node_counter                                                               \
-  _ (SEG_SZ_EXCEEDED, seg_sz_exceeded, ERROR, "segment size exceeded")                             \
-  _ (NO_FREE_SLOTS, no_free_slots, ERROR, "no free tx slots")                                      \
-  _ (GSO_PACKET_DROP, gso_packet_drop, ERROR, "gso packet drop")
+#define foreach_iavf_tx_node_counter(_)                                                            \
+  _ (E, SEG_SZ_EXCEEDED, "segment size exceeded")                                                  \
+  _ (E, NO_FREE_SLOTS, "no free tx slots")                                                         \
+  _ (E, GSO_PACKET_DROP, "gso packet drop")
 
-typedef enum
-{
-#define _(f, n, s, d) IAVF_TX_NODE_CTR_##f,
-  foreach_iavf_tx_node_counter
-#undef _
-} iavf_tx_node_counter_t;
+VLIB_NODE_COUNTERS_DECLARE (iavf_tx_node, IAVF_TX_NODE_CTR, IAVF_TX_NODE_N_CTR,
+			    foreach_iavf_tx_node_counter);
 
-#define foreach_iavf_rx_node_counter                                          \
-  _ (BUFFER_ALLOC, buffer_alloc, ERROR, "buffer alloc error")
+#define foreach_iavf_rx_node_counter(_) _ (E, BUFFER_ALLOC, "buffer alloc error")
 
-typedef enum
-{
-#define _(f, n, s, d) IAVF_RX_NODE_CTR_##f,
-  foreach_iavf_rx_node_counter
-#undef _
-} iavf_rx_node_counter_t;
+VLIB_NODE_COUNTERS_DECLARE (iavf_rx_node, IAVF_RX_NODE_CTR, IAVF_RX_NODE_N_CTR,
+			    foreach_iavf_rx_node_counter);
 
 #endif /* _IIAVF_H_ */

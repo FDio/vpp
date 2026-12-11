@@ -60,12 +60,8 @@ static const virtchnl_version_info_t driver_virtchnl_version = {
   .minor = VIRTCHNL_VERSION_MINOR,
 };
 
-#define _(f, n, s, d)                                                         \
-  { .name = #n, .desc = d, .severity = VL_COUNTER_SEVERITY_##s },
-
-vlib_error_desc_t iavf_rx_node_counters[] = { foreach_iavf_rx_node_counter };
-vlib_error_desc_t iavf_tx_node_counters[] = { foreach_iavf_tx_node_counter };
-#undef _
+VLIB_NODE_COUNTERS (iavf_rx_node, foreach_iavf_rx_node_counter);
+VLIB_NODE_COUNTERS (iavf_tx_node, foreach_iavf_tx_node_counter);
 
 vnet_dev_node_t iavf_rx_node = {
   .error_counters = iavf_rx_node_counters,

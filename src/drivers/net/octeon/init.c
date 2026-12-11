@@ -18,12 +18,8 @@ VLIB_REGISTER_LOG_CLASS (oct_log, static) = {
 
 #define OCT_BATCH_ALLOC_FINI_WAIT_US (100 * 1000)
 
-#define _(f, n, s, d)                                                         \
-  { .name = #n, .desc = d, .severity = VL_COUNTER_SEVERITY_##s },
-
-vlib_error_desc_t oct_rx_node_counters[] = { foreach_oct_rx_node_counter };
-vlib_error_desc_t oct_tx_node_counters[] = { foreach_oct_tx_node_counter };
-#undef _
+VLIB_NODE_COUNTERS (oct_rx_node, foreach_oct_rx_node_counter);
+VLIB_NODE_COUNTERS (oct_tx_node, foreach_oct_tx_node_counter);
 
 vnet_dev_node_t oct_rx_node = {
   .format_trace = format_oct_rx_trace,

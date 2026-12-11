@@ -17,11 +17,8 @@ VLIB_REGISTER_LOG_CLASS (ibv_log, static) = {
   .subclass_name = "init",
 };
 
-#define _(f, n, s, d) { .name = #n, .desc = d, .severity = VL_COUNTER_SEVERITY_##s },
-
-vlib_error_desc_t ibv_rx_node_counters[] = { foreach_ibv_rx_node_counter };
-vlib_error_desc_t ibv_tx_node_counters[] = { foreach_ibv_tx_node_counter };
-#undef _
+VLIB_NODE_COUNTERS (ibv_rx_node, foreach_ibv_rx_node_counter);
+VLIB_NODE_COUNTERS (ibv_tx_node, foreach_ibv_tx_node_counter);
 
 vnet_dev_node_t ibv_rx_node = {
   .error_counters = ibv_rx_node_counters,

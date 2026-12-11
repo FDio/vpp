@@ -22,11 +22,8 @@ VLIB_REGISTER_LOG_CLASS (mlx5_log, static) = {
   .subclass_name = "init",
 };
 
-#define _(f, n, s, d) { .name = #n, .desc = d, .severity = VL_COUNTER_SEVERITY_##s },
-
-vlib_error_desc_t mlx5_rx_node_counters[] = { foreach_mlx5_rx_node_counter };
-vlib_error_desc_t mlx5_tx_node_counters[] = { foreach_mlx5_tx_node_counter };
-#undef _
+VLIB_NODE_COUNTERS (mlx5_rx_node, foreach_mlx5_rx_node_counter);
+VLIB_NODE_COUNTERS (mlx5_tx_node, foreach_mlx5_tx_node_counter);
 
 #define RDMA_MLX5_RXQ_MAX_CHAIN_LOG_SZ 3
 

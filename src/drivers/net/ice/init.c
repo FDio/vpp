@@ -11,21 +11,19 @@ VLIB_REGISTER_LOG_CLASS (ice_log, static) = {
   .subclass_name = "init",
 };
 
-#define _(f, n, s, d) { .name = #n, .desc = (d), .severity = VL_COUNTER_SEVERITY_##s },
-static vlib_error_desc_t ice_rx_counters[] = { foreach_ice_rx_node_counter };
-static vlib_error_desc_t ice_tx_counters[] = { foreach_ice_tx_node_counter };
-#undef _
+VLIB_NODE_COUNTERS (ice_rx_node, foreach_ice_rx_node_counter);
+VLIB_NODE_COUNTERS (ice_tx_node, foreach_ice_tx_node_counter);
 
 vnet_dev_node_t ice_rx_node = {
   .format_trace = format_ice_rx_trace,
-  .error_counters = ice_rx_counters,
-  .n_error_counters = ARRAY_LEN (ice_rx_counters),
+  .error_counters = ice_rx_node_counters,
+  .n_error_counters = ARRAY_LEN (ice_rx_node_counters),
 };
 
 vnet_dev_node_t ice_tx_node = {
   .format_trace = format_ice_tx_trace,
-  .error_counters = ice_tx_counters,
-  .n_error_counters = ARRAY_LEN (ice_tx_counters),
+  .error_counters = ice_tx_node_counters,
+  .n_error_counters = ARRAY_LEN (ice_tx_node_counters),
 };
 
 static const ice_config_t ice_configs[] = {

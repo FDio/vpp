@@ -14,12 +14,8 @@ VLIB_REGISTER_LOG_CLASS (ige_log, static) = {
   .subclass_name = "init",
 };
 
-#define _(f, n, s, d)                                                         \
-  { .name = #n, .desc = d, .severity = VL_COUNTER_SEVERITY_##s },
-
-vlib_error_desc_t ige_rx_node_counters[] = { foreach_ige_rx_node_counter };
-vlib_error_desc_t ige_tx_node_counters[] = { foreach_ige_tx_node_counter };
-#undef _
+VLIB_NODE_COUNTERS (ige_rx_node, foreach_ige_rx_node_counter);
+VLIB_NODE_COUNTERS (ige_tx_node, foreach_ige_tx_node_counter);
 
 vnet_dev_node_t ige_rx_node = {
   .format_trace = format_ige_rx_trace,

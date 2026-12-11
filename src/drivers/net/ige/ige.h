@@ -331,25 +331,16 @@ ige_reg_wr (vnet_dev_t *dev, u32 reg, u32 val)
   vlib_log (VLIB_LOG_LEVEL_ERR, ige_log.class, "%U: " f,                      \
 	    format_vnet_dev_addr, dev, ##__VA_ARGS__)
 
-#define foreach_ige_tx_node_counter                                           \
-  _ (NO_FREE_SLOTS, no_free_slots, ERROR, "no free tx slots")                 \
-  _ (BUFFER_CHAIN_TOO_LONG, buffer_chain_too_long, ERROR,                     \
-     "buffer chain too long")
+#define foreach_ige_tx_node_counter(_)                                                             \
+  _ (E, NO_FREE_SLOTS, "no free tx slots")                                                         \
+  _ (E, BUFFER_CHAIN_TOO_LONG, "buffer chain too long")
 
-#define foreach_ige_rx_node_counter                                                                \
-  _ (BUFFER_ALLOC, buffer_alloc, ERROR, "buffer allocation failed")                                \
-  _ (DESC_ERROR, desc_error, ERROR, "receive descriptor error")
+#define foreach_ige_rx_node_counter(_)                                                             \
+  _ (E, BUFFER_ALLOC, "buffer allocation failed")                                                  \
+  _ (E, DESC_ERROR, "receive descriptor error")
 
-typedef enum
-{
-#define _(f, n, s, d) IGE_RX_NODE_CTR_##f,
-  foreach_ige_rx_node_counter
-#undef _
-} ige_rx_node_counter_t;
+VLIB_NODE_COUNTERS_DECLARE (ige_rx_node, IGE_RX_NODE_CTR, IGE_RX_NODE_N_CTR,
+			    foreach_ige_rx_node_counter);
 
-typedef enum
-{
-#define _(f, n, s, d) IGE_TX_NODE_CTR_##f,
-  foreach_ige_tx_node_counter
-#undef _
-} ige_tx_node_counter_t;
+VLIB_NODE_COUNTERS_DECLARE (ige_tx_node, IGE_TX_NODE_CTR, IGE_TX_NODE_N_CTR,
+			    foreach_ige_tx_node_counter);

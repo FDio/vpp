@@ -1,26 +1,19 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <inline_funcs.h>
 
-#define _(n, s, v, d)                                                                              \
-  {                                                                                                \
-    .name = s,                                                                                     \
-    .desc = d,                                                                                     \
-    .severity = VL_COUNTER_SEVERITY_##v,                                                           \
-  },
-static vlib_error_desc_t vnp_rx_counters[] = { foreach_vnp_rx_node_counter };
-static vlib_error_desc_t vnp_tx_counters[] = { foreach_vnp_tx_node_counter };
-#undef _
+VLIB_NODE_COUNTERS (vnp_rx_node, foreach_vnp_rx_node_counter);
+VLIB_NODE_COUNTERS (vnp_tx_node, foreach_vnp_tx_node_counter);
 
 vnet_dev_node_t vnp_rx_node = {
   .format_trace = format_vnp_rx_trace,
-  .error_counters = vnp_rx_counters,
-  .n_error_counters = ARRAY_LEN (vnp_rx_counters),
+  .error_counters = vnp_rx_node_counters,
+  .n_error_counters = ARRAY_LEN (vnp_rx_node_counters),
 };
 
 vnet_dev_node_t vnp_tx_node = {
   .format_trace = format_vnp_tx_trace,
-  .error_counters = vnp_tx_counters,
-  .n_error_counters = ARRAY_LEN (vnp_tx_counters),
+  .error_counters = vnp_tx_node_counters,
+  .n_error_counters = ARRAY_LEN (vnp_tx_node_counters),
 };
 
 static u8 *

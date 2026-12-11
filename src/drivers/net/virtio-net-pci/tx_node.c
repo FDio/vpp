@@ -584,10 +584,10 @@ VNET_DEV_NODE_FN (vnp_tx_node)
   vnet_dev_tx_queue_unlock_if_needed (txq);
 
   if (PREDICT_FALSE (dc.n_invalid))
-    vlib_error_count (vm, node->node_index, VNP_TX_INVALID, dc.n_invalid);
+    vlib_error_count (vm, node->node_index, VNP_TX_INVALID_PACKET, dc.n_invalid);
 
   if (PREDICT_FALSE (dc.n_full))
-    vlib_error_count (vm, node->node_index, VNP_TX_FULL, dc.n_full);
+    vlib_error_count (vm, node->node_index, VNP_TX_RING_FULL, dc.n_full);
 
   if (drops != dc.drops)
     vlib_buffer_free (vm, drops, dc.drops - drops);

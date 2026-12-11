@@ -287,12 +287,12 @@ typedef struct
   atl_tx_desc_t desc[];
 } atl_tx_trace_t;
 
-#define foreach_atl_tx_node_counter                                                                \
-  _ (NO_FREE_SLOTS, no_free_slots, ERROR, "no free TX slots")                                      \
-  _ (CHAIN_TOO_LONG, chain_too_long, ERROR, "packet dropped: TX chain too long")
-#define foreach_atl_rx_node_counter                                                                \
-  _ (RX_DESC_ERROR_DROP, rx_desc_error_drop, ERROR, "buffers dropped due to mac_err/dma_err")      \
-  _ (BUFFER_ALLOC, buffer_alloc, ERROR, "buffer allocation failed")
+#define foreach_atl_tx_node_counter(_)                                                             \
+  _ (E, NO_FREE_SLOTS, "no free TX slots")                                                         \
+  _ (E, CHAIN_TOO_LONG, "packet dropped: TX chain too long")
+#define foreach_atl_rx_node_counter(_)                                                             \
+  _ (E, RX_DESC_ERROR_DROP, "buffers dropped due to mac_err/dma_err")                              \
+  _ (E, BUFFER_ALLOC, "buffer allocation failed")
 
 typedef enum
 {
@@ -305,19 +305,11 @@ typedef enum
   ATL_FW_LINK_RATE_10G,
 } atl_fw_link_rate_t;
 
-typedef enum
-{
-#define _(f, n, s, d) ATL_RX_NODE_CTR_##f,
-  foreach_atl_rx_node_counter
-#undef _
-} atl_rx_node_counter_t;
+VLIB_NODE_COUNTERS_DECLARE (atl_rx_node, ATL_RX_NODE_CTR, ATL_RX_NODE_N_CTR,
+			    foreach_atl_rx_node_counter);
 
-typedef enum
-{
-#define _(f, n, s, d) ATL_TX_NODE_CTR_##f,
-  foreach_atl_tx_node_counter
-#undef _
-} atl_tx_node_counter_t;
+VLIB_NODE_COUNTERS_DECLARE (atl_tx_node, ATL_TX_NODE_CTR, ATL_TX_NODE_N_CTR,
+			    foreach_atl_tx_node_counter);
 
 vnet_dev_rv_t atl_port_init (vlib_main_t *vm, vnet_dev_port_t *port);
 void atl_port_deinit (vlib_main_t *vm, vnet_dev_port_t *port);

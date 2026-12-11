@@ -205,33 +205,23 @@ vnet_dev_rv_t oct_rxq_get_stats (vlib_main_t *, vnet_dev_port_t *,
 vnet_dev_rv_t oct_txq_get_stats (vlib_main_t *, vnet_dev_port_t *,
 				 vnet_dev_tx_queue_t *);
 
-#define foreach_oct_rx_node_counter                                                                \
-  _ (BUFFER_ALLOC_FAIL, buffer_alloc_fail, ERROR,                                                  \
-     "buffer allocation failed, rx queue not refilled")                                            \
-  _ (CQ_ERROR, cq_error, ERROR, "completion queue error")
+#define foreach_oct_rx_node_counter(_)                                                             \
+  _ (E, BUFFER_ALLOC_FAIL, "buffer allocation failed, rx queue not refilled")                      \
+  _ (E, CQ_ERROR, "completion queue error")
 
-typedef enum
-{
-#define _(f, n, s, d) OCT_RX_NODE_CTR_##f,
-  foreach_oct_rx_node_counter
-#undef _
-} oct_rx_node_counter_t;
+VLIB_NODE_COUNTERS_DECLARE (oct_rx_node, OCT_RX_NODE_CTR, OCT_RX_NODE_N_CTR,
+			    foreach_oct_rx_node_counter);
 
-#define foreach_oct_tx_node_counter                                                                \
-  _ (CHAIN_TOO_LONG, chain_too_long, ERROR, "drop due to buffer chain > 6")                        \
-  _ (NO_FREE_SLOTS, no_free_slots, ERROR, "no free tx slots")                                      \
-  _ (AURA_BATCH_ALLOC_ISSUE_FAIL, aura_batch_alloc_issue_fail, ERROR,                              \
-     "aura batch alloc issue failed")                                                              \
-  _ (AURA_BATCH_ALLOC_NOT_READY, aura_batch_alloc_not_ready, ERROR, "aura batch alloc not ready")  \
-  _ (MTU_EXCEEDED, mtu_exceeded, ERROR, "mtu exceeded")                                            \
-  _ (TM_FLOW_ID_UNMAPPED, tm_flow_id_unmapped, INFO, "tm flow_id valid but unmapped to local queue")
+#define foreach_oct_tx_node_counter(_)                                                             \
+  _ (E, CHAIN_TOO_LONG, "drop due to buffer chain > 6")                                            \
+  _ (E, NO_FREE_SLOTS, "no free tx slots")                                                         \
+  _ (E, AURA_BATCH_ALLOC_ISSUE_FAIL, "aura batch alloc issue failed")                              \
+  _ (E, AURA_BATCH_ALLOC_NOT_READY, "aura batch alloc not ready")                                  \
+  _ (E, MTU_EXCEEDED, "mtu exceeded")                                                              \
+  _ (I, TM_FLOW_ID_UNMAPPED, "tm flow_id valid but unmapped to local queue")
 
-typedef enum
-{
-#define _(f, n, s, d) OCT_TX_NODE_CTR_##f,
-  foreach_oct_tx_node_counter
-#undef _
-} oct_tx_node_counter_t;
+VLIB_NODE_COUNTERS_DECLARE (oct_tx_node, OCT_TX_NODE_CTR, OCT_TX_NODE_N_CTR,
+			    foreach_oct_tx_node_counter);
 
 typedef struct
 {

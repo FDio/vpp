@@ -9,10 +9,8 @@
 #include <atlantic.h>
 #include <vnet/ethernet/ethernet.h>
 
-#define _(f, n, s, d) { .name = #n, .desc = d, .severity = VL_COUNTER_SEVERITY_##s },
-static vlib_error_desc_t atl_rx_node_counters[] = { foreach_atl_rx_node_counter };
-static vlib_error_desc_t atl_tx_node_counters[] = { foreach_atl_tx_node_counter };
-#undef _
+VLIB_NODE_COUNTERS (atl_rx_node, foreach_atl_rx_node_counter);
+VLIB_NODE_COUNTERS (atl_tx_node, foreach_atl_tx_node_counter);
 
 VLIB_REGISTER_LOG_CLASS (atl_log, static) = {
   .class_name = "atlantic",
