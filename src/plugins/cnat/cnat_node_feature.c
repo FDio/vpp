@@ -116,9 +116,8 @@ cnat_input_feature_new_flow_inline (vlib_main_t *vm, vlib_buffer_t *b, ip_addres
   else
     {
       cnat_timestamp_rewrite_t *rrw;
-      /*
-       * Add the reverse flow, located in output
-       */
+      /* Add the reverse output rewrite. Retries in cnat_output_feature_svc_chain
+       * use this bit to recover the translation's return-session policy. */
       rrw = &ts->cts_rewrites[CNAT_IS_RETURN + CNAT_LOCATION_OUTPUT];
       ts->ts_rw_bm |= 1 << (CNAT_IS_RETURN + CNAT_LOCATION_OUTPUT);
 
@@ -165,6 +164,7 @@ cnat_input_feature_svc_chain (vlib_main_t *vm, cnat_main_t *cm, vlib_buffer_t *b
   if (vnet_buffer2 (b)->session.state == CNAT_LOOKUP_IS_NEW)
     {
       rw = &ts->cts_rewrites[CNAT_LOCATION_INPUT];
+      ts->cts_rewrites[CNAT_LOCATION_OUTPUT].cts_flags |= CNAT_TS_RW_FLAG_OUTPUT_PENDING;
       cnat_slow_path_fn_t *f;
       vec_foreach (f, cm->slow_path_input_func)
 	{
@@ -461,12 +461,27 @@ cnat_output_feature_svc_chain (vlib_main_t *vm, cnat_main_t *cm, vlib_buffer_t *
   if (PREDICT_FALSE (b->flow_id == 0))
     return 0;
 
+  rw = &ts->cts_rewrites[CNAT_LOCATION_OUTPUT];
   if (vnet_buffer2 (b)->session.state == CNAT_LOOKUP_IS_OK)
     {
-      rw = &ts->cts_rewrites[CNAT_LOCATION_OUTPUT];
       if (ts->ts_rw_bm & (1 << CNAT_LOCATION_OUTPUT))
-	cnat_translation (b, af, rw, &ts->lifetime, cm->tcp_max_age, iph_offset);
-      return rw;
+	{
+	  cnat_translation (b, af, rw, &ts->lifetime, cm->tcp_max_age, iph_offset);
+	  return rw;
+	}
+
+      if (!(rw->cts_flags & CNAT_TS_RW_FLAG_OUTPUT_PENDING))
+	return rw;
+
+      /* The original packet may have been dropped before this node, for example
+       * while resolving an ARP or ND entry. Finish the session on retransmit. */
+      vnet_buffer2 (b)->session.state = CNAT_LOOKUP_IS_NEW;
+      /* Successful input DNAT installs a reverse output rewrite unless
+       * the translation opts out of creating a return session. */
+      if (ts->ts_trk_index != CNAT_EP_TRK_INVALID_INDEX &&
+	  (ts->ts_rw_bm & (1 << CNAT_LOCATION_INPUT)) &&
+	  !(ts->ts_rw_bm & (1 << (CNAT_IS_RETURN + CNAT_LOCATION_OUTPUT))))
+	vnet_buffer2 (b)->session.flags |= CNAT_BUFFER_SESSION_FLAG_NO_RETURN;
     }
   if (vnet_buffer2 (b)->session.state == CNAT_LOOKUP_IS_RETURN)
     {
@@ -477,7 +492,7 @@ cnat_output_feature_svc_chain (vlib_main_t *vm, cnat_main_t *cm, vlib_buffer_t *
     }
   if (vnet_buffer2 (b)->session.state == CNAT_LOOKUP_IS_NEW)
     {
-      rw = &ts->cts_rewrites[CNAT_LOCATION_OUTPUT];
+      rw->cts_flags &= ~CNAT_TS_RW_FLAG_OUTPUT_PENDING;
       cnat_slow_path_fn_t *f;
       vec_foreach (f, cm->slow_path_output_func)
 	{

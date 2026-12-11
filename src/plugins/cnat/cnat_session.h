@@ -75,6 +75,9 @@ typedef enum cnat_ts_rewrite_flag_t_
    * that needs to be applied for the translation */
   CNAT_TS_RW_FLAG_CACHE_TS_L4 = (1 << 5),
 
+  /* forward session was seen on input and still needs output processing */
+  CNAT_TS_RW_FLAG_OUTPUT_PENDING = (1 << 6),
+
 } cnat_ts_rewrite_flag_t;
 
 typedef enum cnat_session_flag_t_
