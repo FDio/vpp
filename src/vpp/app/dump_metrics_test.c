@@ -56,6 +56,12 @@ test_print_metric_v2_basic (int testId)
   size_t len;
   FILE *mem = open_memstream ((char **) &buf, &len); // capture output
 
+  if (mem == 0)
+    {
+      perror ("open_memstream");
+      exit (1);
+    }
+
   // Example call – adjust args to match your function signature
   free (test->name);
   test->name = strdup (test_data[testId].id);
