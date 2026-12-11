@@ -2397,6 +2397,88 @@ tcp_test_bbr_cleanup (tcp_connection_t *tc)
   tcp_bt_cleanup (tc);
 }
 
+/* Helpers and callbacks off the common path: the max filter when its two best
+ * samples expire, byte conversions that saturate, init over a tracker without
+ * rack, the first rtt arriving on an ack and start events that do not restart
+ * an idle flow. */
+static int
+tcp_test_bbr_edges (clib_thread_index_t thread_index)
+{
+  tcp_connection_t _tc, *tc = &_tc;
+  tcp_ack_ctx_t ac = {};
+  bbr_minmax_t m;
+  u64 rate, expected_rate;
+  u32 cwnd;
+
+  /* Samples 100, 80 and 60 at rounds 0, 3 and 6 in a 10 round window. At
+   * round 14 the two best are too old, so the third is the max */
+  bbr_minmax_reset (&m, 0, 100);
+  bbr_minmax_running_max (&m, 10, 3, 80);
+  bbr_minmax_running_max (&m, 10, 6, 60);
+  TCP_TEST (bbr_minmax_running_max (&m, 10, 14, 50) == 60 && m.s[0].t == 6 && m.s[2].v == 50,
+	    "bbr max filter ages out its two best samples (max %u at %u)", m.s[0].v, m.s[0].t);
+
+  tcp_test_bbr_init (tc, thread_index, 1000, 0.1);
+  TCP_TEST (bbr_u32_bytes (1e12) == BBR_INFLIGHT_INFINITY &&
+	      bbr_packet_aligned (tc, 1e12) == BBR_INFLIGHT_INFINITY &&
+	      bbr_packet_aligned (tc, (f64) (BBR_INFLIGHT_INFINITY - 100)) ==
+		BBR_INFLIGHT_INFINITY &&
+	      bbr_packet_aligned (tc, 1500.0) == 2000,
+	    "bbr byte conversions saturate at infinity and round up to packets");
+  tcp_test_bbr_cleanup (tc);
+
+  /* A connection that samples rates has a tracker without rack. Bbr replaces
+   * it with rack's */
+  clib_memset (tc, 0, sizeof (*tc));
+  tc->c_thread_index = thread_index;
+  tc->snd_mss = 1000;
+  tc->snd_wnd = tc->tx_fifo_size = 1 << 30;
+  tc->mrtt_us = 0.1;
+  tc->srtt = 0.1 / TCP_TICK;
+  tc->rcv_opts.flags |= TCP_OPTS_FLAG_SACK_PERMITTED;
+  tcp_bt_init (tc);
+  TCP_TEST (tc->bt && !tcp_rack_enabled (tc), "rate sampling tracks bytes without rack");
+  tc->cc_algo = tcp_cc_algo_get (TCP_CC_BBR);
+  TCP_TEST (!tc->cc_algo->init (tc) && tc->bt && tcp_rack_enabled (tc),
+	    "bbr replaces a plain byte tracker with rack's");
+  tcp_test_bbr_cleanup (tc);
+
+  /* No handshake rtt. The first ack after it is measured sets the initial
+   * pacing rate, even without a rate sample */
+  clib_memset (tc, 0, sizeof (*tc));
+  tc->c_thread_index = thread_index;
+  tc->snd_mss = 1000;
+  tc->snd_wnd = tc->tx_fifo_size = 1 << 30;
+  tc->mrtt_us = (u32) ~0;
+  tc->srtt = 0.1 / TCP_TICK;
+  tc->rcv_opts.flags |= TCP_OPTS_FLAG_SACK_PERMITTED;
+  tc->cc_algo = tcp_cc_algo_get (TCP_CC_BBR);
+  tc->cc_algo->init (tc);
+  cwnd = tc->cwnd;
+  tc->mrtt_us = 0.1;
+  ac.bytes_acked = ac.acked_and_sacked = 1000;
+  tc->cc_algo->rcv_ack (tc, &ac);
+  expected_rate = (u64) (2.77 * cwnd / 0.1);
+  rate = tc->cc_algo->get_pacing_rate (tc);
+  TCP_TEST (rate == expected_rate, "bbr sets the initial pacing rate on the first rtt (%llu)",
+	    rate);
+
+  /* A start with data in flight, or one that is not app limited, is not an
+   * idle restart and leaves the pacer alone. An idle restart updates it */
+  tc->snd_nxt = tc->snd_una + 1000;
+  tc->cc_algo->event (tc, TCP_CC_EVT_START_TX);
+  tc->snd_nxt = tc->snd_una;
+  tc->app_limited = 0;
+  tc->cc_algo->event (tc, TCP_CC_EVT_START_TX);
+  TCP_TEST (!tc->connection.pacer.bytes_per_sec, "bbr ignores starts that are not idle restarts");
+  tc->app_limited = 1;
+  tc->cc_algo->event (tc, TCP_CC_EVT_START_TX);
+  TCP_TEST (tc->connection.pacer.bytes_per_sec == rate,
+	    "bbr updates the pacer on an idle restart (%llu)", tc->connection.pacer.bytes_per_sec);
+  tcp_test_bbr_cleanup (tc);
+  return 0;
+}
+
 static int
 tcp_test_bbr (vlib_main_t *vm, unformat_input_t *input)
 {
@@ -2422,6 +2504,10 @@ tcp_test_bbr (vlib_main_t *vm, unformat_input_t *input)
       vlib_cli_output (vm, "parse error: '%U'", format_unformat_error, input);
       return -1;
     }
+
+  tcp_test_set_time (thread_index, 1);
+  if (tcp_test_bbr_edges (thread_index))
+    return 1;
 
   /* The model quantum is independent of the transport pacer's burst size. */
   tcp_test_set_time (thread_index, 1);
