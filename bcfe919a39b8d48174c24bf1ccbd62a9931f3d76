@@ -18,6 +18,23 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "ad3a4d2d_d488f6e2",
+        "filename": "src/plugins/cnat/cnat_session.c",
+        "patchSetId": 3
+      },
+      "lineNbr": 435,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:43:26Z",
+      "side": 1,
+      "message": "The scanner runs as a process on the main thread and does not yield until this budget is used up. A large value, for example 0.5s on a multi-million entry table, therefore delays API and CLI handling, other processes, and any barrier sync the main thread needs, for that long on every wakeup. Could the option be capped, or documented as a per-wakeup main-thread stall?",
+      "revId": "bcfe919a39b8d48174c24bf1ccbd62a9931f3d76",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "2fb552fe_1456f55e",
