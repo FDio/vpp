@@ -190,6 +190,7 @@ ospf_router_lsa_build (ospf_area_t *area)
 	ospf_router_lsa_if_links (oif, &body);
     }
 
+  /* coverity[overflow_assign] - the body starts with the fixed part */
   n_links = (vec_len (body) - sizeof (ospf_router_lsa_t)) / sizeof (ospf_router_link_t);
   r = (ospf_router_lsa_t *) body;
   r->flags.b = ospf_instance_get (area->instance_index)->is_abr;
@@ -385,6 +386,7 @@ ospf_lsa_originate_paced (u32 instance_index, u32 area_index, u8 type, ip4_addre
   f64 wait = 0, now = vlib_time_now (vlib_get_main ());
   u32 hlen = sizeof (ospf_lsa_header_t);
 
+  /* coverity[overrun-buffer-arg] - an LSA is never shorter than its header */
   if (db && ospf_lsa_is_maxage (db) == 0 && db->install_time + OSPF_MIN_LS_INTERVAL > now &&
       (vec_len (db->data) != vec_len (data) ||
        memcmp (db->data + hlen, data + hlen, vec_len (data) - hlen)))

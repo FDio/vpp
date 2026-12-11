@@ -363,6 +363,7 @@ ospf_rxmt_add (ospf_nbr_t *nbr, ospf_lsa_t *lsa)
 int
 ospf_rxmt_remove (ospf_nbr_t *nbr, ospf_lsa_t *lsa)
 {
+  /* coverity[overflow_assign] - ~0 means not found */
   u32 pos = vec_search (nbr->rxmt, ospf_lsa_index (lsa));
   if (pos == ~0)
     return 0;
