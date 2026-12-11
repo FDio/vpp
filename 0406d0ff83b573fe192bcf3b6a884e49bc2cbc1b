@@ -1,0 +1,38 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "31dfaa19_5742e1a8",
+        "filename": "src/plugins/cnat/cnat_inline.h",
+        "patchSetId": 1
+      },
+      "lineNbr": 196,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:43:18Z",
+      "side": 1,
+      "message": "This case is never reached. icmp6_type_is_error_message() in cnat_node.h does not list ICMP6_packet_too_big, so cnat_make_buffer_5tuple() leaves iproto at 0 for an ICMPv6 PTB and the iproto !\u003d 0 check above already sends it to err. The same gap means an ICMPv6 PTB for an established, translated flow is never matched or translated, which breaks IPv6 PMTUD through cnat. Should packet-too-big be added to icmp6_type_is_error_message() instead, here or in a follow-up? Separately, the ICMPv4 list here copies icmp_type_is_error_message(). Reusing those helpers would keep the \u0027is an error\u0027 test in one place.",
+      "revId": "0406d0ff83b573fe192bcf3b6a884e49bc2cbc1b",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "03f1d543_50e8cedd",
+        "filename": "test/test_cnat.py",
+        "patchSetId": 1
+      },
+      "lineNbr": 1086,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:43:18Z",
+      "side": 1,
+      "message": "With CNAT_TR_FLAG_NO_CLIENT, no cnat client DPO is installed for the VIP, so this test only covers cnat-lookup on the feature arc. The commit message also names cnat-vip and cnat-snat. Could you add a variant without NO_CLIENT, so the packet goes through the cnat-vip DPO node? An ICMPv6 packet-too-big case would also be useful, since it currently takes a different path (see the comment in cnat_inline.h).",
+      "revId": "0406d0ff83b573fe192bcf3b6a884e49bc2cbc1b",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
