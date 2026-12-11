@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "bd1faaf2_5f12a51a",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 601
+      },
+      "writtenOn": "2026-12-11T15:40:38Z",
+      "side": 1,
+      "message": "I\u0027d reduce the commit description to the title. Rest is basically noise.",
+      "revId": "fa72d5a256171dd2042d04156cdb12bdcc0e3405",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
