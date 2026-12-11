@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "fbe98a16_ae22d072",
+        "filename": "src/plugins/af_packet/device.c",
+        "patchSetId": 1
+      },
+      "lineNbr": 724,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-11T09:32:25Z",
+      "side": 1,
+      "message": "This block can still be kernel-owned and already contain packets queued before the Linux link went down. NETDEV_DOWN stops new RX on the socket. The TPACKET_V3 retirement timer can still publish the partially filled block after this loop exits. The RX node then resumes from the same next_rx_block and can deliver those old packets.\n\nCould you handle this late handoff once the block becomes user-owned? Dropping the whole block is fine if it contains those queued packets, including when fresh packets share that block. Please add a regression test for a block still owned by the kernel during the purge. It should check that the old packets are discarded and that subsequent fresh packets are forwarded.\n\n[Linux block retirement timer](https://github.com/torvalds/linux/blob/v6.12/net/packet/af_packet.c#L736)",
+      "revId": "31232fe16e38a1d7e7dbd4c853ac0ccf18bb2034",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
