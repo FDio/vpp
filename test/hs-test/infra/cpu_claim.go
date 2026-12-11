@@ -10,9 +10,12 @@ import (
 	"github.com/onsi/ginkgo/v2"
 )
 
+// The claims check the Ginkgo processes of one run against each other, so they are kept in the
+// checkout's summary directory, which hs_test.sh empties when a run starts, rather than in LogDir,
+// which every run on the machine shares.
 const (
-	cpuClaimsPath     = LogDir + "cpu-claims"
-	cpuClaimsLockPath = LogDir + "cpu-claims.lock"
+	cpuClaimsPath     = "summary/cpu-claims"
+	cpuClaimsLockPath = "summary/cpu-claims.lock"
 )
 
 type cpuClaim struct {
