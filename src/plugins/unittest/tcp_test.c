@@ -568,6 +568,72 @@ done:
   return rv;
 }
 
+/* The close-wait timer sends the FIN without the data not yet acked. Once that data is given up,
+ * neither the scoreboard nor the byte tracker keeps anything of it. Here a sack and an rto left
+ * sacked and lost bytes. The FIN's ack must find none of them, as only the FIN is in flight */
+static int
+tcp_test_sack_abandon_flight (tcp_test_sack_backend_t backend)
+{
+  const char *name = tcp_test_sack_backend_names[backend];
+  tcp_connection_t _tc, *tc = &_tc;
+  sack_scoreboard_t *sb = &tc->sack_sb;
+  tcp_ack_ctx_t ac = {};
+  sack_block_t block;
+  int rv = 1;
+
+  clib_memset (tc, 0, sizeof (*tc));
+  tc->state = TCP_STATE_CLOSE_WAIT;
+  tc->snd_una = 1000;
+  tc->snd_nxt = 2000;
+  tc->snd_mss = 100;
+  tc->rcv_opts.flags = TCP_OPTS_FLAG_SACK_PERMITTED | TCP_OPTS_FLAG_SACK;
+  tc->cc_algo = tcp_cc_algo_get (TCP_CC_NEWRENO);
+  tc->cc_algo->init (tc);
+  tcp_test_sack_backend_init (tc, backend);
+
+  block = (sack_block_t) { 1400, 1500 };
+  vec_add1 (tc->rcv_opts.sacks, block);
+  tc->rcv_opts.n_sack_blocks = 1;
+  tcp_test_rcv_sacks (tc, tc->snd_una, &ac);
+  tcp_loss_on_rto (tc);
+  tcp_test_track_rxt (tc, 1000, 1100);
+  tc->snd_rxt_bytes += 100;
+  if (!TCP_TEST_I (tcp_in_recovery (tc) && sb->sacked_bytes == 100 && sb->lost_bytes == 900,
+		   "%s: a sack and an rto leave sacked and lost bytes (%u sacked, %u lost)", name,
+		   sb->sacked_bytes, sb->lost_bytes))
+    goto done;
+
+  tcp_loss_abandon_flight (tc);
+  if (!TCP_TEST_I (!tcp_in_cong_recovery (tc) && tc->snd_nxt == tc->snd_una && !sb->sacked_bytes &&
+		     !sb->lost_bytes && sb->head == TCP_INVALID_SACK_HOLE_INDEX &&
+		     sb->high_rxt == tc->snd_una && !tc->snd_rxt_bytes && !tc->rxt_delivered,
+		   "%s: giving up the flight drops its loss state (%u sacked, %u lost, rxt %u)",
+		   name, sb->sacked_bytes, sb->lost_bytes, tc->snd_rxt_bytes))
+    goto done;
+  if (backend == TCP_TEST_SACK_BACKEND_BT &&
+      !TCP_TEST_I (!pool_elts (tc->bt->samples) && tcp_bt_is_sane_post_recovery (tc),
+		   "%s: giving up the flight drops its samples", name))
+    goto done;
+
+  /* Account for the FIN as tcp_send_fin does. Its ack carries no sacks */
+  tc->snd_nxt += 1;
+  tc->flags |= TCP_CONN_FINSNT;
+  vec_reset_length (tc->rcv_opts.sacks);
+  tc->rcv_opts.n_sack_blocks = 0;
+  tc->rcv_opts.flags &= ~TCP_OPTS_FLAG_SACK;
+  tcp_test_rcv_sacks (tc, tc->snd_nxt, &ac);
+  if (!TCP_TEST_I (ac.bytes_acked == 1 && !ac.last_lost && !sb->sacked_bytes && !sb->lost_bytes,
+		   "%s: the FIN's ack finds only the FIN in flight (acked %u, %u lost)", name,
+		   ac.bytes_acked, sb->lost_bytes))
+    goto done;
+
+  rv = 0;
+
+done:
+  tcp_test_sack_backend_cleanup (tc, backend);
+  return rv;
+}
+
 static void
 tcp_test_sack_tail_init (tcp_connection_t *tc, u32 flags)
 {
@@ -988,6 +1054,10 @@ tcp_test_sack_rx (vlib_main_t * vm, unformat_input_t * input)
 
   if (tcp_test_sack_rto_ssthresh (TCP_TEST_SACK_BACKEND_SCOREBOARD) ||
       tcp_test_sack_rto_ssthresh (TCP_TEST_SACK_BACKEND_BT))
+    return 1;
+
+  if (tcp_test_sack_abandon_flight (TCP_TEST_SACK_BACKEND_SCOREBOARD) ||
+      tcp_test_sack_abandon_flight (TCP_TEST_SACK_BACKEND_BT))
     return 1;
 
   clib_memset (tc, 0, sizeof (*tc));
@@ -16310,6 +16380,56 @@ tcp_test_rack_timer_edges (clib_thread_index_t thread_index)
   return 0;
 }
 
+/* The close-wait timer sends the FIN without the data not yet acked. Once that data is given up,
+ * no loss state is left for it. Here an rto marked it all lost, so the FIN's loss timer, which
+ * can pick a probe, otherwise found more bytes lost than in flight */
+static int
+tcp_test_rack_abandon_flight (clib_thread_index_t thread_index)
+{
+  tcp_worker_ctx_t *wrk = tcp_get_worker (thread_index);
+  tcp_connection_t _tc, *tc = &_tc;
+  sack_scoreboard_t *sb = &tc->sack_sb;
+  tcp_rack_state_t *rack;
+
+  tcp_test_rack_init (tc, thread_index);
+  rack = tcp_rack_get_state (tc);
+  rack->rtt = 0.05;
+  tc->state = TCP_STATE_CLOSE_WAIT;
+  tcp_test_set_time (thread_index, 0.1);
+  tcp_bt_track_tx (tc, 300);
+  tc->snd_nxt = 300;
+  tcp_test_set_time (thread_index, 0.5);
+  tcp_loss_on_rto (tc);
+  tcp_test_track_rxt (tc, 0, 100);
+  /* An rtt sample since the last probe, so a probe can be armed */
+  rack->flags |= TCP_RACK_F_TLP_RTT;
+  TCP_TEST (tcp_in_recovery (tc) && sb->lost_bytes == 300 && !sb->sacked_bytes &&
+	      rack->rxt_in_flight == 100,
+	    "rto marks the flight lost and retransmits its head (lost %u, rxt %u)", sb->lost_bytes,
+	    rack->rxt_in_flight);
+
+  tcp_loss_abandon_flight (tc);
+  TCP_TEST (!tcp_in_cong_recovery (tc) && tc->snd_nxt == tc->snd_una && !sb->lost_bytes &&
+	      !sb->sacked_bytes && !tc->snd_rxt_bytes && !tc->rxt_delivered &&
+	      !rack->rxt_in_flight && !pool_elts (tc->bt->samples),
+	    "giving up the flight drops its loss state (lost %u, rxt %u, samples %wu)",
+	    sb->lost_bytes, tc->snd_rxt_bytes, pool_elts (tc->bt->samples));
+  TCP_TEST (tcp_bt_is_sane (tc->bt) && tcp_bt_is_sane_post_recovery (tc) &&
+	      tcp_rack_recovery_account_is_sane (tc),
+	    "tracker and recovery accounting are sane after giving up the flight");
+
+  /* Account for the FIN and arm its loss timer as tcp_send_fin does */
+  tc->snd_nxt += 1;
+  tcp_retransmit_timer_update (&wrk->timer_wheel, tc);
+  TCP_TEST (tcp_flight_size (tc) == 1 && tcp_timer_is_active (tc, TCP_TIMER_RETRANSMIT) &&
+	      rack->timer_type == TCP_RACK_TIMER_PTO,
+	    "only the FIN is in flight and its loss timer is a probe (flight %u, timer %u)",
+	    tcp_flight_size (tc), rack->timer_type);
+
+  tcp_test_rack_cleanup (tc);
+  return 0;
+}
+
 /* A RACK lost range that is not sent, for instance for lack of send space, is
  * selected again from the cached range end. Original data RACK marked lost is
  * outside the transmit order, and a late sack that splits it must not link
@@ -16571,7 +16691,8 @@ tcp_test_rack (vlib_main_t *vm, unformat_input_t *input)
   if (tcp_test_tlp_probe_output (vm, tc, thread_index, 0 /* expect_retransmit */) ||
       tcp_test_tlp_probe_output (vm, tc, thread_index, 1 /* expect_retransmit */))
     return 1;
-  if (tcp_test_rack_rto_edges (thread_index) || tcp_test_rack_timer_edges (thread_index))
+  if (tcp_test_rack_rto_edges (thread_index) || tcp_test_rack_timer_edges (thread_index) ||
+      tcp_test_rack_abandon_flight (thread_index))
     return 1;
   if (tcp_test_bt_rack_lost_ranges (thread_index))
     return 1;

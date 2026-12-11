@@ -271,6 +271,33 @@ tcp_loss_rto_retransmit_failed (tcp_connection_t *tc)
     tcp_sack_init_rxt (tc, tc->snd_una);
 }
 
+void
+tcp_loss_abandon_flight (tcp_connection_t *tc)
+{
+  sack_scoreboard_t *sb = &tc->sack_sb;
+
+  tcp_cong_recovery_off (tc);
+  tc->snd_nxt = tc->snd_una;
+  tc->snd_rxt_bytes = 0;
+  tc->rxt_delivered = 0;
+  tc->dsack_undo.start = tc->dsack_undo.end = 0;
+
+  /* What the scoreboard and the byte tracker know is about data no longer in flight */
+  scoreboard_clear (sb);
+  sb->high_sacked = tc->snd_una;
+  if (tc->cfg_flags & TCP_CFG_F_BYTE_TRACKER)
+    tcp_bt_flush_samples (tc);
+  else
+    tcp_dsack_recovery_clear (tc);
+  tcp_sack_init_rxt (tc, tc->snd_una);
+
+  if (tcp_rack_enabled (tc))
+    {
+      tcp_rack_get_state (tc)->rxt_in_flight = 0;
+      tcp_tlp_recovery_init (tc);
+    }
+}
+
 u32
 tcp_loss_on_rto (tcp_connection_t *tc)
 {

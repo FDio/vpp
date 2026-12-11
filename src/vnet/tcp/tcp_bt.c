@@ -1883,8 +1883,6 @@ tcp_bt_flush_samples (tcp_connection_t * tc)
   tcp_byte_tracker_t *bt = tc->bt;
   tcp_bt_sample_t *bts, *next;
 
-  ASSERT (pool_elts (bt->samples) != 0);
-
   bts = bt_get_sample (bt, bt->head);
   while (bts)
     {
@@ -1892,6 +1890,9 @@ tcp_bt_flush_samples (tcp_connection_t * tc)
       bt_free_sample (bt, bts);
       bts = next;
     }
+  /* Nothing is tracked above snd_una anymore */
+  bt->cur_rxt_end = tc->snd_una;
+  bt->sack_loss_high = tc->snd_una;
   tcp_dsack_recovery_clear (tc);
 }
 
