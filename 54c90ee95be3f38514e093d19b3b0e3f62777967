@@ -36,6 +36,57 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "5b0174d9_622a256c",
+        "filename": "src/plugins/cnat/cnat.rst",
+        "patchSetId": 2
+      },
+      "lineNbr": 96,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:43:04Z",
+      "side": 1,
+      "message": "This overstates the reset. cnat_translation_update() keeps the trackers of unchanged backends, and established flows have a session that pins their rewrite. So on one node, changing the backend set does not move existing connections to untouched backends. Only new flows, or flows without a local session, re-hash. Could the text say that Maglev helps when the session is not present, for example ECMP across several nodes, a restart, or a session that expired?",
+      "revId": "54c90ee95be3f38514e093d19b3b0e3f62777967",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "1546a485_1d4c1d67",
+        "filename": "src/plugins/cnat/cnat.rst",
+        "patchSetId": 2
+      },
+      "lineNbr": 119,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:43:04Z",
+      "side": 1,
+      "message": "This command is not side-effect free. `len %d` is parsed straight into the global cm-\u003emaglev_len, and it is not restored afterwards. The data path then uses ct-\u003elb_maglev[hash % cm-\u003emaglev_len] for existing translations whose table was built with the old length. Running it with a larger len on a live system makes lookups read past the end of lb_maglev. It also writes the random test backends into cnat_ep_trk_pool[0], because ct_active_paths_indexes is zero-filled. Please warn that it is test-only, or better, make the CLI use a local length.",
+      "revId": "54c90ee95be3f38514e093d19b3b0e3f62777967",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "748e6adb_1f99dccb",
+        "filename": "src/plugins/cnat/cnat.rst",
+        "patchSetId": 2
+      },
+      "lineNbr": 151,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:43:04Z",
+      "side": 1,
+      "message": "Now that the session-db options are removed, could the doc list the options that size the session table instead? Those are session-max, session-log2-pool-size and session-max-per-vrf. cnat_session_init() derives the session bihash from the timestamp pool, so these are the only way to size it. Also, startup configs that still set session-db-memory now fail with \u0027unknown input\u0027, which is worth a sentence.",
+      "revId": "54c90ee95be3f38514e093d19b3b0e3f62777967",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "7abf95bd_b2c5bf80",
@@ -67,6 +118,23 @@
       "side": 1,
       "message": "Agreed about the trivial 0/1 checks. Not sure about the composite part. Are you suggesting checking the user input for primality? That might be a bit of an overkill imho. I would be inclined towards documenting it clearly and leaving it at that. Let me know what you think.",
       "parentUuid": "7abf95bd_b2c5bf80",
+      "revId": "54c90ee95be3f38514e093d19b3b0e3f62777967",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "92ac9cc0_ed6ae954",
+        "filename": "src/plugins/cnat/cnat.rst",
+        "patchSetId": 2
+      },
+      "lineNbr": 189,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:43:04Z",
+      "side": 1,
+      "message": "cnat_session_create no longer exists. Sessions are created by cnat_lookup_create_or_return() in cnat_inline.h, called from the cnat-lookup nodes, and the \u0027Session lookup: rv\u0027 item describes the old per-node lookup. Since this change fixes drift, could this list be updated too?",
       "revId": "54c90ee95be3f38514e093d19b3b0e3f62777967",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
