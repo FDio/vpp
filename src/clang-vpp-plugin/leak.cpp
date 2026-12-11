@@ -774,7 +774,7 @@ class Analysis {
       }
     }
 
-    return {M};
+    return {std::move(M)};
   }
 
   States run(const CFGBlock *B, const States &In) {
@@ -831,7 +831,7 @@ class Analysis {
       for (const ParmVarDecl *P : F->parameters())
         S.Held[P] = nullptr;
 
-      In.insert(S);
+      In.insert(std::move(S));
     }
 
     for (const CFGBlock::AdjacentBlock &A : B->preds()) {
@@ -848,7 +848,10 @@ class Analysis {
     if (In.size() > MaxStates)
       Merged.insert(B);
 
-    return Merged.count(B) && !In.empty() ? merge(In) : In;
+    if (Merged.count(B) && !In.empty())
+      return merge(In);
+
+    return In;
   }
 
   static bool differ(const States &A, const States &B) {

@@ -284,10 +284,11 @@ const Signature &Signatures::get(const FunctionDecl *Def) {
     else
       Sig.Delegated = true;
 
-    return Cache[Def] = Sig;
+    return Cache[Def] = std::move(Sig);
   }
 
   BodyWalker W(Ctx, Def->getParamDecl(1), IgnoreFailures);
+  /* coverity[check_return] - the walker never stops the traversal */
   W.TraverseStmt(Def->getBody());
 
   return Cache[Def] = W.Sig;
