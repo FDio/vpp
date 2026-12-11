@@ -446,6 +446,7 @@ ddos_filter_show_interface_command_fn (vlib_main_t *vm, unformat_input_t *input,
       return 0;
     }
 
+  /* coverity[overflow_assign] - the bits are interface indices */
   clib_bitmap_foreach (i, fsm->enabled_interfaces)
     {
       vlib_cli_output (vm, "  %-24U", format_vnet_sw_if_index_name, vnm, i);
