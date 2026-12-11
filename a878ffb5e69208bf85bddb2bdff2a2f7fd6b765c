@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "cdc13f7f_eefbe85d",
+        "filename": "test/test_cnat.py",
+        "patchSetId": 2
+      },
+      "lineNbr": 460,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:21Z",
+      "side": 1,
+      "message": "The msg argument is evaluated before assertEqual runs, so \u0027sh cnat session verbose 2 max 1000\u0027 runs on every call, even when the count matches. With up to 1000 sessions per call in a loop, that adds noticeable time under ASAN. Consider running the CLI only when the count does not match.",
+      "revId": "a878ffb5e69208bf85bddb2bdff2a2f7fd6b765c",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
