@@ -234,6 +234,7 @@ format_isis_lsp (u8 *s, va_list *args)
     switch (t->type)
       {
       case ISIS_TLV_AREA_ADDRS:
+	/* coverity[tainted_data] - the TLV fits in the PDU */
 	for (u32 i = 0; i < t->len && i + 1 + t->value[i] <= t->len; i += 1 + t->value[i])
 	  {
 	    isis_area_addr_t a = { .len = clib_min (t->value[i], ISIS_AREA_ADDR_MAX_LEN) };

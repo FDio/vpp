@@ -189,6 +189,7 @@ isis_iih_send (isis_if_t *iif, u32 li)
 
   isis_iih_pad (iif, &pdu);
   isis_pdu_set_len (pdu);
+  /* coverity[tainted_data] - the PDU is built here */
   isis_auth_sign (&iif->auth, pdu);
   isis_pdu_send (iif, isis_if_dst_mac (iif, li), pdu);
   vec_free (pdu);
