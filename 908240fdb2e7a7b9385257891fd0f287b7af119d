@@ -34,6 +34,24 @@
       "parentUuid": "ae3f79b8_ac98304e",
       "revId": "908240fdb2e7a7b9385257891fd0f287b7af119d",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "01df597b_66ccebfa",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-11T09:42:28Z",
+      "side": 1,
+      "message": "In my opinion doing retries with make test was big mistake. I consider doing retries as bad practice because it just generate technical debt which will get accumulated over the time and do not force maintainers to fix problems.",
+      "parentUuid": "c82a930d_1e2682ab",
+      "revId": "908240fdb2e7a7b9385257891fd0f287b7af119d",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
