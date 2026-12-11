@@ -215,6 +215,8 @@ func (c *Container) Create() error {
 					},
 				},
 				CpusetCpus: cpuSet,
+				// the Makefile passes the parent it gave the Ginkgo container
+				CgroupParent: os.Getenv("HST_CGROUP_PARENT"),
 				Devices: []containerTypes.DeviceMapping{
 					{
 						PathOnHost:        "/dev/net/tun",
