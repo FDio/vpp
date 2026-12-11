@@ -1,0 +1,22 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "2ec52007_966b6c69",
+        "filename": "test/vpp_qemu_utils.py",
+        "patchSetId": 4
+      },
+      "lineNbr": 61,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-11T23:11:32Z",
+      "side": 1,
+      "message": "Done, thanks: the new helper is annotated in PS4.",
+      "parentUuid": "9f378bc8_eaac3159",
+      "revId": "9ee23316dd3f5715fc8c8cbea9fdf9ea8fe8f996",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
