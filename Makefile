@@ -854,6 +854,10 @@ pkg-rpm: dist
 pkg-srpm: dist
 	$(MAKE) -C extras/rpm srpm
 
+.PHONY: reproducibility-reset
+reproducibility-reset:
+	@sudo dpkg -P vpp-ext-deps vpp-opt-deps
+
 .PHONY: install-ext-deps
 install-ext-deps:
 	$(MAKE) CC=$(CC) -C build/external install-$(PKG)
@@ -998,7 +1002,7 @@ docs:
 	@$(MAKE) -C $(WS_ROOT)/docs docs
 
 .PHONY: pkg-verify
-pkg-verify: $(BR)/.deps.ok install-ext-deps
+pkg-verify: $(BR)/.deps.ok reproducibility-reset install-opt-deps install-ext-deps
 	$(call banner,"Building for PLATFORM=vpp")
 	@$(MAKE) CC=$(CC) -C build-root PLATFORM=vpp TAG=vpp wipe-all install-packages
 	$(call banner,"Building sample-plugin")
