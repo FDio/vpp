@@ -326,6 +326,12 @@ with a small share.
 takes the machine and is never trimmed: it will not start while other runs hold
 cores, and other runs will not start while it is going. Run it on its own.
 
+``HST_CGROUP_PARENT=<cgroup>`` puts the Ginkgo container and every test container
+of a run under one parent cgroup, so that limits set on it, on CPUs or memory for
+instance, apply to the whole run. With docker's systemd cgroup driver it names a
+slice, such as ``hst-a.slice``, which systemd creates when it does not exist;
+docker refuses other values when it starts the Ginkgo container.
+
 Two runs from the *same* checkout are not supported: Ginkgo compiles the suite to
 ``hs-test.test`` in the package directory and removes it when the run ends, so the
 runs would delete it under each other.

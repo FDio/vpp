@@ -187,7 +187,10 @@ GO_BUILD_CACHE_VOLUME := hs-test-go-build-cache
 DOCKER_VOLUMES:=-v $(WS_ROOT):$(WS_ROOT) -v /var/run/docker.sock:/var/run/docker.sock -v $(HST_TMP_DIR):$(HST_TMP_DIR) \
 	-v /etc/localtime:/etc/localtime:ro $(CORE_VOLUME) -v $(GO_BUILD_CACHE_VOLUME):/root/.cache/go-build
 DOCKER_PROXY:=-e HTTP_PROXY=$(HTTP_PROXY) -e HTTPS_PROXY=$(HTTPS_PROXY) -e NO_PROXY=$(NO_PROXY)
-DOCKER_COMMON_ARGS:=$(DOCKER_TTY) --rm $(DOCKER_CAPABILITIES) $(DOCKER_DEVICES) $(DOCKER_PROXY) \
+# HST_CGROUP_PARENT puts the Ginkgo container and the test containers it creates under one parent
+# cgroup, so that limits set on it apply to the whole run
+DOCKER_CGROUP_PARENT:=$(if $(HST_CGROUP_PARENT),--cgroup-parent=$(HST_CGROUP_PARENT) -e HST_CGROUP_PARENT=$(HST_CGROUP_PARENT))
+DOCKER_COMMON_ARGS:=$(DOCKER_TTY) --rm $(DOCKER_CAPABILITIES) $(DOCKER_DEVICES) $(DOCKER_CGROUP_PARENT) $(DOCKER_PROXY) \
 		-e GITHUB_REPO_URL=$(GITHUB_REPO_URL) $(DOCKER_VOLUMES) --name $(GINKGO_CONTAINER) \
 		--label io.fd.hs-test.run=$(RUN_ID) hs-test/ginkgo:$(RUN_ID) \
 		.$(HS_ROOT)/hs_test.sh --persist=$(PERSIST) --verbose=$(VERBOSE) \
@@ -227,6 +230,7 @@ help:
 	@echo " DEBUG=[true|false]       - attach VPP to GDB"
 	@echo " DRYRUN=[true|false]      - set up containers but don't run tests"
 	@echo " GINKGO_TIMEOUT=[Ns/m/h]  - Ginkgo timeout override (3h by default)"
+	@echo " HST_CGROUP_PARENT=[cgroup] - parent cgroup of the run's containers, a *.slice with systemd (unset by default)"
 	@echo " HT=[true|false]          - enable or disable hyperthread allocation (false by default)"
 	@echo " LABEL=[suite labels]     - filter by suite labels, case insensitive (https://onsi.github.io/ginkgo/#spec-labels)"
 	@echo " MW_PARALLEL=[true|false] - allow MW suites to run in parallel workers (false by default)"
@@ -304,7 +308,7 @@ test-cov: .deps.ok .build.cov.ok wipe-lcov
 .PHONY: test-leak
 test-leak: FORCE_BUILD=false
 test-leak: .deps.ok .build_debug.ok
-	docker run $(DOCKER_TTY) --rm $(DOCKER_CAPABILITIES) $(DOCKER_DEVICES) $(DOCKER_PROXY)\
+	docker run $(DOCKER_TTY) --rm $(DOCKER_CAPABILITIES) $(DOCKER_DEVICES) $(DOCKER_CGROUP_PARENT) $(DOCKER_PROXY)\
 		-e GITHUB_REPO_URL=$(GITHUB_REPO_URL) $(DOCKER_VOLUMES) --name $(GINKGO_CONTAINER) \
 		--label io.fd.hs-test.run=$(RUN_ID) hs-test/ginkgo:$(RUN_ID) \
 		.$(HS_ROOT)/hs_test.sh --test=$(TEST) --skip=$(SKIP) --debug_build=true --leak_check=true --vppsrc=$(VPPSRC) \

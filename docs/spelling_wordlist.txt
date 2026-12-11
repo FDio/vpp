@@ -150,6 +150,7 @@ Centos
 centric
 cfd
 cfssl
+cgroup
 chachapoly
 checksums
 cheng
