@@ -239,11 +239,6 @@ if [ -n "${GITHUB_REPO_URL}" ]; then
         ginkgo_args="$ginkgo_args --no-color --github-output"
 fi
 
-if [ "$mw_parallel" = "true" ]; then
-    mkdir -p /tmp/hst
-    rm -f /tmp/hst/cpu-claims /tmp/hst/cpu-claims.lock
-fi
-
 mkdir -p summary
 rm -f summary/*
 # shellcheck disable=SC2086

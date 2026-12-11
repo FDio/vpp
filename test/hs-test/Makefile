@@ -175,7 +175,7 @@ LABEL_ARG := $(if $(LABEL),--label="$(LABEL)")
 
 FORCE_BUILD?=true
 
-# where tests leave their logs, core dumps, cpu claims and generated configs.
+# where tests leave their logs, core dumps, cpu reservations and generated configs.
 # must match LogDir in infra/suite_base.go
 HST_TMP_DIR:=/tmp/hst
 
