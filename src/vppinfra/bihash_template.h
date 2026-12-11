@@ -286,8 +286,11 @@ try_again:
 static inline void BV (clib_bihash_unlock_bucket)
   (BVT (clib_bihash_bucket) * b)
 {
-  b->lock = 0;
-  clib_atomic_store_rel_n (&b->as_u64, b->as_u64);
+  BVT (clib_bihash_bucket) tmp_b;
+
+  tmp_b.as_u64 = b->as_u64;
+  tmp_b.lock = 0;
+  clib_atomic_store_rel_n (&b->as_u64, tmp_b.as_u64);
 }
 
 static inline void *BV (clib_bihash_get_value) (BVT (clib_bihash) * h,
