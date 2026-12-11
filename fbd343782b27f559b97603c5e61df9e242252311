@@ -1,0 +1,72 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "dba7f8a8_ca5bf180",
+        "filename": "src/plugins/cnat/cnat_inline.h",
+        "patchSetId": 2
+      },
+      "lineNbr": 192,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:51Z",
+      "side": 1,
+      "message": "Masking with the current cnat_main.metrics_flags makes the freed counters drift. Scenario: 100 sessions are created with metrics on, an operator runs \u0027set cnat metrics off\u0027, the sessions age out, and metrics are turned back on. created minus freed now stays at 100 forever. ts_metrics_counted alone already prevents freed \u003e created, so could this check only ts_metrics_counted?",
+      "revId": "fbd343782b27f559b97603c5e61df9e242252311",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "513c3341_4ff678f1",
+        "filename": "src/plugins/cnat/cnat_node_vip.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 570,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:51Z",
+      "side": 1,
+      "message": "This metrics change also rewrites the return node: new ASSERTs, following cc_parent for the default next node, and an extra cnat_timestamp_update after the lookup already refreshed the session. Can a forward session be matched here? For example, a host behind a cnat-input interface sends to the SNAT address, the input feature allocates a session, and the return DPO then finds it with state IS_OK. That would hit both ASSERTs in a debug image. Could these changes go in their own commit?",
+      "revId": "fbd343782b27f559b97603c5e61df9e242252311",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "1098bf07_1eef4f50",
+        "filename": "src/plugins/cnat/cnat_translation.h",
+        "patchSetId": 2
+      },
+      "lineNbr": 295,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:51Z",
+      "side": 1,
+      "message": "The existing /net/cnat-translation counter is now incremented only from here, so \u0027metrics off\u0027 or \u0027metrics backend\u0027 stops it completely. Before this change it always counted. Its meaning also changes from new-flow packets to all forward packets. That is a compatibility change for existing stats consumers. Could /net/cnat-translation keep counting regardless of metrics_flags, or could the commit message call out the break?",
+      "revId": "fbd343782b27f559b97603c5e61df9e242252311",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "d3590017_10b1f31a",
+        "filename": "src/plugins/cnat/cnat_types.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 371,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:51Z",
+      "side": 1,
+      "message": "Metrics default to all, both here and in the cnat_main initializer. So after upgrading, every deployment pays two combined-counter increments plus two gen-vector loads per packet in each direction, and the \u0027zero cost when disabled\u0027 variant only helps users who opt out. Would you consider defaulting to off, or to the translation counter only, so the per-packet cost is opt-in?",
+      "revId": "fbd343782b27f559b97603c5e61df9e242252311",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
