@@ -290,8 +290,10 @@ tls_notify_app_connected (tls_ctx_t * ctx, session_error_t err)
     }
 
   /* Done with the app's half-open. Tls moved it to this context on tcp connect and dtls uses the
-   * context as half-open */
-  session_half_open_delete_notify (&ctx->connection);
+   * context as half-open. Contexts not opened by an app connect, e.g., ones a plugin builds over an
+   * existing transport session, have none */
+  if (ctx->c_s_index != SESSION_INVALID_INDEX)
+    session_half_open_delete_notify (&ctx->connection);
 
   if (err)
     {
