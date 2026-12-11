@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "6d6d39ea_2ba219d7",
+        "filename": "src/plugins/cnat/cnat_translation.c",
+        "patchSetId": 3
+      },
+      "lineNbr": 500,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:43:23Z",
+      "side": 1,
+      "message": "The if/else body is not indented to VPP style: vlib_cli_output sits at the same level as the \u0027if\u0027, and the braces under \u0027else\u0027 are not indented. checkstyle will likely reject this, which may explain the ps3 Verified-1. Running \u0027make fixstyle\u0027 or clang-format on the file should fix it.",
+      "revId": "6bb93e617e49979b7058d2a10265e6addd1e0eff",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
