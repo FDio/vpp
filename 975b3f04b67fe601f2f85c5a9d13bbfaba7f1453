@@ -35,6 +35,23 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "a8e688bb_81c16fa5",
+        "filename": "src/plugins/npol/npol_api.c",
+        "patchSetId": 1
+      },
+      "lineNbr": 342,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:43:31Z",
+      "side": 1,
+      "message": "No check that num_prednat_policies + num_rx_policies + num_tx_policies \u003c\u003d total_ids. A message with num_prednat_policies\u003d4 and total_ids\u003d2 makes num_profiles wrap to about 4 billion. The vec_resize then tries a huge allocation, and the loops read policy_ids[] past the end of the message. The rx/tx case had the same problem before, but please validate the sum (and watch for overflow) and return an error.",
+      "revId": "975b3f04b67fe601f2f85c5a9d13bbfaba7f1453",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "20169040_9be8d193",
@@ -150,6 +167,40 @@
       "writtenOn": "2026-06-26T16:17:39Z",
       "side": 1,
       "message": "I think we can skip the check `vec_len (npol_interface_configs[in_if].prednat_policies` as it is done later down the line",
+      "revId": "975b3f04b67fe601f2f85c5a9d13bbfaba7f1453",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "f472b4c0_6285016b",
+        "filename": "src/plugins/npol/npol_match.c",
+        "patchSetId": 1
+      },
+      "lineNbr": 825,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:43:31Z",
+      "side": 1,
+      "message": "This works today only because cnat reads the FIB-slot cts_dpoi_next_node only when that slot\u0027s bit is set in ts_rw_bm. Any cnat change that reads or copies that slot unconditionally would treat 0xFFFE as a next index. A dedicated ts flag, or an npol-owned bit, would make the \u0027allowed pre-DNAT\u0027 state explicit and avoid depending on that cnat detail.",
+      "revId": "975b3f04b67fe601f2f85c5a9d13bbfaba7f1453",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "7a7a8b07_fa73f762",
+        "filename": "test/test_npol.py",
+        "patchSetId": 1
+      },
+      "lineNbr": 1288,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:43:31Z",
+      "side": 1,
+      "message": "These tests only call \u0027npol match ... prednat\u0027, so the new cnat hook is not covered. Could you add packet tests with a cnat translation on pg0? One where a pre-DNAT deny on the VIP port drops the flow before DNAT. One where a pre-DNAT allow lets through a flow that a post-DNAT rx policy would deny.",
       "revId": "975b3f04b67fe601f2f85c5a9d13bbfaba7f1453",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
