@@ -88,9 +88,23 @@ func hsiUdpDial(addr string, port uint16) (*net.UDPConn, []byte, error) {
 
 func StartHsiUdpEchoClient(addr string, port uint16, netNs string, pause time.Duration,
 	payloads ...string) <-chan HsiClientResult {
+	return StartHsiUdpEchoClientWithReservedPort(addr, port, netNs, pause, nil, payloads...)
+}
+
+// StartHsiUdpEchoClientWithReservedPort holds the socket after reporting the
+// result until release is closed. With a nil release it closes before reporting.
+func StartHsiUdpEchoClientWithReservedPort(addr string, port uint16, netNs string, pause time.Duration,
+	release <-chan struct{},
+	payloads ...string) <-chan HsiClientResult {
 	finished := make(chan HsiClientResult, 1)
 	go func() {
 		defer GinkgoRecover()
+		var reserved *net.UDPConn
+		defer func() {
+			if reserved != nil {
+				reserved.Close()
+			}
+		}()
 		output, err := runInNetns(netNs, func() (string, error) {
 			if len(payloads) == 0 {
 				return "", fmt.Errorf("missing UDP echo payload")
@@ -100,7 +114,11 @@ func StartHsiUdpEchoClient(addr string, port uint16, netNs string, pause time.Du
 			if err != nil {
 				return "", err
 			}
-			defer conn.Close()
+			if release == nil {
+				defer conn.Close()
+			} else {
+				reserved = conn
+			}
 			if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
 				return "", err
 			}
@@ -136,6 +154,9 @@ func StartHsiUdpEchoClient(addr string, port uint16, netNs string, pause time.Du
 			return output.String(), nil
 		})
 		finished <- HsiClientResult{Output: output, Err: err}
+		if reserved != nil {
+			<-release
+		}
 	}()
 	return finished
 }

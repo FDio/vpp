@@ -560,10 +560,13 @@ func runHsiProxyLiteUdpRepeatedMigrationIdleMWTest(s *HsiSuite, flows int) {
 	Log(vpp.Vppctl("hsi udp idle-timeout 1"))
 	s.StartProxyLiteUdp4("hsi-offload", "fifo-size 4k")
 
+	// Keep each source port in use while HSI can still match its UDP tuple.
+	releaseClients := make(chan struct{})
+	defer close(releaseClients)
 	for i := 0; i < flows; i++ {
 		second := fmt.Sprintf("hsi-udp-mw-idle-second-%d", i)
-		finished := StartHsiUdpEchoClient(s.ServerAddr(), s.Ports.Server, s.NetNamespaces.Client,
-			100*time.Millisecond, fmt.Sprintf("hsi-udp-mw-idle-warm-%d", i),
+		finished := StartHsiUdpEchoClientWithReservedPort(s.ServerAddr(), s.Ports.Server, s.NetNamespaces.Client,
+			100*time.Millisecond, releaseClients, fmt.Sprintf("hsi-udp-mw-idle-warm-%d", i),
 			fmt.Sprintf("hsi-udp-mw-idle-first-%d", i), second)
 		WaitProxyLiteTrackedCount(vpp, i+1, func() {
 			// Client result shows if its datagrams were echoed, i.e., reached vpp
