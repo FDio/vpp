@@ -210,8 +210,12 @@ static u8 *
 format_ospf_network_lsa (u8 *s, va_list *args)
 {
   ospf_network_lsa_t *n = va_arg (*args, ospf_network_lsa_t *);
-  u32 len = va_arg (*args, u32), n_routers = (len - sizeof (*n)) / sizeof (ip4_address_t);
+  u32 len = va_arg (*args, u32), n_routers;
 
+  if (len < sizeof (*n))
+    return format (s, "truncated");
+
+  n_routers = (len - sizeof (*n)) / sizeof (ip4_address_t);
   s = format (s, "mask %U routers", format_ip4_address, &n->mask);
   for (u32 i = 0; i < n_routers; i++)
     s = format (s, " %U", format_ip4_address, &n->routers[i]);
