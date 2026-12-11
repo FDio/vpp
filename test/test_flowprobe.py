@@ -14,6 +14,7 @@ from scapy.contrib.lacp import SlowProtocol, LACP
 
 from config import config
 from framework import VppTestCase
+from virtual_time import VirtualTimeMixin
 from asfframework import (
     tag_fixme_vpp_workers,
     tag_run_solo,
@@ -367,7 +368,7 @@ class MethodHolder(VppTestCase):
         """
         self.logger.info("IPFIX: Waiting for CFLOW packet")
         # self.logger.debug(self.vapi.ppcli("show flow table"))
-        p = collector_intf.wait_for_packet(timeout=timeout)
+        p = self.wait_for_captured_packet(collector_intf, timeout)
         self.assertEqual(p[Set].setID, set_id)
         # self.logger.debug(self.vapi.ppcli("show flow table"))
         self.logger.debug(ppp("IPFIX: Got packet:", p))
@@ -379,8 +380,10 @@ class MethodHolder(VppTestCase):
 @unittest.skipIf(
     "flowprobe" in config.excluded_plugins, "Exclude Flowprobe plugin tests"
 )
-class Flowprobe(MethodHolder):
+class Flowprobe(VirtualTimeMixin, MethodHolder):
     """Template verification, timer tests"""
+
+    virtual_time_step = 0.1
 
     @classmethod
     def setUpClass(cls):
@@ -476,8 +479,10 @@ class Flowprobe(MethodHolder):
             )
         ]
 
-        nowUTC = int(time.time())
-        nowUNIX = nowUTC + 2208988800
+        # the export time follows the VPP clock, the flow timestamps the
+        # wall clock
+        nowUTC = int(self.capture_time())
+        nowUNIX = int(time.time()) + 2208988800
         self.send_packets(src_if=self.pg7, dst_if=self.pg8)
 
         cflow = self.wait_for_cflow_packet(self.collector, templates[0], 10)
