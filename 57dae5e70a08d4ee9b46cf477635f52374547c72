@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "99ee1789_1ec9513c",
+        "filename": "src/plugins/cnat/cnat_session.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 470,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:41Z",
+      "side": 1,
+      "message": "scanner_max_time comes straight from the startup config. start_time is taken before cnat_client_throttle_pool_process runs, so with 0, a negative value, or anything shorter than that call, this check fires before the first bucket. cnat_session_scan then returns the same i on every wakeup, and sessions never expire until the table is full. Could the parser reject values \u003c\u003d 0, and the loop always process at least one bucket per wakeup? Also, the comment above refers to a Gerrit number; stating the reason in words would read better.",
+      "revId": "57dae5e70a08d4ee9b46cf477635f52374547c72",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
