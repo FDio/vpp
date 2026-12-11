@@ -335,6 +335,12 @@ snort_instance_delete (vlib_main_t *vm, snort_instance_index_t instance_index)
 
   vec_foreach_pointer (qp, si->qpairs)
     {
+      /* Packets a client had when it left wait for the dequeue node's cleanup, which may not have
+       * run yet */
+      if (qp->cleanup_needed)
+	for (u32 i = 0; i < (1 << qp->log2_queue_size); i++)
+	  if (qp->entries[i].buffer_index != VLIB_BUFFER_INVALID_INDEX)
+	    vlib_buffer_free_one (vm, qp->entries[i].buffer_index);
       snort_qpair_empty_buf_free_buffers (vm, qp);
       clib_file_del_by_index (&file_main, qp->deq_fd_file_index);
       close (qp->enq_fd);
