@@ -88,6 +88,24 @@
       "parentUuid": "5abaa8a1_cd66f8cb",
       "revId": "908240fdb2e7a7b9385257891fd0f287b7af119d",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "0d2c8098_006ae9a9",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-11T10:10:55Z",
+      "side": 1,
+      "message": "VppConnectProxyHttp3FinDrainTcpMWTest was fixed already by https://gerrit.fd.io/r/c/vpp/+/48850",
+      "parentUuid": "caaef67b_1fbfefe0",
+      "revId": "908240fdb2e7a7b9385257891fd0f287b7af119d",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ],
   "submitRequirementResults": [
