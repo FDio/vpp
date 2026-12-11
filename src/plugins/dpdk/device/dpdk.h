@@ -157,6 +157,20 @@ typedef union
 
 STATIC_ASSERT_SIZEOF (dpdk_port_conf_t, 24);
 
+/*
+ * multiple subinterfaces on the same hardware interface may have the same
+ * link-local IPv6 address and multicast solicited-node MAC address. Keep a
+ * ref counter on a multicast MAC address to make sure that an address isn't
+ * deleted from the multicast MAC filter list until all occurrences are removed.
+ */
+typedef struct
+{
+  struct rte_ether_addr addr;
+  u16 refcnt;
+} dpdk_mc_mac_addr_t;
+
+STATIC_ASSERT_SIZEOF (dpdk_mc_mac_addr_t, 8);
+
 typedef struct
 {
   CLIB_CACHE_LINE_ALIGN_MARK (cacheline0);
@@ -211,6 +225,9 @@ typedef struct
 
   /* mac address */
   u8 *default_mac_address;
+
+  /* multicast mac addresses */
+  dpdk_mc_mac_addr_t *mc_mac_addrs;
 
   /* maximum supported max frame size */
   u32 max_supported_frame_size;

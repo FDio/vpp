@@ -441,6 +441,8 @@ void
 dpdk_device_start (dpdk_device_t * xd)
 {
   int rv;
+  struct rte_ether_addr *mc_ether_addrs = NULL;
+  dpdk_mc_mac_addr_t *mc_mac_addr;
 
   if (xd->flags & DPDK_DEVICE_FLAG_PMD_INIT_FAIL)
     return;
@@ -475,6 +477,17 @@ dpdk_device_start (dpdk_device_t * xd)
     rte_eth_promiscuous_disable (xd->port_id);
 
   rte_eth_allmulticast_enable (xd->port_id);
+
+  pool_foreach (mc_mac_addr, xd->mc_mac_addrs)
+    vec_add1 (mc_ether_addrs, mc_mac_addr->addr);
+
+  if (mc_ether_addrs)
+    {
+      rv = rte_eth_dev_set_mc_addr_list (xd->port_id, mc_ether_addrs, vec_len (mc_ether_addrs));
+      if (rv)
+	dpdk_device_error (xd, "rte_eth_dev_set_mc_addr_list", rv);
+      vec_free (mc_ether_addrs);
+    }
 
   dpdk_log_info ("Interface %U started", format_dpdk_device_name,
 		 xd->device_index);

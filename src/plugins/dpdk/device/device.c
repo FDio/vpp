@@ -20,6 +20,89 @@
 
 VLIB_NODE_COUNTERS_ENUM (DPDK_TX_FUNC_ERROR, dpdk_tx_func_errors);
 
+/*
+ * manage multicast mac address filters separately from unicast RAR slots
+ * in order to avoid consuming available unicast MAC address entries with
+ * solicited-node multicast MAC addresses
+ */
+static int
+dpdk_add_del_mc_mac_address (vnet_hw_interface_t *hi, const u8 *address, u8 is_add)
+{
+  dpdk_main_t *dm = &dpdk_main;
+  dpdk_device_t *xd = vec_elt_at_index (dm->devices, hi->dev_instance);
+  dpdk_mc_mac_addr_t *mc_mac_addr;
+  struct rte_ether_addr *mc_mac_addrs = NULL;
+  bool found = false;
+  int ret = 0;
+
+  /* Build vec containing active multicast MACs while searching pool for addr */
+  u32 entry_index = ~0, entry_refcnt = 0;
+  vec_validate (mc_mac_addrs, pool_elts (xd->mc_mac_addrs));
+  vec_reset_length (mc_mac_addrs);
+  pool_foreach (mc_mac_addr, xd->mc_mac_addrs)
+    {
+      if (!memcmp (mc_mac_addr->addr.addr_bytes, address, sizeof (mc_mac_addr->addr.addr_bytes)))
+	{
+	  found = true;
+	  entry_index = mc_mac_addr - xd->mc_mac_addrs;
+	  entry_refcnt = mc_mac_addr->refcnt;
+	  if (!is_add && mc_mac_addr->refcnt <= 1)
+	    continue;
+	}
+      vec_add1 (mc_mac_addrs, mc_mac_addr->addr);
+    }
+
+  if (!found)
+    {
+      if (is_add)
+	{
+	  /* new address being added */
+	  struct rte_ether_addr *new_addr;
+	  vec_add2 (mc_mac_addrs, new_addr, 1);
+	  clib_memcpy (new_addr->addr_bytes, address, sizeof (new_addr->addr_bytes));
+	}
+      else
+	{
+	  /* address not found while deleting. don't update list, return error */
+	  ret = -ENOENT;
+	  goto done;
+	}
+    }
+  else if (is_add || (entry_refcnt > 1))
+    {
+      /*
+       * We only need to update the ref counter if not adding a new entry or
+       * deleting an existing one.
+       */
+      ASSERT (entry_index != ~0);
+      mc_mac_addr = pool_elt_at_index (xd->mc_mac_addrs, entry_index);
+      mc_mac_addr->refcnt += (is_add != 0) ? 1 : -1;
+      goto done;
+    }
+
+  /*
+   * If adding a new address or deleting an existing one, update mc addr list
+   * and update the cached pool of addrs if successful
+   */
+  ret = rte_eth_dev_set_mc_addr_list (xd->port_id, mc_mac_addrs, vec_len (mc_mac_addrs));
+  if (!ret)
+    {
+      if (is_add)
+	{
+	  pool_get_zero (xd->mc_mac_addrs, mc_mac_addr);
+	  mc_mac_addr->refcnt = 1;
+	  clib_memcpy (mc_mac_addr->addr.addr_bytes, address,
+		       sizeof (mc_mac_addr->addr.addr_bytes));
+	}
+      else
+	pool_put_index (xd->mc_mac_addrs, entry_index);
+    }
+
+done:
+  vec_free (mc_mac_addrs);
+  return ret;
+}
+
 static clib_error_t *
 dpdk_add_del_mac_address (vnet_hw_interface_t * hi,
 			  const u8 * address, u8 is_add)
@@ -27,6 +110,28 @@ dpdk_add_del_mac_address (vnet_hw_interface_t * hi,
   int error;
   dpdk_main_t *dm = &dpdk_main;
   dpdk_device_t *xd = vec_elt_at_index (dm->devices, hi->dev_instance);
+
+  /* handle multicast MAC addresses separately */
+  if (ethernet_mac_address_is_multicast_u64 (ethernet_mac_address_u64 (address)))
+    {
+      error = dpdk_add_del_mc_mac_address (hi, address, is_add);
+      if (!error)
+	return 0;
+
+      /* errors other than -ENOENT or -ENOTSUP should be treated as failure.
+       * -ENOENT means that an address being deleted was not found in the cached
+       *  data. This could mean it was never added or that the driver does not
+       *  support the set_mc_addr_list callback and the address was added like a
+       *  regular unicast MAC address.
+       * -ENOTSUP indicates that the driver does not support maintaining a
+       *  separate multicast MAC filter.
+       * For either of these errors, we should fall through to performing the
+       * add/del as a regular unicast entry.
+       */
+      else if (error != -ENOENT && error != -ENOTSUP)
+	return clib_error_return (0, "multicast mac address add/del failed: %U",
+				  format_dpdk_rte_err, error);
+    }
 
   if (is_add)
     error = rte_eth_dev_mac_addr_add (xd->port_id,
