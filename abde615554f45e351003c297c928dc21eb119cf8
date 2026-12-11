@@ -1,0 +1,38 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "b185f779_9614b30d",
+        "filename": "src/plugins/cnat/cnat_node.h",
+        "patchSetId": 3
+      },
+      "lineNbr": 719,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:43:11Z",
+      "side": 1,
+      "message": "The fold-to-zero case also exists on the IPv6 UDP path, and it matters more there: RFC 8200 makes a zero UDP checksum invalid, so the receiver drops the packet instead of skipping validation. cnat_ip6_translate_l4 uses the same add_even/sub_even arithmetic and can produce 0x0000 from a valid non-zero checksum. This line, and the inner UDP fold in cnat_translation_icmp6_error (line 631), need the same 0 to 0xffff remap.",
+      "revId": "abde615554f45e351003c297c928dc21eb119cf8",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "c60f1f2b_9def9009",
+        "filename": "test/test_cnat.py",
+        "patchSetId": 3
+      },
+      "lineNbr": 987,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:43:11Z",
+      "side": 1,
+      "message": "This test covers the zero-input case only. It would be good to also cover the 0 to 0xffff remap, by choosing a payload so the translated checksum folds to zero, and the inner UDP of an ICMP error with a zero checksum, since both paths are changed.",
+      "revId": "abde615554f45e351003c297c928dc21eb119cf8",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
