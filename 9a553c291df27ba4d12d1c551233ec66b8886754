@@ -1,0 +1,72 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "bf6c6abf_ab91f67b",
+        "filename": "src/plugins/cnat/cnat_node_vip.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 46,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:43:35Z",
+      "side": 1,
+      "message": "Question on completeness for cnat: before the flow hash, this node already reads udp0-\u003edst_port at ip + 1 with no length check, and the input feature node does the same at cnat_node_feature.c:61, as does cnat_make_buffer_5tuple. So a truncated TCP/UDP packet to a VIP still reads past current_length in cnat, even with the new hash check. Is that meant to be a follow-up, or should cnat check the L4 length once before these reads?",
+      "revId": "9a553c291df27ba4d12d1c551233ec66b8886754",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "cf6b895c_f3862fa6",
+        "filename": "src/vnet/ip/ip6_inlines.h",
+        "patchSetId": 2
+      },
+      "lineNbr": 54,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:43:35Z",
+      "side": 1,
+      "message": "The hop-by-hop and fragment headers are read without checking length. A packet with only a 40-byte IPv6 header and next header 0 or 44 reads hbh-\u003eprotocol/length or frag-\u003enext_hdr past the end. With a hop-by-hop header, cur can move up to 2048 bytes forward, and then the fragment header or the TCP/UDP ports at cur are read with no bound at all. That is the case the commit message describes, so it should be covered here too.",
+      "revId": "9a553c291df27ba4d12d1c551233ec66b8886754",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "f136db5f_39822d59",
+        "filename": "src/vnet/ip/ip6_inlines.h",
+        "patchSetId": 2
+      },
+      "lineNbr": 67,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:43:35Z",
+      "side": 1,
+      "message": "A short TCP or UDP packet still gets its ports read here. Take ip-\u003eprotocol \u003d\u003d TCP with length 40 (no L4 bytes): the first check fails, so we enter the else branch, skip the HBH and fragment cases, take this TCP/UDP case and read tcp-\u003esrc/dst at ip + 1, past the end of the buffer. This branch needs the same length check, for example (const u8 *) cur + sizeof (tcp_header_t) \u003c\u003d (const u8 *) ip + length, or only reaching it after an extension header.",
+      "revId": "9a553c291df27ba4d12d1c551233ec66b8886754",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "ba428b37_0c5de310",
+        "filename": "src/vnet/mpls/mpls_lookup.h",
+        "patchSetId": 2
+      },
+      "lineNbr": 100,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:43:35Z",
+      "side": 1,
+      "message": "This seems to subtract the end-of-stack label a second time. After the loop (or the initial subtraction for a single label), length is already the number of bytes after the EOS label, which is where hdr points after hdr++. So the IP payload is under-counted by 4 bytes. Example: one label plus an IPv6 pure ACK (40 + 20 bytes) gives length 56 at the ip6 call, so ports are left out of the hash, while data packets of the same flow include them and may take another ECMP path. Dropping this line and checking length \u003c sizeof (bier_hdr_t) above would fix it.",
+      "revId": "9a553c291df27ba4d12d1c551233ec66b8886754",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
