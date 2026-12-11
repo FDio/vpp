@@ -4,6 +4,7 @@ import unittest
 import socket
 
 from framework import VppTestCase
+from virtual_time import VirtualTimeMixin
 from asfframework import VppTestRunner, tag_run_solo
 from vpp_neighbor import VppNeighbor
 from vpp_ip_route import find_route, VppIpTable
@@ -41,8 +42,10 @@ DHCP6_SERVER_PORT = 546
 
 @tag_run_solo
 @unittest.skipIf("dhcp" in config.excluded_plugins, "Exclude DHCP plugin tests")
-class TestDHCP(VppTestCase):
+class TestDHCP(VirtualTimeMixin, VppTestCase):
     """DHCP Test Case"""
+
+    virtual_time_step = 0.1
 
     @classmethod
     def setUpClass(cls):
@@ -417,7 +420,7 @@ class TestDHCP(VppTestCase):
             if not find_route(self, address, length):
                 return True
             n_tries = n_tries - 1
-            self.sleep(s_time)
+            self.pass_time(s_time)
 
         return False
 
@@ -1388,7 +1391,7 @@ class TestDHCP(VppTestCase):
         # and set the DSCP value
         #
         self.pg3.admin_down()
-        self.sleep(1)
+        self.pass_time(1)
         self.pg3.admin_up()
         Client.set_client(
             self.pg3.sw_if_index,
@@ -1574,7 +1577,8 @@ class TestDHCP(VppTestCase):
         #  responded to VPP's request
         #
         self.logger.info(self.vapi.cli("sh dhcp client intfc pg3 verbose"))
-        rx = self.pg3.get_capture(1, timeout=10)
+        self.wait_for_captured_packet(self.pg3, 10)
+        rx = self.pg3.get_capture(1)
 
         self.assertEqual(rx[0][ARP].pdst, self.pg3.remote_ip4)
 
@@ -1591,7 +1595,8 @@ class TestDHCP(VppTestCase):
         self.pg_start()
 
         # the next packet is the unicasted renewal
-        rx = self.pg3.get_capture(1, timeout=10)
+        self.wait_for_captured_packet(self.pg3, 10)
+        rx = self.pg3.get_capture(1)
         self.verify_orig_dhcp_request(
             rx[0], self.pg3, hostname, self.pg3.local_ip4, l2_bc=False, broadcast=False
         )
@@ -1661,7 +1666,7 @@ class TestDHCP(VppTestCase):
         #
         hostname += "-2"
         self.pg3.admin_down()
-        self.sleep(1)
+        self.pass_time(1)
         self.pg3.admin_up()
         self.pg_enable_capture(self.pg_interfaces)
         Client.set_client(self.pg3.sw_if_index, hostname)
