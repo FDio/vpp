@@ -16,6 +16,24 @@
       "message": "this is worst thing we can do, this will just hide problems. we are monitoring ci and fixing flaky test",
       "revId": "908240fdb2e7a7b9385257891fd0f287b7af119d",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "c82a930d_1e2682ab",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-11T09:10:33Z",
+      "side": 1,
+      "message": "Thanks Matus, I agree flaky tests must stay visible and get fixed; the Masque fix showed how well that works. I don\u0027t think the retry has to hide them, though:\n\n- Today, when an HST test fails on an unrelated change, the author starts the whole verify run again (about 50 minutes), it passes, and nothing points to the failure any more.\n- With this change, a spec that passes only on its second attempt is listed in summary/flaky-summary.log and as a warning on the GitHub run, so every flaky failure is recorded, including the ones nobody would have looked at.\n- It is off by default. We could enable it only in gerrit-verify, and keep periodic-vpp-verify-hst and periodic-vpp-verify-asan-hst without retry, so the jobs you watch keep failing on flaky tests exactly as today.\n\nmake test already retries a failed test class up to three times, so this would also make HST consistent with it. Would that work for you?",
+      "parentUuid": "ae3f79b8_ac98304e",
+      "revId": "908240fdb2e7a7b9385257891fd0f287b7af119d",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
