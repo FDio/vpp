@@ -255,6 +255,9 @@ bbr_inflight_at_loss (const tcp_ack_ctx_t *rs, u32 size)
   u64 inflight_prev, lost_prev;
   f64 loss_budget, lost_prefix;
 
+  /* A sample's tx_in_flight includes its own bytes, and rack counts them lost
+   * before it reports the sample */
+  ASSERT (size <= rs->tx_in_flight && size <= rs->lost);
   if (PREDICT_FALSE (size > rs->tx_in_flight || size > rs->lost))
     return BBR_INFLIGHT_INFINITY;
 
