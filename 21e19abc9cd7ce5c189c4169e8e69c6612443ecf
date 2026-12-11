@@ -1,0 +1,89 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "ffb4d1ce_9dd8df21",
+        "filename": "src/plugins/cnat/cnat_api.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 315,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:38Z",
+      "side": 1,
+      "message": "This changes the semantics of the cnat_session_purge API message: it no longer deletes translations. That matches the commit message, but a control plane that relied on the old behaviour will now keep its translations after the call, and nothing in the message definition signals the change. Could the new behaviour be documented in cnat.api, or noted as a behaviour change?",
+      "revId": "21e19abc9cd7ce5c189c4169e8e69c6612443ecf",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "c744e1f6_c39d2709",
+        "filename": "src/plugins/cnat/cnat_client.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 111,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:38Z",
+      "side": 1,
+      "message": "Zombies are reaped only from the scanner loop and from cnat_session_purge. With \u0027scanner off\u0027, a client whose last reference drops on a worker (for example through cnat_session_free_stale_cb) stays in the FIB and in the client DB until the next purge. Is that intended, or should a reap also be triggered from the main thread when the first zombie is queued, for example with an RPC?",
+      "revId": "21e19abc9cd7ce5c189c4169e8e69c6612443ecf",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "fc8b1da9_21809fd1",
+        "filename": "src/plugins/cnat/cnat_node.h",
+        "patchSetId": 2
+      },
+      "lineNbr": 135,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:38Z",
+      "side": 1,
+      "message": "This change adds no tests, but it changes several behaviours: ICMPv6 Packet Too Big translation, short (8-byte) ICMP quotes, releasing the forward VIP client through ts_fwd_cci, and re-resolving after an interface address delete. A test_cnat.py case that sends an ICMPv6 PTB for an established TCP flow through a VIP, and checks the inner addresses, inner ports and both checksums, would cover the main fix. A check that the VIP client is removed after its sessions expire and its translation is deleted would cover the refcount fix.",
+      "revId": "21e19abc9cd7ce5c189c4169e8e69c6612443ecf",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "ad869ce7_47426417",
+        "filename": "src/plugins/cnat/cnat_node.h",
+        "patchSetId": 2
+      },
+      "lineNbr": 455,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:38Z",
+      "side": 1,
+      "message": "This zero-checksum handling, and the matching hunk in cnat_translation_icmp4_error, overlaps with 48394 (cnat: preserve UDP/IPv4 zero checksum through NAT). 48394 changes the same two blocks, also remaps a computed 0x0000 to 0xffff, and adds a test. The two changes will conflict. It may be simpler to drop these hunks and rebase on 48394, keeping the offload-flag check here if you need it.",
+      "revId": "21e19abc9cd7ce5c189c4169e8e69c6612443ecf",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "34622b5d_ed164d22",
+        "filename": "src/plugins/cnat/cnat_session.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 295,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:38Z",
+      "side": 1,
+      "message": "cnat_timestamp_alloc now grows sessions_per_vrf_ip4/ip6 with vec_validate on the worker that creates the session. Here the vector pointer is loaded before ts_lock is taken. If a worker reallocates the vector for a new fib_index between this load and the increment, the scanner writes into the freed vector and the credit is lost. 48354 moves the load under the lock; could that fix be part of this change so it is safe on its own?",
+      "revId": "21e19abc9cd7ce5c189c4169e8e69c6612443ecf",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
