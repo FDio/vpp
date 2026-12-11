@@ -90,6 +90,7 @@ ospf_router_links (ospf_lsa_t *lsa, ospf_router_link_t **links)
 static u32
 ospf_network_lsa_n_routers (ospf_lsa_t *lsa)
 {
+  /* coverity[overflow_sink] - ospf_spf_network_lsa skips shorter LSAs */
   return (vec_len (lsa->data) - sizeof (ospf_network_lsa_t)) / sizeof (ip4_address_t);
 }
 
@@ -117,7 +118,8 @@ ospf_spf_network_lsa (ospf_spf_t *spf, u32 ls_id)
       ospf_lsa_t *lsa = ospf_lsa_get (*li);
       ospf_lsa_header_t *h = ospf_lsa_hdr (lsa);
 
-      if (h->type == OSPF_LSA_NETWORK && h->ls_id.as_u32 == ls_id && ospf_lsa_is_maxage (lsa) == 0)
+      if (h->type == OSPF_LSA_NETWORK && h->ls_id.as_u32 == ls_id &&
+	  ospf_lsa_is_maxage (lsa) == 0 && vec_len (lsa->data) >= sizeof (ospf_network_lsa_t))
 	return lsa;
     }
 
