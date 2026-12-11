@@ -453,6 +453,17 @@ lb_node_process_packet (vlib_main_t *vm, vlib_node_runtime_t *node, lb_main_t *l
 	      csum = ip_csum_update (csum, old_port, uh->dst_port, udp_header_t, dst_port);
 	      uh->checksum = ip_csum_fold (csum);
 	    }
+	  else if (ip40->protocol == IP_PROTOCOL_TCP)
+	    {
+	      tcp_header_t *th = (tcp_header_t *) (ip40 + 1);
+	      u16 old_port = th->dst_port;
+	      th->dst_port = vip0->encap_args.target_port;
+	      csum = th->checksum;
+	      csum = ip_csum_sub_even (csum, old_dst);
+	      csum = ip_csum_add_even (csum, lbm->ass[asindex0].address.ip4.as_u32);
+	      csum = ip_csum_update (csum, old_port, th->dst_port, tcp_header_t, dst_port);
+	      th->checksum = ip_csum_fold (csum);
+	    }
 	  else
 	    asindex0 = 0;
 	}

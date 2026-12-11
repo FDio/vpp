@@ -310,45 +310,45 @@ static void lb_vip_garbage_collection(lb_vip_t *vip)
           if (lb_vip_is_nat4_port(vip)) {
               m_key4.addr = as->address.ip4;
               m_key4.port = vip->encap_args.target_port;
-              m_key4.protocol = 0;
-              m_key4.fib_index = 0;
+	      m_key4.protocol = lb_ip_proto_to_nat_proto (vip->protocol);
+	      m_key4.fib_index = 0;
 
-              kv4.key = m_key4.as_u64;
-              if(!clib_bihash_search_8_8(&lbm->mapping_by_as4, &kv4, &value4))
-                m = pool_elt_at_index (lbm->snat_mappings, value4.value);
-              ASSERT (m);
+	      kv4.key = m_key4.as_u64;
+	      if (!clib_bihash_search_8_8 (&lbm->mapping_by_as4, &kv4, &value4))
+		m = pool_elt_at_index (lbm->snat_mappings, value4.value);
+	      ASSERT (m);
 
-              kv4.value = m - lbm->snat_mappings;
-              clib_bihash_add_del_8_8(&lbm->mapping_by_as4, &kv4, 0);
-              pool_put (lbm->snat_mappings, m);
-          } else if (lb_vip_is_nat6_port(vip)) {
-              m_key6.addr.as_u64[0] = as->address.ip6.as_u64[0];
-              m_key6.addr.as_u64[1] = as->address.ip6.as_u64[1];
-              m_key6.port = vip->encap_args.target_port;
-              m_key6.protocol = 0;
-              m_key6.fib_index = 0;
+	      kv4.value = m - lbm->snat_mappings;
+	      clib_bihash_add_del_8_8 (&lbm->mapping_by_as4, &kv4, 0);
+	      pool_put (lbm->snat_mappings, m);
+	    }
+	  else if (lb_vip_is_nat6_port (vip))
+	    {
+	      m_key6.addr.as_u64[0] = as->address.ip6.as_u64[0];
+	      m_key6.addr.as_u64[1] = as->address.ip6.as_u64[1];
+	      m_key6.port = vip->encap_args.target_port;
+	      m_key6.protocol = lb_ip_proto_to_nat_proto (vip->protocol);
+	      m_key6.fib_index = 0;
 
-              kv6.key[0] = m_key6.as_u64[0];
-              kv6.key[1] = m_key6.as_u64[1];
-              kv6.key[2] = m_key6.as_u64[2];
+	      kv6.key[0] = m_key6.as_u64[0];
+	      kv6.key[1] = m_key6.as_u64[1];
+	      kv6.key[2] = m_key6.as_u64[2];
 
-              if (!clib_bihash_search_24_8 (&lbm->mapping_by_as6, &kv6, &value6))
-                m = pool_elt_at_index (lbm->snat_mappings, value6.value);
-              ASSERT (m);
+	      if (!clib_bihash_search_24_8 (&lbm->mapping_by_as6, &kv6, &value6))
+		m = pool_elt_at_index (lbm->snat_mappings, value6.value);
+	      ASSERT (m);
 
-              kv6.value = m - lbm->snat_mappings;
-              clib_bihash_add_del_24_8(&lbm->mapping_by_as6, &kv6, 0);
-              pool_put (lbm->snat_mappings, m);
-          }
-          fib_entry_child_remove(as->next_hop_fib_entry_index,
-                                as->next_hop_child_index);
-          fib_table_entry_delete_index(as->next_hop_fib_entry_index,
-                                       FIB_SOURCE_RR);
-          as->next_hop_fib_entry_index = FIB_NODE_INDEX_INVALID;
+	      kv6.value = m - lbm->snat_mappings;
+	      clib_bihash_add_del_24_8 (&lbm->mapping_by_as6, &kv6, 0);
+	      pool_put (lbm->snat_mappings, m);
+	    }
+	  fib_entry_child_remove (as->next_hop_fib_entry_index, as->next_hop_child_index);
+	  fib_table_entry_delete_index (as->next_hop_fib_entry_index, FIB_SOURCE_RR);
+	  as->next_hop_fib_entry_index = FIB_NODE_INDEX_INVALID;
 
-          pool_put(vip->as_indexes, as_index);
-          pool_put(lbm->ass, as);
-        }
+	  pool_put (vip->as_indexes, as_index);
+	  pool_put (lbm->ass, as);
+	}
   }
 }
 
@@ -694,20 +694,20 @@ next:
             clib_bihash_kv_8_8_t kv4;
             m_key4.addr = as->address.ip4;
             m_key4.port = vip->encap_args.target_port;
-            m_key4.protocol = 0;
-            m_key4.fib_index = 0;
+	    m_key4.protocol = lb_ip_proto_to_nat_proto (vip->protocol);
+	    m_key4.fib_index = 0;
 
-            if (vip->encap_args.srv_type == LB_SRV_TYPE_CLUSTERIP)
-              {
-                m->src_ip.ip4 = vip->prefix.ip4;
-              }
-            else if (vip->encap_args.srv_type == LB_SRV_TYPE_NODEPORT)
-              {
-                m->src_ip.ip4 = lbm->ip4_src_address;
-              }
-            m->src_ip_is_ipv6 = 0;
-            m->as_ip.ip4 = as->address.ip4;
-            m->as_ip_is_ipv6 = 0;
+	    if (vip->encap_args.srv_type == LB_SRV_TYPE_CLUSTERIP)
+	      {
+		m->src_ip.ip4 = vip->prefix.ip4;
+	      }
+	    else if (vip->encap_args.srv_type == LB_SRV_TYPE_NODEPORT)
+	      {
+		m->src_ip.ip4 = lbm->ip4_src_address;
+	      }
+	    m->src_ip_is_ipv6 = 0;
+	    m->as_ip.ip4 = as->address.ip4;
+	    m->as_ip_is_ipv6 = 0;
 	    m->src_port = clib_host_to_net_u16 (vip->port);
 	    m->target_port = vip->encap_args.target_port;
 	    m->vrf_id = 0;
@@ -724,7 +724,7 @@ next:
 	    m_key6.addr.as_u64[0] = as->address.ip6.as_u64[0];
 	    m_key6.addr.as_u64[1] = as->address.ip6.as_u64[1];
 	    m_key6.port = vip->encap_args.target_port;
-	    m_key6.protocol = 0;
+	    m_key6.protocol = lb_ip_proto_to_nat_proto (vip->protocol);
 	    m_key6.fib_index = 0;
 
 	    if (vip->encap_args.srv_type == LB_SRV_TYPE_CLUSTERIP)
