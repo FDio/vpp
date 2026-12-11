@@ -77,28 +77,18 @@ STATIC_ASSERT (sizeof (struct mlx5_wqe_data_seg) == 1 << RDMA_MLX5_LOG2_DS_SZ, "
 #define RDMA_RXQ_MAX_CHAIN_SZ		  (1U << RDMA_RXQ_MAX_CHAIN_LOG_SZ)
 #define RDMA_RXQ_LEGACY_MODE_MAX_CHAIN_SZ 5
 
-#define foreach_mlx5_rx_node_counter                                                               \
-  _ (BUFFER_ALLOC, buffer_alloc, ERROR, "buffer allocation failed")                                \
-  _ (DESC_ERROR, desc_error, ERROR, "receive completion error, queue reset")
+#define foreach_mlx5_rx_node_counter(_)                                                            \
+  _ (E, BUFFER_ALLOC, "buffer allocation failed")                                                  \
+  _ (E, DESC_ERROR, "receive completion error, queue reset")
 
-typedef enum
-{
-#define _(f, n, s, d) RDMA_MLX5_RX_NODE_CTR_##f,
-  foreach_mlx5_rx_node_counter
-#undef _
-} mlx5_rx_node_counter_t;
+VLIB_NODE_COUNTERS_DECLARE (mlx5_rx_node, RDMA_MLX5_RX_NODE_CTR, foreach_mlx5_rx_node_counter);
 
-#define foreach_mlx5_tx_node_counter                                                               \
-  _ (NO_FREE_SLOTS, no_free_slots, ERROR, "no free tx slots")                                      \
-  _ (CHAIN_TOO_LONG, chain_too_long, ERROR, "buffer chain too long")                               \
-  _ (CQE_ERROR, cqe_error, ERROR, "tx completion error, queue reset")
+#define foreach_mlx5_tx_node_counter(_)                                                            \
+  _ (E, NO_FREE_SLOTS, "no free tx slots")                                                         \
+  _ (E, CHAIN_TOO_LONG, "buffer chain too long")                                                   \
+  _ (E, CQE_ERROR, "tx completion error, queue reset")
 
-typedef enum
-{
-#define _(f, n, s, d) RDMA_MLX5_TX_NODE_CTR_##f,
-  foreach_mlx5_tx_node_counter
-#undef _
-} mlx5_tx_node_counter_t;
+VLIB_NODE_COUNTERS_DECLARE (mlx5_tx_node, RDMA_MLX5_TX_NODE_CTR, foreach_mlx5_tx_node_counter);
 
 typedef enum
 {

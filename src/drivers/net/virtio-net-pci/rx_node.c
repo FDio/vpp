@@ -367,7 +367,7 @@ vnp_rx_node_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_rx_queu
 done:
   missing = vnp_rxq_refill (vm, rxq);
   if (PREDICT_FALSE (missing))
-    vlib_error_count (vm, node->node_index, VNP_RX_ALLOC, missing);
+    vlib_error_count (vm, node->node_index, VNP_RX_ALLOC_FAILED, missing);
 
   if (rxq->interrupt_mode)
     vnp_rxq_irq (vm, rxq, 1);
@@ -376,7 +376,7 @@ done:
     vlib_set_trace_count (vm, node, n_trace);
 
   if (PREDICT_FALSE (n_invalid))
-    vlib_error_count (vm, node->node_index, VNP_RX_INVALID, n_invalid);
+    vlib_error_count (vm, node->node_index, VNP_RX_INVALID_PACKET, n_invalid);
 
   return n_rx;
 }

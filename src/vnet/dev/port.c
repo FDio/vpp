@@ -800,8 +800,7 @@ vnet_dev_port_if_create (vlib_main_t *vm, vnet_dev_port_t *port, void *ptr)
       dev_class = vnet_get_device_class (vnm, driver->dev_class_index);
       dev_class->tx_fn_registrations = port->tx_node.registrations;
       dev_class->format_tx_trace = port->tx_node.format_trace;
-      dev_class->tx_function_error_counters = port->tx_node.error_counters;
-      dev_class->tx_function_n_errors = port->tx_node.n_error_counters;
+      dev_class->tx_function_error_counters = port->tx_node.counters;
 
       /* Interface and node creation updates graph data shared with workers. */
       vlib_worker_thread_barrier_sync (vm);
@@ -859,15 +858,12 @@ vnet_dev_port_if_create (vlib_main_t *vm, vnet_dev_port_t *port, void *ptr)
 	  n->function = vlib_node_get_preferred_node_fn_variant (
 	    vm, port->rx_node.registrations);
 	  n->format_trace = port->rx_node.format_trace;
-	  vlib_register_errors (vm, rx_node_index,
-				port->rx_node.n_error_counters, 0,
-				port->rx_node.error_counters);
+	  vlib_register_errors (vm, rx_node_index, 0, 0, port->rx_node.counters);
 	}
       else
 	{
 	  dev_class->format_tx_trace = port->tx_node.format_trace;
-	  dev_class->tx_function_error_counters = port->tx_node.error_counters;
-	  dev_class->tx_function_n_errors = port->tx_node.n_error_counters;
+	  dev_class->tx_function_error_counters = port->tx_node.counters;
 	  vlib_node_registration_t rx_node_reg = {
 	    .sibling_of = "port-rx-eth",
 	    .type = VLIB_NODE_TYPE_INPUT,
@@ -875,8 +871,7 @@ vnet_dev_port_if_create (vlib_main_t *vm, vnet_dev_port_t *port, void *ptr)
 	    .flags = VLIB_NODE_FLAG_TRACE_SUPPORTED,
 	    .node_fn_registrations = port->rx_node.registrations,
 	    .format_trace = port->rx_node.format_trace,
-	    .error_counters = port->rx_node.error_counters,
-	    .n_errors = port->rx_node.n_error_counters,
+	    .error_counters = port->rx_node.counters,
 	  };
 	  rx_node_index = vlib_register_node (vm, &rx_node_reg, "%s-rx",
 					      ifs->primary_interface.name);
@@ -1055,8 +1050,7 @@ vnet_dev_port_add_sec_if (vlib_main_t *vm, vnet_dev_port_t *port, void *ptr)
       dev_class = vnet_get_device_class (vnm, driver->dev_class_index);
       dev_class->tx_fn_registrations = port->tx_node.registrations;
       dev_class->format_tx_trace = port->tx_node.format_trace;
-      dev_class->tx_function_error_counters = port->tx_node.error_counters;
-      dev_class->tx_function_n_errors = port->tx_node.n_error_counters;
+      dev_class->tx_function_error_counters = port->tx_node.counters;
 
       /* create new interface including tx and output nodes */
       sif->hw_if_index = vnet_eth_register_interface (

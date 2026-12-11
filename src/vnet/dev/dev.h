@@ -294,8 +294,7 @@ typedef struct
   char *name; /* crypto enqueue nodes, appended to the engine name */
   struct _vlib_node_fn_registration *registrations;
   format_function_t *format_trace;
-  vlib_error_desc_t *error_counters;
-  u16 n_error_counters;
+  vlib_error_desc_t *counters;
 } vnet_dev_node_t;
 
 typedef struct

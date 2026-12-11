@@ -22,11 +22,7 @@ VLIB_REGISTER_LOG_CLASS (mlx5_log, static) = {
   .subclass_name = "init",
 };
 
-#define _(f, n, s, d) { .name = #n, .desc = d, .severity = VL_COUNTER_SEVERITY_##s },
-
-vlib_error_desc_t mlx5_rx_node_counters[] = { foreach_mlx5_rx_node_counter };
-vlib_error_desc_t mlx5_tx_node_counters[] = { foreach_mlx5_tx_node_counter };
-#undef _
+VLIB_NODE_COUNTERS_DEFINE (mlx5_rx_node, foreach_mlx5_rx_node_counter);
 
 #define RDMA_MLX5_RXQ_MAX_CHAIN_LOG_SZ 3
 
@@ -55,18 +51,15 @@ static clib_arg_t mlx5_port_args[] = {
 };
 
 vnet_dev_node_t mlx5_rx_node_legacy = {
-  .error_counters = mlx5_rx_node_counters,
-  .n_error_counters = ARRAY_LEN (mlx5_rx_node_counters),
+  .counters = mlx5_rx_node_counters,
   .format_trace = format_mlx5_rx_legacy_trace,
 };
 vnet_dev_node_t mlx5_rx_node_striding = {
-  .error_counters = mlx5_rx_node_counters,
-  .n_error_counters = ARRAY_LEN (mlx5_rx_node_counters),
+  .counters = mlx5_rx_node_counters,
   .format_trace = format_mlx5_rx_striding_trace,
 };
 vnet_dev_node_t mlx5_tx_node = {
-  .error_counters = mlx5_tx_node_counters,
-  .n_error_counters = ARRAY_LEN (mlx5_tx_node_counters),
+  .counters = VLIB_NODE_COUNTERS (foreach_mlx5_tx_node_counter),
   .format_trace = format_mlx5_tx_trace,
 };
 

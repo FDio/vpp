@@ -101,22 +101,13 @@ static clib_arg_t mvpp2_dev_args[] = {
   },
 };
 
-#define _(f, n, s, d)                                                         \
-  { .name = #n, .desc = (d), .severity = VL_COUNTER_SEVERITY_##s },
-
-vlib_error_desc_t mvpp2_rx_node_counters[] = { foreach_mvpp2_rx_node_counter };
-vlib_error_desc_t mvpp2_tx_node_counters[] = { foreach_mvpp2_tx_node_counter };
-#undef _
-
 vnet_dev_node_t mvpp2_rx_node = {
-  .error_counters = mvpp2_rx_node_counters,
-  .n_error_counters = ARRAY_LEN (mvpp2_rx_node_counters),
+  .counters = VLIB_NODE_COUNTERS (foreach_mvpp2_rx_node_counter),
   .format_trace = format_mvpp2_rx_trace,
 };
 
 vnet_dev_node_t mvpp2_tx_node = {
-  .error_counters = mvpp2_tx_node_counters,
-  .n_error_counters = ARRAY_LEN (mvpp2_tx_node_counters),
+  .counters = VLIB_NODE_COUNTERS (foreach_mvpp2_tx_node_counter),
   .format_trace = format_mvpp2_tx_trace,
 };
 

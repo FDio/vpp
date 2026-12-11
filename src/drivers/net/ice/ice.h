@@ -334,24 +334,14 @@ ice_reg_flush (vnet_dev_t *dev)
 #define log_debug_noisy(dev, f, ...)
 #endif
 
-#define foreach_ice_tx_node_counter                                                                \
-  _ (NO_FREE_SLOTS, no_free_slots, ERROR, "no free tx slots")                                      \
-  _ (CHAIN_TOO_LONG, chain_too_long, ERROR, "buffer chain too long")
+#define foreach_ice_tx_node_counter(_)                                                             \
+  _ (E, NO_FREE_SLOTS, "no free tx slots")                                                         \
+  _ (E, CHAIN_TOO_LONG, "buffer chain too long")
 
-typedef enum
-{
-#define _(f, n, s, d) ICE_TX_NODE_CTR_##f,
-  foreach_ice_tx_node_counter
-#undef _
-} ice_tx_node_counter_t;
+VLIB_NODE_COUNTERS_DECLARE (ice_tx_node, ICE_TX_NODE_CTR, foreach_ice_tx_node_counter);
 
-#define foreach_ice_rx_node_counter                                                                \
-  _ (BUFFER_ALLOC, buffer_alloc, ERROR, "buffer allocation failed")                                \
-  _ (DESC_ERROR, desc_error, ERROR, "receive descriptor error")
+#define foreach_ice_rx_node_counter(_)                                                             \
+  _ (E, BUFFER_ALLOC, "buffer allocation failed")                                                  \
+  _ (E, DESC_ERROR, "receive descriptor error")
 
-typedef enum
-{
-#define _(f, n, s, d) ICE_RX_NODE_CTR_##f,
-  foreach_ice_rx_node_counter
-#undef _
-} ice_rx_node_counter_t;
+VLIB_NODE_COUNTERS_DECLARE (ice_rx_node, ICE_RX_NODE_CTR, foreach_ice_rx_node_counter);
