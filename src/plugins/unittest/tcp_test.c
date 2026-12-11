@@ -2479,6 +2479,276 @@ tcp_test_bbr_edges (clib_thread_index_t thread_index)
   return 0;
 }
 
+/* A bottleneck of bw bytes/s and a base rtt, fed by a cwnd limited sender.
+ * Each ack is one mss delivered a flight after it was sent, so a round is a
+ * flight of acks and every rate sample measures bw. */
+typedef struct
+{
+  tcp_connection_t *tc;
+  f64 now;
+  f64 bw;
+  f64 rtt;
+} tcp_test_bbr_pipe_t;
+
+typedef struct
+{
+  u32 mode;
+  u32 phase;
+  u32 full_bw_count;
+  u32 inflight_hi;
+  f64 bw;
+  f64 pace;
+} tcp_test_bbr_state_t;
+
+static void
+tcp_test_bbr_pipe_ack (tcp_test_bbr_pipe_t *p, u32 lost, tcp_bts_flags_t flags, u8 is_tlp)
+{
+  tcp_connection_t *tc = p->tc;
+  u32 flight = tc->cwnd, mss = tc->snd_mss;
+  tcp_ack_ctx_t ac = {};
+
+  p->now += mss / p->bw;
+  tcp_test_set_time (tc->c_thread_index, p->now);
+  ac.bytes_acked = ac.acked_and_sacked = mss;
+  ac.prior_delivered = tc->delivered > flight ? tc->delivered - flight : 0;
+  ac.delivered = flight;
+  ac.interval_time = flight / p->bw;
+  ac.rtt_time = clib_max (p->rtt, flight / p->bw);
+  ac.tx_in_flight = flight;
+  ac.lost = lost;
+  ac.flags = flags;
+  tc->lost += lost;
+  tc->delivered += mss;
+  tc->snd_una += mss;
+  tc->snd_nxt = tc->snd_una + flight;
+  tc->cwnd_limited_seq = tc->snd_nxt;
+  if (is_tlp)
+    tc->cc_algo->rcv_cong_ack (tc, TCP_CC_TLP_RECOVERY, &ac);
+  else
+    tc->cc_algo->rcv_ack (tc, &ac);
+}
+
+/* The model state is private to bbr, read it from its format */
+static void
+tcp_test_bbr_get_state (tcp_connection_t *tc, tcp_test_bbr_state_t *st)
+{
+  u8 *s = format (0, "%U%c", tc->cc_algo->format, tc, 0);
+  char *c;
+
+  clib_memset (st, 0, sizeof (*st));
+  sscanf ((char *) s, "state %u/%u", &st->mode, &st->phase);
+  if ((c = strstr ((char *) s, "full_bw_count ")))
+    sscanf (c, "full_bw_count %u", &st->full_bw_count);
+  if ((c = strstr ((char *) s, "\n")))
+    sscanf (c, " bw %lf", &st->bw);
+  if ((c = strstr ((char *) s, " pace ")))
+    sscanf (c, " pace %lf", &st->pace);
+  if ((c = strstr ((char *) s, "inflight hi/lo ")))
+    sscanf (c, "inflight hi/lo %u", &st->inflight_hi);
+  vec_free (s);
+}
+
+/* Ack until bbr is in mode and, unless ~0, phase. Returns 0 if it got there
+ * within max_acks */
+static int
+tcp_test_bbr_pipe_until (tcp_test_bbr_pipe_t *p, u32 mode, u32 phase, u32 max_acks,
+			 tcp_bts_flags_t flags)
+{
+  tcp_test_bbr_state_t st;
+  u32 i;
+
+  for (i = 0; i <= max_acks; i++)
+    {
+      tcp_test_bbr_get_state (p->tc, &st);
+      if (st.mode == mode && (phase == ~0 || st.phase == phase))
+	return 0;
+      tcp_test_bbr_pipe_ack (p, 0, flags, 0);
+    }
+  return -1;
+}
+
+/* Probe bw cycles against the pipe. Loss in a probe bounds inflight, the next
+ * probe stops at that bound as a precaution and refills, the one after grows
+ * the bound. Loss samples and tlp recovery end probes that find too much
+ * loss, and undoing that loss refills. */
+static int
+tcp_test_bbr_probe_cycles (clib_thread_index_t thread_index)
+{
+  tcp_connection_t _tc, *tc = &_tc;
+  tcp_test_bbr_pipe_t p = { .tc = tc, .now = 100.0, .bw = 1.25e6, .rtt = 0.01 };
+  tcp_cc_loss_sample_t sample = {};
+  tcp_test_bbr_state_t st;
+  u32 hi, i, n_acks;
+
+  tcp_test_set_time (thread_index, p.now);
+  tcp_test_bbr_init (tc, thread_index, 1000, p.rtt);
+  tc->app_limited = 0;
+
+  /* The flight stays above the bdp, so the first down phase never cruises
+   * and refills when it is time to probe */
+  TCP_TEST (!tcp_test_bbr_pipe_until (&p, BBR_PROBE_BW, BBR_BW_DOWN, 5000, 0),
+	    "bbr reaches probe bw");
+  for (i = 0; i < 5000; i++)
+    {
+      tcp_test_bbr_get_state (tc, &st);
+      if (st.phase != BBR_BW_DOWN)
+	break;
+      tcp_test_bbr_pipe_ack (&p, 0, 0, 0);
+    }
+  TCP_TEST (st.mode == BBR_PROBE_BW && st.phase == BBR_BW_REFILL,
+	    "bbr refills from down when the flight stays above the bdp (phase %u)", st.phase);
+
+  TCP_TEST (!tcp_test_bbr_pipe_until (&p, BBR_PROBE_BW, BBR_BW_UP, 500, 0), "bbr probes up");
+  tcp_test_bbr_pipe_ack (&p, tc->cwnd / 10, 0, 0);
+  tcp_test_bbr_get_state (tc, &st);
+  TCP_TEST (st.phase == BBR_BW_DOWN && st.inflight_hi != BBR_INFLIGHT_INFINITY,
+	    "bbr loss in a probe bounds inflight (%u)", st.inflight_hi);
+
+  TCP_TEST (!tcp_test_bbr_pipe_until (&p, BBR_PROBE_BW, BBR_BW_UP, 5000, 0), "bbr probes up again");
+  tcp_test_bbr_pipe_ack (&p, 0, 0, 0);
+  tcp_test_bbr_get_state (tc, &st);
+  TCP_TEST (st.phase == BBR_BW_DOWN, "bbr precautionary probe stops at the inflight bound");
+  TCP_TEST (!tcp_test_bbr_pipe_until (&p, BBR_PROBE_BW, BBR_BW_REFILL, 100, 0),
+	    "bbr precautionary probe refills at the next round");
+
+  TCP_TEST (!tcp_test_bbr_pipe_until (&p, BBR_PROBE_BW, BBR_BW_UP, 100, 0),
+	    "bbr probes up a third time");
+  tcp_test_bbr_get_state (tc, &st);
+  hi = st.inflight_hi;
+  for (i = 0; i < 200 && st.phase == BBR_BW_UP && st.inflight_hi <= hi; i++)
+    {
+      tcp_test_bbr_pipe_ack (&p, 0, 0, 0);
+      tcp_test_bbr_get_state (tc, &st);
+    }
+  TCP_TEST (st.phase == BBR_BW_UP && st.inflight_hi > hi,
+	    "bbr probe at the bound grows it (%u to %u after %u acks)", hi, st.inflight_hi, i);
+
+  /* Every round of the probe doubles how fast the bound grows */
+  n_acks = i;
+  hi = st.inflight_hi;
+  for (i = 0; i < 200 && st.phase == BBR_BW_UP && st.inflight_hi <= hi; i++)
+    {
+      tcp_test_bbr_pipe_ack (&p, 0, 0, 0);
+      tcp_test_bbr_get_state (tc, &st);
+    }
+  TCP_TEST (st.phase == BBR_BW_UP && st.inflight_hi > hi && i < n_acks,
+	    "bbr grows the bound again sooner (%u to %u after %u acks)", hi, st.inflight_hi, i);
+
+  /* Once the bound is above what the probe's cwnd uses, it stops growing */
+  for (i = 0; i < 200 && st.phase == BBR_BW_UP && tc->cwnd >= st.inflight_hi; i++)
+    {
+      tcp_test_bbr_pipe_ack (&p, 0, 0, 0);
+      tcp_test_bbr_get_state (tc, &st);
+    }
+  hi = st.inflight_hi;
+  for (i = 0; i < 10; i++)
+    tcp_test_bbr_pipe_ack (&p, 0, 0, 0);
+  tcp_test_bbr_get_state (tc, &st);
+  TCP_TEST (st.phase == BBR_BW_UP && tc->cwnd < hi && st.inflight_hi == hi,
+	    "bbr stops growing the bound above cwnd (bound %u, cwnd %u)", hi, tc->cwnd);
+
+  /* Four of the probe's mss lost since one was sent */
+  sample.tx_in_flight = tc->cwnd;
+  sample.tx_lost = tc->lost;
+  sample.bytes = tc->snd_mss;
+  tc->lost += 4 * tc->snd_mss;
+  tc->cc_algo->lost_sample (tc, &sample);
+  tcp_test_bbr_get_state (tc, &st);
+  TCP_TEST (st.phase == BBR_BW_DOWN && st.inflight_hi == sample.tx_in_flight - tc->snd_mss,
+	    "bbr loss sample ends the probe at the inflight before the loss (%u)", st.inflight_hi);
+
+  TCP_TEST (!tcp_test_bbr_pipe_until (&p, BBR_PROBE_BW, BBR_BW_UP, 5000, 0),
+	    "bbr probes up a fourth time");
+  tcp_test_bbr_pipe_ack (&p, 0, 0, 1 /* is_tlp */);
+  tcp_test_bbr_get_state (tc, &st);
+  TCP_TEST (st.phase == BBR_BW_DOWN, "bbr tlp recovery ends the probe");
+
+  /* An idle restart in probe bw paces at the bandwidth estimate */
+  tc->snd_nxt = tc->snd_una;
+  tc->app_limited = 1;
+  tc->cc_algo->event (tc, TCP_CC_EVT_START_TX);
+  tcp_test_bbr_get_state (tc, &st);
+  TCP_TEST (st.pace - BBR_PACING_MARGIN * st.bw < 0.002 &&
+	      BBR_PACING_MARGIN * st.bw - st.pace < 0.002,
+	    "bbr idle restart paces at the estimate (pace %.3f bw %.3f)", st.pace, st.bw);
+
+  /* The tlp recovery was spurious. Undoing it refills */
+  tc->cc_algo->undo_recovery (tc);
+  tcp_test_bbr_get_state (tc, &st);
+  TCP_TEST (st.mode == BBR_PROBE_BW && st.phase == BBR_BW_REFILL,
+	    "bbr undo of a probe that found too much loss refills (phase %u)", st.phase);
+
+  tcp_test_bbr_cleanup (tc);
+  return 0;
+}
+
+/* Too much loss in six events of a startup round in recovery ends startup
+ * before bandwidth stops growing. Undoing that loss returns to startup. */
+static int
+tcp_test_bbr_startup_loss (clib_thread_index_t thread_index)
+{
+  tcp_connection_t _tc, *tc = &_tc;
+  tcp_test_bbr_pipe_t p = { .tc = tc, .now = 200.0, .bw = 1.25e6, .rtt = 0.01 };
+  tcp_test_bbr_state_t st;
+  u32 i;
+
+  tcp_test_set_time (thread_index, p.now);
+  tcp_test_bbr_init (tc, thread_index, 1000, p.rtt);
+  tc->app_limited = 0;
+  tc->flags |= TCP_CONN_FAST_RECOVERY;
+  for (i = 0; i < 200; i++)
+    {
+      tcp_test_bbr_get_state (tc, &st);
+      if (st.mode != BBR_STARTUP)
+	break;
+      tcp_test_bbr_pipe_ack (&p, tc->snd_mss, 0, 0);
+    }
+  TCP_TEST (st.mode == BBR_DRAIN && st.full_bw_count < BBR_FULL_BW_CNT,
+	    "bbr high loss ends startup (mode %u, full bw count %u)", st.mode, st.full_bw_count);
+
+  tc->flags &= ~TCP_CONN_FAST_RECOVERY;
+  tc->cc_algo->undo_recovery (tc);
+  tcp_test_bbr_get_state (tc, &st);
+  TCP_TEST (st.mode == BBR_STARTUP, "bbr undo of the startup loss returns to startup");
+
+  tcp_test_bbr_cleanup (tc);
+  return 0;
+}
+
+/* App limited samples never fill the pipe. After the probe rtt interval bbr
+ * probes rtt from startup, and as bandwidth was not filled, an idle restart
+ * after the probe returns to startup. */
+static int
+tcp_test_bbr_probe_rtt_startup (clib_thread_index_t thread_index)
+{
+  tcp_connection_t _tc, *tc = &_tc;
+  tcp_test_bbr_pipe_t p = { .tc = tc, .now = 300.0, .bw = 1.25e6, .rtt = 0.01 };
+  tcp_test_bbr_state_t st;
+  u32 i;
+
+  tcp_test_set_time (thread_index, p.now);
+  tcp_test_bbr_init (tc, thread_index, 1000, p.rtt);
+  TCP_TEST (!tcp_test_bbr_pipe_until (&p, BBR_PROBE_RTT, ~0, 10000, TCP_BTS_IS_APP_LIMITED),
+	    "bbr probes rtt from an app limited startup");
+
+  /* A round at the probe rtt cwnd, then idle past the probe duration */
+  for (i = 0; i < 50; i++)
+    tcp_test_bbr_pipe_ack (&p, 0, TCP_BTS_IS_APP_LIMITED, 0);
+  tcp_test_bbr_get_state (tc, &st);
+  TCP_TEST (st.mode == BBR_PROBE_RTT, "bbr probe rtt lasts its duration");
+  p.now += 2 * BBR_PROBE_RTT_DURATION;
+  tcp_test_set_time (thread_index, p.now);
+  tc->snd_nxt = tc->snd_una;
+  tc->app_limited = 1;
+  tc->cc_algo->event (tc, TCP_CC_EVT_START_TX);
+  tcp_test_bbr_get_state (tc, &st);
+  TCP_TEST (st.mode == BBR_STARTUP, "bbr idle restart ends probe rtt in startup (mode %u)",
+	    st.mode);
+
+  tcp_test_bbr_cleanup (tc);
+  return 0;
+}
+
 static int
 tcp_test_bbr (vlib_main_t *vm, unformat_input_t *input)
 {
@@ -2507,6 +2777,9 @@ tcp_test_bbr (vlib_main_t *vm, unformat_input_t *input)
 
   tcp_test_set_time (thread_index, 1);
   if (tcp_test_bbr_edges (thread_index))
+    return 1;
+  if (tcp_test_bbr_probe_cycles (thread_index) || tcp_test_bbr_startup_loss (thread_index) ||
+      tcp_test_bbr_probe_rtt_startup (thread_index))
     return 1;
 
   /* The model quantum is independent of the transport pacer's burst size. */
