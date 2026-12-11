@@ -15776,6 +15776,181 @@ tcp_test_rack_init (tcp_connection_t *tc, clib_thread_index_t thread_index)
   tcp_rack_init (tc);
 }
 
+/* RACK rto and loss detection with nothing to evaluate: a probe copy sent
+ * outside recovery, a flight shorter than an mss, no sack evidence and an ack
+ * that empties the flight. */
+static int
+tcp_test_rack_rto_edges (clib_thread_index_t thread_index)
+{
+  tcp_connection_t _tc, *tc = &_tc;
+  sack_scoreboard_t *sb = &tc->sack_sb;
+  tcp_rack_state_t *rack;
+  tcp_ack_ctx_t ac = {};
+  sack_block_t block;
+  f64 next_to;
+  u32 lost;
+
+  /* A tlp probe copy is the only retransmission when the rto fires. The rto
+   * counts it as a recovery retransmit and retires it with the rest */
+  tcp_test_rack_init (tc, thread_index);
+  rack = tcp_rack_get_state (tc);
+  rack->rtt = 0.05;
+  tcp_test_set_time (thread_index, 0.1);
+  tcp_bt_track_tx (tc, 300);
+  tc->snd_nxt = 300;
+  tcp_test_set_time (thread_index, 0.2);
+  tcp_test_track_rxt (tc, 200, 300);
+  TCP_TEST (rack->rxt_in_flight == 100 && !tcp_in_cong_recovery (tc),
+	    "RACK tracks the probe copy outside recovery");
+  tcp_test_set_time (thread_index, 0.5);
+  tcp_loss_on_rto (tc);
+  TCP_TEST (tc->snd_rxt_bytes == 100 && tc->rxt_delivered == 100 && !rack->rxt_in_flight &&
+	      tcp_rack_recovery_account_is_sane (tc) && sb->lost_bytes == 300,
+	    "RACK rto retires the probe copy (rxt %u, retired %u, lost %u)", tc->snd_rxt_bytes,
+	    tc->rxt_delivered, sb->lost_bytes);
+  tcp_test_rack_cleanup (tc);
+
+  /* An rto of less than an mss marks the whole flight lost */
+  tcp_test_rack_init (tc, thread_index);
+  tcp_test_set_time (thread_index, 0.1);
+  tcp_bt_track_tx (tc, 50);
+  tc->snd_nxt = 50;
+  tcp_test_set_time (thread_index, 0.2);
+  lost = tcp_rack_mark_losses_on_rto (tc);
+  TCP_TEST (lost == 50 && sb->lost_bytes == 50 && pool_elts (tc->bt->samples) == 1,
+	    "RACK rto marks a flight shorter than an mss lost (%u)", lost);
+  tcp_test_rack_cleanup (tc);
+
+  /* Without sacks above snd_una and with new data as RACK.segment, nothing
+   * is evaluated, however old the flight */
+  tcp_test_rack_init (tc, thread_index);
+  rack = tcp_rack_get_state (tc);
+  rack->rtt = 0.05;
+  tcp_test_set_time (thread_index, 0.1);
+  tcp_bt_track_tx (tc, 200);
+  tc->snd_nxt = 200;
+  tcp_test_set_time (thread_index, 1.0);
+  next_to = 1.0;
+  lost = tcp_rack_detect_loss (tc, &next_to);
+  TCP_TEST (!lost && next_to == 0.0 && !sb->lost_bytes,
+	    "RACK marks no loss without sack evidence or a retransmitted RACK.segment");
+  tcp_test_rack_cleanup (tc);
+
+  /* The ack that empties the flight d-sacks a spurious retransmission. Loss
+   * detection finds nothing and leaves the rto to the postponed dequeue */
+  tcp_test_rack_init (tc, thread_index);
+  rack = tcp_rack_get_state (tc);
+  rack->min_rtt = 0.01;
+  tc->state = TCP_STATE_ESTABLISHED;
+  tcp_test_set_time (thread_index, 0.1);
+  tcp_bt_track_tx (tc, 200);
+  tc->snd_nxt = 200;
+  tcp_test_set_time (thread_index, 0.3);
+  tcp_test_track_rxt (tc, 0, 100);
+  block = (sack_block_t) { 0, 100 };
+  vec_add1 (tc->rcv_opts.sacks, block);
+  tc->rcv_opts.n_sack_blocks = 1;
+  tcp_test_set_time (thread_index, 0.35);
+  tcp_test_rack_rcv_ack (tc, 200, &ac);
+  TCP_TEST ((ac.ack_flags & TCP_ACK_F_DSACK_VALID) && (rack->flags & TCP_RACK_F_SEG_IS_RXT) &&
+	      tc->snd_una == tc->snd_nxt && !ac.last_lost,
+	    "RACK finds no loss on the ack that empties the flight");
+  TCP_TEST (rack->timer_type == TCP_RACK_TIMER_RTO && !rack->rto_deadline && !rack->reo_deadline,
+	    "RACK leaves no deadline for the postponed dequeue to program");
+  tcp_test_rack_cleanup (tc);
+  return 0;
+}
+
+/* The shared retransmit timer when the flight empties, when new data finds
+ * no deadline, finds the rto running, or finds a reordering deadline chosen
+ * by a deferred ack. A tlp probe stays pending until an ack covers it. */
+static int
+tcp_test_rack_timer_edges (clib_thread_index_t thread_index)
+{
+  tcp_worker_ctx_t *wrk = tcp_get_worker (thread_index);
+  tcp_connection_t _tc, *tc = &_tc;
+  tcp_rack_state_t *rack;
+  tcp_ack_ctx_t ac = {};
+  f64 deadline;
+
+  tcp_test_rack_init (tc, thread_index);
+  rack = tcp_rack_get_state (tc);
+  tc->state = TCP_STATE_ESTABLISHED;
+  tcp_test_set_time (thread_index, 0.1);
+  tcp_bt_track_tx (tc, 100);
+  tc->snd_nxt = 100;
+  tcp_retransmit_timer_set (&wrk->timer_wheel, tc);
+  tcp_rack_arm_reorder_timer (tc, 0.01, 0 /* timer_update_deferred */);
+  TCP_TEST (rack->timer_type == TCP_RACK_TIMER_REO, "RACK arms the reordering timer");
+
+  /* The flight is acked before the reordering timer fires */
+  tcp_test_rack_rcv_ack (tc, 100, &ac);
+  tc->flags &= ~TCP_CONN_DEQ_PENDING;
+  tc->burst_acked = 0;
+  tcp_rack_restore_rto (tc);
+  TCP_TEST (!tcp_timer_is_active (tc, TCP_TIMER_RETRANSMIT) && !rack->rto_deadline &&
+	      rack->timer_type == TCP_RACK_TIMER_RTO,
+	    "RACK restores no rto for an empty flight");
+
+  /* New data after that gets a fresh rto */
+  tcp_bt_track_tx (tc, 100);
+  tc->snd_nxt += 100;
+  tcp_rack_restore_rto (tc);
+  deadline = tcp_time_now_us (thread_index) +
+	     clib_max ((u32) tc->rto * TCP_TO_TIMER_TICK, 1) * TCP_TIMER_TICK;
+  TCP_TEST (tcp_timer_is_active (tc, TCP_TIMER_RETRANSMIT) && rack->rto_deadline == deadline,
+	    "RACK restores a fresh rto for new data without a deadline");
+  tcp_retransmit_timer_reset (&wrk->timer_wheel, tc);
+
+  /* Without a tlp rtt there is no probe, so new data arms a full rto */
+  TCP_TEST (!tcp_timer_is_active (tc, TCP_TIMER_RETRANSMIT) && !rack->rto_deadline &&
+	      !tcp_tlp_pto_ticks (tc),
+	    "RACK has no timer, deadline or probe");
+  tcp_rack_timer_update_on_new_data (tc);
+  TCP_TEST (tcp_timer_is_active (tc, TCP_TIMER_RETRANSMIT) &&
+	      rack->timer_type == TCP_RACK_TIMER_RTO && rack->rto_deadline == deadline,
+	    "RACK new data arms a full rto");
+
+  /* More data does not restart the running rto */
+  tcp_test_set_time (thread_index, 0.15);
+  tcp_bt_track_tx (tc, 100);
+  tc->snd_nxt += 100;
+  tcp_rack_timer_update_on_new_data (tc);
+  TCP_TEST (tcp_timer_is_active (tc, TCP_TIMER_RETRANSMIT) && rack->rto_deadline == deadline,
+	    "RACK new data keeps the running rto");
+  tcp_retransmit_timer_reset (&wrk->timer_wheel, tc);
+
+  /* A deferred ack chose a reordering deadline that is not programmed yet.
+   * New data programs it */
+  tcp_retransmit_timer_set (&wrk->timer_wheel, tc);
+  tcp_timer_reset (&wrk->timer_wheel, tc, TCP_TIMER_RETRANSMIT);
+  tc->flags |= TCP_CONN_DEQ_PENDING;
+  tc->burst_acked = 1;
+  tcp_rack_arm_reorder_timer (tc, 0.01, 1 /* timer_update_deferred */);
+  TCP_TEST (rack->timer_type == TCP_RACK_TIMER_REO && rack->reo_deadline &&
+	      !tcp_timer_is_active (tc, TCP_TIMER_RETRANSMIT),
+	    "RACK deferred ack selects an unprogrammed reordering deadline");
+  tc->flags &= ~TCP_CONN_DEQ_PENDING;
+  tc->burst_acked = 0;
+  tcp_rack_timer_update_on_new_data (tc);
+  TCP_TEST (tcp_timer_is_active (tc, TCP_TIMER_RETRANSMIT) &&
+	      rack->timer_type == TCP_RACK_TIMER_REO,
+	    "RACK new data programs the reordering deadline");
+  tcp_retransmit_timer_reset (&wrk->timer_wheel, tc);
+
+  /* An ack below the end of a tlp probe does not resolve it */
+  tc->flags |= TCP_CONN_TLP_PENDING;
+  rack->tlp_end_seq = tc->snd_nxt;
+  clib_memset (&ac, 0, sizeof (ac));
+  tcp_tlp_process_ack (tc, tc->snd_nxt - 50, &ac);
+  TCP_TEST (tcp_tlp_is_pending (tc) && !ac.ack_flags,
+	    "TLP stays pending on an ack below the probe");
+  tcp_tlp_recovery_init (tc);
+
+  tcp_test_rack_cleanup (tc);
+  return 0;
+}
+
 static int
 tcp_test_tlp_probe_output (vlib_main_t *vm, tcp_connection_t *tc, clib_thread_index_t thread_index,
 			   u8 expect_retransmit)
@@ -15965,6 +16140,8 @@ tcp_test_rack (vlib_main_t *vm, unformat_input_t *input)
 
   if (tcp_test_tlp_probe_output (vm, tc, thread_index, 0 /* expect_retransmit */) ||
       tcp_test_tlp_probe_output (vm, tc, thread_index, 1 /* expect_retransmit */))
+    return 1;
+  if (tcp_test_rack_rto_edges (thread_index) || tcp_test_rack_timer_edges (thread_index))
     return 1;
 
   /* Report each RACK loss after lifetime accounting, preserving the state
