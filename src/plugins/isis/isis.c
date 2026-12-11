@@ -376,6 +376,7 @@ isis_net_add_del (u32 table_id, u8 *net, int is_add)
   isis_instance_t *inst = isis_instance_get_by_table_id (table_id);
   u32 area_len = vec_len (net) - ISIS_SYSTEM_ID_LEN - 1;
   u8 *system_id = net + area_len;
+  /* coverity[overflow_assign] - the callers pass a valid NET */
   isis_area_addr_t area = { .len = area_len }, *a;
   clib_error_t *err = 0;
 
@@ -572,6 +573,7 @@ isis_if_up (isis_if_t *iif)
       ethernet_interface_t *ei = ethernet_get_interface (
 	&ethernet_main, vnet_get_sup_hw_interface (vnm, iif->sw_if_index)->hw_if_index);
 
+      /* coverity[dereference] - only ethernet interfaces can be non-passive */
       clib_memcpy (iif->mac, ei->address.mac.bytes, sizeof (iif->mac));
       isis_if_macs_join (iif, 1);
 

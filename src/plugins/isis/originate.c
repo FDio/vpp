@@ -368,7 +368,9 @@ isis_lsp_build (isis_instance_t *inst, u32 li, isis_lsp_id_t *id, u32 seq, u8 *b
   isis_auth_tlv_add (auth, &pdu);
   vec_append (pdu, body);
   isis_pdu_set_len (pdu);
+  /* coverity[tainted_data] - the PDU is built here */
   isis_auth_sign (auth, pdu);
+  /* coverity[tainted_data] - the PDU is built here */
   isis_lsp_checksum (pdu);
   return pdu;
 }
@@ -535,6 +537,7 @@ isis_self_lsp_received (isis_instance_t *inst, u32 li, isis_lsp_header_t *h)
   isis_lsp_t *lsp = isis_lsp_lookup (inst - isis_main.instances, li, &h->lsp_id);
   u32 seq = clib_net_to_host_u32 (h->seq);
 
+  /* coverity[dereference] - the caller has found the LSP */
   if (clib_net_to_host_u32 (isis_lsp_hdr (lsp)->seq) < seq)
     isis_lsp_hdr (lsp)->seq = h->seq;
   isis_lsp_refresh (lsp);

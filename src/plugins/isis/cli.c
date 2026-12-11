@@ -147,10 +147,13 @@ set_isis_router_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
     return err;
 
   if (cli_get (ctx, "is-type"))
+    /* coverity[overflow_assign] - the value is one of the choices */
     cfg.levels = cli_index (ctx, "is-type");
   if (cli_get (ctx, "overload"))
+    /* coverity[overflow_assign] - the value is one of the choices */
     cfg.overload = cli_index (ctx, "overload");
   if (cli_get (ctx, "multi-topology"))
+    /* coverity[overflow_assign] - the value is one of the choices */
     cfg.multi_topology = cli_index (ctx, "multi-topology");
   cfg.lsp_lifetime = cli_u64 (ctx, "lsp-lifetime", cfg.lsp_lifetime);
   cfg.lsp_refresh = cli_u64 (ctx, "lsp-refresh-interval", cfg.lsp_refresh);
@@ -224,6 +227,7 @@ set_isis_interface_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   cli_value_t *network = cli_get (ctx, "network");
   isis_if_config_t cfg = {
+    /* coverity[overflow_assign] - the argument has a default */
     .levels = cli_index (ctx, "circuit-type"),
     .passive = cli_flag (ctx, "passive"),
     .metric = cli_u64 (ctx, "metric", 0),
@@ -411,6 +415,7 @@ set_isis_redistribute_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   isis_redistribute_config_t cfg = {
     .enabled = 1,
     .metric = cli_u64 (ctx, "metric", ISIS_DEFAULT_REDIST_METRIC),
+    /* coverity[overflow_assign] - the argument has a default */
     .levels = cli_index (ctx, "level"),
   };
 
