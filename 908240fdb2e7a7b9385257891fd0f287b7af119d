@@ -52,6 +52,24 @@
       "parentUuid": "c82a930d_1e2682ab",
       "revId": "908240fdb2e7a7b9385257891fd0f287b7af119d",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "5abaa8a1_cd66f8cb",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-11T09:49:05Z",
+      "side": 1,
+      "message": "Understood, thanks for explaining your view. I am abandoning this change. The six specs listed above failed once each on unrelated changes since December 1; if it helps, I can look into the logs of some of them with you.",
+      "parentUuid": "01df597b_66ccebfa",
+      "revId": "908240fdb2e7a7b9385257891fd0f287b7af119d",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
