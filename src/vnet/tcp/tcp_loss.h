@@ -21,6 +21,10 @@ void tcp_loss_recovery_state_sync (tcp_connection_t *tc);
 u8 tcp_loss_recovery_state_is_sane (tcp_connection_t *tc);
 u8 tcp_loss_retransmit_timer_expired (tcp_connection_t *tc);
 void tcp_loss_rto_retransmit_failed (tcp_connection_t *tc);
+/* Give up on the data sent and not acked, e.g., to send a FIN without waiting for it. Rewind
+ * snd_nxt to snd_una and drop the recovery, loss and retransmit state of that data, so only what
+ * is sent next is in flight */
+__clib_export void tcp_loss_abandon_flight (tcp_connection_t *tc);
 void tcp_loss_check_lost_rxt_slow (tcp_connection_t *tc);
 
 /* Retransmits can be lost too. Data at or above snd_nxt as of the last

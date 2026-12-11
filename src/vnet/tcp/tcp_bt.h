@@ -69,7 +69,7 @@ __clib_export void tcp_bt_cleanup (tcp_connection_t *tc);
  */
 __clib_export int tcp_bt_enable (tcp_connection_t *tc, u8 enable);
 /**
- * Flush byte tracker samples
+ * Flush byte tracker samples, if any, e.g., when the data they track is given up
  *
  * @param tc	tcp connection for which samples should be flushed
  */

@@ -1157,10 +1157,9 @@ tcp_timer_waitclose_handler (tcp_connection_t * tc)
 	  break;
 	}
 
-      /* Send FIN either way and switch to LAST_ACK. */
-      tcp_cong_recovery_off (tc);
-      /* Make sure we don't try to send unsent data */
-      tc->snd_nxt = tc->snd_una;
+      /* Send FIN either way and switch to LAST_ACK. Give up on the data not yet acked, so the
+       * FIN follows snd_una */
+      tcp_loss_abandon_flight (tc);
       tcp_send_fin (tc);
       tcp_connection_set_state (tc, TCP_STATE_LAST_ACK);
       session_transport_closed_notify (&tc->connection);
