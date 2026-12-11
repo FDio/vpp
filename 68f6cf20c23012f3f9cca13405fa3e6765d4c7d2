@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "9f378bc8_eaac3159",
+        "filename": "test/vpp_qemu_utils.py",
+        "patchSetId": 3
+      },
+      "lineNbr": 61,
+      "author": {
+        "id": 601
+      },
+      "writtenOn": "2026-12-11T16:24:16Z",
+      "side": 1,
+      "message": "annotate please (AGENTS.md candidate)",
+      "revId": "68f6cf20c23012f3f9cca13405fa3e6765d4c7d2",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
