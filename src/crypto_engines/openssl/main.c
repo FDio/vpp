@@ -796,6 +796,7 @@ openssl_ops_cmac (vnet_crypto_op_t *ops[], vnet_crypto_op_chunk_t *chunks, u32 n
 	  vnet_crypto_op_chunk_t *chp = chunks + op->auth_chunk_index;
 
 	  for (u32 j = 0; j < op->auth_n_chunks; j++, chp++)
+	    /* coverity[var_deref_op] - chained ops always come with chunks */
 	    CMAC_Update (ctx, chp->src, chp->len);
 	}
       else
