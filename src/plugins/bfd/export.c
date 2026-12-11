@@ -37,6 +37,7 @@ bfd_export_listener_register (bfd_export_listener_fn_t *fn)
 __clib_export void
 bfd_export_listener_unregister (bfd_export_listener_fn_t *fn)
 {
+  /* coverity[overflow_assign] - ~0 means not found */
   u32 i = vec_search (bfd_export_listeners, fn);
 
   if (i != ~0)
@@ -48,6 +49,7 @@ bfd_export_notify (bfd_listen_event_e event, const bfd_session_t *bs)
 {
   bfd_export_state_t state = BFD_EXPORT_STATE_DOWN;
   const bfd_udp_key_t *key = &bs->udp.key;
+  /* coverity[overflow_assign] - ~0 means no interface */
   u32 sw_if_index = bs->hop_type == BFD_HOP_TYPE_MULTI ? ~0 : key->sw_if_index;
   bfd_export_listener_fn_t **fn;
 
