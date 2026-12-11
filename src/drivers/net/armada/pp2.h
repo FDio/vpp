@@ -315,23 +315,12 @@ vnet_dev_rv_t mvpp2_tx_sched_config (vnet_dev_port_t *);
   vlib_log (VLIB_LOG_LEVEL_ERR, mvpp2_log.class, "%U" f, format_vnet_dev_log, \
 	    (dev), 0, ##__VA_ARGS__)
 
-#define foreach_mvpp2_tx_node_counter _ (NO_FREE_SLOTS, no_free_slots, ERROR, "no free tx slots")
+#define mvpp2_tx_node_counters(_) _ (E, PACKETS, NO_FREE_SLOTS, "no free tx slots")
 
-typedef enum
-{
-#define _(f, n, s, d) MVPP2_TX_NODE_CTR_##f,
-  foreach_mvpp2_tx_node_counter
-#undef _
-} mvpp2_tx_node_counter_t;
+VLIB_NODE_COUNTERS_ENUM (MVPP2_TX_NODE_CTR, mvpp2_tx_node_counters);
 
-#define foreach_mvpp2_rx_node_counter _ (BUFFER_ALLOC, buffer_alloc, ERROR, "buffer alloc error")
+#define mvpp2_rx_node_counters(_) _ (E, ALLOCS, BUFFER_ALLOC, "buffer alloc error")
 
-typedef enum
-{
-#define _(f, n, s, d) MVPP2_RX_NODE_CTR_##f,
-  foreach_mvpp2_rx_node_counter
-#undef _
-} mvpp2_rx_node_counter_t;
-
+VLIB_NODE_COUNTERS_ENUM (MVPP2_RX_NODE_CTR, mvpp2_rx_node_counters);
 
 #endif /* _PP2_H_ */

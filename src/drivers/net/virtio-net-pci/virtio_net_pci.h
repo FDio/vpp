@@ -98,27 +98,17 @@ typedef struct
   u8 irq_registered, use_intx;
 } vnp_port_t;
 
-#define foreach_vnp_tx_node_counter                                                                \
-  _ (FULL, "ring-full", ERROR, "No free TX slots")                                                 \
-  _ (INVALID, "invalid-packet", ERROR, "TX packet exceeds frame size or requires offload")
+#define vnp_tx_node_counters(_)                                                                    \
+  _ (E, PACKETS, RING_FULL, "No free TX slots")                                                    \
+  _ (E, PACKETS, INVALID_PACKET, "TX packet exceeds frame size or requires offload")
 
-typedef enum
-{
-#define _(n, s, v, d) VNP_TX_##n,
-  foreach_vnp_tx_node_counter
-#undef _
-} vnp_tx_counter_t;
+VLIB_NODE_COUNTERS_ENUM (VNP_TX, vnp_tx_node_counters);
 
-#define foreach_vnp_rx_node_counter                                                                \
-  _ (ALLOC, "alloc-failed", ERROR, "RX buffer allocation failed")                                  \
-  _ (INVALID, "invalid-packet", ERROR, "Invalid RX packet")
+#define vnp_rx_node_counters(_)                                                                    \
+  _ (E, ALLOCS, ALLOC_FAILED, "RX buffer allocation failed")                                       \
+  _ (E, PACKETS, INVALID_PACKET, "Invalid RX packet")
 
-typedef enum
-{
-#define _(n, s, v, d) VNP_RX_##n,
-  foreach_vnp_rx_node_counter
-#undef _
-} vnp_rx_counter_t;
+VLIB_NODE_COUNTERS_ENUM (VNP_RX, vnp_rx_node_counters);
 
 typedef struct
 {

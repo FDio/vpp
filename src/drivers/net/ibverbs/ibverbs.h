@@ -25,32 +25,22 @@
 #define IBV_TXQ_MAX_SGE		    32
 #define IBV_TSO_MAX_HDR_SZ	    192
 
-#define foreach_ibv_rx_node_counter                                                                \
-  _ (BUFFER_ALLOC, buffer_alloc, ERROR, "buffer allocation failed")                                \
-  _ (IBV_POST_RECV, ibv_post_recv, ERROR, "ibv post recv failed")                                  \
-  _ (IBV_POLL_CQ, ibv_poll_cq, ERROR, "ibv poll cq failed")                                        \
-  _ (DESC_ERROR, desc_error, ERROR, "receive completion error, queue reset")
+#define ibv_rx_node_counters(_)                                                                    \
+  _ (E, ALLOCS, BUFFER_ALLOC, "buffer allocation failed")                                          \
+  _ (E, EVENTS, IBV_POST_RECV, "ibv post recv failed")                                             \
+  _ (E, EVENTS, IBV_POLL_CQ, "ibv poll cq failed")                                                 \
+  _ (E, PACKETS, DESC_ERROR, "receive completion error, queue reset")
 
-typedef enum
-{
-#define _(f, n, s, d) IBV_RX_NODE_CTR_##f,
-  foreach_ibv_rx_node_counter
-#undef _
-} ibv_rx_node_counter_t;
+VLIB_NODE_COUNTERS_ENUM (IBV_RX_NODE_CTR, ibv_rx_node_counters);
 
-#define foreach_ibv_tx_node_counter                                                                \
-  _ (NO_FREE_SLOTS, no_free_slots, ERROR, "no free tx slots")                                      \
-  _ (CHAIN_TOO_LONG, chain_too_long, ERROR, "buffer chain too long")                               \
-  _ (IBV_POLL_CQ, ibv_poll_cq, ERROR, "ibv poll cq failed")                                        \
-  _ (IBV_POST_SEND, ibv_post_send, ERROR, "ibv post send failed")                                  \
-  _ (WC_STATUS, wc_status, ERROR, "tx completion error, queue reset")
+#define ibv_tx_node_counters(_)                                                                    \
+  _ (E, PACKETS, NO_FREE_SLOTS, "no free tx slots")                                                \
+  _ (E, PACKETS, CHAIN_TOO_LONG, "buffer chain too long")                                          \
+  _ (E, EVENTS, IBV_POLL_CQ, "ibv poll cq failed")                                                 \
+  _ (E, EVENTS, IBV_POST_SEND, "ibv post send failed")                                             \
+  _ (E, EVENTS, WC_STATUS, "tx completion error, queue reset")
 
-typedef enum
-{
-#define _(f, n, s, d) IBV_TX_NODE_CTR_##f,
-  foreach_ibv_tx_node_counter
-#undef _
-} ibv_tx_node_counter_t;
+VLIB_NODE_COUNTERS_ENUM (IBV_TX_NODE_CTR, ibv_tx_node_counters);
 
 extern vnet_dev_node_t ibv_rx_node;
 extern vnet_dev_node_t ibv_tx_node;
