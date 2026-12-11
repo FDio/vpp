@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "c5db3ace_e0f8c359",
+        "filename": "src/plugins/cnat/cnat_snat_policy.c",
+        "patchSetId": 5
+      },
+      "lineNbr": 547,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:43:01Z",
+      "side": 1,
+      "message": "Could we add a test for this? For example: configure a default SNAT policy, delete it with `set cnat snat-policy addr fib 0`, then send traffic from an SNAT-included interface in a FIB with no explicit policy, and check that it is forwarded without SNAT and that VPP stays up under ASAN. Without the fix that lookup returns the freed pool entry.",
+      "revId": "53c21bb360661940b79da9e156c96fe0a034cb67",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
