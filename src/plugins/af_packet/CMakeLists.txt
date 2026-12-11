@@ -34,3 +34,13 @@ add_vpp_plugin(af_packet
 
   SUPPORTED_OS_LIST Linux
 )
+
+add_vpp_plugin(af_packet_unittest
+  SOURCES
+  test/af_packet_test.c
+
+  COMPONENT
+  vpp-plugin-devtools
+
+  SUPPORTED_OS_LIST Linux
+)

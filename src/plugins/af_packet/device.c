@@ -679,6 +679,49 @@ af_packet_clear_hw_interface_counters (u32 instance)
   /* Nothing for now */
 }
 
+/*
+ * Discard RX packets queued across an admin down/up cycle.
+ *
+ * While the interface is admin down the input node skips it, and the host
+ * link only goes down some 20-50 ms after is_admin_up is cleared. Packets the
+ * kernel queued in the RX ring before NETDEV_DOWN would otherwise be delivered
+ * on the next admin up, seconds late.
+ *
+ * Called with apif->is_admin_up == 0, before the host link is brought back
+ * up: workers skip the interface, and NETDEV_DOWN has stopped RX on the
+ * socket, so no new packets are added while the rings are walked. Each walk
+ * is bounded by the ring size and keeps the read cursor (next_rx_block /
+ * next_rx_frame) in sync with what was returned to the kernel.
+ *
+ * TPACKET_V3: the block at next_rx_block can still be kernel owned and already
+ * hold packets queued before the link went down. The block retirement timer
+ * can publish it after this function returns, and the input node would resume
+ * from that same block and deliver the old packets. Such a block is marked in
+ * rxq->drop_next_rx_block; the input node discards it as a whole once it
+ * becomes user owned, even if fresh packets share it.
+ *
+ * Returns the number of discarded packets.
+ */
+static u32
+af_packet_purge_rx_rings (af_packet_if_t *apif)
+{
+  af_packet_queue_t *rxq;
+  u32 n_pkts = 0;
+
+  vec_foreach (rxq, apif->rx_queues)
+    {
+      if (!rxq->rx_ring || !rxq->rx_req)
+	continue;
+
+      if (apif->version == TPACKET_V3)
+	n_pkts += af_packet_v3_purge_rx_queue (rxq);
+      else
+	n_pkts += af_packet_v2_purge_rx_queue (rxq);
+    }
+
+  return n_pkts;
+}
+
 static clib_error_t *
 af_packet_interface_admin_up_down (vnet_main_t * vnm, u32 hw_if_index,
 				   u32 flags)
@@ -693,7 +736,15 @@ af_packet_interface_admin_up_down (vnet_main_t * vnm, u32 hw_if_index,
   if (apif->host_if_index < 0)
     return 0; /* no error */
 
-  apif->is_admin_up = (flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP) != 0;
+  u8 want_up = (flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP) != 0;
+  u32 n_purged = 0;
+
+  /* down -> up: purge before is_admin_up lets the workers read the rings and
+   * before the host link comes back up */
+  if (want_up && !apif->is_admin_up)
+    n_purged = af_packet_purge_rx_rings (apif);
+
+  apif->is_admin_up = want_up;
 
   if (apif->is_admin_up)
     {
@@ -705,6 +756,11 @@ af_packet_interface_admin_up_down (vnet_main_t * vnm, u32 hw_if_index,
       hw_flags = 0;
       error = vnet_netlink_set_link_state (apif->host_if_index, 0);
     }
+
+  if (n_purged)
+    vlib_log_notice (apm->log_class, "%s: dropped %u rx packet(s) queued while admin down",
+		     apif->host_if_name, n_purged);
+
   if (error)
     {
       clib_warning ("%U", format_clib_error, error);
