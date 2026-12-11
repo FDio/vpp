@@ -20,8 +20,14 @@ if(VPP_USE_CCACHE)
   message(STATUS "Looking for ccache")
   if(CCACHE_FOUND)
     message(STATUS "Looking for ccache - found")
-    set(CMAKE_C_COMPILER_LAUNCHER ${CCACHE_FOUND})
-    set(CMAKE_CXX_COMPILER_LAUNCHER ${CCACHE_FOUND})
+    # The clang plugin is loaded with -fplugin from the build directory, and
+    # ccache hashes the plugin file by its modification time, which changes
+    # in every new build directory. The compile commands carry
+    # VPP_CLANG_PLUGIN_HASH, so -fplugin can be left out of the hash.
+    set(CCACHE_LAUNCHER
+      ${CMAKE_COMMAND} -E env CCACHE_IGNOREOPTIONS=-fplugin=* ${CCACHE_FOUND})
+    set(CMAKE_C_COMPILER_LAUNCHER ${CCACHE_LAUNCHER})
+    set(CMAKE_CXX_COMPILER_LAUNCHER ${CCACHE_LAUNCHER})
   else(CCACHE_FOUND)
     message(STATUS "Looking for ccache - not found")
   endif(CCACHE_FOUND)
