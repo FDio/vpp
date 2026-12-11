@@ -1,0 +1,174 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "cfda4cfe_e0e0c15d",
+        "filename": "src/plugins/cnat/cnat_api.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 244,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:45Z",
+      "side": 1,
+      "message": "This changes how the existing v1 cnat_translation_update interprets flow_hash_config. The raw cast that was there before treated IP_API_V2_FLOW_HASH_SRC_PORT (0x04) as IP_FLOW_HASH_PROTO, and so on. Mapping the values properly is a correct fix. But v1 clients that compensated for the old mapping will silently get a different hash, and existing flows will move between backends after upgrade. It is not in the commit message and has no test. Could it go in a separate fix commit with a test, or at least be stated in this commit message?",
+      "revId": "4ae6dcdd676d53543302c77d3f8f25a635667a60",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "28e2bb1b_b3a39ffc",
+        "filename": "src/plugins/cnat/cnat_api.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 289,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:45Z",
+      "side": 1,
+      "message": "fib_table \u003d\u003d ~0 is accepted for every endpoint, but only an omitted src_ep can safely have ce_fib_idx \u003d INDEX_INVALID. If a client sends vip.fib_table \u003d ~0 (or dst_ep.fib_table \u003d ~0), cnat_translation_update calls cnat_client_add(..., INDEX_INVALID) and fib_table_lock(INDEX_INVALID, ...) on the VIP. For a backend it calls fib_table_lock and fib_entry_track with trk-\u003ect_fib_idx \u003d ~0. That is an out-of-bounds pool access, which asserts in debug builds and corrupts memory in release builds. Could you reject ~0 here for the VIP and dst_ep and only allow it for the omitted src_ep?",
+      "revId": "4ae6dcdd676d53543302c77d3f8f25a635667a60",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "e8fb30b3_7ece2836",
+        "filename": "src/plugins/cnat/cnat_api.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 297,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:45Z",
+      "side": 1,
+      "message": "For sw_if_index endpoints with fib_table 0, the interface\u0027s FIB index is captured once at config time, and the tracker then holds a lock on it. If the interface is later moved with \u0027set interface ip table\u0027, the backend stays tracked in the old table and keeps that table alive, and the return client stays in the old VRF. Is that intended, or should the address-resolution or interface-table-bind callback refresh ce_fib_idx?",
+      "revId": "4ae6dcdd676d53543302c77d3f8f25a635667a60",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "c20091a9_0e0aa41a",
+        "filename": "src/plugins/cnat/cnat_node_feature.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 91,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:45Z",
+      "side": 1,
+      "message": "On the input feature path, a backend in another VRF is dropped whenever return sessions are enabled, and no error counter is incremented. The commit message describes cross-VRF load balancing in general. Is this limitation intended for the feature path? If so, could you count these drops (or reject the config) so they can be told apart from a missing backend?",
+      "revId": "4ae6dcdd676d53543302c77d3f8f25a635667a60",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "83a82a0b_61e2be16",
+        "filename": "src/plugins/cnat/cnat_node_vip.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 59,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:45Z",
+      "side": 1,
+      "message": "The FIB slot\u0027s rw_fib_index is now the client VRF. With CNAT_TRANSLATION_ALLOC_PORT, the port further down is allocated by cnat_vip_default_source_policy from the CNAT_FIB_TABLE allocator. cnat_timestamp_rewrite_free then calls cnat_free_port_cb(rw-\u003erw_fib_index, ...), so the port is freed into a different allocator. Scenario: a client on an interface in VRF 101 reaches a SNAT VIP with ALLOC_PORT. On session expiry the fib-0 port is never released, and it leaks until the VIP returns EXHAUSTED_PORTS. If VRF 101 has its own SNAT allocator, an unrelated in-use port there gets cleared instead. The rw_fib_index used to free the port needs to match the fib index used to allocate it, or the port needs its own field.",
+      "revId": "4ae6dcdd676d53543302c77d3f8f25a635667a60",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "3b3fd73b_98baa63b",
+        "filename": "src/plugins/cnat/cnat_node_vip.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 263,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:45Z",
+      "side": 1,
+      "message": "With alloc_if_not_found\u003dfalse, cnat_lookup_inline has already searched this same key (rx-if fib + 5-tuple) and missed. Every packet without a session now pays a second bihash search plus cnat_find_translation here. For pass-through traffic to an interposed real IP that matches no translation, this cost hits every packet, not just the first packet of a flow. Could you pass the miss result and hash from the lookup stage instead of searching again, or only search again when an earlier buffer in the same frame created a session?",
+      "revId": "4ae6dcdd676d53543302c77d3f8f25a635667a60",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "1639bf2a_71ca506d",
+        "filename": "src/plugins/cnat/cnat_node_vip.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 340,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:45Z",
+      "side": 1,
+      "message": "This double-decrements the VIP client session count. cnat_vip_feature_new_flow_inline already set ts-\u003ets_fwd_cci \u003d cc-\u003eparent_cci. The cnat_vip_rollback_new_ts call below drops the last ts reference, and cnat_timestamp_free then calls cnat_client_free_by_cci(ts_fwd_cci, ...), which uncounts the same client again. Scenario: two workers see the first packet of the same 5-tuple, and the loser hits add_rv !\u003d 0. The VIP client\u0027s session refcount then goes below the real number of sessions. Dropping this explicit uncount (or clearing ts_fwd_cci before the rollback) would fix it.",
+      "revId": "4ae6dcdd676d53543302c77d3f8f25a635667a60",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "22aeb3ca_6e896993",
+        "filename": "src/plugins/cnat/cnat_translation.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 916,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:45Z",
+      "side": 1,
+      "message": "After the interface is deleted, the translation is re-added with cci INDEX_INVALID and ce_sw_if_index INDEX_INVALID, so its key is just (proto, af, port, ~0). Two sw_if_index VIPs with the same port and proto on two deleted interfaces end up with the same key, and the second add overwrites the first. A later cnat_translation_delete of either one then removes the key that the other still uses. Would it be better to keep the old sw_if_index in the key, or to mark the translation as orphaned and leave it out of the DB?",
+      "revId": "4ae6dcdd676d53543302c77d3f8f25a635667a60",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "b56858f4_a1869da0",
+        "filename": "src/plugins/cnat/cnat_types.h",
+        "patchSetId": 2
+      },
+      "lineNbr": 204,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:45Z",
+      "side": 1,
+      "message": "This adds 4 bytes to each of the 6 rewrites, which is 24 bytes more per timestamp, and it touches the hot path for every session. rw_fib_index above already uses 24 bits for a FIB index. Could cts_tx_fib_index use the same width and sit in existing padding, so the per-session memory and cache footprint stays the same?",
+      "revId": "4ae6dcdd676d53543302c77d3f8f25a635667a60",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "30cecb4d_d947520e",
+        "filename": "test/test_cnat.py",
+        "patchSetId": 2
+      },
+      "lineNbr": 1809,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:45Z",
+      "side": 1,
+      "message": "The new tests cover overlapping VRF backends, maglev and hairpinning. They do not exercise CNAT_TRANSLATION_AUTO_FIB (creating the table and releasing the lock on failure or delete), interface-delete watch cleanup, the ICMP-error no-allocation path, ALLOC_PORT with a client in a non-zero VRF, or the changed v1 flow_hash_config decoding. Could you add tests for these? The ALLOC_PORT case would catch the port-free mismatch in cnat_node_vip.c.",
+      "revId": "4ae6dcdd676d53543302c77d3f8f25a635667a60",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
