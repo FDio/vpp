@@ -40,6 +40,15 @@ dpdk_add_del_mac_address (vnet_hw_interface_t * hi,
   dpdk_main_t *dm = &dpdk_main;
   dpdk_device_t *xd = vec_elt_at_index (dm->devices, hi->dev_instance);
 
+  /*
+   * Skip multicast addresses. MFIB code attempts to add a multicast address
+   * to a device when some multicast routes are added. Since dpdk_device_start()
+   * always enables all multicast traffic when starting an interface, individual
+   * multicast addresses consume slots in the address array unnecessarily.
+   */
+  if (ethernet_mac_address_is_multicast_u64 (ethernet_mac_address_u64 (address)))
+    return 0;
+
   if (is_add)
     error = rte_eth_dev_mac_addr_add (xd->port_id,
 				      (struct rte_ether_addr *) address, 0);
