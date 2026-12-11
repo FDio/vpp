@@ -339,7 +339,10 @@ ddos_filter_node_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_
 
       next[0] = next0;
 
-      p_cur = p_next;
+      /* p_next is parsed only if there is a next packet */
+      if (PREDICT_TRUE (n_left >= 2))
+	p_cur = p_next;
+
       b += 1;
       next += 1;
       n_left -= 1;
