@@ -16,6 +16,74 @@
       "message": "Hey\nCan we catch up on these as well? https://gerrit.fd.io/r/c/vpp/+/48357\nProbably related",
       "revId": "76148b7c49f072a58063ea71c55260d7c987a5c5",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "52008c59_a3dd5e86",
+        "filename": "src/plugins/cnat/cnat_node_feature.c",
+        "patchSetId": 9
+      },
+      "lineNbr": 149,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:54Z",
+      "side": 1,
+      "message": "This classifies the flow as NO_NAT inside cnat_dnat_input_slow_path, but npol registers npol_cnat_slow_path_input after it (APPEND), so the input hook order is [DNAT, npol]. Scenario: a Maglev path with the :nonat flag on an interface where an npol inbound rule denies the flow. DNAT classifies it NO_NAT, then cnat_hook_deny sets DROP. The packet is dropped, yet /cnat/flows/no-nat is incremented, although the docs say failed flows count only in total. Could the NO_NAT classification move into cnat_input_feature_svc_chain after the hook loop, guarded on the INPUT bit still being set and the next node not being CTS_DPOI_NEXT_DROP? A test with an inbound npol deny on a NO_NAT translation would cover it.",
+      "revId": "76148b7c49f072a58063ea71c55260d7c987a5c5",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "9e7c95f7_40c28a7b",
+        "filename": "src/plugins/cnat/cnat_node_lookup.c",
+        "patchSetId": 9
+      },
+      "lineNbr": 133,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:54Z",
+      "side": 1,
+      "message": "Moving the NO_RETURN check below cnat_timestamp_get_if_exists() changes behaviour when the timestamp is already gone. Before, a NO_RETURN flow was marked DONE and forwarded. Now it takes the ts \u003d\u003d NULL branch and is dropped (*next \u003d 0). Scenario: a translation with CNAT_TR_FLAG_NO_RETURN_SESSION, and the main thread purges sessions while a worker holds the first packet between cnat-input and cnat-writeback. Is that intended? If not, keeping the early NO_RETURN return and classifying only when ts exists would preserve the old forwarding.",
+      "revId": "76148b7c49f072a58063ea71c55260d7c987a5c5",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "d04c4897_2c299b77",
+        "filename": "src/plugins/cnat/cnat_session.c",
+        "patchSetId": 9
+      },
+      "lineNbr": 586,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:54Z",
+      "side": 1,
+      "message": "The old collector summed pool_elts() over ts_pools, which counted the timestamp reserved at index 0 once cnat_lazy_init ran. That timestamp comes from cnat_timestamp_alloc, not cnat_timestamp_new, so it is not counted here. The compatibility name now reports one less than before for the same state. That is probably the right value, but since the name is kept for compatibility, it may be worth a line in the commit message so dashboards and alerts that compare against the old value are not surprised.",
+      "revId": "76148b7c49f072a58063ea71c55260d7c987a5c5",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "008b10b0_d9f81808",
+        "filename": "src/plugins/cnat/cnat_snat_policy.h",
+        "patchSetId": 9
+      },
+      "lineNbr": 101,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:54Z",
+      "side": 1,
+      "message": "is_initialized is set in cnat_snat_policy_entry_init and cleared in cleanup, but nothing reads it. cnat_snat_policy_entry_is_init() still tests interface_maps[CNAT_SNAT_IF_MAP_INCLUDE_V4] !\u003d NULL, and the parent already fixes the bitmap-trim case there. Should is_init() use this field, or should the field be dropped? As written it only changes the layout of the exported cnat_snat_policy_entry_t.",
+      "revId": "76148b7c49f072a58063ea71c55260d7c987a5c5",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
