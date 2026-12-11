@@ -106,7 +106,11 @@ vlmt_connect (int l, int *srv)
 
   /* Nonblocking, since this process also accepts */
   inet_pton (AF_INET, "127.0.0.1", &a.sin_addr);
-  fcntl (c, F_SETFL, O_NONBLOCK);
+  if (c < 0 || fcntl (c, F_SETFL, O_NONBLOCK) < 0)
+    {
+      perror ("socket");
+      exit (1);
+    }
   if (connect (c, (struct sockaddr *) &a, sizeof (a)) && errno != EINPROGRESS)
     {
       perror ("connect");
@@ -146,7 +150,11 @@ main (int argc, char **argv)
   a.sin_port = htons (port);
 
   l = socket (AF_INET, SOCK_STREAM, 0);
-  setsockopt (l, SOL_SOCKET, SO_REUSEADDR, &one, sizeof (one));
+  if (l < 0 || setsockopt (l, SOL_SOCKET, SO_REUSEADDR, &one, sizeof (one)))
+    {
+      perror ("socket");
+      return 1;
+    }
   if (bind (l, (struct sockaddr *) &a, sizeof (a)) || listen (l, 10))
     {
       perror ("bind/listen");
