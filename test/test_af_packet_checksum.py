@@ -6,6 +6,7 @@ import re
 import select
 import subprocess
 import sys
+import time
 import unittest
 
 from config import config
@@ -192,7 +193,8 @@ class TestAfPacketChecksum(TestVPPInterfacesQemu, VppTestCase):
         topology["client_if_version"] = topology["server_if_version"] = version
         # Zero makes the topology helper disable Linux checksum offloads.
         topology["client_if_gso"] = topology["server_if_gso"] = 1
-        self.setUpTestToplogy(topology, ip_version)
+        # Keep the full two-second IPv6 wait, the client does not retry its connect
+        time.sleep(self.setUpTestTopology(topology, ip_version))
         self.set_interfaces_mtu(1500)
         self.vapi.cli("clear trace")
         self.vapi.cli("trace add af-packet-input 128")
