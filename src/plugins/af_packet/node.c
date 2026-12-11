@@ -19,10 +19,12 @@
 #include <af_packet/af_packet.h>
 #include <vnet/devices/virtio/virtio_std.h>
 
-#define foreach_af_packet_input_error                                         \
-  _ (PARTIAL_PKT, "partial packet")                                           \
-  _ (TIMEDOUT_BLK, "timed out block")                                         \
-  _ (TOTAL_RECV_BLK, "total received block")
+#define foreach_af_packet_input_error                                                              \
+  _ (PARTIAL_PKT, "partial packet")                                                                \
+  _ (TIMEDOUT_BLK, "timed out block")                                                              \
+  _ (TOTAL_RECV_BLK, "total received block")                                                       \
+  _ (STALE_BLK, "dropped block handed over after admin up")                                        \
+  _ (STALE_PKT, "dropped packet queued before admin down")
 typedef enum
 {
 #define _(f,s) AF_PACKET_INPUT_ERROR_##f,
@@ -273,6 +275,19 @@ af_packet_v3_device_input_fn (vlib_main_t *vm, vlib_node_runtime_t *node,
     next_index = VNET_DEVICE_INPUT_NEXT_IP4_INPUT;
   else
     next_index = VNET_DEVICE_INPUT_NEXT_ETHERNET_INPUT;
+
+  /* Late handoff of the block that was kernel owned during the admin-up
+   * purge: it holds packets queued before admin down, drop it as a whole. */
+  if (PREDICT_FALSE (rx_queue->drop_next_rx_block))
+    {
+      u32 n_stale = 0;
+
+      if (!af_packet_v3_drop_stale_block (rx_queue, &n_stale))
+	goto done;
+      vlib_error_count (vm, node->node_index, AF_PACKET_INPUT_ERROR_STALE_BLK, 1);
+      vlib_error_count (vm, node->node_index, AF_PACKET_INPUT_ERROR_STALE_PKT, n_stale);
+      block = rx_queue->next_rx_block;
+    }
 
   if ((((block_desc_t *) (block_start = rx_queue->rx_ring[block]))
 	 ->hdr.bh1.block_status &
