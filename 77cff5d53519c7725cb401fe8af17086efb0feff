@@ -1,0 +1,123 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "3b43ec9b_fd00ab29",
+        "filename": "src/plugins/cnat/cnat.api",
+        "patchSetId": 45
+      },
+      "lineNbr": 166,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:43:06Z",
+      "side": 1,
+      "message": "This renames fields of the existing cnat_set_snat_addresses_v2 message, and ret_table_id4/6 in cnat_snat_addresses_details below. That changes both message CRCs and the field names generated for papi/govpp clients, so existing clients break even though the wire layout is the same. The commit message says ret_fib_index is kept as the wire field name, which is what Nathan asked for on ps37, but this patchset still renames it. Could you restore fwd_fib_index/ret_fib_index and ret_table_id4/6, and add a _v3 if the new names are wanted?",
+      "revId": "77cff5d53519c7725cb401fe8af17086efb0feff",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "015e4e99_c125b0a2",
+        "filename": "src/plugins/cnat/cnat_api.c",
+        "patchSetId": 45
+      },
+      "lineNbr": 362,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:43:06Z",
+      "side": 1,
+      "message": "Before this change the dump returned the return table id (fib_table_get_table_id of ret_fib_index4). It now returns the raw scope, which for existing users is a fib index. For a VRF with table id 10 and fib index 3, a client now reads back 3 while fwd_table_id4 in the same message is still a table id. The existing message should keep returning a table id.",
+      "revId": "77cff5d53519c7725cb401fe8af17086efb0feff",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "29687731_33b1eb77",
+        "filename": "src/plugins/cnat/cnat_inline.h",
+        "patchSetId": 45
+      },
+      "lineNbr": 192,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:43:06Z",
+      "side": 1,
+      "message": "Ports are freed under ts_scope_id[VLIB_RX] but allocated under a different id: cnat-output uses vnet_buffer (b)-\u003eip.fib_index (cnat_node_feature.c:393) and the VIP path uses CNAT_FIB_TABLE (cnat_src_policy.c:27). These differ as soon as b-\u003eflow_id is set before the lookup. Example: flow_id \u003d 5, and only the fib 0 allocator is set up through the API without USE_AS_DEFAULT. On expiry, cnat_get_src_port_allocator (5) falls back to default_src_ports, which is NULL, and the free dereferences it. When a default exists, the bit is cleared in the wrong allocator: one allocator leaks the port and the other can hand out a port that is still in use. Storing the allocating scope with the rewrite, as rw_fib_index did, would avoid this.",
+      "revId": "77cff5d53519c7725cb401fe8af17086efb0feff",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "e728a75d_7398a90e",
+        "filename": "src/plugins/cnat/cnat_node.h",
+        "patchSetId": 45
+      },
+      "lineNbr": 1236,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:43:06Z",
+      "side": 1,
+      "message": "cnat also stores the session index in b-\u003eflow_id after every lookup, and nothing clears it when the buffer leaves the cnat nodes. If the same buffer goes through a cnat lookup again, the old session index becomes the scope. Example: a VXLAN or IPIP packet decapsulated by VPP on an interface with cnat enabled (ipip and the non-offload vxlan decap keep flow_id). The inner flow is keyed on the outer flow\u0027s session index instead of the tunnel fib, and its reply, which arrives with flow_id 0, misses the reverse session. Should cnat reset flow_id once it has read it?",
+      "revId": "77cff5d53519c7725cb401fe8af17086efb0feff",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "e9d9ee56_6b6761fc",
+        "filename": "src/plugins/cnat/cnat_node_feature.c",
+        "patchSetId": 45
+      },
+      "lineNbr": 345,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:43:06Z",
+      "side": 1,
+      "message": "I agree with Nathan\u0027s ps37 comment that this should use ts-\u003ets_scope_id[VLIB_RX], and the same applies to cnat_node_snat.c:142. Both still use the fib index, and this one is the allocation side of the port-free mismatch noted in cnat_inline.h.",
+      "revId": "77cff5d53519c7725cb401fe8af17086efb0feff",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "42ebff5f_c9059bf1",
+        "filename": "src/plugins/cnat/cnat_node_lookup.c",
+        "patchSetId": 45
+      },
+      "lineNbr": 109,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:43:06Z",
+      "side": 1,
+      "message": "Before this change the writeback keyed the reverse session on the egress interface fib (set_buffer_fib_index_from_interface), which is where return packets arrive. It now uses the policy ret scope for SNAT and mirrors the ingress scope for DNAT. Example: a feature-mode translation with the client in fib 0 and the backend reached through pg1 bound to table 10. The reply comes in on pg1 with fib 10, misses the reverse session keyed on 0, and leaves untranslated. The same happens for output SNAT with the CLI default rscope 0 on an egress interface in another VRF. Is this change intended? If so it needs a test and a line in the commit message.",
+      "revId": "77cff5d53519c7725cb401fe8af17086efb0feff",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "960eedcc_22dc4d47",
+        "filename": "src/plugins/cnat/cnat_snat_policy.c",
+        "patchSetId": 45
+      },
+      "lineNbr": 640,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:43:06Z",
+      "side": 1,
+      "message": "I agree with Nathan\u0027s ps37 comment that the SNAT client needs a real fib index (cpe-\u003ecc_fib_index). ret_scope_id is still passed as the client fib here, at lines 513 and 525, and in cnat_rsession_create_client. So an opaque ret scope that is not a fib index, such as a tenant id, installs the client into a fib that does not exist.",
+      "revId": "77cff5d53519c7725cb401fe8af17086efb0feff",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
