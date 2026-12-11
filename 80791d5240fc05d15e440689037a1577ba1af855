@@ -16,6 +16,24 @@
       "message": "why we move this?",
       "revId": "80791d5240fc05d15e440689037a1577ba1af855",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "b5a72410_1d490b82",
+        "filename": "src/plugins/http/http2/http2.c",
+        "patchSetId": 10
+      },
+      "lineNbr": 308,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-11T15:23:30Z",
+      "side": 0,
+      "message": "codex kinda followed rule to avoid forward declarations and moved pieces of code",
+      "parentUuid": "530c999d_7031d56c",
+      "revId": "80791d5240fc05d15e440689037a1577ba1af855",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
