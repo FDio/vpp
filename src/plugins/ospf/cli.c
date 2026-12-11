@@ -899,6 +899,7 @@ set_ospf_authentication_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   if (cli_get (ctx, "key-id") == 0)
     return clib_error_return (0, "key-id is expected with key");
 
+  /* coverity[overrun-call] - the algorithm has a default */
   return ospf_auth_key_add (oif, cli_u64 (ctx, "key-id", 0), cli_index (ctx, "algorithm"),
 			    key->str);
 }

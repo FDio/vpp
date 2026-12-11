@@ -1183,6 +1183,7 @@ ospf_spf_external (ospf_spf_t *spf, ospf_lsa_t *lsa, ospf_area_t *nssa,
 	}
     }
 
+  /* coverity[overflow_assign] - ~0 means no area */
   spf->area_index = nssa ? nssa - ospf_main.areas : ~0;
 
   /* a type 2 metric is larger than any path inside the AS */
