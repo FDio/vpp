@@ -1,0 +1,106 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "20cb19f3_fafceb13",
+        "filename": "src/plugins/cnat/cnat_node_vip.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 82,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:47Z",
+      "side": 1,
+      "message": "This new assignment applies src_ep.ce_port to every new flow, and the lockless retry below runs only when ce_port \u003d\u003d 0. So with a fixed src_ep port, every client flow to the same backend gets the same return 5-tuple (backend:port -\u003e snat_ip:ce_port). cnat_rsession_create is then called with sport \u003d\u003d NULL and overwrites the previous flow\u0027s live return session. Two clients to a VIP whose path has src_ep port 5000 are enough to trigger it. Should a fixed src port still go through the collision check, or be rejected without ALLOCATE_PORT?",
+      "revId": "ebb7d65555472390a779478d16e5bafd187a3f2c",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "af269d53_4503b27f",
+        "filename": "src/plugins/cnat/cnat_node_vip.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 86,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:47Z",
+      "side": 1,
+      "message": "The parent also checked !(trk0-\u003ect_flags \u0026 CNAT_TRK_FLAG_NO_NAT) here. With it removed, a NO_NAT path that has a src_ep address is now source-NATed in the FIB/VIP node. The VIP path never sets CNAT_TS_RW_FLAG_NO_NAT, so nothing else stops it. Was this intended? The commit message does not mention it.",
+      "revId": "ebb7d65555472390a779478d16e5bafd187a3f2c",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "660e96f8_78486a3c",
+        "filename": "src/plugins/cnat/cnat_node_vip.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 173,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:47Z",
+      "side": 1,
+      "message": "When this is reached from the ts_rw_bm \u003d\u003d 0 caller (a ts pre-allocated by cnat-input), there is no rollback. The forward session stays in the DB with a FIB rewrite whose next node is DROP. Retransmits of that flow then hit CNAT_LOOKUP_IS_OK and are dropped until the session ages out, even after ports become free. Should that caller also roll back the rewrite, or clear the CNAT_LOCATION_FIB bit?",
+      "revId": "ebb7d65555472390a779478d16e5bafd187a3f2c",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "85b2cacb_d191c651",
+        "filename": "src/plugins/cnat/cnat_types.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 211,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:47Z",
+      "side": 1,
+      "message": "weight is parsed as u32 and silently truncated to u8. For example, \u0027weight 300\u0027 becomes 44, and \u0027weight 256\u0027 becomes 0, which cnat_translation_update then turns into 1. Please reject values above 255 here.",
+      "revId": "ebb7d65555472390a779478d16e5bafd187a3f2c",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "2990ec5f_be3fef21",
+        "filename": "src/plugins/cnat/cnat_types.h",
+        "patchSetId": 2
+      },
+      "lineNbr": 31,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:47Z",
+      "side": 1,
+      "message": "Lowering the default from 100 to 16 also changes the existing retry loop in cnat_node_lookup.c, which falls back to the stale-overwrite callback after session_max_port_retries. Combined with drop_on_exhaustion, the VIP path now drops a new flow after 16 random probes (one on the original port plus 16 retries), not after a scan of [1024..65535] as the commit message says. Also, hport |\u003d 1024 maps 0..1023 onto 1024..2047, so those ports are picked twice as often. Could the default stay at 100, or could the commit message describe the real behaviour?",
+      "revId": "ebb7d65555472390a779478d16e5bafd187a3f2c",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "400caf35_314ce9bc",
+        "filename": "test/test_cnat.py",
+        "patchSetId": 2
+      },
+      "lineNbr": 2552,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:47Z",
+      "side": 1,
+      "message": "All 12 backends have weight 100, so the GCD step normalizes every weight to 1 and this only tests unweighted Maglev. Please add a case with unequal weights (for example 1 and 3) that checks the lb_maglev bucket counts or the flow split. Please also add a test that an existing session keeps reaching a backend after it is set to DRAIN, and one for the drop when all retries fail.",
+      "revId": "ebb7d65555472390a779478d16e5bafd187a3f2c",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
