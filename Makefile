@@ -1004,7 +1004,7 @@ docs:
 .PHONY: pkg-verify
 pkg-verify: $(BR)/.deps.ok reproducibility-reset install-opt-deps install-ext-deps
 	$(call banner,"Building for PLATFORM=vpp")
-	@$(MAKE) CC=$(CC) -C build-root PLATFORM=vpp TAG=vpp wipe-all install-packages
+	@$(MAKE) CC=$(CC) -C build-root PLATFORM=vpp TAG=vpp wipe-all install-packages VPP_EXTRA_CMAKE_ARGS="-DOPENSSL_USE_STATIC_LIBS=ON"
 	$(call banner,"Building sample-plugin")
 	@$(MAKE) CC=$(CC) -C build-root PLATFORM=vpp TAG=vpp sample-plugin-install
 	$(call banner,"Building libmemif")
