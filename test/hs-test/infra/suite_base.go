@@ -113,12 +113,23 @@ func ImageReference(image string) string {
 }
 
 const (
-	// kept short because the per-test volume path below it carries VPP's api
-	// socket, which sun_path limits to 107 usable bytes
-	LogDir      string = "/tmp/hst/"
+	// where runs keep what they share, the CPU reservations, and by default their logs
+	hstTmpDir   string = "/tmp/hst/"
 	VolumeDir   string = "/vol"
 	MWWideLabel string = "MWWide"
 )
+
+// LogDir is where tests leave their logs, core dumps and generated configs, HST_LOG_DIR if it
+// is set. Keep it short: the per-test volume path below it carries VPP's api socket, which
+// sun_path limits to 107 usable bytes.
+var LogDir = logDir()
+
+func logDir() string {
+	if dir := os.Getenv("HST_LOG_DIR"); dir != "" {
+		return strings.TrimSuffix(dir, "/") + "/"
+	}
+	return hstTmpDir
+}
 
 type HstSuite struct {
 	ProcessIndex        string

@@ -305,6 +305,13 @@ dumps and generated configs, and the ``summary`` directory holding the Ginkgo
 report. Unlike ``cleanup-hst`` it is not per run, so do not use it while another
 checkout is testing.
 
+``HST_LOG_DIR=<dir>`` makes a run leave its logs, core dumps and generated configs
+in ``<dir>`` instead, and ``make test-wipe HST_LOG_DIR=<dir>`` removes that. The
+CPU reservations described below stay in ``/tmp/hst``, so that runs with different
+log directories still share the machine's cores. Keep the path short: VPP's api
+socket is reached through a per-test directory below it, and the kernel limits
+socket paths to 107 bytes.
+
 Container CPUs are pinned and handed out from the start of the allocator's list, so
 two runs left to themselves pin to the same cores while the rest of the machine
 idles. Each run therefore reserves the cores it may use before Ginkgo starts, and no

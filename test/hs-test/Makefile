@@ -175,9 +175,16 @@ LABEL_ARG := $(if $(LABEL),--label="$(LABEL)")
 
 FORCE_BUILD?=true
 
-# where tests leave their logs, core dumps, cpu reservations and generated configs.
-# must match LogDir in infra/suite_base.go
+# where runs keep their cpu reservations and, unless HST_LOG_DIR names another directory, where
+# tests leave their logs, core dumps and generated configs. must match hstTmpDir and LogDir in
+# infra/suite_base.go
 HST_TMP_DIR:=/tmp/hst
+LOG_DIR:=$(HST_TMP_DIR)
+DOCKER_LOG_DIR:=
+ifneq ($(filter-out $(HST_TMP_DIR),$(abspath $(HST_LOG_DIR))),)
+LOG_DIR:=$(abspath $(HST_LOG_DIR))
+DOCKER_LOG_DIR:=-v $(LOG_DIR):$(LOG_DIR) -e HST_LOG_DIR=$(LOG_DIR)
+endif
 
 # privileged is needed for "ip netns" otherwise we are not able to create namespace
 DOCKER_CAPABILITIES:=--privileged
@@ -188,7 +195,7 @@ DOCKER_VOLUMES:=-v $(WS_ROOT):$(WS_ROOT) -v /var/run/docker.sock:/var/run/docker
 	-v /etc/localtime:/etc/localtime:ro $(CORE_VOLUME) -v $(GO_BUILD_CACHE_VOLUME):/root/.cache/go-build
 DOCKER_PROXY:=-e HTTP_PROXY=$(HTTP_PROXY) -e HTTPS_PROXY=$(HTTPS_PROXY) -e NO_PROXY=$(NO_PROXY)
 DOCKER_COMMON_ARGS:=$(DOCKER_TTY) --rm $(DOCKER_CAPABILITIES) $(DOCKER_DEVICES) $(DOCKER_PROXY) \
-		-e GITHUB_REPO_URL=$(GITHUB_REPO_URL) $(DOCKER_VOLUMES) --name $(GINKGO_CONTAINER) \
+		-e GITHUB_REPO_URL=$(GITHUB_REPO_URL) $(DOCKER_VOLUMES) $(DOCKER_LOG_DIR) --name $(GINKGO_CONTAINER) \
 		--label io.fd.hs-test.run=$(RUN_ID) hs-test/ginkgo:$(RUN_ID) \
 		.$(HS_ROOT)/hs_test.sh --persist=$(PERSIST) --verbose=$(VERBOSE) \
 		--debug=$(DEBUG) --cpus=$(CPUS) --vppsrc=$(VPPSRC) --parallel=$(PARALLEL) \
@@ -227,6 +234,7 @@ help:
 	@echo " DEBUG=[true|false]       - attach VPP to GDB"
 	@echo " DRYRUN=[true|false]      - set up containers but don't run tests"
 	@echo " GINKGO_TIMEOUT=[Ns/m/h]  - Ginkgo timeout override (3h by default)"
+	@echo " HST_LOG_DIR=[dir]        - where tests leave their logs, core dumps and configs (/tmp/hst by default)"
 	@echo " HT=[true|false]          - enable or disable hyperthread allocation (false by default)"
 	@echo " LABEL=[suite labels]     - filter by suite labels, case insensitive (https://onsi.github.io/ginkgo/#spec-labels)"
 	@echo " MW_PARALLEL=[true|false] - allow MW suites to run in parallel workers (false by default)"
@@ -305,7 +313,7 @@ test-cov: .deps.ok .build.cov.ok wipe-lcov
 test-leak: FORCE_BUILD=false
 test-leak: .deps.ok .build_debug.ok
 	docker run $(DOCKER_TTY) --rm $(DOCKER_CAPABILITIES) $(DOCKER_DEVICES) $(DOCKER_PROXY)\
-		-e GITHUB_REPO_URL=$(GITHUB_REPO_URL) $(DOCKER_VOLUMES) --name $(GINKGO_CONTAINER) \
+		-e GITHUB_REPO_URL=$(GITHUB_REPO_URL) $(DOCKER_VOLUMES) $(DOCKER_LOG_DIR) --name $(GINKGO_CONTAINER) \
 		--label io.fd.hs-test.run=$(RUN_ID) hs-test/ginkgo:$(RUN_ID) \
 		.$(HS_ROOT)/hs_test.sh --test=$(TEST) --skip=$(SKIP) --debug_build=true --leak_check=true --vppsrc=$(VPPSRC) \
 		--timeout=$(TIMEOUT) --ginkgo_timeout=$(GINKGO_TIMEOUT) --vpp_cpus=$(VPP_CPUS) --hs_root=$(HS_ROOT) \
@@ -447,8 +455,8 @@ remove-hst-images:
 # recreated by the next run.
 .PHONY: test-wipe
 test-wipe:
-	@echo "Removing $(HST_TMP_DIR) and $(HS_ROOT)/summary"
-	@sudo rm -rf $(HST_TMP_DIR) $(HS_ROOT)/summary
+	@echo "Removing $(LOG_DIR) and $(HS_ROOT)/summary"
+	@sudo rm -rf $(LOG_DIR) $(HS_ROOT)/summary
 
 .PHONY: clear-hst-registry
 clear-hst-registry:

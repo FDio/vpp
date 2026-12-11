@@ -393,7 +393,7 @@ func (c *Container) Run() {
 }
 
 func (c *Container) createVolumePaths() {
-	workingVolumeDir := LogDir + GetCurrentTestName() + VolumeDir
+	workingVolumeDir := LogDir + GetCurrentTestName() + "/" + c.Suite.GetTestId() + VolumeDir
 	workDirReplacer := strings.NewReplacer("$HST_DIR", workDir)
 	volDirReplacer := strings.NewReplacer("$HST_VOLUME_DIR", workingVolumeDir)
 
@@ -413,7 +413,7 @@ func (c *Container) createVolumePaths() {
 
 func (c *Container) addVolume(hostDir string, containerDir string, isDefaultWorkDir bool) {
 	var volume Volume
-	volume.HostDir = strings.Replace(hostDir, "vol", c.Suite.GetTestId()+"/"+"vol", 1)
+	volume.HostDir = hostDir
 	volume.ContainerDir = containerDir
 	volume.IsDefaultWorkDir = isDefaultWorkDir
 	c.Volumes[hostDir] = volume
@@ -422,7 +422,7 @@ func (c *Container) addVolume(hostDir string, containerDir string, isDefaultWork
 	if pathLen := len(volume.HostDir) + len(defaultApiSocketFilePath); volume.IsDefaultWorkDir && pathLen > 107 {
 		Log("**************************************************************\n"+
 			"Api socket path is %d bytes, over the %d the kernel accepts.\n"+
-			"Connecting to VPP will fail. Shorten the test name or LogDir.\n"+
+			"Connecting to VPP will fail. Shorten the test name or HST_LOG_DIR.\n"+
 			"**************************************************************", pathLen, 107)
 	}
 }

@@ -12,9 +12,10 @@ import (
 	"github.com/docker/docker/api/types/filters"
 )
 
-// Concurrent test runs share one machine's CPUs by recording what they hold in a
-// table under LogDir, guarded by an flock. Container CPUs are pinned and handed out
-// from the start of the allocator's list, so without this two runs pin to the same
+// Concurrent test runs share one machine's CPUs by recording what they hold in a table in
+// /tmp/hst, guarded by an flock. The table stays there when HST_LOG_DIR moves a run's logs, so
+// that runs with different log directories still see each other. Container CPUs are pinned and
+// handed out from the start of the allocator's list, so without this two runs pin to the same
 // cores while the rest of the machine idles.
 //
 // Settling a share rewrites the whole table under the lock: every live run is cut
@@ -30,8 +31,8 @@ import (
 // just cut back can briefly overlap with the newcomer.
 
 const (
-	reservationPath     = LogDir + "cpu-reservations"
-	reservationLockPath = LogDir + "cpu-reservations.lock"
+	reservationPath     = hstTmpDir + "cpu-reservations"
+	reservationLockPath = hstTmpDir + "cpu-reservations.lock"
 
 	// A run using MW parallelism allocates per NUMA node and needs whole nodes, so
 	// it takes the machine instead of a share and is never asked to give any back.
