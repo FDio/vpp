@@ -1,0 +1,22 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "f374beb8_371300d5",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 3
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-11T23:11:30Z",
+      "side": 1,
+      "message": "Done, thanks. PS3 only shortens the message and rebases on master now that 48831 is merged, so the code is the same as in PS2.",
+      "parentUuid": "bd1faaf2_5f12a51a",
+      "revId": "9b8394dc2f2b8afbde92f064301bd70215e4cd3f",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
