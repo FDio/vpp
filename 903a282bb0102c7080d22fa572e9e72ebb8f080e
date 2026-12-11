@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "440500ca_2564b0ea",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 9
+      },
+      "writtenOn": "2026-12-11T23:31:17Z",
+      "side": 1,
+      "message": "i think it is wrong to allow allmulticast in first place. Right thing will be to remove rte_eth_allmulticast_enable call instead and program only what is enabled.",
+      "revId": "903a282bb0102c7080d22fa572e9e72ebb8f080e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
