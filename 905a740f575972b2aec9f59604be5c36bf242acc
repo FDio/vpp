@@ -35,6 +35,23 @@
       "tag": "prview:78d51056336e066720f0d4ed975f70c0:905a740f575972b2aec9f59604be5c36bf242acc",
       "revId": "905a740f575972b2aec9f59604be5c36bf242acc",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "eafec416_ac02e4af",
+        "filename": "src/plugins/cnat/cnat_snat_policy.c",
+        "patchSetId": 4
+      },
+      "lineNbr": 603,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:42:58Z",
+      "side": 1,
+      "message": "cspm-\u003edefault_src_ports points into the cspm-\u003esrc_ports vector (see the comment in cnat_src_policy.h), and cnat_init_port_allocator() calls vec_validate_aligned() on that vector for each new FIB. Scenario: `set cnat snat-policy addr 30.0.0.1` sets default_src_ports to \u0026src_ports[0]. Then `set cnat snat-policy addr 40.0.0.1 fib 5` grows src_ports to 6 entries and can move the vector. Before this change, the non-default CLI call re-pointed default_src_ports to the new slot, which hid the problem. Now it keeps the old address. A new flow in an unmapped FIB 7 then falls back to the default SNAT policy, and cnat_allocate_port(7) uses default_src_ports in freed memory, as does cnat_free_port when the flow expires. This is the same class as Benoit\u0027s comment on snat_default_policy. Storing the default as a FIB index, or re-pointing it after the vec_validate, would fix both.",
+      "revId": "905a740f575972b2aec9f59604be5c36bf242acc",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
