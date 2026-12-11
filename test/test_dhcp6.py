@@ -22,6 +22,7 @@ from scapy.layers.dhcp6 import (
 from scapy.layers.inet6 import IPv6, Ether, UDP
 
 from framework import VppTestCase
+from virtual_time import VirtualTimeMixin
 from asfframework import tag_fixme_vpp_workers, tag_run_solo
 from vpp_papi import VppEnum
 from config import config
@@ -247,8 +248,10 @@ class TestDHCPv6DataPlane(VppTestCase):
 
 @tag_run_solo
 @unittest.skipIf("dhcp" in config.excluded_plugins, "Exclude DHCP plugin tests")
-class TestDHCPv6IANAControlPlane(VppTestCase):
+class TestDHCPv6IANAControlPlane(VirtualTimeMixin, VppTestCase):
     """DHCPv6 IA NA Control Plane Test Case"""
+
+    virtual_time_step = 0.1
 
     @classmethod
     def setUpClass(cls):
@@ -343,8 +346,7 @@ class TestDHCPv6IANAControlPlane(VppTestCase):
     def wait_for_packet(self, msg_type, timeout=None, is_resend=False):
         if timeout is None:
             timeout = 3
-        rx_list = self.pg0.get_capture(1, timeout=timeout)
-        packet = rx_list[0]
+        packet = self.wait_for_captured_packet(self.pg0, timeout)
         self.validate_packet(packet, msg_type, is_resend=is_resend)
 
     def wait_for_solicit(self, timeout=None, is_resend=False):
@@ -398,13 +400,13 @@ class TestDHCPv6IANAControlPlane(VppTestCase):
         self.wait_for_request()
         self.send_reply()
 
-        self.sleep(1)
+        self.pass_time(1)
 
         self.wait_for_renew()
 
         self.pg_enable_capture(self.pg_interfaces)
 
-        self.sleep(1)
+        self.pass_time(1)
 
         self.wait_for_rebind()
 
@@ -417,7 +419,7 @@ class TestDHCPv6IANAControlPlane(VppTestCase):
         self.send_advertise(t1=20, t2=40, ianaopts=ia_na_opts)
         self.wait_for_request()
         self.send_reply(t1=20, t2=40, ianaopts=ia_na_opts)
-        self.sleep(0.1)
+        self.pass_time(0.1)
 
         # check FIB for new address
         new_addresses = self.get_addresses()
@@ -425,7 +427,7 @@ class TestDHCPv6IANAControlPlane(VppTestCase):
         addr = list(new_addresses)[0]
         self.assertEqual(addr, "7:8::2")
 
-        self.sleep(2)
+        self.pass_time(2)
 
         # check that the address is deleted
         fib = self.vapi.ip_route_dump(0, True)
@@ -441,7 +443,7 @@ class TestDHCPv6IANAControlPlane(VppTestCase):
         self.send_packet(DHCP6_Request)
         self.send_packet(DHCP6_Renew)
         self.send_packet(DHCP6_Rebind)
-        self.sleep(1)
+        self.pass_time(1)
         self.wait_for_solicit(is_resend=True)
 
     def test_sending_inappropriate_packets(self):
@@ -474,7 +476,7 @@ class TestDHCPv6IANAControlPlane(VppTestCase):
         ia_na_opts = DHCP6OptIAAddress(addr="7:8::2", preflft=4, validlft=3)
         self.send_reply(ianaopts=ia_na_opts)
 
-        self.sleep(0.5)
+        self.pass_time(0.5)
 
         # check FIB contains no addresses
         fib = self.vapi.ip_route_dump(0, True)
@@ -491,7 +493,7 @@ class TestDHCPv6IANAControlPlane(VppTestCase):
         ia_na_opts = DHCP6OptIAAddress(addr="7:8::2", preflft=4, validlft=8)
         self.send_reply(t1=80, t2=40, ianaopts=ia_na_opts)
 
-        self.sleep(0.5)
+        self.pass_time(0.5)
 
         # check FIB contains no addresses
         fib = self.vapi.ip_route_dump(0, True)
