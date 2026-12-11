@@ -340,6 +340,72 @@ second-order optimizations it implements. Almost as an afterthought, it
 calls dispatch_node which actually calls the graph node dispatch
 function.
 
+Node counters
+-------------
+
+Graph nodes count what happens to the packets they process, for
+example the packets they drop and why. Each counter has a name, a
+description and a severity, and appears in ``show errors`` and in the
+stats segment as ``/err/<node name>/<counter name>``.
+
+The counters of a node are one list, with an item for each counter:
+
+.. code-block:: c
+
+   #define foreach_foo_error(_)                                                \
+     _ (I, NONE, "packets processed")                                         \
+     _ (E, NO_SESSION, "no session found")                                    \
+     _ (W, TOO_BIG, "packet too big")
+
+The first field is the severity, ``E`` (error), ``W`` (warning) or ``I``
+(info), then the symbol and the description. The name of the counter is
+the symbol in lower case, here ``none``, ``no_session`` and
+``too_big``.
+
+The header of the node declares the counters with
+
+.. code-block:: c
+
+   VLIB_NODE_COUNTERS_DECLARE (foo_error, FOO_ERROR, foreach_foo_error);
+
+which makes the type ``foo_error_t`` with the values ``FOO_ERROR_NONE``,
+``FOO_ERROR_NO_SESSION`` and ``FOO_ERROR_TOO_BIG``. The registration of
+the node makes the array of the counters in place. The array ends with
+an empty item, so the registration does not give the number of counters:
+
+.. code-block:: c
+
+   VLIB_REGISTER_NODE (foo_node) = {
+     .name = "foo",
+     .error_counters = VLIB_NODE_COUNTERS (foreach_foo_error),
+     ...
+   };
+
+Several nodes can share one array, each node has its own counters. One
+source file defines the ``foo_error_counters`` array, which the header
+declares:
+
+.. code-block:: c
+
+   VLIB_NODE_COUNTERS_DEFINE (foo_error, foreach_foo_error);
+
+and the nodes register it with
+``.error_counters = foo_error_counters``. The node function counts with
+the symbols:
+
+.. code-block:: c
+
+   b->error = node->errors[FOO_ERROR_NO_SESSION];
+   vlib_node_increment_counter (vm, node->node_index, FOO_ERROR_TOO_BIG, 1);
+
+More fields of the counter can follow the description. A counter which
+needs a name other than its symbol in lower case gives it with
+``.name``:
+
+.. code-block:: c
+
+   _ (E, BUFFER_ALLOC, "buffer allocation failed", .name = "buffer-alloc-fail")
+
 Process / thread model
 ----------------------
 
