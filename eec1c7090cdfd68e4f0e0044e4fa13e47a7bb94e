@@ -87,6 +87,23 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "a0a28567_9d26af15",
+        "filename": "src/plugins/cnat/cnat_node_lookup.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 103,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:43:29Z",
+      "side": 1,
+      "message": "Is this safe against the scanner? Scenario: a backend is marked for delete. A worker creates a new forward session in cnat-lookup. Before that buffer reaches writeback, the main-thread scanner sees the session as stale through the marked tracker and frees it, dropping the refcount to 0 and destroying the ts. The worker then gets the freed (or reused) ts here, increments its refcount and adds a return session pointing at it. The old guard narrowed this window. Without it, debug images hit the ASSERT in pool_elt_at_index and release images corrupt another flow\u0027s timestamp. 48354 keeps the _if_exists check for this path.",
+      "revId": "eec1c7090cdfd68e4f0e0044e4fa13e47a7bb94e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "3de717b0_76f0a0c2",
