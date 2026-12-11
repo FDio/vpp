@@ -679,6 +679,93 @@ af_packet_clear_hw_interface_counters (u32 instance)
   /* Nothing for now */
 }
 
+/*
+ * Drop every frame still sitting in the RX ring(s) of an interface.
+ *
+ * Frames that the kernel queued just before the host link went down (during
+ * admin-down, is_admin_up is cleared ~25-45 ms before the netlink link-down
+ * takes effect) are never read while the interface is down. Without this
+ * flush they are delivered on the next admin-up, seconds late (e.g. stale BFD
+ * control packets that overwrite bfd.RemoteDiscr after a detection timeout).
+ *
+ * Caller requirements:
+ *  - apif->is_admin_up == 0: workers skip this interface (node.c), so nobody
+ *    else is touching the ring / next_rx_block / pending state;
+ *  - host link still down: the kernel is not adding new frames, so the ring
+ *    content is stable while we walk it.
+ *
+ * Returning a block/frame to the kernel = writing TP_STATUS_KERNEL to its
+ * status word, exactly what the input node does after consuming it.
+ */
+static void
+af_packet_flush_rx_rings (af_packet_if_t *apif, u32 *n_units, u32 *n_pkts)
+{
+  af_packet_queue_t *rxq;
+
+  vec_foreach (rxq, apif->rx_queues)
+    {
+      if (!rxq->rx_ring || !rxq->rx_req)
+	continue;
+
+      if (apif->version == TPACKET_V3)
+	{
+	  /* V3: ring of blocks, each block holds num_pkts frames. Blocks are
+	   * handed to user space in order, so walk from next_rx_block until
+	   * the first block still owned by the kernel. */
+	  u32 block_nr = rxq->rx_req->req3.tp_block_nr;
+	  u32 block = rxq->next_rx_block;
+
+	  for (u32 i = 0; i < block_nr; i++)
+	    {
+	      block_desc_t *bd = (block_desc_t *) rxq->rx_ring[block];
+	      u32 status =
+		__atomic_load_n (&bd->hdr.bh1.block_status, __ATOMIC_ACQUIRE);
+
+	      if (!(status & TP_STATUS_USER))
+		break;
+
+	      *n_pkts += bd->hdr.bh1.num_pkts;
+	      (*n_units)++;
+	      __atomic_store_n (&bd->hdr.bh1.block_status, TP_STATUS_KERNEL,
+				__ATOMIC_RELEASE);
+	      block = (block + 1) % block_nr;
+	    }
+	  rxq->next_rx_block = block;
+	}
+      else
+	{
+	  /* V2: flat ring of fixed-size frames, contiguous from rx_ring[0]
+	   * (same addressing as af_packet_v2_device_input_fn). */
+	  u32 frame_size = rxq->rx_req->req.tp_frame_size;
+	  u32 frame_nr = rxq->rx_req->req.tp_frame_nr;
+	  u8 *ring_start = rxq->rx_ring[0];
+	  u32 frame = rxq->next_rx_frame;
+
+	  for (u32 i = 0; i < frame_nr; i++)
+	    {
+	      tpacket2_hdr_t *tph =
+		(tpacket2_hdr_t *) (ring_start + frame * frame_size);
+	      u32 status = __atomic_load_n (&tph->tp_status, __ATOMIC_ACQUIRE);
+
+	      if (!(status & TP_STATUS_USER))
+		break;
+
+	      (*n_pkts)++;
+	      (*n_units)++;
+	      __atomic_store_n (&tph->tp_status, TP_STATUS_KERNEL,
+				__ATOMIC_RELEASE);
+	      frame = (frame + 1) % frame_nr;
+	    }
+	  rxq->next_rx_frame = frame;
+	}
+
+      /* forget any half-consumed V3 block */
+      rxq->is_rx_pending = 0;
+      rxq->num_rx_pkts = 0;
+      rxq->rx_frame_offset = 0;
+    }
+}
+
 static clib_error_t *
 af_packet_interface_admin_up_down (vnet_main_t * vnm, u32 hw_if_index,
 				   u32 flags)
@@ -693,7 +780,24 @@ af_packet_interface_admin_up_down (vnet_main_t * vnm, u32 hw_if_index,
   if (apif->host_if_index < 0)
     return 0; /* no error */
 
-  apif->is_admin_up = (flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP) != 0;
+  u8 want_up = (flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP) != 0;
+  u32 flushed_units = 0, flushed_pkts = 0;
+
+  /*
+   * down -> up: discard frames left in the RX ring from before the link went
+   * down. Must happen BEFORE is_admin_up is set (workers start reading the
+   * ring as soon as it is 1) and BEFORE the netlink link-up (kernel starts
+   * queueing new frames again).
+   */
+  if (want_up && !apif->is_admin_up)
+    {
+      af_packet_flush_rx_rings (apif, &flushed_units, &flushed_pkts);
+      /* make the ring/next_rx_block updates visible before workers see
+       * is_admin_up == 1 */
+      CLIB_MEMORY_STORE_BARRIER ();
+    }
+
+  apif->is_admin_up = want_up;
 
   if (apif->is_admin_up)
     {
@@ -705,6 +809,13 @@ af_packet_interface_admin_up_down (vnet_main_t * vnm, u32 hw_if_index,
       hw_flags = 0;
       error = vnet_netlink_set_link_state (apif->host_if_index, 0);
     }
+
+  if (flushed_pkts)
+    vlib_log_notice (apm->log_class,
+		     "%s: dropped %u stale rx frame(s) left in the ring "
+		     "while the interface was down",
+		     apif->host_if_name, flushed_pkts);
+
   if (error)
     {
       clib_warning ("%U", format_clib_error, error);
