@@ -1,0 +1,38 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "831da52f_59373664",
+        "filename": "src/plugins/cnat/cnat_inline.h",
+        "patchSetId": 1
+      },
+      "lineNbr": 225,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:43:14Z",
+      "side": 1,
+      "message": "iproto is also left at 0 in three other cases: ICMP types that are neither echo nor error (for example timestamp or ICMPv6 NS), ICMP errors whose inner packet is ICMP but not echo, and IPv6 packets whose next header is an extension header such as a fragment header. These will now count as \u0027unsupported protocol\u0027 too. That is fine, but the comment and commit message could say so, since a fragmented IPv6 UDP flow counted under that name may confuse whoever reads the counter.",
+      "revId": "31cffa36019b32f25fe614daf29f629ff6ff65b7",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "17bcba33_0624f579",
+        "filename": "src/plugins/cnat/cnat_node_vip.c",
+        "patchSetId": 1
+      },
+      "lineNbr": 238,
+      "author": {
+        "id": 3323
+      },
+      "writtenOn": "2026-12-11T01:43:14Z",
+      "side": 1,
+      "message": "The return node still counts iproto \u003d\u003d 0 packets as \u0027unknown session\u0027. For example, a GRE or ESP packet sent to an SNAT address with a return-only client lands there. To match the SNAT nodes, should it use CNAT_ERROR_UNSUPPORTED_PROTO when the state is CNAT_LOOKUP_IS_UNSUPPORTED_PROTO?",
+      "revId": "31cffa36019b32f25fe614daf29f629ff6ff65b7",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
