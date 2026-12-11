@@ -104,6 +104,9 @@ typedef struct
   u16 num_rx_pkts;
   u8 is_rx_pending;
   u8 is_tx_pending;
+  /* V3: drop the block at next_rx_block once user owned (it holds packets
+   * queued before the last admin down) */
+  u8 drop_next_rx_block;
   vnet_hw_if_rx_mode mode;
 } af_packet_queue_t;
 

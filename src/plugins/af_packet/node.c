@@ -22,7 +22,9 @@
 #define foreach_af_packet_input_error                                         \
   _ (PARTIAL_PKT, "partial packet")                                           \
   _ (TIMEDOUT_BLK, "timed out block")                                         \
-  _ (TOTAL_RECV_BLK, "total received block")
+  _ (TOTAL_RECV_BLK, "total received block")                                  \
+  _ (STALE_BLK, "dropped block queued before admin down")                     \
+  _ (STALE_PKT, "dropped packet queued before admin down")
 typedef enum
 {
 #define _(f,s) AF_PACKET_INPUT_ERROR_##f,
@@ -273,6 +275,26 @@ af_packet_v3_device_input_fn (vlib_main_t *vm, vlib_node_runtime_t *node,
     next_index = VNET_DEVICE_INPUT_NEXT_IP4_INPUT;
   else
     next_index = VNET_DEVICE_INPUT_NEXT_ETHERNET_INPUT;
+
+  /* Late handoff of the block that was kernel owned during the admin-up
+   * purge: it holds packets queued before admin down, drop it as a whole. */
+  if (PREDICT_FALSE (rx_queue->drop_next_rx_block))
+    {
+      bd = (block_desc_t *) rx_queue->rx_ring[block];
+      if (!(__atomic_load_n (&bd->hdr.bh1.block_status, __ATOMIC_ACQUIRE) &
+	    TP_STATUS_USER))
+	goto done;
+      vlib_error_count (vm, node->node_index, AF_PACKET_INPUT_ERROR_STALE_BLK,
+			1);
+      vlib_error_count (vm, node->node_index, AF_PACKET_INPUT_ERROR_STALE_PKT,
+			bd->hdr.bh1.num_pkts);
+      __atomic_store_n (&bd->hdr.bh1.block_status, TP_STATUS_KERNEL,
+			__ATOMIC_RELEASE);
+      block = (block + 1) % block_nr;
+      rx_queue->next_rx_block = block;
+      rx_queue->drop_next_rx_block = 0;
+      bd = 0;
+    }
 
   if ((((block_desc_t *) (block_start = rx_queue->rx_ring[block]))
 	 ->hdr.bh1.block_status &
