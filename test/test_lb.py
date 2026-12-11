@@ -25,6 +25,7 @@ import unittest
   - IP4 to L3DSR encap on per-port vip case
   - IP4 to L3DSR encap on per-port vip with src_ip_sticky case
   - IP4 to NAT4 encap on per-port vip case
+  - IP4 to NAT4 encap on per-port vip case, return path
   - IP6 to NAT6 encap on per-port vip case
   - IP6 to NAT6_NOPORT encap on vip case (UDP, TCP, ICMP6)
 
@@ -190,6 +191,8 @@ class TestLB(VppTestCase):
                     self.assertEqual(len(ip.options), 0)
                     udp = p[UDP]
                     self.assertEqual(udp.dport, 3307)
+                    self.assert_ip_checksum_valid(p)
+                    self.assert_udp_checksum_valid(p)
                 elif encap == "nat6":
                     ip = p[IPv6]
                     asid = ip.dst.split(":")
@@ -856,6 +859,40 @@ class TestLB(VppTestCase):
                 "lb vip 90.0.0.0/8 protocol udp port 20000 encap nat4"
                 " type clusterip target_port 3307 del"
             )
+            self.vapi.cli("test lb flowtable flush")
+
+    def test_lb_ip4_nat4_port_reply(self):
+        """Load Balancer IP4 NAT4 on per-port-vip case, return path"""
+        vip = "lb vip 90.0.0.0/8 protocol udp port 20000 encap nat4"
+        vip += " type clusterip target_port 3307"
+        lb_as = "lb as 90.0.0.0/8 protocol udp port 20000 10.0.0.%u"
+        try:
+            self.vapi.cli(vip)
+            for asid in self.ass:
+                self.vapi.cli(lb_as % asid)
+            self.vapi.cli("lb set interface nat4 in %s" % self.pg1.name)
+
+            # AS:3307 -> client becomes VIP prefix:20000 -> client
+            pkts = [
+                Ether(dst=self.pg1.local_mac, src=self.pg1.remote_mac)
+                / IP(dst=self.pg0.remote_ip4, src="10.0.0.%u" % asid)
+                / UDP(sport=3307, dport=10000 + asid)
+                / Raw(b"\xa5" * 64)
+                for asid in self.ass
+            ]
+            out = self.send_and_expect(self.pg1, pkts, self.pg0)
+            for p in out:
+                self.assertEqual(p[IP].src, "90.0.0.0")
+                self.assertEqual(p[IP].dst, self.pg0.remote_ip4)
+                self.assertEqual(p[UDP].sport, 20000)
+                self.assert_ip_checksum_valid(p)
+                self.assert_udp_checksum_valid(p)
+
+        finally:
+            self.vapi.cli("lb set interface nat4 in %s del" % self.pg1.name)
+            for asid in self.ass:
+                self.vapi.cli((lb_as + " del") % asid)
+            self.vapi.cli(vip + " del")
             self.vapi.cli("test lb flowtable flush")
 
     def test_lb_ip6_nat6_port(self):

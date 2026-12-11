@@ -445,10 +445,12 @@ lb_node_process_packet (vlib_main_t *vm, vlib_node_runtime_t *node, lb_main_t *l
 
 	  if (ip40->protocol == IP_PROTOCOL_UDP)
 	    {
+	      u16 old_port = uh->dst_port;
 	      uh->dst_port = vip0->encap_args.target_port;
 	      csum = uh->checksum;
 	      csum = ip_csum_sub_even (csum, old_dst);
 	      csum = ip_csum_add_even (csum, lbm->ass[asindex0].address.ip4.as_u32);
+	      csum = ip_csum_update (csum, old_port, uh->dst_port, udp_header_t, dst_port);
 	      uh->checksum = ip_csum_fold (csum);
 	    }
 	  else
