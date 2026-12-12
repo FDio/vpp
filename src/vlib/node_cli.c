@@ -65,7 +65,8 @@ show_node_graphviz (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   clib_error_t *error = 0;
   vlib_node_main_t *nm = &vm->node_main;
-  vlib_node_t **nodes = nm->nodes, **nodes_copy = 0;
+  vlib_node_t **nodes = nm->nodes;
+  vlib_node_stats_t *sums = 0;
   u8 *chroot_filename = 0;
   int fd = -1;
   uword *active = 0;
@@ -155,46 +156,28 @@ show_node_graphviz (vlib_main_t *vm, cli_ctx_t *ctx)
 	"fontsize=23]\n"
 	"      a -> b -> c -> d  [style=\"invis\",weight =100]\n    }\n  }\n");
 
+      vec_validate (sums, vec_len (nodes) - 1);
       vlib_worker_thread_barrier_sync (vm);
-      for (j = 0; j < vec_len (nm->nodes); j++)
-	{
-	  vlib_node_t *n;
-	  n = nm->nodes[j];
-	  vlib_node_sync_stats (vm, n);
-	}
 
-      /* Updating the stats for multithreaded use cases.
-       * We need to dup the nodes to sum the stats from all threads.*/
-      nodes_copy = vec_dup (nm->nodes);
-      nodes = nodes_copy;
-      for (i = 1; i < vlib_get_n_threads (); i++)
-	{
-	  vlib_node_main_t *nm_clone;
-	  vlib_main_t *vm_clone;
-	  vlib_node_runtime_t *rt;
-	  vlib_node_t *n;
+      foreach_vlib_main ()
+	for (j = 0; j < vec_len (nodes); j++)
+	  {
+	    vlib_node_thread_data_t *td = vlib_node_get_thread_data (this_vlib_main, j);
 
-	  vm_clone = vlib_get_main_by_index (i);
-	  nm_clone = &vm_clone->node_main;
+	    vlib_node_sync_stats (this_vlib_main, vlib_get_node (this_vlib_main, j));
+	    sums[j].calls += td->stats_total.calls - td->stats_last_clear.calls;
+	    sums[j].vectors += td->stats_total.vectors - td->stats_last_clear.vectors;
+	    sums[j].clocks += td->stats_total.clocks - td->stats_last_clear.clocks;
+	  }
 
-	  for (j = 0; j < vec_len (nm_clone->nodes); j++)
-	    {
-	      n = nm_clone->nodes[j];
-
-	      rt = vlib_node_get_runtime (vm_clone, n->index);
-	      /* Sync the stats directly in the duplicated node.*/
-	      vlib_node_runtime_sync_stats_node (nodes[j], rt, 0, 0, 0);
-	    }
-	}
       vlib_worker_thread_barrier_release (vm);
 
       for (i = 0; i < vec_len (nodes); i++)
 	{
 	  u64 p, c, l;
-	  c = nodes[i]->stats_total.calls - nodes[i]->stats_last_clear.calls;
-	  p =
-	    nodes[i]->stats_total.vectors - nodes[i]->stats_last_clear.vectors;
-	  l = nodes[i]->stats_total.clocks - nodes[i]->stats_last_clear.clocks;
+	  c = sums[i].calls;
+	  p = sums[i].vectors;
+	  l = sums[i].clocks;
 
 	  if ((both && c > 0 && p > 0) || (calls_filter && c > 0) ||
 	      (vectors_filter && p > 0))
@@ -254,7 +237,7 @@ show_node_graphviz (vlib_main_t *vm, cli_ctx_t *ctx)
 
   clib_bitmap_free (active);
   vec_free (chroot_filename);
-  vec_free (nodes_copy);
+  vec_free (sums);
   if (fd >= 0)
     close (fd);
   return error;
@@ -311,10 +294,12 @@ format_vlib_node_state (u8 * s, va_list * va)
     }
   else if (n->type != VLIB_NODE_TYPE_INTERNAL)
     {
+      vlib_node_state_t ns = vlib_node_get_state (vm, n->index);
+
       state = "polling";
-      if (n->state == VLIB_NODE_STATE_DISABLED)
+      if (ns == VLIB_NODE_STATE_DISABLED)
 	state = "disabled";
-      else if (n->state == VLIB_NODE_STATE_INTERRUPT)
+      else if (ns == VLIB_NODE_STATE_INTERRUPT)
 	state = "interrupt wait";
     }
 
@@ -328,6 +313,7 @@ format_vlib_node_stats (u8 * s, va_list * va)
   vlib_node_t *n = va_arg (*va, vlib_node_t *);
   int max = va_arg (*va, int);
   int use_time = va_arg (*va, int);
+  vlib_node_thread_data_t *td;
   f64 v;
   u8 *ns;
   u8 *misc_info = 0;
@@ -365,15 +351,16 @@ format_vlib_node_stats (u8 * s, va_list * va)
     }
 
   indent = format_get_indent (s);
+  td = vlib_node_get_thread_data (vm, n->index);
 
-  l = n->stats_total.clocks - n->stats_last_clear.clocks;
-  c = n->stats_total.calls - n->stats_last_clear.calls;
-  p = n->stats_total.vectors - n->stats_last_clear.vectors;
-  d = n->stats_total.suspends - n->stats_last_clear.suspends;
-  maxc = (f64) n->stats_total.max_clock;
-  maxn = n->stats_total.max_clock_n;
-  if (n->stats_total.max_clock_n)
-    maxcn = (f64) n->stats_total.max_clock / (f64) maxn;
+  l = td->stats_total.clocks - td->stats_last_clear.clocks;
+  c = td->stats_total.calls - td->stats_last_clear.calls;
+  p = td->stats_total.vectors - td->stats_last_clear.vectors;
+  d = td->stats_total.suspends - td->stats_last_clear.suspends;
+  maxc = (f64) td->stats_total.max_clock;
+  maxn = td->stats_total.max_clock_n;
+  if (td->stats_total.max_clock_n)
+    maxcn = (f64) td->stats_total.max_clock / (f64) maxn;
   else
     maxcn = 0.0;
 
@@ -495,10 +482,11 @@ static void
 json_add_node_runtime (clib_json_text_t *j, vlib_main_t *vm, u32 thread, vlib_node_t *n,
 		       int use_time)
 {
-  u64 l = n->stats_total.clocks - n->stats_last_clear.clocks;
-  u64 c = n->stats_total.calls - n->stats_last_clear.calls;
-  u64 p = n->stats_total.vectors - n->stats_last_clear.vectors;
-  u64 d = n->stats_total.suspends - n->stats_last_clear.suspends;
+  vlib_node_thread_data_t *td = vlib_node_get_thread_data (vm, n->index);
+  u64 l = td->stats_total.clocks - td->stats_last_clear.clocks;
+  u64 c = td->stats_total.calls - td->stats_last_clear.calls;
+  u64 p = td->stats_total.vectors - td->stats_last_clear.vectors;
+  u64 d = td->stats_total.suspends - td->stats_last_clear.suspends;
   f64 cost = 0, max_per_vector = 0;
 
   if (use_time)
@@ -511,8 +499,8 @@ json_add_node_runtime (clib_json_text_t *j, vlib_main_t *vm, u32 thread, vlib_no
   else if (d > 0)
     cost = (f64) l / (f64) d;
 
-  if (n->stats_total.max_clock_n)
-    max_per_vector = (f64) n->stats_total.max_clock / (f64) n->stats_total.max_clock_n;
+  if (td->stats_total.max_clock_n)
+    max_per_vector = (f64) td->stats_total.max_clock / (f64) td->stats_total.max_clock_n;
 
   clib_json_add_object (j, 0);
   clib_json_add_number (j, "thread", thread);
@@ -523,8 +511,8 @@ json_add_node_runtime (clib_json_text_t *j, vlib_main_t *vm, u32 thread, vlib_no
   clib_json_add_number (j, "suspends", d);
   clib_json_add_number (j, "packet_cost", cost);
   clib_json_add_number (j, "vectors_per_call", c ? (f64) p / (f64) c : 0);
-  clib_json_add_number (j, "max_node_clocks", n->stats_total.max_clock);
-  clib_json_add_number (j, "vectors_at_max", n->stats_total.max_clock_n);
+  clib_json_add_number (j, "max_node_clocks", td->stats_total.max_clock);
+  clib_json_add_number (j, "vectors_at_max", td->stats_total.max_clock_n);
   clib_json_add_number (j, "max_clocks", max_per_vector);
   clib_json_parent (j);
 }
@@ -573,6 +561,7 @@ show_node_runtime (vlib_main_t *vm, cli_ctx_t *ctx)
       int max = cli_flag (ctx, "max");
       int use_time = cli_flag (ctx, "time");
       vlib_main_t **stat_vms = 0, *stat_vm;
+      vlib_node_thread_data_t *td;
 
       for (i = 0; i < vlib_get_n_threads (); i++)
 	{
@@ -626,7 +615,8 @@ show_node_runtime (vlib_main_t *vm, cli_ctx_t *ctx)
 		  for (i = 0; i < vec_len (nodes); i++)
 		    {
 		      n = nodes[i];
-		      v = n->stats_total.vectors - n->stats_last_clear.vectors;
+		      td = vlib_node_get_thread_data (stat_vm, n->index);
+		      v = td->stats_total.vectors - td->stats_last_clear.vectors;
 
 		      if (n->type == VLIB_NODE_TYPE_INPUT)
 			n_input += v;
@@ -655,8 +645,9 @@ show_node_runtime (vlib_main_t *vm, cli_ctx_t *ctx)
 
 	      for (i = 0; i < vec_len (nodes); i++)
 		{
-		  c = nodes[i]->stats_total.calls - nodes[i]->stats_last_clear.calls;
-		  d = nodes[i]->stats_total.suspends - nodes[i]->stats_last_clear.suspends;
+		  td = vlib_node_get_thread_data (stat_vm, nodes[i]->index);
+		  c = td->stats_total.calls - td->stats_last_clear.calls;
+		  d = td->stats_total.suspends - td->stats_last_clear.suspends;
 		  if (c || d || !brief)
 		    json_add_node_runtime (&jt, stat_vm, j, nodes[i], use_time);
 		}
@@ -684,11 +675,12 @@ show_node_runtime (vlib_main_t *vm, cli_ctx_t *ctx)
 	  for (i = 0; i < vec_len (nodes); i++)
 	    {
 	      n = nodes[i];
+	      td = vlib_node_get_thread_data (stat_vm, n->index);
 
-	      l = n->stats_total.clocks - n->stats_last_clear.clocks;
+	      l = td->stats_total.clocks - td->stats_last_clear.clocks;
 	      n_clocks += l;
 
-	      v = n->stats_total.vectors - n->stats_last_clear.vectors;
+	      v = td->stats_total.vectors - td->stats_last_clear.vectors;
 
 	      switch (n->type)
 		{
@@ -736,12 +728,9 @@ show_node_runtime (vlib_main_t *vm, cli_ctx_t *ctx)
 	      vlib_cli_output (vm, "%U", format_vlib_node_stats, stat_vm, NULL, max, use_time);
 	      for (i = 0; i < vec_len (nodes); i++)
 		{
-		  c =
-		    nodes[i]->stats_total.calls -
-		    nodes[i]->stats_last_clear.calls;
-		  d =
-		    nodes[i]->stats_total.suspends -
-		    nodes[i]->stats_last_clear.suspends;
+		  td = vlib_node_get_thread_data (stat_vm, nodes[i]->index);
+		  c = td->stats_total.calls - td->stats_last_clear.calls;
+		  d = td->stats_total.suspends - td->stats_last_clear.suspends;
 		  if (c || d || !brief)
 		    {
 		      vlib_cli_output (vm, "%U", format_vlib_node_stats,
@@ -782,6 +771,7 @@ clear_node_runtime (vlib_main_t *vm, cli_ctx_t *ctx)
   int i, j;
   vlib_main_t **stat_vms = 0, *stat_vm;
   vlib_node_runtime_t *r;
+  vlib_node_thread_data_t *td;
 
   for (i = 0; i < vlib_get_n_threads (); i++)
     {
@@ -801,7 +791,8 @@ clear_node_runtime (vlib_main_t *vm, cli_ctx_t *ctx)
 	{
 	  n = nm->nodes[i];
 	  vlib_node_sync_stats (stat_vm, n);
-	  n->stats_last_clear = n->stats_total;
+	  td = vlib_node_get_thread_data (stat_vm, n->index);
+	  td->stats_last_clear = td->stats_total;
 
 	  r = vlib_node_get_runtime (stat_vm, n->index);
 	  r->max_clock = 0;
@@ -942,15 +933,17 @@ show_node (vlib_main_t *vm, cli_ctx_t *ctx)
 	      "Clocks", "Vectors", "Max Clock", "Max Vectors");
   for (i = 0; i < vlib_get_n_threads (); i++)
     {
-      n = vlib_get_node (vlib_get_main_by_index (i), node_index);
-      vlib_node_sync_stats (vlib_get_main_by_index (i), n);
+      vlib_main_t *tvm = vlib_get_main_by_index (i);
+      vlib_node_thread_data_t *td = vlib_node_get_thread_data (tvm, node_index);
 
-      cl = n->stats_total.clocks - n->stats_last_clear.clocks;
-      ca = n->stats_total.calls - n->stats_last_clear.calls;
-      v = n->stats_total.vectors - n->stats_last_clear.vectors;
+      vlib_node_sync_stats (tvm, vlib_get_node (tvm, node_index));
+
+      cl = td->stats_total.clocks - td->stats_last_clear.clocks;
+      ca = td->stats_total.calls - td->stats_last_clear.calls;
+      v = td->stats_total.vectors - td->stats_last_clear.vectors;
 
       s = format (s, "%=8u %=12lu %=12lu %=12lu %=12llu %=12llu\n", i, ca, cl, v,
-		  n->stats_total.max_clock, n->stats_total.max_clock_n);
+		  td->stats_total.max_clock, td->stats_total.max_clock_n);
     }
 
   vlib_cli_output (vm, "%v", s);

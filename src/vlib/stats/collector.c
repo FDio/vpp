@@ -101,26 +101,27 @@ update_node_counters (vlib_stats_segment_t *sm)
 	  counter_t **counters;
 	  counter_t *c;
 	  vlib_node_t *n = nodes[i];
+	  vlib_node_thread_data_t *td = vlib_node_get_thread_data (stat_vms[j], n->index);
 
 	  counters = vlib_stats_get_entry_data_pointer (
 	    node_counters[NODE_CLOCKS].entry_index);
 	  c = counters[j];
-	  c[n->index] = n->stats_total.clocks - n->stats_last_clear.clocks;
+	  c[n->index] = td->stats_total.clocks - td->stats_last_clear.clocks;
 
 	  counters = vlib_stats_get_entry_data_pointer (
 	    node_counters[NODE_VECTORS].entry_index);
 	  c = counters[j];
-	  c[n->index] = n->stats_total.vectors - n->stats_last_clear.vectors;
+	  c[n->index] = td->stats_total.vectors - td->stats_last_clear.vectors;
 
 	  counters = vlib_stats_get_entry_data_pointer (
 	    node_counters[NODE_CALLS].entry_index);
 	  c = counters[j];
-	  c[n->index] = n->stats_total.calls - n->stats_last_clear.calls;
+	  c[n->index] = td->stats_total.calls - td->stats_last_clear.calls;
 
 	  counters = vlib_stats_get_entry_data_pointer (
 	    node_counters[NODE_SUSPENDS].entry_index);
 	  c = counters[j];
-	  c[n->index] = n->stats_total.suspends - n->stats_last_clear.suspends;
+	  c[n->index] = td->stats_total.suspends - td->stats_last_clear.suspends;
 	}
       vec_free (node_dups[j]);
     }

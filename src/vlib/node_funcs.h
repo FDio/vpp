@@ -58,6 +58,12 @@ vlib_get_node (vlib_main_t * vm, u32 i)
   return vec_elt (vm->node_main.nodes, i);
 }
 
+always_inline vlib_node_thread_data_t *
+vlib_node_get_thread_data (vlib_main_t *vm, u32 node_index)
+{
+  return vec_elt_at_index (vm->node_main.node_thread_data, node_index);
+}
+
 /** \brief Get vlib node by graph arc (next) index.
  @param vm vlib_main_t pointer, varies by thread
  @param node_index index of original node
@@ -164,8 +170,8 @@ vlib_node_set_state (vlib_main_t * vm, u32 node_index,
 
   if (n->type == VLIB_NODE_TYPE_INPUT)
     {
-      ASSERT (nm->input_node_counts_by_state[n->state] > 0);
-      nm->input_node_counts_by_state[n->state] -= 1;
+      ASSERT (nm->input_node_counts_by_state[r->state] > 0);
+      nm->input_node_counts_by_state[r->state] -= 1;
       nm->input_node_counts_by_state[new_state] += 1;
     }
 
@@ -173,7 +179,9 @@ vlib_node_set_state (vlib_main_t * vm, u32 node_index,
     vlib_node_runtime_perf_counter (vm, r, 0, 0, 0,
 				    VLIB_NODE_RUNTIME_PERF_RESET);
 
-  n->state = new_state;
+  /* the node keeps the state of the main thread, the runtime of each thread its own */
+  if (vm == vlib_get_first_main ())
+    n->state = new_state;
   r->state = new_state;
 }
 
@@ -185,10 +193,7 @@ vlib_node_set_state (vlib_main_t * vm, u32 node_index,
 always_inline vlib_node_state_t
 vlib_node_get_state (vlib_main_t * vm, u32 node_index)
 {
-  vlib_node_main_t *nm = &vm->node_main;
-  vlib_node_t *n;
-  n = vec_elt (nm->nodes, node_index);
-  return n->state;
+  return vlib_node_get_runtime (vm, node_index)->state;
 }
 
 always_inline void
@@ -201,15 +206,13 @@ vlib_node_set_flag (vlib_main_t *vm, u32 node_index, u16 flag, u8 enable)
   r = vlib_node_get_runtime (vm, node_index);
 
   if (enable)
-    {
-      n->flags |= flag;
-      r->flags |= flag;
-    }
+    r->flags |= flag;
   else
-    {
-      n->flags &= ~flag;
-      r->flags &= ~flag;
-    }
+    r->flags &= ~flag;
+
+  /* the node keeps the flags of the main thread */
+  if (vm == vlib_get_first_main ())
+    n->flags = (n->flags & ~flag) | (enable ? flag : 0);
 }
 
 always_inline void
@@ -1374,9 +1377,6 @@ void vlib_node_sync_stats (vlib_main_t * vm, vlib_node_t * n);
 void vlib_node_runtime_sync_stats (vlib_main_t *vm, vlib_node_runtime_t *r,
 				   uword n_calls, uword n_vectors,
 				   uword n_clocks);
-void vlib_node_runtime_sync_stats_node (vlib_node_t *n, vlib_node_runtime_t *r,
-					uword n_calls, uword n_vectors,
-					uword n_clocks);
 
 /* Node graph initialization function. */
 clib_error_t *vlib_node_main_init (vlib_main_t * vm);
