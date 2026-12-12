@@ -1,0 +1,40 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "4e1182e1_748dc7a8",
+        "filename": "test/hs-test/nginx_test.go",
+        "patchSetId": 2
+      },
+      "lineNbr": 17,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-12T17:51:30Z",
+      "side": 1,
+      "message": "Done in PS2: NoTopoSuiteNginxFunctional and NoTopoSuiteNginxPerfPolling. A Ginkgo dry run now selects 2 and 3 specs with them, and TEST\u003dNoTopoSuiteNginx still selects the 8 nginx specs.",
+      "parentUuid": "bb93efea_fea86249",
+      "revId": "f0821830217685dd034c9bee345bec0030a820e0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "5f4bc193_31df364f",
+        "filename": "test/hs-test/unittests_test.go",
+        "patchSetId": 2
+      },
+      "lineNbr": 8,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-12T17:51:30Z",
+      "side": 1,
+      "message": "Done in PS2: NoTopoSuiteUnitTests selects the 13 unit tests, and TEST\u003dNoTopoSuite still selects all NoTopo groups (38 specs with the Solo one). The README lists the new names.",
+      "parentUuid": "360af920_32a12e71",
+      "revId": "f0821830217685dd034c9bee345bec0030a820e0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
