@@ -35,6 +35,7 @@ vnet_dev_rx_queue_alloc (vlib_main_t *vm, vnet_dev_port_t *port,
   vnet_dev_rx_queue_t *rxq, **qp;
   vnet_dev_t *dev = port->dev;
   vnet_dev_rv_t rv = VNET_DEV_OK;
+  u8 old_numa;
 
   vnet_dev_port_validate (vm, port);
 
@@ -43,6 +44,9 @@ vnet_dev_rx_queue_alloc (vlib_main_t *vm, vnet_dev_port_t *port,
   if (pool_elts (port->rx_queues) == port->attr.max_rx_queues)
     return VNET_DEV_ERR_NO_AVAIL_QUEUES;
 
+  /* the queue and what the driver allocates for it go to the numa node of
+   * the device */
+  old_numa = clib_mem_set_numa (dev->numa_node);
   rxq = vnet_dev_alloc_with_data (sizeof (*rxq), port->rx_queue_config.data_size);
   pool_get (port->rx_queues, qp);
   qp[0] = rxq;
@@ -59,6 +63,8 @@ vnet_dev_rx_queue_alloc (vlib_main_t *vm, vnet_dev_port_t *port,
 
   if (port->rx_queue_ops.alloc)
     rv = port->rx_queue_ops.alloc (vm, rxq);
+
+  clib_mem_set_numa (old_numa);
 
   if (rv != VNET_DEV_OK)
     {
@@ -120,12 +126,16 @@ vnet_dev_tx_queue_alloc (vlib_main_t *vm, vnet_dev_port_t *port,
   vnet_dev_tx_queue_t *txq, **qp;
   vnet_dev_t *dev = port->dev;
   vnet_dev_rv_t rv = VNET_DEV_OK;
+  u8 old_numa;
 
   log_debug (dev, "port %u size %u", port->port_id, queue_size);
 
   if (pool_elts (port->tx_queues) == port->attr.max_tx_queues)
     return VNET_DEV_ERR_NO_AVAIL_QUEUES;
 
+  /* the queue and what the driver allocates for it go to the numa node of
+   * the device */
+  old_numa = clib_mem_set_numa (dev->numa_node);
   txq = vnet_dev_alloc_with_data (sizeof (*txq), port->tx_queue_config.data_size);
   pool_get (port->tx_queues, qp);
   qp[0] = txq;
@@ -139,6 +149,8 @@ vnet_dev_tx_queue_alloc (vlib_main_t *vm, vnet_dev_port_t *port,
 
   if (port->tx_queue_ops.alloc)
     rv = port->tx_queue_ops.alloc (vm, txq);
+
+  clib_mem_set_numa (old_numa);
 
   if (rv != VNET_DEV_OK)
     {

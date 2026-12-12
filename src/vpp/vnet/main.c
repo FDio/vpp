@@ -303,6 +303,14 @@ main (int argc, char *argv[])
 	mem_init_args.memory_size = pc.main_heap_size;
       if (pc.main_heap_page_size)
 	mem_init_args.log2_page_sz = pc.main_heap_page_size;
+      mem_init_args.no_thread_cache = !pc.main_heap_thread_cache;
+      mem_init_args.no_return_pages = !pc.main_heap_return_pages;
+      mem_init_args.no_collapse = !pc.main_heap_transparent_hugepages;
+      mem_init_args.populate = pc.main_heap_populate;
+
+      /* the command line option also turns it off */
+      if (!pc.main_heap_intercept_malloc)
+	mem_init_args.alloc_free_intercept = 0;
       default_log2_hugepage_sz = pc.default_hugepage_size;
       main_core = pc.main_core;
       cpu_translate = pc.relative;

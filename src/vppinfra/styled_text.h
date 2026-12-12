@@ -134,7 +134,7 @@ typedef struct
   styled_text_style_t style; /* not used when end is set */
 } styled_text_fmt_chg_t;
 
-typedef struct
+typedef struct styled_text_t
 {
   u8 *string;			  /* the text, read only for users, append with styled_text_add */
   styled_text_fmt_chg_t *fmt_chg; /* in order of pos */
