@@ -16,6 +16,46 @@
       "message": "this might be an issue in NFQUEUE controller, I\u0027ll look in it",
       "revId": "970aca06ab1c3ba60a6a0c5481af1f208084eb62",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "bb93efea_fea86249",
+        "filename": "test/hs-test/nginx_test.go",
+        "patchSetId": 1
+      },
+      "lineNbr": 17,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-12T16:37:15Z",
+      "side": 1,
+      "message": "Ginkgo matches suite names by substring, so TEST\u003dNoTopoSuiteNginx selects all eight specs across these groups, and TEST\u003dNoTopoSuiteNginxPerf selects all six benchmarks. That makes it impossible to select just the two functional specs or just the three polling benchmarks by their current group names. Could we rename those groups to NoTopoSuiteNginxFunctional and NoTopoSuiteNginxPerfPolling? The shared prefixes would still work for combined runs.",
+      "range": {
+        "startLine": 14,
+        "startChar": 0,
+        "endLine": 17,
+        "endChar": 0
+      },
+      "revId": "970aca06ab1c3ba60a6a0c5481af1f208084eb62",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "360af920_32a12e71",
+        "filename": "test/hs-test/unittests_test.go",
+        "patchSetId": 1
+      },
+      "lineNbr": 8,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-12T16:37:15Z",
+      "side": 1,
+      "message": "Could we call this group NoTopoSuiteUnitTests? That gives the unit tests a dedicated selector, TEST\u003dNoTopoSuiteUnitTests, while keeping TEST\u003dNoTopoSuite available for all NoTopo groups.",
+      "revId": "970aca06ab1c3ba60a6a0c5481af1f208084eb62",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
