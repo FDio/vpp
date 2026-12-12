@@ -45,9 +45,16 @@ typedef struct
 
 typedef struct
 {
+  vnet_crypto_op_chunk_t *chunks;
+  /* by algorithm, keyed again for each segment with a temporary traffic key, see tcp_ao_tmp_ctx */
+  vnet_crypto_ctx_t *tmp_ctx[TRANSPORT_AO_ALG_TCP_MD5];
+} tcp_ao_per_thread_t;
+
+typedef struct
+{
   /* connections and listeners with TCP-AO */
   u32 n_conns;
-  vnet_crypto_op_chunk_t **chunks_by_thread;
+  tcp_ao_per_thread_t *per_thread;
   /* 0 if there is no engine with MD5 */
   vnet_crypto_hash_ctx_t *md5_ctx;
 } tcp_ao_main_t;
