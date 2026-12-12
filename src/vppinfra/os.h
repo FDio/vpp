@@ -25,7 +25,7 @@ void os_out_of_memory (void);
 f64 os_cpu_clock_frequency (void);
 
 extern __thread clib_thread_index_t __os_thread_index;
-extern __thread clib_numa_node_index_t __os_numa_index;
+extern __thread clib_numa_node_index_t __os_numa_index __clib_tls_initial_exec;
 
 static_always_inline clib_thread_index_t
 os_get_thread_index (void)
