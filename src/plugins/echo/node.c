@@ -11,23 +11,11 @@
 #include <echo/echo.h>
 
 vlib_node_registration_t udp_echo_node;
-#define foreach_udp_echo_error                                                                     \
-  _ (PROCESSED, "UDP echo packets processed")                                                      \
-  _ (CLONE_FAIL, "UDP echo clone failures")
+#define udp_echo_errors(_)                                                                         \
+  _ (E, PACKETS, PROCESSED, "UDP echo packets processed")                                          \
+  _ (E, PACKETS, CLONE_FAIL, "UDP echo clone failures")
 
-typedef enum
-{
-#define _(sym, str) UDP_ECHO_ERROR_##sym,
-  foreach_udp_echo_error
-#undef _
-    UDP_ECHO_N_ERROR,
-} udp_echo_error_t;
-
-static char *udp_echo_error_strings[] = {
-#define _(sym, string) string,
-  foreach_udp_echo_error
-#undef _
-};
+VLIB_NODE_COUNTERS_ENUM (UDP_ECHO_ERROR, udp_echo_errors);
 
 typedef enum
 {
@@ -218,8 +206,7 @@ VLIB_REGISTER_NODE (udp_echo_node) = {
   .format_trace = format_udp_echo_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = ARRAY_LEN (udp_echo_error_strings),
-  .error_strings = udp_echo_error_strings,
+  .counters = VLIB_NODE_COUNTERS (udp_echo_errors),
 
   .next_nodes = {
         [UDP_ECHO_NEXT_IP4_LOOKUP] = "ip4-lookup",
