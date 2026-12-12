@@ -312,6 +312,12 @@ typedef struct
   u16 payload_len;
 } http_capsule_rx_ctx_t;
 
+static_always_inline bool
+http_capsule_rx_at_boundary (const http_capsule_rx_ctx_t *rx)
+{
+  return rx->state == HTTP_CAPSULE_RX_TYPE && !rx->varint_len;
+}
+
 always_inline u64
 http_capsule_read_varint (http_capsule_rx_ctx_t *rx, u8 **pos, u8 *end)
 {
@@ -492,7 +498,7 @@ typedef struct http_ctx_
 	  u32 continuation_stream_id;	/* network order */
 	  u32 peer_window;
 	  u32 our_window;
-	  u32 unsent_headers_offset;
+	  u32 tx_continuation_stream_id; /* network order */
 	  u32 req_num : 30;
 	  u32 rx_expect : 2;
 	  clib_llist_index_t pending_ctrl_frames; /* pending control frames */
@@ -575,6 +581,7 @@ typedef struct http_ctx_
 	  u32 stream_id;	  /* network order */
 	  i32 peer_stream_window; /* can become negative after settings change */
 	  u32 our_stream_window;
+	  u32 tunnel_rx_staged_len; /* unpublished CONNECT bytes or complete datagram records */
 	  u32 payload_len;
 	  u8 *payload;
 	  clib_llist_anchor_t stream_sched_list;
@@ -632,6 +639,12 @@ typedef struct
   u8 send_content_length;
 } http_reply_framing_t;
 
+static_always_inline bool
+http_status_is_success (http_status_code_t code)
+{
+  return code >= HTTP_STATUS_OK && code < HTTP_STATUS_MULTIPLE_CHOICES;
+}
+
 /* Representation length is independent of payload buffering and EOF handling. */
 always_inline int
 http_reply_get_framing (const http_ctx_t *req, const http_msg_t *msg, http_reply_framing_t *f)
@@ -643,9 +656,9 @@ http_reply_get_framing (const http_ctx_t *req, const http_msg_t *msg, http_reply
   const u8 reset_content = msg->code == HTTP_STATUS_RESET_CONTENT;
   const u8 not_modified = msg->code == HTTP_STATUS_NOT_MODIFIED;
   const u8 bodyless_status = informational || no_content || reset_content || not_modified;
-  const u8 tunnel = (req->req_flags & HTTP_REQ_F_IS_TUNNEL) &&
-		    ((msg->code >= HTTP_STATUS_OK && msg->code < HTTP_STATUS_MULTIPLE_CHOICES) ||
-		     msg->code == HTTP_STATUS_SWITCHING_PROTOCOLS);
+  const u8 tunnel =
+    (req->req_flags & HTTP_REQ_F_IS_TUNNEL) &&
+    (http_status_is_success (msg->code) || msg->code == HTTP_STATUS_SWITCHING_PROTOCOLS);
 
   *f = (http_reply_framing_t) {};
   if (tunnel)
@@ -694,6 +707,7 @@ typedef struct http_worker_
 {
   http_ctx_t *ctx_pool;
   http_ctrl_msg_t *ctrl_msg_pool;
+  uword *h2_pending_end_streams; /* (connection index, stream ID) -> control message index */
   u8 *header_list; /* buffer for headers decompression */
   clib_llist_index_t sched_head;
   u32 h2_n_sessions;

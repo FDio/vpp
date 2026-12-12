@@ -55,6 +55,13 @@ http2_req_tx_empty_dgram (http_ctx_t *req)
   return hdr.data_length == 0;
 }
 
+static_always_inline bool
+http2_req_tunnel_tx_closed (const http_ctx_t *req)
+{
+  return req->stream_state == HTTP2_STREAM_STATE_HALF_CLOSED &&
+	 (req->req_flags & (HTTP_REQ_F_IS_TUNNEL | HTTP_REQ_F_PEER_CLOSED)) == HTTP_REQ_F_IS_TUNNEL;
+}
+
 /* Return nonzero if DATA work needs another scheduler pass. */
 static_always_inline int
 http2_sched_dispatch_data_queue (http_worker_t *wrk, http_ctx_t *hc, u8 *n_emissions,
@@ -101,8 +108,8 @@ http2_req_update_peer_window (http_worker_t *wrk, http_ctx_t *hc, http_ctx_t *re
     return -1;
   req->peer_stream_window = (i32) new_value;
   HTTP_DBG (1, "new window size %d", req->peer_stream_window);
-  /* HEADERS and CONTINUATION are independent of DATA flow control. */
-  if (req->dispatch_headers_cb)
+  /* Only streams with an active DATA sender can wait for stream credit. */
+  if (req->dispatch_headers_cb || !req->dispatch_data_cb || http2_req_tunnel_tx_closed (req))
     return 0;
   /* Late credit must not restart an already finished streaming producer. */
   if ((req->req_flags & HTTP_REQ_F_TX_STREAMING) && !req->tx_buf.vft)

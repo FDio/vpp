@@ -566,6 +566,24 @@ func (p *http2RxPeer) control(frame http2.Frame) (bool, error) {
 	return true, nil
 }
 
+func (p *http2RxPeer) expectReset(id uint32, code http2.ErrCode) error {
+	for {
+		frame, err := p.framer.ReadFrame()
+		if err != nil {
+			return err
+		}
+		if rst, ok := frame.(*http2.RSTStreamFrame); ok {
+			if rst.StreamID != id || rst.ErrCode != code {
+				return fmt.Errorf("got RST_STREAM %d with %s, want stream %d with %s", rst.StreamID, rst.ErrCode, id, code)
+			}
+			return nil
+		}
+		if _, err = p.control(frame); err != nil {
+			return err
+		}
+	}
+}
+
 func (p *http2RxPeer) headers(id uint32, fields []hpack.HeaderField, end, fragmented bool) error {
 	p.streams[id] = p.initialWindow
 	block := http2HeaderBlock(fields...)
@@ -1537,33 +1555,43 @@ func Http2ServerStreamingLengthTest(s *Http2Suite) {
 	address := net.JoinHostPort(s.VppAddr(), s.Ports.Port1)
 	AssertEmpty(s.Containers.Vpp.VppInstance.Vppctl("http cli server fifo-size 4 uri http://" + address))
 	for _, tc := range []struct {
-		length  string
-		body    string
-		endHead bool
-	}{{"0", "x", false}, {"5", "", true}, {"5", "abcd", false}} {
+		length   string
+		body     string
+		endHead  bool
+		endBody  bool
+		protocol string
+	}{
+		{length: "0", body: "x"},
+		{length: "5", endHead: true},
+		{length: "5", body: "abcd", endBody: true},
+		{length: "0", body: "x", protocol: "connect-udp"},
+		{length: "0", body: "x", protocol: "websocket"},
+	} {
 		p := http2RxConnect(address)
+		fields := http2RxRequest(address, "POST")
+		if tc.protocol != "" {
+			fields = http2RxRequest(address, "CONNECT")
+			fields = append(fields, hpack.HeaderField{Name: ":protocol", Value: tc.protocol})
+		}
+		fields = append(fields, hpack.HeaderField{Name: "content-length", Value: tc.length})
 		// Batch frames so an early application response cannot mask a length error.
 		var batch bytes.Buffer
 		f := http2.NewFramer(&batch, nil)
 		AssertNil(f.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, EndHeaders: true, EndStream: tc.endHead,
-			BlockFragment: http2HeaderBlock(http2RxRequest(address, "POST", tc.length)...)}))
+			BlockFragment: http2HeaderBlock(fields...)}))
 		if !tc.endHead {
 			AssertNil(f.WriteData(1, false, []byte(tc.body)))
+		}
+		if tc.endBody {
 			AssertNil(f.WriteData(1, true, nil))
 		}
 		_, err := p.conn.Write(batch.Bytes())
 		AssertNil(err)
-		for {
-			frame, err := p.framer.ReadFrame()
-			AssertNil(err)
-			if rst, ok := frame.(*http2.RSTStreamFrame); ok {
-				AssertEqual(uint32(1), rst.StreamID)
-				AssertEqual(http2.ErrCodeProtocol, rst.ErrCode)
-				break
-			}
-			_, err = p.control(frame)
-			AssertNil(err)
-		}
+		AssertNil(p.expectReset(1, http2.ErrCodeProtocol))
+		AssertNil(p.headers(3, http2RxRequest(address, "GET"), true, false))
+		_, status, err := p.response(3)
+		AssertNil(err)
+		AssertEqual("200", status)
 		AssertNil(p.conn.Close())
 	}
 }

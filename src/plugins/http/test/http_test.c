@@ -651,6 +651,592 @@ http_test_capsule_rx (vlib_main_t *vm)
   return 0;
 }
 
+static bool
+http_test_h2_reset_has_code (const http2_frame_header_t *fh, const u8 *frame, http2_error_t code)
+{
+  return fh->type == HTTP2_FRAME_TYPE_RST_STREAM && fh->length == HTTP2_RST_STREAM_LENGTH &&
+	 clib_net_to_host_u32 (clib_mem_unaligned (frame + HTTP2_FRAME_HEADER_SIZE, u32)) == code;
+}
+
+static int
+http_test_h2_closed_tunnel_tx (vlib_main_t *vm, http_ctx_t *hc, http_ctx_t *req, session_t *ts,
+			       application_t *http_app, session_update_time_fn run_scheduler,
+			       typeof (http2_frame_write_data_header) *write_data_header,
+			       typeof (http2_frame_header_read) *read_frame_header)
+{
+  u8 settings[HTTP2_FRAME_HEADER_SIZE + sizeof (http2_settings_entry_t)] = {
+    [2] = sizeof (http2_settings_entry_t),
+    [3] = HTTP2_FRAME_TYPE_SETTINGS,
+    [HTTP2_FRAME_HEADER_SIZE + 1] = HTTP2_SETTINGS_INITIAL_WINDOW_SIZE,
+  };
+  u32 initial_window = hc->peer_settings.initial_window_size;
+  i32 stream_window = req->peer_stream_window;
+  const transport_proto_vft_t *vft = &tp_vfts[TRANSPORT_PROTO_HTTP];
+  session_t *as = session_get (req->c_s_index, req->c_thread_index);
+  int result = 1;
+
+  hc->peer_settings.initial_window_size = req->peer_stream_window = 1;
+  for (u32 window = 0; window <= 1; window++)
+    {
+      clib_mem_unaligned (settings + HTTP2_FRAME_HEADER_SIZE + sizeof (u16), u32) =
+	clib_host_to_net_u32 (window);
+      if (!HTTP_TEST_I (svm_fifo_enqueue (ts->rx_fifo, sizeof (settings), settings) ==
+			  sizeof (settings),
+			"receive SETTINGS_INITIAL_WINDOW_SIZE %u after tunnel FIN", window))
+	goto done;
+      http_app->cb_fns.builtin_app_rx_callback (ts);
+      if (!HTTP_TEST_I (
+	    req->peer_stream_window == window && !clib_llist_elt_is_linked (req, stream_sched_list),
+	    "SETTINGS_INITIAL_WINDOW_SIZE %u leaves the tunnel off the DATA queue", window))
+	goto done;
+    }
+  if (!HTTP_TEST_I (!(req->req_flags & HTTP_REQ_F_NEED_WINDOW_UPDATE),
+		    "a locally closed tunnel never waits for DATA credit"))
+    goto done;
+
+  transport_send_params_t sp = { .max_burst_size = 1 };
+  const u8 late_byte = 'x';
+  if (!HTTP_TEST_I (svm_fifo_enqueue (as->tx_fifo, sizeof (late_byte), &late_byte) ==
+		      sizeof (late_byte),
+		    "queue a late app TX event after tunnel FIN"))
+    goto done;
+  vft->custom_tx (as, &sp);
+  vft->half_close (req->hr_req_handle, vm->thread_index, 0);
+  if (!HTTP_TEST_I (!clib_llist_elt_is_linked (req, stream_sched_list) &&
+		      svm_fifo_is_empty (as->tx_fifo),
+		    "late app TX and repeated shutdown leave the tunnel off the DATA queue"))
+    goto done;
+
+  run_scheduler (vlib_time_now (vm), vm->thread_index);
+  for (u32 i = 0; i < 2; i++)
+    {
+      http2_frame_header_t fh;
+      if (!HTTP_TEST_I (svm_fifo_dequeue (ts->tx_fifo, HTTP2_FRAME_HEADER_SIZE, settings) ==
+			  HTTP2_FRAME_HEADER_SIZE,
+			"acknowledge SETTINGS after tunnel FIN"))
+	goto done;
+      read_frame_header (settings, &fh);
+      if (!HTTP_TEST_I (fh.type == HTTP2_FRAME_TYPE_SETTINGS && fh.flags == HTTP2_FRAME_FLAG_ACK &&
+			  !fh.length && !fh.stream_id,
+			"send SETTINGS ACK without tunnel DATA"))
+	goto done;
+    }
+  if (!HTTP_TEST_I (svm_fifo_is_empty (ts->tx_fifo), "send no second tunnel FIN"))
+    goto done;
+
+  /* Finish the capsule that was partially received before acceptance. */
+  write_data_header (1, req->stream_id, 0, settings);
+  settings[HTTP2_FRAME_HEADER_SIZE] = 'd';
+  if (!HTTP_TEST_I (svm_fifo_enqueue (ts->rx_fifo, HTTP2_FRAME_HEADER_SIZE + 1, settings) ==
+		      HTTP2_FRAME_HEADER_SIZE + 1,
+		    "receive the remaining capsule byte after local FIN"))
+    goto done;
+  http_app->cb_fns.builtin_app_rx_callback (ts);
+  app_session_transport_t transport;
+  u8 datagram[2];
+  if (!HTTP_TEST_I (app_recv_dgram_raw (as->rx_fifo, datagram, sizeof (datagram), &transport, 0,
+					0) == sizeof (datagram) &&
+		      !memcmp (datagram, "cd", sizeof (datagram)) &&
+		      req->stream_state == HTTP2_STREAM_STATE_HALF_CLOSED,
+		    "the tunnel receive side still delivers datagrams"))
+    goto done;
+
+  /* The fixture owns session cleanup when the app abandons the receive side. */
+  as->session_state = SESSION_STATE_TRANSPORT_DELETED;
+  hc->req_num++;
+  vft->close (req->hr_req_handle, vm->thread_index);
+  if (!HTTP_TEST_I (!clib_llist_elt_is_linked (req, stream_sched_list) &&
+		      !hash_get (hc->req_by_stream_id, req->stream_id),
+		    "full disconnect retires the tunnel without scheduling DATA"))
+    goto done;
+  run_scheduler (vlib_time_now (vm), vm->thread_index);
+  http2_frame_header_t fh;
+  if (!HTTP_TEST_I (svm_fifo_dequeue (ts->tx_fifo, HTTP2_RST_STREAM_FRAME_SIZE, settings) ==
+		      HTTP2_RST_STREAM_FRAME_SIZE,
+		    "full disconnect sends a reset after the local FIN"))
+    goto done;
+  read_frame_header (settings, &fh);
+  if (!HTTP_TEST_I (http_test_h2_reset_has_code (&fh, settings, HTTP2_ERROR_NO_ERROR) &&
+		      fh.stream_id == req->stream_id && svm_fifo_is_empty (ts->tx_fifo),
+		    "send RST_STREAM(NO_ERROR) without a second tunnel FIN"))
+    goto done;
+  hash_set (hc->req_by_stream_id, req->stream_id,
+	    ((http_req_handle_t) req->hr_req_handle).req_index);
+  result = 0;
+
+done:
+  hc->peer_settings.initial_window_size = initial_window;
+  req->peer_stream_window = stream_window;
+  return result;
+}
+
+static int
+http_test_h2_resume_capsule_tx (vlib_main_t *vm, session_t *as)
+{
+  session_worker_t *swrk = &session_main.wrk[vm->thread_index];
+  session_evt_elt_t *head = clib_llist_elt (swrk->event_elts, swrk->new_head), *elt;
+  transport_send_params_t sp = { .max_burst_size = 1 };
+  u32 events = 0;
+
+  /* Consume the application TX event queued when the response headers finish. */
+  clib_llist_foreach_safe (swrk->event_elts, evt_list, head, elt, ({
+			     if (elt->evt.event_type == SESSION_IO_EVT_TX &&
+				 elt->evt.session_index == as->session_index)
+			       {
+				 events++;
+				 clib_llist_remove (swrk->event_elts, evt_list, elt);
+				 clib_llist_put (swrk->event_elts, elt);
+			       }
+			   }));
+  HTTP_TEST (events == 1, "response headers resume queued UDP tunnel TX");
+  tp_vfts[TRANSPORT_PROTO_HTTP].custom_tx (as, &sp);
+  return 0;
+}
+
+static int
+http_test_h2_pending_capsules (vlib_main_t *vm, http_ctx_t *hc, http_ctx_t *req, session_t *ts,
+			       http_worker_t *wrk, application_t *http_app,
+			       session_update_time_fn run_scheduler,
+			       typeof (http2_frame_write_data_header) *write_data_header,
+			       typeof (http2_frame_header_read) *read_frame_header)
+{
+  static const u8 rfc[] = { 0, 2, 0, 'a', 0, 2, 0, 'b', 0, 4, 0, 'x', 'y', 'z', 0, 3, 0, 'c' };
+  static const u8 draft03[] = { 0, 1, 'a', 0, 1, 'b', 0, 3, 'x', 'y', 'z', 0, 2, 'c' };
+  static const u8 partial_type[] = { 0, 2, 0, 'a', 0x40 };
+  static const struct
+  {
+    const char *name;
+    const u8 *wire;
+    u32 wire_len;
+    http_req_state_t next_state;
+    http_status_code_t status;
+    enum
+    {
+      OPEN,
+      CLEAN_FIN,
+      RESET_QUEUED_FIN,
+      TRUNCATED_FIN,
+      TRUNCATED_EMPTY_FIN,
+      TRUNCATED_DURING_HEADERS,
+      SHUTDOWN_DURING_HEADERS,
+    } ending;
+    bool reply_datagrams;
+  } cases[] = {
+    { "RFC", rfc, sizeof (rfc), HTTP_REQ_STATE_UDP_TUNNEL, HTTP_STATUS_OK, OPEN },
+    { "203 acceptance", rfc, sizeof (rfc), HTTP_REQ_STATE_UDP_TUNNEL,
+      HTTP_STATUS_NON_UTHORITATIVE_INFORMATION, OPEN },
+    { "draft-03", draft03, sizeof (draft03), HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03, HTTP_STATUS_OK,
+      OPEN },
+    /* End at the boundary before the four bytes of the partial capsule. */
+    { "early END_STREAM", rfc, sizeof (rfc) - 4, HTTP_REQ_STATE_UDP_TUNNEL, HTTP_STATUS_OK,
+      CLEAN_FIN },
+    { "reset after queuing END_STREAM", rfc, sizeof (rfc) - 4, HTTP_REQ_STATE_UDP_TUNNEL,
+      HTTP_STATUS_OK, RESET_QUEUED_FIN },
+    { "rejection", rfc, sizeof (rfc), HTTP_REQ_STATE_UDP_TUNNEL, HTTP_STATUS_FORBIDDEN, OPEN },
+    { "truncated payload", rfc, sizeof (rfc), HTTP_REQ_STATE_UDP_TUNNEL, HTTP_STATUS_OK,
+      TRUNCATED_FIN },
+    { "truncated type before empty END_STREAM", partial_type, sizeof (partial_type),
+      HTTP_REQ_STATE_UDP_TUNNEL, HTTP_STATUS_OK, TRUNCATED_EMPTY_FIN },
+    { "truncated capsule during response headers", rfc, sizeof (rfc), HTTP_REQ_STATE_UDP_TUNNEL,
+      HTTP_STATUS_OK, TRUNCATED_DURING_HEADERS },
+    { "app shutdown during response headers", rfc, sizeof (rfc), HTTP_REQ_STATE_UDP_TUNNEL,
+      HTTP_STATUS_OK, SHUTDOWN_DURING_HEADERS },
+    { "shutdown with pending UDP replies", rfc, sizeof (rfc), HTTP_REQ_STATE_UDP_TUNNEL,
+      HTTP_STATUS_OK, SHUTDOWN_DURING_HEADERS, true },
+    { "shutdown with pending draft-03 UDP replies and an empty datagram", draft03, sizeof (draft03),
+      HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03, HTTP_STATUS_OK, SHUTDOWN_DURING_HEADERS, true },
+  };
+  const transport_proto_vft_t *vft = &tp_vfts[TRANSPORT_PROTO_HTTP];
+  const http_req_handle_t req_handle = { .as_u32 = req->hr_req_handle };
+  session_t *as = session_get (req->c_s_index, req->c_thread_index);
+  svm_fifo_t *app_rx = as->rx_fifo;
+  u32 fifo_size = svm_fifo_size (app_rx);
+  u32 staged_len = 2 * (sizeof (session_dgram_hdr_t) + 1);
+  http_conn_flags_t saved_flags = hc->flags;
+  http_listener_metadata_t listener_metadata = {};
+  http_listener_metadata_t *saved_metadata = hc->hc_listener_metadata;
+  session_state_t saved_state = as->session_state;
+  u32 max_frame_size = hc->peer_settings.max_frame_size;
+  u32 peer_window = hc->peer_window;
+  int result = 1;
+
+  hc->flags |= HTTP_CONN_F_IS_SERVER | HTTP_CONN_F_UDP_TUNNEL_DGRAM;
+  hc->hc_listener_metadata = &listener_metadata;
+  /* Fit two one-byte records and one two-byte record. The three-byte record
+   * must be skipped while the first two records still have a hidden tail. */
+  svm_fifo_set_size (app_rx, staged_len + sizeof (session_dgram_hdr_t) + 2);
+  for (u32 i = 0; i < ARRAY_LEN (cases); i++)
+    {
+      const typeof (cases[0]) *test = &cases[i];
+      bool accepted = test->status != HTTP_STATUS_FORBIDDEN;
+      bool shutdown_during_headers = test->ending == SHUTDOWN_DURING_HEADERS;
+      bool truncate_during_headers = test->ending == TRUNCATED_DURING_HEADERS;
+      bool reset_queued_fin = test->ending == RESET_QUEUED_FIN;
+      bool clean_fin = test->ending == CLEAN_FIN || reset_queued_fin;
+      bool block_headers = clean_fin || truncate_during_headers || shutdown_during_headers;
+      bool empty_fin = test->ending == TRUNCATED_EMPTY_FIN;
+      bool truncated = test->ending == TRUNCATED_FIN || empty_fin;
+      bool is_draft03 = test->next_state == HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03;
+      u32 capsule_len = is_draft03 ? 3 : 4;
+      u8 frame[HTTP2_FRAME_HEADER_SIZE + sizeof (rfc)];
+      u32 frame_len = HTTP2_FRAME_HEADER_SIZE + test->wire_len;
+      req->req_state = HTTP_REQ_STATE_WAIT_APP_REPLY;
+      req->app_reply_next_state = test->next_state;
+      req->req_flags = HTTP_REQ_F_IS_TUNNEL;
+      req->stream_state = HTTP2_STREAM_STATE_OPEN;
+      req->our_stream_window = test->wire_len;
+      req->tunnel_rx_staged_len = 0;
+      req->capsule_rx = (http_capsule_rx_ctx_t) {};
+      /* The fixture owns cleanup and uses ACCEPTING to observe clean EOF. */
+      as->session_state = truncated ? SESSION_STATE_TRANSPORT_DELETED : SESSION_STATE_ACCEPTING;
+      if (truncated)
+	hc->req_num++;
+
+      write_data_header (
+	test->wire_len, req->stream_id,
+	clean_fin || test->ending == TRUNCATED_FIN ? HTTP2_FRAME_FLAG_END_STREAM : 0, frame);
+      clib_memcpy_fast (frame + HTTP2_FRAME_HEADER_SIZE, test->wire, test->wire_len);
+      if (!HTTP_TEST_I (svm_fifo_enqueue (ts->rx_fifo, frame_len, frame) == frame_len,
+			"%s: receive early capsules", test->name))
+	goto done;
+      if (empty_fin)
+	{
+	  write_data_header (0, req->stream_id, HTTP2_FRAME_FLAG_END_STREAM, frame);
+	  if (!HTTP_TEST_I (svm_fifo_enqueue (ts->rx_fifo, HTTP2_FRAME_HEADER_SIZE, frame) ==
+			      HTTP2_FRAME_HEADER_SIZE,
+			    "%s: receive empty END_STREAM", test->name))
+	    goto done;
+	}
+      http_app->cb_fns.builtin_app_rx_callback (ts);
+      if (truncated)
+	{
+	  http2_frame_header_t fh;
+	  run_scheduler (vlib_time_now (vm), vm->thread_index);
+	  if (!HTTP_TEST_I (svm_fifo_dequeue (ts->tx_fifo, HTTP2_RST_STREAM_FRAME_SIZE, frame) ==
+			      HTTP2_RST_STREAM_FRAME_SIZE,
+			    "%s: send RST_STREAM for an incomplete capsule", test->name))
+	    goto done;
+	  read_frame_header (frame, &fh);
+	  if (!HTTP_TEST_I (
+		http_test_h2_reset_has_code (&fh, frame, HTTP2_ERROR_PROTOCOL_ERROR) &&
+		  fh.stream_id == req->stream_id &&
+		  req->stream_state == HTTP2_STREAM_STATE_CLOSED &&
+		  !hash_get (hc->req_by_stream_id, req->stream_id) &&
+		  hc->state == HTTP_CONN_STATE_ESTABLISHED && svm_fifo_is_empty (app_rx),
+		"%s: reset only the stream and keep staged datagrams unpublished", test->name))
+	    goto done;
+	  hash_set (hc->req_by_stream_id, req->stream_id, req_handle.req_index);
+	  continue;
+	}
+      vft->app_rx_evt (&req->connection);
+      run_scheduler (vlib_time_now (vm), vm->thread_index);
+      if (!HTTP_TEST_I (hc->state == HTTP_CONN_STATE_ESTABLISHED &&
+			  svm_fifo_is_empty (ts->rx_fifo) && svm_fifo_is_empty (ts->tx_fifo) &&
+			  svm_fifo_is_empty (app_rx) && !req->our_stream_window &&
+			  req->tunnel_rx_staged_len == staged_len &&
+			  (clean_fin ? req->capsule_rx.state == HTTP_CAPSULE_RX_TYPE &&
+					 !req->capsule_rx.varint_len :
+				       req->capsule_rx.state == HTTP_CAPSULE_RX_PAYLOAD &&
+					 req->capsule_rx.value_left == 1) &&
+			  as->session_state == SESSION_STATE_ACCEPTING,
+			"%s: hold early capsule data without credit or close", test->name))
+	goto done;
+
+      http_msg_t msg = { .type = HTTP_MSG_REPLY,
+			 .code = test->status,
+			 .data.type = accepted ? HTTP_MSG_DATA_INLINE : HTTP_MSG_DATA_STREAMING };
+      if (!HTTP_TEST_I (svm_fifo_enqueue (as->tx_fifo, sizeof (msg), (u8 *) &msg) == sizeof (msg),
+			"%s: enqueue CONNECT reply", test->name))
+	goto done;
+      transport_send_params_t sp = { .max_burst_size = 1 };
+      if (block_headers)
+	{
+	  u32 fill = svm_fifo_size (ts->tx_fifo);
+	  if (!HTTP_TEST_I (!svm_fifo_provision_chunks (ts->tx_fifo, 0, 0, fill),
+			    "provision a full transport TX FIFO"))
+	    goto done;
+	  svm_fifo_enqueue_nocopy (ts->tx_fifo, fill);
+	}
+      vft->custom_tx (as, &sp);
+      run_scheduler (vlib_time_now (vm), vm->thread_index);
+      if (block_headers)
+	{
+	  if (!HTTP_TEST_I ((hc->flags & HTTP_CONN_F_TS_DESCHED) &&
+			      svm_fifo_max_dequeue_cons (as->tx_fifo) == sizeof (msg) &&
+			      as->session_state == SESSION_STATE_ACCEPTING,
+			    "defer peer EOF while the response is blocked in app TX"))
+	    goto done;
+
+	  /* Leave just enough space to resume and emit one fragment. */
+	  u32 space = HTTP_FIFO_THRESH;
+	  if (!clean_fin)
+	    space += HTTP2_WINDOW_UPDATE_FRAME_SIZE;
+	  svm_fifo_dequeue_drop (ts->tx_fifo, space);
+	  http_app->cb_fns.builtin_app_tx_callback (ts);
+	  /* Force a CONTINUATION so the first HEADERS frame cannot release EOF. */
+	  hc->peer_settings.max_frame_size = 1;
+	  run_scheduler (vlib_time_now (vm), vm->thread_index);
+	  if (!HTTP_TEST_I (hc->unsent_headers && svm_fifo_is_empty (as->tx_fifo) &&
+			      as->session_state == SESSION_STATE_ACCEPTING,
+			    "defer peer EOF until the final response header fragment"))
+	    goto done;
+	  svm_fifo_dequeue_drop_all (ts->tx_fifo);
+	  if (shutdown_during_headers || truncate_during_headers)
+	    {
+	      if (shutdown_during_headers)
+		{
+		  if (test->reply_datagrams)
+		    {
+		      app_session_transport_t transport;
+		      u8 byte;
+		      for (u32 j = 0; j < 2; j++)
+			if (!HTTP_TEST_I (app_recv_dgram_raw (app_rx, &byte, sizeof (byte),
+							      &transport, 0, 0) == 1 &&
+					    app_send_dgram_raw (as->tx_fifo, &transport, 0, &byte,
+								sizeof (byte), SESSION_IO_EVT_TX,
+								0 /* do_evt */, 0) == 1,
+					  "%s: reply to a staged datagram before END_HEADERS",
+					  test->name))
+			  goto done;
+		      if (is_draft03 && !HTTP_TEST_I (app_send_dgram_raw (
+							as->tx_fifo, &transport, 0, &byte, 0,
+							SESSION_IO_EVT_TX, 0 /* do_evt */, 0) == 0,
+						      "queue an empty datagram after the replies"))
+			goto done;
+		      /* The replies exhaust connection credit before END_STREAM is sent. */
+		      hc->peer_window = 2 * capsule_len;
+		      req->peer_stream_window = hc->peer_settings.initial_window_size;
+		    }
+		  else
+		    {
+		      svm_fifo_dequeue_drop_all (app_rx);
+		      hc->peer_window = 0;
+		    }
+		  req->dispatch_data_cb = 0;
+		  vft->half_close (req->hr_req_handle, vm->thread_index, 0);
+		}
+	      else
+		{
+		  /* The fixture owns cleanup when the reset retires this stream. */
+		  as->session_state = SESSION_STATE_TRANSPORT_DELETED;
+		  hc->req_num++;
+		  write_data_header (0, req->stream_id, HTTP2_FRAME_FLAG_END_STREAM, frame);
+		  if (!HTTP_TEST_I (svm_fifo_enqueue (ts->rx_fifo, HTTP2_FRAME_HEADER_SIZE,
+						      frame) == HTTP2_FRAME_HEADER_SIZE,
+				    "enqueue END_STREAM during the response header block"))
+		    goto done;
+		  http_app->cb_fns.builtin_app_rx_callback (ts);
+		}
+	    }
+	  http_app->cb_fns.builtin_app_tx_callback (ts);
+	  hc->peer_settings.max_frame_size = max_frame_size;
+	  run_scheduler (vlib_time_now (vm), vm->thread_index);
+	  if (test->reply_datagrams)
+	    {
+	      if (http_test_h2_resume_capsule_tx (vm, as))
+		goto done;
+	      /* Send the capsules, discard any empty datagram, then flush the queued FIN. */
+	      for (u32 j = 0; j < 3; j++)
+		run_scheduler (vlib_time_now (vm), vm->thread_index);
+	    }
+	  if (shutdown_during_headers || truncate_during_headers)
+	    {
+	      http2_frame_header_t fh;
+	      if (!HTTP_TEST_I (svm_fifo_dequeue (ts->tx_fifo, HTTP2_FRAME_HEADER_SIZE, frame) ==
+				  HTTP2_FRAME_HEADER_SIZE,
+				"%s: send the last header fragment", test->name))
+		goto done;
+	      read_frame_header (frame, &fh);
+	      if (!HTTP_TEST_I (
+		    fh.type == HTTP2_FRAME_TYPE_CONTINUATION && fh.stream_id == req->stream_id &&
+		      (fh.flags & HTTP2_FRAME_FLAG_END_HEADERS) &&
+		      svm_fifo_dequeue_drop (ts->tx_fifo, fh.length) == fh.length,
+		    "%s: finish the header block before closing the stream", test->name))
+		goto done;
+
+	      if (test->reply_datagrams)
+		{
+		  for (u32 j = 0; j < 2; j++)
+		    {
+		      u32 len = HTTP2_FRAME_HEADER_SIZE + capsule_len;
+		      if (!HTTP_TEST_I (svm_fifo_dequeue (ts->tx_fifo, len, frame) == len,
+					"send the queued UDP reply"))
+			goto done;
+		      read_frame_header (frame, &fh);
+		      if (!HTTP_TEST_I (fh.type == HTTP2_FRAME_TYPE_DATA &&
+					  fh.stream_id == req->stream_id &&
+					  fh.length == capsule_len && !fh.flags &&
+					  !memcmp (frame + HTTP2_FRAME_HEADER_SIZE,
+						   test->wire + j * capsule_len, capsule_len),
+					"send complete UDP replies in order before END_STREAM"))
+			goto done;
+		    }
+		  if (!HTTP_TEST_I (svm_fifo_is_empty (as->tx_fifo) && !hc->peer_window,
+				    "drain the UDP reply queue and exhaust DATA credit"))
+		    goto done;
+		}
+	      u32 tail_len =
+		truncate_during_headers ? HTTP2_RST_STREAM_FRAME_SIZE : HTTP2_FRAME_HEADER_SIZE;
+	      if (!HTTP_TEST_I (svm_fifo_dequeue (ts->tx_fifo, tail_len, frame) == tail_len,
+				"%s: send the deferred close frame", test->name))
+		goto done;
+	      read_frame_header (frame, &fh);
+	      if (!HTTP_TEST_I (
+		    fh.stream_id == req->stream_id &&
+		      (truncate_during_headers ?
+			 http_test_h2_reset_has_code (&fh, frame, HTTP2_ERROR_PROTOCOL_ERROR) &&
+			   !hash_get (hc->req_by_stream_id, req->stream_id) :
+			 fh.type == HTTP2_FRAME_TYPE_DATA && !fh.length &&
+			   (fh.flags & HTTP2_FRAME_FLAG_END_STREAM) &&
+			   req->stream_state == HTTP2_STREAM_STATE_HALF_CLOSED &&
+			   !(req->req_flags & HTTP_REQ_F_PEER_CLOSED)) &&
+		      hc->state == HTTP_CONN_STATE_ESTABLISHED && svm_fifo_is_empty (app_rx) &&
+		      svm_fifo_is_empty (ts->tx_fifo),
+		    "%s: close only the affected stream after END_HEADERS", test->name))
+		goto done;
+	      if (truncate_during_headers)
+		hash_set (hc->req_by_stream_id, req->stream_id, req_handle.req_index);
+	      hc->peer_window = peer_window;
+	      if (shutdown_during_headers &&
+		  http_test_h2_closed_tunnel_tx (vm, hc, req, ts, http_app, run_scheduler,
+						 write_data_header, read_frame_header))
+		goto done;
+	      continue;
+	    }
+	}
+      if (!HTTP_TEST_I (!req->tunnel_rx_staged_len && !req->dispatch_headers_cb &&
+			  svm_fifo_max_dequeue (app_rx) == (accepted ? staged_len : 0) &&
+			  as->session_state ==
+			    (clean_fin ? SESSION_STATE_TRANSPORT_CLOSING : SESSION_STATE_ACCEPTING),
+			"%s: publish only accepted records and then apply END_STREAM", test->name))
+	goto done;
+      svm_fifo_dequeue_drop_all (ts->tx_fifo);
+      if (!accepted)
+	{
+	  if (!HTTP_TEST_I (req->req_flags & HTTP_REQ_F_TUNNEL_REJECTED,
+			    "%s: discard pending records on rejection", test->name))
+	    goto done;
+	  http_buffer_free (&req->tx_buf);
+	  req->tx_buf.vft = 0;
+	  continue;
+	}
+
+      if (!clean_fin)
+	{
+	  if (!HTTP_TEST_I (req->our_stream_window == 1,
+			    "%s: grant the remaining capsule byte at acceptance", test->name))
+	    goto done;
+	  write_data_header (1, req->stream_id, 0, frame);
+	  frame[HTTP2_FRAME_HEADER_SIZE] = 'd';
+	  if (!HTTP_TEST_I (svm_fifo_enqueue (ts->rx_fifo, HTTP2_FRAME_HEADER_SIZE + 1, frame) ==
+			      HTTP2_FRAME_HEADER_SIZE + 1,
+			    "%s: receive the rest of the capsule", test->name))
+	    goto done;
+	  http_app->cb_fns.builtin_app_rx_callback (ts);
+	}
+
+      app_session_transport_t transport;
+      u8 datagram[2];
+      if (!HTTP_TEST_I (
+	    app_recv_dgram_raw (app_rx, datagram, sizeof (datagram), &transport, 0, 0) == 1 &&
+	      datagram[0] == 'a' &&
+	      app_recv_dgram_raw (app_rx, datagram, sizeof (datagram), &transport, 0, 0) == 1 &&
+	      datagram[0] == 'b' &&
+	      (clean_fin ||
+	       (app_recv_dgram_raw (app_rx, datagram, sizeof (datagram), &transport, 0, 0) == 2 &&
+		!memcmp (datagram, "cd", 2))) &&
+	      svm_fifo_is_empty (app_rx),
+	    "%s: receive complete records in order and skip the datagram that did not fit",
+	    test->name))
+	goto done;
+
+      if (clean_fin)
+	{
+	  u8 ping[HTTP2_PING_FRAME_SIZE] = {
+	    0, 0, HTTP2_PING_PAYLOAD_LEN, HTTP2_FRAME_TYPE_PING, 0, 0, 0, 0, 0, 'p', 'i', 'n', 'g'
+	  };
+	  u8 fin[HTTP2_FRAME_HEADER_SIZE];
+	  write_data_header (0, req->stream_id, HTTP2_FRAME_FLAG_END_STREAM, fin);
+	  /* Simulate the app responding to EOF. The fixture owns session cleanup. */
+	  as->session_state = SESSION_STATE_TRANSPORT_DELETED;
+	  hc->req_num++;
+	  hc->peer_window = 0;
+	  if (reset_queued_fin)
+	    {
+	      u32 fill = svm_fifo_size (ts->tx_fifo);
+	      if (!HTTP_TEST_I (!svm_fifo_provision_chunks (ts->tx_fifo, 0, 0, fill),
+				"provision a full transport TX FIFO for the queued FIN"))
+		goto done;
+	      svm_fifo_enqueue_nocopy (ts->tx_fifo, fill);
+	      if (!HTTP_TEST_I (svm_fifo_enqueue (ts->rx_fifo, sizeof (ping), ping) ==
+				  sizeof (ping),
+				"receive PING while the transport FIFO is full"))
+		goto done;
+	      http_app->cb_fns.builtin_app_rx_callback (ts);
+	    }
+	  vft->half_close (req->hr_req_handle, vm->thread_index, 0);
+	  run_scheduler (vlib_time_now (vm), vm->thread_index);
+	  if (reset_queued_fin)
+	    {
+	      if (!HTTP_TEST_I (req->stream_state == HTTP2_STREAM_STATE_CLOSED &&
+				  !hash_get (hc->req_by_stream_id, req->stream_id) &&
+				  hash_elts (wrk->h2_pending_end_streams) == 1 &&
+				  svm_fifo_is_full (ts->tx_fifo),
+				"retire the stream while the transport FIFO blocks its FIN"))
+		goto done;
+	      typeof (http2_frame_write_rst_stream) *write_reset =
+		vlib_get_plugin_symbol ("http_plugin.so", "http2_frame_write_rst_stream");
+	      if (!HTTP_TEST_I (write_reset != 0, "HTTP/2 reset writer resolved"))
+		goto done;
+	      u8 *reset = 0;
+	      write_reset (HTTP2_ERROR_CANCEL, req->stream_id, &reset);
+	      int enqueued = svm_fifo_enqueue (ts->rx_fifo, vec_len (reset), reset);
+	      vec_free (reset);
+	      if (!HTTP_TEST_I (enqueued == HTTP2_RST_STREAM_FRAME_SIZE,
+				"receive RST_STREAM after the request retires"))
+		goto done;
+	      http_app->cb_fns.builtin_app_rx_callback (ts);
+	      if (!HTTP_TEST_I (!hash_elts (wrk->h2_pending_end_streams),
+				"peer reset removes the FIN index entry"))
+		goto done;
+	      svm_fifo_dequeue_drop_all (ts->tx_fifo);
+	      http_app->cb_fns.builtin_app_tx_callback (ts);
+	      run_scheduler (vlib_time_now (vm), vm->thread_index);
+	      u8 pong[sizeof (ping)];
+	      ping[4] = HTTP2_FRAME_FLAG_ACK;
+	      if (!HTTP_TEST_I (
+		    hc->state == HTTP_CONN_STATE_ESTABLISHED && svm_fifo_is_empty (ts->rx_fifo) &&
+		      svm_fifo_dequeue (ts->tx_fifo, sizeof (pong), pong) == sizeof (pong) &&
+		      !memcmp (ping, pong, sizeof (ping)) && svm_fifo_is_empty (ts->tx_fifo),
+		    "peer reset cancels the queued END_STREAM and preserves the PING ACK"))
+		goto done;
+	    }
+	  else if (!HTTP_TEST_I (
+		     svm_fifo_dequeue (ts->tx_fifo, sizeof (fin), frame) == sizeof (fin) &&
+		       !memcmp (frame, fin, sizeof (fin)) && svm_fifo_is_empty (ts->tx_fifo) &&
+		       !hash_elts (wrk->h2_pending_end_streams) && hc->peer_window == 0 &&
+		       req->stream_state == HTTP2_STREAM_STATE_CLOSED,
+		     "app shutdown in response to peer EOF sends END_STREAM without credit"))
+	    goto done;
+	  hc->peer_window = peer_window;
+	  hash_set (hc->req_by_stream_id, req->stream_id, req_handle.req_index);
+	}
+    }
+  result = 0;
+
+done:
+  hc->peer_settings.max_frame_size = max_frame_size;
+  hc->peer_window = peer_window;
+  vec_free (hc->unsent_headers);
+  hc->tx_continuation_stream_id = 0;
+  req->tunnel_rx_staged_len = 0;
+  svm_fifo_set_size (app_rx, fifo_size);
+  hc->flags = saved_flags;
+  hc->hc_listener_metadata = saved_metadata;
+  as->session_state = saved_state;
+  return result;
+}
+
 static int
 http_test_h2_capsule_rx_credit (vlib_main_t *vm)
 {
@@ -753,6 +1339,7 @@ http_test_h2_capsule_rx_credit (vlib_main_t *vm)
   session_t *sibling_as = session_get (sibling_as_index, thread_index);
   as->rx_fifo = app_rx;
   as->tx_fifo = app_tx;
+  as->session_type = session_type_from_proto_and_ip (TRANSPORT_PROTO_HTTP, 1 /* is_ip4 */);
   as->app_wrk_index = APP_INVALID_INDEX;
   sibling_as->rx_fifo = sibling_rx;
   sibling_as->app_wrk_index = APP_INVALID_INDEX;
@@ -958,32 +1545,65 @@ http_test_h2_capsule_rx_credit (vlib_main_t *vm)
 		    "legacy CONNECT-UDP transmits the capsule byte for byte"))
     goto done;
 
+  u32 peer_window = hc->peer_window;
+  u8 fin[HTTP2_FRAME_HEADER_SIZE];
+  write_data_header (0, req->stream_id, HTTP2_FRAME_FLAG_END_STREAM, fin);
+  hc->peer_window = 0;
+  http2_req_schedule_data_tx_w_worker (wrk, hc, req);
+  vft->half_close (req->hr_req_handle, thread_index, 0);
+  run_scheduler (vlib_time_now (vm), thread_index);
+  if (!HTTP_TEST_I (svm_fifo_dequeue (tx, sizeof (fin), sent) == sizeof (fin) &&
+		      !memcmp (sent, fin, sizeof (fin)) && svm_fifo_is_empty (tx) &&
+		      !hc->peer_window && !req->peer_stream_window &&
+		      http2_req_tunnel_tx_closed (req) &&
+		      !clib_llist_elt_is_linked (req, stream_sched_list),
+		    "empty tunnel sends END_STREAM without credit and leaves the DATA queue"))
+    goto done;
+  hc->peer_window = peer_window;
+  req->req_flags = HTTP_REQ_F_IS_TUNNEL;
+  req->stream_state = HTTP2_STREAM_STATE_OPEN;
+
   static const struct
   {
     const char *name;
+    http_req_method_t method;
+    http_upgrade_proto_t upgrade_proto;
     http_req_state_t next_state;
     u32 expected_window;
   } pending_replies[] = {
-    { "UDP tunnel", HTTP_REQ_STATE_UDP_TUNNEL, fifo_size / 2 },
-    { "draft-03 UDP tunnel", HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03, fifo_size / 2 },
-    { "byte-stream tunnel", HTTP_REQ_STATE_TUNNEL, fifo_size },
+    { "UDP tunnel", HTTP_REQ_CONNECT, HTTP_UPGRADE_PROTO_CONNECT_UDP, HTTP_REQ_STATE_UDP_TUNNEL,
+      fifo_size / 4 },
+    { "draft-03 UDP tunnel", HTTP_REQ_CONNECT_UDP, HTTP_UPGRADE_PROTO_NA,
+      HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03, fifo_size / 4 },
+    { "raw CONNECT-UDP tunnel", HTTP_REQ_CONNECT_UDP, HTTP_UPGRADE_PROTO_NA, HTTP_REQ_STATE_TUNNEL,
+      fifo_size },
   };
 
   /* Simulate the dequeue notification after the app has read the CONNECT request. */
   req->req_state = HTTP_REQ_STATE_WAIT_APP_REPLY;
   for (u32 i = 0; i < ARRAY_LEN (pending_replies); i++)
     {
+      req->method = pending_replies[i].method;
+      req->upgrade_proto = pending_replies[i].upgrade_proto;
       req->app_reply_next_state = pending_replies[i].next_state;
       req->our_stream_window = fifo_size / 4;
       vft->app_rx_evt (&req->connection);
       run_scheduler (vlib_time_now (vm), thread_index);
+      u32 expected_bytes =
+	pending_replies[i].expected_window == fifo_size / 4 ? 0 : HTTP2_WINDOW_UPDATE_FRAME_SIZE;
       if (!HTTP_TEST_I (req->our_stream_window == pending_replies[i].expected_window &&
-			  svm_fifo_max_dequeue (tx) == HTTP2_WINDOW_UPDATE_FRAME_SIZE,
+			  svm_fifo_max_dequeue (tx) == expected_bytes,
 			"pending %s reply advertises window %u", pending_replies[i].name,
 			pending_replies[i].expected_window))
 	goto done;
       svm_fifo_dequeue_drop_all (tx);
     }
+
+  if (http_test_h2_pending_capsules (vm, hc, req, ts, wrk, http_app, run_scheduler,
+				     write_data_header, read_frame_header))
+    goto done;
+  req->req_flags = HTTP_REQ_F_IS_TUNNEL;
+  req->stream_state = HTTP2_STREAM_STATE_OPEN;
 
   svm_fifo_shared_t large_rx_shared = { .size = 1U << 31 };
   svm_fifo_t large_rx = { .shr = &large_rx_shared, .signals = app_rx->signals };
@@ -1231,6 +1851,7 @@ done:
   vec_free (req->target);
   vec_free (wrk->header_list);
   hash_free (hc->req_by_stream_id);
+  hash_free (wrk->h2_pending_end_streams);
   pool_free (wrk->ctx_pool);
   pool_free (wrk->ctrl_msg_pool);
   *wrk = saved_worker;
@@ -1368,7 +1989,8 @@ http_test_empty_udp_tunnel_tx (vlib_main_t *vm)
 	((http_req_handle_t) { .version = version, .req_index = req_index }).as_u32;
       if (version == HTTP_VERSION_2)
 	{
-	  vec_add1 (hc->unsent_headers, 0x88); /* HPACK :status 200. */
+	  const u8 status = 0x88; /* HPACK :status 200. */
+	  vec_add_ha (hc->unsent_headers, &status, 1, sizeof (u32), 0);
 	  req->dispatch_headers_cb = dispatch_headers;
 	  clib_llist_add_tail (wrk->ctx_pool, stream_sched_list, req,
 			       clib_llist_elt (wrk->ctx_pool, new_head));
@@ -4799,7 +5421,7 @@ done:
 
 static int
 http_test_http1_reply_close_case (vlib_main_t *vm, http_req_method_t method,
-				  http_req_state_t reply_state)
+				  http_req_state_t reply_state, bool complete_rejection)
 {
   http_main_t *hm = vlib_get_plugin_symbol ("http_plugin.so", "http_main");
   clib_thread_index_t ti = vm->thread_index;
@@ -4811,9 +5433,7 @@ http_test_http1_reply_close_case (vlib_main_t *vm, http_req_method_t method,
     .segment_size = 1 << 20,
     .segment_name = "http1-reply-close",
   };
-  svm_fifo_t *app_tx_fifo, *transport_tx_fifo;
-  svm_fifo_shared_t rx_shared = {};
-  svm_fifo_t rx_fifo = { .shr = &rx_shared };
+  svm_fifo_t *app_tx_fifo, *transport_rx_fifo, *transport_tx_fifo;
   http_listener_metadata_t listener_metadata = {};
   session_event_t event;
   http_ctx_t *hc, *req;
@@ -4831,9 +5451,11 @@ http_test_http1_reply_close_case (vlib_main_t *vm, http_req_method_t method,
   HTTP_TEST (!fifo_segment_create (&fsm, &args), "reply close test segment allocated");
   fifo_segment_t *fs = fifo_segment_get_segment (&fsm, args.new_segment_indices[0]);
   app_tx_fifo = fifo_segment_alloc_fifo_w_slice (fs, 0, 4096, FIFO_SEGMENT_TX_FIFO);
+  transport_rx_fifo = fifo_segment_alloc_fifo_w_slice (fs, 0, 4096, FIFO_SEGMENT_RX_FIFO);
   transport_tx_fifo =
     fifo_segment_alloc_fifo_w_slice (fs, 0, 2 * HTTP_FIFO_THRESH, FIFO_SEGMENT_TX_FIFO);
-  if (!HTTP_TEST_I (app_tx_fifo && transport_tx_fifo, "reply close test FIFOs allocated"))
+  if (!HTTP_TEST_I (app_tx_fifo && transport_rx_fifo && transport_tx_fifo,
+		    "reply close test FIFOs allocated"))
     goto free_fifos;
 
   vlib_worker_thread_barrier_sync (vm);
@@ -4846,7 +5468,7 @@ http_test_http1_reply_close_case (vlib_main_t *vm, http_req_method_t method,
   as->session_state = SESSION_STATE_READY;
   as->tx_fifo = app_tx_fifo;
   ts->session_state = SESSION_STATE_TRANSPORT_CLOSING;
-  ts->rx_fifo = &rx_fifo;
+  ts->rx_fifo = transport_rx_fifo;
   ts->tx_fifo = transport_tx_fifo;
   svm_fifo_set_event (ts->tx_fifo); /* The fixture handles transport TX. */
 
@@ -4880,12 +5502,32 @@ http_test_http1_reply_close_case (vlib_main_t *vm, http_req_method_t method,
   session_event_t *saved_events = app_wrk->wrk_evts[ti];
   u8 was_pending = clib_bitmap_get (swrk->app_wrks_pending_ntf, app_wrk->wrk_index);
   app_wrk->wrk_evts[ti] = 0;
+  if (complete_rejection && !HTTP_TEST_I (svm_fifo_enqueue (ts->rx_fifo, 1, (u8 *) "x") == 1,
+					  "early CONNECT data arrives before receive EOF"))
+    goto done;
   app->cb_fns.session_disconnect_callback (ts);
   if (!HTTP_TEST_I (hc->state == HTTP_CONN_STATE_TRANSPORT_CLOSED &&
 		      req->req_state == HTTP_REQ_STATE_WAIT_APP_REPLY &&
 		      as->session_state == SESSION_STATE_READY && !app_wrk->wrk_evts[ti],
 		    "receive EOF leaves the pending reply open and queues no disconnect"))
     goto done;
+
+  if (complete_rejection)
+    {
+      http_msg_t interim = { .type = HTTP_MSG_REPLY,
+			     .code = HTTP_STATUS_CONTINUE,
+			     .data = { .type = HTTP_MSG_DATA_INLINE } };
+      transport_send_params_t sp = { .max_burst_size = 4 };
+      if (!HTTP_TEST_I (svm_fifo_enqueue (as->tx_fifo, sizeof (interim), (u8 *) &interim) ==
+			  sizeof (interim),
+			"app queues an informational response"))
+	goto done;
+      tp_vfts[TRANSPORT_PROTO_HTTP].custom_tx (as, &sp);
+      if (!HTTP_TEST_I (req->req_state == HTTP_REQ_STATE_WAIT_APP_REPLY &&
+			  svm_fifo_max_dequeue_cons (ts->rx_fifo) == 1 && !app_wrk->wrk_evts[ti],
+			"informational response leaves the tunnel and early data pending"))
+	goto done;
+    }
 
   if (reply_state != HTTP_REQ_STATE_WAIT_APP_REPLY)
     {
@@ -4936,6 +5578,51 @@ http_test_http1_reply_close_case (vlib_main_t *vm, http_req_method_t method,
 	goto done;
     }
 
+  if (complete_rejection)
+    {
+      char response[1024];
+      const char *expected_body;
+      u32 len;
+
+      if (!HTTP_TEST_I (!svm_fifo_max_dequeue_cons (ts->rx_fifo),
+			"final rejection drops the early CONNECT data"))
+	goto done;
+
+      /* The fixture owns the lifecycle of the underlying transport session. */
+      ts->session_state = SESSION_STATE_TRANSPORT_DELETED;
+      ts->flags |= SESSION_F_APP_CLOSED;
+      if (reply_state == HTTP_REQ_STATE_APP_IO_MORE_STREAMING_DATA)
+	{
+	  expected_body = "3\r\nabc\r\n0\r\n\r\n";
+	  tp_vfts[TRANSPORT_PROTO_HTTP].half_close (as->connection_index, ti, 0);
+	}
+      else
+	{
+	  expected_body = "abcd";
+	  transport_send_params_t sp = { .max_burst_size = 4 };
+	  if (!HTTP_TEST_I (svm_fifo_enqueue (as->tx_fifo, 1, (u8 *) "d") == 1,
+			    "app queues the rest of the fixed-length rejection"))
+	    goto done;
+	  tp_vfts[TRANSPORT_PROTO_HTTP].custom_tx (as, &sp);
+	}
+
+      len = svm_fifo_max_dequeue_cons (ts->tx_fifo);
+      if (!HTTP_TEST_I (len < sizeof (response) &&
+			  svm_fifo_peek (ts->tx_fifo, 0, len, (u8 *) response) == len,
+			"the full reply is queued on the transport"))
+	goto done;
+      response[len] = 0;
+      const char *final_reply = strstr (response, "HTTP/1.1 403");
+      const char *reply_body = final_reply ? strstr (final_reply, "\r\n\r\n") : 0;
+      result = !HTTP_TEST_I (
+	hc->state == HTTP_CONN_STATE_CLOSED && req->req_state == HTTP_REQ_STATE_IDLE &&
+	  as->session_state == SESSION_STATE_TRANSPORT_CLOSED && reply_body &&
+	  strstr (final_reply, "\r\nConnection: close\r\n") &&
+	  !strcmp (reply_body + 4, expected_body),
+	"rejection advertises closure and queues its complete body before closing");
+      goto done;
+    }
+
   /* The fixture owns transport cleanup. */
   ts->session_state = SESSION_STATE_TRANSPORT_DELETED;
   ts->flags |= SESSION_F_APP_CLOSED;
@@ -4969,6 +5656,8 @@ done:
 free_fifos:
   if (app_tx_fifo)
     fifo_segment_free_fifo (fs, app_tx_fifo);
+  if (transport_rx_fifo)
+    fifo_segment_free_fifo (fs, transport_rx_fifo);
   if (transport_tx_fifo)
     fifo_segment_free_fifo (fs, transport_tx_fifo);
   fifo_segment_delete (&fsm, fs);
@@ -4980,12 +5669,18 @@ free_fifos:
 static int
 http_test_http1_reply_close (vlib_main_t *vm)
 {
-  return http_test_http1_reply_close_case (vm, HTTP_REQ_GET,
-					   HTTP_REQ_STATE_WAIT_TRANSPORT_METHOD) ||
-	 http_test_http1_reply_close_case (vm, HTTP_REQ_CONNECT, HTTP_REQ_STATE_WAIT_APP_REPLY) ||
-	 http_test_http1_reply_close_case (vm, HTTP_REQ_CONNECT, HTTP_REQ_STATE_APP_IO_MORE_DATA) ||
+  return http_test_http1_reply_close_case (vm, HTTP_REQ_GET, HTTP_REQ_STATE_WAIT_TRANSPORT_METHOD,
+					   false) ||
+	 http_test_http1_reply_close_case (vm, HTTP_REQ_CONNECT, HTTP_REQ_STATE_WAIT_APP_REPLY,
+					   false) ||
+	 http_test_http1_reply_close_case (vm, HTTP_REQ_CONNECT, HTTP_REQ_STATE_APP_IO_MORE_DATA,
+					   false) ||
 	 http_test_http1_reply_close_case (vm, HTTP_REQ_CONNECT,
-					   HTTP_REQ_STATE_APP_IO_MORE_STREAMING_DATA);
+					   HTTP_REQ_STATE_APP_IO_MORE_STREAMING_DATA, false) ||
+	 http_test_http1_reply_close_case (vm, HTTP_REQ_CONNECT, HTTP_REQ_STATE_APP_IO_MORE_DATA,
+					   true) ||
+	 http_test_http1_reply_close_case (vm, HTTP_REQ_CONNECT,
+					   HTTP_REQ_STATE_APP_IO_MORE_STREAMING_DATA, true);
 }
 
 static int
@@ -5658,8 +6353,9 @@ http_test_h2_continuation_scheduling (vlib_main_t *vm)
   http_ctrl_msg_t *ctrl_msg;
   clib_llist_index_t new_head, old_head, hc_index;
   clib_error_t *error;
-  /* HPACK for GET http://x/. Use a small frame payload to split the block. */
-  u8 headers[] = { 0x82, 0x86, 0x84, 0x01, 0x01, 'x' };
+  /* HPACK for CONNECT x:1. Use a small frame payload to split the block. */
+  static const u8 headers[] = { 0x02, 0x07, 'C',  'O',	'N', 'N', 'E',
+				'C',  'T',  0x01, 0x03, 'x', ':', '1' };
   u8 ping_payload[HTTP2_PING_PAYLOAD_LEN] = { 1, 2, 3, 4, 5, 6, 7, 8 };
   u8 fragment[HTTP2_FRAME_HEADER_SIZE + sizeof (headers) / 2], ping[HTTP2_PING_FRAME_SIZE];
   http2_frame_header_t fh;
@@ -5712,8 +6408,10 @@ http_test_h2_continuation_scheduling (vlib_main_t *vm)
   hc->new_tx_streams = new_head;
   hc->old_tx_streams = old_head;
   hc->pending_ctrl_frames = clib_llist_make_head (wrk->ctrl_msg_pool, sched_list);
-  vec_add (hc->unsent_headers, headers, sizeof (headers));
+  vec_add_ha (hc->unsent_headers, headers, sizeof (headers), sizeof (u32), 0);
   req->stream_id = clib_host_to_net_u32 (1);
+  req->req_flags = HTTP_REQ_F_IS_TUNNEL;
+  req->stream_state = HTTP2_STREAM_STATE_OPEN;
   req->dispatch_headers_cb = dispatch_headers;
   clib_llist_add_tail (wrk->ctx_pool, stream_sched_list, req,
 		       clib_llist_elt (wrk->ctx_pool, new_head));
@@ -5726,8 +6424,8 @@ http_test_h2_continuation_scheduling (vlib_main_t *vm)
     goto done;
   read_frame_header (fragment, &fh);
   if (!HTTP_TEST_I (fh.type == HTTP2_FRAME_TYPE_HEADERS && fh.stream_id == req->stream_id &&
-		      !(fh.flags & HTTP2_FRAME_FLAG_END_HEADERS) && !svm_fifo_max_dequeue (fifo) &&
-		      (hc->flags & HTTP_CONN_F_TS_DESCHED),
+		      !(fh.flags & (HTTP2_FRAME_FLAG_END_HEADERS | HTTP2_FRAME_FLAG_END_STREAM)) &&
+		      !svm_fifo_max_dequeue (fifo) && (hc->flags & HTTP_CONN_F_TS_DESCHED),
 		    "HEADERS remain open after the first scheduler pass"))
     goto done;
   req->peer_stream_window = 1;
@@ -5763,6 +6461,10 @@ http_test_h2_continuation_scheduling (vlib_main_t *vm)
 	  !memcmp (ping + HTTP2_FRAME_HEADER_SIZE, ping_payload, sizeof (ping_payload)) &&
 	  !svm_fifo_max_dequeue (fifo),
 	"queued PING acknowledged after the header block"))
+    goto done;
+  if (!HTTP_TEST_I (req->stream_state == HTTP2_STREAM_STATE_OPEN &&
+		      req->req_state == HTTP_REQ_STATE_WAIT_TRANSPORT_REPLY,
+		    "fragmented client CONNECT leaves its send side open"))
     goto done;
 
   http_app = application_get (hm->app_index);
@@ -6541,6 +7243,7 @@ typedef struct
   transport_connection_t connection;
   u32 app_session_index, old_stream_index, new_session_index;
   u32 rx_cancellations;
+  u32 rx_calls;
   u32 failed_connects;
   u64 peer_error_code;
   u8 initializing;
@@ -6620,7 +7323,15 @@ http_test_h3_app_closed (http_ctx_t *req, http_ctx_t *stream, u8 is_shutdown)
 }
 
 static u32
-http_test_h3_take_reuse_rpc (session_worker_t *wrk, u32 session_index, session_event_t *rpc)
+http_test_h3_count_rx (http_ctx_t *req, http_ctx_t *stream)
+{
+  http_test_h3_lifecycle->rx_calls++;
+  return 0;
+}
+
+static u32
+http_test_h3_take_event (session_worker_t *wrk, session_evt_type_t type, u32 session_index,
+			 session_event_t *event)
 {
   svm_msg_q_t *mq = wrk->vpp_event_queue;
   svm_msg_q_msg_t msg, *saved = 0, *saved_msg;
@@ -6632,13 +7343,15 @@ http_test_h3_take_reuse_rpc (session_worker_t *wrk, u32 session_index, session_e
     {
       svm_msg_q_sub_raw (mq, &msg);
       evt = svm_msg_q_msg_data (mq, &msg);
-      if (evt->event_type == SESSION_CTRL_EVT_RPC &&
-	  pointer_to_uword (evt->rpc_args.arg) ==
-	    session_make_handle (session_index, wrk->vm->thread_index))
+      if (evt->event_type == type &&
+	  (type == SESSION_CTRL_EVT_RPC ?
+	     pointer_to_uword (evt->rpc_args.arg) ==
+	       session_make_handle (session_index, wrk->vm->thread_index) :
+	     evt->session_index == session_index))
 	{
 	  found++;
-	  if (rpc)
-	    *rpc = *evt;
+	  if (event)
+	    *event = *evt;
 	  svm_msg_q_free_msg (mq, &msg);
 	}
       else
@@ -6656,6 +7369,105 @@ typedef enum
   H3_CLEANUP_STREAM_BEFORE_APP_CLOSE,
   H3_CLEANUP_CONNECTION_FIRST,
 } http_test_h3_cleanup_order_t;
+
+static int
+http_test_h3_tunnel_shutdown (vlib_main_t *vm, application_t *app, http_ctx_t *req,
+			      http_ctx_t *stream, session_t *as, session_t *ts, u8 queue_data)
+{
+  const transport_proto_vft_t *vft = &tp_vfts[TRANSPORT_PROTO_HTTP];
+  session_worker_t *swrk = &session_main.wrk[vm->thread_index];
+  const u8 frame[] = { HTTP3_FRAME_TYPE_DATA, 4, 'b', 'o', 'd', 'y' };
+  const u8 payload[] = { 'r', 'e', 'p', 'l', 'y' };
+  http_msg_t reply = { .type = HTTP_MSG_REPLY,
+		       .code = HTTP_STATUS_OK,
+		       .data.type = HTTP_MSG_DATA_INLINE };
+  transport_send_params_t sp = { .max_burst_size = 1 };
+  session_evt_elt_t *elt, *head;
+  u32 tx_shutdowns = 0;
+  u8 received[4];
+
+  /* The initialized request RX handler shares DATA processing with the server. */
+  stream->flags |= HTTP_CONN_F_IS_SERVER;
+  req->req_state = HTTP_REQ_STATE_WAIT_APP_REPLY;
+  req->req_flags = HTTP_REQ_F_IS_TUNNEL | HTTP_REQ_F_RX_HEADERS_RECEIVED;
+  req->method = HTTP_REQ_CONNECT;
+  req->upgrade_proto = HTTP_UPGRADE_PROTO_NA;
+  HTTP_TEST (svm_fifo_enqueue (ts->rx_fifo, sizeof (frame), frame) == sizeof (frame),
+	     "queue early HTTP/3 tunnel DATA");
+  app->cb_fns.session_disconnect_callback (ts);
+  HTTP_TEST (
+    (req->req_flags & HTTP_REQ_F_PEER_CLOSED) && !(stream->flags & HTTP_CONN_F_TUNNEL_RX_CLOSED) &&
+      svm_fifo_max_dequeue (ts->rx_fifo) == sizeof (frame) && svm_fifo_is_empty (as->rx_fifo),
+    "early FIN leaves HTTP/3 tunnel DATA pending the reply");
+
+  HTTP_TEST (svm_fifo_enqueue (as->tx_fifo, sizeof (reply), (u8 *) &reply) == sizeof (reply),
+	     "queue the HTTP/3 CONNECT success reply");
+  vft->custom_tx (as, &sp);
+  u32 rx_events = http_test_h3_take_event (swrk, SESSION_IO_EVT_RX, as->session_index, 0);
+  u32 headers_len = svm_fifo_max_dequeue (ts->tx_fifo);
+  HTTP_TEST (req->req_state == HTTP_REQ_STATE_TUNNEL && headers_len &&
+	       svm_fifo_is_empty (as->rx_fifo) && rx_events == 1,
+	     "CONNECT queues the response and defers reading early DATA");
+
+  if (queue_data)
+    HTTP_TEST (svm_fifo_enqueue (as->tx_fifo, sizeof (payload), payload) == sizeof (payload),
+	       "queue HTTP/3 tunnel output before shutting down TX");
+  vft->half_close (req->hr_req_handle, vm->thread_index, 0 /* is_rx */);
+  head = clib_llist_elt (swrk->event_elts, swrk->ctrl_head);
+  clib_llist_foreach_safe (swrk->event_elts, evt_list, head, elt, ({
+			     if (elt->evt.event_type == SESSION_CTRL_EVT_HALF_CLOSE &&
+				 elt->evt.session_handle == session_handle (ts))
+			       {
+				 tx_shutdowns += elt->evt.as_u64[1] == 0;
+				 clib_llist_remove (swrk->event_elts, evt_list, elt);
+				 clib_llist_put (swrk->event_elts, elt);
+			       }
+			   }));
+  HTTP_TEST (stream->state != HTTP_CONN_STATE_CLOSED &&
+	       !(stream->flags & HTTP_CONN_F_TUNNEL_RX_CLOSED) &&
+	       (queue_data ? stream->state == HTTP_CONN_STATE_APP_CLOSED && !tx_shutdowns :
+			     tx_shutdowns == 1),
+	     "HTTP/3 shutdown preserves RX and waits for any queued tunnel output");
+
+  vft->app_rx_evt (&req->connection);
+  HTTP_TEST (svm_fifo_dequeue (as->rx_fifo, sizeof (received), received) == sizeof (received) &&
+	       !memcmp (received, frame + 2, sizeof (received)) &&
+	       svm_fifo_is_empty (ts->rx_fifo) && (stream->flags & HTTP_CONN_F_TUNNEL_RX_CLOSED),
+	     "deferred RX delivers early DATA and records HTTP/3 tunnel EOF");
+  if (queue_data)
+    {
+      HTTP_TEST (stream->state == HTTP_CONN_STATE_APP_CLOSED &&
+		   svm_fifo_max_dequeue (as->tx_fifo) == sizeof (payload) &&
+		   as->session_state == SESSION_STATE_READY,
+		 "peer FIN leaves queued app TX available to drain");
+
+      /* Leave room for only part of the response DATA on the first TX pass. */
+      u32 fifo_size = svm_fifo_size (ts->tx_fifo);
+      svm_fifo_set_size (ts->tx_fifo, headers_len + HTTP3_FRAME_HEADER_MAX_LEN + 2);
+      sp = (transport_send_params_t) { .max_burst_size = 1 };
+      vft->custom_tx (as, &sp);
+      svm_fifo_set_size (ts->tx_fifo, fifo_size);
+      HTTP_TEST (stream->state == HTTP_CONN_STATE_APP_CLOSED &&
+		   svm_fifo_max_dequeue (as->tx_fifo) == sizeof (payload) - 2,
+		 "partial TX keeps the HTTP/3 tunnel open");
+
+      sp = (transport_send_params_t) { .max_burst_size = 1 };
+      vft->custom_tx (as, &sp);
+      const u8 expected[] = {
+	HTTP3_FRAME_TYPE_DATA, 2, 'r', 'e', HTTP3_FRAME_TYPE_DATA, 3, 'p', 'l', 'y'
+      };
+      u8 sent[sizeof (expected)];
+      HTTP_TEST (svm_fifo_is_empty (as->tx_fifo) &&
+		   svm_fifo_max_dequeue (ts->tx_fifo) == headers_len + sizeof (expected) &&
+		   svm_fifo_peek (ts->tx_fifo, headers_len, sizeof (sent), sent) == sizeof (sent) &&
+		   !memcmp (sent, expected, sizeof (sent)),
+		 "write the full queued HTTP/3 response DATA to QUIC before closure");
+    }
+  HTTP_TEST (stream->state == HTTP_CONN_STATE_CLOSED &&
+	       as->session_state == SESSION_STATE_TRANSPORT_CLOSED,
+	     "close the HTTP/3 tunnel after both directions drain");
+  return 0;
+}
 
 static int
 http_test_h3_stream_closed (vlib_main_t *vm, http_test_h3_lifecycle_t *test, http_ctx_t *req,
@@ -6728,6 +7540,25 @@ http_test_h3_stream_closed (vlib_main_t *vm, http_test_h3_lifecycle_t *test, htt
   app_wrk->wrk_evts[vm->thread_index] = 0;
   as->app_wrk_index = app_wrk->wrk_index;
   CLOSED_TEST (init_tx_buffer != 0, "stream-reset TX buffer initialization resolved");
+
+  /* Model a server that has received the request and is preparing its reply. */
+  typeof (req->transport_rx_cb) saved_rx_cb = req->transport_rx_cb;
+  req->transport_rx_cb = http_test_h3_count_rx;
+  req->req_state = HTTP_REQ_STATE_WAIT_APP_REPLY;
+  req->req_flags = HTTP_REQ_F_RX_HEADERS_RECEIVED;
+  stream->flags |= HTTP_CONN_F_IS_SERVER;
+  stream->state = HTTP_CONN_STATE_ESTABLISHED;
+  app->cb_fns.session_disconnect_callback (ts);
+  CLOSED_TEST (stream->state == HTTP_CONN_STATE_HALF_CLOSED &&
+		 (req->req_flags & HTTP_REQ_F_PEER_CLOSED) &&
+		 req->req_state == HTTP_REQ_STATE_WAIT_APP_REPLY && test->rx_calls == 1,
+	       "request FIN leaves the HTTP/3 server ready to send a reply");
+  tp_vfts[TRANSPORT_PROTO_HTTP].app_rx_evt (&req->connection);
+  CLOSED_TEST (stream->state == HTTP_CONN_STATE_HALF_CLOSED && test->rx_calls == 2,
+	       "app RX dequeue does not run the stream close handler again");
+  stream->flags &= ~HTTP_CONN_F_IS_SERVER;
+  req->transport_rx_cb = saved_rx_cb;
+
   for (u32 is_parent = 0; is_parent < 2; is_parent++)
     for (u32 i = 0; i < ARRAY_LEN (tests); i++)
       {
@@ -6893,10 +7724,17 @@ done:
 #undef CLOSED_TEST
 }
 
+typedef enum
+{
+  HTTP_TEST_H3_BODY,
+  HTTP_TEST_H3_HEAD,
+  HTTP_TEST_H3_TUNNEL,
+} http_test_h3_rx_case_t;
+
 static int
 http_test_h3_streaming_lifecycle_case (vlib_main_t *vm, u8 queue_data,
-				       http_test_h3_cleanup_order_t cleanup_order, u8 head,
-				       u8 fail_reuse)
+				       http_test_h3_cleanup_order_t cleanup_order,
+				       http_test_h3_rx_case_t rx_case, u8 fail_reuse)
 {
   http_test_h3_lifecycle_t test = { .new_session_index = ~0 };
   session_enable_disable_args_t session_args = { .is_en = 1 };
@@ -6929,6 +7767,7 @@ http_test_h3_streaming_lifecycle_case (vlib_main_t *vm, u8 queue_data,
   u32 parent_index = ~0, stream_index = ~0, req_index = ~0, as_index = ~0, ts_index = ~0;
   u32 parent_session_index = ~0;
   u8 body[] = { 'b', 'o', 'd', 'y' }, frame[6], mocked = 0, tx_scheduled = 0;
+  bool head = rx_case == HTTP_TEST_H3_HEAD;
   int result = 1, n_tx_packets = 0;
 
 #define H3_TEST(_cond, _comment)                                                                   \
@@ -6955,11 +7794,11 @@ http_test_h3_streaming_lifecycle_case (vlib_main_t *vm, u8 queue_data,
   app_fifo = fifo_segment_alloc_fifo_w_slice (fs, 0, 4096, FIFO_SEGMENT_TX_FIFO);
   transport_fifo = fifo_segment_alloc_fifo_w_slice (fs, 0, 4096, FIFO_SEGMENT_TX_FIFO);
   H3_TEST (app_fifo && transport_fifo, "HTTP/3 lifecycle FIFOs allocated");
-  if (head)
+  if (rx_case != HTTP_TEST_H3_BODY)
     {
       app_rx_fifo = fifo_segment_alloc_fifo_w_slice (fs, 0, 4096, FIFO_SEGMENT_RX_FIFO);
       transport_rx_fifo = fifo_segment_alloc_fifo_w_slice (fs, 0, 4096, FIFO_SEGMENT_RX_FIFO);
-      H3_TEST (app_rx_fifo && transport_rx_fifo, "HTTP/3 HEAD receive FIFOs allocated");
+      H3_TEST (app_rx_fifo && transport_rx_fifo, "HTTP/3 receive FIFOs allocated");
     }
   as = session_alloc (vm->thread_index);
   as_index = as->session_index;
@@ -7024,14 +7863,14 @@ http_test_h3_streaming_lifecycle_case (vlib_main_t *vm, u8 queue_data,
   tp_vfts[TRANSPORT_PROTO_QUIC].attribute = http_test_h3_attribute;
   http_test_h3_lifecycle = &test;
   mocked = 1;
-  if (head)
+  if (rx_case != HTTP_TEST_H3_BODY)
     {
       session_endpoint_cfg_t sep = { .parent_handle = session_handle (as) };
       http_conn_handle_t stream_handle = { .version = HTTP_VERSION_3 };
       /* Initialize the real client RX handler without relocating the pools yet. */
       test.initializing = 1;
       H3_TEST (!vft->connect_stream ((transport_endpoint_cfg_t *) &sep, 0, &handle.as_u32),
-	       "HTTP/3 HEAD client stream initialized");
+	       "HTTP/3 request stream initialized");
       test.initializing = 0;
       pool_put_index (wrk->ctx_pool, req_index);
       pool_put_index (wrk->ctx_pool, stream_index);
@@ -7059,6 +7898,16 @@ http_test_h3_streaming_lifecycle_case (vlib_main_t *vm, u8 queue_data,
   req->c_flags = TRANSPORT_CONNECTION_F_NO_LOOKUP;
   req->c_s_index = as_index;
   req->c_thread_index = vm->thread_index;
+  if (rx_case == HTTP_TEST_H3_TUNNEL)
+    {
+      application_t *app = application_get (test.hm->app_index);
+      app_wrk = application_get_default_worker (app);
+      saved_events = app_wrk->wrk_evts[vm->thread_index];
+      app_wrk->wrk_evts[vm->thread_index] = 0;
+      as->app_wrk_index = app_wrk->wrk_index;
+      result = http_test_h3_tunnel_shutdown (vm, app, req, stream, as, ts, queue_data);
+      goto done;
+    }
   req->req_state = HTTP_REQ_STATE_WAIT_APP_METHOD;
   req->req_flags = HTTP_REQ_F_RX_HEADERS_RECEIVED | HTTP_REQ_F_RX_EOF | HTTP_REQ_F_PEER_CLOSED |
 		   (queue_data ? HTTP_REQ_F_TX_EOF : 0);
@@ -7151,7 +8000,7 @@ http_test_h3_streaming_lifecycle_case (vlib_main_t *vm, u8 queue_data,
   H3_TEST (!test.retired_contexts && !test.retired_sessions && req->stream_reuse_pending &&
 	     req->req_state == HTTP_REQ_STATE_IDLE && req->hr_hc_index == stream_index,
 	   "TX completion defers pool allocation and keeps the old stream attached");
-  H3_TEST (http_test_h3_take_reuse_rpc (swrk, as_index, &reuse_rpc) == 1,
+  H3_TEST (http_test_h3_take_event (swrk, SESSION_CTRL_EVT_RPC, as_index, &reuse_rpc) == 1,
 	   "TX completion queues one forced RPC for deferred stream reuse");
   reuse_cb = reuse_rpc.rpc_args.fp;
   if (queue_data)
@@ -7237,7 +8086,7 @@ done:
     }
   if (swrk)
     {
-      http_test_h3_take_reuse_rpc (swrk, as_index, 0);
+      http_test_h3_take_event (swrk, SESSION_CTRL_EVT_RPC, as_index, 0);
       elt = clib_llist_elt (swrk->event_elts, event_index);
       if (clib_llist_elt_is_linked (elt, evt_list))
 	clib_llist_remove (swrk->event_elts, evt_list, elt);
@@ -7327,13 +8176,24 @@ done:
 static int
 http_test_h3_streaming_lifecycle (vlib_main_t *vm)
 {
-  return http_test_h3_streaming_lifecycle_case (vm, 0, H3_CLEANUP_STREAM_AFTER_APP_CLOSE, 0, 0) ||
-	 http_test_h3_streaming_lifecycle_case (vm, 0, H3_CLEANUP_STREAM_BEFORE_APP_CLOSE, 0, 0) ||
-	 http_test_h3_streaming_lifecycle_case (vm, 0, H3_CLEANUP_CONNECTION_FIRST, 0, 0) ||
-	 http_test_h3_streaming_lifecycle_case (vm, 1, H3_CLEANUP_STREAM_AFTER_APP_CLOSE, 0, 0) ||
-	 http_test_h3_streaming_lifecycle_case (vm, 0, H3_CLEANUP_STREAM_AFTER_APP_CLOSE, 1, 0) ||
-	 http_test_h3_streaming_lifecycle_case (vm, 1, H3_CLEANUP_STREAM_AFTER_APP_CLOSE, 1, 0) ||
-	 http_test_h3_streaming_lifecycle_case (vm, 0, H3_CLEANUP_STREAM_AFTER_APP_CLOSE, 1, 1);
+  return http_test_h3_streaming_lifecycle_case (vm, 0, H3_CLEANUP_STREAM_AFTER_APP_CLOSE,
+						HTTP_TEST_H3_BODY, 0) ||
+	 http_test_h3_streaming_lifecycle_case (vm, 0, H3_CLEANUP_STREAM_BEFORE_APP_CLOSE,
+						HTTP_TEST_H3_BODY, 0) ||
+	 http_test_h3_streaming_lifecycle_case (vm, 0, H3_CLEANUP_CONNECTION_FIRST,
+						HTTP_TEST_H3_BODY, 0) ||
+	 http_test_h3_streaming_lifecycle_case (vm, 1, H3_CLEANUP_STREAM_AFTER_APP_CLOSE,
+						HTTP_TEST_H3_BODY, 0) ||
+	 http_test_h3_streaming_lifecycle_case (vm, 0, H3_CLEANUP_STREAM_AFTER_APP_CLOSE,
+						HTTP_TEST_H3_HEAD, 0) ||
+	 http_test_h3_streaming_lifecycle_case (vm, 1, H3_CLEANUP_STREAM_AFTER_APP_CLOSE,
+						HTTP_TEST_H3_HEAD, 0) ||
+	 http_test_h3_streaming_lifecycle_case (vm, 0, H3_CLEANUP_STREAM_AFTER_APP_CLOSE,
+						HTTP_TEST_H3_HEAD, 1) ||
+	 http_test_h3_streaming_lifecycle_case (vm, 0, H3_CLEANUP_STREAM_AFTER_APP_CLOSE,
+						HTTP_TEST_H3_TUNNEL, 0) ||
+	 http_test_h3_streaming_lifecycle_case (vm, 1, H3_CLEANUP_STREAM_AFTER_APP_CLOSE,
+						HTTP_TEST_H3_TUNNEL, 0);
 }
 
 static int
@@ -7349,6 +8209,7 @@ http_test_h2_window_update_scheduling (vlib_main_t *vm)
     i32 expected_window;
     u8 initial_flags;
     u8 expected_flags;
+    http2_stream_state_t stream_state;
     u8 request_linked;
     u8 expected_request_linked;
     u8 expected_connection_linked;
@@ -7431,6 +8292,29 @@ http_test_h2_window_update_scheduling (vlib_main_t *vm)
       .expected_request_linked = 1,
       .expected_connection_linked = 1,
     },
+    {
+      .name = "local tunnel FIN prevents DATA scheduling even with a callback installed",
+      .initial_window = 0,
+      .delta = 1,
+      .connection_window = 1,
+      .initial_flags = HTTP_REQ_F_IS_TUNNEL,
+      .expected_flags = HTTP_REQ_F_IS_TUNNEL,
+      .stream_state = HTTP2_STREAM_STATE_HALF_CLOSED,
+      .expected_window = 1,
+    },
+    {
+      .name = "peer tunnel FIN leaves the local DATA sender eligible for credit",
+      .initial_window = 0,
+      .delta = 1,
+      .connection_window = 1,
+      .initial_flags =
+	HTTP_REQ_F_IS_TUNNEL | HTTP_REQ_F_PEER_CLOSED | HTTP_REQ_F_NEED_WINDOW_UPDATE,
+      .expected_flags = HTTP_REQ_F_IS_TUNNEL | HTTP_REQ_F_PEER_CLOSED,
+      .stream_state = HTTP2_STREAM_STATE_HALF_CLOSED,
+      .expected_window = 1,
+      .expected_request_linked = 1,
+      .expected_connection_linked = 1,
+    },
   };
   const http2_window_update_test_t *tc;
   u32 i;
@@ -7474,6 +8358,8 @@ http_test_h2_window_update_scheduling (vlib_main_t *vm)
 	clib_llist_add_tail (wrk.ctx_pool, stream_sched_list, req, stream_head);
       req->req_flags = tc->initial_flags;
       req->peer_stream_window = tc->initial_window;
+      req->stream_state = tc->stream_state;
+      req->dispatch_data_cb = http_test_h2_data_dispatch;
 
       rv = http2_req_update_peer_window (&wrk, hc, req, tc->delta);
       request_linked = clib_llist_elt_is_linked (req, stream_sched_list);
