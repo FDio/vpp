@@ -474,7 +474,8 @@ typedef struct http_ctx_
       /* transport connection/stream */
       http_conn_flags_t flags;
       http_version_t version;
-      http_conn_state_t state;
+      http_conn_state_t state : 7;
+      u8 is_draining : 1;
       u32 timer_handle;
       u8 *app_name;
       u8 *host;

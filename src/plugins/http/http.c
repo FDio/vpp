@@ -397,6 +397,11 @@ http_disconnect_transport (http_ctx_t *hc)
   };
 
   hc->state = HTTP_CONN_STATE_CLOSED;
+  if (hc->is_draining)
+    {
+      http_conn_timer_stop (hc);
+      hc->is_draining = 0;
+    }
 
   if (vnet_disconnect_session (&a))
     clib_warning ("disconnect returned");
@@ -407,14 +412,20 @@ http_conn_timeout (http_ctx_t *hc)
 {
   clib_thread_index_t thread_index = hc->c_thread_index;
   u32 hc_index = hc->hc_hc_index;
+  bool was_draining = hc->is_draining;
 
   HTTP_DBG (1, "hc [%u]%x", thread_index, hc_index);
-  http_stats_connections_timeout_inc (thread_index);
   http_vfts[hc->version].transport_close_callback (hc, true);
   /* Buffered HTTP/2 frames can allocate streams and move the pool. */
   hc = http_ctx_get_w_thread (hc_index, thread_index);
-  if (hc->state != HTTP_CONN_STATE_CLOSED)
-    http_disconnect_transport (hc);
+  if (!was_draining && hc->is_draining)
+    {
+      /* The timeout callback queued terminal output such as a GOAWAY. */
+      http_conn_timer_start (hc);
+      return;
+    }
+  http_stats_connections_timeout_inc (thread_index);
+  http_disconnect_transport (hc);
 }
 
 void
@@ -425,7 +436,13 @@ http_shutdown_transport (http_ctx_t *hc)
     .app_index = http_main.app_index,
   };
 
+  if (hc->is_draining)
+    return;
+
+  /* Give the queued output a fixed drain interval before full disconnect. */
+  http_conn_timer_update (hc);
   hc->state = HTTP_CONN_STATE_CLOSED;
+  hc->is_draining = 1;
 
   if (vnet_shutdown_session (&a))
     clib_warning ("shutdown returned");
