@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -85,7 +86,8 @@ func init() {
 		HttpClientPartialResponseFinTest,
 		HttpPartialRequestPeerResetTest, HttpPartialRequestPeerFinTest, HttpPartialRequestListenerRemovedTest,
 		HttpIncompleteHeadersFullFifoTest, HttpClientIncompleteHeadersFullFifoTest,
-		HttpIncompleteHeadersTimeoutTest, HttpRejectedRequestDrainTimeoutTest)
+		HttpIncompleteHeadersTimeoutTest, HttpRejectedRequestDrainTimeoutTest,
+		HttpReplyAfterPeerFinTest, HttpsReplyAfterPeerFinTest, HttpDelayedReplyAfterPeerFinTest)
 	var headerLimitConfig Stanza
 	headerLimitConfig.NewStanza("http").NewStanza("http1").Append("max-header-list-size 128").Close().Close()
 	SetHttp1TestStartupConfig(headerLimitConfig, HttpHeaderListSizeLimitTest)
@@ -98,6 +100,13 @@ func init() {
 	var rejectedRequestConfig Stanza
 	rejectedRequestConfig.NewStanza("tcp").Append("finwait2-time 8").Close()
 	SetHttp1TestStartupConfig(rejectedRequestConfig, HttpRejectedRequestDrainTimeoutTest)
+	var replyDrainConfig Stanza
+	replyDrainConfig.NewStanza("tcp").Append(fmt.Sprintf("closewait-time %d", httpReplyCloseWait/time.Second)).
+		Append("lastack-time 4").Close()
+	SetHttp1TestStartupConfig(replyDrainConfig, HttpReplyAfterPeerFinTest, HttpsReplyAfterPeerFinTest)
+	var delayedReplyConfig Stanza
+	delayedReplyConfig.NewStanza("tcp").Append("closewait-time 10").Close()
+	SetHttp1TestStartupConfig(delayedReplyConfig, HttpDelayedReplyAfterPeerFinTest)
 	var timeWaitConfig Stanza
 	timeWaitConfig.NewStanza("tcp").Append("timewait-time 5").Close()
 	SetHttp1TestStartupConfig(timeWaitConfig, HttpCliHeadStreamCleanupTest, HttpPartialRequestListenerRemovedTest)
@@ -108,6 +117,7 @@ func init() {
 
 const wwwRootPath = "/tmp/www_root"
 const defaultHttpTimeout = time.Second * 10
+const httpReplyCloseWait = 6 * time.Second
 
 // Use complete HTTP implementations as peers as well as the raw framing peers.
 // Both directions stream, and response trailers must not become application data.
@@ -4614,6 +4624,226 @@ func HttpRejectedRequestDrainTimeoutTest(s *Http1Suite) {
 	stats := vpp.Vppctl("show http stats")
 	AssertEqual(1, httpConnectionStatTotal(stats, "connections protocol error"), stats)
 	AssertEqual(1, httpConnectionStatTotal(stats, "connections timeout"), stats)
+}
+
+func HttpReplyAfterPeerFinTest(s *Http1Suite) {
+	httpReplyAfterPeerFin(s, false)
+}
+
+func HttpsReplyAfterPeerFinTest(s *Http1Suite) {
+	httpReplyAfterPeerFin(s, true)
+}
+
+func httpReplyAfterPeerFin(s *Http1Suite, useTLS bool) {
+	const sessionProbeTimeout = 3 * time.Second
+	const readInterval = 500 * time.Millisecond
+	const closeWaitBudget = 2*httpReplyCloseWait + defaultHttpTimeout
+	vpp := s.Containers.Vpp.VppInstance
+	port, scheme := s.Ports.Http, "tcp"
+	if useTLS {
+		port, scheme = s.Ports.Https, "https"
+	}
+	address := net.JoinHostPort(s.VppAddr(), port)
+	// Fit the complete response in the transport FIFO and exceed the client receive window.
+	payload := bytes.Repeat([]byte("HTTP reply data\n"), 16<<10)
+	_, err := vpp.Container.Exec(false, "mkdir -p "+wwwRootPath)
+	AssertNil(err)
+	AssertNil(vpp.Container.CreateFile(wwwRootPath+"/reply.txt", string(payload)))
+	AssertEmpty(vpp.Vppctl("http static server www-root %s uri %s://%s http1-only",
+		wwwRootPath, scheme, address))
+	baseline := vpp.Vppctl("show session")
+
+	var peers []*net.TCPConn
+	var pacedReply sync.WaitGroup
+	defer func() {
+		for _, tcp := range peers {
+			tcp.Close()
+		}
+		pacedReply.Wait()
+	}()
+	open := func() (net.Conn, func() string) {
+		dialer := net.Dialer{Timeout: defaultHttpTimeout, Control: func(_, _ string, raw syscall.RawConn) error {
+			var sockErr error
+			if err := raw.Control(func(fd uintptr) {
+				sockErr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_RCVBUF, 8<<10)
+			}); err != nil {
+				return err
+			}
+			return sockErr
+		}}
+		conn, err := dialer.Dial("tcp", address)
+		AssertNil(err)
+		tcp := conn.(*net.TCPConn)
+		peers = append(peers, tcp)
+		AssertNil(tcp.SetDeadline(time.Now().Add(defaultHttpTimeout)))
+		if useTLS {
+			secure := tls.Client(tlsCloseNotifyConn{tcp}, &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"http/1.1"}})
+			AssertNil(secure.Handshake())
+			conn = secure
+		}
+		_, err = fmt.Fprintf(conn, "GET /reply.txt HTTP/1.1\r\nHost: %s\r\n\r\n", address)
+		AssertNil(err)
+		AssertNil(tcp.CloseWrite(), "send TCP FIN after the request")
+		return conn, func() string { return vpp.Vppctl("show session tcp %s->%s", address, tcp.LocalAddr()) }
+	}
+	replyQueued := And(ContainSubstring("CLOSE_WAIT"), ContainSubstring("FIN pending"))
+	stalled := And(replyQueued, ContainSubstring("snd_wnd 0 "))
+
+	stalledConn, stalledSession := open()
+	Eventually(stalledSession, sessionProbeTimeout, 50*time.Millisecond).Should(stalled)
+
+	conn, tcpSession := open()
+	type closeWaitSnapshot struct {
+		ack    uint64
+		rcvNxt string
+	}
+	sequenceFields := regexp.MustCompile(`\bsnd_una ([0-9]+) snd_nxt [0-9]+ rcv_nxt ([0-9]+) `)
+	readSequenceFields := func(g Gomega, snapshot string) closeWaitSnapshot {
+		fields := sequenceFields.FindStringSubmatch(snapshot)
+		g.Expect(fields).To(HaveLen(3), snapshot)
+		ack, err := strconv.ParseUint(fields[1], 10, 32)
+		g.Expect(err).NotTo(HaveOccurred())
+		return closeWaitSnapshot{ack: ack, rcvNxt: fields[2]}
+	}
+	var initial closeWaitSnapshot
+	// Leave time to start reading even if the session probe uses its full budget.
+	Eventually(func(g Gomega) {
+		snapshot := tcpSession()
+		g.Expect(snapshot).To(stalled)
+		initial = readSequenceFields(g, snapshot)
+	}, sessionProbeTimeout, 50*time.Millisecond).
+		Should(Succeed(), "VPP must receive FIN while response bytes are still queued and the window is shut")
+	// Drain the paced reply while the other connection's window stays shut.
+	pacedReply.Go(func() {
+		defer GinkgoRecover()
+		AssertNil(conn.SetReadDeadline(time.Now().Add(defaultHttpTimeout)))
+		reader := bufio.NewReader(conn)
+		response, err := http.ReadResponse(reader, &http.Request{Method: http.MethodGet})
+		AssertNil(err)
+		AssertHttpStatus(response, http.StatusOK)
+		AssertEqual(int64(len(payload)), response.ContentLength)
+		var got bytes.Buffer
+		// Keep reads paced while polling VPP independently, so CLI latency
+		// cannot stall the ACKs. Bound how much can be read before the probe ends.
+		paceCtx, stopPacing := context.WithTimeout(context.Background(), closeWaitBudget+readInterval)
+		AssertNil(conn.SetReadDeadline(time.Now().Add(closeWaitBudget + readInterval)))
+		var pacing sync.WaitGroup
+		var paceErr error
+		defer func() {
+			stopPacing()
+			conn.SetReadDeadline(time.Now())
+			pacing.Wait()
+		}()
+		pacing.Go(func() {
+			ticker := time.NewTicker(readInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-paceCtx.Done():
+					return
+				case <-ticker.C:
+					_, paceErr = io.CopyN(&got, response.Body, 4<<10)
+					if paceErr != nil {
+						return
+					}
+				}
+			}
+		})
+		// The CLI displays rcv_nxt relative to irs. After FIN the receive
+		// sequence is fixed and CLOSE_WAIT uses irs to record snd_una on
+		// each rearm, so changes in this field mark handled timer expiries.
+		lastRcvNxt := initial.rcvNxt
+		rearms := 0
+		Eventually(func(g Gomega) {
+			snapshot := tcpSession()
+			g.Expect(snapshot).To(replyQueued)
+			state := readSequenceFields(g, snapshot)
+			if state.rcvNxt != lastRcvNxt {
+				rearms++
+				lastRcvNxt = state.rcvNxt
+			}
+			g.Expect(rearms).To(BeNumerically(">=", 2))
+			g.Expect(state.ack).To(BeNumerically(">", initial.ack))
+			g.Expect(snapshot).To(stalled)
+		}, closeWaitBudget, 250*time.Millisecond).
+			Should(Succeed(), "VPP must handle two CLOSE_WAIT expiries while the reply is still queued")
+		stopPacing()
+		pacing.Wait()
+		AssertNil(paceErr, "pace the reply until both CLOSE_WAIT timer rearms")
+		AssertNil(conn.SetReadDeadline(time.Now().Add(defaultHttpTimeout)))
+		_, err = io.Copy(&got, response.Body)
+		AssertNil(err)
+		AssertEqual(true, bytes.Equal(payload, got.Bytes()), "complete reply with ongoing ACKs, got %d bytes", got.Len())
+		AssertNil(response.Body.Close())
+		_, err = reader.ReadByte()
+		AssertEqual(io.EOF, err, "the completed response must be followed by EOF")
+	})
+
+	closeWaitTimeouts := func() int {
+		return httpConnectionStatTotal(vpp.Vppctl("show tcp stats"), "timeout close-wait w/data")
+	}
+	// ACK progress before the window shuts can rearm the close-wait timer once.
+	Eventually(closeWaitTimeouts, closeWaitBudget, 100*time.Millisecond).
+		Should(BeNumerically(">", 0), "leave the window shut until TCP expires")
+
+	AssertNil(stalledConn.SetReadDeadline(time.Now().Add(defaultHttpTimeout)))
+	reader := bufio.NewReader(stalledConn)
+	response, err := http.ReadResponse(reader, &http.Request{Method: http.MethodGet})
+	AssertNil(err)
+	AssertHttpStatus(response, http.StatusOK)
+	AssertEqual(int64(len(payload)), response.ContentLength)
+	received, err := io.Copy(io.Discard, response.Body)
+	AssertEqual(true, received < int64(len(payload)), "a client that stalls across the deadline receives a short reply")
+	AssertNotNil(err)
+	AssertEqual(false, errors.Is(err, os.ErrDeadlineExceeded), "the peer must terminate the stalled reply")
+	pacedReply.Wait()
+	Eventually(func() string { return vpp.Vppctl("show session") }, defaultHttpTimeout, 100*time.Millisecond).
+		Should(Equal(baseline), "both reply sessions must be freed while the client sockets are open")
+	AssertEqual(1, closeWaitTimeouts(), "only the stalled reply should time out")
+}
+
+func HttpDelayedReplyAfterPeerFinTest(s *Http1Suite) {
+	vpp := s.Containers.Vpp.VppInstance
+	if vpp.CpuConfig.NumWorkers > 0 {
+		Skip("the delayed test URL handler uses a main-thread timer wheel")
+	}
+	address := net.JoinHostPort(s.VppAddr(), s.Ports.Http)
+	AssertEmpty(vpp.Vppctl("http static server uri tcp://%s url-handlers", address))
+	AssertEmpty(vpp.Vppctl("test-url-handler enable"))
+	baseline := vpp.Vppctl("show session")
+	conn, err := net.DialTimeout("tcp", address, defaultHttpTimeout)
+	AssertNil(err)
+	var quietRead sync.WaitGroup
+	defer func() {
+		conn.Close()
+		quietRead.Wait()
+	}()
+	AssertNil(conn.SetDeadline(time.Now().Add(defaultHttpTimeout)))
+	_, err = fmt.Fprintf(conn, "GET /test_delayed HTTP/1.1\r\nHost: %s\r\n\r\n", address)
+	AssertNil(err)
+	AssertNil(conn.(*net.TCPConn).CloseWrite())
+	reader := bufio.NewReader(conn)
+	AssertNil(conn.SetReadDeadline(time.Now().Add(1100 * time.Millisecond)))
+	var quietErr error
+	quietRead.Go(func() { _, quietErr = reader.Peek(1) })
+
+	// A relative send sequence of 1 accounts for the SYN.
+	Eventually(func() string {
+		return vpp.Vppctl("show session tcp %s->%s", address, conn.LocalAddr())
+	}, 3*time.Second, 50*time.Millisecond).
+		Should(And(ContainSubstring("CLOSE_WAIT"), ContainSubstring(" snd_nxt 1 ")),
+			"VPP must receive FIN before sending any response data")
+	quietRead.Wait()
+	AssertMatchError(quietErr, os.ErrDeadlineExceeded, "the handler must pause before sending any byte")
+	AssertNil(conn.SetReadDeadline(time.Now().Add(defaultHttpTimeout)))
+	response, err := http.ReadResponse(reader, &http.Request{Method: http.MethodGet})
+	AssertNil(err)
+	AssertHttpStatus(response, http.StatusOK)
+	AssertHttpBody(response, "delayed data")
+	_, err = reader.ReadByte()
+	AssertEqual(io.EOF, err)
+	Eventually(func() string { return vpp.Vppctl("show session") }, defaultHttpTimeout, 100*time.Millisecond).
+		Should(Equal(baseline))
 }
 
 func HttpIgnoreH2UpgradeTest(s *Http1Suite) {
