@@ -495,6 +495,26 @@ typedef struct transport_endpt_ext_cfgs_
 
 #define TRANSPORT_ENDPT_EXT_CFGS_CHUNK_SIZE 512
 
+/* The ext config of the type in the chunk, 0 if there is none */
+static inline transport_endpt_ext_cfg_t *
+transport_endpt_ext_cfgs_get (transport_endpt_ext_cfgs_t *ext_cfgs,
+			      transport_endpt_ext_cfg_type_t type)
+{
+  transport_endpt_ext_cfg_t *ext_cfg;
+
+  if (!ext_cfgs->len)
+    return 0;
+
+  ext_cfg = (transport_endpt_ext_cfg_t *) ext_cfgs->data;
+  while ((u8 *) ext_cfg < ext_cfgs->data + ext_cfgs->tail_offset)
+    {
+      if (ext_cfg->type == type)
+	return ext_cfg;
+      ext_cfg = (transport_endpt_ext_cfg_t *) (ext_cfg->data + ext_cfg->len);
+    }
+  return 0;
+}
+
 #define TRANSPORT_ENDPT_EXT_CFGS_NULL                                         \
   {                                                                           \
     .len = 0, .tail_offset = 0, .data = 0,                                    \
