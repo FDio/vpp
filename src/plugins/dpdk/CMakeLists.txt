@@ -113,6 +113,9 @@ else()
       vpp_plugin_find_library(dpdk IPSECMB_LIB "libIPSec_MB.a"
                               HINTS ${DPDK_LIB_DIR})
       string_append(DPDK_LINK_FLAGS "-Wl,--exclude-libs,libIPSec_MB.a")
+      # A few of its assembly objects have no .note.GNU-stack, so the plugin would ask for an
+      # executable stack, and glibc 2.41 and later refuse to load it
+      string_append(DPDK_LINK_FLAGS "-Wl,-z,noexecstack")
       list(APPEND DPDK_LINK_LIBRARIES ${IPSECMB_LIB})
     endif()
 
