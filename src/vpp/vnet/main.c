@@ -384,8 +384,9 @@ main (int argc, char *argv[])
       main_core = translate_main_core;
     }
 
-  /* if main thread affinity is unspecified, set to current running cpu */
-  if (main_core == ~0)
+  /* if main thread affinity is unspecified, set to current running cpu, a
+     YAML config without a cpu of the main thread leaves it unpinned */
+  if (main_core == ~0 && !config_is_yaml)
     main_core = sched_getcpu ();
 
   /* set process affinity for main thread */
