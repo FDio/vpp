@@ -185,24 +185,15 @@ process_ops (vlib_main_t *vm, crypto_sw_scheduler_job_t *job, vnet_crypto_op_t *
     job->status[ops[i].user_data] = ops[i].status;
 }
 
-#define foreach_crypto_sw_scheduler_error                                                          \
-  _ (QUEUE_FULL, "queue-full")                                                                     \
-  _ (BAD_HMAC, "bad-hmac")                                                                         \
-  _ (ENGINE_ERROR, "engine-error")
+#define crypto_sw_scheduler_errors(_)                                                              \
+  _ (E, PACKETS, QUEUE_FULL, "queue-full")                                                         \
+  _ (E, PACKETS, BAD_HMAC, "bad-hmac")                                                             \
+  _ (E, PACKETS, ENGINE_ERROR, "engine-error")
 
-typedef enum
-{
-#define _(f, s) CRYPTO_SW_SCHED_ERROR_##f,
-  foreach_crypto_sw_scheduler_error
-#undef _
-    CRYPTO_SW_SCHED_N_ERROR,
-} crypto_sw_scheduler_error_t;
+VLIB_NODE_COUNTERS_ENUM (CRYPTO_SW_SCHED_ERROR, crypto_sw_scheduler_errors);
 
-static char *crypto_sw_scheduler_error_strings[] = {
-#define _(f, s) s,
-  foreach_crypto_sw_scheduler_error
-#undef _
-};
+static vlib_node_counters_t crypto_sw_scheduler_counters =
+  VLIB_NODE_COUNTERS (crypto_sw_scheduler_errors);
 
 typedef struct
 {
@@ -265,8 +256,7 @@ VLIB_REGISTER_NODE (crypto_sw_scheduler_enq_node) = {
   .scalar_size = sizeof (vnet_crypto_frame_scalar_data_t),
   .aux_size = sizeof (vnet_crypto_ctx_t *),
   .flags = VLIB_NODE_FLAG_FRAME_NO_FREE_AFTER_DISPATCH,
-  .n_errors = CRYPTO_SW_SCHED_N_ERROR,
-  .error_strings = crypto_sw_scheduler_error_strings,
+  .counters = crypto_sw_scheduler_counters,
   .sibling_of = "crypto-async",
 };
 
@@ -443,8 +433,7 @@ VLIB_REGISTER_NODE (crypto_sw_scheduler_deq_node) = {
   .sibling_of = "crypto-async",
   .state = VLIB_NODE_STATE_INTERRUPT,
   .format_trace = format_crypto_sw_scheduler_trace,
-  .n_errors = CRYPTO_SW_SCHED_N_ERROR,
-  .error_strings = crypto_sw_scheduler_error_strings,
+  .counters = crypto_sw_scheduler_counters,
 };
 
 static clib_error_t *
