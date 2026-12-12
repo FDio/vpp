@@ -9,12 +9,6 @@
 #include <vppinfra/vector/array_mask.h>
 #include <snort/snort.h>
 
-static char *snort_enq_error_strings[] = {
-#define _(sym, string) string,
-  foreach_snort_enq_error
-#undef _
-};
-
 typedef struct
 {
   u16 instance_index;
@@ -332,8 +326,7 @@ VLIB_REGISTER_NODE (snort_enq_node) = {
     foreach_snort_enq_next
 #undef _
   },
-  .n_errors = ARRAY_LEN (snort_enq_error_strings),
-  .error_strings = snort_enq_error_strings,
+  .counters = VLIB_NODE_COUNTERS (snort_enq_errors),
 };
 
 static_always_inline uword

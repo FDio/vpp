@@ -34,11 +34,8 @@ snort_deq_ready (clib_file_t *uf)
   return 0;
 }
 
-static char *snort_deq_error_strings[] = {
-#define _(sym, string) string,
-  foreach_snort_deq_error
-#undef _
-};
+/* the dequeue nodes are registered at run time */
+static vlib_node_counters_t snort_deq_counters = VLIB_NODE_COUNTERS (snort_deq_errors);
 
 __clib_export int
 snort_instance_get_index_by_name (vlib_main_t *vm, const char *name,
@@ -214,8 +211,7 @@ snort_instance_create (vlib_main_t *vm, snort_instance_create_args_t *args,
 	.flags = VLIB_NODE_FLAG_TRACE_SUPPORTED,
 	.node_fn_registrations = snort_deq_node.node_fn_registrations,
 	.format_trace = format_snort_deq_trace,
-	.error_strings = snort_deq_error_strings,
-	.n_errors = ARRAY_LEN (snort_deq_error_strings),
+	.counters = snort_deq_counters,
       };
 
       si->dequeue_node_index =

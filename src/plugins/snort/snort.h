@@ -174,18 +174,12 @@ typedef struct
   u16 instance;
 } snort_arc_input_trace_t;
 
-#define foreach_snort_enq_error                                               \
-  _ (SOCKET_ERROR, "write socket error")                                      \
-  _ (NO_CLIENT, "no snort client attached")                                   \
-  _ (NO_ENQ_SLOTS, "no enqueue slots (packet dropped)")
+#define snort_enq_errors(_)                                                                        \
+  _ (E, EVENTS, SOCKET_ERROR, "write socket error")                                                \
+  _ (E, PACKETS, NO_CLIENT, "no snort client attached")                                            \
+  _ (E, PACKETS, NO_ENQ_SLOTS, "no enqueue slots (packet dropped)")
 
-typedef enum
-{
-#define _(sym, str) SNORT_ENQ_ERROR_##sym,
-  foreach_snort_enq_error
-#undef _
-    SNORT_ENQ_N_ERROR,
-} snort_enq_error_t;
+VLIB_NODE_COUNTERS_ENUM (SNORT_ENQ_ERROR, snort_enq_errors);
 
 /* dequeue.c */
 typedef struct
@@ -202,19 +196,13 @@ typedef struct
   u32 next_index;
 } snort_arc_next_trace_t;
 
-#define foreach_snort_deq_error                                               \
-  _ (BAD_DESC, "bad descriptor")                                              \
-  _ (BAD_DESC_INDEX, "bad descriptor index")                                  \
-  _ (NO_CLIENT_FREE, "packets freed on client dissapear")                     \
-  _ (NO_FREE_BUFFERS, "no free buffers to allocate to snort")
+#define snort_deq_errors(_)                                                                        \
+  _ (E, PACKETS, BAD_DESC, "bad descriptor")                                                       \
+  _ (E, PACKETS, BAD_DESC_INDEX, "bad descriptor index")                                           \
+  _ (E, PACKETS, NO_CLIENT_FREE, "packets freed on client dissapear")                              \
+  _ (E, ALLOCS, NO_FREE_BUFFERS, "no free buffers to allocate to snort")
 
-typedef enum
-{
-#define _(sym, str) SNORT_DEQ_ERROR_##sym,
-  foreach_snort_deq_error
-#undef _
-    SNORT_DEQ_N_ERROR,
-} snort_deq_error_t;
+VLIB_NODE_COUNTERS_ENUM (SNORT_DEQ_ERROR, snort_deq_errors);
 
 /* inlines */
 always_inline void
