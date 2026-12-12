@@ -543,48 +543,11 @@ vlib_launch_thread_int (void *fp, vlib_worker_thread_t * w, unsigned cpu_id)
 }
 
 static void
-worker_next_frame_move (vlib_main_t *wvm, vlib_node_runtime_t *rt, u32 next_index,
-			vlib_next_frame_t *nf, vlib_next_frame_t *old)
-{
-  vlib_node_main_t *wnm = &wvm->node_main;
-  vlib_node_thread_data_t *td;
-  vlib_node_runtime_t *old_target;
-
-  if (old->node_runtime_index == nf->node_runtime_index)
-    {
-      u32 no_free = nf->flags & VLIB_FRAME_NO_FREE_AFTER_DISPATCH;
-
-      *nf = *old;
-      nf->flags = (nf->flags & ~VLIB_FRAME_NO_FREE_AFTER_DISPATCH) | no_free;
-      return;
-    }
-
-  /* the arc goes to another node now, its frame and enqueue rights are no longer valid */
-  if ((old->flags & VLIB_FRAME_IS_ALLOCATED) && old->frame)
-    vlib_frame_free (wvm, old->frame);
-
-  if (old->node_runtime_index == ~0)
-    return;
-
-  old_target =
-    vec_elt_at_index (wnm->nodes_by_type[VLIB_NODE_TYPE_INTERNAL], old->node_runtime_index);
-  td = vlib_node_get_thread_data (wvm, old_target->node_index);
-  if (td->owner_node_index == rt->node_index && td->owner_next_index == next_index)
-    td->owner_node_index = td->owner_next_index = VLIB_INVALID_NODE_INDEX;
-}
-
-/* Bring the node main of a worker in line with the node graph of the main
-   thread, called by the main thread while the worker waits at the barrier.
-   Nodes and arcs are only ever added, so the runtimes and next frames of the
-   worker are extended and keep their state. */
-static void
 worker_node_main_update (vlib_main_t *vm, vlib_main_t *wvm)
 {
   vlib_node_main_t *nm = &vm->node_main, *wnm = &wvm->node_main;
   vlib_error_main_t *em = &vm->error_main, *wem = &wvm->error_main;
-  vlib_next_frame_t *old_next_frames = wnm->next_frames, *nf;
   u32 n_nodes = vec_len (nm->nodes), n_old_nodes = vec_len (wnm->nodes);
-  u32 n_old_rt[VLIB_N_NODE_TYPE];
   u64 *counters_last_clear = wem->counters_last_clear;
   u64 **counters;
 
@@ -597,69 +560,21 @@ worker_node_main_update (vlib_main_t *vm, vlib_main_t *wvm)
     wnm->node_thread_data[i].owner_node_index = wnm->node_thread_data[i].owner_next_index =
       VLIB_INVALID_NODE_INDEX;
 
-  wnm->next_frames = vec_dup_aligned (nm->next_frames, CLIB_CACHE_LINE_BYTES);
-  vec_foreach (nf, wnm->next_frames)
+  for (u32 i = 0; i < n_nodes; i++)
     {
-      u32 node_runtime_index = nf->node_runtime_index;
-      u32 flags = nf->flags & VLIB_FRAME_NO_FREE_AFTER_DISPATCH;
+      vlib_node_t *n = nm->nodes[i];
 
-      vlib_next_frame_init (nf);
-      nf->node_runtime_index = node_runtime_index;
-      nf->flags = flags;
-    }
+      /* processes run on the main thread only */
+      if (node_type_attrs[n->type].is_process)
+	continue;
 
-  /* arcs are added at the end of the range of their node, so the next frames
-     of the existing arcs keep their order */
-  foreach_int (nt, VLIB_NODE_TYPE_INTERNAL, VLIB_NODE_TYPE_PRE_INPUT, VLIB_NODE_TYPE_INPUT,
-	       VLIB_NODE_TYPE_SCHED)
-    {
-      n_old_rt[nt] = vec_len (wnm->nodes_by_type[nt]);
-
-      for (u32 i = 0; i < n_old_rt[nt]; i++)
+      if (i >= n_old_nodes)
+	vlib_node_runtime_add (wvm, n);
+      else
 	{
-	  vlib_node_runtime_t *rt = wnm->nodes_by_type[nt] + i;
-	  vlib_node_runtime_t *mrt = nm->nodes_by_type[nt] + i;
-
-	  ASSERT (rt->n_next_nodes <= mrt->n_next_nodes);
-	  for (u32 j = 0; j < rt->n_next_nodes; j++)
-	    worker_next_frame_move (wvm, rt, j, wnm->next_frames + mrt->next_frame_index + j,
-				    old_next_frames + rt->next_frame_index + j);
-
-	  rt->next_frame_index = mrt->next_frame_index;
-	  rt->n_next_nodes = mrt->n_next_nodes;
-	  rt->errors = mrt->errors;
+	  vlib_node_get_runtime (wvm, i)->errors = vlib_node_get_runtime (vm, i)->errors;
+	  vlib_node_runtime_update_next (wvm, n);
 	}
-    }
-
-  vec_free (old_next_frames);
-
-  foreach_int (nt, VLIB_NODE_TYPE_INTERNAL, VLIB_NODE_TYPE_PRE_INPUT, VLIB_NODE_TYPE_INPUT,
-	       VLIB_NODE_TYPE_SCHED)
-    {
-      u32 n_rt = vec_len (nm->nodes_by_type[nt]);
-
-      vec_add_aligned (wnm->nodes_by_type[nt], nm->nodes_by_type[nt] + n_old_rt[nt],
-		       n_rt - n_old_rt[nt], CLIB_CACHE_LINE_BYTES);
-
-      for (u32 i = n_old_rt[nt]; i < n_rt; i++)
-	{
-	  vlib_node_runtime_t *rt = wnm->nodes_by_type[nt] + i;
-	  vlib_node_t *n = vlib_get_node (vm, rt->node_index);
-
-	  rt->calls_since_last_overflow = rt->vectors_since_last_overflow = 0;
-	  rt->clocks_since_last_overflow = rt->max_clock = rt->max_clock_n = 0;
-
-	  /* copy initial runtime_data from node */
-	  if (n->runtime_data && n->runtime_data_bytes > 0)
-	    clib_memcpy (rt->runtime_data, n->runtime_data,
-			 clib_min (VLIB_NODE_RUNTIME_DATA_SIZE, n->runtime_data_bytes));
-
-	  if (nt == VLIB_NODE_TYPE_INPUT)
-	    wnm->input_node_counts_by_state[rt->state] += 1;
-	}
-
-      if (node_type_attrs[nt].may_receive_interrupts)
-	clib_interrupt_resize (&wnm->node_interrupts[nt], n_rt);
     }
 
   vec_free (wnm->processes);

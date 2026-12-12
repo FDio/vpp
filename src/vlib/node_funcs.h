@@ -1380,6 +1380,8 @@ void vlib_node_runtime_sync_stats (vlib_main_t *vm, vlib_node_runtime_t *r,
 
 /* Node graph initialization function. */
 clib_error_t *vlib_node_main_init (vlib_main_t * vm);
+void vlib_node_runtime_add (vlib_main_t *vm, vlib_node_t *n);
+void vlib_node_runtime_update_next (vlib_main_t *vm, vlib_node_t *n);
 
 /* Refresh graph after the creation of a node that was potentially mentionned
  * as a named next for a node with VLIB_NODE_FLAG_ALLOW_LAZY_NEXT_NODES */

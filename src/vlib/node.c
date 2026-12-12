@@ -61,35 +61,143 @@ vlib_node_rename (vlib_main_t * vm, u32 node_index, char *fmt, ...)
 }
 
 static void
-vlib_node_runtime_update (vlib_main_t * vm, u32 node_index, u32 next_index)
+node_next_frame_set_target (vlib_main_t *vm, vlib_node_runtime_t *rt, u32 next_index,
+			    u32 target_node_index)
 {
   vlib_node_main_t *nm = &vm->node_main;
-  vlib_node_runtime_t *r, *s;
-  vlib_node_t *node, *next_node;
-  vlib_next_frame_t *nf;
+  vlib_next_frame_t *nf = nm->next_frames + rt->next_frame_index + next_index;
+  u32 runtime_index = ~0, no_free = 0;
+  vlib_node_thread_data_t *td;
+  vlib_node_t *target;
+
+  if (target_node_index != ~0)
+    {
+      target = vlib_get_node (vm, target_node_index);
+      runtime_index = target->runtime_index;
+      if (target->flags & VLIB_NODE_FLAG_FRAME_NO_FREE_AFTER_DISPATCH)
+	no_free = VLIB_FRAME_NO_FREE_AFTER_DISPATCH;
+    }
+
+  if (nf->node_runtime_index != runtime_index && nf->node_runtime_index != ~0)
+    {
+      /* the next index goes to another node now, its frame and enqueue
+	 rights are no longer valid */
+      target = vlib_get_node (
+	vm, nm->nodes_by_type[VLIB_NODE_TYPE_INTERNAL][nf->node_runtime_index].node_index);
+      td = vlib_node_get_thread_data (vm, target->index);
+      if (td->owner_node_index == rt->node_index && td->owner_next_index == next_index)
+	td->owner_node_index = td->owner_next_index = VLIB_INVALID_NODE_INDEX;
+
+      /* a pending frame is still dispatched to the old node */
+      if ((nf->flags & VLIB_FRAME_PENDING) == 0)
+	{
+	  vlib_frame_t *f = (nf->flags & VLIB_FRAME_IS_ALLOCATED) ? nf->frame : 0;
+
+	  vlib_next_frame_init (nf);
+	  if (f)
+	    vlib_frame_free (vm, f);
+	}
+    }
+
+  nf->node_runtime_index = runtime_index;
+  nf->flags = (nf->flags & ~VLIB_FRAME_NO_FREE_AFTER_DISPATCH) | no_free;
+}
+
+/* Adds the runtime of a node to the node main of a thread, with a next frame
+ * for each next node of the node. */
+void
+vlib_node_runtime_add (vlib_main_t *vm, vlib_node_t *n)
+{
+  vlib_node_main_t *nm = &vm->node_main;
+  vlib_node_runtime_t *rt;
+
+  if (node_type_attrs[n->type].is_process)
+    rt = &vec_elt (nm->processes, n->runtime_index)->node_runtime;
+  else
+    {
+      vec_add2_aligned (nm->nodes_by_type[n->type], rt, 1, CLIB_CACHE_LINE_BYTES);
+      ASSERT (rt - nm->nodes_by_type[n->type] == n->runtime_index);
+
+      if (node_type_attrs[n->type].may_receive_interrupts)
+	clib_interrupt_resize (&nm->node_interrupts[n->type], vec_len (nm->nodes_by_type[n->type]));
+    }
+
+  STATIC_ASSERT_SIZEOF (vlib_node_runtime_t, 128);
+
+  if (vm->thread_index == 0)
+    {
+      ASSERT (vec_len (n->runtime_data) <= VLIB_NODE_RUNTIME_DATA_SIZE);
+
+      /* the runtime data is in the padding of the struct, so it is not
+	 cleared by an initializer */
+      clib_memset (rt, 0, sizeof (*rt));
+      rt->function = n->function;
+      rt->flags = n->flags;
+      rt->state = n->state;
+      rt->node_index = n->index;
+      clib_memcpy (rt->runtime_data, n->runtime_data, vec_len (n->runtime_data));
+
+      vec_resize (rt->errors, n->n_errors);
+      for (u32 i = 0; i < n->n_errors; i++)
+	rt->errors[i] = n->error_heap_index + i;
+    }
+  else
+    {
+      /* workers start with the runtime of the main thread, its runtime data included */
+      clib_memcpy (rt, vlib_node_get_runtime (vlib_get_first_main (), n->index), sizeof (*rt));
+      rt->calls_since_last_overflow = rt->vectors_since_last_overflow = 0;
+      rt->clocks_since_last_overflow = rt->max_clock = rt->max_clock_n = 0;
+    }
+
+  if (n->type == VLIB_NODE_TYPE_INPUT)
+    nm->input_node_counts_by_state[rt->state] += 1;
+
+  rt->n_next_nodes = vec_len (n->next_nodes);
+  rt->next_frame_index = vec_len (nm->next_frames);
+
+  vec_resize (nm->next_frames, rt->n_next_nodes);
+  for (u32 i = 0; i < rt->n_next_nodes; i++)
+    {
+      vlib_next_frame_init (nm->next_frames + rt->next_frame_index + i);
+      node_next_frame_set_target (vm, rt, i, n->next_nodes[i]);
+    }
+}
+
+/* Brings the next frames of a node on a thread in line with the next nodes of the node. */
+void
+vlib_node_runtime_update_next (vlib_main_t *vm, vlib_node_t *n)
+{
+  vlib_node_main_t *nm = &vm->node_main;
+  vlib_node_runtime_t *rt = vlib_node_get_runtime (vm, n->index), *s;
+  u32 n_insert, i;
   vlib_pending_frame_t *pf;
-  i32 i, j, n_insert;
 
-  node = vec_elt (nm->nodes, node_index);
-  r = vlib_node_get_runtime (vm, node_index);
+  ASSERT (vec_len (n->next_nodes) >= rt->n_next_nodes);
+  n_insert = vec_len (n->next_nodes) - rt->n_next_nodes;
 
-  n_insert = vec_len (node->next_nodes) - r->n_next_nodes;
   if (n_insert > 0)
     {
-      i = r->next_frame_index + r->n_next_nodes;
+      i = rt->next_frame_index + rt->n_next_nodes;
       vec_insert (nm->next_frames, n_insert, i);
 
       /* Initialize newly inserted next frames. */
-      for (j = 0; j < n_insert; j++)
+      for (u32 j = 0; j < n_insert; j++)
 	vlib_next_frame_init (nm->next_frames + i + j);
 
       /* Relocate other next frames at higher indices. */
-      for (j = 0; j < vec_len (nm->nodes); j++)
-	{
-	  s = vlib_node_get_runtime (vm, j);
-	  if (j != node_index && s->next_frame_index >= i)
+      for (u32 t = 0; t < VLIB_N_NODE_TYPE; t++)
+	vec_foreach (s, nm->nodes_by_type[t])
+	  if (s != rt && s->next_frame_index >= i)
 	    s->next_frame_index += n_insert;
-	}
+
+      /* processes run on the main thread only, workers share them */
+      if (vm->thread_index == 0)
+	for (u32 j = 0; j < vec_len (nm->processes); j++)
+	  {
+	    s = &nm->processes[j]->node_runtime;
+	    if (s != rt && s->next_frame_index >= i)
+	      s->next_frame_index += n_insert;
+	  }
 
       /* Pending frames may need to be relocated also. */
       vec_foreach (pf, nm->pending_frames)
@@ -98,23 +206,17 @@ vlib_node_runtime_update (vlib_main_t * vm, u32 node_index, u32 next_index)
 	    && pf->next_frame_index >= i)
 	  pf->next_frame_index += n_insert;
       }
-      pool_foreach (pf, nm->suspended_process_frames)  {
+
+      if (vm->thread_index == 0)
+	pool_foreach (pf, nm->suspended_process_frames)
 	  if (pf->next_frame_index != ~0 && pf->next_frame_index >= i)
 	    pf->next_frame_index += n_insert;
-      }
 
-      r->n_next_nodes = vec_len (node->next_nodes);
+      rt->n_next_nodes = vec_len (n->next_nodes);
     }
 
-  /* Set frame's node runtime index. */
-  next_node = vlib_get_node (vm, node->next_nodes[next_index]);
-  nf = nm->next_frames + r->next_frame_index + next_index;
-  nf->node_runtime_index = next_node->runtime_index;
-  nf->flags &= ~VLIB_FRAME_NO_FREE_AFTER_DISPATCH;
-  if (next_node->flags & VLIB_NODE_FLAG_FRAME_NO_FREE_AFTER_DISPATCH)
-    nf->flags |= VLIB_FRAME_NO_FREE_AFTER_DISPATCH;
-
-  vlib_worker_thread_node_runtime_update ();
+  for (u32 j = 0; j < rt->n_next_nodes; j++)
+    node_next_frame_set_target (vm, rt, j, n->next_nodes[j]);
 }
 
 uword
@@ -183,7 +285,8 @@ vlib_node_add_next_with_slot (vlib_main_t * vm,
   node->next_nodes[slot] = next_node_index;
   hash_set (node->next_slot_by_node, next_node_index, slot);
 
-  vlib_node_runtime_update (vm, node_index, slot);
+  vlib_node_runtime_update_next (vm, node);
+  vlib_worker_thread_node_runtime_update ();
 
   next->prev_node_bitmap = clib_bitmap_ori (next->prev_node_bitmap,
 					    node_index);
@@ -490,9 +593,6 @@ vlib_register_node (vlib_main_t *vm, vlib_node_registration_t *r, char *fmt,
 
   /* Initialize node runtime. */
   {
-    vlib_node_runtime_t *rt;
-    u32 i;
-
     if (node_type_attrs[n->type].is_process)
       {
 	vlib_process_t *p;
@@ -526,50 +626,11 @@ vlib_register_node (vlib_main_t *vm, vlib_node_registration_t *r, char *fmt,
 	/* Paint first stack word with magic number so we can at least
 	   detect process stack overruns. */
 	p->stack[0] = VLIB_PROCESS_STACK_MAGIC;
-
-	/* Node runtime is stored inside of process. */
-	rt = &p->node_runtime;
       }
     else
-      {
-	vec_add2_aligned (nm->nodes_by_type[n->type], rt, 1,
-			  /* align */ CLIB_CACHE_LINE_BYTES);
+      n->runtime_index = vec_len (nm->nodes_by_type[n->type]);
 
-	n->runtime_index = rt - nm->nodes_by_type[n->type];
-      }
-
-    if (node_type_attrs[n->type].may_receive_interrupts)
-      clib_interrupt_resize (&nm->node_interrupts[n->type],
-			     vec_len (nm->nodes_by_type[n->type]));
-
-    if (n->type == VLIB_NODE_TYPE_INPUT)
-      nm->input_node_counts_by_state[n->state] += 1;
-
-    rt->function = n->function;
-    rt->flags = n->flags;
-    rt->state = n->state;
-    rt->node_index = n->index;
-
-    rt->n_next_nodes = r->n_next_nodes;
-    rt->next_frame_index = vec_len (nm->next_frames);
-
-    vec_resize (nm->next_frames, rt->n_next_nodes);
-    for (i = 0; i < rt->n_next_nodes; i++)
-      vlib_next_frame_init (nm->next_frames + rt->next_frame_index + i);
-
-    vec_resize (rt->errors, n->n_errors);
-    for (i = 0; i < vec_len (rt->errors); i++)
-      rt->errors[i] = n->error_heap_index + i;
-
-    STATIC_ASSERT_SIZEOF (vlib_node_runtime_t, 128);
-    ASSERT (vec_len (n->runtime_data) <= VLIB_NODE_RUNTIME_DATA_SIZE);
-
-    if (vec_len (n->runtime_data) > 0)
-      clib_memcpy (rt->runtime_data, n->runtime_data,
-		   vec_len (n->runtime_data));
-    else
-      clib_memset (rt->runtime_data, 0, VLIB_NODE_RUNTIME_DATA_SIZE);
-
+    vlib_node_runtime_add (vm, n);
     vec_free (n->runtime_data);
   }
 #undef _
@@ -810,38 +871,6 @@ vlib_node_main_init (vlib_main_t * vm)
 	    clib_bitmap_ori (n_next->prev_node_bitmap, n->index);
 	}
     }
-
-  {
-    vlib_next_frame_t *nf;
-    vlib_node_runtime_t *r;
-    vlib_node_t *next;
-    uword i;
-
-    vec_foreach (r, nm->nodes_by_type[VLIB_NODE_TYPE_INTERNAL])
-    {
-      if (r->n_next_nodes == 0)
-	continue;
-
-      n = vlib_get_node (vm, r->node_index);
-      nf = vec_elt_at_index (nm->next_frames, r->next_frame_index);
-
-      for (i = 0; i < vec_len (n->next_nodes); i++)
-	{
-	    if (n->flags & VLIB_NODE_FLAG_ALLOW_LAZY_NEXT_NODES &&
-		n->next_nodes[i] >= vec_len (nm->nodes))
-	      continue;
-
-	    next = vlib_get_node (vm, n->next_nodes[i]);
-
-	    /* Validate node runtime indices are correctly initialized. */
-	    ASSERT (nf[i].node_runtime_index == next->runtime_index);
-
-	    nf[i].flags = 0;
-	    if (next->flags & VLIB_NODE_FLAG_FRAME_NO_FREE_AFTER_DISPATCH)
-	      nf[i].flags |= VLIB_FRAME_NO_FREE_AFTER_DISPATCH;
-	}
-    }
-  }
 
 done:
   return error;
