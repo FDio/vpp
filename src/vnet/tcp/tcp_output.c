@@ -372,7 +372,7 @@ tcp_update_burst_snd_vars (tcp_connection_t *tc)
   tc->snd_mss = clib_min (tc->mss, tc->rcv_opts.mss) - tc->snd_opts_len;
   ASSERT (tc->snd_mss > 0);
 
-  tcp_options_write (wrk->cached_opts, &tc->snd_opts);
+  tcp_options_write2 (wrk->cached_opts, &tc->snd_opts);
 
   if (tc->snd_una == tc->snd_nxt)
     {
@@ -453,7 +453,7 @@ tcp_make_ack_i (tcp_connection_t * tc, vlib_buffer_t * b, tcp_state_t state,
   th = vlib_buffer_push_tcp (b, tc->c_lcl_port, tc->c_rmt_port, tc->snd_nxt,
 			     tc->rcv_nxt, tcp_hdr_opts_len, flags, wnd);
 
-  tcp_options_write ((u8 *) (th + 1), snd_opts);
+  tcp_options_write2 ((u8 *) (th + 1), snd_opts);
 
   th->checksum = tcp_compute_checksum (tc, b);
 
@@ -497,7 +497,7 @@ tcp_make_wnd_probe (tcp_connection_t *tc, vlib_buffer_t *b)
   th = vlib_buffer_push_tcp (b, tc->c_lcl_port, tc->c_rmt_port, tc->snd_una - 1, tc->rcv_nxt,
 			     tcp_hdr_opts_len, TCP_FLAG_ACK, wnd);
 
-  tcp_options_write ((u8 *) (th + 1), snd_opts);
+  tcp_options_write2 ((u8 *) (th + 1), snd_opts);
   th->checksum = tcp_compute_checksum (tc, b);
   vnet_buffer (b)->tcp.connection_index = tc->c_c_index;
 }
@@ -955,7 +955,7 @@ tcp_push_hdr_i (tcp_connection_t *tc, vlib_buffer_t *b, u32 snd_nxt,
     }
   else
     {
-      u8 len = tcp_options_write ((u8 *) (th + 1), &tc->snd_opts);
+      u8 len = tcp_options_write2 ((u8 *) (th + 1), &tc->snd_opts);
       ASSERT (len == tc->snd_opts_len);
     }
 

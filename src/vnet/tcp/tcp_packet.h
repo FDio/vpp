@@ -398,28 +398,17 @@ tcp_options_parse (tcp_header_t * th, tcp_options_t * to, u8 is_syn)
  *
  * @param data	buffer where to write the options
  * @param opts	options to write
+ * @param mask	the options the caller may have, the compiler drops the code of the others
  * @return	length of options written
  */
 always_inline u32
-tcp_options_write (u8 * data, tcp_options_t * opts)
+tcp_options_write_inline (u8 *data, tcp_options_t *opts, u8 mask)
 {
+  u8 flags = opts->flags & mask;
   u32 opts_len = 0;
   u32 buf, seq_len = 4;
 
-  /* first, tcp_ao_sign looks for it there */
-  if (PREDICT_FALSE (opts->flags & (TCP_OPTS_FLAG_AO | TCP_OPTS_FLAG_MD5)))
-    {
-      u8 len = tcp_opts_ao (opts) ? TCP_OPTION_LEN_AO : TCP_OPTION_LEN_MD5;
-
-      *data++ = tcp_opts_ao (opts) ? TCP_OPTION_AO : TCP_OPTION_MD5;
-      *data++ = len;
-      /* the KeyIDs and the MAC, or the digest, are set by tcp_ao_sign */
-      clib_memset (data, 0, len - 2);
-      data += len - 2;
-      opts_len += len;
-    }
-
-  if (tcp_opts_mss (opts))
+  if (flags & TCP_OPTS_FLAG_MSS)
     {
       *data++ = TCP_OPTION_MSS;
       *data++ = TCP_OPTION_LEN_MSS;
@@ -429,7 +418,7 @@ tcp_options_write (u8 * data, tcp_options_t * opts)
       opts_len += TCP_OPTION_LEN_MSS;
     }
 
-  if (tcp_opts_wscale (opts))
+  if (flags & TCP_OPTS_FLAG_WSCALE)
     {
       *data++ = TCP_OPTION_WINDOW_SCALE;
       *data++ = TCP_OPTION_LEN_WINDOW_SCALE;
@@ -437,14 +426,14 @@ tcp_options_write (u8 * data, tcp_options_t * opts)
       opts_len += TCP_OPTION_LEN_WINDOW_SCALE;
     }
 
-  if (tcp_opts_sack_permitted (opts))
+  if (flags & TCP_OPTS_FLAG_SACK_PERMITTED)
     {
       *data++ = TCP_OPTION_SACK_PERMITTED;
       *data++ = TCP_OPTION_LEN_SACK_PERMITTED;
       opts_len += TCP_OPTION_LEN_SACK_PERMITTED;
     }
 
-  if (tcp_opts_tstamp (opts))
+  if (flags & TCP_OPTS_FLAG_TSTAMP)
     {
       *data++ = TCP_OPTION_TIMESTAMP;
       *data++ = TCP_OPTION_LEN_TIMESTAMP;
@@ -457,7 +446,7 @@ tcp_options_write (u8 * data, tcp_options_t * opts)
       opts_len += TCP_OPTION_LEN_TIMESTAMP;
     }
 
-  if (tcp_opts_sack (opts))
+  if (flags & TCP_OPTS_FLAG_SACK)
     {
       int i;
 
@@ -478,6 +467,20 @@ tcp_options_write (u8 * data, tcp_options_t * opts)
 	}
     }
 
+  /* Last, so acks keep the compiler's fast path for their few options. tcp_ao_sign finds it
+     anywhere */
+  if (PREDICT_FALSE (flags & (TCP_OPTS_FLAG_AO | TCP_OPTS_FLAG_MD5)))
+    {
+      u8 len = flags & TCP_OPTS_FLAG_AO ? TCP_OPTION_LEN_AO : TCP_OPTION_LEN_MD5;
+
+      *data++ = flags & TCP_OPTS_FLAG_AO ? TCP_OPTION_AO : TCP_OPTION_MD5;
+      *data++ = len;
+      /* the KeyIDs and the MAC, or the digest, are set by tcp_ao_sign */
+      clib_memset (data, 0, len - 2);
+      data += len - 2;
+      opts_len += len;
+    }
+
   /* Terminate TCP options by padding with NOPs to a u32 boundary. Avoid using
    * EOL because, it seems, it can break peers with broken option parsers that
    * rely on options ending on a u32 boundary.
@@ -488,6 +491,25 @@ tcp_options_write (u8 * data, tcp_options_t * opts)
       opts_len += TCP_OPTION_LEN_NOOP;
     }
   return opts_len;
+}
+
+always_inline u32
+tcp_options_write (u8 *data, tcp_options_t *opts)
+{
+  return tcp_options_write_inline (data, opts, 0xff);
+}
+
+/* MSS, window scale and SACK permitted only go in SYNs, the other segments may have timestamps,
+ * SACK blocks, TCP-AO or MD5 */
+#define TCP_OPTS_FLAGS_NON_SYN                                                                     \
+  (TCP_OPTS_FLAG_TSTAMP | TCP_OPTS_FLAG_SACK | TCP_OPTS_FLAG_AO | TCP_OPTS_FLAG_MD5)
+
+/* The options of a segment without SYN, without the code of those only SYNs have */
+always_inline u32
+tcp_options_write2 (u8 *data, tcp_options_t *opts)
+{
+  ASSERT (!(opts->flags & ~TCP_OPTS_FLAGS_NON_SYN));
+  return tcp_options_write_inline (data, opts, TCP_OPTS_FLAGS_NON_SYN);
 }
 
 #endif /* included_tcp_packet_h */
