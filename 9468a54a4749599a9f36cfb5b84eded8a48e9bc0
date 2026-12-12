@@ -1,0 +1,203 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "7d8ccab8_4456e7bc",
+        "filename": "src/plugins/hs_apps/http_client_cli.c",
+        "patchSetId": 11
+      },
+      "lineNbr": 1036,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-12T16:12:02Z",
+      "side": 1,
+      "message": "why we need test for testing app?",
+      "revId": "9468a54a4749599a9f36cfb5b84eded8a48e9bc0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "d5d11c65_7de7d696",
+        "filename": "src/plugins/http/http2/http2.c",
+        "patchSetId": 11
+      },
+      "lineNbr": 1881,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-12T16:12:02Z",
+      "side": 1,
+      "message": "can this be one function like other?",
+      "range": {
+        "startLine": 1876,
+        "startChar": 0,
+        "endLine": 1881,
+        "endChar": 56
+      },
+      "revId": "9468a54a4749599a9f36cfb5b84eded8a48e9bc0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "18d7bbb3_d47605fd",
+        "filename": "src/plugins/http/http2/http2.c",
+        "patchSetId": 11
+      },
+      "lineNbr": 3458,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-12T16:12:02Z",
+      "side": 1,
+      "message": "if peer sends complete 2xx response with END_STREAM and then RST_STREAM(NO_ERROR) while pointer upload is still in progress, this branch discards the upload and leaves app session attached to closed stream and next request is silently drained. can we reset request for reuse after discarding pointer, or explicitly close app session?",
+      "revId": "9468a54a4749599a9f36cfb5b84eded8a48e9bc0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "4a9625e9_49a6de93",
+        "filename": "src/plugins/http/http3/http3.c",
+        "patchSetId": 11
+      },
+      "lineNbr": 322,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-12T16:12:02Z",
+      "side": 1,
+      "message": "inline or streaming data producer can still enqueue body bytes before it sees the early final response. clearing TX_CANCELLED here lets replacement stream read those bytes as http_msg_t, which can hit assertion. can we allow immediate reuse for pointer-backed uploads and keep cancellation in effect for other uploads until producer has stopped?",
+      "revId": "9468a54a4749599a9f36cfb5b84eded8a48e9bc0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "b6ed7bd8_4f5ffa36",
+        "filename": "src/plugins/http/http3/http3.c",
+        "patchSetId": 11
+      },
+      "lineNbr": 956,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-12T16:12:02Z",
+      "side": 1,
+      "message": "can http_buffer_free() clear vft itself?",
+      "revId": "9468a54a4749599a9f36cfb5b84eded8a48e9bc0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "595fb21f_78929904",
+        "filename": "src/plugins/http/http3/http3.c",
+        "patchSetId": 11
+      },
+      "lineNbr": 1464,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-12T16:12:02Z",
+      "side": 1,
+      "message": "clean FIN here can end fixed length request before advertised Content-Length has been sent, peer that validates length can then reset stream before client finished reading response",
+      "revId": "9468a54a4749599a9f36cfb5b84eded8a48e9bc0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "ec404529_e574e5b6",
+        "filename": "test/hs-test/http1_test.go",
+        "patchSetId": 11
+      },
+      "lineNbr": 215,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-12T16:12:02Z",
+      "side": 1,
+      "message": "shared http tests accept upload even if it start only after one second fallback. client that ignores every 100 Continue would still pass these handshake cases, including the fragmented ones. can we make the positive cases verify that receiving 100 released upload and keep timer behavior covered by the dedicated fallback case?",
+      "revId": "9468a54a4749599a9f36cfb5b84eded8a48e9bc0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "70877353_02c7f2a6",
+        "filename": "test/hs-test/http2_test.go",
+        "patchSetId": 11
+      },
+      "lineNbr": 2350,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-12T16:12:02Z",
+      "side": 1,
+      "message": "this peer sends response END_STREAM after draining upload, so it misses reset while pointer upload is still pending. can we hold upload with flow control, send complete 2xx response followed by RST_STREAM(NO_ERROR) and verify that app session can open new stream or receive explicit close?",
+      "revId": "9468a54a4749599a9f36cfb5b84eded8a48e9bc0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "aacfcd41_d111fbe7",
+        "filename": "test/hs-test/http3_test.go",
+        "patchSetId": 11
+      },
+      "lineNbr": 367,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-12T16:12:02Z",
+      "side": 1,
+      "message": "this look same as on 228-241. can they share that decoding and keep the Content-Length assertion in the streaming case?",
+      "range": {
+        "startLine": 354,
+        "startChar": 0,
+        "endLine": 367,
+        "endChar": 0
+      },
+      "revId": "9468a54a4749599a9f36cfb5b84eded8a48e9bc0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "be32b63c_a911d442",
+        "filename": "test/hs-test/http3_test.go",
+        "patchSetId": 11
+      },
+      "lineNbr": 398,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-12T16:12:02Z",
+      "side": 1,
+      "message": "can we pause producer after the first DATA frame and resume it once vpp has processed the 200?",
+      "revId": "9468a54a4749599a9f36cfb5b84eded8a48e9bc0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "cceaf861_7b16a235",
+        "filename": "test/hs-test/unittests_test.go",
+        "patchSetId": 11
+      },
+      "lineNbr": 31,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-12T16:12:02Z",
+      "side": 1,
+      "message": "isn\u0027t this already tested in HttpUnitTest?",
+      "revId": "9468a54a4749599a9f36cfb5b84eded8a48e9bc0",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
