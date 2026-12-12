@@ -352,8 +352,12 @@ func testRetryAttach(s *VclSuite, proto string) {
 
 	s.SetupServerVpp()
 
-	Log("... VPP server is starting again, so waiting for a bit.")
-	time.Sleep(30 * time.Second) // Wait a moment for the re-attachment to happen
+	Log("... VPP server is starting again, waiting for the server to listen again.")
+	readyCtx, cancelReady := context.WithTimeout(context.Background(), 30*time.Second)
+	err = srvVppContainer.VppInstance.WaitForTCPListener(readyCtx,
+		serverVethAddress+":"+s.Ports.Port1, "vperf_srv_vcl")
+	cancelReady()
+	AssertNil(err, fmt.Sprint(err))
 
 	Log("... Running second vperf client test, after disconnect and re-attachment.")
 	testClientCommand = fmt.Sprintf("stdbuf -oL -eL vperf_client -U -X -p %s %s %s 2>&1 | tee %s",
