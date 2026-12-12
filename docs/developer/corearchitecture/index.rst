@@ -17,6 +17,7 @@ Core Architecture
     buffer_metadata
     multiarch/index
     bihash
+    mem_native
     buildsystem/index
     multi_thread
 
