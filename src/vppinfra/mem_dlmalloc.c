@@ -4,6 +4,7 @@
  */
 
 #include <vppinfra/format.h>
+#include <vppinfra/styled_text.h>
 #include <vppinfra/dlmalloc.h>
 #include <vppinfra/os.h>
 #include <vppinfra/lock.h>
@@ -198,6 +199,35 @@ format_msize (u8 * s, va_list * va)
   return s;
 }
 
+/* dlmalloc has no arenas, size classes or thread caches */
+__clib_export void
+clib_mem_heap_get_stats (clib_mem_heap_t *h, clib_mem_heap_stats_t *s, int classes __clib_unused)
+{
+  vec_reset_length (s->arenas);
+  vec_reset_length (s->caches);
+  *s = (clib_mem_heap_stats_t) {
+    .arenas = s->arenas,
+    .caches = s->caches,
+  };
+  clib_mem_get_heap_usage (h, &s->usage);
+}
+
+__clib_export void
+clib_mem_heap_stats_free (clib_mem_heap_stats_t *s)
+{
+  vec_free (s->arenas);
+  vec_free (s->caches);
+}
+
+__clib_export void
+styled_format_clib_mem_heap (styled_text_t *st, va_list *va)
+{
+  clib_mem_heap_t *heap = va_arg (*va, clib_mem_heap_t *);
+  int verbose = va_arg (*va, int);
+
+  styled_text_add (st, "%U", format_clib_mem_heap, heap, verbose);
+}
+
 __clib_export u8 *
 format_clib_mem_heap (u8 * s, va_list * va)
 {
@@ -281,10 +311,23 @@ clib_mem_is_traced (void)
   return (h->traced) != 0;
 }
 
+/* dlmalloc has no segments, thread caches or numa arenas, and trim always
+ * returns pages */
+__clib_export clib_mem_heap_t *
+clib_mem_create_heap_ex (clib_mem_create_heap_args_t *a)
+{
+  clib_mem_page_sz_t log2_page_sz = a->log2_page_sz;
+
+  if (log2_page_sz == CLIB_MEM_PAGE_SZ_UNKNOWN)
+    log2_page_sz = clib_mem_get_log2_page_size ();
+
+  return clib_mem_create_heap_internal (a->base, a->size, log2_page_sz, !a->unlocked,
+					a->name ? a->name : "");
+}
+
 __clib_export clib_mem_heap_t *
 clib_mem_create_heap (void *base, uword size, int is_locked, char *fmt, ...)
 {
-  clib_mem_page_sz_t log2_page_sz = clib_mem_get_log2_page_size ();
   clib_mem_heap_t *h;
   char *name;
   u8 *s = 0;
@@ -305,8 +348,12 @@ clib_mem_create_heap (void *base, uword size, int is_locked, char *fmt, ...)
   else
     name = fmt;
 
-  h = clib_mem_create_heap_internal (base, size, log2_page_sz, is_locked,
-				     name);
+  h = clib_mem_create_heap_ex (&(clib_mem_create_heap_args_t) {
+    .base = base,
+    .size = size,
+    .name = name,
+    .unlocked = !is_locked,
+  });
   vec_free (s);
   return h;
 }
@@ -348,6 +395,16 @@ __clib_export __clib_flatten uword
 clib_mem_get_heap_size (clib_mem_heap_t *heap)
 {
   return heap->size;
+}
+
+__clib_export void
+clib_mem_trim (clib_mem_heap_t *heap)
+{
+  clib_mem_heap_t *h = heap ? heap : clib_mem_get_heap ();
+
+  /* users of an unlocked heap serialize access themselves */
+  if (h->locked)
+    mspace_trim (h->mspace, 0);
 }
 
 /* Memory allocator which may call os_out_of_memory() if it fails */
