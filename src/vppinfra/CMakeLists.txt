@@ -41,6 +41,7 @@ set(N_PREFETCHES ${VPP_N_PREFETCHES})
 
 option(VPP_VECTOR_GROW_BY_ONE "Vectors grow by one, instead of 3/2" OFF)
 option(VPP_ALLOC_FREE_INTERCEPT "intercept libc alloc/free calls" ON)
+option(VPP_USE_DLMALLOC "use dlmalloc instead of the native heap allocator" OFF)
 if(VPP_VECTOR_GROW_BY_ONE)
   set(VECTOR_GROW_BY_ONE 1)
 else(VPP_VECTOR_GROW_BY_ONE)
@@ -72,7 +73,6 @@ set(VPPINFRA_SRCS
   config_schema.c
   cpu.c
   devicetree.c
-  dlmalloc.c
   elf.c
   elog.c
   error.c
@@ -89,7 +89,6 @@ set(VPPINFRA_SRCS
   maplog.c
   mem.c
   mem_bulk.c
-  mem_dlmalloc.c
   mem_trace.c
   mhash.c
   mpcap.c
@@ -129,6 +128,12 @@ set(VPPINFRA_SRCS
 
 if (VPP_ALLOC_FREE_INTERCEPT)
   list(APPEND VPPINFRA_SRCS mem_intercept.c)
+endif()
+
+if (VPP_USE_DLMALLOC)
+  list(APPEND VPPINFRA_SRCS dlmalloc.c mem_dlmalloc.c)
+else()
+  list(APPEND VPPINFRA_SRCS mem_native.c)
 endif()
 
 set(VPPINFRA_HEADERS
@@ -353,11 +358,17 @@ set(test_files
   test/ip_csum.c
   test/load_partial.c
   test/mask_compare.c
+  test/mem_perf.c
   test/memcpy_x86_64.c
   test/sha2.c
   test/store_partial.c
   test/toeplitz.c
 )
+
+# tests the native heap allocator
+if (NOT VPP_USE_DLMALLOC)
+  list(APPEND test_files test/mem.c)
+endif()
 
 add_vpp_test(test_infra
   SOURCES

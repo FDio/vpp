@@ -888,13 +888,22 @@ show_memory_usage (vlib_main_t *vm, cli_ctx_t *ctx)
   int main_heap = cli_flag (ctx, "main-heap");
   int map = cli_flag (ctx, "map");
   uword clib_mem_trace_enable_disable (uword enable);
+  styled_text_output_t output = ctx->plain_text_only ? ST_O_PLAIN : ST_O_UNKNOWN;
   uword was_enabled;
 
   if ((api_segment + stats_segment + main_heap + map) == 0)
     {
       was_enabled = clib_mem_trace_enable_disable (0);
       vec_foreach_pointer (h, clib_mem_main.heaps)
-	vlib_cli_output (vm, "%U\n\n", format_clib_mem_heap, h, 1);
+	{
+	  styled_text_t st = {
+	    .output = output,
+	  };
+
+	  styled_text_add (&st, "%T\n\n", styled_format_clib_mem_heap, h, 1 + verbose);
+	  vlib_cli_output (vm, "%U", format_styled_text, &st);
+	  styled_text_free (&st);
+	}
 
       clib_mem_trace_enable_disable (was_enabled);
       return 0;
@@ -941,10 +950,16 @@ show_memory_usage (vlib_main_t *vm, cli_ctx_t *ctx)
   {
     if (main_heap)
       {
+	styled_text_t st = {
+	  .output = output,
+	};
+
 	was_enabled = clib_mem_trace_enable_disable (0);
 
-	vlib_cli_output (vm, "  %U\n", format_clib_mem_heap, mm->main_heap,
-			 verbose);
+	styled_text_add (&st, "  %T\n", styled_format_clib_mem_heap, mm->main_heap,
+			 verbose ? 2 : 0);
+	vlib_cli_output (vm, "%U", format_styled_text, &st);
+	styled_text_free (&st);
 
 	/* Restore the trace flag */
 	clib_mem_trace_enable_disable (was_enabled);

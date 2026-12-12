@@ -165,6 +165,7 @@ Clib
 CLNP
 cmake
 Cmake
+CMake
 CMakeLists
 cmd
 Cn
@@ -274,6 +275,7 @@ desc
 deselection
 dest
 Dest
+destructor
 det
 dev
 devbind
@@ -295,6 +297,7 @@ distclean
 distro
 Distro
 distros
+dlmalloc
 dlsym
 dns
 dnsmasq
@@ -614,6 +617,7 @@ kbps
 keepalives
 keychain
 kflows
+KiB
 KinD
 KMG
 kni
@@ -747,6 +751,7 @@ mFIB
 Mfib
 mGig
 mheap
+MiB
 midchain
 Midchain
 middlebox
@@ -1331,6 +1336,7 @@ unittest
 Unittest
 unix
 unmanaged
+unmapping
 unmount
 unmounting
 Unmounting
