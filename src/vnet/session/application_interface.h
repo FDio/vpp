@@ -958,20 +958,7 @@ static inline transport_endpt_ext_cfg_t *
 session_endpoint_get_ext_cfg (session_endpoint_cfg_t *sep_ext,
 			      transport_endpt_ext_cfg_type_t type)
 {
-  transport_endpt_ext_cfg_t *ext_cfg;
-
-  if (!sep_ext->ext_cfgs.len)
-    return 0;
-
-  ext_cfg = (transport_endpt_ext_cfg_t *) sep_ext->ext_cfgs.data;
-  while ((u8 *) ext_cfg <
-	 sep_ext->ext_cfgs.data + sep_ext->ext_cfgs.tail_offset)
-    {
-      if (ext_cfg->type == type)
-	return ext_cfg;
-      ext_cfg = (transport_endpt_ext_cfg_t *) (ext_cfg->data + ext_cfg->len);
-    }
-  return 0;
+  return transport_endpt_ext_cfgs_get (&sep_ext->ext_cfgs, type);
 }
 
 static inline void

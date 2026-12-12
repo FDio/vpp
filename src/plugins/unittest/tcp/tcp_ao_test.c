@@ -192,19 +192,15 @@ tcp_ao_test_cfgs (transport_ao_key_t *keys, u32 n_keys)
 }
 
 /* The connection of a side of a segment of RFC 9235, the receiver or the
-   sender, with the key of RFC 9235 */
+   sender, without keys */
 static tcp_connection_t *
-tcp_ao_test_vector_conn (u8 *pkt, u32 section, u32 n, int is_sender)
+tcp_ao_test_vector_tc (u8 *pkt, u32 section, u32 n, int is_sender)
 {
   tcp_connection_t *tc = clib_mem_alloc_aligned (sizeof (*tc), CLIB_CACHE_LINE_BYTES);
   u8 is_ip4 = pkt[0] >> 4 == 4, from_client = n != 1, is_client = from_client == is_sender;
   u32 ip_hlen = is_ip4 ? (pkt[0] & 0xf) << 2 : sizeof (ip6_header_t), alen = is_ip4 ? 4 : 16;
   u8 *src = pkt + (is_ip4 ? 12 : 8), *dst = src + alen;
   tcp_header_t *th = (tcp_header_t *) (pkt + ip_hlen);
-  session_endpoint_cfg_t sep = SESSION_ENDPOINT_CFG_NULL;
-  tcp_protect_t protect;
-  u8 is_sha1 = section / 2 == 0 || section / 2 == 2;
-  transport_ao_key_t key;
 
   *tc = (tcp_connection_t) {
     .c_is_ip4 = is_ip4,
@@ -224,6 +220,20 @@ tcp_ao_test_vector_conn (u8 *pkt, u32 section, u32 n, int is_sender)
     tc->state = is_sender ? TCP_STATE_SYN_SENT : TCP_STATE_SYN_RCVD;
   else
     tc->state = is_sender ? TCP_STATE_SYN_RCVD : TCP_STATE_SYN_SENT;
+
+  return tc;
+}
+
+/* The connection of a side of a segment of RFC 9235 with the key of RFC 9235 */
+static tcp_connection_t *
+tcp_ao_test_vector_conn (u8 *pkt, u32 section, u32 n, int is_sender)
+{
+  tcp_connection_t *tc = tcp_ao_test_vector_tc (pkt, section, n, is_sender);
+  u8 from_client = n != 1, is_client = from_client == is_sender;
+  session_endpoint_cfg_t sep = SESSION_ENDPOINT_CFG_NULL;
+  u8 is_sha1 = section / 2 == 0 || section / 2 == 2;
+  tcp_protect_t protect;
+  transport_ao_key_t key;
 
   key = tcp_ao_test_key (TCP_AO_TEST_CLIENT_SEND_ID, TCP_AO_TEST_CLIENT_RECV_ID,
 			 is_sha1 ? TRANSPORT_AO_ALG_HMAC_SHA1_96 : TRANSPORT_AO_ALG_AES_128_CMAC_96,
@@ -248,29 +258,28 @@ tcp_ao_test_vector_conn_free (tcp_connection_t *tc)
   clib_mem_free (tc);
 }
 
-/* Checks the segment of RFC 9235 with the receiver of the segment, once as
-   it is and once with a changed bit, and signs it with the sender */
-static int
-tcp_ao_test_vector (vlib_main_t *vm, u32 index)
+/* The segment of RFC 9235 with the index, 0 if it does not parse */
+static u8 *
+tcp_ao_test_vector_pkt (u32 index)
 {
-  u32 section = index / 3, n = index % 3, bi, ip_hlen, tcp_len, len;
   const char *hex = tcp_ao_test_packets[index];
-  tcp_connection_t *rx_tc = 0, *tx_tc = 0;
   unformat_input_t input;
-  u8 *pkt = 0, *opt, *mac;
-  tcp_header_t *th;
-  vlib_buffer_t *b;
-  int rv = 1;
-  u32 error;
+  u8 *pkt = 0;
 
   unformat_init_string (&input, hex, strlen (hex));
   if (!unformat (&input, "%U", unformat_hex_string, &pkt))
-    {
-      unformat_free (&input);
-      return 1;
-    }
+    pkt = 0;
   unformat_free (&input);
-  len = vec_len (pkt);
+  return pkt;
+}
+
+/* A buffer with the segment, its IP header at the current data as in tcp-input */
+static vlib_buffer_t *
+tcp_ao_test_vector_buffer (vlib_main_t *vm, u8 *pkt, u32 *bi)
+{
+  u32 ip_hlen, tcp_len, len = vec_len (pkt);
+  tcp_header_t *th;
+  vlib_buffer_t *b;
 
   if (pkt[0] >> 4 == 4)
     {
@@ -283,17 +292,42 @@ tcp_ao_test_vector (vlib_main_t *vm, u32 index)
       tcp_len = clib_net_to_host_u16 (((ip6_header_t *) pkt)->payload_length);
     }
   th = (tcp_header_t *) (pkt + ip_hlen);
-  opt = tcp_ao_option (th);
 
-  if (vlib_buffer_alloc (vm, &bi, 1) != 1)
-    goto done;
-  b = vlib_get_buffer (vm, bi);
+  if (vlib_buffer_alloc (vm, bi, 1) != 1)
+    return 0;
+
+  b = vlib_get_buffer (vm, *bi);
   clib_memcpy (vlib_buffer_get_current (b), pkt, len);
   b->current_length = len;
   vnet_buffer (b)->tcp.seq_number = clib_net_to_host_u32 (th->seq_number);
   vnet_buffer (b)->tcp.hdr_offset = ip_hlen;
   vnet_buffer (b)->tcp.data_offset = ip_hlen + tcp_header_bytes (th);
   vnet_buffer (b)->tcp.data_len = tcp_len - tcp_header_bytes (th);
+  return b;
+}
+
+/* Checks the segment of RFC 9235 with the receiver of the segment, once as
+   it is and once with a changed bit, and signs it with the sender */
+static int
+tcp_ao_test_vector (vlib_main_t *vm, u32 index)
+{
+  u32 section = index / 3, n = index % 3, bi, ip_hlen;
+  tcp_connection_t *rx_tc = 0, *tx_tc = 0;
+  u8 *pkt = tcp_ao_test_vector_pkt (index), *opt, *mac;
+  tcp_header_t *th;
+  vlib_buffer_t *b;
+  int rv = 1;
+  u32 error;
+
+  if (!pkt)
+    return 1;
+
+  ip_hlen = pkt[0] >> 4 == 4 ? (pkt[0] & 0xf) << 2 : sizeof (ip6_header_t);
+  th = (tcp_header_t *) (pkt + ip_hlen);
+  opt = tcp_ao_option (th);
+
+  if (!(b = tcp_ao_test_vector_buffer (vm, pkt, &bi)))
+    goto done;
 
   rx_tc = tcp_ao_test_vector_conn (pkt, section, n, 0 /* is_sender */);
   tx_tc = tcp_ao_test_vector_conn (pkt, section, n, 1 /* is_sender */);
@@ -341,6 +375,54 @@ tcp_ao_test_vectors (vlib_main_t *vm)
 		 "three segments of each section");
   for (u32 i = 0; i < ARRAY_LEN (tcp_ao_test_packets); i++)
     rv |= tcp_ao_test_vector (vm, i);
+  return rv;
+}
+
+/* The SYN of RFC 9235 section 4.1 to a listener with the key of the server, which is for any
+   peer */
+static int
+tcp_ao_test_listener (vlib_main_t *vm)
+{
+  tcp_connection_t *lc = 0, *child;
+  u8 *pkt = tcp_ao_test_vector_pkt (0), ttl;
+  vlib_buffer_t *b;
+  ip4_header_t *ip;
+  u32 bi, error;
+  int rv = 1, ok;
+
+  if (!pkt || !(b = tcp_ao_test_vector_buffer (vm, pkt, &bi)))
+    goto done;
+
+  lc = tcp_ao_test_vector_conn (pkt, 0, 0, 0 /* is_sender */);
+  lc->state = TCP_STATE_LISTEN;
+  ip = vlib_buffer_get_current (b);
+  ttl = ip->ttl;
+
+  /* the minimum TTL of the listener, also for a SYN which reuses a connection in TIME_WAIT */
+  tcp_protect_get (lc)->min_ttl = ttl;
+  ip->ttl = ttl - 1;
+  child = tcp_ao_test_vector_tc (pkt, 0, 0, 0 /* is_sender */);
+  error = tcp_protect_init_from_listener (child, lc, b);
+  tcp_ao_test_vector_conn_free (child);
+  ip->ttl = ttl;
+  if (!TCP_AO_TEST (error == TCP_ERROR_MIN_TTL, "listener: SYN below the minimum TTL (error %u)",
+		    error))
+    goto free;
+
+  child = tcp_ao_test_vector_tc (pkt, 0, 0, 0 /* is_sender */);
+  error = tcp_protect_init_from_listener (child, lc, b);
+  ok = error == TCP_ERROR_NONE && tcp_ao_get (child) != 0;
+  tcp_ao_test_vector_conn_free (child);
+  if (!TCP_AO_TEST (ok, "listener: SYN (error %u)", error))
+    goto free;
+
+  rv = 0;
+
+free:
+  vlib_buffer_free (vm, &bi, 1);
+  tcp_ao_test_vector_conn_free (lc);
+done:
+  vec_free (pkt);
   return rv;
 }
 
@@ -738,6 +820,7 @@ tcp_test_ao (vlib_main_t *vm, unformat_input_t *input)
     }
 
   rv |= tcp_ao_test_vectors (vm);
+  rv |= tcp_ao_test_listener (vm);
   rv |= tcp_ao_test_e2e (vm);
   return rv;
 }
