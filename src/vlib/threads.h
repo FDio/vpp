@@ -29,13 +29,7 @@ typedef struct vlib_thread_registration_
   char *name;
   char *short_name;
   vlib_thread_function_t *function;
-  uword mheap_size;
-  int fixed_count;
   u32 count;
-  int no_data_structure_clone;
-
-  /* All threads of this type run on pthreads */
-  int use_pthreads;
   u32 first_index;
   uword *coremask;
 
@@ -199,9 +193,6 @@ typedef struct
   /* Link list of registrations, built by constructors */
   vlib_thread_registration_t *next;
 
-  /* Vector of registrations, w/ non-data-structure clones at the top */
-  vlib_thread_registration_t **registrations;
-
   uword *thread_registrations_by_name;
 
   vlib_worker_thread_t *worker_threads;
@@ -216,9 +207,6 @@ typedef struct
 
   /* Number of thread stacks to create */
   u32 n_thread_stacks;
-
-  /* Number of pthreads */
-  u32 n_pthreads;
 
   /* Number of threads */
   u32 n_threads;
