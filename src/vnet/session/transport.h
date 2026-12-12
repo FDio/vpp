@@ -202,6 +202,14 @@ transport_connection_is_cless (transport_connection_t * tc)
   return ((tc->flags & TRANSPORT_CONNECTION_F_CLESS) ? 1 : 0);
 }
 
+/* The ext config of the type of a connect or a listen endpoint, 0 if there is none. The session
+ * layer passes transports the endpoint of a session_endpoint_cfg_t, which has the configs */
+static inline transport_endpt_ext_cfg_t *
+transport_endpoint_get_ext_cfg (transport_endpoint_cfg_t *tep, transport_endpt_ext_cfg_type_t type)
+{
+  return transport_endpt_ext_cfgs_get (&((session_endpoint_cfg_t *) tep)->ext_cfgs, type);
+}
+
 __clib_export void transport_connection_reschedule (transport_connection_t *tc);
 __clib_export void transport_fifos_init_ooo (transport_connection_t *tc);
 

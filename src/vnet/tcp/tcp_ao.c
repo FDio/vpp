@@ -6,7 +6,6 @@
    and the TCP MD5 signature option, RFC 2385 */
 
 #include <vnet/tcp/tcp_inlines.h>
-#include <vnet/session/application_interface.h>
 
 #define TCP_AO_MAC_LEN (TCP_OPTION_LEN_AO - 4)
 #define TCP_MD5_LEN    (TCP_OPTION_LEN_MD5 - 2)
@@ -298,8 +297,7 @@ tcp_protect_init (tcp_protect_t *p, transport_endpoint_cfg_t *tep, u8 is_listen)
   u8 has_md5 = 0;
 
   *p = (tcp_protect_t) { .min_ttl = tep->min_ttl };
-  ext_cfg =
-    session_endpoint_get_ext_cfg ((session_endpoint_cfg_t *) tep, TRANSPORT_ENDPT_EXT_CFG_TCP_AO);
+  ext_cfg = transport_endpoint_get_ext_cfg (tep, TRANSPORT_ENDPT_EXT_CFG_TCP_AO);
   if (ext_cfg == 0)
     return 0;
 
@@ -360,6 +358,11 @@ tcp_protect_init_from_listener (tcp_connection_t *child, tcp_connection_t *lc, v
   tcp_protect_t *lp = tcp_protect_get (lc), p = { .min_ttl = lp->min_ttl };
   tcp_ao_key_t *lk, *md5 = 0, k;
   int rv;
+
+  /* A SYN which reuses a connection in TIME_WAIT or CLOSED was checked against that connection
+     only, see tcp_input_dispatch_exception */
+  if (lp->min_ttl != 0 && tcp_buffer_ttl (b, child->c_is_ip4) < lp->min_ttl)
+    return TCP_ERROR_MIN_TTL;
 
   vec_foreach (lk, lp->keys)
     {
