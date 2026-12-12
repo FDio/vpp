@@ -536,7 +536,7 @@ show_node_runtime (vlib_main_t *vm, cli_ctx_t *ctx)
   vlib_node_t *n;
   f64 time_now;
   u32 node_index = cli_index (ctx, "node");
-  vlib_node_t ***node_dups = 0;
+  vlib_node_t ***node_dups = 0, **node_copies = 0;
   f64 *internal_node_vector_rates = 0;
 
   time_now = vlib_time_now (vm);
@@ -592,14 +592,24 @@ show_node_runtime (vlib_main_t *vm, cli_ctx_t *ctx)
 	  stat_vm = stat_vms[j];
 	  nm = &stat_vm->node_main;
 
+	  /* the nodes of the workers are copies, which are made again when the
+	   * barrier is released and a node was changed, so the nodes are copied
+	   * here, with the name of the node of the main thread which is not freed
+	   * by a rename of the node */
+	  vlib_node_t *copies = 0;
 	  for (i = 0; i < vec_len (nm->nodes); i++)
 	    {
 	      n = nm->nodes[i];
 	      vlib_node_sync_stats (stat_vm, n);
+	      vec_add1 (copies, *n);
+	      copies[i].name = vlib_get_node (vm, i)->name;
 	    }
 
-	  nodes = vec_dup (nm->nodes);
+	  nodes = 0;
+	  for (i = 0; i < vec_len (copies); i++)
+	    vec_add1 (nodes, copies + i);
 
+	  vec_add1 (node_copies, copies);
 	  vec_add1 (node_dups, nodes);
 	  vec_add1 (internal_node_vector_rates,
 		    vlib_internal_node_vector_rate (stat_vm));
@@ -664,9 +674,13 @@ show_node_runtime (vlib_main_t *vm, cli_ctx_t *ctx)
 	  clib_json_parent (&jt);
 
 	  for (j = 0; j < vec_len (stat_vms); j++)
-	    vec_free (node_dups[j]);
+	    {
+	      vec_free (node_dups[j]);
+	      vec_free (node_copies[j]);
+	    }
 	  vec_free (stat_vms);
 	  vec_free (node_dups);
+	  vec_free (node_copies);
 	  vec_free (internal_node_vector_rates);
 
 	  return cli_emit_table (
@@ -750,9 +764,11 @@ show_node_runtime (vlib_main_t *vm, cli_ctx_t *ctx)
 		}
 	    }
 	  vec_free (nodes);
+	  vec_free (node_copies[j]);
 	}
       vec_free (stat_vms);
       vec_free (node_dups);
+      vec_free (node_copies);
       vec_free (internal_node_vector_rates);
     }
 
