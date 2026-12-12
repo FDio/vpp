@@ -72,6 +72,7 @@ type TcpTestEndpointCommandResult struct {
 type TcpHarnessClientSessionStats struct {
 	Output              string
 	SndMss              uint64
+	SndUna              uint64
 	MrttMs              float64
 	Cwnd                uint64
 	FlightSize          uint64
@@ -136,6 +137,7 @@ const (
 
 var (
 	tcpHarnessClientSessionSndMssRE  = regexp.MustCompile(`\bsnd_mss (\d+)\b`)
+	tcpHarnessClientSessionSndUnaRE  = regexp.MustCompile(`\bsnd_una (\d+)\b`)
 	tcpHarnessClientSessionMrttRE    = regexp.MustCompile(`\bsrtt [\d.]+ us ([\d.]+)\b`)
 	tcpHarnessClientSessionCwndRE    = regexp.MustCompile(`\bcwnd (\d+)\b`)
 	tcpHarnessClientSessionFlightRE  = regexp.MustCompile(`\bflight size (\d+)\b`)
@@ -652,6 +654,7 @@ func ParseClientVppSessionStats(output string) TcpHarnessClientSessionStats {
 	return TcpHarnessClientSessionStats{
 		Output:              output,
 		SndMss:              parseTcpHarnessClientSessionUint(output, tcpHarnessClientSessionSndMssRE),
+		SndUna:              parseTcpHarnessClientSessionUint(output, tcpHarnessClientSessionSndUnaRE),
 		MrttMs:              parseTcpHarnessClientSessionFloat(output, tcpHarnessClientSessionMrttRE),
 		Cwnd:                parseTcpHarnessClientSessionUint(output, tcpHarnessClientSessionCwndRE),
 		FlightSize:          parseTcpHarnessClientSessionUint(output, tcpHarnessClientSessionFlightRE),
@@ -995,35 +998,38 @@ func EnableServerNFQueueScript(cfg tcpharness.NFQueueScriptConfig) TcpHarnessAct
 	})
 }
 
-func DisableServerNFQueueScript() TcpHarnessAction {
+func DisableServerNFQueueScript(stats *tcpharness.NFQueueScriptStats,
+	trace *[]tcpharness.NFQueueScriptTraceEntry) TcpHarnessAction {
 	return TcpHarnessActionFunc(func(s *TcpHarnessSuite, st *TcpHarnessScenarioState) {
-		s.DisableServerNFQueueScript()
+		defer s.DisableServerNFQueueScript()
+		var err error
+		*stats, *trace, err = s.serverNFQueueScriptSnapshotGet()
+		if err != nil {
+			s.LogServerNFQueueScriptSnapshot(*stats, *trace)
+		}
+		AssertNil(err)
 	})
 }
 
 func WaitServerNFQueueScriptStats(timeout time.Duration,
-	check func(tcpharness.NFQueueScriptStats) bool, stats *tcpharness.NFQueueScriptStats) TcpHarnessAction {
+	check func(tcpharness.NFQueueScriptStats) bool, stats *tcpharness.NFQueueScriptStats,
+	trace *[]tcpharness.NFQueueScriptTraceEntry) TcpHarnessAction {
 	return TcpHarnessActionFunc(func(s *TcpHarnessSuite, st *TcpHarnessScenarioState) {
-		current := s.WaitForServerNFQueueScriptStats(timeout, check)
+		current, currentTrace := s.WaitForServerNFQueueScriptStats(timeout, check)
 		if stats != nil {
 			*stats = current
+		}
+		if trace != nil {
+			*trace = currentTrace
 		}
 	})
 }
 
 func WaitServerNFQueueScriptDone(timeout time.Duration, stats *tcpharness.NFQueueScriptStats,
 	trace *[]tcpharness.NFQueueScriptTraceEntry) TcpHarnessAction {
-	return TcpHarnessActionFunc(func(s *TcpHarnessSuite, st *TcpHarnessScenarioState) {
-		current := s.WaitForServerNFQueueScriptStats(timeout, func(stats tcpharness.NFQueueScriptStats) bool {
-			return stats.Stage == tcpharness.NFQueueScriptStageDone
-		})
-		if stats != nil {
-			*stats = current
-		}
-		if trace != nil {
-			*trace = s.ServerNFQueueScriptTraceGet()
-		}
-	})
+	return WaitServerNFQueueScriptStats(timeout, func(stats tcpharness.NFQueueScriptStats) bool {
+		return stats.Stage == tcpharness.NFQueueScriptStageDone
+	}, stats, trace)
 }
 
 func (s *TcpHarnessSuite) defaultServerNFQueueConfig(cfg tcpharness.NFQueueConfig) tcpharness.NFQueueConfig {
@@ -1119,31 +1125,7 @@ func (s *TcpHarnessSuite) EnableServerNFQueueScript(cfg tcpharness.NFQueueScript
 func (s *TcpHarnessSuite) serverNFQueueScriptSnapshotGet() (tcpharness.NFQueueScriptStats,
 	[]tcpharness.NFQueueScriptTraceEntry, error) {
 	AssertNotNil(s.NFQueue.ServerScript)
-
-	stats, statsErr := s.NFQueue.ServerScript.CurrentStats()
-	trace, traceErr := s.NFQueue.ServerScript.CurrentTrace()
-	if statsErr != nil {
-		return stats, trace, statsErr
-	}
-	return stats, trace, traceErr
-}
-
-func (s *TcpHarnessSuite) ServerNFQueueScriptStatsGet() tcpharness.NFQueueScriptStats {
-	stats, trace, err := s.serverNFQueueScriptSnapshotGet()
-	if err != nil {
-		s.LogServerNFQueueScriptSnapshot(stats, trace)
-	}
-	AssertNil(err)
-	return stats
-}
-
-func (s *TcpHarnessSuite) ServerNFQueueScriptTraceGet() []tcpharness.NFQueueScriptTraceEntry {
-	stats, trace, err := s.serverNFQueueScriptSnapshotGet()
-	if err != nil {
-		s.LogServerNFQueueScriptSnapshot(stats, trace)
-	}
-	AssertNil(err)
-	return trace
+	return s.NFQueue.ServerScript.CurrentSnapshot()
 }
 
 type tcpHarnessNFQueueTraceBases struct {
@@ -1326,7 +1308,8 @@ func (s *TcpHarnessSuite) DisableServerAckGate() {
 }
 
 func (s *TcpHarnessSuite) WaitForServerNFQueueScriptStats(timeout time.Duration,
-	check func(tcpharness.NFQueueScriptStats) bool) tcpharness.NFQueueScriptStats {
+	check func(tcpharness.NFQueueScriptStats) bool) (tcpharness.NFQueueScriptStats,
+	[]tcpharness.NFQueueScriptTraceEntry) {
 	var (
 		current tcpharness.NFQueueScriptStats
 		trace   []tcpharness.NFQueueScriptTraceEntry
@@ -1341,16 +1324,16 @@ func (s *TcpHarnessSuite) WaitForServerNFQueueScriptStats(timeout time.Duration,
 		return check(current)
 	}) {
 		if err == nil {
-			return current
+			return current, trace
 		}
 		s.LogServerNFQueueScriptSnapshot(current, trace)
 		AssertNil(err)
-		return tcpharness.NFQueueScriptStats{}
+		return current, trace
 	}
 
 	s.LogServerNFQueueScriptSnapshot(current, trace)
 	AssertFail("timed out waiting for scripted NFQUEUE stats predicate")
-	return tcpharness.NFQueueScriptStats{}
+	return current, trace
 }
 
 func (s *TcpHarnessSuite) WaitForServerNFQueueDrops(timeout time.Duration, count uint32) {

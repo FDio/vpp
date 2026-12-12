@@ -7,8 +7,10 @@ package tcpharness
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"net"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/gopacket"
@@ -421,6 +423,37 @@ func TestTcpHarnessFlowPacketAssertions(t *testing.T) {
 	}
 }
 
+func TestTcpHarnessRetransmitDrivenBySyntheticSack(t *testing.T) {
+	flow := NewFlow("10.0.0.1", "10.0.0.2", 1234)
+	droppedSeqs := []uint32{1100, 1300, 1500}
+	data := testPacket(flow.ClientIP, flow.ServerIP, 40000, flow.ServerPort,
+		1100, 5000, 100, tcpFlagAck, 0, time.Time{})
+	natural := testPacket(flow.ServerIP, flow.ClientIP, flow.ServerPort, 40000,
+		5000, 1100, 0, tcpFlagAck, 3, time.Time{})
+	crafted := natural
+	crafted.TTL = syntheticAckTTL
+	earlierAckSack := natural
+	earlierAckSack.Ack = 1000
+
+	for _, test := range []struct {
+		name    string
+		packets []PcapIPv4TCPPacket
+		want    bool
+	}{
+		{"crafted SACK drives retransmit", []PcapIPv4TCPPacket{data, crafted, data, natural}, true},
+		{"natural SACK arrives first", []PcapIPv4TCPPacket{data, natural, data, crafted}, false},
+		{"both SACKs arrive before retransmit", []PcapIPv4TCPPacket{data, crafted, natural, data}, false},
+		{"natural SACK acknowledges an earlier sequence", []PcapIPv4TCPPacket{data, crafted, earlierAckSack, data}, false},
+		{"retransmit precedes SACK", []PcapIPv4TCPPacket{data, data, crafted}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := flow.HasRetransmitDrivenBySyntheticSack(test.packets, droppedSeqs); got != test.want {
+				t.Fatalf("HasRetransmitDrivenBySyntheticSack = %t, want %t", got, test.want)
+			}
+		})
+	}
+}
+
 func TestTcpHarnessFlowTimestampAssertions(t *testing.T) {
 	flow := NewFlow("10.0.0.1", "10.0.0.2", 1234)
 	packets := []PcapIPv4TCPPacket{
@@ -574,8 +607,131 @@ func TestTcpHarnessScriptInitialHolesAction(t *testing.T) {
 	}
 
 	stats := state.Stats()
-	if stats.Stage != NFQueueScriptStageDone ||
+	if stats.Stage != NFQueueScriptStageCompleting ||
 		stats.OriginalDropCount != 2 {
 		t.Fatalf("unexpected stats: %+v", stats)
 	}
+}
+
+func TestNFQueueScriptDoneWaitsForPendingActions(t *testing.T) {
+	controller := &NFQueueController{script: newNFQueueScriptState(NFQueueScript([]uint32{2, 4},
+		InitialHolesSackStep(2, 3, WaitForDataSegments(6), KeepQueuedAcks()),
+		RetransmitPartialAckStep(2, DiscardQueuedAcks())))}
+
+	for _, seq := range []uint32{1000, 1100, 1200, 1300, 1400, 1500} {
+		packet := PcapIPv4TCPPacket{Seq: seq, PayloadLen: 100}
+		if action := controller.onPacket(nfQueueRoleIngress, packet, seq == 1100 || seq == 1300, false); action.hasWork() {
+			t.Fatalf("script scheduled work before observing the natural ACK: %+v", action)
+		}
+	}
+	ack := PcapIPv4TCPPacket{Seq: 5000, Ack: 1100, Flags: tcpFlagAck}
+	initial := controller.onPacket(nfQueueRoleEgress, ack, false, false)
+	if !initial.QueueNaturalAck || len(initial.Injections) != 1 || initial.Injections[0].Count != 3 {
+		t.Fatalf("unexpected initial ACK action: %+v", initial)
+	}
+	controller.recordNaturalAckQueued(ack)
+	controller.recordSyntheticAckInjected(initial.Injections[0])
+
+	// The retransmit can trigger the final step while the initial callback is still in flight.
+	retransmit := PcapIPv4TCPPacket{Seq: 1100, PayloadLen: 100}
+	partial := controller.onPacket(nfQueueRoleIngress, retransmit, false, true)
+	if len(partial.Injections) != 1 || partial.Injections[0].Count != 2 ||
+		partial.QueueDisposition != nfQueueAckQueueDispositionDiscardQueued {
+		t.Fatalf("unexpected partial ACK action: %+v", partial)
+	}
+	if partial.previousAckBurstDone == nil || partial.previousAckBurstDone != initial.ackBurstDone {
+		t.Fatal("expected the partial ACK burst to depend on completion of the initial burst")
+	}
+	if stats, _, err := controller.CurrentSnapshot(); err != nil ||
+		stats.Stage != NFQueueScriptStageCompleting || stats.SyntheticAckInjectedCount != 3 {
+		t.Fatalf("expected completion pending with just the initial ACKs recorded, got %+v, error %v", stats, err)
+	}
+	if action := controller.onPacket(nfQueueRoleIngress, retransmit, false, true); action.hasWork() {
+		t.Fatalf("script scheduled the final action again: %+v", action)
+	}
+
+	controller.completeAction(initial)
+	if stats, _, err := controller.CurrentSnapshot(); err != nil || stats.Stage != NFQueueScriptStageCompleting {
+		t.Fatalf("expected completion pending while the partial callback is in flight, got %+v, error %v", stats, err)
+	}
+
+	controller.recordSyntheticAckInjected(partial.Injections[0])
+	controller.recordQueuedAckDiscarded(ack)
+	controller.completeAction(partial)
+	stats, trace, err := controller.CurrentSnapshot()
+	if err != nil || stats.Stage != NFQueueScriptStageDone ||
+		stats.SyntheticAckInjectedCount != 5 || stats.QueuedAckDiscardedCount != 1 {
+		t.Fatalf("unexpected completed script snapshot: %+v, error %v", stats, err)
+	}
+	if len(trace) == 0 || trace[len(trace)-1].Kind != NFQueueScriptTraceStageAdvanced ||
+		trace[len(trace)-1].Stage != NFQueueScriptStageDone {
+		t.Fatalf("expected the completion to be recorded in the trace: %+v", trace)
+	}
+}
+
+func TestNFQueueAckBurstWaitsForPrevious(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		controller := &NFQueueController{script: newNFQueueScriptState(NFQueueScript(nil))}
+		initialDone := make(chan struct{})
+		partial := nfQueuePacketAction{
+			nfQueueScriptAction:  nfQueueScriptAction{Injections: []nfQueueInjection{{Count: 2}}},
+			previousAckBurstDone: initialDone,
+		}
+		result := make(chan error, 1)
+		go func() {
+			result <- controller.injectAckBurst(partial)
+		}()
+		synctest.Wait()
+		select {
+		case err := <-result:
+			t.Fatalf("partial ACK burst tried to send before the initial burst finished: %v", err)
+		default:
+		}
+
+		initialErr := errors.New("initial ACK send failed")
+		controller.setError(initialErr)
+		close(initialDone)
+		if err := <-result; err != initialErr {
+			t.Fatalf("partial ACK burst did not propagate the initial send error: %v", err)
+		}
+	})
+}
+
+func TestNFQueueAckGateWaitsForRetransmitAndInitialBurst(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		controller := &NFQueueController{script: newNFQueueScriptState(NFQueueScript([]uint32{2},
+			InitialHolesSackStep(1, 3, WaitForDataSegments(3), KeepQueuedAcks()),
+			DiscardQueuedAcksOnRetransmitStep()))}
+		for _, seq := range []uint32{1000, 1100, 1200} {
+			controller.onPacket(nfQueueRoleIngress, PcapIPv4TCPPacket{Seq: seq, PayloadLen: 100}, seq == 1100, false)
+		}
+		ack := PcapIPv4TCPPacket{Seq: 5000, Ack: 1100, Flags: tcpFlagAck}
+		initial := controller.onPacket(nfQueueRoleEgress, ack, false, false)
+		if !initial.QueueNaturalAck || len(initial.Injections) != 1 ||
+			initial.QueueDisposition != nfQueueAckQueueDispositionKeepQueued {
+			t.Fatalf("expected the initial burst to keep natural ACKs gated, got %+v", initial)
+		}
+		retransmit := PcapIPv4TCPPacket{Seq: 1100, PayloadLen: 100}
+		release := controller.onPacket(nfQueueRoleIngress, retransmit, false, true)
+		if len(release.Injections) != 0 || release.QueueDisposition != nfQueueAckQueueDispositionDiscardQueued {
+			t.Fatalf("expected the retransmit to schedule gate release without injections, got %+v", release)
+		}
+		prepared := make(chan struct{})
+		go func() {
+			controller.prepareQueueDisposition(release)
+			close(prepared)
+		}()
+		synctest.Wait()
+		if action := controller.onPacket(nfQueueRoleEgress, ack, false, false); action.QueueNaturalAck {
+			controller.completeAction(action)
+		} else {
+			t.Error("ACK gate opened before the initial burst finished")
+		}
+		controller.completeAction(initial)
+		<-prepared
+		if action := controller.onPacket(nfQueueRoleEgress, ack, false, false); action.QueueNaturalAck {
+			t.Fatal("ACK gate stayed closed after the initial burst finished and a retransmit was observed")
+		}
+		controller.completeAction(release)
+	})
 }

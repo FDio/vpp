@@ -182,10 +182,24 @@ type NFQueueController struct {
 	ingress *NFQueueHelper
 	ackGate *NFQueueHelper
 
-	mu      sync.Mutex
-	script  *nfQueueScriptState
-	lastErr error
-	logf    Logf
+	mu               sync.Mutex
+	script           *nfQueueScriptState
+	pendingActions   int
+	lastAckBurstDone <-chan struct{}
+	lastErr          error
+	logf             Logf
+}
+
+type nfQueuePacketAction struct {
+	nfQueueScriptAction
+	previousAckBurstDone <-chan struct{}
+	ackBurstDone         chan struct{}
+}
+
+func (a nfQueuePacketAction) waitForPreviousAckBurst() {
+	if a.previousAckBurstDone != nil {
+		<-a.previousAckBurstDone
+	}
 }
 
 type queuedAck struct {
@@ -223,7 +237,7 @@ func (cfg NFQueueConfig) table() string {
 	return fmt.Sprintf("tcp_harness_%d", cfg.QueueNum)
 }
 
-func (cfg NFQueueConfig) nftScript() string {
+func (cfg NFQueueConfig) nftScript(skipSyntheticAcks bool) string {
 	match := []string{
 		fmt.Sprintf("ip saddr %s", cfg.SrcIP),
 		fmt.Sprintf("ip daddr %s", cfg.DstIP),
@@ -232,6 +246,10 @@ func (cfg NFQueueConfig) nftScript() string {
 	if cfg.OutputIf != "" {
 		hook = "output"
 		match = append([]string{fmt.Sprintf(`oifname "%s"`, cfg.OutputIf)}, match...)
+		if skipSyntheticAcks {
+			// Scripted sends must leave the OUTPUT hook without a userspace verdict.
+			match = append(match, fmt.Sprintf("ip ttl != %d", syntheticAckTTL))
+		}
 	} else if cfg.InputIf != "" {
 		match = append([]string{fmt.Sprintf(`iifname "%s"`, cfg.InputIf)}, match...)
 	}
@@ -327,7 +345,8 @@ func newNFQueueHelperWithRole(cfg NFQueueConfig,
 		return nil, err
 	}
 
-	if out, err := runNftScript(cfg.nftScript()); err != nil {
+	skipSyntheticAcks := controller != nil && role == nfQueueRoleEgress
+	if out, err := runNftScript(cfg.nftScript(skipSyntheticAcks)); err != nil {
 		cancel()
 		h.nf.Close()
 		return nil, fmt.Errorf("failed to install nft NFQUEUE rule: %w: %s", err, out)
@@ -384,16 +403,10 @@ func (c *NFQueueController) setError(err error) {
 	c.mu.Unlock()
 }
 
-func (c *NFQueueController) CurrentStats() (NFQueueScriptStats, error) {
+func (c *NFQueueController) CurrentSnapshot() (NFQueueScriptStats, []NFQueueScriptTraceEntry, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.script.Stats(), c.lastErr
-}
-
-func (c *NFQueueController) CurrentTrace() ([]NFQueueScriptTraceEntry, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.script.Trace(), c.lastErr
+	return c.script.Stats(), c.script.Trace(), c.lastErr
 }
 
 func (c *NFQueueController) Close() {
@@ -405,18 +418,42 @@ func (c *NFQueueController) Close() {
 	}
 }
 
+func (c *NFQueueController) injectAckBurst(action nfQueuePacketAction) error {
+	action.waitForPreviousAckBurst()
+
+	c.mu.Lock()
+	err := c.lastErr
+	c.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	for _, injection := range action.Injections {
+		if err := c.injectAck(injection); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (c *NFQueueController) injectAck(spec nfQueueInjection) error {
 	if c.ackGate == nil {
 		return fmt.Errorf("no ACK-gate helper available")
 	}
 
-	for i := 0; i < spec.Count; i++ {
-		if err := c.ackGate.injectAck(spec.Ack, spec.Window, spec.SackBlocks...); err != nil {
-			return err
+	sent := spec
+	sent.Count = 0
+	var err error
+	for range spec.Count {
+		err = c.ackGate.injectAck(spec.Ack, spec.Window, spec.SackBlocks...)
+		if err != nil {
+			break
 		}
+		sent.Count++
 	}
-
-	return nil
+	if sent.Count > 0 {
+		c.recordSyntheticAckInjected(sent)
+	}
+	return err
 }
 
 func (c *NFQueueController) recordNaturalAckQueued(packet PcapIPv4TCPPacket) {
@@ -428,6 +465,12 @@ func (c *NFQueueController) recordNaturalAckQueued(packet PcapIPv4TCPPacket) {
 func (c *NFQueueController) recordSyntheticAckInjected(spec nfQueueInjection) {
 	c.mu.Lock()
 	c.script.RecordSyntheticAckInjected(spec)
+	c.mu.Unlock()
+}
+
+func (c *NFQueueController) recordRetransmitAccepted() {
+	c.mu.Lock()
+	c.script.stats.AcceptedRetransmitCount++
 	c.mu.Unlock()
 }
 
@@ -447,6 +490,22 @@ func (c *NFQueueController) stopIngressDrops() {
 	if c.ingress != nil {
 		c.ingress.StopDrops()
 	}
+}
+
+func (c *NFQueueController) prepareQueueDisposition(action nfQueuePacketAction) {
+	if action.QueueDisposition == nfQueueAckQueueDispositionNone ||
+		action.QueueDisposition == nfQueueAckQueueDispositionKeepQueued {
+		return
+	}
+
+	// Open the gate after earlier crafted ACKs have been sent and before an
+	// accepted retransmit can make Linux send a new cumulative ACK.
+	action.waitForPreviousAckBurst()
+	c.mu.Lock()
+	if c.lastErr == nil {
+		c.script.applyAckQueueDisposition(action.QueueDisposition)
+	}
+	c.mu.Unlock()
 }
 
 func (c *NFQueueController) applyQueueDisposition(
@@ -474,16 +533,43 @@ func (c *NFQueueController) droppedOriginalSeqSeen(seq uint32) bool {
 }
 
 func (c *NFQueueController) onPacket(role nfQueueRole, packet PcapIPv4TCPPacket,
-	originalDrop bool, retransmitSeen bool) nfQueueScriptAction {
+	originalDrop bool, retransmitSeen bool) nfQueuePacketAction {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	return c.script.ApplyEvent(nfQueueScriptEvent{
+	scriptAction := c.script.ApplyEvent(nfQueueScriptEvent{
 		Role:           role,
 		Packet:         packet,
 		OriginalDrop:   originalDrop,
 		RetransmitSeen: retransmitSeen,
 	})
+	action := nfQueuePacketAction{
+		nfQueueScriptAction:  scriptAction,
+		previousAckBurstDone: c.lastAckBurstDone,
+	}
+	if action.hasWork() {
+		// The ingress and egress callbacks apply their actions after releasing c.mu.
+		c.pendingActions++
+	}
+	if len(action.Injections) > 0 {
+		// Reserve the send order here, while the script steps are still serialized.
+		action.ackBurstDone = make(chan struct{})
+		c.lastAckBurstDone = action.ackBurstDone
+	}
+	return action
+}
+
+func (c *NFQueueController) completeAction(action nfQueuePacketAction) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if action.ackBurstDone != nil {
+		close(action.ackBurstDone)
+	}
+	c.pendingActions--
+	if c.pendingActions == 0 && c.script.stage == NFQueueScriptStageCompleting && c.lastErr == nil {
+		c.script.setStage(NFQueueScriptStageDone)
+	}
 }
 
 func cloneTCPOption(option layers.TCPOption) layers.TCPOption {
@@ -663,10 +749,7 @@ func (h *NFQueueHelper) setError(err error) {
 	}
 }
 
-func (h *NFQueueHelper) queueNaturalAck(raw []byte, packet PcapIPv4TCPPacket) error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-
+func (h *NFQueueHelper) queueNaturalAckLocked(raw []byte, packet PcapIPv4TCPPacket) error {
 	if len(h.queuedAcks) >= nfQueueAckQueueCapacity {
 		return fmt.Errorf("queued ACK overflow: %d", len(h.queuedAcks))
 	}
@@ -713,24 +796,18 @@ func (h *NFQueueHelper) handlePacket(a nfqueue.Attribute) int {
 	id := *a.PacketID
 	verdict := nfqueue.NfAccept
 	var (
-		controllerActs   []nfQueueInjection
-		queueDisposition nfQueueAckQueueDisposition
-		queueNaturalAck  bool
-		stopIngressDrops bool
-		queuedAckRaw     []byte
-		queuedAckPacket  PcapIPv4TCPPacket
-		controller       *NFQueueController
-		modifiedPacket   []byte
-		synRewrite       bool
+		action         nfQueuePacketAction
+		controller     *NFQueueController
+		modifiedPacket []byte
+		synRewrite     bool
+		retransmitSeen bool
 	)
 
 	if a.Payload != nil {
 		if packet, ok := parseRawIPv4TCPPacket(*a.Payload); ok && h.matchPacket(packet) {
 			var (
-				drop           bool
-				originalDrop   bool
-				retransmitSeen bool
-				action         nfQueueScriptAction
+				drop         bool
+				originalDrop bool
 			)
 			controller = h.controller
 
@@ -767,52 +844,44 @@ func (h *NFQueueHelper) handlePacket(a nfqueue.Attribute) int {
 			switch {
 			case packet.PayloadLen > 0:
 				drop, originalDrop = h.dataPacketDropDecisionLocked(packet)
-				if h.controller != nil && !originalDrop {
-					retransmitSeen = h.controller.droppedOriginalSeqSeen(packet.Seq)
+				if controller != nil && !originalDrop {
+					retransmitSeen = controller.droppedOriginalSeqSeen(packet.Seq)
 				}
-			case h.controller == nil && h.cfg.DropAckOnlyPackets &&
+			case controller == nil && h.cfg.DropAckOnlyPackets &&
 				packet.IsAckOnly() && !packet.IsSyntheticAck():
 				drop = true
 			}
-			if h.controller != nil {
-				action = h.controller.onPacket(h.role, packet, originalDrop, retransmitSeen)
-				drop = drop || action.QueueNaturalAck
-				controllerActs = action.Injections
-				queueDisposition = action.QueueDisposition
-				stopIngressDrops = action.StopIngressDrops
+			if controller != nil {
+				action = controller.onPacket(h.role, packet, originalDrop, retransmitSeen)
+				if action.hasWork() {
+					defer controller.completeAction(action)
+				}
+				if action.QueueNaturalAck {
+					// Keep the decision and enqueue together so the final step can drain the queue.
+					if err := h.queueNaturalAckLocked(*a.Payload, packet); err != nil {
+						if h.lastErr == nil {
+							h.lastErr = err
+						}
+						controller.setError(err)
+					} else {
+						controller.recordNaturalAckQueued(packet)
+					}
+				}
 			}
-			if drop {
+			if drop || action.QueueNaturalAck {
 				h.dropCount++
 				h.droppedSeqs = append(h.droppedSeqs, packet.Seq)
 				verdict = nfqueue.NfDrop
 			}
 			h.mu.Unlock()
-
-			if action.QueueNaturalAck {
-				queueNaturalAck = true
-				queuedAckRaw = append([]byte(nil), (*a.Payload)...)
-				queuedAckPacket = packet
-			}
 		}
 	}
 
-	if queueNaturalAck {
-		if err := h.queueNaturalAck(queuedAckRaw, queuedAckPacket); err != nil {
-			h.mu.Lock()
-			if h.lastErr == nil {
-				h.lastErr = err
-			}
-			h.mu.Unlock()
-			if controller != nil {
-				controller.setError(err)
-			}
-		} else if controller != nil {
-			controller.recordNaturalAckQueued(queuedAckPacket)
-		}
-	}
-
-	if stopIngressDrops && controller != nil {
+	if action.StopIngressDrops {
 		controller.stopIngressDrops()
+	}
+	if controller != nil {
+		controller.prepareQueueDisposition(action)
 	}
 
 	var err error
@@ -825,34 +894,22 @@ func (h *NFQueueHelper) handlePacket(a nfqueue.Attribute) int {
 		h.setError(err)
 		return -1
 	}
+	if retransmitSeen && verdict == nfqueue.NfAccept {
+		controller.recordRetransmitAccepted()
+	}
 	if synRewrite {
 		h.mu.Lock()
 		h.synRewriteCount++
 		h.mu.Unlock()
 	}
 
-	for _, action := range controllerActs {
-		if controller != nil {
-			controller.recordSyntheticAckInjected(action)
-		}
-		if err := controller.injectAck(action); err != nil {
-			controller.setError(err)
-			h.mu.Lock()
-			if h.lastErr == nil {
-				h.lastErr = err
-			}
-			h.mu.Unlock()
-		}
+	if len(action.Injections) > 0 {
+		h.setError(controller.injectAckBurst(action))
 	}
 
 	if controller != nil {
-		if err := controller.applyQueueDisposition(queueDisposition); err != nil {
-			controller.setError(err)
-			h.mu.Lock()
-			if h.lastErr == nil {
-				h.lastErr = err
-			}
-			h.mu.Unlock()
+		if err := controller.applyQueueDisposition(action.QueueDisposition); err != nil {
+			h.setError(err)
 		}
 	}
 

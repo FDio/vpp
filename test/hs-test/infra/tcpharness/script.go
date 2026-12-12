@@ -37,6 +37,7 @@ const (
 	NFQueueScriptStageWaitingInitial NFQueueScriptStage = iota
 	NFQueueScriptStageWaitingPartial
 	NFQueueScriptStageDone
+	NFQueueScriptStageCompleting
 )
 
 type nfQueueScriptTrigger uint8
@@ -44,6 +45,7 @@ type nfQueueScriptTrigger uint8
 const (
 	nfQueueScriptTriggerInitialHolesReady nfQueueScriptTrigger = iota
 	nfQueueScriptTriggerRetransmitOfDroppedSeqObserved
+	nfQueueScriptTriggerDiscardAcksOnRetransmit
 )
 
 type nfQueueAckQueueDisposition uint8
@@ -85,6 +87,14 @@ func RetransmitPartialAckStep(injectCount int,
 		injectCount: injectCount,
 	}
 	return applyNFQueueScriptStepOptions(step, opts...)
+}
+
+// DiscardQueuedAcksOnRetransmitStep opens the ACK gate when a dropped segment is retransmitted.
+func DiscardQueuedAcksOnRetransmitStep() NFQueueScriptStep {
+	return NFQueueScriptStep{
+		trigger:             nfQueueScriptTriggerDiscardAcksOnRetransmit,
+		ackQueueDisposition: nfQueueAckQueueDispositionDiscardQueued,
+	}
 }
 
 // WaitForDataSegments delays a script step until at least count data segments
@@ -150,7 +160,7 @@ func (cfg NFQueueScriptConfig) WithDefaults() NFQueueScriptConfig {
 		if cfg.steps[i].holeCount == 0 {
 			cfg.steps[i].holeCount = len(cfg.dropDataPacketIndices)
 		}
-		if cfg.steps[i].injectCount == 0 {
+		if cfg.steps[i].injectCount == 0 && cfg.steps[i].trigger != nfQueueScriptTriggerDiscardAcksOnRetransmit {
 			cfg.steps[i].injectCount = 1
 		}
 	}
@@ -184,6 +194,7 @@ type NFQueueScriptStats struct {
 	Stage                     NFQueueScriptStage
 	OriginalDropCount         uint64
 	RetransmitTriggerCount    uint64
+	AcceptedRetransmitCount   uint64
 	NaturalAckQueuedCount     uint64
 	NaturalAckDroppedCount    uint64
 	SyntheticAckInjectedCount uint64
@@ -213,6 +224,11 @@ type nfQueueScriptAction struct {
 	StopIngressDrops bool
 	QueueDisposition nfQueueAckQueueDisposition
 	Injections       []nfQueueInjection
+}
+
+func (a nfQueueScriptAction) hasWork() bool {
+	return a.QueueNaturalAck || a.StopIngressDrops ||
+		a.QueueDisposition != nfQueueAckQueueDispositionNone || len(a.Injections) > 0
 }
 
 type nfQueueScriptState struct {
@@ -406,7 +422,7 @@ func (s *nfQueueScriptState) shouldGateNaturalAck(event nfQueueScriptEvent) bool
 }
 
 func (s *nfQueueScriptState) applyCurrentStep() nfQueueScriptAction {
-	if s.stage == NFQueueScriptStageDone || s.currentStep >= len(s.steps) {
+	if s.currentStep >= len(s.steps) {
 		return nfQueueScriptAction{}
 	}
 
@@ -422,7 +438,6 @@ func (s *nfQueueScriptState) applyCurrentStep() nfQueueScriptAction {
 		Injections:       injections,
 	}
 
-	s.applyAckQueueDisposition(step.ackQueueDisposition)
 	s.advanceStep(step.advanceToDone)
 
 	return action
@@ -468,6 +483,9 @@ func (s *nfQueueScriptState) stepInjections(step NFQueueScriptStep) ([]nfQueueIn
 			Count:      defaultInjectCount(step.injectCount),
 			SackBlocks: append([]TcpTestEndpointSackBlock(nil), partialSack...),
 		}}, true
+
+	case nfQueueScriptTriggerDiscardAcksOnRetransmit:
+		return nil, s.retransmitLatched
 	}
 
 	s.setLastErrorText(fmt.Sprintf("unknown scripted trigger %d", step.trigger))
@@ -500,28 +518,27 @@ func (s *nfQueueScriptState) releaseGate() {
 }
 
 func (s *nfQueueScriptState) advanceStep(advanceToDone bool) {
-	previous := s.stage
-
 	if advanceToDone || s.currentStep+1 >= len(s.steps) {
 		s.currentStep = len(s.steps)
-		s.stage = NFQueueScriptStageDone
-	} else {
-		s.currentStep++
-		if s.currentStep == 0 {
-			s.stage = NFQueueScriptStageWaitingInitial
-		} else {
-			s.stage = NFQueueScriptStageWaitingPartial
-		}
+		s.setStage(NFQueueScriptStageCompleting)
+		return
 	}
+	s.currentStep++
+	s.setStage(NFQueueScriptStageWaitingPartial)
+}
 
-	s.stats.Stage = s.stage
-	if s.stage != previous {
-		s.appendTrace(NFQueueScriptTraceEntry{
-			Kind:   NFQueueScriptTraceStageAdvanced,
-			Stage:  s.stage,
-			Detail: fmt.Sprintf("from=%d to=%d", previous, s.stage),
-		})
+func (s *nfQueueScriptState) setStage(stage NFQueueScriptStage) {
+	if stage == s.stage {
+		return
 	}
+	previous := s.stage
+	s.stage = stage
+	s.stats.Stage = stage
+	s.appendTrace(NFQueueScriptTraceEntry{
+		Kind:   NFQueueScriptTraceStageAdvanced,
+		Stage:  stage,
+		Detail: fmt.Sprintf("from=%d to=%d", previous, stage),
+	})
 }
 
 func (s *nfQueueScriptState) resolveInitialObservedHoles(holeCount int) (uint32, []TcpTestEndpointSackBlock, []uint32, []DataSegment, bool) {
