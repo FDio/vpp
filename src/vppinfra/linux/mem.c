@@ -390,6 +390,11 @@ clib_mem_vm_map_internal (void *base, clib_mem_page_sz_t log2_page_sz,
   if (base == MAP_FAILED)
     return CLIB_MEM_VM_MAP_FAILED;
 
+  /* the reservation is rounded up to the alignment, what is left of it
+   * would stay behind when the mapping is unmapped */
+  if (log2_align > log2_page_sz && (size & pow2_mask (log2_align)))
+    munmap (base + size, round_pow2 (size, 1ULL << log2_align) - size);
+
   if (is_huge && (mlock (base, size) != 0))
     {
       munmap (base, size);
