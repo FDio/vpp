@@ -14,7 +14,7 @@
 #endif
 
 __clib_export clib_mem_main_t clib_mem_main;
-__clib_export __thread clib_mem_thread_main_t clib_mem_thread_main;
+__clib_export __thread clib_mem_thread_main_t clib_mem_thread_main __clib_tls_initial_exec;
 
 __clib_export void
 clib_mem_thread_init ()

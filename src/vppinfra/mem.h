@@ -119,7 +119,7 @@ typedef struct
 } clib_mem_main_t;
 
 extern clib_mem_main_t clib_mem_main;
-extern __thread clib_mem_thread_main_t clib_mem_thread_main;
+extern __thread clib_mem_thread_main_t clib_mem_thread_main __clib_tls_initial_exec;
 
 /* Unspecified NUMA socket */
 #define VEC_NUMA_UNSPECIFIED (0xFF)

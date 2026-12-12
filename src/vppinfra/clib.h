@@ -186,6 +186,7 @@
 #endif
 #define __clib_aligned(x) __attribute__ ((aligned(x)))
 #define __clib_section(s) __attribute__ ((section(s)))
+#define __clib_tls_initial_exec	  __attribute__ ((tls_model ("initial-exec")))
 #define __clib_warn_unused_result __attribute__ ((warn_unused_result))
 #define __clib_export __attribute__ ((visibility("default")))
 #ifdef __clang__
