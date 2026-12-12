@@ -163,6 +163,12 @@ as a service manager wants it, and *daemon* runs VPP in the background.
 Sizes are written with a unit, e.g. *size: 2G* of *main-heap* or *size: 64M* of *statistics*.
 Page sizes are *4K*, *2M*, *1G*, *default* or *default-hugepage*.
 
+*threads.main.cpu* also decides if the threads are pinned. With it, the main thread runs on
+that CPU and the workers on the CPUs of *workers.cpus*, or on the first free CPUs for
+*workers.count*. Without it, no thread is pinned and all run on the CPUs VPP was started with.
+*workers.cpus*, *workers.skip-cpus* and *relative* need *main.cpu*. The legacy *cpu* section
+pins the main thread to the CPU it starts on when *main-core* is not given.
+
 The memory and the main core are read before the main heap is created.
 An error in them stops VPP with a message.
 

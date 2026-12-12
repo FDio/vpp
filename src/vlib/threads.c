@@ -259,8 +259,9 @@ vlib_thread_init (vlib_main_t * vm)
       avail_cpu = clib_bitmap_set (avail_cpu, c, 0);
     }
 
-  /* if main thread affinity is unspecified, set to current running cpu */
-  if (tm->main_lcore == ~0)
+  /* if main thread affinity is unspecified, set to current running cpu,
+     the threads of a YAML config without a cpu of the main thread are not pinned */
+  if (tm->main_lcore == ~0 && !vlib_get_global_main ()->startup_config_is_yaml)
     tm->main_lcore = sched_getcpu ();
 
   /* grab cpu for main thread */
@@ -317,7 +318,10 @@ vlib_thread_init (vlib_main_t * vm)
   w->thread_id = pthread_self ();
   tm->n_vlib_mains = 1;
 
-  vlib_get_thread_core_numa (w, w->cpu_id);
+  if (tm->main_lcore == ~0)
+    w->core_id = w->numa_id = -1;
+  else
+    vlib_get_thread_core_numa (w, w->cpu_id);
 
   if (tm->sched_policy != ~0)
     {
@@ -350,7 +354,7 @@ vlib_thread_init (vlib_main_t * vm)
       n_vlib_mains += (tr->no_data_structure_clone == 0) ? tr->count : 0;
 
       /* construct coremask */
-      if (tr->use_pthreads || !tr->count)
+      if (tr->use_pthreads || !tr->count || tm->main_lcore == ~0)
 	continue;
 
       if (tr->coremask)
@@ -555,11 +559,19 @@ vlib_launch_thread_int (void *fp, vlib_worker_thread_t * w, unsigned cpu_id)
   cpu_set_t cpuset;
   void *(*fp_arg) (void *) = fp;
 
-  w->cpu_id = cpu_id;
-  vlib_get_thread_core_numa (w, cpu_id);
+  CPU_ZERO (&cpuset);
 
-      CPU_ZERO (&cpuset);
+  if (cpu_id == ~0)
+    {
+      /* not pinned, the threads of an unpinned main thread keep its cpus */
+      w->cpu_id = w->core_id = w->numa_id = -1;
+    }
+  else
+    {
+      w->cpu_id = cpu_id;
+      vlib_get_thread_core_numa (w, cpu_id);
       CPU_SET (cpu_id, &cpuset);
+    }
 
       if (pthread_attr_init (&attr))
 	return clib_error_return_unix (0, "pthread_attr_init");
@@ -571,7 +583,7 @@ vlib_launch_thread_int (void *fp, vlib_worker_thread_t * w, unsigned cpu_id)
       if (pthread_create (&worker, &attr, fp_arg, (void *) w))
 	return clib_error_return_unix (0, "pthread_create");
 
-      if (pthread_setaffinity_np (worker, sizeof (cpu_set_t), &cpuset))
+      if (CPU_COUNT (&cpuset) && pthread_setaffinity_np (worker, sizeof (cpu_set_t), &cpuset))
 	return clib_error_return_unix (0, "pthread_setaffinity_np");
 
       if (pthread_attr_destroy (&attr))
@@ -909,8 +921,8 @@ start_workers (vlib_main_t * vm)
 	    {
 
 	      w = vlib_worker_threads + worker_thread_index++;
-	      err = vlib_launch_thread_int (vlib_worker_thread_bootstrap_fn,
-					    w, 0);
+	      err = vlib_launch_thread_int (vlib_worker_thread_bootstrap_fn, w,
+					    tm->main_lcore == ~0 ? ~0 : 0);
 	      if (err)
 		clib_unix_error ("%U, thread %s init on cpu %d failed",
 				 format_clib_error, err, tr->name, 0);
@@ -1185,7 +1197,7 @@ typedef struct
 
 typedef struct
 {
-  u8 pin, relative;
+  u8 relative;
   f64 barrier_timeout;
   threads_main_config_t main;
   threads_workers_config_t workers;
@@ -1201,7 +1213,7 @@ static const clib_config_choice_t sched_policy_config_choices[] = {
 
 static clib_config_field_t threads_main_config_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("cpu", threads_main_config_t, cpu, clib_config_type_uint, .absent_is_ones = 1,
-		     .help = "cpu of the main thread"),
+		     .help = "cpu of the main thread, without it no thread is pinned"),
   CLIB_CONFIG_VALUE ("name", threads_main_config_t, name, clib_config_type_string,
 		     .def = "vpp_main", .help = "name of the main thread, 15 characters at most"));
 
@@ -1229,8 +1241,6 @@ static clib_config_field_t threads_config_fields[] = CLIB_CONFIG_FIELDS (
 		       .help = "the main thread"),
   CLIB_CONFIG_SECTION ("workers", threads_config_t, workers, threads_workers_config_fields,
 		       .help = "the worker threads"),
-  CLIB_CONFIG_VALUE ("pin", threads_config_t, pin, clib_config_type_bool, .def = "true",
-		     .help = "pin the threads to cpus, false lets the OS place them"),
   CLIB_CONFIG_VALUE ("relative", threads_config_t, relative, clib_config_type_bool,
 		     .help = "cpu numbers count within the cpus the process may use"),
   CLIB_CONFIG_SECTION ("scheduler", threads_config_t, scheduler, threads_scheduler_config_fields,
@@ -1250,7 +1260,8 @@ threads_yaml_config_apply (vlib_main_t *vm, void *data)
   tm->thread_registrations_by_name = hash_create_string (0, sizeof (uword));
 
   tm->n_thread_stacks = 1; /* account for main thread */
-  tm->use_pthreads = !c->pin;
+  /* the threads are pinned only with a cpu of the main thread */
+  tm->use_pthreads = c->main.cpu == ~0;
   tm->cpu_translate = c->relative;
   tm->main_lcore = c->main.cpu;
   tm->skip_cores = c->workers.skip_cpus;
@@ -1818,7 +1829,9 @@ threads_init (vlib_main_t * vm)
 {
   const vlib_thread_main_t *tm = vlib_get_thread_main ();
 
-  if (tm->main_lcore == ~0 && tm->n_vlib_mains > 1)
+  /* the threads of a YAML config without a cpu of the main thread are not pinned */
+  if (tm->main_lcore == ~0 && tm->n_vlib_mains > 1 &&
+      !vlib_get_global_main ()->startup_config_is_yaml)
     return clib_error_return (0, "Configuration error, a main core must "
 				 "be specified when using worker threads");
 
