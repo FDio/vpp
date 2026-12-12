@@ -5,6 +5,7 @@
 
 #include <vnet/session/transport.h>
 #include <vnet/session/session.h>
+#include <vnet/session/application_crypto.h>
 #include <vnet/ip/icmp4.h>
 #include <vnet/fib/fib.h>
 #include <vnet/udp/udp.h>
@@ -485,6 +486,12 @@ transport_cleanup_half_open (transport_proto_t tp, u32 conn_index)
 {
   if (tp_vfts[tp].cleanup_ho)
     tp_vfts[tp].cleanup_ho (conn_index);
+}
+
+transport_ao_key_t *
+transport_endpoint_get_tcp_ao_key (transport_endpoint_cfg_t *tep, u32 key_index)
+{
+  return app_crypto_get_tcp_ao_key (((session_endpoint_cfg_t *) tep)->app_wrk_index, key_index);
 }
 
 int

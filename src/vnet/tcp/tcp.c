@@ -1110,10 +1110,10 @@ tcp_set_attribute (tcp_connection_t *tc, transport_endpt_attr_t *attr)
       tcp_connection_tx_pacer_update (tc);
       break;
     case TRANSPORT_ENDPT_ATTR_AO_KEY_ADD:
-      rv = tcp_ao_key_add (tc, attr->ao_key_add);
+      rv = tcp_ao_key_add (tc, attr->ao_key_add.key);
       break;
     case TRANSPORT_ENDPT_ATTR_AO_KEY_DEL:
-      rv = tcp_ao_key_del (tc, attr->ao_key_del);
+      rv = tcp_ao_key_del (tc, &attr->ao_key_del);
       break;
     case TRANSPORT_ENDPT_ATTR_MIN_TTL:
       tcp_protect_set_min_ttl (tc, attr->min_ttl);
