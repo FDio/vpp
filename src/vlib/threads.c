@@ -610,7 +610,6 @@ worker_main_clone (vlib_main_t *vm, clib_thread_index_t thread_index)
   /* everything per thread in the node main is built by worker_node_main_update */
   wnm->nodes = 0;
   wnm->node_thread_data = 0;
-  wnm->next_frames = 0;
   wnm->processes = 0;
   wnm->frame_sizes = 0;
   clib_memset (wnm->nodes_by_type, 0, sizeof (wnm->nodes_by_type));

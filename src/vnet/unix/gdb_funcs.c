@@ -110,29 +110,22 @@ vlib_dump_frame_ownership (void)
   vlib_node_main_t *nm = &vm->node_main;
   vlib_node_runtime_t *this_node_runtime;
   vlib_next_frame_t *nf;
-  u32 first_nf_index;
   u32 index;
 
   vec_foreach (this_node_runtime, nm->nodes_by_type[VLIB_NODE_TYPE_INTERNAL])
   {
-    first_nf_index = this_node_runtime->next_frame_index;
-
-    for (index = first_nf_index; index < first_nf_index +
-	 this_node_runtime->n_next_nodes; index++)
+    for (index = 0; index < this_node_runtime->n_next_nodes; index++)
       {
 	vlib_node_runtime_t *owned_runtime;
-	nf = vec_elt_at_index (vm->node_main.next_frames, index);
+	nf = vec_elt_at_index (this_node_runtime->next_frames, index);
 	if (nf->flags & VLIB_FRAME_OWNER)
 	  {
 	    owned_runtime = vec_elt_at_index (nm->nodes_by_type[0],
 					      nf->node_runtime_index);
-	    fformat (stderr,
-		     "%s next index %d owns enqueue rights to %s\n",
-		     nm->nodes[this_node_runtime->node_index]->name,
-		     index - first_nf_index,
+	    fformat (stderr, "%s next index %d owns enqueue rights to %s\n",
+		     nm->nodes[this_node_runtime->node_index]->name, index,
 		     nm->nodes[owned_runtime->node_index]->name);
-	    fformat (stderr, "  nf index %ld nf->frame %p\n", nf - vm->node_main.next_frames,
-		     nf->frame);
+	    fformat (stderr, "  nf->frame %p\n", nf->frame);
 	  }
       }
   }

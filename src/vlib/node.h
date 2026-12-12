@@ -481,10 +481,12 @@ typedef struct
   /* Node and runtime for this frame. */
   u32 node_runtime_index;
 
-  /* Start of next frames for this node. */
-  u32 next_frame_index;
+  /* Node and next index of the next frame of this frame, the next frame
+     is found again as next nodes added to the node may move it. */
+  u32 next_frame_node_index;
+  u32 next_frame_next_index;
 
-  /* Special value for next_frame_index when there is no next frame. */
+  /* Special value for next_frame_node_index when there is no next frame. */
 #define VLIB_PENDING_FRAME_NO_NEXT_FRAME ((u32) ~0)
 } vlib_pending_frame_t;
 
@@ -495,6 +497,9 @@ typedef struct vlib_node_runtime_t
   vlib_node_function_t *function;	/**< Node function to call. */
 
   vlib_error_t *errors;			/**< Vector of errors for this node. */
+
+  vlib_next_frame_t *next_frames; /**< Vector of next frames, one for each
+				     next node. */
 
   u32 clocks_since_last_overflow;	/**< Number of clock cycles. */
 
@@ -508,9 +513,6 @@ typedef struct vlib_node_runtime_t
 
   u32 vectors_since_last_overflow;	/**< Number of vector elements
 					  processed by this node. */
-
-  u32 next_frame_index;			/**< Start of next frames for this
-					  node. */
 
   u32 node_index;			/**< Node index. */
 
@@ -748,9 +750,6 @@ typedef struct
      thresholds. */
   u32 polling_threshold_vector_length;
   u32 interrupt_threshold_vector_length;
-
-  /* Vector of next frames. */
-  vlib_next_frame_t *next_frames;
 
   /* Vector of internal node's frames waiting to be called. */
   vlib_pending_frame_t *pending_frames;
