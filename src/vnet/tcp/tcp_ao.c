@@ -326,52 +326,42 @@ tcp_ao_conn_select_keys (tcp_protect_t *ao)
 }
 
 int
-tcp_protect_init (tcp_protect_t *p, transport_endpoint_cfg_t *tep, u8 is_listen)
+tcp_protect_init_keys (tcp_protect_t *p, transport_ao_key_t *keys, u32 n_keys, ip46_address_t *peer,
+		       u8 is_ip4, u8 is_listen)
 {
-  transport_endpt_ext_cfg_t *ext_cfg;
-  transport_ao_key_t cfg, md5 = {};
+  transport_ao_key_t *cfg, *md5 = 0;
   tcp_ao_key_t k;
-  u8 has_md5 = 0;
 
-  *p = (tcp_protect_t) { .min_ttl = tep->min_ttl };
-  ext_cfg = transport_endpoint_get_ext_cfg (tep, TRANSPORT_ENDPT_EXT_CFG_TCP_AO);
-  if (ext_cfg == 0)
-    return 0;
-
-  for (u32 i = 0; i < ext_cfg->len / sizeof (cfg); i++)
+  for (u32 i = 0; i < n_keys; i++)
     {
-      /* the configs of the chunk are not aligned */
-      clib_memcpy (&cfg, ext_cfg->data + i * sizeof (cfg), sizeof (cfg));
+      cfg = keys + i;
 
       /* a listener keeps the keys of all its peers */
-      if (!is_listen && !tcp_ao_key_matches (&cfg, &tep->ip, tep->is_ip4))
+      if (!is_listen && !tcp_ao_key_matches (cfg, peer, is_ip4))
 	continue;
 
-      if (!is_listen && cfg.alg == TRANSPORT_AO_ALG_TCP_MD5)
+      if (!is_listen && cfg->alg == TRANSPORT_AO_ALG_TCP_MD5)
 	{
-	  if (!has_md5 || cfg.peer_len > md5.peer_len)
+	  if (!md5 || cfg->peer_len > md5->peer_len)
 	    md5 = cfg;
-	  has_md5 = 1;
 	  continue;
 	}
 
       /* the KeyIDs tell the keys of a connection apart */
-      if (!is_listen &&
-	  (tcp_ao_key_find (p, 1, cfg.send_id) != ~0 || tcp_ao_key_find (p, 0, cfg.recv_id) != ~0))
+      if (!is_listen && (tcp_ao_key_find (p, 1, cfg->send_id) != ~0 ||
+			 tcp_ao_key_find (p, 0, cfg->recv_id) != ~0))
 	goto error;
-      if (tcp_ao_key_init (&k, &cfg))
+      if (tcp_ao_key_init (&k, cfg))
 	goto error;
       vec_add1 (p->keys, k);
     }
-  clib_memset (&cfg, 0, sizeof (cfg));
 
   /* a connection uses TCP-AO or MD5, not both, RFC 5925 section 1 */
-  if (has_md5)
+  if (md5)
     {
-      if (vec_len (p->keys) || tcp_ao_key_init (&k, &md5))
+      if (vec_len (p->keys) || tcp_ao_key_init (&k, md5))
 	goto error;
       vec_add1 (p->keys, k);
-      clib_memset (&md5, 0, sizeof (md5));
     }
 
   /* a connection which is configured with TCP-AO does not go without it */
@@ -382,10 +372,48 @@ tcp_protect_init (tcp_protect_t *p, transport_endpoint_cfg_t *tep, u8 is_listen)
   return 0;
 
 error:
-  clib_memset (&cfg, 0, sizeof (cfg));
-  clib_memset (&md5, 0, sizeof (md5));
   tcp_protect_free_keys (p);
   return SESSION_E_INVALID;
+}
+
+int
+tcp_protect_init (tcp_protect_t *p, transport_endpoint_cfg_t *tep, u8 is_listen)
+{
+  transport_endpt_ext_cfg_t *ext_cfg;
+  transport_ao_key_t *keys = 0, *key;
+  u32 n_keys, key_index;
+  int rv = 0;
+
+  clib_memset (p, 0, sizeof (*p));
+  p->min_ttl = tep->min_ttl;
+  ext_cfg = transport_endpoint_get_ext_cfg (tep, TRANSPORT_ENDPT_EXT_CFG_TCP_AO);
+  if (ext_cfg == 0)
+    return 0;
+
+  n_keys = ext_cfg->len / sizeof (u32);
+  if (n_keys == 0)
+    return SESSION_E_INVALID;
+
+  /* the keys of the app crypto of the app, by their indices */
+  vec_validate (keys, n_keys - 1);
+  for (u32 i = 0; i < n_keys; i++)
+    {
+      clib_memcpy (&key_index, ext_cfg->data + i * sizeof (u32), sizeof (u32));
+      key = transport_endpoint_get_tcp_ao_key (tep, key_index);
+      if (!key)
+	{
+	  rv = SESSION_E_INVALID;
+	  goto done;
+	}
+      keys[i] = *key;
+    }
+
+  rv = tcp_protect_init_keys (p, keys, n_keys, &tep->ip, tep->is_ip4, is_listen);
+
+done:
+  clib_memset (keys, 0, vec_len (keys) * sizeof (keys[0]));
+  vec_free (keys);
+  return rv;
 }
 
 /* The keys of p get KDFs of their own, in place of those of the listener */
@@ -851,7 +879,7 @@ flags:
 }
 
 int
-tcp_ao_key_del (tcp_connection_t *tc, transport_ao_key_t *cfg)
+tcp_ao_key_del (tcp_connection_t *tc, transport_ao_key_id_t *id)
 {
   tcp_protect_t *ao = tcp_ao_get (tc);
   u32 i;
@@ -860,8 +888,8 @@ tcp_ao_key_del (tcp_connection_t *tc, transport_ao_key_t *cfg)
     return -1;
 
   /* the keys in use stay */
-  i = tcp_ao_key_find (ao, 1, cfg->send_id);
-  if (i == ~0 || ao->keys[i].cfg.recv_id != cfg->recv_id || i == ao->cur || i == ao->rnext)
+  i = tcp_ao_key_find (ao, 1, id->send_id);
+  if (i == ~0 || ao->keys[i].cfg.recv_id != id->recv_id || i == ao->cur || i == ao->rnext)
     return -1;
 
   tcp_ao_key_free (vlib_get_main (), ao->keys + i);

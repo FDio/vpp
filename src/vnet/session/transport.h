@@ -210,6 +210,11 @@ transport_endpoint_get_ext_cfg (transport_endpoint_cfg_t *tep, transport_endpt_e
   return transport_endpt_ext_cfgs_get (&((session_endpoint_cfg_t *) tep)->ext_cfgs, type);
 }
 
+/* The TCP-AO key with the index in the app crypto of the app of a connect or a listen endpoint, 0
+ * if there is none */
+__clib_export transport_ao_key_t *transport_endpoint_get_tcp_ao_key (transport_endpoint_cfg_t *tep,
+								     u32 key_index);
+
 __clib_export void transport_connection_reschedule (transport_connection_t *tc);
 __clib_export void transport_fifos_init_ooo (transport_connection_t *tc);
 

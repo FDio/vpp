@@ -61,10 +61,13 @@ typedef struct
 
 extern tcp_ao_main_t tcp_ao_main;
 
-/* The minimum TTL and the keys of the TCP-AO config of the endpoint, if
-   it has one. A connection takes the keys for its peer, the endpoint, it
-   is an error if there are none. A listener keeps them all. */
+/* The minimum TTL of the endpoint and the keys of the TCP-AO config of the endpoint, if it has one,
+   the keys of the app crypto of its app with the indices of the config. A connection takes the
+   keys for its peer, the endpoint, it is an error if there are none. A listener keeps them all. */
 __clib_export int tcp_protect_init (tcp_protect_t *p, transport_endpoint_cfg_t *tep, u8 is_listen);
+/* Adds the keys to p, which has the minimum TTL, as tcp_protect_init does for the peer */
+__clib_export int tcp_protect_init_keys (tcp_protect_t *p, transport_ao_key_t *keys, u32 n_keys,
+					 ip46_address_t *peer, u8 is_ip4, u8 is_listen);
 /* Frees the keys of p, which is not in a pool */
 void tcp_protect_free_keys (tcp_protect_t *p);
 /* The connection gets p, if p has a minimum TTL or keys */
@@ -81,7 +84,7 @@ __clib_export void tcp_protect_free (tcp_connection_t *tc);
 void tcp_protect_set_min_ttl (tcp_connection_t *tc, u8 min_ttl);
 
 int tcp_ao_key_add (tcp_connection_t *tc, transport_ao_key_t *key);
-int tcp_ao_key_del (tcp_connection_t *tc, transport_ao_key_t *key);
+int tcp_ao_key_del (tcp_connection_t *tc, transport_ao_key_id_t *id);
 void tcp_ao_info (tcp_connection_t *tc, transport_ao_info_t *info);
 u8 *format_tcp_ao_conn (u8 *s, va_list *args);
 

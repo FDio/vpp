@@ -293,7 +293,8 @@ typedef enum transport_endpt_ext_cfg_type_
   TRANSPORT_ENDPT_EXT_CFG_CRYPTO,
   TRANSPORT_ENDPT_EXT_CFG_HTTP,
   TRANSPORT_ENDPT_EXT_CFG_QUIC,
-  /* transport_ao_key_t of TCP-AO, as many as fit in the length */
+  /* u32 indices of TCP-AO keys in the app crypto of the app, as many as fit in the length, see
+     app_crypto_add_tcp_ao_key */
   TRANSPORT_ENDPT_EXT_CFG_TCP_AO,
 } transport_endpt_ext_cfg_type_t;
 
@@ -332,6 +333,20 @@ typedef struct transport_ao_key_
   u8 key_len;
   u8 key[TRANSPORT_AO_MAX_KEY_LEN];
 } transport_ao_key_t;
+
+/* A TCP-AO key of the app crypto of the app, for a connection */
+typedef struct transport_ao_key_ref_
+{
+  u32 index;		   /**< in the app crypto of the app */
+  transport_ao_key_t *key; /**< set by the session layer from the index, never by the app */
+} transport_ao_key_ref_t;
+
+/* The KeyIDs of a TCP-AO key of a connection */
+typedef struct transport_ao_key_id_
+{
+  u8 send_id;
+  u8 recv_id;
+} transport_ao_key_id_t;
 
 /* TCP-AO of a connection */
 typedef struct transport_ao_info_
@@ -535,8 +550,8 @@ transport_endpt_ext_cfgs_get (transport_endpt_ext_cfgs_t *ext_cfgs,
   _ (u64, app_proto_err_code, APP_PROTO_ERR_CODE)                                                  \
   _ (u8 *, tls_server_name, TLS_SERVER_NAME)                                                       \
   _ (u64, app_proto_err_code_rx, APP_PROTO_ERR_CODE_RX)                                            \
-  _ (transport_ao_key_t *, ao_key_add, AO_KEY_ADD)                                                 \
-  _ (transport_ao_key_t *, ao_key_del, AO_KEY_DEL)                                                 \
+  _ (transport_ao_key_ref_t, ao_key_add, AO_KEY_ADD)                                               \
+  _ (transport_ao_key_id_t, ao_key_del, AO_KEY_DEL)                                                \
   _ (transport_ao_info_t, ao_info, AO_INFO)                                                        \
   _ (u8, min_ttl, MIN_TTL)
 
