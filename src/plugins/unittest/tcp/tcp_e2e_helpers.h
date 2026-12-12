@@ -37,6 +37,11 @@ typedef struct
   transport_endpt_ext_cfgs_t server_ext_cfgs; /**< of the listen, owned by the caller */
   u8 client_min_ttl;			      /**< of the connect, 0 for any */
   u8 server_min_ttl;			      /**< of the listen, 0 for any */
+  /** TCP-AO keys of the connect and the listen, added to the app crypto of the apps */
+  transport_ao_key_t *client_ao_keys;
+  transport_ao_key_t *server_ao_keys;
+  u32 n_client_ao_keys;
+  u32 n_server_ao_keys;
 } tcp_e2e_params_t;
 
 typedef struct
@@ -329,6 +334,26 @@ tcp_e2e_teardown_timeouts (void)
 /* Returns non-zero after both session cleanup and graph draining complete. */
 static inline int tcp_e2e_teardown (vlib_main_t *vm, tcp_e2e_ctx_t *ctx);
 
+/* Adds the TCP-AO keys to the app crypto of the app, and their indices to the ext configs of sep,
+ * which has none of the caller */
+static inline int
+tcp_e2e_add_ao_keys (u32 app_index, transport_ao_key_t *keys, u32 n_keys,
+		     session_endpoint_cfg_t *sep)
+{
+  transport_endpt_ext_cfg_t *ext_cfg;
+  u32 key_index;
+
+  ext_cfg =
+    session_endpoint_add_ext_cfg (sep, TRANSPORT_ENDPT_EXT_CFG_TCP_AO, n_keys * sizeof (u32));
+  for (u32 i = 0; i < n_keys; i++)
+    {
+      if (app_crypto_add_tcp_ao_key (app_index, keys + i, &key_index))
+	return -1;
+      clib_memcpy (ext_cfg->data + i * sizeof (u32), &key_index, sizeof (u32));
+    }
+  return 0;
+}
+
 /* Bring up client+server apps over loopbacks and connect them. Fills ctx
  * incrementally so a failure can be unwound by tcp_e2e_teardown. Returns 0 on
  * success; on failure logs the failing step and returns non-zero (the caller
@@ -430,11 +455,21 @@ tcp_e2e_setup (vlib_main_t *vm, tcp_e2e_ctx_t *ctx, tcp_e2e_params_t *p)
   server_sep.port = p->server_port;
   server_sep.ext_cfgs = p->server_ext_cfgs;
   server_sep.min_ttl = p->server_min_ttl;
+  ASSERT (!p->n_server_ao_keys || !p->server_ext_cfgs.len);
+  if (p->n_server_ao_keys &&
+      tcp_e2e_add_ao_keys (ctx->server_index, p->server_ao_keys, p->n_server_ao_keys, &server_sep))
+    {
+      session_endpoint_free_ext_cfgs (&server_sep);
+      return -1;
+    }
   vnet_listen_args_t bind_args = {
     .sep_ext = server_sep,
     .app_index = ctx->server_index,
   };
   error = vnet_listen (&bind_args);
+  /* the transport has copies of the keys */
+  if (p->n_server_ao_keys)
+    session_endpoint_free_ext_cfgs (&server_sep);
   if (error)
     {
       clib_warning ("server bind failed: %d", error);
@@ -452,12 +487,22 @@ tcp_e2e_setup (vlib_main_t *vm, tcp_e2e_ctx_t *ctx, tcp_e2e_params_t *p)
   client_sep.transport_proto = TRANSPORT_PROTO_TCP;
   client_sep.ext_cfgs = p->client_ext_cfgs;
   client_sep.min_ttl = p->client_min_ttl;
+  ASSERT (!p->n_client_ao_keys || !p->client_ext_cfgs.len);
+  if (p->n_client_ao_keys &&
+      tcp_e2e_add_ao_keys (ctx->client_index, p->client_ao_keys, p->n_client_ao_keys, &client_sep))
+    {
+      session_endpoint_free_ext_cfgs (&client_sep);
+      return -1;
+    }
 
   vnet_connect_args_t connect_args = {
     .sep_ext = client_sep,
     .app_index = ctx->client_index,
   };
   error = tcp_e2e_connect (vm, &connect_args);
+  /* the connect ran, the transport has copies of the keys */
+  if (p->n_client_ao_keys)
+    session_endpoint_free_ext_cfgs (&client_sep);
   if (error)
     {
       clib_warning ("connect failed: %d", error);

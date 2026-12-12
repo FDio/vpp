@@ -176,21 +176,6 @@ tcp_ao_test_key_for (transport_ao_key_t key, u32 addr, u8 len)
   return key;
 }
 
-static transport_endpt_ext_cfgs_t
-tcp_ao_test_cfgs (transport_ao_key_t *keys, u32 n_keys)
-{
-  session_endpoint_cfg_t sep = SESSION_ENDPOINT_CFG_NULL;
-  transport_endpt_ext_cfg_t *ext_cfg;
-
-  if (n_keys == 0)
-    return sep.ext_cfgs;
-
-  ext_cfg =
-    session_endpoint_add_ext_cfg (&sep, TRANSPORT_ENDPT_EXT_CFG_TCP_AO, n_keys * sizeof (keys[0]));
-  clib_memcpy (ext_cfg->data, keys, n_keys * sizeof (keys[0]));
-  return sep.ext_cfgs;
-}
-
 /* The connection of a side of a segment of RFC 9235, the receiver or the
    sender, without keys */
 static tcp_connection_t *
@@ -230,9 +215,8 @@ tcp_ao_test_vector_conn (u8 *pkt, u32 section, u32 n, int is_sender)
 {
   tcp_connection_t *tc = tcp_ao_test_vector_tc (pkt, section, n, is_sender);
   u8 from_client = n != 1, is_client = from_client == is_sender;
-  session_endpoint_cfg_t sep = SESSION_ENDPOINT_CFG_NULL;
   u8 is_sha1 = section / 2 == 0 || section / 2 == 2;
-  tcp_protect_t protect;
+  tcp_protect_t protect = {};
   transport_ao_key_t key;
 
   key = tcp_ao_test_key (TCP_AO_TEST_CLIENT_SEND_ID, TCP_AO_TEST_CLIENT_RECV_ID,
@@ -243,10 +227,9 @@ tcp_ao_test_vector_conn (u8 *pkt, u32 section, u32 n, int is_sender)
       key.send_id = TCP_AO_TEST_CLIENT_RECV_ID;
       key.recv_id = TCP_AO_TEST_CLIENT_SEND_ID;
     }
-  sep.ext_cfgs = tcp_ao_test_cfgs (&key, 1);
-  if (tcp_protect_init (&protect, (transport_endpoint_cfg_t *) &sep, 0 /* is_listen */) == 0)
+  if (tcp_protect_init_keys (&protect, &key, 1, &tc->c_rmt_ip, tc->c_is_ip4, 0 /* is_listen */) ==
+      0)
     tcp_protect_attach (tc, &protect);
-  session_endpoint_free_ext_cfgs (&sep);
   return tc;
 }
 
@@ -510,8 +493,25 @@ tcp_ao_test_key_attr (vlib_main_t *vm, session_handle_t sh, transport_endpt_attr
 		      transport_ao_key_t *key)
 {
   tcp_ao_test_attr_args_t a = { .sh = sh, .attr.type = type };
+  session_t *s = session_get_from_handle_if_valid (sh);
 
-  a.attr.ao_key_add = key;
+  if (!s)
+    return -1;
+
+  /* a key is added to the app crypto of the app, then to the connection by its index, and
+     deleted from the connection by its KeyIDs */
+  if (type == TRANSPORT_ENDPT_ATTR_AO_KEY_ADD)
+    {
+      if (app_crypto_add_tcp_ao_key (app_worker_get (s->app_wrk_index)->app_index, key,
+				     &a.attr.ao_key_add.index))
+	return -1;
+    }
+  else
+    {
+      a.attr.ao_key_del.send_id = key->send_id;
+      a.attr.ao_key_del.recv_id = key->recv_id;
+    }
+
   return tcp_e2e_call_on_thread (vm, session_thread_from_handle (sh), tcp_ao_test_attr, &a);
 }
 
@@ -596,8 +596,10 @@ tcp_ao_test_e2e_one (vlib_main_t *vm, tcp_ao_test_e2e_t *t, u16 port)
     .server_vrf = 2,
     .server_port = port,
     .secret = 2310,
-    .client_ext_cfgs = tcp_ao_test_cfgs (t->client_keys, t->n_client_keys),
-    .server_ext_cfgs = tcp_ao_test_cfgs (t->server_keys, t->n_server_keys),
+    .client_ao_keys = t->client_keys,
+    .server_ao_keys = t->server_keys,
+    .n_client_ao_keys = t->n_client_keys,
+    .n_server_ao_keys = t->n_server_keys,
     .no_wait = t->expect == TCP_AO_TEST_E2E_DROP,
   };
   u64 n_errors =
@@ -684,10 +686,6 @@ tcp_ao_test_e2e_one (vlib_main_t *vm, tcp_ao_test_e2e_t *t, u16 port)
 done:
   if (!tcp_e2e_teardown (vm, ctx))
     rv = 1;
-  if (params.client_ext_cfgs.len)
-    clib_mem_free (params.client_ext_cfgs.data);
-  if (params.server_ext_cfgs.len)
-    clib_mem_free (params.server_ext_cfgs.data);
   return rv;
 }
 

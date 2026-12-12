@@ -8,6 +8,7 @@
 #include <vppinfra/types.h>
 #include <vppinfra/format.h>
 #include <vnet/tls/tls_test.h>
+#include <vnet/session/transport_types.h>
 
 struct app_certkey_int_;
 
@@ -200,6 +201,8 @@ typedef struct app_crypto_ctx_
   app_crypto_wrk_t *wrk;
   app_crypto_ca_trust_t *ca_trust_stores;
   app_tls_profile_t *tls_profiles;
+  /** TCP-AO keys, which connects and listens of the app use by index */
+  transport_ao_key_t *tcp_ao_keys;
   /** Preferred tls engine */
   u8 tls_engine;
   /** quic cid encryptor key */
@@ -230,6 +233,18 @@ app_crypto_get_int_ca_trust (app_crypto_ca_trust_t *ct, clib_thread_index_t thre
 
 __clib_export int vnet_app_add_cert_key_pair (vnet_app_add_cert_key_pair_args_t *a);
 __clib_export int vnet_app_del_cert_key_pair (u32 index);
+
+/*
+ * TCP-AO key management
+ */
+
+/* Adds a TCP-AO or MD5 key the app can then use for its connects and listens, by the index */
+__clib_export int app_crypto_add_tcp_ao_key (u32 app_index, transport_ao_key_t *key,
+					     u32 *key_index);
+/* The connections which use the key keep using it */
+__clib_export int app_crypto_del_tcp_ao_key (u32 app_index, u32 key_index);
+/* The key of the app of the worker with the index, 0 if there is none */
+__clib_export transport_ao_key_t *app_crypto_get_tcp_ao_key (u32 app_wrk_index, u32 key_index);
 
 /*
  * TLS profile management
