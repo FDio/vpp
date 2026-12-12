@@ -5,6 +5,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -638,16 +639,20 @@ func TcpFastRecoveryTwoHolesPartialAckTest(s *TcpHarnessSuite) {
 	/* Six segments with drops 2 and 4 leave three segments SACKed above
 	 * the first hole, enough to mark it lost and enter fast recovery.
 	 */
-	const controlledDataSegments = 6
+	const (
+		controlledDataSegments = 6
+		initialAckCount        = 3
+		partialAckCount        = 2
+	)
 	Log(s.Containers.ClientVpp.VppInstance.Vppctl(
 		"set tcp initial-cwnd-multiplier %d", controlledDataSegments))
 
 	dropDataPacketIndices := []uint32{2, 4}
 	scriptCfg := tcpharness.NFQueueScript(dropDataPacketIndices,
-		tcpharness.InitialHolesSackStep(len(dropDataPacketIndices), 3,
+		tcpharness.InitialHolesSackStep(len(dropDataPacketIndices), initialAckCount,
 			tcpharness.WaitForDataSegments(controlledDataSegments),
 			tcpharness.KeepQueuedAcks()),
-		tcpharness.RetransmitPartialAckStep(2,
+		tcpharness.RetransmitPartialAckStep(partialAckCount,
 			tcpharness.DiscardQueuedAcks(),
 			tcpharness.AdvanceScriptToDone()))
 	var (
@@ -686,12 +691,11 @@ func TcpFastRecoveryTwoHolesPartialAckTest(s *TcpHarnessSuite) {
 		WaitServerStats(10*time.Second, BytesReadExactly(warmupBytes), &serverStats),
 		WaitClientSend(&warmupHandle, 10*time.Second, &warmupResult),
 		WaitClientSessionStats(10*time.Second, func(stats TcpHarnessClientSessionStats) bool {
-			return stats.FlightSize == 0 && stats.Cwnd >= controlledBytes
+			return stats.SndUna == warmupBytes+1 && stats.Cwnd >= controlledBytes
 		}, &warmupStats),
 		EnableServerNFQueueScript(scriptCfg),
 		StartClientSend(controlledBytes, &sendHandle),
-		WaitServerNFQueueScriptDone(10*time.Second, &scriptStats, &scriptTrace),
-		DisableServerNFQueueScript(),
+		WaitServerNFQueueScriptDone(10*time.Second, nil, nil),
 	)
 
 	RunTcpHarnessScenarioOnState(s, state,
@@ -699,10 +703,11 @@ func TcpFastRecoveryTwoHolesPartialAckTest(s *TcpHarnessSuite) {
 		WaitServerStats(20*time.Second, BytesReadExactly(sendBytes), &serverStats),
 		WaitClientSend(&sendHandle, 20*time.Second, &sendResult),
 		WaitClientStats(5*time.Second, BytesSentExactly(sendBytes), &clientStats),
-		/* Final stats, once all data is acked, so a late RTO is not missed */
+		// Wait for the cumulative ACK before checking for a late RTO and closing NFQUEUE.
 		WaitClientSessionStats(5*time.Second, func(stats TcpHarnessClientSessionStats) bool {
-			return stats.FlightSize == 0
+			return stats.SndUna == warmupStats.SndUna+controlledBytes
 		}, &sessionStats),
+		DisableServerNFQueueScript(&scriptStats, &scriptTrace),
 		CloseTcpTestEndpointClient(),
 		WaitServerStats(5*time.Second, IsPeerClosed, &peerClosed),
 		StopClientPcap(),
@@ -718,7 +723,7 @@ func TcpFastRecoveryTwoHolesPartialAckTest(s *TcpHarnessSuite) {
 		"expected scripted NFQUEUE controller to reach Done")
 	AssertEqual(uint64(len(dropDataPacketIndices)), scriptStats.OriginalDropCount,
 		"expected scripted NFQUEUE controller to record each planned original drop")
-	AssertEqual(uint64(5), scriptStats.SyntheticAckInjectedCount,
+	AssertEqual(uint64(initialAckCount+partialAckCount), scriptStats.SyntheticAckInjectedCount,
 		"expected scripted NFQUEUE controller to inject the initial and partial ACK/SACK sequence")
 	AssertGreaterEqual(scriptStats.NaturalAckQueuedCount, uint64(1),
 		"expected scripted NFQUEUE controller to queue at least one natural Linux ACK")
@@ -732,6 +737,12 @@ func TcpFastRecoveryTwoHolesPartialAckTest(s *TcpHarnessSuite) {
 	s.LogTcpTestEndpointLogs()
 
 	flow := s.ClientServerFlow()
+	holes := scriptStats.ResolvedDroppedSeqs
+	AssertEqual(2, len(holes), "expected the script to resolve both dropped sequences")
+	expectedAcks := slices.Repeat(holes[:1], initialAckCount)
+	expectedAcks = append(expectedAcks, slices.Repeat(holes[1:], partialAckCount)...)
+	AssertEqual(expectedAcks, flow.ServerSyntheticAckNumbers(packets),
+		"expected the full initial ACK burst before the partial ACK burst in the client capture")
 	sackCount := flow.ServerSackCount(packets)
 	AssertGreaterEqual(sackCount, 2, "expected crafted or Linux receiver SACKs across the two holes")
 	AssertEqual(true, flow.HasPartialServerSackAck(packets),
@@ -757,8 +768,8 @@ func TcpSackScoreboardRobustnessTest(s *TcpHarnessSuite) {
 	scriptCfg := tcpharness.NFQueueScript(dropDataPacketIndices,
 		tcpharness.InitialHolesSackStep(len(dropDataPacketIndices), 3,
 			tcpharness.WaitForDataSegments(controlledDataSegments),
-			tcpharness.DiscardQueuedAcks(),
-			tcpharness.AdvanceScriptToDone()))
+			tcpharness.KeepQueuedAcks()),
+		tcpharness.DiscardQueuedAcksOnRetransmitStep())
 	var (
 		mssStats     TcpHarnessClientSessionStats
 		warmupStats  TcpHarnessClientSessionStats
@@ -766,6 +777,7 @@ func TcpSackScoreboardRobustnessTest(s *TcpHarnessSuite) {
 		clientStats  TcpTestEndpointStats
 		peerClosed   TcpTestEndpointStats
 		sessionStats TcpHarnessClientSessionStats
+		finalStats   TcpHarnessClientSessionStats
 		scriptStats  tcpharness.NFQueueScriptStats
 		scriptTrace  []tcpharness.NFQueueScriptTraceEntry
 		warmupHandle TcpHarnessSendHandle
@@ -795,25 +807,30 @@ func TcpSackScoreboardRobustnessTest(s *TcpHarnessSuite) {
 		WaitServerStats(10*time.Second, BytesReadExactly(warmupBytes), &serverStats),
 		WaitClientSend(&warmupHandle, 10*time.Second, &warmupResult),
 		WaitClientSessionStats(10*time.Second, func(stats TcpHarnessClientSessionStats) bool {
-			return stats.FlightSize == 0 && stats.Cwnd >= controlledBytes
+			// The SYN consumes the first sequence number in relative snd_una.
+			return stats.SndUna == warmupBytes+1 && stats.Cwnd >= controlledBytes
 		}, &warmupStats),
 		EnableServerNFQueueScript(scriptCfg),
 		StartClientSend(controlledBytes, &sendHandle),
 		WaitServerNFQueueScriptStats(10*time.Second, func(stats tcpharness.NFQueueScriptStats) bool {
 			return stats.Stage == tcpharness.NFQueueScriptStageDone &&
-				stats.RetransmitTriggerCount >= 1
-		}, &scriptStats),
+				stats.AcceptedRetransmitCount >= 1
+		}, nil, nil),
 	)
-	scriptTrace = s.ServerNFQueueScriptTraceGet()
-	s.DisableServerNFQueueScript()
 
 	RunTcpHarnessScenarioOnState(s, state,
 		WaitClientSessionStats(10*time.Second, func(stats TcpHarnessClientSessionStats) bool {
-			return stats.FastRecoveryCount > 0 && stats.RetransmitSegsCount >= 1
+			return stats.FastRecoveryCount > warmupStats.FastRecoveryCount &&
+				stats.RetransmitSegsCount > warmupStats.RetransmitSegsCount
 		}, &sessionStats),
 		WaitServerStats(20*time.Second, BytesReadExactly(sendBytes), &serverStats),
 		WaitClientSend(&sendHandle, 20*time.Second, &sendResult),
 		WaitClientStats(5*time.Second, BytesSentExactly(sendBytes), &clientStats),
+		WaitClientSessionStats(10*time.Second, func(stats TcpHarnessClientSessionStats) bool {
+			return stats.SndUna == warmupStats.SndUna+controlledBytes
+		}, &finalStats),
+		// Keep NFQUEUE serving retransmissions and ACKs through the end of the transfer.
+		DisableServerNFQueueScript(&scriptStats, &scriptTrace),
 	)
 
 	RunTcpHarnessScenarioOnState(s, state,
@@ -839,17 +856,24 @@ func TcpSackScoreboardRobustnessTest(s *TcpHarnessSuite) {
 	AssertEmpty(scriptStats.LastErrorText,
 		"expected scripted NFQUEUE controller to avoid internal errors")
 	Log(sessionStats.Output)
+	Log("client session after the final ACK:\n%s", finalStats.Output)
 	s.LogServerNFQueueScriptSnapshot(scriptStats, scriptTrace)
 
 	s.LogTcpTestEndpointLogs()
 
 	flow := s.ClientServerFlow()
+	AssertEqual(scriptStats.SyntheticAckInjectedCount, uint64(len(flow.ServerSyntheticAckNumbers(packets))),
+		"expected all scripted ACKs to reach the client capture")
 	sackCount := flow.ServerSackCount(packets)
 	AssertGreaterEqual(sackCount, 2, "expected crafted or Linux receiver SACKs for scoreboard stress")
-	AssertEqual(true, flow.HasServerSackWithAtLeastBlocks(packets, len(dropDataPacketIndices)),
-		"expected to observe the crafted multi-block SACK on the wire")
-	AssertGreaterEqual(scriptStats.RetransmitTriggerCount, uint64(1),
-		"expected scripted NFQUEUE controller to observe retransmission after the scoreboard-driving SACK")
+	AssertEqual(len(dropDataPacketIndices), len(scriptStats.ResolvedDroppedSeqs),
+		"expected the script to resolve all dropped sequences")
+	AssertEqual(true, flow.HasRetransmitDrivenBySyntheticSack(packets, scriptStats.ResolvedDroppedSeqs),
+		"expected the crafted multi-block SACK to precede the first retransmit without natural loss feedback")
+	AssertEqual(warmupStats.TimerRecoveryCount, finalStats.TimerRecoveryCount,
+		"expected the controlled data to be fully acknowledged without timer recovery")
+	AssertGreaterEqual(scriptStats.AcceptedRetransmitCount, uint64(1),
+		"expected NFQUEUE to accept a retransmission after the scoreboard-driving SACK")
 	AssertGreaterEqual(sessionStats.FastRecoveryCount, uint64(1),
 		"expected client VPP session stats to record fast recovery")
 	AssertGreaterEqual(sessionStats.RetransmitSegsCount, uint64(1),

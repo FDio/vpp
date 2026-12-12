@@ -32,10 +32,8 @@ const (
 	tcpOptionSackBlockLen = 8
 	tcpMaxSackBlocks      = 4
 
-	// The ACK gate suppresses Linux-generated pure ACK/SACK packets on the server
-	// egress path while allowing the harness's own synthetic ACK/SACK packets to
-	// escape the same NFQUEUE hook. Marking synthetic packets with a distinctive
-	// IPv4 TTL gives the gate an explicit way to recognize and pass them.
+	// The scripted ACK gate uses this TTL to keep synthetic ACKs out of NFQUEUE.
+	// The client capture also uses it to distinguish synthetic ACKs from Linux ACKs.
 	syntheticAckTTL = 66
 )
 
@@ -128,6 +126,16 @@ func (f Flow) ServerSackCount(packets []PcapIPv4TCPPacket) int {
 	return count
 }
 
+func (f Flow) ServerSyntheticAckNumbers(packets []PcapIPv4TCPPacket) []uint32 {
+	var ackNumbers []uint32
+	for _, packet := range packets {
+		if f.ServerToClient(packet) && packet.IsAckOnly() && packet.IsSyntheticAck() {
+			ackNumbers = append(ackNumbers, packet.Ack)
+		}
+	}
+	return ackNumbers
+}
+
 func (f Flow) ServerTimestampCount(packets []PcapIPv4TCPPacket) int {
 	count := 0
 	for _, packet := range packets {
@@ -152,6 +160,37 @@ func (f Flow) HasServerSackWithAtLeastBlocks(packets []PcapIPv4TCPPacket, minBlo
 	for _, packet := range packets {
 		if f.ServerToClient(packet) && packet.SackBlocks >= minBlocks {
 			return true
+		}
+	}
+	return false
+}
+
+// HasRetransmitDrivenBySyntheticSack checks the first retransmit of a scripted drop.
+func (f Flow) HasRetransmitDrivenBySyntheticSack(packets []PcapIPv4TCPPacket, droppedSeqs []uint32) bool {
+	if len(droppedSeqs) == 0 {
+		return false
+	}
+	seenOriginal := make(map[uint32]bool, len(droppedSeqs))
+	for _, seq := range droppedSeqs {
+		seenOriginal[seq] = false
+	}
+	sawCraftedSack := false
+	firstHole := droppedSeqs[0]
+	for _, packet := range packets {
+		if seenOriginal[firstHole] && f.ServerToClient(packet) && packet.IsAckOnly() {
+			if packet.IsSyntheticAck() {
+				sawCraftedSack = sawCraftedSack || (packet.Ack == firstHole && packet.SackBlocks >= len(droppedSeqs))
+			} else if packet.SackBlocks > 0 || packet.Ack == firstHole {
+				return false
+			}
+		}
+		if f.ClientToServer(packet) && packet.PayloadLen > 0 {
+			if seen, dropped := seenOriginal[packet.Seq]; dropped {
+				if seen {
+					return sawCraftedSack
+				}
+				seenOriginal[packet.Seq] = true
+			}
 		}
 	}
 	return false
