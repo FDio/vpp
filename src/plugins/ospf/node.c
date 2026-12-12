@@ -7,25 +7,15 @@
 
 #include <ospf/ospf.h>
 
-#define foreach_ospf_input_error                                                                   \
-  _ (QUEUED, "packets queued for the ospf process")                                                \
-  _ (HANDOFF_DROP, "handoff to the main thread failed")                                            \
-  _ (TOO_SHORT, "packet too short")                                                                \
-  _ (BAD_VERSION, "not ospf version 2")
+#define ospf_input_errors(_)                                                                       \
+  _ (E, PACKETS, QUEUED, "packets queued for the ospf process")                                    \
+  _ (E, PACKETS, HANDOFF_DROP, "handoff to the main thread failed")                                \
+  _ (E, PACKETS, TOO_SHORT, "packet too short")                                                    \
+  _ (E, PACKETS, BAD_VERSION, "not ospf version 2")
 
-typedef enum
-{
-#define _(f, s) OSPF_INPUT_ERROR_##f,
-  foreach_ospf_input_error
-#undef _
-    OSPF_INPUT_N_ERROR,
-} ospf_input_error_t;
+VLIB_NODE_COUNTERS_ENUM (OSPF_INPUT_ERROR, ospf_input_errors);
 
-static char *ospf_input_error_strings[] = {
-#define _(f, s) s,
-  foreach_ospf_input_error
-#undef _
-};
+static vlib_node_counters_t ospf_input_counters = VLIB_NODE_COUNTERS (ospf_input_errors);
 
 typedef struct
 {
@@ -44,7 +34,7 @@ format_ospf_input_trace (u8 *s, va_list *args)
   u32 indent = format_get_indent (s);
 
   s = format (s, "sw_if_index %u %U -> %U: %s", t->sw_if_index, format_ip4_address, &t->src,
-	      format_ip4_address, &t->dst, ospf_input_error_strings[t->error]);
+	      format_ip4_address, &t->dst, ospf_input_counters[t->error].desc);
   if (t->error == OSPF_INPUT_ERROR_TOO_SHORT)
     return s;
   s = format_newline (s, indent);
@@ -88,7 +78,7 @@ VLIB_NODE_FN (ospf4_input_node)
 {
   ospf_main_t *om = &ospf_main;
   u32 *from = vlib_frame_vector_args (frame), n_left = frame->n_vectors;
-  u32 n_errors[OSPF_INPUT_N_ERROR] = {};
+  u32 n_errors[VLIB_NODE_NUM_COUNTERS (ospf_input_errors)] = {};
   ospf_rx_packet_t **packets = 0;
   u8 *errors = 0;
   int was_empty;
@@ -147,7 +137,7 @@ VLIB_NODE_FN (ospf4_input_node)
 	vlib_process_signal_event (vm, om->process_node_index, OSPF_EVENT_RX, 0);
     }
 
-  for (u32 i = 0; i < OSPF_INPUT_N_ERROR; i++)
+  for (u32 i = 0; i < ARRAY_LEN (n_errors); i++)
     if (n_errors[i])
       vlib_node_increment_counter (vm, node->node_index, i, n_errors[i]);
 
@@ -161,8 +151,7 @@ VLIB_REGISTER_NODE (ospf4_input_node) = {
   .name = "ospf4-input",
   .vector_size = sizeof (u32),
   .format_trace = format_ospf_input_trace,
-  .n_errors = OSPF_INPUT_N_ERROR,
-  .error_strings = ospf_input_error_strings,
+  .counters = ospf_input_counters,
   .n_next_nodes = 1,
   .next_nodes = {
     [0] = "ip4-drop",
