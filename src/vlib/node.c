@@ -553,7 +553,7 @@ vlib_register_node (vlib_main_t *vm, vlib_node_registration_t *r, char *fmt,
     for (i = 0; i < rt->n_next_nodes; i++)
       vlib_next_frame_init (nm->next_frames + rt->next_frame_index + i);
 
-    vec_resize (rt->errors, r->n_errors);
+    vec_resize (rt->errors, n->n_errors);
     for (i = 0; i < vec_len (rt->errors); i++)
       rt->errors[i] = n->error_heap_index + i;
 

@@ -340,6 +340,78 @@ second-order optimizations it implements. Almost as an afterthought, it
 calls dispatch_node which actually calls the graph node dispatch
 function.
 
+Node counters
+-------------
+
+Graph nodes count what happens to the packets they process, for
+example the packets they drop and why. Each counter has a name, a
+description, a severity and a unit, and appears in ``show errors`` and in the
+stats segment as ``/err/<node name>/<counter name>``.
+
+The counters of a node are one list, with an item for each counter:
+
+.. code-block:: c
+
+   #define foo_errors(_)                                                     \
+     _ (I, PACKETS, NONE, "packets processed")                               \
+     _ (E, PACKETS, NO_SESSION, "no session found")                          \
+     _ (W, PACKETS, TOO_BIG, "packet too big")                               \
+     _ (E, ALLOCS, BUFFER_ALLOC, "buffer allocation failed")
+
+The first field is the severity, ``E`` (error), ``W`` (warning) or ``I``
+(info). The second is the unit, what the counter counts: ``PACKETS``,
+``BYTES``, ``ALLOCS`` or ``EVENTS``, events being things like
+interrupts, kicks or timer expirations. Then come the symbol and the
+description. The name of the counter is the symbol in lower case, here
+``none``, ``no_session``, ``too_big`` and ``buffer_alloc``.
+
+The header of the node makes the enum of the counters with
+
+.. code-block:: c
+
+   VLIB_NODE_COUNTERS_ENUM (FOO_ERROR, foo_errors);
+
+which has the values ``FOO_ERROR_NONE``, ``FOO_ERROR_NO_SESSION`` and
+``FOO_ERROR_TOO_BIG``, the prefix and the symbol. The registration of
+the node makes the array of the counters in place. The array ends with
+an empty item, so the registration does not give the number of counters:
+
+.. code-block:: c
+
+   VLIB_REGISTER_NODE (foo_node) = {
+     .name = "foo",
+     .counters = VLIB_NODE_COUNTERS (foo_errors),
+     ...
+   };
+
+Several nodes can share one array, each node has its own counters. One
+source file defines the array:
+
+.. code-block:: c
+
+   vlib_node_counters_t foo_counters = VLIB_NODE_COUNTERS (foo_errors);
+
+and the nodes register it with ``.counters = foo_counters``. Nodes in
+other source files declare it with
+``extern vlib_node_counters_t foo_counters;``. The node function counts
+with the symbols:
+
+.. code-block:: c
+
+   b->error = node->errors[FOO_ERROR_NO_SESSION];
+   vlib_node_increment_counter (vm, node->node_index, FOO_ERROR_TOO_BIG, 1);
+
+Code which needs the number of counters, for example to size an array
+of them, gets it with ``VLIB_NODE_NUM_COUNTERS (foo_errors)``.
+
+More fields of the counter can follow the description. A counter which
+needs a name other than its symbol in lower case gives it with
+``.name``:
+
+.. code-block:: c
+
+   _ (E, ALLOCS, BUFFER_ALLOC, "buffer allocation failed", .name = "buffer-alloc-fail")
+
 Process / thread model
 ----------------------
 

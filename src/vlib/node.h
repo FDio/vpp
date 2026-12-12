@@ -120,7 +120,11 @@ typedef struct _vlib_node_registration
 
   /* Error strings indexed by error code for this node. */
   char **error_strings;
-  vlib_error_desc_t *error_counters;
+  union
+  {
+    vlib_error_desc_t *counters;
+    vlib_error_desc_t *error_counters;
+  };
 
   /* Buffer format/unformat for this node. */
   format_function_t *format_buffer;

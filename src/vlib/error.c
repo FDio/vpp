@@ -150,6 +150,11 @@ vlib_register_errors (vlib_main_t *vm, u32 node_index, u32 n_errors,
   /* Free up any previous error strings. */
   vlib_unregister_errors (vm, node_index);
 
+  /* counters without a number end with an empty item */
+  if (n_errors == 0 && counters)
+    while (counters[n_errors].name)
+      n_errors++;
+
   n->n_errors = n_errors;
   n->error_counters = counters;
 
@@ -172,7 +177,20 @@ vlib_register_errors (vlib_main_t *vm, u32 node_index, u32 n_errors,
 	}
     }
   else
-    clib_memcpy (cd, counters, n_errors * sizeof (counters[0]));
+    {
+      for (u32 i = 0; i < n_errors; i++)
+	{
+	  ASSERT (counters[i].name);
+	  if (counters[i].name_is_symbol == 0)
+	    continue;
+
+	  for (char *c = counters[i].name; *c; c++)
+	    if (*c >= 'A' && *c <= 'Z')
+	      *c += 'a' - 'A';
+	  counters[i].name_is_symbol = 0;
+	}
+      clib_memcpy (cd, counters, n_errors * sizeof (counters[0]));
+    }
 
   vec_validate (vm->error_elog_event_types, l - 1);
 

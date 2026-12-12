@@ -77,6 +77,34 @@
 #define CLIB_STRING_ARRAY(...)                                                \
   (char *[]) { __VA_ARGS__, 0 }
 
+/* CLIB_FOR_EACH (m, a, x1, x2, ...) expands to m (a, x1) m (a, x2) ...,
+ * for up to 342 items. The preprocessor does not expand a macro inside
+ * its own expansion, so each item defers the next step to one more scan
+ * and CLIB_PP_EXPAND scans the result enough times. */
+#define CLIB_PP_EXPAND(...)                                                                        \
+  CLIB_PP_EXPAND4 (CLIB_PP_EXPAND4 (CLIB_PP_EXPAND4 (CLIB_PP_EXPAND4 (__VA_ARGS__))))
+#define CLIB_PP_EXPAND4(...)                                                                       \
+  CLIB_PP_EXPAND3 (CLIB_PP_EXPAND3 (CLIB_PP_EXPAND3 (CLIB_PP_EXPAND3 (__VA_ARGS__))))
+#define CLIB_PP_EXPAND3(...)                                                                       \
+  CLIB_PP_EXPAND2 (CLIB_PP_EXPAND2 (CLIB_PP_EXPAND2 (CLIB_PP_EXPAND2 (__VA_ARGS__))))
+#define CLIB_PP_EXPAND2(...)                                                                       \
+  CLIB_PP_EXPAND1 (CLIB_PP_EXPAND1 (CLIB_PP_EXPAND1 (CLIB_PP_EXPAND1 (__VA_ARGS__))))
+#define CLIB_PP_EXPAND1(...) __VA_ARGS__
+#define CLIB_PP_PARENS	     ()
+/* the contents of a parenthesized list, CLIB_PP_UNPAREN x for x = (a, b) */
+#define CLIB_PP_UNPAREN(...) __VA_ARGS__
+
+#define CLIB_FOR_EACH(m, a, ...) __VA_OPT__ (CLIB_PP_EXPAND (CLIB_FOR_EACH_ (m, a, __VA_ARGS__)))
+#define CLIB_FOR_EACH_(m, a, x, ...)                                                               \
+  m (a, x) __VA_OPT__ (CLIB_FOR_EACH_NEXT CLIB_PP_PARENS (m, a, __VA_ARGS__))
+#define CLIB_FOR_EACH_NEXT() CLIB_FOR_EACH_
+
+/* CLIB_FOR_EACH_LIST (m, a, foreach_foo) does the same for the items of
+ * #define foreach_foo(_) _ (x1, y1) _ (x2, y2) ..., m (a, (x1, y1)) ... */
+#define CLIB_FOR_EACH_LIST(m, a, list) CLIB_FOR_EACH_LIST_ (m, a list (CLIB_FOR_EACH_LIST_ITEM))
+#define CLIB_FOR_EACH_LIST_(...)       CLIB_FOR_EACH (__VA_ARGS__)
+#define CLIB_FOR_EACH_LIST_ITEM(...)   , (__VA_ARGS__)
+
 #define CLIB_SWAP(a, b)                                                       \
   {                                                                           \
     typeof (a) __tmp = a;                                                     \
