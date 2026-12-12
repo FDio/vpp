@@ -688,6 +688,9 @@ start_workers (vlib_main_t *vm)
   for (tr = tm->next; tr; tr = tr->next)
     for (u32 i = 0; i < tr->count; i++)
       {
+	u8 numa = VEC_NUMA_UNSPECIFIED, old_numa;
+	vlib_main_t *wvm;
+
 	vec_add2 (vlib_worker_threads, w, 1);
 	w->thread_mheap = main_heap;
 	w->thread_stack = vlib_thread_stack_init (w - vlib_worker_threads);
@@ -698,8 +701,17 @@ start_workers (vlib_main_t *vm)
 	w->elog_track.name = (char *) format (0, "%s %d%c", tr->name, i + 1, 0);
 	elog_track_register (vlib_get_elog_main (), &w->elog_track);
 
-	vec_add1_aligned (vgm->vlib_mains, worker_main_clone (vm, w - vlib_worker_threads),
-			  CLIB_CACHE_LINE_BYTES);
+	/* the worker's data goes to the numa node of its cpu */
+	if (!tm->use_pthreads)
+	  {
+	    vlib_get_thread_core_numa (w, tr->cpus[i]);
+	    numa = w->numa_id;
+	  }
+
+	old_numa = clib_mem_set_numa (numa);
+	wvm = worker_main_clone (vm, w - vlib_worker_threads);
+	clib_mem_set_numa (old_numa);
+	vec_add1_aligned (vgm->vlib_mains, wvm, CLIB_CACHE_LINE_BYTES);
       }
 
   for (w = vlib_worker_threads + 1; w < vec_end (vlib_worker_threads); w++)
@@ -1296,7 +1308,12 @@ vlib_worker_thread_barrier_release (vlib_main_t * vm)
       vlib_stats_segment_lock ();
 
       for (clib_thread_index_t ti = 1; ti < vlib_get_n_threads (); ti++)
-	worker_node_main_update (vm, vlib_get_main_by_index (ti));
+	{
+	  u8 old_numa = clib_mem_set_numa (vlib_worker_threads[ti].numa_id);
+
+	  worker_node_main_update (vm, vlib_get_main_by_index (ti));
+	  clib_mem_set_numa (old_numa);
+	}
       vgm->need_vlib_worker_thread_node_runtime_update = 0;
 
       vlib_stats_segment_unlock ();

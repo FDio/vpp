@@ -61,6 +61,7 @@ vnet_hw_if_update_runtime_data (vnet_main_t *vnm, u32 hw_if_index)
   int something_changed_on_tx = 0;
   clib_bitmap_t *pending_int = 0;
   int last_int = -1;
+  u8 old_numa;
 
   if (node_index == 0)
     return;
@@ -105,7 +106,8 @@ vnet_hw_if_update_runtime_data (vnet_main_t *vnm, u32 hw_if_index)
 	per_thread_node_adaptive[ti] = 1;
     }
 
-  /* construct per-thread polling vectors */
+  /* construct per-thread polling vectors, on the numa node of the thread
+   * which polls them */
   pool_foreach (rxq, im->hw_if_rx_queues)
     {
       u32 ti = rxq->thread_index;
@@ -122,7 +124,9 @@ vnet_hw_if_update_runtime_data (vnet_main_t *vnm, u32 hw_if_index)
 
       if (per_thread_node_adaptive[ti])
 	{
+	  old_numa = clib_mem_set_numa (vlib_worker_threads[ti].numa_id);
 	  vec_add2_aligned (a[ti], pv, 1, CLIB_CACHE_LINE_BYTES);
+	  clib_mem_set_numa (old_numa);
 	  pv->dev_instance = rxq->dev_instance;
 	  pv->queue_id = rxq->queue_id;
 	}
@@ -130,7 +134,9 @@ vnet_hw_if_update_runtime_data (vnet_main_t *vnm, u32 hw_if_index)
       if (per_thread_node_state[ti] != VLIB_NODE_STATE_POLLING)
 	continue;
 
+      old_numa = clib_mem_set_numa (vlib_worker_threads[ti].numa_id);
       vec_add2_aligned (d[ti], pv, 1, CLIB_CACHE_LINE_BYTES);
+      clib_mem_set_numa (old_numa);
       pv->dev_instance = rxq->dev_instance;
       pv->queue_id = rxq->queue_id;
     }
@@ -191,6 +197,7 @@ vnet_hw_if_update_runtime_data (vnet_main_t *vnm, u32 hw_if_index)
 	  u32 n_queues = 0, total_queues = vec_len (hi->tx_queue_indices);
 	  rt->frame = 0;
 	  rt->lookup_table = 0;
+	  old_numa = clib_mem_set_numa (vlib_worker_threads[i].numa_id);
 
 	  for (u32 j = 0; j < total_queues; j++)
 	    {
@@ -239,6 +246,8 @@ vnet_hw_if_update_runtime_data (vnet_main_t *vnm, u32 hw_if_index)
 			     hi->name, k, rt->lookup_table[k]);
 		}
 	    }
+
+	  clib_mem_set_numa (old_numa);
 	}
     }
   else
@@ -294,10 +303,13 @@ vnet_hw_if_update_runtime_data (vnet_main_t *vnm, u32 hw_if_index)
 	      vlib_node_set_flag (vm, node_index, VLIB_NODE_FLAG_ADAPTIVE_MODE,
 				  per_thread_node_adaptive[i]);
 
+	      old_numa = clib_mem_set_numa (vlib_worker_threads[i].numa_id);
 	      if (last_int >= 0)
 		clib_interrupt_resize (&rt->rxq_interrupts, last_int + 1);
 	      else
 		clib_interrupt_free (&rt->rxq_interrupts);
+
+	      clib_mem_set_numa (old_numa);
 	    }
 	}
       if (something_changed_on_tx)
