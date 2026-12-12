@@ -67,6 +67,20 @@ typedef struct _clib_mem_vm_map_hdr
 struct clib_mem_heap_t;
 typedef struct clib_mem_heap_t clib_mem_heap_t;
 
+typedef enum
+{
+  CLIB_MEM_LOG_LEVEL_ERR,
+  CLIB_MEM_LOG_LEVEL_WARN,
+  CLIB_MEM_LOG_LEVEL_NOTICE,
+  CLIB_MEM_LOG_LEVEL_INFO,
+  CLIB_MEM_LOG_LEVEL_DEBUG,
+} clib_mem_log_level_t;
+
+/* called without any heap lock held, so it may allocate; h is 0 for
+ * events which belong to no heap */
+typedef void (clib_mem_log_fn_t) (clib_mem_heap_t *h, clib_mem_log_level_t level, char *fmt,
+				  va_list *va);
+
 typedef struct clib_mem_thread_main_t
 {
   /* active heap */
@@ -80,6 +94,19 @@ typedef struct clib_mem_thread_main_t
 
   /* per-thread heap trace control */
   int trace_thread_disable;
+
+  /* per-thread object cache of the last used heap */
+  clib_mem_heap_t *cache_heap;
+  void *cache;
+  u64 cache_heap_id;
+  u32 cache_slot; /* slot + 1, 0 if not assigned */
+  u8 cache_arena;
+  u8 cache_numa;
+  u8 cache_disabled : 1;
+  u8 log_active : 1;
+
+  /* numa node + 1 of the thread's allocations, 0 for the thread's node */
+  u8 alloc_numa;
 } clib_mem_thread_main_t;
 
 typedef struct
@@ -116,10 +143,23 @@ typedef struct
 
   /* last error */
   clib_error_t *error;
+
+  /* heap event logging */
+  clib_mem_log_fn_t *log_fn;
+  clib_mem_log_level_t log_level;
 } clib_mem_main_t;
 
 extern clib_mem_main_t clib_mem_main;
 extern __thread clib_mem_thread_main_t clib_mem_thread_main __clib_tls_initial_exec;
+
+/* heap events go to the callback, up to the given level (default warn) */
+void clib_mem_set_log_cb (clib_mem_log_fn_t *fn);
+void clib_mem_set_log_level (clib_mem_log_level_t level);
+
+/* used by the heap implementations, drops events raised while the
+ * callback of the same thread runs */
+__clib_format_fn (3) void clib_mem_log (clib_mem_heap_t *h, clib_mem_log_level_t level, char *fmt,
+					...);
 
 /* Unspecified NUMA socket */
 #define VEC_NUMA_UNSPECIFIED (0xFF)
@@ -200,6 +240,51 @@ clib_mem_set_heap (clib_mem_heap_t * heap)
 }
 
 void clib_mem_destroy_heap (clib_mem_heap_t * heap);
+
+/* allocations and reallocations of the calling thread go to the given
+ * numa node, VEC_NUMA_UNSPECIFIED restores the thread's own node;
+ * returns the previous value, so it can be restored */
+static_always_inline u8
+clib_mem_set_numa (u8 numa)
+{
+  clib_mem_thread_main_t *tm = &clib_mem_thread_main;
+  u8 old = tm->alloc_numa - 1;
+
+  tm->alloc_numa = numa + 1;
+  return old;
+}
+
+typedef struct
+{
+  /* memory of the heap, 0 to let the allocator map it */
+  void *base;
+  uword size;
+
+  /* page size of memory mapped by the allocator, default if not set */
+  clib_mem_page_sz_t log2_page_sz;
+
+  char *name;
+
+  /* the caller serializes access to the heap */
+  u8 unlocked : 1;
+
+  /* per-thread caches, the common allocation and free take no lock; only
+   * in heaps of 16 MiB or more mapped by the allocator */
+  u8 thread_cache : 1;
+
+  /* an arena per numa node; only in heaps of 16 MiB or more mapped by the
+   * allocator */
+  u8 numa : 1;
+
+  /* free pages stay mapped, so they are not faulted in again */
+  u8 no_return_pages : 1;
+
+  /* trim collapses densely used memory to transparent hugepages; only in
+   * heaps of 16 MiB or more mapped by the allocator with 4 KiB pages */
+  u8 collapse : 1;
+} clib_mem_create_heap_args_t;
+
+__clib_returns_owned clib_mem_heap_t *clib_mem_create_heap_ex (clib_mem_create_heap_args_t *args);
 __clib_returns_owned clib_mem_heap_t *clib_mem_create_heap (void *base, uword size, int is_locked,
 							    char *fmt, ...) __clib_format_fn (4);
 
@@ -269,12 +354,67 @@ typedef struct
 void clib_mem_get_heap_usage (clib_mem_heap_t * heap,
 			      clib_mem_usage_t * usage);
 
+/* size classes of small objects */
+#define CLIB_MEM_N_CLASSES 40
+
+typedef struct
+{
+  u32 size;
+  u32 n_slabs;
+  u64 n_objs, n_used, n_free, n_cached; /* free in slabs, cached by threads */
+  uword slab_bytes;
+} clib_mem_class_stats_t;
+
+typedef struct
+{
+  u8 numa_node;
+  u32 n_segs;
+  u64 n_slabs;
+  uword used_bytes, free_bytes, empty_slab_bytes, large_bytes, huge_bytes;
+  clib_mem_class_stats_t classes[CLIB_MEM_N_CLASSES];
+} clib_mem_arena_stats_t;
+
+typedef struct
+{
+  u32 slot;
+  clib_thread_index_t thread_index; /* the thread which used the cache last */
+  u8 numa_node;
+  uword small_bytes, large_bytes;
+  u64 n_refills, n_flushes;
+  u16 n_objs[CLIB_MEM_N_CLASSES];
+} clib_mem_cache_stats_t;
+
+typedef struct
+{
+  clib_mem_usage_t usage;
+  uword thp_bytes;
+  u32 n_bind_failures, n_return_failures;
+  u8 n_classes;
+  u32 class_size[CLIB_MEM_N_CLASSES];
+  clib_mem_arena_stats_t *arenas; /* vec */
+  clib_mem_cache_stats_t *caches; /* vec, with classes only */
+} clib_mem_heap_stats_t;
+
+/* a snapshot of the heap; with classes also the size classes and the thread
+ * caches, which are read without their lock, so their counts are
+ * approximate; the vectors are allocated before anything is read */
+void clib_mem_heap_get_stats (clib_mem_heap_t *h, clib_mem_heap_stats_t *s, int classes);
+void clib_mem_heap_stats_free (clib_mem_heap_stats_t *s);
+
 void *clib_mem_get_heap_base (clib_mem_heap_t * heap);
 uword clib_mem_get_heap_size (clib_mem_heap_t * heap);
 uword clib_mem_get_heap_free_space (clib_mem_heap_t * heap);
 
+/* gives memory kept for reuse back, free pages go back to the kernel; heaps
+ * created unlocked are left alone, since they may be in use by a thread
+ * which holds the caller's own lock */
+void clib_mem_trim (clib_mem_heap_t *heap);
+
 u8 *format_clib_mem_usage (u8 *s, va_list *args) __clib_va_args ("int");
 u8 *format_clib_mem_heap (u8 *s, va_list *va) __clib_va_args ("clib_mem_heap_t *, int");
+/* %T of styled_text_add (), the same as format_clib_mem_heap with styles */
+struct styled_text_t;
+void styled_format_clib_mem_heap (struct styled_text_t *st, va_list *va);
 u8 *format_clib_mem_heap_name (u8 *s, va_list *va) __clib_va_args ("clib_mem_heap_t *");
 u8 *format_clib_mem_page_stats (u8 *s, va_list *va) __clib_va_args ("clib_mem_page_stats_t *");
 
