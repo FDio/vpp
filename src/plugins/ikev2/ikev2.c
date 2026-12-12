@@ -21,7 +21,6 @@
 #include <plugins/ipip/ipip_types.h>
 #include <openssl/sha.h>
 #include <vnet/ipsec/ipsec_punt.h>
-#include <plugins/ikev2/ikev2.api_enum.h>
 
 #define IKEV2_LIVENESS_RETRIES 3
 #define IKEV2_LIVENESS_PERIOD_CHECK 30
@@ -110,94 +109,27 @@ typedef enum
   IKEV2_IP6_N_NEXT,
 } ikev2_ip6_next_t;
 
-typedef enum
-{
-  IKEV2_ERROR_HANDOFF_CONGESTION_DROP = IKEV2_N_ERROR,
-  IKEV2_NODE_N_ERROR,
-} ikev2_node_error_t;
+#define ikev2_errors(_)                                                                            \
+  _ (I, PACKETS, PROCESSED, "packets processed")                                                   \
+  _ (I, PACKETS, IKE_SA_INIT_RETRANSMIT, "IKE SA INIT retransmit")                                 \
+  _ (E, PACKETS, IKE_SA_INIT_IGNORE, "IKE_SA_INIT ignore (IKE SA already auth)")                   \
+  _ (E, PACKETS, IKE_REQ_RETRANSMIT, "IKE request retransmit")                                     \
+  _ (E, PACKETS, IKE_REQ_IGNORE, "IKE request ignore (old msgid)")                                 \
+  _ (E, PACKETS, IKE_RESP_IGNORE, "IKE response ignore (no such request)")                         \
+  _ (E, PACKETS, NOT_IKEV2, "Non IKEv2 packets received")                                          \
+  _ (E, PACKETS, BAD_LENGTH, "Bad packet length")                                                  \
+  _ (E, PACKETS, MALFORMED_PACKET, "Malformed packet")                                             \
+  _ (E, PACKETS, NO_BUFF_SPACE, "No buffer space")                                                 \
+  _ (I, PACKETS, KEEPALIVE, "IKE keepalive messages received")                                     \
+  _ (I, PACKETS, REKEY_REQ, "IKE rekey requests received")                                         \
+  _ (I, PACKETS, INIT_SA_REQ, "IKE EXCHANGE SA requests received")                                 \
+  _ (I, PACKETS, IKE_AUTH_REQ, "IKE AUTH SA requests received")                                    \
+  _ (I, PACKETS, HANDOFF, "IKE packets handoff")                                                   \
+  _ (E, PACKETS, HANDOFF_CONGESTION_DROP, "IKE packets dropped due to handoff congestion")
 
-static vlib_error_desc_t ikev2_node_error_counters[] = {
-  [IKEV2_ERROR_PROCESSED] = {
-    .name = "processed",
-    .desc = "packets processed",
-    .severity = VL_COUNTER_SEVERITY_INFO,
-  },
-  [IKEV2_ERROR_IKE_SA_INIT_RETRANSMIT] = {
-    .name = "ike_sa_init_retransmit",
-    .desc = "IKE SA INIT retransmit",
-    .severity = VL_COUNTER_SEVERITY_INFO,
-  },
-  [IKEV2_ERROR_IKE_SA_INIT_IGNORE] = {
-    .name = "ike_sa_init_ignore",
-    .desc = "IKE_SA_INIT ignore (IKE SA already auth)",
-    .severity = VL_COUNTER_SEVERITY_ERROR,
-  },
-  [IKEV2_ERROR_IKE_REQ_RETRANSMIT] = {
-    .name = "ike_req_retransmit",
-    .desc = "IKE request retransmit",
-    .severity = VL_COUNTER_SEVERITY_ERROR,
-  },
-  [IKEV2_ERROR_IKE_REQ_IGNORE] = {
-    .name = "ike_req_ignore",
-    .desc = "IKE request ignore (old msgid)",
-    .severity = VL_COUNTER_SEVERITY_ERROR,
-  },
-  [IKEV2_ERROR_IKE_RESP_IGNORE] = {
-    .name = "ike_resp_ignore",
-    .desc = "IKE response ignore (no such request)",
-    .severity = VL_COUNTER_SEVERITY_ERROR,
-  },
-  [IKEV2_ERROR_NOT_IKEV2] = {
-    .name = "not_ikev2",
-    .desc = "Non IKEv2 packets received",
-    .severity = VL_COUNTER_SEVERITY_ERROR,
-  },
-  [IKEV2_ERROR_BAD_LENGTH] = {
-    .name = "bad_length",
-    .desc = "Bad packet length",
-    .severity = VL_COUNTER_SEVERITY_ERROR,
-  },
-  [IKEV2_ERROR_MALFORMED_PACKET] = {
-    .name = "malformed_packet",
-    .desc = "Malformed packet",
-    .severity = VL_COUNTER_SEVERITY_ERROR,
-  },
-  [IKEV2_ERROR_NO_BUFF_SPACE] = {
-    .name = "no_buff_space",
-    .desc = "No buffer space",
-    .severity = VL_COUNTER_SEVERITY_ERROR,
-  },
-  [IKEV2_ERROR_KEEPALIVE] = {
-    .name = "keepalive",
-    .desc = "IKE keepalive messages received",
-    .severity = VL_COUNTER_SEVERITY_INFO,
-  },
-  [IKEV2_ERROR_REKEY_REQ] = {
-    .name = "rekey_req",
-    .desc = "IKE rekey requests received",
-    .severity = VL_COUNTER_SEVERITY_INFO,
-  },
-  [IKEV2_ERROR_INIT_SA_REQ] = {
-    .name = "init_sa_req",
-    .desc = "IKE EXCHANGE SA requests received",
-    .severity = VL_COUNTER_SEVERITY_INFO,
-  },
-  [IKEV2_ERROR_IKE_AUTH_REQ] = {
-    .name = "ike_auth_req",
-    .desc = "IKE AUTH SA requests received",
-    .severity = VL_COUNTER_SEVERITY_INFO,
-  },
-  [IKEV2_ERROR_HANDOFF] = {
-    .name = "handoff",
-    .desc = "IKE packets handoff",
-    .severity = VL_COUNTER_SEVERITY_INFO,
-  },
-  [IKEV2_ERROR_HANDOFF_CONGESTION_DROP] = {
-    .name = "handoff_congestion_drop",
-    .desc = "IKE packets dropped due to handoff congestion",
-    .severity = VL_COUNTER_SEVERITY_ERROR,
-  },
-};
+VLIB_NODE_COUNTERS_ENUM (IKEV2_ERROR, ikev2_errors);
+
+static vlib_node_counters_t ikev2_counters = VLIB_NODE_COUNTERS (ikev2_errors);
 
 typedef u32 ikev2_non_esp_marker;
 
@@ -5015,8 +4947,7 @@ VLIB_REGISTER_NODE (ikev2_node_ip4,static) = {
   .format_trace = format_ikev2_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = IKEV2_NODE_N_ERROR,
-  .error_counters = ikev2_node_error_counters,
+  .counters = ikev2_counters,
 
   .n_next_nodes = IKEV2_IP4_N_NEXT,
   .next_nodes = {
@@ -5032,8 +4963,7 @@ VLIB_REGISTER_NODE (ikev2_node_ip4_natt,static) = {
   .format_trace = format_ikev2_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = IKEV2_NODE_N_ERROR,
-  .error_counters = ikev2_node_error_counters,
+  .counters = ikev2_counters,
 
   .n_next_nodes = IKEV2_IP4_N_NEXT,
   .next_nodes = {
@@ -5049,8 +4979,7 @@ VLIB_REGISTER_NODE (ikev2_node_ip6,static) = {
   .format_trace = format_ikev2_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = IKEV2_NODE_N_ERROR,
-  .error_counters = ikev2_node_error_counters,
+  .counters = ikev2_counters,
 
   .n_next_nodes = IKEV2_IP6_N_NEXT,
   .next_nodes = {
