@@ -65,8 +65,8 @@ __clib_export void tcp_protect_attach (tcp_connection_t *tc, tcp_protect_t *p);
 /* Gives the child of the listener the minimum TTL of the listener and its
    keys for the peer, the MD5 key if the SYN b has the MD5 option, and
    checks the SYN with them. Returns TCP_ERROR_NONE if it is authentic. */
-u32 tcp_protect_init_from_listener (tcp_connection_t *child, tcp_connection_t *lc,
-				    vlib_buffer_t *b);
+__clib_export u32 tcp_protect_init_from_listener (tcp_connection_t *child, tcp_connection_t *lc,
+						  vlib_buffer_t *b);
 /* tc is a copy of a protected connection of the thread base_thread, it gets
    a protection of its own */
 void tcp_protect_dup (tcp_connection_t *tc, clib_thread_index_t base_thread);

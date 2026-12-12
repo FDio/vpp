@@ -12,7 +12,6 @@
 #include <vnet/tcp/tcp_inlines.h>
 #include <vnet/tcp/tcp_rack.h>
 #include <vnet/session/session.h>
-#include <vnet/session/application_interface.h>
 #include <vnet/fib/fib.h>
 #include <vnet/dpo/load_balance.h>
 #include <math.h>
@@ -158,8 +157,7 @@ tcp_connection_bind (u32 session_index, transport_endpoint_cfg_t *lcl)
 static_always_inline int
 tcp_protect_is_configured (transport_endpoint_cfg_t *tep)
 {
-  return tep->min_ttl != 0 || session_endpoint_get_ext_cfg ((session_endpoint_cfg_t *) tep,
-							    TRANSPORT_ENDPT_EXT_CFG_TCP_AO) != 0;
+  return tep->min_ttl != 0 || transport_endpoint_get_ext_cfg (tep, TRANSPORT_ENDPT_EXT_CFG_TCP_AO);
 }
 
 static u32
