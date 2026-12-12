@@ -2943,7 +2943,7 @@ tcp_input_dispatch_buffer (tcp_main_t *tm, tcp_connection_t *tc, vlib_buffer_t *
    */
   vnet_buffer (b)->tcp.flags = tc->state;
 
-  if (PREDICT_FALSE ((error != TCP_ERROR_NONE) | (tc->cfg_flags & TCP_CFG_F_PROTECTED)))
+  if (PREDICT_FALSE (error | (tc->cfg_flags & TCP_CFG_F_PROTECTED)))
     tcp_input_dispatch_exception (tc, b, next, error, flags, err_counters);
 }
 

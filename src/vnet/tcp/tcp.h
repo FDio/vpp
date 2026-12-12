@@ -33,6 +33,9 @@ typedef enum _tcp_error
   TCP_N_ERROR,
 } tcp_error_t;
 
+/* tcp_input_dispatch_buffer tests an error and a flag with one or */
+STATIC_ASSERT (TCP_ERROR_NONE == 0, "no error is 0");
+
 typedef struct _tcp_lookup_dispatch
 {
   u8 next, error;
