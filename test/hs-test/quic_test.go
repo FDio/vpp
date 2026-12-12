@@ -24,7 +24,7 @@ func init() {
 		QuicBuiltinVperfBidirectionalZeroCopyTest, QuicBuiltinVperfTest, QuicBuiltinVperfBidirectionalTest,
 		QuicReorderTest, QuicCrlRejectThenAllowTest, QuicPeerCertCloseTest, QuicServerNameTest)
 	RegisterQuicMWTests(QuicCpsMWTest, QuicEngineObjectCountMigrationMWTest)
-	RegisterNoTopoTests(QuicFailedHandshakeTest, QuicCryptoContextTest, QuicRxDatagramSizeTest,
+	RegisterNoTopoSuite("NoTopoSuiteQuic", QuicFailedHandshakeTest, QuicCryptoContextTest, QuicRxDatagramSizeTest,
 		QuicEngineObjectCountTest, QuicConnectFailureTest, QuicStreamCloseTest, QuicStreamResetCloseTest)
 	RegisterNoTopoMWTests(QuicEngineObjectCountMWTest, QuicAcceptTimeoutMWTest, QuicConnectFailureMWTest,
 		QuicHandshakeTimeoutMWTest, QuicIdleTimeoutMWTest, QuicMigratedHandshakeDetachMWTest)

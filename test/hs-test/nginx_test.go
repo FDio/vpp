@@ -11,8 +11,10 @@ import (
 )
 
 func init() {
-	RegisterNoTopoTests(NginxHttp3Test, NginxAsServerTest, NginxPerfCpsTest, NginxPerfRpsTest, NginxPerfWrkTest,
-		NginxPerfCpsInterruptModeTest, NginxPerfRpsInterruptModeTest, NginxPerfWrkInterruptModeTest)
+	RegisterNoTopoSuite("NoTopoSuiteNginxFunctional", NginxHttp3Test, NginxAsServerTest)
+	RegisterNoTopoSuite("NoTopoSuiteNginxPerfPolling", NginxPerfCpsTest, NginxPerfRpsTest, NginxPerfWrkTest)
+	RegisterNoTopoSuite("NoTopoSuiteNginxPerfInterrupt", NginxPerfCpsInterruptModeTest,
+		NginxPerfRpsInterruptModeTest, NginxPerfWrkInterruptModeTest)
 	RegisterNoTopoMWTests(NginxPerfRpsMWTest, NginxPerfCpsMWTest)
 	RegisterNoTopo6Tests(NginxPerfRps6Test)
 }
