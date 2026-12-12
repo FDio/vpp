@@ -9,6 +9,7 @@
 #include <vppinfra/format.h>
 #include <vppinfra/bitmap.h>
 #include <vppinfra/linux/sysfs.h>
+#include <vppinfra/unix.h>
 #include <vlib/file.h>
 #include <vlib/log.h>
 
@@ -1249,8 +1250,19 @@ dpdk_config_finish (vlib_main_t *vm, dpdk_config_state_t *st)
       vec_add1 (conf->eal_init_args, tmp);
     }
 
+  if (tm->main_lcore == ~0)
+    {
+      /* the main thread is not pinned, keep it on all cpus it may run on */
+      uword *cpus = os_get_cpu_affinity_bitmap ();
+
+      tmp = format (0, "--lcores%c", 0);
+      vec_add1 (conf->eal_init_args, tmp);
+      tmp = format (0, "0@(%U)%c", format_bitmap_list, cpus, 0);
+      vec_add1 (conf->eal_init_args, tmp);
+      clib_bitmap_free (cpus);
+    }
   /* Remap main lcore onto DPDK lcore 0 if it exceeds the max lcore index */
-  if (tm->main_lcore >= RTE_MAX_LCORE)
+  else if (tm->main_lcore >= RTE_MAX_LCORE)
     {
       tmp = format (0, "--lcores%c", 0);
       vec_add1 (conf->eal_init_args, tmp);
