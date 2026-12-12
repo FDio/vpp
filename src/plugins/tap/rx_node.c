@@ -14,17 +14,11 @@
 #include <vnet/tcp/tcp_packet.h>
 #include <tap/internal.h>
 
-#define foreach_tap_rx_error                                                  \
-  _ (BUFFER_ALLOC, "buffer alloc error")                                      \
-  _ (FULL_RX_QUEUE, "full rx queue (driver tx drop)")
+#define tap_rx_errors(_)                                                                           \
+  _ (E, ALLOCS, BUFFER_ALLOC, "buffer alloc error")                                                \
+  _ (E, EVENTS, FULL_RX_QUEUE, "full rx queue (driver tx drop)")
 
-typedef enum
-{
-#define _(f, s) TAP_RX_ERROR_##f,
-  foreach_tap_rx_error
-#undef _
-    TAP_RX_N_ERROR,
-} tap_rx_error_t;
+VLIB_NODE_COUNTERS_ENUM (TAP_RX_ERROR, tap_rx_errors);
 
 static_always_inline void
 tap_refill_vring (vlib_main_t *vm, tap_rxq_t *rxq, u32 node_index)
@@ -82,12 +76,6 @@ more:
     }
   goto more;
 }
-
-static char *tap_input_error_strings[] = {
-#define _(n, s) s,
-  foreach_tap_rx_error
-#undef _
-};
 
 static_always_inline void
 tap_rx_offloads (vlib_buffer_t *b0, vnet_virtio_net_hdr_v1_t *hdr, int is_tun)
@@ -416,6 +404,5 @@ VLIB_REGISTER_NODE (tap_input_node) = {
   .flags = VLIB_NODE_FLAG_TRACE_SUPPORTED,
   .type = VLIB_NODE_TYPE_INPUT,
   .state = VLIB_NODE_STATE_INTERRUPT,
-  .n_errors = TAP_RX_N_ERROR,
-  .error_strings = tap_input_error_strings,
+  .counters = VLIB_NODE_COUNTERS (tap_rx_errors),
 };

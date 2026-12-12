@@ -1391,19 +1391,12 @@ tap_interface_admin_up_down (vnet_main_t *vnm, u32 hw_if_index, u32 flags)
   return 0;
 }
 
-static char *tap_tx_func_error_strings[] = {
-#define _(n, s) s,
-  foreach_tap_tx_func_error
-#undef _
-};
-
 VNET_DEVICE_CLASS (tap_device_class) = {
   .name = "tap",
   .format_device_name = format_tx_node_name,
   .format_device = format_tap_device,
   .format_tx_trace = format_tap_tx_trace,
-  .tx_function_n_errors = TAP_TX_N_ERROR,
-  .tx_function_error_strings = tap_tx_func_error_strings,
+  .tx_function_error_counters = VLIB_NODE_COUNTERS (tap_tx_func_errors),
   .rx_redirect_to_node = tap_set_interface_next_node,
   .clear_counters = tap_clear_hw_interface_counters,
   .admin_up_down_function = tap_interface_admin_up_down,

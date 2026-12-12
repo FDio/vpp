@@ -225,7 +225,7 @@ tap_if_tx_inline (vlib_main_t *vm, vlib_node_runtime_t *node, tap_if_t *tif,
   u16 desc_freelist_head = txq->desc_freelist_head;
   u32 *vring_buffers = txq->buffers;
   vnet_virtio_vring_desc_t *desc = txq->desc;
-  u16 drop_reasons[TAP_TX_N_ERROR] = {};
+  u16 drop_reasons[VLIB_NODE_NUM_COUNTERS (tap_tx_func_errors)] = {};
   u32 to_drop[VLIB_FRAME_SIZE], n_drop = 0;
   int hdr_sz = VIRTIO_NET_HDR_SZ;
   u32 n_enq = 0;
