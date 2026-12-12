@@ -99,6 +99,11 @@ typedef struct
   uword size;
   clib_mem_page_sz_t page_size;
   u8 trace;
+  u8 thread_cache;
+  u8 return_pages;
+  u8 transparent_hugepages;
+  u8 populate;
+  u8 intercept_malloc;
 } vlib_main_heap_config_t;
 
 typedef struct
@@ -119,7 +124,19 @@ static clib_config_field_t vlib_main_heap_config_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("page-size", vlib_main_heap_config_t, page_size, clib_config_type_page_size,
 		     .def = "default", .help = "page size of the main heap"),
   CLIB_CONFIG_VALUE ("trace", vlib_main_heap_config_t, trace, clib_config_type_bool,
-		     .help = "trace allocations of the main heap, see show memory-trace"));
+		     .help = "trace allocations of the main heap, see show memory-trace"),
+  CLIB_CONFIG_VALUE ("thread-cache", vlib_main_heap_config_t, thread_cache, clib_config_type_bool,
+		     .def = "true", .help = "threads keep free objects, so they take no lock"),
+  CLIB_CONFIG_VALUE ("return-pages", vlib_main_heap_config_t, return_pages, clib_config_type_bool,
+		     .def = "true", .help = "pages of memory which is freed go back to the kernel"),
+  CLIB_CONFIG_VALUE ("transparent-hugepages", vlib_main_heap_config_t, transparent_hugepages,
+		     clib_config_type_bool, .def = "true",
+		     .help = "densely used memory is collapsed to transparent hugepages"),
+  CLIB_CONFIG_VALUE ("populate", vlib_main_heap_config_t, populate, clib_config_type_bool,
+		     .help = "all pages are faulted in when VPP starts"),
+  CLIB_CONFIG_VALUE ("intercept-malloc", vlib_main_heap_config_t, intercept_malloc,
+		     clib_config_type_bool, .def = "true",
+		     .help = "malloc and free of libraries use the main heap"));
 
 static clib_config_field_t vlib_dma_config_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("base-addr", vlib_dma_config_t, base_addr, clib_config_type_uint,
@@ -145,7 +162,14 @@ vlib_config_yaml_pre_heap (u8 *config, u32 len, vlib_config_pre_heap_t *c)
   clib_error_t *err;
   clib_yaml_doc_t d;
 
-  *c = (vlib_config_pre_heap_t) { .main_core = ~0 };
+  *c = (vlib_config_pre_heap_t) {
+    .main_core = ~0,
+    .main_heap_thread_cache = 1,
+    .main_heap_return_pages = 1,
+    .main_heap_transparent_hugepages = 1,
+    .main_heap_intercept_malloc = 1,
+  };
+
   if ((err = clib_yaml_parse (&d, config, len)))
     {
       clib_error_free (err);
@@ -158,6 +182,11 @@ vlib_config_yaml_pre_heap (u8 *config, u32 len, vlib_config_pre_heap_t *c)
     {
       c->main_heap_size = mc.main_heap.size;
       c->main_heap_page_size = mc.main_heap.page_size;
+      c->main_heap_thread_cache = mc.main_heap.thread_cache;
+      c->main_heap_return_pages = mc.main_heap.return_pages;
+      c->main_heap_transparent_hugepages = mc.main_heap.transparent_hugepages;
+      c->main_heap_populate = mc.main_heap.populate;
+      c->main_heap_intercept_malloc = mc.main_heap.intercept_malloc;
       c->default_hugepage_size = mc.default_hugepage_size;
       vlib_threads_config_pre_heap (&d, clib_yaml_map_get (&d, d.root, "threads"), &c->main_core,
 				    &c->relative);

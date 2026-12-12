@@ -554,16 +554,21 @@ CLIB_MARCH_FN_REGISTRATION (vlib_buffer_enqueue_to_thread_with_aux_fn);
 
 #ifndef CLIB_MARCH_VARIANT
 static vlib_handoff_queue_t *
-vlib_handoff_queue_alloc (u32 size, u32 dequeue_vector_limit)
+vlib_handoff_queue_alloc (clib_thread_index_t thread_index, u32 size, u32 dequeue_vector_limit)
 {
   vlib_handoff_queue_t *hq;
   uword alloc_sz;
+  u8 old_numa;
 
   ASSERT (size > 0);
   ASSERT ((size & (size - 1)) == 0);
 
   alloc_sz = sizeof (*hq) + 2 * sizeof (hq->data[0]) * size;
+
+  /* on the numa node of the thread which dequeues */
+  old_numa = clib_mem_set_numa (vlib_worker_threads[thread_index].numa_id);
   hq = clib_mem_alloc_aligned (alloc_sz, __alignof (vlib_handoff_queue_slot_t));
+  clib_mem_set_numa (old_numa);
   clib_memset (hq, 0, alloc_sz);
   hq->size = size;
   hq->dequeue_vector_limit = dequeue_vector_limit;
@@ -670,7 +675,7 @@ vlib_handoff_queue_resize (u32 index, u32 queue_size)
 				    n_pending * VLIB_HANDOFF_QUEUE_SLOT_N_ELTS, queue_size);
 	}
 
-      new_hq = vlib_handoff_queue_alloc (size, old_hq->dequeue_vector_limit);
+      new_hq = vlib_handoff_queue_alloc (thread_index, size, old_hq->dequeue_vector_limit);
       vlib_handoff_queue_copy_pending_slots (hqm, old_hq, new_hq, n_pending);
       vec_add1 (new_queues, new_hq);
     }
@@ -729,7 +734,7 @@ vlib_handoff_alloc_queues (vlib_handoff_alloc_queues_args_t *a)
 
   for (int i = 0; i < tm->n_vlib_mains; i++)
     {
-      hq = vlib_handoff_queue_alloc (qsz, dequeue_vector_limit);
+      hq = vlib_handoff_queue_alloc (i, qsz, dequeue_vector_limit);
       vec_add1 (hqm.vlib_handoff_queues, hq);
     }
 

@@ -365,6 +365,11 @@ foreach_vlib_module_reference
   clib_mem_page_sz_t main_heap_page_size, default_hugepage_size;
   u32 main_core;
   u8 relative;
+  u8 main_heap_thread_cache : 1;
+  u8 main_heap_return_pages : 1;
+  u8 main_heap_transparent_hugepages : 1;
+  u8 main_heap_populate : 1;
+  u8 main_heap_intercept_malloc : 1;
 } vlib_config_pre_heap_t;
 
 clib_error_t *vlib_config_yaml_pre_heap (u8 *config, u32 len, vlib_config_pre_heap_t *c);
