@@ -5,7 +5,7 @@ import (
 )
 
 func init() {
-	RegisterNoTopoTests(HttpUnitTest, TcpUnitTest, UdpUnitTest, SvmUnitTest, SessionUnitTest, QuicUnitTest,
+	RegisterNoTopoSuite("NoTopoSuite", HttpUnitTest, TcpUnitTest, UdpUnitTest, SvmUnitTest, SessionUnitTest, QuicUnitTest,
 		QuicQuiclyUnitTest, SessionSegmentHandlesTest, SessionSegmentAddsMqFullTest,
 		SessionFlushDetachTest, SessionForceDetachReuseTest, SessionCtStalePeerTest,
 		SessionDrainHoCleanupTest)

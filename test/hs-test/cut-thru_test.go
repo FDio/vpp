@@ -11,7 +11,7 @@ import (
 )
 
 func init() {
-	RegisterNoTopoTests(BuiltinVperfVclClientCutThruTest, RedisCutThruTest,
+	RegisterNoTopoSuite("NoTopoSuiteCutThru", BuiltinVperfVclClientCutThruTest, RedisCutThruTest,
 		LdpIperfTcpCutThruTest, LdpIperfUdpCutThruTest, VclCutThruSegmentsReaderTest,
 		VclCutThruEpolloutAfterEagainTest, VclCutThruServerEpolloutAfterEagainTest,
 		LdpCutThruLateThreadTest, LdpCutThruCloseBlockedTest)

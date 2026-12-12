@@ -141,8 +141,8 @@ Parallel suite groups
 ---------------------
 
 Ginkgo schedules each top-level ``Ordered`` suite on one worker. HTTP/1,
-H2Spec server checks, and Vperf use several independently scheduled suites so
-the groups can run concurrently with ``PARALLEL=auto``.
+H2Spec server checks, Vperf, and NoTopo use several independently scheduled
+suites so the groups can run concurrently with ``PARALLEL=auto``.
 
 * In ``http1_test.go``, add new tests to the existing ``RegisterHttp1Suite``
   call for the relevant group. Use ``Http1Suite`` for core protocol and server
@@ -159,6 +159,11 @@ the groups can run concurrently with ``PARALLEL=auto``.
   ``RegisterVperfHttpTests`` for HTTP tests in ``VperfSuiteHttp``, and
   ``RegisterManualVperfTests`` for manual comparisons in ``VperfSuiteManual``.
   Manual comparisons are marked pending in CI.
+* Use ``RegisterNoTopoSuite`` with the group name: ``NoTopoSuite`` for the
+  unit tests, ``NoTopoSuiteCutThru``, ``NoTopoSuiteQuic``, and
+  ``NoTopoSuiteNginx`` for the tests of those files, and
+  ``NoTopoSuiteNginxPerf`` and ``NoTopoSuiteNginxPerfInterrupt`` for the
+  nginx performance tests in polling and interrupt mode.
 
 Use a shared prefix to select all matching suites or a unique group name
 for a focused run. For example::

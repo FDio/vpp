@@ -9,7 +9,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 )
 
-var noTopoTests = map[string][]func(s *NoTopoSuite){}
 var noTopoSoloTests = map[string][]func(s *NoTopoSuite){}
 var noTopoMWTests = map[string][]func(s *NoTopoSuite){}
 
@@ -38,9 +37,6 @@ type NoTopoSuite struct {
 	}
 }
 
-func RegisterNoTopoTests(tests ...func(s *NoTopoSuite)) {
-	noTopoTests[GetTestFilename()] = tests
-}
 func RegisterNoTopoSoloTests(tests ...func(s *NoTopoSuite)) {
 	noTopoSoloTests[GetTestFilename()] = tests
 }
@@ -226,24 +222,24 @@ func (s *NoTopoSuite) CreateGenericVclConfig(container *Container) {
 	AssertNil(err, fmt.Sprint(err))
 }
 
-var _ = Describe("NoTopoSuite", Ordered, ContinueOnFailure, Label("Generic"), func() {
-	var s NoTopoSuite
-	BeforeAll(func() {
-		s.SetupSuite()
-	})
-	BeforeEach(func() {
-		s.SetupTest()
-	})
-	AfterAll(func() {
-		s.TeardownSuite()
-	})
-	AfterEach(func() {
-		s.TeardownTest()
-	})
+func RegisterNoTopoSuite(name string, tests ...func(s *NoTopoSuite)) {
+	filename := GetTestFilename()
+	Describe(name, Ordered, ContinueOnFailure, Label("Generic"), func() {
+		var s NoTopoSuite
+		BeforeAll(func() {
+			s.SetupSuite()
+		})
+		BeforeEach(func() {
+			s.SetupTest()
+		})
+		AfterAll(func() {
+			s.TeardownSuite()
+		})
+		AfterEach(func() {
+			s.TeardownTest()
+		})
 
-	for filename, tests := range noTopoTests {
 		for _, test := range tests {
-			test := test
 			pc := reflect.ValueOf(test).Pointer()
 			funcValue := runtime.FuncForPC(pc)
 			testName := filename + "/" + strings.Split(funcValue.Name(), ".")[2]
@@ -252,8 +248,8 @@ var _ = Describe("NoTopoSuite", Ordered, ContinueOnFailure, Label("Generic"), fu
 				test(&s)
 			}, SpecTimeout(TestTimeout))
 		}
-	}
-})
+	})
+}
 
 var _ = Describe("NoTopoSuiteSolo", Ordered, ContinueOnFailure, Serial, Label("Generic"), func() {
 	var s NoTopoSuite
