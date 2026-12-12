@@ -70,6 +70,8 @@ wg_buffer_prepend_rewrite (vlib_main_t *vm, vlib_buffer_t *b0,
       hdr6->udp.checksum =
 	ip6_tcp_udp_icmp_compute_checksum (vm, b0, ip6_0, &bogus);
       ASSERT (bogus == 0);
+      if (hdr6->udp.checksum == 0)
+	hdr6->udp.checksum = 0xffff;
     }
 }
 
