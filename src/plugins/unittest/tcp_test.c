@@ -2600,23 +2600,27 @@ tcp_test_bbr_pipe_ack (tcp_test_bbr_pipe_t *p, u32 lost, tcp_bts_flags_t flags, 
     tc->cc_algo->rcv_ack (tc, &ac);
 }
 
-/* The model state is private to bbr, read it from its format */
+/* The model state is private to bbr, read it from its format. If any of it does not parse, all
+ * of it reads as ~0 and the rates as nan, which match no state the tests expect */
 static void
 tcp_test_bbr_get_state (tcp_connection_t *tc, tcp_test_bbr_state_t *st)
 {
   u8 *s = format (0, "%U%c", tc->cc_algo->format, tc, 0);
   char *c;
+  int n;
 
   clib_memset (st, 0, sizeof (*st));
-  sscanf ((char *) s, "state %u/%u", &st->mode, &st->phase);
+  n = sscanf ((char *) s, "state %u/%u", &st->mode, &st->phase);
   if ((c = strstr ((char *) s, "full_bw_count ")))
-    sscanf (c, "full_bw_count %u", &st->full_bw_count);
+    n += sscanf (c, "full_bw_count %u", &st->full_bw_count);
   if ((c = strstr ((char *) s, "\n")))
-    sscanf (c, " bw %lf", &st->bw);
+    n += sscanf (c, " bw %lf", &st->bw);
   if ((c = strstr ((char *) s, " pace ")))
-    sscanf (c, " pace %lf", &st->pace);
+    n += sscanf (c, " pace %lf", &st->pace);
   if ((c = strstr ((char *) s, "inflight hi/lo ")))
-    sscanf (c, "inflight hi/lo %u", &st->inflight_hi);
+    n += sscanf (c, "inflight hi/lo %u", &st->inflight_hi);
+  if (n != 6)
+    clib_memset (st, 0xff, sizeof (*st));
   vec_free (s);
 }
 
