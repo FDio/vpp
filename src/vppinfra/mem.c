@@ -13,8 +13,39 @@
 #define MAP_FIXED_NOREPLACE MAP_FIXED
 #endif
 
-__clib_export clib_mem_main_t clib_mem_main;
+__clib_export clib_mem_main_t clib_mem_main = {
+  .log_level = CLIB_MEM_LOG_LEVEL_WARN,
+};
 __clib_export __thread clib_mem_thread_main_t clib_mem_thread_main __clib_tls_initial_exec;
+
+__clib_export void
+clib_mem_set_log_cb (clib_mem_log_fn_t *fn)
+{
+  clib_mem_main.log_fn = fn;
+}
+
+__clib_export void
+clib_mem_set_log_level (clib_mem_log_level_t level)
+{
+  clib_mem_main.log_level = level;
+}
+
+__clib_export void
+clib_mem_log (clib_mem_heap_t *h, clib_mem_log_level_t level, char *fmt, ...)
+{
+  clib_mem_main_t *mm = &clib_mem_main;
+  clib_mem_thread_main_t *tm = &clib_mem_thread_main;
+  va_list va;
+
+  if (mm->log_fn == 0 || level > mm->log_level || tm->log_active)
+    return;
+
+  tm->log_active = 1;
+  va_start (va, fmt);
+  mm->log_fn (h, level, fmt, &va);
+  va_end (va);
+  tm->log_active = 0;
+}
 
 __clib_export void
 clib_mem_thread_init ()
