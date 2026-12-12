@@ -452,6 +452,22 @@ func CommandInNetns(s []string, ns string) *exec.Cmd {
 	return appendNetns(s, ns)
 }
 
+// BlockInterfaceEgress drops outgoing packets until the returned function is called.
+func BlockInterfaceEgress(ifName string) func() {
+	output, err := exec.Command("tc", "qdisc", "add", "dev", ifName, "root", "netem", "loss", "100%").CombinedOutput()
+	AssertNil(err, string(output))
+
+	blocked := true
+	return func() {
+		if !blocked {
+			return
+		}
+		output, err := exec.Command("tc", "qdisc", "del", "dev", ifName, "root").CombinedOutput()
+		AssertNil(err, string(output))
+		blocked = false
+	}
+}
+
 func appendNetns(s []string, ns string) *exec.Cmd {
 	var cmd *exec.Cmd
 	if ns == "" {

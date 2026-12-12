@@ -25,6 +25,7 @@ import (
 	"github.com/edwarnicke/exechelper"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/quic-go/qpack"
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 	"github.com/quic-go/quic-go/qlog"
@@ -41,10 +42,19 @@ func init() {
 		VppHttpsConnectProxyHttp1FinDrainTcpTest, VppConnectProxyHttp1ClientFinDrainTcpTest,
 		VppHttpsConnectProxyHttp1ClientEofDrainTest, VppConnectProxyHttp1CancelDrainTest,
 		VppHttpsConnectProxyHttp1CancelDrainTest, VppConnectProxyHttp1CancelCleanupTest,
+		VppConnectProxyHttp1EarlyDataTest, VppConnectProxyHttp1EarlyDataAndFinTest,
+		VppHttpsConnectProxyHttp1EarlyDataTest, VppHttpsConnectProxyHttp1EarlyDataAndEofTest,
+		VppConnectProxyHttp1EarlyRejectTest, VppConnectProxyHttp1ContentLengthTest,
 		VppConnectProxyHttp2CancelDrainTest, VppConnectProxyHttp2ResetAfterEndStreamTest,
+		VppConnectProxyHttp2DataAfterEndStreamTest,
 		VppConnectProxyHttp2CancelCleanupTest, VppConnectProxyHttp2CancelDrainTimeoutTest,
+		VppConnectProxyHttp2EarlyDataTest, VppConnectProxyHttp2EarlyDataZeroBodyTest,
+		VppConnectProxyHttp2EarlyDataAndFinTest,
+		VppConnectProxyHttp2EarlyFinTest, VppConnectProxyHttp2EarlyRejectTest,
 		VppConnectProxyHttp3CancelDrainTest, VppConnectProxyHttp3StopSendingDrainTest,
-		VppConnectProxyHttp3CancelCleanupTest)
+		VppConnectProxyHttp3CancelCleanupTest, VppConnectProxyHttp3EarlyDataTest,
+		VppConnectProxyHttp3EarlyDataAndFinTest, VppConnectProxyHttp3EarlyFinTest,
+		VppConnectProxyHttp3EarlyRejectTest)
 	RegisterVppProxyMWTests(VppProxyHttpGetTcpMWTest, VppProxyHttpGetTcpStartupConfigMWTest, VppProxyHttpPutTcpMWTest, VppProxyTcpIperfMWTest,
 		VppProxyUdpIperfMWTest, VppConnectProxyStressMWTest, VppConnectProxyConnectionFailedMWTest,
 		VppConnectProxyHttp3StopSendingAfterFinMWTest)
@@ -60,6 +70,7 @@ func init() {
 	var smallHttpFifo Stanza
 	smallHttpFifo.NewStanza("http").Append("fifo-size 4k").Close()
 	SetVppUdpProxyTestStartupConfig(smallHttpFifo, VppConnectUdpOversizedCapsuleTest)
+	SetVppProxyTestStartupConfig(smallHttpFifo, VppConnectProxyHttp3EarlyRejectTest)
 	RegisterEnvoyProxyTests(EnvoyHttpGetTcpTest, EnvoyHttpPutTcpTest)
 	RegisterNginxProxyTests(NginxMirroringTest, MirrorMultiThreadTest)
 	RegisterMasqueTests(VppConnectProxyClientDownloadUdpTest, VppConnectProxyClientUploadUdpTest, VppConnectProxyMemLeakTest,
@@ -81,12 +92,18 @@ func init() {
 	var tcpConfig Stanza
 	tcpConfig.NewStanza("tcp").Append("closewait-time 60").Append("timewait-time 5").Close()
 	SetVppProxyTestStartupConfig(tcpConfig, VppConnectProxyHttp1FinDrainTcpTest, VppHttpsConnectProxyHttp1FinDrainTcpTest,
-		VppConnectProxyHttp1ClientFinDrainTcpTest, VppHttpsConnectProxyHttp1ClientEofDrainTest)
+		VppConnectProxyHttp1ClientFinDrainTcpTest, VppHttpsConnectProxyHttp1ClientEofDrainTest,
+		VppConnectProxyHttp1EarlyDataAndFinTest, VppHttpsConnectProxyHttp1EarlyDataAndEofTest)
 	var h2ResetConfig Stanza
 	h2ResetConfig.NewStanza("http").NewStanza("http2").Append("initial-window-size 327680").Close().Close()
 	SetVppProxyTestStartupConfig(h2ResetConfig, VppConnectProxyHttp2CancelDrainTest,
-		VppConnectProxyHttp2ResetAfterEndStreamTest, VppConnectProxyHttp2CancelCleanupTest,
+		VppConnectProxyHttp2ResetAfterEndStreamTest, VppConnectProxyHttp2DataAfterEndStreamTest, VppConnectProxyHttp2CancelCleanupTest,
 		VppConnectProxyHttp2CancelDrainTimeoutTest)
+	var h2EarlyConfig Stanza
+	h2EarlyConfig.NewStanza("http").NewStanza("http2").Append("initial-window-size 16384").Close().Close()
+	SetVppProxyTestStartupConfig(h2EarlyConfig, VppConnectProxyHttp2EarlyDataTest,
+		VppConnectProxyHttp2EarlyDataZeroBodyTest,
+		VppConnectProxyHttp2EarlyDataAndFinTest, VppConnectProxyHttp2EarlyFinTest, VppConnectProxyHttp2EarlyRejectTest)
 }
 
 func VppProxyHttpGetTcpMWTest(s *VppProxySuite) {
@@ -284,20 +301,165 @@ func VppH2ConnectProxyPutTest(s *VppProxySuite) {
 	AssertContains(log, "CONNECT: 'h2' negotiated")
 }
 
+type http2EarlyConnectInput struct {
+	data              bool
+	endStream         bool
+	reject            bool
+	zeroContentLength bool
+}
+
+func VppConnectProxyHttp2EarlyDataTest(s *VppProxySuite) {
+	vppConnectProxyHttp2EarlyInput(s, http2EarlyConnectInput{data: true})
+}
+
+func VppConnectProxyHttp2EarlyDataZeroBodyTest(s *VppProxySuite) {
+	vppConnectProxyHttp2EarlyInput(s, http2EarlyConnectInput{data: true, zeroContentLength: true})
+}
+
+func VppConnectProxyHttp2EarlyDataAndFinTest(s *VppProxySuite) {
+	vppConnectProxyHttp2EarlyInput(s, http2EarlyConnectInput{data: true, endStream: true})
+}
+
+func VppConnectProxyHttp2EarlyFinTest(s *VppProxySuite) {
+	vppConnectProxyHttp2EarlyInput(s, http2EarlyConnectInput{endStream: true})
+}
+
+func VppConnectProxyHttp2EarlyRejectTest(s *VppProxySuite) {
+	vppConnectProxyHttp2EarlyInput(s, http2EarlyConnectInput{data: true, reject: true})
+}
+
+func vppConnectProxyHttp2EarlyInput(s *VppProxySuite, input http2EarlyConnectInput) {
+	const timeout = 15 * time.Second
+	vpp := s.Containers.VppProxy.VppInstance
+	proxyAddr := net.JoinHostPort(s.VppProxyAddr(), fmt.Sprint(s.Ports.Proxy))
+	Log(vpp.Vppctl("test proxy server server-uri https://%s", proxyAddr))
+
+	targetAddr, err := net.ResolveTCPAddr("tcp4", net.JoinHostPort(s.ServerAddr(), fmt.Sprint(s.Ports.Server)))
+	AssertNil(err)
+	listener, err := net.ListenTCP("tcp4", targetAddr)
+	AssertNil(err)
+	defer listener.Close()
+	unblock := BlockInterfaceEgress(s.Interfaces.Server.Host.Name())
+	defer unblock()
+
+	if input.reject {
+		AssertNil(listener.Close())
+	}
+	raw, err := net.DialTimeout("tcp", proxyAddr, timeout)
+	AssertNil(err)
+	defer raw.Close()
+	conn := tls.Client(raw, &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"h2"}})
+	peer := http2RxHandshake(conn)
+	AssertEqual("h2", conn.ConnectionState().NegotiatedProtocol)
+	AssertEqual(int64(16384), peer.initialWindow)
+	AssertNil(conn.SetDeadline(time.Now().Add(timeout)))
+	fields := []hpack.HeaderField{
+		{Name: ":method", Value: "CONNECT"}, {Name: ":authority", Value: targetAddr.String()},
+	}
+	if input.zeroContentLength {
+		fields = append(fields, hpack.HeaderField{Name: "content-length", Value: "0"})
+	}
+	AssertNil(peer.headers(1, fields, false, false))
+
+	var payload []byte
+	if input.data {
+		const padding = 13
+		first := bytes.Repeat([]byte("a"), int(peer.initialWindow)/2)
+		second := bytes.Repeat([]byte("b"), int(peer.initialWindow)-len(first)-padding-1)
+		AssertNil(peer.data(1, first, false, padding))
+		AssertNil(peer.data(1, second, input.endStream, 0))
+		payload = append(first, second...)
+	} else {
+		AssertNil(peer.data(1, nil, input.endStream, 0))
+	}
+	wantWindow := peer.streams[1]
+	AssertNil(peer.headers(3, http2RxRequest(proxyAddr, "GET"), true, false))
+	_, status, err := peer.response(3)
+	AssertNil(err, "a sibling stream must complete while CONNECT is pending")
+	AssertEqual("400", status)
+	AssertEqual(wantWindow, peer.streams[1], "the pending tunnel must receive no stream credit")
+	Eventually(func() string { return vpp.Vppctl("show session verbose 2") }, timeout, 100*time.Millisecond).
+		Should(WithTransform(func(output string) string {
+			_, stream, _ := strings.Cut(output, "[H2] stream_id 1 ")
+			stream, _, _ = strings.Cut(stream, "\n[")
+			return stream
+		}, And(ContainSubstring(fmt.Sprintf("our_wnd %d ", wantWindow)), ContainSubstring("Rx fifo: cursize 0 "))),
+			"VPP must consume the frames without publishing the early payload")
+	unblock()
+
+	AssertNil(conn.SetDeadline(time.Now().Add(timeout)))
+	if input.reject {
+		AssertEqual(int64(0), wantWindow, "the client has exhausted the CONNECT stream window")
+		_, status, err := peer.response(1)
+		AssertNil(err)
+		AssertEqual("502", status)
+		AssertNil(peer.expectReset(1, http2.ErrCodeNo), "the completed rejection must cancel the upload")
+		AssertNil(peer.headers(5, http2RxRequest(proxyAddr, "GET"), true, false))
+		_, status, err = peer.response(5)
+		AssertNil(err, "rejecting CONNECT must leave the connection usable")
+		AssertEqual("400", status)
+		return
+	}
+	for {
+		frame, err := peer.framer.ReadFrame()
+		AssertNil(err)
+		if headers, ok := frame.(*http2.MetaHeadersFrame); ok {
+			AssertEqual(uint32(1), headers.StreamID)
+			AssertEqual("200", headers.PseudoValue("status"))
+			AssertEqual(false, headers.StreamEnded())
+			break
+		}
+		_, err = peer.control(frame)
+		AssertNil(err)
+	}
+	AssertNil(listener.SetDeadline(time.Now().Add(timeout)))
+	backend, err := listener.AcceptTCP()
+	AssertNil(err)
+	defer backend.Close()
+	if !input.endStream {
+		AssertNil(backend.SetReadDeadline(time.Now().Add(timeout)))
+		got := make([]byte, len(payload))
+		_, err := io.ReadFull(backend, got)
+		AssertNil(err, "the backend must receive early DATA without another client write")
+		AssertEqual(payload, got)
+		payload = []byte("after acceptance")
+		AssertNil(conn.SetDeadline(time.Now().Add(timeout)))
+		AssertNil(peer.data(1, payload, true, 0), "stream credit must resume after acceptance")
+	}
+	AssertNil(backend.SetReadDeadline(time.Now().Add(timeout)))
+	got, err := io.ReadAll(io.LimitReader(backend, int64(len(payload)+1)))
+	AssertNil(err, "the backend must receive EOF after the payload")
+	AssertEqual(string(payload), string(got))
+	if input.endStream && !input.data {
+		// The empty early FIN left stream credit available even after acceptance.
+		AssertNil(conn.SetDeadline(time.Now().Add(timeout)))
+		AssertNil(peer.data(1, []byte("after FIN"), false, 0))
+		AssertNil(peer.expectReset(1, http2.ErrCodeStreamClosed), "DATA after early FIN must reset the tunnel")
+		AssertNil(peer.headers(5, http2RxRequest(proxyAddr, "GET"), true, false))
+		_, status, err := peer.response(5)
+		AssertNil(err)
+		AssertEqual("400", status)
+	}
+}
+
 func VppConnectProxyHttp2CancelDrainTest(s *VppProxySuite) {
-	vppConnectProxyHttp2Reset(s, http2.ErrCodeCancel, false, proxyResetBackendDrain)
+	vppConnectProxyHttp2Reset(s, http2.ErrCodeCancel, proxyPeerReset, proxyResetBackendDrain)
 }
 
 func VppConnectProxyHttp2ResetAfterEndStreamTest(s *VppProxySuite) {
-	vppConnectProxyHttp2Reset(s, http2.ErrCodeConnect, true, proxyResetBackendDrain)
+	vppConnectProxyHttp2Reset(s, http2.ErrCodeConnect, proxyPeerResetAfterFin, proxyResetBackendDrain)
+}
+
+func VppConnectProxyHttp2DataAfterEndStreamTest(s *VppProxySuite) {
+	vppConnectProxyHttp2Reset(s, http2.ErrCodeStreamClosed, proxyPeerDataAfterFin, proxyResetBackendDrain)
 }
 
 func VppConnectProxyHttp2CancelCleanupTest(s *VppProxySuite) {
-	vppConnectProxyHttp2Reset(s, http2.ErrCodeInternal, false, proxyResetBackendClose)
+	vppConnectProxyHttp2Reset(s, http2.ErrCodeInternal, proxyPeerReset, proxyResetBackendClose)
 }
 
 func VppConnectProxyHttp2CancelDrainTimeoutTest(s *VppProxySuite) {
-	vppConnectProxyHttp2Reset(s, http2.ErrCodeCancel, false, proxyResetBackendStall)
+	vppConnectProxyHttp2Reset(s, http2.ErrCodeCancel, proxyPeerReset, proxyResetBackendStall)
 }
 
 func proxyActiveFifos(vpp *VppInstance) int {
@@ -318,6 +480,14 @@ const (
 	proxyResetBackendDrain proxyResetBackendAction = iota
 	proxyResetBackendClose
 	proxyResetBackendStall
+)
+
+type proxyPeerFrameSequence int
+
+const (
+	proxyPeerReset proxyPeerFrameSequence = iota
+	proxyPeerResetAfterFin
+	proxyPeerDataAfterFin
 )
 
 func connectProxyResetPayload() []byte {
@@ -392,7 +562,7 @@ func waitForConnectProxyAcceptedUpload(vpp *VppInstance, backend string, size in
 	}, timeout, 100*time.Millisecond).Should(Equal(size), "HTTP must accept the full upload before reset with data still queued")
 }
 
-func vppConnectProxyHttp2Reset(s *VppProxySuite, code http2.ErrCode, endStream bool, action proxyResetBackendAction) {
+func vppConnectProxyHttp2Reset(s *VppProxySuite, code http2.ErrCode, sequence proxyPeerFrameSequence, action proxyResetBackendAction) {
 	const timeout = 15 * time.Second
 	vpp := s.Containers.VppProxy.VppInstance
 	proxyAddr := net.JoinHostPort(s.VppProxyAddr(), fmt.Sprint(s.Ports.Proxy))
@@ -443,17 +613,24 @@ func vppConnectProxyHttp2Reset(s *VppProxySuite, code http2.ErrCode, endStream b
 	tunnel := `(?m)\[H2\] stream_id 1[ \t]`
 	queuedUpload := backend + `[ \t]+[0-9]+[ \t]+[1-9][0-9]*[ \t]*\r?$`
 	AssertNil(conn.SetDeadline(time.Now().Add(timeout)))
-	if endStream {
+	if sequence != proxyPeerReset {
 		// Put both frames in one TLS write so the first END_STREAM queues its
 		// half-close notification before the reset can supersede it.
 		var batch bytes.Buffer
 		writer := http2.NewFramer(&batch, nil)
 		AssertNil(writer.WriteData(1, true, nil))
-		AssertNil(writer.WriteRSTStream(1, code))
+		if sequence == proxyPeerDataAfterFin {
+			AssertNil(writer.WriteData(1, false, []byte("late DATA")))
+		} else {
+			AssertNil(writer.WriteRSTStream(1, code))
+		}
 		_, err := conn.Write(batch.Bytes())
 		AssertNil(err)
 	} else {
 		AssertNil(peer.framer.WriteRSTStream(1, code))
+	}
+	if sequence == proxyPeerDataAfterFin {
+		AssertNil(peer.expectReset(1, code))
 	}
 	Eventually(func() string { return vpp.Vppctl("show session verbose 1") }, timeout, 100*time.Millisecond).
 		Should(And(Not(MatchRegexp(tunnel)), MatchRegexp(queuedUpload)), "the HTTP/2 stream must retire while the backend still has queued bytes")
@@ -1874,6 +2051,8 @@ func VppConnectProxyHttp3TargetUnreachableMWTest(s *MasqueSuite) {
 	AssertNotNil(<-finished)
 
 	vppConnectProxyClientHttp3CheckCleanup(s)
+	stats := s.Containers.VppClient.VppInstance.Vppctl("show http connect proxy client stats")
+	Expect(stats).To(MatchRegexp(`(?m)^ +1 target unreachable\r?$`), "the proxy client must receive the CONNECT rejection")
 }
 
 func VppConnectProxyHttp3ServerClosedTcpMWTest(s *MasqueSuite) {
@@ -2385,6 +2564,169 @@ func VppConnectProxyHttp3FinDrainTcpMWTest(s *MasqueSuite) {
 	vppConnectProxyFinDrainTcp(s, true)
 }
 
+func VppConnectProxyHttp1EarlyDataTest(s *VppProxySuite) {
+	vppConnectProxyHttp1EarlyData(s, false, false)
+}
+
+func VppConnectProxyHttp1EarlyDataAndFinTest(s *VppProxySuite) {
+	vppConnectProxyHttp1EarlyData(s, false, true)
+}
+
+func VppHttpsConnectProxyHttp1EarlyDataTest(s *VppProxySuite) {
+	vppConnectProxyHttp1EarlyData(s, true, false)
+}
+
+func VppHttpsConnectProxyHttp1EarlyDataAndEofTest(s *VppProxySuite) {
+	vppConnectProxyHttp1EarlyData(s, true, true)
+}
+
+func vppConnectProxyHttp1EarlyData(s *VppProxySuite, useTLS, earlyEOF bool) {
+	const timeout = 15 * time.Second
+	const first, second = "payload in the CONNECT write", " then in a later write"
+	vpp := s.Containers.VppProxy.VppInstance
+	proxyAddr := net.JoinHostPort(s.VppProxyAddr(), fmt.Sprint(s.Ports.Proxy))
+	scheme := "http"
+	if useTLS {
+		scheme = "https"
+	}
+	Log(vpp.Vppctl("test proxy server server-uri %s://%s", scheme, proxyAddr))
+
+	targetAddr, err := net.ResolveTCPAddr("tcp4", net.JoinHostPort(s.ServerAddr(), fmt.Sprint(s.Ports.Server)))
+	AssertNil(err)
+	listener, err := net.ListenTCP("tcp4", targetAddr)
+	AssertNil(err)
+	defer listener.Close()
+	unblock := BlockInterfaceEgress(s.Interfaces.Server.Host.Name())
+	defer unblock()
+
+	raw, err := net.DialTimeout("tcp", proxyAddr, timeout)
+	AssertNil(err)
+	tcp := raw.(*net.TCPConn)
+	defer tcp.Close()
+	AssertNil(tcp.SetDeadline(time.Now().Add(timeout)))
+	var conn net.Conn = tcp
+	closeWrite := tcp.CloseWrite
+	transport := `\[T\][^\n]*->` + regexp.QuoteMeta(tcp.LocalAddr().String())
+	eofState := "CLOSE_WAIT"
+	if useTLS {
+		secure := tls.Client(tlsCloseNotifyConn{tcp}, &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"http/1.1"}})
+		AssertNil(secure.Handshake())
+		AssertEqual("http/1.1", secure.ConnectionState().NegotiatedProtocol)
+		conn = secure
+		closeWrite = secure.CloseWrite
+		transport = `\[TLS\][^\n]*`
+		eofState = "CLOSING"
+	}
+
+	expectPending := func(queued int, eof bool) {
+		httpState, transportState := "ESTABLISHED", `[A-Z_]+`
+		if eof {
+			httpState, transportState = "TRANSPORT-CLOSED?", eofState
+		}
+		Eventually(func() string { return vpp.Vppctl("show session verbose 1") }, timeout, 100*time.Millisecond).
+			Should(And(
+				MatchRegexp(`\[H1\][^\n]*[ \t]+`+httpState+`[ \t]*0[ \t]+0[ \t]*(\r?\n|$)`),
+				MatchRegexp(fmt.Sprintf(`%s[ \t]+%s[ \t]+%d[ \t]+[0-9]+[ \t]*(\r?\n|$)`, transport, transportState, queued)),
+			), "the pending CONNECT must keep payload in transport RX while app RX is empty")
+	}
+	_, err = fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n%s", targetAddr, targetAddr, first)
+	AssertNil(err)
+	expectPending(len(first), false)
+	AssertNil(conn.SetWriteDeadline(time.Now().Add(timeout)))
+	_, err = io.WriteString(conn, second)
+	AssertNil(err)
+	if earlyEOF {
+		AssertNil(closeWrite())
+	}
+	expectPending(len(first)+len(second), earlyEOF)
+	unblock()
+
+	AssertNil(conn.SetReadDeadline(time.Now().Add(timeout)))
+	response, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
+	AssertNil(err)
+	AssertEqual(http.StatusOK, response.StatusCode)
+	AssertNil(listener.SetDeadline(time.Now().Add(timeout)))
+	backend, err := listener.AcceptTCP()
+	AssertNil(err)
+	defer backend.Close()
+	AssertNil(backend.SetReadDeadline(time.Now().Add(timeout)))
+	got := make([]byte, len(first)+len(second))
+	_, err = io.ReadFull(backend, got)
+	AssertNil(err, "the backend must receive early payload without another client write")
+	AssertEqual(first+second, string(got))
+	if !earlyEOF {
+		AssertNil(closeWrite())
+	}
+	n, err := backend.Read(make([]byte, 1))
+	AssertEqual(0, n, "the backend must receive exactly the early payload")
+	AssertEqual(io.EOF, err, "the backend must receive EOF after the payload")
+}
+
+func VppConnectProxyHttp1EarlyRejectTest(s *VppProxySuite) {
+	const timeout = 15 * time.Second
+	vpp := s.Containers.VppProxy.VppInstance
+	proxyAddr := net.JoinHostPort(s.VppProxyAddr(), fmt.Sprint(s.Ports.Proxy))
+	Log(vpp.Vppctl("test proxy server server-uri http://%s", proxyAddr))
+	conn, err := net.DialTimeout("tcp", proxyAddr, timeout)
+	AssertNil(err)
+	defer conn.Close()
+	AssertNil(conn.SetDeadline(time.Now().Add(timeout)))
+	_, err = io.WriteString(conn, "CONNECT invalid.example:443 HTTP/1.1\r\nHost: invalid.example:443\r\nConnection: close\r\n\r\nearly payload")
+	AssertNil(err)
+	reader := bufio.NewReader(conn)
+	response, err := http.ReadResponse(reader, &http.Request{Method: http.MethodConnect})
+	AssertNil(err)
+	AssertEqual(http.StatusBadRequest, response.StatusCode)
+	AssertEqual(true, response.Close, "the rejection must advertise connection closure")
+	_, err = reader.ReadByte()
+	AssertEqual(io.EOF, err, "the proxy must close after the rejection")
+}
+
+func VppConnectProxyHttp1ContentLengthTest(s *VppProxySuite) {
+	const timeout = 15 * time.Second
+	const payload = "ping"
+	vpp := s.Containers.VppProxy.VppInstance
+	proxyAddr := net.JoinHostPort(s.VppProxyAddr(), fmt.Sprint(s.Ports.Proxy))
+	targetAddr, err := net.ResolveTCPAddr("tcp4", net.JoinHostPort(s.ServerAddr(), fmt.Sprint(s.Ports.Server)))
+	AssertNil(err)
+	listener, err := net.ListenTCP("tcp4", targetAddr)
+	AssertNil(err)
+	defer listener.Close()
+	Log(vpp.Vppctl("test proxy server server-uri http://%s", proxyAddr))
+
+	connect := func(length string) *http.Response {
+		conn, err := net.DialTimeout("tcp", proxyAddr, timeout)
+		AssertNil(err)
+		DeferCleanup(conn.Close)
+		AssertNil(conn.SetDeadline(time.Now().Add(timeout)))
+		_, err = fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\nContent-Length: %s\r\n\r\n%s",
+			targetAddr, targetAddr, length, payload)
+		AssertNil(err)
+		response, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
+		AssertNil(err)
+		return response
+	}
+	for _, length := range []string{"4", "oops", "", "18446744073709551616"} {
+		response := connect(length)
+		AssertEqual(http.StatusBadRequest, response.StatusCode, "CONNECT with Content-Length %q", length)
+		AssertEqual(true, response.Close, "CONNECT framing errors must close the connection")
+	}
+	AssertNil(listener.SetDeadline(time.Now().Add(100 * time.Millisecond)))
+	_, err = listener.AcceptTCP()
+	AssertMatchError(err, os.ErrDeadlineExceeded, "invalid CONNECT framing must never reach the backend")
+
+	AssertEqual(http.StatusOK, connect("0").StatusCode)
+	AssertNil(listener.SetDeadline(time.Now().Add(timeout)))
+	backend, err := listener.AcceptTCP()
+	AssertNil(err)
+	defer backend.Close()
+	AssertNil(backend.SetReadDeadline(time.Now().Add(timeout)))
+	got := make([]byte, len(payload))
+	_, err = io.ReadFull(backend, got)
+	AssertNil(err, "Content-Length: 0 must allow early tunnel data")
+	AssertEqual(payload, string(got))
+}
+
 func VppConnectProxyHttp1FinDrainTcpTest(s *VppProxySuite) {
 	vppConnectProxyHttp1FinDrain(s, false)
 }
@@ -2677,6 +3019,151 @@ func vppConnectProxyHttp1FinDrain(s *VppProxySuite, useTLS bool) {
 	}
 	Eventually(func() string { return vpp.Vppctl("show session") }, timeout, 100*time.Millisecond).
 		Should(Equal(listenerSessions), "only the proxy listeners should remain")
+}
+
+func VppConnectProxyHttp3EarlyDataTest(s *VppProxySuite) {
+	vppConnectProxyHttp3EarlyData(s, []byte("early tunnel data"), false)
+}
+
+func VppConnectProxyHttp3EarlyDataAndFinTest(s *VppProxySuite) {
+	vppConnectProxyHttp3EarlyData(s, []byte("early tunnel data before FIN"), true)
+}
+
+func VppConnectProxyHttp3EarlyFinTest(s *VppProxySuite) {
+	vppConnectProxyHttp3EarlyData(s, nil, true)
+}
+
+func VppConnectProxyHttp3EarlyRejectTest(s *VppProxySuite) {
+	const timeout = 15 * time.Second
+	const window = 4 << 10 // The HTTP FIFO size sets the QUIC stream window.
+	vpp := s.Containers.VppProxy.VppInstance
+	proxyAddr := net.JoinHostPort(s.VppProxyAddr(), fmt.Sprint(s.Ports.Proxy))
+	targetAddr := net.JoinHostPort(s.ServerAddr(), fmt.Sprint(s.Ports.Server))
+	Log(vpp.Vppctl("test proxy server server-uri https://%s http3", proxyAddr))
+	unblock := BlockInterfaceEgress(s.Interfaces.Server.Host.Name())
+	defer unblock()
+
+	conn := H3ClientConnect(proxyAddr)
+	defer conn.CloseWithError(0, "")
+	control, err := conn.OpenUniStream()
+	AssertNil(err)
+	_, err = control.Write([]byte{0x00, 0x04, 0x00})
+	AssertNil(err)
+	stream, err := conn.OpenStream()
+	AssertNil(err)
+	AssertNil(stream.SetWriteDeadline(time.Now().Add(timeout)))
+	headers := http3EarlyHeaders([]qpack.HeaderField{
+		{Name: ":method", Value: "CONNECT"}, {Name: ":authority", Value: targetAddr},
+	})
+	data := http3FinFrame(0, make([]byte, 3*window))
+	first := window - len(headers)
+	_, err = stream.Write(append(headers, data[:first]...))
+	AssertNil(err)
+	streamSession := http3QuicStreamSession(stream.StreamID())
+	sessionDetails := func() string { return vpp.Vppctl("show session verbose 2") }
+	Eventually(sessionDetails, timeout, 100*time.Millisecond).Should(And(
+		ContainSubstring("req state: wait app reply"),
+		WithTransform(streamSession, And(ContainSubstring(fmt.Sprintf("rcv-wnd %d ", window)),
+			ContainSubstring(fmt.Sprintf("Rx fifo: cursize %d ", first)))),
+	), "early CONNECT data must exhaust the QUIC window while the proxy is connecting")
+	unblock()
+
+	AssertNil(stream.SetReadDeadline(time.Now().Add(timeout)))
+	AssertEmpty(http3ReadEarlyResponse(stream, "502"))
+	// Consume multiple window updates after the response has closed its send side.
+	AssertNil(stream.SetWriteDeadline(time.Now().Add(timeout)))
+	_, err = stream.Write(data[first:])
+	AssertNil(err, "the rejected upload must receive credit to reach FIN")
+	AssertNil(stream.Close())
+	Eventually(sessionDetails, timeout, 100*time.Millisecond).Should(And(
+		Not(ContainSubstring("Verbose output suppressed")),
+		WithTransform(streamSession, BeEmpty()),
+	), "the rejected QUIC stream must close after the client sends FIN")
+
+	sibling, err := conn.OpenStream()
+	AssertNil(err)
+	AssertNil(sibling.SetDeadline(time.Now().Add(timeout)))
+	_, err = sibling.Write(http3EarlyHeaders([]qpack.HeaderField{
+		{Name: ":method", Value: "GET"}, {Name: ":scheme", Value: "https"},
+		{Name: ":authority", Value: proxyAddr}, {Name: ":path", Value: "/"},
+	}))
+	AssertNil(err)
+	http3CloseRequest(sibling, http3.ErrCodeNoError)
+	AssertEmpty(http3ReadEarlyResponse(sibling, "400"), "a sibling request must complete on the same QUIC connection")
+}
+
+func vppConnectProxyHttp3EarlyData(s *VppProxySuite, payload []byte, earlyFin bool) {
+	const timeout = 15 * time.Second
+	vpp := s.Containers.VppProxy.VppInstance
+	proxyAddr := net.JoinHostPort(s.VppProxyAddr(), fmt.Sprint(s.Ports.Proxy))
+	Log(vpp.Vppctl("test proxy server server-uri https://%s http3", proxyAddr))
+
+	targetAddr, err := net.ResolveTCPAddr("tcp4", net.JoinHostPort(s.ServerAddr(), fmt.Sprint(s.Ports.Server)))
+	AssertNil(err)
+	listener, err := net.ListenTCP("tcp4", targetAddr)
+	AssertNil(err)
+	defer listener.Close()
+
+	unblock := BlockInterfaceEgress(s.Interfaces.Server.Host.Name())
+	defer unblock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	conn, err := quic.DialAddr(ctx, proxyAddr,
+		&tls.Config{InsecureSkipVerify: true, NextProtos: []string{"h3"}}, nil)
+	AssertNil(err)
+	defer conn.CloseWithError(0, "")
+	client := (&http3.Transport{}).NewClientConn(conn)
+	stream, err := client.OpenRequestStream(ctx)
+	AssertNil(err)
+	AssertNil(stream.SetWriteDeadline(time.Now().Add(timeout)))
+	req, err := http.NewRequest(http.MethodConnect, "https://"+targetAddr.String(), nil)
+	AssertNil(err)
+	AssertNil(stream.SendRequestHeader(req))
+	queued := 0
+	if len(payload) != 0 {
+		n, err := stream.Write(payload)
+		AssertNil(err)
+		AssertEqual(len(payload), n)
+		queued = len(http3FinFrame(0, payload))
+	}
+	streamState := "ESTABLISHED"
+	if earlyFin {
+		AssertNil(stream.Close())
+		streamState = "CLOSING"
+	}
+
+	// Only this connection has a request stream. CLOSING on its QUIC session
+	// confirms VPP has received FIN and all bytes preceding it.
+	Eventually(func() string { return vpp.Vppctl("show session verbose 2") }, timeout, 100*time.Millisecond).
+		Should(And(
+			ContainSubstring("req state: wait app reply"),
+			WithTransform(http3QuicStreamSession(stream.StreamID()), And(
+				MatchRegexp(`^[^\r\n]*\b`+streamState+`\b`),
+				ContainSubstring(fmt.Sprintf("Rx fifo: cursize %d ", queued)),
+			)),
+		), "early tunnel input must remain in QUIC while CONNECT is pending")
+	unblock()
+
+	AssertNil(stream.SetReadDeadline(time.Now().Add(timeout)))
+	resp, err := stream.ReadResponse()
+	AssertNil(err)
+	AssertHttpStatus(resp, http.StatusOK)
+	AssertNil(listener.SetDeadline(time.Now().Add(timeout)))
+	backend, err := listener.AcceptTCP()
+	AssertNil(err)
+	defer backend.Close()
+	AssertNil(backend.SetReadDeadline(time.Now().Add(timeout)))
+	got := make([]byte, len(payload))
+	_, err = io.ReadFull(backend, got)
+	AssertNil(err, "the backend must receive the early payload without another client write")
+	AssertEqual(string(payload), string(got))
+	if !earlyFin {
+		AssertNil(stream.Close())
+	}
+	n, err := backend.Read(make([]byte, 1))
+	AssertEqual(0, n, "the backend must receive exactly the early payload")
+	AssertEqual(io.EOF, err, "the backend must receive FIN after the payload")
 }
 
 func VppConnectProxyHttp3CancelDrainTest(s *VppProxySuite) {

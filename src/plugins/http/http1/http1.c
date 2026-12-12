@@ -136,6 +136,13 @@ http1_req_state_is_body_tx (const http_ctx_t *req)
 }
 
 static_always_inline bool
+http1_pending_tcp_connect (const http_ctx_t *hc, const http_ctx_t *req)
+{
+  return (hc->flags & HTTP_CONN_F_IS_SERVER) && req->req_state == HTTP_REQ_STATE_WAIT_APP_REPLY &&
+	 (req->req_flags & HTTP_REQ_F_IS_TUNNEL) && http_req_is_tcp_connect (req);
+}
+
+static_always_inline bool
 http1_server_reply_pending (const http_ctx_t *hc, const http_ctx_t *req)
 {
   return (hc->flags & HTTP_CONN_F_IS_SERVER) && !(req->req_flags & HTTP_REQ_F_RX_STREAMING) &&
@@ -182,21 +189,29 @@ http1_close_completed_reply (http_ctx_t *hc, http_ctx_t *req)
 static int
 http1_response_tx_complete (http_ctx_t *hc, http_ctx_t *req)
 {
-  if (req->req_flags & HTTP_REQ_F_RX_STREAMING)
+  if (req->req_flags & (HTTP_REQ_F_RX_STREAMING | HTTP_REQ_F_TUNNEL_REJECTED))
     {
+      if ((req->req_flags & HTTP_REQ_F_TUNNEL_REJECTED) && http_io_ts_max_read (hc))
+	http_io_ts_drain_all (hc);
       http_req_state_change (req, HTTP_REQ_STATE_IDLE);
       session_transport_closed_notify (&req->connection);
       http_disconnect_transport (hc);
       return 1;
     }
 
-  if (hc->state == HTTP_CONN_STATE_TRANSPORT_CLOSED && (hc->flags & HTTP_CONN_F_IS_SERVER))
+  if (!(hc->flags & HTTP_CONN_F_IS_SERVER))
+    return 0;
+
+  if (http_req_is_tcp_tunnel (req))
     {
-      if (http_req_is_tcp_tunnel (req))
+      if (hc->state == HTTP_CONN_STATE_TRANSPORT_CLOSED)
 	http1_tunnel_transport_close (hc, req, false);
-      else if (req->req_state == HTTP_REQ_STATE_WAIT_TRANSPORT_METHOD)
-	session_transport_closing_notify (&req->connection);
+      else
+	http_io_ts_after_read (hc, 0);
     }
+  else if (hc->state == HTTP_CONN_STATE_TRANSPORT_CLOSED &&
+	   req->req_state == HTTP_REQ_STATE_WAIT_TRANSPORT_METHOD)
+    session_transport_closing_notify (&req->connection);
   return 0;
 }
 
@@ -1029,7 +1044,7 @@ http1_identify_message_body (http_ctx_t *hc, http_ctx_t *req, u8 *rx_buf, http_s
       req->body_offset = req->control_data_len;
       return HTTP1_PARSE_OK;
     }
-  if (req->req_flags & HTTP_REQ_F_IS_TUNNEL)
+  if ((req->req_flags & HTTP_REQ_F_IS_TUNNEL) && !http_req_is_tcp_connect (req))
     {
       HTTP_DBG (2, "tunnel, no message-body");
       return HTTP1_PARSE_OK;
@@ -1041,7 +1056,9 @@ http1_identify_message_body (http_ctx_t *hc, http_ctx_t *req, u8 *rx_buf, http_s
       return HTTP1_PARSE_OK;
     }
 
-  if (http_parse_content_length (req, rx_buf))
+  /* TCP CONNECT can carry early tunnel bytes only after a bodyless request. */
+  if (http_parse_content_length (req, rx_buf) ||
+      ((req->req_flags & HTTP_REQ_F_IS_TUNNEL) && req->body_len))
     {
       *ec = HTTP_STATUS_BAD_REQUEST;
       return HTTP1_PARSE_ERROR;
@@ -1476,13 +1493,15 @@ http1_req_state_wait_transport_method (http_ctx_t *hc, http_ctx_t *req, transpor
       return HTTP_SM_CONTINUE;
     }
 
+  bool hold_tunnel_rx = false;
   req->to_recv = req->body_len - body_sent;
   if (req->to_recv == 0)
     {
-      /* drop everything, we do not support pipelining */
-      http_io_ts_drain_all (hc);
-      /* all sent, we are done */
       http_req_state_change (req, HTTP_REQ_STATE_WAIT_APP_REPLY);
+      /* Leave early TCP tunnel bytes in the transport FIFO until acceptance. */
+      hold_tunnel_rx = http1_pending_tcp_connect (hc, req);
+      if (!hold_tunnel_rx)
+	http_io_ts_drain_all (hc);
     }
   else
     {
@@ -1493,7 +1512,7 @@ http1_req_state_wait_transport_method (http_ctx_t *hc, http_ctx_t *req, transpor
     }
 
   http1_parse_state_reset (req);
-  http_io_ts_after_read (hc, !http_io_ts_max_read (hc));
+  http_io_ts_after_read (hc, hold_tunnel_rx || !http_io_ts_max_read (hc));
   http_app_worker_rx_notify (req);
 
   return HTTP_SM_STOP;
@@ -1845,6 +1864,7 @@ http1_req_state_wait_app_reply (http_ctx_t *hc, http_ctx_t *req, transport_send_
   http_reply_framing_t framing;
   http_sm_result_t sm_result = HTTP_SM_ERROR;
   http_req_state_t next_state = HTTP_REQ_STATE_WAIT_TRANSPORT_METHOD;
+  const bool tcp_connect = http1_pending_tcp_connect (hc, req);
 
   http_get_app_msg (req, &msg, 1);
 
@@ -1865,10 +1885,23 @@ http1_req_state_wait_app_reply (http_ctx_t *hc, http_ctx_t *req, transport_send_
 
   http_io_as_drain (req, sizeof (msg));
 
-  if (http_reply_get_framing (req, &msg, &framing))
+  if (http_reply_get_framing (req, &msg, &framing) ||
+      (tcp_connect && msg.code == HTTP_STATUS_SWITCHING_PROTOCOLS))
     {
       sc = HTTP_STATUS_INTERNAL_ERROR;
       goto error;
+    }
+
+  if (tcp_connect)
+    {
+      if (msg.code < HTTP_STATUS_OK)
+	next_state = HTTP_REQ_STATE_WAIT_APP_REPLY;
+      else if (msg.code >= HTTP_STATUS_MULTIPLE_CHOICES)
+	{
+	  req->req_flags |= HTTP_REQ_F_TUNNEL_REJECTED;
+	  if (http_io_ts_max_read (hc))
+	    http_io_ts_drain_all (hc);
+	}
     }
 
   vec_reset_length (http_tx_buf (hc));
@@ -1891,7 +1924,7 @@ http1_req_state_wait_app_reply (http_ctx_t *hc, http_ctx_t *req, transport_send_
    * 2xx (Successful) response to CONNECT or with a status code of 101
    * (Switching Protocols). */
   if ((req->req_flags & HTTP_REQ_F_IS_TUNNEL) &&
-      (http_status_code_str[msg.code][0] == '2' || msg.code == HTTP_STATUS_SWITCHING_PROTOCOLS))
+      (http_status_is_success (msg.code) || msg.code == HTTP_STATUS_SWITCHING_PROTOCOLS))
     {
       ASSERT (msg.data.body_len == 0);
       next_state = (req->req_flags & HTTP_REQ_F_CONNECT_UDP_DRAFT03) ?
@@ -1919,7 +1952,7 @@ http1_req_state_wait_app_reply (http_ctx_t *hc, http_ctx_t *req, transport_send_
     {
       if (framing.send_content_length)
 	http_tx_buf (hc) = format (http_tx_buf (hc), content_len_template, msg.data.body_len);
-      if (req->req_flags & HTTP_REQ_F_RX_STREAMING)
+      if (req->req_flags & (HTTP_REQ_F_RX_STREAMING | HTTP_REQ_F_TUNNEL_REJECTED))
 	http_tx_buf (hc) = format (http_tx_buf (hc), "Connection: close\r\n");
     }
 
@@ -1966,6 +1999,8 @@ http1_req_state_wait_app_reply (http_ctx_t *hc, http_ctx_t *req, transport_send_
   return sm_result;
 
 error:
+  if (tcp_connect && http_io_ts_max_read (hc))
+    http_io_ts_drain_all (hc);
   http1_send_error (hc, sc, sp);
   session_transport_closing_notify (&req->connection);
   http_disconnect_transport (hc);
@@ -2632,6 +2667,15 @@ http1_transport_rx_callback (http_ctx_t *hc)
   else
     req = http1_conn_get_req (hc);
 
+  if (http1_pending_tcp_connect (hc, req))
+    return;
+  if (req->req_flags & HTTP_REQ_F_TUNNEL_REJECTED)
+    {
+      if (http_io_ts_max_read (hc))
+	http_io_ts_drain_all (hc);
+      return;
+    }
+
   if (!http1_req_state_is_rx_valid (hc, req))
     {
       if (http_io_ts_max_read (hc))
@@ -2728,6 +2772,9 @@ http1_transport_close_callback (http_ctx_t *hc, bool is_timeout)
   /* A receive EOF leaves the send side open for the pending reply. */
   if (!is_timeout && http1_server_reply_pending (hc, req) && !http1_transport_is_closed (hc))
     return;
+
+  if (http1_pending_tcp_connect (hc, req) && http_io_ts_max_read (hc))
+    http_io_ts_drain_all (hc);
 
   if (req->req_flags & HTTP_REQ_F_RX_STREAMING)
     {

@@ -245,6 +245,23 @@ http3_stream_cancel_rx (http_ctx_t *stream, http_ctx_t *req)
   return 0;
 }
 
+static_always_inline u32
+http3_stream_drain_rx (http_ctx_t *stream)
+{
+  u32 n_deq = http_io_ts_max_read (stream);
+  if (n_deq)
+    http_io_ts_drain_all (stream);
+  return n_deq;
+}
+
+static_always_inline void
+http3_stream_discard_rx (http_ctx_t *stream)
+{
+  u32 n_deq = http3_stream_drain_rx (stream);
+  if (n_deq)
+    http_io_ts_program_rx_evt (stream, n_deq);
+}
+
 static_always_inline int
 http3_stream_ctx_reset (http_ctx_t *old_stream, http_ctx_t *req)
 {
@@ -438,6 +455,12 @@ http3_stream_app_close_tunnel (http_ctx_t *req, http_ctx_t *stream, u8 is_shutdo
       return;
     }
 
+  if (stream->flags & HTTP_CONN_F_TUNNEL_RX_CLOSED)
+    {
+      http3_stream_close (stream, req);
+      return;
+    }
+
   switch (stream->state)
     {
     case HTTP_CONN_STATE_ESTABLISHED:
@@ -457,15 +480,15 @@ http3_stream_app_close_tunnel (http_ctx_t *req, http_ctx_t *stream, u8 is_shutdo
 	  return;
 	}
       HTTP_DBG (1, "nothing more to send, closing tunnel");
-      if (stream->flags & HTTP_CONN_F_TUNNEL_RX_CLOSED)
-	{
-	  http_stats_app_streams_closed_inc (stream->c_thread_index);
-	  http_close_transport_stream (stream);
-	}
-      else
-	http_half_close_transport_stream (stream);
+      http_half_close_transport_stream (stream);
       break;
     case HTTP_CONN_STATE_TRANSPORT_CLOSED:
+      if (is_shutdown)
+	{
+	  /* QUIC FIN can arrive before HTTP delivers the buffered tunnel data. */
+	  http_half_close_transport_stream (stream);
+	  break;
+	}
       HTTP_DBG (1, "app confirmed tunnel close");
       http_stats_app_streams_closed_inc (stream->c_thread_index);
       http_close_transport_stream (stream);
@@ -558,25 +581,24 @@ http3_req_state_wait_app_reply (http_ctx_t *stream, http_ctx_t *req, transport_s
 
   if (req->req_flags & HTTP_REQ_F_IS_TUNNEL)
     {
-      switch (msg.code)
+      /* Remap an accepted extended CONNECT response. */
+      if (msg.code == HTTP_STATUS_SWITCHING_PROTOCOLS)
+	msg.code = HTTP_STATUS_OK;
+
+      if (http_status_is_success (msg.code))
 	{
-	case HTTP_STATUS_SWITCHING_PROTOCOLS:
-	  /* remap status code for extended connect response */
-	  msg.code = HTTP_STATUS_OK;
-	case HTTP_STATUS_OK:
-	case HTTP_STATUS_CREATED:
-	case HTTP_STATUS_ACCEPTED:
-	  /* tunnel established if 2xx (Successful) response to CONNECT */
 	  new_state = http_req_connect_tunnel_state (stream, req);
 	  http_req_state_change (req, new_state);
 	  if (http_req_state_is_udp_tunnel (new_state))
 	    req->capsule_rx = (http_capsule_rx_ctx_t) {};
 	  req->app_closed_cb = http3_stream_app_close_tunnel;
-	  break;
-	default:
-	  /* tunnel not established */
+	}
+      else
+	{
+	  /* Discard RX locally so STOP_SENDING cannot preempt the rejection. */
 	  req->req_flags &= ~HTTP_REQ_F_IS_TUNNEL;
-	  break;
+	  stream->flags |= HTTP_CONN_F_RX_CANCELLED;
+	  http3_stream_discard_rx (stream);
 	}
     }
   control_data.sc = msg.code;
@@ -630,8 +652,7 @@ http3_req_state_wait_app_reply (http_ctx_t *stream, http_ctx_t *req, transport_s
       /* all done, close stream */
       if (!(req->req_flags & HTTP_REQ_F_IS_TUNNEL))
 	http3_stream_close (stream, req);
-      else if (http_req_state_is_udp_tunnel (req->req_state) &&
-	       (http_io_ts_max_read (stream) || (req->req_flags & HTTP_REQ_F_PEER_CLOSED)))
+      else if (http_io_ts_max_read (stream) || (req->req_flags & HTTP_REQ_F_PEER_CLOSED))
 	{
 	  /* Resume RX if DATA or FIN arrived while CONNECT was being established. */
 	  session_t *as = session_get (req->c_s_index, req->c_thread_index);
@@ -1388,8 +1409,9 @@ http3_req_state_wait_transport_reply (http_ctx_t *stream, http_ctx_t *req,
       return HTTP_SM_CONTINUE;
     }
 
+  bool success = http_status_is_success (req->status_code);
   /* Rejections may stop the upload; successful responses can be full-duplex. */
-  if (http_status_code_str[req->status_code][0] != '2' && http_req_tx_streaming_pending (req))
+  if (!success && http_req_tx_streaming_pending (req))
     {
       http_buffer_free (&req->tx_buf);
       req->tx_buf.vft = 0;
@@ -1400,7 +1422,7 @@ http3_req_state_wait_transport_reply (http_ctx_t *stream, http_ctx_t *req,
 	stream->state = HTTP_CONN_STATE_TRANSPORT_CLOSED;
     }
 
-  if ((req->req_flags & HTTP_REQ_F_IS_TUNNEL) && http_status_code_str[req->status_code][0] == '2')
+  if ((req->req_flags & HTTP_REQ_F_IS_TUNNEL) && success)
     {
       new_state = http_req_connect_tunnel_state (stream, req);
       req->app_closed_cb = http3_stream_app_close_tunnel;
@@ -1983,9 +2005,7 @@ http3_stream_read_settings (http_ctx_t *req, http_ctx_t *stream, u32 *to_deq,
 static u32
 http3_stream_transport_rx_drain (CLIB_UNUSED (http_ctx_t *req), http_ctx_t *stream)
 {
-  u32 n_deq = http_io_ts_max_read (stream);
-  http_io_ts_drain_all (stream);
-  return n_deq;
+  return http3_stream_drain_rx (stream);
 }
 
 static_always_inline int
@@ -2216,19 +2236,14 @@ http3_stream_transport_rx_unknown_type (http_ctx_t *req, http_ctx_t *stream)
 static void
 http3_stream_tunnel_rx_closed (http_ctx_t *stream, http_ctx_t *req)
 {
-  if ((stream->flags & HTTP_CONN_F_TUNNEL_RX_CLOSED) || http_io_ts_max_read (stream))
+  if (stream->flags & HTTP_CONN_F_TUNNEL_RX_CLOSED)
     return;
 
   if (stream->state < HTTP_CONN_STATE_TRANSPORT_CLOSED)
     stream->state = HTTP_CONN_STATE_TRANSPORT_CLOSED;
   stream->flags |= HTTP_CONN_F_TUNNEL_RX_CLOSED;
   if (req->req_flags & HTTP_REQ_F_APP_CLOSED)
-    {
-      HTTP_DBG (1, "peer closed tunnel");
-      session_transport_closed_notify (&req->connection);
-      http_stats_app_streams_closed_inc (stream->c_thread_index);
-      http_close_transport_stream (stream);
-    }
+    http3_stream_app_close_tunnel (req, stream, 0 /* is_shutdown */);
   else
     {
       HTTP_DBG (1, "peer want to close tunnel");
@@ -2241,10 +2256,9 @@ http3_stream_rx_closed (http_ctx_t *stream, http_ctx_t *req)
 {
   u32 available;
 
-  if (!(req->req_flags & HTTP_REQ_F_PEER_CLOSED) || (req->req_flags & HTTP_REQ_F_RX_PROCESSING) ||
-      http3_stream_close_if_conn_closed (stream) || (stream->flags & HTTP_CONN_F_RX_CANCELLED) ||
-      ((req->req_flags & HTTP_REQ_F_IS_TUNNEL) && !http_req_state_is_udp_tunnel (req->req_state) &&
-       req->req_state != HTTP_REQ_STATE_WAIT_TRANSPORT_REPLY))
+  if (!(req->req_flags & HTTP_REQ_F_PEER_CLOSED) || http3_stream_close_if_conn_closed (stream) ||
+      (stream->flags & HTTP_CONN_F_RX_CANCELLED) ||
+      ((req->req_flags & HTTP_REQ_F_IS_TUNNEL) && req->req_state == HTTP_REQ_STATE_WAIT_APP_REPLY))
     return;
 
   if (!(stream->flags & HTTP_CONN_F_IS_SERVER) && req->method == HTTP_REQ_HEAD)
@@ -2290,9 +2304,14 @@ http3_stream_rx_closed (http_ctx_t *stream, http_ctx_t *req)
   /* A complete frame may still be waiting for application FIFO space. */
   if (available)
     return;
+  if (req->req_state == HTTP_REQ_STATE_TUNNEL)
+    {
+      http3_stream_tunnel_rx_closed (stream, req);
+      return;
+    }
   if (http_req_state_is_udp_tunnel (req->req_state))
     {
-      if (req->capsule_rx.state != HTTP_CAPSULE_RX_TYPE || req->capsule_rx.varint_len)
+      if (!http_capsule_rx_at_boundary (&req->capsule_rx))
 	http3_stream_terminate (stream, req, HTTP3_ERROR_MESSAGE_ERROR);
       else
 	http3_stream_tunnel_rx_closed (stream, req);
@@ -2722,7 +2741,7 @@ http3_app_rx_evt_callback (http_ctx_t *stream, u32 req_index, clib_thread_index_
 
   if (stream->flags & HTTP_CONN_F_RX_CANCELLED)
     {
-      http_io_ts_drain_all (stream);
+      http3_stream_discard_rx (stream);
       return;
     }
 
@@ -2893,7 +2912,7 @@ http3_transport_rx_callback (http_ctx_t *stream)
 
   if (stream->flags & HTTP_CONN_F_RX_CANCELLED)
     {
-      http_io_ts_drain_all (stream);
+      http3_stream_discard_rx (stream);
       return;
     }
 
@@ -3102,9 +3121,7 @@ http3_transport_stream_close_callback (http_ctx_t *stream)
 	  /* for tunnel peer can initiate or confirm tunnel close */
 	  if (req->req_flags & HTTP_REQ_F_IS_TUNNEL)
 	    {
-	      if (http_req_connect_tunnel_state (stream, req) == HTTP_REQ_STATE_TUNNEL)
-		http3_stream_tunnel_rx_closed (stream, req);
-	      else if (!(req->req_flags & HTTP_REQ_F_PEER_CLOSED))
+	      if (!(req->req_flags & HTTP_REQ_F_PEER_CLOSED))
 		{
 		  req->req_flags |= HTTP_REQ_F_PEER_CLOSED;
 		  http3_transport_rx_callback (stream);
@@ -3116,8 +3133,6 @@ http3_transport_stream_close_callback (http_ctx_t *stream)
 	  if (!(stream->flags & HTTP_CONN_F_IS_SERVER) && req->method == HTTP_REQ_HEAD &&
 	      !http_req_tx_streaming_pending (req))
 	    stream->state = HTTP_CONN_STATE_TRANSPORT_CLOSED;
-	  if (stream->flags & HTTP_CONN_F_IS_SERVER)
-	    stream->state = HTTP_CONN_STATE_HALF_CLOSED;
 	  if (req->req_flags & HTTP_REQ_F_RX_PROCESSING)
 	    return;
 	  /* FIN can precede the queued RX event. Parse buffered bytes now,
@@ -3130,14 +3145,11 @@ http3_transport_stream_close_callback (http_ctx_t *stream)
 	    {
 	      req = http_ctx_get_w_thread (stream->http_req_index, thread_index);
 	      if (req->req_flags & HTTP_REQ_F_IS_TUNNEL)
-		{
-		  if (http_req_connect_tunnel_state (stream, req) == HTTP_REQ_STATE_TUNNEL)
-		    {
-		      stream->state = HTTP_CONN_STATE_TRANSPORT_CLOSED;
-		      http3_stream_tunnel_rx_closed (stream, req);
-		    }
-		  return;
-		}
+		return;
+	      /* A request FIN leaves the response direction open. */
+	      if ((stream->flags & HTTP_CONN_F_IS_SERVER) &&
+		  stream->state == HTTP_CONN_STATE_TRANSPORT_CLOSED)
+		stream->state = HTTP_CONN_STATE_HALF_CLOSED;
 	    }
 	  else
 	    return;

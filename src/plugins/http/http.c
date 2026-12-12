@@ -962,7 +962,8 @@ http_ts_rx_callback (session_t *ts)
   ASSERT (http_hc_is_valid (hc_handle.conn_index, thread_index));
   hc = http_ctx_get_w_thread (hc_handle.conn_index, thread_index);
 
-  if (hc->state == HTTP_CONN_STATE_CLOSED)
+  /* A rejected HTTP/3 CONNECT can still receive DATA after sending its response. */
+  if (hc->state == HTTP_CONN_STATE_CLOSED && !(hc->flags & HTTP_CONN_F_RX_CANCELLED))
     {
       HTTP_DBG (1, "conn closed");
       svm_fifo_dequeue_drop_all (ts->rx_fifo);
