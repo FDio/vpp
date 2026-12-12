@@ -70,18 +70,17 @@ tcp_ao_addr (ip46_address_t *a, u8 is_ip4)
   return is_ip4 ? a->ip4.as_u8 : a->ip6.as_u8;
 }
 
-/* The traffic key of a direction of the connection, RFC 5926 section 3.1.1.
+/* The traffic key of a direction of the connection, RFC 5926 section 3.1.1, written to key.
    The ISNs are in host order, the one of the receiving end is 0 for a SYN. */
-static vnet_crypto_ctx_t *
-tcp_ao_traffic_ctx (vlib_main_t *vm, tcp_ao_key_t *k, tcp_connection_t *tc, int is_rx, u32 lcl_isn,
-		    u32 rmt_isn)
+static int
+tcp_ao_traffic_key (vlib_main_t *vm, tcp_ao_key_t *k, tcp_connection_t *tc, int is_rx, u32 lcl_isn,
+		    u32 rmt_isn, u8 *key)
 {
-  u8 in[1 + 6 + 2 * 16 + 2 * 2 + 2 * 4 + 2], *p = in, key[20];
+  u8 in[1 + 6 + 2 * 16 + 2 * 2 + 2 * 4 + 2], *p = in;
   u8 alen = tc->c_is_ip4 ? 4 : 16, key_len = tcp_ao_algs[k->cfg.alg].key_len;
   ip46_address_t *src = &tc->c_lcl_ip, *dst = &tc->c_rmt_ip;
   u16 sport = tc->c_lcl_port, dport = tc->c_rmt_port;
   u32 sisn = lcl_isn, disn = rmt_isn;
-  vnet_crypto_ctx_t *ctx = 0;
 
   if (is_rx)
     {
@@ -107,10 +106,48 @@ tcp_ao_traffic_ctx (vlib_main_t *vm, tcp_ao_key_t *k, tcp_connection_t *tc, int 
   *(u16u *) (p + 12) = clib_host_to_net_u16 (key_len << 3);
   p += 14;
 
-  if (k->kdf_ctx && tcp_ao_crypto (vm, k->kdf_ctx, in, p - in, key, key_len) == 0)
-    ctx = tcp_ao_ctx_create (k->cfg.alg, key, key_len);
+  if (k->kdf_ctx == 0)
+    return -1;
+  return tcp_ao_crypto (vm, k->kdf_ctx, in, p - in, key, key_len);
+}
+
+/* The traffic ctx a connection keeps, once both ISNs are known */
+static vnet_crypto_ctx_t *
+tcp_ao_traffic_ctx (vlib_main_t *vm, tcp_ao_key_t *k, tcp_connection_t *tc, int is_rx, u32 lcl_isn,
+		    u32 rmt_isn)
+{
+  vnet_crypto_ctx_t *ctx = 0;
+  u8 key[20];
+
+  if (tcp_ao_traffic_key (vm, k, tc, is_rx, lcl_isn, rmt_isn, key) == 0)
+    ctx = tcp_ao_ctx_create (k->cfg.alg, key, tcp_ao_algs[k->cfg.alg].key_len);
   clib_memset (key, 0, sizeof (key));
   return ctx;
+}
+
+/* The traffic ctx of a segment with a SYN, or of a half-open connection, which all threads read.
+   It is the ctx of the thread for the algorithm, keyed again for each segment: one created and
+   destroyed for each would only be freed at the next barrier, so forged SYNs would grow memory */
+static vnet_crypto_ctx_t *
+tcp_ao_tmp_ctx (vlib_main_t *vm, tcp_ao_key_t *k, tcp_connection_t *tc, int is_rx, u32 lcl_isn,
+		u32 rmt_isn)
+{
+  tcp_ao_per_thread_t *ptd = vec_elt_at_index (tcp_ao_main.per_thread, vm->thread_index);
+  vnet_crypto_ctx_t **ctx = ptd->tmp_ctx + k->cfg.alg;
+  u8 key[20], key_len = tcp_ao_algs[k->cfg.alg].key_len;
+  int rv;
+
+  rv = tcp_ao_traffic_key (vm, k, tc, is_rx, lcl_isn, rmt_isn, key);
+  if (rv == 0)
+    {
+      if (*ctx == 0)
+	*ctx = tcp_ao_ctx_create (k->cfg.alg, key, key_len);
+      else if (!vnet_crypto_ctx_set_auth_key (*ctx, key, key_len))
+	rv = -1;
+    }
+
+  clib_memset (key, 0, sizeof (key));
+  return rv == 0 ? *ctx : 0;
 }
 
 /* 1 if the key is for the peer, a key for any peer has a prefix of length 0 */
@@ -351,19 +388,47 @@ error:
   return SESSION_E_INVALID;
 }
 
+/* The keys of p get KDFs of their own, in place of those of the listener */
+static int
+tcp_ao_keys_own_kdfs (tcp_protect_t *p)
+{
+  tcp_ao_key_t *k;
+
+  vec_foreach (k, p->keys)
+    {
+      if (k->cfg.alg == TRANSPORT_AO_ALG_TCP_MD5)
+	continue;
+
+      k->kdf_ctx = tcp_ao_ctx_create (k->cfg.alg, k->cfg.key, k->cfg.key_len);
+      if (k->kdf_ctx == 0)
+	{
+	  /* the keys after k still have those of the listener */
+	  for (; k < vec_end (p->keys); k++)
+	    k->kdf_ctx = 0;
+	  tcp_protect_free_keys (p);
+	  return -1;
+	}
+    }
+  return 0;
+}
+
+static u32 tcp_ao_verify_inline (tcp_connection_t *tc, tcp_protect_t *ao, vlib_buffer_t *b);
+
 u32
 tcp_protect_init_from_listener (tcp_connection_t *child, tcp_connection_t *lc, vlib_buffer_t *b)
 {
   u8 *opt = tcp_ao_option (tcp_buffer_hdr (b)), is_md5 = opt && opt[0] == TCP_OPTION_MD5;
   tcp_protect_t *lp = tcp_protect_get (lc), p = { .min_ttl = lp->min_ttl };
-  tcp_ao_key_t *lk, *md5 = 0, k;
-  int rv;
+  tcp_ao_key_t *lk, *md5 = 0, k = {};
+  u32 error;
 
   /* A SYN which reuses a connection in TIME_WAIT or CLOSED was checked against that connection
      only, see tcp_input_dispatch_exception */
   if (lp->min_ttl != 0 && tcp_buffer_ttl (b, child->c_is_ip4) < lp->min_ttl)
     return TCP_ERROR_MIN_TTL;
 
+  /* The keys for the peer use the KDFs of the listener until the SYN is checked, so a forged SYN
+     costs no ctx. A destroyed ctx is only freed at a barrier, never while the SYN is checked */
   vec_foreach (lk, lp->keys)
     {
       if (!tcp_ao_key_matches (&lk->cfg, &child->c_rmt_ip, child->c_is_ip4))
@@ -380,31 +445,44 @@ tcp_protect_init_from_listener (tcp_connection_t *child, tcp_connection_t *lc, v
 	  tcp_ao_key_find (&p, 0, lk->cfg.recv_id) != ~0)
 	continue;
 
-      rv = tcp_ao_key_copy (&k, &lk->cfg);
+      k.cfg = lk->cfg;
+      k.kdf_ctx = lk->kdf_ctx;
       vec_add1 (p.keys, k);
-      if (rv)
-	{
-	  tcp_protect_free_keys (&p);
-	  return TCP_ERROR_AO_KEY;
-	}
     }
 
   /* the MD5 key if the SYN has the option, or if there are no TCP-AO keys,
      then the SYN without it fails the check */
   if (md5 && (is_md5 || p.keys == 0))
     {
-      tcp_ao_key_copy (&k, &md5->cfg);
+      k.cfg = md5->cfg;
+      k.kdf_ctx = 0;
       vec_add1 (p.keys, k);
     }
 
-  /* a SYN with the MD5 option from a peer without an MD5 key, RFC 2385 */
-  if (p.keys == 0 && is_md5)
+  if (p.keys == 0)
+    {
+      /* a SYN with the MD5 option from a peer without an MD5 key, RFC 2385 */
+      if (is_md5)
+	return TCP_ERROR_AO_KEY;
+
+      tcp_protect_attach (child, &p);
+      return TCP_ERROR_NONE;
+    }
+
+  tcp_ao_conn_select_keys (&p);
+  error = tcp_ao_verify_inline (child, &p, b);
+  if (error != TCP_ERROR_NONE)
+    {
+      /* the KDFs are those of the listener */
+      vec_free (p.keys);
+      return error;
+    }
+
+  if (tcp_ao_keys_own_kdfs (&p))
     return TCP_ERROR_AO_KEY;
 
-  if (p.keys)
-    tcp_ao_conn_select_keys (&p);
   tcp_protect_attach (child, &p);
-  return p.keys ? tcp_ao_verify (child, b) : TCP_ERROR_NONE;
+  return TCP_ERROR_NONE;
 }
 
 void
@@ -498,7 +576,7 @@ tcp_ao_mac (vlib_main_t *vm, tcp_connection_t *tc, vnet_crypto_ctx_t *ctx, tcp_a
 	    int is_rx, u32 sne, tcp_header_t *th, u8 *opt, vlib_buffer_t *b, u8 *data, u32 data_len,
 	    int check)
 {
-  vnet_crypto_op_chunk_t **chunks = tcp_ao_main.chunks_by_thread + vm->thread_index, *c;
+  vnet_crypto_op_chunk_t **chunks = &vec_elt (tcp_ao_main.per_thread, vm->thread_index).chunks, *c;
   u8 hdr[4 + 40 + 60], *p = hdr, alen = tc->c_is_ip4 ? 4 : 16, *hdr_th;
   u32 hdr_len = tcp_header_bytes (th), tcp_len = hdr_len + data_len;
   ip46_address_t *src = is_rx ? &tc->c_rmt_ip : &tc->c_lcl_ip;
@@ -607,7 +685,7 @@ tcp_ao_sign (tcp_connection_t *tc, vlib_buffer_t *b)
   vlib_main_t *vm = vlib_get_main ();
   tcp_protect_t *ao = tcp_protect_get (tc);
   tcp_header_t *th = vlib_buffer_get_current (b);
-  u8 *opt = tcp_ao_option (th), syn_only = tcp_syn (th) && !tcp_ack (th), is_tmp;
+  u8 *opt = tcp_ao_option (th), syn_only = tcp_syn (th) && !tcp_ack (th);
   u32 hdr_len = tcp_header_bytes (th), sne = 0;
   tcp_ao_key_t *k = ao->keys + ao->cur;
   vnet_crypto_ctx_t *ctx;
@@ -632,9 +710,8 @@ tcp_ao_sign (tcp_connection_t *tc, vlib_buffer_t *b)
 
   /* the traffic key of a connection is kept once both ISNs are known. A
      half-open connection is read by all threads, it does not change. */
-  is_tmp = syn_only || tc->state == TCP_STATE_SYN_SENT;
-  if (is_tmp)
-    ctx = tcp_ao_traffic_ctx (vm, k, tc, 0, tc->iss, syn_only ? 0 : tc->irs);
+  if (syn_only || tc->state == TCP_STATE_SYN_SENT)
+    ctx = tcp_ao_tmp_ctx (vm, k, tc, 0, tc->iss, syn_only ? 0 : tc->irs);
   else
     {
       if (k->tx_ctx == 0)
@@ -646,16 +723,12 @@ tcp_ao_sign (tcp_connection_t *tc, vlib_buffer_t *b)
 
   tcp_ao_mac (vm, tc, ctx, k, 0, sne, th, opt, b, (u8 *) th + hdr_len,
 	      vlib_buffer_length_in_chain (vm, b) - hdr_len, 0);
-
-  if (is_tmp)
-    vnet_crypto_ctx_destroy (vm, ctx);
 }
 
-u32
-tcp_ao_verify (tcp_connection_t *tc, vlib_buffer_t *b)
+static u32
+tcp_ao_verify_inline (tcp_connection_t *tc, tcp_protect_t *ao, vlib_buffer_t *b)
 {
   vlib_main_t *vm = vlib_get_main ();
-  tcp_protect_t *ao = tcp_protect_get (tc);
   tcp_header_t *th = tcp_buffer_hdr (b);
   u8 *opt = tcp_ao_option (th), syn_only = tcp_syn (th) && !tcp_ack (th);
   u8 is_ho = tc->state == TCP_STATE_SYN_SENT, is_tmp = is_ho || tcp_syn (th);
@@ -699,7 +772,7 @@ tcp_ao_verify (tcp_connection_t *tc, vlib_buffer_t *b)
 
   /* see tcp_ao_sign */
   if (is_tmp)
-    ctx = tcp_ao_traffic_ctx (vm, k, tc, 1, lcl_isn, rmt_isn);
+    ctx = tcp_ao_tmp_ctx (vm, k, tc, 1, lcl_isn, rmt_isn);
   else
     {
       if (k->rx_ctx == 0)
@@ -715,8 +788,6 @@ tcp_ao_verify (tcp_connection_t *tc, vlib_buffer_t *b)
   rv = tcp_ao_mac (vm, tc, ctx, k, 1, sne, th, opt, b,
 		   (u8 *) vlib_buffer_get_current (b) + vnet_buffer (b)->tcp.data_offset,
 		   vnet_buffer (b)->tcp.data_len, 1);
-  if (is_tmp)
-    vnet_crypto_ctx_destroy (vm, ctx);
   if (rv)
     {
       ao->n_bad++;
@@ -734,6 +805,12 @@ tcp_ao_verify (tcp_connection_t *tc, vlib_buffer_t *b)
     ao->cur = i;
 
   return TCP_ERROR_NONE;
+}
+
+u32
+tcp_ao_verify (tcp_connection_t *tc, vlib_buffer_t *b)
+{
+  return tcp_ao_verify_inline (tc, tcp_protect_get (tc), b);
 }
 
 int
@@ -843,7 +920,7 @@ tcp_ao_main_loop_enter (vlib_main_t *vm)
   };
   vnet_crypto_hash_op_t op;
 
-  vec_validate (tcp_ao_main.chunks_by_thread, vlib_get_n_threads () - 1);
+  vec_validate (tcp_ao_main.per_thread, vlib_get_n_threads () - 1);
 
   /* keeps the MD5 ctx if an engine computes the digest of chunks */
   tcp_ao_main.md5_ctx = vnet_crypto_hash_ctx_create (VNET_CRYPTO_HASH_ALG_MD5);
