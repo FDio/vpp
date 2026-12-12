@@ -65,7 +65,7 @@ node_next_frame_set_target (vlib_main_t *vm, vlib_node_runtime_t *rt, u32 next_i
 			    u32 target_node_index)
 {
   vlib_node_main_t *nm = &vm->node_main;
-  vlib_next_frame_t *nf = nm->next_frames + rt->next_frame_index + next_index;
+  vlib_next_frame_t *nf = rt->next_frames + next_index;
   u32 runtime_index = ~0, no_free = 0;
   vlib_node_thread_data_t *td;
   vlib_node_t *target;
@@ -145,6 +145,7 @@ vlib_node_runtime_add (vlib_main_t *vm, vlib_node_t *n)
     {
       /* workers start with the runtime of the main thread, its runtime data included */
       clib_memcpy (rt, vlib_node_get_runtime (vlib_get_first_main (), n->index), sizeof (*rt));
+      rt->next_frames = 0;
       rt->calls_since_last_overflow = rt->vectors_since_last_overflow = 0;
       rt->clocks_since_last_overflow = rt->max_clock = rt->max_clock_n = 0;
     }
@@ -152,71 +153,29 @@ vlib_node_runtime_add (vlib_main_t *vm, vlib_node_t *n)
   if (n->type == VLIB_NODE_TYPE_INPUT)
     nm->input_node_counts_by_state[rt->state] += 1;
 
-  rt->n_next_nodes = vec_len (n->next_nodes);
-  rt->next_frame_index = vec_len (nm->next_frames);
-
-  vec_resize (nm->next_frames, rt->n_next_nodes);
-  for (u32 i = 0; i < rt->n_next_nodes; i++)
-    {
-      vlib_next_frame_init (nm->next_frames + rt->next_frame_index + i);
-      node_next_frame_set_target (vm, rt, i, n->next_nodes[i]);
-    }
+  rt->n_next_nodes = 0;
+  vlib_node_runtime_update_next (vm, n);
 }
 
 /* Brings the next frames of a node on a thread in line with the next nodes of the node. */
 void
 vlib_node_runtime_update_next (vlib_main_t *vm, vlib_node_t *n)
 {
-  vlib_node_main_t *nm = &vm->node_main;
-  vlib_node_runtime_t *rt = vlib_node_get_runtime (vm, n->index), *s;
-  u32 n_insert, i;
-  vlib_pending_frame_t *pf;
+  vlib_node_runtime_t *rt = vlib_node_get_runtime (vm, n->index);
+  u32 n_next_nodes = vec_len (n->next_nodes);
 
-  ASSERT (vec_len (n->next_nodes) >= rt->n_next_nodes);
-  n_insert = vec_len (n->next_nodes) - rt->n_next_nodes;
+  ASSERT (n_next_nodes >= rt->n_next_nodes);
 
-  if (n_insert > 0)
+  if (n_next_nodes > rt->n_next_nodes)
     {
-      i = rt->next_frame_index + rt->n_next_nodes;
-      vec_insert (nm->next_frames, n_insert, i);
-
-      /* Initialize newly inserted next frames. */
-      for (u32 j = 0; j < n_insert; j++)
-	vlib_next_frame_init (nm->next_frames + i + j);
-
-      /* Relocate other next frames at higher indices. */
-      for (u32 t = 0; t < VLIB_N_NODE_TYPE; t++)
-	vec_foreach (s, nm->nodes_by_type[t])
-	  if (s != rt && s->next_frame_index >= i)
-	    s->next_frame_index += n_insert;
-
-      /* processes run on the main thread only, workers share them */
-      if (vm->thread_index == 0)
-	for (u32 j = 0; j < vec_len (nm->processes); j++)
-	  {
-	    s = &nm->processes[j]->node_runtime;
-	    if (s != rt && s->next_frame_index >= i)
-	      s->next_frame_index += n_insert;
-	  }
-
-      /* Pending frames may need to be relocated also. */
-      vec_foreach (pf, nm->pending_frames)
-      {
-	if (pf->next_frame_index != VLIB_PENDING_FRAME_NO_NEXT_FRAME
-	    && pf->next_frame_index >= i)
-	  pf->next_frame_index += n_insert;
-      }
-
-      if (vm->thread_index == 0)
-	pool_foreach (pf, nm->suspended_process_frames)
-	  if (pf->next_frame_index != ~0 && pf->next_frame_index >= i)
-	    pf->next_frame_index += n_insert;
-
-      rt->n_next_nodes = vec_len (n->next_nodes);
+      vec_resize (rt->next_frames, n_next_nodes - rt->n_next_nodes);
+      for (u32 i = rt->n_next_nodes; i < n_next_nodes; i++)
+	vlib_next_frame_init (rt->next_frames + i);
+      rt->n_next_nodes = n_next_nodes;
     }
 
-  for (u32 j = 0; j < rt->n_next_nodes; j++)
-    node_next_frame_set_target (vm, rt, j, n->next_nodes[j]);
+  for (u32 i = 0; i < rt->n_next_nodes; i++)
+    node_next_frame_set_target (vm, rt, i, n->next_nodes[i]);
 }
 
 uword
@@ -571,6 +530,9 @@ vlib_register_node (vlib_main_t *vm, vlib_node_registration_t *r, char *fmt,
   node_elog_init (vm, n->index);
 
   _(runtime_data_bytes);
+  if (r->runtime_data_bytes > VLIB_NODE_RUNTIME_DATA_SIZE)
+    clib_error ("runtime data of node `%v' is %u bytes, more than %wu", n->name,
+		r->runtime_data_bytes, VLIB_NODE_RUNTIME_DATA_SIZE);
   if (r->runtime_data_bytes > 0)
     {
       vec_resize (n->runtime_data, r->runtime_data_bytes);

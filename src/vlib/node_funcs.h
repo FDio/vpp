@@ -339,7 +339,7 @@ vlib_node_runtime_get_next_frame (vlib_main_t * vm,
   vlib_next_frame_t *nf;
 
   ASSERT (next_index < n->n_next_nodes);
-  nf = vec_elt_at_index (nm->next_frames, n->next_frame_index + next_index);
+  nf = vec_elt_at_index (n->next_frames, next_index);
 
   if (CLIB_DEBUG > 0)
     {

@@ -157,7 +157,7 @@ vlib_put_frame_to_node (vlib_main_t * vm, u32 to_node_index, vlib_frame_t * f)
   f->frame_flags |= VLIB_FRAME_PENDING;
   p->frame = vlib_get_frame (vm, f);
   p->node_runtime_index = to_node->runtime_index;
-  p->next_frame_index = VLIB_PENDING_FRAME_NO_NEXT_FRAME;
+  p->next_frame_node_index = VLIB_PENDING_FRAME_NO_NEXT_FRAME;
 }
 
 /* Free given frame. */
@@ -179,8 +179,17 @@ vlib_frame_free (vlib_main_t *vm, vlib_frame_t *f)
   /* No next frames may point to freed frame. */
   if (CLIB_DEBUG > 0)
     {
+      vlib_node_runtime_t *r;
       vlib_next_frame_t *nf;
-      vec_foreach (nf, vm->node_main.next_frames) ASSERT (nf->frame != f);
+
+      for (u32 t = 0; t < VLIB_N_NODE_TYPE; t++)
+	vec_foreach (r, nm->nodes_by_type[t])
+	  vec_foreach (nf, r->next_frames)
+	    ASSERT (nf->frame != f);
+
+      for (u32 i = 0; i < vec_len (nm->processes); i++)
+	vec_foreach (nf, nm->processes[i]->node_runtime.next_frames)
+	  ASSERT (nf->frame != f);
     }
 
   f->frame_flags &= ~(VLIB_FRAME_IS_ALLOCATED | VLIB_FRAME_NO_APPEND);
@@ -257,7 +266,7 @@ vlib_next_frame_change_ownership (vlib_main_t * vm,
 
       /*
        * If next_frame is already pending, we have to track down
-       * all pending frames and fix their next_frame_index fields.
+       * all pending frames and fix their next frame fields.
        */
       if (next_frame->flags & VLIB_FRAME_PENDING)
 	{
@@ -268,8 +277,8 @@ vlib_next_frame_change_ownership (vlib_main_t * vm,
 	      {
 		if (p->frame == next_frame->frame)
 		  {
-		    p->next_frame_index =
-		      next_frame - vm->node_main.next_frames;
+		    p->next_frame_node_index = node->index;
+		    p->next_frame_next_index = next_index;
 		  }
 	      }
 	    }
@@ -452,7 +461,8 @@ vlib_put_next_frame (vlib_main_t * vm,
 
 	  p->frame = nf->frame;
 	  p->node_runtime_index = nf->node_runtime_index;
-	  p->next_frame_index = nf - nm->next_frames;
+	  p->next_frame_node_index = r->node_index;
+	  p->next_frame_next_index = next_index;
 	  nf->flags |= VLIB_FRAME_PENDING;
 	  f->frame_flags |= VLIB_FRAME_PENDING;
 	}
@@ -819,7 +829,6 @@ dispatch_node (vlib_main_t *vm, vlib_node_runtime_t *node,
   uword n, v;
   u64 t;
   vlib_node_main_t *nm = &vm->node_main;
-  vlib_next_frame_t *nf;
   vlib_node_type_atts_t attr = node_type_attrs[type];
 
   if (CLIB_DEBUG > 0)
@@ -849,8 +858,7 @@ dispatch_node (vlib_main_t *vm, vlib_node_runtime_t *node,
   /* Speculatively prefetch next frames. */
   if (node->n_next_nodes > 0)
     {
-      nf = vec_elt_at_index (nm->next_frames, node->next_frame_index);
-      CLIB_PREFETCH (nf, 4 * sizeof (nf[0]), WRITE);
+      CLIB_PREFETCH (node->next_frames, 4 * sizeof (node->next_frames[0]), WRITE);
     }
 
   vm->cpu_time_last_node_dispatch = last_time_stamp;
@@ -1004,7 +1012,7 @@ dispatch_pending_node (vlib_main_t * vm, uword pending_frame_index,
 			p->node_runtime_index);
 
   f = vlib_get_frame (vm, p->frame);
-  if (p->next_frame_index == VLIB_PENDING_FRAME_NO_NEXT_FRAME)
+  if (p->next_frame_node_index == VLIB_PENDING_FRAME_NO_NEXT_FRAME)
     {
       /* No next frame: so use placeholder on stack. */
       nf = &nf_placeholder;
@@ -1012,7 +1020,8 @@ dispatch_pending_node (vlib_main_t * vm, uword pending_frame_index,
       nf->frame = NULL;
     }
   else
-    nf = vec_elt_at_index (nm->next_frames, p->next_frame_index);
+    nf =
+      vlib_node_get_runtime (vm, p->next_frame_node_index)->next_frames + p->next_frame_next_index;
 
   ASSERT (f->frame_flags & VLIB_FRAME_IS_ALLOCATED);
 
@@ -1072,10 +1081,11 @@ dispatch_pending_node (vlib_main_t * vm, uword pending_frame_index,
       p = nm->pending_frames + pending_frame_index;
 
       /*
-       * p->next_frame_index can change during node dispatch if node
-       * function decides to change graph hook up.
+       * the next frames of a node move if the node function decides
+       * to change graph hook up.
        */
-      nf = vec_elt_at_index (nm->next_frames, p->next_frame_index);
+      nf = vlib_node_get_runtime (vm, p->next_frame_node_index)->next_frames +
+	   p->next_frame_next_index;
       nf->flags |= VLIB_FRAME_IS_ALLOCATED;
 
       if (NULL == nf->frame)
@@ -1251,7 +1261,7 @@ dispatch_process (vlib_main_t * vm,
       pool_get (nm->suspended_process_frames, pf);
       pf->node_runtime_index = node->runtime_index;
       pf->frame = f;
-      pf->next_frame_index = ~0;
+      pf->next_frame_node_index = VLIB_PENDING_FRAME_NO_NEXT_FRAME;
 
       p->n_suspends += 1;
       p->suspended_process_frame_index = pf - nm->suspended_process_frames;
