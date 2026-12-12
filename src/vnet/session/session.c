@@ -1962,6 +1962,14 @@ session_transport_attribute (session_t *s, u8 is_get,
   if (!is_get && s->session_state < SESSION_STATE_READY)
     return -1;
 
+  /* An app passes a TCP-AO key by its index in its app crypto, the transport gets the key */
+  if (!is_get && attr->type == TRANSPORT_ENDPT_ATTR_AO_KEY_ADD)
+    {
+      attr->ao_key_add.key = app_crypto_get_tcp_ao_key (s->app_wrk_index, attr->ao_key_add.index);
+      if (!attr->ao_key_add.key)
+	return SESSION_E_INVALID;
+    }
+
   return transport_connection_attribute (session_get_transport_proto (s),
 					 s->connection_index, s->thread_index,
 					 is_get, attr);

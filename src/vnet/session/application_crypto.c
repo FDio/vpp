@@ -321,6 +321,15 @@ app_crypto_ctx_free (app_crypto_ctx_t *crypto_ctx)
       pool_free (crypto_ctx->tls_profiles);
     }
 
+  if (crypto_ctx->tcp_ao_keys)
+    {
+      transport_ao_key_t *key;
+
+      pool_foreach (key, crypto_ctx->tcp_ao_keys)
+	clib_memset (key, 0, sizeof (*key));
+      pool_free (crypto_ctx->tcp_ao_keys);
+    }
+
   vec_foreach (crypto_wrk, crypto_ctx->wrk)
     pool_free (crypto_wrk->reqs);
   vec_free (crypto_ctx->wrk);
@@ -369,6 +378,51 @@ app_crypto_del_tls_profile (u32 app_index, u32 profile_index)
   vec_free (profile->ciphersuites);
   vec_free (profile->groups);
   pool_put (app->crypto_ctx.tls_profiles, profile);
+}
+
+int
+app_crypto_add_tcp_ao_key (u32 app_index, transport_ao_key_t *key, u32 *key_index)
+{
+  application_t *app = application_get_if_valid (app_index);
+  transport_ao_key_t *k;
+
+  if (!app || key->alg > TRANSPORT_AO_ALG_TCP_MD5 || key->key_len == 0 ||
+      key->key_len > TRANSPORT_AO_MAX_KEY_LEN)
+    return SESSION_E_INVALID;
+
+  pool_get (app->crypto_ctx.tcp_ao_keys, k);
+  *k = *key;
+  *key_index = k - app->crypto_ctx.tcp_ao_keys;
+  return 0;
+}
+
+int
+app_crypto_del_tcp_ao_key (u32 app_index, u32 key_index)
+{
+  application_t *app = application_get_if_valid (app_index);
+  transport_ao_key_t *k;
+
+  if (!app || pool_is_free_index (app->crypto_ctx.tcp_ao_keys, key_index))
+    return SESSION_E_INVALID;
+
+  /* the connections have copies */
+  k = pool_elt_at_index (app->crypto_ctx.tcp_ao_keys, key_index);
+  clib_memset (k, 0, sizeof (*k));
+  pool_put (app->crypto_ctx.tcp_ao_keys, k);
+  return 0;
+}
+
+transport_ao_key_t *
+app_crypto_get_tcp_ao_key (u32 app_wrk_index, u32 key_index)
+{
+  app_worker_t *app_wrk = app_worker_get_if_valid (app_wrk_index);
+  application_t *app;
+
+  if (!app_wrk || !(app = application_get_if_valid (app_wrk->app_index)) ||
+      pool_is_free_index (app->crypto_ctx.tcp_ao_keys, key_index))
+    return 0;
+
+  return pool_elt_at_index (app->crypto_ctx.tcp_ao_keys, key_index);
 }
 
 app_tls_profile_t *
