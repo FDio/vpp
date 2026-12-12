@@ -23,7 +23,7 @@ func RegisterVclMWTests(tests ...func(s *VclSuite)) {
 	vclMWTests[GetTestFilename()] = tests
 }
 
-var _ = Describe("VclSuite", Ordered, ContinueOnFailure, Label("Tap", "Vcl"), func() {
+var _ = Describe("VclSuite", Ordered, ContinueOnFailure, SpecPriority(1), Label("Tap", "Vcl"), func() {
 	var s VclSuite
 	BeforeAll(func() {
 		s.SetupSuite()

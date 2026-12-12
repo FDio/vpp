@@ -710,7 +710,7 @@ func AssertProxyLiteHsiCleanups(vpp *VppInstance, want int) string {
 	return lastOutput
 }
 
-var _ = Describe("HsiSuite", Ordered, ContinueOnFailure, Label("HSI"), func() {
+var _ = Describe("HsiSuite", Ordered, ContinueOnFailure, SpecPriority(1), Label("HSI"), func() {
 	var s HsiSuite
 	BeforeAll(func() {
 		s.SetupSuite()

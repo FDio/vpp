@@ -226,7 +226,7 @@ func (s *NoTopoSuite) CreateGenericVclConfig(container *Container) {
 	AssertNil(err, fmt.Sprint(err))
 }
 
-var _ = Describe("NoTopoSuite", Ordered, ContinueOnFailure, Label("Generic"), func() {
+var _ = Describe("NoTopoSuite", Ordered, ContinueOnFailure, SpecPriority(1), Label("Generic"), func() {
 	var s NoTopoSuite
 	BeforeAll(func() {
 		s.SetupSuite()

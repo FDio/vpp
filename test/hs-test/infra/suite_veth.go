@@ -144,7 +144,7 @@ func (s *VethsSuite) SetupAppContainers() {
 	s.Containers.ServerApp.Run()
 }
 
-var _ = Describe("VethsSuite", Ordered, ContinueOnFailure, Label("Veth"), func() {
+var _ = Describe("VethsSuite", Ordered, ContinueOnFailure, SpecPriority(1), Label("Veth"), func() {
 	var s VethsSuite
 	BeforeAll(func() {
 		s.SetupSuite()

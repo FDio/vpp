@@ -187,7 +187,7 @@ func (s *LdpSuite) setupClientVpp(clientContainer *Container) {
 	AssertNil(err, fmt.Sprint(err))
 }
 
-var _ = Describe("LdpSuite", Ordered, ContinueOnFailure, Label("LDP", "VCL"), func() {
+var _ = Describe("LdpSuite", Ordered, ContinueOnFailure, SpecPriority(1), Label("LDP", "VCL"), func() {
 	var s LdpSuite
 	BeforeAll(func() {
 		s.SetupSuite()
