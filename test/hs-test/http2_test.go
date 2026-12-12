@@ -34,6 +34,7 @@ func init() {
 		Http2ServerStreamingBodyTest, Http2ServerStreamingPaddingTest,
 		Http2ServerStreamingMultiplexingTest, Http2ServerStreamingLengthTest,
 		Http2ServerStreamingRejectedTest, Http2RefusedHeadersTest, Http2ContinuationTooLargeTest, Http2InitialSettingsWindowTest,
+		Http2GoAwayDrainPeerFinTest,
 		Http2ClientStreamingTxTest, Http2ClientStreamingTxWindowTest,
 		Http2ClientPutStreamingTest, Http2ClientPutRedirectTest, Http2ServerStreamingTxTest,
 		Http2ServerStreamingTxWindowTest, Http2ServerStreamingTxEOFWindowTest, Http2ClientStreamingTxReplyTest,
@@ -52,7 +53,7 @@ func init() {
 	SetHttp2TestStartupConfig(streamLimitConfig, Http2RefusedHeadersTest)
 	var timeWaitConfig Stanza
 	timeWaitConfig.NewStanza("tcp").Append("timewait-time 5").Close()
-	SetHttp2TestStartupConfig(timeWaitConfig, Http2ClientMultiplexingTest)
+	SetHttp2TestStartupConfig(timeWaitConfig, Http2ClientMultiplexingTest, Http2GoAwayDrainPeerFinTest)
 }
 
 func Http2TcpClientCloseDuringHandshakeTest(s *Http2Suite) {
@@ -1205,6 +1206,49 @@ func Http2ContinuationTooLargeTest(s *Http2Suite) {
 		_, err = p.control(frame)
 		AssertNil(err)
 	}
+}
+
+func Http2GoAwayDrainPeerFinTest(s *Http2Suite) {
+	vpp := s.Containers.Vpp.VppInstance
+	address := net.JoinHostPort(s.VppAddr(), s.Ports.Port1)
+	AssertEmpty(vpp.Vppctl("http static server uri tcp://%s url-handlers keepalive-timeout 2", address))
+	baseline := vpp.Vppctl("show session")
+
+	p := http2RxConnect(address)
+	defer p.conn.Close()
+	AssertNil(p.conn.SetDeadline(time.Now().Add(defaultHttpTimeout)))
+	AssertNil(p.headers(1, []hpack.HeaderField{
+		{Name: ":method", Value: "POST"}, {Name: ":scheme", Value: "http"},
+		{Name: ":authority", Value: address}, {Name: ":path", Value: "/interface_stats.json"},
+		{Name: "content-length", Value: "4"},
+	}, false, false))
+	// A DATA header declaring 16 KiB plus one byte is rejected while still buffered.
+	_, err := p.conn.Write([]byte{0, 0x40, 1, byte(http2.FrameData), 0, 0, 0, 0, 1})
+	AssertNil(err)
+	for {
+		frame, err := p.framer.ReadFrame()
+		AssertNil(err)
+		if goaway, ok := frame.(*http2.GoAwayFrame); ok {
+			AssertEqual(http2.ErrCodeFrameSize, goaway.ErrCode)
+			break
+		}
+		_, err = p.control(frame)
+		AssertNil(err)
+	}
+	_, err = p.framer.ReadFrame()
+	AssertEqual(io.EOF, err)
+	AssertNil(p.conn.(*net.TCPConn).CloseWrite())
+	Eventually(func() string {
+		return vpp.Vppctl("show session tcp %s->%s", address, p.conn.LocalAddr())
+	}, defaultHttpTimeout, 100*time.Millisecond).Should(ContainSubstring("TIME_WAIT"))
+
+	// TIME_WAIT outlasts the drain deadline and keeps the HTTP context allocated.
+	Eventually(func() string {
+		return vpp.Vppctl("show session")
+	}, defaultHttpTimeout, 100*time.Millisecond).Should(Equal(baseline))
+	stats := vpp.Vppctl("show http stats")
+	AssertEqual(1, httpConnectionStatTotal(stats, "connections protocol error"), stats)
+	AssertEqual(0, httpConnectionStatTotal(stats, "connections timeout"), stats)
 }
 
 // Wait for the peer's SETTINGS and its ACK while withholding our ACK.

@@ -7154,6 +7154,31 @@ http_test_h2_app_cancel_close (vlib_main_t *vm)
 	      clib_llist_is_empty (wrk->ctrl_msg_pool, sched_list,
 				   clib_llist_elt (wrk->ctrl_msg_pool, ctrl_head_index)),
 	    "late app RX notification leaves the exhausted connection retired");
+
+  /* A peer FIN can arrive during the drain after an error GOAWAY. */
+  hc->is_draining = 1;
+  ts->flags &= ~SESSION_F_APP_CLOSED;
+  u8 oversized_frame[] = { 0, 0x40, 1, HTTP2_FRAME_TYPE_DATA, 0, 0x7f, 0xff, 0xff, 0xff };
+  APP_TEST (svm_fifo_enqueue (ts->rx_fifo, sizeof (oversized_frame), oversized_frame) ==
+	      sizeof (oversized_frame),
+	    "leave an oversized frame buffered during drain");
+  for (u8 streaming = 0; streaming < 2; streaming++)
+    {
+      as->session_state = SESSION_STATE_ACCEPTING;
+      used->stream_state = HTTP2_STREAM_STATE_HALF_CLOSED;
+      used->req_flags = streaming ? HTTP_REQ_F_RX_STREAMING : 0;
+      used->c_flags &= ~TRANSPORT_CONNECTION_F_ERROR;
+      http_app->cb_fns.session_disconnect_callback (ts);
+      APP_TEST (streaming ? (as->session_state == SESSION_STATE_TRANSPORT_CLOSED &&
+			     (used->c_flags & TRANSPORT_CONNECTION_F_ERROR)) :
+			    as->session_state == SESSION_STATE_TRANSPORT_CLOSING,
+		"peer FIN during drain notifies the active child stream");
+    }
+  http_app->cb_fns.session_disconnect_callback (ts);
+  APP_TEST (hc->is_draining && !(ts->flags & SESSION_F_APP_CLOSED) &&
+	      svm_fifo_max_dequeue (ts->rx_fifo) == sizeof (oversized_frame) &&
+	      svm_fifo_is_empty (wire_tx_fifo),
+	    "transport close leaves buffered input untouched and preserves the drain");
   wrk->h2_n_sessions++;
   http_app->cb_fns.session_cleanup_callback (ts, SESSION_CLEANUP_SESSION);
   hc_index = ctrl_head_index = ~0;

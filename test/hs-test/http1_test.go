@@ -29,6 +29,7 @@ import (
 
 	. "fd.io/hs-test/infra"
 	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 )
 
 func init() {
@@ -84,7 +85,7 @@ func init() {
 		HttpClientPartialResponseFinTest,
 		HttpPartialRequestPeerResetTest, HttpPartialRequestPeerFinTest, HttpPartialRequestListenerRemovedTest,
 		HttpIncompleteHeadersFullFifoTest, HttpClientIncompleteHeadersFullFifoTest,
-		HttpIncompleteHeadersTimeoutTest)
+		HttpIncompleteHeadersTimeoutTest, HttpRejectedRequestDrainTimeoutTest)
 	var headerLimitConfig Stanza
 	headerLimitConfig.NewStanza("http").NewStanza("http1").Append("max-header-list-size 128").Close().Close()
 	SetHttp1TestStartupConfig(headerLimitConfig, HttpHeaderListSizeLimitTest)
@@ -94,6 +95,9 @@ func init() {
 	var invalidHeaderConfig Stanza
 	invalidHeaderConfig.NewStanza("tcp").Append("finwait2-time 5").Close()
 	SetHttp1TestStartupConfig(invalidHeaderConfig, HttpClientInvalidHeaderNameTest)
+	var rejectedRequestConfig Stanza
+	rejectedRequestConfig.NewStanza("tcp").Append("finwait2-time 8").Close()
+	SetHttp1TestStartupConfig(rejectedRequestConfig, HttpRejectedRequestDrainTimeoutTest)
 	var timeWaitConfig Stanza
 	timeWaitConfig.NewStanza("tcp").Append("timewait-time 5").Close()
 	SetHttp1TestStartupConfig(timeWaitConfig, HttpCliHeadStreamCleanupTest, HttpPartialRequestListenerRemovedTest)
@@ -4555,6 +4559,61 @@ func HttpIncompleteHeadersTimeoutTest(s *Http1Suite) {
 	stats := vpp.Vppctl("show http stats")
 	AssertEqual(len(partials), httpConnectionStatTotal(stats, "connections timeout"), stats)
 	AssertNotContains(stats, "connections protocol error")
+}
+
+func HttpRejectedRequestDrainTimeoutTest(s *Http1Suite) {
+	vpp := s.Containers.Vpp.VppInstance
+	address := net.JoinHostPort(s.VppAddr(), s.Ports.Http)
+	AssertEmpty(vpp.Vppctl("http static server uri tcp://%s url-handlers keepalive-timeout 4", address))
+	baseline := vpp.Vppctl("show session")
+
+	conn, err := net.DialTimeout("tcp", address, defaultHttpTimeout)
+	AssertNil(err)
+	defer conn.Close()
+	AssertNil(conn.SetDeadline(time.Now().Add(defaultHttpTimeout)))
+	_, err = io.WriteString(conn, "GET / HTTP/1.1\r\nHost: example.com\r\nMalformed\r\n\r\n")
+	AssertNil(err)
+
+	reader := bufio.NewReader(conn)
+	response, err := http.ReadResponse(reader, nil)
+	AssertNil(err)
+	AssertHttpStatus(response, http.StatusBadRequest)
+	AssertNil(response.Body.Close())
+	_, err = reader.ReadByte()
+	AssertEqual(io.EOF, err)
+
+	tcpSession := func() string {
+		return vpp.Vppctl("show session tcp %s->%s", address, conn.LocalAddr())
+	}
+	Eventually(tcpSession, 3*time.Second, 50*time.Millisecond).Should(
+		And(ContainSubstring("FIN_WAIT_2"), ContainSubstring("App half-closed")),
+		"TCP must remain half-closed after sending the error response")
+
+	// A full disconnect clears the half-close flag while TCP is still waiting for the peer's FIN.
+	AssertNil(conn.SetWriteDeadline(time.Now().Add(defaultHttpTimeout)))
+	Eventually(func() string {
+		_, err := io.WriteString(conn, "x")
+		AssertNil(err)
+		return tcpSession()
+	}, 6*time.Second, 100*time.Millisecond).Should(
+		And(ContainSubstring("FIN_WAIT_2"), Not(ContainSubstring("App half-closed"))),
+		"HTTP must fully disconnect the TCP session before FIN_WAIT_2 expires")
+
+	// Keep writing until TCP resets the connection.
+	AssertNil(conn.SetWriteDeadline(time.Now().Add(defaultHttpTimeout)))
+	Eventually(func() error {
+		_, err := io.WriteString(conn, "x")
+		return err
+	}, defaultHttpTimeout, 50*time.Millisecond).Should(
+		And(HaveOccurred(), SatisfyAny(MatchError(syscall.ECONNRESET), MatchError(syscall.EPIPE))),
+		"TCP must close while the peer is still sending")
+
+	Eventually(func() string {
+		return vpp.Vppctl("show session")
+	}, defaultHttpTimeout, 100*time.Millisecond).Should(Equal(baseline), "TCP and HTTP sessions must be freed")
+	stats := vpp.Vppctl("show http stats")
+	AssertEqual(1, httpConnectionStatTotal(stats, "connections protocol error"), stats)
+	AssertEqual(1, httpConnectionStatTotal(stats, "connections timeout"), stats)
 }
 
 func HttpIgnoreH2UpgradeTest(s *Http1Suite) {

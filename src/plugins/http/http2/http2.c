@@ -4161,8 +4161,9 @@ http2_transport_close_callback (http_ctx_t *hc, CLIB_UNUSED (bool is_timeout))
 
   HTTP_DBG (1, "hc [%u]%x", hc->c_thread_index, hc->hc_hc_index);
 
-  /* Close and timeout can both precede RX for a buffered END_STREAM. */
-  if (http_io_ts_max_read (hc))
+  /* A buffered END_STREAM can complete a response before close. During
+   * drain, skip buffered input and still notify active streams below. */
+  if (!hc->is_draining && http_io_ts_max_read (hc))
     {
       http2_rx_expect_funcs[hc->rx_expect](hc);
       hc = http_ctx_get_w_thread (hc_index, thread_index);
@@ -4200,8 +4201,8 @@ http2_transport_close_callback (http_ctx_t *hc, CLIB_UNUSED (bool is_timeout))
     clib_llist_remove (wrk->ctx_pool, sched_list, hc);
   if (n_open_streams == 0)
     {
-      HTTP_DBG (1, "no open stream disconnecting");
-      http_disconnect_transport (hc);
+      if (!hc->is_draining)
+	http_disconnect_transport (hc);
       /* Notify app that transport for parent req is closing to avoid
        * potentially deleting the connection in ready state on transport
        * cleanup */

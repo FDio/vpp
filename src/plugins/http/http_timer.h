@@ -27,6 +27,10 @@ static inline void
 http_conn_timer_update (http_ctx_t *hc)
 {
   ASSERT (hc->c_thread_index == vlib_get_thread_index ());
+  /* Terminal shutdown uses this timer as a drain deadline. */
+  if (PREDICT_FALSE (hc->is_draining))
+    return;
+
   if (PREDICT_FALSE (hc->timer_handle == HTTP_TIMER_HANDLE_INVALID))
     {
       /* Activity can supersede an expiration waiting for dispatch. */
