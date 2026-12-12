@@ -21,12 +21,6 @@
 
 #include <dpdk/device/dpdk_priv.h>
 
-static char *dpdk_error_strings[] = {
-#define _(n,s) s,
-  foreach_dpdk_error
-#undef _
-};
-
 /* make sure all flags we need are stored in lower 32 bits */
 STATIC_ASSERT ((u64) (RTE_MBUF_F_RX_IP_CKSUM_BAD | RTE_MBUF_F_RX_L4_CKSUM_BAD |
 		      RTE_MBUF_F_RX_FDIR | RTE_MBUF_F_RX_LRO) < (1ULL << 32),
@@ -563,6 +557,5 @@ VLIB_REGISTER_NODE (dpdk_input_node) = {
   .format_buffer = format_ethernet_header_with_length,
   .format_trace = format_dpdk_rx_trace,
 
-  .n_errors = DPDK_N_ERROR,
-  .error_strings = dpdk_error_strings,
+  .counters = VLIB_NODE_COUNTERS (dpdk_errors),
 };

@@ -15,22 +15,9 @@
 #include <vppinfra/error.h>
 #include <vlib/file.h>
 
-#define foreach_dpdk_tx_func_error			\
-  _(PKT_DROP, "Tx packet drops (dpdk tx failure)")
+#define dpdk_tx_func_errors(_) _ (E, PACKETS, PKT_DROP, "Tx packet drops (dpdk tx failure)")
 
-typedef enum
-{
-#define _(f,s) DPDK_TX_FUNC_ERROR_##f,
-  foreach_dpdk_tx_func_error
-#undef _
-    DPDK_TX_FUNC_N_ERROR,
-} dpdk_tx_func_error_t;
-
-static char *dpdk_tx_func_error_strings[] = {
-#define _(n,s) s,
-  foreach_dpdk_tx_func_error
-#undef _
-};
+VLIB_NODE_COUNTERS_ENUM (DPDK_TX_FUNC_ERROR, dpdk_tx_func_errors);
 
 static clib_error_t *
 dpdk_add_del_mac_address (vnet_hw_interface_t * hi,
@@ -796,8 +783,7 @@ dpdk_interface_rx_mode_change (vnet_main_t *vnm, u32 hw_if_index, u32 qid,
 
 VNET_DEVICE_CLASS (dpdk_device_class) = {
   .name = "dpdk",
-  .tx_function_n_errors = DPDK_TX_FUNC_N_ERROR,
-  .tx_function_error_strings = dpdk_tx_func_error_strings,
+  .tx_function_error_counters = VLIB_NODE_COUNTERS (dpdk_tx_func_errors),
   .format_device_name = format_dpdk_device_name,
   .format_device = format_dpdk_device,
   .format_tx_trace = format_dpdk_tx_trace,

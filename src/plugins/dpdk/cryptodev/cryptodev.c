@@ -868,24 +868,14 @@ cryptodev_register_async_algs (vlib_main_t *vm, u32 eidx, cryptodev_alg_supporte
   return ref_cnt;
 }
 
-#define foreach_cryptodev_error                                                                    \
-  _ (QUEUE_FULL, "queue-full")                                                                     \
-  _ (BAD_HMAC, "bad-hmac")                                                                         \
-  _ (ENGINE_ERROR, "engine-error")
+#define cryptodev_errors(_)                                                                        \
+  _ (E, PACKETS, QUEUE_FULL, "queue-full")                                                         \
+  _ (E, PACKETS, BAD_HMAC, "bad-hmac")                                                             \
+  _ (E, PACKETS, ENGINE_ERROR, "engine-error")
 
-typedef enum
-{
-#define _(f, s) CRYPTODEV_ERROR_##f,
-  foreach_cryptodev_error
-#undef _
-    CRYPTODEV_N_ERROR,
-} cryptodev_error_t;
+VLIB_NODE_COUNTERS_ENUM (CRYPTODEV_ERROR, cryptodev_errors);
 
-static char *cryptodev_error_strings[] = {
-#define _(f, s) s,
-  foreach_cryptodev_error
-#undef _
-};
+static vlib_node_counters_t cryptodev_counters = VLIB_NODE_COUNTERS (cryptodev_errors);
 
 typedef struct
 {
@@ -902,7 +892,7 @@ format_cryptodev_deq_trace (u8 *s, va_list *args)
   cryptodev_deq_trace_t *t = va_arg (*args, cryptodev_deq_trace_t *);
 
   return format (s, "%U-%U: %s", format_vnet_crypto_op_type, t->type, format_vnet_crypto_alg,
-		 t->alg, t->error ? cryptodev_error_strings[t->error - 1] : "completed");
+		 t->alg, t->error ? cryptodev_counters[t->error - 1].desc : "completed");
 }
 
 VLIB_NODE_FN (cryptodev_enq_node)
@@ -934,8 +924,7 @@ VLIB_REGISTER_NODE (cryptodev_enq_node) = {
   .scalar_size = sizeof (vnet_crypto_frame_scalar_data_t),
   .aux_size = sizeof (vnet_crypto_ctx_t *),
   .flags = VLIB_NODE_FLAG_FRAME_NO_FREE_AFTER_DISPATCH,
-  .n_errors = CRYPTODEV_N_ERROR,
-  .error_strings = cryptodev_error_strings,
+  .counters = cryptodev_counters,
   .sibling_of = "crypto-async",
 };
 
@@ -1044,8 +1033,7 @@ VLIB_REGISTER_NODE (cryptodev_deq_node) = {
   .sibling_of = "crypto-async",
   .state = VLIB_NODE_STATE_INTERRUPT,
   .format_trace = format_cryptodev_deq_trace,
-  .n_errors = CRYPTODEV_N_ERROR,
-  .error_strings = cryptodev_error_strings,
+  .counters = cryptodev_counters,
 };
 
 static int

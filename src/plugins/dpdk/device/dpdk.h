@@ -415,22 +415,16 @@ int dpdk_port_state_callback (dpdk_portid_t port_id,
 			      enum rte_eth_event_type type,
 			      void *param, void *ret_param);
 
-#define foreach_dpdk_error						\
-  _(NONE, "no error")							\
-  _(RX_PACKET_ERROR, "Rx packet errors")				\
-  _(RX_BAD_FCS, "Rx bad fcs")						\
-  _(IP_CHECKSUM_ERROR, "Rx ip checksum errors")				\
-  _(RX_ALLOC_FAIL, "rx buf alloc from free list failed")		\
-  _(RX_ALLOC_NO_PHYSMEM, "rx buf alloc failed no physmem")		\
-  _(RX_ALLOC_DROP_PKTS, "rx packets dropped due to alloc error")
+#define dpdk_errors(_)                                                                             \
+  _ (E, PACKETS, NONE, "no error")                                                                 \
+  _ (E, PACKETS, RX_PACKET_ERROR, "Rx packet errors")                                              \
+  _ (E, PACKETS, RX_BAD_FCS, "Rx bad fcs")                                                         \
+  _ (E, PACKETS, IP_CHECKSUM_ERROR, "Rx ip checksum errors")                                       \
+  _ (E, ALLOCS, RX_ALLOC_FAIL, "rx buf alloc from free list failed")                               \
+  _ (E, ALLOCS, RX_ALLOC_NO_PHYSMEM, "rx buf alloc failed no physmem")                             \
+  _ (E, PACKETS, RX_ALLOC_DROP_PKTS, "rx packets dropped due to alloc error")
 
-typedef enum
-{
-#define _(f,s) DPDK_ERROR_##f,
-  foreach_dpdk_error
-#undef _
-    DPDK_N_ERROR,
-} dpdk_error_t;
+VLIB_NODE_COUNTERS_ENUM (DPDK_ERROR, dpdk_errors);
 
 #define dpdk_log_err(...) \
   vlib_log(VLIB_LOG_LEVEL_ERR, dpdk_main.log_default, __VA_ARGS__)
