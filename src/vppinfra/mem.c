@@ -8,6 +8,8 @@
 #include <vppinfra/time.h>
 #include <vppinfra/format.h>
 #include <vppinfra/clib_error.h>
+#include <vppinfra/lock.h>
+#include <pthread.h>
 #include <sys/mman.h>
 #ifndef MAP_FIXED_NOREPLACE
 #ifdef __linux__
@@ -17,18 +19,140 @@
 #endif
 #endif
 
-__clib_export clib_mem_main_t clib_mem_main;
+__clib_export clib_mem_main_t clib_mem_main = {
+  .log_level = CLIB_MEM_LOG_LEVEL_WARN,
+};
 __clib_export __thread clib_mem_thread_main_t clib_mem_thread_main __clib_tls_initial_exec;
+
+__clib_export void
+clib_mem_set_log_cb (clib_mem_log_fn_t *fn)
+{
+  clib_mem_main.log_fn = fn;
+}
+
+__clib_export void
+clib_mem_set_log_level (clib_mem_log_level_t level)
+{
+  clib_mem_main.log_level = level;
+}
+
+__clib_export void
+clib_mem_log (clib_mem_heap_t *h, clib_mem_log_level_t level, char *fmt, ...)
+{
+  clib_mem_main_t *mm = &clib_mem_main;
+  clib_mem_thread_main_t *tm = &clib_mem_thread_main;
+  va_list va;
+
+  if (mm->log_fn == 0 || level > mm->log_level || tm->log_active)
+    return;
+
+  tm->log_active = 1;
+  va_start (va, fmt);
+  mm->log_fn (h, level, fmt, &va);
+  va_end (va);
+  tm->log_active = 0;
+}
+
+/* the list of thread mains: a thread adds itself without a lock, removal
+ * and the walk which clears them all are serialized */
+static pthread_key_t clib_mem_thread_key;
+static pthread_once_t clib_mem_thread_key_once = PTHREAD_ONCE_INIT;
+static int clib_mem_thread_key_ok;
+static u32 clib_mem_threads_lock;
+
+/* a thread which exits leaves the list before its thread main is gone */
+static void
+clib_mem_thread_exit (void *arg __clib_unused)
+{
+  clib_mem_main_t *mm = &clib_mem_main;
+  clib_mem_thread_main_t *tm = &clib_mem_thread_main, *head, *t;
+
+  CLIB_SPINLOCK_LOCK (clib_mem_threads_lock);
+
+  head = __atomic_load_n (&mm->threads, __ATOMIC_ACQUIRE);
+
+  while (tm->listed)
+    {
+      /* threads which add themselves change the head only */
+      if (head == tm)
+	{
+	  if (!__atomic_compare_exchange_n (&mm->threads, &head, tm->next, 0, __ATOMIC_RELEASE,
+					    __ATOMIC_ACQUIRE))
+	    continue;
+	}
+      else
+	{
+	  for (t = head; t && t->next != tm; t = t->next)
+	    ;
+
+	  if (t)
+	    t->next = tm->next;
+	}
+
+      tm->listed = 0;
+    }
+
+  CLIB_SPINLOCK_UNLOCK (clib_mem_threads_lock);
+}
+
+static void
+clib_mem_thread_key_create (void)
+{
+  clib_mem_thread_key_ok = pthread_key_create (&clib_mem_thread_key, clib_mem_thread_exit) == 0;
+}
 
 __clib_export void
 clib_mem_thread_init ()
 {
-  clib_mem_thread_main_t *m = &clib_mem_thread_main;
+  clib_mem_main_t *mm = &clib_mem_main;
+  clib_mem_thread_main_t *tm = &clib_mem_thread_main, *head;
 
-  clib_mem_thread_main.active_heap = clib_mem_main.main_heap;
-  m = __atomic_exchange_n (&clib_mem_main.threads, m, __ATOMIC_RELAXED);
-  clib_mem_thread_main.next = m;
-  clib_mem_thread_main.thread_index = os_get_thread_index ();
+  tm->active_heap = mm->main_heap;
+  tm->thread_index = os_get_thread_index ();
+
+  if (tm->listed)
+    return;
+
+  pthread_once (&clib_mem_thread_key_once, clib_mem_thread_key_create);
+  if (!clib_mem_thread_key_ok)
+    return;
+
+  /* set first, libc may allocate below, which may come back here */
+  tm->listed = 1;
+
+  /* a thread goes on the list only when it is sure to be taken off it; one
+   * which is not on the list keeps its heap over clib_mem_destroy () */
+  if (pthread_setspecific (clib_mem_thread_key, (void *) 1))
+    {
+      tm->listed = 0;
+      return;
+    }
+
+  head = __atomic_load_n (&mm->threads, __ATOMIC_ACQUIRE);
+
+  do
+    tm->next = head;
+  while (
+    !__atomic_compare_exchange_n (&mm->threads, &head, tm, 0, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE));
+}
+
+__clib_export void
+clib_mem_threads_reset (void)
+{
+  clib_mem_thread_main_t *t, *n;
+
+  CLIB_SPINLOCK_LOCK (clib_mem_threads_lock);
+
+  for (t = __atomic_exchange_n (&clib_mem_main.threads, 0, __ATOMIC_ACQ_REL); t; t = n)
+    {
+      n = t->next;
+      *t = (clib_mem_thread_main_t) {};
+    }
+
+  CLIB_SPINLOCK_UNLOCK (clib_mem_threads_lock);
+
+  /* the calling thread may not be on the list */
+  clib_mem_thread_main = (clib_mem_thread_main_t) {};
 }
 
 __clib_export uword

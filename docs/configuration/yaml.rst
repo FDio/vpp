@@ -162,6 +162,51 @@ as a service manager wants it, and *daemon* runs VPP in the background.
 Sizes are written with a unit, e.g. *size: 2G* of *main-heap* or *size: 64M* of *statistics*.
 Page sizes are *4K*, *2M*, *1G*, *default* or *default-hugepage*.
 
+*memory.main-heap* sets up the heap which most of the memory of VPP is allocated from:
+
+.. code-block:: yaml
+
+    memory:
+      main-heap:
+        size: 4G
+        page-size: default            # or a hugepage size
+        thread-cache: true
+        return-pages: true
+        transparent-hugepages: true
+        populate: false
+        intercept-malloc: true
+        trace: false
+
+========================  =====================================================
+Key                       Meaning
+========================  =====================================================
+*size*                    size of the heap, 1G by default
+*page-size*               page size of the heap. With hugepages the heap
+                          neither returns pages nor collapses them, whatever
+                          the two keys below say.
+*thread-cache*            each thread keeps free objects, so that the common
+                          allocation and free take no lock. Without it each
+                          one takes the lock of its NUMA node.
+*return-pages*            pages of memory which is freed and not needed again
+                          go back to the kernel. Without it the memory VPP
+                          uses never shrinks, and no page is faulted in twice.
+*transparent-hugepages*   densely used memory is collapsed to transparent
+                          hugepages by the main thread while the heap grows
+*populate*                all pages of the heap are faulted in when VPP
+                          starts, so it uses the whole *size* from the start.
+                          With *return-pages: false* no page of the heap is
+                          faulted in later. Needs Linux 5.14.
+*intercept-malloc*        *malloc* and *free* of the C library, as used by
+                          libraries, allocate from the main heap. The command
+                          line option *--no-alloc-intercept* also turns it
+                          off.
+*trace*                   trace the allocations, see *show memory-trace*
+========================  =====================================================
+
+A setup which does no system call and takes no page fault for heap memory after startup is
+either a heap on hugepages, or *return-pages: false* with *transparent-hugepages: false* and
+*populate: true*.
+
 *threads.main.cpu* also decides if the threads are pinned. With it, the main thread runs on
 that CPU and the workers on the CPUs of *workers.cpus*, or on the first free CPUs for
 *workers.count*. Without it, no thread is pinned and all run on the CPUs VPP was started with.

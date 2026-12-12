@@ -14,6 +14,11 @@ memory:
   main-heap:
     size: 1G
     # page-size: 1G
+    # thread-cache: true
+    # return-pages: true
+    # transparent-hugepages: true
+    # populate: false
+    # intercept-malloc: true
 
 # threads:
 #   main: { cpu: 1 }

@@ -2237,3 +2237,42 @@ vlib_exit_with_status (vlib_main_t *vm, int status)
   vm->main_loop_exit_status = status;
   __atomic_store_n (&vm->main_loop_exit_now, 1, __ATOMIC_RELEASE);
 }
+
+VLIB_REGISTER_LOG_CLASS (vlib_mem_log, static) = {
+  .class_name = "mem",
+};
+
+/* the heaps pass all levels, the levels of the log class decide, also after
+ * they are changed */
+static void
+vlib_mem_log_cb (clib_mem_heap_t *h, clib_mem_log_level_t level, char *fmt, va_list *va)
+{
+  static const vlib_log_level_t levels[] = {
+    [CLIB_MEM_LOG_LEVEL_ERR] = VLIB_LOG_LEVEL_ERR,
+    [CLIB_MEM_LOG_LEVEL_WARN] = VLIB_LOG_LEVEL_WARNING,
+    [CLIB_MEM_LOG_LEVEL_NOTICE] = VLIB_LOG_LEVEL_NOTICE,
+    [CLIB_MEM_LOG_LEVEL_INFO] = VLIB_LOG_LEVEL_INFO,
+    [CLIB_MEM_LOG_LEVEL_DEBUG] = VLIB_LOG_LEVEL_DEBUG,
+  };
+  u8 *s = 0;
+
+  if (!vlib_log_is_enabled (levels[level], vlib_mem_log.class))
+    return;
+
+  if (h)
+    s = format (s, "%U: ", format_clib_mem_heap_name, h);
+  s = va_format (s, fmt, va);
+  vlib_log (levels[level], vlib_mem_log.class, "%v", s);
+  vec_free (s);
+}
+
+static clib_error_t *
+vlib_mem_log_main_loop_enter (vlib_main_t *vm __clib_unused)
+{
+  /* the levels of the log class decide what is kept */
+  clib_mem_set_log_level (CLIB_MEM_LOG_LEVEL_DEBUG);
+  clib_mem_set_log_cb (vlib_mem_log_cb);
+  return 0;
+}
+
+VLIB_MAIN_LOOP_ENTER_FUNCTION (vlib_mem_log_main_loop_enter);
