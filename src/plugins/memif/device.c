@@ -15,23 +15,11 @@
 #include <memif/memif.h>
 #include <memif/private.h>
 
-#define foreach_memif_tx_func_error                                           \
-  _ (NO_FREE_SLOTS, no_free_slots, ERROR, "no free tx slots")                 \
-  _ (ROLLBACK, rollback, ERROR, "no enough space in tx buffers")
+#define memif_tx_func_errors(_)                                                                    \
+  _ (E, PACKETS, NO_FREE_SLOTS, "no free tx slots")                                                \
+  _ (E, EVENTS, ROLLBACK, "no enough space in tx buffers")
 
-typedef enum
-{
-#define _(f, n, s, d) MEMIF_TX_ERROR_##f,
-  foreach_memif_tx_func_error
-#undef _
-    MEMIF_TX_N_ERROR,
-} memif_tx_func_error_t;
-
-static vlib_error_desc_t memif_tx_func_error_counters[] = {
-#define _(f, n, s, d) { #n, d, VL_COUNTER_SEVERITY_##s },
-  foreach_memif_tx_func_error
-#undef _
-};
+VLIB_NODE_COUNTERS_ENUM (MEMIF_TX_ERROR, memif_tx_func_errors);
 
 #ifndef CLIB_MARCH_VARIANT
 u8 *
@@ -800,8 +788,7 @@ VNET_DEVICE_CLASS (memif_device_class) = {
   .format_device_name = format_memif_device_name,
   .format_device = format_memif_device,
   .format_tx_trace = format_memif_tx_trace,
-  .tx_function_n_errors = MEMIF_TX_N_ERROR,
-  .tx_function_error_counters = memif_tx_func_error_counters,
+  .tx_function_error_counters = VLIB_NODE_COUNTERS (memif_tx_func_errors),
   .rx_redirect_to_node = memif_set_interface_next_node,
   .clear_counters = memif_clear_hw_interface_counters,
   .admin_up_down_function = memif_interface_admin_up_down,

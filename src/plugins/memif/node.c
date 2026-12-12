@@ -19,24 +19,12 @@
 
 #define MEMIF_IP_OFFSET 14
 
-#define foreach_memif_input_error                                             \
-  _ (BUFFER_ALLOC_FAIL, buffer_alloc, ERROR, "buffer allocation failed")      \
-  _ (BAD_DESC, bad_desc, ERROR, "bad descriptor")                             \
-  _ (NOT_IP, not_ip, INFO, "not ip packet")
+#define memif_input_errors(_)                                                                      \
+  _ (E, ALLOCS, BUFFER_ALLOC_FAIL, "buffer allocation failed")                                     \
+  _ (E, PACKETS, BAD_DESC, "bad descriptor")                                                       \
+  _ (I, PACKETS, NOT_IP, "not ip packet")
 
-typedef enum
-{
-#define _(f, n, s, d) MEMIF_INPUT_ERROR_##f,
-  foreach_memif_input_error
-#undef _
-    MEMIF_INPUT_N_ERROR,
-} memif_input_error_t;
-
-static vlib_error_desc_t memif_input_error_counters[] = {
-#define _(f, n, s, d) { #n, d, VL_COUNTER_SEVERITY_##s },
-  foreach_memif_input_error
-#undef _
-};
+VLIB_NODE_COUNTERS_ENUM (MEMIF_INPUT_ERROR, memif_input_errors);
 
 typedef struct
 {
@@ -1367,6 +1355,5 @@ VLIB_REGISTER_NODE (memif_input_node) = {
   .format_trace = format_memif_input_trace,
   .type = VLIB_NODE_TYPE_INPUT,
   .state = VLIB_NODE_STATE_INTERRUPT,
-  .n_errors = MEMIF_INPUT_N_ERROR,
-  .error_counters = memif_input_error_counters,
+  .counters = VLIB_NODE_COUNTERS (memif_input_errors),
 };
