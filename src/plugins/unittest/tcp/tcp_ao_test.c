@@ -384,10 +384,10 @@ static int
 tcp_ao_test_listener (vlib_main_t *vm)
 {
   tcp_connection_t *lc = 0, *child;
-  u8 *pkt = tcp_ao_test_vector_pkt (0), ttl;
+  u8 *pkt = tcp_ao_test_vector_pkt (0), ttl, *opt;
+  u32 bi, error, n_ctxs, i;
   vlib_buffer_t *b;
   ip4_header_t *ip;
-  u32 bi, error;
   int rv = 1, ok;
 
   if (!pkt || !(b = tcp_ao_test_vector_buffer (vm, pkt, &bi)))
@@ -409,11 +409,32 @@ tcp_ao_test_listener (vlib_main_t *vm)
 		    error))
     goto free;
 
+  /* the child has a KDF of its own, it may outlive the listener */
   child = tcp_ao_test_vector_tc (pkt, 0, 0, 0 /* is_sender */);
   error = tcp_protect_init_from_listener (child, lc, b);
-  ok = error == TCP_ERROR_NONE && tcp_ao_get (child) != 0;
+  ok = error == TCP_ERROR_NONE && tcp_ao_get (child) != 0 &&
+       tcp_ao_get (child)->keys[0].kdf_ctx != tcp_ao_get (lc)->keys[0].kdf_ctx;
   tcp_ao_test_vector_conn_free (child);
   if (!TCP_AO_TEST (ok, "listener: SYN (error %u)", error))
+    goto free;
+
+  /* forged SYNs create no crypto ctx, a destroyed one is only freed at a barrier */
+  opt = tcp_ao_option (tcp_buffer_hdr (b));
+  opt[4] ^= 1;
+  n_ctxs = pool_elts (crypto_main.ctxs);
+  for (i = 0; i < 100; i++)
+    {
+      child = tcp_ao_test_vector_tc (pkt, 0, 0, 0 /* is_sender */);
+      error = tcp_protect_init_from_listener (child, lc, b);
+      tcp_ao_test_vector_conn_free (child);
+      if (error != TCP_ERROR_AO_MAC)
+	break;
+    }
+
+  opt[4] ^= 1;
+  if (!TCP_AO_TEST (i == 100 && pool_elts (crypto_main.ctxs) <= n_ctxs,
+		    "listener: forged SYNs (error %u, crypto ctxs %u -> %u)", error, n_ctxs,
+		    (u32) pool_elts (crypto_main.ctxs)))
     goto free;
 
   rv = 0;
