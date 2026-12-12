@@ -72,7 +72,6 @@ typedef struct
   u8 barrier_elog_enabled;
   const char *barrier_caller;
   const char *barrier_context;
-  volatile u32 *node_reforks_required;
   volatile u32 wait_before_barrier;
   volatile u32 workers_before_barrier;
   volatile u32 done_work_before_barrier;
@@ -125,7 +124,6 @@ void vlib_worker_thread_register_one_time_release_fn (vlib_worker_thread_one_tim
 						      uword arg);
 u8 vlib_worker_thread_barrier_held (void);
 void vlib_worker_thread_initial_barrier_sync_and_release (vlib_main_t * vm);
-void vlib_worker_thread_node_refork (void);
 /**
  * Wait until each of the workers has been once around the track
  */
@@ -341,7 +339,9 @@ vlib_worker_thread_barrier_check (void)
 	  vm->parked_at_barrier = 1;
 	}
       clib_atomic_fetch_add (vlib_worker_threads->workers_at_barrier, 1);
-      while (*vlib_worker_threads->wait_at_barrier)
+
+      /* the main thread may have updated the node main of this thread */
+      while (__atomic_load_n (vlib_worker_threads->wait_at_barrier, __ATOMIC_ACQUIRE))
 	;
 
       /*
@@ -371,32 +371,6 @@ vlib_worker_thread_barrier_check (void)
 	vm->parked_at_barrier = 0;
       clib_atomic_fetch_add (vlib_worker_threads->workers_at_barrier, -1);
 
-      if (PREDICT_FALSE (*vlib_worker_threads->node_reforks_required))
-	{
-	  if (PREDICT_FALSE (vlib_worker_threads->barrier_elog_enabled))
-	    {
-	      t = vlib_time_now (vm) - t;
-	      vlib_worker_thread_t *w = vlib_worker_threads + thread_index;
-              ELOG_TYPE_DECLARE (e) = {
-                .format = "barrier-refork-thread-%d",
-                .format_args = "i4",
-              };
-
-	      struct
-	      {
-		clib_thread_index_t thread_index;
-	      } __clib_packed *ed;
-
-	      ed = ELOG_TRACK_DATA (vlib_get_elog_main (), e, w->elog_track);
-	      ed->thread_index = thread_index;
-	    }
-
-	  vlib_worker_thread_node_refork ();
-	  clib_atomic_fetch_add (vlib_worker_threads->node_reforks_required,
-				 -1);
-	  while (*vlib_worker_threads->node_reforks_required)
-	    ;
-	}
       if (PREDICT_FALSE (vlib_worker_threads->barrier_elog_enabled))
 	{
 	  t = vlib_time_now (vm) - t;

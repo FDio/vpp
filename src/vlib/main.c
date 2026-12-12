@@ -167,7 +167,9 @@ vlib_frame_free (vlib_main_t *vm, vlib_frame_t *f)
   vlib_node_main_t *nm = &vm->node_main;
   vlib_frame_size_t *fs;
 
-  ASSERT (vm == vlib_get_main ());
+  /* the main thread frees frames of workers while updating their node main */
+  ASSERT (vm == vlib_get_main () ||
+	  (vlib_get_thread_index () == 0 && vlib_worker_thread_barrier_held ()));
   ASSERT (f->frame_flags & VLIB_FRAME_IS_ALLOCATED);
 
   fs = vec_elt_at_index (nm->frame_sizes, f->frame_size_index);
@@ -228,7 +230,8 @@ vlib_next_frame_change_ownership (vlib_main_t * vm,
 {
   vlib_node_main_t *nm = &vm->node_main;
   vlib_next_frame_t *next_frame;
-  vlib_node_t *node, *next_node;
+  vlib_node_t *node;
+  vlib_node_thread_data_t *next_td;
 
   node = vec_elt (nm->nodes, node_runtime->node_index);
 
@@ -236,18 +239,16 @@ vlib_next_frame_change_ownership (vlib_main_t * vm,
 
   next_frame =
     vlib_node_runtime_get_next_frame (vm, node_runtime, next_index);
-  next_node = vec_elt (nm->nodes, node->next_nodes[next_index]);
+  next_td = vlib_node_get_thread_data (vm, node->next_nodes[next_index]);
 
-  if (next_node->owner_node_index != VLIB_INVALID_NODE_INDEX)
+  if (next_td->owner_node_index != VLIB_INVALID_NODE_INDEX)
     {
       /* Get frame from previous owner. */
       vlib_next_frame_t *owner_next_frame;
       vlib_next_frame_t tmp;
 
       owner_next_frame =
-	vlib_node_get_next_frame (vm,
-				  next_node->owner_node_index,
-				  next_node->owner_next_index);
+	vlib_node_get_next_frame (vm, next_td->owner_node_index, next_td->owner_next_index);
 
       /* Swap target next frame with owner's. */
       tmp = owner_next_frame[0];
@@ -281,8 +282,8 @@ vlib_next_frame_change_ownership (vlib_main_t * vm,
     }
 
   /* Record new owner. */
-  next_node->owner_node_index = node->index;
-  next_node->owner_next_index = next_index;
+  next_td->owner_node_index = node->index;
+  next_td->owner_next_index = next_index;
 
   /* Now we should be owner. */
   ASSERT (next_frame->flags & VLIB_FRAME_OWNER);
@@ -476,27 +477,20 @@ vlib_put_next_frame (vlib_main_t * vm,
 
 /* Sync up runtime (32 bit counters) and main node stats (64 bit counters). */
 void
-vlib_node_runtime_sync_stats_node (vlib_node_t *n, vlib_node_runtime_t *r,
-				   uword n_calls, uword n_vectors,
-				   uword n_clocks)
+vlib_node_runtime_sync_stats (vlib_main_t *vm, vlib_node_runtime_t *r, uword n_calls,
+			      uword n_vectors, uword n_clocks)
 {
-  n->stats_total.calls += n_calls + r->calls_since_last_overflow;
-  n->stats_total.vectors += n_vectors + r->vectors_since_last_overflow;
-  n->stats_total.clocks += n_clocks + r->clocks_since_last_overflow;
-  n->stats_total.max_clock = r->max_clock;
-  n->stats_total.max_clock_n = r->max_clock_n;
+  vlib_node_stats_t *st = &vlib_node_get_thread_data (vm, r->node_index)->stats_total;
+
+  st->calls += n_calls + r->calls_since_last_overflow;
+  st->vectors += n_vectors + r->vectors_since_last_overflow;
+  st->clocks += n_clocks + r->clocks_since_last_overflow;
+  st->max_clock = r->max_clock;
+  st->max_clock_n = r->max_clock_n;
 
   r->calls_since_last_overflow = 0;
   r->vectors_since_last_overflow = 0;
   r->clocks_since_last_overflow = 0;
-}
-
-void
-vlib_node_runtime_sync_stats (vlib_main_t *vm, vlib_node_runtime_t *r,
-			      uword n_calls, uword n_vectors, uword n_clocks)
-{
-  vlib_node_t *n = vlib_get_node (vm, r->node_index);
-  vlib_node_runtime_sync_stats_node (n, r, n_calls, n_vectors, n_clocks);
 }
 
 always_inline void __attribute__ ((unused))
@@ -505,9 +499,8 @@ vlib_process_sync_stats (vlib_main_t * vm,
 			 uword n_calls, uword n_vectors, uword n_clocks)
 {
   vlib_node_runtime_t *rt = &p->node_runtime;
-  vlib_node_t *n = vlib_get_node (vm, rt->node_index);
   vlib_node_runtime_sync_stats (vm, rt, n_calls, n_vectors, n_clocks);
-  n->stats_total.suspends += p->n_suspends;
+  vlib_node_get_thread_data (vm, rt->node_index)->stats_total.suspends += p->n_suspends;
   p->n_suspends = 0;
 }
 
@@ -523,7 +516,7 @@ vlib_node_sync_stats (vlib_main_t * vm, vlib_node_t * n)
 	return;
 
       vlib_process_t *p = vlib_get_process_from_node (vm, n);
-      n->stats_total.suspends += p->n_suspends;
+      vlib_node_get_thread_data (vm, n->index)->stats_total.suspends += p->n_suspends;
       p->n_suspends = 0;
       rt = &p->node_runtime;
     }
@@ -933,7 +926,8 @@ dispatch_node (vlib_main_t *vm, vlib_node_runtime_t *node,
 	    VLIB_NODE_FLAG_SWITCH_FROM_INTERRUPT_TO_POLLING_MODE))
 	{
 	  vlib_node_t *n = vlib_get_node (vm, node->node_index);
-	  n->state = VLIB_NODE_STATE_POLLING;
+	  if (vm == vlib_get_first_main ())
+	    n->state = VLIB_NODE_STATE_POLLING;
 	  node->state = VLIB_NODE_STATE_POLLING;
 	  node->flags &=
 	    ~VLIB_NODE_FLAG_SWITCH_FROM_POLLING_TO_INTERRUPT_MODE;
@@ -962,7 +956,8 @@ dispatch_node (vlib_main_t *vm, vlib_node_runtime_t *node,
 	    {
 	      /* Switch to interrupt mode after dispatch in polling one more time.
 	         This allows driver to re-enable interrupts. */
-	      n->state = VLIB_NODE_STATE_INTERRUPT;
+	      if (vm == vlib_get_first_main ())
+		n->state = VLIB_NODE_STATE_INTERRUPT;
 	      node->state = VLIB_NODE_STATE_INTERRUPT;
 	      node->flags &=
 		~VLIB_NODE_FLAG_SWITCH_FROM_INTERRUPT_TO_POLLING_MODE;

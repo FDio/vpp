@@ -272,6 +272,20 @@ typedef enum
     [VLIB_NODE_DISPATCH_REASON_SCHED] = "scheduled",                          \
   }
 
+/* Per-thread data of a node, indexed by node index. */
+typedef struct
+{
+  /* Total statistics for this node. */
+  vlib_node_stats_t stats_total;
+
+  /* Saved values as of last clear (or zero if never cleared).
+     Current values are always stats_total - stats_last_clear. */
+  vlib_node_stats_t stats_last_clear;
+
+  /* Node/next-index which own enqueue rights with to this node. */
+  u32 owner_node_index, owner_next_index;
+} vlib_node_thread_data_t;
+
 typedef struct vlib_node_t
 {
   /* Vector processing function for this node. */
@@ -282,13 +296,6 @@ typedef struct vlib_node_t
 
   /* Node name index in elog string table. */
   u32 name_elog_string;
-
-  /* Total statistics for this node. */
-  vlib_node_stats_t stats_total;
-
-  /* Saved values as of last clear (or zero if never cleared).
-     Current values are always stats_total - stats_last_clear. */
-  vlib_node_stats_t stats_last_clear;
 
   /* Type of this node. */
   vlib_node_type_t type;
@@ -370,9 +377,6 @@ typedef struct vlib_node_t
 
   /* Bitmap of node indices which feed this node. */
   uword *prev_node_bitmap;
-
-  /* Node/next-index which own enqueue rights with to this node. */
-  u32 owner_node_index, owner_next_index;
 
   /* Buffer format/unformat for this node. */
   format_function_t *format_buffer;
@@ -722,6 +726,9 @@ typedef struct
 {
   /* Public nodes. */
   vlib_node_t **nodes;
+
+  /* Per-thread data of the nodes. */
+  vlib_node_thread_data_t *node_thread_data;
 
   /* Node index hashed by node name. */
   uword *node_by_name;

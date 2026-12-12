@@ -482,7 +482,11 @@ vlib_register_node (vlib_main_t *vm, vlib_node_registration_t *r, char *fmt,
   vec_validate_init_empty (n->next_nodes, r->n_next_nodes - 1, ~0);
   vec_validate (n->n_vectors_by_next_node, r->n_next_nodes - 1);
 
-  n->owner_node_index = n->owner_next_index = ~0;
+  vec_validate (nm->node_thread_data, n->index);
+  nm->node_thread_data[n->index] = (vlib_node_thread_data_t) {
+    .owner_node_index = ~0,
+    .owner_next_index = ~0,
+  };
 
   /* Initialize node runtime. */
   {
