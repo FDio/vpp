@@ -16,6 +16,24 @@
       "message": "if suites run long they should be split like it was done with http1. forcing priority in test suite might work for now but will be hard to maintain over time",
       "revId": "79a429b355647e4f7d328c0b9e9edcb1c435bbb2",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "ca406eca_1b00bb3a",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-12T11:25:08Z",
+      "side": 1,
+      "message": "Thanks, agreed: I am abandoning this change and will split the long suites as in 8084259c3 instead, starting with NoTopoSuite.",
+      "parentUuid": "86e495a1_e9808155",
+      "revId": "79a429b355647e4f7d328c0b9e9edcb1c435bbb2",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
