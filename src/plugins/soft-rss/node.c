@@ -13,23 +13,11 @@
 #include <vnet/ethernet/packet.h>
 #include <soft-rss/soft_rss.h>
 
-#define foreach_soft_rss_error                                                                     \
-  _ (NOT_ENABLED, not_enabled, ERROR, "soft-rss not enabled")                                      \
-  _ (HANDOFF_QUEUE_FULL, handoff_queue_full, ERROR, "handoff queue full")
+#define soft_rss_errors(_)                                                                         \
+  _ (E, PACKETS, NOT_ENABLED, "soft-rss not enabled")                                              \
+  _ (E, PACKETS, HANDOFF_QUEUE_FULL, "handoff queue full")
 
-typedef enum
-{
-#define _(sym, name, sev, desc) SOFT_RSS_ERROR_##sym,
-  foreach_soft_rss_error
-#undef _
-    SOFT_RSS_N_ERROR,
-} soft_rss_error_t;
-
-static vlib_error_desc_t soft_rss_error_counters[] = {
-#define _(sym, name, sev, desc) { #name, desc, VL_COUNTER_SEVERITY_##sev },
-  foreach_soft_rss_error
-#undef _
-};
+VLIB_NODE_COUNTERS_ENUM (SOFT_RSS_ERROR, soft_rss_errors);
 
 static_always_inline void
 vlan_advance (u8 **data)
@@ -369,8 +357,7 @@ VLIB_REGISTER_NODE (soft_rss_node) = {
   .vector_size = sizeof (u32),
   .format_trace = format_soft_rss_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
-  .n_errors = SOFT_RSS_N_ERROR,
-  .error_counters = soft_rss_error_counters,
+  .counters = VLIB_NODE_COUNTERS (soft_rss_errors),
 };
 
 VLIB_NODE_FN (soft_rss_handoff_node)
