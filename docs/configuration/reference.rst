@@ -366,12 +366,9 @@ baseva <x>, global-size <n>, global-pvt-heap-size <n>
 api-pvt-heap-size <n>M | size <n>
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-     Set the size of the api private mheap. If not set, defaults to 128k.
-     The input value can be set in MB or bytes.
-
-.. code-block:: console
-
-    api-pvt-heap-size 1M
+     Deprecated and ignored, the API region has no private heap anymore.
+     It is still accepted, with a warning, so that existing configuration
+     files keep working.
 
 api-size <n>M | <n>G | <n>
 ^^^^^^^^^^^^^^^^^^^^^^^^^^

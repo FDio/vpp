@@ -47,14 +47,6 @@ svm_mem_free (svm_region_t * rp, void *ptr)
 }
 
 static inline void *
-svm_push_pvt_heap (svm_region_t * rp)
-{
-  clib_mem_heap_t *oldheap;
-  oldheap = clib_mem_set_heap (rp->region_heap);
-  return ((void *) oldheap);
-}
-
-static inline void *
 svm_push_data_heap (svm_region_t * rp)
 {
   clib_mem_heap_t *oldheap;

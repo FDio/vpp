@@ -259,11 +259,9 @@ api_segment_config (vlib_main_t * vm, unformat_input_t * input)
 	       unformat (input, "global-pvt-heap-size size %lld", &pvt_heap_size))
 	clib_warning ("api-segment baseva, global-size and global-pvt-heap-size "
 		      "are deprecated and ignored");
-      else if (unformat (input, "api-pvt-heap-size %lldM", &pvt_heap_size))
-	vl_set_api_pvt_heap_size (pvt_heap_size * (1ULL << 20));
-      else if (unformat (input, "api-pvt-heap-size size %lld",
-			 &pvt_heap_size))
-	vl_set_api_pvt_heap_size (pvt_heap_size);
+      else if (unformat (input, "api-pvt-heap-size %lldM", &pvt_heap_size) ||
+	       unformat (input, "api-pvt-heap-size size %lld", &pvt_heap_size))
+	clib_warning ("api-segment api-pvt-heap-size is deprecated and ignored");
       else if (unformat (input, "api-size %lldM", &size))
 	vl_set_api_memory_size (size * (1ULL << 20));
       else if (unformat (input, "api-size %lldG", &size))
