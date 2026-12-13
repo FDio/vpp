@@ -19,11 +19,17 @@ struct Check {
 };
 
 const Check Checks[] = {
-    {"format", check_format},     {"unformat", check_unformat},
-    {"vec", check_vec},           {"hash", check_hash},
-    {"foreach", check_foreach},   {"pool", check_pool},
-    {"stale", check_stale},       {"error", check_error},
-    {"c-string", check_c_string}, {"leak", check_leak},
+    {"format", check_format},
+    {"unformat", check_unformat},
+    {"vec", check_vec},
+    {"hash", check_hash},
+    {"foreach", check_foreach},
+    {"pool", check_pool},
+    {"stale", check_stale},
+    {"error", check_error},
+    {"c-string", check_c_string},
+    {"leak", check_leak},
+    {"union-init", check_union_init},
 };
 
 class Consumer : public ASTConsumer {

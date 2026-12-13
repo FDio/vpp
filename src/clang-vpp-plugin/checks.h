@@ -19,3 +19,4 @@ void check_stale(clang::ASTContext &Ctx);
 void check_error(clang::ASTContext &Ctx);
 void check_c_string(clang::ASTContext &Ctx);
 void check_leak(clang::ASTContext &Ctx);
+void check_union_init(clang::ASTContext &Ctx);
