@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "a002256d_e80b78d6",
+        "filename": "test/test_wireguard.py",
+        "patchSetId": 1
+      },
+      "lineNbr": 3409,
+      "author": {
+        "id": 601
+      },
+      "writtenOn": "2026-12-13T14:34:16Z",
+      "side": 1,
+      "message": "This is behaviour change. Waiting for first packet instead of validating that exactly one packet arrives during the period.",
+      "revId": "7745dd08bf8d9f9e58bdefa9f433b7327bb52236",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
