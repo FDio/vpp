@@ -390,7 +390,9 @@ app_crypto_add_tcp_ao_key (u32 app_index, transport_ao_key_t *key, u32 *key_inde
       key->key_len > TRANSPORT_AO_MAX_KEY_LEN)
     return SESSION_E_INVALID;
 
-  pool_get (app->crypto_ctx.tcp_ao_keys, k);
+  /* workers read the keys at connects, listens and attribute changes, so the pool grows with the
+     workers stopped */
+  pool_get_aligned_safe (app->crypto_ctx.tcp_ao_keys, k, 0);
   *k = *key;
   *key_index = k - app->crypto_ctx.tcp_ao_keys;
   return 0;
