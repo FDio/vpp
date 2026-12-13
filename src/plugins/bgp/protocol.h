@@ -192,6 +192,9 @@ typedef enum
 
 #define BGP_AS_SET	1
 #define BGP_AS_SEQUENCE 2
+/* the segments of the member ASes of a confederation, RFC 5065 */
+#define BGP_AS_CONFED_SEQUENCE 3
+#define BGP_AS_CONFED_SET      4
 
 /* well-known communities, RFC 1997 */
 #define BGP_COMMUNITY_NO_EXPORT		  0xffffff01

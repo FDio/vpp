@@ -21,6 +21,8 @@
    time its routes may stay stale after it did */
 #define BGP_DEFAULT_RESTART_TIME 120
 #define BGP_DEFAULT_STALE_TIME	 360
+/* member ASes of a confederation besides the own one */
+#define BGP_MAX_CONFED_PEERS 16
 /* of BFD, in ms */
 #define BGP_DEFAULT_BFD_INTERVAL   300
 #define BGP_DEFAULT_BFD_MULTIPLIER 3
@@ -353,6 +355,8 @@ typedef struct
   /* of peers on IPv6 link-local addresses */
   u32 sw_if_index;
   u8 is_ibgp;
+  /* of peers in another member AS of the confederation */
+  u8 is_confed;
   u8 route_reflector_client;
   u8 as4;
   u8 afs;
@@ -403,6 +407,11 @@ typedef struct
   ip4_address_t cluster_id;
   /* of graceful restart, seconds, the defaults if 0 */
   u16 restart_time, stale_time;
+  /* of a confederation, RFC 5065: the AS which the peers outside it see, 0
+     if there is none, and the other member ASes */
+  u32 confed_id;
+  u8 n_confed_peers;
+  u32 confed_peers[BGP_MAX_CONFED_PEERS];
 } bgp_speaker_config_t;
 
 /* a VRF which does not use the global settings of the speaker */
@@ -492,9 +501,12 @@ typedef struct
 {
   bgp_peer_config_t cfg;
   u32 fib_index;
-  /* of the VRF when the peer started */
+  /* of the VRF when the peer started, with the confederation and if the
+     peer is in another member AS of it */
   u32 local_as;
   ip4_address_t local_id, cluster_id;
+  u32 confed_id;
+  u8 is_confed;
   /* IDLE, CONNECT or ACTIVE, a connection has the states after these */
   bgp_state_t state;
   /* the connection it accepted [0] and the one it initiated [1], ~0 if none */
@@ -664,6 +676,21 @@ bgp_peer_is_ibgp (bgp_peer_t *p)
   return p->cfg.remote_as == p->local_as;
 }
 
+/* iBGP or a peer in another member AS of the confederation, which get the
+   attributes of iBGP, RFC 5065 section 5.3 */
+static_always_inline u8
+bgp_peer_is_internal (bgp_peer_t *p)
+{
+  return bgp_peer_is_ibgp (p) || p->is_confed;
+}
+
+/* the AS of the OPEN to the peer, the confederation is one AS outside */
+static_always_inline u32
+bgp_peer_open_as (bgp_peer_t *p)
+{
+  return p->confed_id && !bgp_peer_is_internal (p) ? p->confed_id : p->local_as;
+}
+
 /* bgp.c */
 void bgp_kick (void);
 clib_error_t *bgp_enable (bgp_speaker_config_t *cfg);
@@ -716,8 +743,13 @@ void bgp_attr_unlock (u32 index);
 void bgp_attr_free (bgp_attr_t *a);
 u32 bgp_as_path_len (u8 *as_path);
 u32 bgp_as_path_first (u8 *as_path);
+u32 bgp_as_path_first_confed (u8 *as_path);
 int bgp_as_path_contains (u8 *as_path, u32 asn);
+int bgp_as_path_contains_in (u8 *as_path, u32 asn, int confed);
+int bgp_as_path_has_confed (u8 *as_path);
+void bgp_as_path_strip_confed (u8 **as_path);
 void bgp_as_path_prepend (u8 **as_path, u32 asn);
+void bgp_as_path_prepend_confed (u8 **as_path, u32 asn);
 int bgp_attr_has_community (bgp_attr_t *a, u32 community);
 clib_error_t *bgp_community_parse (u8 *s, u32 *community);
 format_function_t format_bgp_community __clib_va_args ("u32");
@@ -784,7 +816,7 @@ clib_error_t *bgp_policy_del (u8 *name, u32 seq);
 void bgp_policies_del_all (void);
 bgp_policy_term_t *bgp_policy_eval (u8 *name, bgp_prefix_t *pfx, bgp_attr_t *a);
 int bgp_policy_term_modifies (bgp_policy_term_t *t);
-void bgp_policy_term_apply (bgp_policy_term_t *t, bgp_attr_t *a, u32 local_as);
+void bgp_policy_term_apply (bgp_policy_term_t *t, bgp_attr_t *a, u32 local_as, u8 confed);
 
 /* update.c */
 void bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len);

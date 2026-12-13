@@ -824,6 +824,63 @@ class TestBGP(VppTestCase):
         r = self.wait_for(lambda: self.routes(2).get(prefix), remark="the route at C")
         self.assertEqual(r["next_hop"], b4)
 
+    def test_confederation(self):
+        """Confederation, RFC 5065"""
+        a4, b4, c4 = (i.local_ip4 for i in self.lo_interfaces)
+        confed, member_a, member_c = 64512, AS_A, AS_C
+        pol = "import-policy all export-policy all"
+        self.cli("set bgp policy all term 10")
+        # C sends its routes with LOCAL_PREF and MED, one of them NO_EXPORT
+        self.cli(
+            "set bgp policy to-a term 10 prefix 198.51.100.0/24 local-pref 200 "
+            "med 7 add-community no-export"
+        )
+        self.cli("set bgp policy to-a term 20 local-pref 200 med 7")
+
+        # A and C are member ASes of the confederation, B is outside it
+        self.cli(
+            f"set bgp asn {member_a} router-id {ID_A} confederation-id {confed} "
+            f"confederation-peer {member_c}"
+        )
+        self.cli(
+            f"set bgp asn {member_c} router-id {ID_C} vrf 2 confederation-id {confed} "
+            f"confederation-peer {member_a}"
+        )
+        self.cli(f"set bgp neighbor {b4} remote-as {AS_B} local-address {a4} {pol}")
+        self.cli(f"set bgp neighbor {c4} remote-as {member_c} local-address {a4}")
+        self.cli(
+            f"set bgp neighbor {a4} remote-as {confed} vrf 1 local-address {b4} {pol}"
+        )
+        self.cli(
+            f"set bgp neighbor {a4} remote-as {member_a} vrf 2 local-address {c4} "
+            "export-policy to-a"
+        )
+        self.cli("set bgp network 203.0.113.0/24 vrf 1")
+        self.cli("set bgp network 192.0.2.0/24 vrf 2")
+        self.cli("set bgp network 198.51.100.0/24 vrf 2")
+        self.wait_established()
+        types = {n["vrf"]: (n["type"], n["remote_as"]) for n in self.neighbors()}
+        self.assertEqual(types[1], ("ebgp", confed))
+        self.assertEqual(types[2], ("confed", member_a))
+
+        # in the confederation the member ASes are in their segment, LOCAL_PREF,
+        # MED and the next hop pass
+        r = self.wait_for(lambda: self.routes(0).get("192.0.2.0/24"), remark="C at A")
+        self.assertEqual(r["as_path"], f"({member_c})")
+        self.assertEqual((r["local_pref"], r["med"], r["next_hop"]), (200, 7, c4))
+        r = self.wait_for(lambda: self.routes(2).get("203.0.113.0/24"), remark="B at C")
+        self.assertEqual(r["as_path"], f"({member_a}) {AS_B}")
+        self.assertEqual(r["next_hop"], b4)
+        self.assertNotEqual(r["best"], "unreachable")
+
+        # outside it the confederation is one AS, the MED of C does not leave
+        # it, and NO_EXPORT stays in it
+        self.wait_for(lambda: self.routes(0).get("198.51.100.0/24"), remark="NO_EXPORT")
+        r = self.wait_for(lambda: self.routes(1).get("192.0.2.0/24"), remark="C at B")
+        self.assertEqual(r["as_path"], f"{confed}")
+        self.assertEqual(r["med"], "-")
+        self.assertNotIn("198.51.100.0/24", self.routes(1))
+
     def test_add_path(self):
         """More paths of a network with their identifiers, RFC 7911"""
         a, b, c = (i.local_ip4 for i in self.lo_interfaces)

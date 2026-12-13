@@ -54,7 +54,7 @@ bgp_as_path_parse (u8 *v, u32 len, u32 as_size, u8 **as_path)
     {
       u8 type = v[0], n;
 
-      if (end - v < 2 || (type != BGP_AS_SET && type != BGP_AS_SEQUENCE) || v[1] == 0)
+      if (end - v < 2 || type < BGP_AS_SET || type > BGP_AS_CONFED_SET || v[1] == 0)
 	goto bad;
       n = v[1];
       if (end - v < 2 + n * as_size)
@@ -91,6 +91,8 @@ bgp_as_path_merge4 (bgp_update_parse_t *u)
 
   if (bgp_as_path_parse (u->as4_path, u->as4_path_len, 4, &as4) == 0)
     return;
+  /* AS4_PATH does not carry the segments of a confederation */
+  bgp_as_path_strip_confed (&as4);
 
   n = bgp_as_path_len (u->a.as_path);
   n4 = bgp_as_path_len (as4);
@@ -100,15 +102,18 @@ bgp_as_path_merge4 (bgp_update_parse_t *u)
       return;
     }
 
-  /* the leading ASes of AS_PATH which AS4_PATH does not have */
+  /* the leading ASes of AS_PATH which AS4_PATH does not have, with the
+     segments of the confederation, which do not count */
   for (seg = u->a.as_path; n > n4 && seg < vec_end (u->a.as_path); seg += 2 + 4 * seg[1])
     {
-      u32 take = seg[0] == BGP_AS_SET ? seg[1] : clib_min (seg[1], n - n4);
+      u8 confed = seg[0] == BGP_AS_CONFED_SEQUENCE || seg[0] == BGP_AS_CONFED_SET;
+      u32 take = seg[0] != BGP_AS_SEQUENCE ? seg[1] : clib_min (seg[1], n - n4);
 
       vec_add1 (path, seg[0]);
       vec_add1 (path, take);
       vec_add (path, seg + 2, 4 * take);
-      n -= seg[0] == BGP_AS_SET ? 1 : take;
+      if (!confed)
+	n -= seg[0] == BGP_AS_SET ? 1 : take;
     }
 
   vec_append (path, as4);
@@ -474,19 +479,36 @@ bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len)
 	  (n_v4_reach && !u.seen[BGP_ATTR_NEXT_HOP]))
 	u.withdraw = 1;
 
-      /* the first AS of a route of an eBGP peer is the AS of the peer, and
-	 a route whose path has the local AS is a loop */
-      if (!ibgp && bgp_as_path_first (u.a.as_path) != p->cfg.remote_as)
+      /* the first AS of a route of an eBGP peer is the AS of the peer, the
+	 first one of the segments of the confederation of a peer in another
+	 member AS, and a peer outside the confederation does not send its
+	 segments, RFC 5065 section 5.3 and RFC 7606 section 7.2 */
+      if (p->is_confed)
+	{
+	  if (bgp_as_path_first_confed (u.a.as_path) != p->cfg.remote_as)
+	    u.withdraw = 1;
+	}
+      else if (!ibgp && (bgp_as_path_first (u.a.as_path) != p->cfg.remote_as ||
+			 bgp_as_path_has_confed (u.a.as_path)))
 	u.withdraw = 1;
-      if (bgp_as_path_contains (u.a.as_path, p->local_as))
+
+      /* a route whose path has the local AS is a loop, in a confederation
+	 the member AS in its segments or the confederation in the others */
+      if (p->confed_id ? (bgp_as_path_contains_in (u.a.as_path, p->local_as, 1) ||
+			  bgp_as_path_contains_in (u.a.as_path, p->confed_id, 0)) :
+			 bgp_as_path_contains (u.a.as_path, p->local_as))
 	u.withdraw = 1;
 
       /* LOCAL_PREF of an eBGP peer is ignored, RFC 4271 section 5.1.5, so
-	 are the attributes of route reflection, RFC 7606 section 7.9 */
-      if (!ibgp)
+	 are the attributes of route reflection, RFC 7606 section 7.9, which
+	 stay in the member AS of a confederation */
+      if (!bgp_peer_is_internal (p))
 	{
 	  u.a.has_local_pref = 0;
 	  u.a.local_pref = 0;
+	}
+      if (!ibgp)
+	{
 	  u.a.originator_id.as_u32 = 0;
 	  vec_free (u.a.cluster_list);
 	}
@@ -660,9 +682,14 @@ bgp_attrs_encode (u8 as4, bgp_attr_t *a, bgp_af_t af, u8 **buf)
     }
   else
     {
+      /* without the segments of a confederation, RFC 6793 section 3 */
+      u8 *as4_path = vec_dup (a->as_path);
+
+      bgp_as_path_strip_confed (&as4_path);
       bgp_attr_put (buf, BGP_ATTR_F_TRANSITIVE, BGP_ATTR_AS_PATH, as_path, vec_len (as_path));
-      bgp_attr_put (buf, BGP_ATTR_F_OPTIONAL | BGP_ATTR_F_TRANSITIVE, BGP_ATTR_AS4_PATH, a->as_path,
-		    vec_len (a->as_path));
+      bgp_attr_put (buf, BGP_ATTR_F_OPTIONAL | BGP_ATTR_F_TRANSITIVE, BGP_ATTR_AS4_PATH, as4_path,
+		    vec_len (as4_path));
+      vec_free (as4_path);
     }
   vec_free (as_path);
 
