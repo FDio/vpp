@@ -15,7 +15,7 @@ import (
 )
 
 func init() {
-	RegisterVethTests(EvtCollectorSinkTest)
+	RegisterVethsSuite("VethsSuiteMisc", EvtCollectorSinkTest)
 }
 
 // EvtCollectorSinkTest validates the end-to-end app eventing pipeline:

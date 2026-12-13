@@ -65,7 +65,7 @@ func init() {
 		Http3StreamingInteropTest, Http3ServerStreamingInteropTest, Http3ClientTrailerAbortTest)
 	RegisterH3MWTests(Http3ClientFailedConnectMWTest, Http3TsFifoMemPressureMWTest,
 		Http3StreamingInteropMWTest, Http3StreamingExchangeMWTest, Http3StreamingMultiplexingMWTest)
-	RegisterVethTests(Http3CliTest, Http3ClientPostTest, Http3ClientPostPtrTest)
+	RegisterVethsSuite("VethsSuiteHttp", Http3CliTest, Http3ClientPostTest, Http3ClientPostPtrTest)
 }
 
 func http3TestSessionCleanupServer(s *Http3Suite) {
