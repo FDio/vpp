@@ -539,7 +539,7 @@ vl_api_clnt_process (vlib_main_t *vm, vlib_node_runtime_t *node,
 
       if (now > dead_client_scan_time)
 	{
-	  vl_mem_api_dead_client_scan (am, shm, now);
+	  vl_mem_api_dead_client_scan (am, now);
 	  dead_client_scan_time = vlib_time_now (vm) + 10.0;
 	}
     }

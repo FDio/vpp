@@ -88,8 +88,7 @@ bapi_register_client (api_main_t *am, bapi_test_main_t *bm)
   vec_add1 (regp->name, 0);
   vl_msg_pop_heap (oldheap);
 
-  bm->client_index = vl_msg_api_handle_from_index_and_epoch (regp->vl_api_registration_pool_index,
-							     am->shmem_hdr->application_restarts);
+  bm->client_index = vl_msg_api_handle_from_index (regp->vl_api_registration_pool_index);
 }
 
 static void
