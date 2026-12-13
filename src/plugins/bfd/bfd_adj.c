@@ -97,7 +97,7 @@ bfd_adj_notify (bfd_listen_event_e event, const bfd_session_t *session)
   adj_delegate_t *aed;
   adj_index_t ai;
 
-  if (BFD_HOP_TYPE_SINGLE != session->hop_type)
+  if (BFD_HOP_TYPE_SINGLE != session->hop_type || session->no_forwarding_tracking)
     {
       /*
        * multi-hop BFD sessions attach directly to the FIB entry

@@ -50,7 +50,7 @@ bfd_fib_notify (bfd_listen_event_e event, const bfd_session_t *session)
   const bfd_udp_key_t *key;
   fib_node_index_t fei;
 
-  if (BFD_HOP_TYPE_MULTI != session->hop_type)
+  if (BFD_HOP_TYPE_MULTI != session->hop_type || session->no_forwarding_tracking)
     {
       /*
        * multi-hop BFD sessions attach directly to the FIB entry
