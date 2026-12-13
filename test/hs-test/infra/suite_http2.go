@@ -502,7 +502,7 @@ func h2specdVerifyResult(s Http2Suite, nExecuted int) bool {
 	return strings.Contains(string(report), expected)
 }
 
-var _ = Describe("H2SpecClientSuite", Ordered, Serial, Label("HTTP", "HTTP2", "H2Spec", "H2SpecClient"), func() {
+var _ = Describe("H2SpecClientSuite", Ordered, Label("HTTP", "HTTP2", "H2Spec", "H2SpecClient"), func() {
 	var s Http2Suite
 	BeforeAll(func() {
 		s.SetupSuite()

@@ -153,8 +153,8 @@ suites so the groups can run concurrently with ``PARALLEL=auto``.
 * In ``infra/suite_http2.go``, add H2Spec server cases to the corresponding
   list. The ``http2Tests``, ``genericTests``, ``hpackTests``, and ``extrasTests``
   lists feed ``H2SpecSuite``, ``H2SpecSuiteGeneric``, ``H2SpecSuiteHPACK``,
-  and ``H2SpecSuiteExtras``. ``H2SpecClientSuite`` runs serially because its
-  cases share an h2spec server.
+  and ``H2SpecSuiteExtras``. ``H2SpecClientSuite`` is a single group because
+  its cases share an h2spec server.
 * Use ``RegisterVperfTests`` for transport and TLS tests in ``VperfSuite``,
   ``RegisterVperfHttpTests`` for HTTP tests in ``VperfSuiteHttp``, and
   ``RegisterManualVperfTests`` for manual comparisons in ``VperfSuiteManual``.
