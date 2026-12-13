@@ -22,6 +22,24 @@
       },
       "revId": "885cbfe9477066c80c50ecaf006428f73a5eced9",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "d95514a0_a388866b",
+        "filename": "test/hs-test/http2_test.go",
+        "patchSetId": 2
+      },
+      "lineNbr": 48,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-13T22:38:04Z",
+      "side": 1,
+      "message": "Done in PS3, thanks, I had not seen that each suite name is also its summary log. The HTTP groups are now VethsSuiteHttp1, VethsSuiteHttp2 and VethsSuiteHttp3, and the small ones VethsSuiteMiscEvtCollector, VethsSuiteMiscNsim and VethsSuiteMiscRawSession, so TEST\u003dVethsSuiteHttp and TEST\u003dVethsSuiteMisc still select each set. Every Register*Suite call now has a name of its own (checked with git grep), the README says why, and PS3 is rebased on master. A dry run lists the same 958 specs as master, with the same labels and Serial flags; make docs-spell passes.",
+      "parentUuid": "e29185ef_a6d2df33",
+      "revId": "885cbfe9477066c80c50ecaf006428f73a5eced9",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
