@@ -122,7 +122,6 @@ void vl_set_memory_root_path (const char *root_path);
 void vl_set_memory_uid (int uid);
 void vl_set_memory_gid (int gid);
 void vl_set_api_memory_size (u64 size);
-void vl_set_api_pvt_heap_size (u64 size);
 void vl_init_shmem (svm_region_t * vlib_rp, vl_api_shm_elem_config_t * config,
 		    int is_vlib, int is_private_region);
 

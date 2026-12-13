@@ -300,9 +300,6 @@ typedef struct api_main_t
   /** size of the API region */
   u64 api_size;
 
-  /** size of the api private mheap */
-  u64 api_pvt_heap_size;
-
   /** Peer input queue pointer */
   svm_queue_t *vl_input_queue;
 

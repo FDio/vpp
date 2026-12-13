@@ -13,7 +13,6 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <netinet/in.h>
-#include <signal.h>
 #include <pthread.h>
 #include <unistd.h>
 #include <time.h>
@@ -22,7 +21,6 @@
 #include <vppinfra/clib.h>
 #include <vppinfra/vec.h>
 #include <vppinfra/hash.h>
-#include <vppinfra/bitmap.h>
 #include <vppinfra/fifo.h>
 #include <vppinfra/time.h>
 #include <vppinfra/heap.h>
@@ -102,9 +100,7 @@ svm_data_region_create (svm_map_region_args_t *a, svm_region_t *rp)
 {
   uword map_size;
 
-  map_size = rp->virtual_size - (MMAP_PAGESIZE +
-				 (a->pvt_heap_size ? a->pvt_heap_size :
-				  SVM_PVT_MHEAP_SIZE));
+  map_size = rp->virtual_size - MMAP_PAGESIZE;
 
   if (a->flags & SVM_FLAGS_MHEAP)
     {
@@ -120,10 +116,6 @@ svm_region_init_mapped_region (svm_map_region_args_t * a, svm_region_t * rp)
 {
   pthread_mutexattr_t attr;
   pthread_condattr_t cattr;
-  int nbits, words, bit;
-  int overhead_space;
-  void *oldheap;
-  uword data_base;
   ASSERT (rp);
 
   clib_memset (rp, 0, sizeof (*rp));
@@ -156,41 +148,7 @@ svm_region_init_mapped_region (svm_map_region_args_t * a, svm_region_t * rp)
 
   rp->virtual_base = a->baseva;
   rp->virtual_size = a->size;
-
-  rp->region_heap = clib_mem_create_heap
-    (uword_to_pointer (a->baseva + MMAP_PAGESIZE, void *),
-     (a->pvt_heap_size !=
-      0) ? a->pvt_heap_size : SVM_PVT_MHEAP_SIZE, 1 /* locked */ ,
-     "svm region");
-
-  oldheap = svm_push_pvt_heap (rp);
-
-  rp->region_name = (char *) format (0, "%s%c", a->name, 0);
-  vec_add1 (rp->client_pids, getpid ());
-
-  nbits = rp->virtual_size / MMAP_PAGESIZE;
-
-  ASSERT (nbits > 0);
-  rp->bitmap_size = nbits;
-  words = (nbits + BITS (uword) - 1) / BITS (uword);
-  vec_validate (rp->bitmap, words - 1);
-
-  overhead_space = MMAP_PAGESIZE /* header */  +
-    ((a->pvt_heap_size != 0) ? a->pvt_heap_size : SVM_PVT_MHEAP_SIZE);
-
-  bit = 0;
-  data_base = (uword) rp->virtual_base;
-
-  do
-    {
-      clib_bitmap_set_no_check (rp->bitmap, bit, 1);
-      bit++;
-      overhead_space -= MMAP_PAGESIZE;
-      data_base += MMAP_PAGESIZE;
-    }
-  while (overhead_space > 0);
-
-  rp->data_base = (void *) data_base;
+  rp->data_base = uword_to_pointer (a->baseva + MMAP_PAGESIZE, void *);
 
   /*
    * Note: although the POSIX spec guarantees that only one
@@ -204,8 +162,6 @@ svm_region_init_mapped_region (svm_map_region_args_t * a, svm_region_t * rp)
   svm_data_region_create (a, rp);
 
   region_unlock (rp);
-
-  svm_pop_heap (oldheap);
 }
 
 /*
@@ -273,7 +229,7 @@ svm_region_create (svm_map_region_args_t *a)
       cleanup_registered = 1;
     }
 
-  a->size += MMAP_PAGESIZE + ((a->pvt_heap_size != 0) ? a->pvt_heap_size : SVM_PVT_MHEAP_SIZE);
+  a->size += MMAP_PAGESIZE;
   a->size = rnd_pagesize (a->size);
   a->baseva = 0;
 
@@ -290,8 +246,6 @@ void
 svm_region_unmap (void *rp_arg)
 {
   svm_region_t *rp = rp_arg;
-  int i, mypid = getpid ();
-  void *oldheap;
 
   /*
    * If we take a signal while holding one or more shared-memory
@@ -306,51 +260,10 @@ svm_region_unmap (void *rp_arg)
 
   region_lock (rp, 6);
 
-  oldheap = svm_push_pvt_heap (rp); /* nb vec_delete() in the loop */
-
-  /* Remove the caller from the list of mappers */
-  clib_mem_unpoison (rp->client_pids, vec_bytes (rp->client_pids));
-  for (i = 0; i < vec_len (rp->client_pids); i++)
-    {
-      if (rp->client_pids[i] == mypid)
-	{
-	  vec_delete (rp->client_pids, 1, i);
-	  goto found;
-	}
-    }
-  clib_warning ("pid %d AWOL", mypid);
-
-found:
-
-  svm_pop_heap (oldheap);
-
   uword virtual_base = rp->virtual_base;
   uword virtual_size = rp->virtual_size;
 
   region_unlock (rp);
 
   munmap ((void *) virtual_base, virtual_size);
-}
-
-void
-svm_client_scan_this_region_nolock (svm_region_t * rp)
-{
-  int j;
-  int mypid = getpid ();
-  void *oldheap;
-
-  for (j = 0; j < vec_len (rp->client_pids); j++)
-    {
-      if (mypid == rp->client_pids[j])
-	continue;
-      if (rp->client_pids[j] && (kill (rp->client_pids[j], 0) < 0))
-	{
-	  clib_warning ("%s: cleanup ghost pid %wd", rp->region_name, rp->client_pids[j]);
-	  /* nb: client vec in rp->region_heap */
-	  oldheap = svm_push_pvt_heap (rp);
-	  vec_delete (rp->client_pids, 1, j);
-	  j--;
-	  svm_pop_heap (oldheap);
-	}
-    }
 }

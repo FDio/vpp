@@ -125,7 +125,7 @@ Section                 Replaces
 *logging*               *logging*.
 *plugins*               *plugins*, and *plugin_path*.
 *event-logger*          *elog-events* and *elog-post-mortem-dump* of *vlib*.
-*api*                   *api-segment* (as *memory-size* and *private-heap-size*), *socksvr* (as *socket*),
+*api*                   *api-segment* (as *memory-size*), *socksvr* (as *socket*),
                         *api-trace* (as *trace*) and *api-queue* (as
                         *queue*).
 *crypto.engines*        *crypto-engines*.

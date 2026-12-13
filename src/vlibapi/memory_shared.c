@@ -330,14 +330,6 @@ vl_set_api_memory_size (u64 size)
   am->api_size = size;
 }
 
-void
-vl_set_api_pvt_heap_size (u64 size)
-{
-  api_main_t *am = vlibapi_get_main ();
-
-  am->api_pvt_heap_size = size;
-}
-
 static void
 vl_api_default_mem_config (vl_shmem_hdr_t * shmem_hdr)
 {
@@ -476,7 +468,6 @@ vl_map_shmem (void)
   a->name = "vpe-api";
   a->size = am->api_size ? am->api_size : (16 << 20);
   a->flags = SVM_FLAGS_MHEAP;
-  a->pvt_heap_size = am->api_pvt_heap_size;
 
   vlib_rp = svm_region_create (a);
   if (vlib_rp == 0)
