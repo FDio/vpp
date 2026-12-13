@@ -2011,9 +2011,8 @@ sapi_socket_close_w_handle (u32 api_handle)
 
   handle = (app_ns_api_handle_t *) & cs->private_data;
   cf = clib_file_get (&file_main, handle->aah_file_index);
+  /* clib_file_del closes the fd of the socket */
   clib_file_del (&file_main, cf);
-
-  vnet_error_report (clib_socket_close (cs));
   clib_socket_free (cs);
   appns_sapi_free_socket (app_ns, cs);
 }
@@ -2418,9 +2417,8 @@ appns_sapi_del_ns_socket (app_namespace_t *app_ns)
   pool_foreach (cs, app_ns->app_sockets)
     {
       handle = (app_ns_api_handle_t *) &cs->private_data;
+      /* clib_file_del_by_index closes the fd of the socket */
       clib_file_del_by_index (&file_main, handle->aah_file_index);
-
-      vnet_error_report (clib_socket_close (cs));
       clib_socket_free (cs);
     }
   pool_free (app_ns->app_sockets);
