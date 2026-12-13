@@ -493,6 +493,14 @@ vcl_session_connected_handler (vcl_worker_t * wrk,
     {
       VDBG (0, "session %u: connect failed! %U", session_index,
 	    format_session_error, mp->retval);
+      /* Application closed session before connect reply. Nothing else will free it. Blocking
+       * connects wait in closed state, so only free nonblocking ones */
+      if (vcl_session_has_attr (session, VCL_SESS_ATTR_NONBLOCK) &&
+	  session->session_state == VCL_STATE_CLOSED)
+	{
+	  vcl_session_free (wrk, session);
+	  return VCL_INVALID_SESSION_INDEX;
+	}
       session->session_state = VCL_STATE_DETACHED;
       session->vpp_handle = VCL_INVALID_SESSION_HANDLE;
       session->vpp_error = mp->retval;
