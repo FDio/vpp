@@ -522,6 +522,16 @@ hsi_tcp_track_connections_compatible (tcp_connection_t *tc0, tcp_connection_t *t
   return 1;
 }
 
+/* Losses tcp still has to repair, or sacks it still tracks out of recovery */
+static_always_inline u8
+hsi_tcp_has_loss_state (tcp_connection_t *tc)
+{
+  sack_scoreboard_t *sb = &tc->sack_sb;
+
+  return tcp_in_cong_recovery (tc) || sb->sacked_bytes || sb->lost_bytes ||
+	 sb->head != TCP_INVALID_SACK_HOLE_INDEX;
+}
+
 static_always_inline int
 hsi_tcp_track_is_possible (tcp_connection_t *tc0, tcp_connection_t *tc1)
 {
@@ -1370,6 +1380,15 @@ hsi_track_tcp (session_t *s, session_t *peer_s, hsi_track_flags_t flags, u32 idl
       (is_same_thread && svm_fifo_has_ooo_data (peer_s->rx_fifo)))
     {
       hsi_worker_counter_inc (wrk, tcp_track_fail_ooo);
+      return -1;
+    }
+
+  /* Nor repair tx losses fast, as hsi consumes the acks and their sacks, so tcp would wait for
+   * the rto. A peer on another thread can only be checked once its drain starts, when failing
+   * would abort the pair, so its drain recovers by rto */
+  if (hsi_tcp_has_loss_state (tc0) || (is_same_thread && hsi_tcp_has_loss_state (tc1)))
+    {
+      hsi_worker_counter_inc (wrk, tcp_track_fail_loss);
       return -1;
     }
 

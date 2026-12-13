@@ -101,6 +101,7 @@ typedef struct hsi_msg_ hsi_msg_t;
   _ (tcp_track_fail_tracked, u64, "tcp-track-fail-tracked")                                        \
   _ (tcp_track_fail_options, u64, "tcp-track-fail-options")                                        \
   _ (tcp_track_fail_ooo, u64, "tcp-track-fail-ooo")                                                \
+  _ (tcp_track_fail_loss, u64, "tcp-track-fail-loss")                                              \
   _ (tcp_track_peer_rpc_failed, u64, "tcp-peer-rpc-failed")                                        \
   _ (tcp_drain_started, u64, "tcp-drain-started")                                                  \
   _ (tcp_drain_completed, u64, "tcp-drain-completed")                                              \
