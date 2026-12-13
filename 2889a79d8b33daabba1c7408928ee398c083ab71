@@ -70,6 +70,24 @@
       "parentUuid": "6a3ed0e6_704d5e9a",
       "revId": "2889a79d8b33daabba1c7408928ee398c083ab71",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "a9bc888e_d501916c",
+        "filename": "test/test_dhcp6.py",
+        "patchSetId": 1
+      },
+      "lineNbr": 349,
+      "author": {
+        "id": 601
+      },
+      "writtenOn": "2026-12-13T20:49:58Z",
+      "side": 1,
+      "message": "Yes, but we need to make sure none of the tests mixes the two APIs.\n\nAlso, this is something worth mentioning in the commit message I think, as it is a slight behavior change.",
+      "parentUuid": "79c3e9d0_3b8ff37c",
+      "revId": "2889a79d8b33daabba1c7408928ee398c083ab71",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
