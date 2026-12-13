@@ -385,23 +385,23 @@ tcp_protect_init (tcp_protect_t *p, transport_endpoint_cfg_t *tep, u8 is_listen)
   int rv = 0;
 
   clib_memset (p, 0, sizeof (*p));
-  p->min_ttl = tep->min_ttl;
-  if (!(tep->transport_flags & TRANSPORT_CFG_F_PROTECTED))
-    return 0;
-  /* an app that asks for protection without keys gets no unprotected connection */
+  ASSERT (tep->transport_flags & TRANSPORT_CFG_F_PROTECTED);
+  /* an app that asks for protection without a cfg gets no unprotected connection */
   ext_cfg = transport_endpoint_get_ext_cfg (tep, TRANSPORT_ENDPT_EXT_CFG_TCP_AO);
-  if (ext_cfg == 0)
+  if (ext_cfg == 0 || ext_cfg->len < sizeof (transport_endpt_tcp_ao_cfg_t))
     return SESSION_E_INVALID;
 
-  n_keys = ext_cfg->len / sizeof (u32);
+  p->min_ttl = ext_cfg->tcp_ao.min_ttl;
+  n_keys = (ext_cfg->len - sizeof (transport_endpt_tcp_ao_cfg_t)) / sizeof (u32);
+  /* a minimum TTL protects without keys, a cfg with neither does not */
   if (n_keys == 0)
-    return SESSION_E_INVALID;
+    return p->min_ttl != 0 ? 0 : SESSION_E_INVALID;
 
   /* the keys of the app crypto of the app, by their indices */
   vec_validate (keys, n_keys - 1);
   for (u32 i = 0; i < n_keys; i++)
     {
-      clib_memcpy (&key_index, ext_cfg->data + i * sizeof (u32), sizeof (u32));
+      clib_memcpy (&key_index, ext_cfg->tcp_ao.key_indices + i, sizeof (u32));
       key = transport_endpoint_get_tcp_ao_key (tep, key_index);
       if (!key)
 	{
@@ -417,6 +417,20 @@ done:
   clib_memset (keys, 0, vec_len (keys) * sizeof (keys[0]));
   vec_free (keys);
   return rv;
+}
+
+int
+tcp_protect_init_from_endpoint (tcp_connection_t *tc, transport_endpoint_cfg_t *tep)
+{
+  tcp_protect_t p;
+  int rv;
+
+  rv = tcp_protect_init (&p, tep, tc->state == TCP_STATE_LISTEN);
+  if (rv)
+    return rv;
+
+  tcp_protect_attach (tc, &p);
+  return 0;
 }
 
 /* The keys of p get KDFs of their own, in place of those of the listener */

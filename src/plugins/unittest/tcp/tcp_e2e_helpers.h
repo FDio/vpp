@@ -336,22 +336,23 @@ tcp_e2e_teardown_timeouts (void)
 /* Returns non-zero after both session cleanup and graph draining complete. */
 static inline int tcp_e2e_teardown (vlib_main_t *vm, tcp_e2e_ctx_t *ctx);
 
-/* Adds the TCP-AO keys to the app crypto of the app, and their indices to the ext configs of sep,
- * which has none of the caller */
+/* Adds the TCP-AO keys to the app crypto of the app, and a TCP-AO cfg with the minimum TTL and
+ * their indices to the ext configs of sep, which has none of the caller */
 static inline int
-tcp_e2e_add_ao_keys (u32 app_index, transport_ao_key_t *keys, u32 n_keys,
-		     session_endpoint_cfg_t *sep)
+tcp_e2e_add_ao_cfg (u32 app_index, transport_ao_key_t *keys, u32 n_keys, u8 min_ttl,
+		    session_endpoint_cfg_t *sep)
 {
+  u16 len = sizeof (transport_endpt_tcp_ao_cfg_t) + n_keys * sizeof (u32);
   transport_endpt_ext_cfg_t *ext_cfg;
   u32 key_index;
 
-  ext_cfg =
-    session_endpoint_add_ext_cfg (sep, TRANSPORT_ENDPT_EXT_CFG_TCP_AO, n_keys * sizeof (u32));
+  ext_cfg = session_endpoint_add_ext_cfg (sep, TRANSPORT_ENDPT_EXT_CFG_TCP_AO, len);
+  ext_cfg->tcp_ao.min_ttl = min_ttl;
   for (u32 i = 0; i < n_keys; i++)
     {
       if (app_crypto_add_tcp_ao_key (app_index, keys + i, &key_index))
 	return -1;
-      clib_memcpy (ext_cfg->data + i * sizeof (u32), &key_index, sizeof (u32));
+      clib_memcpy (ext_cfg->tcp_ao.key_indices + i, &key_index, sizeof (u32));
     }
   return 0;
 }
@@ -367,6 +368,7 @@ tcp_e2e_setup (vlib_main_t *vm, tcp_e2e_ctx_t *ctx, tcp_e2e_params_t *p)
   u32 rx_fifo = p->rx_fifo_size ? p->rx_fifo_size : (4 << 10);
   u32 tx_fifo = p->tx_fifo_size ? p->tx_fifo_size : (4 << 10);
   transport_connection_t *tc;
+  u8 server_protect, client_protect;
   u32 tries;
   int error;
 
@@ -456,11 +458,11 @@ tcp_e2e_setup (vlib_main_t *vm, tcp_e2e_ctx_t *ctx, tcp_e2e_params_t *p)
   server_sep.is_ip4 = 1;
   server_sep.port = p->server_port;
   server_sep.ext_cfgs = p->server_ext_cfgs;
-  server_sep.min_ttl = p->server_min_ttl;
   server_sep.dscp = p->server_dscp;
-  ASSERT (!p->n_server_ao_keys || !p->server_ext_cfgs.len);
-  if (p->n_server_ao_keys &&
-      tcp_e2e_add_ao_keys (ctx->server_index, p->server_ao_keys, p->n_server_ao_keys, &server_sep))
+  server_protect = p->n_server_ao_keys || p->server_min_ttl;
+  ASSERT (!server_protect || !p->server_ext_cfgs.len);
+  if (server_protect && tcp_e2e_add_ao_cfg (ctx->server_index, p->server_ao_keys,
+					    p->n_server_ao_keys, p->server_min_ttl, &server_sep))
     {
       session_endpoint_free_ext_cfgs (&server_sep);
       return -1;
@@ -471,7 +473,7 @@ tcp_e2e_setup (vlib_main_t *vm, tcp_e2e_ctx_t *ctx, tcp_e2e_params_t *p)
   };
   error = vnet_listen (&bind_args);
   /* the transport has copies of the keys */
-  if (p->n_server_ao_keys)
+  if (server_protect)
     session_endpoint_free_ext_cfgs (&server_sep);
   if (error)
     {
@@ -489,11 +491,11 @@ tcp_e2e_setup (vlib_main_t *vm, tcp_e2e_ctx_t *ctx, tcp_e2e_params_t *p)
   client_sep.peer.port = p->client_port;
   client_sep.transport_proto = TRANSPORT_PROTO_TCP;
   client_sep.ext_cfgs = p->client_ext_cfgs;
-  client_sep.min_ttl = p->client_min_ttl;
   client_sep.dscp = p->client_dscp;
-  ASSERT (!p->n_client_ao_keys || !p->client_ext_cfgs.len);
-  if (p->n_client_ao_keys &&
-      tcp_e2e_add_ao_keys (ctx->client_index, p->client_ao_keys, p->n_client_ao_keys, &client_sep))
+  client_protect = p->n_client_ao_keys || p->client_min_ttl;
+  ASSERT (!client_protect || !p->client_ext_cfgs.len);
+  if (client_protect && tcp_e2e_add_ao_cfg (ctx->client_index, p->client_ao_keys,
+					    p->n_client_ao_keys, p->client_min_ttl, &client_sep))
     {
       session_endpoint_free_ext_cfgs (&client_sep);
       return -1;
@@ -505,7 +507,7 @@ tcp_e2e_setup (vlib_main_t *vm, tcp_e2e_ctx_t *ctx, tcp_e2e_params_t *p)
   };
   error = tcp_e2e_connect (vm, &connect_args);
   /* the connect ran, the transport has copies of the keys */
-  if (p->n_client_ao_keys)
+  if (client_protect)
     session_endpoint_free_ext_cfgs (&client_sep);
   if (error)
     {

@@ -43,6 +43,53 @@ tcp_gtsm_test_drops (vlib_main_t *vm)
   return sum;
 }
 
+/* A TCP-AO cfg with only a minimum TTL protects, one with neither a minimum TTL nor keys, or too
+   short for the minimum TTL, is an error */
+static int
+tcp_gtsm_test_cfgs (void)
+{
+  session_endpoint_cfg_t sep = SESSION_ENDPOINT_CFG_NULL;
+  transport_endpoint_cfg_t *tep = (transport_endpoint_cfg_t *) &sep;
+  transport_endpt_ext_cfg_t *ext_cfg;
+  tcp_protect_t p;
+  int ok;
+
+  ext_cfg = session_endpoint_add_ext_cfg (&sep, TRANSPORT_ENDPT_EXT_CFG_TCP_AO,
+					  sizeof (transport_endpt_tcp_ao_cfg_t));
+  ext_cfg->tcp_ao.min_ttl = 255;
+  ok = tcp_protect_init (&p, tep, 0 /* is_listen */) == 0 && p.min_ttl == 255 && p.keys == 0;
+
+  ext_cfg->tcp_ao.min_ttl = 0;
+  ok = ok && tcp_protect_init (&p, tep, 0 /* is_listen */) == SESSION_E_INVALID;
+
+  ext_cfg->len = 0;
+  ok = ok && tcp_protect_init (&p, tep, 0 /* is_listen */) == SESSION_E_INVALID;
+
+  session_endpoint_free_ext_cfgs (&sep);
+  return ok;
+}
+
+/* A listen of the app with a TCP-AO cfg with neither a minimum TTL nor keys fails, and leaves no
+   listener */
+static int
+tcp_gtsm_test_listen_invalid (u32 app_index, u16 port)
+{
+  u32 n_conns = pool_elts (tcp_get_worker (0)->connections);
+  session_endpoint_cfg_t sep = SESSION_ENDPOINT_CFG_NULL;
+  vnet_listen_args_t args = {};
+  int rv;
+
+  sep.is_ip4 = 1;
+  sep.port = port;
+  session_endpoint_add_ext_cfg (&sep, TRANSPORT_ENDPT_EXT_CFG_TCP_AO,
+				sizeof (transport_endpt_tcp_ao_cfg_t));
+  args.sep_ext = sep;
+  args.app_index = app_index;
+  rv = vnet_listen (&args);
+  session_endpoint_free_ext_cfgs (&sep);
+  return rv == SESSION_E_INVALID && pool_elts (tcp_get_worker (0)->connections) == n_conns;
+}
+
 int
 tcp_test_gtsm (vlib_main_t *vm, unformat_input_t *input)
 {
@@ -71,6 +118,9 @@ tcp_test_gtsm (vlib_main_t *vm, unformat_input_t *input)
       return -1;
     }
 
+  if (!TCP_GTSM_TEST (tcp_gtsm_test_cfgs (), "TCP-AO cfgs with and without a minimum TTL"))
+    return 1;
+
   tcp_tamper_reset ();
 
   /* VPP sends with TTL 255, the minimum lets the handshake through */
@@ -83,6 +133,10 @@ tcp_test_gtsm (vlib_main_t *vm, unformat_input_t *input)
   app->cb_fns.builtin_app_rx_callback = tcp_gtsm_test_rx_callback;
   client_sh = session_handle (ctx->client_s);
   server_sh = session_make_handle (accepted_session_index, accepted_session_thread);
+
+  if (!TCP_GTSM_TEST (tcp_gtsm_test_listen_invalid (ctx->server_index, params.server_port + 1),
+		      "listen with neither a minimum TTL nor keys"))
+    goto done;
 
   s = session_get_from_handle (server_sh);
   server_tc = tcp_connection_get (s->connection_index, s->thread_index);

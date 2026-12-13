@@ -61,10 +61,13 @@ typedef struct
 
 extern tcp_ao_main_t tcp_ao_main;
 
-/* The minimum TTL of the endpoint and the keys of the TCP-AO config of the endpoint, if it has one,
-   the keys of the app crypto of its app with the indices of the config. A connection takes the
-   keys for its peer, the endpoint, it is an error if there are none. A listener keeps them all. */
+/* The minimum TTL and the keys of the TCP-AO cfg of an endpoint with the PROTECTED flag, the keys
+   of the app crypto of its app with the indices of the cfg. A connection takes the keys for its
+   peer, the endpoint, it is an error if there are none. A listener keeps them all. A cfg with a
+   minimum TTL may have no keys. */
 __clib_export int tcp_protect_init (tcp_protect_t *p, transport_endpoint_cfg_t *tep, u8 is_listen);
+/* The connection, or the listener, gets the protection of tcp_protect_init for the endpoint */
+int tcp_protect_init_from_endpoint (tcp_connection_t *tc, transport_endpoint_cfg_t *tep);
 /* Adds the keys to p, which has the minimum TTL, as tcp_protect_init does for the peer */
 __clib_export int tcp_protect_init_keys (tcp_protect_t *p, transport_ao_key_t *keys, u32 n_keys,
 					 ip46_address_t *peer, u8 is_ip4, u8 is_listen);
