@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "b018b999_5476bf66",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-13T12:29:14Z",
+      "side": 1,
+      "message": "unfortunately jobs are not served in order of patches being submitted, because github action is just trying to find free runner periodically. when ci is overloaded with lot of patches in queue this get worse and patch submitted later can be verified sooner. may I ask you be patient next time and wait bit more before retriggering full job?",
+      "revId": "2e810b24a43f9bf94b516ddfa9679497537c2632",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
