@@ -624,11 +624,14 @@ class TestOSPF(VppTestCase):
         # the router LSA of VPP now has the link to the neighbor
         def vpp_lsa(p):
             return any(
-                l.type == 1 and l.adrouter == VPP_ROUTER_ID
+                l.type == 1
+                and l.adrouter == VPP_ROUTER_ID
+                and any(k.type == 1 for k in l.linklist)
                 for l in p[OSPF_LSUpd].lsalist
             )
 
-        # the new instance comes MinLSInterval after the first one
+        # the new instance comes MinLSInterval after the first one, which is
+        # retransmitted about then if it was flooded during the exchange
         self.virtual_sleep(5)
         lsu = self.expect(self.pg1, OSPF_LSUpd, match=vpp_lsa)
         self.check_lsa_checksums(lsu)
