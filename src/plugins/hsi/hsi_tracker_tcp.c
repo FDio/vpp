@@ -277,23 +277,39 @@ hsi_tcp_update_snd_wnd (tcp_connection_t *tc, u32 seq, u32 ack, tcp_header_t *tc
 }
 
 /*
+ * Tcp still sends while draining, and recovers losses by rto, but hsi consumes the acks. Feed tcp
+ * the cumulative part of each, without sacks, before snd_una moves, so the scoreboard or byte
+ * tracker drops what it acks as tcp input would. Else they keep data below snd_una, which tcp
+ * would retransmit or count in flight.
+ */
+static void
+hsi_tcp_drain_ack_feedback (tcp_connection_t *tc, u32 ack, tcp_ack_ctx_t *ac)
+{
+  /* The sacks are those of the last segment tcp parsed */
+  tc->rcv_opts.flags &= ~TCP_OPTS_FLAG_SACK;
+  tc->rcv_opts.n_sack_blocks = 0;
+  tcp_ack_handle_feedback (tc, ack, ac);
+}
+
+/*
  * Tcp still sends while draining but hsi consumes the acks, so update tcp's
  * retransmit and persist timers, recovery and scheduling like tcp input would.
  */
 static void
-hsi_tcp_drain_update_tcp_on_ack (tcp_connection_t *tc, u32 bytes_acked)
+hsi_tcp_drain_update_tcp_on_ack (tcp_connection_t *tc, tcp_ack_ctx_t *ac)
 {
   tcp_worker_ctx_t *wrk = tcp_get_worker (tc->c_thread_index);
 
-  if (bytes_acked)
+  if (ac->bytes_acked)
     {
-      if (tcp_in_recovery (tc) && seq_geq (tc->snd_una, tc->snd_congestion))
-	tcp_cong_recovery_off (tc);
-      if (!tcp_in_recovery (tc) && tc->rto_boff)
+      if (tc->rto_boff)
 	{
 	  tc->rto_boff = 0;
 	  tcp_update_rto (tc);
 	}
+      /* Recovery, fast or after an rto, ends once the recovery point is acked */
+      if (tcp_in_cong_recovery (tc) && seq_geq (tc->snd_una, tc->snd_congestion))
+	tcp_loss_exit_recovery (tc, ac);
       tcp_retransmit_timer_update (&wrk->timer_wheel, tc);
     }
 
@@ -1136,7 +1152,7 @@ hsi_tcp_drain_cache_buffer (vlib_main_t *vm, vlib_buffer_t *b, tcp_connection_t 
   hsi_worker_t *wrk;
   session_t *s;
   u32 data_len, seq, seq_end, ack, len;
-  u32 bytes_acked = 0;
+  tcp_ack_ctx_t ac = {};
   uword key;
   u8 rst;
 
@@ -1173,13 +1189,13 @@ hsi_tcp_drain_cache_buffer (vlib_main_t *vm, vlib_buffer_t *b, tcp_connection_t 
 	goto drop;
       if (seq_gt (ack, tc->snd_una))
 	{
-	  bytes_acked = ack - tc->snd_una;
+	  hsi_tcp_drain_ack_feedback (tc, ack, &ac);
 	  tc->snd_una = ack;
-	  session_tx_fifo_dequeue_drop (&tc->connection, bytes_acked);
+	  session_tx_fifo_dequeue_drop (&tc->connection, ac.bytes_acked);
 	  tcp_validate_txf_size (tc, tc->snd_nxt - tc->snd_una);
 	}
       hsi_tcp_update_snd_wnd (tc, seq, ack, tcp_hdr);
-      hsi_tcp_drain_update_tcp_on_ack (tc, bytes_acked);
+      hsi_tcp_drain_update_tcp_on_ack (tc, &ac);
     }
   else if (!rst)
     goto drop;
@@ -1202,7 +1218,7 @@ hsi_tcp_drain_cache_buffer (vlib_main_t *vm, vlib_buffer_t *b, tcp_connection_t 
   /* Pure acks only ack data tcp sent, so they are consumed, not replayed */
   if (!data_len && !tcp_fin (tcp_hdr))
     {
-      if (bytes_acked && svm_fifo_max_dequeue_cons (s->tx_fifo))
+      if (ac.bytes_acked && svm_fifo_max_dequeue_cons (s->tx_fifo))
 	session_program_tx_io_evt (session_handle (s), SESSION_IO_EVT_TX);
       hsi_tcp_drain_try_complete (s, tc, drain, vlib_time_now (vm));
       return HSI_TCP_TRACKED_ACTION_DROP;
@@ -1228,7 +1244,7 @@ hsi_tcp_drain_cache_buffer (vlib_main_t *vm, vlib_buffer_t *b, tcp_connection_t 
 
   hsi_worker_counter_inc (wrk, tcp_drain_cached);
 
-  if (bytes_acked && svm_fifo_max_dequeue_cons (s->tx_fifo))
+  if (ac.bytes_acked && svm_fifo_max_dequeue_cons (s->tx_fifo))
     session_program_tx_io_evt (session_handle (s), SESSION_IO_EVT_TX);
   hsi_tcp_drain_try_complete (s, tc, drain, vlib_time_now (vm));
 
