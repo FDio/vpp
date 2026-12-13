@@ -323,6 +323,7 @@ class RemoteClass(_mp_fork_ctx.Process):
     def quit_remote(self):
         """Quit remote execution"""
         self._remote_exec(RemoteClass.QUIT, None)
+        self.join(self._timeout)
 
     def get_remote_value(self):
         """Get value of a remotely held object"""
@@ -357,6 +358,8 @@ class RemoteClass(_mp_fork_ctx.Process):
                 elif op == RemoteClass.STR:
                     rv = self._get_local_str(path)
                 elif op == RemoteClass.QUIT:
+                    # answer, so that quit_remote() does not wait for its timeout
+                    self._pipe[RemoteClass.PIPE_CHILD].send(None)
                     break
                 else:
                     continue
