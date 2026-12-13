@@ -33,6 +33,7 @@ import (
 	"github.com/quic-go/quic-go/quicvarint"
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/hpack"
+	"golang.org/x/sys/unix"
 )
 
 func init() {
@@ -74,7 +75,10 @@ func init() {
 	RegisterEnvoyProxyTests(EnvoyHttpGetTcpTest, EnvoyHttpPutTcpTest)
 	RegisterNginxProxyTests(NginxMirroringTest, MirrorMultiThreadTest)
 	RegisterMasqueTests(VppConnectProxyClientDownloadUdpTest, VppConnectProxyClientUploadUdpTest, VppConnectProxyMemLeakTest,
-		VppConnectProxyIperfTcpTest, VppConnectProxyIperfUdpTest)
+		VppConnectProxyIperfTcpTest, VppConnectProxyIperfUdpTest,
+		VppConnectProxyHttp2FullCloseTcpTest, VppConnectProxyHttp3FullCloseTcpTest)
+	SetMasqueTestSetup(func(s *MasqueSuite) { setupMasqueFullCloseTcp(s) }, VppConnectProxyHttp2FullCloseTcpTest)
+	SetMasqueTestSetup(func(s *MasqueSuite) { setupMasqueFullCloseTcp(s, "http3") }, VppConnectProxyHttp3FullCloseTcpTest)
 	RegisterMasqueMWTcpTests(VppConnectProxyIperfTcpMWTest, VppConnectProxyClientUploadTcpMWTest,
 		VppConnectProxyClientTargetUnreachableMWTest, VppConnectProxyClientDownloadTcpMWTest,
 		VppConnectProxyClientServerClosedTcpMWTest)
@@ -1602,7 +1606,7 @@ func VppConnectProxyClientDownloadTcpMWTest(s *MasqueSuite) {
 	AssertContains(string(logContents), s.Interfaces.Server.Ip4AddressString())
 }
 
-func VppConnectProxyClientDownloadUdpTest(s *MasqueSuite) {
+func VppConnectProxyClientDownloadUdpTest(_ SpecContext, s *MasqueSuite) {
 	s.StartNginxServer()
 	clientVpp := s.Containers.VppClient.VppInstance
 	s.ProxyClientConnect("udp", s.Ports.NginxSsl)
@@ -1644,7 +1648,7 @@ func VppConnectProxyClientUploadTcpMWTest(s *MasqueSuite) {
 	AssertNil(<-finished)
 }
 
-func VppConnectProxyClientUploadUdpTest(s *MasqueSuite) {
+func VppConnectProxyClientUploadUdpTest(_ SpecContext, s *MasqueSuite) {
 	s.StartNginxServer()
 	s.ProxyClientConnect("udp", s.Ports.NginxSsl)
 
@@ -1711,7 +1715,7 @@ func vppConnectProxyIperfTcp(s *MasqueSuite, extraArgs ...string) {
 	AssertNil(err)
 }
 
-func VppConnectProxyIperfTcpTest(s *MasqueSuite) {
+func VppConnectProxyIperfTcpTest(_ SpecContext, s *MasqueSuite) {
 	vppConnectProxyIperfTcp(s)
 }
 
@@ -1746,21 +1750,21 @@ func vppConnectProxyIperfUdp(s *MasqueSuite, extraArgs ...string) {
 	AssertNotContains(lines[:68], "0.00 Bytes  0.00 bits/sec")
 }
 
-func VppConnectProxyIperfUdpTest(s *MasqueSuite) {
+func VppConnectProxyIperfUdpTest(_ SpecContext, s *MasqueSuite) {
 	vppConnectProxyIperfUdp(s)
 }
 
-func setupMasqueIperfTcpMW(s *MasqueSuite, serverExtraArgs ...string) {
-	s.CpusPerVppContainer = 3
-	// A half-closed TCP flow can rearm FIN_WAIT_2 after receiving data.
-	// Keep both timer intervals within the proxy session cleanup deadline.
+const connectProxyIperfFinWait2 = 5 * time.Second
+
+func connectProxyFinWait2Config(finWait2 time.Duration) Stanza {
 	var tcpConfig Stanza
-	tcpConfig.NewStanza("tcp").Append("finwait2-time 5").Close()
-	s.SetupTestWithClientConfig(tcpConfig, serverExtraArgs...)
+	tcpConfig.NewStanza("tcp").Append(fmt.Sprintf("finwait2-time %d", finWait2/time.Second)).Close()
+	return tcpConfig
 }
 
 func VppConnectProxyIperfTcpMWTest(s *MasqueSuite) {
-	setupMasqueIperfTcpMW(s)
+	s.CpusPerVppContainer = 3
+	s.SetupTestWithClientConfig(connectProxyFinWait2Config(connectProxyIperfFinWait2))
 	vppConnectProxyIperfTcp(s)
 	// test server send rst_stream (iperf data flows)
 	vppConnectProxyClientCheckCleanup(s)
@@ -1903,7 +1907,7 @@ func VppConnectProxyClientConnectTimeoutMWTest(s *MasqueSuite) {
 	vppConnectProxyServerCheckCleanup(s, false)
 }
 
-func VppConnectProxyMemLeakTest(s *MasqueSuite) {
+func VppConnectProxyMemLeakTest(_ SpecContext, s *MasqueSuite) {
 	s.SkipUnlessLeakCheck()
 
 	s.StartNginxServer()
@@ -2030,7 +2034,8 @@ func vppConnectProxyClientHttp3CheckCleanup(s *MasqueSuite) {
 }
 
 func VppConnectProxyHttp3IperfTcpMWTest(s *MasqueSuite) {
-	setupMasqueIperfTcpMW(s, "http3")
+	s.CpusPerVppContainer = 3
+	s.SetupTestWithClientConfig(connectProxyFinWait2Config(connectProxyIperfFinWait2), "http3")
 	vppConnectProxyIperfTcp(s, "http3")
 	// The iperf server may reset data connections during teardown.
 	vppConnectProxyClientHttp3CheckCleanup(s)
@@ -2562,6 +2567,292 @@ func VppConnectProxyHttp3FinDrainTcpMWTest(s *MasqueSuite) {
 	s.CpusPerVppContainer = 3
 	setupMasqueWithClientTimeWait(s, "http3")
 	vppConnectProxyFinDrainTcp(s, true)
+}
+
+const connectProxyFullCloseFinWait2 = 18 * time.Second
+
+func setupMasqueFullCloseTcp(s *MasqueSuite, protocol ...string) {
+	// The clear session CLI must notify the application on the socket's thread.
+	s.CpusPerVppContainer = 1
+	// Keep the target leg in CLOSE_WAIT while the test observes the client timer.
+	var serverConfig Stanza
+	serverConfig.NewStanza("tcp").Append("closewait-time 60").Close()
+	s.SetupTestWithConfig(connectProxyFinWait2Config(connectProxyFullCloseFinWait2), serverConfig, protocol...)
+}
+
+func VppConnectProxyHttp2FullCloseTcpTest(ctx SpecContext, s *MasqueSuite) {
+	vppConnectProxyFullCloseTcp(ctx, s)
+}
+
+func VppConnectProxyHttp3FullCloseTcpTest(ctx SpecContext, s *MasqueSuite) {
+	vppConnectProxyFullCloseTcp(ctx, s, "http3")
+}
+
+func vppConnectProxyFullCloseTcp(ctx context.Context, s *MasqueSuite, protocol ...string) {
+	const setupTimeout = 15 * time.Second
+	const pollInterval = 100 * time.Millisecond
+	const finWait2 = connectProxyFullCloseFinWait2
+	const maxEntryPollLag = 6 * time.Second
+	const resetTimingTolerance = 250 * time.Millisecond
+	const cleanupSlack = 4 * time.Second
+	vpp := s.Containers.VppClient.VppInstance
+	serverVpp := s.Containers.VppServer.VppInstance
+	connectCtx, cancelConnect := context.WithTimeout(ctx, setupTimeout)
+	defer cancelConnect()
+	AssertNil(s.ProxyClientConnectContext(connectCtx, "tcp", s.Ports.Nginx, protocol...))
+	cancelConnect()
+
+	vppctl := func(instance *VppInstance, command string) string {
+		cliCtx, cancelCLI := context.WithTimeout(ctx, setupTimeout)
+		defer cancelCLI()
+		output, err := instance.VppctlContext(cliCtx, command)
+		AssertNil(err, command)
+		return output
+	}
+	serverCountPattern := regexp.MustCompile(`(?m)^Thread 0: (\d+) sessions matched filter[ \t\r]*$`)
+	serverParentPattern := regexp.MustCompile(`(?m)^ flags: [^\r\n]*\bis-parent\b[^\r\n]*\r?\n(?: [^\r\n]*\r?\n)* session: state: ready\b`)
+	serverHTTPState := func(ctx context.Context) (count int, parentReady bool, err error) {
+		// Both proxies run on the main thread. The filter count includes transport-deleted sessions.
+		output, err := serverVpp.VppctlContext(ctx, "show session thread 0 proto http verbose 2 force-print")
+		if err != nil {
+			return 0, false, err
+		}
+		match := serverCountPattern.FindStringSubmatch(output)
+		if match == nil {
+			return 0, false, fmt.Errorf("unexpected server HTTP session count: %q", output)
+		}
+		count, err = strconv.Atoi(match[1])
+		// HTTP/3 can expose the unused lower-numbered request stream when the CONNECT arrives.
+		return count - strings.Count(output, " req state: wait transport method"), serverParentPattern.MatchString(output), err
+	}
+	serverSetupCtx, cancelServerSetup := context.WithTimeout(ctx, setupTimeout)
+	defer cancelServerSetup()
+	var serverBaseline int
+	Eventually(serverSetupCtx, func(g Gomega) {
+		count, parentReady, err := serverHTTPState(serverSetupCtx)
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(parentReady).To(BeTrue())
+		serverBaseline = count
+	}).WithPolling(pollInterval).Should(Succeed(), "the proxy server must accept its HTTP parent before the tunnel is opened")
+	cancelServerSetup()
+
+	closeOnCancel := func(socket io.Closer) func() {
+		stop := context.AfterFunc(ctx, func() { socket.Close() })
+		return func() {
+			stop()
+			socket.Close()
+		}
+	}
+	parent := vppctl(vpp, "show http connect proxy client")
+
+	targetAddr := net.JoinHostPort(s.NginxAddr(), s.Ports.Nginx)
+	addr, err := net.ResolveTCPAddr("tcp4", targetAddr)
+	AssertNil(err)
+	listener, err := net.ListenTCP("tcp4", addr)
+	AssertNil(err)
+	defer closeOnCancel(listener)()
+
+	dialer := net.Dialer{Timeout: setupTimeout, KeepAlive: -1}
+	dialPeer := func() net.Conn {
+		peer, err := RunInNetns(s.NetNamespaces.Client, func() (net.Conn, error) {
+			return dialer.DialContext(ctx, "tcp4", targetAddr)
+		})
+		AssertNil(err)
+		return peer
+	}
+	serveRequest := func(target *net.TCPConn, request, response string) {
+		AssertNil(target.SetDeadline(time.Now().Add(setupTimeout)))
+		data := make([]byte, len(request))
+		_, err := io.ReadFull(target, data)
+		AssertNil(err)
+		AssertEqual(string(data), request)
+		_, err = io.WriteString(target, response)
+		AssertNil(err)
+	}
+	peer := dialPeer()
+	defer closeOnCancel(peer)()
+	peerFD, err := peer.(*net.TCPConn).SyscallConn()
+	AssertNil(err)
+	peerSocketError := func() (int, error) {
+		var errno int
+		var optionErr error
+		err := peerFD.Control(func(fd uintptr) {
+			errno, optionErr = unix.GetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_ERROR)
+		})
+		return errno, errors.Join(err, optionErr)
+	}
+	AssertNil(peer.SetWriteDeadline(time.Now().Add(setupTimeout)))
+	_, err = io.WriteString(peer, "ping")
+	AssertNil(err)
+
+	AssertNil(listener.SetDeadline(time.Now().Add(setupTimeout)))
+	target, err := listener.AcceptTCP()
+	AssertNil(err)
+	defer closeOnCancel(target)()
+	serveRequest(target, "ping", "pong")
+	serverTunnelCtx, cancelServerTunnel := context.WithTimeout(ctx, setupTimeout)
+	serverWithTunnel, _, err := serverHTTPState(serverTunnelCtx)
+	cancelServerTunnel()
+	AssertNil(err, "read the proxy server HTTP session count with the tunnel open")
+	Expect(serverWithTunnel).To(Equal(serverBaseline+1), "the proxy server must have one additional CONNECT stream")
+
+	clientAddr := s.Interfaces.Client.Host.Ip4AddressString()
+	intercept := regexp.MustCompile(`(?m)^\[(\d+):(\d+)\]\[T\] ` + regexp.QuoteMeta(targetAddr) +
+		`->` + regexp.QuoteMeta(clientAddr) + `:\d+[ \t]+FIN_WAIT_2\b`)
+	var session []string
+	var entryObservedAt time.Time
+	// The start of the last poll that missed FIN_WAIT_2 bounds how early the timer was armed.
+	entryEarliest := time.Now()
+	AssertNil(target.CloseWrite())
+	entryCtx, cancelEntry := context.WithTimeout(ctx, finWait2)
+	defer cancelEntry()
+	Eventually(entryCtx, func(g Gomega) {
+		pollStartedAt := time.Now()
+		output, err := vpp.VppctlContext(entryCtx, "show session verbose 1")
+		pollFinishedAt := time.Now()
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(output).NotTo(ContainSubstring("Verbose output suppressed"))
+		session = intercept.FindStringSubmatch(output)
+		if session == nil {
+			entryEarliest = pollStartedAt
+		}
+		g.Expect(session).To(HaveLen(3), "intercepted TCP socket must enter FIN_WAIT_2\n%s", output)
+		entryObservedAt = pollFinishedAt
+	}).WithPolling(pollInterval).Should(Succeed())
+	cancelEntry()
+	Expect(entryObservedAt.Sub(entryEarliest)).To(BeNumerically("<=", maxEntryPollLag),
+		"fixture setup must observe FIN_WAIT_2 promptly")
+	firstExpiry := entryEarliest.Add(finWait2)
+	// The observation lag plus cleanup slack is less than one timer interval.
+	cleanupDeadline := entryObservedAt.Add(finWait2 + cleanupSlack)
+	fixtureCtx, cancelFixture := context.WithDeadline(ctx, firstExpiry)
+	defer cancelFixture()
+	AssertNil(peer.SetReadDeadline(firstExpiry))
+	reply, err := io.ReadAll(peer)
+	AssertNil(err, "TCP peer must receive the response through FIN")
+	AssertEqual(string(reply), "pong")
+	showSession := func(ctx context.Context) (string, error) {
+		return vpp.VppctlContext(ctx, "show session thread %s index %s", session[1], session[2])
+	}
+	output, err := showSession(fixtureCtx)
+	AssertNil(err, "fixture setup must query the half-closed TCP session")
+	AssertContains(output, "App half-closed", "fixture setup must find the half-closed TCP session")
+	// A restart at full close or on the subsequent payload would expire after the cleanup deadline.
+	closeAt := cleanupDeadline.Add(-finWait2 + pollInterval)
+	closeTimer := time.NewTimer(time.Until(closeAt))
+	defer closeTimer.Stop()
+	select {
+	case <-closeTimer.C:
+	case <-fixtureCtx.Done():
+	}
+	AssertNil(fixtureCtx.Err(), "fixture setup missed the full-close window")
+	Expect(time.Now()).To(BeTemporally("<", firstExpiry), "fixture setup missed the first FIN_WAIT_2 interval")
+
+	// The CLI delivers a disconnect notification to the proxy. Since HTTP
+	// half-closed first, the proxy explicitly closes the intercepted TCP leg.
+	output, err = vpp.VppctlContext(fixtureCtx, "clear session thread %s session %s", session[1], session[2])
+	AssertNil(err, "fixture setup must request full close")
+	AssertEqual(strings.TrimSpace(output), "", "fixture setup must request full close")
+	rcvNext := regexp.MustCompile(`\brcv_nxt (\d+)`)
+	var afterClose string
+	Eventually(fixtureCtx, func(g Gomega) {
+		output, err := showSession(fixtureCtx)
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(output).To(And(MatchRegexp(intercept.String()), ContainSubstring("app-closed"),
+			Not(ContainSubstring("App half-closed"))))
+		match := rcvNext.FindStringSubmatch(output)
+		g.Expect(match).To(HaveLen(2), "%s", output)
+		afterClose = match[1]
+	}).WithPolling(pollInterval).Should(Succeed(), "fixture setup must confirm full close before the first FIN_WAIT_2 expiry")
+	AssertNil(fixtureCtx.Err(), "fixture setup missed the post-close send window")
+	Expect(time.Now()).To(BeTemporally("<", firstExpiry), "fixture setup missed the first FIN_WAIT_2 interval")
+	AssertNil(peer.SetWriteDeadline(firstExpiry))
+	_, err = io.WriteString(peer, "post-close payload")
+	AssertNil(err)
+	// Wait for the payload to leave the peer's send queue so it cannot trigger a reset by retransmitting after expiry.
+	Eventually(fixtureCtx, func(g Gomega) {
+		output, err := showSession(fixtureCtx)
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(output).To(MatchRegexp(intercept.String()))
+		match := rcvNext.FindStringSubmatch(output)
+		g.Expect(match).To(HaveLen(2), "%s", output)
+		g.Expect(match[1]).NotTo(Equal(afterClose))
+		var queued int
+		var ioctlErr error
+		err = peerFD.Control(func(fd uintptr) {
+			queued, ioctlErr = unix.IoctlGetInt(int(fd), unix.TIOCOUTQ)
+		})
+		g.Expect(errors.Join(err, ioctlErr)).NotTo(HaveOccurred())
+		g.Expect(queued).To(BeZero(), "TCP peer must receive the payload ACK")
+		errno, err := peerSocketError()
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(errno).To(BeZero(), "TCP peer socket error before timer expiry: %v", unix.Errno(errno))
+		g.Expect(time.Now()).To(BeTemporally("<", firstExpiry))
+	}).WithPolling(pollInterval).Should(Succeed(), "fixture setup must observe acknowledged post-close data before the first FIN_WAIT_2 expiry")
+	cancelFixture()
+
+	cleanupCtx, cancelCleanup := context.WithDeadline(ctx, cleanupDeadline)
+	defer cancelCleanup()
+	// Observe the reset on the idle peer before CLI polling can delay detection.
+	var resetError int
+	var resetObservedAt time.Time
+	Eventually(cleanupCtx, func(g Gomega) {
+		errno, err := peerSocketError()
+		observedAt := time.Now()
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(errno).NotTo(BeZero())
+		resetError = errno
+		resetObservedAt = observedAt
+	}).WithPolling(pollInterval).Should(Succeed(), "TCP peer must observe the timer reset without sending further data")
+	Expect(resetObservedAt).To(BeTemporally(">=", firstExpiry.Add(-resetTimingTolerance)),
+		"TCP peer reset before the original FIN_WAIT_2 timer was due")
+	Expect(unix.Errno(resetError)).To(Or(Equal(unix.ECONNRESET), Equal(unix.EPIPE)), "TCP peer socket error must indicate a reset")
+
+	Eventually(cleanupCtx, func(g Gomega) {
+		output, err := showSession(cleanupCtx)
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(output).To(ContainSubstring("session is not allocated"))
+		sessions, err := vpp.VppctlContext(cleanupCtx, "show http connect proxy client sessions")
+		observedAt := time.Now()
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(sessions).NotTo(ContainSubstring("session ["))
+		g.Expect(observedAt).To(BeTemporally("<=", cleanupDeadline), "cleanup observation arrived after the deadline")
+	}).WithPolling(pollInterval).Should(Succeed(), "TCP session and CONNECT tunnel must be freed after one FIN_WAIT_2 interval")
+	cancelCleanup()
+	Expect(vppctl(vpp, "show tcp stats")).To(MatchRegexp(`(?m)^[ \t]+1 timeout fin-wait-2[ \t\r]*$`))
+	serverCleanupCtx, cancelServerCleanup := context.WithTimeout(ctx, setupTimeout)
+	defer cancelServerCleanup()
+	Eventually(serverCleanupCtx, func(g Gomega) {
+		count, _, err := serverHTTPState(serverCleanupCtx)
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(count).To(Equal(serverBaseline))
+	}).WithPolling(pollInterval).Should(Succeed(), "the proxy server must retire its CONNECT stream")
+	cancelServerCleanup()
+
+	// Exercise a new CONNECT after the server retires the first stream.
+	probePeer := dialPeer()
+	defer closeOnCancel(probePeer)()
+	AssertNil(probePeer.SetWriteDeadline(time.Now().Add(setupTimeout)))
+	_, err = io.WriteString(probePeer, "second request")
+	AssertNil(err)
+	AssertNil(listener.SetDeadline(time.Now().Add(setupTimeout)))
+	probeTarget, err := listener.AcceptTCP()
+	AssertNil(err, "the original HTTP parent must carry another CONNECT")
+	defer closeOnCancel(probeTarget)()
+	const probeReply = "second response"
+	serveRequest(probeTarget, "second request", probeReply)
+	AssertNil(probePeer.SetReadDeadline(time.Now().Add(setupTimeout)))
+	var probeResponse [len(probeReply)]byte
+	_, err = io.ReadFull(probePeer, probeResponse[:])
+	AssertNil(err, "the second CONNECT must receive the target response")
+	AssertEqual(string(probeResponse[:]), probeReply)
+
+	AssertEqual(vppctl(vpp, "show http connect proxy client"), parent, "the proxy must keep its original parent session")
+	// The connection counters detect reconnects that reuse a parent session handle.
+	Expect(vppctl(vpp, "show http stats")).To(MatchRegexp(`(?m)^[ \t]+1 connections established[ \t\r]*$`),
+		"the proxy client must keep the original HTTP connection")
+	Expect(vppctl(serverVpp, "show http stats")).To(MatchRegexp(`(?m)^[ \t]+1 connections accepted[ \t\r]*$`),
+		"the proxy server must keep the original HTTP connection")
 }
 
 func VppConnectProxyHttp1EarlyDataTest(s *VppProxySuite) {

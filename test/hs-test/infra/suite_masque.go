@@ -1,6 +1,8 @@
 package hst
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os/exec"
@@ -42,8 +44,9 @@ type MasqueSuite struct {
 	clientRouteInstalled    bool
 }
 
-var masqueTests = map[string][]func(s *MasqueSuite){}
+var masqueTests = map[string][]func(ctx SpecContext, s *MasqueSuite){}
 var masqueSoloTests = map[string][]func(s *MasqueSuite){}
+var masqueTestSetups = map[string]func(s *MasqueSuite){}
 
 type masqueMWGroup uint8
 
@@ -73,8 +76,14 @@ type masqueMWTestRegistration struct {
 
 var masqueMWTests []masqueMWTestRegistration
 
-func RegisterMasqueTests(tests ...func(s *MasqueSuite)) {
+func RegisterMasqueTests(tests ...func(ctx SpecContext, s *MasqueSuite)) {
 	masqueTests[GetTestFilename()] = tests
+}
+
+func SetMasqueTestSetup(setup func(s *MasqueSuite), test func(ctx SpecContext, s *MasqueSuite)) {
+	funcName := runtime.FuncForPC(reflect.ValueOf(test).Pointer()).Name()
+	testName := GetTestFilename() + "/" + strings.Split(funcName, ".")[2]
+	masqueTestSetups[testName] = setup
 }
 
 func RegisterMasqueSoloTests(tests ...func(s *MasqueSuite)) {
@@ -128,6 +137,10 @@ func (s *MasqueSuite) SetupTest(serverExtraArgs ...string) {
 }
 
 func (s *MasqueSuite) SetupTestWithClientConfig(clientConfig Stanza, serverExtraArgs ...string) {
+	s.SetupTestWithConfig(clientConfig, Stanza{}, serverExtraArgs...)
+}
+
+func (s *MasqueSuite) SetupTestWithConfig(clientConfig, serverConfig Stanza, serverExtraArgs ...string) {
 	s.ExpectedConnectTimeouts = 0
 	s.HstSuite.SetupTest()
 
@@ -144,7 +157,7 @@ func (s *MasqueSuite) SetupTestWithClientConfig(clientConfig Stanza, serverExtra
 	AssertNil(err, fmt.Sprint(err))
 
 	// vpp masque proxy server
-	serverVpp, err := s.Containers.VppServer.newVppInstance(s.Containers.VppServer.AllocatedCpus, memoryConfig)
+	serverVpp, err := s.Containers.VppServer.newVppInstance(s.Containers.VppServer.AllocatedCpus, memoryConfig, serverConfig)
 	AssertNotNil(serverVpp, fmt.Sprint(err))
 	AssertNil(serverVpp.Start())
 	err = serverVpp.CreateTap(s.Interfaces.TunnelServer, false, 3)
@@ -309,7 +322,17 @@ func (s *MasqueSuite) ConnectTimeouts() int {
 	return total
 }
 
+var errProxyClientNotConnected = errors.New("client not connected to the server")
+
 func (s *MasqueSuite) ProxyClientConnect(proto, port string, extraArgs ...string) {
+	err := s.ProxyClientConnectContext(s.Containers.VppClient.ctx, proto, port, extraArgs...)
+	if errors.Is(err, errProxyClientNotConnected) {
+		s.SkipIfWrongWorkerThread(err.Error())
+	}
+	AssertNil(err)
+}
+
+func (s *MasqueSuite) ProxyClientConnectContext(ctx context.Context, proto, port string, extraArgs ...string) error {
 	extras := ""
 	if len(extraArgs) > 0 {
 		extras = strings.Join(extraArgs, " ")
@@ -317,21 +340,27 @@ func (s *MasqueSuite) ProxyClientConnect(proto, port string, extraArgs ...string
 	vpp := s.Containers.VppClient.VppInstance
 	cmd := fmt.Sprintf("http connect proxy client enable server-uri https://%s:%s listener %s://0.0.0.0:%s interface %s %s",
 		s.ProxyAddr(), s.Ports.Proxy, proto, port, s.Interfaces.Client.Name(), extras)
-	Log(vpp.Vppctl(cmd))
+	output, err := vpp.VppctlContext(ctx, cmd)
+	if err != nil {
+		return fmt.Errorf("enable CONNECT proxy client: %w", err)
+	}
+	Log(output)
 
-	connected := false
 	for range 10 {
-		o := vpp.Vppctl("show http connect proxy client")
-		if strings.Contains(strings.ToLower(o), "connection state: connected") {
-			connected = true
-			break
+		output, err := vpp.VppctlContext(ctx, "show http connect proxy client")
+		if err != nil {
+			return fmt.Errorf("query CONNECT proxy client: %w", err)
 		}
-		time.Sleep(1 * time.Second)
+		if strings.Contains(strings.ToLower(output), "connection state: connected") {
+			return nil
+		}
+		select {
+		case <-time.After(time.Second):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
-	if !connected {
-		s.SkipIfWrongWorkerThread("client not connected to the server")
-	}
-	AssertEqual(connected, true, "client not connected to the server")
+	return errProxyClientNotConnected
 }
 
 type nginxMasqueSettings struct {
@@ -372,6 +401,10 @@ var _ = Describe("MasqueSuite", Ordered, ContinueOnFailure, Label("Masque", "Pro
 		s.SetupSuite()
 	})
 	BeforeEach(func() {
+		if setup := masqueTestSetups[CurrentSpecReport().LeafNodeText]; setup != nil {
+			setup(&s)
+			return
+		}
 		s.SetupTest()
 	})
 	AfterAll(func() {
@@ -389,7 +422,7 @@ var _ = Describe("MasqueSuite", Ordered, ContinueOnFailure, Label("Masque", "Pro
 			testName := filename + "/" + strings.Split(funcValue.Name(), ".")[2]
 			It(testName, func(ctx SpecContext) {
 				Log("[* TEST BEGIN]: " + testName)
-				test(&s)
+				test(ctx, &s)
 			}, SpecTimeout(TestTimeout))
 		}
 	}

@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,45 +14,12 @@ import (
 
 	tcpharness "fd.io/hs-test/infra/tcpharness"
 	. "github.com/onsi/ginkgo/v2"
-	"github.com/vishvananda/netns"
 	"golang.org/x/sys/unix"
 )
 
 type HsiClientResult struct {
 	Output string
 	Err    error
-}
-
-func runInNetns(netNs string, fn func() (string, error)) (string, error) {
-	if netNs == "" {
-		return fn()
-	}
-
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-
-	orig, err := netns.Get()
-	if err != nil {
-		return "", err
-	}
-	defer orig.Close()
-
-	target, err := netns.GetFromName(netNs)
-	if err != nil {
-		return "", err
-	}
-	defer target.Close()
-
-	if err := netns.Set(target); err != nil {
-		return "", err
-	}
-	defer func() {
-		if restoreErr := netns.Set(orig); restoreErr != nil {
-			Log("failed to restore netns: %v", restoreErr)
-		}
-	}()
-
-	return fn()
 }
 
 func udpNetwork(addr string) string {
@@ -105,7 +71,7 @@ func StartHsiUdpEchoClientWithReservedPort(addr string, port uint16, netNs strin
 				reserved.Close()
 			}
 		}()
-		output, err := runInNetns(netNs, func() (string, error) {
+		output, err := RunInNetns(netNs, func() (string, error) {
 			if len(payloads) == 0 {
 				return "", fmt.Errorf("missing UDP echo payload")
 			}
@@ -166,7 +132,7 @@ func SendHsiUdpDatagrams(addr string, port uint16, netNs string, pause time.Dura
 	finished := make(chan HsiClientResult, 1)
 	go func() {
 		defer GinkgoRecover()
-		output, err := runInNetns(netNs, func() (string, error) {
+		output, err := RunInNetns(netNs, func() (string, error) {
 			conn, _, err := hsiUdpDial(addr, port)
 			if err != nil {
 				return "", err
@@ -285,7 +251,7 @@ func StartHsiTcpHalfCloseClient(addr string, port uint16, netNs, readyPath,
 	finished := make(chan HsiClientResult, 1)
 	go func() {
 		defer GinkgoRecover()
-		output, err := runInNetns(netNs, func() (string, error) {
+		output, err := RunInNetns(netNs, func() (string, error) {
 			conn, reader, err := hsiTcpClientConnect(addr, port)
 			if err != nil {
 				return "", err
@@ -396,7 +362,7 @@ func StartHsiTcpHalfOpenClient(addr string, port uint16, netNs, readyPath, signa
 	go func() {
 		defer GinkgoRecover()
 		var conn *net.TCPConn
-		output, err := runInNetns(netNs, func() (string, error) {
+		output, err := RunInNetns(netNs, func() (string, error) {
 			var reader *bufio.Reader
 			var err error
 
@@ -445,7 +411,7 @@ func StartHsiTcpIdleClient(addr string, port uint16, netNs, readyPath, signalPat
 	go func() {
 		defer GinkgoRecover()
 		var conn *net.TCPConn
-		_, err := runInNetns(netNs, func() (string, error) {
+		_, err := RunInNetns(netNs, func() (string, error) {
 			var reader *bufio.Reader
 			var err error
 
@@ -488,7 +454,7 @@ func StartHsiTcpFinReplayClient(addr string, port uint16, netNs, ifName, readyPa
 	finished := make(chan HsiClientResult, 1)
 	go func() {
 		defer GinkgoRecover()
-		output, err := runInNetns(netNs, func() (string, error) {
+		output, err := RunInNetns(netNs, func() (string, error) {
 			conn, reader, err := hsiTcpClientConnect(addr, port)
 			if err != nil {
 				return "", err
@@ -579,7 +545,7 @@ func StartHsiTcpInvalidRstClient(addr string, port uint16, netNs, readyPath,
 	finished := make(chan HsiClientResult, 1)
 	go func() {
 		defer GinkgoRecover()
-		output, err := runInNetns(netNs, func() (string, error) {
+		output, err := RunInNetns(netNs, func() (string, error) {
 			conn, reader, err := hsiTcpClientConnect(addr, port)
 			if err != nil {
 				return "", err
@@ -660,7 +626,7 @@ func StartHsiTcpOldSeqRstClient(addr string, port uint16, netNs, ifName, readyPa
 	finished := make(chan HsiClientResult, 1)
 	go func() {
 		defer GinkgoRecover()
-		output, err := runInNetns(netNs, func() (string, error) {
+		output, err := RunInNetns(netNs, func() (string, error) {
 			request := []byte("GET /64B HTTP/1.1\r\nHost: hsi\r\nConnection: keep-alive\r\n\r\n")
 			conn, reader, err := hsiTcpClientConnect(addr, port)
 			if err != nil {

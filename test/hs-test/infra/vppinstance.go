@@ -310,14 +310,7 @@ func (vpp *VppInstance) Stop() {
 func (vpp *VppInstance) Vppctl(command any, arguments ...any) string {
 	defer GinkgoRecover()
 
-	vppCliCommand := formatExecCommand(command, arguments)
-
-	if *DryRun {
-		vpp.AppendToCliConfig(vppCliCommand)
-		return fmt.Sprintf("Command added to '%s/cli-config.conf': %s", vpp.Container.GetContainerWorkDir(), vppCliCommand)
-	}
-
-	output, err := vpp.execVppctl(vpp.Container.ctx, vppCliCommand)
+	output, err := vpp.VppctlContext(vpp.Container.ctx, command, arguments...)
 
 	// If an error occurs, retrieve the caller function's name.
 	// If retrieving the caller name fails, fail without any extra steps.
@@ -339,6 +332,20 @@ func (vpp *VppInstance) Vppctl(command any, arguments ...any) string {
 	}
 
 	return output
+}
+
+// VppctlContext runs a CLI command with the caller's context and returns any execution error.
+func (vpp *VppInstance) VppctlContext(ctx context.Context, command any, arguments ...any) (string, error) {
+	vppCliCommand := formatExecCommand(command, arguments)
+	if *DryRun {
+		vpp.AppendToCliConfig(vppCliCommand)
+		return fmt.Sprintf("Command added to '%s/cli-config.conf': %s", vpp.Container.GetContainerWorkDir(), vppCliCommand), nil
+	}
+	output, err := vpp.execVppctl(ctx, vppCliCommand)
+	if err == nil {
+		err = ctx.Err()
+	}
+	return output, err
 }
 
 func (vpp *VppInstance) execVppctl(ctx context.Context, command string) (string, error) {

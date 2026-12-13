@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"net"
 	"os/exec"
+	"runtime"
 	"strings"
 
+	"github.com/vishvananda/netns"
 	"go.fd.io/govpp/binapi/ethernet_types"
 	"go.fd.io/govpp/binapi/interface_types"
 	"go.fd.io/govpp/binapi/ip_types"
@@ -450,6 +452,40 @@ func linkSetMultiQueue(ifName string) error {
 
 func CommandInNetns(s []string, ns string) *exec.Cmd {
 	return appendNetns(s, ns)
+}
+
+// RunInNetns runs fn on a locked OS thread in the named network namespace.
+func RunInNetns[T any](netNs string, fn func() (T, error)) (T, error) {
+	if netNs == "" {
+		return fn()
+	}
+
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	var zero T
+	orig, err := netns.Get()
+	if err != nil {
+		return zero, err
+	}
+	defer orig.Close()
+
+	target, err := netns.GetFromName(netNs)
+	if err != nil {
+		return zero, err
+	}
+	defer target.Close()
+
+	if err := netns.Set(target); err != nil {
+		return zero, err
+	}
+	defer func() {
+		if restoreErr := netns.Set(orig); restoreErr != nil {
+			Log("failed to restore netns: %v", restoreErr)
+		}
+	}()
+
+	return fn()
 }
 
 // BlockInterfaceEgress drops outgoing packets until the returned function is called.

@@ -292,11 +292,13 @@ func TestContainerExecCancellation(t *testing.T) {
 		path   string
 		output string
 		err    error
+		vppctl bool
 	}{
 		{name: "create", path: createPath, err: context.Canceled},
 		{name: "attach upgrade", path: startPath, err: context.Canceled},
 		{name: "cancel while reading output", path: startPath, output: "partial output\n"},
 		{name: "deadline while reading output", path: startPath, output: "partial output\n", err: context.DeadlineExceeded},
+		{name: "cancel VPP CLI while reading output", path: startPath, output: "partial output\n", err: context.Canceled, vppctl: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv(client.EnvOverrideCertPath, "")
@@ -379,6 +381,12 @@ func TestContainerExecCancellation(t *testing.T) {
 				}
 				result := make(chan execResult, 1)
 				go func() {
+					if test.vppctl {
+						vpp := VppInstance{Container: &container}
+						output, err := vpp.VppctlContext(ctx, "show version")
+						result <- execResult{output: output, err: err}
+						return
+					}
 					output, err := container.ExecContext(ctx, false, "true")
 					result <- execResult{output, err}
 				}()
