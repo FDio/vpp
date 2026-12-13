@@ -1188,7 +1188,6 @@ class BFD4TestBase(VppTestCase):
         {"multihop": True},
     ]
 )
-@tag_run_solo
 class BFD4TestCase(VirtualTimeMixin, BFD4TestBase):
     """BFD v4 test"""
 
@@ -2098,7 +2097,6 @@ class BFD4TestCase(VirtualTimeMixin, BFD4TestBase):
         {"multihop": True},
     ]
 )
-@tag_run_solo
 class BFD4VirtualTimeTestCase(VirtualTimeMixin, BFD4TestBase):
     """BFD v4 virtual time test
 
@@ -2910,7 +2908,6 @@ class BFDTunTestCase(VppTestCase):
         {"multihop": True},
     ]
 )
-@tag_run_solo
 class BFDSHA1TestCase(VirtualTimeMixin, VppTestCase):
     """BFD SHA1 test"""
 
@@ -3297,7 +3294,6 @@ class BFDSHA1TestCase(VirtualTimeMixin, VppTestCase):
         {"multihop": True},
     ]
 )
-@tag_run_solo
 class BFDAuthOnOffTestCase(VirtualTimeMixin, VppTestCase):
     """BFD Auth On/Off test"""
 
