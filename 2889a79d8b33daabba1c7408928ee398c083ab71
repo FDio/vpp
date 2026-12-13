@@ -16,6 +16,24 @@
       "message": "Hold on this is behaviour change. Previously this function asserts that exactly 1 packet is seen during timeout period. Now it waits for first packet and exists.\n\nLegit?",
       "revId": "2889a79d8b33daabba1c7408928ee398c083ab71",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "ed9b6251_c1bb54c3",
+        "filename": "test/test_dhcp6.py",
+        "patchSetId": 1
+      },
+      "lineNbr": 349,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-13T14:43:37Z",
+      "side": 1,
+      "message": "Partly, thanks. get_capture(1, timeout\u003d...) does not watch the whole timeout: it returns as soon as the capture holds one packet, and fails only if more than one is already there when it reads the file. wait_for_captured_packet() dropped that last check.\n\nPS2 keeps it: the test moves VPP time until the first packet, then get_capture(1) without a timeout reads the capture once and asserts it holds exactly one packet, as before. I made the same change where the other virtual time changes replaced get_capture(1, timeout\u003d...): 49029, 49032 and 49053.\n\nLab (x86, release, master 893ff01c5 with the five changes, TEST_JOBS\u003d8 RETRIES\u003d0): test_dhcp6, test_dhcp and test_wireguard, 4 runs each, 2 of them with 12 busy loops on the same CPUs: all passed.",
+      "parentUuid": "2176b0ba_5b399e4c",
+      "revId": "2889a79d8b33daabba1c7408928ee398c083ab71",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
