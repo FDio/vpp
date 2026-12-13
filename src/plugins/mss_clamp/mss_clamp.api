@@ -94,19 +94,3 @@ define mss_clamp_details {
     vl_api_mss_clamp_dir_t ipv4_direction;
     vl_api_mss_clamp_dir_t ipv6_direction;
 };
-
-counters mss_clamp {
-  clamped {
-    severity info;
-    type counter64;
-    units "packets";
-    description "packets clamped";
-  };
-};
-paths {
-  "/err/tcp-mss-clamping-ip4-in" "mss-clamp";
-  "/err/tcp-mss-clamping-ip4-out" "mss-clamp";
-  "/err/tcp-mss-clamping-ip6-in" "mss-clamp";
-  "/err/tcp-mss-clamping-ip6-out" "mss-clamp";
-};
-

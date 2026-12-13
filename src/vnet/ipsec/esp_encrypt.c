@@ -13,7 +13,6 @@
 
 #include <vnet/ipsec/ipsec.h>
 #include <vnet/ipsec/ipsec_tun.h>
-#include <vnet/ipsec/ipsec.api_enum.h>
 #include <vnet/ipsec/esp.h>
 #include <vnet/tunnel/tunnel_dp.h>
 
@@ -34,8 +33,6 @@ typedef enum
 #undef _
     ESP_ENCRYPT_N_NEXT,
 } esp_encrypt_next_t;
-
-typedef vl_counter_esp_encrypt_enum_t esp_encrypt_error_t;
 
 /* pad packet in input buffer */
 static_always_inline u8 *
@@ -1236,14 +1233,15 @@ VLIB_NODE_FN (esp4_encrypt_node) (vlib_main_t * vm,
 			     esp_encrypt_async_next.esp4_post_next);
 }
 
+static vlib_node_counters_t esp_encrypt_error_counters = VLIB_NODE_COUNTERS (esp_encrypt_errors);
+
 VLIB_REGISTER_NODE (esp4_encrypt_node) = {
   .name = "esp4-encrypt",
   .vector_size = sizeof (u32),
   .format_trace = format_esp_encrypt_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = ESP_ENCRYPT_N_ERROR,
-  .error_counters = esp_encrypt_error_counters,
+  .counters = esp_encrypt_error_counters,
 
   .n_next_nodes = ESP_ENCRYPT_N_NEXT,
   .next_nodes = { [ESP_ENCRYPT_NEXT_DROP4] = "ip4-drop",
@@ -1272,8 +1270,7 @@ VLIB_REGISTER_NODE (esp4_encrypt_post_node) = {
   .type = VLIB_NODE_TYPE_INTERNAL,
   .sibling_of = "esp4-encrypt",
 
-  .n_errors = ESP_ENCRYPT_N_ERROR,
-  .error_counters = esp_encrypt_error_counters,
+  .counters = esp_encrypt_error_counters,
 };
 
 VLIB_NODE_FN (esp6_encrypt_node) (vlib_main_t * vm,
@@ -1291,8 +1288,7 @@ VLIB_REGISTER_NODE (esp6_encrypt_node) = {
   .type = VLIB_NODE_TYPE_INTERNAL,
   .sibling_of = "esp4-encrypt",
 
-  .n_errors = ESP_ENCRYPT_N_ERROR,
-  .error_counters = esp_encrypt_error_counters,
+  .counters = esp_encrypt_error_counters,
 };
 
 VLIB_NODE_FN (esp6_encrypt_post_node) (vlib_main_t * vm,
@@ -1311,8 +1307,7 @@ VLIB_REGISTER_NODE (esp6_encrypt_post_node) = {
   .type = VLIB_NODE_TYPE_INTERNAL,
   .sibling_of = "esp4-encrypt",
 
-  .n_errors = ESP_ENCRYPT_N_ERROR,
-  .error_counters = esp_encrypt_error_counters,
+  .counters = esp_encrypt_error_counters,
 };
 
 VLIB_NODE_FN (esp4_encrypt_tun_node) (vlib_main_t * vm,
@@ -1329,8 +1324,7 @@ VLIB_REGISTER_NODE (esp4_encrypt_tun_node) = {
   .format_trace = format_esp_encrypt_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = ESP_ENCRYPT_N_ERROR,
-  .error_counters = esp_encrypt_error_counters,
+  .counters = esp_encrypt_error_counters,
 
   .n_next_nodes = ESP_ENCRYPT_N_NEXT,
   .next_nodes = {
@@ -1361,8 +1355,7 @@ VLIB_REGISTER_NODE (esp4_encrypt_tun_post_node) = {
   .type = VLIB_NODE_TYPE_INTERNAL,
   .sibling_of = "esp4-encrypt-tun",
 
-  .n_errors = ESP_ENCRYPT_N_ERROR,
-  .error_counters = esp_encrypt_error_counters,
+  .counters = esp_encrypt_error_counters,
 };
 
 VLIB_NODE_FN (esp6_encrypt_tun_node) (vlib_main_t * vm,
@@ -1379,8 +1372,7 @@ VLIB_REGISTER_NODE (esp6_encrypt_tun_node) = {
   .format_trace = format_esp_encrypt_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = ESP_ENCRYPT_N_ERROR,
-  .error_counters = esp_encrypt_error_counters,
+  .counters = esp_encrypt_error_counters,
 
   .n_next_nodes = ESP_ENCRYPT_N_NEXT,
   .next_nodes = {
@@ -1411,8 +1403,7 @@ VLIB_REGISTER_NODE (esp6_encrypt_tun_post_node) = {
   .type = VLIB_NODE_TYPE_INTERNAL,
   .sibling_of = "esp-mpls-encrypt-tun",
 
-  .n_errors = ESP_ENCRYPT_N_ERROR,
-  .error_counters = esp_encrypt_error_counters,
+  .counters = esp_encrypt_error_counters,
 };
 
 VLIB_NODE_FN (esp_mpls_encrypt_tun_node)
@@ -1428,8 +1419,7 @@ VLIB_REGISTER_NODE (esp_mpls_encrypt_tun_node) = {
   .format_trace = format_esp_encrypt_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = ESP_ENCRYPT_N_ERROR,
-  .error_counters = esp_encrypt_error_counters,
+  .counters = esp_encrypt_error_counters,
 
   .n_next_nodes = ESP_ENCRYPT_N_NEXT,
   .next_nodes = {
@@ -1459,8 +1449,7 @@ VLIB_REGISTER_NODE (esp_mpls_encrypt_tun_post_node) = {
   .type = VLIB_NODE_TYPE_INTERNAL,
   .sibling_of = "esp-mpls-encrypt-tun",
 
-  .n_errors = ESP_ENCRYPT_N_ERROR,
-  .error_counters = esp_encrypt_error_counters,
+  .counters = esp_encrypt_error_counters,
 };
 
 #ifndef CLIB_MARCH_VARIANT

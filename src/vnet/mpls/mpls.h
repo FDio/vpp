@@ -14,6 +14,26 @@
 #include <vnet/fib/fib_node.h>
 #include <vnet/adj/adj.h>
 
+#define mpls_errors(_)                                                                             \
+  _ (I, PACKETS, NONE, "no error")                                                                 \
+  _ (E, PACKETS, UNKNOWN_PROTOCOL, "unknown protocol")                                             \
+  _ (E, PACKETS, UNSUPPORTED_VERSION, "unsupported version")                                       \
+  _ (I, PACKETS, PKTS_DECAP, "MPLS input packets decapsulated")                                    \
+  _ (I, PACKETS, PKTS_ENCAP, "MPLS output packets encapsulated")                                   \
+  _ (I, PACKETS, PKTS_NEED_FRAG, "MPLS output packets needs fragmentation")                        \
+  _ (E, PACKETS, NO_LABEL, "MPLS no label for fib/dst")                                            \
+  _ (E, PACKETS, TTL_EXPIRED, "MPLS ttl expired")                                                  \
+  _ (E, PACKETS, S_NOT_SET, "MPLS s-bit not set")                                                  \
+  _ (E, PACKETS, BAD_LABEL, "invalid FIB id in label")                                             \
+  _ (E, PACKETS, NOT_IP4, "non-ip4 packets dropped")                                               \
+  _ (E, PACKETS, DISALLOWED_FIB, "disallowed FIB id")                                              \
+  _ (E, PACKETS, NOT_ENABLED, "MPLS not enabled")                                                  \
+  _ (E, PACKETS, DROP, "MPLS DROP DPO")                                                            \
+  _ (E, PACKETS, PUNT, "MPLS PUNT DPO")
+
+VLIB_NODE_COUNTERS_ENUM (MPLS_ERROR, mpls_errors);
+extern vlib_node_counters_t mpls_error_counters;
+
 struct mpls_main_t;
 
 /**

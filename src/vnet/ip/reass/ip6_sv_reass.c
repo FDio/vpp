@@ -1075,8 +1075,7 @@ VLIB_REGISTER_NODE (ip6_sv_reass_node) = {
     .name = "ip6-sv-reassembly",
     .vector_size = sizeof (u32),
     .format_trace = format_ip6_sv_reass_trace,
-    .n_errors = IP6_N_ERROR,
-    .error_counters = ip6_error_counters,
+    .counters = ip6_error_counters,
     .n_next_nodes = IP6_SV_REASSEMBLY_N_NEXT,
     .next_nodes =
         {
@@ -1113,8 +1112,7 @@ VLIB_REGISTER_NODE (ip6_sv_reass_node_feature) = {
     .name = "ip6-sv-reassembly-feature",
     .vector_size = sizeof (u32),
     .format_trace = format_ip6_sv_reass_trace,
-    .n_errors = IP6_N_ERROR,
-    .error_counters = ip6_error_counters,
+    .counters = ip6_error_counters,
     .n_next_nodes = IP6_SV_REASSEMBLY_N_NEXT,
     .next_nodes =
         {
@@ -1158,8 +1156,7 @@ VLIB_REGISTER_NODE (ip6_sv_reass_mcast_node_feature) = {
     .name = "ip6-sv-reassembly-mcast-feature",
     .vector_size = sizeof (u32),
     .format_trace = format_ip6_sv_reass_trace,
-    .n_errors = IP6_N_ERROR,
-    .error_counters = ip6_error_counters,
+    .counters = ip6_error_counters,
     .n_next_nodes = IP6_SV_REASSEMBLY_N_NEXT,
     .next_nodes =
         {
@@ -1201,8 +1198,7 @@ VLIB_REGISTER_NODE (ip6_sv_reass_node_output_feature) = {
     .name = "ip6-sv-reassembly-output-feature",
     .vector_size = sizeof (u32),
     .format_trace = format_ip6_sv_reass_trace,
-    .n_errors = IP6_N_ERROR,
-    .error_counters = ip6_error_counters,
+    .counters = ip6_error_counters,
     .n_next_nodes = IP6_SV_REASSEMBLY_N_NEXT,
     .next_nodes =
         {
@@ -1240,8 +1236,7 @@ VLIB_REGISTER_NODE (ip6_sv_reass_custom_context_node) = {
     .vector_size = sizeof (u32),
     .aux_size = sizeof (u32),
     .format_trace = format_ip6_sv_reass_trace,
-    .n_errors = IP6_N_ERROR,
-    .error_counters = ip6_error_counters,
+    .counters = ip6_error_counters,
     .n_next_nodes = IP6_SV_REASSEMBLY_N_NEXT,
     .next_nodes =
         {
@@ -1489,8 +1484,7 @@ VLIB_REGISTER_NODE (ip6_sv_reass_expire_node) = {
   .type = VLIB_NODE_TYPE_PROCESS,
   .name = "ip6-sv-reassembly-expire-walk",
 
-  .n_errors = IP6_N_ERROR,
-  .error_counters = ip6_error_counters,
+  .counters = ip6_error_counters,
 };
 
 static u8 *

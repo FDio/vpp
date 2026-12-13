@@ -27,7 +27,6 @@ set(TEST_SOURCES
 add_vpp_plugin(sasc
   SOURCES
   plugin.c
-  api.c
   format.c
   service.c
   session.c
@@ -56,9 +55,6 @@ add_vpp_plugin(sasc
   ingress/interface.c
   ingress/ingress.c
 
-
-  API_FILES
-  sasc.api
 
   LINK_LIBRARIES
   ${LIBCBOR_LIB}

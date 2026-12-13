@@ -1452,8 +1452,7 @@ VLIB_REGISTER_NODE (ip6_full_reass_node) = {
     .name = "ip6-full-reassembly",
     .vector_size = sizeof (u32),
     .format_trace = format_ip6_full_reass_trace,
-    .n_errors = IP6_N_ERROR,
-    .error_counters = ip6_error_counters,
+    .counters = ip6_error_counters,
     .n_next_nodes = IP6_FULL_REASSEMBLY_N_NEXT,
     .next_nodes =
         {
@@ -1476,8 +1475,7 @@ VLIB_REGISTER_NODE (ip6_local_full_reass_node) = {
     .name = "ip6-local-full-reassembly",
     .vector_size = sizeof (u32),
     .format_trace = format_ip6_full_reass_trace,
-    .n_errors = IP6_N_ERROR,
-    .error_counters = ip6_error_counters,
+    .counters = ip6_error_counters,
     .n_next_nodes = IP6_FULL_REASSEMBLY_N_NEXT,
     .next_nodes =
         {
@@ -1501,8 +1499,7 @@ VLIB_REGISTER_NODE (ip6_full_reass_node_feature) = {
     .name = "ip6-full-reassembly-feature",
     .vector_size = sizeof (u32),
     .format_trace = format_ip6_full_reass_trace,
-    .n_errors = IP6_N_ERROR,
-    .error_counters = ip6_error_counters,
+    .counters = ip6_error_counters,
     .n_next_nodes = IP6_FULL_REASSEMBLY_N_NEXT,
     .next_nodes =
         {
@@ -1533,8 +1530,7 @@ VLIB_REGISTER_NODE (ip6_full_reass_node_custom) = {
     .name = "ip6-full-reassembly-custom",
     .vector_size = sizeof (u32),
     .format_trace = format_ip6_full_reass_trace,
-    .n_errors = IP6_N_ERROR,
-    .error_counters = ip6_error_counters,
+    .counters = ip6_error_counters,
     .n_next_nodes = IP6_FULL_REASSEMBLY_N_NEXT,
     .next_nodes =
         {
@@ -1850,8 +1846,7 @@ VLIB_REGISTER_NODE (ip6_full_reass_expire_node) = {
   .type = VLIB_NODE_TYPE_PROCESS,
   .name = "ip6-full-reassembly-expire-walk",
 
-  .n_errors = IP6_N_ERROR,
-  .error_counters = ip6_error_counters,
+  .counters = ip6_error_counters,
 };
 
 static u8 *

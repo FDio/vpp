@@ -29,11 +29,21 @@
  */
 
 #include <vnet/ip-neighbor/ip4_neighbor.h>
-#include <vnet/ip-neighbor/ip_neighbor.api_enum.h>
 #include <vnet/ethernet/ethernet.h>
 #include <vnet/util/throttle.h>
 #include <vnet/fib/fib_sas.h>
 #include <vnet/ip/ip_sas.h>
+
+#define ip4_neighbor_errors(_)                                                                     \
+  _ (I, PACKETS, THROTTLED, "ARP requests throttled")                                              \
+  _ (I, PACKETS, RESOLVED, "ARP requests resolved")                                                \
+  _ (E, PACKETS, NO_BUFFERS, "ARP requests out of buffer")                                         \
+  _ (I, PACKETS, REQUEST_SENT, "ARP requests sent")                                                \
+  _ (E, PACKETS, NON_ARP_ADJ, "ARPs to non-ARP adjacencies")                                       \
+  _ (E, PACKETS, NO_SOURCE_ADDRESS, "no source address for ARP request")
+
+VLIB_NODE_COUNTERS_ENUM (IP4_NEIGHBOR_ERROR, ip4_neighbor_errors);
+static vlib_node_counters_t ip4_neighbor_error_counters = VLIB_NODE_COUNTERS (ip4_neighbor_errors);
 
 /** ARP throttling */
 static throttle_t arp_throttle;
@@ -271,8 +281,7 @@ VLIB_REGISTER_NODE (ip4_arp_node) =
   .name = "ip4-arp",
   .vector_size = sizeof (u32),
   .format_trace = format_ip4_forward_next_trace,
-  .n_errors = IP4_NEIGHBOR_N_ERROR,
-  .error_counters = ip4_neighbor_error_counters,
+  .counters = ip4_neighbor_error_counters,
   .n_next_nodes = IP4_ARP_N_NEXT,
   .next_nodes = {
     [IP4_ARP_NEXT_DROP] = "ip4-drop",
@@ -284,8 +293,7 @@ VLIB_REGISTER_NODE (ip4_glean_node) =
   .name = "ip4-glean",
   .vector_size = sizeof (u32),
   .format_trace = format_ip4_forward_next_trace,
-  .n_errors = IP4_NEIGHBOR_N_ERROR,
-  .error_counters = ip4_neighbor_error_counters,
+  .counters = ip4_neighbor_error_counters,
   .n_next_nodes = IP4_ARP_N_NEXT,
   .next_nodes = {
     [IP4_ARP_NEXT_DROP] = "ip4-drop",

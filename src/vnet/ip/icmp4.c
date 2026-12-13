@@ -171,6 +171,8 @@ ip4_icmp_input (vlib_main_t * vm,
   return frame->n_vectors;
 }
 
+static vlib_node_counters_t icmp4_error_counters = VLIB_NODE_COUNTERS (icmp4_errors);
+
 VLIB_REGISTER_NODE (ip4_icmp_input_node) = {
   .function = ip4_icmp_input,
   .name = "ip4-icmp-input",
@@ -179,8 +181,7 @@ VLIB_REGISTER_NODE (ip4_icmp_input_node) = {
 
   .format_trace = format_icmp_input_trace,
 
-  .n_errors = ICMP4_N_ERROR,
-  .error_counters = icmp4_error_counters,
+  .counters = icmp4_error_counters,
 
   .n_next_nodes = 1,
   .next_nodes = {
@@ -358,8 +359,7 @@ VLIB_REGISTER_NODE (ip4_icmp_error_node) = {
   .name = "ip4-icmp-error",
   .vector_size = sizeof (u32),
 
-  .n_errors = ICMP4_N_ERROR,
-  .error_counters = icmp4_error_counters,
+  .counters = icmp4_error_counters,
 
   .n_next_nodes = IP4_ICMP_ERROR_N_NEXT,
   .next_nodes = {
@@ -369,7 +369,6 @@ VLIB_REGISTER_NODE (ip4_icmp_error_node) = {
 
   .format_trace = format_icmp_input_trace,
 };
-
 
 static uword
 unformat_icmp_type_and_code (unformat_input_t * input, va_list * args)

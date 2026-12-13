@@ -490,6 +490,10 @@ ip6_frag_do_fragment (vlib_main_t * vm, u32 from_bi, u16 mtu,
   return IP_FRAG_ERROR_NONE;
 }
 
+#ifndef CLIB_MARCH_VARIANT
+vlib_node_counters_t ip_frag_error_counters = VLIB_NODE_COUNTERS (ip_frag_errors);
+#endif
+
 VLIB_REGISTER_NODE (ip4_frag_node) = {
   .function = ip4_frag,
   .name = IP4_FRAG_NODE_NAME,
@@ -497,8 +501,7 @@ VLIB_REGISTER_NODE (ip4_frag_node) = {
   .format_trace = format_ip_frag_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = IP_FRAG_N_ERROR,
-  .error_counters = ip_frag_error_counters,
+  .counters = ip_frag_error_counters,
 
   .n_next_nodes = IP_FRAG_N_NEXT,
   .next_nodes = { [IP_FRAG_NEXT_IP_REWRITE] = "ip4-rewrite",
@@ -516,8 +519,7 @@ VLIB_REGISTER_NODE (ip6_frag_node) = {
   .format_trace = format_ip_frag_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = IP_FRAG_N_ERROR,
-  .error_counters = ip_frag_error_counters,
+  .counters = ip_frag_error_counters,
 
   .n_next_nodes = IP_FRAG_N_NEXT,
   .next_nodes = { [IP_FRAG_NEXT_IP_REWRITE] = "ip6-rewrite",

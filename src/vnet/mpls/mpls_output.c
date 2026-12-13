@@ -9,7 +9,6 @@
 #include <vnet/mpls/mpls.h>
 #include <vnet/ip/ip_frag.h>
 #include <vnet/adj/adj_dp.h>
-#include <vnet/mpls/mpls.api_enum.h>
 
 typedef struct {
   /* Adjacency taken. */
@@ -318,8 +317,7 @@ VLIB_REGISTER_NODE (mpls_output_node) = {
   .name = "mpls-output",
   /* Takes a vector of packets. */
   .vector_size = sizeof (u32),
-  .n_errors = MPLS_N_ERROR,
-  .error_counters = mpls_error_counters,
+  .counters = mpls_error_counters,
 
   .n_next_nodes = MPLS_OUTPUT_N_NEXT,
   .next_nodes = {
@@ -340,8 +338,7 @@ VLIB_REGISTER_NODE (mpls_midchain_node) = {
   .name = "mpls-midchain",
   .vector_size = sizeof (u32),
 
-  .n_errors = MPLS_N_ERROR,
-  .error_counters = mpls_error_counters,
+  .counters = mpls_error_counters,
 
   .sibling_of = "mpls-output",
   .format_trace = format_mpls_output_trace,
@@ -518,8 +515,7 @@ VLIB_REGISTER_NODE (mpls_frag_node) = {
   .format_trace = format_mpls_frag_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = IP_FRAG_N_ERROR,
-  .error_counters = ip_frag_error_counters,
+  .counters = ip_frag_error_counters,
 
   .n_next_nodes = MPLS_FRAG_N_NEXT,
   .next_nodes = { [MPLS_FRAG_NEXT_REWRITE] = "mpls-output",
@@ -644,8 +640,7 @@ VLIB_REGISTER_NODE (mpls_adj_incomplete_node) = {
   .format_trace = format_mpls_adj_incomplete_trace,
   /* Takes a vector of packets. */
   .vector_size = sizeof (u32),
-  .n_errors = MPLS_N_ERROR,
-  .error_counters = mpls_error_counters,
+  .counters = mpls_error_counters,
 
   .n_next_nodes = MPLS_ADJ_INCOMPLETE_N_NEXT,
   .next_nodes = {

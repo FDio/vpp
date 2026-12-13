@@ -13,7 +13,6 @@
 #include <vppinfra/vec.h>
 #include <vnet/vnet.h>
 #include <vnet/ip/ip.h>
-#include <vnet/ip/ip.api_enum.h>
 #include <vppinfra/fifo.h>
 #include <vppinfra/bihash_16_8.h>
 #include <vnet/ip/reass/ip4_full_reass.h>
@@ -1369,8 +1368,7 @@ VLIB_REGISTER_NODE (ip4_full_reass_node) = {
     .name = "ip4-full-reassembly",
     .vector_size = sizeof (u32),
     .format_trace = format_ip4_full_reass_trace,
-    .n_errors = IP4_N_ERROR,
-    .error_counters = ip4_error_counters,
+    .counters = ip4_error_counters,
     .n_next_nodes = IP4_FULL_REASS_N_NEXT,
     .next_nodes =
         {
@@ -1391,8 +1389,7 @@ VLIB_REGISTER_NODE (ip4_local_full_reass_node) = {
     .name = "ip4-local-full-reassembly",
     .vector_size = sizeof (u32),
     .format_trace = format_ip4_full_reass_trace,
-    .n_errors = IP4_N_ERROR,
-    .error_counters = ip4_error_counters,
+    .counters = ip4_error_counters,
     .n_next_nodes = IP4_FULL_REASS_N_NEXT,
     .next_nodes =
         {
@@ -1415,8 +1412,7 @@ VLIB_REGISTER_NODE (ip4_full_reass_node_feature) = {
     .name = "ip4-full-reassembly-feature",
     .vector_size = sizeof (u32),
     .format_trace = format_ip4_full_reass_trace,
-    .n_errors = IP4_N_ERROR,
-    .error_counters = ip4_error_counters,
+    .counters = ip4_error_counters,
     .n_next_nodes = IP4_FULL_REASS_N_NEXT,
     .next_nodes =
         {
@@ -1445,8 +1441,7 @@ VLIB_REGISTER_NODE (ip4_full_reass_node_custom) = {
     .name = "ip4-full-reassembly-custom",
     .vector_size = sizeof (u32),
     .format_trace = format_ip4_full_reass_trace,
-    .n_errors = IP4_N_ERROR,
-    .error_counters = ip4_error_counters,
+    .counters = ip4_error_counters,
     .n_next_nodes = IP4_FULL_REASS_N_NEXT,
     .next_nodes =
         {
@@ -1720,8 +1715,7 @@ VLIB_REGISTER_NODE (ip4_full_reass_expire_node) = {
   .type = VLIB_NODE_TYPE_PROCESS,
   .name = "ip4-full-reassembly-expire-walk",
   .format_trace = format_ip4_full_reass_trace,
-  .n_errors = IP4_N_ERROR,
-  .error_counters = ip4_error_counters,
+  .counters = ip4_error_counters,
 };
 
 static u8 *

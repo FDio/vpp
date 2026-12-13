@@ -9,7 +9,6 @@
 
 #include <plugins/linux-cp/lcp_interface.h>
 #include <plugins/linux-cp/lcp_adj.h>
-#include <linux-cp/lcp.api_enum.h>
 
 #include <vnet/feature/feature.h>
 #include <vnet/ip/ip4_packet.h>
@@ -21,6 +20,13 @@
 #include <vnet/ip/ip6.h>
 #include <vnet/l2/l2_input.h>
 #include <vnet/mpls/mpls.h>
+
+#define linuxcp_errors(_)                                                                          \
+  _ (I, PACKETS, PACKETS, "ARP packets processed")                                                 \
+  _ (I, PACKETS, COPIES, "ARP replies copied to host")
+
+VLIB_NODE_COUNTERS_ENUM (LINUXCP_ERROR, linuxcp_errors);
+static vlib_node_counters_t linuxcp_error_counters = VLIB_NODE_COUNTERS (linuxcp_errors);
 
 #define foreach_lip_punt                                                      \
   _ (IO, "punt to host")                                                      \
@@ -1001,8 +1007,7 @@ VLIB_REGISTER_NODE (lcp_arp_phy_node) = {
   .format_trace = format_lcp_arp_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = LINUXCP_N_ERROR,
-  .error_counters = linuxcp_error_counters,
+  .counters = linuxcp_error_counters,
 
   .n_next_nodes = LCP_ARP_N_NEXT,
   .next_nodes = {
@@ -1085,8 +1090,7 @@ VLIB_REGISTER_NODE (lcp_arp_host_node) = {
   .format_trace = format_lcp_arp_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = LINUXCP_N_ERROR,
-  .error_counters = linuxcp_error_counters,
+  .counters = linuxcp_error_counters,
 
   .n_next_nodes = LCP_ARP_N_NEXT,
   .next_nodes = {

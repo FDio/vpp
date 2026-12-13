@@ -185,12 +185,15 @@ VLIB_NODE_FN (ip6_input_node) (vlib_main_t * vm, vlib_node_runtime_t * node,
   return frame->n_vectors;
 }
 
+#ifndef CLIB_MARCH_VARIANT
+vlib_node_counters_t ip6_error_counters = VLIB_NODE_COUNTERS (ip6_errors);
+#endif
+
 VLIB_REGISTER_NODE (ip6_input_node) = {
   .name = "ip6-input",
   .vector_size = sizeof (u32),
 
-  .n_errors = IP6_N_ERROR,
-  .error_counters = ip6_error_counters,
+  .counters = ip6_error_counters,
 
   .n_next_nodes = IP6_INPUT_N_NEXT,
   .next_nodes = {

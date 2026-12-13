@@ -17,6 +17,57 @@
 #include <vnet/feature/feature.h>
 #include <vnet/ip/icmp46_packet.h>
 
+#define ip4_errors(_)                                                                              \
+  /* Must be first. */                                                                             \
+  _ (I, PACKETS, NONE, "valid ip4 packets")                                                        \
+  /* Errors signalled by ip4-input */                                                              \
+  _ (E, PACKETS, TOO_SHORT, "ip4 length < 20 bytes")                                               \
+  _ (E, PACKETS, BAD_LENGTH, "ip4 length > l2 length")                                             \
+  _ (E, PACKETS, BAD_CHECKSUM, "bad ip4 checksum")                                                 \
+  _ (E, PACKETS, VERSION, "ip4 version != 4")                                                      \
+  _ (I, PACKETS, OPTIONS, "ip4 options present")                                                   \
+  _ (E, PACKETS, FRAGMENT_OFFSET_ONE, "ip4 fragment offset == 1")                                  \
+  _ (E, PACKETS, TIME_EXPIRED, "ip4 ttl <= 1")                                                     \
+  _ (E, PACKETS, HDR_TOO_SHORT, "ip4 IHL < 5")                                                     \
+  /* Errors signalled by ip4-rewrite. */                                                           \
+  _ (E, PACKETS, MTU_EXCEEDED, "ip4 MTU exceeded and DF set")                                      \
+  _ (E, PACKETS, DST_LOOKUP_MISS, "ip4 destination lookup miss")                                   \
+  _ (E, PACKETS, SRC_LOOKUP_MISS, "ip4 source lookup miss")                                        \
+  _ (E, PACKETS, DROP, "ip4 drop")                                                                 \
+  _ (E, PACKETS, PUNT, "ip4 punt")                                                                 \
+  _ (E, PACKETS, SAME_INTERFACE, "ip4 egress interface same as ingress")                           \
+  /* errors signalled by ip4-local. */                                                             \
+  _ (E, PACKETS, UNKNOWN_PROTOCOL, "unknown ip protocol")                                          \
+  _ (E, PACKETS, TCP_CHECKSUM, "bad tcp checksum")                                                 \
+  _ (E, PACKETS, UDP_CHECKSUM, "bad udp checksum")                                                 \
+  _ (E, PACKETS, UDP_LENGTH, "inconsistent udp/ip lengths")                                        \
+  /* spoofed packets in ip4-rewrite-local */                                                       \
+  _ (E, PACKETS, SPOOFED_LOCAL_PACKETS, "ip4 spoofed local-address packet drops")                  \
+  /* Errors signalled by ip4-inacl */                                                              \
+  _ (E, PACKETS, INACL_TABLE_MISS, "input ACL table-miss drops")                                   \
+  _ (E, PACKETS, INACL_SESSION_DENY, "input ACL session deny drops")                               \
+  /* Errors singalled by ip4-outacl */                                                             \
+  _ (E, PACKETS, OUTACL_TABLE_MISS, "output ACL table-miss drops")                                 \
+  _ (E, PACKETS, OUTACL_SESSION_DENY, "output ACL session deny drops")                             \
+  /* Errors from mfib-forward */                                                                   \
+  _ (E, PACKETS, RPF_FAILURE, "Multicast RPF check failed")                                        \
+  /* Errors signalled by ip4-reassembly */                                                         \
+  _ (E, PACKETS, REASS_DUPLICATE_FRAGMENT, "duplicate/overlapping fragments")                      \
+  _ (E, PACKETS, REASS_LIMIT_REACHED, "drops due to concurrent reassemblies limit")                \
+  _ (E, PACKETS, REASS_FRAGMENT_CHAIN_TOO_LONG, "fragment chain too long (drop)")                  \
+  _ (E, PACKETS, REASS_NO_BUF, "out of buffers (drop)")                                            \
+  _ (E, PACKETS, REASS_MALFORMED_PACKET, "malformed packets")                                      \
+  _ (E, PACKETS, REASS_INTERNAL_ERROR, "drops due to internal reassembly error")                   \
+  _ (E, PACKETS, REASS_TIMEOUT, "fragments dropped due to reassembly timeout")                     \
+  _ (E, PACKETS, REASS_TO_CUSTOM_APP, "send to custom drop app")                                   \
+  _ (I, PACKETS, REASS_SUCCESS, "successful reassemblies")                                         \
+  _ (I, PACKETS, REASS_FRAGMENTS_REASSEMBLED, "fragments reassembled")                             \
+  _ (I, PACKETS, REASS_FRAGMENTS_RCVD, "fragments received")                                       \
+  _ (E, PACKETS, REASS_UNSUPP_IP_PROT, "unsupported ip protocol")
+
+VLIB_NODE_COUNTERS_ENUM (IP4_ERROR, ip4_errors);
+extern vlib_node_counters_t ip4_error_counters;
+
 typedef struct ip4_mfib_t
 {
   /* Hash table for each prefix length mapping. */

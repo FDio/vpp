@@ -244,21 +244,6 @@ def generate_include_enum(s, module, stream):
         write("}} vl_api_{}_enum_t;\n".format(module))
 
 
-def generate_include_counters(s, stream):
-    """Include file for the counter data model types."""
-    write = stream.write
-
-    for counters in s:
-        csetname = counters.name
-        write("typedef enum {\n")
-        for c in counters.block:
-            write("   {}_ERROR_{},\n".format(csetname.upper(), c["name"].upper()))
-        write("   {}_N_ERROR\n".format(csetname.upper()))
-        write("}} vl_counter_{}_enum_t;\n".format(csetname))
-
-        write("extern vlib_error_desc_t {}_error_counters[];\n".format(csetname))
-
-
 def generate_include_types(s, module, stream):
     """Generate separate API _types file."""
     write = stream.write
@@ -366,7 +351,7 @@ def generate_include_types(s, module, stream):
     write("\n#endif\n")
 
 
-def generate_c_boilerplate(s, services, defines, counters, file_crc, module, stream):
+def generate_c_boilerplate(s, services, defines, file_crc, module, stream):
     """VPP side plugin."""
     write = stream.write
     define_hash = {d.name: d for d in defines}
@@ -441,23 +426,6 @@ def generate_c_boilerplate(s, services, defines, counters, file_crc, module, str
     if len(defines) > 0:
         write("   return msg_id_base;\n")
         write("}\n")
-
-    severity = {
-        "error": "VL_COUNTER_SEVERITY_ERROR",
-        "info": "VL_COUNTER_SEVERITY_INFO",
-        "warn": "VL_COUNTER_SEVERITY_WARN",
-    }
-
-    for cnt in counters:
-        csetname = cnt.name
-        write("vlib_error_desc_t {}_error_counters[] = {{\n".format(csetname))
-        for c in cnt.block:
-            write("  {\n")
-            write('   .name = "{}",\n'.format(c["name"]))
-            write('   .desc = "{}",\n'.format(c["description"]))
-            write("   .severity = {},\n".format(severity[c["severity"]]))
-            write("  },\n")
-        write("};\n")
 
 
 def apifunc(func):
@@ -1094,11 +1062,7 @@ def generate_desc(s, module, stream):
     if len(s["Define"]) > 0:
         stream.write("#include <stddef.h>\n")
         stream.write("#include <stdbool.h>\n")
-        # the counter descriptors of the enum header are a vlib type
-        if s["Counters"]:
-            stream.write("#include <vlib/vlib.h>\n")
-        else:
-            stream.write("#include <vppinfra/types.h>\n")
+        stream.write("#include <vppinfra/types.h>\n")
         stream.write("#include <vlibapi/api_types.h>\n")
         stream.write("#include <vlibapi/api_desc.h>\n")
         stream.write('#include "{}.api_enum.h"\n'.format(module))
@@ -1139,7 +1103,6 @@ def run(output_dir, apifilename, s):
     st.write("#ifndef included_{}_api_enum_h\n".format(modulename))
     st.write("#define included_{}_api_enum_h\n".format(modulename))
     generate_include_enum(s, modulename, st)
-    generate_include_counters(s["Counters"], st)
     st.write("#endif\n")
     with open(filename_enum, "w") as fd:
         st.seek(0)
@@ -1148,9 +1111,7 @@ def run(output_dir, apifilename, s):
 
     # Generate separate C file
     st = StringIO()
-    generate_c_boilerplate(
-        s, s["Service"], s["Define"], s["Counters"], s["file_crc"], modulename, st
-    )
+    generate_c_boilerplate(s, s["Service"], s["Define"], s["file_crc"], modulename, st)
     with open(filename_c, "w") as fd:
         st.seek(0)
         shutil.copyfileobj(st, fd)

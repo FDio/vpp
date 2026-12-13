@@ -11,7 +11,6 @@
 #include <vppinfra/bihash_40_8.h>
 #include <sasc/sasc_funcs.h>
 #include <sasc/lookup/lookup_inlines.h>
-#include <sasc/sasc.api_enum.h>
 #include "session.h"
 #include "format.h"
 #include "counter.h"

@@ -9,9 +9,23 @@
 #include <sasc/sasc_funcs.h>
 #include <sasc/session.h>
 #include "lookup_inlines.h"
-#include <sasc/sasc.api_enum.h>
 #include <stdbool.h>
 #include <sasc/service.h>
+
+#define sasc_lookup_errors(_)                                                                                          \
+    _(E, PACKETS, MISS, "flow miss")                                                                                   \
+    _(I, PACKETS, REMOTE, "remote flow")                                                                               \
+    _(I, PACKETS, CON_DROP, "handoff drop")                                                                            \
+    _(I, PACKETS, NO_KEY, "not able to create 6-tuple key")
+
+VLIB_NODE_COUNTERS_ENUM(SASC_LOOKUP_ERROR, sasc_lookup_errors);
+static vlib_node_counters_t sasc_lookup_error_counters = VLIB_NODE_COUNTERS(sasc_lookup_errors);
+
+#define sasc_handoff_errors(_)                                                                                         \
+    _(I, PACKETS, NOERROR, "no error")                                                                                 \
+    _(E, PACKETS, NO_SESSION, "no session")
+
+VLIB_NODE_COUNTERS_ENUM(SASC_HANDOFF_ERROR, sasc_handoff_errors);
 
 typedef struct {
     u32 next_index;
@@ -283,8 +297,7 @@ VLIB_REGISTER_NODE(sasc_lookup_ip4_node) = {
     .vector_size = sizeof(u32),
     .format_trace = format_sasc_lookup_trace,
     .type = VLIB_NODE_TYPE_INTERNAL,
-    .n_errors = SASC_LOOKUP_N_ERROR,
-    .error_counters = sasc_lookup_error_counters,
+    .counters = sasc_lookup_error_counters,
     .flags = VLIB_NODE_FLAG_TRACE_SUPPORTED,
     .n_next_nodes = SASC_LOOKUP_N_NEXT,
     .next_nodes =
@@ -300,8 +313,7 @@ VLIB_REGISTER_NODE(sasc_lookup_ip4_4tuple_node) = {
     .vector_size = sizeof(u32),
     .format_trace = format_sasc_lookup_trace,
     .type = VLIB_NODE_TYPE_INTERNAL,
-    .n_errors = SASC_LOOKUP_N_ERROR,
-    .error_counters = sasc_lookup_error_counters,
+    .counters = sasc_lookup_error_counters,
 };
 SASC_SERVICE_DEFINE(lookup_ip4_4tuple) = {
     .node_name = "sasc-lookup-ip4-4tuple",
@@ -312,8 +324,7 @@ VLIB_REGISTER_NODE(sasc_lookup_ip4_3tuple_node) = {
     .vector_size = sizeof(u32),
     .format_trace = format_sasc_lookup_trace,
     .type = VLIB_NODE_TYPE_INTERNAL,
-    .n_errors = SASC_LOOKUP_N_ERROR,
-    .error_counters = sasc_lookup_error_counters,
+    .counters = sasc_lookup_error_counters,
 };
 SASC_SERVICE_DEFINE(lookup_ip4_3tuple) = {
     .node_name = "sasc-lookup-ip4-3tuple",
@@ -324,8 +335,7 @@ VLIB_REGISTER_NODE(sasc_lookup_ip4_1tuple_node) = {
     .vector_size = sizeof(u32),
     .format_trace = format_sasc_lookup_trace,
     .type = VLIB_NODE_TYPE_INTERNAL,
-    .n_errors = SASC_LOOKUP_N_ERROR,
-    .error_counters = sasc_lookup_error_counters,
+    .counters = sasc_lookup_error_counters,
 };
 SASC_SERVICE_DEFINE(lookup_ip4_1tuple) = {
     .node_name = "sasc-lookup-ip4-1tuple",
@@ -336,17 +346,17 @@ VLIB_REGISTER_NODE(sasc_lookup_ip6_node) = {
     .vector_size = sizeof(u32),
     .format_trace = format_sasc_lookup_trace,
     .type = VLIB_NODE_TYPE_INTERNAL,
-    .n_errors = SASC_LOOKUP_N_ERROR,
-    .error_counters = sasc_lookup_error_counters,
+    .counters = sasc_lookup_error_counters,
 };
 #if 0
+static vlib_node_counters_t sasc_handoff_error_counters = VLIB_NODE_COUNTERS (sasc_handoff_errors);
+
 VLIB_REGISTER_NODE(sasc_handoff_node) = {
   .name = "sasc-handoff",
   .vector_size = sizeof(u32),
   .format_trace = format_sasc_handoff_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
-  .n_errors = SASC_HANDOFF_N_ERROR,
-  .error_counters = sasc_handoff_error_counters,
+  .counters = sasc_handoff_error_counters,
   .sibling_of = "sasc-lookup-ip4",
 };
 #endif

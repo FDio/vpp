@@ -305,29 +305,6 @@ autoreply define lcp_itf_pair_replace_end
 };
 
 /*
- * Linux-CP Error counters/messages
- */
-counters linuxcp {
-  packets {
-    severity info;
-    type counter64;
-    units "packets";
-    description "ARP packets processed";
-  };
-  copies {
-    severity info;
-    type counter64;
-    units "packets";
-    description "ARP replies copied to host";
-  };
-};
-
-paths {
-  "/err/linux-cp-arp-phy" "linuxcp";
-  "/err/linux-cp-arp-host" "linuxcp";
-};
-
-/*
  * Local Variables:
  * eval: (c-set-style "gnu")
  * End:

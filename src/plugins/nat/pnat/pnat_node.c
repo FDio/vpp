@@ -22,7 +22,6 @@
 
 #include <stdbool.h>
 #include <vlib/vlib.h>
-#include <pnat/pnat.api_enum.h> /* For error counters */
 #include "pnat_node.h"          /* Graph nodes */
 
 VLIB_NODE_FN(pnat_input_node)
@@ -35,13 +34,15 @@ VLIB_NODE_FN(pnat_output_node)
 }
 
 #ifndef CLIB_MARCH_VARIANT
+static vlib_node_counters_t pnat_error_counters =
+    VLIB_NODE_COUNTERS(pnat_errors);
+
 VLIB_REGISTER_NODE(pnat_input_node) = {
     .name = "pnat-input",
     .vector_size = sizeof(u32),
     .format_trace = format_pnat_trace,
     .type = VLIB_NODE_TYPE_INTERNAL,
-    .n_errors = PNAT_N_ERROR,
-    .error_counters = pnat_error_counters,
+    .counters = pnat_error_counters,
     .n_next_nodes = PNAT_N_NEXT,
     .next_nodes =
         {
@@ -54,8 +55,7 @@ VLIB_REGISTER_NODE(pnat_output_node) = {
     .vector_size = sizeof(u32),
     .format_trace = format_pnat_trace,
     .type = VLIB_NODE_TYPE_INTERNAL,
-    .n_errors = PNAT_N_ERROR,
-    .error_counters = pnat_error_counters,
+    .counters = pnat_error_counters,
     .sibling_of = "pnat-input",
 };
 #endif
