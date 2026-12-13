@@ -141,8 +141,9 @@ Parallel suite groups
 ---------------------
 
 Ginkgo schedules each top-level ``Ordered`` suite on one worker. HTTP/1,
-H2Spec server checks, Vperf, and NoTopo use several independently scheduled
-suites so the groups can run concurrently with ``PARALLEL=auto``.
+H2Spec server checks, Vperf, NoTopo, VCL, LDP, Veths, and HSI use several
+independently scheduled suites so the groups can run concurrently with
+``PARALLEL=auto``.
 
 * In ``http1_test.go``, add new tests to the existing ``RegisterHttp1Suite``
   call for the relevant group. Use ``Http1Suite`` for core protocol and server
@@ -165,6 +166,19 @@ suites so the groups can run concurrently with ``PARALLEL=auto``.
   ``NoTopoSuiteNginxPerfPolling`` and ``NoTopoSuiteNginxPerfInterrupt`` for
   the nginx performance tests in polling and interrupt mode.
   ``TEST=NoTopoSuite`` selects all of them.
+* Use ``RegisterVclSuite`` in ``vcl_test.go`` with ``VclSuiteVperf`` for the
+  vperf and HTTP post tests, ``VclSuiteQuic`` for the QUIC stream tests, and
+  ``VclSuiteMisc`` for the others.
+* Use ``RegisterLdpSuite`` in ``ldp_test.go`` with ``LdpSuiteIperfUdp`` and
+  ``LdpSuiteIperfTcp`` for the iperf tests, and ``LdpSuiteMisc`` for the
+  others.
+* Use ``RegisterHsiSuite`` in ``hsi_test.go`` with ``HsiSuiteTcpProxy``,
+  ``HsiSuiteUdpProxy``, and ``HsiSuiteTcpTracker``.
+* Use ``RegisterVethsSuite`` with ``VethsSuiteAppNs``, ``VethsSuiteDDoS``,
+  ``VethsSuiteTcpDiag``, and ``VethsSuiteHttp`` for the tests of those
+  files, and ``VethsSuiteMisc`` for the smaller ones. Each call is its own
+  suite, so the HTTP/1, HTTP/2, and HTTP/3 files make three
+  ``VethsSuiteHttp`` suites.
 
 Use a shared prefix to select all matching suites or a unique group name
 for a focused run. For example::

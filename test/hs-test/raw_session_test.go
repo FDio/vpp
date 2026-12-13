@@ -3,7 +3,7 @@ package main
 import . "fd.io/hs-test/infra"
 
 func init() {
-	RegisterVethTests(VppEchoQuicTest, VppEchoTcpTest)
+	RegisterVethsSuite("VethsSuiteMisc", VppEchoQuicTest, VppEchoTcpTest)
 }
 
 func VppEchoQuicTest(s *VethsSuite) {

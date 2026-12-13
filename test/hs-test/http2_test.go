@@ -45,7 +45,7 @@ func init() {
 		Http2StreamingInteropTest, Http2ServerStreamingInteropTest, Http2ClientTrailerAbortTest)
 	RegisterH2MWTests(Http2MultiplexingMWTest, Http2ClientMultiplexingMWTest, Http2TsFifoMemPressureMWTest,
 		Http2StreamingInteropMWTest, Http2StreamingExchangeMWTest, Http2StreamingMultiplexingMWTest)
-	RegisterVethTests(Http2CliTlsTest, Http2ClientContinuationTest, Http2ClientPostFormTest, Http2ClientPostFormPtrTest)
+	RegisterVethsSuite("VethsSuiteHttp", Http2CliTlsTest, Http2ClientContinuationTest, Http2ClientPostFormTest, Http2ClientPostFormPtrTest)
 
 	var streamLimitConfig Stanza
 	streamLimitConfig.NewStanza("http").NewStanza("http2").Append("max-concurrent-streams 1").Close().Close()
