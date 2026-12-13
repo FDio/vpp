@@ -37,6 +37,16 @@ vnet_api_error_t bfd_udp_add_session (bool multihop, u32 sw_if_index,
 				      u8 bfd_key_id);
 
 /**
+ * @brief create a new bfd session of another plugin, whose state does not
+ * change forwarding
+ */
+vnet_api_error_t bfd_udp_add_export_session (bool multihop, u32 sw_if_index,
+					     const ip46_address_t *local_addr,
+					     const ip46_address_t *peer_addr,
+					     u32 desired_min_tx_usec, u32 required_min_rx_usec,
+					     u8 detect_mult);
+
+/**
  * @brief create a new or modify an existing bfd session
  */
 vnet_api_error_t bfd_udp_upd_session (bool multihop, u32 sw_if_index,

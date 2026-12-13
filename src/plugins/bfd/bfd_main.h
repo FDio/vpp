@@ -87,6 +87,10 @@ typedef struct bfd_session_s
   /** BFD hop type */
   bfd_hop_type_e hop_type;
 
+  /** the session of another plugin, its state does not change forwarding,
+      the plugin which follows it does what it needs */
+  u8 no_forwarding_tracking;
+
   /** local diagnostics */
   bfd_diag_code_e local_diag;
 

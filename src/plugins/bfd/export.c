@@ -14,10 +14,11 @@ bfd_export_session_add (bfd_export_session_add_args_t *args)
 
   if (multihop)
     bfd_main.multihop_enabled = true;
-  return bfd_udp_add_session (multihop, args->sw_if_index, &args->local_addr, &args->peer_addr,
-			      args->desired_min_tx_usec, args->required_min_rx_usec,
-			      args->detect_mult, 0 /* is_authenticated */, 0 /* conf_key_id */,
-			      0 /* bfd_key_id */);
+  /* the plugin acts on the state itself, blocking forwarding would also
+     block the protocol which brings the session up */
+  return bfd_udp_add_export_session (multihop, args->sw_if_index, &args->local_addr,
+				     &args->peer_addr, args->desired_min_tx_usec,
+				     args->required_min_rx_usec, args->detect_mult);
 }
 
 __clib_export vnet_api_error_t
