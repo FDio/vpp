@@ -7,7 +7,7 @@ import (
 )
 
 func init() {
-	RegisterVethTests(AppNsVclVperfTcpTest, AppNsVclVperfUdpTest)
+	RegisterVethsSuite("VethsSuiteAppNs", AppNsVclVperfTcpTest, AppNsVclVperfUdpTest)
 }
 
 func AppNsVclVperfTcpTest(s *VethsSuite) {

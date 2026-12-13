@@ -13,13 +13,14 @@ import (
 )
 
 func init() {
-	RegisterVclTests(XVperfVclClientUdpTest, XVperfVclClientTcpTest, XVperfVclServerUdpTest, VclQuicUnidirectionalStreamTest,
-		XVperfVclServerTcpTest, VclVperfTcpTest, VclVperfUdpTest, VclHttpPostTest, VclClUdpDscpTest,
-		VclQuicBidirectionalStreamTest, VclQuicUnidirectionalStreamClientResetTest,
-		VclQuicUnidirectionalStreamServerResetTest, VclQuicBidirectionalStreamClientResetTest,
-		VclQuicBidirectionalStreamServerResetTest, VclQuicClientCloseConnectionTest, VclQuicServerCloseConnectionTest,
-		VclDtlsOverMTUTest, VclRetryAttachTest, VclEpollLtSlowReaderTest, VclEpollAddClosedSessionTest,
-		VclSelectFailedConnectTest)
+	RegisterVclSuite("VclSuiteVperf", VclVperfTcpTest, VclVperfUdpTest, VclHttpPostTest)
+	RegisterVclSuite("VclSuiteQuic", VclQuicUnidirectionalStreamTest, VclQuicBidirectionalStreamTest,
+		VclQuicUnidirectionalStreamClientResetTest, VclQuicUnidirectionalStreamServerResetTest,
+		VclQuicBidirectionalStreamClientResetTest, VclQuicBidirectionalStreamServerResetTest,
+		VclQuicClientCloseConnectionTest, VclQuicServerCloseConnectionTest)
+	RegisterVclSuite("VclSuiteMisc", XVperfVclClientUdpTest, XVperfVclClientTcpTest, XVperfVclServerUdpTest,
+		XVperfVclServerTcpTest, VclClUdpDscpTest, VclDtlsOverMTUTest, VclRetryAttachTest,
+		VclEpollLtSlowReaderTest, VclEpollAddClosedSessionTest, VclSelectFailedConnectTest)
 	RegisterVclMWTests(VclQuicUnidirectionalStreamsMWTest)
 }
 
