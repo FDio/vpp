@@ -160,14 +160,10 @@ class TestPg(VppTestCase):
             self.assertEqual(rx[Ether].dst, self.pg3.remote_mac)
             self.assertEqual(rx[IP].dst, self.pg3.remote_ip4)
 
-        r = self.vapi.cli_return_response("show errors")
-        self.assertTrue(r.retval == 0)
-        self.assertTrue(hasattr(r, "reply"))
-        rv = r.reply
-        outcome = rv.find(
-            "31               pg3-tx              gso disabled on itf  -- gso packet    error"
+        self.assertEqual(
+            self.get_node_counter("pg3-tx", "gso disabled on itf  -- gso packet drop"),
+            31,
         )
-        self.assertNotEqual(outcome, -1)
 
 
 class TestPgDelete(VppTestCase):

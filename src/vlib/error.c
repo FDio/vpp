@@ -8,6 +8,7 @@
 #include <vlib/vlib.h>
 #include <vppinfra/heap.h>
 #include <vlib/stats/stats.h>
+#include <vppinfra/format_table.h>
 
 uword
 vlib_error_drop_buffers (vlib_main_t * vm,
@@ -311,102 +312,221 @@ sev2str (enum vl_counter_severity_e s)
     }
 }
 
-static clib_error_t *
-show_errors (vlib_main_t *vm, cli_ctx_t *ctx)
+static char *vlib_node_counter_unit_names[] = {
+#define _(u, s) [VLIB_NODE_COUNTER_UNIT_##u] = s,
+  foreach_vlib_node_counter_unit
+#undef _
+};
+
+/* the output of show errors, JSON rows if structured output is asked for,
+ * a styled table otherwise */
+typedef struct
 {
-  vlib_error_main_t *em = &vm->error_main;
+  int verbose, structured, row;
+  clib_json_text_t j;
+  table_t t;
+} show_errors_t;
+
+static const cli_column_t show_errors_columns[] = {
+  { "name", "Name" },	{ "index", "Index" },	{ "thread", "Thread" },
+  { "count", "Count" }, { "unit", "Unit" },	{ "severity", "Severity" },
+  { "node", "Node" },	{ "reason", "Reason" }, {},
+};
+
+/* numbers on the right, text on the left */
+static void
+show_errors_align (show_errors_t *s, int row)
+{
+  int n_cols = s->verbose ? 8 : 6, n_numbers = s->verbose ? 3 : 1;
+
+  for (int c = 0; c < n_cols; c++)
+    table_set_cell_align (&s->t, row, c, c > 0 && c <= n_numbers ? TTAA_RIGHT : TTAA_LEFT);
+}
+
+static void
+show_errors_row (show_errors_t *s, u32 thread, u64 count, vlib_node_t *n, vlib_error_desc_t *d,
+		 u32 index)
+{
+  table_t *t = &s->t;
+  int row = s->row++, c = 0;
+
+  if (s->structured)
+    {
+      clib_json_text_t *j = &s->j;
+
+      clib_json_add_object (j, 0);
+      clib_json_add_string (j, "name", "%s", d->name);
+      if (s->verbose)
+	{
+	  clib_json_add_number (j, "index", index);
+	  clib_json_add_number (j, "thread", thread);
+	}
+      clib_json_add_number (j, "count", count);
+      clib_json_add_string (j, "unit", "%s", vlib_node_counter_unit_names[d->unit]);
+      clib_json_add_string (j, "severity", "%s", sev2str (d->severity));
+      clib_json_add_string (j, "node", "%v", n->name);
+      clib_json_add_string (j, "reason", "%s", d->desc);
+      clib_json_parent (j);
+      return;
+    }
+
+  table_format_cell (t, row, c++, "%s", d->name);
+  if (s->verbose)
+    {
+      table_format_cell (t, row, c++, "%u", index);
+      table_format_cell (t, row, c++, "%u", thread);
+    }
+  table_format_cell (t, row, c++, "%lu", count);
+  table_format_cell (t, row, c++, "%s", vlib_node_counter_unit_names[d->unit]);
+  table_format_cell (t, row, c++, "%s", sev2str (d->severity));
+  table_format_cell (t, row, c++, "%v", n->name);
+  table_format_cell (t, row, c++, "%s", d->desc);
+  show_errors_align (s, row);
+}
+
+typedef struct
+{
+  u32 index, node_index, thread;
+  u64 count;
+} show_errors_entry_t;
+
+static int
+show_errors_entry_cmp (void *a1, void *a2)
+{
+  show_errors_entry_t *e1 = a1, *e2 = a2;
+
+  if (e1->index != e2->index)
+    return e1->index < e2->index ? -1 : 1;
+  return (int) e1->thread - (int) e2->thread;
+}
+
+/* the counters of one node, or of all nodes if node_index is ~0, summed over
+ * the threads, or of every thread if verbose */
+clib_error_t *
+vlib_node_counters_show (vlib_main_t *vm, cli_ctx_t *ctx, u32 node_index)
+{
+  vlib_error_desc_t *counters = vm->error_main.counters_heap;
+  show_errors_t s = {
+    .verbose = cli_u64 (ctx, "level", cli_flag (ctx, "verbose")),
+    .structured = cli_is_structured (ctx),
+  };
+  styled_text_t st = { .output = ctx->plain_text_only ? ST_O_PLAIN : ST_O_UNKNOWN };
+  show_errors_entry_t *entries = 0, *e, *end;
   vlib_node_t *n;
-  u32 code, i, ni;
+  u32 first = 0, last = vec_len (vm->node_main.nodes), thread = 0;
   u64 c;
-  int index = 0;
-  int verbose = cli_u64 (ctx, "level", cli_flag (ctx, "verbose"));
-  u64 *sums = 0;
+  /* the counters of a node are shown also when they are zero */
+  int show_zero = s.verbose >= 2 || node_index != ~0;
 
-  vec_validate (sums, vec_len (em->counters));
+  if (node_index != ~0)
+    {
+      first = node_index;
+      last = node_index + 1;
+    }
 
-  if (verbose)
-    vlib_cli_output (vm, "%=10s%=35s%=35s%=10s%=6s", "Count", "Node",
-		     "Reason", "Severity", "Index");
-  else
-    vlib_cli_output (vm, "%=10s%=35s%=35s%=10s", "Count", "Node", "Reason",
-		     "Severity");
-
+  /* the counters of all threads at one moment, shown after the barrier */
+  vlib_worker_thread_barrier_sync (vm);
   foreach_vlib_main ()
     {
-      em = &this_vlib_main->error_main;
+      vlib_error_main_t *em = &this_vlib_main->error_main;
 
-      if (verbose)
-	vlib_cli_output (vm, "Thread %u (%v):", index,
-			 vlib_worker_threads[index].name);
-
-      for (ni = 0; ni < vec_len (this_vlib_main->node_main.nodes); ni++)
+      for (u32 ni = first; ni < last; ni++)
 	{
 	  n = vlib_get_node (this_vlib_main, ni);
-	  for (code = 0; code < n->n_errors; code++)
+	  for (u32 i = n->error_heap_index; i < n->error_heap_index + n->n_errors; i++)
 	    {
-	      i = n->error_heap_index + code;
 	      c = em->counters[i];
 	      if (i < vec_len (em->counters_last_clear))
 		c -= em->counters_last_clear[i];
-	      sums[i] += c;
-
-	      if (c == 0 && verbose < 2)
-		continue;
-
-	      if (verbose)
-		vlib_cli_output (vm, "%10lu%=35v%=35s%=10s%=6d", c, n->name,
-				 em->counters_heap[i].desc,
-				 sev2str (em->counters_heap[i].severity), i);
-	      else
-		vlib_cli_output (vm, "%10lu%=35v%=35s%=10s", c, n->name,
-				 em->counters_heap[i].desc,
-				 sev2str (em->counters_heap[i].severity));
+	      vec_add1 (entries, ((show_errors_entry_t) {
+				   .index = i,
+				   .node_index = ni,
+				   .thread = thread,
+				   .count = c,
+				 }));
 	    }
 	}
-      index++;
+      thread++;
     }
+  vlib_worker_thread_barrier_release (vm);
 
-  if (verbose)
-    vlib_cli_output (vm, "Total:");
+  vec_sort_with_function (entries, show_errors_entry_cmp);
 
-  for (ni = 0; ni < vec_len (vm->node_main.nodes); ni++)
+  if (s.structured)
     {
-      n = vlib_get_node (vm, ni);
-      for (code = 0; code < n->n_errors; code++)
+      clib_json_init (&s.j);
+      clib_json_add_array (&s.j, 0);
+    }
+  else if (s.verbose)
+    table_add_hdr_row (&s.t, 8, "Name", "Index", "Thread", "Count", "Unit", "Severity", "Node",
+		       "Reason");
+  else
+    table_add_hdr_row (&s.t, 6, "Name", "Count", "Unit", "Severity", "Node", "Reason");
+
+  for (e = entries; e < vec_end (entries); e = end)
+    {
+      n = vlib_get_node (vm, e->node_index);
+
+      if (s.verbose)
 	{
-	  i = n->error_heap_index + code;
-	  if (sums[i])
-	    {
-	      if (verbose)
-		vlib_cli_output (vm, "%10lu%=40v%=20s%=10d", sums[i], n->name,
-				 em->counters_heap[i].desc, i);
-	    }
+	  if (e->count || show_zero)
+	    show_errors_row (&s, e->thread, e->count, n, counters + e->index, e->index);
+	  end = e + 1;
+	  continue;
 	}
+
+      /* the entries of a counter are next to each other, one per thread */
+      for (end = e, c = 0; end < vec_end (entries) && end->index == e->index; end++)
+	c += end->count;
+      if (c || show_zero)
+	show_errors_row (&s, 0, c, n, counters + e->index, e->index);
     }
 
-  vec_free (sums);
+  vec_free (entries);
+
+  if (s.structured)
+    {
+      clib_json_parent (&s.j);
+      return cli_emit_table (ctx, &s.j, show_errors_columns);
+    }
+
+  show_errors_align (&s, -1);
+  styled_text_add (&st, "%T", format_styled_table, &s.t);
+  table_free (&s.t);
+  vlib_cli_output (vm, "%U", format_styled_text, &st);
+  styled_text_free (&st);
 
   return 0;
+}
+
+static clib_error_t *
+show_errors (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  return vlib_node_counters_show (vm, ctx, ~0);
 }
 
 VLIB_CLI_COMMAND (vlib_cli_show_errors) = {
   .path = "show errors",
   .short_help = "Show error counts",
   .args = CLI_ARGS (CLI_FLAG ("verbose",
-			      .help = "show the error index and the nodes of every thread"),
+			      .help = "show the counters of every thread and their index"),
 		    CLI_VALUE ("level", cli_type_u32, .flags = CLI_F_OPTIONAL,
 			       .help = "verbosity, 2 also shows the counters which are zero")),
   .handler = show_errors,
+  .is_mp_safe = 1,
+  .is_structured = 1,
 };
 
 VLIB_CLI_COMMAND (cli_show_node_counters, static) = {
   .path = "show node counters",
   .short_help = "Show node counters",
   .args = CLI_ARGS (CLI_FLAG ("verbose",
-			      .help = "show the error index and the nodes of every thread"),
+			      .help = "show the counters of every thread and their index"),
 		    CLI_VALUE ("level", cli_type_u32, .flags = CLI_F_OPTIONAL,
 			       .help = "verbosity, 2 also shows the counters which are zero")),
   .handler = show_errors,
+  .is_mp_safe = 1,
+  .is_structured = 1,
 };
 
 static clib_error_t *

@@ -10,6 +10,7 @@ import subprocess
 import unittest
 import re
 import glob
+import json
 import time
 import faulthandler
 import random
@@ -1114,17 +1115,32 @@ class VppAsfTestCase(CPUInterface, unittest.TestCase):
             )
         self.assertTrue(expected_min <= real_value <= expected_max, msg)
 
+    def get_node_counters(self):
+        """The node counters as given by "show errors", a list of dicts with
+        name, count, unit, severity, node and reason"""
+        return json.loads(self.vapi.cli("show errors | json"))
+
+    def get_node_counter(self, node, reason):
+        """The count of the node counter with the given reason, None if it is
+        zero, as zero counters are not listed"""
+        for c in self.get_node_counters():
+            if c["node"] == node and c["reason"] == reason:
+                return c["count"]
+        return None
+
     def get_counter(self, counter):
         if counter.startswith("/"):
             counter_value = self.statistics.get_counter(counter)
         else:
-            counters = self.vapi.cli("sh errors").split("\n")
-            counter_value = 0
-            for i in range(1, len(counters) - 1):
-                results = counters[i].split()
-                if results[1] == counter:
-                    counter_value = int(results[0])
-                    break
+            # the count of the first counter of the node on the first thread
+            # where it is not zero
+            rows = [
+                c
+                for c in json.loads(self.vapi.cli("show errors verbose | json"))
+                if c["node"] == counter
+            ]
+            rows.sort(key=lambda c: (c["thread"], c["index"]))
+            counter_value = rows[0]["count"] if rows else 0
         return counter_value
 
     def assert_error_counter_equal(self, counter, expected_value):

@@ -8,7 +8,6 @@ from scapy.layers.l2 import Ether
 from scapy.packet import Raw
 from scapy.layers.inet import IP, UDP
 from random import randint
-import re  # for finding counters in "sh errors" output
 
 
 class SFlowDropTestCase(VppTestCase):
@@ -78,13 +77,7 @@ class SFlowDropTestCase(VppTestCase):
         return packets
 
     def get_sflow_counter(self, counter):
-        counters = self.vapi.cli("sh errors").split("\n")
-        for i in range(1, len(counters) - 1):
-            results = counters[i].split()
-            if results[1] == "sflow":
-                if re.search(counter, counters[i]) is not None:
-                    return int(results[0])
-        return None
+        return self.get_node_counter("sflow", counter)
 
     def verify_sflow(self, count):
         ctr_pk_proc = "sflow packets processed"

@@ -475,20 +475,18 @@ class TestMemif(VppTestCase):
             BURST,
         )
 
-        # Confirm the revert path was actually exercised. `show errors`
-        # formats each counter as "<count> <node-name> <description>".
-        # Zero-copy path increments "no free tx slots"; copy path
-        # increments "no enough space in tx buffers" via MEMIF_TX_ERROR_ROLLBACK.
+        # Confirm the revert path was actually exercised. Zero-copy path
+        # increments "no free tx slots"; copy path increments "no enough
+        # space in tx buffers" via MEMIF_TX_ERROR_ROLLBACK.
         # Either way, if no memif tx error counter ever advanced, the
         # ring was big enough to absorb the burst without hitting the
         # revert branch, and the test is vacuous.
-        err = self.vapi.cli("show errors")
-        self.logger.debug("show errors:\n%s", err)
-        pat = (
-            r"^\s*(\d+)\s+memif\S*-tx\s+"
-            r"(?:no free tx slots|no enough space in tx buffers)\b"
-        )
-        counters = [int(m) for m in re.findall(pat, err, flags=re.MULTILINE)]
+        counters = [
+            c["count"]
+            for c in self.get_node_counters()
+            if re.match(r"memif\S*-tx$", c["node"])
+            and c["reason"] in ("no free tx slots", "no enough space in tx buffers")
+        ]
         self.logger.info(
             "memif revert counters (no_zero_copy=%s): %s",
             no_zero_copy,

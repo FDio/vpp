@@ -380,9 +380,7 @@ class TestNsimCli(VppTestCase):
         capture = self.send_plain_and_capture(5)
         self.assertEqual([packet[Raw].load[0] for packet in capture], list(range(5)))
         self.assertIn("reorder fraction: 1.00000", self.vapi.cli("show nsim verbose"))
-        self.assertRegex(
-            self.vapi.cli("show errors"), r"\s+5\s+nsim\s+Packets reordered"
-        )
+        self.assertEqual(self.get_node_counter("nsim", "Packets reordered"), 5)
 
     def test_reorder_wheel_overflow_is_queue_drop(self):
         """A full reorder wheel is not reported as simulated loss"""
@@ -399,12 +397,11 @@ class TestNsimCli(VppTestCase):
 
         reply = self.vapi.cli("show nsim verbose")
         self.assertRegex(reply, r"counters: packets 250 drops 0 queue-full [1-9]\d*")
-        errors = self.vapi.cli("show errors")
-        self.assertRegex(
-            errors, r"\s+[1-9]\d*\s+nsim\s+Packets dropped due to lack of spac"
+        self.assertGreater(
+            self.get_node_counter("nsim", "Packets dropped due to lack of space"), 0
         )
-        self.assertNotRegex(
-            errors, r"\s+[1-9]\d*\s+nsim\s+Network loss simulation drop packets"
+        self.assertFalse(
+            self.get_node_counter("nsim", "Network loss simulation drop packets")
         )
         trace = self.vapi.cli("show trace max 1000")
         self.assertIn("scheduler storage full", trace)
