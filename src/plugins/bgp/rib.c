@@ -211,7 +211,7 @@ bgp_rib_path_add (bgp_prefix_t *pfx, u32 peer_index, u32 path_id, u32 attr_in)
       /* the new next hop is locked first, the same one stays tracked. A
 	 link-local one is not tracked, it is there while the session is. */
       if (nh.sw_if_index == ~0)
-	nh_index = bgp_nh_lock (pfx->table_id, &nh.addr, pfx->af == BGP_AF_IP4_UNICAST, di);
+	nh_index = bgp_nh_lock (pfx->table_id, &nh.addr, ip46_address_is_ip4 (&nh.addr), di);
     }
 
   if (path)
@@ -557,6 +557,9 @@ bgp_export (bgp_group_t *g, bgp_dest_t *d, bgp_path_t *path)
 {
   bgp_peer_t *from = 0;
   u8 is_ip4 = d->pfx.af == BGP_AF_IP4_UNICAST;
+  /* the families of the next hops the group takes for the route, an IPv6
+     one of IPv4 unicast with RFC 8950 */
+  u8 nh4_ok = is_ip4, nh6_ok = !is_ip4 || g->ext_nh, nh_is_ip4, lcl_is_ip4;
   bgp_attr_t *a, out = {};
   ip6_address_t *global;
   u64 *ec;
@@ -646,18 +649,22 @@ bgp_export (bgp_group_t *g, bgp_dest_t *d, bgp_path_t *path)
       bgp_as_path_prepend (&out.as_path, g->local_as);
     }
 
-  /* the next hop of an iBGP route is kept, but a link-local one, the
-     speaker is the next hop of the others, which needs a local address of
-     the family. Over a link-local session it is a global address of the
-     interface with the link-local one, RFC 2545 section 3. */
-  if (from && g->is_ibgp && (is_ip4 || !ip6_address_is_link_local_unicast (&a->next_hop.ip6)))
+  /* the next hop of an iBGP route is kept, but a link-local one or one of
+     a family the group does not take, the speaker is the next hop of the
+     others, which needs a local address of a family the group takes. Over
+     a link-local session it is a global address of the interface with the
+     link-local one, RFC 2545 section 3. */
+  nh_is_ip4 = ip46_address_is_ip4 (&a->next_hop);
+  lcl_is_ip4 = ip46_address_is_ip4 (&g->lcl_ip);
+  if (from && g->is_ibgp && (nh_is_ip4 ? nh4_ok : nh6_ok) &&
+      (nh_is_ip4 || !ip6_address_is_link_local_unicast (&a->next_hop.ip6)))
     out.next_hop = a->next_hop;
-  else if (ip46_address_is_ip4 (&g->lcl_ip) != is_ip4)
+  else if (!(lcl_is_ip4 ? nh4_ok : nh6_ok))
     {
       bgp_attr_free (&out);
       return ~0;
     }
-  else if (!is_ip4 && g->sw_if_index != ~0 && (global = bgp_ip6_global (g->sw_if_index)))
+  else if (!lcl_is_ip4 && g->sw_if_index != ~0 && (global = bgp_ip6_global (g->sw_if_index)))
     {
       out.next_hop.ip6 = *global;
       out.next_hop_ll = g->lcl_ip.ip6;
@@ -973,6 +980,7 @@ bgp_group_key (bgp_conn_t *c, bgp_group_t *k)
     .as4 = (c->caps & BGP_PEER_CAP_AS4) != 0,
     .afs = c->afs,
     .add_path_tx = c->add_path_tx,
+    .ext_nh = c->ext_nh,
     .export_policy = p->cfg.export_policy,
   };
 }
@@ -985,7 +993,7 @@ bgp_group_key_equal (bgp_group_t *a, bgp_group_t *b)
 	 ip46_address_is_equal (&a->lcl_ip, &b->lcl_ip) && a->sw_if_index == b->sw_if_index &&
 	 a->is_ibgp == b->is_ibgp && a->route_reflector_client == b->route_reflector_client &&
 	 a->as4 == b->as4 && a->afs == b->afs && a->add_path_tx == b->add_path_tx &&
-	 vec_is_equal (a->export_policy, b->export_policy);
+	 a->ext_nh == b->ext_nh && vec_is_equal (a->export_policy, b->export_policy);
 }
 
 /* the connection joins the group of its key, a new one if there is none,

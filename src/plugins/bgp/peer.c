@@ -37,6 +37,13 @@ bgp_peer_afs (bgp_peer_t *p)
   return 1 << BGP_AF_IP6_UNICAST;
 }
 
+/* IPv4 unicast with IPv6 next hops over a session on IPv6, RFC 8950 */
+static int
+bgp_peer_ext_nh (bgp_peer_t *p)
+{
+  return ip_addr_version (&p->cfg.addr) == AF_IP6 && (bgp_peer_afs (p) & 1 << BGP_AF_IP4_UNICAST);
+}
+
 bgp_peer_t *
 bgp_peer_find (ip46_address_t *addr, u8 is_ip4, u32 fib_index, u32 sw_if_index)
 {
@@ -145,6 +152,16 @@ bgp_send_open (bgp_conn_t *c)
   cap = bgp_msg_put (2);
   cap[0] = BGP_CAP_ROUTE_REFRESH;
   cap[1] = 0;
+
+  if (bgp_peer_ext_nh (p))
+    {
+      cap = bgp_msg_put (8);
+      cap[0] = BGP_CAP_EXTENDED_NEXTHOP;
+      cap[1] = 6;
+      *(u16u *) (cap + 2) = clib_host_to_net_u16 (bgp_af_afi (BGP_AF_IP4_UNICAST));
+      *(u16u *) (cap + 4) = clib_host_to_net_u16 (bgp_af_safi (BGP_AF_IP4_UNICAST));
+      *(u16u *) (cap + 6) = clib_host_to_net_u16 (bgp_af_afi (BGP_AF_IP6_UNICAST));
+    }
 
   cap = bgp_msg_put (6);
   cap[0] = BGP_CAP_AS4;
@@ -563,7 +580,7 @@ bgp_open_input (bgp_conn_t *c, u8 *msg, u32 len)
   bgp_open_t *o = (bgp_open_t *) msg;
   u32 n_params = o->opt_params_len, hdr_len = 2, remote_as, as4 = 0;
   u8 *param = o->opt_params, peer_afs = 0, ext = 0, gr_afs = 0, gr_forwarding_afs = 0;
-  u8 add_path_send = 0, add_path_receive = 0;
+  u8 add_path_send = 0, add_path_receive = 0, ext_nh = 0;
   u16 hold_time = clib_net_to_host_u16 (o->hold_time), gr_restart_time = 0;
   bgp_peer_caps_t caps = 0;
 
@@ -629,6 +646,17 @@ bgp_open_input (bgp_conn_t *c, u8 *msg, u32 len)
 	    }
 	  else if (cap[0] == BGP_CAP_ROUTE_REFRESH)
 	    caps |= BGP_PEER_CAP_ROUTE_REFRESH;
+	  else if (cap[0] == BGP_CAP_EXTENDED_NEXTHOP)
+	    for (u32 i = 2; i + 6 <= 2 + cap[1]; i += 6)
+	      {
+		u16 afi = clib_net_to_host_u16 (*(u16u *) (cap + i));
+		u16 safi = clib_net_to_host_u16 (*(u16u *) (cap + i + 2));
+		u16 nh_afi = clib_net_to_host_u16 (*(u16u *) (cap + i + 4));
+
+		if (safi <= 255 && bgp_af_from_afi_safi (afi, safi) == BGP_AF_IP4_UNICAST &&
+		    nh_afi == bgp_af_afi (BGP_AF_IP6_UNICAST))
+		  ext_nh = 1;
+	      }
 	  else if (cap[0] == BGP_CAP_AS4 && cap[1] == 4)
 	    {
 	      caps |= BGP_PEER_CAP_AS4;
@@ -705,6 +733,7 @@ bgp_open_input (bgp_conn_t *c, u8 *msg, u32 len)
     c->add_path_rx = c->afs & add_path_send;
   if (p->cfg.add_path & BGP_ADD_PATH_SEND)
     c->add_path_tx = c->afs & add_path_receive;
+  c->ext_nh = ext_nh && bgp_peer_ext_nh (p) && (c->afs & 1 << BGP_AF_IP4_UNICAST);
   c->gr_restart_time = gr_restart_time;
   c->gr_afs = gr_afs;
   c->gr_forwarding_afs = gr_forwarding_afs;

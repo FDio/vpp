@@ -12,6 +12,7 @@ The plugin supports:
 * eBGP and iBGP peers, in any VRF, with 4-octet ASNs (RFC 6793)
 * IPv4 and IPv6 unicast (RFC 4760), on sessions over IPv4 or IPv6
 * peers on IPv6 link-local addresses (RFC 2545)
+* IPv4 routes with IPv6 next hops over sessions over IPv6 (RFC 8950)
 * route refresh (RFC 2918) and End-of-RIB markers (RFC 4724)
 * the error handling of RFC 7606: an UPDATE with invalid attributes
   withdraws its routes instead of closing the session
@@ -125,7 +126,12 @@ are:
 ``address-family ipv4-unicast|ipv6-unicast``
    The families of the session, repeated for both. The unicast family of the
    address of the peer by default. IPv6 routes go only over a session over
-   IPv6, their next hop is the address of the session.
+   IPv6, their next hop is the address of the session. IPv4 routes go over a
+   session over IPv6 if the peer agrees to the extended next hop encoding of
+   RFC 8950, which VPP offers there, with IPv6 next hops. VPP drops the IPv4
+   packets received on an interface without an IPv4 address, the link to
+   such a peer needs one, or to be unnumbered with ``set interface
+   unnumbered``.
 
 ``ttl-security <hops>``
    GTSM of RFC 5082: VPP sends with TTL 255 and drops the segments from the
@@ -363,8 +369,9 @@ Showing the state
 
 ``show bgp neighbors``
    The peers with the state of their session, the time since it came up or
-   went down, the messages received and sent, the negotiated families and the
-   last NOTIFICATION, received or sent.
+   went down, the messages received and sent, the negotiated families, if
+   IPv4 routes have IPv6 next hops (RFC 8950), and the last NOTIFICATION,
+   received or sent.
 
 ``show bgp routes``
    The paths of each network with their attributes. The best one is marked

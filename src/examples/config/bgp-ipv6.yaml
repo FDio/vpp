@@ -1,0 +1,149 @@
+# BGP on the IPv6 link-local addresses of a link, started with
+# 'vpp -c bgp-ipv6.yaml'. VPP in AS 65000 exchanges IPv4 and IPv6 routes
+# with a router of AS 65001 over one session on the link-local addresses,
+# the IPv4 routes have IPv6 next hops, RFC 8950, so the link needs no IPv4
+# addresses:
+#
+#   lan -- tap1 -- VPP -- tap0 -- peer
+#   10.10.0.2           fe80::1     fe80::ff:fe00:2, 10.20.0.0/24
+#   2001:db8:10::2                                   2001:db8:20::/64
+#
+# The peer runs BIRD, any other BGP speaker works the same way. Create the
+# namespaces first:
+#
+#   ip netns add lan
+#   ip netns add peer
+#
+# After VPP has started, its interface vpp0 is in the peer namespace, with
+# the link-local address fe80::ff:fe00:2 of its MAC address. Give the peer
+# its networks and start BIRD there with this peer.conf:
+#
+#   router id 10.0.0.2;
+#   protocol device { }
+#   protocol direct { ipv4; ipv6; interface "lo"; }
+#   protocol kernel { ipv4 { export all; }; }
+#   protocol kernel { ipv6 { export all; }; }
+#   protocol bfd { }
+#   protocol bgp vpp {
+#     local as 65001;
+#     neighbor fe80::1 as 65000;
+#     interface "vpp0";
+#     ttl security on;
+#     bfd on;
+#     authentication ao;
+#     keys {
+#       key { send id 1; recv id 1; secret "change-me"; algorithm hmac sha1; };
+#     };
+#     ipv4 {
+#       import all; export where source = RTS_DEVICE;
+#       extended next hop on; add paths on;
+#     };
+#     ipv6 { import all; export where source = RTS_DEVICE; add paths on; };
+#   }
+#
+#   ip netns exec peer ip address add 10.20.0.1/24 dev lo
+#   ip netns exec peer ip address add 2001:db8:20::1/64 dev lo
+#   ip netns exec peer ip link set lo up
+#   ip netns exec peer bird -c peer.conf -s /run/bird-peer.ctl
+#
+# 'show bgp neighbors' shows the peer as fe80::ff:fe00:2%tap0 with both
+# families and Ext NH yes, 'show bgp routes' the networks of the peer with
+# its link-local next hop, which VPP installs in its FIB on tap0, IPv4 ones
+# too, so
+#
+#   ip netns exec lan ping 10.20.0.1
+#   ip netns exec lan ping 2001:db8:20::1
+#
+# reach the peer. tap0 is unnumbered, it borrows the IPv4 address of tap1:
+# VPP drops the IPv4 packets received on an interface without an IPv4
+# address, so the link of a peer whose IPv4 routes have IPv6 next hops needs
+# one, or to be unnumbered.
+#
+# VPP originates the networks of its interfaces, the connected routes, and
+# its IPv6 network of the lan, which the peer installs with the next hop
+# fe80::1, as BIRD installs IPv4 routes with IPv6 next hops in the kernel.
+#
+# The segments of the session are signed with TCP-AO, RFC 5925, a second key
+# can be added to change the key without a restart of the session. GTSM,
+# RFC 5082, drops the segments which were not sent on the link, and BFD
+# closes the session when the peer is lost long before the hold time.
+# add-path, RFC 7911, sends all the paths of a network, not only the best
+# one, it matters when a network has more paths.
+#
+# VPP sends router advertisements on tap0, with a lifetime of 0, so the peer
+# does not use VPP as its default router. They are needed by a peer which
+# learns the address of VPP from them, as FRR does for
+# 'neighbor vpp0 interface remote-as external'. VPP does not send them on an
+# interface unless they are configured, RFC 4861.
+
+interfaces:
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        namespace: peer
+        mac-address: 02:00:00:00:00:02
+    unnumbered: tap1
+    state: up
+    ip6:
+      link-local: fe80::1
+      router-advertisements:
+        lifetime: 0
+        max-interval: 30
+        min-interval: 10
+
+  tap1:
+    type: tap
+    tap:
+      host:
+        name: vpp1
+        namespace: lan
+        ip4: 10.10.0.2/24
+        ip4-gw: 10.10.0.1
+        ip6: 2001:db8:10::2/64
+        ip6-gw: 2001:db8:10::1
+    state: up
+    ip4:
+      address: 10.10.0.1/24
+    ip6:
+      address: 2001:db8:10::1/64
+
+router:
+  ip4:
+    bgp:
+      redistribute:
+        connected: {}
+  ip6:
+    bgp:
+      networks: ["2001:db8:10::/64"]
+  bgp:
+    asn: 65000
+    router-id: 10.0.0.1
+    policies:
+      from-peer:
+        terms:
+          - { prefixes: [10.20.0.0/16], le: 24 }
+          - { prefixes: ["2001:db8:20::/48"], le: 64 }
+      to-peer:
+        terms:
+          - { prefixes: [10.10.0.0/16], le: 24 }
+          - { prefixes: ["2001:db8:10::/48"], le: 64 }
+    neighbors:
+      - address: fe80::ff:fe00:2
+        interface: tap0
+        remote-as: 65001
+        description: peer
+        address-families: [ipv4-unicast, ipv6-unicast]
+        ttl-security: 1
+        bfd: true
+        bfd-interval: 300
+        bfd-multiplier: 3
+        add-path: both
+        import-policy: from-peer
+        export-policy: to-peer
+        keys:
+          - algorithm: hmac-sha-1-96
+            send-id: 1
+            recv-id: 1
+            secret: change-me

@@ -323,6 +323,8 @@ typedef struct
   /* bitmaps of bgp_af_t whose NLRI carry the path identifiers of RFC 7911,
      those which VPP receives and those which it sends */
   u8 add_path_rx, add_path_tx;
+  /* IPv4 unicast with IPv6 next hops in both directions, RFC 8950 */
+  u8 ext_nh;
   /* of the graceful restart capability of the peer: its restart time, and
      bitmaps of bgp_af_t, the families in it and those whose forwarding
      state the peer preserved */
@@ -355,6 +357,7 @@ typedef struct
   u8 as4;
   u8 afs;
   u8 add_path_tx;
+  u8 ext_nh;
   u8 *export_policy;
 
   u32 *conns;

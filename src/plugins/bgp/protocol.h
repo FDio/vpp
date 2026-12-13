@@ -66,6 +66,7 @@ STATIC_ASSERT_SIZEOF (bgp_open_t, BGP_OPEN_MIN_LEN);
 #define foreach_bgp_capability                                                                     \
   _ (1, MP, "multiprotocol")                                                                       \
   _ (2, ROUTE_REFRESH, "route-refresh")                                                            \
+  _ (5, EXTENDED_NEXTHOP, "extended-nexthop")                                                      \
   _ (64, GRACEFUL_RESTART, "graceful-restart")                                                     \
   _ (65, AS4, "4-octet-as")                                                                        \
   _ (69, ADD_PATH, "add-path")

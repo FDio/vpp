@@ -217,6 +217,22 @@ bgp_fib_table (u8 is_ip4, u32 table_id)
   return fib_index;
 }
 
+/* an IPv6 next hop of an IPv4 route resolves in the IPv6 table, RFC 8950 */
+static void
+bgp_fib_path_add (fib_route_path_t **paths, bgp_fib_nh_t *nh, u32 table_id)
+{
+  u8 is_ip4 = ip46_address_is_ip4 (&nh->addr);
+  fib_route_path_t rpath = {
+    .frp_proto = is_ip4 ? DPO_PROTO_IP4 : DPO_PROTO_IP6,
+    .frp_addr = nh->addr,
+    .frp_sw_if_index = nh->sw_if_index,
+    .frp_fib_index = bgp_fib_table (is_ip4, table_id),
+    .frp_weight = 1,
+  };
+
+  vec_add1 (*paths, rpath);
+}
+
 /* the best path of a peer goes into the FIB, a network of the speaker does
    not, the FIB has its routes already */
 void
@@ -251,26 +267,16 @@ bgp_fib_update (bgp_dest_t *d)
 
   if (path)
     {
-      fib_route_path_t rpath = {
-	.frp_proto = is_ip4 ? DPO_PROTO_IP4 : DPO_PROTO_IP6,
-	.frp_fib_index = fib_index,
-	.frp_weight = 1,
-      }, *paths = 0;
+      fib_route_path_t *paths = 0;
       bgp_fib_nh_t best, *nh;
 
       if (d->multipath == 0)
 	{
 	  bgp_path_fib_nh (path, &best);
-	  rpath.frp_addr = best.addr;
-	  rpath.frp_sw_if_index = best.sw_if_index;
-	  vec_add1 (paths, rpath);
+	  bgp_fib_path_add (&paths, &best, d->pfx.table_id);
 	}
       vec_foreach (nh, d->multipath)
-	{
-	  rpath.frp_addr = nh->addr;
-	  rpath.frp_sw_if_index = nh->sw_if_index;
-	  vec_add1 (paths, rpath);
-	}
+	bgp_fib_path_add (&paths, nh, d->pfx.table_id);
       src = ebgp ? bm->fib_source_ebgp : bm->fib_source_ibgp;
       fib_table_entry_update (fib_index, &pfx, src, FIB_ENTRY_FLAG_NONE, paths);
       vec_free (paths);

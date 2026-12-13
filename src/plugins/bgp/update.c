@@ -448,9 +448,11 @@ bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len)
 
       if (af < BGP_N_AFS && (c->afs & 1 << af))
 	{
+	  /* an IPv6 next hop of IPv4 unicast, RFC 8950 section 3 */
 	  if (af == BGP_AF_IP4_UNICAST && nh_len == 4)
 	    ip46_address_set_ip4 (&mp_next_hop, (ip4_address_t *) (r + 4));
-	  else if (af == BGP_AF_IP6_UNICAST && (nh_len == 16 || nh_len == 32))
+	  else if ((af == BGP_AF_IP6_UNICAST || (af == BGP_AF_IP4_UNICAST && c->ext_nh)) &&
+		   (nh_len == 16 || nh_len == 32))
 	    {
 	      clib_memcpy (&mp_next_hop.ip6, r + 4, 16);
 	      if (nh_len == 32)
@@ -515,11 +517,14 @@ bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len)
     }
   else if (vec_len (reach))
     {
-      u32 attr_index[BGP_N_AFS] = { ~0, ~0 };
+      /* of the NLRI with NEXT_HOP and of the ones of MP_REACH_NLRI */
+      u32 attr_index[2] = { ~0, ~0 };
 
       vec_foreach (pfx, reach)
 	{
-	  if (attr_index[pfx->af] == ~0)
+	  int mp = pfx - reach >= n_v4_reach;
+
+	  if (attr_index[mp] == ~0)
 	    {
 	      bgp_attr_t a = u.a;
 
@@ -529,19 +534,19 @@ bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len)
 	      a.large_communities = vec_dup (u.a.large_communities);
 	      a.cluster_list = vec_dup (u.a.cluster_list);
 	      a.unknown = vec_dup (u.a.unknown);
-	      if (pfx - reach < n_v4_reach)
-		ip46_address_set_ip4 (&a.next_hop, &u.next_hop);
-	      else
+	      if (mp)
 		{
 		  a.next_hop = mp_next_hop;
 		  a.next_hop_ll = mp_next_hop_ll;
 		}
-	      attr_index[pfx->af] = bgp_attr_intern (&a);
+	      else
+		ip46_address_set_ip4 (&a.next_hop, &u.next_hop);
+	      attr_index[mp] = bgp_attr_intern (&a);
 	    }
 	  else
-	    bgp_attr_lock (attr_index[pfx->af]);
+	    bgp_attr_lock (attr_index[mp]);
 
-	  bgp_rib_path_add (pfx, c->peer_index, reach_ids[pfx - reach], attr_index[pfx->af]);
+	  bgp_rib_path_add (pfx, c->peer_index, reach_ids[pfx - reach], attr_index[mp]);
 	}
     }
 
@@ -846,7 +851,8 @@ bgp_update_send (bgp_group_t *g, u32 *conns, bgp_af_t af, u32 attr_index, u64 *k
 {
   bgp_main_t *bm = &bgp_main;
   bgp_attr_t *a = bgp_attr_get (attr_index);
-  u8 mp = af != BGP_AF_IP4_UNICAST, *attrs = 0;
+  /* IPv4 unicast with an IPv6 next hop, RFC 8950 section 4 */
+  u8 mp = af != BGP_AF_IP4_UNICAST || !ip46_address_is_ip4 (&a->next_hop), *attrs = 0;
   int add_path = (g->add_path_tx & 1 << af) != 0;
   u32 attrs_off = 0, mp_off = 0, n_conns = vec_len (conns);
   u64 *k;
