@@ -3120,9 +3120,10 @@ class TestWgFIB(VppTestCase):
     "wireguard" in config.excluded_plugins, "Exclude Wireguard plugin tests"
 )
 @tag_run_solo
-class TestWgPeerTable(VppTestCase):
+class TestWgPeerTable(VirtualTimeMixin, VppTestCase):
     """Wireguard peer table Test Case"""
 
+    virtual_time_step = 0.5
     table_id = 10
     port = 12323
     hs_send4_err = "/err/wg4-input/Failed while sending Handshake"
@@ -3309,7 +3310,7 @@ class TestWgPeerTable(VppTestCase):
             peer.consume_cookie(rx, is_ip6=is_ip6)
 
         # clear up under load state
-        self.sleep(UNDER_LOAD_INTERVAL)
+        self.pass_time(UNDER_LOAD_INTERVAL)
 
     def test_cookie_v4(self):
         """Cookie reply in the receive table (v4)"""
@@ -3329,7 +3330,7 @@ class TestWgPeerTable(VppTestCase):
     def _test_missing_table_tmpl(self, is_ip6):
         wg0, peer = self.mk_wg(is_ip6, self.table_id + 1)
         # no table: nothing is sent, in particular not via the default table
-        self.sleep(2 * HANDSHAKE_JITTER)
+        self.pass_time(2 * HANDSHAKE_JITTER)
         for i in self.pg_interfaces:
             i.assert_nothing_captured(timeout=0.1)
         self.verify_no_response(peer, is_ip6)
@@ -3406,7 +3407,8 @@ class TestWgPeerTable(VppTestCase):
         # nothing else is sent: the next packet is the persistent keepalive
         self.pg_enable_capture(self.pg_interfaces)
         self.pg_start()
-        rxs = self.pg1.get_capture(1, timeout=10)
+        self.wait_for_captured_packet(self.pg1, 10)
+        rxs = self.pg1.get_capture(1)
         self.assertEqual(0, len(peer.decrypt_transport(rxs[0])))
         self.pg0.assert_nothing_captured(timeout=0.1)
 
