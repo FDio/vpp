@@ -216,27 +216,41 @@ tcp_echo_listen (u16 port)
     .sep_ext = SESSION_ENDPOINT_CFG_NULL,
     .app_index = tem->app_index,
   };
-  int rv;
+  u32 n_keys = vec_len (tem->ao_keys), *indices = 0, *i;
+  int rv = 0;
 
   a.sep_ext.is_ip4 = 1;
   a.sep_ext.transport_proto = TRANSPORT_PROTO_TCP;
   a.sep_ext.port = clib_host_to_net_u16 (port);
 
-  if (vec_len (tem->ao_keys))
+  /* TCP copies the keys from the app crypto of the app, by their indices */
+  for (u32 k = 0; k < n_keys; k++)
     {
-      u32 len = vec_len (tem->ao_keys) * sizeof (tem->ao_keys[0]);
+      u32 index;
+
+      rv = app_crypto_add_tcp_ao_key (tem->app_index, tem->ao_keys + k, &index);
+      if (rv)
+	break;
+      vec_add1 (indices, index);
+    }
+
+  if (rv == 0 && n_keys)
+    {
+      u32 len = n_keys * sizeof (indices[0]);
       transport_endpt_ext_cfg_t *ext_cfg;
 
       /* the chunk is larger than the configs it holds */
       session_endpoint_init_ext_cfgs (&a.sep_ext, len + TRANSPORT_ENDPT_EXT_CFG_HEADER_SIZE + 1);
       ext_cfg = session_endpoint_add_ext_cfg (&a.sep_ext, TRANSPORT_ENDPT_EXT_CFG_TCP_AO, len);
-      clib_memcpy (ext_cfg->data, tem->ao_keys, len);
+      clib_memcpy (ext_cfg->data, indices, len);
     }
 
-  rv = vnet_listen (&a);
-  if (a.sep_ext.ext_cfgs.len)
-    clib_memset (a.sep_ext.ext_cfgs.data, 0, a.sep_ext.ext_cfgs.len);
+  if (rv == 0)
+    rv = vnet_listen (&a);
   session_endpoint_free_ext_cfgs (&a.sep_ext);
+  vec_foreach (i, indices)
+    app_crypto_del_tcp_ao_key (tem->app_index, *i);
+  vec_free (indices);
   if (rv)
     return clib_error_return (0, "listen on port %u failed: %U", port, format_session_error, rv);
 
