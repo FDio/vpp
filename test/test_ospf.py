@@ -809,6 +809,8 @@ class TestOSPF(VppTestCase):
         )
 
         flush = self.router_lsa(self.pg1, router_id="10.0.0.3", age=3600)
+        # a new instance is accepted MinLSArrival after the last one
+        self.virtual_sleep(1)
         self.send(self.pg1, self.ospf(self.pg1, OSPF_LSUpd(lsalist=[flush])))
         self.wait_for(
             lambda: self.db_find("router", "10.0.0.3", "10.0.0.3") is None,
