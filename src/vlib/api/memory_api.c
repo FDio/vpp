@@ -295,6 +295,16 @@ vl_api_memclnt_create_v2_t_handler (vl_api_memclnt_create_v2_t *mp)
   vl_api_send_msg_end (regp, rp);
 }
 
+/* the heaps of a private region are in its memory, they go before it is
+ * unmapped */
+static void
+vl_api_destroy_region_heaps (svm_region_t *rp)
+{
+  if (rp->data_heap)
+    clib_mem_destroy_heap (rp->data_heap);
+  clib_mem_destroy_heap (rp->region_heap);
+}
+
 /*
  * vl_api_memclnt_delete_t_handler
  */
@@ -377,6 +387,7 @@ vl_api_memclnt_delete_t_handler (vl_api_memclnt_delete_t * mp)
 			      regp->vl_api_registration_pool_index);
 
 	      vec_delete (am->vlib_private_rps, 1, i);
+	      vl_api_destroy_region_heaps (am->vlib_rp);
 	      /* Kill it, accounting for the memfd header page */
 	      if (munmap ((void *) virtual_base, virtual_size) < 0)
 		clib_unix_warning ("munmap");
@@ -698,6 +709,7 @@ vl_mem_api_dead_client_scan (api_main_t * am, vl_shmem_hdr_t * shm, f64 now)
 		found:
 		  /* Kill it, accounting for the memfd header page */
 		  svm_pop_heap (oldheap);
+		  vl_api_destroy_region_heaps (dead_rp);
 		  if (munmap ((void *) virtual_base, virtual_size) < 0)
 		    clib_unix_warning ("munmap");
 		  /* Reset the queue-length-address cache */
