@@ -767,7 +767,7 @@ class MethodHolder(VppTestCase):
                     self.assertNotEqual(p[layer].id, self.port_in)
                 else:
                     self.assertEqual(p[layer].id, self.port_in)
-        self.assertEqual(data, p[Raw].load)
+        self.assertEqual(data, bytes(p[layer].payload))
 
         # out2in
         if not dont_translate:
@@ -793,7 +793,7 @@ class MethodHolder(VppTestCase):
             self.assertEqual(p[layer].dport, self.port_in)
         else:
             self.assertEqual(p[layer].id, self.port_in)
-        self.assertEqual(data, p[Raw].load)
+        self.assertEqual(data, bytes(p[layer].payload))
 
     def reass_hairpinning(
         self,
@@ -827,7 +827,7 @@ class MethodHolder(VppTestCase):
         else:
             if not ignore_port:
                 self.assertNotEqual(p[layer].id, host_in_port)
-        self.assertEqual(data, p[Raw].load)
+        self.assertEqual(data, bytes(p[layer].payload))
 
     def frag_out_of_order(
         self, proto=IP_PROTOS.tcp, dont_translate=False, ignore_port=False
@@ -871,7 +871,7 @@ class MethodHolder(VppTestCase):
                         self.assertNotEqual(p[layer].id, self.port_in)
                     else:
                         self.assertEqual(p[layer].id, self.port_in)
-            self.assertEqual(data, p[Raw].load)
+            self.assertEqual(data, bytes(p[layer].payload))
 
             # out2in
             if not dont_translate:
@@ -900,7 +900,7 @@ class MethodHolder(VppTestCase):
                 self.assertEqual(p[layer].dport, self.port_in)
             else:
                 self.assertEqual(p[layer].id, self.port_in)
-            self.assertEqual(data, p[Raw].load)
+            self.assertEqual(data, bytes(p[layer].payload))
 
 
 def get_nat44_ei_in2out_worker_index(ip, vpp_worker_count):
