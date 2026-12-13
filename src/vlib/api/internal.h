@@ -73,7 +73,7 @@ extern u64 vector_rate_histogram[];
 
 /* memory_api.c */
 extern volatile int **vl_api_queue_cursizes;
-void vl_mem_api_dead_client_scan (api_main_t *am, vl_shmem_hdr_t *shm, f64 now);
+void vl_mem_api_dead_client_scan (api_main_t *am, f64 now);
 int vl_mem_api_handle_msg_main (vlib_main_t *vm, vlib_node_runtime_t *node);
 void vl_mem_api_send_msg (vl_api_registration_t *rp, u8 *elem);
 int vl_mem_api_handle_msg_private (vlib_main_t *vm, vlib_node_runtime_t *node, u32 reg_index);

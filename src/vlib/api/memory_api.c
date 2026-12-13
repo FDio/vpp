@@ -23,22 +23,9 @@ VLIB_REGISTER_LOG_CLASS (api_log, static) = {
 volatile int **vl_api_queue_cursizes;
 
 static inline u32
-vl_msg_api_handle_get_epoch (u32 index)
-{
-  return (index & VL_API_EPOCH_MASK);
-}
-
-static inline u32
 vl_msg_api_handle_get_index (u32 index)
 {
   return (index >> VL_API_EPOCH_SHIFT);
-}
-
-static inline u8
-vl_msg_api_handle_is_valid (u32 handle, u32 restarts)
-{
-  u32 epoch = vl_msg_api_handle_get_epoch (handle);
-  return ((restarts & VL_API_EPOCH_MASK) == epoch);
 }
 
 static void
@@ -133,9 +120,7 @@ vl_api_memclnt_create_internal (char *name, svm_queue_t *q)
   regp->vl_input_queue = q;
   regp->name = format (0, "%s%c", name, 0);
 
-  return vl_msg_api_handle_from_index_and_epoch
-    (regp->vl_api_registration_pool_index,
-     am->shmem_hdr->application_restarts);
+  return vl_msg_api_handle_from_index (regp->vl_api_registration_pool_index);
 }
 
 /*
@@ -218,8 +203,8 @@ vl_api_memclnt_create_t_handler (vl_api_memclnt_create_t * mp)
   rp->_vl_msg_id = VL_API_MEMCLNT_CREATE_REPLY;
   /* the client uses the handle, the index and the pointer as they are */
   rp->handle = clib_host_to_net_u64 ((uword) regp);
-  rp->index = clib_host_to_net_u32 (vl_msg_api_handle_from_index_and_epoch (
-    regp->vl_api_registration_pool_index, am->shmem_hdr->application_restarts));
+  rp->index =
+    clib_host_to_net_u32 (vl_msg_api_handle_from_index (regp->vl_api_registration_pool_index));
   rp->context = mp->context;
   rp->response = rv;
   rp->message_table = clib_host_to_net_u64 (pointer_to_uword (msg_table));
@@ -304,8 +289,8 @@ vl_api_memclnt_create_v2_t_handler (vl_api_memclnt_create_v2_t *mp)
   rp->_vl_msg_id = VL_API_MEMCLNT_CREATE_V2_REPLY;
   /* the client uses the handle, the index and the pointer as they are */
   rp->handle = clib_host_to_net_u64 ((uword) regp);
-  rp->index = clib_host_to_net_u32 (vl_msg_api_handle_from_index_and_epoch (
-    regp->vl_api_registration_pool_index, am->shmem_hdr->application_restarts));
+  rp->index =
+    clib_host_to_net_u32 (vl_msg_api_handle_from_index (regp->vl_api_registration_pool_index));
   rp->context = mp->context;
   rp->response = rv;
   rp->message_table = clib_host_to_net_u64 (pointer_to_uword (msg_table));
@@ -334,20 +319,18 @@ vl_api_memclnt_delete_t_handler (vl_api_memclnt_delete_t * mp)
   vl_api_memclnt_delete_reply_t *rp;
   void *oldheap;
   api_main_t *am = vlibapi_get_main ();
-  u32 handle, client_index, epoch;
+  u32 handle, client_index;
 
   /* the index is opaque, as client_index */
   handle = clib_host_to_net_u32 (mp->index);
 
   vl_api_call_reaper_functions (handle);
 
-  epoch = vl_msg_api_handle_get_epoch (handle);
   client_index = vl_msg_api_handle_get_index (handle);
 
-  if (epoch != (am->shmem_hdr->application_restarts & VL_API_EPOCH_MASK))
+  if (handle & VL_API_EPOCH_MASK)
     {
-      log_warn ("stale memclnt_delete for index %d, old epoch %d, cur epoch %d", client_index,
-		epoch, (am->shmem_hdr->application_restarts & VL_API_EPOCH_MASK));
+      log_warn ("memclnt_delete for an invalid handle %u", handle);
       return;
     }
 
@@ -574,7 +557,6 @@ send_memclnt_keepalive (vl_api_registration_t * regp, f64 now)
 {
   vl_api_memclnt_keepalive_t *mp;
   svm_queue_t *q;
-  api_main_t *am = vlibapi_get_main ();
 
   q = regp->vl_input_queue;
 
@@ -602,9 +584,7 @@ send_memclnt_keepalive (vl_api_registration_t * regp, f64 now)
   clib_memset (mp, 0, sizeof (*mp));
   mp->_vl_msg_id = clib_host_to_net_u16 (VL_API_MEMCLNT_KEEPALIVE);
   mp->context = mp->client_index =
-    vl_msg_api_handle_from_index_and_epoch
-    (regp->vl_api_registration_pool_index,
-     am->shmem_hdr->application_restarts);
+    vl_msg_api_handle_from_index (regp->vl_api_registration_pool_index);
 
   regp->unanswered_pings++;
 
@@ -655,7 +635,7 @@ vl_mem_send_client_keepalive_w_reg (api_main_t * am, f64 now,
 }
 
 void
-vl_mem_api_dead_client_scan (api_main_t * am, vl_shmem_hdr_t * shm, f64 now)
+vl_mem_api_dead_client_scan (api_main_t *am, f64 now)
 {
   vl_api_registration_t **regpp;
   static u32 *dead_indices;
@@ -669,7 +649,7 @@ vl_mem_api_dead_client_scan (api_main_t * am, vl_shmem_hdr_t * shm, f64 now)
 	continue;
       vl_mem_send_client_keepalive_w_reg (am, now, regpp, &dead_indices,
 					  &confused_indices);
-  }
+    }
 
   /* This should "never happen," but if it does, fix it... */
   if (PREDICT_FALSE (vec_len (confused_indices) > 0))
@@ -693,8 +673,7 @@ vl_mem_api_dead_client_scan (api_main_t * am, vl_shmem_hdr_t * shm, f64 now)
 	    {
 	      u32 handle;
 
-	      handle = vl_msg_api_handle_from_index_and_epoch
-		(dead_indices[i], shm->application_restarts);
+	      handle = vl_msg_api_handle_from_index (dead_indices[i]);
 	      vl_api_call_reaper_functions (handle);
 	    }
 	}
@@ -926,7 +905,6 @@ vl_api_mem_client_index_to_registration (u32 handle)
   vl_api_registration_t **regpp;
   vl_api_registration_t *regp;
   api_main_t *am = vlibapi_get_main ();
-  vl_shmem_hdr_t *shmem_hdr;
   u32 index;
 
   index = vl_msg_api_handle_get_index (handle);
@@ -939,8 +917,7 @@ vl_api_mem_client_index_to_registration (u32 handle)
     }
   regp = *regpp;
 
-  shmem_hdr = (vl_shmem_hdr_t *) regp->shmem_hdr;
-  if (!vl_msg_api_handle_is_valid (handle, shmem_hdr->application_restarts))
+  if (handle & VL_API_EPOCH_MASK)
     {
       vl_msg_api_increment_missing_client_counter ();
       return 0;
@@ -975,8 +952,7 @@ format_api_message_rings (u8 * s, va_list * args)
 
   for (i = 0; i < vec_len (shmem_hdr->vl_rings); i++)
     {
-      s = format (s, "%8s %8d %8d %8d %8d\n",
-		  "vlib", ap->size, ap->nitems, ap->hits, ap->misses);
+      s = format (s, "%8s %8d %8d %8d %8d\n", "vlib", ap->size, ap->nitems, ap->hits, ap->misses);
       ap++;
     }
 
