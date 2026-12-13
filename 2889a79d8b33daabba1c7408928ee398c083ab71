@@ -88,6 +88,24 @@
       "parentUuid": "79c3e9d0_3b8ff37c",
       "revId": "2889a79d8b33daabba1c7408928ee398c083ab71",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "0dbc7748_39644b2f",
+        "filename": "test/test_dhcp6.py",
+        "patchSetId": 1
+      },
+      "lineNbr": 349,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-13T20:55:31Z",
+      "side": 1,
+      "message": "Done in PS4: back to wait_for_captured_packet() alone, and the commit message now says that the waits take the first packet captured without checking that it is the only one. Same in 49029 PS4, 49032 PS4 and 49053 PS3.\n\nOn mixing the two APIs: in the four changes, each wait_for_captured_packet() is the first and only read of its capture; the capture is reset just before it (pg_send(), send_packet() or pg_enable_capture()), and nothing reads that interface again before the next reset. In 49053 the get_capture/assert_nothing_captured that follows is on pg0, not on the pg1 capture that was waited on.\n\nThe code of the four changes is now the same as their earlier versions that passed CI and the lab runs (same patch-id as 49031 PS1, 49032 PS1, 49029 PS2, 49053 PS1).",
+      "parentUuid": "a9bc888e_d501916c",
+      "revId": "2889a79d8b33daabba1c7408928ee398c083ab71",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
