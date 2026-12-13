@@ -1,0 +1,115 @@
+# VPP in a BGP confederation, RFC 5065, started with
+# 'vpp -c bgp-confederation.yaml'. VPP is in the member AS 65001 of the
+# confederation 64512, with a router of the member AS 65002, and has an
+# external peer of AS 65100, which sees the confederation as AS 64512:
+#
+#   member -- tap0 -- VPP -- tap1 -- peer
+#   172.16.1.2    172.16.1.1  172.16.2.1    172.16.2.2
+#   10.21.0.0/24                            10.30.0.0/24
+#   198.51.100.0/24 (NO_EXPORT)
+#
+# The routers run BIRD, any other BGP speaker works the same way. Create the
+# namespaces first:
+#
+#   ip netns add member
+#   ip netns add peer
+#
+# After VPP has started, start BIRD in the member namespace with this
+# member.conf:
+#
+#   router id 10.0.0.2;
+#   protocol device { }
+#   protocol kernel { ipv4 { export all; }; }
+#   protocol static {
+#     ipv4;
+#     route 10.21.0.0/24 blackhole;
+#     route 198.51.100.0/24 blackhole;
+#     route 172.16.0.0/16 via 172.16.1.1;
+#   }
+#   filter to_vpp {
+#     if net = 198.51.100.0/24 then bgp_community.add((65535,65281));
+#     if net ~ [ 10.21.0.0/24, 198.51.100.0/24 ] then accept;
+#     reject;
+#   }
+#   protocol bgp vpp {
+#     local 172.16.1.2 as 65002;
+#     neighbor 172.16.1.1 as 65001;
+#     confederation 64512;
+#     confederation member yes;
+#     ipv4 { import all; export filter to_vpp; gateway recursive; };
+#   }
+#
+#   ip netns exec member bird -c member.conf -s /run/bird-member.ctl
+#
+# and in the peer namespace with this peer.conf:
+#
+#   router id 10.0.0.3;
+#   protocol device { }
+#   protocol kernel { ipv4 { export all; }; }
+#   protocol static { ipv4; route 10.30.0.0/24 blackhole; }
+#   protocol bgp vpp {
+#     local 172.16.2.2 as 65100;
+#     neighbor 172.16.2.1 as 64512;
+#     ipv4 { import all; export where source = RTS_STATIC; };
+#   }
+#
+#   ip netns exec peer bird -c peer.conf -s /run/bird-peer.ctl
+#
+# 'show bgp neighbors' shows the member as confed and the peer as ebgp. The
+# member gets 10.30.0.0/24 with the AS path (65001) 65100, the AS of the
+# member that passed it in parentheses, and the next hop of the peer, as in
+# iBGP. The peer gets 10.21.0.0/24 with the AS path 64512 and VPP as the next
+# hop, the members of the confederation are not visible outside of it.
+# 198.51.100.0/24 has the community NO_EXPORT, it stays in the
+# confederation, so the peer does not get it.
+#
+# The member and VPP share LOCAL_PREF and MED as iBGP peers do, the member
+# gets 10.30.0.0/24 with the LOCAL_PREF 150 of the policy from-peer. A
+# session with a member needs no policies, one with an external peer does,
+# RFC 8212.
+
+interfaces:
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        namespace: member
+        ip4: 172.16.1.2/24
+    state: up
+    ip4:
+      address: 172.16.1.1/24
+
+  tap1:
+    type: tap
+    tap:
+      host:
+        name: vpp1
+        namespace: peer
+        ip4: 172.16.2.2/24
+    state: up
+    ip4:
+      address: 172.16.2.1/24
+
+router:
+  bgp:
+    asn: 65001
+    router-id: 10.0.0.1
+    confederation-id: 64512
+    confederation-peers: [65002]
+    policies:
+      from-peer:
+        terms:
+          - { prefixes: [10.30.0.0/16], le: 24, local-pref: 150 }
+      to-peer:
+        terms:
+          - {}
+    neighbors:
+      - address: 172.16.1.2
+        remote-as: 65002
+        description: member
+      - address: 172.16.2.2
+        remote-as: 65100
+        description: peer
+        import-policy: from-peer
+        export-policy: to-peer

@@ -94,6 +94,10 @@ bgp_check_config (bgp_speaker_config_t *cfg)
     return clib_error_return (0, "ASN %u can not be used", cfg->asn);
   if (cfg->router_id.as_u32 == 0)
     return clib_error_return (0, "the router ID can not be 0.0.0.0");
+  if (cfg->confed_id == BGP_AS_TRANS)
+    return clib_error_return (0, "ASN %u can not be used", cfg->confed_id);
+  if (cfg->n_confed_peers && cfg->confed_id == 0)
+    return clib_error_return (0, "the confederation peers need a confederation ID");
   return 0;
 }
 
@@ -103,7 +107,9 @@ static void
 bgp_config_changed (bgp_speaker_config_t *old, bgp_speaker_config_t *new)
 {
   if (old->asn != new->asn || old->router_id.as_u32 != new->router_id.as_u32 ||
-      bgp_cluster_id (old).as_u32 != bgp_cluster_id (new).as_u32)
+      bgp_cluster_id (old).as_u32 != bgp_cluster_id (new).as_u32 ||
+      old->confed_id != new->confed_id || old->n_confed_peers != new->n_confed_peers ||
+      memcmp (old->confed_peers, new->confed_peers, sizeof (old->confed_peers)))
     bgp_peers_update_local ();
   if (old->maximum_paths != new->maximum_paths)
     bgp_rib_queue_all ();

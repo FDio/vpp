@@ -26,8 +26,9 @@ typedef struct
 typedef struct
 {
   u8 *name;
-  u32 asn, maximum_paths, restart_time, stale_time;
+  u32 asn, maximum_paths, restart_time, stale_time, confed_id;
   ip_address_t router_id, cluster_id;
+  u32 *confed_peers;
 } bgp_config_vrf_t;
 
 typedef struct
@@ -47,8 +48,9 @@ typedef struct
 
 typedef struct
 {
-  u32 asn, maximum_paths, restart_time, stale_time;
+  u32 asn, maximum_paths, restart_time, stale_time, confed_id;
   ip_address_t router_id, cluster_id;
+  u32 *confed_peers;
   bgp_config_vrf_t *vrfs;
   bgp_config_policy_t *policies;
   bgp_config_neighbor_t *neighbors;
@@ -207,6 +209,13 @@ static clib_config_field_t bgp_config_policy_fields[] =
 		       .def = CLIB_STRINGIFY (BGP_DEFAULT_STALE_TIME),                             \
 		       .help = "seconds in which a peer which restarted sends its routes again")
 
+#define BGP_CONFIG_CONFED(t)                                                                       \
+  CLIB_CONFIG_VALUE ("confederation-id", t, confed_id, clib_config_type_uint, .min = 1,            \
+		     .help = "the AS of the confederation, which its outside peers see, asn is "   \
+			     "the member AS, RFC 5065"),                                           \
+    CLIB_CONFIG_LIST ("confederation-peers", t, confed_peers, u32, clib_config_type_uint,          \
+		      .min = 1, .help = "the other member ASes of the confederation")
+
 static clib_config_field_t bgp_config_vrf_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("asn", bgp_config_vrf_t, asn, clib_config_type_uint, .required = 1, .min = 1),
   CLIB_CONFIG_VALUE ("router-id", bgp_config_vrf_t, router_id, vnet_config_type_ip_address,
@@ -215,7 +224,7 @@ static clib_config_field_t bgp_config_vrf_fields[] = CLIB_CONFIG_FIELDS (
 		     .min = 1, .max = 64, .def = "1", .help = "paths of a route in the FIB, ECMP"),
   CLIB_CONFIG_VALUE ("cluster-id", bgp_config_vrf_t, cluster_id, vnet_config_type_ip_address,
 		     .help = "IPv4 address, of route reflection, the router ID if absent"),
-  BGP_CONFIG_GR_TIMES (bgp_config_vrf_t));
+  BGP_CONFIG_GR_TIMES (bgp_config_vrf_t), BGP_CONFIG_CONFED (bgp_config_vrf_t));
 
 static clib_config_field_t bgp_config_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("asn", bgp_config_t, asn, clib_config_type_uint, .required = 1, .min = 1,
@@ -226,7 +235,7 @@ static clib_config_field_t bgp_config_fields[] = CLIB_CONFIG_FIELDS (
 		     .max = 64, .def = "1", .help = "paths of a route in the FIB, ECMP"),
   CLIB_CONFIG_VALUE ("cluster-id", bgp_config_t, cluster_id, vnet_config_type_ip_address,
 		     .help = "IPv4 address, of route reflection, the router ID if absent"),
-  BGP_CONFIG_GR_TIMES (bgp_config_t),
+  BGP_CONFIG_GR_TIMES (bgp_config_t), BGP_CONFIG_CONFED (bgp_config_t),
   CLIB_CONFIG_MAP ("vrfs", bgp_config_t, vrfs, bgp_config_vrf_t, name, clib_config_type_string,
 		   bgp_config_vrf_fields,
 		   .help = "VRFs of the router section with their own settings"),
@@ -254,6 +263,18 @@ bgp_config_cluster_id (ip_address_t *a, ip4_address_t *id)
   if (ip_addr_version (a) != AF_IP4)
     return clib_error_return (0, "the cluster ID %U is not an IPv4 address", format_ip_address, a);
   *id = ip_addr_v4 (a);
+  return 0;
+}
+
+static clib_error_t *
+bgp_config_confed (bgp_speaker_config_t *sc, u32 confed_id, u32 *peers)
+{
+  if (vec_len (peers) > BGP_MAX_CONFED_PEERS)
+    return clib_error_return (0, "more than %u confederation peers", BGP_MAX_CONFED_PEERS);
+  sc->confed_id = confed_id;
+  sc->n_confed_peers = vec_len (peers);
+  for (u32 i = 0; i < vec_len (peers); i++)
+    sc->confed_peers[i] = peers[i];
   return 0;
 }
 
@@ -433,6 +454,8 @@ bgp_config_late (vlib_main_t *vm, void *data)
   err = bgp_config_router_id (&c->router_id, &sc.router_id);
   if (err == 0)
     err = bgp_config_cluster_id (&c->cluster_id, &sc.cluster_id);
+  if (err == 0)
+    err = bgp_config_confed (&sc, c->confed_id, c->confed_peers);
   if (err)
     return err;
 
@@ -456,6 +479,8 @@ bgp_config_late (vlib_main_t *vm, void *data)
       err = bgp_config_router_id (&v->router_id, &sc.router_id);
       if (err == 0)
 	err = bgp_config_cluster_id (&v->cluster_id, &sc.cluster_id);
+      if (err == 0)
+	err = bgp_config_confed (&sc, v->confed_id, v->confed_peers);
       if (err == 0)
 	err = bgp_vrf_set (table_id, &sc);
       if (err)

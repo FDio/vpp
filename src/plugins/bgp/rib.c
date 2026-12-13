@@ -153,8 +153,9 @@ bgp_import (bgp_peer_t *p, bgp_prefix_t *pfx, u32 attr_in, u8 *rejected)
   *rejected = 0;
   if (p->cfg.import_policy == 0)
     {
-      /* RFC 8212, nothing comes from an eBGP peer without a policy */
-      *rejected = !bgp_peer_is_ibgp (p);
+      /* RFC 8212, nothing comes from an eBGP peer without a policy, the
+	 member ASes of the confederation are not eBGP peers there */
+      *rejected = !bgp_peer_is_internal (p);
       bgp_attr_lock (attr_in);
       return attr_in;
     }
@@ -176,7 +177,7 @@ bgp_import (bgp_peer_t *p, bgp_prefix_t *pfx, u32 attr_in, u8 *rejected)
   a.large_communities = vec_dup (in->large_communities);
   a.cluster_list = vec_dup (in->cluster_list);
   a.unknown = vec_dup (in->unknown);
-  bgp_policy_term_apply (t, &a, p->local_as);
+  bgp_policy_term_apply (t, &a, p->local_as, 0);
   return bgp_attr_intern (&a);
 }
 
@@ -345,8 +346,10 @@ bgp_path_cmp_multipath (bgp_path_t *pa, bgp_path_t *pb)
 
   peer_a = bgp_peer_get (pa->peer_index);
   peer_b = bgp_peer_get (pb->peer_index);
-  if (bgp_peer_is_ibgp (peer_a) != bgp_peer_is_ibgp (peer_b))
-    return bgp_peer_is_ibgp (peer_a) ? 1 : -1;
+  /* a peer in another member AS of the confederation is not an eBGP
+     peer there, RFC 5065 section 5.3 */
+  if (bgp_peer_is_internal (peer_a) != bgp_peer_is_internal (peer_b))
+    return bgp_peer_is_internal (peer_a) ? 1 : -1;
 
   return 0;
 }
@@ -449,7 +452,7 @@ bgp_dest_multipath (bgp_dest_t *d, bgp_path_t *best, u32 max)
   bgp_path_t *path, *paths = bm->multipath_paths;
   bgp_fib_nh_t *nhs = 0, *nh;
   u32 first_as = bgp_as_path_first (bgp_attr_get (best->attr_index)->as_path);
-  u8 ebgp = !bgp_peer_is_ibgp (bgp_peer_get (best->peer_index));
+  u8 ebgp = !bgp_peer_is_internal (bgp_peer_get (best->peer_index));
 
   vec_reset_length (paths);
   vec_foreach (path, d->paths)
@@ -560,6 +563,7 @@ bgp_export (bgp_group_t *g, bgp_dest_t *d, bgp_path_t *path)
   /* the families of the next hops the group takes for the route, an IPv6
      one of IPv4 unicast with RFC 8950 */
   u8 nh4_ok = is_ip4, nh6_ok = !is_ip4 || g->ext_nh, nh_is_ip4, lcl_is_ip4;
+  u8 internal = g->is_ibgp || g->is_confed;
   bgp_attr_t *a, out = {};
   ip6_address_t *global;
   u64 *ec;
@@ -583,13 +587,16 @@ bgp_export (bgp_group_t *g, bgp_dest_t *d, bgp_path_t *path)
     return ~0;
 
   /* RFC 8212, nothing goes to an eBGP peer without an export policy */
-  if (!g->is_ibgp && g->export_policy == 0)
+  if (!internal && g->export_policy == 0)
     return ~0;
 
+  /* NO_EXPORT stays in the confederation, NO_EXPORT_SUBCONFED in the
+     member AS, RFC 1997 */
   if (bgp_attr_has_community (a, BGP_COMMUNITY_NO_ADVERTISE))
     return ~0;
-  if (!g->is_ibgp && (bgp_attr_has_community (a, BGP_COMMUNITY_NO_EXPORT) ||
-		      bgp_attr_has_community (a, BGP_COMMUNITY_NO_EXPORT_SUBCONFED)))
+  if (!internal && bgp_attr_has_community (a, BGP_COMMUNITY_NO_EXPORT))
+    return ~0;
+  if (!g->is_ibgp && bgp_attr_has_community (a, BGP_COMMUNITY_NO_EXPORT_SUBCONFED))
     return ~0;
 
   out.origin = a->origin;
@@ -602,11 +609,11 @@ bgp_export (bgp_group_t *g, bgp_dest_t *d, bgp_path_t *path)
   /* the non-transitive extended communities stay in the AS, RFC 4360
      section 6 */
   vec_foreach (ec, a->ext_communities)
-    if (g->is_ibgp || (*ec >> 56 & BGP_EXT_COMMUNITY_NON_TRANSITIVE) == 0)
+    if (internal || (*ec >> 56 & BGP_EXT_COMMUNITY_NON_TRANSITIVE) == 0)
       vec_add1 (out.ext_communities, *ec);
   out.unknown = vec_dup (a->unknown);
 
-  if (g->is_ibgp)
+  if (internal)
     {
       out.has_local_pref = 1;
       out.local_pref = bgp_path_local_pref (a);
@@ -639,13 +646,19 @@ bgp_export (bgp_group_t *g, bgp_dest_t *d, bgp_path_t *path)
 	  bgp_attr_free (&out);
 	  return ~0;
 	}
-      bgp_policy_term_apply (t, &out, g->local_as);
+      bgp_policy_term_apply (t, &out, g->local_as, g->is_confed);
     }
 
-  if (!g->is_ibgp)
+  /* the member AS goes into the segment of the confederation, a route
+     leaves the confederation without it, with its AS, RFC 5065 section
+     5.3 */
+  if (g->is_confed)
+    bgp_as_path_prepend_confed (&out.as_path, g->local_as);
+  else if (!g->is_ibgp)
     {
       out.has_local_pref = 0;
       out.local_pref = 0;
+      bgp_as_path_strip_confed (&out.as_path);
       bgp_as_path_prepend (&out.as_path, g->local_as);
     }
 
@@ -656,7 +669,7 @@ bgp_export (bgp_group_t *g, bgp_dest_t *d, bgp_path_t *path)
      link-local one, RFC 2545 section 3. */
   nh_is_ip4 = ip46_address_is_ip4 (&a->next_hop);
   lcl_is_ip4 = ip46_address_is_ip4 (&g->lcl_ip);
-  if (from && g->is_ibgp && (nh_is_ip4 ? nh4_ok : nh6_ok) &&
+  if (from && internal && (nh_is_ip4 ? nh4_ok : nh6_ok) &&
       (nh_is_ip4 || !ip6_address_is_link_local_unicast (&a->next_hop.ip6)))
     out.next_hop = a->next_hop;
   else if (!(lcl_is_ip4 ? nh4_ok : nh6_ok))
@@ -970,12 +983,13 @@ bgp_group_key (bgp_conn_t *c, bgp_group_t *k)
 
   *k = (bgp_group_t) {
     .table_id = p->cfg.table_id,
-    .local_as = p->local_as,
+    .local_as = bgp_peer_open_as (p),
     .peer_as = is_ibgp ? 0 : p->cfg.remote_as,
     .cluster_id = p->cluster_id,
     .lcl_ip = c->lcl_ip,
     .sw_if_index = p->cfg.sw_if_index,
     .is_ibgp = is_ibgp,
+    .is_confed = p->is_confed,
     .route_reflector_client = p->cfg.route_reflector_client,
     .as4 = (c->caps & BGP_PEER_CAP_AS4) != 0,
     .afs = c->afs,
@@ -991,9 +1005,10 @@ bgp_group_key_equal (bgp_group_t *a, bgp_group_t *b)
   return a->table_id == b->table_id && a->local_as == b->local_as && a->peer_as == b->peer_as &&
 	 a->cluster_id.as_u32 == b->cluster_id.as_u32 &&
 	 ip46_address_is_equal (&a->lcl_ip, &b->lcl_ip) && a->sw_if_index == b->sw_if_index &&
-	 a->is_ibgp == b->is_ibgp && a->route_reflector_client == b->route_reflector_client &&
-	 a->as4 == b->as4 && a->afs == b->afs && a->add_path_tx == b->add_path_tx &&
-	 a->ext_nh == b->ext_nh && vec_is_equal (a->export_policy, b->export_policy);
+	 a->is_ibgp == b->is_ibgp && a->is_confed == b->is_confed &&
+	 a->route_reflector_client == b->route_reflector_client && a->as4 == b->as4 &&
+	 a->afs == b->afs && a->add_path_tx == b->add_path_tx && a->ext_nh == b->ext_nh &&
+	 vec_is_equal (a->export_policy, b->export_policy);
 }
 
 /* the connection joins the group of its key, a new one if there is none,

@@ -166,7 +166,7 @@ bgp_send_open (bgp_conn_t *c)
   cap = bgp_msg_put (6);
   cap[0] = BGP_CAP_AS4;
   cap[1] = 4;
-  *(u32u *) (cap + 2) = clib_host_to_net_u32 (p->local_as);
+  *(u32u *) (cap + 2) = clib_host_to_net_u32 (bgp_peer_open_as (p));
 
   /* the families with the directions of the path identifiers, RFC 7911 */
   if (p->cfg.add_path)
@@ -218,7 +218,8 @@ bgp_send_open (bgp_conn_t *c)
 
   o = (bgp_open_t *) bm->msg;
   o->version = BGP_VERSION;
-  o->my_as = clib_host_to_net_u16 (p->local_as > 0xffff ? BGP_AS_TRANS : p->local_as);
+  o->my_as =
+    clib_host_to_net_u16 (bgp_peer_open_as (p) > 0xffff ? BGP_AS_TRANS : bgp_peer_open_as (p));
   o->hold_time = clib_host_to_net_u16 (bgp_peer_hold_time (p));
   o->bgp_id = p->local_id.as_u32;
   o->opt_params_len = vec_len (bm->msg) - params;
@@ -1004,12 +1005,26 @@ bgp_timers_run (f64 now)
   return next;
 }
 
+/* the peer is in another member AS of the confederation of the speaker */
+static u8
+bgp_peer_confed (bgp_peer_t *p, bgp_speaker_config_t *sc)
+{
+  if (sc->confed_id == 0 || p->cfg.remote_as == sc->asn)
+    return 0;
+  for (int i = 0; i < sc->n_confed_peers; i++)
+    if (sc->confed_peers[i] == p->cfg.remote_as)
+      return 1;
+  return 0;
+}
+
 static void
 bgp_peer_start (bgp_peer_t *p)
 {
   bgp_speaker_config_t *sc = bgp_speaker_config (p->cfg.table_id);
 
   p->local_as = sc->asn;
+  p->confed_id = sc->confed_id;
+  p->is_confed = bgp_peer_confed (p, sc);
   p->local_id = sc->router_id;
   p->cluster_id = bgp_cluster_id (sc);
   p->state = BGP_STATE_IDLE;
@@ -1355,7 +1370,8 @@ bgp_peers_update_local (void)
       bgp_speaker_config_t *sc = bgp_speaker_config (p->cfg.table_id);
 
       if (sc->asn == p->local_as && sc->router_id.as_u32 == p->local_id.as_u32 &&
-	  bgp_cluster_id (sc).as_u32 == p->cluster_id.as_u32)
+	  bgp_cluster_id (sc).as_u32 == p->cluster_id.as_u32 && sc->confed_id == p->confed_id &&
+	  bgp_peer_confed (p, sc) == p->is_confed)
 	continue;
 
       bgp_peer_stop (p, BGP_ERR_CEASE_CONFIG_CHANGE);

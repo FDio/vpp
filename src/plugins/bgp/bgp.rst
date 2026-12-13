@@ -22,6 +22,7 @@ The plugin supports:
   is not used
 * ECMP over the equal paths of a network
 * route reflection (RFC 4456)
+* confederations (RFC 5065)
 * graceful restart (RFC 4724) of the sessions
 * more paths of a network with their identifiers, add-path (RFC 7911)
 * BFD of the peers with the bfd plugin (RFC 5882, RFC 9384)
@@ -224,6 +225,32 @@ ID, is a loop and is dropped, also when VPP is not a reflector.
 A change of the cluster ID restarts the sessions of the VRF, a change of
 ``route-reflector-client`` the session of the peer.
 
+Confederations
+--------------
+
+An AS can be split into member ASes of a confederation of RFC 5065, whose
+speakers peer with eBGP among them, so the iBGP peers of a member AS do not
+need sessions with those of the others. ``asn`` of ``set bgp`` is then the
+member AS, ``confederation-id <asn>`` the AS which the peers outside the
+confederation see, and ``confederation-peer <asn>``, repeated, the other
+member ASes, up to 16.
+
+.. code-block:: console
+
+   vpp# set bgp asn 65001 router-id 10.0.0.1 confederation-id 64512 confederation-peer 65002
+   vpp# set bgp neighbor 10.0.0.2 remote-as 65002
+   vpp# set bgp neighbor 192.0.2.2 remote-as 65100 import-policy all export-policy all
+
+A peer in another member AS gets the routes as an iBGP peer, with LOCAL_PREF,
+MED and the next hop, and with the member AS in the AS_CONFED_SEQUENCE of the
+AS path. It needs no policies, and its routes rank with those of the iBGP
+peers in the choice of the best path, whose AS path length leaves out the
+segments of the confederation. The peers outside the confederation see the
+confederation ID in the OPEN and in the AS path, without the segments of the
+member ASes. NO_EXPORT stays in the confederation, NO_EXPORT_SUBCONFED in the
+member AS. ``show bgp neighbors`` shows such a peer with the type
+``confed``. A change of the confederation restarts the sessions of the VRF.
+
 Graceful restart
 ----------------
 
@@ -365,10 +392,12 @@ Showing the state
 
 ``show bgp``
    The ASN and router ID of VRF 0 and of the VRFs which have their own ones,
-   with the number of peers and established sessions.
+   their confederation, and the number of peers and established sessions.
 
 ``show bgp neighbors``
-   The peers with the state of their session, the time since it came up or
+   The peers with their type, ``ibgp``, ``ebgp`` or ``confed`` of another
+   member AS of the confederation, the state of their session, the time
+   since it came up or
    went down, the messages received and sent, the negotiated families, if
    IPv4 routes have IPv6 next hops (RFC 8950), and the last NOTIFICATION,
    received or sent.

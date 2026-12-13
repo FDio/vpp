@@ -130,11 +130,35 @@ bgp_as_path_len (u8 *as_path)
   return len;
 }
 
-/* the AS which sent the route, 0 if the path does not begin with one */
+static_always_inline int
+bgp_as_path_seg_is_confed (u8 *seg)
+{
+  return seg[0] == BGP_AS_CONFED_SEQUENCE || seg[0] == BGP_AS_CONFED_SET;
+}
+
+/* the AS which sent the route into the confederation, or the one which
+   sent it if there is none, 0 if the path does not begin with one */
 u32
 bgp_as_path_first (u8 *as_path)
 {
-  if (vec_len (as_path) < 6 || as_path[0] != BGP_AS_SEQUENCE)
+  foreach_bgp_as_path_segment (seg, as_path)
+  {
+    if (bgp_as_path_seg_is_confed (seg))
+      continue;
+    if (seg[0] != BGP_AS_SEQUENCE)
+      return 0;
+    return clib_net_to_host_u32 (*(u32u *) (seg + 2));
+  }
+
+  return 0;
+}
+
+/* the member AS of the confederation which sent the route, 0 if the path
+   does not begin with one */
+u32
+bgp_as_path_first_confed (u8 *as_path)
+{
+  if (vec_len (as_path) < 6 || as_path[0] != BGP_AS_CONFED_SEQUENCE)
     return 0;
   return clib_net_to_host_u32 (*(u32u *) (as_path + 2));
 }
@@ -150,21 +174,71 @@ bgp_as_path_contains (u8 *as_path, u32 asn)
   return 0;
 }
 
+/* in the segments of the confederation if confed, else in the others */
+int
+bgp_as_path_contains_in (u8 *as_path, u32 asn, int confed)
+{
+  asn = clib_host_to_net_u32 (asn);
+
+  foreach_bgp_as_path_segment (seg, as_path)
+  {
+    if (bgp_as_path_seg_is_confed (seg) != confed)
+      continue;
+    for (int i = 0; i < seg[1]; i++)
+      if (((u32u *) (seg + 2))[i] == asn)
+	return 1;
+  }
+
+  return 0;
+}
+
+int
+bgp_as_path_has_confed (u8 *as_path)
+{
+  foreach_bgp_as_path_segment (seg, as_path)
+  {
+    if (bgp_as_path_seg_is_confed (seg))
+      return 1;
+  }
+
+  return 0;
+}
+
+/* a route leaves the confederation without its segments, RFC 5065
+   section 5.3 */
 void
-bgp_as_path_prepend (u8 **as_path, u32 asn)
+bgp_as_path_strip_confed (u8 **as_path)
+{
+  u8 *p = *as_path, *seg = p;
+
+  while (seg < vec_end (p))
+    {
+      u32 len = 2 + 4 * seg[1];
+
+      if (bgp_as_path_seg_is_confed (seg))
+	vec_delete (p, len, seg - p);
+      else
+	seg += len;
+    }
+
+  *as_path = p;
+}
+
+static void
+bgp_as_path_prepend_seg (u8 **as_path, u32 asn, u8 type)
 {
   u8 *p = *as_path;
 
   asn = clib_host_to_net_u32 (asn);
 
-  if (vec_len (p) && p[0] == BGP_AS_SEQUENCE && p[1] < 255)
+  if (vec_len (p) && p[0] == type && p[1] < 255)
     {
       vec_insert_elts (p, (u8 *) &asn, 4, 2);
       p[1]++;
     }
   else
     {
-      u8 seg[6] = { BGP_AS_SEQUENCE, 1 };
+      u8 seg[6] = { type, 1 };
 
       *(u32u *) (seg + 2) = asn;
       vec_insert_elts (p, seg, sizeof (seg), 0);
@@ -173,21 +247,48 @@ bgp_as_path_prepend (u8 **as_path, u32 asn)
   *as_path = p;
 }
 
+void
+bgp_as_path_prepend (u8 **as_path, u32 asn)
+{
+  bgp_as_path_prepend_seg (as_path, asn, BGP_AS_SEQUENCE);
+}
+
+/* to a peer of another member AS of the confederation, RFC 5065 section
+   5.3 */
+void
+bgp_as_path_prepend_confed (u8 **as_path, u32 asn)
+{
+  bgp_as_path_prepend_seg (as_path, asn, BGP_AS_CONFED_SEQUENCE);
+}
+
 u8 *
 format_bgp_as_path (u8 *s, va_list *args)
 {
   u8 *as_path = va_arg (*args, u8 *);
   char *sep = "";
 
+  /* the segments of a confederation in parentheses and brackets */
+  static const char *open[] = {
+    [BGP_AS_SET] = "{",
+    [BGP_AS_CONFED_SEQUENCE] = "(",
+    [BGP_AS_CONFED_SET] = "[",
+  };
+  static const char *close[] = {
+    [BGP_AS_SET] = "}",
+    [BGP_AS_CONFED_SEQUENCE] = ")",
+    [BGP_AS_CONFED_SET] = "]",
+  };
+
   foreach_bgp_as_path_segment (seg, as_path)
   {
-    u8 is_set = seg[0] == BGP_AS_SET;
+    u8 is_set = seg[0] == BGP_AS_SET || seg[0] == BGP_AS_CONFED_SET;
+    u8 t = seg[0] < ARRAY_LEN (open) ? seg[0] : 0;
 
-    s = format (s, "%s%s", sep, is_set ? "{" : "");
+    s = format (s, "%s%s", sep, open[t] ? open[t] : "");
     for (int i = 0; i < seg[1]; i++)
       s = format (s, "%s%u", i ? (is_set ? "," : " ") : "",
 		  clib_net_to_host_u32 (((u32u *) (seg + 2))[i]));
-    s = format (s, "%s", is_set ? "}" : "");
+    s = format (s, "%s", close[t] ? close[t] : "");
     sep = " ";
   }
 

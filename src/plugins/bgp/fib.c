@@ -256,7 +256,7 @@ bgp_fib_update (bgp_dest_t *d)
   if (d->best != ~0 && (path = vec_elt_at_index (d->paths, d->best))->peer_index == ~0)
     path = 0;
   if (path)
-    ebgp = !bgp_peer_is_ibgp (bgp_peer_get (path->peer_index));
+    ebgp = !bgp_peer_is_internal (bgp_peer_get (path->peer_index));
 
   if (d->in_fib && (path == 0 || d->fib_ebgp != ebgp))
     {

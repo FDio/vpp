@@ -33,9 +33,17 @@ set_bgp_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
     .maximum_paths = cli_u64 (ctx, "maximum-paths", 1),
     .restart_time = cli_u64 (ctx, "restart-time", BGP_DEFAULT_RESTART_TIME),
     .stale_time = cli_u64 (ctx, "stale-time", BGP_DEFAULT_STALE_TIME),
+    .confed_id = cli_u64 (ctx, "confederation-id", 0),
   };
-  cli_value_t *cluster_id = cli_get (ctx, "cluster-id");
+  cli_value_t *cluster_id = cli_get (ctx, "cluster-id"), *v;
   clib_error_t *err;
+
+  cli_foreach (v, ctx, "confederation-peer")
+  {
+    if (cfg.n_confed_peers == BGP_MAX_CONFED_PEERS)
+      return clib_error_return (0, "more than %u confederation peers", BGP_MAX_CONFED_PEERS);
+    cfg.confed_peers[cfg.n_confed_peers++] = v->u64;
+  }
 
   err = bgp_cli_router_id (ctx, &cfg.router_id);
   if (err)
@@ -72,6 +80,12 @@ VLIB_CLI_COMMAND (set_bgp_command, static) = {
 		     .def = CLIB_STRINGIFY (BGP_DEFAULT_STALE_TIME),
 		     .help = "seconds in which a peer which restarted sends its "
 			     "routes again, its old ones are used until then"),
+    CLI_OPT_KEYWORD ("confederation-id", cli_type_u32, .min = 1,
+		     .help = "the AS of the confederation, which its outside peers see, "
+			     "asn is the member AS, RFC 5065"),
+    CLI_OPT_KEYWORD_F ("confederation-peer", cli_type_u32, CLI_F_REPEAT, .min = 1,
+		       .requires = "confederation-id",
+		       .help = "another member AS of the confederation, repeated for each"),
     CLI_OPT_KEYWORD ("vrf", cli_type_u32, .help = "table id of a VRF with its own settings")),
   .handler = set_bgp_command_fn,
 };
@@ -653,6 +667,8 @@ static const cli_column_t bgp_columns[] = {
   { "cluster_id", "Cluster ID" },
   { "restart_time", "Restart Time" },
   { "stale_time", "Stale Time" },
+  { "confed_id", "Confederation" },
+  { "confed_peers", "Confed Peers" },
   { "peers", "Peers" },
   { "established", "Established" },
   {},
@@ -681,6 +697,21 @@ bgp_show_vrf (bgp_show_t *show, u32 table_id, bgp_speaker_config_t *cfg)
   bgp_show_num (show, "restart_time",
 		cfg->restart_time ? cfg->restart_time : BGP_DEFAULT_RESTART_TIME);
   bgp_show_num (show, "stale_time", cfg->stale_time ? cfg->stale_time : BGP_DEFAULT_STALE_TIME);
+  if (cfg->confed_id)
+    {
+      u8 *s = 0;
+
+      for (int i = 0; i < cfg->n_confed_peers; i++)
+	s = format (s, "%s%u", i ? "," : "", cfg->confed_peers[i]);
+      bgp_show_num (show, "confed_id", cfg->confed_id);
+      bgp_show_str (show, "confed_peers", "%v", s ? s : (u8 *) "-");
+      vec_free (s);
+    }
+  else
+    {
+      bgp_show_str (show, "confed_id", "-");
+      bgp_show_str (show, "confed_peers", "-");
+    }
   bgp_show_num (show, "peers", n_peers);
   bgp_show_num (show, "established", n_established);
   bgp_show_row_end (show);
@@ -717,6 +748,7 @@ static const cli_column_t bgp_neighbor_columns[] = {
   { "vrf", "VRF" },
   { "address", "Neighbor" },
   { "remote_as", "AS" },
+  { "type", "Type" },
   { "state", "State" },
   { "uptime", "Up/Down" },
   { "msgs_in", "MsgRcvd" },
@@ -778,6 +810,9 @@ show_bgp_neighbors_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
       else
 	bgp_show_str (&show, "address", "%U", format_ip_address, &p->cfg.addr);
       bgp_show_num (&show, "remote_as", p->cfg.remote_as);
+      /* confed of a peer in another member AS of the confederation */
+      bgp_show_str (&show, "type",
+		    bgp_peer_is_ibgp (p) ? "ibgp" : (p->is_confed ? "confed" : "ebgp"));
       bgp_show_str (&show, "state", "%U", format_bgp_state, state);
 
       if (state == BGP_STATE_ESTABLISHED)

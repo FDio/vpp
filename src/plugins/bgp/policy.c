@@ -244,7 +244,7 @@ bgp_policy_term_modifies (bgp_policy_term_t *t)
 }
 
 void
-bgp_policy_term_apply (bgp_policy_term_t *t, bgp_attr_t *a, u32 local_as)
+bgp_policy_term_apply (bgp_policy_term_t *t, bgp_attr_t *a, u32 local_as, u8 confed)
 {
   bgp_large_community_t *lc;
   u64 *ec;
@@ -262,8 +262,12 @@ bgp_policy_term_apply (bgp_policy_term_t *t, bgp_attr_t *a, u32 local_as)
       a->med = t->med;
     }
 
+  /* to a peer in another member AS of the confederation in its segment */
   for (int i = 0; i < t->prepend; i++)
-    bgp_as_path_prepend (&a->as_path, local_as);
+    if (confed)
+      bgp_as_path_prepend_confed (&a->as_path, local_as);
+    else
+      bgp_as_path_prepend (&a->as_path, local_as);
 
   vec_foreach (c, t->add_communities)
     if (!bgp_attr_has_community (a, *c))
