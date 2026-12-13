@@ -750,10 +750,14 @@ class TestBGP(VppTestCase):
         with self.assertRaisesRegex(CliFailedCommandError, "needs its interface"):
             self.vapi.cli(f"set bgp neighbor {ll_b} remote-as {AS_B}")
 
-        af = "address-family ipv6-unicast import-policy all export-policy all"
+        af = (
+            "address-family ipv4-unicast address-family ipv6-unicast "
+            "import-policy all export-policy all"
+        )
         self.cli("set bgp policy all term 10")
         self.cli("set bgp network 2001:db8:a::/48")
         self.cli("set bgp network 2001:db8:b::/48 vrf 1")
+        self.cli("set bgp network 192.0.2.0/24 vrf 1")
         self.cli(f"set bgp neighbor {ll_b} remote-as {AS_B} interface {names[0]} {af}")
         self.cli(
             f"set bgp neighbor {ll_a} remote-as {AS_A} vrf 1 interface {names[1]} {af}"
@@ -773,10 +777,52 @@ class TestBGP(VppTestCase):
         self.assertIn(f"{ll_b} {names[0]}", fib_a)
         self.assertIn(f"{ll_a} {names[1]}", fib_b)
 
+        # IPv4 routes with the IPv6 next hops of RFC 8950, forwarded on the
+        # link to the link-local address
+        r = self.wait_for(lambda: self.routes(0).get("192.0.2.0/24"), remark="IPv4")
+        self.assertEqual(r["next_hop"], f"{global_b} {ll_b}")
+        fib = self.vapi.cli("show ip fib 192.0.2.0/24")
+        self.assertIn(f"{ll_b} {names[0]}", fib)
+        self.assertIn(f"ipv4 via :: {names[0]}", fib)
+
         self.cli(f"delete bgp neighbor {ll_b} interface {names[0]}")
         self.wait_for(
             lambda: "2001:db8:b::/48" not in self.routes(0), remark="the withdrawal"
         )
+
+    def test_extended_nexthop(self):
+        """IPv4 routes with IPv6 next hops, RFC 8950"""
+        a6, b6 = self.loop0.local_ip6, self.loop1.local_ip6
+        b4, c4 = self.loop1.local_ip4, self.loop2.local_ip4
+        prefix = "192.0.2.0/24"
+        pol = "import-policy all export-policy all"
+        afs = "address-family ipv4-unicast address-family ipv6-unicast"
+        self.cli("set bgp policy all term 10")
+        self.cli(f"set bgp network {prefix}")
+        self.cli(
+            f"set bgp neighbor {b6} remote-as {AS_B} local-address {a6} {afs} {pol}"
+        )
+        self.cli(
+            f"set bgp neighbor {a6} remote-as {AS_A} vrf 1 local-address {b6} {afs} {pol}"
+        )
+        self.wait_established()
+        self.assertEqual([n["ext_nh"] for n in self.neighbors()], ["yes", "yes"])
+
+        # the route comes with the IPv6 address of A, which the IPv4 FIB uses
+        r = self.wait_for(lambda: self.routes(1).get(prefix), remark="the route")
+        self.assertEqual(r["next_hop"], a6)
+        self.assertNotEqual(r["best"], "unreachable")
+        self.assertIn(f"via {a6}", self.vapi.cli(f"show ip fib table 1 {prefix}"))
+
+        # an iBGP peer over IPv4 can not take the IPv6 next hop, B is the next
+        # hop of the route
+        self.cli(f"set bgp asn {AS_B} router-id {ID_C} vrf 2")
+        self.cli(f"set bgp neighbor {c4} remote-as {AS_B} vrf 1 local-address {b4}")
+        self.cli(f"set bgp neighbor {b4} remote-as {AS_B} vrf 2 local-address {c4}")
+        self.wait_established()
+        self.assertEqual(self.neighbor(2)["ext_nh"], "no")
+        r = self.wait_for(lambda: self.routes(2).get(prefix), remark="the route at C")
+        self.assertEqual(r["next_hop"], b4)
 
     def test_add_path(self):
         """More paths of a network with their identifiers, RFC 7911"""

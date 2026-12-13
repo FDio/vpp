@@ -724,6 +724,7 @@ static const cli_column_t bgp_neighbor_columns[] = {
   { "prefixes", "PfxAcc" },
   { "bfd", "BFD" },
   { "afs", "Families" },
+  { "ext_nh", "Ext NH" },
   { "last_error", "Last Error" },
   { "description", "Description" },
   {},
@@ -752,7 +753,7 @@ show_bgp_neighbors_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   pool_foreach (p, bm->peers)
     {
       bgp_state_t state = bgp_peer_state (p);
-      u32 n_in = 0, n_out = 0, afs = 0, n_accepted = 0;
+      u32 n_in = 0, n_out = 0, afs = 0, n_accepted = 0, ext_nh = 0;
 
       for (int i = 0; i < BGP_N_MSG_TYPES; i++)
 	{
@@ -764,7 +765,10 @@ show_bgp_neighbors_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 
       for (int i = 0; i < 2; i++)
 	if (p->conn_by_dir[i] != ~0 && bgp_conn_get (p->conn_by_dir[i])->state == state)
-	  afs = bgp_conn_get (p->conn_by_dir[i])->afs;
+	  {
+	    afs = bgp_conn_get (p->conn_by_dir[i])->afs;
+	    ext_nh = bgp_conn_get (p->conn_by_dir[i])->ext_nh;
+	  }
 
       bgp_show_row (&show);
       bgp_show_num (&show, "vrf", p->cfg.table_id);
@@ -789,6 +793,8 @@ show_bgp_neighbors_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
       else
 	bgp_show_str (&show, "bfd", p->bfd_up ? "up" : "down");
       bgp_show_str (&show, "afs", "%U", format_bgp_afs, state == BGP_STATE_ESTABLISHED ? afs : 0);
+      /* IPv4 unicast with IPv6 next hops, RFC 8950 */
+      bgp_show_str (&show, "ext_nh", state == BGP_STATE_ESTABLISHED && ext_nh ? "yes" : "no");
 
       if (p->last_error)
 	bgp_show_str (&show, "last_error", "%s %U", p->last_error_sent ? "sent" : "received",
