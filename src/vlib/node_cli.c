@@ -478,6 +478,18 @@ runtime_columns (int max, int use_time)
   return use_time ? runtime_columns_time : runtime_columns_clocks;
 }
 
+/* the thread of a runtime row, its name and the cpu it is pinned to */
+static void
+json_add_runtime_thread (clib_json_text_t *j, u32 thread)
+{
+  vlib_worker_thread_t *w = vlib_worker_threads + thread;
+
+  clib_json_add_number (j, "thread", thread);
+  clib_json_add_string (j, "thread_name", "%s", w->name);
+  if (w->cpu_id > -1)
+    clib_json_add_number (j, "cpu", w->cpu_id);
+}
+
 static void
 json_add_node_runtime (clib_json_text_t *j, vlib_main_t *vm, u32 thread, vlib_node_t *n,
 		       int use_time)
@@ -503,7 +515,7 @@ json_add_node_runtime (clib_json_text_t *j, vlib_main_t *vm, u32 thread, vlib_no
     max_per_vector = (f64) td->stats_total.max_clock / (f64) td->stats_total.max_clock_n;
 
   clib_json_add_object (j, 0);
-  clib_json_add_number (j, "thread", thread);
+  json_add_runtime_thread (j, thread);
   clib_json_add_string (j, "name", "%v", n->name);
   clib_json_add_string (j, "state", "%U", format_vlib_node_state, vm, n);
   clib_json_add_number (j, "calls", c);
@@ -641,7 +653,7 @@ show_node_runtime (vlib_main_t *vm, cli_ctx_t *ctx)
 
 		  dt = time_now - nm->time_last_runtime_stats_clear;
 		  clib_json_add_object (&jt, 0);
-		  clib_json_add_number (&jt, "thread", j);
+		  json_add_runtime_thread (&jt, j);
 		  clib_json_add_number (&jt, "time", dt);
 		  clib_json_add_number (&jt, "internal_vector_rate", internal_node_vector_rates[j]);
 		  clib_json_add_number (&jt, "loops_per_second", stat_vm->loops_per_second);
@@ -840,7 +852,7 @@ show_node (vlib_main_t *vm, cli_ctx_t *ctx)
   u8 *s = 0, *s2 = 0;
   u32 i, node_index = ~0, verbose = cli_flag (ctx, "verbose");
   char *type_str;
-  u64 cl, ca, v;
+  vlib_node_stats_t *stats = 0;
 
   if (cli_flag (ctx, "index"))
     node_index = cli_u64 (ctx, "index", ~0);
@@ -850,8 +862,33 @@ show_node (vlib_main_t *vm, cli_ctx_t *ctx)
   if (node_index >= vec_len (vm->node_main.nodes))
     return clib_error_return (0, "please specify valid node");
 
+  if (cli_flag (ctx, "counters"))
+    return vlib_node_counters_show (vm, ctx, node_index);
+
+  if (cli_is_structured (ctx))
+    return clib_error_return (0, "structured output is only for the counters of the node");
+
   n = vlib_get_node (vm, node_index);
+
+  /* the workers update the stats of their nodes, they are synced and taken
+   * at one moment, the rest of the node is changed only by this thread */
+  vlib_worker_thread_barrier_sync (vm);
   vlib_node_sync_stats (vm, n);
+  for (i = 0; verbose && i < vlib_get_n_threads (); i++)
+    {
+      vlib_main_t *tvm = vlib_get_main_by_index (i);
+      vlib_node_thread_data_t *td = vlib_node_get_thread_data (tvm, node_index);
+
+      vlib_node_sync_stats (tvm, vlib_get_node (tvm, node_index));
+      vec_add1 (stats, ((vlib_node_stats_t) {
+			 .calls = td->stats_total.calls - td->stats_last_clear.calls,
+			 .clocks = td->stats_total.clocks - td->stats_last_clear.clocks,
+			 .vectors = td->stats_total.vectors - td->stats_last_clear.vectors,
+			 .max_clock = td->stats_total.max_clock,
+			 .max_clock_n = td->stats_total.max_clock_n,
+		       }));
+    }
+  vlib_worker_thread_barrier_release (vm);
 
   switch (n->type)
     {
@@ -947,25 +984,15 @@ show_node (vlib_main_t *vm, cli_ctx_t *ctx)
 
   s = format (s, "\n%8s %=12s %=12s %=12s %=12s %=12s\n", "Thread", "Calls",
 	      "Clocks", "Vectors", "Max Clock", "Max Vectors");
-  for (i = 0; i < vlib_get_n_threads (); i++)
-    {
-      vlib_main_t *tvm = vlib_get_main_by_index (i);
-      vlib_node_thread_data_t *td = vlib_node_get_thread_data (tvm, node_index);
-
-      vlib_node_sync_stats (tvm, vlib_get_node (tvm, node_index));
-
-      cl = td->stats_total.clocks - td->stats_last_clear.clocks;
-      ca = td->stats_total.calls - td->stats_last_clear.calls;
-      v = td->stats_total.vectors - td->stats_last_clear.vectors;
-
-      s = format (s, "%=8u %=12lu %=12lu %=12lu %=12llu %=12llu\n", i, ca, cl, v,
-		  td->stats_total.max_clock, td->stats_total.max_clock_n);
-    }
+  vec_foreach_index (i, stats)
+    s = format (s, "%=8u %=12lu %=12lu %=12lu %=12llu %=12llu\n", i, stats[i].calls,
+		stats[i].clocks, stats[i].vectors, stats[i].max_clock, stats[i].max_clock_n);
 
   vlib_cli_output (vm, "%v", s);
 
 done:
 
+  vec_free (stats);
   vec_free (s);
   return 0;
 }
@@ -975,8 +1002,11 @@ VLIB_CLI_COMMAND (show_node_command, static) = {
   .short_help = "Show a node",
   .args = CLI_ARGS (CLI_ONEOF ("which", 0, CLI_VALUE ("node", cli_type_node, .help = "node name"),
 			       CLI_KEYWORD ("index", cli_type_u32, .help = "node index")),
+		    CLI_FLAG ("counters", .help = "show the counters of the node"),
 		    CLI_FLAG ("verbose", .help = "more details")),
   .handler = show_node,
+  .is_mp_safe = 1,
+  .is_structured = 1,
 };
 
 static clib_error_t *
