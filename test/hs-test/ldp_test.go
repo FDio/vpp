@@ -13,9 +13,11 @@ import (
 )
 
 func init() {
-	RegisterLdpTests(LdpIperfUdpTest, LdpIperfUdpVppInterruptModeTest, RedisBenchmarkTest,
-		LdpIperfTlsTcpTest, LdpIperfTcpTest, LdpIperfTcpReorderTest, LdpIperfReverseTcpReorderTest,
-		LdpIperfUdpReorderTest, LdpIperfReverseUdpReorderTest, LdpSocketBufSizesTest)
+	RegisterLdpSuite("LdpSuiteIperfUdp", LdpIperfUdpTest, LdpIperfUdpVppInterruptModeTest,
+		LdpIperfUdpReorderTest, LdpIperfReverseUdpReorderTest)
+	RegisterLdpSuite("LdpSuiteIperfTcp", LdpIperfTlsTcpTest, LdpIperfTcpTest, LdpIperfTcpReorderTest,
+		LdpIperfReverseTcpReorderTest)
+	RegisterLdpSuite("LdpSuiteMisc", RedisBenchmarkTest, LdpSocketBufSizesTest)
 	RegisterLdpMWTests(LdpIperfUdpMWTest)
 }
 

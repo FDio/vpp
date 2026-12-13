@@ -11,7 +11,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 )
 
-var ldpTests = map[string][]func(s *LdpSuite){}
 var ldpSoloTests = map[string][]func(s *LdpSuite){}
 var ldpMWTests = map[string][]func(s *LdpSuite){}
 
@@ -32,9 +31,6 @@ type LdpSuite struct {
 	}
 }
 
-func RegisterLdpTests(tests ...func(s *LdpSuite)) {
-	ldpTests[GetTestFilename()] = tests
-}
 func RegisterSoloLdpTests(tests ...func(s *LdpSuite)) {
 	ldpSoloTests[GetTestFilename()] = tests
 }
@@ -187,26 +183,24 @@ func (s *LdpSuite) setupClientVpp(clientContainer *Container) {
 	AssertNil(err, fmt.Sprint(err))
 }
 
-var _ = Describe("LdpSuite", Ordered, ContinueOnFailure, Label("LDP", "VCL"), func() {
-	var s LdpSuite
-	BeforeAll(func() {
-		s.SetupSuite()
-	})
-	BeforeEach(func() {
-		s.SetupTest()
-	})
-	AfterAll(func() {
-		s.TeardownSuite()
+func RegisterLdpSuite(name string, tests ...func(s *LdpSuite)) {
+	filename := GetTestFilename()
+	Describe(name, Ordered, ContinueOnFailure, Label("LDP", "VCL"), func() {
+		var s LdpSuite
+		BeforeAll(func() {
+			s.SetupSuite()
+		})
+		BeforeEach(func() {
+			s.SetupTest()
+		})
+		AfterAll(func() {
+			s.TeardownSuite()
+		})
+		AfterEach(func() {
+			s.TeardownTest()
+		})
 
-	})
-	AfterEach(func() {
-		s.TeardownTest()
-	})
-
-	// https://onsi.github.io/ginkgo/#dynamically-generating-specs
-	for filename, tests := range ldpTests {
 		for _, test := range tests {
-			test := test
 			pc := reflect.ValueOf(test).Pointer()
 			funcValue := runtime.FuncForPC(pc)
 			testName := filename + "/" + strings.Split(funcValue.Name(), ".")[2]
@@ -215,8 +209,8 @@ var _ = Describe("LdpSuite", Ordered, ContinueOnFailure, Label("LDP", "VCL"), fu
 				test(&s)
 			}, SpecTimeout(TestTimeout))
 		}
-	}
-})
+	})
+}
 
 var _ = Describe("LdpSuiteSolo", Ordered, ContinueOnFailure, Serial, Label("LDP", "VCL"), func() {
 	var s LdpSuite

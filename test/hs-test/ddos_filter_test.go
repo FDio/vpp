@@ -8,7 +8,7 @@ import (
 )
 
 func init() {
-	RegisterVethTests(DDoSFilterIcmpDropTest, DDoSFilterTcpPortDropTest, DDoSFilterPermitOverrideTest,
+	RegisterVethsSuite("VethsSuiteDDoS", DDoSFilterIcmpDropTest, DDoSFilterTcpPortDropTest, DDoSFilterPermitOverrideTest,
 		DDoSFilterRuleDeleteTest, DDoSFilterTupleMergeTest)
 }
 

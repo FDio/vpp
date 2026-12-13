@@ -34,7 +34,7 @@ import (
 )
 
 func init() {
-	RegisterVethTests(HttpCliTest, HttpCliConnectErrorTest, HttpCliConnectNoRouteTest,
+	RegisterVethsSuite("VethsSuiteHttp1", HttpCliTest, HttpCliConnectErrorTest, HttpCliConnectNoRouteTest,
 		HttpCliListenTcpPortInUseTest, HttpCliTlsTest, HttpCliEchoTest)
 	RegisterSoloVethTests(HttpClientGetMemLeakTest)
 	RegisterHttp1Suite("Http1Suite", HeaderServerTest, HttpPersistentConnectionTest, HttpPipeliningTest,

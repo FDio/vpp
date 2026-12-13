@@ -37,12 +37,7 @@ type HsiSuite struct {
 	}
 }
 
-var hsiTests = map[string][]func(s *HsiSuite){}
 var hsiMWTests = map[string][]func(s *HsiSuite){}
-
-func RegisterHsiTests(tests ...func(s *HsiSuite)) {
-	hsiTests[GetTestFilename()] = tests
-}
 
 func RegisterHsiMWTests(tests ...func(s *HsiSuite)) {
 	hsiMWTests[GetTestFilename()] = tests
@@ -696,24 +691,24 @@ func AssertProxyLiteHsiCleanups(vpp *VppInstance, want int) string {
 	return lastOutput
 }
 
-var _ = Describe("HsiSuite", Ordered, ContinueOnFailure, Label("HSI"), func() {
-	var s HsiSuite
-	BeforeAll(func() {
-		s.SetupSuite()
-	})
-	BeforeEach(func() {
-		s.SetupTest()
-	})
-	AfterAll(func() {
-		s.TeardownSuite()
-	})
-	AfterEach(func() {
-		s.TeardownTest()
-	})
+func RegisterHsiSuite(name string, tests ...func(s *HsiSuite)) {
+	filename := GetTestFilename()
+	Describe(name, Ordered, ContinueOnFailure, Label("HSI"), func() {
+		var s HsiSuite
+		BeforeAll(func() {
+			s.SetupSuite()
+		})
+		BeforeEach(func() {
+			s.SetupTest()
+		})
+		AfterAll(func() {
+			s.TeardownSuite()
+		})
+		AfterEach(func() {
+			s.TeardownTest()
+		})
 
-	for filename, tests := range hsiTests {
 		for _, test := range tests {
-			test := test
 			pc := reflect.ValueOf(test).Pointer()
 			funcValue := runtime.FuncForPC(pc)
 			testName := filename + "/" + strings.Split(funcValue.Name(), ".")[2]
@@ -722,8 +717,8 @@ var _ = Describe("HsiSuite", Ordered, ContinueOnFailure, Label("HSI"), func() {
 				test(&s)
 			}, SpecTimeout(TestTimeout))
 		}
-	}
-})
+	})
+}
 
 var _ = DescribeMWSuite("HsiMWSuite", []string{"HSI", "Solo", "MW"}, func() {
 	var s HsiSuite
