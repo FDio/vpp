@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	. "fd.io/hs-test/infra"
@@ -30,7 +31,7 @@ func init() {
 		HsiProxyLiteUdpDrainTimeoutTest, HsiProxyLiteDrainTransportClosedTest, HsiProxyLiteLossTest,
 		HsiProxyLiteDrainActiveSenderTest, HsiProxyLiteUdpDrainIcmpTest,
 		HsiTrackerTcpDrainedRstTest, HsiProxyLiteClientCloseWhileConnectingTest,
-		HsiProxyLiteDrainTransportDeletedTest)
+		HsiProxyLiteDrainTransportDeletedTest, HsiProxyLiteDrainRtoTest)
 	RegisterHsiMWTests(HsiProxyLiteOffloadMWTest, HsiProxyLiteRepeatedOffloadMWTest,
 		HsiProxyLiteDrainOffloadMWTest,
 		HsiProxyLiteUdpConnectedMWTest, HsiProxyLiteUdpDrainOffloadMWTest,
@@ -758,6 +759,48 @@ func runHsiProxyLiteDrainTransportClosedTest(s *HsiSuite) {
 	AssertNotNil(<-finished)
 	AssertProxyLiteSessionsCleaned(s)
 	AssertProxyLiteHsiCleanups(vpp, 2)
+}
+
+// A drain recovers losses by rto, as hsi consumes the acks. The drained data is
+// dropped until rtos mark it lost, then the retransmits get through. More is
+// queued than one flight, so tcp keeps sending as hsi's acks arrive, and its loss
+// state must follow them. The drain completes
+func HsiProxyLiteDrainRtoTest(s *HsiSuite) {
+	s.SetupNginxServer()
+	vpp := s.Containers.Vpp.VppInstance
+	Log(vpp.Vppctl("hsi tcp drain-timeout 30"))
+	dropData := s.DropServerDataSegments()
+	defer dropData()
+	unblock := s.BlockServerReplies()
+	defer unblock()
+	s.StartProxyLiteTcp4("hsi-offload")
+
+	uploadFileName := MakeProxyLiteUploadFile()
+	defer os.Remove(uploadFileName)
+
+	uri := fmt.Sprintf("http://%s:%d/upload/hsi-proxy-lite-drain-rto", s.ServerAddr(),
+		s.Ports.Server)
+	finished := startCurlHttpRequest(uri, s.NetNamespaces.Client, "201", 60,
+		"-T", uploadFileName, "-H", "Expect:")
+
+	WaitProxyLitePendingRxAtLeast(vpp, 32<<10)
+	unblock()
+	WaitProxyLiteTracked(vpp, func() {})
+	// The first rto can be 3s, after a syn retransmit while replies were blocked
+	stats := ""
+	for i := 0; i < 150 && !strings.Contains(stats, "timer retransmit events"); i++ {
+		time.Sleep(100 * time.Millisecond)
+		stats = vpp.Vppctl("show tcp stats")
+	}
+	Log(stats)
+	AssertContains(stats, "timer retransmit events")
+	dropData()
+
+	AssertNil(<-finished)
+	hsi := WaitHsiCounterAtLeast(vpp, "tcp-drain-completed", 2)
+	Log(hsi)
+	AssertEqual(0, HsiCounterValue(hsi, "tcp-drain-stalled"))
+	AssertProxyLiteSessionsCleaned(s)
 }
 
 // Tracked flows must survive loss in both directions, i.e., out of order
