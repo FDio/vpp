@@ -888,10 +888,12 @@ session_test_namespace (vlib_main_t * vm, unformat_input_t * input)
     .name = server_name,
   };
 
+  /* sep only initializes the head of the sep_ext union, the rest would be stack garbage */
   vnet_listen_args_t bind_args = {
-    .sep = server_sep,
+    .sep_ext = SESSION_ENDPOINT_CFG_NULL,
     .app_index = 0,
   };
+  bind_args.sep = server_sep;
 
   vnet_connect_args_t connect_args = {
     .app_index = 0,
@@ -1557,10 +1559,12 @@ session_test_rules (vlib_main_t * vm, unformat_input_t * input)
     .name = format (0, "session_test"),
   };
 
+  /* sep only initializes the head of the sep_ext union, the rest would be stack garbage */
   vnet_listen_args_t bind_args = {
-    .sep = server_sep,
+    .sep_ext = SESSION_ENDPOINT_CFG_NULL,
     .app_index = 0,
   };
+  bind_args.sep = server_sep;
 
   /*
    * Attach server with global and local default scope
