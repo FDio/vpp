@@ -546,6 +546,7 @@ app_rx_mqs_alloc (application_t *app)
 
   eqs->ssvm.ssvm_size = svm_msg_q_size_to_alloc (cfg) * n_mqs + (1 << 20);
   eqs->ssvm.name = format (0, "%v-rx-mqs-seg%c", app->name, 0);
+  eqs->ssvm.no_heap = 1;
 
   if (ssvm_server_init (&eqs->ssvm, SSVM_SEGMENT_MEMFD))
     {

@@ -191,6 +191,7 @@ segment_manager_add_segment_inline (segment_manager_t *sm, uword segment_size,
   fs->ssvm.ssvm_size = segment_size;
   fs->ssvm.name = seg_name;
   fs->ssvm.requested_va = 0;
+  fs->ssvm.no_heap = 1;
 
   if ((rv = ssvm_server_init (&fs->ssvm, props->segment_type)))
     {

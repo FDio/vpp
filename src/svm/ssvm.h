@@ -76,6 +76,7 @@ typedef struct
   u32 my_pid;
   u8 *name;
   u8 numa;			/**< UNUSED: numa requested at alloc time */
+  u8 no_heap;			/**< memory is managed by the user, e.g. fifo segments */
   int is_server;
   int huge_page;
   int fd; /**< memfd segments */
