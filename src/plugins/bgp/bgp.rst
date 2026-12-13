@@ -371,4 +371,24 @@ Showing the state
    with ``*``, a path is ``rejected`` by the import policy or ``unreachable``
    if its next hop is.
 
+``show bgp update-groups``
+   The update groups with their peers and the number of routes they were
+   sent.
+
 All of them take ``| json``.
+
+Update groups
+-------------
+
+The established peers whose routes are the same are in one update group: the
+peers of a VRF of the same type, iBGP, route reflector client or eBGP with
+the same AS, with the same export policy, local address and negotiated
+capabilities. The group keeps one Adj-RIB-Out, and encodes each UPDATE once
+for all of its peers. A peer which comes up gets the routes of its group, a
+peer whose export policy changes moves to another group, and gets the
+difference.
+
+So the routes of a group are the same for all of its peers, an eBGP peer is
+not sent the routes whose AS path has its AS, which it would drop, and a
+route reflector client gets its own routes back, which it drops by their
+ORIGINATOR_ID.

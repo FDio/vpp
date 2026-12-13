@@ -542,6 +542,52 @@ class TestBGP(VppTestCase):
                 f"set bgp neighbor 192.0.2.99 remote-as {AS_B} route-reflector-client"
             )
 
+    def groups(self, vrf):
+        rows = json.loads(self.vapi.cli("show bgp update-groups | json"))
+        return [r for r in rows if r["vrf"] == vrf]
+
+    def test_update_groups(self):
+        """Peers whose routes are the same share their UPDATEs"""
+        a, b, c = (i.local_ip4 for i in self.lo_interfaces)
+        prefix = "198.51.100.0/24"
+        self.cli(f"set bgp asn {AS_A} router-id {ID_B} vrf 1")
+        self.cli(f"set bgp asn {AS_A} router-id {ID_C} vrf 2")
+        self.cli(f"set bgp network {prefix}")
+        self.cli("set bgp policy none term 10 reject")
+
+        def add_peers(c_policy=""):
+            for addr, vrf, pol in ((b, 1, ""), (c, 2, c_policy)):
+                self.cli(
+                    f"set bgp neighbor {addr} remote-as {AS_A} local-address {a} {pol}"
+                )
+                self.cli(
+                    f"set bgp neighbor {a} remote-as {AS_A} vrf {vrf} local-address {addr}"
+                )
+
+        # B and C are in one group of A
+        add_peers()
+        self.wait_established()
+        for vrf in (1, 2):
+            self.wait_for(lambda: prefix in self.routes(vrf), remark=f"route in {vrf}")
+        groups = self.groups(0)
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(sorted(groups[0]["neighbors"].split()), [b, c])
+        self.assertEqual(groups[0]["routes"], 1)
+
+        # C moves to a group of its own with its export policy, the route is
+        # withdrawn from C only, and C comes back without it
+        add_peers("export-policy none")
+        self.wait_for(lambda: prefix not in self.routes(2), remark="withdrawal")
+        self.assertIn(prefix, self.routes(1))
+        groups = {g["neighbors"]: g for g in self.groups(0)}
+        self.assertEqual(sorted(groups), [b, c])
+        self.assertEqual(groups[c]["routes"], 0)
+        add_peers()
+        self.wait_for(lambda: prefix in self.routes(2), remark="route again")
+        self.assertEqual(len(self.groups(0)), 1)
+        for n in self.neighbors():
+            self.assertEqual(n["state"], "established")
+
     def clear_session(self, local_ip):
         """closes the TCP connection of the BGP session from the address as
         if it failed, no NOTIFICATION is sent"""

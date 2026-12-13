@@ -38,8 +38,8 @@
 /* bytes read from a session before the others get their turn */
 #define BGP_RX_BUDGET (64 << 10)
 
-/* destinations whose best path is chosen, or which are flushed to a
-   connection, in a run of the RIB before the other processes get their turn */
+/* destinations whose best path is chosen, or which are flushed to an update
+   group, in a run of the RIB before the other processes get their turn */
 #define BGP_RIB_BUDGET 1024
 
 extern vlib_log_class_registration_t bgp_log;
@@ -212,7 +212,8 @@ typedef struct
   u32 best;
   /* peer and attributes of the best path when it was chosen last */
   u32 best_peer, best_attr;
-  /* number of connections which advertised it, or which have it pending */
+  /* number of update groups which advertised it, or which have it pending,
+     and of the connections which may need its withdrawal */
   u32 n_adj_out, n_pending;
   u8 in_queue;
   /* the highest local_id of the paths so far */
@@ -312,14 +313,13 @@ typedef struct
 
   /* the local address of the session */
   ip46_address_t lcl_ip;
-  /* Adj-RIB-Out, the attributes which were sent by bgp_adj_out_key, and
-     the destinations whose advertisement may change */
-  uword *adj_out[BGP_N_AFS];
-  uword *pending[BGP_N_AFS];
-  /* the pending destinations which are flushed, in batches from flush_next,
-     those which change meanwhile are pending again */
-  u32 *flushing[BGP_N_AFS];
-  u32 flush_next[BGP_N_AFS];
+  /* the update group, ~0 if it is not established */
+  u32 group_index;
+  /* bitmap of bgp_af_t whose Adj-RIB-Out of the group is sent to the
+     connection, as it is new in the group, and the keys which it had from
+     its old group, which are withdrawn unless the new one has them */
+  u8 replay_afs;
+  u64 *old_keys[BGP_N_AFS];
   /* bitmaps of bgp_af_t whose NLRI carry the path identifiers of RFC 7911,
      those which VPP receives and those which it sends */
   u8 add_path_rx, add_path_tx;
@@ -334,10 +334,42 @@ typedef struct
   /* bitmap of bgp_af_t whose End-of-RIB is sent after the pending
      destinations, RFC 4724 */
   u8 eor_pending;
-  u8 in_out_queue;
 } bgp_conn_t;
 
-/* the key of a route in the Adj-RIB-Out of a connection, the index of the
+/* Established connections whose routes are the same, they share the
+   Adj-RIB-Out, and its UPDATEs are encoded once for all of them. The
+   fields up to conns are all which the routes depend on. */
+typedef struct
+{
+  u32 table_id;
+  u32 local_as;
+  /* of an eBGP group, a route whose AS path has it is not sent */
+  u32 peer_as;
+  ip4_address_t cluster_id;
+  /* the next hop of the routes the speaker is the next hop of */
+  ip46_address_t lcl_ip;
+  /* of peers on IPv6 link-local addresses */
+  u32 sw_if_index;
+  u8 is_ibgp;
+  u8 route_reflector_client;
+  u8 as4;
+  u8 afs;
+  u8 add_path_tx;
+  u8 *export_policy;
+
+  u32 *conns;
+  /* Adj-RIB-Out, the attributes which were sent by bgp_adj_out_key, and
+     the destinations whose advertisement may change */
+  uword *adj_out[BGP_N_AFS];
+  uword *pending[BGP_N_AFS];
+  /* the pending destinations which are flushed, in batches from flush_next,
+     those which change meanwhile are pending again */
+  u32 *flushing[BGP_N_AFS];
+  u32 flush_next[BGP_N_AFS];
+  u8 in_out_queue;
+} bgp_group_t;
+
+/* the key of a route in the Adj-RIB-Out of a group, the index of the
    destination, with the local ID of the path if it sends path identifiers */
 static_always_inline u64
 bgp_adj_out_key (u32 dest_index, u32 local_id)
@@ -566,7 +598,8 @@ typedef struct
   u32 dest_queue_next;
   /* the candidates for ECMP of a destination */
   bgp_path_t *multipath_paths;
-  /* connections whose Adj-RIB-Out has pending destinations, from
+  bgp_group_t *groups;
+  /* update groups with pending destinations, or new connections, from
      out_queue_next */
   u32 *out_queue;
   u32 out_queue_next;
@@ -753,8 +786,8 @@ void bgp_policy_term_apply (bgp_policy_term_t *t, bgp_attr_t *a, u32 local_as);
 /* update.c */
 void bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len);
 void bgp_route_refresh_input (bgp_conn_t *c, u8 *msg);
-void bgp_update_send (bgp_conn_t *c, bgp_af_t af, u32 attr_index, u64 *keys);
-void bgp_withdraw_send (bgp_conn_t *c, bgp_af_t af, u64 *keys);
+void bgp_update_send (bgp_group_t *g, u32 *conns, bgp_af_t af, u32 attr_index, u64 *keys);
+void bgp_withdraw_send (bgp_group_t *g, u32 *conns, bgp_af_t af, u64 *keys);
 void bgp_eor_send (bgp_conn_t *c, bgp_af_t af);
 
 /* format.c */
