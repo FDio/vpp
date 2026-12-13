@@ -349,6 +349,7 @@ fifo_segment_create (fifo_segment_main_t * sm, fifo_segment_create_args_t * a)
   fs->ssvm.my_pid = getpid ();
   fs->ssvm.name = format (0, "%s%c", a->segment_name, 0);
   fs->ssvm.requested_va = baseva;
+  fs->ssvm.no_heap = 1;
 
   if ((rv = ssvm_server_init (&fs->ssvm, a->segment_type)))
     {
@@ -1566,9 +1567,9 @@ format_fifo_segment (u8 * s, va_list * args)
   active_fifos = fifo_segment_num_fifos (fs);
   free_fifos = fifo_segment_num_free_fifos (fs);
 
-  s = format (s, "%U%v type: %U size: %U active fifos: %u", format_white_space,
-	      2, ssvm_name (&fs->ssvm), format_fifo_segment_type, fs,
-	      format_memory_size, size, active_fifos);
+  s = format (s, "%U%s type: %U size: %U active fifos: %u", format_white_space, 2,
+	      ssvm_name (&fs->ssvm), format_fifo_segment_type, fs, format_memory_size, size,
+	      active_fifos);
 
   if (!verbose)
     return s;

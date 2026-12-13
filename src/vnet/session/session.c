@@ -1784,6 +1784,7 @@ session_vpp_wrk_mqs_alloc (session_main_t *smm)
   mqs_seg->ssvm.ssvm_size = mqs_seg_size;
   mqs_seg->ssvm.my_pid = getpid ();
   mqs_seg->ssvm.name = format (0, "%s%c", "session: wrk-mqs-segment", 0);
+  mqs_seg->ssvm.no_heap = 1;
 
   if (ssvm_server_init (&mqs_seg->ssvm, SSVM_SEGMENT_MEMFD))
     {

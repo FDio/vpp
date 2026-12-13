@@ -85,6 +85,9 @@ ssvm_server_init_memfd (ssvm_private_t * memfd)
   sh->ssvm_va = pointer_to_uword (sh);
   sh->type = SSVM_SEGMENT_MEMFD;
 
+  if (memfd->no_heap)
+    return 0;
+
   page_size = clib_mem_get_page_size ();
   sh->heap = clib_mem_create_heap (((u8 *) sh) + page_size,
 				   memfd->ssvm_size - page_size,
@@ -178,7 +181,7 @@ ssvm_server_init_private (ssvm_private_t * ssvm)
 {
   uword page_size, log2_page_size, rnd_size = 0;
   ssvm_shared_header_t *sh;
-  clib_mem_heap_t *heap, *oldheap;
+  clib_mem_heap_t *heap = 0, *oldheap;
 
   log2_page_size = clib_mem_get_log2_page_size ();
   if (log2_page_size == 0)
@@ -199,15 +202,18 @@ ssvm_server_init_private (ssvm_private_t * ssvm)
       return SSVM_API_ERROR_CREATE_FAILURE;
     }
 
-  heap = clib_mem_create_heap ((u8 *) sh + page_size, rnd_size,
-			       1 /* locked */ , "ssvm server private");
-  if (heap == 0)
+  if (ssvm->no_heap == 0)
     {
-      clib_unix_warning ("heap alloc");
-      return -1;
-    }
+      heap = clib_mem_create_heap ((u8 *) sh + page_size, rnd_size, 1 /* locked */,
+				   "ssvm server private");
+      if (heap == 0)
+	{
+	  clib_unix_warning ("heap alloc");
+	  return -1;
+	}
 
-  rnd_size = clib_mem_get_heap_free_space (heap);
+      rnd_size = clib_mem_get_heap_free_space (heap);
+    }
 
   ssvm->ssvm_size = rnd_size;
   ssvm->is_server = 1;
@@ -223,9 +229,12 @@ ssvm_server_init_private (ssvm_private_t * ssvm)
   sh->ssvm_va = pointer_to_uword (sh);
   sh->type = SSVM_SEGMENT_PRIVATE;
 
-  oldheap = ssvm_push_heap (sh);
-  sh->name = format (0, "%s", ssvm->name);
-  ssvm_pop_heap (oldheap);
+  if (heap)
+    {
+      oldheap = ssvm_push_heap (sh);
+      sh->name = format (0, "%s", ssvm->name);
+      ssvm_pop_heap (oldheap);
+    }
 
   return 0;
 }
@@ -241,7 +250,8 @@ void
 ssvm_delete_private (ssvm_private_t * ssvm)
 {
   vec_free (ssvm->name);
-  clib_mem_destroy_heap (ssvm->sh->heap);
+  if (ssvm->sh->heap)
+    clib_mem_destroy_heap (ssvm->sh->heap);
   clib_mem_vm_unmap (ssvm->sh);
 }
 
@@ -272,5 +282,5 @@ ssvm_type (const ssvm_private_t * ssvm)
 u8 *
 ssvm_name (const ssvm_private_t * ssvm)
 {
-  return ssvm->sh->name;
+  return ssvm->name;
 }
