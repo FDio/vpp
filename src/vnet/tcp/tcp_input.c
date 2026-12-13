@@ -676,7 +676,14 @@ tcp_loss_account_recovery_ack (tcp_connection_t *tc, tcp_ack_ctx_t *ac, u8 has_s
 	}
       tc->rxt_delivered = clib_min (tc->rxt_delivered + ac->bytes_acked, tc->snd_rxt_bytes);
       if (ac->ack_flags & TCP_ACK_F_DUPACK)
-	tc->prr_delivered += clib_min (tc->snd_mss, tc->snd_nxt - tc->snd_una);
+	{
+	  /* A segment each, until the dupacks add up to what is outstanding, as the pipe counts
+	   * them, see tcp_bytes_out. Extra dupacks deliver nothing (RFC 9937) */
+	  u32 outstanding = tc->snd_nxt - tc->snd_una;
+	  u32 counted = (u32) (tc->rcv_dupacks - 1) * tc->snd_mss;
+	  if (counted < outstanding)
+	    tc->prr_delivered += clib_min (tc->snd_mss, outstanding - counted);
+	}
       else
 	/* A partial ack delivered at least the resent segment, dupacks counted the rest */
 	tc->prr_delivered +=

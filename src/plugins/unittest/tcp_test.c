@@ -11867,6 +11867,79 @@ tcp_test_tamper_nosack_tail (vlib_main_t *vm)
   return rv;
 }
 
+/* Without sack, each dupack delivers a segment until the dupacks add up to what is outstanding,
+ * as the pipe counts them, see tcp_bytes_out. Extra dupacks deliver nothing (RFC 9937). Runs on
+ * the connection's thread, see tcp_e2e_call_on_thread */
+static int
+tcp_test_nosack_dupacks_steps (void *arg)
+{
+  tcp_test_e2e_steps_args_t *a = arg;
+  vlib_main_t *vm = vlib_get_main ();
+  tcp_connection_t *tc = a->ctx->client_tc, saved = *tc;
+  svm_fifo_t *tx_fifo = a->ctx->client_s->tx_fifo;
+  u8 payload[1000] = {};
+  u32 base = tc->snd_una, i;
+  int ok;
+
+  ok = svm_fifo_enqueue (tx_fifo, sizeof (payload), payload) == (int) sizeof (payload);
+
+  /* 10 segments out and recovery entered on the third dupack without sack. The ack encodes the
+   * window exactly, so the dupacks don't change it */
+  tc->snd_nxt = base + 1000;
+  tc->bytes_out += 1000;
+  tc->snd_mss = 100;
+  tc->snd_wnd = tc->snd_wnd_max = 4096 << tc->snd_wscale;
+  tc->cwnd = 1000;
+  tc->cc_algo = tcp_cc_algo_get (TCP_CC_NEWRENO);
+  tc->rcv_opts.flags = 0;
+  tc->connection.flags &= ~TRANSPORT_CONNECTION_F_IS_TX_PACED;
+  tc->rcv_dupacks = 3;
+  tcp_loss_enter_recovery (tc);
+
+  /* Seven more dupacks count the rest of the flight, a segment each, and two extra deliver
+   * nothing */
+  for (i = 0; ok && i < 9; i++)
+    ok = !tcp_test_lost_rxt_inject (vm, tc, base, 0, 0, 0, 0);
+  ok = TCP_TEST_I ((ok && tcp_in_fastrecovery (tc) && tc->rcv_dupacks == 12 &&
+		    tc->prr_delivered == 700 && !tcp_flight_size (tc)),
+		   "nosack_dupacks: dupacks deliver up to what is outstanding (dupacks %u, "
+		   "delivered %u, in flight %u)",
+		   tc->rcv_dupacks, tc->prr_delivered, tcp_flight_size (tc));
+
+  tcp_connection_timers_reset (tc);
+  svm_fifo_dequeue_drop_all (tx_fifo);
+  *tc = saved;
+  return !ok;
+}
+
+static int
+tcp_test_tamper_nosack_dupacks (vlib_main_t *vm)
+{
+  tcp_e2e_params_t params = {
+    .name = "nosack_dupacks",
+    .client_addr = 0x4a4a4a01,
+    .server_addr = 0x4b4b4b01,
+    .client_vrf = 0,
+    .server_vrf = 2,
+    .server_port = 2315,
+    .secret = 2314,
+  };
+  tcp_test_e2e_steps_args_t args;
+  tcp_e2e_ctx_t ctx;
+  int rv = 1;
+
+  if (TCP_TEST_I (!tcp_e2e_setup (vm, &ctx, &params), "nosack_dupacks: e2e setup"))
+    {
+      args = (tcp_test_e2e_steps_args_t) { .ctx = &ctx };
+      rv = tcp_e2e_call_on_thread (vm, ctx.client_tc->c_thread_index, tcp_test_nosack_dupacks_steps,
+				   &args);
+    }
+
+  if (!tcp_e2e_teardown (vm, &ctx))
+    rv = 1;
+  return rv;
+}
+
 /* Custom tx as for app writes, with the session worker's send params. Frees what it sent */
 static u32
 tcp_test_custom_tx (vlib_main_t *vm, tcp_connection_t *tc)
@@ -13799,6 +13872,7 @@ tcp_test_tamper (vlib_main_t *vm, unformat_input_t *input)
     { "rescue", tcp_test_tamper_rescue },
     { "prr-safe-ack", tcp_test_tamper_prr_safe_ack },
     { "nosack-tail", tcp_test_tamper_nosack_tail },
+    { "nosack-dupacks", tcp_test_tamper_nosack_dupacks },
     { "recovery-app-data", tcp_test_tamper_recovery_app_data },
     { "rto", tcp_test_tamper_rto },
     { "rto-head", tcp_test_tamper_rto_head },
