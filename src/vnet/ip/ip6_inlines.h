@@ -132,7 +132,6 @@ ip6_locate_header (vlib_buffer_t *b, ip6_header_t *ip, int find_hdr_type,
   return -1;
 }
 
-
 /**
  * Push IPv6 header to buffer
  *
@@ -142,22 +141,23 @@ ip6_locate_header (vlib_buffer_t *b, ip6_header_t *ip, int find_hdr_type,
  * @param dst - destination IP
  * @param prot - payload proto
  * @param flow_label - flow label
+ * @param dscp - differentiated services code point
  *
  * @return - pointer to start of IP header
  */
 always_inline void *
-vlib_buffer_push_ip6_custom (vlib_main_t * vm, vlib_buffer_t * b,
-			     ip6_address_t * src, ip6_address_t * dst,
-			     int proto, u32 flow_label)
+vlib_buffer_push_ip6_custom (vlib_main_t *vm, vlib_buffer_t *b, ip6_address_t *src,
+			     ip6_address_t *dst, int proto, u32 flow_label, u8 dscp)
 {
   ip6_header_t *ip6h;
   u16 payload_length;
 
   /* make some room */
   ip6h = vlib_buffer_push_uninit (b, sizeof (ip6_header_t));
-  ASSERT (flow_label < 1 << 20);
+  ASSERT (flow_label < 1 << 20 && dscp < 1 << 6);
+  /* the dscp is the top 6 bits of the traffic class, after the version */
   ip6h->ip_version_traffic_class_and_flow_label =
-    clib_host_to_net_u32 ((0x6 << 28) | flow_label);
+    clib_host_to_net_u32 ((0x6 << 28) | ((u32) dscp << 22) | flow_label);
 
   /* calculate ip6 payload length */
   payload_length = vlib_buffer_length_in_chain (vm, b);
@@ -192,9 +192,7 @@ always_inline void *
 vlib_buffer_push_ip6 (vlib_main_t * vm, vlib_buffer_t * b,
 		      ip6_address_t * src, ip6_address_t * dst, int proto)
 {
-  return vlib_buffer_push_ip6_custom (vm, b, src, dst, proto,
-				      0 /* flow label */ );
-
+  return vlib_buffer_push_ip6_custom (vm, b, src, dst, proto, 0 /* flow label */, 0 /* dscp */);
 }
 
 #endif /* included_ip_ip6_h */
