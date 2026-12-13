@@ -8,7 +8,23 @@
 
 #include <vnet/ip/ip.h>
 #include <vnet/ipsec/ipsec.h>
-#include <vnet/ipsec/ipsec.api_enum.h>
+
+#define ah_encrypt_errors(_)                                                                       \
+  _ (I, PACKETS, RX_PKTS, "AH pkts received")                                                      \
+  _ (E, PACKETS, CRYPTO_ENGINE_ERROR, "crypto engine error (packet dropped)")                      \
+  _ (E, PACKETS, SEQ_CYCLED, "sequence number cycled (packet dropped)")
+
+VLIB_NODE_COUNTERS_ENUM (AH_ENCRYPT_ERROR, ah_encrypt_errors);
+
+#define ah_decrypt_errors(_)                                                                       \
+  _ (I, PACKETS, RX_PKTS, "AH pkts received")                                                      \
+  _ (E, PACKETS, DECRYPTION_FAILED, "AH decryption failed")                                        \
+  _ (E, PACKETS, INTEG_ERROR, "Integrity check failed")                                            \
+  _ (E, PACKETS, NO_TAIL_SPACE, "not enough buffer tail space (dropped)")                          \
+  _ (E, PACKETS, DROP_FRAGMENTS, "IP fragments drop")                                              \
+  _ (E, PACKETS, REPLAY, "SA replayed packet")
+
+VLIB_NODE_COUNTERS_ENUM (AH_DECRYPT_ERROR, ah_decrypt_errors);
 
 typedef struct
 {

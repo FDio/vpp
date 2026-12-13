@@ -5,10 +5,19 @@
 /* ip/ip6_neighbor.c: IP6 neighbor handling */
 
 #include <vnet/ip-neighbor/ip6_neighbor.h>
-#include <vnet/ip-neighbor/ip_neighbor.api_enum.h>
 #include <vnet/util/throttle.h>
 #include <vnet/fib/fib_sas.h>
 #include <vnet/ip/ip_sas.h>
+
+#define ip6_neighbor_errors(_)                                                                     \
+  _ (I, PACKETS, THROTTLED, "throttled")                                                           \
+  _ (E, PACKETS, DROP, "address overflow drops")                                                   \
+  _ (I, PACKETS, REQUEST_SENT, "neighbor solicitations sent")                                      \
+  _ (E, PACKETS, NO_SOURCE_ADDRESS, "no source address for ND solicitation")                       \
+  _ (E, PACKETS, NO_BUFFERS, "no buffers")
+
+VLIB_NODE_COUNTERS_ENUM (IP6_NEIGHBOR_ERROR, ip6_neighbor_errors);
+static vlib_node_counters_t ip6_neighbor_error_counters = VLIB_NODE_COUNTERS (ip6_neighbor_errors);
 
 /** ND throttling */
 static throttle_t nd_throttle;
@@ -261,8 +270,7 @@ VLIB_REGISTER_NODE (ip6_glean_node) =
   .name = "ip6-glean",
   .vector_size = sizeof (u32),
   .format_trace = format_ip6_forward_next_trace,
-  .n_errors = IP6_NEIGHBOR_N_ERROR,
-  .error_counters = ip6_neighbor_error_counters,
+  .counters = ip6_neighbor_error_counters,
   .n_next_nodes = IP6_NBR_N_NEXT,
   .next_nodes =
   {
@@ -276,8 +284,7 @@ VLIB_REGISTER_NODE (ip6_discover_neighbor_node) =
   .name = "ip6-discover-neighbor",
   .vector_size = sizeof (u32),
   .format_trace = format_ip6_forward_next_trace,
-  .n_errors = IP6_NEIGHBOR_N_ERROR,
-  .error_counters = ip6_neighbor_error_counters,
+  .counters = ip6_neighbor_error_counters,
   .n_next_nodes = IP6_NBR_N_NEXT,
   .next_nodes =
   {

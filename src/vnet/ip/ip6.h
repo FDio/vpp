@@ -19,6 +19,58 @@
 #include <vnet/ip/ip_interface.h>
 #include <vnet/ip/ip_flow_hash.h>
 
+#define ip6_errors(_)                                                                              \
+  /* Must be first. */                                                                             \
+  _ (I, PACKETS, NONE, "valid ip6 packets")                                                        \
+  /* Errors signalled by ip6-input */                                                              \
+  _ (E, PACKETS, TOO_SHORT, "ip6 length < 40 bytes")                                               \
+  _ (E, PACKETS, BAD_LENGTH, "ip6 length > l2 length")                                             \
+  _ (E, PACKETS, VERSION, "ip6 version != 6")                                                      \
+  _ (E, PACKETS, TIME_EXPIRED, "ip6 ttl <= 1")                                                     \
+  /* Errors signalled by ip6-rewrite. */                                                           \
+  _ (E, PACKETS, MTU_EXCEEDED, "ip6 MTU exceeded")                                                 \
+  _ (E, PACKETS, DST_LOOKUP_MISS, "ip6 destination lookup miss")                                   \
+  _ (E, PACKETS, SRC_LOOKUP_MISS, "ip6 source lookup miss")                                        \
+  _ (E, PACKETS, DROP, "ip6 drop")                                                                 \
+  _ (E, PACKETS, PUNT, "ip6 punt")                                                                 \
+  /* errors signalled by ip6-local. */                                                             \
+  _ (E, PACKETS, UNKNOWN_PROTOCOL, "unknown ip protocol")                                          \
+  _ (E, PACKETS, UDP_CHECKSUM, "bad udp checksum")                                                 \
+  _ (E, PACKETS, ICMP_CHECKSUM, "bad icmp checksum")                                               \
+  _ (E, PACKETS, UDP_LENGTH, "inconsistent udp/ip lengths")                                        \
+  /* Errors signalled by udp6-lookup. */                                                           \
+  _ (E, PACKETS, UNKNOWN_UDP_PORT, "no listener for udp port")                                     \
+  /* spoofed packets in ip6-rewrite-local */                                                       \
+  _ (E, PACKETS, SPOOFED_LOCAL_PACKETS, "ip6 spoofed local-address packet drops")                  \
+  /* Errors signalled by ip6-inacl */                                                              \
+  _ (E, PACKETS, INACL_TABLE_MISS, "input ACL table-miss drops")                                   \
+  _ (E, PACKETS, INACL_SESSION_DENY, "input ACL session deny drops")                               \
+  /* Errors singalled by ip6-outacl */                                                             \
+  _ (E, PACKETS, OUTACL_TABLE_MISS, "output ACL table-miss drops")                                 \
+  _ (E, PACKETS, OUTACL_SESSION_DENY, "output ACL session deny drops")                             \
+  /* Errors from mfib-forward */                                                                   \
+  _ (E, PACKETS, RPF_FAILURE, "Multicast RPF check failed")                                        \
+  /* Errors signalled by ip6-reassembly */                                                         \
+  _ (E, PACKETS, REASS_MISSING_UPPER, "missing-upper layer drops")                                 \
+  _ (E, PACKETS, REASS_DUPLICATE_FRAGMENT, "duplicate fragments")                                  \
+  _ (E, PACKETS, REASS_OVERLAPPING_FRAGMENT, "overlapping fragments")                              \
+  _ (E, PACKETS, REASS_LIMIT_REACHED, "drops due to concurrent reassemblies limit")                \
+  _ (E, PACKETS, REASS_FRAGMENT_CHAIN_TOO_LONG, "fragment chain too long (drop)")                  \
+  _ (E, PACKETS, REASS_NO_BUF, "out of buffers (drop)")                                            \
+  _ (E, PACKETS, REASS_TIMEOUT, "fragments dropped due to reassembly timeout")                     \
+  _ (E, PACKETS, REASS_INTERNAL_ERROR, "drops due to internal reassembly error")                   \
+  _ (E, PACKETS, REASS_INVALID_FRAG_LEN, "invalid fragment length")                                \
+  _ (E, PACKETS, REASS_TO_CUSTOM_APP, "send to custom drop app")                                   \
+  _ (E, PACKETS, REASS_NO_FRAG_HDR, "no fragmentation header")                                     \
+  _ (E, PACKETS, REASS_INVALID_FRAG_SIZE, "drop due to invalid fragment size")                     \
+  _ (I, PACKETS, REASS_SUCCESS, "successful reassemblies")                                         \
+  _ (I, PACKETS, REASS_FRAGMENTS_REASSEMBLED, "fragments reassembled")                             \
+  _ (I, PACKETS, REASS_FRAGMENTS_RCVD, "fragments received")                                       \
+  _ (E, PACKETS, REASS_UNSUPP_IP_PROTO, "unsupported ip protocol")
+
+typedef VLIB_NODE_COUNTERS_ENUM (IP6_ERROR, ip6_errors) ip6_error_t;
+extern vlib_node_counters_t ip6_error_counters;
+
 typedef struct
 {
   ip6_address_t addr;

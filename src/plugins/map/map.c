@@ -15,6 +15,8 @@
 
 map_main_t map_main;
 
+vlib_node_counters_t map_error_counters = VLIB_NODE_COUNTERS (map_errors);
+
 /*
  * This code supports the following MAP modes:
  *
@@ -1025,7 +1027,7 @@ done:
 }
 
 u64
-map_error_counter_get (u32 node_index, map_error_t map_error)
+map_error_counter_get (u32 node_index, u32 map_error)
 {
   vlib_main_t *vm = vlib_get_main ();
   vlib_node_runtime_t *error_node = vlib_node_get_runtime (vm, node_index);

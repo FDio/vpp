@@ -24,7 +24,6 @@
 #define IP_FRAG_H
 
 #include <vnet/vnet.h>
-#include <vnet/ip/ip.api_enum.h>
 
 #define IP_FRAG_FLAG_IP4_HEADER 0x01	//Encapsulating IPv4 header
 #define IP_FRAG_FLAG_IP6_HEADER 0x02	//Encapsulating IPv6 header
@@ -46,7 +45,18 @@ typedef enum
   IP_FRAG_N_NEXT
 } ip_frag_next_t;
 
-typedef vl_counter_ip_frag_enum_t ip_frag_error_t;
+#define ip_frag_errors(_)                                                                          \
+  _ (I, PACKETS, NONE, "packet fragmented")                                                        \
+  _ (E, PACKETS, SMALL_PACKET, "packet smaller than MTU")                                          \
+  _ (I, PACKETS, FRAGMENT_SENT, "number of sent fragments")                                        \
+  _ (E, PACKETS, CANT_FRAGMENT_HEADER, "can't fragment header")                                    \
+  _ (E, PACKETS, DONT_FRAGMENT_SET, "can't fragment this packet")                                  \
+  _ (E, PACKETS, MALFORMED, "malformed packet")                                                    \
+  _ (E, PACKETS, MEMORY, "could not allocate buffer")                                              \
+  _ (E, PACKETS, UNKNOWN, "unknown error")
+
+typedef VLIB_NODE_COUNTERS_ENUM (IP_FRAG_ERROR, ip_frag_errors) ip_frag_error_t;
+extern vlib_node_counters_t ip_frag_error_counters;
 
 void ip_frag_set_vnet_buffer (vlib_buffer_t * b, u16 mtu,
 			      u8 next_index, u8 flags);

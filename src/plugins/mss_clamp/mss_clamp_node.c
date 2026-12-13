@@ -9,12 +9,16 @@
 #include <vnet/pg/pg.h>
 #include <vppinfra/error.h>
 #include <mss_clamp/mss_clamp.h>
-#include <mss_clamp/mss_clamp.api_enum.h>
 #include <vnet/fib/fib_types.h>
 #include <vnet/feature/feature.h>
 #include <vnet/ip/ip4.h>
 #include <vnet/ip/ip6.h>
 #include <vnet/tcp/tcp_packet.h>
+
+#define mss_clamp_errors(_) _ (I, PACKETS, CLAMPED, "packets clamped")
+
+VLIB_NODE_COUNTERS_ENUM (MSS_CLAMP_ERROR, mss_clamp_errors);
+static vlib_node_counters_t mss_clamp_error_counters = VLIB_NODE_COUNTERS (mss_clamp_errors);
 
 extern vlib_node_registration_t mssc_ip4_in_node, mssc_ip4_out_node;
 extern vlib_node_registration_t mssc_ip6_in_node, mssc_ip6_out_node;
@@ -321,8 +325,7 @@ VLIB_REGISTER_NODE (mssc_ip4_in_node) =
   .format_trace = format_mssc_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = MSS_CLAMP_N_ERROR,
-  .error_counters = mss_clamp_error_counters,
+  .counters = mss_clamp_error_counters,
 
   .n_next_nodes = MSSC_N_NEXT,
   .next_nodes = {
@@ -338,8 +341,7 @@ VLIB_REGISTER_NODE (mssc_ip4_out_node) =
   .format_trace = format_mssc_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = MSS_CLAMP_N_ERROR,
-  .error_counters = mss_clamp_error_counters,
+  .counters = mss_clamp_error_counters,
 
   .n_next_nodes = MSSC_N_NEXT,
   .next_nodes = {
@@ -355,8 +357,7 @@ VLIB_REGISTER_NODE (mssc_ip6_in_node) =
   .format_trace = format_mssc_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = MSS_CLAMP_N_ERROR,
-  .error_counters = mss_clamp_error_counters,
+  .counters = mss_clamp_error_counters,
 
   .n_next_nodes = MSSC_N_NEXT,
   .next_nodes = {
@@ -372,8 +373,7 @@ VLIB_REGISTER_NODE (mssc_ip6_out_node) =
   .format_trace = format_mssc_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = MSS_CLAMP_N_ERROR,
-  .error_counters = mss_clamp_error_counters,
+  .counters = mss_clamp_error_counters,
 
   .n_next_nodes = MSSC_N_NEXT,
   .next_nodes = {

@@ -7,7 +7,6 @@
 #define included_pnat_node_h
 
 #include "pnat.h"
-#include <pnat/pnat.api_enum.h>
 #include <vnet/feature/feature.h>
 #include <vnet/udp/udp_packet.h>
 #include <vnet/tcp/tcp_packet.h>
@@ -15,6 +14,13 @@
 
 /* PNAT next-nodes */
 typedef enum { PNAT_NEXT_DROP, PNAT_N_NEXT } pnat_next_t;
+
+#define pnat_errors(_)                                                         \
+    _(I, PACKETS, NONE, "successfully rewritten")                              \
+    _(E, PACKETS, REWRITE, "rewrite failed")                                   \
+    _(I, PACKETS, TOOSHORT, "packet too short for rewrite")
+
+VLIB_NODE_COUNTERS_ENUM(PNAT_ERROR, pnat_errors);
 
 u8 *format_pnat_match_tuple(u8 *s, va_list *args);
 u8 *format_pnat_rewrite_tuple(u8 *s, va_list *args);

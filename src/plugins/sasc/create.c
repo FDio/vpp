@@ -9,10 +9,17 @@
 #include <sasc/service.h>
 #include <sasc/sasc_funcs.h>
 #include <sasc/lookup/lookup_inlines.h>
-#include <sasc/sasc.api_enum.h>
 #include "format.h"
 #include "session.h"
 #include "counter.h"
+
+#define sasc_create_errors(_)                                                                                          \
+    _(E, PACKETS, FULL_TABLE, "session table is full")                                                                 \
+    _(I, PACKETS, NO_KEY, "not able to create 6-tuple key")                                                            \
+    _(I, PACKETS, ICMP_ERROR, "ICMP error")
+
+VLIB_NODE_COUNTERS_ENUM(SASC_CREATE_ERROR, sasc_create_errors);
+static vlib_node_counters_t sasc_create_error_counters = VLIB_NODE_COUNTERS(sasc_create_errors);
 
 typedef struct {
     u32 next_index;
@@ -160,8 +167,7 @@ VLIB_REGISTER_NODE(sasc_create_ip4_node) = {
     .vector_size = sizeof(u32),
     .format_trace = format_sasc_create_trace,
     .type = VLIB_NODE_TYPE_INTERNAL,
-    .n_errors = SASC_CREATE_N_ERROR,
-    .error_counters = sasc_create_error_counters,
+    .counters = sasc_create_error_counters,
 };
 VLIB_REGISTER_NODE(sasc_create_ip6_node) = {
     .name = "sasc-create-ip6",
@@ -169,8 +175,7 @@ VLIB_REGISTER_NODE(sasc_create_ip6_node) = {
     .vector_size = sizeof(u32),
     .format_trace = format_sasc_create_trace,
     .type = VLIB_NODE_TYPE_INTERNAL,
-    .n_errors = SASC_CREATE_N_ERROR,
-    .error_counters = sasc_create_error_counters,
+    .counters = sasc_create_error_counters,
 };
 
 SASC_SERVICE_DEFINE(sasc_create) = {

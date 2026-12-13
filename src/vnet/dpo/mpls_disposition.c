@@ -427,8 +427,7 @@ VLIB_REGISTER_NODE (ip4_mpls_label_disposition_pipe_node) = {
 
   .format_trace = format_mpls_label_disposition_trace,
   .sibling_of = "ip4-input",
-  .n_errors = IP4_N_ERROR,
-  .error_counters = ip4_error_counters,
+  .counters = ip4_error_counters,
 };
 
 VLIB_NODE_FN (ip6_mpls_label_disposition_pipe_node) (vlib_main_t * vm,
@@ -445,8 +444,7 @@ VLIB_REGISTER_NODE (ip6_mpls_label_disposition_pipe_node) = {
 
   .format_trace = format_mpls_label_disposition_trace,
   .sibling_of = "ip6-input",
-  .n_errors = IP6_N_ERROR,
-  .error_counters = ip6_error_counters,
+  .counters = ip6_error_counters,
 };
 
 VLIB_NODE_FN (ip4_mpls_label_disposition_uniform_node) (vlib_main_t * vm,
@@ -463,8 +461,7 @@ VLIB_REGISTER_NODE (ip4_mpls_label_disposition_uniform_node) = {
 
   .format_trace = format_mpls_label_disposition_trace,
   .sibling_of = "ip4-input",
-  .n_errors = IP4_N_ERROR,
-  .error_counters = ip4_error_counters,
+  .counters = ip4_error_counters,
 };
 
 VLIB_NODE_FN (ip6_mpls_label_disposition_uniform_node) (vlib_main_t * vm,
@@ -481,8 +478,7 @@ VLIB_REGISTER_NODE (ip6_mpls_label_disposition_uniform_node) = {
 
   .format_trace = format_mpls_label_disposition_trace,
   .sibling_of = "ip6-input",
-  .n_errors = IP6_N_ERROR,
-  .error_counters = ip6_error_counters,
+  .counters = ip6_error_counters,
 };
 
 #ifndef CLIB_MARCH_VARIANT

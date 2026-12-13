@@ -13,10 +13,19 @@
 #include <vnet/ipsec/ipsec_io.h>
 #include <vnet/ipsec/ipsec_punt.h>
 #include <vnet/ipsec/ipsec_tun.h>
-#include <vnet/ipsec/ipsec.api_enum.h>
 #include <vnet/ip/ip4_input.h>
 
-typedef vl_counter_ipsec_tun_enum_t ipsec_tun_protect_input_error_t;
+#define ipsec_tun_errors(_)                                                                        \
+  _ (I, PACKETS, RX, "good packets received")                                                      \
+  _ (E, PACKETS, DISABLED, "ipsec packets received on disabled interface")                         \
+  _ (E, PACKETS, NO_TUNNEL, "no matching tunnel")                                                  \
+  _ (E, PACKETS, TUNNEL_MISMATCH, "SPI-tunnel mismatch")                                           \
+  _ (I, PACKETS, NAT_KEEPALIVE, "NAT Keepalive")                                                   \
+  _ (E, PACKETS, TOO_SHORT, "Too Short")                                                           \
+  _ (I, PACKETS, SPI_0, "SPI 0")
+
+typedef VLIB_NODE_COUNTERS_ENUM (IPSEC_TUN_ERROR, ipsec_tun_errors) ipsec_tun_protect_input_error_t;
+static vlib_node_counters_t ipsec_tun_error_counters = VLIB_NODE_COUNTERS (ipsec_tun_errors);
 
 typedef enum ipsec_tun_next_t_
 {
@@ -377,8 +386,7 @@ VLIB_REGISTER_NODE (ipsec4_tun_input_node) = {
   .vector_size = sizeof (u32),
   .format_trace = format_ipsec_tun_protect_input_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
-  .n_errors = IPSEC_TUN_N_ERROR,
-  .error_counters = ipsec_tun_error_counters,
+  .counters = ipsec_tun_error_counters,
   .sibling_of = "device-input",
 };
 
@@ -394,7 +402,6 @@ VLIB_REGISTER_NODE (ipsec6_tun_input_node) = {
   .vector_size = sizeof (u32),
   .format_trace = format_ipsec_tun_protect_input_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
-  .n_errors = IPSEC_TUN_N_ERROR,
-  .error_counters = ipsec_tun_error_counters,
+  .counters = ipsec_tun_error_counters,
   .sibling_of = "device-input",
 };

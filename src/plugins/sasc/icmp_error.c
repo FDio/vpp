@@ -9,7 +9,6 @@
 #include <sasc/service.h>
 #include <sasc/sasc_funcs.h>
 #include <sasc/lookup/lookup_inlines.h>
-#include <sasc/sasc.api_enum.h>
 #include "format.h"
 #include "session.h"
 #include "counter.h"

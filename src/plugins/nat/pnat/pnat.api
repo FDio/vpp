@@ -181,30 +181,3 @@ autoendian define pnat_flow_lookup_reply
     i32 retval;
     u32 binding_index;
 };
-
-counters pnat {
-  none {
-    severity info;
-    type counter64;
-    units "packets";
-    description "successfully rewritten";
-  };
-
-  rewrite {
-    severity error;
-    type counter64;
-    units "packets";
-    description "rewrite failed";
-  };
-  tooshort {
-    severity info;
-    type counter64;
-    units "packets";
-    description "packet too short for rewrite";
-  };
-};
-
-paths {
-  "/err/pnat-input" "pnat";
-  "/err/pnat-output" "pnat";
-};

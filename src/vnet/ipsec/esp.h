@@ -9,7 +9,39 @@
 #include <vnet/ip/ip.h>
 #include <vnet/crypto/crypto.h>
 #include <vnet/ipsec/ipsec.h>
-#include <vnet/ipsec/ipsec.api_enum.h>
+
+#define esp_decrypt_errors(_)                                                                      \
+  _ (I, PACKETS, RX_PKTS, "ESP pkts received")                                                     \
+  _ (I, PACKETS, RX_POST_PKTS, "ESP-POST pkts received")                                           \
+  _ (I, PACKETS, HANDOFF, "hand-off")                                                              \
+  _ (E, PACKETS, DECRYPTION_FAILED, "ESP decryption failed")                                       \
+  _ (E, PACKETS, INTEG_ERROR, "integrity check failed")                                            \
+  _ (E, PACKETS, CRYPTO_ENGINE_ERROR, "crypto engine error (packet dropped)")                      \
+  _ (E, PACKETS, CRYPTO_QUEUE_FULL, "crypto queue full (packet dropped)")                          \
+  _ (E, PACKETS, REPLAY, "SA replayed packet")                                                     \
+  _ (E, PACKETS, RUNT, "undersized packet")                                                        \
+  _ (E, PACKETS, NO_BUFFERS, "no buffers (packet dropped)")                                        \
+  _ (E, PACKETS, OVERSIZED_HEADER, "buffer with oversized header (dropped)")                       \
+  _ (E, PACKETS, NO_TAIL_SPACE, "no enough buffer tail space (dropped)")                           \
+  _ (E, PACKETS, TUN_NO_PROTO, "no tunnel protocol")                                               \
+  _ (E, PACKETS, UNSUP_PAYLOAD, "unsupported payload")                                             \
+  _ (E, PACKETS, NO_AVAIL_FRAME, "no available frame (packet dropped)")
+
+typedef VLIB_NODE_COUNTERS_ENUM (ESP_DECRYPT_ERROR, esp_decrypt_errors) esp_decrypt_error_t;
+
+#define esp_encrypt_errors(_)                                                                      \
+  _ (I, PACKETS, RX_PKTS, "ESP pkts received")                                                     \
+  _ (I, PACKETS, POST_RX_PKTS, "ESP-post pkts received")                                           \
+  _ (I, PACKETS, HANDOFF, "Hand-off")                                                              \
+  _ (E, PACKETS, SEQ_CYCLED, "sequence number cycled (packet dropped)")                            \
+  _ (E, PACKETS, CRYPTO_ENGINE_ERROR, "crypto engine error (packet dropped)")                      \
+  _ (E, PACKETS, CRYPTO_QUEUE_FULL, "crypto queue full (packet dropped)")                          \
+  _ (E, PACKETS, NO_BUFFERS, "no buffers (packet dropped)")                                        \
+  _ (E, PACKETS, NO_PROTECTION, "no protecting SA (packet dropped)")                               \
+  _ (E, PACKETS, NO_ENCRYPTION, "no Encrypting SA (packet dropped)")                               \
+  _ (E, PACKETS, NO_AVAIL_FRAME, "no available frame (packet dropped)")
+
+typedef VLIB_NODE_COUNTERS_ENUM (ESP_ENCRYPT_ERROR, esp_encrypt_errors) esp_encrypt_error_t;
 
 typedef struct
 {

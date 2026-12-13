@@ -1267,8 +1267,7 @@ VLIB_REGISTER_NODE (ip4_sv_reass_node) = {
     .name = "ip4-sv-reassembly",
     .vector_size = sizeof (u32),
     .format_trace = format_ip4_sv_reass_trace,
-    .n_errors = IP4_N_ERROR,
-    .error_counters = ip4_error_counters,
+    .counters = ip4_error_counters,
     .n_next_nodes = IP4_SV_REASSEMBLY_N_NEXT,
     .next_nodes =
         {
@@ -1306,8 +1305,7 @@ VLIB_REGISTER_NODE (ip4_sv_reass_node_feature) = {
     .name = "ip4-sv-reassembly-feature",
     .vector_size = sizeof (u32),
     .format_trace = format_ip4_sv_reass_trace,
-    .n_errors = IP4_N_ERROR,
-    .error_counters = ip4_error_counters,
+    .counters = ip4_error_counters,
     .n_next_nodes = IP4_SV_REASSEMBLY_N_NEXT,
     .next_nodes =
         {
@@ -1351,8 +1349,7 @@ VLIB_REGISTER_NODE (ip4_sv_reass_mcast_node_feature) = {
     .name = "ip4-sv-reassembly-mcast-feature",
     .vector_size = sizeof (u32),
     .format_trace = format_ip4_sv_reass_trace,
-    .n_errors = IP4_N_ERROR,
-    .error_counters = ip4_error_counters,
+    .counters = ip4_error_counters,
     .n_next_nodes = IP4_SV_REASSEMBLY_N_NEXT,
     .next_nodes =
         {
@@ -1394,8 +1391,7 @@ VLIB_REGISTER_NODE (ip4_sv_reass_node_output_feature) = {
     .name = "ip4-sv-reassembly-output-feature",
     .vector_size = sizeof (u32),
     .format_trace = format_ip4_sv_reass_trace,
-    .n_errors = IP4_N_ERROR,
-    .error_counters = ip4_error_counters,
+    .counters = ip4_error_counters,
     .n_next_nodes = IP4_SV_REASSEMBLY_N_NEXT,
     .next_nodes =
         {
@@ -1416,8 +1412,7 @@ VLIB_REGISTER_NODE (ip4_sv_reass_custom_node) = {
     .name = "ip4-sv-reassembly-custom-next",
     .vector_size = sizeof (u32),
     .format_trace = format_ip4_sv_reass_trace,
-    .n_errors = IP4_N_ERROR,
-    .error_counters = ip4_error_counters,
+    .counters = ip4_error_counters,
     .n_next_nodes = IP4_SV_REASSEMBLY_N_NEXT,
     .next_nodes =
         {
@@ -1449,8 +1444,7 @@ VLIB_REGISTER_NODE (ip4_sv_reass_custom_context_node) = {
     .vector_size = sizeof (u32),
     .aux_size = sizeof(u32),
     .format_trace = format_ip4_sv_reass_trace,
-    .n_errors = IP4_N_ERROR,
-    .error_counters = ip4_error_counters,
+    .counters = ip4_error_counters,
     .n_next_nodes = IP4_SV_REASSEMBLY_N_NEXT,
     .next_nodes =
         {
@@ -1712,8 +1706,7 @@ VLIB_REGISTER_NODE (ip4_sv_reass_expire_node) = {
   .type = VLIB_NODE_TYPE_PROCESS,
   .name = "ip4-sv-reassembly-expire-walk",
   .format_trace = format_ip4_sv_reass_trace,
-  .n_errors = IP4_N_ERROR,
-  .error_counters = ip4_error_counters,
+  .counters = ip4_error_counters,
 };
 
 static u8 *

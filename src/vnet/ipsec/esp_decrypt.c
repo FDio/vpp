@@ -48,8 +48,6 @@ typedef enum
     ESP_DECRYPT_POST_N_NEXT,
 } esp_decrypt_post_next_t;
 
-typedef vl_counter_esp_decrypt_enum_t esp_decrypt_error_t;
-
 /* The number of bytes in the hi sequence number */
 #define N_HI_ESN_BYTES 4
 
@@ -1273,14 +1271,15 @@ VLIB_NODE_FN (esp6_decrypt_tun_post_node) (vlib_main_t * vm,
   return esp_decrypt_post_inline (vm, node, from_frame, 1, 1);
 }
 
+static vlib_node_counters_t esp_decrypt_error_counters = VLIB_NODE_COUNTERS (esp_decrypt_errors);
+
 VLIB_REGISTER_NODE (esp4_decrypt_node) = {
   .name = "esp4-decrypt",
   .vector_size = sizeof (u32),
   .format_trace = format_esp_decrypt_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = ESP_DECRYPT_N_ERROR,
-  .error_counters = esp_decrypt_error_counters,
+  .counters = esp_decrypt_error_counters,
 
   .n_next_nodes = ESP_DECRYPT_N_NEXT,
   .next_nodes = {
@@ -1302,8 +1301,7 @@ VLIB_REGISTER_NODE (esp4_decrypt_post_node) = {
   .format_trace = format_esp_decrypt_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = ESP_DECRYPT_N_ERROR,
-  .error_counters = esp_decrypt_error_counters,
+  .counters = esp_decrypt_error_counters,
 
   .sibling_of = "esp4-decrypt",
 };
@@ -1314,8 +1312,7 @@ VLIB_REGISTER_NODE (esp6_decrypt_node) = {
   .format_trace = format_esp_decrypt_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = ESP_DECRYPT_N_ERROR,
-  .error_counters = esp_decrypt_error_counters,
+  .counters = esp_decrypt_error_counters,
 
   .n_next_nodes = ESP_DECRYPT_N_NEXT,
   .next_nodes = {
@@ -1337,8 +1334,7 @@ VLIB_REGISTER_NODE (esp6_decrypt_post_node) = {
   .format_trace = format_esp_decrypt_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = ESP_DECRYPT_N_ERROR,
-  .error_counters = esp_decrypt_error_counters,
+  .counters = esp_decrypt_error_counters,
 
   .sibling_of = "esp6-decrypt",
 };
@@ -1348,8 +1344,7 @@ VLIB_REGISTER_NODE (esp4_decrypt_tun_node) = {
   .vector_size = sizeof (u32),
   .format_trace = format_esp_decrypt_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
-  .n_errors = ESP_DECRYPT_N_ERROR,
-  .error_counters = esp_decrypt_error_counters,
+  .counters = esp_decrypt_error_counters,
   .n_next_nodes = ESP_DECRYPT_N_NEXT,
   .next_nodes = {
     [ESP_DECRYPT_NEXT_DROP] = "ip4-drop",
@@ -1370,8 +1365,7 @@ VLIB_REGISTER_NODE (esp4_decrypt_tun_post_node) = {
   .format_trace = format_esp_decrypt_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = ESP_DECRYPT_N_ERROR,
-  .error_counters = esp_decrypt_error_counters,
+  .counters = esp_decrypt_error_counters,
 
   .sibling_of = "esp4-decrypt-tun",
 };
@@ -1381,8 +1375,7 @@ VLIB_REGISTER_NODE (esp6_decrypt_tun_node) = {
   .vector_size = sizeof (u32),
   .format_trace = format_esp_decrypt_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
-  .n_errors = ESP_DECRYPT_N_ERROR,
-  .error_counters = esp_decrypt_error_counters,
+  .counters = esp_decrypt_error_counters,
   .n_next_nodes = ESP_DECRYPT_N_NEXT,
   .next_nodes = {
     [ESP_DECRYPT_NEXT_DROP] = "ip6-drop",
@@ -1403,8 +1396,7 @@ VLIB_REGISTER_NODE (esp6_decrypt_tun_post_node) = {
   .format_trace = format_esp_decrypt_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = ESP_DECRYPT_N_ERROR,
-  .error_counters = esp_decrypt_error_counters,
+  .counters = esp_decrypt_error_counters,
 
   .sibling_of = "esp6-decrypt-tun",
 };

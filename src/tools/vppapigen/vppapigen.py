@@ -689,27 +689,6 @@ class Field(Processable):
         return str([self.fieldtype, self.fieldname])
 
 
-class Counter(Processable):
-    type = "Counter"
-
-    def __init__(self, path, counter):
-        self.name = path
-        self.block = counter
-
-    def process(self, result):  # -> Dict
-        result["Counters"].append(self)
-
-
-class Paths(Processable):
-    type = "Paths"
-
-    def __init__(self, pathset):
-        self.paths = pathset
-
-    def __repr__(self):
-        return "%s(paths=%s)" % (self.__class__.__name__, self.paths)
-
-
 class Coord:
     """Coordinates of a syntactic element. Consists of:
     - File name
@@ -796,58 +775,28 @@ class VPPAPIParser:
         """import : IMPORT STRING_LITERAL ';'"""
         p[0] = Import(p[2], revision=self.revision)
 
-    def p_path_elements(self, p):
-        """path_elements : path_element
-        | path_elements path_element"""
-        if len(p) == 2:
-            p[0] = p[1]
-        else:
-            if type(p[1]) is dict:
-                p[0] = [p[1], p[2]]
-            else:
-                p[0] = p[1] + [p[2]]
-
-    def p_path_element(self, p):
-        """path_element : STRING_LITERAL STRING_LITERAL ';'"""
-        p[0] = {"path": p[1], "counter": p[2]}
-
+    # counters and paths blocks are no longer used, they are parsed and
+    # ignored so older revisions of the .api files can still be read, e.g.
+    # by the CRC check of a patchset
     def p_paths(self, p):
-        """paths : PATHS '{' path_elements '}' ';'"""
-        p[0] = Paths(p[3])
+        """paths : PATHS '{' path_elements '}' ';'
+        path_elements : path_element
+        | path_elements path_element
+        path_element : STRING_LITERAL STRING_LITERAL ';'"""
+        p[0] = []
 
     def p_counters(self, p):
-        """counters : COUNTERS ID '{' counter_elements '}' ';'"""
-        p[0] = Counter(p[2], p[4])
-
-    def p_counter_elements(self, p):
-        """counter_elements : counter_element
-        | counter_elements counter_element"""
-        if len(p) == 2:
-            p[0] = [p[1]]
-        else:
-            if type(p[1]) is dict:
-                p[0] = [p[1], p[2]]
-            else:
-                p[0] = p[1] + [p[2]]
-
-    def p_counter_element(self, p):
-        """counter_element : ID '{' counter_statements '}' ';'"""
-        p[0] = {**{"name": p[1]}, **p[3]}
-
-    def p_counter_statements(self, p):
-        """counter_statements : counter_statement
-        | counter_statements counter_statement"""
-        if len(p) == 2:
-            p[0] = p[1]
-        else:
-            p[0] = {**p[1], **p[2]}
-
-    def p_counter_statement(self, p):
-        """counter_statement : SEVERITY ID ';'
+        """counters : COUNTERS ID '{' counter_elements '}' ';'
+        counter_elements : counter_element
+        | counter_elements counter_element
+        counter_element : ID '{' counter_statements '}' ';'
+        counter_statements : counter_statement
+        | counter_statements counter_statement
+        counter_statement : SEVERITY ID ';'
         | UNITS STRING_LITERAL ';'
         | DESCRIPTION STRING_LITERAL ';'
         | TYPE ID ';'"""
-        p[0] = {p[1]: p[2]}
+        p[0] = []
 
     def p_service(self, p):
         """service : SERVICE '{' service_statements '}' ';'"""
@@ -1307,8 +1256,6 @@ class VPPAPI:
         s["Service"] = []
         s["types"] = []
         s["Import"] = []
-        s["Counters"] = []
-        s["Paths"] = []
         crc = 0
         for o in objs:
             try:

@@ -687,8 +687,7 @@ VLIB_REGISTER_NODE(ip6_map_t_fragmented_node) = {
   .format_trace = format_map_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = MAP_N_ERROR,
-  .error_counters = map_error_counters,
+  .counters = map_error_counters,
 
   .n_next_nodes = IP6_MAPT_FRAGMENTED_N_NEXT,
   .next_nodes =
@@ -707,8 +706,7 @@ VLIB_REGISTER_NODE(ip6_map_t_icmp_node) = {
   .format_trace = format_map_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = MAP_N_ERROR,
-  .error_counters = map_error_counters,
+  .counters = map_error_counters,
 
   .n_next_nodes = IP6_MAPT_ICMP_N_NEXT,
   .next_nodes =
@@ -727,8 +725,7 @@ VLIB_REGISTER_NODE(ip6_map_t_tcp_udp_node) = {
   .format_trace = format_map_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = MAP_N_ERROR,
-  .error_counters = map_error_counters,
+  .counters = map_error_counters,
 
   .n_next_nodes = IP6_MAPT_TCP_UDP_N_NEXT,
   .next_nodes =
@@ -754,8 +751,7 @@ VLIB_REGISTER_NODE(ip6_map_t_node) = {
   .format_trace = format_map_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = MAP_N_ERROR,
-  .error_counters = map_error_counters,
+  .counters = map_error_counters,
 
   .n_next_nodes = IP6_MAPT_N_NEXT,
   .next_nodes =

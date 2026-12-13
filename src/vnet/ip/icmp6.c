@@ -202,6 +202,8 @@ ip6_icmp_input (vlib_main_t * vm,
   return frame->n_vectors;
 }
 
+static vlib_node_counters_t icmp6_error_counters = VLIB_NODE_COUNTERS (icmp6_errors);
+
 VLIB_REGISTER_NODE (ip6_icmp_input_node) = {
   .function = ip6_icmp_input,
   .name = "ip6-icmp-input",
@@ -210,8 +212,7 @@ VLIB_REGISTER_NODE (ip6_icmp_input_node) = {
 
   .format_trace = format_icmp6_input_trace,
 
-  .n_errors = ICMP6_N_ERROR,
-  .error_counters = icmp6_error_counters,
+  .counters = icmp6_error_counters,
 
   .n_next_nodes = 1,
   .next_nodes = {
@@ -396,8 +397,7 @@ VLIB_REGISTER_NODE (ip6_icmp_error_node) = {
   .name = "ip6-icmp-error",
   .vector_size = sizeof (u32),
 
-  .n_errors = ICMP6_N_ERROR,
-  .error_counters = icmp6_error_counters,
+  .counters = icmp6_error_counters,
 
   .n_next_nodes = IP6_ICMP_ERROR_N_NEXT,
   .next_nodes = {
@@ -407,7 +407,6 @@ VLIB_REGISTER_NODE (ip6_icmp_error_node) = {
 
   .format_trace = format_icmp6_input_trace,
 };
-
 
 static uword
 unformat_icmp_type_and_code (unformat_input_t * input, va_list * args)

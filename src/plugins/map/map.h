@@ -17,7 +17,6 @@
 #include <vnet/dpo/load_balance.h>
 #include "lpm.h"
 #include <vppinfra/lock.h>
-#include <map/map.api_enum.h>
 
 #define MAP_SKIP_IP6_LOOKUP 1
 
@@ -200,8 +199,28 @@ typedef struct
   uword ip4_sv_reass_custom_next_index;
 } map_main_t;
 
-typedef vl_counter_map_enum_t map_error_t;
-u64 map_error_counter_get (u32 node_index, map_error_t map_error);
+#define map_errors(_)                                                                              \
+  _ (I, PACKETS, NONE, "valid MAP packets")                                                        \
+  _ (E, PACKETS, BAD_PROTOCOL, "bad protocol")                                                     \
+  _ (E, PACKETS, SEC_CHECK, "security check failed")                                               \
+  _ (E, PACKETS, ENCAP_SEC_CHECK, "encap security check failed")                                   \
+  _ (E, PACKETS, DECAP_SEC_CHECK, "decap security check failed")                                   \
+  _ (E, PACKETS, ICMP, "unable to translate ICMP")                                                 \
+  _ (E, PACKETS, ICMP_RELAY, "unable to relay ICMP")                                               \
+  _ (E, PACKETS, UNKNOWN, "unknown")                                                               \
+  _ (E, PACKETS, NO_BINDING, "no binding")                                                         \
+  _ (E, PACKETS, NO_DOMAIN, "no domain")                                                           \
+  _ (E, PACKETS, FRAGMENTED, "packet is a fragment")                                               \
+  _ (E, PACKETS, FRAGMENT_MEMORY, "could not cache fragment")                                      \
+  _ (E, PACKETS, FRAGMENT_MALFORMED, "fragment has unexpected format")                             \
+  _ (E, PACKETS, FRAGMENT_DROPPED, "dropped cached fragment")                                      \
+  _ (E, PACKETS, MALFORMED, "malformed packet")                                                    \
+  _ (E, PACKETS, DF_SET, "can't fragment, DF set")                                                 \
+  _ (E, PACKETS, TIME_EXCEEDED, "time exceeded")
+
+VLIB_NODE_COUNTERS_ENUM (MAP_ERROR, map_errors);
+extern vlib_node_counters_t map_error_counters;
+u64 map_error_counter_get (u32 node_index, u32 map_error);
 
 typedef struct
 {

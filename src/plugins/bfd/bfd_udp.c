@@ -31,14 +31,34 @@
 #include <bfd/bfd_udp.h>
 #include <bfd/bfd_main.h>
 #include <bfd/bfd_api.h>
-#include <bfd/bfd.api_enum.h>
+
+/* must be compatible with bfd_error_t */
+#define bfd_udp_errors(_)                                                                          \
+  _ (I, PACKETS, NONE, "OK")                                                                       \
+  _ (E, PACKETS, BAD, "bad packet")                                                                \
+  _ (E, PACKETS, DISABLED, "bfd packets received on disabled interfaces")                          \
+  _ (E, PACKETS, VERSION, "version")                                                               \
+  _ (E, PACKETS, LENGTH, "too short")                                                              \
+  _ (E, PACKETS, DETECT_MULTI, "detect-multi")                                                     \
+  _ (E, PACKETS, MULTI_POINT, "multi-point")                                                       \
+  _ (E, PACKETS, MY_DISC, "my-disc")                                                               \
+  _ (E, PACKETS, YOUR_DISC, "your-disc")                                                           \
+  _ (E, PACKETS, ADMIN_DOWN, "session admin-down")                                                 \
+  _ (E, PACKETS, NO_SESSION, "no-session")                                                         \
+  _ (E, PACKETS, FAILED_VERIFICATION, "failed-verification")                                       \
+  _ (E, PACKETS, SRC_MISMATCH, "src-mismatch")                                                     \
+  _ (E, PACKETS, DST_MISMATCH, "dst-mismatch")                                                     \
+  _ (E, PACKETS, TTL, "ttl")
+
+typedef VLIB_NODE_COUNTERS_ENUM (BFD_UDP_ERROR, bfd_udp_errors) bfd_udp_error_t;
+static vlib_node_counters_t bfd_udp_error_counters = VLIB_NODE_COUNTERS (bfd_udp_errors);
 
 #define F(sym, str)                                                           \
   STATIC_ASSERT ((int) BFD_ERROR_##sym == (int) BFD_UDP_ERROR_##sym,          \
 		 "BFD error enums mismatch");
 foreach_bfd_error (F)
 #undef F
-  STATIC_ASSERT ((int) BFD_N_ERROR <= (int) BFD_UDP_N_ERROR,
+  STATIC_ASSERT ((int) BFD_N_ERROR <= VLIB_NODE_NUM_COUNTERS (bfd_udp_errors),
 		 "BFD error enum sizes mismatch");
 
 typedef struct
@@ -1074,11 +1094,11 @@ typedef enum
   BFD_UDP_ECHO_INPUT_N_NEXT,
 } bfd_udp_echo_input_next_t;
 
-static_always_inline vl_counter_bfd_udp_enum_t
+static_always_inline bfd_udp_error_t
 bfd_error_to_udp (bfd_error_t e)
 {
   /* The UDP error is a super set of the proto independent errors */
-  return ((vl_counter_bfd_udp_enum_t) e);
+  return ((bfd_udp_error_t) e);
 }
 
 static void
@@ -1105,7 +1125,7 @@ bfd_udp4_find_headers (vlib_buffer_t * b, ip4_header_t ** ip4,
   *udp = (udp_header_t *) ((*ip4) + 1);
 }
 
-static vl_counter_bfd_udp_enum_t
+static bfd_udp_error_t
 bfd_udp4_verify_transport (const ip4_header_t *ip4, const udp_header_t *udp,
 			   const bfd_session_t *bs)
 {
@@ -1164,7 +1184,7 @@ bfd_rpc_update_session (vlib_main_t *vm, u32 bs_idx, const bfd_pkt_t *pkt)
   return err;
 }
 
-static vl_counter_bfd_udp_enum_t
+static bfd_udp_error_t
 bfd_udp4_scan (vlib_main_t *vm, vlib_buffer_t *b, bfd_session_t **bs_out)
 {
   const bfd_pkt_t *pkt = vlib_buffer_get_current (b);
@@ -1191,7 +1211,7 @@ bfd_udp4_scan (vlib_main_t *vm, vlib_buffer_t *b, bfd_session_t **bs_out)
 	 pkt->head.length, udp_payload_length);
       return BFD_UDP_ERROR_LENGTH;
     }
-  vl_counter_bfd_udp_enum_t err;
+  bfd_udp_error_t err;
   if (BFD_UDP_ERROR_NONE !=
       (err = bfd_error_to_udp (bfd_verify_pkt_common (pkt))))
     {
@@ -1276,7 +1296,7 @@ bfd_udp6_find_headers (vlib_buffer_t * b, ip6_header_t ** ip6,
   *udp = (udp_header_t *) ((*ip6) + 1);
 }
 
-static vl_counter_bfd_udp_enum_t
+static bfd_udp_error_t
 bfd_udp6_verify_transport (const ip6_header_t *ip6, const udp_header_t *udp,
 			   const bfd_session_t *bs)
 {
@@ -1319,7 +1339,7 @@ bfd_udp6_verify_transport (const ip6_header_t *ip6, const udp_header_t *udp,
   return BFD_UDP_ERROR_NONE;
 }
 
-static vl_counter_bfd_udp_enum_t
+static bfd_udp_error_t
 bfd_udp6_scan (vlib_main_t *vm, vlib_buffer_t *b, bfd_session_t **bs_out)
 {
   const bfd_pkt_t *pkt = vlib_buffer_get_current (b);
@@ -1346,7 +1366,7 @@ bfd_udp6_scan (vlib_main_t *vm, vlib_buffer_t *b, bfd_session_t **bs_out)
 	 pkt->head.length, udp_payload_length);
       return BFD_UDP_ERROR_BAD;
     }
-  vl_counter_bfd_udp_enum_t err;
+  bfd_udp_error_t err;
   if (BFD_UDP_ERROR_NONE !=
       (err = bfd_error_to_udp (bfd_verify_pkt_common (pkt))))
     {
@@ -1531,8 +1551,7 @@ VLIB_REGISTER_NODE (bfd_udp4_input_node, static) = {
   .vector_size = sizeof (u32),
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = BFD_UDP_N_ERROR,
-  .error_counters = bfd_udp_error_counters,
+  .counters = bfd_udp_error_counters,
 
   .format_trace = bfd_input_format_trace,
 
@@ -1558,8 +1577,7 @@ VLIB_REGISTER_NODE (bfd_udp6_input_node, static) = {
   .vector_size = sizeof (u32),
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = BFD_UDP_N_ERROR,
-  .error_counters = bfd_udp_error_counters,
+  .counters = bfd_udp_error_counters,
 
   .format_trace = bfd_input_format_trace,
 
@@ -1682,8 +1700,7 @@ VLIB_REGISTER_NODE (bfd_udp_echo4_input_node, static) = {
   .vector_size = sizeof (u32),
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = BFD_UDP_N_ERROR,
-  .error_counters = bfd_udp_error_counters,
+  .counters = bfd_udp_error_counters,
 
   .format_trace = bfd_echo_input_format_trace,
 
@@ -1709,8 +1726,7 @@ VLIB_REGISTER_NODE (bfd_udp_echo6_input_node, static) = {
   .vector_size = sizeof (u32),
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = BFD_UDP_N_ERROR,
-  .error_counters = bfd_udp_error_counters,
+  .counters = bfd_udp_error_counters,
 
   .format_trace = bfd_echo_input_format_trace,
 
@@ -1722,7 +1738,6 @@ VLIB_REGISTER_NODE (bfd_udp_echo6_input_node, static) = {
               [BFD_UDP_ECHO_INPUT_NEXT_REPLY_REWRITE] = "ip6-lookup",
       },
 };
-
 
 static clib_error_t *
 bfd_udp_sw_if_add_del (CLIB_UNUSED (vnet_main_t *vnm), u32 sw_if_index,

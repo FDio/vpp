@@ -9,7 +9,16 @@
 #include <vnet/ip/ip6_packet.h>
 
 #include <npt66/npt66.h>
-#include <npt66/npt66.api_enum.h>
+
+#define npt66_errors(_)                                                                            \
+  _ (I, PACKETS, RX, "packets translated from external to internal")                               \
+  _ (I, PACKETS, TX, "packets translated from internal to external")                               \
+  _ (E, PACKETS, TRANSLATION, "packet translation failed")                                         \
+  _ (E, PACKETS, ICMP6_CHECKSUM, "ICMP6 checksum validation failed")                               \
+  _ (E, PACKETS, ICMP6_TRUNCATED, "ICMP6 packet truncated")
+
+VLIB_NODE_COUNTERS_ENUM (NPT66_ERROR, npt66_errors);
+static vlib_node_counters_t npt66_error_counters = VLIB_NODE_COUNTERS (npt66_errors);
 
 typedef struct
 {
@@ -333,8 +342,7 @@ VLIB_REGISTER_NODE(npt66_input_node) = {
   .vector_size = sizeof(u32),
   .format_trace = format_npt66_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
-  .n_errors = NPT66_N_ERROR,
-  .error_counters = npt66_error_counters,
+  .counters = npt66_error_counters,
   .n_next_nodes = NPT66_N_NEXT,
   .next_nodes =
     {
@@ -347,8 +355,7 @@ VLIB_REGISTER_NODE (npt66_output_node) = {
   .vector_size = sizeof (u32),
   .format_trace = format_npt66_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
-  .n_errors = NPT66_N_ERROR,
-  .error_counters = npt66_error_counters,
+  .counters = npt66_error_counters,
   .sibling_of = "npt66-input",
 };
 

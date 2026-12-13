@@ -332,8 +332,7 @@ VLIB_REGISTER_NODE(ip4_map_node) = {
   .format_trace = format_map_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = MAP_N_ERROR,
-  .error_counters = map_error_counters,
+  .counters = map_error_counters,
 
   .n_next_nodes = IP4_MAP_N_NEXT,
   .next_nodes = {

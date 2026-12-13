@@ -364,8 +364,7 @@ VLIB_REGISTER_NODE (arp_proxy_node, static) =
   .function = arp_proxy,
   .name = "arp-proxy",
   .vector_size = sizeof (u32),
-  .n_errors = ARP_N_ERROR,
-  .error_counters = arp_error_counters,
+  .counters = arp_error_counters,
   .n_next_nodes = ARP_REPLY_N_NEXT,
   .next_nodes =
   {

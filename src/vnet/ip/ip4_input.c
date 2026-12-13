@@ -340,13 +340,16 @@ VLIB_NODE_FN (ip4_input_no_checksum_node) (vlib_main_t * vm,
   return ip4_input_inline (vm, node, frame, /* verify_checksum */ 0);
 }
 
+#ifndef CLIB_MARCH_VARIANT
+vlib_node_counters_t ip4_error_counters = VLIB_NODE_COUNTERS (ip4_errors);
+#endif
+
 VLIB_REGISTER_NODE (ip4_input_node) = {
   .name = "ip4-input",
   .vector_size = sizeof (u32),
   .protocol_hint = VLIB_NODE_PROTO_HINT_IP4,
 
-  .n_errors = IP4_N_ERROR,
-  .error_counters = ip4_error_counters,
+  .counters = ip4_error_counters,
 
   .n_next_nodes = IP4_INPUT_N_NEXT,
   .next_nodes = {
