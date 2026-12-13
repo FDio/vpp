@@ -51,6 +51,24 @@
       "message": "I’d like to merge 49071 first. CI failure showed that h2spec case can finish before shared report server is ready, so I did some improvements and hardening. Once my fix lands, I’ll merge this patch.",
       "revId": "2e810b24a43f9bf94b516ddfa9679497537c2632",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "9e8b3484_d341c133",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-13T15:14:38Z",
+      "side": 1,
+      "message": "Sounds good, thanks. 49071 rewrites the same README lines, so this change will not apply on top of it. Once 49071 is merged, I will rebase this one on master, keep your README text, and leave only the removal of Serial.",
+      "parentUuid": "7c6f0916_26692cd1",
+      "revId": "2e810b24a43f9bf94b516ddfa9679497537c2632",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
