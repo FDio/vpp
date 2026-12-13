@@ -34,6 +34,24 @@
       "parentUuid": "2176b0ba_5b399e4c",
       "revId": "2889a79d8b33daabba1c7408928ee398c083ab71",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "6a3ed0e6_704d5e9a",
+        "filename": "test/test_dhcp6.py",
+        "patchSetId": 1
+      },
+      "lineNbr": 349,
+      "author": {
+        "id": 601
+      },
+      "writtenOn": "2026-12-13T20:04:05Z",
+      "side": 1,
+      "message": "Ack, correct. I don\u0027t like this though. Combining the two APIs is weird. Question is: do we need that assurance here or not? Maybe it\u0027s fine if we simply replace get_capture by wait_for_captured_packet, that does seem like the more appropriate API for waiting for a packet which comes on a timer, but the whole test should use the API for receiving packets.\n\nThe reason why mixing the APIs might not be such a bright idea is that if you wait_for_packet and the pcap has 5 packets, you\u0027ll get first. But then the get_capture oblivious to self._pcap_reader will happily return all of the 5 packets again. These APIs are not meant to be mixed and matched.",
+      "parentUuid": "ed9b6251_c1bb54c3",
+      "revId": "2889a79d8b33daabba1c7408928ee398c083ab71",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
