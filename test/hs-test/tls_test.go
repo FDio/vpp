@@ -7,6 +7,8 @@ import (
 	"io"
 	"net"
 	"os/exec"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -457,9 +459,10 @@ func tlsPeerCloseNotify(s *TlsTapSuite, version uint16) {
 	serverIf := s.Interfaces.Server
 	address := JoinHostPort(serverIf.Ip4AddressString(), s.Ports.Port1)
 	cmd := "test tls server uri tls://" + address
-	// TLS 1.3 can send the remaining echo after the peer's close_notify.
 	if version == tls.VersionTLS13 {
-		cmd += " echo"
+		// Leave room for the final plaintext and alert to reach TLS while
+		// the echo is blocked on the client's TCP receive window.
+		cmd += " echo rx-fifo-size 1m"
 	} else {
 		AssertEmpty(server.Vppctl("tls openssl set-tls max-pipelines 2"))
 	}
@@ -472,7 +475,9 @@ func tlsPeerCloseNotify(s *TlsTapSuite, version uint16) {
 	raw := socket.(*net.TCPConn)
 	defer raw.Close()
 	AssertNil(raw.SetReadBuffer(32 << 10))
-	AssertNil(raw.SetWriteBuffer(1 << 20))
+	if version == tls.VersionTLS12 {
+		AssertNil(raw.SetWriteBuffer(1 << 20))
+	}
 	AssertNil(raw.SetDeadline(time.Now().Add(timeout)))
 	wire := &rawTlsCloseNotifyConn{Conn: raw}
 	conn := tls.Client(wire, &tls.Config{
@@ -483,38 +488,54 @@ func tlsPeerCloseNotify(s *TlsTapSuite, version uint16) {
 	data := bytes.Repeat([]byte("TLS data before close_notify\n"), 1<<15)
 	write := func(p []byte) {
 		n, err := conn.Write(p)
-		AssertNil(err)
+		AssertNil(err, "write TLS plaintext (%d of %d bytes)", n, len(p))
 		AssertEqual(len(p), n)
 	}
 	checkReceived := func(size int) {
 		Eventually(func() string { return server.Vppctl("show test tls server") }, timeout, 100*time.Millisecond).
 			Should(MatchRegexp(fmt.Sprintf(`(?m)^received bytes %d\r?$`, size)))
 	}
-	if version == tls.VersionTLS12 {
-		// Give OpenSSL both final records in a single TCP write so read-ahead
-		// can consume the alert along with the last application record.
-		prefix := len(data) - 64
+	prefix := len(data) - 64
+	if version == tls.VersionTLS13 {
+		AssertNil(conn.Handshake(), "complete the TLS 1.3 handshake")
+		// The final burst exceeds the 512 KiB transport TX FIFO, the
+		// app TX FIFO, and the client's TCP receive buffer combined.
+		const finalBurstSize = 768 << 10
+		const burstSize = 16 << 10
+		prefix = len(data) - finalBurstSize
+		var echoed [burstSize]byte
+		for burst := range slices.Chunk(data[:prefix], burstSize) {
+			AssertNil(raw.SetDeadline(time.Now().Add(timeout)))
+			write(burst)
+			_, err := io.ReadFull(conn, echoed[:len(burst)])
+			AssertNil(err, "read TLS echo before sending the next burst")
+			Expect(bytes.Equal(burst, echoed[:len(burst)])).To(BeTrue(), "server echoed the burst")
+		}
+	} else {
 		write(data[:prefix])
 		checkReceived(prefix)
-		var records bytes.Buffer
-		wire.pending = &records
-		write(data[prefix:])
-		AssertNil(conn.CloseWrite(), "build close_notify while TCP stays open")
-		wire.pending = nil
-		AssertNil(raw.SetWriteDeadline(time.Now().Add(timeout)))
-		_, err = records.WriteTo(raw)
-		AssertNil(err)
-	} else {
-		write(data)
-		AssertNil(conn.CloseWrite(), "send close_notify while TCP stays open")
+	}
+
+	// Send the final application data and alert in one TCP write. This also
+	// lets OpenSSL read-ahead see both records in the TLS 1.2 case.
+	var records bytes.Buffer
+	wire.pending = &records
+	write(data[prefix:])
+	AssertNil(conn.CloseWrite(), "build close_notify while TCP stays open")
+	wire.pending = nil
+	AssertNil(raw.SetWriteDeadline(time.Now().Add(timeout)))
+	_, err = records.WriteTo(raw)
+	AssertNil(err, "send the final records while TCP stays open")
+	if version == tls.VersionTLS13 {
+		waitForTlsCloseWithQueuedEcho(server, raw, timeout)
 	}
 
 	AssertNil(raw.SetReadDeadline(time.Now().Add(timeout)))
 	reply, err := io.ReadAll(conn)
 	AssertNil(err, "expected the server's close_notify while client TCP stays open")
 	if version == tls.VersionTLS13 {
-		AssertEqual(len(data), len(reply))
-		Expect(bytes.Equal(data, reply)).To(BeTrue(), "server echoed all plaintext")
+		AssertEqual(len(data)-prefix, len(reply))
+		Expect(bytes.Equal(data[prefix:], reply)).To(BeTrue(), "server echoed the final burst before close_notify")
 	} else {
 		AssertEqual(0, len(reply))
 	}
@@ -528,6 +549,28 @@ func tlsPeerCloseNotify(s *TlsTapSuite, version uint16) {
 	checkReceived(len(data))
 	Eventually(func() string { return server.Vppctl("show session") }, 20*time.Second, 100*time.Millisecond).
 		Should(Equal(listeners), "server cleaned up the accepted session")
+}
+
+func waitForTlsCloseWithQueuedEcho(server *VppInstance, raw *net.TCPConn, timeout time.Duration) {
+	// Match each session header and its indented details. The TLS session's
+	// transport handle must point to the TCP connection on this socket.
+	const details = `(?:\r?\n[ \t][^\r\n]*)*`
+	endpoints := regexp.QuoteMeta(raw.RemoteAddr().String() + "->" + raw.LocalAddr().String())
+	tcpSession := regexp.MustCompile(`(?m)^\[([0-9]+:[0-9]+)\]\[T\] ` + endpoints + `[ \t]+ESTABLISHED\b` + details)
+	tlsSession := regexp.MustCompile(`(?m)^\[[0-9]+:[0-9]+\]\[TLS\][^\r\n]* ts ([0-9]+:[0-9]+)[ \t]+CLOSING\b` + details)
+	Eventually(func(g Gomega) {
+		sessions := server.Vppctl("show session verbose 2")
+		tcp := tcpSession.FindStringSubmatch(sessions)
+		g.Expect(tcp).To(HaveLen(2), "TCP must remain established:\n%s", sessions)
+		g.Expect(tcp[0]).To(ContainSubstring("snd_wnd 0 "), "the client's TCP receive window must be closed")
+		g.Expect(tcp[0]).To(MatchRegexp(`Tx fifo: cursize [1-9][0-9]* [^\r\n]*want_deq 1\b`),
+			"TLS must be waiting for space in the TCP TX FIFO")
+		tls := tlsSession.FindStringSubmatch(sessions)
+		g.Expect(tls).To(HaveLen(2), "VPP must process close_notify before the client drains the echo:\n%s", sessions)
+		g.Expect(tls[1]).To(Equal(tcp[1]), "the closing TLS session must belong to the client's TCP connection")
+		g.Expect(tls[0]).To(MatchRegexp(`Rx fifo: cursize [1-9][0-9]* `), "the app must still have plaintext to echo")
+		g.Expect(tls[0]).To(MatchRegexp(`Tx fifo: cursize [1-9][0-9]* `), "the app must still have echo queued for TLS")
+	}, timeout, 100*time.Millisecond).Should(Succeed())
 }
 
 // The TAP bridge has no address for a Linux client by default. Returns the
