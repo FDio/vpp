@@ -16,6 +16,24 @@
       "message": "This is behaviour change. Waiting for first packet instead of validating that exactly one packet arrives during the period.",
       "revId": "7745dd08bf8d9f9e58bdefa9f433b7327bb52236",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "8e9dcbd6_7adb46dc",
+        "filename": "test/test_wireguard.py",
+        "patchSetId": 1
+      },
+      "lineNbr": 3409,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-13T18:00:12Z",
+      "side": 1,
+      "message": "Done in PS2, as in 49031: the test still waits with wait_for_captured_packet(), and then get_capture(1) without a timeout asserts that the capture holds exactly one packet, which is the check get_capture(1, timeout\u003d10) made (it returns at the first packet and fails if more than one is already captured; it does not watch the rest of the 10 s). Lab: test_wireguard with PS2, 4 runs, 2 under load, all passed.",
+      "parentUuid": "a002256d_e80b78d6",
+      "revId": "7745dd08bf8d9f9e58bdefa9f433b7327bb52236",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
