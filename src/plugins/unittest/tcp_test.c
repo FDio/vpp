@@ -12944,7 +12944,9 @@ tcp_test_tamper_limited_tx (vlib_main_t *vm)
       goto cleanup;
     }
   /* A path that reordered before, with a reorder window long enough for limited transmit to send
-   * all the data before the timer marks the hole lost */
+   * most of the data before the timer marks the hole lost. The window scales with the min rtt,
+   * which limited transmit can outlast on a loaded host, so only the outcome is checked here and
+   * old_ack_tx checks limited transmit on an ack that only sacks */
   tcp_rack_get_state (client_tc)->flags |= TCP_RACK_F_REORDERED;
   tcp_rack_get_state (client_tc)->reo_wnd_mult = 128;
   client_tc->srtt = 100000;
@@ -12998,14 +13000,6 @@ tcp_test_tamper_limited_tx (vlib_main_t *vm)
 	((client_tc->fr_occurences - fr_before) == 1 && client_tc->tr_occurences == tr_before),
 	"limited_tx: one fast recovery, no rto (fr delta %u, tr delta %llu)",
 	client_tc->fr_occurences - fr_before, client_tc->tr_occurences - tr_before))
-    {
-      rv = 1;
-      goto cleanup;
-    }
-  /* The recovery point is snd_nxt when recovery started */
-  if (!TCP_TEST_I ((client_tc->snd_congestion - start == total_bytes),
-		   "limited_tx: all data sent before the reorder timer started recovery (%u of %u)",
-		   client_tc->snd_congestion - start, total_bytes))
     {
       rv = 1;
       goto cleanup;
@@ -13164,6 +13158,33 @@ tcp_test_tamper_old_ack_tx (vlib_main_t *vm)
   if (!TCP_TEST_I ((client_tc->snd_nxt == snd_nxt + mss),
 		   "old_ack_tx: limited transmit sent a segment for it (sent %u, expected %u)",
 		   client_tc->snd_nxt - snd_nxt, mss))
+    {
+      rv = 1;
+      goto cleanup;
+    }
+
+  /* A duplicate ack that sacks one more segment acks no data, so it must recheck the send space
+   * too. Else, with nothing else arriving, the pipe drains before rack's reorder timer */
+  for (tries = 0; !tcp_is_descheduled (client_tc) && tries < 100; tries++)
+    tcp_e2e_pump (vm, 1e-3);
+  snd_nxt = client_tc->snd_nxt;
+  args = (tcp_test_old_ack_tx_args_t) {
+    .tc = client_tc, .base = base, .ack = 2 * mss, .start = 3 * mss, .end = 5 * mss
+  };
+  if (!TCP_TEST_I (
+	!tcp_e2e_call_on_thread (vm, client_tc->c_thread_index, tcp_test_old_ack_tx_inject, &args),
+	"old_ack_tx: duplicate ack injected"))
+    {
+      rv = 1;
+      goto cleanup;
+    }
+  for (tries = 0; tries < 5; tries++)
+    tcp_e2e_pump (vm, 1e-3);
+  if (!TCP_TEST_I ((client_tc->sack_sb.sacked_bytes == 2 * mss &&
+		    !tcp_in_cong_recovery (client_tc) && client_tc->snd_nxt == snd_nxt + mss),
+		   "old_ack_tx: a duplicate ack that only sacks lets limited transmit send (sacked "
+		   "%u, sent %u, expected %u)",
+		   client_tc->sack_sb.sacked_bytes, client_tc->snd_nxt - snd_nxt, mss))
     {
       rv = 1;
       goto cleanup;
