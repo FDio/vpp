@@ -2,9 +2,11 @@ package hst
 
 import (
 	"bytes"
+	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
-	"net/http"
+	"net"
 	"os"
 	"reflect"
 	"runtime"
@@ -14,23 +16,19 @@ import (
 
 	"fd.io/hs-test/h2spec_extras"
 	. "github.com/onsi/ginkgo/v2"
-	"github.com/summerwind/h2spec"
+	h2specClient "github.com/summerwind/h2spec/client"
 	"github.com/summerwind/h2spec/config"
 	"github.com/summerwind/h2spec/generic"
 	"github.com/summerwind/h2spec/hpack"
 	"github.com/summerwind/h2spec/http2"
 	"github.com/summerwind/h2spec/spec"
+	xhttp2 "golang.org/x/net/http2"
 )
 
 var h2Tests = map[string][]func(s *Http2Suite){}
 var h2SoloTests = map[string][]func(s *Http2Suite){}
 var h2MWTests = map[string][]func(s *Http2Suite){}
 var h2StartupConfigs = map[string]Stanza{}
-
-const (
-	h2specdFromPort   int = 30000
-	h2specdReportPort int = 30080
-)
 
 type Http2Suite struct {
 	HstSuite
@@ -44,10 +42,9 @@ type Http2Suite struct {
 		NginxServer *Container
 	}
 	Ports struct {
-		Port1        string
-		Port1AsInt   int
-		Port2        string
-		H2specdAsInt int
+		Port1      string
+		Port1AsInt int
+		Port2      string
 	}
 }
 
@@ -487,25 +484,70 @@ func describeH2SpecSuite(name string, tests []h2specTest, newTestGroup func() *s
 	})
 }
 
-func h2specdVerifyResult(s Http2Suite, nExecuted int) bool {
-	client := NewHttpClient(time.Second*5, false)
-	uri := fmt.Sprintf("http://%s:%d/report", s.HostAddr(), h2specdReportPort)
-	req, err := http.NewRequest("GET", uri, nil)
-	AssertNil(err, fmt.Sprint(err))
-	resp, err := client.Do(req)
-	AssertNil(err, fmt.Sprint(err))
-	defer resp.Body.Close()
-	report, err := io.ReadAll(resp.Body)
-	AssertContains(string(report), "0 failed")
-	AssertNil(err)
-	expected := fmt.Sprintf("<div>%d tests, %d passed", nExecuted, nExecuted)
-	return strings.Contains(string(report), expected)
+func serveH2SpecClientCase(ctx context.Context, listener net.Listener, tlsConfig *tls.Config, conf *config.Config, tc *spec.ClientTestCase, result chan<- error) {
+	socket, err := listener.Accept()
+	if err != nil {
+		result <- fmt.Errorf("accept h2spec client: %w", err)
+		return
+	}
+	defer socket.Close()
+	stop := context.AfterFunc(ctx, func() { socket.Close() })
+	defer stop()
+
+	peer := tls.Server(socket, tlsConfig)
+	defer peer.Close()
+	conn, err := spec.Accept(conf, peer)
+	if err != nil {
+		result <- fmt.Errorf("initialize h2spec connection: %w", err)
+		return
+	}
+
+	start := time.Now()
+	if err := socket.SetDeadline(start.Add(conf.Timeout)); err != nil {
+		result <- fmt.Errorf("set h2spec connection deadline: %w", err)
+		return
+	}
+	verdict := tc.Run(conf, conn)
+	spec.NewClientTestResult(tc, verdict, time.Since(start)).Print()
+
+	if conn.Closed {
+		result <- verdict
+		return
+	}
+	// Give VPP a chance to close after GOAWAY while the test tears down VPP.
+	conn.SetDeadline(time.Now().Add(time.Second))
+	goAwayErr := conn.WriteGoAway(0, xhttp2.ErrCodeNo, nil)
+	result <- verdict
+	if goAwayErr == nil {
+		io.Copy(io.Discard, peer)
+	}
 }
 
 var _ = Describe("H2SpecClientSuite", Ordered, Serial, Label("HTTP", "HTTP2", "H2Spec", "H2SpecClient"), func() {
 	var s Http2Suite
+	var conf config.Config
+	var tlsConfig *tls.Config
+	var cleanupPeer func()
+	cases := make(map[string]*spec.ClientTestCase)
 	BeforeAll(func() {
 		s.SetupSuite()
+		conf = config.Config{
+			Timeout:      20 * time.Second,
+			MaxHeaderLen: 4096,
+			TLS:          true,
+			CertFile:     "resources/cert/localhost.crt",
+			CertKeyFile:  "resources/cert/localhost.key",
+			Verbose:      true,
+		}
+		var err error
+		tlsConfig, err = conf.TLSConfig()
+		AssertNil(err)
+
+		upstreamCases := make(map[int]*spec.ClientTestCase)
+		h2specClient.Spec().ClientTestCases(upstreamCases, &conf, 0)
+		for _, tc := range upstreamCases {
+			cases[fmt.Sprintf("%s/%d", tc.Parent.ID(), tc.Seq)] = tc
+		}
 	})
 	BeforeEach(func() {
 		s.SetupTest()
@@ -514,129 +556,135 @@ var _ = Describe("H2SpecClientSuite", Ordered, Serial, Label("HTTP", "HTTP2", "H
 		s.TeardownSuite()
 	})
 	AfterEach(func() {
+		if cleanupPeer != nil {
+			defer cleanupPeer()
+			cleanupPeer = nil
+		}
 		s.TeardownTest()
 	})
 
 	testCases := []struct {
 		desc            string
-		portOffset      int
 		clientExtraArgs string
 	}{
 		// some tests are testing error conditions after request is completed so in this run http client with repeat
-		{desc: "client/1/1", portOffset: 0},
-		{desc: "client/4.1/1", portOffset: 1},
-		{desc: "client/4.1/2", portOffset: 2},
-		{desc: "client/4.1/3", portOffset: 3},
+		{desc: "client/1/1"},
+		{desc: "client/4.1/1"},
+		{desc: "client/4.1/2"},
+		{desc: "client/4.1/3"},
 		// Leave room for a 16 KiB DATA frame and keep a second stream open
 		// while h2spec checks the PING ACK after the first response ends.
-		{desc: "client/4.2/1", portOffset: 4, clientExtraArgs: "fifo-size 64k streams 2 repeat 2 "},
-		{desc: "client/4.2/2", portOffset: 5},
-		{desc: "client/4.2/3", portOffset: 6},
-		{desc: "client/4.3/1", portOffset: 7},
-		{desc: "client/5.1/1", portOffset: 8},
-		{desc: "client/5.1/2", portOffset: 9},
-		{desc: "client/5.1/3", portOffset: 10},
-		{desc: "client/5.1/4", portOffset: 11},
-		{desc: "client/5.1/5", portOffset: 12},
-		{desc: "client/5.1/6", portOffset: 13},
-		{desc: "client/5.1/7", portOffset: 14},
-		{desc: "client/5.1/8", portOffset: 15},
-		{desc: "client/5.1/9", portOffset: 16, clientExtraArgs: "repeat 2 "},
-		{desc: "client/5.1/10", portOffset: 17, clientExtraArgs: "repeat 2 "},
-		{desc: "client/5.1.1/1", portOffset: 18},
-		{desc: "client/5.4.1/1", portOffset: 19},
-		{desc: "client/5.4.1/2", portOffset: 20},
-		{desc: "client/5.5/1", portOffset: 21},
-		{desc: "client/6.1/1", portOffset: 22},
-		{desc: "client/6.1/2", portOffset: 23},
-		{desc: "client/6.1/3", portOffset: 24},
-		{desc: "client/6.2/1", portOffset: 25},
-		{desc: "client/6.2/2", portOffset: 26},
-		{desc: "client/6.2/3", portOffset: 27},
+		{desc: "client/4.2/1", clientExtraArgs: "fifo-size 64k streams 2 repeat 2 "},
+		{desc: "client/4.2/2"},
+		{desc: "client/4.2/3"},
+		{desc: "client/4.3/1"},
+		{desc: "client/5.1/1"},
+		{desc: "client/5.1/2"},
+		{desc: "client/5.1/3"},
+		{desc: "client/5.1/4"},
+		{desc: "client/5.1/5"},
+		{desc: "client/5.1/6"},
+		{desc: "client/5.1/7"},
+		{desc: "client/5.1/8"},
+		{desc: "client/5.1/9", clientExtraArgs: "repeat 2 "},
+		{desc: "client/5.1/10", clientExtraArgs: "repeat 2 "},
+		{desc: "client/5.1.1/1"},
+		{desc: "client/5.4.1/1"},
+		{desc: "client/5.4.1/2"},
+		{desc: "client/5.5/1"},
+		{desc: "client/6.1/1"},
+		{desc: "client/6.1/2"},
+		{desc: "client/6.1/3"},
+		{desc: "client/6.2/1"},
+		{desc: "client/6.2/2"},
+		{desc: "client/6.2/3"},
 		// PRIORITY is deprecated
-		//{desc: "client/6.3/1", portOffset: 28},
-		//{desc: "client/6.3/2", portOffset: 29},
-		{desc: "client/6.4/1", portOffset: 30},
-		{desc: "client/6.4/2", portOffset: 31},
-		{desc: "client/6.4/3", portOffset: 32, clientExtraArgs: "repeat 2 "},
-		{desc: "client/6.5/1", portOffset: 33},
-		{desc: "client/6.5/2", portOffset: 34},
-		{desc: "client/6.5/3", portOffset: 35},
-		{desc: "client/6.5.2/1", portOffset: 36},
-		{desc: "client/6.5.2/2", portOffset: 37},
-		{desc: "client/6.5.2/3", portOffset: 38},
-		{desc: "client/6.5.2/4", portOffset: 39},
-		{desc: "client/6.5.3/1", portOffset: 40},
-		{desc: "client/6.7/1", portOffset: 41},
-		{desc: "client/6.7/2", portOffset: 42},
-		{desc: "client/6.7/3", portOffset: 43},
-		{desc: "client/6.7/4", portOffset: 44},
-		{desc: "client/6.8/1", portOffset: 45},
-		{desc: "client/6.9/1", portOffset: 46},
-		{desc: "client/6.9/2", portOffset: 47},
-		{desc: "client/6.9/3", portOffset: 48},
-		{desc: "client/6.9.1/1", portOffset: 49},
-		{desc: "client/6.9.1/2", portOffset: 50},
-		{desc: "client/6.10/1", portOffset: 51, clientExtraArgs: "repeat 2 "},
-		{desc: "client/6.10/2", portOffset: 52},
-		{desc: "client/6.10/3", portOffset: 53},
-		{desc: "client/6.10/4", portOffset: 54, clientExtraArgs: "repeat 2 "},
-		{desc: "client/6.10/5", portOffset: 55, clientExtraArgs: "repeat 2 "},
-		{desc: "client/6.10/6", portOffset: 56},
+		//{desc: "client/6.3/1"},
+		//{desc: "client/6.3/2"},
+		{desc: "client/6.4/1"},
+		{desc: "client/6.4/2"},
+		{desc: "client/6.4/3", clientExtraArgs: "repeat 2 "},
+		{desc: "client/6.5/1"},
+		{desc: "client/6.5/2"},
+		{desc: "client/6.5/3"},
+		{desc: "client/6.5.2/1"},
+		{desc: "client/6.5.2/2"},
+		{desc: "client/6.5.2/3"},
+		{desc: "client/6.5.2/4"},
+		{desc: "client/6.5.3/1"},
+		{desc: "client/6.7/1"},
+		{desc: "client/6.7/2"},
+		{desc: "client/6.7/3"},
+		{desc: "client/6.7/4"},
+		{desc: "client/6.8/1"},
+		{desc: "client/6.9/1"},
+		{desc: "client/6.9/2"},
+		{desc: "client/6.9/3"},
+		{desc: "client/6.9.1/1"},
+		{desc: "client/6.9.1/2"},
+		{desc: "client/6.10/1", clientExtraArgs: "repeat 2 "},
+		{desc: "client/6.10/2"},
+		{desc: "client/6.10/3"},
+		{desc: "client/6.10/4", clientExtraArgs: "repeat 2 "},
+		{desc: "client/6.10/5", clientExtraArgs: "repeat 2 "},
+		{desc: "client/6.10/6"},
 	}
 
-	nExecuted := 0
 	for _, test := range testCases {
 		test := test
 		testName := "http2_test.go/h2spec_" + strings.ReplaceAll(test.desc, "/", "_")
 		It(testName, func(ctx SpecContext) {
 			Log("[* TEST BEGIN]: " + testName)
-			nExecuted++
-			serverAddress := s.HostAddr()
-			wd, _ := os.Getwd()
-			conf := &config.Config{
-				Host:         serverAddress,
-				Port:         h2specdReportPort,
-				Timeout:      20 * time.Second,
-				MaxHeaderLen: 4096,
-				TLS:          true,
-				CertFile:     wd + "/resources/cert/localhost.crt",
-				CertKeyFile:  wd + "/resources/cert/localhost.key",
-				Verbose:      true,
-				DryRun:       false,
-				Exec:         "",
-				FromPort:     h2specdFromPort,
-				Sections:     []string{},
-			}
-			//capture h2spec output so it will be in log
+			tc := cases[test.desc]
+			AssertNotNil(tc, "h2spec case %s", test.desc)
+
 			oldStdout := os.Stdout
-			r, w, _ := os.Pipe()
+			r, w, err := os.Pipe()
+			AssertNil(err)
 			os.Stdout = w
-
-			go h2spec.RunClientSpec(conf)
-
-			cmd := fmt.Sprintf("http client timeout 5 %s uri https://%s:%d/", test.clientExtraArgs, serverAddress, h2specdFromPort+test.portOffset)
-			Log(s.Containers.Vpp.VppInstance.Vppctl(cmd))
-
 			oChan := make(chan string)
 			go func() {
 				var buf bytes.Buffer
 				io.Copy(&buf, r)
 				oChan <- buf.String()
 			}()
+			finishOutput := func() {
+				defer r.Close()
+				os.Stdout = oldStdout
+				w.Close()
+				Log(<-oChan)
+			}
+			cleanupPeer = finishOutput
 
-			//restore to normal state
-			w.Close()
-			os.Stdout = oldStdout
-			o := <-oChan
-			Log(o)
+			listener, err := net.Listen("tcp4", net.JoinHostPort(s.HostAddr(), "0"))
+			AssertNil(err)
+			// The peer can drain its connection during VPP teardown in AfterEach.
+			peerCtx, stopPeer := context.WithCancel(context.WithoutCancel(ctx))
+			result := make(chan error, 1)
+			done := make(chan struct{})
+			cleanupPeer = func() {
+				defer finishOutput()
+				listener.Close()
+				stopPeer()
+				<-done
+			}
+			go func() {
+				defer close(done)
+				serveH2SpecClientCase(peerCtx, listener, tlsConfig, &conf, tc, result)
+			}()
 
-			//read report
-			for nTries := 0; nTries < 30; nTries++ {
-				if h2specdVerifyResult(s, nExecuted) {
-					break
-				}
-				time.Sleep(1 * time.Second)
+			caseURI := fmt.Sprintf("https://%s/", listener.Addr())
+			cmd := fmt.Sprintf("http client timeout 5 %s uri %s", test.clientExtraArgs, caseURI)
+			output := s.Containers.Vpp.VppInstance.Vppctl(cmd)
+			Log(output)
+
+			resultCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			select {
+			case verdict := <-result:
+				AssertNil(verdict, "h2spec case %s at %s\nVPP client output\n%s", test.desc, caseURI, output)
+			case <-resultCtx.Done():
+				Fail(fmt.Sprintf("waiting for h2spec case %s at %s (%v)\nVPP client output\n%s", test.desc, caseURI, resultCtx.Err(), output))
 			}
 
 		}, SpecTimeout(TestTimeout))
