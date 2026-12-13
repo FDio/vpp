@@ -16,6 +16,24 @@
       "message": "unfortunately jobs are not served in order of patches being submitted, because github action is just trying to find free runner periodically. when ci is overloaded with lot of patches in queue this get worse and patch submitted later can be verified sooner. may I ask you be patient next time and wait bit more before retriggering full job?",
       "revId": "2e810b24a43f9bf94b516ddfa9679497537c2632",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "e0175290_06a61ae5",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-13T12:38:31Z",
+      "side": 1,
+      "message": "Understood, sorry. I took the late start of these HST jobs for the lost queued jobs we had on December 12, and I only added load to an overloaded CI. I will leave queued jobs alone from now on.\n\nFor the record, the HST debug job of the first run passed with H2SpecClientSuite in parallel: non-MW phase 389 s on 13 processes, with a Serial tail of 39 s instead of 110-118 s.",
+      "parentUuid": "b018b999_5476bf66",
+      "revId": "2e810b24a43f9bf94b516ddfa9679497537c2632",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
