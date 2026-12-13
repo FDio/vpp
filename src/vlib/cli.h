@@ -156,6 +156,9 @@ __clib_export extern cli_type_t cli_type_error;
 /* v->str is /tmp/<name>, the name has no directories */
 __clib_export extern cli_type_t cli_type_tmpfile;
 
+/* shows the counters of a node, of all nodes if node_index is ~0 */
+clib_error_t *vlib_node_counters_show (struct vlib_main_t *vm, cli_ctx_t *ctx, u32 node_index);
+
 #ifndef CLIB_MARCH_VARIANT
 #define VLIB_CLI_COMMAND(x, ...)                                              \
   __VA_ARGS__ vlib_cli_command_t x;                                           \
