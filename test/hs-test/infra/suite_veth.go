@@ -10,7 +10,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 )
 
-var vethTests = map[string][]func(s *VethsSuite){}
 var vethSoloTests = map[string][]func(s *VethsSuite){}
 var vethMWTests = map[string][]func(s *VethsSuite){}
 var vethStartupTests = map[string][]func(s *VethsSuite){}
@@ -33,9 +32,6 @@ type VethsSuite struct {
 	}
 }
 
-func RegisterVethTests(tests ...func(s *VethsSuite)) {
-	vethTests[GetTestFilename()] = tests
-}
 func RegisterSoloVethTests(tests ...func(s *VethsSuite)) {
 	vethSoloTests[GetTestFilename()] = tests
 }
@@ -144,26 +140,24 @@ func (s *VethsSuite) SetupAppContainers() {
 	s.Containers.ServerApp.Run()
 }
 
-var _ = Describe("VethsSuite", Ordered, ContinueOnFailure, Label("Veth"), func() {
-	var s VethsSuite
-	BeforeAll(func() {
-		s.SetupSuite()
-	})
-	BeforeEach(func() {
-		s.SetupTest()
-	})
-	AfterAll(func() {
-		s.TeardownSuite()
+func RegisterVethsSuite(name string, tests ...func(s *VethsSuite)) {
+	filename := GetTestFilename()
+	Describe(name, Ordered, ContinueOnFailure, Label("Veth"), func() {
+		var s VethsSuite
+		BeforeAll(func() {
+			s.SetupSuite()
+		})
+		BeforeEach(func() {
+			s.SetupTest()
+		})
+		AfterAll(func() {
+			s.TeardownSuite()
+		})
+		AfterEach(func() {
+			s.TeardownTest()
+		})
 
-	})
-	AfterEach(func() {
-		s.TeardownTest()
-	})
-
-	// https://onsi.github.io/ginkgo/#dynamically-generating-specs
-	for filename, tests := range vethTests {
 		for _, test := range tests {
-			test := test
 			pc := reflect.ValueOf(test).Pointer()
 			funcValue := runtime.FuncForPC(pc)
 			testName := filename + "/" + strings.Split(funcValue.Name(), ".")[2]
@@ -172,8 +166,8 @@ var _ = Describe("VethsSuite", Ordered, ContinueOnFailure, Label("Veth"), func()
 				test(&s)
 			}, SpecTimeout(TestTimeout))
 		}
-	}
-})
+	})
+}
 
 var _ = Describe("VethsSuiteSolo", Ordered, ContinueOnFailure, Serial, Label("Veth"), func() {
 	var s VethsSuite

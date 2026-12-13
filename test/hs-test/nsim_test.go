@@ -8,7 +8,7 @@ import (
 )
 
 func init() {
-	RegisterVethTests(NsimLossTest)
+	RegisterVethsSuite("VethsSuiteMiscNsim", NsimLossTest)
 }
 func NsimLossTest(s *VethsSuite) {
 	clientVpp := s.Containers.ClientVpp.VppInstance
