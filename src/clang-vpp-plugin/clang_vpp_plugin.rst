@@ -78,6 +78,11 @@ The checks, listed with the name used in their errors:
   * vector, pool, hash, bitmap or unformat input not freed on some path
   * local variable which gets a new value while it still holds memory
 
+* ``union-init``: `Union Init Checker`_, unions partly set by an initializer
+
+  * initializer of a local union which names a member that a larger member
+    extends
+
 The plugin is built and used when VPP is compiled with clang 14 or newer, also
 for another target such as ``./configure -p octeon10``, and the clang and LLVM
 development headers of the same version as the compiler are installed, for
@@ -641,6 +646,44 @@ Not checked
 * memory passed to a function, also when the function doesn't free it, unless
   the function is annotated with ``__clib_borrows``
 * memory owned by the elements of a freed vector or pool
+
+Union Init Checker
+------------------
+
+``initializes member <member>, which <larger member> extends, the other <n>
+bytes of <larger member> are undefined``
+
+An initializer which names a member of a union sets only the bytes of that
+member, the other bytes of the union are unspecified. In a local variable they
+are stack garbage, which code reading a larger member then sees. A larger
+member extends the smaller one when it starts with the same fields, with the
+same names and types. Here ``sep_ext`` extends ``sep``, and its extended
+configuration stays uninitialized:
+
+.. code-block:: c
+
+   vnet_listen_args_t a = {
+     .sep = sep,
+     .app_index = app_index,
+   };
+
+Initialize the largest member, then assign the smaller one:
+
+.. code-block:: c
+
+   vnet_listen_args_t a = {
+     .sep_ext = SESSION_ENDPOINT_CFG_NULL,
+     .app_index = app_index,
+   };
+
+   a.sep = sep;
+
+Not checked
+^^^^^^^^^^^
+
+* static and global variables, whose other bytes are zero
+* members which no other member extends, such as the alternatives of a tagged
+  union, of which code reads only the one which was set
 
 Annotations
 -----------

@@ -54,7 +54,7 @@ set_directory_properties(PROPERTIES
 set(sources
   main.cpp common.cpp format.cpp unformat.cpp va_args.cpp
   vec.cpp hash.cpp foreach.cpp pool.cpp stale.cpp error.cpp c_string.cpp
-  leak.cpp
+  leak.cpp union_init.cpp
 )
 
 add_library(vpp_clang_plugin MODULE ${sources})
