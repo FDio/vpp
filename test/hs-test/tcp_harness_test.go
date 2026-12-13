@@ -557,8 +557,12 @@ func TcpTailLossTimerRecoveryTest(s *TcpHarnessSuite) {
 
 // TcpRackLostRetransmitRecoveryTest verifies recovery of a lost retransmission without RTO.
 func TcpRackLostRetransmitRecoveryTest(s *TcpHarnessSuite) {
-	// Keep sending after the drop so later data provides SACK evidence.
-	dropDataPacketIndices := []uint32{8}
+	// Drop the 5th of the 10 initial segments. Three SACKed above it mark it lost on the ack,
+	// with no reorder window, and the SACKs after that let new data follow the fast retransmit.
+	// The SACKs of that data then show the dropped retransmit lost. With fewer, the reorder
+	// timer can start recovery before new data went out, with room only for the fast
+	// retransmit, so the rto recovers it.
+	dropDataPacketIndices := []uint32{5}
 
 	var (
 		mssStats           TcpHarnessClientSessionStats
