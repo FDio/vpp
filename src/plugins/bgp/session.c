@@ -849,6 +849,7 @@ bgp_session_evt_run (bgp_session_evt_t *e)
       pool_get_zero (bm->conns, c);
       c->peer_index = p - bm->peers;
       c->sh = SESSION_INVALID_HANDLE;
+      c->group_index = ~0;
       bgp_session_conn_add (e, c);
       bgp_conn_accepted (c);
       break;

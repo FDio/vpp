@@ -524,6 +524,7 @@ bgp_peer_connect (bgp_peer_t *p)
   pool_get_zero (bm->conns, c);
   c->peer_index = p - bm->peers;
   c->sh = c->ho_sh = SESSION_INVALID_HANDLE;
+  c->group_index = ~0;
   c->is_outgoing = 1;
   c->state = BGP_STATE_CONNECT;
   p->conn_by_dir[1] = c - bm->conns;

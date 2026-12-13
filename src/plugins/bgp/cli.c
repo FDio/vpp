@@ -810,6 +810,56 @@ VLIB_CLI_COMMAND (show_bgp_neighbors_command, static) = {
   .is_structured = 1,
 };
 
+static const cli_column_t bgp_group_columns[] = {
+  { "vrf", "VRF" },	  { "group", "Group" },
+  { "type", "Type" },	  { "export_policy", "Export Policy" },
+  { "routes", "Routes" }, { "neighbors", "Neighbors" },
+};
+
+static clib_error_t *
+show_bgp_update_groups_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  bgp_main_t *bm = &bgp_main;
+  bgp_show_t show;
+  bgp_group_t *g;
+
+  bgp_show_init (&show, ctx, bgp_group_columns);
+
+  pool_foreach (g, bm->groups)
+    {
+      u32 n_routes = 0, *ci;
+      u8 *nbrs = 0;
+
+      for (int af = 0; af < BGP_N_AFS; af++)
+	n_routes += hash_elts (g->adj_out[af]);
+      vec_foreach (ci, g->conns)
+	nbrs = format (nbrs, "%s%U", ci == g->conns ? "" : " ", format_ip_address,
+		       &bgp_peer_get (bgp_conn_get (*ci)->peer_index)->cfg.addr);
+
+      bgp_show_row (&show);
+      bgp_show_num (&show, "vrf", g->table_id);
+      bgp_show_num (&show, "group", g - bm->groups);
+      if (g->is_ibgp)
+	bgp_show_str (&show, "type", g->route_reflector_client ? "ibgp rr-client" : "ibgp");
+      else
+	bgp_show_str (&show, "type", "ebgp AS %u", g->peer_as);
+      bgp_show_str (&show, "export_policy", "%v", g->export_policy);
+      bgp_show_num (&show, "routes", n_routes);
+      bgp_show_str (&show, "neighbors", "%v", nbrs);
+      bgp_show_row_end (&show);
+      vec_free (nbrs);
+    }
+
+  return bgp_show_emit (vm, &show);
+}
+
+VLIB_CLI_COMMAND (show_bgp_update_groups_command, static) = {
+  .path = "show bgp update-groups",
+  .short_help = "Show the update groups, the peers which share their Adj-RIB-Out",
+  .handler = show_bgp_update_groups_command_fn,
+  .is_structured = 1,
+};
+
 static const cli_column_t bgp_route_columns[] = {
   { "vrf", "VRF" },
   { "prefix", "Network" },

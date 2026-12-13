@@ -641,9 +641,9 @@ bgp_as_path_encode2 (u8 *as_path, u8 **out)
 
 /* the path attributes of the message without the next hop of MP_REACH_NLRI */
 static void
-bgp_attrs_encode (bgp_conn_t *c, bgp_attr_t *a, bgp_af_t af, u8 **buf)
+bgp_attrs_encode (u8 as4, bgp_attr_t *a, bgp_af_t af, u8 **buf)
 {
-  u8 as4 = (c->caps & BGP_PEER_CAP_AS4) != 0, *as_path = 0;
+  u8 *as_path = 0;
   u32 v;
 
   bgp_attr_put (buf, BGP_ATTR_F_TRANSITIVE, BGP_ATTR_ORIGIN, &a->origin, 1);
@@ -825,7 +825,7 @@ bgp_update_start (bgp_af_t af, u8 *attrs, u8 mp_type, bgp_attr_t *a)
 /* the NLRI of MP_REACH_NLRI or MP_UNREACH_NLRI, the last attribute, are
    in the lengths of it and of the attributes */
 static void
-bgp_update_finish (bgp_conn_t *c, u32 attrs_off, u32 mp_off)
+bgp_update_finish (u32 *conns, u32 n_conns, u32 attrs_off, u32 mp_off)
 {
   bgp_main_t *bm = &bgp_main;
   u32 end = vec_len (bm->msg);
@@ -835,21 +835,23 @@ bgp_update_finish (bgp_conn_t *c, u32 attrs_off, u32 mp_off)
       *(u16u *) (bm->msg + attrs_off) = clib_host_to_net_u16 (end - attrs_off - 2);
       *(u16u *) (bm->msg + mp_off + 2) = clib_host_to_net_u16 (end - mp_off - 4);
     }
-  bgp_msg_send (c);
+  for (u32 i = 0; i < n_conns; i++)
+    bgp_msg_send (bgp_conn_get (conns[i]));
 }
 
-/* the routes of the Adj-RIB-Out keys with the attributes */
+/* the routes of the Adj-RIB-Out keys with the attributes, to the
+   connections of the group, encoded once */
 void
-bgp_update_send (bgp_conn_t *c, bgp_af_t af, u32 attr_index, u64 *keys)
+bgp_update_send (bgp_group_t *g, u32 *conns, bgp_af_t af, u32 attr_index, u64 *keys)
 {
   bgp_main_t *bm = &bgp_main;
   bgp_attr_t *a = bgp_attr_get (attr_index);
   u8 mp = af != BGP_AF_IP4_UNICAST, *attrs = 0;
-  int add_path = (c->add_path_tx & 1 << af) != 0;
-  u32 attrs_off = 0, mp_off = 0;
+  int add_path = (g->add_path_tx & 1 << af) != 0;
+  u32 attrs_off = 0, mp_off = 0, n_conns = vec_len (conns);
   u64 *k;
 
-  bgp_attrs_encode (c, a, af, &attrs);
+  bgp_attrs_encode (g->as4, a, af, &attrs);
 
   vec_foreach (k, keys)
     {
@@ -857,7 +859,7 @@ bgp_update_send (bgp_conn_t *c, bgp_af_t af, u32 attr_index, u64 *keys)
 
       if (attrs_off && vec_len (bm->msg) + bgp_prefix_len (pfx, add_path) > BGP_MAX_MSG_LEN)
 	{
-	  bgp_update_finish (c, attrs_off, mp_off);
+	  bgp_update_finish (conns, n_conns, attrs_off, mp_off);
 	  attrs_off = 0;
 	}
 
@@ -871,35 +873,38 @@ bgp_update_send (bgp_conn_t *c, bgp_af_t af, u32 attr_index, u64 *keys)
     }
 
   if (attrs_off)
-    bgp_update_finish (c, attrs_off, mp_off);
+    bgp_update_finish (conns, n_conns, attrs_off, mp_off);
   vec_free (attrs);
 }
 
 static void
-bgp_withdraw_finish (bgp_conn_t *c, u8 mp, u32 off)
+bgp_withdraw_finish (u32 *conns, u32 n_conns, u8 mp, u32 off)
 {
   bgp_main_t *bm = &bgp_main;
   u8 *p;
 
   if (mp)
     {
-      bgp_update_finish (c, off, off + 2);
+      bgp_update_finish (conns, n_conns, off, off + 2);
       return;
     }
 
   *(u16u *) (bm->msg + off) = clib_host_to_net_u16 (vec_len (bm->msg) - off - 2);
   p = bgp_msg_put (2);
   p[0] = p[1] = 0;
-  bgp_msg_send (c);
+  for (u32 i = 0; i < n_conns; i++)
+    bgp_msg_send (bgp_conn_get (conns[i]));
 }
 
+/* the withdrawals of the Adj-RIB-Out keys, to the connections of the group,
+   encoded once */
 void
-bgp_withdraw_send (bgp_conn_t *c, bgp_af_t af, u64 *keys)
+bgp_withdraw_send (bgp_group_t *g, u32 *conns, bgp_af_t af, u64 *keys)
 {
   bgp_main_t *bm = &bgp_main;
   u8 mp = af != BGP_AF_IP4_UNICAST;
-  int add_path = (c->add_path_tx & 1 << af) != 0;
-  u32 off = 0;
+  int add_path = (g->add_path_tx & 1 << af) != 0;
+  u32 off = 0, n_conns = vec_len (conns);
   u64 *k;
 
   vec_foreach (k, keys)
@@ -909,7 +914,7 @@ bgp_withdraw_send (bgp_conn_t *c, bgp_af_t af, u64 *keys)
       /* IPv4 needs the length of the attributes after the prefixes */
       if (off && vec_len (bm->msg) + bgp_prefix_len (pfx, add_path) + 2 > BGP_MAX_MSG_LEN)
 	{
-	  bgp_withdraw_finish (c, mp, off);
+	  bgp_withdraw_finish (conns, n_conns, mp, off);
 	  off = 0;
 	}
 
@@ -926,19 +931,19 @@ bgp_withdraw_send (bgp_conn_t *c, bgp_af_t af, u64 *keys)
     }
 
   if (off)
-    bgp_withdraw_finish (c, mp, off);
+    bgp_withdraw_finish (conns, n_conns, mp, off);
 }
 
 /* an UPDATE without routes, RFC 4724 section 2 */
 void
 bgp_eor_send (bgp_conn_t *c, bgp_af_t af)
 {
-  u32 off;
+  u32 off, ci = c - bgp_main.conns;
 
   if (af != BGP_AF_IP4_UNICAST)
     {
       off = bgp_update_start (af, 0, BGP_ATTR_MP_UNREACH_NLRI, 0);
-      bgp_update_finish (c, off, off + 2);
+      bgp_update_finish (&ci, 1, off, off + 2);
       return;
     }
 

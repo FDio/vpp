@@ -4,7 +4,7 @@
 
 /* The RIB: the destinations of the VRFs with the paths of the peers and of
  * the speaker, the choice of their best paths, RFC 4271 section 9.1, and the
- * Adj-RIB-Out of each established connection. The best paths are chosen in
+ * Adj-RIB-Out of each update group. The best paths are chosen in
  * batches, after the received messages are processed. */
 
 #include <bgp/bgp.h>
@@ -401,26 +401,21 @@ static void
 bgp_dest_advertise (bgp_dest_t *d, int add_path_only)
 {
   bgp_main_t *bm = &bgp_main;
-  bgp_peer_t *p;
+  bgp_group_t *g;
 
-  pool_foreach (p, bm->peers)
+  pool_foreach (g, bm->groups)
     {
-      bgp_conn_t *c;
-
-      if (p->established_conn == ~0 || p->cfg.table_id != d->pfx.table_id)
+      if (g->table_id != d->pfx.table_id || (g->afs & 1 << d->pfx.af) == 0 ||
+	  hash_get (g->pending[d->pfx.af], d - bm->dests) ||
+	  (add_path_only && (g->add_path_tx & 1 << d->pfx.af) == 0))
 	continue;
 
-      c = bgp_conn_get (p->established_conn);
-      if ((c->afs & 1 << d->pfx.af) == 0 || hash_get (c->pending[d->pfx.af], d - bm->dests) ||
-	  (add_path_only && (c->add_path_tx & 1 << d->pfx.af) == 0))
-	continue;
-
-      hash_set (c->pending[d->pfx.af], d - bm->dests, 1);
+      hash_set (g->pending[d->pfx.af], d - bm->dests, 1);
       d->n_pending++;
-      if (!c->in_out_queue)
+      if (!g->in_out_queue)
 	{
-	  c->in_out_queue = 1;
-	  vec_add1 (bm->out_queue, p->established_conn);
+	  g->in_out_queue = 1;
+	  vec_add1 (bm->out_queue, g - bm->groups);
 	}
     }
 }
@@ -558,16 +553,13 @@ bgp_ip6_global (u32 sw_if_index)
 /* the attributes of the path for the peer of the connection, with a
    reference, ~0 if the path is not advertised to it */
 static u32
-bgp_export (bgp_conn_t *c, bgp_dest_t *d, bgp_path_t *path)
+bgp_export (bgp_group_t *g, bgp_dest_t *d, bgp_path_t *path)
 {
-  bgp_peer_t *to = bgp_peer_get (c->peer_index), *from = 0;
+  bgp_peer_t *from = 0;
   u8 is_ip4 = d->pfx.af == BGP_AF_IP4_UNICAST;
   bgp_attr_t *a, out = {};
   ip6_address_t *global;
   u64 *ec;
-
-  if (path->peer_index == c->peer_index)
-    return ~0;
 
   a = bgp_attr_get (path->attr_index);
   if (path->peer_index != ~0)
@@ -575,21 +567,26 @@ bgp_export (bgp_conn_t *c, bgp_dest_t *d, bgp_path_t *path)
       from = bgp_peer_get (path->peer_index);
       /* a route of an iBGP peer goes to the other iBGP peers only if the
 	 speaker reflects it: from a client to all, from a non-client to the
-	 clients, RFC 4456 section 6. It does not go back to its originator. */
-      if (bgp_peer_is_ibgp (from) && bgp_peer_is_ibgp (to) &&
-	  ((!from->cfg.route_reflector_client && !to->cfg.route_reflector_client) ||
-	   bgp_path_router_id (from, a) == clib_net_to_host_u32 (to->remote_id.as_u32)))
+	 clients, RFC 4456 section 6. A client gets its own routes back, and
+	 drops them by their ORIGINATOR_ID, section 8. */
+      if (bgp_peer_is_ibgp (from) && g->is_ibgp && !from->cfg.route_reflector_client &&
+	  !g->route_reflector_client)
 	return ~0;
     }
 
+  /* an eBGP peer drops the routes whose AS path has its AS, the ones it
+     sent among them */
+  if (!g->is_ibgp && bgp_as_path_contains (a->as_path, g->peer_as))
+    return ~0;
+
   /* RFC 8212, nothing goes to an eBGP peer without an export policy */
-  if (!bgp_peer_is_ibgp (to) && to->cfg.export_policy == 0)
+  if (!g->is_ibgp && g->export_policy == 0)
     return ~0;
 
   if (bgp_attr_has_community (a, BGP_COMMUNITY_NO_ADVERTISE))
     return ~0;
-  if (!bgp_peer_is_ibgp (to) && (bgp_attr_has_community (a, BGP_COMMUNITY_NO_EXPORT) ||
-				 bgp_attr_has_community (a, BGP_COMMUNITY_NO_EXPORT_SUBCONFED)))
+  if (!g->is_ibgp && (bgp_attr_has_community (a, BGP_COMMUNITY_NO_EXPORT) ||
+		      bgp_attr_has_community (a, BGP_COMMUNITY_NO_EXPORT_SUBCONFED)))
     return ~0;
 
   out.origin = a->origin;
@@ -602,11 +599,11 @@ bgp_export (bgp_conn_t *c, bgp_dest_t *d, bgp_path_t *path)
   /* the non-transitive extended communities stay in the AS, RFC 4360
      section 6 */
   vec_foreach (ec, a->ext_communities)
-    if (bgp_peer_is_ibgp (to) || (*ec >> 56 & BGP_EXT_COMMUNITY_NON_TRANSITIVE) == 0)
+    if (g->is_ibgp || (*ec >> 56 & BGP_EXT_COMMUNITY_NON_TRANSITIVE) == 0)
       vec_add1 (out.ext_communities, *ec);
   out.unknown = vec_dup (a->unknown);
 
-  if (bgp_peer_is_ibgp (to))
+  if (g->is_ibgp)
     {
       out.has_local_pref = 1;
       out.local_pref = bgp_path_local_pref (a);
@@ -616,11 +613,11 @@ bgp_export (bgp_conn_t *c, bgp_dest_t *d, bgp_path_t *path)
 
   /* a reflected route gets the ORIGINATOR_ID and the cluster, RFC 4456
      section 8 */
-  if (from && bgp_peer_is_ibgp (from) && bgp_peer_is_ibgp (to))
+  if (from && bgp_peer_is_ibgp (from) && g->is_ibgp)
     {
       out.originator_id.as_u32 =
 	a->originator_id.as_u32 ? a->originator_id.as_u32 : from->remote_id.as_u32;
-      vec_add1 (out.cluster_list, to->cluster_id.as_u32);
+      vec_add1 (out.cluster_list, g->cluster_id.as_u32);
       vec_append (out.cluster_list, a->cluster_list);
     }
   else if (from == 0)
@@ -630,64 +627,67 @@ bgp_export (bgp_conn_t *c, bgp_dest_t *d, bgp_path_t *path)
       out.med = a->med;
     }
 
-  if (to->cfg.export_policy)
+  if (g->export_policy)
     {
-      bgp_policy_term_t *t = bgp_policy_eval (to->cfg.export_policy, &d->pfx, &out);
+      bgp_policy_term_t *t = bgp_policy_eval (g->export_policy, &d->pfx, &out);
 
       if (t == 0)
 	{
 	  bgp_attr_free (&out);
 	  return ~0;
 	}
-      bgp_policy_term_apply (t, &out, to->local_as);
+      bgp_policy_term_apply (t, &out, g->local_as);
     }
 
-  if (!bgp_peer_is_ibgp (to))
+  if (!g->is_ibgp)
     {
       out.has_local_pref = 0;
       out.local_pref = 0;
-      bgp_as_path_prepend (&out.as_path, to->local_as);
+      bgp_as_path_prepend (&out.as_path, g->local_as);
     }
 
   /* the next hop of an iBGP route is kept, but a link-local one, the
      speaker is the next hop of the others, which needs a local address of
      the family. Over a link-local session it is a global address of the
      interface with the link-local one, RFC 2545 section 3. */
-  if (from && bgp_peer_is_ibgp (to) &&
-      (is_ip4 || !ip6_address_is_link_local_unicast (&a->next_hop.ip6)))
+  if (from && g->is_ibgp && (is_ip4 || !ip6_address_is_link_local_unicast (&a->next_hop.ip6)))
     out.next_hop = a->next_hop;
-  else if (ip46_address_is_ip4 (&c->lcl_ip) != is_ip4)
+  else if (ip46_address_is_ip4 (&g->lcl_ip) != is_ip4)
     {
       bgp_attr_free (&out);
       return ~0;
     }
-  else if (!is_ip4 && to->cfg.sw_if_index != ~0 && (global = bgp_ip6_global (to->cfg.sw_if_index)))
+  else if (!is_ip4 && g->sw_if_index != ~0 && (global = bgp_ip6_global (g->sw_if_index)))
     {
       out.next_hop.ip6 = *global;
-      out.next_hop_ll = c->lcl_ip.ip6;
+      out.next_hop_ll = g->lcl_ip.ip6;
     }
   else
-    out.next_hop = c->lcl_ip;
+    out.next_hop = g->lcl_ip;
 
   return bgp_attr_intern (&out);
 }
 
 static void
-bgp_conn_adj_out_set (bgp_conn_t *c, bgp_af_t af, bgp_dest_t *d, u64 key, u32 attr_index)
+bgp_group_adj_out_set (bgp_group_t *g, bgp_af_t af, bgp_dest_t *d, u64 key, u32 attr_index)
 {
-  uword *p = hash_get (c->adj_out[af], key);
+  uword *p = hash_get (g->adj_out[af], key);
 
   if (p)
     {
       bgp_attr_unlock (p[0]);
-      d->n_adj_out--;
-      hash_unset (c->adj_out[af], key);
+      if (attr_index == ~0)
+	{
+	  d->n_adj_out--;
+	  hash_unset (g->adj_out[af], key);
+	  return;
+	}
     }
-
   if (attr_index != ~0)
     {
-      hash_set (c->adj_out[af], key, attr_index);
-      d->n_adj_out++;
+      if (p == 0)
+	d->n_adj_out++;
+      hash_set (g->adj_out[af], key, attr_index);
     }
 }
 
@@ -702,13 +702,50 @@ typedef struct
   uword *groups;
 } bgp_flush_t;
 
+static void
+bgp_flush_add (bgp_flush_t *f, u64 key, u32 attr_index)
+{
+  uword *p = hash_get (f->groups, attr_index);
+
+  if (p == 0)
+    {
+      hash_set (f->groups, attr_index, vec_len (f->attrs));
+      vec_add1 (f->attrs, attr_index);
+      vec_add1 (f->by_attr, 0);
+      p = hash_get (f->groups, attr_index);
+    }
+  vec_add1 (f->by_attr[p[0]], key);
+}
+
+/* the withdrawals and the UPDATEs go to the connections */
+static void
+bgp_flush_send (bgp_group_t *g, u32 *conns, bgp_af_t af, bgp_flush_t *f)
+{
+  u32 *ai;
+
+  if (vec_len (conns) && vec_len (f->withdrawn))
+    bgp_withdraw_send (g, conns, af, f->withdrawn);
+
+  vec_foreach (ai, f->attrs)
+    {
+      if (vec_len (conns))
+	bgp_update_send (g, conns, af, *ai, f->by_attr[ai - f->attrs]);
+      vec_free (f->by_attr[ai - f->attrs]);
+    }
+
+  hash_free (f->groups);
+  vec_free (f->withdrawn);
+  vec_free (f->by_attr);
+  vec_free (f->attrs);
+}
+
 /* the route of the key gets the attributes, with their reference, or is
    withdrawn with ~0 */
 static void
-bgp_conn_route_set (bgp_conn_t *c, bgp_af_t af, bgp_dest_t *d, u64 key, u32 attr_index,
-		    bgp_flush_t *f)
+bgp_group_route_set (bgp_group_t *g, bgp_af_t af, bgp_dest_t *d, u64 key, u32 attr_index,
+		     bgp_flush_t *f)
 {
-  uword *old = hash_get (c->adj_out[af], key), *p;
+  uword *old = hash_get (g->adj_out[af], key);
 
   if (old && old[0] == attr_index)
     {
@@ -721,54 +758,58 @@ bgp_conn_route_set (bgp_conn_t *c, bgp_af_t af, bgp_dest_t *d, u64 key, u32 attr
       if (old)
 	{
 	  vec_add1 (f->withdrawn, key);
-	  bgp_conn_adj_out_set (c, af, d, key, ~0);
+	  bgp_group_adj_out_set (g, af, d, key, ~0);
 	}
       return;
     }
 
-  p = hash_get (f->groups, attr_index);
-  if (p == 0)
-    {
-      hash_set (f->groups, attr_index, vec_len (f->attrs));
-      vec_add1 (f->attrs, attr_index);
-      vec_add1 (f->by_attr, 0);
-      p = hash_get (f->groups, attr_index);
-    }
-  vec_add1 (f->by_attr[p[0]], key);
-  bgp_conn_adj_out_set (c, af, d, key, attr_index);
+  bgp_flush_add (f, key, attr_index);
+  bgp_group_adj_out_set (g, af, d, key, attr_index);
+}
+
+/* the connections which got the Adj-RIB-Out of the family */
+static u32 *
+bgp_group_synced_conns (bgp_group_t *g, bgp_af_t af)
+{
+  u32 *conns = 0, *ci;
+
+  vec_foreach (ci, g->conns)
+    if ((bgp_conn_get (*ci)->replay_afs & 1 << af) == 0)
+      vec_add1 (conns, *ci);
+  return conns;
 }
 
 /* flushes at most budget destinations, returns how many */
 static u32
-bgp_conn_flush_af (bgp_conn_t *c, bgp_af_t af, u32 budget)
+bgp_group_flush_af (bgp_group_t *g, bgp_af_t af, u32 budget)
 {
   bgp_flush_t f = { .groups = hash_create (0, sizeof (uword)) };
-  u32 *ai, first, n;
+  u32 *conns, first, n;
   hash_pair_t *hp;
 
-  if (vec_len (c->flushing[af]) == 0)
+  if (vec_len (g->flushing[af]) == 0)
     {
-      hash_foreach_pair (hp, c->pending[af], ({ vec_add1 (c->flushing[af], hp->key); }));
-      hash_free (c->pending[af]);
-      c->flush_next[af] = 0;
+      hash_foreach_pair (hp, g->pending[af], ({ vec_add1 (g->flushing[af], hp->key); }));
+      hash_free (g->pending[af]);
+      g->flush_next[af] = 0;
     }
 
-  first = c->flush_next[af];
-  n = clib_min (budget, vec_len (c->flushing[af]) - first);
+  first = g->flush_next[af];
+  n = clib_min (budget, vec_len (g->flushing[af]) - first);
   for (u32 i = first; i < first + n; i++)
     {
-      u32 di = c->flushing[af][i];
+      u32 di = g->flushing[af][i];
       bgp_dest_t *d = bgp_dest_get (di);
       bgp_path_t *path;
 
       d->n_pending--;
-      if ((c->add_path_tx & 1 << af) == 0)
+      if ((g->add_path_tx & 1 << af) == 0)
 	{
 	  u32 attr_index = ~0;
 
 	  if (d->best != ~0)
-	    attr_index = bgp_export (c, d, vec_elt_at_index (d->paths, d->best));
-	  bgp_conn_route_set (c, af, d, bgp_adj_out_key (di, 0), attr_index, &f);
+	    attr_index = bgp_export (g, d, vec_elt_at_index (d->paths, d->best));
+	  bgp_group_route_set (g, af, d, bgp_adj_out_key (di, 0), attr_index, &f);
 	  continue;
 	}
 
@@ -782,149 +823,310 @@ bgp_conn_flush_af (bgp_conn_t *c, bgp_af_t af, u32 budget)
 	    if (path->local_id == id)
 	      {
 		if (bgp_path_is_usable (path))
-		  attr_index = bgp_export (c, d, path);
+		  attr_index = bgp_export (g, d, path);
 		break;
 	      }
-	  bgp_conn_route_set (c, af, d, bgp_adj_out_key (di, id), attr_index, &f);
+	  bgp_group_route_set (g, af, d, bgp_adj_out_key (di, id), attr_index, &f);
 	}
     }
 
-  if (vec_len (f.withdrawn))
-    bgp_withdraw_send (c, af, f.withdrawn);
-
-  vec_foreach (ai, f.attrs)
-    {
-      bgp_update_send (c, af, *ai, f.by_attr[ai - f.attrs]);
-      vec_free (f.by_attr[ai - f.attrs]);
-    }
+  conns = bgp_group_synced_conns (g, af);
+  bgp_flush_send (g, conns, af, &f);
+  vec_free (conns);
 
   /* the destinations which are not needed any more */
   for (u32 i = first; i < first + n; i++)
-    bgp_dest_maybe_free (bgp_dest_get (c->flushing[af][i]));
+    bgp_dest_maybe_free (bgp_dest_get (g->flushing[af][i]));
 
-  c->flush_next[af] += n;
-  if (c->flush_next[af] == vec_len (c->flushing[af]))
-    vec_free (c->flushing[af]);
-  hash_free (f.groups);
-  vec_free (f.withdrawn);
-  vec_free (f.by_attr);
-  vec_free (f.attrs);
+  g->flush_next[af] += n;
+  if (g->flush_next[af] == vec_len (g->flushing[af]))
+    vec_free (g->flushing[af]);
   return n;
 }
 
-/* 1 while the connection has destinations to flush */
+/* the keys which a connection had from its old group go away */
+static void
+bgp_conn_old_keys_free (bgp_conn_t *c, bgp_af_t af)
+{
+  u64 *key;
+
+  vec_foreach (key, c->old_keys[af])
+    {
+      bgp_dest_t *d = bgp_dest_get (bgp_adj_out_key_dest (*key));
+
+      d->n_pending--;
+      bgp_dest_maybe_free (d);
+    }
+  vec_free (c->old_keys[af]);
+}
+
+/* a new connection of the group gets its Adj-RIB-Out, and the withdrawals
+   of what it had from its old group */
+static void
+bgp_group_replay_af (bgp_group_t *g, bgp_conn_t *c, bgp_af_t af)
+{
+  bgp_flush_t f = { .groups = hash_create (0, sizeof (uword)) };
+  u32 *conns = 0;
+  u64 key, *k;
+  u32 ai;
+
+  vec_foreach (k, c->old_keys[af])
+    if (hash_get (g->adj_out[af], *k) == 0)
+      vec_add1 (f.withdrawn, *k);
+
+  hash_foreach (key, ai, g->adj_out[af], ({ bgp_flush_add (&f, key, ai); }));
+
+  vec_add1 (conns, c - bgp_main.conns);
+  bgp_flush_send (g, conns, af, &f);
+  vec_free (conns);
+  bgp_conn_old_keys_free (c, af);
+}
+
+/* 1 while the group has destinations to flush */
 static int
-bgp_conn_busy (bgp_conn_t *c)
+bgp_group_busy (bgp_group_t *g)
 {
   for (int af = 0; af < BGP_N_AFS; af++)
-    if (hash_elts (c->pending[af]) || vec_len (c->flushing[af]))
+    if (hash_elts (g->pending[af]) || vec_len (g->flushing[af]))
       return 1;
   return 0;
 }
 
-/* returns the part of the budget used, the End-of-RIB of a family is sent
-   once the flush of the family which is in progress is done */
+/* returns the part of the budget used, a new connection gets the whole
+   Adj-RIB-Out of a family, and its End-of-RIB, once the flush of the family
+   which is in progress is done */
 static u32
-bgp_conn_flush (bgp_conn_t *c, u32 budget)
+bgp_group_flush (bgp_group_t *g, u32 budget)
 {
-  u32 n = 0;
+  u32 n = 0, *ci;
 
   for (int af = 0; af < BGP_N_AFS; af++)
+    if (hash_elts (g->pending[af]) || vec_len (g->flushing[af]))
+      n += bgp_group_flush_af (g, af, budget - n);
+
+  vec_foreach (ci, g->conns)
     {
-      if (hash_elts (c->pending[af]) || vec_len (c->flushing[af]))
-	n += bgp_conn_flush_af (c, af, budget - n);
-      if (vec_len (c->flushing[af]))
-	continue;
-      if (c->eor_pending & 1 << af)
-	bgp_eor_send (c, af);
-      c->eor_pending &= ~(1 << af);
+      bgp_conn_t *c = bgp_conn_get (*ci);
+
+      for (int af = 0; af < BGP_N_AFS; af++)
+	{
+	  if (vec_len (g->flushing[af]))
+	    continue;
+	  if (c->replay_afs & 1 << af)
+	    {
+	      n += hash_elts (g->adj_out[af]);
+	      bgp_group_replay_af (g, c, af);
+	    }
+	  if (c->eor_pending & 1 << af)
+	    bgp_eor_send (c, af);
+	  c->replay_afs &= ~(1 << af);
+	  c->eor_pending &= ~(1 << af);
+	}
     }
 
-  return n;
+  return clib_min (n, budget);
 }
 
 static void
-bgp_conn_queue (bgp_conn_t *c)
+bgp_group_queue (bgp_group_t *g)
 {
   bgp_main_t *bm = &bgp_main;
 
-  if (c->in_out_queue)
+  if (g->in_out_queue)
     return;
-  c->in_out_queue = 1;
-  vec_add1 (bm->out_queue, c - bm->conns);
+  g->in_out_queue = 1;
+  vec_add1 (bm->out_queue, g - bm->groups);
 }
 
 static void
-bgp_conn_pending_add_all (bgp_conn_t *c, bgp_af_t af)
+bgp_group_pending_add_all (bgp_group_t *g, bgp_af_t af)
 {
   bgp_main_t *bm = &bgp_main;
-  bgp_peer_t *p = bgp_peer_get (c->peer_index);
   bgp_dest_t *d;
 
   pool_foreach (d, bm->dests)
-    if (d->pfx.table_id == p->cfg.table_id && d->pfx.af == af &&
-	hash_get (c->pending[af], d - bm->dests) == 0)
+    if (d->pfx.table_id == g->table_id && d->pfx.af == af &&
+	hash_get (g->pending[af], d - bm->dests) == 0)
       {
-	hash_set (c->pending[af], d - bm->dests, 1);
+	hash_set (g->pending[af], d - bm->dests, 1);
 	d->n_pending++;
       }
+  bgp_group_queue (g);
 }
 
-/* the export policy of the peer changed, the routes which change are sent
-   again */
+/* the key of the group of an established connection */
+static void
+bgp_group_key (bgp_conn_t *c, bgp_group_t *k)
+{
+  bgp_peer_t *p = bgp_peer_get (c->peer_index);
+  int is_ibgp = bgp_peer_is_ibgp (p);
+
+  *k = (bgp_group_t) {
+    .table_id = p->cfg.table_id,
+    .local_as = p->local_as,
+    .peer_as = is_ibgp ? 0 : p->cfg.remote_as,
+    .cluster_id = p->cluster_id,
+    .lcl_ip = c->lcl_ip,
+    .sw_if_index = p->cfg.sw_if_index,
+    .is_ibgp = is_ibgp,
+    .route_reflector_client = p->cfg.route_reflector_client,
+    .as4 = (c->caps & BGP_PEER_CAP_AS4) != 0,
+    .afs = c->afs,
+    .add_path_tx = c->add_path_tx,
+    .export_policy = p->cfg.export_policy,
+  };
+}
+
+static int
+bgp_group_key_equal (bgp_group_t *a, bgp_group_t *b)
+{
+  return a->table_id == b->table_id && a->local_as == b->local_as && a->peer_as == b->peer_as &&
+	 a->cluster_id.as_u32 == b->cluster_id.as_u32 &&
+	 ip46_address_is_equal (&a->lcl_ip, &b->lcl_ip) && a->sw_if_index == b->sw_if_index &&
+	 a->is_ibgp == b->is_ibgp && a->route_reflector_client == b->route_reflector_client &&
+	 a->as4 == b->as4 && a->afs == b->afs && a->add_path_tx == b->add_path_tx &&
+	 vec_is_equal (a->export_policy, b->export_policy);
+}
+
+/* the connection joins the group of its key, a new one if there is none,
+   and gets the Adj-RIB-Out of the group when it is flushed next */
+static void
+bgp_group_join (bgp_conn_t *c)
+{
+  bgp_main_t *bm = &bgp_main;
+  bgp_group_t k, *i, *g = 0;
+
+  bgp_group_key (c, &k);
+  pool_foreach (i, bm->groups)
+    if (g == 0 && bgp_group_key_equal (i, &k))
+      g = i;
+
+  if (g == 0)
+    {
+      pool_get (bm->groups, g);
+      *g = k;
+      g->export_policy = vec_dup (k.export_policy);
+      for (int af = 0; af < BGP_N_AFS; af++)
+	if (g->afs & 1 << af)
+	  bgp_group_pending_add_all (g, af);
+    }
+
+  vec_add1 (g->conns, c - bm->conns);
+  c->group_index = g - bm->groups;
+  c->replay_afs = c->afs;
+  bgp_group_queue (g);
+}
+
+/* the connection leaves its group, which goes away with its last one */
+static void
+bgp_group_leave (bgp_conn_t *c)
+{
+  bgp_main_t *bm = &bgp_main;
+  bgp_group_t *g = pool_elt_at_index (bm->groups, c->group_index);
+  u32 *dests = 0, *di, ai;
+  hash_pair_t *hp;
+  u64 key;
+
+  vec_del1 (g->conns, vec_search (g->conns, c - bm->conns));
+  c->group_index = ~0;
+  if (vec_len (g->conns))
+    return;
+
+  for (int af = 0; af < BGP_N_AFS; af++)
+    {
+      hash_foreach (key, ai, g->adj_out[af], ({
+		      u32 i = bgp_adj_out_key_dest (key);
+
+		      bgp_attr_unlock (ai);
+		      bgp_dest_get (i)->n_adj_out--;
+		      vec_add1 (dests, i);
+		    }));
+      hash_foreach_pair (hp, g->pending[af], ({
+			   bgp_dest_get (hp->key)->n_pending--;
+			   vec_add1 (dests, hp->key);
+			 }));
+      for (u32 i = g->flush_next[af]; i < vec_len (g->flushing[af]); i++)
+	{
+	  bgp_dest_get (g->flushing[af][i])->n_pending--;
+	  vec_add1 (dests, g->flushing[af][i]);
+	}
+      hash_free (g->adj_out[af]);
+      hash_free (g->pending[af]);
+      vec_free (g->flushing[af]);
+    }
+
+  vec_foreach (di, dests)
+    if (!pool_is_free_index (bm->dests, *di))
+      bgp_dest_maybe_free (bgp_dest_get (*di));
+
+  vec_free (dests);
+  vec_free (g->conns);
+  vec_free (g->export_policy);
+  pool_put (bm->groups, g);
+}
+
+/* the export policy of the peer, or its terms, changed: the routes which
+   change are sent again, in another group if it needs one */
 void
 bgp_rib_peer_reexport (u32 peer_index)
 {
+  bgp_main_t *bm = &bgp_main;
   bgp_peer_t *p = bgp_peer_get (peer_index);
+  bgp_group_t k, *g;
   bgp_conn_t *c;
+  u64 key;
+  u32 ai;
 
   if (p->established_conn == ~0)
     return;
 
   c = bgp_conn_get (p->established_conn);
+  g = pool_elt_at_index (bm->groups, c->group_index);
+  bgp_group_key (c, &k);
+  if (bgp_group_key_equal (g, &k))
+    {
+      for (int af = 0; af < BGP_N_AFS; af++)
+	if (g->afs & 1 << af)
+	  bgp_group_pending_add_all (g, af);
+      return;
+    }
+
+  /* what the connection got from its old group is withdrawn when the new
+     one does not have it, unless it gets it from there already */
   for (int af = 0; af < BGP_N_AFS; af++)
-    if (c->afs & 1 << af)
-      bgp_conn_pending_add_all (c, af);
-  bgp_conn_queue (c);
+    {
+      if (c->replay_afs & 1 << af)
+	continue;
+      hash_foreach (key, ai, g->adj_out[af], ({
+		      vec_add1 (c->old_keys[af], key);
+		      bgp_dest_get (bgp_adj_out_key_dest (key))->n_pending++;
+		    }));
+    }
+  bgp_group_leave (c);
+  bgp_group_join (c);
 }
 
 /* the initial advertisement of the routes to an established peer */
 void
 bgp_rib_conn_up (bgp_conn_t *c)
 {
-  for (int af = 0; af < BGP_N_AFS; af++)
-    if (c->afs & 1 << af)
-      bgp_conn_pending_add_all (c, af);
-
   c->eor_pending = c->afs;
-  bgp_conn_queue (c);
+  bgp_group_join (c);
 }
 
 /* sends the routes of the family again, RFC 2918 */
 void
 bgp_rib_refresh (bgp_conn_t *c, bgp_af_t af)
 {
-  u64 key;
-  u32 ai;
-
-  hash_foreach (key, ai, c->adj_out[af], ({
-		  bgp_attr_unlock (ai);
-		  bgp_dest_get (bgp_adj_out_key_dest (key))->n_adj_out--;
-		}));
-  hash_free (c->adj_out[af]);
-
-  bgp_conn_pending_add_all (c, af);
-  bgp_conn_queue (c);
+  c->replay_afs |= 1 << af;
+  bgp_group_queue (pool_elt_at_index (bgp_main.groups, c->group_index));
 }
 
 void
 bgp_rib_conn_down (bgp_conn_t *c)
 {
   bgp_main_t *bm = &bgp_main;
-  u32 *dests = 0, *di, ai;
-  hash_pair_t *hp;
   bgp_dest_t *d;
-  u64 key;
 
   /* the paths of the families of a graceful restart stay as stale ones, a
      deleted path is replaced by the last one */
@@ -942,34 +1144,9 @@ bgp_rib_conn_down (bgp_conn_t *c)
       }
 
   for (int af = 0; af < BGP_N_AFS; af++)
-    {
-      hash_foreach (key, ai, c->adj_out[af], ({
-		      u32 i = bgp_adj_out_key_dest (key);
-
-		      bgp_attr_unlock (ai);
-		      bgp_dest_get (i)->n_adj_out--;
-		      vec_add1 (dests, i);
-		    }));
-      hash_foreach_pair (hp, c->pending[af], ({
-			   bgp_dest_get (hp->key)->n_pending--;
-			   vec_add1 (dests, hp->key);
-			 }));
-      for (u32 i = c->flush_next[af]; i < vec_len (c->flushing[af]); i++)
-	{
-	  bgp_dest_get (c->flushing[af][i])->n_pending--;
-	  vec_add1 (dests, c->flushing[af][i]);
-	}
-      hash_free (c->adj_out[af]);
-      hash_free (c->pending[af]);
-      vec_free (c->flushing[af]);
-    }
-
-  vec_foreach (di, dests)
-    if (!pool_is_free_index (bm->dests, *di))
-      bgp_dest_maybe_free (bgp_dest_get (*di));
-
-  c->eor_pending = 0;
-  vec_free (dests);
+    bgp_conn_old_keys_free (c, af);
+  bgp_group_leave (c);
+  c->replay_afs = c->eor_pending = 0;
 }
 
 /* the stale paths of the peer in the families go away */
@@ -1018,23 +1195,24 @@ bgp_rib_run (void)
       bm->dest_queue_next = 0;
     }
 
-  /* a connection stays first in the queue while it has more to flush */
+  /* a group stays first in the queue while it has more to flush */
   while (budget && bm->out_queue_next < vec_len (bm->out_queue))
     {
-      u32 ci = bm->out_queue[bm->out_queue_next];
-      bgp_conn_t *c;
+      u32 gi = bm->out_queue[bm->out_queue_next];
+      bgp_group_t *g;
 
-      if (pool_is_free_index (bm->conns, ci) || bgp_conn_get (ci)->in_out_queue == 0)
+      if (pool_is_free_index (bm->groups, gi) ||
+	  pool_elt_at_index (bm->groups, gi)->in_out_queue == 0)
 	{
 	  bm->out_queue_next++;
 	  continue;
 	}
 
-      c = bgp_conn_get (ci);
-      budget -= bgp_conn_flush (c, budget);
-      if (bgp_conn_busy (c))
+      g = pool_elt_at_index (bm->groups, gi);
+      budget -= bgp_group_flush (g, budget);
+      if (bgp_group_busy (g))
 	continue;
-      c->in_out_queue = 0;
+      g->in_out_queue = 0;
       bm->out_queue_next++;
     }
 
