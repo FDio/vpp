@@ -595,6 +595,13 @@ I:	pppoe
 M:	N/A
 F:	src/plugins/pppoe/
 
+Plugin - PPPoE Client
+I:	pppoeclient
+M:	Jiajun Liang <3138947285@qq.com>
+Y:	src/plugins/pppoeclient/FEATURE.yaml
+F:	src/plugins/pppoeclient/
+F:	test/test_pppoeclient.py
+
 Plugin - Ping
 I:	ping
 M:	Andrew Yourtchenko <ayourtch@gmail.com>
