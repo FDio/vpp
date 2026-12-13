@@ -3276,6 +3276,10 @@ class TestWgPeerTable(VirtualTimeMixin, VppTestCase):
             self, "10.11.3.0", 24, [VppRoutePath("10.11.3.1", wg0.sw_if_index)]
         ).add_vpp_config()
 
+        # the first handshake of VPP goes nowhere without an endpoint, once
+        # the endpoint is learnt it would follow the response
+        self.pass_time(HANDSHAKE_JITTER)
+
         # the response is routed in the peer table, not in the default one
         init = peer.mk_handshake(self.pg1, is_ip6=is_ip6)
         rxs = self.send_and_expect_only(self.pg1, [init], self.pg1, timeout=0.1)
