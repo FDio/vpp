@@ -295,7 +295,7 @@ typedef walk_rc_t (*fib_source_walk_t)(fib_source_t id,
                                        fib_source_priority_t prio,
                                        fib_source_behaviour_t bh,
                                        void *ctx);
-extern void fib_source_walk(fib_source_walk_t fn,
+__clib_export extern void fib_source_walk(fib_source_walk_t fn,
                             void *ctx);
 
 extern void fib_source_module_init(void);
