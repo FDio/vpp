@@ -246,7 +246,7 @@ typedef enum transport_endpt_cfg_flags_
 {
   TRANSPORT_CFG_F_CONNECTED = 1 << 0,
   TRANSPORT_CFG_F_UNIDIRECTIONAL = 1 << 1,
-  /* the ext cfgs have protection cfgs for the transport, like TCP-AO keys. Transports look for
+  /* the ext cfgs have protection cfgs for the transport, like the TCP-AO cfg. Transports look for
      them only with the flag, which session_endpoint_add_ext_cfg sets */
   TRANSPORT_CFG_F_PROTECTED = 1 << 2,
 } transport_endpt_cfg_flags_t;
@@ -259,8 +259,7 @@ typedef enum transport_endpt_cfg_flags_
   _ (u32, next_node_opaque)						\
   _ (u16, mss)           						\
   _ (u8, dscp) \
-  _ (u8, transport_flags)						\
-  _ (u8, min_ttl) /* of the received segments, 0 for any, RFC 5082 */
+  _ (u8, transport_flags)
 /* clang-format on */
 
 typedef struct transport_endpoint_pair_
@@ -296,8 +295,7 @@ typedef enum transport_endpt_ext_cfg_type_
   TRANSPORT_ENDPT_EXT_CFG_CRYPTO,
   TRANSPORT_ENDPT_EXT_CFG_HTTP,
   TRANSPORT_ENDPT_EXT_CFG_QUIC,
-  /* u32 indices of TCP-AO keys in the app crypto of the app, as many as fit in the length, see
-     app_crypto_add_tcp_ao_key */
+  /* the protection of TCP connections, transport_endpt_tcp_ao_cfg_t */
   TRANSPORT_ENDPT_EXT_CFG_TCP_AO,
 } transport_endpt_ext_cfg_type_t;
 
@@ -467,6 +465,16 @@ typedef struct transport_endpt_crypto_cfg_
   u8 hostname[256];	       /**< full domain len is 255 as per rfc 3986 */
 } transport_endpt_crypto_cfg_t;
 
+/* The protection of the TCP connections of an endpoint, a minimum TTL, TCP-AO keys or both */
+typedef struct transport_endpt_tcp_ao_cfg_
+{
+  u8 min_ttl; /**< of the received segments, 0 for any, RFC 5082 */
+  u8 unused[3];
+  /** indices of TCP-AO keys in the app crypto of the app, as many as fit in the length of the ext
+      cfg, see app_crypto_add_tcp_ao_key */
+  u32 key_indices[0];
+} transport_endpt_tcp_ao_cfg_t;
+
 typedef enum tls_cert_flags_
 {
   TLS_CERT_F_LEAF = 1 << 0,
@@ -497,6 +505,7 @@ typedef struct transport_endpt_ext_cfg_
   union
   {
     transport_endpt_crypto_cfg_t crypto;
+    transport_endpt_tcp_ao_cfg_t tcp_ao;
     u32 opaque; /**< For general use */
     u8 data[0];
   };

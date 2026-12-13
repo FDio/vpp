@@ -154,34 +154,6 @@ tcp_connection_bind (u32 session_index, transport_endpoint_cfg_t *lcl)
   return listener->c_c_index;
 }
 
-/* the endpoint has a minimum TTL or protection cfgs, without a look at its ext cfgs */
-static_always_inline int
-tcp_protect_is_configured (transport_endpoint_cfg_t *tep)
-{
-  return tep->min_ttl != 0 || (tep->transport_flags & TRANSPORT_CFG_F_PROTECTED);
-}
-
-static u32
-tcp_session_bind (u32 session_index, transport_endpoint_cfg_t *tep)
-{
-  if (PREDICT_FALSE (tcp_protect_is_configured (tep)))
-    {
-      tcp_protect_t protect;
-      u32 tli;
-      int rv;
-
-      rv = tcp_protect_init (&protect, tep, 1 /* is_listen */);
-      if (rv)
-	return rv;
-
-      tli = tcp_connection_bind (session_index, tep);
-      tcp_protect_attach (tcp_listener_get (tli), &protect);
-      return tli;
-    }
-
-  return tcp_connection_bind (session_index, tep);
-}
-
 static void
 tcp_connection_unbind (u32 listener_index)
 {
@@ -196,6 +168,25 @@ tcp_connection_unbind (u32 listener_index)
   TCP_EVT (TCP_EVT_UNBIND, tc);
 
   tcp_connection_free (tc);
+}
+
+static u32
+tcp_session_bind (u32 session_index, transport_endpoint_cfg_t *tep)
+{
+  u32 tli = tcp_connection_bind (session_index, tep);
+  int rv;
+
+  if (PREDICT_FALSE (tep->transport_flags & TRANSPORT_CFG_F_PROTECTED))
+    {
+      rv = tcp_protect_init_from_endpoint (tcp_listener_get (tli), tep);
+      if (rv)
+	{
+	  tcp_connection_unbind (tli);
+	  return rv;
+	}
+    }
+
+  return tli;
 }
 
 static u32
@@ -933,11 +924,9 @@ tcp_session_open (transport_endpoint_cfg_t * rmt)
   tc->next_node_index = rmt->next_node_index;
   tc->next_node_opaque = rmt->next_node_opaque;
 
-  if (PREDICT_FALSE (tcp_protect_is_configured (rmt)))
+  if (PREDICT_FALSE (rmt->transport_flags & TRANSPORT_CFG_F_PROTECTED))
     {
-      tcp_protect_t protect;
-
-      rv = tcp_protect_init (&protect, rmt, 0 /* is_listen */);
+      rv = tcp_protect_init_from_endpoint (tc, rmt);
       if (rv)
 	{
 	  transport_release_local_endpoint (TRANSPORT_PROTO_TCP, tc->c_fib_index, &tc->c_lcl_ip,
@@ -945,7 +934,6 @@ tcp_session_open (transport_endpoint_cfg_t * rmt)
 	  tcp_half_open_connection_free (tc);
 	  return rv;
 	}
-      tcp_protect_attach (tc, &protect);
     }
 
   TCP_EVT (TCP_EVT_OPEN, tc);
