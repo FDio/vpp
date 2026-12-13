@@ -1,0 +1,27 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "e29185ef_a6d2df33",
+        "filename": "test/hs-test/http2_test.go",
+        "patchSetId": 2
+      },
+      "lineNbr": 48,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-13T22:35:08Z",
+      "side": 1,
+      "message": "Could we give each veth group unique name? With make test-debug PARALLEL\u003dauto MW_PARALLEL\u003dtrue, Ginkgo can schedule the HTTP/1, HTTP/2, and HTTP/3 groups on different workers. Each group truncates summary/VethsSuiteHttp.log when it starts, so the groups can overwrite each other’s logs. This also loses earlier logs in serial runs. Names like VethsSuiteHttp1, VethsSuiteHttp2, and VethsSuiteHttp3 would give each group its own log while keeping TEST\u003dVethsSuiteHttp working as a shared selector. The three VethsSuiteMisc registrations have the same issue.",
+      "range": {
+        "startLine": 48,
+        "startChar": 21,
+        "endLine": 48,
+        "endChar": 35
+      },
+      "revId": "885cbfe9477066c80c50ecaf006428f73a5eced9",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
