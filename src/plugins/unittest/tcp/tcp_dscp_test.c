@@ -6,6 +6,7 @@
 
 #include <vnet/tcp/tcp.h>
 #include <vnet/tcp/tcp_inlines.h>
+#include <vnet/ip/ip6_inlines.h>
 #include <unittest/session/test_session_helpers.h>
 #include <unittest/tcp/tcp_e2e_helpers.h>
 #include <unittest/tcp/tcp_tamper.h>
@@ -23,6 +24,28 @@ static int
 tcp_dscp_test_rx_callback (session_t *s __clib_unused)
 {
   return 0;
+}
+
+/* The first word of the IPv6 header which is pushed for a segment, the version, the traffic
+   class with the DSCP and no ECN, and the flow label */
+static u32
+tcp_dscp_test_ip6_word (vlib_main_t *vm, u32 flow_label, u8 dscp)
+{
+  ip6_address_t src = {}, dst = {};
+  ip6_header_t *ip6;
+  vlib_buffer_t *b;
+  u32 bi, word;
+
+  if (vlib_buffer_alloc (vm, &bi, 1) != 1)
+    return 0;
+
+  b = vlib_get_buffer (vm, bi);
+  b->current_data = 0;
+  b->current_length = sizeof (tcp_header_t);
+  ip6 = vlib_buffer_push_ip6_custom (vm, b, &src, &dst, IP_PROTOCOL_TCP, flow_label, dscp);
+  word = clib_net_to_host_u32 (ip6->ip_version_traffic_class_and_flow_label);
+  vlib_buffer_free (vm, &bi, 1);
+  return word;
 }
 
 int
@@ -54,6 +77,12 @@ tcp_test_dscp (vlib_main_t *vm, unformat_input_t *input)
     }
 
   tcp_tamper_reset ();
+
+  /* the connections of the test are IPv4 ones, the IPv6 header is checked on its own */
+  if (!TCP_DSCP_TEST (tcp_dscp_test_ip6_word (vm, 0x12345, IP_DSCP_AF41) ==
+			(6 << 28 | IP_DSCP_AF41 << 22 | 0x12345),
+		      "IPv6 header with the DSCP and the flow label"))
+    return 1;
 
   if (!TCP_DSCP_TEST (tcp_e2e_setup (vm, ctx, &params) == 0, "connection"))
     goto done;
