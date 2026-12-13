@@ -386,9 +386,12 @@ tcp_protect_init (tcp_protect_t *p, transport_endpoint_cfg_t *tep, u8 is_listen)
 
   clib_memset (p, 0, sizeof (*p));
   p->min_ttl = tep->min_ttl;
+  if (!(tep->transport_flags & TRANSPORT_CFG_F_PROTECTED))
+    return 0;
+  /* an app that asks for protection without keys gets no unprotected connection */
   ext_cfg = transport_endpoint_get_ext_cfg (tep, TRANSPORT_ENDPT_EXT_CFG_TCP_AO);
   if (ext_cfg == 0)
-    return 0;
+    return SESSION_E_INVALID;
 
   n_keys = ext_cfg->len / sizeof (u32);
   if (n_keys == 0)

@@ -246,6 +246,9 @@ typedef enum transport_endpt_cfg_flags_
 {
   TRANSPORT_CFG_F_CONNECTED = 1 << 0,
   TRANSPORT_CFG_F_UNIDIRECTIONAL = 1 << 1,
+  /* the ext cfgs have protection cfgs for the transport, like TCP-AO keys. Transports look for
+     them only with the flag, which session_endpoint_add_ext_cfg sets */
+  TRANSPORT_CFG_F_PROTECTED = 1 << 2,
 } transport_endpt_cfg_flags_t;
 
 /* clang-format off */
