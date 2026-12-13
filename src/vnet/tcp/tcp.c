@@ -154,11 +154,11 @@ tcp_connection_bind (u32 session_index, transport_endpoint_cfg_t *lcl)
   return listener->c_c_index;
 }
 
-/* the endpoint has a minimum TTL or TCP-AO keys */
+/* the endpoint has a minimum TTL or protection cfgs, without a look at its ext cfgs */
 static_always_inline int
 tcp_protect_is_configured (transport_endpoint_cfg_t *tep)
 {
-  return tep->min_ttl != 0 || transport_endpoint_get_ext_cfg (tep, TRANSPORT_ENDPT_EXT_CFG_TCP_AO);
+  return tep->min_ttl != 0 || (tep->transport_flags & TRANSPORT_CFG_F_PROTECTED);
 }
 
 static u32
