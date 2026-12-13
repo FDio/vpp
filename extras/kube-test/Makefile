@@ -193,11 +193,11 @@ install-kube-deps: .deps.ok
 install-deps:
 	@rm -f .deps.ok
 	@if [ -d "/usr/local/go" ]; then \
-        echo "Go is already installed. You may have to update it manually if version < 1.27.4"; \
+        echo "Go is already installed. You may have to update it manually if version < 1.27.5"; \
 		go version; \
     else \
-        echo "Installing Go 1.27.4"; \
-		wget -t 2 https://go.dev/dl/go1.27.4.linux-$(ARCH).tar.gz -O /tmp/go1.27.4.linux-$(ARCH).tar.gz && sudo tar -C /usr/local -xzf /tmp/go1.27.4.linux-$(ARCH).tar.gz; \
+        echo "Installing Go 1.27.5"; \
+		wget -t 2 https://go.dev/dl/go1.27.5.linux-$(ARCH).tar.gz -O /tmp/go1.27.5.linux-$(ARCH).tar.gz && sudo tar -C /usr/local -xzf /tmp/go1.27.5.linux-$(ARCH).tar.gz; \
 		echo "Go installed successfully. Add it to your PATH by running:"; \
         echo "echo 'export PATH=/usr/local/go/bin:\$$PATH' >> ~/.bashrc && source ~/.bashrc"; \
 	fi
@@ -218,7 +218,7 @@ install-deps:
 
 .PHONY: checkstyle-go
 checkstyle-go:
-	@output=$$(find . -type f -name '*.go' -not -path './.go_cache/*' -exec go run golang.org/x/tools/cmd/goimports@v0.52.0 -d {} +); \
+	@output=$$(find . -type f -name '*.go' -not -path './.go_cache/*' -exec go run golang.org/x/tools/cmd/goimports@v0.54.0 -d {} +); \
 	status=$$?; \
 	if [ $$status -ne 0 ]; then \
 		exit $$status; \
@@ -237,7 +237,7 @@ checkstyle-go:
 .PHONY: fixstyle-go
 fixstyle-go:
 	@echo "Modified files:"
-	@find . -type f -name '*.go' -not -path './.go_cache/*' -exec go run golang.org/x/tools/cmd/goimports@v0.52.0 -w -l {} +
+	@find . -type f -name '*.go' -not -path './.go_cache/*' -exec go run golang.org/x/tools/cmd/goimports@v0.54.0 -w -l {} +
 	@go mod tidy
 	@echo "*******************************************************************"
 	@echo "Fixstyle done."
