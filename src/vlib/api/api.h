@@ -35,13 +35,10 @@ u32 vl_api_memclnt_create_internal (char *, svm_queue_t *);
 clib_error_t *vl_api_send_fd_msg (vl_api_registration_t *reg, int fds[], int n_fds);
 
 static inline u32
-vl_msg_api_handle_from_index_and_epoch (u32 index, u32 epoch)
+vl_msg_api_handle_from_index (u32 index)
 {
-  u32 handle;
   ASSERT (index < 0x00FFFFFF);
-
-  handle = (index << VL_API_EPOCH_SHIFT) | (epoch & VL_API_EPOCH_MASK);
-  return handle;
+  return index << VL_API_EPOCH_SHIFT;
 }
 
 /*
