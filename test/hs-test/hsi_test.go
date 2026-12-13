@@ -13,25 +13,23 @@ import (
 )
 
 func init() {
-	RegisterHsiTests(HsiTransparentProxyTest, HsiProxyLiteOffloadTest,
+	RegisterHsiSuite("HsiSuiteTcpProxy", HsiTransparentProxyTest, HsiProxyLiteOffloadTest,
 		HsiProxyLiteRepeatedOffloadTest, HsiProxyLiteDrainOffloadTest,
-		HsiProxyLiteClientAbortTest, HsiTrackerTcpFinTest,
-		HsiProxyLiteIpv6OffloadTest, HsiProxyLiteIpv6DrainOffloadTest,
-		HsiProxyLiteUdpConnectedTest, HsiProxyLiteUdpIpv6ConnectedTest,
+		HsiProxyLiteClientAbortTest, HsiProxyLiteIpv6OffloadTest, HsiProxyLiteIpv6DrainOffloadTest,
+		HsiProxyLiteDrainCacheOverflowTest, HsiProxyLiteDrainTimeoutTest,
+		HsiProxyLiteDrainTransportClosedTest, HsiProxyLiteLossTest, HsiProxyLiteDrainActiveSenderTest,
+		HsiProxyLiteClientCloseWhileConnectingTest, HsiProxyLiteDrainTransportDeletedTest,
+		HsiProxyLiteDrainRtoTest)
+	RegisterHsiSuite("HsiSuiteUdpProxy", HsiProxyLiteUdpConnectedTest, HsiProxyLiteUdpIpv6ConnectedTest,
 		HsiProxyLiteUdpDrainOffloadTest, HsiProxyLiteUdpIdleDisabledTest,
 		HsiProxyLiteUdpIdleTimeoutTest, HsiProxyLiteUdpIpv6IdleTimeoutTest,
-		HsiProxyLiteDrainCacheOverflowTest,
-		HsiProxyLiteDrainTimeoutTest, HsiTrackerTcpHalfCloseTest,
+		HsiProxyLiteUdpDrainCacheOverflowTest, HsiProxyLiteUdpDrainTimeoutTest,
+		HsiProxyLiteUdpDrainIcmpTest)
+	RegisterHsiSuite("HsiSuiteTcpTracker", HsiTrackerTcpFinTest, HsiTrackerTcpHalfCloseTest,
 		HsiTrackerTcpHalfCloseTimeoutTest, HsiTrackerTcpIdleTimeoutTest,
 		HsiTrackerTcpIdleTrackArgTest, HsiTrackerTcpIdleDisabledTest,
-		HsiTrackerTcpInvalidRstTest,
-		HsiTrackerTcpFinDuplicateTest, HsiTrackerTcpFinRetransmitTest,
-		HsiTrackerTcpOptionRewriteTest,
-		HsiProxyLiteUdpDrainCacheOverflowTest,
-		HsiProxyLiteUdpDrainTimeoutTest, HsiProxyLiteDrainTransportClosedTest, HsiProxyLiteLossTest,
-		HsiProxyLiteDrainActiveSenderTest, HsiProxyLiteUdpDrainIcmpTest,
-		HsiTrackerTcpDrainedRstTest, HsiProxyLiteClientCloseWhileConnectingTest,
-		HsiProxyLiteDrainTransportDeletedTest, HsiProxyLiteDrainRtoTest)
+		HsiTrackerTcpInvalidRstTest, HsiTrackerTcpFinDuplicateTest, HsiTrackerTcpFinRetransmitTest,
+		HsiTrackerTcpOptionRewriteTest, HsiTrackerTcpDrainedRstTest)
 	RegisterHsiMWTests(HsiProxyLiteOffloadMWTest, HsiProxyLiteRepeatedOffloadMWTest,
 		HsiProxyLiteDrainOffloadMWTest,
 		HsiProxyLiteUdpConnectedMWTest, HsiProxyLiteUdpDrainOffloadMWTest,

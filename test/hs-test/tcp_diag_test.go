@@ -13,7 +13,7 @@ import (
 var tcpEstablishedSessionRE = regexp.MustCompile(`(?m)^\[(\d+):(\d+)\]\[T\]\s+\S+->\S+\s+ESTABLISHED\b`)
 
 func init() {
-	RegisterVethTests(TcpConfigDiagTest, TcpListenerDiagTest, TcpSessionIndexDiagTest,
+	RegisterVethsSuite("VethsSuiteTcpDiag", TcpConfigDiagTest, TcpListenerDiagTest, TcpSessionIndexDiagTest,
 		TcpSrcAddressDiagTest, TcpNoListenerResetTraceTest, TcpEstablishedTraceTest,
 		TcpOutputTraceDiagTest)
 	RegisterVethStartupTests(TcpCubicStartupConfigDiagTest, TcpSynSentTimeoutTest)
