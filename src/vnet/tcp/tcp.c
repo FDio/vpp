@@ -543,6 +543,20 @@ tcp_session_cleanup_ho (u32 conn_index)
 }
 
 static void
+tcp_session_close_ho (u32 conn_index)
+{
+  tcp_connection_t *tc = tcp_ho_connection_get_if_valid (conn_index);
+
+  /* established on another thread, the owner removes it later */
+  if (!tc || tc->state != TCP_STATE_SYN_SENT || (tc->flags & TCP_CONN_HALF_OPEN_DONE))
+    return;
+
+  ASSERT (tc->c_thread_index == vlib_get_thread_index ());
+  session_stream_connect_notify (&tc->connection, SESSION_E_ABORTED);
+  tcp_connection_cleanup (tc);
+}
+
+static void
 tcp_session_reset (u32 conn_index, clib_thread_index_t thread_index)
 {
   tcp_connection_t *tc;
@@ -1423,6 +1437,7 @@ static const transport_proto_vft_t tcp_proto = {
   .close = tcp_session_close,
   .cleanup = tcp_session_cleanup,
   .cleanup_ho = tcp_session_cleanup_ho,
+  .close_ho = tcp_session_close_ho,
   .reset = tcp_session_reset,
   .update_time = tcp_update_time,
   .custom_tx = tcp_session_custom_tx,

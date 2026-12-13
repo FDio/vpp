@@ -1557,6 +1557,14 @@ session_close (session_t * s)
    * transport initiated closes, use a flag. */
   s->flags |= SESSION_F_APP_CLOSED;
 
+  /* A connect is aborted on the thread of the half-open, whose state the
+   * connect notification changes */
+  if (s->flags & SESSION_F_HALF_OPEN)
+    {
+      session_program_transport_ctrl_evt (s, SESSION_CTRL_EVT_CLOSE);
+      return;
+    }
+
   /* Disable fifo tuning when app closes */
   s->flags &= ~SESSION_F_CUSTOM_FIFO_TUNING;
 
@@ -1680,6 +1688,14 @@ session_transport_half_close (session_t *s, u8 is_rx)
 void
 session_transport_close (session_t * s)
 {
+  if (s->flags & SESSION_F_HALF_OPEN)
+    {
+      /* the connect completed or failed while the close waited */
+      if (s->session_state == SESSION_STATE_CONNECTING)
+	transport_close_half_open (session_get_transport_proto (s), s->connection_index);
+      return;
+    }
+
   if (s->session_state >= SESSION_STATE_APP_CLOSED)
     {
       if (s->session_state == SESSION_STATE_TRANSPORT_CLOSED)

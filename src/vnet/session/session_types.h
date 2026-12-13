@@ -516,49 +516,50 @@ typedef struct session_dgram_header_
 STATIC_ASSERT (sizeof (session_dgram_hdr_t) == (SESSION_CONN_ID_LEN + 10),
 	       "session conn id wrong length");
 
-#define foreach_session_error                                                 \
-  _ (NONE, "no error")                                                        \
-  _ (UNKNOWN, "generic/unknown error")                                        \
-  _ (REFUSED, "refused")                                                      \
-  _ (TIMEDOUT, "timedout")                                                    \
-  _ (ALLOC, "obj/memory allocation error")                                    \
-  _ (OWNER, "object not owned by application")                                \
-  _ (NOROUTE, "no route")                                                     \
-  _ (NOINTF, "no resolving interface")                                        \
-  _ (NOIP, "no ip for lcl interface")                                         \
-  _ (NOPORT, "no lcl port")                                                   \
-  _ (NOSUPPORT, "not supported")                                              \
-  _ (NOLISTEN, "not listening")                                               \
-  _ (NOSESSION, "session does not exist")                                     \
-  _ (NOAPP, "app not attached")                                               \
-  _ (APP_ATTACHED, "app already attached")                                    \
-  _ (PORTINUSE, "lcl port in use")                                            \
-  _ (IPINUSE, "ip in use")                                                    \
-  _ (ALREADY_LISTENING, "ip port pair already listened on")                   \
-  _ (ADDR_NOT_IN_USE, "address not in use")                                   \
-  _ (INVALID, "invalid value")                                                \
-  _ (INVALID_RMT_IP, "invalid remote ip")                                     \
-  _ (INVALID_APPWRK, "invalid app worker")                                    \
-  _ (INVALID_NS, "invalid namespace")                                         \
-  _ (SEG_NO_SPACE, "Couldn't allocate a fifo pair")                           \
-  _ (SEG_NO_SPACE2, "Created segment, couldn't allocate a fifo pair")         \
-  _ (SEG_CREATE, "Couldn't create a new segment")                             \
-  _ (FILTERED, "session filtered")                                            \
-  _ (SCOPE, "scope not supported")                                            \
-  _ (BAPI_NO_FD, "bapi doesn't have a socket fd")                             \
-  _ (BAPI_SEND_FD, "couldn't send fd over bapi socket fd")                    \
-  _ (BAPI_NO_REG, "app bapi registration not found")                          \
-  _ (MQ_MSG_ALLOC, "failed to alloc mq msg")                                  \
-  _ (TLS_HANDSHAKE, "failed tls handshake")                                   \
-  _ (EVENTFD_ALLOC, "failed to alloc eventfd")                                \
-  _ (NOEXTCFG, "no extended transport config")                                \
-  _ (NOCRYPTOENG, "no crypto engine")                                         \
-  _ (NOCRYPTOCKP, "cert key pair not found ")                                 \
-  _ (LOCAL_CONNECT, "could not connect with local scope")                     \
-  _ (WRONG_NS_SECRET, "wrong ns secret")                                      \
-  _ (SYSCALL, "system call error")                                            \
-  _ (TRANSPORT_NO_REG, "transport was not registered")                        \
-  _ (MAX_STREAMS_HIT, "max streams hit")
+#define foreach_session_error                                                                      \
+  _ (NONE, "no error")                                                                             \
+  _ (UNKNOWN, "generic/unknown error")                                                             \
+  _ (REFUSED, "refused")                                                                           \
+  _ (TIMEDOUT, "timedout")                                                                         \
+  _ (ALLOC, "obj/memory allocation error")                                                         \
+  _ (OWNER, "object not owned by application")                                                     \
+  _ (NOROUTE, "no route")                                                                          \
+  _ (NOINTF, "no resolving interface")                                                             \
+  _ (NOIP, "no ip for lcl interface")                                                              \
+  _ (NOPORT, "no lcl port")                                                                        \
+  _ (NOSUPPORT, "not supported")                                                                   \
+  _ (NOLISTEN, "not listening")                                                                    \
+  _ (NOSESSION, "session does not exist")                                                          \
+  _ (NOAPP, "app not attached")                                                                    \
+  _ (APP_ATTACHED, "app already attached")                                                         \
+  _ (PORTINUSE, "lcl port in use")                                                                 \
+  _ (IPINUSE, "ip in use")                                                                         \
+  _ (ALREADY_LISTENING, "ip port pair already listened on")                                        \
+  _ (ADDR_NOT_IN_USE, "address not in use")                                                        \
+  _ (INVALID, "invalid value")                                                                     \
+  _ (INVALID_RMT_IP, "invalid remote ip")                                                          \
+  _ (INVALID_APPWRK, "invalid app worker")                                                         \
+  _ (INVALID_NS, "invalid namespace")                                                              \
+  _ (SEG_NO_SPACE, "Couldn't allocate a fifo pair")                                                \
+  _ (SEG_NO_SPACE2, "Created segment, couldn't allocate a fifo pair")                              \
+  _ (SEG_CREATE, "Couldn't create a new segment")                                                  \
+  _ (FILTERED, "session filtered")                                                                 \
+  _ (SCOPE, "scope not supported")                                                                 \
+  _ (BAPI_NO_FD, "bapi doesn't have a socket fd")                                                  \
+  _ (BAPI_SEND_FD, "couldn't send fd over bapi socket fd")                                         \
+  _ (BAPI_NO_REG, "app bapi registration not found")                                               \
+  _ (MQ_MSG_ALLOC, "failed to alloc mq msg")                                                       \
+  _ (TLS_HANDSHAKE, "failed tls handshake")                                                        \
+  _ (EVENTFD_ALLOC, "failed to alloc eventfd")                                                     \
+  _ (NOEXTCFG, "no extended transport config")                                                     \
+  _ (NOCRYPTOENG, "no crypto engine")                                                              \
+  _ (NOCRYPTOCKP, "cert key pair not found ")                                                      \
+  _ (LOCAL_CONNECT, "could not connect with local scope")                                          \
+  _ (WRONG_NS_SECRET, "wrong ns secret")                                                           \
+  _ (SYSCALL, "system call error")                                                                 \
+  _ (TRANSPORT_NO_REG, "transport was not registered")                                             \
+  _ (MAX_STREAMS_HIT, "max streams hit")                                                           \
+  _ (ABORTED, "connect aborted by app")
 
 typedef enum session_error_p_
 {

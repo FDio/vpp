@@ -488,6 +488,13 @@ transport_cleanup_half_open (transport_proto_t tp, u32 conn_index)
     tp_vfts[tp].cleanup_ho (conn_index);
 }
 
+void
+transport_close_half_open (transport_proto_t tp, u32 conn_index)
+{
+  if (tp_vfts[tp].close_ho)
+    tp_vfts[tp].close_ho (conn_index);
+}
+
 transport_ao_key_t *
 transport_endpoint_get_tcp_ao_key (transport_endpoint_cfg_t *tep, u32 key_index)
 {
