@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "98956744_f11a4b47",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 3121
+      },
+      "writtenOn": "2026-12-13T19:47:02Z",
+      "side": 1,
+      "message": "Intermittent CI `make test` failures were observed in [GHA #14206](https://github.com/FDio/vpp/actions/runs/49144319929/job/151177075575)",
+      "revId": "ce27b2e81c5d570d42ff599b96ab5077225ef973",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
