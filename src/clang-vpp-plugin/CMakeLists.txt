@@ -85,6 +85,8 @@ set_property(GLOBAL PROPERTY VPP_CLANG_PLUGIN_ENABLED ON)
 set_property(DIRECTORY ${CMAKE_SOURCE_DIR} APPEND PROPERTY COMPILE_OPTIONS
   "$<$<COMPILE_LANGUAGE:C>:-fplugin=${plugin}>"
   "$<$<COMPILE_LANGUAGE:C>:-DVPP_CLANG_PLUGIN_HASH=${plugin_hash}>"
+  # ccache leaves -D out of its hash when it looks at the preprocessed source
+  "$<$<COMPILE_LANGUAGE:C>:-fplugin-arg-clang_vpp-hash=${plugin_hash}>"
 )
 
 # No C source can be compiled before the plugin is built. Compile steps wait
