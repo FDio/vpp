@@ -19,7 +19,7 @@ vl_api_send_msg (vl_api_registration_t *rp, u8 *elem)
   if (PREDICT_FALSE (rp->registration_type > REGISTRATION_TYPE_SHMEM))
     vl_socket_api_send (rp, elem);
   else
-    vl_msg_api_send_shmem (rp->vl_input_queue, (u8 *) &elem);
+    vl_mem_api_send_msg (rp, elem);
 }
 
 /* send a message whose fields, also its id, are in host byte order */

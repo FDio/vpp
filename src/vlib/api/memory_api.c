@@ -86,11 +86,32 @@ memclnt_queue_callback (vlib_main_t * vm)
     }
 }
 
+void
+vl_mem_api_send_msg (vl_api_registration_t *rp, u8 *elem)
+{
+  msgbuf_t *mb = (msgbuf_t *) (elem - offsetof (msgbuf_t, data));
+  uword base = rp->vlib_rp->virtual_base, a = pointer_to_uword (elem);
+
+  /* a message made outside of a handler of this client, an event for
+   * example, is not in the memory of the client */
+  if (a < base || a >= base + rp->vlib_rp->virtual_size)
+    {
+      u32 len = clib_net_to_host_u32 (mb->data_len);
+      u8 *copy = vl_mem_api_alloc_as_if_client_w_reg (rp, len);
+
+      clib_memcpy_fast (copy, elem, len);
+      vl_msg_api_free (elem);
+      elem = copy;
+    }
+
+  vl_msg_api_send_shmem (rp->vl_input_queue, (u8 *) &elem);
+}
+
 /*
  * vl_api_memclnt_create_internal
  */
 u32
-vl_api_memclnt_create_internal (char *name, svm_queue_t * q)
+vl_api_memclnt_create_internal (char *name, svm_queue_t *q)
 {
   vl_api_registration_t **regpp;
   vl_api_registration_t *regp;
