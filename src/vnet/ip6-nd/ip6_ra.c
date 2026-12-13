@@ -2052,11 +2052,12 @@ format_ip6_ra (u8 * s, va_list * args)
 	      format_white_space, indent,
 	      radv_info->
 	      adv_time_in_msec_between_retransmitted_neighbor_solicitations);
-  s =
-    format (s,
-	    "%UND router advertisements are sent every %0.1f seconds (min interval is %0.1f)\n",
-	    format_white_space, indent, radv_info->max_radv_interval,
-	    radv_info->min_radv_interval);
+  if (radv_info->send_radv)
+    s = format (
+      s, "%UND router advertisements are sent every %0.1f seconds (min interval is %0.1f)\n",
+      format_white_space, indent, radv_info->max_radv_interval, radv_info->min_radv_interval);
+  else
+    s = format (s, "%UND router advertisements are not sent\n", format_white_space, indent);
   s =
     format (s, "%UND router advertisements live for %d seconds\n",
 	    format_white_space, indent,
