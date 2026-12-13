@@ -377,8 +377,9 @@ session_cleanup_half_open (session_handle_t ho_handle)
     }
   else if (ho->session_state != SESSION_STATE_TRANSPORT_DELETED)
     {
-      /* Cleanup half-open session lookup table if need be */
-      if (ho->session_state != SESSION_STATE_TRANSPORT_CLOSED)
+      /* Cleanup half-open session lookup table if need be. Connect notify already removed it
+       * if the half-open reached transport closed, which an app close can move to closed */
+      if (ho->session_state < SESSION_STATE_TRANSPORT_CLOSED)
 	{
 	  transport_connection_t *tc;
 	  tc = transport_get_half_open (session_get_transport_proto (ho),
@@ -431,8 +432,9 @@ session_half_open_delete_request (transport_connection_t *tc, transport_cleanup_
 {
   session_t *ho = ho_session_get (tc->s_index);
 
-  /* Cleanup half-open lookup table if need be */
-  if (ho->session_state != SESSION_STATE_TRANSPORT_CLOSED)
+  /* Cleanup half-open lookup table if need be. Connect notify already removed it if the
+   * half-open reached transport closed, which an app close can move to closed */
+  if (ho->session_state < SESSION_STATE_TRANSPORT_CLOSED)
     {
       if (!(tc->flags & TRANSPORT_CONNECTION_F_NO_LOOKUP))
 	session_lookup_del_half_open (tc);
@@ -772,6 +774,11 @@ session_stream_connect_notify (transport_connection_t * tc,
   opaque = ho->opaque;
   app_wrk = app_worker_get_if_valid (ho->app_wrk_index);
   if (!app_wrk)
+    return -1;
+
+  /* App closed the half-open before it connected, so it expects neither a connected nor a
+   * connect failed notification. Transport rejects the connection and cleans up the half-open */
+  if (ho->flags & SESSION_F_APP_CLOSED)
     return -1;
 
   if (err)
