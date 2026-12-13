@@ -2177,8 +2177,10 @@ tcp_fastrecovery_prr_snd_space (tcp_connection_t * tc)
 
   if (pipe > tc->ssthresh)
     {
-      space = ((int) tc->prr_delivered * ((f64) tc->ssthresh / tc->prev_cwnd))
-	- prr_out;
+      /* The share of what was delivered, rounded up as RFC 9937 */
+      u32 recover_fs = clib_max (tc->prev_cwnd, 1);
+      u64 out = ((u64) tc->prr_delivered * tc->ssthresh + recover_fs - 1) / recover_fs;
+      space = (i64) out - prr_out;
     }
   else
     {

@@ -2259,6 +2259,17 @@ tcp_test_prr_cwnd_proportional (void)
   space = tcp_fastrecovery_prr_snd_space (tc);
   TCP_TEST (space == 50, "a loss marked while in debt pays it first (space %d)", space);
 
+  /* A share that doesn't divide evenly is rounded up, as RFC 9937: 201 * 1000 / 2000 - 100, as in
+   * flight is 1799 */
+  tc->snd_nxt = tc->snd_congestion = 3000;
+  tc->snd_rxt_bytes = 100;
+  tc->sack_sb.sacked_bytes = 201;
+  tc->sack_sb.lost_bytes = 100;
+  tc->prr_delivered = 201;
+  tc->prev_prr_delivered = 0;
+  space = tcp_fastrecovery_prr_snd_space (tc);
+  TCP_TEST (space == 1, "a share that doesn't divide evenly is rounded up (space %d)", space);
+
   return 0;
 }
 
