@@ -31,7 +31,7 @@ func init() {
 		TlsDtlsVerifyPeerTest,
 		TlsDtlsHostnameTest,
 		TlsAlpnEmptyServerListTest, TlsAlpnEmptyClientListTest, TlsCrlRejectThenAllowTest,
-		TlsDtlsCloseQueuedTest, TlsDtlsServerHandshakeFailTest,
+		TlsDtlsCloseQueuedTest, TlsDtlsServerHandshakeFailTest, TlsDtlsAsyncCertFailTest,
 		TlsDtlsHandshakeFailTest,
 		TlsDtlsDetachPendingTest,
 		TlsPicotlsAlpnEmptyServerListTest, TlsPicotlsAlpnEmptyClientListTest, TlsPeerCertCloseTest, TlsIpSanTest,
@@ -261,6 +261,36 @@ func TlsDtlsServerHandshakeFailTest(s *TlsSuite) {
 	o = clientVpp.Vppctl("test tls client uri " + uri)
 	Log(o)
 	AssertNotContains(o, "ALPN selected")
+	Eventually(func() string {
+		return serverVpp.Vppctl("show session")
+	}).WithTimeout(5*time.Second).WithPolling(500*time.Millisecond).
+		Should(Equal(serverSessions), "server session not closed")
+}
+
+// The handshake fails once it resumes with the cert the app provides. The server must close the
+// session, as it does when the handshake fails without an async cert
+func TlsDtlsAsyncCertFailTest(s *TlsSuite) {
+	serverVpp := s.Containers.ServerVpp.VppInstance
+	clientVpp := s.Containers.ClientVpp.VppInstance
+	serverIp := s.Interfaces.Server.Ip4AddressString()
+	uri := "dtls://" + JoinHostPort(serverIp, s.Ports.Port2)
+
+	// The profile's only cipher needs an rsa certificate, the app provides an ecdsa one
+	o := serverVpp.Vppctl("test tls server async-cert cert-type ecdsa uri dtls://" +
+		JoinHostPort(serverIp, s.Ports.Port1))
+	AssertContains(o, "server started")
+	o = serverVpp.Vppctl("app crypto add tls-profile app test_tls_server cipher-list AES128-SHA")
+	AssertContains(o, "profile 0")
+	AssertContains(serverVpp.Vppctl("test tls server async-cert cert-type ecdsa profile-index 0 uri "+uri),
+		"server started")
+	serverSessions := serverVpp.Vppctl("show session")
+	// Without a server name the listener can't ask the app for a cert
+	o = clientVpp.Vppctl("test tls client uri " + uri + " hostname " + tlsTestServerName)
+	Log(o)
+	AssertNotContains(o, "ALPN selected")
+	o = serverVpp.Vppctl("show test tls server")
+	Log(o)
+	AssertContains(o, "async cert requests 1")
 	Eventually(func() string {
 		return serverVpp.Vppctl("show session")
 	}).WithTimeout(5*time.Second).WithPolling(500*time.Millisecond).
