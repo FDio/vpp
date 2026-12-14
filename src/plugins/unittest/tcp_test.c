@@ -6357,12 +6357,115 @@ tcp_test_fin_rst_burst (vlib_main_t *vm, unformat_input_t *input)
   return rv;
 }
 
+/* The fin-wait-2 and close-wait timers re-arm at expiry if the peer made progress since they were
+ * armed, and close the connection otherwise. The tests arm them for longer than they run and make
+ * them expire once the traffic they wait for is in, so the outcome doesn't depend on how fast the
+ * test runs */
+#define TCP_TEST_WAITCLOSE_TIME	     (60 / TCP_TIMER_TICK)
+#define TCP_TEST_WAITCLOSE_N_ROUNDS  3
+#define TCP_TEST_WAITCLOSE_MAX_FIRES 10
+#define TCP_TEST_WAITCLOSE_TRIES     1000
+
+typedef struct
+{
+  u32 c_index;
+  clib_thread_index_t thread_index;
+  /* As of the last expiry: what the timer saw when it was armed, and whether the peer made
+   * progress since */
+  u32 snapshot;
+  u8 progress;
+} tcp_test_waitclose_args_t;
+
+/* What the timer tracks: data received in FIN_WAIT_2, data acked in CLOSE_WAIT */
+static u32
+tcp_test_waitclose_seq (tcp_connection_t *tc)
+{
+  return tc->state == TCP_STATE_FIN_WAIT_2 ? tc->rcv_nxt : tc->snd_una;
+}
+
+static u32
+tcp_test_waitclose_snapshot (tcp_connection_t *tc)
+{
+  return tc->state == TCP_STATE_FIN_WAIT_2 ? tc->finwait2_rcv_nxt : tc->closewait_snd_una;
+}
+
+/* Runs on the connection's thread, see tcp_e2e_call_on_thread. Makes the waitclose timer expire on
+ * the next tick */
+static int
+tcp_test_waitclose_expire (void *arg)
+{
+  tcp_test_waitclose_args_t *a = arg;
+  tcp_connection_t *tc;
+
+  tc = tcp_connection_get_if_valid (a->c_index, a->thread_index);
+  if (!tc || tc->timers[TCP_TIMER_WAITCLOSE] == TCP_TIMER_HANDLE_INVALID)
+    return -1;
+  a->snapshot = tcp_test_waitclose_snapshot (tc);
+  a->progress = tcp_test_waitclose_seq (tc) != a->snapshot;
+  tcp_timer_update (&tcp_get_worker (a->thread_index)->timer_wheel, tc, TCP_TIMER_WAITCLOSE, 1);
+  return 0;
+}
+
+/* Expires the waitclose timer of a connection in state and pumps until the timer either re-armed,
+ * which takes a new snapshot, or moved the connection out of state */
+static int
+tcp_test_waitclose_fire (vlib_main_t *vm, tcp_test_waitclose_args_t *a, tcp_state_t state)
+{
+  tcp_connection_t *tc;
+  u32 tries;
+
+  if (tcp_e2e_call_on_thread (vm, a->thread_index, tcp_test_waitclose_expire, a))
+    return -1;
+  for (tries = 0; tries < TCP_TEST_WAITCLOSE_TRIES; tries++)
+    {
+      tcp_e2e_pump (vm, 1e-3);
+      tc = tcp_connection_get_if_valid (a->c_index, a->thread_index);
+      if (!tc || tc->state != state || tcp_test_waitclose_snapshot (tc) != a->snapshot)
+	return 0;
+    }
+  return -1;
+}
+
+/* Expires the timer until it finds no progress, which must move the connection out of state. Data
+ * the peer was sent before it went idle may still be acked */
+static int
+tcp_test_waitclose_fire_idle (vlib_main_t *vm, tcp_test_waitclose_args_t *a, tcp_state_t state)
+{
+  tcp_connection_t *tc;
+  u32 i;
+
+  for (i = 0; i < TCP_TEST_WAITCLOSE_MAX_FIRES; i++)
+    {
+      if (tcp_test_waitclose_fire (vm, a, state))
+	return -1;
+      tc = tcp_connection_get_if_valid (a->c_index, a->thread_index);
+      if (!tc || tc->state != state)
+	return a->progress ? -1 : 0;
+    }
+  return -1;
+}
+
+/* Pumps until the peer made progress since the timer was armed */
+static int
+tcp_test_waitclose_wait_progress (vlib_main_t *vm, tcp_test_waitclose_args_t *a)
+{
+  tcp_connection_t *tc;
+  u32 tries;
+
+  for (tries = 0; tries < TCP_TEST_WAITCLOSE_TRIES; tries++)
+    {
+      if (!(tc = tcp_connection_get_if_valid (a->c_index, a->thread_index)))
+	return -1;
+      if (tcp_test_waitclose_seq (tc) != tcp_test_waitclose_snapshot (tc))
+	return 0;
+      tcp_e2e_pump (vm, 1e-3);
+    }
+  return -1;
+}
+
 /* An app that only shut down its tx side keeps reading. While the peer keeps sending, the
- * connection must stay in FIN_WAIT_2 past the fin-wait-2 timeout. Once the peer goes idle, or once
- * the app fully closes, the timeout applies again. */
-#define TCP_TEST_HALF_CLOSE_FW2_TIME 0.3
-#define TCP_TEST_HALF_CLOSE_STEP     0.1
-#define TCP_TEST_HALF_CLOSE_N_SENDS  10
+ * fin-wait-2 timer must not close the connection. Once the peer goes idle, or once the app fully
+ * closes, it must. */
 #define TCP_TEST_HALF_CLOSE_SEND_LEN 100
 
 static u32 tcp_test_half_close_n_rx;
@@ -6443,23 +6546,14 @@ tcp_test_half_close_send (void *arg)
   return 0;
 }
 
-/* Pump for secs. Send from the server every step if send_sh is valid. Returns the number of sends
- * that failed */
+/* Sends from the server and pumps until the client received it */
 static int
-tcp_test_half_close_run (vlib_main_t *vm, f64 secs, session_handle_t send_sh,
-			 clib_thread_index_t server_thread)
+tcp_test_half_close_send_wait (vlib_main_t *vm, session_handle_t server_sh,
+			       clib_thread_index_t server_thread, tcp_test_waitclose_args_t *a)
 {
-  int n_steps = secs / TCP_TEST_HALF_CLOSE_STEP + 0.5, n_fails = 0, i, j;
-
-  for (i = 0; i < n_steps; i++)
-    {
-      if (send_sh != SESSION_INVALID_HANDLE &&
-	  tcp_e2e_call_on_thread (vm, server_thread, tcp_test_half_close_send, &send_sh))
-	n_fails++;
-      for (j = 0; j < 10; j++)
-	tcp_e2e_pump (vm, TCP_TEST_HALF_CLOSE_STEP / 10);
-    }
-  return n_fails;
+  if (tcp_e2e_call_on_thread (vm, server_thread, tcp_test_half_close_send, &server_sh))
+    return -1;
+  return tcp_test_waitclose_wait_progress (vm, a);
 }
 
 static int
@@ -6476,9 +6570,10 @@ tcp_test_half_close_one (vlib_main_t *vm, u8 app_closes)
     .secret = 2296,
   };
   const char *what = app_closes ? "app closes" : "app reads";
+  u32 client_c_index, finwait2_time, closewait_time, tries, i;
   tcp_test_half_close_app_args_t args;
+  tcp_test_waitclose_args_t wa;
   tcp_e2e_ctx_t _ctx, *ctx = &_ctx;
-  u32 client_c_index, finwait2_time, closewait_time, tries;
   clib_thread_index_t client_thread, server_thread;
   session_handle_t client_sh, server_sh;
   u64 n_timeouts;
@@ -6488,9 +6583,9 @@ tcp_test_half_close_one (vlib_main_t *vm, u8 app_closes)
 
   finwait2_time = tcp_cfg.finwait2_time;
   closewait_time = tcp_cfg.closewait_time;
-  tcp_cfg.finwait2_time = TCP_TEST_HALF_CLOSE_FW2_TIME / TCP_TIMER_TICK;
+  tcp_cfg.finwait2_time = TCP_TEST_WAITCLOSE_TIME;
   /* The server stays in CLOSE_WAIT for the whole test */
-  tcp_cfg.closewait_time = 60 / TCP_TIMER_TICK;
+  tcp_cfg.closewait_time = TCP_TEST_WAITCLOSE_TIME;
   tcp_test_half_close_n_rx = 0;
 
   if (!TCP_TEST_I ((tcp_e2e_setup (vm, ctx, &params) == 0), "half_close %s: e2e setup", what))
@@ -6535,43 +6630,64 @@ tcp_test_half_close_one (vlib_main_t *vm, u8 app_closes)
       goto done;
     }
 
-  /* Peer keeps sending for more than three fin-wait-2 timeouts */
-  if (!TCP_TEST_I ((tcp_test_half_close_run (vm, 3.5 * TCP_TEST_HALF_CLOSE_FW2_TIME, server_sh,
-					     server_thread) == 0),
-		   "half_close %s: server sends", what))
-    rv = 1;
-  tc = tcp_connection_get_if_valid (client_c_index, client_thread);
-  if (!TCP_TEST_I ((tc && tc->state == TCP_STATE_FIN_WAIT_2),
-		   "half_close %s: client still in FIN_WAIT_2 while data arrives (state %U)", what,
-		   format_tcp_state, tc ? tc->state : TCP_STATE_CLOSED))
+  /* The peer keeps sending, so every expiry finds new data */
+  wa = (tcp_test_waitclose_args_t) { .c_index = client_c_index, .thread_index = client_thread };
+  for (i = 0; i < TCP_TEST_WAITCLOSE_N_ROUNDS; i++)
     {
-      rv = 1;
-      goto done;
-    }
-  if (!TCP_TEST_I ((tcp_test_finwait2_timeouts () == n_timeouts),
-		   "half_close %s: no fin-wait-2 timeout while data arrives", what))
-    rv = 1;
-  if (!TCP_TEST_I ((tcp_test_half_close_n_rx > 0), "half_close %s: client read %u bytes", what,
-		   tcp_test_half_close_n_rx))
-    rv = 1;
-
-  if (app_closes)
-    {
-      args.is_close = 1;
-      if (!TCP_TEST_I (
-	    (tcp_e2e_call_on_thread (vm, client_thread, tcp_test_half_close_app_close, &args) == 0),
-	    "half_close %s: client closes", what))
+      if (!TCP_TEST_I ((tcp_test_half_close_send_wait (vm, server_sh, server_thread, &wa) == 0),
+		       "half_close %s: round %u data arrives", what, i) ||
+	  !TCP_TEST_I ((tcp_test_waitclose_fire (vm, &wa, TCP_STATE_FIN_WAIT_2) == 0),
+		       "half_close %s: round %u fin-wait-2 timer expires", what, i))
+	{
+	  rv = 1;
+	  goto done;
+	}
+      tc = tcp_connection_get_if_valid (client_c_index, client_thread);
+      if (!TCP_TEST_I ((tc && tc->state == TCP_STATE_FIN_WAIT_2),
+		       "half_close %s: round %u client still in FIN_WAIT_2 while data arrives "
+		       "(state %U)",
+		       what, i, format_tcp_state, tc ? tc->state : TCP_STATE_CLOSED))
 	{
 	  rv = 1;
 	  goto done;
 	}
     }
-  else
-    server_sh = SESSION_INVALID_HANDLE;
+  if (!TCP_TEST_I ((tcp_test_finwait2_timeouts () == n_timeouts),
+		   "half_close %s: no fin-wait-2 timeout while data arrives", what))
+    rv = 1;
+  if (!TCP_TEST_I (
+	(tcp_test_half_close_n_rx == TCP_TEST_WAITCLOSE_N_ROUNDS * TCP_TEST_HALF_CLOSE_SEND_LEN),
+	"half_close %s: client read %u bytes", what, tcp_test_half_close_n_rx))
+    rv = 1;
 
-  /* Data that keeps arriving after the app closed, or an idle peer, must not keep the connection
-   * around */
-  (void) tcp_test_half_close_run (vm, 3 * TCP_TEST_HALF_CLOSE_FW2_TIME, server_sh, server_thread);
+  if (app_closes)
+    {
+      /* Data that arrives after the app closed doesn't keep the connection */
+      args.is_close = 1;
+      if (!TCP_TEST_I (
+	    (tcp_e2e_call_on_thread (vm, client_thread, tcp_test_half_close_app_close, &args) == 0),
+	    "half_close %s: client closes", what) ||
+	  !TCP_TEST_I ((tcp_test_half_close_send_wait (vm, server_sh, server_thread, &wa) == 0),
+		       "half_close %s: data arrives after the close", what) ||
+	  !TCP_TEST_I ((tcp_test_waitclose_fire (vm, &wa, TCP_STATE_FIN_WAIT_2) == 0),
+		       "half_close %s: fin-wait-2 timer expires", what))
+	{
+	  rv = 1;
+	  goto done;
+	}
+    }
+  else if (!TCP_TEST_I ((tcp_test_waitclose_fire_idle (vm, &wa, TCP_STATE_FIN_WAIT_2) == 0),
+			"half_close %s: fin-wait-2 timer expires with the peer idle", what))
+    {
+      rv = 1;
+      goto done;
+    }
+
+  tc = tcp_connection_get_if_valid (client_c_index, client_thread);
+  if (!TCP_TEST_I ((!tc || tc->state == TCP_STATE_CLOSED),
+		   "half_close %s: client closed (state %U)", what, format_tcp_state,
+		   tc ? tc->state : TCP_STATE_CLOSED))
+    rv = 1;
   if (!TCP_TEST_I ((tcp_test_finwait2_timeouts () == n_timeouts + 1),
 		   "half_close %s: one fin-wait-2 timeout (got %lu)", what,
 		   tcp_test_finwait2_timeouts () - n_timeouts))
@@ -6602,9 +6718,8 @@ tcp_test_half_close (vlib_main_t *vm, unformat_input_t *input)
 }
 
 /* After the peer's FIN, the app may still send, e.g., the reply to a request the FIN ended. While
- * the peer acks that data, the connection must stay in CLOSE_WAIT past the close-wait timeout,
- * also once the app closes with data still queued. Once acks stop, the timeout applies again. */
-#define TCP_TEST_CLOSE_WAIT_TIME 0.3
+ * the peer acks that data, the close-wait timer must not close the connection, also once the app
+ * closes with data still queued. Once acks stop, it must. */
 #define TCP_TEST_CLOSE_WAIT_READ (2 << 10)
 
 static u8 tcp_test_close_wait_rx_paused;
@@ -6689,21 +6804,22 @@ tcp_test_close_wait_one (vlib_main_t *vm, u8 app_closes)
     .tx_fifo_size = 32 << 10,
   };
   const char *what = app_closes ? "app closes" : "app sends";
-  u32 server_c_index, finwait2_time, closewait_time, tries, i, n_steps;
+  u32 server_c_index, finwait2_time, closewait_time, tries, i;
   tcp_test_half_close_app_args_t args;
+  tcp_test_waitclose_args_t wa;
   tcp_e2e_ctx_t _ctx, *ctx = &_ctx;
   clib_thread_index_t client_thread, server_thread;
   session_handle_t client_sh, server_sh;
   tcp_connection_t *tc = 0;
   application_t *app;
   u64 n_timeouts;
-  int rv = 0;
+  int rv = 0, rpc_rv;
 
   finwait2_time = tcp_cfg.finwait2_time;
   closewait_time = tcp_cfg.closewait_time;
-  tcp_cfg.closewait_time = TCP_TEST_CLOSE_WAIT_TIME / TCP_TIMER_TICK;
+  tcp_cfg.closewait_time = TCP_TEST_WAITCLOSE_TIME;
   /* The client stays in FIN_WAIT_2 for the whole test */
-  tcp_cfg.finwait2_time = 60 / TCP_TIMER_TICK;
+  tcp_cfg.finwait2_time = TCP_TEST_WAITCLOSE_TIME;
   tcp_test_close_wait_rx_paused = 0;
 
   if (!TCP_TEST_I ((tcp_e2e_setup (vm, ctx, &params) == 0), "close_wait %s: e2e setup", what))
@@ -6750,7 +6866,6 @@ tcp_test_close_wait_one (vlib_main_t *vm, u8 app_closes)
       goto done;
     }
 
-  n_steps = 3.5 * TCP_TEST_CLOSE_WAIT_TIME / TCP_TEST_HALF_CLOSE_STEP + 0.5;
   if (app_closes)
     {
       /* Queue more than the client's window, then close with the rest still queued */
@@ -6762,7 +6877,6 @@ tcp_test_close_wait_one (vlib_main_t *vm, u8 app_closes)
 	  rv = 1;
 	  goto done;
 	}
-      tcp_e2e_pump (vm, TCP_TEST_HALF_CLOSE_STEP / 10);
       args.sh = server_sh;
       args.app_index = ctx->server_index;
       args.is_close = 1;
@@ -6773,29 +6887,34 @@ tcp_test_close_wait_one (vlib_main_t *vm, u8 app_closes)
 	  rv = 1;
 	  goto done;
 	}
+    }
 
-      /* The client reads a chunk every step for more than three close-wait timeouts */
-      for (i = 0; i < n_steps; i++)
+  /* The client keeps acking new data, so every expiry finds progress. If the app closed, the
+   * client reads a chunk each round, which opens its window for more of the queued data */
+  wa = (tcp_test_waitclose_args_t) { .c_index = server_c_index, .thread_index = server_thread };
+  for (i = 0; i < TCP_TEST_WAITCLOSE_N_ROUNDS; i++)
+    {
+      if (app_closes)
+	rpc_rv = tcp_e2e_call_on_thread (vm, client_thread, tcp_test_close_wait_read, &client_sh);
+      else
+	rpc_rv = tcp_e2e_call_on_thread (vm, server_thread, tcp_test_half_close_send, &server_sh);
+      if (!TCP_TEST_I ((rpc_rv == 0 && tcp_test_waitclose_wait_progress (vm, &wa) == 0),
+		       "close_wait %s: round %u data is acked", what, i) ||
+	  !TCP_TEST_I ((tcp_test_waitclose_fire (vm, &wa, TCP_STATE_CLOSE_WAIT) == 0),
+		       "close_wait %s: round %u close-wait timer expires", what, i))
 	{
-	  if (tcp_e2e_call_on_thread (vm, client_thread, tcp_test_close_wait_read, &client_sh))
-	    rv = 1;
-	  tcp_e2e_pump (vm, TCP_TEST_HALF_CLOSE_STEP);
+	  rv = 1;
+	  goto done;
 	}
-    }
-  else
-    {
-      /* The server sends every step for more than three close-wait timeouts */
-      if (tcp_test_half_close_run (vm, 3.5 * TCP_TEST_CLOSE_WAIT_TIME, server_sh, server_thread))
-	rv = 1;
-    }
-
-  tc = tcp_connection_get_if_valid (server_c_index, server_thread);
-  if (!TCP_TEST_I ((tc && tc->state == TCP_STATE_CLOSE_WAIT),
-		   "close_wait %s: server still in CLOSE_WAIT while data is acked (state %U)", what,
-		   format_tcp_state, tc ? tc->state : TCP_STATE_CLOSED))
-    {
-      rv = 1;
-      goto done;
+      tc = tcp_connection_get_if_valid (server_c_index, server_thread);
+      if (!TCP_TEST_I ((tc && tc->state == TCP_STATE_CLOSE_WAIT),
+		       "close_wait %s: round %u server still in CLOSE_WAIT while data is acked "
+		       "(state %U)",
+		       what, i, format_tcp_state, tc ? tc->state : TCP_STATE_CLOSED))
+	{
+	  rv = 1;
+	  goto done;
+	}
     }
   if (!TCP_TEST_I ((tcp_test_close_wait_timeouts (app_closes) == n_timeouts),
 		   "close_wait %s: no close-wait timeout while data is acked", what))
@@ -6804,9 +6923,10 @@ tcp_test_close_wait_one (vlib_main_t *vm, u8 app_closes)
       !TCP_TEST_I ((tc->flags & TCP_CONN_FINPNDG), "close_wait %s: data still queued", what))
     rv = 1;
 
-  /* Once the peer acks nothing new, the close-wait timeout applies again */
-  (void) tcp_test_half_close_run (vm, 3 * TCP_TEST_CLOSE_WAIT_TIME, SESSION_INVALID_HANDLE,
-				  server_thread);
+  /* Once the peer acks nothing new, the timer closes the connection */
+  if (!TCP_TEST_I ((tcp_test_waitclose_fire_idle (vm, &wa, TCP_STATE_CLOSE_WAIT) == 0),
+		   "close_wait %s: close-wait timer expires with the peer idle", what))
+    rv = 1;
   if (!TCP_TEST_I ((tcp_test_close_wait_timeouts (app_closes) == n_timeouts + 1),
 		   "close_wait %s: one close-wait timeout (got %lu)", what,
 		   tcp_test_close_wait_timeouts (app_closes) - n_timeouts))
