@@ -299,19 +299,21 @@ bgp_session_keys_add (transport_ao_key_t *keys, u32 **indices)
   return rv;
 }
 
+/* the minimum TTL of GTSM and the TCP-AO keys */
 static void
-bgp_session_add_keys (session_endpoint_cfg_t *sep, u32 *indices)
+bgp_session_add_tcp_ao_cfg (session_endpoint_cfg_t *sep, u8 min_ttl, u32 *indices)
 {
-  u32 len = vec_len (indices) * sizeof (indices[0]);
+  u32 len = sizeof (transport_endpt_tcp_ao_cfg_t) + vec_len (indices) * sizeof (indices[0]);
   transport_endpt_ext_cfg_t *ext_cfg;
 
-  if (len == 0)
+  if (min_ttl == 0 && vec_len (indices) == 0)
     return;
 
   /* the chunk is larger than the configs it holds */
   session_endpoint_init_ext_cfgs (sep, len + TRANSPORT_ENDPT_EXT_CFG_HEADER_SIZE + 1);
   ext_cfg = session_endpoint_add_ext_cfg (sep, TRANSPORT_ENDPT_EXT_CFG_TCP_AO, len);
-  clib_memcpy (ext_cfg->data, indices, len);
+  ext_cfg->tcp_ao.min_ttl = min_ttl;
+  clib_memcpy (ext_cfg->tcp_ao.key_indices, indices, vec_len (indices) * sizeof (indices[0]));
 }
 
 static void
@@ -343,13 +345,12 @@ bgp_listen (bgp_listener_t *l)
   a.sep_ext.fib_index = l->fib_index;
   a.sep_ext.transport_proto = TRANSPORT_PROTO_TCP;
   a.sep_ext.port = clib_host_to_net_u16 (BGP_PORT);
-  a.sep_ext.min_ttl = l->min_ttl;
   a.sep_ext.dscp = IP_DSCP_CS6;
 
   rv = bgp_session_keys_add (l->keys, &indices);
   if (rv == 0)
     {
-      bgp_session_add_keys (&a.sep_ext, indices);
+      bgp_session_add_tcp_ao_cfg (&a.sep_ext, l->min_ttl, indices);
       rv = vnet_listen (&a);
       bgp_session_free_keys (&a.sep_ext);
       bgp_session_keys_del (indices);
@@ -512,9 +513,8 @@ bgp_session_connect (bgp_peer_t *p, bgp_conn_t *c)
   a->sep_ext.port = clib_host_to_net_u16 (BGP_PORT);
   /* network control, as the other implementations send BGP */
   a->sep_ext.dscp = IP_DSCP_CS6;
-  if (p->cfg.ttl_security)
-    a->sep_ext.min_ttl = 256 - p->cfg.ttl_security;
-  bgp_session_add_keys (&a->sep_ext, indices);
+  bgp_session_add_tcp_ao_cfg (&a->sep_ext, p->cfg.ttl_security ? 256 - p->cfg.ttl_security : 0,
+			      indices);
 
   session_send_rpc_evt_to_thread (transport_cl_thread (), bgp_session_connect_rpc, ca);
 }
