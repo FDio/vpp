@@ -682,22 +682,29 @@ openssl_ops_hash (vnet_crypto_hash_op_t *ops[], vnet_crypto_op_chunk_t *chunks, 
     {
       vnet_crypto_hash_op_t *op = ops[i];
 
-      EVP_DigestInit_ex (ctx, md, NULL);
+      if (EVP_DigestInit_ex (ctx, md, NULL) != 1)
+	goto fail;
       if (op->flags & VNET_CRYPTO_OP_FLAG_CHAINED_BUFFERS)
 	{
 	  chp = chunks + op->chunk_index;
 	  for (j = 0; j < op->n_chunks; j++)
 	    {
-	      EVP_DigestUpdate (ctx, chp->src, chp->len);
+	      if (EVP_DigestUpdate (ctx, chp->src, chp->len) != 1)
+		goto fail;
 	      chp += 1;
 	    }
 	}
-      else
-	EVP_DigestUpdate (ctx, op->src, op->len);
+      else if (EVP_DigestUpdate (ctx, op->src, op->len) != 1)
+	goto fail;
 
-      EVP_DigestFinal_ex (ctx, op->digest, &md_len);
-      ASSERT (md_len == digest_len);
+      if (EVP_DigestFinal_ex (ctx, op->digest, &md_len) != 1 || md_len != digest_len)
+	goto fail;
       op->status = VNET_CRYPTO_OP_STATUS_COMPLETED;
+      continue;
+
+    fail:
+      op->status = VNET_CRYPTO_OP_STATUS_FAIL_ENGINE_ERR;
+      n_fail++;
     }
   EVP_MD_CTX_destroy (ctx);
   return n_ops - n_fail;
