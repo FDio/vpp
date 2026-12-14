@@ -854,7 +854,8 @@ http_ts_connected_callback (u32 http_app_index, u32 ho_hc_index, session_t *ts,
       ho_hc = http_ho_conn_get (ho_hc_index);
       ho_hc->flags |= HTTP_CONN_F_HO_DONE;
       app_wrk = app_worker_get_if_valid (ho_hc->hc_pa_wrk_index);
-      if (app_wrk)
+      /* App might have detached while the transport connected */
+      if (app_wrk && !(ho_hc->flags & HTTP_CONN_F_NO_APP_SESSION))
 	app_worker_connect_notify (app_wrk, 0, err, ho_hc->hc_pa_app_api_ctx);
       return 0;
     }
@@ -1919,6 +1920,7 @@ static void
 http_transport_cleanup_ho (u32 ho_hc_index)
 {
   http_ctx_t *ho_hc;
+  session_t *ts;
 
   HTTP_DBG (1, "half open: %x", ho_hc_index);
   ho_hc = http_ho_conn_get (ho_hc_index);
@@ -1928,8 +1930,16 @@ http_transport_cleanup_ho (u32 ho_hc_index)
       ho_hc->flags |= HTTP_CONN_F_NO_APP_SESSION;
       return;
     }
-  session_cleanup_half_open (ho_hc->hc_tc_session_handle);
-  http_ctx_free (ho_hc);
+  /* If the transport is still connecting, force cleanup now. Otherwise, its connect and half-open
+   * cleanup notifications are pending, so set no app session and let them clean up */
+  ts = session_get_from_handle (ho_hc->hc_tc_session_handle);
+  if (ts->session_state < SESSION_STATE_TRANSPORT_CLOSED)
+    {
+      session_cleanup_half_open (ho_hc->hc_tc_session_handle);
+      http_ctx_free (ho_hc);
+    }
+  else
+    ho_hc->flags |= HTTP_CONN_F_NO_APP_SESSION;
 }
 
 static int
