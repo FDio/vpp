@@ -157,17 +157,18 @@ ct_session_connect_notify (session_t *ss, session_error_t err)
   ss_index = ss->session_index;
   thread_index = ss->thread_index;
   sct = (ct_connection_t *) session_get_transport (ss);
-  client_wrk = app_worker_get (sct->client_wrk);
   opaque = sct->client_opaque;
 
   cct = ct_connection_get (sct->peer_index, thread_index);
 
-  /* Client closed while waiting for reply from server */
+  /* Client closed while waiting for reply from server, or detached, so its app worker is gone */
   if (PREDICT_FALSE (!cct))
     {
       ct_session_force_disconnect_server (sct);
       return 0;
     }
+
+  client_wrk = app_worker_get (sct->client_wrk);
 
   session_half_open_delete_notify (&cct->connection);
   cct->flags &= ~CT_CONN_F_HALF_OPEN;
