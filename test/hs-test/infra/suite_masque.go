@@ -285,20 +285,14 @@ func (s *MasqueSuite) SkipIfWrongWorkerThread(reason string) {
 		if vpp == nil || vpp.CpuConfig.NumWorkers < 2 {
 			continue
 		}
-		for _, line := range strings.Split(vpp.Vppctl("show error"), "\n") {
-			fields := strings.Fields(line)
-			if len(fields) < 5 || strings.Join(fields[2:5], " ") != "Wrong worker thread" {
+		for _, counter := range vpp.GetNodeCounters() {
+			if counter.Name != "wrong_thread" || counter.Count == 0 {
 				continue
 			}
-			switch fields[1] {
+			switch counter.Node {
 			case "tcp4-input", "tcp6-input", "udp4-input", "udp6-input":
-			default:
-				continue
-			}
-			count, err := strconv.ParseUint(fields[0], 10, 64)
-			AssertNil(err)
-			if count > 0 {
-				message := fmt.Sprintf("%s: %s reported %s", reason, container.Name, strings.TrimSpace(line))
+				message := fmt.Sprintf("%s: %s reported %d Wrong worker thread errors on %s",
+					reason, container.Name, counter.Count, counter.Node)
 				Log(message)
 				s.Skip(message)
 			}
