@@ -279,7 +279,7 @@ __clib_export extern void dpo_copy(dpo_id_t *dst,
 /**
  * @brief Return TRUE is the DPO is any type of adjacency
  */
-extern int dpo_is_adj(const dpo_id_t *dpo);
+__clib_export extern int dpo_is_adj(const dpo_id_t *dpo);
 
 /**
  * @brief Format a DPO_id_t oject

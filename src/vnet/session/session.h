@@ -600,8 +600,8 @@ __clib_export void session_transport_closed_notify (transport_connection_t *tc);
 __clib_export void session_transport_reset_notify (transport_connection_t *tc);
 __clib_export int session_stream_accept (transport_connection_t *tc, u32 listener_index,
 					 clib_thread_index_t thread_index, u8 notify);
-int session_dgram_accept (transport_connection_t *tc, u32 listener_index,
-			  clib_thread_index_t thread_index);
+__clib_export int session_dgram_accept (transport_connection_t *tc, u32 listener_index,
+					clib_thread_index_t thread_index);
 __clib_export void session_transport_delete_request (transport_connection_t *tc,
 						     transport_cleanup_cb_fn cb_fn);
 

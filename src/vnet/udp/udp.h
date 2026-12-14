@@ -255,7 +255,7 @@ udp_connection_from_transport (transport_connection_t * tc)
 
 __clib_export void udp_connection_free (udp_connection_t *uc);
 __clib_export udp_connection_t *udp_connection_alloc (clib_thread_index_t thread_index);
-void udp_connection_share_port (u16 lcl_port, u8 is_ip4);
+__clib_export void udp_connection_share_port (u16 lcl_port, u8 is_ip4);
 
 void udp_connection_handle_icmp (transport_connection_t *tconn, u8 icmp_type,
 				 u8 icmp_code);
