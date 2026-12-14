@@ -174,6 +174,7 @@ class TestAfPacketChecksum(TestVPPInterfacesQemu, VppTestCase):
                 )
             keys = [
                 "Tcp:InErrs",
+                "TcpExt:TCPSYNChallenge",
                 "Ip:InHdrErrors" if self.ip_version == 4 else "Ip6InHdrErrors",
             ]
             keys += [
@@ -249,8 +250,15 @@ class TestAfPacketChecksum(TestVPPInterfacesQemu, VppTestCase):
             self.assertEqual(json.loads(completed.stdout), json.loads(stdout))
             after = self.checksum_counters()
             for role, counters in before.items():
-                for key, value in counters.items():
-                    self.assertEqual(after[role][key] - value, 0, (role, key))
+                delta = {
+                    key: after[role][key] - value for key, value in counters.items()
+                }
+                # a SYN or SYN-ACK which comes again gets a challenge ACK, also
+                # counted in Tcp:InErrs if the socket is still established
+                challenges = delta.pop("TcpExt:TCPSYNChallenge")
+                delta["Tcp:InErrs"] -= min(delta["Tcp:InErrs"], challenges)
+                for key, value in delta.items():
+                    self.assertEqual(value, 0, (role, key))
             trace = self.vapi.cli("show trace max 128")
             records = re.findall(
                 r"(?ms)^\d+:\d+:\d+:\d+: af-packet-input\n(.*?)"
