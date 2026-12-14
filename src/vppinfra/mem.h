@@ -434,6 +434,7 @@ clib_mem_bulk_handle_t clib_mem_bulk_init (u32 elt_sz, u32 align,
 void clib_mem_bulk_destroy (clib_mem_bulk_handle_t h);
 __clib_returns_owned void *clib_mem_bulk_alloc (clib_mem_bulk_handle_t h);
 void clib_mem_bulk_free (clib_mem_bulk_handle_t h, void *p);
+int clib_mem_bulk_is_empty (clib_mem_bulk_handle_t h);
 u8 *format_clib_mem_bulk (u8 *s, va_list *args) __clib_va_args ("clib_mem_bulk_handle_t");
 
 #include <vppinfra/error.h>	/* clib_panic */
