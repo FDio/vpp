@@ -38,7 +38,7 @@ func init() {
 		TlsDtlsLostFlightTest, TlsDtlsPeerCloseTest, TlsServerNameTest, TlsCertChainTest,
 		TlsCertKeyMismatchTest, TlsAsyncCertTest)
 	RegisterTlsTapTests(TlsFinDrainTest, Tls12PeerCloseNotifyTest, Tls13PeerCloseNotifyTest, TlsHandshakeFailAlertTest,
-		Tls12ShutdownRxTest, Tls13ShutdownRxTest)
+		Tls12ShutdownRxTest, Tls13ShutdownRxTest, TlsAsyncCertLateReplyTest)
 	RegisterVethStartupTests(TlsUseTestCertInCaTest)
 }
 
@@ -478,6 +478,35 @@ func TlsHandshakeFailAlertTest(s *TlsTapSuite) {
 	AssertNil(raw.Close())
 	Eventually(func() string { return server.Vppctl("show session") }, 20*time.Second, 100*time.Millisecond).
 		Should(Equal(listeners), "server cleaned up the accepted session")
+}
+
+// The client gives up while the app looks up the cert, so the server frees the connection before
+// the app replies. The late reply must not reach the freed connection.
+func TlsAsyncCertLateReplyTest(s *TlsTapSuite) {
+	const timeout = 10 * time.Second
+	server := s.Containers.ServerVpp.VppInstance
+	address := JoinHostPort(s.Interfaces.Server.Ip4AddressString(), s.Ports.Port1)
+	AssertContains(server.Vppctl("test tls server async-cert-hold uri tls://"+address), "server started")
+	listeners := server.Vppctl("show session")
+	defer tlsTapAddClientAddress(s)()
+
+	socket, err := net.DialTimeout("tcp4", address, timeout)
+	AssertNil(err)
+	raw := socket.(*net.TCPConn)
+	defer raw.Close()
+	AssertNil(raw.SetDeadline(time.Now().Add(500 * time.Millisecond)))
+	conn := tls.Client(raw, &tls.Config{InsecureSkipVerify: true, ServerName: tlsTestServerName})
+	Expect(conn.Handshake()).To(HaveOccurred(), "the handshake must wait for the held cert")
+	AssertNil(raw.Close())
+	AssertContains(server.Vppctl("show test tls server"), "async cert requests 1")
+	Eventually(func() string { return server.Vppctl("show session") }, 20*time.Second, 100*time.Millisecond).
+		Should(Equal(listeners), "server freed the connection")
+
+	AssertContains(server.Vppctl("test tls server release-certs"), "released 1 cert requests")
+	// The reply is an rpc, so check once vpp handled it
+	time.Sleep(200 * time.Millisecond)
+	AssertContains(server.Vppctl("show test tls server"), "async cert requests 1")
+	Expect(server.Vppctl("show session")).To(Equal(listeners))
 }
 
 // Go TLS also accepts a bare TCP FIN at a record boundary. Keep it distinct

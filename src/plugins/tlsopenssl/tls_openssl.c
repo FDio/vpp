@@ -1665,13 +1665,22 @@ openssl_server_async_cert_cb (app_crypto_async_reply_t *reply)
   app_certkey_int_ctx_t *cki;
   openssl_ctx_t *oc;
   tls_ctx_t *ctx;
+  u32 ctx_index;
   int rv, err;
 
   thread_index = handle.thread_index;
   ASSERT (thread_index == vlib_get_thread_index ());
-  ctx = openssl_ctx_get_w_thread (handle.opaque & TLS_IDX_MASK,
-				  handle.thread_index);
+  ctx_index = handle.opaque & TLS_IDX_MASK;
+
+  /* The ctx may have been freed, and its index reused, while the app looked up the cert */
+  if (pool_is_free_index (openssl_main.ctx_pool[thread_index], ctx_index))
+    return;
+  ctx = openssl_ctx_get_w_thread (ctx_index, thread_index);
   oc = (openssl_ctx_t *) ctx;
+  if (!(ctx->flags & TLS_CONN_F_ASYNC_CERT) || oc->req_ticket.app_index != reply->app_index ||
+      oc->req_ticket.req_index != reply->req_index)
+    return;
+  oc->req_ticket = APP_CRYPTO_ASYNC_INVALID_TICKET;
 
   ckpair = app_cert_key_pair_get_if_valid (reply->async_cert.ckpair_index);
   if (!ckpair || !ckpair->cert || !ckpair->key)
