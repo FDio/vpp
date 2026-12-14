@@ -24,7 +24,7 @@ def find_igmp_state(states, itf, gaddr, saddr):
 
 
 def wait_for_igmp_event(test, timeout, itf, gaddr, saddr, ff):
-    ev = test.vapi.wait_for_event(timeout, "igmp_event")
+    ev = test.wait_for_api_event(timeout, "igmp_event")
     if (
         ev.sw_if_index == itf.sw_if_index
         and str(ev.gaddr) == gaddr
