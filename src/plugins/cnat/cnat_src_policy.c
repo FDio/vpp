@@ -35,14 +35,17 @@ always_inline cnat_src_port_allocator_t *
 cnat_get_src_port_allocator (u32 fib_index, ip_protocol_t iproto)
 {
   cnat_src_policy_main_t *cspm = &cnat_src_policy_main;
-  cnat_src_port_allocator_t *src_ports;
-  if (fib_index >= vec_len (cspm->src_ports))
-    src_ports = cspm->default_src_ports;
-  else
-    src_ports = vec_elt (cspm->src_ports, fib_index);
+  cnat_src_port_allocator_t *src_ports = 0;
 
-  if (!src_ports->lock)
-    return 0; /* not port allocator not initialized */
+  /* Fibs without an allocator use the default's, as they use the default snat policy */
+  if (fib_index < vec_len (cspm->src_ports))
+    src_ports = vec_elt (cspm->src_ports, fib_index);
+  if ((!src_ports || !src_ports->lock) &&
+      cspm->default_src_ports_fib_index < vec_len (cspm->src_ports))
+    src_ports = vec_elt (cspm->src_ports, cspm->default_src_ports_fib_index);
+
+  if (!src_ports || !src_ports->lock)
+    return 0; /* port allocator not initialized */
 
   switch (iproto)
     {
@@ -111,9 +114,7 @@ cnat_init_port_allocator (u32 fib_index, cnat_snat_policy_flags_t flags)
       clib_bitmap_validate (src_ports[i].bmap, UINT16_MAX);
     }
   if (flags & CNAT_SNAT_POLICY_FLAG_USE_AS_DEFAULT)
-    {
-      cspm->default_src_ports = src_ports;
-    }
+    cspm->default_src_ports_fib_index = fib_index;
 }
 
 void
@@ -126,6 +127,8 @@ cnat_free_port_allocator (u32 fib_index)
       clib_bitmap_free (src_ports[i].bmap);
       clib_spinlock_free (&src_ports[i].lock);
     }
+  if (cspm->default_src_ports_fib_index == fib_index)
+    cspm->default_src_ports_fib_index = ~0;
 }
 
 static clib_error_t *
@@ -134,6 +137,7 @@ cnat_src_policy_init (vlib_main_t *vm)
   cnat_src_policy_main_t *cspm = &cnat_src_policy_main;
   cspm->vip_policy = cnat_vip_default_source_policy;
   cspm->default_policy = cnat_vip_default_source_policy;
+  cspm->default_src_ports_fib_index = ~0;
   cnat_init_port_allocator (CNAT_FIB_TABLE, 0);
   /* Inject cleanup callback */
   cnat_free_port_cb = cnat_free_port;
