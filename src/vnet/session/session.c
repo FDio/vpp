@@ -362,6 +362,7 @@ void
 session_cleanup_half_open (session_handle_t ho_handle)
 {
   session_t *ho = session_get_from_handle (ho_handle);
+  app_worker_t *app_wrk;
 
   /* Transport asked for the half-open to be deleted, but the notification, an rpc to the ctrl
    * thread, is still pending. Leave the half-open to it, detached from the app worker, as the rpc
@@ -372,6 +373,12 @@ session_cleanup_half_open (session_handle_t ho_handle)
       ho->app_wrk_index = APP_INVALID_INDEX;
       return;
     }
+
+  /* Not only app worker frees clean up half-opens, app transports do it for the half-opens of
+   * their transport sessions too, so drop the half-open from its app worker */
+  app_wrk = app_worker_get_if_valid (ho->app_wrk_index);
+  if (app_wrk)
+    pool_put_index (app_wrk->half_open_table, ho->ho_index);
 
   /* App transports can migrate their half-opens */
   if (ho->flags & SESSION_F_IS_MIGRATING)
