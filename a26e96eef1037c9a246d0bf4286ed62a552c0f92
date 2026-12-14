@@ -16,6 +16,24 @@
       "message": "This changes tcp behavior to get the tests to pass. If we need more sends after gap, we can do that (and I think a recent change did exactly that). Do we have some recent issues?",
       "revId": "a26e96eef1037c9a246d0bf4286ed62a552c0f92",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "ab32e7a4_2fa3d303",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 3121
+      },
+      "writtenOn": "2026-12-14T18:59:53Z",
+      "side": 1,
+      "message": "Yes. `tamper recov-pt` failed on all 4 attempts in the [master ASan job](https://github.com/FDio/vpp/actions/runs/49211091606). I could reproduce it locally. TCP delivered all 256 KiB, but the test never triggered the second drop above the recovery point. The trace showed that the first retransmission used all available PRR credit. When pacing next allowed a send, PRR credit was still zero.\n\nI have revised the test to keep pacing enabled and send 64 KiB before injecting the first loss. That lets SACKs beyond the gap give PRR enough send credit to exercise the second drop. The full TCP unit class passed under ASan with the revised test.",
+      "parentUuid": "8c7103e2_b578f32f",
+      "revId": "a26e96eef1037c9a246d0bf4286ed62a552c0f92",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
