@@ -7,6 +7,7 @@ import (
 	"time"
 
 	. "fd.io/hs-test/infra"
+	. "github.com/onsi/gomega"
 )
 
 var tcpEstablishedSessionRE = regexp.MustCompile(`(?m)^\[(\d+):(\d+)\]\[T\]\s+\S+->\S+\s+ESTABLISHED\b`)
@@ -206,13 +207,15 @@ func TcpNoListenerResetTraceTest(s *VethsSuite) {
 	AssertContains(trace, "tcp4-reset")
 	AssertContains(trace, "RST")
 
-	serverErrors := serverVpp.Vppctl("show error")
-	clientErrors := clientVpp.Vppctl("show error")
-	Log(serverErrors)
-	Log(clientErrors)
-	AssertContains(serverErrors, "no listener for dst port")
-	AssertContains(serverErrors, "Resets sent")
-	AssertContains(clientErrors, "Resets received")
+	serverCounters := serverVpp.GetNodeCounters()
+	clientCounters := clientVpp.GetNodeCounters()
+	Log("Server counters: %+v", serverCounters)
+	Log("Client counters: %+v", clientCounters)
+	Expect(serverCounters).To(ContainElement(And(
+		HaveField("Node", "tcp4-input"), HaveField("Name", "no_listener"),
+	)))
+	Expect(serverCounters).To(ContainElement(HaveField("Name", "rst_sent")))
+	Expect(clientCounters).To(ContainElement(HaveField("Name", "rst_rcvd")))
 }
 
 func TcpEstablishedTraceTest(s *VethsSuite) {
@@ -234,14 +237,17 @@ func TcpEstablishedTraceTest(s *VethsSuite) {
 	AssertContains(serverTrace, "tcp4-established")
 	AssertContains(serverTrace, "state ESTABLISHED")
 
-	serverErrors := serverVpp.Vppctl("show error")
-	clientErrors := clientVpp.Vppctl("show error")
-	Log(serverErrors)
-	Log(clientErrors)
-	AssertContains(serverErrors, "tcp4-established")
-	AssertContains(serverErrors, "Packets pushed into rx fifo")
-	AssertContains(clientErrors, "tcp4-output")
-	AssertContains(clientErrors, "Packets sent")
+	serverCounters := serverVpp.GetNodeCounters()
+	clientCounters := clientVpp.GetNodeCounters()
+	Log("Server counters: %+v", serverCounters)
+	Log("Client counters: %+v", clientCounters)
+	Expect(serverCounters).To(ContainElement(HaveField("Node", "tcp4-established")))
+	Expect(serverCounters).To(ContainElement(And(
+		HaveField("Node", HavePrefix("tcp4-")), HaveField("Name", "enqueued"),
+	)))
+	Expect(clientCounters).To(ContainElement(And(
+		HaveField("Node", "tcp4-output"), HaveField("Name", "pkts_sent"),
+	)))
 }
 
 func TcpOutputTraceDiagTest(s *VethsSuite) {

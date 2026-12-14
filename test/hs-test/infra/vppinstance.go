@@ -352,6 +352,20 @@ func (vpp *VppInstance) execVppctl(ctx context.Context, command string) (string,
 	return vpp.Container.ExecContext(ctx, false, "vppctl -s %q %s", vpp.getCliSocket(), command)
 }
 
+type VppNodeCounter struct {
+	Name  string `json:"name"`
+	Node  string `json:"node"`
+	Count uint64 `json:"count"`
+}
+
+// GetNodeCounters returns nonzero node counters summed across VPP threads.
+func (vpp *VppInstance) GetNodeCounters() []VppNodeCounter {
+	var counters []VppNodeCounter
+	output := vpp.Vppctl("show errors | json")
+	AssertNil(json.Unmarshal([]byte(output), &counters), "decode error counters from %s", vpp.Container.Name)
+	return counters
+}
+
 func (vpp *VppInstance) GetSessionStat(stat string) int {
 	o := vpp.Vppctl("show session stats")
 	Log(o)
