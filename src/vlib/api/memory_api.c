@@ -115,14 +115,12 @@ vl_api_memclnt_create_internal (char *name, svm_queue_t *q)
 {
   vl_api_registration_t **regpp;
   vl_api_registration_t *regp;
-  void *oldheap;
   api_main_t *am = vlibapi_get_main ();
 
   ASSERT (vlib_get_thread_index () == 0);
   pool_get (am->vl_clients, regpp);
 
 
-  oldheap = vl_msg_push_heap ();
   *regpp = clib_mem_alloc (sizeof (vl_api_registration_t));
 
   regp = *regpp;
@@ -135,7 +133,6 @@ vl_api_memclnt_create_internal (char *name, svm_queue_t *q)
   regp->vl_input_queue = q;
   regp->name = format (0, "%s%c", name, 0);
 
-  vl_msg_pop_heap (oldheap);
   return vl_msg_api_handle_from_index_and_epoch
     (regp->vl_api_registration_pool_index,
      am->shmem_hdr->application_restarts);
@@ -184,7 +181,6 @@ vl_api_memclnt_create_t_handler (vl_api_memclnt_create_t * mp)
 
   pool_get (am->vl_clients, regpp);
 
-  oldheap = vl_msg_push_heap ();
   *regpp = clib_mem_alloc (sizeof (vl_api_registration_t));
 
   regp = *regpp;
@@ -203,6 +199,7 @@ vl_api_memclnt_create_t_handler (vl_api_memclnt_create_t * mp)
   vec_add1 (regp->name, 0);
   regp->keepalive = true;
 
+  oldheap = vl_msg_push_heap ();
   if (am->serialized_message_table_in_shmem == 0)
     am->serialized_message_table_in_shmem =
       vl_api_serialize_message_table (am, 0);
@@ -270,7 +267,6 @@ vl_api_memclnt_create_v2_t_handler (vl_api_memclnt_create_v2_t *mp)
 
   pool_get (am->vl_clients, regpp);
 
-  oldheap = vl_msg_push_heap ();
   *regpp = clib_mem_alloc (sizeof (vl_api_registration_t));
 
   regp = *regpp;
@@ -289,6 +285,7 @@ vl_api_memclnt_create_v2_t_handler (vl_api_memclnt_create_v2_t *mp)
   vec_add1 (regp->name, 0);
   regp->keepalive = mp->keepalive;
 
+  oldheap = vl_msg_push_heap ();
   if (am->serialized_message_table_in_shmem == 0)
     am->serialized_message_table_in_shmem =
       vl_api_serialize_message_table (am, 0);
@@ -423,14 +420,12 @@ vl_api_memclnt_delete_t_handler (vl_api_memclnt_delete_t * mp)
 	{
 	  pool_put_index (am->vl_clients,
 			  regp->vl_api_registration_pool_index);
-	  oldheap = vl_msg_push_heap ();
 	  if (mp->do_cleanup)
-	    svm_queue_free (regp->vl_input_queue);
-	  vec_free (regp->name);
-	  /* Poison the old registration */
-	  clib_memset (regp, 0xF1, sizeof (*regp));
-	  clib_mem_free (regp);
-	  vl_msg_pop_heap (oldheap);
+	    {
+	      oldheap = vl_msg_push_heap ();
+	      svm_queue_free (regp->vl_input_queue);
+	      vl_msg_pop_heap (oldheap);
+	    }
 	  /*
 	   * These messages must be freed manually, since they're set up
 	   * as "bounce" messages. In the private_registration == 1 case,
@@ -439,6 +434,11 @@ vl_api_memclnt_delete_t_handler (vl_api_memclnt_delete_t * mp)
 	   */
 	  vl_msg_api_free (mp);
 	}
+
+      vec_free (regp->name);
+      /* Poison the old registration */
+      clib_memset (regp, 0xF1, sizeof (*regp));
+      clib_mem_free (regp);
     }
   else
     {
@@ -684,7 +684,6 @@ vl_mem_api_dead_client_scan (api_main_t * am, vl_shmem_hdr_t * shm, f64 now)
   if (PREDICT_FALSE (vec_len (dead_indices) > 0))
     {
       int i;
-      void *oldheap;
 
       /* Allow the application to clean up its registrations */
       for (i = 0; i < vec_len (dead_indices); i++)
@@ -699,8 +698,6 @@ vl_mem_api_dead_client_scan (api_main_t * am, vl_shmem_hdr_t * shm, f64 now)
 	      vl_api_call_reaper_functions (handle);
 	    }
 	}
-
-      oldheap = vl_msg_push_heap ();
 
       for (i = 0; i < vec_len (dead_indices); i++)
 	{
@@ -723,40 +720,29 @@ vl_mem_api_dead_client_scan (api_main_t * am, vl_shmem_hdr_t * shm, f64 now)
 			vec_delete (am->vlib_private_rps, 1, i);
 			goto found;
 		      }
-		  svm_pop_heap (oldheap);
 		  log_warn ("private region %llx of a dead client is gone", dead_rp);
-		  oldheap = svm_push_data_heap (am->vlib_rp);
 
 		found:
 		  /* Kill it, accounting for the memfd header page */
-		  svm_pop_heap (oldheap);
 		  vl_api_destroy_region_heaps (dead_rp);
 		  if (munmap ((void *) virtual_base, virtual_size) < 0)
 		    clib_unix_warning ("munmap");
 		  /* Reset the queue-length-address cache */
 		  vec_reset_length (vl_api_queue_cursizes);
-		  oldheap = svm_push_data_heap (am->vlib_rp);
 		}
-	      else
-		{
-		  /* Poison the old registration */
-		  clib_memset (*regpp, 0xF3, sizeof (**regpp));
-		  clib_mem_free (*regpp);
-		}
+	      vec_free ((*regpp)->name);
+	      /* Poison the old registration */
+	      clib_memset (*regpp, 0xF3, sizeof (**regpp));
+	      clib_mem_free (*regpp);
 	      /* no dangling references, please */
 	      *regpp = 0;
 	    }
 	  else
-	    {
-	      svm_pop_heap (oldheap);
-	      log_warn ("duplicate free of client index %wd", regpp - am->vl_clients);
-	      oldheap = svm_push_data_heap (am->vlib_rp);
-	    }
+	    log_warn ("duplicate free of client index %wd", regpp - am->vl_clients);
 	}
 
       svm_client_scan_this_region_nolock (am->vlib_rp);
 
-      vl_msg_pop_heap (oldheap);
       for (i = 0; i < vec_len (dead_indices); i++)
 	pool_put_index (am->vl_clients, dead_indices[i]);
     }
