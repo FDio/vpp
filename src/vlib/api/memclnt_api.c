@@ -311,8 +311,6 @@ send_one_plugin_msg_ids_msg (u8 *name, u16 first_msg_id, u16 last_msg_id)
 {
   vl_api_trace_plugin_msg_ids_t *mp;
   api_main_t *am = vlibapi_get_main ();
-  vl_shmem_hdr_t *shmem_hdr = am->shmem_hdr;
-  svm_queue_t *q;
 
   mp = vl_msg_api_alloc_as_if_client (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
@@ -323,9 +321,7 @@ send_one_plugin_msg_ids_msg (u8 *name, u16 first_msg_id, u16 last_msg_id)
   mp->first_msg_id = clib_host_to_net_u16 (first_msg_id);
   mp->last_msg_id = clib_host_to_net_u16 (last_msg_id);
 
-  q = vl_shmem_get_input_queue (shmem_hdr);
-
-  vl_msg_api_send_shmem (q, (u8 *) &mp);
+  vl_msg_api_send_shmem (am->vl_input_queue, (u8 *) &mp);
 }
 
 void
@@ -380,7 +376,6 @@ vl_api_clnt_process (vlib_main_t *vm, vlib_node_runtime_t *node,
   vlib_global_main_t *vgm = vlib_get_global_main ();
   int private_segment_rotor = 0, i, rv;
   vl_socket_args_for_process_t *a;
-  vl_shmem_hdr_t *shm;
   svm_queue_t *q;
   clib_error_t *e;
   api_main_t *am = vlibapi_get_main ();
@@ -405,8 +400,7 @@ vl_api_clnt_process (vlib_main_t *vm, vlib_node_runtime_t *node,
       return 0;
     }
 
-  shm = am->shmem_hdr;
-  q = vl_shmem_get_input_queue (shm);
+  q = am->vl_input_queue;
 
   e = vlib_call_init_exit_functions (vm, &vgm->api_init_function_registrations,
 				     1 /* call_once */, 1 /* is_global */);

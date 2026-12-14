@@ -227,13 +227,10 @@ void
 mactime_send_create_entry_message (u8 * mac_address)
 {
   mactime_main_t *mm = &mactime_main;
-  api_main_t *am;
-  vl_shmem_hdr_t *shmem_hdr;
+  api_main_t *am = vlibapi_get_main ();
   u8 *name __clib_vec_auto_free;
   vl_api_mactime_add_del_range_t *mp;
 
-  am = vlibapi_get_main ();
-  shmem_hdr = am->shmem_hdr;
   mp = vl_msg_api_alloc_as_if_client (sizeof (*mp));
   clib_memset (mp, 0, sizeof (*mp));
   mp->_vl_msg_id = ntohs (VL_API_MACTIME_ADD_DEL_RANGE + mm->msg_id_base);
@@ -244,7 +241,7 @@ mactime_send_create_entry_message (u8 * mac_address)
   /* $$$ config: create allow / drop / range */
   mp->allow = 1;
   mp->is_add = 1;
-  vl_msg_api_send_shmem (vl_shmem_get_input_queue (shmem_hdr), (u8 *) &mp);
+  vl_msg_api_send_shmem (am->vl_input_queue, (u8 *) &mp);
 }
 
 /* the rule of a source MAC address to add or to delete */

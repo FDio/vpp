@@ -37,13 +37,9 @@ memclnt_queue_callback (vlib_main_t * vm)
   if (PREDICT_FALSE (vec_len (vl_api_queue_cursizes) !=
 		     1 + vec_len (am->vlib_private_rps)))
     {
-      vl_shmem_hdr_t *shmem_hdr = am->shmem_hdr;
-      svm_queue_t *q;
+      vl_shmem_hdr_t *shmem_hdr;
+      svm_queue_t *q = am->vl_input_queue;
 
-      if (shmem_hdr == 0)
-	return;
-
-      q = vl_shmem_get_input_queue (shmem_hdr);
       if (q == 0)
 	return;
 
@@ -76,12 +72,19 @@ memclnt_queue_callback (vlib_main_t * vm)
 void
 vl_mem_api_send_msg (vl_api_registration_t *rp, u8 *elem)
 {
+  api_main_t *am = vlibapi_get_main ();
   msgbuf_t *mb = (msgbuf_t *) (elem - offsetof (msgbuf_t, data));
-  uword base = rp->vlib_rp->virtual_base, a = pointer_to_uword (elem);
+  int copy;
 
   /* a message made outside of a handler of this client, an event for
-   * example, is not in the memory of the client */
-  if (a < base || a >= base + rp->vlib_rp->virtual_size)
+   * example, is not in the memory of the client, and one vpp sends to
+   * itself must be in the main heap */
+  if (rp->vlib_rp)
+    copy = !vl_msg_api_is_in_region (rp->vlib_rp, elem);
+  else
+    copy = vl_msg_api_is_in_region (am->vlib_rp, elem);
+
+  if (copy)
     {
       u32 len = clib_net_to_host_u32 (mb->data_len);
       u8 *copy = vl_mem_api_alloc_as_if_client_w_reg (rp, len);
@@ -185,14 +188,7 @@ vl_api_memclnt_create_t_handler (vl_api_memclnt_create_t * mp)
   regp->keepalive = true;
 
   oldheap = vl_msg_push_heap ();
-  if (am->serialized_message_table_in_shmem == 0)
-    am->serialized_message_table_in_shmem =
-      vl_api_serialize_message_table (am, 0);
-
-  if (am->vlib_rp != am->vlib_primary_rp)
-    msg_table = vl_api_serialize_message_table (am, 0);
-  else
-    msg_table = am->serialized_message_table_in_shmem;
+  msg_table = vl_api_serialize_message_table (am, 0);
 
   vl_msg_pop_heap (oldheap);
 
@@ -271,14 +267,7 @@ vl_api_memclnt_create_v2_t_handler (vl_api_memclnt_create_v2_t *mp)
   regp->keepalive = mp->keepalive;
 
   oldheap = vl_msg_push_heap ();
-  if (am->serialized_message_table_in_shmem == 0)
-    am->serialized_message_table_in_shmem =
-      vl_api_serialize_message_table (am, 0);
-
-  if (am->vlib_rp != am->vlib_primary_rp)
-    msg_table = vl_api_serialize_message_table (am, 0);
-  else
-    msg_table = am->serialized_message_table_in_shmem;
+  msg_table = vl_api_serialize_message_table (am, 0);
 
   vl_msg_pop_heap (oldheap);
 
@@ -457,17 +446,20 @@ static void
 vl_api_memclnt_keepalive_t_handler (vl_api_memclnt_keepalive_t * mp)
 {
   vl_api_memclnt_keepalive_reply_t *rmp;
-  api_main_t *am;
-  vl_shmem_hdr_t *shmem_hdr;
+  api_main_t *am = vlibapi_get_main ();
+  svm_queue_t *q;
 
-  am = vlibapi_get_main ();
-  shmem_hdr = am->shmem_hdr;
+  /* the reply goes back to the queue of the memory it is in */
+  if (am->shmem_hdr)
+    q = vl_shmem_get_input_queue (am->shmem_hdr);
+  else
+    q = am->vl_input_queue;
 
   rmp = vl_msg_api_alloc_as_if_client (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
   rmp->_vl_msg_id = ntohs (VL_API_MEMCLNT_KEEPALIVE_REPLY);
   rmp->context = clib_host_to_net_u32 (mp->context);
-  vl_msg_api_send_shmem (vl_shmem_get_input_queue (shmem_hdr), (u8 *) &rmp);
+  vl_msg_api_send_shmem (q, (u8 *) &rmp);
 }
 
 /*
@@ -485,20 +477,22 @@ vl_api_memclnt_keepalive_t_handler (vl_api_memclnt_keepalive_t * mp)
 /*
  * memory_api_init
  */
-static int
+static void
 vl_mem_api_init (void)
 {
-  int rv;
   api_main_t *am = vlibapi_get_main ();
   vl_msg_api_msg_config_t cfg;
   vl_msg_api_msg_config_t *c = &cfg;
-  vl_shmem_hdr_t *shm;
   vlib_main_t *vm = vlib_get_main ();
+  u32 queue_length = 1024;
 
   clib_memset (c, 0, sizeof (*c));
 
-  if ((rv = vl_map_shmem ()) < 0)
-    return rv;
+  /* the queue of the messages vpp sends to itself */
+  if (am->vlib_input_queue_length)
+    queue_length = am->vlib_input_queue_length;
+  am->vl_input_queue = svm_queue_alloc_and_init (queue_length, sizeof (uword), getpid ());
+  am->our_pid = getpid ();
 
 #define _(N, n, t)                                                                                 \
   do                                                                                               \
@@ -541,14 +535,6 @@ vl_mem_api_init (void)
   vl_api_set_msg_thread_safe (am, VL_API_MEMCLNT_KEEPALIVE, 1);
 
   vlib_set_queue_signal_callback (vm, memclnt_queue_callback);
-
-  shm = am->shmem_hdr;
-  ASSERT (shm && vl_shmem_get_input_queue (shm));
-
-  /* Make a note so we can always find the primary region easily */
-  am->vlib_primary_rp = am->vlib_rp;
-
-  return 0;
 }
 
 static void
@@ -683,7 +669,7 @@ vl_mem_api_dead_client_scan (api_main_t *am, f64 now)
 	  if (regpp)
 	    {
 	      /* Is this a pairwise SVM segment? */
-	      if ((*regpp)->vlib_rp != am->vlib_rp)
+	      if ((*regpp)->vlib_rp)
 		{
 		  int i;
 		  svm_region_t *dead_rp = (*regpp)->vlib_rp;
@@ -868,7 +854,10 @@ void_mem_api_handle_msg_i (api_main_t * am, svm_region_t * vlib_rp,
   svm_queue_t *q;
   uword mp;
 
-  q = vl_shmem_get_input_queue ((void *) vlib_rp->user_ctx);
+  if (vlib_rp)
+    q = vl_shmem_get_input_queue ((void *) vlib_rp->user_ctx);
+  else
+    q = am->vl_input_queue;
 
   if (!svm_queue_sub2 (q, (u8 *) & mp))
     {
@@ -883,8 +872,7 @@ int
 vl_mem_api_handle_msg_main (vlib_main_t * vm, vlib_node_runtime_t * node)
 {
   api_main_t *am = vlibapi_get_main ();
-  return void_mem_api_handle_msg_i (am, am->vlib_rp, vm, node,
-				    0 /* is_private */ );
+  return void_mem_api_handle_msg_i (am, 0, vm, node, 0 /* is_private */);
 }
 
 int
@@ -923,21 +911,10 @@ vl_api_mem_client_index_to_registration (u32 handle)
   return (regp);
 }
 
-static clib_error_t *
-setup_memclnt_exit (vlib_main_t * vm)
-{
-  atexit (vl_unmap_shmem);
-  return 0;
-}
-
-VLIB_INIT_FUNCTION (setup_memclnt_exit);
-
 u8 *
 format_api_message_rings (u8 * s, va_list * args)
 {
-  api_main_t *am = va_arg (*args, api_main_t *);
   vl_shmem_hdr_t *shmem_hdr = va_arg (*args, vl_shmem_hdr_t *);
-  int main_segment = va_arg (*args, int);
   ring_alloc_t *ap;
   int i;
 
@@ -962,15 +939,6 @@ format_api_message_rings (u8 * s, va_list * args)
       ap++;
     }
 
-  if (main_segment)
-    {
-      s = format (s, "%d ring miss fallback allocations\n", am->ring_misses);
-      s = format
-	(s,
-	 "%d application restarts, %d reclaimed msgs, %d garbage collects\n",
-	 shmem_hdr->application_restarts, shmem_hdr->restart_reclaims,
-	 shmem_hdr->garbage_collects);
-    }
   return s;
 }
 
@@ -982,23 +950,7 @@ vl_api_ring_command (vlib_main_t * vm,
   vl_shmem_hdr_t *shmem_hdr;
   api_main_t *am = vlibapi_get_main ();
 
-  /* First, dump the primary region rings.. */
-
-  if (am->vlib_primary_rp == 0 || am->vlib_primary_rp->user_ctx == 0)
-    {
-      vlib_cli_output (vm, "Shared memory segment not initialized...\n");
-      return 0;
-    }
-
-  shmem_hdr = (void *) am->vlib_primary_rp->user_ctx;
-
-  vlib_cli_output (vm, "Main API segment rings:");
-
-  vlib_cli_output (vm, "%U", format_api_message_rings, am, NULL /* print header */,
-		   0 /* notused */);
-
-  vlib_cli_output (vm, "%U", format_api_message_rings, am,
-		   shmem_hdr, 1 /* main segment */ );
+  vlib_cli_output (vm, "%d ring miss fallback allocations", am->ring_misses);
 
   for (i = 0; i < vec_len (am->vlib_private_rps); i++)
     {
@@ -1020,10 +972,8 @@ vl_api_ring_command (vlib_main_t * vm,
       vlib_cli_output (vm, "regp %llx not found?", regp);
       continue;
     found:
-      vlib_cli_output (vm, "%U", format_api_message_rings, am, NULL /* print header */,
-		       0 /* notused */);
-      vlib_cli_output (vm, "%U", format_api_message_rings, am,
-		       shmem_hdr, 0 /* main segment */ );
+      vlib_cli_output (vm, "%U", format_api_message_rings, NULL /* print header */);
+      vlib_cli_output (vm, "%U", format_api_message_rings, shmem_hdr);
     }
 
   return 0;
@@ -1039,12 +989,9 @@ VLIB_CLI_COMMAND (cli_show_api_ring_command, static) =
   .function = vl_api_ring_command,
 };
 
-clib_error_t *
+void
 vlib_api_server_init (vlib_main_t *vm)
 {
-  if (vl_mem_api_init () < 0)
-    return clib_error_return (0, "vl_mem_api_init () failed");
-
-  return 0;
+  vl_mem_api_init ();
 }
 

@@ -37,11 +37,31 @@ vl_msg_api_alloc_internal (svm_region_t *vlib_rp, int nbytes, int pool,
   vl_shmem_hdr_t *shmem_hdr;
   api_main_t *am = vlibapi_get_main ();
 
-  shmem_hdr = (void *) vlib_rp->user_ctx;
-
 #if DEBUG_MESSAGE_BUFFER_OVERRUN > 0
   nbytes += 4;
 #endif
+
+  /* account for the msgbuf_t header */
+  nbytes += sizeof (msgbuf_t);
+
+  /* without a region, e.g. in vpp outside of a handler of a shared memory
+   * client, the message comes from the main heap */
+  if (vlib_rp == 0)
+    {
+      if (may_return_null)
+	rv = clib_mem_heap_alloc_or_null (clib_mem_main.main_heap, nbytes);
+      else
+	rv = clib_mem_heap_alloc (clib_mem_main.main_heap, nbytes);
+
+      if (PREDICT_FALSE (rv == 0))
+	return 0;
+
+      rv->q = 0;
+      rv->gc_mark_timestamp = 0;
+      goto out;
+    }
+
+  shmem_hdr = (void *) vlib_rp->user_ctx;
 
   ASSERT (pool == 0 || os_get_thread_index () == 0);
 
@@ -50,9 +70,6 @@ vl_msg_api_alloc_internal (svm_region_t *vlib_rp, int nbytes, int pool,
       clib_warning ("shared memory header NULL");
       return 0;
     }
-
-  /* account for the msgbuf_t header */
-  nbytes += sizeof (msgbuf_t);
 
   if (shmem_hdr->vl_rings == 0)
     {
@@ -189,7 +206,7 @@ vl_msg_api_alloc (int nbytes)
   /*
    * Clients use pool-0, vlib proc uses pool 1
    */
-  pool = (am->our_pid == shmem_hdr->vl_pid);
+  pool = shmem_hdr && am->our_pid == shmem_hdr->vl_pid;
   return vl_msg_api_alloc_internal (am->vlib_rp, nbytes, pool,
 				    0 /* may_return_null */ );
 }
@@ -211,7 +228,7 @@ vl_msg_api_alloc_or_null (int nbytes)
   api_main_t *am = vlibapi_get_main ();
   vl_shmem_hdr_t *shmem_hdr = am->shmem_hdr;
 
-  pool = (am->our_pid == shmem_hdr->vl_pid);
+  pool = shmem_hdr && am->our_pid == shmem_hdr->vl_pid;
   return vl_msg_api_alloc_internal (am->vlib_rp, nbytes, pool,
 				    1 /* may_return_null */ );
 }
@@ -277,6 +294,12 @@ vl_msg_api_free_w_region (svm_region_t * vlib_rp, void *a)
       return;
     }
 
+  if (!vl_msg_api_is_in_region (vlib_rp, rv))
+    {
+      clib_mem_heap_free (clib_mem_main.main_heap, rv);
+      return;
+    }
+
   oldheap = vl_msg_push_heap_w_region (vlib_rp);
 
 #if DEBUG_MESSAGE_BUFFER_OVERRUN > 0
@@ -320,14 +343,6 @@ vl_set_memory_gid (int gid)
   api_main_t *am = vlibapi_get_main ();
 
   am->api_gid = gid;
-}
-
-void
-vl_set_api_memory_size (u64 size)
-{
-  api_main_t *am = vlibapi_get_main ();
-
-  am->api_size = size;
 }
 
 static void
@@ -416,8 +431,7 @@ vl_api_mem_config (vl_shmem_hdr_t * hdr, vl_api_shm_elem_config_t * config)
 }
 
 void
-vl_init_shmem (svm_region_t * vlib_rp, vl_api_shm_elem_config_t * config,
-	       int is_vlib, int is_private_region)
+vl_init_shmem (svm_region_t *vlib_rp, vl_api_shm_elem_config_t *config)
 {
   api_main_t *am = vlibapi_get_main ();
   vl_shmem_hdr_t *shmem_hdr = 0;
@@ -435,16 +449,7 @@ vl_init_shmem (svm_region_t * vlib_rp, vl_api_shm_elem_config_t * config,
   /* Set up the queue and msg ring allocator */
   vl_api_mem_config (shmem_hdr, config);
 
-  if (is_private_region == 0)
-    {
-      am->shmem_hdr = shmem_hdr;
-      am->vlib_rp = vlib_rp;
-      am->our_pid = getpid ();
-      if (is_vlib)
-	am->shmem_hdr->vl_pid = am->our_pid;
-    }
-  else
-    shmem_hdr->vl_pid = am->our_pid;
+  shmem_hdr->vl_pid = am->our_pid;
 
   svm_pop_heap (oldheap);
 
@@ -455,56 +460,6 @@ vl_init_shmem (svm_region_t * vlib_rp, vl_api_shm_elem_config_t * config,
   vlib_rp->user_ctx = shmem_hdr;
 
   pthread_mutex_unlock (&vlib_rp->mutex);
-}
-
-int
-vl_map_shmem (void)
-{
-  svm_map_region_args_t _a, *a = &_a;
-  api_main_t *am = vlibapi_get_main ();
-  svm_region_t *vlib_rp;
-
-  clib_memset (a, 0, sizeof (*a));
-  a->name = "vpe-api";
-  a->size = am->api_size ? am->api_size : (16 << 20);
-  a->flags = SVM_FLAGS_MHEAP;
-
-  vlib_rp = svm_region_create (a);
-  if (vlib_rp == 0)
-    return (-2);
-
-  pthread_mutex_lock (&vlib_rp->mutex);
-  vl_init_shmem (vlib_rp, 0 /* default config */, 1 /* is vlib */, 0 /* is_private_region */);
-
-  vec_add1 (am->mapped_shmem_regions, vlib_rp);
-  return 0;
-}
-
-void
-vl_register_mapped_shmem_region (svm_region_t * rp)
-{
-  api_main_t *am = vlibapi_get_main ();
-
-  vec_add1 (am->mapped_shmem_regions, rp);
-}
-
-void
-vl_unmap_shmem (void)
-{
-  svm_region_t *rp;
-  int i;
-  api_main_t *am = vlibapi_get_main ();
-
-  for (i = 0; i < vec_len (am->mapped_shmem_regions); i++)
-    {
-      rp = am->mapped_shmem_regions[i];
-      svm_region_unmap (rp);
-    }
-
-  vec_free (am->mapped_shmem_regions);
-  am->shmem_hdr = 0;
-
-  vec_free (am->msg_data);
 }
 
 void

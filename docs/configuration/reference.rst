@@ -373,12 +373,9 @@ api-pvt-heap-size <n>M | size <n>
 api-size <n>M | <n>G | <n>
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-     Set the size of the API region. If not set, defaults to 16M. The input
-     value can be set in GB, MB or bytes.
-
-.. code-block:: console
-
-    api-size 64M
+     Deprecated and ignored, vpp has no API region anymore. It is still
+     accepted, with a warning, so that existing configuration files keep
+     working.
 
 The socksvr Section
 -------------------

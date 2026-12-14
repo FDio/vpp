@@ -27,7 +27,7 @@ int vl_api_can_send_msg (vl_api_registration_t *rp);
 void vlib_api_enable_disable (vlib_main_t *vm, int yesno);
 
 /* memory_api.c */
-clib_error_t *vlib_api_server_init (vlib_main_t *vm);
+void vlib_api_server_init (vlib_main_t *vm);
 vl_api_registration_t *vl_api_mem_client_index_to_registration (u32 handle);
 u32 vl_api_memclnt_create_internal (char *, svm_queue_t *);
 
