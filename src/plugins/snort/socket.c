@@ -270,6 +270,9 @@ clib_error_t *
 snort_conn_fd_error (clib_file_t *uf)
 {
   log_debug ("fd_error: client %lu", uf->private_data);
+  /* The socket reports the error until it is closed, e.g., if the client left without reading a
+   * reply, and the read handler that would disconnect the client is not called */
+  snort_client_disconnect (vlib_get_main (), uf->private_data);
   return 0;
 }
 
