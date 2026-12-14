@@ -2425,15 +2425,18 @@ tcp_test_lookup (vlib_main_t * vm, unformat_input_t * input)
   return 0;
 }
 
+/* The connection "test tcp session" added, which del closes */
+static u32 tcp_test_session_conn_index = ~0;
+
 static int
-tcp_test_session (vlib_main_t * vm, unformat_input_t * input)
+tcp_test_session (vlib_main_t *vm, unformat_input_t *input)
 {
   int rv = 0;
   tcp_connection_t *tc0;
   ip4_address_t local, remote;
   u16 local_port, remote_port;
+  session_t *listener;
   int is_add = 1;
-
 
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     {
@@ -2447,12 +2450,21 @@ tcp_test_session (vlib_main_t * vm, unformat_input_t * input)
 
   if (is_add)
     {
+      /* The connection is accepted by session 0 of the main thread */
+      listener = session_get_if_valid (0, 0);
+      if (!listener || listener->session_state != SESSION_STATE_LISTENING)
+	{
+	  vlib_cli_output (vm, "session 0 of thread 0 is not a listener");
+	  return -1;
+	}
+
       local.as_u32 = clib_host_to_net_u32 (0x06000101);
       remote.as_u32 = clib_host_to_net_u32 (0x06000102);
       local_port = clib_host_to_net_u16 (1234);
       remote_port = clib_host_to_net_u16 (11234);
 
       tc0 = tcp_connection_alloc (0);
+      tcp_test_session_conn_index = tc0->c_c_index;
 
       tc0->state = TCP_STATE_ESTABLISHED;
       tc0->rcv_las = 1;
@@ -2463,6 +2475,7 @@ tcp_test_session (vlib_main_t * vm, unformat_input_t * input)
       tc0->c_lcl_ip4.as_u32 = local.as_u32;
       tc0->c_rmt_ip4.as_u32 = remote.as_u32;
       tc0->rcv_opts.mss = 1450;
+      tc0->cc_algo = tcp_cc_algo_get (tcp_cfg.cc_algo);
       tcp_connection_init_vars (tc0);
 
       TCP_EVT (TCP_EVT_OPEN, tc0);
@@ -2475,7 +2488,13 @@ tcp_test_session (vlib_main_t * vm, unformat_input_t * input)
     }
   else
     {
-      tc0 = tcp_connection_get (0 /* connection index */ , 0 /* thread */ );
+      tc0 = tcp_connection_get_if_valid (tcp_test_session_conn_index, 0 /* thread */);
+      if (!tc0)
+	{
+	  vlib_cli_output (vm, "no connection added");
+	  return -1;
+	}
+      tcp_test_session_conn_index = ~0;
       tc0->state = TCP_STATE_CLOSED;
       session_transport_closing_notify (&tc0->connection);
     }
