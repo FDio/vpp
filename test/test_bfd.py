@@ -2201,7 +2201,6 @@ class BFD4VirtualTimeTestCase(VirtualTimeMixin, BFD4TestBase):
         self.assert_equal(len(self.vapi.collect_events()), 0, "number of bfd events")
 
 
-@tag_run_solo
 class BFDPollFinalVrfTestCase(VppTestCase):
     """BFD single-hop Poll/Final with default and non-default FIB tables"""
 
@@ -2682,7 +2681,6 @@ class BFD6TestCase(VppTestCase):
         {"multihop": True},
     ]
 )
-@tag_run_solo
 class BFDFIBTestCase(VppTestCase):
     """BFD-FIB interactions (IPv6)"""
 
@@ -3600,7 +3598,6 @@ class BFDAuthOnOffTestCase(VirtualTimeMixin, VppTestCase):
         {"multihop": True},
     ]
 )
-@tag_run_solo
 class BFDCLITestCase(VppTestCase):
     """Bidirectional Forwarding Detection (BFD) (CLI)"""
 
