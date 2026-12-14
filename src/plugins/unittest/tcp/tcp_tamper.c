@@ -73,13 +73,44 @@ typedef enum
   TCP_TAMPER_N_NEXT,
 } tcp_tamper_next_t;
 
+/* Highest right edge (host order) of the sack blocks of a segment. Returns 0 if it has none */
+static_always_inline u8
+tcp_tamper_parse_sack_end (tcp_header_t *th, u32 *sack_end)
+{
+  u8 *opt = (u8 *) (th + 1), *end = (u8 *) th + tcp_header_bytes (th);
+  u8 has_sack = 0, len;
+  u32 i, edge;
+
+  while (opt < end && opt[0] != TCP_OPTION_EOL)
+    {
+      if (opt[0] == TCP_OPTION_NOOP)
+	{
+	  opt += 1;
+	  continue;
+	}
+      if (opt + 2 > end || (len = opt[1]) < 2 || opt + len > end)
+	break;
+      if (opt[0] == TCP_OPTION_SACK_BLOCK)
+	for (i = 2; i + TCP_OPTION_LEN_SACK_BLOCK <= len; i += TCP_OPTION_LEN_SACK_BLOCK)
+	  {
+	    edge = clib_net_to_host_u32 (clib_mem_unaligned (opt + i + 4, u32));
+	    if (!has_sack || seq_gt (edge, *sack_end))
+	      *sack_end = edge;
+	    has_sack = 1;
+	  }
+      opt += len;
+    }
+  return has_sack;
+}
+
 /* Read the host-order seq and flags from an egress TCP segment. The node is
  * only ever a next node of tcp4/6-output, which records the TCP header location
  * in l4_hdr_offset when it pushes the header (before IP), so use that directly
  * rather than assuming a fixed IP header size. The IP version comes from the
  * buffer flag. */
 static_always_inline void
-tcp_tamper_parse (vlib_buffer_t *b, u32 *seq, u32 *data_len, u8 *flags, u8 *is_ip4, u8 *dscp)
+tcp_tamper_parse (vlib_buffer_t *b, u32 *seq, u32 *data_len, u8 *flags, u8 *is_ip4, u8 *dscp,
+		  u8 *has_sack, u32 *sack_end)
 {
   tcp_header_t *th;
   u32 ip_payload_len;
@@ -90,6 +121,7 @@ tcp_tamper_parse (vlib_buffer_t *b, u32 *seq, u32 *data_len, u8 *flags, u8 *is_i
 
   *seq = clib_net_to_host_u32 (th->seq_number);
   *flags = th->flags;
+  *has_sack = tcp_tamper_parse_sack_end (th, sack_end);
   if (*is_ip4)
     {
       ip4_header_t *ip4 = vlib_buffer_get_current (b);
@@ -110,7 +142,7 @@ tcp_tamper_parse (vlib_buffer_t *b, u32 *seq, u32 *data_len, u8 *flags, u8 *is_i
  * the worker too. */
 static_always_inline int
 tcp_tamper_should_drop (u32 thread_index, u32 conn_index, u32 seq, u32 data_len, u8 flags, u8 dscp,
-			u8 *set_ttl)
+			u8 has_sack, u32 sack_end, u8 *set_ttl)
 {
   tcp_tamper_main_t *im = &tcp_tamper_main;
   /* The connection may be gone during teardown. */
@@ -127,6 +159,8 @@ tcp_tamper_should_drop (u32 thread_index, u32 conn_index, u32 seq, u32 data_len,
       if ((flags & r->flags_mask) != r->flags_match)
 	continue;
       if (r->data_only && !data_len)
+	continue;
+      if (r->sacks_below && (!has_sack || !seq_lt (sack_end, r->sack_end)))
 	continue;
       if (r->above_rp_in_recovery)
 	{
@@ -202,13 +236,13 @@ VLIB_NODE_FN (tcp_tamper_node)
 
   while (n_left_from > 0)
     {
-      u32 seq = 0, data_len = 0;
+      u32 seq = 0, data_len = 0, sack_end = 0;
       u32 conn_index = vnet_buffer (b[0])->tcp.connection_index;
-      u8 flags = 0, is_ip4 = 1, drop, set_ttl = 0, dscp = 0;
+      u8 flags = 0, is_ip4 = 1, drop, set_ttl = 0, dscp = 0, has_sack;
 
-      tcp_tamper_parse (b[0], &seq, &data_len, &flags, &is_ip4, &dscp);
-      drop =
-	tcp_tamper_should_drop (vm->thread_index, conn_index, seq, data_len, flags, dscp, &set_ttl);
+      tcp_tamper_parse (b[0], &seq, &data_len, &flags, &is_ip4, &dscp, &has_sack, &sack_end);
+      drop = tcp_tamper_should_drop (vm->thread_index, conn_index, seq, data_len, flags, dscp,
+				     has_sack, sack_end, &set_ttl);
 
       if (drop)
 	{
@@ -351,6 +385,15 @@ tcp_tamper_drop_pure_ack (tcp_connection_t *tc, u32 n_drop)
   r->flags_mask = TCP_FLAG_ACK | TCP_FLAG_FIN | TCP_FLAG_SYN | TCP_FLAG_RST;
   r->flags_match = TCP_FLAG_ACK;
   r->n_drop = n_drop;
+  return r;
+}
+
+tcp_tamper_rule_t *
+tcp_tamper_drop_sacks_below (tcp_connection_t *tc, u32 sack_end)
+{
+  tcp_tamper_rule_t *r = tcp_tamper_drop_pure_ack (tc, ~0u);
+  r->sacks_below = 1;
+  r->sack_end = sack_end;
   return r;
 }
 

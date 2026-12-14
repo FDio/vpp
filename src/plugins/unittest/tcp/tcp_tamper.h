@@ -33,10 +33,12 @@ typedef struct
   u8 above_rp_in_recovery; /**< match only in recovery and seq >= snd_congestion */
   u8 data_only;		   /**< match only segments with nonzero TCP payload */
   u8 pin_seq;		   /**< after the first drop, match only its seq */
+  u8 sacks_below;	   /**< match only acks with sack blocks, all ending before sack_end */
   u8 set_ttl;		   /**< if set, the matching segments pass with this TTL or hop limit */
   u64 dscps;		   /**< bitmap of the DSCPs of the matching segments */
   u32 seq;	    /**< exact host-order seq to match, or ~0 for any */
   u32 min_seq;	    /**< lower bound (host order) when seq_is_min is set */
+  u32 sack_end;	    /**< upper bound (host order) when sacks_below is set */
   u32 conn_index;   /**< only match this connection (c_c_index), or ~0 for any */
   u32 thread_index; /**< worker the conn_index is local to, or ~0 for any */
   u32 n_drop;	    /**< number of matching segments left to drop */
@@ -81,6 +83,10 @@ tcp_tamper_rule_t *tcp_tamper_drop_first_from_seq (tcp_connection_t *tc, u32 min
 /* Drop the first n_drop segments sent during recovery at or above the current
  * recovery point. */
 tcp_tamper_rule_t *tcp_tamper_drop_above_rp (tcp_connection_t *tc, u32 n_drop);
+
+/* Drop the pure acks of connection tc whose sack blocks all end before sack_end (host order), so
+ * the peer gets no sack until one reaches sack_end. Acks without sack blocks pass */
+tcp_tamper_rule_t *tcp_tamper_drop_sacks_below (tcp_connection_t *tc, u32 sack_end);
 
 /* Convenience: drop the first n_drop pure-ACK segments (ACK set, FIN/SYN/RST
  * clear) on connection tc. Used for the lost-final-ack teardown case. */
