@@ -16,6 +16,24 @@
       "message": "I am wondering, can a late SYN-ACK bump TCPSYNChallenge here while InErrs stays at zero? That would give us \"-1\" and fail the test.",
       "revId": "5c2a679438901884baf31218143b909e2a03a561",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "754e0da2_2709d2bf",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-14T22:28:42Z",
+      "side": 1,
+      "message": "Yes, good catch. tcp_validate_incoming() counts a SYN in Tcp:InErrs only\nwhen called from tcp_rcv_established() (syn_inerr 1), tcp_rcv_state_process()\npasses 0. Here the client shuts down its side right after sendall(), so a\nSYN-ACK which the server sends again 1 s later can find it in FIN_WAIT1. I\nreproduced it with two namespaces, dropping the packets of the client other\nthan its SYN for 1.5 s: TCPSYNChallenge\u003d1, TcpInErrs\u003d0 (kernel 6.8).\n\nPS2 works on the deltas and only takes the challenges off InErrs as far as\nInErrs went up: InErrs - min(InErrs, TCPSYNChallenge). A late SYN-ACK gives\n0 - 0 \u003d 0, a duplicate SYN-ACK while established 1 - 1 \u003d 0, and any other\ninput error still fails the test. The case it misses is another input error\nand a challenge not counted in InErrs in the same run.\n\nI could not run the test with PS2 in my lab yet, it is unreachable tonight;\nCI runs it in all make test jobs.\n",
+      "parentUuid": "0975033f_b0571608",
+      "revId": "5c2a679438901884baf31218143b909e2a03a561",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
