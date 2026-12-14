@@ -1853,6 +1853,7 @@ http_conn_accept_request (http_ctx_t *hc, http_ctx_t *req, u8 is_stream)
 always_inline int
 http_conn_established (http_ctx_t *hc, http_ctx_t *req, u32 parent_app_api_ctx)
 {
+  http_conn_flags_t ho_flags;
   session_t *as;
   app_worker_t *app_wrk;
   session_t *ts;
@@ -1861,10 +1862,11 @@ http_conn_established (http_ctx_t *hc, http_ctx_t *req, u32 parent_app_api_ctx)
 
   ho_hc = http_ho_conn_get (hc->hc_ho_index);
   /* in chain with TLS there is race on half-open cleanup */
-  __atomic_fetch_or (&ho_hc->flags, HTTP_CONN_F_HO_DONE, __ATOMIC_RELEASE);
+  ho_flags = __atomic_fetch_or (&ho_hc->flags, HTTP_CONN_F_HO_DONE, __ATOMIC_RELEASE);
 
+  /* App might have detached while the transport connected, and its worker index be reused */
   app_wrk = app_worker_get_if_valid (hc->hc_pa_wrk_index);
-  if (!app_wrk)
+  if (!app_wrk || (ho_flags & HTTP_CONN_F_NO_APP_SESSION))
     {
       HTTP_DBG (1, "no app worker");
       req->c_s_index = SESSION_INVALID_INDEX;
