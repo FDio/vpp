@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "1a6a8da1_5e71084f",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 2267
+      },
+      "writtenOn": "2026-12-14T23:45:10Z",
+      "side": 1,
+      "message": "Hi Roger,\n\nthis overlaps with two changes of mine that have been waiting for review since October: https://gerrit.fd.io/r/c/vpp/+/47076 (fib: decide the glean source by the address it holds) and, on top of it, https://gerrit.fd.io/r/c/vpp/+/47116 (fib: populate the glean on source reactivation). All three rewrite the same functions in fib_entry_src_interface.c, so they cannot go in together as they are.\n\nI ran each change with the tests of the other (debug build, current master):\n\n- 47076 + 47116 pass your FIB unit test and your VRRP test.\n- This change passes 2 of the 9 glean tests that 47076 and 47116 add to test_neighbor.py. The other 7 fail, each run alone, with the network address (or a wrong address) as the ARP source:\n  - the connected prefix is added while a more-specific route inside it exists, and the variants of it (address removed under such a route, addresses inside and outside it, routes added and removed below the address in use);\n  - the address is behind an IP classify table, so the interface source of its local prefix is never activated;\n  - the subnet moves to another interface during an address replace, and nested connected prefixes during a replace (the two cases of 47116).\n\nThe reason is that the source is still found by walking the entries the connected prefix tracks as covered. A local prefix is tracked under the more-specific route in the first group, and under nothing in the second. 47076 looks at the address the glean holds and at the addresses of the interface instead.\n\nWould you be fine with going on from 47076 and 47116? Your VRRP test covers a case that my tests do not name, and I would gladly add it there with you as its author, or review it as a change on top.",
+      "revId": "9cff643d8f7e3716c596bb2cbdbeb0a1f64e9ef7",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
