@@ -1,0 +1,140 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "ae8378cf_bc172b19",
+        "filename": "src/plugins/hs_apps/http_client_cli.c",
+        "patchSetId": 12
+      },
+      "lineNbr": 976,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-14T20:09:34Z",
+      "side": 1,
+      "message": "now that hcc_command_fn() reset connect_sep before every parse_uri() call, can we drop sep_null and assignment in hcc_main_init()? command overwrites that initial value before connection path reads it",
+      "revId": "43a499a07dd0f5dc43d6df06db4ecb98ce143c36",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "f7a00a90_6888cf6b",
+        "filename": "src/plugins/http/http2/http2.c",
+        "patchSetId": 12
+      },
+      "lineNbr": 359,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-14T20:09:34Z",
+      "side": 1,
+      "message": "if final response arrives before inline upload send its body, HTTP_REQ_F_TX_CANCELLED stay set even after app read reply and stop upload. app tx callback then silently drains next request on same session. can we let app confirm that the producer has stopped so it can reuse session, or explicitly close app session after delivering reply? HTTP/3 has same issue when it opens replacement stream (http3.c:350)",
+      "revId": "43a499a07dd0f5dc43d6df06db4ecb98ce143c36",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "442c8938_5cd8c86b",
+        "filename": "src/plugins/http/http2/http2.c",
+        "patchSetId": 12
+      },
+      "lineNbr": 3452,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-14T20:09:34Z",
+      "side": 1,
+      "message": "if peer send full Content-Length response without END_STREAM, the app can read it and queue its next request behind outstanding upload body pointer. subsequent RST_STREAM reaches this branch and http2_req_cancel_tx() drains entire FIFO, including new request. can we dequeue only old body pointer for pointer backed uploads as branch below?",
+      "revId": "43a499a07dd0f5dc43d6df06db4ecb98ce143c36",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "87750b60_0056f3c6",
+        "filename": "src/plugins/http/http2/http2.c",
+        "patchSetId": 12
+      },
+      "lineNbr": 3850,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-14T20:09:34Z",
+      "side": 1,
+      "message": "if app disconnects child stream after sending headers but before supplying inline Expect: 100-continue body, it bypasses both this check and later RX_EOF check. stream keep waiting for body bytes app can no longer send and holds stream slot until peer or connection closes it. can we cancel the pending inline upload on full disconnect while preserving existing TX only shutdown behavior?",
+      "revId": "43a499a07dd0f5dc43d6df06db4ecb98ce143c36",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "465946fd_72e9d1f2",
+        "filename": "test/hs-test/http1_test.go",
+        "patchSetId": 12
+      },
+      "lineNbr": 239,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-14T20:09:34Z",
+      "side": 1,
+      "message": "600ms deadline applies to entire upload, including EOF in large eof-after-drain case. slow CI worker can miss that deadline even when 100 Continue released body promptly. can we use short deadline to verify first upload bytes arrive before fallback, then give rest of the body and EOF fresh deadline?",
+      "revId": "43a499a07dd0f5dc43d6df06db4ecb98ce143c36",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "c882d957_db58e196",
+        "filename": "test/hs-test/http2_test.go",
+        "patchSetId": 12
+      },
+      "lineNbr": 2061,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-14T20:09:34Z",
+      "side": 1,
+      "message": "loop below checks stream 3 reset only if it happens to arrive, it can pass as soon as it sees stream 5 reset, even if VPP leaves rejected upload open. can we require RST_STREAM(NO_ERROR) for stream 3 after the 405 before starting next case?",
+      "revId": "43a499a07dd0f5dc43d6df06db4ecb98ce143c36",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "82c99f58_76adeb06",
+        "filename": "test/hs-test/http3_test.go",
+        "patchSetId": 12
+      },
+      "lineNbr": 548,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-14T20:09:34Z",
+      "side": 1,
+      "message": "this discard any request bytes sent while rejection is pending, so started\u003dfalse case can pass even if vpp send DATA before Continue. fixture also returns after closing response without observing request reset. can we fail on any request DATA in unstarted cases and require remote RESET_STREAM(H3_REQUEST_CANCELLED) on same stream after response FIN?",
+      "revId": "43a499a07dd0f5dc43d6df06db4ecb98ce143c36",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "a95abb0c_74adc82d",
+        "filename": "test/hs-test/http3_test.go",
+        "patchSetId": 12
+      },
+      "lineNbr": 1483,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-14T20:09:34Z",
+      "side": 1,
+      "message": "http3CloseRequest() succeeds if peer closes its own send side before STOP_SENDING arrive from vpp, that let test pass even if VPP never cancel upload. can we leave send side open after reading 405 and wait with deadline for remote cancellation on this stream with H3_NO_ERROR?",
+      "revId": "43a499a07dd0f5dc43d6df06db4ecb98ce143c36",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
