@@ -93,6 +93,15 @@ again:
   clib_mem_heap_free (heap, b);
 }
 
+/* Chunks are freed once all their elements are, so a bulk without chunks holds none */
+__clib_export int
+clib_mem_bulk_is_empty (clib_mem_bulk_handle_t h)
+{
+  clib_mem_bulk_t *b = h;
+
+  return !b->full_chunks && !b->avail_chunks;
+}
+
 static inline void *
 get_chunk_elt_ptr (clib_mem_bulk_t *b, clib_mem_bulk_chunk_hdr_t *c, u32 index)
 {

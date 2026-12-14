@@ -395,6 +395,8 @@ fifo_segment_attach (fifo_segment_main_t * sm, fifo_segment_create_args_t * a)
 
   fsh = fs->h = (void *) fs->ssvm.sh + (uword) fs->ssvm.sh->opaque[0];
   fs->max_byte_index = fsh->max_byte_index;
+  /* Clients attach their fifos in slice 0 */
+  fs->n_slices = 1;
   vec_validate (fs->slices, 0);
   fs->slices[0].fifos =
     clib_mem_bulk_init (sizeof (svm_fifo_t), CLIB_CACHE_LINE_BYTES, 32);
@@ -849,8 +851,10 @@ fifo_segment_cleanup (fifo_segment_t *fs)
   int slice_index;
   svm_msg_q_t *mq = 0;
 
+  /* Keep the fifos still allocated, if any, as their owners may still use them */
   for (slice_index = 0; slice_index < fs->n_slices; slice_index++)
-    clib_mem_bulk_destroy (fs->slices[slice_index].fifos);
+    if (clib_mem_bulk_is_empty (fs->slices[slice_index].fifos))
+      clib_mem_bulk_destroy (fs->slices[slice_index].fifos);
 
   vec_free (fs->slices);
 
