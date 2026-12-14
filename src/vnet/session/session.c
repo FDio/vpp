@@ -377,9 +377,11 @@ session_cleanup_half_open (session_handle_t ho_handle)
   if (ho->flags & SESSION_F_IS_MIGRATING)
     {
       /* Session still migrating, move to closed state to signal that the
-       * session should be removed. */
+       * session should be removed. Detach it from the app worker, as the migration's delete
+       * notification would otherwise reach a reused app worker index */
       if (ho->connection_index == ~0)
 	{
+	  ho->app_wrk_index = APP_INVALID_INDEX;
 	  session_set_state (ho, SESSION_STATE_CLOSED);
 	  return;
 	}
