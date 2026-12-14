@@ -504,8 +504,10 @@ class TestDHCPv6IANAControlPlane(VirtualTimeMixin, VppTestCase):
 
 @tag_fixme_vpp_workers
 @unittest.skipIf("dhcp" in config.excluded_plugins, "Exclude DHCP plugin tests")
-class TestDHCPv6PDControlPlane(VppTestCase):
+class TestDHCPv6PDControlPlane(VirtualTimeMixin, VppTestCase):
     """DHCPv6 PD Control Plane Test Case"""
+
+    virtual_time_step = 0.1
 
     @classmethod
     def setUpClass(cls):
@@ -600,8 +602,7 @@ class TestDHCPv6PDControlPlane(VppTestCase):
     def wait_for_packet(self, msg_type, timeout=None, is_resend=False):
         if timeout is None:
             timeout = 3
-        rx_list = self.pg0.get_capture(1, timeout=timeout)
-        packet = rx_list[0]
+        packet = self.wait_for_captured_packet(self.pg0, timeout)
         self.validate_packet(packet, msg_type, is_resend=is_resend)
 
     def wait_for_solicit(self, timeout=None, is_resend=False):
@@ -655,13 +656,13 @@ class TestDHCPv6PDControlPlane(VppTestCase):
         self.wait_for_request()
         self.send_reply()
 
-        self.sleep(1)
+        self.pass_time(1)
 
         self.wait_for_renew()
 
         self.pg_enable_capture(self.pg_interfaces)
 
-        self.sleep(1)
+        self.pass_time(1)
 
         self.wait_for_rebind()
 
@@ -685,7 +686,7 @@ class TestDHCPv6PDControlPlane(VppTestCase):
             self.send_advertise(t1=20, t2=40, iapdopt=ia_pd_opts)
             self.wait_for_request()
             self.send_reply(t1=20, t2=40, iapdopt=ia_pd_opts)
-            self.sleep(0.1)
+            self.pass_time(0.1)
 
             # check FIB for new address
             new_addresses = self.get_addresses()
@@ -693,7 +694,7 @@ class TestDHCPv6PDControlPlane(VppTestCase):
             addr = list(new_addresses)[0]
             self.assertEqual(addr, "7:8:0:2::405")
 
-            self.sleep(1)
+            self.pass_time(1)
 
             self.vapi.ip6_add_del_address_using_prefix(
                 sw_if_index=self.pg1.sw_if_index,
@@ -701,7 +702,7 @@ class TestDHCPv6PDControlPlane(VppTestCase):
                 prefix_group=self.prefix_group,
             )
 
-            self.sleep(1)
+            self.pass_time(1)
 
             # check FIB contains 2 addresses
             fib = self.vapi.ip_route_dump(0, True)
@@ -715,7 +716,7 @@ class TestDHCPv6PDControlPlane(VppTestCase):
             self.assertEqual(addr1, "7:8:0:2::405")
             self.assertEqual(addr2, "7:8:0:76::406")
 
-            self.sleep(1)
+            self.pass_time(1)
 
             # check that the addresses are deleted
             fib = self.vapi.ip_route_dump(0, True)
@@ -747,7 +748,7 @@ class TestDHCPv6PDControlPlane(VppTestCase):
         self.send_packet(DHCP6_Request)
         self.send_packet(DHCP6_Renew)
         self.send_packet(DHCP6_Rebind)
-        self.sleep(1)
+        self.pass_time(1)
         self.wait_for_solicit(is_resend=True)
 
     def test_sending_inappropriate_packets(self):
@@ -790,7 +791,7 @@ class TestDHCPv6PDControlPlane(VppTestCase):
             )
             self.send_reply(iapdopt=ia_pd_opts)
 
-            self.sleep(0.5)
+            self.pass_time(0.5)
 
             # check FIB contains no addresses
             fib = self.vapi.ip_route_dump(0, True)
@@ -825,7 +826,7 @@ class TestDHCPv6PDControlPlane(VppTestCase):
             )
             self.send_reply(t1=80, t2=40, iapdopt=ia_pd_opts)
 
-            self.sleep(0.5)
+            self.pass_time(0.5)
 
             # check FIB contains no addresses
             fib = self.vapi.ip_route_dump(0, True)
