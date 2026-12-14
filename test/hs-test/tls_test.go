@@ -37,7 +37,7 @@ func init() {
 		TlsPicotlsAlpnEmptyServerListTest, TlsPicotlsAlpnEmptyClientListTest, TlsPeerCertCloseTest, TlsIpSanTest,
 		TlsDtlsLostFlightTest, TlsDtlsPeerCloseTest, TlsServerNameTest, TlsCertChainTest,
 		TlsCertKeyMismatchTest, TlsAsyncCertTest)
-	RegisterTlsTapTests(TlsFinDrainTest, Tls12PeerCloseNotifyTest, Tls13PeerCloseNotifyTest,
+	RegisterTlsTapTests(TlsFinDrainTest, Tls12PeerCloseNotifyTest, Tls13PeerCloseNotifyTest, TlsHandshakeFailAlertTest,
 		Tls12ShutdownRxTest, Tls13ShutdownRxTest)
 	RegisterVethStartupTests(TlsUseTestCertInCaTest)
 }
@@ -421,6 +421,33 @@ func TlsFinDrainTest(s *TlsTapSuite) {
 	}).WithTimeout(30 * time.Second).WithPolling(100 * time.Millisecond).
 		Should(ContainSubstring("received bytes 16777216"))
 	AssertContains(stats, "accepted connections 16")
+}
+
+// The client sends a ClientHello with an empty body and, in the same segment, another record. The
+// server must send its alert before it closes, although that record is still unread.
+func TlsHandshakeFailAlertTest(s *TlsTapSuite) {
+	const timeout = 10 * time.Second
+	server := s.Containers.ServerVpp.VppInstance
+	address := JoinHostPort(s.Interfaces.Server.Ip4AddressString(), s.Ports.Port1)
+	AssertContains(server.Vppctl("test tls server uri tls://"+address), "server started")
+	listeners := server.Vppctl("show session")
+	defer tlsTapAddClientAddress(s)()
+
+	socket, err := net.DialTimeout("tcp4", address, timeout)
+	AssertNil(err)
+	raw := socket.(*net.TCPConn)
+	defer raw.Close()
+	AssertNil(raw.SetDeadline(time.Now().Add(timeout)))
+	records := []byte{0x16, 0x03, 0x01, 0x00, 0x04, 0x01, 0x00, 0x00, 0x00, 0x16, 0x03, 0x01, 0x00, 0x01, 0x00}
+	_, err = raw.Write(records)
+	AssertNil(err)
+	reply, err := io.ReadAll(raw)
+	AssertNil(err, "expected the server's alert and FIN, got %d bytes", len(reply))
+	Expect(reply).NotTo(BeEmpty(), "the server must reply with an alert")
+	AssertEqual(byte(0x15), reply[0], "the server's reply must be an alert record")
+	AssertNil(raw.Close())
+	Eventually(func() string { return server.Vppctl("show session") }, 20*time.Second, 100*time.Millisecond).
+		Should(Equal(listeners), "server cleaned up the accepted session")
 }
 
 // Go TLS also accepts a bare TCP FIN at a record boundary. Keep it distinct
