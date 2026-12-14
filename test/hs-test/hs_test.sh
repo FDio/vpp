@@ -14,6 +14,7 @@ skip_names=()
 dryrun=
 no_color=
 hs_root=
+run_id=
 label=
 verbose=0
 hyperthread=false
@@ -134,7 +135,8 @@ case "${i}" in
         args="$args -host_ppid ${i#*=}"
         ;;
     --run_id=*)
-        args="$args -run_id ${i#*=}"
+        run_id=${i#*=}
+        args="$args -run_id $run_id"
         ;;
     --image_tag=*)
         args="$args -image_tag ${i#*=}"
@@ -239,8 +241,22 @@ if [ -n "${GITHUB_REPO_URL}" ]; then
         ginkgo_args="$ginkgo_args --no-color --github-output"
 fi
 
+# Clear the previous run's reports before either CPU startup check can fail.
 mkdir -p summary
 rm -f summary/*
+
+if [ "${HST_MANAGED_RUN:-}" = 1 ] && [ -z "${HST_CGROUP_PARENT:-}" ]; then
+    # Bound both the lock wait and the Docker query. Keep the lock in flock.
+    if ! scoped_runs=$(flock --timeout 10 --close /tmp/hst/cpu-reservations.lock \
+        timeout --kill-after=1s 10s docker ps -q --filter label=io.fd.hs-test.cpus); then
+        echo 'HST: could not check for active cgroup-backed runs' >&2
+        exit 2
+    fi
+    if [ -n "$scoped_runs" ]; then
+        echo 'HST: a cgroup-backed run is active; use a disjoint HST_CGROUP_PARENT or wait for it to finish' >&2
+        exit 2
+    fi
+fi
 # shellcheck disable=SC2086
 
 CPUS_PER_WORKER=4
@@ -297,7 +313,7 @@ taskset_cmd=""
 taskset_node_id=""
 total_usable_cores=0
 
-mapfile -t numa_nodes < <(get_numa_nodes)
+numa_nodes=()
 
 numa_process_count() {
     local count=${#numa_nodes[@]}
@@ -358,47 +374,50 @@ resolve_mw_workers_per_numa() {
     echo "* MW_WORKERS_PER_NUMA=auto resolved to $mw_workers_per_numa worker(s) per NUMA node (smallest NUMA node has $min_usable usable cores, cap $MW_AUTO_MAX_WORKERS_PER_NUMA)"
 }
 
-for node_id in "${numa_nodes[@]}"; do
-    mapfile -t phys_cores < <(get_cores_on_node "$node_id")
-    count=${#phys_cores[@]}
+configure_legacy_ginkgo_cpus() {
+    mapfile -t numa_nodes < <(get_numa_nodes)
+    for node_id in "${numa_nodes[@]}"; do
+        mapfile -t phys_cores < <(get_cores_on_node "$node_id")
+        count=${#phys_cores[@]}
 
-    if [ "$count" -ge "$REQUIRED_PHYSICAL_CORES" ]; then
-        if [ "$use_cpu0" = true ]; then
-            # Include core 0: take CORES_TO_USE starting from index 0
-            selected_cores=("${phys_cores[@]:0:$CORES_TO_USE}")
-            node_usable=$((count - CORES_TO_USE))
-        else
-            # Skip core 0: take CORES_TO_USE starting from index 1
-            selected_cores=("${phys_cores[@]:1:$CORES_TO_USE}")
-            node_usable=$((count - 1 - CORES_TO_USE))
-        fi
-
-        cpu_list=$(IFS=,; echo "${selected_cores[*]}")
-        taskset_cmd="taskset -c $cpu_list"
-        taskset_node_id=$node_id
-        args="$args -cpu_offset=$CORES_TO_USE"
-        if [ "$mw_parallel" = "true" ]; then
-            args="$args -cpu_offset_numa_node=$node_id"
-        fi
-
-        total_usable_cores=$((total_usable_cores + node_usable))
-        echo "* Node $node_id: $count cores, $node_usable usable for tests"
-
-        # Add all other NUMA nodes entirely
-        for other_id in "${numa_nodes[@]}"; do
-            if [ "$other_id" != "$node_id" ]; then
-                mapfile -t other_cores < <(get_cores_on_node "$other_id")
-                other_count=${#other_cores[@]}
-                total_usable_cores=$((total_usable_cores + other_count))
-                echo "* Node $other_id: $other_count cores, all usable for tests"
+        if [ "$count" -ge "$REQUIRED_PHYSICAL_CORES" ]; then
+            if [ "$use_cpu0" = true ]; then
+                # Include core 0: take CORES_TO_USE starting from index 0
+                selected_cores=("${phys_cores[@]:0:$CORES_TO_USE}")
+                node_usable=$((count - CORES_TO_USE))
+            else
+                # Skip core 0: take CORES_TO_USE starting from index 1
+                selected_cores=("${phys_cores[@]:1:$CORES_TO_USE}")
+                node_usable=$((count - 1 - CORES_TO_USE))
             fi
-        done
 
-        echo "* System has enough CPUs to run Ginkgo with taskset!"
-        echo "* Total usable cores for tests: $total_usable_cores"
-        break
-    fi
-done
+            cpu_list=$(IFS=,; echo "${selected_cores[*]}")
+            taskset_cmd="taskset -c $cpu_list"
+            taskset_node_id=$node_id
+            args="$args -cpu_offset=$CORES_TO_USE"
+            if [ "$mw_parallel" = "true" ]; then
+                args="$args -cpu_offset_numa_node=$node_id"
+            fi
+
+            total_usable_cores=$((total_usable_cores + node_usable))
+            echo "* Node $node_id: $count cores, $node_usable usable for tests"
+
+            # Add all other NUMA nodes entirely
+            for other_id in "${numa_nodes[@]}"; do
+                if [ "$other_id" != "$node_id" ]; then
+                    mapfile -t other_cores < <(get_cores_on_node "$other_id")
+                    other_count=${#other_cores[@]}
+                    total_usable_cores=$((total_usable_cores + other_count))
+                    echo "* Node $other_id: $other_count cores, all usable for tests"
+                fi
+            done
+
+            echo "* System has enough CPUs to run Ginkgo with taskset!"
+            echo "* Total usable cores for tests: $total_usable_cores"
+            break
+        fi
+    done
+}
 
 resolve_auto_process_count() {
     if [ "$total_usable_cores" -le 0 ]; then
@@ -426,10 +445,27 @@ resolve_auto_process_count() {
 auto_procs=1
 numa_procs=1
 mw_procs=1
-if [ "$mw_parallel" = "true" ]; then
-    numa_procs=$(numa_process_count)
-    resolve_mw_workers_per_numa
-    mw_procs=$((numa_procs * mw_workers_per_numa))
+scoped_cpu_groups=
+scoped_wide_groups=
+scoped_narrow_groups=
+if [ -n "${HST_CGROUP_PARENT:-}" ]; then
+    scoped_mw_workers=
+    if [ "$mw_parallel" = true ]; then
+        scoped_mw_workers=$mw_workers_per_numa
+    fi
+    cpu_plan=$(go run ./cmd/hst-cpus -run-id="$run_id" -include-cpu0="$use_cpu0" -include-ht="$hyperthread" \
+        -parallel="$parallel" -mw-workers="$scoped_mw_workers") || exit 2
+    read -r runner_cpus scoped_cpu_groups total_usable_cores scoped_wide_groups numa_procs \
+        scoped_narrow_groups mw_procs mw_workers_per_numa <<< "$cpu_plan" || exit 2
+    taskset_cmd="taskset -c $runner_cpus"
+    echo "* Ginkgo CPUs: $runner_cpus; fixture CPUs by NUMA node: $scoped_cpu_groups"
+else
+    configure_legacy_ginkgo_cpus
+    if [ "$mw_parallel" = "true" ]; then
+        numa_procs=$(numa_process_count)
+        resolve_mw_workers_per_numa
+        mw_procs=$((numa_procs * mw_workers_per_numa))
+    fi
 fi
 parallel_ginkgo_args=
 label_ginkgo_arg=
@@ -455,6 +491,11 @@ run_ginkgo() {
     local report_path=$1
     local extra_ginkgo_args=$2
     local extra_test_args=$3
+    local cpu_groups=${4:-$scoped_cpu_groups}
+
+    if [ -n "$cpu_groups" ]; then
+        extra_test_args="$extra_test_args -scoped_cpu_groups=$cpu_groups"
+    fi
 
     local cmd="go run github.com/onsi/ginkgo/v2/ginkgo --json-report=$report_path $ginkgo_args $extra_ginkgo_args -- $args $extra_test_args"
 
@@ -544,42 +585,61 @@ run_mw_numa_ginkgo() {
     local report_path=$1
     local label_filter=$2
     local workers_per_numa=$3
+    local procs=$4
+    local cpu_groups=${5:-}
     local filter_arg=
-    local procs=$((numa_procs * workers_per_numa))
 
     if [ -n "$label_filter" ]; then
         filter_arg="--label-filter=$label_filter"
     fi
 
     export HST_MW_PARALLEL=true
-    run_ginkgo "$report_path" "-procs=$procs $filter_arg" "-numa_per_process -numa_workers_per_node=$workers_per_numa"
+    run_ginkgo "$report_path" "-procs=$procs $filter_arg" "-numa_per_process -numa_workers_per_node=$workers_per_numa" "$cpu_groups"
+}
+
+mw_wide_filter='MW&&MWWide'
+mw_narrow_filter='MW&&!MWWide'
+
+validate_scoped_mw_phase() {
+    local phase=$1 filter=$2 procs=$3
+    local report_path="summary/report-mw-$phase-selection.json"
+    local output selected
+
+    [ "$procs" -eq 0 ] || return 0
+    # Only query Ginkgo when a phase cannot fit. Use the same focus, skip and
+    # label filters as the real run, with fixture setup disabled by dry-run.
+    output=$(HST_MW_PARALLEL=true run_ginkgo "$report_path" "--dry-run --label-filter=$filter" "" 2>&1) || {
+        printf '%s\n' "$output" >&2
+        return 2
+    }
+    selected=$(jq -er '.[0].PreRunStats.SpecsThatWillRun' "$report_path") || return 2
+    if [ "$selected" -gt 0 ]; then
+        rm -f "$report_path"
+        echo "HST: MW $phase phase selected $selected specs but has no NUMA node with enough fixture CPUs ($scoped_cpu_groups)" >&2
+        return 2
+    fi
+    generated_reports+=("$report_path")
+    echo "* MW $phase phase: no specs selected"
 }
 
 run_mw_ginkgo_phases() {
     local report_suffix=$1
-    local wide_status
-    local narrow_status
 
-    if [ "$mw_workers_per_numa" -eq 1 ]; then
+    if [ -z "$scoped_cpu_groups" ] && [ "$mw_workers_per_numa" -eq 1 ]; then
         echo "* MW phase: $numa_procs NUMA-aware process(es) (${#numa_nodes[@]} NUMA node(s), 1 worker per NUMA node)"
-        run_mw_numa_ginkgo "summary/report-mw${report_suffix}.json" "MW" 1
+        run_mw_numa_ginkgo "summary/report-mw${report_suffix}.json" "MW" 1 "$numa_procs"
         return $?
     fi
 
-    local wide_procs=$numa_procs
-    local narrow_procs=$mw_procs
-    echo "* MW wide phase: $wide_procs NUMA-aware process(es) (${#numa_nodes[@]} NUMA node(s), 1 worker per NUMA node)"
-    run_mw_numa_ginkgo "summary/report-mw-wide${report_suffix}.json" "MW&&MWWide" 1
-    wide_status=$?
-    if [ $wide_status -ne 0 ]; then
-        return $wide_status
+    if [ "$numa_procs" -gt 0 ]; then
+        echo "* MW wide phase: $numa_procs NUMA-aware process(es) ($numa_procs NUMA node(s), 1 worker per NUMA node)"
+        run_mw_numa_ginkgo "summary/report-mw-wide${report_suffix}.json" "$mw_wide_filter" 1 "$numa_procs" "$scoped_wide_groups" || return $?
     fi
 
-    echo "* MW narrow phase: $narrow_procs NUMA-aware process(es) (${#numa_nodes[@]} NUMA node(s), $mw_workers_per_numa worker(s) per NUMA node)"
-    run_mw_numa_ginkgo "summary/report-mw-narrow${report_suffix}.json" "MW&&!MWWide" "$mw_workers_per_numa"
-    narrow_status=$?
-
-    return $narrow_status
+    if [ "$mw_procs" -gt 0 ]; then
+        echo "* MW narrow phase: $mw_procs NUMA-aware process(es) ($((mw_procs / mw_workers_per_numa)) NUMA node(s), $mw_workers_per_numa worker(s) per NUMA node)"
+        run_mw_numa_ginkgo "summary/report-mw-narrow${report_suffix}.json" "$mw_narrow_filter" "$mw_workers_per_numa" "$mw_procs" "$scoped_narrow_groups"
+    fi
 }
 
 run_repeated_split_ginkgo() {
@@ -618,6 +678,11 @@ run_start_seconds=$SECONDS
 generated_reports=()
 
 validate_auto_mw_run || exit $?
+
+if [ -n "$scoped_cpu_groups" ] && [ "$mw_parallel" = "true" ]; then
+    validate_scoped_mw_phase wide "$mw_wide_filter" "$numa_procs" || exit $?
+    validate_scoped_mw_phase narrow "$mw_narrow_filter" "$mw_procs" || exit $?
+fi
 
 if should_split_auto_mw_run; then
     echo "* PARALLEL=auto with MW_PARALLEL=true: running non-MW specs with auto parallelism, then MW specs with NUMA-aware parallelism"

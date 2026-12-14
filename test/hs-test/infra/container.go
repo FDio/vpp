@@ -194,7 +194,11 @@ func (c *Container) Create() error {
 
 	c.allocateCpus()
 	cpuSet := fmt.Sprintf("%d-%d", c.AllocatedCpus[0], c.AllocatedCpus[len(c.AllocatedCpus)-1])
-	if *NumaPerProcess {
+	labels := map[string]string{runLabel: RunIdentity}
+	if *scopedCPUGroups != "" {
+		labels[cpuScopeLabel] = os.Getenv("HST_PARENT_CPUS")
+	}
+	if *NumaPerProcess || *scopedCPUGroups != "" {
 		cpuSet = formatCpuSet(c.AllocatedCpus)
 	}
 	resp, err := c.Suite.Docker.ContainerCreate(
@@ -203,7 +207,7 @@ func (c *Container) Create() error {
 			Image:  c.Image,
 			Env:    c.getEnvVars(),
 			Cmd:    strings.Split(c.ExtraRunningArgs, " "),
-			Labels: map[string]string{runLabel: RunIdentity},
+			Labels: labels,
 		},
 		&containerTypes.HostConfig{
 			Resources: containerTypes.Resources{
@@ -214,7 +218,8 @@ func (c *Container) Create() error {
 						Hard: 90000,
 					},
 				},
-				CpusetCpus: cpuSet,
+				CgroupParent: os.Getenv("HST_CGROUP_PARENT"),
+				CpusetCpus:   cpuSet,
 				Devices: []containerTypes.DeviceMapping{
 					{
 						PathOnHost:        "/dev/net/tun",

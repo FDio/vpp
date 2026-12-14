@@ -329,13 +329,68 @@ four usable cores. On a 24 core machine that is about five workers, so two runs 
 ``PARALLEL=3`` fit while two at ``PARALLEL=auto`` do not, and the second is left
 with a small share.
 
-``MW_PARALLEL=true`` allocates per NUMA node and needs whole nodes, so such a run
-takes the machine and is never trimmed: it will not start while other runs hold
-cores, and other runs will not start while it is going. Run it on its own.
+With automatic host-wide reservations, ``MW_PARALLEL=true`` takes the machine
+and keeps whole NUMA nodes for the MW phases. It requires exclusive HST use of
+the host.
 
 Two runs from the *same* checkout are not supported: Ginkgo compiles the suite to
 ``hs-test.test`` in the package directory and removes it when the run ends, so the
 runs would delete it under each other.
+
+Runs with Linux control groups
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Set ``HST_CGROUP_PARENT`` to place the Ginkgo runner and all runtime fixtures
+under an existing parent in the ``cgroup v2`` hierarchy. With Docker's
+``systemd`` driver, supply the slice name. With ``cgroupfs``, supply an absolute
+path within the control group hierarchy. Configure the parent on the Docker
+host before launching HST. If the parent lacks ``cpuset.cpus.effective`` or
+``cpuset.mems.effective``, HST reads the masks from the nearest ancestor that
+exposes both files. For example, with a slice named
+``hst-a.slice`` and CPU 2 in its effective mask::
+
+        make test-debug RUN_ID=hst-a HST_CGROUP_PARENT=hst-a.slice \
+            HST_GINKGO_CPUSET=2 PARALLEL=auto MW_PARALLEL=true
+
+Docker validates fixture CPU pinning against the root control group's effective
+CPU mask. The selected parent's mask must fit within it. Exclusive partitions
+that remove CPUs from the root mask cannot be used for this setup.
+
+Use separate checkouts, distinct ``RUN_ID`` values, and disjoint effective CPU
+masks. Use this version of HST in all concurrent checkouts on the daemon.
+Avoid mixing runs that set ``HST_CGROUP_PARENT`` with legacy runs on the same
+host. Legacy runs can use the whole host, and the overlap check can miss a
+runner that is still starting.
+
+Running fixtures retain the mask if the runner exits. Use
+``make cleanup-hst RUN_ID=<id>`` to remove a single run's containers. HST leaves
+the user-created parent in place. Use ``make test`` or ``make test-debug`` with
+short, distinct ``HST_LOG_DIR`` paths for concurrent runs. ``test-wipe`` and
+``loop.sh`` can remove logs shared by other runs.
+
+Ginkgo shares the eligible CPUs by default. ``HST_GINKGO_CPUSET`` takes a Linux
+CPU list and reserves those eligible CPUs for Ginkgo and its child processes.
+``CPU0`` and ``HT`` apply before this reservation. With ``HT=false``, HST picks
+the first allowed thread per core. Group both SMT siblings in the same parent
+when splitting the host by physical core.
+
+Without ``HST_CGROUP_PARENT``, HST pins Ginkgo to ten CPUs on the first host
+NUMA node with at least twenty eligible CPUs and applies the fixture CPU offset.
+On smaller hosts, Ginkgo shares CPUs with the fixtures.
+
+``PARALLEL=auto`` uses four fixture CPUs per ordinary worker. An explicit
+``PARALLEL`` count requires at least one fixture CPU per worker. The allocator
+checks each fixture against the worker's CPU allocation. A focused serial test
+that starts one single-CPU VPP can share one eligible CPU with Ginkgo.
+The scoped MW wide phase uses nodes with at least nine fixture CPUs. The
+narrow phase budgets five CPUs per worker and retains the automatic cap of two
+workers per node. These minimums apply to phases with selected specs. Fixture
+placement and Ginkgo sizing use the CPU masks seen at startup. Keep the masks
+fixed for the duration of the run.
+
+The runner and fixtures inherit the parent's memory limits and allowed memory
+nodes. The parent applies to test execution. Image builds and the Docker daemon
+run under their existing host controls.
 
 Running on another Ubuntu version
 ---------------------------------

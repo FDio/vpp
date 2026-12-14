@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
@@ -52,7 +53,7 @@ type cpuReservation struct {
 	mode        string
 }
 
-func withReservationLock(fn func() error) error {
+func withReservationLock(ctx context.Context, fn func() error) error {
 	if err := os.MkdirAll(filepath.Dir(reservationLockPath), 0777); err != nil {
 		return err
 	}
@@ -65,10 +66,26 @@ func withReservationLock(fn func() error) error {
 	}
 	defer lockFile.Close()
 
-	if err = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX); err != nil {
+	fd := int(lockFile.Fd())
+	operation := syscall.LOCK_EX
+	if ctx.Done() != nil {
+		operation |= syscall.LOCK_NB
+	}
+	for {
+		err = syscall.Flock(fd, operation)
+		if err != syscall.EWOULDBLOCK {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("wait for CPU reservation lock: %w", ctx.Err())
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	if err != nil {
 		return err
 	}
-	defer syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
+	defer syscall.Flock(fd, syscall.LOCK_UN)
 
 	return fn()
 }
@@ -162,7 +179,7 @@ func (s *HstSuite) liveReservationsOf(all []cpuReservation) (others []cpuReserva
 func (s *HstSuite) reserveCpus(allocatable []int) ([]int, error) {
 	var reserved []int
 
-	err := withReservationLock(func() error {
+	err := withReservationLock(context.Background(), func() error {
 		all, err := readReservations()
 		if err != nil {
 			return err

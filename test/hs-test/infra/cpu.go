@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"strconv"
@@ -33,11 +34,17 @@ type CpuAllocatorT struct {
 	allNuma1 []int
 	// the reservation in force, so a change can be reported once
 	appliedReservation string
+	scopedNodes        []cpuNode
+	scopedWorker       []int
 }
 
 var cpuAllocator *CpuAllocatorT = nil
 
 func parseLinuxList(list string) ([]int, error) {
+	return parseLinuxListBounded(list, math.MaxInt)
+}
+
+func parseLinuxListBounded(list string, maxValue int) ([]int, error) {
 	var values []int
 	for entry := range strings.SplitSeq(strings.TrimSpace(list), ",") {
 		entry = strings.TrimSpace(entry)
@@ -59,8 +66,14 @@ func parseLinuxList(list string) ([]int, error) {
 			}
 		}
 
-		for value := first; value <= last; value++ {
+		if last > maxValue {
+			return nil, fmt.Errorf("list entry %q exceeds maximum %d", entry, maxValue)
+		}
+		for value := first; ; value++ {
 			values = append(values, value)
+			if value == last {
+				break
+			}
 		}
 	}
 
@@ -91,6 +104,19 @@ suite 1 will use cores 11-14, suite 6 will use cores 31-34...
 */
 
 func (c *CpuAllocatorT) Allocate(nCpus int, offset int) (*CpuContext, error) {
+	if *scopedCPUGroups != "" {
+		if nCpus < 1 || offset < 0 || offset > len(c.scopedWorker) || nCpus > len(c.scopedWorker)-offset {
+			msg := fmt.Sprintf("Ginkgo process %s cannot allocate %d CPUs at offset %d in fixture CPU list %s",
+				c.suite.ProcessIndex, nCpus, offset, formatCpuSet(c.scopedWorker))
+			if c.suite.SkipIfNotEnoughCpus {
+				c.suite.Skip(msg)
+			}
+			return nil, errors.New(msg)
+		}
+		c.lastCpu = offset + nCpus
+		return &CpuContext{cpuAllocator: c, cpus: c.scopedWorker[offset:c.lastCpu]}, nil
+	}
+
 	var cpuCtx CpuContext
 	// indexes, not actual cores
 	var minCpu, maxCpu, minCpu1, maxCpu1 int
@@ -285,6 +311,21 @@ func (c *CpuAllocatorT) readNumaWorkerCpus() error {
 }
 
 func (c *CpuAllocatorT) readCpus() error {
+	if *scopedCPUGroups != "" {
+		var err error
+		c.scopedNodes, err = parseCPUNodes(*scopedCPUGroups)
+		if err != nil {
+			return err
+		}
+		for _, node := range c.scopedNodes {
+			c.cpus = append(c.cpus, node.cpus...)
+			c.numa = append(c.numa, node.cpus)
+		}
+		return nil
+	}
+	if os.Getenv("HST_CGROUP_PARENT") != "" {
+		return errors.New("cgroup fixture CPU lists are missing; start HST through make")
+	}
 	if *NumaPerProcess {
 		return c.readNumaWorkerCpus()
 	}
