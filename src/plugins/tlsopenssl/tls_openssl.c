@@ -329,6 +329,14 @@ openssl_handle_handshake_failure (tls_ctx_t *ctx)
 {
   if (ctx->tls_type == TRANSPORT_PROTO_DTLS)
     openssl_timer_stop ((openssl_ctx_t *) ctx);
+  else
+    {
+      /* Records not read yet would make tcp reset the connection on close and drop the alert
+       * queued for the peer */
+      session_t *ts = session_get_from_handle_if_valid (ctx->tls_session_handle);
+      if (ts)
+	svm_fifo_dequeue_drop_all (ts->rx_fifo);
+    }
 
   /* Failed to renegotiate handshake */
   if (ctx->flags & TLS_CONN_F_HS_DONE)
