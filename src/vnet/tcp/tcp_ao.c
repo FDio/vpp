@@ -52,7 +52,7 @@ tcp_ao_ctx_create (transport_ao_alg_t alg, const u8 *key, u32 key_len)
 static int
 tcp_ao_crypto (vlib_main_t *vm, vnet_crypto_ctx_t *ctx, u8 *src, u32 len, u8 *out, u8 out_len)
 {
-  vnet_crypto_op_t op;
+  vnet_crypto_op_t op = {};
 
   vnet_crypto_op_init (ctx, &op);
   op.type = VNET_CRYPTO_OP_TYPE_HMAC;
@@ -60,6 +60,7 @@ tcp_ao_crypto (vlib_main_t *vm, vnet_crypto_ctx_t *ctx, u8 *src, u32 len, u8 *ou
   op.auth_src_len = len;
   op.auth = out;
   op.auth_len = out_len;
+  /* coverity[overrun-buffer-val] - n_ops is 1, ops[1] is never read */
   vnet_crypto_process_ops (vm, &op, 0, 1);
   return op.status == VNET_CRYPTO_OP_STATUS_COMPLETED ? 0 : -1;
 }
@@ -588,7 +589,7 @@ tcp_ao_md5 (vlib_main_t *vm, vnet_crypto_op_chunk_t **chunks, tcp_ao_key_t *k, u
 	    int check)
 {
   vnet_crypto_op_chunk_t *c;
-  vnet_crypto_hash_op_t op;
+  vnet_crypto_hash_op_t op = {};
   u8 d[TCP_MD5_LEN], diff = 0;
 
   vec_add2 (*chunks, c, 1);
@@ -601,6 +602,7 @@ tcp_ao_md5 (vlib_main_t *vm, vnet_crypto_op_chunk_t **chunks, tcp_ao_key_t *k, u
   op.chunk_index = 0;
   op.n_chunks = vec_len (*chunks);
   op.digest = check ? d : digest;
+  /* coverity[overrun-buffer-val] - n_ops is 1, ops[1] is never read */
   vnet_crypto_process_hash_ops (vm, &op, *chunks, 1);
   if (op.status != VNET_CRYPTO_OP_STATUS_COMPLETED)
     return -1;
@@ -627,7 +629,7 @@ tcp_ao_mac (vlib_main_t *vm, tcp_connection_t *tc, vnet_crypto_ctx_t *ctx, tcp_a
   ip46_address_t *src = is_rx ? &tc->c_rmt_ip : &tc->c_lcl_ip;
   ip46_address_t *dst = is_rx ? &tc->c_lcl_ip : &tc->c_rmt_ip;
   u8 is_md5 = k->cfg.alg == TRANSPORT_AO_ALG_TCP_MD5;
-  vnet_crypto_op_t op;
+  vnet_crypto_op_t op = {};
 
   if (!is_md5)
     {
@@ -720,6 +722,7 @@ tcp_ao_mac (vlib_main_t *vm, tcp_connection_t *tc, vnet_crypto_ctx_t *ctx, tcp_a
   op.auth_n_chunks = vec_len (*chunks);
   op.auth = opt + 4;
   op.auth_len = TCP_AO_MAC_LEN;
+  /* coverity[overrun-buffer-val] - n_ops is 1, ops[1] is never read */
   vnet_crypto_process_ops (vm, &op, *chunks, 1);
   return op.status == VNET_CRYPTO_OP_STATUS_COMPLETED ? 0 : -1;
 }
@@ -881,8 +884,8 @@ tcp_ao_key_add (tcp_connection_t *tc, transport_ao_key_t *cfg)
 
   if (tcp_ao_key_init (&k, cfg))
     return -1;
+  i = vec_len (ao->keys);
   vec_add1 (ao->keys, k);
-  i = vec_len (ao->keys) - 1;
 
 flags:
   if (cfg->flags & TRANSPORT_AO_KEY_F_CURRENT)
