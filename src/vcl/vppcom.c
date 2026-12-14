@@ -1173,6 +1173,7 @@ vcl_handle_mq_event (vcl_worker_t * wrk, session_event_t * e)
 	break;
       if (vcl_session_has_attr (s, VCL_SESS_ATTR_NONBLOCK))
 	{
+	  s->flags |= VCL_SESSION_F_PENDING_CONNECTED;
 	  vec_add2 (wrk->unhandled_evts_vector, ecpy, 1);
 	  *ecpy = *e;
 	  ecpy->postponed = 1;
@@ -2848,6 +2849,20 @@ vppcom_session_write_msg (uint32_t session_handle, void *buf, size_t n)
 	break;                                                                \
     }
 
+/* A postponed connected event names its session by index, and the session may have been freed,
+ * and its index reused, before the event is handled. Return the index only if the session is still
+ * the one whose event was postponed */
+static u32
+vcl_session_postponed_connected (vcl_worker_t *wrk, session_event_t *e)
+{
+  vcl_session_t *s = vcl_session_get (wrk, e->session_index);
+
+  if (!s || !(s->flags & VCL_SESSION_F_PENDING_CONNECTED))
+    return VCL_INVALID_SESSION_INDEX;
+  s->flags &= ~VCL_SESSION_F_PENDING_CONNECTED;
+  return e->session_index;
+}
+
 static void
 vcl_select_handle_mq_event (vcl_worker_t * wrk, session_event_t * e,
 			    unsigned long n_bits, unsigned long *read_map,
@@ -2905,7 +2920,7 @@ vcl_select_handle_mq_event (vcl_worker_t * wrk, session_event_t * e,
 	  sid = vcl_session_connected_handler (wrk, connected_msg);
 	}
       else
-	sid = e->session_index;
+	sid = vcl_session_postponed_connected (wrk, e);
       if (sid == VCL_INVALID_SESSION_INDEX)
 	break;
       if (!(sid < n_bits && write_map))
@@ -3668,7 +3683,7 @@ vcl_epoll_wait_handle_mq_event (vcl_worker_t * wrk, session_event_t * e,
 	  sid = vcl_session_connected_handler (wrk, connected_msg);
 	}
       else
-	sid = e->session_index;
+	sid = vcl_session_postponed_connected (wrk, e);
       s = vcl_session_get (wrk, sid);
       if (vcl_session_is_closed (s) || !vcl_ep_session_needs_evt (s, EPOLLOUT))
 	break;

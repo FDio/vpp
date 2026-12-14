@@ -18,7 +18,8 @@ func init() {
 		VclQuicBidirectionalStreamTest, VclQuicUnidirectionalStreamClientResetTest,
 		VclQuicUnidirectionalStreamServerResetTest, VclQuicBidirectionalStreamClientResetTest,
 		VclQuicBidirectionalStreamServerResetTest, VclQuicClientCloseConnectionTest, VclQuicServerCloseConnectionTest,
-		VclDtlsOverMTUTest, VclRetryAttachTest, VclEpollLtSlowReaderTest, VclEpollAddClosedSessionTest)
+		VclDtlsOverMTUTest, VclRetryAttachTest, VclEpollLtSlowReaderTest, VclEpollAddClosedSessionTest,
+		VclSelectFailedConnectTest)
 	RegisterVclMWTests(VclQuicUnidirectionalStreamsMWTest)
 }
 
@@ -473,4 +474,24 @@ func VclEpollAddClosedSessionTest(s *VclSuite) {
 	}
 	Log("****** Server output:\n%s\n******", oSrv)
 	AssertContains(oSrv, "epoll wait after closed session cleanup returned 0")
+}
+
+// The client connects nonblocking to a port nothing listens on, and a blocking connect handles the
+// failure, so vcl postpones the event for select. The client closes the failed session, which frees
+// it, before it selects. Select must drop the event.
+func VclSelectFailedConnectTest(s *VclSuite) {
+	s.SetupAppContainers()
+
+	cliVppCont := s.Containers.ClientVpp
+	cliAppCont := s.Containers.ClientApp
+	cliAppCont.CreateFile("/vcl.conf", getVclConfig(cliVppCont))
+	cliAppCont.AddEnvVar("VCL_CONFIG", "/vcl.conf")
+	serverVethAddress := s.Interfaces.Server.Ip4AddressString()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	o, err := cliAppCont.ExecContext(ctx, true, fmt.Sprintf("vcl_test_app -c %s -p tcp -F", serverVethAddress))
+	Log(o)
+	AssertNil(err, o)
+	AssertContains(o, "select after closing failed connect returned 0")
 }
