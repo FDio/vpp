@@ -14,60 +14,14 @@ static u16 msg_id_base;
 #define REPLY_MSG_ID_BASE msg_id_base
 #include <vlibapi/api_helper_macros.h>
 
-static void
-shmem_cli_output (uword arg, u8 *buffer, uword buffer_bytes)
-{
-  u8 **shmem_vecp = (u8 **) arg;
-  u8 *shmem_vec;
-  void *oldheap;
-  u32 offset;
-
-  shmem_vec = *shmem_vecp;
-
-  offset = vec_len (shmem_vec);
-
-  oldheap = vl_msg_push_heap ();
-
-  vec_validate (shmem_vec, offset + buffer_bytes - 1);
-
-  clib_memcpy (shmem_vec + offset, buffer, buffer_bytes);
-
-  vl_msg_pop_heap (oldheap);
-
-  *shmem_vecp = shmem_vec;
-}
-
+/* the command and its output were pointers into shared memory */
 static void
 vl_api_cli_t_handler (vl_api_cli_t *mp)
 {
-  vl_api_cli_reply_t *rp;
-  vl_api_registration_t *reg;
-  vlib_main_t *vm = vlib_get_main ();
-  unformat_input_t input;
-  u8 *shmem_vec = 0;
-  void *oldheap;
+  vl_api_cli_reply_t *rmp;
+  int rv = VLIB_API_ERROR_UNIMPLEMENTED;
 
-  reg = vl_api_client_index_to_registration (mp->client_index);
-  if (!reg)
-    return;
-  ;
-
-  rp = vl_msg_api_alloc (sizeof (*rp));
-  rp->_vl_msg_id = VL_API_CLI_REPLY + REPLY_MSG_ID_BASE;
-  rp->context = mp->context;
-
-  /* the pointers in shared memory are sent as they are */
-  unformat_init_vector (&input, (u8 *) (uword) clib_host_to_net_u64 (mp->cmd_in_shmem));
-
-  vlib_cli_input (vm, &input, shmem_cli_output, (uword) &shmem_vec);
-
-  oldheap = vl_msg_push_heap ();
-  vec_add1 (shmem_vec, 0);
-  vl_msg_pop_heap (oldheap);
-
-  rp->reply_in_shmem = clib_net_to_host_u64 ((uword) shmem_vec);
-
-  vl_api_send_msg_end (reg, rp);
+  REPLY_MACRO2_ZERO_END (VL_API_CLI_REPLY, ({}));
 }
 
 static void
