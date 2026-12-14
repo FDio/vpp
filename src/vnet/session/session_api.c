@@ -2434,6 +2434,7 @@ appns_sapi_add_ns_socket (app_namespace_t * app_ns)
   clib_error_t *err;
   clib_socket_t *cs;
   char dir[4096];
+  int rv = -1;
 
   snprintf (dir, sizeof (dir), "%s%s", vlib_unix_get_runtime_dir (), subdir);
 
@@ -2455,19 +2456,24 @@ appns_sapi_add_ns_socket (app_namespace_t * app_ns)
       if (err)
 	{
 	  clib_error_report (err);
-	  return SESSION_E_SYSCALL;
+	  rv = SESSION_E_SYSCALL;
+	  goto error;
 	}
     }
 
   if ((err = clib_socket_init (cs)))
     {
       clib_error_report (err);
-      return -1;
+      goto error;
     }
 
   if (clib_socket_prefix_get_type (cs->config) == CLIB_SOCKET_TYPE_UNIX &&
       stat ((char *) app_ns->sock_name, &file_stat) == -1)
-    return -1;
+    {
+      if ((err = clib_socket_close (cs)))
+	clib_error_report (err);
+      goto error;
+    }
 
   /*
    * Start polling it
@@ -2486,6 +2492,12 @@ appns_sapi_add_ns_socket (app_namespace_t * app_ns)
   handle->aah_app_wrk_index = APP_INVALID_INDEX;
 
   return 0;
+
+error:
+  /* Nothing polls the socket, so namespace delete must not find it */
+  clib_socket_free (cs);
+  appns_sapi_free_socket (app_ns, cs);
+  return rv;
 }
 
 #include <vnet/session/session.api.c>

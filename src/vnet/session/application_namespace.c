@@ -98,6 +98,7 @@ vnet_app_namespace_add_del (vnet_app_namespace_add_del_args_t *a)
   u32 ns_index;
   session_error_t rv;
   u32 ip4_fib_index, ip6_fib_index;
+  u8 is_new = 0;
 
   if (a->is_add)
     {
@@ -141,6 +142,7 @@ vnet_app_namespace_add_del (vnet_app_namespace_add_del_args_t *a)
       app_ns = app_namespace_get_from_id (a->ns_id);
       if (!app_ns)
 	{
+	  is_new = 1;
 	  app_ns = app_namespace_alloc (a->ns_id);
 	  st = session_table_alloc ();
 	  session_table_init (st, FIB_PROTOCOL_MAX);
@@ -151,15 +153,6 @@ vnet_app_namespace_add_del (vnet_app_namespace_add_del_args_t *a)
 	    {
 	      app_ns->sock_name = vec_dup (a->sock_name);
 	      vec_terminate_c_string (app_ns->sock_name);
-	    }
-
-	  /* Add socket for namespace,
-	   * only at creation time */
-	  if (app_sapi_enabled)
-	    {
-	      rv = appns_sapi_add_ns_socket (app_ns);
-	      if (rv)
-		return rv;
 	    }
 	}
       else
@@ -182,6 +175,23 @@ vnet_app_namespace_add_del (vnet_app_namespace_add_del_args_t *a)
       app_ns->ip4_fib_index = ip4_fib_index;
       app_ns->ip6_fib_index = ip6_fib_index;
       session_lookup_set_tables_appns (app_ns);
+
+      /* Add socket for namespace only at creation time, once the namespace is set up, so a
+       * namespace whose socket fails is not left partly initialized */
+      if (is_new && app_sapi_enabled && (rv = appns_sapi_add_ns_socket (app_ns)))
+	{
+	  /* The default namespace must exist and apps can still attach to it through the binary
+	   * api, so keep it without a socket */
+	  if (app_namespace_index (app_ns) == 0)
+	    {
+	      clib_warning ("no socket api for the default app namespace");
+	      return 0;
+	    }
+
+	  vnet_app_namespace_add_del_args_t del = { .ns_id = app_ns->ns_id, .is_add = 0 };
+	  vnet_app_namespace_add_del (&del);
+	  return rv;
+	}
     }
   else
     {
@@ -280,7 +290,7 @@ static void
 app_namespace_table_bind_v4 (ip4_main_t *im, uword opaque, u32 sw_if_index,
 			     u32 new_fib_index, u32 old_fib_index)
 {
-  app_namespace_t *app_ns;
+  app_namespace_t *app_ns, *new_ns;
 
   pool_foreach (app_ns, app_namespace_pool)
     {
@@ -309,8 +319,9 @@ app_namespace_table_bind_v4 (ip4_main_t *im, uword opaque, u32 sw_if_index,
 
 	  vnet_app_namespace_add_del (&add);
 
-	  /* keep the sw_if_index */
-	  app_ns->sw_if_index = sw_if_index;
+	  /* keep the sw_if_index, unless the namespace could not be added back */
+	  if ((new_ns = app_namespace_get_from_id (add.ns_id)))
+	    new_ns->sw_if_index = sw_if_index;
 
 	  vec_free (add.ns_id);
 	  vec_free (add.sock_name);
@@ -322,7 +333,7 @@ static void
 app_namespace_table_bind_v6 (ip6_main_t *im, uword opaque, u32 sw_if_index,
 			     u32 new_fib_index, u32 old_fib_index)
 {
-  app_namespace_t *app_ns;
+  app_namespace_t *app_ns, *new_ns;
 
   pool_foreach (app_ns, app_namespace_pool)
     {
@@ -351,8 +362,9 @@ app_namespace_table_bind_v6 (ip6_main_t *im, uword opaque, u32 sw_if_index,
 
 	  vnet_app_namespace_add_del (&add);
 
-	  /* keep the sw_if_index */
-	  app_ns->sw_if_index = sw_if_index;
+	  /* keep the sw_if_index, unless the namespace could not be added back */
+	  if ((new_ns = app_namespace_get_from_id (add.ns_id)))
+	    new_ns->sw_if_index = sw_if_index;
 
 	  vec_free (add.ns_id);
 	  vec_free (add.sock_name);
