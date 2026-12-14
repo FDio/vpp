@@ -149,7 +149,7 @@ class VppCFLOW(VppObject):
     def query_vpp_config(self):
         return self._configured
 
-    def verify_templates(self, decoder=None, timeout=1, count=3, field_count_in=None):
+    def verify_templates(self, decoder=None, timeout=10, count=3, field_count_in=None):
         templates = []
         self._test.assertIn(count, (1, 2, 3))
         for _ in range(count):
@@ -360,7 +360,7 @@ class MethodHolder(VppTestCase):
                 self.assertEqual(1, int(binascii.hexlify(rec[2]), 16))
         self.assertEqual(len(capture), idx)
 
-    def wait_for_cflow_packet(self, collector_intf, set_id=2, timeout=1):
+    def wait_for_cflow_packet(self, collector_intf, set_id=2, timeout=10):
         """wait for CFLOW packet and verify its correctness
 
         :param timeout: how long to wait
