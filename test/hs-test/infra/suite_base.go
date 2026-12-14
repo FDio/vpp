@@ -52,6 +52,7 @@ var CpuOffsetNumaNode = flag.Int("cpu_offset_numa_node", 0, "NUMA node containin
 var HyperThreading = flag.Bool("hyperthread", false, "whether to use hyperthreads in CPU allocation")
 var NumaPerProcess = flag.Bool("numa_per_process", false, "allocate each Ginkgo process from a separate NUMA node")
 var NumaWorkersPerNode = flag.Int("numa_workers_per_node", 1, "number of Ginkgo processes to allocate on each NUMA node")
+var scopedCPUGroups = flag.String("scoped_cpu_groups", "", "fixture CPUs by NUMA node for this phase (set by hs_test.sh)")
 var NumaAwareCpuAlloc bool
 var TestTimeout time.Duration
 var RunningInCi bool
@@ -202,7 +203,7 @@ func (s *HstSuite) newDockerClient() {
 // and narrows the allocator to it. A run holding everything is left alone, so a
 // machine with a single run behaves as it did before reservations existed.
 func (s *HstSuite) settleCpuReservation() {
-	if RunIdentity == "" {
+	if RunIdentity == "" || *scopedCPUGroups != "" {
 		return
 	}
 	reserved, err := s.reserveCpus(s.CpuAllocator.allocatableCpus())
@@ -316,7 +317,11 @@ func (s *HstSuite) SetupTest() {
 	// another run may have started or finished since the last test, changing this
 	// run's share; settle it before any container is pinned
 	s.settleCpuReservation()
-	if *NumaPerProcess {
+	if *scopedCPUGroups != "" {
+		config, _ := GinkgoConfiguration()
+		err := s.CpuAllocator.setScopedWorker(GinkgoParallelProcess(), config.ParallelTotal, CurrentSpecReport().IsSerial)
+		AssertNil(err)
+	} else if *NumaPerProcess {
 		s.CpuAllocator.lastCpu = 0
 	} else {
 		// doesn't impact MW/solo tests
