@@ -957,6 +957,10 @@ vl_msg_api_get_msg_index (u8 * name_and_crc)
 void *
 vl_msg_push_heap_w_region (svm_region_t * vlib_rp)
 {
+  /* without a region the messages are in the main heap */
+  if (vlib_rp == 0)
+    return clib_mem_set_heap (clib_mem_main.main_heap);
+
   pthread_mutex_lock (&vlib_rp->mutex);
   return svm_push_data_heap (vlib_rp);
 }
@@ -972,7 +976,8 @@ void
 vl_msg_pop_heap_w_region (svm_region_t * vlib_rp, void *oldheap)
 {
   svm_pop_heap (oldheap);
-  pthread_mutex_unlock (&vlib_rp->mutex);
+  if (vlib_rp)
+    pthread_mutex_unlock (&vlib_rp->mutex);
 }
 
 void

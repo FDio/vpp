@@ -2094,11 +2094,7 @@ vlib_main (vlib_main_t * volatile vm, unformat_input_t * input)
       goto done;
     }
 
-  if ((error = vlib_api_server_init (vm)))
-    {
-      clib_error_report (error);
-      goto done;
-    }
+  vlib_api_server_init (vm);
 
   vlib_tw_init (vm);
   vlib_file_poll_init (vm);

@@ -60,9 +60,7 @@ class TestVppinfra(VppAsfTestCase):
         self.assertEqual(r.retval, 0, "Failed to show memory after trace off")
 
         # Test enable/disable on multiple heaps
-        r = self.vapi.cli_return_response(
-            "memory-trace on main-heap api-segment stats-segment"
-        )
+        r = self.vapi.cli_return_response("memory-trace on main-heap stats-segment")
         self.assertEqual(r.retval, 0, "Failed to enable memory-trace on all heaps")
 
         r = self.vapi.cli_return_response("memory-trace off")

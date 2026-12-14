@@ -125,9 +125,8 @@ Section                 Replaces
 *logging*               *logging*.
 *plugins*               *plugins*, and *plugin_path*.
 *event-logger*          *elog-events* and *elog-post-mortem-dump* of *vlib*.
-*api*                   *api-segment* (as *memory-size*), *socksvr* (as *socket*),
-                        *api-trace* (as *trace*) and *api-queue* (as
-                        *queue*).
+*api*                   *socksvr* (as *socket*), *api-trace* (as *trace*) and
+                        *api-queue* (as *queue*).
 *crypto.engines*        *crypto-engines*.
 *crypto.sw-scheduler*   *crypto_sw_scheduler*.
 *ipsec*                 *ipsec*.

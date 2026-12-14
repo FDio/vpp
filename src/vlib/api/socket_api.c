@@ -754,8 +754,7 @@ vl_api_sock_init_shm_t_handler (vl_api_sock_init_shm_t * mp)
    */
   config = vl_api_make_shm_config (mp);
   vlib_rp = (svm_region_t *) a->baseva;
-  vl_init_shmem (vlib_rp, config, 1 /* is_vlib (dont-care) */ ,
-		 1 /* is_private */ );
+  vl_init_shmem (vlib_rp, config);
 
   /* Remember who created this. Needs to be post vl_init_shmem */
   shmem_hdr = (vl_shmem_hdr_t *) vlib_rp->user_ctx;

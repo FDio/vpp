@@ -185,7 +185,7 @@ Nested keys and replacing legacy sections
 
 A name with a dot, e.g. ``"api.trace"``, makes the section the key ``trace`` of
 the mapping ``api``, which is shared with other sections, e.g. ``api.socket``
-and ``api.memory-size`` in ``src/vlib/api/config.c``. Keys of a shared mapping which
+and ``api.trace`` in ``src/vlib/api/config.c``. Keys of a shared mapping which
 nobody registered are errors, and ``show config schema`` shows the mapping as
 one section.
 

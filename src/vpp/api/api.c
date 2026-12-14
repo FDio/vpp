@@ -262,12 +262,10 @@ api_segment_config (vlib_main_t * vm, unformat_input_t * input)
       else if (unformat (input, "api-pvt-heap-size %lldM", &pvt_heap_size) ||
 	       unformat (input, "api-pvt-heap-size size %lld", &pvt_heap_size))
 	clib_warning ("api-segment api-pvt-heap-size is deprecated and ignored");
-      else if (unformat (input, "api-size %lldM", &size))
-	vl_set_api_memory_size (size * (1ULL << 20));
-      else if (unformat (input, "api-size %lldG", &size))
-	vl_set_api_memory_size (size * (1ULL << 30));
-      else if (unformat (input, "api-size %lld", &size))
-	vl_set_api_memory_size (size);
+      else if (unformat (input, "api-size %lldM", &size) ||
+	       unformat (input, "api-size %lldG", &size) ||
+	       unformat (input, "api-size %lld", &size))
+	clib_warning ("api-segment api-size is deprecated and ignored");
       else if (unformat (input, "uid %s", &s))
 	{
 	  /* lookup the username */

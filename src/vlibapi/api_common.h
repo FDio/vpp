@@ -266,21 +266,14 @@ typedef struct api_main_t
   /** Current binary api segment descriptor */
   svm_region_t *vlib_rp;
 
-  /** Primary api segment descriptor */
-  svm_region_t *vlib_primary_rp;
-
   /** Vector of all mapped shared-VM segments */
   svm_region_t **vlib_private_rps;
-  svm_region_t **mapped_shmem_regions;
 
   /** Binary API shared-memory segment header pointer */
   struct vl_shmem_hdr_ *shmem_hdr;
 
   /** vlib/vpp only: vector of client registrations */
   vl_api_registration_t **vl_clients;
-
-  /** vlib/vpp only: serialized (message, name, crc) table */
-  u8 *serialized_message_table_in_shmem;
 
   /** First available message ID, for theplugin msg allocator */
   u16 first_available_msg_id;
@@ -296,9 +289,6 @@ typedef struct api_main_t
 
   /** gid for the api shared memory region */
   int api_gid;
-
-  /** size of the API region */
-  u64 api_size;
 
   /** Peer input queue pointer */
   svm_queue_t *vl_input_queue;

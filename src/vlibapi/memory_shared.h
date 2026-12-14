@@ -113,17 +113,20 @@ __clib_returns_owned void *vl_mem_api_alloc_as_if_client_w_reg (vl_api_registrat
 								int nbytes);
 void vl_msg_api_free (void *a);
 void vl_msg_api_free_w_region (svm_region_t * vlib_rp, void *a);
-int vl_map_shmem (void);
-void vl_unmap_shmem (void);
-void vl_register_mapped_shmem_region (svm_region_t * rp);
 void vl_msg_api_send_shmem (svm_queue_t * q, u8 * elem);
 int vl_mem_api_can_send (svm_queue_t * q);
 void vl_set_memory_root_path (const char *root_path);
 void vl_set_memory_uid (int uid);
 void vl_set_memory_gid (int gid);
-void vl_set_api_memory_size (u64 size);
-void vl_init_shmem (svm_region_t * vlib_rp, vl_api_shm_elem_config_t * config,
-		    int is_vlib, int is_private_region);
+void vl_init_shmem (svm_region_t *vlib_rp, vl_api_shm_elem_config_t *config);
+
+static inline int
+vl_msg_api_is_in_region (svm_region_t *vlib_rp, void *p)
+{
+  uword a = pointer_to_uword (p);
+
+  return vlib_rp && a >= vlib_rp->virtual_base && a < vlib_rp->virtual_base + vlib_rp->virtual_size;
+}
 
 /* the API descriptors of memclnt.api */
 const vl_api_desc_file_t *vl_memclnt_api_desc (void);
