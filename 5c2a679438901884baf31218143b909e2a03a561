@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "0975033f_b0571608",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 3325
+      },
+      "writtenOn": "2026-12-14T21:15:32Z",
+      "side": 1,
+      "message": "I am wondering, can a late SYN-ACK bump TCPSYNChallenge here while InErrs stays at zero? That would give us \"-1\" and fail the test.",
+      "revId": "5c2a679438901884baf31218143b909e2a03a561",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
