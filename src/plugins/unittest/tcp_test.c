@@ -8552,13 +8552,14 @@ tcp_test_tamper_recovery_point (vlib_main_t *vm)
       rv = 1;
       goto cleanup;
     }
+  /* Send the initial flight unpaced so later SACKs give PRR enough
+   * credit to send new data above the recovery point. */
+  client_tc->connection.flags &= ~TRANSPORT_CONNECTION_F_IS_TX_PACED;
   mss = client_tc->snd_mss;
   fr_before = client_tc->fr_occurences;
   tr_before = client_tc->tr_occurences;
 
-  /* Drop an early segment and its first retransmission, then drop fresh data
-   * above the recovery point during the same recovery episode. */
-  seq1 = client_tc->snd_una + 4 * mss;
+  seq1 = client_tc->snd_una + mss;
   tcp_tamper_drop_seq (client_tc, seq1, 2);
   tcp_tamper_drop_above_rp (client_tc, 1);
   r1 = &tcp_tamper_main.rules[0];
@@ -8613,12 +8614,8 @@ tcp_test_tamper_recovery_point (vlib_main_t *vm)
       rv = 1;
       goto cleanup;
     }
-  /* The first loss enters fast recovery. The early segment whose retransmit was
-   * also dropped is a lost retransmit that NextSeg (RFC6675) cannot resend once
-   * high_rxt has advanced past it, so it is recovered by the rto -- the exact
-   * episode/mechanism split is not asserted, only that recovery makes progress
-   * (>=1 fast-recovery episode) and, together with the all-data-delivered check
-   * above, that both losses are ultimately recovered. */
+  /* Timeout retransmissions alone can deliver all the data. Verify
+   * that the sender also entered fast recovery at least once. */
   if (!TCP_TEST_I (((client_tc->fr_occurences - fr_before) >= 1),
 		   "recov_pt: recovery entered for the losses (fr delta %u, tr delta %llu)",
 		   client_tc->fr_occurences - fr_before, client_tc->tr_occurences - tr_before))
