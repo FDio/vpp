@@ -5373,6 +5373,131 @@ session_test_ct_stale_peer (vlib_main_t *vm, unformat_input_t *input)
   return 0;
 }
 
+/* Half-open of a connect by the app worker. Tests make ones that transports leave in states a real
+ * connect can't be held in */
+static session_t *
+session_test_ho_alloc (app_worker_t *app_wrk)
+{
+  session_handle_t *shp;
+  session_t *ho;
+
+  ho = session_alloc (transport_cl_thread ());
+  ho->session_state = SESSION_STATE_CONNECTING;
+  ho->flags |= SESSION_F_HALF_OPEN;
+  ho->app_wrk_index = app_wrk->wrk_index;
+  pool_get (app_wrk->half_open_table, shp);
+  *shp = session_handle (ho);
+  ho->ho_index = shp - app_wrk->half_open_table;
+  return ho;
+}
+
+/*
+ * A transport that deletes a half-open off the ctrl thread notifies the app with an rpc, e.g., ct
+ * when the server accepts on a worker, after the half-open migrated to the established connection.
+ * If the client's app worker is freed before the rpc runs, its half-open cleanup must leave the
+ * half-open to the rpc, and the connection to the client session
+ */
+static int
+session_test_ho_delete_rpc (vlib_main_t *vm, unformat_input_t *input)
+{
+  session_endpoint_cfg_t sep = SESSION_ENDPOINT_CFG_NULL;
+  session_cb_vft_t cbs = placeholder_session_cbs;
+  u64 options[APP_OPTIONS_N_OPTIONS] = { 0 };
+  u32 server_index, client_index, cl_thread, ho_index, cct_index, cct_thread, tries = 0;
+  transport_connection_t tc = {}, *cct;
+  session_handle_t cs_handle;
+  app_worker_t *client_wrk;
+  session_t *cs, *ho;
+  int rv;
+
+  /* The test calls into ct sessions from main, so they must be on main too */
+  if (vlib_num_workers ())
+    {
+      vlib_cli_output (vm, "ho delete rpc test needs no workers, skipping");
+      return 0;
+    }
+
+  cbs.session_connected_callback = ct_sp_connected_cb;
+  cbs.session_accept_callback = ct_sp_accept_cb;
+  cbs.session_disconnect_callback = ct_sp_disconnect_cb;
+  cbs.session_reset_callback = ct_sp_disconnect_cb;
+  cbs.session_cleanup_callback = ct_sp_cleanup_cb;
+  cbs.builtin_app_rx_callback = ct_sp_rx_cb;
+
+  options[APP_OPTIONS_FLAGS] = APP_OPTIONS_FLAGS_IS_BUILTIN | APP_OPTIONS_FLAGS_USE_LOCAL_SCOPE;
+  vnet_app_attach_args_t attach = { .api_client_index = ~0,
+				    .options = options,
+				    .session_cb_vft = &cbs,
+				    .name = format (0, "session_test_ho_dr_server") };
+  rv = vnet_application_attach (&attach);
+  vec_free (attach.name);
+  SESSION_TEST (!rv, "server attached: %d", rv);
+  server_index = attach.app_index;
+
+  sep.is_ip4 = 1;
+  sep.ip.ip4.as_u32 = clib_host_to_net_u32 (0x7f000001);
+  sep.port = clib_host_to_net_u16 (1237);
+  sep.transport_proto = TRANSPORT_PROTO_TCP;
+  vnet_listen_args_t listen = { .sep_ext = sep, .app_index = server_index };
+  rv = vnet_listen (&listen);
+  SESSION_TEST (!rv, "server listening: %d", rv);
+
+  attach.name = format (0, "session_test_ho_dr_client");
+  rv = vnet_application_attach (&attach);
+  vec_free (attach.name);
+  SESSION_TEST (!rv, "client attached: %d", rv);
+  client_index = attach.app_index;
+
+  vnet_connect_args_t connect = { .sep_ext = sep, .app_index = client_index };
+  rv = ct_sp_connect (vm, &connect);
+  SESSION_TEST (!rv, "connect: %U", format_session_error, rv);
+  cs_handle = ct_sp_client_sh;
+  cs = session_get_from_handle (cs_handle);
+  cct = session_get_transport (cs);
+  cct_index = cct->c_index;
+  cct_thread = cct->thread_index;
+
+  /* The connect's half-open is gone, so make one as ct leaves it when the server accepts on a
+   * worker: migrated to the established connection and deleted, with the rpc still pending */
+  cl_thread = transport_cl_thread ();
+  client_wrk = application_get_default_worker (application_get (client_index));
+  ho = session_test_ho_alloc (client_wrk);
+  ho->session_type = cs->session_type;
+  ho->flags |= SESSION_F_IS_MIGRATING;
+  ho->connection_index = cct_index;
+  ho->al_index = cct_thread;
+  ho_index = ho->session_index;
+  tc.s_index = ho_index;
+  tc.thread_index = cl_thread + 1;
+  tc.flags = TRANSPORT_CONNECTION_F_NO_LOOKUP;
+  session_half_open_delete_notify (&tc);
+  SESSION_TEST (ho->session_state == SESSION_STATE_TRANSPORT_DELETED, "half-open deleted");
+
+  /* Client detaches before the rpc runs */
+  ct_sp_closed_sh = SESSION_INVALID_HANDLE;
+  vnet_app_detach_args_t detach = { .app_index = client_index, .api_client_index = ~0 };
+  vnet_application_detach (&detach);
+  ho = session_get_if_valid (ho_index, cl_thread);
+  SESSION_TEST (ho && ho->app_wrk_index == APP_INVALID_INDEX,
+		"half-open should be left to the rpc, without app worker");
+  SESSION_TEST (transport_get_connection (TRANSPORT_PROTO_CT, cct_index, cct_thread) != 0,
+		"connection should be left to the client session");
+
+  /* The rpc frees the half-open, and the client session's close the connection */
+  while (session_get_if_valid (ho_index, cl_thread) && ++tries < 100)
+    ct_sp_run (vm);
+  SESSION_TEST (!session_get_if_valid (ho_index, cl_thread), "rpc should free the half-open");
+  tries = 0;
+  while (session_get_from_handle_if_valid (cs_handle) && ++tries < 100)
+    ct_sp_run (vm);
+  SESSION_TEST (!session_get_from_handle_if_valid (cs_handle), "client session should be freed");
+  SESSION_TEST (ct_sp_closed_sh == ct_sp_server_sh, "server should be told of the close");
+
+  detach.app_index = server_index;
+  vnet_application_detach (&detach);
+  return 0;
+}
+
 static volatile u32 ct_hc_srv_rx, ct_hc_srv_rx_at_close, ct_hc_srv_tx, ct_hc_cli_rx,
   ct_hc_cli_rx_at_close;
 
@@ -5907,6 +6032,8 @@ session_test (vlib_main_t * vm,
 	res = session_test_wrk_free_evts (vm, input);
       else if (unformat (input, "drain-ho-cleanup"))
 	res = session_test_drain_ho_cleanup (vm, input);
+      else if (unformat (input, "ho-delete-rpc"))
+	res = session_test_ho_delete_rpc (vm, input);
       else if (unformat (input, "worker-update"))
 	res = session_test_worker_update (vm, input);
       else if (unformat (input, "all"))
@@ -5952,6 +6079,8 @@ session_test (vlib_main_t * vm,
 	  if ((res = session_test_ct_self_connect (vm, input)))
 	    goto done;
 	  if ((res = session_test_ct_refuse_closed (vm, input)))
+	    goto done;
+	  if ((res = session_test_ho_delete_rpc (vm, input)))
 	    goto done;
 	  if ((res = session_test_segment_handles (vm, input)))
 	    goto done;

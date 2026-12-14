@@ -362,8 +362,9 @@ session_cleanup_half_open (session_handle_t ho_handle)
   session_t *ho = session_get_from_handle (ho_handle);
 
   /* Transport asked for the half-open to be deleted, but the notification, an rpc to the ctrl
-   * thread, is still pending. A migrated transport is now the established connection, so leave
-   * both to the notification, which frees half-opens whose app worker is gone */
+   * thread, is still pending. Leave the half-open to it, detached from the app worker, as the rpc
+   * frees half-opens whose app worker is gone. A migrated transport is now the established
+   * connection, which its session cleans up */
   if (ho->session_state == SESSION_STATE_TRANSPORT_DELETED)
     {
       ho->app_wrk_index = APP_INVALID_INDEX;
