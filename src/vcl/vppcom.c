@@ -987,6 +987,9 @@ vcl_session_cleanup_handler (vcl_worker_t * wrk, void *data)
   /* VPP will reuse the handle so clean it up now */
   vcl_session_table_del_vpp_handle (wrk, msg->handle);
 
+  /* VPP freed the fifos and their segments may be deleted next, so drop them while mapped */
+  vcl_session_detach_fifos (session);
+
   /* App did not close the connection yet so don't free it. */
   if (session->session_state != VCL_STATE_CLOSED)
     {
@@ -2605,7 +2608,7 @@ vppcom_session_free_segments (uint32_t session_handle, uint32_t n_bytes)
   vcl_session_t *s;
 
   s = vcl_session_get_w_handle (wrk, session_handle);
-  if (PREDICT_FALSE (!s || (s->flags & VCL_SESSION_F_IS_VEP)))
+  if (PREDICT_FALSE (!s || (s->flags & VCL_SESSION_F_IS_VEP) || !s->rx_fifo))
     return;
 
   svm_fifo_dequeue_drop (s->rx_fifo, n_bytes);
