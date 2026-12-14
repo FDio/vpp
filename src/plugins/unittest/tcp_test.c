@@ -8547,7 +8547,7 @@ tcp_test_tamper_recovery_point (vlib_main_t *vm)
     .tx_fifo_size = 256 << 10,
   };
   tcp_e2e_ctx_t _ctx, *ctx = &_ctx;
-  tcp_connection_t *client_tc;
+  tcp_connection_t *client_tc, *server_tc;
   tcp_tamper_rule_t *r1, *r2;
   session_t *client_s, *server_s;
   u32 tries, mss, seq1, total_bytes = 256 << 10, drained = 0;
@@ -8571,18 +8571,26 @@ tcp_test_tamper_recovery_point (vlib_main_t *vm)
       rv = 1;
       goto cleanup;
     }
+  server_tc = (tcp_connection_t *) session_get_transport (server_s);
   mss = client_tc->snd_mss;
   fr_before = client_tc->fr_occurences;
   tr_before = client_tc->tr_occurences;
 
-  /* Drop an early segment and its first retransmission, then drop fresh data
-   * above the recovery point during the same recovery episode. */
+  /* Drop an early segment and its first retransmission, then drop new data sent above the
+   * recovery point during the same recovery episode. Recovery sends new data only once it has
+   * delivered more than the fast retransmit uses. If every ack sacks one more segment, the ack
+   * that starts recovery delivers just one, so new data waits for the sacks of segments still in
+   * flight then, and how many are depends on how the pacer spreads the flight. So the sender sees
+   * no sack until one covers 4 segments above the loss, and recovery starts with them delivered */
   seq1 = client_tc->snd_una + 4 * mss;
   tcp_tamper_drop_seq (client_tc, seq1, 2);
   tcp_tamper_drop_above_rp (client_tc, 1);
+  tcp_tamper_drop_sacks_below (server_tc, seq1 + 5 * mss);
   r1 = &tcp_tamper_main.rules[0];
   r2 = &tcp_tamper_main.rules[1];
+  r2->data_only = 1;
   tcp_tamper_enable (client_tc);
+  tcp_tamper_enable (server_tc);
 
   vec_validate (data, total_bytes - 1);
   for (i = 0; i < (int) total_bytes; i++)
