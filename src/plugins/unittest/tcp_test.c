@@ -8531,7 +8531,8 @@ tcp_test_tamper_recovery_point (vlib_main_t *vm)
   tcp_connection_t *client_tc;
   tcp_tamper_rule_t *r1, *r2;
   session_t *client_s, *server_s;
-  u32 tries, mss, seq1, total_bytes = 256 << 10, drained = 0;
+  const u32 warmup_bytes = 64 << 10;
+  u32 tries, total_bytes = 256 << 10, drained = 0;
   u32 fr_before;
   u64 tr_before;
   u8 *data = 0;
@@ -8552,17 +8553,17 @@ tcp_test_tamper_recovery_point (vlib_main_t *vm)
       rv = 1;
       goto cleanup;
     }
-  mss = client_tc->snd_mss;
   fr_before = client_tc->fr_occurences;
   tr_before = client_tc->tr_occurences;
 
-  /* Drop an early segment and its first retransmission, then drop fresh data
-   * above the recovery point during the same recovery episode. */
-  seq1 = client_tc->snd_una + 4 * mss;
-  tcp_tamper_drop_seq (client_tc, seq1, 2);
+  /* Let the paced connection build a larger flight before losing a segment and
+   * its retransmission, so later SACKs give PRR enough credit for new data. */
+  r1 = tcp_tamper_drop_first_from_seq (client_tc, client_tc->snd_una + warmup_bytes);
+  r1->n_drop = 2;
   tcp_tamper_drop_above_rp (client_tc, 1);
   r1 = &tcp_tamper_main.rules[0];
   r2 = &tcp_tamper_main.rules[1];
+  r2->data_only = 1;
   tcp_tamper_enable (client_tc);
 
   vec_validate (data, total_bytes - 1);
@@ -8590,7 +8591,7 @@ tcp_test_tamper_recovery_point (vlib_main_t *vm)
     }
 
   if (!TCP_TEST_I ((r1->n_dropped == 2 && r2->n_dropped == 1),
-		   "recov_pt: early segment + its retransmit dropped (%u) and one segment "
+		   "recov_pt: segment + its retransmit dropped (%u) and one segment "
 		   "above the recovery point dropped (%u)",
 		   r1->n_dropped, r2->n_dropped))
     {
@@ -8613,12 +8614,8 @@ tcp_test_tamper_recovery_point (vlib_main_t *vm)
       rv = 1;
       goto cleanup;
     }
-  /* The first loss enters fast recovery. The early segment whose retransmit was
-   * also dropped is a lost retransmit that NextSeg (RFC6675) cannot resend once
-   * high_rxt has advanced past it, so it is recovered by the rto -- the exact
-   * episode/mechanism split is not asserted, only that recovery makes progress
-   * (>=1 fast-recovery episode) and, together with the all-data-delivered check
-   * above, that both losses are ultimately recovered. */
+  /* Timeout retransmissions alone can deliver all the data. Verify
+   * that the sender also entered fast recovery at least once. */
   if (!TCP_TEST_I (((client_tc->fr_occurences - fr_before) >= 1),
 		   "recov_pt: recovery entered for the losses (fr delta %u, tr delta %llu)",
 		   client_tc->fr_occurences - fr_before, client_tc->tr_occurences - tr_before))
