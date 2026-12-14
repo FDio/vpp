@@ -25,8 +25,10 @@ from framework import VppTestCase
 from asfframework import tag_fixme_vpp_workers, tag_run_solo
 from vpp_papi import VppEnum
 from config import config
+import ipaddress
 import util
 import os
+import time
 import unittest
 
 
@@ -838,3 +840,361 @@ class TestDHCPv6PDControlPlane(VppTestCase):
                 address_with_prefix=address1,
                 is_add=False,
             )
+
+
+@tag_run_solo
+@unittest.skipIf("dhcp" in config.excluded_plugins, "Exclude DHCP plugin tests")
+class TestDHCPv6MissingLinkLocal(VppTestCase):
+    """DHCPv6 PD and IA_NA missing link-local regression tests"""
+
+    MISSING_LL_WARNING = "Could not find source address to send DHCPv6 packet"
+    LINK_LOCAL_NET = ipaddress.IPv6Network("fe80::/10")
+
+    @classmethod
+    def setUpClass(cls):
+        super(TestDHCPv6MissingLinkLocal, cls).setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super(TestDHCPv6MissingLinkLocal, cls).tearDownClass()
+
+    def setUp(self):
+        super(TestDHCPv6MissingLinkLocal, self).setUp()
+
+        self.create_pg_interfaces(range(1))
+        self.interfaces = list(self.pg_interfaces)
+        for i in self.interfaces:
+            i.admin_up()
+            self._ensure_ip6_disabled(i)
+
+        self.server_duid = DUID_LL(lladdr=self.pg0.remote_mac)
+        self.vapi.dhcp6_clients_enable_disable(enable=1)
+
+    def tearDown(self):
+        try:
+            self._send_client_message("ia_na", stop=1)
+            self._send_client_message("pd", stop=1)
+            self._sync_and_assert_vpp_alive()
+        finally:
+            self.vapi.dhcp6_clients_enable_disable(enable=0)
+            for i in self.interfaces:
+                self._ensure_ip6_disabled(i)
+                i.admin_down()
+            super(TestDHCPv6MissingLinkLocal, self).tearDown()
+
+    def _ensure_ip6_disabled(self, intf):
+        for _ in range(4):
+            out = self.vapi.cli(f"show ip6 interface {intf.name}")
+            if "IP6 disabled" in out:
+                return
+            intf.ip6_disable()
+        out = self.vapi.cli(f"show ip6 interface {intf.name}")
+        self.assertIn("IP6 disabled", out)
+
+    def _sync_and_assert_vpp_alive(self):
+        self.assertIsNone(self.vpp.poll(), "VPP process exited unexpectedly")
+        self.vapi.dhcp_plugin_control_ping()
+        self.assertIsNone(self.vpp.poll(), "VPP process exited unexpectedly")
+
+    def _count_missing_ll_warnings(self):
+        return sum(
+            1 for line in list(self.vpp_stderr_deque) if self.MISSING_LL_WARNING in line
+        )
+
+    def _wait_for_warning_count(self, expected_min, timeout=1.0):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            count = self._count_missing_ll_warnings()
+            if count >= expected_min:
+                return count
+            self.sleep(0.05)
+        count = self._count_missing_ll_warnings()
+        self.assertGreaterEqual(
+            count,
+            expected_min,
+            f"Expected at least {expected_min} missing link-local warnings, saw {count}",
+        )
+        return count
+
+    def _send_client_message(self, mode, stop=0, irt=1, mrt=4, mrc=1, mrd=0):
+        msg_type = VppEnum.vl_api_dhcpv6_msg_type_t.DHCPV6_MSG_API_SOLICIT
+        if mode == "ia_na":
+            addresses = (
+                []
+                if stop
+                else [{"address": "1:2:3::5", "preferred_time": 60, "valid_time": 120}]
+            )
+            self.vapi.dhcp6_send_client_message(
+                server_index=0xFFFFFFFF,
+                irt=irt,
+                mrt=mrt,
+                mrc=mrc,
+                mrd=mrd,
+                stop=stop,
+                msg_type=msg_type,
+                sw_if_index=self.pg0.sw_if_index,
+                T1=20,
+                T2=40,
+                addresses=addresses,
+                n_addresses=len(addresses),
+            )
+        elif mode == "pd":
+            prefixes = (
+                []
+                if stop
+                else [
+                    {
+                        "prefix": {"address": "1:2:3::", "len": 50},
+                        "preferred_time": 60,
+                        "valid_time": 120,
+                    }
+                ]
+            )
+            self.vapi.dhcp6_pd_send_client_message(
+                server_index=0xFFFFFFFF,
+                irt=irt,
+                mrt=mrt,
+                mrc=mrc,
+                mrd=mrd,
+                stop=stop,
+                msg_type=msg_type,
+                sw_if_index=self.pg0.sw_if_index,
+                T1=20,
+                T2=40,
+                prefixes=prefixes,
+                n_prefixes=len(prefixes),
+            )
+        else:
+            raise ValueError(f"Unsupported DHCPv6 client mode: {mode}")
+
+    def _assert_valid_solicit(self, mode, packet):
+        self.assertEqual(packet.haslayer(IPv6), 1)
+        self.assertEqual(packet.haslayer(UDP), 1)
+        self.assertEqual(packet[IPv6].haslayer(DHCP6_Solicit), 1)
+
+        src_ip = ipaddress.IPv6Address(packet[IPv6].src)
+        self.assertIn(src_ip, self.LINK_LOCAL_NET)
+        self.assertTrue(src_ip.is_link_local)
+        self.assert_equal(
+            ip6_normalize(packet[IPv6].src), ip6_normalize(self.pg0.local_ip6_ll)
+        )
+        self.assert_equal(ip6_normalize(packet[IPv6].dst), ip6_normalize("ff02::1:2"))
+        self.assert_equal(packet[UDP].sport, 546)
+        self.assert_equal(packet[UDP].dport, 547)
+
+        if mode == "ia_na":
+            ia_na = packet[DHCP6OptIA_NA]
+            self.assert_equal(ia_na.T1, 20)
+            self.assert_equal(ia_na.T2, 40)
+            self.assert_equal(len(ia_na.ianaopts), 1)
+            self.assert_equal(ia_na.ianaopts[0].addr, "1:2:3::5")
+        else:
+            ia_pd = packet[DHCP6OptIA_PD]
+            self.assert_equal(ia_pd.T1, 20)
+            self.assert_equal(ia_pd.T2, 40)
+            self.assert_equal(len(ia_pd.iapdopt), 1)
+            self.assert_equal(ia_pd.iapdopt[0].prefix, "1:2:3::")
+            self.assert_equal(ia_pd.iapdopt[0].plen, 50)
+
+    def _verify_advertise_roundtrip(self, mode, solicit_packet):
+        client_duid = solicit_packet[DHCP6OptClientId].duid
+        trid = solicit_packet[DHCP6_Solicit].trid
+        dst_ll = solicit_packet[IPv6].src
+
+        if mode == "ia_na":
+            self.vapi.want_dhcp6_reply_events(enable_disable=1, pid=os.getpid())
+            try:
+                ia_na_opts = DHCP6OptIAAddress(addr="7:8::2", preflft=60, validlft=120)
+                p = (
+                    Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                    / IPv6(src=util.mk_ll_addr(self.pg0.remote_mac), dst=dst_ll)
+                    / UDP(sport=547, dport=546)
+                    / DHCP6_Advertise(trid=trid)
+                    / DHCP6OptServerId(duid=self.server_duid)
+                    / DHCP6OptClientId(duid=client_duid)
+                    / DHCP6OptPref(prefval=7)
+                    / DHCP6OptStatusCode(statuscode=1)
+                    / DHCP6OptIA_NA(iaid=1, T1=20, T2=40, ianaopts=ia_na_opts)
+                )
+                self.pg0.add_stream([p])
+                self.pg_start()
+
+                ev = self.vapi.wait_for_event(1, "dhcp6_reply_event")
+                self.assert_equal(ev.preference, 7)
+                self.assert_equal(ev.status_code, 1)
+                self.assert_equal(str(ev.addresses[0].address), "7:8::2")
+            finally:
+                self.vapi.want_dhcp6_reply_events(enable_disable=0)
+        else:
+            self.vapi.want_dhcp6_pd_reply_events(enable_disable=1, pid=os.getpid())
+            try:
+                ia_pd_opts = DHCP6OptIAPrefix(
+                    prefix="7:8::", plen=56, preflft=60, validlft=120
+                )
+                p = (
+                    Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                    / IPv6(src=util.mk_ll_addr(self.pg0.remote_mac), dst=dst_ll)
+                    / UDP(sport=547, dport=546)
+                    / DHCP6_Advertise(trid=trid)
+                    / DHCP6OptServerId(duid=self.server_duid)
+                    / DHCP6OptClientId(duid=client_duid)
+                    / DHCP6OptPref(prefval=7)
+                    / DHCP6OptStatusCode(statuscode=1)
+                    / DHCP6OptIA_PD(iaid=1, T1=20, T2=40, iapdopt=ia_pd_opts)
+                )
+                self.pg0.add_stream([p])
+                self.pg_start()
+
+                ev = self.vapi.wait_for_event(1, "dhcp6_pd_reply_event")
+                self.assert_equal(ev.preference, 7)
+                self.assert_equal(ev.status_code, 1)
+                self.assert_equal(str(ev.prefixes[0].prefix), "7:8::/56")
+            finally:
+                self.vapi.want_dhcp6_pd_reply_events(enable_disable=0)
+
+    def _run_missing_ll_retry_and_recover(self, mode):
+        self._ensure_ip6_disabled(self.pg0)
+        warn_before = self._count_missing_ll_warnings()
+
+        self.pg_enable_capture(self.pg_interfaces)
+        self.pg_start()
+
+        self._send_client_message(mode, stop=0, irt=1, mrt=4, mrc=1, mrd=0)
+        self._sync_and_assert_vpp_alive()
+        self._wait_for_warning_count(warn_before + 1)
+
+        # Wait across multiple 1.0s buffer-creation retries; warning must be
+        # suppressed after the first attempt and no DHCPv6 packets may be sent.
+        self.sleep(2.4)
+        self._sync_and_assert_vpp_alive()
+        self.pg0.assert_nothing_captured(timeout=0.2)
+        self.assertEqual(self._count_missing_ll_warnings() - warn_before, 1)
+
+        # Restore link-local while the client is retrying; it must recover and
+        # transmit a valid SOLICIT with a fe80::/10 source address.
+        self.pg_enable_capture(self.pg_interfaces)
+        self.pg_start()
+        self.pg0.ip6_enable()
+
+        rx_list = self.pg0.get_capture(1, timeout=3)
+        self.assertEqual(len(rx_list), 1)
+        solicit = rx_list[0]
+        self._assert_valid_solicit(mode, solicit)
+        self._verify_advertise_roundtrip(mode, solicit)
+
+        # Disabling IPv6 link again and starting a new transaction must also be
+        # safe, re-emit a single warning, and send no packets.
+        self._ensure_ip6_disabled(self.pg0)
+        warn_after_disable = self._count_missing_ll_warnings()
+        self.pg_enable_capture(self.pg_interfaces)
+        self.pg_start()
+        self._send_client_message(mode, stop=0, irt=1, mrt=4, mrc=1, mrd=0)
+        self._sync_and_assert_vpp_alive()
+        self._wait_for_warning_count(warn_after_disable + 1)
+        self.sleep(1.3)
+        self._sync_and_assert_vpp_alive()
+        self.pg0.assert_nothing_captured(timeout=0.2)
+        self.assertEqual(self._count_missing_ll_warnings() - warn_after_disable, 1)
+        self._send_client_message(mode, stop=1)
+        self._sync_and_assert_vpp_alive()
+
+    def _run_missing_ll_mrd_expires(self, mode):
+        self._ensure_ip6_disabled(self.pg0)
+        warn_before = self._count_missing_ll_warnings()
+
+        self.pg_enable_capture(self.pg_interfaces)
+        self.pg_start()
+
+        self._send_client_message(mode, stop=0, irt=1, mrt=4, mrc=0, mrd=1)
+        self._sync_and_assert_vpp_alive()
+        self._wait_for_warning_count(warn_before + 1)
+
+        # Wait past MRD (1s) across retry ticks so the client stops retrying.
+        self.sleep(2.4)
+        self._sync_and_assert_vpp_alive()
+        self.pg0.assert_nothing_captured(timeout=0.2)
+        self.assertEqual(self._count_missing_ll_warnings() - warn_before, 1)
+
+        # Enabling link-local after MRD expiry must not trigger delayed sends.
+        self.pg_enable_capture(self.pg_interfaces)
+        self.pg_start()
+        self.pg0.ip6_enable()
+        self.sleep(1.6)
+        self._sync_and_assert_vpp_alive()
+        self.pg0.assert_nothing_captured(timeout=0.2)
+
+        # Starting a new transaction after link-local recovery must work cleanly.
+        self.pg_enable_capture(self.pg_interfaces)
+        self.pg_start()
+        self._send_client_message(mode, stop=0, irt=1, mrt=4, mrc=1, mrd=0)
+        self._sync_and_assert_vpp_alive()
+
+        rx_list = self.pg0.get_capture(1, timeout=3)
+        self.assertEqual(len(rx_list), 1)
+        solicit = rx_list[0]
+        self._assert_valid_solicit(mode, solicit)
+        self._verify_advertise_roundtrip(mode, solicit)
+
+    def _run_missing_ll_stop_and_restart(self, mode):
+        self._ensure_ip6_disabled(self.pg0)
+        warn_before = self._count_missing_ll_warnings()
+
+        self.pg_enable_capture(self.pg_interfaces)
+        self.pg_start()
+
+        self._send_client_message(mode, stop=0, irt=1, mrt=4, mrc=0, mrd=0)
+        self._sync_and_assert_vpp_alive()
+        self._wait_for_warning_count(warn_before + 1)
+
+        self.sleep(1.3)
+        self._sync_and_assert_vpp_alive()
+        self.pg0.assert_nothing_captured(timeout=0.2)
+        self.assertEqual(self._count_missing_ll_warnings() - warn_before, 1)
+
+        # Stop the client while waiting for a link-local address.
+        self._send_client_message(mode, stop=1)
+        self._sync_and_assert_vpp_alive()
+
+        # Restoring link-local after stop must not emit any residual packet.
+        self.pg_enable_capture(self.pg_interfaces)
+        self.pg_start()
+        self.pg0.ip6_enable()
+        self.sleep(1.6)
+        self._sync_and_assert_vpp_alive()
+        self.pg0.assert_nothing_captured(timeout=0.2)
+
+        # Starting a fresh transaction after recovery must rebuild state cleanly.
+        self.pg_enable_capture(self.pg_interfaces)
+        self.pg_start()
+        self._send_client_message(mode, stop=0, irt=1, mrt=4, mrc=1, mrd=0)
+        self._sync_and_assert_vpp_alive()
+
+        rx_list = self.pg0.get_capture(1, timeout=3)
+        self.assertEqual(len(rx_list), 1)
+        solicit = rx_list[0]
+        self._assert_valid_solicit(mode, solicit)
+        self._verify_advertise_roundtrip(mode, solicit)
+
+    def test_ia_na_missing_ll_retry_and_recover(self):
+        """IA_NA survives missing link-local, suppresses warnings, and recovers"""
+        self._run_missing_ll_retry_and_recover("ia_na")
+
+    def test_pd_missing_ll_retry_and_recover(self):
+        """PD survives missing link-local, suppresses warnings, and recovers"""
+        self._run_missing_ll_retry_and_recover("pd")
+
+    def test_ia_na_missing_ll_mrd_expires(self):
+        """IA_NA stops retrying on MRD expiry without link-local and restarts"""
+        self._run_missing_ll_mrd_expires("ia_na")
+
+    def test_pd_missing_ll_mrd_expires(self):
+        """PD stops retrying on MRD expiry without link-local and restarts"""
+        self._run_missing_ll_mrd_expires("pd")
+
+    def test_ia_na_missing_ll_stop_and_restart(self):
+        """IA_NA stops cleanly while waiting for link-local and restarts"""
+        self._run_missing_ll_stop_and_restart("ia_na")
+
+    def test_pd_missing_ll_stop_and_restart(self):
+        """PD stops cleanly while waiting for link-local and restarts"""
+        self._run_missing_ll_stop_and_restart("pd")
