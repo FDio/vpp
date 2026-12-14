@@ -78,10 +78,8 @@ bapi_register_client (api_main_t *am, bapi_test_main_t *bm)
   clib_memset (regp, 0, sizeof (*regp));
   regp->registration_type = REGISTRATION_TYPE_SHMEM;
   regp->vl_api_registration_pool_index = regpp - am->vl_clients;
-  regp->vlib_rp = am->vlib_rp;
-  regp->shmem_hdr = am->shmem_hdr;
   /* the replies are sent to the queue of VPP, where they are handled */
-  regp->vl_input_queue = vl_shmem_get_input_queue (am->shmem_hdr);
+  regp->vl_input_queue = am->vl_input_queue;
   regp->name = format (0, "binary-api");
   vec_add1 (regp->name, 0);
 
@@ -218,7 +216,7 @@ bapi_send (api_main_t *am, bapi_test_main_t *bm, u16 id, u8 *msg, const vl_api_d
   if (m)
     vl_api_msg_endian (am, id, mp, 1 /* to network */);
 
-  vl_msg_api_send_shmem (vl_shmem_get_input_queue (am->shmem_hdr), (u8 *) &mp);
+  vl_msg_api_send_shmem (am->vl_input_queue, (u8 *) &mp);
 }
 
 static void
@@ -230,7 +228,7 @@ bapi_send_ping (api_main_t *am, bapi_test_main_t *bm, u16 id)
   mp->_vl_msg_id = clib_host_to_net_u16 (id);
   mp->client_index = bm->client_index;
   mp->context = clib_host_to_net_u32 (bm->context);
-  vl_msg_api_send_shmem (vl_shmem_get_input_queue (am->shmem_hdr), (u8 *) &mp);
+  vl_msg_api_send_shmem (am->vl_input_queue, (u8 *) &mp);
 }
 
 /* ---- the commands, one per request message, from the descriptors */
@@ -341,8 +339,8 @@ bapi_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
       vlib_get_node_by_name (vm, (u8 *) "api-rx-from-ring")->index)
     return clib_error_return (0, "not supported");
 
-  if (!am->shmem_hdr)
-    return clib_error_return (0, "the shared memory API is not enabled");
+  if (!am->vl_input_queue)
+    return clib_error_return (0, "the API is not enabled");
 
   if (bm->active)
     return clib_error_return (0, "a request is in progress");

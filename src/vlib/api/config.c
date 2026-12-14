@@ -12,30 +12,6 @@
 
 typedef struct
 {
-  uword size;
-} api_memory_size_config_t;
-
-static clib_config_field_t api_memory_size_config_fields[] = CLIB_CONFIG_FIELDS (
-  CLIB_CONFIG_VALUE ("size", api_memory_size_config_t, size, clib_config_type_size, .whole = 1,
-		     .help = "size of the memory of the API, 16M if absent"));
-
-static clib_error_t *
-api_memory_size_config_apply (vlib_main_t *vm, void *data)
-{
-  api_memory_size_config_t *c = data;
-
-  if (c->size)
-    vl_set_api_memory_size (c->size);
-  return 0;
-}
-
-VLIB_YAML_CONFIG (api_memory_size_yaml_config, "api.memory-size", .is_early = 1,
-		  .replaces = "api-segment", .fields = api_memory_size_config_fields,
-		  .data_size = sizeof (api_memory_size_config_t),
-		  .handler = api_memory_size_config_apply);
-
-typedef struct
-{
   u8 *name;
 } api_socket_config_t;
 

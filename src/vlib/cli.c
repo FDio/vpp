@@ -884,14 +884,13 @@ show_memory_usage (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   clib_mem_main_t *mm = &clib_mem_main;
   int verbose = cli_flag (ctx, "verbose");
-  int api_segment = cli_flag (ctx, "api-segment");
   int stats_segment = cli_flag (ctx, "stats-segment");
   int main_heap = cli_flag (ctx, "main-heap");
   int map = cli_flag (ctx, "map");
   uword clib_mem_trace_enable_disable (uword enable);
   uword was_enabled;
 
-  if ((api_segment + stats_segment + main_heap + map) == 0)
+  if ((stats_segment + main_heap + map) == 0)
     {
       was_enabled = clib_mem_trace_enable_disable (0);
       vec_foreach_pointer (h, clib_mem_main.heaps)
@@ -901,22 +900,6 @@ show_memory_usage (vlib_main_t *vm, cli_ctx_t *ctx)
       return 0;
     }
 
-  if (api_segment)
-    {
-      void *oldheap = vl_msg_push_heap ();
-      was_enabled = clib_mem_trace_enable_disable (0);
-      u8 *s_in_svm = format (0, "%U\n", format_clib_mem_heap, NULL, 1);
-      vl_msg_pop_heap (oldheap);
-      u8 *s = vec_dup (s_in_svm);
-
-      oldheap = vl_msg_push_heap ();
-      vec_free (s_in_svm);
-      clib_mem_trace_enable_disable (was_enabled);
-      vl_msg_pop_heap (oldheap);
-      vlib_cli_output (vm, "API segment");
-      vlib_cli_output (vm, "%v", s);
-      vec_free (s);
-    }
   if (stats_segment)
     {
       void *oldheap = vlib_stats_set_heap ();
@@ -999,8 +982,7 @@ show_memory_usage (vlib_main_t *vm, cli_ctx_t *ctx)
 VLIB_CLI_COMMAND (show_memory_usage_command, static) = {
   .path = "show memory",
   .short_help = "Show memory usage of the heaps",
-  .args = CLI_ARGS (CLI_FLAG ("api-segment", .help = "API segment"),
-		    CLI_FLAG ("stats-segment", .help = "stats segment"),
+  .args = CLI_ARGS (CLI_FLAG ("stats-segment", .help = "stats segment"),
 		    CLI_FLAG ("main-heap", .help = "main heap"),
 		    CLI_FLAG ("map", .help = "memory maps"),
 		    CLI_FLAG ("verbose", .help = "more details")),
@@ -1041,16 +1023,14 @@ static clib_error_t *
 enable_disable_memory_trace (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   int enable = cli_index (ctx, "state") != 0;
-  int api_segment = cli_flag (ctx, "api-segment");
   int stats_segment = cli_flag (ctx, "stats-segment");
   int main_heap = cli_flag (ctx, "main-heap");
   void *oldheap;
 
-  if ((api_segment + stats_segment + main_heap + (enable == 0)) == 0)
+  if ((stats_segment + main_heap + (enable == 0)) == 0)
     {
-      return clib_error_return (
-	0, "Need one of main-heap, stats-segment, api-segment,\n"
-	   "or disable");
+      return clib_error_return (0, "Need one of main-heap, stats-segment,\n"
+				   "or disable");
     }
 
   /* Turn off current trace, if any */
@@ -1065,16 +1045,6 @@ enable_disable_memory_trace (vlib_main_t *vm, cli_ctx_t *ctx)
 
   if (enable == 0)
     return 0;
-
-  /* API segment */
-  if (api_segment)
-    {
-      oldheap = vl_msg_push_heap ();
-      current_traced_heap = clib_mem_get_heap ();
-      clib_mem_trace (1);
-      vl_msg_pop_heap (oldheap);
-
-    }
 
   /* Stats segment */
   if (stats_segment)
@@ -1101,7 +1071,6 @@ VLIB_CLI_COMMAND (enable_disable_memory_trace_command, static) = {
   .path = "memory-trace",
   .short_help = "Trace memory allocations of a heap",
   .args = CLI_ARGS (CLI_VALUE ("state", cli_type_bool, .flags = CLI_F_OPTIONAL),
-		    CLI_FLAG ("api-segment", .help = "trace the API segment"),
 		    CLI_FLAG ("stats-segment", .help = "trace the stats segment"),
 		    CLI_FLAG ("main-heap", .help = "trace the main heap")),
   .handler = enable_disable_memory_trace,
