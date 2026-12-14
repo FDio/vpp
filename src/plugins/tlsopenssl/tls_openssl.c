@@ -1657,6 +1657,7 @@ openssl_server_async_cert_cb (app_crypto_async_reply_t *reply)
   app_certkey_int_ctx_t *cki;
   openssl_ctx_t *oc;
   tls_ctx_t *ctx;
+  int rv, err;
 
   thread_index = handle.thread_index;
   ASSERT (thread_index == vlib_get_thread_index ());
@@ -1699,7 +1700,6 @@ openssl_server_async_cert_cb (app_crypto_async_reply_t *reply)
   /* Continue handshake */
   while (1)
     {
-      int rv, err;
       rv = SSL_do_handshake (oc->ssl);
       err = SSL_get_error (oc->ssl, rv);
       if (openssl_main.async && err == SSL_ERROR_WANT_ASYNC)
@@ -1707,6 +1707,13 @@ openssl_server_async_cert_cb (app_crypto_async_reply_t *reply)
 
       if (err != SSL_ERROR_WANT_WRITE)
 	break;
+    }
+  if (err == SSL_ERROR_SSL)
+    {
+      /* Drop the errors not reported, they would fail later calls on other connections */
+      ERR_clear_error ();
+      openssl_handle_handshake_failure (ctx);
+      return;
     }
   if (ctx->tls_type == TRANSPORT_PROTO_DTLS)
     openssl_dtls_timer_update (oc);
