@@ -27,7 +27,9 @@ typedef struct
   u8 echo;
   u8 shutdown;	       /* send a greeting and shut down on accept */
   u8 async_cert;       /* listen without a cert and provide it on request */
+  u8 async_cert_hold;  /* hold cert requests until released */
   u32 async_cert_reqs; /* cert requests received */
+  app_crypto_async_req_handle_t *held_reqs; /* held cert requests, req_index in opaque */
   u8 *server_name; /* SNI of the last accepted connection */
 } tls_server_main_t;
 
@@ -220,6 +222,13 @@ ts_crypto_async_callback (app_crypto_async_req_t *req)
   tls_server_main_t *sm = &tls_server_main;
 
   sm->async_cert_reqs++;
+  if (sm->async_cert_hold)
+    {
+      app_crypto_async_req_handle_t h = { .thread_index = req->handle.thread_index,
+					  .opaque = req->req_index };
+      vec_add1 (sm->held_reqs, h);
+      return 0;
+    }
   /* Reply later, like apps that look up certs, not from within the request */
   session_send_rpc_evt_to_thread_force (req->handle.thread_index, ts_crypto_async_reply,
 					uword_to_pointer (req->req_index, void *));
@@ -403,7 +412,7 @@ tls_server_create_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli
   sm->rx_fifo_size = 8 << 10;
   sm->echo = 0;
   sm->shutdown = 0;
-  sm->async_cert = 0;
+  sm->async_cert = sm->async_cert_hold = 0;
   sm->alpn_protos[0] = sm->alpn_protos[1] = sm->alpn_protos[2] = sm->alpn_protos[3] =
     TLS_ALPN_PROTO_NONE;
 
@@ -442,6 +451,8 @@ tls_server_create_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli
 	;
       else if (unformat (line_input, "use-last-ckpair"))
 	sm->use_last_ckpair = 1;
+      else if (unformat (line_input, "async-cert-hold"))
+	sm->async_cert = sm->async_cert_hold = 1;
       else if (unformat (line_input, "async-cert"))
 	sm->async_cert = 1;
       else
@@ -489,8 +500,29 @@ VLIB_CLI_COMMAND (tls_server_create_command, static) = {
   .path = "test tls server",
   .short_help = "test tls server uri <tls://ip/port> [tls-engine %d] "
 		"[rx-fifo-size <bytes>[k|m]] [echo] [shutdown] "
-		"[profile-index %d] [cert <cert-file> key <key-file>] [async-cert]",
+		"[profile-index %d] [cert <cert-file> key <key-file>] [async-cert|async-cert-hold]",
   .function = tls_server_create_command_fn,
+};
+
+/* Reply to the cert requests held so far */
+static clib_error_t *
+tls_server_release_certs_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
+{
+  tls_server_main_t *sm = &tls_server_main;
+  app_crypto_async_req_handle_t *h;
+
+  vec_foreach (h, sm->held_reqs)
+    session_send_rpc_evt_to_thread_force (h->thread_index, ts_crypto_async_reply,
+					  uword_to_pointer (h->opaque, void *));
+  vlib_cli_output (vm, "released %u cert requests", vec_len (sm->held_reqs));
+  vec_reset_length (sm->held_reqs);
+  return 0;
+}
+
+VLIB_CLI_COMMAND (tls_server_release_certs_command, static) = {
+  .path = "test tls server release-certs",
+  .short_help = "test tls server release-certs",
+  .function = tls_server_release_certs_fn,
 };
 
 static clib_error_t *
