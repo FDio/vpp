@@ -9,7 +9,8 @@ func init() {
 		QuicQuiclyUnitTest, SessionSegmentHandlesTest, SessionSegmentAddsMqFullTest,
 		SessionFlushDetachTest, SessionForceDetachReuseTest, SessionCtStalePeerTest,
 		SessionDrainHoCleanupTest, SessionHoDeleteRpcTest,
-		SessionHoMigratingCleanupTest, SessionCtConnectDetachTest)
+		SessionHoMigratingCleanupTest, SessionCtConnectDetachTest,
+		SessionHoTransportCleanupTest)
 	RegisterNoTopoMWTests(HttpListenerMetadataMWTest, SessionListenerWorkerUpdateMWTest,
 		SessionSegmentAddOrderMWTest, SessionMqCongestedMWTest, SessionDetachedSmsMWTest,
 		SessionCtAllocRetryMWTest, SessionWrkFreeEvtsMWTest)
@@ -119,6 +120,10 @@ func SessionHoMigratingCleanupTest(s *NoTopoSuite) {
 
 func SessionCtConnectDetachTest(s *NoTopoSuite) {
 	runUnitTest(s, "test session ct-connect-detach")
+}
+
+func SessionHoTransportCleanupTest(s *NoTopoSuite) {
+	runUnitTest(s, "test session ho-transport-cleanup")
 }
 
 func SessionWrkFreeEvtsMWTest(s *NoTopoSuite) {

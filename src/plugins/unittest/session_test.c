@@ -5442,6 +5442,85 @@ session_test_ct_connect_detach (vlib_main_t *vm, unformat_input_t *input)
   return 0;
 }
 
+/*
+ * App transports clean up the half-opens of their transport sessions, e.g., tls when its app
+ * detaches while tcp connects. The cleanup must drop the half-open from the app transport's app
+ * worker, or the app worker's free later finds the freed half-open
+ */
+static int
+session_test_ho_transport_cleanup (vlib_main_t *vm, unformat_input_t *input)
+{
+  session_endpoint_cfg_t sep = SESSION_ENDPOINT_CFG_NULL;
+  session_cb_vft_t cbs = placeholder_session_cbs;
+  u64 options[APP_OPTIONS_N_OPTIONS] = { 0 };
+  session_handle_t ho_handle = SESSION_INVALID_HANDLE, *shp;
+  u32 server_index, client_index, i;
+  app_worker_t *client_wrk;
+  int rv;
+
+  /* The test connects and cleans up the half-open from main, so it must be the connects' thread */
+  if (vlib_num_workers ())
+    {
+      vlib_cli_output (vm, "ho transport cleanup test needs no workers, skipping");
+      return 0;
+    }
+
+  cbs.session_connected_callback = ct_sp_connected_cb;
+  cbs.session_accept_callback = ct_sp_accept_cb;
+  cbs.session_disconnect_callback = ct_sp_disconnect_cb;
+  cbs.session_reset_callback = ct_sp_disconnect_cb;
+  cbs.session_cleanup_callback = ct_sp_cleanup_cb;
+  cbs.builtin_app_rx_callback = ct_sp_rx_cb;
+
+  options[APP_OPTIONS_FLAGS] = APP_OPTIONS_FLAGS_IS_BUILTIN | APP_OPTIONS_FLAGS_USE_LOCAL_SCOPE;
+  vnet_app_attach_args_t attach = { .api_client_index = ~0,
+				    .options = options,
+				    .session_cb_vft = &cbs,
+				    .name = format (0, "session_test_ho_tc_server") };
+  rv = vnet_application_attach (&attach);
+  vec_free (attach.name);
+  SESSION_TEST (!rv, "server attached: %d", rv);
+  server_index = attach.app_index;
+
+  sep.is_ip4 = 1;
+  sep.ip.ip4.as_u32 = clib_host_to_net_u32 (0x7f000001);
+  sep.port = clib_host_to_net_u16 (1239);
+  sep.transport_proto = TRANSPORT_PROTO_TCP;
+  vnet_listen_args_t listen = { .sep_ext = sep, .app_index = server_index };
+  rv = vnet_listen (&listen);
+  SESSION_TEST (!rv, "server listening: %d", rv);
+
+  attach.name = format (0, "session_test_ho_tc_client");
+  rv = vnet_application_attach (&attach);
+  vec_free (attach.name);
+  SESSION_TEST (!rv, "client attached: %d", rv);
+  client_index = attach.app_index;
+
+  ct_sp_client_sh = ct_sp_server_sh = SESSION_INVALID_HANDLE;
+  vnet_connect_args_t connect = { .sep_ext = sep, .app_index = client_index };
+  rv = vnet_connect (&connect);
+  SESSION_TEST (!rv, "connect should start: %U", format_session_error, rv);
+  client_wrk = application_get_default_worker (application_get (client_index));
+  SESSION_TEST (pool_elts (client_wrk->half_open_table) == 1, "connect should add a half-open");
+  pool_foreach (shp, client_wrk->half_open_table)
+    ho_handle = *shp;
+
+  /* Client cleans up its half-open, as an app transport does when its own app detaches */
+  session_cleanup_half_open (ho_handle);
+  SESSION_TEST (!pool_elts (client_wrk->half_open_table),
+		"half-open should be dropped from its app worker");
+  for (i = 0; i < 10; i++)
+    ct_sp_run (vm);
+  SESSION_TEST (ct_sp_server_sh == SESSION_INVALID_HANDLE, "server should not accept");
+
+  /* Client's app worker free finds no half-open to clean up */
+  vnet_app_detach_args_t detach = { .app_index = client_index, .api_client_index = ~0 };
+  vnet_application_detach (&detach);
+  detach.app_index = server_index;
+  vnet_application_detach (&detach);
+  return 0;
+}
+
 /* Half-open of a connect by the app worker. Tests make ones that transports leave in states a real
  * connect can't be held in */
 static session_t *
@@ -6179,6 +6258,8 @@ session_test (vlib_main_t * vm,
 	res = session_test_drain_ho_cleanup (vm, input);
       else if (unformat (input, "ct-connect-detach"))
 	res = session_test_ct_connect_detach (vm, input);
+      else if (unformat (input, "ho-transport-cleanup"))
+	res = session_test_ho_transport_cleanup (vm, input);
       else if (unformat (input, "ho-delete-rpc"))
 	res = session_test_ho_delete_rpc (vm, input);
       else if (unformat (input, "ho-migrating-cleanup"))
@@ -6230,6 +6311,8 @@ session_test (vlib_main_t * vm,
 	  if ((res = session_test_ct_refuse_closed (vm, input)))
 	    goto done;
 	  if ((res = session_test_ct_connect_detach (vm, input)))
+	    goto done;
+	  if ((res = session_test_ho_transport_cleanup (vm, input)))
 	    goto done;
 	  if ((res = session_test_ho_delete_rpc (vm, input)))
 	    goto done;
