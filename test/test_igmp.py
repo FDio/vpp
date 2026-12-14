@@ -10,6 +10,7 @@ from scapy.layers.inet import IP, IPOption
 from scapy.contrib.igmpv3 import IGMPv3, IGMPv3gr, IGMPv3mq, IGMPv3mr
 
 from framework import VppTestCase
+from virtual_time import VirtualTimeMixin
 from asfframework import VppTestRunner, tag_fixme_vpp_workers
 from vpp_igmp import (
     find_igmp_state,
@@ -32,8 +33,10 @@ class IgmpMode:
 
 @tag_fixme_vpp_workers
 @unittest.skipIf("igmp" in config.excluded_plugins, "Exclude IGMP plugin tests")
-class TestIgmp(VppTestCase):
+class TestIgmp(VirtualTimeMixin, VppTestCase):
     """IGMP Test Case"""
+
+    virtual_time_step = 0.1
 
     @classmethod
     def setUpClass(cls):
@@ -669,8 +672,7 @@ class TestIgmp(VppTestCase):
         # wait for router to send general query
         #
         for ii in range(3):
-            capture = self.pg0.get_capture(1, timeout=2)
-            self.verify_general_query(capture[0])
+            self.verify_general_query(self.wait_for_captured_packet(self.pg0, 2))
             self.pg_enable_capture(self.pg_interfaces)
             self.pg_start()
 
@@ -721,9 +723,8 @@ class TestIgmp(VppTestCase):
         dump = self.vapi.igmp_dump(self.pg0.sw_if_index)
         self.assertEqual(len(dump), 2)
 
-        capture = self.pg0.get_capture(2, timeout=3)
-        self.verify_general_query(capture[0])
-        self.verify_general_query(capture[1])
+        self.verify_general_query(self.wait_for_captured_packet(self.pg0, 3))
+        self.verify_general_query(self.wait_for_captured_packet(self.pg0, 3))
 
         p_cs = (
             Ether(dst=self.pg0.local_mac, src=self.pg0.remote_mac)
@@ -748,7 +749,7 @@ class TestIgmp(VppTestCase):
 
         self.send(self.pg0, p_cs)
 
-        self.sleep(2)
+        self.pass_time(2)
         dump = self.vapi.igmp_dump(self.pg0.sw_if_index)
         self.assertEqual(len(dump), 2)
         self.assertTrue(find_igmp_state(dump, self.pg0, "239.1.1.1", "10.1.1.1"))
@@ -782,8 +783,11 @@ class TestIgmp(VppTestCase):
         self.assertEqual(len(dump), 2)
 
         self.send(self.pg0, p_l)
-        capture = self.pg0.get_capture(1, timeout=3)
-        self.verify_group_query(capture[0], "239.1.1.1", ["10.1.1.1", "10.1.1.2"])
+        self.verify_group_query(
+            self.wait_for_captured_packet(self.pg0, 3),
+            "239.1.1.1",
+            ["10.1.1.1", "10.1.1.2"],
+        )
 
         #
         # the group specific query drops the timeout to leave (=1) seconds
