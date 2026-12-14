@@ -440,6 +440,32 @@ clib_args_get_bool_val_by_name (clib_args_handle_t h, char *fmt, ...)
   return rv;
 }
 
+__clib_export u8 *
+clib_args_get_string_val_by_name (clib_args_handle_t h, char *fmt, ...)
+{
+  clib_arg_t *a;
+  va_list va;
+  int idx;
+
+  if (h == 0 || h->args == 0 || fmt == 0)
+    return 0;
+
+  va_start (va, fmt);
+  idx = clib_args_find_arg_by_name (h, fmt, &va);
+  va_end (va);
+
+  if (idx >= 0)
+    {
+      a = h->args + idx;
+      ASSERT (a->type == CLIB_ARG_TYPE_STRING);
+      return clib_bitmap_get (h->value_set_bmp, idx) ? h->values[idx].string :
+						       a->default_val.string;
+    }
+
+  ASSERT (0);
+  return 0;
+}
+
 __clib_export clib_args_handle_t
 clib_args_init (clib_arg_t *args)
 {
