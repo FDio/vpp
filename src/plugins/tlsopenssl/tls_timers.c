@@ -52,7 +52,13 @@ openssl_dtls_timer_update (openssl_ctx_t *oc)
 
   openssl_timer_stop (oc);
   if (!DTLSv1_get_timeout (oc->ssl, &tv))
-    return;
+    {
+      /* Nothing to resend, e.g., after a first datagram that was not a ClientHello or while the
+       * app looks up the cert, so nothing would end a handshake whose peer or app never answers */
+      if (SSL_in_init (oc->ssl))
+	openssl_timer_start (oc, TLSO_DTLS_HS_IDLE_TICKS);
+      return;
+    }
 
   /* Round up and add a tick, as the current tick is partly done, to not expire early */
   timeout_us = (u64) tv.tv_sec * 1000000 + tv.tv_usec;
@@ -62,6 +68,22 @@ openssl_dtls_timer_update (openssl_ctx_t *oc)
 static void
 openssl_dtls_timer_expired (openssl_ctx_t *oc)
 {
+  struct timeval tv;
+
+  /* Nothing to resend, so the timer bounded the wait for the peer or the app */
+  if (!DTLSv1_get_timeout (oc->ssl, &tv))
+    {
+      if (!SSL_in_init (oc->ssl))
+	return;
+      /* An async job still uses the ctx, check again later */
+      if (openssl_main.async && vpp_openssl_is_inflight (&oc->ctx))
+	{
+	  openssl_timer_start (oc, TLSO_DTLS_HS_IDLE_TICKS);
+	  return;
+	}
+      openssl_handle_handshake_failure (&oc->ctx);
+      return;
+    }
   /* Retransmits the last flight with a doubled timeout. Too many timeouts fail the handshake */
   if (DTLSv1_handle_timeout (oc->ssl) < 0)
     {

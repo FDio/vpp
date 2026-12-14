@@ -27,6 +27,8 @@
 #define TLSO_TIMER_TICK_US   100000
 #define TLSO_TIMER_TICK	     (TLSO_TIMER_TICK_US * 1e-6)
 #define TLSO_TIMER_MAX_TICKS 2047
+/* Dtls handshakes with nothing to resend wait at most this long for the peer or for the app */
+#define TLSO_DTLS_HS_IDLE_TICKS (10 * 1000000 / TLSO_TIMER_TICK_US)
 #define TLSO_TIMER_INVALID   ((u32) ~0)
 
 #define TLSO_READ_EOF	  (-2)
