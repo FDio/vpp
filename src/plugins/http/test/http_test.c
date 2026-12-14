@@ -8533,6 +8533,81 @@ http_test_listener_session_call (vlib_main_t *vm, const session_cb_vft_t *callba
   return call.rv;
 }
 
+/*
+ * Http cleans up its half-open when its app detaches while the transport connects. If the
+ * transport's half-open is already past connecting, e.g., tcp failed to connect and deleted its
+ * half-open, its connect and half-open cleanup notifications to http are still pending, so http
+ * must leave its half-open to them
+ */
+static int
+http_test_ho_cleanup_pending (vlib_main_t *vm)
+{
+  session_enable_disable_args_t session_args = { .is_en = 1 };
+  const transport_proto_vft_t *vft = &tp_vfts[TRANSPORT_PROTO_HTTP];
+  u32 cl_thread = transport_cl_thread (), ho_hc_index;
+  application_t *http_app;
+  clib_error_t *error;
+  http_worker_t *wrk;
+  http_main_t *hm;
+  http_ctx_t *ho_hc;
+  session_t *ts;
+  int result = 1;
+
+  hm = vlib_get_plugin_symbol ("http_plugin.so", "http_main");
+  HTTP_TEST (hm != 0, "http_main resolved");
+  error = vnet_session_enable_disable (vm, &session_args);
+  if (error)
+    {
+      clib_error_report (error);
+      return 1;
+    }
+  HTTP_TEST (hm->app_index != APP_INVALID_INDEX, "http app attached");
+  http_app = application_get (hm->app_index);
+
+  vlib_worker_thread_barrier_sync (vm);
+
+  /* Transport half-open that failed to connect and was deleted on the ctrl thread */
+  ts = session_alloc (cl_thread);
+  ts->flags |= SESSION_F_HALF_OPEN;
+  ts->session_state = SESSION_STATE_TRANSPORT_DELETED;
+  ts->app_wrk_index = application_get_default_worker (http_app)->wrk_index;
+
+  /* Http's half-open for it, of an app worker that's being freed */
+  wrk = &hm->wrk[cl_thread];
+  pool_get_aligned_zero (wrk->ctx_pool, ho_hc, CLIB_CACHE_LINE_BYTES);
+  ho_hc_index = ho_hc - wrk->ctx_pool;
+  ho_hc->hc_hc_index = ho_hc_index;
+  ho_hc->c_thread_index = cl_thread;
+  ho_hc->state = HTTP_CONN_STATE_CONNECTING;
+  ho_hc->hc_pa_wrk_index = APP_INVALID_INDEX;
+  ho_hc->hc_tc_session_handle = session_handle (ts);
+  ts->opaque = ho_hc_index;
+
+  /* Session layer cleans up http's half-open, as the app detaches */
+  vft->cleanup_ho (ho_hc_index);
+  if (!HTTP_TEST_I (!pool_is_free_index (wrk->ctx_pool, ho_hc_index),
+		    "half-open should be left to the transport's notifications"))
+    goto done;
+  ho_hc = pool_elt_at_index (wrk->ctx_pool, ho_hc_index);
+  if (!HTTP_TEST_I (ho_hc->flags & HTTP_CONN_F_NO_APP_SESSION, "half-open should have no app"))
+    goto done;
+
+  /* Transport's connect and half-open cleanup notifications free http's half-open */
+  http_app->cb_fns.session_connected_callback (hm->app_index, ho_hc_index, 0, SESSION_E_REFUSED);
+  http_app->cb_fns.half_open_cleanup_callback (ts);
+  if (!HTTP_TEST_I (pool_is_free_index (wrk->ctx_pool, ho_hc_index),
+		    "notifications should free the half-open"))
+    goto done;
+  result = 0;
+
+done:
+  if (!pool_is_free_index (wrk->ctx_pool, ho_hc_index))
+    pool_put_index (wrk->ctx_pool, ho_hc_index);
+  session_free (ts);
+  vlib_worker_thread_barrier_release (vm);
+  return result;
+}
+
 static int
 http_test_listener_metadata (vlib_main_t *vm)
 {
@@ -9125,11 +9200,15 @@ test_http_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	res = http_test_decode_varint (vm);
       else if (unformat (input, "listener-metadata"))
 	res = http_test_listener_metadata (vm);
+      else if (unformat (input, "ho-cleanup-pending"))
+	res = http_test_ho_cleanup_pending (vm);
       else if (unformat (input, "all"))
 	{
 	  if ((res = http_test_reply_framing (vm)))
 	    goto done;
 	  if ((res = http_test_listener_metadata (vm)))
+	    goto done;
+	  if ((res = http_test_ho_cleanup_pending (vm)))
 	    goto done;
 	  if ((res = http_test_rx_publication (vm)))
 	    goto done;

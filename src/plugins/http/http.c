@@ -1919,6 +1919,7 @@ static void
 http_transport_cleanup_ho (u32 ho_hc_index)
 {
   http_ctx_t *ho_hc;
+  session_t *ts;
 
   HTTP_DBG (1, "half open: %x", ho_hc_index);
   ho_hc = http_ho_conn_get (ho_hc_index);
@@ -1928,8 +1929,16 @@ http_transport_cleanup_ho (u32 ho_hc_index)
       ho_hc->flags |= HTTP_CONN_F_NO_APP_SESSION;
       return;
     }
-  session_cleanup_half_open (ho_hc->hc_tc_session_handle);
-  http_ctx_free (ho_hc);
+  /* If the transport is still connecting, force cleanup now. Otherwise, its connect and half-open
+   * cleanup notifications are pending, so set no app session and let them clean up */
+  ts = session_get_from_handle (ho_hc->hc_tc_session_handle);
+  if (ts->session_state < SESSION_STATE_TRANSPORT_CLOSED)
+    {
+      session_cleanup_half_open (ho_hc->hc_tc_session_handle);
+      http_ctx_free (ho_hc);
+    }
+  else
+    ho_hc->flags |= HTTP_CONN_F_NO_APP_SESSION;
 }
 
 static int
