@@ -8,7 +8,8 @@ func init() {
 	RegisterNoTopoSuite("NoTopoSuiteUnitTests", HttpUnitTest, TcpUnitTest, UdpUnitTest, SvmUnitTest, SessionUnitTest, QuicUnitTest,
 		QuicQuiclyUnitTest, SessionSegmentHandlesTest, SessionSegmentAddsMqFullTest,
 		SessionFlushDetachTest, SessionForceDetachReuseTest, SessionCtStalePeerTest,
-		SessionDrainHoCleanupTest, SessionHoDeleteRpcTest)
+		SessionDrainHoCleanupTest, SessionHoDeleteRpcTest,
+		SessionHoMigratingCleanupTest)
 	RegisterNoTopoMWTests(HttpListenerMetadataMWTest, SessionListenerWorkerUpdateMWTest,
 		SessionSegmentAddOrderMWTest, SessionMqCongestedMWTest, SessionDetachedSmsMWTest,
 		SessionCtAllocRetryMWTest, SessionWrkFreeEvtsMWTest)
@@ -110,6 +111,10 @@ func SessionDrainHoCleanupTest(s *NoTopoSuite) {
 
 func SessionHoDeleteRpcTest(s *NoTopoSuite) {
 	runUnitTest(s, "test session ho-delete-rpc")
+}
+
+func SessionHoMigratingCleanupTest(s *NoTopoSuite) {
+	runUnitTest(s, "test session ho-migrating-cleanup")
 }
 
 func SessionWrkFreeEvtsMWTest(s *NoTopoSuite) {

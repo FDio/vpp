@@ -291,8 +291,10 @@ session_is_valid (u32 si, u8 thread_index)
       || s->session_state <= SESSION_STATE_LISTENING)
     return 1;
 
+  /* Closed half-opens can still be migrating, so with no connection */
   if ((s->session_state == SESSION_STATE_CONNECTING ||
-       s->session_state == SESSION_STATE_TRANSPORT_CLOSED) &&
+       s->session_state == SESSION_STATE_TRANSPORT_CLOSED ||
+       s->session_state == SESSION_STATE_CLOSED) &&
       (s->flags & SESSION_F_HALF_OPEN))
     return 1;
 

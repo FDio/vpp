@@ -5498,6 +5498,57 @@ session_test_ho_delete_rpc (vlib_main_t *vm, unformat_input_t *input)
   return 0;
 }
 
+/*
+ * A half-open cleaned up while its transport migrates it is only closed, and the end of the
+ * migration deletes it
+ */
+static int
+session_test_ho_migrating_cleanup (vlib_main_t *vm, unformat_input_t *input)
+{
+  session_cb_vft_t cbs = placeholder_session_cbs;
+  u64 options[APP_OPTIONS_N_OPTIONS] = { 0 };
+  u32 app_index, cl_thread, ho_index, tries = 0;
+  transport_connection_t tc = {};
+  app_worker_t *app_wrk;
+  session_t *ho;
+  int rv;
+
+  options[APP_OPTIONS_FLAGS] = APP_OPTIONS_FLAGS_IS_BUILTIN;
+  vnet_app_attach_args_t attach = { .api_client_index = ~0,
+				    .options = options,
+				    .session_cb_vft = &cbs,
+				    .name = format (0, "session_test_ho_mc_app") };
+  rv = vnet_application_attach (&attach);
+  vec_free (attach.name);
+  SESSION_TEST (!rv, "app attached: %d", rv);
+  app_index = attach.app_index;
+  app_wrk = application_get_default_worker (application_get (app_index));
+
+  /* Half-open of a connect whose transport started to migrate it to another thread */
+  cl_thread = transport_cl_thread ();
+  ho = session_test_ho_alloc (app_wrk);
+  ho_index = ho->session_index;
+  tc.s_index = ho_index;
+  tc.thread_index = cl_thread + 1;
+  tc.flags = TRANSPORT_CONNECTION_F_NO_LOOKUP;
+  session_half_open_migrate_notify (&tc);
+
+  /* App detaches */
+  vnet_app_detach_args_t detach = { .app_index = app_index, .api_client_index = ~0 };
+  vnet_application_detach (&detach);
+  ho = session_get (ho_index, cl_thread);
+  SESSION_TEST (ho->session_state == SESSION_STATE_CLOSED, "half-open should be closed");
+
+  /* Migration ends, finds the half-open closed and deletes it */
+  rv = session_half_open_migrated_notify (&tc);
+  SESSION_TEST (rv, "migration should delete the half-open");
+  while (session_get_if_valid (ho_index, cl_thread) && ++tries < 100)
+    ct_sp_run (vm);
+  SESSION_TEST (!session_get_if_valid (ho_index, cl_thread), "half-open should be freed");
+
+  return 0;
+}
+
 static volatile u32 ct_hc_srv_rx, ct_hc_srv_rx_at_close, ct_hc_srv_tx, ct_hc_cli_rx,
   ct_hc_cli_rx_at_close;
 
@@ -6034,6 +6085,8 @@ session_test (vlib_main_t * vm,
 	res = session_test_drain_ho_cleanup (vm, input);
       else if (unformat (input, "ho-delete-rpc"))
 	res = session_test_ho_delete_rpc (vm, input);
+      else if (unformat (input, "ho-migrating-cleanup"))
+	res = session_test_ho_migrating_cleanup (vm, input);
       else if (unformat (input, "worker-update"))
 	res = session_test_worker_update (vm, input);
       else if (unformat (input, "all"))
@@ -6081,6 +6134,8 @@ session_test (vlib_main_t * vm,
 	  if ((res = session_test_ct_refuse_closed (vm, input)))
 	    goto done;
 	  if ((res = session_test_ho_delete_rpc (vm, input)))
+	    goto done;
+	  if ((res = session_test_ho_migrating_cleanup (vm, input)))
 	    goto done;
 	  if ((res = session_test_segment_handles (vm, input)))
 	    goto done;
