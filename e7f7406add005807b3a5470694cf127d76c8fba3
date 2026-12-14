@@ -1,0 +1,27 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "3b1afae5_ff8c1d4e",
+        "filename": "test/test_ikev2.py",
+        "patchSetId": 1
+      },
+      "lineNbr": 935,
+      "author": {
+        "id": 3383
+      },
+      "writtenOn": "2026-12-14T16:20:10Z",
+      "side": 1,
+      "message": "This filter misses IKEv2 requests over UDP port 4500. Scapy can decode them as ESP, and get_ike_header() already handles this case at lines 1199-1219. RFC 7296, Section 2.23 requires a four-byte Non-ESP Marker before the IKE header. Reading flags before stripping the marker also reads the wrong offset.\n\nCheck the Non-ESP Marker and decode the IKE header before reading the Response flag. Keep actual ESP packets visible to the test. TestInitiatorNATPortRekey also uses a translated port (4500 to 62000, line 3003).\n\nThree other captures of retransmitted VPP requests still omit this filter:\n- IKE SA rekey at line 3518;\n- old IKE SA Delete (send_and_expect) at line 3590;\n- Child SA Delete at line 3918.\n\nAlso, comparing p.time only against first hides consecutive duplicates after the first retransmission. For identical packets at 0, 1.5, and 1.501 s, the filter drops both later copies.\n\nKeep the explicit retransmission tests at lines 2950-2955 and 3328-3331 unfiltered, and preserve idempotence across repeated _get_capture() pcap reads.",
+      "range": {
+        "startLine": 935,
+        "startChar": 0,
+        "endLine": 940,
+        "endChar": 56
+      },
+      "revId": "e7f7406add005807b3a5470694cf127d76c8fba3",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
