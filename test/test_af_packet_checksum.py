@@ -182,6 +182,9 @@ class TestAfPacketChecksum(TestVPPInterfacesQemu, VppTestCase):
                 if key in values
             ]
             result[role] = {key: values[key] for key in keys}
+            # a SYN which comes twice gets two SYN-ACKs, the client answers
+            # the second one with a challenge ACK and counts it in InErrs
+            result[role]["Tcp:InErrs"] -= values["TcpExt:TCPSYNChallenge"]
         return result
 
     def run_checksum_case(self, version, ip_version, source_gso, tx_checksum):
