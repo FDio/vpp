@@ -14,7 +14,7 @@ func init() {
 	RegisterNoTopoSuite("NoTopoSuiteCutThru", BuiltinVperfVclClientCutThruTest, RedisCutThruTest,
 		LdpIperfTcpCutThruTest, LdpIperfUdpCutThruTest, VclCutThruSegmentsReaderTest,
 		VclCutThruEpolloutAfterEagainTest, VclCutThruServerEpolloutAfterEagainTest,
-		LdpCutThruLateThreadTest, LdpCutThruCloseBlockedTest)
+		LdpCutThruLateThreadTest, LdpCutThruCloseBlockedTest, VclCutThruEpollAddClosedSessionTest)
 	RegisterNoTopoMWTests(RedisCutThruMWTest, LdpIperfTcpCutThruMWTest, LdpIperfUdpCutThruMWTest,
 		BuiltinVperfVclClientCutThruMWTest)
 	RegisterVppProxyTests(LdpWgetVppProxyNginxCutThruTest, LdpWgetVppProxyNginxCutThruSmallFifoTest)
@@ -120,6 +120,13 @@ func VclCutThruEpolloutAfterEagainTest(s *NoTopoSuite) {
 func VclCutThruServerEpolloutAfterEagainTest(s *NoTopoSuite) {
 	o := vclCutThruWaitWritable(s, "-R -E", "-R -D 500", "received ack from client")
 	AssertContains(o, "received 65536 bytes")
+}
+
+// As VclEpollAddClosedSessionTest, over cut-through, so vpp's cleanup of the closed session also
+// deletes the ct segment that holds its fifos before the server's next epoll wait. The server must
+// not free the fifos once the segment is gone.
+func VclCutThruEpollAddClosedSessionTest(s *NoTopoSuite) {
+	vclCutThruWaitWritable(s, "-C", "-C", "epoll wait after closed session cleanup returned 0")
 }
 
 // The writer fills its fifo, then waits for it to be writable, and the reader starts only once

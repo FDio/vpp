@@ -247,6 +247,14 @@ vcl_worker_detach_sessions (vcl_worker_t *wrk)
   if (wrk->post_wait_fn)
     wrk->post_wait_fn (VCL_INVALID_SESSION_INDEX);
 
+  /* Sessions on the segments about to be detached can't use their fifos anymore */
+  pool_foreach (s, wrk->sessions)
+    {
+      if ((s->rx_fifo && hash_get (seg_indices_map, s->rx_fifo->app_segment_index)) ||
+	  (s->ct_rx_fifo && hash_get (seg_indices_map, s->ct_rx_fifo->app_segment_index)))
+	vcl_session_detach_fifos (s);
+    }
+
   vcl_segment_detach_segments (seg_indices);
 
   /* Detach worker's mqs segment */
@@ -673,7 +681,10 @@ vcl_session_detach_fifos (vcl_session_t *s)
 
   clib_rwlock_reader_lock (&vcm->segment_table_lock);
 
+  /* Sessions drop their fifos before their segments are detached, as a detached segment's index
+   * can be reused by another segment */
   fs = fifo_segment_get_segment_if_valid (&vcm->segment_main, s->rx_fifo->app_segment_index);
+  ASSERT (fs && fs->h == s->rx_fifo->fs_hdr);
   if (!fs)
     goto done;
 
@@ -682,6 +693,7 @@ vcl_session_detach_fifos (vcl_session_t *s)
   if (s->ct_rx_fifo)
     {
       fs = fifo_segment_get_segment_if_valid (&vcm->segment_main, s->ct_rx_fifo->app_segment_index);
+      ASSERT (fs && fs->h == s->ct_rx_fifo->fs_hdr);
       if (!fs)
 	goto done;
 
@@ -691,6 +703,8 @@ vcl_session_detach_fifos (vcl_session_t *s)
 
 done:
   clib_rwlock_reader_unlock (&vcm->segment_table_lock);
+  s->rx_fifo = s->tx_fifo = 0;
+  s->ct_rx_fifo = s->ct_tx_fifo = 0;
 }
 
 int
