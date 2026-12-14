@@ -38,7 +38,7 @@ func init() {
 		TlsDtlsLostFlightTest, TlsDtlsPeerCloseTest, TlsServerNameTest, TlsCertChainTest,
 		TlsCertKeyMismatchTest, TlsAsyncCertTest)
 	RegisterTlsTapTests(TlsFinDrainTest, Tls12PeerCloseNotifyTest, Tls13PeerCloseNotifyTest, TlsHandshakeFailAlertTest,
-		Tls12ShutdownRxTest, Tls13ShutdownRxTest, TlsAsyncCertLateReplyTest)
+		Tls12ShutdownRxTest, Tls13ShutdownRxTest, TlsAsyncCertLateReplyTest, TlsDtlsIdleHandshakeTest)
 	RegisterVethStartupTests(TlsUseTestCertInCaTest)
 }
 
@@ -507,6 +507,26 @@ func TlsAsyncCertLateReplyTest(s *TlsTapSuite) {
 	time.Sleep(200 * time.Millisecond)
 	AssertContains(server.Vppctl("show test tls server"), "async cert requests 1")
 	Expect(server.Vppctl("show session")).To(Equal(listeners))
+}
+
+// A datagram that is not a ClientHello opens a dtls session on which the server has nothing to
+// resend. The server must close it once the handshake has waited for the peer long enough.
+func TlsDtlsIdleHandshakeTest(s *TlsTapSuite) {
+	server := s.Containers.ServerVpp.VppInstance
+	address := JoinHostPort(s.Interfaces.Server.Ip4AddressString(), s.Ports.Port1)
+	AssertContains(server.Vppctl("test tls server uri dtls://"+address), "server started")
+	listeners := server.Vppctl("show session")
+	defer tlsTapAddClientAddress(s)()
+
+	conn, err := net.Dial("udp4", address)
+	AssertNil(err)
+	defer conn.Close()
+	_, err = conn.Write([]byte("not a dtls record"))
+	AssertNil(err)
+	Eventually(func() string { return server.Vppctl("show session") }, 5*time.Second, 100*time.Millisecond).
+		ShouldNot(Equal(listeners), "the datagram opens a session")
+	Eventually(func() string { return server.Vppctl("show session") }, 20*time.Second, 500*time.Millisecond).
+		Should(Equal(listeners), "server closed the idle handshake")
 }
 
 // Go TLS also accepts a bare TCP FIN at a record boundary. Keep it distinct
