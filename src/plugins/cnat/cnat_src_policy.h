@@ -45,8 +45,8 @@ typedef struct cnat_src_policy_main_
 
   /* Per proto source ports allocator for snat */
   cnat_src_port_allocator_t (*src_ports)[CNAT_N_SPORT_PROTO];
-  /* Default allocator (points into src_ports[fib_index]) */
-  cnat_src_port_allocator_t *default_src_ports;
+  /* Fib of the default allocator, ~0 if none. Not a pointer, src_ports moves as it grows */
+  u32 default_src_ports_fib_index;
 } cnat_src_policy_main_t;
 
 extern cnat_src_policy_main_t cnat_src_policy_main;
