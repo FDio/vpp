@@ -604,6 +604,7 @@ tcp_ao_test_e2e_one (vlib_main_t *vm, tcp_ao_test_e2e_t *t, u16 port)
   };
   u64 n_errors =
     t->expect == TCP_AO_TEST_E2E_DROP ? tcp_ao_test_listen_errors (vm, t->ao_or_error) : 0;
+  u32 n_ports = transport_port_local_in_use ();
   session_handle_t client_sh, server_sh;
   tcp_e2e_ctx_t _ctx, *ctx = &_ctx;
   transport_ao_info_t info, client_info;
@@ -685,6 +686,10 @@ tcp_ao_test_e2e_one (vlib_main_t *vm, tcp_ao_test_e2e_t *t, u16 port)
 
 done:
   if (!tcp_e2e_teardown (vm, ctx))
+    rv = 1;
+  /* also the port of a connect the listener dropped, which the client's detach cleans up */
+  if (!TCP_AO_TEST (transport_port_local_in_use () == n_ports, "%s: local ports %u -> %u", t->name,
+		    n_ports, transport_port_local_in_use ()))
     rv = 1;
   return rv;
 }

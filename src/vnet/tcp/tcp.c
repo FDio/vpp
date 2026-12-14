@@ -530,6 +530,11 @@ tcp_session_cleanup_ho (u32 conn_index)
   tc = tcp_ho_connection_get (conn_index);
   wrk = tcp_get_worker (tc->c_thread_index);
   tcp_timer_reset (&wrk->timer_wheel, tc, TCP_TIMER_RETRANSMIT_SYN);
+  /* The app detached before the connect completed, so the half-open still holds the local port.
+   * Once done, the new connection holds it or tcp_connection_cleanup released it */
+  if (!(tc->flags & TCP_CONN_HALF_OPEN_DONE))
+    transport_release_local_endpoint (TRANSPORT_PROTO_TCP, tc->c_fib_index, &tc->c_lcl_ip,
+				      tc->c_lcl_port);
   tcp_half_open_connection_free (tc);
 }
 
