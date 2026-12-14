@@ -253,6 +253,11 @@ ct_accept_one (clib_thread_index_t thread_index, u32 ho_index)
   session_t *ss, *ll;
   int rv;
 
+  /* Unlikely but half-open session and transport could have been freed. Check before the client ct
+   * alloc, which can reuse the freed half-open's index if on the half-opens' thread */
+  if (PREDICT_FALSE (!ct_half_open_get (ho_index)))
+    return;
+
   /*
    * Alloc client ct and initialize from ho
    */
@@ -260,13 +265,6 @@ ct_accept_one (clib_thread_index_t thread_index, u32 ho_index)
   cct_index = cct->c_c_index;
 
   ho = ct_half_open_get (ho_index);
-
-  /* Unlikely but half-open session and transport could have been freed */
-  if (PREDICT_FALSE (!ho))
-    {
-      ct_connection_free (cct);
-      return;
-    }
 
   clib_memcpy (cct, ho, sizeof (*ho));
   cct->c_c_index = cct_index;
