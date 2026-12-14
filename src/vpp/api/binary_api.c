@@ -68,13 +68,11 @@ static void
 bapi_register_client (api_main_t *am, bapi_test_main_t *bm)
 {
   vl_api_registration_t **regpp, *regp;
-  void *oldheap;
 
   if (bm->client_index != ~0)
     return;
 
   pool_get (am->vl_clients, regpp);
-  oldheap = vl_msg_push_heap ();
   *regpp = clib_mem_alloc (sizeof (vl_api_registration_t));
   regp = *regpp;
   clib_memset (regp, 0, sizeof (*regp));
@@ -86,7 +84,6 @@ bapi_register_client (api_main_t *am, bapi_test_main_t *bm)
   regp->vl_input_queue = am->shmem_hdr->vl_input_queue;
   regp->name = format (0, "binary-api");
   vec_add1 (regp->name, 0);
-  vl_msg_pop_heap (oldheap);
 
   bm->client_index = vl_msg_api_handle_from_index_and_epoch (regp->vl_api_registration_pool_index,
 							     am->shmem_hdr->application_restarts);
