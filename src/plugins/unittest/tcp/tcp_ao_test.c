@@ -689,6 +689,28 @@ done:
   return rv;
 }
 
+/* Probe the chained hash API used by TCP-MD5 without depending on private TCP state. */
+static int
+tcp_ao_test_md5_available (vlib_main_t *vm)
+{
+  u8 digest[TCP_OPTION_LEN_MD5 - 2] = {};
+  vnet_crypto_op_chunk_t chunk = { .src = digest, .len = sizeof (digest) };
+  vnet_crypto_hash_ctx_t *ctx = vnet_crypto_hash_ctx_create (VNET_CRYPTO_HASH_ALG_MD5);
+  vnet_crypto_hash_op_t op;
+
+  if (ctx == 0)
+    return 0;
+  vnet_crypto_hash_op_init (&op);
+  op.ctx = ctx;
+  op.flags = VNET_CRYPTO_OP_FLAG_CHAINED_BUFFERS;
+  op.chunk_index = 0;
+  op.n_chunks = 1;
+  op.digest = digest;
+  vnet_crypto_process_hash_ops (vm, &op, &chunk, 1);
+  vnet_crypto_hash_ctx_destroy (ctx);
+  return op.status == VNET_CRYPTO_OP_STATUS_COMPLETED;
+}
+
 static int
 tcp_ao_test_e2e (vlib_main_t *vm)
 {
@@ -820,10 +842,24 @@ tcp_ao_test_e2e (vlib_main_t *vm)
       .ao_or_error = TCP_ERROR_AO_MISSING,
     },
   };
-  int rv = 0;
+  int rv = 0, md5_available = tcp_ao_test_md5_available (vm);
 
   for (u32 i = 0; i < ARRAY_LEN (tests); i++)
-    rv |= tcp_ao_test_e2e_one (vm, tests + i, 2310 + i);
+    {
+      tcp_ao_test_e2e_t *t = tests + i;
+      int needs_md5 = 0;
+
+      for (u32 j = 0; j < t->n_client_keys; j++)
+	needs_md5 |= t->client_keys[j].alg == TRANSPORT_AO_ALG_TCP_MD5;
+      for (u32 j = 0; j < t->n_server_keys; j++)
+	needs_md5 |= t->server_keys[j].alg == TRANSPORT_AO_ALG_TCP_MD5;
+      if (needs_md5 && !md5_available)
+	{
+	  vlib_cli_output (vm, "SKIP: %s (MD5 unavailable)", t->name);
+	  continue;
+	}
+      rv |= tcp_ao_test_e2e_one (vm, t, 2310 + i);
+    }
   return rv;
 }
 
