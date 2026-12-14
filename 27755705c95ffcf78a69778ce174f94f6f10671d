@@ -1,0 +1,72 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "3e337da2_b416fb05",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 153
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 9
+      },
+      "writtenOn": "2026-12-14T18:20:05Z",
+      "side": 1,
+      "message": "Thanks for the rework, removing the pppd code and the OpenSSL dependency addresses the main technical concerns from my previous review.\n\nThe licensing question is still open. 11 files still carry \"Copyright (c) 2017 RaydoNetworks.\" (node.c, pppoeclient.api, pppoeclient.c, pppoeclient.h, pppoeclient_api.c, pppoeclient_error.def, pppox/cli.c, pppox/node.c, pppox/pppox.c, pppox/pppox.h and pppox/pppox_error.def), so parts of the plugin are still derived from the out-of-tree RaydoNetworks project.\n\nUnder which licence was that code released, and is it OK to relicense it as Apache-2.0? Please point to the original repository and its licence, and get the TSC or LF legal to confirm this is acceptable in-tree before this can go forward.\n\nWe already have src/plugins/pppoe, the access concentrator side data plane, and this change adds a second copy of the PPPoE header and tag definitions, encapsulation and decapsulation, and a device-input feature on the same ethertypes. Would you consider consolidating both into a single plugin, src/plugins/pppoe, with the client added to it and the common code shared? That plugin currently has no maintainer, so it would also be great if you are willing to maintain it.\n\nThe DHCPv6 state in the client details (show output and the API) is read by looking up dhcp_plugin.so symbols with vlib_get_plugin_symbol() in several places, with the function prototypes repeated in this plugin. That is a hidden run-time dependency on the dhcp plugin. Please either drop it, as the same state is available from the dhcp plugin itself, or do it the way other plugins export functions: an export.h in the dhcp plugin with the function types, the __clib_export declarations used inside the dhcp plugin, and static inline wrappers doing the vlib_get_plugin_symbol() lookup for the other plugins, see src/plugins/soft-rss/export.h (src/plugins/snort/export.h is another example of an export.h).\n\nIf possible, please also provide user documentation for the plugin: how to set up a client against a BRAS, the authentication options, VLAN/QinQ use, and how to check the session state. It goes to an .rst file in the plugin directory with a symlink in docs/plugins/, like src/plugins/ssh/ssh.rst, and then shows up in the plugins section of the user documentation:\n\nhttps://s3-docs.fd.io/vpp/27.02/plugins/index.html",
+      "revId": "27755705c95ffcf78a69778ce174f94f6f10671d",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "4d444500_1fcd0874",
+        "filename": "src/plugins/pppoeclient/pppoeclient.c",
+        "patchSetId": 153
+      },
+      "lineNbr": 4,
+      "author": {
+        "id": 9
+      },
+      "writtenOn": "2026-12-14T18:20:05Z",
+      "side": 1,
+      "message": "This file, like 10 others, still carries the RaydoNetworks copyright, see my patchset level comment about the origin and licence of that code.",
+      "revId": "27755705c95ffcf78a69778ce174f94f6f10671d",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "623db852_04f0664d",
+        "filename": "src/plugins/pppoeclient/pppoeclient.c",
+        "patchSetId": 153
+      },
+      "lineNbr": 4889,
+      "author": {
+        "id": 9
+      },
+      "writtenOn": "2026-12-14T18:20:05Z",
+      "side": 1,
+      "message": "Please convert the CLI commands to the declarative CLI (.args \u003d CLI_ARGS (...) and a handler taking cli_ctx_t), instead of parsing the input with unformat. This applies to all 18 commands in this file and to the one in pppox/cli.c. The declarative CLI gives consistent syntax, help and completion, and makes structured output possible:\n\nhttps://s3-docs.fd.io/vpp/27.02/developer/corearchitecture/cli.html",
+      "revId": "27755705c95ffcf78a69778ce174f94f6f10671d",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "ed4987c7_6d709f6a",
+        "filename": "src/plugins/pppoeclient/pppoeclient.c",
+        "patchSetId": 153
+      },
+      "lineNbr": 4889,
+      "author": {
+        "id": 9
+      },
+      "writtenOn": "2026-12-14T18:20:05Z",
+      "side": 1,
+      "message": "Please also consider adding YAML configuration, so the clients can be configured declaratively in the startup config next to the interfaces they run on, instead of only through the CLI and API. src/plugins/tap/config.c is an example of an interface type defined that way:\n\nhttps://s3-docs.fd.io/vpp/27.02/developer/corearchitecture/config.html",
+      "revId": "27755705c95ffcf78a69778ce174f94f6f10671d",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
