@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import re
 import unittest
 
 from framework import VppTestCase
@@ -1469,6 +1470,87 @@ class TestCNatSourceNAT(CnatCommonTestCase):
         self.assertEqual(err6, n_pkts - N_SESSIONS_MAX + N_SESSIONS_PER_VRF + 1)
 
         self.vapi.cnat_session_purge()
+
+
+@unittest.skipIf("cnat" in config.excluded_plugins, "Exclude CNAT plugin tests")
+class TestCNatSourceNATDefaultFib(CnatCommonTestCase):
+    """CNat Source NAT with the default policy in a fib without its own"""
+
+    @classmethod
+    def setUpClass(cls):
+        super(TestCNatSourceNATDefaultFib, cls).setUpClass()
+
+    @classmethod
+    def tearDownClass(cls):
+        super(TestCNatSourceNATDefaultFib, cls).tearDownClass()
+
+    def setUp(self):
+        super(TestCNatSourceNATDefaultFib, self).setUp()
+
+        self.table = VppIpTable(self, 10)
+        self.table.add_vpp_config()
+        self.create_pg_interfaces(range(3))
+        self.pg1.generate_remote_hosts(2)
+        for i in self.pg_interfaces:
+            i.set_table_ip4(10)
+            i.admin_up()
+            i.config_ip4()
+            i.resolve_arp()
+            i.configure_ipv4_neighbors()
+        out = self.vapi.cli("show ip fib table 10")
+        self.fib_index = int(re.search(r"fib_index:(\d+)", out).group(1))
+
+    def tearDown(self):
+        for pg in (self.pg0, self.pg1):
+            self.vapi.feature_cnat_enable_disable(
+                sw_if_index=pg.sw_if_index, enable_disable=False
+            )
+        for fib_index in (self.fib_index + 2, 0):
+            self.vapi.cnat_set_snat_addresses_v2(
+                fwd_fib_index=fib_index, ret_fib_index=0, sw_if_index=INVALID_INDEX
+            )
+        self.vapi.cnat_session_purge()
+        for i in self.pg_interfaces:
+            i.unconfig_ip4()
+            i.set_table_ip4(0)
+            i.admin_down()
+        self.table.remove_vpp_config()
+        super(TestCNatSourceNATDefaultFib, self).tearDown()
+
+    def test_snat_default_fib(self):
+        """CNat Source NAT a fib without its own policy with the default"""
+        flags = VppEnum.vl_api_cnat_snat_policy_flags_t
+        # A policy for a higher fib, before the default, so the fib of the interfaces has no port
+        # allocator of its own
+        self.vapi.cnat_set_snat_addresses_v2(
+            fwd_fib_index=self.fib_index + 2,
+            ret_fib_index=0,
+            snat_ip4="192.0.2.10",
+            sw_if_index=INVALID_INDEX,
+        )
+        self.vapi.cnat_set_snat_addresses_v2(
+            fwd_fib_index=0,
+            ret_fib_index=self.fib_index,
+            snat_ip4=self.pg2.remote_hosts[0].ip4,
+            sw_if_index=INVALID_INDEX,
+            flags=flags.CNAT_SNAT_POLICY_F_USE_AS_DEFAULT,
+        )
+        # The output feature snats with the policy and the ports of the packet's fib
+        for pg in (self.pg0, self.pg1):
+            self.vapi.feature_cnat_enable_disable(
+                sw_if_index=pg.sw_if_index, enable_disable=True
+            )
+
+        # The fib uses the default policy, so it must also use the default's ports
+        p = (
+            Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+            / IP(src=self.pg0.remote_ip4, dst=self.pg1.remote_hosts[0].ip4)
+            / UDP(sport=1234, dport=6661)
+            / Raw()
+        )
+        rxs = self.send_and_expect(self.pg0, p * N_PKTS, self.pg1)
+        for rx in rxs:
+            self.assertEqual(rx[IP].src, self.pg2.remote_hosts[0].ip4)
 
 
 @unittest.skipIf("cnat" in config.excluded_plugins, "Exclude CNAT plugin tests")
