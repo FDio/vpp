@@ -170,7 +170,7 @@ vac_rx_thread_fn (void *arg)
 	    rmp->_vl_msg_id = ntohs (VL_API_MEMCLNT_KEEPALIVE_REPLY);
 	    rmp->context = mp->context;
 	    shmem_hdr = am->shmem_hdr;
-	    vl_msg_api_send_shmem (shmem_hdr->vl_input_queue, (u8 *) &rmp);
+	    vl_msg_api_send_shmem (vl_shmem_get_input_queue (shmem_hdr), (u8 *) &rmp);
 	    vl_msg_api_free ((void *) msg);
 	    break;
 
@@ -457,7 +457,7 @@ again:
 	  rmp->_vl_msg_id = ntohs (VL_API_MEMCLNT_KEEPALIVE_REPLY);
 	  rmp->context = mp->context;
 	  shmem_hdr = am->shmem_hdr;
-	  vl_msg_api_send_shmem (shmem_hdr->vl_input_queue, (u8 *) &rmp);
+	  vl_msg_api_send_shmem (vl_shmem_get_input_queue (shmem_hdr), (u8 *) &rmp);
 	  vl_msg_api_free ((void *) msg);
 	  /*
 	   * Python code is blissfully unaware of these pings, so
@@ -528,7 +528,7 @@ vac_write (char *p, int l)
 
   memcpy (mp, p, l);
   mp->client_index = vac_client_index ();
-  q = am->shmem_hdr->vl_input_queue;
+  q = vl_shmem_get_input_queue (am->shmem_hdr);
   rv = svm_queue_add (q, (u8 *) &mp, 0);
   if (rv != 0)
     {

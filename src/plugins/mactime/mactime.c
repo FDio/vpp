@@ -244,7 +244,7 @@ mactime_send_create_entry_message (u8 * mac_address)
   /* $$$ config: create allow / drop / range */
   mp->allow = 1;
   mp->is_add = 1;
-  vl_msg_api_send_shmem (shmem_hdr->vl_input_queue, (u8 *) & mp);
+  vl_msg_api_send_shmem (vl_shmem_get_input_queue (shmem_hdr), (u8 *) &mp);
 }
 
 /* the rule of a source MAC address to add or to delete */

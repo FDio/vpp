@@ -347,7 +347,7 @@ vac_rx_thread_fn (private_vac_t *this)
 	      rmp->_vl_msg_id = ntohs (msg_id);
 	      rmp->context = mp->context;
 	      shmem_hdr = am->shmem_hdr;
-	      vl_msg_api_send_shmem (shmem_hdr->vl_input_queue, (u8 *) &rmp);
+	      vl_msg_api_send_shmem (vl_shmem_get_input_queue (shmem_hdr), (u8 *) &rmp);
 	      vl_msg_api_free ((void *) msg);
 	      DBG3 (DBG_KNL, "vac received keepalive %d",
 		    msg_id_memclnt_keepalive);
@@ -420,7 +420,7 @@ vac_write (private_vac_t *this, char *p, int l, uint32_t ctx)
   memcpy (mp, p, l);
   mp->client_index = am->my_client_index;
   mp->context = ctx;
-  q = am->shmem_hdr->vl_input_queue;
+  q = vl_shmem_get_input_queue (am->shmem_hdr);
   if (svm_queue_add (q, (u8 *) &mp, 0))
     {
       DBG1 (DBG_KNL, "vac vpe_api_write failed");

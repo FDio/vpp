@@ -659,14 +659,14 @@ vapi_shm_client_connect (vapi_ctx_t ctx, const char *name, int ctx_quota,
 
   shmem_hdr = am->shmem_hdr;
 
-  if (shmem_hdr == 0 || shmem_hdr->vl_input_queue == 0)
+  if (shmem_hdr == 0 || vl_shmem_get_input_queue (shmem_hdr) == 0)
     {
       clib_warning ("shmem_hdr / input queue NULL");
       return VAPI_ECON_FAIL;
     }
 
   clib_mem_unpoison (shmem_hdr, sizeof (*shmem_hdr));
-  VL_MSG_API_SVM_QUEUE_UNPOISON (shmem_hdr->vl_input_queue);
+  VL_MSG_API_SVM_QUEUE_UNPOISON (vl_shmem_get_input_queue (shmem_hdr));
 
   oldheap = vl_msg_push_heap ();
   vl_input_queue =
@@ -684,7 +684,7 @@ vapi_shm_client_connect (vapi_ctx_t ctx, const char *name, int ctx_quota,
   strncpy ((char *) mp->name, name, sizeof (mp->name) - 1);
   mp->keepalive = keepalive;
 
-  vl_msg_api_send_shmem (shmem_hdr->vl_input_queue, (u8 *) &mp);
+  vl_msg_api_send_shmem (vl_shmem_get_input_queue (shmem_hdr), (u8 *) &mp);
 
   while (1)
     {
@@ -809,7 +809,7 @@ vapi_shm_client_send_disconnect (vapi_ctx_t ctx, u8 do_cleanup)
 
   ASSERT (am->vlib_rp);
   shmem_hdr = am->shmem_hdr;
-  ASSERT (shmem_hdr && shmem_hdr->vl_input_queue);
+  ASSERT (shmem_hdr && vl_shmem_get_input_queue (shmem_hdr));
 
   mp = vl_msg_api_alloc (sizeof (vl_api_memclnt_delete_t));
   clib_memset (mp, 0, sizeof (*mp));
@@ -817,7 +817,7 @@ vapi_shm_client_send_disconnect (vapi_ctx_t ctx, u8 do_cleanup)
   mp->index = ctx->my_client_index;
   mp->do_cleanup = do_cleanup;
 
-  vl_msg_api_send_shmem (shmem_hdr->vl_input_queue, (u8 *) &mp);
+  vl_msg_api_send_shmem (vl_shmem_get_input_queue (shmem_hdr), (u8 *) &mp);
 }
 
 static vapi_error_e
@@ -1471,7 +1471,7 @@ vapi_shm_send (vapi_ctx_t ctx, void *msg)
 {
   int rv = VAPI_OK;
   int tmp;
-  svm_queue_t *q = vlibapi_get_main ()->shmem_hdr->vl_input_queue;
+  svm_queue_t *q = vl_shmem_get_input_queue (vlibapi_get_main ()->shmem_hdr);
 #if VAPI_DEBUG
   vapi_debug_log (ctx, msg, "send");
 #endif
@@ -1515,7 +1515,7 @@ static vapi_error_e
 vapi_shm_send2 (vapi_ctx_t ctx, void *msg1, void *msg2)
 {
   vapi_error_e rv = VAPI_OK;
-  svm_queue_t *q = vlibapi_get_main ()->shmem_hdr->vl_input_queue;
+  svm_queue_t *q = vl_shmem_get_input_queue (vlibapi_get_main ()->shmem_hdr);
 #if VAPI_DEBUG
   vapi_debug_log (ctx, msg1, "send2");
   vapi_debug_log (ctx, msg2, "send2");

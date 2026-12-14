@@ -92,6 +92,13 @@ typedef struct vl_shmem_hdr_
   u32 clib_file_index;
 } vl_shmem_hdr_t;
 
+/* the queue of vpp, where the clients send their messages */
+static_always_inline svm_queue_t *
+vl_shmem_get_input_queue (vl_shmem_hdr_t *hdr)
+{
+  return hdr->vl_input_queue;
+}
+
 #define VL_SHM_VERSION 2
 #define VL_API_EPOCH_MASK 0xFF
 #define VL_API_EPOCH_SHIFT 8

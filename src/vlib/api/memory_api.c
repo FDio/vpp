@@ -56,7 +56,7 @@ memclnt_queue_callback (vlib_main_t * vm)
       if (shmem_hdr == 0)
 	return;
 
-      q = shmem_hdr->vl_input_queue;
+      q = vl_shmem_get_input_queue (shmem_hdr);
       if (q == 0)
 	return;
 
@@ -67,7 +67,7 @@ memclnt_queue_callback (vlib_main_t * vm)
 	  svm_region_t *vlib_rp = am->vlib_private_rps[i];
 
 	  shmem_hdr = (void *) vlib_rp->user_ctx;
-	  q = shmem_hdr->vl_input_queue;
+	  q = vl_shmem_get_input_queue (shmem_hdr);
 	  vec_add1 (vl_api_queue_cursizes, &q->cursize);
 	}
     }
@@ -485,7 +485,7 @@ vl_api_memclnt_keepalive_t_handler (vl_api_memclnt_keepalive_t * mp)
   clib_memset (rmp, 0, sizeof (*rmp));
   rmp->_vl_msg_id = ntohs (VL_API_MEMCLNT_KEEPALIVE_REPLY);
   rmp->context = clib_host_to_net_u32 (mp->context);
-  vl_msg_api_send_shmem (shmem_hdr->vl_input_queue, (u8 *) & rmp);
+  vl_msg_api_send_shmem (vl_shmem_get_input_queue (shmem_hdr), (u8 *) &rmp);
 }
 
 /*
@@ -561,7 +561,7 @@ vl_mem_api_init (void)
   vlib_set_queue_signal_callback (vm, memclnt_queue_callback);
 
   shm = am->shmem_hdr;
-  ASSERT (shm && shm->vl_input_queue);
+  ASSERT (shm && vl_shmem_get_input_queue (shm));
 
   /* Make a note so we can always find the primary region easily */
   am->vlib_primary_rp = am->vlib_rp;
@@ -892,7 +892,7 @@ void_mem_api_handle_msg_i (api_main_t * am, svm_region_t * vlib_rp,
   svm_queue_t *q;
   uword mp;
 
-  q = ((vl_shmem_hdr_t *) (void *) vlib_rp->user_ctx)->vl_input_queue;
+  q = vl_shmem_get_input_queue ((void *) vlib_rp->user_ctx);
 
   if (!svm_queue_sub2 (q, (u8 *) & mp))
     {

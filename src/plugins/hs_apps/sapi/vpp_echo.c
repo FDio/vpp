@@ -89,7 +89,7 @@ connect_to_vpp (echo_main_t *em)
       ECHO_FAIL (ECHO_FAIL_INIT_SHM_API, "init shm api failed");
       return -1;
     }
-  em->vl_input_queue = am->shmem_hdr->vl_input_queue;
+  em->vl_input_queue = vl_shmem_get_input_queue (am->shmem_hdr);
   em->my_client_index = am->my_client_index;
   return 0;
 }

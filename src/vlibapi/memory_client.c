@@ -154,14 +154,14 @@ vl_client_connect (const char *name, int ctx_quota, int input_queue_size)
 
   shmem_hdr = am->shmem_hdr;
 
-  if (shmem_hdr == 0 || shmem_hdr->vl_input_queue == 0)
+  if (shmem_hdr == 0 || vl_shmem_get_input_queue (shmem_hdr) == 0)
     {
       clib_warning ("shmem_hdr / input queue NULL");
       return -1;
     }
 
   clib_mem_unpoison (shmem_hdr, sizeof (*shmem_hdr));
-  VL_MSG_API_SVM_QUEUE_UNPOISON (shmem_hdr->vl_input_queue);
+  VL_MSG_API_SVM_QUEUE_UNPOISON (vl_shmem_get_input_queue (shmem_hdr));
 
   oldheap = vl_msg_push_heap ();
   vl_input_queue = svm_queue_alloc_and_init (input_queue_size, sizeof (uword),
@@ -179,7 +179,7 @@ vl_client_connect (const char *name, int ctx_quota, int input_queue_size)
   mp->input_queue = (uword) vl_input_queue;
   strncpy ((char *) mp->name, name, sizeof (mp->name) - 1);
 
-  vl_msg_api_send_shmem (shmem_hdr->vl_input_queue, (u8 *) & mp);
+  vl_msg_api_send_shmem (vl_shmem_get_input_queue (shmem_hdr), (u8 *) &mp);
 
   while (1)
     {
@@ -243,7 +243,7 @@ vl_client_send_disconnect (u8 do_cleanup)
 
   ASSERT (am->vlib_rp);
   shmem_hdr = am->shmem_hdr;
-  ASSERT (shmem_hdr && shmem_hdr->vl_input_queue);
+  ASSERT (shmem_hdr && vl_shmem_get_input_queue (shmem_hdr));
 
   mp = vl_msg_api_alloc (sizeof (vl_api_memclnt_delete_t));
   clib_memset (mp, 0, sizeof (*mp));
@@ -252,7 +252,7 @@ vl_client_send_disconnect (u8 do_cleanup)
   mp->handle = (uword) am->my_registration;
   mp->do_cleanup = do_cleanup;
 
-  vl_msg_api_send_shmem (shmem_hdr->vl_input_queue, (u8 *) & mp);
+  vl_msg_api_send_shmem (vl_shmem_get_input_queue (shmem_hdr), (u8 *) &mp);
 }
 
 int
@@ -326,7 +326,7 @@ vl_api_memclnt_keepalive_t_handler (vl_api_memclnt_keepalive_t * mp)
   clib_memset (rmp, 0, sizeof (*rmp));
   rmp->_vl_msg_id = ntohs (VL_API_MEMCLNT_KEEPALIVE_REPLY);
   rmp->context = mp->context;
-  vl_msg_api_send_shmem (shmem_hdr->vl_input_queue, (u8 *) & rmp);
+  vl_msg_api_send_shmem (vl_shmem_get_input_queue (shmem_hdr), (u8 *) &rmp);
 }
 
 #define foreach_api_msg                         \
@@ -570,7 +570,7 @@ vl_client_get_first_plugin_msg_id (const char *plugin_name)
       mp->client_index = am->my_client_index;
       strncpy ((char *) mp->name, plugin_name, sizeof (mp->name) - 1);
 
-      vl_msg_api_send_shmem (am->shmem_hdr->vl_input_queue, (u8 *) & mp);
+      vl_msg_api_send_shmem (vl_shmem_get_input_queue (am->shmem_hdr), (u8 *) &mp);
 
       /* Synchronously wait for the answer */
       timeout = clib_time_now (&clib_time) + 1.0;

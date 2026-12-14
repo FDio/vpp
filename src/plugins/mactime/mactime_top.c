@@ -127,7 +127,7 @@ connect_to_vpp (char *name, char *socket_name)
   if (vl_socket_client_init_shm (0, 1 /* want_pthread */))
     return -1;
 
-  mm->vl_input_queue = am->shmem_hdr->vl_input_queue;
+  mm->vl_input_queue = vl_shmem_get_input_queue (am->shmem_hdr);
   mm->my_client_index = am->my_client_index;
 
   msg_base_lookup_name = format (0, "mactime_%08x%c", api_version, 0);

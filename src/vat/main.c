@@ -165,7 +165,7 @@ do_one_file (vat_main_t * vam)
 	  vat_main_t *vam = &vat_main;
 	  api_main_t *am = vlibapi_get_main ();
 
-	  vam->vl_input_queue = am->shmem_hdr->vl_input_queue;
+	  vam->vl_input_queue = vl_shmem_get_input_queue (am->shmem_hdr);
 	  vam->my_client_index = am->my_client_index;
 	  vam->client_index_invalid = 0;
 	}

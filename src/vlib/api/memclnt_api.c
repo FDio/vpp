@@ -323,7 +323,7 @@ send_one_plugin_msg_ids_msg (u8 *name, u16 first_msg_id, u16 last_msg_id)
   mp->first_msg_id = clib_host_to_net_u16 (first_msg_id);
   mp->last_msg_id = clib_host_to_net_u16 (last_msg_id);
 
-  q = shmem_hdr->vl_input_queue;
+  q = vl_shmem_get_input_queue (shmem_hdr);
 
   vl_msg_api_send_shmem (q, (u8 *) &mp);
 }
@@ -406,7 +406,7 @@ vl_api_clnt_process (vlib_main_t *vm, vlib_node_runtime_t *node,
     }
 
   shm = am->shmem_hdr;
-  q = shm->vl_input_queue;
+  q = vl_shmem_get_input_queue (shm);
 
   e = vlib_call_init_exit_functions (vm, &vgm->api_init_function_registrations,
 				     1 /* call_once */, 1 /* is_global */);
