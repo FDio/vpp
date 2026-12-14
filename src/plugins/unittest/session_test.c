@@ -5498,31 +5498,42 @@ session_test_ho_delete_rpc (vlib_main_t *vm, unformat_input_t *input)
   return 0;
 }
 
+static u32 ho_mc_n_cleanups;
+
+static void
+ho_mc_cleanup_cb (session_t *s)
+{
+  ho_mc_n_cleanups += 1;
+}
+
 /*
  * A half-open cleaned up while its transport migrates it is only closed, and the end of the
- * migration deletes it
+ * migration deletes it. If the app worker is freed meanwhile and a new app reuses its index, the
+ * delete notification must not reach the new app
  */
 static int
 session_test_ho_migrating_cleanup (vlib_main_t *vm, unformat_input_t *input)
 {
   session_cb_vft_t cbs = placeholder_session_cbs;
   u64 options[APP_OPTIONS_N_OPTIONS] = { 0 };
-  u32 app_index, cl_thread, ho_index, tries = 0;
+  u32 app_index, wrk_index, cl_thread, ho_index, tries = 0;
   transport_connection_t tc = {};
   app_worker_t *app_wrk;
   session_t *ho;
   int rv;
 
+  ho_mc_n_cleanups = 0;
+  cbs.half_open_cleanup_callback = ho_mc_cleanup_cb;
   options[APP_OPTIONS_FLAGS] = APP_OPTIONS_FLAGS_IS_BUILTIN;
   vnet_app_attach_args_t attach = { .api_client_index = ~0,
 				    .options = options,
 				    .session_cb_vft = &cbs,
 				    .name = format (0, "session_test_ho_mc_app") };
   rv = vnet_application_attach (&attach);
-  vec_free (attach.name);
   SESSION_TEST (!rv, "app attached: %d", rv);
   app_index = attach.app_index;
   app_wrk = application_get_default_worker (application_get (app_index));
+  wrk_index = app_wrk->wrk_index;
 
   /* Half-open of a connect whose transport started to migrate it to another thread */
   cl_thread = transport_cl_thread ();
@@ -5533,11 +5544,20 @@ session_test_ho_migrating_cleanup (vlib_main_t *vm, unformat_input_t *input)
   tc.flags = TRANSPORT_CONNECTION_F_NO_LOOKUP;
   session_half_open_migrate_notify (&tc);
 
-  /* App detaches */
+  /* App detaches and a new one reuses its app worker index */
   vnet_app_detach_args_t detach = { .app_index = app_index, .api_client_index = ~0 };
   vnet_application_detach (&detach);
   ho = session_get (ho_index, cl_thread);
   SESSION_TEST (ho->session_state == SESSION_STATE_CLOSED, "half-open should be closed");
+  SESSION_TEST (ho->app_wrk_index == APP_INVALID_INDEX,
+		"half-open should be detached from the app worker");
+  rv = vnet_application_attach (&attach);
+  vec_free (attach.name);
+  SESSION_TEST (!rv, "new app attached: %d", rv);
+  app_index = attach.app_index;
+  app_wrk = application_get_default_worker (application_get (app_index));
+  if (app_wrk->wrk_index != wrk_index)
+    vlib_cli_output (vm, "new app did not reuse the app worker index");
 
   /* Migration ends, finds the half-open closed and deletes it */
   rv = session_half_open_migrated_notify (&tc);
@@ -5545,7 +5565,12 @@ session_test_ho_migrating_cleanup (vlib_main_t *vm, unformat_input_t *input)
   while (session_get_if_valid (ho_index, cl_thread) && ++tries < 100)
     ct_sp_run (vm);
   SESSION_TEST (!session_get_if_valid (ho_index, cl_thread), "half-open should be freed");
+  SESSION_TEST (!ho_mc_n_cleanups, "new app should not be told of the half-open's cleanup");
+  app_wrk = application_get_default_worker (application_get (app_index));
+  SESSION_TEST (!pool_elts (app_wrk->half_open_table), "new app's half-open table should be empty");
 
+  detach.app_index = app_index;
+  vnet_application_detach (&detach);
   return 0;
 }
 
