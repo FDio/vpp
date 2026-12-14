@@ -22,6 +22,24 @@
       },
       "revId": "e7f7406add005807b3a5470694cf127d76c8fba3",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "d83b82b6_7694e07d",
+        "filename": "test/test_ikev2.py",
+        "patchSetId": 1
+      },
+      "lineNbr": 935,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-14T16:35:49Z",
+      "side": 1,
+      "message": "Thanks, all done in PS2:\n- ike_request() takes the IKE header from the UDP payload itself: on port 4500 (either side, so also with the translated 62000 of TestInitiatorNATPortRekey) it requires the four zero octets of the Non-ESP Marker and strips them, otherwise the packet is ESP and stays visible to the test; the Response flag is read from octet 19 of the IKE header after that.\n- the IKE SA rekey request, the old IKE SA Delete (send_and_expect_vpp()) and the Child SA Delete of TestResponderDelChild use the filter too.\n- a copy is compared with the latest earlier copy of the same request, not with the first one: with copies at 0, 1.5 and 1.501 s, only the one at 1.5 s is skipped, and the decision is the same on each pcap read (checked with synthetic packets, also for NAT-T requests, responses and ESP).\n- the retransmission tests (TestInitiatorSmallBuffers, TestInitiatorPeerRekeyRefusalAfterProbe) keep pg0.get_capture().\n\nLab (x86, release, master 06c557ae8):\n- with a 3.5 s sleep after the SA_INIT response, TestInitiatorPsk, TestInitiatorRekey, TestInitiatorNATT and TestInitiatorNATPortRekey fail with \"captured 2 packets, expected 1\" on master and pass with PS2;\n- without the sleep, test_ikev2 TEST_JOBS\u003d8: 134 of 134 tests passed in 5 of 5 runs, 2 of them with 12 and 24 busy loops on the same CPUs.\n\nOn the INFORMATIONAL captures of initiate_del_sa_from_initiator: the CI dumps show message IDs 3 then 4, that is the old Child SA Delete left unanswered and then the IKE SA Delete, as you said; I sent the details by mail.",
+      "parentUuid": "3b1afae5_ff8c1d4e",
+      "revId": "e7f7406add005807b3a5470694cf127d76c8fba3",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
