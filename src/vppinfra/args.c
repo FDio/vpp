@@ -485,11 +485,10 @@ clib_args_init (clib_arg_t *args)
       copy.enum_vals = 0;
       if (a->enum_vals)
 	clib_arg_copy_enum_vals_from_array (&copy, a->enum_vals);
+      /* a template carries the string default as a C string */
       if (a->type == CLIB_ARG_TYPE_STRING)
-	{
-	  copy.default_val.string =
-	    a->default_val.string ? vec_dup (a->default_val.string) : 0;
-	}
+	copy.default_val.string =
+	  a->default_val.string ? format (0, "%s", a->default_val.string) : 0;
 
       vec_add1 (h->args, copy);
       vec_add1 (h->values, (clib_arg_value_t){});
