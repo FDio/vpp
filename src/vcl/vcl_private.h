@@ -135,6 +135,7 @@ typedef enum vcl_session_flags_
   VCL_SESSION_F_PENDING_LISTEN = 1 << 8,
   VCL_SESSION_F_APP_CLOSING = 1 << 9,
   VCL_SESSION_F_LISTEN_NO_MQ = 1 << 10,
+  VCL_SESSION_F_PENDING_CONNECTED = 1 << 11,
 } __clib_packed vcl_session_flags_t;
 
 typedef enum

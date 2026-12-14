@@ -23,6 +23,8 @@
  *   -C         With tcp, the client closes right after connecting. The server adds the closed
  *              session to epoll, closes it and accepts while vpp cleans it up, before it waits on
  *              epoll again
+ *   -F         With tcp, the client connects nonblocking to a port nothing listens on, closes the
+ *              session once the connect failed, outside select, and then selects
  *
  * With tcp, client workers send VTA_TCP_BYTES and wait for an ack. Server
  * workers use level-triggered epoll and read at most VTA_TCP_SRV_READ bytes
@@ -77,6 +79,7 @@ typedef struct vta_main_
   uint8_t reverse;
   uint8_t zero_copy;
   uint8_t close_early;
+  uint8_t select_failed_connect;
   uint32_t read_delay_ms;
   int num_workers;
   pthread_t *worker_threads;
@@ -112,7 +115,7 @@ vta_parse_args (vta_main_t *vtam, int argc, char **argv)
   vtam->proto = VPPCOM_PROTO_UDP;
 
   opterr = 0;
-  while ((c = getopt (argc, argv, "s:c:w:d:p:D:ZWERC")) != -1)
+  while ((c = getopt (argc, argv, "s:c:w:d:p:D:ZWERCF")) != -1)
     switch (c)
       {
       case 'p':
@@ -165,6 +168,9 @@ vta_parse_args (vta_main_t *vtam, int argc, char **argv)
 	break;
       case 'C':
 	vtam->close_early = 1;
+	break;
+      case 'F':
+	vtam->select_failed_connect = 1;
 	break;
       }
 
@@ -715,6 +721,43 @@ vta_tcp_server_worker (void *arg)
   return NULL;
 }
 
+/* Connect nonblocking to a port nothing listens on. A blocking connect to the same port waits for
+ * vpp's replies and, while it does, handles the failed nonblocking connect, so vcl postpones that
+ * event for select. Close the session before selecting. The event must not be reported */
+static void
+vta_tcp_client_select_failed_connect (vta_main_t *vtam, int worker_id)
+{
+  vcl_si_set write_map[1] = {};
+  int sh, blocking_sh, rv;
+
+  sh = vppcom_session_create (VPPCOM_PROTO_TCP, 1 /* is_nonblocking */);
+  if (sh < 0 || sh >= 64)
+    vperf_fail ("vppcom_session_create()", sh);
+  rv = vppcom_session_connect (sh, &vtam->endpt);
+  if (rv != VPPCOM_EINPROGRESS)
+    vperf_fail ("nonblocking vppcom_session_connect()", rv);
+
+  blocking_sh = vppcom_session_create (VPPCOM_PROTO_TCP, 0 /* is_nonblocking */);
+  if (blocking_sh < 0)
+    vperf_fail ("vppcom_session_create()", blocking_sh);
+  rv = vppcom_session_connect (blocking_sh, &vtam->endpt);
+  if (rv != VPPCOM_ECONNREFUSED)
+    vperf_fail ("blocking vppcom_session_connect()", rv);
+  vppcom_session_close (blocking_sh);
+
+  /* The failed session is freed, its event still postponed */
+  vppcom_session_close (sh);
+
+  rv = vppcom_select (64, 0, write_map, 0, 0);
+  if (rv < 0)
+    vperf_fail ("vppcom_select()", rv);
+  if (rv)
+    vperf_fail ("select reported a closed session", rv);
+
+  vperf_info ("Worker %d select after closing failed connect returned %d", worker_id, rv);
+  vperf_atomic_add (&vtam->msgs_received, 1);
+}
+
 static void *
 vta_tcp_client_worker (void *arg)
 {
@@ -727,6 +770,13 @@ vta_tcp_client_worker (void *arg)
     vppcom_worker_register ();
 
   vperf_info ("Client worker %d starting", worker_id);
+
+  if (vtam->select_failed_connect)
+    {
+      vta_tcp_client_select_failed_connect (vtam, worker_id);
+      vperf_info ("Client worker %d exiting", worker_id);
+      return NULL;
+    }
 
   sh = vppcom_session_create (VPPCOM_PROTO_TCP, 0 /* is_nonblocking */);
   if (sh < 0)
