@@ -361,6 +361,15 @@ session_cleanup_half_open (session_handle_t ho_handle)
 {
   session_t *ho = session_get_from_handle (ho_handle);
 
+  /* Transport asked for the half-open to be deleted, but the notification, an rpc to the ctrl
+   * thread, is still pending. A migrated transport is now the established connection, so leave
+   * both to the notification, which frees half-opens whose app worker is gone */
+  if (ho->session_state == SESSION_STATE_TRANSPORT_DELETED)
+    {
+      ho->app_wrk_index = APP_INVALID_INDEX;
+      return;
+    }
+
   /* App transports can migrate their half-opens */
   if (ho->flags & SESSION_F_IS_MIGRATING)
     {
@@ -375,7 +384,7 @@ session_cleanup_half_open (session_handle_t ho_handle)
       transport_cleanup (session_get_transport_proto (ho),
 			 ho->connection_index, ho->al_index /* overloaded */);
     }
-  else if (ho->session_state != SESSION_STATE_TRANSPORT_DELETED)
+  else
     {
       /* Cleanup half-open session lookup table if need be. Connect notify already removed it
        * if the half-open reached transport closed, which an app close can move to closed */
