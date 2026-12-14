@@ -492,6 +492,11 @@ I:	ice
 M:	Damjan Marion <dmarion@0xa5.net>
 F:	src/drivers/net/ice/
 
+Realtek RTL8125/8126/8127 (rge) device driver
+I:	rge
+M:	Damjan Marion <dmarion@0xa5.net>
+F:	src/drivers/net/rge/
+
 Intel QuickAssist (qat) crypto device driver
 I:	qat
 M:	Damjan Marion <dmarion@0xa5.net>
