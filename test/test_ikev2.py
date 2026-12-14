@@ -35,7 +35,8 @@ from scapy.layers.ipsec import ESP, SecurityAssociation
 from scapy.layers.inet import IP, UDP, Ether, fragment
 from scapy.layers.inet6 import IPv6
 from scapy.layers.l2 import GRE
-from scapy.packet import raw, Raw
+from scapy.packet import Packet, raw, Raw
+from scapy.plist import PacketList
 from scapy.utils import long_converter
 from framework import VppTestCase
 from asfframework import (
@@ -924,6 +925,60 @@ class IkePeer(VppTestCase):
     local_cert = None
     # DER of the certificates the test sends, end entity first
     test_certs = ()
+    # VPP sends a request again, unchanged, when it gets no response within
+    # IKEV2_REQ_TIMEOUT seconds, see ikev2.c
+    req_timeout = 1.0
+
+    @staticmethod
+    def ike_request(p: Packet) -> bytes | None:
+        """The IKE request in p, from its header on, or None if p carries no
+        IKE request. On UDP port 4500 a Non-ESP Marker of four zero octets
+        precedes the IKE header, other packets there are ESP, RFC 7296
+        section 2.23."""
+        if UDP not in p:
+            return None
+        data = bytes(p[UDP].payload)
+        if 4500 in (p[UDP].sport, p[UDP].dport):
+            if data[:4] != b"\x00" * 4:
+                return None
+            data = data[4:]
+        # IKE header: version 2.0 in octet 17, Response flag in octet 19
+        if len(data) < 28 or data[17] != 0x20 or data[19] & 0x20:
+            return None
+        return data
+
+    def is_resent_request(self, p: Packet) -> bool:
+        """An unchanged copy of a request of VPP, captured more than 0.9 *
+        req_timeout after the copy before it: VPP sends a request with no
+        response again, and a test slower than that sees it. A copy sent
+        sooner is not one. The answer is the same each time get_capture()
+        reads the pcap again."""
+        req = self.ike_request(p)
+        if req is None:
+            return False
+        t = float(p.time)
+        times = self.vpp_requests.setdefault(req, set())
+        times.add(t)
+        earlier = [x for x in times if x < t]
+        return bool(earlier) and t - max(earlier) > 0.9 * self.req_timeout
+
+    def skip_in_capture(self, p: Packet) -> bool:
+        """the filter of get_vpp_capture() and send_and_expect_vpp()"""
+        return is_ipv6_misc(p) or self.is_resent_request(p)
+
+    def get_vpp_capture(
+        self, count: int = 1, timeout: float | None = None
+    ) -> PacketList:
+        """pg0.get_capture() without the requests that VPP sent again"""
+        return self.pg0.get_capture(
+            count, timeout=timeout, filter_out_fn=self.skip_in_capture
+        )
+
+    def send_and_expect_vpp(self, packet: Packet) -> PacketList:
+        """send_and_expect() on pg0 without the requests that VPP sent again"""
+        return self.send_and_expect(
+            self.pg0, packet, self.pg0, filter_out_fn=self.skip_in_capture
+        )
 
     def cert_payloads(self, next_payload):
         """the CERT payloads of the test, followed by next_payload"""
@@ -1059,6 +1114,8 @@ class IkePeer(VppTestCase):
 
     def setUp(self):
         super(IkePeer, self).setUp()
+        # capture times of the copies of each request of VPP
+        self.vpp_requests = {}
         self.config_tc()
         if self.gre_tunnel:
             self.config_gre_tunnel()
@@ -1146,7 +1203,7 @@ class IkePeer(VppTestCase):
     def send_expect_old_child_delete(self, packet, old_spi):
         """RFC 7296 section 2.8: VPP, which initiated the Child SA rekey,
         deletes the old Child SA once the new one is installed"""
-        ih = self.get_ike_header(self.send_and_expect(self.pg0, packet, self.pg0)[0])
+        ih = self.get_ike_header(self.send_and_expect_vpp(packet)[0])
         self.assertEqual(ih.exch_type, 37)  # INFORMATIONAL
         self.assertNotIn("Response", ih.flags)
         delete = ikev2.IKEv2_payload_Delete(self.sa.hmac_and_decrypt(ih))
@@ -1502,7 +1559,7 @@ class TemplateInitiator(IkePeer):
         self.pg0.enable_capture()
         self.pg_start()
         self.vapi.ikev2_initiate_del_ike_sa(ispi=ispi)
-        capture = self.pg0.get_capture(1)
+        capture = self.get_vpp_capture()
         ih = self.get_ike_header(capture[0])
         self.assertNotIn("Response", ih.flags)
         self.assertIn("Initiator", ih.flags)
@@ -1733,7 +1790,7 @@ class TemplateInitiator(IkePeer):
     def send_init_response(self):
         ike_msg = self.create_init_response()
         self.pg_send(self.pg0, ike_msg)
-        capture = self.pg0.get_capture(1)
+        capture = self.get_vpp_capture()
         self.verify_sa_auth_req(capture[0])
 
     def initiate_sa_init(self):
@@ -1741,7 +1798,7 @@ class TemplateInitiator(IkePeer):
         self.pg_start()
         self.vapi.ikev2_initiate_sa_init(name=self.p.profile_name)
 
-        capture = self.pg0.get_capture(1)
+        capture = self.get_vpp_capture()
         self.verify_sa_init_request(capture[0])
         self.send_init_response()
 
@@ -2790,7 +2847,7 @@ class TestInitiatorRequestWindowSize(TestInitiatorPsk):
         # one request at a time: the second waits for the first response
         with self.vapi.assert_negative_api_retval():
             self.vapi.ikev2_initiate_rekey_child_sa(ispi=ispi)
-        capture = self.pg0.get_capture(1)
+        capture = self.get_vpp_capture()
 
         self.rekey_respond(capture[0], True)
 
@@ -2809,7 +2866,7 @@ class TestInitiatorRekey(TestInitiatorPsk):
         self.pg0.enable_capture()
         self.pg_start()
         self.vapi.ikev2_initiate_rekey_child_sa(ispi=ispi)
-        capture = self.pg0.get_capture(1)
+        capture = self.get_vpp_capture()
         self.assertEqual(capture[0][UDP].sport, self.sa.dport)
         self.assertEqual(capture[0][UDP].dport, self.sa.sport)
         ih = self.get_ike_header(capture[0])
@@ -3483,7 +3540,7 @@ class TestInitiatorRekeyIkeSA(TestInitiatorRekey):
         self.pg0.enable_capture()
         self.pg_start()
         self.request_ike_sa_rekey()
-        capture = self.pg0.get_capture(1, timeout=self.rekey_timeout)
+        capture = self.get_vpp_capture(timeout=self.rekey_timeout)
         self.rekey_requested()
         ih = self.get_ike_header(capture[0])
         self.assertEqual(ih.exch_type, 36)  # CREATE_CHILD_SA
@@ -3555,7 +3612,7 @@ class TestInitiatorRekeyIkeSA(TestInitiatorRekey):
             self.sa.natt,
             self.ip6,
         )
-        ih = self.get_ike_header(self.send_and_expect(self.pg0, packet, self.pg0)[0])
+        ih = self.get_ike_header(self.send_and_expect_vpp(packet)[0])
 
         # VPP deletes the old IKE SA
         self.assertEqual(ih.exch_type, 37)  # INFORMATIONAL
@@ -3883,7 +3940,7 @@ class TestResponderDelChild(TestResponderPsk):
         self.pg0.enable_capture()
         self.pg_start()
         self.vapi.ikev2_initiate_del_child_sa(ispi=int.from_bytes(c.ispi, "little"))
-        ih = self.get_ike_header(self.pg0.get_capture(1)[0])
+        ih = self.get_ike_header(self.get_vpp_capture()[0])
         self.assertEqual(ih.exch_type, 37)  # INFORMATIONAL
         self.assertNotIn("Response", ih.flags)
         delete = ikev2.IKEv2_payload_Delete(self.sa.hmac_and_decrypt(ih))
@@ -3930,7 +3987,7 @@ class TestResponderDelChildLiveness(TestResponderDelChild):
     def after_delete(self):
         self.pg0.enable_capture()
         self.pg_start()
-        ih = self.get_ike_header(self.pg0.get_capture(1, timeout=10)[0])
+        ih = self.get_ike_header(self.get_vpp_capture(timeout=10)[0])
         self.vapi.ikev2_profile_set_liveness(period=30, max_retries=3)
         self.assertEqual(ih.exch_type, 37)  # INFORMATIONAL
         self.assertNotIn("Response", ih.flags)
@@ -4924,7 +4981,7 @@ class TestResponderVrf(TestResponderPsk, Ikev2Params):
         super(TestResponderVrf, self).test_responder()
         self.pg0.enable_capture()
         self.pg_start()
-        capture = self.pg0.get_capture(expected_count=1, timeout=5)
+        capture = self.get_vpp_capture(timeout=5)
         ih = self.get_ike_header(capture[0])
         self.assertEqual(ih.exch_type, 37)  # INFORMATIONAL
         plain = self.sa.hmac_and_decrypt(ih)
