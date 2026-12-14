@@ -5376,7 +5376,7 @@ class TestInitiatorRekeyInstallFailure(TestInitiatorPsk):
         self.pg0.enable_capture()
         self.pg_start()
         self.vapi.ikev2_initiate_rekey_child_sa(ispi=ispi)
-        req = self.get_ike_header(self.pg0.get_capture(1)[0])
+        req = self.get_ike_header(self.get_vpp_capture()[0])
         self.assertEqual(req.exch_type, 36)
         sa_pay = ikev2.IKEv2_payload_SA(self.sa.hmac_and_decrypt(req))
         new_spi = sa_pay[ikev2.IKEv2_payload_Proposal].SPI
@@ -5403,7 +5403,7 @@ class TestInitiatorRekeyInstallFailure(TestInitiatorPsk):
         self.pg0.add_stream(packet)
         self.pg0.enable_capture()
         self.pg_start()
-        reply = self.get_ike_header(self.pg0.get_capture(1)[0])
+        reply = self.get_ike_header(self.get_vpp_capture()[0])
         self.assertEqual(reply.exch_type, 37)  # INFORMATIONAL
         self.assertIn("Initiator", reply.flags)
         self.assertNotIn("Response", reply.flags)
@@ -5440,7 +5440,7 @@ class TestInitiatorAuthInstallFailure(TestInitiatorPsk):
         self.sa.calc_child_keys()
         self.pg0.enable_capture()
         self.send_auth_response()
-        request = self.get_ike_header(self.pg0.get_capture(1)[0])
+        request = self.get_ike_header(self.get_vpp_capture()[0])
         self.assertEqual(request.exch_type, 37)  # INFORMATIONAL
         self.assertIn("Initiator", request.flags)
         self.assertNotIn("Response", request.flags)
@@ -5457,7 +5457,9 @@ class TestInitiatorAuthInstallFailure(TestInitiatorPsk):
         # A duplicate of the IKE_AUTH response is ignored.
         self.sa.msg_id -= 1
         self.send_auth_response()
-        self.pg0.assert_nothing_captured(remark="duplicate IKE_AUTH processed")
+        self.pg0.assert_nothing_captured(
+            remark="duplicate IKE_AUTH processed", filter_out_fn=self.skip_in_capture
+        )
         self.assert_counter(1, "ike_req_ignore", "ip4")
         self.assertEqual(len(self.vapi.ipsec_sa_dump()), 2)
         self.assertEqual(
@@ -6387,11 +6389,11 @@ class TestInitiatorResponseCache(TestInitiatorPsk):
         ispi = int.from_bytes(self.sa.child_sas[0].ispi, "little")
         self.pg0.enable_capture()
         self.vapi.ikev2_initiate_rekey_child_sa(ispi=ispi)
-        self.pg0.get_capture(1)
+        self.get_vpp_capture()
         self.pg0.add_stream(request)
         self.pg0.enable_capture()
         self.pg_start()
-        replay = self.get_ike_header(self.pg0.get_capture(1)[0])
+        replay = self.get_ike_header(self.get_vpp_capture()[0])
         self.assertEqual(bytes(replay), bytes(response))
 
 
