@@ -82,7 +82,7 @@ vat_socket_connect (vat_main_t * vam)
     return 0;
   if ((rv = vat_sock_init_shm (vam)))
     return rv;
-  vam->vl_input_queue = am->shmem_hdr->vl_input_queue;
+  vam->vl_input_queue = vl_shmem_get_input_queue (am->shmem_hdr);
   vam->my_client_index = am->my_client_index;
   vam->client_index_invalid = 0;
   return 0;

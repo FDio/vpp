@@ -676,7 +676,7 @@ selog_client_connect_to_vpp (selog_client_ctx_t *ctx)
   selog_client_bapi_hookup ();
 
   am = vlibapi_get_main ();
-  ictx->vl_input_queue = am->shmem_hdr->vl_input_queue;
+  ictx->vl_input_queue = vl_shmem_get_input_queue (am->shmem_hdr);
   ictx->api_client_handle = (u32) am->my_client_index;
 
   SELOG_LOG_DEBUG ("%s: connected to vpp", ctx->client_name);

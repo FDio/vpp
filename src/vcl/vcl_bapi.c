@@ -513,7 +513,7 @@ vcl_bapi_connect_to_vpp (void)
   vcl_bapi_hookup ();
 
   am = vlibapi_get_main ();
-  wrk->vl_input_queue = am->shmem_hdr->vl_input_queue;
+  wrk->vl_input_queue = vl_shmem_get_input_queue (am->shmem_hdr);
   wrk->api_client_handle = (u32) am->my_client_index;
 
   VDBG (0, "app (%s) is connected to VPP!", wrk_name);
