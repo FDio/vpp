@@ -157,7 +157,7 @@ static int
 find_plugin_load_order_constraints (plugin_main_t *pm, plugin_info_t *pi, int from_early_init)
 {
   clib_error_t *error;
-  elf_main_t em = { 0 };
+  elf_main_t em = { .skip_code_and_debug = 1 };
   elf_section_t *section;
   u8 *data;
   char *version_required;
@@ -390,7 +390,7 @@ load_one_plugin (plugin_main_t * pm, plugin_info_t * pi, int from_early_init)
   void *handle;
   int reread_reg = 1;
   clib_error_t *error;
-  elf_main_t em = { 0 };
+  elf_main_t em = { .skip_code_and_debug = 1 };
   elf_section_t *section;
   u8 *data;
   char *version_required;

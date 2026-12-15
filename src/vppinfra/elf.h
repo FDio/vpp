@@ -854,6 +854,9 @@ typedef struct
 
   u8 parsed_symbols;
 
+  /* elf_parse () does not copy the contents of code and debug sections */
+  u8 skip_code_and_debug;
+
   char *file_name;
 
   elf_first_header_t first_header;

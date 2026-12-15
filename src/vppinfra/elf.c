@@ -716,9 +716,13 @@ elf_parse_sections (elf_main_t * em, void *data)
 	    d = (h + 1);
 	}
 
-      if (s->header.type != ELF_SECTION_NO_BITS)
-	vec_add (s->contents, data + s->header.file_offset,
-		 s->header.file_size);
+      if (s->header.type == ELF_SECTION_NO_BITS)
+	continue;
+      if (em->skip_code_and_debug && s->header.type == ELF_SECTION_PROGRAM_DATA &&
+	  ((s->header.flags & ELF_SECTION_FLAG_EXEC) ||
+	   !(s->header.flags & ELF_SECTION_FLAG_ALLOC)))
+	continue;
+      vec_add (s->contents, data + s->header.file_offset, s->header.file_size);
     }
 
   s = vec_elt_at_index (em->sections, fh->section_header_string_table_index);
@@ -970,8 +974,10 @@ elf_parse (elf_main_t * em, void *data, uword data_bytes)
 
   {
     char *save = em->file_name;
+    u8 skip_code_and_debug = em->skip_code_and_debug;
     clib_memset (em, 0, sizeof (em[0]));
     em->file_name = save;
+    em->skip_code_and_debug = skip_code_and_debug;
   }
 
   em->first_header = h[0];
@@ -1320,8 +1326,10 @@ elf_read_file (elf_main_t * em, char *file_name)
   uword mmap_length = 0;
   void *data = 0;
   clib_error_t *error = 0;
+  u8 skip_code_and_debug = em->skip_code_and_debug;
 
   elf_main_init (em);
+  em->skip_code_and_debug = skip_code_and_debug;
 
   fd = open (file_name, 0);
   if (fd < 0)
