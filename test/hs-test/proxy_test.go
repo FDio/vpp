@@ -55,7 +55,7 @@ func init() {
 		VppConnectProxyHttp3CancelDrainTest, VppConnectProxyHttp3StopSendingDrainTest,
 		VppConnectProxyHttp3CancelCleanupTest, VppConnectProxyHttp3EarlyDataTest,
 		VppConnectProxyHttp3EarlyDataAndFinTest, VppConnectProxyHttp3EarlyFinTest,
-		VppConnectProxyHttp3EarlyRejectTest)
+		VppConnectProxyHttp3EarlyRejectTest, VppConnectProxyHttp3CloseAfterShutdownTest)
 	RegisterVppProxyMWTests(VppProxyHttpGetTcpMWTest, VppProxyHttpGetTcpStartupConfigMWTest, VppProxyHttpPutTcpMWTest, VppProxyTcpIperfMWTest,
 		VppProxyUdpIperfMWTest, VppConnectProxyStressMWTest, VppConnectProxyConnectionFailedMWTest,
 		VppConnectProxyHttp3StopSendingAfterFinMWTest)
@@ -97,7 +97,8 @@ func init() {
 	tcpConfig.NewStanza("tcp").Append("closewait-time 60").Append("timewait-time 5").Close()
 	SetVppProxyTestStartupConfig(tcpConfig, VppConnectProxyHttp1FinDrainTcpTest, VppHttpsConnectProxyHttp1FinDrainTcpTest,
 		VppConnectProxyHttp1ClientFinDrainTcpTest, VppHttpsConnectProxyHttp1ClientEofDrainTest,
-		VppConnectProxyHttp1EarlyDataAndFinTest, VppHttpsConnectProxyHttp1EarlyDataAndEofTest)
+		VppConnectProxyHttp1EarlyDataAndFinTest, VppHttpsConnectProxyHttp1EarlyDataAndEofTest,
+		VppConnectProxyHttp3CloseAfterShutdownTest)
 	var h2ResetConfig Stanza
 	h2ResetConfig.NewStanza("http").NewStanza("http2").Append("initial-window-size 327680").Close().Close()
 	SetVppProxyTestStartupConfig(h2ResetConfig, VppConnectProxyHttp2CancelDrainTest,
@@ -3584,6 +3585,103 @@ func vppConnectProxyHttp3Reset(s *VppProxySuite, stopSending bool, action proxyR
 		Should(Equal(sessionBaseline), "only the original listeners should remain")
 	Eventually(func() int { return proxyActiveFifos(vpp) }, timeout, 100*time.Millisecond).
 		Should(Equal(fifoBaseline), "all tunnel FIFOs must be released")
+}
+
+func VppConnectProxyHttp3CloseAfterShutdownTest(s *VppProxySuite) {
+	if s.CpusPerVppContainer != 1 {
+		s.Skip("clear session requires the tunnel to run on the main thread")
+	}
+	const timeout = 15 * time.Second
+	vpp := s.Containers.VppProxy.VppInstance
+	proxyAddr := net.JoinHostPort(s.VppProxyAddr(), fmt.Sprint(s.Ports.Proxy))
+	targetAddr := net.JoinHostPort(s.ServerAddr(), fmt.Sprint(s.Ports.Server))
+	Log(vpp.Vppctl("test proxy server server-uri https://%s http3", proxyAddr))
+	checkCleanup := quicCleanupCheck(timeout, vpp)
+	sessionCounts := func() string { return vpp.Vppctl("show session") }
+	sessionDetails := func() string { return vpp.Vppctl("show session verbose 2") }
+	listenerSessions := sessionCounts()
+
+	dialCtx, cancelDial := context.WithTimeout(context.Background(), timeout)
+	defer cancelDial()
+	conn, err := quic.DialAddr(dialCtx, proxyAddr, &tls.Config{
+		InsecureSkipVerify: true,
+		NextProtos:         []string{"h3"},
+	}, nil)
+	AssertNil(err)
+	defer conn.CloseWithError(0, "")
+
+	client := (&http3.Transport{}).NewClientConn(conn)
+	Eventually(sessionDetails, timeout, 100*time.Millisecond).
+		Should(ContainSubstring("peer_ctrl_stream hc_index "), "the proxy must register the client's control stream before the CONNECT")
+	parentSessions := sessionCounts()
+	streamCtx, cancelStream := context.WithTimeout(context.Background(), timeout)
+	defer cancelStream()
+	stream, err := client.OpenRequestStream(streamCtx)
+	AssertNil(err)
+	req, err := http.NewRequest(http.MethodConnect, "https://"+targetAddr, nil)
+	AssertNil(err)
+
+	const payload = "response before write shutdown"
+	serverDone, serverReady, stopServer := runFinDrainTcpServer(targetAddr, timeout, func(_ context.Context, conn *net.TCPConn) error {
+		if err := conn.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
+			return err
+		}
+		if _, err := io.WriteString(conn, payload); err != nil {
+			return err
+		}
+		if err := conn.CloseWrite(); err != nil {
+			return err
+		}
+		_, err := io.Copy(io.Discard, conn)
+		return err
+	})
+	defer stopServer()
+	<-serverReady
+	select {
+	case err := <-serverDone:
+		AssertNil(err, "TCP target setup failed")
+	default:
+	}
+
+	AssertNil(stream.SetReadDeadline(time.Now().Add(timeout)))
+	AssertNil(stream.SendRequestHeader(req))
+	resp, err := stream.ReadResponse()
+	AssertNil(err)
+	AssertHttpStatus(resp, http.StatusOK)
+	body, err := io.ReadAll(stream)
+	AssertNil(err, "read the response and FIN")
+	AssertEqual(string(body), payload)
+
+	// Keep the client's write side open until the proxy requests full close.
+	halfClosed := regexp.MustCompile(`(?m)^\[(\d+):(\d+)\]\[H3\][^\r\n]*\bHALF-CLOSED\b`)
+	details := sessionDetails()
+	match := halfClosed.FindStringSubmatch(details)
+	Expect(match).To(HaveLen(3), "%s", details)
+	AssertNil(context.Cause(stream.Context()), "the tunnel send side must still be open")
+	closeCtx, cancelClose := context.WithTimeout(context.Background(), timeout)
+	defer cancelClose()
+	output, err := vpp.VppctlContext(closeCtx, "clear session thread %s session %s", match[1], match[2])
+	AssertNil(err, "request full close of the half-closed tunnel")
+	AssertEmpty(strings.TrimSpace(output))
+
+	Eventually(func() error { return context.Cause(stream.Context()) }, timeout).Should(MatchError(&quic.StreamError{
+		StreamID:  stream.StreamID(),
+		ErrorCode: quic.StreamErrorCode(http3.ErrCodeNoError),
+		Remote:    true,
+	}), "full close must cancel the remaining receive side")
+	Eventually(serverDone, timeout).Should(Receive(Succeed()), "the TCP backend must see EOF")
+	Eventually(sessionDetails, timeout, 100*time.Millisecond).Should(And(
+		Not(ContainSubstring("Verbose output suppressed")),
+		WithTransform(http3QuicStreamSession(stream.StreamID()), BeEmpty()),
+		WithTransform(func(output string) int { return strings.Count(output, "[H3]") }, Equal(1)),
+	), "only the HTTP/3 connection should remain after the tunnel is closed")
+	Eventually(sessionCounts, timeout, 100*time.Millisecond).
+		Should(Equal(parentSessions), "all tunnel session records must be freed while the HTTP/3 connection is open")
+	AssertNil(context.Cause(conn.Context()), "the HTTP/3 connection must survive tunnel close")
+	AssertNil(conn.CloseWithError(0, ""))
+	checkCleanup()
+	Eventually(sessionCounts, timeout, 100*time.Millisecond).
+		Should(Equal(listenerSessions), "only the proxy listeners should remain")
 }
 
 func VppConnectProxyHttp3StopSendingAfterFinMWTest(s *VppProxySuite) {

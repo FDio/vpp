@@ -482,6 +482,10 @@ http3_stream_app_close_tunnel (http_ctx_t *req, http_ctx_t *stream, u8 is_shutdo
       HTTP_DBG (1, "nothing more to send, closing tunnel");
       http_half_close_transport_stream (stream);
       break;
+    case HTTP_CONN_STATE_HALF_CLOSED:
+      if (!is_shutdown && !http3_stream_cancel_rx (stream, req))
+	http3_stream_close (stream, req);
+      break;
     case HTTP_CONN_STATE_TRANSPORT_CLOSED:
       if (is_shutdown)
 	{
