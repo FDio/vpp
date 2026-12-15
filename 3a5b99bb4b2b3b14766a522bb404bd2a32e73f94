@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "7cf258df_5eef7f99",
+        "filename": "src/vnet/ip/ip_frag.c",
+        "patchSetId": 3
+      },
+      "lineNbr": 121,
+      "author": {
+        "id": 3121
+      },
+      "writtenOn": "2026-12-15T03:40:58Z",
+      "side": 1,
+      "message": "Could you preserve the existing IPv4 Don’t Fragment (DF) handling? Before this patch, an oversized packet with DF set returned `IP_FRAG_ERROR_DONT_FRAGMENT_SET`, and the caller sent `ICMP Fragmentation Needed`. Now, when the aligned payload budget rounds down to zero, the new `max \u003d\u003d 0` check runs first, so the function returns `IP_FRAG_ERROR_CANT_FRAGMENT_HEADER` and the caller drops the packet.\n\nCould you keep the original minimum-header check and then check DF before the new capacity checks? That would preserve the ICMP response and still reject a zero payload budget before the fragment loop.",
+      "revId": "3a5b99bb4b2b3b14766a522bb404bd2a32e73f94",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
