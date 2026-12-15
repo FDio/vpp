@@ -288,7 +288,9 @@ class TestOSPF(VppTestCase):
         self.send(self.pg0, self.hello(self.pg0))
         self.wait_for(lambda: self.nbr_state() == "init", remark="init")
 
-        # the hellos of VPP list the neighbor now
+        # the hellos of VPP list the neighbor now, a hello captured before
+        # it got the one of the neighbor does not
+        self.pg_enable_capture(self.pg_interfaces)
         p = self.capture_hello(self.pg0)
         self.assertEqual(p[OSPF_Hello].neighbors, [NBR_ROUTER_ID])
 
