@@ -1283,6 +1283,7 @@ bgp_peer_add (bgp_peer_config_t *cfg)
   /* the description, the policies, the maximum number of prefixes, BFD and
      the TCP-AO keys change without a restart, a peer which was over the
      limit starts again */
+  /* coverity[tainted_scalar] - the keys are set by the administrator */
   if (bgp_peer_config_equal (&p->cfg, &new, 0 /* ignore_keys */) || bgp_peer_keys_change (p, &new))
     {
       int import_changed = !vec_is_equal (p->cfg.import_policy, new.import_policy);

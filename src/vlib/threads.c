@@ -555,6 +555,7 @@ worker_node_main_update (vlib_main_t *vm, vlib_main_t *wvm)
 
   vec_add (wnm->nodes, nm->nodes + n_old_nodes, n_nodes - n_old_nodes);
 
+  /* coverity[overflow_const] - there is always at least one node */
   vec_validate (wnm->node_thread_data, n_nodes - 1);
   for (u32 i = n_old_nodes; i < n_nodes; i++)
     wnm->node_thread_data[i].owner_node_index = wnm->node_thread_data[i].owner_next_index =
