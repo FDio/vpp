@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "070a6c5e_cf1545d0",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 7
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 3121
+      },
+      "writtenOn": "2026-12-15T03:41:28Z",
+      "side": 1,
+      "message": "Hi Robert and Shuzo, I took a look at all 3 patches. Thanks Shuzo, for covering both IP versions in [46355](https://gerrit.fd.io/r/c/vpp/+/46355). I left one comment there about preserving the existing IPv4 DF/ICMP behavior. Once that is addressed, I think it is better to merge [46355](https://gerrit.fd.io/r/c/vpp/+/46355) and abandon [45954](https://gerrit.fd.io/r/c/vpp/+/45954) and [45955](https://gerrit.fd.io/r/c/vpp/+/45955).",
+      "revId": "65ffae6afa40f1c0358785eccea33611095b6012",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
