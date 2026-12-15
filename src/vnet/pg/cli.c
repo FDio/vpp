@@ -535,6 +535,7 @@ VLIB_CLI_COMMAND (new_stream_cli, static) = {
 static clib_error_t *
 del_stream (vlib_main_t *vm, cli_ctx_t *ctx)
 {
+  /* coverity[overrun-call] - the stream argument is required */
   pg_stream_del (&pg_main, cli_index (ctx, "stream"));
   return 0;
 }

@@ -135,6 +135,7 @@ bgp_nh_unlock (u32 nh_index, u32 dest_index)
   uword *n = hash_get (nh->dests, dest_index);
 
   ASSERT (n && nh->refcount);
+  /* coverity[null_returns] - the next hop has a reference for each destination */
   if (n[0] > 1)
     n[0]--;
   else

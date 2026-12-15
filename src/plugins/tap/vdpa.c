@@ -175,6 +175,7 @@ tap_vdpa_cvq_cmd (tap_if_t *tif, u8 class, u8 cmd, const void *data, u16 len)
   if (write (tif->vdpa_cvq_kick_fd, &(u64) { 1 }, sizeof (u64)) != sizeof (u64))
     return clib_error_return_unix (0, "control queue kick");
 
+  /* coverity[tainted_data] - the wait ends with the timeout */
   while (__atomic_load_n (&used->idx, __ATOMIC_ACQUIRE) == idx)
     {
       if (unix_time_now () > timeout)
@@ -486,11 +487,13 @@ tap_vdpa_init (vlib_main_t *vm, tap_if_t *tif, tap_create_if_args_t *args)
   if (err)
     return err;
 
+  /* coverity[tainted_data] - the wait for the device ends with a timeout */
   if (n_pairs > 1 &&
       (err = tap_vdpa_cvq_cmd (tif, VIRTIO_NET_CTRL_MQ, VIRTIO_NET_CTRL_MQ_VQ_PAIRS_SET, &n_pairs,
 			       sizeof (n_pairs))))
     return err;
 
+  /* coverity[tainted_data] - the wait for the device ends with a timeout */
   return set_mac ? tap_vdpa_set_mac (tif, args->mac_addr.bytes) : 0;
 }
 
