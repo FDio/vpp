@@ -79,7 +79,7 @@ ddos_filter_counters_main_loop_enter (vlib_main_t *vm)
   if (fsm->rule_counter_len == 0)
     fsm->rule_counter_len = 1;
 
-  fsm->rule_gen_stat_index = vlib_stats_add_counter_vector ("/ddos-filter/rule/gen");
+  fsm->rule_gen_stat_index = vlib_stats_add_counter_vector ("/ddos-filter/rule-gen");
   if (fsm->rule_gen_stat_index != ~0u)
     {
       vlib_stats_validate (fsm->rule_gen_stat_index, 0, 0);
