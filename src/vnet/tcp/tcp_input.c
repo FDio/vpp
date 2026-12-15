@@ -684,14 +684,24 @@ tcp_loss_account_recovery_ack (tcp_connection_t *tc, tcp_ack_ctx_t *ac, u8 has_s
 	  if (counted < outstanding)
 	    tc->prr_delivered += clib_min (tc->snd_mss, outstanding - counted);
 	}
-      else
-	/* A partial ack delivered at least the resent segment, dupacks counted the rest */
-	tc->prr_delivered +=
-	  clib_max (ac->bytes_acked - clib_min (ac->bytes_acked, tc->snd_mss * tc->rcv_dupacks),
-		    clib_min (ac->bytes_acked, tc->snd_mss));
+      else if (ac->bytes_acked)
+	{
+	  /* A partial ack delivered at least the resent segment, dupacks counted the rest. In fast
+	   * recovery, keep the dupacks for the segments above it, which the pipe still counts out,
+	   * else it holds data known delivered */
+	  u32 rest = ac->bytes_acked - clib_min (ac->bytes_acked, tc->snd_mss);
+	  u32 dupacked = clib_min (rest, tc->snd_mss * tc->rcv_dupacks);
 
-      /* If partial ack, assume that the first un-acked segment was lost */
-      if (ac->bytes_acked || tc->rcv_dupacks == TCP_DUPACK_THRESHOLD)
+	  tc->prr_delivered += ac->bytes_acked - dupacked;
+	  if (!tcp_in_recovery (tc))
+	    tc->rcv_dupacks -= (dupacked + tc->snd_mss - 1) / tc->snd_mss;
+	}
+
+      /* A partial ack shows the first unacked segment lost. After an rto, so do three dupacks
+       * since the last one, as its copy likely was too. Not in fast recovery, where they mostly
+       * report data sent before the copy */
+      if (ac->bytes_acked || (tcp_in_recovery (tc) && (ac->ack_flags & TCP_ACK_F_DUPACK) &&
+			      tc->rcv_dupacks == TCP_DUPACK_THRESHOLD))
 	tcp_fastrecovery_first_on (tc);
     }
 
@@ -821,9 +831,10 @@ tcp_cc_handle_event (tcp_connection_t *tc, tcp_ack_ctx_t *ac)
       return;
     }
 
-  /* Reset on cumulative progress after non-sack recovery accounting has
-   * consumed the previous dupack count. */
-  tc->rcv_dupacks = 0;
+  /* Reset on cumulative progress after non-sack recovery accounting has consumed the previous
+   * dupack count. Without sack, fast recovery keeps those for data above snd_una */
+  if (has_sack || tcp_in_recovery (tc))
+    tc->rcv_dupacks = 0;
 
   /* RFC 3522: Eifel spurious retransmit check */
   if (PREDICT_FALSE (tc->snd_rxt_ts))

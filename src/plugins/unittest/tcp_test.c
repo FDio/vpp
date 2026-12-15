@@ -11940,6 +11940,128 @@ tcp_test_tamper_nosack_dupacks (vlib_main_t *vm)
   return rv;
 }
 
+/* Without sack, a partial ack shows the next segment lost. The dupacks for segments above it
+ * still count those out of the pipe, else it holds data known delivered and, with nothing else in
+ * flight, the prr share leaves the segment for the rto. With newreno, five segments, three dupacks
+ * and a partial ack for two, and with cubic, ten. Dupacks that follow, e.g., for data sent before
+ * the copy, don't resend it. After an rto, three dupacks counted from the timeout do. Runs on
+ * the connection's thread, see tcp_e2e_call_on_thread */
+static int
+tcp_test_nosack_partial_steps (void *arg)
+{
+  static const struct
+  {
+    char *name;
+    tcp_cc_algorithm_type_e cc;
+    u32 flight;
+  } cases[] = {
+    { "newreno", TCP_CC_NEWRENO, 500 },
+    { "cubic", TCP_CC_CUBIC, 1000 },
+  };
+  tcp_test_e2e_steps_args_t *a = arg;
+  vlib_main_t *vm = vlib_get_main ();
+  tcp_connection_t *tc = a->ctx->client_tc, saved = *tc;
+  svm_fifo_t *tx_fifo = a->ctx->client_s->tx_fifo;
+  u8 payload[1000] = {};
+  u32 i, j, base;
+  int ok = 1;
+
+  if (!TCP_TEST_I ((!tc->sack_sb.holes && !tc->rcv_opts.sacks), "nosack_partial: fresh connection"))
+    return 1;
+
+  for (i = 0; ok && i < ARRAY_LEN (cases); i++)
+    {
+      base = tc->snd_una;
+      ok = svm_fifo_enqueue (tx_fifo, cases[i].flight, payload) == (int) cases[i].flight;
+      tc->snd_nxt = base + cases[i].flight;
+      tc->bytes_out += cases[i].flight;
+      tc->snd_mss = 100;
+      /* A multiple of the window scale, so the acks repeat it and count as dupacks */
+      tc->snd_wnd = tc->snd_wnd_max = 4096;
+      tc->cwnd = cases[i].flight;
+      tc->cc_algo = tcp_cc_algo_get (cases[i].cc);
+      tc->rcv_opts.flags = 0;
+      tc->connection.flags &= ~TRANSPORT_CONNECTION_F_IS_TX_PACED;
+      /* Below snd_una, so the dupacks don't look like they followed an rto (RFC 6582) */
+      tc->snd_congestion = base - 1;
+
+      for (j = 0; ok && j < TCP_DUPACK_THRESHOLD; j++)
+	ok = !tcp_test_lost_rxt_inject (vm, tc, base, 0, 0, 0, 0);
+      ok = ok && tcp_in_fastrecovery (tc) && tcp_test_sack_tx_acks_n (vm, tc, 0, 1) == 1;
+      ok = TCP_TEST_I ((ok && tc->snd_rxt_bytes == 100),
+		       "nosack_partial: %s: three dupacks resend the first segment (rxt %u)",
+		       cases[i].name, tc->snd_rxt_bytes);
+
+      ok = ok && !tcp_test_lost_rxt_inject (vm, tc, base, 200, 0, 0, 0) && tcp_in_fastrecovery (tc);
+      ok = ok && tcp_test_sack_tx_acks (vm, tc, 0) >= 1;
+      ok = TCP_TEST_I ((ok && tc->snd_rxt_bytes == 200),
+		       "nosack_partial: %s: a partial ack resends the next segment (rxt %u, "
+		       "dupacks %u, in flight %u)",
+		       cases[i].name, tc->snd_rxt_bytes, tc->rcv_dupacks, tcp_flight_size (tc));
+
+      for (j = 0; ok && j < TCP_DUPACK_THRESHOLD; j++)
+	ok = !tcp_test_lost_rxt_inject (vm, tc, base, 200, 0, 0, 0);
+      tcp_test_sack_tx_acks (vm, tc, 0);
+      ok = TCP_TEST_I ((ok && tc->snd_rxt_bytes == 200),
+		       "nosack_partial: %s: three more dupacks don't resend it (rxt %u)",
+		       cases[i].name, tc->snd_rxt_bytes);
+
+      /* As if the copy was lost and the rto fired. The dupacks kept for fast recovery don't
+       * count towards the three that resend it */
+      tcp_loss_on_rto (tc);
+      for (j = 0; ok && j < TCP_DUPACK_THRESHOLD; j++)
+	ok = !tcp_test_lost_rxt_inject (vm, tc, base, 200, 0, 0, 0) &&
+	     (tcp_fastrecovery_first (tc) != 0) == (j == TCP_DUPACK_THRESHOLD - 1);
+      ok = TCP_TEST_I ((ok && tcp_in_recovery (tc) && tc->rcv_dupacks == TCP_DUPACK_THRESHOLD),
+		       "nosack_partial: %s: after an rto, the third dupack resends it (dupacks %u)",
+		       cases[i].name, tc->rcv_dupacks);
+
+      /* Once resent, a fourth dupack doesn't resend it again, though the dupacks cover what is
+       * outstanding */
+      tcp_test_sack_tx_acks (vm, tc, 0);
+      ok = ok && !tcp_fastrecovery_first (tc);
+      ok = ok && !tcp_test_lost_rxt_inject (vm, tc, base, 200, 0, 0, 0);
+      ok = TCP_TEST_I ((ok && !tcp_fastrecovery_first (tc)),
+		       "nosack_partial: %s: after an rto, a fourth dupack doesn't (dupacks %u)",
+		       cases[i].name, tc->rcv_dupacks);
+
+      tcp_connection_timers_reset (tc);
+      vec_free (tc->rcv_opts.sacks);
+      svm_fifo_dequeue_drop_all (tx_fifo);
+      *tc = saved;
+    }
+
+  return !ok;
+}
+
+static int
+tcp_test_tamper_nosack_partial (vlib_main_t *vm)
+{
+  tcp_e2e_params_t params = {
+    .name = "nosack_partial",
+    .client_addr = 0x4c4c4c01,
+    .server_addr = 0x4d4d4d01,
+    .client_vrf = 0,
+    .server_vrf = 2,
+    .server_port = 2317,
+    .secret = 2316,
+  };
+  tcp_test_e2e_steps_args_t args = {};
+  tcp_e2e_ctx_t ctx;
+  int rv = 1;
+
+  if (TCP_TEST_I (!tcp_e2e_setup (vm, &ctx, &params), "nosack_partial: e2e setup"))
+    {
+      args.ctx = &ctx;
+      rv = tcp_e2e_call_on_thread (vm, ctx.client_tc->c_thread_index, tcp_test_nosack_partial_steps,
+				   &args);
+    }
+
+  if (!tcp_e2e_teardown (vm, &ctx))
+    rv = 1;
+  return rv;
+}
+
 /* Custom tx as for app writes, with the session worker's send params. Frees what it sent */
 static u32
 tcp_test_custom_tx (vlib_main_t *vm, tcp_connection_t *tc)
@@ -13873,6 +13995,7 @@ tcp_test_tamper (vlib_main_t *vm, unformat_input_t *input)
     { "prr-safe-ack", tcp_test_tamper_prr_safe_ack },
     { "nosack-tail", tcp_test_tamper_nosack_tail },
     { "nosack-dupacks", tcp_test_tamper_nosack_dupacks },
+    { "nosack-partial", tcp_test_tamper_nosack_partial },
     { "recovery-app-data", tcp_test_tamper_recovery_app_data },
     { "rto", tcp_test_tamper_rto },
     { "rto-head", tcp_test_tamper_rto_head },
