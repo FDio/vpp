@@ -62,6 +62,7 @@
 
 import unittest
 import random
+import re
 
 from scapy.packet import Raw
 from scapy.layers.l2 import Ether
@@ -725,6 +726,28 @@ class TestL2fibFlushRefresh(VppTestCase):
             expect_add()
         finally:
             self.vapi.want_l2_macs_events2(enable_disable=0)
+
+
+class TestL2fibTimestamp(VppTestCase):
+    """L2 FIB aging timestamp."""
+
+    vpp_worker_count = 0
+
+    def test_timestamp_beyond_u8_preserves_seq_num(self):
+        """Narrowing large timestamps does not corrupt the entry's seq num."""
+        pattern = re.compile(r"timestamp (\d+) raw 0x([0-9a-f]+)")
+
+        for seconds in (255 * 60, (256 + 5) * 60, (256 * 391) * 60):
+            out = self.vapi.cli("test l2fib timestamp %d" % seconds)
+            match = pattern.search(out)
+            self.assertIsNotNone(match, out)
+            timestamp, raw = int(match.group(1)), int(match.group(2), 16)
+
+            # The timestamp wraps modulo 256 minutes.
+            self.assertEqual(timestamp, (seconds // 60) % 256)
+            # sw_if_index=1, flags=0, sn=0x1234 must be intact.
+            expected_raw = 1 | (timestamp << 40) | (0x1234 << 48)
+            self.assertEqual(raw, expected_raw)
 
 
 if __name__ == "__main__":
