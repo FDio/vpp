@@ -917,6 +917,61 @@ unix_cli_pager_redraw (unix_cli_file_t * cf, clib_file_t * uf)
   unix_cli_pager_prompt (cf, uf);
 }
 
+/** Scroll the pager one line down if possible.
+ * @param cf CLI session to scroll the pager buffer of.
+ * @param uf Unix file of the CLI session.
+ * @return   The number of actually scrolled lines (0 or 1).
+ */
+static int
+unix_cli_pager_down (unix_cli_file_t *cf, clib_file_t *uf)
+{
+  unix_cli_pager_index_t *pi;
+  u8 *line;
+
+  if (cf->height + cf->pager_start > vec_len (cf->pager_index))
+    return 0;
+
+  unix_cli_pager_prompt_erase (cf, uf);
+  pi = &cf->pager_index[cf->pager_start + (cf->height - 1)];
+  line = cf->pager_vector[pi->line] + pi->offset;
+  unix_vlib_cli_output_cooked (cf, uf, line, pi->length);
+  cf->pager_start++;
+  /* if the last line didn't end in newline, add a newline */
+  if (line[pi->length - 1] != '\n')
+    unix_vlib_cli_output_cooked (cf, uf, (u8 *) "\n", 1);
+  unix_cli_pager_prompt (cf, uf);
+  return 1;
+}
+
+/** Scroll the pager one line up if possible. Will fail on non-ANSI terminals.
+ * @param cf CLI session to scroll the pager buffer of.
+ * @param uf Unix file of the CLI session.
+ * @return   The number of actually scrolled lines (0 or 1).
+ */
+static int
+unix_cli_pager_ansi_up (unix_cli_file_t *cf, clib_file_t *uf)
+{
+  unix_cli_pager_index_t *pi;
+  u8 *line;
+
+  if (!cf->ansi_capable || cf->pager_start == 0)
+    return 0;
+
+  cf->pager_start--;
+  pi = &cf->pager_index[cf->pager_start];
+  line = cf->pager_vector[pi->line] + pi->offset;
+  unix_cli_pager_prompt_erase (cf, uf);
+  unix_vlib_cli_output_cooked (cf, uf, (u8 *) ANSI_SCROLLDN, 4);
+  unix_vlib_cli_output_cooked (cf, uf, (u8 *) ANSI_SAVECURSOR, 3);
+  unix_cli_ansi_cursor (cf, uf, 1, 1);
+  unix_vlib_cli_output_cooked (cf, uf, (u8 *) ANSI_CLEARLINE, 4);
+  unix_vlib_cli_output_cooked (cf, uf, line, pi->length);
+  unix_vlib_cli_output_cooked (cf, uf, (u8 *) ANSI_RESTCURSOR, 3);
+  unix_cli_pager_prompt_erase (cf, uf);
+  unix_cli_pager_prompt (cf, uf);
+  return 1;
+}
+
 /** @brief Length of the first line of a string, for the pager.
  * A line ends after a newline, or when it has @c width columns. ANSI escape
  * sequences take no columns and are never split, so coloured output wraps
@@ -2180,22 +2235,7 @@ unix_cli_line_process_one (unix_cli_main_t * cm,
     case UNIX_CLI_PARSE_ACTION_PAGER_DN:
     case UNIX_CLI_PARSE_ACTION_PAGER_CRLF:
       /* display the next line of the buffer */
-      if (cf->height + cf->pager_start <= vec_len (cf->pager_index))
-	{
-	  u8 *line;
-	  unix_cli_pager_index_t *pi;
-
-	  unix_cli_pager_prompt_erase (cf, uf);
-	  pi = &cf->pager_index[cf->pager_start + (cf->height - 1)];
-	  line = cf->pager_vector[pi->line] + pi->offset;
-	  unix_vlib_cli_output_cooked (cf, uf, line, pi->length);
-	  cf->pager_start++;
-	  /* if the last line didn't end in newline, add a newline */
-	  if (line[pi->length - 1] != '\n')
-	    unix_vlib_cli_output_cooked (cf, uf, (u8 *) "\n", 1);
-	  unix_cli_pager_prompt (cf, uf);
-	}
-      else
+      if (!unix_cli_pager_down (cf, uf))
 	{
 	  if (action == UNIX_CLI_PARSE_ACTION_PAGER_CRLF)
 	    /* no more in buffer, exit, but only if it was <enter> */
@@ -2206,46 +2246,24 @@ unix_cli_line_process_one (unix_cli_main_t * cm,
 
     case UNIX_CLI_PARSE_ACTION_PAGER_UP:
       /* scroll the page back one line */
-      if (cf->pager_start > 0)
+      if (!unix_cli_pager_ansi_up (cf, uf) && cf->pager_start > 0)
 	{
 	  u8 *line = NULL;
 	  unix_cli_pager_index_t *pi = NULL;
 
 	  cf->pager_start--;
-	  if (cf->ansi_capable)
+	  int m = cf->pager_start + (cf->height - 1);
+	  unix_cli_pager_prompt_erase (cf, uf);
+	  for (j = cf->pager_start; j < vec_len (cf->pager_index) && j < m; j++)
 	    {
-	      pi = &cf->pager_index[cf->pager_start];
+	      pi = &cf->pager_index[j];
 	      line = cf->pager_vector[pi->line] + pi->offset;
-	      unix_cli_pager_prompt_erase (cf, uf);
-	      unix_vlib_cli_output_cooked (cf, uf, (u8 *) ANSI_SCROLLDN,
-					   sizeof (ANSI_SCROLLDN) - 1);
-	      unix_vlib_cli_output_cooked (cf, uf, (u8 *) ANSI_SAVECURSOR,
-					   sizeof (ANSI_SAVECURSOR) - 1);
-	      unix_cli_ansi_cursor (cf, uf, 1, 1);
-	      unix_vlib_cli_output_cooked (cf, uf, (u8 *) ANSI_CLEARLINE,
-					   sizeof (ANSI_CLEARLINE) - 1);
 	      unix_vlib_cli_output_cooked (cf, uf, line, pi->length);
-	      unix_vlib_cli_output_cooked (cf, uf, (u8 *) ANSI_RESTCURSOR,
-					   sizeof (ANSI_RESTCURSOR) - 1);
-	      unix_cli_pager_prompt_erase (cf, uf);
-	      unix_cli_pager_prompt (cf, uf);
 	    }
-	  else
-	    {
-	      int m = cf->pager_start + (cf->height - 1);
-	      unix_cli_pager_prompt_erase (cf, uf);
-	      for (j = cf->pager_start;
-		   j < vec_len (cf->pager_index) && j < m; j++)
-		{
-		  pi = &cf->pager_index[j];
-		  line = cf->pager_vector[pi->line] + pi->offset;
-		  unix_vlib_cli_output_cooked (cf, uf, line, pi->length);
-		}
-	      /* if the last line didn't end in newline, add a newline */
-	      if (pi && line[pi->length - 1] != '\n')
-		unix_vlib_cli_output_cooked (cf, uf, (u8 *) "\n", 1);
-	      unix_cli_pager_prompt (cf, uf);
-	    }
+	  /* if the last line didn't end in newline, add a newline */
+	  if (pi && line[pi->length - 1] != '\n')
+	    unix_vlib_cli_output_cooked (cf, uf, (u8 *) "\n", 1);
+	  unix_cli_pager_prompt (cf, uf);
 	}
       break;
 
