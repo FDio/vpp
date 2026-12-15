@@ -1407,9 +1407,6 @@ vl_api_create_vlan_subif_t_handler (vl_api_create_vlan_subif_t * mp)
   int rv = 0;
   u32 id;
   vnet_sw_interface_t template;
-  uword *p;
-  vnet_interface_main_t *im = &vnm->interface_main;
-  u64 sup_and_sub_key;
   vl_api_registration_t *reg;
   clib_error_t *error;
 
@@ -1430,10 +1427,7 @@ vl_api_create_vlan_subif_t_handler (vl_api_create_vlan_subif_t * mp)
       goto out;
     }
 
-  sup_and_sub_key = ((u64) (hi->sw_if_index) << 32) | (u64) id;
-
-  p = hash_get_mem (im->sw_if_index_by_sup_and_sub, &sup_and_sub_key);
-  if (p)
+  if (vnet_sub_interface_find (vnm, hi->hw_if_index, id) != ~0)
     {
       rv = VNET_API_ERROR_VLAN_ALREADY_EXISTS;
       goto out;
@@ -1449,20 +1443,13 @@ vl_api_create_vlan_subif_t_handler (vl_api_create_vlan_subif_t * mp)
   template.sub.eth.outer_vlan_id = id;
   template.sub.eth.flags.exact_match = 1;
 
-  error = vnet_create_sw_interface (vnm, &template, &sw_if_index);
+  error = vnet_sub_interface_create (vnm, &template, &sw_if_index);
   if (error)
     {
       clib_error_report (error);
       rv = VNET_API_ERROR_INVALID_REGISTRATION;
       goto out;
     }
-
-  u64 *kp = clib_mem_alloc (sizeof (*kp));
-  *kp = sup_and_sub_key;
-
-  hash_set (hi->sub_interface_sw_if_index_by_id, id, sw_if_index);
-  vnet_hw_if_update_output_node_flags (vnm, hi->hw_if_index);
-  hash_set_mem (im->sw_if_index_by_sup_and_sub, kp, sw_if_index);
 
   BAD_SW_IF_INDEX_LABEL;
 

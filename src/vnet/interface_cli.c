@@ -744,13 +744,7 @@ create_sub_interfaces (vlib_main_t *vm, cli_ctx_t *ctx)
 
   for (id = id_min; id <= id_max; id++)
     {
-      uword *p;
-      vnet_interface_main_t *im = &vnm->interface_main;
-      u64 sup_and_sub_key = ((u64) (hi->sw_if_index) << 32) | (u64) id;
-      u64 *kp;
-
-      p = hash_get_mem (im->sw_if_index_by_sup_and_sub, &sup_and_sub_key);
-      if (p)
+      if (vnet_sub_interface_find (vnm, hw_if_index, id) != ~0)
 	{
 	  if (CLIB_DEBUG > 0)
 	    clib_warning ("sup sw_if_index %d, sub id %d already exists\n", hi->sw_if_index, id);
@@ -764,16 +758,10 @@ create_sub_interfaces (vlib_main_t *vm, cli_ctx_t *ctx)
       if (id_min < id_max)
 	template.sub.eth.outer_vlan_id = id;
 
-      error = vnet_create_sw_interface (vnm, &template, &sw_if_index);
+      error = vnet_sub_interface_create (vnm, &template, &sw_if_index);
       if (error)
 	return error;
 
-      kp = clib_mem_alloc (sizeof (*kp));
-      *kp = sup_and_sub_key;
-
-      hash_set (hi->sub_interface_sw_if_index_by_id, id, sw_if_index);
-      vnet_hw_if_update_output_node_flags (vnm, hi->hw_if_index);
-      hash_set_mem (im->sw_if_index_by_sup_and_sub, kp, sw_if_index);
       vlib_cli_output (vm, "%U\n", format_vnet_sw_if_index_name, vnet_get_main (), sw_if_index);
     }
 

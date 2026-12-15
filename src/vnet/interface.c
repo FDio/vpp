@@ -628,6 +628,68 @@ vnet_create_sw_interface (vnet_main_t * vnm, vnet_sw_interface_t * template,
   return error;
 }
 
+/* Workers get nodes registered under the barrier only when it is released,
+ * with runtimes copied from main. Until then, only main has them. */
+static_always_inline int
+vnet_hw_if_node_is_on_thread (vlib_main_t *vm, u32 node_index)
+{
+  return node_index < vec_len (vm->node_main.nodes);
+}
+
+void
+vnet_hw_if_update_output_node_flags (vnet_main_t *vnm, u32 hw_if_index)
+{
+  vnet_hw_interface_t *hi = vnet_get_hw_interface (vnm, hw_if_index);
+  vnet_device_class_t *dc = vnet_get_device_class (vnm, hi->dev_class_index);
+  u8 has_subifs = hash_elts (hi->sub_sw_if_index_by_id) != 0;
+  u8 needs_sw_cksum = (hi->caps & VNET_HW_IF_CAP_TX_CKSUM_MASK) != VNET_HW_IF_CAP_TX_CKSUM_MASK;
+
+  /* no output node */
+  if (dc->tx_function == 0 && dc->tx_fn_registrations == 0)
+    return;
+
+  foreach_vlib_main ()
+    {
+      vnet_interface_output_runtime_t *rt;
+
+      if (!vnet_hw_if_node_is_on_thread (this_vlib_main, hi->output_node_index))
+	continue;
+
+      rt = vlib_node_get_runtime_data (this_vlib_main, hi->output_node_index);
+      rt->has_subifs = has_subifs;
+      rt->needs_sw_cksum = needs_sw_cksum;
+    }
+}
+
+u32
+vnet_sub_interface_find (vnet_main_t *vnm, u32 hw_if_index, u32 id)
+{
+  vnet_hw_interface_t *hi = vnet_get_hw_interface (vnm, hw_if_index);
+  uword *p = hash_get (hi->sub_sw_if_index_by_id, id);
+
+  return p ? p[0] : ~0;
+}
+
+clib_error_t *
+vnet_sub_interface_create (vnet_main_t *vnm, vnet_sw_interface_t *template, u32 *sw_if_index)
+{
+  vnet_hw_interface_t *hi = vnet_get_sup_hw_interface (vnm, template->sup_sw_if_index);
+  u32 hw_if_index = hi->hw_if_index, id = template->sub.id;
+  clib_error_t *error;
+
+  if (vnet_sub_interface_find (vnm, hw_if_index, id) != ~0)
+    return clib_error_return (0, "sub-interface %u of %v already exists", id, hi->name);
+
+  error = vnet_create_sw_interface (vnm, template, sw_if_index);
+  if (error)
+    return error;
+
+  hi = vnet_get_hw_interface (vnm, hw_if_index);
+  hash_set (hi->sub_sw_if_index_by_id, id, *sw_if_index);
+  vnet_hw_if_update_output_node_flags (vnm, hw_if_index);
+  return 0;
+}
+
 void
 vnet_delete_sw_interface (vnet_main_t * vnm, u32 sw_if_index)
 {
@@ -760,39 +822,6 @@ vnet_hw_interface_set_mtu (vnet_main_t *vnm, u32 hw_if_index, u32 mtu)
   vnet_hw_interface_t *hi = vnet_get_hw_interface (vnm, hw_if_index);
   return vnet_hw_interface_set_max_frame_size (vnm, hw_if_index,
 					       mtu + hi->frame_overhead);
-}
-
-/* Workers get nodes registered under the barrier only when it is released,
- * with runtimes copied from main. Until then, only main has them. */
-static_always_inline int
-vnet_hw_if_node_is_on_thread (vlib_main_t *vm, u32 node_index)
-{
-  return node_index < vec_len (vm->node_main.nodes);
-}
-
-void
-vnet_hw_if_update_output_node_flags (vnet_main_t *vnm, u32 hw_if_index)
-{
-  vnet_hw_interface_t *hi = vnet_get_hw_interface (vnm, hw_if_index);
-  vnet_device_class_t *dc = vnet_get_device_class (vnm, hi->dev_class_index);
-  u8 has_subifs = hash_elts (hi->sub_interface_sw_if_index_by_id) != 0;
-  u8 needs_sw_cksum = (hi->caps & VNET_HW_IF_CAP_TX_CKSUM_MASK) != VNET_HW_IF_CAP_TX_CKSUM_MASK;
-
-  /* no output node */
-  if (dc->tx_function == 0 && dc->tx_fn_registrations == 0)
-    return;
-
-  foreach_vlib_main ()
-    {
-      vnet_interface_output_runtime_t *rt;
-
-      if (!vnet_hw_if_node_is_on_thread (this_vlib_main, hi->output_node_index))
-	continue;
-
-      rt = vlib_node_get_runtime_data (this_vlib_main, hi->output_node_index);
-      rt->has_subifs = has_subifs;
-      rt->needs_sw_cksum = needs_sw_cksum;
-    }
 }
 
 static void
@@ -1125,15 +1154,9 @@ vnet_delete_hw_interface (vnet_main_t * vnm, u32 hw_if_index)
   /* Delete any sub-interfaces. */
   {
     u32 id, sw_if_index;
-    hash_foreach (id, sw_if_index, hw->sub_interface_sw_if_index_by_id,
-    ({
-      vnet_sw_interface_t *si = vnet_get_sw_interface (vnm, sw_if_index);
-      u64 sup_and_sub_key =
-	((u64) (si->sup_sw_if_index) << 32) | (u64) si->sub.id;
-      hash_unset_mem_free (&im->sw_if_index_by_sup_and_sub, &sup_and_sub_key);
-      vnet_delete_sw_interface (vnm, sw_if_index);
-    }));
-    hash_free (hw->sub_interface_sw_if_index_by_id);
+    hash_foreach (id, sw_if_index, hw->sub_sw_if_index_by_id,
+		  ({ vnet_delete_sw_interface (vnm, sw_if_index); }));
+    hash_free (hw->sub_sw_if_index_by_id);
   }
 
   /* Delete software interface corresponding to hardware interface. */
@@ -1188,12 +1211,10 @@ vnet_hw_interface_walk_sw (vnet_main_t * vnm,
   if (WALK_STOP == fn (vnm, hi->sw_if_index, ctx))
     return;
 
-  hash_foreach (id, sw_if_index,
-                hi->sub_interface_sw_if_index_by_id,
-  ({
-    if (WALK_STOP == fn (vnm, sw_if_index, ctx))
-      break;
-  }));
+  hash_foreach (id, sw_if_index, hi->sub_sw_if_index_by_id, ({
+		  if (WALK_STOP == fn (vnm, sw_if_index, ctx))
+		    break;
+		}));
 }
 
 __clib_export void
@@ -1489,8 +1510,6 @@ vnet_interface_init (vlib_main_t * vm)
     hash_create_mem (0, sizeof (u64), sizeof (u32));
   im->txq_index_by_hw_if_index_and_queue_id =
     hash_create_mem (0, sizeof (u64), sizeof (u32));
-  im->sw_if_index_by_sup_and_sub = hash_create_mem (0, sizeof (u64),
-						    sizeof (uword));
   {
     vnet_hw_interface_class_t *c;
 

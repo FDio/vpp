@@ -804,9 +804,9 @@ unformat_vnet_sw_interface (unformat_input_t * input, va_list * args)
     }
   else
     {
-      if (!(p = hash_get (hi->sub_interface_sw_if_index_by_id, id)))
+      sw_if_index = vnet_sub_interface_find (vnm, hw_if_index, id);
+      if (sw_if_index == ~0)
 	goto done;
-      sw_if_index = p[0];
     }
   if (!vnet_sw_interface_is_api_visible (vnm, sw_if_index))
     goto done;

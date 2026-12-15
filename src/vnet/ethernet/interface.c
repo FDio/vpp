@@ -283,7 +283,7 @@ ethernet_mac_change (vnet_hw_interface_t * hi,
       {
 	cb->function (em, hi->sw_if_index, cb->function_opaque);
 	/* clang-format off */
-	hash_foreach (id, sw_if_index, hi->sub_interface_sw_if_index_by_id,
+	hash_foreach (id, sw_if_index, hi->sub_sw_if_index_by_id,
 	({
 	  cb->function (em, sw_if_index, cb->function_opaque);
 	}));
@@ -1026,41 +1026,33 @@ vnet_create_sub_interface (u32 sw_if_index, u32 id,
 			   u32 * sub_sw_if_index)
 {
   vnet_main_t *vnm = vnet_get_main ();
-  vnet_interface_main_t *im = &vnm->interface_main;
-  vnet_hw_interface_t *hi;
-  u64 sup_and_sub_key = ((u64) (sw_if_index) << 32) | (u64) id;
-  vnet_sw_interface_t template;
-  uword *p;
-  u64 *kp;
+  vnet_hw_interface_t *hi = vnet_get_sup_hw_interface (vnm, sw_if_index);
+  clib_error_t *error;
+  vnet_sw_interface_t template = {
+    .type = VNET_SW_INTERFACE_TYPE_SUB,
+    .flood_class = VNET_FLOOD_CLASS_NORMAL,
+    .sup_sw_if_index = sw_if_index,
+    .sub = {
+      .id = id,
+      .eth = {
+        .raw_flags = flags,
+        .outer_vlan_id = outer_vlan_id,
+        .inner_vlan_id = inner_vlan_id,
+      },
+    },
+  };
 
-  hi = vnet_get_sup_hw_interface (vnm, sw_if_index);
+  if (vnet_sub_interface_find (vnm, hi->hw_if_index, id) != ~0)
+    return VNET_API_ERROR_VLAN_ALREADY_EXISTS;
 
-  p = hash_get_mem (im->sw_if_index_by_sup_and_sub, &sup_and_sub_key);
-  if (p)
+  error = vnet_sub_interface_create (vnm, &template, sub_sw_if_index);
+  if (error)
     {
-      return (VNET_API_ERROR_VLAN_ALREADY_EXISTS);
+      clib_error_free (error);
+      return VNET_API_ERROR_UNSPECIFIED;
     }
 
-  clib_memset (&template, 0, sizeof (template));
-  template.type = VNET_SW_INTERFACE_TYPE_SUB;
-  template.flood_class = VNET_FLOOD_CLASS_NORMAL;
-  template.sup_sw_if_index = sw_if_index;
-  template.sub.id = id;
-  template.sub.eth.raw_flags = flags;
-  template.sub.eth.outer_vlan_id = outer_vlan_id;
-  template.sub.eth.inner_vlan_id = inner_vlan_id;
-
-  if (vnet_create_sw_interface (vnm, &template, sub_sw_if_index))
-    return (VNET_API_ERROR_UNSPECIFIED);
-
-  kp = clib_mem_alloc (sizeof (*kp));
-  *kp = sup_and_sub_key;
-
-  hash_set (hi->sub_interface_sw_if_index_by_id, id, *sub_sw_if_index);
-  vnet_hw_if_update_output_node_flags (vnm, hi->hw_if_index);
-  hash_set_mem (im->sw_if_index_by_sup_and_sub, kp, *sub_sw_if_index);
-
-  return (0);
+  return 0;
 }
 
 int
@@ -1077,12 +1069,8 @@ vnet_delete_sub_interface (u32 sw_if_index)
   if (si->type == VNET_SW_INTERFACE_TYPE_SUB ||
       si->type == VNET_SW_INTERFACE_TYPE_P2P)
     {
-      vnet_interface_main_t *im = &vnm->interface_main;
       vnet_hw_interface_t *hi = vnet_get_sup_hw_interface (vnm, sw_if_index);
-      u64 sup_and_sub_key =
-	((u64) (si->sup_sw_if_index) << 32) | (u64) si->sub.id;
-      hash_unset_mem_free (&im->sw_if_index_by_sup_and_sub, &sup_and_sub_key);
-      hash_unset (hi->sub_interface_sw_if_index_by_id, si->sub.id);
+      hash_unset (hi->sub_sw_if_index_by_id, si->sub.id);
       vnet_hw_if_update_output_node_flags (vnm, hi->hw_if_index);
       vnet_delete_sw_interface (vnm, sw_if_index);
     }

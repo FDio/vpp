@@ -201,6 +201,15 @@ __clib_export void vnet_reset_interface_l3_output_node (vlib_main_t *vm, u32 sw_
 __clib_export clib_error_t *
 vnet_create_sw_interface (vnet_main_t *vnm, vnet_sw_interface_t *template, u32 *sw_if_index);
 
+/* Create sub-interface described by template (type SUB or P2P, sup_sw_if_index,
+ * sub.id), fails if sub.id is already used. Use vnet_delete_sub_interface () to
+ * delete it. */
+__clib_export clib_error_t *
+vnet_sub_interface_create (vnet_main_t *vnm, vnet_sw_interface_t *template, u32 *sw_if_index);
+
+/* Returns sw_if_index or ~0. To walk all use vnet_hw_interface_walk_sw (). */
+__clib_export u32 vnet_sub_interface_find (vnet_main_t *vnm, u32 hw_if_index, u32 id);
+
 __clib_export void vnet_delete_hw_interface (vnet_main_t *vnm, u32 hw_if_index);
 void vnet_delete_sw_interface (vnet_main_t * vnm, u32 sw_if_index);
 __clib_export int vnet_sw_interface_is_p2p (vnet_main_t *vnm, u32 sw_if_index);
@@ -562,8 +571,7 @@ typedef struct
   vnet_hw_if_caps_t mask;
 } vnet_hw_if_caps_change_t;
 
-/* call after sub-interfaces or caps of the interface are changed */
-__clib_export void vnet_hw_if_update_output_node_flags (vnet_main_t *vnm, u32 hw_if_index);
+void vnet_hw_if_update_output_node_flags (vnet_main_t *vnm, u32 hw_if_index);
 
 __clib_export void vnet_hw_if_change_caps (vnet_main_t *vnm, u32 hw_if_index,
 					   vnet_hw_if_caps_change_t *caps);

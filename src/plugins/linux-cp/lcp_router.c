@@ -532,6 +532,19 @@ lcp_router_link_sync_end (void)
   LCP_ROUTER_INFO ("End synchronization of interface configurations");
 }
 
+static walk_rc_t
+lcp_router_collect_sw_if (vnet_main_t *vnm, u32 sw_if_index, void *ctx)
+{
+  u32 ***fib_index_to_sw_if_index_to_bool = ctx;
+  u32 fib_index = fib_table_get_index_for_sw_if_index (FIB_PROTOCOL_IP4, sw_if_index);
+
+  vec_validate_init_empty (*fib_index_to_sw_if_index_to_bool, fib_index, NULL);
+  vec_validate_init_empty ((*fib_index_to_sw_if_index_to_bool)[fib_index], sw_if_index, false);
+  (*fib_index_to_sw_if_index_to_bool)[fib_index][sw_if_index] = true;
+
+  return WALK_CONTINUE;
+}
+
 static clib_error_t *
 lcp_router_link_up_down (vnet_main_t *vnm, u32 hw_if_index, u32 flags)
 {
@@ -568,30 +581,10 @@ lcp_router_link_up_down (vnet_main_t *vnm, u32 hw_if_index, u32 flags)
     {
       u32 fib_index;
       u32 **fib_index_to_sw_if_index_to_bool = NULL;
-      u32 id, sw_if_index;
       lcp_router_table_t *nlt;
 
-      fib_index = fib_table_get_index_for_sw_if_index (FIB_PROTOCOL_IP4,
-						       hi->sw_if_index);
-
-      vec_validate_init_empty (fib_index_to_sw_if_index_to_bool, fib_index,
-			       NULL);
-      vec_validate_init_empty (fib_index_to_sw_if_index_to_bool[fib_index],
-			       hi->sw_if_index, false);
-      fib_index_to_sw_if_index_to_bool[fib_index][hi->sw_if_index] = true;
-
-      /* clang-format off */
-      hash_foreach (id, sw_if_index, hi->sub_interface_sw_if_index_by_id,
-      ({
-	fib_index = fib_table_get_index_for_sw_if_index (FIB_PROTOCOL_IP4,
-							 sw_if_index);
-	vec_validate_init_empty (fib_index_to_sw_if_index_to_bool, fib_index,
-				 NULL);
-	vec_validate_init_empty (fib_index_to_sw_if_index_to_bool[fib_index],
-				 sw_if_index, false);
-	fib_index_to_sw_if_index_to_bool[fib_index][sw_if_index] = true;
-      }));
-      /* clang-format on */
+      vnet_hw_interface_walk_sw (vnm, hw_if_index, lcp_router_collect_sw_if,
+				 &fib_index_to_sw_if_index_to_bool);
 
       vec_foreach_index (fib_index, fib_index_to_sw_if_index_to_bool)
 	{

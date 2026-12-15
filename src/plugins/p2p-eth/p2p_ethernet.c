@@ -57,16 +57,13 @@ p2p_ethernet_add_del (vlib_main_t * vm, u32 parent_if_index,
       if (p2pe_sw_if_index == ~0)
 	{
 	  vnet_hw_interface_t *hi;
+	  clib_error_t *error;
 
 	  hi = vnet_get_hw_interface (vnm, parent_if_index);
 	  if (hi->bond_info == VNET_HW_INTERFACE_BOND_INFO_SLAVE)
 	    return VNET_API_ERROR_BOND_SLAVE_NOT_ALLOWED;
 
-	  u64 sup_and_sub_key =
-	    ((u64) (hi->sw_if_index) << 32) | (u64) p2pe_subif_id;
-	  uword *p;
-	  p = hash_get_mem (im->sw_if_index_by_sup_and_sub, &sup_and_sub_key);
-	  if (p)
+	  if (vnet_sub_interface_find (vnm, hi->hw_if_index, p2pe_subif_id) != ~0)
 	    {
 	      if (CLIB_DEBUG > 0)
 		clib_warning
@@ -85,8 +82,12 @@ p2p_ethernet_add_del (vlib_main_t * vm, u32 parent_if_index,
 	  clib_memcpy (template.p2p.client_mac, client_mac,
 		       sizeof (template.p2p.client_mac));
 
-	  if (vnet_create_sw_interface (vnm, &template, &p2pe_sw_if_index))
-	    return VNET_API_ERROR_SUBIF_CREATE_FAILED;
+	  error = vnet_sub_interface_create (vnm, &template, &p2pe_sw_if_index);
+	  if (error)
+	    {
+	      clib_error_free (error);
+	      return VNET_API_ERROR_SUBIF_CREATE_FAILED;
+	    }
 
 	  /* Allocate counters for this interface. */
 	  {
@@ -112,17 +113,6 @@ p2p_ethernet_add_del (vlib_main_t * vm, u32 parent_if_index,
 
 	    vnet_interface_counter_unlock (im);
 	  }
-
-	  vnet_interface_main_t *im = &vnm->interface_main;
-	  sup_and_sub_key =
-	    ((u64) (hi->sw_if_index) << 32) | (u64) p2pe_subif_id;
-	  u64 *kp = clib_mem_alloc (sizeof (*kp));
-
-	  *kp = sup_and_sub_key;
-	  hash_set (hi->sub_interface_sw_if_index_by_id, p2pe_subif_id,
-		    p2pe_sw_if_index);
-	  vnet_hw_if_update_output_node_flags (vnm, hi->hw_if_index);
-	  hash_set_mem (im->sw_if_index_by_sup_and_sub, kp, p2pe_sw_if_index);
 
 	  p2p_key_t *p_p2pe_key;
 	  p_p2pe_key = clib_mem_alloc (sizeof (*p_p2pe_key));

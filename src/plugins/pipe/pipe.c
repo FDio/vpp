@@ -145,16 +145,17 @@ format_pipe_name (u8 * s, va_list * args)
 static clib_error_t *
 pipe_admin_up_down (vnet_main_t * vnm, u32 hw_if_index, u32 flags)
 {
-  vnet_hw_interface_t *hi;
-  u32 id, sw_if_index;
-
   u32 hw_flags = ((flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP) ?
 		  VNET_HW_INTERFACE_FLAG_LINK_UP : 0);
   vnet_error_report (vnet_hw_interface_set_flags (vnm, hw_if_index, hw_flags));
 
-  hi = vnet_get_hw_interface (vnm, hw_if_index);
-  hash_foreach (id, sw_if_index, hi->sub_interface_sw_if_index_by_id,
-		({ vnet_error_report (vnet_sw_interface_set_flags (vnm, sw_if_index, flags)); }));
+  for (u32 id = 0; id < 2; id++)
+    {
+      u32 sw_if_index = vnet_sub_interface_find (vnm, hw_if_index, id);
+
+      if (sw_if_index != ~0)
+	vnet_error_report (vnet_sw_interface_set_flags (vnm, sw_if_index, flags));
+    }
 
   return (NULL);
 }
@@ -476,8 +477,7 @@ pipe_create_sub_interface (vnet_hw_interface_t * hi,
   template.sup_sw_if_index = hi->sw_if_index;
   template.sub.id = sub_id;
 
-  return (vnet_create_sw_interface (vnet_get_main (),
-				    &template, sw_if_index));
+  return vnet_sub_interface_create (vnet_get_main (), &template, sw_if_index);
 }
 
 int
@@ -533,24 +533,14 @@ vnet_create_pipe_interface (u8 is_specified,
   /*
    * create two sub-interfaces, one for each end of the pipe.
    */
-  error = pipe_create_sub_interface (hi, 0, &pipe_sw_if_index[0]);
+  for (u32 id = 0; id < 2; id++)
+    {
+      error = pipe_create_sub_interface (hi, id, &pipe_sw_if_index[id]);
+      if (error)
+	goto oops;
 
-  if (error)
-    goto oops;
-
-  error = pipe_create_sub_interface (hi, 1, &pipe_sw_if_index[1]);
-
-  if (error)
-    goto oops;
-
-  hash_set (hi->sub_interface_sw_if_index_by_id, 0, pipe_sw_if_index[0]);
-  hash_set (hi->sub_interface_sw_if_index_by_id, 1, pipe_sw_if_index[1]);
-  vnet_hw_if_update_output_node_flags (vnm, hi->hw_if_index);
-
-  vec_validate_init_empty (pipe_main.pipes, pipe_sw_if_index[0],
-			   PIPE_INVALID);
-  vec_validate_init_empty (pipe_main.pipes, pipe_sw_if_index[1],
-			   PIPE_INVALID);
+      vec_validate_init_empty (pipe_main.pipes, pipe_sw_if_index[id], PIPE_INVALID);
+    }
 
   pipe_main.pipes[pipe_sw_if_index[0]].sw_if_index = pipe_sw_if_index[1];
   pipe_main.pipes[pipe_sw_if_index[1]].sw_if_index = pipe_sw_if_index[0];
@@ -579,13 +569,10 @@ pipe_hw_walk (vnet_main_t * vnm, u32 hw_if_index, void *args)
 
   if (hi->dev_class_index == pipe_device_class.index)
     {
-      u32 pipe_sw_if_index[2], id, sw_if_index;
+      u32 pipe_sw_if_index[2];
 
-      hash_foreach (id, sw_if_index, hi->sub_interface_sw_if_index_by_id,
-      ({
-        ASSERT(id < 2);
-        pipe_sw_if_index[id] = sw_if_index;
-      }));
+      for (u32 id = 0; id < 2; id++)
+	pipe_sw_if_index[id] = vnet_sub_interface_find (vnm, hw_if_index, id);
 
       ctx->cb (hi->sw_if_index, pipe_sw_if_index, hi->dev_instance, ctx->ctx);
     }
@@ -648,7 +635,7 @@ vnet_delete_pipe_interface (u32 sw_if_index)
   vnet_main_t *vnm = vnet_get_main ();
   vnet_sw_interface_t *si;
   vnet_hw_interface_t *hi;
-  u32 instance, id;
+  u32 instance;
   u32 hw_if_index;
 
   if (pool_is_free_index (vnm->interface_main.sw_interfaces, sw_if_index))
@@ -664,11 +651,16 @@ vnet_delete_pipe_interface (u32 sw_if_index)
       return VNET_API_ERROR_INVALID_SW_IF_INDEX;
     }
 
-  hash_foreach (id, sw_if_index, hi->sub_interface_sw_if_index_by_id, ({
-		  ethernet_p2p_subint_free (vnet_get_sw_interface (vnm, sw_if_index));
-		  vnet_delete_sub_interface (sw_if_index);
-		  pipe_main.pipes[sw_if_index] = PIPE_INVALID;
-		}));
+  for (u32 id = 0; id < 2; id++)
+    {
+      sw_if_index = vnet_sub_interface_find (vnm, hw_if_index, id);
+      if (sw_if_index == ~0)
+	continue;
+
+      ethernet_p2p_subint_free (vnet_get_sw_interface (vnm, sw_if_index));
+      vnet_delete_sub_interface (sw_if_index);
+      pipe_main.pipes[sw_if_index] = PIPE_INVALID;
+    }
 
   ethernet_delete_interface (vnm, hw_if_index);
 

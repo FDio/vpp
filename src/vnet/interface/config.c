@@ -171,7 +171,6 @@ vnet_interface_config_sw_by_name (u8 *name)
   vnet_main_t *vnm = vnet_get_main ();
   u32 hw_if_index = vnet_interface_config_hw_by_name (name), id;
   u8 *parent;
-  uword *p;
 
   if (hw_if_index != ~0)
     return vnet_get_hw_interface (vnm, hw_if_index)->sw_if_index;
@@ -184,8 +183,7 @@ vnet_interface_config_sw_by_name (u8 *name)
   if (hw_if_index == ~0)
     return ~0;
 
-  p = hash_get (vnet_get_hw_interface (vnm, hw_if_index)->sub_interface_sw_if_index_by_id, id);
-  return p ? p[0] : ~0;
+  return vnet_sub_interface_find (vnm, hw_if_index, id);
 }
 
 static clib_error_t *

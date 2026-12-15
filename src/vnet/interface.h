@@ -837,7 +837,7 @@ typedef struct vnet_hw_interface_t
   u16 frame_overhead;
 
   /* Hash table mapping sub interface id to sw_if_index. */
-  uword *sub_interface_sw_if_index_by_id;
+  uword *sub_sw_if_index_by_id;
 
   /* Count of number of L2 and L3 subinterfaces */
   u32 l2_if_count;
@@ -1147,9 +1147,6 @@ typedef struct
 
   /* Software interfaces. */
   vnet_sw_interface_t *sw_interfaces;
-
-  /* Hash table mapping sub intfc sw_if_index by sup sw_if_index and sub id */
-  uword *sw_if_index_by_sup_and_sub;
 
   /* Software interface counters both simple and combined
      packet and byte counters. */
