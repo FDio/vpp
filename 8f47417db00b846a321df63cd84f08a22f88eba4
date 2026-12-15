@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "8f6d0316_4da8d683",
+        "filename": "test/test_isis.py",
+        "patchSetId": 1
+      },
+      "lineNbr": 210,
+      "author": {
+        "id": 601
+      },
+      "writtenOn": "2026-12-15T11:26:34Z",
+      "side": 1,
+      "message": "why do we have the loop here instead of using the recently introduced test.wait_for_packet?",
+      "revId": "8f47417db00b846a321df63cd84f08a22f88eba4",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
