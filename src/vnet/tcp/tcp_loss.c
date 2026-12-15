@@ -338,6 +338,11 @@ tcp_loss_on_rto (tcp_connection_t *tc)
   if (sack_reneged)
     tc->sack_sb.flags |= TCP_DSACK_INELIGIBLE;
 
+  /* Without sack, fast recovery keeps the dupacks for data above snd_una. Timeout recovery counts
+   * them anew, from the timeout */
+  if (!tcp_opts_sack_permitted (&tc->rcv_opts))
+    tc->rcv_dupacks = 0;
+
   tcp_recovery_on (tc);
 
   /* Fresh timeout after progress. rto_boff can be cleared mid-recovery by

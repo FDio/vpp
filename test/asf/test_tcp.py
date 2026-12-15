@@ -179,6 +179,7 @@ class TestTCPUnitTests(VppAsfTestCase):
             "tamper dupack-cwnd",
             "tamper nosack-cwnd",
             "tamper nosack-tail",
+            "tamper nosack-partial",
             "tamper ack-cwnd",
             "tamper rcv-wnd-retract",
             "tamper snd-small-wnd",
