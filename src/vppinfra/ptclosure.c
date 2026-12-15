@@ -81,25 +81,23 @@ clib_ptclosure (u8 ** orig)
 {
   int i, j, k;
   int n;
-  u8 **prev, **cur;
+  u8 **cur;
 
   n = vec_len (orig);
-  prev = clib_ptclosure_alloc (n);
   cur = clib_ptclosure_alloc (n);
 
-  clib_ptclosure_copy (prev, orig);
+  clib_ptclosure_copy (cur, orig);
 
+  /*
+   * Warshall's algorithm. Updating in place is exact: iteration k
+   * changes neither row k nor column k. A row which does not reach k
+   * does not change either, so it is skipped.
+   */
   for (k = 0; k < n; k++)
-    {
-      for (i = 0; i < n; i++)
-	{
-	  for (j = 0; j < n; j++)
-	    {
-	      cur[i][j] = prev[i][j] || (prev[i][k] && prev[k][j]);
-	    }
-	}
-      clib_ptclosure_copy (prev, cur);
-    }
-  clib_ptclosure_free (prev);
+    for (i = 0; i < n; i++)
+      if (cur[i][k])
+	for (j = 0; j < n; j++)
+	  cur[i][j] |= cur[k][j];
+
   return cur;
 }
