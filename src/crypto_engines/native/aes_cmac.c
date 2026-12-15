@@ -71,6 +71,7 @@ aes_cmac_final (aes_cmac_ctx_t *c, const aes_cmac_key_data_t *kd)
 {
   u8x16 last;
 
+  CLIB_ASSUME (c->n_pending <= 16); /* help older gcc's */
   if (c->n_pending == 16)
     last = *(u8x16u *) c->pending ^ kd->k1;
   else
