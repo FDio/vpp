@@ -103,7 +103,11 @@ func TcpAppLimitedNoCwndGrowthTest(s *TcpHarnessSuite) {
 	)
 
 	defer s.StopTcpTestEndpoints()
+	// Once its quickack budget is spent, the server delays the ack of a lone full-sized segment
+	// without psh, so app-limited rtt samples would grow to the delayed ack timeout. The bulk
+	// flight, paced against that rtt, could then never use enough of cwnd to grow it.
 	state := RunTcpHarnessScenario(s,
+		EnableServerQuickAck(),
 		StartTcpTestEndpointServer(TcpTestEndpointServerConfig{Port: s.Ports.Port1}),
 		StartTcpTestEndpointClient(TcpTestEndpointClientConfig{}),
 		WaitServerStats(5*time.Second, IsAccepted, &serverStats),

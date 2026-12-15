@@ -7,6 +7,7 @@ package hst
 import (
 	"fmt"
 	"net"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -53,6 +54,8 @@ type TcpHarnessSuite struct {
 	Ports struct {
 		Port1 string
 	}
+	// Route that makes the server ack every segment, deleted at teardown
+	ServerQuickAckRoute []string
 }
 
 type TcpTestEndpointStats struct {
@@ -899,6 +902,7 @@ func (s *TcpHarnessSuite) SetupTest() {
 
 func (s *TcpHarnessSuite) TeardownTest() {
 	defer s.HstSuite.TeardownTest()
+	s.DisableServerQuickAck()
 	s.DisableServerNFQueueScript()
 	s.DisableServerNFQueue()
 	s.DisableServerAckGate()
@@ -940,6 +944,39 @@ func EnableClientRack() TcpHarnessAction {
 	return TcpHarnessActionFunc(func(s *TcpHarnessSuite, st *TcpHarnessScenarioState) {
 		Log(s.Containers.ClientVpp.VppInstance.Vppctl("set tcp rack"))
 	})
+}
+
+// EnableServerQuickAck makes the server ack every segment it receives, instead of delaying acks
+// once its quickack budget is spent. Sockets routed by a quickack route never delay acks, and the
+// accepted socket reads the flag when it gets its route, so this must run before the client
+// connects.
+func EnableServerQuickAck() TcpHarnessAction {
+	return TcpHarnessActionFunc(func(s *TcpHarnessSuite, st *TcpHarnessScenarioState) {
+		s.EnableServerQuickAck()
+	})
+}
+
+func (s *TcpHarnessSuite) EnableServerQuickAck() {
+	s.DisableServerQuickAck()
+
+	// Parallel processes have their own subnets, so the route only covers this test's client
+	route := []string{s.Interfaces.Client.Ip4AddressString() + "/32", "dev",
+		s.Interfaces.Client.Host.Name()}
+	args := append(append([]string{"route", "replace"}, route...), "quickack", "1")
+	out, err := exec.Command("ip", args...).CombinedOutput()
+	AssertNil(err, string(out))
+	s.ServerQuickAckRoute = route
+}
+
+func (s *TcpHarnessSuite) DisableServerQuickAck() {
+	if s.ServerQuickAckRoute == nil {
+		return
+	}
+	args := append([]string{"route", "del"}, s.ServerQuickAckRoute...)
+	if out, err := exec.Command("ip", args...).CombinedOutput(); err != nil {
+		Log("failed to delete quickack route: %v: %s", err, out)
+	}
+	s.ServerQuickAckRoute = nil
 }
 
 func EnableServerNFQueue(cfg tcpharness.NFQueueConfig) TcpHarnessAction {
