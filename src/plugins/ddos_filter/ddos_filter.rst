@@ -336,7 +336,7 @@ collector can read them without the binary API or CLI scraping:
 
 -  ``/ddos-filter/rule`` — packets and bytes per rule, a counter-pair vector shaped
    ``[thread][rule_index]``
--  ``/ddos-filter/rule/gen`` — the allocation generation of each rule index. Rule
+-  ``/ddos-filter/rule-gen`` — the allocation generation of each rule index. Rule
    indices come from a pool that recycles freed slots, so this is how a
    collector detects that an index changed hands: an odd value means the slot
    holds a live rule, and any change means a cached ``rule_index`` to rule
