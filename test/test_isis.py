@@ -16,6 +16,7 @@ from scapy.utils import fletcher16_checkbytes
 from asfframework import VppTestRunner
 from config import config
 from framework import VppTestCase
+from vpp_pg_interface import CaptureTimeoutError
 from vpp_yaml_testcase import VppYamlTestCase
 
 ALL_L1_ISS = "01:80:c2:00:00:14"
@@ -196,7 +197,8 @@ class TestISIS(VppTestCase):
         )
 
     def expect(self, itf, types, timeout=3, match=None):
-        """the next PDU of one of the types VPP sent, others are skipped"""
+        """the next PDU of one of the types VPP sent, others are skipped,
+        moves the clock of VPP by up to timeout seconds meanwhile"""
 
         def skip(p):
             if not p.haslayer(LLC) or p[LLC].dsap != 0xFE:
@@ -205,7 +207,13 @@ class TestISIS(VppTestCase):
                 return True
             return match is not None and not match(Pdu(p))
 
-        return Pdu(itf.wait_for_packet(timeout, filter_out_fn=skip))
+        step = 0.2
+        for _ in range(round(timeout / step)):
+            try:
+                return Pdu(itf.wait_for_packet(0.01, filter_out_fn=skip))
+            except CaptureTimeoutError:
+                self.virtual_sleep(step)
+        return Pdu(itf.wait_for_packet(0.01, filter_out_fn=skip))
 
     def adj(self, sysid=NBR_SYSID):
         name = ".".join(sysid.hex()[i : i + 4] for i in range(0, 12, 4))
