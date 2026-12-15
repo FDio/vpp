@@ -35,6 +35,9 @@
 #include <vcl/vppcom.h>
 
 #define TCP_TEST_ENDPOINT_BUFSZ		      4096
+/* Larger than the initial window, so the first flight doesn't depend on how many writes were
+ * done before vpp sent */
+#define TCP_TEST_ENDPOINT_SEND_BUFSZ	      (64 << 10)
 #define TCP_TEST_ENDPOINT_CTL_READ_TIMEOUT_MS 5000
 typedef struct
 {
@@ -326,7 +329,7 @@ tcp_test_endpoint_client_disconnect (tcp_test_endpoint_client_t *cl)
 static int
 tcp_test_endpoint_client_send (tcp_test_endpoint_client_t *cl, uint64_t total_bytes)
 {
-  static uint8_t buf[TCP_TEST_ENDPOINT_BUFSZ];
+  static uint8_t buf[TCP_TEST_ENDPOINT_SEND_BUFSZ];
   uint64_t bytes_left = total_bytes;
 
   if (cl->conn_fd < 0)
