@@ -1496,6 +1496,14 @@ vlib_frame_bitmap_clear (uword *bmp)
 }
 
 static_always_inline void
+vlib_frame_bitmap_copy (uword *bmp, uword *bmp2)
+{
+  u32 n_left = VLIB_FRAME_BITMAP_N_UWORDS;
+  while (n_left--)
+    bmp++[0] = bmp2++[0];
+}
+
+static_always_inline void
 vlib_frame_bitmap_xor (uword *bmp, uword *bmp2)
 {
   u32 n_left = VLIB_FRAME_BITMAP_N_UWORDS;
@@ -1551,6 +1559,20 @@ vlib_frame_bitmap_count_set_bits_at_index (uword *bmp, uword bit_index, uword ma
 {
   ASSERT (bit_index + max_bits <= VLIB_FRAME_BITMAP_N_UWORDS * uword_bits);
   return uword_bitmap_count_set_bits_at_index (bmp, bit_index, max_bits);
+}
+
+static_always_inline uword
+vlib_frame_bitmap_get_multiple (uword *bmp, uword bit_index, uword n_bits)
+{
+  ASSERT (bit_index + n_bits <= VLIB_FRAME_BITMAP_N_UWORDS * uword_bits);
+  return uword_bitmap_get_multiple (bmp, bit_index, n_bits);
+}
+
+static_always_inline void
+vlib_frame_bitmap_append (uword *bmp, uword bit_index, uword *src, uword n_bits)
+{
+  ASSERT (bit_index + n_bits <= VLIB_FRAME_BITMAP_N_UWORDS * uword_bits);
+  uword_bitmap_append (bmp, bit_index, src, n_bits);
 }
 
 #define foreach_vlib_frame_bitmap_set_bit_index(i, v)                         \
