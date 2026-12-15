@@ -18,6 +18,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "941995af_ffe7187e",
+        "filename": "src/plugins/hs_apps/http_client_cli.c",
+        "patchSetId": 12
+      },
+      "lineNbr": 976,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-15T13:02:38Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "ae8378cf_bc172b19",
+      "revId": "43a499a07dd0f5dc43d6df06db4ecb98ce143c36",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "f7a00a90_6888cf6b",
@@ -31,6 +49,24 @@
       "writtenOn": "2026-12-14T20:09:34Z",
       "side": 1,
       "message": "if final response arrives before inline upload send its body, HTTP_REQ_F_TX_CANCELLED stay set even after app read reply and stop upload. app tx callback then silently drains next request on same session. can we let app confirm that the producer has stopped so it can reuse session, or explicitly close app session after delivering reply? HTTP/3 has same issue when it opens replacement stream (http3.c:350)",
+      "revId": "43a499a07dd0f5dc43d6df06db4ecb98ce143c36",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "29406d20_4bce495e",
+        "filename": "src/plugins/http/http2/http2.c",
+        "patchSetId": 12
+      },
+      "lineNbr": 359,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-15T13:02:38Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "f7a00a90_6888cf6b",
       "revId": "43a499a07dd0f5dc43d6df06db4ecb98ce143c36",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
@@ -52,6 +88,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "7b4ed6f2_ff6f94e2",
+        "filename": "src/plugins/http/http2/http2.c",
+        "patchSetId": 12
+      },
+      "lineNbr": 3452,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-15T13:02:38Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "442c8938_5cd8c86b",
+      "revId": "43a499a07dd0f5dc43d6df06db4ecb98ce143c36",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "87750b60_0056f3c6",
@@ -65,6 +119,24 @@
       "writtenOn": "2026-12-14T20:09:34Z",
       "side": 1,
       "message": "if app disconnects child stream after sending headers but before supplying inline Expect: 100-continue body, it bypasses both this check and later RX_EOF check. stream keep waiting for body bytes app can no longer send and holds stream slot until peer or connection closes it. can we cancel the pending inline upload on full disconnect while preserving existing TX only shutdown behavior?",
+      "revId": "43a499a07dd0f5dc43d6df06db4ecb98ce143c36",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "26a73968_81daa872",
+        "filename": "src/plugins/http/http2/http2.c",
+        "patchSetId": 12
+      },
+      "lineNbr": 3850,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-15T13:02:38Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "87750b60_0056f3c6",
       "revId": "43a499a07dd0f5dc43d6df06db4ecb98ce143c36",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
@@ -86,6 +158,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "f30049b7_56d73920",
+        "filename": "test/hs-test/http1_test.go",
+        "patchSetId": 12
+      },
+      "lineNbr": 239,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-15T13:02:38Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "465946fd_72e9d1f2",
+      "revId": "43a499a07dd0f5dc43d6df06db4ecb98ce143c36",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "c882d957_db58e196",
@@ -99,6 +189,24 @@
       "writtenOn": "2026-12-14T20:09:34Z",
       "side": 1,
       "message": "loop below checks stream 3 reset only if it happens to arrive, it can pass as soon as it sees stream 5 reset, even if VPP leaves rejected upload open. can we require RST_STREAM(NO_ERROR) for stream 3 after the 405 before starting next case?",
+      "revId": "43a499a07dd0f5dc43d6df06db4ecb98ce143c36",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "b137d180_85d54221",
+        "filename": "test/hs-test/http2_test.go",
+        "patchSetId": 12
+      },
+      "lineNbr": 2061,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-15T13:02:38Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "c882d957_db58e196",
       "revId": "43a499a07dd0f5dc43d6df06db4ecb98ce143c36",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
@@ -120,6 +228,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "90ccb4bf_6ad03b9d",
+        "filename": "test/hs-test/http3_test.go",
+        "patchSetId": 12
+      },
+      "lineNbr": 548,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-15T13:02:38Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "82c99f58_76adeb06",
+      "revId": "43a499a07dd0f5dc43d6df06db4ecb98ce143c36",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "a95abb0c_74adc82d",
@@ -133,6 +259,24 @@
       "writtenOn": "2026-12-14T20:09:34Z",
       "side": 1,
       "message": "http3CloseRequest() succeeds if peer closes its own send side before STOP_SENDING arrive from vpp, that let test pass even if VPP never cancel upload. can we leave send side open after reading 405 and wait with deadline for remote cancellation on this stream with H3_NO_ERROR?",
+      "revId": "43a499a07dd0f5dc43d6df06db4ecb98ce143c36",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "28b6a98c_2b778541",
+        "filename": "test/hs-test/http3_test.go",
+        "patchSetId": 12
+      },
+      "lineNbr": 1483,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-15T13:02:38Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "a95abb0c_74adc82d",
       "revId": "43a499a07dd0f5dc43d6df06db4ecb98ce143c36",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
