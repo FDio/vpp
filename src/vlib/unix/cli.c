@@ -172,6 +172,12 @@ typedef struct
   /** Disable the pager? */
   u8 no_pager;
 
+  /** Help text is displayed in place of the pager prompt. */
+  u8 pager_help_displayed;
+
+  /** The pager prompt has advertised the help key in this invocation. */
+  u8 pager_help_advertised;
+
   /** Whether the session is interactive or not.
    * Controls things like initial banner, the CLI prompt etc.  */
   u8 is_interactive;
@@ -231,6 +237,8 @@ unix_cli_pager_reset (unix_cli_file_t * f)
   u8 **p;
 
   f->pager_start = 0;
+  f->pager_help_displayed = 0;
+  f->pager_help_advertised = 0;
 
   vec_free (f->pager_index);
   f->pager_index = 0;
@@ -292,6 +300,8 @@ typedef enum
   UNIX_CLI_PARSE_ACTION_PAGER_BOTTOM, /**< Scroll to last line */
   UNIX_CLI_PARSE_ACTION_PAGER_PGDN,   /**< Scroll to next page */
   UNIX_CLI_PARSE_ACTION_PAGER_PGUP,   /**< Scroll to previous page */
+  UNIX_CLI_PARSE_ACTION_PAGER_FWD,    /**< Scroll to the end of the buffer */
+  UNIX_CLI_PARSE_ACTION_PAGER_HELP,   /**< Display pager help */
   UNIX_CLI_PARSE_ACTION_PAGER_REDRAW, /**< Clear and redraw the page on the terminal */
   UNIX_CLI_PARSE_ACTION_PAGER_SEARCH, /**< Search the pager buffer */
 
@@ -379,43 +389,42 @@ static unix_cli_parse_actions_t unix_cli_parse_strings[] = {
  */
 static unix_cli_parse_actions_t unix_cli_parse_pager[] = {
   /* Line handling */
-  _("\r\n", UNIX_CLI_PARSE_ACTION_PAGER_CRLF),	/* Must be before '\r' */
-  _("\n", UNIX_CLI_PARSE_ACTION_PAGER_CRLF),
-  _("\r\0", UNIX_CLI_PARSE_ACTION_PAGER_CRLF),	/* Telnet does this */
-  _("\r", UNIX_CLI_PARSE_ACTION_PAGER_CRLF),
+  _ ("\r\n", UNIX_CLI_PARSE_ACTION_PAGER_CRLF), /* Must be before '\r' */
+  _ ("\n", UNIX_CLI_PARSE_ACTION_PAGER_CRLF),
+  _ ("\r\0", UNIX_CLI_PARSE_ACTION_PAGER_CRLF), /* Telnet does this */
+  _ ("\r", UNIX_CLI_PARSE_ACTION_PAGER_CRLF),
 
   /* Pager commands */
-  _(" ", UNIX_CLI_PARSE_ACTION_PAGER_NEXT),
-  _("q", UNIX_CLI_PARSE_ACTION_PAGER_QUIT),
-  _(CTL ('L'), UNIX_CLI_PARSE_ACTION_PAGER_REDRAW),
-  _(CTL ('R'), UNIX_CLI_PARSE_ACTION_PAGER_REDRAW),
-  _("/", UNIX_CLI_PARSE_ACTION_PAGER_SEARCH),
+  _ (" ", UNIX_CLI_PARSE_ACTION_PAGER_NEXT), _ ("g", UNIX_CLI_PARSE_ACTION_PAGER_TOP),
+  _ ("G", UNIX_CLI_PARSE_ACTION_PAGER_BOTTOM), _ ("F", UNIX_CLI_PARSE_ACTION_PAGER_FWD),
+  _ ("h", UNIX_CLI_PARSE_ACTION_PAGER_HELP), _ ("q", UNIX_CLI_PARSE_ACTION_PAGER_QUIT),
+  _ (CTL ('L'), UNIX_CLI_PARSE_ACTION_PAGER_REDRAW),
+  _ (CTL ('R'), UNIX_CLI_PARSE_ACTION_PAGER_REDRAW), _ ("/", UNIX_CLI_PARSE_ACTION_PAGER_SEARCH),
 
   /* VT100 */
-  _(CSI "A", UNIX_CLI_PARSE_ACTION_PAGER_UP),
-  _(CSI "B", UNIX_CLI_PARSE_ACTION_PAGER_DN),
-  _(CSI "H", UNIX_CLI_PARSE_ACTION_PAGER_TOP),
-  _(CSI "F", UNIX_CLI_PARSE_ACTION_PAGER_BOTTOM),
+  _ (CSI "A", UNIX_CLI_PARSE_ACTION_PAGER_UP), _ (CSI "B", UNIX_CLI_PARSE_ACTION_PAGER_DN),
+  _ (CSI "H", UNIX_CLI_PARSE_ACTION_PAGER_TOP), _ (CSI "F", UNIX_CLI_PARSE_ACTION_PAGER_BOTTOM),
 
   /* VT100 Application mode */
-  _(ESC "OA", UNIX_CLI_PARSE_ACTION_PAGER_UP),
-  _(ESC "OB", UNIX_CLI_PARSE_ACTION_PAGER_DN),
-  _(ESC "OH", UNIX_CLI_PARSE_ACTION_PAGER_TOP),
-  _(ESC "OF", UNIX_CLI_PARSE_ACTION_PAGER_BOTTOM),
+  _ (ESC "OA", UNIX_CLI_PARSE_ACTION_PAGER_UP), _ (ESC "OB", UNIX_CLI_PARSE_ACTION_PAGER_DN),
+  _ (ESC "OH", UNIX_CLI_PARSE_ACTION_PAGER_TOP), _ (ESC "OF", UNIX_CLI_PARSE_ACTION_PAGER_BOTTOM),
 
   /* ANSI X3.41-1974 */
-  _(CSI "1~", UNIX_CLI_PARSE_ACTION_PAGER_TOP),
-  _(CSI "4~", UNIX_CLI_PARSE_ACTION_PAGER_BOTTOM),
-  _(CSI "5~", UNIX_CLI_PARSE_ACTION_PAGER_PGUP),
-  _(CSI "6~", UNIX_CLI_PARSE_ACTION_PAGER_PGDN),
+  _ (CSI "1~", UNIX_CLI_PARSE_ACTION_PAGER_TOP), _ (CSI "4~", UNIX_CLI_PARSE_ACTION_PAGER_BOTTOM),
+  _ (CSI "5~", UNIX_CLI_PARSE_ACTION_PAGER_PGUP), _ (CSI "6~", UNIX_CLI_PARSE_ACTION_PAGER_PGDN),
 
   /* Other protocol things */
-  _("\xff", UNIX_CLI_PARSE_ACTION_TELNETIAC),	/* IAC */
-  _("\0", UNIX_CLI_PARSE_ACTION_NOACTION),	/* NUL */
-  _(NULL, UNIX_CLI_PARSE_ACTION_NOMATCH)
+  _ ("\xff", UNIX_CLI_PARSE_ACTION_TELNETIAC), /* IAC */
+  _ ("\0", UNIX_CLI_PARSE_ACTION_NOACTION),    /* NUL */
+  _ (NULL, UNIX_CLI_PARSE_ACTION_NOMATCH)
 };
 
 #undef _
+
+static const char unix_cli_pager_help[] =
+  "space: next           h: help               ^L/^R: redraw            q: quit\n"
+  "g: back to top        G: skip to bottom     F: scroll to bottom\n";
+#define UNIX_CLI_PAGER_HELP_HEIGHT "2"
 
 /** CLI session telnet negotiation timer events. */
 typedef enum
@@ -809,12 +818,10 @@ unix_cli_pager_prompt (unix_cli_file_t * cf, clib_file_t * uf)
   h = cf->pager_start + (cf->height - 1);
   if (h > vec_len (cf->pager_index))
     h = vec_len (cf->pager_index);
+  char *help_str = cf->pager_help_advertised ? "" : " [h for help]";
 
-  prompt = format (0, "\r%s-- more -- (%d-%d/%d)%s",
-		   cf->ansi_capable ? ANSI_BOLD : "",
-		   cf->pager_start + 1,
-		   h,
-		   vec_len (cf->pager_index),
+  prompt = format (0, "\r%s-- more -- (%d-%d/%d)%s%s", cf->ansi_capable ? ANSI_BOLD : "",
+		   cf->pager_start + 1, h, vec_len (cf->pager_index), help_str,
 		   cf->ansi_capable ? ANSI_RESET : "");
 
   unix_vlib_cli_output_cooked (cf, uf, prompt, vec_len (prompt));
@@ -887,6 +894,8 @@ unix_cli_pager_redraw (unix_cli_file_t * cf, clib_file_t * uf)
   /* No active pager? Do nothing. */
   if (!vec_len (cf->pager_index))
     return;
+
+  cf->pager_help_displayed = 0;
 
   if (cf->ansi_capable)
     {
@@ -1616,6 +1625,27 @@ unix_cli_process_telnet (unix_main_t * um,
   return consume;
 }
 
+/** @brief Handler pager input before processing a CLI action.
+ * @return 1 if the action is consumed and processing should stop, 0 otherwise.
+ */
+static int
+unix_cli_pager_preprocess_action (unix_cli_file_t *cf, clib_file_t *uf,
+				  unix_cli_parse_action_t *action, u8 *help_dismissed)
+{
+  /* Dismiss the pager help text upon any valid keypress. */
+  if (cf->pager_help_displayed && *action >= UNIX_CLI_PARSE_ACTION_PAGER_CRLF &&
+      *action <= UNIX_CLI_PARSE_ACTION_PAGER_SEARCH)
+    {
+      static const char erase_help[] = "\r" CSI UNIX_CLI_PAGER_HELP_HEIGHT "A" CSI "J" CSI "A";
+
+      unix_vlib_cli_output_cooked (cf, uf, (u8 *) erase_help, sizeof (erase_help) - 1);
+      cf->pager_help_displayed = 0;
+      *help_dismissed = 1;
+    }
+
+  return 0;
+}
+
 /** @brief Process actionable input.
  * Based on the \c action process the input; this typically involves
  * searching the command history or editing the current command line.
@@ -1631,6 +1661,11 @@ unix_cli_line_process_one (unix_cli_main_t * cm,
   u8 *save = 0;
   vlib_cli_completion_t *possible_commands;
   int j, delta;
+  u32 pager_start_before = cf->pager_start;
+  u8 help_dismissed = 0;
+
+  if (unix_cli_pager_preprocess_action (cf, uf, &action, &help_dismissed))
+    return 1;
 
   switch (action)
     {
@@ -2342,6 +2377,53 @@ unix_cli_line_process_one (unix_cli_main_t * cm,
 	}
       break;
 
+    case UNIX_CLI_PARSE_ACTION_PAGER_FWD:
+      {
+	/* keep displaying successive pages until the end of the buffer */
+	u32 page_size = clib_max (1, cf->height - 1); /* avoid infinite loops */
+	uword n_lines = vec_len (cf->pager_index);
+	u8 *line = NULL;
+	unix_cli_pager_index_t *pi = NULL;
+
+	while (cf->pager_start <= n_lines && cf->pager_start + page_size < n_lines)
+	  {
+	    int m = cf->pager_start + page_size;
+	    uword end = m + page_size;
+	    if (end > n_lines)
+	      end = n_lines;
+
+	    unix_cli_pager_prompt_erase (cf, uf);
+	    for (j = m; j < end; j++, cf->pager_start++)
+	      {
+		pi = &cf->pager_index[j];
+		line = cf->pager_vector[pi->line] + pi->offset;
+		unix_vlib_cli_output_cooked (cf, uf, line, pi->length);
+	      }
+	    /* if the last line didn't end in newline, add a newline */
+	    if (pi && line[pi->length - 1] != '\n')
+	      unix_vlib_cli_output_cooked (cf, uf, (u8 *) "\n", 1);
+	    unix_cli_pager_prompt (cf, uf);
+	  }
+      }
+      goto pager_quit;
+
+    case UNIX_CLI_PARSE_ACTION_PAGER_HELP:
+      if (cf->ansi_capable)
+	{
+	  unix_vlib_cli_output_cooked (cf, uf, (u8 *) "\n", 1);
+	  unix_vlib_cli_output_cooked (cf, uf, (u8 *) unix_cli_pager_help,
+				       sizeof (unix_cli_pager_help) - 1);
+	  cf->pager_help_displayed = 1;
+	}
+      else
+	{
+	  unix_vlib_cli_output_cooked (cf, uf, (u8 *) "\n", 1);
+	  unix_vlib_cli_output_cooked (cf, uf, (u8 *) unix_cli_pager_help,
+				       sizeof (unix_cli_pager_help) - 1);
+	  unix_cli_pager_prompt (cf, uf);
+	}
+      break;
+
     case UNIX_CLI_PARSE_ACTION_PAGER_REDRAW:
       /* Redraw the current pager screen */
       unix_cli_pager_redraw (cf, uf);
@@ -2533,6 +2615,13 @@ unix_cli_line_process_one (unix_cli_main_t * cm,
     case UNIX_CLI_PARSE_ACTION_TELNETIAC:
       break;
     }
+
+  if (help_dismissed && cf->pager_start == pager_start_before &&
+      (action == UNIX_CLI_PARSE_ACTION_PAGER_PGDN || action == UNIX_CLI_PARSE_ACTION_PAGER_DN ||
+       action == UNIX_CLI_PARSE_ACTION_PAGER_UP || action == UNIX_CLI_PARSE_ACTION_PAGER_TOP ||
+       action == UNIX_CLI_PARSE_ACTION_PAGER_BOTTOM || action == UNIX_CLI_PARSE_ACTION_PAGER_PGUP))
+    unix_cli_pager_prompt (cf, uf);
+
   return 1;
 }
 
@@ -2744,6 +2833,7 @@ done:
     {
       /* Display the pager prompt */
       unix_cli_pager_prompt (cf, uf);
+      cf->pager_help_advertised = 1;
     }
 
   /* Any residual data in the input vector? */
