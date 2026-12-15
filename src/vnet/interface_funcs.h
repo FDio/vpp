@@ -476,7 +476,9 @@ typedef struct
   u32 hw_if_index;
   u32 sw_if_index;
   u32 dev_instance;
-  u8 is_deleted;
+  u8 is_deleted : 1;
+  u8 has_subifs : 1;
+  u8 needs_sw_cksum : 1;
   struct vnet_dev_tx_queue *tx_queue;
 } vnet_interface_output_runtime_t;
 
@@ -559,6 +561,9 @@ typedef struct
   vnet_hw_if_caps_t val;
   vnet_hw_if_caps_t mask;
 } vnet_hw_if_caps_change_t;
+
+/* call after sub-interfaces or caps of the interface are changed */
+__clib_export void vnet_hw_if_update_output_node_flags (vnet_main_t *vnm, u32 hw_if_index);
 
 __clib_export void vnet_hw_if_change_caps (vnet_main_t *vnm, u32 hw_if_index,
 					   vnet_hw_if_caps_change_t *caps);

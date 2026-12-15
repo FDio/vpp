@@ -613,15 +613,14 @@ VLIB_NODE_FN (vnet_interface_output_node)
       vnet_get_config_data (&fcm->config_main, &config_index, &next_index, 0);
       arc_or_subif = 1;
     }
-  else if (hash_elts (hi->sub_interface_sw_if_index_by_id))
+  else if (rt->has_subifs)
     arc_or_subif = 1;
 
   ccm = im->combined_sw_if_counters + VNET_INTERFACE_COUNTER_TX;
 
   /* if not all three flags IP4_,TCP_,UDP_, IP4_OUTER_, UDP_OUTER_CKSUM set, do
    * compute them here before sending to the interface */
-  if ((hi->caps & VNET_HW_IF_CAP_TX_CKSUM_MASK) !=
-      VNET_HW_IF_CAP_TX_CKSUM_MASK)
+  if (rt->needs_sw_cksum)
     do_tx_offloads = 1;
 
   // basic processing

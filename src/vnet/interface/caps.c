@@ -24,6 +24,7 @@ vnet_hw_if_change_caps (vnet_main_t *vnm, u32 hw_if_index,
   vnet_hw_if_caps_t old = hi->caps;
 
   hi->caps = (hi->caps & ~caps->mask) | caps->val;
+  vnet_hw_if_update_output_node_flags (vnm, hw_if_index);
 
   log_debug ("change: interface %U, set: %U, cleared: %U",
 	     format_vnet_hw_if_index_name, vnm, hw_if_index,

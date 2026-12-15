@@ -121,6 +121,7 @@ p2p_ethernet_add_del (vlib_main_t * vm, u32 parent_if_index,
 	  *kp = sup_and_sub_key;
 	  hash_set (hi->sub_interface_sw_if_index_by_id, p2pe_subif_id,
 		    p2pe_sw_if_index);
+	  vnet_hw_if_update_output_node_flags (vnm, hi->hw_if_index);
 	  hash_set_mem (im->sw_if_index_by_sup_and_sub, kp, p2pe_sw_if_index);
 
 	  p2p_key_t *p_p2pe_key;

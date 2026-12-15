@@ -1461,6 +1461,7 @@ vl_api_create_vlan_subif_t_handler (vl_api_create_vlan_subif_t * mp)
   *kp = sup_and_sub_key;
 
   hash_set (hi->sub_interface_sw_if_index_by_id, id, sw_if_index);
+  vnet_hw_if_update_output_node_flags (vnm, hi->hw_if_index);
   hash_set_mem (im->sw_if_index_by_sup_and_sub, kp, sw_if_index);
 
   BAD_SW_IF_INDEX_LABEL;

@@ -1057,6 +1057,7 @@ vnet_create_sub_interface (u32 sw_if_index, u32 id,
   *kp = sup_and_sub_key;
 
   hash_set (hi->sub_interface_sw_if_index_by_id, id, *sub_sw_if_index);
+  vnet_hw_if_update_output_node_flags (vnm, hi->hw_if_index);
   hash_set_mem (im->sw_if_index_by_sup_and_sub, kp, *sub_sw_if_index);
 
   return (0);
@@ -1082,6 +1083,7 @@ vnet_delete_sub_interface (u32 sw_if_index)
 	((u64) (si->sup_sw_if_index) << 32) | (u64) si->sub.id;
       hash_unset_mem_free (&im->sw_if_index_by_sup_and_sub, &sup_and_sub_key);
       hash_unset (hi->sub_interface_sw_if_index_by_id, si->sub.id);
+      vnet_hw_if_update_output_node_flags (vnm, hi->hw_if_index);
       vnet_delete_sw_interface (vnm, sw_if_index);
     }
   else
