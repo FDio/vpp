@@ -12373,6 +12373,104 @@ tcp_test_recovery_short_room_steps (void *arg)
   return !ok;
 }
 
+/* Dispatches a tx event of the session as the session queue node does and frees what tcp sent.
+ * Returns the packets sent and, in requeued, if the session layer queued the event again */
+static int
+tcp_test_session_tx_evt (vlib_main_t *vm, session_t *s, u8 *requeued)
+{
+  session_worker_t *swrk = session_main_get_worker (vm->thread_index);
+  session_evt_elt_t *elt;
+  int n_tx_packets = 0;
+  u32 ei;
+
+  clib_llist_get (swrk->event_elts, elt);
+  elt->evt_list.next = elt->evt_list.prev = CLIB_LLIST_INVALID_INDEX;
+  ei = clib_llist_entry_index (swrk->event_elts, elt);
+  elt->evt.event_type = SESSION_IO_EVT_TX;
+  elt->evt.session_index = s->session_index;
+  swrk->ctx.s = s;
+  session_tx_event_dispatch (swrk, 0, elt, &n_tx_packets);
+  elt = clib_llist_elt (swrk->event_elts, ei);
+  *requeued = clib_llist_elt_is_linked (elt, evt_list);
+  if (*requeued)
+    clib_llist_remove (swrk->event_elts, evt_list, elt);
+  clib_llist_put (swrk->event_elts, elt);
+  vlib_buffer_free (vm, swrk->pending_tx_buffers, vec_len (swrk->pending_tx_buffers));
+  vec_reset_length (swrk->pending_tx_buffers);
+  vec_reset_length (swrk->pending_tx_nexts);
+  return n_tx_packets;
+}
+
+/* As recovery_app_data, through the session layer. With room in recovery and nothing to send, it
+ * clears the tx fifo event, so the next app write raises one and goes out without an ack. Runs on
+ * the connection's thread, see tcp_e2e_call_on_thread */
+static int
+tcp_test_recovery_app_event_steps (void *arg)
+{
+  tcp_test_e2e_steps_args_t *a = arg;
+  vlib_main_t *vm = vlib_get_main ();
+  tcp_connection_t *tc = a->ctx->client_tc, saved = *tc;
+  session_t *s = a->ctx->client_s;
+  svm_fifo_t *tx_fifo = s->tx_fifo;
+  u32 base = tc->snd_una, mss = tc->snd_mss;
+  u8 *data = 0, requeued;
+  tcp_ack_ctx_t ac;
+  int ok, n_tx;
+
+  if (!TCP_TEST_I ((!tc->sack_sb.holes && !tc->rcv_opts.sacks && !tc->bt),
+		   "recovery_app_data: event: fresh connection"))
+    return 1;
+
+  vec_validate (data, 10 * mss - 1);
+  ok = svm_fifo_enqueue (tx_fifo, 10 * mss, data) == (int) (10 * mss);
+
+  /* 10 segments out, nothing left to send. The peer sacks all but the first, which is resent */
+  tc->snd_nxt = base + 10 * mss;
+  tc->bytes_out += 10 * mss;
+  tc->snd_wnd = tc->snd_wnd_max = 100 * mss;
+  tc->cwnd = 10 * mss;
+  tc->cc_algo = tcp_cc_algo_get (TCP_CC_NEWRENO);
+  tc->rcv_opts.flags |= TCP_OPTS_FLAG_SACK_PERMITTED | TCP_OPTS_FLAG_SACK;
+  tc->connection.flags &= ~TRANSPORT_CONNECTION_F_IS_TX_PACED;
+  tcp_test_sack_backend_init (tc, TCP_TEST_SACK_BACKEND_SCOREBOARD);
+  vec_add1 (tc->rcv_opts.sacks, ((sack_block_t) { base + mss, base + 10 * mss }));
+  tc->rcv_opts.n_sack_blocks = 1;
+  tcp_test_rcv_sacks (tc, base, &ac);
+  tcp_loss_enter_recovery (tc);
+  tc->ssthresh = 8 * mss;
+  tc->prr_delivered = 2 * mss + mss / 2;
+  tcp_test_sack_tx_acks (vm, tc, 0);
+  ok = TCP_TEST_I ((ok && tc->snd_rxt_bytes == mss && svm_fifo_has_event (tx_fifo)),
+		   "recovery_app_data: event: the head is resent (rxt %u)", tc->snd_rxt_bytes);
+
+  /* Room left and nothing to send. The session layer clears the event */
+  n_tx = tcp_test_session_tx_evt (vm, s, &requeued);
+  ok =
+    TCP_TEST_I ((ok && !n_tx && !requeued && !svm_fifo_has_event (tx_fifo)),
+		"recovery_app_data: event: with room, the tx event is cleared (sent %d, requeued "
+		"%u, event %u)",
+		n_tx, requeued, svm_fifo_has_event (tx_fifo));
+
+  /* The app writes a segment, which raises an event and goes out without an ack */
+  ok = ok && svm_fifo_enqueue (tx_fifo, mss, data) == (int) mss;
+  ok = TCP_TEST_I ((ok && svm_fifo_set_event (tx_fifo)),
+		   "recovery_app_data: event: an app write raises a tx event");
+  n_tx = tcp_test_session_tx_evt (vm, s, &requeued);
+  ok = TCP_TEST_I ((ok && n_tx == 1 && tc->snd_nxt == base + 11 * mss && tcp_in_fastrecovery (tc)),
+		   "recovery_app_data: event: the app write is sent (sent %d, new %u)", n_tx,
+		   tc->snd_nxt - base - 10 * mss);
+
+  tcp_connection_timers_reset (tc);
+  tcp_test_sack_backend_cleanup (tc, TCP_TEST_SACK_BACKEND_SCOREBOARD);
+  svm_fifo_dequeue_drop_all (tx_fifo);
+  svm_fifo_unset_event (tx_fifo);
+  if (tcp_is_descheduled (tc))
+    transport_connection_tx_reactivate (&tc->connection);
+  *tc = saved;
+  vec_free (data);
+  return !ok;
+}
+
 static int
 tcp_test_tamper_recovery_app_data (vlib_main_t *vm)
 {
@@ -12399,6 +12497,9 @@ tcp_test_tamper_recovery_app_data (vlib_main_t *vm)
       if (!rv)
 	rv = tcp_e2e_call_on_thread (vm, ctx.client_tc->c_thread_index,
 				     tcp_test_recovery_short_room_steps, &args);
+      if (!rv)
+	rv = tcp_e2e_call_on_thread (vm, ctx.client_tc->c_thread_index,
+				     tcp_test_recovery_app_event_steps, &args);
     }
 
   if (!tcp_e2e_teardown (vm, &ctx))
