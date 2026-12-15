@@ -36,8 +36,6 @@ class IgmpMode:
 class TestIgmp(VirtualTimeMixin, VppTestCase):
     """IGMP Test Case"""
 
-    virtual_time_step = 0.1
-
     @classmethod
     def setUpClass(cls):
         super(TestIgmp, cls).setUpClass()
