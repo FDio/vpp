@@ -105,6 +105,8 @@ clib_elf_parse_file (clib_elf_main_t * cem,
   clib_error_t *error = 0;
 
   vec_add2 (cem->elf_mains, em, 1);
+  /* only the section headers and the symbols are used */
+  em->skip_code_and_debug = 1;
 
   fd = open (file_name, 0);
   if (fd < 0)
