@@ -259,7 +259,7 @@ l2learn_node_inline (vlib_main_t * vm, vlib_node_runtime_t * node,
   vlib_error_main_t *em = &vm->error_main;
   l2fib_entry_key_t cached_key;
   l2fib_entry_result_t cached_result;
-  u8 timestamp = (u8) (vlib_time_now (vm) / 60);
+  u8 timestamp = l2fib_time_to_timestamp (vlib_time_now (vm));
   u32 count = 0;
   vlib_buffer_t *bufs[VLIB_FRAME_SIZE], **b;
   u16 nexts[VLIB_FRAME_SIZE], *next;

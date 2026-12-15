@@ -239,7 +239,7 @@ show_l2fib (vlib_main_t * vm,
   l2fib_show_walk_ctx_t ctx = {
     .first_entry = 1,
     .bd_index = ~0,
-    .now = (u8) (vlib_time_now (vm) / 60),
+    .now = l2fib_time_to_timestamp (vlib_time_now (vm)),
     .vm = vm,
     .vnm = msm->vnet_main,
   };
@@ -1211,7 +1211,8 @@ l2fib_scan (vlib_main_t * vm, f64 start_time, u8 event_only)
 	      if (bd_config->mac_age == 0)
 		continue;	/* skip aging */
 
-	      i16 delta = (u8) (start_time / 60) - result.fields.timestamp;
+	      i16 delta = l2fib_time_to_timestamp (start_time) -
+			  result.fields.timestamp;
 	      delta += delta < 0 ? 256 : 0;
 
 	      if (delta < bd_config->mac_age)
