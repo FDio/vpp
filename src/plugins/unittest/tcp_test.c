@@ -12856,7 +12856,7 @@ tcp_test_tamper_nosack_cwnd (vlib_main_t *vm)
   /* Without sacks, out-of-order segments that arrive together produce one
    * dupack, so drop once the flight is large enough for limited transmit to
    * clock out the rest. The second hole turns the ack for the fast retransmit
-   * into a partial ack. */
+   * into a partial ack, which resends only the next segment. */
   seq0 = client_tc->snd_una + 32 * mss;
   tcp_tamper_drop_seq (client_tc, seq0, 1);
   tcp_tamper_drop_seq (client_tc, seq0 + 8 * mss, 1);
@@ -12907,8 +12907,8 @@ tcp_test_tamper_nosack_cwnd (vlib_main_t *vm)
     }
   if (!TCP_TEST_I ((client_tc->fr_occurences - fr_before == 1 &&
 		    client_tc->tr_occurences == tr_before &&
-		    client_tc->segs_retrans - rxt_before >= 2),
-		   "nosack_cwnd: fast recovery repaired both losses (fr %u, rto %llu, "
+		    client_tc->segs_retrans - rxt_before == 2),
+		   "nosack_cwnd: fast recovery resent only the lost segments (fr %u, rto %llu, "
 		   "rxt segs %llu)",
 		   client_tc->fr_occurences - fr_before, client_tc->tr_occurences - tr_before,
 		   client_tc->segs_retrans - rxt_before))
