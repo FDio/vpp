@@ -14,6 +14,10 @@
 /*? %%clicmd:group_label Command line session %% ?*/
 /*? %%syscfg:group_label Command line session %% ?*/
 
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE /* memrchr */
+#endif
+
 #include <vlib/vlib.h>
 #include <vlib/file.h>
 #include <vlib/unix/unix.h>
@@ -34,6 +38,8 @@
 #include <vppinfra/macros.h>
 #include <vppinfra/format_table.h>
 
+#include <string.h> /* memchr and memrchr */
+
 /** ANSI escape code. */
 #define ESC "\x1b"
 
@@ -46,6 +52,8 @@
 #define ANSI_RESET      CSI "0m"
 /** ANSI Start bold text. */
 #define ANSI_BOLD       CSI "1m"
+/** ANSI Start reverse video. */
+#define ANSI_REVERSE CSI "7m"
 /** ANSI Stop bold text. */
 #define ANSI_DIM        CSI "2m"
 /** ANSI Start dark red text. */
@@ -115,6 +123,12 @@ typedef struct
   u32 length;
 } unix_cli_pager_index_t;
 
+typedef enum
+{
+  UNIX_CLI_PAGER_SEARCH_NONE,
+  UNIX_CLI_PAGER_SEARCH_INPUT,
+  UNIX_CLI_PAGER_SEARCH_NOT_FOUND,
+} unix_cli_pager_search_state_t;
 
 /** Unix CLI session. */
 typedef struct
@@ -178,6 +192,24 @@ typedef struct
   /** The pager prompt has advertised the help key in this invocation. */
   u8 pager_help_advertised;
 
+  /** Pager search mode state. */
+  unix_cli_pager_search_state_t pager_search_state;
+
+  /** Next display line for forward pager searches. */
+  u32 pager_search_start;
+
+  /** A matching display line has been found for the saved pattern. */
+  u8 pager_search_has_match;
+
+  /** Most recently submitted pager search string. */
+  u8 *pager_search_pattern;
+
+  /** Last highlighted match in the pager buffer. */
+  uword pager_match_offset;
+  uword pager_match_length;
+  u32 pager_match_chunk;
+  u8 pager_match_highlighted;
+
   /** Whether the session is interactive or not.
    * Controls things like initial banner, the CLI prompt etc.  */
   u8 is_interactive;
@@ -237,8 +269,14 @@ unix_cli_pager_reset (unix_cli_file_t * f)
   u8 **p;
 
   f->pager_start = 0;
+  f->pager_search_state = UNIX_CLI_PAGER_SEARCH_NONE;
   f->pager_help_displayed = 0;
   f->pager_help_advertised = 0;
+  f->pager_search_start = 0;
+  f->pager_search_has_match = 0;
+  vec_free (f->pager_search_pattern);
+  f->pager_search_pattern = 0;
+  f->pager_match_highlighted = 0;
 
   vec_free (f->pager_index);
   f->pager_index = 0;
@@ -291,19 +329,21 @@ typedef enum
   UNIX_CLI_PARSE_ACTION_TELNETIAC,	/**< Telnet control code */
   UNIX_CLI_PARSE_ACTION_CANCEL,		/**< Drop the command being typed */
 
-  UNIX_CLI_PARSE_ACTION_PAGER_CRLF,   /**< Enter pressed (CR, CRLF, LF, etc) */
-  UNIX_CLI_PARSE_ACTION_PAGER_QUIT,   /**< Exit the pager session */
-  UNIX_CLI_PARSE_ACTION_PAGER_NEXT,   /**< Scroll to next page */
-  UNIX_CLI_PARSE_ACTION_PAGER_DN,     /**< Scroll to next line */
-  UNIX_CLI_PARSE_ACTION_PAGER_UP,     /**< Scroll to previous line */
-  UNIX_CLI_PARSE_ACTION_PAGER_TOP,    /**< Scroll to first line */
-  UNIX_CLI_PARSE_ACTION_PAGER_BOTTOM, /**< Scroll to last line */
-  UNIX_CLI_PARSE_ACTION_PAGER_PGDN,   /**< Scroll to next page */
-  UNIX_CLI_PARSE_ACTION_PAGER_PGUP,   /**< Scroll to previous page */
-  UNIX_CLI_PARSE_ACTION_PAGER_FWD,    /**< Scroll to the end of the buffer */
-  UNIX_CLI_PARSE_ACTION_PAGER_HELP,   /**< Display pager help */
-  UNIX_CLI_PARSE_ACTION_PAGER_REDRAW, /**< Clear and redraw the page on the terminal */
-  UNIX_CLI_PARSE_ACTION_PAGER_SEARCH, /**< Search the pager buffer */
+  UNIX_CLI_PARSE_ACTION_PAGER_CRLF,	   /**< Enter pressed (CR, CRLF, LF, etc) */
+  UNIX_CLI_PARSE_ACTION_PAGER_QUIT,	   /**< Exit the pager session */
+  UNIX_CLI_PARSE_ACTION_PAGER_NEXT,	   /**< Scroll to next page */
+  UNIX_CLI_PARSE_ACTION_PAGER_DN,	   /**< Scroll to next line */
+  UNIX_CLI_PARSE_ACTION_PAGER_UP,	   /**< Scroll to previous line */
+  UNIX_CLI_PARSE_ACTION_PAGER_TOP,	   /**< Scroll to first line */
+  UNIX_CLI_PARSE_ACTION_PAGER_BOTTOM,	   /**< Scroll to last line */
+  UNIX_CLI_PARSE_ACTION_PAGER_PGDN,	   /**< Scroll to next page */
+  UNIX_CLI_PARSE_ACTION_PAGER_PGUP,	   /**< Scroll to previous page */
+  UNIX_CLI_PARSE_ACTION_PAGER_FWD,	   /**< Scroll to the end of the buffer */
+  UNIX_CLI_PARSE_ACTION_PAGER_HELP,	   /**< Display pager help */
+  UNIX_CLI_PARSE_ACTION_PAGER_REDRAW,	   /**< Clear and redraw the page on the terminal */
+  UNIX_CLI_PARSE_ACTION_PAGER_SEARCH_NEXT, /**< Repeat the pager search */
+  UNIX_CLI_PARSE_ACTION_PAGER_SEARCH_PREV, /**< Search for the previous match */
+  UNIX_CLI_PARSE_ACTION_PAGER_SEARCH,	   /**< Search the pager buffer */
 
   UNIX_CLI_PARSE_ACTION_PARTIALMATCH, /**< Action parser found a partial match */
   UNIX_CLI_PARSE_ACTION_NOMATCH	      /**< Action parser did not find any match */
@@ -399,7 +439,9 @@ static unix_cli_parse_actions_t unix_cli_parse_pager[] = {
   _ ("G", UNIX_CLI_PARSE_ACTION_PAGER_BOTTOM), _ ("F", UNIX_CLI_PARSE_ACTION_PAGER_FWD),
   _ ("h", UNIX_CLI_PARSE_ACTION_PAGER_HELP), _ ("q", UNIX_CLI_PARSE_ACTION_PAGER_QUIT),
   _ (CTL ('L'), UNIX_CLI_PARSE_ACTION_PAGER_REDRAW),
-  _ (CTL ('R'), UNIX_CLI_PARSE_ACTION_PAGER_REDRAW), _ ("/", UNIX_CLI_PARSE_ACTION_PAGER_SEARCH),
+  _ (CTL ('R'), UNIX_CLI_PARSE_ACTION_PAGER_REDRAW),
+  _ ("n", UNIX_CLI_PARSE_ACTION_PAGER_SEARCH_NEXT),
+  _ ("b", UNIX_CLI_PARSE_ACTION_PAGER_SEARCH_PREV), _ ("/", UNIX_CLI_PARSE_ACTION_PAGER_SEARCH),
 
   /* VT100 */
   _ (CSI "A", UNIX_CLI_PARSE_ACTION_PAGER_UP), _ (CSI "B", UNIX_CLI_PARSE_ACTION_PAGER_DN),
@@ -424,8 +466,8 @@ static unix_cli_parse_actions_t unix_cli_parse_pager[] = {
 static const char unix_cli_pager_help[] =
   "space: next           h: help               ^L/^R: redraw            q: quit\n"
   "g: back to top        G: skip to bottom     F: scroll to bottom\n"
-#define UNIX_CLI_PAGER_HELP_HEIGHT "2"
-
+  "/: search             n: next match         b: prev match\n";
+#define UNIX_CLI_PAGER_HELP_HEIGHT "3"
 
 /** CLI session telnet negotiation timer events. */
 typedef enum
@@ -748,8 +790,11 @@ unix_vlib_cli_output_cursor_left (unix_cli_file_t * cf, clib_file_t * uf)
       return;
     }
 
-  position = ((u32) vec_len (cm->cli_prompt) + cf->cursor) % cf->width;
+  /* if the user is in string search mode, prompt is '/' */
+  u32 prompt_len =
+    (cf->pager_search_state == UNIX_CLI_PAGER_SEARCH_INPUT) ? 1 : (u32) vec_len (cm->cli_prompt);
 
+  position = (prompt_len + cf->cursor) % cf->width;
   if (position != 0)
     {
       /* No special handling required if we're not at the left edge */
@@ -897,6 +942,7 @@ unix_cli_pager_redraw (unix_cli_file_t * cf, clib_file_t * uf)
     return;
 
   cf->pager_help_displayed = 0;
+  cf->pager_match_highlighted = 0;
 
   if (cf->ansi_capable)
     {
@@ -956,10 +1002,12 @@ unix_cli_pager_down (unix_cli_file_t *cf, clib_file_t *uf)
 /** Scroll the pager one line up if possible. Will fail on non-ANSI terminals.
  * @param cf CLI session to scroll the pager buffer of.
  * @param uf Unix file of the CLI session.
+ * @param show_prompt
+ *           Whether to show the prompt after scrolling.
  * @return   The number of actually scrolled lines (0 or 1).
  */
 static int
-unix_cli_pager_ansi_up (unix_cli_file_t *cf, clib_file_t *uf)
+unix_cli_pager_ansi_up (unix_cli_file_t *cf, clib_file_t *uf, u8 show_prompt)
 {
   unix_cli_pager_index_t *pi;
   u8 *line;
@@ -978,7 +1026,8 @@ unix_cli_pager_ansi_up (unix_cli_file_t *cf, clib_file_t *uf)
   unix_vlib_cli_output_cooked (cf, uf, line, pi->length);
   unix_vlib_cli_output_cooked (cf, uf, (u8 *) ANSI_RESTCURSOR, 3);
   unix_cli_pager_prompt_erase (cf, uf);
-  unix_cli_pager_prompt (cf, uf);
+  if (show_prompt)
+    unix_cli_pager_prompt (cf, uf);
   return 1;
 }
 
@@ -1155,6 +1204,271 @@ unix_cli_pager_reindex (unix_cli_file_t * cf)
       else
 	cf->pager_start = vec_len (cf->pager_index) - (cf->height - 1);
     }
+
+  /* Reset the search start to the top of the new page, accept that it might
+   * mean the user will match an already-found string the next time they hit N
+   */
+  cf->pager_search_start = cf->pager_start;
+  cf->pager_search_has_match = 0;
+}
+
+/** @brief Find a byte string in either direction and return its display line.
+ * @param cf CLI session.
+ * @param pattern_length Pattern length in bytes.
+ * @param match_offset Returned offset of the match.
+ * @param dir Search direction: forwards (+1) or backwards (-1).
+ * @return Line of the match, ~0 if not found.
+ */
+static uword
+unix_cli_pager_find (unix_cli_file_t *cf, uword pattern_length, uword *match_offset, int dir)
+{
+  word n_lines = vec_len (cf->pager_index);
+  u8 *pattern = cf->pager_search_pattern;
+  word i;
+
+  if (pattern_length == 0)
+    return ~0;
+
+  if (dir > 0)
+    i = cf->pager_search_start;
+  else
+    {
+      /* if we have a match already, restart from the previous line, to avoid
+       * infinite "b" loops */
+      uword skip = cf->pager_search_has_match ? 2 : 1;
+      if (cf->pager_search_start < skip)
+	return ~0;
+      i = cf->pager_search_start - skip;
+    }
+
+  while (i >= 0 && i < n_lines)
+    {
+      unix_cli_pager_index_t *pi = &cf->pager_index[i];
+      u32 chunk_index = pi->line;
+      u8 *chunk = cf->pager_vector[chunk_index];
+      uword chunk_length = vec_len (chunk);
+      word edge = i;
+
+      /* visit each output chunk once in the requested direction */
+      while (edge + dir >= 0 && edge + dir < n_lines &&
+	     cf->pager_index[edge + dir].line == chunk_index)
+	edge += dir;
+
+      if (pattern_length <= chunk_length)
+	{
+	  uword last_start = chunk_length - pattern_length + 1;
+	  uword begin = (dir > 0) ? pi->offset : cf->pager_index[edge].offset;
+	  uword end =
+	    (dir > 0) ? last_start : clib_min ((uword) pi->offset + pi->length, last_start);
+
+	  while (begin < end)
+	    {
+	      /* first search for the first letter of the pattern */
+	      u8 *candidate = (dir > 0) ? memchr (chunk + begin, pattern[0], end - begin) :
+					  memrchr (chunk + begin, pattern[0], end - begin);
+	      uword offset;
+	      word line;
+	      if (candidate == 0)
+		break;
+
+	      /* then validate the candidate against the rest of the pattern */
+	      offset = candidate - chunk;
+	      if (memcmp (candidate, pattern, pattern_length) == 0)
+		{
+		  line = i;
+		  while (line != edge && (dir > 0 ? cf->pager_index[line + 1].offset <= offset :
+						    cf->pager_index[line].offset > offset))
+		    line += dir;
+		  *match_offset = offset;
+		  cf->pager_search_start = line + 1;
+		  cf->pager_search_has_match = 1;
+		  return line;
+		}
+
+	      if (dir > 0)
+		begin = offset + 1;
+	      else
+		end = offset;
+	    }
+	}
+
+      i = edge + dir;
+    }
+
+  return ~0;
+}
+
+/** @brief Display a pager page or highlight a match on the current page.
+ * @param cf CLI session.
+ * @param uf Unix file of the CLI session.
+ * @param match First line to display.
+ * @param match_chunk Buffer chunk of the match.
+ * @param match_offset Offset of the match.
+ * @param pattern_length Pattern length in bytes.
+ * @param in_place Highlight without redrawing the page (for ANSI terminals).
+ */
+static void
+unix_cli_pager_show_match (unix_cli_file_t *cf, clib_file_t *uf, uword match, u32 match_chunk,
+			   uword match_offset, uword pattern_length, u8 in_place)
+{
+  unix_cli_pager_index_t *pi = NULL;
+  u8 *line = NULL;
+  uword j, end, match_end = match_offset + pattern_length;
+  u8 highlighting = 0;
+
+  if (in_place && !cf->ansi_capable)
+    {
+      cf->pager_match_highlighted = 0;
+      unix_cli_pager_prompt (cf, uf);
+      return;
+    }
+
+  if (in_place)
+    unix_vlib_cli_output_cooked (cf, uf, (u8 *) ANSI_SAVECURSOR, 3);
+
+  end = match + cf->height - 1;
+  if (end > vec_len (cf->pager_index))
+    end = vec_len (cf->pager_index);
+
+  /* restore the previous match if it is still on the current page */
+  if (in_place && cf->pager_match_highlighted)
+    {
+      uword old_end = cf->pager_match_offset + cf->pager_match_length;
+
+      for (j = match; j < end; j++)
+	{
+	  uword length;
+
+	  pi = &cf->pager_index[j];
+	  if (pi->line != cf->pager_match_chunk ||
+	      cf->pager_match_offset >= pi->offset + pi->length || old_end <= pi->offset)
+	    continue;
+
+	  line = cf->pager_vector[pi->line] + pi->offset;
+	  length = pi->length;
+	  if (line[length - 1] == '\n')
+	    length--;
+	  unix_cli_ansi_cursor (cf, uf, 1, j - match + 1);
+	  unix_vlib_cli_output_cooked (cf, uf, (u8 *) ANSI_CLEARLINE, sizeof (ANSI_CLEARLINE) - 1);
+	  unix_vlib_cli_output_cooked (cf, uf, line, length);
+	}
+    }
+
+  for (j = match; j < end; j++)
+    {
+      uword line_start, line_end, length;
+
+      pi = &cf->pager_index[j];
+      line = cf->pager_vector[pi->line] + pi->offset;
+      line_start = pi->offset;
+      length = pi->length;
+      if (in_place && line[length - 1] == '\n')
+	length--;
+      line_end = line_start + length;
+
+      if (in_place)
+	{
+	  if (pi->line != match_chunk || match_offset >= line_end || match_end <= line_start)
+	    continue;
+	  unix_cli_ansi_cursor (cf, uf, 1, j - match + 1);
+	}
+
+      if (cf->ansi_capable && pi->line == match_chunk && match_offset < line_end &&
+	  match_end > line_start)
+	{
+	  uword start = clib_max (match_offset, line_start) - line_start;
+	  uword stop = clib_min (match_end, line_end) - line_start;
+
+	  unix_vlib_cli_output_cooked (cf, uf, line, start);
+	  if (!highlighting)
+	    {
+	      unix_vlib_cli_output_cooked (cf, uf, (u8 *) ANSI_REVERSE, 4);
+	      highlighting = 1;
+	    }
+	  unix_vlib_cli_output_cooked (cf, uf, line + start, stop - start);
+	  if (match_end <= line_end)
+	    {
+	      unix_vlib_cli_output_cooked (cf, uf, (u8 *) ANSI_RESET, 4);
+	      highlighting = 0;
+	    }
+	  unix_vlib_cli_output_cooked (cf, uf, line + stop, length - stop);
+	}
+      else
+	unix_vlib_cli_output_cooked (cf, uf, line, length);
+    }
+
+  if (highlighting)
+    unix_vlib_cli_output_cooked (cf, uf, (u8 *) ANSI_RESET, 4);
+  if (in_place)
+    unix_vlib_cli_output_cooked (cf, uf, (u8 *) ANSI_RESTCURSOR, 3);
+  else if (pi && line[pi->length - 1] != '\n')
+    unix_vlib_cli_output_cooked (cf, uf, (u8 *) "\n", 1);
+  cf->pager_match_chunk = match_chunk;
+  cf->pager_match_offset = match_offset;
+  cf->pager_match_length = pattern_length;
+  cf->pager_match_highlighted = cf->ansi_capable;
+  unix_cli_pager_prompt (cf, uf);
+}
+
+/** @brief Erase one character from the end of the pager search input.
+ * @param cf CLI session.
+ * @param uf Unix file of the CLI session.
+ */
+static void
+unix_cli_pager_search_erase_char (unix_cli_file_t *cf, clib_file_t *uf)
+{
+  if (!cf->ansi_capable && cf->width > 1 && (cf->cursor + 1) % cf->width == 0)
+    {
+      if (cf->cursor_direction)
+	{
+	  /* move from the next row to the previous row's last column */
+	  unix_vlib_cli_output_cursor_left (cf, uf);
+	  unix_vlib_cli_output_cooked (cf, uf, (u8 *) " ", 1);
+	}
+      else
+	{
+	  /* in non-ANSI mode, special handling is needed for the right edge:
+	   * without autowrap, we need to clear the last two columns */
+	  u8 previous = cf->cursor > 1 ? cf->current_command[cf->cursor - 2] : '/';
+
+	  unix_vlib_cli_output_cursor_left (cf, uf);
+	  unix_vlib_cli_output_cooked (cf, uf, (u8 *) "  ", 2);
+	  unix_vlib_cli_output_cursor_left (cf, uf);
+	  unix_vlib_cli_output_cooked (cf, uf, &previous, 1);
+	}
+      cf->cursor--;
+      vec_dec_len (cf->current_command, 1);
+      return;
+    }
+
+  unix_vlib_cli_output_cursor_left (cf, uf);
+  cf->cursor--;
+  unix_vlib_cli_output_cooked (cf, uf, (u8 *) " ", 1);
+  cf->cursor++;
+  unix_vlib_cli_output_cursor_left (cf, uf);
+  cf->cursor--;
+  vec_dec_len (cf->current_command, 1);
+}
+
+/** @brief Erase the pager search input, including its slash and wrapped rows.
+ * @param cf CLI session.
+ * @param uf Unix file of the CLI session.
+ */
+static void
+unix_cli_pager_search_erase (unix_cli_file_t *cf, clib_file_t *uf)
+{
+  uword end = vec_len (cf->current_command);
+
+  if (cf->cursor < end)
+    {
+      unix_vlib_cli_output_cooked (cf, uf, cf->current_command + cf->cursor, end - cf->cursor);
+      cf->cursor = end;
+    }
+
+  while (cf->cursor)
+    unix_cli_pager_search_erase_char (cf, uf);
+
+  unix_cli_pager_prompt_erase (cf, uf);
 }
 
 /** VLIB CLI output function.
@@ -1626,14 +1940,57 @@ unix_cli_process_telnet (unix_main_t * um,
   return consume;
 }
 
-/** @brief Handler pager input before processing a CLI action.
+/** @brief Handler pager search and help input before processing a CLI action.
+ * @param cf CLI session.
+ * @param uf Unix file of the CLI session.
+ * @param action Action to process or remap.
+ * @param help_dismissed Whether help was dismissed.
  * @return 1 if the action is consumed and processing should stop, 0 otherwise.
  */
 static int
 unix_cli_pager_preprocess_action (unix_cli_file_t *cf, clib_file_t *uf,
 				  unix_cli_parse_action_t *action, u8 *help_dismissed)
 {
-  /* Dismiss the pager help text upon any valid keypress. */
+  switch (cf->pager_search_state)
+    {
+    case UNIX_CLI_PAGER_SEARCH_NOT_FOUND:
+      /* ignore unrecognized input while waiting for the RETURN press */
+      if (*action != UNIX_CLI_PARSE_ACTION_PAGER_CRLF &&
+	  (*action < UNIX_CLI_PARSE_ACTION_PAGER_QUIT ||
+	   *action > UNIX_CLI_PARSE_ACTION_PAGER_SEARCH))
+	return 1;
+
+      /* exit pager-search mode when not found and RETURN is pressed */
+      unix_cli_pager_prompt_erase (cf, uf);
+      cf->pager_search_state = UNIX_CLI_PAGER_SEARCH_NONE;
+      unix_cli_pager_prompt (cf, uf);
+      if (*action == UNIX_CLI_PARSE_ACTION_PAGER_CRLF)
+	return 1;
+      break;
+
+    case UNIX_CLI_PAGER_SEARCH_INPUT:
+      if (*action == UNIX_CLI_PARSE_ACTION_CRLF)
+	*action = UNIX_CLI_PARSE_ACTION_PAGER_CRLF;
+      else if (*action == UNIX_CLI_PARSE_ACTION_CANCEL)
+	{
+	  /* exit pager-search mode when input is interrupted by ^C */
+	  unix_cli_pager_search_erase (cf, uf);
+	  cf->pager_search_state = UNIX_CLI_PAGER_SEARCH_NONE;
+	  unix_cli_pager_prompt (cf, uf);
+	  return 1;
+	}
+      else if (*action == UNIX_CLI_PARSE_ACTION_TAB || *action == UNIX_CLI_PARSE_ACTION_CLEAR ||
+	       *action == UNIX_CLI_PARSE_ACTION_REVSEARCH ||
+	       *action == UNIX_CLI_PARSE_ACTION_FWDSEARCH || *action == UNIX_CLI_PARSE_ACTION_UP ||
+	       *action == UNIX_CLI_PARSE_ACTION_DOWN || *action == UNIX_CLI_PARSE_ACTION_YANK)
+	return 1; /* ignore control keys in pager-search input mode */
+      break;
+
+    case UNIX_CLI_PAGER_SEARCH_NONE:
+      break;
+    }
+
+  /* dismiss the pager help text upon any valid keypress */
   if (cf->pager_help_displayed && *action >= UNIX_CLI_PARSE_ACTION_PAGER_CRLF &&
       *action <= UNIX_CLI_PARSE_ACTION_PAGER_SEARCH)
     {
@@ -1645,6 +2002,83 @@ unix_cli_pager_preprocess_action (unix_cli_file_t *cf, clib_file_t *uf,
     }
 
   return 0;
+}
+
+/** @brief Search the pager buffer and display the next or previous match.
+ * @param cf CLI session.
+ * @param uf Unix file of the CLI session.
+ * @param action Search action.
+ */
+static void
+unix_cli_pager_search_action (unix_cli_file_t *cf, clib_file_t *uf, unix_cli_parse_action_t action)
+{
+  uword pattern_length, match, match_offset = 0;
+  u8 search_input = cf->pager_search_state == UNIX_CLI_PAGER_SEARCH_INPUT;
+
+  if (search_input && vec_len (cf->current_command))
+    {
+      /* Keep the old match as the search position while it is visible and
+       * the pattern is unchanged. Start a new pattern at the current page. */
+      if (!vec_is_equal (cf->current_command, cf->pager_search_pattern) ||
+	  !cf->pager_search_has_match || cf->pager_search_start <= cf->pager_start ||
+	  cf->pager_search_start - cf->pager_start >= cf->height)
+	cf->pager_search_start = cf->pager_start;
+      vec_reset_length (cf->pager_search_pattern);
+      vec_append (cf->pager_search_pattern, cf->current_command);
+      cf->pager_search_has_match = 0;
+    }
+  pattern_length = vec_len (cf->pager_search_pattern);
+  if (!search_input && pattern_length == 0)
+    return;
+  match = unix_cli_pager_find (cf, pattern_length, &match_offset,
+			       action == UNIX_CLI_PARSE_ACTION_PAGER_SEARCH_PREV ? -1 : 1);
+
+  if (search_input)
+    unix_cli_pager_search_erase (cf, uf);
+  else
+    unix_cli_pager_prompt_erase (cf, uf);
+  cf->pager_search_state = UNIX_CLI_PAGER_SEARCH_NONE;
+
+  if (pattern_length == 0)
+    unix_cli_pager_prompt (cf, uf);
+  else if (match == ~0)
+    {
+      static const char not_found[] = "Pattern not found (press RETURN)";
+      unix_vlib_cli_output_cooked (cf, uf, (u8 *) not_found, sizeof (not_found) - 1);
+      cf->pager_search_state = UNIX_CLI_PAGER_SEARCH_NOT_FOUND;
+    }
+  else if (match >= cf->pager_start && match - cf->pager_start < cf->height - 1)
+    {
+      /* match belongs to current screen, scroll gently */
+      while (cf->pager_start < match && cf->height + cf->pager_start <= vec_len (cf->pager_index))
+	{
+	  unix_cli_pager_down (cf, uf);
+	  unix_cli_pager_prompt_erase (cf, uf);
+	}
+      unix_cli_pager_show_match (cf, uf, cf->pager_start, cf->pager_index[match].line, match_offset,
+				 pattern_length, 1 /* in-place */);
+    }
+  else if (cf->ansi_capable && match < cf->pager_start && cf->pager_start - match < cf->height - 1)
+    {
+      /* match is just above the current screen, scroll up gently */
+      while (cf->pager_start > match)
+	{
+	  unix_cli_pager_ansi_up (cf, uf, 0 /* no prompt */);
+	}
+      unix_cli_pager_show_match (cf, uf, cf->pager_start, cf->pager_index[match].line, match_offset,
+				 pattern_length, 1 /* in-place */);
+    }
+  else
+    {
+      /* skip to a full page containing the match */
+      uword page_size = cf->height > 1 ? cf->height - 1 : 1;
+      uword n_lines = vec_len (cf->pager_index);
+      uword last_page_start = n_lines > page_size ? n_lines - page_size : 0;
+      cf->pager_start = clib_min (match, last_page_start);
+      unix_cli_pager_message (cf, uf, "skipping", "\n");
+      unix_cli_pager_show_match (cf, uf, cf->pager_start, cf->pager_index[match].line, match_offset,
+				 pattern_length, 0 /* redraw */);
+    }
 }
 
 /** @brief Process actionable input.
@@ -1944,17 +2378,30 @@ unix_cli_line_process_one (unix_cli_main_t * cm,
 
 
     case UNIX_CLI_PARSE_ACTION_ERASE:
+      if (cf->pager_search_state == UNIX_CLI_PAGER_SEARCH_INPUT && cf->cursor == 0)
+	{
+	  /* exit pager search mode when erasing the '/' prompt */
+	  unix_cli_pager_search_erase (cf, uf);
+	  cf->pager_search_state = UNIX_CLI_PAGER_SEARCH_NONE;
+	  unix_cli_pager_prompt (cf, uf);
+	  break;
+	}
       if (vec_len (cf->current_command))
 	{
 	  if (cf->cursor == vec_len (cf->current_command))
 	    {
-	      unix_vlib_cli_output_cursor_left (cf, uf);
-	      cf->cursor--;
-	      unix_vlib_cli_output_cooked (cf, uf, (u8 *) " ", 1);
-	      cf->cursor++;
-	      unix_vlib_cli_output_cursor_left (cf, uf);
-	      cf->cursor--;
-	      vec_dec_len (cf->current_command, 1);
+	      if (cf->pager_search_state == UNIX_CLI_PAGER_SEARCH_INPUT)
+		unix_cli_pager_search_erase_char (cf, uf);
+	      else
+		{
+		  unix_vlib_cli_output_cursor_left (cf, uf);
+		  cf->cursor--;
+		  unix_vlib_cli_output_cooked (cf, uf, (u8 *) " ", 1);
+		  cf->cursor++;
+		  unix_vlib_cli_output_cursor_left (cf, uf);
+		  cf->cursor--;
+		  vec_dec_len (cf->current_command, 1);
+		}
 	    }
 	  else if (cf->cursor > 0)
 	    {
@@ -2021,9 +2468,9 @@ unix_cli_line_process_one (unix_cli_main_t * cm,
 		}
 	    }
 	}
-      else if (input == 'D' - '@')
+      else if (input == 'D' - '@' && cf->pager_search_state != UNIX_CLI_PAGER_SEARCH_INPUT)
 	{
-	  /* ^D with no command entered = quit */
+	  /* ^D with no command (or search string) entered = quit */
 	  unix_vlib_cli_output_cooked (cf, uf, (u8 *) "quit\n", 5);
 	  vlib_process_signal_event (um->vlib_main,
 				     vlib_current_process (um->vlib_main),
@@ -2270,19 +2717,28 @@ unix_cli_line_process_one (unix_cli_main_t * cm,
 
     case UNIX_CLI_PARSE_ACTION_PAGER_DN:
     case UNIX_CLI_PARSE_ACTION_PAGER_CRLF:
+      if (cf->pager_search_state == UNIX_CLI_PAGER_SEARCH_INPUT)
+	{
+	  /* RETURN after search prompt triggers search */
+	  unix_cli_pager_search_action (cf, uf, action);
+	}
       /* display the next line of the buffer */
-      if (!unix_cli_pager_down (cf, uf))
+      else if (!unix_cli_pager_down (cf, uf))
 	{
 	  if (action == UNIX_CLI_PARSE_ACTION_PAGER_CRLF)
 	    /* no more in buffer, exit, but only if it was <enter> */
 	    goto pager_quit;
 	}
+      break;
 
+    case UNIX_CLI_PARSE_ACTION_PAGER_SEARCH_NEXT:
+    case UNIX_CLI_PARSE_ACTION_PAGER_SEARCH_PREV:
+      unix_cli_pager_search_action (cf, uf, action);
       break;
 
     case UNIX_CLI_PARSE_ACTION_PAGER_UP:
       /* scroll the page back one line */
-      if (!unix_cli_pager_ansi_up (cf, uf) && cf->pager_start > 0)
+      if (!unix_cli_pager_ansi_up (cf, uf, 1) && cf->pager_start > 0)
 	{
 	  u8 *line = NULL;
 	  unix_cli_pager_index_t *pi = NULL;
@@ -2432,6 +2888,13 @@ unix_cli_line_process_one (unix_cli_main_t * cm,
 
     case UNIX_CLI_PARSE_ACTION_PAGER_SEARCH:
       /* search forwards in the buffer */
+      unix_cli_pager_prompt_erase (cf, uf);
+      vec_reset_length (cf->current_command);
+      cf->cursor = 0;
+      cf->search_mode = 0;
+      vec_reset_length (cf->search_key);
+      cf->pager_search_state = UNIX_CLI_PAGER_SEARCH_INPUT;
+      unix_vlib_cli_output_cooked (cf, uf, (u8 *) "/", 1);
       break;
 
     case UNIX_CLI_PARSE_ACTION_CANCEL:
@@ -2507,11 +2970,12 @@ unix_cli_line_process_one (unix_cli_main_t * cm,
 
     case UNIX_CLI_PARSE_ACTION_PARTIALMATCH:
     case UNIX_CLI_PARSE_ACTION_NOMATCH:
-      if (vec_len (cf->pager_index))
+      if (vec_len (cf->pager_index) && cf->pager_search_state != UNIX_CLI_PAGER_SEARCH_INPUT)
 	{
 	  /* no-op for now */
 	}
-      else if (cf->has_history && cf->search_mode != 0 && isprint (input))
+      else if (cf->pager_search_state != UNIX_CLI_PAGER_SEARCH_INPUT && cf->has_history &&
+	       cf->search_mode != 0 && isprint (input))
 	{
 	  int k, limit, offset;
 	  u8 *item;
@@ -2641,10 +3105,12 @@ unix_cli_line_edit (unix_cli_main_t * cm, unix_main_t * um,
       i32 matched = 0;
       unix_cli_parse_actions_t *a;
 
-      /* If we're in the pager mode, search the pager actions */
-      a =
-	vec_len (cf->pager_index) ? unix_cli_parse_pager :
-	unix_cli_parse_strings;
+      /* If we're in the pager mode, search the pager actions (but not if we
+       * are in the pager-search mode) */
+      if (vec_len (cf->pager_index) && cf->pager_search_state != UNIX_CLI_PAGER_SEARCH_INPUT)
+	a = unix_cli_parse_pager;
+      else
+	a = unix_cli_parse_strings;
 
       /* See if the input buffer is some sort of control code */
       action = unix_cli_match_action (a, &cf->input_vector[i],
