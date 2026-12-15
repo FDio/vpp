@@ -16,6 +16,24 @@
       "message": "why do we have the loop here instead of using the recently introduced test.wait_for_packet?",
       "revId": "8f47417db00b846a321df63cd84f08a22f88eba4",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "ab4008b5_1e9f4108",
+        "filename": "test/test_isis.py",
+        "patchSetId": 1
+      },
+      "lineNbr": 210,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-15T11:39:57Z",
+      "side": 1,
+      "message": "Right, it does the same. PS2 uses wait_for_captured_packet() of\nVirtualTimeMixin, with virtual_time_step \u003d 0.2 as in wait_for(). It had no\nfilter, and expect() skips the PDUs of other types, so PS2 adds\nfilter_out_fn to wait_for_captured_packet(), in VirtualTimeMixin and in\nVppTestCase, with the default of VppPGInterface.wait_for_packet(): the\ncallers in test_bfd.py do not change.\n\nLab (x86, release build) with PS2: test_isis 3/3, and 5/5 with VPP and the\ntest process stopped together for 2 to 4 s every 0.1 to 0.9 s; test_bfd\n141 passed, 14 skipped.\n",
+      "parentUuid": "8f6d0316_4da8d683",
+      "revId": "8f47417db00b846a321df63cd84f08a22f88eba4",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
