@@ -1,6 +1,24 @@
 {
   "comments": [
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "de50e99c_9f1f9ec4",
+        "filename": "test/test_isis.py",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-15T12:29:13Z",
+      "side": 1,
+      "message": "I’ll keep the 0.1 s shared default in a follow-up so we can validate it across the mixin’s callers together. This patch keeps the tested 0.2 s step for IS-IS. The follow-up should keep the finer BFD steps where needed and explicitly preserve real-time waits in BFD4VirtualTimeTestCase.",
+      "parentUuid": "640a13a7_7e14ed11",
+      "revId": "a0fd27569130ddfba06261b2def42aed31c1389e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "17c527eb_d0a5b8d5",
