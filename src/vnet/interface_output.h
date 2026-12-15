@@ -11,6 +11,28 @@
 #include <vnet/vnet.h>
 #include <vnet/tcp/tcp_packet.h>
 
+#define VNET_INTERFACE_OUTPUT_OFFLOAD_FLAGS (VNET_BUFFER_F_OFFLOAD | VNET_BUFFER_F_GSO)
+
+static_always_inline void
+vnet_hw_if_tx_frame_set_bitmaps (vlib_main_t *vm, vnet_hw_if_tx_frame_t *tf, u32 *bi, u32 n)
+{
+  vlib_frame_bitmap_clear (tf->chained_buffer);
+  vlib_frame_bitmap_clear (tf->traced_buffer);
+  vlib_frame_bitmap_clear (tf->offload_buffer);
+
+  for (u32 i = 0; i < n; i++)
+    {
+      u32 flags = vlib_get_buffer (vm, bi[i])->flags;
+
+      if (flags & VLIB_BUFFER_NEXT_PRESENT)
+	vlib_frame_bitmap_set_bit_at_index (tf->chained_buffer, i);
+      if (flags & VLIB_BUFFER_IS_TRACED)
+	vlib_frame_bitmap_set_bit_at_index (tf->traced_buffer, i);
+      if (flags & VNET_INTERFACE_OUTPUT_OFFLOAD_FLAGS)
+	vlib_frame_bitmap_set_bit_at_index (tf->offload_buffer, i);
+    }
+}
+
 static_always_inline void
 vnet_calc_ip4_checksums (vlib_main_t *vm, vlib_buffer_t *b, ip4_header_t *ip4,
 			 tcp_header_t *th, udp_header_t *uh,

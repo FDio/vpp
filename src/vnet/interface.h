@@ -752,11 +752,16 @@ typedef enum
   VNET_HW_IF_TX_FRAME_HINT_NO_CKSUM_OFFLOAD = (1 << 2),
 } vnet_hw_if_tx_frame_hint_t;
 
+/* every producer of frames for a tx node fills the bitmaps, see
+ * vnet_hw_if_tx_frame_set_bitmaps () */
 typedef struct
 {
   u8 shared_queue : 1;
   vnet_hw_if_tx_frame_hint_t hints : 16;
   u32 queue_id;
+  vlib_frame_bitmap_t chained_buffer;
+  vlib_frame_bitmap_t traced_buffer;
+  vlib_frame_bitmap_t offload_buffer;
 } vnet_hw_if_tx_frame_t;
 
 typedef struct

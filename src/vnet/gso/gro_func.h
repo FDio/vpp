@@ -14,6 +14,7 @@
 #include <vnet/ip/ip6_inlines.h>
 #include <vnet/udp/udp_packet.h>
 #include <vnet/tcp/tcp_packet.h>
+#include <vnet/interface_output.h>
 #include <vnet/vnet.h>
 #include <vnet/interface.h>
 
@@ -472,6 +473,7 @@ vnet_gro_flow_table_schedule_node_on_dispatcher (vlib_main_t *vm,
 	      i++;
 	      f->n_vectors++;
 	    }
+	  vnet_hw_if_tx_frame_set_bitmaps (vm, ft, f_to, f->n_vectors);
 	  vlib_put_frame_to_node (vm, node_index, f);
 	}
       gro_flow_table_set_timeout (vm, flow_table, GRO_FLOW_TABLE_FLUSH);
