@@ -9,6 +9,12 @@
 
 #define QUIC_MAX_CWND_PACKETS (((1U << 15) / 4) * (4 + 16) / QUIC_MAX_PACKET_SIZE)
 
+static const char *quic_conn_state_names[] = {
+#define _(sym) [QUIC_CONN_STATE_##sym] = #sym,
+  foreach_quic_conn_state
+#undef _
+};
+
 static u8 *
 format_quic_ctx_state (u8 *s, va_list *args)
 {
@@ -52,14 +58,17 @@ format_quic_connection_id (u8 *s, va_list *args)
 }
 
 static u8 *
-format_quic_ctx_timers (u8 *s, va_list *args)
+format_quic_ctx_connection_detail (u8 *s, quic_ctx_t *ctx)
 {
-  quic_ctx_t *ctx = va_arg (*args, quic_ctx_t *);
   u8 accept_active = ctx->timers[QUIC_TIMER_ACCEPT] != QUIC_TIMER_HANDLE_INVALID;
   u8 tx_active = ctx->timers[QUIC_TIMER_TX] != QUIC_TIMER_HANDLE_INVALID;
+  u32 state = ctx->conn_state;
 
-  return format (s, " timers: ACCEPT %s TX %s\n", accept_active ? "active" : "inactive",
-		 tx_active ? "active" : "inactive");
+  s = format (s, "\n vpp-state %s\n",
+	      state < ARRAY_LEN (quic_conn_state_names) ? quic_conn_state_names[state] : "unknown");
+  s = format (s, " timers: ACCEPT %s TX %s\n", accept_active ? "active" : "inactive",
+	      tx_active ? "active" : "inactive");
+  return format (s, "%U", quic_eng_format_connection_stats, ctx);
 }
 
 static u8 *
@@ -75,10 +84,7 @@ format_quic_ctx_connection (u8 *s, va_list *args)
 	{
 	  s = format (s, "%-" SESSION_CLI_STATE_LEN "U", format_quic_ctx_state, ctx);
 	  if (fmt.level > 1)
-	    {
-	      s = format (s, "\n%U", format_quic_ctx_timers, ctx);
-	      s = format (s, "%U", quic_eng_format_connection_stats, ctx);
-	    }
+	    s = format_quic_ctx_connection_detail (s, ctx);
 	}
       return s;
     }
@@ -92,10 +98,7 @@ format_quic_ctx_connection (u8 *s, va_list *args)
       s = format (s, "%U", format_quic_ctx_state, ctx);
     }
   if (fmt.transport_detail)
-    {
-      s = format (s, "\n%U", format_quic_ctx_timers, ctx);
-      s = format (s, "%U", quic_eng_format_connection_stats, ctx);
-    }
+    s = format_quic_ctx_connection_detail (s, ctx);
 
   return s;
 }
@@ -463,12 +466,6 @@ quic_clear_stats (vlib_main_t *vm, cli_ctx_t *ctx)
 
   return 0;
 }
-
-static const char *quic_conn_state_names[] = {
-#define _(sym) [QUIC_CONN_STATE_##sym] = #sym,
-  foreach_quic_conn_state
-#undef _
-};
 
 static void
 quic_show_context_details (vlib_main_t *vm, quic_stats_t *agg_stats, u32 *nconn, u32 *nstream)

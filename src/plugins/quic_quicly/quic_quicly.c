@@ -1839,6 +1839,27 @@ quic_quicly_stream_get_stream_id (quic_ctx_t *ctx)
 }
 
 static u8 *
+quic_quicly_format_tx_credit (u8 *s, u64 limit, u64 used)
+{
+  u64 credit = limit - clib_min (limit, used);
+
+  return format (s, " tx flow control: limit %lu used %lu credit %lu\n", limit, used, credit);
+}
+
+static const char *
+quic_quicly_sender_state_name (quicly_sender_state_t state)
+{
+  static const char *const sender_states[] = {
+    [QUICLY_SENDER_STATE_NONE] = "none",
+    [QUICLY_SENDER_STATE_SEND] = "pending",
+    [QUICLY_SENDER_STATE_UNACKED] = "unacked",
+    [QUICLY_SENDER_STATE_ACKED] = "acked",
+  };
+
+  return (u32) state < ARRAY_LEN (sender_states) ? sender_states[state] : "unknown";
+}
+
+static u8 *
 quic_quicly_format_stream_stats (u8 *s, va_list *args)
 {
   quic_ctx_t *ctx = va_arg (*args, quic_ctx_t *);
@@ -1851,12 +1872,20 @@ quic_quicly_format_stream_stats (u8 *s, va_list *args)
   else
     {
       stream_data = (quic_stream_data_t *) stream->data;
-      s = format (s, " snd-wnd %llu rcv-wnd %u app_rx_data_len %u app_tx_data_len %u\n",
-		  (unsigned long long) stream->_send_aux.max_stream_data, stream->_recv_aux.window,
-		  stream_data->app_rx_data_len, stream_data->app_tx_data_len);
+      s =
+	format (s, " rcv-wnd %u app_rx_data_len %u app_tx_data_len %u\n", stream->_recv_aux.window,
+		stream_data->app_rx_data_len, stream_data->app_tx_data_len);
       int is_client = quicly_is_client (stream->conn);
       if (quicly_stream_has_receive_side (is_client, stream->stream_id))
 	{
+	  quicly_sender_state_t stop_state = stream->_send_aux.stop_sending.sender_state;
+
+	  s = format (s, " app-rx-closed %s\n",
+		      (ctx->flags & (QUIC_F_APP_CLOSED | QUIC_F_APP_CLOSED_RX)) ? "yes" : "no");
+	  if (stop_state != QUICLY_SENDER_STATE_NONE)
+	    s = format (s, " stop-sending-frame %s error-code 0x%lx\n",
+			quic_quicly_sender_state_name (stop_state),
+			stream->_send_aux.stop_sending.error_code);
 	  if (quicly_recvstate_transfer_complete (&stream->recvstate))
 	    s = format (s, " rcv-side-closed\n");
 	  s = format (s, " received-ranges");
@@ -1870,11 +1899,31 @@ quic_quicly_format_stream_stats (u8 *s, va_list *args)
 	}
       if (quicly_stream_has_send_side (is_client, stream->stream_id))
 	{
-	  if (ctx->flags & QUIC_F_APP_CLOSED_TX)
-	    s = format (s, " app-tx-closed\n");
+	  quicly_sender_state_t reset_state = stream->_send_aux.reset_stream.sender_state;
+
+	  s = quic_quicly_format_tx_credit (s, stream->_send_aux.max_stream_data,
+					    stream->sendstate.size_inflight);
+	  s = format (s, " streams-blocked %s stream-data-blocked-frame %s\n",
+		      stream->streams_blocked ? "yes" : "no",
+		      quic_quicly_sender_state_name (stream->_send_aux.blocked));
+	  s = format (s, " app-tx-closed %s tx-drained %s\n",
+		      (ctx->flags & (QUIC_F_APP_CLOSED | QUIC_F_APP_CLOSED_TX)) ? "yes" : "no",
+		      (ctx->flags & QUIC_F_STREAM_TX_DRAINED) ? "yes" : "no");
 	  if (!quicly_sendstate_is_open (&stream->sendstate))
-	    s = format (s, " snd-side-closed\n");
-	  s = format (s, " snd-blocked %u\n", stream->_send_aux.blocked);
+	    {
+	      /* RESET_STREAM carries the highest offset sent. */
+	      u64 final_size = reset_state != QUICLY_SENDER_STATE_NONE ?
+				 stream->sendstate.size_inflight :
+				 stream->sendstate.final_size;
+	      s = format (s, " snd-side-closed tx-final-size %lu\n", final_size);
+	    }
+	  if (reset_state != QUICLY_SENDER_STATE_NONE)
+	    s = format (s, " reset-stream-frame %s error-code 0x%lx\n",
+			quic_quicly_sender_state_name (reset_state),
+			stream->_send_aux.reset_stream.error_code);
+	  else
+	    s = format (s, " tx-transfer-complete %s\n",
+			quicly_sendstate_transfer_complete (&stream->sendstate) ? "yes" : "no");
 	  s = format (s, " acked-ranges");
 	  for (i = 0; i < stream->sendstate.acked.num_ranges; i++)
 	    s = format (s, " [%lu - %lu]", stream->sendstate.acked.ranges[i].start,
@@ -1922,6 +1971,10 @@ quic_quicly_format_rx_frame_stats (u8 *s, va_list *args)
 	      quicly_stats->num_frames_received.stream_data_blocked,
 	      quicly_stats->num_frames_received.transport_close,
 	      quicly_stats->num_frames_received.application_close);
+  s = format (s, "%Umax-streams-bidi %lu max-streams-uni %lu streams-blocked %lu\n",
+	      format_white_space, indent, quicly_stats->num_frames_received.max_streams_bidi,
+	      quicly_stats->num_frames_received.max_streams_uni,
+	      quicly_stats->num_frames_received.streams_blocked);
   s =
     format (s, "%Unew-conn-id %lu retire-conn-id %lu crypto %lu new-token %lu\n",
 	    format_white_space, indent, quicly_stats->num_frames_received.new_connection_id,
@@ -1945,6 +1998,10 @@ quic_quicly_format_tx_frame_stats (u8 *s, va_list *args)
 	      quicly_stats->num_frames_sent.stream_data_blocked,
 	      quicly_stats->num_frames_sent.transport_close,
 	      quicly_stats->num_frames_sent.application_close);
+  s = format (s, "%Umax-streams-bidi %lu max-streams-uni %lu streams-blocked %lu\n",
+	      format_white_space, indent, quicly_stats->num_frames_sent.max_streams_bidi,
+	      quicly_stats->num_frames_sent.max_streams_uni,
+	      quicly_stats->num_frames_sent.streams_blocked);
   s = format (s, "%Unew-conn-id %lu retire-conn-id %lu crypto %lu new-token %lu\n",
 	      format_white_space, indent, quicly_stats->num_frames_sent.new_connection_id,
 	      quicly_stats->num_frames_sent.retire_connection_id,
@@ -1955,11 +2012,41 @@ quic_quicly_format_tx_frame_stats (u8 *s, va_list *args)
 static u8 *
 quic_quicly_format_connection_stats (u8 *s, va_list *args)
 {
+  static const char *const state_names[] = {
+    [QUICLY_STATE_FIRSTFLIGHT] = "firstflight", [QUICLY_STATE_ACCEPTING] = "accepting",
+    [QUICLY_STATE_CONNECTED] = "connected",	[QUICLY_STATE_CLOSING] = "closing",
+    [QUICLY_STATE_DRAINING] = "draining",
+  };
   quic_ctx_t *ctx = va_arg (*args, quic_ctx_t *);
+  quicly_conn_t *conn = ctx->conn;
   quicly_stats_t quicly_stats;
+  uint64_t tx_limit, tx_used;
+  const char *draining = ctx->opaque == QUIC_QUICLY_RX_STATE_DRAINING ? "yes" : "no";
 
-  quicly_get_stats (ctx->conn, &quicly_stats);
+  if (!conn)
+    return format (s, " quicly-state destroyed vpp-draining %s\n", draining);
 
+  quicly_get_stats (conn, &quicly_stats);
+  quicly_get_max_data (conn, &tx_limit, &tx_used, NULL);
+
+  u32 state = quicly_get_state (conn);
+  const quicly_cid_t *dcid = quicly_get_original_dcid (conn);
+  s = format (s, " quicly-state %s vpp-draining %s role %s quic-version 0x%08x\n",
+	      state < ARRAY_LEN (state_names) ? state_names[state] : "unknown", draining,
+	      quicly_is_client (conn) ? "client" : "server", quicly_get_protocol_version (conn));
+  if (dcid->len)
+    s = format (s, " original-dcid %U\n", format_hex_bytes_no_wrap, (u8 *) dcid->cid,
+		(int) dcid->len);
+  else
+    s = format (s, " original-dcid none\n");
+  if (quicly_stats.handshake_confirmed_msec == UINT64_MAX)
+    s = format (s, " handshake-confirmed pending\n");
+  else
+    s = format (s, " handshake-confirmed after %lu ms\n", quicly_stats.handshake_confirmed_msec);
+  s = quic_quicly_format_tx_credit (s, tx_limit, tx_used);
+  s = format (s, " active streams: local-bidi %u local-uni %u peer-bidi %u peer-uni %u\n",
+	      quicly_num_streams_by_group (conn, 0, 1), quicly_num_streams_by_group (conn, 1, 1),
+	      quicly_num_streams_by_group (conn, 0, 0), quicly_num_streams_by_group (conn, 1, 0));
   s = format (s, " rtt: min %u smoothed %u var %u last %u\n", quicly_stats.rtt.minimum,
 	      quicly_stats.rtt.smoothed, quicly_stats.rtt.variance, quicly_stats.rtt.latest);
   s =
@@ -1979,11 +2066,18 @@ quic_quicly_format_connection_stats (u8 *s, va_list *args)
 	    quicly_stats.num_packets.lost, quicly_stats.num_packets.late_acked,
 	    quicly_stats.num_packets.decryption_failed,
 	    quicly_stats.num_packets.received_out_of_order);
-  s = format (s, " cc-algo %s cwnd %u ssthresh: %u recovery_end %lu\n",
-	      quicly_stats.cc.type->name, quicly_stats.cc.cwnd,
-	      quicly_stats.cc.ssthresh, quicly_stats.cc.recovery_end);
+  s = format (s, " quic bytes: rx %lu tx %lu acked %lu lost %lu\n", quicly_stats.num_bytes.received,
+	      quicly_stats.num_bytes.sent, quicly_stats.num_bytes.ack_received,
+	      quicly_stats.num_bytes.lost);
+  s = format (s, " retransmitted payload (STREAM/CRYPTO): %lu\n",
+	      quicly_stats.num_bytes.stream_data_resent);
+  s = format (s, " recovery: ptos %lu time-threshold-losses %lu loss-episodes %u\n",
+	      quicly_stats.num_ptos, quicly_stats.num_packets.lost_time_threshold,
+	      quicly_stats.cc.num_loss_episodes);
+  s = format (s, " cc-algo %s cwnd %u ssthresh %u recovery_end %lu\n", quicly_stats.cc.type->name,
+	      quicly_stats.cc.cwnd, quicly_stats.cc.ssthresh, quicly_stats.cc.recovery_end);
   u32 cwnd_max = clib_max (quicly_stats.cc.cwnd_maximum, quicly_stats.jumpstart.cwnd);
-  s = format (s, " cwnd-init %u cwnd-min %u cwnd-max %u jumpstart-cwnd %u\n",
+  s = format (s, " cwnd: cwnd-init %u cwnd-min %u cwnd-max %u jumpstart-cwnd %u\n",
 	      quicly_stats.cc.cwnd_initial, quicly_stats.cc.cwnd_minimum, cwnd_max,
 	      quicly_stats.jumpstart.cwnd);
   s = format (s, " delivery-rate: latest %lu smoothed %lu stdev %lu\n",

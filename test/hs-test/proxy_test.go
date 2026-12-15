@@ -3651,7 +3651,7 @@ func VppConnectProxyHttp3StopSendingAfterFinMWTest(s *VppProxySuite) {
 	Eventually(sessionDetails, timeout, 100*time.Millisecond).Should(And(
 		Not(ContainSubstring("Verbose output suppressed")),
 		WithTransform(streamState, And(
-			ContainSubstring("app-tx-closed"),
+			MatchRegexp(`(?m)^ +app-tx-closed yes\b`),
 			MatchRegexp(`(?m)^ +pending-ranges \[`),
 		)),
 	), "quic must receive half-close from app while data is pending")
