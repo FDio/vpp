@@ -20,6 +20,24 @@
     {
       "unresolved": false,
       "key": {
+        "uuid": "e1174deb_83194807",
+        "filename": "src/plugins/cnat/cnat_node_vip.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 46,
+      "author": {
+        "id": 2429
+      },
+      "writtenOn": "2026-12-15T20:19:41Z",
+      "side": 1,
+      "message": "The intent here is not to fix up every feature that might be missing length checks - that seems to have even less chance of getting in than these changes. I\u0027ll leave that up to the feature maintainers to decide whether to do as a follow-up.",
+      "parentUuid": "bf6c6abf_ab91f67b",
+      "revId": "9a553c291df27ba4d12d1c551233ec66b8886754",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
         "uuid": "cf6b895c_f3862fa6",
         "filename": "src/vnet/ip/ip6_inlines.h",
         "patchSetId": 2
@@ -31,6 +49,24 @@
       "writtenOn": "2026-12-11T01:43:35Z",
       "side": 1,
       "message": "The hop-by-hop and fragment headers are read without checking length. A packet with only a 40-byte IPv6 header and next header 0 or 44 reads hbh-\u003eprotocol/length or frag-\u003enext_hdr past the end. With a hop-by-hop header, cur can move up to 2048 bytes forward, and then the fragment header or the TCP/UDP ports at cur are read with no bound at all. That is the case the commit message describes, so it should be covered here too.",
+      "revId": "9a553c291df27ba4d12d1c551233ec66b8886754",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "6f42b8aa_e2fbc366",
+        "filename": "src/vnet/ip/ip6_inlines.h",
+        "patchSetId": 2
+      },
+      "lineNbr": 54,
+      "author": {
+        "id": 2429
+      },
+      "writtenOn": "2026-12-15T20:19:41Z",
+      "side": 1,
+      "message": "Thanks, fixed.",
+      "parentUuid": "cf6b895c_f3862fa6",
       "revId": "9a553c291df27ba4d12d1c551233ec66b8886754",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
@@ -54,6 +90,24 @@
     {
       "unresolved": false,
       "key": {
+        "uuid": "23f6038e_88a3e3cd",
+        "filename": "src/vnet/ip/ip6_inlines.h",
+        "patchSetId": 2
+      },
+      "lineNbr": 67,
+      "author": {
+        "id": 2429
+      },
+      "writtenOn": "2026-12-15T20:19:41Z",
+      "side": 1,
+      "message": "Thanks, gixed.",
+      "parentUuid": "f136db5f_39822d59",
+      "revId": "9a553c291df27ba4d12d1c551233ec66b8886754",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
         "uuid": "ba428b37_0c5de310",
         "filename": "src/vnet/mpls/mpls_lookup.h",
         "patchSetId": 2
@@ -65,6 +119,24 @@
       "writtenOn": "2026-12-11T01:43:35Z",
       "side": 1,
       "message": "This seems to subtract the end-of-stack label a second time. After the loop (or the initial subtraction for a single label), length is already the number of bytes after the EOS label, which is where hdr points after hdr++. So the IP payload is under-counted by 4 bytes. Example: one label plus an IPv6 pure ACK (40 + 20 bytes) gives length 56 at the ip6 call, so ports are left out of the hash, while data packets of the same flow include them and may take another ECMP path. Dropping this line and checking length \u003c sizeof (bier_hdr_t) above would fix it.",
+      "revId": "9a553c291df27ba4d12d1c551233ec66b8886754",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "c0cc1704_ab00fcd0",
+        "filename": "src/vnet/mpls/mpls_lookup.h",
+        "patchSetId": 2
+      },
+      "lineNbr": 100,
+      "author": {
+        "id": 2429
+      },
+      "writtenOn": "2026-12-15T20:19:41Z",
+      "side": 1,
+      "message": "Thanks, fixed.",
+      "parentUuid": "ba428b37_0c5de310",
       "revId": "9a553c291df27ba4d12d1c551233ec66b8886754",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
