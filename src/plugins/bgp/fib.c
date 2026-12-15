@@ -95,7 +95,6 @@ bgp_nh_lock (u32 table_id, ip46_address_t *addr, u8 is_ip4, u32 dest_index)
     nh = bgp_nh_get (p[0]);
   else
     {
-      bgp_nh_key_t *k = clib_mem_alloc (sizeof (*k));
       fib_prefix_t pfx;
 
       pool_get_zero (bm->nhs, nh);
@@ -114,8 +113,7 @@ bgp_nh_lock (u32 table_id, ip46_address_t *addr, u8 is_ip4, u32 dest_index)
 	}
       nh->reachable = bgp_nh_resolved (nh);
 
-      *k = key;
-      hash_set_mem (bm->nh_by_key, k, nh - bm->nhs);
+      hash_set_mem_alloc (&bm->nh_by_key, &key, nh - bm->nhs);
     }
 
   nh->refcount++;
@@ -135,7 +133,6 @@ bgp_nh_unlock (u32 nh_index, u32 dest_index)
     .is_ip4 = nh->is_ip4,
   };
   uword *n = hash_get (nh->dests, dest_index);
-  hash_pair_t *hp;
 
   ASSERT (n && nh->refcount);
   if (n[0] > 1)
@@ -149,9 +146,7 @@ bgp_nh_unlock (u32 nh_index, u32 dest_index)
   if (nh->fei != FIB_NODE_INDEX_INVALID)
     fib_entry_untrack (nh->fei, nh->sibling);
 
-  hp = hash_get_pair_mem (bm->nh_by_key, &key);
-  clib_mem_free ((void *) hp->key);
-  hash_unset_mem (bm->nh_by_key, &key);
+  hash_unset_mem_free (&bm->nh_by_key, &key);
   hash_free (nh->dests);
   pool_put (bm->nhs, nh);
 }
