@@ -44,8 +44,6 @@ DHCP6_SERVER_PORT = 546
 class TestDHCP(VirtualTimeMixin, VppTestCase):
     """DHCP Test Case"""
 
-    virtual_time_step = 0.1
-
     @classmethod
     def setUpClass(cls):
         super(TestDHCP, cls).setUpClass()

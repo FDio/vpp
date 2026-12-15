@@ -250,8 +250,6 @@ class TestDHCPv6DataPlane(VppTestCase):
 class TestDHCPv6IANAControlPlane(VirtualTimeMixin, VppTestCase):
     """DHCPv6 IA NA Control Plane Test Case"""
 
-    virtual_time_step = 0.1
-
     @classmethod
     def setUpClass(cls):
         super(TestDHCPv6IANAControlPlane, cls).setUpClass()
@@ -505,8 +503,6 @@ class TestDHCPv6IANAControlPlane(VirtualTimeMixin, VppTestCase):
 @unittest.skipIf("dhcp" in config.excluded_plugins, "Exclude DHCP plugin tests")
 class TestDHCPv6PDControlPlane(VirtualTimeMixin, VppTestCase):
     """DHCPv6 PD Control Plane Test Case"""
-
-    virtual_time_step = 0.1
 
     @classmethod
     def setUpClass(cls):

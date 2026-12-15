@@ -139,8 +139,6 @@ class Pdu:
 class TestISIS(VirtualTimeMixin, VppTestCase):
     """IS-IS Test Case"""
 
-    virtual_time_step = 0.2
-
     @classmethod
     def setUpClass(cls):
         super(TestISIS, cls).setUpClass()

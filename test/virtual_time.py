@@ -24,7 +24,7 @@ class VirtualTimeMixin:
     # Seconds of VPP time to move at each step when a test waits, see
     # pass_time(), wait_for_captured_packet() and wait_for_api_event().
     # None means waiting in real time.
-    virtual_time_step: float | None = None
+    virtual_time_step: float | None = 0.1
     # wall clock minus VPP clock, measured when the class starts
     vpp_clock_offset: float
 

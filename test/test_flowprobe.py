@@ -382,8 +382,6 @@ class MethodHolder(VppTestCase):
 class Flowprobe(VirtualTimeMixin, MethodHolder):
     """Template verification, timer tests"""
 
-    virtual_time_step = 0.1
-
     @classmethod
     def setUpClass(cls):
         super(Flowprobe, cls).setUpClass()

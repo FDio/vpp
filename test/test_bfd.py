@@ -2104,6 +2104,9 @@ class BFD4VirtualTimeTestCase(VirtualTimeMixin, BFD4TestBase):
     are the ones VPP computes, whatever the load of the machine.
     """
 
+    # the tests move VPP time themselves, then wait for packets in real time
+    virtual_time_step = None
+
     def test_immediate_remote_min_rx_reduction(self):
         """immediately honor remote required min rx reduction"""
         self.vpp_session.remove_vpp_config()
