@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "17c527eb_d0a5b8d5",
+        "filename": "test/test_isis.py",
+        "patchSetId": 2
+      },
+      "lineNbr": 142,
+      "author": {
+        "id": 601
+      },
+      "writtenOn": "2026-12-15T12:09:48Z",
+      "side": 1,
+      "message": "I think I\u0027ve seen random tenths of second values here - .1, .2 or so. I\u0027m thinking the mixin could provide a reasonable shared default and only tests which require a different value override. What do you think?",
+      "revId": "a0fd27569130ddfba06261b2def42aed31c1389e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
