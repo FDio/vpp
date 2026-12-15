@@ -2448,7 +2448,7 @@ static int
 tcp_retransmit_no_sack (tcp_worker_ctx_t * wrk, tcp_connection_t * tc,
 			u32 burst_size)
 {
-  u32 n_written = 0, offset = 0, bi, max_deq, n_segs_now, max_bytes;
+  u32 n_written = 0, offset = 0, bi, max_deq, n_segs_now, max_bytes, max_rxt_segs;
   u32 burst_bytes, sent_bytes = 0;
   vlib_main_t *vm = wrk->vm;
   u32 snd_space;
@@ -2476,9 +2476,12 @@ tcp_retransmit_no_sack (tcp_worker_ctx_t * wrk, tcp_connection_t * tc,
   if (!tcp_fastrecovery_first (tc))
     goto send_unsent;
 
-  /* RFC 6582: [If a partial ack], retransmit the first unacknowledged
-   * segment. */
-  while (snd_space > 0 && n_segs < burst_size)
+  /* RFC 6582: [If a partial ack], retransmit the first unacknowledged segment. Fast recovery
+   * resends only that one, as acks can't tell whether the data after it arrived, and spends the
+   * rest of the space on new data. After an rto all of it is presumed lost, so resend as much
+   * as the space allows */
+  max_rxt_segs = tcp_in_recovery (tc) ? burst_size : 1;
+  while (snd_space > 0 && n_segs < max_rxt_segs)
     {
       max_bytes = clib_min (tc->snd_mss,
 			    tc->snd_congestion - tc->snd_una - offset);
