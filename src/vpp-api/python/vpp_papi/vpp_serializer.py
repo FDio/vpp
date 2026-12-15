@@ -13,6 +13,7 @@
 # limitations under the License.
 #
 import collections
+import copy
 from enum import IntFlag
 import logging
 import socket
@@ -415,7 +416,11 @@ class VPPEnumType(Packer):
         self.options = options
 
     def __getattr__(self, name):
-        return self.enum[name]
+        # Read the dict directly: copy.copy() probes a copy that has no enum yet.
+        try:
+            return self.__dict__["enum"][name]
+        except KeyError:
+            raise AttributeError(name) from None
 
     def __bool__(self):
         return True
@@ -433,9 +438,12 @@ class VPPEnumType(Packer):
         x, size = types[self.enumtype].unpack(data, offset)
         return self.enum(x), size
 
-    @classmethod
-    def _get_packer_with_options(cls, f_type, options):
-        return cls(f_type, types[f_type].msgdef, options=options)
+    @staticmethod
+    def _get_packer_with_options(f_type, options):
+        # Copy rather than construct: the constructor registers the type.
+        packer = copy.copy(types[f_type])
+        packer.options = options
+        return packer
 
     def __repr__(self):
         return "%s(name=%s, msgdef=%s, options=%s)" % (
@@ -550,7 +558,10 @@ class VPPTypeAlias(Packer):
 
     @staticmethod
     def _get_packer_with_options(f_type, options):
-        return VPPTypeAlias(f_type, types[f_type].msgdef, options=options)
+        # Copy rather than construct: the constructor registers the type.
+        packer = copy.copy(types[f_type])
+        packer.options = options
+        return packer
 
     def unpack(self, data, offset=0, result=None, ntc=False):
         if ntc is False and self.name in vpp_format.conversion_unpacker_table:

@@ -4,6 +4,7 @@ import unittest
 from vpp_papi.vpp_serializer import VPPType, VPPEnumType, VPPEnumFlagType
 from vpp_papi.vpp_serializer import VPPUnionType, VPPMessage
 from vpp_papi.vpp_serializer import VPPTypeAlias, VPPSerializerValueError
+from vpp_papi.vpp_serializer import vpp_get_type
 from vpp_papi import MACAddress
 from socket import inet_pton, AF_INET, AF_INET6
 import logging
@@ -101,6 +102,42 @@ class TestDefaults(unittest.TestCase):
         nt, size = default_with_enum.unpack(b)
         self.assertEqual(len(b), size)
         self.assertEqual(nt.e, 1)
+
+    def test_defaults_do_not_leak_to_other_fields(self):
+        # A default belongs to the field that declares it. Other fields of
+        # the same alias or enum type, built before or after it, pack 0.
+        index_alias = VPPTypeAlias("vl_api_index_alias_t", {"type": "u32"})
+        enum = VPPEnumType(
+            "vl_api_default_leak_enum_t",
+            [["LEAK_A", 0], ["LEAK_B", 1], {"enumtype": "u32"}],
+        )
+        before = VPPType(
+            "without_default_alias_before_t",
+            [["vl_api_index_alias_t", "index"], ["vl_api_default_leak_enum_t", "e"]],
+        )
+        defaulted = VPPType(
+            "default_alias_t",
+            [
+                ["vl_api_index_alias_t", "index", {"default": 0xFFFFFFFF}],
+                ["vl_api_default_leak_enum_t", "e", {"default": 1}],
+            ],
+        )
+        after = VPPType(
+            "without_default_alias_after_t",
+            [["vl_api_index_alias_t", "index"], ["vl_api_default_leak_enum_t", "e"]],
+        )
+
+        nt, _ = defaulted.unpack(defaulted.pack({}))
+        self.assertEqual(nt.index, 0xFFFFFFFF)
+        self.assertEqual(nt.e, 1)
+        for without_default in (before, after):
+            nt, _ = without_default.unpack(without_default.pack({}))
+            self.assertEqual(nt.index, 0)
+            self.assertEqual(nt.e, 0)
+
+        # The registered types stay the ones the definitions created.
+        self.assertIs(vpp_get_type("vl_api_index_alias_t"), index_alias)
+        self.assertIs(vpp_get_type("vl_api_default_leak_enum_t"), enum)
 
 
 class TestAddType(unittest.TestCase):
