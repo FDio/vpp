@@ -23,7 +23,7 @@ from scapy.layers.inet6 import IPv6, Ether, UDP
 
 from framework import VppTestCase
 from virtual_time import VirtualTimeMixin
-from asfframework import tag_fixme_vpp_workers, tag_run_solo
+from asfframework import tag_fixme_vpp_workers
 from vpp_papi import VppEnum
 from config import config
 import util
@@ -246,7 +246,6 @@ class TestDHCPv6DataPlane(VppTestCase):
         self.vapi.dhcp6_clients_enable_disable(enable=0)
 
 
-@tag_run_solo
 @unittest.skipIf("dhcp" in config.excluded_plugins, "Exclude DHCP plugin tests")
 class TestDHCPv6IANAControlPlane(VirtualTimeMixin, VppTestCase):
     """DHCPv6 IA NA Control Plane Test Case"""
