@@ -770,6 +770,31 @@ vnet_hw_if_node_is_on_thread (vlib_main_t *vm, u32 node_index)
   return node_index < vec_len (vm->node_main.nodes);
 }
 
+void
+vnet_hw_if_update_output_node_flags (vnet_main_t *vnm, u32 hw_if_index)
+{
+  vnet_hw_interface_t *hi = vnet_get_hw_interface (vnm, hw_if_index);
+  vnet_device_class_t *dc = vnet_get_device_class (vnm, hi->dev_class_index);
+  u8 has_subifs = hash_elts (hi->sub_interface_sw_if_index_by_id) != 0;
+  u8 needs_sw_cksum = (hi->caps & VNET_HW_IF_CAP_TX_CKSUM_MASK) != VNET_HW_IF_CAP_TX_CKSUM_MASK;
+
+  /* no output node */
+  if (dc->tx_function == 0 && dc->tx_fn_registrations == 0)
+    return;
+
+  foreach_vlib_main ()
+    {
+      vnet_interface_output_runtime_t *rt;
+
+      if (!vnet_hw_if_node_is_on_thread (this_vlib_main, hi->output_node_index))
+	continue;
+
+      rt = vlib_node_get_runtime_data (this_vlib_main, hi->output_node_index);
+      rt->has_subifs = has_subifs;
+      rt->needs_sw_cksum = needs_sw_cksum;
+    }
+}
+
 static void
 setup_tx_node (vlib_main_t * vm,
 	       u32 node_index, vnet_device_class_t * dev_class)
@@ -1066,6 +1091,7 @@ vnet_register_interface (vnet_main_t * vnm,
   vnet_if_update_lookup_tables (vnm, hw->sw_if_index);
   setup_output_node (vm, hw->output_node_index, hw_class);
   setup_tx_node (vm, hw->tx_node_index, dev_class);
+  vnet_hw_if_update_output_node_flags (vnm, hw_index);
 
 no_output_nodes:
   /* Call all up/down callbacks with zero flags when interface is created. */

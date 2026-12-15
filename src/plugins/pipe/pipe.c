@@ -545,6 +545,7 @@ vnet_create_pipe_interface (u8 is_specified,
 
   hash_set (hi->sub_interface_sw_if_index_by_id, 0, pipe_sw_if_index[0]);
   hash_set (hi->sub_interface_sw_if_index_by_id, 1, pipe_sw_if_index[1]);
+  vnet_hw_if_update_output_node_flags (vnm, hi->hw_if_index);
 
   vec_validate_init_empty (pipe_main.pipes, pipe_sw_if_index[0],
 			   PIPE_INVALID);
