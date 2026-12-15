@@ -163,6 +163,7 @@ bgp_cli_key (cli_ctx_t *ctx, cli_value_t *key, transport_ao_key_t **keys)
     return clib_error_return (0, "the key needs secret or secret-hex");
 
   vec_add2 (*keys, k, 1);
+  /* coverity[null_returns] - the algorithm keyword of a key is required */
   return bgp_key_init (k, bgp_cli_key_get (ctx, key, "algorithm")->index,
 		       send_id ? send_id->u64 : 0, recv_id ? recv_id->u64 : 0, secret->str,
 		       bgp_cli_key_get (ctx, key, "exclude-options") != 0);
@@ -174,6 +175,7 @@ set_bgp_neighbor_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   cli_value_t *description = cli_get (ctx, "description"), *v;
   cli_value_t *local = cli_get (ctx, "local-address");
   cli_value_t *import = cli_get (ctx, "import-policy"), *export = cli_get (ctx, "export-policy");
+  /* coverity[integer_overflow] - the value is one of the choices */
   bgp_peer_config_t cfg = {
     .table_id = cli_u64 (ctx, "vrf", 0),
     .sw_if_index = cli_index (ctx, "interface"),

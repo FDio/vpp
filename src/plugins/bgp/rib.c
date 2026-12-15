@@ -499,6 +499,7 @@ bgp_dest_best (bgp_dest_t *d)
     if (bgp_path_is_usable (path) && (best == 0 || bgp_path_cmp (path, best) < 0))
       best = path;
 
+  /* coverity[overflow_assign] - ~0 means no best path */
   d->best = best ? best - d->paths : ~0;
   if (best)
     {
@@ -734,6 +735,7 @@ bgp_flush_add (bgp_flush_t *f, u64 key, u32 attr_index)
       vec_add1 (f->by_attr, 0);
       p = hash_get (f->groups, attr_index);
     }
+  /* coverity[null_returns] - the group has just been added */
   vec_add1 (f->by_attr[p[0]], key);
 }
 
@@ -1154,6 +1156,7 @@ bgp_rib_conn_down (bgp_conn_t *c)
   /* the paths of the families of a graceful restart stay as stale ones, a
      deleted path is replaced by the last one */
   pool_foreach (d, bm->dests)
+    /* coverity[overflow_const] - an empty vector ends the loop at once */
     for (int i = vec_len (d->paths) - 1; i >= 0; i--)
       {
 	bgp_path_t *path = vec_elt_at_index (d->paths, i);
@@ -1182,6 +1185,7 @@ bgp_rib_peer_flush_stale (u32 peer_index, u8 afs)
     {
       if ((afs & 1 << d->pfx.af) == 0)
 	continue;
+      /* coverity[overflow_const] - an empty vector ends the loop at once */
       for (int i = vec_len (d->paths) - 1; i >= 0; i--)
 	{
 	  bgp_path_t *path = vec_elt_at_index (d->paths, i);

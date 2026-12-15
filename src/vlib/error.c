@@ -476,6 +476,7 @@ vlib_node_counters_show (vlib_main_t *vm, cli_ctx_t *ctx, u32 node_index)
 	}
 
       /* the entries of a counter are next to each other, one per thread */
+  /* coverity[reverse_inull] - the loop runs only if entries has an element */
       for (end = e, c = 0; end < vec_end (entries) && end->index == e->index; end++)
 	c += end->count;
       if (c || show_zero)
