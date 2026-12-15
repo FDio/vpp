@@ -1857,6 +1857,13 @@ openssl_ctx_init_server (tls_ctx_t * ctx)
     {
       /* Drop the errors not reported, they would fail later calls on other connections */
       ERR_clear_error ();
+      /* Over tcp, the client's records may arrive before the accept. Records not read yet would
+       * make tcp reset the connection on close and drop the alert queued for the peer */
+      if (ctx->tls_type == TRANSPORT_PROTO_TLS)
+	{
+	  session_t *ts = session_get_from_handle (ctx->tls_session_handle);
+	  svm_fifo_dequeue_drop_all (ts->rx_fifo);
+	}
       return -1;
     }
   if (ctx->tls_type == TRANSPORT_PROTO_DTLS)

@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	. "fd.io/hs-test/infra"
@@ -38,7 +39,7 @@ func init() {
 		TlsDtlsLostFlightTest, TlsDtlsPeerCloseTest, TlsServerNameTest, TlsCertChainTest,
 		TlsCertKeyMismatchTest, TlsAsyncCertTest)
 	RegisterTlsTapTests(TlsFinDrainTest, Tls12PeerCloseNotifyTest, Tls13PeerCloseNotifyTest, TlsHandshakeFailAlertTest,
-		Tls12ShutdownRxTest, Tls13ShutdownRxTest, TlsAsyncCertLateReplyTest, TlsDtlsIdleHandshakeTest)
+		TlsHandshakeFailAlertAtAcceptTest, Tls12ShutdownRxTest, Tls13ShutdownRxTest, TlsAsyncCertLateReplyTest, TlsDtlsIdleHandshakeTest)
 	RegisterVethStartupTests(TlsUseTestCertInCaTest)
 }
 
@@ -456,6 +457,24 @@ func TlsFinDrainTest(s *TlsTapSuite) {
 // The client sends a ClientHello with an empty body and, in the same segment, another record. The
 // server must send its alert before it closes, although that record is still unread.
 func TlsHandshakeFailAlertTest(s *TlsTapSuite) {
+	tlsHandshakeFailAlert(s, net.Dialer{})
+}
+
+// As TlsHandshakeFailAlertTest, but the records arrive before the server accepts the connection.
+// With TCP_QUICKACK off, the client's kernel holds the ack of the syn-ack and sends it with them.
+func TlsHandshakeFailAlertAtAcceptTest(s *TlsTapSuite) {
+	tlsHandshakeFailAlert(s, net.Dialer{Control: func(_, _ string, raw syscall.RawConn) error {
+		var sockErr error
+		if err := raw.Control(func(fd uintptr) {
+			sockErr = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_TCP, syscall.TCP_QUICKACK, 0)
+		}); err != nil {
+			return err
+		}
+		return sockErr
+	}})
+}
+
+func tlsHandshakeFailAlert(s *TlsTapSuite, dialer net.Dialer) {
 	const timeout = 10 * time.Second
 	server := s.Containers.ServerVpp.VppInstance
 	address := JoinHostPort(s.Interfaces.Server.Ip4AddressString(), s.Ports.Port1)
@@ -463,7 +482,8 @@ func TlsHandshakeFailAlertTest(s *TlsTapSuite) {
 	listeners := server.Vppctl("show session")
 	defer tlsTapAddClientAddress(s)()
 
-	socket, err := net.DialTimeout("tcp4", address, timeout)
+	dialer.Timeout = timeout
+	socket, err := dialer.Dial("tcp4", address)
 	AssertNil(err)
 	raw := socket.(*net.TCPConn)
 	defer raw.Close()
