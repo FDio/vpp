@@ -11951,9 +11951,10 @@ tcp_test_tamper_nosack_dupacks (vlib_main_t *vm)
 /* Without sack, a partial ack shows the next segment lost. The dupacks for segments above it
  * still count those out of the pipe, else it holds data known delivered and, with nothing else in
  * flight, the prr share leaves the segment for the rto. With newreno, five segments, three dupacks
- * and a partial ack for two, and with cubic, ten. Dupacks that follow, e.g., for data sent before
- * the copy, don't resend it. After an rto, three dupacks counted from the timeout do. Runs on
- * the connection's thread, see tcp_e2e_call_on_thread */
+ * and a partial ack for two, and with cubic, ten. With newreno and ten, the pipe stays above
+ * ssthresh and the segment goes out despite the share. Dupacks that follow, e.g., for data sent
+ * before the copy, don't resend it. After an rto, three dupacks counted from the timeout do. Runs
+ * on the connection's thread, see tcp_e2e_call_on_thread */
 static int
 tcp_test_nosack_partial_steps (void *arg)
 {
@@ -11965,6 +11966,7 @@ tcp_test_nosack_partial_steps (void *arg)
   } cases[] = {
     { "newreno", TCP_CC_NEWRENO, 500 },
     { "cubic", TCP_CC_CUBIC, 1000 },
+    { "newreno, ten segments", TCP_CC_NEWRENO, 1000 },
   };
   tcp_test_e2e_steps_args_t *a = arg;
   vlib_main_t *vm = vlib_get_main ();
