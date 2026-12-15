@@ -257,8 +257,8 @@ rge_tx_desc_simple (rge_tx_desc_t *descs, u32 *buffer_indices, vlib_buffer_t *b,
 /* in no-close mode the hardware fetches descriptors only up to the tail
  * pointer, the release store to that register orders the descriptors */
 static_always_inline u32
-rge_txq_enq (vlib_main_t *vm, vnet_dev_tx_queue_t *txq, u32 *from, u32 max_pkts, u32 *drop_too_long,
-	     u32 *n_drop_too_long)
+rge_txq_enq (vlib_main_t *vm, vnet_dev_tx_queue_t *txq, vnet_hw_if_tx_frame_t *tf, u32 *from,
+	     u32 max_pkts, u32 *drop_too_long, u32 *n_drop_too_long)
 {
   rge_txq_t *tq = vnet_dev_get_tx_queue_data (txq);
   const u16 mask = txq->size - 1;
@@ -270,6 +270,10 @@ rge_txq_enq (vlib_main_t *vm, vnet_dev_tx_queue_t *txq, u32 *from, u32 max_pkts,
   u32 *buffer_indices = tq->buffer_indices;
   vlib_buffer_t *bufs[VLIB_FRAME_SIZE + 4], **b = bufs;
   uword dma_addrs[VLIB_FRAME_SIZE], *dma = dma_addrs;
+  vlib_frame_bitmap_t slow;
+
+  vlib_frame_bitmap_copy (slow, tf->chained_buffer);
+  vlib_frame_bitmap_or (slow, tf->offload_buffer);
 
   vlib_get_buffers (vm, from, bufs, max_pkts);
   vnet_dev_va_to_iova (dev, (void **) dma_addrs, (void **) bufs, max_pkts,
@@ -279,21 +283,16 @@ rge_txq_enq (vlib_main_t *vm, vnet_dev_tx_queue_t *txq, u32 *from, u32 max_pkts,
 
   while (n_pkts + 4 <= max_pkts && n_free >= 4)
     {
-      u32 or_flags;
-
       vlib_prefetch_buffer_header (b[4], LOAD);
       vlib_prefetch_buffer_header (b[5], LOAD);
       vlib_prefetch_buffer_header (b[6], LOAD);
       vlib_prefetch_buffer_header (b[7], LOAD);
 
-      or_flags = b[0]->flags | b[1]->flags | b[2]->flags | b[3]->flags;
-
-      if (PREDICT_FALSE (
-	    (or_flags & (VLIB_BUFFER_NEXT_PRESENT | VNET_BUFFER_F_OFFLOAD | VNET_BUFFER_F_GSO)) ||
-	    b[0]->current_length < RGE_TX_MIN_FRAME_LEN ||
-	    b[1]->current_length < RGE_TX_MIN_FRAME_LEN ||
-	    b[2]->current_length < RGE_TX_MIN_FRAME_LEN ||
-	    b[3]->current_length < RGE_TX_MIN_FRAME_LEN))
+      if (PREDICT_FALSE (vlib_frame_bitmap_get_multiple (slow, n_pkts, 4) ||
+			 b[0]->current_length < RGE_TX_MIN_FRAME_LEN ||
+			 b[1]->current_length < RGE_TX_MIN_FRAME_LEN ||
+			 b[2]->current_length < RGE_TX_MIN_FRAME_LEN ||
+			 b[3]->current_length < RGE_TX_MIN_FRAME_LEN))
 	{
 	  if (!rge_txq_enq_one (vm, dev, tq, b[0], from[n_pkts], dma[0], mask, &tail, &n_free,
 				drop_too_long, n_drop_too_long))
@@ -339,8 +338,8 @@ done:
 }
 
 static void
-rge_tx_trace_frame (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_tx_queue_t *txq, u32 *from,
-		    u32 n_bufs, u32 n_processed, u32 first)
+rge_tx_trace_frame (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_tx_queue_t *txq,
+		    vnet_hw_if_tx_frame_t *tf, u32 *from, u32 n_bufs, u32 n_processed, u32 first)
 {
   rge_txq_t *tq = vnet_dev_get_tx_queue_data (txq);
   u16 mask = txq->size - 1;
@@ -348,7 +347,7 @@ rge_tx_trace_frame (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_tx_queu
 
   for (u32 i = 0; i < n_bufs; i++)
     {
-      vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
+      vlib_buffer_t *b;
       u32 start = first;
       u16 n_desc = 0;
       rge_tx_trace_t *t;
@@ -361,9 +360,10 @@ rge_tx_trace_frame (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_tx_queu
 	  first += n_desc;
 	}
 
-      if ((b->flags & VLIB_BUFFER_IS_TRACED) == 0)
+      if (!vlib_frame_bitmap_is_bit_set (tf->traced_buffer, i))
 	continue;
 
+      b = vlib_get_buffer (vm, from[i]);
       t = vlib_add_trace (vm, node, b, sizeof (*t) + n_desc * sizeof (t->desc[0]));
       t->hw_if_index = vnet_dev_get_tx_queue_if_hw_if_index (txq);
       t->queue_id = txq->queue_id;
@@ -385,6 +385,7 @@ VNET_DEV_NODE_FN (rge_tx_node)
 {
   vnet_dev_tx_node_runtime_t *rt = vnet_dev_get_tx_node_runtime (node);
   vnet_dev_tx_queue_t *txq = rt->tx_queue;
+  vnet_hw_if_tx_frame_t *tf = vlib_frame_scalar_args (frame);
   rge_txq_t *tq = vnet_dev_get_tx_queue_data (txq);
   u32 *from = vlib_frame_vector_args (frame);
   u32 *const frame_from = from;
@@ -397,13 +398,13 @@ VNET_DEV_NODE_FN (rge_tx_node)
 
   rge_txq_complete (vm, txq);
 
-  n = rge_txq_enq (vm, txq, from, n_left, drop_too_long, &n_drop_too_long);
+  n = rge_txq_enq (vm, txq, tf, from, n_left, drop_too_long, &n_drop_too_long);
 
   from += n;
   n_left -= n;
 
   if (PREDICT_FALSE (node->flags & VLIB_NODE_FLAG_TRACE))
-    rge_tx_trace_frame (vm, node, txq, frame_from, frame->n_vectors, frame->n_vectors - n_left,
+    rge_tx_trace_frame (vm, node, txq, tf, frame_from, frame->n_vectors, frame->n_vectors - n_left,
 			first_tail);
 
   if (n_drop_too_long)
