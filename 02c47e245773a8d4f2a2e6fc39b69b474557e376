@@ -1,0 +1,106 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "4cf41fcb_45379699",
+        "filename": "src/plugins/http/http2/http2.c",
+        "patchSetId": 13
+      },
+      "lineNbr": 3486,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-15T15:21:24Z",
+      "side": 1,
+      "message": "in http/2 server may send RST_STREAM(NO_ERROR) after complete response if that response doesn’t depend on rest of the upload. client stop sending on that stream and must preserve completed response. please preserve reply and call http_req_close_cancelled_fifo() after canceling tx so app know about this",
+      "revId": "02c47e245773a8d4f2a2e6fc39b69b474557e376",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "8ff35c79_1a39bdc7",
+        "filename": "src/plugins/http/http3/http3.c",
+        "patchSetId": 13
+      },
+      "lineNbr": 2886,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-15T15:21:24Z",
+      "side": 1,
+      "message": "this branch can keep queued request with freed pointer http buffer. please cancel pending upload on full app disconnect after response EOF",
+      "revId": "02c47e245773a8d4f2a2e6fc39b69b474557e376",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "90d32d1f_b0504889",
+        "filename": "test/hs-test/http1_test.go",
+        "patchSetId": 13
+      },
+      "lineNbr": 578,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-15T15:21:24Z",
+      "side": 1,
+      "message": "sleep between TLS writes does not establish that HTTP/1 processed incomplete headers before the final byte arrived. if vpp processes both writes together, test can pass without exercising fragmented header path. wait for target session to reach incomplete header state before sending last byte",
+      "revId": "02c47e245773a8d4f2a2e6fc39b69b474557e376",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "6d5b3d9d_4cd6434e",
+        "filename": "test/hs-test/http1_test.go",
+        "patchSetId": 13
+      },
+      "lineNbr": 604,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-15T15:21:24Z",
+      "side": 1,
+      "message": "unit test already checks Expect token matching, including mixed case and quoted values with escaped quotes. could we keep those parsing edge cases in http_test.c and simplify the shared HST cases? wire behavior worth preserving is that repeated or fragmented headers produce one 100 Continue once header block is complete, and that quoted 100-continue never triggers interim response",
+      "revId": "02c47e245773a8d4f2a2e6fc39b69b474557e376",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "9c7ee193_05679c65",
+        "filename": "test/hs-test/http2_test.go",
+        "patchSetId": 13
+      },
+      "lineNbr": 2465,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-15T15:21:24Z",
+      "side": 1,
+      "message": "C unit test already covers RST_STREAM(NO_ERROR) after response END_STREAM with pointer upload blocked at zero credit and check that reset releases old pointer and that queued request opens new stream on same app session. host-stack Http2ClientQueuedRequestFlushTest add check that follow-up flush survive real TCP backpressure. could we keep that case and drop standalone Http2ClientPointerFinalResetTest?",
+      "revId": "02c47e245773a8d4f2a2e6fc39b69b474557e376",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "2160cf6f_5854bbaa",
+        "filename": "test/hs-test/http3_test.go",
+        "patchSetId": 13
+      },
+      "lineNbr": 1696,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-15T15:21:24Z",
+      "side": 1,
+      "message": "this can pass with both cancellation calls removed, sibling can return 200 while original request is still open. check that vpp processed reset or retired original stream, then verify that sibling succeeds on same connection",
+      "revId": "02c47e245773a8d4f2a2e6fc39b69b474557e376",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
