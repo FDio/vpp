@@ -5,11 +5,12 @@
 import math
 import re
 import time
+from collections.abc import Callable
 
 from scapy.packet import Packet
 
 from vpp_papi_exceptions import EventTimeoutError
-from vpp_pg_interface import CaptureTimeoutError, VppPGInterface
+from vpp_pg_interface import CaptureTimeoutError, VppPGInterface, is_ipv6_misc
 
 
 class VirtualTimeMixin:
@@ -53,7 +54,10 @@ class VirtualTimeMixin:
         return self.vpp_clock_offset + self.vpp_clock()
 
     def wait_for_captured_packet(
-        self, interface: VppPGInterface, timeout: float
+        self,
+        interface: VppPGInterface,
+        timeout: float,
+        filter_out_fn: Callable[[Packet], bool] | None = is_ipv6_misc,
     ) -> Packet:
         """Return the next packet captured on an interface
 
@@ -63,11 +67,13 @@ class VirtualTimeMixin:
         """
         step = self.virtual_time_step
         if step is None:
-            return super().wait_for_captured_packet(interface, timeout)
+            return super().wait_for_captured_packet(interface, timeout, filter_out_fn)
         waited = 0.0
         while True:
             try:
-                return interface.wait_for_packet(timeout=0.005)
+                return interface.wait_for_packet(
+                    timeout=0.005, filter_out_fn=filter_out_fn
+                )
             except CaptureTimeoutError:
                 if waited >= timeout:
                     raise

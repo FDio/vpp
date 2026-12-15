@@ -16,6 +16,7 @@ from scapy.utils import fletcher16_checkbytes
 from asfframework import VppTestRunner
 from config import config
 from framework import VppTestCase
+from virtual_time import VirtualTimeMixin
 from vpp_yaml_testcase import VppYamlTestCase
 
 ALL_L1_ISS = "01:80:c2:00:00:14"
@@ -135,8 +136,10 @@ class Pdu:
 
 
 @unittest.skipIf("isis" in config.excluded_plugins, "Exclude IS-IS plugin tests")
-class TestISIS(VppTestCase):
+class TestISIS(VirtualTimeMixin, VppTestCase):
     """IS-IS Test Case"""
+
+    virtual_time_step = 0.2
 
     @classmethod
     def setUpClass(cls):
@@ -196,7 +199,8 @@ class TestISIS(VppTestCase):
         )
 
     def expect(self, itf, types, timeout=3, match=None):
-        """the next PDU of one of the types VPP sent, others are skipped"""
+        """the next PDU of one of the types VPP sent, others are skipped,
+        moves the clock of VPP by up to timeout seconds meanwhile"""
 
         def skip(p):
             if not p.haslayer(LLC) or p[LLC].dsap != 0xFE:
@@ -205,7 +209,7 @@ class TestISIS(VppTestCase):
                 return True
             return match is not None and not match(Pdu(p))
 
-        return Pdu(itf.wait_for_packet(timeout, filter_out_fn=skip))
+        return Pdu(self.wait_for_captured_packet(itf, timeout, filter_out_fn=skip))
 
     def adj(self, sysid=NBR_SYSID):
         name = ".".join(sysid.hex()[i : i + 4] for i in range(0, 12, 4))

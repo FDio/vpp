@@ -16,7 +16,7 @@ import copy
 import platform
 import shutil
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from threading import Thread, Event
 from inspect import getdoc, isclass
 from traceback import format_exception
@@ -149,10 +149,14 @@ class VppTestCase(VppAsfTestCase):
         return time.time()
 
     def wait_for_captured_packet(
-        self, interface: VppPGInterface, timeout: float
+        self,
+        interface: VppPGInterface,
+        timeout: float,
+        filter_out_fn: Callable[[Packet], bool] | None = is_ipv6_misc,
     ) -> Packet:
-        """Return the next packet captured on an interface"""
-        return interface.wait_for_packet(timeout=timeout)
+        """Return the next packet captured on an interface, without the
+        packets for which filter_out_fn returns True"""
+        return interface.wait_for_packet(timeout=timeout, filter_out_fn=filter_out_fn)
 
     @classmethod
     def pg_enable_capture(cls, interfaces=None):
