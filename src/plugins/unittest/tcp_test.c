@@ -11868,8 +11868,9 @@ tcp_test_tamper_nosack_tail (vlib_main_t *vm)
 }
 
 /* Without sack, each dupack delivers a segment until the dupacks add up to what is outstanding,
- * as the pipe counts them, see tcp_bytes_out. Extra dupacks deliver nothing (RFC 9937). Runs on
- * the connection's thread, see tcp_e2e_call_on_thread */
+ * as the pipe counts them, see tcp_bytes_out. Extra dupacks deliver nothing and aren't counted, so
+ * data sent later is in flight (RFC 9937). Runs on the connection's thread, see
+ * tcp_e2e_call_on_thread */
 static int
 tcp_test_nosack_dupacks_steps (void *arg)
 {
@@ -11897,14 +11898,21 @@ tcp_test_nosack_dupacks_steps (void *arg)
   tcp_loss_enter_recovery (tc);
 
   /* Seven more dupacks count the rest of the flight, a segment each, and two extra deliver
-   * nothing */
+   * nothing and aren't counted */
   for (i = 0; ok && i < 9; i++)
     ok = !tcp_test_lost_rxt_inject (vm, tc, base, 0, 0, 0, 0);
-  ok = TCP_TEST_I ((ok && tcp_in_fastrecovery (tc) && tc->rcv_dupacks == 12 &&
+  ok = TCP_TEST_I ((ok && tcp_in_fastrecovery (tc) && tc->rcv_dupacks == 10 &&
 		    tc->prr_delivered == 700 && !tcp_flight_size (tc)),
 		   "nosack_dupacks: dupacks deliver up to what is outstanding (dupacks %u, "
 		   "delivered %u, in flight %u)",
 		   tc->rcv_dupacks, tc->prr_delivered, tcp_flight_size (tc));
+
+  /* As if two new segments went out. The extra dupacks don't make them look delivered */
+  tc->snd_nxt += 200;
+  tc->bytes_out += 200;
+  ok = TCP_TEST_I ((ok && tcp_flight_size (tc) == 200),
+		   "nosack_dupacks: data sent after extra dupacks is in flight (%u)",
+		   tcp_flight_size (tc));
 
   tcp_connection_timers_reset (tc);
   svm_fifo_dequeue_drop_all (tx_fifo);
