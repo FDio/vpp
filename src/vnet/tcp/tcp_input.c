@@ -660,11 +660,11 @@ tcp_loss_account_recovery_ack (tcp_connection_t *tc, tcp_ack_ctx_t *ac, u8 has_s
       if (ac->last_sacked_bytes)
 	lost_rxt = tcp_loss_check_lost_rxt (tc);
 
-      /* As per RFC 9937, an ack that delivers data is safe if it makes cumulative progress and
-       * shows no new loss, lost retransmits included. Count them, as the next sizing adds a
-       * segment for each, as if sent after every ack. Without sack none is, as a partial ack
-       * implies the next segment was lost */
-      if (ac->acked_and_sacked && ac->bytes_acked && !ac->last_lost && !lost_rxt)
+      /* RFC 9937 safe ack: it delivers data, advances snd_una and shows no new loss, lost
+       * retransmits included. Count those that leave the pipe at or below ssthresh, as the next
+       * sizing adds a segment for each. Without sack none is, a partial ack implies a loss */
+      if (ac->acked_and_sacked && ac->bytes_acked && !ac->last_lost && !lost_rxt &&
+	  tcp_flight_size (tc) <= tc->ssthresh)
 	tc->prr_safe_acks += 1;
     }
   else

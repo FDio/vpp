@@ -11600,23 +11600,24 @@ tcp_test_tamper_rescue (vlib_main_t *vm)
 }
 
 /* As per RFC 9937, an ack that delivers data is safe if it makes cumulative progress and shows no
- * new loss, lost retransmits included. Ack accounting counts those, and the slow start reduction
- * bound adds a segment for each. Recovery entry and exit clear the count. Runs on the
- * connection's thread, see tcp_e2e_call_on_thread */
+ * new loss, lost retransmits included. Ack accounting counts those that leave the pipe at or
+ * below ssthresh, and the slow start reduction bound adds a segment for each. Recovery entry and
+ * exit clear the count. Runs on the connection's thread, see tcp_e2e_call_on_thread */
 static int
 tcp_test_prr_safe_ack_steps (void *arg)
 {
-  /* Acks and sack blocks, relative to the first byte */
+  /* Acks and sack blocks, relative to the first byte, and ssthresh in segments */
   static const struct
   {
     const char *what;
     u32 ack, start, end;
-    u8 safe;
+    u8 safe, ssthresh;
   } steps[] = {
-    { "cumulative progress with no new loss is safe", 500, 0, 0, 1 },
-    { "an ack that only sacks is not", 500, 700, 800, 0 },
-    { "cumulative progress that shows a new loss is not", 600, 900, 1200, 0 },
-    { "cumulative progress up to a known loss is safe again", 800, 900, 1200, 1 },
+    /* In flight 700 after it, so the share applies */
+    { "cumulative progress with no new loss above ssthresh is not counted", 500, 0, 0, 0, 6 },
+    { "an ack that only sacks is not safe", 500, 700, 800, 0, 8 },
+    { "cumulative progress that shows a new loss is not", 600, 900, 1200, 0, 8 },
+    { "cumulative progress up to a known loss is safe", 800, 900, 1200, 1, 8 },
   };
   tcp_test_e2e_steps_args_t *a = arg;
   tcp_worker_ctx_t *wrk = tcp_get_worker (vlib_get_thread_index ());
@@ -11670,6 +11671,7 @@ tcp_test_prr_safe_ack_steps (void *arg)
 	{
 	  /* Nothing is sent between the acks, so the count keeps growing */
 	  safe_acks = tc->prr_safe_acks;
+	  tc->ssthresh = steps[j].ssthresh * tc->snd_mss;
 	  ok =
 	    !tcp_test_lost_rxt_inject (vm, tc, base, steps[j].ack, steps[j].start, steps[j].end, 0);
 	  ok = TCP_TEST_I (
