@@ -5,7 +5,7 @@ import socket
 
 from framework import VppTestCase
 from virtual_time import VirtualTimeMixin
-from asfframework import VppTestRunner, tag_run_solo
+from asfframework import VppTestRunner
 from vpp_neighbor import VppNeighbor
 from vpp_ip_route import find_route, VppIpTable
 from util import mk_ll_addr
@@ -40,7 +40,6 @@ DHCP6_CLIENT_PORT = 547
 DHCP6_SERVER_PORT = 546
 
 
-@tag_run_solo
 @unittest.skipIf("dhcp" in config.excluded_plugins, "Exclude DHCP plugin tests")
 class TestDHCP(VirtualTimeMixin, VppTestCase):
     """DHCP Test Case"""

@@ -18,7 +18,6 @@ from virtual_time import VirtualTimeMixin
 from asfframework import (
     tag_extended,
     tag_fixme_vpp_workers,
-    tag_run_solo,
     VppTestRunner,
 )
 from vpp_object import VppObject
@@ -376,7 +375,6 @@ class MethodHolder(VppTestCase):
         return p
 
 
-@tag_run_solo
 @tag_fixme_vpp_workers
 @unittest.skipIf(
     "flowprobe" in config.excluded_plugins, "Exclude Flowprobe plugin tests"
