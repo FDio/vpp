@@ -2177,7 +2177,8 @@ tcp_fastrecovery_prr_snd_space (tcp_connection_t * tc)
 
   if (pipe > tc->ssthresh)
     {
-      /* The share of what was delivered, rounded up as RFC 9937 */
+      /* The share of what was delivered, rounded up as RFC 9937. The cwnd before the reduction
+       * approximates RecoverFS, which shifts the reduction within the round, not where it ends */
       u32 recover_fs = clib_max (tc->prev_cwnd, 1);
       u64 out = ((u64) tc->prr_delivered * tc->ssthresh + recover_fs - 1) / recover_fs;
       space = (i64) out - prr_out;
@@ -2195,6 +2196,10 @@ tcp_fastrecovery_prr_snd_space (tcp_connection_t * tc)
    * delivered less than an mss and emptied the pipe. Allow a segment, else only the rto sends */
   if (!prr_out || !pipe)
     space = clib_max (space, (int) tc->snd_mss);
+  /* Without sack, the head a partial ack showed lost goes out whatever the share (RFC 6582), as
+   * nothing else may bring an ack. The share is charged for it */
+  else if (tcp_fastrecovery_first (tc))
+    space = clib_max (space, (int) clib_min (tc->snd_mss, tc->snd_congestion - tc->snd_una));
   /* A negative share is debt, which losses marked before the next delivery pay first, as RFC
    * 9937. At least 1, as 0 means unsized */
   tc->prr_cwnd = clib_max ((int) pipe + space, 1);
