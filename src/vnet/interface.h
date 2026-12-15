@@ -755,8 +755,13 @@ typedef enum
 typedef struct
 {
   u8 shared_queue : 1;
+  /* chained, traced and offload bitmaps are set */
+  u8 bitmaps_valid : 1;
   vnet_hw_if_tx_frame_hint_t hints : 16;
   u32 queue_id;
+  vlib_frame_bitmap_t chained_buffer;
+  vlib_frame_bitmap_t traced_buffer;
+  vlib_frame_bitmap_t offload_buffer;
 } vnet_hw_if_tx_frame_t;
 
 typedef struct

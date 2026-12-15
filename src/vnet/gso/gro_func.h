@@ -464,6 +464,7 @@ vnet_gro_flow_table_schedule_node_on_dispatcher (vlib_main_t *vm,
 	  u32 i = 0;
 
 	  ft->shared_queue = txq->shared_queue;
+	  ft->bitmaps_valid = 0;
 	  ft->queue_id = txq->queue_id;
 
 	  while (i < n_to)

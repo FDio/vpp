@@ -307,6 +307,27 @@ uword_bitmap_get_multiple_no_check (uword *bmp, uword i, uword n_bits)
   return ((bmp[0] >> i) & pow2_mask (n_bits));
 }
 
+/* append first n_bits of src at dst_off, dst bits from dst_off on must be 0 */
+static_always_inline void
+uword_bitmap_append (uword *dst, uword dst_off, uword *src, uword n_bits)
+{
+  uword shift = dst_off & (uword_bits - 1);
+
+  dst += dst_off >> log2_uword_bits;
+
+  while (n_bits)
+    {
+      uword n = n_bits < uword_bits ? n_bits : uword_bits;
+      uword v = src++[0] & (~(uword) 0 >> (uword_bits - n));
+
+      dst++[0] |= v << shift;
+      if (shift + n > uword_bits)
+	dst[0] |= v >> (uword_bits - shift);
+
+      n_bits -= n;
+    }
+}
+
 static_always_inline u32
 bit_extract_u32 (u32 v, u32 mask)
 {

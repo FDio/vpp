@@ -204,6 +204,7 @@ virtio_vring_buffering_schedule_node_on_dispatcher (
       vnet_hw_if_tx_frame_t *ft = vlib_frame_scalar_args (f);
       u32 *f_to = vlib_frame_vector_args (f);
       ft->shared_queue = txq->shared_queue;
+      ft->bitmaps_valid = 0;
       ft->queue_id = txq->queue_id;
       f_to[f->n_vectors] = virtio_vring_buffering_read_from_back (buffering);
       f->n_vectors++;

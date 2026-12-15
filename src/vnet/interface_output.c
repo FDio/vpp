@@ -66,14 +66,13 @@ format_vnet_interface_output_trace (u8 * s, va_list * va)
 #endif /* CLIB_MARCH_VARIANT */
 
 static void
-vnet_interface_output_trace (vlib_main_t * vm,
-			     vlib_node_runtime_t * node,
-			     vlib_frame_t * frame, uword n_buffers)
+vnet_interface_output_trace (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame,
+			     uword n_buffers, uword *traced_bmp)
 {
-  u32 n_left, *from;
+  u32 n_left, *from, *first;
 
   n_left = n_buffers;
-  from = vlib_frame_vector_args (frame);
+  from = first = vlib_frame_vector_args (frame);
 
   while (n_left >= 4)
     {
@@ -93,6 +92,7 @@ vnet_interface_output_trace (vlib_main_t * vm,
 
       if (b0->flags & VLIB_BUFFER_IS_TRACED)
 	{
+	  vlib_frame_bitmap_set_bit_at_index (traced_bmp, from - first);
 	  t0 = vlib_add_trace (vm, node, b0, sizeof (t0[0]));
 	  t0->sw_if_index = vnet_buffer (b0)->sw_if_index[VLIB_TX];
 	  t0->flags = b0->flags;
@@ -101,6 +101,7 @@ vnet_interface_output_trace (vlib_main_t * vm,
 	}
       if (b1->flags & VLIB_BUFFER_IS_TRACED)
 	{
+	  vlib_frame_bitmap_set_bit_at_index (traced_bmp, from + 1 - first);
 	  t1 = vlib_add_trace (vm, node, b1, sizeof (t1[0]));
 	  t1->sw_if_index = vnet_buffer (b1)->sw_if_index[VLIB_TX];
 	  t1->flags = b1->flags;
@@ -123,6 +124,7 @@ vnet_interface_output_trace (vlib_main_t * vm,
 
       if (b0->flags & VLIB_BUFFER_IS_TRACED)
 	{
+	  vlib_frame_bitmap_set_bit_at_index (traced_bmp, from - first);
 	  t0 = vlib_add_trace (vm, node, b0, sizeof (t0[0]));
 	  t0->sw_if_index = vnet_buffer (b0)->sw_if_index[VLIB_TX];
 	  t0->flags = b0->flags;
@@ -166,128 +168,175 @@ vnet_interface_output_handle_offload (vlib_main_t *vm, vlib_buffer_t *b,
   vnet_calc_outer_checksums_inline (vm, b);
 }
 
+#define VNET_INTERFACE_OUTPUT_OFFLOAD_FLAGS (VNET_BUFFER_F_OFFLOAD | VNET_BUFFER_F_GSO)
+
+/* bitmap of the n_flags elements which have any of the bits of m set */
 static_always_inline uword
-vnet_interface_output_node_inline (vlib_main_t *vm, u32 sw_if_index,
-				   vlib_combined_counter_main_t *ccm,
-				   vlib_buffer_t **b, void **p,
-				   vnet_hw_if_caps_t caps, u32 config_index,
-				   u8 arc, u32 n_left, int processing_level)
+vnet_if_output_flags_bitmap (u32 *flags, u32 n_flags, u32 m)
 {
-  u32 n_bytes = 0;
-  u32 n_bytes0, n_bytes1, n_bytes2, n_bytes3;
-  u32 ti = vm->thread_index;
+  uword bmp = 0;
+#if defined(CLIB_HAVE_VEC512)
+  u32x16u *fv = (u32x16u *) flags;
+  u32x16 m16 = u32x16_splat (m), zero = {};
 
-  while (n_left >= 8)
+  /* collects elements with none of the bits set, inverted below */
+  for (u32 i = 0; i < n_flags; i += 16, fv++)
+    bmp |= (uword) u32x16_is_equal_mask (fv[0] & m16, zero) << i;
+  bmp = ~bmp;
+#elif defined(CLIB_HAVE_VEC256)
+  u32x8u *fv = (u32x8u *) flags;
+  u32x8 m8 = u32x8_splat (m);
+
+  for (u32 i = 0; i < n_flags; i += 8, fv++)
+    bmp |= (uword) u32x8_compare_mask ((fv[0] & m8) != 0) << i;
+#elif defined(CLIB_HAVE_VEC128_COMPARE_MASK)
+  u32x4u *fv = (u32x4u *) flags;
+  u32x4 m4 = u32x4_splat (m);
+
+  for (u32 i = 0; i < n_flags; i += 4, fv++)
+    bmp |= (uword) u32x4_compare_mask ((fv[0] & m4) != 0) << i;
+#else
+  for (u32 i = 0; i < n_flags; i++)
+    if (flags[i] & m)
+      bmp |= (uword) 1 << i;
+#endif
+  if (n_flags < uword_bits)
+    bmp &= pow2_mask (n_flags);
+  return bmp;
+}
+
+/* scans up to uword_bits buffers, one word of each bitmap */
+static_always_inline u32
+vnet_if_output_scan (vlib_buffer_t **b, u32 n_left, u32 sw_if_index, uword *chained_bmp,
+		     uword *offload_bmp, uword *subif_bmp, int check_subif)
+{
+  uword chained = 0, offload = 0, subif = 0, bit = 1;
+  vlib_buffer_t **bufs = b;
+  u32 flags[uword_bits], *f = flags, n_bufs = n_left, flags_or = 0, n_bytes = 0;
+
+  ASSERT (n_left <= uword_bits);
+
+  for (; n_left >= 8; n_left -= 8, b += 8, f += 8)
     {
-      u32 or_flags;
+      vlib_prefetch_buffer_header (b[8], LOAD);
+      vlib_prefetch_buffer_header (b[9], LOAD);
+      vlib_prefetch_buffer_header (b[10], LOAD);
+      vlib_prefetch_buffer_header (b[11], LOAD);
 
-      /* Prefetch next iteration. */
-      vlib_prefetch_buffer_header (b[4], LOAD);
-      vlib_prefetch_buffer_header (b[5], LOAD);
-      vlib_prefetch_buffer_header (b[6], LOAD);
-      vlib_prefetch_buffer_header (b[7], LOAD);
-
-      if (processing_level >= 1)
-	or_flags = b[0]->flags | b[1]->flags | b[2]->flags | b[3]->flags;
-
-      /* Be grumpy about zero length buffers for benefit of
-	 driver tx function. */
+      /* Be grumpy about zero length buffers for benefit of driver tx function. */
       ASSERT (b[0]->current_length > 0);
       ASSERT (b[1]->current_length > 0);
       ASSERT (b[2]->current_length > 0);
       ASSERT (b[3]->current_length > 0);
+      ASSERT (b[4]->current_length > 0);
+      ASSERT (b[5]->current_length > 0);
+      ASSERT (b[6]->current_length > 0);
+      ASSERT (b[7]->current_length > 0);
 
-      n_bytes += n_bytes0 = vlib_buffer_length_in_chain (vm, b[0]);
-      n_bytes += n_bytes1 = vlib_buffer_length_in_chain (vm, b[1]);
-      n_bytes += n_bytes2 = vlib_buffer_length_in_chain (vm, b[2]);
-      n_bytes += n_bytes3 = vlib_buffer_length_in_chain (vm, b[3]);
+      n_bytes += b[0]->current_length;
+      flags_or |= f[0] = b[0]->flags;
 
-      if (processing_level >= 3)
-	{
-	  p[0] = vlib_buffer_get_current (b[0]);
-	  p[1] = vlib_buffer_get_current (b[1]);
-	  p[2] = vlib_buffer_get_current (b[2]);
-	  p[3] = vlib_buffer_get_current (b[3]);
-	  p += 4;
-	}
+      n_bytes += b[1]->current_length;
+      flags_or |= f[1] = b[1]->flags;
 
-      if (processing_level >= 2)
-	{
-	  u32 tx_swif0, tx_swif1, tx_swif2, tx_swif3;
-	  tx_swif0 = vnet_buffer (b[0])->sw_if_index[VLIB_TX];
-	  tx_swif1 = vnet_buffer (b[1])->sw_if_index[VLIB_TX];
-	  tx_swif2 = vnet_buffer (b[2])->sw_if_index[VLIB_TX];
-	  tx_swif3 = vnet_buffer (b[3])->sw_if_index[VLIB_TX];
+      n_bytes += b[2]->current_length;
+      flags_or |= f[2] = b[2]->flags;
 
-	  /* update vlan subif tx counts, if required */
-	  if (PREDICT_FALSE (tx_swif0 != sw_if_index))
-	    vlib_increment_combined_counter (ccm, ti, tx_swif0, 1, n_bytes0);
+      n_bytes += b[3]->current_length;
+      flags_or |= f[3] = b[3]->flags;
 
-	  if (PREDICT_FALSE (tx_swif1 != sw_if_index))
-	    vlib_increment_combined_counter (ccm, ti, tx_swif1, 1, n_bytes1);
+      vlib_prefetch_buffer_header (b[12], LOAD);
+      vlib_prefetch_buffer_header (b[13], LOAD);
+      vlib_prefetch_buffer_header (b[14], LOAD);
+      vlib_prefetch_buffer_header (b[15], LOAD);
 
-	  if (PREDICT_FALSE (tx_swif2 != sw_if_index))
-	    vlib_increment_combined_counter (ccm, ti, tx_swif2, 1, n_bytes2);
+      n_bytes += b[4]->current_length;
+      flags_or |= f[4] = b[4]->flags;
 
-	  if (PREDICT_FALSE (tx_swif3 != sw_if_index))
-	    vlib_increment_combined_counter (ccm, ti, tx_swif3, 1, n_bytes3);
+      n_bytes += b[5]->current_length;
+      flags_or |= f[5] = b[5]->flags;
 
-	  if (PREDICT_FALSE (config_index != ~0))
-	    {
-	      b[0]->current_config_index = config_index;
-	      b[1]->current_config_index = config_index;
-	      b[2]->current_config_index = config_index;
-	      b[3]->current_config_index = config_index;
-	    }
-	}
+      n_bytes += b[6]->current_length;
+      flags_or |= f[6] = b[6]->flags;
 
-      if (processing_level >= 1 && (or_flags & VNET_BUFFER_F_OFFLOAD))
-	{
-	  vnet_interface_output_handle_offload (vm, b[0], caps);
-	  vnet_interface_output_handle_offload (vm, b[1], caps);
-	  vnet_interface_output_handle_offload (vm, b[2], caps);
-	  vnet_interface_output_handle_offload (vm, b[3], caps);
-	}
-
-      n_left -= 4;
-      b += 4;
+      n_bytes += b[7]->current_length;
+      flags_or |= f[7] = b[7]->flags;
     }
 
-  while (n_left)
+  for (; n_left; n_left--, b++, f++)
     {
-      /* Be grumpy about zero length buffers for benefit of
-	 driver tx function. */
       ASSERT (b[0]->current_length > 0);
-
-      n_bytes += n_bytes0 = vlib_buffer_length_in_chain (vm, b[0]);
-
-      if (processing_level >= 3)
-	{
-	  p[0] = vlib_buffer_get_current (b[0]);
-	  p += 1;
-	}
-
-      if (processing_level >= 2)
-	{
-	  u32 tx_swif0 = vnet_buffer (b[0])->sw_if_index[VLIB_TX];
-
-	  if (PREDICT_FALSE (config_index != ~0))
-	    {
-	      b[0]->current_config_index = config_index;
-	    }
-
-	  if (PREDICT_FALSE (tx_swif0 != sw_if_index))
-	    vlib_increment_combined_counter (ccm, ti, tx_swif0, 1, n_bytes0);
-	}
-
-      if ((processing_level >= 1) && (b[0]->flags & VNET_BUFFER_F_OFFLOAD))
-	vnet_interface_output_handle_offload (vm, b[0], caps);
-
-      n_left -= 1;
-      b += 1;
+      n_bytes += b[0]->current_length;
+      flags_or |= f[0] = b[0]->flags;
     }
 
+  if (PREDICT_FALSE (flags_or & VLIB_BUFFER_NEXT_PRESENT))
+    chained = vnet_if_output_flags_bitmap (flags, n_bufs, VLIB_BUFFER_NEXT_PRESENT);
+  if (PREDICT_FALSE (flags_or & VNET_INTERFACE_OUTPUT_OFFLOAD_FLAGS))
+    offload = vnet_if_output_flags_bitmap (flags, n_bufs, VNET_INTERFACE_OUTPUT_OFFLOAD_FLAGS);
+
+  /* headers are still in L1 */
+  if (check_subif)
+    {
+
+      for (b = bufs, n_left = n_bufs, bit = 1; n_left >= 4; n_left -= 4, b += 4, bit <<= 4)
+	{
+	  if (vnet_buffer (b[0])->sw_if_index[VLIB_TX] != sw_if_index)
+	    subif |= bit;
+	  if (vnet_buffer (b[1])->sw_if_index[VLIB_TX] != sw_if_index)
+	    subif |= bit << 1;
+	  if (vnet_buffer (b[2])->sw_if_index[VLIB_TX] != sw_if_index)
+	    subif |= bit << 2;
+	  if (vnet_buffer (b[3])->sw_if_index[VLIB_TX] != sw_if_index)
+	    subif |= bit << 3;
+	}
+
+      for (; n_left; n_left--, b++, bit <<= 1)
+	{
+	  if (vnet_buffer (b[0])->sw_if_index[VLIB_TX] != sw_if_index)
+	    subif |= bit;
+	}
+    }
+
+  chained_bmp[0] = chained;
+  offload_bmp[0] = offload;
+  subif_bmp[0] = subif;
   return n_bytes;
+}
+
+static_always_inline void
+vnet_tx_frame_bitmaps_append (vnet_hw_if_tx_frame_t *dst, u32 off, vnet_hw_if_tx_frame_t *src,
+			      u32 n_bits)
+{
+  vlib_frame_bitmap_append (dst->chained_buffer, off, src->chained_buffer, n_bits);
+  vlib_frame_bitmap_append (dst->traced_buffer, off, src->traced_buffer, n_bits);
+  vlib_frame_bitmap_append (dst->offload_buffer, off, src->offload_buffer, n_bits);
+}
+
+/* keeps only bits selected by mask, packed */
+static_always_inline void
+vnet_tx_frame_bitmap_compress (uword *dst, uword *src, uword *mask)
+{
+  u32 n, off = 0;
+
+  for (u32 w = 0; w < VLIB_FRAME_BITMAP_N_UWORDS; w++, off += n)
+    {
+      n = count_set_bits (mask[w]);
+
+      if (src[w])
+	{
+	  uword v = bit_extract_u64 (src[w], mask[w]);
+	  uword_bitmap_append (dst, off, &v, n);
+	}
+    }
+}
+
+static_always_inline void
+vnet_tx_frame_bitmaps_compress (vnet_hw_if_tx_frame_t *dst, vnet_hw_if_tx_frame_t *src, uword *mask)
+{
+  vnet_tx_frame_bitmap_compress (dst->chained_buffer, src->chained_buffer, mask);
+  vnet_tx_frame_bitmap_compress (dst->traced_buffer, src->traced_buffer, mask);
+  vnet_tx_frame_bitmap_compress (dst->offload_buffer, src->offload_buffer, mask);
 }
 
 static_always_inline void
@@ -378,142 +427,107 @@ hash_func_with_mask (void **p, u32 *hash, u32 n_packets, u32 *lookup_table,
 }
 
 static_always_inline void
-store_tx_frame_scalar_data (vnet_hw_if_tx_frame_t *copy_frame,
+store_tx_frame_scalar_data (vnet_hw_if_tx_frame_t *copy_frame, vnet_hw_if_tx_frame_t *tb,
 			    vnet_hw_if_tx_frame_t *tf)
 {
+  *tf = *tb;
+  tf->bitmaps_valid = 1;
+
   if (copy_frame)
-    clib_memcpy_fast (tf, copy_frame, sizeof (vnet_hw_if_tx_frame_t));
+    {
+      tf->shared_queue = copy_frame->shared_queue;
+      tf->hints = copy_frame->hints;
+      tf->queue_id = copy_frame->queue_id;
+    }
 }
 
 static_always_inline u32
-enqueue_one_to_tx_node (vlib_main_t *vm, vlib_node_runtime_t *node, u32 *ppqi,
-			u32 *from, vnet_hw_if_tx_frame_t *copy_frame,
-			u32 n_vectors, u32 n_left, u32 next_index)
+enqueue_one_to_tx_node (vlib_main_t *vm, vlib_node_runtime_t *node, u32 *ppqi, u32 *from,
+			vnet_hw_if_tx_frame_t *copy_frame, vnet_hw_if_tx_frame_t *tb, u32 n_vectors,
+			u32 n_left, u32 next_index)
 {
-  u32 tmp[VLIB_FRAME_SIZE];
-  vlib_frame_bitmap_t mask = {};
+  u32 tmp[VLIB_FRAME_SIZE], *src = from, n_copy = n_left, n_free, n;
+  vnet_hw_if_tx_frame_t *tf, compressed;
   vlib_frame_t *f;
-  vnet_hw_if_tx_frame_t *tf;
-  u32 *to;
-  u32 n_copy = 0, n_free = 0;
+
+  /* per packet queue id array, select buffers of this queue */
+  if (ppqi)
+    {
+      vlib_frame_bitmap_t mask = {};
+
+      clib_mask_compare_u32 (copy_frame->queue_id, ppqi, mask, n_vectors);
+      n_copy = clib_compress_u32 (tmp, from, mask, n_vectors);
+
+      if (n_copy == 0)
+	return n_left;
+
+      compressed = (vnet_hw_if_tx_frame_t) {};
+      vnet_tx_frame_bitmaps_compress (&compressed, tb, mask);
+      tb = &compressed;
+      src = tmp;
+    }
 
   f = vlib_get_next_frame_internal (vm, node, next_index, 0);
   tf = vlib_frame_scalar_args (f);
 
-  if (f->n_vectors > 0 &&
-      (!copy_frame || (tf->queue_id == copy_frame->queue_id)))
+  /* current frame belongs to another queue - grab empty one */
+  if (f->n_vectors > 0 && copy_frame && tf->queue_id != copy_frame->queue_id)
     {
-      /* append current next frame */
-      n_free = VLIB_FRAME_SIZE - f->n_vectors;
-      /*
-       * if frame contains enough space for worst case scenario,
-       * we can avoid use of tmp
-       */
-      if (n_free >= n_left)
-	to = (u32 *) vlib_frame_vector_args (f) + f->n_vectors;
-      else
-	to = tmp;
-    }
-  else
-    {
-      if (f->n_vectors > 0)
-	{
-	  /* current frame doesn't fit - grab empty one */
-	  f = vlib_get_next_frame_internal (vm, node, next_index, 1);
-	  tf = vlib_frame_scalar_args (f);
-	}
-
-      /* empty frame - store scalar data */
-      store_tx_frame_scalar_data (copy_frame, tf);
-      to = vlib_frame_vector_args (f);
-      n_free = VLIB_FRAME_SIZE;
-    }
-
-  /*
-   * per packet queue id array
-   * compare with given queue_id, if match, copy respective buffer index from
-   * -> to
-   */
-  if (ppqi)
-    {
-      clib_mask_compare_u32 (copy_frame->queue_id, ppqi, mask, n_vectors);
-      n_copy = clib_compress_u32 (to, from, mask, n_vectors);
-
-      if (n_copy == 0)
-	return n_left;
-    }
-  else
-    {
-      /*
-       * no work required, just copy all buffer indices from -> to
-       */
-      n_copy = n_left;
-      vlib_buffer_copy_indices (to, from, n_copy);
-    }
-
-  if (to != tmp)
-    {
-      /* indices already written to frame, just close it */
-      vlib_put_next_frame (vm, node, next_index, n_free - n_copy);
-    }
-  else if (n_free >= n_copy)
-    {
-      /* enough space in the existing frame */
-      to = (u32 *) vlib_frame_vector_args (f) + f->n_vectors;
-      vlib_buffer_copy_indices (to, tmp, n_copy);
-      vlib_put_next_frame (vm, node, next_index, n_free - n_copy);
-    }
-  else
-    {
-      /* full frame */
-      to = (u32 *) vlib_frame_vector_args (f) + f->n_vectors;
-      vlib_buffer_copy_indices (to, tmp, n_free);
-      vlib_put_next_frame (vm, node, next_index, 0);
-
-      /* second frame */
-      u32 n_2nd_frame = n_copy - n_free;
       f = vlib_get_next_frame_internal (vm, node, next_index, 1);
       tf = vlib_frame_scalar_args (f);
-      /* empty frame - store scalar data */
-      store_tx_frame_scalar_data (copy_frame, tf);
-      to = vlib_frame_vector_args (f);
-      vlib_buffer_copy_indices (to, tmp + n_free, n_2nd_frame);
-      vlib_put_next_frame (vm, node, next_index,
-			   VLIB_FRAME_SIZE - n_2nd_frame);
+    }
+
+  n_free = VLIB_FRAME_SIZE - f->n_vectors;
+  n = clib_min (n_copy, n_free);
+  vlib_buffer_copy_indices ((u32 *) vlib_frame_vector_args (f) + f->n_vectors, src, n);
+
+  if (f->n_vectors == 0)
+    store_tx_frame_scalar_data (copy_frame, tb, tf);
+  else
+    vnet_tx_frame_bitmaps_append (tf, f->n_vectors, tb, n);
+
+  vlib_put_next_frame (vm, node, next_index, n_free - n);
+
+  /* rest goes to a new frame */
+  if (n < n_copy)
+    {
+      vlib_frame_bitmap_t mask = {};
+      vnet_hw_if_tx_frame_t rest = {};
+      u32 n_rest = n_copy - n;
+
+      f = vlib_get_next_frame_internal (vm, node, next_index, 1);
+      tf = vlib_frame_scalar_args (f);
+      vlib_buffer_copy_indices (vlib_frame_vector_args (f), src + n, n_rest);
+      vlib_frame_bitmap_set_bits_at_index (mask, n, n_rest);
+      vnet_tx_frame_bitmaps_compress (&rest, tb, mask);
+      store_tx_frame_scalar_data (copy_frame, &rest, tf);
+      vlib_put_next_frame (vm, node, next_index, VLIB_FRAME_SIZE - n_rest);
     }
 
   return n_left - n_copy;
 }
 
 static_always_inline void
-enqueue_to_tx_node (vlib_main_t *vm, vlib_node_runtime_t *node,
-		    vnet_hw_interface_t *hi, u32 next_index,
-		    vnet_hw_if_output_node_runtime_t *r, u32 *from, void **p,
-		    u32 n_vectors)
+enqueue_to_tx_node (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_hw_interface_t *hi,
+		    u32 next_index, vnet_hw_if_output_node_runtime_t *r, u32 *from, void **p,
+		    vnet_hw_if_tx_frame_t *tb, u32 n_vectors)
 {
   u32 n_left = n_vectors;
 
   ASSERT (n_vectors <= VLIB_FRAME_SIZE);
 
-  /*
-   * backward compatible for drivers not integrated with new tx infra.
-   */
+  /* backward compatible for drivers not integrated with new tx infra. */
   if (r == 0)
-    {
-      n_left = enqueue_one_to_tx_node (vm, node, NULL, from, NULL, n_vectors,
-				       n_left, next_index);
-    }
-  /*
-   * only 1 tx queue of given interface is available on given thread
-   */
+    n_left = enqueue_one_to_tx_node (vm, node, NULL, from, NULL, tb, n_vectors, n_left, next_index);
+
+  /* only 1 tx queue of given interface is available on given thread */
   else if (r->n_queues == 1)
     {
-      n_left = enqueue_one_to_tx_node (vm, node, NULL, from, r->frame,
-				       n_vectors, n_left, next_index);
+      n_left =
+	enqueue_one_to_tx_node (vm, node, NULL, from, r->frame, tb, n_vectors, n_left, next_index);
     }
-  /*
-   * multi tx-queues use case
-   */
+
+  /* multi tx-queues use case */
   else if (r->n_queues > 1)
     {
       u32 qids[VLIB_FRAME_SIZE];
@@ -523,8 +537,8 @@ enqueue_to_tx_node (vlib_main_t *vm, vlib_node_runtime_t *node,
 
       for (u32 i = 0; i < r->n_queues; i++)
 	{
-	  n_left = enqueue_one_to_tx_node (vm, node, qids, from, &r->frame[i],
-					   n_vectors, n_left, next_index);
+	  n_left = enqueue_one_to_tx_node (vm, node, qids, from, &r->frame[i], tb, n_vectors,
+					   n_left, next_index);
 	  if (n_left == 0)
 	    break;
 	}
@@ -543,33 +557,29 @@ VLIB_NODE_FN (vnet_interface_output_node)
   vnet_sw_interface_t *si;
   vnet_interface_output_runtime_t *rt = (void *) node->runtime_data;
   vnet_hw_if_output_node_runtime_t *r = 0;
-  vlib_buffer_t *bufs[VLIB_FRAME_SIZE];
+  vlib_buffer_t *bufs[VLIB_FRAME_SIZE + 8];
+  vnet_hw_if_tx_frame_t tb = {};
+  vlib_frame_bitmap_t subif_bmp = {};
   u32 n_bytes, n_buffers = frame->n_vectors;
-  u32 config_index = ~0;
   u32 sw_if_index = rt->sw_if_index;
   u32 next_index = VNET_INTERFACE_OUTPUT_NEXT_TX;
   u32 ti = vm->thread_index;
   u8 arc = im->output_feature_arc_index;
-  int arc_or_subif = 0;
-  int do_tx_offloads = 0;
-  void *ptr[VLIB_FRAME_SIZE], **p = ptr;
-  u8 is_parr = 0;
-  u32 *from;
+  vnet_interface_output_error_t error;
+  u32 *from, bi;
 
   if (node->flags & VLIB_NODE_FLAG_TRACE)
-    vnet_interface_output_trace (vm, node, frame, n_buffers);
+    vnet_interface_output_trace (vm, node, frame, n_buffers, tb.traced_buffer);
 
   from = vlib_frame_vector_args (frame);
 
   if (rt->is_deleted)
-    return vlib_error_drop_buffers (
-      vm, node, from,
-      /* buffer stride */ 1, n_buffers, VNET_INTERFACE_OUTPUT_NEXT_DROP,
-      node->node_index, VNET_INTERFACE_OUTPUT_ERROR_INTERFACE_DELETED);
+    {
+      error = VNET_INTERFACE_OUTPUT_ERROR_INTERFACE_DELETED;
+      goto drop;
+    }
 
   vnet_interface_pcap_tx_trace (vm, node, frame, 0 /* in_interface_ouput */);
-
-  vlib_get_buffers (vm, from, bufs, n_buffers);
 
   si = vnet_get_sw_interface (vnm, sw_if_index);
   hi = vnet_get_sup_hw_interface (vnm, sw_if_index);
@@ -577,87 +587,108 @@ VLIB_NODE_FN (vnet_interface_output_node)
   if (!(si->flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP) ||
       !(hi->flags & VNET_HW_INTERFACE_FLAG_LINK_UP))
     {
-      return vlib_error_drop_buffers (
-	vm, node, from,
-	/* buffer stride */ 1, n_buffers, VNET_INTERFACE_OUTPUT_NEXT_DROP,
-	node->node_index, VNET_INTERFACE_OUTPUT_ERROR_INTERFACE_DOWN);
+      error = VNET_INTERFACE_OUTPUT_ERROR_INTERFACE_DOWN;
+      goto drop;
     }
 
   if (hi->output_node_thread_runtimes)
     r = vec_elt_at_index (hi->output_node_thread_runtimes, vm->thread_index);
 
-  if (r)
+  /*
+   * tx queue of given interface is not available on given thread
+   */
+  if (r && r->n_queues == 0)
     {
-      /*
-       * tx queue of given interface is not available on given thread
-       */
-      if (r->n_queues == 0)
-	return vlib_error_drop_buffers (
-	  vm, node, from,
-	  /* buffer stride */ 1, n_buffers, VNET_INTERFACE_OUTPUT_NEXT_DROP,
-	  node->node_index, VNET_INTERFACE_OUTPUT_ERROR_NO_TX_QUEUE);
-      /*
-       * multiple tx queues available on given thread
-       */
-      else if (r->n_queues > 1)
-	/* construct array of pointer */
-	is_parr = 1;
+      error = VNET_INTERFACE_OUTPUT_ERROR_NO_TX_QUEUE;
+      goto drop;
     }
+
+  vlib_get_buffers (vm, from, bufs, n_buffers);
+  vlib_buffers_prefetch_pad (bufs, n_buffers, 4);
+
+  n_bytes = 0;
+
+  if (PREDICT_FALSE (rt->has_subifs))
+    {
+      vlib_buffer_t **b = bufs;
+      u32 n_left = n_buffers, w = 0;
+
+      for (; n_left > uword_bits; b += uword_bits, n_left -= uword_bits, w++)
+	n_bytes += vnet_if_output_scan (b, uword_bits, sw_if_index, tb.chained_buffer + w,
+					tb.offload_buffer + w, subif_bmp + w, 1);
+      n_bytes += vnet_if_output_scan (b, n_left, sw_if_index, tb.chained_buffer + w,
+				      tb.offload_buffer + w, subif_bmp + w, 1);
+    }
+  else
+    {
+      vlib_buffer_t **b = bufs;
+      u32 n_left = n_buffers, w = 0;
+
+      for (; n_left > uword_bits; b += uword_bits, n_left -= uword_bits, w++)
+	n_bytes += vnet_if_output_scan (b, uword_bits, sw_if_index, tb.chained_buffer + w,
+					tb.offload_buffer + w, subif_bmp + w, 0);
+      n_bytes += vnet_if_output_scan (b, n_left, sw_if_index, tb.chained_buffer + w,
+				      tb.offload_buffer + w, subif_bmp + w, 0);
+    }
+
+  foreach_vlib_frame_bitmap_set_bit_index (bi, tb.chained_buffer)
+    n_bytes += vlib_buffer_length_in_chain (vm, bufs[bi]) - bufs[bi]->current_length;
+
+  /* checksums are computed here only if the interface lacks some of the
+   * IP4_, TCP_, UDP_, IP4_OUTER_ and UDP_OUTER_CKSUM caps */
+  if (rt->needs_sw_cksum)
+    {
+      vnet_hw_if_caps_t caps = hi->caps;
+
+      foreach_vlib_frame_bitmap_set_bit_index (bi, tb.offload_buffer)
+	{
+	  vnet_interface_output_handle_offload (vm, bufs[bi], caps);
+	  if ((bufs[bi]->flags & VNET_INTERFACE_OUTPUT_OFFLOAD_FLAGS) == 0)
+	    vlib_frame_bitmap_clear_bit_at_index (tb.offload_buffer, bi);
+	}
+    }
+
+  ccm = im->combined_sw_if_counters + VNET_INTERFACE_COUNTER_TX;
+
+  /* update vlan subif tx counts */
+  foreach_vlib_frame_bitmap_set_bit_index (bi, subif_bmp)
+    vlib_increment_combined_counter (ccm, ti, vnet_buffer (bufs[bi])->sw_if_index[VLIB_TX], 1,
+				     vlib_buffer_length_in_chain (vm, bufs[bi]));
 
   /* interface-output feature arc handling */
   if (PREDICT_FALSE (vnet_have_features (arc, sw_if_index)))
     {
       vnet_feature_config_main_t *fcm;
+      u32 config_index;
       fcm = vnet_feature_get_config_main (arc);
       config_index = vnet_get_feature_config_index (arc, sw_if_index);
       vnet_get_config_data (&fcm->config_main, &config_index, &next_index, 0);
-      arc_or_subif = 1;
+
+      for (u32 i = 0; i < n_buffers; i++)
+	bufs[i]->current_config_index = config_index;
     }
-  else if (rt->has_subifs)
-    arc_or_subif = 1;
-
-  ccm = im->combined_sw_if_counters + VNET_INTERFACE_COUNTER_TX;
-
-  /* if not all three flags IP4_,TCP_,UDP_, IP4_OUTER_, UDP_OUTER_CKSUM set, do
-   * compute them here before sending to the interface */
-  if (rt->needs_sw_cksum)
-    do_tx_offloads = 1;
-
-  // basic processing
-  if (do_tx_offloads == 0 && arc_or_subif == 0 && is_parr == 0)
-    n_bytes = vnet_interface_output_node_inline (
-      vm, sw_if_index, ccm, bufs, NULL, 0, config_index, arc, n_buffers, 0);
-  // basic processing + tx offloads
-  else if (do_tx_offloads == 1 && arc_or_subif == 0 && is_parr == 0)
-    n_bytes = vnet_interface_output_node_inline (vm, sw_if_index, ccm, bufs,
-						 NULL, hi->caps, config_index,
-						 arc, n_buffers, 1);
-  // basic processing + tx offloads + vlans + arcs
-  else if (do_tx_offloads == 1 && arc_or_subif == 1 && is_parr == 0)
-    n_bytes = vnet_interface_output_node_inline (vm, sw_if_index, ccm, bufs,
-						 NULL, hi->caps, config_index,
-						 arc, n_buffers, 2);
-  // basic processing + tx offloads + vlans + arcs + multi-txqs
-  else
-    n_bytes = vnet_interface_output_node_inline (vm, sw_if_index, ccm, bufs, p,
-						 hi->caps, config_index, arc,
-						 n_buffers, 3);
 
   from = vlib_frame_vector_args (frame);
   if (PREDICT_TRUE (next_index == VNET_INTERFACE_OUTPUT_NEXT_TX))
     {
-      enqueue_to_tx_node (vm, node, hi, next_index, r, from, ptr,
-			  frame->n_vectors);
+      void *ptr[VLIB_FRAME_SIZE];
+
+      if (r && r->n_queues > 1)
+	for (u32 i = 0; i < n_buffers; i++)
+	  ptr[i] = vlib_buffer_get_current (bufs[i]);
+
+      enqueue_to_tx_node (vm, node, hi, next_index, r, from, ptr, &tb, frame->n_vectors);
     }
   else
-    {
-      vlib_buffer_enqueue_to_single_next (vm, node, from, next_index,
-					  frame->n_vectors);
-    }
+    vlib_buffer_enqueue_to_single_next (vm, node, from, next_index, frame->n_vectors);
 
   /* Update main interface stats. */
   vlib_increment_combined_counter (ccm, ti, sw_if_index, n_buffers, n_bytes);
   return n_buffers;
+
+drop:
+  return vlib_error_drop_buffers (vm, node, from, /* buffer stride */ 1, n_buffers,
+				  VNET_INTERFACE_OUTPUT_NEXT_DROP, node->node_index, error);
 }
 
 VLIB_REGISTER_NODE (vnet_interface_output_node) = {
@@ -1250,6 +1281,7 @@ VLIB_NODE_FN (vnet_interface_output_arc_end_node)
   u32 *tmp, *from, n_left, n_comp, n_p_comp, swif, off;
   u16 next_index;
   void *ptr[VLIB_FRAME_SIZE], **p = ptr;
+  vnet_hw_if_tx_frame_t tb = {}, tbc;
 
   from = vlib_frame_vector_args (frame);
   n_left = frame->n_vectors;
@@ -1286,6 +1318,21 @@ VLIB_NODE_FN (vnet_interface_output_arc_end_node)
       sw_if_index++;
       n_left--;
     }
+
+  for (u32 i = 0; i < frame->n_vectors; i++)
+    {
+      u32 f = bufs[i]->flags;
+
+      if (f & VLIB_BUFFER_NEXT_PRESENT)
+	vlib_frame_bitmap_set_bit_at_index (tb.chained_buffer, i);
+      if (f & VNET_INTERFACE_OUTPUT_OFFLOAD_FLAGS)
+	vlib_frame_bitmap_set_bit_at_index (tb.offload_buffer, i);
+    }
+
+  if (PREDICT_FALSE (node->flags & VLIB_NODE_FLAG_TRACE))
+    for (u32 i = 0; i < frame->n_vectors; i++)
+      if (bufs[i]->flags & VLIB_BUFFER_IS_TRACED)
+	vlib_frame_bitmap_set_bit_at_index (tb.traced_buffer, i);
 
   n_left = frame->n_vectors;
   swif = sw_if_indices[0];
@@ -1329,7 +1376,9 @@ more:
 	}
     }
 
-  enqueue_to_tx_node (vm, node, hi, next_index, r, tmp, ptr_tmp, n_comp);
+  tbc = (vnet_hw_if_tx_frame_t) {};
+  vnet_tx_frame_bitmaps_compress (&tbc, &tb, mask);
+  enqueue_to_tx_node (vm, node, hi, next_index, r, tmp, ptr_tmp, &tbc, n_comp);
 
 drop:
   n_left -= n_comp;
