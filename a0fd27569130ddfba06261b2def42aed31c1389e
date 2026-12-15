@@ -16,6 +16,24 @@
       "message": "I think I\u0027ve seen random tenths of second values here - .1, .2 or so. I\u0027m thinking the mixin could provide a reasonable shared default and only tests which require a different value override. What do you think?",
       "revId": "a0fd27569130ddfba06261b2def42aed31c1389e",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "640a13a7_7e14ed11",
+        "filename": "test/test_isis.py",
+        "patchSetId": 2
+      },
+      "lineNbr": 142,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-15T12:25:25Z",
+      "side": 1,
+      "message": "Agreed. Today the steps are 0.05 in the BFD classes, whose intervals are\nbelow a second, 0.5 in the wireguard changes, whose timers are several\nseconds, 0.2 here and 0.1 elsewhere. I would make 0.1 the default of the\nmixin. BFD4VirtualTimeTestCase moves the clock itself with virtual_sleep()\nand then waits in real time, so it would set None explicitly.\n\nI would do that in a separate change once the pending virtual time\nchanges (flowprobe, dhcp, dhcpv6, igmp, wireguard) are merged, and drop\ntheir 0.1 lines and the 0.2 of this test there, rather than rebase all of\nthem now. Is that fine with you?\n",
+      "parentUuid": "17c527eb_d0a5b8d5",
+      "revId": "a0fd27569130ddfba06261b2def42aed31c1389e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
