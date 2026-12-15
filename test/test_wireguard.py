@@ -523,7 +523,6 @@ def filter_out_misc_and_handshake_init(p):
 @unittest.skipIf(
     "wireguard" in config.excluded_plugins, "Exclude Wireguard plugin tests"
 )
-@tag_run_solo
 class TestWg(VirtualTimeMixin, VppTestCase):
     """Wireguard Test Case"""
 
@@ -3118,7 +3117,6 @@ class TestWgFIB(VppTestCase):
 @unittest.skipIf(
     "wireguard" in config.excluded_plugins, "Exclude Wireguard plugin tests"
 )
-@tag_run_solo
 class TestWgPeerTable(VirtualTimeMixin, VppTestCase):
     """Wireguard peer table Test Case"""
 
