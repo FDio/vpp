@@ -852,9 +852,13 @@ VLIB_CLI_COMMAND (show_bgp_neighbors_command, static) = {
 };
 
 static const cli_column_t bgp_group_columns[] = {
-  { "vrf", "VRF" },	  { "group", "Group" },
-  { "type", "Type" },	  { "export_policy", "Export Policy" },
-  { "routes", "Routes" }, { "neighbors", "Neighbors" },
+  { "vrf", "VRF" },
+  { "group", "Group" },
+  { "type", "Type" },
+  { "export_policy", "Export Policy" },
+  { "routes", "Routes" },
+  { "neighbors", "Neighbors" },
+  {},
 };
 
 static clib_error_t *
