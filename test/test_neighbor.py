@@ -2,6 +2,7 @@
 
 import unittest
 import os
+from collections import Counter
 
 from config import config
 from vpp_yaml_testcase import VppYamlTestCase, VppYamlBadConfigTestCase
@@ -2689,6 +2690,8 @@ class NeighborStatsTestCase(VppTestCase):
 class NeighborAgeTestCase(VppTestCase):
     """ARP/ND Aging"""
 
+    default_neighbor_limit = 50000
+
     @classmethod
     def setUpClass(cls):
         super(NeighborAgeTestCase, cls).setUpClass()
@@ -2713,6 +2716,14 @@ class NeighborAgeTestCase(VppTestCase):
             i.resolve_ndp()
 
     def tearDown(self):
+        """Stop aging before the registry checks and removes neighbors."""
+        if not self.vpp_dead:
+            self.vapi.ip_neighbor_config(
+                af=VppEnum.vl_api_address_family_t.ADDRESS_IP4,
+                max_number=self.default_neighbor_limit,
+                max_age=0,
+                recycle=False,
+            )
         super(NeighborAgeTestCase, self).tearDown()
 
         for i in self.pg_interfaces:
@@ -2750,7 +2761,10 @@ class NeighborAgeTestCase(VppTestCase):
         self.vapi.cli("set logging unthrottle 0")
         self.vapi.cli("set logging size %d" % 0xFFFF)
 
-        self.pg0.generate_remote_hosts(201)
+        neighbor_limit = 200
+        max_age = 2
+        probes_per_neighbor = 3
+        self.pg0.generate_remote_hosts(neighbor_limit + 1)
 
         vaf = VppEnum.vl_api_address_family_t
 
@@ -2763,7 +2777,10 @@ class NeighborAgeTestCase(VppTestCase):
         # Verify neighbor configuration defaults
         #
         self.verify_ip_neighbor_config(
-            af=vaf.ADDRESS_IP4, max_number=50000, max_age=0, recycle=False
+            af=vaf.ADDRESS_IP4,
+            max_number=self.default_neighbor_limit,
+            max_age=0,
+            recycle=False,
         )
 
         #
@@ -2773,16 +2790,16 @@ class NeighborAgeTestCase(VppTestCase):
         #   recycle = false
         #
         self.vapi.ip_neighbor_config(
-            af=vaf.ADDRESS_IP4, max_number=200, max_age=0, recycle=False
+            af=vaf.ADDRESS_IP4, max_number=neighbor_limit, max_age=0, recycle=False
         )
         self.verify_ip_neighbor_config(
-            af=vaf.ADDRESS_IP4, max_number=200, max_age=0, recycle=False
+            af=vaf.ADDRESS_IP4, max_number=neighbor_limit, max_age=0, recycle=False
         )
 
         self.vapi.cli("sh ip neighbor-config")
 
-        # add the 198 neighbours that should pass (-1 for one created in setup)
-        for ii in range(200):
+        # Update the neighbor from setup and fill the remaining slots.
+        for ii in range(neighbor_limit):
             VppNeighbor(
                 self,
                 self.pg0.sw_if_index,
@@ -2795,26 +2812,26 @@ class NeighborAgeTestCase(VppTestCase):
             VppNeighbor(
                 self,
                 self.pg0.sw_if_index,
-                self.pg0.remote_hosts[200].mac,
-                self.pg0.remote_hosts[200].ip4,
+                self.pg0.remote_hosts[neighbor_limit].mac,
+                self.pg0.remote_hosts[neighbor_limit].ip4,
             ).add_vpp_config()
 
         #
         # change the config to allow recycling the old neighbors
         #
         self.vapi.ip_neighbor_config(
-            af=vaf.ADDRESS_IP4, max_number=200, max_age=0, recycle=True
+            af=vaf.ADDRESS_IP4, max_number=neighbor_limit, max_age=0, recycle=True
         )
         self.verify_ip_neighbor_config(
-            af=vaf.ADDRESS_IP4, max_number=200, max_age=0, recycle=True
+            af=vaf.ADDRESS_IP4, max_number=neighbor_limit, max_age=0, recycle=True
         )
 
         # now new additions are allowed
         VppNeighbor(
             self,
             self.pg0.sw_if_index,
-            self.pg0.remote_hosts[200].mac,
-            self.pg0.remote_hosts[200].ip4,
+            self.pg0.remote_hosts[neighbor_limit].mac,
+            self.pg0.remote_hosts[neighbor_limit].ip4,
         ).add_vpp_config()
 
         # add the first neighbor we configured has been re-used
@@ -2822,33 +2839,35 @@ class NeighborAgeTestCase(VppTestCase):
             find_nbr(self, self.pg0.sw_if_index, self.pg0.remote_hosts[0].ip4)
         )
         self.assertTrue(
-            find_nbr(self, self.pg0.sw_if_index, self.pg0.remote_hosts[200].ip4)
+            find_nbr(
+                self, self.pg0.sw_if_index, self.pg0.remote_hosts[neighbor_limit].ip4
+            )
         )
 
         #
         # change the config to age old neighbors
         #
         self.vapi.ip_neighbor_config(
-            af=vaf.ADDRESS_IP4, max_number=200, max_age=2, recycle=True
+            af=vaf.ADDRESS_IP4, max_number=neighbor_limit, max_age=max_age, recycle=True
         )
         self.verify_ip_neighbor_config(
-            af=vaf.ADDRESS_IP4, max_number=200, max_age=2, recycle=True
+            af=vaf.ADDRESS_IP4, max_number=neighbor_limit, max_age=max_age, recycle=True
         )
 
         self.vapi.cli("sh ip4 neighbor-sorted")
 
-        # age out neighbors
-        self.virtual_sleep(3)
-
-        #
-        # expect probes from all these ARP entries as they age
-        # 3 probes for each neighbor 3*200 = 600
-        rxs = self.pg0.get_capture(600, timeout=2)
-
-        for ii in range(3):
-            for jj in range(200):
-                rx = rxs[ii * 200 + jj]
-                # rx.show()
+        # The first probe is due after max_age, with one second between probes.
+        self.virtual_sleep(max_age + probes_per_neighbor)
+        rxs = self.pg0.get_capture(neighbor_limit * probes_per_neighbor, timeout=2)
+        probe_counts = Counter()
+        for rx in rxs:
+            target = rx[ARP].pdst
+            self.verify_arp_req(rx, self.pg0.local_mac, self.pg0.local_ip4, target)
+            probe_counts[target] += 1
+        self.assertEqual(
+            probe_counts,
+            {host.ip4: probes_per_neighbor for host in self.pg0.remote_hosts[1:]},
+        )
 
         #
         # 3 probes sent then 1 more second to see if a reply comes, before
@@ -2910,10 +2929,10 @@ class NeighborAgeTestCase(VppTestCase):
         # check if we can set age and recycle with empty neighbor list
         #
         self.vapi.ip_neighbor_config(
-            af=vaf.ADDRESS_IP4, max_number=200, max_age=1000, recycle=True
+            af=vaf.ADDRESS_IP4, max_number=neighbor_limit, max_age=1000, recycle=True
         )
         self.verify_ip_neighbor_config(
-            af=vaf.ADDRESS_IP4, max_number=200, max_age=1000, recycle=True
+            af=vaf.ADDRESS_IP4, max_number=neighbor_limit, max_age=1000, recycle=True
         )
 
         #
@@ -2928,10 +2947,10 @@ class NeighborAgeTestCase(VppTestCase):
                 self.pg0.remote_hosts[ii].ip4,
             ).add_vpp_config()
         self.vapi.ip_neighbor_config(
-            af=vaf.ADDRESS_IP4, max_number=200, max_age=0, recycle=False
+            af=vaf.ADDRESS_IP4, max_number=neighbor_limit, max_age=0, recycle=False
         )
         self.verify_ip_neighbor_config(
-            af=vaf.ADDRESS_IP4, max_number=200, max_age=0, recycle=False
+            af=vaf.ADDRESS_IP4, max_number=neighbor_limit, max_age=0, recycle=False
         )
 
         self.virtual_sleep(10)
