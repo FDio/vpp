@@ -145,6 +145,20 @@ os_cpu_clock_frequency (void)
 	    return 1e6 * (eax & 0xffff);
 	}
     }
+
+  /* KVM may know the guest TSC rate even when architectural leaves omit it.
+   * Prefer that rate to a measured fallback. */
+  if (clib_get_cpuid (1, &eax, &ebx, &ecx, &edx) && (ecx & (1U << 31)))
+    {
+      /* Hypervisor leaves have a separate range rejected by clib_get_cpuid. */
+      __cpuid_count (0x40000000, 0, eax, ebx, ecx, edx);
+      if (eax >= 0x40000010 && ebx == 0x4b4d564b && ecx == 0x564b4d56 && edx == 0x4d)
+	{
+	  __cpuid_count (0x40000010, 0, eax, ebx, ecx, edx);
+	  if (eax)
+	    return (u64) eax * 1000;
+	}
+    }
 #endif
 
   /* If we have an invariant TSC, use it to estimate the clock frequency */
