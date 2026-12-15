@@ -1036,6 +1036,7 @@ realise
 realised
 reallocations
 realsource
+Realtek
 reass
 Reass
 reassemblies
@@ -1080,6 +1081,7 @@ resync
 retransmit
 retransmits
 rfc
+rge
 rint
 rloc
 RLOC
@@ -1267,6 +1269,7 @@ tgz
 th
 threadLeave
 threadplacement
+TiB
 tid
 timebase
 Timebase
