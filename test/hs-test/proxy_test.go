@@ -1856,6 +1856,13 @@ func VppConnectProxyClientConnectTimeoutMWTest(s *MasqueSuite) {
 	clientVpp := s.Containers.VppClient.VppInstance
 	serverVpp := s.Containers.VppServer.VppInstance
 	parentConnection := clientVpp.Vppctl("show http connect proxy client")
+	serverAddr := net.JoinHostPort(s.ProxyAddr(), s.Ports.Proxy)
+	clientAddr := s.Interfaces.TunnelClient.Ip4AddressString()
+	parentTCPPattern := regexp.MustCompile(`\[T\] (` + regexp.QuoteMeta(serverAddr+"->"+clientAddr) + `:[0-9]+)[ \t]+ESTABLISHED\b`)
+	sessions := serverVpp.Vppctl("show session verbose")
+	parentTCPMatch := parentTCPPattern.FindStringSubmatch(sessions)
+	Expect(parentTCPMatch).To(HaveLen(2), "could not find the parent TCP session in:\n%s", sessions)
+	parentTCPSession := func() string { return serverVpp.Vppctl("show session tcp %s", parentTCPMatch[1]) }
 
 	// Suppress CONNECT replies
 	AssertContains(serverVpp.Vppctl("set nsim poll-main-thread delay 0.01 ms bandwidth 1 gbit packet-size 1400 drop-fraction 1"),
@@ -1877,14 +1884,19 @@ func VppConnectProxyClientConnectTimeoutMWTest(s *MasqueSuite) {
 
 	vppConnectProxyClientCheckCleanup(s)
 
-	// Release the late response after the client has reset the timed-out stream.
+	// Resume transmission after the client has reset the timed-out stream.
+	Expect(parentTCPSession()).To(MatchRegexp(`Tx fifo: cursize [1-9][0-9]* `), "late CONNECT response should still be queued")
 	AssertEmpty(serverVpp.Vppctl(nsim + " disable"))
-	// Allow for the parent TCP retransmission timer's backoff under packet loss.
 	Eventually(func() bool {
 		return strings.Contains(clientVpp.Vppctl("show http stats"), "connections protocol error") ||
 			strings.Contains(serverVpp.Vppctl("show http stats"), "1 streams reset by peer")
-	}, 15*time.Second, time.Second).Should(BeTrue(), "late response or stream reset was not processed")
+	}, 15*time.Second, time.Second).Should(BeTrue(), "server did not receive the timed-out stream reset")
 	AssertNotContains(clientVpp.Vppctl("show http stats"), "connections protocol error")
+	// The server can receive RST_STREAM while the dropped reply is still awaiting
+	// retransmission. TCP removes these bytes from the TX FIFO once acknowledged.
+	Eventually(parentTCPSession, 20*time.Second, 200*time.Millisecond).Should(And(
+		ContainSubstring("ESTABLISHED"), ContainSubstring("Tx fifo: cursize 0 "),
+	), "late CONNECT response was not acknowledged on the parent TCP connection")
 	vppConnectProxyServerCheckCleanup(s, false)
 
 	// Verify that another tunnel works on the original parent connection.
