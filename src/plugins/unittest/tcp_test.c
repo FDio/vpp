@@ -8771,12 +8771,11 @@ tcp_test_tamper_recovery_point (vlib_main_t *vm)
       rv = 1;
       goto cleanup;
     }
-  /* The first loss enters fast recovery. The early segment whose retransmit was
-   * also dropped is a lost retransmit that NextSeg (RFC6675) cannot resend once
-   * high_rxt has advanced past it, so it is recovered by the rto -- the exact
-   * episode/mechanism split is not asserted, only that recovery makes progress
-   * (>=1 fast-recovery episode) and, together with the all-data-delivered check
-   * above, that both losses are ultimately recovered. */
+  /* The first loss enters fast recovery. The early segment whose retransmit was also dropped is
+   * a lost retransmit, which lost retransmit detection or the rto repairs. Which, and whether the
+   * loss above the recovery point gets its own episode, depends on timing, so only progress is
+   * asserted, at least one episode, and, with all data delivered, that both losses are repaired.
+   * See recov-reentry for re-entry */
   if (!TCP_TEST_I (((client_tc->fr_occurences - fr_before) >= 1),
 		   "recov_pt: recovery entered for the losses (fr delta %u, tr delta %llu)",
 		   client_tc->fr_occurences - fr_before, client_tc->tr_occurences - tr_before))
@@ -12074,6 +12073,99 @@ tcp_test_tamper_nosack_partial (vlib_main_t *vm)
   return rv;
 }
 
+/* The ack that reaches the recovery point ends recovery, and if it shows data above that point
+ * lost, starts a new one, with a new recovery point and reduction, without an rto. A sack of
+ * [100, 400) starts recovery for ten segments, five more go out during it, and the ack for 1000
+ * sacks [1100, 1500). Runs on the connection's thread, see tcp_e2e_call_on_thread */
+static int
+tcp_test_recov_reentry_steps (void *arg)
+{
+  tcp_test_e2e_steps_args_t *a = arg;
+  vlib_main_t *vm = vlib_get_main ();
+  tcp_connection_t *tc = a->ctx->client_tc, saved = *tc;
+  svm_fifo_t *tx_fifo = a->ctx->client_s->tx_fifo;
+  sack_scoreboard_t *sb = &tc->sack_sb;
+  u32 base = tc->snd_una, fr, tr, ssthresh;
+  u8 payload[1500] = {};
+  int ok;
+
+  if (!TCP_TEST_I ((!sb->holes && !tc->rcv_opts.sacks), "recov_reentry: fresh connection"))
+    return 1;
+
+  ok = svm_fifo_enqueue (tx_fifo, sizeof (payload), payload) == (int) sizeof (payload);
+  tc->snd_nxt = base + 1000;
+  tc->bytes_out += 1000;
+  tc->snd_mss = 100;
+  tc->snd_wnd = tc->snd_wnd_max = 4096;
+  tc->cwnd = 1000;
+  tc->cc_algo = tcp_cc_algo_get (TCP_CC_NEWRENO);
+  tc->rcv_opts.flags = TCP_OPTS_FLAG_SACK_PERMITTED;
+  tc->connection.flags &= ~TRANSPORT_CONNECTION_F_IS_TX_PACED;
+  scoreboard_init (sb);
+  fr = tc->fr_occurences;
+  tr = tc->tr_occurences;
+
+  ok = ok && !tcp_test_lost_rxt_inject (vm, tc, base, 0, 100, 400, 0);
+  ok = ok && tcp_in_fastrecovery (tc) && tc->snd_congestion == base + 1000;
+  ok = ok && tcp_test_sack_tx_acks_n (vm, tc, 0, 1) == 1 && tc->snd_rxt_bytes == 100;
+  ok = TCP_TEST_I (ok, "recov_reentry: a loss starts recovery and the first segment is resent");
+
+  /* As if recovery sent five new segments above the recovery point */
+  tc->snd_nxt = base + 1500;
+  tc->bytes_out += 500;
+  ssthresh = tc->ssthresh;
+
+  ok = ok && !tcp_test_lost_rxt_inject (vm, tc, base, 1000, 1100, 1500, 0);
+  ok = ok && tcp_in_fastrecovery (tc) && tc->fr_occurences == fr + 2 && tc->tr_occurences == tr;
+  ok = ok && tc->snd_congestion == base + 1500 && sb->lost_bytes == 100 && tc->ssthresh < ssthresh;
+  ok = TCP_TEST_I (ok,
+		   "recov_reentry: the ack for the recovery point starts a new recovery (episodes "
+		   "%u, rtos %u, recovery point %u, ssthresh %u was %u)",
+		   tc->fr_occurences - fr, tc->tr_occurences - tr, tc->snd_congestion - base,
+		   tc->ssthresh, ssthresh);
+
+  ok = ok && tcp_test_sack_tx_acks_n (vm, tc, 0, 1) == 1;
+  ok = TCP_TEST_I ((ok && tc->snd_rxt_bytes == 100 && sb->high_rxt == base + 1100),
+		   "recov_reentry: the new recovery resends the lost segment (rxt %u)",
+		   tc->snd_rxt_bytes);
+
+  tcp_connection_timers_reset (tc);
+  scoreboard_clear (sb);
+  pool_free (sb->holes);
+  vec_free (tc->rcv_opts.sacks);
+  svm_fifo_dequeue_drop_all (tx_fifo);
+  *tc = saved;
+  return !ok;
+}
+
+static int
+tcp_test_tamper_recov_reentry (vlib_main_t *vm)
+{
+  tcp_e2e_params_t params = {
+    .name = "recov_reentry",
+    .client_addr = 0x4e4e4e01,
+    .server_addr = 0x4f4f4f01,
+    .client_vrf = 0,
+    .server_vrf = 2,
+    .server_port = 2319,
+    .secret = 2318,
+  };
+  tcp_test_e2e_steps_args_t args = {};
+  tcp_e2e_ctx_t ctx;
+  int rv = 1;
+
+  if (TCP_TEST_I (!tcp_e2e_setup (vm, &ctx, &params), "recov_reentry: e2e setup"))
+    {
+      args.ctx = &ctx;
+      rv = tcp_e2e_call_on_thread (vm, ctx.client_tc->c_thread_index, tcp_test_recov_reentry_steps,
+				   &args);
+    }
+
+  if (!tcp_e2e_teardown (vm, &ctx))
+    rv = 1;
+  return rv;
+}
+
 /* Custom tx as for app writes, with the session worker's send params. Frees what it sent */
 static u32
 tcp_test_custom_tx (vlib_main_t *vm, tcp_connection_t *tc)
@@ -13996,6 +14088,7 @@ tcp_test_tamper (vlib_main_t *vm, unformat_input_t *input)
     { "queued-data-loss", tcp_test_tamper_queued_data_loss },
     { "queued-data-loss-bt", tcp_test_tamper_queued_data_loss_bt },
     { "recov-pt", tcp_test_tamper_recovery_point },
+    { "recov-reentry", tcp_test_tamper_recov_reentry },
     { "entry-credit", tcp_test_tamper_entry_credit },
     { "dsack-early", tcp_test_tamper_dsack_early_undo },
     { "strand-head", tcp_test_tamper_stranded_head },
