@@ -19,6 +19,20 @@
 /* Ager scan interval is 1 minute for aging */
 #define L2FIB_AGE_SCAN_INTERVAL		(60.0)
 
+/*
+ * Convert a time in seconds to the 8-bit L2 FIB timestamp, in minutes.
+ * Converting an out-of-range floating point value directly to an 8-bit
+ * integer is undefined behavior, and the compiler may then assume that the
+ * result already fits in 8 bits and skip masking it, corrupting adjacent
+ * fields when stored. Narrow through u64 first so the final conversion is a
+ * well-defined wrap modulo 256.
+ */
+static_always_inline u8
+l2fib_time_to_timestamp (f64 t)
+{
+  return (u8) (u64) (t / 60);
+}
+
 /* MAC event scan delay is 100 msec unless specified by MAC event client */
 #define L2FIB_EVENT_SCAN_DELAY_DEFAULT	(0.1)
 
