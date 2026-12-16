@@ -209,7 +209,7 @@ jobs:
       - name: AWS S3 Publish Logs
         if: ${{ !cancelled() && (success() || failure()) }}
         # yamllint disable-line rule:line-length
-        uses: fdio/.github/.github/actions/aws-s3-publish-logs@0ab2b051fd56121c258f0345e9fc43ae5ad492c7
+        uses: fdio/.github/.github/actions/aws-s3-publish-logs@9c270d5f02e05a7e9713cf2bee3c6a36bc282b2a
         with:
           aws_access_key_id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws_secret_access_key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
