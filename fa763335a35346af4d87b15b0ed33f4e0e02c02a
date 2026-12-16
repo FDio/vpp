@@ -1,0 +1,96 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "f1179323_eeba74c0",
+        "filename": "test/hs-test/README.rst",
+        "patchSetId": 4
+      },
+      "lineNbr": 131,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-16T08:33:55Z",
+      "side": 1,
+      "message": "I think we need to update this section to reflect changes",
+      "range": {
+        "startLine": 105,
+        "startChar": 0,
+        "endLine": 131,
+        "endChar": 0
+      },
+      "revId": "fa763335a35346af4d87b15b0ed33f4e0e02c02a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "221fdfa6_46598221",
+        "filename": "test/hs-test/evt_collector_test.go",
+        "patchSetId": 4
+      },
+      "lineNbr": 18,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-16T08:33:55Z",
+      "side": 1,
+      "message": "why we need word Misc in name?",
+      "range": {
+        "startLine": 18,
+        "startChar": 21,
+        "endLine": 18,
+        "endChar": 47
+      },
+      "revId": "fa763335a35346af4d87b15b0ed33f4e0e02c02a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "e336a286_6f5c734f",
+        "filename": "test/hs-test/nsim_test.go",
+        "patchSetId": 4
+      },
+      "lineNbr": 11,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-16T08:33:55Z",
+      "side": 1,
+      "message": "same, it just make name long",
+      "range": {
+        "startLine": 11,
+        "startChar": 21,
+        "endLine": 11,
+        "endChar": 39
+      },
+      "revId": "fa763335a35346af4d87b15b0ed33f4e0e02c02a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "4e22ac5c_e213d1cb",
+        "filename": "test/hs-test/raw_session_test.go",
+        "patchSetId": 4
+      },
+      "lineNbr": 6,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-16T08:33:55Z",
+      "side": 1,
+      "message": "this one too",
+      "range": {
+        "startLine": 6,
+        "startChar": 21,
+        "endLine": 6,
+        "endChar": 45
+      },
+      "revId": "fa763335a35346af4d87b15b0ed33f4e0e02c02a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
