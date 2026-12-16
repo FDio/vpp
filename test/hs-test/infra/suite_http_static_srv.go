@@ -8,7 +8,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 )
 
-var httpStaticSrvTests = map[string][]func(s *HttpStaticSrvSuite){}
 var httpStaticSrvSoloTests = map[string][]func(s *HttpStaticSrvSuite){}
 var httpStaticSrvMWTests = map[string][]func(s *HttpStaticSrvSuite){}
 
@@ -16,9 +15,6 @@ type HttpStaticSrvSuite struct {
 	Http1Suite
 }
 
-func RegisterHttpStaticSrvTests(tests ...func(s *HttpStaticSrvSuite)) {
-	httpStaticSrvTests[GetTestFilename()] = tests
-}
 func RegisterHttpStaticSrvSoloTests(tests ...func(s *HttpStaticSrvSuite)) {
 	httpStaticSrvSoloTests[GetTestFilename()] = tests
 }
@@ -26,24 +22,24 @@ func RegisterHttpStaticSrvMWTests(tests ...func(s *HttpStaticSrvSuite)) {
 	httpStaticSrvMWTests[GetTestFilename()] = tests
 }
 
-var _ = Describe("HttpStaticSrvSuite", Ordered, ContinueOnFailure, Label("HTTP", "StaticServer"), func() {
-	var s HttpStaticSrvSuite
-	BeforeAll(func() {
-		s.Http1Suite.SetupSuite()
-	})
-	BeforeEach(func() {
-		s.Http1Suite.SetupTest()
-	})
-	AfterAll(func() {
-		s.Http1Suite.TeardownSuite()
-	})
-	AfterEach(func() {
-		s.Http1Suite.TeardownTest()
-	})
+func RegisterHttpStaticSrvSuite(name string, tests ...func(s *HttpStaticSrvSuite)) {
+	filename := GetTestFilename()
+	Describe(name, Ordered, ContinueOnFailure, Label("HTTP", "StaticServer"), func() {
+		var s HttpStaticSrvSuite
+		BeforeAll(func() {
+			s.Http1Suite.SetupSuite()
+		})
+		BeforeEach(func() {
+			s.Http1Suite.SetupTest()
+		})
+		AfterAll(func() {
+			s.Http1Suite.TeardownSuite()
+		})
+		AfterEach(func() {
+			s.Http1Suite.TeardownTest()
+		})
 
-	for filename, tests := range httpStaticSrvTests {
 		for _, test := range tests {
-			test := test
 			pc := reflect.ValueOf(test).Pointer()
 			funcValue := runtime.FuncForPC(pc)
 			testName := filename + "/" + strings.Split(funcValue.Name(), ".")[2]
@@ -52,8 +48,8 @@ var _ = Describe("HttpStaticSrvSuite", Ordered, ContinueOnFailure, Label("HTTP",
 				test(&s)
 			}, SpecTimeout(TestTimeout))
 		}
-	}
-})
+	})
+}
 
 var _ = Describe("HttpStaticSrvSuiteSolo", Ordered, ContinueOnFailure, Serial, Label("HTTP", "StaticServer"), func() {
 	var s HttpStaticSrvSuite

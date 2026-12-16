@@ -14,12 +14,13 @@ import (
 const tcpChainedBufferMTU = 9000
 
 func init() {
-	RegisterVperfTests(VperfBuiltinTest, VperfBuiltinClientSessionDisconnectTest, VperfBuiltinBandwidthTest,
-		VperfBuiltinEchoBytesTest, VperfBuiltinRoundtripTest, VperfBuiltinUdpLossTest, VperfBuiltinPeriodicReportTest,
-		VperfBuiltinTcpEchoBytesTest,
-		VperfBuiltinPeriodicReportTotalTest, TlsSingleConnectionTest, VperfBuiltinPeriodicReportUDPTest, VperfBuiltinUdpTest,
-		VperfBuiltinTestBytesTest, VperfBuiltinUdpTestBytesTest, VperfBuiltinTcpNoTxCsumOffloadTest, VperfBuiltinTcpChainedBufferTest,
-		VperfBuiltinUdpNoTxCsumOffloadTest, TlsPicotlsTransferTest, TlsPicotlsSmallFifoTransferTest,
+	RegisterVperfSuite("VperfSuiteTcp", VperfBuiltinTest, VperfBuiltinClientSessionDisconnectTest,
+		VperfBuiltinBandwidthTest, VperfBuiltinEchoBytesTest, VperfBuiltinRoundtripTest,
+		VperfBuiltinPeriodicReportTest, VperfBuiltinTcpEchoBytesTest, VperfBuiltinPeriodicReportTotalTest,
+		TlsSingleConnectionTest, VperfBuiltinTestBytesTest, VperfBuiltinTcpNoTxCsumOffloadTest,
+		VperfBuiltinTcpChainedBufferTest, TlsPicotlsTransferTest, TlsPicotlsSmallFifoTransferTest)
+	RegisterVperfSuite("VperfSuiteUdp", VperfBuiltinUdpLossTest, VperfBuiltinPeriodicReportUDPTest,
+		VperfBuiltinUdpTest, VperfBuiltinUdpTestBytesTest, VperfBuiltinUdpNoTxCsumOffloadTest,
 		VperfBuiltinUdpUsoTestBytesTest)
 	RegisterVperfHttpTests(VperfBuiltinHttpTest, VperfBuiltinHttpsTest, VperfBuiltinHttp2Test,
 		VperfBuiltinHttp3Test, VperfBuiltinHttpTestBytesTest, VperfBuiltinHttp2ConnectTcpTest, VperfBuiltinHttp3ConnectTcpTest,

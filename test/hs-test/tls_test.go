@@ -26,18 +26,15 @@ var (
 )
 
 func init() {
-	RegisterTlsTests(TlsAlpMatchTest, TlsAlpnOverlapMatchTest, TlsAlpnServerPriorityMatchTest, TlsAlpnMismatchTest,
-		TlsDtlsPeerCertTest,
-		TlsDtlsAlpnTest,
-		TlsDtlsVerifyPeerTest,
-		TlsDtlsHostnameTest,
-		TlsAlpnEmptyServerListTest, TlsAlpnEmptyClientListTest, TlsCrlRejectThenAllowTest,
-		TlsDtlsCloseQueuedTest, TlsDtlsServerHandshakeFailTest, TlsDtlsAsyncCertFailTest,
-		TlsDtlsHandshakeFailTest,
-		TlsDtlsDetachPendingTest,
-		TlsPicotlsAlpnEmptyServerListTest, TlsPicotlsAlpnEmptyClientListTest, TlsPeerCertCloseTest, TlsIpSanTest,
-		TlsDtlsLostFlightTest, TlsDtlsPeerCloseTest, TlsServerNameTest, TlsCertChainTest,
-		TlsCertKeyMismatchTest, TlsAsyncCertTest)
+	RegisterTlsSuite("TlsSuiteAlpn", TlsAlpMatchTest, TlsAlpnOverlapMatchTest,
+		TlsAlpnServerPriorityMatchTest, TlsAlpnMismatchTest, TlsAlpnEmptyServerListTest,
+		TlsAlpnEmptyClientListTest, TlsPicotlsAlpnEmptyServerListTest, TlsPicotlsAlpnEmptyClientListTest)
+	RegisterTlsSuite("TlsSuiteDtls", TlsDtlsPeerCertTest, TlsDtlsAlpnTest, TlsDtlsVerifyPeerTest,
+		TlsDtlsHostnameTest, TlsDtlsCloseQueuedTest, TlsDtlsServerHandshakeFailTest,
+		TlsDtlsAsyncCertFailTest, TlsDtlsHandshakeFailTest, TlsDtlsDetachPendingTest,
+		TlsDtlsLostFlightTest, TlsDtlsPeerCloseTest)
+	RegisterTlsSuite("TlsSuiteCert", TlsCrlRejectThenAllowTest, TlsPeerCertCloseTest, TlsIpSanTest,
+		TlsServerNameTest, TlsCertChainTest, TlsCertKeyMismatchTest, TlsAsyncCertTest)
 	RegisterTlsTapTests(TlsFinDrainTest, Tls12PeerCloseNotifyTest, Tls13PeerCloseNotifyTest, TlsHandshakeFailAlertTest,
 		TlsHandshakeFailAlertAtAcceptTest, Tls12ShutdownRxTest, Tls13ShutdownRxTest, TlsAsyncCertLateReplyTest, TlsDtlsIdleHandshakeTest)
 	RegisterVethStartupTests(TlsUseTestCertInCaTest)
