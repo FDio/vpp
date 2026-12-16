@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "110afda6_85d71513",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 601
+      },
+      "writtenOn": "2026-12-16T07:41:18Z",
+      "side": 1,
+      "message": "I first +1-ed the change as it\u0027s technically good, but then reading the performance benchmarks - 50 ms saved per _class_ startup seems like a bad trade for added code complexity.",
+      "revId": "f9fde649c8a2ab04348e78f6ce503e2cec36c784",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
