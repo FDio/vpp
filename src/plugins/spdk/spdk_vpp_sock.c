@@ -1174,7 +1174,7 @@ spdk_vpp_sock_writev_internal (spdk_vpp_sock_t *sock, struct iovec *iov, int iov
 
   if (svm_fifo_set_event (s->tx_fifo))
     {
-      session_program_tx_io_evt (s->handle, SESSION_IO_EVT_TX);
+      session_program_tx_io_evt (s->handle, SESSION_IO_EVT_TX_FLUSH);
       sock->tx_events_programmed++;
     }
   else
