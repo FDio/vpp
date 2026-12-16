@@ -366,6 +366,24 @@ func (vpp *VppInstance) GetNodeCounters() []VppNodeCounter {
 	return counters
 }
 
+// SessionState returns vpp's view of its sessions and apps, to log when a transfer stops: sessions
+// with their fifos' fill and notification flags, the events queued to each app and not yet read,
+// the session events vpp still holds, session errors and the runtime counters that show vpp still
+// runs its nodes. Failed commands are reported in the output rather than failing the test
+func (vpp *VppInstance) SessionState(ctx context.Context) string {
+	var b strings.Builder
+	commands := []string{"show session verbose 2", "show app mq", "show session events",
+		"show session stats", "show error", "show runtime"}
+	for _, command := range commands {
+		output, err := vpp.VppctlContext(ctx, command)
+		if err != nil {
+			output += fmt.Sprintf("(%v)\n", err)
+		}
+		fmt.Fprintf(&b, "%s %s:\n%s\n", vpp.Container.Name, command, output)
+	}
+	return b.String()
+}
+
 func (vpp *VppInstance) GetSessionStat(stat string) int {
 	o := vpp.Vppctl("show session stats")
 	Log(o)

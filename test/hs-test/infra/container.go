@@ -566,6 +566,56 @@ func (c *Container) ExecContext(ctx context.Context, useEnvVars bool, command an
 	return c.execCombined(ctx, useEnvVars, false, formatExecCommand(command, arguments))
 }
 
+// ExecSnapshots runs a command like ExecContext and, each time one of after elapses before the
+// command returns, calls snapshot. Callers that see the command fail can log the snapshots to show
+// what the system was doing while the command was stuck. Returns the command's output and error,
+// and the snapshots taken
+func (c *Container) ExecSnapshots(ctx context.Context, useEnvVars bool, command string,
+	snapshot func() string, after ...time.Duration) (string, []string, error) {
+	type result struct {
+		output string
+		err    error
+	}
+	done := make(chan result, 1)
+	go func() {
+		defer ginkgo.GinkgoRecover()
+		output, err := c.execCombined(ctx, useEnvVars, false, command)
+		done <- result{output, err}
+	}()
+
+	var snapshots []string
+	start := time.Now()
+	for _, d := range after {
+		timer := time.NewTimer(time.Until(start.Add(d)))
+		select {
+		case r := <-done:
+			timer.Stop()
+			return r.output, snapshots, r.err
+		case <-timer.C:
+			snapshots = append(snapshots, snapshot())
+		}
+	}
+	r := <-done
+	return r.output, snapshots, r.err
+}
+
+// ProcSchedState returns, for each thread of the processes named name, its run state, kernel wait
+// channel, schedstat (ns on cpu, ns waiting to run, timeslices) and context switches, followed by
+// the container's cgroup cpu throttling and the cpu pressure. Two reads a second apart tell a
+// thread blocked waiting for an event from one that could run but doesn't get the cpu
+func (c *Container) ProcSchedState(ctx context.Context, name string) string {
+	script := fmt.Sprintf("for p in $(pidof %s); do for t in /proc/$p/task/*; do "+
+		"echo $p/${t##*/} $(cut -d\" \" -f2,3 $t/stat) wchan=$(cat $t/wchan) "+
+		"schedstat=$(cat $t/schedstat) $(grep ctxt $t/status); done; done; "+
+		"for f in /sys/fs/cgroup/cpu.stat /sys/fs/cgroup/cpu.pressure "+
+		"/proc/pressure/cpu; do [ -r $f ] && echo $f: $(cat $f); done; true", name)
+	output, err := c.ExecContext(ctx, false, "sh -c '%s'", script)
+	if err != nil {
+		output += fmt.Sprintf("(%v)\n", err)
+	}
+	return fmt.Sprintf("%s %s threads:\n%s", c.Name, name, output)
+}
+
 func formatExecCommand(command any, arguments []any) string {
 	cmd := fmt.Sprint(command)
 	if len(arguments) > 0 {
