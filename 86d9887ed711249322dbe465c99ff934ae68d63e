@@ -1,0 +1,55 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "28754fdf_2221b378",
+        "filename": "src/plugins/http/http2/http2.c",
+        "patchSetId": 14
+      },
+      "lineNbr": 3741,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-16T18:02:29Z",
+      "side": 1,
+      "message": "early 200 can cancel a held pointer upload. if the app read full response body before END_STREAM arrive, it can queue follow-up request on the same session while HTTP_REQ_F_TX_CANCELLED is still set. this drain discard that request. can we defer tx until the old stream end and leave queued request in the fifo?",
+      "revId": "86d9887ed711249322dbe465c99ff934ae68d63e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "b30235f0_5c88629d",
+        "filename": "test/hs-test/http1_test.go",
+        "patchSetId": 14
+      },
+      "lineNbr": 232,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-16T18:02:29Z",
+      "side": 1,
+      "message": "600ms budget start before the quiet periods and interim responses, so it include test-runner scheduling across HTTP/1, HTTP/2, and HTTP/3. can we disable the fallback for the explicit 100 Continue cases and test the fallback separately?",
+      "revId": "86d9887ed711249322dbe465c99ff934ae68d63e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "48c2f232_a4b3affa",
+        "filename": "test/hs-test/http3_test.go",
+        "patchSetId": 14
+      },
+      "lineNbr": 517,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-16T18:02:29Z",
+      "side": 1,
+      "message": "rejection cases use tx-delay 0.01 to keep the upload in progress. if vpp process the rejection late enough, a correct upload can finish first and fail assertion. can we use QUIC flow control to keep the upload blocked until vpp processes rejection, as the early-200 case already does?",
+      "revId": "86d9887ed711249322dbe465c99ff934ae68d63e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
