@@ -239,6 +239,12 @@ cnat_lazy_init (void)
   };
   vec_add1 (ip6_main.table_bind_callbacks, cb6);
 
+  /* Interfaces may have been bound to tables before cnat was first used */
+  vec_validate_init_empty_aligned (ctm->sessions_per_vrf_ip4, pool_len (ip4_main.fibs) - 1,
+				   ctm->max_sessions_per_vrf, CLIB_CACHE_LINE_BYTES);
+  vec_validate_init_empty_aligned (ctm->sessions_per_vrf_ip6, pool_len (ip6_main.fibs) - 1,
+				   ctm->max_sessions_per_vrf, CLIB_CACHE_LINE_BYTES);
+
   clib_rwlock_init (&ctm->ts_lock);
   cnat_ep_trk_t *eptrk;
   /* Reserve index 0 as CNAT_EP_TRK_INVALID_INDEX, mirroring the timestamp

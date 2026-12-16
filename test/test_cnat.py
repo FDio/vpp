@@ -1472,20 +1472,11 @@ class TestCNatSourceNAT(CnatCommonTestCase):
         self.vapi.cnat_session_purge()
 
 
-@unittest.skipIf("cnat" in config.excluded_plugins, "Exclude CNAT plugin tests")
-class TestCNatSourceNATDefaultFib(CnatCommonTestCase):
-    """CNat Source NAT with the default policy in a fib without its own"""
-
-    @classmethod
-    def setUpClass(cls):
-        super(TestCNatSourceNATDefaultFib, cls).setUpClass()
-
-    @classmethod
-    def tearDownClass(cls):
-        super(TestCNatSourceNATDefaultFib, cls).tearDownClass()
+class CnatFibTestCase(CnatCommonTestCase):
+    """CNat test class with interfaces in a fib other than the default"""
 
     def setUp(self):
-        super(TestCNatSourceNATDefaultFib, self).setUp()
+        super(CnatFibTestCase, self).setUp()
 
         self.table = VppIpTable(self, 10)
         self.table.add_vpp_config()
@@ -1499,13 +1490,20 @@ class TestCNatSourceNATDefaultFib(CnatCommonTestCase):
             i.configure_ipv4_neighbors()
         out = self.vapi.cli("show ip fib table 10")
         self.fib_index = int(re.search(r"fib_index:(\d+)", out).group(1))
+        self.snat_fibs = []
+
+    def set_snat_addresses(self, fwd_fib_index, **kwargs):
+        self.vapi.cnat_set_snat_addresses_v2(
+            fwd_fib_index=fwd_fib_index, sw_if_index=INVALID_INDEX, **kwargs
+        )
+        self.snat_fibs.append(fwd_fib_index)
 
     def tearDown(self):
         for pg in (self.pg0, self.pg1):
             self.vapi.feature_cnat_enable_disable(
                 sw_if_index=pg.sw_if_index, enable_disable=False
             )
-        for fib_index in (self.fib_index + 2, 0):
+        for fib_index in reversed(self.snat_fibs):
             self.vapi.cnat_set_snat_addresses_v2(
                 fwd_fib_index=fib_index, ret_fib_index=0, sw_if_index=INVALID_INDEX
             )
@@ -1515,33 +1513,23 @@ class TestCNatSourceNATDefaultFib(CnatCommonTestCase):
             i.set_table_ip4(0)
             i.admin_down()
         self.table.remove_vpp_config()
-        super(TestCNatSourceNATDefaultFib, self).tearDown()
+        super(CnatFibTestCase, self).tearDown()
 
-    def test_snat_default_fib(self):
-        """CNat Source NAT a fib without its own policy with the default"""
+    def set_default_snat(self):
+        """Snat flows of fibs without their own policy with the default's"""
         flags = VppEnum.vl_api_cnat_snat_policy_flags_t
-        # A policy for a higher fib, before the default, so the fib of the interfaces has no port
-        # allocator of its own
-        self.vapi.cnat_set_snat_addresses_v2(
-            fwd_fib_index=self.fib_index + 2,
-            ret_fib_index=0,
-            snat_ip4="192.0.2.10",
-            sw_if_index=INVALID_INDEX,
-        )
-        self.vapi.cnat_set_snat_addresses_v2(
-            fwd_fib_index=0,
+        self.set_snat_addresses(
+            0,
             ret_fib_index=self.fib_index,
             snat_ip4=self.pg2.remote_hosts[0].ip4,
-            sw_if_index=INVALID_INDEX,
             flags=flags.CNAT_SNAT_POLICY_F_USE_AS_DEFAULT,
         )
-        # The output feature snats with the policy and the ports of the packet's fib
         for pg in (self.pg0, self.pg1):
             self.vapi.feature_cnat_enable_disable(
                 sw_if_index=pg.sw_if_index, enable_disable=True
             )
 
-        # The fib uses the default policy, so it must also use the default's ports
+    def send_flow(self):
         p = (
             Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
             / IP(src=self.pg0.remote_ip4, dst=self.pg1.remote_hosts[0].ip4)
@@ -1551,6 +1539,33 @@ class TestCNatSourceNATDefaultFib(CnatCommonTestCase):
         rxs = self.send_and_expect(self.pg0, p * N_PKTS, self.pg1)
         for rx in rxs:
             self.assertEqual(rx[IP].src, self.pg2.remote_hosts[0].ip4)
+        return rxs
+
+
+@unittest.skipIf("cnat" in config.excluded_plugins, "Exclude CNAT plugin tests")
+class TestCNatSourceNATDefaultFib(CnatFibTestCase):
+    """CNat Source NAT with the default policy in a fib without its own"""
+
+    def test_snat_default_fib(self):
+        """CNat Source NAT a fib without its own policy with the default"""
+        # A policy for a higher fib, before the default, so the fib of the interfaces has no port
+        # allocator of its own
+        self.set_snat_addresses(
+            self.fib_index + 2, ret_fib_index=0, snat_ip4="192.0.2.10"
+        )
+        # The fib uses the default policy, so it must also use the default's ports
+        self.set_default_snat()
+        self.send_flow()
+
+
+@unittest.skipIf("cnat" in config.excluded_plugins, "Exclude CNAT plugin tests")
+class TestCNatFibBoundBeforeUse(CnatFibTestCase):
+    """CNat with interfaces bound to a fib before cnat is first used"""
+
+    def test_snat_fib_bound_before_use(self):
+        """CNat Source NAT a fib bound before the first cnat config"""
+        self.set_default_snat()
+        self.send_flow()
 
 
 @unittest.skipIf("cnat" in config.excluded_plugins, "Exclude CNAT plugin tests")
