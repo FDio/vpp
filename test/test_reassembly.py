@@ -2089,6 +2089,31 @@ class TestIPv6Reassembly(VppTestCase):
         self.send_and_assert_no_replies(self.src_if, frags)
         self.vapi.ip_local_reass_enable_disable(enable_ip6=True)
 
+    def test_local_limit_reached(self):
+        """local reassembly drops fragments over the limit"""
+        self.vapi.ip_reassembly_enable_disable(
+            sw_if_index=self.src_if.sw_if_index, enable_ip6=False
+        )
+        self.vapi.ip_reassembly_set(
+            timeout_ms=1000,
+            max_reassemblies=0,
+            max_reassembly_length=1000,
+            expire_walk_interval_ms=10000,
+            is_ip6=1,
+        )
+        pkt = (
+            Ether(src=self.src_if.remote_mac, dst=self.src_if.local_mac)
+            / IPv6(src=self.src_if.remote_ip6, dst=self.src_if.local_ip6)
+            / ICMPv6EchoRequest(id=1234)
+            / Raw("X" * 1600)
+        )
+        frags = fragment_rfc8200(pkt, 1, 400)
+        err = "/err/ip6-local-full-reassembly/reass_limit_reached"
+        cnt = self.statistics.get_err_counter(err)
+
+        self.send_and_assert_no_replies(self.src_if, frags)
+        self.assert_error_counter_equal(err, cnt + len(frags))
+
     def _get_buffers_used(self):
         r = self.vapi.cli_return_response("show buffers")
         self.assertTrue(r.retval == 0)
