@@ -8,25 +8,12 @@ import (
 )
 
 func init() {
-	RegisterTlsTests(
-		TlsProfileBasicTest,
-		TlsProfileAllParamsTest,
-		TlsProfileCipherListTest,
-		TlsProfileMultipleTest,
-		TlsProfileDeleteTest,
-		TlsProfileMinVersionTest,
-		TlsProfileMaxVersionTest,
-		TlsProfileVersionRangeTest,
-		TlsProfileFallbackDefaultTest,
-		TlsProfileNegotiatedParamsTest,
-		TlsProfileNegotiatedVersionTest,
-		TlsProfileX25519EcdsaTest,
-	)
-	RegisterQuicTests(
-		QuicTlsProfileNegotiatedParamsTest,
-		QuicTlsProfileCipherFilterTest,
-		QuicTlsProfileGroupRestrictionTest,
-	)
+	RegisterTlsSuite("TlsSuiteProfile", TlsProfileBasicTest, TlsProfileAllParamsTest,
+		TlsProfileCipherListTest, TlsProfileMultipleTest, TlsProfileDeleteTest, TlsProfileMinVersionTest,
+		TlsProfileMaxVersionTest, TlsProfileVersionRangeTest, TlsProfileFallbackDefaultTest,
+		TlsProfileNegotiatedParamsTest, TlsProfileNegotiatedVersionTest, TlsProfileX25519EcdsaTest)
+	RegisterQuicSuite("QuicSuiteTlsProfile", QuicTlsProfileNegotiatedParamsTest,
+		QuicTlsProfileCipherFilterTest, QuicTlsProfileGroupRestrictionTest)
 }
 
 // Create profile with minimal config (cipher-list only)

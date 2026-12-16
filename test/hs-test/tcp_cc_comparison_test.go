@@ -13,7 +13,7 @@ import (
 )
 
 func init() {
-	RegisterVperfTests(TcpBbrBufferbloatTest, TcpBbrRandomLossStartupTest)
+	RegisterVperfSuite("VperfSuiteBbr", TcpBbrBufferbloatTest, TcpBbrRandomLossStartupTest)
 	RegisterManualVperfTests(TcpCcComparisonCubicTest, TcpCcComparisonCubicRackTest,
 		TcpCcComparisonBbrTest)
 }

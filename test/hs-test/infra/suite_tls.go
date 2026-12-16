@@ -8,7 +8,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 )
 
-var tlsTests = map[string][]func(s *TlsSuite){}
 var tlsSoloTests = map[string][]func(s *TlsSuite){}
 var tlsMWTests = map[string][]func(s *TlsSuite){}
 var tlsTapTests = map[string][]func(s *TlsTapSuite){}
@@ -25,9 +24,6 @@ func RegisterTlsTapTests(tests ...func(s *TlsTapSuite)) {
 	tlsTapTests[GetTestFilename()] = tests
 }
 
-func RegisterTlsTests(tests ...func(s *TlsSuite)) {
-	tlsTests[GetTestFilename()] = tests
-}
 func RegisterSoloTlsTests(tests ...func(s *TlsSuite)) {
 	tlsSoloTests[GetTestFilename()] = tests
 }
@@ -35,26 +31,25 @@ func RegisterTlsMWTests(tests ...func(s *TlsSuite)) {
 	tlsMWTests[GetTestFilename()] = tests
 }
 
-var _ = Describe("TlsSuite", Ordered, ContinueOnFailure, Label("Veth", "Tls"), func() {
-	var s TlsSuite
-	BeforeAll(func() {
-		s.SetupSuite()
-	})
-	BeforeEach(func() {
-		s.SetupTest()
-	})
-	AfterAll(func() {
-		s.TeardownSuite()
+func RegisterTlsSuite(name string, tests ...func(s *TlsSuite)) {
+	filename := GetTestFilename()
+	Describe(name, Ordered, ContinueOnFailure, Label("Veth", "Tls"), func() {
+		var s TlsSuite
+		BeforeAll(func() {
+			s.SetupSuite()
+		})
+		BeforeEach(func() {
+			s.SetupTest()
+		})
+		AfterAll(func() {
+			s.TeardownSuite()
 
-	})
-	AfterEach(func() {
-		s.TeardownTest()
-	})
+		})
+		AfterEach(func() {
+			s.TeardownTest()
+		})
 
-	// https://onsi.github.io/ginkgo/#dynamically-generating-specs
-	for filename, tests := range tlsTests {
 		for _, test := range tests {
-			test := test
 			pc := reflect.ValueOf(test).Pointer()
 			funcValue := runtime.FuncForPC(pc)
 			testName := filename + "/" + strings.Split(funcValue.Name(), ".")[2]
@@ -63,8 +58,8 @@ var _ = Describe("TlsSuite", Ordered, ContinueOnFailure, Label("Veth", "Tls"), f
 				test(&s)
 			}, SpecTimeout(TestTimeout))
 		}
-	}
-})
+	})
+}
 
 var _ = Describe("TlsTapSuite", Ordered, ContinueOnFailure, Label("Tap", "Tls"), func() {
 	var s TlsTapSuite
