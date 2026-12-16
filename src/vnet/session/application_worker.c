@@ -546,6 +546,8 @@ app_worker_init_accepted (session_t * s)
     return SESSION_E_REFUSED;
 
   s->app_wrk_index = app_wrk->wrk_index;
+  /* Until the accept is delivered, to check the listener is still the same */
+  s->al_index = listener->listener_gen;
   app = application_get (app_wrk->app_index);
   if (app->cb_fns.fifo_tuning_callback)
     s->flags |= SESSION_F_CUSTOM_FIFO_TUNING;
@@ -593,6 +595,8 @@ app_worker_init_accepted_ct (session_t *s)
     return SESSION_E_REFUSED;
 
   s->app_wrk_index = app_wrk->wrk_index;
+  /* Until the accept is delivered, to check the listener is still the same */
+  s->al_index = listener->listener_gen;
   app = application_get (app_wrk->app_index);
   if (app->cb_fns.fifo_tuning_callback)
     s->flags |= SESSION_F_CUSTOM_FIFO_TUNING;

@@ -219,6 +219,9 @@ typedef struct session_main_
   /** Number of workers doing reallocs */
   volatile u32 pool_realloc_doing_work;
 
+  /** Generation of the last listen session allocated */
+  u32 last_listener_gen;
+
   /** Lock to synchronize parallel forced reallocs */
   clib_spinlock_t pool_realloc_lock;
 
@@ -952,10 +955,15 @@ listen_session_parse_handle (session_handle_t handle, u32 * index,
 always_inline session_t *
 listen_session_alloc (u8 thread_index, session_type_t type)
 {
+  session_main_t *smm = &session_main;
   session_t *s;
   s = session_alloc (thread_index);
   s->session_type = type;
   s->session_state = SESSION_STATE_LISTENING;
+  /* Never the invalid index, which sessions not accepted on listeners keep in al_index */
+  if (PREDICT_FALSE (++smm->last_listener_gen == (u32) ~0))
+    smm->last_listener_gen = 0;
+  s->listener_gen = smm->last_listener_gen;
   return s;
 }
 
@@ -970,6 +978,22 @@ listen_session_free (session_t * s)
 {
   ASSERT (!s->rx_fifo);
   session_free (s);
+}
+
+/**
+ * Check, as its accept is delivered, that the listener a session was accepted on still listens
+ * and is the one it was accepted on, not a listener that reused its index. Sessions accepted on
+ * other sessions, e.g., quic or http streams, need those to still be with their apps, i.e., not
+ * rejected or detached
+ */
+always_inline u8
+session_accept_listener_is_valid (session_t *s)
+{
+  session_t *ls = session_get_from_handle_if_valid (s->listener_handle);
+
+  if (PREDICT_TRUE (!(s->flags & SESSION_F_STREAM)))
+    return (ls && ls->session_state == SESSION_STATE_LISTENING && ls->listener_gen == s->al_index);
+  return ls && ls->app_wrk_index != (u32) ~0 /* APP_INVALID_INDEX */;
 }
 
 always_inline session_t *

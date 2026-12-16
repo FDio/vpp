@@ -271,7 +271,8 @@ typedef struct session_
   /** Index of the transport connection associated to the session */
   u32 connection_index;
 
-  /** App listener index in app's listener pool if a listener */
+  /** App listener index in app's listener pool if a listener. If the result of an accept, the
+   * generation of the listener until the accept is delivered */
   u32 al_index;
 
   union
@@ -281,6 +282,9 @@ typedef struct session_
 
     /** Index in app worker's half-open table if a half-open */
     u32 ho_index;
+
+    /** Generation of a listener, which tells it from listeners that later reuse its index */
+    u32 listener_gen;
   };
 
   /** Opaque, for general use */

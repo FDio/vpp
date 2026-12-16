@@ -250,6 +250,13 @@ app_worker_flush_events_inline (app_worker_t *app_wrk,
 	case SESSION_CTRL_EVT_ACCEPTED:
 	  s = session_get (evt->session_index, thread_index);
 	  old_state = s->session_state;
+	  if (PREDICT_FALSE (!session_accept_listener_is_valid (s)))
+	    {
+	      session_detach_app (s);
+	      break;
+	    }
+	  /* Done with the listener's generation */
+	  s->al_index = APP_INVALID_INDEX;
 	  if (app->cb_fns.session_accept_callback (s))
 	    {
 	      session_detach_app (s);

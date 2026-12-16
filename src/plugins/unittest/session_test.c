@@ -3893,6 +3893,168 @@ session_test_ct_accept_error (vlib_main_t *vm, unformat_input_t *input)
   return 0;
 }
 
+/* Sessions tcp accepted for a listener, with accepts queued for the app: one, one whose transport
+ * started closing after its accept was queued and one accepted on the first, e.g., a stream on
+ * its connection, queued after it */
+#define SL_TEST_N_CHILDREN 3
+#define SL_TEST_STREAM	   2
+
+static u32 sl_test_n_accepts;
+
+static int
+sl_test_accept_cb (session_t *s)
+{
+  sl_test_n_accepts++;
+  s->session_state = SESSION_STATE_READY;
+  return 0;
+}
+
+static int
+sl_test_child (session_handle_t lh, u32 i, u32 *tc_index, session_handle_t *sh,
+	       session_handle_t parent)
+{
+  tcp_connection_t *tc;
+  session_t *ls, *s;
+
+  ls = listen_session_get_from_handle (lh);
+  tc = tcp_connection_alloc (0);
+  tc->state = TCP_STATE_ESTABLISHED;
+  tc->c_proto = TRANSPORT_PROTO_TCP;
+  tc->c_is_ip4 = 1;
+  tc->c_lcl_ip4.as_u32 = clib_host_to_net_u32 (0x06000101);
+  tc->c_rmt_ip4.as_u32 = clib_host_to_net_u32 (0x06000102);
+  tc->c_lcl_port = clib_host_to_net_u16 (1237);
+  tc->c_rmt_port = clib_host_to_net_u16 (21000 + i);
+  tc->cfg_flags |= TCP_CFG_F_NO_ENDPOINT;
+  tc->rcv_opts.mss = 1450;
+  tc->cc_algo = tcp_cc_algo_get (TCP_CC_CUBIC);
+  tcp_connection_init_vars (tc);
+  *tc_index = tc->c_c_index;
+  if (session_stream_accept (&tc->connection, ls->session_index, ls->thread_index, 0 /* notify */))
+    return -1;
+  s = session_get (tc->c_s_index, 0);
+  if (parent != SESSION_INVALID_HANDLE)
+    {
+      s->listener_handle = parent;
+      s->flags |= SESSION_F_STREAM;
+    }
+  *sh = session_handle (s);
+  if (session_stream_accept_notify (&tc->connection))
+    return -1;
+  if (i == 1)
+    session_transport_closing_notify (&tc->connection);
+  return 0;
+}
+
+/* Free a session, unless rejecting its accept already cleaned it up, and its connection */
+static void
+sl_test_child_free (u32 tc_index, session_handle_t sh)
+{
+  session_t *s = session_get_from_handle_if_valid (sh);
+
+  if (s)
+    {
+      session_lookup_del_session (s);
+      segment_manager_dealloc_fifos (s->rx_fifo, s->tx_fifo);
+      session_free (s);
+    }
+  tcp_connection_cleanup (tcp_connection_get (tc_index, 0));
+}
+
+/* Accepts still queued when their listener stops are rejected when delivered, also if a new
+ * listener reused the stopped listener's index */
+static int
+session_test_stopped_listener_accepts (vlib_main_t *vm, unformat_input_t *input)
+{
+  vnet_app_detach_args_t detach_args = { .api_client_index = ~0 };
+  session_endpoint_cfg_t sep = SESSION_ENDPOINT_CFG_NULL;
+  session_cb_vft_t cbs = placeholder_session_cbs;
+  session_handle_t shs[SL_TEST_N_CHILDREN], lh;
+  u32 tc_indices[SL_TEST_N_CHILDREN], app_index, i;
+  u64 options[APP_OPTIONS_N_OPTIONS];
+  session_t *s;
+  int error;
+
+  sl_test_n_accepts = 0;
+  cbs.session_accept_callback = sl_test_accept_cb;
+
+  clib_memset (options, 0, sizeof (options));
+  options[APP_OPTIONS_FLAGS] = APP_OPTIONS_FLAGS_IS_BUILTIN | APP_OPTIONS_FLAGS_USE_GLOBAL_SCOPE;
+  options[APP_OPTIONS_SEGMENT_SIZE] = 1 << 20;
+  options[APP_OPTIONS_ADD_SEGMENT_SIZE] = 1 << 20;
+  options[APP_OPTIONS_RX_FIFO_SIZE] = 16 << 10;
+  options[APP_OPTIONS_TX_FIFO_SIZE] = 16 << 10;
+  vnet_app_attach_args_t attach_args = {
+    .api_client_index = ~0,
+    .options = options,
+    .session_cb_vft = &cbs,
+    .name = format (0, "session_test_stopped_listener"),
+  };
+  error = vnet_application_attach (&attach_args);
+  vec_free (attach_args.name);
+  SESSION_TEST ((error == 0), "app attached: %U", format_session_error, error);
+  app_index = attach_args.app_index;
+
+  sep.is_ip4 = 1;
+  sep.port = clib_host_to_net_u16 (1237);
+  sep.transport_proto = TRANSPORT_PROTO_TCP;
+  vnet_listen_args_t bind_args = {
+    .sep_ext = sep,
+    .app_index = app_index,
+  };
+  error = vnet_listen (&bind_args);
+  SESSION_TEST ((error == 0), "app listening: %U", format_session_error, error);
+  lh = bind_args.handle;
+
+  for (i = 0; i < SL_TEST_N_CHILDREN; i++)
+    {
+      error = sl_test_child (lh, i, &tc_indices[i], &shs[i],
+			     i == SL_TEST_STREAM ? shs[0] : SESSION_INVALID_HANDLE);
+      SESSION_TEST ((error == 0), "session %u accepted: %d", i, error);
+      SESSION_TEST ((session_accept_listener_is_valid (session_get_from_handle (shs[i]))),
+		    "session %u accepted on a valid listener", i);
+    }
+
+  /* Listener stops with the accepts queued and a new listener reuses its index */
+  vnet_unlisten_args_t unlisten_args = {
+    .app_index = app_index,
+    .handle = lh,
+  };
+  error = vnet_unlisten (&unlisten_args);
+  SESSION_TEST ((error == 0 && !session_get_from_handle_if_valid (lh)), "app unlisten: %U",
+		format_session_error, error);
+  bind_args.sep_ext.port = clib_host_to_net_u16 (1238);
+  error = vnet_listen (&bind_args);
+  SESSION_TEST ((error == 0 && bind_args.handle == lh),
+		"new listener reuses the stopped listener's index: %U", format_session_error,
+		error);
+
+  /* Accepts are rejected when delivered, so the app sees none of them, and the stream accepted
+   * on a rejected session is rejected too */
+  for (i = 0; i < 5; i++)
+    {
+      vlib_worker_thread_barrier_release (vm);
+      vlib_process_suspend (vm, 10e-3);
+      vlib_worker_thread_barrier_sync (vm);
+    }
+  SESSION_TEST ((sl_test_n_accepts == 0), "accepts of stopped listener not delivered: %u",
+		sl_test_n_accepts);
+  for (i = 0; i < SL_TEST_N_CHILDREN; i++)
+    {
+      s = session_get_from_handle_if_valid (shs[i]);
+      SESSION_TEST (
+	(!s || ((s->flags & SESSION_F_APP_CLOSED) && s->app_wrk_index == APP_INVALID_INDEX)),
+	"session %u rejected", i);
+    }
+
+  for (i = 0; i < SL_TEST_N_CHILDREN; i++)
+    sl_test_child_free (tc_indices[i], shs[i]);
+  detach_args.app_index = app_index;
+  vnet_application_detach (&detach_args);
+
+  return 0;
+}
+
 static u64 *session_test_ct_seg_handles;
 
 static int
@@ -6369,6 +6531,8 @@ session_test (vlib_main_t * vm,
 	res = session_test_ho_transport_cleanup (vm, input);
       else if (unformat (input, "ct-accept-detach"))
 	res = session_test_ct_accept_detach (vm, input);
+      else if (unformat (input, "stopped-listener-accepts"))
+	res = session_test_stopped_listener_accepts (vm, input);
       else if (unformat (input, "ho-delete-rpc"))
 	res = session_test_ho_delete_rpc (vm, input);
       else if (unformat (input, "ho-migrating-cleanup"))
@@ -6426,6 +6590,8 @@ session_test (vlib_main_t * vm,
 	  if ((res = session_test_ho_transport_cleanup (vm, input)))
 	    goto done;
 	  if ((res = session_test_ct_accept_detach (vm, input)))
+	    goto done;
+	  if ((res = session_test_stopped_listener_accepts (vm, input)))
 	    goto done;
 	  if ((res = session_test_ho_delete_rpc (vm, input)))
 	    goto done;
