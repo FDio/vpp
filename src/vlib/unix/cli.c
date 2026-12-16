@@ -3151,6 +3151,8 @@ unix_cli_line_edit (unix_cli_main_t * cm, unix_main_t * um,
 		}
 	      return 1;		/* wait for more */
 	    }
+	  /* unix_cli_process_telnet() does not count the IAC byte itself */
+	  matched += 1;
 	  break;
 
 	default:
@@ -3174,9 +3176,14 @@ unix_cli_line_edit (unix_cli_main_t * cm, unix_main_t * um,
 	      /* And tell our caller to execute cf->input_command */
 	      return 0;
 	    }
+	  /* A byte that did not match any action was consumed as-is */
+	  if (matched == 0)
+	    matched = 1;
 	}
 
-      i += matched;
+      /* matched now holds the total number of consumed bytes, including
+       * the byte at index i; the loop increment advances past it. */
+      i += matched - 1;
     }
 
   vec_reset_length (cf->input_vector);
