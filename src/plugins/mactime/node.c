@@ -2,7 +2,7 @@
  * Copyright (c) <current-year> <your-organization>
  */
 
-/* node.c - skeleton vpp engine plug-in dual-loop node skeleton */
+/* node.c - time-based MAC address filter */
 
 #include <vlib/vlib.h>
 #include <vnet/vnet.h>
@@ -63,13 +63,12 @@ format_mactime_trace (u8 * s, va_list * args)
   return s;
 }
 
-static uword
-mactime_node_inline (vlib_main_t * vm,
-		     vlib_node_runtime_t * node, vlib_frame_t * frame,
-		     int is_tx)
+static_always_inline uword
+mactime_node_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame, int is_tx)
 {
-  u32 n_left_from, *from, *to_next;
-  mactime_next_t next_index;
+  u32 n_left_from, *from;
+  vlib_buffer_t *bufs[VLIB_FRAME_SIZE], **b;
+  u16 nexts[VLIB_FRAME_SIZE], *next;
   mactime_main_t *mm = &mactime_main;
   mactime_device_t *dp;
   clib_bihash_kv_8_8_t kv;
@@ -80,7 +79,7 @@ mactime_node_inline (vlib_main_t * vm,
   vnet_main_t *vnm = vnet_get_main ();
   vnet_interface_main_t *im = &vnm->interface_main;
   u8 arc = im->output_feature_arc_index;
-  vnet_feature_config_main_t *fcm;
+  vnet_feature_config_main_t *fcm = 0;
 
   if (is_tx)
     fcm = vnet_feature_get_config_main (arc);
@@ -92,214 +91,192 @@ mactime_node_inline (vlib_main_t * vm,
 
   from = vlib_frame_vector_args (frame);
   n_left_from = frame->n_vectors;
-  next_index = node->cached_next_index;
+  vlib_get_buffers (vm, from, bufs, n_left_from);
+  b = bufs;
+  next = nexts;
 
   while (n_left_from > 0)
     {
-      u32 n_left_to_next;
+      vlib_buffer_t *b0 = b[0];
+      u32 next0, device_index0, len0;
+      ethernet_header_t *en0;
+      int has_dynamic_range_allow = 0;
+      int i;
 
-      vlib_get_next_frame (vm, node, next_index, to_next, n_left_to_next);
-
-      while (n_left_from > 0 && n_left_to_next > 0)
+      /* Pipeline metadata and Ethernet header loads.  Use the same
+       * L2 offset as the actual packet path, including on TX. */
+      if (n_left_from > 4)
+	vlib_prefetch_buffer_header (b[4], STORE);
+      if (n_left_from > 2)
 	{
-	  u32 bi0;
-	  vlib_buffer_t *b0;
-	  u32 next0;
-	  u32 device_index0;
-	  u32 len0;
-	  ethernet_header_t *en0;
-	  int has_dynamic_range_allow = 0;
-	  int i;
+	  u8 *p = vlib_buffer_get_current (b[2]);
+	  p -= (word) vnet_buffer (b[2])->l2_hdr_offset;
+	  CLIB_PREFETCH (p, CLIB_CACHE_LINE_BYTES, LOAD);
+	}
 
-	  /* speculatively enqueue b0 to the current next frame */
-	  bi0 = from[0];
-	  to_next[0] = bi0;
-	  from += 1;
-	  to_next += 1;
-	  n_left_from -= 1;
-	  n_left_to_next -= 1;
+      /* Set next0 to e.g. interface-tx */
+      if (is_tx)
+	vnet_get_config_data (&fcm->config_main, &b0->current_config_index, &next0,
+			      /* # bytes of config data */ 0);
+      else
+	next0 = MACTIME_NEXT_ETHERNET_INPUT;
 
-	  b0 = vlib_get_buffer (vm, bi0);
+      vlib_buffer_advance (b0, -(word) vnet_buffer (b0)->l2_hdr_offset);
 
-	  /* Set next0 to e.g. interface-tx */
-	  if (is_tx)
-	    vnet_get_config_data (&fcm->config_main,
-				  &b0->current_config_index, &next0,
-				  /* # bytes of config data */ 0);
-	  else
-	    next0 = MACTIME_NEXT_ETHERNET_INPUT;
+      len0 = vlib_buffer_length_in_chain (vm, b0);
+      en0 = vlib_buffer_get_current (b0);
+      kv.key = 0;
+      if (is_tx)
+	clib_memcpy_fast (&kv.key, en0->dst_address, 6);
+      else
+	clib_memcpy_fast (&kv.key, en0->src_address, 6);
 
-	  vlib_buffer_advance (b0, -(word) vnet_buffer (b0)->l2_hdr_offset);
+      /* Lookup the src/dst mac address */
+      if (clib_bihash_search_8_8 (lut, &kv, &kv) < 0)
+	{
+	  /* Create a table entry... */
+	  mactime_send_create_entry_message (is_tx ? en0->dst_address : en0->src_address);
 
-	  len0 = vlib_buffer_length_in_chain (vm, b0);
-	  en0 = vlib_buffer_get_current (b0);
-	  kv.key = 0;
-	  if (is_tx)
-	    clib_memcpy_fast (&kv.key, en0->dst_address, 6);
-	  else
-	    clib_memcpy_fast (&kv.key, en0->src_address, 6);
+	  /* and let this packet pass */
+	  device_index0 = ~0;
+	  dp = 0;
+	  packets_ok++;
+	  goto trace0;
+	}
+      else
+	device_index0 = kv.value;
 
-	  /* Lookup the src/dst mac address */
-	  if (clib_bihash_search_8_8 (lut, &kv, &kv) < 0)
+      dp = pool_elt_at_index (mm->devices, device_index0);
+
+      /* Known device, check for an always-on traffic quota */
+      if ((dp->flags & MACTIME_DEVICE_FLAG_DYNAMIC_ALLOW) && PREDICT_FALSE (dp->data_quota))
+	{
+	  vlib_counter_t device_current_count;
+	  vlib_get_combined_counter (&mm->allow_counters, device_index0, &device_current_count);
+	  if (device_current_count.bytes >= dp->data_quota)
 	    {
-	      /* Create a table entry... */
-	      mactime_send_create_entry_message
-		(is_tx ? en0->dst_address : en0->src_address);
-
-	      /* and let this packet pass */
-	      device_index0 = ~0;
-	      dp = 0;
-	      packets_ok++;
+	      next0 = MACTIME_NEXT_DROP;
+	      b0->error = node->errors[MACTIME_ERROR_QUOTA_DROP];
+	      vlib_increment_combined_counter (&mm->drop_counters, thread_index, device_index0, 1,
+					       len0);
 	      goto trace0;
 	    }
-	  else
-	    device_index0 = kv.value;
+	}
 
-	  dp = pool_elt_at_index (mm->devices, device_index0);
-
-	  /* Known device, check for an always-on traffic quota */
-	  if ((dp->flags & MACTIME_DEVICE_FLAG_DYNAMIC_ALLOW)
-	      && PREDICT_FALSE (dp->data_quota))
-	    {
-	      vlib_counter_t device_current_count;
-	      vlib_get_combined_counter (&mm->allow_counters,
-					 dp - mm->devices,
-					 &device_current_count);
-	      if (device_current_count.bytes >= dp->data_quota)
-		{
-		  next0 = MACTIME_NEXT_DROP;
-		  b0->error = node->errors[MACTIME_ERROR_QUOTA_DROP];
-		  vlib_increment_combined_counter
-		    (&mm->drop_counters, thread_index, dp - mm->devices, 1,
-		     len0);
-		  goto trace0;
-		}
-	    }
-
-	  /* Static drop / allow? */
-	  if (PREDICT_FALSE
-	      (dp->flags &
-	       (MACTIME_DEVICE_FLAG_STATIC_DROP
-		| MACTIME_DEVICE_FLAG_STATIC_ALLOW)))
-	    {
-	      if (dp->flags & MACTIME_DEVICE_FLAG_STATIC_DROP)
-		{
-		  next0 = MACTIME_NEXT_DROP;
-		  b0->error = node->errors[MACTIME_ERROR_STATIC_DROP];
-		  vlib_increment_combined_counter
-		    (&mm->drop_counters, thread_index, dp - mm->devices, 1,
-		     len0);
-		}
-	      else		/* note next0 set to allow */
-		{
-		  vlib_increment_combined_counter (&mm->allow_counters, thread_index,
-						   dp - mm->devices, 1, len0);
-		  packets_ok++;
-		}
-	      goto trace0;
-	    }
-
-	  /* Known device, see if traffic allowed at the moment */
-	  for (i = 0; i < vec_len (dp->ranges); i++)
-	    {
-	      clib_timebase_range_t *r = dp->ranges + i;
-	      f64 start0, end0;
-
-	      start0 = r->start + mm->sunday_midnight;
-	      end0 = r->end + mm->sunday_midnight;
-	      if (dp->flags & MACTIME_DEVICE_FLAG_DYNAMIC_ALLOW_QUOTA)
-		has_dynamic_range_allow = 1;
-
-	      /* Packet within time range */
-	      if (now >= start0 && now <= end0)
-		{
-		  /* And it's a drop range, drop it */
-		  if (dp->flags & MACTIME_DEVICE_FLAG_DYNAMIC_DROP)
-		    {
-		      vlib_increment_combined_counter
-			(&mm->drop_counters, thread_index,
-			 dp - mm->devices, 1, len0);
-		      next0 = MACTIME_NEXT_DROP;
-		      b0->error = node->errors[MACTIME_ERROR_RANGE_DROP];
-		      goto trace0;
-		    }
-		  /* Quota-check allow range? */
-		  else if (has_dynamic_range_allow)
-		    {
-		      if (dp->data_used_in_range + len0 >= dp->data_quota)
-			{
-			  next0 = MACTIME_NEXT_DROP;
-			  b0->error = node->errors[MACTIME_ERROR_QUOTA_DROP];
-			  vlib_increment_combined_counter
-			    (&mm->drop_counters, thread_index,
-			     dp - mm->devices, 1, len0);
-			  goto trace0;
-			}
-		      else
-			{
-			  dp->data_used_in_range += len0;
-			  goto allow0;
-			}
-		    }
-		  else
-		    {		/* it's an allow range, allow it */
-		    allow0:
-		      vlib_increment_combined_counter
-			(&mm->allow_counters, thread_index,
-			 dp - mm->devices, 1, len0);
-		      packets_ok++;
-		      goto trace0;
-		    }
-		}
-	    }
-	  /*
-	   * Didn't hit a range, so *drop* if allow configured, or
-	   * *allow* if drop configured.
-	   */
-	  if (dp->flags & MACTIME_DEVICE_FLAG_DYNAMIC_ALLOW)
+      /* Static drop / allow? */
+      if (PREDICT_TRUE (dp->flags &
+			(MACTIME_DEVICE_FLAG_STATIC_DROP | MACTIME_DEVICE_FLAG_STATIC_ALLOW)))
+	{
+	  if (dp->flags & MACTIME_DEVICE_FLAG_STATIC_DROP)
 	    {
 	      next0 = MACTIME_NEXT_DROP;
 	      b0->error = node->errors[MACTIME_ERROR_STATIC_DROP];
-	      vlib_increment_combined_counter
-		(&mm->drop_counters, thread_index, dp - mm->devices, 1, len0);
+	      vlib_increment_combined_counter (&mm->drop_counters, thread_index, device_index0, 1,
+					       len0);
 	    }
-	  else			/* DYNAMIC_DROP, DYNAMIC_RANGE_ALLOW_QUOTA */
+	  else /* note next0 set to allow */
 	    {
-	      vlib_increment_combined_counter
-		(&mm->allow_counters, thread_index, dp - mm->devices, 1,
-		 len0);
-	      /* Clear the data quota accumulater */
-	      dp->data_used_in_range = 0;
+	      vlib_increment_combined_counter (&mm->allow_counters, thread_index, device_index0, 1,
+					       len0);
 	      packets_ok++;
 	    }
-
-	trace0:
-	  if (PREDICT_FALSE ((node->flags & VLIB_NODE_FLAG_TRACE)
-			     && (b0->flags & VLIB_BUFFER_IS_TRACED)))
-	    {
-	      mactime_trace_t *t = vlib_add_trace (vm, node, b0, sizeof (*t));
-	      clib_memcpy_fast (t->src_mac, en0->src_address,
-				sizeof (t->src_mac));
-
-	      t->next_index = next0;
-	      t->device_index = device_index0;
-
-	      if (dp)
-		{
-		  clib_memcpy_fast (t->device_name, dp->device_name,
-				    ARRAY_LEN (t->device_name));
-		  t->device_name[ARRAY_LEN (t->device_name) - 1] = 0;
-		}
-	    }
-
-	  /* verify speculative enqueue, maybe switch current next frame */
-	  vlib_validate_buffer_enqueue_x1 (vm, node, next_index,
-					   to_next, n_left_to_next,
-					   bi0, next0);
+	  goto trace0;
 	}
 
-      vlib_put_next_frame (vm, node, next_index, n_left_to_next);
+      /* Known device, see if traffic allowed at the moment */
+      for (i = 0; i < vec_len (dp->ranges); i++)
+	{
+	  clib_timebase_range_t *r = dp->ranges + i;
+	  f64 start0, end0;
+
+	  start0 = r->start + mm->sunday_midnight;
+	  end0 = r->end + mm->sunday_midnight;
+	  if (dp->flags & MACTIME_DEVICE_FLAG_DYNAMIC_ALLOW_QUOTA)
+	    has_dynamic_range_allow = 1;
+
+	  /* Packet within time range */
+	  if (now >= start0 && now <= end0)
+	    {
+	      /* And it's a drop range, drop it */
+	      if (dp->flags & MACTIME_DEVICE_FLAG_DYNAMIC_DROP)
+		{
+		  vlib_increment_combined_counter (&mm->drop_counters, thread_index, device_index0,
+						   1, len0);
+		  next0 = MACTIME_NEXT_DROP;
+		  b0->error = node->errors[MACTIME_ERROR_RANGE_DROP];
+		  goto trace0;
+		}
+	      /* Quota-check allow range? */
+	      else if (has_dynamic_range_allow)
+		{
+		  if (dp->data_used_in_range + len0 >= dp->data_quota)
+		    {
+		      next0 = MACTIME_NEXT_DROP;
+		      b0->error = node->errors[MACTIME_ERROR_QUOTA_DROP];
+		      vlib_increment_combined_counter (&mm->drop_counters, thread_index,
+						       device_index0, 1, len0);
+		      goto trace0;
+		    }
+		  else
+		    {
+		      dp->data_used_in_range += len0;
+		      goto allow0;
+		    }
+		}
+	      else
+		{ /* it's an allow range, allow it */
+		allow0:
+		  vlib_increment_combined_counter (&mm->allow_counters, thread_index, device_index0,
+						   1, len0);
+		  packets_ok++;
+		  goto trace0;
+		}
+	    }
+	}
+      /*
+       * Didn't hit a range, so *drop* if allow configured, or
+       * *allow* if drop configured.
+       */
+      if (dp->flags & MACTIME_DEVICE_FLAG_DYNAMIC_ALLOW)
+	{
+	  next0 = MACTIME_NEXT_DROP;
+	  b0->error = node->errors[MACTIME_ERROR_STATIC_DROP];
+	  vlib_increment_combined_counter (&mm->drop_counters, thread_index, device_index0, 1,
+					   len0);
+	}
+      else /* DYNAMIC_DROP, DYNAMIC_RANGE_ALLOW_QUOTA */
+	{
+	  vlib_increment_combined_counter (&mm->allow_counters, thread_index, device_index0, 1,
+					   len0);
+	  /* Clear the data quota accumulater */
+	  dp->data_used_in_range = 0;
+	  packets_ok++;
+	}
+
+    trace0:
+      if (PREDICT_FALSE ((node->flags & VLIB_NODE_FLAG_TRACE) &&
+			 (b0->flags & VLIB_BUFFER_IS_TRACED)))
+	{
+	  mactime_trace_t *t = vlib_add_trace (vm, node, b0, sizeof (*t));
+	  clib_memcpy_fast (t->src_mac, en0->src_address, sizeof (t->src_mac));
+
+	  t->next_index = next0;
+	  t->device_index = device_index0;
+
+	  if (dp)
+	    {
+	      clib_memcpy_fast (t->device_name, dp->device_name, ARRAY_LEN (t->device_name));
+	      t->device_name[ARRAY_LEN (t->device_name) - 1] = 0;
+	    }
+	}
+
+      next[0] = (u16) next0;
+      b++;
+      next++;
+      n_left_from--;
     }
+
+  vlib_buffer_enqueue_to_next (vm, node, from, nexts, frame->n_vectors);
 
   vlib_node_increment_counter (vm, node->node_index,
 			       MACTIME_ERROR_OK, packets_ok);

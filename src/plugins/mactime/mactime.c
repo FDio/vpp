@@ -629,6 +629,16 @@ mactime_rule_name (u32 flags)
   return "none";
 }
 
+static int
+mactime_device_name_compare (const void *a, const void *b)
+{
+  mactime_main_t *mm = &mactime_main;
+  const mactime_device_t *da = pool_elt_at_index (mm->devices, *(const u32 *) a);
+  const mactime_device_t *db = pool_elt_at_index (mm->devices, *(const u32 *) b);
+
+  return strcmp ((const char *) da->device_name, (const char *) db->device_name);
+}
+
 static clib_error_t *
 show_mactime_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
@@ -666,6 +676,8 @@ show_mactime_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
    {
     vec_add1 (pool_indices, dp - mm->devices);
   }
+
+  vec_sort_with_function (pool_indices, mactime_device_name_compare);
 
   vlib_cli_output (vm, "%-15s %18s %14s %10s %11s %13s",
 		   "Device Name", "Addresses", "Status",
