@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "bbc95d29_fa87af52",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 5
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 2352
+      },
+      "writtenOn": "2026-12-16T08:55:33Z",
+      "side": 1,
+      "message": "Added test to show the fix to the two problems in commit message",
+      "revId": "01605a0a7fc16af0ca2ec134e143ad20a1b0d8fe",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
