@@ -577,6 +577,10 @@ class VppAsfTestCase(CPUInterface, unittest.TestCase):
 
         if cls.extra_vpp_config is not None:
             cls.vpp_cmdline.extend(cls.extra_vpp_config)
+        if not any(c.strip().startswith("sfdp") for c in cls.extra_vpp_config or []):
+            # sfdp zeroes its session tables at startup, 2^19 sessions by
+            # default; tests which configure sfdp choose their own size
+            cls.vpp_cmdline.extend(["sfdp", "{", "sessions-log2", "10", "}"])
 
         if not cls.debug_attach:
             cls.logger.info("vpp_cmdline args: %s" % cls.vpp_cmdline)
