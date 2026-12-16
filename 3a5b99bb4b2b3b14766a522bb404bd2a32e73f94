@@ -16,6 +16,24 @@
       "message": "Could you preserve the existing IPv4 Don’t Fragment (DF) handling? Before this patch, an oversized packet with DF set returned `IP_FRAG_ERROR_DONT_FRAGMENT_SET`, and the caller sent `ICMP Fragmentation Needed`. Now, when the aligned payload budget rounds down to zero, the new `max \u003d\u003d 0` check runs first, so the function returns `IP_FRAG_ERROR_CANT_FRAGMENT_HEADER` and the caller drops the packet.\n\nCould you keep the original minimum-header check and then check DF before the new capacity checks? That would preserve the ICMP response and still reject a zero payload budget before the fragment loop.",
       "revId": "3a5b99bb4b2b3b14766a522bb404bd2a32e73f94",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "25256834_dc01e93f",
+        "filename": "src/vnet/ip/ip_frag.c",
+        "patchSetId": 3
+      },
+      "lineNbr": 121,
+      "author": {
+        "id": 3286
+      },
+      "writtenOn": "2026-12-16T13:29:13Z",
+      "side": 1,
+      "message": "Thanks, Aritra. I reproduced the missing ICMP reply on PS3 at MTUs of 20 and 27 bytes. PS4 restores the minimum IPv4 header check, then checks DF before fragment capacity.\n\nThe new test injects packets directly into ip4-frag. It verifies ICMP Fragmentation Needed, the advertised MTU and the quoted DF bit at 20, 27 and 28 bytes. MTU 19 with DF set and MTU 27 with DF clear still produce no ICMP reply. All five cases passed locally.",
+      "parentUuid": "7cf258df_5eef7f99",
+      "revId": "3a5b99bb4b2b3b14766a522bb404bd2a32e73f94",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
