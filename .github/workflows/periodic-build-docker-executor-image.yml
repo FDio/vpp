@@ -94,9 +94,11 @@ jobs:
 
           rm -rf /tmp/.github /tmp/black-duck
           mv /scratch/docker-build/.github /tmp
-          if ! git -C /tmp/.github pull --ff-only; then
-            rm -rf /tmp/.github
-            git clone https://gerrit.fd.io/r/.github /tmp/.github
+          cd /tmp/.github
+          if ! git pull ; then
+            cd /tmp
+            rm -rf .github
+            git clone https://gerrit.fd.io/r/.github.git
           fi
           bd_dir="/scratch/docker-build/black-duck"
           if [ -d "$bd_dir" ] ; then
@@ -124,7 +126,12 @@ jobs:
         run: |
           set -euxo pipefail
 
-          /tmp/.github/docker/scripts/build_executor_docker_image.sh -apr sandbox 2>&1 | tee "$LOG_DIR"/build_executor_docker_image.log
+          cd /tmp/.github/docker/scripts
+          if [ ! -f ./build_executor_docker_image.sh ] ; then
+            echo "ERROR: missing $pwd/build_executor_docker_image.sh"
+            exit 1
+          fi
+          ./build_executor_docker_image.sh -apr sandbox 2>&1 | tee "$LOG_DIR"/build_executor_docker_image.log
 
       - name: AWS S3 Publish Build Logs
         id: publish-logs
