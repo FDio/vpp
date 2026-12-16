@@ -98,8 +98,8 @@ cnat_vip_feature_new_flow_inline (vlib_main_t *vm, vlib_buffer_t *b, ip_address_
 	      rw->cts_dpoi_next_node = CNAT_NODE_VIP_NEXT_DROP;
 	      return (rw);
 	    }
+	  rw->cts_flags |= CNAT_TS_RW_FLAG_HAS_ALLOCATED_PORT;
 	}
-      rw->cts_flags |= CNAT_TS_RW_FLAG_HAS_ALLOCATED_PORT;
     }
 
   rw->cts_dpoi_next_node = ct->ct_lb.dpoi_next_node;

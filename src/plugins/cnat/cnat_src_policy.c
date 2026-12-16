@@ -69,6 +69,8 @@ cnat_free_port (u32 fib_index, u16 port, ip_protocol_t iproto)
   ca = cnat_get_src_port_allocator (fib_index, iproto);
   if (!ca)
     return;
+  /* Ports are handed out in network order, but tracked in host order */
+  port = clib_net_to_host_u16 (port);
   clib_spinlock_lock (&ca->lock);
   clib_bitmap_set_no_check (ca->bmap, port, 0);
   clib_spinlock_unlock (&ca->lock);
