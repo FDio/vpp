@@ -105,20 +105,20 @@ func builtinVperfVclClientCutThru(s *NoTopoSuite) {
 // The server reads zero-copy, with read and free segments, and only once the
 // client waits for EPOLLOUT on a full fifo. Its reads must still notify.
 func VclCutThruSegmentsReaderTest(s *NoTopoSuite) {
-	o := vclCutThruWaitWritable(s, "-D 500 -Z", "-W", "received 65536 bytes")
+	o := vclCutThruWaitWritable(s, "-D 500 -Z", "-W", "received 65536 bytes", true)
 	AssertContains(o, "received ack from server")
 }
 
 // The client asks for EPOLLOUT only after a write would block and stops once writable, over
 // several fills. Nothing is written after a request, so vpp must still get it to the server.
 func VclCutThruEpolloutAfterEagainTest(s *NoTopoSuite) {
-	o := vclCutThruWaitWritable(s, "-D 500", "-E", "received 65536 bytes")
+	o := vclCutThruWaitWritable(s, "-D 500", "-E", "received 65536 bytes", false)
 	AssertContains(o, "received ack from server")
 }
 
 // Same, with the server as the writer
 func VclCutThruServerEpolloutAfterEagainTest(s *NoTopoSuite) {
-	o := vclCutThruWaitWritable(s, "-R -E", "-R -D 500", "received ack from client")
+	o := vclCutThruWaitWritable(s, "-R -E", "-R -D 500", "received ack from client", false)
 	AssertContains(o, "received 65536 bytes")
 }
 
@@ -126,12 +126,15 @@ func VclCutThruServerEpolloutAfterEagainTest(s *NoTopoSuite) {
 // deletes the ct segment that holds its fifos before the server's next epoll wait. The server must
 // not free the fifos once the segment is gone.
 func VclCutThruEpollAddClosedSessionTest(s *NoTopoSuite) {
-	vclCutThruWaitWritable(s, "-C", "-C", "epoll wait after closed session cleanup returned 0")
+	vclCutThruWaitWritable(s, "-C", "-C", "epoll wait after closed session cleanup returned 0",
+		false)
 }
 
 // The writer fills its fifo, then waits for it to be writable, and the reader starts only once
-// it waits. Returns the client's output, once the server's contains srvExpect
-func vclCutThruWaitWritable(s *NoTopoSuite, srvArgs, clnArgs, srvExpect string) string {
+// it waits. Returns the client's output, once the server's contains srvExpect. With snapshots, a
+// client that fails also logs what vpp and both apps were doing while it was still running
+func vclCutThruWaitWritable(s *NoTopoSuite, srvArgs, clnArgs, srvExpect string,
+	snapshots bool) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -157,7 +160,18 @@ func vclCutThruWaitWritable(s *NoTopoSuite, srvArgs, clnArgs, srvExpect string) 
 	Log(o)
 	AssertContains(o, "[CT:T]")
 
-	o, err := s.Containers.ClientApp.ExecContext(ctx, true, "vcl_test_app -c 127.0.0.1 -p tcp "+clnArgs)
+	clnCmd := "vcl_test_app -c 127.0.0.1 -p tcp " + clnArgs
+	var snaps []string
+	var err error
+	if snapshots {
+		// The writer gives up 3 s after it last waits and the server reads 500 ms in, so a
+		// stalled transfer still waits at 1.5 and 2.5 s, when a working one is done
+		state := func() string { return vclCutThruState(s, ctx) }
+		o, snaps, err = s.Containers.ClientApp.ExecSnapshots(ctx, true, clnCmd, state,
+			1500*time.Millisecond, 2500*time.Millisecond)
+	} else {
+		o, err = s.Containers.ClientApp.ExecContext(ctx, true, clnCmd)
+	}
 	var oSrv string
 	for range 20 {
 		if oSrv, _ = s.Containers.ServerApp.Exec(false, "cat %s", srvLog); strings.Contains(oSrv, srvExpect) {
@@ -166,9 +180,24 @@ func vclCutThruWaitWritable(s *NoTopoSuite, srvArgs, clnArgs, srvExpect string) 
 		time.Sleep(100 * time.Millisecond)
 	}
 	Log("****** Client output:\n%s\n****** Server output:\n%s\n******", o, oSrv)
+	if err != nil {
+		for i, snap := range snaps {
+			Log("****** Snapshot %d of %d, while the client was waiting:\n%s******",
+				i+1, len(snaps), snap)
+		}
+	}
 	AssertNil(err, o)
 	AssertContains(oSrv, srvExpect)
 	return o
+}
+
+// What vpp and the cut-through apps are doing: vpp's sessions, app queues and nodes, and the
+// scheduler state of vpp and of both apps
+func vclCutThruState(s *NoTopoSuite, ctx context.Context) string {
+	return s.Containers.Vpp.VppInstance.SessionState(ctx) +
+		s.Containers.Vpp.ProcSchedState(ctx, "vpp") +
+		s.Containers.ServerApp.ProcSchedState(ctx, "vcl_test_app") +
+		s.Containers.ClientApp.ProcSchedState(ctx, "vcl_test_app")
 }
 
 // The main thread blocks in recv before a second thread first calls ldp, so
