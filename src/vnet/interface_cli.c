@@ -1851,9 +1851,16 @@ vnet_pcap_dispatch_trace_configure (vnet_pcap_dispatch_trace_args_t * a)
       pp->pcap_tx_enable = a->tx_enable;
       pp->pcap_drop_enable = a->drop_enable;
       pp->max_bytes_per_pkt = a->max_bytes_per_pkt;
+
+      /* physical rx tap, runs before device-input features rewrite sw_if_index */
+      if (a->rx_enable)
+	vnet_pcap_rx_tap_enable_disable (a->sw_if_index, 1);
     }
   else
     {
+      if (pp->pcap_rx_enable)
+	vnet_pcap_rx_tap_enable_disable (pp->pcap_sw_if_index, 0);
+
       pp->pcap_filter_enable = 0;
       pp->pcap_rx_enable = 0;
       pp->pcap_tx_enable = 0;

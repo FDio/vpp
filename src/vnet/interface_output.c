@@ -1174,7 +1174,89 @@ pcap_drop_trace (vlib_main_t * vm,
     }
 }
 
+/*
+ * Physical rx pcap tap.
+ *
+ * Runs as the first feature in the device-input arc, before features such as
+ * bond-input / p2p-ethernet-input can rewrite sw_if_index[VLIB_RX]. Only
+ * captures when the buffer hasn't been captured already; the normal rx
+ * capture point in ethernet-input will skip buffers marked as captured.
+ */
+VLIB_NODE_FN (vnet_pcap_rx_node)
+(vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame)
+{
+  vnet_pcap_t *pp = &vnet_get_main ()->pcap;
+  vlib_buffer_t *bufs[VLIB_FRAME_SIZE], **b = bufs;
+  u16 nexts[VLIB_FRAME_SIZE], *next = nexts;
+  u32 *from = vlib_frame_vector_args (frame);
+  u32 n_left = frame->n_vectors;
+
+  vlib_get_buffers (vm, from, bufs, n_left);
+
+  while (n_left)
+    {
+      u32 sw_if_index0 = vnet_buffer (b[0])->sw_if_index[VLIB_RX];
+
+      vnet_feature_next_u16 (next, b[0]);
+
+      if (PREDICT_FALSE (pp->pcap_rx_enable != 0) && vnet_is_packet_pcaped (pp, b[0], sw_if_index0))
+	{
+	  pcap_add_buffer (&pp->pcap_main, vm, vlib_get_buffer_index (vm, b[0]),
+			   pp->max_bytes_per_pkt);
+	  b[0]->flags |= VNET_BUFFER_F_PCAP_RX_CAPTURED;
+	}
+
+      b += 1;
+      next += 1;
+      n_left -= 1;
+    }
+
+  vlib_buffer_enqueue_to_next (vm, node, from, nexts, frame->n_vectors);
+  return frame->n_vectors;
+}
+
+VLIB_REGISTER_NODE (vnet_pcap_rx_node) = {
+  .name = "pcap-rx",
+  .vector_size = sizeof (u32),
+  .type = VLIB_NODE_TYPE_INTERNAL,
+  .n_next_nodes = 1,
+  .next_nodes = {
+    [0] = "error-drop",
+  },
+};
+
+VNET_FEATURE_INIT (pcap_rx_tap, static) = {
+  .arc_name = "device-input",
+  .node_name = "pcap-rx",
+  .runs_before = VNET_FEATURES (VNET_FEATURES_FIRST),
+};
+
 #ifndef CLIB_MARCH_VARIANT
+int
+vnet_pcap_rx_tap_enable_disable (u32 sw_if_index, int enable_disable)
+{
+  vnet_main_t *vnm = vnet_get_main ();
+  vnet_interface_main_t *im = &vnm->interface_main;
+  int rv = 0;
+
+  if (sw_if_index == 0)
+    {
+      vnet_hw_interface_t *hi;
+
+      pool_foreach (hi, im->hw_interfaces)
+	{
+	  int r = vnet_feature_enable_disable ("device-input", "pcap-rx", hi->sw_if_index,
+					       enable_disable, 0, 0);
+	  if (r && rv == 0)
+	    rv = r;
+	}
+    }
+  else
+    rv = vnet_feature_enable_disable ("device-input", "pcap-rx", sw_if_index, enable_disable, 0, 0);
+
+  return rv;
+}
+
 void
 vnet_pcap_drop_trace_filter_add_del (u32 error_index, int is_add)
 {

@@ -43,7 +43,8 @@ typedef struct _vnet_feature_registration
   /** Pointer to this feature index, filled in by vnet_feature_arc_init */
   u32 *feature_index_ptr;
   u32 feature_index;
-  /** Constraints of the form "this feature runs before X" */
+  /** Constraints of the form "this feature runs before X".
+   * Use VNET_FEATURES_FIRST to run before every other feature in the arc. */
   char **runs_before;
   /** Constraints of the form "this feature runs after Y" */
   char **runs_after;
@@ -347,6 +348,9 @@ vnet_feature_start_device_input (u32 sw_if_index, u32 *next0,
 }
 
 #define VNET_FEATURES(...)  (char*[]) { __VA_ARGS__, 0}
+
+/* Special runs_before constraint: run before all other features in the arc */
+#define VNET_FEATURES_FIRST "*"
 
 clib_error_t *vnet_feature_arc_init
   (vlib_main_t * vm,

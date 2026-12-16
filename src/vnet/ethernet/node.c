@@ -1168,6 +1168,11 @@ ethernet_input_trace (vlib_main_t * vm, vlib_node_runtime_t * node,
 	  from++;
 	  n_left--;
 	  b0 = vlib_get_buffer (vm, bi0);
+	  if (PREDICT_FALSE (b0->flags & VNET_BUFFER_F_PCAP_RX_CAPTURED))
+	    {
+	      b0->flags &= ~VNET_BUFFER_F_PCAP_RX_CAPTURED;
+	      continue;
+	    }
 	  if (vnet_is_packet_pcaped (pp, b0, ~0))
 	    pcap_add_buffer (&pp->pcap_main, vm, bi0, pp->max_bytes_per_pkt);
 	}
