@@ -745,7 +745,6 @@ add_symbol_table (elf_main_t * em, elf_section_t * s)
 {
   elf_symbol_table_t *tab;
   elf32_symbol_t *sym32;
-  elf64_symbol_t *sym64;
   uword i;
 
   if (s->header.type == ELF_SECTION_DYNAMIC_SYMBOL_TABLE)
@@ -786,16 +785,23 @@ add_symbol_table (elf_main_t * em, elf_section_t * s)
   tab->string_table =
     elf_get_section_contents (em, s->header.link,
 			      sizeof (tab->string_table[0]));
-  tab->symbol_by_name =
-    hash_create_string ( /* # elts */ vec_len (tab->symbols),
-			/* sizeof of value */ sizeof (uword));
+}
 
-  vec_foreach (sym64, tab->symbols)
-  {
-    if (sym64->name != 0)
-      hash_set_mem (tab->symbol_by_name,
-		    tab->string_table + sym64->name, sym64 - tab->symbols);
-  }
+/* The hash of the symbols by name, built when first needed: the plugin
+ * loader only walks the symbols. */
+__clib_export uword *
+elf_symbol_table_by_name (elf_symbol_table_t *tab)
+{
+  elf64_symbol_t *sym;
+
+  if (tab->symbol_by_name || !tab->string_table)
+    return tab->symbol_by_name;
+
+  tab->symbol_by_name = hash_create_string (vec_len (tab->symbols), sizeof (uword));
+  vec_foreach (sym, tab->symbols)
+    if (sym->name != 0)
+      hash_set_mem (tab->symbol_by_name, tab->string_table + sym->name, sym - tab->symbols);
+  return tab->symbol_by_name;
 }
 
 static void

@@ -286,7 +286,7 @@ symbol_by_address_or_name (char *by_name,
       s->symbol_table_index = t - em->symbol_tables;
       if (by_name)
 	{
-	  uword *p = hash_get (t->symbol_by_name, by_name);
+	  uword *p = hash_get (elf_symbol_table_by_name (t), by_name);
 	  if (p)
 	    {
 	      s->symbol = vec_elt (t->symbols, p[0]);

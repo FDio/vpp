@@ -1001,6 +1001,7 @@ format_function_t
   format_elf_symbol __clib_va_args ("elf_main_t *, elf_symbol_table_t *, elf64_symbol_t *");
 
 clib_error_t *elf_read_file (elf_main_t * em, char *file_name);
+uword *elf_symbol_table_by_name (elf_symbol_table_t *tab);
 clib_error_t *elf_write_file (elf_main_t * em, char *file_name);
 clib_error_t *elf_delete_named_section (elf_main_t * em, char *section_name);
 clib_error_t *elf_parse (elf_main_t * em, void *data, uword data_bytes);
