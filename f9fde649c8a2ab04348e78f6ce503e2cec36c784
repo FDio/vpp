@@ -16,6 +16,24 @@
       "message": "I first +1-ed the change as it\u0027s technically good, but then reading the performance benchmarks - 50 ms saved per _class_ startup seems like a bad trade for added code complexity.",
       "revId": "f9fde649c8a2ab04348e78f6ce503e2cec36c784",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "4a9cb1f6_11b1af1a",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-16T17:09:59Z",
+      "side": 1,
+      "message": "Fair point. Two numbers which may change the trade: make test starts VPP\nabout 900 times per job, so 65 ms is about 1 min of worker time (15 s of\na job with 4 workers), and the tables are also memory: in my lab a VPP at\nits API socket has a RSS of 316 MB with the default sfdp size and 220 MB\nwith sessions-log2 10, so about 400 MB less on a runner with 4 VPPs.\n\nIf you prefer, I can abandon this and ask the sfdp owners to allocate\nthe session tables when sfdp is enabled, which would help every VPP.\n",
+      "parentUuid": "110afda6_85d71513",
+      "revId": "f9fde649c8a2ab04348e78f6ce503e2cec36c784",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
