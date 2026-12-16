@@ -468,6 +468,32 @@ eth_input_update_if_counters (vlib_main_t * vm, vnet_main_t * vnm,
 }
 
 static_always_inline void
+ethernet_input_subif_pcap_trace (vlib_main_t *vm, vlib_buffer_t *b, u32 bi, u32 subif_sw_if_index)
+{
+  vnet_pcap_t *pp = &vnet_get_main ()->pcap;
+
+  /* Only handle explicit sub-interface filters here. Physical "any" and
+   * parent interface filters are handled by pcap-rx / ethernet_input_trace. */
+  if (PREDICT_TRUE (pp->pcap_rx_enable == 0) || pp->pcap_sw_if_index == 0 ||
+      pp->pcap_sw_if_index != subif_sw_if_index)
+    return;
+
+  if (PREDICT_FALSE (b->flags & VNET_BUFFER_F_PCAP_RX_CAPTURED))
+    return;
+
+  /* Main interface filters are handled before ethernet-input. */
+  if (vnet_get_sup_hw_interface (vnet_get_main (), subif_sw_if_index)->sw_if_index ==
+      subif_sw_if_index)
+    return;
+
+  if (vnet_is_packet_pcaped (pp, b, subif_sw_if_index))
+    {
+      pcap_add_buffer (&pp->pcap_main, vm, bi, pp->max_bytes_per_pkt);
+      b->flags |= VNET_BUFFER_F_PCAP_RX_CAPTURED;
+    }
+}
+
+static_always_inline void
 eth_input_tag_lookup (vlib_main_t * vm, vnet_main_t * vnm,
 		      vlib_node_runtime_t * node, vnet_hw_interface_t * hi,
 		      u64 tag, u16 * next, vlib_buffer_t * b,
@@ -1036,7 +1062,8 @@ eth_input_process_frame (vlib_main_t * vm, vlib_node_runtime_t * node,
 	      eth_input_tag_lookup (vm, vnm, node, hi, tags[i], nexts + i, b,
 				    &dot1q_lookup, dmacs_bad[i], 0,
 				    main_is_l3, dmac_check);
-
+	      ethernet_input_subif_pcap_trace (vm, b, buffer_indices[i],
+					       vnet_buffer (b)->sw_if_index[VLIB_RX]);
 	    }
 	  else if (etype == et_dot1ad)
 	    {
@@ -1044,6 +1071,8 @@ eth_input_process_frame (vlib_main_t * vm, vlib_node_runtime_t * node,
 	      eth_input_tag_lookup (vm, vnm, node, hi, tags[i], nexts + i, b,
 				    &dot1ad_lookup, dmacs_bad[i], 1,
 				    main_is_l3, dmac_check);
+	      ethernet_input_subif_pcap_trace (vm, b, buffer_indices[i],
+					       vnet_buffer (b)->sw_if_index[VLIB_RX]);
 	    }
 	  else
 	    {
@@ -1406,6 +1435,13 @@ ethernet_input_inline (vlib_main_t * vm,
 	    error1 !=
 	    ETHERNET_ERROR_NONE ? old_sw_if_index1 : new_sw_if_index1;
 
+	  if (error0 == ETHERNET_ERROR_NONE && new_sw_if_index0 != ~0 &&
+	      new_sw_if_index0 != old_sw_if_index0)
+	    ethernet_input_subif_pcap_trace (vm, b0, bi0, new_sw_if_index0);
+	  if (error1 == ETHERNET_ERROR_NONE && new_sw_if_index1 != ~0 &&
+	      new_sw_if_index1 != old_sw_if_index1)
+	    ethernet_input_subif_pcap_trace (vm, b1, bi1, new_sw_if_index1);
+
 	  // Check if there is a stat to take (valid and non-main sw_if_index for pkt 0 or pkt 1)
 	  if (((new_sw_if_index0 != ~0)
 	       && (new_sw_if_index0 != old_sw_if_index0))
@@ -1615,6 +1651,10 @@ ethernet_input_inline (vlib_main_t * vm,
 	  vnet_buffer (b0)->sw_if_index[VLIB_RX] =
 	    error0 !=
 	    ETHERNET_ERROR_NONE ? old_sw_if_index0 : new_sw_if_index0;
+
+	  if (error0 == ETHERNET_ERROR_NONE && new_sw_if_index0 != ~0 &&
+	      new_sw_if_index0 != old_sw_if_index0)
+	    ethernet_input_subif_pcap_trace (vm, b0, bi0, new_sw_if_index0);
 
 	  // Increment subinterface stats
 	  // Note that interface-level counters have already been incremented
