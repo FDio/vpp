@@ -120,6 +120,12 @@ jobs:
             exit 1
           fi
 
+      - name: Start Docker Daemon
+        uses: fdio/vpp/.github/actions/vpp-start-docker@f9e0f384d665800c8e580da853e26558dd6d2668
+        with:
+          START_DOCKER_SCRIPT: start-docker.sh
+          TUI_LINE: ${{ env.TUI_LINE }}
+
       - name: Build and push sandbox executor images
         run: |
           set -euxo pipefail
