@@ -317,7 +317,7 @@ class TestNAT44ED(VppTestCase):
         else:
             if not ignore_port:
                 self.assertNotEqual(p[layer].id, host_in_port)
-        self.assertEqual(data, p[Raw].load)
+        self.assertEqual(data, bytes(p[layer].payload))
 
     def frag_out_of_order(
         self, proto=IP_PROTOS.tcp, dont_translate=False, ignore_port=False
@@ -361,7 +361,7 @@ class TestNAT44ED(VppTestCase):
                         self.assertNotEqual(p[layer].id, self.port_in)
                     else:
                         self.assertEqual(p[layer].id, self.port_in)
-            self.assertEqual(data, p[Raw].load)
+            self.assertEqual(data, bytes(p[layer].payload))
 
             # out2in
             if not dont_translate:
@@ -391,7 +391,7 @@ class TestNAT44ED(VppTestCase):
                 self.assertEqual(p[layer].dport, self.port_in)
             else:
                 self.assertEqual(p[layer].id, self.port_in)
-            self.assertEqual(data, p[Raw].load)
+            self.assertEqual(data, bytes(p[layer].payload))
 
     def reass_frags_and_verify(self, frags, src, dst):
         buffer = BytesIO()
@@ -450,7 +450,7 @@ class TestNAT44ED(VppTestCase):
                     self.assertNotEqual(p[layer].id, self.port_in)
                 else:
                     self.assertEqual(p[layer].id, self.port_in)
-        self.assertEqual(data, p[Raw].load)
+        self.assertEqual(data, bytes(p[layer].payload))
 
         # out2in
         if not dont_translate:
@@ -476,7 +476,7 @@ class TestNAT44ED(VppTestCase):
             self.assertEqual(p[layer].dport, self.port_in)
         else:
             self.assertEqual(p[layer].id, self.port_in)
-        self.assertEqual(data, p[Raw].load)
+        self.assertEqual(data, bytes(p[layer].payload))
 
     def verify_capture_out(
         self, capture, nat_ip=None, same_port=False, dst_ip=None, ignore_port=False
@@ -710,7 +710,7 @@ class TestNAT44ED(VppTestCase):
                 self.assertEqual(p[layer].dport, in_port)
             else:
                 self.assertEqual(p[layer].id, port_in)
-            self.assertEqual(data, p[Raw].load)
+            self.assertEqual(data, bytes(p[layer].payload))
 
             # in2out
             if proto != IP_PROTOS.icmp:
@@ -737,7 +737,7 @@ class TestNAT44ED(VppTestCase):
                 self.assertEqual(p[layer].dport, port_in)
             else:
                 self.assertEqual(p[layer].id, port_in)
-            self.assertEqual(data, p[Raw].load)
+            self.assertEqual(data, bytes(p[layer].payload))
 
     def frag_out_of_order_in_plus_out(
         self, in_addr, out_addr, in_port, out_port, proto=IP_PROTOS.tcp
@@ -767,7 +767,7 @@ class TestNAT44ED(VppTestCase):
                 self.assertEqual(p[layer].dport, in_port)
             else:
                 self.assertEqual(p[layer].id, port_in)
-            self.assertEqual(data, p[Raw].load)
+            self.assertEqual(data, bytes(p[layer].payload))
 
             # in2out
             if proto != IP_PROTOS.icmp:
@@ -795,7 +795,7 @@ class TestNAT44ED(VppTestCase):
                 self.assertEqual(p[layer].dport, port_in)
             else:
                 self.assertEqual(p[layer].id, port_in)
-            self.assertEqual(data, p[Raw].load)
+            self.assertEqual(data, bytes(p[layer].payload))
 
     def init_tcp_session(self, in_if, out_if, in_port, ext_port):
         # SYN packet in->out
