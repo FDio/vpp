@@ -6,6 +6,17 @@
 #include <sfdp_services/base/nat/nat.h>
 #include <vppinfra/pool.h>
 
+/* The rewrites of both directions of each session, allocated with the
+ * first NAT tenant: a VPP without NAT does not zero them at startup. */
+static void
+nat_flows_alloc (nat_main_t *nat)
+{
+  sfdp_main_t *sfdp = &sfdp_main;
+
+  if (vec_len (nat->flows) == 0)
+    vec_validate (nat->flows, (2ULL << sfdp->log2_sessions) - 1);
+}
+
 clib_error_t *
 nat_external_interface_set_tenant (nat_main_t *nat, u32 sw_if_index,
 				   u32 tenant_id, u8 unset)
@@ -18,6 +29,7 @@ nat_external_interface_set_tenant (nat_main_t *nat, u32 sw_if_index,
   if (clib_bihash_search_inline_8_8 (&sfdp->tenant_idx_by_id, &kv))
     return clib_error_return (0, "Tenant with id %d not found", tenant_id);
 
+  nat_flows_alloc (nat);
   vec_validate (nat->tenants, kv.value);
   vec_validate (nat->tenant_idx_by_sw_if_idx, sw_if_index);
   config = nat->tenant_idx_by_sw_if_idx + sw_if_index;
@@ -124,6 +136,7 @@ nat_tenant_set_snat (nat_main_t *nat, u32 tenant_id, u32 outside_tenant_id,
   else
     outside_tenant_idx = kv.value;
 
+  nat_flows_alloc (nat);
   vec_validate (nat->tenants, tenant_idx);
   tenant = vec_elt_at_index (nat->tenants, tenant_idx);
 
@@ -156,10 +169,8 @@ static clib_error_t *
 nat_init (vlib_main_t *vm)
 {
   nat_main_t *nat = &nat_main;
-  sfdp_main_t *sfdp = &sfdp_main;
 
   nat->alloc_pool_idx_by_id = hash_create (0, sizeof (uword));
-  vec_validate (nat->flows, (2ULL << sfdp->log2_sessions) - 1);
 
   return 0;
 }
