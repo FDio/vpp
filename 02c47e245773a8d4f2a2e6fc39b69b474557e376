@@ -18,6 +18,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "4f40e07a_0e9c791a",
+        "filename": "src/plugins/http/http2/http2.c",
+        "patchSetId": 13
+      },
+      "lineNbr": 3486,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-16T16:40:35Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "4cf41fcb_45379699",
+      "revId": "02c47e245773a8d4f2a2e6fc39b69b474557e376",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "8ff35c79_1a39bdc7",
@@ -31,6 +49,24 @@
       "writtenOn": "2026-12-15T15:21:24Z",
       "side": 1,
       "message": "this branch can keep queued request with freed pointer http buffer. please cancel pending upload on full app disconnect after response EOF",
+      "revId": "02c47e245773a8d4f2a2e6fc39b69b474557e376",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "a802f5bc_8290ac2c",
+        "filename": "src/plugins/http/http3/http3.c",
+        "patchSetId": 13
+      },
+      "lineNbr": 2886,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-16T16:40:35Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "8ff35c79_1a39bdc7",
       "revId": "02c47e245773a8d4f2a2e6fc39b69b474557e376",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
@@ -52,6 +88,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "e5e68577_7b8cc661",
+        "filename": "test/hs-test/http1_test.go",
+        "patchSetId": 13
+      },
+      "lineNbr": 578,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-16T16:40:35Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "90d32d1f_b0504889",
+      "revId": "02c47e245773a8d4f2a2e6fc39b69b474557e376",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "6d5b3d9d_4cd6434e",
@@ -65,6 +119,24 @@
       "writtenOn": "2026-12-15T15:21:24Z",
       "side": 1,
       "message": "unit test already checks Expect token matching, including mixed case and quoted values with escaped quotes. could we keep those parsing edge cases in http_test.c and simplify the shared HST cases? wire behavior worth preserving is that repeated or fragmented headers produce one 100 Continue once header block is complete, and that quoted 100-continue never triggers interim response",
+      "revId": "02c47e245773a8d4f2a2e6fc39b69b474557e376",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "eb642628_dfc87f0a",
+        "filename": "test/hs-test/http1_test.go",
+        "patchSetId": 13
+      },
+      "lineNbr": 604,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-16T16:40:35Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "6d5b3d9d_4cd6434e",
       "revId": "02c47e245773a8d4f2a2e6fc39b69b474557e376",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
@@ -86,6 +158,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "08b86456_6dab6f99",
+        "filename": "test/hs-test/http2_test.go",
+        "patchSetId": 13
+      },
+      "lineNbr": 2465,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-16T16:40:35Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "9c7ee193_05679c65",
+      "revId": "02c47e245773a8d4f2a2e6fc39b69b474557e376",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "2160cf6f_5854bbaa",
@@ -99,6 +189,24 @@
       "writtenOn": "2026-12-15T15:21:24Z",
       "side": 1,
       "message": "this can pass with both cancellation calls removed, sibling can return 200 while original request is still open. check that vpp processed reset or retired original stream, then verify that sibling succeeds on same connection",
+      "revId": "02c47e245773a8d4f2a2e6fc39b69b474557e376",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "020594cb_a793768b",
+        "filename": "test/hs-test/http3_test.go",
+        "patchSetId": 13
+      },
+      "lineNbr": 1696,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-16T16:40:35Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "2160cf6f_5854bbaa",
       "revId": "02c47e245773a8d4f2a2e6fc39b69b474557e376",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
