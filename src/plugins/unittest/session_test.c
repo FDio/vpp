@@ -3140,6 +3140,34 @@ session_test_ext_cfg (vlib_main_t *vm, unformat_input_t *input)
   return 0;
 }
 
+/* An evt-collector enabled without sizes gets the default fifo and segment sizes */
+static int
+session_test_evt_collector_cfg (vlib_main_t *vm, unformat_input_t *input)
+{
+  segment_manager_props_t *props;
+  u8 *name = format (0, "app-evt-collector");
+  application_t *app;
+
+  /* Enable only once, as nothing can disable the collector */
+  if (!(app = application_lookup_name (name)))
+    {
+      session_test_cli_input (vm, "app evt-collector enable");
+      app = application_lookup_name (name);
+    }
+  vec_free (name);
+  SESSION_TEST (app != 0, "evt-collector app should be attached");
+
+  props = application_segment_manager_properties (app);
+  SESSION_TEST (props->rx_fifo_size == 4 << 20, "rx fifo size should be 4m: %u",
+		props->rx_fifo_size);
+  SESSION_TEST (props->tx_fifo_size == 4 << 20, "tx fifo size should be 4m: %u",
+		props->tx_fifo_size);
+  SESSION_TEST (props->segment_size == 32 << 20, "segment size should be 32m: %lu",
+		props->segment_size);
+
+  return 0;
+}
+
 static int
 session_test_app_crypto (vlib_main_t *vm, unformat_input_t *input)
 {
@@ -6347,6 +6375,8 @@ session_test (vlib_main_t * vm,
 	res = session_test_ho_migrating_cleanup (vm, input);
       else if (unformat (input, "worker-update"))
 	res = session_test_worker_update (vm, input);
+      else if (unformat (input, "evt-collector-cfg"))
+	res = session_test_evt_collector_cfg (vm, input);
       else if (unformat (input, "all"))
 	{
 	  if ((res = session_test_basic (vm, input)))
@@ -6410,6 +6440,8 @@ session_test (vlib_main_t * vm,
 	  if ((res = session_test_force_detach_reuse (vm, input)))
 	    goto done;
 	  if ((res = session_test_worker_update (vm, input)))
+	    goto done;
+	  if ((res = session_test_evt_collector_cfg (vm, input)))
 	    goto done;
 	  if ((res = session_test_enable_disable (vm, input)))
 	    goto done;

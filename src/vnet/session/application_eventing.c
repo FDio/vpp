@@ -7,7 +7,11 @@
 #include <vnet/session/session.h>
 #include <vnet/udp/udp.h>
 
-app_evt_main_t app_evt_main = { .app_index = APP_INVALID_INDEX };
+app_evt_main_t app_evt_main = {
+  .app_index = APP_INVALID_INDEX,
+  .fifo_size = 4 << 20,
+  .segment_size = 32 << 20,
+};
 
 void
 app_evt_buffer_append_chunk (app_evt_buffer_t *buf,
@@ -555,13 +559,6 @@ app_evt_collector_enable_command_fn (vlib_main_t *vm, unformat_input_t *input,
 
   if (!unformat_user (input, unformat_line_input, line_input))
     return 0;
-
-  if (alm->app_index != APP_INVALID_INDEX)
-    {
-      /* Default configs  */
-      alm->fifo_size = 4 << 20;
-      alm->segment_size = 32 << 20;
-    }
 
   while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
     {
