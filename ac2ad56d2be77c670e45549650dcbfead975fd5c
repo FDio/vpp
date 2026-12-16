@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "e3c5226e_77df686a",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 3
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 2812
+      },
+      "writtenOn": "2026-12-16T06:30:08Z",
+      "side": 1,
+      "message": "reference: https://lists.fd.io/g/vpp-dev/topic/122787845",
+      "revId": "ac2ad56d2be77c670e45549650dcbfead975fd5c",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
