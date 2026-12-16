@@ -93,13 +93,10 @@ jobs:
           set -euxo pipefail
 
           rm -rf /tmp/.github /tmp/black-duck
-          mv /scratch/docker-build/.github /tmp
-          cd /tmp/.github
-          if ! git pull ; then
-            cd /tmp
-            rm -rf .github
-            git clone https://gerrit.fd.io/r/.github.git
-          fi
+          cd /tmp
+          rm -rf .github
+          git clone https://github.com/FDio/.github.git
+          ls -l .github
           bd_dir="/scratch/docker-build/black-duck"
           if [ -d "$bd_dir" ] ; then
             mv "$bd_dir" /tmp
