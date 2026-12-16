@@ -51,6 +51,24 @@
       "message": "Allocating and initializing memory when the feature is actually enabled sounds like a (more) proper fix.",
       "revId": "f9fde649c8a2ab04348e78f6ce503e2cec36c784",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "82cf6b85_4732e6b1",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-16T17:55:38Z",
+      "side": 1,
+      "message": "Agreed, abandoning this one. I will raise it with the sfdp maintainers, with the numbers.",
+      "parentUuid": "cf155469_f59d0073",
+      "revId": "f9fde649c8a2ab04348e78f6ce503e2cec36c784",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
