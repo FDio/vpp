@@ -1369,14 +1369,9 @@ ip6_full_reassembly_inline (vlib_main_t *vm, vlib_node_runtime_t *node,
 	    }
 	  else
 	    {
-	      if (is_feature)
-		{
-		  next0 = IP6_FULL_REASSEMBLY_NEXT_DROP;
-		}
-	      else
-		{
-		  next0 = fvnb->ip.reass.error_next_index;
-		}
+	      /* Only custom apps set the error next, elsewhere it aliases the fib index */
+	      next0 =
+		is_custom_app ? fvnb->ip.reass.error_next_index : IP6_FULL_REASSEMBLY_NEXT_DROP;
 	      error0 = IP6_ERROR_REASS_LIMIT_REACHED;
 	    }
 
