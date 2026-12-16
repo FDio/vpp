@@ -4055,6 +4055,114 @@ session_test_stopped_listener_accepts (vlib_main_t *vm, unformat_input_t *input)
   return 0;
 }
 
+static session_handle_t ct_tl_server_sh;
+static volatile int ct_tl_connected;
+
+static int
+ct_tl_accept_cb (session_t *s)
+{
+  ct_tl_server_sh = session_handle (s);
+  return 0;
+}
+
+static int
+ct_tl_connected_cb (u32 app_index, u32 api_context, session_t *s, session_error_t err)
+{
+  ct_tl_connected = 1;
+  return 0;
+}
+
+/* Cut-through segments are mapped by clients and owned by the server's worker, so transports that
+ * listen for apps, e.g., tls or http, keep them in their own segment managers */
+static int
+session_test_ct_transport_listener (vlib_main_t *vm, unformat_input_t *input)
+{
+  vnet_app_detach_args_t detach_args = { .api_client_index = ~0 };
+  session_endpoint_cfg_t sep = SESSION_ENDPOINT_CFG_NULL;
+  session_cb_vft_t cbs = placeholder_session_cbs;
+  u32 app_index, tp_index, client_index, tries = 0;
+  u64 options[APP_OPTIONS_N_OPTIONS];
+  app_worker_t *tp_wrk;
+  segment_manager_t *sm;
+  session_t *s;
+  int error;
+
+  ct_tl_server_sh = SESSION_INVALID_HANDLE;
+  ct_tl_connected = 0;
+  cbs.session_accept_callback = ct_tl_accept_cb;
+  cbs.session_connected_callback = ct_tl_connected_cb;
+
+  /* App the transport listens for, the transport and a client, all builtin with local scope */
+  clib_memset (options, 0, sizeof (options));
+  options[APP_OPTIONS_FLAGS] = APP_OPTIONS_FLAGS_IS_BUILTIN | APP_OPTIONS_FLAGS_USE_LOCAL_SCOPE;
+  vnet_app_attach_args_t attach_args = {
+    .api_client_index = ~0,
+    .options = options,
+    .session_cb_vft = &cbs,
+    .name = format (0, "session_test_ct_tl_app"),
+  };
+  error = vnet_application_attach (&attach_args);
+  vec_free (attach_args.name);
+  SESSION_TEST ((error == 0), "app attached: %U", format_session_error, error);
+  app_index = attach_args.app_index;
+
+  options[APP_OPTIONS_FLAGS] |= APP_OPTIONS_FLAGS_IS_TRANSPORT_APP;
+  attach_args.name = format (0, "session_test_ct_tl_transport");
+  error = vnet_application_attach (&attach_args);
+  vec_free (attach_args.name);
+  SESSION_TEST ((error == 0), "transport attached: %U", format_session_error, error);
+  tp_index = attach_args.app_index;
+
+  options[APP_OPTIONS_FLAGS] &= ~APP_OPTIONS_FLAGS_IS_TRANSPORT_APP;
+  attach_args.name = format (0, "session_test_ct_tl_client");
+  error = vnet_application_attach (&attach_args);
+  vec_free (attach_args.name);
+  SESSION_TEST ((error == 0), "client attached: %U", format_session_error, error);
+  client_index = attach_args.app_index;
+
+  /* Transport listens for the app */
+  tp_wrk = application_get_default_worker (application_get (tp_index));
+  sep.is_ip4 = 1;
+  sep.ip.ip4.as_u32 = clib_host_to_net_u32 (0x7f000001);
+  sep.port = clib_host_to_net_u16 (1236);
+  sep.transport_proto = TRANSPORT_PROTO_TCP;
+  vnet_listen_args_t bind_args = {
+    .sep_ext = sep,
+    .app_index = tp_index,
+  };
+  error = vnet_listen (&bind_args);
+  SESSION_TEST ((error == 0), "transport listening: %U", format_session_error, error);
+
+  vnet_connect_args_t connect_args = {
+    .sep_ext = sep,
+    .app_index = client_index,
+  };
+  error = vnet_connect (&connect_args);
+  SESSION_TEST ((error == 0), "connect should start: %U", format_session_error, error);
+  while (!ct_tl_connected && ++tries < 100)
+    {
+      vlib_worker_thread_barrier_release (vm);
+      vlib_process_suspend (vm, 10e-3);
+      vlib_worker_thread_barrier_sync (vm);
+    }
+  SESSION_TEST ((ct_tl_connected && ct_tl_server_sh != SESSION_INVALID_HANDLE),
+		"transport should accept cut-through session");
+
+  s = session_get_from_handle (ct_tl_server_sh);
+  sm = segment_manager_get (segment_manager_handle_sm_index (s->rx_fifo->segment_handle));
+  SESSION_TEST ((sm->app_wrk_index == tp_wrk->wrk_index),
+		"cut-through fifos in a segment manager of the transport");
+
+  detach_args.app_index = client_index;
+  vnet_application_detach (&detach_args);
+  detach_args.app_index = tp_index;
+  vnet_application_detach (&detach_args);
+  detach_args.app_index = app_index;
+  vnet_application_detach (&detach_args);
+
+  return 0;
+}
+
 static u64 *session_test_ct_seg_handles;
 
 static int
@@ -6531,6 +6639,8 @@ session_test (vlib_main_t * vm,
 	res = session_test_ho_transport_cleanup (vm, input);
       else if (unformat (input, "ct-accept-detach"))
 	res = session_test_ct_accept_detach (vm, input);
+      else if (unformat (input, "ct-transport-listener"))
+	res = session_test_ct_transport_listener (vm, input);
       else if (unformat (input, "stopped-listener-accepts"))
 	res = session_test_stopped_listener_accepts (vm, input);
       else if (unformat (input, "ho-delete-rpc"))
@@ -6590,6 +6700,8 @@ session_test (vlib_main_t * vm,
 	  if ((res = session_test_ho_transport_cleanup (vm, input)))
 	    goto done;
 	  if ((res = session_test_ct_accept_detach (vm, input)))
+	    goto done;
+	  if ((res = session_test_ct_transport_listener (vm, input)))
 	    goto done;
 	  if ((res = session_test_stopped_listener_accepts (vm, input)))
 	    goto done;
