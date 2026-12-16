@@ -53,9 +53,9 @@ typedef struct
   const char version[64];
   const char version_required[64];
   const char overrides[256];
+  const char load_after[256];
   const char *early_init;
   const char *description;
-  char *load_after;
 } vlib_plugin_registration_t;
 
 /*
@@ -97,6 +97,7 @@ typedef struct
   /* plugin registration */
   vlib_plugin_registration_t *reg;
   char *version;
+  u8 is_r2;
 } plugin_info_t;
 
 typedef struct

@@ -14,6 +14,7 @@
 #include <vnet/ethernet/cli_types.h>
 
 #include <strings.h>
+#include <vppinfra/stack.h>
 #include <vppinfra/pcap.h>
 
 
@@ -161,8 +162,7 @@ format_pg_edit_group (u8 * s, va_list * va)
     {
       u8 *function_name;
       u8 *junk_after_name;
-      function_name = format (0, "%U%c", format_clib_elf_symbol_with_address,
-			      g->edit_function, 0);
+      function_name = format (0, "%U%c", format_clib_symbol_with_address, g->edit_function, 0);
       junk_after_name = function_name;
       while (*junk_after_name && *junk_after_name != ' ')
 	junk_after_name++;

@@ -8,7 +8,6 @@
 #include <vppinfra/lock.h>
 #include <vppinfra/hash.h>
 #include <vppinfra/stack.h>
-#include <vppinfra/elf_clib.h>
 
 typedef struct clib_mem_trace_main_t
 {

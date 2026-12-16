@@ -61,7 +61,6 @@
 # include <netinet/if_ether.h>
 #endif /* __KERNEL__ */
 
-#include <vppinfra/elf_clib.h>
 #include <vppinfra/stack.h>
 #include <vppinfra/format.h>
 #include <vppinfra/error.h>
@@ -510,7 +509,7 @@ format_backtrace (u8 *s, va_list *args)
 
 /* Is this qualification needed? */
 #if defined(CLIB_UNIX) && !defined(__APPLE__)
-      s = format (s, "#%-2d 0x%016lx %U\n", i, pc[i], format_clib_elf_symbol_with_address, pc[i]);
+      s = format (s, "#%-2d 0x%016lx %U\n", i, pc[i], format_clib_symbol_with_address, pc[i]);
 #else
       s = format (s, " %p\n", pc[i]);
 #endif

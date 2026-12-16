@@ -14,6 +14,7 @@
 #include <vppinfra/callback.h>
 #include <vppinfra/cpu.h>
 #include <vppinfra/elog.h>
+#include <vppinfra/stack.h>
 #include <unistd.h>
 #include <ctype.h>
 
@@ -1156,7 +1157,7 @@ save_memory_trace (vlib_main_t *vm, cli_ctx_t *ctx)
       clib_json_add_array (&j, "traceback");
       for (i = 0; i < ARRAY_LEN (t->callers) && t->callers[i]; i++)
 #if defined(CLIB_UNIX) && !defined(__APPLE__)
-	clib_json_add_string (&j, 0, "%U", format_clib_elf_symbol_with_address, t->callers[i]);
+	clib_json_add_string (&j, 0, "%U", format_clib_symbol_with_address, t->callers[i]);
 #else
 	clib_json_add_string (&j, 0, "%p", t->callers[i]);
 #endif
@@ -1572,68 +1573,6 @@ vlib_cli_register (vlib_main_t * vm, vlib_cli_command_t * c)
   vlib_cli_make_parent (cm, ci);
   return 0;
 }
-
-#if 0
-/* $$$ turn back on again someday, maybe */
-clib_error_t *
-vlib_cli_register_parse_rule (vlib_main_t * vm, vlib_cli_parse_rule_t * r_reg)
-{
-  vlib_cli_main_t *cm = &vm->cli_main;
-  vlib_cli_parse_rule_t *r;
-  clib_error_t *error = 0;
-  u8 *r_name;
-  uword *p;
-
-  if (!cm->parse_rule_index_by_name)
-    cm->parse_rule_index_by_name = hash_create_vec ( /* initial length */ 32,
-						    sizeof (r->name[0]),
-						    sizeof (uword));
-
-  /* Make vector copy of name. */
-  r_name = format (0, "%s", r_reg->name);
-
-  if ((p = hash_get_mem (cm->parse_rule_index_by_name, r_name)))
-    {
-      vec_free (r_name);
-      return clib_error_return (0, "duplicate parse rule name `%s'",
-				r_reg->name);
-    }
-
-  vec_add2 (cm->parse_rules, r, 1);
-  r[0] = r_reg[0];
-  r->name = (char *) r_name;
-  hash_set_mem (cm->parse_rule_index_by_name, r->name, r - cm->parse_rules);
-
-  return error;
-}
-
-static clib_error_t *vlib_cli_register_parse_rules (vlib_main_t * vm,
-						    vlib_cli_parse_rule_t *
-						    lo,
-						    vlib_cli_parse_rule_t *
-						    hi)
-  __attribute__ ((unused))
-{
-  clib_error_t *error = 0;
-  vlib_cli_parse_rule_t *r;
-
-  for (r = lo; r < hi; r = clib_elf_section_data_next (r, 0))
-    {
-      if (!r->name || strlen (r->name) == 0)
-	{
-	  error = clib_error_return (0, "parse rule with no name");
-	  goto done;
-	}
-
-      error = vlib_cli_register_parse_rule (vm, r);
-      if (error)
-	goto done;
-    }
-
-done:
-  return error;
-}
-#endif
 
 static clib_error_t *
 event_logger_trace_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)

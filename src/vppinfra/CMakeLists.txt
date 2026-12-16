@@ -73,7 +73,6 @@ set(VPPINFRA_SRCS
   cpu.c
   devicetree.c
   dlmalloc.c
-  elf.c
   elog.c
   error.c
   fifo.c
@@ -168,8 +167,6 @@ set(VPPINFRA_HEADERS
   devicetree.h
   dlist.h
   dlmalloc.h
-  elf_clib.h
-  elf.h
   elog.h
   error_bootstrap.h
   error.h
@@ -254,7 +251,6 @@ set(VPPINFRA_HEADERS
 
 if("${CMAKE_SYSTEM_NAME}" STREQUAL "Linux")
   list(APPEND VPPINFRA_SRCS
-    elf_clib.c
     linux/mem.c
     linux/sysfs.c
     linux/netns.c
@@ -265,7 +261,6 @@ if("${CMAKE_SYSTEM_NAME}" STREQUAL "Linux")
    )
 elseif("${CMAKE_SYSTEM_NAME}" STREQUAL "FreeBSD")
   list(APPEND VPPINFRA_SRCS
-    elf_clib.c
     freebsd/mem.c
    )
 endif()
@@ -286,7 +281,6 @@ if(VPP_BUILD_VPPINFRA_TESTS)
   foreach(test
     bihash_vec88
     dlist
-    elf
     elog
     fifo
     format

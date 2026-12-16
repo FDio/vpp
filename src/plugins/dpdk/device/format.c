@@ -14,6 +14,7 @@
 
 #include <dpdk/device/dpdk_priv.h>
 #include <vppinfra/error.h>
+#include <vppinfra/stack.h>
 
 #define foreach_dpdk_counter                    \
   _ (tx_frames_ok, opackets)                    \
@@ -333,14 +334,14 @@ format_dpdk_burst_fn (u8 *s, va_list *args)
   dpdk_device_t *xd = va_arg (*args, dpdk_device_t *);
   vlib_rx_or_tx_t dir = va_arg (*args, vlib_rx_or_tx_t);
   void *p;
-  clib_elf_symbol_t sym;
+  clib_symbol_t sym;
 
   p = (dir == VLIB_TX) ? rte_eth_fp_ops[xd->port_id].tx_pkt_burst :
 			 rte_eth_fp_ops[xd->port_id].rx_pkt_burst;
 
-  if (clib_elf_symbol_by_address (pointer_to_uword (p), &sym))
+  if (clib_symbol_by_address (pointer_to_uword (p), &sym))
     {
-      return format (s, "%s", clib_elf_symbol_name (&sym));
+      return format (s, "%s", sym.name);
     }
   else
     {

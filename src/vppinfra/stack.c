@@ -98,3 +98,47 @@ clib_stack_frame_get (clib_stack_frame_t *sf)
   return 0;
 #endif
 }
+
+/* Returns 1 if the address belongs to a known symbol, 0 otherwise */
+__clib_export int
+clib_symbol_by_address (uword address, clib_symbol_t *sym)
+{
+  Dl_info info;
+
+  /* Unlike dladdr, libunwind also finds static functions. The lookup by address
+   * is a macro and only recent versions have it. */
+#if HAVE_LIBUNWIND == 1 && defined(unw_get_proc_name_by_ip)
+  unw_word_t offset;
+  int r;
+
+  r = unw_get_proc_name_by_ip (unw_local_addr_space, address, sym->name, sizeof (sym->name),
+			       &offset, 0);
+  if (r == -UNW_ENOMEM)
+    memcpy (sym->name + sizeof (sym->name) - 4, "...", 4);
+
+  if (r == 0 || r == -UNW_ENOMEM)
+    {
+      sym->offset = offset;
+      return 1;
+    }
+#endif
+
+  if (dladdr (uword_to_pointer (address, void *), &info) == 0 || info.dli_sname == 0)
+    return 0;
+
+  snprintf (sym->name, sizeof (sym->name), "%s", info.dli_sname);
+  sym->offset = address - pointer_to_uword (info.dli_saddr);
+  return 1;
+}
+
+__clib_export u8 *
+format_clib_symbol_with_address (u8 *s, va_list *args)
+{
+  uword address = va_arg (*args, uword);
+  clib_symbol_t sym;
+
+  if (clib_symbol_by_address (address, &sym))
+    return format (s, "%s + 0x%wx", sym.name, sym.offset);
+
+  return format (s, "0x%wx", address);
+}

@@ -6,9 +6,11 @@
 
 #include <vlib/unix/plugin.h>
 #include <vppinfra/ptclosure.h>
-#include <vppinfra/elf.h>
 #include <dlfcn.h>
 #include <dirent.h>
+#include <fcntl.h>
+#include <link.h>
+#include <sys/mman.h>
 
 plugin_main_t vlib_plugin_main;
 
@@ -73,218 +75,275 @@ extract (u8 * sp, u8 * ep)
   return rv;
 }
 
+static int
+is_in_file (uword offset, uword size, uword file_size)
+{
+  return offset <= file_size && size <= file_size - offset;
+}
+
+typedef struct
+{
+  const u8 *data;
+  uword size;
+  const ElfW (Shdr) * sections, *strtab;
+  u32 n_sections;
+} elf_file_t;
+
+/* Returns 0 if the file is not a valid ELF file */
+static int
+elf_file_init (elf_file_t *ef, const u8 *file, uword file_size)
+{
+  const ElfW (Ehdr) *eh = (const void *) file;
+  u8 elf_class = sizeof (void *) == 8 ? ELFCLASS64 : ELFCLASS32;
+
+  /* file is too small to hold the ELF header */
+  if (file_size < sizeof (*eh))
+    return 0;
+
+  /* not an ELF file */
+  if (memcmp (eh->e_ident, ELFMAG, SELFMAG))
+    return 0;
+
+  /* 32-bit file on 64-bit VPP or the other way around */
+  if (eh->e_ident[EI_CLASS] != elf_class)
+    return 0;
+
+  /* unexpected section header size */
+  if (eh->e_shentsize != sizeof (*ef->sections))
+    return 0;
+
+  /* no section name table */
+  if (eh->e_shstrndx >= eh->e_shnum)
+    return 0;
+
+  /* section headers are not completely inside the file */
+  if (!is_in_file (eh->e_shoff, eh->e_shnum * sizeof (*ef->sections), file_size))
+    return 0;
+
+  *ef = (elf_file_t) {
+    .data = file,
+    .size = file_size,
+    .sections = (const void *) (file + eh->e_shoff),
+    .n_sections = eh->e_shnum,
+  };
+  ef->strtab = ef->sections + eh->e_shstrndx;
+
+  /* section name table is not completely inside the file */
+  if (!is_in_file (ef->strtab->sh_offset, ef->strtab->sh_size, file_size))
+    return 0;
+
+  return 1;
+}
+
+/* Returns 0 if the section has no data in the file */
+static const void *
+elf_section_data (const elf_file_t *ef, const ElfW (Shdr) * sh)
+{
+  if (sh->sh_type == SHT_NOBITS || !is_in_file (sh->sh_offset, sh->sh_size, ef->size))
+    return 0;
+
+  return ef->data + sh->sh_offset;
+}
+
+static const ElfW (Shdr) * find_elf_section (const elf_file_t *ef, const char *name)
+{
+  uword name_size = strlen (name) + 1;
+  const u8 *names = ef->data + ef->strtab->sh_offset;
+
+  for (u32 i = 0; i < ef->n_sections; i++)
+    {
+      const ElfW (Shdr) *sh = ef->sections + i;
+
+      /* not the section we are looking for */
+      if (!is_in_file (sh->sh_name, name_size, ef->strtab->sh_size) ||
+	  memcmp (names + sh->sh_name, name, name_size))
+	continue;
+
+      return elf_section_data (ef, sh) ? sh : 0;
+    }
+
+  return 0;
+}
+
+/* Find data by the address it has in the loaded file */
+static const void *
+elf_data_by_address (const elf_file_t *ef, uword address, uword size)
+{
+  for (u32 i = 0; i < ef->n_sections; i++)
+    {
+      const ElfW (Shdr) *sh = ef->sections + i;
+      const u8 *data;
+
+      if ((sh->sh_flags & SHF_ALLOC) == 0 || address < sh->sh_addr ||
+	  !is_in_file (address - sh->sh_addr, size, sh->sh_size))
+	continue;
+
+      data = elf_section_data (ef, sh);
+      if (data)
+	return data + (address - sh->sh_addr);
+    }
+
+  return 0;
+}
+
+/* Linkers store the value of a pointer either in place or in a relocation */
+static uword
+elf_pointer_value (const elf_file_t *ef, uword address, uword in_place)
+{
+  for (u32 i = 0; i < ef->n_sections; i++)
+    {
+      const ElfW (Shdr) *sh = ef->sections + i;
+      const ElfW (Rela) * r;
+
+      if (sh->sh_type != SHT_RELA || (r = elf_section_data (ef, sh)) == 0)
+	continue;
+
+      for (uword j = 0; j < sh->sh_size / sizeof (*r); j++)
+	if (r[j].r_offset == address)
+	  return r[j].r_addend;
+    }
+
+  return in_place;
+}
+
 /*
  * If a plugin .so contains a ".vlib_plugin_r2" section,
  * this function converts the vlib_plugin_r2_t to
  * a vlib_plugin_registration_t.
  */
-
-static clib_error_t *
-r2_to_reg (elf_main_t *em, vlib_plugin_r2_t *r2,
-	   vlib_plugin_registration_t *reg, elf_section_t *data_section)
+static vlib_plugin_registration_t *
+r2_to_reg (plugin_info_t *pi, const elf_file_t *ef, const ElfW (Shdr) * sh)
 {
-  uword data_segment_offset;
-  u8 *data;
+  vlib_plugin_registration_t *reg = 0;
+  vlib_plugin_r2_t r2;
 
-  /* It turns out that the strings land in the ".data" section */
-  data = elf_get_section_contents (em, data_section->index, 1);
+  if (sh->sh_size < sizeof (r2))
+    {
+      PLUGIN_LOG_ERR ("Bad r2 registration: %s: section too small", pi->name);
+      return 0;
+    }
 
-  /*
-   * Offsets in the ".vlib_plugin_r2" section
-   * need to have the data section base subtracted from them.
-   * The offset is in the first 8 bytes of the ".data" section
-   */
+  memcpy (&r2, elf_section_data (ef, sh), sizeof (r2));
 
-  data_segment_offset = *((uword *) data);
-
-  /* Relocate pointers, subtract data_segment_offset */
-#define _(a) r2->a.data_segment_offset -= data_segment_offset;
+#define _(f)                                                                                       \
+  const void *f = 0;                                                                               \
+  if (r2.f.length)                                                                                 \
+    {                                                                                              \
+      uword offset = STRUCT_OFFSET_OF (vlib_plugin_r2_t, f.data_segment_offset);                   \
+      f = elf_data_by_address (                                                                    \
+	ef, elf_pointer_value (ef, sh->sh_addr + offset, r2.f.data_segment_offset), r2.f.length);  \
+      if (f == 0)                                                                                  \
+	{                                                                                          \
+	  PLUGIN_LOG_ERR ("Bad r2 registration: %s: " #f " not found", pi->name);                  \
+	  return 0;                                                                                \
+	}                                                                                          \
+    }
   foreach_r2_string_field;
 #undef _
 
-  if (r2->version.length >= ARRAY_LEN (reg->version) - 1)
-    return clib_error_return (0, "Version string too long");
+  vec_validate (reg, 0);
+  reg->default_disabled = r2.default_disabled != 0;
 
-  if (r2->version_required.length >= ARRAY_LEN (reg->version_required) - 1)
-    return clib_error_return (0, "Version-required string too long");
+  /* coverity[WRITE_CONST_FIELD] */
+#define _(f)                                                                                       \
+  if (r2.f.length >= sizeof (reg->f))                                                              \
+    {                                                                                              \
+      PLUGIN_LOG_ERR ("Bad r2 registration: %s: " #f " too long", pi->name);                       \
+      vec_free (reg);                                                                              \
+      return 0;                                                                                    \
+    }                                                                                              \
+  if (f)                                                                                           \
+    memcpy ((void *) reg->f, f, r2.f.length);
+  _ (version)
+  _ (version_required)
+  _ (overrides)
+  _ (load_after)
+#undef _
 
-  if (r2->overrides.length >= ARRAY_LEN (reg->overrides) - 1)
-    return clib_error_return (0, "Override string too long");
+  if (early_init)
+    reg->early_init = (char *) format (0, "%.*s%c", (int) r2.early_init.length, early_init, 0);
 
-  /* Compatibility with C-initializer */
-  memcpy ((void *) reg->version, data + r2->version.data_segment_offset,
-	  r2->version.length);
-  memcpy ((void *) reg->version_required,
-	  data + r2->version_required.data_segment_offset,
-	  r2->version_required.length);
-  memcpy ((void *) reg->overrides, data + r2->overrides.data_segment_offset,
-	  r2->overrides.length);
+  if (description)
+    reg->description = (char *) format (0, "%.*s%c", (int) r2.description.length, description, 0);
 
-  if (r2->early_init.length > 0)
+  return reg;
+}
+
+/* Returns a copy of the registration as a vector, 0 on failure */
+static vlib_plugin_registration_t *
+read_plugin_registration (plugin_info_t *pi)
+{
+  vlib_plugin_registration_t *reg = 0;
+  const ElfW (Shdr) * sh;
+  elf_file_t ef;
+  struct stat st;
+  void *file;
+  int fd;
+
+  fd = open ((char *) pi->filename, O_RDONLY);
+  if (fd < 0)
     {
-      u8 *ei = 0;
-      vec_validate (ei, r2->early_init.length + 1);
-      memcpy (ei, data + r2->early_init.data_segment_offset,
-	      r2->early_init.length);
-      reg->early_init = (void *) ei;
+      PLUGIN_LOG_ERR ("Failed to open %s: %s", pi->filename, strerror (errno));
+      return 0;
     }
 
-  if (r2->description.length > 0)
+  if (fstat (fd, &st) < 0 || st.st_size == 0)
     {
-      u8 *desc = 0;
-      vec_validate (desc, r2->description.length + 1);
-      memcpy (desc, data + r2->description.data_segment_offset,
-	      r2->description.length);
-      reg->description = (void *) desc;
+      PLUGIN_LOG_ERR ("Not a plugin: %s", pi->name);
+      close (fd);
+      return 0;
     }
 
-  if (r2->load_after.length > 0)
+  file = mmap (0, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+  close (fd);
+
+  if (file == MAP_FAILED)
     {
-      u8 *load_after = 0;
-      vec_validate (load_after, r2->load_after.length + 1);
-      memcpy (load_after, data + r2->load_after.data_segment_offset, r2->load_after.length);
-      reg->load_after = (void *) load_after;
+      PLUGIN_LOG_ERR ("Failed to map %s: %s", pi->filename, strerror (errno));
+      return 0;
     }
-  vec_free (data);
-  return 0;
+
+  if (!elf_file_init (&ef, file, st.st_size))
+    PLUGIN_LOG_ERR ("Not a plugin: %s", pi->name);
+  else if ((sh = find_elf_section (&ef, ".vlib_plugin_r2")))
+    {
+      reg = r2_to_reg (pi, &ef, sh);
+      pi->is_r2 = 1;
+    }
+  else if ((sh = find_elf_section (&ef, ".vlib_plugin_registration")) == 0)
+    PLUGIN_LOG_ERR ("Not a plugin: %s", pi->name);
+  else if (sh->sh_size != sizeof (*reg))
+    PLUGIN_LOG_ERR ("vlib_plugin_registration size mismatch in plugin %s", pi->name);
+  else
+    {
+      vec_validate (reg, 0);
+      /* coverity[WRITE_CONST_FIELD] */
+      memcpy (reg, elf_section_data (&ef, sh), sizeof (*reg));
+    }
+
+  munmap (file, st.st_size);
+  return reg;
 }
 
 /*
- * inspect a (presumed) plugin.so file, looking for load order constraints.
- * Works with both .vlib_plugin_registration and .vlib_plugin_r2 initializers
+ * Inspect a (presumed) plugin.so file before it is loaded. On success pi->reg
+ * is a copy of the registration, where pointers are not relocated yet.
  */
-static int
-find_plugin_load_order_constraints (plugin_main_t *pm, plugin_info_t *pi, int from_early_init)
+static void
+inspect_one_plugin (plugin_main_t *pm, plugin_info_t *pi)
 {
-  clib_error_t *error;
-  elf_main_t em = { .skip_code_and_debug = 1 };
-  elf_section_t *section;
-  u8 *data;
   char *version_required;
   vlib_plugin_registration_t *reg;
-  vlib_plugin_r2_t *r2;
   plugin_config_t *pc = 0;
   uword *p;
 
-  if (elf_read_file (&em, (char *) pi->filename))
-    return -1;
+  reg = read_plugin_registration (pi);
+  if (reg == 0)
+    return;
 
-  /* New / improved (well, not really) registration structure? */
-  error = elf_get_section_by_name (&em, ".vlib_plugin_r2", &section);
-  if (error == 0)
-    {
-      elf_section_t *data_section;
-      elf_relocation_table_t *rt;
-      elf_relocation_with_addend_t *r;
-      elf_symbol_table_t *st;
-      elf64_symbol_t *sym, *symok = 0;
+  if (pm->plugins_default_disable)
+    reg->default_disabled = 1;
 
-      data = elf_get_section_contents (&em, section->index, 1);
-      r2 = (vlib_plugin_r2_t *) data;
-
-      error = elf_get_section_by_name (&em, ".data", &data_section);
-      if (error)
-	{
-	  clib_error_report (error);
-	  goto error;
-	}
-
-      // Find first symbol in .vlib_plugin_r2 section.
-      vec_foreach (st, em.symbol_tables)
-	{
-	  vec_foreach (sym, st->symbols)
-	    {
-	      if (sym->section_index == section->index)
-		{
-		  symok = sym;
-		  break;
-		}
-	    }
-	}
-
-      // Relocate section data as per relocation tables.
-      if (symok != 0)
-	{
-	  vec_foreach (rt, em.relocation_tables)
-	    {
-	      vec_foreach (r, rt->relocations)
-		{
-		  if (r->address >= symok->value && r->address < symok->value + symok->size)
-		    {
-		      *(uword *) ((void *) data + r->address - symok->value) +=
-			r->addend - data_section->header.exec_address;
-		    }
-		}
-	    }
-	}
-
-      reg = clib_mem_alloc (sizeof (*reg));
-      // coverity[WRITE_CONST_FIELD]: SUPPRESS
-      memset (reg, 0, sizeof (*reg));
-
-      reg->default_disabled = r2->default_disabled != 0;
-      error = r2_to_reg (&em, r2, reg, data_section);
-      if (error)
-	{
-	  PLUGIN_LOG_ERR ("Bad r2 registration: %s\n", (char *) pi->name);
-	  return -1;
-	}
-      if (pm->plugins_default_disable)
-	reg->default_disabled = 1;
-      goto process_reg;
-    }
-  else
-    {
-      elf_section_t *rodata_section;
-      uword rodata_segment_offset;
-
-      error = elf_get_section_by_name (&em, ".vlib_plugin_registration", &section);
-      if (error)
-	{
-	  elf_main_free (&em);
-	  return -1;
-	}
-
-      data = elf_get_section_contents (&em, section->index, 1);
-      reg = (vlib_plugin_registration_t *) data;
-
-      /*
-       * It turns out that the load-constraint string land
-       * in the ".rodata" section
-       */
-      error = elf_get_section_by_name (&em, ".rodata", &rodata_section);
-      if (error)
-	{
-	  clib_error_report (error);
-	  goto error;
-	}
-      rodata_segment_offset = rodata_section->header.exec_address;
-
-      if (pm->plugins_default_disable)
-	reg->default_disabled = 1;
-
-      if (reg->load_after)
-	{
-	  u8 *data = elf_get_section_contents (&em, rodata_section->index, 1);
-
-	  uword offset = (uword) (reg->load_after) - rodata_segment_offset;
-
-	  int i = 0, len = 0;
-	  while ((data + offset)[i] != 0)
-	    {
-	      len++;
-	      i++;
-	    }
-
-	  u8 *load_after = 0;
-	  vec_validate (load_after, len + 1);
-	  memcpy (load_after, (u8 *) data + offset, len);
-	  reg->load_after = (char *) load_after;
-	  vec_free (data);
-	}
-    }
-
-process_reg:
   p = hash_get_mem (pm->config_index_by_name, pi->name);
   if (p)
     {
@@ -292,18 +351,18 @@ process_reg:
       if (pc->is_disabled)
 	{
 	  PLUGIN_LOG_NOTICE ("Plugin disabled: %s", pi->name);
-	  goto error;
+	  goto done;
 	}
       if (reg->default_disabled && pc->is_enabled == 0)
 	{
 	  PLUGIN_LOG_NOTICE ("Plugin disabled (default): %s", pi->name);
-	  goto error;
+	  goto done;
 	}
     }
   else if (reg->default_disabled)
     {
       PLUGIN_LOG_NOTICE ("Plugin disabled (default): %s", pi->name);
-      goto error;
+      goto done;
     }
 
   version_required =
@@ -317,7 +376,7 @@ process_reg:
       if (!(pc && pc->skip_version_check == 1))
 	{
 	  vec_free (version_required);
-	  goto error;
+	  goto done;
 	}
     }
 
@@ -367,217 +426,24 @@ process_reg:
     }
   vec_free (version_required);
 
-  vec_validate (pi->reg, 0);
-  // coverity[WRITE_CONST_FIELD]: SUPPRESS
-  memcpy (pi->reg, reg, sizeof (*reg));
+  pi->reg = reg;
   pi->version = str_array_to_vec ((char *) &reg->version, sizeof (reg->version));
-  if (reg->load_after)
-    pi->reg->load_after = (char *) format (0, "%s", reg->load_after);
+  return;
 
-  vec_free (data);
-  elf_main_free (&em);
-  return 0;
-
-error:
-  vec_free (data);
-  elf_main_free (&em);
-  return -1;
+done:
+  vec_free (reg);
 }
 
 static int
-load_one_plugin (plugin_main_t * pm, plugin_info_t * pi, int from_early_init)
+load_one_plugin (plugin_main_t *pm, plugin_info_t *pi)
 {
   void *handle;
-  int reread_reg = 1;
   clib_error_t *error;
-  elf_main_t em = { .skip_code_and_debug = 1 };
-  elf_section_t *section;
-  u8 *data;
-  char *version_required;
-  vlib_plugin_registration_t *reg;
-  vlib_plugin_r2_t *r2;
-  plugin_config_t *pc = 0;
-  uword *p;
+  vlib_plugin_registration_t *reg = pi->reg;
 
-  if (elf_read_file (&em, (char *) pi->filename))
+  /* Not a plugin, disabled or wrong version */
+  if (reg == 0)
     return -1;
-
-  /* New / improved (well, not really) registration structure? */
-  error = elf_get_section_by_name (&em, ".vlib_plugin_r2", &section);
-  if (error == 0)
-    {
-      elf_section_t *data_section;
-      elf_relocation_table_t *rt;
-      elf_relocation_with_addend_t *r;
-      elf_symbol_table_t *st;
-      elf64_symbol_t *sym, *symok = 0;
-
-      data = elf_get_section_contents (&em, section->index, 1);
-      r2 = (vlib_plugin_r2_t *) data;
-
-      error = elf_get_section_by_name (&em, ".data", &data_section);
-      if (error)
-	{
-	  clib_error_report (error);
-	  goto error;
-	}
-
-      // Find first symbol in .vlib_plugin_r2 section.
-      vec_foreach (st, em.symbol_tables)
-	{
-	  vec_foreach (sym, st->symbols)
-	    {
-	      if (sym->section_index == section->index)
-		{
-		  symok = sym;
-		  break;
-		}
-	    }
-	}
-
-      // Relocate section data as per relocation tables.
-      if (symok != 0)
-	{
-	  vec_foreach (rt, em.relocation_tables)
-	    {
-	      vec_foreach (r, rt->relocations)
-		{
-		  if (r->address >= symok->value &&
-		      r->address < symok->value + symok->size)
-		    {
-		      *(uword *) ((void *) data + r->address - symok->value) +=
-			r->addend - data_section->header.exec_address;
-		    }
-		}
-	    }
-	}
-
-      reg = clib_mem_alloc (sizeof (*reg));
-      memset (reg, 0, sizeof (*reg));
-
-      reg->default_disabled = r2->default_disabled != 0;
-      error = r2_to_reg (&em, r2, reg, data_section);
-      if (error)
-	{
-	  PLUGIN_LOG_ERR ("Bad r2 registration: %s\n", (char *) pi->name);
-	  return -1;
-	}
-      if (pm->plugins_default_disable)
-	reg->default_disabled = 1;
-      reread_reg = 0;
-      goto process_reg;
-    }
-  else
-    clib_error_free (error);
-
-  error = elf_get_section_by_name (&em, ".vlib_plugin_registration",
-				   &section);
-  if (error)
-    {
-      PLUGIN_LOG_ERR ("Not a plugin: %s\n", (char *) pi->name);
-      return -1;
-    }
-
-  data = elf_get_section_contents (&em, section->index, 1);
-  reg = (vlib_plugin_registration_t *) data;
-
-  if (vec_len (data) != sizeof (*reg))
-    {
-      PLUGIN_LOG_ERR ("vlib_plugin_registration size mismatch in plugin %s\n",
-		      (char *) pi->name);
-      goto error;
-    }
-
-  if (pm->plugins_default_disable)
-    reg->default_disabled = 1;
-
-process_reg:
-  p = hash_get_mem (pm->config_index_by_name, pi->name);
-  if (p)
-    {
-      pc = vec_elt_at_index (pm->configs, p[0]);
-      if (pc->is_disabled)
-	{
-	  PLUGIN_LOG_NOTICE ("Plugin disabled: %s", pi->name);
-	  goto error;
-	}
-      if (reg->default_disabled && pc->is_enabled == 0)
-	{
-	  PLUGIN_LOG_NOTICE ("Plugin disabled (default): %s", pi->name);
-	  goto error;
-	}
-    }
-  else if (reg->default_disabled)
-    {
-      PLUGIN_LOG_NOTICE ("Plugin disabled (default): %s", pi->name);
-      goto error;
-    }
-
-  version_required = str_array_to_vec ((char *) &reg->version_required,
-				       sizeof (reg->version_required));
-
-  if ((strlen (version_required) > 0) &&
-      (strncmp (vlib_plugin_app_version, version_required,
-		strlen (version_required))))
-    {
-      PLUGIN_LOG_ERR ("Plugin %s version mismatch: %s != %s",
-		      pi->name, vlib_plugin_app_version,
-		      reg->version_required);
-      if (!(pc && pc->skip_version_check == 1))
-	{
-	  vec_free (version_required);
-	  goto error;
-	}
-    }
-
-  /*
-   * Collect names of plugins overridden (disabled) by the
-   * current plugin.
-   */
-  if (reg->overrides[0])
-    {
-      const char *overrides = reg->overrides;
-      u8 *override_name_copy, *overridden_by_name_copy;
-      u8 *sp, *ep;
-      uword *p;
-
-      sp = ep = (u8 *) overrides;
-
-      while (1)
-	{
-	  if (*sp == 0
-	      || (sp >= (u8 *) overrides + ARRAY_LEN (reg->overrides)))
-	    break;
-	  if (*sp == ' ' || *sp == ',')
-	    {
-	      sp++;
-	      continue;
-	    }
-	  ep = sp;
-	  while (*ep && *ep != ' ' && *ep != ',' &&
-		 ep < (u8 *) overrides + ARRAY_LEN (reg->overrides))
-	    ep++;
-	  if (*ep == ' ' || *ep == ',')
-	    ep--;
-
-	  override_name_copy = extract (sp, ep);
-
-
-	  p = hash_get_mem (pm->plugin_overrides_by_name_hash,
-			    override_name_copy);
-	  /* Already overridden... */
-	  if (p)
-	    vec_free (override_name_copy);
-	  else
-	    {
-	      overridden_by_name_copy = format (0, "%s%c", pi->name, 0);
-	      hash_set_mem (pm->plugin_overrides_by_name_hash,
-			    override_name_copy, overridden_by_name_copy);
-	    }
-	  sp = *ep ? ep + 1 : ep;
-	}
-    }
-  vec_free (version_required);
 
 #if defined(RTLD_DEEPBIND)
   handle = dlopen ((char *) pi->filename,
@@ -590,17 +456,18 @@ process_reg:
     {
       PLUGIN_LOG_ERR ("%s", dlerror ());
       PLUGIN_LOG_ERR ("Failed to load plugin '%s'", pi->name);
-      goto error;
+      return -1;
     }
 
   pi->handle = handle;
 
-  if (reread_reg)
-    reg = dlsym (pi->handle, "vlib_plugin_registration");
-
-  pi->reg = reg;
-  pi->version = str_array_to_vec ((char *) &reg->version,
-				  sizeof (reg->version));
+  /* Replace the copy with the relocated registration */
+  if (!pi->is_r2)
+    {
+      vec_free (pi->reg);
+      reg = dlsym (pi->handle, "vlib_plugin_registration");
+      pi->reg = reg;
+    }
 
   if (reg->early_init)
     {
@@ -621,7 +488,7 @@ process_reg:
 	      clib_error_free (error);
 	      dlclose (pi->handle);
 	      pi->handle = 0;
-	      goto error;
+	      return -1;
 	    }
 	}
       else
@@ -634,14 +501,7 @@ process_reg:
   else
     PLUGIN_LOG_NOTICE ("Loaded plugin: %s", pi->name);
 
-  vec_free (data);
-  elf_main_free (&em);
   return 0;
-
-error:
-  vec_free (data);
-  elf_main_free (&em);
-  return -1;
 }
 
 static u8 **
@@ -675,11 +535,11 @@ split_plugin_load_constraints (plugin_info_t *pi)
 {
   int i;
   u8 **rv = 0;
-  u8 *path = (u8 *) (pi->reg->load_after);
+  const char *path = pi->reg->load_after;
   u8 *this = 0;
   int this_len;
 
-  for (i = 0; i < vec_len (path); i++)
+  for (i = 0; i < ARRAY_LEN (pi->reg->load_after) && path[i]; i++)
     {
       if (path[i] != ',')
 	{
@@ -826,11 +686,11 @@ vlib_load_new_plugins (plugin_main_t * pm, int from_early_init)
   hash_free (pm->plugin_by_name_hash);
   pm->plugin_by_name_hash = hash_create_string (0, sizeof (uword));
 
-  /* Inspect all plugins for load order constraints */
+  /* Inspect all plugins before loading any of them */
   for (i = 0; i < vec_len (pm->plugin_info); i++)
     {
       pi = vec_elt_at_index (pm->plugin_info, i);
-      find_plugin_load_order_constraints (pm, pi, from_early_init);
+      inspect_one_plugin (pm, pi);
       hash_set_mem (pm->plugin_by_name_hash, pi->name, pi - pm->plugin_info);
     }
 
@@ -844,7 +704,7 @@ vlib_load_new_plugins (plugin_main_t * pm, int from_early_init)
     {
       pi = vec_elt_at_index (pm->plugin_info, i);
 
-      if (load_one_plugin (pm, pi, from_early_init))
+      if (load_one_plugin (pm, pi))
 	{
 	  /* Make a note of any which fail to load */
 	  vec_add1 (not_loaded_indices, i);
@@ -952,7 +812,7 @@ plugin_load_order (plugin_main_t *pm)
       pi = vec_elt_at_index (pm->plugin_info, i);
 
       /* No load order constraints? Skip this one */
-      if (!pi->reg || !pi->reg->load_after)
+      if (!pi->reg || pi->reg->load_after[0] == 0)
 	continue;
 
       load_afters = split_plugin_load_constraints (pi);
@@ -1097,7 +957,7 @@ vlib_plugins_show_cmd_fn (vlib_main_t *vm, cli_ctx_t *ctx)
       pi = vec_elt_at_index (pm->plugin_info, index);
       s = format (s, "%3d. %-40s %-32s %s\n", index + 1, pi->name, pi->version,
 		  (pi->reg && pi->reg->description) ? pi->reg->description : "");
-      if (verbose && pi->reg && pi->reg->load_after)
+      if (verbose && pi->reg && pi->reg->load_after[0])
 	s = format (s, "   must load after %s\n", pi->reg->load_after);
     }
 

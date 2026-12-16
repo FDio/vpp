@@ -1171,9 +1171,6 @@ vlib_unix_main (int argc, char *argv[], u8 *startup_config)
     }
   unformat_free (&input);
 
-  /* always load symbols, for signal handler and mheap memory get/put backtrace */
-  clib_elf_main_init (vgm->exec_path);
-
   vec_validate (vlib_thread_stacks, 0);
   vlib_thread_stack_init (0);
 
