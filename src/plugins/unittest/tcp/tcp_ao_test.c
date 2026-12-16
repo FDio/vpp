@@ -716,6 +716,23 @@ tcp_ao_test_md5_available (vlib_main_t *vm)
   return op.status == VNET_CRYPTO_OP_STATUS_COMPLETED;
 }
 
+static clib_error_t *
+tcp_ao_test_md5_available_command_fn (vlib_main_t *vm, unformat_input_t *input,
+				      vlib_cli_command_t *cmd)
+{
+  if (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
+    return clib_error_return (0, "unknown input `%U'", format_unformat_error, input);
+
+  vlib_cli_output (vm, "MD5 %s", tcp_ao_test_md5_available (vm) ? "available" : "unavailable");
+  return 0;
+}
+
+VLIB_CLI_COMMAND (tcp_ao_test_md5_available_command, static) = {
+  .path = "test tcp md5-available",
+  .short_help = "test tcp md5-available",
+  .function = tcp_ao_test_md5_available_command_fn,
+};
+
 static int
 tcp_ao_test_e2e (vlib_main_t *vm)
 {
