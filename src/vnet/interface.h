@@ -1227,6 +1227,7 @@ typedef struct
 } vnet_pcap_dispatch_trace_args_t;
 
 int vnet_pcap_dispatch_trace_configure (vnet_pcap_dispatch_trace_args_t *);
+int vnet_pcap_rx_tap_enable_disable (u32 sw_if_index, int enable_disable);
 
 u8 *format_vnet_interface_eeprom_type (u8 *s, va_list *args) __clib_va_args ("u32");
 

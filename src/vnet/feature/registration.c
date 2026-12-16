@@ -140,6 +140,7 @@ vnet_feature_arc_init (vlib_main_t * vm,
   char **feature_nodes = 0;
   hash_pair_t *hp;
   u8 **keys_to_delete = 0;
+  u8 **runs_first = 0;
 
   index_by_name = hash_create_string (0, sizeof (uword));
   reg_by_index = hash_create (0, sizeof (uword));
@@ -181,6 +182,13 @@ vnet_feature_arc_init (vlib_main_t * vm,
       while (these_constraints && these_constraints[0])
 	{
 	  this_constraint_c = these_constraints[0];
+
+	  if (0 == clib_strcmp (this_constraint_c, VNET_FEATURES_FIRST))
+	    {
+	      vec_add1 (runs_first, vec_dup (node_name));
+	      these_constraints++;
+	      continue;
+	    }
 
 	  constraint_tuple = format (0, "%s,%s%c", node_name,
 				     this_constraint_c, 0);
@@ -279,6 +287,21 @@ vnet_feature_arc_init (vlib_main_t * vm,
       /* add a before b to the original set of constraints */
       orig[a_index][b_index] = 1;
     }
+
+  /* Expand VNET_FEATURES_FIRST ("run before all") constraints */
+  for (i = 0; i < vec_len (runs_first); i++)
+    {
+      p = hash_get_mem (index_by_name, runs_first[i]);
+      ASSERT (p != 0);
+      a_index = p[0];
+
+      for (j = 0; j < n_features; j++)
+	if (j != a_index)
+	  orig[a_index][j] = 1;
+
+      vec_free (runs_first[i]);
+    }
+  vec_free (runs_first);
 
   /* Compute the positive transitive closure of the original constraints */
   closure = clib_ptclosure (orig);
