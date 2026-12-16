@@ -387,9 +387,20 @@ http2_schedule_rst_stream (http_ctx_t *hc, u32 stream_id, http2_error_t error)
   http2_conn_schedule (hc, hc->c_thread_index);
 }
 
+static_always_inline bool
+http2_transport_tx_closed (const http_ctx_t *hc)
+{
+  /* A peer FIN leaves the session TRANSPORT_CLOSING and TX can still run. */
+  const session_t *ts = session_get_from_handle (hc->hc_tc_session_handle);
+  return ts->session_state >= SESSION_STATE_TRANSPORT_CLOSED;
+}
+
 always_inline void
 http2_schedule_end_stream (http_ctx_t *hc, u32 stream_id)
 {
+  if (http2_transport_tx_closed (hc))
+    return;
+
   http_worker_t *wrk = http_worker_get (hc->c_thread_index);
   u64 key = http2_end_stream_key (hc, stream_id);
   ASSERT (!hash_get (wrk->h2_pending_end_streams, key));
@@ -1818,6 +1829,11 @@ http2_update_time_callback (f64 now, u8 thread_index)
       hc = clib_llist_elt (wrk->ctx_pool, ci);
       ASSERT (!(hc->flags & HTTP_CONN_F_TS_DESCHED));
       clib_llist_remove (wrk->ctx_pool, sched_list, hc);
+
+      /* Transport deletion can precede delivery of the cleanup notification. */
+
+      if (PREDICT_FALSE (http2_transport_tx_closed (hc)))
+	return;
 
       new_he = clib_llist_elt (wrk->ctx_pool, hc->new_tx_streams);
       old_he = clib_llist_elt (wrk->ctx_pool, hc->old_tx_streams);
@@ -4315,6 +4331,7 @@ http2_conn_connect_stream_callback (http_ctx_t *hc, u32 *req_index)
 static void
 http2_conn_cleanup_callback (http_ctx_t *hc)
 {
+  http_worker_t *wrk = http_worker_get (hc->c_thread_index);
   u32 req_index, stream_id, *req_index_p, *req_indices = 0;
   http_ctx_t *req;
 
@@ -4322,6 +4339,9 @@ http2_conn_cleanup_callback (http_ctx_t *hc)
 
   if (hc->flags & HTTP_CONN_F_NEED_REINIT)
     return;
+
+  if (clib_llist_elt_is_linked (hc, sched_list))
+    clib_llist_remove (wrk->ctx_pool, sched_list, hc);
 
   hash_foreach (stream_id, req_index, hc->req_by_stream_id,
 		({ vec_add1 (req_indices, req_index); }));
