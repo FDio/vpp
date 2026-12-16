@@ -1,0 +1,27 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "8c7c5c80_329b218f",
+        "filename": "test/hs-test/tcp_cc_comparison_test.go",
+        "patchSetId": 1
+      },
+      "lineNbr": 16,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-16T15:28:30Z",
+      "side": 1,
+      "message": "this name overlap with another",
+      "range": {
+        "startLine": 16,
+        "startChar": 21,
+        "endLine": 16,
+        "endChar": 36
+      },
+      "revId": "0357ec81f4839a1dc823fd7de98be414b3d4a970",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
