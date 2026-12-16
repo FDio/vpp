@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "cac212f2_e07635ba",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 3
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 2267
+      },
+      "writtenOn": "2026-12-16T23:25:38Z",
+      "side": 1,
+      "message": "Please recheck this change, the test should now pass given that the alignent fix is now merged (https://gerrit.fd.io/r/c/vpp/+/47823)",
+      "revId": "719342d2bbc8e5eb27e6da9de0522051c5213572",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}

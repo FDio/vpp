@@ -16,6 +16,24 @@
       "message": "the feature name should be \u0027tests\u0027",
       "revId": "6634f0ced633109bc69c28ca2a23c454b8e75538",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "d02dbed9_89ed04a6",
+        "filename": "/COMMIT_MSG",
+        "patchSetId": 1
+      },
+      "lineNbr": 7,
+      "author": {
+        "id": 2267
+      },
+      "writtenOn": "2026-12-16T23:25:38Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "68d367aa_e521d2b6",
+      "revId": "6634f0ced633109bc69c28ca2a23c454b8e75538",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
