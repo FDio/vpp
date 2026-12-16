@@ -344,7 +344,12 @@ class TestAbf(VppTestCase):
         #
         # now expect packets forwarded.
         #
+        matched = self.statistics.get_err_counter("/err/abf-input-ip6/matched")
         self.send_and_expect(self.pg0, p * NUM_PKTS, self.pg1)
+        self.assertEqual(
+            self.statistics.get_err_counter("/err/abf-input-ip6/matched"),
+            matched + NUM_PKTS,
+        )
 
     def test_abf4_deny(self):
         """IPv4 ACL Deny Rule"""
