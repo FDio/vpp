@@ -18,11 +18,14 @@ import (
 )
 
 func init() {
-	RegisterQuicTests(QuicAlpnMatchTest, QuicClientHelloRetryTest, QuicAlpnOverlapMatchTest,
-		QuicAlpnServerPriorityMatchTest, QuicAlpnMismatchTest,
-		QuicAlpnEmptyServerListTest, QuicAlpnEmptyClientListTest, QuicBuiltinVperfZeroCopyTest,
-		QuicBuiltinVperfBidirectionalZeroCopyTest, QuicBuiltinVperfTest, QuicBuiltinVperfBidirectionalTest,
-		QuicReorderTest, QuicCrlRejectThenAllowTest, QuicPeerCertCloseTest, QuicServerNameTest)
+	RegisterQuicSuite("QuicSuiteZeroCopy", QuicBuiltinVperfZeroCopyTest,
+		QuicBuiltinVperfBidirectionalZeroCopyTest)
+	RegisterQuicSuite("QuicSuiteVperf", QuicBuiltinVperfTest, QuicBuiltinVperfBidirectionalTest,
+		QuicReorderTest)
+	RegisterQuicSuite("QuicSuiteMisc", QuicAlpnMatchTest, QuicClientHelloRetryTest,
+		QuicAlpnOverlapMatchTest, QuicAlpnServerPriorityMatchTest, QuicAlpnMismatchTest,
+		QuicAlpnEmptyServerListTest, QuicAlpnEmptyClientListTest, QuicCrlRejectThenAllowTest,
+		QuicPeerCertCloseTest, QuicServerNameTest)
 	RegisterQuicMWTests(QuicCpsMWTest, QuicEngineObjectCountMigrationMWTest)
 	RegisterNoTopoSuite("NoTopoSuiteQuic", QuicFailedHandshakeTest, QuicCryptoContextTest, QuicRxDatagramSizeTest,
 		QuicEngineObjectCountTest, QuicConnectFailureTest, QuicStreamCloseTest, QuicStreamResetCloseTest)

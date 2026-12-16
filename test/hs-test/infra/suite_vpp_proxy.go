@@ -46,7 +46,6 @@ type VppProxySuite struct {
 	}
 }
 
-var vppProxyTests = map[string][]func(s *VppProxySuite){}
 var vppProxySoloTests = map[string][]func(s *VppProxySuite){}
 var vppProxyMWTests = map[string][]func(s *VppProxySuite){}
 var vppProxyStartupConfigs = map[string]Stanza{}
@@ -59,9 +58,6 @@ func SetVppProxyTestStartupConfig(config Stanza, tests ...func(s *VppProxySuite)
 	}
 }
 
-func RegisterVppProxyTests(tests ...func(s *VppProxySuite)) {
-	vppProxyTests[GetTestFilename()] = tests
-}
 func RegisterVppProxySoloTests(tests ...func(s *VppProxySuite)) {
 	vppProxySoloTests[GetTestFilename()] = tests
 }
@@ -261,24 +257,24 @@ func handleConn(conn net.Conn) {
 	}
 }
 
-var _ = Describe("VppProxySuite", Ordered, ContinueOnFailure, Label("VPPproxy", "Proxy"), func() {
-	var s VppProxySuite
-	BeforeAll(func() {
-		s.SetupSuite()
-	})
-	BeforeEach(func() {
-		s.SetupTest(vppProxyStartupConfigs[CurrentSpecReport().LeafNodeText])
-	})
-	AfterAll(func() {
-		s.TeardownSuite()
-	})
-	AfterEach(func() {
-		s.TeardownTest()
-	})
+func RegisterVppProxySuite(name string, tests ...func(s *VppProxySuite)) {
+	filename := GetTestFilename()
+	Describe(name, Ordered, ContinueOnFailure, Label("VPPproxy", "Proxy"), func() {
+		var s VppProxySuite
+		BeforeAll(func() {
+			s.SetupSuite()
+		})
+		BeforeEach(func() {
+			s.SetupTest(vppProxyStartupConfigs[CurrentSpecReport().LeafNodeText])
+		})
+		AfterAll(func() {
+			s.TeardownSuite()
+		})
+		AfterEach(func() {
+			s.TeardownTest()
+		})
 
-	for filename, tests := range vppProxyTests {
 		for _, test := range tests {
-			test := test
 			pc := reflect.ValueOf(test).Pointer()
 			funcValue := runtime.FuncForPC(pc)
 			testName := filename + "/" + strings.Split(funcValue.Name(), ".")[2]
@@ -287,8 +283,8 @@ var _ = Describe("VppProxySuite", Ordered, ContinueOnFailure, Label("VPPproxy", 
 				test(&s)
 			}, SpecTimeout(TestTimeout))
 		}
-	}
-})
+	})
+}
 
 var _ = Describe("VppProxySuiteSolo", Ordered, ContinueOnFailure, Serial, Label("VPPproxy", "Proxy"), func() {
 	var s VppProxySuite

@@ -9,7 +9,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 )
 
-var vperfTests = map[string][]func(s *VperfSuite){}
 var vperfHttpTests = map[string][]func(s *VperfSuite){}
 var vperfSoloTests = map[string][]func(s *VperfSuite){}
 var vperfManualTests = map[string][]func(s *VperfSuite){}
@@ -19,8 +18,8 @@ type VperfSuite struct {
 	TapSuite
 }
 
-func RegisterVperfTests(tests ...func(s *VperfSuite)) {
-	vperfTests[GetTestFilename()] = tests
+func RegisterVperfSuite(name string, tests ...func(s *VperfSuite)) {
+	describeVperfSuite(name, map[string][]func(s *VperfSuite){GetTestFilename(): tests}, false)
 }
 func RegisterVperfHttpTests(tests ...func(s *VperfSuite)) {
 	vperfHttpTests[GetTestFilename()] = tests
@@ -35,7 +34,6 @@ func RegisterVperfMWTests(tests ...func(s *VperfSuite)) {
 	vperfMWTests[GetTestFilename()] = tests
 }
 
-var _ = describeVperfSuite("VperfSuite", vperfTests, false)
 var _ = describeVperfSuite("VperfSuiteHttp", vperfHttpTests, false)
 var _ = describeVperfSuite("VperfSuiteManual", vperfManualTests, true)
 

@@ -17,7 +17,8 @@ func init() {
 		LdpCutThruLateThreadTest, LdpCutThruCloseBlockedTest, VclCutThruEpollAddClosedSessionTest)
 	RegisterNoTopoMWTests(RedisCutThruMWTest, LdpIperfTcpCutThruMWTest, LdpIperfUdpCutThruMWTest,
 		BuiltinVperfVclClientCutThruMWTest)
-	RegisterVppProxyTests(LdpWgetVppProxyNginxCutThruTest, LdpWgetVppProxyNginxCutThruSmallFifoTest)
+	RegisterVppProxySuite("VppProxySuiteCutThru", LdpWgetVppProxyNginxCutThruTest,
+		LdpWgetVppProxyNginxCutThruSmallFifoTest)
 }
 
 func RedisCutThruTest(s *NoTopoSuite) {

@@ -20,18 +20,23 @@ import (
 )
 
 func init() {
-	RegisterHttpStaticSrvTests(HttpStaticMovedTest, HttpStaticNotFoundTest, HttpStaticBuildInUrlGetIfStatsTest, HttpStaticBuildInUrlPostIfStatsTest,
-		HttpStaticChunkedGetTest, HttpStaticChunkedRequestRejectedTest,
-		HttpStaticHttp2StreamedGetTest, HttpStaticHttp3StreamedGetTest,
-		HttpStaticHttp3StreamedGetBodyLimitTest, HttpStaticHttp3StreamedGetResetTest,
-		HttpStaticBodyReaderReuseTest, HttpStaticHttp3StreamedGetUrlHandlerTest,
-		HttpStaticPostTest, HttpStaticBuildInUrlGetIfListTest, HttpStaticBuildInUrlGetVersionTest,
-		HttpStaticMacTimeTest, HttpStaticBuildInUrlGetVersionVerboseTest, HttpStaticPathSanitizationTest, HttpStaticFileHandlerTest, HttpStaticFileHandlerDefaultMaxAgeTest,
-		HttpStaticFileHandlerWrkTest, HttpStaticUrlHandlerWrkTest, HttpStaticHttp1OnlyTest, HttpStaticRedirectTest, HttpStaticPromTest, PromConcurrentConnectionsTest,
-		PromConsecutiveConnectionsTest, HttpStaticListenerAddDelTest, HttpStaticListenerAddDelMismatchTest,
+	RegisterHttpStaticSrvSuite("HttpStaticSrvSuiteWrk", HttpStaticFileHandlerWrkTest,
+		HttpStaticUrlHandlerWrkTest)
+	RegisterHttpStaticSrvSuite("HttpStaticSrvSuiteProm", HttpStaticPromTest,
+		PromConcurrentConnectionsTest, PromConsecutiveConnectionsTest)
+	RegisterHttpStaticSrvSuite("HttpStaticSrvSuiteMisc", HttpStaticMovedTest, HttpStaticNotFoundTest,
+		HttpStaticBuildInUrlGetIfStatsTest, HttpStaticBuildInUrlPostIfStatsTest, HttpStaticChunkedGetTest,
+		HttpStaticChunkedRequestRejectedTest, HttpStaticHttp2StreamedGetTest,
+		HttpStaticHttp3StreamedGetTest, HttpStaticHttp3StreamedGetBodyLimitTest,
+		HttpStaticHttp3StreamedGetResetTest, HttpStaticBodyReaderReuseTest,
+		HttpStaticHttp3StreamedGetUrlHandlerTest, HttpStaticPostTest, HttpStaticBuildInUrlGetIfListTest,
+		HttpStaticBuildInUrlGetVersionTest, HttpStaticMacTimeTest,
+		HttpStaticBuildInUrlGetVersionVerboseTest, HttpStaticPathSanitizationTest,
+		HttpStaticFileHandlerTest, HttpStaticFileHandlerDefaultMaxAgeTest, HttpStaticHttp1OnlyTest,
+		HttpStaticRedirectTest, HttpStaticListenerAddDelTest, HttpStaticListenerAddDelMismatchTest,
 		HttpStaticAltSvcNoHdrTest, HttpStaticAltSvcInvalidPortTest, HttpStaticAltSvcBorderlinePortTest,
-		HttpStaticAltSvcHttp1Test, HttpStaticAltSvcHttps1Test, HttpStaticAltSvcHttp2Test, HttpStaticAltSvcHttps2Test,
-		HttpStaticAltSvcListenerNoHdrTest, HttpStaticAltSvcListenerDelTest)
+		HttpStaticAltSvcHttp1Test, HttpStaticAltSvcHttps1Test, HttpStaticAltSvcHttp2Test,
+		HttpStaticAltSvcHttps2Test, HttpStaticAltSvcListenerNoHdrTest, HttpStaticAltSvcListenerDelTest)
 	RegisterHttpStaticSrvSoloTests(PromMemLeakTest)
 }
 

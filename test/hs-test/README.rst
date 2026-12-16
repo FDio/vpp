@@ -141,9 +141,9 @@ Parallel suite groups
 ---------------------
 
 Ginkgo schedules each top-level ``Ordered`` suite on one worker. HTTP/1,
-H2Spec server checks, Vperf, NoTopo, VCL, LDP, veth, and HSI use several
-independently scheduled suites so the groups can run concurrently with
-``PARALLEL=auto``.
+H2Spec server checks, Vperf, NoTopo, VCL, LDP, veth, HSI, VPP proxy, TLS,
+QUIC, and the HTTP static server use several independently scheduled suites
+so the groups can run concurrently with ``PARALLEL=auto``.
 
 * In ``http1_test.go``, add new tests to the existing ``RegisterHttp1Suite``
   call for the relevant group. Use ``Http1Suite`` for core protocol and server
@@ -156,7 +156,9 @@ independently scheduled suites so the groups can run concurrently with
   lists feed ``H2SpecSuite``, ``H2SpecSuiteGeneric``, ``H2SpecSuiteHPACK``,
   and ``H2SpecSuiteExtras``. ``H2SpecClientSuite`` is one ordered group, with
   a TLS listener for each case.
-* Use ``RegisterVperfTests`` for transport and TLS tests in ``VperfSuite``,
+* Use ``RegisterVperfSuite`` for transport and TLS tests, with
+  ``VperfSuiteTcp`` and ``VperfSuiteUdp`` in ``vperf_test.go`` and
+  ``VperfSuiteTcpCc`` in ``tcp_cc_comparison_test.go``,
   ``RegisterVperfHttpTests`` for HTTP tests in ``VperfSuiteHttp``, and
   ``RegisterManualVperfTests`` for manual comparisons in ``VperfSuiteManual``.
   Manual comparisons are marked pending in CI.
@@ -181,6 +183,19 @@ independently scheduled suites so the groups can run concurrently with
   HTTP files, and ``VethsSuiteMiscEvtCollector``, ``VethsSuiteMiscNsim``, and
   ``VethsSuiteMiscRawSession`` for the smaller ones. ``TEST=VethsSuiteHttp``
   and ``TEST=VethsSuiteMisc`` select each set.
+* Use ``RegisterVppProxySuite`` in ``proxy_test.go`` with
+  ``VppProxySuiteHttp1``, ``VppProxySuiteHttp2``, and ``VppProxySuiteHttp3``
+  for the CONNECT tests of each HTTP version and ``VppProxySuiteBasic`` for
+  the others, and ``VppProxySuiteCutThru`` in ``cut-thru_test.go``.
+* Use ``RegisterTlsSuite`` in ``tls_test.go`` with ``TlsSuiteAlpn``,
+  ``TlsSuiteDtls``, and ``TlsSuiteCert``, and ``TlsSuiteProfile`` in
+  ``tls_profile_test.go``.
+* Use ``RegisterQuicSuite`` in ``quic_test.go`` with ``QuicSuiteZeroCopy``
+  and ``QuicSuiteVperf`` for the transfer tests and ``QuicSuiteMisc`` for the
+  others, and ``QuicSuiteTlsProfile`` in ``tls_profile_test.go``.
+* Use ``RegisterHttpStaticSrvSuite`` with ``HttpStaticSrvSuiteWrk`` for the
+  ``wrk`` tests, ``HttpStaticSrvSuiteProm`` for the Prometheus tests, and
+  ``HttpStaticSrvSuiteMisc`` for the others.
 
 Use a shared prefix to select all matching suites or a unique group name
 for a focused run. For example::
