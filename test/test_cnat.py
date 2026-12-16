@@ -1557,6 +1557,17 @@ class TestCNatSourceNATDefaultFib(CnatFibTestCase):
         self.set_default_snat()
         self.send_flow()
 
+    def test_snat_port_free(self):
+        """CNat Source NAT frees the ports of expired sessions"""
+        self.set_default_snat()
+        self.vapi.cnat_session_purge()
+        sport = self.send_flow()[0][UDP].sport
+
+        # Once the session is gone, its port is free and the next flow gets it again
+        self.vapi.cnat_session_purge()
+        for rx in self.send_flow():
+            self.assertEqual(rx[UDP].sport, sport)
+
 
 @unittest.skipIf("cnat" in config.excluded_plugins, "Exclude CNAT plugin tests")
 class TestCNatFibBoundBeforeUse(CnatFibTestCase):
