@@ -36,6 +36,13 @@ type TCPPacketConfig struct {
 	Flags      uint8
 	Payload    []byte
 	SackBlocks []TcpTestEndpointSackBlock
+	Timestamps *TCPTimestamps
+}
+
+// TCPTimestamps is the TCP timestamps option (RFC 7323)
+type TCPTimestamps struct {
+	TSval uint32
+	TSecr uint32
 }
 
 func BuildIPv4TCPPacket(cfg TCPPacketConfig) ([]byte, error) {
@@ -44,11 +51,26 @@ func BuildIPv4TCPPacket(cfg TCPPacketConfig) ([]byte, error) {
 	if src == nil || dst == nil {
 		return nil, fmt.Errorf("expected IPv4 addresses")
 	}
-	if len(cfg.SackBlocks) > tcpMaxSackBlocks {
-		return nil, fmt.Errorf("too many SACK blocks: %d", len(cfg.SackBlocks))
+	maxSackBlocks := tcpMaxSackBlocks
+	if cfg.Timestamps != nil {
+		maxSackBlocks = tcpMaxSackBlocksWithTS
+	}
+	if len(cfg.SackBlocks) > maxSackBlocks {
+		return nil, fmt.Errorf("too many SACK blocks: %d, at most %d fit", len(cfg.SackBlocks),
+			maxSackBlocks)
 	}
 
-	options := make([]layers.TCPOption, 0, 2)
+	options := make([]layers.TCPOption, 0, 5)
+	if cfg.Timestamps != nil {
+		tsData := make([]byte, tcpOptionTSDataLen)
+		binary.BigEndian.PutUint32(tsData[0:4], cfg.Timestamps.TSval)
+		binary.BigEndian.PutUint32(tsData[4:8], cfg.Timestamps.TSecr)
+		options = append(options,
+			layers.TCPOption{OptionType: layers.TCPOptionKindNop},
+			layers.TCPOption{OptionType: layers.TCPOptionKindNop},
+			layers.TCPOption{OptionType: layers.TCPOptionKindTimestamps, OptionData: tsData},
+		)
+	}
 	if len(cfg.SackBlocks) > 0 {
 		sackData := make([]byte, len(cfg.SackBlocks)*tcpOptionSackBlockLen)
 		for i, sack := range cfg.SackBlocks {
@@ -101,7 +123,7 @@ func BuildIPv4TCPPacket(cfg TCPPacketConfig) ([]byte, error) {
 }
 
 func buildIPv4AckPacket(srcIP, dstIP net.IP, srcPort, dstPort uint16,
-	seq, ack uint32, window uint16,
+	seq, ack uint32, window uint16, timestamps *TCPTimestamps,
 	sackBlocks []TcpTestEndpointSackBlock) ([]byte, error) {
 	return BuildIPv4TCPPacket(TCPPacketConfig{
 		SrcIP:      srcIP,
@@ -113,6 +135,7 @@ func buildIPv4AckPacket(srcIP, dstIP net.IP, srcPort, dstPort uint16,
 		Window:     window,
 		Flags:      tcpFlagAck,
 		SackBlocks: sackBlocks,
+		Timestamps: timestamps,
 	})
 }
 
@@ -184,10 +207,68 @@ type NFQueueController struct {
 
 	mu               sync.Mutex
 	script           *nfQueueScriptState
+	timestamps       nfQueueTimestamps
 	pendingActions   int
 	lastAckBurstDone <-chan struct{}
 	lastErr          error
 	logf             Logf
+}
+
+// The receiver's timestamps (RFC 7323), so synthetic ACKs carry those its own ACKs would. Without
+// them, once negotiated, a sender may reuse those of an earlier segment and misjudge its
+// retransmits spurious.
+type nfQueueTimestamps struct {
+	enabled     bool   // the receiver's latest segment had timestamps
+	tsval       uint32 // the receiver's latest TSval
+	recent      uint32 // TS.Recent, the TSval the receiver echoes
+	lastAckSent uint32 // Last.ACK.sent, by the receiver or a synthetic ACK
+	haveAck     bool
+}
+
+func (t *nfQueueTimestamps) ackSent(ack uint32) {
+	if !t.haveAck || serialGeq(ack, t.lastAckSent) {
+		t.lastAckSent = ack
+	}
+	t.haveAck = true
+}
+
+// observe tracks the receiver's segments, whose echo also seeds TS.Recent, and the sender's
+// segments that reached it. Those at or below Last.ACK.sent update TS.Recent (RFC 7323, 4.3).
+func (t *nfQueueTimestamps) observe(role nfQueueRole, packet PcapIPv4TCPPacket, dropped bool) {
+	if role == nfQueueRoleEgress {
+		if packet.Flags&tcpFlagAck != 0 {
+			t.ackSent(packet.Ack)
+		}
+		if !packet.HasTSOpt {
+			t.enabled = false
+			return
+		}
+		if !t.enabled || serialGeq(packet.TSval, t.tsval) {
+			t.tsval = packet.TSval
+		}
+		if !t.enabled || serialGeq(packet.TSecr, t.recent) {
+			t.recent = packet.TSecr
+		}
+		t.enabled = true
+		return
+	}
+
+	if dropped || !packet.HasTSOpt || !t.enabled || !t.haveAck {
+		return
+	}
+	if serialGeq(t.lastAckSent, packet.Seq) && serialGeq(packet.TSval, t.recent) {
+		t.recent = packet.TSval
+	}
+}
+
+// synthetic notes a synthetic ACK as sent and returns its timestamps, nil if the receiver sends
+// none
+func (t *nfQueueTimestamps) synthetic(ack uint32) *TCPTimestamps {
+	t.ackSent(ack)
+	if !t.enabled {
+		return nil
+	}
+	return &TCPTimestamps{TSval: t.tsval, TSecr: t.recent}
 }
 
 type nfQueuePacketAction struct {
@@ -444,7 +525,8 @@ func (c *NFQueueController) injectAck(spec nfQueueInjection) error {
 	sent.Count = 0
 	var err error
 	for range spec.Count {
-		err = c.ackGate.injectAck(spec.Ack, spec.Window, spec.SackBlocks...)
+		err = c.ackGate.injectAck(spec.Ack, spec.Window, c.syntheticAckTimestamps(spec.Ack),
+			spec.SackBlocks...)
 		if err != nil {
 			break
 		}
@@ -530,6 +612,20 @@ func (c *NFQueueController) droppedOriginalSeqSeen(seq uint32) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.script.DroppedOriginalSeqSeen(seq)
+}
+
+// observeTimestamps tracks the timestamps of a segment. dropped applies to the sender's segments
+func (c *NFQueueController) observeTimestamps(role nfQueueRole, packet PcapIPv4TCPPacket,
+	dropped bool) {
+	c.mu.Lock()
+	c.timestamps.observe(role, packet, dropped)
+	c.mu.Unlock()
+}
+
+func (c *NFQueueController) syntheticAckTimestamps(ack uint32) *TCPTimestamps {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.timestamps.synthetic(ack)
 }
 
 func (c *NFQueueController) onPacket(role nfQueueRole, packet PcapIPv4TCPPacket,
@@ -852,6 +948,7 @@ func (h *NFQueueHelper) handlePacket(a nfqueue.Attribute) int {
 				drop = true
 			}
 			if controller != nil {
+				controller.observeTimestamps(h.role, packet, drop)
 				action = controller.onPacket(h.role, packet, originalDrop, retransmitSeen)
 				if action.hasWork() {
 					defer controller.completeAction(action)
@@ -970,7 +1067,7 @@ func (h *NFQueueHelper) snapshotAckState() (NFQueueAckState, error) {
 	return h.ackState, h.lastErr
 }
 
-func (h *NFQueueHelper) injectAck(ack uint32, window uint16,
+func (h *NFQueueHelper) injectAck(ack uint32, window uint16, timestamps *TCPTimestamps,
 	sackBlocks ...TcpTestEndpointSackBlock) error {
 	state, err := h.snapshotAckState()
 	if err != nil {
@@ -992,7 +1089,7 @@ func (h *NFQueueHelper) injectAck(ack uint32, window uint16,
 	}
 
 	packet, err := buildIPv4AckPacket(srcIP, dstIP, srcPort, dstPort,
-		state.SeqEnd, ack, window, sackBlocks)
+		state.SeqEnd, ack, window, timestamps, sackBlocks)
 	if err != nil {
 		return err
 	}

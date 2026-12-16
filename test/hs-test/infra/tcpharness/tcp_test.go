@@ -227,7 +227,7 @@ func TestTcpHarnessNFQueueDropRetransmitCount(t *testing.T) {
 
 func TestTcpHarnessBuildIPv4AckPacket(t *testing.T) {
 	raw, err := buildIPv4AckPacket(net.ParseIP("10.0.0.2"), net.ParseIP("10.0.0.1"),
-		1234, 40000, 5000, 1100, 2048,
+		1234, 40000, 5000, 1100, 2048, nil,
 		[]TcpTestEndpointSackBlock{
 			{Left: 1200, Right: 1300},
 			{Left: 1400, Right: 1500},
@@ -249,8 +249,86 @@ func TestTcpHarnessBuildIPv4AckPacket(t *testing.T) {
 		packet.Flags != tcpFlagAck ||
 		packet.PayloadLen != 0 ||
 		packet.SackBlocks != 2 ||
+		packet.HasTSOpt ||
 		!packet.IsSyntheticAck() {
 		t.Fatalf("unexpected built packet: %+v", packet)
+	}
+}
+
+func TestTcpHarnessBuildIPv4AckPacketTimestamps(t *testing.T) {
+	blocks := []TcpTestEndpointSackBlock{
+		{Left: 1200, Right: 1300},
+		{Left: 1400, Right: 1500},
+		{Left: 1600, Right: 1700},
+	}
+	raw, err := buildIPv4AckPacket(net.ParseIP("10.0.0.2"), net.ParseIP("10.0.0.1"),
+		1234, 40000, 5000, 1100, 2048, &TCPTimestamps{TSval: 0xfffffff0, TSecr: 77}, blocks)
+	if err != nil {
+		t.Fatalf("buildIPv4AckPacket failed: %v", err)
+	}
+
+	packet, ok := parseRawIPv4TCPPacket(raw)
+	if !ok {
+		t.Fatalf("failed to parse built packet")
+	}
+	if !packet.HasTSOpt || packet.TSval != 0xfffffff0 || packet.TSecr != 77 ||
+		packet.SackBlocks != 3 || packet.Ack != 1100 {
+		t.Fatalf("unexpected built packet: %+v", packet)
+	}
+
+	// The timestamps leave no room for a fourth block
+	blocks = append(blocks, TcpTestEndpointSackBlock{Left: 1800, Right: 1900})
+	if _, err := buildIPv4AckPacket(net.ParseIP("10.0.0.2"), net.ParseIP("10.0.0.1"),
+		1234, 40000, 5000, 1100, 2048, &TCPTimestamps{TSval: 1, TSecr: 1}, blocks); err == nil {
+		t.Fatal("expected 4 SACK blocks and timestamps not to fit")
+	}
+}
+
+func TestNFQueueTimestampsEchoTSRecent(t *testing.T) {
+	var ts nfQueueTimestamps
+
+	if got := ts.synthetic(1000); got != nil {
+		t.Fatalf("timestamps before the receiver sent any: %+v", got)
+	}
+
+	// The receiver acks 1000 and echoes 100, which seeds TS.Recent
+	ts.observe(nfQueueRoleEgress, PcapIPv4TCPPacket{Ack: 1000, Flags: tcpFlagAck,
+		HasTSOpt: true, TSval: 500, TSecr: 100}, false)
+	// In order, so TS.Recent follows
+	ts.observe(nfQueueRoleIngress, PcapIPv4TCPPacket{Seq: 1000, PayloadLen: 100,
+		HasTSOpt: true, TSval: 101}, false)
+	// The hole at 1100 is dropped and the data above it is out of order, so neither counts
+	ts.observe(nfQueueRoleIngress, PcapIPv4TCPPacket{Seq: 1100, PayloadLen: 100,
+		HasTSOpt: true, TSval: 101}, true)
+	ts.observe(nfQueueRoleIngress, PcapIPv4TCPPacket{Seq: 1200, PayloadLen: 100,
+		HasTSOpt: true, TSval: 102}, false)
+	ts.observe(nfQueueRoleEgress, PcapIPv4TCPPacket{Ack: 1100, Flags: tcpFlagAck,
+		HasTSOpt: true, TSval: 501, TSecr: 101}, false)
+
+	if got := ts.synthetic(1100); got == nil || got.TSval != 501 || got.TSecr != 101 {
+		t.Fatalf("initial ACK timestamps: %+v, want 501/101", got)
+	}
+
+	// A dropped retransmit of the hole leaves TS.Recent, the one that arrives fills it
+	ts.observe(nfQueueRoleIngress, PcapIPv4TCPPacket{Seq: 1100, PayloadLen: 100,
+		HasTSOpt: true, TSval: 110}, true)
+	ts.observe(nfQueueRoleIngress, PcapIPv4TCPPacket{Seq: 1100, PayloadLen: 100,
+		HasTSOpt: true, TSval: 120}, false)
+	if got := ts.synthetic(1300); got == nil || got.TSval != 501 || got.TSecr != 120 {
+		t.Fatalf("partial ACK timestamps: %+v, want 501/120", got)
+	}
+
+	// A late echo of the receiver doesn't move TS.Recent back
+	ts.observe(nfQueueRoleEgress, PcapIPv4TCPPacket{Ack: 1300, Flags: tcpFlagAck,
+		HasTSOpt: true, TSval: 502, TSecr: 101}, false)
+	if got := ts.synthetic(1300); got == nil || got.TSval != 502 || got.TSecr != 120 {
+		t.Fatalf("timestamps after a late echo: %+v, want 502/120", got)
+	}
+
+	// Without timestamps from the receiver, synthetic ACKs carry none
+	ts.observe(nfQueueRoleEgress, PcapIPv4TCPPacket{Ack: 1300, Flags: tcpFlagAck}, false)
+	if got := ts.synthetic(1300); got != nil {
+		t.Fatalf("timestamps the receiver doesn't send: %+v", got)
 	}
 }
 

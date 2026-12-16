@@ -31,6 +31,9 @@ const (
 
 	tcpOptionSackBlockLen = 8
 	tcpMaxSackBlocks      = 4
+	// The timestamps option takes 12 of the 40 option bytes, which leaves room for 3 blocks
+	tcpMaxSackBlocksWithTS = 3
+	tcpOptionTSDataLen     = 8
 
 	// The scripted ACK gate uses this TTL to keep synthetic ACKs out of NFQUEUE.
 	// The client capture also uses it to distinguish synthetic ACKs from Linux ACKs.
@@ -54,7 +57,15 @@ type PcapIPv4TCPPacket struct {
 	Flags      uint8
 	SackBlocks int
 	HasTSOpt   bool
+	TSval      uint32
+	TSecr      uint32
 	PayloadLen int
+}
+
+// serialGeq reports whether a is at or after b in 32-bit serial number order, as sequence numbers
+// and timestamps wrap (RFC 1982)
+func serialGeq(a, b uint32) bool {
+	return int32(a-b) >= 0
 }
 
 func BuildIPv4TCPControl(src, dst net.IP, sport, dport uint16, seq, ack uint32,
@@ -493,6 +504,7 @@ func parseLinkIPv4TCPPacket(linkType layers.LinkType, data []byte) (PcapIPv4TCPP
 
 	sackBlocks := 0
 	hasTSOpt := false
+	var tsval, tsecr uint32
 	for _, option := range tcp.Options {
 		switch option.OptionType {
 		case layers.TCPOptionKindSACK:
@@ -501,6 +513,10 @@ func parseLinkIPv4TCPPacket(linkType layers.LinkType, data []byte) (PcapIPv4TCPP
 			}
 		case layers.TCPOptionKindTimestamps:
 			hasTSOpt = true
+			if len(option.OptionData) >= tcpOptionTSDataLen {
+				tsval = binary.BigEndian.Uint32(option.OptionData[0:4])
+				tsecr = binary.BigEndian.Uint32(option.OptionData[4:8])
+			}
 		}
 	}
 
@@ -515,6 +531,8 @@ func parseLinkIPv4TCPPacket(linkType layers.LinkType, data []byte) (PcapIPv4TCPP
 		Flags:      tcpFlags(tcp),
 		SackBlocks: sackBlocks,
 		HasTSOpt:   hasTSOpt,
+		TSval:      tsval,
+		TSecr:      tsecr,
 		PayloadLen: len(tcp.Payload),
 	}, true
 }
