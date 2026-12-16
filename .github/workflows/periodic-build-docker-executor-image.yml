@@ -1,0 +1,149 @@
+name: periodic-build-executor-image
+
+on:
+  schedule:
+    - cron: '0 7 * * *'  # Runs daily at 7am UTC
+  workflow_dispatch:
+    inputs:
+      FDIO_NAMESPACE:
+        description: "Executor Namespace (prod|sandbox)"
+        required: false
+        type: choice
+        options:
+          - sandbox
+          - prod
+        default: prod
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+  actions: read   # Needed to read local actions
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.inputs.FDIO_NAMESPACE || 'prod' }}
+  cancel-in-progress: true
+
+jobs:
+  build-executor-image:
+    # yamllint disable-line rule:line-length
+    name: executor-${{ matrix.os }}-${{ matrix.executor_arch }}-${{ github.event.inputs.FDIO_NAMESPACE || 'prod' }}
+    runs-on:
+      # zizmor: ignore[self-hosted-runner]
+      - self-hosted
+      - nomad
+      - fdio:arch=${{ matrix.executor_arch }}
+      - fdio:class=${{ matrix.class }}
+      - fdio:namespace=${{ github.event.inputs.FDIO_NAMESPACE || 'prod' }}
+      - fdio:os=${{ matrix.os }}
+      - fdio:workflow=${{ github.run_id }}
+
+    environment: production
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        class: ['builder']
+        os: ['ubuntu2604']
+        executor_arch: ['x86_64', 'aarch64']
+
+    env:
+      MATRIX_CLASS: ${{ matrix.class }}
+      MATRIX_OS: ${{ matrix.os }}
+      MATRIX_EXECUTOR_ARCH: ${{ matrix.executor_arch }}
+      FDIO_NAMESPACE: ${{ github.event.inputs.FDIO_NAMESPACE || 'prod' }}
+      LOG_NAME: ""
+      LOG_DIR: ""
+      TUI_LINE: "*******************************************************************"
+
+    steps:
+      - name: Actions Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Environment
+        # yamllint disable-line rule:line-length
+        uses: fdio/.github/.github/actions/setup-executor-env@b728d1589228e2891a4241a1bba362d76895c225
+
+      - name: Set Timestamp and Log Path
+        run: |
+          set -euxo pipefail
+          DOCKER_DATE="$(date -u +%Y_%m_%d_%H%M%S_UTC)"
+          echo "DOCKER_DATE=$DOCKER_DATE" >> "$GITHUB_ENV"
+          LOG_NAME="gha-vpp-periodic/build-executor-image-${DOCKER_DATE}-${MATRIX_CLASS}-${MATRIX_OS}-${FDIO_NAMESPACE}-${MATRIX_EXECUTOR_ARCH}"
+          echo "LOG_NAME=$LOG_NAME" >> "$GITHUB_ENV"
+          LOG_DIR="/tmp/logs/$LOG_NAME"
+          echo "LOG_DIR=$LOG_DIR" >> "$GITHUB_ENV"
+          mkdir -p "$LOG_DIR"
+
+      - name: Show Environment
+        run: |
+          set -euo pipefail
+          env | sort
+
+      - name: Show Nomad Dockerfile
+        # yamllint disable-line rule:line-length
+        uses: fdio/.github/.github/actions/show-nomad-dockerfile@b728d1589228e2891a4241a1bba362d76895c225
+
+      - name: Docker Build Prerequisites
+        run: |
+          set -euxo pipefail
+
+          rm -rf /tmp/.github /tmp/black-duck
+          mv /scratch/docker-build/.github /tmp
+          if ! git -C /tmp/.github pull --ff-only; then
+            rm -rf /tmp/.github
+            git clone https://gerrit.fd.io/r/.github /tmp/.github
+          fi
+          bd_dir="/scratch/docker-build/black-duck"
+          if [ -d "$bd_dir" ] ; then
+            mv "$bd_dir" /tmp
+          fi
+
+          if [ "$MATRIX_EXECUTOR_ARCH" = "x86_64" ] \
+              && [ -d /tmp/black-duck ]; then
+            coverity_dir="$(find /tmp/black-duck -mindepth 1 -maxdepth 1 \
+              -type d -name 'cov-analysis-linux*' -print -quit)"
+            if [ -z "$coverity_dir" ] || [ ! -d "$coverity_dir/bin" ]; then
+              echo "ERROR: Invalid Coverity tools directory on x86_64 runner." >&2
+              exit 1
+            fi
+          elif [ "$MATRIX_EXECUTOR_ARCH" = "x86_64" ] \
+              && [ -f /tmp/coverity_tarball.tgz ]; then
+            tar -tzf /tmp/coverity_tarball.tgz \
+              | grep -E '(^|/)cov-analysis-linux[^/]*/bin/' >/dev/null
+          elif [ "$MATRIX_EXECUTOR_ARCH" = "x86_64" ]; then
+            echo "ERROR: Missing Coverity tools directory and archive on x86_64 runner." >&2
+            exit 1
+          fi
+
+      - name: Build and push sandbox executor images
+        run: |
+          set -euxo pipefail
+
+          /tmp/.github/docker/scripts/build_executor_docker_image.sh -apr sandbox 2>&1 | tee "$LOG_DIR"/build_executor_docker_image.log
+
+      - name: AWS S3 Publish Build Logs
+        id: publish-logs
+        if: ${{ always() }}
+        # yamllint disable-line rule:line-length
+        uses: fdio/.github/.github/actions/aws-s3-publish-logs@0ab2b051fd56121c258f0345e9fc43ae5ad492c7
+        with:
+          aws_access_key_id: ${{ secrets.AWS_DOCS_7DAY_ACCESS_KEY_ID }}
+          aws_secret_access_key: ${{ secrets.AWS_DOCS_7DAY_SECRET_ACCESS_KEY }}
+          aws_region: ${{ vars.AWS_REGION }}
+          s3_bucket: ${{ vars.S3_DOCS_7DAY_BUCKET }}
+          s3_path: ${{ env.LOG_NAME }}
+          s3_url: https://s3-docs-7day.fd.io/vex-yul-rot-jenkins-1
+          archives_path: ${{ env.LOG_DIR }}
+          upload_parallelism: "4"
+
+      - name: Clean tmp files
+        if: ${{ always() }}
+        run: |
+          set -euxo pipefail
+
+          rm -rf /tmp/.github /tmp/black-duck "$LOG_DIR"
