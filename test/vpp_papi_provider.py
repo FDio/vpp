@@ -384,7 +384,7 @@ class VppPapiProvider(object):
                 if time.monotonic() >= deadline:
                     raise
                 self.test_class.logger.debug("VPP API socket not ready: %s", e)
-                time.sleep(0.1)
+                time.sleep(0.01)
         self.papi = self.vpp.api
         self.vpp.register_event_callback(self)
 
