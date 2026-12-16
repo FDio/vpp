@@ -68,6 +68,7 @@ typedef struct
   u8 stream;
   u8 close_after_tx;
   u8 eof_after_drain;
+  u8 wait_for_close;
   f64 tx_delay;
   session_endpoint_cfg_t connect_sep;
 
@@ -90,6 +91,7 @@ typedef enum
   HCC_CONNECT_FAILED,
   HCC_REQUEST_FAILED,
   HCC_TX_READY,
+  HCC_RX_FIFO_NOT_EMPTY,
 } hcc_cli_signal_t;
 
 static hcc_main_t hcc_main;
@@ -340,16 +342,29 @@ hcc_ts_disconnect_callback (session_t *s)
 {
   hcc_main_t *hcm = &hcc_main;
   hcc_session_t *hs = hcc_session_get (s->opaque, s->thread_index);
-  vnet_disconnect_args_t _a = { 0 }, *a = &_a;
+
+  if (hcm->wait_for_close)
+    {
+      u32 remaining = svm_fifo_max_dequeue_cons (s->rx_fifo);
+      if (!remaining && hs->have_reply && (hs->rx_streaming || !hs->to_recv))
+	{
+	  hcc_response_complete (s, hs);
+	  return;
+	}
+      hs->is_closed = 1;
+      hcc_session_disconnect (s);
+      vlib_process_signal_event_mt (hcm->vlib_main, hcm->cli_node_index,
+				    remaining ? HCC_RX_FIFO_NOT_EMPTY : HCC_TRANSPORT_CLOSED,
+				    remaining);
+      return;
+    }
 
   if (hs->rx_streaming)
     {
       hcc_response_complete (s, hs);
       return;
     }
-  a->handle = session_handle (s);
-  a->app_index = hcm->app_index;
-  vnet_disconnect_session (a);
+  hcc_session_disconnect (s);
 }
 
 static int
@@ -393,7 +408,7 @@ hcc_ts_rx_callback (session_t *ts)
     }
 
   u32 max_deq = svm_fifo_max_dequeue (ts->rx_fifo);
-  if (!max_deq)
+  if (!max_deq || (!hs->rx_streaming && !hs->to_recv))
     goto done;
 
   u32 n_deq = hs->rx_streaming ? max_deq : clib_min (hs->to_recv, max_deq);
@@ -423,7 +438,7 @@ hcc_ts_rx_callback (session_t *ts)
   HCC_DBG ("app rcvd %d, remains %llu", rv, hs->to_recv);
 
 done:
-  if (!hs->rx_streaming && hs->to_recv == 0)
+  if (!hcm->wait_for_close && !hs->rx_streaming && hs->to_recv == 0)
     hcc_response_complete (ts, hs);
 
   return 0;
@@ -655,6 +670,9 @@ hcc_run (vlib_main_t *vm, int print_output)
     case HCC_TRANSPORT_CLOSED:
       err = clib_error_return (0, "error, transport closed");
       break;
+    case HCC_RX_FIFO_NOT_EMPTY:
+      err = clib_error_return (0, "%wu unexpected bytes in app RX FIFO", event_data[0]);
+      break;
     case HCC_CONNECT_FAILED:
       err = clib_error_return (0, "failed to connect");
       break;
@@ -751,6 +769,7 @@ hcc_command_fn (vlib_main_t *vm, unformat_input_t *input,
   hcm->stream = 0;
   hcm->close_after_tx = 0;
   hcm->eof_after_drain = 0;
+  hcm->wait_for_close = 0;
   hcm->tx_delay = 0;
 
   /* Get a line of input. */
@@ -791,6 +810,8 @@ hcc_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	hcm->stream = 1;
       else if (unformat (line_input, "close-after-tx"))
 	hcm->close_after_tx = 1;
+      else if (unformat (line_input, "wait-for-close"))
+	hcm->wait_for_close = 1;
       else if (unformat (line_input, "eof-after-drain"))
 	hcm->eof_after_drain = 1;
       else if (unformat (line_input, "tx-delay %f", &hcm->tx_delay))
@@ -834,6 +855,12 @@ hcc_command_fn (vlib_main_t *vm, unformat_input_t *input,
   if (!hcm->uri)
     {
       err = clib_error_return (0, "URI not defined");
+      goto done;
+    }
+
+  if (hcm->wait_for_close && hcm->close_after_tx)
+    {
+      err = clib_error_return (0, "wait-for-close requires the transport to initiate close");
       goto done;
     }
 
@@ -908,7 +935,8 @@ VLIB_CLI_COMMAND (hcc_command, static) = {
     "[appns <app-ns> secret <appns-secret>] uri http[s]://<ip-addr>/<target> "
     "[method get|post|put|head|options|delete|patch] [data <payload> | file <path>] [use-ptr] "
     "[stream [close-after-tx] [eof-after-drain] [tx-delay <seconds>]] "
-    "[header <Name:Value>] [no-headers] [fifo-size <KiB>] [no-output] [http2|http3]",
+    "[header <Name:Value>] [no-headers] [fifo-size <KiB>] [no-output] [wait-for-close] "
+    "[http2|http3]",
   .function = hcc_command_fn,
   .is_mp_safe = 1,
 };

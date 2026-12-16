@@ -81,6 +81,7 @@ typedef struct
   hcs_session_t **sessions;
   u32 *free_http_cli_process_node_indices;
   u32 app_index;
+  u32 held_reply_index; /* Main-thread session */
 
   /* Cert key pair for tls */
   u32 ckpair_index;
@@ -132,6 +133,9 @@ hcs_session_free (hcs_session_t *hs)
 {
   hcs_main_t *hcm = &hcs_main;
   u32 thread = hs->thread_index;
+
+  if (thread == 0 && hcm->held_reply_index == hs->session_index)
+    hcm->held_reply_index = SESSION_INVALID_INDEX;
   if (CLIB_DEBUG)
     memset (hs, 0xfa, sizeof (*hs));
   pool_put (hcm->sessions[thread], hs);
@@ -505,6 +509,7 @@ hcs_path_to_command (u8 *path)
 static int
 hcs_ts_rx_callback (session_t *ts)
 {
+  hcs_main_t *hcm = &hcs_main;
   hcs_cli_args_t args = {};
   hcs_session_t *hs;
   http_msg_t msg;
@@ -561,6 +566,17 @@ hcs_ts_rx_callback (session_t *ts)
 			  args.buf);
       ASSERT (rv == msg.data.target_path_len);
       hcs_path_to_command (args.buf);
+    }
+
+  if (msg.method_type == HTTP_REQ_GET && !msg.data.body_len && !hs->rx_streaming &&
+      http_token_is ((char *) args.buf, vec_len (args.buf), http_token_lit ("test_held")))
+    {
+      vec_free (args.buf);
+      if (hs->thread_index == 0 && hcm->held_reply_index == SESSION_INVALID_INDEX)
+	hcm->held_reply_index = hs->session_index;
+      else
+	start_send_data (hs, HTTP_STATUS_SERVICE_UNAVAILABLE);
+      goto done;
     }
 
   is_echo =
@@ -920,6 +936,7 @@ hcs_detach ()
   hcs_main_t *hcm = &hcs_main;
   a->app_index = hcm->app_index;
   a->api_client_index = APP_INVALID_INDEX;
+  hcm->held_reply_index = SESSION_INVALID_INDEX;
   hcm->app_index = ~0;
   vnet_application_detach (a);
   vnet_app_del_cert_key_pair (hcm->ckpair_index);
@@ -1121,12 +1138,83 @@ VLIB_CLI_COMMAND (hcs_create_command, static) = {
   .function = hcs_create_command_fn,
 };
 
+static hcs_session_t *
+hcs_get_held_reply (void)
+{
+  hcs_main_t *hcm = &hcs_main;
+  app_worker_t *app_wrk;
+  hcs_session_t *hs;
+  session_t *s;
+
+  if (hcm->held_reply_index == SESSION_INVALID_INDEX)
+    return 0;
+
+  hs = hcs_session_get (0, hcm->held_reply_index);
+  if (!hs)
+    return 0;
+
+  s = session_get_if_valid (hs->vpp_session_index, 0);
+  if (!s || s->session_state != SESSION_STATE_READY || s->opaque != hs->session_index)
+    return 0;
+
+  app_wrk = app_worker_get_if_valid (s->app_wrk_index);
+  if (!app_wrk || app_wrk->app_index != hcm->app_index)
+    return 0;
+
+  return hs;
+}
+
+static clib_error_t *
+hcs_show_held_reply_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
+{
+  hcs_session_t *hs = hcs_get_held_reply ();
+  transport_endpoint_t peer;
+
+  if (hs)
+    {
+      session_get_endpoint (session_get (hs->vpp_session_index, 0), &peer, 0);
+      vlib_cli_output (vm, "held reply for peer %U port %u", format_ip46_address, &peer.ip,
+		       IP46_TYPE_ANY, clib_net_to_host_u16 (peer.port));
+    }
+  return 0;
+}
+
+VLIB_CLI_COMMAND (hcs_show_held_reply_command, static) = {
+  .path = "show http cli held-reply",
+  .short_help = "show http cli held-reply",
+  .function = hcs_show_held_reply_command_fn,
+};
+
+static clib_error_t *
+hcs_release_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
+{
+  hcs_session_t *hs = hcs_get_held_reply ();
+
+  hcs_main.held_reply_index = SESSION_INVALID_INDEX;
+  if (!hs)
+    return clib_error_return (0, "no HTTP reply is held");
+
+  hs->tx_buf = format (0, "held data");
+  hs->body_len = vec_len (hs->tx_buf);
+  http_add_header (&hs->resp_headers, HTTP_HEADER_CONTENT_TYPE,
+		   http_content_type_token (HTTP_CONTENT_TEXT_PLAIN));
+  start_send_data (hs, HTTP_STATUS_OK);
+  return 0;
+}
+
+VLIB_CLI_COMMAND (hcs_release_command, static) = {
+  .path = "http cli release",
+  .short_help = "http cli release",
+  .function = hcs_release_command_fn,
+};
+
 static clib_error_t *
 hcs_main_init (vlib_main_t *vm)
 {
   hcs_main_t *hcs = &hcs_main;
 
   hcs->app_index = ~0;
+  hcs->held_reply_index = SESSION_INVALID_INDEX;
   hcs->vlib_main = vm;
   hcs->index_by_uri = hash_create_vec (0, sizeof (u8), sizeof (uword));
   return 0;
