@@ -6865,6 +6865,7 @@ http_test_h2_app_cancel_close (vlib_main_t *vm)
 	      as->session_state == SESSION_STATE_TRANSPORT_CLOSING,
 	    "retiring a drained connection notifies its idle parent");
 
+  ts->session_state = SESSION_STATE_READY;
   hc->state = HTTP_CONN_STATE_ESTABLISHED;
   hc->last_opened_stream_id = 0;
   hc->peer_settings.max_concurrent_streams = ARRAY_LEN (children) + 1;
@@ -7021,6 +7022,8 @@ http_test_h2_app_cancel_close (vlib_main_t *vm)
 	      used->req_state == HTTP_REQ_STATE_WAIT_TRANSPORT_REPLY,
 	    "the final request body ends the local side of the stream");
 
+  /* Record later disconnect requests without dispatching a transport close. */
+  ts->session_state = SESSION_STATE_CLOSED;
   enum
   {
     END_IN_HEADERS,
@@ -7258,6 +7261,179 @@ done:
   vec_free (args.new_segment_indices);
   return result;
 #undef APP_TEST
+}
+
+static int
+http_test_h2_transport_cleanup (vlib_main_t *vm)
+{
+  fifo_segment_main_t fsm = {};
+  fifo_segment_create_args_t args = {
+    .segment_type = SSVM_SEGMENT_PRIVATE,
+    .segment_size = 1 << 20,
+    .segment_name = "http2-transport-cleanup",
+  };
+  http_main_t *hm = vlib_get_plugin_symbol ("http_plugin.so", "http_main");
+  session_update_time_fn run_scheduler =
+    vlib_get_plugin_symbol ("http_plugin.so", "http2_update_time_callback");
+  HTTP_TEST (session_main_is_enabled (), "enable the session layer before running this test");
+  HTTP_TEST (hm && run_scheduler, "HTTP/2 cleanup test symbols resolved");
+
+  int result = 1;
+  fifo_segment_main_init (&fsm, 0);
+  if (!HTTP_TEST_I (!fifo_segment_create (&fsm, &args), "cleanup test segment allocated"))
+    goto free_segment_pool;
+  fifo_segment_t *fs = fifo_segment_get_segment (&fsm, args.new_segment_indices[0]);
+  svm_fifo_t *fifo =
+    fifo_segment_alloc_fifo_w_slice (fs, 0, HTTP_FIFO_THRESH, FIFO_SEGMENT_TX_FIFO);
+  if (!HTTP_TEST_I (fifo != 0, "cleanup test FIFO allocated"))
+    goto free_segment;
+  svm_fifo_set_event (fifo);
+
+  const transport_proto_vft_t *vft = &tp_vfts[TRANSPORT_PROTO_HTTP];
+  application_t *app = application_get (hm->app_index);
+  clib_thread_index_t thread_index = vm->thread_index;
+  session_t *as = session_alloc (thread_index);
+  u32 as_index = as->session_index;
+  session_t *ts = session_alloc (thread_index);
+  as = session_get (as_index, thread_index);
+  as->session_type = session_type_from_proto_and_ip (TRANSPORT_PROTO_HTTP, 1);
+  as->app_wrk_index = APP_INVALID_INDEX;
+  as->tx_fifo = ts->tx_fifo = ts->rx_fifo = fifo;
+
+  vlib_worker_thread_barrier_sync (vm);
+  http_worker_t *wrk = &hm->wrk[thread_index];
+  http_worker_t saved_worker = *wrk;
+  *wrk = (http_worker_t) {};
+  wrk->sched_head = clib_llist_make_head (wrk->ctx_pool, sched_list);
+
+  enum
+  {
+    QUEUED_FIN,
+    SCHEDULER_AFTER_DELETE,
+    LATE_APP_CLOSE,
+    APP_CLOSE_AFTER_DELETE,
+    LIVE_DRAIN,
+  };
+  result = 0;
+  for (u32 test = QUEUED_FIN; test <= LIVE_DRAIN; test++)
+    {
+      http_ctx_t *hc, *req;
+      clib_llist_index_t new_head = clib_llist_make_head (wrk->ctx_pool, stream_sched_list);
+      clib_llist_index_t old_head = clib_llist_make_head (wrk->ctx_pool, stream_sched_list);
+      pool_get_aligned_zero (wrk->ctx_pool, hc, CLIB_CACHE_LINE_BYTES);
+      u32 hc_index = hc - wrk->ctx_pool;
+      pool_get_aligned_zero (wrk->ctx_pool, req, CLIB_CACHE_LINE_BYTES);
+      http_req_handle_t handle = { .version = HTTP_VERSION_2, .req_index = req - wrk->ctx_pool };
+      hc = pool_elt_at_index (wrk->ctx_pool, hc_index);
+      hc->version = HTTP_VERSION_2;
+      hc->state = HTTP_CONN_STATE_ESTABLISHED;
+      hc->c_thread_index = thread_index;
+      hc->hc_hc_index = hc_index;
+      hc->hc_tc_session_handle = session_handle (ts);
+      hc->hc_parent_req_index = SESSION_INVALID_INDEX;
+      hc->timer_handle = HTTP_TIMER_HANDLE_INVALID;
+      hc->new_tx_streams = new_head;
+      hc->old_tx_streams = old_head;
+      hc->sched_list.next = hc->sched_list.prev = CLIB_LLIST_INVALID_INDEX;
+      hc->pending_ctrl_frames = clib_llist_make_head (wrk->ctrl_msg_pool, sched_list);
+      hc->req_num = 1;
+      wrk->h2_n_sessions++;
+
+      ts->opaque =
+	((http_conn_handle_t) { .version = HTTP_VERSION_2, .conn_index = hc_index }).as_u32;
+      ts->session_state = SESSION_STATE_READY;
+      as->connection_index = handle.as_u32;
+      as->session_state = SESSION_STATE_ACCEPTING;
+      req->c_s_index = as_index;
+      req->c_thread_index = thread_index;
+      req->c_flags = TRANSPORT_CONNECTION_F_NO_LOOKUP;
+      req->hr_req_handle = handle.as_u32;
+      req->hr_hc_index = hc_index;
+      req->req_flags = HTTP_REQ_F_IS_TUNNEL | HTTP_REQ_F_PEER_CLOSED;
+      req->stream_state = HTTP2_STREAM_STATE_HALF_CLOSED;
+      req->stream_id = clib_host_to_net_u32 (1);
+      req->stream_sched_list.next = req->stream_sched_list.prev = CLIB_LLIST_INVALID_INDEX;
+      hash_set (hc->req_by_stream_id, req->stream_id, handle.req_index);
+
+      if (test == LATE_APP_CLOSE || test == APP_CLOSE_AFTER_DELETE)
+	{
+	  ts->session_state = SESSION_STATE_TRANSPORT_CLOSING;
+	  app->cb_fns.session_disconnect_callback (ts);
+	  result |= !HTTP_TEST_I (hc->state == HTTP_CONN_STATE_TRANSPORT_CLOSED &&
+				    as->session_state == SESSION_STATE_TRANSPORT_CLOSING,
+				  "transport close notifies the active tunnel");
+	}
+      if (test == APP_CLOSE_AFTER_DELETE)
+	ts->session_state = SESSION_STATE_TRANSPORT_DELETED;
+      vft->close (handle.as_u32, thread_index);
+      result |= !HTTP_TEST_I (hc->req_num == 0, "app close retires the tunnel");
+      if (test == APP_CLOSE_AFTER_DELETE)
+	result |= !HTTP_TEST_I (!clib_llist_elt_is_linked (hc, sched_list) &&
+				  !hash_elts (wrk->h2_pending_end_streams),
+				"app close after transport deletion leaves no pending END_STREAM");
+      else
+	result |= !HTTP_TEST_I (clib_llist_elt_is_linked (hc, sched_list) &&
+				  hash_elts (wrk->h2_pending_end_streams) == 1,
+				"app close queues END_STREAM while transport is live");
+
+      if (test == LIVE_DRAIN)
+	{
+	  hc->state = HTTP_CONN_STATE_CLOSED;
+	  hc->is_draining = 1;
+	  if (clib_llist_elt_is_linked (hc, sched_list))
+	    clib_llist_remove (wrk->ctx_pool, sched_list, hc);
+	  hc->flags |= HTTP_CONN_F_TS_DESCHED;
+	  app->cb_fns.builtin_app_tx_callback (ts);
+	}
+      if (test == LATE_APP_CLOSE || test == LIVE_DRAIN)
+	{
+	  run_scheduler (vlib_time_now (vm), thread_index);
+	  const u8 end_stream[] = { 0, 0, 0, HTTP2_FRAME_TYPE_DATA, HTTP2_FRAME_FLAG_END_STREAM, 0,
+				    0, 0, 1 };
+	  u8 frame[sizeof (end_stream)];
+	  result |= !HTTP_TEST_I (
+	    svm_fifo_dequeue (fifo, sizeof (frame), frame) == sizeof (frame) &&
+	      !memcmp (frame, end_stream, sizeof (frame)) &&
+	      !hash_elts (wrk->h2_pending_end_streams),
+	    "%s sends END_STREAM to the transport FIFO",
+	    test == LATE_APP_CLOSE ? "App close after peer FIN" : "TX retry during drain");
+	}
+
+      if (test == QUEUED_FIN)
+	hc->state = HTTP_CONN_STATE_CLOSED;
+      ts->session_state = SESSION_STATE_TRANSPORT_DELETED;
+      if (test == SCHEDULER_AFTER_DELETE)
+	{
+	  run_scheduler (vlib_time_now (vm), thread_index);
+	  result |=
+	    !HTTP_TEST_I (svm_fifo_is_empty (fifo) && hash_elts (wrk->h2_pending_end_streams) == 1,
+			  "scheduler leaves pending END_STREAM for transport cleanup");
+	}
+      app->cb_fns.session_cleanup_callback (ts, SESSION_CLEANUP_SESSION);
+      result |=
+	!HTTP_TEST_I (pool_is_free_index (wrk->ctx_pool, hc_index) &&
+			clib_llist_is_empty (wrk->ctx_pool, sched_list,
+					     clib_llist_elt (wrk->ctx_pool, wrk->sched_head)) &&
+			!hash_elts (wrk->h2_pending_end_streams) && !pool_elts (wrk->ctrl_msg_pool),
+		      "transport cleanup frees the connection and pending control work");
+    }
+
+  pool_free (wrk->ctx_pool);
+  pool_free (wrk->ctrl_msg_pool);
+  *wrk = saved_worker;
+  if (wrk->h2_n_sessions)
+    session_register_update_time_fn_w_thread (run_scheduler, 1, thread_index);
+  vlib_worker_thread_barrier_release (vm);
+  session_free (ts);
+  session_free (as);
+free_segment:
+  if (fifo)
+    fifo_segment_free_fifo (fs, fifo);
+  fifo_segment_delete (&fsm, fs);
+free_segment_pool:
+  vec_free (args.new_segment_indices);
+  pool_free (fsm.segments);
+  return result;
 }
 
 typedef struct
@@ -9170,6 +9346,8 @@ test_http_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	res = http_test_h2_continuation_scheduling (vm);
       else if (unformat (input, "h2-app-cancel-close"))
 	res = http_test_h2_app_cancel_close (vm);
+      else if (unformat (input, "h2-transport-cleanup"))
+	res = http_test_h2_transport_cleanup (vm);
       else if (unformat (input, "h3-streaming-lifecycle"))
 	res = http_test_h3_streaming_lifecycle (vm);
       else if (unformat (input, "qpack"))
@@ -9249,6 +9427,8 @@ test_http_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	  if ((res = http_test_h2_continuation_scheduling (vm)))
 	    goto done;
 	  if ((res = http_test_h2_app_cancel_close (vm)))
+	    goto done;
+	  if ((res = http_test_h2_transport_cleanup (vm)))
 	    goto done;
 	  if ((res = http_test_h3_streaming_lifecycle (vm)))
 	    goto done;
