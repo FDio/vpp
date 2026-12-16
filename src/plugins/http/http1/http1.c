@@ -172,23 +172,83 @@ http1_check_and_deschedule (http_ctx_t *hc, http_ctx_t *req, transport_send_para
     }
 }
 
-/* Streaming requests (chunked transfer coding) and app shutdown limit the connection to
- * one exchange, fully close once response has been queued in app rx fifo. */
 static void
-http1_close_completed_reply (http_ctx_t *hc, http_ctx_t *req)
+http1_client_reply_complete (http_ctx_t *hc, http_ctx_t *req)
 {
-  if (!(hc->flags & HTTP_CONN_F_IS_SERVER) && !req->to_recv &&
-      (req->req_flags & (HTTP_REQ_F_TX_STREAMING | HTTP_REQ_F_TX_EOF)))
+  /* A streamed request or app shutdown limits the connection to one exchange. */
+  bool close = req->req_flags & (HTTP_REQ_F_TX_STREAMING | HTTP_REQ_F_TX_EOF);
+
+  if (http_io_ts_max_read (hc))
     {
-      http_req_state_change (req, HTTP_REQ_STATE_IDLE);
+      http_io_ts_drain_all (hc);
+      if (req->content_len_header_index != ~0 && !(req->req_flags & HTTP_REQ_F_IS_TUNNEL))
+	{
+	  http_stats_proto_errors_inc (hc->c_thread_index);
+	  close = true;
+	}
+    }
+
+  http_req_state_change (req, close ? HTTP_REQ_STATE_IDLE : HTTP_REQ_STATE_WAIT_APP_METHOD);
+  http_io_ts_after_read (hc, 1);
+  http_app_worker_rx_notify (req);
+
+  if (close)
+    {
       session_transport_closing_notify (&req->connection);
       http_disconnect_transport (hc);
     }
 }
 
+static bool
+http1_discard_pipelined_input (http_ctx_t *hc, http_ctx_t *req)
+{
+  if (req->to_recv || (req->req_flags & HTTP_REQ_F_IS_TUNNEL) ||
+      ((req->req_flags & HTTP_REQ_F_RX_STREAMING) && !(req->req_flags & HTTP_REQ_F_RX_EOF)) ||
+      !http_io_ts_max_read (hc))
+    return false;
+
+  req->http1_close_after_response = 1;
+  u32 discarded = http_io_ts_drain (hc, ~0u);
+  http_io_ts_program_rx_evt (hc, discarded);
+  http_io_ts_after_read (hc, 1);
+  return true;
+}
+
+static bool
+http1_finish_cut_through_close (http_ctx_t *hc)
+{
+  session_t *ts = session_get_from_handle (hc->hc_tc_session_handle);
+
+  if (session_has_transport (ts) || ts->session_state < SESSION_STATE_TRANSPORT_CLOSING)
+    return false;
+
+  /* The peer can read the queued response from its reference to the shared FIFO. */
+  http_io_ts_drain_all (hc);
+  http_disconnect_transport (hc);
+  return true;
+}
+
+static bool
+http1_close_pipelined_response (http_ctx_t *hc, http_ctx_t *req)
+{
+  if (!req->http1_close_after_response)
+    return false;
+
+  http_req_state_change (req, HTTP_REQ_STATE_IDLE);
+  session_transport_closed_notify (&req->connection);
+  if (!http1_finish_cut_through_close (hc))
+    http_shutdown_transport (hc);
+  return true;
+}
+
 static int
 http1_response_tx_complete (http_ctx_t *hc, http_ctx_t *req)
 {
+  if ((hc->flags & HTTP_CONN_F_IS_SERVER) &&
+      req->req_state == HTTP_REQ_STATE_WAIT_TRANSPORT_METHOD &&
+      http1_close_pipelined_response (hc, req))
+    return 1;
+
   if (req->req_flags & (HTTP_REQ_F_RX_STREAMING | HTTP_REQ_F_TUNNEL_REJECTED))
     {
       if ((req->req_flags & HTTP_REQ_F_TUNNEL_REJECTED) && http_io_ts_max_read (hc))
@@ -1289,25 +1349,18 @@ http1_req_state_wait_transport_reply (http_ctx_t *hc, http_ctx_t *req, transport
     }
 
   req->to_recv = req->method == HTTP_REQ_HEAD ? 0 : req->body_len - body_sent;
+  http1_parse_state_reset (req);
   if (req->to_recv == 0)
     {
-      /* all sent, we are done */
-      http_req_state_change (req, HTTP_REQ_STATE_WAIT_APP_METHOD);
-    }
-  else
-    {
-      /* stream rest of the response body */
-      http_req_state_change (req, HTTP_REQ_STATE_TRANSPORT_IO_MORE_DATA);
-      if (body_sent < body_available)
-	http_io_as_add_want_deq_ntf (req);
+      http1_client_reply_complete (hc, req);
+      return HTTP_SM_STOP;
     }
 
-  if (req->to_recv == 0)
-    http_io_ts_drain_all (hc);
-  http1_parse_state_reset (req);
+  http_req_state_change (req, HTTP_REQ_STATE_TRANSPORT_IO_MORE_DATA);
+  if (body_sent < body_available)
+    http_io_as_add_want_deq_ntf (req);
   http_io_ts_after_read (hc, !http_io_ts_max_read (hc));
   http_app_worker_rx_notify (req);
-  http1_close_completed_reply (hc, req);
   return HTTP_SM_STOP;
 
 incomplete:
@@ -1498,10 +1551,15 @@ http1_req_state_wait_transport_method (http_ctx_t *hc, http_ctx_t *req, transpor
   if (req->to_recv == 0)
     {
       http_req_state_change (req, HTTP_REQ_STATE_WAIT_APP_REPLY);
-      /* Leave early TCP tunnel bytes in the transport FIFO until acceptance. */
-      hold_tunnel_rx = http1_pending_tcp_connect (hc, req);
-      if (!hold_tunnel_rx)
-	http_io_ts_drain_all (hc);
+      if (req->req_flags & HTTP_REQ_F_IS_TUNNEL)
+	{
+	  /* Leave early TCP tunnel bytes in the FIFO until acceptance. */
+	  hold_tunnel_rx = http_req_is_tcp_connect (req);
+	  if (!hold_tunnel_rx)
+	    http_io_ts_drain_all (hc);
+	}
+      else
+	http1_discard_pipelined_input (hc, req);
     }
   else
     {
@@ -1645,6 +1703,7 @@ static http_sm_result_t
 http1_req_state_transport_io_more_data (http_ctx_t *hc, http_ctx_t *req,
 					transport_send_params_t *sp)
 {
+  const bool is_server = hc->flags & HTTP_CONN_F_IS_SERVER;
   u32 n_written, max_len, max_deq, max_enq, n_segs = 2;
   svm_fifo_seg_t segs[n_segs];
 
@@ -1664,31 +1723,24 @@ http1_req_state_transport_io_more_data (http_ctx_t *hc, http_ctx_t *req,
       return HTTP_SM_STOP;
     }
 
-  max_len = clib_min (max_enq, max_deq);
+  max_len = clib_min (clib_min (max_enq, max_deq), req->to_recv);
   http_io_ts_read_segs (hc, segs, &n_segs, max_len);
 
   n_written = http_io_as_write_segs (req, segs, n_segs);
-
-  if (n_written > req->to_recv)
-    {
-      clib_warning ("http protocol error: received more data than expected");
-      session_transport_closing_notify (&req->connection);
-      http_disconnect_transport (hc);
-      http_stats_proto_errors_inc (hc->c_thread_index);
-      http_req_state_change (req, HTTP_REQ_STATE_WAIT_APP_METHOD);
-      return HTTP_SM_ERROR;
-    }
   req->to_recv -= n_written;
   http_io_ts_drain (hc, n_written);
   HTTP_DBG (1, "drained %d from ts; remains %lu", n_written, req->to_recv);
 
-  /* Finished transaction:
-   * server back to HTTP_REQ_STATE_WAIT_APP_REPLY
-   * client to HTTP_REQ_STATE_WAIT_APP_METHOD */
   if (req->to_recv == 0)
-    http_req_state_change (req, (hc->flags & HTTP_CONN_F_IS_SERVER) ?
-				  HTTP_REQ_STATE_WAIT_APP_REPLY :
-				  HTTP_REQ_STATE_WAIT_APP_METHOD);
+    {
+      if (!is_server)
+	{
+	  http1_client_reply_complete (hc, req);
+	  return HTTP_SM_STOP;
+	}
+      http_req_state_change (req, HTTP_REQ_STATE_WAIT_APP_REPLY);
+      http1_discard_pipelined_input (hc, req);
+    }
   else if (n_written < max_deq)
     http_io_as_add_want_deq_ntf (req);
 
@@ -1696,7 +1748,6 @@ http1_req_state_transport_io_more_data (http_ctx_t *hc, http_ctx_t *req,
 
   http_io_ts_after_read (hc, 0);
 
-  http1_close_completed_reply (hc, req);
   return HTTP_SM_STOP;
 }
 
@@ -1948,13 +1999,8 @@ http1_req_state_wait_app_reply (http_ctx_t *hc, http_ctx_t *req, transport_send_
       req->req_flags |= HTTP_REQ_F_TX_STREAMING;
       http_tx_buf (hc) = format (http_tx_buf (hc), "%sConnection: close\r\n", chunked_header.base);
     }
-  else
-    {
-      if (framing.send_content_length)
-	http_tx_buf (hc) = format (http_tx_buf (hc), content_len_template, msg.data.body_len);
-      if (req->req_flags & (HTTP_REQ_F_RX_STREAMING | HTTP_REQ_F_TUNNEL_REJECTED))
-	http_tx_buf (hc) = format (http_tx_buf (hc), "Connection: close\r\n");
-    }
+  else if (framing.send_content_length)
+    http_tx_buf (hc) = format (http_tx_buf (hc), content_len_template, msg.data.body_len);
 
   /* Add headers from app (if any) */
   if (msg.data.headers_len)
@@ -1962,6 +2008,13 @@ http1_req_state_wait_app_reply (http_ctx_t *hc, http_ctx_t *req, transport_send_
       HTTP_DBG (0, "got headers from app, len %d", msg.data.headers_len);
       http1_write_app_headers (req, &msg, &http_tx_buf (hc));
     }
+
+  http1_discard_pipelined_input (hc, req);
+  if (next_state == HTTP_REQ_STATE_WAIT_TRANSPORT_METHOD && !framing.streaming &&
+      (req->http1_close_after_response ||
+       (req->req_flags & (HTTP_REQ_F_RX_STREAMING | HTTP_REQ_F_TUNNEL_REJECTED))))
+    http_tx_buf (hc) = format (http_tx_buf (hc), "Connection: close\r\n");
+
   /* Add empty line after headers */
   http_tx_buf (hc) = format (http_tx_buf (hc), "\r\n");
   HTTP_DBG (3, "%v", http_tx_buf (hc));
@@ -2170,6 +2223,9 @@ http1_req_state_app_io_more_data (http_ctx_t *hc, http_ctx_t *req, transport_sen
       goto check_fifo;
     }
 
+  if ((hc->flags & HTTP_CONN_F_IS_SERVER) && n_read == http_buffer_bytes_left (hb))
+    http1_discard_pipelined_input (hc, req);
+
   n_written = http_io_ts_write_segs (hc, seg, n_segs, sp, 1);
   if (PREDICT_FALSE (!n_written))
     goto check_fifo;
@@ -2216,6 +2272,8 @@ http1_send_last_chunk (http_ctx_t *hc, http_ctx_t *req)
       goto blocked;
     }
 
+  if (hc->flags & HTTP_CONN_F_IS_SERVER)
+    http1_discard_pipelined_input (hc, req);
   http_io_ts_write (hc, (u8 *) last_chunk.base, last_chunk.len, 0, 0);
   http1_streaming_tx_complete (hc, req);
   http_io_ts_after_write (hc, 1);
@@ -2268,6 +2326,8 @@ http1_req_state_app_io_more_streaming_data (http_ctx_t *hc, http_ctx_t *req,
       goto check_fifo;
     }
 
+  if (finished && (hc->flags & HTTP_CONN_F_IS_SERVER))
+    http1_discard_pipelined_input (hc, req);
   http_io_ts_write_segs (hc, segs, n_segs + 2, sp, 0);
   http_buffer_drain (hb, chunk_size);
   if (finished)
@@ -2616,6 +2676,9 @@ http1_app_close_callback (http_ctx_t *hc, u32 req_index, clib_thread_index_t thr
 	}
     }
   hc->flags &= ~HTTP_CONN_F_PENDING_LAST_CHUNK;
+  if ((hc->flags & HTTP_CONN_F_IS_SERVER) && (req->req_flags & HTTP_REQ_F_TX_STREAMING) &&
+      req->req_state == HTTP_REQ_STATE_IDLE && http1_close_pipelined_response (hc, req))
+    return;
   session_transport_closed_notify (&req->connection);
   http_disconnect_transport (hc);
 }
@@ -2680,6 +2743,12 @@ http1_transport_rx_callback (http_ctx_t *hc)
     {
       if (http_io_ts_max_read (hc))
 	{
+	  if ((hc->flags & HTTP_CONN_F_IS_SERVER) &&
+	      (req->req_state == HTTP_REQ_STATE_WAIT_APP_REPLY ||
+	       http1_req_state_is_body_tx (req)) &&
+	      http1_discard_pipelined_input (hc, req))
+	    return;
+
 	  clib_warning ("hc [%u]%x invalid rx state: http req state "
 			"'%U', session state '%U'",
 			hc->c_thread_index, hc->hc_hc_index, format_http_req_state, req->req_state,
@@ -2729,7 +2798,11 @@ http1_transport_close_callback (http_ctx_t *hc, bool is_timeout)
   http_ctx_t *req;
 
   if (hc->state == HTTP_CONN_STATE_CLOSED)
-    return;
+    {
+      if (hc->is_draining && !is_timeout)
+	http1_finish_cut_through_close (hc);
+      return;
+    }
 
   if ((hc->flags & HTTP_CONN_F_HAS_REQUEST) && !(hc->flags & HTTP_CONN_F_NO_APP_SESSION))
     {

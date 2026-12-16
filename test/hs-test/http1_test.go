@@ -26,6 +26,7 @@ import (
 
 	"github.com/onsi/gomega/ghttp"
 	"github.com/onsi/gomega/gmeasure"
+	"github.com/onsi/gomega/types"
 	"github.com/quic-go/quic-go/http3"
 
 	. "fd.io/hs-test/infra"
@@ -38,6 +39,7 @@ func init() {
 		HttpCliListenTcpPortInUseTest, HttpCliTlsTest, HttpCliEchoTest)
 	RegisterSoloVethTests(HttpClientGetMemLeakTest)
 	RegisterHttp1Suite("Http1Suite", HeaderServerTest, HttpPersistentConnectionTest, HttpPipeliningTest,
+		HttpPipeliningPendingReplyTest,
 		HttpMethodsTest, HttpMethodsFragmentedTest, HttpHeadResponseFramingTest, HttpCliOptionsStreamTest,
 		HttpCliHeadStreamCleanupTest,
 		HttpHeadContentLengthTest,
@@ -50,7 +52,7 @@ func init() {
 	RegisterHttp1Suite("Http1SuiteClient", HttpMethodsClientTest, HttpHeadClientReuseTest, HttpInterimResponsesTest,
 		HttpClientTest, HttpClientErrRespTest, HttpClientPostFormTest, HttpClientPostFormPtrTest,
 		HttpClientGet128kbResponseTest, HttpClientGetResponseBodyTest, HttpClientGetTlsNoRespBodyTest, HttpClientPostFileTest, HttpClientPostFilePtrTest,
-		HttpClientEmptyContentLengthResponseTest, HttpClientDuplicateHeadersTest,
+		HttpClientEmptyContentLengthResponseTest, HttpClientContentLengthOverrunTest, HttpClientDuplicateHeadersTest,
 		HttpClientGetTimeout, HttpClientGetRepeatTest, HttpClientPostRepeatTest,
 		HttpClientInvalidHeaderNameTest, HttpClientBodySizeTest, HttpClientResponseLengthOverflowTest,
 		HttpClientNoPrintTest, HttpClientChunkedDownloadTest, HttpClientChunkedBodyTest, HttpClientChunkedRedirectTest,
@@ -87,7 +89,8 @@ func init() {
 		HttpPartialRequestPeerResetTest, HttpPartialRequestPeerFinTest, HttpPartialRequestListenerRemovedTest,
 		HttpIncompleteHeadersFullFifoTest, HttpClientIncompleteHeadersFullFifoTest,
 		HttpIncompleteHeadersTimeoutTest, HttpRejectedRequestDrainTimeoutTest,
-		HttpReplyAfterPeerFinTest, HttpsReplyAfterPeerFinTest, HttpDelayedReplyAfterPeerFinTest)
+		HttpReplyAfterPeerFinTest, HttpsReplyAfterPeerFinTest, HttpDelayedReplyAfterPeerFinTest,
+		HttpHeldReplyCleanupTest, HttpHeldReplyDetachTest)
 	var headerLimitConfig Stanza
 	headerLimitConfig.NewStanza("http").NewStanza("http1").Append("max-header-list-size 128").Close().Close()
 	SetHttp1TestStartupConfig(headerLimitConfig, HttpHeaderListSizeLimitTest)
@@ -408,39 +411,192 @@ func HttpPersistentConnectionTest(s *Http1Suite) {
 	AssertEqual(o1, o2)
 }
 
+func awaitHTTP1CLI(vpp *VppInstance, timeout time.Duration, matcher types.GomegaMatcher, command string, args ...any) {
+	GinkgoHelper()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	Eventually(ctx, func() (string, error) {
+		return vpp.VppctlContext(ctx, command, args...)
+	}).WithPolling(50*time.Millisecond).Should(matcher, "VPP CLI probe %s", command)
+}
+
+func awaitHTTP1HeldReply(vpp *VppInstance, conn net.Conn) {
+	GinkgoHelper()
+	peer := conn.LocalAddr().(*net.TCPAddr)
+	heldReply := fmt.Sprintf("held reply for peer %s port %d", peer.IP, peer.Port)
+	awaitHTTP1CLI(vpp, defaultHttpTimeout, WithTransform(strings.TrimSpace, Equal(heldReply)),
+		"show http cli held-reply")
+}
+
+func http1HoldReply(vpp *VppInstance, address string) *net.TCPConn {
+	GinkgoHelper()
+	conn, err := net.DialTimeout("tcp", address, defaultHttpTimeout)
+	AssertNil(err)
+	DeferCleanup(func() { conn.Close() })
+	AssertNil(conn.SetWriteDeadline(time.Now().Add(defaultHttpTimeout)))
+	_, err = fmt.Fprintf(conn, "GET /test_held HTTP/1.1\r\nHost: %s\r\n\r\n", address)
+	AssertNil(err)
+	awaitHTTP1HeldReply(vpp, conn)
+	return conn.(*net.TCPConn)
+}
+
 func HttpPipeliningTest(s *Http1Suite) {
-	// testing url handler app do not support multi-thread
-	s.SkipIfMultiWorker()
 	vpp := s.Containers.Vpp.VppInstance
-	serverAddress := s.VppAddr() + ":" + s.Ports.Http
-	Log(vpp.Vppctl("http static server uri tcp://" + serverAddress + " url-handlers debug"))
-	Log(vpp.Vppctl("test-url-handler enable"))
+	address := net.JoinHostPort(s.VppAddr(), s.Ports.Http)
+	payload := strings.Repeat("first response\r\n", 128<<10)
+	_, err := vpp.Container.Exec(false, "mkdir -p "+wwwRootPath)
+	AssertNil(err)
+	AssertNil(vpp.Container.CreateFile(wwwRootPath+"/reply.txt", payload))
+	AssertEmpty(vpp.Vppctl("http static server www-root %s uri tcp://%s", wwwRootPath, address))
 
-	req1 := "GET /test_delayed HTTP/1.1\r\nHost:" + serverAddress + "\r\nUser-Agent:test\r\n\r\n"
-	req2 := "GET /test1 HTTP/1.1\r\nHost:" + serverAddress + "\r\nUser-Agent:test\r\n\r\n"
+	req1 := "GET /reply.txt HTTP/1.1\r\nHost: " + address + "\r\n\r\n"
+	req2 := "GET /second.txt HTTP/1.1\r\nHost: " + address + "\r\n\r\n"
+	for _, together := range []bool{true, false} {
+		func() {
+			conn, err := net.DialTimeout("tcp", address, defaultHttpTimeout)
+			AssertNil(err)
+			defer conn.Close()
+			AssertNil(conn.SetDeadline(time.Now().Add(defaultHttpTimeout)))
+			initial := req1
+			if together {
+				By("Sending both requests in one write")
+				initial += req2
+			} else {
+				By("Sending the second request after reading the first response headers")
+				// The body exceeds both the transport TX FIFO and the client's receive window.
+				AssertNil(conn.(*net.TCPConn).SetReadBuffer(32 << 10))
+			}
+			_, err = io.WriteString(conn, initial)
+			AssertNil(err)
 
-	conn, err := net.DialTimeout("tcp", serverAddress, time.Second*30)
-	AssertNil(err, fmt.Sprint(err))
+			reader := bufio.NewReader(conn)
+			resp, err := http.ReadResponse(reader, &http.Request{Method: http.MethodGet})
+			AssertNil(err)
+			AssertHttpStatus(resp, http.StatusOK)
+			AssertEqual(int64(len(payload)), resp.ContentLength)
+			AssertEqual(together, resp.Close)
+			if !together {
+				_, err = io.WriteString(conn, req2)
+				AssertNil(err)
+				// Keep the response backpressured until VPP receives the second request.
+				awaitHTTP1CLI(vpp, defaultHttpTimeout,
+					ContainSubstring(fmt.Sprintf(" rcv_nxt %d ", 1+len(req1)+len(req2))),
+					"show session tcp %s->%s", address, conn.LocalAddr())
+				AssertNil(conn.SetReadDeadline(time.Now().Add(defaultHttpTimeout)))
+			}
+			body, err := io.ReadAll(resp.Body)
+			AssertNil(err)
+			AssertEqual(true, string(body) == payload, "first response differs, received %d bytes", len(body))
+			AssertNil(resp.Body.Close())
+			_, err = reader.ReadByte()
+			AssertEqual(io.EOF, err, "the completed response must be followed by EOF")
+		}()
+	}
+}
+
+func HttpPipeliningPendingReplyTest(s *Http1Suite) {
+	vpp := s.Containers.Vpp.VppInstance
+	if vpp.CpuConfig.NumWorkers > 0 {
+		Skip("the HTTP CLI server holds replies on the main thread")
+	}
+	address := net.JoinHostPort(s.VppAddr(), s.Ports.Http)
+	AssertEmpty(vpp.Vppctl("http cli server uri http://%s", address))
+
+	conn, err := net.DialTimeout("tcp", address, defaultHttpTimeout)
+	AssertNil(err)
 	defer conn.Close()
-	err = conn.SetDeadline(time.Now().Add(time.Second * 15))
-	AssertNil(err, fmt.Sprint(err))
-	n, err := conn.Write([]byte(req1))
-	AssertNil(err, fmt.Sprint(err))
-	AssertEqual(n, len([]rune(req1)))
-	// send second request a bit later so first is already in progress
-	time.Sleep(500 * time.Millisecond)
-	n, err = conn.Write([]byte(req2))
-	AssertNil(err, fmt.Sprint(err))
-	AssertEqual(n, len([]rune(req2)))
-	reply := make([]byte, 1024)
-	_, err = conn.Read(reply)
-	AssertNil(err, fmt.Sprint(err))
-	Log(string(reply))
-	AssertContains(string(reply), "delayed data", "first request response not received")
-	AssertNotContains(string(reply), "hello", "second request response received")
-	// make sure response for second request is not received later
-	_, err = conn.Read(reply)
-	AssertMatchError(err, os.ErrDeadlineExceeded, "second request response received")
+	AssertNil(conn.SetWriteDeadline(time.Now().Add(defaultHttpTimeout)))
+
+	req1 := "GET /test_held HTTP/1.1\r\nHost: " + address + "\r\n\r\n"
+	req2 := "GET /echo HTTP/1.1\r\nHost: " + address + "\r\n\r\n"
+	_, err = io.WriteString(conn, req1)
+	AssertNil(err)
+	awaitHTTP1HeldReply(vpp, conn)
+	AssertNil(conn.SetWriteDeadline(time.Now().Add(defaultHttpTimeout)))
+	_, err = io.WriteString(conn, req2)
+	AssertNil(err)
+	// The relative sequence numbers include the SYN. An empty RX FIFO
+	// proves HTTP consumed the input before VPP sent any response bytes.
+	awaitHTTP1CLI(vpp, defaultHttpTimeout, And(
+		ContainSubstring(" snd_nxt 1 "),
+		ContainSubstring(fmt.Sprintf(" rcv_nxt %d ", 1+len(req1)+len(req2))),
+		ContainSubstring("Rx fifo: cursize 0 ")),
+		"show session tcp %s->%s", address, conn.LocalAddr())
+	ctx, cancel := context.WithTimeout(context.Background(), defaultHttpTimeout)
+	output, err := vpp.VppctlContext(ctx, "http cli release")
+	cancel()
+	AssertNil(err)
+	AssertEmpty(output)
+
+	AssertNil(conn.SetReadDeadline(time.Now().Add(defaultHttpTimeout)))
+	reader := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(reader, &http.Request{Method: http.MethodGet})
+	AssertNil(err)
+	AssertHttpStatus(resp, http.StatusOK)
+	AssertEqual(int64(len("held data")), resp.ContentLength)
+	AssertEqual(true, resp.Close)
+	AssertHttpBody(resp, "held data")
+	AssertNil(resp.Body.Close())
+	_, err = reader.ReadByte()
+	AssertEqual(io.EOF, err, "the completed response must be followed by EOF")
+}
+
+func HttpHeldReplyCleanupTest(s *Http1Suite) {
+	vpp := s.Containers.Vpp.VppInstance
+	if vpp.CpuConfig.NumWorkers > 0 {
+		Skip("the HTTP CLI server holds replies on the main thread")
+	}
+	address := net.JoinHostPort(s.VppAddr(), s.Ports.Http)
+	AssertEmpty(vpp.Vppctl("http cli server uri http://%s", address))
+	ctx, cancel := context.WithTimeout(context.Background(), defaultHttpTimeout)
+	baseline, err := vpp.VppctlContext(ctx, "show session")
+	cancel()
+	AssertNil(err)
+
+	conn := http1HoldReply(vpp, address)
+	AssertNil(conn.SetLinger(0))
+	AssertNil(conn.Close())
+	awaitHTTP1CLI(vpp, defaultHttpTimeout, Equal(baseline), "show session")
+
+	replacement, err := net.DialTimeout("tcp", address, defaultHttpTimeout)
+	AssertNil(err)
+	defer replacement.Close()
+	AssertNil(replacement.SetDeadline(time.Now().Add(defaultHttpTimeout)))
+	_, err = fmt.Fprintf(replacement, "GET /echo HTTP/1.1\r\nHost: %s\r\nContent-Length: 4\r\n\r\nping", address)
+	AssertNil(err)
+	resp, err := http.ReadResponse(bufio.NewReader(replacement), &http.Request{Method: http.MethodGet})
+	AssertNil(err)
+	AssertHttpStatus(resp, http.StatusOK)
+	AssertHttpBody(resp, "ping")
+	AssertNil(resp.Body.Close())
+	ctx, cancel = context.WithTimeout(context.Background(), defaultHttpTimeout)
+	defer cancel()
+	output, err := vpp.VppctlContext(ctx, "http cli release")
+	AssertNil(err)
+	AssertContains(output, "no HTTP reply is held")
+}
+
+func HttpHeldReplyDetachTest(s *Http1Suite) {
+	vpp := s.Containers.Vpp.VppInstance
+	if vpp.CpuConfig.NumWorkers > 0 {
+		Skip("the HTTP CLI server holds replies on the main thread")
+	}
+	address := net.JoinHostPort(s.VppAddr(), s.Ports.Http)
+	AssertEmpty(vpp.Vppctl("http cli server uri http://%s", address))
+	http1HoldReply(vpp, address)
+
+	AssertEmpty(vpp.Vppctl("http cli server listener del uri http://%s", address))
+	AssertEmpty(vpp.Vppctl("show http cli held-reply"))
+	AssertEmpty(vpp.Vppctl("http cli server uri http://%s", address))
+
+	conn := http1HoldReply(vpp, address)
+	AssertEmpty(vpp.Vppctl("http cli release"))
+	AssertNil(conn.SetReadDeadline(time.Now().Add(defaultHttpTimeout)))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodGet})
+	AssertNil(err)
+	AssertHttpStatus(resp, http.StatusOK)
+	AssertHttpBody(resp, "held data")
+	AssertNil(resp.Body.Close())
 }
 
 func HttpCliTest(s *VethsSuite) {
@@ -1796,6 +1952,8 @@ func httpCliClientRawReply(s *Http1Suite, command string, reply func(*net.TCPCon
 	AssertNil(listener.(*net.TCPListener).SetDeadline(time.Now().Add(defaultHttpTimeout)))
 	finished := make(chan error, 1)
 	go func() {
+		defer GinkgoRecover()
+		defer close(finished)
 		finished <- func() error {
 			conn, err := listener.Accept()
 			if err != nil {
@@ -2775,6 +2933,39 @@ func HttpClientEmptyContentLengthResponseTest(s *Http1Suite) {
 	})
 	Log(output)
 	AssertNotContains(output, "HTTP/1.1 200 OK", "empty Content-Length response must be discarded")
+}
+
+func HttpClientContentLengthOverrunTest(s *Http1Suite) {
+	vpp := s.Containers.Vpp.VppInstance
+	const body = "valid response body"
+	const extra = "unexpected bytes"
+	headers := fmt.Sprintf("HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n", len(body))
+	responsesReceived := func(stats string) int {
+		return httpConnectionStatTotal(stats, "responses received")
+	}
+
+	for i, fragmented := range []bool{false, true} {
+		output := httpCliClientRawReply(s, "http cli client wait-for-close", func(conn *net.TCPConn) error {
+			data := headers + body
+			if fragmented {
+				if _, err := io.WriteString(conn, headers+body[:1]); err != nil {
+					return err
+				}
+				awaitHTTP1CLI(vpp, defaultHttpTimeout,
+					WithTransform(responsesReceived, Equal(i+1)), "show http stats")
+				if err := conn.SetDeadline(time.Now().Add(defaultHttpTimeout)); err != nil {
+					return err
+				}
+				data = body[1:]
+			}
+			_, err := io.WriteString(conn, data+extra)
+			return err
+		})
+		AssertEqual(body, strings.TrimSpace(output))
+		stats := vpp.Vppctl("show http stats")
+		AssertEqual(i+1, httpConnectionStatTotal(stats, "connections protocol error"), stats)
+		AssertEqual(0, httpConnectionStatTotal(stats, "connections timeout"), stats)
+	}
 }
 
 func HttpClientDuplicateHeadersTest(s *Http1Suite) {
@@ -4065,45 +4256,32 @@ func HttpContentLengthTest(s *Http1Suite) {
 
 func HttpContentLengthLongerBodyTest(s *Http1Suite) {
 	vpp := s.Containers.Vpp.VppInstance
-	serverAddress := s.VppAddr() + ":" + s.Ports.Http
-	Log(vpp.Vppctl("http static server uri tcp://" + serverAddress + " url-handlers debug max-body-size 12"))
+	address := net.JoinHostPort(s.VppAddr(), s.Ports.Http)
+	AssertEmpty(vpp.Vppctl("http cli server uri http://%s", address))
 
-	conn, err := net.DialTimeout("tcp", serverAddress, time.Second*30)
-	AssertNil(err, fmt.Sprint(err))
+	conn, err := net.DialTimeout("tcp", address, defaultHttpTimeout)
+	AssertNil(err)
 	defer conn.Close()
-	err = conn.SetDeadline(time.Now().Add(time.Second * 10))
-	AssertNil(err, fmt.Sprint(err))
+	AssertNil(conn.SetDeadline(time.Now().Add(defaultHttpTimeout)))
 
-	request := "POST /interface_stats.json HTTP/1.1\r\nHost: example.com\r\nContent-Length: 4\r\n\r\n"
-	_, err = conn.Write([]byte(request))
-	AssertNil(err, fmt.Sprint(err))
+	const payload = "ping"
+	_, err = fmt.Fprintf(conn, "POST /echo HTTP/1.1\r\nHost: %s\r\nContent-Length: %d\r\n\r\n", address, len(payload))
+	AssertNil(err)
+	awaitHTTP1CLI(vpp, defaultHttpTimeout, ContainSubstring("1 requests received"), "show http stats")
 
-	requestSeen := false
-	lastStats := ""
-	for i := 0; i < 30; i++ {
-		lastStats = vpp.Vppctl("show http stats")
-		if strings.Contains(lastStats, "1 requests received") {
-			requestSeen = true
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	AssertEqual(true, requestSeen, lastStats)
-
-	_, err = conn.Write([]byte(s.VppIfName() + strings.Repeat("x", 512)))
-	AssertNil(err, fmt.Sprint(err))
-
-	protocolError := false
-	for i := 0; i < 30; i++ {
-		lastStats = vpp.Vppctl("show http stats")
-		if strings.Contains(lastStats, "1 connections protocol error") {
-			Log(lastStats)
-			protocolError = true
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	AssertEqual(true, protocolError, lastStats)
+	AssertNil(conn.SetDeadline(time.Now().Add(defaultHttpTimeout)))
+	_, err = fmt.Fprintf(conn, "%sGET /echo HTTP/1.1\r\nHost: %s\r\n\r\n", payload, address)
+	AssertNil(err)
+	reader := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(reader, &http.Request{Method: http.MethodPost})
+	AssertNil(err)
+	AssertHttpStatus(resp, http.StatusOK)
+	AssertEqual(int64(len(payload)), resp.ContentLength)
+	AssertEqual(true, resp.Close)
+	AssertHttpBody(resp, payload)
+	AssertNil(resp.Body.Close())
+	_, err = reader.ReadByte()
+	AssertEqual(io.EOF, err, "the completed response must be followed by EOF")
 }
 
 func HttpHeaderErrorConnectionDropTest(s *Http1Suite) {

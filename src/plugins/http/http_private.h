@@ -564,6 +564,7 @@ typedef struct http_ctx_
 	  u32 rx_buf_offset; /* current offset during parsing */
 	  u32 http1_rx_staged_len; /* unpublished bytes after reserved http_msg_t */
 	  u8 http1_parse_state;
+	  u8 http1_close_after_response;
 	  u32 target_authority_offset;
 	  u32 target_authority_len;
 	  u32 host_header_index;
