@@ -211,8 +211,7 @@ out:
       if (rv)
 	return rv;
 
-      rv = vnet_feature_enable_disable ("ip4-unicast", feature_name,
-					sw_if_index, 1, 0, 0);
+      rv = vnet_feature_enable_disable ("ip4-unicast", feature_name, sw_if_index, 0, 0, 0);
       if (rv)
 	return rv;
 
@@ -392,28 +391,32 @@ det44_plugin_disable ()
   // 2) free sessions
   // 3) free maps
 
-  interfaces = vec_dup (dm->interfaces);
+  /* det44_interface_add_del frees pool entries, so walk a copy of the
+     live ones; a vec_dup of the pool would include freed entries */
+  interfaces = 0;
+  pool_foreach (i, dm->interfaces)
+    vec_add1 (interfaces, *i);
   vec_foreach (i, interfaces)
   {
     vnet_main_t *vnm = vnet_get_main ();
 
     if (i->flags & DET44_INTERFACE_FLAG_IS_INSIDE)
       {
-	rv = det44_interface_add_del (i->sw_if_index, i->flags, 1);
+	rv = det44_interface_add_del (i->sw_if_index, 1 /* is_inside */, 1);
 	if (rv)
 	  {
-	    det44_log_err ("inside interface %U del failed",
-			   unformat_vnet_sw_interface, vnm, i->sw_if_index);
+	    det44_log_err ("inside interface %U del failed", format_vnet_sw_if_index_name, vnm,
+			   i->sw_if_index);
 	  }
       }
 
     if (i->flags & DET44_INTERFACE_FLAG_IS_OUTSIDE)
       {
-	rv = det44_interface_add_del (i->sw_if_index, i->flags, 1);
+	rv = det44_interface_add_del (i->sw_if_index, 0 /* is_inside */, 1);
 	if (rv)
 	  {
-	    det44_log_err ("outside interface %U del failed",
-			   unformat_vnet_sw_interface, vnm, i->sw_if_index);
+	    det44_log_err ("outside interface %U del failed", format_vnet_sw_if_index_name, vnm,
+			   i->sw_if_index);
 	  }
 
       }
@@ -429,6 +432,9 @@ det44_plugin_disable ()
 
   pool_free (dm->interfaces);
   pool_free (dm->det_maps);
+
+  fib_table_unlock (dm->outside_fib_index, FIB_PROTOCOL_IP4, dm->fib_src_hi);
+  fib_table_unlock (dm->inside_fib_index, FIB_PROTOCOL_IP4, dm->fib_src_hi);
 
   return rv;
 }

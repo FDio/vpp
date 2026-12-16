@@ -13,6 +13,7 @@ from scapy.layers.inet import IP, TCP, UDP, ICMP
 from scapy.layers.inet import IPerror, UDPerror
 from scapy.layers.l2 import Ether
 from util import ppp
+from vpp_ip_route import find_route
 from config import config
 
 
@@ -740,3 +741,88 @@ class TestDET44(VppTestCase):
                 data = ipfix.decode_data_set(p.getlayer(Set))
                 self.verify_ipfix_max_entries_per_user(data, 1000, self.pg0.remote_ip4)
         self.vapi.nat_ipfix_enable_disable(domain_id=1, src_port=4739, enable=0)
+
+    def test_interface_del(self):
+        """DET44 interface delete turns its feature off"""
+
+        self.vapi.det44_interface_add_del_feature(
+            sw_if_index=self.pg0.sw_if_index, is_add=1, is_inside=1
+        )
+        self.vapi.det44_interface_add_del_feature(
+            sw_if_index=self.pg1.sw_if_index, is_add=1, is_inside=0
+        )
+        self.assertIn("det44-in2out", self.vapi.cli("show interface features pg0"))
+        self.assertIn("det44-out2in", self.vapi.cli("show interface features pg1"))
+
+        self.vapi.det44_interface_add_del_feature(
+            sw_if_index=self.pg0.sw_if_index, is_add=0, is_inside=1
+        )
+        self.vapi.det44_interface_add_del_feature(
+            sw_if_index=self.pg1.sw_if_index, is_add=0, is_inside=0
+        )
+        self.assertNotIn("det44-in2out", self.vapi.cli("show interface features pg0"))
+        self.assertNotIn("det44-out2in", self.vapi.cli("show interface features pg1"))
+
+    def test_disable_after_interface_del(self):
+        """DET44 disable after an interface was deleted"""
+
+        self.vapi.det44_interface_add_del_feature(
+            sw_if_index=self.pg0.sw_if_index, is_add=1, is_inside=1
+        )
+        self.vapi.det44_interface_add_del_feature(
+            sw_if_index=self.pg1.sw_if_index, is_add=1, is_inside=0
+        )
+        self.vapi.det44_interface_add_del_feature(
+            sw_if_index=self.pg0.sw_if_index, is_add=0, is_inside=1
+        )
+
+        # disable deletes the remaining interface, and only that one
+        self.vapi.det44_plugin_enable_disable(enable=0)
+        self.assertNotIn("det44-in2out", self.vapi.cli("show interface features pg0"))
+        self.assertNotIn("det44-out2in", self.vapi.cli("show interface features pg1"))
+
+        # tearDown disables it
+        self.vapi.det44_plugin_enable_disable(enable=1)
+
+    def test_disable_outside(self):
+        """DET44 disable removes the outside interface's map addresses"""
+
+        nat_ip = "10.0.0.10"
+
+        self.vapi.det44_add_del_map(
+            is_add=1,
+            in_addr=self.pg0.remote_ip4,
+            in_plen=32,
+            out_addr=socket.inet_aton(nat_ip),
+            out_plen=32,
+        )
+        self.vapi.det44_interface_add_del_feature(
+            sw_if_index=self.pg0.sw_if_index, is_add=1, is_inside=1
+        )
+        self.vapi.det44_interface_add_del_feature(
+            sw_if_index=self.pg1.sw_if_index, is_add=1, is_inside=0
+        )
+        self.assertTrue(find_route(self, nat_ip, 32))
+
+        self.vapi.det44_plugin_enable_disable(enable=0)
+        self.assertFalse(find_route(self, nat_ip, 32))
+        self.assertNotIn("det44-in2out", self.vapi.cli("show interface features pg1"))
+        self.assertNotIn("det44-out2in", self.vapi.cli("show interface features pg1"))
+
+        self.vapi.det44_plugin_enable_disable(enable=1)
+
+    def test_disable_unlocks_tables(self):
+        """DET44 disable releases the inside and outside tables"""
+
+        self.vapi.det44_plugin_enable_disable(enable=0)
+        self.vapi.det44_plugin_enable_disable(enable=1, inside_vrf=10, outside_vrf=20)
+        tables = [t.table.table_id for t in self.vapi.ip_table_dump()]
+        self.assertIn(10, tables)
+        self.assertIn(20, tables)
+
+        self.vapi.det44_plugin_enable_disable(enable=0)
+        tables = [t.table.table_id for t in self.vapi.ip_table_dump()]
+        self.assertNotIn(10, tables)
+        self.assertNotIn(20, tables)
+
+        self.vapi.det44_plugin_enable_disable(enable=1)
