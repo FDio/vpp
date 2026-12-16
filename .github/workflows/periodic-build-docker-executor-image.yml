@@ -56,6 +56,8 @@ jobs:
       FDIO_NAMESPACE: ${{ github.event.inputs.FDIO_NAMESPACE || 'prod' }}
       LOG_NAME: ""
       LOG_DIR: ""
+      DOT_GITHUB_DIR: /tmp/.github
+      TMP_BLACK_DUCK_DIR: /tmp/black-duck
       TUI_LINE: "*******************************************************************"
 
     steps:
@@ -92,7 +94,7 @@ jobs:
         run: |
           set -euxo pipefail
 
-          rm -rf /tmp/.github /tmp/black-duck
+          rm -rf "$DOT_GITHUB_DIR" "$TMP_BLACK_DUCK_DIR"
           cd /tmp
           git clone https://github.com/FDio/.github.git
           ls -l .github
@@ -102,8 +104,8 @@ jobs:
           fi
 
           if [ "$MATRIX_EXECUTOR_ARCH" = "x86_64" ] \
-              && [ -d /tmp/black-duck ]; then
-            coverity_dir="$(find /tmp/black-duck -mindepth 1 -maxdepth 1 \
+              && [ -d "$TMP_BLACK_DUCK_DIR" ]; then
+            coverity_dir="$(find $TMP_BLACK_DUCK_DIR -mindepth 1 -maxdepth 1 \
               -type d -name 'cov-analysis-linux*' -print -quit)"
             if [ -z "$coverity_dir" ] || [ ! -d "$coverity_dir/bin" ]; then
               echo "ERROR: Invalid Coverity tools directory on x86_64 runner." >&2
@@ -122,7 +124,7 @@ jobs:
         run: |
           set -euxo pipefail
 
-          cd /tmp/.github/docker/scripts
+          cd $DOT_GITHUB_DIR/docker/scripts
           if [ ! -f ./build_executor_docker_image.sh ] ; then
             echo "ERROR: missing $pwd/build_executor_docker_image.sh"
             exit 1
@@ -149,4 +151,4 @@ jobs:
         run: |
           set -euxo pipefail
 
-          rm -rf /tmp/.github /tmp/black-duck "$LOG_DIR"
+          rm -rf "$DOT_GITHUB_DIR" "$TMP_BLACK_DUCK_DIR" "$LOG_DIR"
