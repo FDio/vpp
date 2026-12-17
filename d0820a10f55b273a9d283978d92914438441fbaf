@@ -41,6 +41,30 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "8a602df5_c5089cf9",
+        "filename": "src/plugins/http/http_plugin.rst",
+        "patchSetId": 16
+      },
+      "lineNbr": 830,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-17T13:20:56Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "b086e426_015851d3",
+      "range": {
+        "startLine": 830,
+        "startChar": 0,
+        "endLine": 830,
+        "endChar": 72
+      },
+      "revId": "d0820a10f55b273a9d283978d92914438441fbaf",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "aadbb9ba_282b86eb",
@@ -54,6 +78,30 @@
       "writtenOn": "2026-12-17T12:26:34Z",
       "side": 1,
       "message": "those can be bit fields",
+      "range": {
+        "startLine": 575,
+        "startChar": 1,
+        "endLine": 576,
+        "endChar": 33
+      },
+      "revId": "d0820a10f55b273a9d283978d92914438441fbaf",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "5b977c7b_026e2f82",
+        "filename": "src/plugins/http/http_private.h",
+        "patchSetId": 16
+      },
+      "lineNbr": 576,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-17T13:20:56Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "aadbb9ba_282b86eb",
       "range": {
         "startLine": 575,
         "startChar": 1,
