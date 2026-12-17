@@ -762,7 +762,12 @@ tls_async_handshake_event_handler (void *async_evt, void *unused)
       return 0;
     }
 
-  if (err == SSL_ERROR_WANT_ASYNC || err == SSL_ERROR_WANT_READ)
+  /* Only async jobs complete with crypto events, new data resumes a handshake that wants to read.
+   * An event armed for it would stay in flight and make transport closes skip the cleanup */
+  if (err == SSL_ERROR_WANT_READ)
+    return 0;
+
+  if (err == SSL_ERROR_WANT_ASYNC)
     {
       vpp_tls_async_init_event (ctx, tls_async_handshake_event_handler,
 				tls_session, SSL_ASYNC_EVT_INIT, NULL, 0);
