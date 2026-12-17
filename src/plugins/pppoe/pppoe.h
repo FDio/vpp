@@ -220,7 +220,7 @@ typedef struct
   _ (DROP, "error-drop")                                                                           \
   _ (IP4_INPUT, "ip4-input")                                                                       \
   _ (IP6_INPUT, "ip6-input")                                                                       \
-  _ (CP_INPUT, "pppoe-cp-dispatch")
+  _ (DISCOVERY, "pppoe-discovery-input")
 
 typedef enum
 {
@@ -253,7 +253,7 @@ extern char *pppoe_error_strings[];
 
 /*
  * Link-table key: MAC address only (the CP path calls it with session_id 0).
- * Kept 8 bytes wide for the pppoe-cp-dispatch MAC learning table.
+ * Kept 8 bytes wide for the discovery node MAC learning table.
  */
 typedef struct
 {
@@ -431,7 +431,7 @@ typedef struct
 extern pppoe_main_t pppoe_main;
 
 extern vlib_node_registration_t pppoe_input_node;
-extern vlib_node_registration_t pppoe_cp_dispatch_node;
+extern vlib_node_registration_t pppoe_discovery_input_node;
 
 typedef struct
 {
