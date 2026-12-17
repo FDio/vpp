@@ -819,24 +819,90 @@ static vp_test_proto_vft_t vp_test_udp_uso = {
 
 VP_TEST_REGISTER_PROTO (VP_PROTO_UDP_USO, vp_test_udp_uso);
 
-static int
-vp_proto_tls_listen (vnet_listen_args_t *args, vp_test_cfg_t *cfg)
+int
+vp_test_add_credentials (vp_test_cfg_t *cfg, u32 app_index, vp_tls_creds_t *creds)
+{
+  vnet_app_add_cert_key_pair_args_t pair = {
+    .cert = (u8 *) test_srv_crt_rsa,
+    .key = (u8 *) test_srv_key_rsa,
+    .cert_len = test_srv_crt_rsa_len,
+    .key_len = test_srv_key_rsa_len,
+  };
+  app_ca_trust_add_args_t trust = {};
+  int rv;
+
+  cfg->ckpair_index = cfg->ca_trust_index = 0;
+  if (cfg->mtls)
+    {
+      pair.cert = creds->cert;
+      pair.key = creds->key;
+      pair.cert_len = vec_len (creds->cert);
+      pair.key_len = vec_len (creds->key);
+    }
+  if ((rv = vnet_app_add_cert_key_pair (&pair)))
+    return rv;
+  cfg->ckpair_index = pair.index;
+
+  if (cfg->mtls)
+    trust.ca_chain = creds->ca_chain;
+  else if (!cfg->is_server && (cfg->proto == VP_PROTO_TLS || cfg->proto == VP_PROTO_QUIC))
+    {
+      vec_add (trust.ca_chain, test_ca_chain_rsa, test_ca_chain_rsa_len);
+      vec_add (trust.crl, test_ca_crl, test_ca_crl_len);
+    }
+  else
+    return 0;
+
+  rv = app_crypto_add_ca_trust (app_index, &trust);
+  if (rv)
+    {
+      if (!cfg->mtls)
+	vec_free (trust.ca_chain);
+      vec_free (trust.crl);
+      return rv;
+    }
+
+  cfg->ca_trust_index = trust.index;
+  creds->ca_chain = 0;
+  return 0;
+}
+
+static transport_endpt_ext_cfg_t *
+vp_proto_add_crypto_cfg (session_endpoint_cfg_t *sep, const vp_test_cfg_t *cfg)
 {
   transport_endpt_ext_cfg_t *ext_cfg = session_endpoint_add_ext_cfg (
-    &args->sep_ext, TRANSPORT_ENDPT_EXT_CFG_CRYPTO, sizeof (transport_endpt_crypto_cfg_t));
+    sep, TRANSPORT_ENDPT_EXT_CFG_CRYPTO, sizeof (transport_endpt_crypto_cfg_t));
   ext_cfg->crypto.ckpair_index = cfg->ckpair_index;
+  ext_cfg->crypto.ca_trust_index = cfg->ca_trust_index;
+
+  if (cfg->mtls)
+    {
+      ext_cfg->crypto.tls_profile_index = SESSION_INVALID_INDEX;
+      ext_cfg->crypto.verify_cfg = TLS_VERIFY_F_PEER;
+      if (cfg->is_server)
+	ext_cfg->crypto.verify_cfg |= TLS_VERIFY_F_PEER_CERT;
+      else
+	{
+	  ext_cfg->crypto.verify_cfg |= TLS_VERIFY_F_HOSTNAME;
+	  clib_memcpy (ext_cfg->crypto.hostname, cfg->tls_hostname, sizeof (cfg->tls_hostname));
+	}
+    }
+  return ext_cfg;
+}
+
+static int
+vp_proto_crypto_listen (vnet_listen_args_t *args, vp_test_cfg_t *cfg)
+{
+  vp_proto_add_crypto_cfg (&args->sep_ext, cfg);
   int rv = vnet_listen (args);
   session_endpoint_free_ext_cfgs (&args->sep_ext);
   return rv;
 }
 
 static int
-vp_proto_tls_connect (vnet_connect_args_t *args, vp_test_cfg_t *cfg)
+vp_proto_crypto_connect (vnet_connect_args_t *args, vp_test_cfg_t *cfg)
 {
-  transport_endpt_ext_cfg_t *ext_cfg = session_endpoint_add_ext_cfg (
-    &args->sep_ext, TRANSPORT_ENDPT_EXT_CFG_CRYPTO, sizeof (transport_endpt_crypto_cfg_t));
-  ext_cfg->crypto.ckpair_index = cfg->ckpair_index;
-  ext_cfg->crypto.ca_trust_index = cfg->ca_trust_index;
+  vp_proto_add_crypto_cfg (&args->sep_ext, cfg);
   int rv = vnet_connect (args);
   session_endpoint_free_ext_cfgs (&args->sep_ext);
   return rv;
@@ -909,9 +975,9 @@ vp_proto_tls_server_rx (vp_test_session_t *es, session_t *s, u8 *rx_buf, vp_serv
 }
 
 static vp_test_proto_vft_t vp_test_tls = {
-  .listen = vp_proto_tls_listen,
+  .listen = vp_proto_crypto_listen,
   .server_rx = vp_proto_tls_server_rx,
-  .connect = vp_proto_tls_connect,
+  .connect = vp_proto_crypto_connect,
   .connected = vp_proto_connected,
   .client_rx = vp_proto_client_stream_rx,
   .client_rx_test_bytes = vp_proto_client_stream_rx_test_bytes,
@@ -920,17 +986,6 @@ static vp_test_proto_vft_t vp_test_tls = {
 };
 
 VP_TEST_REGISTER_PROTO (VP_PROTO_TLS, vp_test_tls);
-
-static int
-vp_proto_quic_listen (vnet_listen_args_t *args, vp_test_cfg_t *cfg)
-{
-  transport_endpt_ext_cfg_t *ext_cfg = session_endpoint_add_ext_cfg (
-    &args->sep_ext, TRANSPORT_ENDPT_EXT_CFG_CRYPTO, sizeof (transport_endpt_crypto_cfg_t));
-  ext_cfg->crypto.ckpair_index = cfg->ckpair_index;
-  int rv = vnet_listen (args);
-  session_endpoint_free_ext_cfgs (&args->sep_ext);
-  return rv;
-}
 
 always_inline int
 vp_proto_quic_server_rx_inline (vp_test_session_t *es, session_t *s, u8 *rx_buf, u8 test_bytes)
@@ -998,18 +1053,6 @@ vp_proto_quic_server_rx (vp_test_session_t *es, session_t *s, u8 *rx_buf, vp_ser
   return 0;
 }
 
-static int
-vp_proto_quic_connect (vnet_connect_args_t *args, vp_test_cfg_t *cfg)
-{
-  transport_endpt_ext_cfg_t *ext_cfg = session_endpoint_add_ext_cfg (
-    &args->sep_ext, TRANSPORT_ENDPT_EXT_CFG_CRYPTO, sizeof (transport_endpt_crypto_cfg_t));
-  ext_cfg->crypto.ckpair_index = cfg->ckpair_index;
-  ext_cfg->crypto.ca_trust_index = cfg->ca_trust_index;
-  int rv = vnet_connect (args);
-  session_endpoint_free_ext_cfgs (&args->sep_ext);
-  return rv;
-}
-
 static u32
 vp_proto_quic_connected (session_t *s, vp_test_cfg_t *cfg, vp_test_worker_t *wrk, u32 app_index)
 {
@@ -1051,9 +1094,9 @@ vp_proto_quic_connected (session_t *s, vp_test_cfg_t *cfg, vp_test_worker_t *wrk
 }
 
 static vp_test_proto_vft_t vp_test_quic = {
-  .listen = vp_proto_quic_listen,
+  .listen = vp_proto_crypto_listen,
   .server_rx = vp_proto_quic_server_rx,
-  .connect = vp_proto_quic_connect,
+  .connect = vp_proto_crypto_connect,
   .connected = vp_proto_quic_connected,
   .client_rx = vp_proto_client_stream_rx,
   .client_rx_test_bytes = vp_proto_client_stream_rx_test_bytes,
@@ -1070,9 +1113,7 @@ vp_proto_http_listen (vnet_listen_args_t *args, vp_test_cfg_t *cfg)
 
   if (vp_test_transport_needs_crypto (&args->sep_ext))
     {
-      transport_endpt_ext_cfg_t *ext_cfg = session_endpoint_add_ext_cfg (
-	&args->sep_ext, TRANSPORT_ENDPT_EXT_CFG_CRYPTO, sizeof (transport_endpt_crypto_cfg_t));
-      ext_cfg->crypto.ckpair_index = cfg->ckpair_index;
+      transport_endpt_ext_cfg_t *ext_cfg = vp_proto_add_crypto_cfg (&args->sep_ext, cfg);
       ext_cfg->crypto.alpn_protos[0] = TLS_ALPN_PROTO_HTTP_3;
       ext_cfg->crypto.alpn_protos[1] = TLS_ALPN_PROTO_HTTP_2;
       ext_cfg->crypto.alpn_protos[2] = TLS_ALPN_PROTO_HTTP_1_1;
@@ -1092,9 +1133,7 @@ vp_proto_http_connect (vnet_connect_args_t *args, vp_test_cfg_t *cfg)
 
   if (vp_test_transport_needs_crypto (&args->sep_ext))
     {
-      ext_cfg = session_endpoint_add_ext_cfg (&args->sep_ext, TRANSPORT_ENDPT_EXT_CFG_CRYPTO,
-					      sizeof (transport_endpt_crypto_cfg_t));
-      ext_cfg->crypto.ckpair_index = cfg->ckpair_index;
+      ext_cfg = vp_proto_add_crypto_cfg (&args->sep_ext, cfg);
       switch (cfg->http_version)
 	{
 	case HTTP_VERSION_NA:
@@ -1386,9 +1425,7 @@ vp_proto_http_masque_listen (vnet_listen_args_t *args, vp_test_cfg_t *cfg)
 
   if (vp_test_transport_needs_crypto (&args->sep_ext))
     {
-      ext_cfg = session_endpoint_add_ext_cfg (&args->sep_ext, TRANSPORT_ENDPT_EXT_CFG_CRYPTO,
-					      sizeof (transport_endpt_crypto_cfg_t));
-      ext_cfg->crypto.ckpair_index = cfg->ckpair_index;
+      ext_cfg = vp_proto_add_crypto_cfg (&args->sep_ext, cfg);
       ext_cfg->crypto.alpn_protos[0] = TLS_ALPN_PROTO_HTTP_3;
       ext_cfg->crypto.alpn_protos[1] = TLS_ALPN_PROTO_HTTP_2;
     }
@@ -1410,22 +1447,14 @@ vp_proto_http_masque_connect (vnet_connect_args_t *args, vp_test_cfg_t *cfg)
 
   if (vp_test_transport_needs_crypto (&args->sep_ext))
     {
-      ext_cfg = session_endpoint_add_ext_cfg (&args->sep_ext, TRANSPORT_ENDPT_EXT_CFG_CRYPTO,
-					      sizeof (transport_endpt_crypto_cfg_t));
-      ext_cfg->crypto.ckpair_index = cfg->ckpair_index;
-      switch (cfg->http_version)
+      if (cfg->http_version != HTTP_VERSION_2 && cfg->http_version != HTTP_VERSION_3)
 	{
-	case HTTP_VERSION_NA:
-	case HTTP_VERSION_1:
 	  vp_proto_err ("http masque: only h2 and h3 supported");
 	  return -1;
-	case HTTP_VERSION_2:
-	  ext_cfg->crypto.alpn_protos[0] = TLS_ALPN_PROTO_HTTP_2;
-	  break;
-	case HTTP_VERSION_3:
-	  ext_cfg->crypto.alpn_protos[0] = TLS_ALPN_PROTO_HTTP_3;
-	  break;
 	}
+      ext_cfg = vp_proto_add_crypto_cfg (&args->sep_ext, cfg);
+      ext_cfg->crypto.alpn_protos[0] =
+	cfg->http_version == HTTP_VERSION_2 ? TLS_ALPN_PROTO_HTTP_2 : TLS_ALPN_PROTO_HTTP_3;
     }
   else
     {

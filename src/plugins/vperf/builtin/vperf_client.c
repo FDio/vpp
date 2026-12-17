@@ -305,9 +305,14 @@ vp_client_node_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
   vp_test_worker_t *wrk;
   vp_test_session_t *es;
   session_t *s;
+  u8 defer_disconnect;
 
   if (vpcm->run_test != VP_CLIENT_RUNNING)
     return 0;
+
+  /* Let HTTP finish sending the upload after vperf has queued it.
+   * Keep the data sessions open through the final peer stats sync. */
+  defer_disconnect = vpcm->cfg.proto == VP_PROTO_HTTP;
 
   wrk = vp_client_worker_get (thread_index);
   conn_indices = wrk->conn_indices;
@@ -369,7 +374,7 @@ vp_client_node_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *fra
 	  s = session_get_from_handle_if_valid (es->vpp_session_handle);
 	  es->vpp_session_handle = SESSION_INVALID_HANDLE;
 
-	  if (s)
+	  if (s && !defer_disconnect)
 	    {
 	      vnet_disconnect_args_t _a, *a = &_a;
 	      a->handle = session_handle (s);
@@ -854,10 +859,8 @@ static session_cb_vft_t vp_client_cb_vft = {
 };
 
 clib_error_t *
-vp_client_attach ()
+vp_client_attach (vp_tls_creds_t *creds)
 {
-  vnet_app_add_cert_key_pair_args_t _ck_pair, *ck_pair = &_ck_pair;
-  app_ca_trust_add_args_t _ca_args = {}, *ca_args = &_ca_args;
   vp_client_main_t *vpcm = &vp_client_main;
   vnet_app_attach_args_t _a, *a = &_a;
   u32 prealloc_fifos;
@@ -889,28 +892,15 @@ vp_client_attach ()
     }
   a->options = options;
 
-  if ((rv = vnet_application_attach (a)))
+  rv = vnet_application_attach (a);
+  vec_free (a->name);
+  if (rv)
     return clib_error_return (0, "attach returned %d", rv);
 
   vpcm->app_index = a->app_index;
-  vec_free (a->name);
-
-  clib_memset (ck_pair, 0, sizeof (*ck_pair));
-  ck_pair->cert = (u8 *) test_srv_crt_rsa;
-  ck_pair->key = (u8 *) test_srv_key_rsa;
-  ck_pair->cert_len = test_srv_crt_rsa_len;
-  ck_pair->key_len = test_srv_key_rsa_len;
-  vnet_app_add_cert_key_pair (ck_pair);
-  vpcm->cfg.ckpair_index = ck_pair->index;
-
-  vec_validate (ca_args->ca_chain, test_ca_chain_rsa_len - 1);
-  clib_memcpy (ca_args->ca_chain, test_ca_chain_rsa, test_ca_chain_rsa_len);
-  vec_validate (ca_args->crl, test_ca_crl_len - 1);
-  clib_memcpy (ca_args->crl, test_ca_crl, test_ca_crl_len);
-  app_crypto_add_ca_trust (vpcm->app_index, ca_args);
-  vpcm->cfg.ca_trust_index = ca_args->index;
-
   vpcm->test_client_attached = 1;
+  if ((rv = vp_test_add_credentials (&vpcm->cfg, vpcm->app_index, creds)))
+    return clib_error_return (0, "failed to register credentials: %U", format_session_error, rv);
 
   return 0;
 }
@@ -925,12 +915,15 @@ vp_client_detach ()
   if (!vpcm->test_client_attached)
     return 0;
 
+  vlib_worker_thread_barrier_sync (vpcm->vlib_main);
   da->app_index = vpcm->app_index;
   da->api_client_index = ~0;
   rv = vnet_application_detach (da);
   vpcm->test_client_attached = 0;
   vpcm->app_index = ~0;
-  vnet_app_del_cert_key_pair (vpcm->cfg.ckpair_index);
+  if (vpcm->cfg.ckpair_index)
+    vnet_app_del_cert_key_pair (vpcm->cfg.ckpair_index);
+  vlib_worker_thread_barrier_release (vpcm->vlib_main);
 
   return rv;
 }
@@ -1369,6 +1362,10 @@ stop_test:
       return error;
     }
   vp_client_wait_for_signal (VP_CLIENT_CLI_CFG_SYNC);
+  /* A TLS 1.3 client can queue data before the server validates its certificate. */
+  if (!error && vpcm->cfg.mtls && !vpcm->cfg.echo_bytes &&
+      (vpcm->cfg.bytes_to_send || vpcm->cfg.run_time) && !vpcm->stats.peer_bytes_received)
+    error = clib_error_return (0, "failed: server received no benchmark data");
   if (!error)
     vp_print_final_stats (vm, delta, &vpcm->cfg, &vpcm->stats, vpcm->wrk);
 
