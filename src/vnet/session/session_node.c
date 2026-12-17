@@ -544,6 +544,18 @@ session_mq_accepted_reply_handler (session_worker_t *wrk,
       return;
     }
 
+  /* Listener stopped while the accept waited for the app, and a new listener reused its index, so
+   * the app took the accept for the new listener's. Reset the transport and tell the app, like for
+   * resets by peers, so the app closes the session */
+  if (PREDICT_FALSE (!session_accept_listener_is_valid (s)))
+    {
+      s->al_index = APP_INVALID_INDEX;
+      app_worker_reset_notify (app_wrk, s);
+      session_transport_reset (s);
+      return;
+    }
+  s->al_index = APP_INVALID_INDEX;
+
   s->rx_fifo->app_session_index = mp->app_session_index;
   s->tx_fifo->app_session_index = mp->app_session_index;
 
