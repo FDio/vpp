@@ -38,6 +38,8 @@ clib_mem_trace_get (const clib_mem_heap_t *heap, uword offset, uword size)
   clib_mem_trace_t *t;
   uword i, trace_index, *p;
   clib_mem_trace_t trace = {};
+  clib_mem_heap_t *old_heap = 0;
+  int heap_switched = 0;
   int n_callers;
 
   if (heap != tm->current_traced_heap ||
@@ -58,6 +60,13 @@ clib_mem_trace_get (const clib_mem_heap_t *heap, uword offset, uword size)
     clib_stack_frame_get_raw (trace.callers, ARRAY_LEN (trace.callers), 2);
   if (n_callers == 0)
     goto out;
+
+  /* We use main heap for store mem trace meta data */
+  ASSERT (clib_mem_main.main_heap);
+  old_heap = clib_mem_thread_main.active_heap;
+  heap_switched = old_heap != clib_mem_main.main_heap;
+  if (heap_switched)
+    clib_mem_set_heap (clib_mem_main.main_heap);
 
   if (!tm->trace_by_callers)
     tm->trace_by_callers =
@@ -111,6 +120,8 @@ clib_mem_trace_get (const clib_mem_heap_t *heap, uword offset, uword size)
   hash_set (tm->trace_index_by_offset, offset, t - tm->traces);
 
 out:
+  if (heap_switched)
+    clib_mem_set_heap (old_heap);
   clib_mem_thread_main.trace_thread_disable = 0;
   CLIB_SPINLOCK_UNLOCK (tm->lock);
 }
@@ -121,6 +132,8 @@ clib_mem_trace_put (const clib_mem_heap_t *heap, uword offset, uword size)
   clib_mem_trace_t *t;
   uword trace_index, *p;
   clib_mem_trace_main_t *tm = &clib_mem_trace_main;
+  clib_mem_heap_t *old_heap = 0;
+  int heap_switched = 0;
 
   if (heap != tm->current_traced_heap ||
       clib_mem_thread_main.trace_thread_disable)
@@ -140,6 +153,12 @@ clib_mem_trace_put (const clib_mem_heap_t *heap, uword offset, uword size)
     goto out;
 
   trace_index = p[0];
+  ASSERT (clib_mem_main.main_heap);
+  old_heap = clib_mem_thread_main.active_heap;
+  heap_switched = old_heap != clib_mem_main.main_heap;
+  if (heap_switched)
+    clib_mem_set_heap (clib_mem_main.main_heap);
+  /* Deleting entries can shrink the hash and free collision storage. */
   hash_unset (tm->trace_index_by_offset, offset);
   ASSERT (trace_index < vec_len (tm->traces));
 
@@ -156,6 +175,8 @@ clib_mem_trace_put (const clib_mem_heap_t *heap, uword offset, uword size)
     }
 
 out:
+  if (heap_switched)
+    clib_mem_set_heap (old_heap);
   clib_mem_thread_main.trace_thread_disable = 0;
   CLIB_SPINLOCK_UNLOCK (tm->lock);
 }
@@ -163,12 +184,20 @@ out:
 always_inline void
 clib_mem_trace_main_free (clib_mem_trace_main_t *tm)
 {
+  clib_mem_heap_t *old_heap = clib_mem_thread_main.active_heap;
+  int heap_switched = old_heap != clib_mem_main.main_heap;
+
   ASSERT (tm->lock);
+  ASSERT (clib_mem_main.main_heap);
   tm->current_traced_heap = 0;
+  if (heap_switched)
+    clib_mem_set_heap (clib_mem_main.main_heap);
   vec_free (tm->traces);
   vec_free (tm->trace_free_list);
   hash_free (tm->trace_by_callers);
   hash_free (tm->trace_index_by_offset);
+  if (heap_switched)
+    clib_mem_set_heap (old_heap);
   clib_mem_thread_main.trace_thread_disable = 0;
 }
 
