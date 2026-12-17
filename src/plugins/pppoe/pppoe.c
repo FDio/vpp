@@ -89,7 +89,9 @@ pppoe_build_rewrite (vnet_main_t *vnm, u32 sw_if_index, vnet_link_t link_type,
   session_id = pem->session_index_by_sw_if_index[sw_if_index];
   t = pool_elt_at_index (pem->sessions, session_id);
 
-  int len = sizeof (pppoe_header_t) + sizeof (ethernet_header_t);
+  /* The rewrite carries Ethernet + the 6-byte PPPoE header + the 2-byte
+   * PPP protocol field (the latter lives outside pppoe_header_t). */
+  int len = PPPOE_SESSION_OVERHEAD + sizeof (ethernet_header_t);
   si = vnet_get_sw_interface (vnm, t->encap_if_index);
   if (si->type == VNET_SW_INTERFACE_TYPE_SUB)
     {
@@ -131,10 +133,10 @@ pppoe_build_rewrite (vnet_main_t *vnm, u32 sw_if_index, vnet_link_t link_type,
   switch (link_type)
     {
     case VNET_LINK_IP4:
-      pppoe->ppp_proto = clib_host_to_net_u16 (PPP_PROTOCOL_ip4);
+      pppoe_set_ppp_proto (pppoe, PPP_PROTOCOL_ip4);
       break;
     case VNET_LINK_IP6:
-      pppoe->ppp_proto = clib_host_to_net_u16 (PPP_PROTOCOL_ip6);
+      pppoe_set_ppp_proto (pppoe, PPP_PROTOCOL_ip6);
       break;
     default:
       break;
@@ -157,8 +159,7 @@ pppoe_fixup (vlib_main_t *vm, const ip_adjacency_t *adj, vlib_buffer_t *b0, cons
   pppoe0 = vlib_buffer_get_current (b0) + len;
 
   pppoe0->length =
-    clib_host_to_net_u16 (vlib_buffer_length_in_chain (vm, b0) - sizeof (pppoe_header_t) +
-			  sizeof (pppoe0->ppp_proto) - len);
+    clib_host_to_net_u16 (vlib_buffer_length_in_chain (vm, b0) - sizeof (pppoe_header_t) - len);
 }
 
 static void
@@ -672,6 +673,7 @@ pppoe_init (vlib_main_t *vm)
 
   pem->vnet_main = vnet_get_main ();
   pem->vlib_main = vm;
+  pem->cp_if_index = ~0;
 
   /* Create the hash table  */
   BV (clib_bihash_init) (&pem->link_table, "pppoe link table", PPPOE_NUM_BUCKETS,
