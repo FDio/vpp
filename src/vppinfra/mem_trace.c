@@ -24,6 +24,9 @@ typedef struct clib_mem_trace_main_t
   /* Hash table mapping heap offset to trace index. */
   uword *trace_index_by_offset;
 
+  /* Metadata owner, selected once per tracing session. */
+  clib_mem_heap_t *metadata_heap;
+
   /* So we can easily shut off current segment trace, if any */
   clib_mem_heap_t *current_traced_heap;
 
@@ -38,6 +41,7 @@ clib_mem_trace_get (const clib_mem_heap_t *heap, uword offset, uword size)
   clib_mem_trace_t *t;
   uword i, trace_index, *p;
   clib_mem_trace_t trace = {};
+  clib_mem_heap_t *old_heap;
   int n_callers;
 
   if (heap != tm->current_traced_heap ||
@@ -58,6 +62,10 @@ clib_mem_trace_get (const clib_mem_heap_t *heap, uword offset, uword size)
     clib_stack_frame_get_raw (trace.callers, ARRAY_LEN (trace.callers), 2);
   if (n_callers == 0)
     goto out;
+
+  /* Use the session owner for all metadata, including hash internals. */
+  ASSERT (tm->metadata_heap);
+  old_heap = clib_mem_set_heap (tm->metadata_heap);
 
   if (!tm->trace_by_callers)
     tm->trace_by_callers =
@@ -109,6 +117,7 @@ clib_mem_trace_get (const clib_mem_heap_t *heap, uword offset, uword size)
   t->n_bytes += size;
   t->offset = offset; /* keep a sample to autopsy */
   hash_set (tm->trace_index_by_offset, offset, t - tm->traces);
+  clib_mem_set_heap (old_heap);
 
 out:
   clib_mem_thread_main.trace_thread_disable = 0;
@@ -121,6 +130,7 @@ clib_mem_trace_put (const clib_mem_heap_t *heap, uword offset, uword size)
   clib_mem_trace_t *t;
   uword trace_index, *p;
   clib_mem_trace_main_t *tm = &clib_mem_trace_main;
+  clib_mem_heap_t *old_heap;
 
   if (heap != tm->current_traced_heap ||
       clib_mem_thread_main.trace_thread_disable)
@@ -140,6 +150,10 @@ clib_mem_trace_put (const clib_mem_heap_t *heap, uword offset, uword size)
     goto out;
 
   trace_index = p[0];
+  ASSERT (tm->metadata_heap);
+  old_heap = clib_mem_set_heap (tm->metadata_heap);
+
+  /* Deleting entries can shrink the hash and free collision storage. */
   hash_unset (tm->trace_index_by_offset, offset);
   ASSERT (trace_index < vec_len (tm->traces));
 
@@ -154,7 +168,7 @@ clib_mem_trace_put (const clib_mem_heap_t *heap, uword offset, uword size)
       vec_add1 (tm->trace_free_list, trace_index);
       clib_memset (t, 0, sizeof (t[0]));
     }
-
+  clib_mem_set_heap (old_heap);
 out:
   clib_mem_thread_main.trace_thread_disable = 0;
   CLIB_SPINLOCK_UNLOCK (tm->lock);
@@ -163,12 +177,22 @@ out:
 always_inline void
 clib_mem_trace_main_free (clib_mem_trace_main_t *tm)
 {
+  clib_mem_heap_t *old_heap;
+  int heap_switched = 0;
   ASSERT (tm->lock);
   tm->current_traced_heap = 0;
+  if (tm->metadata_heap)
+    {
+      old_heap = clib_mem_set_heap (tm->metadata_heap);
+      heap_switched = tm->metadata_heap != old_heap;
+    }
   vec_free (tm->traces);
   vec_free (tm->trace_free_list);
   hash_free (tm->trace_by_callers);
   hash_free (tm->trace_index_by_offset);
+  if (heap_switched)
+    clib_mem_set_heap (old_heap);
+  tm->metadata_heap = 0;
   clib_mem_thread_main.trace_thread_disable = 0;
 }
 
@@ -264,6 +288,10 @@ clib_mem_trace_heap (clib_mem_heap_t *h, int enable)
 
   if (enable)
     {
+      /* Standalone callers may trace a supplied heap without a main heap.
+	Do not change owners on repeated enables, even if main appears. */
+      if (!tm->current_traced_heap)
+	tm->metadata_heap = clib_mem_main.main_heap ? clib_mem_main.main_heap : h;
       clib_mem_heap_set_trace (h, 1);
       tm->current_traced_heap = h;
     }
