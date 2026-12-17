@@ -148,6 +148,10 @@ ppp_md5_update (ppp_md5_ctx_t *ctx, const u8 *data, uword len)
 void
 ppp_md5_final (ppp_md5_ctx_t *ctx, u8 digest[PPP_MD5_DIGEST_LEN])
 {
+  /* RFC 1321 Section 3.1/3.2 padding: a single 0x80 byte, zero fill up to
+   * 56 bytes modulo 64, then the message length in bits as a 64-bit
+   * little-endian integer.  The state is wiped after the digest is written
+   * so a reused stack context cannot leak secret material. */
   u64 total_bits = ctx->byte_count * 8ULL;
   u8 pad[64];
   u8 len_le[8];
@@ -171,6 +175,13 @@ ppp_md5_final (ppp_md5_ctx_t *ctx, u8 digest[PPP_MD5_DIGEST_LEN])
   pppoeclient_mem_zero_explicit (ctx, sizeof (*ctx));
 }
 
+/* CHAP-MD5 response, RFC 1994 Section 4.1: the digest is
+ *
+ *   MD5(Identifier || secret || challenge)
+ *
+ * with the identifier first, no length prefixes and no padding between the
+ * three fields.  Only the primitive itself is RFC 1321; the caller passes
+ * the whole challenge value as received. */
 void
 ppp_md5_chap_response (u8 id, const u8 *secret, uword secret_len, const u8 *challenge,
 		       uword challenge_len, u8 digest[PPP_MD5_DIGEST_LEN])
