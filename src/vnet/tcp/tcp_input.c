@@ -678,10 +678,12 @@ tcp_loss_account_recovery_ack (tcp_connection_t *tc, tcp_ack_ctx_t *ac, u8 has_s
 	  u32 outstanding = tc->snd_nxt - tc->snd_una;
 	  u32 counted = (u32) tc->rcv_dupacks * tc->snd_mss;
 
-	  if (counted < outstanding)
-	    tc->prr_delivered += clib_min (tc->snd_mss, outstanding - counted);
-	  if ((counted < outstanding || tcp_in_recovery (tc)) && tc->rcv_dupacks < CLIB_U16_MAX)
-	    tc->rcv_dupacks += 1;
+	  if (tc->rcv_dupacks < CLIB_U16_MAX && (counted < outstanding || tcp_in_recovery (tc)))
+	    {
+	      if (counted < outstanding)
+		tc->prr_delivered += clib_min (tc->snd_mss, outstanding - counted);
+	      tc->rcv_dupacks += 1;
+	    }
 	  TCP_EVT (TCP_EVT_DUPACK_RCVD, tc, 1);
 	}
       else if (ac->bytes_acked)
