@@ -20,14 +20,66 @@
 #include <vlib/vlib.h>
 #include <vppinfra/bihash_8_8.h>
 
-typedef struct
-{
+/*
+ * Canonical on-the-wire PPPoE header (RFC 2516 section 4):
+ *
+ *   0                   1                   2                   3
+ *   0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
+ *  +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+ *  |  VER  |  TYPE |    CODE       |          SESSION_ID           |
+ *  +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+ *  |            LENGTH             |          PPP PROTOCOL         |
+ *  +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+ *
+ * LENGTH covers the 2-byte PPP protocol field plus the PPP payload; the
+ * protocol field itself is *not* part of this structure.  Both the AC and
+ * the client paths use this definition; code that needs the protocol
+ * reads it with pppoe_ppp_proto().
+ */
+typedef CLIB_PACKED (struct {
   u8 ver_type;
   u8 code;
   u16 session_id;
   u16 length;
-  u16 ppp_proto;
-} pppoe_header_t;
+}) pppoe_header_t;
+
+/* Size of the fixed header, without the PPP protocol field. */
+#define PPPOE_HEADER_LEN 6
+/* Bytes between the Ethernet payload and the inner PPP payload. */
+#define PPPOE_SESSION_OVERHEAD (PPPOE_HEADER_LEN + 2)
+
+static_always_inline u16
+pppoe_ppp_proto (const pppoe_header_t *pppoe)
+{
+  return clib_net_to_host_u16 (clib_mem_unaligned ((u8 *) (pppoe + 1), u16));
+}
+
+static_always_inline void
+pppoe_set_ppp_proto (pppoe_header_t *pppoe, u16 proto)
+{
+  u16 net = clib_host_to_net_u16 (proto);
+  clib_memcpy_fast ((u8 *) (pppoe + 1), &net, sizeof (net));
+}
+
+/* Rewind an ingress buffer to the start of the Ethernet header.  Nodes that
+ * run after ethernet-input get current_data past the (possibly tagged) L2
+ * header; l2_hdr_offset is authoritative when set, vlib_buffer_reset() is
+ * the fallback for buffers that lost the flag. */
+static_always_inline void
+pppoe_buffer_rewind_l2 (vlib_buffer_t *b)
+{
+  if (b->flags & VNET_BUFFER_F_L2_HDR_OFFSET_VALID)
+    {
+      u32 l2_off = vnet_buffer (b)->l2_hdr_offset;
+
+      if (l2_off < b->current_data)
+	{
+	  vlib_buffer_advance (b, -((i32) (b->current_data - l2_off)));
+	  return;
+	}
+    }
+  vlib_buffer_reset (b);
+}
 
 #define PPPOE_VER_TYPE 0x11
 #define PPPOE_PADS     0x65
