@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"net/textproto"
 	"os"
 	"regexp"
 	"strconv"
@@ -38,8 +39,8 @@ func init() {
 	RegisterVethsSuite("VethsSuiteHttp1", HttpCliTest, HttpCliConnectErrorTest, HttpCliConnectNoRouteTest,
 		HttpCliListenTcpPortInUseTest, HttpCliTlsTest, HttpCliEchoTest, HttpExpectContinueEndToEndTest)
 	RegisterSoloVethTests(HttpClientGetMemLeakTest)
-	RegisterHttp1Suite("Http1Suite", HeaderServerTest, HttpPersistentConnectionTest, HttpPipeliningTest,
-		HttpPipeliningPendingReplyTest,
+	RegisterHttp1Suite("Http1Suite", HeaderServerTest, HttpPersistentConnectionTest, Http1PeerCloseTest, HttpPipeliningTest,
+		HttpPipeliningPendingReplyTest, Http10ResponseFramingTest,
 		HttpMethodsTest, HttpMethodsFragmentedTest, HttpHeadResponseFramingTest, HttpCliOptionsStreamTest,
 		HttpCliHeadStreamCleanupTest,
 		HttpHeadContentLengthTest,
@@ -49,13 +50,13 @@ func init() {
 		HttpHeadersTest, HttpRequestLineTest, HttpIgnoreH2UpgradeTest, HttpInvalidAuthorityFormUriTest, HttpConnectUdpDraft03TargetTest,
 		HttpHeaderErrorConnectionDropTest, HttpContentLengthLongerBodyTest, HttpFragmentedHeadersTest,
 		HttpHeaderListSizeLimitTest, HttpOversizedHeaderNameTest)
-	RegisterHttp1Suite("Http1SuiteClient", HttpMethodsClientTest, HttpHeadClientReuseTest, HttpInterimResponsesTest,
+	RegisterHttp1Suite("Http1SuiteClient", HttpMethodsClientTest, HttpHeadClientReuseTest, HttpClientPeerCloseTest, HttpInterimResponsesTest,
 		HttpClientTest, HttpClientErrRespTest, HttpClientPostFormTest, HttpClientPostFormPtrTest,
 		HttpClientGet128kbResponseTest, HttpClientGetResponseBodyTest, HttpClientGetTlsNoRespBodyTest, HttpClientPostFileTest, HttpClientPostFilePtrTest,
 		HttpClientEmptyContentLengthResponseTest, HttpClientContentLengthOverrunTest, HttpClientDuplicateHeadersTest,
 		HttpClientGetTimeout, HttpClientGetRepeatTest, HttpClientPostRepeatTest,
 		HttpClientInvalidHeaderNameTest, HttpClientBodySizeTest, HttpClientResponseLengthOverflowTest,
-		HttpClientNoPrintTest, HttpClientChunkedDownloadTest, HttpClientChunkedBodyTest, HttpClientChunkedRedirectTest,
+		HttpClientNoPrintTest, HttpClientChunkedDownloadTest, HttpClientChunkedBodyTest, HttpClientChunkedRedirectTest, HttpClientPeerCloseRedirectTest,
 		HttpClientPutStreamingTest, HttpClientPostRejectedTest,
 		HttpClientRedirect302Test, HttpClientRedirect308Test, HttpClientRedirectLimitTest, HttpClientRedirectGetMemLeakTest,
 		HttpClientRedirectPostMemLeakTest, HttpClientFragmentedHeadersTest)
@@ -114,7 +115,7 @@ func init() {
 	SetHttp1TestStartupConfig(delayedReplyConfig, HttpDelayedReplyAfterPeerFinTest)
 	var timeWaitConfig Stanza
 	timeWaitConfig.NewStanza("tcp").Append("timewait-time 5").Close()
-	SetHttp1TestStartupConfig(timeWaitConfig, HttpCliHeadStreamCleanupTest, HttpPartialRequestListenerRemovedTest)
+	SetHttp1TestStartupConfig(timeWaitConfig, HttpCliHeadStreamCleanupTest, HttpPartialRequestListenerRemovedTest, HttpTpsTest)
 	RegisterHttp1SoloTests(HttpClientPostMemLeakTest, HttpInvalidClientRequestMemLeakTest, HttpTpsMemLeakTest)
 	RegisterHttp1MWTests(HttpClientGetRepeatMWTest, HttpClientPtrGetRepeatMWTest, HttpTsFifoMemPressureMWTest)
 	RegisterNoTopo6SoloTests(HttpClientGetResponseBody6Test, HttpClientGetTlsResponseBody6Test)
@@ -1096,6 +1097,93 @@ func HttpPersistentConnectionTest(s *Http1Suite) {
 	AssertEqual(o1, o2)
 }
 
+func Http1PeerCloseTest(s *Http1Suite) {
+	address := net.JoinHostPort(s.VppAddr(), s.Ports.Http)
+	AssertEmpty(s.Containers.Vpp.VppInstance.Vppctl("http cli server fifo-size 4 uri http://%s", address))
+	body := strings.Repeat("response body!", 8192)
+	for _, tc := range []struct {
+		name, method, path, body string
+		chunked                  bool
+	}{
+		{name: "bodyless", method: "HEAD", path: "/show/version"},
+		{name: "fixed length", method: "POST", path: "/echo", body: body},
+		{name: "chunked", method: "POST", path: "/echo-stream-drain", body: body, chunked: true},
+		{name: "empty chunked", method: "POST", path: "/echo-stream", chunked: true},
+	} {
+		By(tc.name)
+		func() {
+			conn, err := net.DialTimeout("tcp", address, defaultHttpTimeout)
+			AssertNil(err)
+			defer conn.Close()
+			AssertNil(conn.SetDeadline(time.Now().Add(defaultHttpTimeout)))
+			request, err := http.NewRequest(tc.method, "http://"+address+tc.path, strings.NewReader(tc.body))
+			AssertNil(err)
+			request.Close = true
+			AssertNil(request.Write(conn))
+
+			reader := bufio.NewReader(conn)
+			response, err := http.ReadResponse(reader, request)
+			AssertNil(err)
+			AssertHttpStatus(response, http.StatusOK)
+			AssertEqual(true, response.Close)
+			if tc.chunked {
+				AssertEqual([]string{"chunked"}, response.TransferEncoding)
+			} else if tc.method != "HEAD" {
+				AssertEqual(int64(len(tc.body)), response.ContentLength)
+			}
+			data, err := io.ReadAll(response.Body)
+			AssertNil(err)
+			AssertEqual(true, tc.body == string(data), "response differs, received %d bytes", len(data))
+			AssertNil(response.Body.Close())
+			_, err = reader.ReadByte()
+			AssertEqual(io.EOF, err, "the completed response must be followed by EOF")
+		}()
+	}
+}
+
+func Http10ResponseFramingTest(s *Http1Suite) {
+	address := net.JoinHostPort(s.VppAddr(), s.Ports.Http)
+	AssertEmpty(s.Containers.Vpp.VppInstance.Vppctl("http cli server fifo-size 4 uri http://%s", address))
+	body := strings.Repeat("response body!", 8192)
+	for _, tc := range []struct {
+		name, method, path, headers, body, contentLength string
+	}{
+		{name: "missing Host", method: "GET", path: "/echo", contentLength: "0"},
+		{name: "legacy keep-alive", method: "POST", path: "/echo",
+			headers: "Host: example.com\r\nConnection: keep-alive\r\n", body: body, contentLength: strconv.Itoa(len(body))},
+		{name: "streamed", method: "POST", path: "/echo-stream-drain", body: body},
+		{name: "empty stream", method: "GET", path: "/echo-stream"},
+	} {
+		By(tc.name)
+		func() {
+			conn, err := net.DialTimeout("tcp", address, defaultHttpTimeout)
+			AssertNil(err)
+			defer conn.Close()
+			AssertNil(conn.SetDeadline(time.Now().Add(defaultHttpTimeout)))
+
+			request := fmt.Sprintf("%s %s HTTP/1.0\r\n%s", tc.method, tc.path, tc.headers)
+			if tc.body != "" {
+				request += fmt.Sprintf("Content-Length: %d\r\n", len(tc.body))
+			}
+			_, err = io.WriteString(conn, request+"\r\n"+tc.body)
+			AssertNil(err)
+
+			reader := bufio.NewReader(conn)
+			status, err := reader.ReadString('\n')
+			AssertNil(err)
+			AssertEqual("HTTP/1.1 200 OK\r\n", status)
+			headers, err := textproto.NewReader(reader).ReadMIMEHeader()
+			AssertNil(err)
+			AssertEqual("close", headers.Get("Connection"))
+			AssertEmpty(headers.Values("Transfer-Encoding"))
+			AssertEqual(tc.contentLength, headers.Get("Content-Length"))
+			data, err := io.ReadAll(reader)
+			AssertNil(err, "the completed response must be followed by EOF")
+			AssertEqual(true, tc.body == string(data), "response differs, received %d bytes", len(data))
+		}()
+	}
+}
+
 func awaitHTTP1CLI(vpp *VppInstance, timeout time.Duration, matcher types.GomegaMatcher, command string, args ...any) {
 	GinkgoHelper()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -2044,6 +2132,26 @@ func HttpHeadClientReuseTest(s *Http1Suite) {
 	AssertContains(output, "2 request(s)")
 }
 
+func HttpClientPeerCloseTest(s *Http1Suite) {
+	body := strings.Repeat("response", 4096)
+	for _, tc := range []struct {
+		name, options, response string
+	}{
+		{"HEAD with close", "head", "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 42\r\n\r\n"},
+		{"fixed-length with close", "", fmt.Sprintf("HTTP/1.1 200 OK\r\nConnection: keep-alive\r\nConnection: ClOsE\r\nContent-Length: %d\r\n\r\n%s", len(body), body)},
+		{"HTTP/1.0 keep-alive", "", "HTTP/1.0 200 OK\r\nConnection: keep-alive\r\nContent-Length: 0\r\n\r\n"},
+	} {
+		Log(tc.name)
+		output := httpCliClientRawReply(s, "http client http1 repeat 2 fifo-size 4k timeout 5 "+tc.options, func(conn *net.TCPConn) error {
+			_, err := io.WriteString(conn, tc.response)
+			return err
+		})
+		AssertContains(output, "1 request(s)")
+		AssertNotContains(output, "transport closed")
+		AssertNotContains(output, "timeout")
+	}
+}
+
 func HttpHeadResponseFramingTest(s *Http1Suite) {
 	for _, metadata := range []string{"", "Content-Length: 0\r\n", "Content-Length: 1\r\n",
 		"Content-Length: 18446744073709551615\r\n", "Transfer-Encoding: chunked\r\n"} {
@@ -2628,8 +2736,7 @@ func HttpCliClientStreamWireTest(s *Http1Suite) {
 	AssertNil(<-finished)
 }
 
-// Keep the peer open after the response: completion must follow the terminating
-// chunk, and the client must close without sending an HTTP error to the server.
+// Keep the peer open after the response and check that the client closes without sending more data.
 func httpCliClientRawReply(s *Http1Suite, command string, reply func(*net.TCPConn) error) string {
 	listener, err := net.Listen("tcp", net.JoinHostPort(s.HostAddr(), s.Ports.Http))
 	AssertNil(err)
@@ -3459,6 +3566,53 @@ func HttpClientChunkedRedirectTest(s *Http1Suite) {
 	output := vpp.Vppctl("http client redirect verbose fifo-size 4k uri http://%s/test", address)
 	AssertContains(output, "200 OK")
 	AssertContains(output, "redirect-complete")
+}
+
+func HttpClientPeerCloseRedirectTest(s *Http1Suite) {
+	listener, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.ParseIP(s.HostAddr())})
+	AssertNil(err)
+	defer listener.Close()
+	finished := make(chan error, 1)
+	go func() {
+		finished <- func() error {
+			for _, exchange := range []struct{ path, response string }{
+				{"/test", "HTTP/1.1 302 Found\r\nLocation: /destination\r\nConnection: close\r\nContent-Length: 11\r\n\r\nredirecting"},
+				{"/destination", "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/plain\r\nContent-Length: 17\r\n\r\nredirect-complete"},
+			} {
+				if err := listener.SetDeadline(time.Now().Add(defaultHttpTimeout)); err != nil {
+					return err
+				}
+				conn, err := listener.AcceptTCP()
+				if err != nil {
+					return err
+				}
+				defer conn.Close()
+				if err = conn.SetDeadline(time.Now().Add(defaultHttpTimeout)); err != nil {
+					return err
+				}
+				reader := bufio.NewReader(conn)
+				request, err := http.ReadRequest(reader)
+				if err != nil {
+					return err
+				}
+				if request.Method != "GET" || request.URL.Path != exchange.path {
+					return fmt.Errorf("expected GET %s, got %s %s", exchange.path, request.Method, request.URL.Path)
+				}
+				if _, err = io.WriteString(conn, exchange.response); err != nil {
+					return err
+				}
+				if b, err := reader.ReadByte(); err != io.EOF {
+					return fmt.Errorf("after %s: expected client EOF, got %q, %v", exchange.path, b, err)
+				}
+			}
+			return nil
+		}()
+	}()
+	output := s.Containers.Vpp.VppInstance.Vppctl("http client http1 redirect verbose timeout 5 uri http://%s/test", listener.Addr().String())
+	AssertNil(<-finished)
+	AssertContains(output, "200 OK")
+	AssertContains(output, "redirect-complete")
+	AssertNotContains(output, "transport closed")
 }
 
 func HttpClientPutStreamingTest(s *Http1Suite) {
@@ -4546,7 +4700,7 @@ func HttpIncrementalRequestLineTest(s *Http1Suite) {
 		"GET /version.json?x=a?b HTTP/1.1\r\n",
 		"\r\nGET /version.json?x=a?b HTTP/1.1\r\n",
 		absoluteLine,
-		"GET /version.json HTTP/1.0\r\n",
+		"GET /version.json HTTP/1.1\r\n",
 	}
 	conn, err := net.DialTimeout("tcp", address, defaultHttpTimeout)
 	AssertNil(err)
@@ -4564,6 +4718,21 @@ func HttpIncrementalRequestLineTest(s *Http1Suite) {
 			return fmt.Errorf("%s: response body %q, want %q", description, body, expectedBody)
 		}
 		return nil
+	}
+	// Each HTTP/1.0 exchange closes the connection after its response.
+	const legacyPrefix = "GET /version.json HTTP/1."
+	legacyEnd := "0\r\n" + headers
+	for _, parts := range [][]string{{legacyPrefix + legacyEnd}, {legacyPrefix, legacyEnd}} {
+		func() {
+			conn, err := net.DialTimeout("tcp", address, defaultHttpTimeout)
+			AssertNil(err)
+			defer conn.Close()
+			description := fmt.Sprintf("HTTP/1.0 request in %d part(s)", len(parts))
+			reader := bufio.NewReader(conn)
+			AssertNil(check(conn, reader, parts, description))
+			_, err = reader.ReadByte()
+			AssertEqual(io.EOF, err, description)
+		}()
 	}
 	// Exercise the sequence of request-line forms on one connection.
 	for _, line := range lines[1:] {
@@ -5782,6 +5951,7 @@ func HttpTpsTest(s *Http1Suite) {
 	serverUri := "http://" + s.VppAddr() + ":" + s.Ports.Http
 	serverUriHttps := "https://" + s.VppAddr() + ":" + s.Ports.Https
 	url := serverUri + "/test_file_10M"
+	baseline := vpp.Vppctl("show session")
 
 	Log(vpp.Vppctl("http tps uri %s", serverUri))
 	o := vpp.Vppctl("show http tps")
@@ -5822,6 +5992,9 @@ func HttpTpsTest(s *Http1Suite) {
 	AssertNotContains(o, serverUriHttps)
 
 	client := NewHttpClient(defaultHttpTimeout, false)
+	// Leave the connection open for server disable to close.
+	client.Transport.(*http.Transport).DisableKeepAlives = false
+	defer client.CloseIdleConnections()
 	req, err := http.NewRequest("GET", url, nil)
 	AssertNil(err, fmt.Sprint(err))
 	resp, err := client.Do(req)
@@ -5829,6 +6002,7 @@ func HttpTpsTest(s *Http1Suite) {
 	defer resp.Body.Close()
 	Log(DumpHttpResp(resp, true))
 	AssertHttpStatus(resp, 200)
+	AssertEqual(false, resp.Close)
 	AssertHttpContentLength(resp, 10<<20)
 	AssertHttpHeaderWithValue(resp, "Content-Type", "application/octet-stream")
 	AssertHttpHeaderWithValue(resp, "Cache-Control", "no-store, no-cache, max-age=0, no-transform")
@@ -5838,9 +6012,7 @@ func HttpTpsTest(s *Http1Suite) {
 	Log(vpp.Vppctl("http tps disable"))
 	o = vpp.Vppctl("show app")
 	AssertNotContains(o, "http_tps")
-	o = vpp.Vppctl("show session")
-	Log(o)
-	AssertContains(o, "no sessions")
+	awaitHTTP1CLI(vpp, defaultHttpTimeout, Equal(baseline), "show session")
 
 	Log(vpp.Vppctl("http tps fifo-size 4M private-segment-size 256M"))
 	o = vpp.Vppctl("show http tps")

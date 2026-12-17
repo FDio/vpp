@@ -569,7 +569,8 @@ hc_session_transport_closed_callback (session_t *s)
   hc_session_t *hs = hc_session_get (s->opaque, s->thread_index);
 
   HC_DBG ("transport closed [%u]%u", s->thread_index, s->opaque);
-  if (!hcm->repeat && (hs->session_flags & (HC_S_FLAG_RX_STREAMING | HC_S_FLAG_IS_CLOSED)))
+  if (!hcm->repeat &&
+      (hs->session_flags & (HC_S_FLAG_RX_STREAMING | HC_S_FLAG_RX_EOF | HC_S_FLAG_IS_CLOSED)))
     return;
   clib_spinlock_lock_if_init (&hcm->lock);
   if (s->session_state == SESSION_STATE_TRANSPORT_CLOSED && !(hs->session_flags & HC_S_FLAG_RX_EOF))
@@ -616,6 +617,13 @@ hc_session_reset_callback (session_t *s)
 		  rv);
 }
 
+static bool
+hc_http1_session_is_closing (session_t *s)
+{
+  return s->session_state >= SESSION_STATE_TRANSPORT_CLOSING &&
+	 http_session_get_version (s) == HTTP_VERSION_1;
+}
+
 static int
 hc_redirect (session_t *s, hc_worker_t *wrk, hc_session_t *hc_session,
 	     http_status_code_t sc)
@@ -624,8 +632,9 @@ hc_redirect (session_t *s, hc_worker_t *wrk, hc_session_t *hc_session,
   http_location_t http_location = {};
   int rv = 0;
   int send_err = 0;
-  u8 is_streaming = (hc_session->session_flags & HC_S_FLAG_RX_STREAMING) ||
-		    wrk->msg.data.type == HTTP_MSG_DATA_STREAMING;
+  bool reusable = !hc_http1_session_is_closing (s) &&
+		  !(hc_session->session_flags & HC_S_FLAG_RX_STREAMING) &&
+		  wrk->msg.data.type != HTTP_MSG_DATA_STREAMING;
   const http_token_t *location_header = http_get_header (
     &hc_session->resp_headers, http_header_name_token (HTTP_HEADER_LOCATION));
 
@@ -690,7 +699,7 @@ hc_redirect (session_t *s, hc_worker_t *wrk, hc_session_t *hc_session,
 
   HC_DBG ("parsed target: %s", hcm->target);
 
-  if (!is_streaming &&
+  if (reusable &&
       ((http_location.uri_type == HTTP_URI_TYPE_RELATIVE) ||
        (ip46_address_is_equal (&hcm->connect_sep.ip, &http_location.http_authority.ip) &&
 	hcm->connect_sep.port == http_location.http_authority.port)))
@@ -722,7 +731,7 @@ hc_redirect (session_t *s, hc_worker_t *wrk, hc_session_t *hc_session,
     }
   else
     {
-      HC_DBG ("connecting to new server");
+      HC_DBG ("opening a new connection for redirect");
       if (http_location.uri_type == HTTP_URI_TYPE_ABSOLUTE)
 	{
 	  hcm->connect_sep.ip = http_location.http_authority.ip;
@@ -741,7 +750,7 @@ hc_redirect (session_t *s, hc_worker_t *wrk, hc_session_t *hc_session,
 	  fclose (hc_session->file_ptr);
 	  hc_session->file_ptr = 0;
 	}
-      if (is_streaming)
+      if (!reusable)
 	{
 	  /* Retire this session before queued callbacks can finish the redirect. */
 	  hc_session->session_flags |= HC_S_FLAG_IS_CLOSED;
@@ -763,8 +772,11 @@ hc_response_complete (session_t *s, hc_session_t *hc_session)
 {
   hc_main_t *hcm = &hc_main;
   hc_worker_t *wrk = hc_worker_get (s->thread_index);
+  bool closing = hc_http1_session_is_closing (s);
   int send_err = 0;
 
+  if (closing)
+    hc_session->session_flags |= HC_S_FLAG_RX_EOF;
   if (!hc_session->body_recv)
     hc_session->session_flags |= HC_S_FLAG_PRINTABLE_BODY;
   hc_session->stats.end = vlib_time_now (wrk->vlib_main);
@@ -774,8 +786,8 @@ hc_response_complete (session_t *s, hc_session_t *hc_session)
     {
       hc_session->stats.request_count++;
 
-      if (hc_session->stats.elapsed_time >= hc_session->stats.max_run_time &&
-	  hc_session->stats.request_count >= hc_session->stats.max_req)
+      if (closing || (hc_session->stats.elapsed_time >= hc_session->stats.max_run_time &&
+		      hc_session->stats.request_count >= hc_session->stats.max_req))
 	{
 	  HC_DBG ("hc_session [%u]%u repeat done", hc_session->thread_index,
 		  hc_session->session_index);

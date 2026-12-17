@@ -35,14 +35,19 @@ func (s *HstSuite) NewConnectUdpClient(timeout time.Duration, log bool) *Connect
 	return client
 }
 
-func writeConnectUdpReq(target string) []byte {
+func writeConnectUdpReq(target string, connectionFields []string) []byte {
 	var b bytes.Buffer
 
 	fmt.Fprintf(&b, "GET %s HTTP/1.1\r\n", target)
 	u, _ := url.Parse(target)
 	fmt.Fprintf(&b, "Host: %s\r\n", u.Host)
 	fmt.Fprintf(&b, "User-Agent: hs-test\r\n")
-	fmt.Fprintf(&b, "Connection: Upgrade\r\n")
+	if len(connectionFields) == 0 {
+		connectionFields = []string{"Upgrade"}
+	}
+	for _, value := range connectionFields {
+		fmt.Fprintf(&b, "Connection: %s\r\n", value)
+	}
 	fmt.Fprintf(&b, "Upgrade: connect-udp\r\n")
 	fmt.Fprintf(&b, "Capsule-Protocol: ?1\r\n")
 	io.WriteString(&b, "\r\n")
@@ -50,18 +55,25 @@ func writeConnectUdpReq(target string) []byte {
 	return b.Bytes()
 }
 
-func (c *ConnectUdpClient) Dial(proxyAddress, targetUri string) error {
-	req := writeConnectUdpReq(targetUri)
+func (c *ConnectUdpClient) Dial(proxyAddress, targetUri string, connectionFields ...string) (err error) {
+	req := writeConnectUdpReq(targetUri, connectionFields)
 	conn, err := net.DialTimeout("tcp", proxyAddress, c.timeout)
 	if err != nil {
 		return err
 	}
+	defer func() {
+		if err != nil {
+			conn.Close()
+		}
+	}()
 
 	if c.log {
 		Log("* Connected to proxy")
 	}
 
-	conn.SetDeadline(time.Now().Add(c.timeout))
+	if err = conn.SetDeadline(time.Now().Add(c.timeout)); err != nil {
+		return err
+	}
 	_, err = conn.Write(req)
 	if err != nil {
 		return err
@@ -81,7 +93,6 @@ func (c *ConnectUdpClient) Dial(proxyAddress, targetUri string) error {
 		return errors.New("request failed: " + resp.Status)
 	}
 	if resp.Header.Get("Connection") != "upgrade" || resp.Header.Get("Upgrade") != "connect-udp" || resp.Header.Get("Capsule-Protocol") != "?1" {
-		conn.Close()
 		return errors.New("invalid response")
 	}
 
