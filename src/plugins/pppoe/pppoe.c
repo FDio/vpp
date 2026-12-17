@@ -77,6 +77,26 @@ format_pppoe_header_with_length (u8 *s, va_list *args)
   return s;
 }
 
+/* Length of the Ethernet header plus the VLAN tags of the subscriber-facing
+ * interface.  The AC rewrite uses the same 0/1/2-tag layout as the client
+ * path, so a session created on a QinQ sub-interface gets both tags instead
+ * of silently emitting an untagged frame. */
+static u32
+pppoe_encap_l2_len (vnet_sw_interface_t *si)
+{
+  u32 len = sizeof (ethernet_header_t);
+
+  if (si->type == VNET_SW_INTERFACE_TYPE_SUB)
+    {
+      if (si->sub.eth.flags.two_tags)
+	len += 2 * sizeof (ethernet_vlan_header_t);
+      else if (si->sub.eth.flags.one_tag)
+	len += sizeof (ethernet_vlan_header_t);
+    }
+
+  return len;
+}
+
 static u8 *
 pppoe_build_rewrite (vnet_main_t *vnm, u32 sw_if_index, vnet_link_t link_type,
 		     const void *dst_address)
@@ -91,18 +111,11 @@ pppoe_build_rewrite (vnet_main_t *vnm, u32 sw_if_index, vnet_link_t link_type,
 
   session_id = pem->session_index_by_sw_if_index[sw_if_index];
   t = pool_elt_at_index (pem->sessions, session_id);
+  si = vnet_get_sw_interface (vnm, t->encap_if_index);
 
   /* The rewrite carries Ethernet + the 6-byte PPPoE header + the 2-byte
    * PPP protocol field (the latter lives outside pppoe_header_t). */
-  int len = PPPOE_SESSION_OVERHEAD + sizeof (ethernet_header_t);
-  si = vnet_get_sw_interface (vnm, t->encap_if_index);
-  if (si->type == VNET_SW_INTERFACE_TYPE_SUB)
-    {
-      if (si->sub.eth.flags.one_tag == 1)
-	{
-	  len += sizeof (ethernet_vlan_header_t);
-	}
-    }
+  int len = PPPOE_SESSION_OVERHEAD + pppoe_encap_l2_len (si);
 
   vec_validate_aligned (rw, len - 1, CLIB_CACHE_LINE_BYTES);
 
@@ -112,13 +125,26 @@ pppoe_build_rewrite (vnet_main_t *vnm, u32 sw_if_index, vnet_link_t link_type,
 
   if (si->type == VNET_SW_INTERFACE_TYPE_SUB)
     {
-      if (si->sub.eth.flags.one_tag == 1)
+      u8 two_tags = si->sub.eth.flags.two_tags;
+      u8 one_tag = si->sub.eth.flags.one_tag;
+      u16 outer_tpid = si->sub.eth.flags.dot1ad ? ETHERNET_TYPE_DOT1AD : ETHERNET_TYPE_VLAN;
+
+      if (one_tag || two_tags)
 	{
-	  eth_hdr->type = clib_host_to_net_u16 (ETHERNET_TYPE_VLAN);
 	  ethernet_vlan_header_t *vlan = (ethernet_vlan_header_t *) (eth_hdr + 1);
-	  vlan->type = clib_host_to_net_u16 (ETHERNET_TYPE_PPPOE_SESSION);
+
+	  eth_hdr->type = clib_host_to_net_u16 (outer_tpid);
+	  vlan->type =
+	    clib_host_to_net_u16 (two_tags ? ETHERNET_TYPE_VLAN : ETHERNET_TYPE_PPPOE_SESSION);
 	  vlan->priority_cfi_and_id = clib_host_to_net_u16 (si->sub.eth.outer_vlan_id);
 	  pppoe = (pppoe_header_t *) (vlan + 1);
+
+	  if (two_tags)
+	    {
+	      vlan[1].type = clib_host_to_net_u16 (ETHERNET_TYPE_PPPOE_SESSION);
+	      vlan[1].priority_cfi_and_id = clib_host_to_net_u16 (si->sub.eth.inner_vlan_id);
+	      pppoe = (pppoe_header_t *) (vlan + 2);
+	    }
 	}
       si = vnet_get_sw_interface (vnm, si->sup_sw_if_index);
     }
@@ -181,16 +207,10 @@ pppoe_update_adj (vnet_main_t *vnm, u32 sw_if_index, adj_index_t ai)
   session_id = pem->session_index_by_sw_if_index[sw_if_index];
   t = pool_elt_at_index (pem->sessions, session_id);
 
-  uword len = sizeof (ethernet_header_t);
+  uword len;
 
   si = vnet_get_sw_interface (vnm, t->encap_if_index);
-  if (si->type == VNET_SW_INTERFACE_TYPE_SUB)
-    {
-      if (si->sub.eth.flags.one_tag == 1)
-	{
-	  len += sizeof (ethernet_vlan_header_t);
-	}
-    }
+  len = pppoe_encap_l2_len (si);
 
   switch (adj->lookup_next_index)
     {

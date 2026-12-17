@@ -5,7 +5,7 @@ import socket
 import unittest
 
 from scapy.packet import Raw
-from scapy.layers.l2 import Ether, Dot1Q
+from scapy.layers.l2 import Dot1AD, Dot1Q, Ether
 from scapy.layers.ppp import PPPoE, PPPoED, PPP
 from scapy.layers.inet import IP
 
@@ -13,6 +13,7 @@ from framework import VppTestCase
 from asfframework import VppTestRunner
 from vpp_ip_route import VppIpRoute, VppRoutePath
 from vpp_pppoe_interface import VppPppoeInterface
+from vpp_papi import VppEnum
 from vpp_sub_interface import VppDot1QSubint
 from util import ppp
 from config import config
@@ -326,6 +327,81 @@ class TestPPPoE(VppTestCase):
 
         # Delete a route that resolves the server's destination
         route_sever_dst.remove_vpp_config()
+
+    def test_PPPoE_Encap_QinQ(self):
+        """PPPoE QinQ Encap Test: both VLAN tags are present on session output."""
+
+        outer_vlan = 100
+        inner_vlan = 200
+        subif = self.vapi.create_subif(
+            sw_if_index=self.pg0.sw_if_index,
+            sub_id=outer_vlan * 1000 + inner_vlan,
+            outer_vlan_id=outer_vlan,
+            inner_vlan_id=inner_vlan,
+            sub_if_flags=(
+                VppEnum.vl_api_sub_if_flags_t.SUB_IF_API_FLAG_TWO_TAGS
+                | VppEnum.vl_api_sub_if_flags_t.SUB_IF_API_FLAG_DOT1AD
+                | VppEnum.vl_api_sub_if_flags_t.SUB_IF_API_FLAG_EXACT_MATCH
+            ),
+        )
+        sub_sw_if_index = subif.sw_if_index
+        self.vapi.sw_interface_set_flags(sw_if_index=sub_sw_if_index, flags=1)
+
+        route_sever_dst = VppIpRoute(
+            self,
+            "100.1.1.100",
+            32,
+            [VppRoutePath(self.pg1.remote_ip4, self.pg1.sw_if_index)],
+        )
+        pppoe_if = None
+
+        try:
+            route_sever_dst.add_vpp_config()
+
+            # Learn the subscriber MAC on the QinQ sub-interface.  The AC
+            # punts the discovery frame to the (absent) control plane but
+            # still records the MAC -> sub-interface mapping used by the API.
+            info = self.create_packet_info(self.pg0, self.pg1)
+            padi = (
+                Ether(dst=self.pg0.local_mac, src=self.pg0.remote_mac)
+                / Dot1AD(vlan=outer_vlan)
+                / Dot1Q(vlan=inner_vlan, type=0x8863)
+                / PPPoED(sessionid=0)
+                / Raw(self.info_to_payload(info))
+            )
+            info.data = padi.copy()
+            self.pg0.add_stream([padi])
+            self.pg_start()
+
+            pppoe_if = VppPppoeInterface(
+                self, self.pg0.remote_ip4, self.pg0.remote_mac, self.session_id
+            )
+            pppoe_if.add_vpp_config()
+            pppoe_if.set_unnumbered(self.pg0.sw_if_index)
+
+            tx = self.create_stream_ip4(
+                self.pg1, self.pg0, self.pg0.remote_ip4, self.dst_ip, 4
+            )
+            self.pg1.add_stream(tx)
+
+            self.pg_enable_capture(self.pg_interfaces)
+            self.pg_start()
+
+            rx = self.pg0.get_capture(len(tx))
+            self.assertEqual(len(rx), len(tx))
+            for packet in rx:
+                self.assertTrue(packet.haslayer(Dot1AD), packet.summary())
+                self.assertEqual(packet[Dot1AD].vlan, outer_vlan)
+                self.assertTrue(packet.haslayer(Dot1Q), packet.summary())
+                self.assertEqual(packet[Dot1Q].vlan, inner_vlan)
+                self.assertTrue(packet.haslayer(PPPoE), packet.summary())
+                self.assertEqual(packet[PPPoE].sessionid, self.session_id)
+
+        finally:
+            if pppoe_if is not None:
+                pppoe_if.remove_vpp_config()
+            route_sever_dst.remove_vpp_config()
+            self.vapi.delete_subif(sub_sw_if_index)
 
     def test_PPPoE_Add_Twice(self):
         """PPPoE Add Same Session Twice Test"""
