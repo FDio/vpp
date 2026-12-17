@@ -11870,8 +11870,8 @@ tcp_test_tamper_nosack_tail (vlib_main_t *vm)
 
 /* Without sack, each dupack delivers a segment until the dupacks add up to what is outstanding,
  * as the pipe counts them, see tcp_bytes_out. Extra dupacks deliver nothing and aren't counted, so
- * data sent later is in flight (RFC 9937). Runs on the connection's thread, see
- * tcp_e2e_call_on_thread */
+ * data sent later is in flight (RFC 9937), nor do any once the count is full. Runs on the
+ * connection's thread, see tcp_e2e_call_on_thread */
 static int
 tcp_test_nosack_dupacks_steps (void *arg)
 {
@@ -11880,7 +11880,7 @@ tcp_test_nosack_dupacks_steps (void *arg)
   tcp_connection_t *tc = a->ctx->client_tc, saved = *tc;
   svm_fifo_t *tx_fifo = a->ctx->client_s->tx_fifo;
   u8 payload[1000] = {};
-  u32 base = tc->snd_una, i;
+  u32 base = tc->snd_una, i, delivered;
   int ok;
 
   ok = svm_fifo_enqueue (tx_fifo, sizeof (payload), payload) == (int) sizeof (payload);
@@ -11914,6 +11914,17 @@ tcp_test_nosack_dupacks_steps (void *arg)
   ok = TCP_TEST_I ((ok && tcp_flight_size (tc) == 200),
 		   "nosack_dupacks: data sent after extra dupacks is in flight (%u)",
 		   tcp_flight_size (tc));
+
+  /* As if the flight was larger than the count can hold. Once full, dupacks deliver no more */
+  tc->snd_nxt = tc->snd_una + (CLIB_U16_MAX + 1) * tc->snd_mss;
+  tc->rcv_dupacks = CLIB_U16_MAX - 1;
+  delivered = tc->prr_delivered;
+  for (i = 0; ok && i < 5; i++)
+    ok = !tcp_test_lost_rxt_inject (vm, tc, base, 0, 0, 0, 0);
+  ok = TCP_TEST_I (
+    (ok && tc->rcv_dupacks == CLIB_U16_MAX && tc->prr_delivered == delivered + tc->snd_mss),
+    "nosack_dupacks: a full count delivers no more (dupacks %u, delivered +%u)", tc->rcv_dupacks,
+    tc->prr_delivered - delivered);
 
   tcp_connection_timers_reset (tc);
   svm_fifo_dequeue_drop_all (tx_fifo);
