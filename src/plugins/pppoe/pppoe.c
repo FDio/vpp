@@ -28,7 +28,7 @@ pppoe_main_t pppoe_main;
 static fib_source_t pppoe_fib_src;
 
 u8 *
-format_pppoe_session (u8 * s, va_list * args)
+format_pppoe_session (u8 *s, va_list *args)
 {
   pppoe_session_t *t = va_arg (*args, pppoe_session_t *);
   pppoe_main_t *pem = &pppoe_main;
@@ -36,41 +36,38 @@ format_pppoe_session (u8 * s, va_list * args)
   s = format (s, "[%wd] sw-if-index %d client-ip %U session-id %d ", t - pem->sessions,
 	      t->sw_if_index, format_ip46_address, &t->client_ip, IP46_TYPE_ANY, t->session_id);
 
-  s = format (s, "encap-if-index %d decap-fib-index %d\n",
-	      t->encap_if_index, t->decap_fib_index);
+  s = format (s, "encap-if-index %d decap-fib-index %d\n", t->encap_if_index, t->decap_fib_index);
 
-  s = format (s, "    local-mac %U  client-mac %U",
-	      format_ethernet_address, t->local_mac,
+  s = format (s, "    local-mac %U  client-mac %U", format_ethernet_address, t->local_mac,
 	      format_ethernet_address, t->client_mac);
 
   return s;
 }
 
 static u8 *
-format_pppoe_name (u8 * s, va_list * args)
+format_pppoe_name (u8 *s, va_list *args)
 {
   u32 dev_instance = va_arg (*args, u32);
   return format (s, "pppoe_session%d", dev_instance);
 }
 
 static clib_error_t *
-pppoe_interface_admin_up_down (vnet_main_t * vnm, u32 hw_if_index, u32 flags)
+pppoe_interface_admin_up_down (vnet_main_t *vnm, u32 hw_if_index, u32 flags)
 {
-  u32 hw_flags = (flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP) ?
-    VNET_HW_INTERFACE_FLAG_LINK_UP : 0;
+  u32 hw_flags = (flags & VNET_SW_INTERFACE_FLAG_ADMIN_UP) ? VNET_HW_INTERFACE_FLAG_LINK_UP : 0;
   vnet_error_report (vnet_hw_interface_set_flags (vnm, hw_if_index, hw_flags));
 
   return /* no error */ 0;
 }
 
-VNET_DEVICE_CLASS (pppoe_device_class,static) = {
+VNET_DEVICE_CLASS (pppoe_device_class, static) = {
   .name = "PPPoE",
   .format_device_name = format_pppoe_name,
   .admin_up_down_function = pppoe_interface_admin_up_down,
 };
 
 static u8 *
-format_pppoe_header_with_length (u8 * s, va_list * args)
+format_pppoe_header_with_length (u8 *s, va_list *args)
 {
   u32 dev_instance = va_arg (*args, u32);
   s = format (s, "unimplemented dev %u", dev_instance);
@@ -78,9 +75,8 @@ format_pppoe_header_with_length (u8 * s, va_list * args)
 }
 
 static u8 *
-pppoe_build_rewrite (vnet_main_t * vnm,
-		     u32 sw_if_index,
-		     vnet_link_t link_type, const void *dst_address)
+pppoe_build_rewrite (vnet_main_t *vnm, u32 sw_if_index, vnet_link_t link_type,
+		     const void *dst_address)
 {
   pppoe_main_t *pem = &pppoe_main;
   pppoe_session_t *t;
@@ -114,11 +110,9 @@ pppoe_build_rewrite (vnet_main_t * vnm,
       if (si->sub.eth.flags.one_tag == 1)
 	{
 	  eth_hdr->type = clib_host_to_net_u16 (ETHERNET_TYPE_VLAN);
-	  ethernet_vlan_header_t *vlan =
-	    (ethernet_vlan_header_t *) (eth_hdr + 1);
+	  ethernet_vlan_header_t *vlan = (ethernet_vlan_header_t *) (eth_hdr + 1);
 	  vlan->type = clib_host_to_net_u16 (ETHERNET_TYPE_PPPOE_SESSION);
-	  vlan->priority_cfi_and_id =
-	    clib_host_to_net_u16 (si->sub.eth.outer_vlan_id);
+	  vlan->priority_cfi_and_id = clib_host_to_net_u16 (si->sub.eth.outer_vlan_id);
 	  pppoe = (pppoe_header_t *) (vlan + 1);
 	}
       si = vnet_get_sw_interface (vnm, si->sup_sw_if_index);
@@ -132,7 +126,7 @@ pppoe_build_rewrite (vnet_main_t * vnm,
   pppoe->ver_type = PPPOE_VER_TYPE;
   pppoe->code = 0;
   pppoe->session_id = clib_host_to_net_u16 (t->session_id);
-  pppoe->length = 0;		/* To be filled in at run-time */
+  pppoe->length = 0; /* To be filled in at run-time */
 
   switch (link_type)
     {
@@ -153,23 +147,22 @@ pppoe_build_rewrite (vnet_main_t * vnm,
  * @brief Fixup the adj rewrite post encap. Insert the packet's length
  */
 static void
-pppoe_fixup (vlib_main_t * vm,
-	     const ip_adjacency_t * adj, vlib_buffer_t * b0, const void *data)
+pppoe_fixup (vlib_main_t *vm, const ip_adjacency_t *adj, vlib_buffer_t *b0, const void *data)
 {
-  //const pppoe_session_t *t;
+  // const pppoe_session_t *t;
   pppoe_header_t *pppoe0;
   uword len = (uword) data;
 
   /* update the rewrite string */
   pppoe0 = vlib_buffer_get_current (b0) + len;
 
-  pppoe0->length = clib_host_to_net_u16 (vlib_buffer_length_in_chain (vm, b0)
-					 - sizeof (pppoe_header_t)
-					 + sizeof (pppoe0->ppp_proto) - len);
+  pppoe0->length =
+    clib_host_to_net_u16 (vlib_buffer_length_in_chain (vm, b0) - sizeof (pppoe_header_t) +
+			  sizeof (pppoe0->ppp_proto) - len);
 }
 
 static void
-pppoe_update_adj (vnet_main_t * vnm, u32 sw_if_index, adj_index_t ai)
+pppoe_update_adj (vnet_main_t *vnm, u32 sw_if_index, adj_index_t ai)
 {
   pppoe_main_t *pem = &pppoe_main;
   dpo_id_t dpo = DPO_INVALID;
@@ -200,24 +193,17 @@ pppoe_update_adj (vnet_main_t * vnm, u32 sw_if_index, adj_index_t ai)
     case IP_LOOKUP_NEXT_ARP:
     case IP_LOOKUP_NEXT_GLEAN:
     case IP_LOOKUP_NEXT_BCAST:
-      adj_nbr_midchain_update_rewrite (ai, pppoe_fixup, (void *) len,
-				       ADJ_FLAG_NONE,
-				       pppoe_build_rewrite (vnm,
-							    sw_if_index,
-							    adj->ia_link,
-							    NULL));
+      adj_nbr_midchain_update_rewrite (ai, pppoe_fixup, (void *) len, ADJ_FLAG_NONE,
+				       pppoe_build_rewrite (vnm, sw_if_index, adj->ia_link, NULL));
       break;
     case IP_LOOKUP_NEXT_MCAST:
       /*
        * Construct a partial rewrite from the known ethernet mcast dest MAC
        * There's no MAC fixup, so the last 2 parameters are 0
        */
-      adj_mcast_midchain_update_rewrite (ai, pppoe_fixup, (void *) len,
-					 ADJ_FLAG_NONE,
-					 pppoe_build_rewrite (vnm,
-							      sw_if_index,
-							      adj->ia_link,
-							      NULL), 0, 0);
+      adj_mcast_midchain_update_rewrite (ai, pppoe_fixup, (void *) len, ADJ_FLAG_NONE,
+					 pppoe_build_rewrite (vnm, sw_if_index, adj->ia_link, NULL),
+					 0, 0);
       break;
 
     case IP_LOOKUP_NEXT_DROP:
@@ -232,8 +218,7 @@ pppoe_update_adj (vnet_main_t * vnm, u32 sw_if_index, adj_index_t ai)
       break;
     }
 
-  interface_tx_dpo_add_or_lock (vnet_link_to_dpo_proto (adj->ia_link),
-				t->encap_if_index, &dpo);
+  interface_tx_dpo_add_or_lock (vnet_link_to_dpo_proto (adj->ia_link), t->encap_if_index, &dpo);
 
   adj_nbr_midchain_stack (ai, &dpo);
 
@@ -249,15 +234,14 @@ VNET_HW_INTERFACE_CLASS (pppoe_hw_class) = {
   .flags = VNET_HW_INTERFACE_CLASS_FLAG_P2P,
 };
 
-#define foreach_copy_field                      \
-_(session_id)                                   \
-_(encap_if_index)                               \
-_(decap_fib_index)                              \
-_(client_ip)
+#define foreach_copy_field                                                                         \
+  _ (session_id)                                                                                   \
+  _ (encap_if_index)                                                                               \
+  _ (decap_fib_index)                                                                              \
+  _ (client_ip)
 
 static bool
-pppoe_decap_next_is_valid (pppoe_main_t * pem, u32 is_ip6,
-			   u32 decap_fib_index)
+pppoe_decap_next_is_valid (pppoe_main_t *pem, u32 is_ip6, u32 decap_fib_index)
 {
   vlib_main_t *vm = pem->vlib_main;
   u32 input_idx = (!is_ip6) ? ip4_input_node.index : ip6_input_node.index;
@@ -266,8 +250,8 @@ pppoe_decap_next_is_valid (pppoe_main_t * pem, u32 is_ip6,
   return decap_fib_index < r->n_next_nodes;
 }
 
-int vnet_pppoe_add_del_session
-  (vnet_pppoe_add_del_session_args_t * a, u32 * sw_if_indexp)
+int
+vnet_pppoe_add_del_session (vnet_pppoe_add_del_session_args_t *a, u32 *sw_if_indexp)
 {
   pppoe_main_t *pem = &pppoe_main;
   pppoe_session_t *t = 0;
@@ -285,7 +269,7 @@ int vnet_pppoe_add_del_session
   fib_prefix_t pfx;
 
   cached_key.raw = ~0;
-  cached_result.raw = ~0;	/* warning be gone */
+  cached_result.raw = ~0; /* warning be gone */
   clib_memset (&pfx, 0, sizeof (pfx));
 
   if (!is_ip6)
@@ -303,8 +287,8 @@ int vnet_pppoe_add_del_session
     }
 
   /* Get encap_if_index and local mac address from link_table */
-  pppoe_lookup_1 (&pem->link_table, &cached_key, &cached_result,
-		  a->client_mac, 0, &key, &bucket, &result);
+  pppoe_lookup_1 (&pem->link_table, &cached_key, &cached_result, a->client_mac, 0, &key, &bucket,
+		  &result);
   a->encap_if_index = result.fields.sw_if_index;
 
   if (a->encap_if_index == ~0)
@@ -314,13 +298,11 @@ int vnet_pppoe_add_del_session
   hi = vnet_get_hw_interface (vnm, si->hw_if_index);
 
   /* lookup session_table */
-  pppoe_lookup_1 (&pem->session_table, &cached_key, &cached_result,
-		  a->client_mac, clib_host_to_net_u16 (a->session_id),
-		  &key, &bucket, &result);
+  pppoe_lookup_1 (&pem->session_table, &cached_key, &cached_result, a->client_mac,
+		  clib_host_to_net_u16 (a->session_id), &key, &bucket, &result);
 
   /* learn client session */
-  pppoe_learn_process (&pem->session_table, a->encap_if_index,
-		       &key, &cached_key, &bucket, &result);
+  pppoe_learn_process (&pem->session_table, a->encap_if_index, &key, &cached_key, &bucket, &result);
 
   if (a->is_add)
     {
@@ -346,16 +328,16 @@ int vnet_pppoe_add_del_session
 
       /* update pppoe fib with session_index */
       result.fields.session_index = t - pem->sessions;
-      pppoe_update_1 (&pem->session_table,
-		      a->client_mac, clib_host_to_net_u16 (a->session_id),
+      pppoe_update_1 (&pem->session_table, a->client_mac, clib_host_to_net_u16 (a->session_id),
 		      &key, &bucket, &result);
 
       vnet_hw_interface_t *hi;
       if (vec_len (pem->free_pppoe_session_hw_if_indices) > 0)
 	{
 	  vnet_interface_main_t *im = &vnm->interface_main;
-	  hw_if_index = pem->free_pppoe_session_hw_if_indices
-	    [vec_len (pem->free_pppoe_session_hw_if_indices) - 1];
+	  hw_if_index =
+	    pem->free_pppoe_session_hw_if_indices[vec_len (pem->free_pppoe_session_hw_if_indices) -
+						  1];
 	  vec_dec_len (pem->free_pppoe_session_hw_if_indices, 1);
 
 	  hi = vnet_get_hw_interface (vnm, hw_if_index);
@@ -365,46 +347,36 @@ int vnet_pppoe_add_del_session
 	  /* clear old stats of freed session before reuse */
 	  sw_if_index = hi->sw_if_index;
 	  vnet_interface_counter_lock (im);
-	  vlib_zero_combined_counter
-	    (&im->combined_sw_if_counters[VNET_INTERFACE_COUNTER_TX],
-	     sw_if_index);
-	  vlib_zero_combined_counter (&im->combined_sw_if_counters
-				      [VNET_INTERFACE_COUNTER_RX],
+	  vlib_zero_combined_counter (&im->combined_sw_if_counters[VNET_INTERFACE_COUNTER_TX],
 				      sw_if_index);
-	  vlib_zero_simple_counter (&im->sw_if_counters
-				    [VNET_INTERFACE_COUNTER_DROP],
-				    sw_if_index);
+	  vlib_zero_combined_counter (&im->combined_sw_if_counters[VNET_INTERFACE_COUNTER_RX],
+				      sw_if_index);
+	  vlib_zero_simple_counter (&im->sw_if_counters[VNET_INTERFACE_COUNTER_DROP], sw_if_index);
 	  vnet_interface_counter_unlock (im);
 	}
       else
 	{
-	  hw_if_index = vnet_register_interface
-	    (vnm, pppoe_device_class.index, t - pem->sessions,
-	     pppoe_hw_class.index, t - pem->sessions);
+	  hw_if_index = vnet_register_interface (vnm, pppoe_device_class.index, t - pem->sessions,
+						 pppoe_hw_class.index, t - pem->sessions);
 	  hi = vnet_get_hw_interface (vnm, hw_if_index);
 	}
 
       t->hw_if_index = hw_if_index;
       t->sw_if_index = sw_if_index = hi->sw_if_index;
 
-      vec_validate_init_empty (pem->session_index_by_sw_if_index, sw_if_index,
-			       ~0);
+      vec_validate_init_empty (pem->session_index_by_sw_if_index, sw_if_index, ~0);
       pem->session_index_by_sw_if_index[sw_if_index] = t - pem->sessions;
 
       vnet_sw_interface_t *si = vnet_get_sw_interface (vnm, sw_if_index);
       si->flags &= ~VNET_SW_INTERFACE_FLAG_HIDDEN;
       vnet_error_report (
 	vnet_sw_interface_set_flags (vnm, sw_if_index, VNET_SW_INTERFACE_FLAG_ADMIN_UP));
-      vnet_set_interface_l3_output_node (vnm->vlib_main, sw_if_index,
-					 (u8 *) "tunnel-output");
+      vnet_set_interface_l3_output_node (vnm->vlib_main, sw_if_index, (u8 *) "tunnel-output");
 
       /* add reverse route for client ip */
-      fib_table_entry_path_add (a->decap_fib_index, &pfx,
-				pppoe_fib_src, FIB_ENTRY_FLAG_NONE,
-				fib_proto_to_dpo (pfx.fp_proto),
-				&pfx.fp_addr, sw_if_index, ~0,
-				1, NULL, FIB_ROUTE_PATH_FLAG_NONE);
-
+      fib_table_entry_path_add (a->decap_fib_index, &pfx, pppoe_fib_src, FIB_ENTRY_FLAG_NONE,
+				fib_proto_to_dpo (pfx.fp_proto), &pfx.fp_addr, sw_if_index, ~0, 1,
+				NULL, FIB_ROUTE_PATH_FLAG_NONE);
     }
   else
     {
@@ -426,18 +398,13 @@ int vnet_pppoe_add_del_session
 
       /* update pppoe fib with session_inde=~0x */
       result.fields.session_index = ~0;
-      pppoe_update_1 (&pem->session_table,
-		      a->client_mac, clib_host_to_net_u16 (a->session_id),
+      pppoe_update_1 (&pem->session_table, a->client_mac, clib_host_to_net_u16 (a->session_id),
 		      &key, &bucket, &result);
 
-
       /* delete reverse route for client ip */
-      fib_table_entry_path_remove (a->decap_fib_index, &pfx,
-				   pppoe_fib_src,
-				   fib_proto_to_dpo (pfx.fp_proto),
-				   &pfx.fp_addr,
-				   sw_if_index, ~0, 1,
-				   FIB_ROUTE_PATH_FLAG_NONE);
+      fib_table_entry_path_remove (a->decap_fib_index, &pfx, pppoe_fib_src,
+				   fib_proto_to_dpo (pfx.fp_proto), &pfx.fp_addr, sw_if_index, ~0,
+				   1, FIB_ROUTE_PATH_FLAG_NONE);
 
       pool_put (pem->sessions, t);
     }
@@ -449,9 +416,7 @@ int vnet_pppoe_add_del_session
 }
 
 static clib_error_t *
-pppoe_add_del_session_command_fn (vlib_main_t * vm,
-				  unformat_input_t * input,
-				  vlib_cli_command_t * cmd)
+pppoe_add_del_session_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
 {
   unformat_input_t _line_input, *line_input = &_line_input;
   u32 session_id = 0;
@@ -485,14 +450,12 @@ pppoe_add_del_session_command_fn (vlib_main_t * vm,
 	}
       else if (unformat (line_input, "session-id %d", &session_id))
 	;
-      else if (unformat (line_input, "client-ip %U",
-			 unformat_ip4_address, &client_ip.ip4))
+      else if (unformat (line_input, "client-ip %U", unformat_ip4_address, &client_ip.ip4))
 	{
 	  client_ip_set = 1;
 	  ipv4_set = 1;
 	}
-      else if (unformat (line_input, "client-ip %U",
-			 unformat_ip6_address, &client_ip.ip6))
+      else if (unformat (line_input, "client-ip %U", unformat_ip6_address, &client_ip.ip6))
 	{
 	  client_ip_set = 1;
 	  ipv6_set = 1;
@@ -506,28 +469,22 @@ pppoe_add_del_session_command_fn (vlib_main_t * vm,
 
 	  if (decap_fib_index == ~0)
 	    {
-	      error =
-		clib_error_return (0, "nonexistent decap fib id %d", tmp);
+	      error = clib_error_return (0, "nonexistent decap fib id %d", tmp);
 	      goto done;
 	    }
 	}
-      else
-	if (unformat
-	    (line_input, "client-mac %U", unformat_ethernet_address,
-	     client_mac))
+      else if (unformat (line_input, "client-mac %U", unformat_ethernet_address, client_mac))
 	client_mac_set = 1;
       else
 	{
-	  error = clib_error_return (0, "parse error: '%U'",
-				     format_unformat_error, line_input);
+	  error = clib_error_return (0, "parse error: '%U'", format_unformat_error, line_input);
 	  goto done;
 	}
     }
 
   if (client_ip_set == 0)
     {
-      error =
-	clib_error_return (0, "session client ip address not specified");
+      error = clib_error_return (0, "session client ip address not specified");
       goto done;
     }
 
@@ -560,8 +517,8 @@ pppoe_add_del_session_command_fn (vlib_main_t * vm,
     {
     case 0:
       if (is_add)
-	vlib_cli_output (vm, "%U\n", format_vnet_sw_if_index_name,
-			 vnet_get_main (), session_sw_if_index);
+	vlib_cli_output (vm, "%U\n", format_vnet_sw_if_index_name, vnet_get_main (),
+			 session_sw_if_index);
       break;
 
     case VNET_API_ERROR_TUNNEL_EXIST:
@@ -573,8 +530,7 @@ pppoe_add_del_session_command_fn (vlib_main_t * vm,
       goto done;
 
     default:
-      error = clib_error_return
-	(0, "vnet_pppoe_add_del_session returned %d", rv);
+      error = clib_error_return (0, "vnet_pppoe_add_del_session returned %d", rv);
       goto done;
     }
 
@@ -597,16 +553,13 @@ done:
  ?*/
 VLIB_CLI_COMMAND (create_pppoe_session_command, static) = {
   .path = "create pppoe session",
-  .short_help =
-  "create pppoe session client-ip <client-ip> session-id <nn>"
-  " client-mac <client-mac> [decap-vrf-id <nn>] [del]",
+  .short_help = "create pppoe session client-ip <client-ip> session-id <nn>"
+		" client-mac <client-mac> [decap-vrf-id <nn>] [del]",
   .function = pppoe_add_del_session_command_fn,
 };
 
 static clib_error_t *
-show_pppoe_session_command_fn (vlib_main_t * vm,
-			       unformat_input_t * input,
-			       vlib_cli_command_t * cmd)
+show_pppoe_session_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
 {
   pppoe_main_t *pem = &pppoe_main;
   pppoe_session_t *t;
@@ -615,9 +568,9 @@ show_pppoe_session_command_fn (vlib_main_t * vm,
     vlib_cli_output (vm, "No pppoe sessions configured...");
 
   pool_foreach (t, pem->sessions)
-		 {
-		    vlib_cli_output (vm, "%U",format_pppoe_session, t);
-		}
+    {
+      vlib_cli_output (vm, "%U", format_pppoe_session, t);
+    }
 
   return 0;
 }
@@ -633,9 +586,9 @@ show_pppoe_session_command_fn (vlib_main_t * vm,
  * @cliexend
  ?*/
 VLIB_CLI_COMMAND (show_pppoe_session_command, static) = {
-    .path = "show pppoe session",
-    .short_help = "show pppoe session",
-    .function = show_pppoe_session_command_fn,
+  .path = "show pppoe session",
+  .short_help = "show pppoe session",
+  .function = show_pppoe_session_command_fn,
 };
 
 typedef struct pppoe_show_walk_ctx_t_
@@ -655,23 +608,17 @@ pppoe_show_walk_cb (BVT (clib_bihash_kv) * kvp, void *arg)
   if (ctx->first_entry)
     {
       ctx->first_entry = 0;
-      vlib_cli_output (ctx->vm,
-		       "%=19s%=12s%=13s%=14s",
-		       "Mac-Address", "session_id", "sw_if_index",
+      vlib_cli_output (ctx->vm, "%=19s%=12s%=13s%=14s", "Mac-Address", "session_id", "sw_if_index",
 		       "session_index");
     }
 
   key.raw = kvp->key;
   result.raw = kvp->value;
 
-  vlib_cli_output (ctx->vm,
-		   "%=19U%=12d%=13d%=14d",
-		   format_ethernet_address, key.fields.mac,
+  vlib_cli_output (ctx->vm, "%=19U%=12d%=13d%=14d", format_ethernet_address, key.fields.mac,
 		   clib_net_to_host_u16 (key.fields.session_id),
-		   result.fields.sw_if_index == ~0
-		   ? -1 : result.fields.sw_if_index,
-		   result.fields.session_index == ~0
-		   ? -1 : result.fields.session_index);
+		   result.fields.sw_if_index == ~0 ? -1 : result.fields.sw_if_index,
+		   result.fields.session_index == ~0 ? -1 : result.fields.session_index);
   ctx->total_entries++;
 
   return (BIHASH_WALK_CONTINUE);
@@ -679,8 +626,7 @@ pppoe_show_walk_cb (BVT (clib_bihash_kv) * kvp, void *arg)
 
 /** Display the contents of the PPPoE Fib. */
 static clib_error_t *
-show_pppoe_fib_command_fn (vlib_main_t * vm,
-			   unformat_input_t * input, vlib_cli_command_t * cmd)
+show_pppoe_fib_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
 {
   pppoe_main_t *pem = &pppoe_main;
   pppoe_show_walk_ctx_t ctx = {
@@ -689,7 +635,7 @@ show_pppoe_fib_command_fn (vlib_main_t * vm,
   };
 
   BV (clib_bihash_foreach_key_value_pair)
-    (&pem->session_table, pppoe_show_walk_cb, &ctx);
+  (&pem->session_table, pppoe_show_walk_cb, &ctx);
 
   if (ctx.total_entries == 0)
     vlib_cli_output (vm, "no pppoe fib entries");
@@ -714,13 +660,13 @@ show_pppoe_fib_command_fn (vlib_main_t * vm,
  * @cliexend
 ?*/
 VLIB_CLI_COMMAND (show_pppoe_fib_command, static) = {
-    .path = "show pppoe fib",
-    .short_help = "show pppoe fib",
-    .function = show_pppoe_fib_command_fn,
+  .path = "show pppoe fib",
+  .short_help = "show pppoe fib",
+  .function = show_pppoe_fib_command_fn,
 };
 
 clib_error_t *
-pppoe_init (vlib_main_t * vm)
+pppoe_init (vlib_main_t *vm)
 {
   pppoe_main_t *pem = &pppoe_main;
 
@@ -728,21 +674,17 @@ pppoe_init (vlib_main_t * vm)
   pem->vlib_main = vm;
 
   /* Create the hash table  */
-  BV (clib_bihash_init) (&pem->link_table, "pppoe link table",
-			 PPPOE_NUM_BUCKETS, PPPOE_MEMORY_SIZE);
+  BV (clib_bihash_init) (&pem->link_table, "pppoe link table", PPPOE_NUM_BUCKETS,
+			 PPPOE_MEMORY_SIZE);
 
-  BV (clib_bihash_init) (&pem->session_table, "pppoe session table",
-			 PPPOE_NUM_BUCKETS, PPPOE_MEMORY_SIZE);
+  BV (clib_bihash_init) (&pem->session_table, "pppoe session table", PPPOE_NUM_BUCKETS,
+			 PPPOE_MEMORY_SIZE);
 
-  ethernet_register_input_type (vm, ETHERNET_TYPE_PPPOE_SESSION,
-				pppoe_input_node.index);
+  ethernet_register_input_type (vm, ETHERNET_TYPE_PPPOE_SESSION, pppoe_input_node.index);
 
-  ethernet_register_input_type (vm, ETHERNET_TYPE_PPPOE_DISCOVERY,
-				pppoe_cp_dispatch_node.index);
+  ethernet_register_input_type (vm, ETHERNET_TYPE_PPPOE_DISCOVERY, pppoe_cp_dispatch_node.index);
 
-  pppoe_fib_src = fib_source_allocate ("pppoe",
-				       FIB_SOURCE_PRIORITY_HI,
-				       FIB_SOURCE_BH_API);
+  pppoe_fib_src = fib_source_allocate ("pppoe", FIB_SOURCE_PRIORITY_HI, FIB_SOURCE_BH_API);
 
   return 0;
 }
