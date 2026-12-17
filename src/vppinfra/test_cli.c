@@ -53,7 +53,7 @@ static const cli_arg_t test_args[] = {
 static const cli_column_t test_columns[] = { { "name", "Name" }, { "n", "N" }, {} };
 
 static int
-contains (const clib_error_t *e, char *s)
+contains (const clib_error_t *e, const char *s)
 {
   return e && e->what && strstr ((char *) format (0, "%v%c", e->what, 0), s);
 }
@@ -536,6 +536,52 @@ static const cli_arg_t group_args[] = {
 		      CLI_OPT_KEYWORD ("b", cli_type_u32)),
   {},
 };
+
+static const cli_arg_t group_scope_args[] = {
+  CLI_FLAG ("enable"),
+  CLI_OPT_KEYWORD ("id", cli_type_u32),
+  CLI_GROUP ("source", "source", CLI_OPT_KEYWORD ("id", cli_type_u32)),
+  CLI_GROUP_REQUIRES ("target", "target", "id,enable", CLI_OPT_KEYWORD ("id", cli_type_u32)),
+  CLI_GROUP_REPEAT (
+    "path", "path",
+    CLI_GROUP_REQUIRES ("via", "next hop", "id", CLI_OPT_KEYWORD ("id", cli_type_u32))),
+  {},
+};
+
+static clib_error_t *
+test_group_requirements (void)
+{
+  static const struct
+  {
+    const char *input;
+    const char *error;
+  } cases[] = {
+    { "source id 1 target enable", "'target' needs 'id'" },
+    { "id 1 target enable", "'target' needs 'id'" },
+    { "source id 1 target id 2", "'target' needs 'enable'" },
+    { "source id 1 target id 2 enable", 0 },
+    { "path via id 1 path via", "'via' needs 'id'" },
+    { "path via id 1 path via id 2", 0 },
+  };
+
+  for (u32 i = 0; i < ARRAY_LEN (cases); i++)
+    {
+      cli_ctx_t ctx = {};
+      u8 *line = format (0, "%s", cases[i].input);
+      clib_error_t *e = cli_parse_line (group_scope_args, line, &ctx);
+      int ok = cases[i].error ? contains (e, cases[i].error) : e == 0;
+
+      clib_error_free (e);
+      cli_ctx_free (&ctx);
+      vec_free (line);
+      if (!ok)
+	{
+	  return clib_error_return (0, "unexpected parse result for '%s'", cases[i].input);
+	}
+    }
+
+  return 0;
+}
 
 static clib_error_t *
 test_constraints (void)
@@ -1390,7 +1436,8 @@ main (int argc, char *argv[])
       (err = test_help_and_schema ()) || (err = test_constraints ()) || (err = test_types ()) ||
       (err = test_alt_keyword ()) || (err = test_next_args ()) || (err = test_group_same_name ()) ||
       (err = test_group_shared_name ()) || (err = test_group_nested ()) ||
-      (err = test_time_range ()) || (err = test_time_ranges ()) || (err = test_leaks ()))
+      (err = test_group_requirements ()) || (err = test_time_range ()) ||
+      (err = test_time_ranges ()) || (err = test_leaks ()))
     {
       fformat (stdout, "%U\n", format_clib_error, err);
       clib_error_free (err);

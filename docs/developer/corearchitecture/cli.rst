@@ -169,6 +169,9 @@ Modifiers, set with designated fields after the type:
   example "'salt' needs 'crypto'", so the handler does not have to.
   A ``CLI_GROUP`` which needs some of its keywords when it is given is declared
   with ``CLI_GROUP_REQUIRES (name, help, "src,dst", ...)``.
+  A requirement that names a direct child of the group must be satisfied
+  within that instance of the group. Requirements naming other arguments use
+  the usual scope rules.
 
 ``.deprecated``
   Text which says what to use instead. The argument is still accepted, but it
