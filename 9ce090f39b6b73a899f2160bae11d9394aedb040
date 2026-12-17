@@ -33,6 +33,24 @@
       "message": "The verify failed two times, and each time only in the HST job. All Maketest\njobs, Checkstyle, GCC, Docs and CSIT API passed.\n\nThe failed tests are in VclSuiteQuic (vcl_test.go), for example\nVclQuicServerCloseConnectionTest and VclQuicUnidirectionalStreamServerResetTest\nin the second run. 869 of 871 HST tests passed.\n\nThis change touches only the wireguard plugin and its test, so I think these\nfailures are not related to it. The HST job also fails today on other changes,\nfor example 49260, 45098 and 49256.\n\nI will send one more recheck later. Please tell me if I must do something else.",
       "revId": "9ce090f39b6b73a899f2160bae11d9394aedb040",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "323a8d21_21579232",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-17T11:38:59Z",
+      "side": 1,
+      "message": "please rebase your patch, fix is merged in master",
+      "parentUuid": "059cd294_8a79b056",
+      "revId": "9ce090f39b6b73a899f2160bae11d9394aedb040",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
