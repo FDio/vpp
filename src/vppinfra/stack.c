@@ -107,12 +107,23 @@ clib_symbol_by_address (uword address, clib_symbol_t *sym)
 
   /* Unlike dladdr, libunwind also finds static functions. The lookup by address
    * is a macro and only recent versions have it. */
-#if HAVE_LIBUNWIND == 1 && defined(unw_get_proc_name_by_ip)
+#if HAVE_LIBUNWIND == 1 && (defined(unw_get_proc_name_by_ip) || defined(unw_init_local2))
   unw_word_t offset;
   int r;
 
+#if defined(unw_get_proc_name_by_ip)
   r = unw_get_proc_name_by_ip (unw_local_addr_space, address, sym->name, sizeof (sym->name),
 			       &offset, 0);
+#else
+  /* A signal frame cursor looks up the IP itself, not the byte before it */
+  unw_context_t ctx;
+  unw_cursor_t c;
+
+  r = -UNW_EUNSPEC;
+  if (unw_getcontext (&ctx) == 0 && unw_init_local2 (&c, &ctx, UNW_INIT_SIGNAL_FRAME) == 0 &&
+      unw_set_reg (&c, UNW_REG_IP, address) == 0)
+    r = unw_get_proc_name (&c, sym->name, sizeof (sym->name), &offset);
+#endif
   if (r == -UNW_ENOMEM)
     memcpy (sym->name + sizeof (sym->name) - 4, "...", 4);
 
