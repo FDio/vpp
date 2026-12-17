@@ -2024,7 +2024,7 @@ class TestPPPoEClient(VppTestCase):
         self.assertEqual(first_padr[Ether].dst.lower(), "02:00:00:00:00:22")
 
         counter = (
-            "/err/pppoeclient-discovery-input/"
+            "/err/pppoe-discovery-input/"
             "PADO in REQUEST from an AC that was not selected"
         )
         before = self.statistics.get_err_counter(counter)
@@ -2668,7 +2668,7 @@ class TestPPPoEClient(VppTestCase):
         """PADS carrying session-id 0 must bump the invalid-session-id error counter."""
 
         counter = (
-            "/err/pppoeclient-discovery-input/"
+            "/err/pppoe-discovery-input/"
             "PADS session-id is zero or reserved 0xffff"
         )
         before = self.statistics.get_err_counter(counter)
@@ -2691,7 +2691,7 @@ class TestPPPoEClient(VppTestCase):
         """A second client landing on an already-bound session id bumps the collision counter."""
 
         counter = (
-            "/err/pppoeclient-discovery-input/"
+            "/err/pppoe-discovery-input/"
             "PADS session-id already bound to another client"
         )
         before = self.statistics.get_err_counter(counter)
@@ -8876,7 +8876,7 @@ class TestPPPoEClient(VppTestCase):
             / Raw(trunc_tags)
         )
         malformed_before = self.get_node_error_count(
-            "pppoeclient-discovery-input", "malformed PPPoE discovery tags"
+            "pppoe-discovery-input", "malformed PPPoE discovery tags"
         )
         self.pg0.enable_capture()
         self.pg0.add_stream([trunc_pado])
@@ -8884,7 +8884,7 @@ class TestPPPoEClient(VppTestCase):
         self.pg0.assert_nothing_captured(timeout=0.2, filter_out_fn=self.is_not_padr)
         self.assertEqual(
             self.get_node_error_count(
-                "pppoeclient-discovery-input", "malformed PPPoE discovery tags"
+                "pppoe-discovery-input", "malformed PPPoE discovery tags"
             ),
             malformed_before + 1,
             "truncated TLV PADO must increment MALFORMED_TAGS counter",
@@ -8908,7 +8908,7 @@ class TestPPPoEClient(VppTestCase):
             / Raw(bad_eol_tags)
         )
         malformed_before = self.get_node_error_count(
-            "pppoeclient-discovery-input", "malformed PPPoE discovery tags"
+            "pppoe-discovery-input", "malformed PPPoE discovery tags"
         )
         self.pg0.enable_capture()
         self.pg0.add_stream([bad_eol_pado])
@@ -8916,7 +8916,7 @@ class TestPPPoEClient(VppTestCase):
         self.pg0.assert_nothing_captured(timeout=0.2, filter_out_fn=self.is_not_padr)
         self.assertEqual(
             self.get_node_error_count(
-                "pppoeclient-discovery-input", "malformed PPPoE discovery tags"
+                "pppoe-discovery-input", "malformed PPPoE discovery tags"
             ),
             malformed_before + 1,
             "non-zero EOL length PADO must increment MALFORMED_TAGS counter",
@@ -8930,7 +8930,7 @@ class TestPPPoEClient(VppTestCase):
         # must be rejected with BAD_LENGTH.
         oversize_pado = self.make_pado(ac_mac, self.AC_NAME, cookie=b"\xcd" * 2060)
         bad_len_before = self.get_node_error_count(
-            "pppoeclient-discovery-input", "bad length in pppoe session pkt"
+            "pppoe-discovery-input", "bad length in pppoe session pkt"
         )
         self.pg0.enable_capture()
         self.pg0.add_stream([oversize_pado])
@@ -8938,7 +8938,7 @@ class TestPPPoEClient(VppTestCase):
         self.pg0.assert_nothing_captured(timeout=0.2, filter_out_fn=self.is_not_padr)
         self.assertEqual(
             self.get_node_error_count(
-                "pppoeclient-discovery-input", "bad length in pppoe session pkt"
+                "pppoe-discovery-input", "bad length in pppoe session pkt"
             ),
             bad_len_before + 1,
             "oversize AC-Cookie PADO must increment BAD_LENGTH counter",
