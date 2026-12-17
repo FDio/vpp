@@ -19,6 +19,9 @@
 #include <pppoe/pppoe.h>
 #include <vnet/adj/adj_midchain.h>
 #include <vnet/adj/adj_mcast.h>
+#include <vnet/interface/cli_types.h>
+#include <vnet/ip/cli_types.h>
+#include <vnet/ethernet/cli_types.h>
 
 #include <vppinfra/hash.h>
 #include <vppinfra/bihash_template.c>
@@ -418,128 +421,61 @@ vnet_pppoe_add_del_session (vnet_pppoe_add_del_session_args_t *a, u32 *sw_if_ind
 }
 
 static clib_error_t *
-pppoe_add_del_session_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
+pppoe_add_del_session_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  unformat_input_t _line_input, *line_input = &_line_input;
-  u32 session_id = 0;
-  ip46_address_t client_ip;
-  u8 is_add = 1;
-  u8 client_ip_set = 0;
-  u8 ipv4_set = 0;
-  u8 ipv6_set = 0;
-  u32 encap_if_index = 0;
-  u32 decap_fib_index = 0;
-  u8 client_mac[6] = { 0 };
-  u8 client_mac_set = 0;
-  int rv;
-  u32 tmp;
   vnet_pppoe_add_del_session_args_t _a, *a = &_a;
-  u32 session_sw_if_index;
-  clib_error_t *error = NULL;
-
-  /* Cant "universally zero init" (={0}) due to GCC bug 53119 */
-  clib_memset (&client_ip, 0, sizeof client_ip);
-
-  /* Get a line of input. */
-  if (!unformat_user (input, unformat_line_input, line_input))
-    return 0;
-
-  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat (line_input, "del"))
-	{
-	  is_add = 0;
-	}
-      else if (unformat (line_input, "session-id %d", &session_id))
-	;
-      else if (unformat (line_input, "client-ip %U", unformat_ip4_address, &client_ip.ip4))
-	{
-	  client_ip_set = 1;
-	  ipv4_set = 1;
-	}
-      else if (unformat (line_input, "client-ip %U", unformat_ip6_address, &client_ip.ip6))
-	{
-	  client_ip_set = 1;
-	  ipv6_set = 1;
-	}
-      else if (unformat (line_input, "decap-vrf-id %d", &tmp))
-	{
-	  if (ipv6_set)
-	    decap_fib_index = fib_table_find (FIB_PROTOCOL_IP6, tmp);
-	  else
-	    decap_fib_index = fib_table_find (FIB_PROTOCOL_IP4, tmp);
-
-	  if (decap_fib_index == ~0)
-	    {
-	      error = clib_error_return (0, "nonexistent decap fib id %d", tmp);
-	      goto done;
-	    }
-	}
-      else if (unformat (line_input, "client-mac %U", unformat_ethernet_address, client_mac))
-	client_mac_set = 1;
-      else
-	{
-	  error = clib_error_return (0, "parse error: '%U'", format_unformat_error, line_input);
-	  goto done;
-	}
-    }
-
-  if (client_ip_set == 0)
-    {
-      error = clib_error_return (0, "session client ip address not specified");
-      goto done;
-    }
-
-  if (ipv4_set && ipv6_set)
-    {
-      error = clib_error_return (0, "both IPv4 and IPv6 addresses specified");
-      goto done;
-    }
-
-  if (client_mac_set == 0)
-    {
-      error = clib_error_return (0, "session client mac not specified");
-      goto done;
-    }
+  cli_value_t *v;
+  u32 session_sw_if_index = ~0;
+  u32 decap_vrf_id;
+  int rv;
 
   clib_memset (a, 0, sizeof (*a));
 
-  a->is_add = is_add;
-  a->is_ip6 = ipv6_set;
+  a->is_add = !cli_flag (ctx, "del");
+  a->session_id = cli_u64 (ctx, "session-id", 0);
 
-#define _(x) a->x = x;
-  foreach_copy_field;
-#undef _
+  v = cli_get (ctx, "client-ip");
+  a->is_ip6 = v->prefix.is_ip6;
+  if (a->is_ip6)
+    clib_memcpy (&a->client_ip.ip6, v->prefix.addr, sizeof (a->client_ip.ip6));
+  else
+    clib_memcpy (&a->client_ip.ip4, v->prefix.addr, sizeof (a->client_ip.ip4));
 
-  clib_memcpy (a->client_mac, client_mac, 6);
+  v = cli_get (ctx, "client-mac");
+  clib_memcpy (a->client_mac, v->prefix.addr, 6);
+
+  /* The TX interface is learned from the discovery frames (link table);
+   * decap-vrf-id only selects the inner FIB.  Keep the historical
+   * "unspecified means FIB index 0" semantic. */
+  v = cli_get (ctx, "decap-vrf-id");
+  if (v)
+    {
+      decap_vrf_id = v->u64;
+      a->decap_fib_index =
+	fib_table_find (a->is_ip6 ? FIB_PROTOCOL_IP6 : FIB_PROTOCOL_IP4, decap_vrf_id);
+      if (a->decap_fib_index == ~0)
+	return clib_error_return (0, "nonexistent decap vrf %u", decap_vrf_id);
+    }
 
   rv = vnet_pppoe_add_del_session (a, &session_sw_if_index);
 
   switch (rv)
     {
     case 0:
-      if (is_add)
+      if (a->is_add)
 	vlib_cli_output (vm, "%U\n", format_vnet_sw_if_index_name, vnet_get_main (),
 			 session_sw_if_index);
-      break;
+      return 0;
 
     case VNET_API_ERROR_TUNNEL_EXIST:
-      error = clib_error_return (0, "session already exists...");
-      goto done;
+      return clib_error_return (0, "session already exists...");
 
     case VNET_API_ERROR_NO_SUCH_ENTRY:
-      error = clib_error_return (0, "session does not exist...");
-      goto done;
+      return clib_error_return (0, "session does not exist...");
 
     default:
-      error = clib_error_return (0, "vnet_pppoe_add_del_session returned %d", rv);
-      goto done;
+      return clib_error_return (0, "vnet_pppoe_add_del_session returned %d", rv);
     }
-
-done:
-  unformat_free (line_input);
-
-  return error;
 }
 
 /*?
@@ -555,15 +491,22 @@ done:
  ?*/
 VLIB_CLI_COMMAND (create_pppoe_session_command, static) = {
   .path = "create pppoe session",
-  .short_help = "create pppoe session client-ip <client-ip> session-id <nn>"
-		" client-mac <client-mac> [decap-vrf-id <nn>] [del]",
-  .function = pppoe_add_del_session_command_fn,
+  .short_help = "create pppoe session client-ip <ip> session-id <nn> client-mac <mac> "
+		"[decap-vrf-id <nn>] [del]",
+  .args = CLI_ARGS (CLI_KEYWORD ("session-id", cli_type_u32, .help = "PPPoE session ID"),
+		    CLI_KEYWORD ("client-ip", cli_type_ip_address, .help = "client IP address"),
+		    CLI_KEYWORD ("client-mac", cli_type_mac_address, .help = "client MAC address"),
+		    CLI_OPT_KEYWORD ("decap-vrf-id", cli_type_u32, .help = "VRF of the inner FIB"),
+		    CLI_FLAG ("del", .help = "delete the session")),
+  .handler = pppoe_add_del_session_command_fn,
 };
 
 static clib_error_t *
-show_pppoe_session_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
+show_pppoe_session_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   pppoe_main_t *pem = &pppoe_main;
+
+  (void) ctx;
   pppoe_session_t *t;
 
   if (pool_elts (pem->sessions) == 0)
@@ -590,7 +533,7 @@ show_pppoe_session_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cl
 VLIB_CLI_COMMAND (show_pppoe_session_command, static) = {
   .path = "show pppoe session",
   .short_help = "show pppoe session",
-  .function = show_pppoe_session_command_fn,
+  .handler = show_pppoe_session_command_fn,
 };
 
 typedef struct pppoe_show_walk_ctx_t_
@@ -633,20 +576,22 @@ pppoe_show_walk_cb (clib_bihash_kv_16_8_t *kvp, void *arg)
 
 /** Display the contents of the PPPoE Fib. */
 static clib_error_t *
-show_pppoe_fib_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
+show_pppoe_fib_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   pppoe_main_t *pem = &pppoe_main;
-  pppoe_show_walk_ctx_t ctx = {
+
+  (void) ctx;
+  pppoe_show_walk_ctx_t walk = {
     .first_entry = 1,
     .vm = vm,
   };
 
-  clib_bihash_foreach_key_value_pair_16_8 (&pem->session_table, pppoe_show_walk_cb, &ctx);
+  clib_bihash_foreach_key_value_pair_16_8 (&pem->session_table, pppoe_show_walk_cb, &walk);
 
-  if (ctx.total_entries == 0)
+  if (walk.total_entries == 0)
     vlib_cli_output (vm, "no pppoe fib entries");
   else
-    vlib_cli_output (vm, "%d pppoe fib entries", ctx.total_entries);
+    vlib_cli_output (vm, "%d pppoe fib entries", walk.total_entries);
 
   return 0;
 }
@@ -668,7 +613,7 @@ show_pppoe_fib_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_co
 VLIB_CLI_COMMAND (show_pppoe_fib_command, static) = {
   .path = "show pppoe fib",
   .short_help = "show pppoe fib",
-  .function = show_pppoe_fib_command_fn,
+  .handler = show_pppoe_fib_command_fn,
 };
 
 clib_error_t *
