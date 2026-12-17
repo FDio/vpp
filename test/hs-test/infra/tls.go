@@ -27,6 +27,16 @@ func (s *HstSuite) CreateTlsCrlTestArtifacts(name, serverIP string, containers .
 
 func (s *HstSuite) CreateTlsTestArtifacts(name, commonName string, ipAddresses []net.IP, dnsNames []string,
 	containers ...*Container) TlsCrlTestArtifacts {
+	return s.createTlsTestArtifacts(name, commonName, ipAddresses, dnsNames, x509.ExtKeyUsageServerAuth, containers...)
+}
+
+func (s *HstSuite) CreateTlsClientTestArtifacts(name string, containers ...*Container) (cert, key, ca string) {
+	a := s.createTlsTestArtifacts(name, name, nil, nil, x509.ExtKeyUsageClientAuth, containers...)
+	return a.ServerCert, a.ServerKey, a.CaCert
+}
+
+func (s *HstSuite) createTlsTestArtifacts(name, commonName string, ipAddresses []net.IP, dnsNames []string,
+	usage x509.ExtKeyUsage, containers ...*Container) TlsCrlTestArtifacts {
 	now := time.Now()
 	caKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	AssertNil(err)
@@ -54,7 +64,7 @@ func (s *HstSuite) CreateTlsTestArtifacts(name, commonName string, ipAddresses [
 		NotBefore:    now.Add(-1 * time.Hour),
 		NotAfter:     now.Add(24 * time.Hour),
 		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		ExtKeyUsage:  []x509.ExtKeyUsage{usage},
 		IPAddresses:  ipAddresses,
 		DNSNames:     dnsNames,
 	}

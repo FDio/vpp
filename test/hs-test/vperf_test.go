@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -24,7 +25,8 @@ func init() {
 		VperfBuiltinUdpUsoTestBytesTest)
 	RegisterVperfHttpTests(VperfBuiltinHttpTest, VperfBuiltinHttpsTest, VperfBuiltinHttp2Test,
 		VperfBuiltinHttp3Test, VperfBuiltinHttpTestBytesTest, VperfBuiltinHttp2ConnectTcpTest, VperfBuiltinHttp3ConnectTcpTest,
-		VperfBuiltinHttp2ConnectUdpTest, VperfBuiltinHttp3ConnectUdpTest, VperfBuiltinHttp2ConnectUdpBackpressureTest)
+		VperfBuiltinHttp2ConnectUdpTest, VperfBuiltinHttp3ConnectUdpTest, VperfBuiltinHttp2ConnectUdpBackpressureTest,
+		VperfBuiltinMtlsTest)
 	RegisterVperfMWTests(TcpWithLossMWTest, TcpChainedBufferWithLossMWTest, VperfBuiltinHttp1CpsMWTest,
 		VperfBuiltinHttp2CpsMWTest, VperfBuiltinHttp3CpsMWTest, VperfBuiltinHttp2ConnectUdpBackpressureMWTest)
 	RegisterVperf6Tests(TcpWithLoss6Test)
@@ -722,6 +724,37 @@ func VperfBuiltinHttp3Test(s *VperfSuite) {
 	Log(o)
 	AssertNotContains(o, "failed:")
 	httpVerifyPeriodicStats(o)
+}
+
+func VperfBuiltinMtlsTest(s *VperfSuite) {
+	server, client := s.Containers.ServerVpp, s.Containers.ClientVpp
+	serverIP := s.Interfaces.Server.Ip4AddressString()
+	serverCreds := s.CreateTlsCrlTestArtifacts("vperf-server", serverIP, server, client)
+	clientCert, clientKey, clientCA := s.CreateTlsClientTestArtifacts("vperf-client", server, client)
+	serverOpts := fmt.Sprintf("mtls cert %s key %s ca-cert %s", serverCreds.ServerCert, serverCreds.ServerKey, clientCA)
+	clientOpts := fmt.Sprintf("mtls cert %s key %s ca-cert %s", clientCert, clientKey, serverCreds.CaCert)
+	const clientCmd = "vperf client bytes 64k syn-timeout 5 test-timeout 5 uri %s %s"
+
+	tlsURI := "tls://" + JoinHostPort(serverIP, s.Ports.Port1)
+	AssertEmpty(strings.TrimSpace(server.VppInstance.Vppctl("vperf server uri %s %s", tlsURI, serverOpts)))
+	AssertContains(client.VppInstance.Vppctl(clientCmd, tlsURI, "echo-bytes"), "failed:",
+		"server accepted a client without a trusted certificate")
+	AssertContains(client.VppInstance.Vppctl(clientCmd, tlsURI, clientOpts+" tls-hostname wrong.example"), "failed:",
+		"client accepted a server certificate with the wrong name")
+	o := client.VppInstance.Vppctl(clientCmd, tlsURI, clientOpts+" echo-bytes test-bytes")
+	AssertNotContains(o, "failed:")
+	AssertContains(o, "65536 bytes")
+	AssertEmpty(strings.TrimSpace(server.VppInstance.Vppctl("vperf server stop")))
+
+	httpsURI := "https://" + JoinHostPort(serverIP, s.Ports.Port2)
+	AssertEmpty(strings.TrimSpace(server.VppInstance.Vppctl("vperf server uri %s %s", httpsURI, serverOpts)))
+	for _, version := range []string{"http1", "http2", "http3"} {
+		o = client.VppInstance.Vppctl(clientCmd, httpsURI, clientOpts+" "+version)
+		Log("%s mTLS: %s", version, o)
+		AssertNotContains(o, "failed:")
+		AssertContains(o, "65536 bytes")
+	}
+	AssertEmpty(strings.TrimSpace(server.VppInstance.Vppctl("vperf server stop")))
 }
 
 func httpTunnelVerifyPeriodicStats(stats string) {

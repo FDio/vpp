@@ -99,7 +99,7 @@ int vp_client_init (vlib_main_t *vm);
 
 void vp_client_prealloc_sessions (vp_client_main_t *vpcm);
 
-clib_error_t *vp_client_attach ();
+clib_error_t *vp_client_attach (vp_tls_creds_t *creds);
 
 clib_error_t *vp_client_run (vlib_main_t *vm);
 

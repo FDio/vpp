@@ -368,7 +368,6 @@ static session_cb_vft_t vp_server_session_cb_vft = {
 static int
 vp_server_attach (u8 *appns_id, u64 appns_flags, u64 appns_secret)
 {
-  vnet_app_add_cert_key_pair_args_t _ck_pair, *ck_pair = &_ck_pair;
   vp_server_main_t *vpsm = &vp_server_main;
   vnet_app_attach_args_t _a, *a = &_a;
   u64 options[APP_OPTIONS_N_OPTIONS];
@@ -401,21 +400,14 @@ vp_server_attach (u8 *appns_id, u64 appns_flags, u64 appns_secret)
       a->options[APP_OPTIONS_NAMESPACE_SECRET] = appns_secret;
     }
 
-  if ((rv = vnet_application_attach (a)))
+  rv = vnet_application_attach (a);
+  vec_free (a->name);
+  if (rv)
     {
       vp_server_err ("failed to attach server: %U", format_session_error, rv);
       return -1;
     }
   vpsm->app_index = a->app_index;
-  vec_free (a->name);
-
-  clib_memset (ck_pair, 0, sizeof (*ck_pair));
-  ck_pair->cert = (u8 *) test_srv_crt_rsa;
-  ck_pair->key = (u8 *) test_srv_key_rsa;
-  ck_pair->cert_len = test_srv_crt_rsa_len;
-  ck_pair->key_len = test_srv_key_rsa_len;
-  vnet_app_add_cert_key_pair (ck_pair);
-  vpsm->cfg.ckpair_index = ck_pair->index;
 
   return 0;
 }
@@ -429,12 +421,15 @@ vp_server_detach (void)
 
   vp_server_foreach_thread (vp_server_wrk_cleanup_sessions);
 
+  vlib_worker_thread_barrier_sync (vpsm->vlib_main);
   da->app_index = vpsm->app_index;
   da->api_client_index = ~0;
   rv = vnet_application_detach (da);
   vpsm->app_index = APP_INVALID_INDEX;
-  vnet_app_del_cert_key_pair (vpsm->cfg.ckpair_index);
+  if (vpsm->cfg.ckpair_index)
+    vnet_app_del_cert_key_pair (vpsm->cfg.ckpair_index);
   clib_spinlock_free (&vpsm->stats.rtt_stats.w_lock);
+  vlib_worker_thread_barrier_release (vpsm->vlib_main);
   return rv;
 }
 
@@ -473,11 +468,13 @@ vp_server_listen ()
 }
 
 int
-vp_server_create (vlib_main_t *vm, u8 *appns_id, u64 appns_flags, u64 appns_secret)
+vp_server_create (vlib_main_t *vm, u8 *appns_id, u64 appns_flags, u64 appns_secret,
+		  vp_tls_creds_t *creds)
 {
   vp_server_main_t *vpsm = &vp_server_main;
   vlib_thread_main_t *vtm = vlib_get_thread_main ();
   vp_test_worker_t *wrk;
+  int rv;
 
   vec_validate (vpsm->wrk, vtm->n_threads);
 
@@ -491,21 +488,28 @@ vp_server_create (vlib_main_t *vm, u8 *appns_id, u64 appns_flags, u64 appns_secr
       vp_server_err ("failed to attach server");
       return -1;
     }
+  clib_spinlock_init (&vpsm->stats.rtt_stats.w_lock);
+  if ((rv = vp_test_add_credentials (&vpsm->cfg, vpsm->app_index, creds)))
+    {
+      vp_server_err ("failed to register credentials: %U", format_session_error, rv);
+      goto detach;
+    }
   if (vp_server_listen_ctrl ())
     {
       vp_server_err ("failed to start listening on ctrl session");
-      if (vp_server_detach ())
-	vp_server_err ("failed to detach");
-      return -1;
+      goto detach;
     }
   if (vp_server_listen ())
     {
       vp_server_err ("failed to start listening");
-      if (vp_server_detach ())
-	vp_server_err ("failed to detach");
-      return -1;
+      goto detach;
     }
   return 0;
+
+detach:
+  if (vp_server_detach ())
+    vp_server_err ("failed to detach");
+  return -1;
 }
 
 void
@@ -526,8 +530,6 @@ vp_server_init (vlib_main_t *vm)
   vpsm->cfg.is_server = 1;
   vpsm->cfg.http_connect_proto = VP_HTTP_CONNECT_PROTO_NONE;
   vpsm->cfg.sep = sep_null;
-  if (vpsm->app_index == APP_INVALID_INDEX)
-    clib_spinlock_init (&vpsm->stats.rtt_stats.w_lock);
   vec_free (vpsm->cfg.uri);
 }
 

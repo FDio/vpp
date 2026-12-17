@@ -41,7 +41,8 @@ typedef enum
 
 void vp_server_init (vlib_main_t *vm);
 
-int vp_server_create (vlib_main_t *vm, u8 *appns_id, u64 appns_flags, u64 appns_secret);
+int vp_server_create (vlib_main_t *vm, u8 *appns_id, u64 appns_flags, u64 appns_secret,
+		      vp_tls_creds_t *creds);
 
 int vp_server_detach (void);
 

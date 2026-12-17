@@ -5,6 +5,8 @@
 #include <vperf/builtin/vperf_client.h>
 #include <vperf/builtin/vperf_server.h>
 #include <vnet/session/application.h>
+#include <vnet/tls/tls.h>
+#include <vppinfra/unix.h>
 
 #define VP_CLI_APPNS_ARGS                                                                          \
   CLI_OPT_KEYWORD ("appns", cli_type_string, .help = "application namespace"),                     \
@@ -13,6 +15,82 @@
     CLI_FLAG ("global-scope", .help = "global session scope"),                                     \
     CLI_OPT_KEYWORD ("secret", cli_type_u64, .help = "secret of the application namespace")
 
+#define VP_CLI_MTLS_ARGS                                                                           \
+  CLI_FLAG ("mtls", .requires = "cert,key,ca-cert", .excludes = "local-scope,all-scope",           \
+	    .help = "mutual TLS on data connections"),                                             \
+    CLI_OPT_KEYWORD ("cert", cli_type_string, .requires = "mtls",                                  \
+		     .help = "PEM certificate chain"),                                             \
+    CLI_OPT_KEYWORD ("key", cli_type_string, .requires = "mtls", .help = "unencrypted PEM key"),   \
+    CLI_OPT_KEYWORD ("ca-cert", cli_type_string, .requires = "mtls",                               \
+		     .help = "PEM peer trust bundle")
+
+static clib_error_t *
+vp_cli_read_pem (cli_ctx_t *ctx, const char *arg, u8 **pem)
+{
+  char *path = (char *) format (0, "%v%c", cli_get (ctx, arg)->str, 0);
+  clib_error_t *error = clib_file_contents (path, pem);
+
+  if (!error && !vec_len (*pem))
+    error = clib_error_return (0, "empty %s file '%s'", arg, path);
+  vec_free (path);
+  return error;
+}
+
+static void
+vp_cli_free_credentials (vp_tls_creds_t *creds)
+{
+  vec_free (creds->cert);
+  vec_free (creds->key);
+  vec_free (creds->ca_chain);
+}
+
+static clib_error_t *
+vp_cli_mtls_config (cli_ctx_t *ctx, vp_test_cfg_t *cfg, vp_tls_creds_t *creds)
+{
+  u8 proto = cfg->sep.transport_proto;
+  clib_error_t *error;
+
+  cfg->mtls = cli_flag (ctx, "mtls");
+  if (!cfg->mtls)
+    return 0;
+
+  if (proto != TRANSPORT_PROTO_TLS && proto != TRANSPORT_PROTO_QUIC &&
+      (proto != TRANSPORT_PROTO_HTTP || !(cfg->sep.flags & SESSION_ENDPT_CFG_F_SECURE)))
+    return clib_error_return (0, "mtls requires a tls, quic, or https URI");
+
+  if (proto == TRANSPORT_PROTO_TLS ||
+      (proto == TRANSPORT_PROTO_HTTP && (cfg->is_server || cfg->http_version != HTTP_VERSION_3)))
+    {
+      if (cfg->tls_engine != CRYPTO_ENGINE_OPENSSL || vec_len (tls_vfts) <= CRYPTO_ENGINE_OPENSSL ||
+	  !tls_vfts[CRYPTO_ENGINE_OPENSSL].ctx_alloc)
+	return clib_error_return (0, "mtls requires the OpenSSL TLS engine for TLS connections");
+    }
+
+  if (!cfg->is_server)
+    {
+      cli_value_t *value = cli_get (ctx, "tls-hostname");
+      ip46_type_t ip_type = cfg->sep.is_ip4 ? IP46_TYPE_IP4 : IP46_TYPE_IP6;
+      u8 *hostname =
+	value ? value->str : format (0, "%U", format_ip46_address, &cfg->sep.ip, ip_type);
+      uword len = vec_len (hostname);
+
+      if (len && len < sizeof (cfg->tls_hostname))
+	{
+	  clib_memcpy (cfg->tls_hostname, hostname, len);
+	  cfg->tls_hostname[len] = 0;
+	}
+      if (!value)
+	vec_free (hostname);
+      if (!len || len >= sizeof (cfg->tls_hostname))
+	return clib_error_return (0, "invalid tls-hostname length");
+    }
+
+  if ((error = vp_cli_read_pem (ctx, "cert", &creds->cert)) ||
+      (error = vp_cli_read_pem (ctx, "key", &creds->key)))
+    return error;
+  return vp_cli_read_pem (ctx, "ca-cert", &creds->ca_chain);
+}
+
 static clib_error_t *
 vp_server_create_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
@@ -20,6 +98,7 @@ vp_server_create_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   cli_value_t *uri = cli_get (ctx, "uri"), *appns = cli_get (ctx, "appns");
   char *default_uri = "tcp://0.0.0.0/1234";
   u64 appns_flags = 0;
+  vp_tls_creds_t creds = {};
   clib_error_t *error = 0;
   int rv;
 
@@ -32,6 +111,9 @@ vp_server_create_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 	return clib_error_return (0, "failed: server detach %d", rv);
       return 0;
     }
+
+  if (vpsm->app_index != APP_INVALID_INDEX)
+    return clib_error_return (0, "failed: server already running");
 
   vp_server_init (vm);
 
@@ -74,10 +156,15 @@ vp_server_create_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
       goto cleanup;
     }
   vp_test_set_proto (&vpsm->cfg);
+  error = vp_cli_mtls_config (ctx, &vpsm->cfg, &creds);
+  if (error)
+    goto cleanup;
 
   vlib_worker_thread_barrier_sync (vm);
-  rv = vp_server_create (vm, appns ? appns->str : 0, appns_flags, cli_u64 (ctx, "secret", 0));
+  rv =
+    vp_server_create (vm, appns ? appns->str : 0, appns_flags, cli_u64 (ctx, "secret", 0), &creds);
   vlib_worker_thread_barrier_release (vm);
+  vp_cli_free_credentials (&creds);
   if (rv)
     {
       vec_free (vpsm->cfg.uri);
@@ -128,6 +215,7 @@ vp_server_create_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
     }
 
 cleanup:
+  vp_cli_free_credentials (&creds);
   return error;
 }
 
@@ -135,6 +223,9 @@ cleanup:
  * Server for performing network throughput measurements.
  * It can test TCP, UDP, TLS or QUIC throughput.
  * To perform test you must establish both a server and a client.
+ * For TLS, QUIC, or HTTPS, use `mtls cert <pem> key <pem> ca-cert <pem>`
+ * on both apps to authenticate the data connections. The control
+ * connection uses TCP.
  *
  * @cliexpar
  * Example of how to start server:
@@ -152,7 +243,7 @@ VLIB_CLI_COMMAND (vp_server_create_command, static) = {
     CLI_OPT_KEYWORD ("fifo-pct-first-alloc", cli_type_u32, .max = 100,
 		     .help = "percent of the fifo size allocated first"),
     CLI_OPT_KEYWORD ("private-segment-size", cli_type_size), VP_CLI_APPNS_ARGS,
-    CLI_OPT_KEYWORD ("tls-engine", cli_type_u32),
+    CLI_OPT_KEYWORD ("tls-engine", cli_type_u32), VP_CLI_MTLS_ARGS,
     CLI_OPT_KEYWORD ("report-interval", cli_type_u64, .implied = "1",
 		     .help = "seconds between periodic reports"),
     CLI_FLAG ("connect-tcp", .help = "HTTP CONNECT of TCP", .excludes = "connect-udp"),
@@ -168,6 +259,7 @@ vp_client_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   char *default_uri = "tcp://6.0.1.1/1234";
   vp_client_main_t *vpcm = &vp_client_main;
   cli_value_t *v;
+  vp_tls_creds_t creds = {};
   clib_error_t *error = 0;
   int rv, use_default_mode;
 
@@ -267,21 +359,27 @@ vp_client_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
       goto cleanup;
     }
   vp_test_set_proto (&vpcm->cfg);
+  error = vp_cli_mtls_config (ctx, &vpcm->cfg, &creds);
+  if (error)
+    goto cleanup;
 
   if (vpcm->prealloc_sessions)
     vp_client_prealloc_sessions (vpcm);
 
-  if ((error = vp_client_attach ()))
-    {
-      clib_error_report (error);
-      goto cleanup;
-    }
+  vlib_worker_thread_barrier_sync (vm);
+  error = vp_client_attach (&creds);
+  vlib_worker_thread_barrier_release (vm);
+  vp_cli_free_credentials (&creds);
+  if (error)
+    goto cleanup;
 
   error = vp_client_run (vm);
 
 cleanup:
+  vp_cli_free_credentials (&creds);
   vpcm->run_test = VP_CLIENT_EXITING;
-  vlib_process_wait_for_event_or_clock (vm, 10e-3);
+  if (vpcm->test_client_attached)
+    vlib_process_wait_for_event_or_clock (vm, 10e-3);
 
   /* Detach the application, so we can use different fifo sizes next time */
   if (vp_client_detach ())
@@ -342,8 +440,11 @@ VLIB_CLI_COMMAND (vp_client_command, static) = {
     CLI_FLAG ("report-jitter", .help = "report the jitter in the periodic reports"),
     VP_CLI_APPNS_ARGS, CLI_FLAG ("verbose"),
     CLI_FLAG ("test-bytes", .help = "check the content of the received data"),
-    CLI_OPT_KEYWORD ("tls-engine", cli_type_u32), CLI_FLAG ("http1", .excludes = "http2,http3"),
-    CLI_FLAG ("http2", .excludes = "http3"), CLI_FLAG ("http3"),
+    CLI_OPT_KEYWORD ("tls-engine", cli_type_u32), VP_CLI_MTLS_ARGS,
+    CLI_OPT_KEYWORD ("tls-hostname", cli_type_string, .requires = "mtls",
+		     .help = "expected server certificate name, defaults to the URI address"),
+    CLI_FLAG ("http1", .excludes = "http2,http3"), CLI_FLAG ("http2", .excludes = "http3"),
+    CLI_FLAG ("http3"),
     CLI_FLAG ("connect-tcp", .help = "HTTP CONNECT of TCP", .excludes = "connect-udp"),
     CLI_FLAG ("connect-udp", .help = "HTTP CONNECT of UDP"),
     CLI_FLAG ("uso", .help = "UDP segmentation offload")),

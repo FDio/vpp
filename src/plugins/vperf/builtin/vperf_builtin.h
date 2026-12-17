@@ -40,6 +40,13 @@ typedef enum
 
 typedef struct
 {
+  u8 *cert;
+  u8 *key;
+  u8 *ca_chain;
+} vp_tls_creds_t;
+
+typedef struct
+{
   vperf_cfg_t test_cfg;	      /**< Test parameters */
   char *uri;		      /**< URI for connect/listen */
   session_endpoint_cfg_t sep; /**< Session endpoint */
@@ -59,11 +66,15 @@ typedef struct
   u8 report_interval_total;   /**< Shown data are totals since the start of the test */
   u8 report_interval_jitter;  /**< Report jitter in periodic reports */
   u8 is_server;		      /**< Server side app */
+  u8 mtls;		      /**< Authenticate both peers on data connections */
   u8 uso;		      /**< UDP segmentation offload */
   u8 fifo_pct_first_alloc;    /**< Pct of fifo size to alloc */
   u64 report_interval;	      /**< Time between periodic reports (s) */
   f64 run_time;		      /**< Length of a test (s) */
+  u8 tls_hostname[256];	      /**< Expected server certificate identity */
 } vp_test_cfg_t;
+
+int vp_test_add_credentials (vp_test_cfg_t *cfg, u32 app_index, vp_tls_creds_t *creds);
 
 typedef enum vp_proto_rtt_stat_ : u8
 {
