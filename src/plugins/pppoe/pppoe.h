@@ -18,6 +18,10 @@
 #include <vnet/adj/adj_types.h>
 #include <vnet/fib/fib_table.h>
 #include <vlib/vlib.h>
+/* Include 16_8 before 8_8: the template macros (BVT/BV) are left pointing
+ * at 8_8, which the AC link table and pppoe.c's bihash_template.c
+ * instantiation rely on. */
+#include <vppinfra/bihash_16_8.h>
 #include <vppinfra/bihash_8_8.h>
 
 /*
@@ -146,7 +150,8 @@ extern char *pppoe_error_strings[];
 #define PPPOE_MEMORY_SIZE (8 << 20)
 
 /*
- * The PPPoE key is the mac address and session ID
+ * Link-table key: MAC address only (the CP path calls it with session_id 0).
+ * Kept 8 bytes wide for the pppoe-cp-dispatch MAC learning table.
  */
 typedef struct
 {
@@ -167,7 +172,7 @@ typedef struct
 } pppoe_entry_key_t;
 
 /*
- * The PPPoE entry results
+ * The link-table result (MAC -> ingress sw_if_index).
  */
 typedef struct
 {
@@ -184,16 +189,126 @@ typedef struct
   };
 } pppoe_entry_result_t;
 
+/*
+ * Unified PPPoE session table key (16 bytes).
+ *
+ * Both roles live in the same table.  The role byte makes an AC entry and a
+ * client entry non-overlapping even if every other field happens to match:
+ *
+ *   AC:     mac = subscriber (client) MAC, sw_if_index unused (0)
+ *   client: mac = access concentrator MAC, sw_if_index = access interface
+ *
+ * session_id is stored in HOST byte order for both roles; the wire value is
+ * converted by the caller.
+ */
+#define PPPOE_SESSION_ROLE_AC	  0
+#define PPPOE_SESSION_ROLE_CLIENT 1
+
+typedef struct
+{
+  union
+  {
+    struct
+    {
+      u16 session_id;
+      u8 role;
+      u8 rsv0;
+      u32 sw_if_index;
+      u8 mac[6];
+      u16 rsv1;
+    } fields;
+    u64 raw[2];
+  };
+} pppoe_session_key_t;
+
+STATIC_ASSERT_SIZEOF (pppoe_session_key_t, 16);
+STATIC_ASSERT_OFFSET_OF (pppoe_session_key_t, fields.role, 2);
+STATIC_ASSERT_OFFSET_OF (pppoe_session_key_t, fields.sw_if_index, 4);
+STATIC_ASSERT_OFFSET_OF (pppoe_session_key_t, fields.mac, 8);
+STATIC_ASSERT_OFFSET_OF (pppoe_session_key_t, fields.rsv1, 14);
+
+/*
+ * Unified session-table value.
+ *
+ *   AC:     fields.ac.sw_if_index = encap interface, ac.session_index = pool index
+ *   client: fields.client.client_index = pppoeclient pool index
+ */
+typedef struct
+{
+  union
+  {
+    struct
+    {
+      u32 sw_if_index;
+      u32 session_index;
+    } ac;
+    struct
+    {
+      u32 client_index;
+      u32 rsv;
+    } client;
+    u64 raw;
+  };
+} pppoe_session_value_t;
+
+static_always_inline void
+pppoe_session_make_key (pppoe_session_key_t *key0, u8 role, u16 session_id, u32 sw_if_index,
+			const u8 *mac)
+{
+  key0->fields.session_id = session_id;
+  key0->fields.role = role;
+  key0->fields.rsv0 = 0;
+  key0->fields.sw_if_index = sw_if_index;
+  clib_memcpy_fast (key0->fields.mac, mac, sizeof (key0->fields.mac));
+  key0->fields.rsv1 = 0;
+}
+
+static_always_inline void
+pppoe_session_lookup (clib_bihash_16_8_t *table, const pppoe_session_key_t *key0,
+		      pppoe_session_value_t *result0)
+{
+  clib_bihash_kv_16_8_t kv;
+
+  kv.key[0] = key0->raw[0];
+  kv.key[1] = key0->raw[1];
+  kv.value = ~0ULL;
+  clib_bihash_search_inline_16_8 (table, &kv);
+  result0->raw = kv.value;
+}
+
+static_always_inline int
+pppoe_session_update (clib_bihash_16_8_t *table, const pppoe_session_key_t *key0,
+		      const pppoe_session_value_t *result0)
+{
+  clib_bihash_kv_16_8_t kv;
+
+  kv.key[0] = key0->raw[0];
+  kv.key[1] = key0->raw[1];
+  kv.value = result0->raw;
+  return clib_bihash_add_del_16_8 (table, &kv, 1 /* is_add */);
+}
+
+static_always_inline void
+pppoe_session_delete (clib_bihash_16_8_t *table, const pppoe_session_key_t *key0)
+{
+  clib_bihash_kv_16_8_t kv;
+
+  kv.key[0] = key0->raw[0];
+  kv.key[1] = key0->raw[1];
+  kv.value = 0;
+  clib_bihash_add_del_16_8 (table, &kv, 0 /* is_add */);
+}
+
 typedef struct
 {
   /* Vector of encap session instances, */
   pppoe_session_t *sessions;
 
-  /* For CP:  vector of CP path */
-  BVT (clib_bihash) link_table;
+  /* For CP:  MAC learning table (MAC -> ingress sw_if_index) */
+  clib_bihash_8_8_t link_table;
 
-  /* For DP:  vector of DP path */
-  BVT (clib_bihash) session_table;
+  /* For DP:  unified AC/client session table, keyed by role */
+  clib_bihash_16_8_t session_table;
 
   /* Free vlib hw_if_indices */
   u32 *free_pppoe_session_hw_if_indices;
@@ -273,7 +388,7 @@ pppoe_make_key (u8 *mac_address, u16 session_id)
  * Perform learning on one packet based on the mac table lookup result.
  * */
 static_always_inline void
-pppoe_learn_process (BVT (clib_bihash) * table, u32 sw_if_index0, pppoe_entry_key_t *key0,
+pppoe_learn_process (clib_bihash_8_8_t *table, u32 sw_if_index0, pppoe_entry_key_t *key0,
 		     pppoe_entry_key_t *cached_key, u32 *bucket0, pppoe_entry_result_t *result0)
 {
   /* Check mac table lookup result */
@@ -298,14 +413,14 @@ pppoe_learn_process (BVT (clib_bihash) * table, u32 sw_if_index0, pppoe_entry_ke
     }
 
   /* Update the entry */
-  BVT (clib_bihash_kv) kv;
+  clib_bihash_kv_8_8_t kv;
   kv.key = key0->raw;
   kv.value = result0->raw;
-  BV (clib_bihash_add_del) (table, &kv, 1 /* is_add */);
+  clib_bihash_add_del_8_8 (table, &kv, 1 /* is_add */);
 }
 
 static_always_inline void
-pppoe_lookup_1 (BVT (clib_bihash) * table, pppoe_entry_key_t *cached_key,
+pppoe_lookup_1 (clib_bihash_8_8_t *table, pppoe_entry_key_t *cached_key,
 		pppoe_entry_result_t *cached_result, u8 *mac0, u16 session_id0,
 		pppoe_entry_key_t *key0, u32 *bucket0, pppoe_entry_result_t *result0)
 {
@@ -321,11 +436,11 @@ pppoe_lookup_1 (BVT (clib_bihash) * table, pppoe_entry_key_t *cached_key,
   else
     {
       /* Do a regular session table lookup */
-      BVT (clib_bihash_kv) kv;
+      clib_bihash_kv_8_8_t kv;
 
       kv.key = key0->raw;
       kv.value = ~0ULL;
-      BV (clib_bihash_search_inline) (table, &kv);
+      clib_bihash_search_inline_8_8 (table, &kv);
       result0->raw = kv.value;
 
       /* Update one-entry cache */
@@ -335,7 +450,7 @@ pppoe_lookup_1 (BVT (clib_bihash) * table, pppoe_entry_key_t *cached_key,
 }
 
 static_always_inline void
-pppoe_update_1 (BVT (clib_bihash) * table, u8 *mac0, u16 session_id0, pppoe_entry_key_t *key0,
+pppoe_update_1 (clib_bihash_8_8_t *table, u8 *mac0, u16 session_id0, pppoe_entry_key_t *key0,
 		u32 *bucket0, pppoe_entry_result_t *result0)
 {
   /* set up key */
@@ -343,9 +458,9 @@ pppoe_update_1 (BVT (clib_bihash) * table, u8 *mac0, u16 session_id0, pppoe_entr
   *bucket0 = ~0;
 
   /* Update the entry */
-  BVT (clib_bihash_kv) kv;
+  clib_bihash_kv_8_8_t kv;
   kv.key = key0->raw;
   kv.value = result0->raw;
-  BV (clib_bihash_add_del) (table, &kv, 1 /* is_add */);
+  clib_bihash_add_del_8_8 (table, &kv, 1 /* is_add */);
 }
 #endif /* _PPPOE_H */
