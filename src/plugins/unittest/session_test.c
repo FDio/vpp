@@ -4230,7 +4230,8 @@ session_test_stopped_listener_accept_reply (vlib_main_t *vm, unformat_input_t *i
   session_cb_vft_t cbs = placeholder_session_cbs;
   u32 app_index, tc_index0, tc_index1, i;
   u64 options[APP_OPTIONS_N_OPTIONS];
-  session_handle_t lh, sh0, sh1;
+  session_handle_t lh, sh0, sh1, qh;
+  session_type_t st;
   app_worker_t *app_wrk;
   session_t *s;
   int error;
@@ -4281,6 +4282,15 @@ session_test_stopped_listener_accept_reply (vlib_main_t *vm, unformat_input_t *i
   SESSION_TEST (
     (sl_test_n_accepts == 1 && s->al_index == listen_session_get_from_handle (lh)->listener_gen),
     "accept delivered, listener generation kept for the reply: %u", sl_test_n_accepts);
+  /* Streams can be accepted on a quic connection with its accept pending. Their accepts name it by
+   * its own handle, not by an app listener's */
+  st = s->session_type;
+  s->session_type = session_type_from_proto_and_ip (TRANSPORT_PROTO_QUIC, 1);
+  qh = app_listen_session_handle (s);
+  s->session_type = st;
+  SESSION_TEST (
+    (qh == sh0 && app_listen_session_handle (listen_session_get_from_handle (lh)) == lh),
+    "a connection with its accept pending names itself to its streams");
 
   /* Listener stops and a new listener reuses its index. A session accepted on the new one */
   vnet_unlisten_args_t unlisten_args = {

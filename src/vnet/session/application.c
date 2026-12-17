@@ -67,8 +67,10 @@ session_handle_t
 app_listen_session_handle (session_t * ls)
 {
   app_listener_t *al;
-  /* TODO(fcoras): quic session handles */
-  if (ls->al_index == SESSION_INVALID_INDEX)
+  /* Sessions streams are accepted on, e.g., quic connections, are their own listeners. Until apps
+   * with mqs reply to their accepts, al_index holds the generation of the listener they were
+   * accepted on, not an app listener */
+  if (ls->session_state != SESSION_STATE_LISTENING || ls->al_index == SESSION_INVALID_INDEX)
     return listen_session_get_handle (ls);
   al = app_listener_get (ls->al_index);
   return al->ls_handle;
