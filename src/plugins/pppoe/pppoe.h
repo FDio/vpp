@@ -85,8 +85,110 @@ pppoe_buffer_rewind_l2 (vlib_buffer_t *b)
   vlib_buffer_reset (b);
 }
 
+/* Truncate a buffer (possibly chained) to target_len bytes from current_data,
+ * freeing any trailing segments.  Used by the AC and client branches of
+ * pppoe-input to honour the PPPoE length field and strip Ethernet padding. */
+static_always_inline void
+pppoe_trim_buffer_chain (vlib_main_t *vm, vlib_buffer_t *b, u32 target_len)
+{
+  vlib_buffer_t *cur;
+  u32 rem;
+
+  if (PREDICT_TRUE (!(b->flags & VLIB_BUFFER_NEXT_PRESENT)))
+    {
+      b->current_length = (u16) target_len;
+      return;
+    }
+
+  cur = b;
+  rem = target_len;
+  while (cur)
+    {
+      if (cur->current_length >= rem)
+	{
+	  cur->current_length = (u16) rem;
+	  if (cur->flags & VLIB_BUFFER_NEXT_PRESENT)
+	    {
+	      u32 tail = cur->next_buffer;
+	      cur->flags &= ~VLIB_BUFFER_NEXT_PRESENT;
+	      cur->next_buffer = 0;
+	      vlib_buffer_free_one (vm, tail);
+	    }
+	  if (cur == b)
+	    {
+	      b->flags &= ~VLIB_BUFFER_TOTAL_LENGTH_VALID;
+	      b->total_length_not_including_first_buffer = 0;
+	    }
+	  else
+	    {
+	      b->flags |= VLIB_BUFFER_TOTAL_LENGTH_VALID;
+	      b->total_length_not_including_first_buffer = target_len - b->current_length;
+	    }
+	  return;
+	}
+      rem -= cur->current_length;
+      if (!(cur->flags & VLIB_BUFFER_NEXT_PRESENT))
+	return;
+      cur = vlib_get_buffer (vm, cur->next_buffer);
+    }
+}
+
+/* Discovery tag header: 16-bit type, 16-bit length, then value. */
+typedef CLIB_PACKED (struct {
+  u16 type;
+  u16 length;
+  u8 value[0];
+}) pppoe_tag_header_t;
+
+/* Protocol version/type byte: version 1, type 1. */
 #define PPPOE_VER_TYPE 0x11
-#define PPPOE_PADS     0x65
+
+/* Discovery codes (RFC 2516 section 5). */
+#define PPPOE_PADI 0x09
+#define PPPOE_PADO 0x07
+#define PPPOE_PADR 0x19
+#define PPPOE_PADS 0x65
+#define PPPOE_PADT 0xa7
+
+/* Session traffic uses code 0x00. */
+#define PPPOE_SESSION_DATA 0x00
+
+/* Discovery tags (RFC 2516 section 5.1). */
+#define PPPOE_TAG_END_OF_LIST	     0x0000
+#define PPPOE_TAG_SERVICE_NAME	     0x0101
+#define PPPOE_TAG_AC_NAME	     0x0102
+#define PPPOE_TAG_HOST_UNIQ	     0x0103
+#define PPPOE_TAG_AC_COOKIE	     0x0104
+#define PPPOE_TAG_VENDOR_SPECIFIC    0x0105
+#define PPPOE_TAG_RELAY_SESSION_ID   0x0110
+#define PPPOE_TAG_PPP_MAX_PAYLOAD    0x0120
+#define PPPOE_TAG_SERVICE_NAME_ERROR 0x0201
+#define PPPOE_TAG_AC_SYSTEM_ERROR    0x0202
+#define PPPOE_TAG_GENERIC_ERROR	     0x0203
+
+/* PPP protocol numbers used by both roles.  src/plugins/ppp defines the
+ * same values; the guards keep the two plugins includable side by side. */
+#ifndef PPP_LCP
+#define PPP_LCP 0xc021
+#endif
+#ifndef PPP_PAP
+#define PPP_PAP 0xc023
+#endif
+#ifndef PPP_CHAP
+#define PPP_CHAP 0xc223
+#endif
+#ifndef PPP_IPCP
+#define PPP_IPCP 0x8021
+#endif
+#ifndef PPP_IPV6CP
+#define PPP_IPV6CP 0x8057
+#endif
+#ifndef PPP_IP
+#define PPP_IP 0x0021
+#endif
+#ifndef PPP_IPV6
+#define PPP_IPV6 0x0057
+#endif
 
 typedef struct
 {
@@ -181,9 +283,7 @@ typedef struct
     struct
     {
       u32 sw_if_index;
-
       u32 session_index;
-
     } fields;
     u64 raw;
   };
