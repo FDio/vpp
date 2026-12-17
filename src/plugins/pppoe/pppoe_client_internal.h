@@ -116,6 +116,7 @@ pppoeclient_fallback_selection_init (pppoeclient_fallback_selection_t *selection
 }
 
 /* core -> discovery / cli / show */
+int parse_pppoe_packet (pppoe_header_t *pppoe, u32 available_len, parse_func *func, void *extra);
 f64 pppoeclient_effective_cooldown (const pppoeclient_t *c);
 u8 pppoeclient_is_wildcard_client (const pppoeclient_t *c);
 u8 pppoeclient_ac_name_compatible (pppoeclient_t *c, const pppoeclient_parsed_tags_t *tags);
