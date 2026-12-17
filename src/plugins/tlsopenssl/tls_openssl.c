@@ -361,6 +361,22 @@ openssl_handle_handshake_failure (tls_ctx_t *ctx)
     }
 }
 
+/* The bio reports failed tx fifo enqueues as retry writes, so a handshake step that returns
+ * SSL_ERROR_WANT_WRITE could not write and running it again before the transport drains the fifo
+ * would spin. Wait for the fifo's dequeue notification, which resumes the handshake. An empty fifo
+ * that took nothing cannot grow and no notification would follow, so the handshake fails */
+int
+openssl_handshake_wait_tx (tls_ctx_t *ctx)
+{
+  session_t *ts = session_get_from_handle (ctx->tls_session_handle);
+
+  if (!svm_fifo_max_dequeue_prod (ts->tx_fifo))
+    return -1;
+  ctx->flags |= TLS_CONN_F_HS_TX_WAIT;
+  svm_fifo_add_want_deq_ntf (ts->tx_fifo, SVM_FIFO_WANT_DEQ_NOTIF);
+  return 0;
+}
+
 int
 openssl_ctx_handshake_rx (tls_ctx_t *ctx, session_t *tls_session)
 {
@@ -397,7 +413,14 @@ openssl_ctx_handshake_rx (tls_ctx_t *ctx, session_t *tls_session)
 	  return -1;
 	}
 
-      if (err != SSL_ERROR_WANT_WRITE && err != SSL_ERROR_WANT_READ)
+      if (err == SSL_ERROR_WANT_WRITE)
+	{
+	  if (openssl_handshake_wait_tx (ctx))
+	    openssl_handle_handshake_failure (ctx);
+	  return -1;
+	}
+
+      if (err != SSL_ERROR_WANT_READ)
 	break;
     }
   if (ctx->tls_type == TRANSPORT_PROTO_DTLS)
@@ -1429,17 +1452,10 @@ openssl_ctx_init_client (tls_ctx_t *ctx)
   session_t *tls_session = session_get_from_handle (ctx->tls_session_handle);
   openssl_ctx_handshake_rx (ctx, tls_session);
 #endif
-  while (1)
-    {
-      rv = SSL_do_handshake (oc->ssl);
-      err = SSL_get_error (oc->ssl, rv);
-#ifdef HAVE_OPENSSL_ASYNC
-      if (err == SSL_ERROR_WANT_ASYNC)
-	break;
-#endif
-      if (err != SSL_ERROR_WANT_WRITE)
-	break;
-    }
+  rv = SSL_do_handshake (oc->ssl);
+  err = SSL_get_error (oc->ssl, rv);
+  if (err == SSL_ERROR_WANT_WRITE && openssl_handshake_wait_tx (ctx))
+    return -1;
   if (ctx->tls_type == TRANSPORT_PROTO_DTLS)
     openssl_dtls_timer_update (oc);
 
@@ -1715,16 +1731,10 @@ openssl_server_async_cert_cb (app_crypto_async_reply_t *reply)
   SSL_set_cert_cb (oc->ssl, 0, 0);
 
   /* Continue handshake */
-  while (1)
-    {
-      rv = SSL_do_handshake (oc->ssl);
-      err = SSL_get_error (oc->ssl, rv);
-      if (openssl_main.async && err == SSL_ERROR_WANT_ASYNC)
-	break;
-
-      if (err != SSL_ERROR_WANT_WRITE)
-	break;
-    }
+  rv = SSL_do_handshake (oc->ssl);
+  err = SSL_get_error (oc->ssl, rv);
+  if (err == SSL_ERROR_WANT_WRITE && openssl_handshake_wait_tx (ctx))
+    goto error;
   if (err == SSL_ERROR_SSL)
     {
       /* Drop the errors not reported, they would fail later calls on other connections */
@@ -1841,16 +1851,10 @@ openssl_ctx_init_server (tls_ctx_t * ctx)
       return 0;
     }
 
-  while (1)
-    {
-      rv = SSL_do_handshake (oc->ssl);
-      err = SSL_get_error (oc->ssl, rv);
-      if (openssl_main.async && err == SSL_ERROR_WANT_ASYNC)
-	break;
-
-      if (err != SSL_ERROR_WANT_WRITE)
-	break;
-    }
+  rv = SSL_do_handshake (oc->ssl);
+  err = SSL_get_error (oc->ssl, rv);
+  if (err == SSL_ERROR_WANT_WRITE && openssl_handshake_wait_tx (ctx))
+    return -1;
   /* The client's first flight was already received and the handshake failed on it. Over udp
    * nothing else may arrive, so let the caller close the transport */
   if (err == SSL_ERROR_SSL)

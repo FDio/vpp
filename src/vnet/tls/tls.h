@@ -73,7 +73,8 @@ STATIC_ASSERT (sizeof (tls_ctx_id_t) <= TRANSPORT_CONN_ID_LEN,
   _ (ASYNC_RD, "async-read")                                                                       \
   _ (SHUTDOWN_TRANSPORT, "shutdown-transport")                                                     \
   _ (ASYNC_CERT, "async-cert")                                                                     \
-  _ (RX_RESCHEDULED, "rx-rescheduled")
+  _ (RX_RESCHEDULED, "rx-rescheduled")                                                             \
+  _ (HS_TX_WAIT, "handshake-tx-wait")
 
 typedef enum tls_conn_flags_bit_
 {

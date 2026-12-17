@@ -754,8 +754,15 @@ tls_async_handshake_event_handler (void *async_evt, void *unused)
   rv = SSL_do_handshake (oc->ssl);
   err = SSL_get_error (oc->ssl, rv);
 
-  if (err == SSL_ERROR_WANT_ASYNC || err == SSL_ERROR_WANT_WRITE ||
-      err == SSL_ERROR_WANT_READ)
+  /* No crypto completion would resume a handshake blocked on the tx fifo */
+  if (err == SSL_ERROR_WANT_WRITE)
+    {
+      if (openssl_handshake_wait_tx (ctx))
+	openssl_handle_handshake_failure (ctx);
+      return 0;
+    }
+
+  if (err == SSL_ERROR_WANT_ASYNC || err == SSL_ERROR_WANT_READ)
     {
       vpp_tls_async_init_event (ctx, tls_async_handshake_event_handler,
 				tls_session, SSL_ASYNC_EVT_INIT, NULL, 0);

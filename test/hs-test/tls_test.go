@@ -37,7 +37,34 @@ func init() {
 		TlsServerNameTest, TlsCertChainTest, TlsCertKeyMismatchTest, TlsAsyncCertTest)
 	RegisterTlsTapTests(TlsFinDrainTest, Tls12PeerCloseNotifyTest, Tls13PeerCloseNotifyTest, TlsHandshakeFailAlertTest,
 		TlsHandshakeFailAlertAtAcceptTest, Tls12ShutdownRxTest, Tls13ShutdownRxTest, TlsAsyncCertLateReplyTest, TlsDtlsIdleHandshakeTest)
-	RegisterVethStartupTests(TlsUseTestCertInCaTest)
+	RegisterVethStartupTests(TlsUseTestCertInCaTest, TlsHandshakeTxFifoFullTest)
+}
+
+// The server's flight, with a certificate larger than tls's fifos, fills the tcp tx fifo. The
+// handshake waits for tcp to drain the fifo and completes, instead of spinning on the full fifo or
+// stalling until the client gives up
+func TlsHandshakeTxFifoFullTest(s *VethsSuite) {
+	var tlsConfig Stanza
+	tlsConfig.NewStanza("tls").Append("fifo-size 4k").Close()
+	s.SetupTest(tlsConfig)
+
+	serverVpp := s.Containers.ServerVpp.VppInstance
+	clientVpp := s.Containers.ClientVpp.VppInstance
+	serverIP := s.Interfaces.Server.Ip4AddressString()
+	uri := "tls://" + JoinHostPort(serverIP, s.Ports.Port1)
+	var names []string
+	for i := 0; i < 400; i++ {
+		names = append(names, fmt.Sprintf("host-%03d.peer.example.test", i))
+	}
+	a := s.CreateTlsTestArtifacts("tls-hs-tx-fifo-full", names[0], []net.IP{net.ParseIP(serverIP)}, names,
+		s.Containers.ServerVpp, s.Containers.ClientVpp)
+
+	o := serverVpp.Vppctl("test tls server cert " + a.ServerCert + " key " + a.ServerKey + " uri " + uri)
+	AssertContains(o, "server started")
+	o = clientVpp.Vppctl("test tls client uri " + uri)
+	Log(o)
+	AssertNotContains(o, "timeout")
+	AssertContains(o, "TLS version:")
 }
 
 // The ca store honors the tls startup config, which is parsed after the engines init

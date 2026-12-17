@@ -133,6 +133,7 @@ int openssl_provider_register (char *name);
 int vpp_openssl_is_inflight (tls_ctx_t * ctx);
 int openssl_read_from_ssl_into_fifo (svm_fifo_t *f, tls_ctx_t *ctx, u32 max_len, u32 *eof_bytes);
 void openssl_handle_handshake_failure (tls_ctx_t *ctx);
+int openssl_handshake_wait_tx (tls_ctx_t *ctx);
 void openssl_timer_stop (openssl_ctx_t *oc);
 void openssl_dtls_timer_update (openssl_ctx_t *oc);
 void openssl_confirm_app_close (tls_ctx_t *ctx);

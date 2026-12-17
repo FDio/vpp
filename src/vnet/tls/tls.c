@@ -474,6 +474,18 @@ tls_app_tx_callback (session_t * tls_session)
   tls_ctx_t *ctx;
 
   ctx = tls_ctx_get (tls_session->opaque);
+
+  /* The engine's handshake waits for the transport to drain the tx fifo. Resume it */
+  if (PREDICT_FALSE (ctx->flags & TLS_CONN_F_HS_TX_WAIT))
+    {
+      ctx->flags &= ~TLS_CONN_F_HS_TX_WAIT;
+      ctx->flags |= TLS_CONN_F_RESUME;
+      tls_add_vpp_q_builtin_rx_evt (tls_session);
+      /* No app session to reschedule until the first handshake completes */
+      if (!(ctx->flags & TLS_CONN_F_HS_DONE))
+	return 0;
+    }
+
   transport_connection_reschedule (&ctx->connection);
 
   return 0;
