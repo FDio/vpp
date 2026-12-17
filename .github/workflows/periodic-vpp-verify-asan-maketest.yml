@@ -64,7 +64,7 @@ jobs:
       MAKE_PARALLEL_JOBS: 16
       MAKE_TEST_OS: 'ubuntu-26.04'
       VPPAPIGEN_TEST_OS: 'ubuntu-26.04'
-      TEST_JOBS: 4
+      TEST_JOBS: 6
       SHM_SIZE: 2048M
       TUI_LINE: "*******************************************************************"
 
