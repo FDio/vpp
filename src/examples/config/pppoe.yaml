@@ -1,0 +1,39 @@
+# PPPoE, started with 'vpp -c pppoe.yaml'. The plugin has no interface type
+# of its own: both roles are keys of interfaces which exist before the
+# interfaces section is applied, e.g. a NIC, one of its sub-interfaces or a
+# tap. The interfaces section is keyed by the name of the interface.
+#
+# The client dials the access concentrator on GigabitEthernet0/8/0 and
+# creates a pppox interface with the negotiated addresses. host-uniq is
+# required and has to be unique for every client on an interface. The
+# credentials are those of the subscription; the client sends them with PAP
+# or CHAP, whichever the access concentrator requests. An empty service-name
+# or ac-name matches any value which the access concentrator advertises:
+#
+#   vppctl show pppoe client
+#   vppctl show pppoe client detail
+#
+# The access concentrator on GigabitEthernet0/8/1 punts the discovery packets
+# and the non-IP PPP frames of the interface to the control plane, which
+# terminates the PPP sessions, e.g. with the kernel pppoe-server behind a tap:
+#
+#   vppctl show interface features GigabitEthernet0/8/1
+#
+# Change the interface names and the credentials for your setup.
+
+interfaces:
+  GigabitEthernet0/8/0:
+    pppoe-client:
+      host-uniq: 0x12345678
+      username: user@isp
+      password: secret
+      service-name: internet
+      use-peer-dns: true
+
+  GigabitEthernet0/8/1:
+    pppoe-ac:
+      cp: true
+
+# logging:
+#   class:
+#     pppoeclient: { level: debug, syslog-level: debug }
