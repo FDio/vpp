@@ -595,9 +595,10 @@ I:	perfmon
 M:	Damjan Marion <dmarion@0xa5.net>
 F:	src/plugins/perfmon/
 
-Plugin - PPPoE
+Plugin - PPPoE (access concentrator and client)
 I:	pppoe
-M:	N/A
+M:	Nicolas Fournil <nicolas.fournil@gmail.com>
+Y:	src/plugins/pppoe/FEATURE.yaml
 F:	src/plugins/pppoe/
 
 Plugin - Ping
