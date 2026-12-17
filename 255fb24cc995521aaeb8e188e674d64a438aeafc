@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "60b70bad_43457a73",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 3387
+      },
+      "writtenOn": "2026-12-17T04:07:47Z",
+      "side": 1,
+      "message": "Found taking det44 down without restarting VPP on a CGNAT router. Disabling the plugin after any interface delete crashed VPP, and the inside VRF could not be deleted afterwards.",
+      "revId": "255fb24cc995521aaeb8e188e674d64a438aeafc",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
