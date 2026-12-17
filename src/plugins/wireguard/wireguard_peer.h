@@ -121,6 +121,8 @@ int wg_peer_add (u32 tun_sw_if_index, const u8 preshared_key[NOISE_SYMMETRIC_KEY
 		 const ip46_address_t *endpoint, const fib_prefix_t *allowed_ips, u16 port,
 		 u16 persistent_keepalive, index_t *peer_index);
 int wg_peer_remove (u32 peer_index);
+int wg_peer_set_preshared_key (index_t peeri, const u8 preshared_key[NOISE_SYMMETRIC_KEY_LEN],
+			       bool preshared_key_set);
 
 typedef walk_rc_t (*wg_peer_walk_cb_t) (index_t peeri, void *arg);
 index_t wg_peer_walk (wg_peer_walk_cb_t fn, void *data);

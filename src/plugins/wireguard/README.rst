@@ -59,6 +59,17 @@ Show config
    > vpp# show wireguard interface
    > vpp# show wireguard peer
 
+Change the pre-shared key of a peer
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The current session of the peer continues. The next handshake uses the
+new key.
+
+::
+
+   > vpp# wireguard peer set <peer_idx> preshared-key <psk_key>
+   > vpp# wireguard peer set <peer_idx> no-preshared-key
+
 Remove peer
 ~~~~~~~~~~~
 
