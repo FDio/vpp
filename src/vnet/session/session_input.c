@@ -255,8 +255,9 @@ app_worker_flush_events_inline (app_worker_t *app_wrk,
 	      session_detach_app (s);
 	      break;
 	    }
-	  /* Done with the listener's generation */
-	  s->al_index = APP_INVALID_INDEX;
+	  /* Done with the listener's generation, apps with mqs check it again on reply */
+	  if (is_builtin)
+	    s->al_index = APP_INVALID_INDEX;
 	  if (app->cb_fns.session_accept_callback (s))
 	    {
 	      session_detach_app (s);

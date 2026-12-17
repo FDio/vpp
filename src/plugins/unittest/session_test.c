@@ -4163,6 +4163,182 @@ session_test_ct_transport_listener (vlib_main_t *vm, unformat_input_t *input)
   return 0;
 }
 
+static u32 sl_test_n_resets;
+
+static int
+sl_test_ext_accept_cb (session_t *s)
+{
+  sl_test_n_accepts++;
+  return 0;
+}
+
+static void
+sl_test_reset_cb (session_t *s)
+{
+  sl_test_n_resets++;
+}
+
+static void
+sl_test_disconnect_cb (session_t *s)
+{
+}
+
+static void
+sl_test_cleanup_cb (session_t *s, session_cleanup_ntf_t ntf)
+{
+}
+
+/* Reply to an accept, like apps with mqs, e.g., over vcl, do. Main handles its mq on an interrupt
+ * or when its session queue process times out */
+static void
+sl_test_accept_reply (vlib_main_t *vm, session_handle_t sh, u32 app_index)
+{
+  vlib_node_t *n = vlib_get_node_by_name (vm, (u8 *) "session-queue");
+  svm_msg_q_t *mq = session_main_get_vpp_event_queue (session_thread_from_handle (sh));
+  session_accepted_reply_msg_t *mp;
+  app_session_evt_t app_evt;
+
+  app_alloc_ctrl_evt_to_vpp (mq, &app_evt, SESSION_CTRL_EVT_ACCEPTED_REPLY);
+  mp = (session_accepted_reply_msg_t *) app_evt.evt->data;
+  clib_memset (mp, 0, sizeof (*mp));
+  mp->context = app_index;
+  mp->handle = sh;
+  app_send_ctrl_evt_to_vpp (mq, &app_evt);
+  if (session_thread_from_handle (sh) == 0)
+    vlib_node_set_interrupt_pending (vm, n->index);
+}
+
+static void
+sl_test_flush (vlib_main_t *vm, u32 n)
+{
+  while (n--)
+    {
+      vlib_worker_thread_barrier_release (vm);
+      vlib_process_suspend (vm, 10e-3);
+      vlib_worker_thread_barrier_sync (vm);
+    }
+}
+
+/* Apps that reply to accepts, e.g., over vcl, can take an accept still with them when its listener
+ * stopped for an accept of a new listener that reused the stopped listener's index. Their replies
+ * reset such sessions, which they learn about like about other resets */
+static int
+session_test_stopped_listener_accept_reply (vlib_main_t *vm, unformat_input_t *input)
+{
+  vnet_app_detach_args_t detach_args = { .api_client_index = ~0 };
+  session_endpoint_cfg_t sep = SESSION_ENDPOINT_CFG_NULL;
+  session_cb_vft_t cbs = placeholder_session_cbs;
+  u32 app_index, tc_index0, tc_index1, i;
+  u64 options[APP_OPTIONS_N_OPTIONS];
+  session_handle_t lh, sh0, sh1;
+  app_worker_t *app_wrk;
+  session_t *s;
+  int error;
+
+  sl_test_n_accepts = sl_test_n_resets = 0;
+  cbs.session_accept_callback = sl_test_ext_accept_cb;
+  cbs.session_reset_callback = sl_test_reset_cb;
+  cbs.session_disconnect_callback = sl_test_disconnect_cb;
+  cbs.session_cleanup_callback = sl_test_cleanup_cb;
+
+  clib_memset (options, 0, sizeof (options));
+  options[APP_OPTIONS_FLAGS] = APP_OPTIONS_FLAGS_IS_BUILTIN | APP_OPTIONS_FLAGS_MEMFD_FOR_BUILTIN |
+			       APP_OPTIONS_FLAGS_USE_GLOBAL_SCOPE;
+  options[APP_OPTIONS_SEGMENT_SIZE] = 1 << 20;
+  options[APP_OPTIONS_ADD_SEGMENT_SIZE] = 1 << 20;
+  options[APP_OPTIONS_RX_FIFO_SIZE] = 16 << 10;
+  options[APP_OPTIONS_TX_FIFO_SIZE] = 16 << 10;
+  vnet_app_attach_args_t attach_args = {
+    .api_client_index = ~0,
+    .options = options,
+    .session_cb_vft = &cbs,
+    .name = format (0, "session_test_stopped_listener_reply"),
+  };
+  error = vnet_application_attach (&attach_args);
+  vec_free (attach_args.name);
+  SESSION_TEST ((error == 0), "app attached: %U", format_session_error, error);
+  app_index = attach_args.app_index;
+  /* Make it look like an app with an mq, which replies to accepts */
+  app_wrk = application_get_default_worker (application_get (app_index));
+  app_wrk->app_is_builtin = 0;
+
+  sep.is_ip4 = 1;
+  sep.port = clib_host_to_net_u16 (1239);
+  sep.transport_proto = TRANSPORT_PROTO_TCP;
+  vnet_listen_args_t bind_args = {
+    .sep_ext = sep,
+    .app_index = app_index,
+  };
+  error = vnet_listen (&bind_args);
+  SESSION_TEST ((error == 0), "app listening: %U", format_session_error, error);
+  lh = bind_args.handle;
+
+  /* Accept delivered, the app has yet to reply */
+  error = sl_test_child (lh, 0, &tc_index0, &sh0, SESSION_INVALID_HANDLE);
+  SESSION_TEST ((error == 0), "session accepted: %d", error);
+  sl_test_flush (vm, 5);
+  s = session_get_from_handle (sh0);
+  SESSION_TEST (
+    (sl_test_n_accepts == 1 && s->al_index == listen_session_get_from_handle (lh)->listener_gen),
+    "accept delivered, listener generation kept for the reply: %u", sl_test_n_accepts);
+
+  /* Listener stops and a new listener reuses its index. A session accepted on the new one */
+  vnet_unlisten_args_t unlisten_args = {
+    .app_index = app_index,
+    .handle = lh,
+  };
+  error = vnet_unlisten (&unlisten_args);
+  SESSION_TEST ((error == 0), "app unlisten: %U", format_session_error, error);
+  bind_args.sep_ext.port = clib_host_to_net_u16 (1240);
+  error = vnet_listen (&bind_args);
+  SESSION_TEST ((error == 0 && bind_args.handle == lh),
+		"new listener reuses the stopped listener's index: %U", format_session_error,
+		error);
+  error = sl_test_child (lh, 3, &tc_index1, &sh1, SESSION_INVALID_HANDLE);
+  SESSION_TEST ((error == 0), "session accepted on new listener: %d", error);
+  sl_test_flush (vm, 5);
+  SESSION_TEST ((sl_test_n_accepts == 2), "accept on new listener delivered: %u",
+		sl_test_n_accepts);
+
+  /* App replies to both. Only the session accepted on the stopped listener is reset */
+  sl_test_accept_reply (vm, sh0, app_index);
+  sl_test_accept_reply (vm, sh1, app_index);
+  for (i = 0; i < 300 && (!sl_test_n_resets ||
+			  session_get_from_handle (sh1)->session_state != SESSION_STATE_READY);
+       i++)
+    sl_test_flush (vm, 1);
+  SESSION_TEST ((sl_test_n_resets == 1), "app told of one reset: %u", sl_test_n_resets);
+  s = session_get_from_handle (sh0);
+  SESSION_TEST ((s->session_state >= SESSION_STATE_APP_CLOSED),
+		"session of stopped listener reset");
+  s = session_get_from_handle (sh1);
+  SESSION_TEST ((s->session_state == SESSION_STATE_READY && !(s->flags & SESSION_F_APP_CLOSED) &&
+		 s->al_index == APP_INVALID_INDEX),
+		"session of new listener accepted");
+
+  /* App closes the reset session, like vcl when it replies to resets, and the session and its
+   * connection are cleaned up */
+  vnet_disconnect_args_t disconnect_args = {
+    .handle = sh0,
+    .app_index = app_index,
+  };
+  error = vnet_disconnect_session (&disconnect_args);
+  SESSION_TEST ((error == 0), "app closes reset session: %U", format_session_error, error);
+  for (i = 0; i < 300 && (tcp_connection_get_if_valid (tc_index0, 0) ||
+			  session_get_from_handle_if_valid (sh0));
+       i++)
+    sl_test_flush (vm, 1);
+  SESSION_TEST (
+    (!tcp_connection_get_if_valid (tc_index0, 0) && !session_get_from_handle_if_valid (sh0)),
+    "reset session cleaned up");
+
+  sl_test_child_free (tc_index1, sh1);
+  detach_args.app_index = app_index;
+  vnet_application_detach (&detach_args);
+
+  return 0;
+}
+
 static u64 *session_test_ct_seg_handles;
 
 static int
@@ -6643,6 +6819,8 @@ session_test (vlib_main_t * vm,
 	res = session_test_ct_transport_listener (vm, input);
       else if (unformat (input, "stopped-listener-accepts"))
 	res = session_test_stopped_listener_accepts (vm, input);
+      else if (unformat (input, "stopped-listener-accept-reply"))
+	res = session_test_stopped_listener_accept_reply (vm, input);
       else if (unformat (input, "ho-delete-rpc"))
 	res = session_test_ho_delete_rpc (vm, input);
       else if (unformat (input, "ho-migrating-cleanup"))
@@ -6704,6 +6882,8 @@ session_test (vlib_main_t * vm,
 	  if ((res = session_test_ct_transport_listener (vm, input)))
 	    goto done;
 	  if ((res = session_test_stopped_listener_accepts (vm, input)))
+	    goto done;
+	  if ((res = session_test_stopped_listener_accept_reply (vm, input)))
 	    goto done;
 	  if ((res = session_test_ho_delete_rpc (vm, input)))
 	    goto done;
