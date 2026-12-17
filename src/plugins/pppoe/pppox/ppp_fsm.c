@@ -13,6 +13,22 @@
 #define PPP_FSM_DEF_MAX_TERM_TX	  0
 #define PPP_FSM_DEF_MAX_NAK_LOOPS 5
 
+/* RFC 1661 Section 4.1 actions.  The short names are the ones used by the
+ * state table in the RFC ("tls", "irc", "scr", ...); the long names are the
+ * spelled-out actions from the same section:
+ *
+ *   tls   This-Layer-Started          tlf   This-Layer-Finished
+ *   irc   Initialize-Restart-Count    irc-t Initialize-Restart-Count(0)
+ *   zrc   Zero-Restart-Count          scr   Send-Configure-Request
+ *   sca   Send-Configure-Ack          scn   Send-Configure-Nak/Rej
+ *   str   Send-Terminate-Request      sta   Send-Terminate-Ack
+ *   scj   Send-Code-Reject            ser   Send-Echo-Reply
+ *   tld   This-Layer-Down             tlu   This-Layer-Up
+ *
+ * ACT_RESET_CI and ACT_STOP_TMR are local helpers: the former drops the
+ * cached Configure-Request options, the latter cancels the restart timer
+ * before a transition that no longer needs it.
+ */
 typedef enum
 {
   ACT_NONE = 0,
@@ -44,8 +60,14 @@ typedef struct
 #define C(ns, act) { .next_state = (ns), .actions = (act), .valid = 1 }
 #define INV	   { .next_state = PPP_FSM_INITIAL, .actions = 0, .valid = 0 }
 
-/* RFC 1661 Section 4.1 state transition matrix (10 states x 16 events) */
+/* RFC 1661 Section 4.1 state transition matrix (10 states x 16 events).
+ * Each non-INV cell reads as "next state / actions"; INV marks the events
+ * the RFC leaves undefined for that state (the packet is silently ignored
+ * or rejected by the caller, never applied to the FSM). */
 static const ppp_fsm_cell_t ppp_fsm_table[10][PPP_FSM_N_EVENTS] = {
+  /* Initial: lower layer down, no Open requested yet.  Open runs This-Layer-
+   * Started (tls) and enters Starting; the initial Configure-Request and
+   * restart count are sent on Up from Starting (RFC 1661 §4.1). */
   [PPP_FSM_INITIAL] = {
     [PPP_FSM_EV_UP] = C (PPP_FSM_CLOSED, ACT_NONE),
     [PPP_FSM_EV_DOWN] = INV,
@@ -64,6 +86,9 @@ static const ppp_fsm_cell_t ppp_fsm_table[10][PPP_FSM_N_EVENTS] = {
     [PPP_FSM_EV_RXJ_MINUS] = INV,
     [PPP_FSM_EV_RXR] = INV,
   },
+  /* Starting: Open has been requested, waiting for the lower layer to come
+   * up.  Up initializes the restart count and sends the initial
+   * Configure-Request, moving to Req-Sent. */
   [PPP_FSM_STARTING] = {
     [PPP_FSM_EV_UP] = C (PPP_FSM_REQSENT, ACT_RESET_CI | ACT_IRC | ACT_SCR),
     [PPP_FSM_EV_DOWN] = INV,
@@ -82,6 +107,8 @@ static const ppp_fsm_cell_t ppp_fsm_table[10][PPP_FSM_N_EVENTS] = {
     [PPP_FSM_EV_RXJ_MINUS] = INV,
     [PPP_FSM_EV_RXR] = INV,
   },
+  /* Closed: layer administratively unavailable.  Incoming packets are still
+   * answered (Terminate-Ack / Code-Reject) so a confused peer can resync. */
   [PPP_FSM_CLOSED] = {
     [PPP_FSM_EV_UP] = INV,
     [PPP_FSM_EV_DOWN] = C (PPP_FSM_INITIAL, ACT_NONE),
@@ -100,6 +127,9 @@ static const ppp_fsm_cell_t ppp_fsm_table[10][PPP_FSM_N_EVENTS] = {
     [PPP_FSM_EV_RXJ_MINUS] = C (PPP_FSM_CLOSED, ACT_TLF),
     [PPP_FSM_EV_RXR] = C (PPP_FSM_CLOSED, ACT_NONE),
   },
+  /* Stopped: lower layer is up but the layer is still administratively
+   * closed.  Open stays here (passive); a peer Configure-Request starts
+   * negotiation with Ack-Sent, and Down runs tls back to Starting. */
   [PPP_FSM_STOPPED] = {
     [PPP_FSM_EV_UP] = INV,
     [PPP_FSM_EV_DOWN] = C (PPP_FSM_STARTING, ACT_TLS),
@@ -118,6 +148,8 @@ static const ppp_fsm_cell_t ppp_fsm_table[10][PPP_FSM_N_EVENTS] = {
     [PPP_FSM_EV_RXJ_MINUS] = C (PPP_FSM_STOPPED, ACT_TLF),
     [PPP_FSM_EV_RXR] = C (PPP_FSM_STOPPED, ACT_NONE),
   },
+  /* Closing: terminating after a Close request.  Keep retransmitting
+   * Terminate-Request until the restart timer expires (TO-). */
   [PPP_FSM_CLOSING] = {
     [PPP_FSM_EV_UP] = INV,
     [PPP_FSM_EV_DOWN] = C (PPP_FSM_INITIAL, ACT_STOP_TMR),
@@ -136,6 +168,10 @@ static const ppp_fsm_cell_t ppp_fsm_table[10][PPP_FSM_N_EVENTS] = {
     [PPP_FSM_EV_RXJ_MINUS] = C (PPP_FSM_CLOSED, ACT_STOP_TMR | ACT_TLF),
     [PPP_FSM_EV_RXR] = C (PPP_FSM_CLOSING, ACT_NONE),
   },
+  /* Stopping: terminating after a peer Terminate-Request or catastrophic
+   * reject (also entered by Open from Closing).  Retransmits Terminate-
+   * Request until echoed or the restart timer expires; lower-layer Down
+   * transitions directly to Starting instead. */
   [PPP_FSM_STOPPING] = {
     [PPP_FSM_EV_UP] = INV,
     [PPP_FSM_EV_DOWN] = C (PPP_FSM_STARTING, ACT_STOP_TMR),
@@ -154,6 +190,8 @@ static const ppp_fsm_cell_t ppp_fsm_table[10][PPP_FSM_N_EVENTS] = {
     [PPP_FSM_EV_RXJ_MINUS] = C (PPP_FSM_STOPPED, ACT_STOP_TMR | ACT_TLF),
     [PPP_FSM_EV_RXR] = C (PPP_FSM_STOPPING, ACT_NONE),
   },
+  /* Req-Sent: our Configure-Request is outstanding; wait for the peer's
+   * Configure-Ack/Nak/Reject or for its own Configure-Request. */
   [PPP_FSM_REQSENT] = {
     [PPP_FSM_EV_UP] = INV,
     [PPP_FSM_EV_DOWN] = C (PPP_FSM_STARTING, ACT_STOP_TMR),
@@ -172,6 +210,8 @@ static const ppp_fsm_cell_t ppp_fsm_table[10][PPP_FSM_N_EVENTS] = {
     [PPP_FSM_EV_RXJ_MINUS] = C (PPP_FSM_STOPPING, ACT_IRC_T | ACT_STR),
     [PPP_FSM_EV_RXR] = C (PPP_FSM_REQSENT, ACT_NONE),
   },
+  /* Ack-Rcvd: our Configure-Request was acknowledged but the peer has not
+   * sent its own Configure-Request yet. */
   [PPP_FSM_ACKRCVD] = {
     [PPP_FSM_EV_UP] = INV,
     [PPP_FSM_EV_DOWN] = C (PPP_FSM_STARTING, ACT_STOP_TMR),
@@ -190,6 +230,8 @@ static const ppp_fsm_cell_t ppp_fsm_table[10][PPP_FSM_N_EVENTS] = {
     [PPP_FSM_EV_RXJ_MINUS] = C (PPP_FSM_STOPPING, ACT_IRC_T | ACT_STR),
     [PPP_FSM_EV_RXR] = C (PPP_FSM_ACKRCVD, ACT_NONE),
   },
+  /* Ack-Sent: both Configure-Requests are exchanged; only the peer's Ack of
+   * ours is missing before the layer opens. */
   [PPP_FSM_ACKSENT] = {
     [PPP_FSM_EV_UP] = INV,
     [PPP_FSM_EV_DOWN] = C (PPP_FSM_STARTING, ACT_STOP_TMR),
@@ -208,6 +250,8 @@ static const ppp_fsm_cell_t ppp_fsm_table[10][PPP_FSM_N_EVENTS] = {
     [PPP_FSM_EV_RXJ_MINUS] = C (PPP_FSM_STOPPING, ACT_IRC_T | ACT_STR),
     [PPP_FSM_EV_RXR] = C (PPP_FSM_ACKSENT, ACT_NONE),
   },
+  /* Opened: normal data transfer.  Any new Configure event tears the layer
+   * down, restarts negotiation and reports This-Layer-Down/Up. */
   [PPP_FSM_OPENED] = {
     [PPP_FSM_EV_UP] = INV,
     [PPP_FSM_EV_DOWN] = C (PPP_FSM_STARTING, ACT_TLD),
