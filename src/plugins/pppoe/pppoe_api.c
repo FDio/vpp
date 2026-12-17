@@ -22,8 +22,8 @@
 #define REPLY_MSG_ID_BASE pem->msg_id_base
 #include <vlibapi/api_helper_macros.h>
 
-static void vl_api_pppoe_add_del_session_t_handler
-  (vl_api_pppoe_add_del_session_t * mp)
+static void
+vl_api_pppoe_add_del_session_t_handler (vl_api_pppoe_add_del_session_t *mp)
 {
   vl_api_pppoe_add_del_session_reply_t *rmp;
   int rv = 0;
@@ -54,8 +54,8 @@ out:
   REPLY_MACRO2_END (VL_API_PPPOE_ADD_DEL_SESSION_REPLY, ({ rmp->sw_if_index = sw_if_index; }));
 }
 
-static void send_pppoe_session_details
-  (pppoe_session_t * t, vl_api_registration_t * reg, u32 context)
+static void
+send_pppoe_session_details (pppoe_session_t *t, vl_api_registration_t *reg, u32 context)
 {
   vl_api_pppoe_session_details_t *rmp;
   pppoe_main_t *pem = &pppoe_main;
@@ -66,8 +66,7 @@ static void send_pppoe_session_details
   rmp = vl_msg_api_alloc (sizeof (*rmp));
   clib_memset (rmp, 0, sizeof (*rmp));
   rmp->_vl_msg_id = VL_API_PPPOE_SESSION_DETAILS + pem->msg_id_base;
-  ip_address_encode (&t->client_ip, is_ipv6 ? IP46_TYPE_IP6 : IP46_TYPE_IP4,
-		     &rmp->client_ip);
+  ip_address_encode (&t->client_ip, is_ipv6 ? IP46_TYPE_IP6 : IP46_TYPE_IP4, &rmp->client_ip);
 
   if (is_ipv6)
     {
@@ -88,7 +87,7 @@ static void send_pppoe_session_details
 }
 
 static void
-vl_api_pppoe_session_dump_t_handler (vl_api_pppoe_session_dump_t * mp)
+vl_api_pppoe_session_dump_t_handler (vl_api_pppoe_session_dump_t *mp)
 {
   vl_api_registration_t *reg;
   pppoe_main_t *pem = &pppoe_main;
@@ -104,9 +103,9 @@ vl_api_pppoe_session_dump_t_handler (vl_api_pppoe_session_dump_t * mp)
   if (~0 == sw_if_index)
     {
       pool_foreach (t, pem->sessions)
-       {
-        send_pppoe_session_details(t, reg, mp->context);
-      }
+	{
+	  send_pppoe_session_details (t, reg, mp->context);
+	}
     }
   else
     {
@@ -121,7 +120,7 @@ vl_api_pppoe_session_dump_t_handler (vl_api_pppoe_session_dump_t * mp)
 }
 
 static void
-vl_api_pppoe_add_del_cp_t_handler (vl_api_pppoe_add_del_cp_t * mp)
+vl_api_pppoe_add_del_cp_t_handler (vl_api_pppoe_add_del_cp_t *mp)
 {
   vl_api_pppoe_add_del_cp_reply_t *rmp;
   i32 rv = 0;
@@ -134,7 +133,7 @@ vl_api_pppoe_add_del_cp_t_handler (vl_api_pppoe_add_del_cp_t * mp)
 
 #include <pppoe/pppoe.api.c>
 static clib_error_t *
-pppoe_api_hookup (vlib_main_t * vm)
+pppoe_api_hookup (vlib_main_t *vm)
 {
   pppoe_main_t *pem = &pppoe_main;
 
