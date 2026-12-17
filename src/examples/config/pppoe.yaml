@@ -1,0 +1,43 @@
+# PPPoE, started with 'vpp -c pppoe.yaml'. The plugin has no interface type
+# of its own: both roles are keys of interfaces which exist before the
+# interfaces section is applied, e.g. a NIC, one of its sub-interfaces or a
+# tap. The interfaces section is keyed by the name of the interface.
+#
+# The client dials the access concentrator on GigabitEthernet0/8/0 and
+# creates a pppox interface with the negotiated addresses. host-uniq is
+# required and has to be unique for every client on an interface. The
+# credentials are those of the subscription; the client sends them with PAP
+# or CHAP, whichever the access concentrator requests. An empty service-name
+# or ac-name matches any value which the access concentrator advertises:
+#
+#   vppctl show pppoe client
+#   vppctl show pppoe client detail
+#
+# The subscriber ports of the access concentrator need no configuration:
+# pppoe-input is registered for the two PPPoE ethertypes and selects the AC
+# role from the ingress interface. The AC punts subscriber discovery and
+# non-IP PPP frames to exactly one control-plane interface, the tap facing the
+# kernel pppoe-server (or pppd), which is the only interface to mark with
+# "pppoe-ac: { cp: true }":
+#
+#   vppctl create tap id 0 host-if-name pppoe-cp
+#   vppctl show interface features tap0
+#
+# Change the interface names and the credentials for your setup.
+
+interfaces:
+  GigabitEthernet0/8/0:
+    pppoe-client:
+      host-uniq: 0x12345678
+      username: user@isp
+      password: secret
+      service-name: internet
+      use-peer-dns: true
+
+  tap0:
+    pppoe-ac:
+      cp: true
+
+# logging:
+#   class:
+#     pppoeclient: { level: debug, syslog-level: debug }
