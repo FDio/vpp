@@ -1485,6 +1485,9 @@ session_tx_not_ready (session_t *s, transport_tx_fn_type_t tx_type)
     {
       if (PREDICT_TRUE (s->session_state == SESSION_STATE_READY))
 	return 0;
+      /* Half-opens never send, even after the app closes them. Connects make new sessions */
+      if (s->flags & SESSION_F_HALF_OPEN)
+	return 2;
       /* Can retransmit for closed sessions but can't send new data if
        * session is not ready or closed */
       else if (s->session_state < SESSION_STATE_READY)
@@ -1508,8 +1511,7 @@ session_tx_not_ready (session_t *s, transport_tx_fn_type_t tx_type)
     }
   else if (tx_type == TRANSPORT_TX_INTERNAL)
     {
-      if (s->session_state >= SESSION_STATE_TRANSPORT_CLOSED ||
-	  (s->session_state == SESSION_STATE_CONNECTING && (s->flags & SESSION_F_HALF_OPEN)))
+      if (s->session_state >= SESSION_STATE_TRANSPORT_CLOSED || (s->flags & SESSION_F_HALF_OPEN))
 	return 2;
     }
   else
