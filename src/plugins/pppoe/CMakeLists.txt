@@ -12,7 +12,7 @@
 # limitations under the License.
 
 # Single plugin for both PPPoE roles: access concentrator (pppoe-input,
-# pppoe-cp-dispatch, session encap/decap) and client (discovery FSM,
+# pppoe-discovery-input, session encap/decap) and client (discovery FSM,
 # PPP control plane in pppox/).  The two roles share pppoe.h (wire format,
 # discovery codes and tags) and the unified 0x8863/0x8864 pppoe-input node.
 add_vpp_plugin(pppoe
@@ -20,7 +20,7 @@ add_vpp_plugin(pppoe
   pppoe_api.c
   pppoe.c
   pppoe_cp.c
-  pppoe_cp_node.c
+  pppoe_discovery_node.c
   pppoe_decap.c
   config.c
   pppoe_client.c
@@ -38,7 +38,7 @@ add_vpp_plugin(pppoe
   pppox/pppox.c
 
   MULTIARCH_SOURCES
-  pppoe_cp_node.c
+  pppoe_discovery_node.c
   pppoe_decap.c
   pppoe_client_node.c
   pppox/node.c

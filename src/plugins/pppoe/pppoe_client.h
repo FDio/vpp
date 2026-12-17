@@ -338,16 +338,6 @@ typedef enum
   PPPOECLIENT_N_ERROR,
 } pppoeclient_input_error_t;
 
-#define foreach_pppoeclient_discovery_input_next _ (DROP, "error-drop")
-
-typedef enum
-{
-#define _(s, n) PPPOECLIENT_DISCOVERY_INPUT_NEXT_##s,
-  foreach_pppoeclient_discovery_input_next
-#undef _
-    PPPOECLIENT_DISCOVERY_INPUT_N_NEXT,
-} pppoeclient_discovery_input_next_t;
-
 /*
  * Result of the client session fast path.  pppoe-input calls
  * pppoeclient_input_one() once the standard ethernet-input VLAN demux has
@@ -501,7 +491,6 @@ extern pppoeclient_main_t pppoeclient_main;
 pppoeclient_control_client_state_t
 pppoeclient_control_client_state_from_client_state (pppoeclient_state_t state);
 
-extern vlib_node_registration_t pppoeclient_discovery_input_node;
 extern vlib_node_registration_t pppoeclient_session_output_node;
 
 /* True when at least one PPPoE client is configured on sw_if_index.  The

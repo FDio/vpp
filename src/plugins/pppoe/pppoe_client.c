@@ -1218,8 +1218,8 @@ send_pppoe_pkt (pppoeclient_main_t *pem, pppoeclient_t *c, u8 packet_code, u16 s
 
 	if (PREDICT_FALSE (total_len > vlib_buffer_get_default_data_size (vm)))
 	  {
-	    vlib_node_increment_counter (vm, pppoeclient_discovery_input_node.index,
-					 PPPOECLIENT_ERROR_BAD_LENGTH, 1);
+	    vlib_node_increment_counter (vm, pppoe_discovery_input_node.index,
+					 PPPOE_N_ERROR + PPPOECLIENT_ERROR_BAD_LENGTH, 1);
 	    vlib_log (VLIB_LOG_LEVEL_WARNING, pppoeclient_log_class,
 		      "discovery pkt too large (%u > %u), dropping", total_len,
 		      vlib_buffer_get_default_data_size (vm));
@@ -2367,7 +2367,7 @@ pppoeclient_init (vlib_main_t *vm)
 
   pem->discovery_fq_index = ~0;
   {
-    vlib_node_t *dn = vlib_get_node_by_name (vm, (u8 *) "pppoeclient-discovery-input");
+    vlib_node_t *dn = vlib_get_node_by_name (vm, (u8 *) "pppoe-discovery-input");
     if (dn)
       {
 	vlib_handoff_alloc_queues_args_t args = {
