@@ -2,6 +2,7 @@
  * Copyright (c) 2017 Intel and/or its affiliates.
  */
 
+#include <vnet/interface/cli_types.h>
 #include <pppoe/pppoe.h>
 
 int
@@ -28,59 +29,24 @@ pppoe_add_del_cp (u32 cp_if_index, u8 is_add)
 }
 
 static clib_error_t *
-pppoe_add_del_cp_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
+pppoe_add_del_cp_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
-  unformat_input_t _line_input, *line_input = &_line_input;
-  pppoe_main_t *pem = &pppoe_main;
-  u8 is_add = 1;
-  u8 cp_if_index_set = 0;
-  u32 cp_if_index = 0;
-  clib_error_t *error = NULL;
+  u32 cp_if_index = cli_index (ctx, "cp-if-index");
+  u8 is_add = !cli_flag (ctx, "del");
 
-  /* Get a line of input. */
-  if (!unformat_user (input, unformat_line_input, line_input))
-    return 0;
+  (void) vm;
 
-  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat (line_input, "del"))
-	{
-	  is_add = 0;
-	}
-      else if (unformat (line_input, "cp-if-index %d", &cp_if_index))
-	cp_if_index_set = 1;
-      else
-	{
-	  error = clib_error_return (0, "parse error: '%U'", format_unformat_error, line_input);
-	  goto done;
-	}
-    }
+  if (pppoe_add_del_cp (cp_if_index, is_add))
+    return clib_error_return (0, "cannot use interface as PPPoE control-plane interface");
 
-  if (cp_if_index_set == 0)
-    {
-      error = clib_error_return (0, "cp if index not specified");
-      goto done;
-    }
-
-  vnet_feature_enable_disable ("device-input", "pppoe-input", cp_if_index, is_add, 0, 0);
-
-  if (is_add)
-    {
-      pem->cp_if_index = cp_if_index;
-    }
-  else
-    {
-      pem->cp_if_index = ~0;
-    }
-
-done:
-  unformat_free (line_input);
-
-  return error;
+  return 0;
 }
 
 VLIB_CLI_COMMAND (create_pppoe_cp_cmd, static) = {
   .path = "create pppoe cp",
   .short_help = "create pppoe cp-if-index <intfc> [del]",
-  .function = pppoe_add_del_cp_command_fn,
+  .args = CLI_ARGS (CLI_KEYWORD ("cp-if-index", cli_type_sw_interface,
+				 .help = "interface punting to the control plane"),
+		    CLI_FLAG ("del", .help = "disable the punt")),
+  .handler = pppoe_add_del_cp_command_fn,
 };
