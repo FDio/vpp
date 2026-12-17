@@ -86,7 +86,7 @@ jobs:
       VPPAPIGEN_TEST_OS: >-
         ${{ matrix.os == 'ubuntu2204' && 'ubuntu-22.04' ||
             matrix.os == 'ubuntu2404' && 'ubuntu-24.04' || 'ubuntu-26.04' }}
-      TEST_JOBS: 4
+      TEST_JOBS: 6
       SHM_SIZE: ${{ matrix.executor_arch == 'aarch64' && '4096M' || '2048M' }}
       TUI_LINE: "*******************************************************************"
 

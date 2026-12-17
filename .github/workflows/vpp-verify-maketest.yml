@@ -173,7 +173,7 @@ jobs:
       WORKSPACE: /scratch/docker-build/vpp
       CCACHE_DIR: /scratch/ccache/${{ matrix.os }}-${{ matrix.executor_arch }}
       MAKE_PARALLEL_JOBS: 16
-      TEST_JOBS: 4
+      TEST_JOBS: 6
       TEST_RETRIES: 3
       MAKE_TEST_OS: ${{ matrix.os == 'ubuntu2404' && 'ubuntu-24.04' || 'ubuntu-26.04'  }}
       MAKE_TEST_MULTIWORKER_OS: 'debian-12'
