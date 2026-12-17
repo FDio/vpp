@@ -16,6 +16,24 @@
       "message": "This is weird. It assumes knowledge about how Conn/L4_Conn works.\n\nWhat I would do: add a new helper: Conn.send_and_assert_no_replies next to send_through. Then use that helper.",
       "revId": "a44dbd5790dc4ebfbf4912d1aefef68af4bc47c3",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "3108a478_50a6aefa",
+        "filename": "test/test_container.py",
+        "patchSetId": 1
+      },
+      "lineNbr": 67,
+      "author": {
+        "id": 3121
+      },
+      "writtenOn": "2026-12-17T17:16:04Z",
+      "side": 1,
+      "message": "Added `send_and_assert_no_replies()` next to `send_through()` in `L4_Conn` and updated the test to call it on `Conn`. The helper handles packet construction and interface selection.",
+      "parentUuid": "8f32b6eb_771f9b01",
+      "revId": "a44dbd5790dc4ebfbf4912d1aefef68af4bc47c3",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
