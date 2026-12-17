@@ -18,6 +18,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "56b35d53_215defa3",
+        "filename": "src/plugins/http/http2/http2.c",
+        "patchSetId": 14
+      },
+      "lineNbr": 3741,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-17T09:54:26Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "28754fdf_2221b378",
+      "revId": "86d9887ed711249322dbe465c99ff934ae68d63e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "b30235f0_5c88629d",
@@ -35,6 +53,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "8e07b44d_a3572e7c",
+        "filename": "test/hs-test/http1_test.go",
+        "patchSetId": 14
+      },
+      "lineNbr": 232,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-17T09:54:26Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "b30235f0_5c88629d",
+      "revId": "86d9887ed711249322dbe465c99ff934ae68d63e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "48c2f232_a4b3affa",
@@ -48,6 +84,24 @@
       "writtenOn": "2026-12-16T18:02:29Z",
       "side": 1,
       "message": "rejection cases use tx-delay 0.01 to keep the upload in progress. if vpp process the rejection late enough, a correct upload can finish first and fail assertion. can we use QUIC flow control to keep the upload blocked until vpp processes rejection, as the early-200 case already does?",
+      "revId": "86d9887ed711249322dbe465c99ff934ae68d63e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "b2202be6_a8e11824",
+        "filename": "test/hs-test/http3_test.go",
+        "patchSetId": 14
+      },
+      "lineNbr": 517,
+      "author": {
+        "id": 431
+      },
+      "writtenOn": "2026-12-17T09:54:26Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "48c2f232_a4b3affa",
       "revId": "86d9887ed711249322dbe465c99ff934ae68d63e",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
