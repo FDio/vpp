@@ -12482,6 +12482,48 @@ tcp_test_recovery_app_event_steps (void *arg)
   return !ok;
 }
 
+/* Half-opens never send. A tx event that reaches one is dropped, while it connects and after its
+ * app closes it. Tcp would otherwise send on a connection with no mss and no fifos */
+static int
+tcp_test_half_open_tx (vlib_main_t *vm, unformat_input_t *input)
+{
+  clib_thread_index_t thread_index = vm->thread_index;
+  tcp_connection_t *tc;
+  u8 requeued;
+  session_t *s;
+  int ok, n_tx;
+
+  /* The SYN is out, the SYN-ACK brings the peer's mss */
+  tc = tcp_connection_alloc (thread_index);
+  tc->state = TCP_STATE_SYN_SENT;
+  s = session_alloc (thread_index);
+  s->session_type = session_type_from_proto_and_ip (TRANSPORT_PROTO_TCP, 1 /* is_ip4 */);
+  s->session_state = SESSION_STATE_CONNECTING;
+  s->flags |= SESSION_F_HALF_OPEN;
+  s->connection_index = tc->c_c_index;
+  tc->c_s_index = s->session_index;
+
+  n_tx = tcp_test_session_tx_evt (vm, s, &requeued);
+  ok = TCP_TEST_I ((!n_tx && !requeued),
+		   "half-open tx: connecting, the event is dropped (sent %d, requeued %u)", n_tx,
+		   requeued);
+
+  /* The app closes the half-open before it connects */
+  if (ok)
+    {
+      s->flags |= SESSION_F_APP_CLOSED;
+      s->session_state = SESSION_STATE_CLOSING;
+      n_tx = tcp_test_session_tx_evt (vm, s, &requeued);
+      ok = TCP_TEST_I ((!n_tx && !requeued),
+		       "half-open tx: closing, the event is dropped (sent %d, requeued %u)", n_tx,
+		       requeued);
+    }
+
+  session_free (s);
+  tcp_connection_free (tc);
+  return !ok;
+}
+
 static int
 tcp_test_tamper_recovery_app_data (vlib_main_t *vm)
 {
@@ -19783,6 +19825,10 @@ tcp_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd_arg)
 	{
 	  res = tcp_test_rto (vm, input);
 	}
+      else if (unformat (input, "half-open-tx"))
+	{
+	  res = tcp_test_half_open_tx (vm, input);
+	}
       else if (unformat (input, "rst"))
 	{
 	  res = tcp_test_rst_burst (vm, input);
@@ -19858,6 +19904,8 @@ tcp_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd_arg)
 	  if ((res = tcp_test_limited_transmit (vm, input)))
 	    goto done;
 	  if ((res = tcp_test_rto (vm, input)))
+	    goto done;
+	  if ((res = tcp_test_half_open_tx (vm, input)))
 	    goto done;
 	  if ((res = tcp_test_rst_burst (vm, input)))
 	    goto done;
