@@ -5,6 +5,10 @@
  * Copyright (c) 2026 Jiajun Liang.
  *------------------------------------------------------------------
  */
+/*
+ * Modified 2026: consolidated into src/plugins/pppoe and adapted to the
+ * in-tree VPP plugin; see PROVENANCE.md.
+ */
 
 /* Declarations shared by the PPPoE client translation units:
  *   pppoe_client.c            core: lifecycle, FSM, timers, session I/O
