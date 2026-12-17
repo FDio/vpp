@@ -260,16 +260,18 @@ vnet_pppoe_add_del_session (vnet_pppoe_add_del_session_args_t *a, u32 *sw_if_ind
   u32 hw_if_index = ~0;
   u32 sw_if_index = ~0;
   u32 is_ip6 = a->is_ip6;
-  pppoe_entry_key_t cached_key;
-  pppoe_entry_result_t cached_result;
+  pppoe_entry_key_t cached_link_key;
+  pppoe_entry_result_t cached_link_result;
   u32 bucket;
-  pppoe_entry_key_t key;
-  pppoe_entry_result_t result;
+  pppoe_entry_key_t link_key;
+  pppoe_entry_result_t link_result;
+  pppoe_session_key_t session_key;
+  pppoe_session_value_t session_result;
   vnet_hw_interface_t *hi;
   fib_prefix_t pfx;
 
-  cached_key.raw = ~0;
-  cached_result.raw = ~0; /* warning be gone */
+  cached_link_key.raw = ~0;
+  cached_link_result.raw = ~0; /* warning be gone */
   clib_memset (&pfx, 0, sizeof (pfx));
 
   if (!is_ip6)
@@ -287,9 +289,9 @@ vnet_pppoe_add_del_session (vnet_pppoe_add_del_session_args_t *a, u32 *sw_if_ind
     }
 
   /* Get encap_if_index and local mac address from link_table */
-  pppoe_lookup_1 (&pem->link_table, &cached_key, &cached_result, a->client_mac, 0, &key, &bucket,
-		  &result);
-  a->encap_if_index = result.fields.sw_if_index;
+  pppoe_lookup_1 (&pem->link_table, &cached_link_key, &cached_link_result, a->client_mac, 0,
+		  &link_key, &bucket, &link_result);
+  a->encap_if_index = link_result.fields.sw_if_index;
 
   if (a->encap_if_index == ~0)
     return VNET_API_ERROR_INVALID_SW_IF_INDEX;
@@ -297,17 +299,14 @@ vnet_pppoe_add_del_session (vnet_pppoe_add_del_session_args_t *a, u32 *sw_if_ind
   /* a sub-interface has no hardware of its own, use its parent's */
   hi = vnet_get_sup_hw_interface (vnm, a->encap_if_index);
 
-  /* lookup session_table */
-  pppoe_lookup_1 (&pem->session_table, &cached_key, &cached_result, a->client_mac,
-		  clib_host_to_net_u16 (a->session_id), &key, &bucket, &result);
-
-  /* learn client session */
-  pppoe_learn_process (&pem->session_table, a->encap_if_index, &key, &cached_key, &bucket, &result);
+  /* lookup the unified AC/client session table */
+  pppoe_session_make_key (&session_key, PPPOE_SESSION_ROLE_AC, a->session_id, 0, a->client_mac);
+  pppoe_session_lookup (&pem->session_table, &session_key, &session_result);
 
   if (a->is_add)
     {
       /* adding a session: session must not already exist */
-      if (result.fields.session_index != ~0)
+      if (session_result.ac.session_index != ~0)
 	return VNET_API_ERROR_TUNNEL_EXIST;
 
       /*if not set explicitly, default to ip4 */
@@ -326,10 +325,15 @@ vnet_pppoe_add_del_session (vnet_pppoe_add_del_session_args_t *a, u32 *sw_if_ind
 
       clib_memcpy (t->client_mac, a->client_mac, 6);
 
-      /* update pppoe fib with session_index */
-      result.fields.session_index = t - pem->sessions;
-      pppoe_update_1 (&pem->session_table, a->client_mac, clib_host_to_net_u16 (a->session_id),
-		      &key, &bucket, &result);
+      /* publish the session in the unified table with the full result */
+      session_result.ac.sw_if_index = a->encap_if_index;
+      session_result.ac.session_index = t - pem->sessions;
+      if (PREDICT_FALSE (
+	    pppoe_session_update (&pem->session_table, &session_key, &session_result) != 0))
+	{
+	  pool_put (pem->sessions, t);
+	  return VNET_API_ERROR_LIMIT_EXCEEDED;
+	}
 
       vnet_hw_interface_t *hi;
       if (vec_len (pem->free_pppoe_session_hw_if_indices) > 0)
@@ -381,10 +385,10 @@ vnet_pppoe_add_del_session (vnet_pppoe_add_del_session_args_t *a, u32 *sw_if_ind
   else
     {
       /* deleting a session: session must exist */
-      if (result.fields.session_index == ~0)
+      if (session_result.ac.session_index == ~0)
 	return VNET_API_ERROR_NO_SUCH_ENTRY;
 
-      t = pool_elt_at_index (pem->sessions, result.fields.session_index);
+      t = pool_elt_at_index (pem->sessions, session_result.ac.session_index);
       sw_if_index = t->sw_if_index;
 
       vnet_reset_interface_l3_output_node (vnm->vlib_main, sw_if_index);
@@ -396,10 +400,8 @@ vnet_pppoe_add_del_session (vnet_pppoe_add_del_session_args_t *a, u32 *sw_if_ind
 
       pem->session_index_by_sw_if_index[t->sw_if_index] = ~0;
 
-      /* update pppoe fib with session_inde=~0x */
-      result.fields.session_index = ~0;
-      pppoe_update_1 (&pem->session_table, a->client_mac, clib_host_to_net_u16 (a->session_id),
-		      &key, &bucket, &result);
+      /* remove the session entry from the unified table */
+      pppoe_session_delete (&pem->session_table, &session_key);
 
       /* delete reverse route for client ip */
       fib_table_entry_path_remove (a->decap_fib_index, &pfx, pppoe_fib_src,
@@ -599,11 +601,20 @@ typedef struct pppoe_show_walk_ctx_t_
 } pppoe_show_walk_ctx_t;
 
 static int
-pppoe_show_walk_cb (BVT (clib_bihash_kv) * kvp, void *arg)
+pppoe_show_walk_cb (clib_bihash_kv_16_8_t *kvp, void *arg)
 {
   pppoe_show_walk_ctx_t *ctx = arg;
-  pppoe_entry_result_t result;
-  pppoe_entry_key_t key;
+  pppoe_session_key_t key;
+  pppoe_session_value_t result;
+
+  key.raw[0] = kvp->key[0];
+  key.raw[1] = kvp->key[1];
+  result.raw = kvp->value;
+
+  /* The table is shared with the client role; this command only shows the
+   * access-concentrator FIB. */
+  if (key.fields.role != PPPOE_SESSION_ROLE_AC)
+    return (BIHASH_WALK_CONTINUE);
 
   if (ctx->first_entry)
     {
@@ -612,13 +623,9 @@ pppoe_show_walk_cb (BVT (clib_bihash_kv) * kvp, void *arg)
 		       "session_index");
     }
 
-  key.raw = kvp->key;
-  result.raw = kvp->value;
-
   vlib_cli_output (ctx->vm, "%=19U%=12d%=13d%=14d", format_ethernet_address, key.fields.mac,
-		   clib_net_to_host_u16 (key.fields.session_id),
-		   result.fields.sw_if_index == ~0 ? -1 : result.fields.sw_if_index,
-		   result.fields.session_index == ~0 ? -1 : result.fields.session_index);
+		   key.fields.session_id, result.ac.sw_if_index == ~0 ? -1 : result.ac.sw_if_index,
+		   result.ac.session_index == ~0 ? -1 : result.ac.session_index);
   ctx->total_entries++;
 
   return (BIHASH_WALK_CONTINUE);
@@ -634,8 +641,7 @@ show_pppoe_fib_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_co
     .vm = vm,
   };
 
-  BV (clib_bihash_foreach_key_value_pair)
-  (&pem->session_table, pppoe_show_walk_cb, &ctx);
+  clib_bihash_foreach_key_value_pair_16_8 (&pem->session_table, pppoe_show_walk_cb, &ctx);
 
   if (ctx.total_entries == 0)
     vlib_cli_output (vm, "no pppoe fib entries");
@@ -674,11 +680,10 @@ pppoe_init (vlib_main_t *vm)
   pem->vlib_main = vm;
   pem->cp_if_index = ~0;
 
-  /* Create the hash table  */
-  BV (clib_bihash_init) (&pem->link_table, "pppoe link table", PPPOE_NUM_BUCKETS,
-			 PPPOE_MEMORY_SIZE);
+  /* Create the hash tables. */
+  clib_bihash_init_8_8 (&pem->link_table, "pppoe link table", PPPOE_NUM_BUCKETS, PPPOE_MEMORY_SIZE);
 
-  BV (clib_bihash_init) (&pem->session_table, "pppoe session table", PPPOE_NUM_BUCKETS,
+  clib_bihash_init_16_8 (&pem->session_table, "pppoe session table", PPPOE_NUM_BUCKETS,
 			 PPPOE_MEMORY_SIZE);
 
   ethernet_register_input_type (vm, ETHERNET_TYPE_PPPOE_SESSION, pppoe_input_node.index);
