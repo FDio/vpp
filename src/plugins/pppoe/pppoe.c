@@ -632,9 +632,17 @@ pppoe_init (vlib_main_t *vm)
   clib_bihash_init_16_8 (&pem->session_table, "pppoe session table", PPPOE_NUM_BUCKETS,
 			 PPPOE_MEMORY_SIZE);
 
+  /*
+   * Single owner of the PPPoE ethertypes for the whole tree.  pppoe-input
+   * runs after ethernet-input (standard VLAN demux), parses the L2 header
+   * once, and routes the frame to the AC or client branch based on the
+   * ingress sw_if_index.  ethernet_register_input_type() silently replaces
+   * any previous handler, so this must stay the only registration for these
+   * two ethertypes.
+   */
   ethernet_register_input_type (vm, ETHERNET_TYPE_PPPOE_SESSION, pppoe_input_node.index);
 
-  ethernet_register_input_type (vm, ETHERNET_TYPE_PPPOE_DISCOVERY, pppoe_cp_dispatch_node.index);
+  ethernet_register_input_type (vm, ETHERNET_TYPE_PPPOE_DISCOVERY, pppoe_input_node.index);
 
   pppoe_fib_src = fib_source_allocate ("pppoe", FIB_SOURCE_PRIORITY_HI, FIB_SOURCE_BH_API);
 
@@ -645,5 +653,5 @@ VLIB_INIT_FUNCTION (pppoe_init);
 
 VLIB_PLUGIN_REGISTER () = {
   .version = VPP_BUILD_VER,
-  .description = "PPP over Ethernet (PPPoE)",
+  .description = "PPP over Ethernet (PPPoE AC and client roles)",
 };
