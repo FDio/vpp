@@ -1,0 +1,67 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "97b8a227_92a12b3d",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 16
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-17T12:26:34Z",
+      "side": 1,
+      "message": "just 2 nits",
+      "revId": "d0820a10f55b273a9d283978d92914438441fbaf",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "b086e426_015851d3",
+        "filename": "src/plugins/http/http_plugin.rst",
+        "patchSetId": 16
+      },
+      "lineNbr": 830,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-17T12:26:34Z",
+      "side": 1,
+      "message": "why is this there? this is http transport documentation",
+      "range": {
+        "startLine": 830,
+        "startChar": 0,
+        "endLine": 830,
+        "endChar": 72
+      },
+      "revId": "d0820a10f55b273a9d283978d92914438441fbaf",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "aadbb9ba_282b86eb",
+        "filename": "src/plugins/http/http_private.h",
+        "patchSetId": 16
+      },
+      "lineNbr": 576,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-17T12:26:34Z",
+      "side": 1,
+      "message": "those can be bit fields",
+      "range": {
+        "startLine": 575,
+        "startChar": 1,
+        "endLine": 576,
+        "endChar": 33
+      },
+      "revId": "d0820a10f55b273a9d283978d92914438441fbaf",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
