@@ -6287,6 +6287,118 @@ class TestPPPoEClient(VppTestCase):
             self.delete_all_clients()
             self.vapi.delete_subif(sub100_sw_if)
 
+    def test_pppoe_qinq_inner_vlan_any_learns_concrete_tag(self):
+        """QinQ inner VLAN wildcard: the client learns the concrete inner tag from PADO and reuses it."""
+
+        outer_vlan = 120
+        configured_inner = 220
+        observed_inner = 999
+        observed_vlan = (0x88A8, outer_vlan, observed_inner)
+        flags = (
+            VppEnum.vl_api_sub_if_flags_t.SUB_IF_API_FLAG_TWO_TAGS
+            | VppEnum.vl_api_sub_if_flags_t.SUB_IF_API_FLAG_DOT1AD
+            | VppEnum.vl_api_sub_if_flags_t.SUB_IF_API_FLAG_INNER_VLAN_ID_ANY
+        )
+        subif = self.vapi.create_subif(
+            sw_if_index=self.pg0.sw_if_index,
+            sub_id=outer_vlan * 1000,
+            outer_vlan_id=outer_vlan,
+            inner_vlan_id=configured_inner,
+            sub_if_flags=flags,
+        )
+        sub_sw_if_index = subif.sw_if_index
+        self.vapi.sw_interface_set_flags(sw_if_index=sub_sw_if_index, flags=1)
+
+        try:
+            self.pg0.enable_capture()
+            resp = self.vapi.pppoeclient_add_del(
+                is_add=True,
+                sw_if_index=sub_sw_if_index,
+                host_uniq=self.HOST_UNIQ,
+                username=self.AUTH_USERNAME,
+                password=self.AUTH_PASSWORD,
+            )
+            self.assertEqual(resp.retval, 0)
+            pppox_sw_if = resp.pppox_sw_if_index
+
+            # Before any packet is received, the initial PADI uses the
+            # configured outer/inner pair.
+            padi = self.pg0.wait_for_packet(timeout=10, filter_out_fn=self.is_not_padi)
+            self.assertEqual(padi[Ether].type, 0x88A8)
+            self.assertEqual(padi[Dot1AD].vlan, outer_vlan)
+            self.assertEqual(padi[Dot1Q].vlan, configured_inner)
+
+            # A PADO arriving with a different inner tag still matches the
+            # wildcard sub-interface and teaches the client the real tag.
+            ac_mac = "02:00:00:00:00:77"
+            sid = 0x5601
+            self.pg0.enable_capture()
+            self.pg0.add_stream(
+                [self.make_pado(ac_mac, self.AC_NAME, vlan=observed_vlan)]
+            )
+            self.pg_start()
+            padr = self.pg0.wait_for_packet(timeout=10, filter_out_fn=self.is_not_padr)
+            self.assertEqual(padr[Ether].type, 0x88A8)
+            self.assertEqual(padr[Dot1AD].vlan, outer_vlan)
+            self.assertEqual(padr[Dot1Q].vlan, observed_inner)
+
+            self.pg0.enable_capture()
+            self.pg0.add_stream(
+                [self.make_pads(ac_mac, sid, self.AC_NAME, vlan=observed_vlan)]
+            )
+            self.pg_start()
+            self.wait_for_client_session(sid)
+
+            # PPP control and data traffic keep using the learned inner tag.
+            self.negotiate_lcp(ac_mac, sid, vlan=observed_vlan)
+            self.negotiate_ipcp(
+                ac_mac,
+                sid,
+                client_ip="10.68.0.2",
+                peer_ip="10.68.0.1",
+                vlan=observed_vlan,
+            )
+
+            ip_rx = IP(src="10.68.0.9", dst=self.pg0.remote_ip4) / Raw(b"qinq-any-rx")
+            self.pg0.enable_capture()
+            self.pg0.add_stream(
+                [
+                    self.make_ppp_session_packet(
+                        ac_mac, sid, self.PPP_IP, bytes(ip_rx), vlan=observed_vlan
+                    )
+                ]
+            )
+            self.pg_start()
+            fwd = self.pg0.wait_for_packet(
+                timeout=10, filter_out_fn=lambda p: not p.haslayer(IP)
+            )
+            self.assertEqual(fwd[IP].src, "10.68.0.9")
+
+            # TX forwarding to the pppox interface reuses the learned tags.
+            route = VppIpRoute(
+                self, "10.168.0.1", 32, [VppRoutePath("0.0.0.0", pppox_sw_if)]
+            )
+            route.add_vpp_config()
+            self.pg0.enable_capture()
+            self.pg0.add_stream(
+                [
+                    Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+                    / IP(src=self.pg0.remote_ip4, dst="10.168.0.1")
+                    / Raw(b"qinq-any-tx")
+                ]
+            )
+            self.pg_start()
+            tx = self.pg0.wait_for_packet(
+                timeout=10, filter_out_fn=lambda p: not p.haslayer(PPPoE)
+            )
+            self.assertEqual(tx[Ether].type, 0x88A8)
+            self.assertEqual(tx[Dot1AD].vlan, outer_vlan)
+            self.assertEqual(tx[Dot1Q].vlan, observed_inner)
+            route.remove_vpp_config()
+        finally:
+            self.delete_all_clients()
+            self.vapi.delete_subif(sub_sw_if_index)
+
     def test_pppoe_disable_default_route6_online_withdraws_fib_route(self):
         """Disabling add-default-route6 online withdraws ::/0 from IPv6 FIB without residue."""
 
