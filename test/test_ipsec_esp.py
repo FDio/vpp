@@ -29,6 +29,7 @@ from vpp_ip_route import VppIpRoute, VppRoutePath
 from vpp_ip import DpoProto
 from vpp_papi import VppEnum
 from config import config
+from crypto_fips import require_fips_esp
 
 NUM_PKTS = 67
 # The large payload loops check how chained buffers are handled, not how many
@@ -1118,6 +1119,7 @@ class RunTestIpsecEspAll(ConfigIpsecESP, IpsecTra4, IpsecTra6, IpsecTun4, IpsecT
         self.run_a_test(self.engine, self.flag, self.algo)
 
     def run_a_test(self, engine, flag, algo, payload_size=None):
+        require_fips_esp(self, algo)
         if self.async_mode:
             self.vapi.cli("set ipsec async mode on")
         else:

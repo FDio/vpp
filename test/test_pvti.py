@@ -7,7 +7,6 @@ import os
 import copy
 import struct
 
-from hashlib import blake2s
 from config import config
 from scapy.packet import Raw
 from scapy.compat import raw
@@ -370,23 +369,6 @@ class TestPvti(VppTestCase):
 
     # maxDiff = None
 
-    wg4_output_node_name = "/err/wg4-output-tun/"
-    wg4_input_node_name = "/err/wg4-input/"
-    wg6_output_node_name = "/err/wg6-output-tun/"
-    wg6_input_node_name = "/err/wg6-input/"
-    kp4_error = wg4_output_node_name + "Keypair error"
-    mac4_error = wg4_input_node_name + "Invalid MAC handshake"
-    peer4_in_err = wg4_input_node_name + "Peer error"
-    peer4_out_err = wg4_output_node_name + "Peer error"
-    kp6_error = wg6_output_node_name + "Keypair error"
-    mac6_error = wg6_input_node_name + "Invalid MAC handshake"
-    peer6_in_err = wg6_input_node_name + "Peer error"
-    peer6_out_err = wg6_output_node_name + "Peer error"
-    cookie_dec4_err = wg4_input_node_name + "Failed during Cookie decryption"
-    cookie_dec6_err = wg6_input_node_name + "Failed during Cookie decryption"
-    ratelimited4_err = wg4_input_node_name + "Handshake ratelimited"
-    ratelimited6_err = wg6_input_node_name + "Handshake ratelimited"
-
     @classmethod
     def setUpClass(cls):
         super(TestPvti, cls).setUpClass()
@@ -409,26 +391,6 @@ class TestPvti(VppTestCase):
 
     def setUp(self):
         super(VppTestCase, self).setUp()
-        self.base_kp4_err = self.statistics.get_err_counter(self.kp4_error)
-        self.base_mac4_err = self.statistics.get_err_counter(self.mac4_error)
-        self.base_peer4_in_err = self.statistics.get_err_counter(self.peer4_in_err)
-        self.base_peer4_out_err = self.statistics.get_err_counter(self.peer4_out_err)
-        self.base_kp6_err = self.statistics.get_err_counter(self.kp6_error)
-        self.base_mac6_err = self.statistics.get_err_counter(self.mac6_error)
-        self.base_peer6_in_err = self.statistics.get_err_counter(self.peer6_in_err)
-        self.base_peer6_out_err = self.statistics.get_err_counter(self.peer6_out_err)
-        self.base_cookie_dec4_err = self.statistics.get_err_counter(
-            self.cookie_dec4_err
-        )
-        self.base_cookie_dec6_err = self.statistics.get_err_counter(
-            self.cookie_dec6_err
-        )
-        self.base_ratelimited4_err = self.statistics.get_err_counter(
-            self.ratelimited4_err
-        )
-        self.base_ratelimited6_err = self.statistics.get_err_counter(
-            self.ratelimited6_err
-        )
 
     def create_packets(
         self, src_ip_if, count=1, size=150, for_rx=False, is_ip6=False, af_mix=False

@@ -1,4 +1,6 @@
 import argparse
+import json
+from pathlib import Path
 import os
 import psutil
 import time
@@ -515,6 +517,41 @@ if config.vpp is None:
 
 if config.vpp_build_dir is None:
     config.vpp_build_dir = f"{br}/build-{tag}-native"
+
+# Standard make builds put CMake's output under <vpp_build_dir>/vpp;
+# accept a direct CMake build directory as well.
+config.build_non_fips_components = True
+for build_path in (Path(config.vpp_build_dir) / "vpp", Path(config.vpp_build_dir)):
+    build_config_path = build_path / "vpp_test_config.json"
+    try:
+        with build_config_path.open() as build_file:
+            build_config = json.load(build_file)
+    except FileNotFoundError:
+        continue
+    except json.JSONDecodeError as error:
+        parser.error(
+            f"invalid test build configuration in {build_config_path}: {error}"
+        )
+    if not isinstance(build_config, dict):
+        parser.error(
+            f"invalid test build configuration in {build_config_path}: "
+            "expected a JSON object"
+        )
+    try:
+        non_fips = build_config["build_non_fips_components"]
+        excluded = build_config["excluded_plugins"]
+    except KeyError as error:
+        parser.error(
+            f"invalid test build configuration in {build_config_path}: "
+            f"missing {error.args[0]!r}"
+        )
+    if not isinstance(non_fips, bool) or not isinstance(excluded, list):
+        parser.error(f"invalid test build configuration in {build_config_path}")
+    if not all(isinstance(name, str) for name in excluded):
+        parser.error(f"invalid excluded plugins in {build_config_path}")
+    config.build_non_fips_components = non_fips
+    config.excluded_plugins = list(dict.fromkeys(config.excluded_plugins + excluded))
+    break
 
 libs = ["lib", "lib64"]
 

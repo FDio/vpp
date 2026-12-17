@@ -16,6 +16,12 @@ if (OPENSSL_VERSION VERSION_GREATER_EQUAL 1.1.0)
     set(chacha20_poly1305 crypto/chacha20_poly1305.c)
 endif()
 include_directories(${CMAKE_SOURCE_DIR}/vpp-api ${CMAKE_CURRENT_BINARY_DIR}/../../vpp-api)
+set(crypto_fips_libraries)
+if(OPENSSL_FOUND)
+  include_directories(${OPENSSL_INCLUDE_DIR})
+  add_compile_definitions(UNITTEST_HAVE_OPENSSL)
+  set(crypto_fips_libraries ${OPENSSL_CRYPTO_LIBRARY})
+endif()
 add_vpp_plugin(unittest
   SOURCES
   api_test.c
@@ -35,6 +41,7 @@ add_vpp_plugin(unittest
   crypto/rfc4493.c
   crypto/sha.c
   crypto_test.c
+  crypto_fips.c
   crypto_test_async_perf.c
   crypto_test_sync_perf.c
   fib_test.c
@@ -81,5 +88,5 @@ add_vpp_plugin(unittest
 
   COMPONENT
   vpp-plugin-devtools
-  LINK_LIBRARIES vapiclient
+  LINK_LIBRARIES vapiclient ${crypto_fips_libraries}
 )

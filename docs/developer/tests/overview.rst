@@ -90,6 +90,31 @@ The runner options are ``--extended`` and ``--extended-only``, respectively.
 The ``TEST`` and ``SKIP_TESTS`` filters further restrict the selected tests in
 each mode.
 
+FIPS crypto tests
+#################
+
+The unittest plugin's ``test crypto fips`` command reports the OpenSSL FIPS
+properties and provider capabilities in the running VPP process. This reflects
+VPP's libcrypto configuration, which may differ from Python's crypto backend.
+It does not certify the operating system or other crypto engines.
+
+With ``VPP_BUILD_NON_FIPS_COMPONENTS=OFF``, the crypto vector and performance
+tests omit algorithms excluded by the build profile or unavailable from the
+provider. The ``crypto_fips`` Python helpers apply the same checks to BFD
+authentication and the ESP algorithm matrix, and also check the Python peer's
+required primitives. Unauthenticated BFD tests remain enabled.
+
+The build flag is the only control for these selective skips. With the default
+ON setting, crypto tests run without automatic FIPS-based filtering; unavailable
+algorithms remain test failures. TCP and BGP MD5 cases use the same build flag
+without a runtime MD5 probe. OpenSSL operation failures still report an error.
+
+Call these helpers after VPP has started and before configuring the guarded
+operation. A capability query error or an unexpected test failure remains an
+error; neither is converted into a skip. A downstream exclusion of an entire
+suite can still conceal unrelated failures, so validate the complete suite
+before removing such exclusions.
+
 Logging
 #######
 

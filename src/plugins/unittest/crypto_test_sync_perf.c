@@ -26,6 +26,13 @@ test_crypto_perf (vlib_main_t *vm, crypto_test_main_t *tm)
   u64 payload_bytes = 0; /* total payload bytes per round (not doubled for multi-pass) */
   int i, j;
 
+  if (!crypto_test_fips_alg_supported (tm->alg))
+    {
+      vlib_cli_output (vm, "SKIP: %U (unavailable under OpenSSL FIPS policy)",
+		       format_vnet_crypto_alg, tm->alg);
+      return 0;
+    }
+
   if (tm->buffer_size > buffer_size)
     return clib_error_return (0, "buffer size must be <= %u", buffer_size);
 

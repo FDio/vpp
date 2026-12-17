@@ -30,6 +30,8 @@ clib_error_t *crypto_test_async_run (vlib_main_t *vm, crypto_test_main_t *tm,
 				     vnet_crypto_engine_id_t engine, vnet_crypto_op_type_t type,
 				     u32 *buffers, vnet_crypto_ctx_t **ctxs, u32 n,
 				     u32 elts_per_frame, u64 *n_errors);
+int crypto_test_fips_alg_supported (vnet_crypto_alg_t alg);
+
 clib_error_t *test_crypto_perf (vlib_main_t *vm, crypto_test_main_t *tm);
 clib_error_t *test_crypto_async_perf (vlib_main_t *vm, crypto_test_main_t *tm);
 
