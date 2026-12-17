@@ -77,6 +77,7 @@ awk
 ba
 backend
 backends
+backoff
 backplane
 backport
 backpressure
@@ -87,6 +88,7 @@ backwalk
 balancer
 balancers
 Barach
+BAS
 baseva
 bb
 bc
@@ -192,6 +194,7 @@ consumability
 contiv
 Contiv
 controlplane
+cooldown
 copwhitelist
 copwhtlistbase
 Coras
@@ -289,6 +292,7 @@ dhcp
 dhcpd
 dhcpserver
 dhcpv
+dialer
 Diffie
 Diffs
 dir
@@ -967,6 +971,8 @@ poweroff
 ppc
 ppp
 pppoe
+pppox
+Pppox
 pps
 pre
 Preallocate
@@ -1335,6 +1341,7 @@ uninstall
 Uninstall
 uninstalled
 Uninstalling
+uniq
 unittest
 Unittest
 unix
