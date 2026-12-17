@@ -211,8 +211,8 @@ struct cli_arg_t
     .flags = CLI_F_OPTIONAL | CLI_F_REPEAT,                                                        \
     .children = (const cli_arg_t[]) { __VA_ARGS__, {} },                                           \
   }
-/* A group which needs some of its keywords when it is given: the names of the
- * keywords, separated by ',', are in req */
+/* req is a comma-separated list of required arguments. A name declared as a
+ * child of the group must be given in that instance of the group. */
 #define CLI_GROUP_REQUIRES(n, h, req, ...)                                                         \
   {                                                                                                \
     .kind = CLI_K_GROUP,                                                                           \

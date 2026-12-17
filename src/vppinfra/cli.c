@@ -1266,6 +1266,26 @@ find_value_in_group (cli_value_t *values, const cli_arg_t *a, u32 group)
   return 0;
 }
 
+static cli_value_t *
+find_required_value (cli_value_t *values, const cli_value_t *v, const char *name, u32 len)
+{
+  if (v->arg->kind == CLI_K_GROUP)
+    {
+      /* A child of this group must come from this instance. */
+      for (const cli_arg_t *child = v->arg->children; child->kind; child++)
+	{
+	  if (child->name && strlen (child->name) == len && memcmp (child->name, name, len) == 0)
+	    {
+	      u32 group = v - values + 1;
+
+	      return find_value_in_group (values, child, group);
+	    }
+	}
+    }
+
+  return find_value_by_name (values, v, name, len, 0);
+}
+
 /* the arguments which the value of a selects, 0 if it does not select any */
 static const cli_arg_t *
 find_next_args (const cli_arg_t *a, cli_value_t *values)
@@ -1288,7 +1308,7 @@ check_value (cli_value_t *values, const cli_value_t *v, u32 *err_tok)
     {
       const char *e = strchr (n, ',') ? strchr (n, ',') : n + strlen (n);
 
-      if (!find_value_by_name (values, v, n, e - n, 0))
+      if (!find_required_value (values, v, n, e - n))
 	{
 	  *err_tok = v->tok;
 	  return format (0, "'%s' needs '%.*s'", a->name, (int) (e - n), n);
