@@ -133,7 +133,7 @@ VLIB_NODE_FN (pppoe_input_node)
 	      pppoe0 = (pppoe_header_t *) (h0 + 1);
 	    }
 
-	  ppp_proto0 = clib_net_to_host_u16 (pppoe0->ppp_proto);
+	  ppp_proto0 = pppoe_ppp_proto (pppoe0);
 
 	  /* Manipulate packet 0 */
 	  if ((ppp_proto0 != PPP_PROTOCOL_ip4) && (ppp_proto0 != PPP_PROTOCOL_ip6))
@@ -158,8 +158,9 @@ VLIB_NODE_FN (pppoe_input_node)
 	  t0 = pool_elt_at_index (pem->sessions, result0.fields.session_index);
 
 	  /* Pop Eth and PPPoE header */
-	  vlan0 == 0 ? vlib_buffer_advance (b0, sizeof (*h0) + sizeof (*pppoe0)) :
-		       vlib_buffer_advance (b0, sizeof (*h0) + sizeof (*vlan0) + sizeof (*pppoe0));
+	  vlan0 == 0 ?
+	    vlib_buffer_advance (b0, sizeof (*h0) + PPPOE_SESSION_OVERHEAD) :
+	    vlib_buffer_advance (b0, sizeof (*h0) + sizeof (*vlan0) + PPPOE_SESSION_OVERHEAD);
 
 	  next0 = (ppp_proto0 == PPP_PROTOCOL_ip4) ? PPPOE_INPUT_NEXT_IP4_INPUT :
 						     PPPOE_INPUT_NEXT_IP6_INPUT;
@@ -223,7 +224,7 @@ VLIB_NODE_FN (pppoe_input_node)
 	      pppoe1 = (pppoe_header_t *) (h1 + 1);
 	    }
 
-	  ppp_proto1 = clib_net_to_host_u16 (pppoe1->ppp_proto);
+	  ppp_proto1 = pppoe_ppp_proto (pppoe1);
 
 	  /* Manipulate packet 1 */
 	  if ((ppp_proto1 != PPP_PROTOCOL_ip4) && (ppp_proto1 != PPP_PROTOCOL_ip6))
@@ -248,8 +249,9 @@ VLIB_NODE_FN (pppoe_input_node)
 	  t1 = pool_elt_at_index (pem->sessions, result1.fields.session_index);
 
 	  /* Pop Eth and PPPoE header */
-	  vlan1 == 0 ? vlib_buffer_advance (b1, sizeof (*h1) + sizeof (*pppoe1)) :
-		       vlib_buffer_advance (b1, sizeof (*h1) + sizeof (*vlan1) + sizeof (*pppoe1));
+	  vlan1 == 0 ?
+	    vlib_buffer_advance (b1, sizeof (*h1) + PPPOE_SESSION_OVERHEAD) :
+	    vlib_buffer_advance (b1, sizeof (*h1) + sizeof (*vlan1) + PPPOE_SESSION_OVERHEAD);
 
 	  next1 = (ppp_proto1 == PPP_PROTOCOL_ip4) ? PPPOE_INPUT_NEXT_IP4_INPUT :
 						     PPPOE_INPUT_NEXT_IP6_INPUT;
@@ -344,7 +346,7 @@ VLIB_NODE_FN (pppoe_input_node)
 	      pppoe0 = (pppoe_header_t *) (h0 + 1);
 	    }
 
-	  ppp_proto0 = clib_net_to_host_u16 (pppoe0->ppp_proto);
+	  ppp_proto0 = pppoe_ppp_proto (pppoe0);
 
 	  if ((ppp_proto0 != PPP_PROTOCOL_ip4) && (ppp_proto0 != PPP_PROTOCOL_ip6))
 	    {
@@ -368,8 +370,9 @@ VLIB_NODE_FN (pppoe_input_node)
 	  t0 = pool_elt_at_index (pem->sessions, result0.fields.session_index);
 
 	  /* Pop Eth and PPPoE header */
-	  vlan0 == 0 ? vlib_buffer_advance (b0, sizeof (*h0) + sizeof (*pppoe0)) :
-		       vlib_buffer_advance (b0, sizeof (*h0) + sizeof (*vlan0) + sizeof (*pppoe0));
+	  vlan0 == 0 ?
+	    vlib_buffer_advance (b0, sizeof (*h0) + PPPOE_SESSION_OVERHEAD) :
+	    vlib_buffer_advance (b0, sizeof (*h0) + sizeof (*vlan0) + PPPOE_SESSION_OVERHEAD);
 
 	  next0 = (ppp_proto0 == PPP_PROTOCOL_ip4) ? PPPOE_INPUT_NEXT_IP4_INPUT :
 						     PPPOE_INPUT_NEXT_IP6_INPUT;

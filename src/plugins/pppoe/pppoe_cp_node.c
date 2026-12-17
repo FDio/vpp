@@ -118,7 +118,7 @@ VLIB_NODE_FN (pppoe_cp_dispatch_node)
 	      goto trace00;
 	    }
 
-	  vlib_buffer_reset (b0);
+	  pppoe_buffer_rewind_l2 (b0);
 	  h0 = vlib_buffer_get_current (b0);
 
 	  if (rx_sw_if_index0 == pem->cp_if_index)
@@ -156,6 +156,17 @@ VLIB_NODE_FN (pppoe_cp_dispatch_node)
 	      pppoe_learn_process (&pem->link_table, rx_sw_if_index0, &key0, &cached_key, &bucket0,
 				   &result0);
 
+	      if (PREDICT_FALSE (pem->cp_if_index == ~0))
+		{
+		  /* No control-plane interface configured: the client MAC is
+		   * still learned above (session creation by API needs it),
+		   * but there is nowhere to punt the frame.  Drop it instead
+		   * of sending a buffer with an invalid TX sw_if_index. */
+		  error0 = PPPOE_ERROR_NO_CP_INTERFACE;
+		  next0 = PPPOE_INPUT_NEXT_DROP;
+		  goto trace00;
+		}
+
 	      next0 = PPPOE_CP_NEXT_INTERFACE;
 	      vnet_buffer (b0)->sw_if_index[VLIB_TX] = pem->cp_if_index;
 	    }
@@ -192,7 +203,7 @@ VLIB_NODE_FN (pppoe_cp_dispatch_node)
 	      tr->sw_if_index = tx_sw_if_index0;
 	      tr->cp_if_index = pem->cp_if_index;
 	      tr->pppoe_code = pppoe0->code;
-	      tr->ppp_proto = clib_net_to_host_u16 (pppoe0->ppp_proto);
+	      tr->ppp_proto = pppoe_ppp_proto (pppoe0);
 	    }
 	  vlib_validate_buffer_enqueue_x1 (vm, node, next_index, to_next, n_left_to_next, bi0,
 					   next0);
