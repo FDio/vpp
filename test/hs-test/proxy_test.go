@@ -854,8 +854,26 @@ func VppConnectUdpProxyTest(s *VppUdpProxySuite) {
 
 	proxyAddress := fmt.Sprintf("%s:%d", s.VppProxyAddr(), s.Ports.Proxy)
 	targetUri := fmt.Sprintf("http://%s:%d/.well-known/masque/udp/%s/%d/", s.VppProxyAddr(), s.Ports.Proxy, s.ServerAddr(), s.Ports.Server)
+	conn, err := net.DialTimeout("tcp", proxyAddress, s.MaxTimeout)
+	AssertNil(err)
+	defer conn.Close()
+	AssertNil(conn.SetDeadline(time.Now().Add(s.MaxTimeout)))
+	headers := fmt.Sprintf("Host: %s\r\nConnection: Upgrade\r\ncoNNection: keep-alive,", proxyAddress)
+	// Put the close token across the parser's 256-byte header lookahead boundary.
+	padding := strings.Repeat(" ", 256-len(headers)-len("Cl"))
+	_, err = fmt.Fprintf(conn, "GET %s HTTP/1.1\r\n%s%sClOsE\r\nUpgrade: connect-udp\r\nCapsule-Protocol: ?1\r\n\r\n",
+		targetUri, headers, padding)
+	AssertNil(err)
+	reader := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(reader, nil)
+	AssertNil(err)
+	AssertHttpStatus(resp, http.StatusBadRequest)
+	AssertNil(resp.Body.Close())
+	_, err = reader.ReadByte()
+	AssertEqual(io.EOF, err, "the proxy must close after rejecting the upgrade")
+
 	c := s.NewConnectUdpClient(s.MaxTimeout, true)
-	err := c.Dial(proxyAddress, targetUri)
+	err = c.Dial(proxyAddress, targetUri, "keep-alive, Upgrade")
 	AssertNil(err, fmt.Sprint(err))
 	defer c.Close()
 

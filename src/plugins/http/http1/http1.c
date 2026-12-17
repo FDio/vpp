@@ -197,8 +197,8 @@ http1_check_and_deschedule (http_ctx_t *hc, http_ctx_t *req, transport_send_para
 static void
 http1_client_reply_complete (http_ctx_t *hc, http_ctx_t *req)
 {
-  /* A streamed request or app shutdown limits the connection to one exchange. */
-  bool close = req->req_flags & (HTTP_REQ_F_TX_STREAMING | HTTP_REQ_F_TX_EOF);
+  bool close = req->http1_peer_close || req->http1_minor_version == 0 ||
+	       (req->req_flags & (HTTP_REQ_F_TX_STREAMING | HTTP_REQ_F_TX_EOF));
 
   if (http_io_ts_max_read (hc))
     {
@@ -216,9 +216,21 @@ http1_client_reply_complete (http_ctx_t *hc, http_ctx_t *req)
 
   if (close)
     {
-      session_transport_closing_notify (&req->connection);
+      session_transport_closed_notify (&req->connection);
       http_disconnect_transport (hc);
     }
+}
+
+static bool
+http1_discard_rx_data (http_ctx_t *hc)
+{
+  if (!http_io_ts_max_read (hc))
+    return false;
+
+  u32 discarded = http_io_ts_drain (hc, ~0u);
+  http_io_ts_program_rx_evt (hc, discarded);
+  http_io_ts_after_read (hc, 1);
+  return true;
 }
 
 static bool
@@ -226,13 +238,10 @@ http1_discard_pipelined_input (http_ctx_t *hc, http_ctx_t *req)
 {
   if (req->to_recv || (req->req_flags & HTTP_REQ_F_IS_TUNNEL) ||
       ((req->req_flags & HTTP_REQ_F_RX_STREAMING) && !(req->req_flags & HTTP_REQ_F_RX_EOF)) ||
-      !http_io_ts_max_read (hc))
+      !http1_discard_rx_data (hc))
     return false;
 
   req->http1_close_after_response = 1;
-  u32 discarded = http_io_ts_drain (hc, ~0u);
-  http_io_ts_program_rx_evt (hc, discarded);
-  http_io_ts_after_read (hc, 1);
   return true;
 }
 
@@ -250,29 +259,23 @@ http1_finish_cut_through_close (http_ctx_t *hc)
   return true;
 }
 
-static bool
-http1_close_pipelined_response (http_ctx_t *hc, http_ctx_t *req)
-{
-  if (!req->http1_close_after_response)
-    return false;
-
-  http_req_state_change (req, HTTP_REQ_STATE_IDLE);
-  session_transport_closed_notify (&req->connection);
-  if (!http1_finish_cut_through_close (hc))
-    http_shutdown_transport (hc);
-  return true;
-}
-
 static int
-http1_response_tx_complete (http_ctx_t *hc, http_ctx_t *req)
+http1_response_tx_complete (http_ctx_t *hc, http_ctx_t *req, http_req_state_t next_state)
 {
-  if ((hc->flags & HTTP_CONN_F_IS_SERVER) &&
-      req->req_state == HTTP_REQ_STATE_WAIT_TRANSPORT_METHOD &&
-      http1_close_pipelined_response (hc, req))
-    return 1;
+  const bool is_server = hc->flags & HTTP_CONN_F_IS_SERVER;
 
-  if (req->req_flags &
-      (HTTP_REQ_F_RX_STREAMING | HTTP_REQ_F_TUNNEL_REJECTED | HTTP_REQ_F_RX_BODY_ABORTED))
+  if (is_server && req->http1_close_after_response &&
+      (next_state == HTTP_REQ_STATE_WAIT_TRANSPORT_METHOD || next_state == HTTP_REQ_STATE_IDLE))
+    {
+      http_req_state_change (req, HTTP_REQ_STATE_IDLE);
+      http1_discard_rx_data (hc);
+      session_transport_closed_notify (&req->connection);
+      if (!http1_finish_cut_through_close (hc))
+	http_shutdown_transport (hc);
+      return 1;
+    }
+
+  if (req->req_flags & (HTTP_REQ_F_RX_STREAMING | HTTP_REQ_F_TUNNEL_REJECTED))
     {
       if ((req->req_flags & HTTP_REQ_F_TUNNEL_REJECTED) && http_io_ts_max_read (hc))
 	http_io_ts_drain_all (hc);
@@ -282,7 +285,8 @@ http1_response_tx_complete (http_ctx_t *hc, http_ctx_t *req)
       return 1;
     }
 
-  if (!(hc->flags & HTTP_CONN_F_IS_SERVER))
+  http_req_state_change (req, next_state);
+  if (!is_server)
     return 0;
 
   if (http_req_is_tcp_tunnel (req))
@@ -742,6 +746,7 @@ http1_parse_request_line (http_ctx_t *hc, http_ctx_t *req, http_status_code_t *e
 	    {
 	      if (!isdigit (c))
 		return HTTP1_PARSE_ERROR;
+	      req->http1_minor_version = c - '0';
 	    }
 	  else if (c != (u8) "HTTP/1.1"[pos])
 	    return HTTP1_PARSE_ERROR;
@@ -799,11 +804,12 @@ http1_parse_status_line (http_ctx_t *req, u8 *rx_buf, u32 line_end)
   expect_char ('/');
   expect_char ('1');
   expect_char ('.');
-  if (!isdigit (*p++))
+  if (!isdigit (*p))
     {
       clib_warning ("invalid HTTP minor version");
       return HTTP1_PARSE_ERROR;
     }
+  req->http1_minor_version = *p++ - '0';
 
   /* skip space(s) */
   if (*p != ' ')
@@ -852,10 +858,11 @@ http1_parse_headers_start (http_ctx_t *req)
   vec_reset_length (req->headers);
   req->content_len_header_index = ~0;
   req->transfer_encoding_header_index = ~0;
-  req->connection_header_index = ~0;
   req->upgrade_header_index = ~0;
   req->host_header_index = ~0;
   req->expect_header_index = ~0;
+  req->http1_peer_upgrade = 0;
+  req->http1_parsing_connection = 0;
   req->headers_offset = req->rx_buf_offset;
   req->http1_parse_state = HTTP1_PARSE_STATE_HEADER_CHECK;
 }
@@ -878,7 +885,7 @@ http1_identify_headers_chunk (http_ctx_t *hc, http_ctx_t *req, http_status_code_
 			      u32 available)
 {
   u32 base = req->rx_buf_offset;
-  u32 len, name_len, header_index;
+  u32 len, name_len, header_index, value_start;
   u8 rx_buf[HTTP1_PARSE_LOOKAHEAD];
   http_field_line_t *field_line;
 
@@ -971,11 +978,13 @@ http1_identify_headers_chunk (http_ctx_t *hc, http_ctx_t *req, http_status_code_
 			 hc, req, req->headers_offset + field_line->name_offset, name_len,
 			 http_header_name_token (HTTP_HEADER_TRANSFER_ENCODING)))
 		req->transfer_encoding_header_index = header_index;
-	      else if (req->connection_header_index == ~0 &&
-		       http1_header_name_is (hc, req, req->headers_offset + field_line->name_offset,
+	      else if (http1_header_name_is (hc, req, req->headers_offset + field_line->name_offset,
 					     name_len,
 					     http_header_name_token (HTTP_HEADER_CONNECTION)))
-		req->connection_header_index = header_index;
+		{
+		  req->http1_parsing_connection = 1;
+		  req->http1_connection_value = (http1_connection_value_t) {};
+		}
 	      else if (req->upgrade_header_index == ~0 &&
 		       http1_header_name_is (hc, req, req->headers_offset + field_line->name_offset,
 					     name_len,
@@ -1019,13 +1028,14 @@ http1_identify_headers_chunk (http_ctx_t *hc, http_ctx_t *req, http_status_code_
 	case HTTP1_PARSE_STATE_HEADER_VALUE:
 	  header_index = vec_len (req->headers) - 1;
 	  field_line = vec_elt_at_index (req->headers, header_index);
+	  value_start = req->rx_buf_offset;
 	  while (req->rx_buf_offset < available)
 	    {
 	      u8 c = rx_buf[req->rx_buf_offset - base];
 	      if (c == '\r')
 		{
 		  if (available - req->rx_buf_offset < 2)
-		    return HTTP1_PARSE_INCOMPLETE;
+		    break;
 		  if (rx_buf[req->rx_buf_offset - base + 1] != '\n')
 		    {
 		      clib_warning ("CR without LF");
@@ -1046,7 +1056,6 @@ http1_identify_headers_chunk (http_ctx_t *hc, http_ctx_t *req, http_status_code_
 		      if (!value || !http_expect_has_continue ((const char *) value, value_len))
 			req->expect_header_index = ~0;
 		    }
-		  req->rx_buf_offset += 2;
 		  req->http1_parse_state = HTTP1_PARSE_STATE_HEADER_CHECK;
 		  break;
 		}
@@ -1061,8 +1070,22 @@ http1_identify_headers_chunk (http_ctx_t *hc, http_ctx_t *req, http_status_code_
 		field_line->value_len =
 		  req->rx_buf_offset - req->headers_offset - field_line->value_offset;
 	    }
+	  if (req->http1_parsing_connection)
+	    {
+	      http1_connection_value_parse (&req->http1_connection_value,
+					    rx_buf + (value_start - base),
+					    req->rx_buf_offset - value_start);
+	      if (req->http1_parse_state == HTTP1_PARSE_STATE_HEADER_CHECK)
+		{
+		  u8 options = http1_connection_value_options (&req->http1_connection_value);
+		  req->http1_peer_close |= !!(options & HTTP1_CONNECTION_CLOSE);
+		  req->http1_peer_upgrade |= !!(options & HTTP1_CONNECTION_UPGRADE);
+		  req->http1_parsing_connection = 0;
+		}
+	    }
 	  if (req->http1_parse_state == HTTP1_PARSE_STATE_HEADER_VALUE)
 	    return HTTP1_PARSE_INCOMPLETE;
+	  req->rx_buf_offset += 2;
 	  break;
 
 	default:
@@ -1129,7 +1152,7 @@ http1_identify_message_body (http_ctx_t *hc, http_ctx_t *req, u8 *rx_buf, http_s
 
       *ec = HTTP_STATUS_BAD_REQUEST;
       if (req->content_len_header_index != ~0 || (req->req_flags & HTTP_REQ_F_IS_TUNNEL) ||
-	  rx_buf[is_server ? req->headers_offset - 3 : 7] == '0')
+	  req->http1_minor_version == 0)
 	return HTTP1_PARSE_ERROR;
 
       field = vec_elt_at_index (req->headers, req->transfer_encoding_header_index);
@@ -1177,25 +1200,27 @@ http1_identify_message_body (http_ctx_t *hc, http_ctx_t *req, u8 *rx_buf, http_s
   return HTTP1_PARSE_OK;
 }
 
-static void
+static http1_parse_result_t
 http1_check_connection_upgrade (http_ctx_t *req, u8 *rx_buf)
 {
-  http_field_line_t *connection, *upgrade;
-  u8 skip;
+  http_field_line_t *upgrade;
 
-  skip = (req->method != HTTP_REQ_GET) + (req->connection_header_index == ~0) +
-	 (req->upgrade_header_index == ~0);
-  if (skip)
-    return;
+  if (req->http1_minor_version == 0 || req->method != HTTP_REQ_GET ||
+      req->upgrade_header_index == ~0)
+    return HTTP1_PARSE_OK;
 
-  connection = vec_elt_at_index (req->headers, req->connection_header_index);
-  /* connection options are case-insensitive (RFC9110 7.6.1) */
-  if (http_token_is_case (
-	http_field_line_value_token (connection, req, rx_buf),
-	http_token_lit ("upgrade")))
+  upgrade = vec_elt_at_index (req->headers, req->upgrade_header_index);
+  if (req->http1_peer_close)
     {
-      upgrade = vec_elt_at_index (req->headers, req->upgrade_header_index);
+      /* RFC 9298 requires Connection: Upgrade for CONNECT-UDP. */
+      if (http_token_is_case (http_field_line_value_token (upgrade, req, rx_buf),
+			      http_token_lit ("connect-udp")))
+	return HTTP1_PARSE_ERROR;
+      return HTTP1_PARSE_OK;
+    }
 
+  if (req->http1_peer_upgrade)
+    {
       /* check upgrade protocol, we want to ignore something like upgrade to
        * newer HTTP version, only tunnels are supported */
       if (0)
@@ -1207,11 +1232,12 @@ http1_check_connection_upgrade (http_ctx_t *req, u8 *rx_buf)
     HTTP_UPGRADE_PROTO_##sym;
       foreach_http_upgrade_proto
 #undef _
-	else return;
+	else return HTTP1_PARSE_OK;
 
       req->req_flags |= HTTP_REQ_F_IS_TUNNEL;
       req->method = HTTP_REQ_CONNECT;
     }
+  return HTTP1_PARSE_OK;
 }
 
 static void
@@ -1489,6 +1515,7 @@ http1_req_state_wait_transport_method (http_ctx_t *hc, http_ctx_t *req, transpor
 	  ec = HTTP_STATUS_REQUEST_HEADER_FIELDS_TOO_LARGE;
 	  goto error;
 	}
+      req->http1_peer_close = 0;
       req->http1_parse_state = HTTP1_PARSE_STATE_REQUEST_START;
       req->rx_buf_offset = 0;
     }
@@ -1534,14 +1561,17 @@ http1_req_state_wait_transport_method (http_ctx_t *hc, http_ctx_t *req, transpor
 
   http_stats_requests_received_inc (hc->c_thread_index);
 
-  /* RFC9112 3.2: Host is required even for absolute and authority-form */
+  /* RFC 9112 3.2 requires Host in HTTP/1.1 for all request-target forms. */
   if (req->host_header_index == ~0)
     {
-      HTTP_DBG (1, "Host header missing");
-      ec = HTTP_STATUS_BAD_REQUEST;
-      goto error;
+      if (req->http1_minor_version != 0)
+	{
+	  HTTP_DBG (1, "Host header missing");
+	  ec = HTTP_STATUS_BAD_REQUEST;
+	  goto error;
+	}
     }
-  if (!vec_elt_at_index (req->headers, req->host_header_index)->value_len)
+  else if (!vec_elt_at_index (req->headers, req->host_header_index)->value_len)
     {
       HTTP_DBG (1, "Host header value empty");
       ec = HTTP_STATUS_BAD_REQUEST;
@@ -1549,14 +1579,15 @@ http1_req_state_wait_transport_method (http_ctx_t *hc, http_ctx_t *req, transpor
     }
 
   http1_target_fixup (hc, req);
-  http1_check_connection_upgrade (req, rx_buf);
+  if (http1_check_connection_upgrade (req, rx_buf) != HTTP1_PARSE_OK)
+    goto error;
 
   rv = http1_identify_message_body (hc, req, rx_buf, &ec);
   if (rv != HTTP1_PARSE_OK)
     goto error;
 
   expect = req->expect_header_index != ~0 && !(req->req_flags & HTTP_REQ_F_IS_TUNNEL) &&
-	   rx_buf[req->headers_offset - 3] != '0';
+	   req->http1_minor_version != 0;
 
   if (http1_stage_to_length (hc, req, req->control_data_len))
     {
@@ -1990,6 +2021,12 @@ http1_req_state_udp_tunnel_draft03_rx (http_ctx_t *hc, http_ctx_t *req,
 /* request state machine handlers TX */
 /*************************************/
 
+static_always_inline bool
+http1_streaming_tx_is_chunked (const http_ctx_t *hc, const http_ctx_t *req)
+{
+  return !(hc->flags & HTTP_CONN_F_IS_SERVER) || req->http1_minor_version != 0;
+}
+
 static http_sm_result_t
 http1_req_state_wait_app_reply (http_ctx_t *hc, http_ctx_t *req, transport_send_params_t *sp)
 {
@@ -2081,7 +2118,8 @@ http1_req_state_wait_app_reply (http_ctx_t *hc, http_ctx_t *req, transport_send_
   else if (framing.streaming)
     {
       req->req_flags |= HTTP_REQ_F_TX_STREAMING;
-      http_tx_buf (hc) = format (http_tx_buf (hc), "%sConnection: close\r\n", chunked_header.base);
+      if (http1_streaming_tx_is_chunked (hc, req))
+	http_tx_buf (hc) = format (http_tx_buf (hc), "%s", chunked_header.base);
     }
   else if (framing.send_content_length)
     http_tx_buf (hc) = format (http_tx_buf (hc), content_len_template, msg.data.body_len);
@@ -2094,11 +2132,14 @@ http1_req_state_wait_app_reply (http_ctx_t *hc, http_ctx_t *req, transport_send_
     }
 
   http1_discard_pipelined_input (hc, req);
-  if (next_state == HTTP_REQ_STATE_WAIT_TRANSPORT_METHOD && !framing.streaming &&
-      (req->http1_close_after_response ||
-       (req->req_flags &
-	(HTTP_REQ_F_RX_STREAMING | HTTP_REQ_F_TUNNEL_REJECTED | HTTP_REQ_F_RX_BODY_ABORTED))))
-    http_tx_buf (hc) = format (http_tx_buf (hc), "Connection: close\r\n");
+  if (next_state == HTTP_REQ_STATE_WAIT_TRANSPORT_METHOD)
+    {
+      if (msg.code >= HTTP_STATUS_OK)
+	req->http1_close_after_response |= req->http1_peer_close || req->http1_minor_version == 0;
+      if (framing.streaming || req->http1_close_after_response ||
+	  (req->req_flags & (HTTP_REQ_F_RX_STREAMING | HTTP_REQ_F_TUNNEL_REJECTED)))
+	http_tx_buf (hc) = format (http_tx_buf (hc), "Connection: close\r\n");
+    }
 
   /* Add empty line after headers */
   http_tx_buf (hc) = format (http_tx_buf (hc), "\r\n");
@@ -2120,6 +2161,7 @@ http1_req_state_wait_app_reply (http_ctx_t *hc, http_ctx_t *req, transport_send_
       http_req_tx_buffer_init (req, &msg);
       next_state = framing.streaming ? HTTP_REQ_STATE_APP_IO_MORE_STREAMING_DATA :
 				       HTTP_REQ_STATE_APP_IO_MORE_DATA;
+      http_req_state_change (req, next_state);
       sm_result = HTTP_SM_CONTINUE;
     }
   else
@@ -2128,12 +2170,10 @@ http1_req_state_wait_app_reply (http_ctx_t *hc, http_ctx_t *req, transport_send_
       sm_result = HTTP_SM_STOP;
     }
 
-  http_req_state_change (req, next_state);
-
   http_io_ts_after_write (hc, 0);
   http_stats_responses_sent_inc (hc->c_thread_index);
   if (sm_result == HTTP_SM_STOP)
-    http1_response_tx_complete (hc, req);
+    http1_response_tx_complete (hc, req, next_state);
   return sm_result;
 
 error:
@@ -2268,6 +2308,7 @@ http1_req_state_wait_app_method (http_ctx_t *hc, http_ctx_t *req, transport_send
   if (next_state != HTTP_REQ_STATE_WAIT_TRANSPORT_REPLY)
     http_req_tx_buffer_init (req, &msg);
 
+  req->http1_peer_close = 0;
   http_req_state_change (req, next_state);
 
   http_io_ts_after_write (hc, 0);
@@ -2293,6 +2334,9 @@ done:
 static http_sm_result_t
 http1_req_state_app_io_more_data (http_ctx_t *hc, http_ctx_t *req, transport_send_params_t *sp)
 {
+  const bool is_server = hc->flags & HTTP_CONN_F_IS_SERVER;
+  http_req_state_t next_state =
+    is_server ? HTTP_REQ_STATE_WAIT_TRANSPORT_METHOD : HTTP_REQ_STATE_WAIT_TRANSPORT_REPLY;
   u32 max_write, n_read, n_segs, n_written = 0;
   http_buffer_t *hb = &req->tx_buf;
   svm_fifo_seg_t *seg;
@@ -2314,7 +2358,7 @@ http1_req_state_app_io_more_data (http_ctx_t *hc, http_ctx_t *req, transport_sen
       goto check_fifo;
     }
 
-  if ((hc->flags & HTTP_CONN_F_IS_SERVER) && n_read == http_buffer_bytes_left (hb))
+  if (is_server && n_read == http_buffer_bytes_left (hb))
     http1_discard_pipelined_input (hc, req);
 
   n_written = http_io_ts_write_segs (hc, seg, n_segs, sp, 1);
@@ -2325,17 +2369,9 @@ http1_req_state_app_io_more_data (http_ctx_t *hc, http_ctx_t *req, transport_sen
   finished = http_buffer_bytes_left (hb) == 0;
 
   if (finished)
-    {
-      /* Finished transaction:
-       * server back to HTTP_REQ_STATE_WAIT_TRANSPORT_METHOD
-       * client to HTTP_REQ_STATE_WAIT_TRANSPORT_REPLY */
-      http_req_state_change (req, (hc->flags & HTTP_CONN_F_IS_SERVER) ?
-				    HTTP_REQ_STATE_WAIT_TRANSPORT_METHOD :
-				    HTTP_REQ_STATE_WAIT_TRANSPORT_REPLY);
-      http_buffer_free (hb);
-    }
+    http_buffer_free (hb);
   http_io_ts_after_write (hc, finished);
-  if (finished && http1_response_tx_complete (hc, req))
+  if (finished && http1_response_tx_complete (hc, req, next_state))
     return HTTP_SM_STOP;
 
 check_fifo:
@@ -2343,21 +2379,24 @@ check_fifo:
   return HTTP_SM_STOP;
 }
 
-static void
+static int
 http1_streaming_tx_complete (http_ctx_t *hc, http_ctx_t *req)
 {
   hc->flags &= ~HTTP_CONN_F_PENDING_LAST_CHUNK;
   http_buffer_free (&req->tx_buf);
-  http_req_state_change (req, (hc->flags & HTTP_CONN_F_IS_SERVER) ?
-				HTTP_REQ_STATE_IDLE :
-				HTTP_REQ_STATE_WAIT_TRANSPORT_REPLY);
+  if (hc->flags & HTTP_CONN_F_IS_SERVER)
+    return http1_response_tx_complete (hc, req, HTTP_REQ_STATE_IDLE);
+  http_req_state_change (req, HTTP_REQ_STATE_WAIT_TRANSPORT_REPLY);
+  return 0;
 }
 
 /* EOF can arrive after all payload has already been copied to the transport. */
 static int
-http1_send_last_chunk (http_ctx_t *hc, http_ctx_t *req)
+http1_send_stream_end (http_ctx_t *hc, http_ctx_t *req)
 {
-  if (http_io_ts_provision_chunks (hc, last_chunk.len))
+  const bool chunked = http1_streaming_tx_is_chunked (hc, req);
+
+  if (chunked && http_io_ts_provision_chunks (hc, last_chunk.len))
     {
       http_stats_ts_fifo_egrow_inc (hc->c_thread_index);
       goto blocked;
@@ -2365,9 +2404,12 @@ http1_send_last_chunk (http_ctx_t *hc, http_ctx_t *req)
 
   if (hc->flags & HTTP_CONN_F_IS_SERVER)
     http1_discard_pipelined_input (hc, req);
-  http_io_ts_write (hc, (u8 *) last_chunk.base, last_chunk.len, 0, 0);
+  if (chunked)
+    {
+      http_io_ts_write (hc, (u8 *) last_chunk.base, last_chunk.len, 0, 0);
+      http_io_ts_after_write (hc, 1);
+    }
   http1_streaming_tx_complete (hc, req);
-  http_io_ts_after_write (hc, 1);
   return 1;
 
 blocked:
@@ -2381,7 +2423,8 @@ static http_sm_result_t
 http1_req_state_app_io_more_streaming_data (http_ctx_t *hc, http_ctx_t *req,
 					    transport_send_params_t *sp)
 {
-  u32 max_write, chunk_size, n_segs, overhead, hdr_len;
+  const bool chunked = http1_streaming_tx_is_chunked (hc, req);
+  u32 max_write, body_size, wire_size, n_segs, overhead = 0;
   http_buffer_t *hb = &req->tx_buf;
   svm_fifo_seg_t *payload, segs[HTTP_BUFFER_MAX_SEGS + 2];
   u8 chunk_hdr[11]; /* eight hexadecimal digits, CRLF and terminating NUL */
@@ -2389,10 +2432,13 @@ http1_req_state_app_io_more_streaming_data (http_ctx_t *hc, http_ctx_t *req,
 
   ASSERT (hb->type == HTTP_BUFFER_FIFO);
 
-  /* Reserve framing and, once EOF is known, room for the terminating chunk. */
-  overhead = sizeof (chunk_hdr) - 1 + 2;
-  if (req->req_flags & HTTP_REQ_F_TX_EOF)
-    overhead += last_chunk.len;
+  if (chunked)
+    {
+      /* Reserve framing and room for the terminating chunk if EOF is known. */
+      overhead = sizeof (chunk_hdr) - 1 + 2;
+      if (req->req_flags & HTTP_REQ_F_TX_EOF)
+	overhead += last_chunk.len;
+    }
   max_write = http_io_ts_max_write (hc, sp);
   if (max_write <= overhead)
     {
@@ -2400,18 +2446,25 @@ http1_req_state_app_io_more_streaming_data (http_ctx_t *hc, http_ctx_t *req,
       goto check_fifo;
     }
 
-  chunk_size = http_buffer_get_segs (hb, max_write - overhead, &payload, &n_segs);
-  if (!chunk_size)
+  body_size = http_buffer_get_segs (hb, max_write - overhead, &payload, &n_segs);
+  if (!body_size)
     return HTTP_SM_STOP;
 
-  finished = (req->req_flags & HTTP_REQ_F_TX_EOF) && chunk_size == http_io_as_max_read (req);
-  hdr_len = snprintf ((char *) chunk_hdr, sizeof (chunk_hdr), "%x\r\n", chunk_size);
-  segs[0] = (svm_fifo_seg_t) { chunk_hdr, hdr_len };
-  clib_memcpy_fast (segs + 1, payload, n_segs * sizeof (*payload));
-  segs[n_segs + 1] = finished ? (svm_fifo_seg_t) { (u8 *) http_token_lit ("\r\n0\r\n\r\n") } :
-				(svm_fifo_seg_t) { (u8 *) http_token_lit ("\r\n") };
+  finished = (req->req_flags & HTTP_REQ_F_TX_EOF) && body_size == http_io_as_max_read (req);
+  wire_size = body_size;
+  if (chunked)
+    {
+      u32 hdr_len = snprintf ((char *) chunk_hdr, sizeof (chunk_hdr), "%x\r\n", body_size);
+      segs[0] = (svm_fifo_seg_t) { chunk_hdr, hdr_len };
+      clib_memcpy_fast (segs + 1, payload, n_segs * sizeof (*payload));
+      segs[n_segs + 1] = finished ? (svm_fifo_seg_t) { (u8 *) http_token_lit ("\r\n0\r\n\r\n") } :
+				    (svm_fifo_seg_t) { (u8 *) http_token_lit ("\r\n") };
+      wire_size += hdr_len + segs[n_segs + 1].len;
+      payload = segs;
+      n_segs += 2;
+    }
 
-  if (PREDICT_FALSE (http_io_ts_provision_chunks (hc, hdr_len + chunk_size + segs[n_segs + 1].len)))
+  if (PREDICT_FALSE (http_io_ts_provision_chunks (hc, wire_size)))
     {
       http_stats_ts_fifo_egrow_inc (hc->c_thread_index);
       goto check_fifo;
@@ -2419,11 +2472,11 @@ http1_req_state_app_io_more_streaming_data (http_ctx_t *hc, http_ctx_t *req,
 
   if (finished && (hc->flags & HTTP_CONN_F_IS_SERVER))
     http1_discard_pipelined_input (hc, req);
-  http_io_ts_write_segs (hc, segs, n_segs + 2, sp, 0);
-  http_buffer_drain (hb, chunk_size);
-  if (finished)
-    http1_streaming_tx_complete (hc, req);
+  http_io_ts_write_segs (hc, payload, n_segs, sp, 0);
+  http_buffer_drain (hb, body_size);
   http_io_ts_after_write (hc, finished);
+  if (finished && http1_streaming_tx_complete (hc, req))
+    return HTTP_SM_STOP;
 
 check_fifo:
   http1_check_and_deschedule (hc, req, sp);
@@ -2736,7 +2789,7 @@ http1_app_tx_callback (http_ctx_t *hc, u32 req_index, transport_send_params_t *s
 	   req->req_state == HTTP_REQ_STATE_TRANSPORT_IO_MORE_STREAMING_DATA) &&
 	  (hc->flags & HTTP_CONN_F_IS_SERVER))
 	{
-	  req->req_flags |= HTTP_REQ_F_RX_BODY_ABORTED;
+	  req->http1_close_after_response = 1;
 	  req->req_flags &= ~HTTP_REQ_F_RX_EXPECT_CONTINUE;
 	  http_io_ts_drain_all (hc);
 	  http_req_state_change (req, HTTP_REQ_STATE_WAIT_APP_REPLY);
@@ -2792,7 +2845,7 @@ http1_app_close_callback (http_ctx_t *hc, u32 req_index, clib_thread_index_t thr
       if (http_io_as_max_read (req))
 	return;
       if (req->req_state == HTTP_REQ_STATE_APP_IO_MORE_STREAMING_DATA &&
-	  !http1_send_last_chunk (hc, req))
+	  (!http1_send_stream_end (hc, req) || hc->state == HTTP_CONN_STATE_CLOSED))
 	return;
       if (is_shutdown && !(hc->flags & HTTP_CONN_F_IS_SERVER))
 	{
@@ -2802,9 +2855,6 @@ http1_app_close_callback (http_ctx_t *hc, u32 req_index, clib_thread_index_t thr
 	}
     }
   hc->flags &= ~HTTP_CONN_F_PENDING_LAST_CHUNK;
-  if ((hc->flags & HTTP_CONN_F_IS_SERVER) && (req->req_flags & HTTP_REQ_F_TX_STREAMING) &&
-      req->req_state == HTTP_REQ_STATE_IDLE && http1_close_pipelined_response (hc, req))
-    return;
   session_transport_closed_notify (&req->connection);
   http_disconnect_transport (hc);
 }

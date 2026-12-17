@@ -449,6 +449,76 @@ typedef struct
   u8 *h3_alt_svc_port;
 } http_listener_metadata_t;
 
+typedef enum : u8
+{
+  HTTP1_CONNECTION_OPTION_START = 0,
+  HTTP1_CONNECTION_CLOSE = 1 << 0,
+  HTTP1_CONNECTION_UPGRADE = 1 << 1,
+  HTTP1_CONNECTION_OPTION_SKIP,
+} http1_connection_option_t;
+
+typedef struct
+{
+  http1_connection_option_t option : 2;
+  u8 matched : 3;
+  u8 options : 2;
+} http1_connection_value_t;
+
+static inline u8
+http1_connection_value_options (const http1_connection_value_t *value)
+{
+  if ((value->option == HTTP1_CONNECTION_CLOSE && value->matched == sizeof ("close") - 1) ||
+      (value->option == HTTP1_CONNECTION_UPGRADE && value->matched == sizeof ("upgrade") - 1))
+    return value->options | value->option;
+
+  return value->options;
+}
+
+static inline void
+http1_connection_value_parse (http1_connection_value_t *value, const u8 *p, u32 len)
+{
+  static const http_token_t close = { http_token_lit ("close") };
+  static const http_token_t upgrade = { http_token_lit ("upgrade") };
+  const u8 *end = p + len;
+
+  for (; p < end; p++)
+    {
+      u8 c = *p;
+      if (c == ',')
+	{
+	  value->options = http1_connection_value_options (value);
+	  value->option = HTTP1_CONNECTION_OPTION_START;
+	  value->matched = 0;
+	  continue;
+	}
+      if (value->option == HTTP1_CONNECTION_OPTION_SKIP)
+	continue;
+
+      bool ows = c == ' ' || c == '\t';
+      u8 lower = c | 0x20;
+      if (value->option == HTTP1_CONNECTION_OPTION_START)
+	{
+	  if (ows)
+	    continue;
+	  if (lower == 'c')
+	    value->option = HTTP1_CONNECTION_CLOSE;
+	  else if (lower == 'u')
+	    value->option = HTTP1_CONNECTION_UPGRADE;
+	  else
+	    {
+	      value->option = HTTP1_CONNECTION_OPTION_SKIP;
+	      continue;
+	    }
+	}
+
+      const http_token_t *option = value->option == HTTP1_CONNECTION_CLOSE ? &close : &upgrade;
+      if (value->matched < option->len && lower == option->base[value->matched])
+	value->matched++;
+      else if (!ows || value->matched != option->len)
+	value->option = HTTP1_CONNECTION_OPTION_SKIP;
+    }
+}
+
 typedef struct http_ctx_
 {
   union
@@ -575,10 +645,14 @@ typedef struct http_ctx_
 	  u8 http1_parse_state : 4;
 	  u8 http1_close_after_response : 1;
 	  u8 status_is_continue : 1;
+	  u8 http1_peer_close : 1;
+	  u8 http1_peer_upgrade : 1;
+	  u8 http1_parsing_connection : 1;
+	  u8 http1_minor_version;
+	  http1_connection_value_t http1_connection_value;
 	  u32 target_authority_offset;
 	  u32 target_authority_len;
 	  u32 host_header_index;
-	  u32 connection_header_index;
 	  u32 upgrade_header_index;
 	  u32 transfer_encoding_header_index;
 	  u32 expect_header_index;

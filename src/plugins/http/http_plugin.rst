@@ -92,9 +92,10 @@ and raw body bytes, using the inline layout shown below.
 
 The application can enqueue body bytes over multiple TX callbacks, handling FIFO
 backpressure and scheduling TX events as usual. Further writes contain only body
-bytes, without additional message metadata or chunk framing. HTTP/1 adds
-``Transfer-Encoding: chunked`` and encodes the chunks. HTTP/2 and HTTP/3 send raw
-body bytes in DATA frames. These protocols omit ``Content-Length``.
+bytes, without additional message metadata or chunk framing. HTTP/1.1 requests
+and responses to HTTP/1.1 use ``Transfer-Encoding: chunked``. Responses to
+HTTP/1.0 send raw body bytes delimited by connection close. HTTP/2 and HTTP/3
+send raw body bytes in DATA frames. Streamed messages omit ``Content-Length``.
 
 After writing all body bytes to the TX FIFO, signal EOF with
 ``vnet_shutdown_session()``:
@@ -108,8 +109,9 @@ After writing all body bytes to the TX FIFO, signal EOF with
   rv = vnet_shutdown_session (&args);
   ASSERT (rv == 0);
 
-The transport drains pending TX data and sends the terminating chunk (HTTP/1),
-``END_STREAM`` (HTTP/2), or QUIC stream FIN (HTTP/3).
+The transport drains pending TX data, then sends the terminating chunk for
+chunked HTTP/1.1 messages, closes the connection for replies to HTTP/1.0, sends
+``END_STREAM`` (HTTP/2), or sends a QUIC stream FIN (HTTP/3).
 HTTP/2 sets ``END_STREAM`` on the final DATA payload,
 or sends an empty DATA frame if EOF arrives after the FIFO has drained. Empty
 final DATA does not require stream or connection flow-control credit. The

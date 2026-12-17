@@ -2338,6 +2338,40 @@ http_test_http_token_is_case (vlib_main_t *vm)
   HTTP_TEST (!http_token_is_case (long_actual, len, long_expected, len),
 	     "case comparison detects a mismatch in the tail");
 
+  const struct
+  {
+    const char *value;
+    u8 options;
+  } cases[] = {
+    { "close", HTTP1_CONNECTION_CLOSE },
+    { "Upgrade, \tClOsE\t", HTTP1_CONNECTION_CLOSE | HTTP1_CONNECTION_UPGRADE },
+    { "ClOsE, UpGrAdE, keep-alive", HTTP1_CONNECTION_CLOSE | HTTP1_CONNECTION_UPGRADE },
+    { " , ClOsE , keep-alive", HTTP1_CONNECTION_CLOSE },
+    { "\tUpGrAdE \t", HTTP1_CONNECTION_UPGRADE },
+    { "Upgrade, keep-alive", HTTP1_CONNECTION_UPGRADE },
+    { "keep-alive, Upgrade", HTTP1_CONNECTION_UPGRADE },
+    { " ,Upgrade", HTTP1_CONNECTION_UPGRADE },
+    { "x-close, closed", 0 },
+    { "\"close\"", 0 },
+    { "cl ose, keep-alive\tclose", 0 },
+    { "up grade, upgraded, \"Upgrade\"", 0 },
+    { " ,\t, ", 0 },
+  };
+  for (u32 i = 0; i < ARRAY_LEN (cases); i++)
+    {
+      const u8 *value = (const u8 *) cases[i].value;
+      u32 value_len = strlen (cases[i].value);
+      for (u32 split = 0; split <= value_len; split++)
+	{
+	  http1_connection_value_t state = {};
+	  http1_connection_value_parse (&state, value, split);
+	  http1_connection_value_parse (&state, value + split, value_len - split);
+	  HTTP_TEST (http1_connection_value_options (&state) == cases[i].options,
+		     "Connection field '%s' has options %u when split at %u", cases[i].value,
+		     cases[i].options, split);
+	}
+    }
+
   return 0;
 }
 
@@ -5481,6 +5515,7 @@ http_test_http1_reply_close_case (vlib_main_t *vm, http_req_method_t method,
   http_ctx_t *hc, *req;
   session_t *as, *ts;
   u32 as_index, req_index;
+  const bool abort_upload = method == HTTP_REQ_POST;
   int result = 1;
 
   HTTP_TEST (hm && hm->app_index != APP_INVALID_INDEX, "HTTP transport is enabled");
@@ -5535,6 +5570,7 @@ http_test_http1_reply_close_case (vlib_main_t *vm, http_req_method_t method,
   req->c_s_index = as_index;
   req->c_thread_index = ti;
   req->method = method;
+  req->http1_minor_version = 1;
   if (method == HTTP_REQ_CONNECT)
     req->req_flags |= HTTP_REQ_F_IS_TUNNEL;
   req->upgrade_proto = HTTP_UPGRADE_PROTO_NA;
@@ -5544,17 +5580,25 @@ http_test_http1_reply_close_case (vlib_main_t *vm, http_req_method_t method,
   session_event_t *saved_events = app_wrk->wrk_evts[ti];
   u8 was_pending = clib_bitmap_get (swrk->app_wrks_pending_ntf, app_wrk->wrk_index);
   app_wrk->wrk_evts[ti] = 0;
-  if (complete_rejection && !HTTP_TEST_I (svm_fifo_enqueue (ts->rx_fifo, 1, (u8 *) "x") == 1,
-					  "early CONNECT data arrives before receive EOF"))
-    goto done;
-  app->cb_fns.session_disconnect_callback (ts);
-  if (!HTTP_TEST_I (hc->state == HTTP_CONN_STATE_TRANSPORT_CLOSED &&
-		      req->req_state == HTTP_REQ_STATE_WAIT_APP_REPLY &&
-		      as->session_state == SESSION_STATE_READY && !app_wrk->wrk_evts[ti],
-		    "receive EOF leaves the pending reply open and queues no disconnect"))
-    goto done;
+  if (abort_upload)
+    {
+      req->req_state = HTTP_REQ_STATE_TRANSPORT_IO_MORE_DATA;
+      req->to_recv = 8;
+    }
+  else
+    {
+      if (complete_rejection && !HTTP_TEST_I (svm_fifo_enqueue (ts->rx_fifo, 1, (u8 *) "x") == 1,
+					      "early CONNECT data arrives before receive EOF"))
+	goto done;
+      app->cb_fns.session_disconnect_callback (ts);
+      if (!HTTP_TEST_I (hc->state == HTTP_CONN_STATE_TRANSPORT_CLOSED &&
+			  req->req_state == HTTP_REQ_STATE_WAIT_APP_REPLY &&
+			  as->session_state == SESSION_STATE_READY && !app_wrk->wrk_evts[ti],
+			"receive EOF leaves the pending reply open and queues no disconnect"))
+	goto done;
+    }
 
-  if (complete_rejection)
+  if (complete_rejection && !abort_upload)
     {
       http_msg_t interim = { .type = HTTP_MSG_REPLY,
 			     .code = HTTP_STATUS_CONTINUE,
@@ -5575,8 +5619,7 @@ http_test_http1_reply_close_case (vlib_main_t *vm, http_req_method_t method,
     {
       u8 body[] = { 'a', 'b', 'c' };
       http_msg_t msg = { .type = HTTP_MSG_REPLY,
-			 .code =
-			   method == HTTP_REQ_CONNECT ? HTTP_STATUS_FORBIDDEN : HTTP_STATUS_OK,
+			 .code = method == HTTP_REQ_GET ? HTTP_STATUS_OK : HTTP_STATUS_FORBIDDEN,
 			 .data = { .type = HTTP_MSG_DATA_INLINE, .body_len = sizeof (body) } };
       transport_send_params_t sp = { .max_burst_size = 4 };
 
@@ -5590,7 +5633,7 @@ http_test_http1_reply_close_case (vlib_main_t *vm, http_req_method_t method,
 
       if (!HTTP_TEST_I (svm_fifo_enqueue (as->tx_fifo, sizeof (msg), (u8 *) &msg) == sizeof (msg) &&
 			  svm_fifo_enqueue (as->tx_fifo, sizeof (body), body) == sizeof (body),
-			"app queues reply data after receive EOF"))
+			"app queues reply data"))
 	goto done;
       tp_vfts[TRANSPORT_PROTO_HTTP].custom_tx (as, &sp);
       if (!HTTP_TEST_I (req->req_state == reply_state, "reply advances to state %u", reply_state))
@@ -5627,7 +5670,11 @@ http_test_http1_reply_close_case (vlib_main_t *vm, http_req_method_t method,
       u32 len;
 
       if (!HTTP_TEST_I (!svm_fifo_max_dequeue_cons (ts->rx_fifo),
-			"final rejection drops the early CONNECT data"))
+			"rejection drops the initial input"))
+	goto done;
+      if (abort_upload &&
+	  !HTTP_TEST_I (svm_fifo_enqueue (ts->rx_fifo, 1, (u8 *) "x") == 1,
+			"another upload byte arrives before the reply body is complete"))
 	goto done;
 
       /* The fixture owns the lifecycle of the underlying transport session. */
@@ -5652,6 +5699,9 @@ http_test_http1_reply_close_case (vlib_main_t *vm, http_req_method_t method,
       if (!HTTP_TEST_I (len < sizeof (response) &&
 			  svm_fifo_peek (ts->tx_fifo, 0, len, (u8 *) response) == len,
 			"the full reply is queued on the transport"))
+	goto done;
+      if (!HTTP_TEST_I (!svm_fifo_max_dequeue_cons (ts->rx_fifo),
+			"reply completion discards unread upload bytes before closing"))
 	goto done;
       response[len] = 0;
       const char *final_reply = strstr (response, "HTTP/1.1 403");
@@ -5722,7 +5772,9 @@ http_test_http1_reply_close (vlib_main_t *vm)
 	 http_test_http1_reply_close_case (vm, HTTP_REQ_CONNECT, HTTP_REQ_STATE_APP_IO_MORE_DATA,
 					   true) ||
 	 http_test_http1_reply_close_case (vm, HTTP_REQ_CONNECT,
-					   HTTP_REQ_STATE_APP_IO_MORE_STREAMING_DATA, true);
+					   HTTP_REQ_STATE_APP_IO_MORE_STREAMING_DATA, true) ||
+	 http_test_http1_reply_close_case (vm, HTTP_REQ_POST, HTTP_REQ_STATE_APP_IO_MORE_DATA,
+					   true);
 }
 
 static int
