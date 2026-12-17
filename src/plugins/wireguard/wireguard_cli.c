@@ -301,6 +301,70 @@ VLIB_CLI_COMMAND (wg_peer_remove_command, static) =
   .function = wg_peer_remove_command_fn,
 };
 
+static clib_error_t *
+wg_peer_set_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
+{
+  wg_main_t *wmp = &wg_main;
+  unformat_input_t _line_input, *line_input = &_line_input;
+  clib_error_t *error = NULL;
+  u8 *preshared_key_64 = 0;
+  u8 preshared_key[NOISE_SYMMETRIC_KEY_LEN + 1];
+  bool preshared_key_set = false, preshared_key_del = false;
+  u32 peer_index = ~0;
+
+  if (!unformat_user (input, unformat_line_input, line_input))
+    return 0;
+
+  wg_feature_init (wmp);
+
+  while (unformat_check_input (line_input) != UNFORMAT_END_OF_INPUT)
+    {
+      if (unformat (line_input, "preshared-key %s", &preshared_key_64))
+	{
+	  /* the vector of %s ends with a 0 */
+	  if (vec_len (preshared_key_64) != NOISE_KEY_LEN_BASE64 ||
+	      !key_from_base64 (preshared_key_64, NOISE_KEY_LEN_BASE64, preshared_key))
+	    {
+	      error = clib_error_return (0, "Error parsing pre-shared key");
+	      goto done;
+	    }
+	  preshared_key_set = true;
+	}
+      else if (unformat (line_input, "no-preshared-key"))
+	preshared_key_del = true;
+      else if (unformat (line_input, "%d", &peer_index))
+	;
+      else
+	{
+	  error = clib_error_return (0, "Input error");
+	  goto done;
+	}
+    }
+
+  if (preshared_key_set == preshared_key_del)
+    {
+      error = clib_error_return (0, "Give preshared-key or no-preshared-key");
+      goto done;
+    }
+
+  if (wg_peer_set_preshared_key (peer_index, preshared_key, preshared_key_set))
+    error = clib_error_return (0, "No such peer");
+
+done:
+  wg_secure_zero_memory (preshared_key, sizeof (preshared_key));
+  if (preshared_key_64)
+    wg_secure_zero_memory (preshared_key_64, vec_len (preshared_key_64));
+  vec_free (preshared_key_64);
+  unformat_free (line_input);
+  return error;
+}
+
+VLIB_CLI_COMMAND (wg_peer_set_command, static) = {
+  .path = "wireguard peer set",
+  .short_help = "wireguard peer set <index> [preshared-key <psk_key> | no-preshared-key]",
+  .function = wg_peer_set_command_fn,
+};
+
 static walk_rc_t
 wg_peer_show_one (index_t peeri, void *arg)
 {

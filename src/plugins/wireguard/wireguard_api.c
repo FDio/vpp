@@ -218,6 +218,20 @@ vl_api_wireguard_peer_remove_t_handler (vl_api_wireguard_peer_remove_t *mp)
   REPLY_MACRO_END (VL_API_WIREGUARD_PEER_REMOVE_REPLY);
 }
 
+static void
+vl_api_wireguard_peer_set_preshared_key_t_handler (vl_api_wireguard_peer_set_preshared_key_t *mp)
+{
+  vl_api_wireguard_peer_set_preshared_key_reply_t *rmp;
+  wg_main_t *wmp = &wg_main;
+  int rv = 0;
+
+  wg_feature_init (wmp);
+
+  rv = wg_peer_set_preshared_key (mp->peer_index, mp->preshared_key, mp->preshared_key_set);
+
+  REPLY_MACRO_END (VL_API_WIREGUARD_PEER_SET_PRESHARED_KEY_REPLY);
+}
+
 static walk_rc_t
 wg_api_send_peers_details (index_t peeri, void *data)
 {

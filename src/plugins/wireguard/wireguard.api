@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-option version = "1.4.0";
+option version = "1.5.0";
 
 import "vnet/interface_types.api";
 import "vnet/ip/ip_types.api";
@@ -212,6 +212,24 @@ autoreply define wireguard_peer_remove
   u32 client_index;
   u32 context;
   u32 peer_index;
+};
+
+/** \brief Set the pre-shared key of a peer. The current session of the peer
+	   continues, the next handshake uses the new key.
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param peer_index - peer to change
+    @param preshared_key_set - false removes the pre-shared key of the peer
+    @param preshared_key - pre-shared key (in binary format)
+*/
+autoreply define wireguard_peer_set_preshared_key
+{
+  option in_progress;
+  u32 client_index;
+  u32 context;
+  u32 peer_index;
+  bool preshared_key_set;
+  u8 preshared_key[32];
 };
 
 /** \brief Dump all peers

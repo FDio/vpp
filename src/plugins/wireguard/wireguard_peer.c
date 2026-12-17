@@ -535,6 +535,29 @@ wg_peer_remove (index_t peeri)
   return (0);
 }
 
+/* Only a handshake reads the pre-shared key, so the current session of the peer continues and the
+ * next handshake uses the new key. */
+int
+wg_peer_set_preshared_key (index_t peeri, const u8 preshared_key[NOISE_SYMMETRIC_KEY_LEN],
+			   bool preshared_key_set)
+{
+  wg_peer_t *peer;
+
+  if (pool_is_free_index (wg_peer_pool, peeri))
+    return VNET_API_ERROR_NO_SUCH_ENTRY;
+
+  peer = pool_elt_at_index (wg_peer_pool, peeri);
+
+  if (preshared_key_set)
+    clib_memcpy (peer->remote.r_psk, preshared_key, NOISE_SYMMETRIC_KEY_LEN);
+  else
+    wg_secure_zero_memory (peer->remote.r_psk, NOISE_SYMMETRIC_KEY_LEN);
+
+  wg_log_info ("peer %u: pre-shared key %s", peeri, preshared_key_set ? "set" : "removed");
+
+  return (0);
+}
+
 index_t
 wg_peer_walk (wg_peer_walk_cb_t fn, void *data)
 {

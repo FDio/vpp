@@ -20,6 +20,7 @@ from scapy.contrib.wireguard import (
     WireguardTransport,
     WireguardCookieReply,
 )
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.asymmetric.x25519 import (
     X25519PrivateKey,
     X25519PublicKey,
@@ -42,6 +43,7 @@ from vpp_l2 import VppBridgeDomain, VppBridgeDomainPort
 from vpp_vxlan_tunnel import VppVxlanTunnel
 from vpp_object import VppObject
 from vpp_papi import VppEnum
+from vpp_papi_provider import CliFailedCommandError
 from asfframework import tag_run_solo, tag_fixme_vpp_debug, tag_extended
 from framework import VppTestCase
 from virtual_time import VirtualTimeMixin
@@ -181,6 +183,7 @@ class VppWgPeer(VppObject):
         self.last_received_cookie = None
 
         self.noise = NoiseConnection.from_name(NOISE_HANDSHAKE_NAME)
+        self.psk = bytes(32)
 
     def change_endpoint(self, endpoint, port):
         self.endpoint = endpoint
@@ -206,6 +209,13 @@ class VppWgPeer(VppObject):
 
     def remove_vpp_config(self):
         self._test.vapi.wireguard_peer_remove(peer_index=self.index)
+
+    def set_vpp_psk(self, psk=None):
+        self._test.vapi.wireguard_peer_set_preshared_key(
+            peer_index=self.index,
+            preshared_key_set=psk is not None,
+            preshared_key=psk or bytes(32),
+        )
 
     def object_id(self):
         return "wireguard-peer-%s" % self.index
@@ -254,7 +264,7 @@ class VppWgPeer(VppObject):
 
     def noise_init(self, public_key=None):
         self.noise.set_prologue(NOISE_IDENTIFIER_NAME)
-        self.noise.set_psks(psk=bytes(bytearray(32)))
+        self.noise.set_psks(psk=self.psk)
 
         if not public_key:
             public_key = self.itf.public_key
@@ -2084,6 +2094,118 @@ class TestWg(VirtualTimeMixin, VppTestCase):
             self.assertEqual(rx[IP].ttl, 19)
 
         r1.remove_vpp_config()
+        peer_1.remove_vpp_config()
+        wg0.remove_vpp_config()
+
+    def test_wg_peer_set_preshared_key(self):
+        """Change the pre-shared key of a peer"""
+        port = 12403
+
+        wg0 = VppWgInterface(self, self.pg1.local_ip4, port).add_vpp_config()
+        wg0.admin_up()
+        wg0.config_ip4()
+
+        self.pg_enable_capture(self.pg_interfaces)
+        self.pg_start()
+
+        peer_1 = VppWgPeer(
+            self, wg0, self.pg1.remote_ip4, port + 1, ["10.11.3.0/24"]
+        ).add_vpp_config()
+
+        # skip the first automatic handshake
+        self.pg1.get_capture(1, timeout=HANDSHAKE_JITTER)
+
+        counter = 0
+
+        def handshake():
+            nonlocal counter
+            counter = 0
+            # VPP drops an initiation that comes less than 20 ms after the
+            # last one
+            self.pass_time(0.1, "the next initiation is accepted")
+            peer_1.noise_reset()
+            p = peer_1.mk_handshake(self.pg1)
+            rx = self.send_and_expect(self.pg1, [p], self.pg1)
+            peer_1.consume_response(rx[0])
+
+        def send_data():
+            nonlocal counter
+            d = peer_1.encrypt_transport(
+                IP(src="10.11.3.1", dst=self.pg0.remote_ip4, ttl=20)
+                / UDP(sport=222, dport=223)
+                / Raw()
+            )
+            p = peer_1.mk_tunnel_header(self.pg1) / (
+                Wireguard(message_type=4, reserved_zero=0)
+                / WireguardTransport(
+                    receiver_index=peer_1.sender,
+                    counter=counter,
+                    encrypted_encapsulated_packet=d,
+                )
+            )
+            counter += 1
+            rxs = self.send_and_expect(self.pg1, [p], self.pg0)
+            self.assertEqual(rxs[0][IP].dst, self.pg0.remote_ip4)
+
+        psk_1 = get_random_bytes(32)
+        psk_2 = get_random_bytes(32)
+
+        # a handshake with the key that the peer got after its creation
+        peer_1.set_vpp_psk(psk_1)
+        peer_1.psk = psk_1
+        handshake()
+        send_data()
+
+        # a new key does not stop the current session
+        peer_1.set_vpp_psk(psk_2)
+        send_data()
+
+        # a handshake with the old key gets a response that does not validate
+        with self.assertRaises(InvalidTag):
+            handshake()
+
+        peer_1.psk = psk_2
+        handshake()
+        send_data()
+
+        # without a key
+        peer_1.set_vpp_psk()
+        with self.assertRaises(InvalidTag):
+            handshake()
+
+        peer_1.psk = bytes(32)
+        handshake()
+        send_data()
+
+        # the same through the CLI
+        cli = "wireguard peer set %d " % peer_1.index
+        self.vapi.cli(cli + "preshared-key " + base64.b64encode(psk_1).decode())
+        with self.assertRaises(InvalidTag):
+            handshake()
+
+        peer_1.psk = psk_1
+        handshake()
+        send_data()
+
+        self.vapi.cli(cli + "no-preshared-key")
+        peer_1.psk = bytes(32)
+        handshake()
+        send_data()
+
+        for bad in ("preshared-key AAAA", "", "preshared-key"):
+            with self.assertRaises(CliFailedCommandError):
+                self.vapi.cli(cli + bad)
+        with self.assertRaises(CliFailedCommandError):
+            self.vapi.cli("wireguard peer set %d no-preshared-key" % (peer_1.index + 1))
+
+        # a peer that does not exist
+        with self.vapi.assert_negative_api_retval():
+            self.vapi.wireguard_peer_set_preshared_key(
+                peer_index=peer_1.index + 1,
+                preshared_key_set=True,
+                preshared_key=psk_1,
+            )
+
         peer_1.remove_vpp_config()
         wg0.remove_vpp_config()
 
