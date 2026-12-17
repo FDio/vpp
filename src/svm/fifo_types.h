@@ -36,6 +36,9 @@ typedef struct svm_fifo_chunk_
   u8 data[0];			/**< start of chunk data */
 } svm_fifo_chunk_t;
 
+/** Reserved by fifos without chunks: a minimal first chunk and its header */
+#define FS_FIRST_CHUNK_RSV (FS_MIN_CHUNK_SZ + sizeof (svm_fifo_chunk_t))
+
 /** First chunk size of fifos, pct first alloc percent of their size, at least the minimum. The
  * product doesn't fit 32 bits for fifos larger than ~42MB, and pcts above 100 are capped, so first
  * chunks are never larger than fifos */
@@ -101,9 +104,20 @@ typedef struct svm_fifo_shr_
   u32 head;		/**< fifo head position/byte */
 
   CLIB_CACHE_LINE_ALIGN_MARK (producer);
-  fs_sptr_t tail_chunk; /**< tracks chunk where tail lands */
-  u32 tail;		/**< fifo tail position/byte */
+  fs_sptr_t tail_chunk;	   /**< tracks chunk where tail lands */
+  u32 tail;		   /**< fifo tail position/byte */
+  svm_fifo_chunk_t anchor; /**< zero length chunk, start and end of fifos without chunks */
 } svm_fifo_shared_t;
+
+/** Segment bytes n fifo headers need, with alignment */
+#define FS_HDR_BYTES(n) (sizeof (svm_fifo_shared_t) * (n) + CLIB_CACHE_LINE_BYTES)
+
+/** Reserved bytes chunk carves may use */
+#define FS_RSV_CREDIT_NONE ((uword) 0)
+#define FS_RSV_CREDIT_ALL  (~(uword) 0)
+
+STATIC_ASSERT (sizeof (svm_fifo_shared_t) <= 3 * CLIB_CACHE_LINE_BYTES,
+	       "fifo shared header larger than 3 cache lines");
 
 struct _svm_fifo;
 
@@ -230,6 +244,7 @@ struct fifo_segment_header_
   u8 n_slices;				/**< Number of slices */
   u8 pct_first_alloc;			/**< Pct of fifo size to alloc */
   u8 n_mqs;				/**< Num mqs for mqs segment */
+  uword n_first_rsv_bytes;		/**< bytes reserved for first chunks */
   CLIB_CACHE_LINE_ALIGN_MARK (allocator);
   uword byte_index;
   uword max_byte_index;

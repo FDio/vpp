@@ -2669,7 +2669,9 @@ session_test_mq_speed (vlib_main_t * vm, unformat_input_t * input)
   s.rx_fifo = rx_fifo;
   s.tx_fifo = tx_fifo;
   s.session_state = SESSION_STATE_READY;
-  counter = (u64 *) f_head_cptr (rx_fifo)->data;
+  /* Fifos may have no chunks, allocate one for the counter */
+  svm_fifo_provision_chunks (rx_fifo, 0, 0, sizeof (*counter));
+  counter = (u64 *) f_start_cptr (rx_fifo)->data;
   start = vlib_time_now (vm);
 
   pid = fork ();
@@ -6822,7 +6824,11 @@ session_test_ct_alloc_retry (vlib_main_t *vm, unformat_input_t *input)
       ct_fs = fs;
   SESSION_TEST (ct_fs != 0, "cut-through segment added");
   while ((f = fifo_segment_alloc_fifo_w_slice (ct_fs, 0, 4 << 20, FIFO_SEGMENT_RX_FIFO)))
-    vec_add1 (fifos, f);
+    {
+      /* Provision chunks of lazy fifos, so main's slice caches them */
+      svm_fifo_provision_chunks (f, 0, 0, 4 << 20);
+      vec_add1 (fifos, f);
+    }
   SESSION_TEST (vec_len (fifos) > 0, "segment filled from main's slice: %u", vec_len (fifos));
   vec_foreach (fp, fifos)
     fifo_segment_free_fifo (ct_fs, *fp);

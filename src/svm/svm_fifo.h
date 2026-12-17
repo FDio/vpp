@@ -201,6 +201,15 @@ f_start_cptr (svm_fifo_t *f)
   return fs_chunk_ptr (f->fs_hdr, f->shr->start_chunk);
 }
 
+/* First chunk with data, skipping the anchor if chunks were linked after it */
+always_inline svm_fifo_chunk_t *
+f_start_data_cptr (svm_fifo_t *f)
+{
+  svm_fifo_chunk_t *c = f_start_cptr (f);
+
+  return PREDICT_FALSE (!c->length) ? fs_chunk_ptr (f->fs_hdr, c->next) : c;
+}
+
 always_inline svm_fifo_chunk_t *
 f_end_cptr (svm_fifo_t *f)
 {

@@ -226,6 +226,8 @@ segment_manager_add_segment_inline (segment_manager_t *sm, uword segment_size,
   fs->low_watermark = sm->low_watermark;
   fs->flags = flags;
   fs->flags &= ~FIFO_SEGMENT_F_MEM_LIMIT;
+  if (session_main.lazy_fifo_chunks)
+    fs->flags |= FIFO_SEGMENT_F_LAZY_FIRST_CHUNK;
   fs->h->pct_first_alloc = props->pct_first_alloc;
 
   if (notify_app)
@@ -495,7 +497,7 @@ segment_manager_init_first (segment_manager_t * sm)
 					       props->rx_fifo_size,
 					       props->tx_fifo_size,
 					       &prealloc_fifo_pairs);
-	  fifo_segment_flags (fs) = FIFO_SEGMENT_F_IS_PREALLOCATED;
+	  fifo_segment_flags (fs) |= FIFO_SEGMENT_F_IS_PREALLOCATED;
 	  if (prealloc_fifo_pairs == 0)
 	    break;
 	}

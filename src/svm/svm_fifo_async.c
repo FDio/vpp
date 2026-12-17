@@ -67,8 +67,8 @@ svm_fifo_async_rebase_chunks (svm_fifo_t *f, u32 start)
     }
 
   ASSERT (rb_tree_n_nodes (&f->ooo_enq_lookup) <= 1 && rb_tree_n_nodes (&f->ooo_deq_lookup) <= 1);
-  f->shr->head_chunk = f->shr->start_chunk;
-  f->shr->tail_chunk = f->shr->start_chunk;
+  /* Never the anchor, fifos without chunks have no head or tail chunk */
+  f->shr->head_chunk = f->shr->tail_chunk = f_csptr (f, f_start_data_cptr (f));
   f->ooo_enq = f->ooo_deq = 0;
 }
 
@@ -379,7 +379,7 @@ svm_fifo_acquire_async_segments (svm_fifo_t *f, svm_fifo_async_seg_t **segments,
 
   svm_fifo_trace_add (f, head, n_bytes, 3);
   clib_atomic_store_rel_n (&f->shr->head, head + n_bytes);
-  f->shr->head_chunk = needs_rebase ? 0 : f->shr->start_chunk;
+  f->shr->head_chunk = needs_rebase ? 0 : f_csptr (f, f_start_data_cptr (f));
 
   return n_bytes;
 }

@@ -330,6 +330,9 @@ typedef struct session_main_
   /** Do not dump segments in core file */
   u8 no_dump_segments;
 
+  /** Fifos get first chunks on first enqueue, not when allocated */
+  u8 lazy_fifo_chunks;
+
   u16 msg_id_base;
 
   session_stats_segs_indicies_t stats_seg_idx;
