@@ -16,8 +16,14 @@
 #define PPP_DISCONNECT_AUTH_FAIL 5
 #define PPP_CHAP_MD5_DIGEST_LEN	 16
 
-/* CHAP-MD5 response, RFC 1994 Section 4.1: MD5(Identifier || secret ||
- * challenge), computed by the vnet crypto hash API over three chunks. */
+/* CHAP-MD5 response, RFC 1994 Section 4.1: the digest is
+ *
+ *   MD5(Identifier || secret || challenge)
+ *
+ * with the identifier first, no length prefixes and no padding between the
+ * three fields.  The vnet crypto hash API computes the MD5 digest over the
+ * three chunk buffers; the caller passes the whole challenge value as
+ * received. */
 static int
 ppp_auth_chap_md5_response (vlib_main_t *vm, u8 id, const u8 *secret, u32 secret_len,
 			    const u8 *challenge, u32 challenge_len,

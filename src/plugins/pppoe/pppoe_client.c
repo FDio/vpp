@@ -2074,6 +2074,13 @@ pppoeclient_add_del_internal (vnet_pppoeclient_add_del_args_t *a, u32 *pppox_sw_
 	  c->vlan_match.inner_vlan_id = sw->sub.eth.inner_vlan_id;
 	  c->vlan_match.default_sub = sw->sub.eth.flags.default_sub;
 	  c->vlan_match.exact_match = sw->sub.eth.flags.exact_match;
+	  /* outer_vlan_id_any is recorded so the client never fabricates an
+	   * exact tag stack from an unset outer VLAN.  VPP's ethernet-input
+	   * does not implement outer-any matching (interface_cli.c rejects
+	   * "dot1q any", ethernet_sw_interface_get_config() marks the
+	   * interface unsupported), so this only keeps the API path
+	   * consistent; inner_vlan_id_any is the wildcard that actually
+	   * matches traffic. */
 	  c->vlan_match.outer_any = sw->sub.eth.flags.outer_vlan_id_any;
 	  c->vlan_match.inner_any = sw->sub.eth.flags.inner_vlan_id_any;
 	}
