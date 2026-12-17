@@ -300,7 +300,12 @@ wg_send_keepalive (vlib_main_t * vm, wg_peer_t * peer)
     }
   else if (PREDICT_FALSE (state == SC_FAILED))
     {
-      wg_log_debug ("peer %wd: keepalive not encrypted, session is not valid", peer - wg_peer_pool);
+      wg_log_debug ("peer %wd: keepalive not encrypted, session is not valid, new handshake",
+		    peer - wg_peer_pool);
+      /* As the output node does for a data packet. No packet was sent, so
+       * without a handshake nothing starts the persistent keepalive timer
+       * again and a peer with no traffic stays down. */
+      wg_send_handshake (vm, peer, false);
       wg_peer_update_flags (peer - wg_peer_pool, WG_PEER_ESTABLISHED, false);
       ret = false;
       goto out;

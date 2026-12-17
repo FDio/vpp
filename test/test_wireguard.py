@@ -1404,6 +1404,49 @@ class TestWg(VirtualTimeMixin, VppTestCase):
         peer_1.remove_vpp_config()
         wg0.remove_vpp_config()
 
+    def test_wg_keepalive_expired_session(self):
+        """Persistent keepalive starts a handshake when the session expired"""
+        port = 12393
+
+        wg0 = VppWgInterface(self, self.pg1.local_ip4, port).add_vpp_config()
+        wg0.admin_up()
+        wg0.config_ip4()
+
+        self.pg_enable_capture(self.pg_interfaces)
+        self.pg_start()
+
+        peer_1 = VppWgPeer(
+            self,
+            wg0,
+            self.pg1.remote_ip4,
+            port + 1,
+            ["10.11.3.0/24"],
+            persistent_keepalive=25,
+        ).add_vpp_config()
+
+        # complete a handshake, the keepalive shows that the session is up
+        rx = self.pg1.get_capture(1, timeout=2)
+        resp = peer_1.consume_init(rx[0], self.pg1)
+        rxs = self.send_and_expect(self.pg1, [resp], self.pg1)
+        self.assertEqual(0, len(peer_1.decrypt_transport(rxs[0])))
+
+        # The remote end stops answering. The session expires after 180
+        # seconds and the handshake retries of the rekey end after 210, so
+        # after 400 seconds only the persistent keepalive is left to start a
+        # handshake.
+        self.pass_time(400, "the session expires")
+        self.pg_enable_capture(self.pg_interfaces)
+        rx = self.wait_for_captured_packet(self.pg1, timeout=60)
+
+        # the remote end answers again and the session comes back
+        peer_1.noise_reset()
+        resp = peer_1.consume_init(rx, self.pg1)
+        rxs = self.send_and_expect(self.pg1, [resp], self.pg1)
+        self.assertEqual(0, len(peer_1.decrypt_transport(rxs[0])))
+
+        peer_1.remove_vpp_config()
+        wg0.remove_vpp_config()
+
     def test_wg_peer_resp_ipv6(self):
         """Send handshake response IPv6 tunnel"""
         port = 12323
