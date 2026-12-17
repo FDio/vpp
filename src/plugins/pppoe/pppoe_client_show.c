@@ -6,6 +6,10 @@
  * Copyright (c) 2026 Jiajun Liang.
  *------------------------------------------------------------------
  */
+/*
+ * Modified 2026: consolidated into src/plugins/pppoe and adapted to the
+ * in-tree VPP plugin; see PROVENANCE.md.
+ */
 #include <stdint.h>
 #include <net/if.h>
 #include <sys/ioctl.h>

@@ -1,11 +1,11 @@
 ---
 name: PPPoE
-maintainer: Hongjun Ni <hongjun.ni@intel.com>
+maintainer: Jiajun Liang <3138947285@qq.com>, Nicolas FOURNIL <nicolas.fournil@gmail.com>
 features:
   - PPPoE Control Plane packet dispatch
   - PPPoE decapsulation
   - PPPoE encapsulation
-
-description: "PPP over Ethernet"
+  - PPPoE client discovery, session management and PPP control plane
+description: "PPP over Ethernet, access concentrator and client roles"
 state: production
 properties: [API, CLI, MULTITHREAD]
