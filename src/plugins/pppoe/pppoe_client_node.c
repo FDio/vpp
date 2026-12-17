@@ -5,6 +5,10 @@
  *
  * node.c: pppoe client related packet logic.
  */
+/*
+ * Modified 2026: consolidated into src/plugins/pppoe and adapted to the
+ * in-tree VPP plugin; see PROVENANCE.md.
+ */
 
 #include <vlib/vlib.h>
 

@@ -181,6 +181,7 @@ Codenomicon
 Colour
 combinatorial
 Comms
+concentrator
 condvar
 conf
 config
@@ -427,6 +428,7 @@ fooC
 foreach
 formatter
 Fortville
+Fournil
 frontend
 fs
 fsol
