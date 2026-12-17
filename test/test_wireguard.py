@@ -6,7 +6,7 @@ import base64
 import os
 import struct
 
-from hashlib import blake2s
+import hashlib
 from config import config
 from scapy.packet import Raw
 from scapy.layers.l2 import Ether
@@ -82,7 +82,9 @@ class VppWgInterface(VppInterface):
         self.public_key = self.private_key.public_key()
 
         # cookie related params
-        self.cookie_key = blake2s(b"cookie--" + self.public_key_bytes()).digest()
+        self.cookie_key = hashlib.blake2s(
+            b"cookie--" + self.public_key_bytes()
+        ).digest()
 
     def public_key_bytes(self):
         return public_key_bytes(self.public_key)
@@ -175,7 +177,9 @@ class VppWgPeer(VppObject):
         self.public_key = self.private_key.public_key()
 
         # cookie related params
-        self.cookie_key = blake2s(b"cookie--" + self.public_key_bytes()).digest()
+        self.cookie_key = hashlib.blake2s(
+            b"cookie--" + self.public_key_bytes()
+        ).digest()
         self.last_sent_cookie = None
         self.last_mac1 = None
         self.last_received_cookie = None
@@ -304,7 +308,7 @@ class VppWgPeer(VppObject):
 
         # generate cookie data
         changing_secret = get_random_bytes(32)
-        self.last_sent_cookie = blake2s(
+        self.last_sent_cookie = hashlib.blake2s(
             src + sport, digest_size=16, key=changing_secret
         ).digest()
 
@@ -366,14 +370,14 @@ class VppWgPeer(VppObject):
         p[WireguardInitiation].encrypted_timestamp = b[80:108]
 
         # generate the mac1 hash
-        mac_key = blake2s(b"mac1----" + self.itf.public_key_bytes()).digest()
-        mac1 = blake2s(bytes(p)[0:116], digest_size=16, key=mac_key).digest()
+        mac_key = hashlib.blake2s(b"mac1----" + self.itf.public_key_bytes()).digest()
+        mac1 = hashlib.blake2s(bytes(p)[0:116], digest_size=16, key=mac_key).digest()
         p[WireguardInitiation].mac1 = mac1
         self.last_mac1 = mac1
 
         # generate the mac2 hash
         if self.last_received_cookie:
-            mac2 = blake2s(
+            mac2 = hashlib.blake2s(
                 bytes(p)[0:132], digest_size=16, key=self.last_received_cookie
             ).digest()
             p[WireguardInitiation].mac2 = mac2
@@ -410,15 +414,17 @@ class VppWgPeer(VppObject):
         self.sender = init[WireguardInitiation].sender_index
 
         # validate the mac1 hash
-        mac_key = blake2s(b"mac1----" + public_key_bytes(self.public_key)).digest()
-        mac1 = blake2s(bytes(init)[0:-32], digest_size=16, key=mac_key).digest()
+        mac_key = hashlib.blake2s(
+            b"mac1----" + public_key_bytes(self.public_key)
+        ).digest()
+        mac1 = hashlib.blake2s(bytes(init)[0:-32], digest_size=16, key=mac_key).digest()
         self._test.assertEqual(init[WireguardInitiation].mac1, mac1)
 
         # validate the mac2 hash
         if is_mac2:
             self._test.assertNotEqual(init[WireguardInitiation].mac2, bytes([0] * 16))
             self._test.assertNotEqual(self.last_sent_cookie, None)
-            mac2 = blake2s(
+            mac2 = hashlib.blake2s(
                 bytes(init)[0:-16], digest_size=16, key=self.last_sent_cookie
             ).digest()
             self._test.assertEqual(init[WireguardInitiation].mac2, mac2)
@@ -432,14 +438,16 @@ class VppWgPeer(VppObject):
 
         # build the response
         b = self.noise.write_message()
-        mac_key = blake2s(b"mac1----" + public_key_bytes(self.itf.public_key)).digest()
+        mac_key = hashlib.blake2s(
+            b"mac1----" + public_key_bytes(self.itf.public_key)
+        ).digest()
         resp = Wireguard(message_type=2, reserved_zero=0) / WireguardResponse(
             sender_index=self.receiver_index,
             receiver_index=self.sender,
             unencrypted_ephemeral=b[0:32],
             encrypted_nothing=b[32:],
         )
-        mac1 = blake2s(bytes(resp)[:-32], digest_size=16, key=mac_key).digest()
+        mac1 = hashlib.blake2s(bytes(resp)[:-32], digest_size=16, key=mac_key).digest()
         resp[WireguardResponse].mac1 = mac1
         self.last_mac1 = mac1
 
@@ -663,8 +671,8 @@ class TestWg(VirtualTimeMixin, VppTestCase):
 
         # strip the macs and build a new packet
         init = b[0:-32]
-        mac_key = blake2s(b"mac1----" + public_key_bytes(pub)).digest()
-        init += blake2s(init, digest_size=16, key=mac_key).digest()
+        mac_key = hashlib.blake2s(b"mac1----" + public_key_bytes(pub)).digest()
+        init += hashlib.blake2s(init, digest_size=16, key=mac_key).digest()
         init += b"\x00" * 16
 
         act = Wireguard(init)

@@ -240,14 +240,12 @@ class TestBGP(VppTestCase):
         self.add_peers()
         self.wait_established()
 
+    @unittest.skipUnless(
+        config.build_non_fips_components,
+        "TCP-MD5 disabled by VPP_BUILD_NON_FIPS_COMPONENTS=OFF",
+    )
     def test_md5(self) -> None:
         """TCP-MD5 keys"""
-        # Python may use a different crypto provider, so probe VPP's hash engine.
-        md5_status = self.vapi.cli("test tcp md5-available").strip()
-        if md5_status == "MD5 unavailable":
-            self.skipTest("MD5 unavailable in VPP crypto engine")
-        self.assertEqual(md5_status, "MD5 available")
-
         key = "key algorithm tcp-md5 secret"
         self.add_peers(f"{key} bgp-secret", f"{key} bgp-secret")
         self.wait_established()

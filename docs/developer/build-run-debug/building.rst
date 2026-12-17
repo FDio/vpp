@@ -236,6 +236,43 @@ Use the following **make** command below to build the release version of FD.io V
 
     $ make build-release
 
+Building on a FIPS-enabled system
+---------------------------------
+
+``VPP_BUILD_NON_FIPS_COMPONENTS`` defaults to ``ON``. Set it to ``OFF`` to omit
+components and test scenarios that require algorithms unavailable in the
+supported FIPS environment:
+
+.. code-block:: console
+
+    $ make build-release VPP_EXTRA_CMAKE_ARGS="-DVPP_BUILD_NON_FIPS_COMPONENTS=OFF"
+    $ make test VPP_EXTRA_CMAKE_ARGS="-DVPP_BUILD_NON_FIPS_COMPONENTS=OFF" EXTENDED_TESTS=0
+
+For a debug build, use ``make build`` and ``make test-debug`` with the same
+CMake argument. The configure summary reports the setting and omitted plugins.
+
+The compatibility setting currently omits WireGuard, whose protocol requires
+BLAKE2s, Curve25519 and ChaCha20-Poly1305. TCP, BGP, IPsec, BFD and the OpenSSL,
+native and ipsecmb crypto engines remain available. Only test scenarios that
+require excluded or unavailable primitives are skipped. The setting disables
+MD5-specific TCP and BGP scenarios without runtime MD5 probes. The default
+ON setting does not automatically skip tests based on the active FIPS policy;
+use OFF explicitly when testing on a FIPS-enabled system. IKEv2 keeps
+PSK and SHA-2 signature scenarios enabled, while cases requiring legacy
+RSA-SHA1 signing or ChaCha20-Poly1305 are omitted.
+
+The build generates ``vpp_test_config.json`` for the test runner, so ordinary
+``make test`` automatically follows the selected build profile and skips tests
+for plugins that were not built. Existing plugin selectors and test exclusions
+remain supported. Reconfigure and install after changing the option; the
+installer removes stale plugin binaries omitted by the compatibility setting.
+
+The operating system's OpenSSL FIPS provider and policy must already be
+configured. This is a build compatibility option, not a claim that VPP or all
+its crypto engines are FIPS validated. Validation applies to a cryptographic
+module and its approved operating mode; see `NIST CMVP guidance
+<https://csrc.nist.gov/projects/cryptographic-module-validation-program/validated-modules/caveats>`_.
+
 Installing External Dependencies
 -------------------------------------------
 At this point, there are still some VPP external dependencies left to install. They could be installed

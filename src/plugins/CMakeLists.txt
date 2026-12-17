@@ -21,6 +21,29 @@ set(VPP_EXCLUDED_PLUGINS
   STRING "Comma-separated list of core plugins excluded from packaging and tests"
 )
 
+# Keep test discovery aligned with the components that were actually built.
+function(vpp_write_test_config all_plugins built_plugins)
+  set(_excluded ${all_plugins})
+  list(REMOVE_DUPLICATES _excluded)
+  if(built_plugins)
+    list(REMOVE_ITEM _excluded ${built_plugins})
+  endif()
+  string(REPLACE "-" "_" _excluded "${_excluded}")
+  list(SORT _excluded)
+  set(_excluded_json "")
+  if(_excluded)
+    list(JOIN _excluded "\", \"" _excluded_json)
+    set(_excluded_json "\"${_excluded_json}\"")
+  endif()
+  if(VPP_BUILD_NON_FIPS_COMPONENTS)
+    set(_non_fips true)
+  else()
+    set(_non_fips false)
+  endif()
+  file(WRITE "${CMAKE_BINARY_DIR}/vpp_test_config.json"
+    "{\n  \"build_non_fips_components\": ${_non_fips},\n  \"excluded_plugins\": [${_excluded_json}]\n}\n")
+endfunction()
+
 # Parse plugin selection lists.
 set(VPP_PLUGINS_FILTER "")
 set(VPP_PLUGINS_EXCLUDE "")
@@ -45,6 +68,8 @@ foreach(f ${_vpp_plugin_cmake_files})
   if(NOT _vpp_plugin_names)
     string(REPLACE "_" "-" _vpp_plugin_names ${_vpp_plugin_dir})
   endif()
+  list(APPEND _vpp_all_plugin_names ${_vpp_plugin_names})
+  set(_vpp_dir_plugins_${_vpp_plugin_dir} ${_vpp_plugin_names})
   foreach(_name ${_vpp_plugin_names})
     vpp_add_select_targets(plugin ${_name} ${_name} "${VPP_PLUGINS}" "${VPP_EXCLUDED_PLUGINS}" "")
   endforeach()
@@ -55,9 +80,27 @@ foreach(f ${_vpp_plugin_cmake_files})
   endif()
 endforeach()
 
+# WireGuard requires BLAKE2s, Curve25519 and ChaCha20-Poly1305. Omit it
+# before its dependency checks, while leaving configurable crypto users enabled.
+set(_vpp_non_fips_plugin_dirs wireguard)
+if(NOT VPP_BUILD_NON_FIPS_COMPONENTS)
+  foreach(dir IN LISTS _vpp_non_fips_plugin_dirs)
+    message(STATUS "Skipping ${dir}: VPP_BUILD_NON_FIPS_COMPONENTS=OFF")
+    foreach(_name ${_vpp_dir_plugins_${dir}})
+      string(REPLACE "-" "_" _name_c ${_name})
+      # Reconfiguring ON -> OFF must not leave a loadable stale plugin.
+      file(REMOVE "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}/vpp_plugins/${_name_c}_plugin.so")
+      install(CODE
+        "file(REMOVE \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${VPP_LIBRARY_DIR}/vpp_plugins/${_name_c}_plugin.so\")"
+        COMPONENT vpp-plugin-core)
+    endforeach()
+  endforeach()
+endif()
+
 # Allow explicit disable without scanning subdirs.
 if(VPP_PLUGINS STREQUAL "none")
   message(STATUS "VPP plugins explicitly disabled")
+  vpp_write_test_config("${_vpp_all_plugin_names}" "")
   return()
 endif()
 
@@ -96,6 +139,14 @@ FILE(GLOB files RELATIVE
 
 foreach (f ${files})
   get_filename_component(dir ${f} DIRECTORY)
+  if(NOT VPP_BUILD_NON_FIPS_COMPONENTS AND dir IN_LIST _vpp_non_fips_plugin_dirs)
+    foreach(_property VPP_PLUGINS_FILTER VPP_PLUGINS_EXCLUDE)
+      get_property(_pending GLOBAL PROPERTY ${_property})
+      list(REMOVE_ITEM _pending ${_vpp_dir_plugins_${dir}})
+      set_property(GLOBAL PROPERTY ${_property} "${_pending}")
+    endforeach()
+    continue()
+  endif()
   add_subdirectory(${dir})
 endforeach()
 
@@ -104,6 +155,7 @@ get_property(VPP_PLUGINS_LIST GLOBAL PROPERTY VPP_PLUGINS_LIST)
 list(REMOVE_DUPLICATES VPP_PLUGINS_LIST)
 list(SORT VPP_PLUGINS_LIST)
 set(VPP_PLUGINS_LIST ${VPP_PLUGINS_LIST} PARENT_SCOPE)
+vpp_write_test_config("${_vpp_all_plugin_names}" "${VPP_PLUGINS_LIST}")
 
 # Fail if any requested plugins were not found/registered.
 get_property(_vpp_plugins_filter GLOBAL PROPERTY VPP_PLUGINS_FILTER)

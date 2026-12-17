@@ -265,6 +265,9 @@ endif()
 option(VPP_LIBVNET_HIDDEN_VISIBILITY
   "Build libvnet with hidden visibility and explicit exports" ON)
 
+option(VPP_BUILD_NON_FIPS_COMPONENTS
+  "Build components and test scenarios requiring crypto unavailable in FIPS mode" ON)
+
 ##############################################################################
 # sanitizers
 ##############################################################################
@@ -584,6 +587,7 @@ pr("Multiarch variants" ${MARCH_VARIANTS_NAMES})
 pr("Plugins" ${VPP_PLUGINS_LIST})
 pr("Drivers" ${VPP_DRIVERS_LIST})
 pr("Crypto engines" ${VPP_CRYPTO_ENGINES_LIST})
+pr("Non-FIPS components" ${VPP_BUILD_NON_FIPS_COMPONENTS})
 pr("Tools" ${VPP_TOOLS_LIST})
 pr("Tests" ${VPP_TESTS_LIST})
 get_property(_vpp_clang_plugin GLOBAL PROPERTY VPP_CLANG_PLUGIN_ENABLED)

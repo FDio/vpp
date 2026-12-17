@@ -916,6 +916,8 @@ def is_sa_init_or_misc(p):
 class IkePeer(VppTestCase):
     """common class for initiator and responder"""
 
+    non_fips_crypto = None
+
     # peer requests transport mode with N(USE_TRANSPORT_MODE)
     use_transport_mode = False
     # protect a GRE interface instead of the automatically created ipip one
@@ -1114,6 +1116,11 @@ class IkePeer(VppTestCase):
 
     def setUp(self):
         super(IkePeer, self).setUp()
+        if not config.build_non_fips_components and self.non_fips_crypto:
+            self.skipTest(
+                f"{self.non_fips_crypto} disabled by "
+                "VPP_BUILD_NON_FIPS_COMPONENTS=OFF"
+            )
         # capture times of the copies of each request of VPP
         self.vpp_requests = {}
         self.config_tc()
@@ -4991,6 +4998,8 @@ class TestResponderVrf(TestResponderPsk, Ikev2Params):
 class TestResponderRsaSign(TemplateResponder, Ikev2Params):
     """test ikev2 responder - cert based auth"""
 
+    non_fips_crypto = "RSA-SHA1 signing"
+
     vpp_worker_count = 2
 
     def config_tc(self):
@@ -5072,6 +5081,8 @@ class TestResponderPeerCA(PeerCA, TestResponderRsaSign):
 class TestResponderPeerCARejected(PeerCA, TestResponderRsaSign):
     """A certificate for another identity is rejected; base of the cases
     the responder answers with AUTHENTICATION_FAILED"""
+
+    non_fips_crypto = None
 
     cert_dns = "other.example.com"
 
@@ -5211,6 +5222,8 @@ class TestAES_CBC_128_SHA256_128_MODP3072_ESP_CHACHA20_POLY1305(
     IKE:AES_CBC_128_SHA256_128,DH=modp3072 ESP:CHACHA20_POLY1305
     """
 
+    non_fips_crypto = "ChaCha20-Poly1305"
+
     vpp_worker_count = 2
 
     def config_tc(self):
@@ -5257,6 +5270,8 @@ class Test_IKE_CHACHA20_POLY1305_256(TemplateResponder, Ikev2Params):
     """
     IKE:CHACHA20_POLY1305_256
     """
+
+    non_fips_crypto = "ChaCha20-Poly1305"
 
     IKE_NODE_SUFFIX = "ip6"
     vpp_worker_count = 2
@@ -5762,6 +5777,8 @@ class TestInitiatorUnusableSigningKey(TemplateInitiator, Ikev2Params):
 class TestResponderUnusableSigningKey(TestResponderRsaSign):
     """A local key that cannot sign makes the responder fail authentication."""
 
+    non_fips_crypto = None
+
     def tearDown(self):
         super(IkePeer, self).tearDown()
         self.p.remove_vpp_config()
@@ -5864,6 +5881,8 @@ class TestInitiatorLocalCert(TestInitiatorDigitalSignature):
 class TestInitiatorDigitalSignatureNoNotify(TestInitiatorDigitalSignature):
     """An initiator rejects a method 14 answer from a responder that sent no notify."""
 
+    non_fips_crypto = "RSA-SHA1 signing"
+
     def config_tc(self):
         super().config_tc()
         self.sa.sig_hashes = None
@@ -5895,6 +5914,8 @@ class TestInitiatorDigitalSignatureNoNotify(TestInitiatorDigitalSignature):
 class TestResponderDigitalSignatureRejected(TestResponderRsaSign):
     """Method 14 with a signature of another key is rejected; base of the
     cases the responder must answer with AUTHENTICATION_FAILED."""
+
+    non_fips_crypto = None
 
     vpp_worker_count = 0
     sig_hashes = b"\x00\x02\x00\x03\x00\x04"
@@ -6013,6 +6034,8 @@ class TestResponderRsaSignAfterNotify(TestResponderRsaSign):
 
 class TestResponderSigHashesOddLength(TestResponderRsaSign):
     """A SIGNATURE_HASH_ALGORITHMS list of odd length is a malformed request."""
+
+    non_fips_crypto = None
 
     vpp_worker_count = 0
 
@@ -6158,6 +6181,8 @@ class TestResponderInitRetransmit(TemplateResponder, Ikev2Params):
 
 class TestResponderDigitalSignature(TestResponderRsaSign):
     """RFC 7427: after both ends announce hashes, both sign with method 14."""
+
+    non_fips_crypto = None
 
     vpp_worker_count = 0
 

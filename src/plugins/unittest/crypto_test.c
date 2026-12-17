@@ -847,6 +847,9 @@ crypto_test_hash_op_supported (vnet_crypto_engine_id_t engine,
   vnet_crypto_handler_type_t ht;
   vnet_crypto_hash_alg_t hash_alg;
 
+  if (!crypto_test_fips_alg_supported (r->alg))
+    return 0;
+
   hash_alg = crypto_test_get_hash_alg (r->alg);
   if (hash_alg == VNET_CRYPTO_HASH_ALG_NONE || r->hash.length == 0)
     return 0;
@@ -1015,6 +1018,8 @@ crypto_test_op_supported (vnet_crypto_engine_id_t engine, unittest_crypto_test_r
   vnet_crypto_handler_type_t ht;
   vnet_crypto_engine_t *e = vec_elt_at_index (cm->engines, engine);
 
+  if (!crypto_test_fips_alg_supported (r->alg))
+    return 0;
   if (!vnet_crypto_alg_has_op_type (r->alg, type))
     return 0;
   if (!crypto_test_reg_has_op_type (r, type))
@@ -1718,8 +1723,11 @@ test_crypto_engine (vlib_main_t *vm, crypto_test_main_t *tm, vnet_crypto_engine_
     {
       int used = 0;
 
-      if (!crypto_test_reg_matches_alg (tm, r))
+      if (!crypto_test_reg_matches_alg (tm, r) || !crypto_test_fips_alg_supported (r->alg))
 	{
+	  if (crypto_test_reg_matches_alg (tm, r))
+	    vlib_log_notice (log.class, "SKIP: %s (unavailable under OpenSSL FIPS policy)",
+			     r->name);
 	  r = r->next;
 	  continue;
 	}
@@ -1891,8 +1899,11 @@ test_crypto (vlib_main_t *vm, crypto_test_main_t *tm)
 
   while (r)
     {
-      if (!crypto_test_reg_matches_alg (tm, r))
+      if (!crypto_test_reg_matches_alg (tm, r) || !crypto_test_fips_alg_supported (r->alg))
 	{
+	  if (crypto_test_reg_matches_alg (tm, r))
+	    vlib_log_notice (log.class, "SKIP: %s (unavailable under OpenSSL FIPS policy)",
+			     r->name);
 	  r = r->next;
 	  continue;
 	}
@@ -2396,8 +2407,11 @@ test_crypto_async_engine (vlib_main_t *vm, crypto_test_main_t *tm, vnet_crypto_e
 
   while (r)
     {
-      if (!crypto_test_reg_matches_alg (tm, r))
+      if (!crypto_test_reg_matches_alg (tm, r) || !crypto_test_fips_alg_supported (r->alg))
 	{
+	  if (crypto_test_reg_matches_alg (tm, r))
+	    vlib_log_notice (log.class, "SKIP: %s (unavailable under OpenSSL FIPS policy)",
+			     r->name);
 	  r = r->next;
 	  continue;
 	}
@@ -2731,6 +2745,12 @@ test_crypto_leak_fn (vlib_main_t *vm)
 
   for (i = 0; i < LEAK_TEST_N_ALGS; i++)
     {
+      if (!crypto_test_fips_alg_supported (algs[i]))
+	{
+	  vlib_cli_output (vm, "SKIP: %s (unavailable under OpenSSL FIPS policy)",
+			   crypto_main.algs[algs[i]].name);
+	  continue;
+	}
       err = leak_test_run_alg (vm, algs[i]);
       if (err)
 	return err;

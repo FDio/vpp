@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
 
 import unittest
+import json
+
+from config import config
+from crypto_fips import require_fips_crypto, require_fips_esp
+
+from vpp_papi_provider import CliFailedCommandError
 
 from asfframework import VppAsfTestCase, VppTestRunner
 
@@ -27,6 +33,40 @@ class TestCrypto(VppAsfTestCase):
         if error:
             self.logger.critical(error)
         self.assertEqual("OK", error.strip())
+
+    def test_crypto_fips_capabilities(self) -> None:
+        """FIPS capability reporting and strict command parsing."""
+        capabilities = json.loads(self.vapi.cli("test crypto fips"))
+        self.assertIsInstance(capabilities["enabled"], bool)
+        self.assertEqual(
+            capabilities["build_non_fips_components"], config.build_non_fips_components
+        )
+        self.assertTrue(capabilities["ciphers"]["AES-128-GCM"])
+        self.assertTrue(capabilities["digests"]["SHA256"])
+        if capabilities["enabled"] or not capabilities["build_non_fips_components"]:
+            self.assertFalse(capabilities["digests"]["MD5"])
+            self.assertFalse(capabilities["ciphers"]["CHACHA20-POLY1305"])
+        with self.assertRaises(CliFailedCommandError):
+            self.vapi.cli("test crypto fips invalid")
+
+    def test_crypto_build_profile(self) -> None:
+        """Only the explicit compatibility profile enables primitive skips."""
+        md5_esp = {
+            "scapy-crypto": "AES-CBC",
+            "key": bytes(16),
+            "scapy-integ": "HMAC-MD5-96",
+        }
+        if not config.build_non_fips_components:
+            with self.assertRaises(unittest.SkipTest):
+                require_fips_crypto(self, digest="MD5")
+            with self.assertRaises(unittest.SkipTest):
+                require_fips_esp(self, md5_esp)
+        else:
+            try:
+                require_fips_crypto(self, digest="MD5")
+                require_fips_esp(self, md5_esp)
+            except unittest.SkipTest as error:
+                self.fail(f"The default build must not add crypto skips: {error}")
 
     def test_crypto_leak(self):
         """Crypto ctx key_data ADD/REMOVE accounting regression"""

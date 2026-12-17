@@ -17,6 +17,7 @@ from scapy.fields import (
 from vpp_object import VppObject
 from util import NumericConstant
 from vpp_papi import VppEnum
+from crypto_fips import require_fips_crypto
 
 BFD_UDP_SH_PORT = 3784
 BFD_UDP_MH_PORT = 4784
@@ -383,8 +384,17 @@ class VppBFDUDPSession(VppObject):
     def is_tunnel(self):
         return self._is_tunnel
 
+    def _require_auth(self, key: VppBFDAuthKey | None) -> None:
+        """Guard authenticated sessions while preserving key-only API tests."""
+        if key and key.auth_type in (
+            BFDAuthType.keyed_sha1,
+            BFDAuthType.meticulous_keyed_sha1,
+        ):
+            require_fips_crypto(self.test, digest="SHA1")
+
     def activate_auth(self, key, bfd_key_id=None, delayed=False):
         """activate authentication for this session"""
+        self._require_auth(key)
         self._bfd_key_id = bfd_key_id if bfd_key_id else randint(0, 255)
         self._sha1_key = key
         conf_key_id = self._sha1_key.conf_key_id
@@ -430,6 +440,7 @@ class VppBFDUDPSession(VppObject):
         )
 
     def add_vpp_config(self):
+        self._require_auth(self._sha1_key)
         bfd_key_id = self._bfd_key_id if self._sha1_key else None
         conf_key_id = self._sha1_key.conf_key_id if self._sha1_key else None
         is_authenticated = True if self._sha1_key else False
@@ -449,6 +460,7 @@ class VppBFDUDPSession(VppObject):
     def upd_vpp_config(
         self, detect_mult=None, desired_min_tx=None, required_min_rx=None
     ):
+        self._require_auth(self._sha1_key)
         if desired_min_tx:
             self._desired_min_tx = desired_min_tx
         if required_min_rx:

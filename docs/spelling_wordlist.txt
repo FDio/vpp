@@ -168,6 +168,7 @@ Clib
 CLNP
 cmake
 Cmake
+CMake
 CMakeLists
 cmd
 Cn
@@ -406,6 +407,7 @@ fifo
 fifos
 filesystem
 filsfils
+fips
 fixup
 flavours
 flowendns
@@ -654,6 +656,7 @@ Lemay
 len
 libbpf
 libc
+libcrypto
 libdir
 libfoo
 libibverb
