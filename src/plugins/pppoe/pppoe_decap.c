@@ -14,7 +14,8 @@
  *   - an interface with configured PPPoE clients -> client branch: validate
  *     against the shared session table and feed the pppox/IP stack;
  *   - anything else -> access concentrator branch: decap a subscriber
- *     session, or punt discovery/control to pppoe-cp-dispatch.
+ *     session; discovery and control traffic goes to the shared
+ *     pppoe-discovery-input node on the main thread.
  *
  * Both roles share pem->session_table (16-byte key carrying a role byte),
  * so an AC entry and a client entry can never alias.
@@ -119,6 +120,34 @@ pppoe_input_normalize_l2 (vlib_main_t *vm, vlib_buffer_t *b, ethernet_header_t *
   return 0;
 }
 
+/* Hand a slow-path frame to the main-thread discovery/control-plane node.
+ * Returns the PPPoE error code (0 on success).  Whenever the handoff queue
+ * takes ownership - enqueued, or dropped and freed because the queue is
+ * full - the buffer must not be touched or enqueued by the caller. */
+static_always_inline u32
+pppoe_input_handoff_discovery (vlib_main_t *vm, vlib_node_runtime_t *node, u32 bi,
+			       pppoe_input_result_t *r)
+{
+  pppoeclient_main_t *pcm = &pppoeclient_main;
+
+  if (PREDICT_FALSE (pcm->discovery_fq_index == ~0))
+    return PPPOE_ERROR_HANDOFF_DROP;
+
+  if (PREDICT_FALSE (
+	vlib_buffer_enqueue_to_single_thread (vm, node, pcm->discovery_fq_index, &bi, 0, 1) == 0))
+    {
+      /* The handoff queue freed the buffer when congested: the caller must
+       * not enqueue the same index to the drop node. */
+      r->already_sent = 1;
+      r->next = PPPOE_INPUT_NEXT_DROP;
+      return PPPOE_ERROR_HANDOFF_DROP;
+    }
+
+  r->already_sent = 1;
+  r->next = PPPOE_INPUT_NEXT_DROP;
+  return 0;
+}
+
 static_always_inline void
 pppoe_input_one (vlib_main_t *vm, vlib_node_runtime_t *node, u32 bi, vlib_buffer_t *b,
 		 pppoe_input_result_t *r)
@@ -184,26 +213,7 @@ pppoe_input_one (vlib_main_t *vm, vlib_node_runtime_t *node, u32 bi, vlib_buffer
 	{
 	  /* Discovery (PADI/PADO/PADR/PADS/PADT) always runs on the main
 	   * thread so the control-plane state machine never races. */
-	  if (PREDICT_FALSE ((b->flags & VLIB_BUFFER_NEXT_PRESENT) &&
-			     b->current_length < sizeof (*pppoe) + VLIB_BUFFER_MIN_CHAIN_SEG_SIZE &&
-			     vlib_buffer_chain_linearize (vm, b) == 0))
-	    {
-	      error = PPPOE_ERROR_BAD_LENGTH;
-	      goto out;
-	    }
-	  if (PREDICT_TRUE (pcm->discovery_fq_index != ~0))
-	    {
-	      if (vlib_buffer_enqueue_to_single_thread (vm, node, pcm->discovery_fq_index, &bi, 0,
-							1) == 0)
-		{
-		  error = PPPOE_ERROR_HANDOFF_DROP;
-		  goto out;
-		}
-	      r->already_sent = 1;
-	      next = PPPOE_INPUT_NEXT_DROP; /* unused, buffer moved */
-	      goto out;
-	    }
-	  error = PPPOE_ERROR_HANDOFF_DROP;
+	  error = pppoe_input_handoff_discovery (vm, node, bi, r);
 	  goto out;
 	}
 
@@ -219,12 +229,13 @@ pppoe_input_one (vlib_main_t *vm, vlib_node_runtime_t *node, u32 bi, vlib_buffer
       goto out;
     }
 
-  /* Access concentrator role.  Discovery and any non-IP session payload
-   * (LCP/PAP/CHAP/...) are handed to the control-plane dispatcher, which
-   * learns the subscriber MAC and punts to the configured cp interface. */
-  if (pppoe->code != PPPOE_SESSION_DATA)
+  /* Access concentrator role.  Frames from the control-plane interface
+   * (pppd replies) and all discovery/control traffic run on the main
+   * thread in the shared discovery node; only subscriber session data is
+   * decapsulated here. */
+  if (rx_sw_if_index == pem->cp_if_index || pppoe->code != PPPOE_SESSION_DATA)
     {
-      next = PPPOE_INPUT_NEXT_CP_INPUT;
+      error = pppoe_input_handoff_discovery (vm, node, bi, r);
       goto out;
     }
 
@@ -250,7 +261,7 @@ pppoe_input_one (vlib_main_t *vm, vlib_node_runtime_t *node, u32 bi, vlib_buffer
   ppp_proto = pppoe_ppp_proto (pppoe);
   if (ppp_proto != PPP_PROTOCOL_ip4 && ppp_proto != PPP_PROTOCOL_ip6)
     {
-      next = PPPOE_INPUT_NEXT_CP_INPUT;
+      error = pppoe_input_handoff_discovery (vm, node, bi, r);
       goto out;
     }
 
