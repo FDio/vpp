@@ -91,8 +91,14 @@ vlib_buffer_push_ip4_custom (vlib_main_t *vm, vlib_buffer_t *b,
   ip4_header_set_ecn (ih, 0);
   ih->length = clib_host_to_net_u16 (vlib_buffer_length_in_chain (vm, b));
 
-  /* No fragments */
-  ih->flags_and_fragment_offset = is_df ? clib_host_to_net_u16 (IP_DF) : 0;
+  /* No fragments. Atomic datagrams can use a fixed id, RFC 6864 */
+  if (is_df)
+    {
+      ih->fragment_id = 0;
+      ih->flags_and_fragment_offset = clib_host_to_net_u16 (IP_DF);
+    }
+  else
+    ih->flags_and_fragment_offset = 0;
   ih->ttl = 255;
   ih->protocol = proto;
   ih->src_address.as_u32 = src->as_u32;
