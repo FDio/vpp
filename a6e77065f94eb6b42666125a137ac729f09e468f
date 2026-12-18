@@ -16,6 +16,24 @@
       "message": "hello, found memory trace issue with internal data reallocation in wrong heap, i made test which reproduce this issue and possible fix by using main heap, please look at",
       "revId": "a6e77065f94eb6b42666125a137ac729f09e468f",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "9ee352df_9ecab1b8",
+        "filename": "src/vppinfra/mem_trace.c",
+        "patchSetId": 5
+      },
+      "lineNbr": 65,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-18T15:59:22Z",
+      "side": 1,
+      "message": "A standalone caller can create a heap over its own mapping and enable tracing without calling `clib_mem_init()`. Its first traced allocation now aborts because the global main heap is unset.\n\nCould we set `tm-\u003emetadata_heap` under the trace lock on the first enable, using the main heap if initialized and the traced heap otherwise? In `get` and `put`, use `clib_mem_set_heap(tm-\u003emetadata_heap)` to save the previous heap and restore it after the metadata work. On disable, free the metadata on that same heap before clearing the field. The heap choice runs once per session, so it can use a plain conditional.",
+      "tag": "prview:6d2db947890a66585a7e1d7adf4d1b61:a6e77065f94eb6b42666125a137ac729f09e468f",
+      "revId": "a6e77065f94eb6b42666125a137ac729f09e468f",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
