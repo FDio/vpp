@@ -225,8 +225,9 @@ class TestAfPacketChecksum(TestVPPInterfacesQemu, VppTestCase):
             text=True,
         )
         try:
+            # python can take seconds to start on a loaded runner
             self.assertTrue(
-                select.select([server.stdout], [], [], 5)[0], "Server not ready"
+                select.select([server.stdout], [], [], 30)[0], "Server not ready"
             )
             self.assertEqual(server.stdout.readline().strip(), "ready")
             before = self.checksum_counters()
