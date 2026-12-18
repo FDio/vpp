@@ -414,6 +414,11 @@ class TestVlibClockAdjust(VppTestCase):
             "clock-adjust-second", self, self.vapi_response_timeout
         )
         second.connect()
+        # 500 s of virtual time take about 0.4 s in a release build, which
+        # leaves time for the second message, but more than the default
+        # response timeout of 5 s in a debug build
+        first = VppPapiProvider("clock-adjust-first", self, 60)
+        first.connect()
         reply = {}
         error = {}
 
@@ -427,11 +432,12 @@ class TestVlibClockAdjust(VppTestCase):
         sender = threading.Thread(target=send_second)
         sender.start()
         try:
-            r = self.vapi.cli_return_response("set clock adjust 500")
+            r = first.cli_return_response("set clock adjust 500")
             self.assertEqual(r.retval, 0, "set clock adjust failed")
         finally:
             sender.join(timeout=self.vapi_response_timeout + 5)
             second.disconnect()
+            first.disconnect()
 
         self.assertFalse(error, f"second API message failed: {error}")
         self.assertIn("reply", reply, "second API reply did not arrive")
