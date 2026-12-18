@@ -16,6 +16,24 @@
       "message": "why is this removed?",
       "revId": "b33bbcc92bfd8a31b2a10bc7c380ec0ac69b6f6e",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "205f3174_0eb40bb0",
+        "filename": "src/plugins/unittest/tcp/tcp_ao_test.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 697,
+      "author": {
+        "id": 3121
+      },
+      "writtenOn": "2026-12-18T19:25:14Z",
+      "side": 0,
+      "message": "I added the probe to automatically skip TCP-MD5 scenarios when MD5 was unavailable, **before we had an explicit FIPS build option**. This patch replaces that behavior with `VPP_BUILD_NON_FIPS_COMPONENTS`: `ON` by **default**, or `OFF` to **explicitly skip incompatible scenarios on FIPS builds**.\n\nKeeping the probe would add another skip condition and allow MD5 tests to be skipped even with the option `ON`. Removing it reduces maintenance and keeps the build option as the single control for these compatibility skips.",
+      "parentUuid": "9f577fde_830f2754",
+      "revId": "b33bbcc92bfd8a31b2a10bc7c380ec0ac69b6f6e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
