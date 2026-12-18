@@ -107,6 +107,15 @@ MACRO_FORMAT (auth_method)
 #define _(v,f,str) else if (unformat (input, str)) *r = IKEV2_ID_TYPE_##f;
   MACRO_UNFORMAT (id_type)
 #undef _
+#define _(v, f, str)                                                                               \
+  case IKEV2_PPK_ID_TYPE_##f:                                                                      \
+    t = str;                                                                                       \
+    break;
+  MACRO_FORMAT (ppk_id_type)
+#undef _
+#define _(v, f, str) else if (unformat (input, str)) *r = IKEV2_PPK_ID_TYPE_##f;
+  MACRO_UNFORMAT (ppk_id_type)
+#undef _
 #define _(v,f,str) case IKEV2_TRANSFORM_ENCR_TYPE_##f: t = str; break;
   MACRO_FORMAT (transform_encr_type)
 #undef _

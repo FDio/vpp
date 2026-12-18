@@ -434,6 +434,87 @@ ikev2_sa_rekey_free (ikev2_sa_rekey_t *sr)
 }
 
 static void
+ikev2_vec_zero_free (u8 **v)
+{
+  if (*v)
+    {
+      clib_memset (*v, 0, vec_len (*v));
+      vec_free (*v);
+    }
+}
+
+static int
+ikev2_has_any_ppk_profile (void)
+{
+  ikev2_main_t *km = &ikev2_main;
+  ikev2_profile_t *p;
+
+  pool_foreach (p, km->profiles)
+    {
+      if (p->ppk.enabled)
+	return 1;
+    }
+  return 0;
+}
+
+static int
+ikev2_ppk_match (const ikev2_ppk_t *ppk, u8 id_type, const u8 *id)
+{
+  if (!ppk->enabled || ppk->id_type != id_type)
+    return 0;
+  if (vec_len (ppk->id) != vec_len (id))
+    return 0;
+  if (vec_len (id) == 0)
+    return 1;
+  return !clib_memcmp (ppk->id, id, vec_len (id));
+}
+
+static u8 *
+ikev2_ppk_derive_key (ikev2_sa_transform_t *tr_prf, u8 *ppk, u8 *sk_prime)
+{
+  if (!tr_prf || !ppk || !sk_prime || vec_len (sk_prime) == 0)
+    return 0;
+
+  u8 *out = ikev2_calc_prfplus (tr_prf, ppk, sk_prime, vec_len (sk_prime));
+  if (!out || vec_len (out) < vec_len (sk_prime))
+    {
+      ikev2_vec_zero_free (&out);
+      return 0;
+    }
+  vec_set_len (out, vec_len (sk_prime));
+  return out;
+}
+
+static int
+ikev2_apply_ppk_keys (ikev2_sa_t *sa, u8 *ppk)
+{
+  ikev2_sa_transform_t *tr_prf =
+    ikev2_sa_get_td_for_type (sa->r_proposals, IKEV2_TRANSFORM_TYPE_PRF);
+  if (!tr_prf || !ppk || !sa->sk_d || !sa->sk_pi || !sa->sk_pr)
+    return -1;
+
+  u8 *sk_d = ikev2_ppk_derive_key (tr_prf, ppk, sa->sk_d);
+  u8 *sk_pi = ikev2_ppk_derive_key (tr_prf, ppk, sa->sk_pi);
+  u8 *sk_pr = ikev2_ppk_derive_key (tr_prf, ppk, sa->sk_pr);
+
+  if (!sk_d || !sk_pi || !sk_pr)
+    {
+      ikev2_vec_zero_free (&sk_d);
+      ikev2_vec_zero_free (&sk_pi);
+      ikev2_vec_zero_free (&sk_pr);
+      return -1;
+    }
+
+  ikev2_vec_zero_free (&sa->sk_d);
+  ikev2_vec_zero_free (&sa->sk_pi);
+  ikev2_vec_zero_free (&sa->sk_pr);
+  sa->sk_d = sk_d;
+  sa->sk_pi = sk_pi;
+  sa->sk_pr = sk_pr;
+  return 0;
+}
+
+static void
 ikev2_sa_free_all_vec (ikev2_sa_t * sa)
 {
   vec_free (sa->i_nonce);
@@ -447,13 +528,20 @@ ikev2_sa_free_all_vec (ikev2_sa_t * sa)
   ikev2_sa_free_proposal_vector (&sa->r_proposals);
   ikev2_sa_free_proposal_vector (&sa->i_proposals);
 
-  vec_free (sa->sk_d);
-  vec_free (sa->sk_ai);
-  vec_free (sa->sk_ar);
-  vec_free (sa->sk_ei);
-  vec_free (sa->sk_er);
-  vec_free (sa->sk_pi);
-  vec_free (sa->sk_pr);
+  ikev2_vec_zero_free (&sa->sk_d);
+  ikev2_vec_zero_free (&sa->sk_ai);
+  ikev2_vec_zero_free (&sa->sk_ar);
+  ikev2_vec_zero_free (&sa->sk_ei);
+  ikev2_vec_zero_free (&sa->sk_er);
+  ikev2_vec_zero_free (&sa->sk_pi);
+  ikev2_vec_zero_free (&sa->sk_pr);
+
+  vec_free (sa->ppk_id);
+  ikev2_vec_zero_free (&sa->ppk_secret);
+  vec_free (sa->no_ppk_auth);
+  ikev2_vec_zero_free (&sa->sk_d_no_ppk);
+  ikev2_vec_zero_free (&sa->sk_pi_no_ppk);
+  ikev2_vec_zero_free (&sa->sk_pr_no_ppk);
 
   vec_free (sa->i_id.data);
   vec_free (sa->r_id.data);
@@ -644,6 +732,14 @@ ikev2_complete_sa_data (ikev2_sa_t * sa, ikev2_sa_t * sai)
   sa->ipsec_over_udp_port = sai->ipsec_over_udp_port;
   sa->dst_port = sai->dst_port;
   sa->sw_if_index = sai->sw_if_index;
+  /* PPK is active only if initiator requested it (sai->use_ppk) AND responder
+   * echoed N(USE_PPK) in IKE_SA_INIT response (parsed into sa->use_ppk). */
+  u8 responder_use_ppk = sa->use_ppk;
+  sa->use_ppk = (responder_use_ppk && sai->use_ppk) ? 1 : 0;
+  sa->ppk_mandatory = sai->ppk_mandatory;
+  sa->ppk_id_type = sai->ppk_id_type;
+  sa->ppk_id = _ (sai->ppk_id);
+  sa->ppk_secret = _ (sai->ppk_secret);
 #undef _
 
 
@@ -1077,6 +1173,11 @@ ikev2_process_sa_init_req (vlib_main_t *vm, ikev2_sa_t *sa, ike_header_t *ike,
 	      ikev2_notify_free (&n);
 	      return 0;
 	    }
+	  else if (n->msg_type == IKEV2_NOTIFY_MSG_USE_PPK)
+	    {
+	      if (vec_len (n->data) == 0 && ikev2_has_any_ppk_profile ())
+		sa->use_ppk = 1;
+	    }
 	  ikev2_notify_free (&n);
 	}
       else if (payload == IKEV2_PAYLOAD_VENDOR)
@@ -1208,6 +1309,11 @@ ikev2_process_sa_init_resp (vlib_main_t * vm,
 	      ikev2_notify_free (&n);
 	      sa->state = IKEV2_STATE_UNKNOWN;
 	      return;
+	    }
+	  else if (n->msg_type == IKEV2_NOTIFY_MSG_USE_PPK)
+	    {
+	      if (vec_len (n->data) == 0)
+		sa->use_ppk = 1;
 	    }
 	  ikev2_notify_free (&n);
 	}
@@ -1502,7 +1608,8 @@ ikev2_process_auth_req (vlib_main_t * vm, ikev2_sa_t * sa,
 	       format_ip6_address,
 	       sa->is_initiator ? &ip_addr_v6 (&sa->raddr) : &ip_addr_v6 (&sa->iaddr));
 
-  ikev2_calc_keys (sa);
+  if (!sa->sk_d)
+    ikev2_calc_keys (sa);
 
   plaintext = ikev2_decrypt_sk_payload (sa, ike, &payload, len, &dlen);
 
@@ -1518,6 +1625,9 @@ ikev2_process_auth_req (vlib_main_t * vm, ikev2_sa_t * sa,
     }
 
   ikev2_sa_free_peer_certs (sa);
+  sa->ppk_id_received = 0;
+  sa->peer_auth_failed = 0;
+  vec_free (sa->no_ppk_auth);
 
   /* select or create 1st child SA */
   if (sa->is_initiator)
@@ -1607,6 +1717,46 @@ ikev2_process_auth_req (vlib_main_t * vm, ikev2_sa_t * sa,
 	  else if (n->msg_type == IKEV2_NOTIFY_MSG_USE_TRANSPORT_MODE)
 	    {
 	      first_child_sa->use_transport_mode = 1;
+	    }
+	  else if (n->msg_type == IKEV2_NOTIFY_MSG_AUTHENTICATION_FAILED)
+	    {
+	      sa->peer_auth_failed = 1;
+	    }
+	  else if (n->msg_type == IKEV2_NOTIFY_MSG_PPK_IDENTITY)
+	    {
+	      if (sa->is_initiator)
+		{
+		  /* RFC 8784 §3: responder echoes empty N(PPK_IDENTITY) */
+		  if (vec_len (n->data) != 0)
+		    {
+		      log_err ("ispi %lx non-empty PPK_IDENTITY in responder IKE_AUTH", sa->ispi);
+		      ikev2_notify_free (&n);
+		      goto malformed;
+		    }
+		  sa->ppk_id_received = 1;
+		}
+	      else
+		{
+		  /* RFC 8784 §5: 1-byte PPK_ID_Type + PPK_ID octets */
+		  if (vec_len (n->data) < 2)
+		    {
+		      log_err ("ispi %lx malformed PPK_IDENTITY payload", sa->ispi);
+		      ikev2_notify_free (&n);
+		      goto malformed;
+		    }
+		  sa->ppk_id_type = n->data[0];
+		  vec_free (sa->ppk_id);
+		  vec_add (sa->ppk_id, n->data + 1, vec_len (n->data) - 1);
+		  sa->ppk_id_received = 1;
+		}
+	    }
+	  else if (n->msg_type == IKEV2_NOTIFY_MSG_NO_PPK_AUTH)
+	    {
+	      if (!sa->is_initiator && vec_len (n->data) > 0)
+		{
+		  vec_free (sa->no_ppk_auth);
+		  sa->no_ppk_auth = vec_dup (n->data);
+		}
 	    }
 	  ikev2_notify_free (&n);
 	}
@@ -1799,6 +1949,12 @@ ikev2_complete_sa_rekey (ikev2_sa_t *sa_new, ikev2_sa_t *sa_old, ikev2_sa_rekey_
   sa_new->req_n_sent = 0;
   sa_new->old_child_delete_pending = 0;
   sa_new->last_init_msg_id = 0;
+  sa_new->ppk_id = 0;
+  sa_new->ppk_secret = 0;
+  sa_new->no_ppk_auth = 0;
+  sa_new->sk_d_no_ppk = 0;
+  sa_new->sk_pi_no_ppk = 0;
+  sa_new->sk_pr_no_ppk = 0;
   clib_memset (&sa_new->stats, 0, sizeof (sa_new->stats));
 
   sa_new->ispi = sa_rekey->ispi;
@@ -2358,30 +2514,29 @@ cleanup_and_exit:
 }
 
 static u8 *
-ikev2_sa_generate_authmsg (ikev2_sa_t * sa, int is_responder)
+ikev2_sa_generate_authmsg_with_key (ikev2_sa_t *sa, int is_responder, u8 *key)
 {
   u8 *authmsg = 0;
   u8 *data;
   u8 *nonce;
   ikev2_id_t *id;
-  u8 *key;
   u8 *packet_data;
   ikev2_sa_transform_t *tr_prf;
 
   tr_prf =
     ikev2_sa_get_td_for_type (sa->r_proposals, IKEV2_TRANSFORM_TYPE_PRF);
+  if (!tr_prf || !key)
+    return 0;
 
   if (is_responder)
     {
       id = &sa->r_id;
-      key = sa->sk_pr;
       nonce = sa->i_nonce;
       packet_data = sa->last_sa_init_res_packet_data;
     }
   else
     {
       id = &sa->i_id;
-      key = sa->sk_pi;
       nonce = sa->r_nonce;
       packet_data = sa->last_sa_init_req_packet_data;
     }
@@ -2398,6 +2553,13 @@ ikev2_sa_generate_authmsg (ikev2_sa_t * sa, int is_responder)
   vec_free (data);
 
   return authmsg;
+}
+
+static u8 *
+ikev2_sa_generate_authmsg (ikev2_sa_t *sa, int is_responder)
+{
+  return ikev2_sa_generate_authmsg_with_key (sa, is_responder,
+					     is_responder ? sa->sk_pr : sa->sk_pi);
 }
 
 static int
@@ -2511,6 +2673,70 @@ ikev2_sa_match_ts (ikev2_sa_t * sa)
     }
 }
 
+static int
+ikev2_verify_peer_auth (ikev2_sa_t *sa, ikev2_profile_t *p, ikev2_sa_transform_t *tr_prf,
+			u8 *key_pad, ikev2_id_t *id_rem, u8 auth_method, u8 *peer_auth_data,
+			u8 *authmsg)
+{
+  if (!tr_prf || !authmsg)
+    return 0;
+
+  if (auth_method == IKEV2_AUTH_METHOD_SHARED_KEY_MIC)
+    {
+      u8 *psk, *auth;
+      int match;
+
+      if (!p->auth.data || p->auth.method != IKEV2_AUTH_METHOD_SHARED_KEY_MIC)
+	return 0;
+
+      psk = ikev2_calc_prf (tr_prf, p->auth.data, key_pad);
+      auth = ikev2_calc_prf (tr_prf, psk, authmsg);
+      /* the whole PRF output must match; comparing only as many bytes
+       * as the peer sent would accept a truncated or empty AUTH payload */
+      match = vec_len (auth) > 0 && vec_len (auth) == vec_len (peer_auth_data) &&
+	      !CRYPTO_memcmp (auth, peer_auth_data, vec_len (auth));
+      vec_free (psk);
+      vec_free (auth);
+      if (!match)
+	log_err ("shared key mismatch! ispi %lx", sa->ispi);
+      return match;
+    }
+  else if (ikev2_auth_method_is_signature (auth_method))
+    {
+      EVP_PKEY *key = p->auth.key;
+      int verified;
+
+      if (!ikev2_auth_method_is_signature (p->auth.method))
+	return 0;
+
+      if (p->ca_store)
+	key = ikev2_verify_peer_cert (p->ca_store, sa->peer_certs, id_rem);
+      if (!key)
+	return 0;
+
+      if (auth_method == IKEV2_AUTH_METHOD_DIGITAL_SIGNATURE)
+	/* never without the notify exchange */
+	verified = ikev2_sa_sig_hashes_exchanged (sa) &&
+		   ikev2_verify_digital_sign (key, peer_auth_data, authmsg);
+      else
+	/* Method 1 is accepted for an rsa-sig profile even after the
+	 * notify exchange: releases of this plugin that announce the
+	 * hashes without implementing method 14 sign this way. A
+	 * digital-signature profile takes method 14 only. */
+	verified = p->auth.method == IKEV2_AUTH_METHOD_RSA_SIG &&
+		   ikev2_verify_sign (key, peer_auth_data, authmsg) == 1;
+
+      if (p->ca_store)
+	EVP_PKEY_free (key);
+
+      if (!verified)
+	log_err ("cert verification failed! ispi %lx", sa->ispi);
+      return verified;
+    }
+
+  return 0;
+}
+
 static ikev2_profile_t *
 ikev2_select_profile (vlib_main_t *vm, ikev2_main_t *km, ikev2_sa_t *sa,
 		      ikev2_sa_transform_t *tr_prf, u8 *key_pad)
@@ -2518,9 +2744,6 @@ ikev2_select_profile (vlib_main_t *vm, ikev2_main_t *km, ikev2_sa_t *sa,
   ikev2_profile_t *ret = 0, *p;
   ikev2_id_t *id_rem, *id_loc;
   ikev2_auth_t *sa_auth;
-  u8 *authmsg, *psk = 0, *auth = 0;
-
-  authmsg = ikev2_sa_generate_authmsg (sa, sa->is_initiator);
 
   if (sa->is_initiator)
     {
@@ -2533,6 +2756,14 @@ ikev2_select_profile (vlib_main_t *vm, ikev2_main_t *km, ikev2_sa_t *sa,
       id_rem = &sa->i_id;
       id_loc = &sa->r_id;
       sa_auth = &sa->i_auth;
+    }
+
+  /* RFC 8784 Table 1: if USE_PPK was exchanged, responder MUST receive
+   * PPK_IDENTITY in IKE_AUTH request */
+  if (!sa->is_initiator && sa->use_ppk && !sa->ppk_id_received)
+    {
+      log_err ("USE_PPK negotiated but no PPK_IDENTITY! ispi %lx", sa->ispi);
+      return 0;
     }
 
   pool_foreach (p, km->profiles)
@@ -2548,77 +2779,96 @@ ikev2_select_profile (vlib_main_t *vm, ikev2_main_t *km, ikev2_sa_t *sa,
       if (!ikev2_match_profile (p, id_loc, id_rem, sa->is_initiator))
 	continue;
 
-      if (sa_auth->method == IKEV2_AUTH_METHOD_SHARED_KEY_MIC)
+      if (sa->is_initiator)
 	{
-	  if (!p->auth.data ||
-	      p->auth.method != IKEV2_AUTH_METHOD_SHARED_KEY_MIC)
-	    continue;
-
-	  psk = ikev2_calc_prf (tr_prf, p->auth.data, key_pad);
-	  auth = ikev2_calc_prf (tr_prf, psk, authmsg);
-
-	  /* the whole PRF output must match; comparing only as many bytes
-	   * as the peer sent would accept a truncated or empty AUTH payload */
-	  int match = vec_len (auth) > 0 && vec_len (auth) == vec_len (sa_auth->data) &&
-		      !CRYPTO_memcmp (auth, sa_auth->data, vec_len (auth));
-	  vec_free (psk);
-	  vec_free (auth);
-	  if (match)
+	  u8 *authmsg = ikev2_sa_generate_authmsg (sa, 1);
+	  int ok = ikev2_verify_peer_auth (sa, p, tr_prf, key_pad, id_rem, sa_auth->method,
+					   sa_auth->data, authmsg);
+	  vec_free (authmsg);
+	  if (ok)
 	    {
-	    sa->state = IKEV2_STATE_AUTHENTICATED;
-	    log_debug ("ispi %lx SA state changed to AUTHENTICATED", sa->ispi);
-	    sa->auth_timestamp = vlib_time_now (vm);
-	    ret = p;
-	    break;
+	      sa->state = IKEV2_STATE_AUTHENTICATED;
+	      log_debug ("ispi %lx SA state changed to AUTHENTICATED", sa->ispi);
+	      sa->auth_timestamp = vlib_time_now (vm);
+	      ret = p;
+	      break;
 	    }
-	  else
+	  continue;
+	}
+
+      /* Responder RFC 8784 Table 1 handling */
+      if (!sa->use_ppk)
+	{
+	  if (p->ppk.enabled && p->ppk.mandatory)
 	    {
-	    log_err ("shared key mismatch! ispi %lx", sa->ispi);
+	      log_err ("PPK mandatory on profile %v but initiator did not use PPK! ispi %lx",
+		       p->name, sa->ispi);
+	      continue;
+	    }
+	  u8 *authmsg = ikev2_sa_generate_authmsg (sa, 0);
+	  int ok = ikev2_verify_peer_auth (sa, p, tr_prf, key_pad, id_rem, sa_auth->method,
+					   sa_auth->data, authmsg);
+	  vec_free (authmsg);
+	  if (ok)
+	    {
+	      sa->ppk_used = 0;
+	      sa->state = IKEV2_STATE_AUTHENTICATED;
+	      log_debug ("ispi %lx SA state changed to AUTHENTICATED", sa->ispi);
+	      sa->auth_timestamp = vlib_time_now (vm);
+	      ret = p;
+	      break;
 	    }
 	}
-      else if (ikev2_auth_method_is_signature (sa_auth->method))
+      else if (ikev2_ppk_match (&p->ppk, sa->ppk_id_type, sa->ppk_id))
 	{
-	  EVP_PKEY *key = p->auth.key;
-	  int verified;
-
-	  if (!ikev2_auth_method_is_signature (p->auth.method))
+	  /* RFC 8784 Table 1: matching PPK_ID -> MUST verify with PPK;
+	   * do NOT downgrade to NO_PPK_AUTH on secret mismatch */
+	  u8 *sk_pi = ikev2_ppk_derive_key (tr_prf, p->ppk.secret, sa->sk_pi);
+	  if (!sk_pi)
 	    continue;
-
-	  if (p->ca_store)
-	    key = ikev2_verify_peer_cert (p->ca_store, sa->peer_certs, id_rem);
-	  if (!key)
-	    continue;
-
-	  if (sa_auth->method == IKEV2_AUTH_METHOD_DIGITAL_SIGNATURE)
-	    /* never without the notify exchange */
-	    verified = ikev2_sa_sig_hashes_exchanged (sa) &&
-		       ikev2_verify_digital_sign (key, sa_auth->data, authmsg);
-	  else
-	    /* Method 1 is accepted for an rsa-sig profile even after the
-	     * notify exchange: releases of this plugin that announce the
-	     * hashes without implementing method 14 sign this way. A
-	     * digital-signature profile takes method 14 only. */
-	    verified = p->auth.method == IKEV2_AUTH_METHOD_RSA_SIG &&
-		       ikev2_verify_sign (key, sa_auth->data, authmsg) == 1;
-
-	  if (p->ca_store)
-	    EVP_PKEY_free (key);
-
-	  if (verified)
+	  u8 *authmsg = ikev2_sa_generate_authmsg_with_key (sa, 0, sk_pi);
+	  int ok = ikev2_verify_peer_auth (sa, p, tr_prf, key_pad, id_rem, sa_auth->method,
+					   sa_auth->data, authmsg);
+	  vec_free (authmsg);
+	  ikev2_vec_zero_free (&sk_pi);
+	  if (ok)
 	    {
-	    sa->state = IKEV2_STATE_AUTHENTICATED;
-	    log_debug ("ispi %lx SA state changed to AUTHENTICATED", sa->ispi);
-	    sa->auth_timestamp = vlib_time_now (vm);
-	    ret = p;
-	    break;
+	      if (ikev2_apply_ppk_keys (sa, p->ppk.secret) != 0)
+		{
+		  log_err ("PPK key derivation failed! ispi %lx", sa->ispi);
+		  continue;
+		}
+	      sa->ppk_used = 1;
+	      sa->state = IKEV2_STATE_AUTHENTICATED;
+	      log_debug ("ispi %lx SA state changed to AUTHENTICATED", sa->ispi);
+	      sa->auth_timestamp = vlib_time_now (vm);
+	      ret = p;
+	      break;
 	    }
-	  else
+	}
+      else if (!(p->ppk.enabled && p->ppk.mandatory) && sa->no_ppk_auth)
+	{
+	  /* RFC 8784 Table 1: PPK_ID unknown/unconfigured, profile allows
+	   * non-PPK, and initiator supplied NO_PPK_AUTH -> verify fallback */
+	  u8 *authmsg = ikev2_sa_generate_authmsg_with_key (sa, 0, sa->sk_pi);
+	  int ok = ikev2_verify_peer_auth (sa, p, tr_prf, key_pad, id_rem, sa_auth->method,
+					   sa->no_ppk_auth, authmsg);
+	  vec_free (authmsg);
+	  if (ok)
 	    {
-	    log_err ("cert verification failed! ispi %lx", sa->ispi);
+	      sa->ppk_used = 0;
+	      sa->state = IKEV2_STATE_AUTHENTICATED;
+	      log_debug ("ispi %lx SA state changed to AUTHENTICATED", sa->ispi);
+	      sa->auth_timestamp = vlib_time_now (vm);
+	      ret = p;
+	      break;
 	    }
+	}
+      else
+	{
+	  log_err ("PPK_ID mismatch and fallback disallowed! ispi %lx", sa->ispi);
 	}
     }
-  vec_free (authmsg);
   return ret;
 }
 
@@ -2632,6 +2882,68 @@ ikev2_sa_auth (ikev2_sa_t *sa, vlib_main_t *vm)
 
   tr_prf =
     ikev2_sa_get_td_for_type (sa->r_proposals, IKEV2_TRANSFORM_TYPE_PRF);
+
+  if (sa->is_initiator)
+    {
+      if (sa->peer_auth_failed)
+	{
+	  log_err ("responder returned AUTHENTICATION_FAILED! ispi %lx", sa->ispi);
+	  sa->state = IKEV2_STATE_AUTH_FAILED;
+	  log_debug ("ispi %lx SA state changed to AUTH_FAILED", sa->ispi);
+	  return;
+	}
+
+      if (sa->use_ppk)
+	{
+	  if (sa->ppk_id_received)
+	    {
+	      /* Responder confirmed PPK; drop saved non-PPK keys */
+	      sa->ppk_used = 1;
+	      ikev2_vec_zero_free (&sa->sk_d_no_ppk);
+	      ikev2_vec_zero_free (&sa->sk_pi_no_ppk);
+	      ikev2_vec_zero_free (&sa->sk_pr_no_ppk);
+	      vec_free (sa->no_ppk_auth);
+	    }
+	  else if (sa->ppk_mandatory)
+	    {
+	      log_err ("PPK mandatory but responder did not echo PPK_IDENTITY! ispi %lx", sa->ispi);
+	      sa->state = IKEV2_STATE_AUTH_FAILED;
+	      log_debug ("ispi %lx SA state changed to AUTH_FAILED", sa->ispi);
+	      return;
+	    }
+	  else if (sa->sk_d_no_ppk && sa->sk_pi_no_ppk && sa->sk_pr_no_ppk)
+	    {
+	      /* Responder declined PPK and fell back to NO_PPK_AUTH; restore
+	       * original non-PPK SK_d, SK_pi, SK_pr */
+	      log_warn ("responder declined PPK, falling back to non-PPK, ispi %lx", sa->ispi);
+	      sa->ppk_used = 0;
+	      ikev2_vec_zero_free (&sa->sk_d);
+	      ikev2_vec_zero_free (&sa->sk_pi);
+	      ikev2_vec_zero_free (&sa->sk_pr);
+	      sa->sk_d = sa->sk_d_no_ppk;
+	      sa->sk_pi = sa->sk_pi_no_ppk;
+	      sa->sk_pr = sa->sk_pr_no_ppk;
+	      sa->sk_d_no_ppk = 0;
+	      sa->sk_pi_no_ppk = 0;
+	      sa->sk_pr_no_ppk = 0;
+	    }
+	  else
+	    {
+	      log_err ("PPK fallback requested but non-PPK keys missing! ispi %lx", sa->ispi);
+	      sa->state = IKEV2_STATE_AUTH_FAILED;
+	      log_debug ("ispi %lx SA state changed to AUTH_FAILED", sa->ispi);
+	      return;
+	    }
+	}
+      else if (sa->ppk_id_received)
+	{
+	  log_err ("unexpected PPK_IDENTITY from responder when PPK not negotiated! ispi %lx",
+		   sa->ispi);
+	  sa->state = IKEV2_STATE_AUTH_FAILED;
+	  log_debug ("ispi %lx SA state changed to AUTH_FAILED", sa->ispi);
+	  return;
+	}
+    }
 
   /* only shared key and signatures */
   if (!(sa->i_auth.method == IKEV2_AUTH_METHOD_SHARED_KEY_MIC ||
@@ -2726,66 +3038,104 @@ ikev2_sa_auth (ikev2_sa_t *sa, vlib_main_t *vm)
   ikev2_sa_free_peer_certs (sa);
 }
 
-static void
-ikev2_sa_auth_init (ikev2_sa_t * sa)
+static u8 *
+ikev2_calc_init_auth_data (ikev2_sa_t *sa, ikev2_sa_transform_t *tr_prf, u8 auth_method,
+			   u8 *psk_secret, u8 *authmsg, u8 *out_method)
 {
   ikev2_main_t *km = &ikev2_main;
-  u8 *authmsg, *key_pad, *psk = 0;
+
+  if (!authmsg)
+    return 0;
+
+  if (auth_method == IKEV2_AUTH_METHOD_SHARED_KEY_MIC)
+    {
+      u8 *key_pad = format (0, "%s", IKEV2_KEY_PAD);
+      u8 *psk = ikev2_calc_prf (tr_prf, psk_secret, key_pad);
+      u8 *auth = ikev2_calc_prf (tr_prf, psk, authmsg);
+      vec_free (psk);
+      vec_free (key_pad);
+      *out_method = IKEV2_AUTH_METHOD_SHARED_KEY_MIC;
+      return auth;
+    }
+  else
+    {
+      int strict = auth_method == IKEV2_AUTH_METHOD_DIGITAL_SIGNATURE;
+
+      if (ikev2_sa_sig_hashes_exchanged (sa))
+	{
+	  *out_method = IKEV2_AUTH_METHOD_DIGITAL_SIGNATURE;
+	  return ikev2_calc_digital_sign (km->pkey, sa->peer_sig_hashes, strict, authmsg);
+	}
+      else if (!strict)
+	{
+	  *out_method = IKEV2_AUTH_METHOD_RSA_SIG;
+	  return ikev2_calc_sign (km->pkey, authmsg);
+	}
+      else
+	{
+	  log_err ("ispi %lx the peer did not send SIGNATURE_HASH_ALGORITHMS, "
+		   "the profile requires the digital signature method",
+		   sa->ispi);
+	  return 0;
+	}
+    }
+}
+
+static void
+ikev2_sa_auth_init (ikev2_sa_t *sa)
+{
+  u8 *authmsg, *psk_secret = 0;
+  u8 orig_method = sa->i_auth.method;
+  u8 out_method = orig_method;
   ikev2_sa_transform_t *tr_prf;
 
-  tr_prf =
-    ikev2_sa_get_td_for_type (sa->r_proposals, IKEV2_TRANSFORM_TYPE_PRF);
+  tr_prf = ikev2_sa_get_td_for_type (sa->r_proposals, IKEV2_TRANSFORM_TYPE_PRF);
 
   /* only shared key and signatures */
-  if (!(sa->i_auth.method == IKEV2_AUTH_METHOD_SHARED_KEY_MIC ||
-	ikev2_auth_method_is_signature (sa->i_auth.method)))
+  if (!(orig_method == IKEV2_AUTH_METHOD_SHARED_KEY_MIC ||
+	ikev2_auth_method_is_signature (orig_method)))
     {
-      log_err ("unsupported authentication method %u", sa->i_auth.method);
+      log_err ("unsupported authentication method %u", orig_method);
       sa->state = IKEV2_STATE_AUTH_FAILED;
       log_debug ("ispi %lx SA state changed to AUTH_FAILED", sa->ispi);
       return;
     }
 
-  authmsg = ikev2_sa_generate_authmsg (sa, 0);
-
-  if (sa->i_auth.method == IKEV2_AUTH_METHOD_SHARED_KEY_MIC)
+  if (orig_method == IKEV2_AUTH_METHOD_SHARED_KEY_MIC)
     {
-      key_pad = format (0, "%s", IKEV2_KEY_PAD);
-      psk = ikev2_calc_prf (tr_prf, sa->i_auth.data, key_pad);
-      vec_free (sa->i_auth.data);
-      sa->i_auth.data = ikev2_calc_prf (tr_prf, psk, authmsg);
-      sa->i_auth.method = IKEV2_AUTH_METHOD_SHARED_KEY_MIC;
-      vec_free (psk);
-      vec_free (key_pad);
+      psk_secret = sa->i_auth.data;
+      sa->i_auth.data = 0;
     }
   else
-    {
-      /* i_auth.method holds the method of the profile until here */
-      int strict = sa->i_auth.method == IKEV2_AUTH_METHOD_DIGITAL_SIGNATURE;
+    vec_free (sa->i_auth.data);
 
-      vec_free (sa->i_auth.data);
-      if (ikev2_sa_sig_hashes_exchanged (sa))
-	{
-	  sa->i_auth.data =
-	    ikev2_calc_digital_sign (km->pkey, sa->peer_sig_hashes, strict, authmsg);
-	  sa->i_auth.method = IKEV2_AUTH_METHOD_DIGITAL_SIGNATURE;
-	}
-      else if (!strict)
-	{
-	  sa->i_auth.data = ikev2_calc_sign (km->pkey, authmsg);
-	  sa->i_auth.method = IKEV2_AUTH_METHOD_RSA_SIG;
-	}
-      else
-	log_err ("ispi %lx the peer did not send SIGNATURE_HASH_ALGORITHMS, "
-		 "the profile requires the digital signature method",
-		 sa->ispi);
-      if (!sa->i_auth.data)
-	{
-	  log_err ("signing the AUTH payload failed! ispi %lx", sa->ispi);
-	  sa->state = IKEV2_STATE_AUTH_FAILED;
-	}
-    }
+  authmsg = ikev2_sa_generate_authmsg (sa, 0);
+  sa->i_auth.data =
+    ikev2_calc_init_auth_data (sa, tr_prf, orig_method, psk_secret, authmsg, &out_method);
+  sa->i_auth.method = out_method;
   vec_free (authmsg);
+
+  if (!sa->i_auth.data)
+    {
+      log_err ("signing/computing the AUTH payload failed! ispi %lx", sa->ispi);
+      sa->state = IKEV2_STATE_AUTH_FAILED;
+      ikev2_vec_zero_free (&psk_secret);
+      return;
+    }
+
+  /* RFC 8784 §3: when PPK is optional, also compute NO_PPK_AUTH using
+   * the original (non-PPK) SK_pi' */
+  vec_free (sa->no_ppk_auth);
+  if (sa->use_ppk && !sa->ppk_mandatory && sa->sk_pi_no_ppk)
+    {
+      u8 no_ppk_method = orig_method;
+      u8 *no_ppk_msg = ikev2_sa_generate_authmsg_with_key (sa, 0, sa->sk_pi_no_ppk);
+      sa->no_ppk_auth =
+	ikev2_calc_init_auth_data (sa, tr_prf, orig_method, psk_secret, no_ppk_msg, &no_ppk_method);
+      vec_free (no_ppk_msg);
+    }
+
+  ikev2_vec_zero_free (&psk_secret);
 }
 
 static u32
@@ -3618,6 +3968,8 @@ ikev2_generate_message (vlib_main_t *vm, u32 room, ikev2_sa_t *sa, ike_header_t 
 	      vec_free (sig_hashes);
 	      sa->sig_hashes_sent = 1;
 	    }
+	  if (sa->use_ppk)
+	    ikev2_payload_add_notify (chain, IKEV2_NOTIFY_MSG_USE_PPK, 0);
 	}
     }
   else if (ike->exchange == IKEV2_EXCHANGE_IKE_AUTH)
@@ -3627,6 +3979,8 @@ ikev2_generate_message (vlib_main_t *vm, u32 room, ikev2_sa_t *sa, ike_header_t 
 	  ikev2_payload_add_id (chain, &sa->r_id, IKEV2_PAYLOAD_IDR);
 	  ikev2_payload_add_local_cert (chain, &sa->r_auth);
 	  ikev2_payload_add_auth (chain, &sa->r_auth);
+	  if (sa->ppk_used)
+	    ikev2_payload_add_notify (chain, IKEV2_NOTIFY_MSG_PPK_IDENTITY, 0);
 	  ikev2_payload_add_sa (chain, sa->childs[0].r_proposals, 0);
 	  ikev2_payload_add_ts (chain, sa->childs[0].tsi, IKEV2_PAYLOAD_TSI);
 	  ikev2_payload_add_ts (chain, sa->childs[0].tsr, IKEV2_PAYLOAD_TSR);
@@ -3648,6 +4002,8 @@ ikev2_generate_message (vlib_main_t *vm, u32 room, ikev2_sa_t *sa, ike_header_t 
 	  ikev2_payload_add_id (chain, &sa->r_id, IKEV2_PAYLOAD_IDR);
 	  ikev2_payload_add_local_cert (chain, &sa->r_auth);
 	  ikev2_payload_add_auth (chain, &sa->r_auth);
+	  if (sa->ppk_used)
+	    ikev2_payload_add_notify (chain, IKEV2_NOTIFY_MSG_PPK_IDENTITY, 0);
 	}
       else if (sa->state == IKEV2_STATE_NO_PROPOSAL_CHOSEN)
 	{
@@ -3656,6 +4012,8 @@ ikev2_generate_message (vlib_main_t *vm, u32 room, ikev2_sa_t *sa, ike_header_t 
 	  ikev2_payload_add_id (chain, &sa->r_id, IKEV2_PAYLOAD_IDR);
 	  ikev2_payload_add_local_cert (chain, &sa->r_auth);
 	  ikev2_payload_add_auth (chain, &sa->r_auth);
+	  if (sa->ppk_used)
+	    ikev2_payload_add_notify (chain, IKEV2_NOTIFY_MSG_PPK_IDENTITY, 0);
 	  ikev2_payload_add_ts (chain, sa->childs[0].tsi, IKEV2_PAYLOAD_TSI);
 	  ikev2_payload_add_ts (chain, sa->childs[0].tsr, IKEV2_PAYLOAD_TSR);
 	}
@@ -3678,6 +4036,16 @@ ikev2_generate_message (vlib_main_t *vm, u32 room, ikev2_sa_t *sa, ike_header_t 
 	  if (sa->r_id.type != 0)
 	    ikev2_payload_add_id (chain, &sa->r_id, IKEV2_PAYLOAD_IDR);
 	  ikev2_payload_add_auth (chain, &sa->i_auth);
+	  if (sa->use_ppk)
+	    {
+	      u8 *ppk_notify = 0;
+	      vec_add1 (ppk_notify, sa->ppk_id_type);
+	      vec_append (ppk_notify, sa->ppk_id);
+	      ikev2_payload_add_notify (chain, IKEV2_NOTIFY_MSG_PPK_IDENTITY, ppk_notify);
+	      vec_free (ppk_notify);
+	      if (!sa->ppk_mandatory && sa->no_ppk_auth)
+		ikev2_payload_add_notify (chain, IKEV2_NOTIFY_MSG_NO_PPK_AUTH, sa->no_ppk_auth);
+	    }
 	  ikev2_payload_add_sa (chain, sa->childs[0].i_proposals, 0);
 	  ikev2_payload_add_ts (chain, sa->childs[0].tsi, IKEV2_PAYLOAD_TSI);
 	  ikev2_payload_add_ts (chain, sa->childs[0].tsr, IKEV2_PAYLOAD_TSR);
@@ -3725,12 +4093,22 @@ ikev2_generate_message (vlib_main_t *vm, u32 room, ikev2_sa_t *sa, ike_header_t 
 	  vec_free (sa->del);
 	  sa->del = 0;
 	}
-      /* received N(AUTHENTICATION_FAILED) */
+      /* AUTH_FAILED: send N(AUTHENTICATION_FAILED) on initiator request;
+       * on received N(AUTHENTICATION_FAILED) delete SA without replying */
       else if (sa->state == IKEV2_STATE_AUTH_FAILED)
 	{
-	  sa->state = IKEV2_STATE_DELETED;
-	  log_debug ("ispi %lx SA state changed to DELETED: auth failed", sa->ispi);
-	  goto done;
+	  if (ike_hdr_is_request (ike))
+	    {
+	      ikev2_payload_add_notify (chain, IKEV2_NOTIFY_MSG_AUTHENTICATION_FAILED, 0);
+	      sa->state = IKEV2_STATE_NOTIFY_AND_DELETE;
+	      log_debug ("ispi %lx SA state changed to NOTIFY_AND_DELETE", sa->ispi);
+	    }
+	  else
+	    {
+	      sa->state = IKEV2_STATE_DELETED;
+	      log_debug ("ispi %lx SA state changed to DELETED: auth failed", sa->ispi);
+	      goto done;
+	    }
 	}
       /* received unsupported critical payload */
       else if (sa->unsupported_cp)
@@ -4487,11 +4865,42 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 
 		      if (clib_atomic_bool_cmp_and_swap (&sai->init_response_received, 0, 1))
 			{
+			  if (sai->ppk_mandatory && !sa0->use_ppk)
+			    {
+			      log_err ("PPK mandatory but responder did not send USE_PPK! ispi %lx",
+				       sa0->ispi);
+			      ikev2_del_sa_init (sa0->ispi);
+			      ikev2_sa_free_all_vec (sa0);
+			      sa0->state = IKEV2_STATE_UNKNOWN;
+			      slen = ~0;
+			      goto dispatch0;
+			    }
 			  ikev2_complete_sa_data (sa0, sai);
 			  if (sa0->dh_group != IKEV2_TRANSFORM_DH_TYPE_NONE)
 			    {
 			      ikev2_calc_keys (sa0);
-			      ikev2_sa_auth_init (sa0);
+			      if (sa0->use_ppk)
+				{
+				  if (!sa0->ppk_mandatory)
+				    {
+				      sa0->sk_d_no_ppk = vec_dup (sa0->sk_d);
+				      sa0->sk_pi_no_ppk = vec_dup (sa0->sk_pi);
+				      sa0->sk_pr_no_ppk = vec_dup (sa0->sk_pr);
+				    }
+				  if (ikev2_apply_ppk_keys (sa0, sa0->ppk_secret) != 0)
+				    {
+				      log_err ("PPK key derivation failed! ispi %lx", sa0->ispi);
+				      sa0->state = IKEV2_STATE_AUTH_FAILED;
+				    }
+				}
+			      else if (sai->use_ppk)
+				{
+				  log_warn ("responder does not support PPK, continuing without "
+					    "PPK, ispi %lx",
+					    sa0->ispi);
+				}
+			      if (sa0->state == IKEV2_STATE_SA_INIT)
+				ikev2_sa_auth_init (sa0);
 			    }
 			  if (sa0->dh_group == IKEV2_TRANSFORM_DH_TYPE_NONE ||
 			      sa0->state == IKEV2_STATE_AUTH_FAILED)
@@ -4603,6 +5012,27 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 		      ikev2_send_informational_delete (vm, sa0, IKEV2_PROTOCOL_ESP,
 						       sa0->childs[0].i_proposals[0].spi);
 		      ikev2_sa_del_child_sa (sa0, &sa0->childs[0]);
+		    }
+		  else if (sa0->state == IKEV2_STATE_AUTH_FAILED)
+		    {
+		      if (!sa0->peer_auth_failed)
+			{
+			  is_req = 1;
+			  ike0->exchange = IKEV2_EXCHANGE_INFORMATIONAL;
+			  ike0->flags = IKEV2_HDR_FLAG_INITIATOR;
+			  ike0->msgid = clib_host_to_net_u32 (sa0->last_init_msg_id);
+			  sa0->last_init_msg_id += 1;
+			  slen = ikev2_generate_message (vm, msg_room, sa0, ike0, 0, udp0, stats);
+			  if (~0 == slen)
+			    vlib_node_increment_counter (vm, node->node_index,
+							 IKEV2_ERROR_NO_BUFF_SPACE, 1);
+			}
+		      else
+			{
+			  sa0->state = IKEV2_STATE_DELETED;
+			  log_debug ("ispi %lx SA state changed to DELETED: peer auth failed",
+				     sa0->ispi);
+			}
 		    }
 		}
 	      else
@@ -5050,8 +5480,8 @@ ikev2_node_internal (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 	  /* the peer deleted the IKE SA of a profile we initiated; it is set
 	     up again, only a local delete takes it down */
 	  if (sa0->state == IKEV2_STATE_NOTIFY_AND_DELETE &&
-	      ike0->exchange == IKEV2_EXCHANGE_INFORMATIONAL && sa0->profile_initiated &&
-	      sa0->profile_index != ~0)
+	      ike0->exchange == IKEV2_EXCHANGE_INFORMATIONAL && ike_hdr_is_response (ike0) &&
+	      sa0->profile_initiated && sa0->profile_index != ~0)
 	    {
 	      vec_add1 (km->reinit_profiles, sa0->profile_index);
 	      vlib_process_signal_event (vm, km->mngr_node_index, 0, 0);
@@ -5635,6 +6065,9 @@ ikev2_profile_free (ikev2_profile_t * p)
     EVP_PKEY_free (p->auth.key);
   X509_STORE_free (p->ca_store);
 
+  vec_free (p->ppk.id);
+  ikev2_vec_zero_free (&p->ppk.secret);
+
   ikev2_profile_responder_free (&p->responder);
 
   vec_free (p->loc_id.data);
@@ -5753,6 +6186,50 @@ ikev2_set_profile_auth (vlib_main_t * vm, u8 * name, u8 auth_method,
       if (p->auth.key == NULL)
 	return clib_error_return (0, "load cert '%s' failed", p->auth.data);
     }
+
+  return 0;
+}
+
+clib_error_t *
+ikev2_set_profile_ppk (vlib_main_t *vm, u8 *name, u8 is_set, u8 id_type, u8 *id, u8 *secret,
+		       u8 secret_hex, u8 mandatory)
+{
+  ASSERT (vlib_get_thread_index () == 0);
+  ASSERT (vlib_worker_thread_barrier_held ());
+  ikev2_profile_t *p = ikev2_profile_index_by_name (name);
+
+  if (!p)
+    return clib_error_return (0, "unknown profile %v", name);
+
+  if (!is_set)
+    {
+      p->ppk.enabled = 0;
+      p->ppk.mandatory = 0;
+      p->ppk.id_type = 0;
+      p->ppk.hex = 0;
+      vec_free (p->ppk.id);
+      ikev2_vec_zero_free (&p->ppk.secret);
+      return 0;
+    }
+
+  if (id_type != IKEV2_PPK_ID_TYPE_OPAQUE && id_type != IKEV2_PPK_ID_TYPE_FIXED)
+    return clib_error_return (0, "invalid PPK ID type %u", id_type);
+
+  if (vec_len (id) == 0 || vec_len (id) > 256)
+    return clib_error_return (0, "invalid PPK ID length %u", vec_len (id));
+
+  if (vec_len (secret) == 0)
+    return clib_error_return (0, "PPK secret cannot be empty");
+
+  vec_free (p->ppk.id);
+  ikev2_vec_zero_free (&p->ppk.secret);
+
+  p->ppk.enabled = 1;
+  p->ppk.mandatory = mandatory ? 1 : 0;
+  p->ppk.id_type = id_type;
+  p->ppk.hex = secret_hex ? 1 : 0;
+  p->ppk.id = vec_dup (id);
+  p->ppk.secret = vec_dup (secret);
 
   return 0;
 }
@@ -6318,6 +6795,16 @@ ikev2_initiate_sa_init (vlib_main_t * vm, u8 * name)
       ikev2_payload_add_notify (chain, IKEV2_NOTIFY_MSG_SIGNATURE_HASH_ALGORITHMS, sig_hashes);
       vec_free (sig_hashes);
       sa.sig_hashes_sent = 1;
+    }
+
+  if (p->ppk.enabled)
+    {
+      ikev2_payload_add_notify (chain, IKEV2_NOTIFY_MSG_USE_PPK, 0);
+      sa.use_ppk = 1;
+      sa.ppk_mandatory = p->ppk.mandatory;
+      sa.ppk_id_type = p->ppk.id_type;
+      sa.ppk_id = vec_dup (p->ppk.id);
+      sa.ppk_secret = vec_dup (p->ppk.secret);
     }
 
   /* the whole message is kept, for the AUTH payload and retransmission */

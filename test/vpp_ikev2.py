@@ -18,6 +18,14 @@ class IDType:
         return IDType.v[key]
 
 
+class PPKIDType:
+    v = {"opaque": 1, "fixed": 2}
+
+    @staticmethod
+    def value(key):
+        return PPKIDType.v[key]
+
+
 class Profile(VppObject):
     """IKEv2 profile"""
 
@@ -105,6 +113,27 @@ class Profile(VppObject):
     def set_tunnel_interface(self, sw_if_index):
         self.tun_itf = sw_if_index
 
+    def set_ppk(
+        self,
+        ppk_id,
+        secret,
+        id_type="fixed",
+        mandatory=True,
+        is_hex=False,
+        is_set=True,
+    ):
+        t = PPKIDType.value(id_type) if isinstance(id_type, str) else id_type
+        self.ppk = {
+            "is_set": is_set,
+            "mandatory": mandatory,
+            "id_type": t,
+            "is_hex": is_hex,
+            "id_len": len(ppk_id),
+            "id": ppk_id.ljust(256, b"\x00"),
+            "secret_len": len(secret),
+            "secret": secret,
+        }
+
     def object_id(self):
         return "ikev2-profile-%s" % self.profile_name
 
@@ -175,6 +204,9 @@ class Profile(VppObject):
 
         if not self.natt:
             self.vapi.ikev2_profile_disable_natt(name=self.profile_name)
+
+        if hasattr(self, "ppk"):
+            self.vapi.ikev2_profile_set_ppk(name=self.profile_name, **self.ppk)
 
     def query_vpp_config(self):
         res = self.vapi.ikev2_profile_dump()
