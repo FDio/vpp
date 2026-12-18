@@ -333,6 +333,36 @@ autoreply define ikev2_profile_set_auth
   option status="in_progress";
 };
 
+/** \brief IKEv2: Set or clear RFC 8784 PPK parameters on an IKEv2 profile
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param name - IKEv2 profile name
+    @param is_set - Configure PPK if non-zero, else clear PPK configuration
+    @param mandatory - PPK is mandatory if non-zero, else optional
+    @param id_type - PPK_ID type (1 = opaque, 2 = fixed)
+    @param is_hex - PPK secret in hex format if non-zero, else string
+    @param id_len - PPK_ID length in bytes (1..256)
+    @param id - PPK_ID bytes (without the 1-byte type prefix)
+    @param secret_len - PPK secret length in bytes
+    @param secret - PPK secret bytes
+*/
+autoreply define ikev2_profile_set_ppk
+{
+  u32 client_index;
+  u32 context;
+
+  string name[64];
+  bool is_set;
+  bool mandatory;
+  u8 id_type;
+  bool is_hex;
+  u16 id_len;
+  u8 id[256];
+  u32 secret_len;
+  u8 secret[secret_len];
+  option status="in_progress";
+};
+
 /** \brief IKEv2: Set IKEv2 profile local/remote identification
     @param client_index - opaque cookie to identify the sender
     @param context - sender context, to match reply w/ request

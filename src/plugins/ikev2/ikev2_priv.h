@@ -222,9 +222,20 @@ typedef struct
 
 typedef struct
 {
+  u8 enabled;
+  u8 mandatory;
+  ikev2_ppk_id_type_t id_type : 8;
+  u8 hex; /* hex encoding of the PPK secret */
+  u8 *id;
+  u8 *secret;
+} ikev2_ppk_t;
+
+typedef struct
+{
   u8 *name;
 
   ikev2_auth_t auth;
+  ikev2_ppk_t ppk;
   /* the peer certificate is verified against these CAs instead of being
      the configured one */
   X509_STORE *ca_store;
@@ -394,6 +405,20 @@ typedef struct
   ikev2_stats_t stats;
 
   f64 auth_timestamp;
+
+  /* PPK (RFC 8784) */
+  u8 use_ppk;
+  u8 ppk_used;
+  u8 ppk_mandatory;
+  u8 ppk_id_received;
+  u8 ppk_id_type;
+  u8 peer_auth_failed;
+  u8 *ppk_id;
+  u8 *ppk_secret;
+  u8 *no_ppk_auth;
+  u8 *sk_d_no_ppk;
+  u8 *sk_pi_no_ppk;
+  u8 *sk_pr_no_ppk;
 } ikev2_sa_t;
 
 typedef struct

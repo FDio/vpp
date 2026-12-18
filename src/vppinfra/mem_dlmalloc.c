@@ -536,12 +536,20 @@ clib_mem_size (void *p)
 }
 
 __clib_export void
-clib_mem_free_s (void *p)
+clib_mem_heap_free_s (void *heap, void *p)
 {
+  static void *(*const volatile memset_v) (void *, int, size_t) = &memset;
   uword size = clib_mem_size (p);
   clib_mem_unpoison (p, size);
-  memset_s_inline (p, size, 0, size);
-  clib_mem_free (p);
+  memset_v (p, 0, size);
+  CLIB_COMPILER_BARRIER ();
+  clib_mem_heap_free (heap, p);
+}
+
+__clib_export void
+clib_mem_free_s (void *p)
+{
+  clib_mem_heap_free_s (0, p);
 }
 __clib_export u8 *
 format_clib_mem_heap_name (u8 *s, va_list *va)

@@ -35,7 +35,7 @@ from scapy.layers.ipsec import ESP, SecurityAssociation
 from scapy.layers.inet import IP, UDP, Ether, fragment
 from scapy.layers.inet6 import IPv6
 from scapy.layers.l2 import GRE
-from scapy.packet import Packet, raw, Raw
+from scapy.packet import Packet, raw, Raw, NoPayload
 from scapy.plist import PacketList
 from scapy.utils import long_converter
 from framework import VppTestCase
@@ -43,7 +43,7 @@ from asfframework import (
     VppTestRunner,
 )
 from vpp_pg_interface import CaptureTimeoutError, is_ipv6_misc
-from vpp_ikev2 import Profile, IDType, AuthMethod
+from vpp_ikev2 import Profile, IDType, AuthMethod, PPKIDType
 from vpp_ipip_tun_interface import VppIpIpTunInterface
 from vpp_ipsec import VppIpsecSA
 from vpp_gre_interface import VppGreInterface
@@ -99,6 +99,10 @@ KEY_PAD = b"Key Pad for IKEv2"
 SALT_SIZE = 4
 GCM_ICV_SIZE = 16
 GCM_IV_SIZE = 8
+NOTIFY_AUTHENTICATION_FAILED = 24
+NOTIFY_USE_PPK = 16435
+NOTIFY_PPK_IDENTITY = 16436
+NOTIFY_NO_PPK_AUTH = 16437
 # RFC 7296 section 3.10.1
 USE_TRANSPORT_MODE = 16391
 AEAD_CRYPTOS = {"AES-GCM-16ICV", "CHACHA20-POLY1305"}
@@ -392,6 +396,7 @@ class IKEv2SA(object):
         self.is_initiator = is_initiator
         nonce = nonce or os.urandom(32)
         self.auth_data = auth_data
+        self.raw_auth_data = auth_data
         self.i_id = i_id
         self.r_id = r_id
         if isinstance(id_type, str):
@@ -630,6 +635,20 @@ class IKEv2SA(object):
         pos += tr_prf_key_len
         self.sk_pr = keymat[pos : pos + tr_prf_key_len]
 
+    def apply_ppk_keys(self, ppk_secret):
+        self.sk_d_no_ppk = self.sk_d
+        self.sk_pi_no_ppk = self.sk_pi
+        self.sk_pr_no_ppk = self.sk_pr
+        self.sk_d = self.calc_prfplus(ppk_secret, self.sk_d, len(self.sk_d))[
+            : len(self.sk_d)
+        ]
+        self.sk_pi = self.calc_prfplus(ppk_secret, self.sk_pi, len(self.sk_pi))[
+            : len(self.sk_pi)
+        ]
+        self.sk_pr = self.calc_prfplus(ppk_secret, self.sk_pr, len(self.sk_pr))[
+            : len(self.sk_pr)
+        ]
+
     # hash identifiers announced in SIGNATURE_HASH_ALGORITHMS, None for no notify
     sig_hashes = None
     peer_sig_hashes = None
@@ -661,36 +680,39 @@ class IKEv2SA(object):
             return AuthMethod.value("digital-signature")
         return AuthMethod.value(self.auth_method)
 
-    def generate_authmsg(self, packet):
-        if self.is_initiator:
+    def generate_authmsg(self, packet, is_responder=None, key=None):
+        if is_responder is None:
+            is_responder = not self.is_initiator
+        if not is_responder:
             id = self.i_id
             nonce = self.r_nonce
-            key = self.sk_pi
+            key = key if key is not None else self.sk_pi
         else:
             id = self.r_id
             nonce = self.i_nonce
-            key = self.sk_pr
+            key = key if key is not None else self.sk_pr
         data = bytes([self.id_type, 0, 0, 0]) + id
         id_hash = self.calc_prf(key, data)
         return packet + nonce + id_hash
+
+    def calc_auth(self, packet, is_responder=None, key=None):
+        authmsg = self.generate_authmsg(raw(packet), is_responder=is_responder, key=key)
+        if self.auth_method == "shared-key":
+            psk = self.calc_prf(self.raw_auth_data, KEY_PAD)
+            return self.calc_prf(psk, authmsg)
+        elif self.auth_method == "rsa-sig" and self.use_digital_signature:
+            return self.digital_signature(authmsg, self.sig_algid)
+        elif self.auth_method == "rsa-sig":
+            return self.priv_key.sign(authmsg, padding.PKCS1v15(), hashes.SHA1())
+        else:
+            raise TypeError("unknown auth method type!")
 
     def auth_init(self):
         if self.is_initiator:
             packet = self.init_req_packet
         else:
             packet = self.init_resp_packet
-        authmsg = self.generate_authmsg(raw(packet))
-        if self.auth_method == "shared-key":
-            psk = self.calc_prf(self.auth_data, KEY_PAD)
-            self.auth_data = self.calc_prf(psk, authmsg)
-        elif self.auth_method == "rsa-sig" and self.use_digital_signature:
-            self.auth_data = self.digital_signature(authmsg, self.sig_algid)
-        elif self.auth_method == "rsa-sig":
-            self.auth_data = self.priv_key.sign(
-                authmsg, padding.PKCS1v15(), hashes.SHA1()
-            )
-        else:
-            raise TypeError("unknown auth method type!")
+        self.auth_data = self.calc_auth(packet)
 
     def encrypt(self, data, aad=None):
         data = self.ike_crypto_alg.pad(data)
@@ -879,7 +901,7 @@ class IKEv2SA(object):
             i_id=self.i_id,
             r_id=self.r_id,
             id_type=self.id_type,
-            auth_data=self.auth_data,
+            auth_data=self.raw_auth_data,
             auth_method=self.auth_method,
             priv_key=self.priv_key,
             i_natt=self.i_natt,
@@ -1635,6 +1657,7 @@ class TemplateInitiator(IkePeer):
         udp = packet[UDP]
         self.sa.dport = udp.sport
         ih = packet[ikev2.IKEv2]
+        self.sa.init_req_packet = ih
         self.assertNotEqual(ih.init_SPI, 8 * b"\x00")
         self.assertEqual(ih.exch_type, 34)  # SA_INIT
         self.sa.ispi = ih.init_SPI
@@ -2329,6 +2352,9 @@ class Ikev2Params(object):
         udp_encap = False if "udp_encap" not in params else params["udp_encap"]
         if udp_encap:
             self.p.set_udp_encap(True)
+
+        if "ppk" in params:
+            self.p.set_ppk(**params["ppk"])
 
         if "responder_hostname" in params:
             hn = params["responder_hostname"]
@@ -6668,6 +6694,7 @@ ikev2:
     site_b:
       vrf: wire
       auth: { method: shared-key-mic, key: test-only-key }
+      ppk: { id-type: opaque, id: 0xdeadbeef, secret: yaml-ppk-secret, mandatory: true }
       local-id: { type: fqdn, data: site-a.example.com }
       remote-id: { type: ip4-addr, data: 192.168.0.2 }
       local-ts: { start-addr: 10.1.0.0, end-addr: 10.1.0.255 }
@@ -6684,6 +6711,7 @@ ikev2:
         for s in (
             "profile site_b",
             "auth-method shared-key-mic auth data test-only-key",
+            "ppk id-type opaque id 0xdeadbeef (mandatory)",
             "local id-type fqdn data site-a.example.com",
             "remote id-type ip4-addr data 192.168.0.2",
             "local traffic-selector addr 10.1.0.0 - 10.1.0.255 port 0 - 65535 protocol 0",
@@ -6740,10 +6768,768 @@ class TestIkev2YamlConfigErrors(VppYamlBadConfigTestCase):
                 "      remote-id: { type: ip4-addr, data: 2001:db8::1 }\n",
                 b"is not an address of the identity type",
             ),
+            (
+                "ikev2:\n  profiles:\n    site_b:\n" "      ppk: { id: ppk1 }\n",
+                b"secret or secret-hex is required",
+            ),
+            (
+                "ikev2:\n  profiles:\n    site_b:\n"
+                "      ppk: { id: '', secret: s, mandatory: true }\n",
+                b"PPK ID cannot be empty",
+            ),
         ]
         for text, marker in cases:
             out = self.start_until(text, marker, plugins=("ikev2", "ipip"))
             self.assertIn(marker, out)
+
+
+def find_notify_payload_in_chain(payload, notify_type):
+    p = payload
+    while p and not isinstance(p, NoPayload):
+        if isinstance(p, ikev2.IKEv2_payload_Notify) and p.type == notify_type:
+            return p
+        p = p.payload
+    return None
+
+
+@unittest.skipIf(
+    "ikev2" in config.excluded_plugins or "ipip" in config.excluded_plugins,
+    "Exclude tests requiring IKEv2 plugin and IPIP plugin",
+)
+class TestResponderPPK(TemplateResponder, Ikev2Params):
+    """test ikev2 responder - RFC 8784 PPK (mandatory, fixed ID)"""
+
+    vpp_worker_count = 2
+    PPK_ID_TYPE = "fixed"
+    PPK_ID = b"ppk-id-vpp-test-01"
+    PPK_SECRET = b"0123456789abcdef0123456789abcdef"
+    PPK_MANDATORY = True
+    PEER_SEND_USE_PPK = True
+    PEER_PPK_ID_TYPE = None
+    PEER_PPK_ID = None
+    PEER_PPK_SECRET = None
+    PEER_SEND_NO_PPK_AUTH = False
+    EXPECT_PPK_USED = True
+
+    def config_tc(self):
+        self.ppk_id_type_val = PPKIDType.value(
+            self.PEER_PPK_ID_TYPE or self.PPK_ID_TYPE
+        )
+        self.peer_ppk_id = self.PPK_ID if self.PEER_PPK_ID is None else self.PEER_PPK_ID
+        self.peer_ppk_secret = (
+            self.PPK_SECRET if self.PEER_PPK_SECRET is None else self.PEER_PPK_SECRET
+        )
+        self.config_params(
+            {
+                "ppk": {
+                    "ppk_id": self.PPK_ID,
+                    "secret": self.PPK_SECRET,
+                    "id_type": self.PPK_ID_TYPE,
+                    "mandatory": self.PPK_MANDATORY,
+                }
+            }
+        )
+
+    def send_sa_init_req(self):
+        self.sa.init_req_packet = ikev2.IKEv2(
+            init_SPI=self.sa.ispi, flags="Initiator", exch_type="IKE_SA_INIT"
+        ) / self.generate_sa_init_payload(next_payload="Notify")
+
+        src_address = inet_pton(socket.AF_INET, self.pg0.remote_ip4)
+        dst_address = inet_pton(socket.AF_INET, self.pg0.local_ip4)
+        src_nat = self.sa.compute_nat_sha1(src_address, self.sa.sport)
+        dst_nat = self.sa.compute_nat_sha1(dst_address, self.sa.dport)
+        nat_src = ikev2.IKEv2_payload_Notify(
+            type="NAT_DETECTION_SOURCE_IP", load=src_nat, next_payload="Notify"
+        )
+        if self.PEER_SEND_USE_PPK:
+            nat_dst = ikev2.IKEv2_payload_Notify(
+                type="NAT_DETECTION_DESTINATION_IP",
+                load=dst_nat,
+                next_payload="Notify",
+            )
+            self.sa.init_req_packet = (
+                self.sa.init_req_packet
+                / nat_src
+                / nat_dst
+                / ikev2.IKEv2_payload_Notify(type=NOTIFY_USE_PPK)
+            )
+        else:
+            nat_dst = ikev2.IKEv2_payload_Notify(
+                type="NAT_DETECTION_DESTINATION_IP", load=dst_nat
+            )
+            self.sa.init_req_packet = self.sa.init_req_packet / nat_src / nat_dst
+
+        ike_msg = self.create_packet(
+            self.pg0,
+            self.sa.init_req_packet,
+            self.sa.sport,
+            self.sa.dport,
+            self.sa.natt,
+            self.ip6,
+        )
+        self.pg0.add_stream(ike_msg)
+        self.pg0.enable_capture()
+        self.pg_start()
+        capture = self.pg0.get_capture(1)
+        self.verify_sa_init(capture[0])
+
+    def verify_sa_init(self, packet):
+        ih = self.get_ike_header(packet)
+        self.sa.init_resp_packet = ih
+        self.assertEqual(ih.id, self.sa.msg_id)
+        self.assertEqual(ih.exch_type, 34)
+        self.assertIn("Response", ih.flags)
+        self.assertEqual(ih.init_SPI, self.sa.ispi)
+        self.assertNotEqual(ih.resp_SPI, 0)
+        self.sa.rspi = ih.resp_SPI
+        self.sa.r_nonce = ih[ikev2.IKEv2_payload_Nonce].load
+        self.sa.r_dh_data = ih[ikev2.IKEv2_payload_KE].load
+
+        use_ppk = find_notify_payload_in_chain(ih, NOTIFY_USE_PPK)
+        if self.PEER_SEND_USE_PPK:
+            self.assertIsNotNone(use_ppk)
+            self.assertEqual(use_ppk.load, b"")
+        else:
+            self.assertIsNone(use_ppk)
+
+        self.sa.complete_dh_data()
+        self.sa.calc_keys()
+        if self.PEER_SEND_USE_PPK:
+            self.sa.apply_ppk_keys(self.peer_ppk_secret)
+        self.sa.auth_init()
+
+    def build_auth_plain(self):
+        plain, first_payload = self.generate_auth_payload(last_payload="Notify")
+        if self.PEER_SEND_USE_PPK:
+            ppk_data = bytes([self.ppk_id_type_val]) + self.peer_ppk_id
+            if self.PEER_SEND_NO_PPK_AUTH:
+                no_ppk_auth = self.sa.calc_auth(
+                    self.sa.init_req_packet,
+                    is_responder=False,
+                    key=self.sa.sk_pi_no_ppk,
+                )
+                plain = (
+                    plain
+                    / ikev2.IKEv2_payload_Notify(
+                        type="INITIAL_CONTACT", next_payload="Notify"
+                    )
+                    / ikev2.IKEv2_payload_Notify(
+                        type=NOTIFY_PPK_IDENTITY,
+                        load=ppk_data,
+                        next_payload="Notify",
+                    )
+                    / ikev2.IKEv2_payload_Notify(
+                        type=NOTIFY_NO_PPK_AUTH, load=no_ppk_auth
+                    )
+                )
+            else:
+                plain = (
+                    plain
+                    / ikev2.IKEv2_payload_Notify(
+                        type="INITIAL_CONTACT", next_payload="Notify"
+                    )
+                    / ikev2.IKEv2_payload_Notify(
+                        type=NOTIFY_PPK_IDENTITY, load=ppk_data
+                    )
+                )
+        else:
+            plain = plain / ikev2.IKEv2_payload_Notify(type="INITIAL_CONTACT")
+        return plain, first_payload
+
+    def send_sa_auth(self):
+        plain, first_payload = self.build_auth_plain()
+        header = ikev2.IKEv2(
+            init_SPI=self.sa.ispi,
+            resp_SPI=self.sa.rspi,
+            id=self.sa.new_msg_id(),
+            flags="Initiator",
+            exch_type="IKE_AUTH",
+        )
+        ike_msg = self.encrypt_ike_msg(header, plain, first_payload)
+        packet = self.create_packet(
+            self.pg0, ike_msg, self.sa.sport, self.sa.dport, self.sa.natt, self.ip6
+        )
+        self.pg0.add_stream(packet)
+        self.pg0.enable_capture()
+        self.pg_start()
+        capture = self.pg0.get_capture(1)
+        self.verify_sa_auth_resp(capture[0])
+
+    def verify_sa_auth_resp(self, packet):
+        ike = self.get_ike_header(packet)
+        self.verify_udp(packet[UDP])
+        self.assertEqual(ike.id, self.sa.msg_id)
+        plain = self.sa.hmac_and_decrypt(ike)
+        idr = ikev2.IKEv2_payload_IDr(plain)
+        ppk_n = find_notify_payload_in_chain(idr, NOTIFY_PPK_IDENTITY)
+        if self.EXPECT_PPK_USED:
+            self.assertIsNotNone(ppk_n)
+            self.assertEqual(ppk_n.load, b"")
+        else:
+            self.assertIsNone(ppk_n)
+            if hasattr(self.sa, "sk_d_no_ppk"):
+                self.sa.sk_d = self.sa.sk_d_no_ppk
+                self.sa.sk_pi = self.sa.sk_pi_no_ppk
+                self.sa.sk_pr = self.sa.sk_pr_no_ppk
+        expected_r_auth = self.sa.calc_auth(
+            self.sa.init_resp_packet, is_responder=True, key=self.sa.sk_pr
+        )
+        self.assertEqual(idr[ikev2.IKEv2_payload_AUTH].load, expected_r_auth)
+        prop = idr[ikev2.IKEv2_payload_Proposal]
+        self.assertEqual(prop.SPIsize, 4)
+        self.sa.child_sas[0].rspi = prop.SPI
+        self.sa.calc_child_keys()
+
+    def test_responder(self):
+        super(TestResponderPPK, self).test_responder()
+        out = self.vapi.cli("show ikev2 sa details")
+        if self.EXPECT_PPK_USED:
+            self.assertIn(f"PPK: used (id-type {self.PPK_ID_TYPE})", out)
+        else:
+            self.assertNotIn("PPK: used", out)
+
+
+class TestResponderPPKOpaqueAndRekey(TestResponderPPK):
+    """test ikev2 responder - RFC 8784 PPK opaque binary ID + IKE SA rekey"""
+
+    PPK_ID_TYPE = "opaque"
+    PPK_ID = b"\x01\xde\xad\xbe\xef\x00\x42"
+
+    def test_responder(self):
+        super(TestResponderPPKOpaqueAndRekey, self).test_responder()
+        newsa = self.sa.clone(self, spi=os.urandom(8))
+        newsa.generate_dh_data()
+        packet = self.create_sa_rekey_request(
+            spi=newsa.ispi,
+            dh_pub_key=newsa.my_dh_pub_key,
+            nonce=newsa.i_nonce,
+        )
+        self.pg0.add_stream(packet)
+        self.pg0.enable_capture()
+        self.pg_start()
+        capture = self.pg0.get_capture(1)
+
+        ih = self.get_ike_header(capture[0])
+        plain = self.sa.hmac_and_decrypt(ih)
+        sa = ikev2.IKEv2_payload_SA(plain)
+        prop = sa[ikev2.IKEv2_payload_Proposal]
+        newsa.rspi = prop.SPI
+        newsa.r_nonce = sa[ikev2.IKEv2_payload_Nonce].load
+        newsa.r_dh_data = sa[ikev2.IKEv2_payload_KE].load
+        newsa.complete_dh_data()
+        # RFC 8784 §3: rekey MUST NOT re-apply PPK; inherits from old sk_d
+        newsa.calc_keys(sk_d=self.sa.sk_d)
+        newsa.child_sas = self.sa.child_sas
+        self.sa.child_sas = []
+        self.verify_ike_sas(is_rekey=True)
+        self.initiate_del_sa_from_initiator()
+        self.sa = newsa
+        self.verify_ike_sas()
+        out = self.vapi.cli("show ikev2 sa details")
+        self.assertIn("PPK: used (id-type opaque)", out)
+
+
+class TestResponderPPKOptionalFallback(TestResponderPPK):
+    """test ikev2 responder - optional PPK fallback via NO_PPK_AUTH"""
+
+    PPK_MANDATORY = False
+    PEER_PPK_ID = b"unknown-ppk-id"
+    PEER_SEND_NO_PPK_AUTH = True
+    EXPECT_PPK_USED = False
+
+
+class TestResponderPPKAuthFailures(TestResponderPPK):
+    """test ikev2 responder - RFC 8784 mandatory / no-downgrade failures"""
+
+    def tearDown(self):
+        VppTestCase.tearDown(self)
+        self.assertEqual(len(self.vapi.ikev2_sa_dump()), 0)
+        self.assertEqual(len(self.vapi.ipsec_sa_dump()), 0)
+        self.p.remove_vpp_config()
+        self.assertIsNone(self.p.query_vpp_config())
+
+    def _expect_auth_failed_on_ike_auth(self):
+        self.send_sa_init_req()
+        plain, first_payload = self.build_auth_plain()
+        header = ikev2.IKEv2(
+            init_SPI=self.sa.ispi,
+            resp_SPI=self.sa.rspi,
+            id=self.sa.new_msg_id(),
+            flags="Initiator",
+            exch_type="IKE_AUTH",
+        )
+        ike_msg = self.encrypt_ike_msg(header, plain, first_payload)
+        packet = self.create_packet(
+            self.pg0, ike_msg, self.sa.sport, self.sa.dport, self.sa.natt, self.ip6
+        )
+        self.pg0.add_stream(packet)
+        self.pg0.enable_capture()
+        self.pg_start()
+        capture = self.pg0.get_capture(1)
+        ih = self.get_ike_header(capture[0])
+        plain_resp = self.sa.hmac_and_decrypt(ih)
+        n = ikev2.IKEv2_payload_Notify(plain_resp)
+        self.assertEqual(n.type, NOTIFY_AUTHENTICATION_FAILED)
+        self.assertEqual(len(self.vapi.ikev2_sa_dump()), 0)
+
+    def test_responder(self):
+        # Case 1: Mandatory PPK profile rejects peer that omits USE_PPK
+        self.PEER_SEND_USE_PPK = False
+        self._expect_auth_failed_on_ike_auth()
+
+        # Case 2: Matching PPK_ID with wrong PPK secret MUST NOT downgrade to NO_PPK_AUTH
+        self.sa = self.sa.clone(self, spi=os.urandom(8))
+        self.sa.generate_dh_data()
+        self.PEER_SEND_USE_PPK = True
+        self.PEER_SEND_NO_PPK_AUTH = True
+        self.peer_ppk_id = self.PPK_ID
+        self.peer_ppk_secret = b"wrong-ppk-secret-must-fail-00000"
+        self._expect_auth_failed_on_ike_auth()
+
+
+@unittest.skipIf(
+    "ikev2" in config.excluded_plugins or "ipip" in config.excluded_plugins,
+    "Exclude tests requiring IKEv2 plugin and IPIP plugin",
+)
+class TestInitiatorPPK(TemplateInitiator, Ikev2Params):
+    """test ikev2 initiator - RFC 8784 PPK (mandatory, fixed ID)"""
+
+    vpp_worker_count = 2
+    PPK_ID_TYPE = "fixed"
+    PPK_ID = b"ppk-init-vpp-01"
+    PPK_SECRET = b"fedcba9876543210fedcba9876543210"
+    PPK_MANDATORY = True
+    RESPONDER_SEND_USE_PPK = True
+    RESPONDER_ACCEPT_PPK = True
+    RESPONDER_PPK_IDENTITY_DATA = b""
+
+    def config_tc(self):
+        self.ppk_id_type_val = PPKIDType.value(self.PPK_ID_TYPE)
+        self.config_params(
+            {
+                "is_initiator": False,  # VPP is initiator, scapy is responder
+                "ike-crypto": ("AES-GCM-16ICV", 32),
+                "ike-integ": "NULL",
+                "ike-dh": "3072MODPgr",
+                "ike_transforms": {
+                    "crypto_alg": 20,  # aes-gcm-16
+                    "crypto_key_size": 256,
+                    "dh_group": 15,  # modp-3072
+                },
+                "esp_transforms": {
+                    "crypto_alg": 12,  # aes-cbc
+                    "crypto_key_size": 256,
+                    "integ_alg": 12,  # hmac-sha2-256-128
+                },
+                "responder": {
+                    "sw_if_index": self.pg0.sw_if_index,
+                    "addr": self.pg0.remote_ip4,
+                },
+                "ppk": {
+                    "ppk_id": self.PPK_ID,
+                    "secret": self.PPK_SECRET,
+                    "id_type": self.PPK_ID_TYPE,
+                    "mandatory": self.PPK_MANDATORY,
+                },
+            }
+        )
+
+    def verify_sa_init_request(self, packet):
+        super(TestInitiatorPPK, self).verify_sa_init_request(packet)
+        use_ppk = find_notify_payload_in_chain(packet[ikev2.IKEv2], NOTIFY_USE_PPK)
+        self.assertIsNotNone(use_ppk)
+        self.assertEqual(use_ppk.load, b"")
+        if self.RESPONDER_SEND_USE_PPK:
+            self.sa.apply_ppk_keys(self.PPK_SECRET)
+
+    def send_init_response(self):
+        tr_attr = self.sa.ike_crypto_attr()
+        trans = (
+            ikev2.IKEv2_payload_Transform(
+                transform_type="Encryption",
+                transform_id=self.sa.ike_crypto,
+                length=tr_attr[1],
+                key_length=tr_attr[0],
+            )
+            / ikev2.IKEv2_payload_Transform(
+                transform_type="Integrity", transform_id=self.sa.ike_integ
+            )
+            / ikev2.IKEv2_payload_Transform(
+                transform_type="PRF", transform_id=self.sa.ike_prf_alg.name
+            )
+            / ikev2.IKEv2_payload_Transform(
+                transform_type="GroupDesc", transform_id=self.sa.ike_dh
+            )
+        )
+        props = ikev2.IKEv2_payload_Proposal(
+            proposal=1, proto="IKEv2", trans_nb=4, trans=trans
+        )
+        src_address = inet_pton(socket.AF_INET, self.pg0.remote_ip4)
+        dst_address = inet_pton(socket.AF_INET, self.pg0.local_ip4)
+        src_nat = self.sa.compute_nat_sha1(src_address, self.sa.sport)
+        dst_nat = self.sa.compute_nat_sha1(dst_address, self.sa.dport)
+
+        self.sa.init_resp_packet = (
+            ikev2.IKEv2(
+                init_SPI=self.sa.ispi,
+                resp_SPI=self.sa.rspi,
+                exch_type="IKE_SA_INIT",
+                flags="Response",
+            )
+            / ikev2.IKEv2_payload_SA(next_payload="KE", prop=props)
+            / ikev2.IKEv2_payload_KE(
+                next_payload="Nonce",
+                group=self.sa.ike_dh,
+                load=self.sa.my_dh_pub_key,
+            )
+            / ikev2.IKEv2_payload_Nonce(load=self.sa.r_nonce, next_payload="Notify")
+            / ikev2.IKEv2_payload_Notify(
+                type="NAT_DETECTION_SOURCE_IP", load=src_nat, next_payload="Notify"
+            )
+        )
+        if self.RESPONDER_SEND_USE_PPK:
+            self.sa.init_resp_packet = (
+                self.sa.init_resp_packet
+                / ikev2.IKEv2_payload_Notify(
+                    type="NAT_DETECTION_DESTINATION_IP",
+                    load=dst_nat,
+                    next_payload="Notify",
+                )
+                / ikev2.IKEv2_payload_Notify(type=NOTIFY_USE_PPK)
+            )
+        else:
+            self.sa.init_resp_packet = (
+                self.sa.init_resp_packet
+                / ikev2.IKEv2_payload_Notify(
+                    type="NAT_DETECTION_DESTINATION_IP", load=dst_nat
+                )
+            )
+
+        ike_msg = self.create_packet(
+            self.pg0,
+            self.sa.init_resp_packet,
+            self.sa.sport,
+            self.sa.dport,
+            False,
+            self.ip6,
+        )
+        self.pg_send(self.pg0, ike_msg)
+        capture = self.pg0.get_capture(1)
+        self.verify_sa_auth_req(capture[0])
+
+    def verify_sa_auth_req(self, packet):
+        super(TestInitiatorPPK, self).verify_sa_auth_req(packet)
+        ih = self.get_ike_header(packet)
+        plain = self.sa.hmac_and_decrypt(ih)
+        idi = ikev2.IKEv2_payload_IDi(plain)
+
+        ppk_n = find_notify_payload_in_chain(idi, NOTIFY_PPK_IDENTITY)
+        no_ppk_n = find_notify_payload_in_chain(idi, NOTIFY_NO_PPK_AUTH)
+        if self.RESPONDER_SEND_USE_PPK:
+            self.assertIsNotNone(ppk_n)
+            self.assertEqual(ppk_n.load, bytes([self.ppk_id_type_val]) + self.PPK_ID)
+            expected_i_auth = self.sa.calc_auth(
+                self.sa.init_req_packet, is_responder=False, key=self.sa.sk_pi
+            )
+            self.assertEqual(idi[ikev2.IKEv2_payload_AUTH].load, expected_i_auth)
+            if self.PPK_MANDATORY:
+                self.assertIsNone(no_ppk_n)
+            else:
+                self.assertIsNotNone(no_ppk_n)
+                expected_no_ppk = self.sa.calc_auth(
+                    self.sa.init_req_packet,
+                    is_responder=False,
+                    key=self.sa.sk_pi_no_ppk,
+                )
+                self.assertEqual(no_ppk_n.load, expected_no_ppk)
+        else:
+            self.assertIsNone(ppk_n)
+            self.assertIsNone(no_ppk_n)
+
+    def send_auth_response(self):
+        if self.RESPONDER_SEND_USE_PPK and not self.RESPONDER_ACCEPT_PPK:
+            self.sa.sk_d = self.sa.sk_d_no_ppk
+            self.sa.sk_pi = self.sa.sk_pi_no_ppk
+            self.sa.sk_pr = self.sa.sk_pr_no_ppk
+        self.sa.auth_init()
+        self.sa.calc_child_keys()
+
+        tr_attr = self.sa.esp_crypto_attr()
+        trans = (
+            ikev2.IKEv2_payload_Transform(
+                transform_type="Encryption",
+                transform_id=self.sa.esp_crypto,
+                length=tr_attr[1],
+                key_length=tr_attr[0],
+            )
+            / ikev2.IKEv2_payload_Transform(
+                transform_type="Integrity", transform_id=self.sa.esp_integ
+            )
+            / ikev2.IKEv2_payload_Transform(
+                transform_type="Extended Sequence Number", transform_id="No ESN"
+            )
+            / ikev2.IKEv2_payload_Transform(
+                transform_type="Extended Sequence Number", transform_id="ESN"
+            )
+        )
+        c = self.sa.child_sas[0]
+        props = ikev2.IKEv2_payload_Proposal(
+            proposal=1, proto="ESP", SPIsize=4, SPI=c.rspi, trans_nb=4, trans=trans
+        )
+        tsi, tsr = self.sa.generate_ts(self.p.ts_is_ip4)
+        plain = (
+            ikev2.IKEv2_payload_IDi(
+                next_payload="IDr", IDtype=self.sa.id_type, load=self.sa.i_id
+            )
+            / ikev2.IKEv2_payload_IDr(
+                next_payload="AUTH", IDtype=self.sa.id_type, load=self.sa.r_id
+            )
+            / ikev2.IKEv2_payload_AUTH(
+                next_payload="SA",
+                auth_type=AuthMethod.value(self.sa.auth_method),
+                load=self.sa.auth_data,
+            )
+            / ikev2.IKEv2_payload_SA(next_payload="TSi", prop=props)
+            / ikev2.IKEv2_payload_TSi(
+                next_payload="TSr", number_of_TSs=len(tsi), traffic_selector=tsi
+            )
+            / ikev2.IKEv2_payload_TSr(
+                next_payload="Notify", number_of_TSs=len(tsr), traffic_selector=tsr
+            )
+        )
+        if self.RESPONDER_SEND_USE_PPK and self.RESPONDER_ACCEPT_PPK:
+            plain = (
+                plain
+                / ikev2.IKEv2_payload_Notify(
+                    type="INITIAL_CONTACT", next_payload="Notify"
+                )
+                / ikev2.IKEv2_payload_Notify(
+                    type=NOTIFY_PPK_IDENTITY, load=self.RESPONDER_PPK_IDENTITY_DATA
+                )
+            )
+        else:
+            plain = plain / ikev2.IKEv2_payload_Notify(type="INITIAL_CONTACT")
+
+        header = ikev2.IKEv2(
+            init_SPI=self.sa.ispi,
+            resp_SPI=self.sa.rspi,
+            id=self.sa.msg_id,
+            flags="Response",
+            exch_type="IKE_AUTH",
+        )
+        ike_msg = self.encrypt_ike_msg(header, plain, "IDi")
+        packet = self.create_packet(
+            self.pg0, ike_msg, self.sa.sport, self.sa.dport, self.sa.natt, self.ip6
+        )
+        self.pg_send(self.pg0, packet)
+
+    def test_initiator(self):
+        self.initiate_sa_init()
+        self.send_auth_response()
+        self.verify_ike_sas()
+        self.verify_ike_sas_v2()
+        out = self.vapi.cli("show ikev2 sa details")
+        if self.RESPONDER_SEND_USE_PPK and self.RESPONDER_ACCEPT_PPK:
+            self.assertIn(f"PPK: used (id-type {self.PPK_ID_TYPE})", out)
+        else:
+            self.assertNotIn("PPK: used", out)
+
+
+class TestInitiatorPPKIgnoreNotifyData(TestInitiatorPPK):
+    """test ikev2 initiator - RFC 8784 §3 ignores non-empty PPK_IDENTITY data from responder"""
+
+    RESPONDER_PPK_IDENTITY_DATA = b"\x02ignored-data"
+
+
+class TestInitiatorPPKOptionalFallback(TestInitiatorPPK):
+    """test ikev2 initiator - optional PPK fallback when responder omits PPK_IDENTITY"""
+
+    PPK_MANDATORY = False
+    RESPONDER_SEND_USE_PPK = True
+    RESPONDER_ACCEPT_PPK = False
+
+
+class TestInitiatorPPKMandatoryAbortNoUsePPK(TestInitiatorPPK):
+    """test ikev2 initiator - mandatory PPK aborts if responder omits USE_PPK"""
+
+    PPK_MANDATORY = True
+    RESPONDER_SEND_USE_PPK = False
+
+    def tearDown(self):
+        VppTestCase.tearDown(self)
+        self.assertEqual(len(self.vapi.ikev2_sa_dump()), 0)
+        self.p.remove_vpp_config()
+        self.assertIsNone(self.p.query_vpp_config())
+
+    def test_initiator(self):
+        self.pg0.enable_capture()
+        self.pg_start()
+        self.vapi.ikev2_initiate_sa_init(name=self.p.profile_name)
+        capture = self.pg0.get_capture(1)
+        self.verify_sa_init_request(capture[0])
+
+        tr_attr = self.sa.ike_crypto_attr()
+        trans = (
+            ikev2.IKEv2_payload_Transform(
+                transform_type="Encryption",
+                transform_id=self.sa.ike_crypto,
+                length=tr_attr[1],
+                key_length=tr_attr[0],
+            )
+            / ikev2.IKEv2_payload_Transform(
+                transform_type="Integrity", transform_id=self.sa.ike_integ
+            )
+            / ikev2.IKEv2_payload_Transform(
+                transform_type="PRF", transform_id=self.sa.ike_prf_alg.name
+            )
+            / ikev2.IKEv2_payload_Transform(
+                transform_type="GroupDesc", transform_id=self.sa.ike_dh
+            )
+        )
+        props = ikev2.IKEv2_payload_Proposal(
+            proposal=1, proto="IKEv2", trans_nb=4, trans=trans
+        )
+        src_nat = self.sa.compute_nat_sha1(
+            inet_pton(socket.AF_INET, self.pg0.remote_ip4), self.sa.sport
+        )
+        dst_nat = self.sa.compute_nat_sha1(
+            inet_pton(socket.AF_INET, self.pg0.local_ip4), self.sa.dport
+        )
+        resp = (
+            ikev2.IKEv2(
+                init_SPI=self.sa.ispi,
+                resp_SPI=self.sa.rspi,
+                exch_type="IKE_SA_INIT",
+                flags="Response",
+            )
+            / ikev2.IKEv2_payload_SA(next_payload="KE", prop=props)
+            / ikev2.IKEv2_payload_KE(
+                next_payload="Nonce",
+                group=self.sa.ike_dh,
+                load=self.sa.my_dh_pub_key,
+            )
+            / ikev2.IKEv2_payload_Nonce(load=self.sa.r_nonce, next_payload="Notify")
+            / ikev2.IKEv2_payload_Notify(
+                type="NAT_DETECTION_SOURCE_IP", load=src_nat, next_payload="Notify"
+            )
+            / ikev2.IKEv2_payload_Notify(
+                type="NAT_DETECTION_DESTINATION_IP", load=dst_nat
+            )
+        )
+        ike_msg = self.create_packet(
+            self.pg0, resp, self.sa.sport, self.sa.dport, False, self.ip6
+        )
+        # VPP must abort cleanly without sending IKE_AUTH
+        self.send_and_assert_no_replies(self.pg0, ike_msg)
+        self.assertEqual(len(self.vapi.ikev2_sa_dump()), 0)
+
+
+class TestInitiatorPPKMandatoryAbortNoPPKId(TestInitiatorPPK):
+    """test ikev2 initiator - mandatory PPK sends INFORMATIONAL(AUTH_FAILED) if responder omits PPK_IDENTITY"""
+
+    PPK_MANDATORY = True
+    RESPONDER_SEND_USE_PPK = True
+    RESPONDER_ACCEPT_PPK = False
+
+    def tearDown(self):
+        VppTestCase.tearDown(self)
+        self.assertEqual(len(self.vapi.ikev2_sa_dump()), 0)
+        self.assertEqual(len(self.vapi.ipsec_sa_dump()), 0)
+        self.p.remove_vpp_config()
+        self.assertIsNone(self.p.query_vpp_config())
+
+    def test_initiator(self):
+        self.initiate_sa_init()
+        self.pg0.enable_capture()
+        self.send_auth_response()
+        capture = self.pg0.get_capture(1)
+        ih = self.get_ike_header(capture[0])
+        self.assertEqual(ih.exch_type, 37)  # INFORMATIONAL
+        self.assertIn("Initiator", ih.flags)
+        self.assertNotIn("Response", ih.flags)
+        plain = self.sa.hmac_and_decrypt(ih)
+        n = ikev2.IKEv2_payload_Notify(plain)
+        self.assertEqual(n.type, NOTIFY_AUTHENTICATION_FAILED)
+        self.assertEqual(len(self.vapi.ikev2_sa_dump()), 0)
+
+
+@unittest.skipIf(
+    "ikev2" in config.excluded_plugins or "ipip" in config.excluded_plugins,
+    "Exclude tests requiring IKEv2 plugin and IPIP plugin",
+)
+class TestProfilePPKCli(VppTestCase):
+    """test ikev2 profile PPK CLI and API validation"""
+
+    def test_ppk_cli(self):
+        self.vapi.cli("ikev2 profile add ppk_cli_test")
+        self.vapi.cli(
+            "ikev2 profile set ppk_cli_test ppk id-type opaque id 0xdeadbeef "
+            "secret string supersecretppk mandatory"
+        )
+        out = self.vapi.cli("show ikev2 profile")
+        self.assertIn("ppk id-type opaque id 0xdeadbeef (mandatory)", out)
+        self.assertNotIn("supersecretppk", out)
+        self.vapi.cli("ikev2 profile set ppk_cli_test ppk del")
+        out = self.vapi.cli("show ikev2 profile")
+        self.assertNotIn("ppk id-type", out)
+        self.vapi.cli("ikev2 profile del ppk_cli_test")
+
+    def test_ppk_api_validation(self):
+        self.vapi.ikev2_profile_add_del(name="ppk_api_test", is_add=True)
+        # id_len == 0 rejected
+        with self.vapi.assert_negative_api_retval():
+            self.vapi.ikev2_profile_set_ppk(
+                name="ppk_api_test",
+                is_set=1,
+                mandatory=1,
+                id_type=PPKIDType.value("fixed"),
+                is_hex=0,
+                id_len=0,
+                id=b"\x00" * 256,
+                secret_len=8,
+                secret=b"12345678",
+            )
+        # id_len > 256 rejected
+        with self.vapi.assert_negative_api_retval():
+            self.vapi.ikev2_profile_set_ppk(
+                name="ppk_api_test",
+                is_set=1,
+                mandatory=1,
+                id_type=PPKIDType.value("fixed"),
+                is_hex=0,
+                id_len=257,
+                id=b"a" * 256,
+                secret_len=8,
+                secret=b"12345678",
+            )
+        # invalid id_type rejected
+        with self.vapi.assert_negative_api_retval():
+            self.vapi.ikev2_profile_set_ppk(
+                name="ppk_api_test",
+                is_set=1,
+                mandatory=1,
+                id_type=99,
+                is_hex=0,
+                id_len=4,
+                id=b"test".ljust(256, b"\x00"),
+                secret_len=8,
+                secret=b"12345678",
+            )
+        # id_len == 256 accepted
+        rv = self.vapi.ikev2_profile_set_ppk(
+            name="ppk_api_test",
+            is_set=1,
+            mandatory=1,
+            id_type=PPKIDType.value("fixed"),
+            is_hex=0,
+            id_len=256,
+            id=b"x" * 256,
+            secret_len=8,
+            secret=b"12345678",
+        )
+        self.assertEqual(rv.retval, 0)
+        self.vapi.ikev2_profile_add_del(name="ppk_api_test", is_add=False)
 
 
 if __name__ == "__main__":

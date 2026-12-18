@@ -192,11 +192,15 @@ typedef enum
   _(16430, IKEV2_FRAGMENTATION_SUPPORTED)       \
   _(16431, SIGNATURE_HASH_ALGORITHMS)
 
+#define foreach_ikev2_ppk_notify_msg_type                                                          \
+  _ (16435, USE_PPK)                                                                               \
+  _ (16436, PPK_IDENTITY)                                                                          \
+  _ (16437, NO_PPK_AUTH)
 
 typedef enum
 {
 #define _(v,f) IKEV2_NOTIFY_MSG_##f = v,
-  foreach_ikev2_notify_msg_type
+  foreach_ikev2_notify_msg_type foreach_ikev2_ppk_notify_msg_type
 #undef _
 } ikev2_notify_msg_type_t;
 
@@ -351,6 +355,17 @@ typedef enum
 #undef _
 } ikev2_id_type_t;
 
+#define foreach_ikev2_ppk_id_type                                                                  \
+  _ (1, OPAQUE, "opaque")                                                                          \
+  _ (2, FIXED, "fixed")
+
+typedef enum
+{
+#define _(v, f, s) IKEV2_PPK_ID_TYPE_##f = v,
+  foreach_ikev2_ppk_id_type
+#undef _
+} ikev2_ppk_id_type_t;
+
 typedef enum
 {
   TS_IPV4_ADDR_RANGE = 7,
@@ -363,6 +378,8 @@ clib_error_t *ikev2_add_del_profile (vlib_main_t * vm, u8 * name, int is_add);
 clib_error_t *ikev2_set_profile_auth (vlib_main_t * vm, u8 * name,
 				      u8 auth_method, u8 * data,
 				      u8 data_hex_format);
+clib_error_t *ikev2_set_profile_ppk (vlib_main_t *vm, u8 *name, u8 is_set, u8 id_type, u8 *id,
+				     u8 *secret, u8 secret_hex, u8 mandatory);
 clib_error_t *ikev2_set_profile_id (vlib_main_t * vm, u8 * name,
 				    u8 id_type, u8 * data, int is_local);
 clib_error_t *ikev2_set_profile_ts (vlib_main_t * vm, u8 * name,
@@ -410,6 +427,7 @@ clib_error_t *ikev2_initiate_rekey_ike_sa (vlib_main_t *vm, u64 ispi);
 /* ikev2_format.c */
 u8 *format_ikev2_auth_method (u8 * s, va_list * args);
 u8 *format_ikev2_id_type (u8 * s, va_list * args);
+u8 *format_ikev2_ppk_id_type (u8 *s, va_list *args);
 u8 *format_ikev2_transform_type (u8 * s, va_list * args);
 u8 *format_ikev2_notify_msg_type (u8 * s, va_list * args);
 u8 *format_ikev2_transform_encr_type (u8 * s, va_list * args);
@@ -421,6 +439,7 @@ u8 *format_ikev2_sa_transform (u8 * s, va_list * args);
 
 uword unformat_ikev2_auth_method (unformat_input_t * input, va_list * args);
 uword unformat_ikev2_id_type (unformat_input_t * input, va_list * args);
+uword unformat_ikev2_ppk_id_type (unformat_input_t *input, va_list *args);
 uword unformat_ikev2_transform_type (unformat_input_t * input,
 				     va_list * args);
 uword unformat_ikev2_transform_encr_type (unformat_input_t * input,

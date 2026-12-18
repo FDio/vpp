@@ -699,6 +699,55 @@ static void
 }
 
 static void
+vl_api_ikev2_profile_set_ppk_t_handler (vl_api_ikev2_profile_set_ppk_t *mp)
+{
+  vl_api_ikev2_profile_set_ppk_reply_t *rmp;
+  int rv = 0;
+  vlib_main_t *vm = vlib_get_main ();
+  clib_error_t *error = 0;
+  size_t name_len = strnlen ((const char *) mp->name, sizeof (mp->name));
+  u8 *tmp = format (0, "%.*s", (int) name_len, mp->name);
+
+  if (!mp->is_set)
+    {
+      error = ikev2_set_profile_ppk (vm, tmp, 0, 0, 0, 0, 0, 0);
+    }
+  else
+    {
+      u16 id_len = mp->id_len;
+      u32 secret_len = mp->secret_len;
+
+      if ((mp->id_type == IKEV2_PPK_ID_TYPE_OPAQUE || mp->id_type == IKEV2_PPK_ID_TYPE_FIXED) &&
+	  id_len > 0 && id_len <= sizeof (mp->id) && secret_len > 0 &&
+	  secret_len <= IKEV2_MAX_DATA_LEN)
+	{
+	  u8 *id = 0;
+	  u8 *secret = 0;
+
+	  vec_add (id, mp->id, id_len);
+	  vec_add (secret, mp->secret, secret_len);
+	  error =
+	    ikev2_set_profile_ppk (vm, tmp, 1, mp->id_type, id, secret, mp->is_hex, mp->mandatory);
+	  vec_free (id);
+	  clib_memset (secret, 0, vec_len (secret));
+	  vec_free (secret);
+	}
+      else
+	rv = VNET_API_ERROR_INVALID_VALUE;
+    }
+
+  vec_free (tmp);
+  if (error)
+    {
+      log_err ("%U", format_clib_error, error);
+      clib_error_free (error);
+      rv = VNET_API_ERROR_UNSPECIFIED;
+    }
+
+  REPLY_MACRO_END (VL_API_IKEV2_PROFILE_SET_PPK_REPLY);
+}
+
+static void
 vl_api_ikev2_profile_set_id_t_handler (vl_api_ikev2_profile_set_id_t * mp)
 {
   vl_api_ikev2_profile_set_id_reply_t *rmp;

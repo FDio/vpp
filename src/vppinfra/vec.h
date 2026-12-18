@@ -355,6 +355,22 @@ _vec_free (void **vp)
 
 #define vec_free(V) _vec_free ((void **) &(V))
 
+/** \brief Securely wipe and free vector's memory (no header).
+    @param V pointer to a vector
+    @return V (value-result parameter, V=0)
+*/
+
+__clib_vec_frees static_always_inline void
+_vec_free_s (void **vp)
+{
+  if (vp[0] == 0)
+    return;
+  clib_mem_heap_free_s (vec_get_heap (vp[0]), vec_header (vp[0]));
+  vp[0] = 0;
+}
+
+#define vec_free_s(V) _vec_free_s ((void **) &(V))
+
 static_always_inline void
 _vec_auto_free (void *vp)
 {
