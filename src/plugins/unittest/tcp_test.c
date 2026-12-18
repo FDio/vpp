@@ -8395,7 +8395,7 @@ tcp_test_tamper_queued_data_loss_mode (vlib_main_t *vm, u8 bt_mode)
   };
   u64 to_before;
   u32 tries, mss, drop_seq, total_bytes = 32 << 10, drained = 0;
-  u8 *data = 0, saw_finpndg = 0;
+  u8 *data = 0, saw_finpndg = 0, no_csum_offload;
   int error, rv = 0, i;
 
   tcp_tamper_reset ();
@@ -8417,11 +8417,20 @@ tcp_test_tamper_queued_data_loss_mode (vlib_main_t *vm, u8 bt_mode)
 
   if (bt_mode)
     {
+      no_csum_offload = client_tc->cfg_flags & TCP_CFG_F_NO_CSUM_OFFLOAD;
       error = session_transport_attribute (client_s, 1 /* is_get */, &attr);
       attr.flags |= TRANSPORT_ENDPT_ATTR_F_RATE_SAMPLING;
       error |= session_transport_attribute (client_s, 0 /* is_get */, &attr);
       if (!TCP_TEST_I (error == 0 && client_tc->bt != 0,
 		       "queued_dl_bt: byte tracker enabled on an empty flight"))
+	{
+	  rv = 1;
+	  goto cleanup;
+	}
+
+      /* the flags read back don't change the csum offload */
+      if (!TCP_TEST_I ((client_tc->cfg_flags & TCP_CFG_F_NO_CSUM_OFFLOAD) == no_csum_offload,
+		       "queued_dl_bt: csum offload kept"))
 	{
 	  rv = 1;
 	  goto cleanup;
