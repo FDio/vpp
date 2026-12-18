@@ -77,13 +77,16 @@ vp_proto_server_rx_self_tap (vp_test_session_t *es, session_t *s)
     }
 }
 
+/* Echo what fits in the tx fifo. Peek and drop only what was enqueued, because a tx fifo that
+ * fails to grow takes less than its free space. */
 always_inline int
-vp_proto_server_stream_rx_inline (vp_test_session_t *es, session_t *s, u8 *rx_buf, u8 test_bytes)
+vp_proto_server_echo_inline (vp_test_session_t *es, session_t *s, u8 *rx_buf, u8 test_bytes,
+			     u8 want_deq_ntf)
 {
   u32 max_dequeue, max_enqueue, max_transfer;
-  int actual_transfer;
   clib_thread_index_t thread_index = s->thread_index;
   svm_fifo_t *tx_fifo, *rx_fifo;
+  int n_read, n_sent;
 
   rx_fifo = s->rx_fifo;
   tx_fifo = s->tx_fifo;
@@ -101,18 +104,24 @@ vp_proto_server_stream_rx_inline (vp_test_session_t *es, session_t *s, u8 *rx_bu
 
   /* No space in tx fifo */
   if (PREDICT_FALSE (max_transfer == 0))
-    {
-    rx_event:
-      svm_fifo_add_want_deq_ntf (tx_fifo, SVM_FIFO_WANT_DEQ_NOTIF);
-
-      return 0;
-    }
+    goto wait_tx;
 
   ASSERT (vec_len (rx_buf) >= max_transfer);
-  actual_transfer = app_recv_stream ((app_session_t *) es, rx_buf, max_transfer);
-  ASSERT (actual_transfer == max_transfer);
-  es->bytes_received += actual_transfer;
-  if (svm_fifo_needs_deq_ntf (rx_fifo, actual_transfer))
+  n_read = app_recv_stream_raw (rx_fifo, rx_buf, max_transfer, 1 /* clear evt */, 1 /* peek */);
+  ASSERT (n_read == max_transfer);
+
+  n_sent = app_send_stream ((app_session_t *) es, rx_buf, n_read, 0);
+  if (PREDICT_FALSE (n_sent < n_read))
+    {
+      vp_test_increment_counter (VP_ERROR_FIFO_GROW, 1);
+      if (n_sent <= 0)
+	goto wait_tx;
+    }
+
+  svm_fifo_dequeue_drop (rx_fifo, n_sent);
+  es->bytes_received += n_sent;
+  es->bytes_sent += n_sent;
+  if (svm_fifo_needs_deq_ntf (rx_fifo, n_sent))
     {
       svm_fifo_clear_deq_ntf (rx_fifo);
       session_program_transport_io_evt (s->handle, SESSION_IO_EVT_RX);
@@ -120,16 +129,20 @@ vp_proto_server_stream_rx_inline (vp_test_session_t *es, session_t *s, u8 *rx_bu
 
   if (test_bytes)
     {
-      vp_proto_test_bytes (rx_buf, actual_transfer, es->byte_index);
-      es->byte_index += actual_transfer;
+      vp_proto_test_bytes (rx_buf, n_sent, es->byte_index);
+      es->byte_index += n_sent;
     }
 
-  /* Echo back */
-  actual_transfer = app_send_stream ((app_session_t *) es, rx_buf, max_transfer, 0);
-  es->bytes_sent += clib_max (actual_transfer, 0);
+  if (PREDICT_TRUE (!svm_fifo_max_dequeue_cons (rx_fifo)))
+    return 0;
 
-  if (PREDICT_FALSE (svm_fifo_max_dequeue_cons (rx_fifo)))
-    goto rx_event;
+wait_tx:
+  /* Retry when the transport dequeues from the tx fifo. Transports that may not notify, and an
+   * empty tx fifo that failed to grow, retry with a self-tap. */
+  if (want_deq_ntf && svm_fifo_max_dequeue_prod (tx_fifo))
+    svm_fifo_add_want_deq_ntf (tx_fifo, SVM_FIFO_WANT_DEQ_NOTIF);
+  else
+    vp_proto_server_rx_self_tap (es, s);
 
   return 0;
 }
@@ -163,7 +176,8 @@ vp_proto_server_stream_rx (vp_test_session_t *es, session_t *s, u8 *rx_buf,
 			   vp_server_rx_flag_t flags)
 {
   if (flags & VP_SERVER_RX_F_ECHO)
-    return vp_proto_server_stream_rx_inline (es, s, rx_buf, flags & VP_SERVER_RX_F_CHECK);
+    return vp_proto_server_echo_inline (es, s, rx_buf, flags & VP_SERVER_RX_F_CHECK,
+					1 /* want deq ntf */);
   vp_proto_server_stream_rx_no_echo_inline (es, s, rx_buf, flags & VP_SERVER_RX_F_COPY);
   return 0;
 }
@@ -908,68 +922,12 @@ vp_proto_crypto_connect (vnet_connect_args_t *args, vp_test_cfg_t *cfg)
   return rv;
 }
 
-always_inline int
-vp_proto_tls_server_rx_inline (vp_test_session_t *es, session_t *s, u8 *rx_buf, u8 test_bytes)
-{
-  u32 max_dequeue, max_enqueue, max_transfer;
-  int actual_transfer;
-  clib_thread_index_t thread_index = s->thread_index;
-  svm_fifo_t *tx_fifo, *rx_fifo;
-
-  rx_fifo = s->rx_fifo;
-  tx_fifo = s->tx_fifo;
-
-  ASSERT (rx_fifo->master_thread_index == thread_index);
-  ASSERT (tx_fifo->master_thread_index == thread_index);
-
-  max_enqueue = svm_fifo_max_enqueue_prod (tx_fifo);
-  max_dequeue = svm_fifo_max_dequeue_cons (rx_fifo);
-  if (PREDICT_FALSE (max_dequeue == 0))
-    return 0;
-
-  /* Number of bytes we're going to copy */
-  max_transfer = clib_min (max_dequeue, max_enqueue);
-
-  /* No space in tx fifo */
-  if (PREDICT_FALSE (max_transfer == 0))
-    {
-    rx_event:
-      vp_proto_server_rx_self_tap (es, s);
-
-      return 0;
-    }
-
-  ASSERT (vec_len (rx_buf) >= max_transfer);
-  actual_transfer = app_recv_stream ((app_session_t *) es, rx_buf, max_transfer);
-  ASSERT (actual_transfer == max_transfer);
-  es->bytes_received += actual_transfer;
-  if (svm_fifo_needs_deq_ntf (rx_fifo, actual_transfer))
-    {
-      svm_fifo_clear_deq_ntf (rx_fifo);
-      session_program_transport_io_evt (s->handle, SESSION_IO_EVT_RX);
-    }
-
-  if (test_bytes)
-    {
-      vp_proto_test_bytes (rx_buf, actual_transfer, es->byte_index);
-      es->byte_index += actual_transfer;
-    }
-
-  /* Echo back */
-  actual_transfer = app_send_stream ((app_session_t *) es, rx_buf, max_transfer, 0);
-  es->bytes_sent += clib_max (actual_transfer, 0);
-
-  if (PREDICT_FALSE (svm_fifo_max_dequeue_cons (rx_fifo)))
-    goto rx_event;
-
-  return 0;
-}
-
 static int
 vp_proto_tls_server_rx (vp_test_session_t *es, session_t *s, u8 *rx_buf, vp_server_rx_flag_t flags)
 {
   if (flags & VP_SERVER_RX_F_ECHO)
-    return vp_proto_tls_server_rx_inline (es, s, rx_buf, flags & VP_SERVER_RX_F_CHECK);
+    return vp_proto_server_echo_inline (es, s, rx_buf, flags & VP_SERVER_RX_F_CHECK,
+					0 /* want deq ntf */);
   vp_proto_server_stream_rx_no_echo_inline (es, s, rx_buf, flags & VP_SERVER_RX_F_COPY);
   return 0;
 }
@@ -987,68 +945,12 @@ static vp_test_proto_vft_t vp_test_tls = {
 
 VP_TEST_REGISTER_PROTO (VP_PROTO_TLS, vp_test_tls);
 
-always_inline int
-vp_proto_quic_server_rx_inline (vp_test_session_t *es, session_t *s, u8 *rx_buf, u8 test_bytes)
-{
-  u32 max_dequeue, max_enqueue, max_transfer;
-  int actual_transfer;
-  clib_thread_index_t thread_index = s->thread_index;
-  svm_fifo_t *tx_fifo, *rx_fifo;
-
-  rx_fifo = s->rx_fifo;
-  tx_fifo = s->tx_fifo;
-
-  ASSERT (rx_fifo->master_thread_index == thread_index);
-  ASSERT (tx_fifo->master_thread_index == thread_index);
-
-  max_enqueue = svm_fifo_max_enqueue_prod (tx_fifo);
-  max_dequeue = svm_fifo_max_dequeue_cons (rx_fifo);
-  if (PREDICT_FALSE (max_dequeue == 0))
-    return 0;
-
-  /* Number of bytes we're going to copy */
-  max_transfer = clib_min (max_dequeue, max_enqueue);
-
-  /* No space in tx fifo */
-  if (PREDICT_FALSE (max_transfer == 0))
-    {
-    rx_event:
-      vp_proto_server_rx_self_tap (es, s);
-
-      return 0;
-    }
-
-  ASSERT (vec_len (rx_buf) >= max_transfer);
-  actual_transfer = app_recv_stream ((app_session_t *) es, rx_buf, max_transfer);
-  ASSERT (actual_transfer == max_transfer);
-  es->bytes_received += actual_transfer;
-  if (svm_fifo_needs_deq_ntf (rx_fifo, actual_transfer))
-    {
-      svm_fifo_clear_deq_ntf (rx_fifo);
-      session_program_transport_io_evt (s->handle, SESSION_IO_EVT_RX);
-    }
-
-  if (test_bytes)
-    {
-      vp_proto_test_bytes (rx_buf, actual_transfer, es->byte_index);
-      es->byte_index += actual_transfer;
-    }
-
-  /* Echo back */
-  actual_transfer = app_send_stream ((app_session_t *) es, rx_buf, max_transfer, 0);
-  es->bytes_sent += clib_max (actual_transfer, 0);
-
-  if (PREDICT_FALSE (svm_fifo_max_dequeue_cons (rx_fifo)))
-    goto rx_event;
-
-  return 0;
-}
-
 static int
 vp_proto_quic_server_rx (vp_test_session_t *es, session_t *s, u8 *rx_buf, vp_server_rx_flag_t flags)
 {
   if (flags & VP_SERVER_RX_F_ECHO)
-    return vp_proto_quic_server_rx_inline (es, s, rx_buf, flags & VP_SERVER_RX_F_CHECK);
+    return vp_proto_server_echo_inline (es, s, rx_buf, flags & VP_SERVER_RX_F_CHECK,
+					0 /* want deq ntf */);
   vp_proto_server_stream_rx_no_echo_inline (es, s, rx_buf, flags & VP_SERVER_RX_F_COPY);
   return 0;
 }
@@ -1250,67 +1152,12 @@ vp_proto_http_connected (session_t *s, vp_test_cfg_t *cfg, vp_test_worker_t *wrk
   return stream_n;
 }
 
-always_inline int
-vp_proto_http_server_rx_inline (vp_test_session_t *es, session_t *s, u8 *rx_buf, u8 test_bytes)
-{
-  u32 max_dequeue, max_enqueue, max_transfer;
-  int actual_transfer;
-  clib_thread_index_t thread_index = s->thread_index;
-  svm_fifo_t *tx_fifo, *rx_fifo;
-
-  rx_fifo = s->rx_fifo;
-  tx_fifo = s->tx_fifo;
-
-  ASSERT (rx_fifo->master_thread_index == thread_index);
-  ASSERT (tx_fifo->master_thread_index == thread_index);
-
-  max_enqueue = svm_fifo_max_enqueue_prod (tx_fifo);
-  max_dequeue = svm_fifo_max_dequeue_cons (rx_fifo);
-  if (PREDICT_FALSE (max_dequeue == 0))
-    return 0;
-
-  /* Number of bytes we're going to copy */
-  max_transfer = clib_min (max_dequeue, max_enqueue);
-
-  /* No space in tx fifo */
-  if (PREDICT_FALSE (max_transfer == 0))
-    {
-    rx_event:
-      vp_proto_server_rx_self_tap (es, s);
-
-      return 0;
-    }
-
-  ASSERT (vec_len (rx_buf) >= max_transfer);
-  actual_transfer = app_recv_stream ((app_session_t *) es, rx_buf, max_transfer);
-  ASSERT (actual_transfer == max_transfer);
-  if (svm_fifo_needs_deq_ntf (rx_fifo, actual_transfer))
-    {
-      svm_fifo_clear_deq_ntf (rx_fifo);
-      session_program_transport_io_evt (s->handle, SESSION_IO_EVT_RX);
-    }
-
-  if (test_bytes)
-    {
-      vp_proto_test_bytes (rx_buf, actual_transfer, es->byte_index);
-      es->byte_index += actual_transfer;
-    }
-
-  /* Echo back */
-  actual_transfer = app_send_stream ((app_session_t *) es, rx_buf, max_transfer, 0);
-  es->bytes_sent += clib_max (actual_transfer, 0);
-
-  if (PREDICT_FALSE (svm_fifo_max_dequeue_cons (rx_fifo)))
-    goto rx_event;
-
-  return 0;
-}
-
 static int
 vp_proto_http_server_rx (vp_test_session_t *es, session_t *s, u8 *rx_buf, vp_server_rx_flag_t flags)
 {
   if (flags & VP_SERVER_RX_F_ECHO)
-    return vp_proto_http_server_rx_inline (es, s, rx_buf, flags & VP_SERVER_RX_F_CHECK);
+    return vp_proto_server_echo_inline (es, s, rx_buf, flags & VP_SERVER_RX_F_CHECK,
+					0 /* want deq ntf */);
   vp_proto_server_stream_rx_no_echo_inline (es, s, rx_buf, flags & VP_SERVER_RX_F_COPY);
   return 0;
 }
