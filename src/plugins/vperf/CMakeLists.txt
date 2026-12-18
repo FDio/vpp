@@ -46,6 +46,19 @@ if(VPP_BUILD_VCL_TESTS AND VPP_BUILD_VPERF_TESTS)
     NO_INSTALL
   )
 
+  # vperf over Linux sockets, for interop with other tcp stacks. Only needs libc.
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    foreach(test
+      vperf_linux_client
+      vperf_linux_server
+    )
+      add_vpp_test(${test}
+	SOURCES "linux/${test}.c"
+	LINK_LIBRARIES pthread
+      )
+    endforeach()
+  endif()
+
   foreach(test
     test_vperf_client
     test_vperf_server
