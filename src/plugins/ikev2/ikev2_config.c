@@ -46,6 +46,13 @@ static clib_config_choice_t ikev2_config_id_type_choices[] = {
   {},
 };
 
+static clib_config_choice_t ikev2_config_ppk_id_type_choices[] = {
+#define _(v, f, s) { s, IKEV2_PPK_ID_TYPE_##f },
+  foreach_ikev2_ppk_id_type
+#undef _
+  {},
+};
+
 /* the same names as the CLI takes */
 static u8 *
 ikev2_config_parse_profile_name (const clib_config_field_t *f, u8 *text, void *dst, u32 size)
@@ -87,6 +94,13 @@ typedef struct
 
 typedef struct
 {
+  u32 id_type;
+  u8 *id, *secret, *secret_hex;
+  u8 mandatory;
+} ikev2_ppk_config_t;
+
+typedef struct
+{
   u32 type;
   u8 *data;
 } ikev2_id_config_t;
@@ -118,6 +132,7 @@ typedef struct
 {
   u8 *name, *vrf;
   ikev2_auth_config_t auth;
+  ikev2_ppk_config_t ppk;
   ikev2_id_config_t local_id, remote_id;
   ikev2_ts_config_t local_ts, remote_ts;
   ikev2_responder_config_t responder;
@@ -213,9 +228,24 @@ static clib_config_field_t ikev2_ike_lifetime_config_fields[] = CLIB_CONFIG_FIEL
   CLIB_CONFIG_VALUE ("jitter", ikev2_lifetime_config_t, jitter, clib_config_type_uint,
 		     .help = "random seconds added to the lifetime"));
 
+static clib_config_field_t ikev2_ppk_config_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("id-type", ikev2_ppk_config_t, id_type, clib_config_type_enum, .def = "fixed",
+		     .choices = ikev2_config_ppk_id_type_choices,
+		     .help = "PPK_ID type (fixed or opaque)"),
+  CLIB_CONFIG_VALUE ("id", ikev2_ppk_config_t, id, clib_config_type_string, .required = 1,
+		     .help = "PPK_ID as text or bytes as 0x<hex digits>"),
+  CLIB_CONFIG_VALUE ("secret", ikev2_ppk_config_t, secret, clib_config_type_string,
+		     .help = "PPK secret as text"),
+  CLIB_CONFIG_VALUE ("secret-hex", ikev2_ppk_config_t, secret_hex, clib_config_type_hex,
+		     .help = "PPK secret as a hex string"),
+  CLIB_CONFIG_VALUE ("mandatory", ikev2_ppk_config_t, mandatory, clib_config_type_bool,
+		     .help = "require PPK (disallow non-PPK fallback)"));
+
 static clib_config_field_t ikev2_profile_config_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_SECTION ("auth", ikev2_profile_config_t, auth, ikev2_auth_config_fields,
 		       .help = "authentication method and credentials"),
+  CLIB_CONFIG_SECTION ("ppk", ikev2_profile_config_t, ppk, ikev2_ppk_config_fields,
+		       .help = "RFC 8784 post-quantum pre-shared key"),
   CLIB_CONFIG_SECTION ("local-id", ikev2_profile_config_t, local_id, ikev2_id_config_fields,
 		       .help = "local identity"),
   CLIB_CONFIG_SECTION ("remote-id", ikev2_profile_config_t, remote_id, ikev2_id_config_fields,
@@ -405,6 +435,42 @@ ikev2_auth_config_set (vlib_main_t *vm, u8 *name, ikev2_auth_config_t *c)
 }
 
 static clib_error_t *
+ikev2_ppk_config_set (vlib_main_t *vm, u8 *name, ikev2_ppk_config_t *c)
+{
+  u8 *id = 0, *d = c->id;
+  u32 n = vec_len (d);
+  clib_error_t *err;
+
+  if (!c->secret == !c->secret_hex)
+    return clib_error_return (0, "secret or secret-hex is required");
+
+  if (n > 2 && d[0] == '0' && d[1] == 'x')
+    {
+      u8 *hex = 0;
+
+      if (n & 1)
+	vec_add1 (hex, '0');
+      vec_add (hex, d + 2, n - 2);
+      if (!clib_config_unformat (hex, vec_len (hex), "%U", unformat_hex_string, &id))
+	{
+	  vec_free (hex);
+	  return clib_error_return (0, "'%v' is not 0x followed by hex digits", d);
+	}
+      vec_free (hex);
+    }
+  else
+    id = vec_dup (d);
+
+  if (c->secret)
+    err = ikev2_set_profile_ppk (vm, name, 1, c->id_type, id, c->secret, 0, c->mandatory);
+  else
+    err = ikev2_set_profile_ppk (vm, name, 1, c->id_type, id, c->secret_hex, 1, c->mandatory);
+
+  vec_free (id);
+  return err;
+}
+
+static clib_error_t *
 ikev2_config_error_prefix (char *prefix, clib_error_t *err)
 {
   clib_error_t *e = clib_error_return (0, "%s: %v", prefix, err->what);
@@ -427,6 +493,8 @@ ikev2_profile_config_add (vlib_main_t *vm, ikev2_profile_config_t *c)
 
   if (c->auth.method && (err = ikev2_auth_config_set (vm, name, &c->auth)))
     return err;
+  if (c->ppk.id && (err = ikev2_ppk_config_set (vm, name, &c->ppk)))
+    return ikev2_config_error_prefix ("ppk", err);
   if (c->local_id.type && (err = ikev2_id_config_set (vm, name, &c->local_id, 1)))
     return ikev2_config_error_prefix ("local-id", err);
   if (c->remote_id.type && (err = ikev2_id_config_set (vm, name, &c->remote_id, 0)))

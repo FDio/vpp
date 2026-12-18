@@ -209,6 +209,12 @@ format_ikev2_sa (u8 * s, va_list * va)
 	      format_white_space, indent,
 	      format_ikev2_id_type_and_data, &sa->r_id);
 
+  if (sa->ppk_used)
+    s = format (s, "%UPPK: used (id-type %U)\n", format_white_space, indent,
+		format_ikev2_ppk_id_type, sa->ppk_id_type);
+  else if (sa->use_ppk)
+    s = format (s, "%UPPK: negotiated (not used)\n", format_white_space, indent);
+
   vec_foreach (child, sa->childs)
   {
     s = format (s, "%U%U", format_white_space, indent + 2, format_ikev2_child_sa, child,
@@ -410,6 +416,13 @@ static const cli_choice_t ikev2_id_type_choices[] = {
   {},
 };
 
+static const cli_choice_t ikev2_ppk_id_type_choices[] = {
+#define _(v, f, s) { s, 0, IKEV2_PPK_ID_TYPE_##f },
+  foreach_ikev2_ppk_id_type
+#undef _
+  {},
+};
+
 static const cli_choice_t ikev2_direction_choices[] = {
   { "local", 0, 1 },
   { "remote", 0, 0 },
@@ -508,6 +521,48 @@ ikev2_profile_set_auth (vlib_main_t *vm, cli_ctx_t *ctx, u8 *name)
 }
 
 static clib_error_t *
+ikev2_profile_set_ppk (vlib_main_t *vm, cli_ctx_t *ctx, u8 *name)
+{
+  cli_value_t *v;
+  u8 id_type = IKEV2_PPK_ID_TYPE_FIXED;
+  u8 *id = 0, *secret = 0;
+  u8 secret_hex = 0, mandatory = 0;
+  clib_error_t *r;
+
+  if (cli_flag (ctx, "del"))
+    return ikev2_set_profile_ppk (vm, name, 0, 0, 0, 0, 0, 0);
+
+  if (cli_get (ctx, "id-type"))
+    id_type = cli_index (ctx, "id-type");
+
+  if ((v = cli_get (ctx, "ppk-id-hex")) || (v = cli_get (ctx, "ppk-id-text")))
+    id = vec_dup (v->str);
+
+  if ((v = cli_get (ctx, "string")))
+    {
+      secret = vec_dup (v->str);
+      secret_hex = 0;
+    }
+  else if ((v = cli_get (ctx, "hex")))
+    {
+      secret = vec_dup (v->str);
+      secret_hex = 1;
+    }
+
+  if (cli_flag (ctx, "mandatory"))
+    mandatory = 1;
+
+  r = ikev2_set_profile_ppk (vm, name, 1, id_type, id, secret, secret_hex, mandatory);
+  vec_free (id);
+  if (secret)
+    {
+      clib_memset (secret, 0, vec_len (secret));
+      vec_free (secret);
+    }
+  return r;
+}
+
+static clib_error_t *
 ikev2_profile_set_id (vlib_main_t *vm, cli_ctx_t *ctx, u8 *name)
 {
   cli_value_t *v;
@@ -571,6 +626,8 @@ ikev2_profile_set_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 
   if (cli_flag (ctx, "auth"))
     return ikev2_profile_set_auth (vm, ctx, name);
+  if (cli_flag (ctx, "ppk"))
+    return ikev2_profile_set_ppk (vm, ctx, name);
   if (cli_flag (ctx, "id"))
     return ikev2_profile_set_id (vm, ctx, name);
   if (cli_flag (ctx, "traffic-selector"))
@@ -641,6 +698,21 @@ VLIB_CLI_COMMAND (ikev2_profile_set_command, static) = {
 	  CLI_SEQ_LEAD (CLI_FLAG ("shared-key-mic", .help = "pre-shared key"),
 			CLI_ONEOF ("key", 0, CLI_KEYWORD ("string", cli_type_string),
 				   CLI_KEYWORD ("hex", cli_type_hex))))),
+      CLI_SEQ_LEAD (
+	CLI_FLAG ("ppk", .help = "RFC 8784 post-quantum pre-shared key"),
+	CLI_ONEOF (
+	  "ppk-action", 0, CLI_FLAG ("del", .help = "remove PPK configuration"),
+	  CLI_SEQ (CLI_OPT_KEYWORD ("id-type", cli_type_enum, .choices = ikev2_ppk_id_type_choices,
+				    .help = "PPK_ID type (default fixed)"),
+		   CLI_FLAG ("id", .help = "PPK_ID value"),
+		   CLI_ONEOF ("ppk-id-data", 0, CLI_VALUE ("ppk-id-hex", cli_type_ikev2_hex0x),
+			      CLI_VALUE ("ppk-id-text", cli_type_string)),
+		   CLI_FLAG ("secret", .help = "PPK secret"),
+		   CLI_ONEOF ("ppk-secret-data", 0, CLI_KEYWORD ("string", cli_type_string),
+			      CLI_KEYWORD ("hex", cli_type_hex)),
+		   CLI_ONEOF ("ppk-mode", CLI_F_OPTIONAL,
+			      CLI_FLAG ("mandatory", .help = "require PPK (no fallback)"),
+			      CLI_FLAG ("optional", .help = "allow non-PPK fallback"))))),
       CLI_SEQ_LEAD (CLI_FLAG ("id", .help = "local or remote identity"),
 		    CLI_VALUE ("id-direction", cli_type_enum, .choices = ikev2_direction_choices),
 		    CLI_VALUE ("id-type", cli_type_enum, .choices = ikev2_id_type_choices),
@@ -713,6 +785,11 @@ show_ikev2_profile_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 
     if (p->ca_store)
       vlib_cli_output (vm, "  the peer certificate is verified with the CAs of the file");
+
+    if (p->ppk.enabled)
+      vlib_cli_output (vm, "  ppk id-type %U id 0x%U (%s)", format_ikev2_ppk_id_type,
+		       p->ppk.id_type, format_hex_bytes, p->ppk.id, vec_len (p->ppk.id),
+		       p->ppk.mandatory ? "mandatory" : "optional");
 
     if (p->loc_id.data)
       vlib_cli_output(vm, "  local %U", format_ikev2_id_type_and_data, &p->loc_id);

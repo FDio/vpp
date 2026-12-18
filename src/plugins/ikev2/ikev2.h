@@ -119,79 +119,81 @@ typedef enum
   IKEV2_PROTOCOL_ESP = 3,
 } ikev2_protocol_id_t;
 
-#define foreach_ikev2_notify_msg_type \
-  _(    0, NONE)                                \
-  _(    1, UNSUPPORTED_CRITICAL_PAYLOAD)        \
-  _(    4, INVALID_IKE_SPI)                     \
-  _(    5, INVALID_MAJOR_VERSION)               \
-  _(    7, INVALID_SYNTAX)                      \
-  _(    8, INVALID_MESSAGE_ID)                  \
-  _(   11, INVALID_SPI)                         \
-  _(   14, NO_PROPOSAL_CHOSEN)                  \
-  _(   17, INVALID_KE_PAYLOAD)                  \
-  _(   24, AUTHENTICATION_FAILED)               \
-  _(   34, SINGLE_PAIR_REQUIRED)                \
-  _(   35, NO_ADDITIONAL_SAS)                   \
-  _(   36, INTERNAL_ADDRESS_FAILURE)            \
-  _(   37, FAILED_CP_REQUIRED)                  \
-  _(   38, TS_UNACCEPTABLE)                     \
-  _(   39, INVALID_SELECTORS)                   \
-  _(   40, UNACCEPTABLE_ADDRESSES)              \
-  _(   41, UNEXPECTED_NAT_DETECTED)             \
-  _(   42, USE_ASSIGNED_HoA)                    \
-  _(   43, TEMPORARY_FAILURE)                   \
-  _(   44, CHILD_SA_NOT_FOUND)                  \
-  _(   45, INVALID_GROUP_ID)                    \
-  _(   46, AUTHORIZATION_FAILED)                \
-  _(16384, INITIAL_CONTACT)                     \
-  _(16385, SET_WINDOW_SIZE)                     \
-  _(16386, ADDITIONAL_TS_POSSIBLE)              \
-  _(16387, IPCOMP_SUPPORTED)                    \
-  _(16388, NAT_DETECTION_SOURCE_IP)             \
-  _(16389, NAT_DETECTION_DESTINATION_IP)        \
-  _(16390, COOKIE)                              \
-  _(16391, USE_TRANSPORT_MODE)                  \
-  _(16392, HTTP_CERT_LOOKUP_SUPPORTED)          \
-  _(16393, REKEY_SA)                            \
-  _(16394, ESP_TFC_PADDING_NOT_SUPPORTED)       \
-  _(16395, NON_FIRST_FRAGMENTS_ALSO)            \
-  _(16396, MOBIKE_SUPPORTED)                    \
-  _(16397, ADDITIONAL_IP4_ADDRESS)              \
-  _(16398, ADDITIONAL_IP6_ADDRESS)              \
-  _(16399, NO_ADDITIONAL_ADDRESSES)             \
-  _(16400, UPDATE_SA_ADDRESSES)                 \
-  _(16401, COOKIE2)                             \
-  _(16402, NO_NATS_ALLOWED)                     \
-  _(16403, AUTH_LIFETIME)                       \
-  _(16404, MULTIPLE_AUTH_SUPPORTED)             \
-  _(16405, ANOTHER_AUTH_FOLLOWS)                \
-  _(16406, REDIRECT_SUPPORTED)                  \
-  _(16407, REDIRECT)                            \
-  _(16408, REDIRECTED_FROM)                     \
-  _(16409, TICKET_LT_OPAQUE)                    \
-  _(16410, TICKET_REQUEST)                      \
-  _(16411, TICKET_ACK)                          \
-  _(16412, TICKET_NACK)                         \
-  _(16413, TICKET_OPAQUE)                       \
-  _(16414, LINK_ID)                             \
-  _(16415, USE_WESP_MODE)                       \
-  _(16416, ROHC_SUPPORTED)                      \
-  _(16417, EAP_ONLY_AUTHENTICATION)             \
-  _(16418, CHILDLESS_IKEV2_SUPPORTED)           \
-  _(16419, QUICK_CRASH_DETECTION)               \
-  _(16420, IKEV2_MESSAGE_ID_SYNC_SUPPORTED)     \
-  _(16421, IPSEC_REPLAY_COUNTER_SYNC_SUPPORTED) \
-  _(16422, IKEV2_MESSAGE_ID_SYNC)               \
-  _(16423, IPSEC_REPLAY_COUNTER_SYNC)           \
-  _(16424, SECURE_PASSWORD_METHODS)             \
-  _(16425, PSK_PERSIST)                         \
-  _(16426, PSK_CONFIRM)                         \
-  _(16427, ERX_SUPPORTED)                       \
-  _(16428, IFOM_CAPABILITY)                     \
-  _(16429, SENDER_REQUEST_ID)                   \
-  _(16430, IKEV2_FRAGMENTATION_SUPPORTED)       \
-  _(16431, SIGNATURE_HASH_ALGORITHMS)
-
+#define foreach_ikev2_notify_msg_type                                                              \
+  _ (0, NONE)                                                                                      \
+  _ (1, UNSUPPORTED_CRITICAL_PAYLOAD)                                                              \
+  _ (4, INVALID_IKE_SPI)                                                                           \
+  _ (5, INVALID_MAJOR_VERSION)                                                                     \
+  _ (7, INVALID_SYNTAX)                                                                            \
+  _ (8, INVALID_MESSAGE_ID)                                                                        \
+  _ (11, INVALID_SPI)                                                                              \
+  _ (14, NO_PROPOSAL_CHOSEN)                                                                       \
+  _ (17, INVALID_KE_PAYLOAD)                                                                       \
+  _ (24, AUTHENTICATION_FAILED)                                                                    \
+  _ (34, SINGLE_PAIR_REQUIRED)                                                                     \
+  _ (35, NO_ADDITIONAL_SAS)                                                                        \
+  _ (36, INTERNAL_ADDRESS_FAILURE)                                                                 \
+  _ (37, FAILED_CP_REQUIRED)                                                                       \
+  _ (38, TS_UNACCEPTABLE)                                                                          \
+  _ (39, INVALID_SELECTORS)                                                                        \
+  _ (40, UNACCEPTABLE_ADDRESSES)                                                                   \
+  _ (41, UNEXPECTED_NAT_DETECTED)                                                                  \
+  _ (42, USE_ASSIGNED_HoA)                                                                         \
+  _ (43, TEMPORARY_FAILURE)                                                                        \
+  _ (44, CHILD_SA_NOT_FOUND)                                                                       \
+  _ (45, INVALID_GROUP_ID)                                                                         \
+  _ (46, AUTHORIZATION_FAILED)                                                                     \
+  _ (16384, INITIAL_CONTACT)                                                                       \
+  _ (16385, SET_WINDOW_SIZE)                                                                       \
+  _ (16386, ADDITIONAL_TS_POSSIBLE)                                                                \
+  _ (16387, IPCOMP_SUPPORTED)                                                                      \
+  _ (16388, NAT_DETECTION_SOURCE_IP)                                                               \
+  _ (16389, NAT_DETECTION_DESTINATION_IP)                                                          \
+  _ (16390, COOKIE)                                                                                \
+  _ (16391, USE_TRANSPORT_MODE)                                                                    \
+  _ (16392, HTTP_CERT_LOOKUP_SUPPORTED)                                                            \
+  _ (16393, REKEY_SA)                                                                              \
+  _ (16394, ESP_TFC_PADDING_NOT_SUPPORTED)                                                         \
+  _ (16395, NON_FIRST_FRAGMENTS_ALSO)                                                              \
+  _ (16396, MOBIKE_SUPPORTED)                                                                      \
+  _ (16397, ADDITIONAL_IP4_ADDRESS)                                                                \
+  _ (16398, ADDITIONAL_IP6_ADDRESS)                                                                \
+  _ (16399, NO_ADDITIONAL_ADDRESSES)                                                               \
+  _ (16400, UPDATE_SA_ADDRESSES)                                                                   \
+  _ (16401, COOKIE2)                                                                               \
+  _ (16402, NO_NATS_ALLOWED)                                                                       \
+  _ (16403, AUTH_LIFETIME)                                                                         \
+  _ (16404, MULTIPLE_AUTH_SUPPORTED)                                                               \
+  _ (16405, ANOTHER_AUTH_FOLLOWS)                                                                  \
+  _ (16406, REDIRECT_SUPPORTED)                                                                    \
+  _ (16407, REDIRECT)                                                                              \
+  _ (16408, REDIRECTED_FROM)                                                                       \
+  _ (16409, TICKET_LT_OPAQUE)                                                                      \
+  _ (16410, TICKET_REQUEST)                                                                        \
+  _ (16411, TICKET_ACK)                                                                            \
+  _ (16412, TICKET_NACK)                                                                           \
+  _ (16413, TICKET_OPAQUE)                                                                         \
+  _ (16414, LINK_ID)                                                                               \
+  _ (16415, USE_WESP_MODE)                                                                         \
+  _ (16416, ROHC_SUPPORTED)                                                                        \
+  _ (16417, EAP_ONLY_AUTHENTICATION)                                                               \
+  _ (16418, CHILDLESS_IKEV2_SUPPORTED)                                                             \
+  _ (16419, QUICK_CRASH_DETECTION)                                                                 \
+  _ (16420, IKEV2_MESSAGE_ID_SYNC_SUPPORTED)                                                       \
+  _ (16421, IPSEC_REPLAY_COUNTER_SYNC_SUPPORTED)                                                   \
+  _ (16422, IKEV2_MESSAGE_ID_SYNC)                                                                 \
+  _ (16423, IPSEC_REPLAY_COUNTER_SYNC)                                                             \
+  _ (16424, SECURE_PASSWORD_METHODS)                                                               \
+  _ (16425, PSK_PERSIST)                                                                           \
+  _ (16426, PSK_CONFIRM)                                                                           \
+  _ (16427, ERX_SUPPORTED)                                                                         \
+  _ (16428, IFOM_CAPABILITY)                                                                       \
+  _ (16429, SENDER_REQUEST_ID)                                                                     \
+  _ (16430, IKEV2_FRAGMENTATION_SUPPORTED)                                                         \
+  _ (16431, SIGNATURE_HASH_ALGORITHMS)                                                             \
+  _ (16435, USE_PPK)                                                                               \
+  _ (16436, PPK_IDENTITY)                                                                          \
+  _ (16437, NO_PPK_AUTH)
 
 typedef enum
 {
@@ -351,6 +353,17 @@ typedef enum
 #undef _
 } ikev2_id_type_t;
 
+#define foreach_ikev2_ppk_id_type                                                                  \
+  _ (1, OPAQUE, "opaque")                                                                          \
+  _ (2, FIXED, "fixed")
+
+typedef enum
+{
+#define _(v, f, s) IKEV2_PPK_ID_TYPE_##f = v,
+  foreach_ikev2_ppk_id_type
+#undef _
+} ikev2_ppk_id_type_t;
+
 typedef enum
 {
   TS_IPV4_ADDR_RANGE = 7,
@@ -363,6 +376,8 @@ clib_error_t *ikev2_add_del_profile (vlib_main_t * vm, u8 * name, int is_add);
 clib_error_t *ikev2_set_profile_auth (vlib_main_t * vm, u8 * name,
 				      u8 auth_method, u8 * data,
 				      u8 data_hex_format);
+clib_error_t *ikev2_set_profile_ppk (vlib_main_t *vm, u8 *name, u8 is_set, u8 id_type, u8 *id,
+				     u8 *secret, u8 secret_hex, u8 mandatory);
 clib_error_t *ikev2_set_profile_id (vlib_main_t * vm, u8 * name,
 				    u8 id_type, u8 * data, int is_local);
 clib_error_t *ikev2_set_profile_ts (vlib_main_t * vm, u8 * name,
@@ -410,6 +425,7 @@ clib_error_t *ikev2_initiate_rekey_ike_sa (vlib_main_t *vm, u64 ispi);
 /* ikev2_format.c */
 u8 *format_ikev2_auth_method (u8 * s, va_list * args);
 u8 *format_ikev2_id_type (u8 * s, va_list * args);
+u8 *format_ikev2_ppk_id_type (u8 *s, va_list *args);
 u8 *format_ikev2_transform_type (u8 * s, va_list * args);
 u8 *format_ikev2_notify_msg_type (u8 * s, va_list * args);
 u8 *format_ikev2_transform_encr_type (u8 * s, va_list * args);
@@ -421,6 +437,7 @@ u8 *format_ikev2_sa_transform (u8 * s, va_list * args);
 
 uword unformat_ikev2_auth_method (unformat_input_t * input, va_list * args);
 uword unformat_ikev2_id_type (unformat_input_t * input, va_list * args);
+uword unformat_ikev2_ppk_id_type (unformat_input_t *input, va_list *args);
 uword unformat_ikev2_transform_type (unformat_input_t * input,
 				     va_list * args);
 uword unformat_ikev2_transform_encr_type (unformat_input_t * input,
