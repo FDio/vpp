@@ -115,6 +115,7 @@ typedef struct hsi_msg_ hsi_msg_t;
   _ (tcp_cleanup_completed, u64, "tcp-cleanup-completed")                                          \
   _ (tcp_cleanup_peer_gone, u64, "tcp-cleanup-peer-gone")                                          \
   _ (tcp_cleanup_deferred, u64, "tcp-cleanup-deferred")                                            \
+  _ (tcp_abort_cleanup, u64, "tcp-abort-cleanup")                                                  \
   _ (tcp_fin_cleanup, u64, "tcp-fin-cleanup")                                                      \
   _ (tcp_fin_wait_started, u64, "tcp-fin-wait-started")                                            \
   _ (tcp_fin_wait_cleanup, u64, "tcp-fin-wait-cleanup")                                            \

@@ -176,6 +176,7 @@ typedef enum hsi_tcp_cleanup_reason_
   HSI_TCP_CLEANUP_REASON_FIN,
   HSI_TCP_CLEANUP_REASON_RST,
   HSI_TCP_CLEANUP_REASON_IDLE,
+  HSI_TCP_CLEANUP_REASON_ABORT,
 } hsi_tcp_cleanup_reason_t;
 
 struct hsi_tcp_drain_

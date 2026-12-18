@@ -101,6 +101,9 @@ hsi_tcp_session_cleanup_state (session_t *s)
 
 static int hsi_tcp_drain_transport_closed (session_t *s, tcp_connection_t *tc,
 					   hsi_tcp_drain_t *drain);
+static_always_inline void hsi_tcp_track_schedule_cleanup_pair (tcp_connection_t *tc,
+							       hsi_tcp_tracker_t *trk,
+							       hsi_tcp_cleanup_reason_t reason);
 static int hsi_tcp_drain_try_complete (session_t *s, tcp_connection_t *tc, hsi_tcp_drain_t *drain,
 				       f64 now);
 static int hsi_tcp_drain_transport_deleted (session_t *s, hsi_tcp_drain_t *drain);
@@ -120,6 +123,17 @@ hsi_tcp_track_abort_session_inline (session_t *s, u8 send_rst)
   tc = hsi_tcp_connection_at_session (s);
   if (!(tc->cfg_flags & TCP_CFG_F_TRACKED))
     return;
+
+  /* The pair committed while the abort was on its way, e.g., one from a drain
+   * that failed meanwhile. Clean up both legs, as on a reset: cleaning up this
+   * one alone leaves its peer tracked with nothing to end it if it gets no
+   * more packets, e.g., its endpoint already reset */
+  if (hsi_tcp_connection_is_committed (tc))
+    {
+      hsi_tcp_track_schedule_cleanup_pair (tc, hsi_tcp_tracker_from_connection (tc),
+					   HSI_TCP_CLEANUP_REASON_ABORT);
+      return;
+    }
 
   if (drain && hsi_tcp_drain_transport_closed (s, tc, drain))
     return;
@@ -1502,6 +1516,8 @@ hsi_tcp_track_schedule_cleanup_pair (tcp_connection_t *tc, hsi_tcp_tracker_t *tr
     hsi_worker_counter_inc (wrk, tcp_rst_cleanup);
   else if (reason == HSI_TCP_CLEANUP_REASON_IDLE)
     hsi_worker_counter_inc (wrk, tcp_idle_cleanup);
+  else if (reason == HSI_TCP_CLEANUP_REASON_ABORT)
+    hsi_worker_counter_inc (wrk, tcp_abort_cleanup);
   else
     hsi_worker_counter_inc (wrk, tcp_fin_cleanup);
 
