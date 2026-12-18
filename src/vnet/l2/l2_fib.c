@@ -13,6 +13,7 @@
 #include <vppinfra/hash.h>
 #include <vnet/l2/l2_input.h>
 #include <vnet/l2/l2_fib.h>
+#include <vnet/l2/l2_remote.h>
 #include <vnet/l2/l2_learn.h>
 #include <vnet/l2/l2_bd.h>
 #include <vppinfra/bihash_template.c>
@@ -158,6 +159,7 @@ typedef struct l2fib_show_walk_ctx_t_
   vnet_main_t *vnm;
   u32 total_entries;
   u32 bd_index;
+  u32 remote_index;
   u8 learn;
   u8 add;
   u8 now;
@@ -188,7 +190,11 @@ l2fib_show_walk_cb (BVT (clib_bihash_kv) * kvp, void *arg)
   if (ctx->verbose &&
       ((ctx->bd_index >> 31) || (ctx->bd_index == key.fields.bd_index)))
     {
-      u8 *s = NULL;
+      u8 *s = NULL, *name = NULL;
+
+      if (ctx->remote_index != ~0 && (!l2fib_entry_result_is_set_REMOTE (&result) ||
+				      result.fields.sw_if_index != ctx->remote_index))
+	return (BIHASH_WALK_CONTINUE); /* skip macs not behind this remote */
 
       if (ctx->learn && l2fib_entry_result_is_set_AGE_NOT (&result))
 	return (BIHASH_WALK_CONTINUE);	/* skip provisioned macs */
@@ -209,18 +215,22 @@ l2fib_show_walk_cb (BVT (clib_bihash_kv) * kvp, void *arg)
 	  s = format (s, "%d", delta);
 	}
 
-      vlib_cli_output (ctx->vm,
-		       "%=19U%=7d%=7d %U%=9v%=7s%=7s%=5s%=30U",
-		       format_ethernet_address, key.fields.mac,
-		       key.fields.bd_index,
-		       result.fields.sw_if_index == ~0
-		       ? -1 : result.fields.sw_if_index,
+      /* "%=30U" would cut off a remote with an IPv6 address */
+      if (l2fib_entry_result_is_set_REMOTE (&result))
+	name = format (name, "  %U", format_l2_remote, ctx->vnm, result.fields.sw_if_index);
+      else
+	name = format (name, "%=30U", format_vnet_sw_if_index_name_with_NA, ctx->vnm,
+		       result.fields.sw_if_index);
+
+      vlib_cli_output (ctx->vm, "%=19U%=7d%=7d %U%=9v%=7s%=7s%=5s%v", format_ethernet_address,
+		       key.fields.mac, key.fields.bd_index,
+		       l2fib_entry_sw_if_index (&result) == ~0 ? -1 :
+								 l2fib_entry_sw_if_index (&result),
 		       format_l2_fib_seq_num, result.fields.sn, s,
 		       l2fib_entry_result_is_set_STATIC (&result) ? "*" : "-",
 		       l2fib_entry_result_is_set_FILTER (&result) ? "*" : "-",
-		       l2fib_entry_result_is_set_BVI (&result) ? "*" : "-",
-		       format_vnet_sw_if_index_name_with_NA,
-		       ctx->vnm, result.fields.sw_if_index);
+		       l2fib_entry_result_is_set_BVI (&result) ? "*" : "-", name);
+      vec_free (name);
       vec_free (s);
     }
 
@@ -239,6 +249,7 @@ show_l2fib (vlib_main_t * vm,
   l2fib_show_walk_ctx_t ctx = {
     .first_entry = 1,
     .bd_index = ~0,
+    .remote_index = ~0,
     .now = l2fib_time_to_timestamp (vlib_time_now (vm)),
     .vm = vm,
     .vnm = msm->vnet_main,
@@ -258,6 +269,13 @@ show_l2fib (vlib_main_t * vm,
 	ctx.verbose = 1;
       else if (unformat (input, "bd_index %d", &ctx.bd_index))
 	ctx.verbose = 1;
+      else if (unformat (input, "remote %u", &ctx.remote_index))
+	ctx.verbose = 1;
+      else if (unformat (input, "remote"))
+	{
+	  l2_remote_show (vm, ~0);
+	  return 0;
+	}
       else if (unformat (input, "learn"))
 	{
 	  ctx.add = 0;
@@ -286,6 +304,9 @@ show_l2fib (vlib_main_t * vm,
       else
 	break;
     }
+
+  if (ctx.remote_index != ~0 && l2_remote_show (vm, ctx.remote_index))
+    return clib_error_return (0, "remote %u doesn't exist", ctx.remote_index);
 
   if (msm->mac_table_initialized == 0)
     {
@@ -343,7 +364,8 @@ show_l2fib (vlib_main_t * vm,
 ?*/
 VLIB_CLI_COMMAND (show_l2fib_cli, static) = {
   .path = "show l2fib",
-  .short_help = "show l2fib [all] | [bd_id <nn> | bd_index <nn>] [learn | add] | [raw]",
+  .short_help = "show l2fib [all] | [bd_id <nn> | bd_index <nn>] [learn | add] | "
+		"remote [<nn>] | [raw]",
   .function = show_l2fib,
 };
 
@@ -420,6 +442,7 @@ l2fib_cur_seq_num (u32 bd_index, u32 sw_if_index)
 /**
  * Add an entry to the l2fib.
  * If the entry already exists then overwrite it
+ * With the REMOTE flag, sw_if_index is an l2_remote_t index.
  */
 void
 l2fib_add_entry (const u8 * mac, u32 bd_index,
@@ -469,6 +492,9 @@ l2fib_add_entry (const u8 * mac, u32 bd_index,
   /* no aging for provisioned entry */
   l2fib_entry_result_set_AGE_NOT (&result);
 
+  if (l2fib_entry_result_is_set_REMOTE (&result))
+    result.fields.sn = l2_remote_seq_num (l2_remote_get (sw_if_index), 0, 1 /* is_provisioned */);
+
   kv.value = result.raw;
 
   BV (clib_bihash_add_del) (&fm->mac_table, &kv, 1 /* is_add */ );
@@ -478,6 +504,7 @@ l2fib_add_entry (const u8 * mac, u32 bd_index,
  * Add an entry to the L2FIB.
  * The CLI format is:
  *    l2fib add <mac> <bd> <intf> [static] [bvi]
+ *    l2fib add <mac> <bd> remote <index> [static]
  *    l2fib add <mac> <bd> filter
  * Note that filter and bvi entries are always static
  */
@@ -522,6 +549,18 @@ l2fib_add (vlib_main_t * vm,
   if (unformat (input, "filter"))
     {
       l2fib_add_filter_entry (mac, bd_index);
+      return 0;
+    }
+
+  if (unformat (input, "remote %u", &sw_if_index))
+    {
+      if (l2_remote_validate (sw_if_index))
+	return clib_error_return (0, "remote %u invalid, or its interface not bridged",
+				  sw_if_index);
+      flags = L2FIB_ENTRY_RESULT_FLAG_REMOTE;
+      if (unformat (input, "static"))
+	flags |= L2FIB_ENTRY_RESULT_FLAG_STATIC;
+      l2fib_add_entry (mac, bd_index, sw_if_index, flags);
       return 0;
     }
 
@@ -579,10 +618,10 @@ done:
 ?*/
 VLIB_CLI_COMMAND (l2fib_add_cli, static) = {
   .path = "l2fib add",
-  .short_help = "l2fib add <mac> <bridge-domain-id> filter | <intf> [static | bvi]",
+  .short_help = "l2fib add <mac> <bridge-domain-id> filter | <intf> [static | bvi] | "
+		"remote <index> [static]",
   .function = l2fib_add,
 };
-
 
 static clib_error_t *
 l2fib_test_command_fn (vlib_main_t * vm,
@@ -737,7 +776,7 @@ l2fib_del_entry (const u8 * mac, u32 bd_index, u32 sw_if_index)
   result.raw = kv.value;
 
   /*  check if sw_if_index of entry match */
-  if ((sw_if_index != 0) && (sw_if_index != result.fields.sw_if_index))
+  if ((sw_if_index != 0) && (sw_if_index != l2fib_entry_sw_if_index (&result)))
     return 1;
 
   /* decrement counter if dynamically learned mac */
@@ -1147,6 +1186,13 @@ l2fib_scan (vlib_main_t * vm, f64 start_time, u8 event_only)
 		  vec_elt (bd_learn_counts, key.fields.bd_index)++;
 		}
 
+	      /* a freed remote can only be reused once this scan deleted all its entries */
+	      int is_remote = l2fib_entry_result_is_set_REMOTE (&result);
+	      int is_stale_remote =
+		is_remote && !event_only &&
+		l2_remote_entry_is_stale (&result, l2_remote_get (result.fields.sw_if_index),
+					  l2input_bd_config (key.fields.bd_index)->seq_num);
+
 	      if (lm->client_pid)
 		{
 		  if (PREDICT_FALSE (evt_idx >= fm->max_macs_in_event))
@@ -1170,7 +1216,7 @@ l2fib_scan (vlib_main_t * vm, f64 start_time, u8 event_only)
 		      evt_idx = 0;
 		    }
 
-		  if (l2fib_entry_result_is_set_LRN_EVT (&result) && mp)
+		  if (l2fib_entry_result_is_set_LRN_EVT (&result) && mp && !is_stale_remote)
 		    {
 		      /* copy mac entry to event msg */
 		      clib_memcpy_fast (mp->mac[evt_idx].mac_addr,
@@ -1181,8 +1227,7 @@ l2fib_scan (vlib_main_t * vm, f64 start_time, u8 event_only)
 			: (vl_api_mac_event_action_t) MAC_EVENT_ACTION_ADD;
 		      mp->mac[evt_idx].action =
 			htonl (mp->mac[evt_idx].action);
-		      mp->mac[evt_idx].sw_if_index =
-			htonl (result.fields.sw_if_index);
+		      mp->mac[evt_idx].sw_if_index = htonl (l2fib_entry_sw_if_index (&result));
 		      /* clear event bits and update mac entry */
 		      l2fib_entry_result_clear_LRN_EVT (&result);
 		      l2fib_entry_result_clear_LRN_MOV (&result);
@@ -1195,14 +1240,16 @@ l2fib_scan (vlib_main_t * vm, f64 start_time, u8 event_only)
 		    }
 		}
 
+	      if (is_stale_remote)
+		goto age_out;
+
 	      if (event_only || l2fib_entry_result_is_set_AGE_NOT (&result))
 		continue;	/* skip aging - static_mac always age_not */
 
 	      /* start aging processing */
 	      u32 bd_index = key.fields.bd_index;
 	      u32 sw_if_index = result.fields.sw_if_index;
-	      u16 sn = l2fib_cur_seq_num (bd_index, sw_if_index);
-	      if (result.fields.sn != sn)
+	      if (!is_remote && result.fields.sn != l2fib_cur_seq_num (bd_index, sw_if_index))
 		goto age_out;	/* stale mac */
 
 	      l2_bridge_domain_t *bd_config =
@@ -1218,7 +1265,7 @@ l2fib_scan (vlib_main_t * vm, f64 start_time, u8 event_only)
 		continue;	/* still valid */
 
 	    age_out:
-	      if (lm->client_pid && mp)
+	      if (lm->client_pid && mp && !l2fib_entry_result_is_set_AGE_NOT (&result))
 		{
 		  /* copy mac entry to event msg */
 		  clib_memcpy_fast (mp->mac[evt_idx].mac_addr, key.fields.mac,
@@ -1226,16 +1273,18 @@ l2fib_scan (vlib_main_t * vm, f64 start_time, u8 event_only)
 		  mp->mac[evt_idx].action =
 		    (vl_api_mac_event_action_t) MAC_EVENT_ACTION_DELETE;
 		  mp->mac[evt_idx].action = htonl (mp->mac[evt_idx].action);
-		  mp->mac[evt_idx].sw_if_index =
-		    htonl (result.fields.sw_if_index);
+		  mp->mac[evt_idx].sw_if_index = htonl (l2fib_entry_sw_if_index (&result));
 		  evt_idx++;
 		}
 	      /* delete mac entry */
 	      BVT (clib_bihash_kv) kv;
 	      kv.key = key.raw;
 	      BV (clib_bihash_add_del) (&fm->mac_table, &kv, 0);
-	      learn_count--;
-	      vec_elt (bd_learn_counts, key.fields.bd_index)--;
+	      if (!l2fib_entry_result_is_set_AGE_NOT (&result))
+		{
+		  learn_count--;
+		  vec_elt (bd_learn_counts, key.fields.bd_index)--;
+		}
 	      /*
 	       * Note: we may have just freed the bucket's backing
 	       * storage, so check right here...
@@ -1356,7 +1405,11 @@ l2fib_mac_age_scanner_process (vlib_main_t * vm, vlib_node_runtime_t * rt,
       else
 	{
 	  if (scan == SCAN_MAC_AGE)
-	    l2fib_main.age_scan_duration = l2fib_scan (vm, start_time, 0);
+	    {
+	      u32 n_quarantined = l2_remote_scan_start ();
+	      l2fib_main.age_scan_duration = l2fib_scan (vm, start_time, 0);
+	      l2_remote_scan_done (n_quarantined);
+	    }
 	  if (scan == SCAN_DISABLE)
 	    {
 	      l2fib_main.age_scan_duration = 0;
@@ -1412,6 +1465,7 @@ lfib_config (vlib_main_t * vm, unformat_input_t * input)
   l2fib_main_t *lm = &l2fib_main;
   uword table_size = ~0;
   u32 n_buckets = ~0;
+  u32 remote_pool_size = ~0;
 
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     {
@@ -1419,6 +1473,8 @@ lfib_config (vlib_main_t * vm, unformat_input_t * input)
 		    &table_size))
 	;
       else if (unformat (input, "num-buckets %u", &n_buckets))
+	;
+      else if (unformat (input, "remote-pool-size %u", &remote_pool_size))
 	;
       else
 	return clib_error_return (0, "unknown input `%U'",
@@ -1434,6 +1490,11 @@ lfib_config (vlib_main_t * vm, unformat_input_t * input)
 
   if (table_size != ~0)
     lm->mac_table_memory_size = table_size;
+
+  if (remote_pool_size == 0)
+    return clib_error_return (0, "remote-pool-size must not be 0");
+  if (remote_pool_size != ~0)
+    l2_remote_main.pool_size = remote_pool_size;
   return 0;
 }
 

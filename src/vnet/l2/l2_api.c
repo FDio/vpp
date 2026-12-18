@@ -15,6 +15,7 @@
 #include <vnet/l2/l2_input.h>
 #include <vnet/l2/l2_output.h>
 #include <vnet/l2/l2_fib.h>
+#include <vnet/l2/l2_remote.h>
 #include <vnet/l2/l2_vtr.h>
 #include <vnet/l2/l2_learn.h>
 #include <vnet/l2/l2_bd.h>
@@ -98,7 +99,7 @@ send_l2fib_table_entry (vpe_api_main_t * am,
   mp->bd_id = l2input_main.bd_configs[l2fe_key->fields.bd_index].bd_id;
 
   mac_address_encode ((mac_address_t *) l2fe_key->fields.mac, mp->mac);
-  mp->sw_if_index = l2fe_res->fields.sw_if_index;
+  mp->sw_if_index = l2fib_entry_sw_if_index (l2fe_res);
   mp->static_mac = (l2fib_entry_result_is_set_STATIC (l2fe_res) ? 1 : 0);
   mp->filter_mac = (l2fib_entry_result_is_set_FILTER (l2fe_res) ? 1 : 0);
   mp->bvi_mac = (l2fib_entry_result_is_set_BVI (l2fe_res) ? 1 : 0);
@@ -144,6 +145,48 @@ vl_api_l2_fib_table_dump_t_handler (vl_api_l2_fib_table_dump_t * mp)
   }
   vec_free (l2fe_key);
   vec_free (l2fe_res);
+}
+
+static void
+vl_api_l2_fib_table_v2_dump_t_handler (vl_api_l2_fib_table_v2_dump_t *mp)
+{
+  l2fib_entry_key_t *keys = 0, *key;
+  l2fib_entry_result_t *results = 0, *res;
+  vl_api_registration_t *reg;
+  u32 bd_index = ~0;
+
+  reg = vl_api_client_index_to_registration (mp->client_index);
+  if (!reg)
+    return;
+
+  if (mp->bd_id != ~0)
+    {
+      uword *p = hash_get (bd_main.bd_index_by_bd_id, mp->bd_id);
+      if (p == 0)
+	return;
+      bd_index = p[0];
+    }
+
+  l2fib_table_dump (bd_index, &keys, &results);
+
+  vec_foreach (key, keys)
+    {
+      vl_api_l2_fib_table_v2_details_t *rmp = vl_msg_api_alloc_zero (sizeof (*rmp));
+
+      res = vec_elt_at_index (results, key - keys);
+      rmp->_vl_msg_id = REPLY_MSG_ID_BASE + VL_API_L2_FIB_TABLE_V2_DETAILS;
+      rmp->context = mp->context;
+      rmp->bd_id = l2input_main.bd_configs[key->fields.bd_index].bd_id;
+      mac_address_encode ((mac_address_t *) key->fields.mac, rmp->mac);
+      rmp->sw_if_index = l2fib_entry_sw_if_index (res);
+      rmp->remote_index = l2fib_entry_result_is_set_REMOTE (res) ? res->fields.sw_if_index : ~0;
+      rmp->static_mac = l2fib_entry_result_is_set_STATIC (res) ? 1 : 0;
+      rmp->filter_mac = l2fib_entry_result_is_set_FILTER (res) ? 1 : 0;
+      rmp->bvi_mac = l2fib_entry_result_is_set_BVI (res) ? 1 : 0;
+      vl_api_send_msg_end (reg, rmp);
+    }
+  vec_free (keys);
+  vec_free (results);
 }
 
 static void
@@ -207,6 +250,61 @@ vl_api_l2fib_add_del_t_handler (vl_api_l2fib_add_del_t * mp)
   BAD_SW_IF_INDEX_LABEL;
 
   REPLY_MACRO_END (VL_API_L2FIB_ADD_DEL_REPLY);
+}
+
+static int
+l2fib_add_del_v2 (const vl_api_l2fib_add_del_v2_t *mp)
+{
+  l2fib_entry_result_flags_t flags = L2FIB_ENTRY_RESULT_FLAG_NONE;
+  uword *p = hash_get (bd_main.bd_index_by_bd_id, mp->bd_id);
+  int rv, is_remote = mp->remote_index != ~0;
+  u32 next_hop = is_remote ? mp->remote_index : mp->sw_if_index;
+  mac_address_t mac;
+
+  if (!p)
+    return VNET_API_ERROR_NO_SUCH_ENTRY;
+
+  mac_address_decode (mp->mac, &mac);
+
+  if (!mp->is_add)
+    {
+      rv = is_remote ? l2fib_del_remote_entry (mac.bytes, p[0], next_hop) :
+		       l2fib_del_entry (mac.bytes, p[0], next_hop);
+      return rv ? VNET_API_ERROR_NO_SUCH_ENTRY : 0;
+    }
+
+  if (is_remote)
+    {
+      if (mp->filter_mac || mp->bvi_mac)
+	return VNET_API_ERROR_INVALID_VALUE;
+      if ((rv = l2_remote_validate (next_hop)))
+	return rv;
+      flags |= L2FIB_ENTRY_RESULT_FLAG_REMOTE;
+    }
+  else if (mp->filter_mac)
+    {
+      l2fib_add_filter_entry (mac.bytes, p[0]);
+      return 0;
+    }
+  else if (next_hop >= vec_len (l2input_main.configs) ||
+	   !l2_input_is_bridge (vec_elt_at_index (l2input_main.configs, next_hop)))
+    return VNET_API_ERROR_INVALID_SW_IF_INDEX;
+
+  if (mp->static_mac)
+    flags |= L2FIB_ENTRY_RESULT_FLAG_STATIC;
+  if (mp->bvi_mac)
+    flags |= L2FIB_ENTRY_RESULT_FLAG_BVI;
+  l2fib_add_entry (mac.bytes, p[0], next_hop, flags);
+  return 0;
+}
+
+static void
+vl_api_l2fib_add_del_v2_t_handler (vl_api_l2fib_add_del_v2_t *mp)
+{
+  vl_api_l2fib_add_del_v2_reply_t *rmp;
+  int rv = l2fib_add_del_v2 (mp);
+
+  REPLY_MACRO_END (VL_API_L2FIB_ADD_DEL_V2_REPLY);
 }
 
 static void

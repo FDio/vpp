@@ -136,14 +136,16 @@ extern u8 *format_l2_fib_seq_num (u8 *s, va_list *a) __clib_va_args ("int");
  *   - drop packets to/from this mac
  *   - MAC learned to be sent in L2 MAC event
  *   -MAC learned is a MAC move
+ *   - sw_if_index is an l2_remote_t index
  */
-#define foreach_l2fib_entry_result_attr       \
-  _(STATIC,  0, "static")                     \
-  _(AGE_NOT, 1, "age-not")                    \
-  _(BVI,     2, "bvi")                        \
-  _(FILTER,  3, "filter")                     \
-  _(LRN_EVT, 4, "learn-event")                \
-  _(LRN_MOV, 5, "learn-move")
+#define foreach_l2fib_entry_result_attr                                                            \
+  _ (STATIC, 0, "static")                                                                          \
+  _ (AGE_NOT, 1, "age-not")                                                                        \
+  _ (BVI, 2, "bvi")                                                                                \
+  _ (FILTER, 3, "filter")                                                                          \
+  _ (LRN_EVT, 4, "learn-event")                                                                    \
+  _ (LRN_MOV, 5, "learn-move")                                                                     \
+  _ (REMOTE, 6, "remote")
 
 typedef enum l2fib_entry_result_flags_t_
 {

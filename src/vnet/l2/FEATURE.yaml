@@ -18,6 +18,7 @@ features:
       - BVI (Bridge Virtual Interface) for IP forwarding from or to BD
       - Set interface in BD to send unknown unicast packets instead of flooding
       - Support of split horizon group (SHG) on BD interfaces
+      - Forwarding and learning of MACs behind the remotes of a P2MP interface
   - VLAN tag rewrite on L2 bridging or xconnect interfaces
 description: "Layer 2 Bridging and Cross-Connect Support"
 state: production

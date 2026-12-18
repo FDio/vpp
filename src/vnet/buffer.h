@@ -14,34 +14,34 @@
  * Flags that are set in the high order bits of ((vlib_buffer*)b)->flags
  *
  */
-#define foreach_vnet_buffer_flag                                              \
-  _ (1, L4_CHECKSUM_COMPUTED, "l4-cksum-computed", 1)                         \
-  _ (2, L4_CHECKSUM_CORRECT, "l4-cksum-correct", 1)                           \
-  _ (3, VLAN_2_DEEP, "vlan-2-deep", 1)                                        \
-  _ (4, VLAN_1_DEEP, "vlan-1-deep", 1)                                        \
-  _ (5, SPAN_CLONE, "span-clone", 1)                                          \
-  _ (6, LOOP_COUNTER_VALID, "loop-counter-valid", 0)                          \
-  _ (7, LOCALLY_ORIGINATED, "local", 1)                                       \
-  _ (8, IS_IP4, "ip4", 1)                                                     \
-  _ (9, IS_IP6, "ip6", 1)                                                     \
-  _ (10, OFFLOAD, "offload", 0)                                               \
-  _ (11, IS_NATED, "natted", 1)                                               \
-  _ (12, L2_HDR_OFFSET_VALID, "l2_hdr_offset_valid", 0)                       \
-  _ (13, L3_HDR_OFFSET_VALID, "l3_hdr_offset_valid", 0)                       \
-  _ (14, L4_HDR_OFFSET_VALID, "l4_hdr_offset_valid", 0)                       \
-  _ (15, FLOW_REPORT, "flow-report", 1)                                       \
-  _ (16, IS_DVR, "dvr", 1)                                                    \
-  _ (17, QOS_DATA_VALID, "qos-data-valid", 0)                                 \
-  _ (18, GSO, "gso", 0)                                                       \
-  _ (19, AVAIL1, "avail1", 1)                                                 \
-  _ (20, AVAIL2, "avail2", 1)                                                 \
-  _ (21, AVAIL3, "avail3", 1)                                                 \
-  _ (22, AVAIL4, "avail4", 1)                                                 \
-  _ (23, AVAIL5, "avail5", 1)                                                 \
-  _ (24, AVAIL6, "avail6", 1)                                                 \
-  _ (25, AVAIL7, "avail7", 1)                                                 \
-  _ (26, AVAIL8, "avail8", 1)                                                 \
-  _ (27, AVAIL9, "avail9", 1)
+#define foreach_vnet_buffer_flag                                                                   \
+  _ (1, L4_CHECKSUM_COMPUTED, "l4-cksum-computed", 1)                                              \
+  _ (2, L4_CHECKSUM_CORRECT, "l4-cksum-correct", 1)                                                \
+  _ (3, VLAN_2_DEEP, "vlan-2-deep", 1)                                                             \
+  _ (4, VLAN_1_DEEP, "vlan-1-deep", 1)                                                             \
+  _ (5, SPAN_CLONE, "span-clone", 1)                                                               \
+  _ (6, LOOP_COUNTER_VALID, "loop-counter-valid", 0)                                               \
+  _ (7, LOCALLY_ORIGINATED, "local", 1)                                                            \
+  _ (8, IS_IP4, "ip4", 1)                                                                          \
+  _ (9, IS_IP6, "ip6", 1)                                                                          \
+  _ (10, OFFLOAD, "offload", 0)                                                                    \
+  _ (11, IS_NATED, "natted", 1)                                                                    \
+  _ (12, L2_HDR_OFFSET_VALID, "l2_hdr_offset_valid", 0)                                            \
+  _ (13, L3_HDR_OFFSET_VALID, "l3_hdr_offset_valid", 0)                                            \
+  _ (14, L4_HDR_OFFSET_VALID, "l4_hdr_offset_valid", 0)                                            \
+  _ (15, FLOW_REPORT, "flow-report", 1)                                                            \
+  _ (16, IS_DVR, "dvr", 1)                                                                         \
+  _ (17, QOS_DATA_VALID, "qos-data-valid", 0)                                                      \
+  _ (18, GSO, "gso", 0)                                                                            \
+  _ (19, L2_REMOTE_RX, "l2-remote-rx", 1)                                                          \
+  _ (20, L2_REMOTE_TX, "l2-remote-tx", 1)                                                          \
+  _ (21, AVAIL1, "avail1", 1)                                                                      \
+  _ (22, AVAIL2, "avail2", 1)                                                                      \
+  _ (23, AVAIL3, "avail3", 1)                                                                      \
+  _ (24, AVAIL4, "avail4", 1)                                                                      \
+  _ (25, AVAIL5, "avail5", 1)                                                                      \
+  _ (26, AVAIL6, "avail6", 1)                                                                      \
+  _ (27, AVAIL7, "avail7", 1)
 
 /*
  * Please allocate the FIRST available bit, redefine
@@ -49,10 +49,9 @@
  * VNET_BUFFER_FLAGS_ALL_AVAIL definition.
  */
 
-#define VNET_BUFFER_FLAGS_ALL_AVAIL                                           \
-  (VNET_BUFFER_F_AVAIL1 | VNET_BUFFER_F_AVAIL2 | VNET_BUFFER_F_AVAIL3 |       \
-   VNET_BUFFER_F_AVAIL4 | VNET_BUFFER_F_AVAIL5 | VNET_BUFFER_F_AVAIL6 |       \
-   VNET_BUFFER_F_AVAIL7 | VNET_BUFFER_F_AVAIL8 | VNET_BUFFER_F_AVAIL9)
+#define VNET_BUFFER_FLAGS_ALL_AVAIL                                                                \
+  (VNET_BUFFER_F_AVAIL1 | VNET_BUFFER_F_AVAIL2 | VNET_BUFFER_F_AVAIL3 | VNET_BUFFER_F_AVAIL4 |     \
+   VNET_BUFFER_F_AVAIL5 | VNET_BUFFER_F_AVAIL6 | VNET_BUFFER_F_AVAIL7)
 
 #define VNET_BUFFER_FLAGS_VLAN_BITS \
   (VNET_BUFFER_F_VLAN_1_DEEP | VNET_BUFFER_F_VLAN_2_DEEP)
@@ -273,6 +272,7 @@ typedef struct
       u8 l2_len;		/* ethernet header length */
       u8 shg;			/* split-horizon group */
       u8 bd_age;		/* aging enabled */
+      u32 remote;		/* see VNET_BUFFER_F_L2_REMOTE_{RX,TX} */
     } l2;
 
     /* l2tpv3 softwire encap, only valid there */
@@ -421,6 +421,10 @@ STATIC_ASSERT (
     STRUCT_OFFSET_OF (vnet_buffer_opaque_t, mpls.save_rewrite_length) ==
       STRUCT_OFFSET_OF (vnet_buffer_opaque_t, ip.reass.save_rewrite_length),
   "save_rewrite_length must be aligned so that reass doesn't overwrite it");
+
+STATIC_ASSERT (STRUCT_OFFSET_OF (vnet_buffer_opaque_t, l2.remote) + sizeof (u32) <=
+		 STRUCT_OFFSET_OF (vnet_buffer_opaque_t, l2_classify.table_index),
+	       "l2.remote must not overlap l2_classify");
 
 /*
  * The opaque field of the vlib_buffer_t is interpreted as a
