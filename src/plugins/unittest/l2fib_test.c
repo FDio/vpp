@@ -5,6 +5,7 @@
 #include <vlib/vlib.h>
 #include <vnet/l2/l2_input.h>
 #include <vnet/l2/l2_fib.h>
+#include <vnet/feature/feature.h>
 
 /* Make dynamic entries stale without scheduling an age scan. This lets
  * tests exercise the packet-before-scanner ordering without a timing race.
@@ -61,4 +62,62 @@ VLIB_CLI_COMMAND (test_l2fib_timestamp_cli, static) = {
   .path = "test l2fib timestamp",
   .short_help = "test l2fib timestamp <seconds>",
   .function = test_l2fib_timestamp,
+};
+
+/* Remote that frames on an interface claim to come from, by sw_if_index */
+static u32 *l2_remote_rx_test;
+
+/* Stand in for the decap node of a P2MP tunnel */
+static uword
+l2_remote_rx_test_fn (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame)
+{
+  u32 *from = vlib_frame_vector_args (frame);
+  u16 nexts[VLIB_FRAME_SIZE];
+  u32 i;
+
+  for (i = 0; i < frame->n_vectors; i++)
+    {
+      vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
+
+      vnet_buffer (b)->l2.remote = l2_remote_rx_test[vnet_buffer (b)->sw_if_index[VLIB_RX]];
+      b->flags |= VNET_BUFFER_F_L2_REMOTE_RX;
+      vnet_feature_next_u16 (nexts + i, b);
+    }
+
+  vlib_buffer_enqueue_to_next (vm, node, from, nexts, frame->n_vectors);
+  return frame->n_vectors;
+}
+
+VLIB_REGISTER_NODE (l2_remote_rx_test_node) = {
+  .function = l2_remote_rx_test_fn,
+  .name = "l2-remote-rx-test",
+  .vector_size = sizeof (u32),
+};
+
+VNET_FEATURE_INIT (l2_remote_rx_test_feature, static) = {
+  .arc_name = "device-input",
+  .node_name = "l2-remote-rx-test",
+  .runs_before = VNET_FEATURES ("ethernet-input"),
+};
+
+static clib_error_t *
+test_l2fib_rx_remote (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
+{
+  vnet_main_t *vnm = vnet_get_main ();
+  u32 sw_if_index, index = ~0;
+
+  if (!unformat (input, "%U", unformat_vnet_sw_interface, vnm, &sw_if_index) ||
+      !(unformat (input, "disable") || unformat (input, "%u", &index)))
+    return clib_error_return (0, "expected <interface> {<index> | disable}");
+
+  vec_validate_init_empty (l2_remote_rx_test, sw_if_index, ~0);
+  l2_remote_rx_test[sw_if_index] = index;
+  vnet_feature_enable_disable ("device-input", "l2-remote-rx-test", sw_if_index, index != ~0, 0, 0);
+  return 0;
+}
+
+VLIB_CLI_COMMAND (test_l2fib_rx_remote_cli, static) = {
+  .path = "test l2fib rx-remote",
+  .short_help = "test l2fib rx-remote <interface> {<index> | disable}",
+  .function = test_l2fib_rx_remote,
 };
