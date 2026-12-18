@@ -16,6 +16,24 @@
       "message": "recheck",
       "revId": "08cdb42f34aca19b982e4c3f3810fec137586038",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "c40ed1a4_e79e7264",
+        "filename": "src/plugins/dpdk/device/flow.c",
+        "patchSetId": 30
+      },
+      "lineNbr": 1210,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-18T14:31:47Z",
+      "side": 1,
+      "message": "A template can exhaust the VPP heap because it allocates a slot for every entry in every configured queue. With 128 queues of size 4096, the local MARK+RSS probe aborted on a 64 MiB heap before reaching `if (!pool)`. Could we use `clib_mem_alloc_aligned_or_null()` for both slot allocations so the existing cleanup can return an enable error?",
+      "tag": "prview:38bd684583c251082edfe23195e5e0db:08cdb42f34aca19b982e4c3f3810fec137586038",
+      "revId": "08cdb42f34aca19b982e4c3f3810fec137586038",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
