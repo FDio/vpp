@@ -210,7 +210,7 @@ hsi_session_cleanup_msg (session_handle_t session_handle)
     hsi_session_cleanup (s);
 }
 
-static void
+void
 hsi_session_send_cleanup (session_handle_t session_handle)
 {
   session_handle_tu_t sh = { .handle = session_handle };
@@ -218,29 +218,45 @@ hsi_session_send_cleanup (session_handle_t session_handle)
   hsi_mq_send_handle (sh.thread_index, HSI_MSG_SESSION_CLEANUP, session_handle);
 }
 
+/*
+ * Clean up first, then second, its peer. Without second, it comes from first,
+ * which might be gone by now. If second was named, it is cleaned up also when
+ * first is gone, e.g., because an abort cleaned it up meanwhile: second's
+ * cleanup is pending, so nothing else would clean it up.
+ */
 static void
-hsi_session_cleanup_pair_msg (session_handle_t session_handle)
+hsi_session_cleanup_pair_msg (hsi_session_cleanup_pair_req_t *a)
 {
-  session_handle_tu_t sh = { .handle = session_handle };
-  session_handle_t peer_handle = SESSION_INVALID_HANDLE;
+  session_handle_tu_t sh = { .handle = a->first };
+  session_handle_t second = a->second;
   session_t *s;
 
   s = hsi_session_get_owned_if_valid (sh);
-  if (!s)
-    return;
+  if (s)
+    {
+      if (second == SESSION_INVALID_HANDLE)
+	second = hsi_session_cleanup_peer_handle (s);
+      hsi_session_cleanup (s);
+    }
+  if (second != SESSION_INVALID_HANDLE)
+    hsi_session_send_cleanup (second);
+}
 
-  peer_handle = hsi_session_cleanup_peer_handle (s);
-  hsi_session_cleanup (s);
-  if (peer_handle != SESSION_INVALID_HANDLE)
-    hsi_session_send_cleanup (peer_handle);
+void
+hsi_session_send_cleanup_pair_w_second (session_handle_t first, session_handle_t second)
+{
+  session_handle_tu_t sh = { .handle = first };
+  hsi_msg_t msg = { .type = HSI_MSG_SESSION_CLEANUP_PAIR };
+
+  msg.session_cleanup_pair.first = first;
+  msg.session_cleanup_pair.second = second;
+  hsi_mq_send (sh.thread_index, &msg);
 }
 
 void
 hsi_session_send_cleanup_pair (session_handle_t first)
 {
-  session_handle_tu_t sh = { .handle = first };
-
-  hsi_mq_send_handle (sh.thread_index, HSI_MSG_SESSION_CLEANUP_PAIR, first);
+  hsi_session_send_cleanup_pair_w_second (first, SESSION_INVALID_HANDLE);
 }
 
 static void
@@ -252,7 +268,7 @@ hsi_handle_msg (hsi_msg_t *msg)
       hsi_session_cleanup_msg (msg->session_handle);
       break;
     case HSI_MSG_SESSION_CLEANUP_PAIR:
-      hsi_session_cleanup_pair_msg (msg->session_handle);
+      hsi_session_cleanup_pair_msg (&msg->session_cleanup_pair);
       break;
     case HSI_MSG_SESSION_FIFOS_CLEANUP:
       segment_manager_dealloc_fifos (msg->session_fifos_cleanup.rx_fifo,

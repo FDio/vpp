@@ -296,12 +296,21 @@ typedef enum hsi_msg_type_
     HSI_MSG_N_TYPES,
 } hsi_msg_type_t;
 
+typedef struct hsi_session_cleanup_pair_req_
+{
+  session_handle_t first;
+  /* Cleaned up after first, or SESSION_INVALID_HANDLE to look it up from
+   * first, see hsi_session_cleanup_pair_msg */
+  session_handle_t second;
+} hsi_session_cleanup_pair_req_t;
+
 struct hsi_msg_
 {
   hsi_msg_type_t type;
   union
   {
     session_handle_t session_handle;
+    hsi_session_cleanup_pair_req_t session_cleanup_pair;
     hsi_tcp_drain_start_req_t tcp_drain_start;
     hsi_tcp_track_commit_req_t tcp_track_commit;
     hsi_tcp_track_ready_req_t tcp_track_ready;
@@ -676,7 +685,9 @@ void hsi_session_cleanup_fifos (session_t *s);
 void hsi_session_release (session_t *s);
 void hsi_session_program_cleanup (session_t *s);
 void hsi_session_cleanup (session_t *s);
+void hsi_session_send_cleanup (session_handle_t session_handle);
 void hsi_session_send_cleanup_pair (session_handle_t first);
+void hsi_session_send_cleanup_pair_w_second (session_handle_t first, session_handle_t second);
 
 int hsi_tcp_session_is_cleanup_ready (session_t *s);
 void hsi_tcp_session_restore_fifos (session_t *s);
