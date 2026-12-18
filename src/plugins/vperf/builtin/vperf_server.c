@@ -523,7 +523,7 @@ vp_server_init (vlib_main_t *vm)
   vpsm->vlib_main = vm;
   vpsm->cfg.fifo_size = 4 << 20;
   vpsm->cfg.prealloc_fifos = 0;
-  vpsm->cfg.fifo_pct_first_alloc = 100;
+  vpsm->cfg.fifo_pct_first_alloc = 0;
   vpsm->cfg.private_segment_size = 512 << 20;
   vpsm->cfg.tls_engine = CRYPTO_ENGINE_OPENSSL;
   vpsm->cfg.report_interval = 0;

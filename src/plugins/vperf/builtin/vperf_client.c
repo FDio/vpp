@@ -434,7 +434,7 @@ vp_client_reset_runtime_config (vp_client_main_t *vpcm)
   vpcm->barrier_acq_needed = 0;
   vpcm->prealloc_sessions = 0;
   vpcm->prealloc_fifos = 0;
-  vpcm->cfg.fifo_pct_first_alloc = 100;
+  vpcm->cfg.fifo_pct_first_alloc = 0;
   vpcm->appns_id = 0;
   vpcm->appns_secret = 0;
   vpcm->attach_flags = 0;
