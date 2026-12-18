@@ -15,7 +15,8 @@ import (
 func init() {
 	RegisterVperfSuite("VperfSuiteBbr", TcpBbrBufferbloatTest, TcpBbrRandomLossStartupTest)
 	RegisterManualVperfTests(TcpCcComparisonCubicTest, TcpCcComparisonCubicRackTest,
-		TcpCcComparisonBbrTest)
+		TcpCcComparisonBbrTest, TcpCcComparisonCubicRtt50Test,
+		TcpCcComparisonCubicRackRtt50Test, TcpCcComparisonBbrRtt50Test)
 }
 
 const (
@@ -26,10 +27,11 @@ const (
 
 	// Use a deterministic long-RTT tail-drop path and shape data and ACKs separately.
 	// These manual tests report comparative metrics but deliberately do not rank CCs.
-	ccCmpDataNsim = "set nsim poll-main-thread delay 50 ms bandwidth 50 mbps " +
-		"buffer 100 ms packet-size 1500 seed 112933"
-	ccCmpAckNsim = "set nsim poll-main-thread delay 50 ms bandwidth 50 mbps " +
-		"buffer 20 ms packet-size 64 seed 112934"
+	ccCmpNsimPrefix = "set nsim poll-main-thread delay "
+	ccCmpDataPath   = " ms bandwidth 50 mbps buffer 100 ms packet-size 1500 seed 112933"
+	ccCmpAckPath    = " ms bandwidth 50 mbps buffer 20 ms packet-size 64 seed 112934"
+	ccCmpDataNsim   = ccCmpNsimPrefix + "50" + ccCmpDataPath
+	ccCmpAckNsim    = ccCmpNsimPrefix + "50" + ccCmpAckPath
 )
 
 type ccCmpConfig struct {
@@ -413,4 +415,23 @@ func TcpCcComparisonCubicRackTest(s *VperfSuite) {
 
 func TcpCcComparisonBbrTest(s *VperfSuite) {
 	runTcpCcComparison(s, ccCmpConfig{name: "bbr", algo: "bbr"})
+}
+
+func runTcpCcComparisonRtt50(s *VperfSuite, cfg ccCmpConfig) {
+	cfg.baseRttMs = 50
+	cfg.dataNsim = ccCmpNsimPrefix + "25" + ccCmpDataPath
+	cfg.ackNsim = ccCmpNsimPrefix + "25" + ccCmpAckPath
+	runTcpCcComparison(s, cfg)
+}
+
+func TcpCcComparisonCubicRtt50Test(s *VperfSuite) {
+	runTcpCcComparisonRtt50(s, ccCmpConfig{name: "cubic", algo: "cubic"})
+}
+
+func TcpCcComparisonCubicRackRtt50Test(s *VperfSuite) {
+	runTcpCcComparisonRtt50(s, ccCmpConfig{name: "cubic-rack", algo: "cubic", rack: true})
+}
+
+func TcpCcComparisonBbrRtt50Test(s *VperfSuite) {
+	runTcpCcComparisonRtt50(s, ccCmpConfig{name: "bbr", algo: "bbr"})
 }
