@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "7530cc79_fcb3f85d",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 3325
+      },
+      "writtenOn": "2026-12-18T13:54:59Z",
+      "side": 1,
+      "message": "+1. Would it help to print the server\u0027s stderr on timeout? And should the 8s accept timeout go up as well?",
+      "revId": "388e37c683254140a2e67869be07c703d8576508",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
