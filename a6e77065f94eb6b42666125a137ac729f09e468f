@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "3cfaa316_6cfcc890",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 5
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 3349
+      },
+      "writtenOn": "2026-12-18T13:35:01Z",
+      "side": 1,
+      "message": "hello, found memory trace issue with internal data reallocation in wrong heap, i made test which reproduce this issue and possible fix by using main heap, please look at",
+      "revId": "a6e77065f94eb6b42666125a137ac729f09e468f",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
