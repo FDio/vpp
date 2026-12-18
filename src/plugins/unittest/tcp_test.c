@@ -13262,14 +13262,14 @@ tcp_test_tamper_nosack_cwnd (vlib_main_t *vm)
       goto cleanup;
     }
 
+  /* The server reads only once all data is in, which its fifo fits. Without sacks, acks are
+   * dupacks only if they also repeat the window (RFC 5681 Sec. 2). Reads while the client waits at
+   * a hole open the window and can leave it without the dupacks fast recovery needs */
   max_iters = tcp_e2e_rxt_wait_iters (client_tc, 5e-3);
-  for (tries = 0; drained < total_bytes && tries < max_iters; tries++)
-    {
-      drained += session_test_drain_rx_fifo (server_s);
-      if (drained >= total_bytes)
-	break;
-      tcp_e2e_pump (vm, 5e-3);
-    }
+  for (tries = 0; svm_fifo_max_dequeue (server_s->rx_fifo) < total_bytes && tries < max_iters;
+       tries++)
+    tcp_e2e_pump (vm, 5e-3);
+  drained = session_test_drain_rx_fifo (server_s);
 
   vlib_cli_output (vm,
 		   "nosack_cwnd: fr delta %u, tr delta %llu, rxt segs %llu, "
