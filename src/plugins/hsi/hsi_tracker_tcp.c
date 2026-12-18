@@ -17,6 +17,21 @@ hsi_tcp_session_is_cleanup_ready (session_t *s)
   return (tc->cfg_flags & TCP_CFG_F_TRACKED) && tc->state == TCP_STATE_CLOSED;
 }
 
+/*
+ * An abort programmed the session's cleanup, see
+ * hsi_tcp_track_abort_session_inline, and only that cleanup cleans it up.
+ * Until then, the session isn't freed, so it's still the same session when
+ * the cleanup is due
+ */
+int
+hsi_tcp_session_cleanup_is_postponed (session_t *s)
+{
+  hsi_tcp_drain_t *drain;
+
+  drain = hsi_tcp_drain_get (s->thread_index, hsi_session_conn_key_from_session (s));
+  return drain && (drain->flags & HSI_TCP_DRAIN_F_HSI_CLOSED);
+}
+
 session_handle_t
 hsi_tcp_session_cleanup_peer_handle (session_t *s)
 {

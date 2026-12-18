@@ -136,8 +136,8 @@ hsi_session_cleanup_fifos (session_t *s)
   hsi_session_clear_fifos (s);
 }
 
-void
-hsi_session_cleanup (session_t *s)
+static void
+hsi_session_cleanup_inline (session_t *s, u8 is_postponed)
 {
   transport_proto_t proto;
 
@@ -150,15 +150,32 @@ hsi_session_cleanup (session_t *s)
   if (!hsi_session_is_cleanup_ready (s))
     return;
 
+  proto = session_get_transport_proto (s);
+
+  /* Its postponed cleanup is pending and cleans it up, e.g., a pair's cleanup
+   * came first. A session cleaned up and freed before then could have its
+   * slot reused when that cleanup is due, and it would clean up another
+   * session, e.g., a leg of a pair hsi tracks */
+  if (!is_postponed && proto == TRANSPORT_PROTO_TCP && hsi_tcp_session_cleanup_is_postponed (s))
+    {
+      hsi_worker_counter_inc (hsi_worker_get (s->thread_index), tcp_cleanup_deferred);
+      return;
+    }
+
   hsi_session_cleanup_fifos (s);
 
-  proto = session_get_transport_proto (s);
   if (proto == TRANSPORT_PROTO_TCP)
     hsi_tcp_session_cleanup_state (s);
   else
     hsi_udp_session_cleanup_state (s);
 
   hsi_session_transport_cleanup (s);
+}
+
+void
+hsi_session_cleanup (session_t *s)
+{
+  hsi_session_cleanup_inline (s, 0 /* is_postponed */);
 }
 
 static f64
@@ -176,8 +193,11 @@ hsi_handle_cleanups (clib_thread_index_t thread_index, f64 now)
 	return req->free_time;
       clib_fifo_sub2 (wrk->pending_cleanups, req);
       s = session_get_from_handle_if_valid (req->sh);
-      if (s)
-	hsi_session_cleanup (s);
+      if (!s)
+	continue;
+      /* Nothing else cleans the session up, see hsi_session_cleanup_inline */
+      ASSERT (s->connection_index == req->conn_index);
+      hsi_session_cleanup_inline (s, 1 /* is_postponed */);
     }
 
   return HSI_TIMER_NONE;
@@ -195,6 +215,7 @@ hsi_session_program_cleanup (session_t *s)
   now = vlib_time_now (vlib_get_main_by_index (thread_index));
   clib_fifo_add2 (wrk->pending_cleanups, req);
   req->sh = session_handle (s);
+  req->conn_index = s->connection_index;
   req->free_time = now + hsi_main.postponed_cleanup_time;
   hsi_timer_schedule (thread_index, req->free_time);
 }

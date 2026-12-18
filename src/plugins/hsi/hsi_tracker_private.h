@@ -690,6 +690,7 @@ void hsi_session_send_cleanup_pair (session_handle_t first);
 void hsi_session_send_cleanup_pair_w_second (session_handle_t first, session_handle_t second);
 
 int hsi_tcp_session_is_cleanup_ready (session_t *s);
+int hsi_tcp_session_cleanup_is_postponed (session_t *s);
 void hsi_tcp_session_restore_fifos (session_t *s);
 session_handle_t hsi_tcp_session_cleanup_peer_handle (session_t *s);
 void hsi_tcp_session_cleanup_state (session_t *s);
