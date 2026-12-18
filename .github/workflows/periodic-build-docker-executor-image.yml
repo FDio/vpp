@@ -56,8 +56,12 @@ jobs:
       FDIO_NAMESPACE: ${{ github.event.inputs.FDIO_NAMESPACE || 'prod' }}
       LOG_NAME: ""
       LOG_DIR: ""
-      DOT_GITHUB_DIR: /tmp/.github
-      TMP_BLACK_DUCK_DIR: /tmp/black-duck
+      DOCKER_BUILD_DIR: "/scratch/docker-build"
+      DOCKER_BUILD_STAGE: "/scratch/docker-build.stage"
+      DOT_GITHUB_DIR: "/scratch/docker-build.stage/.github"
+      COVERITY_TARBALL: "/tmp/coverity_tarball.tgz"
+      BLACK_DUCK_DIR: "black-duck"
+      GHA_RUNNER_DIR: "gha-runner"
       TUI_LINE: "*******************************************************************"
 
     steps:
@@ -90,33 +94,35 @@ jobs:
         # yamllint disable-line rule:line-length
         uses: fdio/.github/.github/actions/show-nomad-dockerfile@b728d1589228e2891a4241a1bba362d76895c225
 
-      - name: Docker Build Prerequisites
+      - name: Create Docker Build Stage
         run: |
           set -euxo pipefail
 
-          rm -rf "$DOT_GITHUB_DIR" "$TMP_BLACK_DUCK_DIR"
-          cd /tmp
+          rm -rf "$DOCKER_BUILD_STAGE"
+          mkdir -p "$DOCKER_BUILD_STAGE"
+          chmod 777 "$DOCKER_BUILD_STAGE"
+          cd "$DOCKER_BUILD_STAGE"
           git clone https://github.com/FDio/.github.git
-          ls -l .github
-          bd_dir="/scratch/docker-build/black-duck"
-          if [ -d "$bd_dir" ] ; then
-            mv "$bd_dir" /tmp
+          git clone https://github.com/FDio/vpp.git
+          git clone https://github.com/FDio/csit.git
+          if [ -n "${{ secrets.COVERITY_TOKEN }}"  ] ; then
+            wget https://scan.coverity.com/download/linux64 --post-data token="${{ secrets.COVERITY_TOKEN }}" -O "$COVERITY_TARBALL"
           fi
-
-          if [ "$MATRIX_EXECUTOR_ARCH" = "x86_64" ] \
-              && [ -d "$TMP_BLACK_DUCK_DIR" ]; then
-            coverity_dir="$(find $TMP_BLACK_DUCK_DIR -mindepth 1 -maxdepth 1 \
+          if [ -f "$COVERITY_TARBALL" ] ; then
+            mkdir -p "$DOCKER_BUILD_STAGE/$BLACK_DUCK_DIR"
+            pushd "$DOCKER_BUILD_STAGE/$BLACK_DUCK_DIR"
+            tar xvf "$COVERITY_TARBALL"
+            popd
+          elif [ -d "$DOCKER_BUILD_DIR/$BLACK_DUCK_DIR" ]; then
+            coverity_dir="$(find "$DOCKER_BUILD_DIR/$BLACK_DUCK_DIR" -mindepth 1 -maxdepth 1 \
               -type d -name 'cov-analysis-linux*' -print -quit)"
             if [ -z "$coverity_dir" ] || [ ! -d "$coverity_dir/bin" ]; then
-              echo "ERROR: Invalid Coverity tools directory on x86_64 runner." >&2
+              echo "ERROR: Invalid Coverity tools directory in $DOCKER_BUILD_DIR/$BLACK_DUCK_DIR!" >&2
               exit 1
             fi
-          elif [ "$MATRIX_EXECUTOR_ARCH" = "x86_64" ] \
-              && [ -f /tmp/coverity_tarball.tgz ]; then
-            tar -tzf /tmp/coverity_tarball.tgz \
-              | grep -E '(^|/)cov-analysis-linux[^/]*/bin/' >/dev/null
-          elif [ "$MATRIX_EXECUTOR_ARCH" = "x86_64" ]; then
-            echo "ERROR: Missing Coverity tools directory and archive on x86_64 runner." >&2
+            cp -a "$DOCKER_BUILD_DIR/$BLACK_DUCK_DIR" "$DOCKER_BUILD_STAGE/$BLACK_DUCK_DIR"
+          else
+            echo "ERROR: Missing $DOCKER_BUILD_DIR/$BLACK_DUCK_DIR directory!" >&2
             exit 1
           fi
 
@@ -135,7 +141,7 @@ jobs:
             echo "ERROR: missing $pwd/build_executor_docker_image.sh"
             exit 1
           fi
-          ./build_executor_docker_image.sh -apr sandbox 2>&1 | tee "$LOG_DIR"/build_executor_docker_image.log
+          DOCKER_BUILD_DIR="$DOCKER_BUILD_STAGE" ./build_executor_docker_image.sh -apr sandbox 2>&1 | tee "$LOG_DIR"/build_executor_docker_image.log
 
       - name: AWS S3 Publish Build Logs
         id: publish-logs
@@ -157,4 +163,4 @@ jobs:
         run: |
           set -euxo pipefail
 
-          rm -rf "$DOT_GITHUB_DIR" "$TMP_BLACK_DUCK_DIR" "$LOG_DIR"
+          rm -rf "$DOT_GITHUB_DIR" "$LOG_DIR"
