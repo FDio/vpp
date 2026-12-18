@@ -149,6 +149,10 @@ HANDSHAKE_NUM_PER_PEER_UNTIL_UNDER_LOAD = 40
 HANDSHAKE_NUM_BEFORE_RATELIMITING = 5
 
 HANDSHAKE_JITTER = 0.5
+# the first handshake goes out within HANDSHAKE_JITTER of VPP time after
+# the peer is created, the captures wait for it longer as the runners can
+# be slow
+HANDSHAKE_WAIT = 5
 
 
 class VppWgPeer(VppObject):
@@ -700,7 +704,7 @@ class TestWg(VirtualTimeMixin, VppTestCase):
 
         if is_resp:
             # skip the first automatic handshake
-            self.pg1.get_capture(1, timeout=HANDSHAKE_JITTER)
+            self.pg1.get_capture(1, timeout=HANDSHAKE_WAIT)
 
             # prepare and send a handshake initiation
             # expect the peer to send a handshake response
@@ -713,7 +717,7 @@ class TestWg(VirtualTimeMixin, VppTestCase):
             )
         else:
             # wait for the peer to send a handshake initiation
-            rxs = self.pg1.get_capture(1, timeout=2)
+            rxs = self.pg1.get_capture(1, timeout=HANDSHAKE_WAIT)
 
         # prepare and send a wrong cookie reply
         # expect no replies and the cookie error incremented
@@ -790,7 +794,7 @@ class TestWg(VirtualTimeMixin, VppTestCase):
 
         if is_resp:
             # wait for the peer to send a handshake initiation
-            rxs = self.pg1.get_capture(1, timeout=2)
+            rxs = self.pg1.get_capture(1, timeout=HANDSHAKE_WAIT)
             # prepare and send a bunch of handshake responses
             # expect to switch to under load state
             resp = peer_1.consume_init(rxs[0], self.pg1, is_ip6=is_ip6)
@@ -800,7 +804,7 @@ class TestWg(VirtualTimeMixin, VppTestCase):
             peer_1.noise_reset()
         else:
             # skip the first automatic handshake
-            self.pg1.get_capture(1, timeout=HANDSHAKE_JITTER)
+            self.pg1.get_capture(1, timeout=HANDSHAKE_WAIT)
 
             # prepare and send a bunch of handshake initiations
             # expect to switch to under load state
@@ -872,7 +876,7 @@ class TestWg(VirtualTimeMixin, VppTestCase):
         self.assertEqual(len(self.vapi.wireguard_peers_dump()), 1)
 
         # skip the first automatic handshake
-        self.pg1.get_capture(1, timeout=HANDSHAKE_JITTER)
+        self.pg1.get_capture(1, timeout=HANDSHAKE_WAIT)
 
         # prepare and send a bunch of handshake initiations
         # expect to switch to under load state
@@ -943,7 +947,7 @@ class TestWg(VirtualTimeMixin, VppTestCase):
         self.assertEqual(len(self.vapi.wireguard_peers_dump()), 1)
 
         # skip the first automatic handshake
-        self.pg1.get_capture(1, timeout=HANDSHAKE_JITTER)
+        self.pg1.get_capture(1, timeout=HANDSHAKE_WAIT)
 
         # prepare and send a bunch of handshake initiations
         # expect to switch to under load state
@@ -1032,7 +1036,7 @@ class TestWg(VirtualTimeMixin, VppTestCase):
         self.assertEqual(len(self.vapi.wireguard_peers_dump()), 2)
 
         # skip the first automatic handshake
-        self.pg1.get_capture(NUM_PEERS, timeout=HANDSHAKE_JITTER)
+        self.pg1.get_capture(NUM_PEERS, timeout=HANDSHAKE_WAIT)
 
         # (peer_1) prepare and send a bunch of handshake initiations
         # expect not to switch to under load state
@@ -1135,7 +1139,7 @@ class TestWg(VirtualTimeMixin, VppTestCase):
 
         if is_resp:
             # wait for the peer to send a handshake initiation
-            rxs = self.pg1.get_capture(1, timeout=2)
+            rxs = self.pg1.get_capture(1, timeout=HANDSHAKE_WAIT)
             # prepare a handshake response
             resp = peer_1.consume_init(rxs[0], self.pg1, is_ip6=is_ip6)
             # change endpoint
@@ -1245,7 +1249,7 @@ class TestWg(VirtualTimeMixin, VppTestCase):
             ).add_vpp_config()
 
         # wait for the peer to send a handshake initiation
-        rxs = self.pg1.get_capture(1, timeout=2)
+        rxs = self.pg1.get_capture(1, timeout=HANDSHAKE_WAIT)
 
         # prepare and send a handshake response
         # expect a keepalive message
@@ -2222,7 +2226,7 @@ class TestWg(VirtualTimeMixin, VppTestCase):
         self.assertEqual(len(self.vapi.wireguard_peers_dump()), NUM_IFS)
 
         # skip the first automatic handshake
-        self.pg1.get_capture(NUM_IFS, timeout=HANDSHAKE_JITTER)
+        self.pg1.get_capture(NUM_IFS, timeout=HANDSHAKE_WAIT)
 
         for i in range(NUM_IFS):
             # send a valid handsake init for which we expect a response
@@ -2383,8 +2387,8 @@ class TestWg(VirtualTimeMixin, VppTestCase):
         self.assertEqual(len(self.vapi.wireguard_peers_dump()), NUM_PEERS * 2)
 
         # skip the first automatic handshake
-        self.pg1.get_capture(NUM_PEERS, timeout=HANDSHAKE_JITTER)
-        self.pg2.get_capture(NUM_PEERS, timeout=HANDSHAKE_JITTER)
+        self.pg1.get_capture(NUM_PEERS, timeout=HANDSHAKE_WAIT)
+        self.pg2.get_capture(NUM_PEERS, timeout=HANDSHAKE_WAIT)
 
         # Want events from the first perr of wg0
         # and from all wg1 peers
@@ -2852,7 +2856,7 @@ class WireguardHandoffTests(TestWg):
         ).add_vpp_config()
 
         # skip the first automatic handshake
-        self.pg1.get_capture(1, timeout=HANDSHAKE_JITTER)
+        self.pg1.get_capture(1, timeout=HANDSHAKE_WAIT)
 
         # send a valid handsake init for which we expect a response
         p = peer_1.mk_handshake(self.pg1)
@@ -3246,7 +3250,7 @@ class TestWgPeerTable(VirtualTimeMixin, VppTestCase):
         ).add_vpp_config()
 
         # the initiation is routed in the peer table, not in the default one
-        rxs = self.pg1.get_capture(1, timeout=2)
+        rxs = self.pg1.get_capture(1, timeout=HANDSHAKE_WAIT)
         self.pg0.assert_nothing_captured(timeout=0.1)
         resp = peer.consume_init(rxs[0], self.pg1, is_ip6=is_ip6)
 
@@ -3300,7 +3304,7 @@ class TestWgPeerTable(VirtualTimeMixin, VppTestCase):
         wg0, peer = self.mk_wg(is_ip6, 0)
 
         # skip the first automatic handshake
-        self.pg0.get_capture(1, timeout=2)
+        self.pg0.get_capture(1, timeout=HANDSHAKE_WAIT)
 
         # go under load; the responses follow the peer table, so everything
         # captured on pg1 is a cookie reply
@@ -3347,7 +3351,7 @@ class TestWgPeerTable(VirtualTimeMixin, VppTestCase):
     def test_deleted_table(self):
         """No handshake after the peer table is deleted"""
         wg0, peer = self.mk_wg(False, self.table_id)
-        self.pg1.get_capture(1, timeout=2)
+        self.pg1.get_capture(1, timeout=HANDSHAKE_WAIT)
 
         # move the tunnel side to the default table and delete the peer one
         self.pg1.unconfig_ip4()
@@ -3363,7 +3367,7 @@ class TestWgPeerTable(VirtualTimeMixin, VppTestCase):
         r1 = VppIpRoute(
             self, "10.11.3.0", 24, [VppRoutePath("10.11.3.1", wg0.sw_if_index)]
         ).add_vpp_config()
-        self.pg1.get_capture(1, timeout=2)
+        self.pg1.get_capture(1, timeout=HANDSHAKE_WAIT)
 
         # move the tunnel side to the default table and delete the peer one
         self.pg1.unconfig_ip4()
@@ -3400,7 +3404,7 @@ class TestWgPeerTable(VirtualTimeMixin, VppTestCase):
         """Persistent keepalive in the peer table"""
         wg0, peer = self.mk_wg(False, self.table_id, keepalive=2)
 
-        rxs = self.pg1.get_capture(1, timeout=2)
+        rxs = self.pg1.get_capture(1, timeout=HANDSHAKE_WAIT)
         resp = peer.consume_init(rxs[0], self.pg1)
         rxs = self.send_and_expect_only(self.pg1, [resp], self.pg1, timeout=0.1)
         self.assertEqual(0, len(peer.decrypt_transport(rxs[0])))
@@ -3415,7 +3419,7 @@ class TestWgPeerTable(VirtualTimeMixin, VppTestCase):
     def test_other_address_family(self):
         """Handshake in another address family than the tunnel source"""
         wg0, peer = self.mk_wg(False, self.table_id)
-        self.pg1.get_capture(1, timeout=2)
+        self.pg1.get_capture(1, timeout=HANDSHAKE_WAIT)
 
         # the interface is IPv4, the same handshake over IPv6 is not for it
         err = "/err/wg6-input/Invalid MAC handshake"
