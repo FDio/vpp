@@ -16,6 +16,24 @@
       "message": "i think it is wrong to allow allmulticast in first place. Right thing will be to remove rte_eth_allmulticast_enable call instead and program only what is enabled.",
       "revId": "903a282bb0102c7080d22fa572e9e72ebb8f080e",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "64b2f3f8_846d5bfa",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 366
+      },
+      "writtenOn": "2026-12-18T01:40:44Z",
+      "side": 1,
+      "message": "Hi Damjan,\n\nI was attempting to avoid exhausting the available slots for secondary unicast MAC addresses whth a bunch of multicast MAC addresses that are added for IPv6 solicited node starting with `f35bf23 \"ip-neighbor: fix missing solicited-node multicast MAC\"`. Since updating our VPP build to a newer version that includes that commit, I have seen some instances where VRRP could not add virtual MAC addresses to a device because the available slots were all in use and most of them were populated with multicast MAC addresses.\n\nSince you object to relying on allmulticast being enabled, I refactored the change to solve the issue by using the dedicated multicast MAC address filter list via DPDK API `rte_eth_dev_set_mc_addr_list()`. If that function returns `-ENOTSUP` because of a lack of DPDK PMD support, it falls back to the existing `rte_eth_dev_mac_addr_add()` or `rte_eth_dev_mac_addr_remove()` calls.\n\nCan you please review the change again and let me know if this approach is ok? The problem I am trying to solve can occur whether allmulticast is enabled or not.\n\nThanks,\n-Matt",
+      "parentUuid": "440500ca_2564b0ea",
+      "revId": "903a282bb0102c7080d22fa572e9e72ebb8f080e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
