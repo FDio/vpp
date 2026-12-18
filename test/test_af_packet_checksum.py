@@ -18,7 +18,8 @@ SERVER = r"""
 import hashlib, json, socket, sys
 family = socket.AF_INET if sys.argv[1] == '4' else socket.AF_INET6
 with socket.socket(family, socket.SOCK_STREAM) as listener:
-    listener.settimeout(8)
+    # the client is a python process too, which can be slow to start
+    listener.settimeout(30)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind((sys.argv[2], int(sys.argv[3])))
     listener.listen(1)
@@ -75,9 +76,9 @@ class TestAfPacketChecksum(TestVPPInterfacesQemu, VppTestCase):
         finally:
             VppTestCase.tearDown(self)
 
-    def command(self, args, **kwargs):
+    def command(self, args, timeout=12, **kwargs):
         return subprocess.run(
-            args, check=True, capture_output=True, text=True, timeout=12, **kwargs
+            args, check=True, capture_output=True, text=True, timeout=timeout, **kwargs
         )
 
     def create_af_packet(self, version, host_if_name, enable_gso=0):
@@ -225,9 +226,11 @@ class TestAfPacketChecksum(TestVPPInterfacesQemu, VppTestCase):
             text=True,
         )
         try:
-            self.assertTrue(
-                select.select([server.stdout], [], [], 5)[0], "Server not ready"
-            )
+            # python can take seconds to start on a loaded runner
+            if not select.select([server.stdout], [], [], 30)[0]:
+                server.kill()
+                _, stderr = server.communicate(timeout=5)
+                self.fail(f"Server not ready: {stderr}")
             self.assertEqual(server.stdout.readline().strip(), "ready")
             before = self.checksum_counters()
             completed = self.command(
@@ -243,7 +246,8 @@ class TestAfPacketChecksum(TestVPPInterfacesQemu, VppTestCase):
                     "-c",
                     CLIENT,
                     *arguments,
-                ]
+                ],
+                timeout=45,
             )
             stdout, stderr = server.communicate(timeout=10)
             self.assertEqual(server.returncode, 0, stderr)
