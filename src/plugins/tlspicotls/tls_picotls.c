@@ -118,8 +118,8 @@ picotls_try_handshake_write (picotls_ctx_t * ptls_ctx,
   if (!enq_max)
     return 0;
 
-  enq_now = clib_min (svm_fifo_max_write_chunk (f), enq_max);
-  enq_now = clib_min (enq_now, buf_left);
+  /* Callers drop what isn't written, so write all the fifo takes, enqueue spans chunks */
+  enq_now = clib_min (enq_max, buf_left);
   write = svm_fifo_enqueue (f, enq_now, buf->base);
   buf_left -= write;
   tls_add_vpp_q_tx_evt (tls_session);
