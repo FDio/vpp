@@ -98,6 +98,9 @@ jobs:
         run: |
           set -euxo pipefail
 
+          # Note: changes to this need to be manually kept in sync with the script in
+          # github.com/fdio/.github/docker/scripts/create_docker_build_stage.sh which
+          # is used to create the same docker-build.stage directory use in local builds
           rm -rf "$DOCKER_BUILD_STAGE"
           mkdir -p "$DOCKER_BUILD_STAGE"
           chmod 777 "$DOCKER_BUILD_STAGE"
@@ -105,25 +108,27 @@ jobs:
           git clone https://github.com/FDio/.github.git
           git clone https://github.com/FDio/vpp.git
           git clone https://github.com/FDio/csit.git
-          if [ -n "${{ secrets.COVERITY_TOKEN }}"  ] ; then
-            wget https://scan.coverity.com/download/linux64 --post-data token="${{ secrets.COVERITY_TOKEN }}" -O "$COVERITY_TARBALL"
-          fi
-          if [ -f "$COVERITY_TARBALL" ] ; then
-            mkdir -p "$DOCKER_BUILD_STAGE/$BLACK_DUCK_DIR"
-            pushd "$DOCKER_BUILD_STAGE/$BLACK_DUCK_DIR"
-            tar xvf "$COVERITY_TARBALL"
-            popd
-          elif [ -d "$DOCKER_BUILD_DIR/$BLACK_DUCK_DIR" ]; then
-            coverity_dir="$(find "$DOCKER_BUILD_DIR/$BLACK_DUCK_DIR" -mindepth 1 -maxdepth 1 \
-              -type d -name 'cov-analysis-linux*' -print -quit)"
-            if [ -z "$coverity_dir" ] || [ ! -d "$coverity_dir/bin" ]; then
-              echo "ERROR: Invalid Coverity tools directory in $DOCKER_BUILD_DIR/$BLACK_DUCK_DIR!" >&2
+          if [ "${MATRIX_EXECUTOR_ARCH}" = "x86_64" ] ; then
+            if [ -n "${{ secrets.COVERITY_TOKEN }}"  ] ; then
+              wget https://scan.coverity.com/download/linux64 --post-data token="${{ secrets.COVERITY_TOKEN }}" -O "$COVERITY_TARBALL"
+            fi
+            if [ -f "$COVERITY_TARBALL" ] ; then
+              mkdir -p "$DOCKER_BUILD_STAGE/$BLACK_DUCK_DIR"
+              pushd "$DOCKER_BUILD_STAGE/$BLACK_DUCK_DIR"
+              tar xvf "$COVERITY_TARBALL"
+              popd
+            elif [ -d "$DOCKER_BUILD_DIR/$BLACK_DUCK_DIR" ]; then
+              coverity_dir="$(find "$DOCKER_BUILD_DIR/$BLACK_DUCK_DIR" -mindepth 1 -maxdepth 1 \
+                -type d -name 'cov-analysis-linux*' -print -quit)"
+              if [ -z "$coverity_dir" ] || [ ! -d "$coverity_dir/bin" ]; then
+                echo "ERROR: Invalid Coverity tools directory in $DOCKER_BUILD_DIR/$BLACK_DUCK_DIR!" >&2
+                exit 1
+              fi
+              cp -a "$DOCKER_BUILD_DIR/$BLACK_DUCK_DIR" "$DOCKER_BUILD_STAGE/$BLACK_DUCK_DIR"
+            else
+              echo "ERROR: Missing $DOCKER_BUILD_DIR/$BLACK_DUCK_DIR directory!" >&2
               exit 1
             fi
-            cp -a "$DOCKER_BUILD_DIR/$BLACK_DUCK_DIR" "$DOCKER_BUILD_STAGE/$BLACK_DUCK_DIR"
-          else
-            echo "ERROR: Missing $DOCKER_BUILD_DIR/$BLACK_DUCK_DIR directory!" >&2
-            exit 1
           fi
 
       - name: Start Docker Daemon
