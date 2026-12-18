@@ -226,6 +226,13 @@ tcp_e2e_session_reset_rpc (void *arg)
 	  /* Abort transports still closing, including TIME_WAIT. */
 	  transport_reset (TRANSPORT_PROTO_TCP, s->connection_index, s->thread_index);
 	}
+      else if (s->session_state == SESSION_STATE_TRANSPORT_CLOSED)
+	{
+	  /* The transport closed before the app, e.g., to TIME_WAIT after the app shut down and
+	   * the peer's fin arrived. A session reset only acknowledges that, so abort it too */
+	  session_reset (s);
+	  transport_reset (TRANSPORT_PROTO_TCP, s->connection_index, s->thread_index);
+	}
       else
 	session_reset (s);
     }
