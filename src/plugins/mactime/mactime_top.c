@@ -235,7 +235,7 @@ again1:
     }
 
   /* Ugh, segment changed during access. Try again */
-  if (stat_segment_access_end (&sa, sm))
+  if (stat_segment_access_end (&sa, sm) != true)
     goto again1;
 
   /* Has directory been updated? */
@@ -267,7 +267,7 @@ again2:
 	}
     }
   /* Ugh, segment changed during access. Try again */
-  if (stat_segment_access_end (&sa, sm))
+  if (stat_segment_access_end (&sa, sm) != true)
     goto again2;
 }
 
@@ -391,7 +391,7 @@ format_device (u8 * s, va_list * args)
     current_status = 4;
 
 print:
-  macstring = format (0, "%U", format_mac_address, dp->mac_address);
+  macstring = format (0, "%U%c", format_mac_address, dp->mac_address, 0);
   switch (current_status)
     {
     case 0:
@@ -461,7 +461,7 @@ main (int argc, char **argv)
       exit (1);
     }
 
-  if (stat_segment_connect (argv[1]) < 0)
+  if (stat_segment_connect (argc > 1 ? argv[1] : STAT_SEGMENT_SOCKET_FILE) < 0)
     {
       fformat (stderr, "stat segment connect error");
       exit (1);

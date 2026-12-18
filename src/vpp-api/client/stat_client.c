@@ -141,6 +141,10 @@ int
 stat_segment_connect (const char *socket_name)
 {
   stat_client_main_t *sm = &stat_client_main;
+
+  /* Make sure the socket_name isn't NULL */
+  if (socket_name == 0)
+    return -6;
   return stat_segment_connect_r (socket_name, sm);
 }
 
