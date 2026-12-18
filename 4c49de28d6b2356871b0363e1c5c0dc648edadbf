@@ -1,0 +1,44 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "98f04227_a7dcac19",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 2450
+      },
+      "writtenOn": "2026-12-18T13:48:50Z",
+      "side": 1,
+      "message": "Thanks, Damjan. The parser change looks right, I have small comments:\n- `cli_suggest()` just ranks the candidates it gets; `collect_keywords()` still walks the whole grammar. Can we limit suggestions to keywords in scope and have the exact-match error say that exact must be given while match is open?\n- Could we add a completion check alongside the parser test? `match e\u003cTab\u003e` should offer `exact`; `match rewrite e\u003cTab\u003e` should not.",
+      "revId": "4c49de28d6b2356871b0363e1c5c0dc648edadbf",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "a3dd41bf_86d3b8d0",
+        "filename": "docs/developer/corearchitecture/cli.rst",
+        "patchSetId": 1
+      },
+      "lineNbr": 113,
+      "author": {
+        "id": 2450
+      },
+      "writtenOn": "2026-12-18T13:48:50Z",
+      "side": 1,
+      "message": "I think a more accurate statement would be: `Opening a group closes groups outside its ancestor chain`. As we can open a sibling group without closing its parent group, e.g.:  `route path table 3`,  `table` still binds to the `route` group.",
+      "range": {
+        "startLine": 113,
+        "startChar": 36,
+        "endLine": 113,
+        "endChar": 75
+      },
+      "revId": "4c49de28d6b2356871b0363e1c5c0dc648edadbf",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
