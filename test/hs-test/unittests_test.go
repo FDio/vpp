@@ -12,7 +12,7 @@ func init() {
 		SessionFlushDetachTest, SessionForceDetachReuseTest, SessionCtStalePeerTest,
 		SessionDrainHoCleanupTest, SessionHoDeleteRpcTest,
 		SessionHoMigratingCleanupTest, SessionCtConnectDetachTest,
-		SessionHoTransportCleanupTest, SessionCtAcceptDetachTest)
+		SessionHoTransportCleanupTest, SessionCtAcceptDetachTest, SessionAppNameTest)
 	RegisterNoTopoMWTests(HttpListenerMetadataMWTest, SessionListenerWorkerUpdateMWTest,
 		SessionSegmentAddOrderMWTest, SessionMqCongestedMWTest, SessionDetachedSmsMWTest,
 		SessionCtAllocRetryMWTest, SessionWrkFreeEvtsMWTest)
@@ -107,6 +107,10 @@ func SessionCtAllocRetryMWTest(s *NoTopoSuite) {
 	s.CpusPerVppContainer = 3
 	s.SetupTest()
 	runUnitTest(s, "test session ct-alloc-retry")
+}
+
+func SessionAppNameTest(s *NoTopoSuite) {
+	runUnitTest(s, "test session app-name")
 }
 
 func SessionDrainHoCleanupTest(s *NoTopoSuite) {
