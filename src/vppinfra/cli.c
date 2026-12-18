@@ -546,18 +546,6 @@ is_used_up (cli_parse_t *p, const cli_arg_t *a, u32 group)
   return 0;
 }
 
-/* The value of the group a which was given last, as cli_value_t.group, 0 if it
- * was not given. first is the number of values before the sequence which the
- * group is in. */
-static u32
-find_last_group (cli_parse_t *p, const cli_arg_t *a, u32 first)
-{
-  for (u32 i = vec_len (p->values); i > first; i--)
-    if (p->values[i - 1].arg == a && p->values[i - 1].group == p->group)
-      return i;
-  return 0;
-}
-
 static void
 add_group_candidates (cli_parse_t *p, u32 group, u8 *prefix)
 {
@@ -579,15 +567,10 @@ collect (cli_parse_t *p, const cli_arg_t *seq, u32 n, u64 done, u32 pos, u32 cur
 
   for (u32 k = 0; k < n; k++)
     {
-      u32 g;
-
       if ((seq[k].kind == CLI_K_KEYWORD || seq[k].kind == CLI_K_FLAG ||
 	   seq[k].kind == CLI_K_GROUP) &&
 	  (!(done & (1ULL << k)) || (seq[k].flags & CLI_F_REPEAT)))
 	add_first_candidates (p, &seq[k], prefix);
-
-      if (seq[k].kind == CLI_K_GROUP && (g = find_last_group (p, &seq[k], first)))
-	add_group_candidates (p, g, prefix);
     }
 
   for (u32 j = pos; j < n; j++)
@@ -980,19 +963,6 @@ parse_seq (cli_parse_t *p, const cli_arg_t *seq, int top)
 	  found = 1;
 	}
 
-      /* then those of the groups which were given before */
-      for (u32 k = 0; k < n && !found; k++)
-	{
-	  u32 g = seq[k].kind == CLI_K_GROUP ? find_last_group (p, &seq[k], first) : 0;
-
-	  if (g && (c = find_group_arg (&seq[k], t)))
-	    {
-	      r = parse_group_arg (p, c, g, &cur);
-	      if (r != P_OK)
-		return r;
-	      found = 1;
-	    }
-	}
       if (found)
 	continue;
 

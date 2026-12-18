@@ -1122,7 +1122,7 @@ test_group_shared_name (void)
   const cli_arg_t *match = shared_name_args[1].children;
   const cli_arg_t *rewrite = shared_name_args[2].children;
   cli_ctx_t ctx = {};
-  u8 *line = format (0, "weight 1 match weight 2 rewrite weight 3 exact");
+  u8 *line = format (0, "weight 1 match weight 2 exact rewrite weight 3");
   clib_error_t *e = cli_parse_line (shared_name_args, line, &ctx);
   cli_value_t *v;
 
@@ -1130,13 +1130,20 @@ test_group_shared_name (void)
   v = ctx.values;
   TEST_ASSERT (v[0].arg == outer && v[0].u64 == 1);
   TEST_ASSERT (v[2].arg == match && v[2].u64 == 2);
-  TEST_ASSERT (v[4].arg == rewrite && v[4].u64 == 3);
-  /* only an earlier group has it */
-  TEST_ASSERT (v[5].arg == &match[1]);
+  TEST_ASSERT (v[3].arg == &match[1]);
+  TEST_ASSERT (v[5].arg == rewrite && v[5].u64 == 3);
   cli_ctx_free (&ctx);
   vec_free (line);
 
-  /* the keyword outside comes before those of earlier groups */
+  /* a group is closed when another one starts, its keywords are not valid any more */
+  line = format (0, "weight 1 match weight 2 rewrite weight 3 exact");
+  e = cli_parse_line (shared_name_args, line, &ctx);
+  TEST_ASSERT (e != 0);
+  clib_error_free (e);
+  cli_ctx_free (&ctx);
+  vec_free (line);
+
+  /* the keyword outside is used when the group which was given last does not have it */
   line = format (0, "match other weight 4");
   e = cli_parse_line (shared_name_args, line, &ctx);
   TEST_ASSERT (e == 0 && vec_len (ctx.values) == 3);

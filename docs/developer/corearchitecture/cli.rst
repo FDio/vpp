@@ -110,7 +110,9 @@ An argument has a kind, a name, a type and optional modifiers.
   After a group keyword, a name which is used more than once means the one of
   that group, or else of the groups which it is in, innermost first, up to the
   next group keyword. A keyword outside of the groups which has the same name
-  has to be given before the group.
+  has to be given before the group. A group ends when another group starts, its
+  keywords can not be given after that: ``match weight 2 exact rewrite weight
+  3`` is valid, ``match weight 2 rewrite weight 3 exact`` is not.
 
 ``CLI_GROUP_REPEAT (name, help, ...)``
   A group which can be given more than once, ``path via 10.0.0.1 path via
