@@ -28,6 +28,7 @@ typedef struct
   cli_value_t *values;
   u32 group; /* of the values which are parsed, see cli_value_t.group */
   int complete;
+  int keywords_only; /* candidates are collected for a suggestion, values are not wanted */
   cli_candidate_t *cands;
   u8 *err;
   u32 err_tok;
@@ -496,6 +497,13 @@ is_positional (const cli_arg_t *a)
 }
 
 static void
+add_value_candidates (cli_parse_t *p, const cli_arg_t *a, u8 *prefix)
+{
+  if (a->type->complete && !p->keywords_only)
+    a->type->complete (a, prefix, &p->cands);
+}
+
+static void
 add_first_candidates (cli_parse_t *p, const cli_arg_t *a, u8 *prefix)
 {
   if (is_hidden (a))
@@ -504,8 +512,7 @@ add_first_candidates (cli_parse_t *p, const cli_arg_t *a, u8 *prefix)
   switch (a->kind)
     {
     case CLI_K_VALUE:
-      if (a->type->complete)
-	a->type->complete (a, prefix, &p->cands);
+      add_value_candidates (p, a, prefix);
       if (a->alt_keyword && cli_prefix_match (a->alt_keyword, prefix))
 	cli_candidate_add (&p->cands, a->alt_keyword, a->help);
       break;
@@ -546,18 +553,6 @@ is_used_up (cli_parse_t *p, const cli_arg_t *a, u32 group)
   return 0;
 }
 
-/* The value of the group a which was given last, as cli_value_t.group, 0 if it
- * was not given. first is the number of values before the sequence which the
- * group is in. */
-static u32
-find_last_group (cli_parse_t *p, const cli_arg_t *a, u32 first)
-{
-  for (u32 i = vec_len (p->values); i > first; i--)
-    if (p->values[i - 1].arg == a && p->values[i - 1].group == p->group)
-      return i;
-  return 0;
-}
-
 static void
 add_group_candidates (cli_parse_t *p, u32 group, u8 *prefix)
 {
@@ -579,15 +574,10 @@ collect (cli_parse_t *p, const cli_arg_t *seq, u32 n, u64 done, u32 pos, u32 cur
 
   for (u32 k = 0; k < n; k++)
     {
-      u32 g;
-
       if ((seq[k].kind == CLI_K_KEYWORD || seq[k].kind == CLI_K_FLAG ||
 	   seq[k].kind == CLI_K_GROUP) &&
 	  (!(done & (1ULL << k)) || (seq[k].flags & CLI_F_REPEAT)))
 	add_first_candidates (p, &seq[k], prefix);
-
-      if (seq[k].kind == CLI_K_GROUP && (g = find_last_group (p, &seq[k], first)))
-	add_group_candidates (p, g, prefix);
     }
 
   for (u32 j = pos; j < n; j++)
@@ -615,8 +605,7 @@ parse_value_words (cli_parse_t *p, const cli_arg_t *a, cli_value_t *v)
 
   if (n_words == 0)
     {
-      if (a->type->complete)
-	a->type->complete (a, p->tok[p->i].s, &p->cands);
+      add_value_candidates (p, a, p->tok[p->i].s);
       return P_STOP;
     }
 
@@ -629,8 +618,7 @@ parse_value_words (cli_parse_t *p, const cli_arg_t *a, cli_value_t *v)
   if (err && p->complete)
     {
       vec_free (err);
-      if (a->type->complete)
-	a->type->complete (a, p->tok[p->n_tok - 1].s, &p->cands);
+      add_value_candidates (p, a, p->tok[p->n_tok - 1].s);
       return P_STOP;
     }
 
@@ -641,8 +629,8 @@ parse_value_words (cli_parse_t *p, const cli_arg_t *a, cli_value_t *v)
     }
 
   /* the value can go on at the cursor, the arguments after it can come there too */
-  if (p->complete && n_used == n_words && a->type->complete)
-    a->type->complete (a, p->tok[p->n_tok - 1].s, &p->cands);
+  if (p->complete && n_used == n_words)
+    add_value_candidates (p, a, p->tok[p->n_tok - 1].s);
 
   v->tok = p->i;
   vec_add1 (p->values, *v);
@@ -713,8 +701,7 @@ parse_value (cli_parse_t *p, const cli_arg_t *a)
 
   if (p->complete && p->i == p->n_tok - 1)
     {
-      if (a->type->complete)
-	a->type->complete (a, t->s, &p->cands);
+      add_value_candidates (p, a, t->s);
       if (a->alt_keyword && cli_prefix_match (a->alt_keyword, t->s))
 	cli_candidate_add (&p->cands, a->alt_keyword, a->help);
       return P_STOP;
@@ -980,19 +967,6 @@ parse_seq (cli_parse_t *p, const cli_arg_t *seq, int top)
 	  found = 1;
 	}
 
-      /* then those of the groups which were given before */
-      for (u32 k = 0; k < n && !found; k++)
-	{
-	  u32 g = seq[k].kind == CLI_K_GROUP ? find_last_group (p, &seq[k], first) : 0;
-
-	  if (g && (c = find_group_arg (&seq[k], t)))
-	    {
-	      r = parse_group_arg (p, c, g, &cur);
-	      if (r != P_OK)
-		return r;
-	      found = 1;
-	    }
-	}
       if (found)
 	continue;
 
@@ -1067,20 +1041,6 @@ find_group_of_keyword (const cli_arg_t *a, cli_tok_t *t)
 	  return inner;
       }
   return 0;
-}
-
-static void
-collect_keywords (const cli_arg_t *a, cli_candidate_t **out)
-{
-  for (; a->kind; a++)
-    {
-      if (is_hidden (a))
-	continue;
-      if (a->kind == CLI_K_KEYWORD || a->kind == CLI_K_FLAG || a->kind == CLI_K_GROUP)
-	cli_candidate_add (out, a->name, 0);
-      if (a->kind == CLI_K_ONEOF || a->kind == CLI_K_SEQ || a->kind == CLI_K_GROUP)
-	collect_keywords (a->children, out);
-    }
 }
 
 /* Output of parse errors: message, offending line and a marker */
@@ -1426,6 +1386,39 @@ apply_defaults (const cli_arg_t *args, cli_value_t **values, u32 group)
 
 /* What the words of a line which ends with '?' select, see next_args. The line
  * can be incomplete or wrong, only the values which could be parsed count. */
+/* The keywords which can be given at token tok, the ones completion offers there */
+static cli_candidate_t *
+collect_keywords (const cli_arg_t *args, u8 *line, cli_tok_t *toks, u32 tok)
+{
+  cli_parse_t p = {
+    .line = line,
+    .tok = toks,
+    .n_tok = tok + 1,
+    .complete = 1,
+    .keywords_only = 1,
+  };
+  u8 *word = toks[tok].s;
+
+  /* all of them, not only those which start with the word */
+  toks[tok].s = 0;
+  parse_seq (&p, args, 1);
+  toks[tok].s = word;
+
+  vec_free (p.err);
+  cli_values_free (p.values);
+  return p.cands;
+}
+
+/* The group which ended the group whose value is g, 0 if it is still open */
+static const cli_arg_t *
+find_group_end (const cli_value_t *values, u32 g)
+{
+  for (u32 i = g; i < vec_len (values); i++)
+    if (values[i].arg->kind == CLI_K_GROUP && !is_in_group (values, &values[i], g))
+      return values[i].arg;
+  return 0;
+}
+
 static void
 find_help_args (cli_ctx_t *ctx, const cli_arg_t *args, u8 *line, cli_tok_t *toks, u32 n_tok)
 {
@@ -1499,24 +1492,23 @@ cli_parse_line (const cli_arg_t *args, u8 *line, cli_ctx_t *ctx)
   r = parse_seq (&p, args, 1);
   if (r == P_OK && p.i < p.n_tok)
     {
-      cli_candidate_t *kw = 0;
-      const cli_arg_t *group = find_group_of_keyword (args, &toks[p.i]);
+      cli_candidate_t *kw = collect_keywords (args, line, toks, p.i);
+      const cli_arg_t *group = find_group_of_keyword (args, &toks[p.i]), *end = 0;
       u8 *best;
 
-      collect_keywords (args, &kw);
-
-      vec_foreach (v, p.values)
-	if (v->arg->type && v->arg->type->next_args)
+      for (u32 g = vec_len (p.values); group && g > 0; g--)
+	if (p.values[g - 1].arg == group)
 	  {
-	    const cli_arg_t *next = v->arg->type->next_args (v->arg, v, 0);
-
-	    if (next)
-	      collect_keywords (next, &kw);
+	    end = find_group_end (p.values, g);
+	    break;
 	  }
 
       best = cli_suggest (toks[p.i].s, kw);
       err_msg = format (0, "unexpected argument '%v'", toks[p.i].s);
-      if (group)
+      if (end)
+	err_msg = format (err_msg, ", it has to be given before '%s', while '%s' is open",
+			  end->name, group->name);
+      else if (group)
 	err_msg = format (err_msg, ", it is only valid after '%s'", group->name);
       else if (best)
 	err_msg = format (err_msg, ", did you mean '%v'?", best);
