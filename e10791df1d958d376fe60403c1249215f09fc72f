@@ -16,6 +16,24 @@
       "message": "Can you please update all of the maketest workflows?\n\n$ grep TEST_JOBS .github/workflows/*maketest* | grep -v env\n.github/workflows/periodic-vpp-verify-asan-maketest.yml:      TEST_JOBS: 4\n.github/workflows/periodic-vpp-verify-maketest-extended.yml:      TEST_JOBS: 4\n.github/workflows/periodic-vpp-verify-maketest.yml:      TEST_JOBS: 4\n.github/workflows/vpp-merge-maketest.yml:      TEST_JOBS: 4\n.github/workflows/vpp-verify-maketest.yml:      TEST_JOBS: 4",
       "revId": "e10791df1d958d376fe60403c1249215f09fc72f",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "806b72a1_8547f561",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-18T22:56:41Z",
+      "side": 1,
+      "message": "Done in PS2: TEST_JOBS is 6 in the five make test workflows (verify, merge, periodic, periodic extended and periodic asan), rebased on master. The lab numbers are for release and debug builds only; I have not measured the asan build with 6 jobs, which uses more memory per VPP, so that one is worth watching in its next periodic runs.",
+      "parentUuid": "eb2d1fff_8439bb21",
+      "revId": "e10791df1d958d376fe60403c1249215f09fc72f",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
