@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "2cad385d_cf5c08e9",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 3121
+      },
+      "writtenOn": "2026-12-18T02:49:52Z",
+      "side": 1,
+      "message": "A lot of work (probably 50+ patches) went into improving the `make test` CI infrastructure after `stable/2610` branch was cut. I am fine `cherry-pick`ing this one, though it is really just one small piece of a much larger set of `tests:` changes merged over the past few weeks. Opening the floodgates on backporting the series into `stable/2610` could quickly turn into a maintenance rabbit hole 😊",
+      "revId": "b0e447064d85b819852d9ca297804553044a3c25",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
