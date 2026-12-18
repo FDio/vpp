@@ -418,7 +418,11 @@ ifeq ($(findstring y,$(UNATTENDED)),y)
 	$(MAKE) install-dep
 endif
 ifeq ($(filter ubuntu debian linuxmint,$(OS_ID)),$(OS_ID))
-	@MISSING=$$(apt-get install -y -qq -s --no-upgrade $(DEB_DEPENDS) | grep "^Inst ") ; \
+	@APT_OUT=$$(apt-get install -y -qq -s --no-upgrade $(DEB_DEPENDS)) || { \
+	  printf "\napt-get could not resolve the dependencies, see its errors above\n" ; \
+	  exit 1 ; \
+	} ; \
+	MISSING=$$(printf '%s\n' "$$APT_OUT" | grep "^Inst ") ; \
 	if [ -n "$$MISSING" ] ; then \
 	  printf "\nPlease install missing packages: \n$$MISSING\n" ; \
 	  printf "by executing \"make install-dep\"\n" ; \
