@@ -4,6 +4,7 @@ maintainer: Florin Coras <fcoras@cisco.com>
 features:
   - Built-in host stack performance client and server
   - VCL performance client and server
+  - Linux socket performance client and server, for tests against other TCP stacks
 description: "Host stack performance applications for VPP"
 state: experimental
 properties: [CLI, MULTITHREAD]
