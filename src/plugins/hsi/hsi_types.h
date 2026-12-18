@@ -114,6 +114,7 @@ typedef struct hsi_msg_ hsi_msg_t;
   _ (tcp_cleanup_scheduled, u64, "tcp-cleanup-scheduled")                                          \
   _ (tcp_cleanup_completed, u64, "tcp-cleanup-completed")                                          \
   _ (tcp_cleanup_peer_gone, u64, "tcp-cleanup-peer-gone")                                          \
+  _ (tcp_cleanup_deferred, u64, "tcp-cleanup-deferred")                                            \
   _ (tcp_fin_cleanup, u64, "tcp-fin-cleanup")                                                      \
   _ (tcp_fin_wait_started, u64, "tcp-fin-wait-started")                                            \
   _ (tcp_fin_wait_cleanup, u64, "tcp-fin-wait-cleanup")                                            \
@@ -159,6 +160,9 @@ typedef struct hsi_cleanup_req_
 {
   f64 free_time;
   session_handle_t sh;
+  /** Session's connection when the cleanup was programmed. Only this
+   * cleanup cleans the session up, so it still has it when it's due */
+  u32 conn_index;
 } hsi_cleanup_req_t;
 
 typedef struct hsi_tcp_fin_wait_elt_
