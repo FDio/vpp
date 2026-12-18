@@ -1037,9 +1037,8 @@ class TestIPv6(TestIPv6ND):
         # Source from the unspecified address ::. This happens when the RS
         # is sent before the host has a configured address/sub-net,
         # i.e. auto-config. Since the sender has no IP address, the reply
-        # comes back mcast - so the capture needs to not filter this.
-        # If we happen to pick up the periodic RA at this point then so be it,
-        # it's not an error.
+        # comes back to ff02::1, but to the MAC of the sender, which tells
+        # it from the periodic RAs and MLD reports to the multicast MACs.
         #
         self.pg0.ip6_ra_config(send_unicast=1)
         p = (
@@ -1053,7 +1052,8 @@ class TestIPv6(TestIPv6ND):
             pkts,
             "RS sourced from unspecified",
             dst_ip="ff02::1",
-            filter_out_fn=None,
+            filter_out_fn=lambda p: not p.haslayer(ICMPv6ND_RA)
+            or p[Ether].dst != self.pg0.remote_mac,
         )
 
         #
