@@ -14,6 +14,7 @@
 #include <vnet/l2/l2_bvi.h>
 #include <vnet/l2/l2_fwd.h>
 #include <vnet/l2/l2_fib.h>
+#include <vnet/l2/l2_remote.h>
 #include <vnet/l2/feat_bitmap.h>
 
 #include <vppinfra/error.h>
@@ -138,12 +139,14 @@ l2fwd_process (vlib_main_t * vm,
       em->counters[node_counter_base_index + L2FWD_ERROR_HIT] += 1;
 #endif
 
-      vnet_buffer (b0)->sw_if_index[VLIB_TX] = result0->fields.sw_if_index;
+      u32 tx_sw_if_index0 = result0->fields.sw_if_index;
       *next0 = L2FWD_NEXT_L2_OUTPUT;
       int l2fib_seq_num_valid = 1;
 
       /* check l2fib seq num for stale entries */
-      if (!l2fib_entry_result_is_set_AGE_NOT (result0))
+      if (PREDICT_FALSE (l2fib_entry_result_is_set_REMOTE (result0)))
+	l2fib_seq_num_valid = l2_remote_forward (b0, result0, &tx_sw_if_index0);
+      else if (!l2fib_entry_result_is_set_AGE_NOT (result0))
 	{
 	  l2fib_seq_num_t in_sn = vnet_buffer (b0)->l2.l2fib_sn;
 	  l2fib_seq_num_t expected_sn = l2_fib_update_seq_num (in_sn,
@@ -153,13 +156,15 @@ l2fwd_process (vlib_main_t * vm,
 	  l2fib_seq_num_valid = expected_sn == result0->fields.sn;
 	}
 
+      vnet_buffer (b0)->sw_if_index[VLIB_TX] = tx_sw_if_index0;
+
       if (PREDICT_FALSE (!l2fib_seq_num_valid))
 	{
 	  flood_error = L2FWD_ERROR_STALE_DROP;
 	  try_flood = 1;
 	}
       /* perform reflection check */
-      else if (PREDICT_FALSE (sw_if_index0 == result0->fields.sw_if_index))
+      else if (PREDICT_FALSE (sw_if_index0 == tx_sw_if_index0))
 	{
 	  b0->error = node->errors[L2FWD_ERROR_REFLECT_DROP];
 	  *next0 = L2FWD_NEXT_DROP;

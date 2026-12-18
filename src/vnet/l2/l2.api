@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-option version = "3.3.0";
+option version = "3.4.0";
 
 import "vnet/ip/ip_types.api";
 import "vnet/ethernet/ethernet_types.api";
@@ -67,6 +67,40 @@ define l2_fib_table_details
     @param bd_id - the l2 fib / bridge domain table identifier
 */
 define l2_fib_table_dump
+{
+  u32 client_index;
+  u32 context;
+  u32 bd_id;
+};
+
+/** \brief l2 fib table details structure, with remotes
+    @param context - sender context, to match reply w/ request
+    @param bd_id - the l2 fib / bridge domain table id
+    @param mac - the entry's mac address
+    @param sw_if_index - index of the interface, or that of the remote
+    @param remote_index - the remote the mac is behind, ~0 if none
+    @param static_mac - the entry is statically configured.
+    @param filter_mac - the entry is a mac filter entry.
+    @param bvi_mac - the mac address is a bridge virtual interface
+*/
+define l2_fib_table_v2_details
+{
+  u32 context;
+  u32 bd_id;
+  vl_api_mac_address_t mac;
+  vl_api_interface_index_t sw_if_index;
+  u32 remote_index;
+  bool static_mac;
+  bool filter_mac;
+  bool bvi_mac;
+};
+
+/** \brief Dump l2 fib (aka bridge domain) table, with remotes
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param bd_id - the l2 fib / bridge domain table identifier, ~0 for all
+*/
+define l2_fib_table_v2_dump
 {
   u32 client_index;
   u32 context;
@@ -134,6 +168,32 @@ autoreply define l2fib_add_del
   vl_api_mac_address_t mac;
   u32 bd_id;
   vl_api_interface_index_t sw_if_index;
+  bool is_add [default=true];
+  bool static_mac;
+  bool filter_mac;
+  bool bvi_mac;
+};
+
+/** \brief L2 FIB add entry request, for an interface or a remote
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param mac - the entry's mac address
+    @param bd_id - the entry's bridge domain id
+    @param sw_if_index - the interface, ignored if remote_index is set
+    @param remote_index - the remote, or ~0 for an entry on sw_if_index
+    @param is_add - If non zero add the entry, else delete it
+    @param static_mac - a learned mac does not replace the entry
+    @param filter_mac - drop frames from and to this mac, not with a remote
+    @param bvi_mac - the mac is that of the BVI, not with a remote
+*/
+autoreply define l2fib_add_del_v2
+{
+  u32 client_index;
+  u32 context;
+  vl_api_mac_address_t mac;
+  u32 bd_id;
+  vl_api_interface_index_t sw_if_index [default=0xffffffff];
+  u32 remote_index [default=0xffffffff];
   bool is_add [default=true];
   bool static_mac;
   bool filter_mac;

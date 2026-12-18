@@ -13,6 +13,7 @@
 #include <vnet/l2/feat_bitmap.h>
 #include <vnet/l2/l2_fib.h>
 #include <vnet/l2/l2_learn.h>
+#include <vnet/l2/l2_remote.h>
 
 #include <vppinfra/error.h>
 #include <vppinfra/hash.h>
@@ -114,12 +115,20 @@ l2learn_process (vlib_node_runtime_t * node,
   *next0 = vnet_l2_feature_next (b0, msm->feat_next_node_index,
 				 L2INPUT_FEAT_LEARN);
 
+  /* What to learn: the input interface, or the remote the frame came from */
+  l2fib_entry_result_flags_t remote0 = L2FIB_ENTRY_RESULT_FLAG_NONE;
+  l2fib_seq_num_t sn0 = vnet_buffer (b0)->l2.l2fib_sn;
+  if (PREDICT_FALSE (b0->flags & VNET_BUFFER_F_L2_REMOTE_RX) &&
+      l2_remote_learn (b0, sw_if_index0, &sw_if_index0, &sn0))
+    remote0 = L2FIB_ENTRY_RESULT_FLAG_REMOTE;
+
   /* Check mac table lookup result */
-  if (PREDICT_TRUE (result0->fields.sw_if_index == sw_if_index0))
+  if (PREDICT_TRUE (result0->fields.sw_if_index == sw_if_index0 &&
+		    (result0->fields.flags & L2FIB_ENTRY_RESULT_FLAG_REMOTE) == remote0))
     {
       /* Entry in L2FIB with matching sw_if_index matched - normal fast path */
       u32 dtime = timestamp - result0->fields.timestamp;
-      u32 dsn = (result0->fields.sn - vnet_buffer (b0)->l2.l2fib_sn);
+      u32 dsn = (result0->fields.sn - sn0);
       u32 check = (dtime && vnet_buffer (b0)->l2.bd_age) || dsn;
 
       if (PREDICT_TRUE (check == 0))
@@ -236,7 +245,9 @@ l2learn_process (vlib_node_runtime_t * node,
 
   /* Update the entry */
   result0->fields.timestamp = timestamp;
-  result0->fields.sn = vnet_buffer (b0)->l2.l2fib_sn;
+  result0->fields.sn = sn0;
+  l2fib_entry_result_clear_REMOTE (result0);
+  l2fib_entry_result_set_bits (result0, remote0);
 
   BVT (clib_bihash_kv) kv;
   kv.key = key0->raw;

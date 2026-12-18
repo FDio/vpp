@@ -191,6 +191,7 @@ list(APPEND VNET_SOURCES
   l2/l2_in_out_acl.c
   l2/l2_in_out_feat_arc.c
   l2/l2_patch.c
+  l2/l2_remote.c
   l2/l2_rw.c
   l2/l2_uu_fwd.c
   l2/l2_vtr.c
@@ -228,6 +229,7 @@ list(APPEND VNET_HEADERS
   l2/l2_bvi.h
   l2/l2_flood.h
   l2/l2_fib.h
+  l2/l2_remote.h
   l2/l2_rw.h
   l2/l2_xcrw.h
   l2/l2_classify.h
