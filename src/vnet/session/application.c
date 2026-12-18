@@ -306,16 +306,23 @@ application_api_table_del_app (application_t *app, u32 api_client_index)
     hash_unset (app_main.app_by_api_client_index, api_client_index);
 }
 
+/* Apps attached over the api are looked up by api client, so they may use a name already in use.
+ * The name stays with the first app, later apps with the same name neither replace nor remove it */
 static void
 application_name_table_add (application_t * app)
 {
-  hash_set_mem (app_main.app_by_name, app->name, app->app_index);
+  if (!hash_get_mem (app_main.app_by_name, app->name))
+    hash_set_mem (app_main.app_by_name, app->name, app->app_index);
 }
 
 static void
 application_name_table_del (application_t * app)
 {
-  hash_unset_mem (app_main.app_by_name, app->name);
+  uword *p;
+
+  p = hash_get_mem (app_main.app_by_name, app->name);
+  if (p && p[0] == app->app_index)
+    hash_unset_mem (app_main.app_by_name, app->name);
 }
 
 application_t *

@@ -500,6 +500,59 @@ session_test_basic (vlib_main_t * vm, unformat_input_t * input)
 }
 
 static int
+session_test_app_name (vlib_main_t *vm, unformat_input_t *input)
+{
+  u64 options[APP_OPTIONS_N_OPTIONS];
+  u8 *name __clib_vec_auto_free = format (0, "session_test_name");
+  application_t *app;
+  u32 first, second;
+  int error = 0;
+
+  clib_memset (options, 0, sizeof (options));
+  options[APP_OPTIONS_FLAGS] = APP_OPTIONS_FLAGS_IS_BUILTIN;
+  options[APP_OPTIONS_FLAGS] |= APP_OPTIONS_FLAGS_USE_GLOBAL_SCOPE;
+  vnet_app_attach_args_t attach_args = {
+    .api_client_index = ~0,
+    .options = options,
+    .namespace_id = 0,
+    .session_cb_vft = &placeholder_session_cbs,
+    .name = name,
+  };
+
+  error = vnet_application_attach (&attach_args);
+  SESSION_TEST ((error == 0), "first app attached");
+  first = attach_args.app_index;
+
+  /* A second app with the same name, looked up by api client, as api apps are, so not refused */
+  attach_args.api_client_index = 0xfeed;
+  attach_args.use_sock_api = 1;
+  error = vnet_application_attach (&attach_args);
+  SESSION_TEST ((error == 0), "second app with the same name attached");
+  second = attach_args.app_index;
+  SESSION_TEST ((second != first), "second app is another app");
+
+  app = application_lookup_name (name);
+  SESSION_TEST ((app && app->app_index == first), "the name resolves to the first app, got %d",
+		app ? (int) app->app_index : -1);
+
+  vnet_app_detach_args_t detach_args = {
+    .app_index = second,
+    .api_client_index = ~0,
+  };
+  vnet_application_detach (&detach_args);
+  app = application_lookup_name (name);
+  SESSION_TEST ((app && app->app_index == first),
+		"freeing the second app keeps the first one's name, got %d",
+		app ? (int) app->app_index : -1);
+
+  detach_args.app_index = first;
+  vnet_application_detach (&detach_args);
+  app = application_lookup_name (name);
+  SESSION_TEST ((app == 0), "freeing the first app removes its name");
+  return 0;
+}
+
+static int
 session_test_endpoint_cfg (vlib_main_t * vm, unformat_input_t * input)
 {
   session_endpoint_cfg_t client_sep = SESSION_ENDPOINT_CFG_NULL;
@@ -6751,6 +6804,8 @@ session_test (vlib_main_t * vm,
     {
       if (unformat (input, "basic"))
 	res = session_test_basic (vm, input);
+      else if (unformat (input, "app-name"))
+	res = session_test_app_name (vm, input);
       else if (unformat (input, "namespace"))
 	res = session_test_namespace (vm, input);
       else if (unformat (input, "rules-table"))
@@ -6842,6 +6897,8 @@ session_test (vlib_main_t * vm,
       else if (unformat (input, "all"))
 	{
 	  if ((res = session_test_basic (vm, input)))
+	    goto done;
+	  if ((res = session_test_app_name (vm, input)))
 	    goto done;
 	  if ((res = session_test_namespace (vm, input)))
 	    goto done;
