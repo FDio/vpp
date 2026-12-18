@@ -19,6 +19,7 @@ typedef struct
   vp_test_worker_t *wrk;   /**< Per-thread state */
   u8 *connect_test_data;   /**< Pre-computed test data */
 
+  volatile u32 ready_connections;
   volatile u32 ready_sessions;
   volatile u32 failed_session_closes;
   volatile u32 reset_count;
@@ -27,6 +28,8 @@ typedef struct
   volatile bool end_test; /**< Signal end of test */
 
   f64 syn_start_time;
+  f64 last_connect_time;
+  bool connect_limit_hit;
   u32 prev_conns;
   u32 repeats;
   vp_stats_t stats;
