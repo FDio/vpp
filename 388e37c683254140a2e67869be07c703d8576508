@@ -16,6 +16,24 @@
       "message": "+1. Would it help to print the server\u0027s stderr on timeout? And should the 8s accept timeout go up as well?",
       "revId": "388e37c683254140a2e67869be07c703d8576508",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "c42ad831_0ed6772e",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-18T14:00:43Z",
+      "side": 1,
+      "message": "Both done in PS2, thanks. On a ready timeout the server is killed and its stderr goes into the failure message. The listener now waits 30 s for the client, and the client command gets 45 s instead of the 12 s of command(); recv() keeps its 8 s once connected. TestAfPacketChecksum passed in the lab with PS2 (16 tests).",
+      "parentUuid": "7530cc79_fcb3f85d",
+      "revId": "388e37c683254140a2e67869be07c703d8576508",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
