@@ -12720,6 +12720,22 @@ typedef struct
   i32 rto_sack_growth;	   /**< cwnd change across those dupacks */
   u32 open_sack_acks;	   /**< dupacks outside recovery that grew cwnd with sacked data */
   i32 open_sack_growth;	   /**< cwnd change across those dupacks */
+  /* Breadcrumbs for timing dependent failures */
+  u32 open_sack_bytes;	    /**< acked and sacked bytes of the open_sack_acks */
+  u32 open_sack_unlimited;  /**< of those, acks for data cwnd did not limit, which cc ignores */
+  i32 open_sack_limited_to; /**< cwnd_limited_seq - snd_una at the first of them */
+  u32 open_sack_flight;	    /**< flight size at the first of them */
+  u32 open_sack_sent;	    /**< snd_nxt - snd_una at the first of them */
+  u32 open_sack_snd_wnd;    /**< snd_wnd at the first of them */
+  u64 open_sack_pace_rate;  /**< pacer rate, in bytes/s, at the first of them */
+  u32 n_congestion;	    /**< fast recovery and rto entries */
+  u32 cong_point[2];	    /**< snd_congestion at the first two */
+  u32 cong_flight[2];	    /**< flight size at the first two */
+  u64 cong_pace_rate;	    /**< pacer rate, in bytes/s, at the first */
+  u32 n_loss;		    /**< rto recovery entries */
+  u32 loss_una;		    /**< snd_una at the first rto */
+  u32 loss_rto;		    /**< rto at the first rto */
+  f64 loss_time;	    /**< time of the first rto */
 } tcp_test_cc_t;
 
 static tcp_test_cc_t tcp_test_cc;
@@ -12744,6 +12760,16 @@ tcp_test_cc_rcv_ack (tcp_connection_t *tc, tcp_ack_ctx_t *ac)
   /* Once reordering was seen, dupacks outside recovery grow cwnd with the data they sack */
   if (!ac->bytes_acked && (ac->ack_flags & TCP_ACK_F_DUPACK) && !tcp_in_cong_recovery (tc))
     {
+      if (!cc->open_sack_acks)
+	{
+	  cc->open_sack_limited_to = (i32) (tc->cwnd_limited_seq - tc->snd_una);
+	  cc->open_sack_flight = tcp_flight_size (tc);
+	  cc->open_sack_sent = tc->snd_nxt - tc->snd_una;
+	  cc->open_sack_snd_wnd = tc->snd_wnd;
+	  cc->open_sack_pace_rate = tc->connection.pacer.bytes_per_sec;
+	}
+      cc->open_sack_bytes += ac->acked_and_sacked;
+      cc->open_sack_unlimited += !tcp_cc_is_cwnd_limited (tc, ac);
       cc->base.rcv_ack (tc, ac);
       cc->open_sack_acks++;
       cc->open_sack_growth += (i32) (tc->cwnd - cwnd);
@@ -12796,7 +12822,29 @@ tcp_test_cc_congestion (tcp_connection_t *tc)
 
   /* So does fast recovery or rto entry */
   tcp_test_cc_end_dupack_run (cc, tc);
+  if (cc->n_congestion < ARRAY_LEN (cc->cong_point))
+    {
+      cc->cong_point[cc->n_congestion] = tc->snd_congestion;
+      cc->cong_flight[cc->n_congestion] = tcp_flight_size (tc);
+    }
+  if (!cc->n_congestion)
+    cc->cong_pace_rate = tc->connection.pacer.bytes_per_sec;
+  cc->n_congestion++;
   cc->base.congestion (tc);
+}
+
+static void
+tcp_test_cc_loss (tcp_connection_t *tc)
+{
+  tcp_test_cc_t *cc = &tcp_test_cc;
+
+  if (!cc->n_loss++)
+    {
+      cc->loss_una = tc->snd_una;
+      cc->loss_rto = tc->rto;
+      cc->loss_time = vlib_time_now (vlib_get_main ());
+    }
+  cc->base.loss (tc);
 }
 
 /* Swap the connection's cc algorithm for the test one and return the original */
@@ -12812,6 +12860,7 @@ tcp_test_cc_install (tcp_connection_t *tc)
   cc->vft.rcv_ack = tcp_test_cc_rcv_ack;
   cc->vft.rcv_cong_ack = tcp_test_cc_rcv_cong_ack;
   cc->vft.congestion = tcp_test_cc_congestion;
+  cc->vft.loss = tcp_test_cc_loss;
   tc->cc_algo = &cc->vft;
 
   return cc_algo;
@@ -13146,8 +13195,14 @@ tcp_test_tamper_reorder_cwnd (vlib_main_t *vm)
       goto cleanup;
     }
   if (!TCP_TEST_I ((cc->open_sack_acks && cc->open_sack_growth > 0 && !cc->open_dupacks),
-		   "reorder_cwnd: %u dupacks grew cwnd by %d, %u did not grow it",
-		   cc->open_sack_acks, cc->open_sack_growth, cc->open_dupacks))
+		   "reorder_cwnd: %u dupacks grew cwnd by %d, %u did not grow it (they sacked %u "
+		   "bytes, %u for data cwnd did not limit; at the first, cwnd limited %d bytes "
+		   "past snd_una, sent %u, flight %u, snd_wnd %u, pacer %.3f Mbps; srtt %.1f ms, "
+		   "%u rtos, longest pump %.1f ms)",
+		   cc->open_sack_acks, cc->open_sack_growth, cc->open_dupacks, cc->open_sack_bytes,
+		   cc->open_sack_unlimited, cc->open_sack_limited_to, cc->open_sack_sent,
+		   cc->open_sack_flight, cc->open_sack_snd_wnd, cc->open_sack_pace_rate * 8 / 1e6,
+		   (f64) client_tc->srtt * TCP_TICK * 1e3, cc->n_loss, tcp_e2e_pump_max * 1e3))
     {
       rv = 1;
       goto cleanup;
@@ -13197,7 +13252,9 @@ tcp_test_tamper_nosack_cwnd (vlib_main_t *vm)
   session_t *client_s, *server_s;
   u32 tries, max_iters, mss, seq0, fr_before, drained = 0, total_bytes = 192 << 10;
   u64 tr_before, rxt_before;
-  u8 *data = 0;
+  u32 dupacks_out, dupacks_in;
+  f64 start;
+  u8 *data = 0, *crumbs;
   int error, rv = 0, i;
 
   tcp_tamper_reset ();
@@ -13248,6 +13305,9 @@ tcp_test_tamper_nosack_cwnd (vlib_main_t *vm)
   vec_validate (data, total_bytes - 1);
   for (i = 0; i < (int) total_bytes; i++)
     data[i] = i & 0xff;
+  start = vlib_time_now (vm);
+  dupacks_out = server_tc->dupacks_out;
+  dupacks_in = client_tc->dupacks_in;
   error = svm_fifo_enqueue (client_s->tx_fifo, total_bytes, data);
   if (!TCP_TEST_I ((error == (int) total_bytes), "nosack_cwnd: client queued %u bytes",
 		   total_bytes))
@@ -13277,6 +13337,23 @@ tcp_test_tamper_nosack_cwnd (vlib_main_t *vm)
 		   client_tc->fr_occurences - fr_before, client_tc->tr_occurences - tr_before,
 		   client_tc->segs_retrans - rxt_before, cc->open_dupacks, cc->open_dupack_growth,
 		   cc->fr_acks, cc->fr_cwnd_moved, cc->fr_cwnd_delta);
+  /* Whether dupacks were sent and seen, where recoveries started, in segments from the first loss,
+   * the second is at 8, and when an rto fired */
+  crumbs = format (0, "nosack_cwnd: server sent %u dupacks, client saw %u; %u congestion events",
+		   server_tc->dupacks_out - dupacks_out, client_tc->dupacks_in - dupacks_in,
+		   cc->n_congestion);
+  for (i = 0; i < (int) clib_min (cc->n_congestion, ARRAY_LEN (cc->cong_point)); i++)
+    crumbs = format (crumbs, ", recovery point %d with flight %u",
+		     (i32) (cc->cong_point[i] - seq0) / (i32) mss, cc->cong_flight[i] / mss);
+  if (cc->n_congestion)
+    crumbs = format (crumbs, ", pacer %.3f Mbps at the first", cc->cong_pace_rate * 8 / 1e6);
+  if (cc->n_loss)
+    crumbs = format (crumbs, "; %u rtos, the first at %d after %.0f ms, rto %.0f ms", cc->n_loss,
+		     (i32) (cc->loss_una - seq0) / (i32) mss, (cc->loss_time - start) * 1e3,
+		     cc->loss_rto * 1e3 / THZ);
+  vlib_cli_output (vm, "%v; srtt %.1f ms, longest pump %.1f ms", crumbs,
+		   (f64) client_tc->srtt * TCP_TICK * 1e3, tcp_e2e_pump_max * 1e3);
+  vec_free (crumbs);
 
   if (!TCP_TEST_I ((first_rule->n_dropped == 1 && second_rule->n_dropped == 1),
 		   "nosack_cwnd: dropped %u and %u of 1", first_rule->n_dropped,
@@ -13634,7 +13711,8 @@ tcp_test_tamper_snd_small_wnd (vlib_main_t *vm)
   tcp_connection_t *client_tc, *server_tc;
   session_t *client_s, *server_s;
   u32 smss, fill, extra, wnd, una, total, tries, max_iters, srv_nxt, rcv_nxt, drained = 0;
-  f64 hold_start, rto, elapsed;
+  u32 n_writes = 0;
+  f64 hold_start, rto, elapsed, now, last_write = 0, max_gap = 0;
   u64 segs_out;
   u8 *data = 0;
   int error, rv = 0, i;
@@ -13704,8 +13782,11 @@ tcp_test_tamper_snd_small_wnd (vlib_main_t *vm)
   for (tries = 0; tries < 10 && server_tc->snd_una != srv_nxt + 10; tries++)
     tcp_e2e_pump (vm, 1e-3);
   if (!TCP_TEST_I ((server_tc->snd_una == srv_nxt + 10 && client_tc->snd_nxt == una + fill),
-		   "snd_small_wnd: server data acked while holding (acked %u of 10)",
-		   server_tc->snd_una - srv_nxt))
+		   "snd_small_wnd: server data acked while holding (acked %u of 10, client sent "
+		   "%u, after %.0f ms, rto %.0f ms, boff %u, longest pump %.1f ms)",
+		   server_tc->snd_una - srv_nxt, client_tc->snd_nxt - una - fill,
+		   (vlib_time_now (vm) - hold_start) * 1e3, (f64) client_tc->rto * 1e3 / THZ,
+		   client_tc->rto_boff, tcp_e2e_pump_max * 1e3))
     {
       rv = 1;
       goto cleanup;
@@ -13720,19 +13801,28 @@ tcp_test_tamper_snd_small_wnd (vlib_main_t *vm)
     {
       if (!(tries % 10))
 	{
+	  /* Gaps between writes longer than the rto let the timer expire even if writes postpone
+	   * it, so failures report them */
+	  now = vlib_time_now (vm);
+	  if (n_writes++)
+	    max_gap = clib_max (max_gap, now - last_write);
+	  last_write = now;
 	  svm_fifo_enqueue (server_s->tx_fifo, 10, data);
 	  session_program_tx_io_evt (server_s->handle, SESSION_IO_EVT_TX);
 	}
       tcp_e2e_pump (vm, 1e-3);
     }
-  elapsed = vlib_time_now (vm) - hold_start;
+  now = vlib_time_now (vm);
+  elapsed = now - hold_start;
   if (!TCP_TEST_I (
 	(client_tc->snd_nxt == una + fill + wnd && server_tc->snd_nxt != srv_nxt &&
 	 elapsed < 4 * rto),
 	"snd_small_wnd: persist timer sent what fits despite server data (sent %u of %u, "
-	"server sent %u, after %.0f ms, rto %.0f ms)",
+	"server sent %u, after %.0f ms, rto %.0f ms; %u writes, longest gap %.0f ms, last "
+	"%.0f ms before; boff %u, longest pump %.1f ms)",
 	client_tc->snd_nxt - una - fill, wnd, server_tc->snd_nxt - srv_nxt, elapsed * 1e3,
-	rto * 1e3))
+	rto * 1e3, n_writes, max_gap * 1e3, n_writes ? (now - last_write) * 1e3 : 0.0,
+	client_tc->rto_boff, tcp_e2e_pump_max * 1e3))
     {
       rv = 1;
       goto cleanup;
@@ -14080,6 +14170,8 @@ tcp_test_tamper_old_ack_tx (vlib_main_t *vm)
   session_t *client_s, *server_s;
   u32 tries, mss, base, snd_nxt, total_bytes, fr_before;
   u8 enable_rack = tcp_cfg.enable_rack;
+  u64 tr_before;
+  f64 start;
   u8 *data = 0;
   int error, rv = 0;
 
@@ -14120,6 +14212,8 @@ tcp_test_tamper_old_ack_tx (vlib_main_t *vm)
   total_bytes = 32 * mss;
   base = client_tc->snd_una;
   fr_before = client_tc->fr_occurences;
+  tr_before = client_tc->tr_occurences;
+  start = vlib_time_now (vm);
 
   tcp_tamper_drop_pure_ack (server_tc, ~0u);
   tcp_tamper_enable (server_tc);
@@ -14176,8 +14270,13 @@ tcp_test_tamper_old_ack_tx (vlib_main_t *vm)
     tcp_e2e_pump (vm, 1e-3);
   if (!TCP_TEST_I ((client_tc->sack_sb.sacked_bytes == mss && !tcp_in_cong_recovery (client_tc) &&
 		    client_tc->fr_occurences == fr_before),
-		   "old_ack_tx: the old ack sacked a segment and started no recovery (sacked %u)",
-		   client_tc->sack_sb.sacked_bytes))
+		   "old_ack_tx: the old ack sacked a segment and started no recovery (sacked %u; "
+		   "%s, fr %u, rto %llu, after %.0f ms, rto %.0f ms, longest pump %.1f ms)",
+		   client_tc->sack_sb.sacked_bytes,
+		   tcp_in_cong_recovery (client_tc) ? "in recovery" : "no recovery",
+		   client_tc->fr_occurences - fr_before, client_tc->tr_occurences - tr_before,
+		   (vlib_time_now (vm) - start) * 1e3, (f64) client_tc->rto * 1e3 / THZ,
+		   tcp_e2e_pump_max * 1e3))
     {
       rv = 1;
       goto cleanup;
@@ -14210,8 +14309,14 @@ tcp_test_tamper_old_ack_tx (vlib_main_t *vm)
   if (!TCP_TEST_I ((client_tc->sack_sb.sacked_bytes == 2 * mss &&
 		    !tcp_in_cong_recovery (client_tc) && client_tc->snd_nxt == snd_nxt + mss),
 		   "old_ack_tx: a duplicate ack that only sacks lets limited transmit send (sacked "
-		   "%u, sent %u, expected %u)",
-		   client_tc->sack_sb.sacked_bytes, client_tc->snd_nxt - snd_nxt, mss))
+		   "%u, sent %u, expected %u; %s, fr %u, rto %llu, %s, after %.0f ms, rto %.0f ms, "
+		   "longest pump %.1f ms)",
+		   client_tc->sack_sb.sacked_bytes, client_tc->snd_nxt - snd_nxt, mss,
+		   tcp_in_cong_recovery (client_tc) ? "in recovery" : "no recovery",
+		   client_tc->fr_occurences - fr_before, client_tc->tr_occurences - tr_before,
+		   tcp_is_descheduled (client_tc) ? "descheduled" : "scheduled",
+		   (vlib_time_now (vm) - start) * 1e3, (f64) client_tc->rto * 1e3 / THZ,
+		   tcp_e2e_pump_max * 1e3))
     {
       rv = 1;
       goto cleanup;

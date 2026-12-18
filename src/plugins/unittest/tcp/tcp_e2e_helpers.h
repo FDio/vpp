@@ -64,13 +64,20 @@ typedef struct
   tcp_connection_t *client_tc;
 } tcp_e2e_ctx_t;
 
+/* Longest pump since the last e2e setup. On loaded hosts a pump can take many times what it
+ * asks for, which timers see as time passed. Failures that depend on timing report it */
+static f64 tcp_e2e_pump_max;
+
 /* One barrier-synced scheduler step so datapath/timers make progress. */
 static inline void
 tcp_e2e_pump (vlib_main_t *vm, f64 secs)
 {
+  f64 start = vlib_time_now (vm);
+
   vlib_worker_thread_barrier_release (vm);
   vlib_process_suspend (vm, secs);
   vlib_worker_thread_barrier_sync (vm);
+  tcp_e2e_pump_max = clib_max (tcp_e2e_pump_max, vlib_time_now (vm) - start);
 }
 
 typedef struct
@@ -199,9 +206,28 @@ tcp_e2e_connect (vlib_main_t *vm, vnet_connect_args_t *a)
   return tcp_e2e_call_on_thread (vm, transport_cl_thread (), tcp_e2e_connect_rpc, a);
 }
 
+#define foreach_tcp_e2e_reset_action                                                               \
+  _ (NONE, "none, session gone")                                                                   \
+  _ (CLOSE, "session close")                                                                       \
+  _ (TRANSPORT_RESET, "transport reset")                                                           \
+  _ (SESSION_RESET, "session reset")                                                               \
+  _ (BOTH_RESET, "session and transport reset")
+
+typedef enum
+{
+#define _(sym, str) TCP_E2E_RESET_##sym,
+  foreach_tcp_e2e_reset_action
+#undef _
+} tcp_e2e_reset_action_t;
+
 typedef struct
 {
   session_handle_t handle;
+  /* What the reset found and did, reported if the cleanup does not complete */
+  u32 session_flags;
+  session_state_t session_state;
+  u8 tcp_state; /**< TCP_N_STATES without a transport */
+  u8 action;
   volatile u8 done;
 } tcp_e2e_cleanup_req_t;
 
@@ -212,31 +238,151 @@ tcp_e2e_session_reset_rpc (void *arg)
   session_t *s = session_get_from_handle_if_valid (req->handle);
   tcp_connection_t *tc;
 
+  req->action = TCP_E2E_RESET_NONE;
+  req->tcp_state = TCP_N_STATES;
   if (s)
     {
       tc = s->session_state < SESSION_STATE_TRANSPORT_DELETED ?
 	     (tcp_connection_t *) session_get_transport (s) :
 	     0;
+      req->session_state = s->session_state;
+      req->session_flags = s->flags;
+      if (tc)
+	req->tcp_state = tc->state;
       /* A closed or deleted transport already has cleanup queued. Acknowledge
        * the app close without scheduling a second transport cleanup. */
       if (!tc || tc->state == TCP_STATE_CLOSED)
-	session_close (s);
+	{
+	  req->action = TCP_E2E_RESET_CLOSE;
+	  session_close (s);
+	}
       else if (s->flags & SESSION_F_APP_CLOSED)
 	{
 	  /* Abort transports still closing, including TIME_WAIT. */
+	  req->action = TCP_E2E_RESET_TRANSPORT_RESET;
 	  transport_reset (TRANSPORT_PROTO_TCP, s->connection_index, s->thread_index);
 	}
       else if (s->session_state == SESSION_STATE_TRANSPORT_CLOSED)
 	{
 	  /* The transport closed before the app, e.g., to TIME_WAIT after the app shut down and
 	   * the peer's fin arrived. A session reset only acknowledges that, so abort it too */
+	  req->action = TCP_E2E_RESET_BOTH_RESET;
 	  session_reset (s);
 	  transport_reset (TRANSPORT_PROTO_TCP, s->connection_index, s->thread_index);
 	}
       else
-	session_reset (s);
+	{
+	  req->action = TCP_E2E_RESET_SESSION_RESET;
+	  session_reset (s);
+	}
     }
   req->done = 1;
+}
+
+static inline u8 *
+format_tcp_e2e_session_state (u8 *s, va_list *args)
+{
+  u32 state = va_arg (*args, u32);
+  static const char *strs[] = {
+#define _(sym, str) str,
+    foreach_session_state
+#undef _
+  };
+
+  if (state < ARRAY_LEN (strs))
+    return format (s, "%s", strs[state]);
+  return format (s, "unknown (%u)", state);
+}
+
+static inline u8 *
+format_tcp_e2e_tcp_state (u8 *s, va_list *args)
+{
+  u32 state = va_arg (*args, u32);
+
+  if (state < TCP_N_STATES)
+    return format (s, "%U", format_tcp_state, state);
+  return format (s, "none");
+}
+
+/* The connection state a stuck close depends on. Libvnet exports no verbose connection format */
+static inline u8 *
+format_tcp_e2e_connection (u8 *s, va_list *args)
+{
+  tcp_connection_t *tc = va_arg (*args, tcp_connection_t *);
+  static const char *timers[] = {
+#define _(sym, str) str,
+    foreach_tcp_timer
+#undef _
+  };
+  u32 i;
+
+  s = format (s, "%U flags 0x%x timers", format_tcp_state, tc->state, tc->flags);
+  for (i = 0; i < TCP_N_TIMERS; i++)
+    if (tc->timers[i] != TCP_TIMER_HANDLE_INVALID)
+      s = format (s, " %s", timers[i]);
+  s = format (s, " una %u nxt %u rcv_nxt %u snd_wnd %u rcv_wnd %u rto %u boff %u",
+	      tc->snd_una - tc->iss, tc->snd_nxt - tc->iss, tc->rcv_nxt - tc->irs, tc->snd_wnd,
+	      tc->rcv_wnd, tc->rto, tc->rto_boff);
+  return s;
+}
+
+/* Reports a session that the cleanup waits for: what the reset found and did, and where the
+ * session and its transport are now, including the events and cleanups queued for them */
+static inline void
+tcp_e2e_cleanup_dump (tcp_e2e_cleanup_req_t *req)
+{
+  static const char *actions[] = {
+#define _(sym, str) str,
+    foreach_tcp_e2e_reset_action
+#undef _
+  };
+  clib_thread_index_t thread_index = session_thread_from_handle (req->handle);
+  tcp_worker_ctx_t *wrk = tcp_get_worker (thread_index);
+  tcp_connection_t *tc = 0;
+  app_worker_t *app_wrk;
+  tcp_cleanup_req_t *creq;
+  u32 n_cleanups = 0, n_evts = 0;
+  f64 next_free = 0;
+  session_t *s;
+
+  if (!req->done)
+    {
+      clib_warning ("session %u:%u: reset rpc did not run", thread_index,
+		    session_index_from_handle (req->handle));
+      return;
+    }
+  clib_warning ("session %u:%u: reset found session %U flags 0x%x tcp %U, did %s", thread_index,
+		session_index_from_handle (req->handle), format_tcp_e2e_session_state,
+		req->session_state, req->session_flags, format_tcp_e2e_tcp_state, req->tcp_state,
+		actions[req->action]);
+
+  if (!(s = session_get_from_handle_if_valid (req->handle)))
+    {
+      clib_warning ("session %u:%u: freed since", thread_index,
+		    session_index_from_handle (req->handle));
+      return;
+    }
+  app_wrk = app_worker_get_if_valid (s->app_wrk_index);
+  if (app_wrk && thread_index < vec_len (app_wrk->wrk_evts))
+    n_evts = (u32) clib_fifo_elts (app_wrk->wrk_evts[thread_index]);
+  if (s->session_state < SESSION_STATE_TRANSPORT_DELETED)
+    tc = tcp_connection_get_if_valid (s->connection_index, thread_index);
+  clib_fifo_foreach (creq, wrk->pending_cleanups, ({
+		       if (tc && creq->connection_index == tc->c_c_index)
+			 {
+			   n_cleanups++;
+			   next_free = creq->free_time;
+			 }
+		     }));
+  clib_warning ("session %u:%u: now %U flags 0x%x app wrk %d with %u events, %u of %u tcp "
+		"cleanups queued for it (due in %.3f s)",
+		thread_index, s->session_index, format_tcp_e2e_session_state, s->session_state,
+		s->flags, app_wrk ? (int) app_wrk->wrk_index : -1, n_evts, n_cleanups,
+		(u32) clib_fifo_elts (wrk->pending_cleanups),
+		n_cleanups ? next_free - tcp_time_now_us (thread_index) : 0.0);
+  if (tc)
+    clib_warning ("session %u:%u: tcp %U", thread_index, s->session_index,
+		  format_tcp_e2e_connection, tc);
 }
 
 /* Unit-test teardown must not leave closing transports that can emit packets
@@ -280,12 +426,15 @@ tcp_e2e_cleanup_sessions (vlib_main_t *vm)
       tcp_e2e_pump (vm, 1e-3);
     }
 
+  clib_warning ("session cleanup did not complete (longest pump %.1f ms)", tcp_e2e_pump_max * 1e3);
+  for (i = 0; i < n_reqs; i++)
+    tcp_e2e_cleanup_dump (&reqs[i]);
+
   /* An outstanding RPC retains its argument until it completes. */
   for (n_done = 0; n_done < n_reqs && reqs[n_done].done; n_done++)
     ;
   if (n_done == n_reqs)
     clib_mem_free (reqs);
-  clib_warning ("session cleanup did not complete");
   return 0;
 }
 
@@ -379,6 +528,7 @@ tcp_e2e_setup (vlib_main_t *vm, tcp_e2e_ctx_t *ctx, tcp_e2e_params_t *p)
   u32 tries;
   int error;
 
+  tcp_e2e_pump_max = 0;
   clib_memset (ctx, 0, sizeof (*ctx));
   ctx->client_index = ctx->server_index = ~0;
   ctx->sw_if_index[0] = ctx->sw_if_index[1] = ~0;
