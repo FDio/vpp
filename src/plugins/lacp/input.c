@@ -65,8 +65,8 @@ send_ethernet_marker_response_pdu (vlib_main_t * vm, member_if_t * mif)
    * see lacp_periodic_init() to understand what's already painted
    * into the buffer by the packet template mechanism
    */
-  h0 = vlib_packet_template_get_packet
-    (vm, &lm->marker_packet_templates[mif->packet_template_index], &bi0);
+  h0 = vlib_packet_template_get_packet (
+    vm, &lm->marker_packet_templates[MARKER_PACKET_TEMPLATE_ETHERNET], &bi0);
 
   if (!h0)
     return;
