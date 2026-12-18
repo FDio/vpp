@@ -18,6 +18,13 @@ vp_client_main_t vp_client_main;
 
 #define vp_client_err(_fmt, _args...) clib_warning (_fmt, ##_args);
 
+enum
+{
+  VP_CLIENT_CONNECTS_PER_RPC = 32,
+  /* Preserve the original limit on concurrent connection setup. */
+  VP_CLIENT_MAX_PENDING_CONNECTS = 129,
+};
+
 #define vp_client_dbg(_fmt, _args...)                                                              \
   do                                                                                               \
     {                                                                                              \
@@ -426,11 +433,13 @@ vp_client_reset_runtime_config (vp_client_main_t *vpcm)
   vpcm->cfg.http_connect_proto = VP_HTTP_CONNECT_PROTO_NONE;
   vpcm->run_test = VP_CLIENT_STARTING;
   vpcm->end_test = false;
+  vpcm->ready_connections = 0;
   vpcm->ready_sessions = 0;
   vpcm->failed_session_closes = 0;
   vpcm->reset_count = 0;
   vpcm->disconnect_count = 0;
   vpcm->connect_conn_index = 0;
+  vpcm->connect_limit_hit = false;
   vpcm->barrier_acq_needed = 0;
   vpcm->prealloc_sessions = 0;
   vpcm->prealloc_fifos = 0;
@@ -693,6 +702,8 @@ vp_client_session_connected_callback (u32 app_index, u32 api_context, session_t 
   tp = &vp_test_main.protos[vpcm->cfg.proto];
   n_connected = tp->connected (s, &vpcm->cfg, wrk, vpcm->app_index);
 
+  /* One connection can contribute multiple ready stream sessions. */
+  clib_atomic_fetch_add (&vpcm->ready_connections, 1);
   n_ready = clib_atomic_add_fetch (&vpcm->ready_sessions, n_connected);
   if (n_ready == vpcm->expected_sessions)
     {
@@ -934,8 +945,11 @@ vp_client_connect_rpc (void *args)
   vp_client_main_t *vpcm = &vp_client_main;
   vnet_connect_args_t _a = {}, *a = &_a;
   int rv;
-  u32 n_clients, ci;
+  u32 n_clients, ci, pending, slots, n_connects, end;
   const vp_test_proto_vft_t *tp;
+
+  if (vpcm->run_test != VP_CLIENT_STARTING)
+    return 0;
 
   n_clients = vpcm->cfg.n_clients;
   tp = &vp_test_main.protos[vpcm->cfg.proto];
@@ -944,17 +958,28 @@ vp_client_connect_rpc (void *args)
   a->app_index = vpcm->app_index;
 
   ci = vpcm->connect_conn_index;
-
-  while (ci < n_clients)
+  /* Bound pending setup state when the peer cannot keep up with the batches. */
+  pending = ci - clib_atomic_load_relax_n (&vpcm->ready_connections);
+  slots = VP_CLIENT_MAX_PENDING_CONNECTS - pending;
+  n_connects = clib_min (n_clients - ci, VP_CLIENT_CONNECTS_PER_RPC);
+  if (n_connects > slots)
     {
-      /* Crude pacing for call setups  */
-      if (ci - clib_atomic_load_relax_n (&vpcm->ready_sessions) > 128)
+      clib_atomic_store_relax_n (&vpcm->connect_limit_hit, true);
+      n_connects = slots;
+    }
+
+  /* Yield between batches so the worker can process connection traffic. */
+  end = ci + n_connects;
+  for (; ci < end && vpcm->run_test == VP_CLIENT_STARTING; ci++)
+    {
+      a->api_context = ci;
+      if (ci == n_clients - 1)
 	{
-	  vpcm->connect_conn_index = ci;
-	  break;
+	  /* A connect can notify the application synchronously. */
+	  f64 now = vlib_time_now (vlib_get_main ());
+	  __atomic_store (&vpcm->last_connect_time, &now, __ATOMIC_RELAXED);
 	}
 
-      a->api_context = ci;
       rv = tp->connect (a, &vpcm->cfg);
       if (rv)
 	{
@@ -963,11 +988,10 @@ vp_client_connect_rpc (void *args)
 	  signal_evt_to_cli (VP_CLIENT_CLI_CONNECTS_FAILED);
 	  break;
 	}
-
-      ci += 1;
     }
 
-  if (ci < n_clients && vpcm->run_test != VP_CLIENT_EXITING)
+  vpcm->connect_conn_index = ci;
+  if (ci < n_clients && vpcm->run_test == VP_CLIENT_STARTING)
     vp_client_program_connects ();
 
   return 0;
@@ -1199,8 +1223,19 @@ vp_client_run (vlib_main_t *vm)
 	{
 	  delta = vlib_time_now (vm) - vpcm->syn_start_time;
 	  if (delta != 0.0)
-	    vp_cli ("%u connections established in %.2f seconds %.2f/s", vpcm->cfg.n_clients, delta,
-		    ((f64) vpcm->cfg.n_clients) / delta);
+	    {
+	      f64 last_connect, launch_time, cps_time;
+	      __atomic_load (&vpcm->last_connect_time, &last_connect, __ATOMIC_RELAXED);
+	      launch_time = clib_max (0.0, clib_min (delta, last_connect - vpcm->syn_start_time));
+	      /* Use the launch interval for the rate and report the full setup time. */
+	      cps_time = launch_time > 0.0 ? launch_time : delta;
+	      vp_cli ("%u connections established in %.2f seconds %.2f/s", vpcm->cfg.n_clients,
+		      delta, ((f64) vpcm->cfg.n_clients) / cps_time);
+	      vp_cli ("Connect timing: %.6f s to last connect attempt, %.6f s until all connected "
+		      "(pending limit reached: %s)",
+		      launch_time, delta - launch_time,
+		      clib_atomic_load_relax_n (&vpcm->connect_limit_hit) ? "yes" : "no");
+	    }
 	}
       break;
 
