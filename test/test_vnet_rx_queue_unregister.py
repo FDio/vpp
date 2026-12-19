@@ -112,6 +112,16 @@ class TestVnetRxQueueUnregister(VppTestCase):
         self.ping_from_linux(index)
         self.assertGreater(self.rx_packets(vpp_end), before, f"{vpp_end} RX dead")
 
+    def test_af_packet_delete(self):
+        """Deleting an AF_PACKET interface removes its RX socket from epoll"""
+        target = self.add_host_interface(0)
+        self.vapi.af_packet_delete(host_if_name=target)
+        del self.sw_if_index[target]
+
+        for entry in self.vapi.log_dump():
+            if target in entry.message:
+                self.assertNotIn("epoll_ctl() failed", entry.message)
+
     def test_delete_queue_with_stale_interrupt(self):
         """Deleting a queue that took an interrupt before polling is safe"""
         target = self.add_host_interface(0)
