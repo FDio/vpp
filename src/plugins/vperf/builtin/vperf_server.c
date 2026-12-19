@@ -93,8 +93,8 @@ vp_server_session_accept_callback (session_t *s)
   return 0;
 }
 
-void
-vp_server_session_disconnect_callback (session_t *s)
+static void
+vp_server_session_close (session_t *s)
 {
   vp_server_main_t *vpsm = &vp_server_main;
   vnet_disconnect_args_t _a = { 0 }, *a = &_a;
@@ -310,6 +310,40 @@ vp_server_rx_ctrl_callback (session_t *s)
   return 0;
 }
 
+/* The peer closed its side. Finish what it sent before that, which bi tests echo, then close.
+ * Self-taps are dropped once the peer closed, so wait for the transport to dequeue from the tx
+ * fifo, unless it is empty because it failed to grow. */
+static int
+vp_server_rx_closing (session_t *s)
+{
+  vp_server_main_t *vpsm = &vp_server_main;
+  const vp_test_proto_vft_t *tp;
+  vp_test_worker_t *wrk;
+  vp_test_session_t *es;
+
+  /* Closes are treated as half-closes by session layer */
+  if (s->flags & SESSION_F_APP_CLOSED)
+    return 0;
+
+  if (vpsm->ctrl_listener_handle == s->listener_handle)
+    return vp_server_rx_ctrl_callback (s);
+
+  tp = &vp_test_main.protos[vpsm->cfg.proto];
+  wrk = vp_server_worker_get (s->thread_index);
+  es = vp_server_session_get (wrk, s->opaque);
+
+  /* Like rx notifications, only with data to read, e.g., http connect first reads its request */
+  if (svm_fifo_max_dequeue_cons (s->rx_fifo))
+    tp->server_rx (es, s, wrk->rx_buf, vpsm->rx_flags);
+
+  if (svm_fifo_max_dequeue_cons (s->rx_fifo) && svm_fifo_max_dequeue_prod (s->tx_fifo))
+    svm_fifo_add_want_deq_ntf (s->tx_fifo, SVM_FIFO_WANT_DEQ_NOTIF);
+  else
+    vp_server_session_close (s);
+
+  return 0;
+}
+
 static int
 vp_server_rx_callback (session_t *s)
 {
@@ -321,9 +355,8 @@ vp_server_rx_callback (session_t *s)
 
   ASSERT (thread_index == vlib_get_thread_index ());
 
-  /* Closes are treated as half-closes by session layer */
-  if (PREDICT_FALSE (s->flags & SESSION_F_APP_CLOSED))
-    return 0;
+  if (PREDICT_FALSE (s->session_state >= SESSION_STATE_TRANSPORT_CLOSING))
+    return vp_server_rx_closing (s);
 
   if (PREDICT_FALSE (vpsm->ctrl_listener_handle == s->listener_handle))
     return vp_server_rx_ctrl_callback (s);
@@ -352,6 +385,17 @@ vp_server_setup_test (vperf_cfg_t *c)
 
   vp_server_foreach_thread (vp_server_wrk_prealloc_sessions);
   return 0;
+}
+
+void
+vp_server_session_disconnect_callback (session_t *s)
+{
+  vp_server_main_t *vpsm = &vp_server_main;
+
+  if (vpsm->ctrl_listener_handle == s->listener_handle)
+    vp_server_session_close (s);
+  else
+    vp_server_rx_closing (s);
 }
 
 static session_cb_vft_t vp_server_session_cb_vft = {
