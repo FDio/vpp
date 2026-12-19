@@ -86,30 +86,32 @@ vlib_buffer_push_ip4_custom (vlib_main_t *vm, vlib_buffer_t *b, ip4_address_t *s
   /* make some room */
   ih = vlib_buffer_push_uninit (b, sizeof (ip4_header_t));
 
-  ih->ip_version_and_header_length = 0x45;
-  ip4_header_set_dscp (ih, dscp);
-  ip4_header_set_ecn (ih, 0);
-  ih->length = clib_host_to_net_u16 (vlib_buffer_length_in_chain (vm, b));
+  /* Built in a local and stored at once, so the checksum is computed from registers. Loads of the
+   * header in the buffer would stall, as its narrower field stores don't forward to them */
+  ip4_header_t h = {
+    .ip_version_and_header_length = 0x45,
+    .tos = dscp << IP_PACKET_TC_FIELD_DSCP_BIT_SHIFT,
+    .length = clib_host_to_net_u16 (vlib_buffer_length_in_chain (vm, b)),
+    /* No fragments. Atomic datagrams can use a fixed id, others need unique ones, RFC 6864 */
+    .fragment_id = clib_host_to_net_u16 (id),
+    .flags_and_fragment_offset = is_df ? clib_host_to_net_u16 (IP_DF) : 0,
+    .ttl = 255,
+    .protocol = proto,
+    .src_address = *src,
+    .dst_address = *dst,
+  };
 
-  /* No fragments. Atomic datagrams can use a fixed id, others need unique ones, RFC 6864 */
-  ih->fragment_id = clib_host_to_net_u16 (id);
-  ih->flags_and_fragment_offset = is_df ? clib_host_to_net_u16 (IP_DF) : 0;
-  ih->ttl = 255;
-  ih->protocol = proto;
-  ih->src_address.as_u32 = src->as_u32;
-  ih->dst_address.as_u32 = dst->as_u32;
-
+  /* Before the offload, which needs them */
   vnet_buffer (b)->l3_hdr_offset = (u8 *) ih - b->data;
   b->flags |= VNET_BUFFER_F_IS_IP4 | VNET_BUFFER_F_L3_HDR_OFFSET_VALID;
 
-  /* Offload ip4 header checksum generation */
   if (csum_offload)
-    {
-      ih->checksum = 0;
-      vnet_buffer_offload_flags_set (b, VNET_BUFFER_OFFLOAD_F_IP_CKSUM);
-    }
+    vnet_buffer_offload_flags_set (b, VNET_BUFFER_OFFLOAD_F_IP_CKSUM);
   else
-    ih->checksum = ip4_header_checksum (ih);
+    h.checksum = ip4_header_checksum (&h);
+
+  /* Last, as the compiler can't tell the header from the buffer's flags and would reload them */
+  *ih = h;
 
   return ih;
 }

@@ -6,6 +6,7 @@
 
 #include <vnet/tcp/tcp.h>
 #include <vnet/tcp/tcp_inlines.h>
+#include <vnet/ip/ip4_inlines.h>
 #include <vnet/ip/ip6_inlines.h>
 #include <unittest/session/test_session_helpers.h>
 #include <unittest/tcp/tcp_e2e_helpers.h>
@@ -48,6 +49,42 @@ tcp_dscp_test_ip6_word (vlib_main_t *vm, u32 flow_label, u8 dscp)
   return word;
 }
 
+/* The IPv4 header which is pushed for a segment over headroom full of stale bytes, with the DSCP
+   and no ECN, DF and an id of 0. With the checksum offload its checksum is 0 and the buffer asks
+   for the offload, else the checksum is valid */
+static int
+tcp_dscp_test_ip4_hdr (vlib_main_t *vm, u8 dscp, u8 csum_offload)
+{
+  ip4_address_t src = { .as_u32 = 0x013e3e3e }, dst = { .as_u32 = 0x013f3f3f };
+  ip4_header_t *ip4;
+  vlib_buffer_t *b;
+  int ok, offload;
+  u32 bi;
+
+  if (vlib_buffer_alloc (vm, &bi, 1) != 1)
+    return 0;
+
+  b = vlib_get_buffer (vm, bi);
+  b->flags = 0;
+  b->current_data = sizeof (ip4_header_t);
+  b->current_length = sizeof (tcp_header_t);
+  clib_memset (b->data, 0xa5, sizeof (ip4_header_t));
+  ip4 = vlib_buffer_push_ip4_custom (vm, b, &src, &dst, IP_PROTOCOL_TCP, csum_offload,
+				     1 /* is_df */, 0 /* id */, dscp);
+  offload = (b->flags & VNET_BUFFER_F_OFFLOAD) &&
+	    (vnet_buffer (b)->oflags & VNET_BUFFER_OFFLOAD_F_IP_CKSUM);
+  ok =
+    ip4->ip_version_and_header_length == 0x45 && ip4->tos == dscp << 2 &&
+    ip4->length == clib_host_to_net_u16 (sizeof (ip4_header_t) + sizeof (tcp_header_t)) &&
+    ip4->fragment_id == 0 && ip4->flags_and_fragment_offset == clib_host_to_net_u16 (IP_DF) &&
+    ip4->ttl == 255 && ip4->protocol == IP_PROTOCOL_TCP && ip4->src_address.as_u32 == src.as_u32 &&
+    ip4->dst_address.as_u32 == dst.as_u32 && (b->flags & VNET_BUFFER_F_IS_IP4) &&
+    vnet_buffer (b)->l3_hdr_offset == 0 &&
+    (csum_offload ? ip4->checksum == 0 && offload : ip4_header_checksum_is_valid (ip4) && !offload);
+  vlib_buffer_free (vm, &bi, 1);
+  return ok;
+}
+
 int
 tcp_test_dscp (vlib_main_t *vm, unformat_input_t *input)
 {
@@ -82,6 +119,13 @@ tcp_test_dscp (vlib_main_t *vm, unformat_input_t *input)
   if (!TCP_DSCP_TEST (tcp_dscp_test_ip6_word (vm, 0x12345, IP_DSCP_AF41) ==
 			(6 << 28 | IP_DSCP_AF41 << 22 | 0x12345),
 		      "IPv6 header with the DSCP and the flow label"))
+    return 1;
+
+  if (!TCP_DSCP_TEST (tcp_dscp_test_ip4_hdr (vm, IP_DSCP_AF41, 1 /* csum offload */),
+		      "IPv4 header with the DSCP, DF and id 0, checksum offloaded"))
+    return 1;
+  if (!TCP_DSCP_TEST (tcp_dscp_test_ip4_hdr (vm, IP_DSCP_AF41, 0 /* csum offload */),
+		      "IPv4 header with the DSCP, DF and id 0, checksum computed"))
     return 1;
 
   if (!TCP_DSCP_TEST (tcp_e2e_setup (vm, ctx, &params) == 0, "connection"))
