@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "03a0803d_70323515",
+        "filename": "src/vnet/udp/udp.h",
+        "patchSetId": 2
+      },
+      "lineNbr": 121,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-19T19:10:17Z",
+      "side": 1,
+      "message": "align to cache line?",
+      "revId": "c242be4470512f1886718fa663adb623051a0e38",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
