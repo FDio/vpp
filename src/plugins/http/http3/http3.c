@@ -573,6 +573,7 @@ http3_client_tx_complete (http_ctx_t *req, transport_send_params_t *sp)
       req->stream_reuse_pending = 1;
       http_req_state_change (req, HTTP_REQ_STATE_IDLE);
       /* Keep producer events coalesced until the RPC reactivates TX. */
+      /* coverity[check_return] - the RPC is queued regardless of the previous flag value */
       svm_fifo_set_event (as->tx_fifo);
       if (sp)
 	http_req_deschedule (req, sp);
