@@ -237,6 +237,18 @@ udp_compute_checksum (vlib_main_t *vm, vlib_buffer_t *b, u8 csum_offload,
   return csum;
 }
 
+/* Ids of datagrams that may fragment must not repeat for a source, destination and protocol,
+ * RFC 6864. Workers interleave theirs, so they don't reuse each other's before the ids wrap. */
+always_inline u16
+udp_ip4_next_id (clib_thread_index_t thread_index)
+{
+  udp_worker_t *wrk = udp_worker_get (thread_index);
+  u16 id = wrk->next_ip4_id;
+
+  wrk->next_ip4_id += vlib_get_n_threads ();
+  return id;
+}
+
 always_inline u32
 udp_push_one_header (vlib_main_t *vm, udp_connection_t *uc, vlib_buffer_t *b,
 		     u8 is_cless)
@@ -255,9 +267,9 @@ udp_push_one_header (vlib_main_t *vm, udp_connection_t *uc, vlib_buffer_t *b,
       uh = vlib_buffer_push_udp (b, uc->c_lcl_port, uc->c_rmt_port);
 
       if (uc->c_is_ip4)
-	vlib_buffer_push_ip4_custom (vm, b, &uc->c_lcl_ip4, &uc->c_rmt_ip4,
-				     IP_PROTOCOL_UDP, udp_csum_offload (uc),
-				     0 /* is_df */, uc->c_dscp);
+	vlib_buffer_push_ip4_custom (vm, b, &uc->c_lcl_ip4, &uc->c_rmt_ip4, IP_PROTOCOL_UDP,
+				     udp_csum_offload (uc), 0 /* is_df */,
+				     udp_ip4_next_id (vm->thread_index), uc->c_dscp);
       else
 	vlib_buffer_push_ip6 (vm, b, &uc->c_lcl_ip6, &uc->c_rmt_ip6,
 			      IP_PROTOCOL_UDP);
@@ -275,9 +287,9 @@ udp_push_one_header (vlib_main_t *vm, udp_connection_t *uc, vlib_buffer_t *b,
       uh = vlib_buffer_push_udp (b, uc->c_lcl_port, hdr.rmt_port);
 
       if (uc->c_is_ip4)
-	vlib_buffer_push_ip4_custom (vm, b, &hdr.lcl_ip.ip4, &hdr.rmt_ip.ip4,
-				     IP_PROTOCOL_UDP, udp_csum_offload (uc),
-				     0 /* is_df */, uc->c_dscp);
+	vlib_buffer_push_ip4_custom (vm, b, &hdr.lcl_ip.ip4, &hdr.rmt_ip.ip4, IP_PROTOCOL_UDP,
+				     udp_csum_offload (uc), 0 /* is_df */,
+				     udp_ip4_next_id (vm->thread_index), uc->c_dscp);
       else
 	vlib_buffer_push_ip6 (vm, b, &hdr.lcl_ip.ip6, &hdr.rmt_ip.ip6,
 			      IP_PROTOCOL_UDP);
@@ -670,7 +682,7 @@ udp_init (vlib_main_t * vm)
   udp_main_t *um = vnet_get_udp_main ();
   ip_main_t *im = &ip_main;
   vlib_thread_main_t *tm = vlib_get_thread_main ();
-  u32 num_threads;
+  u32 num_threads, i;
   ip_protocol_info_t *pi;
 
   /*
@@ -696,6 +708,8 @@ udp_init (vlib_main_t * vm)
 
   num_threads = 1 /* main thread */  + tm->n_threads;
   vec_validate (um->wrk, num_threads - 1);
+  for (i = 0; i < num_threads; i++)
+    um->wrk[i].next_ip4_id = i;
 
   um->local_to_input_edge[UDP_IP4] =
     vlib_node_add_next (vm, udp4_local_node.index, udp4_input_node.index);
