@@ -2828,7 +2828,7 @@ tcp_output_push_ip (vlib_main_t * vm, vlib_buffer_t * b0,
 				 tcp_csum_offload (tc0), 1 /* is_df */, 0 /* id */, tc0->c_dscp);
   else
     vlib_buffer_push_ip6_custom (vm, b0, &tc0->c_lcl_ip6, &tc0->c_rmt_ip6, IP_PROTOCOL_TCP,
-				 tc0->ipv6_flow_label, tc0->c_dscp);
+				 tc0->c_flow_label, tc0->c_dscp);
 }
 
 always_inline void

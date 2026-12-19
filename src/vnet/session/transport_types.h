@@ -99,8 +99,9 @@ typedef struct _transport_connection
       u32 fib_index;		/**< Network namespace */
       u16 rmt_port;		/**< Remote port */
       u16 lcl_port;		/**< Local port */
-      u8 dscp;			/**< Differentiated Services Code Point */
-      u8 unused[3];		/**< Last unused bytes in conn id */
+      u32 dscp : 8;		/**< Differentiated Services Code Point, both families */
+      u32 ip6_flow_label : 20;	/**< IPv6 flow label, unused in ipv4 conn ids */
+      u32 unused : 4;		/**< Last unused bits in conn id */
       u8 is_ip4;		/**< Flag if IP4 connection */
       u8 proto;			/**< Protocol id */
     };
@@ -155,6 +156,7 @@ typedef struct _transport_connection
 #define c_pacer connection.pacer
 #define c_flags connection.flags
 #define c_dscp		 connection.dscp
+#define c_flow_label	 connection.ip6_flow_label
 #define s_ho_handle pacer.bytes_per_sec
 } transport_connection_t;
 
