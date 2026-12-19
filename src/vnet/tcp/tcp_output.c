@@ -182,6 +182,7 @@ tcp_window_to_advertise (tcp_connection_t * tc, tcp_state_t state)
   if (state < TCP_STATE_ESTABLISHED)
     return tcp_initial_window_to_advertise (tc);
 
+  transport_rx_fifo_autotune (&tc->connection, tcp_time_now_us (tc->c_thread_index), tc->srtt);
   tcp_rcv_wnd_commit (tc, tcp_rcv_wnd_compute (tc));
   return tc->rcv_wnd >> tc->rcv_wscale;
 }

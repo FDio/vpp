@@ -589,6 +589,81 @@ session_fifo_tuning_custom (session_t *s, svm_fifo_t *f, session_ft_action_t act
     }
 }
 
+/**
+ * Double fifo, up to its max size, unless its segment is under memory pressure
+ *
+ * @return new fifo size, or 0 if the fifo can't grow
+ */
+static u32
+session_fifo_autotune_grow (svm_fifo_t *f)
+{
+  u32 size = svm_fifo_size (f), max_size;
+  segment_manager_t *sm;
+  fifo_segment_t *fs;
+  int pressure;
+
+  /* Smaller of the app's and the segment's max */
+  sm = segment_manager_get (segment_manager_handle_sm_index (f->segment_handle));
+  max_size = clib_min ((u64) sm->max_fifo_size, 1ULL << f->fs_hdr->max_log2_fifo_size);
+  if (size >= max_size)
+    return 0;
+
+  fs = segment_manager_get_segment_w_lock (
+    sm, segment_manager_handle_segment_index (f->segment_handle));
+  pressure = fifo_segment_get_mem_status (fs) != MEMORY_PRESSURE_NO_PRESSURE;
+  segment_manager_segment_reader_unlock (sm);
+  if (pressure)
+    return 0;
+
+  svm_fifo_set_size (f, clib_min ((u64) size << 1, max_size));
+  return svm_fifo_size (f) != size ? svm_fifo_size (f) : 0;
+}
+
+/**
+ * End rx fifo autotuning epoch, see @ref transport_rx_fifo_autotune
+ *
+ * After at least an rtt, double the fifo if more than half of it surely arrived per rtt and the app
+ * consumed past the epoch's start block. Only blocks after the first surely arrived, as tail may
+ * have started at its end. Start time is 24 bits of us, so a long epoch that ends just after a
+ * wrap, every 16s, may look short once.
+ */
+void
+session_rx_fifo_autotune_epoch (transport_connection_t *tc, svm_fifo_t *f, u32 tail, f64 now,
+				u32 rtt_us)
+{
+  u32 size, elapsed, now_us, n_blocks, head;
+  u8 block, start_block;
+
+  now_us = (u64) (now * 1e6) & SESSION_RX_TUNE_TIME_MASK;
+  elapsed = (now_us - (tc->rx_tune >> 8)) & SESSION_RX_TUNE_TIME_MASK;
+
+  size = svm_fifo_size (f);
+  block = session_rx_fifo_block (tail, size);
+  start_block = tc->rx_tune;
+  n_blocks = (u8) (block - start_block);
+
+  /* Bursts look fast, so at least an rtt, unless block indices could wrap */
+  if (elapsed < rtt_us && n_blocks < 128)
+    return;
+
+  tc->rx_tune = now_us << 8 | block;
+
+  if (!rtt_us || (u64) (n_blocks - 1) * session_rx_fifo_block_size (size) * rtt_us <=
+		   (u64) (size >> 1) * elapsed)
+    return;
+
+  /* App doesn't keep up if it didn't consume past the epoch's start block */
+  head = clib_atomic_load_acq_n (&f->shr->head);
+  if ((i8) (session_rx_fifo_block (head, size) - start_block) <= 0)
+    return;
+
+  if (!(size = session_fifo_autotune_grow (f)))
+    return;
+
+  /* Blocks are larger now, start from the current one */
+  tc->rx_tune = now_us << 8 | session_rx_fifo_block (tail, size);
+}
+
 void
 session_wrk_program_app_wrk_evts (session_worker_t *wrk, u32 app_wrk_index)
 {
