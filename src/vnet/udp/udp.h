@@ -118,6 +118,7 @@ typedef enum
 
 typedef struct udp_worker_
 {
+  CLIB_CACHE_LINE_ALIGN_MARK (cacheline0);
   udp_connection_t *connections;
   u32 *pending_cleanups;
   u16 next_ip4_id; /**< ipv4 id of the worker's next datagram */
