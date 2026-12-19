@@ -161,7 +161,7 @@ jobs:
             echo "ERROR: missing $pwd/build_executor_docker_image.sh"
             exit 1
           fi
-          PROD_DOCKER_BUILD="$DOCKER_BUILD_STAGE" ./build_executor_docker_image.sh -apr sandbox 2>&1 | tee "$LOG_DIR"/build_executor_docker_image.log
+          ./build_executor_docker_image.sh -apr sandbox 2>&1 | tee "$LOG_DIR"/build_executor_docker_image.log
 
       - name: AWS S3 Publish Build Logs
         id: publish-logs
