@@ -220,9 +220,9 @@ vcl_worker_detach_sessions (vcl_worker_t *wrk)
       if (s->session_state == VCL_STATE_READY)
 	{
 	  hash_set (seg_indices_map, s->tx_fifo->app_segment_index, 1);
-	  /* As for disconnects postponed by mq handling, only nonblocking sessions, which epoll and
-	   * select handle, get the event, and they're kept until it's handled */
-	  if (vcl_session_has_attr (s, VCL_SESS_ATTR_NONBLOCK))
+	  /* As for disconnects postponed by mq handling, only sessions that epoll and select
+	   * handle get the event, and they're kept until it's handled */
+	  if (vcl_session_wants_close_evts (s))
 	    {
 	      vec_add2 (wrk->unhandled_evts_vector, e, 1);
 	      e->event_type = SESSION_CTRL_EVT_DISCONNECTED;

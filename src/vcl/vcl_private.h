@@ -686,6 +686,16 @@ vcl_session_clear_attr (vcl_session_t * s, u8 attr)
   s->attributes &= ~(1 << attr);
 }
 
+/* Nonblocking and epolled sessions get disconnects and resets from epoll or select, so these are
+ * postponed to the next wait. Other blocking sessions only see the state change, through read,
+ * write and the like. */
+static inline u8
+vcl_session_wants_close_evts (vcl_session_t *s)
+{
+  return vcl_session_has_attr (s, VCL_SESS_ATTR_NONBLOCK) ||
+	 (s->flags & VCL_SESSION_F_IS_VEP_SESSION);
+}
+
 static inline u8
 vcl_session_has_vpp_flag (vcl_session_t *s, u8 flag)
 {
