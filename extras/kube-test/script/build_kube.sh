@@ -36,8 +36,8 @@ if [ "$current_state_hash" = "$last_state_hash" ] && [ "$2" = "false" ]; then
 fi
 
 OS_ARCH="$(uname -m)"
-DOCKER_BUILD_DIR="/scratch/docker-build"
-DOCKER_CACHE_DIR="${DOCKER_BUILD_DIR}/docker_cache"
+PROD_DOCKER_BUILD="/scratch/docker-build"
+DOCKER_CACHE_DIR="${PROD_DOCKER_BUILD}/docker_cache"
 DOCKER_LOGIN_SCRIPT="/scratch/nomad/.docker-ro/dlogin.sh"
 REGISTRY_PORT=5001
 if [ -x "$DOCKER_LOGIN_SCRIPT" ] ; then

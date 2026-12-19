@@ -24,12 +24,12 @@ case $UBUNTU_VERSION in
 esac
 
 # Set up buildx configuration
-DOCKER_BUILD_DIR="/scratch/docker-build"
-DOCKER_CACHE_DIR="${DOCKER_BUILD_DIR}/docker_cache"
+PROD_DOCKER_BUILD="/scratch/docker-build"
+DOCKER_CACHE_DIR="${PROD_DOCKER_BUILD}/docker_cache"
 DOCKER_HST_BUILDER="hst_builder"
 DOCKER_LOGIN_SCRIPT="/scratch/nomad/.docker-ro/dlogin.sh"
 
-if [ -d "${DOCKER_BUILD_DIR}" ] ; then
+if [ -d "${PROD_DOCKER_BUILD}" ] ; then
   mkdir -p "${DOCKER_CACHE_DIR}"
 
   if [ -x "$DOCKER_LOGIN_SCRIPT" ] ; then
