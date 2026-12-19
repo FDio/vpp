@@ -77,9 +77,9 @@ ip4_compute_flow_hash (const ip4_header_t * ip,
 }
 
 always_inline void *
-vlib_buffer_push_ip4_custom (vlib_main_t *vm, vlib_buffer_t *b,
-			     ip4_address_t *src, ip4_address_t *dst, int proto,
-			     u8 csum_offload, u8 is_df, u8 dscp)
+vlib_buffer_push_ip4_custom (vlib_main_t *vm, vlib_buffer_t *b, ip4_address_t *src,
+			     ip4_address_t *dst, int proto, u8 csum_offload, u8 is_df, u16 id,
+			     u8 dscp)
 {
   ip4_header_t *ih;
 
@@ -91,14 +91,9 @@ vlib_buffer_push_ip4_custom (vlib_main_t *vm, vlib_buffer_t *b,
   ip4_header_set_ecn (ih, 0);
   ih->length = clib_host_to_net_u16 (vlib_buffer_length_in_chain (vm, b));
 
-  /* No fragments. Atomic datagrams can use a fixed id, RFC 6864 */
-  if (is_df)
-    {
-      ih->fragment_id = 0;
-      ih->flags_and_fragment_offset = clib_host_to_net_u16 (IP_DF);
-    }
-  else
-    ih->flags_and_fragment_offset = 0;
+  /* No fragments. Atomic datagrams can use a fixed id, others need unique ones, RFC 6864 */
+  ih->fragment_id = clib_host_to_net_u16 (id);
+  ih->flags_and_fragment_offset = is_df ? clib_host_to_net_u16 (IP_DF) : 0;
   ih->ttl = 255;
   ih->protocol = proto;
   ih->src_address.as_u32 = src->as_u32;
@@ -137,8 +132,8 @@ vlib_buffer_push_ip4 (vlib_main_t * vm, vlib_buffer_t * b,
 		      ip4_address_t * src, ip4_address_t * dst, int proto,
 		      u8 csum_offload)
 {
-  return vlib_buffer_push_ip4_custom (vm, b, src, dst, proto, csum_offload,
-				      1 /* is_df */, 0);
+  return vlib_buffer_push_ip4_custom (vm, b, src, dst, proto, csum_offload, 1 /* is_df */,
+				      0 /* id */, 0);
 }
 
 #endif /* included_ip_ip4_inlines_h */

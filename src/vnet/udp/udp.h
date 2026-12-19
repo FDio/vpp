@@ -120,6 +120,7 @@ typedef struct udp_worker_
 {
   udp_connection_t *connections;
   u32 *pending_cleanups;
+  u16 next_ip4_id; /**< ipv4 id of the worker's next datagram */
 } udp_worker_t;
 
 typedef struct
