@@ -366,12 +366,6 @@ func (s *HstSuite) CollectPcapTraces() {
 	}
 }
 
-func (s *HstSuite) SkipIfNotCoverage() {
-	if !s.CoverageRun {
-		s.Skip("skipping, not a coverage run")
-	}
-}
-
 func (s *HstSuite) SetupContainers() {
 	for _, container := range s.AllContainers {
 		if !container.IsOptional {

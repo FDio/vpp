@@ -9,6 +9,9 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 )
 
+const CoverageOnlyLabel = "CoverageOnly"
+
+var noTopoCoverageOnlyTests = map[uintptr]struct{}{}
 var noTopoSoloTests = map[string][]func(s *NoTopoSuite){}
 var noTopoMWTests = map[string][]func(s *NoTopoSuite){}
 
@@ -222,6 +225,11 @@ func (s *NoTopoSuite) CreateGenericVclConfig(container *Container) {
 	AssertNil(err, fmt.Sprint(err))
 }
 
+func CoverageOnlyNoTopoTest(test func(s *NoTopoSuite)) func(s *NoTopoSuite) {
+	noTopoCoverageOnlyTests[reflect.ValueOf(test).Pointer()] = struct{}{}
+	return test
+}
+
 func RegisterNoTopoSuite(name string, tests ...func(s *NoTopoSuite)) {
 	filename := GetTestFilename()
 	Describe(name, Ordered, ContinueOnFailure, Label("Generic"), func() {
@@ -243,10 +251,15 @@ func RegisterNoTopoSuite(name string, tests ...func(s *NoTopoSuite)) {
 			pc := reflect.ValueOf(test).Pointer()
 			funcValue := runtime.FuncForPC(pc)
 			testName := filename + "/" + strings.Split(funcValue.Name(), ".")[2]
-			It(testName, func(ctx SpecContext) {
+			decorators := []any{SpecTimeout(TestTimeout)}
+			if _, coverageOnly := noTopoCoverageOnlyTests[pc]; coverageOnly {
+				decorators = append(decorators, Label(CoverageOnlyLabel))
+			}
+			decorators = append(decorators, func(ctx SpecContext) {
 				Log("[* TEST BEGIN]: " + testName)
 				test(&s)
-			}, SpecTimeout(TestTimeout))
+			})
+			It(testName, decorators...)
 		}
 	})
 }

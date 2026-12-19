@@ -7,8 +7,9 @@ import (
 )
 
 func init() {
-	RegisterNoTopoSuite("NoTopoSuiteUnitTests", HttpUnitTest, TcpUnitTest, UdpUnitTest, SvmUnitTest, SessionUnitTest, QuicUnitTest,
-		QuicQuiclyUnitTest, SessionSegmentHandlesTest, SessionSegmentAddsMqFullTest,
+	RegisterNoTopoSuite("NoTopoSuiteUnitTests", HttpUnitTest, CoverageOnlyNoTopoTest(TcpUnitTest), UdpUnitTest,
+		CoverageOnlyNoTopoTest(SvmUnitTest), CoverageOnlyNoTopoTest(SessionUnitTest), QuicUnitTest, QuicQuiclyUnitTest,
+		SessionSegmentHandlesTest, SessionSegmentAddsMqFullTest,
 		SessionFlushDetachTest, SessionForceDetachReuseTest, SessionCtStalePeerTest,
 		SessionDrainHoCleanupTest, SessionHoDeleteRpcTest,
 		SessionHoMigratingCleanupTest, SessionCtConnectDetachTest,
@@ -46,7 +47,6 @@ func QuicQuiclyUnitTest(s *NoTopoSuite) {
 }
 
 func TcpUnitTest(s *NoTopoSuite) {
-	s.SkipIfNotCoverage()
 	runUnitTest(s, "test tcp all")
 }
 
@@ -55,7 +55,6 @@ func UdpUnitTest(s *NoTopoSuite) {
 }
 
 func SvmUnitTest(s *NoTopoSuite) {
-	s.SkipIfNotCoverage()
 	runUnitTest(s, "test svm fifo all")
 }
 
@@ -144,6 +143,5 @@ func SessionWrkFreeEvtsMWTest(s *NoTopoSuite) {
 }
 
 func SessionUnitTest(s *NoTopoSuite) {
-	s.SkipIfNotCoverage()
 	runUnitTest(s, "test session all")
 }
