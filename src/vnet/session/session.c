@@ -592,9 +592,9 @@ session_fifo_tuning_custom (session_t *s, svm_fifo_t *f, session_ft_action_t act
 /**
  * Double fifo, up to its max size, unless its segment is under memory pressure
  *
- * @return new fifo size, or 0 if the fifo can't grow
+ * @return new fifo size, 0 if it can't grow, or TRANSPORT_FIFO_AUTOTUNE_RETRY under memory pressure
  */
-static u32
+u32
 session_fifo_autotune_grow (svm_fifo_t *f)
 {
   u32 size = svm_fifo_size (f), max_size;
@@ -613,7 +613,7 @@ session_fifo_autotune_grow (svm_fifo_t *f)
   pressure = fifo_segment_get_mem_status (fs) != MEMORY_PRESSURE_NO_PRESSURE;
   segment_manager_segment_reader_unlock (sm);
   if (pressure)
-    return 0;
+    return TRANSPORT_FIFO_AUTOTUNE_RETRY;
 
   svm_fifo_set_size (f, clib_min ((u64) size << 1, max_size));
   return svm_fifo_size (f) != size ? svm_fifo_size (f) : 0;
@@ -657,7 +657,8 @@ session_rx_fifo_autotune_epoch (transport_connection_t *tc, svm_fifo_t *f, u32 t
   if ((i8) (session_rx_fifo_block (head, size) - start_block) <= 0)
     return;
 
-  if (!(size = session_fifo_autotune_grow (f)))
+  size = session_fifo_autotune_grow (f);
+  if (!size || size == TRANSPORT_FIFO_AUTOTUNE_RETRY)
     return;
 
   /* Blocks are larger now, start from the current one */

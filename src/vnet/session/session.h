@@ -336,6 +336,9 @@ typedef struct session_main_
   /** Grow rx fifos of transports that support it as needed */
   u8 rx_fifo_autotune;
 
+  /** Grow tx fifos of transports that support it as needed */
+  u8 tx_fifo_autotune;
+
   u16 msg_id_base;
 
   session_stats_segs_indicies_t stats_seg_idx;
@@ -904,6 +907,15 @@ transport_max_rx_enqueue (transport_connection_t * tc)
 
 __clib_export void session_rx_fifo_autotune_epoch (transport_connection_t *tc, svm_fifo_t *f,
 						   u32 tail, f64 now, u32 rtt_us);
+#define TRANSPORT_FIFO_AUTOTUNE_RETRY ((u32) ~0)
+__clib_export u32 session_fifo_autotune_grow (svm_fifo_t *f);
+
+/** Tx fifos are autotuned, see @ref transport_tx_fifo_autotune */
+always_inline u8
+transport_tx_fifo_autotune_enabled (void)
+{
+  return session_main.tx_fifo_autotune;
+}
 
 /** Half of the 16 blocks rx autotuning splits fifos in */
 #define SESSION_RX_TUNE_HALF_BLOCKS 8
@@ -959,6 +971,33 @@ transport_rx_fifo_autotune (transport_connection_t *tc, f64 now, u32 rtt_us)
     return;
 
   session_rx_fifo_autotune_epoch (tc, f, tail, now, rtt_us);
+}
+
+/**
+ * Autotune tx fifo size
+ *
+ * Grow the fifo if the app filled it, to within slack bytes, but what it holds can't fill the send
+ * window, so the fifo limits what transports have in flight.
+ *
+ * @return new fifo size, 0 if not autotuned or it can't grow, or TRANSPORT_FIFO_AUTOTUNE_RETRY if
+ *	   it shouldn't grow now
+ */
+always_inline u32
+transport_tx_fifo_autotune (transport_connection_t *tc, u32 snd_wnd, u32 slack)
+{
+  session_t *s = session_get (tc->s_index, tc->thread_index);
+  svm_fifo_t *f = s->tx_fifo;
+  u32 n_bytes;
+
+  /* Only the fifo's owner, and not if the app tunes fifos */
+  if (f->vpp_sh != s->handle || (s->flags & SESSION_F_CUSTOM_FIFO_TUNING))
+    return 0;
+
+  n_bytes = svm_fifo_max_dequeue_cons (f);
+  if ((u64) n_bytes + slack <= svm_fifo_size (f) || n_bytes >= snd_wnd)
+    return TRANSPORT_FIFO_AUTOTUNE_RETRY;
+
+  return session_fifo_autotune_grow (f);
 }
 
 always_inline u32

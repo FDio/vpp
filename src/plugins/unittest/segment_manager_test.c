@@ -959,6 +959,25 @@ segment_manager_test_rx_autotune (vlib_main_t *vm, unformat_input_t *input)
     session_main.rx_fifo_autotune = rx_fifo_autotune;
     rx_fifo->vpp_sh = vpp_sh;
     s->rx_fifo = 0;
+
+    /* Same for tx fifos, which grow if the app filled them but they can't fill the send window */
+    vpp_sh = tx_fifo->vpp_sh;
+    s->tx_fifo = tx_fifo;
+    for (i = 0; i < 3; i++)
+      {
+	tx_fifo->vpp_sh = i == 0 ? s->handle + 1 : s->handle;
+	s->flags = i == 1 ? SESSION_F_CUSTOM_FIFO_TUNING : 0;
+	svm_fifo_set_size (tx_fifo, size_64KB);
+	rv = transport_tx_fifo_autotune (tc, size_128KB, size_128KB);
+	size = svm_fifo_size (tx_fifo);
+	SEG_MGR_TEST ((i == 2 ? rv == size_128KB && size == size_128KB : !rv && size == size_64KB),
+		      "tx %s, autotune %d, size %u", what[i], rv, size);
+      }
+    rv = transport_tx_fifo_autotune (tc, size_128KB, 0);
+    SEG_MGR_TEST ((rv == TRANSPORT_FIFO_AUTOTUNE_RETRY && svm_fifo_size (tx_fifo) == size_128KB),
+		  "tx fifo the app didn't fill, autotune %d", rv);
+    tx_fifo->vpp_sh = vpp_sh;
+    s->tx_fifo = 0;
     session_free (s);
   }
 #undef rx_autotune

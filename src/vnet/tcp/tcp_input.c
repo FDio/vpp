@@ -525,6 +525,28 @@ tcp_estimate_initial_rtt (tcp_connection_t * tc)
   tcp_update_rto (tc);
 }
 
+/** Once per ack burst, if the send window outgrew half the tx fifo, grow it if the app filled it,
+ * to within min (mss, size / 8) before acked bytes were dropped. Stop trying if it can't grow */
+static void
+tcp_tx_fifo_autotune (tcp_connection_t *tc)
+{
+  u32 snd_wnd = tcp_available_snd_wnd (tc), slack, size;
+
+  if ((tc->c_flags & TRANSPORT_CONNECTION_F_TXF_NO_TUNE) ||
+      (u64) snd_wnd << 1 <= tc->tx_fifo_size || tcp_in_cong_recovery (tc))
+    return;
+
+  slack = tc->burst_acked + clib_min (tc->snd_mss, tc->tx_fifo_size >> 3);
+  size = transport_tx_fifo_autotune (&tc->connection, snd_wnd, slack);
+  if (size == TRANSPORT_FIFO_AUTOTUNE_RETRY)
+    return;
+
+  if (size)
+    tc->tx_fifo_size = size;
+  else
+    tc->c_flags |= TRANSPORT_CONNECTION_F_TXF_NO_TUNE;
+}
+
 /**
  * Dequeue bytes for connections that have received acks in last burst
  */
@@ -550,6 +572,9 @@ tcp_handle_postponed_dequeues (tcp_worker_ctx_t * wrk)
       /* Dequeue the newly ACKed bytes */
       session_tx_fifo_dequeue_drop (&tc->connection, tc->burst_acked);
       tcp_validate_txf_size (tc, tc->snd_nxt - tc->snd_una);
+
+      if (PREDICT_FALSE (transport_tx_fifo_autotune_enabled ()))
+	tcp_tx_fifo_autotune (tc);
 
       if (tc->snd_una == tc->snd_nxt)
 	{
