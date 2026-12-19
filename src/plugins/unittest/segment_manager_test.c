@@ -789,6 +789,193 @@ segment_manager_test_mq_no_space (vlib_main_t *vm, unformat_input_t *input)
   return 0;
 }
 
+/* Rx autotuning doubles fifos that surely get over half their size per rtt, if the app keeps up */
+static int
+segment_manager_test_rx_autotune (vlib_main_t *vm, unformat_input_t *input)
+{
+  u8 *name __clib_vec_auto_free = format (0, "segment_manager_test_rx_autotune");
+  transport_connection_t _tc = {}, *tc = &_tc;
+  u32 tail = 0, rtt_us = 100, half = size_32KB;
+  u64 options[APP_OPTIONS_N_OPTIONS];
+  svm_fifo_t *rx_fifo, *tx_fifo;
+  segment_manager_t *sm;
+  f64 now = 100.0;
+  int rv, i;
+
+  memset (&options, 0, sizeof (options));
+
+  vnet_app_attach_args_t attach_args = {
+    .api_client_index = ~0,
+    .options = options,
+    .namespace_id = 0,
+    .session_cb_vft = &placeholder_session_cbs,
+    .name = name,
+  };
+
+  attach_args.options[APP_OPTIONS_SEGMENT_SIZE] = 8 * size_2MB;
+  attach_args.options[APP_OPTIONS_FLAGS] = APP_OPTIONS_FLAGS_IS_BUILTIN;
+  attach_args.options[APP_OPTIONS_RX_FIFO_SIZE] = size_64KB;
+  attach_args.options[APP_OPTIONS_TX_FIFO_SIZE] = size_64KB;
+  attach_args.options[APP_OPTIONS_MAX_FIFO_SIZE] = 8 * size_64KB;
+  rv = vnet_application_attach (&attach_args);
+  SEG_MGR_TEST ((rv == 0), "vnet_application_attach %d", rv);
+
+  sm = segment_manager_get (SEGMENT_MANAGER_GET_INDEX_FROM_HANDLE (attach_args.segment_handle));
+  rv = segment_manager_alloc_session_fifos (sm, vlib_get_thread_index (), &rx_fifo, &tx_fifo);
+  SEG_MGR_TEST ((rv == 0), "segment_manager_alloc_session_fifos %d", rv);
+
+  /* Epoch that starts now at tail */
+#define rx_tune_start(_now, _tail)                                                                 \
+  (((u32) ((u64) ((_now) * 1e6) & SESSION_RX_TUNE_TIME_MASK) << 8) |                               \
+   session_rx_fifo_block (_tail, svm_fifo_size (rx_fifo)))
+
+  /* Pointers are only counters, the app keeps up unless head moves back */
+#define rx_autotune(_tail, _rtt)                                                                   \
+  do                                                                                               \
+    {                                                                                              \
+      rx_fifo->shr->head = _tail;                                                                  \
+      session_rx_fifo_autotune_epoch (tc, rx_fifo, _tail, now, _rtt);                              \
+    }                                                                                              \
+  while (0)
+
+  /* Tail may start at its block's end, so half a fifo in 1.5 rtts doesn't grow it, nor does an app
+   * that consumed nothing */
+  tc->rx_tune = rx_tune_start (now, 65535);
+  rx_fifo->shr->head = 98304;
+  session_rx_fifo_autotune_epoch (tc, rx_fifo, 98304, now + 150e-6, rtt_us);
+  SEG_MGR_TEST ((svm_fifo_size (rx_fifo) == size_64KB), "size %u", svm_fifo_size (rx_fifo));
+  tc->rx_tune = rx_tune_start (now, 65535);
+  rx_fifo->shr->head = 32768;
+  session_rx_fifo_autotune_epoch (tc, rx_fifo, 98304, now + 150e-6, rtt_us);
+  SEG_MGR_TEST ((svm_fifo_size (rx_fifo) == size_64KB), "size %u", svm_fifo_size (rx_fifo));
+  memset (tc, 0, sizeof (*tc));
+
+  /* First epoch has no start time, and half a fifo per long epoch is slow */
+  tail += half + 1000;
+  rx_autotune (tail, rtt_us);
+  SEG_MGR_TEST ((svm_fifo_size (rx_fifo) == size_64KB), "size %u", svm_fifo_size (rx_fifo));
+  SEG_MGR_TEST (((u8) tc->rx_tune == 8), "epoch block %u", (u8) tc->rx_tune);
+
+  /* Bursts shorter than an rtt don't end epochs */
+  tail += 3 * half;
+  now += 10e-6;
+  rx_autotune (tail, rtt_us);
+  SEG_MGR_TEST ((svm_fifo_size (rx_fifo) == size_64KB), "size %u", svm_fifo_size (rx_fifo));
+  SEG_MGR_TEST (((u8) tc->rx_tune == 8), "epoch block %u", (u8) tc->rx_tune);
+
+  /* Without rtt estimate, fifos don't grow */
+  now += 110e-6;
+  rx_autotune (tail, 0);
+  SEG_MGR_TEST ((svm_fifo_size (rx_fifo) == size_64KB), "size %u", svm_fifo_size (rx_fifo));
+  SEG_MGR_TEST (((u8) tc->rx_tune == 32), "epoch block %u", (u8) tc->rx_tune);
+
+  /* Three halves in 1.2 rtts double the fifo, the epoch restarts in its larger blocks */
+  tail += 3 * half;
+  now += 120e-6;
+  rx_autotune (tail, rtt_us);
+  SEG_MGR_TEST ((svm_fifo_size (rx_fifo) == size_128KB), "size %u", svm_fifo_size (rx_fifo));
+  SEG_MGR_TEST (((u8) tc->rx_tune == (u8) (tail >> 13)), "epoch block %u", (u8) tc->rx_tune);
+
+  /* Same rate, but app consumed nothing since the epoch started */
+  tail += 3 * size_64KB;
+  now += 120e-6;
+  rx_fifo->shr->head = tail - 3 * size_64KB;
+  session_rx_fifo_autotune_epoch (tc, rx_fifo, tail, now, rtt_us);
+  SEG_MGR_TEST ((svm_fifo_size (rx_fifo) == size_128KB), "size %u", svm_fifo_size (rx_fifo));
+
+  /* Half of the larger fifo per rtt is not more than half per rtt */
+  tail += size_64KB;
+  now += 101e-6;
+  rx_autotune (tail, rtt_us);
+  SEG_MGR_TEST ((svm_fifo_size (rx_fifo) == size_128KB), "size %u", svm_fifo_size (rx_fifo));
+
+  /* Fifos grow up to the max fifo size */
+  for (i = 0; i < 4; i++)
+    {
+      tail += svm_fifo_size (rx_fifo) + svm_fifo_size (rx_fifo) / 4;
+      now += 150e-6;
+      rx_autotune (tail, rtt_us);
+    }
+  SEG_MGR_TEST ((svm_fifo_size (rx_fifo) == 8 * size_64KB), "size %u", svm_fifo_size (rx_fifo));
+
+  /* Halves of fifos not a power of 2 aren't 8 blocks: 96kB has 4kB blocks, 40kB per rtt is under
+   * half, 56kB over */
+  svm_fifo_set_size (rx_fifo, 96 << 10);
+  tail = 1 << 20;
+  tc->rx_tune = rx_tune_start (now, tail);
+  tail += 40 << 10;
+  now += 101e-6;
+  rx_autotune (tail, rtt_us);
+  SEG_MGR_TEST ((svm_fifo_size (rx_fifo) == 96 << 10), "size %u", svm_fifo_size (rx_fifo));
+  tail += 56 << 10;
+  now += 101e-6;
+  rx_autotune (tail, rtt_us);
+  SEG_MGR_TEST ((svm_fifo_size (rx_fifo) == 192 << 10), "size %u", svm_fifo_size (rx_fifo));
+
+  /* Up to the segment's max if smaller than the app's: 192kB grows to 256kB, not 384kB */
+  {
+    u8 max_log2 = rx_fifo->fs_hdr->max_log2_fifo_size;
+    u32 size;
+
+    rx_fifo->fs_hdr->max_log2_fifo_size = 18;
+    svm_fifo_set_size (rx_fifo, 3 << 16);
+    tail = 4 << 20;
+    tc->rx_tune = rx_tune_start (now, tail);
+    tail += 3 << 16;
+    now += 150e-6;
+    rx_autotune (tail, rtt_us);
+    size = svm_fifo_size (rx_fifo);
+    rx_fifo->fs_hdr->max_log2_fifo_size = max_log2;
+    SEG_MGR_TEST ((size == 1 << 18), "size %u", size);
+  }
+
+  /* Only the fifo's owner tunes it, not if the app does. 3 halves in 1.2 rtts would double it */
+  {
+    u8 rx_fifo_autotune = session_main.rx_fifo_autotune;
+    u64 vpp_sh = rx_fifo->vpp_sh;
+    const char *what[] = { "not the owner", "custom tuning", "owner" };
+    session_t *s;
+    u32 size;
+
+    s = session_alloc (vlib_get_thread_index ());
+    s->rx_fifo = rx_fifo;
+    tc->s_index = s->session_index;
+    tc->thread_index = s->thread_index;
+    session_main.rx_fifo_autotune = 1;
+    for (i = 0; i < 3; i++)
+      {
+	rx_fifo->vpp_sh = i == 0 ? s->handle + 1 : s->handle;
+	s->flags = i == 1 ? SESSION_F_CUSTOM_FIFO_TUNING : 0;
+	svm_fifo_set_size (rx_fifo, size_64KB);
+	tail = (8 + i) << 20;
+	tc->rx_tune = rx_tune_start (now, tail);
+	tail += 3 * half;
+	now += 120e-6;
+	rx_fifo->shr->head = rx_fifo->shr->tail = tail;
+	transport_rx_fifo_autotune (tc, now, rtt_us);
+	size = svm_fifo_size (rx_fifo);
+	SEG_MGR_TEST ((size == (i == 2 ? size_128KB : size_64KB)), "%s, size %u", what[i], size);
+      }
+    session_main.rx_fifo_autotune = rx_fifo_autotune;
+    rx_fifo->vpp_sh = vpp_sh;
+    s->rx_fifo = 0;
+    session_free (s);
+  }
+#undef rx_autotune
+#undef rx_tune_start
+
+  rx_fifo->shr->head = rx_fifo->shr->tail = 0;
+  segment_manager_dealloc_fifos (rx_fifo, tx_fifo);
+
+  vnet_app_detach_args_t detach_args = {
+    .app_index = attach_args.app_index,
+    .api_client_index = ~0,
+  };
+  rv = vnet_application_detach (&detach_args);
+  SEG_MGR_TEST ((rv == 0), "vnet_application_detach %d", rv);
+  return 0;
+}
+
 static clib_error_t *
 segment_manager_test (vlib_main_t * vm,
 		      unformat_input_t * input, vlib_cli_command_t * cmd_arg)
@@ -814,6 +1001,8 @@ segment_manager_test (vlib_main_t * vm,
 	res = segment_manager_test_prealloc_hdrs (vm, input);
       else if (unformat (input, "mq_no_space"))
 	res = segment_manager_test_mq_no_space (vm, input);
+      else if (unformat (input, "rx_autotune"))
+	res = segment_manager_test_rx_autotune (vm, input);
 
       else if (unformat (input, "all"))
 	{
@@ -826,6 +1015,8 @@ segment_manager_test (vlib_main_t * vm,
 	  if ((res = segment_manager_test_prealloc_hdrs (vm, input)))
 	    goto done;
 	  if ((res = segment_manager_test_mq_no_space (vm, input)))
+	    goto done;
+	  if ((res = segment_manager_test_rx_autotune (vm, input)))
 	    goto done;
 	}
       else

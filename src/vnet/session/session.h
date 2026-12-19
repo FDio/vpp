@@ -333,6 +333,9 @@ typedef struct session_main_
   /** Fifos get first chunks on first enqueue, not when allocated */
   u8 lazy_fifo_chunks;
 
+  /** Grow rx fifos of transports that support it as needed */
+  u8 rx_fifo_autotune;
+
   u16 msg_id_base;
 
   session_stats_segs_indicies_t stats_seg_idx;
@@ -897,6 +900,65 @@ transport_max_rx_enqueue (transport_connection_t * tc)
 {
   session_t *s = session_get (tc->s_index, tc->thread_index);
   return svm_fifo_max_enqueue_prod (s->rx_fifo);
+}
+
+__clib_export void session_rx_fifo_autotune_epoch (transport_connection_t *tc, svm_fifo_t *f,
+						   u32 tail, f64 now, u32 rtt_us);
+
+/** Half of the 16 blocks rx autotuning splits fifos in */
+#define SESSION_RX_TUNE_HALF_BLOCKS 8
+
+/** Rx autotuning epoch start time, 24 bits of us */
+#define SESSION_RX_TUNE_TIME_MASK ((1 << 24) - 1)
+
+/** A 16th of the largest power of 2 not larger than the fifo */
+always_inline u32
+session_rx_fifo_block_size (u32 size)
+{
+  return 1 << (min_log2 (size) - 4);
+}
+
+/** Blocks are aligned in position space, so epochs keep only an 8-bit index */
+always_inline u8
+session_rx_fifo_block (u32 pos, u32 size)
+{
+  return (u8) (pos >> (min_log2 (size) - 4));
+}
+
+/**
+ * Autotune rx fifo size
+ *
+ * Called when transports compute the window to advertise. Epochs last at least an rtt and end once
+ * half the fifo is enqueued. If more than half arrived per rtt and the app kept up, the fifo limits
+ * the peer, so it grows.
+ *
+ * @param tc	transport connection
+ * @param now	current time, in seconds
+ * @param rtt_us transport's rtt estimate, in us
+ */
+always_inline void
+transport_rx_fifo_autotune (transport_connection_t *tc, f64 now, u32 rtt_us)
+{
+  session_t *s;
+  svm_fifo_t *f;
+  u32 tail;
+
+  if (PREDICT_TRUE (!session_main.rx_fifo_autotune))
+    return;
+
+  s = session_get (tc->s_index, tc->thread_index);
+  f = s->rx_fifo;
+  /* Producer owned */
+  tail = f->shr->tail;
+  if ((u8) (session_rx_fifo_block (tail, svm_fifo_size (f)) - (u8) tc->rx_tune) <
+      SESSION_RX_TUNE_HALF_BLOCKS)
+    return;
+
+  /* Only the fifo's owner, e.g., not a proxy's other leg, and not if the app tunes fifos */
+  if (f->vpp_sh != s->handle || (s->flags & SESSION_F_CUSTOM_FIFO_TUNING))
+    return;
+
+  session_rx_fifo_autotune_epoch (tc, f, tail, now, rtt_us);
 }
 
 always_inline u32

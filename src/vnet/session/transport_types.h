@@ -115,6 +115,7 @@ typedef struct _transport_connection
   u32 c_index;			    /**< Connection index in transport pool */
   clib_thread_index_t thread_index; /**< Worker-thread index */
   transport_connection_flags_t flags; /**< Transport specific flags */
+  u32 rx_tune; /**< Rx fifo autotuning epoch start, us (24 bits), and tail fifo block (8 bits) */
 
   /*fib_node_index_t rmt_fei;
      dpo_id_t rmt_dpo; */
@@ -162,6 +163,10 @@ typedef struct _transport_connection
 
 STATIC_ASSERT (STRUCT_OFFSET_OF (transport_connection_t, is_ip4) == TRANSPORT_CONN_ID_LEN,
 	       "update conn id len");
+#if !TRANSPORT_DEBUG
+STATIC_ASSERT (sizeof (transport_connection_t) == 128,
+	       "transport state of derived connections should start at 128");
+#endif
 STATIC_ASSERT (STRUCT_OFFSET_OF (transport_connection_t, s_index) == TRANSPORT_CONN_ID_AND_TYPE_LEN,
 	       "update conn id type len");
 

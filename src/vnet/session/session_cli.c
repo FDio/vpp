@@ -1440,6 +1440,8 @@ session_config_fn (vlib_main_t *vm, unformat_input_t *input)
 	;
       else if (unformat (input, "lazy-fifo-chunks"))
 	smm->lazy_fifo_chunks = 1;
+      else if (unformat (input, "rx-fifo-autotune"))
+	smm->rx_fifo_autotune = 1;
       else if (unformat (input, "initial-sessions-per-worker %u",
 			 &smm->initial_sessions_per_worker))
 	;
