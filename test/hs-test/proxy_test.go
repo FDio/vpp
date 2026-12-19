@@ -1872,10 +1872,27 @@ func VppConnectProxyClientConnectTimeoutMWTest(s *MasqueSuite) {
 	s.CpusPerVppContainer = 3
 	s.SetupTest()
 	s.ExpectedConnectTimeouts = 1
-	s.StartNginxServer()
-	s.ProxyClientConnect("tcp", s.Ports.Nginx, "connect-timeout 5")
 	clientVpp := s.Containers.VppClient.VppInstance
 	serverVpp := s.Containers.VppServer.VppInstance
+
+	// Packet loss can outlast the Linux TAP flow cache and change the RX queue.
+	// Pin each TAP to one worker, with access and tunnel traffic on different workers.
+	for _, side := range []struct {
+		vpp    *VppInstance
+		access *NetInterface
+		tunnel *NetInterface
+	}{
+		{clientVpp, s.Interfaces.Client, s.Interfaces.TunnelClient},
+		{serverVpp, s.Interfaces.Server, s.Interfaces.TunnelServer},
+	} {
+		for queue := range side.vpp.CpuConfig.NumWorkers {
+			AssertEmpty(side.vpp.Vppctl("set interface rx-placement %s queue %d worker 0", side.access.VppName(), queue))
+			AssertEmpty(side.vpp.Vppctl("set interface rx-placement %s queue %d worker 1", side.tunnel.VppName(), queue))
+		}
+	}
+
+	s.StartNginxServer()
+	s.ProxyClientConnect("tcp", s.Ports.Nginx, "connect-timeout 5")
 	parentConnection := clientVpp.Vppctl("show http connect proxy client")
 	serverAddr := net.JoinHostPort(s.ProxyAddr(), s.Ports.Proxy)
 	clientAddr := s.Interfaces.TunnelClient.Ip4AddressString()
