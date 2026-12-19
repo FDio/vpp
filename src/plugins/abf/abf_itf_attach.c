@@ -656,20 +656,18 @@ VLIB_REGISTER_NODE (abf_ip4_node) =
   }
 };
 
-VLIB_REGISTER_NODE (abf_ip6_node) =
-{
+VLIB_REGISTER_NODE (abf_ip6_node) = {
   .function = abf_input_ip6,
   .name = "abf-input-ip6",
   .vector_size = sizeof (u32),
   .format_trace = format_abf_input_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
-  .n_errors = 0,
+  .n_errors = ABF_N_ERROR,
+  .error_strings = abf_error_strings,
   .n_next_nodes = ABF_N_NEXT,
-
-  .next_nodes =
-  {
+  .next_nodes = {
     [ABF_NEXT_DROP] = "error-drop",
-  }
+  },
 };
 
 VNET_FEATURE_INIT (abf_ip4_feat, static) = {
