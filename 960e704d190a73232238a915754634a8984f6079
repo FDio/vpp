@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "7ee3c2bc_eaba5f38",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 259
+      },
+      "writtenOn": "2026-12-19T00:58:31Z",
+      "side": 1,
+      "message": "Implement draft-provost-rtgwg-vrrp-auth",
+      "revId": "960e704d190a73232238a915754634a8984f6079",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
