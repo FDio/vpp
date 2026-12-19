@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "fa74ecfa_dc5ed510",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 3
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-19T19:16:28Z",
+      "side": 1,
+      "message": "improved only with clang, with gcc it degrade",
+      "revId": "4e58c1d568cfed3e8b53cf5598fd2a6e6676beb7",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
