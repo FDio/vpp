@@ -572,10 +572,10 @@ func tcpWithLossAndNoLoss(s tcpWithLossInterface, clientVpp *VppInstance,
 	AssertNil(err)
 
 	clientVpp.Disconnect()
-	clientVpp.Stop()
+	AssertNil(clientVpp.StopAndWait())
 	s.SetupClientVpp()
 	serverVpp.Disconnect()
-	serverVpp.Stop()
+	AssertNil(serverVpp.StopAndWait())
 	s.SetupServerVpp()
 
 	// Add loss of packets with Network Delay Simulator

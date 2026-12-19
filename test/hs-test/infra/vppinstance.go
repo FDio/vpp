@@ -307,6 +307,24 @@ func (vpp *VppInstance) Stop() {
 	}
 }
 
+// StopAndWait waits for VPP to release its sockets before an in-place restart.
+func (vpp *VppInstance) StopAndWait() error {
+	const stopCommand = `timeout 10s sh -ec '
+pids=$(pidof vpp)
+kill -TERM $pids
+for pid in $pids; do
+    while [ -d "/proc/$pid" ]; do
+        sleep 0.05
+    done
+done'`
+	Log("Stopping VPP and waiting for it to exit")
+	output, err := vpp.Container.Exec(false, stopCommand)
+	if err != nil {
+		return fmt.Errorf("stop VPP in %s and wait for it to exit: %w (%s)", vpp.Container.Name, err, output)
+	}
+	return nil
+}
+
 func (vpp *VppInstance) Vppctl(command any, arguments ...any) string {
 	defer GinkgoRecover()
 
