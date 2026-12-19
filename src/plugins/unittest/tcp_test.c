@@ -20151,6 +20151,135 @@ tcp_test_dsack_undo (void)
   return 0;
 }
 
+typedef struct
+{
+  session_handle_t sh;
+  u32 len;	 /**< bytes to write, at most what fits in the fifo */
+  u32 n_written; /**< bytes written by the last call */
+} tcp_test_tx_autotune_write_t;
+
+/* Runs on the session's thread, see tcp_e2e_call_on_thread */
+static int
+tcp_test_tx_autotune_write_rpc (void *arg)
+{
+  tcp_test_tx_autotune_write_t *w = arg;
+  u8 data[4096] = {};
+  session_t *s;
+  u32 len, n;
+
+  if (!(s = session_get_from_handle_if_valid (w->sh)))
+    return -1;
+
+  len = clib_min (w->len, svm_fifo_max_enqueue_prod (s->tx_fifo));
+  for (w->n_written = 0; w->n_written < len; w->n_written += n)
+    {
+      n = clib_min (len - w->n_written, sizeof (data));
+      if (svm_fifo_enqueue (s->tx_fifo, n, data) != n)
+	return -1;
+    }
+
+  if (w->n_written && svm_fifo_set_event (s->tx_fifo))
+    session_program_tx_io_evt (s->handle, SESSION_IO_EVT_TX);
+  return 0;
+}
+
+/* Tx fifos grow when apps fill them below the send window, not when apps are the limit */
+static int
+tcp_test_tx_autotune_mtu (vlib_main_t *vm, u16 mtu)
+{
+  tcp_e2e_params_t params = {
+    .name = "tx_autotune",
+    .client_addr = 0x3c3c3c01,
+    .server_addr = 0x3d3d3d01,
+    .client_vrf = 0,
+    .server_vrf = 2,
+    .server_port = 2430,
+    .secret = 2430,
+    .rx_fifo_size = 256 << 10,
+    .tx_fifo_size = 4 << 10,
+  };
+  u8 tx_fifo_autotune = session_main.tx_fifo_autotune;
+  u16 default_mtu = tcp_cfg.default_mtu;
+  tcp_test_tx_autotune_write_t w = {};
+  tcp_e2e_ctx_t _ctx, *ctx = &_ctx;
+  u32 i, j, n_sent = 0, size = 0;
+  session_handle_t server_sh;
+  session_t *s, *ss;
+  int rv = 1;
+
+  session_main.tx_fifo_autotune = 1;
+  tcp_cfg.default_mtu = mtu;
+  if (!TCP_TEST_I ((tcp_e2e_setup (vm, ctx, &params) == 0), "tx_autotune: e2e setup"))
+    goto done;
+  w.sh = session_handle (ctx->client_s);
+  server_sh = session_make_handle (accepted_session_index, accepted_session_thread);
+
+  /* App-limited sender, small writes each acked before the next, the fifo never fills */
+  for (i = 0; i < 3; i++)
+    {
+      w.len = 100;
+      if (tcp_e2e_call_on_thread (vm, session_thread_from_handle (w.sh),
+				  tcp_test_tx_autotune_write_rpc, &w))
+	goto done;
+      n_sent += w.n_written;
+      for (j = 0; j < 100; j++)
+	{
+	  s = session_get_from_handle (w.sh);
+	  ss = session_get_from_handle_if_valid (server_sh);
+	  if (ss && svm_fifo_max_dequeue (ss->rx_fifo) == n_sent &&
+	      !svm_fifo_max_dequeue (s->tx_fifo))
+	    break;
+	  tcp_e2e_pump (vm, 10e-3);
+	}
+    }
+  s = session_get_from_handle (w.sh);
+  ss = session_get_from_handle_if_valid (server_sh);
+  size = svm_fifo_size (s->tx_fifo);
+  if (!TCP_TEST_I ((ss && svm_fifo_max_dequeue (ss->rx_fifo) == n_sent && size == 4 << 10),
+		   "tx_autotune: fifo of app-limited sender stays %u, mss %u", size,
+		   tcp_connection_get (s->connection_index, s->thread_index)->snd_mss))
+    goto done;
+
+  /* App keeps the fifo full, so the fifo limits what's in flight */
+  for (i = 0; i < 500 && n_sent < (192 << 10) && size == 4 << 10; i++)
+    {
+      w.len = ~0;
+      if (tcp_e2e_call_on_thread (vm, session_thread_from_handle (w.sh),
+				  tcp_test_tx_autotune_write_rpc, &w))
+	goto done;
+      n_sent += w.n_written;
+      tcp_e2e_pump (vm, 1e-3);
+      s = session_get_from_handle (w.sh);
+      size = svm_fifo_size (s->tx_fifo);
+    }
+  if (!TCP_TEST_I ((size > 4 << 10), "tx_autotune: fifo of sender that fills it grows to %u", size))
+    goto done;
+
+  rv = 0;
+
+done:
+  session_main.tx_fifo_autotune = tx_fifo_autotune;
+  tcp_cfg.default_mtu = default_mtu;
+  if (!tcp_e2e_teardown (vm, ctx))
+    rv = 1;
+  return rv;
+}
+
+static int
+tcp_test_tx_autotune (vlib_main_t *vm, unformat_input_t *input)
+{
+  if (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
+    {
+      vlib_cli_output (vm, "parse error: '%U'", format_unformat_error, input);
+      return -1;
+    }
+
+  /* Mss larger than the 4kB fifo too */
+  if (tcp_test_tx_autotune_mtu (vm, tcp_cfg.default_mtu) || tcp_test_tx_autotune_mtu (vm, 9000))
+    return 1;
+  return 0;
+}
+
 static clib_error_t *
 tcp_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd_arg)
 {
@@ -20261,6 +20390,8 @@ tcp_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd_arg)
 	res = tcp_test_gtsm (vm, input);
       else if (unformat (input, "dscp"))
 	res = tcp_test_dscp (vm, input);
+      else if (unformat (input, "tx-autotune"))
+	res = tcp_test_tx_autotune (vm, input);
       else if (unformat (input, "all"))
 	{
 	  if ((res = tcp_test_sack (vm, input)))
@@ -20316,6 +20447,8 @@ tcp_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd_arg)
 	  if ((res = tcp_test_gtsm (vm, input)))
 	    goto done;
 	  if ((res = tcp_test_dscp (vm, input)))
+	    goto done;
+	  if ((res = tcp_test_tx_autotune (vm, input)))
 	    goto done;
 	}
       else

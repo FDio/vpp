@@ -38,6 +38,7 @@ typedef enum transport_service_type_
  *        have fifos associated to them
  * SPLICED: Connection handed over to a tracker, e.g., hsi, that splices it to a
  *          peer connection. Transport state is no longer used
+ * TXF_NO_TUNE: Tx fifo is not autotuned, or can no longer grow
  */
 #define foreach_transport_connection_flag                                                          \
   _ (IS_TX_PACED, "tx_paced")                                                                      \
@@ -45,7 +46,8 @@ typedef enum transport_service_type_
   _ (DESCHED, "descheduled")                                                                       \
   _ (CLESS, "connectionless")                                                                      \
   _ (ERROR, "error")                                                                               \
-  _ (SPLICED, "spliced")
+  _ (SPLICED, "spliced")                                                                           \
+  _ (TXF_NO_TUNE, "txf_no_tune")
 
 typedef enum transport_connection_flags_bits_
 {
