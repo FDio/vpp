@@ -77,7 +77,15 @@ func TestHst(t *testing.T) {
 	f.Close()
 
 	RegisterFailHandler(Fail)
-	RunSpecs(t, "HST")
+	config, _ := GinkgoConfiguration()
+	if !*IsCoverage {
+		coverageFilter := "!" + CoverageOnlyLabel
+		if config.LabelFilter != "" {
+			coverageFilter = "(" + config.LabelFilter + ") && " + coverageFilter
+		}
+		config.LabelFilter = coverageFilter
+	}
+	RunSpecs(t, "HST", config)
 	if *DryRun || *IsPersistent {
 		Log("\033[36m" + "Use 'make cleanup-hst' to remove IP files, " +
 			"namespaces and containers. \nRUN_ID: " + RunIdentity + "\033[0m")
