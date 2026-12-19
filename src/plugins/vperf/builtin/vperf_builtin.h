@@ -146,7 +146,6 @@ vp_test_session_alloc (vp_test_worker_t *wrk)
 
 typedef enum vp_server_rx_flag_ : u8
 {
-  VP_SERVER_RX_F_COPY = 1 << 0,
   VP_SERVER_RX_F_ECHO = 1 << 1,
   VP_SERVER_RX_F_CHECK = 1 << 2,
 } vp_server_rx_flag_t;

@@ -375,7 +375,7 @@ vp_server_setup_test (vperf_cfg_t *c)
   if (c->test == VPERF_TEST_TYPE_UNI)
     {
       vpsm->cfg.echo_bytes = 0;
-      vpsm->rx_flags = c->test_bytes ? VP_SERVER_RX_F_COPY : 0;
+      vpsm->rx_flags = c->test_bytes ? VP_SERVER_RX_F_CHECK : 0;
     }
   else
     {

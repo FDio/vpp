@@ -9,6 +9,7 @@ vp_test_main_t vp_test_main;
 
 #define VP_MAX_RX_RETRIES 500000
 
+/* Report the first mismatch of a read only, a shifted stream would log every byte */
 static_always_inline void
 vp_proto_test_bytes (u8 *rx_buf, u32 actual_transfer, u32 offset)
 {
@@ -18,6 +19,7 @@ vp_proto_test_bytes (u8 *rx_buf, u32 actual_transfer, u32 offset)
       if (rx_buf[i] != ((offset + i) & 0xff))
 	{
 	  vp_proto_err ("at %u expected %d got %d", offset + i, (offset + i) & 0xff, rx_buf[i]);
+	  break;
 	}
     }
 }
@@ -135,12 +137,13 @@ vp_proto_server_stream_rx_inline (vp_test_session_t *es, session_t *s, u8 *rx_bu
 }
 
 always_inline void
-vp_proto_server_stream_rx_no_echo_inline (vp_test_session_t *es, session_t *s, u8 *rx_buf, u8 copy)
+vp_proto_server_stream_rx_no_echo_inline (vp_test_session_t *es, session_t *s, u8 *rx_buf,
+					  u8 test_bytes)
 {
   svm_fifo_t *rx_fifo = s->rx_fifo;
   int rv;
 
-  if (copy)
+  if (test_bytes)
     rv = svm_fifo_dequeue (rx_fifo, vec_len (rx_buf), rx_buf);
   else
     {
@@ -149,6 +152,12 @@ vp_proto_server_stream_rx_no_echo_inline (vp_test_session_t *es, session_t *s, u
     }
   if (rv <= 0)
     return;
+
+  if (test_bytes)
+    {
+      vp_proto_test_bytes (rx_buf, rv, es->byte_index);
+      es->byte_index += rv;
+    }
 
   es->bytes_received += rv;
   if (svm_fifo_needs_deq_ntf (rx_fifo, rv))
@@ -164,7 +173,7 @@ vp_proto_server_stream_rx (vp_test_session_t *es, session_t *s, u8 *rx_buf,
 {
   if (flags & VP_SERVER_RX_F_ECHO)
     return vp_proto_server_stream_rx_inline (es, s, rx_buf, flags & VP_SERVER_RX_F_CHECK);
-  vp_proto_server_stream_rx_no_echo_inline (es, s, rx_buf, flags & VP_SERVER_RX_F_COPY);
+  vp_proto_server_stream_rx_no_echo_inline (es, s, rx_buf, flags & VP_SERVER_RX_F_CHECK);
   return 0;
 }
 
@@ -403,11 +412,12 @@ rx_event:
 }
 
 always_inline void
-vp_proto_udp_server_rx_no_echo_inline (vp_test_session_t *es, session_t *s, u8 *rx_buf, u8 copy)
+vp_proto_udp_server_rx_no_echo_inline (vp_test_session_t *es, session_t *s, u8 *rx_buf,
+				       u8 test_bytes)
 {
   svm_fifo_t *rx_fifo = s->rx_fifo;
+  u32 left_deq, dgram_size, n_peek;
   session_dgram_pre_hdr_t ph;
-  u32 left_deq, dgram_size;
   u64 bytes_received = 0;
 
   left_deq = svm_fifo_max_dequeue_cons (rx_fifo);
@@ -418,9 +428,13 @@ vp_proto_udp_server_rx_no_echo_inline (vp_test_session_t *es, session_t *s, u8 *
       dgram_size = sizeof (session_dgram_hdr_t) + ph.data_length;
       if (left_deq < dgram_size)
 	break;
-      if (copy)
-	svm_fifo_peek (rx_fifo, sizeof (session_dgram_hdr_t),
-		       clib_min (ph.data_length, vec_len (rx_buf)), rx_buf);
+      /* Datagrams start with the offset of their payload in the test bytes */
+      if (test_bytes && ph.data_length > sizeof (u32))
+	{
+	  n_peek = clib_min (ph.data_length, vec_len (rx_buf));
+	  svm_fifo_peek (rx_fifo, sizeof (session_dgram_hdr_t), n_peek, rx_buf);
+	  vp_proto_test_bytes (rx_buf + sizeof (u32), n_peek - sizeof (u32), *(u32 *) rx_buf);
+	}
       es->dgrams_received++;
       bytes_received += ph.data_length;
       left_deq -= svm_fifo_dequeue_drop (rx_fifo, sizeof (session_dgram_hdr_t) + ph.data_length);
@@ -439,7 +453,7 @@ vp_proto_udp_server_rx (vp_test_session_t *es, session_t *s, u8 *rx_buf, vp_serv
 {
   if (flags & VP_SERVER_RX_F_ECHO)
     return vp_proto_server_dgram_rx (es, s, rx_buf, flags & VP_SERVER_RX_F_CHECK);
-  vp_proto_udp_server_rx_no_echo_inline (es, s, rx_buf, flags & VP_SERVER_RX_F_COPY);
+  vp_proto_udp_server_rx_no_echo_inline (es, s, rx_buf, flags & VP_SERVER_RX_F_CHECK);
   return 0;
 }
 
@@ -970,7 +984,7 @@ vp_proto_tls_server_rx (vp_test_session_t *es, session_t *s, u8 *rx_buf, vp_serv
 {
   if (flags & VP_SERVER_RX_F_ECHO)
     return vp_proto_tls_server_rx_inline (es, s, rx_buf, flags & VP_SERVER_RX_F_CHECK);
-  vp_proto_server_stream_rx_no_echo_inline (es, s, rx_buf, flags & VP_SERVER_RX_F_COPY);
+  vp_proto_server_stream_rx_no_echo_inline (es, s, rx_buf, flags & VP_SERVER_RX_F_CHECK);
   return 0;
 }
 
@@ -1049,7 +1063,7 @@ vp_proto_quic_server_rx (vp_test_session_t *es, session_t *s, u8 *rx_buf, vp_ser
 {
   if (flags & VP_SERVER_RX_F_ECHO)
     return vp_proto_quic_server_rx_inline (es, s, rx_buf, flags & VP_SERVER_RX_F_CHECK);
-  vp_proto_server_stream_rx_no_echo_inline (es, s, rx_buf, flags & VP_SERVER_RX_F_COPY);
+  vp_proto_server_stream_rx_no_echo_inline (es, s, rx_buf, flags & VP_SERVER_RX_F_CHECK);
   return 0;
 }
 
@@ -1311,7 +1325,7 @@ vp_proto_http_server_rx (vp_test_session_t *es, session_t *s, u8 *rx_buf, vp_ser
 {
   if (flags & VP_SERVER_RX_F_ECHO)
     return vp_proto_http_server_rx_inline (es, s, rx_buf, flags & VP_SERVER_RX_F_CHECK);
-  vp_proto_server_stream_rx_no_echo_inline (es, s, rx_buf, flags & VP_SERVER_RX_F_COPY);
+  vp_proto_server_stream_rx_no_echo_inline (es, s, rx_buf, flags & VP_SERVER_RX_F_CHECK);
   return 0;
 }
 
@@ -1797,7 +1811,7 @@ vp_proto_http_server_rx_dgram (vp_test_session_t *es, session_t *s, u8 *rx_buf,
 {
   if (flags & VP_SERVER_RX_F_ECHO)
     return vp_proto_http_server_dgram_rx (es, s, rx_buf, flags & VP_SERVER_RX_F_CHECK);
-  vp_proto_udp_server_rx_no_echo_inline (es, s, rx_buf, flags & VP_SERVER_RX_F_COPY);
+  vp_proto_udp_server_rx_no_echo_inline (es, s, rx_buf, flags & VP_SERVER_RX_F_CHECK);
   return 0;
 }
 
