@@ -56,12 +56,12 @@ jobs:
       FDIO_NAMESPACE: ${{ github.event.inputs.FDIO_NAMESPACE || 'prod' }}
       LOG_NAME: ""
       LOG_DIR: ""
-      DOCKER_BUILD_DIR: "/scratch/docker-build"
-      DOCKER_BUILD_STAGE: "/scratch/docker-build.stage"
-      DOT_GITHUB_DIR: "/scratch/docker-build.stage/.github"
+      PROD_DOCKER_BUILD: "/scratch/docker-build"
+      PROD_BLACK_DUCK_DIR: "/scratch/docker-build/black-duck"
+      STAGE_DOCKER_BUILD: "/scratch/docker-build.stage"
+      STAGE_BLACK_DUCK_DIR: "/scratch/docker-build.stage/black-duck"
+      STAGE_DOT_GITHUB_DIR: "/scratch/docker-build.stage/.github"
       COVERITY_TARBALL: "/tmp/coverity_tarball.tgz"
-      BLACK_DUCK_DIR: "black-duck"
-      GHA_RUNNER_DIR: "gha-runner"
       TUI_LINE: "*******************************************************************"
 
     steps:
@@ -81,7 +81,7 @@ jobs:
           echo "DOCKER_DATE=$DOCKER_DATE" >> "$GITHUB_ENV"
           LOG_NAME="gha-vpp-periodic/build-executor-image-${DOCKER_DATE}-${MATRIX_CLASS}-${MATRIX_OS}-${FDIO_NAMESPACE}-${MATRIX_EXECUTOR_ARCH}"
           echo "LOG_NAME=$LOG_NAME" >> "$GITHUB_ENV"
-          LOG_DIR="/tmp/logs/$LOG_NAME"
+          LOG_DIR="$STAGE_DOCKER_BUILD/$LOG_NAME"
           echo "LOG_DIR=$LOG_DIR" >> "$GITHUB_ENV"
           mkdir -p "$LOG_DIR"
 
@@ -101,32 +101,47 @@ jobs:
           # Note: changes to this need to be manually kept in sync with the script in
           # github.com/fdio/.github/docker/scripts/create_docker_build_stage.sh which
           # is used to create the same docker-build.stage directory use in local builds
-          rm -rf "$DOCKER_BUILD_STAGE"
-          mkdir -p "$DOCKER_BUILD_STAGE"
-          chmod 777 "$DOCKER_BUILD_STAGE"
-          cd "$DOCKER_BUILD_STAGE"
-          git clone https://github.com/FDio/.github.git
-          git clone https://github.com/FDio/vpp.git
-          git clone https://github.com/FDio/csit.git
+          git_clone_with_retries() {
+            local attempt
+
+            for attempt in 1 2 3; do
+              if git clone "$@"; then
+                return 0
+              fi
+              if (( attempt < 3 )); then
+                sleep $((attempt * 5))
+              fi
+            done
+
+            echo "Clone failed after 3 attempts" >&2
+            exit 1
+          }
+          rm -rf "$STAGE_DOCKER_BUILD"
+          mkdir -p "$STAGE_DOCKER_BUILD"
+          chmod 777 "$STAGE_DOCKER_BUILD"
+          cd "$STAGE_DOCKER_BUILD"
+          git_clone_with_retries https://github.com/FDio/.github.git
+          git_clone_with_retries https://github.com/FDio/vpp.git
+          git_clone_with_retries https://github.com/FDio/csit.git
           if [ "${MATRIX_EXECUTOR_ARCH}" = "x86_64" ] ; then
             if [ -n "${{ secrets.COVERITY_TOKEN }}"  ] ; then
               wget https://scan.coverity.com/download/linux64 --post-data token="${{ secrets.COVERITY_TOKEN }}" -O "$COVERITY_TARBALL"
             fi
             if [ -f "$COVERITY_TARBALL" ] ; then
-              mkdir -p "$DOCKER_BUILD_STAGE/$BLACK_DUCK_DIR"
-              pushd "$DOCKER_BUILD_STAGE/$BLACK_DUCK_DIR"
+              mkdir -p "$STAGE_BLACK_DUCK_DIR"
+              pushd "$STAGE_BLACK_DUCK_DIR"
               tar xvf "$COVERITY_TARBALL"
               popd
-            elif [ -d "$DOCKER_BUILD_DIR/$BLACK_DUCK_DIR" ]; then
-              coverity_dir="$(find "$DOCKER_BUILD_DIR/$BLACK_DUCK_DIR" -mindepth 1 -maxdepth 1 \
+            elif [ -d "$PROD_BLACK_DUCK_DIR" ]; then
+              coverity_dir="$(find "$PROD_BLACK_DUCK_DIR" -mindepth 1 -maxdepth 1 \
                 -type d -name 'cov-analysis-linux*' -print -quit)"
               if [ -z "$coverity_dir" ] || [ ! -d "$coverity_dir/bin" ]; then
-                echo "ERROR: Invalid Coverity tools directory in $DOCKER_BUILD_DIR/$BLACK_DUCK_DIR!" >&2
+                echo "ERROR: Invalid Coverity tools directory in $PROD_BLACK_DUCK_DIR!" >&2
                 exit 1
               fi
-              cp -a "$DOCKER_BUILD_DIR/$BLACK_DUCK_DIR" "$DOCKER_BUILD_STAGE/$BLACK_DUCK_DIR"
+              cp -a "$PROD_BLACK_DUCK_DIR" "$STAGE_BLACK_DUCK_DIR"
             else
-              echo "ERROR: Missing $DOCKER_BUILD_DIR/$BLACK_DUCK_DIR directory!" >&2
+              echo "ERROR: Missing $COVERITY_TARBALL and $PROD_BLACK_DUCK_DIR directory!" >&2
               exit 1
             fi
           fi
@@ -141,12 +156,12 @@ jobs:
         run: |
           set -euxo pipefail
 
-          cd $DOT_GITHUB_DIR/docker/scripts
+          cd $STAGE_DOT_GITHUB_DIR/docker/scripts
           if [ ! -f ./build_executor_docker_image.sh ] ; then
             echo "ERROR: missing $pwd/build_executor_docker_image.sh"
             exit 1
           fi
-          DOCKER_BUILD_DIR="$DOCKER_BUILD_STAGE" ./build_executor_docker_image.sh -apr sandbox 2>&1 | tee "$LOG_DIR"/build_executor_docker_image.log
+          PROD_DOCKER_BUILD="$DOCKER_BUILD_STAGE" ./build_executor_docker_image.sh -apr sandbox 2>&1 | tee "$LOG_DIR"/build_executor_docker_image.log
 
       - name: AWS S3 Publish Build Logs
         id: publish-logs
@@ -162,10 +177,3 @@ jobs:
           s3_url: https://s3-docs-7day.fd.io/vex-yul-rot-jenkins-1
           archives_path: ${{ env.LOG_DIR }}
           upload_parallelism: "4"
-
-      - name: Clean tmp files
-        if: ${{ always() }}
-        run: |
-          set -euxo pipefail
-
-          rm -rf "$DOT_GITHUB_DIR" "$LOG_DIR"
