@@ -16,6 +16,24 @@
       "message": "for ct we should do self-tap always, problem is only tcp which set want_deq_ntf",
       "revId": "b41cb99aad1da43cfeed16b96b4d6d25d651bc8a",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "226825e6_d27e5e25",
+        "filename": "src/plugins/vperf/builtin/vperf_protos.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 107,
+      "author": {
+        "id": 193
+      },
+      "writtenOn": "2026-12-19T09:23:49Z",
+      "side": 1,
+      "message": "But this is the no space to enqueue, so it should be okay if want_deq_ntf was requested, because transport should report. Or are you thinking about something else?",
+      "parentUuid": "9fc738ae_fa5172b8",
+      "revId": "b41cb99aad1da43cfeed16b96b4d6d25d651bc8a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
