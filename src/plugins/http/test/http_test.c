@@ -264,6 +264,47 @@ http_test_parse_authority (vlib_main_t *vm)
   vec_free (authority);
   vec_free (formated);
 
+  const char *connect_hosts[] = { "example_service.test", "1~!$&'()*+,;=%C3%A9.example" };
+  for (u32 i = 0; i < ARRAY_LEN (connect_hosts); i++)
+    {
+      const char *host = connect_hosts[i];
+      authority = format (0, "%s:443", host);
+      rv = http_parse_authority (authority, vec_len (authority), &parsed);
+      HTTP_TEST (rv == 0 && parsed.host_type == HTTP_URI_HOST_TYPE_REG_NAME &&
+		   http_token_is (parsed.reg_name.base, parsed.reg_name.len, host, strlen (host)) &&
+		   clib_net_to_host_u16 (parsed.port) == 443,
+		 "parse URI authority '%v'", authority);
+      http_target_authority_t target;
+      HTTP_TEST (http_target_authority_parse (authority, vec_len (authority), 1, 0, &target),
+		 "validate CONNECT authority '%v'", authority);
+      rv = http_parse_connect_authority (authority, vec_len (authority), &parsed);
+      HTTP_TEST (rv == 0 && parsed.host_type == HTTP_URI_HOST_TYPE_REG_NAME &&
+		   parsed.reg_name.base == (char *) target.host &&
+		   parsed.reg_name.len == target.host_len &&
+		   clib_net_to_host_u16 (parsed.port) == target.port,
+		 "parse validated CONNECT authority '%v'", authority);
+      vec_free (authority);
+    }
+
+  const struct
+  {
+    const char *text;
+    u8 valid_uri;
+  } invalid_connect[] = {
+    { "example%:443", 0 },	   { "example%2:443", 0 },	  { "example%G0:443", 0 },
+    { "user@example.com:443", 0 }, { "example_service.test", 1 }, { "example_service.test:", 1 },
+  };
+  for (u32 i = 0; i < ARRAY_LEN (invalid_connect); i++)
+    {
+      authority = format (0, "%s", invalid_connect[i].text);
+      http_target_authority_t target;
+      HTTP_TEST (!http_target_authority_parse (authority, vec_len (authority), 1, 0, &target),
+		 "reject CONNECT authority '%v'", authority);
+      rv = http_parse_authority (authority, vec_len (authority), &parsed);
+      HTTP_TEST ((rv == 0) == invalid_connect[i].valid_uri, "URI authority '%v' syntax", authority);
+      vec_free (authority);
+    }
+
   /* invalid port */
   authority = format (0, "example.com:80000000");
   rv = http_parse_authority (authority, vec_len (authority), &parsed);
