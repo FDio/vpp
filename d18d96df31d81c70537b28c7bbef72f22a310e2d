@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "e8605360_de532b6c",
+        "filename": "test/test_vlib.py",
+        "patchSetId": 1
+      },
+      "lineNbr": 417,
+      "author": {
+        "id": 601
+      },
+      "writtenOn": "2026-12-20T07:38:43Z",
+      "side": 1,
+      "message": "Maybe having it in the order of\n\nfirst...\nsecond...\n\nwould be more natural.\n\nif the second is initialised first and first is initialised second, I\u0027m thinking I\u0027m missing something.",
+      "revId": "d18d96df31d81c70537b28c7bbef72f22a310e2d",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
