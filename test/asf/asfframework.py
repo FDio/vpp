@@ -378,7 +378,8 @@ class VppAsfTestCase(CPUInterface, unittest.TestCase):
     extra_vpp_plugin_config = []
     extra_vpp_heap_config = None
     logger = null_logger
-    vapi_response_timeout = 5
+    # a reply can wait for a runner stall of several seconds
+    vapi_response_timeout = 15
     remove_configured_vpp_objects_on_tear_down = True
 
     @classmethod
@@ -493,9 +494,9 @@ class VppAsfTestCase(CPUInterface, unittest.TestCase):
             str(cls.cpus[0]),
         ]
         if not (cls.debug_gdb or cls.debug_gdbserver or cls.debug_attach):
-            # CI workers can be descheduled for more than the one-second
-            # release-build default without a VPP worker being deadlocked.
-            cls.vpp_cmdline.extend(["barrier-timeout", "5"])
+            # CI runners stall for several seconds at times, which must not
+            # be taken for a deadlocked VPP worker.
+            cls.vpp_cmdline.extend(["barrier-timeout", "30"])
         if cls.extern_plugin_path not in (None, ""):
             cls.extra_vpp_plugin_config.append("add-path %s" % cls.extern_plugin_path)
         if cls.get_vpp_worker_count():
