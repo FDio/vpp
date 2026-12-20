@@ -16,6 +16,24 @@
       "message": "Maybe having it in the order of\n\nfirst...\nsecond...\n\nwould be more natural.\n\nif the second is initialised first and first is initialised second, I\u0027m thinking I\u0027m missing something.",
       "revId": "d18d96df31d81c70537b28c7bbef72f22a310e2d",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "fa60631b_fd3d71c8",
+        "filename": "test/test_vlib.py",
+        "patchSetId": 1
+      },
+      "lineNbr": 417,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-20T08:09:05Z",
+      "side": 1,
+      "message": "Done in PS2: first is created and connected before second, and disconnected before it too.",
+      "parentUuid": "e8605360_de532b6c",
+      "revId": "d18d96df31d81c70537b28c7bbef72f22a310e2d",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
