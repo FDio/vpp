@@ -862,6 +862,17 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
   us->flags = SESSION_F_APP_CLOSED;
   ctx_index = quic_ctx_alloc (qqm->qm, thread_index);
   us->opaque = ctx_index;
+  ctx = pool_elt_at_index (wc->ctx_pool, ctx_index);
+  ctx->c_c_index = ctx_index;
+  ctx->c_s_index = QUIC_SESSION_INVALID;
+  ctx->udp_session_handle = session_handle (us);
+  ctx->conn_state = QUIC_CONN_STATE_OPENED;
+  ctx->opaque = QUIC_QUICLY_RX_STATE_ACCEPT;
+  app->cb_fns.session_disconnect_callback (us);
+  QUICLY_TEST (ctx->conn_state == QUIC_CONN_STATE_CLOSED &&
+		 ctx->opaque == QUIC_QUICLY_RX_STATE_CLOSED,
+	       "UDP disconnect before QUIC acceptance retires the context");
+
   for (u32 state = QUIC_QUICLY_RX_STATE_ACCEPT; state < QUIC_QUICLY_RX_STATE_DRAINING; state++)
     {
       ctx = pool_elt_at_index (wc->ctx_pool, ctx_index);

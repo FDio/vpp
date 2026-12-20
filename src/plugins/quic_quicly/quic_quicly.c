@@ -241,9 +241,9 @@ quic_quicly_connection_closed (quic_ctx_t *ctx, quicly_error_t err)
 
   switch (ctx->conn_state)
     {
-    /* Not much can be done when UDP connection is closed */
     case QUIC_CONN_STATE_TRANSPORT_CLOSED:
-      if (!(ctx->flags & QUIC_F_NO_APP_SESSION))
+      /* UDP can disconnect before an application session is created. */
+      if (ctx->c_s_index != QUIC_SESSION_INVALID && !(ctx->flags & QUIC_F_NO_APP_SESSION))
 	session_transport_reset_notify (&ctx->connection);
       quic_quicly_connection_delete (ctx);
       break;
