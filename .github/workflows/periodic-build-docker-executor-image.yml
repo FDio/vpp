@@ -81,7 +81,7 @@ jobs:
           echo "DOCKER_DATE=$DOCKER_DATE" >> "$GITHUB_ENV"
           LOG_NAME="gha-vpp-periodic/build-executor-image-${DOCKER_DATE}-${MATRIX_CLASS}-${MATRIX_OS}-${FDIO_NAMESPACE}-${MATRIX_EXECUTOR_ARCH}"
           echo "LOG_NAME=$LOG_NAME" >> "$GITHUB_ENV"
-          LOG_DIR="$STAGE_DOCKER_BUILD/$LOG_NAME"
+          LOG_DIR="/tmp/logs"
           echo "LOG_DIR=$LOG_DIR" >> "$GITHUB_ENV"
           mkdir -p "$LOG_DIR"
 
