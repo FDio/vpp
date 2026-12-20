@@ -967,17 +967,13 @@ svm_fifo_unset_event (svm_fifo_t * f)
 }
 
 /*
- * Dequeue notifications are a handshake. A producer out of space requests a notification and then
- * checks the fifo again, while the consumer dequeues and then checks for requests. Each side stores
- * and then loads what the other stores, so each store must be ordered before the load that follows
- * it, or both sides can miss each other and nobody notifies. Acquire and release don't order that.
- * Requests and has_deq_ntf resets are seq-cst rmws, which later loads can't pass. The consumer's
- * dequeue is a store-release, so it needs a full barrier before the consumer checks for requests.
- * A request the consumer misses is seen on its next dequeue, so only dequeues a waiting producer
- * may depend on last need it: those that drain the fifo, for notify on dequeue and if empty, and
- * those from a full fifo, for notify if full, which later dequeues don't check. Arm could skip the
- * barrier, as its seq-cst load of requests can't pass the dequeue's store-release of head, so
- * revisit it there if its cost shows.
+ * Dequeue notifications are a handshake: producers request and then check for space, consumers
+ * dequeue and then check for requests. Each side's store must be ordered before its load, which
+ * acquire and release don't do. Requests and has_deq_ntf resets are seq-cst rmws, but dequeues are
+ * store-releases, so consumers need a full barrier before the checks. Consumers that keep dequeuing
+ * while data is left see missed requests on their next dequeue, so need it only for the last one,
+ * which drains the fifo, and for those from a full fifo, as only they check if full requests. Apps
+ * may stop with data left, so need it every time.
  */
 
 /**
@@ -1079,23 +1075,27 @@ svm_fifo_reset_has_deq_ntf (svm_fifo_t * f)
 /**
  * Check if fifo needs dequeue notification
  *
- * Determines based on notification request flags and state of the fifo if
- * an event should be generated. Dequeues that drained the fifo, or that
- * dequeued from a full one, are ordered before the checks, see above
+ * Determines based on notification request flags and state of the fifo if an event should be
+ * generated. Orders the dequeue before the checks, see above, always if order_all is set, else only
+ * if it drained the fifo or dequeued from a full one
  *
  * @param f		fifo
  * @param n_last_deq	number of bytes last dequeued
+ * @param order_all	order every dequeue, for consumers that may stop with data left
  * @return		1 if event should be generated, 0 otherwise
  */
 static inline u8
-svm_fifo_needs_deq_ntf (svm_fifo_t * f, u32 n_last_deq)
+svm_fifo_needs_deq_ntf_inline (svm_fifo_t *f, u32 n_last_deq, u8 order_all)
 {
   svm_fifo_shared_t *shr = f->shr;
   u32 want_ntf, head = shr->head, size = shr->size, max_deq;
 
+  if (order_all)
+    __atomic_thread_fence (__ATOMIC_SEQ_CST);
+
   /* Drained or dequeued from a full fifo, see above */
   max_deq = clib_atomic_load_acq_n (&shr->tail) - head;
-  if (PREDICT_FALSE (!max_deq || max_deq + n_last_deq >= size))
+  if (!order_all && PREDICT_FALSE (!max_deq || max_deq + n_last_deq >= size))
     __atomic_thread_fence (__ATOMIC_SEQ_CST);
 
   want_ntf = __atomic_load_n (&f->signals->want_deq_ntf, __ATOMIC_SEQ_CST);
@@ -1109,7 +1109,8 @@ svm_fifo_needs_deq_ntf (svm_fifo_t * f, u32 n_last_deq)
       max_deq = svm_fifo_max_dequeue_cons (f);
       if (max_deq < size && max_deq + n_last_deq >= size)
 	{
-	  __atomic_thread_fence (__ATOMIC_SEQ_CST);
+	  if (!order_all)
+	    __atomic_thread_fence (__ATOMIC_SEQ_CST);
 	  if (!svm_fifo_has_deq_ntf (f))
 	    return 1;
 	}
@@ -1120,6 +1121,13 @@ svm_fifo_needs_deq_ntf (svm_fifo_t * f, u32 n_last_deq)
 	return 1;
     }
   return 0;
+}
+
+/** Check if fifo needs dequeue notification, for consumers that keep dequeuing with data left */
+static inline u8
+svm_fifo_needs_deq_ntf (svm_fifo_t *f, u32 n_last_deq)
+{
+  return svm_fifo_needs_deq_ntf_inline (f, n_last_deq, 0 /* order_all */);
 }
 
 /**

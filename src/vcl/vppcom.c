@@ -2511,6 +2511,13 @@ vcl_session_rmt_to_ep (vcl_session_t *s, vppcom_endpt_t *ep)
   ep->port = s->transport.rmt_port;
 }
 
+/* Apps may stop reading with data left, so order every dequeue, see svm_fifo.h */
+static inline u8
+vcl_fifo_needs_deq_ntf (svm_fifo_t *f, u32 n_last_deq)
+{
+  return svm_fifo_needs_deq_ntf_inline (f, n_last_deq, 1 /* order_all */);
+}
+
 /* Reads or peeks data, without waiting if dontwait is set. Zero length receives, unlike reads, take
  * a datagram. If ep is set, reports the peer of data read, of empty datagrams too */
 always_inline int
@@ -2647,7 +2654,7 @@ read_again:
     }
 
   /* Dgrams also take their header, and payload that didn't fit, from the fifo */
-  if (PREDICT_FALSE (svm_fifo_needs_deq_ntf (rx_fifo, clib_max ((u32) n_read, n_deq))))
+  if (PREDICT_FALSE (vcl_fifo_needs_deq_ntf (rx_fifo, clib_max ((u32) n_read, n_deq))))
     {
       svm_fifo_clear_deq_ntf (rx_fifo);
       app_send_io_evt_to_vpp (s->vpp_evt_q, s->rx_fifo->vpp_session_index,
@@ -2747,7 +2754,7 @@ vppcom_session_free_segments (uint32_t session_handle, uint32_t n_bytes)
   svm_fifo_dequeue_drop (s->rx_fifo, n_bytes);
 
   /* As for reads, tell vpp if it asked to be notified of this dequeue */
-  if (PREDICT_FALSE (svm_fifo_needs_deq_ntf (s->rx_fifo, n_bytes)))
+  if (PREDICT_FALSE (vcl_fifo_needs_deq_ntf (s->rx_fifo, n_bytes)))
     {
       svm_fifo_clear_deq_ntf (s->rx_fifo);
       app_send_io_evt_to_vpp (s->vpp_evt_q, s->rx_fifo->vpp_session_index, SESSION_IO_EVT_RX,
