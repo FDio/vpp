@@ -43,6 +43,9 @@ class TestIperfRetryWindow(CPUInterface, unittest.TestCase):
         command = patch.object(vpp_iperf.subprocess, "run")
         self.run_command = command.start()
         self.addCleanup(command.stop)
+        client = patch.object(vpp_iperf.VppIperf, "run_client_once")
+        self.run_client = client.start()
+        self.addCleanup(client.stop)
 
     def advance(self, delay):
         self.now += delay
@@ -59,33 +62,47 @@ class TestIperfRetryWindow(CPUInterface, unittest.TestCase):
                 args, 1, "", "iperf3: error - unable to connect to server"
             )
 
-        self.run_command.side_effect = connect
+        self.run_client.side_effect = connect
         self.assertEqual(self.iperf.start_iperf_client(3).returncode, 0)
         self.assertEqual(attempts, [0, 3, 6, 9])
 
     def test_early_success_completes_immediately(self):
         """A completed early transfer is the test result."""
         result = subprocess.CompletedProcess([], 0, "transfer completed", "")
-        self.run_command.return_value = result
+        self.run_client.return_value = result
         self.assertIs(self.iperf.start_iperf_client(3), result)
         self.assertEqual(self.now, 0)
-        self.run_command.assert_called_once()
+        self.run_client.assert_called_once()
 
     def test_early_transfer_failure_is_decisive(self):
         """A failed attempt with transfer output remains a failure."""
         result = subprocess.CompletedProcess(
             [], 1, "transfer started", "iperf3: error - unable to connect to server"
         )
-        self.run_command.return_value = result
+        self.run_client.return_value = result
         self.assertIs(self.iperf.start_iperf_client(3), result)
-        self.run_command.assert_called_once()
+        self.run_client.assert_called_once()
 
-    def test_early_client_timeout_is_decisive(self):
-        """A timeout of uncertain provenance remains a failure."""
-        self.run_command.side_effect = subprocess.TimeoutExpired(["iperf3"], 22)
-        with self.assertRaises(subprocess.TimeoutExpired):
+    def test_early_client_timeout_keeps_regular_attempts(self):
+        """A hung early client still leaves the regular attempts."""
+        attempts = []
+
+        def connect(args):
+            attempts.append(self.now)
+            if len(attempts) == 1:
+                raise subprocess.TimeoutExpired(["iperf3"], 22)
+            return subprocess.CompletedProcess(args, 0, "transfer completed", "")
+
+        self.run_client.side_effect = connect
+        self.assertEqual(self.iperf.start_iperf_client(3).returncode, 0)
+        self.assertEqual(attempts, [0, 3])
+
+    def test_client_timeouts_fail_after_the_regular_attempts(self):
+        """A client which always hangs fails after the regular attempts."""
+        self.run_client.side_effect = subprocess.TimeoutExpired(["iperf3"], 22)
+        with self.assertRaisesRegex(Exception, "Timeout expired for iPerf client"):
             self.iperf.start_iperf_client(3)
-        self.run_command.assert_called_once()
+        self.assertEqual(self.run_client.call_count, 4)
 
     def test_expected_server_pid_allows_early_connection(self):
         """Only the expected server socket enables the early attempt."""

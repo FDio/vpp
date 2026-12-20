@@ -140,6 +140,53 @@ class VppIperf:
             raise RuntimeError(f"iperf server exited with status {status}")
         return None
 
+    def run_client_once(self, args):
+        """Run the client once, raise TimeoutExpired if it hangs."""
+        client = subprocess.Popen(
+            args,
+            encoding="utf-8",
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            preexec_fn=lambda: set_iperf_affinity(self.cpus),
+        )
+        try:
+            stdout, stderr = client.communicate(
+                timeout=self.duration + self.timeout_delay
+            )
+        except subprocess.TimeoutExpired as e:
+            # a killed client has stayed for minutes in the kernel, so tell
+            # where it waits before killing it, and do not wait on it for ever
+            self.log_stuck_client(client.pid)
+            client.kill()
+            try:
+                e.output, e.stderr = client.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.logger.error(f"iPerf client {client.pid} survives SIGKILL")
+            raise e
+        return subprocess.CompletedProcess(args, client.returncode, stdout, stderr)
+
+    def log_stuck_client(self, pid):
+        """Log the state and the kernel wait channel of a hung client."""
+        for name in ("status", "wchan", "stack"):
+            try:
+                with open(f"/proc/{pid}/{name}") as f:
+                    text = f.read()
+            except OSError as e:
+                text = str(e)
+            if name == "status":
+                text = "".join(
+                    l for l in text.splitlines(True) if l.startswith("State")
+                )
+            self.logger.error(f"iPerf client {pid} {name}: {text.strip()}")
+        ps = subprocess.run(
+            ["ps", "-eo", "pid,stat,wchan:32,etimes,args"],
+            capture_output=True,
+            text=True,
+            errors="replace",
+        )
+        stuck = [l for l in ps.stdout.splitlines()[1:] if l.split()[1].startswith("D")]
+        self.logger.error("Processes in D state:\n" + "\n".join(stuck))
+
     @staticmethod
     def _to_text(value):
         if value is None:
@@ -166,18 +213,17 @@ class VppIperf:
         cmd = " ".join(args)
 
         def run_client():
-            return subprocess.run(
-                args,
-                timeout=self.duration + self.timeout_delay,
-                encoding="utf-8",
-                capture_output=True,
-                preexec_fn=lambda: set_iperf_affinity(self.cpus),
-            )
+            return self.run_client_once(args)
 
         if retry_not_before is not None and time.monotonic() < retry_not_before:
-            result = run_client()
+            try:
+                result = run_client()
+            except subprocess.TimeoutExpired:
+                # An early client can hang, the regular attempts follow.
+                self.logger.warning(f"iPerf early client timeout: {cmd}")
+                result = None
             # Only a failed control connection can use the regular retry window.
-            if not (
+            if result is not None and not (
                 result.returncode
                 and not result.stdout
                 and result.stderr.lower().startswith(
