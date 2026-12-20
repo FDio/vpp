@@ -80,6 +80,7 @@ typedef struct __attribute__ ((packed))
   };
   uint64_t total_bytes;
   uint32_t test_bytes;
+  uint32_t zero_copy;
 } vperf_cfg_t;
 
 static inline char *
@@ -155,6 +156,7 @@ vperf_cfg_init (vperf_cfg_t *cfg)
   cfg->txbuf_size = VPERF_CFG_TXBUF_SIZE_DEF;
   cfg->total_bytes = cfg->num_writes * cfg->txbuf_size;
   cfg->test_bytes = 0;
+  cfg->zero_copy = 0;
 }
 
 static inline char *
@@ -182,6 +184,7 @@ vperf_cfg_dump (vperf_cfg_t *cfg, uint8_t is_client)
     "                 magic:  0x%08x\n"
     "               seq_num:  0x%08x\n"
     "            test bytes:  %s\n"
+    "             zero copy:  %s\n"
     "%-5s             test:  %s (%d)\n"
     "  additional parameter:  %s (%d)\n"
     "           ctrl handle:  %d (0x%x)\n"
@@ -192,7 +195,7 @@ vperf_cfg_dump (vperf_cfg_t *cfg, uint8_t is_client)
     "%-5s       num writes:  %" PRIu64 " (0x%08" PRIx64 ")\n"
     "       client tx bytes:  %" PRIu64 " (0x%08" PRIx64 ")\n" VPERF_SEPARATOR_STRING,
     (void *) cfg, vperf_cmd_to_str (cfg->cmd), cfg->magic, cfg->seq_num,
-    cfg->test_bytes ? "yes" : "no",
+    cfg->test_bytes ? "yes" : "no", cfg->zero_copy ? "yes" : "no",
     is_client && (cfg->test == VPERF_TEST_TYPE_UNI) ? "'" VPERF_TOKEN_RUN_UNI "'" :
     is_client && (cfg->test == VPERF_TEST_TYPE_BI)  ? "'" VPERF_TOKEN_RUN_BI "'" :
 						      spc,

@@ -312,6 +312,7 @@ vp_client_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   vpcm->appns_secret = cli_u64 (ctx, "secret", 0);
   vpcm->cfg.test_cfg.verbose = cli_flag (ctx, "verbose");
   vpcm->cfg.test_cfg.test_bytes = cli_flag (ctx, "test-bytes");
+  vpcm->cfg.test_cfg.zero_copy = cli_flag (ctx, "zero-copy");
   vpcm->cfg.tls_engine = cli_u64 (ctx, "tls-engine", vpcm->cfg.tls_engine);
   if (cli_flag (ctx, "http1"))
     vpcm->cfg.http_version = HTTP_VERSION_1;
@@ -440,6 +441,8 @@ VLIB_CLI_COMMAND (vp_client_command, static) = {
     CLI_FLAG ("report-jitter", .help = "report the jitter in the periodic reports"),
     VP_CLI_APPNS_ARGS, CLI_FLAG ("verbose"),
     CLI_FLAG ("test-bytes", .help = "check the content of the received data"),
+    CLI_FLAG ("zero-copy", .excludes = "test-bytes",
+	      .help = "send, and receive in uni tests, without copying the data"),
     CLI_OPT_KEYWORD ("tls-engine", cli_type_u32), VP_CLI_MTLS_ARGS,
     CLI_OPT_KEYWORD ("tls-hostname", cli_type_string, .requires = "mtls",
 		     .help = "expected server certificate name, defaults to the URI address"),

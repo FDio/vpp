@@ -185,7 +185,7 @@ vp_client_ctrl_session_peer_close (session_t *s, u8 is_reset)
 }
 
 always_inline void
-vp_client_tx_data (vp_test_session_t *es, u8 run_time, u8 paced, u8 test_bytes)
+vp_client_tx_data (vp_test_session_t *es, u8 run_time, u8 paced, u8 copy)
 {
   vp_client_main_t *vpcm = &vp_client_main;
   const vp_test_proto_vft_t *tp = &vp_test_main.protos[vpcm->cfg.proto];
@@ -206,7 +206,7 @@ vp_client_tx_data (vp_test_session_t *es, u8 run_time, u8 paced, u8 test_bytes)
       bytes_to_send = clib_min (bytes_to_send, es->bytes_paced_current);
     }
 
-  if (test_bytes)
+  if (copy)
     n_send = tp->client_tx_test_bytes (es, vpcm->connect_test_data, bytes_to_send);
   else
     n_send = tp->client_tx (es, bytes_to_send);
@@ -227,25 +227,25 @@ vp_client_tx_data (vp_test_session_t *es, u8 run_time, u8 paced, u8 test_bytes)
 }
 
 static void
-vp_client_tx_test_bytes (vp_test_session_t *es)
+vp_client_tx_copy (vp_test_session_t *es)
 {
   vp_client_tx_data (es, 0, 0, 1);
 }
 
 static void
-vp_client_tx_test_bytes_time (vp_test_session_t *es)
+vp_client_tx_copy_time (vp_test_session_t *es)
 {
   vp_client_tx_data (es, 1, 0, 1);
 }
 
 static void
-vp_client_tx_test_bytes_paced (vp_test_session_t *es)
+vp_client_tx_copy_paced (vp_test_session_t *es)
 {
   vp_client_tx_data (es, 0, 1, 1);
 }
 
 static void
-vp_client_tx_test_bytes_paced_time (vp_test_session_t *es)
+vp_client_tx_copy_paced_time (vp_test_session_t *es)
 {
   vp_client_tx_data (es, 1, 1, 1);
 }
@@ -1135,23 +1135,25 @@ vp_client_run (vlib_main_t *vm)
       wrk->dgrams_received = 0;
       wrk->bytes_sent = 0;
       wrk->dgrams_sent = 0;
+      /* Reads copy all the fifo holds, because no more rx events may follow */
+      vec_validate (wrk->rx_buf, clib_max (vpcm->cfg.fifo_size, vec_len (wrk->rx_buf)) - 1);
     }
 
   if (vpcm->cfg.test_cfg.test_bytes || (vpcm->cfg.echo_bytes && vpcm->cfg.proto == VP_PROTO_UDP))
     {
       vpcm->cfg.test_cfg.test_bytes = 1;
+      vpcm->cfg.test_cfg.zero_copy = 0;
       vpcm->include_buffer_offset = 1;
     }
 
-  /* set tx function which we'll use */
-  if (vpcm->cfg.test_cfg.test_bytes)
+  /* Write the data like apps do, unless asked for zero copy */
+  if (!vpcm->cfg.test_cfg.zero_copy)
     {
       if (vpcm->throughput)
 	vpcm->tx_callback =
-	  vpcm->cfg.run_time ? vp_client_tx_test_bytes_paced_time : vp_client_tx_test_bytes_paced;
+	  vpcm->cfg.run_time ? vp_client_tx_copy_paced_time : vp_client_tx_copy_paced;
       else
-	vpcm->tx_callback =
-	  vpcm->cfg.run_time ? vp_client_tx_test_bytes_time : vp_client_tx_test_bytes;
+	vpcm->tx_callback = vpcm->cfg.run_time ? vp_client_tx_copy_time : vp_client_tx_copy;
     }
   else
     {

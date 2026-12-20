@@ -372,16 +372,19 @@ vp_server_setup_test (vperf_cfg_t *c)
 {
   vp_server_main_t *vpsm = &vp_server_main;
 
+  /* Read the data like apps do, unless the client asked for zero copy. Echo always copies */
   if (c->test == VPERF_TEST_TYPE_UNI)
     {
       vpsm->cfg.echo_bytes = 0;
-      vpsm->rx_flags = c->test_bytes ? VP_SERVER_RX_F_CHECK : 0;
+      vpsm->rx_flags = c->zero_copy ? 0 : VP_SERVER_RX_F_COPY;
     }
   else
     {
       vpsm->cfg.echo_bytes = 1;
-      vpsm->rx_flags = VP_SERVER_RX_F_ECHO | (c->test_bytes ? VP_SERVER_RX_F_CHECK : 0);
+      vpsm->rx_flags = VP_SERVER_RX_F_ECHO;
     }
+  if (c->test_bytes)
+    vpsm->rx_flags |= VP_SERVER_RX_F_COPY | VP_SERVER_RX_F_CHECK;
 
   vp_server_foreach_thread (vp_server_wrk_prealloc_sessions);
   return 0;
