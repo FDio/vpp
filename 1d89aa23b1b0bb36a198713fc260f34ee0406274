@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "948d77dc_aa2658ee",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 3419
+      },
+      "writtenOn": "2026-12-20T17:25:27Z",
+      "side": 1,
+      "message": "Hi Jerome,\n\n\nThank you for the review. As requested, I ran the QD1 read test with VPP as the target.\n\nSetup: a pinned, interleaved A-B-A-B (ORIG -\u003e PATCHED -\u003e ORIG -\u003e PATCHED) 4K QD1 randread test over a physical\n10GbE link, with VPP 27.02 (92ba142) as the NVMe/TCP target (Malloc0 512 MiB, 1 core, MTU 9000, snd_mss\u003d8948) and\nthe Linux 6.8 kernel nvme-tcp as the initiator (fio 3.38 pinned to an idle NUMA-local core, nr_io_queues\u003d1,\nlibaio, direct\u003d1, 15 s run + 3 s ramp per run). The initiator NIC is qede with HW LRO off [fixed]; software GRO was\ntoggled off/on.\n\n- Target TX PSH trace: ORIG \u003d 0 PSH / 120 ACK-only -\u003e PATCHED \u003d 60 PSH / 60 ACK-only\n- GRO off:\n  - ORIG R1: mean\u003d64.53 us, p50\u003d59.65 us, tx_pkts/IO\u003d2.00, rxt\u003d0\n  - PSH  R1: mean\u003d59.71 us, p50\u003d59.65 us, tx_pkts/IO\u003d2.00, rxt\u003d0\n  - ORIG R2: mean\u003d63.22 us, p50\u003d59.65 us, tx_pkts/IO\u003d2.01, rxt\u003d0\n  - PSH  R2: mean\u003d65.84 us, p50\u003d59.65 us, tx_pkts/IO\u003d1.98, rxt\u003d0\n  -\u003e Avg: ORIG mean\u003d63.87 us / p50\u003d59.65 us vs PATCHED mean\u003d62.78 us / p50\u003d59.65 us\n\n- GRO on:\n  - ORIG R1: mean\u003d63.34 us, p50\u003d59.65 us, tx_pkts/IO\u003d1.99, rxt\u003d0\n  - PSH  R1: mean\u003d59.88 us, p50\u003d59.65 us, tx_pkts/IO\u003d2.00, rxt\u003d0\n  - ORIG R2: mean\u003d61.54 us, p50\u003d59.65 us, tx_pkts/IO\u003d2.00, rxt\u003d0\n  - PSH  R2: mean\u003d66.93 us, p50\u003d59.65 us, tx_pkts/IO\u003d1.99, rxt\u003d0\n  -\u003e Avg: ORIG mean\u003d62.44 us / p50\u003d59.65 us vs PATCHED mean\u003d63.41 us / p50\u003d59.65 us\n\nI also checked MTU 1500 (snd_mss\u003d1448, median of 3 x 10 s runs, 0 rxt):\n- GRO off: ORIG mean\u003d196.70 us (p50\u003d193.54) -\u003e PATCHED mean\u003d192.66 us (p50\u003d191.49) [-4.04 us]\n- GRO on:  ORIG mean\u003d205.69 us (p50\u003d193.54) -\u003e PATCHED mean\u003d186.02 us (p50\u003d185.34) [-19.66 us]\n\nKey observations:\n1. Across all 8 interleaved MTU 9000 runs, p50 falls in the same fio latency bucket (59.65 us). The run-to-run\n   spread of the mean is approximately 6-7 us with two pairs, so no regression is detectable at the ~5 us level.\n   A shift of the magnitude you reported (107 -\u003e 156 us) would have been clearly visible in this setup.\n2. VPP tcp4-output tx_pkts/IO remains unchanged at 2.00/IO. SESSION_IO_EVT_TX_FLUSH only sets\n   TRANSPORT_SND_F_FLUSH, which results in TCP_FLAG_PSH on the last segment (session_node.c / tcp_output.c).\n   It does not generate additional segments or alter segmentation.\n3. No QD1 read regression is observed with VPP as the target, whereas with VPP as the initiator against a\n   HW-GRO target, 4K QD1 read latency improves from 287.5 us to 98.0 us.\n\nI was unable to reproduce the regression on this 10G qede setup, so it may be specific to the E810/ice\nenvironment. Would you be able to share the run order, CPU pinning and fio JSON output? I would be glad to run\nadditional pairs or report p99/p99.9 if that would be helpful.\n\nBest regards,",
+      "revId": "1d89aa23b1b0bb36a198713fc260f34ee0406274",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
