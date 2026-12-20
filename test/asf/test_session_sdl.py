@@ -27,12 +27,11 @@ from vpp_session_sdl import SessionSdl
 class TestSessionSDL(VppTestCase):
     """Session SDL Test Case"""
 
+    # The 64k-rule API call can take more than five seconds on CI runners.
+    vapi_response_timeout = 20
+
     @classmethod
     def setUpClass(cls):
-        # increase vapi timeout, to avoid
-        # failures reported on test-cov
-        if config.gcov:
-            cls.vapi_response_timeout = 20
         super(TestSessionSDL, cls).setUpClass()
 
     @classmethod
