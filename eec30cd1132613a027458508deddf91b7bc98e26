@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "575cdd54_1a609520",
+        "filename": "test/test_af_packet_checksum.py",
+        "patchSetId": 3
+      },
+      "lineNbr": 79,
+      "author": {
+        "id": 601
+      },
+      "writtenOn": "2026-12-20T07:40:51Z",
+      "side": 1,
+      "message": "Why 12? Why not 13?",
+      "revId": "eec30cd1132613a027458508deddf91b7bc98e26",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
