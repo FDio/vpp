@@ -2624,9 +2624,9 @@ vppcom_session_free_segments (uint32_t session_handle, uint32_t n_bytes)
   s->rx_bytes_pending -= n_bytes;
 }
 
-/* Whole writes, datagrams or segments, can block on a fifo that is not full, where notify if full
- * never fires. If the app asked for that, as epoll does for EPOLLOUT, ask for a one shot
- * notification once the write fits, unless it never can, as that would hide notify if full */
+/* Ask for a one shot notification once len bytes fit, if the app asked for notify if full, as epoll
+ * does for EPOLLOUT. Notify if full alone misses writes that block on a fifo that is not full, and
+ * can miss the enqueue that filled one. Not if len never fits, as that would hide notify if full */
 static inline void
 vcl_fifo_want_space (svm_fifo_t *f, u32 len)
 {
@@ -2691,10 +2691,8 @@ vppcom_session_write_inline (vcl_worker_t *wrk, vcl_session_t *s, void *buf,
     {
       if (is_nonblocking)
 	{
-	  if (!is_dgram)
-	    return VPPCOM_EWOULDBLOCK;
-	  /* Recheck in case the fifo was drained before the request */
-	  vcl_fifo_want_space (tx_fifo, sizeof (session_dgram_hdr_t) + n);
+	  /* Recheck in case the fifo was drained before the request. Streams can write any space */
+	  vcl_fifo_want_space (tx_fifo, is_dgram ? sizeof (session_dgram_hdr_t) + n : 1);
 	  if (!vcl_fifo_is_writeable (tx_fifo, n, is_dgram))
 	    return VPPCOM_EWOULDBLOCK;
 	}
