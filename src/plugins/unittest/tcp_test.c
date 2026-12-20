@@ -13064,7 +13064,7 @@ cleanup:
  * sack. The tamper rules cannot delay segments, so the reorder estimate is set
  * as if reordering was seen. After a first segment opens the server's window,
  * losing the first of the next four segments yields dupacks that sack the
- * other three, too few for fast recovery with that estimate, and they must all
+ * other three, too few for fast recovery with that estimate, and they must
  * grow cwnd. */
 static int
 tcp_test_tamper_reorder_cwnd (vlib_main_t *vm)
@@ -13084,7 +13084,7 @@ tcp_test_tamper_reorder_cwnd (vlib_main_t *vm)
   tcp_test_cc_t *cc = &tcp_test_cc;
   tcp_cc_algorithm_t *cc_algo = 0;
   tcp_e2e_ctx_t _ctx, *ctx = &_ctx;
-  tcp_connection_t *client_tc = 0;
+  tcp_connection_t *client_tc = 0, *server_tc;
   tcp_tamper_rule_t *rules;
   session_t *client_s, *server_s;
   u32 tries, max_iters, mss, fr_before, drained = 0, total_bytes;
@@ -13106,6 +13106,7 @@ tcp_test_tamper_reorder_cwnd (vlib_main_t *vm)
       rv = 1;
       goto cleanup;
     }
+  server_tc = (tcp_connection_t *) session_get_transport (server_s);
   if (!TCP_TEST_I (
 	(tcp_opts_sack_permitted (&client_tc->rcv_opts) && !tcp_rack_enabled (client_tc)),
 	"reorder_cwnd: sack negotiated, default loss detection"))
@@ -13158,10 +13159,14 @@ tcp_test_tamper_reorder_cwnd (vlib_main_t *vm)
 
   cc_algo = tcp_test_cc_install (client_tc);
 
-  /* Drop the first segment once */
+  /* Drop the first segment once. Cwnd grows only for a flight that filled it, but the pacer
+   * may spread the flight, and sacks of its first segments then empty the pipe before the rest
+   * is sent. So the sender sees no sack until one covers the whole flight */
   tcp_tamper_drop_seq (client_tc, client_tc->snd_una, 1);
+  tcp_tamper_drop_sacks_below (server_tc, client_tc->snd_una + 4 * mss);
   rules = tcp_tamper_main.rules;
   tcp_tamper_enable (client_tc);
+  tcp_tamper_enable (server_tc);
 
   error = svm_fifo_enqueue (client_s->tx_fifo, total_bytes - mss, data + mss);
   if (!TCP_TEST_I ((error == (int) (total_bytes - mss)), "reorder_cwnd: client queued %u bytes",
