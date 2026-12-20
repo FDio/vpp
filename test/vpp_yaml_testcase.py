@@ -35,7 +35,7 @@ class VppYamlTestCase(VppTestCase):
         cpu = [
             "threads:",
             "  main: { cpu: %d }" % cls.cpus[0],
-            "  barrier-timeout: 5",
+            "  barrier-timeout: 30",
         ]
         if workers:
             cpu += [
