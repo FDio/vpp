@@ -16,6 +16,24 @@
       "message": "Why 12? Why not 13?",
       "revId": "eec30cd1132613a027458508deddf91b7bc98e26",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "57c35ab8_34c355d4",
+        "filename": "test/test_af_packet_checksum.py",
+        "patchSetId": 3
+      },
+      "lineNbr": 79,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-20T08:09:06Z",
+      "side": 1,
+      "message": "12 is the value Samuel\u0027s original command() had (7836011c7) for the ip and ethtool calls; this change only made it overridable, so the client command could get 45 s. I kept it as it was since those calls return in well under a second; nothing more behind the number than that.",
+      "parentUuid": "575cdd54_1a609520",
+      "revId": "eec30cd1132613a027458508deddf91b7bc98e26",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
