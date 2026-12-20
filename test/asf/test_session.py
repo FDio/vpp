@@ -563,6 +563,9 @@ class TestApplicationNamespace(VppAsfTestCase):
 class TestSessionUnitTests(VppAsfTestCase):
     """Session Unit Tests Case"""
 
+    # "test session all" can take more than five seconds on CI runners.
+    vapi_response_timeout = 15
+
     @classmethod
     def setUpClass(cls):
         super(TestSessionUnitTests, cls).setUpClass()
