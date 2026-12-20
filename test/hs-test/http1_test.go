@@ -58,7 +58,7 @@ func init() {
 		HttpClientInvalidHeaderNameTest, HttpClientBodySizeTest, HttpClientResponseLengthOverflowTest,
 		HttpClientNoPrintTest, HttpClientChunkedDownloadTest, HttpClientChunkedBodyTest, HttpClientChunkedRedirectTest, HttpClientPeerCloseRedirectTest,
 		HttpClientPutStreamingTest, HttpClientPostRejectedTest,
-		HttpClientRedirect302Test, HttpClientRedirect308Test, HttpClientRedirectLimitTest, HttpClientRedirectGetMemLeakTest,
+		HttpClientRedirect302Test, HttpClientRedirect308Test, HttpClientRedirectRegisteredNameTest, HttpClientRedirectLimitTest, HttpClientRedirectGetMemLeakTest,
 		HttpClientRedirectPostMemLeakTest, HttpClientFragmentedHeadersTest)
 	RegisterHttp1Suite("Http1SuiteStreaming", HttpCliSmallRxFifoReplyTest, HttpCliFragmentedReplyTest,
 		Http1ExpectContinueClientTest, Http1ExpectContinueClientRxFifoTest, Http1ExpectContinueClientShutdownTest,
@@ -4083,6 +4083,21 @@ func HttpClientRedirect308Test(s *Http1Suite) {
 	size := len(response)
 	uri := "http://" + s.HostAddr() + ":" + s.Ports.Http
 	httpClientGetRedirect(s, "post", response, size, "http", http.StatusPermanentRedirect, "POST", "POST", uri)
+}
+
+func HttpClientRedirectRegisteredNameTest(s *Http1Suite) {
+	server, address := httpCliTestServer(s)
+	server.AppendHandlers(ghttp.CombineHandlers(
+		ghttp.VerifyRequest("GET", "/test"),
+		ghttp.RespondWith(http.StatusFound, "", http.Header{
+			"Location": {"http://example_service.test:443/"},
+		}),
+	))
+	server.Start()
+	defer server.Close()
+
+	output := s.Containers.Vpp.VppInstance.Vppctl("http client http1 redirect timeout 5 uri http://%s/test", address)
+	AssertContains(output, "failed parsing location header")
 }
 
 func HttpClientRedirectLimitTest(s *Http1Suite) {

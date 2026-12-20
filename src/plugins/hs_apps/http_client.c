@@ -672,7 +672,11 @@ hc_redirect (session_t *s, hc_worker_t *wrk, hc_session_t *hc_session,
 				(const char *) header->value,
 				vec_len (header->value));
     }
-  if ((rv = http_parse_from_location_header (location_header, &http_location)))
+  rv = http_parse_from_location_header (location_header, &http_location);
+  if (!rv && http_location.uri_type == HTTP_URI_TYPE_ABSOLUTE &&
+      http_location.http_authority.host_type == HTTP_URI_HOST_TYPE_REG_NAME)
+    rv = SESSION_E_NOSUPPORT;
+  if (rv)
     {
       clib_warning ("location header parse error: %U", format_session_error,
 		    rv);

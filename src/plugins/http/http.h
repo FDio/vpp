@@ -1721,15 +1721,6 @@ _http_parse_authority (u8 *authority, u32 authority_len, http_uri_authority_t *p
   u8 *token_start, *p, *end;
   int rv;
 
-  static uword valid_chars[4] = {
-    /* -.0123456789 */
-    0x03ff600000000000,
-    /* ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz */
-    0x07fffffe07fffffe,
-    0x0000000000000000,
-    0x0000000000000000,
-  };
-
   /* reg-name max 255 chars + colon + port max 5 chars */
   if (!authority_len || authority_len > 261)
     return -1;
@@ -1773,17 +1764,10 @@ _http_parse_authority (u8 *authority, u32 authority_len, http_uri_authority_t *p
   else
     {
       /* registered name */
-      p = token_start;
     reg_name:
-      while (p != end && *p != ':')
-	{
-	  if (!clib_bitmap_get_no_check (valid_chars, *p))
-	    {
-	      clib_warning ("invalid character '%u'", *p);
-	      return -1;
-	    }
-	  p++;
-	}
+      p = memchr (token_start, ':', end - token_start);
+      if (!p)
+	p = end;
       if (p == token_start)
 	return -1;
       parsed->reg_name.len = p - token_start;
@@ -1812,7 +1796,7 @@ _http_parse_authority (u8 *authority, u32 authority_len, http_uri_authority_t *p
 }
 
 /**
- * Parse authority to components.
+ * Parse and validate an authority.
  *
  * @param authority     Authority to parse.
  * @param authority_len Length of authority.
@@ -1823,10 +1807,23 @@ _http_parse_authority (u8 *authority, u32 authority_len, http_uri_authority_t *p
 always_inline int
 http_parse_authority (u8 *authority, u32 authority_len, http_uri_authority_t *parsed)
 {
-  return _http_parse_authority (authority, authority_len, parsed, 0);
+  int rv = _http_parse_authority (authority, authority_len, parsed, 0);
+  if (rv == 0 && parsed->host_type == HTTP_URI_HOST_TYPE_REG_NAME &&
+      http_validate_uri_component ((u8 *) parsed->reg_name.base, parsed->reg_name.len,
+				   HTTP_URI_COMPONENT_REG_NAME, 0))
+    {
+      clib_warning ("invalid reg-name");
+      return -1;
+    }
+
+  return rv;
 }
 
-/* CONNECT requires an explicit port number (RFC 9112 section 3.2.3). */
+/**
+ * Parse a CONNECT authority supplied by the HTTP transport.
+ *
+ * @pre The HTTP transport has already validated the authority syntax.
+ */
 always_inline int
 http_parse_connect_authority (u8 *authority, u32 authority_len, http_uri_authority_t *parsed)
 {
