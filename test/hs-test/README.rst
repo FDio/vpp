@@ -180,9 +180,9 @@ so the groups can run concurrently with ``PARALLEL=auto``.
   suite writes its own summary log: ``VethsSuiteAppNs``, ``VethsSuiteDDoS``,
   and ``VethsSuiteTcpDiag`` for the tests of those files,
   ``VethsSuiteHttp1``, ``VethsSuiteHttp2``, and ``VethsSuiteHttp3`` for the
-  HTTP files, and ``VethsSuiteEvtCollector``, ``VethsSuiteNsim``, and
-  ``VethsSuiteRawSession`` for the smaller ones. ``TEST=VethsSuiteHttp``
-  selects the three HTTP groups and ``TEST=VethsSuite`` all of them.
+  HTTP files, and ``VethsSuiteEvtCollector`` and ``VethsSuiteNsim`` for
+  the smaller ones. ``TEST=VethsSuiteHttp`` selects the three HTTP groups
+  and ``TEST=VethsSuite`` all of them.
 * Use ``RegisterVppProxySuite`` in ``proxy_test.go`` with
   ``VppProxySuiteHttp1``, ``VppProxySuiteHttp2``, and ``VppProxySuiteHttp3``
   for the CONNECT tests of each HTTP version and ``VppProxySuiteBasic`` for
