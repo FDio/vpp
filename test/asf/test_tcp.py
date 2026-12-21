@@ -13,6 +13,10 @@ from config import config
 class TestTCP(VppAsfTestCase):
     """TCP Test Case"""
 
+    # The vperf client CLI returns after the whole transfer, which can take more
+    # than five seconds on CI runners.
+    vapi_response_timeout = 15
+
     @classmethod
     def setUpClass(cls):
         super(TestTCP, cls).setUpClass()
@@ -91,7 +95,7 @@ class TestTCP(VppAsfTestCase):
         error = self.vapi.cli(
             "vperf client bytes 10m appns 1 "
             + "fifo-size 4k test-bytes "
-            + "syn-timeout 2 uri "
+            + "syn-timeout 10 uri "
             + uri
         )
         if error:
