@@ -52,6 +52,24 @@
       "parentUuid": "1e30870c_2ac721ff",
       "revId": "3469a426eafa8c29347d4b32aa691ddece092885",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "3cd3ea32_a2511fe7",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-21T11:58:00Z",
+      "side": 1,
+      "message": "I\u0027m ok with this, since patch is not hiding any real issue other than overloading nomad hosts with test jobs",
+      "parentUuid": "0e3818ba_10ad42ed",
+      "revId": "3469a426eafa8c29347d4b32aa691ddece092885",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
