@@ -20,6 +20,24 @@
     {
       "unresolved": true,
       "key": {
+        "uuid": "9ae1cb6e_8f0a6db1",
+        "filename": "src/plugins/dpdk/device/dpdk.h",
+        "patchSetId": 30
+      },
+      "lineNbr": 166,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-21T11:01:07Z",
+      "side": 1,
+      "message": "Widening this field lets `buffer-advance 65535` reach RX unchanged. On a 64-byte packet it trips the length assertion in debug builds and moves the packet start back one byte with assertions disabled. Could we keep the lookup field as `i16` and reject unsupported offsets before narrowing them in both synchronous and asynchronous DPDK rule installation? RX still needs to check packet length or headroom before applying the offset.",
+      "tag": "prview:37f5fe9f603f1ff0c04db8bc2ec6aa3a:08cdb42f34aca19b982e4c3f3810fec137586038",
+      "revId": "08cdb42f34aca19b982e4c3f3810fec137586038",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
         "uuid": "c40ed1a4_e79e7264",
         "filename": "src/plugins/dpdk/device/flow.c",
         "patchSetId": 30
