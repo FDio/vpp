@@ -81,6 +81,44 @@ format_session_flags (u8 *s, va_list *args)
   return s;
 }
 
+static u8 *
+format_session_meta (u8 *s, va_list *args)
+{
+  session_t *ss = va_arg (*args, session_t *);
+  u32 thread_index, session_index;
+  app_worker_t *app_wrk;
+  application_t *app;
+
+  s = format (s, " session: state: %U opaque: 0x%x flags: %U\n", format_session_state, ss,
+	      ss->opaque, format_session_flags, ss);
+
+  app_wrk = app_worker_get_if_valid (ss->app_wrk_index);
+  app = app_wrk ? application_get_if_valid (app_wrk->app_index) : 0;
+  if (app)
+    s = format (s, " app: %v app-index: %u wrk: %u wrk-index: %u", app->name, app->app_index,
+		app_wrk->wrk_map_index, app_wrk->wrk_index);
+  else
+    s = format (s, " app: none wrk-index: %d", ss->app_wrk_index);
+
+  /* listener_handle shares its storage with ho_index and listener_gen */
+  if (ss->session_state == SESSION_STATE_LISTENING)
+    {
+      if (ss->al_index != APP_INVALID_INDEX)
+	s = format (s, " app-listener: %u", ss->al_index);
+    }
+  else if (ss->flags & SESSION_F_HALF_OPEN)
+    s = format (s, " ho-index: %u", ss->ho_index);
+  else if (ss->listener_handle != SESSION_INVALID_HANDLE)
+    {
+      /* Streams, e.g., quic or http/3, are accepted on their parent connection's session */
+      session_parse_handle (ss->listener_handle, &session_index, &thread_index);
+      s = format (s, " %s: [%u:%u]", (ss->flags & SESSION_F_STREAM) ? "parent" : "listener",
+		  thread_index, session_index);
+    }
+
+  return format (s, "\n");
+}
+
 static session_fmt_req_t
 session_fmt_req_normalize (session_fmt_req_t fmt)
 {
@@ -178,13 +216,16 @@ format_session (u8 *s, va_list *args)
   format_function_t *transport_formatter = 0;
   u8 print_fifos = 0, print_session_meta = 0;
 
+  fmt = session_fmt_req_normalize (fmt);
+
+  /* Transport is gone, but the session waits for its app to close it */
   if (ss->session_state >= SESSION_STATE_TRANSPORT_DELETED)
     {
-      s = format (s, "[%u:%u] CLOSED", ss->thread_index, ss->session_index);
+      s = format (s, "[%u:%u] %U", ss->thread_index, ss->session_index, format_session_state, ss);
+      if (fmt.session_detail)
+	s = format (s, "\n%U%U", format_session_fifos, ss, fmt.level, format_session_meta, ss);
       return s;
     }
-
-  fmt = session_fmt_req_normalize (fmt);
 
   if (PREDICT_TRUE (ss->session_state >= SESSION_STATE_ACCEPTING ||
 		    ss->session_state == SESSION_STATE_CREATED))
@@ -197,6 +238,7 @@ format_session (u8 *s, va_list *args)
     {
       transport_formatter = format_transport_listen_connection;
       print_fifos = fmt.session_detail && ss->rx_fifo && ss->tx_fifo;
+      print_session_meta = fmt.session_detail;
     }
   else if (ss->session_state == SESSION_STATE_CONNECTING)
     {
@@ -220,8 +262,7 @@ format_session (u8 *s, va_list *args)
   if (print_fifos)
     s = format (s, fmt.transport_detail ? "%U" : "\n%U", format_session_fifos, ss, fmt.level);
   if (print_session_meta)
-    s = format (s, " session: state: %U opaque: 0x%x flags: %U\n", format_session_state, ss,
-		ss->opaque, format_session_flags, ss);
+    s = format (s, "%U", format_session_meta, ss);
 
   return s;
 }
@@ -711,8 +752,8 @@ session_cli_show_session_filter (vlib_main_t *vm, session_cli_filter_t *sf)
 	      output_suppressed = 1;
 	      continue;
 	    }
-	  /* supress printing of transport deleted sessions */
-	  if (s->session_state >= SESSION_STATE_TRANSPORT_DELETED)
+	  /* supress printing of transport deleted sessions, unless their state was asked for */
+	  if (s->session_state >= SESSION_STATE_TRANSPORT_DELETED && !sf->states)
 	    continue;
 	  vlib_cli_output (vm, "%U", format_session, s, sf->verbose);
 	}
