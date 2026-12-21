@@ -16,6 +16,24 @@
       "message": "why we need to increase barrier-timeout? is it wrong test design or cpu cores overlap in the CI or we use SMT siblings?",
       "revId": "3469a426eafa8c29347d4b32aa691ddece092885",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "42a7fcda_2825b449",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-21T11:07:51Z",
+      "side": 1,
+      "message": "Not the test design, I think. The aborts come from VPP itself: a worker did not reach or leave the barrier within 5 s, so that thread did not run for 5 s. The framework already avoids SMT siblings within one job (it allocates whole physical cores unless --use-smt). What I see in CI:\n\n- the x86 runners have no reserved cores (NOMAD_CPU_CORES is empty, NOMAD_CPU_LIMIT\u003d24000, a share, not a cpuset), and every job sees all 112 CPUs of the host and pins its VPP threads on the same first physical cores, so the busy polling VPPs of several jobs on one host can share cores. That slows them down, but by itself it gives time slices of milliseconds, not 5 s.\n- the 5 s gaps look host wide: in the VM tests, iperf3 clients of different make test jobs of one verify run hang in D state and are released in the same second (49022/2: 8 classes in 3 jobs, all at 20:08:41; details in 49390). The API replies that take more than 5 s in the same runs have the same profile.\n\nSo the timeouts paper over host stalls, which I am raising with Dave, with the numbers. 30 s stays far below the 600 s of debug builds, and a real deadlock is still caught. If you prefer, I can limit this to the API timeout and keep barrier-timeout at 5 s until Dave has looked at the hosts.",
+      "parentUuid": "1e30870c_2ac721ff",
+      "revId": "3469a426eafa8c29347d4b32aa691ddece092885",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
