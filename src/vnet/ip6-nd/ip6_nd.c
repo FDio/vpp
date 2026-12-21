@@ -196,11 +196,12 @@ icmp6_neighbor_solicitation_or_advertisement (vlib_main_t *vm, vlib_node_runtime
 	  /* Check if this NS conflicts with an ongoing DAD (RFC 4862 5.4.3) */
 	  else if (is_solicitation)
 	    {
-	      /* Conflict if NS target matches our tentative address and source is NOT
-	       * :: (unspecified). RFC 4862: If source is ::, the sender is performing
-	       * DAD for the target address - this is not a conflict. If source is NOT
-	       * ::, it indicates the address is already in use - this IS a conflict. */
-	      if (!ip6_address_is_unspecified (&ip0->src_address))
+	      /*
+	       * An NS from :: is another node's DAD probe and conflicts with
+	       * the same tentative address. An NS from a unicast source is
+	       * ordinary address resolution and must be silently ignored.
+	       */
+	      if (ip6_sadd_unspecified)
 		{
 		  ip6_dad_na_received_dp (sw_if_index0, &h0->target_address);
 		}
