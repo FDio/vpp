@@ -17,6 +17,7 @@ from scapy.layers.inet6 import (
     ICMPv6ND_NS,
     ICMPv6ND_NA,
     ICMPv6NDOptDstLLAddr,
+    ICMPv6NDOptSrcLLAddr,
 )
 
 from framework import VppTestCase
@@ -194,6 +195,100 @@ class TestIP6DADAutoRemove(VppTestCase):
         self.logger.info(
             f"Address {test_address} was auto-removed after duplicate detection"
         )
+
+    def test_autoremove_same_mac_duplicate_removed(self):
+        """A wire-side duplicate must fail DAD even when MACs are shared."""
+
+        self.vapi.ip6_dad_enable_disable(enable=True, dad_transmits=1)
+
+        test_address = "2001:db8::550"
+
+        self.pg0.enable_capture()
+        self.vapi.sw_interface_add_del_address(
+            sw_if_index=self.pg0.sw_if_index,
+            prefix=f"{test_address}/64",
+            is_add=1,
+        )
+
+        rx = self.pg0.get_capture(1, timeout=2)
+        self.assertTrue(rx[0].haslayer(ICMPv6ND_NS))
+
+        # SONiC commonly uses one chassis MAC on multiple interfaces. Source
+        # MAC equality alone must therefore not classify a packet as local.
+        duplicate_na = (
+            Ether(dst=self.pg0.local_mac, src=self.pg0.local_mac)
+            / IPv6(src=test_address, dst="ff02::1")
+            / ICMPv6ND_NA(tgt=test_address, R=0, S=0, O=1)
+            / ICMPv6NDOptDstLLAddr(lladdr=self.pg0.local_mac)
+        )
+
+        self.pg0.add_stream([duplicate_na])
+        self.pg_start()
+        self.sleep_on_vpp_time(1.5)
+
+        self.assert_address_not_present(self.pg0.sw_if_index, test_address)
+
+    def test_normal_neighbor_solicitation_does_not_fail_dad(self):
+        """An NS from a unicast source is address resolution, not a conflict."""
+
+        self.vapi.ip6_dad_enable_disable(enable=True, dad_transmits=1)
+
+        test_address = "2001:db8::551"
+        peer_address = "2001:db8::2"
+        peer_mac = "00:11:22:33:44:88"
+
+        self.pg0.enable_capture()
+        self.vapi.sw_interface_add_del_address(
+            sw_if_index=self.pg0.sw_if_index,
+            prefix=f"{test_address}/64",
+            is_add=1,
+        )
+
+        rx = self.pg0.get_capture(1, timeout=2)
+        self.assertTrue(rx[0].haslayer(ICMPv6ND_NS))
+
+        normal_ns = (
+            Ether(dst="33:33:ff:00:05:51", src=peer_mac)
+            / IPv6(src=peer_address, dst="ff02::1:ff00:551")
+            / ICMPv6ND_NS(tgt=test_address)
+            / ICMPv6NDOptSrcLLAddr(lladdr=peer_mac)
+        )
+
+        self.pg0.add_stream([normal_ns])
+        self.pg_start()
+        self.sleep_on_vpp_time(1.5)
+
+        self.assert_address_present(self.pg0.sw_if_index, test_address)
+
+    def test_dad_neighbor_solicitation_fails_dad(self):
+        """An NS from :: is another node's DAD probe and is a conflict."""
+
+        self.vapi.ip6_dad_enable_disable(enable=True, dad_transmits=1)
+
+        test_address = "2001:db8::552"
+        peer_mac = "00:11:22:33:44:99"
+
+        self.pg0.enable_capture()
+        self.vapi.sw_interface_add_del_address(
+            sw_if_index=self.pg0.sw_if_index,
+            prefix=f"{test_address}/64",
+            is_add=1,
+        )
+
+        rx = self.pg0.get_capture(1, timeout=2)
+        self.assertTrue(rx[0].haslayer(ICMPv6ND_NS))
+
+        dad_ns = (
+            Ether(dst="33:33:ff:00:05:52", src=peer_mac)
+            / IPv6(src="::", dst="ff02::1:ff00:552")
+            / ICMPv6ND_NS(tgt=test_address)
+        )
+
+        self.pg0.add_stream([dad_ns])
+        self.pg_start()
+        self.sleep_on_vpp_time(1.0)
+
+        self.assert_address_not_present(self.pg0.sw_if_index, test_address)
 
     def test_autoremove_disabled_duplicate_remains(self):
         """Without auto-remove: duplicate address should remain configured"""
