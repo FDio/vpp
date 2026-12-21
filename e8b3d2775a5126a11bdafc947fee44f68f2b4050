@@ -1,0 +1,76 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "8afe7361_ddd3ec77",
+        "filename": "src/plugins/ikev2/ikev2.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 437,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-21T10:14:48Z",
+      "side": 1,
+      "message": "Initiator AUTH (including NO_PPK_AUTH), responder AUTH, and peer verification each compute the same PSK-based MIC and free the intermediate key without wiping it. Could we share a MIC helper across all three paths so they use the same calculation and securely clear the intermediate key in one place?",
+      "tag": "prview:130daf63794489a21eb8b265c4722b49:e8b3d2775a5126a11bdafc947fee44f68f2b4050",
+      "revId": "e8b3d2775a5126a11bdafc947fee44f68f2b4050",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "908c60c3_b7dbae07",
+        "filename": "src/plugins/ikev2/ikev2.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 437,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-21T10:14:48Z",
+      "side": 1,
+      "message": "When a derived key vector is shortened before cleanup, this helper wipes only its current length and can leave key bytes in the allocation. The plain memset can also be optimized away. Could we add a vppinfra `vec_free_s()` that uses an optimization-resistant wipe for the full allocation and frees it through the vector’s owning heap?",
+      "tag": "prview:130daf63794489a21eb8b265c4722b49:e8b3d2775a5126a11bdafc947fee44f68f2b4050",
+      "revId": "e8b3d2775a5126a11bdafc947fee44f68f2b4050",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "ce651ac3_d9d2340f",
+        "filename": "src/plugins/ikev2/ikev2.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 1730,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-21T10:14:48Z",
+      "side": 1,
+      "message": "A responder can send valid PPK-based AUTH with data in its PPK_IDENTITY confirmation. This branch deletes the SA even though RFC 8784 §3 requires the initiator to ignore the data. Could we use the presence of the notification to select the PPK keys and let AUTH verification decide whether the exchange succeeds?",
+      "tag": "prview:130daf63794489a21eb8b265c4722b49:e8b3d2775a5126a11bdafc947fee44f68f2b4050",
+      "revId": "e8b3d2775a5126a11bdafc947fee44f68f2b4050",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "e142d12f_4b39f481",
+        "filename": "src/plugins/ikev2/ikev2_config.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 496,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-21T10:14:48Z",
+      "side": 1,
+      "message": "With `ppk: { id: \u0027\u0027, secret: ..., mandatory: true }`, YAML accepts the required key and stores the empty ID as a null vector. This guard skips PPK setup, so VPP starts with a profile that permits ordinary IKEv2. Could we validate the ID during YAML decoding or track section presence so an empty mandatory PPK ID fails startup?",
+      "tag": "prview:130daf63794489a21eb8b265c4722b49:e8b3d2775a5126a11bdafc947fee44f68f2b4050",
+      "revId": "e8b3d2775a5126a11bdafc947fee44f68f2b4050",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
