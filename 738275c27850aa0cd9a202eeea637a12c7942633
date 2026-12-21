@@ -1,0 +1,22 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "d940469b_38597f32",
+        "filename": "src/plugins/cnat/cnat_node_feature.c",
+        "patchSetId": 1
+      },
+      "lineNbr": 461,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-21T12:49:57Z",
+      "side": 1,
+      "message": "The existing IPv6 output SNAT test resolves the egress neighbor before sending traffic, so it misses the solicitation that inherits `CNAT_LOOKUP_IS_NEW` with flow ID zero. A future regression could let an NPOL deny hook drop the solicitation and write a drop into the reserved timestamp. Could we add a test that sends the first IPv6 flow to an unresolved neighbor and verifies the solicitation leaves even with an egress default-deny policy?",
+      "tag": "prview:18d8b6ff95462c73f4a2a88253720d7d:738275c27850aa0cd9a202eeea637a12c7942633",
+      "revId": "738275c27850aa0cd9a202eeea637a12c7942633",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
