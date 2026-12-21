@@ -415,7 +415,7 @@ elseif(${CMAKE_SYSTEM_NAME} MATCHES "Linux|FreeBSD")
   find_package(OpenSSL)
   set(SUBDIRS
     clang-vpp-plugin vppinfra svm vlib vlibapi vnet vpp vat vat2 vcl vpp-api
-    plugins drivers crypto_engines tools/vppapigen tools/g2 tools/perftool cmake
+    plugins drivers crypto_engines tools/vppapigen tools/g2 tools/perftool tools/elog_client cmake
     pkg
     tools/appimage
   )
