@@ -1,0 +1,22 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "de71b90b_79e6436b",
+        "filename": "src/vppinfra/bihash_template.h",
+        "patchSetId": 1
+      },
+      "lineNbr": 291,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-21T15:02:22Z",
+      "side": 1,
+      "message": "A waiting writer’s `clib_atomic_fetch_or()` still writes the bucket word while the owner takes this plain snapshot. ThreadSanitizer reproduced the race with two writers on one bucket. Could we take the snapshot with `clib_atomic_load_relax_n()` and keep the single release store?",
+      "tag": "prview:b3d7e7f8674c93ee58d1578f4fa4fe3d:c748278ff050722d07030d1729524011110f601a",
+      "revId": "c748278ff050722d07030d1729524011110f601a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
