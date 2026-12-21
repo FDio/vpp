@@ -34,6 +34,24 @@
       "tag": "prview:234f3b12f9d6aeae766e9c40e891ab3a:e3e45ef148bb880b275bf6dcbac07aa9c32058b3",
       "revId": "e3e45ef148bb880b275bf6dcbac07aa9c32058b3",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "86c0b5c5_51f911cd",
+        "filename": "src/plugins/af_packet/node.c",
+        "patchSetId": 3
+      },
+      "lineNbr": 147,
+      "author": {
+        "id": 2352
+      },
+      "writtenOn": "2026-12-21T21:17:01Z",
+      "side": 1,
+      "message": "I\u0027ve added a test for single/double-tag for .1q and .1ad outer, for v2 and v3. It fails without this fix, and passes with it.",
+      "parentUuid": "b0af350a_90ba1fb1",
+      "revId": "e3e45ef148bb880b275bf6dcbac07aa9c32058b3",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
