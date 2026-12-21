@@ -52,6 +52,25 @@
       "parentUuid": "fdeff64c_a84c9bad",
       "revId": "839c0cd0ef360970126c1ceed3bcdb9d2a237bbd",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "473d287e_2069a73f",
+        "filename": "src/vppinfra/mem_trace.c",
+        "patchSetId": 9
+      },
+      "lineNbr": 69,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-21T13:15:55Z",
+      "side": 1,
+      "message": "`get` and `put` now use the direct save and restore. Could we do the same in `clib_mem_trace_main_free()` and drop `heap_switched` there too? Disabling an inactive trace can reach this helper with `tm-\u003emetadata_heap` unset, so put the heap switch, metadata frees, and unconditional restore of `old_heap` inside `if (tm-\u003emetadata_heap)`.",
+      "parentUuid": "87a5d28f_91c4a91a",
+      "tag": "prview:f936eb7283871ea3a0e7c2c98ef65d02:839c0cd0ef360970126c1ceed3bcdb9d2a237bbd",
+      "revId": "839c0cd0ef360970126c1ceed3bcdb9d2a237bbd",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
