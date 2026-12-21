@@ -10,7 +10,11 @@
 #include <vppinfra/clib_error.h>
 #include <sys/mman.h>
 #ifndef MAP_FIXED_NOREPLACE
+#ifdef __linux__
+#define MAP_FIXED_NOREPLACE 0x100000
+#else
 #define MAP_FIXED_NOREPLACE MAP_FIXED
+#endif
 #endif
 
 __clib_export clib_mem_main_t clib_mem_main;
@@ -49,6 +53,14 @@ clib_mem_vm_reserve (uword start, uword size, u8 log2_align)
       r = mmap (r, size + sys_page_sz, PROT_NONE, flags, -1, 0);
       if (r == MAP_FAILED)
 	return ~0;
+
+      /* a kernel which doesn't know MAP_FIXED_NOREPLACE takes the address
+       * as a hint */
+      if (pointer_to_uword (r) != start - sys_page_sz)
+	{
+	  munmap (r, size + sys_page_sz);
+	  return ~0;
+	}
 
       return start;
     }
