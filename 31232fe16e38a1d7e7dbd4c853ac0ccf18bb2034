@@ -34,6 +34,24 @@
       "parentUuid": "fbe98a16_ae22d072",
       "revId": "31232fe16e38a1d7e7dbd4c853ac0ccf18bb2034",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "104bd6ef_6dba173b",
+        "filename": "src/plugins/af_packet/device.c",
+        "patchSetId": 1
+      },
+      "lineNbr": 724,
+      "author": {
+        "id": 3353
+      },
+      "writtenOn": "2026-12-21T02:54:19Z",
+      "side": 1,
+      "message": "Hi, Jerome Tollet, Have you had a chance to review my code changes? Are there any further comments or suggestions?",
+      "parentUuid": "e598048e_b961ea24",
+      "revId": "31232fe16e38a1d7e7dbd4c853ac0ccf18bb2034",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
