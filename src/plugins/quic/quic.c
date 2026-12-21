@@ -748,6 +748,20 @@ quic_session_attribute (u32 ctx_index, clib_thread_index_t thread_index,
     case TRANSPORT_ENDPT_ATTR_APP_PROTO_ERR_CODE:
       attr->app_proto_err_code = (u64) ctx->app_err_code;
       break;
+    case TRANSPORT_ENDPT_ATTR_PEER_APP_PROTO_ERR_CODE:
+      if (quic_ctx_is_stream (ctx))
+	{
+	  if (!(ctx->flags & QUIC_F_PEER_STREAM_RESET))
+	    return -1;
+	  attr->peer_app_proto_err_code = ctx->peer_stream_reset_code;
+	}
+      else
+	{
+	  if (!(ctx->flags & QUIC_F_PEER_APP_CLOSE))
+	    return -1;
+	  attr->peer_app_proto_err_code = ctx->peer_app_err_code;
+	}
+      break;
     case TRANSPORT_ENDPT_ATTR_TLS_PEER_CERT:
     case TRANSPORT_ENDPT_ATTR_TLS_PROFILE_INFO:
     case TRANSPORT_ENDPT_ATTR_TLS_SERVER_NAME:

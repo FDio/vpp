@@ -398,6 +398,14 @@ quicly_test_stream_reset (vlib_main_t *vm, quic_quicly_main_t *qqm,
 	QUICLY_TEST (!session_transport_attribute (session, 1 /* is_get */, &attr) &&
 		       attr.app_proto_err_code == error_code,
 		     "application can query the peer error after notification delivery");
+	attr = (transport_endpt_attr_t) { .type = TRANSPORT_ENDPT_ATTR_PEER_APP_PROTO_ERR_CODE };
+	if (tests[i].reset_rx && !tests[i].no_reset)
+	  QUICLY_TEST (!session_transport_attribute (session, 1 /* is_get */, &attr) &&
+			 attr.peer_app_proto_err_code == error_code,
+		       "the peer RESET_STREAM code survives stream destruction");
+	else
+	  QUICLY_TEST (session_transport_attribute (session, 1 /* is_get */, &attr) < 0,
+		       "STOP_SENDING and FIN do not supply a peer RESET_STREAM code");
 	if (!auto_delete)
 	  {
 	    /* Model session-node handing the application's close confirmation to
@@ -1291,11 +1299,17 @@ quicly_test_cancel_rx_complete (vlib_main_t *vm, quic_quicly_main_t *qqm,
 	       "completed receive side does not need STOP_SENDING");
   session->session_state = SESSION_STATE_ACCEPTING;
   callbacks->on_receive (&stream, 0, 0, 0);
-  callbacks->on_receive_reset (&stream, QUICLY_ERROR_FROM_APPLICATION_ERROR_CODE (0x100));
+  callbacks->on_receive_reset (&stream, QUICLY_ERROR_FROM_APPLICATION_ERROR_CODE (0));
   QUICLY_TEST (session->session_state == SESSION_STATE_ACCEPTING,
 	       "late FIN/reset after cancellation does not notify the application");
   QUICLY_TEST (ctx->app_err_code == 0x777 && stream.sendstate.final_size == UINT64_MAX,
 	       "receive cancellation leaves the send state and error code intact");
+  callbacks->on_send_stop (&stream, QUICLY_ERROR_FROM_APPLICATION_ERROR_CODE (0x999));
+  attr = (transport_endpt_attr_t) { .type = TRANSPORT_ENDPT_ATTR_PEER_APP_PROTO_ERR_CODE,
+				    .peer_app_proto_err_code = 0x999 };
+  QUICLY_TEST (!session_transport_attribute (session, 1 /* is_get */, &attr) &&
+		 attr.peer_app_proto_err_code == 0 && ctx->app_err_code == 0x999,
+	       "STOP_SENDING preserves a peer RESET_STREAM code of zero after RX cancellation");
 
 done:
   quic_ctx_free (qm, ctx);

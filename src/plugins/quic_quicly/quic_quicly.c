@@ -862,10 +862,12 @@ quic_quicly_on_receive_reset (quicly_stream_t *stream, quicly_error_t quicly_err
 	    session_handle (session_get (sctx->c_s_index, sctx->c_thread_index)), sctx->c_c_index,
 	    sctx->c_thread_index, sctx->flags, quic_quicly_format_err, quicly_error);
 
+  sctx->peer_stream_reset_code = QUICLY_ERROR_GET_ERROR_CODE (quicly_error);
+  sctx->flags |= QUIC_F_PEER_STREAM_RESET;
   /* A RESET_STREAM solicited by our STOP_SENDING only completes RX. */
   if (!(sctx->flags & (QUIC_F_APP_CLOSED | QUIC_F_APP_CLOSED_RX)))
     {
-      sctx->app_err_code = QUICLY_ERROR_GET_ERROR_CODE (quicly_error);
+      sctx->app_err_code = sctx->peer_stream_reset_code;
       sctx->c_flags |= TRANSPORT_CONNECTION_F_ERROR;
       session_transport_reset_notify (&sctx->connection);
     }
@@ -1203,6 +1205,11 @@ quic_quicly_on_closed_by_remote (quicly_closed_by_remote_t *self, quicly_conn_t 
   if (ctx->c_s_index != QUIC_SESSION_INVALID)
     {
       ctx->app_err_code = QUICLY_ERROR_GET_ERROR_CODE (code);
+      if (QUICLY_ERROR_IS_QUIC_APPLICATION (code))
+	{
+	  ctx->peer_app_err_code = ctx->app_err_code;
+	  ctx->flags |= QUIC_F_PEER_APP_CLOSE;
+	}
       session_transport_closing_notify (&ctx->connection);
     }
   quic_quicly_close_retained_streams (ctx);

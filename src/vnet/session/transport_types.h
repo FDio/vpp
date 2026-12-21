@@ -567,7 +567,8 @@ transport_endpt_ext_cfgs_get (transport_endpt_ext_cfgs_t *ext_cfgs,
   _ (transport_ao_key_ref_t, ao_key_add, AO_KEY_ADD)                                               \
   _ (transport_ao_key_id_t, ao_key_del, AO_KEY_DEL)                                                \
   _ (transport_ao_info_t, ao_info, AO_INFO)                                                        \
-  _ (u8, min_ttl, MIN_TTL)
+  _ (u8, min_ttl, MIN_TTL)                                                                         \
+  _ (u64, peer_app_proto_err_code, PEER_APP_PROTO_ERR_CODE)
 
 typedef enum transport_endpt_attr_type_
 {
