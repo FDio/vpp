@@ -16,6 +16,24 @@
       "message": "Ben can you take a look - this fix is pretty straight forward I think",
       "revId": "e3e45ef148bb880b275bf6dcbac07aa9c32058b3",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "b0af350a_90ba1fb1",
+        "filename": "src/plugins/af_packet/node.c",
+        "patchSetId": 3
+      },
+      "lineNbr": 147,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-21T12:45:11Z",
+      "side": 1,
+      "message": "The existing af_packet L2 tests send untagged traffic, so they would still pass if either RX path restored a stripped 802.1ad tag as 0x8100 and dropped the frame on a dot1ad subinterface. Could we add a tagged ingress case for TPACKET V2 and V3 that checks delivery to the dot1ad subinterface?",
+      "tag": "prview:234f3b12f9d6aeae766e9c40e891ab3a:e3e45ef148bb880b275bf6dcbac07aa9c32058b3",
+      "revId": "e3e45ef148bb880b275bf6dcbac07aa9c32058b3",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
