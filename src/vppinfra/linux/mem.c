@@ -337,8 +337,10 @@ clib_mem_vm_map_internal (void *base, clib_mem_page_sz_t log2_page_sz,
 {
   clib_mem_main_t *mm = &clib_mem_main;
   clib_mem_vm_map_hdr_t *hdr;
-  uword sys_page_sz = 1ULL << mm->log2_page_sz;
-  int mmap_flags = MAP_FIXED, is_huge = 0;
+  uword sys_page_sz = 1ULL << mm->log2_page_sz, rsvd_size;
+  int mmap_flags = MAP_FIXED_NOREPLACE, is_huge = 0;
+  void *start = base, *rsvd, *p;
+  u32 n_tries = 0;
 
   if (fd != -1)
     {
@@ -378,30 +380,69 @@ clib_mem_vm_map_internal (void *base, clib_mem_page_sz_t log2_page_sz,
     return CLIB_MEM_VM_MAP_FAILED;
 
   size = round_pow2 (size, 1ULL << log2_page_sz);
+  rsvd_size = round_pow2 (size, 1ULL << clib_max (log2_page_sz, log2_align)) + sys_page_sz;
 
-  base = (void *) clib_mem_vm_reserve ((uword) base, size,
-				       clib_max (log2_page_sz, log2_align));
+  while (1)
+    {
+      int taken;
 
-  if (base == (void *) ~0)
-    return CLIB_MEM_VM_MAP_FAILED;
+      base =
+	(void *) clib_mem_vm_reserve ((uword) start, size, clib_max (log2_page_sz, log2_align));
 
-  base = mmap (base, size, PROT_READ | PROT_WRITE, mmap_flags, fd, offset);
+      if (base == (void *) ~0)
+	return CLIB_MEM_VM_MAP_FAILED;
 
-  if (base == MAP_FAILED)
-    return CLIB_MEM_VM_MAP_FAILED;
+      /* the reservation starts with the page of the header; the range of
+       * the mapping is given up first and never replaced, so a mapping
+       * which fails leaves no doubt about what is still reserved */
+      rsvd = base - sys_page_sz;
+
+      if (munmap (base, size))
+	{
+	  munmap (rsvd, rsvd_size);
+	  return CLIB_MEM_VM_MAP_FAILED;
+	}
+
+      p = mmap (base, size, PROT_READ | PROT_WRITE, mmap_flags, fd, offset);
+
+      if (PREDICT_TRUE (p == base))
+	break;
+
+      /* somebody else mapped the range in between; a kernel which doesn't
+       * know MAP_FIXED_NOREPLACE then maps elsewhere */
+      taken = p != MAP_FAILED || errno == EEXIST;
+
+      if (p != MAP_FAILED)
+	munmap (p, size);
+
+      munmap (rsvd, sys_page_sz);
+
+      if (rsvd_size > size + sys_page_sz)
+	munmap (base + size, rsvd_size - sys_page_sz - size);
+
+      if (!taken || start || ++n_tries == 8)
+	return CLIB_MEM_VM_MAP_FAILED;
+    }
+
+  /* the reservation is rounded up to the alignment, what is left of it
+   * would stay behind when the mapping is unmapped */
+  if (rsvd_size > size + sys_page_sz)
+    {
+      munmap (base + size, rsvd_size - sys_page_sz - size);
+      rsvd_size = size + sys_page_sz;
+    }
 
   if (is_huge && (mlock (base, size) != 0))
     {
-      munmap (base, size);
+      munmap (rsvd, rsvd_size);
       return CLIB_MEM_VM_MAP_FAILED;
     }
 
-  hdr = mmap (base - sys_page_sz, sys_page_sz, PROT_READ | PROT_WRITE,
-	      MAP_ANONYMOUS | MAP_PRIVATE | MAP_FIXED, -1, 0);
+  hdr = rsvd;
 
-  if (hdr != base - sys_page_sz)
+  if (mprotect (hdr, sys_page_sz, PROT_READ | PROT_WRITE))
     {
-      munmap (base, size);
+      munmap (rsvd, rsvd_size);
       return CLIB_MEM_VM_MAP_FAILED;
     }
 
