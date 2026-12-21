@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "1e30870c_2ac721ff",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-21T11:04:45Z",
+      "side": 1,
+      "message": "why we need to increase barrier-timeout? is it wrong test design or cpu cores overlap in the CI or we use SMT siblings?",
+      "revId": "3469a426eafa8c29347d4b32aa691ddece092885",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
