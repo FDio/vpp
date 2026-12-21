@@ -1,0 +1,40 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "39702b03_13616d48",
+        "filename": "src/vlib/main.c",
+        "patchSetId": 1
+      },
+      "lineNbr": 850,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-21T13:49:28Z",
+      "side": 1,
+      "message": "Could we add a regression test that queues an interrupt, disables the node before dispatch, and verifies that its callback stays uncalled? The existing VLIB tests do not exercise that transition, so the original bug could return without failing them. An enabled control node can confirm that the interrupt loop ran.",
+      "tag": "prview:3e0c2f952381a96e39a1c528fd46dd9c:13fc54c36cf69844f9fb98e5daa41503e31943e8",
+      "revId": "13fc54c36cf69844f9fb98e5daa41503e31943e8",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "3e7612ab_bb5601ab",
+        "filename": "src/vlib/main.c",
+        "patchSetId": 1
+      },
+      "lineNbr": 850,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-21T13:49:28Z",
+      "side": 1,
+      "message": "If VLIB clears the pending interrupts for `session-input` and `appsl-rx-mqs-input` during `session disable`, the early return leaves their work queued. `session enable` only changes their state. In the ASAN reproducer, a private RX message and a listen notification both stalled until fresh interrupts were posted. Could we post an interrupt for each of these nodes on the threads where session enable reactivates them?",
+      "tag": "prview:3e0c2f952381a96e39a1c528fd46dd9c:13fc54c36cf69844f9fb98e5daa41503e31943e8",
+      "revId": "13fc54c36cf69844f9fb98e5daa41503e31943e8",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
