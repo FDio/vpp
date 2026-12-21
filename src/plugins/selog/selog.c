@@ -38,14 +38,13 @@ selog_init (vlib_main_t *vm)
   clib_memcpy (sm->em, old_em, sizeof (elog_main_t));
 
   /* Create a ring buffer in the shared heap */
-  new_ring =
-    vec_new_heap (elog_event_t, vec_len (sm->em->event_ring), ssvm->sh->heap);
+  new_ring = clib_mem_heap_alloc_aligned (ssvm->sh->heap, n_entries * sizeof (elog_event_t),
+					  CLIB_CACHE_LINE_BYTES);
 
   /* Copy existing events */
-  clib_memcpy (new_ring, sm->em->event_ring,
-	       vec_len (sm->em->event_ring) * sizeof (elog_event_t));
+  clib_memcpy (new_ring, sm->em->event_ring, n_entries * sizeof (elog_event_t));
 
-  vec_free (sm->em->event_ring);
+  clib_mem_free (sm->em->event_ring);
   sm->em->event_ring = new_ring;
   /* opaque[0] contains the offset to reach the selog_shared_header */
   ssvm->sh->opaque[0] = (void *) ((void *) sm->shr - (void *) ssvm->sh);

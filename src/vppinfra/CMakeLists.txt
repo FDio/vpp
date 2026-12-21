@@ -168,6 +168,7 @@ set(VPPINFRA_HEADERS
   dlist.h
   dlmalloc.h
   elog.h
+  elog_shm.h
   error_bootstrap.h
   error.h
   fifo.h

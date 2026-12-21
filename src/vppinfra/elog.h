@@ -23,6 +23,7 @@
 #include <vppinfra/time.h>	/* for clib_cpu_time_now */
 #include <vppinfra/hash.h>
 #include <vppinfra/mhash.h>
+#include <vppinfra/elog_shm.h>
 
 typedef struct
 {
@@ -112,7 +113,7 @@ typedef struct
   /** Power of 2 number of elements in ring. */
   uword event_ring_size;
 
-  /** Vector of events (circular buffer).  Power of 2 size.
+  /** Events (circular buffer), event_ring_size elements.
       Used when events are being collected. */
   elog_event_t *event_ring;
 
@@ -148,6 +149,12 @@ typedef struct
 
   /** Vector of events converted to generic form after collection. */
   elog_event_t *events;
+
+  /** Segment shared with other processes, see elog_shm_enable (). */
+  elog_shm_header_t *shm;
+  int shm_fd;
+  u32 shm_names_bytes;
+  u32 shm_strings_full_offset;
 } elog_main_t;
 
 /** @brief Return number of events in the event-log buffer
@@ -215,8 +222,7 @@ elog_disable_after_events (elog_main_t * em, uword n)
 always_inline void
 elog_disable_trigger (elog_main_t * em)
 {
-  em->n_total_events_disable_limit =
-    em->n_total_events + vec_len (em->event_ring) / 2;
+  em->n_total_events_disable_limit = em->n_total_events + em->event_ring_size / 2;
 }
 
 /** @brief register an event type
@@ -281,7 +287,7 @@ elog_event_data_inline (elog_main_t * em,
     }
 
   ASSERT (track_index < vec_len (em->tracks));
-  ASSERT (is_pow2 (vec_len (em->event_ring)));
+  ASSERT (is_pow2 (em->event_ring_size));
 
   if (em->lock)
     ei = clib_atomic_fetch_add (&em->n_total_events, 1);
@@ -289,7 +295,7 @@ elog_event_data_inline (elog_main_t * em,
     ei = em->n_total_events++;
 
   ei &= em->event_ring_size - 1;
-  e = vec_elt_at_index (em->event_ring, ei);
+  e = em->event_ring + ei;
 
   e->time_cycles = cpu_time;
   e->event_type = type_index;
@@ -495,6 +501,17 @@ void unserialize_elog_main (serialize_main_t * m, va_list * va);
 void elog_init (elog_main_t * em, u32 n_events);
 void elog_alloc (elog_main_t * em, u32 n_events);
 void elog_resize (elog_main_t * em, u32 n_events);
+
+/** @brief move the event log to memory which other processes can map
+    @param emp elog_main_t ** the log, set to its copy in the shared memory
+    @param string_table_size uword bytes reserved for the string table
+    @return error, the log is unchanged then
+    @note must not run while other threads log events. The elog_main_t
+	  given is not used anymore, the caller frees it and logs to the
+	  new one. The ring can not be resized afterwards. shm_fd of the new
+	  elog_main_t is the file descriptor to map.
+*/
+clib_error_t *elog_shm_enable (elog_main_t **emp, uword string_table_size);
 
 #ifdef CLIB_UNIX
 always_inline clib_error_t *

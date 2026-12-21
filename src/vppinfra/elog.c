@@ -10,6 +10,8 @@
 #include <vppinfra/hash.h>
 #include <vppinfra/math.h>
 #include <vppinfra/lock.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 static inline void
 elog_lock (elog_main_t * em)
@@ -36,6 +38,96 @@ elog_event_data (elog_main_t * em,
   return elog_event_data_inline (em, type, track, cpu_time);
 }
 
+enum
+{
+  ELOG_SHM_MAX_TYPES = 1 << 16,
+  ELOG_SHM_MAX_TRACKS = 1 << 16,
+  ELOG_SHM_NAMES_SIZE = 16 << 20,
+};
+
+STATIC_ASSERT_SIZEOF (elog_event_t, sizeof (elog_shm_event_t));
+
+/* Returns the offset of the copy in the names area. The first name is the
+   one used when the area is full. */
+static u32
+elog_shm_add_name (elog_main_t *em, char *name)
+{
+  elog_shm_header_t *sh = em->shm;
+  u32 offset = em->shm_names_bytes;
+  uword len = strlen (name) + 1;
+
+  if (offset + len >= sh->names.size)
+    return 0;
+
+  clib_memcpy ((u8 *) sh + sh->names.offset + offset, name, len);
+  em->shm_names_bytes += len;
+  return offset;
+}
+
+static void
+elog_shm_add_type (elog_main_t *em, uword i)
+{
+  elog_shm_header_t *sh = em->shm;
+  elog_event_type_t *t = vec_elt_at_index (em->event_types, i);
+  elog_shm_type_t *st = (elog_shm_type_t *) ((u8 *) sh + sh->types.offset) + i;
+  u32 n_enum_strings = vec_len (t->enum_strings_vector);
+
+  if (i >= ELOG_SHM_MAX_TYPES)
+    return;
+
+  ASSERT (i == sh->n_types);
+
+  st->format = elog_shm_add_name (em, t->format);
+  st->format_args = elog_shm_add_name (em, t->format_args);
+
+  for (u32 j = 0; j < n_enum_strings; j++)
+    {
+      u32 offset = elog_shm_add_name (em, t->enum_strings_vector[j]);
+
+      if (offset == 0)
+	{
+	  n_enum_strings = 0;
+	  break;
+	}
+
+      if (j == 0)
+	st->enum_strings = offset;
+    }
+
+  st->n_enum_strings = n_enum_strings;
+  clib_atomic_store_rel_n (&sh->n_types, i + 1);
+}
+
+static void
+elog_shm_add_track (elog_main_t *em, uword i)
+{
+  elog_shm_header_t *sh = em->shm;
+  elog_shm_track_t *st = (elog_shm_track_t *) ((u8 *) sh + sh->tracks.offset) + i;
+
+  if (i >= ELOG_SHM_MAX_TRACKS)
+    return;
+
+  ASSERT (i == sh->n_tracks);
+
+  st->name = elog_shm_add_name (em, em->tracks[i].name);
+  clib_atomic_store_rel_n (&sh->n_tracks, i + 1);
+}
+
+static const char elog_shm_strings_full[] = "(string table full)";
+
+/* Strings have the same offsets as in the string table of elog_main_t. */
+static void
+elog_shm_add_string (elog_main_t *em, u32 offset, u8 *s, uword len)
+{
+  elog_shm_header_t *sh = em->shm;
+
+  ASSERT (offset == sh->strings_bytes);
+  ASSERT (offset + len < sh->strings.size);
+
+  clib_memcpy ((u8 *) sh + sh->strings.offset + offset, s, len);
+  clib_atomic_store_rel_n (&sh->strings_bytes, offset + len);
+}
+
 static void
 new_event_type (elog_main_t * em, uword i)
 {
@@ -47,6 +139,9 @@ new_event_type (elog_main_t * em, uword i)
 
   t->type_index_plus_one = i + 1;
   hash_set_mem (em->event_type_by_format, t->format, i);
+
+  if (em->shm)
+    elog_shm_add_type (em, i);
 }
 
 static uword
@@ -180,6 +275,9 @@ elog_track_register (elog_main_t * em, elog_track_t * t)
   t = em->tracks + l;
 
   t->name = (char *) format (0, "%s%c", t->name, 0);
+
+  if (em->shm)
+    elog_shm_add_track (em, l);
 
   elog_unlock (em);
 
@@ -455,14 +553,19 @@ elog_nsec_per_clock (elog_main_t * em)
 static void
 elog_alloc_internal (elog_main_t * em, u32 n_events, int free_ring)
 {
+  /* the ring of a shared log has a fixed size */
+  if (em->shm)
+    return;
+
   if (free_ring && em->event_ring)
-    vec_free (em->event_ring);
+    clib_mem_free (em->event_ring);
 
   /* Ring size must be a power of 2. */
   em->event_ring_size = n_events = max_pow2 (n_events);
 
-  vec_validate_aligned (em->event_ring, n_events, CLIB_CACHE_LINE_BYTES);
-  vec_set_len (em->event_ring, n_events);
+  em->event_ring =
+    clib_mem_alloc_aligned (n_events * sizeof (em->event_ring[0]), CLIB_CACHE_LINE_BYTES);
+  clib_memset (em->event_ring, 0, n_events * sizeof (em->event_ring[0]));
 }
 
 __clib_export void
@@ -499,6 +602,112 @@ elog_init (elog_main_t * em, u32 n_events)
   em->string_table_hash = hash_create_string (0, sizeof (uword));
 }
 
+#ifndef F_SEAL_FUTURE_WRITE
+#define F_SEAL_FUTURE_WRITE 0x0010
+#endif
+
+__clib_export clib_error_t *
+elog_shm_enable (elog_main_t **emp, uword string_table_size)
+{
+  elog_main_t *em = emp[0];
+  uword page_size = clib_mem_get_page_size (), offset;
+  elog_shm_header_t h = {
+    .magic = ELOG_SHM_MAGIC,
+    .version = ELOG_SHM_VERSION,
+    .ring_size = em->event_ring_size,
+    .ring.size = em->event_ring_size * sizeof (elog_event_t),
+    .types.size = ELOG_SHM_MAX_TYPES * sizeof (elog_shm_type_t),
+    .tracks.size = ELOG_SHM_MAX_TRACKS * sizeof (elog_shm_track_t),
+    .names.size = ELOG_SHM_NAMES_SIZE,
+    .strings.size = string_table_size,
+    .init_time_cpu = em->init_time.cpu,
+    .init_time_os_nsec = em->init_time.os_nsec,
+    .seconds_per_clock = em->cpu_timer.seconds_per_clock,
+  };
+  elog_shm_area_t em_area = { .size = sizeof (elog_main_t) };
+  elog_shm_area_t *areas[] = { &em_area, &h.ring, &h.types, &h.tracks, &h.names, &h.strings };
+  elog_shm_header_t *sh;
+  elog_event_t *ring;
+  int fd;
+
+  if (em->shm)
+    return clib_error_return (0, "event log is already shared");
+
+  if (em->event_ring_size == 0)
+    return clib_error_return (0, "event log has no ring");
+
+  /* string offsets in events are 32 bit */
+  if (string_table_size < page_size || string_table_size > 1ULL << 32)
+    return clib_error_return (0, "string table size out of range");
+
+  if (vec_len (em->string_table) + sizeof (elog_shm_strings_full) >= string_table_size)
+    return clib_error_return (0, "string table size is too small");
+
+  offset = round_pow2 (sizeof (h), page_size);
+
+  for (u32 i = 0; i < ARRAY_LEN (areas); i++)
+    {
+      areas[i]->offset = offset;
+      areas[i]->size = round_pow2 (areas[i]->size, page_size);
+      offset += areas[i]->size;
+    }
+
+  h.size = offset;
+  h.n_total_events_offset = em_area.offset + STRUCT_OFFSET_OF (elog_main_t, n_total_events);
+
+  fd = clib_mem_vm_create_fd (CLIB_MEM_PAGE_SZ_DEFAULT, "elog");
+  if (fd == CLIB_MEM_ERROR)
+    return clib_error_return (0, "memfd: %U", format_clib_error, clib_mem_get_last_error ());
+
+  /* pages of the areas are allocated when they are first written */
+  if (ftruncate (fd, h.size) < 0)
+    {
+      close (fd);
+      return clib_error_return_unix (0, "ftruncate");
+    }
+
+  sh = clib_mem_vm_map_shared (0, h.size, fd, 0, "elog");
+  if (sh == CLIB_MEM_VM_MAP_FAILED)
+    {
+      close (fd);
+      return clib_error_return (0, "mmap: %U", format_clib_error, clib_mem_get_last_error ());
+    }
+
+#ifdef F_ADD_SEALS
+  /* other processes can only read, older kernels do not know the seal */
+  fcntl (fd, F_ADD_SEALS, F_SEAL_GROW | F_SEAL_FUTURE_WRITE);
+#endif
+
+  sh[0] = h;
+  ring = (elog_event_t *) ((u8 *) sh + sh->ring.offset);
+  clib_memcpy (ring, em->event_ring, sh->ring.size);
+  clib_mem_free (em->event_ring);
+
+  /* The event counter has to be in the shared memory and loggers find it in
+     elog_main_t, so all of it moves there. */
+  em = (elog_main_t *) ((u8 *) sh + em_area.offset);
+  em[0] = emp[0][0];
+  emp[0] = em;
+
+  em->event_ring = ring;
+  em->shm = sh;
+  em->shm_fd = fd;
+  em->shm_names_bytes = 0;
+  elog_shm_add_name (em, "?");
+
+  for (uword i = 0; i < vec_len (em->event_types); i++)
+    elog_shm_add_type (em, i);
+
+  for (uword i = 0; i < vec_len (em->tracks); i++)
+    elog_shm_add_track (em, i);
+
+  if (vec_len (em->string_table))
+    elog_shm_add_string (em, 0, (u8 *) em->string_table, vec_len (em->string_table));
+
+  em->shm_strings_full_offset = elog_string (em, "%s", elog_shm_strings_full);
+  return 0;
+}
+
 /* Returns number of events in ring and start index. */
 static uword
 elog_event_range (elog_main_t * em, uword * lo)
@@ -531,7 +740,7 @@ elog_peek_events (elog_main_t * em)
   for (i = 0; i < n; i++)
     {
       vec_add2 (es, e, 1);
-      f = vec_elt_at_index (em->event_ring, j);
+      f = em->event_ring + j;
       e[0] = f[0];
 
       /* Convert absolute time from cycles to seconds from start. */
@@ -579,7 +788,18 @@ elog_string (elog_main_t * em, char *fmt, ...)
   /* We don't, so add it. */
 
   offset = vec_len (em->string_table);
+
+  /* the string table of a shared log does not grow beyond what is reserved */
+  if (em->shm && offset + vec_len (em->string_table_tmp) >= em->shm->strings.size)
+    {
+      elog_unlock (em);
+      return em->shm_strings_full_offset;
+    }
+
   vec_append (em->string_table, em->string_table_tmp);
+
+  if (em->shm)
+    elog_shm_add_string (em, offset, em->string_table_tmp, vec_len (em->string_table_tmp));
 
   hash_set_mem (em->string_table_hash, em->string_table_tmp, offset);
 
