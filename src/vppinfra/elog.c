@@ -456,13 +456,14 @@ static void
 elog_alloc_internal (elog_main_t * em, u32 n_events, int free_ring)
 {
   if (free_ring && em->event_ring)
-    vec_free (em->event_ring);
+    clib_mem_free (em->event_ring);
 
   /* Ring size must be a power of 2. */
   em->event_ring_size = n_events = max_pow2 (n_events);
 
-  vec_validate_aligned (em->event_ring, n_events, CLIB_CACHE_LINE_BYTES);
-  vec_set_len (em->event_ring, n_events);
+  em->event_ring =
+    clib_mem_alloc_aligned (n_events * sizeof (em->event_ring[0]), CLIB_CACHE_LINE_BYTES);
+  clib_memset (em->event_ring, 0, n_events * sizeof (em->event_ring[0]));
 }
 
 __clib_export void
@@ -531,7 +532,7 @@ elog_peek_events (elog_main_t * em)
   for (i = 0; i < n; i++)
     {
       vec_add2 (es, e, 1);
-      f = vec_elt_at_index (em->event_ring, j);
+      f = em->event_ring + j;
       e[0] = f[0];
 
       /* Convert absolute time from cycles to seconds from start. */

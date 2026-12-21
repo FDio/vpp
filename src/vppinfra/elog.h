@@ -112,7 +112,7 @@ typedef struct
   /** Power of 2 number of elements in ring. */
   uword event_ring_size;
 
-  /** Vector of events (circular buffer).  Power of 2 size.
+  /** Events (circular buffer), event_ring_size elements.
       Used when events are being collected. */
   elog_event_t *event_ring;
 
@@ -215,8 +215,7 @@ elog_disable_after_events (elog_main_t * em, uword n)
 always_inline void
 elog_disable_trigger (elog_main_t * em)
 {
-  em->n_total_events_disable_limit =
-    em->n_total_events + vec_len (em->event_ring) / 2;
+  em->n_total_events_disable_limit = em->n_total_events + em->event_ring_size / 2;
 }
 
 /** @brief register an event type
@@ -281,7 +280,7 @@ elog_event_data_inline (elog_main_t * em,
     }
 
   ASSERT (track_index < vec_len (em->tracks));
-  ASSERT (is_pow2 (vec_len (em->event_ring)));
+  ASSERT (is_pow2 (em->event_ring_size));
 
   if (em->lock)
     ei = clib_atomic_fetch_add (&em->n_total_events, 1);
@@ -289,7 +288,7 @@ elog_event_data_inline (elog_main_t * em,
     ei = em->n_total_events++;
 
   ei &= em->event_ring_size - 1;
-  e = vec_elt_at_index (em->event_ring, ei);
+  e = em->event_ring + ei;
 
   e->time_cycles = cpu_time;
   e->event_type = type_index;
