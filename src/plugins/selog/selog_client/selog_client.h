@@ -5,6 +5,9 @@
 #ifndef __included_selog_client_h__
 #define __included_selog_client_h__
 
+/* Deprecated, vpp shares its event log through the event-logger socket and
+   src/tools/elog_client reads it. */
+
 #include <stdint.h>
 #include <stddef.h>
 

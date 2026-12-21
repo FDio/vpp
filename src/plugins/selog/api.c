@@ -28,6 +28,8 @@ vl_api_selog_get_shm_t_handler (vl_api_selog_get_shm_t *mp)
 
   if ((file_index = vl_api_registration_file_index (reg)) == VL_API_INVALID_FI)
     rv = VNET_API_ERROR_UNIMPLEMENTED;
+  else if (sm->shr == 0)
+    rv = VNET_API_ERROR_FEATURE_DISABLED;
 
   REPLY_MACRO_END (VL_API_SELOG_GET_SHM_REPLY);
   if (rv == 0)

@@ -4,6 +4,8 @@ maintainer: Mohammed Hawari <mohammed@hawari.fr>
 
 description: |-
        This plugin implements elog in shared memory over ssvm.
+       It is deprecated, the event-logger socket of vpp and the
+       elog_client tool replace it.
 
 state: experimental
 properties: [CLI, API, MULTITHREAD]

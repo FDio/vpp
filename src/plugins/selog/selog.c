@@ -19,6 +19,13 @@ selog_init (vlib_main_t *vm)
   uword n_entries = old_em->event_ring_size;
   int rv;
 
+  /* the event-logger socket replaces this plugin */
+  if (old_em->shm)
+    {
+      sm->em = old_em;
+      return 0;
+    }
+
   if (sm->config.ssvm_name == 0)
     sm->config.ssvm_name =
       (u8 *) format (0, "%s%c", SELOG_DEFAULT_SSVM_NAME, 0);
@@ -75,6 +82,6 @@ VLIB_CONFIG_FUNCTION (selog_config, "selog");
 
 VLIB_PLUGIN_REGISTER () = {
   .version = VPP_BUILD_VER,
-  .description = "sFlow random packet sampling",
+  .description = "Shared event log (deprecated, use the event-logger socket)",
 };
 selog_main_t selog_main;
