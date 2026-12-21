@@ -31,6 +31,7 @@ typedef enum http1_chunked_state_ : u8
   CHUNK_DONE,
   CHUNK_INVALID,
   CHUNK_TOO_LARGE,
+  CHUNK_TRAILERS_TOO_LARGE,
 } http1_chunked_state_t;
 
 static_always_inline int
@@ -78,6 +79,11 @@ http1_chunked_decode (http1_chunked_decoder_t *decoder, const u8 *src, u32 len, 
 	  result = HTTP1_CHUNKED_TOO_LARGE;
 	  break;
 	}
+      if (decoder->state == CHUNK_TRAILERS_TOO_LARGE)
+	{
+	  result = HTTP1_CHUNKED_TRAILERS_TOO_LARGE;
+	  break;
+	}
       if (decoder->state == CHUNK_DATA)
 	{
 	  if (!decoder->chunk_bytes_left)
@@ -96,9 +102,9 @@ http1_chunked_decode (http1_chunked_decoder_t *decoder, const u8 *src, u32 len, 
 						      HTTP1_CHUNKED_MAX_LINE_SIZE;
       if (decoder->syntax_bytes == limit)
 	{
-	  decoder->state = CHUNK_TOO_LARGE;
-	  result = HTTP1_CHUNKED_TOO_LARGE;
-	  break;
+	  decoder->state =
+	    decoder->state >= CHUNK_TRAILER_FIRST ? CHUNK_TRAILERS_TOO_LARGE : CHUNK_TOO_LARGE;
+	  continue;
 	}
       decoder->syntax_bytes++;
       c = src[offset];

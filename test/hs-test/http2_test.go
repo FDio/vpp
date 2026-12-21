@@ -9,8 +9,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -29,7 +31,7 @@ func init() {
 		Http2ServerMemLeakTest, Http2ClientGetTest, Http2ClientPostTest, Http2ClientPostPtrTest, Http2ClientGetRepeatTest,
 		Http2ClientMultiplexingTest, Http2ClientH2cTest, Http2ClientContinuationH2cTest, Http2ClientNoContentLengthTest, Http2ServerExtraDataTest,
 		Http2ClientMemLeakTest, Http2ClientClosedHeadersTest, Http2ServerDeferredCleanupTest,
-		Htttp2TlsNoAlpnTest, Http2TcpClientCloseDuringHandshakeTest,
+		Htttp2TlsNoAlpnTest, Http2TcpClientCloseDuringHandshakeTest, Http2ClientInvalidPrefaceTest, Http2ClientCloseBeforeSettingsTest,
 		Http2PseudoHeadersTest, Http2ResponsePseudoHeadersTest, Http2MethodsTest, Http2MethodsClientTest,
 		Http2HeadClientReuseTest, Http2InterimResponsesTest, Http2HeadContentLengthTest,
 		Http2ExpectContinueClientTest, Http2ExpectContinueServerTest, Http2ExpectContinueServerLifecycleTest,
@@ -38,7 +40,7 @@ func init() {
 		Http2ServerStreamingBodyTest, Http2ServerStreamingPaddingTest,
 		Http2ServerStreamingMultiplexingTest, Http2ServerStreamingLengthTest,
 		Http2ServerStreamingRejectedTest, Http2RefusedHeadersTest, Http2ContinuationTooLargeTest, Http2InitialSettingsWindowTest,
-		Http2GoAwayDrainPeerFinTest,
+		Http2GoAwayDrainPeerFinTest, Http2GoAwayReceivedTest, Http2PeerStreamLimitTest,
 		Http2ClientStreamingTxTest, Http2ClientStreamingTxWindowTest,
 		Http2ClientPutStreamingTest, Http2ClientPutRedirectTest, Http2ServerStreamingTxTest,
 		Http2ServerStreamingTxWindowTest, Http2ServerStreamingTxEOFWindowTest, Http2ClientStreamingTxReplyTest,
@@ -46,7 +48,7 @@ func init() {
 		Http2ClientQueuedRequestAfterResetTest, Http2ClientQueuedRequestAfterUploadTest, Http2ClientQueuedRequestFlushTest,
 		Http2ClientQueuedRequestAfterCancelTest,
 		Http2ClientStreamingTxCancelTest,
-		Http2ClientStreamingTxContinuationTest, Http2ServerStreamingTxResetTest,
+		Http2ClientStreamingTxContinuationTest, Http2ServerStreamingTxResetTest, Http2InvalidStreamFrameStatsTest,
 		Http2StreamingTxTlsTest, Http2ServerStreamingTxExchangeTest,
 		Http2ClientTrailersTest, Http2ClientEmptyTrailersRepeatTest, Http2ServerTrailersTest, Http2TrailerErrorsTest,
 		Http2StreamingInteropTest, Http2ServerStreamingInteropTest, Http2ClientTrailerAbortTest)
@@ -80,6 +82,151 @@ func Http2TcpClientCloseDuringHandshakeTest(s *Http2Suite) {
 	o = vpp.Vppctl("show session verbose 2")
 	Log(o)
 	AssertContains(o, "Thread 0: active sessions 2", "http sessions not cleanup")
+}
+
+func Http2ClientInvalidPrefaceTest(s *Http2Suite) {
+	vpp := s.Containers.Vpp.VppInstance
+	listener, _ := httpExpectListen(s.HostAddr(), "", false)
+	defer listener.Close()
+	done := httpExpectTCPPeer(listener, func(conn net.Conn) error {
+		preface := make([]byte, len(http2.ClientPreface))
+		if _, err := io.ReadFull(conn, preface); err != nil {
+			return err
+		}
+		if string(preface) != http2.ClientPreface {
+			return fmt.Errorf("unexpected client preface %q", preface)
+		}
+		framer := http2.NewFramer(conn, conn)
+		if err := framer.WritePing(false, [8]byte{}); err != nil {
+			return err
+		}
+		for {
+			frame, err := framer.ReadFrame()
+			if err != nil {
+				return err
+			}
+			if goaway, ok := frame.(*http2.GoAwayFrame); ok {
+				if goaway.ErrCode != http2.ErrCodeProtocol {
+					return fmt.Errorf("unexpected GOAWAY code %s", goaway.ErrCode)
+				}
+				return nil
+			}
+		}
+	})
+	output := vpp.Vppctl("http client http2 timeout 5 uri http://%s/", listener.Addr())
+	AssertNil(<-done)
+	AssertContains(output, "failed to connect")
+	stats := vpp.Vppctl("show http stats version 2")
+	AssertEqual(1, HttpStatTotal(stats, "connections setup failed HTTP"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "connections protocol error"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "goaway sent PROTOCOL_ERROR"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "connections established"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "connections closed"), stats)
+}
+
+func Http2ClientCloseBeforeSettingsTest(s *Http2Suite) {
+	vpp := s.Containers.Vpp.VppInstance
+	sessionBaseline := vpp.Vppctl("show session")
+	poolCapacity := regexp.MustCompile(`(?m)/\d+\r?$`)
+	contextCounts := func() string {
+		return poolCapacity.ReplaceAllString(vpp.Vppctl("show http"), "")
+	}
+	contextBaseline := contextCounts()
+	var settings bytes.Buffer
+	AssertNil(http2.NewFramer(&settings, nil).WriteSettings(http2.Setting{ID: http2.SettingMaxConcurrentStreams, Val: 1}))
+	for _, tc := range []struct {
+		name        string
+		settings    []byte
+		established int
+		resets      int
+		timeouts    int
+	}{
+		{name: "FIN without SETTINGS"},
+		{name: "FIN with truncated SETTINGS", settings: settings.Bytes()[:settings.Len()-1]},
+		{name: "reset without SETTINGS", resets: 1},
+		{name: "timeout without SETTINGS", timeouts: 1},
+		{name: "FIN with complete SETTINGS", settings: settings.Bytes(), established: 1},
+	} {
+		By(tc.name)
+		listener, _ := httpExpectListen(s.HostAddr(), "", false)
+		defer listener.Close()
+		done := httpExpectTCPPeer(listener, func(conn net.Conn) error {
+			preface := make([]byte, len(http2.ClientPreface))
+			if _, err := io.ReadFull(conn, preface); err != nil {
+				return err
+			}
+			if string(preface) != http2.ClientPreface {
+				return fmt.Errorf("unexpected client preface %q", preface)
+			}
+			if _, err := http2.NewFramer(nil, conn).ReadFrame(); err != nil {
+				return err
+			}
+
+			tcp := conn.(*net.TCPConn)
+			switch {
+			case tc.resets != 0:
+				return tcp.SetLinger(0)
+			case tc.timeouts != 0:
+				// Keep the peer silent until VPP sends FIN on timeout.
+				if _, err := io.Copy(io.Discard, tcp); err != nil {
+					return err
+				}
+				return tcp.SetLinger(0)
+			}
+
+			// Cork the write so SETTINGS and FIN reach VPP together.
+			raw, err := tcp.SyscallConn()
+			if err != nil {
+				return err
+			}
+			var sockErr error
+			if err := raw.Control(func(fd uintptr) {
+				sockErr = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_TCP, syscall.TCP_CORK, 1)
+			}); err != nil {
+				return err
+			}
+			if sockErr != nil {
+				return sockErr
+			}
+			if _, err := conn.Write(tc.settings); err != nil {
+				return err
+			}
+			if err := tcp.CloseWrite(); err != nil {
+				return err
+			}
+			_, err = io.Copy(io.Discard, conn)
+			return err
+		})
+		client := "http cli client http2 wait-for-close"
+		if tc.timeouts != 0 {
+			// The CLI retains the fractional timeout, while HTTP uses whole seconds.
+			client = "http client http2 timeout 2.75"
+		}
+		output := vpp.Vppctl("%s uri http://%s/", client, listener.Addr())
+		AssertNil(<-done)
+		if tc.established == 0 {
+			AssertContains(output, "failed to connect")
+		} else {
+			AssertContains(output, "transport closed")
+		}
+		Eventually(func() string { return vpp.Vppctl("show session") }, defaultHttpTimeout, 100*time.Millisecond).
+			Should(Equal(sessionBaseline))
+		stats := vpp.Vppctl("show http stats version 2")
+		AssertEqual(1-tc.established, HttpStatTotal(stats, "connections setup failed HTTP"), stats)
+		AssertEqual(tc.established, HttpStatTotal(stats, "connections established"), stats)
+		AssertEqual(tc.established, HttpStatTotal(stats, "connections closed"), stats)
+		AssertEqual(tc.resets, HttpStatTotal(stats, "connections reset by peer"), stats)
+		AssertEqual(tc.timeouts, HttpStatTotal(stats, "connections idle timeout"), stats)
+		AssertEqual(0, HttpStatTotal(stats, "connections setup failed transport"), stats)
+		AssertEqual(0, HttpStatTotal(stats, "connections protocol error"), stats)
+		AssertEmpty(vpp.Vppctl("clear http stats"))
+	}
+
+	// The next connect reaps postponed half-open contexts. An unroutable
+	// destination makes this attempt release its own context synchronously.
+	AssertContains(vpp.Vppctl("http cli client http2 uri http://198.51.100.1/no/route"), "failed to connect")
+	Eventually(contextCounts, defaultHttpTimeout, 100*time.Millisecond).
+		Should(Equal(contextBaseline), "each worker must release the contexts allocated for the client connections")
 }
 
 func Http2TcpGetTest(s *Http2Suite) {
@@ -281,18 +428,18 @@ func Http2CliTlsTest(s *VethsSuite) {
 
 	o = s.Containers.ClientVpp.VppInstance.Vppctl("show http stats")
 	Log(o)
-	AssertContains(o, "1 connections established")
-	AssertContains(o, "1 requests sent")
-	AssertContains(o, "1 responses received")
-	AssertContains(o, "1 application streams opened")
-	AssertContains(o, "1 application streams closed")
+	AssertEqual(1, HttpStatTotal(o, "connections established"))
+	AssertEqual(1, HttpStatTotal(o, "requests sent"))
+	AssertEqual(1, HttpStatTotal(o, "responses received"))
+	AssertEqual(1, HttpStatTotal(o, "application streams opened"))
+	AssertEqual(1, HttpStatTotal(o, "application streams closed"))
 	o = s.Containers.ServerVpp.VppInstance.Vppctl("show http stats")
 	Log(o)
-	AssertContains(o, "2 connections accepted")
-	AssertContains(o, "2 requests received")
-	AssertContains(o, "2 responses sent")
-	AssertContains(o, "2 application streams opened")
-	AssertContains(o, "2 application streams closed")
+	AssertEqual(2, HttpStatTotal(o, "connections accepted"))
+	AssertEqual(2, HttpStatTotal(o, "requests received"))
+	AssertEqual(2, HttpStatTotal(o, "responses sent"))
+	AssertEqual(2, HttpStatTotal(o, "application streams opened"))
+	AssertEqual(2, HttpStatTotal(o, "application streams closed"))
 	httpCliMethodsEndToEnd(s.Containers.ClientVpp.VppInstance, uri, "")
 }
 
@@ -472,7 +619,7 @@ func Http2ClientClosedHeadersTest(s *Http2Suite) {
 	output := vpp.Vppctl("http client http2 repeat 2 timeout 5 uri http://" + address + "/")
 	Log(output)
 	AssertContains(output, "2 request(s)")
-	AssertNotContains(vpp.Vppctl("show http stats"), "connections protocol error")
+	AssertEqual(0, HttpStatTotal(vpp.Vppctl("show http stats"), "connections protocol error"))
 	<-done
 }
 
@@ -509,7 +656,7 @@ func Http2ClientNoContentLengthTest(s *Http2Suite) {
 	AssertContains(o, "hello")
 	o = vpp.Vppctl("show http stats")
 	Log(o)
-	AssertNotContains(o, "connections protocol error")
+	AssertEqual(0, HttpStatTotal(o, "connections protocol error"))
 }
 
 // A wire peer honors both flow-control windows, so bodies larger than the VPP
@@ -798,7 +945,7 @@ func Http2ClientStreamingBodyTest(s *Http2Suite) {
 		AssertNil(<-done)
 		AssertNil(l.Close())
 	}
-	AssertNotContains(s.Containers.Vpp.VppInstance.Vppctl("show http stats"), "connections protocol error")
+	AssertEqual(0, HttpStatTotal(s.Containers.Vpp.VppInstance.Vppctl("show http stats"), "connections protocol error"))
 }
 
 func Http2ClientTrailersTest(s *Http2Suite) {
@@ -986,7 +1133,7 @@ func http2ServerStreamingInterop(s *Http2Suite, bodies ...string) {
 		}}
 	client := &http.Client{Transport: transport, Timeout: 8 * time.Second}
 	httpServerStreamingInterop(client, 2, "http://"+address, bodies...)
-	AssertContains(s.Containers.Vpp.VppInstance.Vppctl("show http stats"), "1 connections accepted")
+	AssertEqual(1, HttpStatTotal(s.Containers.Vpp.VppInstance.Vppctl("show http stats"), "connections accepted"))
 }
 
 func Http2StreamingExchangeMWTest(s *Http2Suite) {
@@ -1037,8 +1184,9 @@ func Http2ServerTrailersTest(s *Http2Suite) {
 }
 
 func Http2TrailerErrorsTest(s *Http2Suite) {
+	vpp := s.Containers.Vpp.VppInstance
 	address := net.JoinHostPort(s.VppAddr(), s.Ports.Port1)
-	AssertEmpty(s.Containers.Vpp.VppInstance.Vppctl("http cli server fifo-size 4 uri http://" + address))
+	AssertEmpty(vpp.Vppctl("http cli server fifo-size 4 uri http://" + address))
 	for _, tc := range []struct {
 		name           string
 		end            bool
@@ -1095,6 +1243,11 @@ func Http2TrailerErrorsTest(s *Http2Suite) {
 		}
 		AssertNil(p.conn.Close())
 	}
+	stats := vpp.Vppctl("show http stats version 2")
+	AssertEqual(3, HttpStatTotal(stats, "streams protocol error"), stats)
+	AssertEqual(3, HttpStatTotal(stats, "streams reset by protocol"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "connections protocol error"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "header limit rejections"), stats)
 }
 
 func Http2RefusedHeadersTest(s *Http2Suite) {
@@ -1187,15 +1340,24 @@ func Http2RefusedHeadersTest(s *Http2Suite) {
 		_, status, err = p.response(5)
 		AssertNil(err)
 		AssertEqual("200", status)
-		AssertContains(vpp.Vppctl("show http stats"), "\n 2 application streams opened")
+		stats := vpp.Vppctl("show http stats version 2")
+		AssertEqual(2, HttpStatTotal(stats, "application streams opened"), stats)
+		AssertEqual(1, HttpStatTotal(stats, "peer streams refused"), stats)
+		AssertEqual(1, HttpStatTotal(stats, "rst stream frames sent"), stats)
+		AssertEqual(1, HttpStatTotal(stats, "rst stream sent REFUSED_STREAM"), stats)
+		AssertEqual(0, HttpStatTotal(stats, "streams reset by protocol"), stats)
+		AssertEqual(0, HttpStatTotal(stats, "stream opens blocked by peer limit"), stats)
+		AssertNotContains(stats, "control streams opened")
+		AssertEqual(1, HttpStatTotal(vpp.Vppctl("show http stats"), "peer streams refused"))
 		AssertNil(conn.Close())
 	}
 }
 
 func Http2ContinuationTooLargeTest(s *Http2Suite) {
+	vpp := s.Containers.Vpp.VppInstance
 	address := net.JoinHostPort(s.VppAddr(), s.Ports.Port1)
 	// 4 KB fifos limit the header list to 2 KB
-	AssertEmpty(s.Containers.Vpp.VppInstance.Vppctl("http cli server fifo-size 4 uri http://" + address))
+	AssertEmpty(vpp.Vppctl("http cli server fifo-size 4 uri http://" + address))
 	p := http2RxConnect(address)
 	defer p.conn.Close()
 	AssertNil(p.framer.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, EndStream: true,
@@ -1214,6 +1376,27 @@ func Http2ContinuationTooLargeTest(s *Http2Suite) {
 		_, err = p.control(frame)
 		AssertNil(err)
 	}
+	stats := vpp.Vppctl("show http stats version 2")
+	AssertEqual(1, HttpStatTotal(stats, "header limit rejections"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "connections protocol error"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "goaway sent COMPRESSION_ERROR"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "requests received"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "responses sent"), stats)
+
+	By("rejecting a fragmented block that exceeds the decoded limit")
+	decoded := http2RxConnect(address)
+	defer decoded.conn.Close()
+	fields := append(http2RxRequest(address, "GET"), hpack.HeaderField{Name: "x-large", Value: strings.Repeat("a", 2500)})
+	AssertNil(decoded.headers(1, fields, true, true))
+	_, status, err := decoded.response(1)
+	AssertNil(err)
+	AssertEqual("431", status)
+
+	stats = vpp.Vppctl("show http stats version 2")
+	AssertEqual(2, HttpStatTotal(stats, "header limit rejections"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "requests received"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "responses sent"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "responses sent 4xx"), stats)
 }
 
 func Http2GoAwayDrainPeerFinTest(s *Http2Suite) {
@@ -1254,9 +1437,140 @@ func Http2GoAwayDrainPeerFinTest(s *Http2Suite) {
 	Eventually(func() string {
 		return vpp.Vppctl("show session")
 	}, defaultHttpTimeout, 100*time.Millisecond).Should(Equal(baseline))
-	stats := vpp.Vppctl("show http stats")
-	AssertEqual(1, httpStatTotal(stats, "connections protocol error"), stats)
-	AssertEqual(0, httpStatTotal(stats, "connections timeout"), stats)
+	stats := vpp.Vppctl("show http stats version 2")
+	AssertEqual(1, HttpStatTotal(stats, "connections protocol error"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "goaway frames sent"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "goaway sent FRAME_SIZE_ERROR"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "connections timeout"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "connections accepted"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "connections closed"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "connections transport closed"), stats)
+
+	By("closing a healthy connection from the peer")
+	peer := http2RxConnect(address)
+	defer peer.conn.Close()
+	fields := http2RxRequest(address, "GET")
+	fields[3].Value = "/version.json"
+	AssertNil(peer.headers(1, fields, true, false))
+	_, status, err := peer.response(1)
+	AssertNil(err)
+	AssertEqual("200", status)
+	AssertNil(peer.conn.SetReadDeadline(time.Now().Add(defaultHttpTimeout)))
+	AssertNil(peer.conn.(*net.TCPConn).CloseWrite())
+	_, err = io.Copy(io.Discard, peer.conn)
+	AssertNil(err)
+	Eventually(func() string { return vpp.Vppctl("show session") }, defaultHttpTimeout, 100*time.Millisecond).
+		Should(Equal(baseline))
+	stats = vpp.Vppctl("show http stats version 2")
+	AssertEqual(2, HttpStatTotal(stats, "connections closed"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "connections transport closed"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "connections reset by peer"), stats)
+}
+
+func Http2GoAwayReceivedTest(s *Http2Suite) {
+	vpp := s.Containers.Vpp.VppInstance
+	address := net.JoinHostPort(s.VppAddr(), s.Ports.Port1)
+	AssertEmpty(vpp.Vppctl("http cli server uri http://" + address))
+	p := http2RxConnect(address)
+	defer p.conn.Close()
+
+	AssertNil(p.framer.WriteGoAway(0, http2.ErrCodeNo, nil))
+	// A PING ACK proves the preceding GOAWAY has been processed.
+	AssertNil(p.framer.WritePing(false, [8]byte{1}))
+	for {
+		frame, err := p.framer.ReadFrame()
+		AssertNil(err)
+		if ping, ok := frame.(*http2.PingFrame); ok && ping.IsAck() {
+			AssertEqual([8]byte{1}, ping.Data)
+			break
+		}
+		_, err = p.control(frame)
+		AssertNil(err)
+	}
+	stats := vpp.Vppctl("show http stats version 2")
+	AssertEqual(1, HttpStatTotal(stats, "goaway frames received"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "goaway received NO_ERROR"), stats)
+	AssertNotContains(stats, "goaway received PROTOCOL_ERROR")
+
+	AssertNil(p.framer.WriteGoAway(0, http2.ErrCodeProtocol, nil))
+	_, err := p.framer.ReadFrame()
+	AssertEqual(io.EOF, err)
+	stats = vpp.Vppctl("show http stats version 2")
+	AssertEqual(2, HttpStatTotal(stats, "goaway frames received"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "goaway received PROTOCOL_ERROR"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "goaway frames sent"), stats)
+
+	unknown := http2RxConnect(address)
+	defer unknown.conn.Close()
+	// A peer can send a value used internally by VPP. On the wire it is unknown.
+	AssertNil(unknown.framer.WriteGoAway(0, http2.ErrCode(0xfffffffe), nil))
+	for {
+		frame, err := unknown.framer.ReadFrame()
+		if err != nil {
+			AssertEqual(io.EOF, err)
+			break
+		}
+		handled, err := unknown.control(frame)
+		AssertNil(err)
+		AssertEqual(true, handled, fmt.Sprintf("unexpected frame before EOF %T", frame))
+	}
+	stats = vpp.Vppctl("show http stats version 2")
+	AssertEqual(3, HttpStatTotal(stats, "goaway frames received"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "goaway received UNKNOWN"), stats)
+	stats = vpp.Vppctl("show http stats")
+	AssertEqual(3, HttpStatTotal(stats, "goaway frames received"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "goaway received UNKNOWN"), stats)
+
+	var workers uint64
+	for thread := range s.CpusPerVppContainer {
+		stats := vpp.Vppctl("show http stats version 2 thread %d", thread)
+		values := StatTableValues(stats, "goaway received UNKNOWN")
+		AssertEqual(2, len(values), stats)
+		AssertEqual(uint64(1), values[0], stats)
+		workers += values[1]
+	}
+	AssertEqual(uint64(1), workers)
+	AssertNotContains(vpp.Vppctl("show http stats version 1"), "goaway frames received")
+	AssertNotContains(vpp.Vppctl("show http stats version 3"), "goaway received UNKNOWN")
+	AssertEmpty(vpp.Vppctl("clear http stats"))
+	stats = vpp.Vppctl("show http stats version 2")
+	AssertEqual(0, HttpStatTotal(stats, "goaway frames received"), stats)
+	AssertNotContains(stats, "goaway received UNKNOWN")
+}
+
+func Http2PeerStreamLimitTest(s *Http2Suite) {
+	vpp := s.Containers.Vpp.VppInstance
+	listener, _ := httpExpectListen(s.HostAddr(), "", false)
+	defer listener.Close()
+	release := make(chan struct{})
+	done := httpExpectTCPPeer(listener, func(conn net.Conn) error {
+		preface := make([]byte, len(http2.ClientPreface))
+		if _, err := io.ReadFull(conn, preface); err != nil {
+			return err
+		}
+		framer := http2.NewFramer(conn, conn)
+		if err := framer.WriteSettings(http2.Setting{ID: http2.SettingMaxConcurrentStreams, Val: 1}); err != nil {
+			return err
+		}
+		<-release
+		return nil
+	})
+	output := vpp.Vppctl("http client http2 streams 2 repeat 2 timeout 5 uri http://%s/", listener.Addr())
+	close(release)
+	AssertNil(<-done)
+	AssertContains(output, "max streams hit")
+	stats := vpp.Vppctl("show http stats version 2")
+	AssertEqual(1, HttpStatTotal(stats, "stream opens blocked by peer limit"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "peer streams refused"), stats)
+	workers := uint64(0)
+	for thread := range s.CpusPerVppContainer {
+		stats := vpp.Vppctl("show http stats version 2 thread %d", thread)
+		values := StatTableValues(stats, "stream opens blocked by peer limit")
+		AssertEqual(2, len(values), stats)
+		AssertEqual(uint64(1), values[0], stats)
+		workers += values[1]
+	}
+	AssertEqual(uint64(1), workers)
 }
 
 // Wait for the peer's SETTINGS and its ACK while withholding our ACK.
@@ -1462,6 +1776,7 @@ func Http2ClientKnownLengthFinalResetTest(s *Http2Suite) {
 	vpp := s.Containers.Vpp.VppInstance
 	file := "/tmp/http2-reset-upload.txt"
 	AssertNil(vpp.Container.CreateFile(file, strings.Repeat("upload", 10000)))
+	var responseBytes, responseBodies int
 	for _, tc := range []struct{ status, body string }{
 		{"411", ""}, {"411", "request-rejected"}, {"200", "request-complete"},
 	} {
@@ -1503,9 +1818,18 @@ func Http2ClientKnownLengthFinalResetTest(s *Http2Suite) {
 			AssertContains(output, "response code: 411")
 		} else {
 			AssertEqual(body, strings.TrimSpace(output))
+			responseBytes += len(body)
+			responseBodies++
 		}
 		AssertNotContains(output, "transport closed")
 	}
+	stats := vpp.Vppctl("show http stats version 2")
+	AssertEqual(0, HttpStatTotal(stats, "request body bytes sent"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "completed request bodies sent"), stats)
+	AssertEqual(3, HttpStatTotal(stats, "aborted request bodies sent"), stats)
+	AssertEqual(responseBytes, HttpStatTotal(stats, "response body bytes received"), stats)
+	AssertEqual(responseBodies, HttpStatTotal(stats, "completed response bodies received"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "aborted response bodies received"), stats)
 }
 
 func Http2ClientStreamingBodylessTest(s *Http2Suite) {
@@ -1566,8 +1890,9 @@ func Http2ServerStreamingBodyTest(s *Http2Suite) {
 }
 
 func Http2ServerStreamingPaddingTest(s *Http2Suite) {
+	vpp := s.Containers.Vpp.VppInstance
 	address := net.JoinHostPort(s.VppAddr(), s.Ports.Port1)
-	AssertEmpty(s.Containers.Vpp.VppInstance.Vppctl("http cli server fifo-size 4 uri http://" + address))
+	AssertEmpty(vpp.Vppctl("http cli server fifo-size 4 uri http://" + address))
 	p := http2RxConnect(address)
 	defer p.conn.Close()
 	AssertNil(p.headers(1, http2RxRequest(address, "POST"), false, false))
@@ -1580,6 +1905,22 @@ func Http2ServerStreamingPaddingTest(s *Http2Suite) {
 	AssertNil(err)
 	AssertEqual("200", status)
 	AssertEqual("body-without-padding", string(body))
+	const payloadStat = "request body bytes received"
+	stats := vpp.Vppctl("show http stats version 2")
+	AssertEqual(len(body), HttpStatTotal(stats, payloadStat), stats)
+	AssertEqual(1, HttpStatTotal(stats, "completed request bodies received"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "aborted request bodies received"), stats)
+	AssertEqual(len(body), HttpStatTotal(vpp.Vppctl("show http stats"), payloadStat))
+	AssertEqual(0, HttpStatTotal(vpp.Vppctl("show http stats version 1"), payloadStat))
+	var workerBytes uint64
+	for thread := 0; thread <= vpp.CpuConfig.NumWorkers; thread++ {
+		stats := vpp.Vppctl("show http stats version 2 thread %d", thread)
+		counts := StatTableValues(stats, payloadStat)
+		AssertEqual(2, len(counts), stats)
+		AssertEqual(uint64(len(body)), counts[0], stats)
+		workerBytes += counts[1]
+	}
+	AssertEqual(uint64(len(body)), workerBytes)
 }
 
 func Http2ServerStreamingMultiplexingTest(s *Http2Suite) {
@@ -1656,7 +1997,8 @@ func Http2ServerStreamingLengthTest(s *Http2Suite) {
 
 func Http2ServerStreamingRejectedTest(s *Http2Suite) {
 	address := net.JoinHostPort(s.VppAddr(), s.Ports.Port1)
-	AssertEmpty(s.Containers.Vpp.VppInstance.Vppctl("http static server uri http://" + address + " url-handlers"))
+	vpp := s.Containers.Vpp.VppInstance
+	AssertEmpty(vpp.Vppctl("http static server uri http://" + address + " url-handlers"))
 	p := http2RxConnect(address)
 	defer p.conn.Close()
 	AssertNil(p.headers(1, http2RxRequest(address, "POST"), false, false))
@@ -1674,6 +2016,8 @@ func Http2ServerStreamingRejectedTest(s *Http2Suite) {
 		_, err = p.control(frame)
 		AssertNil(err)
 	}
+	stats := vpp.Vppctl("show http stats version 2")
+	AssertEqual(1, HttpStatTotal(stats, "rst stream sent NO_ERROR"), stats)
 	AssertNil(p.headers(3, http2RxRequest(address, "GET"), true, false))
 	_, status, err = p.response(3)
 	AssertNil(err)
@@ -2326,6 +2670,8 @@ func Http2ClientStreamingTxContinuationTest(s *Http2Suite) {
 	// Fragmented HEADERS must leave the streaming DATA direction open too.
 	http2StreamingTxClient(s, "POST", "fragmented-headers", "fifo-size 32 header x-long:"+strings.Repeat("h", 24000),
 		"http cli client", 1024, true)
+	stats := s.Containers.Vpp.VppInstance.Vppctl("show http stats version 2")
+	AssertEqual(1, HttpStatTotal(stats, "requests sent"), stats)
 }
 
 func Http2ClientStreamingTxReplyTest(s *Http2Suite) {
@@ -2486,7 +2832,7 @@ func http2ClientQueuedRequest(s *Http2Suite, tc http2QueuedRequestCase) {
 			return p.headers(streamID, []hpack.HeaderField{{Name: ":status", Value: "100"}}, false, false)
 		}
 		if tc.cancelHeldUpload {
-			if err := httpWaitClientSession(vpp, func(output string) bool {
+			if err := httpWaitClientSession(context.Background(), vpp, 3, func(output string) bool {
 				return strings.Contains(output, "tx-ptr-wait-continue") && strings.Contains(output, "Tx fifo: cursize 8 ")
 			}); err != nil {
 				return fmt.Errorf("waiting for the first upload pointer to be held: %w", err)
@@ -2515,7 +2861,7 @@ func http2ClientQueuedRequest(s *Http2Suite, tc http2QueuedRequestCase) {
 		if tc.cancelHeldUpload {
 			pendingUpload = "tx-cancelled"
 		}
-		if err := httpWaitClientSession(vpp, func(output string) bool {
+		if err := httpWaitClientSession(context.Background(), vpp, 3, func(output string) bool {
 			return strings.Contains(output, pendingUpload) && strings.Contains(output, "descheduled") &&
 				strings.Contains(output, "rx-eof") == tc.endResponse && httpClientFollowUpQueued(output)
 		}); err != nil {
@@ -2725,7 +3071,11 @@ func Http2ServerStreamingTxTest(s *Http2Suite) {
 
 func Http2ServerStreamingTxWindowTest(s *Http2Suite) {
 	address := net.JoinHostPort(s.VppAddr(), s.Ports.Port1)
-	AssertEmpty(s.Containers.Vpp.VppInstance.Vppctl("http cli server fifo-size 4 uri http://" + address))
+	vpp := s.Containers.Vpp.VppInstance
+	AssertEmpty(vpp.Vppctl("http cli server fifo-size 4 uri http://" + address))
+	streamStalls := func() int {
+		return HttpStatTotal(vpp.Vppctl("show http stats version 2"), "stream tx window stalls")
+	}
 	for _, body := range []string{"", strings.Repeat("x", 65535)} {
 		window := uint32(len(body))
 		p := http2RxConnect(address, http2.Setting{ID: http2.SettingInitialWindowSize, Val: window})
@@ -2740,11 +3090,44 @@ func Http2ServerStreamingTxWindowTest(s *Http2Suite) {
 		AssertEqual(true, emptyEnd)
 		p.conn.Close()
 	}
+	AssertEqual(0, streamStalls(), "empty terminators need no stream credit")
+
+	body := "stream credit"
+	p := http2RxConnect(address, http2.Setting{ID: http2.SettingInitialWindowSize, Val: 0})
+	defer p.conn.Close()
+	fields := http2RxRequest(address, "POST", strconv.Itoa(len(body)))
+	fields[3].Value = "/echo-stream-drain"
+	AssertNil(p.headers(1, fields, false, false))
+	AssertNil(p.data(1, []byte(body), true, 0))
+	Eventually(streamStalls, "5s", "20ms").Should(Equal(1))
+	AssertNil(p.conn.SetWriteDeadline(time.Now().Add(5 * time.Second)))
+	AssertNil(p.framer.WriteWindowUpdate(1, 1))
+	Eventually(streamStalls, "5s", "20ms").Should(Equal(2))
+	AssertNil(p.conn.SetDeadline(time.Now().Add(5 * time.Second)))
+	AssertNil(p.framer.WriteWindowUpdate(1, uint32(len(body)-1)))
+	h, err := p.readExpectHeaders()
+	AssertNil(err)
+	AssertEqual(uint32(1), h.StreamID)
+	AssertNil(http2TxHeaders(h))
+	data, _, err := http2TxReadBody(p, 1, uint32(len(body)), false)
+	AssertNil(err)
+	AssertEqual(body, string(data))
+	AssertEqual(2, streamStalls())
+	AssertEqual(2, HttpStatTotal(vpp.Vppctl("show http stats"), "stream tx window stalls"))
+	for _, version := range []int{1, 3} {
+		stats := vpp.Vppctl("show http stats version %d", version)
+		AssertNotContains(stats, "stream tx window stalls")
+		AssertEqual(0, HttpStatTotal(stats, "ts tx fifo efull"))
+	}
 }
 
 func Http2ServerStreamingTxEOFWindowTest(s *Http2Suite) {
 	address := net.JoinHostPort(s.VppAddr(), s.Ports.Port1)
-	AssertEmpty(s.Containers.Vpp.VppInstance.Vppctl("http cli server fifo-size 4 uri http://" + address))
+	vpp := s.Containers.Vpp.VppInstance
+	AssertEmpty(vpp.Vppctl("http cli server fifo-size 4 uri http://" + address))
+	connectionStalls := func() int {
+		return HttpStatTotal(vpp.Vppctl("show http stats version 2"), "connection tx window stalls")
+	}
 	p := http2RxConnect(address)
 	defer p.conn.Close()
 
@@ -2788,11 +3171,59 @@ func Http2ServerStreamingTxEOFWindowTest(s *Http2Suite) {
 			AssertNil(err)
 		}
 	}
+	AssertEqual(0, connectionStalls(), "empty terminators need no connection credit")
+
+	// Queue nonempty responses on two streams with the connection window still at zero.
+	const chunk = "conn credit"
+	fields = http2RxRequest(address, "POST", strconv.Itoa(len(chunk)))
+	fields[3].Value = "/echo-stream-drain"
+	for i := uint32(0); i < 2; i++ {
+		firstID := 3 + 2*streams + 4*i
+		secondID := firstID + 2
+		AssertNil(p.conn.SetDeadline(time.Now().Add(5 * time.Second)))
+		for _, id := range []uint32{firstID, secondID} {
+			AssertNil(p.headers(id, fields, false, false))
+			AssertNil(p.data(id, []byte(chunk), true, 0))
+		}
+		headers := make(map[uint32]bool)
+		for len(headers) < 2 {
+			h, err := p.readExpectHeaders()
+			AssertNil(err)
+			AssertEqual(true, h.StreamID == firstID || h.StreamID == secondID)
+			AssertNil(http2TxHeaders(h))
+			headers[h.StreamID] = true
+		}
+		Eventually(connectionStalls, "5s", "20ms").Should(Equal(int(i + 1)))
+		AssertNil(p.conn.SetDeadline(time.Now().Add(5 * time.Second)))
+		AssertNil(p.framer.WriteWindowUpdate(0, 2*uint32(len(chunk))))
+		received := make(map[uint32]string)
+		ended := make(map[uint32]bool)
+		for len(ended) < 2 {
+			frame, err := p.framer.ReadFrame()
+			AssertNil(err)
+			if data, ok := frame.(*http2.DataFrame); ok {
+				AssertEqual(true, headers[data.StreamID])
+				received[data.StreamID] += string(data.Data())
+				if data.StreamEnded() {
+					ended[data.StreamID] = true
+				}
+			} else {
+				handled, err := p.control(frame)
+				AssertNil(err)
+				AssertEqual(true, handled)
+			}
+		}
+		AssertEqual(chunk, received[firstID])
+		AssertEqual(chunk, received[secondID])
+		AssertEqual(int(i+1), connectionStalls())
+	}
+	AssertEqual(0, HttpStatTotal(vpp.Vppctl("show http stats version 2"), "stream tx window stalls"))
 }
 
 func Http2ServerStreamingTxResetTest(s *Http2Suite) {
 	address := net.JoinHostPort(s.VppAddr(), s.Ports.Port1)
-	AssertEmpty(s.Containers.Vpp.VppInstance.Vppctl("http cli server fifo-size 4 uri http://" + address))
+	vpp := s.Containers.Vpp.VppInstance
+	AssertEmpty(vpp.Vppctl("http cli server fifo-size 4 uri http://" + address))
 	p := http2RxConnect(address, http2.Setting{ID: http2.SettingInitialWindowSize, Val: 1024})
 	defer p.conn.Close()
 	body := strings.Repeat("reset-stream!", 10000)
@@ -2816,6 +3247,8 @@ func Http2ServerStreamingTxResetTest(s *Http2Suite) {
 		}
 	}
 	AssertNil(p.framer.WriteRSTStream(1, http2.ErrCodeCancel))
+	// A valid reset on the now-closed stream still contributes to the frame counters.
+	AssertNil(p.framer.WriteRSTStream(1, http2.ErrCode(0xfffffffe)))
 	// Resetting a blocked streaming sender must preserve the shared connection.
 	fields = http2RxRequest(address, "GET")
 	fields[3].Value = "/echo-stream"
@@ -2823,6 +3256,69 @@ func Http2ServerStreamingTxResetTest(s *Http2Suite) {
 	data, emptyEnd := http2StreamingTxResponse(p, 3, 1024, true)
 	AssertEmpty(data)
 	AssertEqual(true, emptyEnd)
+
+	stats := vpp.Vppctl("show http stats version 2")
+	AssertEqual(1, HttpStatTotal(stats, "streams reset by peer"), stats)
+	AssertEqual(2, HttpStatTotal(stats, "rst stream frames received"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "rst stream received CANCEL"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "rst stream received UNKNOWN"), stats)
+	AssertEqual(2, HttpStatTotal(vpp.Vppctl("show http stats"), "rst stream frames received"))
+	AssertNotContains(vpp.Vppctl("show http stats version 3"), "rst stream frames received")
+
+	var workers uint64
+	for thread := range s.CpusPerVppContainer {
+		stats := vpp.Vppctl("show http stats version 2 thread %d", thread)
+		values := StatTableValues(stats, "rst stream received UNKNOWN")
+		AssertEqual(2, len(values), stats)
+		AssertEqual(uint64(1), values[0], stats)
+		workers += values[1]
+	}
+	AssertEqual(uint64(1), workers)
+}
+
+func Http2InvalidStreamFrameStatsTest(s *Http2Suite) {
+	vpp := s.Containers.Vpp.VppInstance
+	address := net.JoinHostPort(s.VppAddr(), s.Ports.Port1)
+	AssertEmpty(vpp.Vppctl("http cli server uri http://" + address))
+	p := http2RxConnect(address)
+	defer p.conn.Close()
+
+	const id = 1
+	AssertNil(p.headers(id, http2RxRequest(address, "POST", "1"), false, false))
+	for i, tc := range []struct {
+		name string
+		kind http2.FrameType
+		data []byte
+		code http2.ErrCode
+	}{
+		{"zero WINDOW_UPDATE on an open stream", http2.FrameWindowUpdate, make([]byte, 4), http2.ErrCodeProtocol},
+		{"zero WINDOW_UPDATE after the request was freed", http2.FrameWindowUpdate, make([]byte, 4), http2.ErrCodeProtocol},
+		{"DATA after the request was freed", http2.FrameData, []byte("x"), http2.ErrCodeStreamClosed},
+	} {
+		By(tc.name)
+		AssertNil(p.conn.SetDeadline(time.Now().Add(defaultHttpTimeout)))
+		AssertNil(p.framer.WriteRawFrame(tc.kind, 0, id, tc.data))
+		for {
+			frame, err := p.framer.ReadFrame()
+			AssertNil(err)
+			if reset, ok := frame.(*http2.RSTStreamFrame); ok {
+				AssertEqual(uint32(id), reset.StreamID)
+				AssertEqual(tc.code, reset.ErrCode)
+				break
+			}
+			handled, err := p.control(frame)
+			AssertNil(err)
+			AssertEqual(true, handled, fmt.Sprintf("unexpected frame before RST_STREAM %T", frame))
+		}
+
+		// The first reset releases the request before the scheduler emits RST_STREAM.
+		stats := vpp.Vppctl("show http stats version 2")
+		AssertEqual(1, HttpStatTotal(stats, "application streams closed"), stats)
+		AssertEqual(i+1, HttpStatTotal(stats, "streams protocol error"), stats)
+		AssertEqual(i+1, HttpStatTotal(stats, "streams reset by protocol"), stats)
+		AssertEqual(i+1, HttpStatTotal(stats, "rst stream frames sent"), stats)
+		AssertEqual(0, HttpStatTotal(stats, "connections protocol error"), stats)
+	}
 }
 
 func Http2StreamingTxTlsTest(s *Http2Suite) {
@@ -2908,7 +3404,7 @@ func Http2ServerExtraDataTest(s *Http2Suite) {
 
 	o := vpp.Vppctl("show http stats")
 	Log(o)
-	AssertContains(o, "1 connections protocol error")
+	AssertEqual(1, HttpStatTotal(o, "connections protocol error"))
 }
 
 func Http2ServerDeferredCleanupTest(s *Http2Suite) {
@@ -3107,6 +3603,12 @@ func Http2ClientContinuationTest(s *VethsSuite) {
 	Log(o)
 	AssertContains(o, "HTTP/2 200 OK")
 	AssertGreaterEqual(strings.Count(o, "x"), 32768)
+	stats := s.Containers.ServerVpp.VppInstance.Vppctl("show http stats version 2")
+	AssertEqual(1, HttpStatTotal(stats, "responses sent"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "responses sent 2xx"), stats)
+	stats = s.Containers.ClientVpp.VppInstance.Vppctl("show http stats version 2")
+	AssertEqual(1, HttpStatTotal(stats, "responses received"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "responses received 2xx"), stats)
 }
 
 func Http2ClientMemLeakTest(s *Http2Suite) {
@@ -3673,6 +4175,8 @@ func Http2PseudoHeadersTest(s *Http2Suite) {
 	}
 	healthy := []hpack.HeaderField{{Name: ":method", Value: "GET"}, {Name: ":scheme", Value: "https"}, {Name: ":authority", Value: address}, {Name: ":path", Value: "/test_file_64"}}
 	id := uint32(1)
+	var responses [6]int
+	validRequests := 0
 	for _, tc := range pseudoHeaderCases(address) {
 		By(tc.name)
 		fragmented := tc.name == "empty fragmented initial section"
@@ -3719,10 +4223,20 @@ func Http2PseudoHeadersTest(s *Http2Suite) {
 			AssertEqual("", status[id])
 		} else {
 			AssertEqual(strconv.Itoa(tc.status), status[id])
+			responses[tc.status/100]++
+			validRequests++
 		}
 		AssertEqual("200", status[id+2])
 		AssertEqual(64, bodies[id+2])
+		responses[2]++
+		validRequests++
 		id += 4
+	}
+	stats := vpp.Vppctl("show http stats version 2")
+	AssertEqual(validRequests, HttpStatTotal(stats, "requests received"), stats)
+	AssertEqual(validRequests, HttpStatTotal(stats, "responses sent"), stats)
+	for class := 1; class <= 5; class++ {
+		AssertEqual(responses[class], HttpStatTotal(stats, fmt.Sprintf("responses sent %dxx", class)), stats)
 	}
 }
 
@@ -3778,5 +4292,7 @@ func Http2ResponsePseudoHeadersTest(s *Http2Suite) {
 		<-done
 		AssertNil(listener.Close())
 	}
-	AssertNotContains(vpp.Vppctl("show http stats"), "connections protocol error")
+	stats := vpp.Vppctl("show http stats version 2")
+	AssertEqual(0, HttpStatTotal(stats, "connections protocol error"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "responses received"), stats)
 }
