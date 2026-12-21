@@ -326,21 +326,25 @@ func httpExpectRunClient(vpp *VppInstance, tc httpExpectClientCase, version, uri
 		version, options, data, uri)
 }
 
-func httpWaitClientSession(vpp *VppInstance, ready func(string) bool) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+func httpWaitClientSession(ctx context.Context, vpp *VppInstance, verbosity int, ready func(string) bool) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	var last string
 	for {
-		output, err := vpp.VppctlContext(ctx, "show session proto http verbose 3")
-		if err != nil {
-			return fmt.Errorf("waiting for HTTP session transition: %w (last snapshot: %s)", err, last)
+		var snapshot strings.Builder
+		for thread := 0; thread <= vpp.CpuConfig.NumWorkers; thread++ {
+			output, err := vpp.VppctlContext(ctx, "show session thread %d proto http verbose %d", thread, verbosity)
+			if err != nil {
+				return fmt.Errorf("waiting for HTTP session transition: %w (last snapshot: %s)", err, last)
+			}
+			if ready(output) {
+				return nil
+			}
+			snapshot.WriteString(output)
 		}
-		last = output
-		if ready(last) {
-			return nil
-		}
+		last = snapshot.String()
 		select {
 		case <-ticker.C:
 		case <-ctx.Done():
@@ -383,7 +387,7 @@ func Http1ExpectContinueClientShutdownTest(s *Http1Suite) {
 				return fmt.Errorf("unexpected request framing: Expect=%q, Content-Length=%d",
 					request.Header.Get("Expect"), request.ContentLength)
 			}
-			if err := httpWaitClientSession(vpp, func(output string) bool {
+			if err := httpWaitClientSession(context.Background(), vpp, 3, func(output string) bool {
 				return strings.Contains(output, "APP-SHUTDOWN") && strings.Contains(output, "Tx fifo: cursize 8 ")
 			}); err != nil {
 				return fmt.Errorf("waiting for shutdown with the upload pointer still queued: %w", err)
@@ -565,7 +569,7 @@ func Http1ExpectContinueClientRxFifoTest(s *Http1Suite) {
 					return err
 				}
 				stagedHeaders := fmt.Sprintf("incomplete headers: %d bytes staged", controlLen-1)
-				if err := httpWaitClientSession(vpp, func(output string) bool {
+				if err := httpWaitClientSession(context.Background(), vpp, 3, func(output string) bool {
 					return strings.Contains(output, stagedHeaders)
 				}); err != nil {
 					return fmt.Errorf("waiting for the client to stage the incomplete response headers: %w", err)
@@ -586,7 +590,13 @@ func Http1ExpectContinueClientRxFifoTest(s *Http1Suite) {
 			AssertContains(output, httpExpectReply)
 		}
 	}
-	AssertContains(vpp.Vppctl("show http stats"), "1 connections protocol error")
+	stats := vpp.Vppctl("show http stats version 1")
+	AssertEqual(1, HttpStatTotal(stats, "header limit rejections"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "connections protocol error"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "local HTTP failures"), stats)
+	AssertEqual(7, HttpStatTotal(stats, "responses received"), stats)
+	AssertEqual(4, HttpStatTotal(stats, "responses received 1xx"), stats)
+	AssertEqual(3, HttpStatTotal(stats, "responses received 2xx"), stats)
 }
 
 type httpExpectServerCase struct {
@@ -785,7 +795,7 @@ func HttpExpectContinueEndToEndTest(s *VethsSuite) {
 	AssertEmpty(server.Vppctl("http cli server fifo-size 4 uri %s", clear))
 	AssertEmpty(server.Vppctl("http cli server http3-enabled listener add uri %s", secure))
 	assertDelta := func(before, after, counter string, expected int) {
-		AssertEqual(expected, httpStatTotal(after, counter)-httpStatTotal(before, counter),
+		AssertEqual(expected, HttpStatTotal(after, counter)-HttpStatTotal(before, counter),
 			"%s delta\nbefore:\n%s\nafter:\n%s", counter, before, after)
 	}
 	serverBefore, clientBefore := server.Vppctl("show http stats"), client.Vppctl("show http stats")
@@ -805,6 +815,34 @@ func HttpExpectContinueEndToEndTest(s *VethsSuite) {
 		assertDelta(serverBefore, serverAfter, "responses sent", 2)
 		assertDelta(clientBefore, clientAfter, "responses received", 2)
 		serverBefore, clientBefore = serverAfter, clientAfter
+	}
+
+	for _, side := range []struct {
+		vpp                                *VppInstance
+		aggregate, requestDir, responseDir string
+	}{
+		{server, serverBefore, "received", "sent"},
+		{client, clientBefore, "sent", "received"},
+	} {
+		requests := "requests " + side.requestDir
+		responses := "responses " + side.responseDir
+		counters := []struct {
+			label string
+			want  int
+		}{
+			{requests, 1}, {responses, 2}, {responses + " 1xx", 1},
+			{responses + " 2xx", 1}, {responses + " 3xx", 0},
+			{responses + " 4xx", 0}, {responses + " 5xx", 0},
+		}
+		for version := 1; version <= 3; version++ {
+			stats := side.vpp.Vppctl("show http stats version %d", version)
+			for _, counter := range counters {
+				AssertEqual(counter.want, HttpStatTotal(stats, counter.label), stats)
+			}
+		}
+		for _, counter := range counters {
+			AssertEqual(3*counter.want, HttpStatTotal(side.aggregate, counter.label), side.aggregate)
+		}
 	}
 }
 
@@ -1402,16 +1440,52 @@ func HttpCliTest(s *VethsSuite) {
 	o = s.Containers.ServerVpp.VppInstance.Vppctl("show session verbose proto http")
 	AssertNotContains(o, "LISTEN")
 
-	o = s.Containers.ClientVpp.VppInstance.Vppctl("show http stats")
+	clientVpp := s.Containers.ClientVpp.VppInstance
+	o = clientVpp.Vppctl("show http stats")
 	Log(o)
-	AssertContains(o, "1 connections established")
-	AssertContains(o, "1 requests sent")
-	AssertContains(o, "1 responses received")
+	header, _, _ := strings.Cut(o, "\n")
+	AssertEqual([]string{"Counter", "Total"}, strings.Fields(header))
+	AssertEqual(1, HttpStatTotal(o, "connections established"))
+	AssertEqual(1, HttpStatTotal(o, "requests sent"))
+	AssertEqual(1, HttpStatTotal(o, "responses received"))
+
+	nThreads := clientVpp.CpuConfig.NumWorkers + 1
+	var requestsSent, responsesOK, connectionsEstablished uint64
+	for thread := range nThreads {
+		stats := clientVpp.Vppctl("show http stats thread %d", thread)
+		header, _, _ := strings.Cut(stats, "\n")
+		AssertEqual([]string{"Counter", "Total", "Thread", strconv.Itoa(thread)}, strings.Fields(header))
+		counts := StatTableValues(stats, "requests sent")
+		AssertEqual(2, len(counts), stats)
+		AssertEqual(uint64(1), counts[0], stats)
+		requestsSent += counts[1]
+		stats = clientVpp.Vppctl("show http stats version 1 thread %d", thread)
+		counts = StatTableValues(stats, "responses received 2xx")
+		AssertEqual(2, len(counts), stats)
+		AssertEqual(uint64(1), counts[0], stats)
+		responsesOK += counts[1]
+		counts = StatTableValues(stats, "connections established")
+		AssertEqual(2, len(counts), stats)
+		AssertEqual(uint64(1), counts[0], stats)
+		connectionsEstablished += counts[1]
+	}
+	AssertEqual(uint64(1), requestsSent)
+	AssertEqual(uint64(1), responsesOK)
+	AssertEqual(uint64(1), connectionsEstablished)
+	AssertContains(clientVpp.Vppctl("show http stats thread %d", nThreads), "invalid HTTP thread")
+	AssertEmpty(clientVpp.Vppctl("clear http stats"))
+	for thread := range nThreads {
+		stats := clientVpp.Vppctl("show http stats thread %d", thread)
+		AssertEqual([]uint64{0, 0}, StatTableValues(stats, "requests sent"))
+		AssertEqual([]uint64{0, 0}, StatTableValues(stats, "responses received 2xx"))
+		AssertEqual([]uint64{0, 0}, StatTableValues(stats, "connections established"))
+	}
+
 	o = s.Containers.ServerVpp.VppInstance.Vppctl("show http stats")
 	Log(o)
-	AssertContains(o, "1 connections accepted")
-	AssertContains(o, "1 requests received")
-	AssertContains(o, "1 responses sent")
+	AssertEqual(1, HttpStatTotal(o, "connections accepted"))
+	AssertEqual(1, HttpStatTotal(o, "requests received"))
+	AssertEqual(1, HttpStatTotal(o, "responses sent"))
 }
 
 func HttpCliTlsTest(s *VethsSuite) {
@@ -1436,21 +1510,35 @@ func HttpCliTlsTest(s *VethsSuite) {
 
 func HttpCliConnectErrorTest(s *VethsSuite) {
 	uri := "http://" + s.Interfaces.Server.Ip4AddressString() + "/80"
+	vpp := s.Containers.ClientVpp.VppInstance
 
-	o := s.Containers.ClientVpp.VppInstance.Vppctl("http cli client" +
+	o := vpp.Vppctl("http cli client" +
 		" uri " + uri + "/show/vlib/graph")
 
 	Log(o)
 	AssertContains(o, "failed to connect")
+	stats := vpp.Vppctl("show http stats version 1")
+	AssertEqual(1, HttpStatTotal(stats, "connections setup failed transport"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "connections established"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "connections closed"), stats)
 }
 
 func HttpCliConnectNoRouteTest(s *VethsSuite) {
-	uri := "http://198.51.100.1/no/route"
-
-	o := s.Containers.ClientVpp.VppInstance.Vppctl("http cli client uri " + uri)
-
-	Log(o)
-	AssertContains(o, "failed to connect")
+	vpp := s.Containers.ClientVpp.VppInstance
+	for _, scheme := range []string{"http", "https"} {
+		o := vpp.Vppctl("http cli client uri %s://198.51.100.1/no/route", scheme)
+		Log(o)
+		AssertContains(o, "failed to connect")
+	}
+	const counter = "connections setup failed transport"
+	stats := vpp.Vppctl("show http stats")
+	AssertEqual(2, HttpStatTotal(stats, counter), stats)
+	stats = vpp.Vppctl("show http stats version 1")
+	AssertEqual(1, HttpStatTotal(stats, counter), stats)
+	for version := 2; version <= 3; version++ {
+		stats = vpp.Vppctl("show http stats version %d", version)
+		AssertEqual(0, HttpStatTotal(stats, counter), stats)
+	}
 }
 
 func HttpCliListenTcpPortInUseTest(s *VethsSuite) {
@@ -1617,7 +1705,10 @@ func HttpCliClientLargeHeadersRejectedTest(s *Http1Suite) {
 	AssertNil(vpp.Container.CreateFile("/tmp/http-cli-large-header.cli", command))
 	output := vpp.Vppctl("exec /tmp/http-cli-large-header.cli")
 	AssertContains(output, "CLI line error")
-	AssertContains(vpp.Vppctl("show http stats"), "1 connections protocol error")
+	stats := vpp.Vppctl("show http stats version 1")
+	AssertEqual(1, HttpStatTotal(stats, "local HTTP failures"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "connections protocol error"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "header limit rejections"), stats)
 	AssertEmpty(server.ReceivedRequests())
 	server.AppendHandlers(httpCliVerifyRequest("GET", "/echo", address, "", nil, true))
 	output = vpp.Vppctl("http cli client uri http://%s/echo", address)
@@ -2468,6 +2559,7 @@ func HttpCliClientEarlyResponseFinTest(s *Http1Suite) {
 	upload := strings.Repeat("x", 1024*1024)
 	file := "/tmp/http-cli-early-response.txt"
 	AssertNil(vpp.Container.CreateFile(file, upload))
+	var responseBytes, completed, aborted int
 	for _, stream := range []bool{false, true} {
 		for _, body := range []string{"", "early-response", strings.Repeat("response!", 2048)} {
 			for _, missing := range []int{0, 1} {
@@ -2557,15 +2649,24 @@ func HttpCliClientEarlyResponseFinTest(s *Http1Suite) {
 						AssertEqual(true, elapsed < defaultHttpTimeout/2, "FIN must close the reply before its timeout")
 						if missing != 0 {
 							AssertContains(output, "transport closed")
+							aborted++
 						} else {
 							AssertEqual(body, strings.TrimSpace(output))
+							if len(body) != 0 {
+								completed++
+							}
 						}
+						responseBytes += len(body)
 					}()
 				}
 			}
 		}
 	}
-	AssertNotContains(vpp.Vppctl("show http stats"), "connections timeout")
+	stats := vpp.Vppctl("show http stats version 1")
+	AssertEqual(0, HttpStatTotal(stats, "connections timeout"), stats)
+	AssertEqual(responseBytes, HttpStatTotal(stats, "response body bytes received"), stats)
+	AssertEqual(completed, HttpStatTotal(stats, "completed response bodies received"), stats)
+	AssertEqual(aborted, HttpStatTotal(stats, "aborted response bodies received"), stats)
 }
 
 func HttpCliClientInterimUploadTest(s *Http1Suite) {
@@ -3117,19 +3218,37 @@ func HttpCliServerChunkedFragmentedTest(s *Http1Suite) {
 
 func HttpCliServerChunkedTrailersTest(s *Http1Suite) {
 	address := net.JoinHostPort(s.VppAddr(), s.Ports.Http)
-	s.Containers.Vpp.VppInstance.Vppctl("http cli server fifo-size 4 uri http://" + address)
-	conn, reader := httpCliChunkedConnect(address, "POST", "/echo", "Transfer-Encoding: chunked\r\n",
-		"3\r\nabc\r\n0;ignored=yes\r\nX-Checksum: discarded\r\n")
+	vpp := s.Containers.Vpp.VppInstance
+	AssertEmpty(vpp.Vppctl("http cli server fifo-size 4 uri http://" + address))
+	conn, err := net.DialTimeout("tcp", address, defaultHttpTimeout)
+	AssertNil(err)
 	defer conn.Close()
-	// Neither zero chunk nor trailer's CRLF ends the request yet
+	AssertNil(conn.SetWriteDeadline(time.Now().Add(defaultHttpTimeout)))
+	request := fmt.Sprintf("POST /echo HTTP/1.1\r\nHost: %s\r\nTransfer-Encoding: chunked\r\n\r\n"+
+		"3\r\nabc\r\n0;ignored=yes\r\nX-Checksum: discarded\r\n", address)
+	_, err = io.WriteString(conn, request)
+	AssertNil(err)
+	// The relative sequence number includes the SYN. An empty RX FIFO then
+	// confirms HTTP consumed the trailer prefix before checking for completion.
+	awaitHTTP1CLI(vpp, defaultHttpTimeout, And(
+		ContainSubstring(fmt.Sprintf(" rcv_nxt %d ", 1+len(request))),
+		ContainSubstring("Rx fifo: cursize 0 ")),
+		"show session tcp %s->%s", address, conn.LocalAddr())
+
+	reader := bufio.NewReader(conn)
 	AssertNil(conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond)))
-	_, err := reader.ReadByte()
+	_, err = reader.ReadByte()
 	netErr, ok := err.(net.Error)
 	AssertEqual(true, ok && netErr.Timeout(), "response arrived before the final empty trailer line")
+	stats := vpp.Vppctl("show http stats version 1")
+	AssertEqual(0, HttpStatTotal(stats, "completed request bodies received"), stats)
 	AssertNil(conn.SetDeadline(time.Now().Add(defaultHttpTimeout)))
 	_, err = io.WriteString(conn, "\r\n")
 	AssertNil(err)
 	httpCliChunkedReply(conn, reader, "POST", "abc", http.StatusOK, false)
+	stats = vpp.Vppctl("show http stats version 1")
+	AssertEqual(3, HttpStatTotal(stats, "request body bytes received"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "completed request bodies received"), stats)
 }
 
 func HttpCliServerChunkedBackpressureTest(s *Http1Suite) {
@@ -3218,8 +3337,9 @@ func HttpCliServerChunkedLargeFifoTest(s *Http1Suite) {
 }
 
 func HttpCliServerChunkedBadFramingTest(s *Http1Suite) {
+	vpp := s.Containers.Vpp.VppInstance
 	address := net.JoinHostPort(s.VppAddr(), s.Ports.Http)
-	s.Containers.Vpp.VppInstance.Vppctl("http cli server fifo-size 4 uri http://" + address)
+	vpp.Vppctl("http cli server fifo-size 4 uri http://" + address)
 	tests := []struct {
 		name, body string
 		fin        bool
@@ -3252,6 +3372,9 @@ func HttpCliServerChunkedBadFramingTest(s *Http1Suite) {
 	conn, reader := httpCliChunkedConnect(address, "POST", "/echo", "Transfer-Encoding: chunked\r\n", httpCliChunkedBody("still alive"))
 	defer conn.Close()
 	httpCliChunkedReply(conn, reader, "POST", "still alive", http.StatusOK, false)
+	stats := vpp.Vppctl("show http stats version 1")
+	AssertEqual(1, HttpStatTotal(stats, "header limit rejections"), stats)
+	AssertEqual(len(tests)-1, HttpStatTotal(stats, "connections protocol error"), stats)
 }
 
 func HttpCliServerChunkedResetBeforeAcceptTest(s *Http1Suite) {
@@ -3740,7 +3863,7 @@ func HttpClientInvalidHeaderNameTest(s *Http1Suite) {
 	AssertContains(vpp.Vppctl("show tcp stats"), " 1 timeout fin-wait-2")
 	o = vpp.Vppctl("show http stats")
 	Log(o)
-	AssertContains(o, "1 connections protocol error")
+	AssertEqual(1, HttpStatTotal(o, "connections protocol error"))
 }
 
 func HttpClientErrRespTest(s *Http1Suite) {
@@ -3780,7 +3903,7 @@ func HttpClientContentLengthOverrunTest(s *Http1Suite) {
 	const extra = "unexpected bytes"
 	headers := fmt.Sprintf("HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n", len(body))
 	responsesReceived := func(stats string) int {
-		return httpStatTotal(stats, "responses received")
+		return HttpStatTotal(stats, "responses received")
 	}
 
 	for i, fragmented := range []bool{false, true} {
@@ -3802,8 +3925,8 @@ func HttpClientContentLengthOverrunTest(s *Http1Suite) {
 		})
 		AssertEqual(body, strings.TrimSpace(output))
 		stats := vpp.Vppctl("show http stats")
-		AssertEqual(i+1, httpStatTotal(stats, "connections protocol error"), stats)
-		AssertEqual(0, httpStatTotal(stats, "connections timeout"), stats)
+		AssertEqual(i+1, HttpStatTotal(stats, "connections protocol error"), stats)
+		AssertEqual(0, HttpStatTotal(stats, "connections timeout"), stats)
 	}
 }
 
@@ -4076,6 +4199,10 @@ func HttpClientRedirect302Test(s *Http1Suite) {
 	size := len(response)
 	uri := "http://" + s.HostAddr() + ":" + s.Ports.Http
 	httpClientGetRedirect(s, "post", response, size, "http", http.StatusFound, "POST", "GET", uri)
+	stats := s.Containers.Vpp.VppInstance.Vppctl("show http stats version 1")
+	AssertEqual(4, HttpStatTotal(stats, "responses received"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "responses received 2xx"), stats)
+	AssertEqual(3, HttpStatTotal(stats, "responses received 3xx"), stats)
 }
 
 func HttpClientRedirect308Test(s *Http1Suite) {
@@ -4915,10 +5042,14 @@ func HttpFragmentedH2PrefaceTest(s *Http1Suite) {
 		parts = append(parts, string(c))
 	}
 	check(parts)
-	AssertNotContains(vpp.Vppctl("show http stats"), "connections protocol error")
+	AssertEqual(0, HttpStatTotal(vpp.Vppctl("show http stats"), "connections protocol error"))
+	stats := vpp.Vppctl("show http stats version 2")
+	AssertEqual(len(http2.ClientPreface)+1, HttpStatTotal(stats, "connections accepted"), stats)
+	stats = vpp.Vppctl("show http stats version 1")
+	AssertEqual(0, HttpStatTotal(stats, "connections accepted"), stats)
 }
 
-func httpStatTotal(stats, name string) int {
+func tcpStatTotal(stats, name string) int {
 	total := 0
 	for line := range strings.SplitSeq(stats, "\n") {
 		if count, found := strings.CutSuffix(strings.TrimSpace(line), " "+name); found {
@@ -4959,7 +5090,7 @@ func HttpTimerSessionDisable(s *Http1Suite) {
 	address := net.JoinHostPort(s.VppAddr(), s.Ports.Http)
 	Log(vpp.Vppctl("http static server uri tcp://%s url-handlers keepalive-timeout 5", address))
 	openIdleConn(address)
-	AssertNotContains(vpp.Vppctl("show http stats"), "connections timeout")
+	AssertEqual(0, HttpStatTotal(vpp.Vppctl("show http stats"), "connections timeout"))
 
 	Log(vpp.Vppctl("session disable"))
 	Log(vpp.Vppctl("session enable"))
@@ -4971,7 +5102,7 @@ func HttpTimerSessionDisable(s *Http1Suite) {
 	reader := openIdleConn(address)
 	_, err := reader.ReadByte()
 	AssertMatchError(err, io.EOF, "new connection did not time out after re-enable")
-	AssertEqual(1, httpStatTotal(vpp.Vppctl("show http stats"), "connections timeout"))
+	AssertEqual(1, HttpStatTotal(vpp.Vppctl("show http stats"), "connections timeout"))
 }
 
 func HttpRequestLineTest(s *Http1Suite) {
@@ -5136,7 +5267,9 @@ func HttpContentLengthLongerBodyTest(s *Http1Suite) {
 	const payload = "ping"
 	_, err = fmt.Fprintf(conn, "POST /echo HTTP/1.1\r\nHost: %s\r\nContent-Length: %d\r\n\r\n", address, len(payload))
 	AssertNil(err)
-	awaitHTTP1CLI(vpp, defaultHttpTimeout, ContainSubstring("1 requests received"), "show http stats")
+	awaitHTTP1CLI(vpp, defaultHttpTimeout, WithTransform(func(stats string) int {
+		return HttpStatTotal(stats, "requests received")
+	}, Equal(1)), "show http stats")
 
 	AssertNil(conn.SetDeadline(time.Now().Add(defaultHttpTimeout)))
 	_, err = fmt.Fprintf(conn, "%sGET /echo HTTP/1.1\r\nHost: %s\r\n\r\n", payload, address)
@@ -5151,6 +5284,12 @@ func HttpContentLengthLongerBodyTest(s *Http1Suite) {
 	AssertNil(resp.Body.Close())
 	_, err = reader.ReadByte()
 	AssertEqual(io.EOF, err, "the completed response must be followed by EOF")
+	stats := vpp.Vppctl("show http stats version 1")
+	AssertEqual(len(payload), HttpStatTotal(stats, "request body bytes received"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "completed request bodies received"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "aborted request bodies received"), stats)
+	AssertEqual(len(payload), HttpStatTotal(stats, "response body bytes sent"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "completed response bodies sent"), stats)
 }
 
 func HttpHeaderErrorConnectionDropTest(s *Http1Suite) {
@@ -5187,6 +5326,7 @@ func HttpMethodNotImplementedTest(s *Http1Suite) {
 	AssertHttpStatus(resp, 501)
 	AssertHttpHeaderNotPresent(resp, "Content-Type")
 	AssertHttpContentLength(resp, int64(0))
+	AssertEqual(0, HttpStatTotal(vpp.Vppctl("show http stats version 1"), "connections protocol error"))
 }
 
 func HttpVersionNotSupportedTest(s *Http1Suite) {
@@ -5197,6 +5337,7 @@ func HttpVersionNotSupportedTest(s *Http1Suite) {
 	resp, err := TcpSendReceive(serverAddress, "GET / HTTP/2\r\n\r\n")
 	AssertNil(err, fmt.Sprint(err))
 	AssertContains(resp, "HTTP/1.1 505 HTTP Version Not Supported")
+	AssertEqual(0, HttpStatTotal(vpp.Vppctl("show http stats version 1"), "connections protocol error"))
 }
 
 func HttpUriDecodeTest(s *Http1Suite) {
@@ -5441,6 +5582,9 @@ func HttpMissingHostHeaderTest(s *Http1Suite) {
 			AssertContains(resp, "HTTP/1.1 400 Bad Request", fmt.Sprintf("missing Host accepted: %q", request))
 		}
 	}
+	stats := vpp.Vppctl("show http stats version 1")
+	AssertEqual(0, HttpStatTotal(stats, "requests received"), stats)
+	AssertEqual(2*len(requestLines), HttpStatTotal(stats, "responses sent 4xx"), stats)
 
 	// Host field name is case-insensitive
 	resp, err := TcpSendReceive(serverAddress, "GET /show/version HTTP/1.1\r\nhOsT: "+serverAddress+"\r\n\r\n")
@@ -5535,9 +5679,11 @@ func HttpConnTimeoutTest(s *Http1Suite) {
 	reply = make([]byte, 1024)
 	_, err = conn.Read(reply)
 	AssertMatchError(err, io.EOF, "connection not closed by server")
-	o := vpp.Vppctl("show http stats")
+	o := vpp.Vppctl("show http stats version 1")
 	Log(o)
-	AssertEqual(1, httpStatTotal(o, "connections timeout"))
+	AssertEqual(1, HttpStatTotal(o, "connections timeout"))
+	AssertEqual(1, HttpStatTotal(o, "connections idle timeout"), o)
+	AssertEqual(0, HttpStatTotal(o, "connections drain timeout"), o)
 }
 
 // Cover the request-line substates and retained HTTP/2 magic as well as headers
@@ -5614,8 +5760,8 @@ func HttpIncompleteHeadersTimeoutTest(s *Http1Suite) {
 			fmt.Sprintf("partial request %q was not closed by the server: %v", partials[i], result.err))
 	}
 	stats := vpp.Vppctl("show http stats")
-	AssertEqual(len(partials), httpStatTotal(stats, "connections timeout"), stats)
-	AssertNotContains(stats, "connections protocol error")
+	AssertEqual(len(partials), HttpStatTotal(stats, "connections timeout"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "connections protocol error"))
 }
 
 func HttpRejectedRequestDrainTimeoutTest(s *Http1Suite) {
@@ -5669,8 +5815,13 @@ func HttpRejectedRequestDrainTimeoutTest(s *Http1Suite) {
 		return vpp.Vppctl("show session")
 	}, defaultHttpTimeout, 100*time.Millisecond).Should(Equal(baseline), "TCP and HTTP sessions must be freed")
 	stats := vpp.Vppctl("show http stats")
-	AssertEqual(1, httpStatTotal(stats, "connections protocol error"), stats)
-	AssertEqual(1, httpStatTotal(stats, "connections timeout"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "connections protocol error"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "connections timeout"), stats)
+	stats = vpp.Vppctl("show http stats version 1")
+	AssertEqual(1, HttpStatTotal(stats, "connections protocol error"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "connections drain timeout"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "connections idle timeout"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "connections closed"), stats)
 }
 
 func HttpReplyAfterPeerFinTest(s *Http1Suite) {
@@ -5827,7 +5978,7 @@ func httpReplyAfterPeerFin(s *Http1Suite, useTLS bool) {
 	})
 
 	closeWaitTimeouts := func() int {
-		return httpStatTotal(vpp.Vppctl("show tcp stats"), "timeout close-wait w/data")
+		return tcpStatTotal(vpp.Vppctl("show tcp stats"), "timeout close-wait w/data")
 	}
 	// ACK progress before the window shuts can rearm the close-wait timer once.
 	Eventually(closeWaitTimeouts, closeWaitBudget, 100*time.Millisecond).
@@ -5847,6 +5998,10 @@ func httpReplyAfterPeerFin(s *Http1Suite, useTLS bool) {
 	Eventually(func() string { return vpp.Vppctl("show session") }, defaultHttpTimeout, 100*time.Millisecond).
 		Should(Equal(baseline), "both reply sessions must be freed while the client sockets are open")
 	AssertEqual(1, closeWaitTimeouts(), "only the stalled reply should time out")
+	stats := vpp.Vppctl("show http stats version 1")
+	AssertEqual(2, HttpStatTotal(stats, "connections closed"), stats)
+	AssertEqual(2, HttpStatTotal(stats, "connections transport closed"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "connections reset by peer"), stats)
 }
 
 func HttpDelayedReplyAfterPeerFinTest(s *Http1Suite) {
@@ -6134,8 +6289,8 @@ func HttpFragmentedHeadersTest(s *Http1Suite) {
 		AssertContains(string(body), "build_date")
 	}
 	stats := vpp.Vppctl("show http stats")
-	AssertContains(stats, "2 requests received")
-	AssertNotContains(stats, "connections protocol error")
+	AssertEqual(2, HttpStatTotal(stats, "requests received"))
+	AssertEqual(0, HttpStatTotal(stats, "connections protocol error"))
 }
 
 // Keep the server connection open until VPP closes it, so a server-side close
@@ -6224,8 +6379,8 @@ func HttpClientFragmentedHeadersTest(s *Http1Suite) {
 		AssertContains(http1RawResponse(s, []string{line + fields + body}, false), body)
 	}
 	stats := s.Containers.Vpp.VppInstance.Vppctl("show http stats")
-	AssertContains(stats, "10 responses received")
-	AssertNotContains(stats, "connections protocol error")
+	AssertEqual(10, HttpStatTotal(stats, "responses received"))
+	AssertEqual(0, HttpStatTotal(stats, "connections protocol error"))
 }
 
 // The HTTP transport's default RX FIFO size (http_transport_init).
@@ -6265,13 +6420,37 @@ func HttpIncompleteHeadersFullFifoTest(s *Http1Suite) {
 			AssertNil(response.Body.Close())
 		}()
 	}
-	AssertContains(vpp.Vppctl("show http stats"), "3 connections protocol error")
+	const counter = "header limit rejections"
+	stats := vpp.Vppctl("show http stats")
+	AssertEqual(3, HttpStatTotal(stats, counter), stats)
+	AssertEqual(0, HttpStatTotal(stats, "connections protocol error"), stats)
+	stats = vpp.Vppctl("show http stats version 1")
+	AssertEqual(0, HttpStatTotal(stats, "requests received"), stats)
+	AssertEqual(3, HttpStatTotal(stats, "responses sent"), stats)
+	AssertEqual(3, HttpStatTotal(stats, "responses sent 4xx"), stats)
+	for version := 2; version <= 3; version++ {
+		stats = vpp.Vppctl("show http stats version %d", version)
+		AssertEqual(0, HttpStatTotal(stats, counter), stats)
+	}
+	var threadSum uint64
+	for thread := 0; thread <= vpp.CpuConfig.NumWorkers; thread++ {
+		stats = vpp.Vppctl("show http stats version 1 thread %d", thread)
+		counts := StatTableValues(stats, counter)
+		AssertEqual(2, len(counts), stats)
+		AssertEqual(uint64(3), counts[0], stats)
+		threadSum += counts[1]
+	}
+	AssertEqual(uint64(3), threadSum)
+	AssertContains(vpp.Vppctl("show http stats version 4"), "out of range")
+	AssertEmpty(vpp.Vppctl("clear http stats"))
+	AssertEqual(0, HttpStatTotal(vpp.Vppctl("show http stats version 1"), counter))
+	AssertEqual(0, HttpStatTotal(vpp.Vppctl("show http stats"), counter))
 }
 
 // HttpClientIncompleteHeadersFullFifoTest checks the corresponding client rejection path.
 // Have a raw TCP server fill the client's usable transport RX capacity with an
 // unfinished status line, header name, or header value, then wait for VPP to close.
-// Expect transport-closed errors rather than timeouts, and one protocol error per connection.
+// Expect the transport to close and record one header limit rejection per connection.
 func HttpClientIncompleteHeadersFullFifoTest(s *Http1Suite) {
 	for _, prefix := range []string{
 		"HTTP/1.1 200 ",
@@ -6283,7 +6462,9 @@ func HttpClientIncompleteHeadersFullFifoTest(s *Http1Suite) {
 		AssertContains(output, "transport closed")
 		AssertNotContains(output, "timeout")
 	}
-	AssertContains(s.Containers.Vpp.VppInstance.Vppctl("show http stats"), "3 connections protocol error")
+	stats := s.Containers.Vpp.VppInstance.Vppctl("show http stats version 1")
+	AssertEqual(3, HttpStatTotal(stats, "header limit rejections"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "connections protocol error"), stats)
 }
 
 // HttpPartialRequestPeerResetTest checks that a reset during the first partial
@@ -6314,15 +6495,15 @@ func HttpPartialRequestPeerResetTest(s *Http1Suite) {
 		var resets int
 		for range 20 {
 			stats = vpp.Vppctl("show http stats")
-			resets = httpStatTotal(stats, "connections reset by peer")
+			resets = HttpStatTotal(stats, "connections reset by peer")
 			if resets == i+1 {
 				break
 			}
 			time.Sleep(50 * time.Millisecond)
 		}
 		AssertEqual(i+1, resets)
-		AssertNotContains(stats, "connections accepted")
-		AssertNotContains(stats, "connections protocol error")
+		AssertEqual(0, HttpStatTotal(stats, "connections accepted"))
+		AssertEqual(0, HttpStatTotal(stats, "connections protocol error"))
 	}
 }
 
@@ -6372,9 +6553,9 @@ func HttpPartialRequestPeerFinTest(s *Http1Suite) {
 		AssertEqual(baseline, sessions)
 	}
 	stats := vpp.Vppctl("show http stats")
-	AssertNotContains(stats, "connections accepted")
-	AssertNotContains(stats, "connections timeout")
-	AssertNotContains(stats, "connections protocol error")
+	AssertEqual(0, HttpStatTotal(stats, "connections accepted"))
+	AssertEqual(0, HttpStatTotal(stats, "connections timeout"))
+	AssertEqual(0, HttpStatTotal(stats, "connections protocol error"))
 }
 
 // HttpPartialRequestListenerRemovedTest checks that completing a partial first
@@ -6444,10 +6625,10 @@ func HttpPartialRequestListenerRemovedTest(s *Http1Suite) {
 	}
 	AssertEqual(baseline, sessions, "pending transport and app sessions must be freed")
 	stats := vpp.Vppctl("show http stats")
-	AssertNotContains(stats, "connections accepted")
-	AssertNotContains(stats, "responses sent")
-	AssertNotContains(stats, "connections timeout")
-	AssertNotContains(stats, "connections protocol error")
+	AssertEqual(0, HttpStatTotal(stats, "connections accepted"))
+	AssertEqual(0, HttpStatTotal(stats, "responses sent"))
+	AssertEqual(0, HttpStatTotal(stats, "connections timeout"))
+	AssertEqual(0, HttpStatTotal(stats, "connections protocol error"))
 
 	// The application and its other listener remain usable.
 	client := NewHttpClient(defaultHttpTimeout, false)
@@ -6458,7 +6639,7 @@ func HttpPartialRequestListenerRemovedTest(s *Http1Suite) {
 	AssertHttpStatus(response, http.StatusOK)
 	_, err = io.Copy(io.Discard, response.Body)
 	AssertNil(err)
-	AssertContains(vpp.Vppctl("show http stats"), "1 connections accepted")
+	AssertEqual(1, HttpStatTotal(vpp.Vppctl("show http stats"), "connections accepted"))
 }
 
 // HttpClientPartialResponseFinTest checks that FIN during response headers
@@ -6467,8 +6648,7 @@ func HttpClientPartialResponseFinTest(s *Http1Suite) {
 	output := http1RawResponse(s, []string{"HTTP/1.1 200 OK\r\n"}, true, true)
 	AssertContains(output, "transport closed")
 	AssertNotContains(output, "timeout")
-	AssertContains(s.Containers.Vpp.VppInstance.Vppctl("show http stats"),
-		"1 connections protocol error")
+	AssertEqual(1, HttpStatTotal(s.Containers.Vpp.VppInstance.Vppctl("show http stats"), "connections protocol error"))
 }
 
 // HttpHeaderListSizeLimitTest checks request and response boundaries with the

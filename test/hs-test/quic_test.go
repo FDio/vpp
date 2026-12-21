@@ -39,22 +39,8 @@ func QuicEngineObjectCountMWTest(s *NoTopoSuite) {
 	QuicEngineObjectCountTest(s)
 }
 
-func quicStatValues(output, label string) []uint64 {
-	pattern := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(label) + `[ \t]+([0-9]+(?:[ \t]+[0-9]+)*)\r?$`)
-	match := pattern.FindStringSubmatch(output)
-	AssertEqual(2, len(match), "missing QUIC stat "+label+": "+output)
-	fields := strings.Fields(match[1])
-	counts := make([]uint64, len(fields))
-	for i, field := range fields {
-		count, err := strconv.ParseUint(field, 10, 64)
-		AssertNil(err)
-		counts[i] = count
-	}
-	return counts
-}
-
 func quicStatTotal(output, label string) uint64 {
-	counts := quicStatValues(output, label)
+	counts := StatTableValues(output, label)
 	AssertEqual(1, len(counts), label)
 	return counts[0]
 }
@@ -234,7 +220,7 @@ func QuicEngineObjectCountTest(s *NoTopoSuite) {
 		}, 5*time.Second, 100*time.Millisecond).Should(BeNumerically(">", 0))
 		AssertEmpty(vpp.Vppctl("clear quic stats"))
 		o = vpp.Vppctl("show quic stats thread 0")
-		AssertEqual([]uint64{0, 0}, quicStatValues(o, "Accepted streams"))
+		AssertEqual([]uint64{0, 0}, StatTableValues(o, "Accepted streams"))
 		AssertEqual(uint64(1), quicStatTotal(o, "Connections"))
 		AssertEqual(uint64(1), quicStatTotal(o, "Streams"))
 
@@ -287,7 +273,7 @@ func QuicEngineObjectCountTest(s *NoTopoSuite) {
 		header, _, _ := strings.Cut(stats, "\n")
 		AssertEqual([]string{"Counter", "Total", "Thread", id}, strings.Fields(header))
 		for i, label := range labels {
-			counts := quicStatValues(stats, label)
+			counts := StatTableValues(stats, label)
 			AssertEqual(2, len(counts), label)
 			AssertEqual(quicStatTotal(o, label), counts[0], label)
 			sums[i] += counts[1]

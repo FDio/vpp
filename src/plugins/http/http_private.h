@@ -13,6 +13,7 @@
 #include <vnet/session/transport.h>
 #include <http/http.h>
 #include <http/http_buffer.h>
+#include <http/http_stats.h>
 #include <http/http1/chunked.h>
 
 #define HTTP_FIFO_THRESH (16 << 10)
@@ -23,35 +24,6 @@ static const http_token_t http2_conn_preface = { http_token_lit (
 #define HTTP2_PING_PAYLOAD_LEN 8
 
 static const http_token_t http_masque_draft03_path = { http_token_lit ("/") };
-
-#define foreach_http_wrk_stat                                                                      \
-  _ (proto_errors, "connections protocol error")                                                   \
-  _ (connections_timeout, "connections timeout")                                                   \
-  _ (connections_accepted, "connections accepted")                                                 \
-  _ (connections_established, "connections established")                                           \
-  _ (connections_reset_by_peer, "connections reset by peer")                                       \
-  _ (connections_reset_by_app, "connections reset by app")                                         \
-  _ (app_streams_opened, "application streams opened")                                             \
-  _ (app_streams_closed, "application streams closed")                                             \
-  _ (ctrl_streams_opened, "control streams opened")                                                \
-  _ (ctrl_streams_closed, "control streams closed")                                                \
-  _ (stream_reset_by_peer, "streams reset by peer")                                                \
-  _ (stream_reset_by_app, "streams reset by app")                                                  \
-  _ (requests_received, "requests received")                                                       \
-  _ (requests_sent, "requests sent")                                                               \
-  _ (responses_received, "responses received")                                                     \
-  _ (responses_sent, "responses sent")                                                             \
-  _ (goaway_received, "goaway frames received")                                                    \
-  _ (ts_fifo_efull, "ts tx fifo efull")                                                            \
-  _ (ts_fifo_egrow, "ts tx fifo egrow")                                                            \
-  _ (as_fifo_efull, "as rx fifo efull")
-
-typedef struct
-{
-#define _(name, str) u64 name;
-  foreach_http_wrk_stat
-#undef _
-} http_wrk_stats_t;
 
 typedef union
 {
@@ -80,7 +52,12 @@ typedef enum http_conn_state_ : u8
 #define _(s, str) HTTP_CONN_STATE_##s,
   foreach_http_conn_state
 #undef _
+    HTTP_CONN_STATE_NUM
 } http_conn_state_t;
+
+#define HTTP_CONN_STATE_BITS 5
+STATIC_ASSERT (HTTP_CONN_STATE_NUM <= (1u << HTTP_CONN_STATE_BITS),
+	       "HTTP connection states must fit in the state bitfield");
 
 #define foreach_http_req_state                                                                     \
   _ (0, IDLE, "idle")                                                                              \
@@ -138,7 +115,11 @@ http_req_state_is_udp_tunnel (http_req_state_t state)
   _ (TX_BODY_STARTED, "tx-body-started")                                                           \
   _ (RX_CONTINUE_REPORTED, "rx-continue-reported")                                                 \
   _ (TX_PTR_WAIT_CONTINUE, "tx-ptr-wait-continue")                                                 \
-  _ (TX_FLUSH_PENDING, "tx-flush-pending")
+  _ (TX_FLUSH_PENDING, "tx-flush-pending")                                                         \
+  _ (AS_RX_FIFO_BLOCKED, "as-rx-fifo-blocked")                                                     \
+  _ (TX_WINDOW_BLOCKED, "tx-window-blocked")                                                       \
+  _ (RX_BODY_PENDING, "rx-body-pending")                                                           \
+  _ (TX_BODY_PENDING, "tx-body-pending")
 
 typedef enum http_req_flags_bit_
 {
@@ -150,10 +131,12 @@ typedef enum http_req_flags_bit_
 
 typedef enum http_req_flags_ : u32
 {
-#define _(sym, str) HTTP_REQ_F_##sym = 1 << HTTP_REQ_F_BIT_##sym,
+#define _(sym, str) HTTP_REQ_F_##sym = 1u << HTTP_REQ_F_BIT_##sym,
   foreach_http_req_flags
 #undef _
 } http_req_flags_t;
+
+STATIC_ASSERT (HTTP_REQ_N_F_BITS <= 32, "HTTP request flags must fit in u32");
 
 #define foreach_http2_stream_state                                                                 \
   _ (IDLE, "IDLE")                                                                                 \
@@ -552,9 +535,13 @@ typedef struct http_ctx_
     {
       /* transport connection/stream */
       http_conn_flags_t flags;
-      http_version_t version;
-      http_conn_state_t state : 7;
+      http_version_t version : 3; /* HTTP_VERSION_NA is 7 */
+      u8 ts_tx_fifo_blocked : 1;
+      u8 h2_conn_window_blocked : 1;
+      http_conn_state_t state : HTTP_CONN_STATE_BITS;
       u8 is_draining : 1;
+      u8 version_pending : 1;
+      u8 closed_by_transport : 1;
       u32 timer_handle;
       u8 *app_name;
       u8 *host;
@@ -692,6 +679,14 @@ typedef struct http_ctx_
     };
   };
 } http_ctx_t;
+
+static_always_inline void
+http_conn_stat_inc_for_ctx (const http_ctx_t *hc, http_conn_stat_t stat)
+{
+  http_version_t version = hc->version_pending ? HTTP_VERSION_NA : hc->version;
+
+  http_conn_stat_inc (hc->c_thread_index, version, stat);
+}
 
 STATIC_ASSERT_FITS_IN (http_ctx_t, timer_expiry_slot, TRANSPORT_CONN_ID_LEN);
 
@@ -872,6 +867,8 @@ typedef struct http_engine_vft_
   uword (*unformat_cfg_callback) (unformat_input_t *input); /* optional */
 } http_engine_vft_t;
 
+extern http_engine_vft_t *http_vfts;
+
 void http_register_engine (const http_engine_vft_t *vft,
 			   http_version_t version);
 
@@ -917,42 +914,31 @@ http_worker_get (clib_thread_index_t thread_index)
   return &http_main.wrk[thread_index];
 }
 
-#define _(name, str)                                                                               \
-  static_always_inline void http_stats_##name##_inc (clib_thread_index_t thread_index)             \
-  {                                                                                                \
-    http_worker_t *wrk = http_worker_get (thread_index);                                           \
-    wrk->stats.name++;                                                                             \
-  }
-foreach_http_wrk_stat
-#undef _
+static_always_inline http_wrk_stats_t *
+http_worker_get_stats (clib_thread_index_t thread_index)
+{
+  return &http_worker_get (thread_index)->stats;
+}
 
-  u8 *
-  format_http_req_state (u8 *s, va_list *va);
+u8 *format_http_req_state (u8 *s, va_list *va);
 u8 *format_http_conn_state (u8 *s, va_list *args);
 u8 *format_http_conn_flags (u8 *s, va_list *args);
 u8 *format_http_req_flags (u8 *s, va_list *args);
+u8 *format_http_transport_connection (u8 *s, va_list *args);
+u8 *format_http_transport_listener (u8 *s, va_list *args);
+u8 *format_http_transport_half_open (u8 *s, va_list *args);
 u8 *format_http_time_now (u8 *s, va_list *args);
 
 u32 http_ctx_alloc_w_thread (clib_thread_index_t thread_index);
 http_ctx_t *http_ctx_get_w_thread (u32 hc_index, clib_thread_index_t thread_index);
 http_ctx_t *http_ctx_get_w_thread_if_valid (u32 hc_index, clib_thread_index_t thread_index);
+http_ctx_t *http_listener_get (u32 lhc_index);
+u32 http_hc_index_get_by_req_index (u32 req_index, clib_thread_index_t thread_index);
 void http_ctx_free (http_ctx_t *hc);
 void http_ctx_free_w_index (u32 hc_index, clib_thread_index_t thread_index);
 void http_req_free (transport_connection_t *tc);
 
 http_ctx_t *http_ho_conn_get (u32 ho_hc_index);
-
-/**
- * @brief Find the first occurrence of the string in the vector.
- *
- * @param vec The vector to be scanned.
- * @param offset Search offset in the vector.
- * @param num Maximum number of characters to be searched if non-zero.
- * @param str The string to be searched.
- *
- * @return @c -1 if the string is not found within the vector; index otherwise.
- */
-int http_v_find_index (u8 *vec, u32 offset, u32 num, char *str);
 
 /**
  * Disconnect HTTP connection.
@@ -1077,6 +1063,50 @@ http_req_rx_body_pending (const http_ctx_t *req)
 {
   return !(req->req_flags & (HTTP_REQ_F_IS_TUNNEL | HTTP_REQ_F_RX_EOF)) &&
 	 (req->to_recv || (req->req_flags & HTTP_REQ_F_RX_STREAMING));
+}
+
+static_always_inline void
+http_body_stat_add (const http_ctx_t *hc, http_stat_direction_t direction, http_body_stat_t stat,
+		    u32 value)
+{
+  bool is_server = (hc->flags & HTTP_CONN_F_IS_SERVER) != 0;
+  http_body_flow_t flow;
+
+  if (direction == HTTP_STAT_SENT)
+    flow = is_server ? HTTP_BODY_RESPONSE_SENT : HTTP_BODY_REQUEST_SENT;
+  else
+    flow = is_server ? HTTP_BODY_REQUEST_RECEIVED : HTTP_BODY_RESPONSE_RECEIVED;
+
+  http_worker_get_stats (hc->c_thread_index)->bodies[hc->version][flow][stat] += value;
+}
+
+static_always_inline void
+http_body_start_rx (http_ctx_t *req)
+{
+  if (!(req->req_flags & HTTP_REQ_F_IS_TUNNEL) &&
+      (req->body_len || (req->req_flags & HTTP_REQ_F_RX_STREAMING)))
+    req->req_flags |= HTTP_REQ_F_RX_BODY_PENDING;
+}
+
+static_always_inline void
+http_body_finish (const http_ctx_t *hc, http_ctx_t *req, http_stat_direction_t direction,
+		  http_body_stat_t stat)
+{
+  http_req_flags_t pending =
+    direction == HTTP_STAT_SENT ? HTTP_REQ_F_TX_BODY_PENDING : HTTP_REQ_F_RX_BODY_PENDING;
+
+  if (req->req_flags & pending)
+    {
+      req->req_flags &= ~pending;
+      http_body_stat_add (hc, direction, stat, 1);
+    }
+}
+
+static_always_inline void
+http_body_abort (const http_ctx_t *hc, http_ctx_t *req)
+{
+  http_body_finish (hc, req, HTTP_STAT_RECEIVED, HTTP_BODY_STAT_ABORTED);
+  http_body_finish (hc, req, HTTP_STAT_SENT, HTTP_BODY_STAT_ABORTED);
 }
 
 always_inline void
@@ -1390,22 +1420,35 @@ http_hc_is_valid (u32 hc_index, clib_thread_index_t thread_index)
 
 /* Abstraction of app session fifo operations */
 
+always_inline void
+http_io_as_note_fifo_blocked (http_ctx_t *req, http_version_t version)
+{
+  if (!(req->req_flags & HTTP_REQ_F_AS_RX_FIFO_BLOCKED))
+    {
+      req->req_flags |= HTTP_REQ_F_AS_RX_FIFO_BLOCKED;
+      http_backpressure_stat_inc (req->c_thread_index, version,
+				  HTTP_BACKPRESSURE_STAT_AS_FIFO_EFULL);
+    }
+}
+
 /* Ask the app to notify once it dequeues, so more can be written to its rx fifo. Check again after
  * asking, as the app may have dequeued before the request and not do so again. If there's now room
  * for len bytes, notify as the app would */
 always_inline void
-http_io_as_add_want_deq_ntf_len (http_ctx_t *req, u32 len)
+http_io_as_add_want_deq_ntf_len (http_ctx_t *hc, http_ctx_t *req, u32 len)
 {
   session_t *as = session_get (req->c_s_index, req->c_thread_index);
   svm_fifo_add_want_deq_ntf (as->rx_fifo, SVM_FIFO_WANT_DEQ_NOTIF);
   if (svm_fifo_max_enqueue_prod (as->rx_fifo) >= len)
     session_program_transport_io_evt (as->handle, SESSION_IO_EVT_RX);
+  else
+    http_io_as_note_fifo_blocked (req, hc->version);
 }
 
 always_inline void
-http_io_as_add_want_deq_ntf (http_ctx_t *req)
+http_io_as_add_want_deq_ntf (http_ctx_t *hc, http_ctx_t *req)
 {
-  http_io_as_add_want_deq_ntf_len (req, 1);
+  http_io_as_add_want_deq_ntf_len (hc, req, 1);
 }
 
 always_inline void
@@ -1504,6 +1547,7 @@ http_io_as_rx_publish_with_header (http_ctx_t *req, const void *header, u32 head
     return rv;
   session_t *as = session_get (req->c_s_index, req->c_thread_index);
   svm_fifo_enqueue_nocopy (as->rx_fifo, header_len + len);
+  req->req_flags &= ~HTTP_REQ_F_AS_RX_FIFO_BLOCKED;
   return 0;
 }
 
@@ -1567,7 +1611,7 @@ http_io_as_max_read (http_ctx_t *req)
   return svm_fifo_max_dequeue_cons (as->tx_fifo);
 }
 
-always_inline void
+always_inline u32
 http_io_as_write (http_ctx_t *req, u8 *data, u32 len)
 {
   int n_written;
@@ -1575,6 +1619,11 @@ http_io_as_write (http_ctx_t *req, u8 *data, u32 len)
 
   n_written = svm_fifo_enqueue (as->rx_fifo, len, data);
   ASSERT (n_written == len);
+  if (n_written <= 0)
+    return 0;
+
+  req->req_flags &= ~HTTP_REQ_F_AS_RX_FIFO_BLOCKED;
+  return n_written;
 }
 
 always_inline u32
@@ -1584,7 +1633,11 @@ http_io_as_write_segs (http_ctx_t *req, const svm_fifo_seg_t segs[], u32 n_segs)
   session_t *as = session_get (req->c_s_index, req->c_thread_index);
   n_written = svm_fifo_enqueue_segments (as->rx_fifo, segs, n_segs, 0);
   ASSERT (n_written > 0);
-  return (u32) n_written;
+  if (n_written <= 0)
+    return 0;
+
+  req->req_flags &= ~HTTP_REQ_F_AS_RX_FIFO_BLOCKED;
+  return n_written;
 }
 
 always_inline u32
@@ -1760,6 +1813,8 @@ http_io_ts_move_to_as (http_ctx_t *hc, http_ctx_t *req, u32 offset, u32 len)
       http_io_ts_drain (hc, copied);
       total += copied;
     }
+  if (total)
+    req->req_flags &= ~HTTP_REQ_F_AS_RX_FIFO_BLOCKED;
   return total;
 }
 
@@ -1805,11 +1860,35 @@ http_io_ts_program_rx_evt (http_ctx_t *hc, u32 n_last_deq)
     }
 }
 
+always_inline void
+http_io_ts_note_fifo_blocked (http_ctx_t *hc)
+{
+  if (!hc->ts_tx_fifo_blocked)
+    {
+      hc->ts_tx_fifo_blocked = 1;
+      http_backpressure_stat_inc (hc->c_thread_index, hc->version,
+				  HTTP_BACKPRESSURE_STAT_TS_FIFO_EFULL);
+    }
+}
+
+always_inline void
+http_io_ts_record_fifo_error (http_ctx_t *hc, int rv, bool retry)
+{
+  if (rv == SVM_FIFO_EGROW)
+    http_backpressure_stat_inc (hc->c_thread_index, hc->version,
+				HTTP_BACKPRESSURE_STAT_TS_FIFO_EGROW);
+  else if (rv == SVM_FIFO_EFULL && retry)
+    http_io_ts_note_fifo_blocked (hc);
+}
+
 always_inline int
-http_io_ts_provision_chunks (http_ctx_t *hc, u32 len)
+http_io_ts_provision_chunks (http_ctx_t *hc, bool retry, u32 len)
 {
   session_t *ts = session_get_from_handle (hc->hc_tc_session_handle);
-  return 0 != svm_fifo_provision_chunks (ts->tx_fifo, 0, 0, len);
+  int rv = svm_fifo_provision_chunks (ts->tx_fifo, 0, 0, len);
+  if (PREDICT_FALSE (rv < 0))
+    http_io_ts_record_fifo_error (hc, rv, retry);
+  return rv;
 }
 
 always_inline u32
@@ -1825,10 +1904,7 @@ http_io_ts_write (http_ctx_t *hc, u8 *data, u32 len, transport_send_params_t *sp
     {
       if (PREDICT_FALSE (n_written <= 0))
 	{
-	  if (n_written == SVM_FIFO_EGROW)
-	    http_stats_ts_fifo_egrow_inc (hc->c_thread_index);
-	  else
-	    http_stats_ts_fifo_efull_inc (hc->c_thread_index);
+	  http_io_ts_record_fifo_error (hc, n_written, false);
 	  return 0;
 	}
     }
@@ -1840,6 +1916,8 @@ http_io_ts_write (http_ctx_t *hc, u8 *data, u32 len, transport_send_params_t *sp
       sp->max_burst_size -= len;
     }
 
+  if (n_written > 0)
+    hc->ts_tx_fifo_blocked = 0;
   return (u32) n_written;
 }
 
@@ -1856,10 +1934,7 @@ http_io_ts_write_segs (http_ctx_t *hc, const svm_fifo_seg_t segs[], u32 n_segs,
     {
       if (PREDICT_FALSE (n_written <= 0))
 	{
-	  if (n_written == SVM_FIFO_EGROW)
-	    http_stats_ts_fifo_egrow_inc (hc->c_thread_index);
-	  else
-	    http_stats_ts_fifo_efull_inc (hc->c_thread_index);
+	  http_io_ts_record_fifo_error (hc, n_written, true);
 	  return 0;
 	}
     }
@@ -1870,6 +1945,8 @@ http_io_ts_write_segs (http_ctx_t *hc, const svm_fifo_seg_t segs[], u32 n_segs,
       sp->max_burst_size -= n_written;
     }
 
+  if (n_written > 0)
+    hc->ts_tx_fifo_blocked = 0;
   return (u32) n_written;
 }
 
@@ -1896,6 +1973,7 @@ http_conn_upgrade_version (http_ctx_t *hc, http_version_t new_version)
   session_t *ts = session_get_from_handle (hc->hc_tc_session_handle);
   http_conn_handle_t hc_handle = { .as_u32 = ts->opaque };
   hc_handle.version = hc->version = new_version;
+  hc->version_pending = 0;
   ts->opaque = hc_handle.as_u32;
   hc->flags |= HTTP_CONN_F_NEED_REINIT;
   if (session_program_transport_io_evt (ts->handle, SESSION_IO_EVT_BUILTIN_RX))
@@ -2011,6 +2089,7 @@ http_conn_established (http_ctx_t *hc, http_ctx_t *req, u32 parent_app_api_ctx)
     {
       HTTP_DBG (1, "no app worker");
       req->c_s_index = SESSION_INVALID_INDEX;
+      http_conn_stat_inc_for_ctx (hc, HTTP_CONN_STAT_SETUP_FAILED_APP);
       return -1;
     }
 
@@ -2032,6 +2111,7 @@ http_conn_established (http_ctx_t *hc, http_ctx_t *req, u32 parent_app_api_ctx)
       HTTP_DBG (1, "failed to allocate fifos");
       session_free (as);
       req->c_s_index = SESSION_INVALID_INDEX;
+      http_conn_stat_inc_for_ctx (hc, HTTP_CONN_STAT_SETUP_FAILED_APP);
       app_worker_connect_notify (app_wrk, 0, rv, parent_app_api_ctx);
       return rv;
     }
@@ -2040,6 +2120,7 @@ http_conn_established (http_ctx_t *hc, http_ctx_t *req, u32 parent_app_api_ctx)
 
   req->hr_pa_wrk_index = as->app_wrk_index;
   hc->flags &= ~HTTP_CONN_F_NO_APP_SESSION;
+  http_conn_stat_inc_for_ctx (hc, HTTP_CONN_STAT_ESTABLISHED);
 
   return 0;
 }

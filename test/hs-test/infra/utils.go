@@ -559,6 +559,28 @@ func ParseVperfClientTransfer(stats string) (uint64, error) {
 	return uVal, nil
 }
 
+// StatTableValues reads the numeric columns for a counter in a VPP stats table.
+func StatTableValues(output, label string) []uint64 {
+	pattern := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(label) + `[ \t]+([0-9]+(?:[ \t]+[0-9]+)*)\r?$`)
+	match := pattern.FindStringSubmatch(output)
+	AssertEqual(2, len(match), "missing counter "+label+": "+output)
+	fields := strings.Fields(match[1])
+	counts := make([]uint64, len(fields))
+	for i, field := range fields {
+		count, err := strconv.ParseUint(field, 10, 64)
+		AssertNil(err)
+		counts[i] = count
+	}
+	return counts
+}
+
+// HttpStatTotal reads a counter from the total-only HTTP stats table.
+func HttpStatTotal(output, label string) int {
+	counts := StatTableValues(output, label)
+	AssertEqual(1, len(counts), label)
+	return int(counts[0])
+}
+
 func CreateLogger() {
 	var suiteName string
 	var err error

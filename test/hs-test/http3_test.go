@@ -31,7 +31,7 @@ import (
 )
 
 func init() {
-	RegisterH3Tests(Http3GetTest, Http3AltSvcCompoundListenerTest, Http3DownloadTest, Http3PostTest, Http3UploadTest, Http3ClientGetRepeatTest,
+	RegisterH3Tests(Http3GetTest, Http3IdleTransportCloseTest, Http3PeerConnectionCloseTest, Http3AltSvcCompoundListenerTest, Http3DownloadTest, Http3PostTest, Http3UploadTest, Http3ClientGetRepeatTest,
 		Http3MethodsClientTest, Http3HeadResponseCloseTest,
 		Http3HeadClientReuseTest, Http3InterimResponsesTest, Http3HeadContentLengthTest,
 		Http3ExpectContinueClientTest, Http3ExpectContinueServerTest, Http3ExpectContinueServerLifecycleTest,
@@ -75,17 +75,13 @@ func init() {
 	RegisterVethsSuite("VethsSuiteHttp3", Http3CliTest, Http3ClientPostTest, Http3ClientPostPtrTest)
 }
 
-func http3TestSessionCleanupServer(s *Http3Suite) {
-	vpp := s.Containers.Vpp.VppInstance
-	serverAddress := s.VppAddr() + ":" + s.Ports.Port1
-	EventuallyWithOffset(1, func() string {
-		return vpp.Vppctl("show session verbose 2")
-	}, 5*time.Second, 100*time.Millisecond).Should(And(
-		Not(ContainSubstring("Verbose output suppressed")),
-		Not(ContainSubstring("[U] "+serverAddress+"->10.")),
-		WithTransform(func(output string) int { return strings.Count(output, "[Q]") }, Equal(1)),
-		Not(ContainSubstring("[H3]")),
-	), "only the server listeners should remain")
+func http3ServerSessionCleanupCheck(vpp *VppInstance) func() {
+	sessions := func() string { return vpp.Vppctl("show session") }
+	listenerSessions := sessions()
+	return func() {
+		EventuallyWithOffset(1, sessions, defaultHttpTimeout, 100*time.Millisecond).
+			Should(Equal(listenerSessions), "every VPP thread must return to its listener session count")
+	}
 }
 
 // A raw QUIC peer controls DATA framing and FIN independently of Content-Length.
@@ -421,7 +417,7 @@ func Http3ClientQueuedRequestFlushTest(s *Http3Suite) {
 		if err := respond(stream, "first-response"); err != nil {
 			return err
 		}
-		if err := httpWaitClientSession(vpp, func(output string) bool {
+		if err := httpWaitClientSession(context.Background(), vpp, 3, func(output string) bool {
 			return strings.Contains(output, "req state: wait app method") &&
 				strings.Contains(output, "descheduled") && httpClientFollowUpQueued(output)
 		}); err != nil {
@@ -469,31 +465,18 @@ func Http3ClientQueuedRequestFlushTest(s *Http3Suite) {
 }
 
 func http3WaitClientSession(ctx context.Context, vpp *VppInstance, fields ...string) error {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		sessions, err := vpp.VppctlContext(ctx, "show session proto http verbose 2")
-		if err != nil {
-			return fmt.Errorf("waiting for HTTP client session with %q: %w", fields, err)
-		}
-		matched := true
+	err := httpWaitClientSession(ctx, vpp, 2, func(sessions string) bool {
 		for _, field := range fields {
 			if !strings.Contains(sessions, field) {
-				matched = false
-				break
+				return false
 			}
 		}
-		if matched {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("waiting for HTTP client session with %q: %w", fields, ctx.Err())
-		case <-ticker.C:
-		}
+		return true
+	})
+	if err != nil {
+		return fmt.Errorf("waiting for HTTP/3 client session with %q: %w", fields, err)
 	}
+	return nil
 }
 
 func Http3ExpectContinueStreamingRejectionTest(s *Http3Suite) {
@@ -614,6 +597,7 @@ func Http3ExpectContinueFixedRejectionTest(s *Http3Suite) {
 	body := strings.Repeat("fixed-upload", 1<<17)
 	reply := strings.Repeat("request-rejected", 4096)
 	AssertNil(vpp.Container.CreateFile(file, body))
+	var cases, uploadBytes int
 	for _, options := range []string{"", "use-ptr"} {
 		for _, started := range []bool{false, true} {
 			for _, knownLength := range []bool{false, true} {
@@ -708,6 +692,20 @@ func Http3ExpectContinueFixedRejectionTest(s *Http3Suite) {
 				listener.Close()
 				AssertNil(peerErr)
 				AssertEqual(reply, strings.TrimSpace(output))
+				cases++
+				stats := vpp.Vppctl("show http stats version 3")
+				totalBytes := HttpStatTotal(stats, "request body bytes sent")
+				if started {
+					AssertEqual(true, totalBytes > uploadBytes && totalBytes-uploadBytes < len(body), stats)
+				} else {
+					AssertEqual(uploadBytes, totalBytes, stats)
+				}
+				uploadBytes = totalBytes
+				AssertEqual(cases, HttpStatTotal(stats, "aborted request bodies sent"), stats)
+				AssertEqual(0, HttpStatTotal(stats, "completed request bodies sent"), stats)
+				AssertEqual(cases*len(reply), HttpStatTotal(stats, "response body bytes received"), stats)
+				AssertEqual(cases, HttpStatTotal(stats, "completed response bodies received"), stats)
+				AssertEqual(0, HttpStatTotal(stats, "aborted response bodies received"), stats)
 			}
 		}
 	}
@@ -871,7 +869,7 @@ func Http3ClientStreamingBodyTest(s *Http3Suite) {
 			}
 		}
 	}
-	AssertNotContains(vpp.Vppctl("show http stats"), "connections protocol error")
+	AssertEqual(0, HttpStatTotal(vpp.Vppctl("show http stats"), "connections protocol error"))
 }
 
 func Http3ClientTrailersTest(s *Http3Suite) {
@@ -1000,7 +998,7 @@ func http3ServerStreamingInterop(s *Http3Suite, bodies ...string) {
 	defer transport.Close()
 	client := &http.Client{Transport: transport, Timeout: 8 * time.Second}
 	httpServerStreamingInterop(client, 3, "https://"+address, bodies...)
-	AssertContains(s.Containers.Vpp.VppInstance.Vppctl("show http stats"), "1 connections accepted")
+	AssertEqual(1, HttpStatTotal(s.Containers.Vpp.VppInstance.Vppctl("show http stats"), "connections accepted"))
 }
 
 func Http3StreamingExchangeMWTest(s *Http3Suite) {
@@ -1057,8 +1055,9 @@ func Http3ServerTrailersTest(s *Http3Suite) {
 }
 
 func Http3TrailerErrorsTest(s *Http3Suite) {
+	vpp := s.Containers.Vpp.VppInstance
 	address := net.JoinHostPort(s.VppAddr(), s.Ports.Port1)
-	AssertEmpty(s.Containers.Vpp.VppInstance.Vppctl("http cli server http3-enabled fifo-size 4 uri https://" + address))
+	AssertEmpty(vpp.Vppctl("http cli server http3-enabled fifo-size 4 uri https://" + address))
 	valid := http3EarlyHeaders([]qpack.HeaderField{{Name: "x-checksum", Value: "ok"}})
 	for _, tc := range []struct {
 		name       string
@@ -1106,6 +1105,10 @@ func Http3TrailerErrorsTest(s *Http3Suite) {
 		}
 		AssertNil(conn.CloseWithError(0, ""))
 	}
+	stats := vpp.Vppctl("show http stats version 3")
+	AssertEqual(3, HttpStatTotal(stats, "streams protocol error"), stats)
+	AssertEqual(7, HttpStatTotal(stats, "connections protocol error"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "header limit rejections"), stats)
 }
 
 func Http3ClientStreamingAbortTest(s *Http3Suite) {
@@ -1233,6 +1236,7 @@ func Http3ServerStreamingBodyTest(s *Http3Suite) {
 	AssertEmpty(vpp.Vppctl("http cli server http3-enabled fifo-size 4 uri https://" + address))
 	conn := H3ClientConnect(address)
 	defer conn.CloseWithError(0, "")
+	var requests, payloadBytes int
 	for _, method := range []string{"GET", "POST", "PUT"} {
 		for _, body := range []string{"", "small-request", strings.Repeat("streamed\x00request\r\n", 70000)} {
 			for _, delayed := range []bool{false, true} {
@@ -1253,9 +1257,29 @@ func Http3ServerStreamingBodyTest(s *Http3Suite) {
 				data, status := http3StreamingRxRead(stream)
 				AssertEqual("200", status)
 				AssertEqual(body, string(data))
+				requests++
+				payloadBytes += len(body)
 			}
 		}
 	}
+	// Bare HEADERS followed separately by FIN carry no body, even without Content-Length.
+	stream, err := conn.OpenStream()
+	AssertNil(err)
+	_, err = stream.Write(http3FinHeaders("POST", "/echo", ""))
+	AssertNil(err)
+	Eventually(func() int {
+		return HttpStatTotal(vpp.Vppctl("show http stats version 3"), "requests received")
+	}, defaultHttpTimeout, 100*time.Millisecond).Should(Equal(requests + 1))
+	AssertNil(stream.SetDeadline(time.Now().Add(defaultHttpTimeout)))
+	AssertNil(stream.Close())
+	data, status := http3StreamingRxRead(stream)
+	AssertEqual("200", status)
+	AssertEmpty(data)
+	stats := vpp.Vppctl("show http stats version 3")
+	AssertEqual(payloadBytes, HttpStatTotal(stats, "request body bytes received"), stats)
+	AssertEqual(requests, HttpStatTotal(stats, "completed request bodies received"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "aborted request bodies received"), stats)
+	AssertEqual(payloadBytes, HttpStatTotal(stats, "response body bytes sent"), stats)
 	AssertNotContains(vpp.Vppctl("show session verbose"), " closed ")
 }
 
@@ -1801,7 +1825,9 @@ func Http3ServerStreamingTxTest(s *Http3Suite) {
 
 func Http3ServerStreamingTxResetTest(s *Http3Suite) {
 	address := net.JoinHostPort(s.VppAddr(), s.Ports.Port1)
-	AssertEmpty(s.Containers.Vpp.VppInstance.Vppctl("http cli server http3-enabled fifo-size 4 uri https://" + address))
+	vpp := s.Containers.Vpp.VppInstance
+	AssertEmpty(vpp.Vppctl("http cli server http3-enabled fifo-size 4 uri https://" + address))
+	checkCleanup := http3ServerSessionCleanupCheck(vpp)
 	conn := http3StreamingTxConnect(address)
 	defer conn.CloseWithError(0, "")
 	stream := http3StreamingTxRequest(conn, "POST", "/echo-stream", strings.Repeat("blocked-stream!", 100000), false)
@@ -1813,12 +1839,24 @@ func Http3ServerStreamingTxResetTest(s *Http3Suite) {
 	length, err := quicvarint.Read(reader)
 	AssertNil(err)
 	AssertEqual(true, length > 0)
-	time.Sleep(50 * time.Millisecond)
+	// Wait until the request stream has response bytes queued in its QUIC TX FIFO.
+	queuedResponse := fmt.Sprintf(`(?m)^\[\d+:\d+\]\[Q\] stream \d+ stream-id 0x%x conn \d+[^\r\n]*[ \t]+\d+[ \t]+[1-9]\d*[ \t\r]*$`, stream.StreamID())
+	Eventually(func() string { return vpp.Vppctl("show session verbose") }, defaultHttpTimeout, 100*time.Millisecond).
+		Should(MatchRegexp(queuedResponse), "the response must be flow controlled before cancelling")
 	stream.CancelRead(quic.StreamErrorCode(http3.ErrCodeRequestCanceled))
+	// This is the fixture's only connection and only request so far.
+	Eventually(func() string { return vpp.Vppctl("show session verbose 2") }, defaultHttpTimeout, 100*time.Millisecond).
+		Should(MatchRegexp(`(?m)^ *rx frames: reset-stream 0 stop-sending [1-9]\d* `),
+			"VPP must receive STOP_SENDING before checking recovery")
 	next := http3StreamingTxRequest(conn, "POST", "/echo-stream-drain", "healthy", false)
 	http3StreamingTxHeaders(next)
 	AssertEqual("healthy", string(http3StreamingTxBody(next)))
 	AssertNil(context.Cause(conn.Context()), "resetting one sender must preserve the connection")
+	AssertNil(conn.CloseWithError(quic.ApplicationErrorCode(http3.ErrCodeNoError), ""))
+	checkCleanup()
+	stats := vpp.Vppctl("show http stats version 3")
+	AssertEqual(0, HttpStatTotal(stats, "reset stream requests sent"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "reset stream frames received"), stats)
 }
 
 func Http3StreamingTxExchangeTest(s *Http3Suite) {
@@ -1858,6 +1896,7 @@ func Http3GetTest(s *Http3Suite) {
 	vpp := s.Containers.Vpp.VppInstance
 	serverAddress := s.VppAddr() + ":" + s.Ports.Port1
 	Log(vpp.Vppctl("http cli server http3-enabled listener add uri https://" + serverAddress))
+	checkCleanup := http3ServerSessionCleanupCheck(vpp)
 	Log(vpp.Vppctl("show session verbose 2"))
 	args := fmt.Sprintf("-k --max-time 10 --noproxy '*' --http3-only https://%s/show/version", serverAddress)
 	writeOut, log := RunCurlContainer(s.Containers.Curl, args)
@@ -1867,27 +1906,16 @@ func Http3GetTest(s *Http3Suite) {
 	AssertContains(writeOut, "</html>", "</html> not found in the result!")
 
 	/* test session cleanup */
-	http3TestSessionCleanupServer(s)
+	checkCleanup()
 	o := vpp.Vppctl("show http stats")
 	Log(o)
-	AssertContains(o, "1 connections accepted")
-	AssertContains(o, "1 application streams opened")
-	AssertContains(o, "1 application streams closed")
-	AssertContains(o, "1 requests received")
-	AssertContains(o, "1 responses sent")
-	ctrlStreamsOpened := 0
-	ctrlStreamsClosed := 0
-	lines := strings.SplitSeq(o, "\n")
-	for line := range lines {
-		if strings.Contains(line, "control streams opened") {
-			tmp := strings.Split(line, " ")
-			ctrlStreamsOpened, _ = strconv.Atoi(tmp[1])
-		}
-		if strings.Contains(line, "control streams closed") {
-			tmp := strings.Split(line, " ")
-			ctrlStreamsClosed, _ = strconv.Atoi(tmp[1])
-		}
-	}
+	AssertEqual(1, HttpStatTotal(o, "connections accepted"))
+	AssertEqual(1, HttpStatTotal(o, "application streams opened"))
+	AssertEqual(1, HttpStatTotal(o, "application streams closed"))
+	AssertEqual(1, HttpStatTotal(o, "requests received"))
+	AssertEqual(1, HttpStatTotal(o, "responses sent"))
+	ctrlStreamsOpened := HttpStatTotal(o, "control streams opened")
+	ctrlStreamsClosed := HttpStatTotal(o, "control streams closed")
 	AssertEqual(ctrlStreamsOpened-ctrlStreamsClosed, 0, "control streams not cleaned up")
 
 	/* test server app stop listen */
@@ -1963,6 +1991,78 @@ func Http3UploadTest(s *Http3Suite) {
 	AssertContains(log, "HTTP/3 200")
 }
 
+func Http3IdleTransportCloseTest(s *Http3Suite) {
+	vpp := s.Containers.Vpp.VppInstance
+	address := net.JoinHostPort(s.VppAddr(), s.Ports.Port1)
+	AssertEmpty(vpp.Vppctl("http static server uri https://%s http3 url-handlers keepalive-timeout 2", address))
+	checkCleanup := http3ServerSessionCleanupCheck(vpp)
+
+	conn := H3ClientConnect(address)
+	defer conn.CloseWithError(0, "")
+	client := (&http3.Transport{}).NewClientConn(conn)
+	ctx, cancel := context.WithTimeout(context.Background(), defaultHttpTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+address+"/version.json", nil)
+	AssertNil(err)
+	resp, err := client.RoundTrip(req)
+	AssertNil(err)
+	AssertHttpStatus(resp, http.StatusOK)
+	_, err = io.Copy(io.Discard, resp.Body)
+	AssertNil(err)
+	AssertNil(resp.Body.Close())
+
+	Eventually(conn.Context().Done(), defaultHttpTimeout).Should(BeClosed())
+	Expect(context.Cause(conn.Context())).To(BeAssignableToTypeOf(&quic.IdleTimeoutError{}))
+	checkCleanup()
+	stats := vpp.Vppctl("show http stats version 3")
+	AssertEqual(1, HttpStatTotal(stats, "connections accepted"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "connections closed"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "connections transport closed"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "connections timeout"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "connections reset by peer"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "connections protocol error"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "critical streams closed unexpectedly"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "connection close errors sent"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "connection close errors received"), stats)
+}
+
+func Http3PeerConnectionCloseTest(s *Http3Suite) {
+	vpp := s.Containers.Vpp.VppInstance
+	address := net.JoinHostPort(s.VppAddr(), s.Ports.Port1)
+	Log(vpp.Vppctl("http tps no-zc h3 uri https://" + address))
+	checkCleanup := http3ServerSessionCleanupCheck(vpp)
+	for _, code := range []quic.ApplicationErrorCode{
+		quic.ApplicationErrorCode(http3.ErrCodeNoError),
+		quic.ApplicationErrorCode(http3.ErrCodeFrameError),
+		quic.ApplicationErrorCode(1<<40 | uint64(http3.ErrCodeFrameError)),
+	} {
+		conn := H3ClientConnect(address)
+		defer conn.CloseWithError(quic.ApplicationErrorCode(http3.ErrCodeNoError), "")
+		http3StreamTypeCheckRequest(conn)
+		AssertNil(conn.CloseWithError(code, ""))
+	}
+	checkCleanup()
+	stats := vpp.Vppctl("show http stats version 3")
+	AssertEqual(3, HttpStatTotal(stats, "connections transport closed"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "connection close errors sent"), stats)
+	AssertEqual(2, HttpStatTotal(stats, "connection close errors received"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "close received FRAME_ERROR"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "close received UNKNOWN"), stats)
+	AssertNotContains(stats, "close received NO_ERROR")
+	AssertNotContains(vpp.Vppctl("show http stats version 2"), "connection close errors received")
+	AssertEqual(2, HttpStatTotal(vpp.Vppctl("show http stats"), "connection close errors received"))
+
+	var workers uint64
+	for thread := range s.CpusPerVppContainer {
+		stats := vpp.Vppctl("show http stats version 3 thread %d", thread)
+		values := StatTableValues(stats, "close received UNKNOWN")
+		AssertEqual(2, len(values), stats)
+		AssertEqual(uint64(1), values[0], stats)
+		workers += values[1]
+	}
+	AssertEqual(uint64(1), workers)
+}
+
 func Http3CliTest(s *VethsSuite) {
 	uri := "https://" + s.Interfaces.Server.Ip4AddressString() + ":" + s.Ports.Port1
 	serverVpp := s.Containers.ServerVpp.VppInstance
@@ -2014,11 +2114,11 @@ func Http3ClientGetRepeatTest(s *Http3Suite) {
 	AssertNotContains(o, "error")
 	o = vpp.Vppctl("show http stats")
 	Log(o)
-	AssertContains(o, "1 connections established")
-	AssertContains(o, "1 application streams opened")
-	AssertContains(o, "1 application streams closed")
-	AssertContains(o, "10 requests sent")
-	AssertContains(o, "10 responses received")
+	AssertEqual(1, HttpStatTotal(o, "connections established"))
+	AssertEqual(1, HttpStatTotal(o, "application streams opened"))
+	AssertEqual(1, HttpStatTotal(o, "application streams closed"))
+	AssertEqual(10, HttpStatTotal(o, "requests sent"))
+	AssertEqual(10, HttpStatTotal(o, "responses received"))
 
 	logPath := s.Containers.Nginx.GetHostWorkDir() + "/" + s.Containers.Nginx.Name + "-access.log"
 	logContents, err := exechelper.Output("cat " + logPath)
@@ -2042,11 +2142,15 @@ func Http3ClientGetMultiplexingTest(s *Http3Suite) {
 	http3WaitClientSessionCleanup(vpp)
 	o = vpp.Vppctl("show http stats")
 	Log(o)
-	AssertContains(o, "1 connections established")
-	AssertContains(o, "10 application streams opened")
-	AssertContains(o, "10 application streams closed")
-	AssertContains(o, "1000 requests sent")
-	AssertContains(o, "1000 responses received")
+	AssertEqual(1, HttpStatTotal(o, "connections established"))
+	AssertEqual(10, HttpStatTotal(o, "application streams opened"))
+	AssertEqual(10, HttpStatTotal(o, "application streams closed"))
+	AssertEqual(1000, HttpStatTotal(o, "requests sent"))
+	AssertEqual(1000, HttpStatTotal(o, "responses received"))
+	stats := vpp.Vppctl("show http stats version 3")
+	AssertEqual(1, HttpStatTotal(stats, "connections established"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "connections closed"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "connections transport closed"), stats)
 
 	logPath := s.Containers.Nginx.GetHostWorkDir() + "/" + s.Containers.Nginx.Name
 	Eventually(func() (string, error) {
@@ -2387,7 +2491,22 @@ func http3EarlyResponseTest(s *Http3Suite, mode string, complete bool, retry boo
 		AssertNotEqual(0, dropped, "expected lost ACK / RESET_STREAM packets")
 	}
 	AssertNil(context.Cause(conn.Context()))
-	AssertContains(vpp.Vppctl("show http stats"), "2 responses sent")
+	AssertEqual(2, HttpStatTotal(vpp.Vppctl("show http stats"), "responses sent"))
+	stats := vpp.Vppctl("show http stats version 3")
+	wantHeaderRejections := 0
+	if status == "431" {
+		wantHeaderRejections = 1
+	}
+	responses := [6]int{2: 1}
+	responses[status[0]-'0']++
+	for class := 1; class <= 5; class++ {
+		AssertEqual(responses[class], HttpStatTotal(stats, fmt.Sprintf("responses sent %dxx", class)), stats)
+	}
+	AssertEqual(2-wantHeaderRejections, HttpStatTotal(stats, "requests received"), stats)
+	AssertEqual(2, HttpStatTotal(stats, "responses sent"), stats)
+	AssertEqual(wantHeaderRejections, HttpStatTotal(stats, "header limit rejections"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "streams protocol error"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "connections protocol error"), stats)
 	AssertNil(conn.CloseWithError(0, ""))
 	cleanup()
 }
@@ -3307,6 +3426,7 @@ func Http3PeerResetStream(s *Http3Suite) {
 	vpp := s.Containers.Vpp.VppInstance
 	serverAddress := s.VppAddr() + ":" + s.Ports.Port1
 	Log(vpp.Vppctl("http tps no-zc h3 uri https://" + serverAddress))
+	checkCleanup := http3ServerSessionCleanupCheck(vpp)
 
 	conn := H3ClientConnect(serverAddress)
 	defer conn.CloseWithError(0, "")
@@ -3315,10 +3435,30 @@ func Http3PeerResetStream(s *Http3Suite) {
 	// Wait for VPP to open the application stream before resetting the incomplete request.
 	_, err = stream.Write([]byte{0x01, 0x09})
 	AssertNil(err)
-	stats := func() string { return vpp.Vppctl("show http stats") }
-	Eventually(stats, 3*time.Second, 50*time.Millisecond).Should(ContainSubstring("1 application streams opened"))
+	Eventually(func() int {
+		return HttpStatTotal(vpp.Vppctl("show http stats"), "application streams opened")
+	}, 3*time.Second, 50*time.Millisecond).Should(Equal(1))
 	stream.CancelWrite(quic.StreamErrorCode(http3.ErrCodeRequestCanceled))
-	Eventually(stats, 3*time.Second, 50*time.Millisecond).Should(ContainSubstring("1 streams reset by peer"))
+	Eventually(func() int {
+		return HttpStatTotal(vpp.Vppctl("show http stats"), "streams reset by peer")
+	}, 3*time.Second, 50*time.Millisecond).Should(Equal(1))
+	AssertNil(conn.CloseWithError(quic.ApplicationErrorCode(http3.ErrCodeNoError), ""))
+	checkCleanup()
+	stats := vpp.Vppctl("show http stats version 3")
+	AssertEqual(1, HttpStatTotal(stats, "reset stream frames received"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "reset stream received REQUEST_CANCELLED"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "reset stream requests sent"), stats)
+	AssertNotContains(vpp.Vppctl("show http stats version 2"), "reset stream frames received")
+
+	var workers uint64
+	for thread := range s.CpusPerVppContainer {
+		stats := vpp.Vppctl("show http stats version 3 thread %d", thread)
+		values := StatTableValues(stats, "reset stream received REQUEST_CANCELLED")
+		AssertEqual(2, len(values), stats)
+		AssertEqual(uint64(1), values[0], stats)
+		workers += values[1]
+	}
+	AssertEqual(uint64(1), workers)
 }
 
 // http3ResetPacketConn creates a packet-number gap before the invalid request.
@@ -3809,8 +3949,10 @@ func http3FinCompleteRequest(s *Http3Suite, serverAddress string, request []byte
 }
 
 func Http3RequestFinCompleteTest(s *Http3Suite) {
+	vpp := s.Containers.Vpp.VppInstance
 	serverAddress := s.VppAddr() + ":" + s.Ports.Port1
-	Log(s.Containers.Vpp.VppInstance.Vppctl("http tps no-zc h3 uri https://" + serverAddress))
+	Log(vpp.Vppctl("http tps no-zc h3 uri https://" + serverAddress))
+	checkCleanup := http3ServerSessionCleanupCheck(vpp)
 	get := http3FinHeaders(http.MethodGet, "/test_file_64", "")
 	post := http3FinHeaders(http.MethodPost, "/test_file_4", "4")
 	for _, tc := range []struct {
@@ -3830,13 +3972,14 @@ func Http3RequestFinCompleteTest(s *Http3Suite) {
 		By(tc.name)
 		http3FinCompleteRequest(s, serverAddress, tc.request, tc.bodyLength, tc.splitFin)
 	}
-	http3TestSessionCleanupServer(s)
+	checkCleanup()
 }
 
 func Http3RequestFinErrorsTest(s *Http3Suite) {
 	vpp := s.Containers.Vpp.VppInstance
 	serverAddress := s.VppAddr() + ":" + s.Ports.Port1
 	Log(vpp.Vppctl("http tps no-zc h3 uri https://" + serverAddress))
+	checkCleanup := http3ServerSessionCleanupCheck(vpp)
 	get := http3FinHeaders(http.MethodGet, "/test_file_64", "")
 	post := http3FinHeaders(http.MethodPost, "/test_file_4", "5")
 	for _, tc := range []struct {
@@ -3870,7 +4013,7 @@ func Http3RequestFinErrorsTest(s *Http3Suite) {
 			waitForBody := !tc.canFailBeforeFin && tc.code == http3.ErrCodeMessageError
 			if waitForBody {
 				// Only the current connection may contribute to the session checks below.
-				http3TestSessionCleanupServer(s)
+				checkCleanup()
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), defaultHttpTimeout)
 			defer cancel()
@@ -3928,7 +4071,7 @@ func Http3RequestFinErrorsTest(s *Http3Suite) {
 			}
 		}()
 	}
-	http3TestSessionCleanupServer(s)
+	checkCleanup()
 }
 
 const http3EmptyRxFIFOPrefix = `(?m)^ +Rx fifo: cursize 0 [^\r\n]*\r?\n +head `
@@ -4111,6 +4254,11 @@ func Http3LongerDataThanContentLengthTest(s *Http3Suite) {
 			0x78, 0x78, 0x78, 0x78,
 		},
 		http3.ErrCodeMessageError)
+	stats := s.Containers.Vpp.VppInstance.Vppctl("show http stats version 3")
+	AssertEqual(1, HttpStatTotal(stats, "streams reset by protocol"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "streams reset by peer"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "reset stream requests sent"), stats)
+	AssertEqual(1, HttpStatTotal(stats, "reset stream sent MESSAGE_ERROR"), stats)
 }
 
 func Http3HalfClosedBeforeAllDataTest(s *Http3Suite) {
@@ -4148,8 +4296,10 @@ func http3SendCtrlExpectConnError(s *Http3Suite, p []byte, expectedErrorCode htt
 	vpp := s.Containers.Vpp.VppInstance
 	serverAddress := s.VppAddr() + ":" + s.Ports.Port1
 	Log(vpp.Vppctl("http tps no-zc h3 uri https://" + serverAddress))
+	checkCleanup := http3ServerSessionCleanupCheck(vpp)
 
 	conn := H3ClientConnect(serverAddress)
+	defer conn.CloseWithError(0, "")
 	stream, err := conn.OpenUniStream()
 	AssertNil(err)
 	stream.Write(append([]byte{0x00}, p[:]...))
@@ -4165,6 +4315,7 @@ func http3SendCtrlExpectConnError(s *Http3Suite, p []byte, expectedErrorCode htt
 	case <-time.After(time.Second):
 		AssertNotNil(nil, "timeout")
 	}
+	checkCleanup()
 }
 
 func http3SendReqExpectConnError(s *Http3Suite, p []byte, expectedErrorCode http3.ErrCode) {
@@ -4193,8 +4344,6 @@ func http3SendReqExpectConnError(s *Http3Suite, p []byte, expectedErrorCode http
 func Http3ReservedFrameTest(s *Http3Suite) {
 	// frame type 0x06 is reserved (PING in h2)
 	http3SendCtrlExpectConnError(s, []byte{0x06, 0x02, 0x00, 0x00}, http3.ErrCodeFrameUnexpected)
-	/* test session cleanup */
-	http3TestSessionCleanupServer(s)
 }
 
 func Http3DataFrameOnCtrlStreamTest(s *Http3Suite) {
@@ -4350,8 +4499,10 @@ func Http3GoawayExtraBytesTest(s *Http3Suite) {
 }
 
 func Http3GoawayIdTest(s *Http3Suite) {
+	vpp := s.Containers.Vpp.VppInstance
 	address := s.VppAddr() + ":" + s.Ports.Port1
-	Log(s.Containers.Vpp.VppInstance.Vppctl("http tps no-zc h3 uri https://" + address))
+	Log(vpp.Vppctl("http tps no-zc h3 uri https://" + address))
+	checkCleanup := http3ServerSessionCleanupCheck(vpp)
 	for _, tc := range []struct {
 		name string
 		ids  []uint64
@@ -4405,7 +4556,7 @@ func Http3GoawayIdTest(s *Http3Suite) {
 			AssertNil(conn.CloseWithError(0, ""))
 		}
 	}
-	http3TestSessionCleanupServer(s)
+	checkCleanup()
 }
 
 func Http3ClientGoawayIdTest(s *Http3Suite) {
@@ -4417,14 +4568,7 @@ func Http3ClientGoawayIdTest(s *Http3Suite) {
 	defer listener.Close()
 	vpp := s.Containers.Vpp.VppInstance
 	received := func() int {
-		for _, line := range strings.Split(vpp.Vppctl("show http stats"), "\n") {
-			if strings.Contains(line, "goaway frames received") {
-				n, err := strconv.Atoi(strings.Fields(line)[0])
-				AssertNil(err)
-				return n
-			}
-		}
-		return 0
+		return HttpStatTotal(vpp.Vppctl("show http stats version 3"), "goaway frames received")
 	}
 	for _, tc := range []struct {
 		name string
@@ -4500,8 +4644,10 @@ func Http3ClientGoawayIdTest(s *Http3Suite) {
 }
 
 func Http3PushControlFrameErrorsTest(s *Http3Suite) {
+	vpp := s.Containers.Vpp.VppInstance
 	address := s.VppAddr() + ":" + s.Ports.Port1
-	Log(s.Containers.Vpp.VppInstance.Vppctl("http tps no-zc h3 uri https://" + address))
+	Log(vpp.Vppctl("http tps no-zc h3 uri https://" + address))
+	checkCleanup := http3ServerSessionCleanupCheck(vpp)
 	type testCase struct {
 		name    string
 		frames  []byte
@@ -4564,12 +4710,14 @@ func Http3PushControlFrameErrorsTest(s *Http3Suite) {
 		}
 		AssertNil(conn.CloseWithError(0, ""))
 	}
-	http3TestSessionCleanupServer(s)
+	checkCleanup()
 }
 
 func Http3MaxPushIdTest(s *Http3Suite) {
+	vpp := s.Containers.Vpp.VppInstance
 	address := s.VppAddr() + ":" + s.Ports.Port1
-	Log(s.Containers.Vpp.VppInstance.Vppctl("http tps no-zc h3 uri https://" + address))
+	Log(vpp.Vppctl("http tps no-zc h3 uri https://" + address))
+	checkCleanup := http3ServerSessionCleanupCheck(vpp)
 	// A new connection starts without a push limit, independently of previous connections.
 	for range 2 {
 		conn := H3ClientConnect(address)
@@ -4591,7 +4739,7 @@ func Http3MaxPushIdTest(s *Http3Suite) {
 		}
 		AssertNil(conn.CloseWithError(0, ""))
 	}
-	http3TestSessionCleanupServer(s)
+	checkCleanup()
 }
 
 func Http3ClientPushControlFramesTest(s *Http3Suite) {
@@ -4679,8 +4827,10 @@ func Http3QpackDecompressionFailedTest(s *Http3Suite) {
 }
 
 func Http3RejectClientPushPromiseTest(s *Http3Suite) {
+	vpp := s.Containers.Vpp.VppInstance
 	address := s.VppAddr() + ":" + s.Ports.Port1
-	Log(s.Containers.Vpp.VppInstance.Vppctl("http tps no-zc h3 uri https://" + address))
+	Log(vpp.Vppctl("http tps no-zc h3 uri https://" + address))
+	checkCleanup := http3ServerSessionCleanupCheck(vpp)
 
 	// Reuse a valid static-only GET field section for the promised request.
 	headers := bytes.NewReader(http3FinHeaders(http.MethodGet, "/test_file_64", ""))
@@ -4732,7 +4882,7 @@ func Http3RejectClientPushPromiseTest(s *Http3Suite) {
 			}
 		}
 	}
-	http3TestSessionCleanupServer(s)
+	checkCleanup()
 }
 
 func Http3ClientOpenPushStreamTest(s *Http3Suite) {
@@ -4789,8 +4939,10 @@ func http3StreamTypeCheckRequest(conn *quic.Conn) {
 }
 
 func Http3FragmentedStreamTypeTest(s *Http3Suite) {
+	vpp := s.Containers.Vpp.VppInstance
 	serverAddress := s.VppAddr() + ":" + s.Ports.Port1
-	Log(s.Containers.Vpp.VppInstance.Vppctl("http tps no-zc h3 uri https://" + serverAddress))
+	Log(vpp.Vppctl("http tps no-zc h3 uri https://" + serverAddress))
+	checkCleanup := http3ServerSessionCleanupCheck(vpp)
 	for _, streamType := range []uint64{0x00, 0x02, 0x03, 0x1234} {
 		for _, length := range []int{2, 4, 8} {
 			By(fmt.Sprintf("stream type 0x%x encoded in %d bytes", streamType, length))
@@ -4826,12 +4978,14 @@ func Http3FragmentedStreamTypeTest(s *Http3Suite) {
 			AssertNil(conn.CloseWithError(0, ""))
 		}
 	}
-	http3TestSessionCleanupServer(s)
+	checkCleanup()
 }
 
 func Http3IncompleteStreamTypeCloseTest(s *Http3Suite) {
+	vpp := s.Containers.Vpp.VppInstance
 	serverAddress := s.VppAddr() + ":" + s.Ports.Port1
-	Log(s.Containers.Vpp.VppInstance.Vppctl("http tps no-zc h3 uri https://" + serverAddress))
+	Log(vpp.Vppctl("http tps no-zc h3 uri https://" + serverAddress))
+	checkCleanup := http3ServerSessionCleanupCheck(vpp)
 	for _, prefix := range [][]byte{nil, {0x40}, {0x80, 0x00, 0x00}, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, {0x21}} {
 		for _, reset := range []bool{false, true} {
 			By(fmt.Sprintf("closing stream type prefix %x, reset=%t", prefix, reset))
@@ -4858,13 +5012,14 @@ func Http3IncompleteStreamTypeCloseTest(s *Http3Suite) {
 			AssertNil(conn.CloseWithError(0, ""))
 		}
 	}
-	http3TestSessionCleanupServer(s)
+	checkCleanup()
 }
 
 func Http3CriticalStreamFinTest(s *Http3Suite) {
 	vpp := s.Containers.Vpp.VppInstance
 	serverAddress := s.VppAddr() + ":" + s.Ports.Port1
 	Log(vpp.Vppctl("http tps no-zc h3 uri https://" + serverAddress))
+	checkCleanup := http3ServerSessionCleanupCheck(vpp)
 	for _, tc := range []struct {
 		name       string
 		streamType uint64
@@ -4913,7 +5068,12 @@ func Http3CriticalStreamFinTest(s *Http3Suite) {
 			AssertNil(conn.CloseWithError(0, ""))
 		}
 	}
-	http3TestSessionCleanupServer(s)
+	checkCleanup()
+	stats := vpp.Vppctl("show http stats version 3")
+	AssertEqual(12, HttpStatTotal(stats, "critical streams closed unexpectedly"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "duplicate critical streams"), stats)
+	AssertEqual(12, HttpStatTotal(stats, "connection close errors sent"), stats)
+	AssertEqual(12, HttpStatTotal(stats, "close sent CLOSED_CRITICAL_STREAM"), stats)
 }
 
 func http3WaitPeerStream(vpp *VppInstance, streamName string) {
@@ -4926,8 +5086,10 @@ func http3SecondUniStreamExpectConnError(s *Http3Suite, streamType byte) {
 	vpp := s.Containers.Vpp.VppInstance
 	serverAddress := s.VppAddr() + ":" + s.Ports.Port1
 	Log(vpp.Vppctl("http tps no-zc h3 uri https://" + serverAddress))
+	checkCleanup := http3ServerSessionCleanupCheck(vpp)
 
 	conn := H3ClientConnect(serverAddress)
+	defer conn.CloseWithError(0, "")
 	stream1, err := conn.OpenUniStream()
 	AssertNil(err)
 	_, err = stream1.Write([]byte{streamType})
@@ -4948,6 +5110,10 @@ func http3SecondUniStreamExpectConnError(s *Http3Suite, streamType byte) {
 	case <-time.After(time.Second):
 		AssertNotNil(nil, "timeout")
 	}
+	checkCleanup()
+	stats := vpp.Vppctl("show http stats version 3")
+	AssertEqual(1, HttpStatTotal(stats, "duplicate critical streams"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "critical streams closed unexpectedly"), stats)
 }
 
 func Http3CtrlStreamClosedTest(s *Http3Suite) {
@@ -5176,5 +5342,7 @@ func Http3ResponsePseudoHeadersTest(s *Http3Suite) {
 		<-done
 		cancel()
 	}
-	AssertNotContains(vpp.Vppctl("show http stats"), "connections protocol error")
+	stats := vpp.Vppctl("show http stats version 3")
+	AssertEqual(0, HttpStatTotal(stats, "connections protocol error"), stats)
+	AssertEqual(0, HttpStatTotal(stats, "responses received"), stats)
 }

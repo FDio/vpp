@@ -1527,20 +1527,9 @@ func vppConnectProxyClientCheckCleanup(s *MasqueSuite) {
 		s.SkipIfWrongWorkerThread("connect proxy session not closed")
 	}
 	AssertEqual(closed, true, "connect proxy session not closed")
-	h2Stats := clientVpp.Vppctl("show http stats")
-	streamsOpened := 0
-	streamsClosed := 0
-	lines := strings.SplitSeq(h2Stats, "\n")
-	for line := range lines {
-		if strings.Contains(line, "application streams opened") {
-			tmp := strings.Split(line, " ")
-			streamsOpened, _ = strconv.Atoi(tmp[1])
-		}
-		if strings.Contains(line, "application streams closed") {
-			tmp := strings.Split(line, " ")
-			streamsClosed, _ = strconv.Atoi(tmp[1])
-		}
-	}
+	stats := clientVpp.Vppctl("show http stats")
+	streamsOpened := HttpStatTotal(stats, "application streams opened")
+	streamsClosed := HttpStatTotal(stats, "application streams closed")
 	// one stream for http/2 connection (parent stays open)
 	if streamsOpened-streamsClosed != 1 {
 		s.SkipIfWrongWorkerThread("only parent stream should stay open")
@@ -1568,20 +1557,9 @@ func vppConnectProxyServerCheckCleanup(s *MasqueSuite, IsHttp3 bool) {
 		}
 		AssertEqual(1, h2Sessions, "there should be http/2 connection session")
 	}
-	h2Stats := serverVpp.Vppctl("show http stats")
-	streamsOpened := 0
-	streamsClosed := 0
-	lines := strings.SplitSeq(h2Stats, "\n")
-	for line := range lines {
-		if strings.Contains(line, "application streams opened") {
-			tmp := strings.Split(line, " ")
-			streamsOpened, _ = strconv.Atoi(tmp[1])
-		}
-		if strings.Contains(line, "application streams closed") {
-			tmp := strings.Split(line, " ")
-			streamsClosed, _ = strconv.Atoi(tmp[1])
-		}
-	}
+	stats := serverVpp.Vppctl("show http stats")
+	streamsOpened := HttpStatTotal(stats, "application streams opened")
+	streamsClosed := HttpStatTotal(stats, "application streams closed")
 	if IsHttp3 {
 		if streamsOpened-streamsClosed != 1 {
 			s.SkipIfWrongWorkerThread("all tunnel streams should be closed")
@@ -1914,9 +1892,9 @@ func VppConnectProxyClientConnectTimeoutMWTest(s *MasqueSuite) {
 	Log(string(output))
 	AssertNotNil(err)
 	AssertEqual(cmd.ProcessState.ExitCode(), 28, "curl should time out waiting for the response")
-	Eventually(func() string {
-		return serverVpp.Vppctl("show http stats")
-	}, 2*time.Second, time.Second).Should(ContainSubstring("1 responses sent"))
+	Eventually(func() int {
+		return HttpStatTotal(serverVpp.Vppctl("show http stats"), "responses sent")
+	}, 2*time.Second, time.Second).Should(Equal(1))
 	// Allow for timer-wheel initialization and early process wakeups.
 	Eventually(s.ConnectTimeouts, 12*time.Second, time.Second).Should(Equal(1))
 
@@ -1926,10 +1904,10 @@ func VppConnectProxyClientConnectTimeoutMWTest(s *MasqueSuite) {
 	Expect(parentTCPSession()).To(MatchRegexp(`Tx fifo: cursize [1-9][0-9]* `), "late CONNECT response should still be queued")
 	AssertEmpty(serverVpp.Vppctl(nsim + " disable"))
 	Eventually(func() bool {
-		return strings.Contains(clientVpp.Vppctl("show http stats"), "connections protocol error") ||
-			strings.Contains(serverVpp.Vppctl("show http stats"), "1 streams reset by peer")
+		return HttpStatTotal(clientVpp.Vppctl("show http stats"), "connections protocol error") != 0 ||
+			HttpStatTotal(serverVpp.Vppctl("show http stats"), "streams reset by peer") == 1
 	}, 15*time.Second, time.Second).Should(BeTrue(), "server did not receive the timed-out stream reset")
-	AssertNotContains(clientVpp.Vppctl("show http stats"), "connections protocol error")
+	AssertEqual(0, HttpStatTotal(clientVpp.Vppctl("show http stats"), "connections protocol error"))
 	// The server can receive RST_STREAM while the dropped reply is still awaiting
 	// retransmission. TCP removes these bytes from the TX FIFO once acknowledged.
 	Eventually(parentTCPSession, 20*time.Second, 200*time.Millisecond).Should(And(
@@ -1949,10 +1927,10 @@ func VppConnectProxyClientConnectTimeoutMWTest(s *MasqueSuite) {
 	AssertEqual(parentConnection, clientVpp.Vppctl("show http connect proxy client"), "parent connection changed")
 	clientStats := clientVpp.Vppctl("show http stats")
 	serverStats := serverVpp.Vppctl("show http stats")
-	AssertContains(clientStats, "1 connections established")
-	AssertContains(serverStats, "1 connections accepted")
-	AssertNotContains(clientStats, "connections protocol error")
-	AssertNotContains(serverStats, "connections protocol error")
+	AssertEqual(1, HttpStatTotal(clientStats, "connections established"))
+	AssertEqual(1, HttpStatTotal(serverStats, "connections accepted"))
+	AssertEqual(0, HttpStatTotal(clientStats, "connections protocol error"))
+	AssertEqual(0, HttpStatTotal(serverStats, "connections protocol error"))
 	vppConnectProxyClientCheckCleanup(s)
 	vppConnectProxyServerCheckCleanup(s, false)
 }
@@ -2899,9 +2877,9 @@ func vppConnectProxyFullCloseTcp(ctx context.Context, s *MasqueSuite, protocol .
 
 	AssertEqual(vppctl(vpp, "show http connect proxy client"), parent, "the proxy must keep its original parent session")
 	// The connection counters detect reconnects that reuse a parent session handle.
-	Expect(vppctl(vpp, "show http stats")).To(MatchRegexp(`(?m)^[ \t]+1 connections established[ \t\r]*$`),
+	Expect(HttpStatTotal(vppctl(vpp, "show http stats"), "connections established")).To(Equal(1),
 		"the proxy client must keep the original HTTP connection")
-	Expect(vppctl(serverVpp, "show http stats")).To(MatchRegexp(`(?m)^[ \t]+1 connections accepted[ \t\r]*$`),
+	Expect(HttpStatTotal(vppctl(serverVpp, "show http stats"), "connections accepted")).To(Equal(1),
 		"the proxy server must keep the original HTTP connection")
 }
 

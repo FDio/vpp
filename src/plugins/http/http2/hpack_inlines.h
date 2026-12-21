@@ -15,7 +15,7 @@ typedef enum
   HPACK_ERROR_NONE,
   HPACK_ERROR_COMPRESSION,
   HPACK_ERROR_PROTOCOL,
-  HPACK_ERROR_UNKNOWN,
+  HPACK_ERROR_NO_SPACE,
 } hpack_error_t;
 
 typedef hpack_error_t (hpack_header_decoder_fn) (u8 **src, u8 *end, u8 **buf, uword *buf_len,
@@ -155,9 +155,8 @@ hpack_decode_huffman_inline (u8 *p, u8 *end, u8 **buf, uword *buf_len, uword *de
     return HPACK_ERROR_NONE;
   while (1)
     {
-      /* out of space?  */
       if (!decoded_len && *buf_len == 0)
-	return HPACK_ERROR_UNKNOWN;
+	return HPACK_ERROR_NO_SPACE;
       /* refill */
       while (p < end && accumulator_len <= 56)
 	{
@@ -216,9 +215,8 @@ hpack_decode_huffman_inline (u8 *p, u8 *end, u8 **buf, uword *buf_len, uword *de
 		  (accumulator & ((1 << accumulator_len) - 1)))
 		break;
 
-	      /* out of space?  */
 	      if (!decoded_len && *buf_len == 0)
-		return HPACK_ERROR_UNKNOWN;
+		return HPACK_ERROR_NO_SPACE;
 
 	      code = &huff_code_table_fast[(u8) (accumulator
 						 << (8 - accumulator_len))];

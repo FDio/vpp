@@ -129,7 +129,7 @@ hpack_decode_string (u8 **src, u8 *end, u8 **buf, uword *buf_len)
       return hpack_decode_huffman (&data, p, buf, buf_len);
     }
   if (encoded.len > *buf_len)
-    return HPACK_ERROR_UNKNOWN;
+    return HPACK_ERROR_NO_SPACE;
 
   clib_memcpy (*buf, encoded.base, encoded.len);
   *buf_len -= encoded.len;
@@ -412,7 +412,7 @@ hpack_decode_header (u8 **src, u8 *end, u8 **buf, uword *buf_len, u32 *name_len,
       if (name.len > *buf_len)
 	{
 	  HTTP_DBG (1, "not enough space");
-	  return HPACK_ERROR_UNKNOWN;
+	  return HPACK_ERROR_NO_SPACE;
 	}
       clib_memcpy (*buf, name.base, name.len);
       *buf_len -= name.len;
@@ -423,7 +423,7 @@ hpack_decode_header (u8 **src, u8 *end, u8 **buf, uword *buf_len, u32 *name_len,
 	  if (value.len > *buf_len)
 	    {
 	      HTTP_DBG (1, "not enough space");
-	      return HPACK_ERROR_UNKNOWN;
+	      return HPACK_ERROR_NO_SPACE;
 	    }
 	  clib_memcpy (*buf, value.base, value.len);
 	  *buf_len -= value.len;
@@ -470,7 +470,7 @@ static const http2_error_t hpack_error_to_http2_error[] = {
   [HPACK_ERROR_NONE] = HTTP2_ERROR_NO_ERROR,
   [HPACK_ERROR_COMPRESSION] = HTTP2_ERROR_COMPRESSION_ERROR,
   [HPACK_ERROR_PROTOCOL] = HTTP2_ERROR_PROTOCOL_ERROR,
-  [HPACK_ERROR_UNKNOWN] = HTTP2_ERROR_INTERNAL_ERROR,
+  [HPACK_ERROR_NO_SPACE] = HTTP2_ERROR_DECODED_HEADER_LIMIT,
 };
 
 __clib_export http2_error_t
@@ -575,14 +575,14 @@ hpack_decode_request_header (u8 **src, u8 *end, u8 **buf, uword *buf_len, u32 *n
   hpack_error_t rv;
 
   rv = hpack_decode_header (src, end, buf, buf_len, name_len, value_len, decoder_ctx, never_index);
-  if (rv != HPACK_ERROR_UNKNOWN)
+  if (rv != HPACK_ERROR_NO_SPACE)
     return rv;
 
   /* Retry the field that overflowed, then discard the remaining fields. */
   rv = hpack_discard_fields (p, end, decoder_ctx);
 
   /* Still too large for the request */
-  return rv ? rv : HPACK_ERROR_UNKNOWN;
+  return rv ? rv : HPACK_ERROR_NO_SPACE;
 }
 
 __clib_export http2_error_t

@@ -900,7 +900,7 @@ qpack_decode_string (u8 **src, u8 *end, u8 **buf, uword *buf_len,
     {
       /* enough space? */
       if (len > *buf_len)
-	return HPACK_ERROR_UNKNOWN;
+	return HPACK_ERROR_NO_SPACE;
 
       clib_memcpy (*buf, p, len);
       *buf_len -= len;
@@ -1098,7 +1098,7 @@ static const http3_error_t hpack_error_to_http3_error[] = {
   [HPACK_ERROR_NONE] = HTTP3_ERROR_NO_ERROR,
   [HPACK_ERROR_COMPRESSION] = HTTP3_ERROR_QPACK_DECOMPRESSION_FAILED,
   [HPACK_ERROR_PROTOCOL] = HTTP3_ERROR_MESSAGE_ERROR,
-  [HPACK_ERROR_UNKNOWN] = HTTP3_ERROR_INTERNAL_ERROR,
+  [HPACK_ERROR_NO_SPACE] = HTTP3_ERROR_DECODED_HEADER_LIMIT,
 };
 
 /* Static table indices fit in at most two bytes with a 6-bit prefix. */

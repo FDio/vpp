@@ -2,7 +2,8 @@
  * Copyright(c) 2024 Cisco Systems, Inc.
  */
 
-#include <vnet/plugin/plugin.h>
+#include <vlib/unix/plugin.h>
+#include <vnet/tcp/tcp.h>
 #include <vpp/app/version.h>
 #include <http/http.h>
 #include <http/http_header_names.h>
@@ -13,7 +14,6 @@
 #include <http/http2/hpack_inlines.h>
 #include <http/http2/hpack.h>
 #include <http/http2/frame.h>
-#include <http/http3/qpack.h>
 #include <http/http3/frame.h>
 
 #define HTTP_TEST_I(_cond, _comment, _args...)                                                     \
@@ -2184,22 +2184,63 @@ http_test_empty_udp_tunnel_tx (vlib_main_t *vm)
 	  svm_fifo_dequeue_drop_all (transport_fifo);
 	}
 
-      /* Start the capsule with one byte of connection credit, then reduce the stream window. */
-      hc->peer_window = 1;
-      req->peer_stream_window = -1;
+      const i32 capsule_credit = datagram.data_length + HTTP_UDP_PROXY_DATAGRAM_CAPSULE_OVERHEAD;
+      const u32 fifo_fill = svm_fifo_size (transport_fifo) - HTTP_FIFO_THRESH + 1;
+      u64 *backpressure = wrk->stats.backpressure[HTTP_VERSION_2];
+      u64 conn_stalls = backpressure[HTTP_BACKPRESSURE_STAT_CONNECTION_WINDOW_STALL];
+      u64 fifo_stalls = backpressure[HTTP_BACKPRESSURE_STAT_TS_FIFO_EFULL];
+      hc->peer_window = 0;
+      hc->h2_conn_window_blocked = 0;
+      req->peer_stream_window = capsule_credit - 1;
       req->req_flags &= ~HTTP_REQ_F_NEED_WINDOW_UPDATE;
       transport_send_params_t fragment_sp = { .max_burst_size = 1 };
-      if (!HTTP_TEST_I (svm_fifo_enqueue_segments (app_fifo, segs, ARRAY_LEN (segs), 0) ==
-			  sizeof (datagram) + 1,
-			"queue a datagram with a negative stream window"))
+      if (!HTTP_TEST_I (
+	    svm_fifo_enqueue_segments (app_fifo, segs, ARRAY_LEN (segs), 0) ==
+	      sizeof (datagram) + 1,
+	    "queue a datagram with stream credit one byte short of the capsule requirement"))
 	goto done;
       vft->custom_tx (as, &fragment_sp);
+
+      for (u32 enough_credit = 0; enough_credit <= 1; enough_credit++)
+	{
+	  req->peer_stream_window = capsule_credit - 1 + enough_credit;
+	  hc->peer_window = 0;
+	  http2_conn_schedule_w_worker (wrk, hc);
+	  run_scheduler (vlib_time_now (vm), thread_index);
+	  if (!HTTP_TEST_I (
+		backpressure[HTTP_BACKPRESSURE_STAT_CONNECTION_WINDOW_STALL] ==
+		  conn_stalls + enough_credit,
+		"count a connection window stall only with enough stream credit for the capsule"))
+	    goto done;
+
+	  hc->peer_window = 1;
+	  hc->h2_conn_window_blocked = 0;
+	  if (!HTTP_TEST_I (!svm_fifo_provision_chunks (transport_fifo, 0, 0, fifo_fill),
+			    "provision an HTTP/2 transport FIFO at the write threshold"))
+	    goto done;
+	  svm_fifo_enqueue_nocopy (transport_fifo, fifo_fill);
+	  http2_conn_schedule_w_worker (wrk, hc);
+	  run_scheduler (vlib_time_now (vm), thread_index);
+	  if (!HTTP_TEST_I (
+		backpressure[HTTP_BACKPRESSURE_STAT_TS_FIFO_EFULL] == fifo_stalls + enough_credit,
+		"count a transport FIFO stall only with enough stream credit for the capsule") ||
+	      !HTTP_TEST_I (svm_fifo_max_dequeue (transport_fifo) == fifo_fill &&
+			      svm_fifo_max_dequeue (app_fifo) == sizeof (datagram) + 1,
+			    "leave the queued datagram untouched while the transport FIFO blocks"))
+	    goto done;
+	  svm_fifo_dequeue_drop_all (transport_fifo);
+	  hc->flags &= ~HTTP_CONN_F_TS_DESCHED;
+	}
+
+      /* Start the capsule with one byte of connection credit, then reduce the stream window. */
+      req->peer_stream_window = -1;
+      http2_conn_schedule_w_worker (wrk, hc);
       run_scheduler (vlib_time_now (vm), thread_index);
       if (!HTTP_TEST_I (req->peer_stream_window == -1 && svm_fifo_is_empty (transport_fifo) &&
 			  svm_fifo_max_dequeue (app_fifo) == sizeof (datagram) + 1,
-			"wait for positive stream credit before starting the capsule"))
+			"wait for stream credit before starting the capsule"))
 	goto done;
-      http2_req_update_peer_window (wrk, hc, req, 16385);
+      http2_req_update_peer_window (wrk, hc, req, capsule_credit + 1);
 
       const u8 fragment_lengths[] = { 1, 1, 2 };
       u32 capsule_offset = 0;
@@ -2858,8 +2899,9 @@ http_test_trailers (vlib_main_t *vm)
 	    rv = qpack ? parse_h3 (input, vec_len (input), buf, 1, &decoder) :
 			 parse_h2 (input, vec_len (input), buf, 1, &table);
 	    table_free (&table);
-	    HTTP_TEST (rv == (qpack ? HTTP3_ERROR_INTERNAL_ERROR : HTTP2_ERROR_INTERNAL_ERROR),
-		       "%s decoded trailer size limit", qpack ? "QPACK" : "HPACK");
+	    HTTP_TEST (
+	      rv == (qpack ? HTTP3_ERROR_DECODED_HEADER_LIMIT : HTTP2_ERROR_DECODED_HEADER_LIMIT),
+	      "%s decoded trailer size limit", qpack ? "QPACK" : "HPACK");
 	  }
       }
   vec_free (input);
@@ -3600,10 +3642,9 @@ http_test_hpack (vlib_main_t *vm)
 	  "\xFF\xFF\xC5\x3F\xFF\xFF\xFD\xFF\xFF",
 	  HPACK_ERROR_COMPRESSION);
   /* not enough space for decoding */
-  N_TEST (
-    "\x96\xD0\x7A\xBE\x94\x10\x54\xD4\x44\xA8\x20\x05\x95\x04\x0B\x81\x66"
-    "\xE0\x82\xA6\x2D\x1B\xFF",
-    HPACK_ERROR_UNKNOWN);
+  N_TEST ("\x96\xD0\x7A\xBE\x94\x10\x54\xD4\x44\xA8\x20\x05\x95\x04\x0B\x81\x66"
+	  "\xE0\x82\xA6\x2D\x1B\xFF",
+	  HPACK_ERROR_NO_SPACE);
 #undef N_TEST
 
   vlib_cli_output (vm, "hpack_encode_string");
@@ -3813,6 +3854,7 @@ http_test_hpack (vlib_main_t *vm)
   http_field_line_t *response_headers = 0;
   u8 leading_update[] = { 0x3f, 0x61, 0x88 }; /* Set table size to 128, then :status. */
   u8 late_update[] = { 0x88, 0x20, 0x90 };    /* :status, size update, accept-encoding. */
+  u8 response_fields[] = { 0x88, 0x90 };      /* :status, accept-encoding. */
   u8 response_buf[64];
   http2_error_t response_error;
 
@@ -3828,6 +3870,10 @@ http_test_hpack (vlib_main_t *vm)
 		    &response_data, &response_headers, &table);
   HTTP_TEST (response_error == HTTP2_ERROR_COMPRESSION_ERROR && table.size == 128,
 	     "response rejects a table size update after :status");
+  response_error = parse_response (response_fields, sizeof (response_fields), response_buf, 16,
+				   &response_data, &response_headers, &table);
+  HTTP_TEST (response_error == HTTP2_ERROR_DECODED_HEADER_LIMIT,
+	     "response exceeds the decoded header size limit");
   _hpack_dynamic_table_free (&table);
   vec_free (response_headers);
 
@@ -4001,8 +4047,8 @@ http_test_hpack_too_large (vlib_main_t *vm)
   table_init (&table, 4096);
 
   rv = parse (req, vec_len (req), buf, vec_len (buf), &control_data, &headers, &table);
-  HTTP_TEST ((rv == HTTP2_ERROR_INTERNAL_ERROR), "headers too large (rv %U)", format_http2_error,
-	     rv);
+  HTTP_TEST ((rv == HTTP2_ERROR_DECODED_HEADER_LIMIT), "headers too large (rv %U)",
+	     format_http2_error, rv);
   HTTP_TEST ((table.used == 57 + 40),
 	     "fields after the one that doesn't fit still added to the dynamic table (used %u)",
 	     table.used);
@@ -4028,7 +4074,7 @@ http_test_hpack_too_large (vlib_main_t *vm)
 	     "oversized request rejects an invalid dynamic table index");
 
   rv = parse (leading_updates, sizeof (leading_updates), buf, 1, &control_data, &headers, &table);
-  HTTP_TEST (rv == HTTP2_ERROR_INTERNAL_ERROR && table.size == 128 && table.used == 0,
+  HTTP_TEST (rv == HTTP2_ERROR_DECODED_HEADER_LIMIT && table.size == 128 && table.used == 0,
 	     "oversized request applies leading table size updates");
 
   /* After :method, insert Huffman-coded private: no-cache, then reference its name without
@@ -4036,7 +4082,7 @@ http_test_hpack_too_large (vlib_main_t *vm)
   u8 huffman_fields[] = { 0x82, 0x40, 0x85, 0xae, 0xc3, 0x77, 0x1a, 0x4b, 0x86, 0xa8,
 			  0xeb, 0x10, 0x64, 0x9c, 0xbf, 0x0f, 0x2f, 0x81, 0x1f };
   rv = parse (huffman_fields, sizeof (huffman_fields), buf, 1, &control_data, &headers, &table);
-  HTTP_TEST (rv == HTTP2_ERROR_INTERNAL_ERROR && table.used == 47,
+  HTTP_TEST (rv == HTTP2_ERROR_DECODED_HEADER_LIMIT && table.used == 47,
 	     "request discard inserts only the incrementally indexed Huffman field");
 
   u8 huffman_ref[] = { 0xbe };
@@ -4061,7 +4107,7 @@ http_test_hpack_too_large (vlib_main_t *vm)
 	     "request discard rejects invalid Huffman padding beyond the insertion limit");
   oversized_entry[sizeof (oversized_entry) - 1] = 0xff;
   rv = parse (oversized_entry, sizeof (oversized_entry), buf, 1, &control_data, &headers, &table);
-  HTTP_TEST (rv == HTTP2_ERROR_INTERNAL_ERROR && table.used == 0,
+  HTTP_TEST (rv == HTTP2_ERROR_DECODED_HEADER_LIMIT && table.used == 0,
 	     "discarded valid entry that exceeds the insertion limit empties the table");
 
   table_free (&table);
@@ -4427,6 +4473,12 @@ http_test_qpack (vlib_main_t *vm)
      !memcmp (req_control_data.headers + headers[0].value_offset, "Z", 1)),
     "decoder result: %U", format_http3_error, err);
 
+  vec_reset_length (headers);
+  err = _qpack_parse_request (req, sizeof (req), buf, req_control_data.control_data_len - 1,
+			      &req_control_data, &headers, &decoder_ctx);
+  HTTP_TEST (err == HTTP3_ERROR_DECODED_HEADER_LIMIT,
+	     "QPACK request exceeds the decoded header size limit");
+
   vec_free (buf);
   vec_free (headers);
   memset (&decoder_ctx, 0, sizeof (decoder_ctx));
@@ -4486,6 +4538,13 @@ http_test_qpack (vlib_main_t *vm)
 	      resp_control_data.parsed_bitmap == HPACK_PSEUDO_HEADER_STATUS_PARSED &&
 	      resp_control_data.wire_status == 200 && vec_len (headers) == 0),
 	     "decoder result: %U", format_http3_error, err);
+  vec_add (input, resp, sizeof (resp));
+  input = http_test_literal_field (input, "abc", "Z", 1);
+  err = _qpack_parse_response (input, vec_len (input), buf, resp_control_data.control_data_len,
+			       &resp_control_data, &headers, &decoder_ctx);
+  HTTP_TEST (err == HTTP3_ERROR_DECODED_HEADER_LIMIT,
+	     "QPACK response exceeds the decoded header size limit");
+  vec_free (input);
   vec_free (buf);
   vec_free (headers);
 
@@ -6199,6 +6258,7 @@ http_test_chunked_limits (vlib_main_t *vm)
       clib_memset (buf + 5, 'a', size - 6);
       clib_memcpy_fast (buf + size - 1, "\r\n\r\n", 4);
       input = (http_token_t) { (char *) buf, size + 3 };
+      expected = excess ? HTTP1_CHUNKED_TRAILERS_TOO_LARGE : HTTP1_CHUNKED_DONE;
       failed = 0;
       for (u32 mode = 0; mode < 2; mode++)
 	{
@@ -6229,7 +6289,7 @@ http_test_chunked_limits (vlib_main_t *vm)
   clib_memcpy_fast (buf + 3 + HTTP1_CHUNKED_MAX_TRAILER_SIZE, "\r\n", 2);
   input = (http_token_t) { (char *) buf, vec_len (buf) };
   failed = http_test_chunked_run (input, 0, 1, 1, &test) ||
-	   test.result != HTTP1_CHUNKED_TOO_LARGE ||
+	   test.result != HTTP1_CHUNKED_TRAILERS_TOO_LARGE ||
 	   test.consumed != 3 + HTTP1_CHUNKED_MAX_TRAILER_SIZE;
   vec_free (buf);
   HTTP_TEST (!failed, "chunked: aggregate trailer limit enforced");
@@ -6493,6 +6553,9 @@ http_test_h2_continuation_scheduling (vlib_main_t *vm)
 				'C',  'T',  0x01, 0x03, 'x', ':', '1' };
   u8 ping_payload[HTTP2_PING_PAYLOAD_LEN] = { 1, 2, 3, 4, 5, 6, 7, 8 };
   u8 fragment[HTTP2_FRAME_HEADER_SIZE + sizeof (headers) / 2], ping[HTTP2_PING_FRAME_SIZE];
+  /* HPACK for a 404 response with content-type: text/plain. */
+  static const u8 response_headers[] = { 0x8d, 0x0f, 0x10, 0x0a, 't', 'e', 'x',
+					 't',  '/',  'p',  'l',	 'a', 'i', 'n' };
   http2_frame_header_t fh;
   int result = 1;
 
@@ -6525,6 +6588,8 @@ http_test_h2_continuation_scheduling (vlib_main_t *vm)
   wrk = &hm->wrk[vm->thread_index];
   saved_worker = *wrk;
   *wrk = (http_worker_t) {};
+  u64 *message_stats = wrk->stats.messages[HTTP_VERSION_2];
+  u64 *backpressure = wrk->stats.backpressure[HTTP_VERSION_2];
   wrk->sched_head = clib_llist_make_head (wrk->ctx_pool, sched_list);
   new_head = clib_llist_make_head (wrk->ctx_pool, stream_sched_list);
   old_head = clib_llist_make_head (wrk->ctx_pool, stream_sched_list);
@@ -6560,8 +6625,12 @@ http_test_h2_continuation_scheduling (vlib_main_t *vm)
   read_frame_header (fragment, &fh);
   if (!HTTP_TEST_I (fh.type == HTTP2_FRAME_TYPE_HEADERS && fh.stream_id == req->stream_id &&
 		      !(fh.flags & (HTTP2_FRAME_FLAG_END_HEADERS | HTTP2_FRAME_FLAG_END_STREAM)) &&
-		      !svm_fifo_max_dequeue (fifo) && (hc->flags & HTTP_CONN_F_TS_DESCHED),
-		    "HEADERS remain open after the first scheduler pass"))
+		      !svm_fifo_max_dequeue (fifo) && (hc->flags & HTTP_CONN_F_TS_DESCHED) &&
+		      !message_stats[HTTP_MESSAGE_STAT_REQUESTS_SENT],
+		    "request HEADERS remain open and uncounted after the first scheduler pass"))
+    goto done;
+  if (!HTTP_TEST_I (backpressure[HTTP_BACKPRESSURE_STAT_TS_FIFO_EFULL] == 1,
+		    "pending CONTINUATION records a transport FIFO stall"))
     goto done;
   req->peer_stream_window = 1;
   if (!HTTP_TEST_I (!http2_req_update_peer_window (wrk, hc, req, -1) && !req->peer_stream_window &&
@@ -6583,8 +6652,9 @@ http_test_h2_continuation_scheduling (vlib_main_t *vm)
     goto done;
   read_frame_header (fragment, &fh);
   if (!HTTP_TEST_I (fh.type == HTTP2_FRAME_TYPE_CONTINUATION && fh.stream_id == req->stream_id &&
-		      (fh.flags & HTTP2_FRAME_FLAG_END_HEADERS),
-		    "final CONTINUATION precedes the queued PING ACK"))
+		      (fh.flags & HTTP2_FRAME_FLAG_END_HEADERS) &&
+		      message_stats[HTTP_MESSAGE_STAT_REQUESTS_SENT] == 1,
+		    "final CONTINUATION counts the request and precedes the queued PING ACK"))
     goto done;
   if (!HTTP_TEST_I (svm_fifo_dequeue (fifo, sizeof (ping), ping) == sizeof (ping),
 		    "PING ACK follows END_HEADERS"))
@@ -6601,6 +6671,45 @@ http_test_h2_continuation_scheduling (vlib_main_t *vm)
 		      req->req_state == HTTP_REQ_STATE_WAIT_TRANSPORT_REPLY,
 		    "fragmented client CONNECT leaves its send side open"))
     goto done;
+
+  hc->flags = HTTP_CONN_F_HAS_REQUEST | HTTP_CONN_F_IS_SERVER;
+  req->status_code = HTTP_STATUS_NOT_FOUND;
+  req->dispatch_headers_cb = dispatch_headers;
+  vec_add_ha (hc->unsent_headers, response_headers, sizeof (response_headers), sizeof (u32), 0);
+  clib_llist_add_tail (wrk->ctx_pool, stream_sched_list, req,
+		       clib_llist_elt (wrk->ctx_pool, new_head));
+  http2_conn_schedule_w_worker (wrk, hc);
+  run_scheduler (vlib_time_now (vm), vm->thread_index);
+  if (!HTTP_TEST_I (svm_fifo_dequeue (fifo, sizeof (fragment), fragment) == sizeof (fragment),
+		    "first response header fragment queued"))
+    goto done;
+  read_frame_header (fragment, &fh);
+  if (!HTTP_TEST_I (fh.type == HTTP2_FRAME_TYPE_HEADERS &&
+		      !(fh.flags & HTTP2_FRAME_FLAG_END_HEADERS) && !svm_fifo_max_dequeue (fifo) &&
+		      (hc->flags & HTTP_CONN_F_TS_DESCHED) &&
+		      message_stats[HTTP_MESSAGE_STAT_RESPONSES_SENT_4XX] == 1,
+		    "first HEADERS counts the 4xx before the response block is complete"))
+    goto done;
+
+  /* Finish the active header block without a request on the schedule. */
+  clib_llist_remove (wrk->ctx_pool, stream_sched_list, req);
+  req->dispatch_headers_cb = 0;
+  hc->flags &= ~HTTP_CONN_F_TS_DESCHED;
+  http2_conn_schedule_w_worker (wrk, hc);
+  run_scheduler (vlib_time_now (vm), vm->thread_index);
+  if (!HTTP_TEST_I (svm_fifo_dequeue (fifo, sizeof (fragment), fragment) == sizeof (fragment),
+		    "final response header fragment queued"))
+    goto done;
+  read_frame_header (fragment, &fh);
+  if (!HTTP_TEST_I (fh.type == HTTP2_FRAME_TYPE_CONTINUATION &&
+		      (fh.flags & HTTP2_FRAME_FLAG_END_HEADERS) &&
+		      message_stats[HTTP_MESSAGE_STAT_RESPONSES_SENT_4XX] == 1,
+		    "final CONTINUATION leaves the 4xx count at one"))
+    goto done;
+  if (!HTTP_TEST_I (backpressure[HTTP_BACKPRESSURE_STAT_TS_FIFO_EFULL] == 2,
+		    "transport progress allows a second FIFO stall to count"))
+    goto done;
+  hc->flags &= ~HTTP_CONN_F_IS_SERVER;
 
   http_app = application_get (hm->app_index);
   const u32 conn_window_size = 10 << 20;
@@ -6654,6 +6763,10 @@ http_test_h2_continuation_scheduling (vlib_main_t *vm)
 	      (hc->flags & HTTP_CONN_F_TS_DESCHED) &&
 	      clib_llist_next (wrk->ctrl_msg_pool, sched_list, ctrl_head) == ctrl_msg,
 	    "%s: failed enqueue preserves FIFO contents, credit, and pending frame", test->name))
+	goto done;
+      if (!HTTP_TEST_I (backpressure[HTTP_BACKPRESSURE_STAT_TS_FIFO_EGROW] == i + 1 &&
+			  backpressure[HTTP_BACKPRESSURE_STAT_TS_FIFO_EFULL] == 2,
+			"%s: allocation failure increments only the growth counter", test->name))
 	goto done;
 
       if (test->msg_type == HTTP_CTRL_MSG_WIN_UPDATE)
@@ -8042,6 +8155,82 @@ done:
 }
 
 static int
+http_test_h2_close_with_settings (vlib_main_t *vm, http_main_t *hm, application_t *app,
+				  session_t *ts)
+{
+  /* SETTINGS_MAX_CONCURRENT_STREAMS = 1 */
+  const u8 settings[] = {
+    0, 0, 6, HTTP2_FRAME_TYPE_SETTINGS, 0, 0, 0, 0, 0, 0, HTTP2_SETTINGS_MAX_CONCURRENT_STREAMS, 0,
+    0, 0, 1
+  };
+  http_worker_t *wrk = &hm->wrk[ts->thread_index];
+  http_worker_t *ho_wrk = &hm->wrk[transport_cl_thread ()];
+  http_wrk_stats_t saved_stats = wrk->stats;
+  http_ctx_t *ho, *hc;
+  session_worker_t *swrk = session_main_get_worker (ts->thread_index);
+  tcp_connection_t *tc = tcp_connection_alloc (ts->thread_index);
+  int result = 1;
+
+  /* Use the production connect callback to initialize a client whose app detached. */
+  pool_get_aligned_zero (ho_wrk->ctx_pool, ho, CLIB_CACHE_LINE_BYTES);
+  u32 ho_index = ho - ho_wrk->ctx_pool;
+  ho->version = HTTP_VERSION_2;
+  ho->state = HTTP_CONN_STATE_CONNECTING;
+  ho->flags = HTTP_CONN_F_NO_APP_SESSION;
+  ho->hc_pa_wrk_index = APP_INVALID_INDEX;
+  ho->hc_app_rx_fifo_size = 4096;
+  ho->hc_timeout = HTTP_CONN_TIMEOUT;
+  ts->session_type = session_type_from_proto_and_ip (TRANSPORT_PROTO_TCP, 1);
+  ts->connection_index = tc->c_c_index;
+  tc->c_s_index = ts->session_index;
+  tc->c_proto = TRANSPORT_PROTO_TCP;
+  tc->c_is_ip4 = 1;
+  ts->app_wrk_index = application_get_default_worker (app)->wrk_index;
+  ts->flags = SESSION_F_APP_CLOSED;
+  ts->opaque = ~0;
+
+  int rv = app->cb_fns.session_connected_callback (hm->app_index, ho_index, ts, 0);
+  if (!HTTP_TEST_I (!rv, "HTTP/2 client setup is waiting for peer SETTINGS"))
+    goto done;
+  http_conn_handle_t handle = { .as_u32 = ts->opaque };
+  hc = pool_elt_at_index (wrk->ctx_pool, handle.conn_index);
+  if (!HTTP_TEST_I ((hc->flags & HTTP_CONN_F_EXPECT_SERVER_SETTINGS) &&
+		      svm_fifo_enqueue (ts->rx_fifo, sizeof (settings), settings) ==
+			sizeof (settings),
+		    "complete peer SETTINGS is buffered before the close callback"))
+    goto done;
+
+  /* Take the disconnect path with no intervening transport RX notification. */
+  ts->session_state = SESSION_STATE_TRANSPORT_CLOSING;
+  app->cb_fns.session_disconnect_callback (ts);
+  hc = pool_elt_at_index (wrk->ctx_pool, handle.conn_index);
+  result = !HTTP_TEST_I (
+    svm_fifo_is_empty (ts->rx_fifo) && hc->peer_settings.max_concurrent_streams == 1 &&
+      !(hc->flags & HTTP_CONN_F_EXPECT_SERVER_SETTINGS) &&
+      wrk->stats.connections[HTTP_VERSION_2][HTTP_CONN_STAT_SETUP_FAILED_HTTP] ==
+	saved_stats.connections[HTTP_VERSION_2][HTTP_CONN_STAT_SETUP_FAILED_HTTP],
+    "peer FIN processes buffered SETTINGS before classifying HTTP/2 setup failure");
+
+done:
+  if (ts->opaque != ~0)
+    app->cb_fns.session_cleanup_callback (ts, SESSION_CLEANUP_SESSION);
+  /* A parsed SETTINGS can queue a half-close after discovering the missing app. */
+  session_evt_elt_t *event, *head = clib_llist_elt (swrk->event_elts, swrk->ctrl_head);
+  clib_llist_foreach_safe (swrk->event_elts, evt_list, head, event, ({
+			     if (event->evt.event_type == SESSION_CTRL_EVT_HALF_CLOSE &&
+				 event->evt.session_handle == session_handle (ts))
+			       {
+				 clib_llist_remove (swrk->event_elts, evt_list, event);
+				 clib_llist_put (swrk->event_elts, event);
+			       }
+			   }));
+  pool_put_index (ho_wrk->ctx_pool, ho_index);
+  wrk->stats = saved_stats;
+  tcp_connection_free (tc);
+  return result;
+}
+
+static int
 http_test_h2_transport_cleanup (vlib_main_t *vm)
 {
   fifo_segment_main_t fsm = {};
@@ -8063,7 +8252,8 @@ http_test_h2_transport_cleanup (vlib_main_t *vm)
   fifo_segment_t *fs = fifo_segment_get_segment (&fsm, args.new_segment_indices[0]);
   svm_fifo_t *fifo =
     fifo_segment_alloc_fifo_w_slice (fs, 0, HTTP_FIFO_THRESH, FIFO_SEGMENT_TX_FIFO);
-  if (!HTTP_TEST_I (fifo != 0, "cleanup test FIFO allocated"))
+  svm_fifo_t *rx_fifo = fifo_segment_alloc_fifo_w_slice (fs, 0, 4096, FIFO_SEGMENT_RX_FIFO);
+  if (!HTTP_TEST_I (fifo && rx_fifo, "cleanup test FIFOs allocated"))
     goto free_segment;
   svm_fifo_set_event (fifo);
 
@@ -8076,7 +8266,8 @@ http_test_h2_transport_cleanup (vlib_main_t *vm)
   as = session_get (as_index, thread_index);
   as->session_type = session_type_from_proto_and_ip (TRANSPORT_PROTO_HTTP, 1);
   as->app_wrk_index = APP_INVALID_INDEX;
-  as->tx_fifo = ts->tx_fifo = ts->rx_fifo = fifo;
+  as->tx_fifo = ts->tx_fifo = fifo;
+  ts->rx_fifo = rx_fifo;
 
   vlib_worker_thread_barrier_sync (vm);
   http_worker_t *wrk = &hm->wrk[thread_index];
@@ -8201,12 +8392,15 @@ http_test_h2_transport_cleanup (vlib_main_t *vm)
   *wrk = saved_worker;
   if (wrk->h2_n_sessions)
     session_register_update_time_fn_w_thread (run_scheduler, 1, thread_index);
+  result |= http_test_h2_close_with_settings (vm, hm, app, ts);
   vlib_worker_thread_barrier_release (vm);
   session_free (ts);
   session_free (as);
 free_segment:
   if (fifo)
     fifo_segment_free_fifo (fs, fifo);
+  if (rx_fifo)
+    fifo_segment_free_fifo (fs, rx_fifo);
   fifo_segment_delete (&fsm, fs);
 free_segment_pool:
   vec_free (args.new_segment_indices);
@@ -8225,8 +8419,9 @@ typedef struct
   u32 rx_calls;
   u32 failed_connects;
   u64 peer_error_code;
+  u64 local_error_code;
   u8 initializing;
-  u8 fail_connect;
+  session_error_t connect_error;
 } http_test_h3_lifecycle_t;
 
 static http_test_h3_lifecycle_t *http_test_h3_lifecycle;
@@ -8239,10 +8434,10 @@ http_test_h3_connect_stream (transport_endpoint_cfg_t *tep, session_t *s, u32 *c
   http_worker_t *wrk = &test->hm->wrk[ti];
   session_worker_t *swrk = &session_main.wrk[ti];
 
-  if (test->fail_connect)
+  if (test->connect_error)
     {
       test->failed_connects++;
-      return SESSION_E_ALLOC;
+      return test->connect_error;
     }
   test->new_session_index = s->session_index;
   test->connection = (transport_connection_t) {
@@ -8283,9 +8478,12 @@ static int
 http_test_h3_attribute (u32 index, clib_thread_index_t thread_index, u8 is_get,
 			transport_endpt_attr_t *attr)
 {
-  if (is_get && attr->type == TRANSPORT_ENDPT_ATTR_APP_PROTO_ERR_CODE)
+  if (attr->type == TRANSPORT_ENDPT_ATTR_APP_PROTO_ERR_CODE)
     {
-      attr->app_proto_err_code = http_test_h3_lifecycle->peer_error_code;
+      if (is_get)
+	attr->app_proto_err_code = http_test_h3_lifecycle->peer_error_code;
+      else
+	http_test_h3_lifecycle->local_error_code = attr->app_proto_err_code;
       return 0;
     }
   if (is_get || attr->type != TRANSPORT_ENDPT_ATTR_APP_PROTO_ERR_CODE_RX ||
@@ -8340,6 +8538,188 @@ http_test_h3_take_event (session_worker_t *wrk, session_evt_type_t type, u32 ses
     svm_msg_q_add (mq, saved_msg, 0 /* nowait */);
   vec_free (saved);
   return found;
+}
+
+static int
+http_test_h3_app_conn_reset (vlib_main_t *vm)
+{
+  http_main_t *hm = vlib_get_plugin_symbol ("http_plugin.so", "http_main");
+  session_enable_disable_args_t session_args = { .is_en = 1 };
+  clib_thread_index_t thread_index = vm->thread_index;
+  http_test_h3_lifecycle_t test = {};
+  http_ctx_t *hc, *req;
+  session_t *as, *ts;
+  session_evt_elt_t *head, *event;
+
+  HTTP_TEST (hm != 0, "HTTP main resolved for HTTP/3 application reset");
+  clib_error_t *error = vnet_session_enable_disable (vm, &session_args);
+  if (error)
+    {
+      clib_error_report (error);
+      return 1;
+    }
+
+  http_worker_t *wrk = &hm->wrk[thread_index];
+  session_worker_t *swrk = &session_main.wrk[thread_index];
+  http_wrk_stats_t saved_stats = wrk->stats;
+  ts = session_alloc (thread_index);
+  u32 ts_index = ts->session_index;
+  as = session_alloc (thread_index);
+  ts = session_get (ts_index, thread_index);
+  ts->session_type = session_type_from_proto_and_ip (TRANSPORT_PROTO_QUIC, 1);
+  ts->session_state = SESSION_STATE_READY;
+  ts->app_wrk_index = application_get_default_worker (application_get (hm->app_index))->wrk_index;
+  ts->connection_index = 0;
+  test.connection = (transport_connection_t) {
+    .c_index = ts->connection_index,
+    .s_index = ts_index,
+    .thread_index = thread_index,
+    .proto = TRANSPORT_PROTO_QUIC,
+    .is_ip4 = 1,
+  };
+  as->session_type = session_type_from_proto_and_ip (TRANSPORT_PROTO_HTTP, 1);
+  as->session_state = SESSION_STATE_APP_CLOSED;
+  as->app_wrk_index = APP_INVALID_INDEX;
+
+  pool_get_aligned_zero (wrk->ctx_pool, hc, CLIB_CACHE_LINE_BYTES);
+  u32 hc_index = hc - wrk->ctx_pool;
+  pool_get_aligned_zero (wrk->ctx_pool, req, CLIB_CACHE_LINE_BYTES);
+  hc = pool_elt_at_index (wrk->ctx_pool, hc_index);
+  http_req_handle_t handle = { .version = HTTP_VERSION_3, .req_index = req - wrk->ctx_pool };
+  hc->version = HTTP_VERSION_3;
+  hc->state = HTTP_CONN_STATE_ESTABLISHED;
+  hc->flags = HTTP_CONN_F_IS_SERVER;
+  hc->hc_hc_index = hc_index;
+  hc->hc_tc_session_handle = session_handle (ts);
+  hc->hc_http_conn_index = hc_index;
+  hc->hc_parent_req_index = handle.req_index;
+  hc->c_thread_index = thread_index;
+  as->connection_index = req->hr_req_handle = handle.as_u32;
+  req->hr_hc_index = hc_index;
+  req->c_s_index = as->session_index;
+  req->c_thread_index = thread_index;
+  req->c_proto = TRANSPORT_PROTO_HTTP;
+  req->c_flags = TRANSPORT_CONNECTION_F_NO_LOOKUP;
+  req->req_flags = HTTP_REQ_F_IS_PARENT;
+
+  vlib_worker_thread_barrier_sync (vm);
+  transport_proto_vft_t saved_quic = tp_vfts[TRANSPORT_PROTO_QUIC];
+  tp_vfts[TRANSPORT_PROTO_QUIC].get_connection = http_test_h3_get_connection;
+  tp_vfts[TRANSPORT_PROTO_QUIC].attribute = http_test_h3_attribute;
+  http_test_h3_lifecycle = &test;
+  clib_llist_index_t saved_head = swrk->ctrl_head;
+  swrk->ctrl_head = clib_llist_make_head (swrk->event_elts, evt_list);
+  tp_vfts[TRANSPORT_PROTO_HTTP].reset (handle.as_u32, thread_index);
+  tp_vfts[TRANSPORT_PROTO_HTTP].reset (handle.as_u32, thread_index);
+
+  u64 *connection_stats = wrk->stats.connections[HTTP_VERSION_3];
+  u64 *stream_stats = wrk->stats.streams[HTTP_VERSION_3 - HTTP_VERSION_2];
+  int result = !HTTP_TEST_I (
+    hc->state == HTTP_CONN_STATE_CLOSED && as->session_state == SESSION_STATE_CLOSED &&
+      test.local_error_code == HTTP3_ERROR_INTERNAL_ERROR &&
+      connection_stats[HTTP_CONN_STAT_RESET_BY_APP] ==
+	saved_stats.connections[HTTP_VERSION_3][HTTP_CONN_STAT_RESET_BY_APP] + 1 &&
+      wrk->stats.h3_close[HTTP_STAT_SENT][HTTP3_STAT_INTERNAL_ERROR] ==
+	saved_stats.h3_close[HTTP_STAT_SENT][HTTP3_STAT_INTERNAL_ERROR] + 1 &&
+      stream_stats[HTTP_STREAM_STAT_STREAM_RESET_BY_APP] ==
+	saved_stats.streams[HTTP_VERSION_3 - HTTP_VERSION_2][HTTP_STREAM_STAT_STREAM_RESET_BY_APP],
+    "resetting an HTTP/3 server parent counts one connection reset and one close error");
+
+  head = clib_llist_elt (swrk->event_elts, swrk->ctrl_head);
+  clib_llist_foreach (swrk->event_elts, evt_list, head, event, ({
+			clib_llist_remove (swrk->event_elts, evt_list, event);
+			clib_llist_put (swrk->event_elts, event);
+		      }));
+  clib_llist_put (swrk->event_elts, head);
+  swrk->ctrl_head = saved_head;
+  http_test_h3_lifecycle = 0;
+  tp_vfts[TRANSPORT_PROTO_QUIC] = saved_quic;
+  wrk->stats = saved_stats;
+  vlib_worker_thread_barrier_release (vm);
+  pool_put (wrk->ctx_pool, req);
+  pool_put (wrk->ctx_pool, hc);
+  session_free (as);
+  session_free (ts);
+  return result;
+}
+
+static int
+http_test_h3_goaway (vlib_main_t *vm)
+{
+  void (*send_goaway) (http_ctx_t *) =
+    vlib_get_plugin_symbol ("http_plugin.so", "http3_send_goaway");
+  http_main_t *hm = vlib_get_plugin_symbol ("http_plugin.so", "http_main");
+  session_enable_disable_args_t session_args = { .is_en = 1 };
+  fifo_segment_main_t fsm = {};
+  fifo_segment_create_args_t args = {
+    .segment_type = SSVM_SEGMENT_PRIVATE,
+    .segment_size = 1 << 20,
+    .segment_name = "http3-goaway",
+  };
+  const u8 frame[] = { HTTP3_FRAME_TYPE_GOAWAY, 1, 0 };
+  u8 filler[4096] = {}, received[sizeof (frame)];
+  clib_thread_index_t thread_index = vm->thread_index;
+  int result = 1;
+
+  HTTP_TEST (send_goaway && hm, "HTTP/3 GOAWAY symbols resolved");
+  clib_error_t *error = vnet_session_enable_disable (vm, &session_args);
+  if (error)
+    {
+      clib_error_report (error);
+      return 1;
+    }
+  fifo_segment_main_init (&fsm, 0);
+  if (!HTTP_TEST_I (!fifo_segment_create (&fsm, &args), "GOAWAY FIFO segment allocated"))
+    goto free_segment_pool;
+  fifo_segment_t *fs = fifo_segment_get_segment (&fsm, args.new_segment_indices[0]);
+  svm_fifo_t *fifo = fifo_segment_alloc_fifo_w_slice (fs, 0, sizeof (filler), FIFO_SEGMENT_TX_FIFO);
+  if (!HTTP_TEST_I (fifo != 0, "GOAWAY FIFO allocated"))
+    goto free_segment;
+
+  http_worker_t *wrk = &hm->wrk[thread_index];
+  session_worker_t *swrk = &session_main.wrk[thread_index];
+  session_t *ts = session_alloc (thread_index);
+  ts->tx_fifo = fifo;
+  http_ctx_t *ctrl_stream;
+  pool_get_aligned_zero (wrk->ctx_pool, ctrl_stream, CLIB_CACHE_LINE_BYTES);
+  ctrl_stream->hc_tc_session_handle = session_handle (ts);
+  ctrl_stream->c_thread_index = thread_index;
+  ctrl_stream->version = HTTP_VERSION_3;
+  ctrl_stream->state = HTTP_CONN_STATE_ESTABLISHED;
+  http_ctx_t hc = {
+    .c_thread_index = thread_index,
+    .our_ctrl_stream_index = ctrl_stream - wrk->ctx_pool,
+  };
+  u64 *sent = &wrk->stats.h3_goaway[HTTP_STAT_SENT];
+  u64 before = *sent;
+  u32 fill = svm_fifo_max_enqueue (fifo) - sizeof (frame) + 1;
+  if (!HTTP_TEST_I (svm_fifo_enqueue (fifo, fill, filler) == fill, "GOAWAY FIFO nearly full"))
+    goto done;
+  send_goaway (&hc);
+  if (!HTTP_TEST_I (svm_fifo_max_dequeue (fifo) == fill && *sent == before &&
+		      !svm_fifo_has_event (fifo),
+		    "GOAWAY skips a FIFO with room for only part of the frame"))
+    goto done;
+  svm_fifo_dequeue_drop_all (fifo);
+  send_goaway (&hc);
+  result = !HTTP_TEST_I (
+    svm_fifo_dequeue (fifo, sizeof (received), received) == sizeof (received) &&
+      !memcmp (frame, received, sizeof (frame)) && *sent == before + 1 &&
+      http_test_h3_take_event (swrk, SESSION_IO_EVT_TX_FLUSH, ts->session_index, 0) == 1,
+    "GOAWAY queues a complete frame, counts it once, and schedules a flush");
+
+done:
+  http_test_h3_take_event (swrk, SESSION_IO_EVT_TX_FLUSH, ts->session_index, 0);
+  *sent = before;
+  pool_put (wrk->ctx_pool, ctrl_stream);
+  session_free (ts);
+  fifo_segment_free_fifo (fs, fifo);
+free_segment:
+  fifo_segment_delete (&fsm, fs);
+free_segment_pool:
+  vec_free (args.new_segment_indices);
+  pool_free (fsm.segments);
+  return result;
 }
 
 typedef enum
@@ -8719,7 +9099,7 @@ typedef enum
 static int
 http_test_h3_streaming_lifecycle_case (vlib_main_t *vm, http_test_h3_tx_case_t tx_case,
 				       http_test_h3_cleanup_order_t cleanup_order,
-				       http_test_h3_rx_case_t rx_case, u8 fail_reuse)
+				       http_test_h3_rx_case_t rx_case, session_error_t reuse_error)
 {
   http_test_h3_lifecycle_t test = { .new_session_index = ~0 };
   session_enable_disable_args_t session_args = { .is_en = 1 };
@@ -8901,7 +9281,7 @@ http_test_h3_streaming_lifecycle_case (vlib_main_t *vm, http_test_h3_tx_case_t t
   req->req_state = HTTP_REQ_STATE_WAIT_APP_METHOD;
   req->req_flags = HTTP_REQ_F_RX_HEADERS_RECEIVED | HTTP_REQ_F_RX_EOF | HTTP_REQ_F_PEER_CLOSED |
 		   (queue_data ? HTTP_REQ_F_TX_EOF : 0);
-  if (!fail_reuse)
+  if (!reuse_error)
     {
       init_tx_buffer (req, &msg);
       H3_TEST (svm_fifo_enqueue (app_fifo, sizeof (body), body) == sizeof (body),
@@ -8928,7 +9308,7 @@ http_test_h3_streaming_lifecycle_case (vlib_main_t *vm, http_test_h3_tx_case_t t
 	       "completed HEAD headers remain unpublished before FIN");
       req->req_state = HTTP_REQ_STATE_TRANSPORT_IO_MORE_DATA;
       req->req_flags &= ~(HTTP_REQ_F_RX_EOF | HTTP_REQ_F_PEER_CLOSED);
-      test.fail_connect = fail_reuse;
+      test.connect_error = reuse_error;
       application_get (test.hm->app_index)->cb_fns.session_disconnect_callback (ts);
       req = pool_elt_at_index (wrk->ctx_pool, req_index);
       stream = pool_elt_at_index (wrk->ctx_pool, stream_index);
@@ -8943,14 +9323,20 @@ http_test_h3_streaming_lifecycle_case (vlib_main_t *vm, http_test_h3_tx_case_t t
 		 !memcmp (received, headers, sizeof (received)) &&
 		 !svm_fifo_max_dequeue (app_rx_fifo),
 	       "published HEAD response contains exact headers and no body bytes");
-      H3_TEST (clib_fifo_elts (app_wrk->wrk_evts[vm->thread_index]) == (fail_reuse ? 3 : 1),
+      H3_TEST (clib_fifo_elts (app_wrk->wrk_evts[vm->thread_index]) == (reuse_error ? 3 : 1),
 	       "HEAD completion queues RX before any reuse failure notifications");
       clib_fifo_sub1 (app_wrk->wrk_evts[vm->thread_index], event);
       H3_TEST (event.event_type == SESSION_IO_EVT_RX && event.session_index == as_index,
 	       "application receives the completed HEAD reply first");
       as->rx_fifo = 0;
-      if (fail_reuse)
+      if (reuse_error)
 	{
+	  u32 version = HTTP_VERSION_3 - HTTP_VERSION_2;
+	  http_stream_stat_t stat = HTTP_STREAM_STAT_STREAM_OPEN_BLOCKED;
+	  H3_TEST (wrk->stats.streams[version][stat] ==
+		     saved_stats.streams[version][stat] +
+		       (reuse_error == SESSION_E_MAX_STREAMS_HIT),
+		   "only a QUIC peer limit failure counts as a blocked HTTP/3 stream open");
 	  clib_fifo_sub1 (app_wrk->wrk_evts[vm->thread_index], event);
 	  H3_TEST (event.event_type == SESSION_CTRL_EVT_RESET,
 		   "replacement failure follows RX with session reset");
@@ -9232,8 +9618,12 @@ http_test_h3_streaming_lifecycle (vlib_main_t *vm)
 	   vm, HTTP_TEST_H3_TX_SHUTDOWN, H3_CLEANUP_STREAM_AFTER_APP_CLOSE, HTTP_TEST_H3_HEAD, 0) ||
 	 http_test_h3_streaming_lifecycle_case (
 	   vm, HTTP_TEST_H3_TX_QUEUED, H3_CLEANUP_STREAM_AFTER_APP_CLOSE, HTTP_TEST_H3_HEAD, 0) ||
-	 http_test_h3_streaming_lifecycle_case (
-	   vm, HTTP_TEST_H3_TX_SHUTDOWN, H3_CLEANUP_STREAM_AFTER_APP_CLOSE, HTTP_TEST_H3_HEAD, 1) ||
+	 http_test_h3_streaming_lifecycle_case (vm, HTTP_TEST_H3_TX_SHUTDOWN,
+						H3_CLEANUP_STREAM_AFTER_APP_CLOSE,
+						HTTP_TEST_H3_HEAD, SESSION_E_ALLOC) ||
+	 http_test_h3_streaming_lifecycle_case (vm, HTTP_TEST_H3_TX_SHUTDOWN,
+						H3_CLEANUP_STREAM_AFTER_APP_CLOSE,
+						HTTP_TEST_H3_HEAD, SESSION_E_MAX_STREAMS_HIT) ||
 	 http_test_h3_streaming_lifecycle_case (vm, HTTP_TEST_H3_TX_SHUTDOWN,
 						H3_CLEANUP_STREAM_AFTER_APP_CLOSE,
 						HTTP_TEST_H3_TUNNEL, 0) ||
@@ -9393,6 +9783,7 @@ http_test_h2_window_update_scheduling (vlib_main_t *vm)
       wrk.ctx_pool = ctx_pool;
       wrk.sched_head = sched_head_index;
 
+      req->c_s_index = SESSION_INVALID_INDEX;
       hc->old_tx_streams = stream_head_index;
       hc->peer_window = tc->connection_window;
       hc->sched_list.next = CLIB_LLIST_INVALID_INDEX;
@@ -10201,6 +10592,10 @@ test_http_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	res = http_test_h2_transport_cleanup (vm);
       else if (unformat (input, "h3-streaming-lifecycle"))
 	res = http_test_h3_streaming_lifecycle (vm);
+      else if (unformat (input, "h3-goaway"))
+	res = http_test_h3_goaway (vm);
+      else if (unformat (input, "h3-app-conn-reset"))
+	res = http_test_h3_app_conn_reset (vm);
       else if (unformat (input, "qpack"))
 	res = http_test_qpack (vm);
       else if (unformat (input, "trailers"))
@@ -10282,6 +10677,10 @@ test_http_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	  if ((res = http_test_h2_transport_cleanup (vm)))
 	    goto done;
 	  if ((res = http_test_h3_streaming_lifecycle (vm)))
+	    goto done;
+	  if ((res = http_test_h3_goaway (vm)))
+	    goto done;
+	  if ((res = http_test_h3_app_conn_reset (vm)))
 	    goto done;
 	  if ((res = http_test_qpack (vm)))
 	    goto done;
