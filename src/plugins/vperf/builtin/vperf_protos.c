@@ -112,8 +112,8 @@ vp_proto_server_echo_inline (vp_test_session_t *es, session_t *s, u8 *rx_buf, u8
   n_read = app_recv_stream_raw (rx_fifo, rx_buf, max_transfer, 1 /* clear evt */, 1 /* peek */);
   ASSERT (n_read == max_transfer);
 
-  n_sent = app_send_stream ((app_session_t *) es, rx_buf, n_read, 0);
-  if (PREDICT_FALSE (n_sent < n_read))
+  n_sent = app_send_stream ((app_session_t *) es, rx_buf, max_transfer, 0);
+  if (PREDICT_FALSE (n_sent < (int) max_transfer))
     {
       vp_test_increment_counter (VP_ERROR_FIFO_GROW, 1);
       if (n_sent <= 0)

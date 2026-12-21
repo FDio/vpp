@@ -301,7 +301,8 @@ vpls_listen (vpls_main_t *vsm, uint16_t port, int reuseport)
   fd = socket (ss.ss_family, SOCK_STREAM | SOCK_NONBLOCK, 0);
   if (fd < 0)
     vpl_fail ("socket: %s", strerror (errno));
-  setsockopt (fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof (one));
+  if (setsockopt (fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof (one)))
+    vpl_fail ("SO_REUSEADDR: %s", strerror (errno));
   if (reuseport && setsockopt (fd, SOL_SOCKET, SO_REUSEPORT, &one, sizeof (one)))
     vpl_fail ("SO_REUSEPORT: %s", strerror (errno));
   /* Accepted sessions inherit these */

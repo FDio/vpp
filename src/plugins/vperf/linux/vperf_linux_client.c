@@ -782,7 +782,11 @@ vplc_ctrl_connect (vplc_main_t *vcm)
       vpl_warn ("ctrl connect failed: %s", strerror (errno));
       return -1;
     }
-  vpl_set_nodelay (vcm->ctrl_fd);
+  if (vpl_set_nodelay (vcm->ctrl_fd))
+    {
+      vpl_warn ("ctrl TCP_NODELAY: %s", strerror (errno));
+      return -1;
+    }
   port = ntohs (ss.ss_family == AF_INET6 ? ((struct sockaddr_in6 *) &ss)->sin6_port :
 					   ((struct sockaddr_in *) &ss)->sin_port);
   vpl_set_port (&vcm->data_addr, port + 1);
