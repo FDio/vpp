@@ -229,6 +229,8 @@ typedef enum quic_ctx_flags_
   QUIC_F_STREAM_TX_CLOSED = (1 << 7),
   QUIC_F_APP_CLOSED_RX = (1 << 8),
   QUIC_F_STREAM_DELETING = (1 << 9),
+  QUIC_F_PEER_APP_CLOSE = (1 << 10),
+  QUIC_F_PEER_STREAM_RESET = (1 << 11),
 } quic_ctx_flags_t;
 
 typedef enum quic_cc_type
@@ -272,6 +274,7 @@ typedef struct quic_ctx_
       void *stream;
       u64 bytes_written;
       u32 quic_connection_ctx_id;
+      u64 peer_stream_reset_code;
       u8 _sctx_end_marker;	/* Leave this at the end */
     };
   };
@@ -305,7 +308,11 @@ typedef struct quic_ctx_
   } ingress_keys;
   void *peer_cert; /* X509 * stored as void * to avoid including openssl headers */
   quic_app_err_code_t app_err_code;
-  quic_app_err_code_t app_err_code_rx;
+  union
+  {
+    quic_app_err_code_t app_err_code_rx;   /* Stream STOP_SENDING code. */
+    quic_app_err_code_t peer_app_err_code; /* Peer application CONNECTION_CLOSE code. */
+  };
   u64 opaque; /* engine can store something here */
   /* Head on a connection, list entry on a stream retained after engine destruction. */
   clib_llist_anchor_t retained_streams;
