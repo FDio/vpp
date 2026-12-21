@@ -2,7 +2,7 @@
  * Copyright(c) 2026 Cisco Systems, Inc.
  */
 
-#include <vperf/builtin/vperf_builtin.h>
+#include <vperf/builtin/vperf_client.h>
 #include <http/http.h>
 
 vp_test_main_t vp_test_main;
@@ -1401,11 +1401,16 @@ vp_proto_http_connect_read_resp (vp_test_session_t *es, session_t *s, u8 *rx_buf
   u32 cnt = clib_atomic_add_fetch (&vp_proto_http_masque_main.ready_tunnels, 1);
   if (cnt == vp_proto_http_masque_main.expected_tunnels)
     {
+      void *code = uword_to_pointer (VP_CLIENT_CLI_CONNECTS_DONE, void *);
+
       if (s->thread_index != 0)
-	session_send_rpc_evt_to_thread_force (0, vp_proto_signal_evt_to_cli,
-					      uword_to_pointer (1, void *));
+	{
+	  session_send_rpc_evt_to_thread_force (0, vp_proto_signal_evt_to_cli, code);
+	}
       else
-	vp_proto_signal_evt_to_cli (uword_to_pointer (1, void *));
+	{
+	  vp_proto_signal_evt_to_cli (code);
+	}
     }
   return 0;
 }

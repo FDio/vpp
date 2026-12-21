@@ -87,7 +87,7 @@ typedef enum vp_client_state_
 
 typedef enum vp_client_cli_signal_
 {
-  VP_CLIENT_CLI_CONNECTS_DONE = 1,
+  VP_CLIENT_CLI_CONNECTS_DONE = 0x100,
   VP_CLIENT_CLI_CONNECTS_FAILED,
   VP_CLIENT_CLI_CFG_SYNC,
   VP_CLIENT_CLI_START,

@@ -35,7 +35,7 @@ extern vp_server_main_t vp_server_main;
 
 typedef enum
 {
-  VP_SERVER_CLI_START = 1,
+  VP_SERVER_CLI_START = 0x200,
   VP_SERVER_CLI_STOP,
 } vp_server_cli_signal_t;
 
