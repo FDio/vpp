@@ -35,6 +35,24 @@
       "parentUuid": "de71b90b_79e6436b",
       "revId": "c748278ff050722d07030d1729524011110f601a",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "29f1af4a_0d822075",
+        "filename": "src/vppinfra/bihash_template.h",
+        "patchSetId": 1
+      },
+      "lineNbr": 291,
+      "author": {
+        "id": 3416
+      },
+      "writtenOn": "2026-12-21T17:00:05Z",
+      "side": 1,
+      "message": "Thanks Benoit, the plain read came from my original fix 48965. I agree it should be an atomic load.",
+      "parentUuid": "4060772a_4390463c",
+      "revId": "c748278ff050722d07030d1729524011110f601a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
