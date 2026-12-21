@@ -1132,6 +1132,9 @@ quic_quicly_crypto_decrypt_packet (quic_ctx_t *qctx, const quicly_decoded_packet
   decrypted->encrypted_off = aead_off;
   decrypted->decrypted.pn = pn;
   decrypted->decrypted.key_phase = qctx->key_phase_ingress;
+  /* An authenticated packet is not a stateless reset. Quicly would compare the tail of the
+   * plaintext with the peer's reset tokens, and a NEW_CONNECTION_ID frame ends with one. */
+  decrypted->_is_stateless_reset_cached = QUICLY__DECODED_PACKET_CACHED_NOT_STATELESS_RESET;
   return 1;
 }
 
