@@ -1,0 +1,274 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "1cd1404c_c52a5d19",
+        "filename": "src/plugins/sfdp_services/session_stats/node.c",
+        "patchSetId": 40
+      },
+      "lineNbr": 70,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-21T12:38:01Z",
+      "side": 1,
+      "message": "After shallow IPv4 reassembly, a non-initial fragment can reach this node with the session identified and no TCP header in its payload. The integration test counted a FIN from bytes in the second fragment. Could we skip TCP parsing for non-initial fragments while preserving IP packet and byte counts, using the same fragment-offset guard as SFDP TCP check (`src/plugins/sfdp_services/base/tcp-check/node.c:65`)?",
+      "tag": "prview:964d5927fb6cfac5ceecc067baad06ae:6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "revId": "6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "e546451d_4f554846",
+        "filename": "src/plugins/sfdp_services/session_stats/node.c",
+        "patchSetId": 40
+      },
+      "lineNbr": 158,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-21T12:38:01Z",
+      "side": 1,
+      "message": "A forward SYN followed by a forward ACK can set `handshake_complete` even if the responder never sends a SYN-ACK. SFDP’s TCP check tracks direction-specific handshake state before setting `SFDP_SESSION_STATE_ESTABLISHED` (`src/plugins/sfdp_services/base/tcp-check/node.c:154`, `:204`, `:238`). Could we derive this metric from that transition when TCP check is enabled, or track the required handshake steps in the stats service?",
+      "tag": "prview:964d5927fb6cfac5ceecc067baad06ae:6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "revId": "6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "3a34bf47_22ce444a",
+        "filename": "src/plugins/sfdp_services/session_stats/node.c",
+        "patchSetId": 40
+      },
+      "lineNbr": 252,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-21T12:38:01Z",
+      "side": 1,
+      "message": "Every data segment replaces the pending RTT probe. On a pipelined flow where cumulative ACKs advance one segment behind, the probe saw five advancing ACKs and zero RTT samples. Could we keep one probe pending until its sequence is acknowledged, as VPP TCP does in `tcp_new_data_sent()` and the ACK path (`src/vnet/tcp/tcp_output.c:1002`, `src/vnet/tcp/tcp_input.c:444`, patch set 40)?",
+      "tag": "prview:964d5927fb6cfac5ceecc067baad06ae:6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "revId": "6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "f8f36330_1937f99f",
+        "filename": "src/plugins/sfdp_services/session_stats/node.c",
+        "patchSetId": 40
+      },
+      "lineNbr": 259,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-21T12:38:01Z",
+      "side": 1,
+      "message": "A repeated ACK can still have outstanding bytes when the sequence range crosses the 32-bit wrap point, but this unsigned comparison misses it. The probe counted zero duplicate ACKs with 32 bytes outstanding. Could we use `seq_gt()` for the outstanding-data check, as VPP TCP does in `tcp_loss_is_dupack()` (`src/vnet/tcp/tcp_loss.h:93`, patch set 40)?",
+      "tag": "prview:964d5927fb6cfac5ceecc067baad06ae:6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "revId": "6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "dbda9d07_96c7a3bc",
+        "filename": "src/plugins/sfdp_services/session_stats/process.c",
+        "patchSetId": 40
+      },
+      "lineNbr": 142,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-21T12:38:01Z",
+      "side": 1,
+      "message": "When a periodic scan exhausts its time budget, the next cycle starts at index zero with the same eligibility threshold. The probe repeatedly exported the first two sessions and never reached the third. Flowprobe stops its walker at a time limit and removes only the processed prefix so the next run can continue (`src/plugins/flowprobe/node.c:1051`, `:1086`, patch set 40). Could we likewise retain the cursor and eligibility threshold when yielding?",
+      "tag": "prview:964d5927fb6cfac5ceecc067baad06ae:6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "revId": "6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "bba284d2_cccf8862",
+        "filename": "src/plugins/sfdp_services/session_stats/process.c",
+        "patchSetId": 40
+      },
+      "lineNbr": 149,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-21T12:38:01Z",
+      "side": 1,
+      "message": "A worker can expire and reuse a session slot between the export process’s version check and field copy, mixing fields from two sessions in one record. The export-now API only signals the process, so its worker barrier has been released by the time the copy runs. Could we collect records on their owning workers, as Flowprobe does (`src/plugins/flowprobe/flowprobe.c:1378`, `src/plugins/flowprobe/node.c:1035`)? A main-thread snapshot could instead copy under a worker barrier, as `tracedump` does (`src/plugins/tracedump/tracedump.c:219`). For that approach, bound the number of slots scanned per batch and release the barrier before publishing.",
+      "tag": "prview:964d5927fb6cfac5ceecc067baad06ae:6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "revId": "6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "8cc6cd00_9cb7215c",
+        "filename": "src/plugins/sfdp_services/session_stats/process.c",
+        "patchSetId": 40
+      },
+      "lineNbr": 164,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-21T12:38:01Z",
+      "side": 1,
+      "message": "If a session receives traffic after its batch is copied, the end-of-cycle watermark can put that update behind the next scan. Its counters then stay stale until more traffic, expiry, or a manual export. Could we advance the watermark to `batch_start_time` after a successful scan, or record the export time per session? Flowprobe uses a per-entry `last_exported` timestamp when it copies a record (`src/plugins/flowprobe/node.c:731`).",
+      "tag": "prview:964d5927fb6cfac5ceecc067baad06ae:6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "revId": "6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "35db1de7_d433a6cb",
+        "filename": "src/plugins/sfdp_services/session_stats/session_stats.c",
+        "patchSetId": 40
+      },
+      "lineNbr": 443,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-21T12:38:01Z",
+      "side": 1,
+      "message": "Indexing the custom-data vector by a caller-supplied tenant ID lets one valid sparse ID trigger a multi-gigabyte allocation. SFDP already maps those IDs to compact pool indices with `tenant_idx_by_id` (`src/vnet/sfdp/sfdp.c:278`). Could we store custom data in a hash keyed by tenant ID, or use those compact slots and clear the value when the tenant is deleted?",
+      "tag": "prview:964d5927fb6cfac5ceecc067baad06ae:6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "revId": "6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "ef6a765f_087a73ac",
+        "filename": "src/vpp/app/session_stats_export/main.c",
+        "patchSetId": 40
+      },
+      "lineNbr": 199,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-21T12:38:01Z",
+      "side": 1,
+      "message": "`unformat()` writes four bytes for `%d`, but `port` is a `u16`, so even a valid port overwrites adjacent stack bytes. Could we parse with `port %U` and `unformat_u16()`? The helper parses into a `u32`, checks the range, and then narrows (`src/vppinfra/unformat.c:1235`). AF_XDP uses the same pattern for its 16-bit poll budget (`src/plugins/af_xdp/unformat.c:36`).",
+      "tag": "prview:964d5927fb6cfac5ceecc067baad06ae:6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "revId": "6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "80ba9337_3d33b778",
+        "filename": "src/vpp/app/session_stats_export/main.c",
+        "patchSetId": 40
+      },
+      "lineNbr": 308,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-21T12:38:01Z",
+      "side": 1,
+      "message": "This single-client accept loop stops serving other scrapes while a client leaves its HTTP headers incomplete. The local probe saw the handler respond only after the headers were completed. VPP’s HTTP transport starts a connection timer on accept and disconnects on timeout (`src/plugins/http/http.c:755`, `:411`, patch set 40). Could we give this handler a deadline for reading the complete request headers?",
+      "tag": "prview:964d5927fb6cfac5ceecc067baad06ae:6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "revId": "6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "0665da76_1576361a",
+        "filename": "src/vpp/app/session_stats_export/main.c",
+        "patchSetId": 40
+      },
+      "lineNbr": 311,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-21T12:38:01Z",
+      "side": 1,
+      "message": "If a scraper disconnects before the buffered response flushes, `fclose()` can raise `SIGPIPE` and terminate the exporter. The socket-pair probe reproduced the exit. The VPP Unix CLI suppresses `SIGPIPE` on socket writes and treats `EPIPE` as a closed connection (`src/vlib/unix/cli.c:688`, patch set 40). Could we suppress the signal and confine write or flush failures to the affected scraper?",
+      "tag": "prview:964d5927fb6cfac5ceecc067baad06ae:6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "revId": "6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "9ecfddc4_7febc830",
+        "filename": "src/vpp/app/session_stats_export/ring.c",
+        "patchSetId": 40
+      },
+      "lineNbr": 227,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-21T12:38:01Z",
+      "side": 1,
+      "message": "If the operator exports before the first scrape, starting at the producer head skips every retained entry. The ring probe cached zero sessions from a populated ring. Could we initialize the cursor at the oldest retained entry, as Python’s `StatsRingBuffer.consume_data()` does using `min(sequence, ring_size)` and `head` (`src/vpp-api/python/vpp_papi/vpp_stats.py:713`)?",
+      "tag": "prview:964d5927fb6cfac5ceecc067baad06ae:6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "revId": "6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "35ae05e6_0dd9524a",
+        "filename": "src/vpp/app/session_stats_export/ring.c",
+        "patchSetId": 40
+      },
+      "lineNbr": 239,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-21T12:38:01Z",
+      "side": 1,
+      "message": "The producer advances `head` before publishing `sequence` and can overwrite a slot during the payload copy. Even with a stable stats-segment epoch, the exporter can report incorrect loss counts or mix counters and labels. The Python ring reader samples the producer sequence again after copying (`src/vpp-api/python/vpp_papi/vpp_stats.py:753`). Could we build on that pattern with a coherent producer cursor and a per-slot publication marker that also detects a write still in progress?",
+      "tag": "prview:964d5927fb6cfac5ceecc067baad06ae:6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "revId": "6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "cec2ca08_c0e3b93c",
+        "filename": "src/vpp/app/session_stats_export/ring.c",
+        "patchSetId": 40
+      },
+      "lineNbr": 252,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-21T12:38:01Z",
+      "side": 1,
+      "message": "A same-layout ring replacement keeps the old exporter cache and cursors. The replacement starts at sequence zero, so subtracting the old sequence can underflow and stale sessions can remain visible. The C stats client invalidates its directory selection on epoch changes (`src/vpp-api/client/stat_client.c:429`), and SFDP TCP check resets state when a slot’s session version changes (`src/plugins/sfdp_services/base/tcp-check/node.c:119`). Could we identify each ring instance and reset the cache and cursors on replacement, even when both operations happen between scrapes?",
+      "tag": "prview:964d5927fb6cfac5ceecc067baad06ae:6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "revId": "6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "069a59fb_d1e95efd",
+        "filename": "src/vpp/app/session_stats_export/ring.c",
+        "patchSetId": 40
+      },
+      "lineNbr": 341,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-21T12:38:01Z",
+      "side": 1,
+      "message": "Disabling or recreating the ring during a scrape can free it mid-read. The exporter updates its cache and cursors before discarding the epoch check’s result, so invalid data can carry into later scrapes. Could we stage those updates and commit them only after the epoch check succeeds? `stat_segment_dump_r()` (`src/vpp-api/client/stat_client.c:451`) discards invalid snapshots, and `vpp_get_stats` (`src/vpp/app/vpp_get_stats.c:220`) refreshes its lookup and retries. The Python ring reader (`src/vpp-api/python/vpp_papi/vpp_stats.py:753`) checks producer sequence changes during the copy. VPP also needs to keep the ring allocation alive for the duration of the read.",
+      "tag": "prview:964d5927fb6cfac5ceecc067baad06ae:6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "revId": "6573d3b8cc03ee98e14629ab388b5e858dba981e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
