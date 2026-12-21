@@ -700,6 +700,9 @@ elog_resize_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   elog_main_t *em = vlib_get_elog_main ();
 
+  if (em->shm)
+    return clib_error_return (0, "the event log is shared, set its size in the configuration");
+
   /* Stop the parade */
   elog_reset_buffer (em);
 
@@ -1791,20 +1794,171 @@ vlib_main_configure (vlib_main_t * vm, unformat_input_t * input)
 
 VLIB_EARLY_CONFIG_FUNCTION (vlib_main_configure, "vlib");
 
+/* Processes which connect to the event logger socket get the file descriptor
+   of the shared event log. */
+
+enum
+{
+  ELOG_SOCKET_DEFAULT_STRING_TABLE_SIZE = 64 << 20,
+};
+
+typedef struct
+{
+  u8 *path;
+  uword string_table_size;
+} elog_socket_config_t;
+
+static elog_socket_config_t elog_socket_config;
+static clib_socket_t elog_socket;
+
+static clib_error_t *
+elog_socket_config_set (u8 *path, uword string_table_size)
+{
+  elog_socket_config_t *c = &elog_socket_config;
+
+  if (vec_len (path) == 0)
+    return clib_error_return (0, "event-logger socket needs a path");
+
+  /* clib_socket_init () uses C strings */
+  vec_free (c->path);
+  c->path = format (0, "%v%c", path, 0);
+  c->string_table_size = string_table_size;
+  return 0;
+}
+
+static clib_error_t *
+elog_socket_accept_ready (clib_file_t *uf)
+{
+  elog_main_t *em = vlib_get_elog_main ();
+  clib_socket_t client = {};
+  clib_error_t *err;
+
+  err = clib_socket_accept (&elog_socket, &client);
+  if (err)
+    {
+      clib_error_report (err);
+      return 0;
+    }
+
+  err = clib_socket_sendmsg (&client, 0, 0, &em->shm_fd, 1);
+  if (err)
+    clib_error_report (err);
+
+  err = clib_socket_close (&client);
+  if (err)
+    clib_error_report (err);
+
+  return 0;
+}
+
+static clib_error_t *
+elog_socket_init (vlib_main_t *vm)
+{
+  elog_main_t *em = vlib_get_elog_main ();
+  clib_socket_t *s = &elog_socket;
+  clib_file_t template = {
+    .read_function = elog_socket_accept_ready,
+  };
+  clib_error_t *err;
+
+  if (em->shm == 0)
+    return 0;
+
+  s->config = (char *) elog_socket_config.path;
+  s->flags = CLIB_SOCKET_F_IS_SERVER | CLIB_SOCKET_F_SEQPACKET | CLIB_SOCKET_F_ALLOW_GROUP_WRITE |
+	     CLIB_SOCKET_F_PASSCRED;
+
+  err = clib_socket_init (s);
+  if (err)
+    return err;
+
+  template.file_descriptor = s->fd;
+  template.description = format (0, "event logger listener %s", s->config);
+  clib_file_add (&file_main, &template);
+  return 0;
+}
+
+VLIB_INIT_FUNCTION (elog_socket_init);
+
+static clib_error_t *
+elog_socket_exit (vlib_main_t *vm)
+{
+  clib_socket_t *s = &elog_socket;
+
+  if (s->config && s->type == CLIB_SOCKET_TYPE_UNIX)
+    unlink (s->config);
+
+  return 0;
+}
+
+VLIB_MAIN_LOOP_EXIT_FUNCTION (elog_socket_exit);
+
+static clib_error_t *
+elog_configure (vlib_main_t *vm, unformat_input_t *input)
+{
+  unformat_input_t sub_input;
+  clib_error_t *error = 0;
+  uword string_table_size = 0;
+  u8 *path = 0;
+
+  while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
+    {
+      if (!unformat (input, "socket %U", unformat_vlib_cli_sub_input, &sub_input))
+	return unformat_parse_error (input);
+
+      while (error == 0 && unformat_check_input (&sub_input) != UNFORMAT_END_OF_INPUT)
+	{
+	  if (unformat (&sub_input, "path %s", &path))
+	    ;
+	  else if (unformat (&sub_input, "string-table-size %U", unformat_memory_size,
+			     &string_table_size))
+	    ;
+	  else
+	    error = unformat_parse_error (&sub_input);
+	}
+
+      unformat_free (&sub_input);
+
+      if (error == 0)
+	error = elog_socket_config_set (path, string_table_size);
+
+      vec_free (path);
+
+      if (error)
+	return error;
+    }
+
+  unformat_free (input);
+  return 0;
+}
+
+VLIB_EARLY_CONFIG_FUNCTION (elog_configure, "event-logger");
+
 /* the event-logger section of a YAML config */
 
 typedef struct
 {
   u32 events;
   u8 post_mortem_dump;
+  elog_socket_config_t socket;
 } elog_yaml_config_t;
+
+static clib_config_field_t elog_socket_yaml_config_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("path", elog_socket_config_t, path, clib_config_type_string,
+		     .help = "path of the socket or abstract:<name>[,netns_name=<netns>] for an "
+			     "abstract one"),
+  CLIB_CONFIG_VALUE ("string-table-size", elog_socket_config_t, string_table_size,
+		     clib_config_type_size,
+		     .help = "memory reserved for strings of the shared event log"));
 
 static clib_config_field_t elog_yaml_config_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("events", elog_yaml_config_t, events, clib_config_type_uint, .min = 1,
 		     .absent_is_ones = 1,
 		     .help = "number of events in the ring, rounded up to a power of 2"),
   CLIB_CONFIG_VALUE ("post-mortem-dump", elog_yaml_config_t, post_mortem_dump,
-		     clib_config_type_bool, .help = "save the event log when vpp crashes"));
+		     clib_config_type_bool, .help = "save the event log when vpp crashes"),
+  CLIB_CONFIG_SECTION ("socket", elog_yaml_config_t, socket, elog_socket_yaml_config_fields,
+		       .help = "share the event log with processes which connect to this socket"));
 
 static clib_error_t *
 elog_yaml_config_apply (vlib_main_t *vm, void *data)
@@ -1816,10 +1970,14 @@ elog_yaml_config_apply (vlib_main_t *vm, void *data)
     vgm->configured_elog_ring_size = 1 << max_log2 (c->events);
   if (c->post_mortem_dump)
     vlib_add_del_post_mortem_callback (elog_post_mortem_dump, /* is_add */ 1);
+
+  if (c->socket.path || c->socket.string_table_size)
+    return elog_socket_config_set (c->socket.path, c->socket.string_table_size);
+
   return 0;
 }
 
-VLIB_YAML_CONFIG (elog_yaml_config, "event-logger", .is_early = 1,
+VLIB_YAML_CONFIG (elog_yaml_config, "event-logger", .is_early = 1, .replaces = "event-logger",
 		  .fields = elog_yaml_config_fields, .data_size = sizeof (elog_yaml_config_t),
 		  .handler = elog_yaml_config_apply);
 
@@ -1850,6 +2008,25 @@ vlib_main (vlib_main_t * volatile vm, unformat_input_t * input)
   if (vgm->configured_elog_ring_size &&
       vgm->configured_elog_ring_size != vgm->elog_main->event_ring_size)
     elog_resize (vgm->elog_main, vgm->configured_elog_ring_size);
+
+  if (elog_socket_config.path)
+    {
+      uword size = elog_socket_config.string_table_size;
+      elog_main_t *em = vgm->elog_main;
+
+      if (size == 0)
+	size = ELOG_SOCKET_DEFAULT_STRING_TABLE_SIZE;
+
+      error = elog_shm_enable (&vgm->elog_main, size);
+      if (error)
+	{
+	  clib_error_report (error);
+	  goto done;
+	}
+
+      clib_mem_free (em);
+    }
+
   vl_api_set_elog_main (vlib_get_elog_main ());
 
   /* Default name. */
