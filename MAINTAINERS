@@ -1021,11 +1021,6 @@ M:	Pim van Pelt <pim@ipng.nl>
 M:	Neil McKee <neil.mckee@inmon.com>
 F:	src/plugins/sflow/
 
-Plugin - Shared Elog
-I:	selog
-M:	Mohammed Hawari <momohawari@gmail.com>
-F:	src/plugins/selog
-
 Plugin - Soft RSS
 I:	soft-rss
 M:	Damjan Marion <dmarion@0xa5.net>
