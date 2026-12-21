@@ -129,7 +129,6 @@ vl_api_selog_get_shm_reply_t_handler (vl_api_selog_get_shm_reply_t *mp)
     (selog_shared_header_t *) ((u8 *) ssvm->sh + (uword) ssvm->sh->opaque[0]);
 
   /* Replace the private elog ring with the shared one */
-  vec_free (ictx->private_em.event_ring);
   ictx->private_em.event_ring = ictx->sh->em.event_ring;
   ictx->private_em.event_ring_size = ictx->sh->em.event_ring_size;
 
