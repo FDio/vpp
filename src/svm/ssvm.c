@@ -167,7 +167,11 @@ ssvm_delete_memfd (ssvm_private_t * memfd)
 {
   vec_free (memfd->name);
   if (memfd->is_server)
-    clib_mem_vm_unmap (memfd->sh);
+    {
+      if (memfd->sh->heap)
+	clib_mem_destroy_heap (memfd->sh->heap);
+      clib_mem_vm_unmap (memfd->sh);
+    }
   else
     munmap (memfd->sh, memfd->ssvm_size);
   close (memfd->fd);
