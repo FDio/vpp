@@ -16,6 +16,24 @@
       "message": "I have made changes, thank You so much.",
       "revId": "839c0cd0ef360970126c1ceed3bcdb9d2a237bbd",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "fdeff64c_a84c9bad",
+        "filename": "src/vppinfra/mem_trace.c",
+        "patchSetId": 9
+      },
+      "lineNbr": 69,
+      "author": {
+        "id": 361
+      },
+      "writtenOn": "2026-12-21T09:03:13Z",
+      "side": 1,
+      "message": "`clib_mem_set_heap()` already returns the previous thread-local heap. Could we drop `heap_switched` in `get` and `put` by switching after the last early exit and restoring the saved heap immediately after the metadata work? Restore it even when the saved value is `NULL`. Teardown can use the same pair inside the `tm-\u003emetadata_heap` guard.",
+      "tag": "prview:46c358cc35996a5cdeda362a6d1ef91f:839c0cd0ef360970126c1ceed3bcdb9d2a237bbd",
+      "revId": "839c0cd0ef360970126c1ceed3bcdb9d2a237bbd",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
