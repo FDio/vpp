@@ -17,6 +17,24 @@
       "tag": "prview:b3d7e7f8674c93ee58d1578f4fa4fe3d:c748278ff050722d07030d1729524011110f601a",
       "revId": "c748278ff050722d07030d1729524011110f601a",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "4060772a_4390463c",
+        "filename": "src/vppinfra/bihash_template.h",
+        "patchSetId": 1
+      },
+      "lineNbr": 291,
+      "author": {
+        "id": 3286
+      },
+      "writtenOn": "2026-12-21T16:26:52Z",
+      "side": 1,
+      "message": "Thank you for pointing this out.\n\nThis patch is an unmodified cherry-pick of [48965](https://gerrit.fd.io/r/c/vpp/+/48965) from master.\n\nThe race you identified also exists on master. I consider it a separate issue from the double write during bucket unlock addressed by the original patch.\n\nIn keeping with the stable branch backport policy, I suggest addressing this issue in a separate patch on master first, then cherry-picking it into stable/2610.\n\nWould you be comfortable merging this patch as-is?",
+      "parentUuid": "de71b90b_79e6436b",
+      "revId": "c748278ff050722d07030d1729524011110f601a",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
