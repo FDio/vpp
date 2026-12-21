@@ -75,15 +75,23 @@ def verify_capture(self, src_if, dst_if, capture, reply):
         "%s didn't arrive" % (dst_if.name, src_if.name),
     )
 
-    # find timestamps and get actual delay
-    pattern = r"\d{2}:\d{2}:\d{2}:\d{6}"
-    timestamps = re.findall(pattern, reply)
-
     def timestamp_us(value):
         hours, minutes, seconds, usecs = (int(part) for part in value.split(":"))
         return (((hours * 60) + minutes) * 60 + seconds) * 1_000_000 + usecs
 
-    actual_delay = timestamp_us(timestamps[2]) - timestamp_us(timestamps[0])
+    # The delay ends when nsim-wheel releases the packet, but an input node's trace time
+    # is taken when the main loop starts polling inputs, which can be well before
+    # nsim-wheel checks the time. The output node's trace time is taken after the
+    # release, so measure from pg-input to it.
+    trace = re.split(r"(?m)^Packet \d+$", reply)[1]
+    times = {
+        node: timestamp_us(value)
+        for value, node in re.findall(r"(?m)^(\d{2}:\d{2}:\d{2}:\d{6}): (\S+)$", trace)
+    }
+    output = f"{dst_if.name}-output"
+    self.assertIn("pg-input", times, trace)
+    self.assertIn(output, times, trace)
+    actual_delay = times[output] - times["pg-input"]
     self.assertTrue(
         actual_delay >= 100000, f"Delay is lower than expected: {actual_delay} < 100000"
     )
