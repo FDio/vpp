@@ -1,6 +1,5 @@
 from collections.abc import Iterable, Sequence
 import ctypes
-import ctypes.util
 import os
 from select import select
 import shutil
@@ -487,7 +486,8 @@ class VppPGInterface(VppInterface):
         if sys.platform != "linux":
             return self._wait_for_file_poll(path, timeout, previous_state)
 
-        libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+        # Resolve inotify from the process without running ldconfig in the wait.
+        libc = ctypes.CDLL(None, use_errno=True)
         IN_MODIFY = 0x00000002
         IN_CLOSE_WRITE = 0x00000008
         IN_CREATE = 0x00000100
