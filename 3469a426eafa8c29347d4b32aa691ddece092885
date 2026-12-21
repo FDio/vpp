@@ -34,6 +34,24 @@
       "parentUuid": "1e30870c_2ac721ff",
       "revId": "3469a426eafa8c29347d4b32aa691ddece092885",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "0e3818ba_10ad42ed",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 333
+      },
+      "writtenOn": "2026-12-21T11:07:59Z",
+      "side": 1,
+      "message": "Correction to my reply: I have not checked that the API timeouts happen at the same time as the iperf hangs; in 49022/2 they came a few minutes earlier. The only cross-job evidence is the iperf hangs released in the same second.",
+      "parentUuid": "1e30870c_2ac721ff",
+      "revId": "3469a426eafa8c29347d4b32aa691ddece092885",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
