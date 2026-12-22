@@ -389,6 +389,23 @@ vnet_dev_get_tx_node_runtime (vlib_node_runtime_t *node)
   return (void *) node->runtime_data;
 }
 
+/* frees all buffers of the frame, counts the frame as node error and its packets
+ * as interface drops */
+static_always_inline uword
+vnet_dev_tx_node_drop_all (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame,
+			   u32 error)
+{
+  vnet_main_t *vnm = vnet_get_main ();
+  vnet_dev_tx_node_runtime_t *rt = vnet_dev_get_tx_node_runtime (node);
+  u32 sw_if_index = vnet_get_hw_interface (vnm, rt->hw_if_index)->sw_if_index;
+
+  vlib_increment_simple_counter (vnm->interface_main.sw_if_counters + VNET_INTERFACE_COUNTER_DROP,
+				 vm->thread_index, sw_if_index, frame->n_vectors);
+  vlib_error_count (vm, node->node_index, error, 1);
+  vlib_buffer_free (vm, vlib_frame_vector_args (frame), frame->n_vectors);
+  return 0;
+}
+
 static_always_inline vnet_dev_rx_queue_t *
 foreach_vnet_dev_rx_queue_runtime_helper (vlib_node_runtime_t *node,
 					  vnet_dev_rx_queue_t *rxq)
