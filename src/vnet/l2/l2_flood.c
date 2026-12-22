@@ -217,7 +217,9 @@ VLIB_NODE_FN (l2flood_node) (vlib_main_t * vm,
 
 	      if (PREDICT_FALSE (n_cloned != n_clones))
 		{
-		  b0->error = node->errors[L2FLOOD_ERROR_REPL_FAIL];
+		  /* b0 is not dropped, so b0->error would not be counted */
+		  vlib_node_increment_counter (vm, node->node_index, L2FLOOD_ERROR_REPL_FAIL,
+					       n_clones - n_cloned);
 		  /* Worst-case, no clones, consume the original buf */
 		  if (n_cloned == 0)
 		    {
