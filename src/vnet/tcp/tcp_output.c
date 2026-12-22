@@ -2871,14 +2871,15 @@ always_inline uword
 tcp46_output_inline (vlib_main_t * vm, vlib_node_runtime_t * node,
 		     vlib_frame_t * frame, int is_ip4)
 {
-  u32 n_left_from, *from, thread_index = vm->thread_index;
+  tcp_worker_ctx_t *wrk = tcp_get_worker (vm->thread_index);
   vlib_buffer_t *bufs[VLIB_FRAME_SIZE], **b;
   u16 nexts[VLIB_FRAME_SIZE], *next;
   tcp_error_counters_t err_counters = { 0 };
+  u32 n_left_from, *from;
 
   from = vlib_frame_vector_args (frame);
   n_left_from = frame->n_vectors;
-  tcp_update_time_now (tcp_get_worker (thread_index));
+  tcp_update_time_now (wrk);
 
   if (PREDICT_FALSE (node->flags & VLIB_NODE_FLAG_TRACE))
     tcp46_output_trace_frame (vm, node, from, n_left_from);
@@ -2899,8 +2900,8 @@ tcp46_output_inline (vlib_main_t * vm, vlib_node_runtime_t * node,
 	CLIB_PREFETCH (b[3]->data, 2 * CLIB_CACHE_LINE_BYTES, STORE);
       }
 
-      tc0 = tcp_connection_get_if_valid (vnet_buffer (b[0])->tcp.connection_index, thread_index);
-      tc1 = tcp_connection_get_if_valid (vnet_buffer (b[1])->tcp.connection_index, thread_index);
+      tc0 = tcp_worker_connection_get_if_valid (wrk, vnet_buffer (b[0])->tcp.connection_index);
+      tc1 = tcp_worker_connection_get_if_valid (wrk, vnet_buffer (b[1])->tcp.connection_index);
 
       if (PREDICT_TRUE (!tc0 + !tc1 == 0))
 	{
@@ -2948,7 +2949,7 @@ tcp46_output_inline (vlib_main_t * vm, vlib_node_runtime_t * node,
 	  CLIB_PREFETCH (b[1]->data, 2 * CLIB_CACHE_LINE_BYTES, STORE);
 	}
 
-      tc0 = tcp_connection_get_if_valid (vnet_buffer (b[0])->tcp.connection_index, thread_index);
+      tc0 = tcp_worker_connection_get_if_valid (wrk, vnet_buffer (b[0])->tcp.connection_index);
 
       if (PREDICT_TRUE (tc0 != 0))
 	{
