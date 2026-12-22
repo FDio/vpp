@@ -361,5 +361,72 @@ class TestL2Flood(VppTestCase):
         self.vapi.bridge_domain_add_del_v2(bd_id=1, is_add=0)
 
 
+class TestL2FloodNoBuffers(VppTestCase):
+    """L2-flood without enough buffers"""
+
+    # fewer buffers than the copies of one burst
+    extra_vpp_config = ["buffers", "{", "buffers-per-numa", "1024", "}"]
+
+    REPL_FAIL = "/err/l2-flood/L2 replication failures"
+    N_FRAMES = 200
+
+    def setUp(self):
+        super().setUp()
+        self.create_pg_interfaces(range(12))
+        self.vapi.bridge_domain_add_del_v2(
+            bd_id=1, is_add=1, flood=1, uu_flood=1, forward=1, learn=1
+        )
+        for i in self.pg_interfaces:
+            i.admin_up()
+            self.vapi.sw_interface_set_l2_bridge(rx_sw_if_index=i.sw_if_index, bd_id=1)
+
+    def tearDown(self):
+        for i in self.pg_interfaces:
+            self.vapi.sw_interface_set_l2_bridge(
+                rx_sw_if_index=i.sw_if_index, bd_id=1, enable=0
+            )
+            i.admin_down()
+        self.vapi.bridge_domain_add_del_v2(bd_id=1, is_add=0)
+        super().tearDown()
+
+    def flood(self, n_frames, payload_size):
+        """Flood from pg0, return the replicas received and those counted
+        as failed"""
+        p = (
+            Ether(dst="ff:ff:ff:ff:ff:ff", src="02:82:98:00:00:01")
+            / IP(src="10.10.10.10", dst="1.1.1.1")
+            / UDP(sport=1234, dport=1234)
+            / Raw(b"\xa5" * payload_size)
+        )
+        failed = self.statistics.get_err_counter(self.REPL_FAIL)
+        self.pg0.add_stream([p] * n_frames)
+        self.pg_enable_capture(self.pg_interfaces)
+        self.pg_start()
+
+        # any number of replicas may be missing
+        received = 0
+        for i in self.pg_interfaces[1:]:
+            capture = i._get_capture()
+            received += len(capture) if capture else 0
+        failed = self.statistics.get_err_counter(self.REPL_FAIL) - failed
+        self.logger.info(f"{received} replicas received, {failed} failed")
+        return received, failed
+
+    def test_flood_no_buffers(self):
+        """L2 Flood counts the replicas it has no buffers for"""
+        n_members = len(self.pg_interfaces) - 1
+
+        # vlib_buffer_clone copies small frames, and shares the tail of others
+        for payload_size in (100, 1000):
+            with self.subTest(payload_size=payload_size):
+                received, failed = self.flood(1, payload_size)
+                self.assertEqual(received, n_members)
+                self.assertEqual(failed, 0)
+
+                received, failed = self.flood(self.N_FRAMES, payload_size)
+                self.assertGreater(failed, 0)
+                self.assertEqual(received + failed, self.N_FRAMES * n_members)
+
+
 if __name__ == "__main__":
     unittest.main(testRunner=VppTestRunner)
