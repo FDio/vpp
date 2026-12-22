@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "8c133f9b_66e2ca64",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 3
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 366
+      },
+      "writtenOn": "2026-12-22T18:31:47Z",
+      "side": 1,
+      "message": "I have a couple of concerns with this:\n* Scaling. The commit message mentions per-route memory usage with 20000 routes. A full BGP feed of internet routes is closer to 1000000 routes, so that should be the target that is considered. It seems like this change will duplicate a whole lot of data that is currently maintained in the FIB and add some per-route overhead in managing that data. With an active BGP feed and 1M routes, there are likely to be a steady stream of adds/deletes/updates. Has any testing been done at this scale to examine the impact of this change on route addition and deletion? \n* Is this actually necessary? As noted in the commit log `net.ipv4.nexthop_compat_mode` is enabled by the linux kernel by default. Kernel.org docs (https://docs.kernel.org/networking/ip-sysctl.html) state that with compatibility mode enabled \"updates or deletes of a nexthop configuration generate route notifications for each fib entry using the nexthop\". That sounds like RTM_DELROUTE will be sent for routes which refer to a nexthop that is being deleted. Is this change only needed when someone has intentionally disabled compatibility mode?\n\nIt is also mentioned that a route protocol daemon should only call RTM_DELNEXTHOP for a next hop that is not currently referred to by any other routes. If that is true, can you describe the use case where a nexthop is deleted and a bunch of routes need their paths updated/deleted?",
+      "revId": "04ecb040eec5af0a924e38fa9401912fb242c2eb",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
