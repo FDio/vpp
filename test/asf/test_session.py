@@ -591,6 +591,29 @@ class TestSessionUnitTests(VppAsfTestCase):
         self.vapi.session_enable_disable(is_enable=0)
 
 
+class TestSessionClCloseDrainWorkers(VppAsfTestCase):
+    """Session Closed CL Drain With Workers Test Case"""
+
+    # Tx of the closed sessions runs on a worker and their frees wait for the workers' loops
+    vpp_worker_count = 2
+
+    def setUp(self):
+        super(TestSessionClCloseDrainWorkers, self).setUp()
+        self.vapi.session_enable_disable(is_enable=1)
+
+    def test_session_cl_close_drain(self):
+        """Closed cl sessions send their queued dgrams with workers"""
+        error = self.vapi.cli("test session cl-close-drain")
+
+        if error:
+            self.logger.critical(error)
+        self.assertNotIn("failed", error)
+
+    def tearDown(self):
+        super(TestSessionClCloseDrainWorkers, self).tearDown()
+        self.vapi.session_enable_disable(is_enable=0)
+
+
 @tag_fixme_vpp_workers
 class TestSessionPortExhaust(VppAsfTestCase):
     """Session Local Port Exhaustion Test Case"""

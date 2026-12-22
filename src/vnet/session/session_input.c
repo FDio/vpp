@@ -235,7 +235,8 @@ app_worker_flush_events_inline (app_worker_t *app_wrk,
 	  break;
 	case SESSION_IO_EVT_TX_MAIN:
 	  s = session_get_from_handle_if_valid (evt->session_handle);
-	  if (!s)
+	  /* Notification enqueued before the app closed its cl session */
+	  if (PREDICT_FALSE (!s || s->app_wrk_index == APP_INVALID_INDEX))
 	    break;
 	  app->cb_fns.builtin_app_tx_callback (s);
 	  break;

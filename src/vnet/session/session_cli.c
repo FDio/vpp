@@ -1095,7 +1095,9 @@ show_session_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	  if (s->session_state != SESSION_STATE_LISTENING ||
 	      (s->session_type != sst4 && s->session_type != sst6))
 	    continue;
-	  app_wrk = app_worker_get (s->app_wrk_index);
+	  /* Closed cl sessions still sending have no app */
+	  if (!(app_wrk = app_worker_get_if_valid (s->app_wrk_index)))
+	    continue;
 	  app_name = application_name_from_index (app_wrk->app_index);
 	  vlib_cli_output (vm, "%-" SESSION_CLI_ID_LEN "U%-25v%", format_session, s, 0, app_name);
 	}
@@ -1142,7 +1144,11 @@ VLIB_CLI_COMMAND (vlib_cli_show_session_command) = {
 static int
 clear_session (session_t *s)
 {
-  app_worker_t *server_wrk = app_worker_get (s->app_wrk_index);
+  app_worker_t *server_wrk = app_worker_get_if_valid (s->app_wrk_index);
+
+  /* Sessions with no app, e.g., detached or closed cl ones, are already closing */
+  if (!server_wrk)
+    return 0;
   app_worker_close_notify (server_wrk, s);
   return 0;
 }
