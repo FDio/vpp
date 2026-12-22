@@ -11244,6 +11244,9 @@ tcp_test_lost_rxt_inject (vlib_main_t *vm, tcp_connection_t *tc, u32 base, u32 a
       *(u32 *) (opts + 8) = clib_host_to_net_u32 (base + end);
     }
 
+  /* Packets reach the established node through tcp-input, which updates the worker's time. Do
+   * the same, else after a stall the ack is processed at a stale time */
+  tcp_set_time_now (tcp_get_worker (tc->c_thread_index), vlib_time_now (vm));
   frame = vlib_get_frame_to_node (vm, tcp4_established_node.index);
   to = vlib_frame_vector_args (frame);
   to[0] = bi;
@@ -14212,12 +14215,14 @@ tcp_test_tamper_old_ack_tx (vlib_main_t *vm)
       rv = 1;
       goto cleanup;
     }
-  /* A reorder window long enough that nothing is marked lost below. It scales with the min rtt,
-   * so take that from the injected ack, not the handshake */
+  /* A reorder window long enough that nothing is marked lost below, even if the host stalls. It
+   * is reo_wnd_mult * min_rtt / 4, capped by srtt, so both must be long, and the rto follows
+   * srtt. Min rtt is set after the first injected ack, whose rtt sample would cut it to about a
+   * pump */
   tcp_rack_get_state (client_tc)->flags |= TCP_RACK_F_REORDERED;
   tcp_rack_get_state (client_tc)->reo_wnd_mult = 128;
-  client_tc->srtt = 100000;
-  tcp_rack_get_state (client_tc)->min_rtt = 1.0;
+  client_tc->srtt = THZ;
+  tcp_update_rto (client_tc);
   client_tc->cfg_flags |= TCP_CFG_F_NO_TSO;
   client_tc->cfg_flags &= ~TCP_CFG_F_TSO;
   client_tc->connection.flags &= ~TRANSPORT_CONNECTION_F_IS_TX_PACED;
@@ -14245,7 +14250,9 @@ tcp_test_tamper_old_ack_tx (vlib_main_t *vm)
       rv = 1;
       goto cleanup;
     }
-  for (tries = 0; !tcp_is_descheduled (client_tc) && tries < 100; tries++)
+  /* The connection can still be descheduled from before the tx event, so wait for the send too */
+  for (tries = 0; (!tcp_is_descheduled (client_tc) || client_tc->snd_nxt == base) && tries < 100;
+       tries++)
     tcp_e2e_pump (vm, 1e-3);
 
   /* Ack two segments, so an ack below snd_una is old, not out of the window */
@@ -14257,6 +14264,8 @@ tcp_test_tamper_old_ack_tx (vlib_main_t *vm)
       rv = 1;
       goto cleanup;
     }
+  /* Later samples are of segments sent at least 5 pumps before they are sacked */
+  tcp_rack_get_state (client_tc)->min_rtt = 1.0;
   for (tries = 0; tries < 5 || (!tcp_is_descheduled (client_tc) && tries < 100); tries++)
     tcp_e2e_pump (vm, 1e-3);
   snd_nxt = client_tc->snd_nxt;
