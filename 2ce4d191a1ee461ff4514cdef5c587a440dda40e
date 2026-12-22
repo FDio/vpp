@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "6d5239ae_8bc46248",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 2352
+      },
+      "writtenOn": "2026-12-22T10:34:55Z",
+      "side": 1,
+      "message": "recheck\n\n- previous CI run failed due to a timeout allocating a runner",
+      "revId": "2ce4d191a1ee461ff4514cdef5c587a440dda40e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
