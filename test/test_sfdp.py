@@ -12,7 +12,7 @@ from vpp_papi import VppEnum
 from scapy.packet import Raw
 from scapy.layers.l2 import Ether
 from scapy.layers.inet import IP, UDP, TCP, ICMP
-from scapy.layers.inet6 import IPv6, ICMPv6EchoRequest
+from scapy.layers.inet6 import IPv6, ICMPv6EchoRequest, IPv6ExtHdrDestOpt, PadN
 
 
 class BaseSfdpTest(VppTestCase):
@@ -708,6 +708,25 @@ class TestSfdp(BaseSfdpTest):
             len(sessions), 1, "There should only be one SFDP session present"
         )
         self.assertTrue(found, "UDP IPv6 session should have been created")
+        self._cleanup_sfdp(disable_ip6=True)
+
+    def test_sfdp_ip6_l4_offset_batch(self):
+        """Test SFDP IPv6 L4 header offset of each packet in one frame"""
+        self._configure_sfdp(enable_ip6=True)
+
+        # 8, 16 and 24 bytes of destination options before UDP
+        pkts = [
+            Ether(src=self.pg0.remote_mac, dst=self.pg0.local_mac)
+            / IPv6(src=self.pg0.remote_ip6, dst=self.pg1.remote_ip6)
+            / IPv6ExtHdrDestOpt(options=[PadN(optdata=b"\x00" * n)])
+            / UDP(sport=54321, dport=53)
+            for n in (4, 12, 20)
+        ]
+        self.send_and_expect(self.pg0, pkts, self.pg1)
+
+        # pg1 output trace: 14 (Ethernet) + 40 (IPv6) + options
+        offsets = re.findall(r"l4-hdr-offset (\d+)", self.vapi.cli("show trace"))
+        self.assertEqual(offsets, ["62", "70", "78"])
         self._cleanup_sfdp(disable_ip6=True)
 
     def test_sfdp_tcp46_session_creation(self):

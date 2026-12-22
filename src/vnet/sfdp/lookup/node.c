@@ -476,6 +476,7 @@ sfdp_lookup_inline (vlib_main_t *vm, vlib_node_runtime_t *node,
 	h += 1;
 	lv += 1;
 	len += 1;
+	l4o += 1;
       }
   else
     while (n_left)
