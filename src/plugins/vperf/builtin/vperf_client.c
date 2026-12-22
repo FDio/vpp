@@ -16,6 +16,11 @@ static vlib_error_desc_t vp_client_error_counters[] = {
 
 vp_client_main_t vp_client_main;
 
+/* Split the RPC argument evenly between the attachment and event IDs. */
+#define VP_CLIENT_EVENT_BITS (clib_address_bits / 2)
+#define VP_CLIENT_EVENT_MASK (((uword) 1 << VP_CLIENT_EVENT_BITS) - 1)
+static u32 vp_client_generation;
+
 #define vp_client_err(_fmt, _args...) clib_warning (_fmt, ##_args);
 
 enum
@@ -34,24 +39,29 @@ enum
   while (0)
 
 static void
-signal_evt_to_cli_i (void *codep)
+signal_evt_to_cli_i (void *argp)
 {
   vp_client_main_t *vpcm = &vp_client_main;
-  int code;
+  uword arg = pointer_to_uword (argp);
+  u32 generation = arg >> VP_CLIENT_EVENT_BITS;
 
   ASSERT (vlib_get_thread_index () == 0);
-  code = pointer_to_uword (codep);
-  vlib_process_signal_event (vpcm->vlib_main, vpcm->cli_node_index, code, 0);
+
+  /* A queued RPC can outlive its client, even across a new attach. */
+  if (!vpcm->test_client_attached || generation != vp_client_generation)
+    {
+      return;
+    }
+
+  vlib_process_signal_event (vpcm->vlib_main, vpcm->cli_node_index, arg & VP_CLIENT_EVENT_MASK, 0);
 }
 
 static void
 signal_evt_to_cli (int code)
 {
-  if (vlib_get_thread_index () != 0)
-    session_send_rpc_evt_to_thread_force (0, signal_evt_to_cli_i,
-					  uword_to_pointer ((uword) code, void *));
-  else
-    signal_evt_to_cli_i (uword_to_pointer ((uword) code, void *));
+  uword arg = ((uword) vp_client_generation << VP_CLIENT_EVENT_BITS) | (uword) code;
+
+  session_send_rpc_evt_to_thread (0, signal_evt_to_cli_i, uword_to_pointer (arg, void *));
 }
 
 static inline vp_test_worker_t *
@@ -909,6 +919,7 @@ vp_client_attach (vp_tls_creds_t *creds)
     return clib_error_return (0, "attach returned %d", rv);
 
   vpcm->app_index = a->app_index;
+  vp_client_generation = (vp_client_generation + 1) & VP_CLIENT_EVENT_MASK;
   vpcm->test_client_attached = 1;
   if ((rv = vp_test_add_credentials (&vpcm->cfg, vpcm->app_index, creds)))
     return clib_error_return (0, "failed to register credentials: %U", format_session_error, rv);
