@@ -13,6 +13,7 @@ format_session_fifos (u8 *s, va_list *args)
   session_t *ss = va_arg (*args, session_t *);
   int verbose = va_arg (*args, int);
   session_event_t _e, *e = &_e;
+  u32 sm_index, seg_index;
   u8 found;
 
   if (!ss->rx_fifo || !ss->tx_fifo)
@@ -32,6 +33,9 @@ format_session_fifos (u8 *s, va_list *args)
       s =
 	format (s, " session node event: %s\n", found ? "found" : "not found");
     }
+  /* Both fifos come from the same segment */
+  segment_manager_parse_segment_handle (ss->rx_fifo->segment_handle, &sm_index, &seg_index);
+  s = format (s, " fifo segment: sm-index: %u segment-index: %u\n", sm_index, seg_index);
   return s;
 }
 
@@ -81,10 +85,62 @@ format_session_flags (u8 *s, va_list *args)
   return s;
 }
 
+/* Whether an event queued for an app worker on the session's thread is for the session */
+static u8
+session_app_evt_is_for_session (session_event_t *evt, session_t *ss)
+{
+  switch (evt->event_type)
+    {
+    case SESSION_IO_EVT_RX:
+    case SESSION_IO_EVT_TX:
+    case SESSION_CTRL_EVT_ACCEPTED:
+    case SESSION_CTRL_EVT_DISCONNECTED:
+    case SESSION_CTRL_EVT_RESET:
+    case SESSION_CTRL_EVT_MIGRATED:
+    case SESSION_CTRL_EVT_TRANSPORT_CLOSED:
+    case SESSION_CTRL_EVT_CLEANUP:
+    case SESSION_CTRL_EVT_HALF_CLEANUP:
+      return evt->session_index == ss->session_index;
+    case SESSION_CTRL_EVT_CONNECTED:
+      /* Failed connects have no session */
+      return !(evt->as_u64[1] & 0xffffffff) && evt->session_index == ss->session_index;
+    case SESSION_IO_EVT_BUILTIN_RX:
+    case SESSION_IO_EVT_TX_MAIN:
+    case SESSION_CTRL_EVT_BOUND:
+    case SESSION_CTRL_EVT_UNLISTEN_REPLY:
+      return evt->session_handle == ss->handle;
+    default:
+      return 0;
+    }
+}
+
+static u8 *
+format_session_app_wrk_evts (u8 *s, va_list *args)
+{
+  session_t *ss = va_arg (*args, session_t *);
+  app_worker_t *app_wrk = va_arg (*args, app_worker_t *);
+  u32 n_evts = 0, n_session_evts = 0;
+  session_event_t *evt;
+
+  clib_fifo_foreach (evt, app_wrk->wrk_evts[ss->thread_index], ({
+		       n_evts += 1;
+		       n_session_evts += session_app_evt_is_for_session (evt, ss);
+		     }));
+
+  s = format (
+    s, " app-wrk: pending-evts: %u session-evts: %u mq-congested: %u wrk-mq-congested: %u", n_evts,
+    n_session_evts, app_wrk->mq_congested, app_wrk->wrk_mq_congested[ss->thread_index]);
+  if (app_wrk->event_queue)
+    s = format (s, " mq:%U", format_svm_msg_q, app_wrk->event_queue);
+
+  return format (s, "\n");
+}
+
 static u8 *
 format_session_meta (u8 *s, va_list *args)
 {
   session_t *ss = va_arg (*args, session_t *);
+  int level = va_arg (*args, int);
   u32 thread_index, session_index;
   app_worker_t *app_wrk;
   application_t *app;
@@ -115,8 +171,13 @@ format_session_meta (u8 *s, va_list *args)
       s = format (s, " %s: [%u:%u]", (ss->flags & SESSION_F_STREAM) ? "parent" : "listener",
 		  thread_index, session_index);
     }
+  s = format (s, "\n");
 
-  return format (s, "\n");
+  /* Events not yet delivered to the app, e.g., because its mq is congested */
+  if (level > 2 && app)
+    s = format (s, "%U", format_session_app_wrk_evts, ss, app_wrk);
+
+  return s;
 }
 
 static session_fmt_req_t
@@ -223,7 +284,8 @@ format_session (u8 *s, va_list *args)
     {
       s = format (s, "[%u:%u] %U", ss->thread_index, ss->session_index, format_session_state, ss);
       if (fmt.session_detail)
-	s = format (s, "\n%U%U", format_session_fifos, ss, fmt.level, format_session_meta, ss);
+	s = format (s, "\n%U%U", format_session_fifos, ss, fmt.level, format_session_meta, ss,
+		    fmt.level);
       return s;
     }
 
@@ -262,7 +324,7 @@ format_session (u8 *s, va_list *args)
   if (print_fifos)
     s = format (s, fmt.transport_detail ? "%U" : "\n%U", format_session_fifos, ss, fmt.level);
   if (print_session_meta)
-    s = format (s, "%U", format_session_meta, ss);
+    s = format (s, "%U", format_session_meta, ss, fmt.level);
 
   return s;
 }

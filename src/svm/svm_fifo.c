@@ -1867,10 +1867,13 @@ format_svm_fifo (u8 * s, va_list * args)
 	      f->shr->head, f->shr->tail, f->segment_handle, f->shr->min_alloc);
 
   if (verbose > 1)
-    s = format (s, "%Uvpp session %d thread %d app session %d thread %d\n",
-		format_white_space, indent, f->vpp_session_index,
-		f->master_thread_index, f->app_session_index,
-		f->client_thread_index);
+    {
+      s = format (s, "%Uvpp session %d thread %d app session %d thread %d\n", format_white_space,
+		  indent, f->vpp_session_index, f->master_thread_index, f->app_session_index,
+		  f->client_thread_index);
+      s = format (s, "%Uflags 0x%x refcnt %d deq_thresh %u subscribers %u\n", format_white_space,
+		  indent, f->flags, f->refcnt, f->signals->deq_thresh, f->signals->n_subscribers);
+    }
 
   if (verbose)
     {
