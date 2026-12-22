@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "1a0770f7_80d351fb",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 2352
+      },
+      "writtenOn": "2026-12-22T10:38:27Z",
+      "side": 1,
+      "message": "I don\u0027t object but most operators already use net.core.[rw]mem_max so I\u0027m not sure what is the benefit.",
+      "revId": "1599aed13efd97f67859863685a36c6d5bd920e2",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
