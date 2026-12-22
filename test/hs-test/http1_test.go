@@ -353,7 +353,7 @@ func httpWaitClientSession(ctx context.Context, vpp *VppInstance, verbosity int,
 	}
 }
 
-var httpClientTxFifoWithoutEvent = regexp.MustCompile(`Tx fifo: cursize ([0-9]+) [^\n]+\n(?:[ \t]+(?:head|vpp session|ooo pool)[^\n]*\n)*[ \t]+session node event: not found`)
+var httpClientTxFifoWithoutEvent = regexp.MustCompile(`Tx fifo: cursize ([0-9]+) [^\n]+\n(?:[ \t]+(?:head|vpp session|flags|ooo pool)[^\n]*\n)*[ \t]+session node event: not found`)
 
 func httpClientFollowUpQueued(output string) bool {
 	match := httpClientTxFifoWithoutEvent.FindStringSubmatch(output)
