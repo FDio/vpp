@@ -16,6 +16,40 @@
       "message": "I don\u0027t object but most operators already use net.core.[rw]mem_max so I\u0027m not sure what is the benefit.",
       "revId": "1599aed13efd97f67859863685a36c6d5bd920e2",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "9478cffa_fe4d1931",
+        "filename": "src/plugins/linux-cp/lcp_nl.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 808,
+      "author": {
+        "id": 366
+      },
+      "writtenOn": "2026-12-22T18:43:36Z",
+      "side": 1,
+      "message": "The current default value in upstream kernel.org code/docs is 4MB. It seems to have been increased in late 2025. I suggest you skip mentioning the current default value. It could change again and its unlikely anybody is going to notice and update this comment if that happens.",
+      "revId": "1599aed13efd97f67859863685a36c6d5bd920e2",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "bb4438e5_5e2c8749",
+        "filename": "src/plugins/linux-cp/lcp_nl.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 823,
+      "author": {
+        "id": 366
+      },
+      "writtenOn": "2026-12-22T18:43:36Z",
+      "side": 1,
+      "message": "Since you call `getsockopt()` to check the read buffer size for the socket fd below, I think you could make the `setsockopt()` call conditional on the value retrieved by `getsockopt()` being smaller than the configured buffer size. I.e. only call `setsockopt()` to set `SO_RCVBUFFORCE` if it\u0027s necessary. You can do this by moving the `setsockopt()` call inside the `if (getsockopt (...) \u003d\u003d 0 \u0026\u0026 size / 2 \u003c nm-\u003erx_buf_size)` block below.",
+      "revId": "1599aed13efd97f67859863685a36c6d5bd920e2",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
