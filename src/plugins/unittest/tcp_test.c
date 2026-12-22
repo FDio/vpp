@@ -9237,8 +9237,9 @@ tcp_test_tamper_full_window (vlib_main_t *vm)
   tcp_connection_t *client_tc;
   tcp_tamper_rule_t *head_rule;
   session_t *client_s, *server_s;
-  u32 tries, una, outstanding, nxt = 0, idle = 0, fr_before, total_bytes = 256 << 10;
+  u32 tries, una, outstanding, nxt = 0, idle = 0, fr_before, srtt, total_bytes = 256 << 10;
   u32 drained = 0;
+  u64 tr_before;
   u8 *data = 0, stalled = 0, rxt_pending = 0;
   int error, rv = 0, i;
 
@@ -9269,7 +9270,14 @@ tcp_test_tamper_full_window (vlib_main_t *vm)
    * flight fill the window */
   client_tc->connection.flags &= ~TRANSPORT_CONNECTION_F_IS_TX_PACED;
   client_tc->cwnd = clib_max (client_tc->cwnd, 2 * params.rx_fifo_size);
+  /* The rto recovers the head, but only after the checks of recovery that stops sending, which a
+   * host stall as long as the rto would otherwise cut short. No ack advances snd_una until then,
+   * so none measures the rtt and the rto follows this srtt */
+  srtt = client_tc->srtt;
+  client_tc->srtt = 5 * THZ;
+  tcp_update_rto (client_tc);
   fr_before = client_tc->fr_occurences;
+  tr_before = client_tc->tr_occurences;
   una = client_tc->snd_una;
   head_rule = tcp_tamper_drop_seq (client_tc, una, 2);
   tcp_tamper_enable (client_tc);
@@ -9316,7 +9324,10 @@ tcp_test_tamper_full_window (vlib_main_t *vm)
       rxt_pending |= !!(client_tc->flags & TCP_CONN_RXT_PENDING);
     }
   if (!TCP_TEST_I ((!rxt_pending && tcp_in_fastrecovery (client_tc)),
-		   "full_wnd: retransmit not rescheduled with no window for new data"))
+		   "full_wnd: retransmit not rescheduled with no window for new data (rxt "
+		   "pending %u, %s fast recovery, rto delta %llu, longest pump %.1f ms)",
+		   rxt_pending, tcp_in_fastrecovery (client_tc) ? "in" : "not in",
+		   client_tc->tr_occurences - tr_before, tcp_e2e_pump_max * 1e3))
     {
       rv = 1;
       goto cleanup;
@@ -9329,6 +9340,11 @@ tcp_test_tamper_full_window (vlib_main_t *vm)
       rv = 1;
       goto cleanup;
     }
+
+  /* Now the rto, back to what the handshake measured, recovers the head */
+  client_tc->srtt = srtt;
+  tcp_update_rto (client_tc);
+  tcp_retransmit_timer_update (&tcp_get_worker (client_tc->c_thread_index)->timer_wheel, client_tc);
 
   for (tries = 0; drained < total_bytes && tries < 8000; tries++)
     {
@@ -13310,10 +13326,12 @@ tcp_test_tamper_nosack_cwnd (vlib_main_t *vm)
   /* Without sacks, out-of-order segments that arrive together produce one
    * dupack, so drop once the flight is large enough for limited transmit to
    * clock out the rest. The second hole turns the ack for the fast retransmit
-   * into a partial ack, which resends only the next segment. */
+   * into a partial ack, which resends only the next segment. A pacer slower than the ack clock
+   * keeps the flight below cwnd, which then does not grow, so recovery can start with only the
+   * segments that sent the dupacks out. The second hole is among them */
   seq0 = client_tc->snd_una + 32 * mss;
   tcp_tamper_drop_seq (client_tc, seq0, 1);
-  tcp_tamper_drop_seq (client_tc, seq0 + 8 * mss, 1);
+  tcp_tamper_drop_seq (client_tc, seq0 + 2 * mss, 1);
   /* Reference by index: tcp_tamper_add_rule may realloc the rule vector. */
   first_rule = &tcp_tamper_main.rules[0];
   second_rule = &tcp_tamper_main.rules[1];
@@ -13355,7 +13373,7 @@ tcp_test_tamper_nosack_cwnd (vlib_main_t *vm)
 		   client_tc->segs_retrans - rxt_before, cc->open_dupacks, cc->open_dupack_growth,
 		   cc->fr_acks, cc->fr_cwnd_moved, cc->fr_cwnd_delta);
   /* Whether dupacks were sent and seen, where recoveries started, in segments from the first loss,
-   * the second is at 8, and when an rto fired */
+   * the second is at 2, and when an rto fired */
   crumbs = format (0, "nosack_cwnd: server sent %u dupacks, client saw %u; %u congestion events",
 		   server_tc->dupacks_out - dupacks_out, client_tc->dupacks_in - dupacks_in,
 		   cc->n_congestion);
