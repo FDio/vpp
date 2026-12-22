@@ -2127,17 +2127,18 @@ func Http3ClientGetRepeatTest(s *Http3Suite) {
 }
 
 func Http3ClientGetMultiplexingTest(s *Http3Suite) {
+	const requestCount = 1000
 	vpp := s.Containers.Vpp.VppInstance
 	serverAddress := s.HostAddr() + ":" + s.Ports.Port1
 
 	s.StartNginx()
 
 	uri := "https://" + serverAddress + "/64B"
-	cmd := fmt.Sprintf("http client http3 streams %d repeat %d uri %s", 10, 1000, uri)
+	cmd := fmt.Sprintf("http client http3 streams 10 repeat %d uri %s", requestCount, uri)
 
 	o := vpp.Vppctl(cmd)
 	Log(o)
-	AssertContains(o, "1000 request(s)")
+	AssertContains(o, fmt.Sprintf("%d request(s)", requestCount))
 	AssertNotContains(o, "error")
 	http3WaitClientSessionCleanup(vpp)
 	o = vpp.Vppctl("show http stats")
@@ -2145,18 +2146,13 @@ func Http3ClientGetMultiplexingTest(s *Http3Suite) {
 	AssertEqual(1, HttpStatTotal(o, "connections established"))
 	AssertEqual(10, HttpStatTotal(o, "application streams opened"))
 	AssertEqual(10, HttpStatTotal(o, "application streams closed"))
-	AssertEqual(1000, HttpStatTotal(o, "requests sent"))
-	AssertEqual(1000, HttpStatTotal(o, "responses received"))
+	AssertEqual(requestCount, HttpStatTotal(o, "requests sent"))
+	AssertEqual(requestCount, HttpStatTotal(o, "responses received"))
 	stats := vpp.Vppctl("show http stats version 3")
 	AssertEqual(1, HttpStatTotal(stats, "connections established"), stats)
 	AssertEqual(1, HttpStatTotal(stats, "connections closed"), stats)
 	AssertEqual(0, HttpStatTotal(stats, "connections transport closed"), stats)
 
-	logPath := s.Containers.Nginx.GetHostWorkDir() + "/" + s.Containers.Nginx.Name
-	Eventually(func() (string, error) {
-		output, err := exechelper.Output("cat " + logPath + "-access.log")
-		return string(output), err
-	}, 5*time.Second, 100*time.Millisecond).Should(ContainSubstring("conn_reqs=1000"))
 	// Nginx counts the QUIC connection until it has finished closing its streams.
 	// The status request itself accounts for the remaining connection.
 	client := NewHttpClient(3*time.Second, false)
@@ -2171,9 +2167,15 @@ func Http3ClientGetMultiplexingTest(s *Http3Suite) {
 		return string(body), err
 	}, defaultHttpTimeout, 100*time.Millisecond).Should(MatchRegexp(`(?m)^Active connections: 1[ \t\r]*$`),
 		"Nginx should finish closing the QUIC connection before checking its log")
-	logContents, err := exechelper.Output("cat " + logPath + "-error.log")
+	// VPP pre-opens QUIC streams for the next requests. Closing an unused
+	// stream can make Nginx log that it was still waiting for a request.
+	logPath := s.Containers.Nginx.GetHostWorkDir() + "/" + s.Containers.Nginx.Name + "-access.log"
+	logContents, err := exechelper.Output("cat " + logPath)
 	AssertNil(err)
-	AssertNotContains(string(logContents), "client closed connection while waiting for request")
+	accessLog := string(logContents)
+	AssertEqual(requestCount, strings.Count(accessLog, "\n"), "Nginx access log entries")
+	AssertEqual(requestCount, strings.Count(accessLog, `"GET /64B HTTP/3.0" 200 64 `),
+		"Nginx should log a complete response for every HTTP/3 request")
 }
 
 func http3WaitClientSessionCleanup(vpp *VppInstance) {
