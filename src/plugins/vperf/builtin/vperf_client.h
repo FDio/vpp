@@ -98,6 +98,8 @@ typedef enum vp_client_cli_signal_
 
 void vp_client_program_connects (void);
 
+void vp_client_connects_done (void);
+
 int vp_client_init (vlib_main_t *vm);
 
 void vp_client_prealloc_sessions (vp_client_main_t *vpcm);
