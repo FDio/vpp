@@ -240,6 +240,16 @@ app_worker_free_wrk_cl_session (app_worker_t *app_wrk, session_t *ls)
   al->cl_listeners[app_wrk->wrk_map_index] = SESSION_INVALID_INDEX;
 }
 
+/* A cl session the app worker stops listening on is freed once it sent what the app queued */
+static void
+app_worker_close_wrk_cl_session (app_worker_t *app_wrk, session_t *ls)
+{
+  app_listener_t *al = app_listener_get (ls->al_index);
+
+  session_cl_close (app_listener_get_wrk_cl_session (al, app_wrk->wrk_map_index));
+  al->cl_listeners[app_wrk->wrk_map_index] = SESSION_INVALID_INDEX;
+}
+
 static session_error_t
 app_worker_listen_sep (app_listener_t **app_listener, session_endpoint_cfg_t *sep)
 {
@@ -471,7 +481,7 @@ app_worker_stop_listen_session (app_worker_t * app_wrk, session_t * ls)
     return;
 
   if (ls->flags & SESSION_F_IS_CLESS)
-    app_worker_free_wrk_cl_session (app_wrk, ls);
+    app_worker_close_wrk_cl_session (app_wrk, ls);
 
   /* Try to cleanup segment manager.
    * sm may not be valid because the same sm is used for both local and global

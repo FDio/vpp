@@ -200,6 +200,28 @@ typedef struct session_stats_seg_indices_
   u32 tp_port_alloc_max_tries;
 } session_stats_segs_indicies_t;
 
+/* In by_listener counts, marks a transport listener whose stop waits for closed sessions */
+#define SESSION_CL_DRAIN_STOP_PENDING ((uword) 1 << 63)
+/* Seconds after which what tx could not send, e.g., an incomplete dgram, is dropped */
+#define SESSION_CL_CLOSE_TIMEOUT 5.0
+
+typedef struct session_cl_closing_
+{
+  u32 session_index;
+  /** Set once a timeout dropped what tx could not send */
+  u8 tx_dropped;
+  f64 close_time;
+} session_cl_closing_t;
+
+/** Closed app worker sessions of cl listeners, kept until tx sends what they queued */
+typedef struct session_cl_closes_
+{
+  /** Count per transport listener, on main. The top bit marks a pending listener stop */
+  uword *by_listener;
+  /** Not yet drained, checked on the cl thread. Main adds to it with the barrier */
+  session_cl_closing_t *closing;
+} session_cl_closes_t;
+
 typedef struct session_main_
 {
   /** Worker contexts */
@@ -303,6 +325,9 @@ typedef struct session_main_
 
   /** Maximum events dispatched in one application worker flush. */
   u32 max_app_events;
+
+  /** Closed cl sessions still sending */
+  session_cl_closes_t cl_closes;
 } session_main_t;
 
 __clib_export extern session_main_t session_main;
@@ -541,6 +566,7 @@ int session_stop_listen (session_t * s);
 __clib_export void session_half_close (session_t *s, u8 is_rx);
 __clib_export void session_close (session_t *s);
 __clib_export void session_reset (session_t *s);
+void session_cl_close (session_t *s);
 void session_detach_app (session_t *s);
 void session_transport_half_close (session_t *s, u8 is_rx);
 void session_transport_close (session_t * s);

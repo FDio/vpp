@@ -11,6 +11,7 @@
 #include <vnet/session/session_sdl.h>
 #include <vnet/session/transport.h>
 #include <vnet/tcp/tcp_inlines.h>
+#include <vnet/udp/udp.h>
 #include <sys/epoll.h>
 #include <sys/syscall.h>
 #include <linux/futex.h>
@@ -3901,6 +3902,180 @@ ct_accept_error_wrk_index (u32 app_index)
   return application_get_default_worker (application_get (app_index))->wrk_index;
 }
 
+/* The session with fifos of the first app worker of a cl listener */
+static session_t *
+session_test_cl_wrk_session (session_handle_t lh)
+{
+  return session_get (app_listener_get_w_handle (lh)->cl_listeners[0], 0);
+}
+
+static u32 session_test_cl_snd_n_io_cbs;
+
+static int
+session_test_cl_snd_io_callback (session_t *s)
+{
+  session_test_cl_snd_n_io_cbs++;
+  return 0;
+}
+
+/* An app worker's session of a cl listener still sends the dgrams its app queued, and their tx
+ * event, if the app unlistens or detaches before the session node runs. A zero length dgram last,
+ * which tx drops, does not hold it. The app gets none of the notifications it had pending. The
+ * transport listener stops once the dgrams are sent */
+static int
+session_test_cl_close_drain (vlib_main_t *vm, unformat_input_t *input)
+{
+  u32 sw_if_index, rcv_app, snd_app, s_index, tc_index, tries, i, round, rcv_bytes, dgram_bytes;
+  vnet_app_detach_args_t detach = { .api_client_index = ~0 };
+  session_cb_vft_t snd_cbs = placeholder_session_cbs;
+  u64 options[APP_OPTIONS_N_OPTIONS] = { 0 };
+  app_session_transport_t at = {};
+  session_event_t evt = {};
+  ip4_address_t intf_addr;
+  session_handle_t rcv_lh;
+  app_worker_t *app_wrk;
+  u8 data[64] = {};
+  session_t *s, *rs;
+  int rv;
+
+  intf_addr.as_u32 = clib_host_to_net_u32 (0x0c0c0c0c);
+  if (session_create_lookpback (0, &sw_if_index, &intf_addr))
+    return 1;
+
+  /* Builtin apps with segments for the fifos of cl listener sessions */
+  options[APP_OPTIONS_FLAGS] = APP_OPTIONS_FLAGS_IS_BUILTIN | APP_OPTIONS_FLAGS_USE_GLOBAL_SCOPE;
+  options[APP_OPTIONS_SEGMENT_SIZE] = 2 << 20;
+  options[APP_OPTIONS_ADD_SEGMENT_SIZE] = 2 << 20;
+  options[APP_OPTIONS_RX_FIFO_SIZE] = 16 << 10;
+  options[APP_OPTIONS_TX_FIFO_SIZE] = 16 << 10;
+  vnet_app_attach_args_t attach = { .api_client_index = ~0,
+				    .options = options,
+				    .session_cb_vft = &placeholder_session_cbs,
+				    .name = format (0, "session_test_cl_rcv") };
+  rv = vnet_application_attach (&attach);
+  vec_free (attach.name);
+  SESSION_TEST (!rv, "receiver attached: %d", rv);
+  rcv_app = attach.app_index;
+
+  vnet_listen_args_t listen = { .sep_ext = SESSION_ENDPOINT_CFG_NULL };
+  listen.app_index = rcv_app;
+  listen.sep_ext.is_ip4 = 1;
+  listen.sep_ext.ip.ip4 = intf_addr;
+  listen.sep_ext.port = clib_host_to_net_u16 (12370);
+  listen.sep_ext.transport_proto = TRANSPORT_PROTO_UDP;
+  rv = vnet_listen (&listen);
+  SESSION_TEST (!rv, "receiver listening: %d", rv);
+  rcv_lh = listen.handle;
+  dgram_bytes = sizeof (session_dgram_hdr_t) + sizeof (data);
+
+  /* The sender counts the rx and tx notifications it gets */
+  snd_cbs.builtin_app_rx_callback = session_test_cl_snd_io_callback;
+  snd_cbs.builtin_app_tx_callback = session_test_cl_snd_io_callback;
+  attach.session_cb_vft = &snd_cbs;
+  session_test_cl_snd_n_io_cbs = 0;
+
+  /* The sender unlistens in the first round and detaches in the second */
+  for (round = 0; round < 2; round++)
+    {
+      attach.name = format (0, "session_test_cl_snd%u", round);
+      rv = vnet_application_attach (&attach);
+      vec_free (attach.name);
+      SESSION_TEST (!rv, "sender attached: %d", rv);
+      snd_app = attach.app_index;
+
+      listen.app_index = snd_app;
+      listen.sep_ext.port = clib_host_to_net_u16 (12371);
+      rv = vnet_listen (&listen);
+      SESSION_TEST (!rv, "sender listening: %d", rv);
+      s = session_test_cl_wrk_session (listen.handle);
+      s_index = s->session_index;
+      tc_index = s->connection_index;
+
+      /* From an address of the loopback's subnet, not a local one ip4-local drops as spoofed */
+      at.is_ip4 = 1;
+      at.lcl_ip.ip4.as_u32 = clib_host_to_net_u32 (0x0c0c0c0d);
+      at.rmt_ip.ip4 = intf_addr;
+      at.lcl_port = listen.sep_ext.port;
+      at.rmt_port = clib_host_to_net_u16 (12370);
+      for (i = 0; i < 4; i++)
+	{
+	  rv = app_send_dgram_raw (s->tx_fifo, &at, 0, data, sizeof (data), SESSION_IO_EVT_TX,
+				   0 /* do_evt */, 0 /* noblock */);
+	  SESSION_TEST (rv == sizeof (data), "dgram %u queued: %d", i, rv);
+	}
+      rv = app_send_dgram_raw (s->tx_fifo, &at, 0, data, 0, SESSION_IO_EVT_TX, 0 /* do_evt */,
+			       0 /* noblock */);
+      SESSION_TEST (rv == 0, "zero length dgram queued: %d", rv);
+      /* As vcl does, to the cl thread's queue, a worker's if there are any */
+      if (svm_fifo_set_event (s->tx_fifo))
+	app_send_io_evt_to_vpp (session_main_get_vpp_event_queue (transport_cl_thread ()), s_index,
+				SESSION_IO_EVT_TX_MAIN, SVM_Q_WAIT);
+
+      rs = session_test_cl_wrk_session (rcv_lh);
+      rcv_bytes = svm_fifo_max_dequeue (rs->rx_fifo);
+
+      if (round == 0)
+	{
+	  /* Notifications rx and tx queued for the app, not flushed before it unlistens */
+	  app_wrk = application_get_default_worker (application_get (snd_app));
+	  evt.session_handle = session_handle (s);
+	  evt.event_type = SESSION_IO_EVT_BUILTIN_RX;
+	  app_worker_add_event_custom (app_wrk, 0 /* thread index */, &evt);
+	  evt.event_type = SESSION_IO_EVT_TX_MAIN;
+	  app_worker_add_event_custom (app_wrk, 0 /* thread index */, &evt);
+
+	  vnet_unlisten_args_t unlisten = { .app_index = snd_app, .handle = listen.handle };
+	  rv = vnet_unlisten (&unlisten);
+	  SESSION_TEST (!rv, "sender unlistened: %d", rv);
+	}
+      else
+	{
+	  detach.app_index = snd_app;
+	  rv = vnet_application_detach (&detach);
+	  SESSION_TEST (!rv, "sender detached: %d", rv);
+	}
+
+      s = session_get_if_valid (s_index, 0);
+      SESSION_TEST (s && (s->flags & SESSION_F_APP_CLOSED),
+		    "round %u: closed session waits for its dgrams to be sent", round);
+      SESSION_TEST (udp_listener_get (tc_index) != 0,
+		    "round %u: transport listener outlives the close", round);
+
+      for (tries = 0; session_get_if_valid (s_index, 0) && tries < 100; tries++)
+	{
+	  vlib_worker_thread_barrier_release (vm);
+	  vlib_process_suspend (vm, 10e-3);
+	  vlib_worker_thread_barrier_sync (vm);
+	}
+      SESSION_TEST (!session_get_if_valid (s_index, 0),
+		    "round %u: session freed once its dgrams are sent", round);
+      SESSION_TEST (!udp_listener_get (tc_index), "round %u: transport listener stopped with it",
+		    round);
+      SESSION_TEST (!session_test_cl_snd_n_io_cbs,
+		    "round %u: closed session's app not notified (%u notifications)", round,
+		    session_test_cl_snd_n_io_cbs);
+      rs = session_test_cl_wrk_session (rcv_lh);
+      SESSION_TEST (svm_fifo_max_dequeue (rs->rx_fifo) - rcv_bytes == 4 * dgram_bytes,
+		    "round %u: receiver got the 4 dgrams (%u bytes, expected %u)", round,
+		    svm_fifo_max_dequeue (rs->rx_fifo) - rcv_bytes, 4 * dgram_bytes);
+
+      if (round == 0)
+	{
+	  detach.app_index = snd_app;
+	  rv = vnet_application_detach (&detach);
+	  SESSION_TEST (!rv, "sender detached: %d", rv);
+	}
+    }
+
+  detach.app_index = rcv_app;
+  rv = vnet_application_detach (&detach);
+  SESSION_TEST (!rv, "receiver detached: %d", rv);
+  vnet_error_report (
+    ip4_add_del_interface_address (vm, sw_if_index, &intf_addr, 24, 1 /* is_del */));
+  session_delete_loopback (sw_if_index);
+  return 0;
+}
+
 static int
 session_test_ct_accept_error (vlib_main_t *vm, unformat_input_t *input)
 {
@@ -6861,6 +7036,8 @@ session_test (vlib_main_t * vm,
 	res = session_test_port_exhaust (vm, input);
       else if (unformat (input, "zero-len-dgram"))
 	res = session_test_zero_len_dgram (vm, input);
+      else if (unformat (input, "cl-close-drain"))
+	res = session_test_cl_close_drain (vm, input);
       else if (unformat (input, "ct-accept-error"))
 	res = session_test_ct_accept_error (vm, input);
       else if (unformat (input, "ct-deq-ntf"))
@@ -6948,6 +7125,8 @@ session_test (vlib_main_t * vm,
 	  if ((res = session_test_pacer (vm, input)))
 	    goto done;
 	  if ((res = session_test_zero_len_dgram (vm, input)))
+	    goto done;
+	  if ((res = session_test_cl_close_drain (vm, input)))
 	    goto done;
 	  if ((res = session_test_ct_accept_error (vm, input)))
 	    goto done;

@@ -681,6 +681,188 @@ session_enqueue_notify_cl (session_t *s)
   return session_enqueue_notify_inline (s, 1 /* is_cl */);
 }
 
+/* Cl listener sessions and their app worker sessions share the transport listener */
+always_inline uword
+session_cl_drain_key (session_t *s)
+{
+  return ((uword) session_get_transport_proto (s) << 32) | s->connection_index;
+}
+
+/* Frees a closed cl session and, after the last one, a transport listener whose stop waited */
+static void
+session_cl_close_free (u32 s_index)
+{
+  session_cl_closes_t *cc = &session_main.cl_closes;
+  transport_proto_t tp;
+  u32 listener_index;
+  uword key, *p, cnt;
+  session_t *s;
+
+  s = session_get (s_index, 0);
+  ASSERT ((s->flags & SESSION_F_APP_CLOSED) && s->session_state == SESSION_STATE_LISTENING);
+  key = session_cl_drain_key (s);
+  tp = session_get_transport_proto (s);
+  listener_index = s->connection_index;
+  segment_manager_dealloc_fifos (s->rx_fifo, s->tx_fifo);
+  session_free (s);
+
+  p = hash_get (cc->by_listener, key);
+  ASSERT (p && (p[0] & ~SESSION_CL_DRAIN_STOP_PENDING));
+  if (!p)
+    return;
+  cnt = p[0] - 1;
+  if (cnt & ~SESSION_CL_DRAIN_STOP_PENDING)
+    {
+      p[0] = cnt;
+      return;
+    }
+  hash_unset (cc->by_listener, key);
+  if (cnt & SESSION_CL_DRAIN_STOP_PENDING)
+    transport_stop_listen (tp, listener_index);
+}
+
+/* Frees can grow the free bitmap of main's session pool or, if a listener stops, of the
+ * transport's, while workers check them */
+static u8
+session_cl_closes_free_needs_barrier (u32 *drained)
+{
+  session_cl_closes_t *cc = &session_main.cl_closes;
+  session_worker_t *wrk = session_main_get_worker (0);
+  session_t *s;
+  uword *p;
+  u32 i;
+
+  for (i = 0; i < vec_len (drained); i++)
+    {
+      s = session_get (drained[i], 0);
+      if (pool_put_will_expand (wrk->sessions, s))
+	return 1;
+      p = hash_get (cc->by_listener, session_cl_drain_key (s));
+      if (p && (p[0] & SESSION_CL_DRAIN_STOP_PENDING))
+	return 1;
+    }
+  return 0;
+}
+
+/* Rpc on main, frees the sessions the cl thread found drained */
+static void
+session_cl_closes_free (void *arg)
+{
+  vlib_main_t *vm = vlib_get_main ();
+  u32 i, *drained = arg;
+  u8 need_barrier;
+
+  need_barrier = session_cl_closes_free_needs_barrier (drained);
+  if (PREDICT_FALSE (need_barrier))
+    vlib_worker_thread_barrier_sync (vm);
+  for (i = 0; i < vec_len (drained); i++)
+    session_cl_close_free (drained[i]);
+  if (PREDICT_FALSE (need_barrier))
+    vlib_worker_thread_barrier_release (vm);
+  vec_free (drained);
+}
+
+/* Rpc on main. Tx may run on main or the cl thread, so drop with the workers stopped */
+static void
+session_cl_closes_drop (void *arg)
+{
+  vlib_main_t *vm = vlib_get_main ();
+  u32 i, *timed_out = arg;
+
+  vlib_worker_thread_barrier_sync (vm);
+  for (i = 0; i < vec_len (timed_out); i++)
+    svm_fifo_dequeue_drop_all (session_get (timed_out[i], 0)->tx_fifo);
+  vlib_worker_thread_barrier_release (vm);
+  vec_free (timed_out);
+}
+
+/* Rpc on the cl thread, once per dispatch while sessions are closing. It runs before the io events,
+ * so with no event pending and an empty fifo, this thread's tx of a session is done. Main's is done
+ * before main frees it. Tx that cannot drain, e.g., an incomplete dgram, keeps rescheduling, so
+ * what it holds is dropped after a timeout */
+static void
+session_cl_closes_check (void *arg)
+{
+  session_cl_closes_t *cc = &session_main.cl_closes;
+  vlib_main_t *vm = vlib_get_main ();
+  u32 i, *drained = 0, *timed_out = 0;
+  f64 now = vlib_time_now (vm);
+  session_cl_closing_t *c;
+  session_t *s;
+
+  for (i = 0; i < vec_len (cc->closing);)
+    {
+      c = &cc->closing[i];
+      s = session_get (c->session_index, 0);
+      if (!svm_fifo_has_event (s->tx_fifo) && !svm_fifo_max_dequeue_cons (s->tx_fifo))
+	{
+	  vec_add1 (drained, c->session_index);
+	  vec_del1 (cc->closing, i);
+	  continue;
+	}
+      if (!c->tx_dropped && now - c->close_time > SESSION_CL_CLOSE_TIMEOUT)
+	{
+	  vec_add1 (timed_out, c->session_index);
+	  c->tx_dropped = 1;
+	}
+      i++;
+    }
+
+  if (drained)
+    session_send_rpc_evt_to_thread (0, session_cl_closes_free, drained);
+  if (timed_out)
+    session_send_rpc_evt_to_thread (0, session_cl_closes_drop, timed_out);
+  if (vec_len (cc->closing))
+    session_send_rpc_evt_to_thread_force (vm->thread_index, session_cl_closes_check, 0);
+}
+
+/**
+ * Close an app worker's session of a cl listener. Called on main with the barrier.
+ *
+ * Like connected sessions, it still sends what the app queued. Its rx ends with the listener's
+ * lookup entry. Main frees it once the cl thread finds tx done, see session_cl_closes_check.
+ */
+void
+session_cl_close (session_t *s)
+{
+  session_cl_closes_t *cc = &session_main.cl_closes;
+  uword key = session_cl_drain_key (s), *p;
+  session_cl_closing_t *c;
+
+  ASSERT (vlib_thread_is_main_w_barrier ());
+
+  /* Workers are stopped, so with no bytes and no event nothing uses the fifos */
+  if (!svm_fifo_max_dequeue_cons (s->tx_fifo) && !svm_fifo_has_event (s->tx_fifo))
+    {
+      segment_manager_dealloc_fifos (s->rx_fifo, s->tx_fifo);
+      session_free (s);
+      return;
+    }
+
+  /* Notify the app of nothing, as for detached sessions. Its queued events are dropped */
+  s->flags |= SESSION_F_APP_CLOSED;
+  s->flags &= ~SESSION_F_RX_READY;
+  s->app_wrk_index = APP_INVALID_INDEX;
+  svm_fifo_del_want_deq_ntf (s->tx_fifo, SVM_FIFO_WANT_DEQ_NOTIF | SVM_FIFO_WANT_DEQ_NOTIF_IF_FULL |
+					   SVM_FIFO_WANT_DEQ_NOTIF_IF_EMPTY);
+
+  p = hash_get (cc->by_listener, key);
+  hash_set (cc->by_listener, key, (p ? p[0] : 0) + 1);
+
+  /* The app's tx event may still be queued, else program one */
+  if (svm_fifo_set_event (s->tx_fifo))
+    session_program_tx_io_evt (s->handle, SESSION_IO_EVT_TX);
+
+  vec_add2 (cc->closing, c, 1);
+  c->session_index = s->session_index;
+  c->tx_dropped = 0;
+  c->close_time = vlib_time_now (vlib_get_main ());
+
+  /* The first one posts the check, which then runs until the list is empty */
+  if (vec_len (cc->closing) == 1)
+    session_send_rpc_evt_to_thread_force (transport_cl_thread (), session_cl_closes_check, 0);
+}
+
 int
 session_dequeue_notify (session_t *s)
 {
@@ -1549,6 +1731,17 @@ session_stop_listen (session_t * s)
   if (!(tc->flags & TRANSPORT_CONNECTION_F_NO_LOOKUP))
     session_lookup_del_connection (tc);
 
+  /* Closed app worker sessions send through the listener, so it stops with the last of them */
+  if (s->flags & SESSION_F_IS_CLESS)
+    {
+      uword *p = hash_get (session_main.cl_closes.by_listener, session_cl_drain_key (s));
+      if (p)
+	{
+	  p[0] |= SESSION_CL_DRAIN_STOP_PENDING;
+	  return 0;
+	}
+    }
+
   transport_stop_listen (tp, s->connection_index);
   return 0;
 }
@@ -2338,6 +2531,7 @@ session_main_init (vlib_main_t * vm)
   smm->use_private_rx_mqs = 0;
   smm->no_adaptive = 0;
   smm->max_app_events = 128;
+  smm->cl_closes.by_listener = hash_create (0, sizeof (uword));
   smm->last_transport_proto_type = TRANSPORT_PROTO_HTTP;
   smm->port_allocator_min_src_port = 1024;
   smm->port_allocator_max_src_port = 65535;
