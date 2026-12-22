@@ -380,7 +380,7 @@ cleanup:
   vp_cli_free_credentials (&creds);
   vpcm->run_test = VP_CLIENT_EXITING;
   if (vpcm->test_client_attached)
-    vlib_process_wait_for_event_or_clock (vm, 10e-3);
+    vlib_process_suspend (vm, 10e-3);
 
   /* Detach the application, so we can use different fifo sizes next time */
   if (vp_client_detach ())
