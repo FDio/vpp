@@ -64,6 +64,12 @@ signal_evt_to_cli (int code)
   session_send_rpc_evt_to_thread (0, signal_evt_to_cli_i, uword_to_pointer (arg, void *));
 }
 
+void
+vp_client_connects_done (void)
+{
+  signal_evt_to_cli (VP_CLIENT_CLI_CONNECTS_DONE);
+}
+
 static inline vp_test_worker_t *
 vp_client_worker_get (clib_thread_index_t thread_index)
 {
@@ -718,7 +724,7 @@ vp_client_session_connected_callback (u32 app_index, u32 api_context, session_t 
   if (n_ready == vpcm->expected_sessions)
     {
       /* Signal the CLI process that the action is starting... */
-      signal_evt_to_cli (VP_CLIENT_CLI_CONNECTS_DONE);
+      vp_client_connects_done ();
     }
 
   return 0;

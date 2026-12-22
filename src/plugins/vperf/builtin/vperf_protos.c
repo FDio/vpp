@@ -1258,8 +1258,6 @@ VP_TEST_REGISTER_PROTO (VP_PROTO_HTTP, vp_test_http);
 
 typedef struct
 {
-  vlib_main_t *vlib_main;
-  u32 cli_node_index;
   u32 expected_tunnels;
   u32 ready_tunnels;
 } vp_proto_http_masque_main_t;
@@ -1271,8 +1269,6 @@ vp_proto_http_masque_main_t vp_proto_http_masque_main;
 static void
 vp_proto_http_masque_init_test (vlib_main_t *vm, u32 cli_node_index, vp_test_cfg_t *cfg)
 {
-  vp_proto_http_masque_main.vlib_main = vm;
-  vp_proto_http_masque_main.cli_node_index = cli_node_index;
   vp_proto_http_masque_main.expected_tunnels = cfg->test_cfg.num_test_sessions;
   vp_proto_http_masque_main.ready_tunnels = 0;
 }
@@ -1374,17 +1370,6 @@ vp_proto_http_read_connect_tcp_req (session_t *s)
   svm_fifo_dequeue_drop (s->rx_fifo, msg.data.len);
 }
 
-static void
-vp_proto_signal_evt_to_cli (void *codep)
-{
-  int code;
-
-  ASSERT (vlib_get_thread_index () == 0);
-  code = pointer_to_uword (codep);
-  vlib_process_signal_event (vp_proto_http_masque_main.vlib_main,
-			     vp_proto_http_masque_main.cli_node_index, code, 0);
-}
-
 always_inline u8
 vp_proto_http_connect_read_resp (vp_test_session_t *es, session_t *s, u8 *rx_buf)
 {
@@ -1401,16 +1386,7 @@ vp_proto_http_connect_read_resp (vp_test_session_t *es, session_t *s, u8 *rx_buf
   u32 cnt = clib_atomic_add_fetch (&vp_proto_http_masque_main.ready_tunnels, 1);
   if (cnt == vp_proto_http_masque_main.expected_tunnels)
     {
-      void *code = uword_to_pointer (VP_CLIENT_CLI_CONNECTS_DONE, void *);
-
-      if (s->thread_index != 0)
-	{
-	  session_send_rpc_evt_to_thread_force (0, vp_proto_signal_evt_to_cli, code);
-	}
-      else
-	{
-	  vp_proto_signal_evt_to_cli (code);
-	}
+      vp_client_connects_done ();
     }
   return 0;
 }
