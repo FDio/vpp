@@ -1,3 +1,5 @@
+SUDO?=sudo --preserve-env=http_proxy,https_proxy,no_proxy,HTTP_PROXY,HTTPS_PROXY,NO_PROXY,DEBIAN_FRONTEND
+
 ifeq ($(VERBOSE),)
 VERBOSE=false
 endif
@@ -178,11 +180,11 @@ install-kube-deps: .deps.ok
 	fi
 	@if ! command -v kubectl >/dev/null 2>&1; then \
         echo "kubectl not found. Installing kubectl..."; \
-        sudo -E apt-get update && sudo apt-get install -y apt-transport-https ca-certificates curl gnupg; \
+        $(SUDO) apt-get update && sudo apt-get install -y apt-transport-https ca-certificates curl gnupg; \
         curl -fsSL https://pkgs.k8s.io/core:/stable:/v1.36/deb/Release.key | sudo gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg; \
-        sudo -E chmod 644 /etc/apt/keyrings/kubernetes-apt-keyring.gpg; \
+        $(SUDO) chmod 644 /etc/apt/keyrings/kubernetes-apt-keyring.gpg; \
         echo 'deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/v1.36/deb/ /' | sudo tee /etc/apt/sources.list.d/kubernetes.list; \
-        sudo -E chmod 644 /etc/apt/sources.list.d/kubernetes.list; \
+        $(SUDO) chmod 644 /etc/apt/sources.list.d/kubernetes.list; \
         sudo apt-get update && sudo apt-get install -y kubectl; \
     else \
         echo "kubectl is already installed. Skipping."; \
@@ -202,15 +204,15 @@ install-deps:
         echo "echo 'export PATH=/usr/local/go/bin:\$$PATH' >> ~/.bashrc && source ~/.bashrc"; \
 	fi
 	@if ! command -v docker >/dev/null 2>&1; then \
-		sudo -E apt-get update; \
-		sudo -E apt-get install -y apt-transport-https ca-certificates curl software-properties-common; \
+		$(SUDO) apt-get update; \
+		$(SUDO) apt-get install -y apt-transport-https ca-certificates curl software-properties-common; \
 		if [ ! -f /usr/share/keyrings/docker-archive-keyring.gpg ] ; then \
 			curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo gpg --dearmor -o /usr/share/keyrings/docker-archive-keyring.gpg; \
 			echo "deb [arch=$(ARCH) signed-by=/usr/share/keyrings/docker-archive-keyring.gpg] https://download.docker.com/linux/ubuntu $(UBUNTU_CODENAME) stable" \
 				| sudo tee /etc/apt/sources.list.d/docker.list > /dev/null ; \
 			apt-get update; \
 		fi; \
-		sudo -E apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin; \
+		$(SUDO) apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin; \
 	else \
 		echo "Docker already installed. You may need to update."; \
 	fi
