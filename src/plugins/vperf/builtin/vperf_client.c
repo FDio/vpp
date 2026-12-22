@@ -916,6 +916,11 @@ vp_client_attach (vp_tls_creds_t *creds)
   return 0;
 }
 
+#define foreach_vp_signal(sig)                                                                     \
+  foreach_int (sig, VP_CLIENT_CLI_CONNECTS_FAILED, VP_CLIENT_CLI_TEST_ABORT,                       \
+	       VP_CLIENT_CLI_CFG_SYNC, VP_CLIENT_CLI_START, VP_CLIENT_CLI_CONNECTS_DONE,           \
+	       VP_CLIENT_CLI_TEST_DONE, VP_CLIENT_CLI_STOP)
+
 int
 vp_client_detach ()
 {
@@ -935,6 +940,9 @@ vp_client_detach ()
   if (vpcm->cfg.ckpair_index)
     vnet_app_del_cert_key_pair (vpcm->cfg.ckpair_index);
   vlib_worker_thread_barrier_release (vpcm->vlib_main);
+
+  /* Discard pending client events before returning to the caller. */
+  foreach_vp_signal (sig) { vlib_process_get_events_with_type (vpcm->vlib_main, 0, sig); }
 
   return rv;
 }
@@ -1069,9 +1077,38 @@ vp_client_ctrl_test_stop ()
   return vp_client_ctrl_send (VPERF_CMD_STOP);
 }
 
+static uword
+vp_client_wait_event (vlib_main_t *vm, f64 timeout, uword obsolete)
+{
+  const f64 deadline = vlib_time_now (vm) + timeout;
+  const f64 poll_interval = 100e-6;
+  const f64 tick = 1.0 / VLIB_TW_TICKS_PER_SECOND;
+
+  vlib_process_wait_for_event_or_clock (vm, timeout);
+  while (1)
+    {
+      /* Consume, but do not return, a failed phase's completion. */
+      foreach_vp_signal (sig)
+      {
+	if (vlib_process_get_events_with_type (vm, 0, sig) && (uword) sig != obsolete)
+	  {
+	    return sig;
+	  }
+      }
+
+      f64 left = deadline - vlib_time_now (vm);
+      if (left <= 0)
+	{
+	  return ~0;
+	}
+
+      /* A pending CLI or API event would wake another event wait immediately. */
+      vlib_process_suspend (vm, clib_max (tick, clib_min (left, poll_interval)));
+    }
+}
+
 #define vp_client_wait_for_signal(_sig)                                                            \
-  vlib_process_wait_for_event_or_clock (vm, vpcm->syn_timeout);                                    \
-  event_type = vlib_process_get_events (vm, &event_data);                                          \
+  event_type = vp_client_wait_event (vm, vpcm->syn_timeout, obsolete);                             \
   switch (event_type)                                                                              \
     {                                                                                              \
     case ~0:                                                                                       \
@@ -1123,7 +1160,7 @@ clib_error_t *
 vp_client_run (vlib_main_t *vm)
 {
   vp_client_main_t *vpcm = &vp_client_main;
-  uword *event_data = 0, event_type;
+  uword event_type, obsolete = ~0;
   clib_error_t *error = 0;
   f64 delta = 0, wait_time = 0;
   vp_test_worker_t *wrk;
@@ -1199,13 +1236,13 @@ vp_client_run (vlib_main_t *vm)
   /*
    * Park until the sessions come up, or syn_timeout seconds pass
    */
-  vlib_process_wait_for_event_or_clock (vm, vpcm->syn_timeout);
-  event_type = vlib_process_get_events (vm, &event_data);
+  event_type = vp_client_wait_event (vm, vpcm->syn_timeout, obsolete);
   switch (event_type)
     {
     case ~0:
       vp_cli ("Timeout with only %u sessions active...", vpcm->ready_sessions);
       error = clib_error_return (0, "failed: syn timeout with %u sessions", vpcm->ready_sessions);
+      obsolete = VP_CLIENT_CLI_CONNECTS_DONE;
       goto stop_test;
 
     case VP_CLIENT_CLI_CONNECTS_DONE:
@@ -1258,6 +1295,7 @@ vp_client_run (vlib_main_t *vm)
 	  error = clib_error_return (0, "failed: connect failed (%u sessions connected)",
 				     vpcm->ready_sessions);
       }
+      obsolete = VP_CLIENT_CLI_CONNECTS_DONE;
       goto stop_test;
 
     default:
@@ -1299,8 +1337,7 @@ vp_client_run (vlib_main_t *vm)
 	  wait_time = (f64) vpcm->test_timeout;
 	}
 
-      vlib_process_wait_for_event_or_clock (vm, wait_time);
-      event_type = vlib_process_get_events (vm, &event_data);
+      event_type = vp_client_wait_event (vm, wait_time, obsolete);
       switch (event_type)
 	{
 	case ~0:
@@ -1319,6 +1356,7 @@ vp_client_run (vlib_main_t *vm)
 		  vp_client_sessions_stop_clean ();
 		  break;
 		}
+	      obsolete = VP_CLIENT_CLI_TEST_DONE;
 	      goto stop_test;
 	    }
 	  else
@@ -1340,6 +1378,7 @@ vp_client_run (vlib_main_t *vm)
 				       clib_atomic_load_relax_n (&vpcm->disconnect_count));
 	  else
 	    error = clib_error_return (0, "failed: unknown error");
+	  obsolete = VP_CLIENT_CLI_TEST_DONE;
 	  goto stop_test;
 
 	case VP_CLIENT_CLI_TEST_DONE:
@@ -1380,9 +1419,7 @@ vp_client_run (vlib_main_t *vm)
 stop_test:
   vpcm->run_test = VP_CLIENT_EXITING;
 
-  vlib_process_wait_for_event_or_clock (vm, VP_TEST_DELAY_DISCONNECT);
-  /* no signals are expected - just wait for clock */
-  (void) vlib_process_get_events (vm, 0);
+  vlib_process_suspend (vm, VP_TEST_DELAY_DISCONNECT);
 
   /* send stop test command to the server */
   if (vp_client_ctrl_test_stop () < 0)
