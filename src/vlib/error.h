@@ -24,7 +24,8 @@ enum vl_counter_severity_e
   _ (PACKETS, "packets")                                                                           \
   _ (BYTES, "bytes")                                                                               \
   _ (ALLOCS, "allocs")                                                                             \
-  _ (EVENTS, "events")
+  _ (EVENTS, "events")                                                                             \
+  _ (FRAMES, "frames")
 
 typedef enum
 {
@@ -51,7 +52,7 @@ typedef vlib_error_desc_t vlib_node_counters_t[];
 /* error counters defined in C, as a list of
  *   _ (SEVERITY, UNIT, SYMBOL, "description")
  * items, where SEVERITY is E (error), W (warning) or I (info), UNIT is
- * what the counter counts, PACKETS, BYTES, ALLOCS or EVENTS, and the
+ * what the counter counts, PACKETS, BYTES, ALLOCS, EVENTS or FRAMES, and the
  * name of the counter is the SYMBOL in lower case. More fields of the
  * counter can follow the description, like .name = "no-session" for a
  * name which is not the SYMBOL in lower case:
