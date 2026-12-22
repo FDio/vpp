@@ -1,3 +1,5 @@
+SUDO?=sudo --preserve-env=http_proxy,https_proxy,no_proxy,HTTP_PROXY,HTTPS_PROXY,NO_PROXY,DEBIAN_FRONTEND
+
 export HS_ROOT=$(CURDIR)
 
 # sets WS_ROOT if called from test/hs-test
@@ -357,15 +359,15 @@ install-deps:
 	fi
 	@if ! command -v docker >/dev/null 2>&1; then \
         echo "Docker not found. Installing..."; \
-        sudo -E apt-get update; \
-        sudo -E apt-get install -y apt-transport-https ca-certificates curl software-properties-common bridge-utils gpg; \
+        $(SUDO) apt-get update; \
+        $(SUDO) apt-get install -y apt-transport-https ca-certificates curl software-properties-common bridge-utils gpg; \
         if [ ! -f /usr/share/keyrings/docker-archive-keyring.gpg ] ; then \
             curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo gpg --dearmor -o /usr/share/keyrings/docker-archive-keyring.gpg; \
             echo "deb [arch=$(ARCH) signed-by=/usr/share/keyrings/docker-archive-keyring.gpg] https://download.docker.com/linux/ubuntu $(UBUNTU_CODENAME) stable" \
                 | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null ; \
             sudo apt-get update; \
         fi; \
-        sudo -E apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin; \
+        $(SUDO) apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin; \
     else \
         echo "Docker is already installed. You may have to update manually."; \
     fi

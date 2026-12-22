@@ -20,7 +20,6 @@ PLATFORM?=vpp
 SAMPLE_PLUGIN?=no
 STARTUP_DIR?=$(PWD)
 MACHINE=$(shell uname -m)
-SUDO?=sudo -E
 DPDK_CONFIG?=no-pci
 
 ifeq ($(shell test -d /opt/vpp/optional/${MACHINE}/lib64 && echo yes),yes)
@@ -71,6 +70,15 @@ else
 OS_VERSION_ID= $(shell grep '^VERSION_ID=' /etc/os-release | cut -f2- -d= | sed -e 's/\"//g')
 endif
 OS_CODENAME  = $(shell grep '^VERSION_CODENAME=' /etc/os-release | cut -f2- -d= | sed -e 's/\"//g')
+endif
+
+# TODO: verify --preserve-env works on linuxmint (add to the filter statement on the next line)
+ifneq ($(filter ubuntu debian,$(OS_ID)),)
+SUDO?=sudo --preserve-env=http_proxy,https_proxy,no_proxy,HTTP_PROXY,HTTPS_PROXY,NO_PROXY,DEBIAN_FRONTEND
+else
+# TODO: verify --preserve-env works on distros that use yum/dnf
+# SUDO?=sudo --preserve-env=http_proxy,https_proxy,no_proxy,HTTP_PROXY,HTTPS_PROXY,NO_PROXY
+SUDO?=sudo -E
 endif
 
 # Fill in OS_VERSION_ID based on codename if its absent
@@ -450,53 +458,53 @@ bootstrap:
 .PHONY: install-dep
 install-dep:
 ifeq ($(filter ubuntu debian linuxmint,$(OS_ID)),$(OS_ID))
-	@sudo -E apt-get update
-	@sudo -E apt-get $(APT_ARGS) $(CONFIRM) $(FORCE) install $(DEB_DEPENDS)
+	@$(SUDO) apt-get update
+	@$(SUDO) apt-get $(APT_ARGS) $(CONFIRM) $(FORCE) install $(DEB_DEPENDS)
 else ifneq ("$(wildcard /etc/redhat-release)","")
 ifeq ($(OS_ID)-$(OS_VERSION_ID),rhel-8)
-	@sudo -E dnf install $(CONFIRM) https://dl.fedoraproject.org/pub/epel/epel-release-latest-8.noarch.rpm
-	@sudo -E dnf install $(CONFIRM) $(RPM_DEPENDS)
-	@sudo -E debuginfo-install $(CONFIRM) glibc openssl-libs zlib
+	@$(SUDO) dnf install $(CONFIRM) https://dl.fedoraproject.org/pub/epel/epel-release-latest-8.noarch.rpm
+	@$(SUDO) dnf install $(CONFIRM) $(RPM_DEPENDS)
+	@$(SUDO) debuginfo-install $(CONFIRM) glibc openssl-libs zlib
 else ifeq ($(OS_ID)-$(OS_VERSION_ID),rhel-7)
-	@sudo -E yum-config-manager --enable rhel-server-rhscl-7-rpms
-	@sudo -E yum groupinstall $(CONFIRM) $(RPM_DEPENDS_GROUPS)
-	@sudo -E yum install $(CONFIRM) $(RPM_DEPENDS)
-	@sudo -E debuginfo-install $(CONFIRM) glibc openssl-libs zlib
+	@$(SUDO) yum-config-manager --enable rhel-server-rhscl-7-rpms
+	@$(SUDO) yum groupinstall $(CONFIRM) $(RPM_DEPENDS_GROUPS)
+	@$(SUDO) yum install $(CONFIRM) $(RPM_DEPENDS)
+	@$(SUDO) debuginfo-install $(CONFIRM) glibc openssl-libs zlib
 else ifeq ($(OS_ID),rocky)
-	@sudo -E dnf install $(CONFIRM) dnf-plugins-core epel-release
-	@sudo -E dnf config-manager --set-enabled \
+	@$(SUDO) dnf install $(CONFIRM) dnf-plugins-core epel-release
+	@$(SUDO) dnf config-manager --set-enabled \
           $(shell dnf repolist all 2>/dev/null|grep -i crb|cut -d' ' -f1|grep -v source)
-	@sudo -E dnf groupinstall $(CONFIRM) $(RPM_DEPENDS_GROUPS)
-	@sudo -E dnf install $(CONFIRM) $(RPM_DEPENDS)
+	@$(SUDO) dnf groupinstall $(CONFIRM) $(RPM_DEPENDS_GROUPS)
+	@$(SUDO) dnf install $(CONFIRM) $(RPM_DEPENDS)
 else ifeq ($(OS_ID)-$(OS_VERSION_ID),centos-8)
-	@sudo -E dnf install $(CONFIRM) dnf-plugins-core epel-release
-	@sudo -E dnf config-manager --set-enabled \
+	@$(SUDO) dnf install $(CONFIRM) dnf-plugins-core epel-release
+	@$(SUDO) dnf config-manager --set-enabled \
           $(shell dnf repolist all 2>/dev/null|grep -i powertools|cut -d' ' -f1|grep -v source)
-	@sudo -E dnf groupinstall $(CONFIRM) $(RPM_DEPENDS_GROUPS)
-	@sudo -E dnf install --skip-broken $(CONFIRM) $(RPM_DEPENDS)
+	@$(SUDO) dnf groupinstall $(CONFIRM) $(RPM_DEPENDS_GROUPS)
+	@$(SUDO) dnf install --skip-broken $(CONFIRM) $(RPM_DEPENDS)
 else ifeq ($(OS_ID),centos)
-	@sudo -E yum install $(CONFIRM) centos-release-scl-rh epel-release
-	@sudo -E yum groupinstall $(CONFIRM) $(RPM_DEPENDS_GROUPS)
-	@sudo -E yum install $(CONFIRM) $(RPM_DEPENDS)
-	@sudo -E yum install $(CONFIRM) --enablerepo=base-debuginfo $(RPM_DEPENDS_DEBUG)
+	@$(SUDO) yum install $(CONFIRM) centos-release-scl-rh epel-release
+	@$(SUDO) yum groupinstall $(CONFIRM) $(RPM_DEPENDS_GROUPS)
+	@$(SUDO) yum install $(CONFIRM) $(RPM_DEPENDS)
+	@$(SUDO) yum install $(CONFIRM) --enablerepo=base-debuginfo $(RPM_DEPENDS_DEBUG)
 else ifeq ($(OS_ID),fedora)
-	@sudo -E dnf groupinstall $(CONFIRM) $(RPM_DEPENDS_GROUPS)
-	@sudo -E dnf install $(CONFIRM) $(RPM_DEPENDS)
-	@sudo -E debuginfo-install $(CONFIRM) glibc openssl-libs zlib
+	@$(SUDO) dnf groupinstall $(CONFIRM) $(RPM_DEPENDS_GROUPS)
+	@$(SUDO) dnf install $(CONFIRM) $(RPM_DEPENDS)
+	@$(SUDO) debuginfo-install $(CONFIRM) glibc openssl-libs zlib
 endif
 else ifeq ($(OS_ID)-$(OS_VERSION_ID),anolis-8)
-	@sudo -E dnf install $(CONFIRM) dnf-plugins-core epel-release
-	@sudo -E dnf config-manager --set-enabled \
+	@$(SUDO) dnf install $(CONFIRM) dnf-plugins-core epel-release
+	@$(SUDO) dnf config-manager --set-enabled \
           $(shell dnf repolist all 2>/dev/null|grep -i powertools|cut -d' ' -f1|grep -v source)
-	@sudo -E dnf groupinstall $(CONFIRM) $(RPM_DEPENDS_GROUPS)
-	@sudo -E dnf install --skip-broken $(CONFIRM) $(RPM_DEPENDS)
+	@$(SUDO) dnf groupinstall $(CONFIRM) $(RPM_DEPENDS_GROUPS)
+	@$(SUDO) dnf install --skip-broken $(CONFIRM) $(RPM_DEPENDS)
 else ifeq ($(OS_ID)-$(OS_VERSION_ID),kylin-V11)
-	@sudo -E dnf install $(CONFIRM) dnf-plugins-core
-	@sudo -E dnf groupinstall $(CONFIRM) $(RPM_DEPENDS_GROUPS)
-	@sudo -E dnf install --skip-broken $(CONFIRM) $(RPM_DEPENDS)
+	@$(SUDO) dnf install $(CONFIRM) dnf-plugins-core
+	@$(SUDO) dnf groupinstall $(CONFIRM) $(RPM_DEPENDS_GROUPS)
+	@$(SUDO) dnf install --skip-broken $(CONFIRM) $(RPM_DEPENDS)
 else ifeq ($(filter opensuse-leap-15.3 opensuse-leap-15.4 ,$(OS_ID)-$(OS_VERSION_ID)),$(OS_ID)-$(OS_VERSION_ID))
-	@sudo -E zypper refresh
-	@sudo -E zypper install  -y $(RPM_SUSE_DEPENDS)
+	@$(SUDO) zypper refresh
+	@$(SUDO) zypper install  -y $(RPM_SUSE_DEPENDS)
 else ifeq ($(OS_ID), freebsd)
 	@sudo pkg install -y $(FBSD_DEPS)
 else
@@ -963,7 +971,7 @@ checkstyle-api:
 .PHONY: centos-pyyaml
 centos-pyyaml:
 ifeq ($(OS_ID)-$(OS_VERSION_ID),centos-8)
-	@sudo -E yum install $(CONFIRM) python3-pyyaml
+	@$(SUDO) yum install $(CONFIRM) python3-pyyaml
 endif
 
 .PHONY: featurelist
