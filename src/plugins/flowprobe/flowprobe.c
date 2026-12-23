@@ -445,23 +445,22 @@ flowprobe_expired_timer_callback (u32 * expired_timers)
 }
 
 static void
-flowprobe_create_state_tables (u32 active_timer)
+flowprobe_init_collection (flowprobe_main_t *fm, vlib_main_t *vm)
 {
-  flowprobe_main_t *fm = &flowprobe_main;
   vlib_thread_main_t *tm = &vlib_thread_main;
-  vlib_main_t *vm = vlib_get_main ();
   u32 num_threads;
   int i;
 
   /* Decide how many worker threads we have */
   num_threads = 1 /* main thread */  + tm->n_threads;
 
-  /* Hash table per worker */
-  fm->ht_log2len = FLOWPROBE_LOG2_HASHSIZE;
-
-  /* Init per worker flow state and timer wheels */
-  if (active_timer)
+  /* Keep each mode's per-thread state for reuse across reconfiguration. */
+  if (fm->active_timer)
     {
+      if (fm->timers_per_worker)
+	return;
+
+      fm->ht_log2len = FLOWPROBE_LOG2_HASHSIZE;
       vec_validate (fm->timers_per_worker, num_threads - 1);
       vec_validate (fm->expired_passive_per_worker, num_threads - 1);
       vec_validate (fm->hash_per_worker, num_threads - 1);
@@ -481,16 +480,19 @@ flowprobe_create_state_tables (u32 active_timer)
 					    1.0, 1024);
 	}
       fm->disabled = true;
+      vlib_process_signal_event (vm, flowprobe_timer_node.index, 1, 0);
     }
   else
     {
+      fm->disabled = false;
+      if (fm->stateless_entry)
+	return;
+
       f64 now = vlib_time_now (vm);
       vec_validate (fm->stateless_entry, num_threads - 1);
       for (i = 0; i < num_threads; i++)
 	fm->stateless_entry[i].last_exported = now;
-      fm->disabled = false;
     }
-  fm->initialized = true;
 }
 
 static void
@@ -641,6 +643,9 @@ flowprobe_interface_add_del_feature (flowprobe_main_t *fm, u32 sw_if_index,
       fm->context[which].flags = fm->record;
     }
 
+  if (is_add)
+    flowprobe_init_collection (fm, vm);
+
   if (direction == FLOW_DIRECTION_RX || direction == FLOW_DIRECTION_BOTH)
     {
       if (which == FLOW_VARIANT_IP4)
@@ -675,18 +680,8 @@ flowprobe_interface_add_del_feature (flowprobe_main_t *fm, u32 sw_if_index,
 				     sw_if_index, is_add, 0, 0);
     }
 
-  /* Stateful flow collection */
-  if (is_add && !fm->initialized)
-    {
-      flowprobe_create_state_tables (fm->active_timer);
-      if (fm->active_timer)
-	vlib_process_signal_event (vm, flowprobe_timer_node.index, 1, 0);
-    }
-
-  if (!is_add && fm->initialized)
-    {
-      flowprobe_clear_state_if_index (sw_if_index);
-    }
+  if (!is_add)
+    flowprobe_clear_state_if_index (sw_if_index);
 
   return 0;
 }
