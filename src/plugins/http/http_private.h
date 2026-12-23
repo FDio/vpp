@@ -538,6 +538,7 @@ typedef struct http_ctx_
       http_version_t version : 3; /* HTTP_VERSION_NA is 7 */
       u8 ts_tx_fifo_blocked : 1;
       u8 h2_conn_window_blocked : 1;
+      u8 rx_headers_blocked : 1;
       http_conn_state_t state : HTTP_CONN_STATE_BITS;
       u8 is_draining : 1;
       u8 version_pending : 1;
@@ -557,6 +558,12 @@ typedef struct http_ctx_
       http_conn_settings_t settings;
       union
       {
+	struct
+	{
+	  /* http1 */
+	  f64 http1_rx_fifo_retry_deadline;
+	  u32 http1_rx_fifo_retry_delay;
+	};
 	struct
 	{
 	  /* http2 */
@@ -635,6 +642,7 @@ typedef struct http_ctx_
 	  u8 http1_peer_close : 1;
 	  u8 http1_peer_upgrade : 1;
 	  u8 http1_parsing_connection : 1;
+	  u8 http1_header_retry_pending : 1;
 	  u8 http1_minor_version;
 	  http1_connection_value_t http1_connection_value;
 	  u32 target_authority_offset;
@@ -877,6 +885,7 @@ typedef enum http_sm_result_t_
 {
   HTTP_SM_STOP = 0,
   HTTP_SM_CONTINUE = 1,
+  HTTP_SM_RX_FIFO_EGROW = 2,
   HTTP_SM_ERROR = -1,
 } http_sm_result_t;
 
@@ -1027,7 +1036,7 @@ u8 *http_get_app_target (http_ctx_t *req, http_msg_t *msg);
  */
 void http_req_tx_buffer_init (http_ctx_t *req, const http_msg_t *msg);
 
-void http_req_notify_continue (http_ctx_t *req);
+int http_req_notify_continue (http_ctx_t *req);
 u8 http_req_read_app_continue (http_ctx_t *hc, http_ctx_t *req, transport_send_params_t *sp);
 
 static_always_inline bool
@@ -1420,6 +1429,16 @@ http_hc_is_valid (u32 hc_index, clib_thread_index_t thread_index)
 
 /* Abstraction of app session fifo operations */
 
+always_inline u32
+http_io_as_fifo_size (http_ctx_t *req, u8 is_rx)
+{
+  session_t *as = session_get (req->c_s_index, req->c_thread_index);
+  if (is_rx)
+    return svm_fifo_size (as->rx_fifo);
+  else
+    return svm_fifo_size (as->tx_fifo);
+}
+
 always_inline void
 http_io_as_note_fifo_blocked (http_ctx_t *req, http_version_t version)
 {
@@ -1434,14 +1453,22 @@ http_io_as_note_fifo_blocked (http_ctx_t *req, http_version_t version)
 /* Ask the app to notify once it dequeues, so more can be written to its rx fifo. Check again after
  * asking, as the app may have dequeued before the request and not do so again. If there's now room
  * for len bytes, notify as the app would */
-always_inline void
-http_io_as_add_want_deq_ntf_len (http_ctx_t *hc, http_ctx_t *req, u32 len)
+always_inline bool
+http_io_as_wait_for_deq (http_ctx_t *req, u32 len)
 {
   session_t *as = session_get (req->c_s_index, req->c_thread_index);
   svm_fifo_add_want_deq_ntf (as->rx_fifo, SVM_FIFO_WANT_DEQ_NOTIF);
-  if (svm_fifo_max_enqueue_prod (as->rx_fifo) >= len)
-    session_program_transport_io_evt (as->handle, SESSION_IO_EVT_RX);
-  else
+  if (svm_fifo_max_enqueue_prod (as->rx_fifo) < len)
+    return true;
+
+  session_program_transport_io_evt (as->handle, SESSION_IO_EVT_RX);
+  return false;
+}
+
+always_inline void
+http_io_as_add_want_deq_ntf_len (http_ctx_t *hc, http_ctx_t *req, u32 len)
+{
+  if (http_io_as_wait_for_deq (req, len))
     http_io_as_note_fifo_blocked (req, hc->version);
 }
 
@@ -1611,30 +1638,43 @@ http_io_as_max_read (http_ctx_t *req)
   return svm_fifo_max_dequeue_cons (as->tx_fifo);
 }
 
-always_inline u32
-http_io_as_write (http_ctx_t *req, u8 *data, u32 len)
+always_inline int
+http_io_as_write_partial (http_ctx_t *req, const u8 *data, u32 len)
 {
   int n_written;
   session_t *as = session_get (req->c_s_index, req->c_thread_index);
 
   n_written = svm_fifo_enqueue (as->rx_fifo, len, data);
-  ASSERT (n_written == len);
-  if (n_written <= 0)
-    return 0;
-
-  req->req_flags &= ~HTTP_REQ_F_AS_RX_FIFO_BLOCKED;
+  if (n_written > 0)
+    req->req_flags &= ~HTTP_REQ_F_AS_RX_FIFO_BLOCKED;
   return n_written;
 }
 
 always_inline u32
-http_io_as_write_segs (http_ctx_t *req, const svm_fifo_seg_t segs[], u32 n_segs)
+http_io_as_write (http_ctx_t *req, u8 *data, u32 len)
+{
+  int n_written = http_io_as_write_partial (req, data, len);
+  ASSERT (n_written == len);
+  return clib_max (n_written, 0);
+}
+
+always_inline u32
+http_io_as_write_segs (http_ctx_t *req, const svm_fifo_seg_t segs[], u32 n_segs, u8 allow_fail)
 {
   int n_written;
   session_t *as = session_get (req->c_s_index, req->c_thread_index);
   n_written = svm_fifo_enqueue_segments (as->rx_fifo, segs, n_segs, 0);
-  ASSERT (n_written > 0);
-  if (n_written <= 0)
-    return 0;
+  if (PREDICT_FALSE (n_written <= 0))
+    {
+      ASSERT (allow_fail && n_written == SVM_FIFO_EGROW);
+      if (allow_fail)
+	{
+	  http_req_handle_t handle = { .as_u32 = req->hr_req_handle };
+	  http_backpressure_stat_inc (req->c_thread_index, handle.version,
+				      HTTP_BACKPRESSURE_STAT_AS_FIFO_EGROW);
+	}
+      return 0;
+    }
 
   req->req_flags &= ~HTTP_REQ_F_AS_RX_FIFO_BLOCKED;
   return n_written;
@@ -1775,19 +1815,25 @@ http_io_ts_drain (http_ctx_t *hc, u32 len)
 /* Move bytes into unpublished app RX storage. Either segment array may map
  * only part of the range; drain each copied prefix before mapping the next. */
 always_inline u32
-http_io_ts_move_to_as (http_ctx_t *hc, http_ctx_t *req, u32 offset, u32 len)
+http_io_ts_move_to_as_with_error (http_ctx_t *hc, http_ctx_t *req, u32 offset, u32 len, int *error)
 {
   svm_fifo_seg_t src[2], dst[2];
   u32 total = 0, n_src, copied, si, di, src_offset, dst_offset, n;
   int n_dst;
 
+  if (error)
+    *error = 0;
   while (total < len)
     {
       n_src = ARRAY_LEN (src);
       http_io_ts_read_segs (hc, src, &n_src, len - total);
       n_dst = http_io_as_rx_provision (req, offset + total, dst, ARRAY_LEN (dst), len - total);
       if (n_dst < 0)
-	break;
+	{
+	  if (error)
+	    *error = n_dst;
+	  break;
+	}
 
       copied = si = di = src_offset = dst_offset = 0;
       while (si < n_src && di < (u32) n_dst)
@@ -1816,6 +1862,12 @@ http_io_ts_move_to_as (http_ctx_t *hc, http_ctx_t *req, u32 offset, u32 len)
   if (total)
     req->req_flags &= ~HTTP_REQ_F_AS_RX_FIFO_BLOCKED;
   return total;
+}
+
+always_inline u32
+http_io_ts_move_to_as (http_ctx_t *hc, http_ctx_t *req, u32 offset, u32 len)
+{
+  return http_io_ts_move_to_as_with_error (hc, req, offset, len, 0);
 }
 
 always_inline void

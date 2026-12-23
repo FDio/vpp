@@ -69,7 +69,8 @@ typedef enum
 #define foreach_http_fifo_stat(STAT)                                                               \
   STAT (TS_FIFO_EFULL, "ts tx fifo efull")                                                         \
   STAT (TS_FIFO_EGROW, "ts tx fifo egrow")                                                         \
-  STAT (AS_FIFO_EFULL, "as rx fifo efull")
+  STAT (AS_FIFO_EFULL, "as rx fifo efull")                                                         \
+  STAT (AS_FIFO_EGROW, "as rx fifo egrow")
 
 #define foreach_http2_window_stat(STAT)                                                            \
   STAT (CONNECTION_WINDOW_STALL, "connection tx window stalls")                                    \

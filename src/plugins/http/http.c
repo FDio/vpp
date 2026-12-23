@@ -290,6 +290,28 @@ http_conn_timeout (http_ctx_t *hc)
   bool was_draining = hc->is_draining;
 
   HTTP_DBG (1, "hc [%u]%x", thread_index, hc_index);
+  if ((hc->rx_headers_blocked || http_conn_rx_fifo_blocked (hc)) &&
+      hc->state != HTTP_CONN_STATE_CLOSED)
+    {
+      /* Retry buffered RX even if there was no app dequeue. */
+      if (hc->state == HTTP_CONN_STATE_TRANSPORT_CLOSED)
+	http_vfts[hc->version].transport_close_callback (hc, false);
+      else
+	http_vfts[hc->version].transport_rx_callback (hc);
+      hc = http_ctx_get_w_thread (hc_index, thread_index);
+
+      if (hc->state == HTTP_CONN_STATE_CLOSED || hc->timer_handle != HTTP_TIMER_HANDLE_INVALID)
+	return;
+
+      bool fifo_blocked = http_conn_rx_fifo_blocked (hc);
+      if (fifo_blocked && vlib_time_now (vlib_get_main ()) < hc->http1_rx_fifo_retry_deadline)
+	{
+	  http_conn_timer_start (hc);
+	  return;
+	}
+      if (!fifo_blocked && !hc->rx_headers_blocked)
+	return;
+    }
   http_vfts[hc->version].transport_close_callback (hc, true);
   /* Buffered HTTP/2 frames can allocate streams and move the pool. */
   hc = http_ctx_get_w_thread (hc_index, thread_index);
@@ -473,18 +495,20 @@ http_get_app_header_list (http_ctx_t *req, http_msg_t *msg)
   return app_headers;
 }
 
-void
+int
 http_req_notify_continue (http_ctx_t *req)
 {
   if ((req->req_flags & (HTTP_REQ_F_TX_EXPECT_CONTINUE | HTTP_REQ_F_RX_CONTINUE_REPORTED)) !=
       HTTP_REQ_F_TX_EXPECT_CONTINUE)
-    return;
+    return 0;
 
   http_msg_t msg = { .type = HTTP_MSG_REPLY, .code = HTTP_STATUS_CONTINUE };
-  if (http_io_as_rx_publish (req, &msg, 0))
-    return;
+  int rv = http_io_as_rx_publish (req, &msg, 0);
+  if (rv)
+    return rv;
   req->req_flags |= HTTP_REQ_F_RX_CONTINUE_REPORTED;
   http_app_worker_rx_notify (req);
+  return 0;
 }
 
 u8
