@@ -35,20 +35,19 @@
 #define SFDP_CALL_CB_ELT(ptr, x...) ((ptr)->fun (x))
 
 #ifndef CLIB_MARCH_VARIANT
-#define SFDP_REGISTER_CALLBACK(type, head, name2)                             \
-  static SFDP_CB_ELT_LIST_TYPE (type)                                         \
-    sfdp_callback_registration_##type_##name2;                                \
-  __attribute__ ((__constructor__)) static void                               \
-    __sfdp_callback_add_registration_##type_##name2 (void)                    \
-                                                                              \
-  {                                                                           \
-    sfdp_callback_main_t *sfdp = &sfdp_callback_main;                         \
-    SFDP_CB_ELT_LIST_TYPE (type) *r =                                         \
-      &sfdp_callback_registration_##type_##name2;                             \
-    r->next = sfdp->head;                                                     \
-    sfdp->head = r;                                                           \
-    r->name = #name2;                                                         \
-  }                                                                           \
+#define SFDP_REGISTER_CALLBACK(type, head, name2)                                                  \
+  static SFDP_CB_ELT_LIST_TYPE (type) sfdp_callback_registration_##type_##name2;                   \
+  __attribute__ ((__constructor__)) static void __sfdp_callback_add_registration_##type_##name2 (  \
+    void)                                                                                          \
+                                                                                                   \
+  {                                                                                                \
+    sfdp_callback_main_t *sfdp = &sfdp_callback_main;                                              \
+    SFDP_CB_ELT_LIST_TYPE (type) *r = &sfdp_callback_registration_##type_##name2;                  \
+    r->next = sfdp->head;                                                                          \
+    sfdp->head = r;                                                                                \
+    r->fun = name2;                                                                                \
+    r->name = #name2;                                                                              \
+  }                                                                                                \
   static SFDP_CB_ELT_LIST_TYPE (type) sfdp_callback_registration_##type_##name2
 
 #define SFDP_BLACKLIST_CALLBACK(type, head, name)                             \
