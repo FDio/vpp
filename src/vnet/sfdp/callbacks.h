@@ -47,6 +47,7 @@
       &sfdp_callback_registration_##type_##name2;                             \
     r->next = sfdp->head;                                                     \
     sfdp->head = r;                                                           \
+    r->fun = name2;                                                           \
     r->name = #name2;                                                         \
   }                                                                           \
   static SFDP_CB_ELT_LIST_TYPE (type) sfdp_callback_registration_##type_##name2
