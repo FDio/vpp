@@ -1763,7 +1763,8 @@ http2_sched_dispatch_req_headers (http_ctx_t *req, http_ctx_t *hc, u8 *n_emissio
 	      HTTP_URL_SCHEME_HTTPS :
 	      HTTP_URL_SCHEME_HTTP;
 	  control_data.parsed_bitmap |= HPACK_PSEUDO_HEADER_PATH_PARSED;
-	  control_data.path = http_get_app_target (req, &msg);
+	  control_data.path =
+	    http_get_app_target (req, &msg, &control_data.authority, &control_data.authority_len);
 	  control_data.path_len = msg.data.target_path_len;
 	  control_data.parsed_bitmap |= HPACK_PSEUDO_HEADER_PROTOCOL_PARSED;
 	  control_data.protocol =
@@ -1776,7 +1777,8 @@ http2_sched_dispatch_req_headers (http_ctx_t *req, http_ctx_t *hc, u8 *n_emissio
 	}
       else
 	{
-	  control_data.authority = http_get_app_target (req, &msg);
+	  /* tunnels to a target connect to it, so it is their authority */
+	  control_data.authority = http_get_app_target (req, &msg, 0, 0);
 	  control_data.authority_len = msg.data.target_path_len;
 	  HTTP_DBG (1, "opening %s tunnel to %U",
 		    msg.method_type == HTTP_REQ_CONNECT_UDP ? "udp" : "tcp", format_http_bytes,
@@ -1810,7 +1812,8 @@ http2_sched_dispatch_req_headers (http_ctx_t *req, http_ctx_t *hc, u8 *n_emissio
 	  HTTP_URL_SCHEME_HTTPS :
 	  HTTP_URL_SCHEME_HTTP;
       control_data.parsed_bitmap |= HPACK_PSEUDO_HEADER_PATH_PARSED;
-      control_data.path = http_get_app_target (req, &msg);
+      control_data.path =
+	http_get_app_target (req, &msg, &control_data.authority, &control_data.authority_len);
       control_data.path_len = msg.data.target_path_len;
       HTTP_DBG (1, "%U %U", format_http_method, control_data.method, format_http_bytes,
 		control_data.path, (uword) control_data.path_len);

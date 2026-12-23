@@ -834,7 +834,8 @@ http3_req_state_wait_app_method (http_ctx_t *stream, http_ctx_t *req, transport_
    * strings are huffman encoded, cap it up to fifo size */
   if (PREDICT_FALSE (http_io_ts_provision_chunks (
 	stream, true,
-	clib_min (HTTP3_HEADERS_OVERHEAD + msg.data.headers_len + msg.data.target_path_len,
+	clib_min (HTTP3_HEADERS_OVERHEAD + msg.data.headers_len + msg.data.target_path_len +
+		    msg.data.target_authority_len,
 		  http_io_ts_fifo_size (stream, 0)))))
     {
       HTTP_DBG (1, "http_io_ts_provision_chunks failed");
@@ -861,7 +862,8 @@ http3_req_state_wait_app_method (http_ctx_t *stream, http_ctx_t *req, transport_
 	  control_data.parsed_bitmap |= HPACK_PSEUDO_HEADER_SCHEME_PARSED;
 	  control_data.scheme = HTTP_URL_SCHEME_HTTPS;
 	  control_data.parsed_bitmap |= HPACK_PSEUDO_HEADER_PATH_PARSED;
-	  control_data.path = http_get_app_target (req, &msg);
+	  control_data.path =
+	    http_get_app_target (req, &msg, &control_data.authority, &control_data.authority_len);
 	  control_data.path_len = msg.data.target_path_len;
 	  control_data.parsed_bitmap |= HPACK_PSEUDO_HEADER_PROTOCOL_PARSED;
 	  control_data.protocol = (u8 *) http3_ext_connect_proto[msg.data.upgrade_proto].base;
@@ -872,7 +874,8 @@ http3_req_state_wait_app_method (http_ctx_t *stream, http_ctx_t *req, transport_
 	}
       else
 	{
-	  control_data.authority = http_get_app_target (req, &msg);
+	  /* tunnels to a target connect to it, so it is their authority */
+	  control_data.authority = http_get_app_target (req, &msg, 0, 0);
 	  control_data.authority_len = msg.data.target_path_len;
 	  HTTP_DBG (1, "opening %s tunnel to %U",
 		    msg.method_type == HTTP_REQ_CONNECT_UDP ? "udp" : "tcp", format_http_bytes,
@@ -897,7 +900,8 @@ http3_req_state_wait_app_method (http_ctx_t *stream, http_ctx_t *req, transport_
       control_data.parsed_bitmap |= HPACK_PSEUDO_HEADER_SCHEME_PARSED;
       control_data.scheme = HTTP_URL_SCHEME_HTTPS;
       control_data.parsed_bitmap |= HPACK_PSEUDO_HEADER_PATH_PARSED;
-      control_data.path = http_get_app_target (req, &msg);
+      control_data.path =
+	http_get_app_target (req, &msg, &control_data.authority, &control_data.authority_len);
       control_data.path_len = msg.data.target_path_len;
       HTTP_DBG (1, "%U %U", format_http_method, control_data.method, format_http_bytes,
 		control_data.path, (uword) control_data.path_len);
@@ -922,7 +926,8 @@ http3_req_state_wait_app_method (http_ctx_t *stream, http_ctx_t *req, transport_
 
   svm_fifo_seg_t segs[2] = { { fh_buf, fh_len }, { http_tx_buf (stream), headers_len } };
   /* if this assert adjust formula in the beginning where we try to provision ts fifo chunks */
-  ASSERT ((HTTP3_HEADERS_OVERHEAD + msg.data.headers_len + msg.data.target_path_len) > headers_len);
+  ASSERT ((HTTP3_HEADERS_OVERHEAD + msg.data.headers_len + msg.data.target_path_len +
+	   msg.data.target_authority_len) > headers_len);
   n_written = http_io_ts_write_segs (stream, segs, 2, 0, 0);
   ASSERT (n_written == (fh_len + headers_len));
   http_message_stat_inc (stream->c_thread_index, HTTP_VERSION_3, HTTP_MESSAGE_STAT_REQUESTS_SENT);
@@ -944,7 +949,8 @@ http3_req_state_wait_app_method (http_ctx_t *stream, http_ctx_t *req, transport_
   *n_sent += n_written;
   http_req_state_change (req, new_state);
   if (msg.data.type == HTTP_MSG_DATA_STREAMING)
-    sp->bytes_dequeued += sizeof (msg) + msg.data.target_path_len + msg.data.headers_len;
+    sp->bytes_dequeued += sizeof (msg) + msg.data.target_path_len + msg.data.target_authority_len +
+			  msg.data.headers_len;
   else if (req->req_flags & HTTP_REQ_F_TX_EXPECT_CONTINUE)
     http_io_as_dequeue_notify (req, sizeof (msg));
 

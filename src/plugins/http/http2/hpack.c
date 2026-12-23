@@ -826,7 +826,7 @@ hpack_encode_authority (u8 *dst, u8 *authority, u32 authority_len)
   u8 *a, *b;
 
   orig_len = vec_len (dst);
-  vec_add2 (dst, a, authority_len + 2);
+  vec_add2 (dst, a, authority_len + 1 + HPACK_ENCODED_INT_MAX_LEN);
   b = a;
   /* Literal Header Field without Indexing — Indexed Name */
   *b++ = 1;

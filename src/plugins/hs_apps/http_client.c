@@ -94,6 +94,7 @@ typedef struct
   u8 *uri;
   session_endpoint_cfg_t connect_sep;
   u8 *target;
+  u8 *authority;
   u8 *data;
   hc_worker_t *wrk;
   hc_http_header_t *custom_header;
@@ -178,7 +179,8 @@ static inline void
 hc_msg_set_offsets (http_msg_t *msg)
 {
   msg->data.target_path_offset = 0;
-  msg->data.headers_offset = msg->data.target_path_len;
+  msg->data.target_authority_offset = msg->data.target_path_len;
+  msg->data.headers_offset = msg->data.target_path_len + msg->data.target_authority_len;
   msg->data.body_offset = msg->data.headers_offset + msg->data.headers_len;
 }
 
@@ -228,30 +230,23 @@ hc_request (session_t *s, hc_worker_t *wrk, hc_session_t *hc_session)
   hc_main_t *hcm = &hc_main;
   u64 to_send;
   u32 n_enq;
-  u8 n_segs;
   int rv;
 
   hc_session->data_offset = 0;
 
   if (hcm->use_ptr)
     {
-      uword target = pointer_to_uword (hcm->target);
-      uword headers = pointer_to_uword (wrk->headers_buf);
-      uword body = pointer_to_uword (hcm->data);
-      svm_fifo_seg_t segs[4] = {
-	{ (u8 *) &wrk->msg, sizeof (wrk->msg) },
-	{ (u8 *) &target, sizeof (target) },
-	{ (u8 *) &headers, sizeof (headers) },
-	{ (u8 *) &body, sizeof (body) },
-      };
-      u32 expected = sizeof (wrk->msg) + sizeof (target) + sizeof (headers);
-
-      n_segs = hc_req_method_has_body (hcm->req_method) ? 4 : 3;
-      rv = svm_fifo_enqueue_segments (s->tx_fifo, segs, n_segs,
-				      0 /* allow partial */);
+      uword ptrs[4], *p = ptrs;
+      *p++ = pointer_to_uword (hcm->target);
+      if (wrk->msg.data.target_authority_len)
+	*p++ = pointer_to_uword (hcm->authority);
+      *p++ = pointer_to_uword (wrk->headers_buf);
       if (hc_req_method_has_body (hcm->req_method))
-	expected += sizeof (body);
-      ASSERT (rv == expected);
+	*p++ = pointer_to_uword (hcm->data);
+      svm_fifo_seg_t segs[2] = { { (u8 *) &wrk->msg, sizeof (wrk->msg) },
+				 { (u8 *) ptrs, (p - ptrs) * sizeof (uword) } };
+      rv = svm_fifo_enqueue_segments (s->tx_fifo, segs, 2, 0 /* allow partial */);
+      ASSERT (rv == segs[0].len + segs[1].len);
       goto done;
     }
 
@@ -261,6 +256,12 @@ hc_request (session_t *s, hc_worker_t *wrk, hc_session_t *hc_session)
   rv =
     svm_fifo_enqueue (s->tx_fifo, wrk->msg.data.target_path_len, hcm->target);
   ASSERT (rv == wrk->msg.data.target_path_len);
+
+  if (wrk->msg.data.target_authority_len)
+    {
+      rv = svm_fifo_enqueue (s->tx_fifo, wrk->msg.data.target_authority_len, hcm->authority);
+      ASSERT (rv == wrk->msg.data.target_authority_len);
+    }
 
   rv = svm_fifo_enqueue (s->tx_fifo, wrk->req_headers.tail_offset,
 			 wrk->headers_buf);
@@ -514,10 +515,11 @@ hc_session_connected_callback (u32 app_index, u32 ho_index, session_t *s,
       wrk->msg.data.flags = 0;
       /* request target len must be without null termination */
       wrk->msg.data.target_path_len = strlen ((char *) hcm->target);
+      wrk->msg.data.target_authority_len = vec_len (hcm->authority);
       /* custom headers */
       wrk->msg.data.headers_len = wrk->req_headers.tail_offset;
       /* total length */
-      wrk->msg.data.len = wrk->msg.data.target_path_len +
+      wrk->msg.data.len = wrk->msg.data.target_path_len + wrk->msg.data.target_authority_len +
 			  wrk->msg.data.headers_len + wrk->msg.data.body_len;
 
       wrk->msg.data.type = hc_msg_data_type (hcm);
@@ -687,6 +689,10 @@ hc_redirect (session_t *s, hc_worker_t *wrk, hc_session_t *hc_session,
       goto cleanup;
     }
 
+  /* absolute locations name their own authority */
+  if (http_location.uri_type == HTTP_URI_TYPE_ABSOLUTE)
+    vec_reset_length (hcm->authority);
+
   vec_reset_length (hcm->target);
   if (http_location.path_offset == 0 &&
       http_location.uri_type == HTTP_URI_TYPE_ABSOLUTE)
@@ -715,10 +721,11 @@ hc_redirect (session_t *s, hc_worker_t *wrk, hc_session_t *hc_session,
       wrk->msg.data.flags = 0;
       /* request target len must be without null termination */
       wrk->msg.data.target_path_len = strlen ((char *) hcm->target);
+      wrk->msg.data.target_authority_len = vec_len (hcm->authority);
       /* custom headers */
       wrk->msg.data.headers_len = wrk->req_headers.tail_offset;
       /* total length */
-      wrk->msg.data.len = wrk->msg.data.target_path_len +
+      wrk->msg.data.len = wrk->msg.data.target_path_len + wrk->msg.data.target_authority_len +
 			  wrk->msg.data.headers_len + wrk->msg.data.body_len;
 
       wrk->msg.data.type = hc_msg_data_type (hcm);
@@ -1390,6 +1397,7 @@ hc_cleanup ()
 
   vec_free (hcm->uri);
   vec_free (hcm->target);
+  vec_free (hcm->authority);
   vec_free (hcm->data);
   vec_free (hcm->wrk);
   vec_free (hcm->filename);
@@ -1480,6 +1488,8 @@ hc_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	  new_header.value = value;
 	  vec_add1 (hcm->custom_header, new_header);
 	}
+      else if (unformat (line_input, "authority %v", &hcm->authority))
+	;
       else if (unformat (line_input, "head"))
 	hcm->req_method = HTTP_REQ_HEAD;
       else if (unformat (line_input, "verbose"))
@@ -1678,7 +1688,7 @@ VLIB_CLI_COMMAND (hc_command, static) = {
   .path = "http client",
   .short_help = "[post|put|head] uri http://<ip-addr>/<origin-form> "
 		"[data <form-urlencoded> | file <file-path>] [use-ptr] "
-		"[save-to <filename>] [header <Key:Value>] [verbose] "
+		"[save-to <filename>] [header <Key:Value>] [authority <host[:port]>] [verbose] "
 		"[timeout <seconds> (default = 10)] [repeat <count> | duration <seconds>] "
 		"[sessions <# of sessions>] [appns <app-ns> secret <appns-secret>] "
 		"[fifo-size <nM|G>] [private-segment-size <nM|G>] [prealloc-fifos <n>] "

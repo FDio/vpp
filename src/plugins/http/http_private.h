@@ -1006,16 +1006,18 @@ u8 *http_get_rx_buf (http_ctx_t *hc);
 u8 *http_get_rx_buf_len (http_ctx_t *hc, u32 len);
 
 /**
- * Read request target path sent by app.
+ * Read request target path, and authority if any, sent by app.
  *
  * @param req HTTP request.
  * @param msg HTTP msg sent by app.
+ * @param authority Request authority, replaced by the one the app named, if any. May be 0.
+ * @param authority_len Request authority length.
  *
  * @return Pointer to the target path.
  *
  * @note Valid only with request lifetime.
  */
-u8 *http_get_app_target (http_ctx_t *req, http_msg_t *msg);
+u8 *http_get_app_target (http_ctx_t *req, http_msg_t *msg, u8 **authority, u32 *authority_len);
 
 /**
  * Initialize per-request HTTP TX buffer.
