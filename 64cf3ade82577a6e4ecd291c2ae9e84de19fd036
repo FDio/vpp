@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "0c0b787a_6be4e579",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 2220
+      },
+      "writtenOn": "2026-12-23T15:39:56Z",
+      "side": 1,
+      "message": "Hello,\nCould you review this tiny fix?\nThis would be a one-liner (see patch #1) if it wasn\u0027t a formatting issue.",
+      "revId": "64cf3ade82577a6e4ecd291c2ae9e84de19fd036",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
