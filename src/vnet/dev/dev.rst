@@ -487,7 +487,8 @@ The framework registers the following commands:
    Show the DMA slab allocator state of the devices.
 
 The same operations are available in the binary API (``dev.api``:
-``dev_attach``, ``dev_detach``, ``dev_create_port_if``, ``dev_remove_port_if``).
+``dev_attach``, ``dev_detach``, ``dev_create_port_if``, ``dev_remove_port_if``,
+``dev_dump``, ``dev_port_dump``).
 
 Buses
 =====

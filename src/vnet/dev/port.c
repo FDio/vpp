@@ -707,6 +707,7 @@ vnet_dev_port_if_create (vlib_main_t *vm, vnet_dev_port_t *port, void *ptr)
     .txq_sz = a->txq_sz,
     .default_is_intr_mode = a->default_is_intr_mode,
     .primary_interface.dev_instance = ~0,
+    .primary_interface.sw_if_index = ~0,
   };
 
   if (a->name[0] == 0)
