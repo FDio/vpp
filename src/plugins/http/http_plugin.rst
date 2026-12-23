@@ -521,6 +521,7 @@ Application should set following items:
 
 * HTTP method
 * target offset and length
+* target authority offset and length (zero length for the default authority)
 * header section offset and length
 * body offset and length
 
@@ -531,6 +532,11 @@ The list is serialized just before you send buffer to HTTP layer.
 
 .. note::
     Following headers are added at protocol layer and **MUST NOT** be set by application: Host, User-Agent, Content-Length, Transfer-Encoding, Connection
+
+The request authority, sent as Host header in HTTP/1 and ``:authority`` in HTTP/2 and HTTP/3, is the address and port
+the client connected to, unless the application names one. For that it sets the target authority offset and length and
+passes the authority right after the target, or for pointer data a pointer to it right after the target pointer.
+Tunnels (CONNECT without a protocol) take their authority from the target.
 
 
 The example below shows how to create headers section:

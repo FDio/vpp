@@ -29,7 +29,7 @@ import (
 func init() {
 	RegisterH2Tests(Http2TcpGetTest, Http2TcpPostTest, Http2MultiplexingTest, Http2TlsTest, Http2ContinuationTxTest,
 		Http2ServerMemLeakTest, Http2ClientGetTest, Http2ClientPostTest, Http2ClientPostPtrTest, Http2ClientGetRepeatTest,
-		Http2ClientMultiplexingTest, Http2ClientH2cTest, Http2ClientContinuationH2cTest, Http2ClientNoContentLengthTest, Http2ServerExtraDataTest,
+		Http2ClientMultiplexingTest, Http2ClientH2cTest, Http2ClientHostHeaderTest, Http2ClientContinuationH2cTest, Http2ClientNoContentLengthTest, Http2ServerExtraDataTest,
 		Http2ClientMemLeakTest, Http2ClientClosedHeadersTest, Http2ServerDeferredCleanupTest,
 		Htttp2TlsNoAlpnTest, Http2TcpClientCloseDuringHandshakeTest, Http2ClientInvalidPrefaceTest, Http2ClientCloseBeforeSettingsTest,
 		Http2PseudoHeadersTest, Http2ResponsePseudoHeadersTest, Http2MethodsTest, Http2MethodsClientTest,
@@ -551,6 +551,34 @@ func http2HeaderBlock(fields ...hpack.HeaderField) []byte {
 		enc.WriteField(f)
 	}
 	return block.Bytes()
+}
+
+func Http2ClientHostHeaderTest(s *Http2Suite) {
+	listener, err := net.Listen("tcp", net.JoinHostPort(s.HostAddr(), "0"))
+	AssertNil(err)
+	defer listener.Close()
+	hosts := make(chan string, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(5 * time.Second))
+		(&http2.Server{}).ServeConn(conn, &http2.ServeConnOpts{Handler: http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) { hosts <- r.Host })})
+	}()
+
+	o := s.Containers.Vpp.VppInstance.Vppctl("http client http2 verbose timeout 5 authority example.com uri http://" +
+		listener.Addr().String() + "/")
+	Log(o)
+	AssertContains(o, "HTTP/2 200 OK")
+	select {
+	case host := <-hosts:
+		AssertEqual("example.com", host)
+	case <-time.After(time.Second):
+		Fail("no request received")
+	}
 }
 
 func Http2ClientClosedHeadersTest(s *Http2Suite) {
