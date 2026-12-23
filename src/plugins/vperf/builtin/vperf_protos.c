@@ -1083,7 +1083,7 @@ vp_proto_http_connected (session_t *s, vp_test_cfg_t *cfg, vp_test_worker_t *wrk
   session_endpoint_cfg_t sep = SESSION_ENDPOINT_CFG_NULL;
   vnet_connect_args_t _a, *a = &_a;
   session_t *stream_session;
-  http_msg_t msg;
+  http_msg_t msg = {};
   u32 stream_n;
   int rv;
 
@@ -1460,7 +1460,7 @@ vp_proto_http_connect_tcp_connected (session_t *s, vp_test_cfg_t *cfg, vp_test_w
   session_endpoint_cfg_t sep = SESSION_ENDPOINT_CFG_NULL;
   vnet_connect_args_t _a, *a = &_a;
   session_t *stream_session;
-  http_msg_t msg;
+  http_msg_t msg = {};
   u32 stream_n;
   int rv;
 
@@ -1758,7 +1758,7 @@ vp_proto_http_connect_udp_connected (session_t *s, vp_test_cfg_t *cfg, vp_test_w
   session_endpoint_cfg_t sep = SESSION_ENDPOINT_CFG_NULL;
   vnet_connect_args_t _a, *a = &_a;
   session_t *stream_session;
-  http_msg_t msg;
+  http_msg_t msg = {};
   u32 stream_n;
   int rv;
 

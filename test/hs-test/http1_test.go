@@ -59,7 +59,7 @@ func init() {
 		HttpClientNoPrintTest, HttpClientChunkedDownloadTest, HttpClientChunkedBodyTest, HttpClientChunkedRedirectTest, HttpClientPeerCloseRedirectTest,
 		HttpClientPutStreamingTest, HttpClientPostRejectedTest,
 		HttpClientRedirect302Test, HttpClientRedirect308Test, HttpClientRedirectRegisteredNameTest, HttpClientRedirectLimitTest, HttpClientRedirectGetMemLeakTest,
-		HttpClientRedirectPostMemLeakTest, HttpClientFragmentedHeadersTest)
+		HttpClientRedirectPostMemLeakTest, HttpClientFragmentedHeadersTest, HttpClientHostHeaderTest)
 	RegisterHttp1Suite("Http1SuiteStreaming", HttpCliSmallRxFifoReplyTest, HttpCliFragmentedReplyTest,
 		Http1ExpectContinueClientTest, Http1ExpectContinueClientRxFifoTest, Http1ExpectContinueClientShutdownTest,
 		Http1ExpectContinueServerTest, Http1ExpectContinueServerLifecycleTest,
@@ -3981,6 +3981,28 @@ func httpClientPostFormTest(s *Http1Suite, usePtr bool) {
 
 func HttpClientPostFormTest(s *Http1Suite) {
 	httpClientPostFormTest(s, false)
+}
+
+func HttpClientHostHeaderTest(s *Http1Suite) {
+	serverAddress := s.HostAddr() + ":" + s.Ports.Http
+	server := ghttp.NewUnstartedServer()
+	l, err := net.Listen("tcp", serverAddress)
+	AssertNil(err, fmt.Sprint(err))
+	server.HTTPTestServer.Listener = l
+	for range 2 {
+		// A second Host field would make the server reply 400.
+		server.AppendHandlers(ghttp.CombineHandlers(ghttp.VerifyRequest("GET", "/test"),
+			ghttp.VerifyHost("example.com"), ghttp.RespondWith(http.StatusOK, nil)))
+	}
+	server.Start()
+	defer server.Close()
+
+	for _, ptr := range []string{"", " use-ptr"} {
+		o := s.Containers.Vpp.VppInstance.Vppctl("http client verbose authority example.com%s uri http://%s/test",
+			ptr, serverAddress)
+		Log(o)
+		AssertContains(o, "HTTP/1.1 200 OK")
+	}
 }
 
 func HttpClientPostFormPtrTest(s *Http1Suite) {

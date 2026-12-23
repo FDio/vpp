@@ -536,31 +536,42 @@ http_req_read_app_continue (http_ctx_t *hc, http_ctx_t *req, transport_send_para
 }
 
 u8 *
-http_get_app_target (http_ctx_t *req, http_msg_t *msg)
+http_get_app_target (http_ctx_t *req, http_msg_t *msg, u8 **authority, u32 *authority_len)
 {
+  u32 len = msg->data.target_path_len + msg->data.target_authority_len;
+  u8 *target, *app_authority;
   session_t *as;
-  u8 *target;
   int rv;
 
   as = session_get (req->c_s_index, req->c_thread_index);
 
   if (msg->data.type == HTTP_MSG_DATA_PTR)
     {
-      uword target_ptr;
-      rv = svm_fifo_dequeue (as->tx_fifo, sizeof (target_ptr),
-			     (u8 *) &target_ptr);
-      ASSERT (rv == sizeof (target_ptr));
-      target = uword_to_pointer (target_ptr, u8 *);
+      /* target pointer, followed by the authority pointer if the app named one */
+      uword ptrs[2] = {};
+      u32 ptrs_len = (msg->data.target_authority_len ? 2 : 1) * sizeof (uword);
+      rv = svm_fifo_dequeue (as->tx_fifo, ptrs_len, (u8 *) ptrs);
+      ASSERT (rv == ptrs_len);
+      target = uword_to_pointer (ptrs[0], u8 *);
+      app_authority = uword_to_pointer (ptrs[1], u8 *);
     }
   else
     {
       vec_reset_length (req->target);
-      vec_validate (req->target, msg->data.target_path_len - 1);
-      rv =
-	svm_fifo_dequeue (as->tx_fifo, msg->data.target_path_len, req->target);
-      ASSERT (rv == msg->data.target_path_len);
+      vec_validate (req->target, len - 1);
+      rv = svm_fifo_dequeue (as->tx_fifo, len, req->target);
+      ASSERT (rv == len);
       target = req->target;
+      app_authority = target + msg->data.target_path_len;
     }
+
+  /* the authority the app named, if any, replaces the default */
+  if (msg->data.target_authority_len && authority)
+    {
+      *authority = app_authority;
+      *authority_len = msg->data.target_authority_len;
+    }
+
   return target;
 }
 

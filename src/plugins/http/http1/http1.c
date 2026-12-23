@@ -2454,6 +2454,7 @@ http1_req_state_wait_app_method (http_ctx_t *hc, http_ctx_t *req, transport_send
     [HTTP_REQ_PATCH] = { http_token_lit ("PATCH ") },
   };
   http_msg_t msg;
+  svm_fifo_seg_t host;
   u8 *target;
   u8 content_len_buf[HTTP_U64_MAX_DECIMAL_DIGITS], chunked;
   u32 n_segs, max_enq;
@@ -2468,8 +2469,8 @@ http1_req_state_wait_app_method (http_ctx_t *hc, http_ctx_t *req, transport_send
 
   /* make sure ts tx fifo can actually buffer request message, this should be overestimated since
    * not all app header names are in text format, cap it up to fifo size */
-  max_request_len =
-    HTTP1_MESSAGE_OVERHEAD + ((u64) msg.data.headers_len << 1) + msg.data.target_path_len;
+  max_request_len = HTTP1_MESSAGE_OVERHEAD + ((u64) msg.data.headers_len << 1) +
+		    msg.data.target_path_len + msg.data.target_authority_len;
   if (PREDICT_FALSE (http_io_ts_provision_chunks (
 	hc, true, clib_min (max_request_len, http_io_ts_fifo_size (hc, 0)))))
     {
@@ -2479,8 +2480,10 @@ http1_req_state_wait_app_method (http_ctx_t *hc, http_ctx_t *req, transport_send
 
   http_io_as_drain (req, sizeof (msg));
 
-  /* read request target */
-  target = http_get_app_target (req, &msg);
+  /* read request target, and the authority if the app named one */
+  host.data = hc->host;
+  host.len = vec_len (hc->host);
+  target = http_get_app_target (req, &msg, &host.data, &host.len);
 
   if (PREDICT_FALSE (msg.method_type >= ARRAY_LEN (methods) || !methods[msg.method_type].len))
     {
@@ -2506,7 +2509,7 @@ http1_req_state_wait_app_method (http_ctx_t *hc, http_ctx_t *req, transport_send
     { (u8 *) methods[msg.method_type].base, methods[msg.method_type].len },
     { target, msg.data.target_path_len },
     { (u8 *) http_token_lit (" HTTP/1.1\r\nHost: ") },
-    { hc->host, vec_len (hc->host) },
+    host,
     { (u8 *) http_token_lit ("\r\nUser-Agent: ") },
     { hc->app_name, vec_len (hc->app_name) },
     { (u8 *) http_token_lit ("\r\n") },

@@ -32,7 +32,7 @@ import (
 
 func init() {
 	RegisterH3Tests(Http3GetTest, Http3IdleTransportCloseTest, Http3PeerConnectionCloseTest, Http3AltSvcCompoundListenerTest, Http3DownloadTest, Http3PostTest, Http3UploadTest, Http3ClientGetRepeatTest,
-		Http3MethodsClientTest, Http3HeadResponseCloseTest,
+		Http3MethodsClientTest, Http3ClientHostHeaderTest, Http3HeadResponseCloseTest,
 		Http3HeadClientReuseTest, Http3InterimResponsesTest, Http3HeadContentLengthTest,
 		Http3ExpectContinueClientTest, Http3ExpectContinueServerTest, Http3ExpectContinueServerLifecycleTest,
 		Http3ClientQueuedRequestFlushTest,
@@ -2124,6 +2124,51 @@ func Http3ClientGetRepeatTest(s *Http3Suite) {
 	logContents, err := exechelper.Output("cat " + logPath)
 	AssertNil(err)
 	AssertContains(string(logContents), "conn_reqs=10")
+}
+
+func Http3ClientHostHeaderTest(s *Http3Suite) {
+	var authority string
+	hosts := 0
+	listener, address, done, finish := http3RxServer(s, false, nil, func(_ *quic.Conn, stream *quic.Stream) error {
+		headers, err := http3ReadExpectFrame(bufio.NewReader(stream), 1)
+		if err != nil {
+			return err
+		}
+		decode := qpack.NewDecoder().Decode(headers)
+		for {
+			field, err := decode()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				return err
+			}
+			switch field.Name {
+			case ":authority":
+				authority = field.Value
+			case "host":
+				hosts++
+			}
+		}
+		reply, err := http3ResponseTestHeaders("200", [][2]string{{"content-length", "0"}})
+		if err != nil {
+			return err
+		}
+		if _, err = stream.Write(reply); err != nil {
+			return err
+		}
+		return stream.Close()
+	})
+	defer listener.Close()
+
+	o := s.Containers.Vpp.VppInstance.Vppctl("http client http3 verbose timeout 5 authority example.com uri https://" +
+		address + "/")
+	Log(o)
+	finish()
+	AssertNil(<-done)
+	AssertContains(o, "HTTP/3 200 OK")
+	AssertEqual("example.com", authority)
+	AssertEqual(0, hosts)
 }
 
 func Http3ClientGetMultiplexingTest(s *Http3Suite) {

@@ -1079,7 +1079,7 @@ hcpc_write_http_connect_udp_req (svm_fifo_t *f, transport_connection_t *tc)
 {
   hcpc_main_t *hcpcm = &hcpc_main;
   u8 *target;
-  http_msg_t msg;
+  http_msg_t msg = {};
   int rv;
 
   if (tc->is_ip4)
@@ -1124,7 +1124,7 @@ static int
 hcpc_write_http_connect_udp_draft03_req (svm_fifo_t *f, transport_connection_t *tc)
 {
   u8 *target = 0;
-  http_msg_t msg;
+  http_msg_t msg = {};
   int rv;
 
   if (tc->is_ip4)
@@ -1164,7 +1164,7 @@ static int
 hcpc_write_http_connect_req (svm_fifo_t *f, transport_connection_t *tc)
 {
   u8 *target = 0;
-  http_msg_t msg;
+  http_msg_t msg = {};
   int rv;
 
   if (tc->is_ip4)
