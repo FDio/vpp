@@ -124,10 +124,10 @@ jobs:
           git_clone_with_retries https://github.com/FDio/.github.git
           git_clone_with_retries https://github.com/FDio/vpp.git
           git_clone_with_retries https://github.com/FDio/csit.git
+
+          # TODO: remove coverity install once
+          # periodic-build-coverity-tools-image.yml is in prod
           if [ "${MATRIX_EXECUTOR_ARCH}" = "x86_64" ] ; then
-            if [ -n "${{ secrets.COVERITY_TOKEN }}"  ] ; then
-              wget https://scan.coverity.com/download/linux64 --post-data token="${{ secrets.COVERITY_TOKEN }}" -O "$COVERITY_TARBALL"
-            fi
             if [ -f "$COVERITY_TARBALL" ] ; then
               mkdir -p "$STAGE_BLACK_DUCK_DIR"
               pushd "$STAGE_BLACK_DUCK_DIR"

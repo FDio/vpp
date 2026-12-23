@@ -1,0 +1,157 @@
+name: periodic-build-coverity-tools-image
+
+on:
+  schedule:
+    - cron: '15 6 * * 1'  # Runs weekly on Monday at 6:15am UTC
+  workflow_dispatch:
+    inputs:
+      FDIO_NAMESPACE:
+        description: "Executor Namespace (prod|sandbox)"
+        required: false
+        type: choice
+        options:
+          - sandbox
+          - prod
+        default: prod
+
+defaults:
+  run:
+    shell: bash
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.inputs.FDIO_NAMESPACE || 'prod' }}
+  cancel-in-progress: true
+
+jobs:
+  build-coverity-tools-image:
+    name: coverity-tools-${{ matrix.os }}-${{ github.event.inputs.FDIO_NAMESPACE || 'prod' }}
+    permissions:
+      contents: read # Required to checkout workflow sources.
+      actions: read # Needed to read local actions.
+      packages: write # Publish the Coverity tools image to GHCR.
+    runs-on:
+      # zizmor: ignore[self-hosted-runner]
+      - self-hosted
+      - nomad
+      - fdio:arch=x86_64
+      - fdio:class=builder
+      - fdio:namespace=${{ github.event.inputs.FDIO_NAMESPACE || 'prod' }}
+      - fdio:os=${{ matrix.os }}
+      - fdio:workflow=${{ github.run_id }}
+    environment: production
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ['ubuntu2604']
+
+    env:
+      MATRIX_OS: ${{ matrix.os }}
+      FDIO_NAMESPACE: ${{ github.event.inputs.FDIO_NAMESPACE || 'prod' }}
+      WORKFLOW_RUN_STARTED_AT: ${{ github.run_started_at }}
+      COVERITY_TARBALL: "/tmp/coverity_tarball.tgz"
+      LOG_NAME: ""
+      LOG_DIR: ""
+      TUI_LINE: "*******************************************************************"
+
+    steps:
+      - name: Actions Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Environment
+        # yamllint disable-line rule:line-length
+        uses: fdio/.github/.github/actions/setup-executor-env@b728d1589228e2891a4241a1bba362d76895c225
+
+      - name: Set Timestamp and Log Path
+        run: |
+          set -euxo pipefail
+          DOCKER_DATE="$(date -u -d "$WORKFLOW_RUN_STARTED_AT" +%Y_%m_%d_%H%M%S_UTC)"
+          echo "DOCKER_DATE=$DOCKER_DATE" >> "$GITHUB_ENV"
+          LOG_NAME="gha-vpp-periodic/build-coverity-tools-image-${DOCKER_DATE}-${MATRIX_OS}-${FDIO_NAMESPACE}-x86_64"
+          echo "LOG_NAME=$LOG_NAME" >> "$GITHUB_ENV"
+          LOG_DIR="/tmp/logs"
+          echo "LOG_DIR=$LOG_DIR" >> "$GITHUB_ENV"
+          mkdir -p "$LOG_DIR"
+
+      - name: Start Docker Daemon
+        uses: fdio/vpp/.github/actions/vpp-start-docker@f9e0f384d665800c8e580da853e26558dd6d2668
+        with:
+          START_DOCKER_SCRIPT: start-docker.sh
+          TUI_LINE: ${{ env.TUI_LINE }}
+
+      - name: Download Coverity Tarball and Resolve Version
+        env:
+          COVERITY_TOKEN: ${{ secrets.COVERITY_TOKEN }}
+        run: |
+          set -euo pipefail
+          : "${COVERITY_TOKEN:?COVERITY_TOKEN secret is required}"
+
+          wget --quiet --tries=3 \
+            --post-data "token=$COVERITY_TOKEN" \
+            https://scan.coverity.com/download/linux64 \
+            -O "$COVERITY_TARBALL"
+          test -s "$COVERITY_TARBALL"
+
+          coverity_root="$(tar -tzf "$COVERITY_TARBALL" | head -1 | mawk -F/ 'NF { print $1; exit }')"
+          case "$coverity_root" in
+            cov-analysis-linux64-*) ;;
+            *)
+              echo "ERROR: Unexpected Coverity tarball root: $coverity_root" >&2
+              exit 1
+              ;;
+          esac
+
+          COVERITY_TOOLS_VERSION="${coverity_root#cov-analysis-linux64-}"
+          if [[ ! "$COVERITY_TOOLS_VERSION" =~ ^[0-9][A-Za-z0-9_.-]*$ ]]; then
+            echo "ERROR: Invalid Coverity version: $COVERITY_TOOLS_VERSION" >&2
+            exit 1
+          fi
+          echo "Coverity tools version: $COVERITY_TOOLS_VERSION"
+          echo "COVERITY_TOOLS_VERSION=$COVERITY_TOOLS_VERSION" >> "$GITHUB_ENV"
+          echo "COVERITY_TOOLS_ROOT=$coverity_root" >> "$GITHUB_ENV"
+
+      - name: Login to GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io \
+            --username "$GITHUB_ACTOR" \
+            --password-stdin
+
+      - name: Maybe Build & Push Coverity Tools Image
+        run: |
+          set -euxo pipefail
+          exec > >(tee -a "$LOG_DIR/build-coverity-tools-image.log") 2>&1
+          image="ghcr.io/fdio/builder-${MATRIX_OS}-coverity-tools:${COVERITY_TOOLS_VERSION}"
+
+          if docker manifest inspect "$image" >/dev/null 2>&1; then
+            echo "Coverity tools image already exists: $image"
+          else
+            build_context="$(mktemp -d)"
+            trap 'rm -rf "$build_context"' EXIT
+            cp "$COVERITY_TARBALL" "$build_context/coverity-tools.tar.gz"
+            cat > "$build_context/Dockerfile" <<'DOCKERFILE'
+          FROM ubuntu:26.04
+          ARG COVERITY_TOOLS_ROOT
+          COPY coverity-tools.tar.gz /tmp/coverity-tools.tar.gz
+          RUN mkdir -p /scratch/docker-build/black-duck \
+              && tar -xzf /tmp/coverity-tools.tar.gz -C /scratch/docker-build/black-duck \
+              && test -x "/scratch/docker-build/black-duck/${COVERITY_TOOLS_ROOT}/bin/cov-build" \
+              && rm /tmp/coverity-tools.tar.gz
+          DOCKERFILE
+
+            docker build --platform linux/amd64 \
+              --build-arg "COVERITY_TOOLS_ROOT=$COVERITY_TOOLS_ROOT" \
+              --tag "$image" \
+              "$build_context"
+            docker push "$image"
+          fi
+
+      - name: Clean Coverity Tarball
+        if: ${{ always() }}
+        run: rm -f "$COVERITY_TARBALL"
