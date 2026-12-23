@@ -34,6 +34,24 @@
       "parentUuid": "948d77dc_aa2658ee",
       "revId": "1d89aa23b1b0bb36a198713fc260f34ee0406274",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "d6cfc072_03e9a764",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 3419
+      },
+      "writtenOn": "2026-12-23T15:36:48Z",
+      "side": 1,
+      "message": "Hi Jerome,\n\nThanks for sharing the per-run PS2 JSON numbers. Glad to see the large mean shift did not reproduce.\n\nHere are the per-run values extracted directly from my existing MTU 1500 fio JSON files (10 GbE QLogic DPDK net_qede target, Linux 6.8 NVMe/TCP initiator, RAM bdev, 4 KiB randread QD1, 10 s per sample, 0 errors, 0 TCP retransmits; A \u003d without TX_FLUSH, B \u003d with TX_FLUSH), in the same format as yours (all latencies in ns; mean is lat_ns.mean, percentiles are clat_ns):\n\n    {\"fio\":\"fio-3.38\",\"read_errors\":0,\n    \"columns\":[\"run\",\"gro\",\"total_ios\",\"lat_mean_ns\",\"clat_p50_ns\",\"clat_p99_ns\",\"clat_p99_9_ns\"],\n    \"runs\":[\n    [\"A1\",\"off\",48904,203193.503,193536,354304,399360],\n    [\"A2\",\"off\",49396,201076.212,193536,358400,395264],\n    [\"A3\",\"off\",48985,202864.178,193536,354304,391168],\n    [\"B1\",\"off\",48131,206415.280,195584,354304,391168],\n    [\"B2\",\"off\",50059,198532.085,191488,354304,411648],\n    [\"B3\",\"off\",50284,197491.400,185344,342016,387072],\n    [\"A1\",\"on\",55023,180554.866,158720,354304,395264],\n    [\"A2\",\"on\",45170,219819.697,199680,358400,399360],\n    [\"A3\",\"on\",46875,211987.111,193536,358400,399360],\n    [\"B1\",\"on\",47145,210786.242,191488,354304,395264],\n    [\"B2\",\"on\",58964,168540.111,154624,350208,387072],\n    [\"B3\",\"on\",51913,191282.188,185344,354304,391168]\n    ]}\n\n    On MTU 1500 with GRO off, p99 and p99.9 do not regress with TX_FLUSH:\n    - A (without TX_FLUSH): p99 \u003d 354.3 / 358.4 / 354.3 us, p99.9 \u003d 399.4 / 395.3 / 391.2 us\n    - B (with TX_FLUSH):    p99 \u003d 354.3 / 354.3 / 342.0 us, p99.9 \u003d 391.2 / 411.6 / 387.1 us\n\nVPP packet traces at MTU 1500 also confirmed identical segmentation on A and B (3 segments per 4 KiB PDU, 0 retransmits), with B only setting TCP_FLAG_PSH on the final segment, so there is no extra packetization or TCP state change on the target side.\n\nOne caveat on my setup: my 10 GbE QLogic lab already sits in a ~350-400 us p99/p99.9 band at MTU 1500 on both A and B, so it is less sensitive than your 100 GbE E810 setup (where clean runs sit around ~55 us p99). Interestingly, in my MTU 9000 interleaved A-B-A-B runs (where p50 is identically 59.65 us across all runs), I also saw sporadic bimodal ~200-350 us p99/p99.9 spikes appear on both A and B (e.g. B1 was 64.3 us p99 / 80.4 us p99.9 while A1/A2/B2 hit 201-272 us p99 / 321-358 us p99.9) -- very similar to A2-gro-on (242.7 us p99), A1/A2-gro-off p99.9\n(354 / 387 us), and B1/B2 vs B3 (56.6 us p99) in your E810 table.\n\nPlease let me know if you would like any additional checks on my side.",
+      "parentUuid": "029b663a_cd828306",
+      "revId": "1d89aa23b1b0bb36a198713fc260f34ee0406274",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
