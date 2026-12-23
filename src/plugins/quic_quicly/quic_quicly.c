@@ -1152,10 +1152,13 @@ quic_quicly_on_closed_by_remote (quicly_closed_by_remote_t *self, quicly_conn_t 
 				 size_t reason_len)
 {
   quic_ctx_t *ctx = quic_quicly_get_conn_ctx (conn);
+  /* Check the lower bound before the classifier's unsigned subtraction. */
+  bool is_quic_error =
+    (u64) code >= (u64) QUICLY_ERROR_FROM_APPLICATION_ERROR_CODE (0) && QUICLY_ERROR_IS_QUIC (code);
 
   if (code == QUICLY_ERROR_RECEIVED_STATELESS_RESET)
     quic_quicly_enter_draining (ctx);
-  else if (QUICLY_ERROR_IS_QUIC_APPLICATION (code) || QUICLY_ERROR_IS_QUIC_TRANSPORT (code))
+  else if (is_quic_error)
     quic_stat_add (quic_quicly_main.qm, QUIC_STAT_PEER_CONNECTION_CLOSE, 1);
 
 #if QUIC_DEBUG >= 2
@@ -1204,11 +1207,14 @@ quic_quicly_on_closed_by_remote (quicly_closed_by_remote_t *self, quicly_conn_t 
   ctx->conn_state = QUIC_CONN_STATE_PASSIVE_CLOSING;
   if (ctx->c_s_index != QUIC_SESSION_INVALID)
     {
-      ctx->app_err_code = QUICLY_ERROR_GET_ERROR_CODE (code);
-      if (QUICLY_ERROR_IS_QUIC_APPLICATION (code))
+      if (is_quic_error)
 	{
-	  ctx->peer_app_err_code = ctx->app_err_code;
-	  ctx->flags |= QUIC_F_PEER_APP_CLOSE;
+	  ctx->app_err_code = QUICLY_ERROR_GET_ERROR_CODE (code);
+	  if (QUICLY_ERROR_IS_QUIC_APPLICATION (code))
+	    {
+	      ctx->peer_app_err_code = ctx->app_err_code;
+	      ctx->flags |= QUIC_F_PEER_APP_CLOSE;
+	    }
 	}
       session_transport_closing_notify (&ctx->connection);
     }

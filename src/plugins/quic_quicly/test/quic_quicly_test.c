@@ -812,7 +812,7 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
 			      .sin_port = 1234,
 			      .sin_addr.s_addr = clib_host_to_net_u32 (0x7f000001) };
   application_t *app;
-  session_t *us = NULL;
+  session_t *us = NULL, *app_session = NULL;
   udp_connection_t *udp_conn = NULL;
   session_dgram_hdr_t hdr = { .data_length = 1200 };
   u8 initial[1200] = { 0xc0, 0, 0, 0, 1, 8, [16] = 0x44, [17] = 0x9e };
@@ -1091,6 +1091,10 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
   quicly_ctx.cid_encryptor = crctx->quicly_ctx.cid_encryptor;
   quicly_ctx.closed_by_remote = crctx->quicly_ctx.closed_by_remote;
 
+  app_session = session_alloc (thread_index);
+  app_session->session_type = session_type_from_proto_and_ip (TRANSPORT_PROTO_QUIC, 1);
+  app_session->connection_index = ctx_index;
+  const u64 app_error_code = 0x123;
   const size_t reset_lengths[] = { sizeof (reset), QUICLY_STATELESS_RESET_PACKET_MIN_LEN };
   void *conn_data = (void *) (((u64) thread_index << 32) | ctx_index);
   for (u32 i = 0; i < ARRAY_LEN (reset_lengths); i++)
@@ -1112,6 +1116,10 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
       ready_conn->state = QUICLY_STATE_CONNECTED;
       ctx->conn_state = QUIC_CONN_STATE_READY;
       ctx->opaque = QUIC_QUICLY_RX_STATE_READY;
+      /* Defer the app close event while accept is pending. */
+      app_session->session_state = SESSION_STATE_ACCEPTING;
+      ctx->c_s_index = app_session->session_index;
+      ctx->app_err_code = app_error_code;
       u8 *peer_token = ready_conn->remote.cid_set.cids[0].stateless_reset_token;
       clib_memset (peer_token, 0x5a, QUICLY_STATELESS_RESET_TOKEN_LEN);
 
@@ -1150,7 +1158,17 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
       QUICLY_TEST (rv == -1 && ctx->opaque == QUIC_QUICLY_RX_STATE_DRAINING &&
 		     svm_fifo_max_dequeue (fifo) == 0,
 		   "VPP stops processing UDP RX on the reset connection");
+      QUICLY_TEST (app_session->session_state == SESSION_STATE_TRANSPORT_CLOSING,
+		   "stateless reset notifies the session of transport closure");
+      transport_endpt_attr_t attr = { .type = TRANSPORT_ENDPT_ATTR_APP_PROTO_ERR_CODE };
+      QUICLY_TEST (!session_transport_attribute (app_session, 1 /* is_get */, &attr) &&
+		     attr.app_proto_err_code == app_error_code,
+		   "stateless reset preserves the configured application error code");
+      attr.type = TRANSPORT_ENDPT_ATTR_PEER_APP_PROTO_ERR_CODE;
+      QUICLY_TEST (session_transport_attribute (app_session, 1 /* is_get */, &attr) < 0,
+		   "stateless reset carries no peer application error code");
 
+      ctx->c_s_index = QUIC_SESSION_INVALID;
       ctx->conn_state = QUIC_CONN_STATE_TRANSPORT_CLOSED;
       engine->transport_closed (ctx);
       QUICLY_TEST (!ctx->conn && count.count == 0, "draining connection is released");
@@ -1196,6 +1214,7 @@ done:
       ctx = pool_elt_at_index (wc->ctx_pool, ctx_index);
       if (ctx->conn)
 	{
+	  ctx->c_s_index = QUIC_SESSION_INVALID;
 	  ctx->conn_state = QUIC_CONN_STATE_TRANSPORT_CLOSED;
 	  engine->transport_closed (ctx);
 	  ctx = pool_elt_at_index (wc->ctx_pool, ctx_index);
@@ -1207,6 +1226,8 @@ done:
   quicly_test_free_timer_wheel (&wc->timer_wheel);
   if (udp_conn)
     udp_connection_free (udp_conn);
+  if (app_session)
+    session_free (app_session);
   if (us)
     session_free (us);
   if (tx_fifo)
