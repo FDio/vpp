@@ -2,7 +2,9 @@
  * Copyright(c) 2022 Cisco Systems, Inc.
  */
 
-option version = "0.0.1";
+option version = "0.1.0";
+
+import "vnet/interface_types.api";
 
 enumflag dev_flags : u32
 {
@@ -85,3 +87,53 @@ autoendian define dev_remove_port_if_reply
   string error_string[];
 };
 
+
+/** \brief Dump attached devices
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+*/
+autoendian define dev_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+/** \brief Attached device details
+    @param context - sender context, to match reply w/ request
+    @param dev_index - device index, as returned by dev_attach
+    @param device_id - device id, e.g. pci/0000:01:00.0
+    @param driver_name - name of the driver bound to the device
+*/
+autoendian define dev_details
+{
+  u32 context;
+  u32 dev_index;
+  string device_id[48];
+  string driver_name[16];
+};
+
+/** \brief Dump device ports
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param dev_index - device index, ~0 for the ports of all devices
+*/
+autoendian define dev_port_dump
+{
+  u32 client_index;
+  u32 context;
+  u32 dev_index [default=0xffffffff];
+};
+
+/** \brief Device port details
+    @param context - sender context, to match reply w/ request
+    @param dev_index - index of the device the port belongs to
+    @param port_id - port id within the device
+    @param sw_if_index - primary interface of the port, ~0 when none is created
+*/
+autoendian define dev_port_details
+{
+  u32 context;
+  u32 dev_index;
+  u16 port_id;
+  vl_api_interface_index_t sw_if_index;
+};

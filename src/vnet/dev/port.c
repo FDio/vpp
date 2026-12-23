@@ -700,13 +700,14 @@ vnet_dev_port_if_create (vlib_main_t *vm, vnet_dev_port_t *port, void *ptr)
   port->interfaces = ifs =
     clib_mem_alloc (sizeof (vnet_dev_port_interfaces_t));
 
-  *(ifs) = (vnet_dev_port_interfaces_t){
+  *(ifs) = (vnet_dev_port_interfaces_t) {
     .num_rx_queues = a->num_rx_queues,
     .num_tx_queues = a->num_tx_queues,
     .rxq_sz = a->rxq_sz,
     .txq_sz = a->txq_sz,
     .default_is_intr_mode = a->default_is_intr_mode,
     .primary_interface.dev_instance = ~0,
+    .primary_interface.sw_if_index = ~0,
   };
 
   if (a->name[0] == 0)

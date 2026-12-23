@@ -168,6 +168,71 @@ vl_api_dev_remove_port_if_t_handler (vl_api_dev_remove_port_if_t *mp)
 		    }));
 }
 
+static void
+send_dev_details (vnet_dev_t *dev, vl_api_registration_t *rp, u32 context)
+{
+  vnet_dev_main_t *dm = &vnet_dev_main;
+  vnet_dev_driver_t *driver = vec_elt_at_index (dm->drivers, dev->driver_index);
+  vl_api_dev_details_t *rmp;
+
+  REPLY_MACRO_DETAILS4_END (VL_API_DEV_DETAILS, rp, context, ({
+			      clib_memset (rmp->device_id, 0, sizeof (rmp->device_id));
+			      clib_memset (rmp->driver_name, 0, sizeof (rmp->driver_name));
+			      rmp->dev_index = dev->index;
+			      strncpy_s ((char *) rmp->device_id, sizeof (rmp->device_id),
+					 dev->device_id, sizeof (rmp->device_id) - 1);
+			      strncpy_s ((char *) rmp->driver_name, sizeof (rmp->driver_name),
+					 driver->registration->name, sizeof (rmp->driver_name) - 1);
+			    }));
+}
+
+static void
+vl_api_dev_dump_t_handler (vl_api_dev_dump_t *mp)
+{
+  vnet_dev_main_t *dm = &vnet_dev_main;
+  vl_api_registration_t *rp;
+
+  rp = vl_api_client_index_to_registration (mp->client_index);
+  if (!rp)
+    return;
+
+  pool_foreach_pointer (dev, dm->devices)
+    send_dev_details (dev, rp, mp->context);
+}
+
+static void
+send_dev_port_details (vnet_dev_port_t *port, vl_api_registration_t *rp, u32 context)
+{
+  vl_api_dev_port_details_t *rmp;
+
+  REPLY_MACRO_DETAILS4_END (VL_API_DEV_PORT_DETAILS, rp, context, ({
+			      rmp->dev_index = port->dev->index;
+			      rmp->port_id = port->port_id;
+			      rmp->sw_if_index = port->interfaces ?
+						   port->interfaces->primary_interface.sw_if_index :
+						   ~0;
+			    }));
+}
+
+static void
+vl_api_dev_port_dump_t_handler (vl_api_dev_port_dump_t *mp)
+{
+  vnet_dev_main_t *dm = &vnet_dev_main;
+  vl_api_registration_t *rp;
+
+  rp = vl_api_client_index_to_registration (mp->client_index);
+  if (!rp)
+    return;
+
+  pool_foreach_pointer (dev, dm->devices)
+    {
+      if (mp->dev_index != ~0 && dev->index != mp->dev_index)
+	continue;
+      foreach_vnet_dev_port (p, dev)
+	send_dev_port_details (p, rp, mp->context);
+    }
+}
+
 /* set tup the API message handling tables */
 
 #include <dev/dev.api.c>
@@ -180,8 +245,8 @@ vnet_dev_api_hookup (vlib_main_t *vm)
   /* ask for a correctly-sized block of API message decode slots */
   vnet_dev_api_msg_id_base = setup_message_id_table ();
 
-  foreach_int (i, VL_API_DEV_ATTACH, VL_API_DEV_DETACH,
-	       VL_API_DEV_CREATE_PORT_IF, VL_API_DEV_REMOVE_PORT_IF)
+  foreach_int (i, VL_API_DEV_ATTACH, VL_API_DEV_DETACH, VL_API_DEV_CREATE_PORT_IF,
+	       VL_API_DEV_REMOVE_PORT_IF, VL_API_DEV_DUMP, VL_API_DEV_PORT_DUMP)
     vl_api_set_msg_thread_safe (am, vnet_dev_api_msg_id_base + i, 1);
 
   return 0;
