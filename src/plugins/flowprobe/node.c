@@ -1017,6 +1017,10 @@ flowprobe_walker_process (vlib_main_t * vm,
 {
   flowprobe_main_t *fm = &flowprobe_main;
   flowprobe_entry_t *e;
+
+  if (!fm->active_timer)
+    return 0;
+
   ipfix_exporter_t *exp = pool_elt_at_index (flow_report_main.exporters, 0);
 
   /*

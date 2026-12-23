@@ -136,7 +136,6 @@ typedef struct
   u32 passive_timer;
   flowprobe_entry_t *stateless_entry;
 
-  bool initialized;
   bool disabled;
 
   u16 template_per_flow[FLOW_N_VARIANTS];

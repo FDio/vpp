@@ -27,6 +27,7 @@ from vpp_ip_route import VppIpRoute, VppRoutePath
 from vpp_papi.macaddress import mac_ntop
 from socket import inet_ntop
 from vpp_papi import VppEnum
+from vpp_pg_interface import is_ipv6_misc
 from vpp_sub_interface import VppDot1ADSubint
 from config import config
 
@@ -416,31 +417,39 @@ class Flowprobe(VirtualTimeMixin, MethodHolder):
 
     @tag_extended
     def test_0002(self):
-        """timer greater than template timeout [UNSTABLE, FIX ME]"""
+        """Verify a flow record arrives after the IPFIX template refresh."""
         self.logger.info("FFP_TEST_START_0002")
         self.pg_enable_capture(self.pg_interfaces)
         self.pkts = []
 
         ipfix = VppCFLOW(test=self, timeout=3, active=4)
         ipfix.add_vpp_config()
+        self.addCleanup(ipfix.remove_vpp_config)
 
         ipfix_decoder = IPFIXDecoder()
         # template packet should arrive immediately
-        ipfix.verify_templates()
+        initial_templates = ipfix.verify_templates(ipfix_decoder)
 
         self.create_stream(packets=2)
-        self.send_packets()
-        capture = self.pg2.get_capture(2)
+        capture = self.send_packets()
 
-        # next set of template packet should arrive after 20 seconds
-        # template packet should arrive within 20 s
+        # The first refresh must arrive before the flow record.
         templates = ipfix.verify_templates(ipfix_decoder, timeout=5)
+        self.assertCountEqual(templates, initial_templates)
 
-        # make sure the one packet we expect actually showed up
-        cflow = self.wait_for_cflow_packet(self.collector, templates[1], 15)
+        # The exporter can send another refresh before it flushes the data.
+        cflow = self.wait_for_captured_packet(
+            self.collector,
+            15,
+            filter_out_fn=lambda p: is_ipv6_misc(p) or p.haslayer(Template),
+        )
+        self.assertIn(cflow[Set].setID, templates)
+        self.assertTrue(cflow.haslayer(Data))
+        (record,) = ipfix_decoder.decode_data_set(cflow[Set])
+        self.assertEqual(inet_ntop(socket.AF_INET, record[8]), capture[0][IP].src)
+        self.assertEqual(inet_ntop(socket.AF_INET, record[12]), capture[0][IP].dst)
         self.verify_cflow_data(ipfix_decoder, capture, cflow)
 
-        ipfix.remove_vpp_config()
         self.logger.info("FFP_TEST_FINISH_0002")
 
     def test_cflow_packet(self):
@@ -1441,7 +1450,7 @@ class ReenableIPFIX(MethodHolder):
 @unittest.skipIf(
     "flowprobe" in config.excluded_plugins, "Exclude Flowprobe plugin tests"
 )
-class DisableFP(MethodHolder):
+class DisableFP(VirtualTimeMixin, MethodHolder):
     """Disable Flowprobe feature"""
 
     @classmethod
@@ -1494,13 +1503,14 @@ class DisableFP(MethodHolder):
         """disable flowprobe feature and expect no leftover flows"""
         self.pg_enable_capture(self.pg_interfaces)
         self.pkts = []
+        passive_interval = 4
 
         # enable ip4 datapath for an interface
         # set active and passive timers
         ipfix = VppCFLOW(
             test=self,
             active=3,
-            passive=4,
+            passive=passive_interval,
             intf="pg3",
             layer="l3",
             datapath="ip4",
@@ -1522,7 +1532,10 @@ class DisableFP(MethodHolder):
 
         # no leftover ip4 flows are expected
         self.pg_enable_capture([self.collector])
-        self.sleep(12, "wait for leftover ip4 flows during three passive intervals")
+        self.pass_time(
+            3 * passive_interval,
+            "wait for leftover ip4 flows during three passive intervals",
+        )
         self.collector.assert_nothing_captured()
 
         # re-enable feature for the interface
