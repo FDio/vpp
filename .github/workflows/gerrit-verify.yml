@@ -112,6 +112,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Clear Gerrit vote
+        if: ${{ inputs.FDIO_NAMESPACE != 'sandbox' }}
         # yamllint disable-line rule:line-length
         uses: lfreleng-actions/gerrit-review-action@31093af31cec3755c34d8563ee54e2b7eb3a4eac  # 1.3.1
         with:
@@ -385,6 +386,7 @@ jobs:
           fi
 
       - name: Gerrit Vote
+        if: ${{ inputs.FDIO_NAMESPACE != 'sandbox' }}
         # yamllint disable-line rule:line-length
         uses: lfreleng-actions/gerrit-review-action@31093af31cec3755c34d8563ee54e2b7eb3a4eac  # 1.3.1
         with:
