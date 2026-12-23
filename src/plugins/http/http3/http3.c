@@ -909,7 +909,13 @@ http3_req_state_wait_app_method (http_ctx_t *stream, http_ctx_t *req, transport_
 			       msg.data.body_len;
 
   if (msg.data.headers_len)
-    app_headers = http_get_app_header_list (req, &msg);
+    {
+      app_headers = http_get_app_header_list (req, &msg);
+      /* tunnels name their target as authority, other requests may name it in a host header */
+      if (control_data.authority == stream->host)
+	http_req_app_authority (app_headers, msg.data.headers_len, &control_data.authority,
+				&control_data.authority_len);
+    }
 
   http_req_set_tx_expect (req, &msg);
 

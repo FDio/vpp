@@ -1823,6 +1823,10 @@ http2_sched_dispatch_req_headers (http_ctx_t *req, http_ctx_t *hc, u8 *n_emissio
       n_deq += msg.data.type == HTTP_MSG_DATA_PTR ? sizeof (uword) :
 						    msg.data.headers_len;
       app_headers = http_get_app_header_list (req, &msg);
+      /* tunnels name their target as authority, other requests may name it in a host header */
+      if (control_data.authority == hc->host)
+	http_req_app_authority (app_headers, msg.data.headers_len, &control_data.authority,
+				&control_data.authority_len);
     }
 
   http_req_set_tx_expect (req, &msg);

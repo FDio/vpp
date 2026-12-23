@@ -1278,15 +1278,12 @@ http1_target_fixup (http_ctx_t *hc, http_ctx_t *req)
 }
 
 static void
-http1_write_app_headers (http_ctx_t *req, http_msg_t *msg, u8 **tx_buf)
+http1_write_app_headers (u8 *app_headers, u32 headers_len, u8 skip_host, u8 **tx_buf)
 {
-  u8 *app_headers, *p, *end;
-
-  /* read app header list */
-  app_headers = http_get_app_header_list (req, msg);
+  u8 *p, *end;
 
   /* serialize app headers to tx_buf */
-  end = app_headers + msg->data.headers_len;
+  end = app_headers + headers_len;
   while (app_headers < end)
     {
       /* custom header name? */
@@ -1312,6 +1309,9 @@ http1_write_app_headers (http_ctx_t *req, http_msg_t *msg, u8 **tx_buf)
 	  http_app_header_t *header;
 	  header = (http_app_header_t *) app_headers;
 	  app_headers += sizeof (http_app_header_t) + header->value.len;
+	  /* requests write the app's host as their first header */
+	  if (skip_host && header->name.name == HTTP_HEADER_HOST)
+	    continue;
 	  http_token_t name = { http_header_name_token (header->name.name) };
 	  vec_add2 (*tx_buf, p, name.len + header->value.len + 4);
 	  clib_memcpy (p, name.base, name.len);
@@ -2193,7 +2193,8 @@ http1_req_state_wait_app_reply (http_ctx_t *hc, http_ctx_t *req, transport_send_
   if (msg.data.headers_len)
     {
       HTTP_DBG (0, "got headers from app, len %d", msg.data.headers_len);
-      http1_write_app_headers (req, &msg, &http_tx_buf (hc));
+      http1_write_app_headers (http_get_app_header_list (req, &msg), msg.data.headers_len, 0,
+			       &http_tx_buf (hc));
     }
 
   http1_discard_pipelined_input (hc, req);
@@ -2265,7 +2266,7 @@ http1_req_state_wait_app_method (http_ctx_t *hc, http_ctx_t *req, transport_send
     [HTTP_REQ_PATCH] = { http_token_lit ("PATCH ") },
   };
   http_msg_t msg;
-  u8 *target;
+  u8 *target, *app_headers = 0;
   u8 content_len_buf[HTTP_U64_MAX_DECIMAL_DIGITS], chunked;
   u32 n_segs, max_enq;
   u64 max_request_len, request_len;
@@ -2313,11 +2314,18 @@ http1_req_state_wait_app_method (http_ctx_t *hc, http_ctx_t *req, transport_send
 				   HTTP_REQ_STATE_WAIT_TRANSPORT_REPLY;
   sm_result = next_state == HTTP_REQ_STATE_WAIT_TRANSPORT_REPLY ? HTTP_SM_STOP : HTTP_SM_CONTINUE;
 
+  svm_fifo_seg_t host = { hc->host, vec_len (hc->host) };
+  if (msg.data.headers_len)
+    {
+      app_headers = http_get_app_header_list (req, &msg);
+      http_req_app_authority (app_headers, msg.data.headers_len, &host.data, &host.len);
+    }
+
   svm_fifo_seg_t segs[12] = {
     { (u8 *) methods[msg.method_type].base, methods[msg.method_type].len },
     { target, msg.data.target_path_len },
     { (u8 *) http_token_lit (" HTTP/1.1\r\nHost: ") },
-    { hc->host, vec_len (hc->host) },
+    host,
     { (u8 *) http_token_lit ("\r\nUser-Agent: ") },
     { hc->app_name, vec_len (hc->app_name) },
     { (u8 *) http_token_lit ("\r\n") },
@@ -2351,7 +2359,7 @@ http1_req_state_wait_app_method (http_ctx_t *hc, http_ctx_t *req, transport_send
     {
       HTTP_DBG (0, "got headers from app, len %d", msg.data.headers_len);
       vec_reset_length (http_tx_buf (hc));
-      http1_write_app_headers (req, &msg, &http_tx_buf (hc));
+      http1_write_app_headers (app_headers, msg.data.headers_len, 1, &http_tx_buf (hc));
       segs[n_segs++] = (svm_fifo_seg_t) { http_tx_buf (hc), vec_len (http_tx_buf (hc)) };
       request_len += segs[n_segs - 1].len;
     }

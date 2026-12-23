@@ -973,6 +973,9 @@ hpack_serialize_request (u8 *app_headers, u32 app_headers_len,
 	  http_app_header_t *header;
 	  header = (http_app_header_t *) app_headers;
 	  app_headers += sizeof (http_app_header_t) + header->value.len;
+	  /* the authority pseudo-header carries the host */
+	  if (header->name.name == HTTP_HEADER_HOST)
+	    continue;
 	  p = hpack_encode_header (p, header->name.name, header->value.token, header->value.len,
 				   name->flags & HTTP_FIELD_LINE_F_NEVER_INDEX);
 	}

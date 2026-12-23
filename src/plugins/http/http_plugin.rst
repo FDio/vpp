@@ -530,7 +530,11 @@ Well known header names are predefined.
 The list is serialized just before you send buffer to HTTP layer.
 
 .. note::
-    Following headers are added at protocol layer and **MUST NOT** be set by application: Host, User-Agent, Content-Length, Transfer-Encoding, Connection
+    Following headers are added at protocol layer and **MUST NOT** be set by application: User-Agent, Content-Length, Transfer-Encoding, Connection
+
+    The protocol layer also adds the request authority, the Host header in HTTP/1 and ``:authority`` in HTTP/2 and HTTP/3.
+    It is the address and port the client connected to, unless the application adds a Host header (``HTTP_HEADER_HOST``),
+    whose value is then used. Tunnels (CONNECT without a protocol) take their authority from the target.
 
 
 The example below shows how to create headers section:

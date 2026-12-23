@@ -174,6 +174,24 @@ hc_msg_data_type (hc_main_t *hcm)
   return hcm->use_ptr ? HTTP_MSG_DATA_PTR : HTTP_MSG_DATA_INLINE;
 }
 
+static void
+hc_add_custom_headers (hc_main_t *hcm, http_headers_ctx_t *ctx)
+{
+  http_header_name_t name;
+  hc_http_header_t *header;
+
+  /* known names go by id, so http acts on them, e.g., takes a host as the authority */
+  vec_foreach (header, hcm->custom_header)
+    {
+      name = http_lookup_header_name ((const char *) header->name, vec_len (header->name));
+      if (name != HTTP_HEADER_UNKNOWN)
+	http_add_header (ctx, name, (const char *) header->value, vec_len (header->value));
+      else
+	http_add_custom_header (ctx, (const char *) header->name, vec_len (header->name),
+				(const char *) header->value, vec_len (header->value));
+    }
+}
+
 static inline void
 hc_msg_set_offsets (http_msg_t *msg)
 {
@@ -415,7 +433,6 @@ hc_session_connected_callback (u32 app_index, u32 ho_index, session_t *s,
   hc_main_t *hcm = &hc_main;
   hc_worker_t *wrk;
   hc_session_t *hc_session, *ho_session;
-  hc_http_header_t *header;
   http_version_t http_version;
   u8 *f = 0;
   u32 s_index;
@@ -497,11 +514,7 @@ hc_session_connected_callback (u32 app_index, u32 ho_index, session_t *s,
       else
 	http_add_header (&wrk->req_headers, HTTP_HEADER_ACCEPT, "*", 1);
 
-      vec_foreach (header, hcm->custom_header)
-	http_add_custom_header (&wrk->req_headers, (const char *) header->name,
-				vec_len (header->name),
-				(const char *) header->value,
-				vec_len (header->value));
+      hc_add_custom_headers (hcm, &wrk->req_headers);
 
       wrk->msg.method_type = hcm->req_method;
       if (hc_req_method_has_body (hcm->req_method) &&
@@ -659,18 +672,13 @@ hc_redirect (session_t *s, hc_worker_t *wrk, hc_session_t *hc_session,
   if (hcm->req_method == HTTP_REQ_POST &&
       (sc >= HTTP_STATUS_MOVED && sc <= HTTP_STATUS_SEE_OTHER))
     {
-      hc_http_header_t *header;
       hcm->req_method = HTTP_REQ_GET;
       vec_reset_length (hcm->data);
       wrk->msg.data.body_len = 0;
 
       http_truncate_headers_list (&wrk->req_headers);
       http_add_header (&wrk->req_headers, HTTP_HEADER_ACCEPT, "*", 1);
-      vec_foreach (header, hcm->custom_header)
-	http_add_custom_header (&wrk->req_headers, (const char *) header->name,
-				vec_len (header->name),
-				(const char *) header->value,
-				vec_len (header->value));
+      hc_add_custom_headers (hcm, &wrk->req_headers);
     }
   rv = http_parse_from_location_header (location_header, &http_location);
   if (!rv && http_location.uri_type == HTTP_URI_TYPE_ABSOLUTE &&

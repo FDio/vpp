@@ -1254,6 +1254,42 @@ http_get_app_msg (http_ctx_t *req, http_msg_t *msg, u8 peek)
   ASSERT (rv == sizeof (*msg));
 }
 
+/**
+ * Take a request's authority from the app's Host header, if it added one.
+ *
+ * @param app_headers App header list.
+ * @param len Length of the app header list.
+ * @param authority Authority, left unchanged if the app added no Host header.
+ * @param authority_len Authority length.
+ */
+always_inline void
+http_req_app_authority (u8 *app_headers, u32 len, u8 **authority, u32 *authority_len)
+{
+  u8 *end = app_headers + len;
+
+  while (app_headers < end)
+    {
+      http_app_header_name_t *name = (http_app_header_name_t *) app_headers;
+      if (name->flags & HTTP_FIELD_LINE_F_CUSTOM_NAME)
+	{
+	  http_custom_token_t *value;
+	  app_headers += sizeof (http_custom_token_t) + name->len;
+	  value = (http_custom_token_t *) app_headers;
+	  app_headers += sizeof (http_custom_token_t) + value->len;
+	  continue;
+	}
+
+      http_app_header_t *header = (http_app_header_t *) app_headers;
+      if (header->name.name == HTTP_HEADER_HOST)
+	{
+	  *authority = header->value.token;
+	  *authority_len = header->value.len;
+	  return;
+	}
+      app_headers += sizeof (http_app_header_t) + header->value.len;
+    }
+}
+
 typedef struct
 {
   u8 *host;
