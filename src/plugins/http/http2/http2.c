@@ -2241,7 +2241,7 @@ http2_req_state_wait_transport_reply (http_ctx_t *hc, http_ctx_t *req, transport
   svm_fifo_seg_t segs[2] = { { (u8 *) &msg, sizeof (msg) },
 			     { wrk->header_list, req->control_data_len } };
   HTTP_DBG (3, "%U", format_http_bytes, wrk->header_list, (uword) req->control_data_len);
-  http_io_as_write_segs (req, segs, 2);
+  http_io_as_write_segs (req, segs, 2, 0);
   req->req_flags |= HTTP_REQ_F_RX_HEADERS_RECEIVED;
   if (http_req_state_is_udp_tunnel (new_state))
     req->capsule_rx = (http_capsule_rx_ctx_t) {};
@@ -2438,7 +2438,7 @@ http2_req_state_wait_transport_method (http_ctx_t *hc, http_ctx_t *req, transpor
   svm_fifo_seg_t segs[2] = { { (u8 *) &msg, sizeof (msg) },
 			     { wrk->header_list, req->control_data_len } };
   HTTP_DBG (3, "%U", format_http_bytes, wrk->header_list, (uword) req->control_data_len);
-  http_io_as_write_segs (req, segs, 2);
+  http_io_as_write_segs (req, segs, 2, 0);
   if (new_state == HTTP_REQ_STATE_WAIT_APP_REPLY)
     http2_req_wait_app_reply (req);
   else

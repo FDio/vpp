@@ -1489,7 +1489,7 @@ http3_req_state_wait_transport_method (http_ctx_t *stream, http_ctx_t *req,
   svm_fifo_seg_t segs[2] = { { (u8 *) &msg, sizeof (msg) },
 			     { wrk->header_list, req->control_data_len } };
   HTTP_DBG (3, "%U", format_http_bytes, wrk->header_list, (uword) req->control_data_len);
-  http_io_as_write_segs (req, segs, 2);
+  http_io_as_write_segs (req, segs, 2, 0);
   http_req_state_change (req, new_state);
   req->req_flags |= HTTP_REQ_F_RX_HEADERS_RECEIVED;
   req->fh.length = 0;
@@ -1669,7 +1669,7 @@ http3_req_state_wait_transport_reply (http_ctx_t *stream, http_ctx_t *req,
   svm_fifo_seg_t segs[2] = { { (u8 *) &msg, sizeof (msg) },
 			     { wrk->header_list, req->control_data_len } };
   HTTP_DBG (3, "%U", format_http_bytes, wrk->header_list, (uword) req->control_data_len);
-  http_io_as_write_segs (req, segs, 2);
+  http_io_as_write_segs (req, segs, 2, 0);
   http_req_state_change (req, new_state);
   if (http_req_state_is_udp_tunnel (new_state))
     {
@@ -1749,7 +1749,7 @@ http3_req_state_transport_io_more_streaming_data (http_ctx_t *stream, http_ctx_t
     }
 
   http_io_ts_read_segs (stream, segs, &n_segs, clib_min (max_deq, max_enq));
-  n_written = http_io_as_write_segs (req, segs, n_segs);
+  n_written = http_io_as_write_segs (req, segs, n_segs, 0);
   http_body_stat_add (stream, HTTP_STAT_RECEIVED, HTTP_BODY_STAT_BYTES, n_written);
   req->fh.length -= n_written;
   http_io_ts_drain (stream, n_written);
@@ -1801,7 +1801,7 @@ http3_req_state_transport_io_more_data (http_ctx_t *stream, http_ctx_t *req,
     }
 
   http_io_ts_read_segs (stream, segs, &n_segs, clib_min (max_deq, max_enq));
-  n_written = http_io_as_write_segs (req, segs, n_segs);
+  n_written = http_io_as_write_segs (req, segs, n_segs, 0);
   http_body_stat_add (stream, HTTP_STAT_RECEIVED, HTTP_BODY_STAT_BYTES, n_written);
   ASSERT (req->fh.length >= n_written);
   req->to_recv -= n_written;
@@ -1871,7 +1871,7 @@ http3_req_state_tunnel_rx (http_ctx_t *stream, http_ctx_t *req, transport_send_p
       return HTTP_SM_STOP;
     }
   http_io_ts_read_segs (stream, segs, &n_segs, clib_min (max_deq, max_enq));
-  n_written = http_io_as_write_segs (req, segs, n_segs);
+  n_written = http_io_as_write_segs (req, segs, n_segs, 0);
   ASSERT (req->fh.length >= n_written);
   req->fh.length -= n_written;
   http_io_ts_drain (stream, n_written);

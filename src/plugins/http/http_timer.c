@@ -49,6 +49,16 @@ http_conn_timer_start (http_ctx_t *hc)
 
   f64 now = vlib_time_now (wrk->vm);
   bool first_timer = !http_timer_has_work (wrk);
+  u32 timeout = hc->hc_timeout;
+  if (PREDICT_FALSE (hc->rx_headers_blocked))
+    timeout = clib_min (timeout, HTTP_RX_HEADER_TIMEOUT);
+  else if (PREDICT_FALSE (http_conn_rx_fifo_blocked (hc) && !hc->is_draining))
+    {
+      f64 remaining = hc->http1_rx_fifo_retry_deadline - now;
+      timeout = clib_min (hc->http1_rx_fifo_retry_delay, clib_max (ceil (remaining), 1.0));
+      hc->http1_rx_fifo_retry_delay =
+	clib_min (2ULL * hc->http1_rx_fifo_retry_delay, hc->hc_timeout);
+    }
   if (hc->timer_expiry_slot)
     http_conn_timer_cancel_expiry (wrk, hc);
   if (!wrk->n_timers)
@@ -59,8 +69,8 @@ http_conn_timer_start (http_ctx_t *hc)
       tw->last_run_time = last_tick == 0.0 ? DBL_MIN : last_tick;
       tw->next_run_time = last_tick + tw->timer_interval;
     }
-  hc->timer_handle = tw_timer_start_1t_3w_1024sl_ov (
-    tw, hc->hc_hc_index, 0, http_conn_timer_interval (tw, hc->hc_timeout, now));
+  hc->timer_handle = tw_timer_start_1t_3w_1024sl_ov (tw, hc->hc_hc_index, 0,
+						     http_conn_timer_interval (tw, timeout, now));
   wrk->n_timers++;
   if (first_timer)
     session_register_update_time_fn_w_thread (http_timer_update_time, 1, thread_index);

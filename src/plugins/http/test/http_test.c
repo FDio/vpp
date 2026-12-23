@@ -5877,6 +5877,936 @@ http_test_http1_reply_close (vlib_main_t *vm)
 					   true);
 }
 
+static u32
+http_test_take_session_event (session_worker_t *wrk, session_evt_type_t type, u32 session_index,
+			      session_event_t *event)
+{
+  svm_msg_q_t *mq = wrk->vpp_event_queue;
+  svm_msg_q_msg_t msg, *saved = 0, *saved_msg;
+  session_event_t *evt;
+  u32 count = svm_msg_q_size (mq), found = 0;
+
+  /* Leave unrelated messages intact, including their ring storage. */
+  for (u32 i = 0; i < count; i++)
+    {
+      svm_msg_q_sub_raw (mq, &msg);
+      evt = svm_msg_q_msg_data (mq, &msg);
+      if (evt->event_type == type &&
+	  (type == SESSION_CTRL_EVT_RPC ?
+	     pointer_to_uword (evt->rpc_args.arg) ==
+	       session_make_handle (session_index, wrk->vm->thread_index) :
+	     evt->session_index == session_index))
+	{
+	  found++;
+	  if (event)
+	    *event = *evt;
+	  svm_msg_q_free_msg (mq, &msg);
+	}
+      else
+	vec_add1 (saved, msg);
+    }
+  vec_foreach (saved_msg, saved)
+    svm_msg_q_add (mq, saved_msg, 0 /* nowait */);
+  vec_free (saved);
+  return found;
+}
+
+typedef enum
+{
+  HTTP_TEST_H1_HEADER_RPC,
+  HTTP_TEST_H1_HEADER_DEADLINE,
+  HTTP_TEST_H1_HEADER_TIMEOUT,
+  HTTP_TEST_H1_KEEPALIVE_HEADER_TIMEOUT,
+  HTTP_TEST_H1_HEADER_EOF,
+  HTTP_TEST_H1_KEEPALIVE_HEADER_EOF,
+  HTTP_TEST_H1_HEADER_WORKER_DETACH,
+  HTTP_TEST_H1_INITIAL_BODY,
+} http_test_h1_header_retry_t;
+
+static bool
+http_test_dispatch_http_timer (http_worker_t *wrk, app_worker_t *app_wrk,
+			       session_update_time_fn tick, u32 elapsed)
+{
+  vlib_main_t *vm = wrk->vm;
+  clib_thread_index_t ti = vm->thread_index;
+  f64 now = wrk->timer_wheel.last_run_time + elapsed;
+  tick (now, ti);
+  if (!HTTP_TEST_I (wrk->n_pending_timers == 1, "HTTP timer expires"))
+    return false;
+  wrk->timer_dispatch_loop = vm->main_loop_count - 1;
+  tick (now, ti);
+  if (wrk->timer_dispatch_queued)
+    {
+      session_event_t event;
+      clib_fifo_sub1 (app_wrk->wrk_evts[ti], event);
+      if (!HTTP_TEST_I (event.event_type == SESSION_CTRL_EVT_RPC,
+			"Timer dispatch runs on the HTTP worker"))
+	return false;
+      ((void (*) (void *)) event.rpc_args.fp) (event.rpc_args.arg);
+    }
+  return true;
+}
+
+static svm_fifo_t **
+http_test_hold_fifo_chunks (fifo_segment_t *fs)
+{
+  svm_fifo_t *fifo, **held_fifos = 0;
+
+  while ((fifo = fifo_segment_alloc_fifo_w_slice (fs, 0, FIFO_SEGMENT_MIN_FIFO_SIZE,
+						  FIFO_SEGMENT_TX_FIFO)))
+    vec_add1 (held_fifos, fifo);
+  return held_fifos;
+}
+
+static svm_msg_q_shared_t *
+http_test_init_session_event_queue (svm_msg_q_t *mq, const svm_msg_q_t *worker_mq)
+{
+  svm_msg_q_ring_cfg_t rings[SESSION_MQ_N_RINGS];
+  for (u32 i = 0; i < ARRAY_LEN (rings); i++)
+    rings[i] = (svm_msg_q_ring_cfg_t) {
+      .nitems = worker_mq->rings[i].nitems,
+      .elsize = worker_mq->rings[i].elsize,
+    };
+  svm_msg_q_cfg_t cfg = {
+    .q_nitems = worker_mq->q.shr->maxsize,
+    .n_rings = ARRAY_LEN (rings),
+    .ring_cfgs = rings,
+  };
+  svm_msg_q_shared_t *storage = svm_msg_q_alloc (&cfg);
+  if (storage)
+    svm_msg_q_attach (mq, storage);
+  return storage;
+}
+
+static bool
+http_test_take_header_retry (svm_msg_q_t *mq, session_t *ts, session_event_t *event)
+{
+  if (svm_msg_q_size (mq) != 1)
+    return false;
+
+  svm_msg_q_msg_t msg;
+  svm_msg_q_sub_raw (mq, &msg);
+  *event = *(session_event_t *) svm_msg_q_msg_data (mq, &msg);
+  svm_msg_q_free_msg (mq, &msg);
+  return event->event_type == SESSION_CTRL_EVT_RPC &&
+	 pointer_to_uword (event->rpc_args.arg) == session_handle (ts);
+}
+
+static int
+http_test_http1_message_rx_retry (vlib_main_t *vm, http_test_h1_header_retry_t test, bool is_reply,
+				  bool expect_continue)
+{
+  static const u8 interim[] = "HTTP/1.1 100 Continue\r\n\r\n";
+  const u32 interim_len = expect_continue ? sizeof (interim) - 1 : 0;
+  const u32 ti = vm->thread_index, fragment_len = expect_continue ? 0 : 2048, chunk_len = 4096;
+  const bool has_body = test == HTTP_TEST_H1_INITIAL_BODY;
+  const bool is_head = is_reply && test == HTTP_TEST_H1_HEADER_RPC;
+  const bool long_target = !is_reply && test == HTTP_TEST_H1_HEADER_RPC;
+  const bool fragmented = test == HTTP_TEST_H1_HEADER_RPC || test == HTTP_TEST_H1_HEADER_EOF;
+  const bool keepalive =
+    test == HTTP_TEST_H1_KEEPALIVE_HEADER_TIMEOUT || test == HTTP_TEST_H1_KEEPALIVE_HEADER_EOF;
+  const bool times_out =
+    test == HTTP_TEST_H1_HEADER_TIMEOUT || test == HTTP_TEST_H1_KEEPALIVE_HEADER_TIMEOUT;
+  const char *prefix;
+  if (is_reply)
+    prefix = has_body || is_head ? "HTTP/1.1 200 OK\r\nContent-Length: 512\r\nX-Pad: " :
+				   "HTTP/1.1 200 OK\r\nX-Pad: ";
+  else if (long_target)
+    prefix = "GET /";
+  else
+    prefix = has_body ? "POST /echo HTTP/1.1\r\nHost: test\r\nContent-Length: 512\r\nX-Pad: " :
+			"GET / HTTP/1.1\r\nHost: test\r\nX-Pad: ";
+  http_msg_t msg;
+  const u32 header_len = has_body ? chunk_len - sizeof (msg) : chunk_len + 128;
+  const u32 body_len = has_body ? 512 : 0;
+  u8 wire[8192], received[sizeof (wire)];
+  http_main_t *hm = vlib_get_plugin_symbol ("http_plugin.so", "http_main");
+  fifo_segment_main_t fsm = {};
+  fifo_segment_create_args_t args = {
+    .segment_type = SSVM_SEGMENT_PRIVATE,
+    .segment_size = 1 << 20,
+    .segment_name = "http1-message-rx-retry",
+  };
+  svm_fifo_t *app_rx, *transport_rx, *transport_tx = 0, **held_fifos = 0, **fifo;
+  http_listener_metadata_t listener_metadata = { .refcnt = 2 };
+  int result = 1;
+
+#define MESSAGE_RX_TEST(cond, message)                                                             \
+  do                                                                                               \
+    {                                                                                              \
+      if (!HTTP_TEST_I ((cond), message))                                                          \
+	goto done;                                                                                 \
+    }                                                                                              \
+  while (0)
+
+  HTTP_TEST (hm && hm->app_index != APP_INVALID_INDEX, "HTTP transport is enabled");
+  http_worker_t *wrk = &hm->wrk[ti];
+  HTTP_TEST (!wrk->n_timers && !wrk->n_pending_timers && !wrk->timer_dispatch_queued,
+	     "Timer fixture can advance the worker clock in isolation");
+  fifo_segment_main_init (&fsm, 0);
+  HTTP_TEST (!fifo_segment_create (&fsm, &args), "Message retry segment allocated");
+  fifo_segment_t *fs = fifo_segment_get_segment (&fsm, args.new_segment_indices[0]);
+  app_rx = fifo_segment_alloc_fifo_w_slice (fs, 0, chunk_len, FIFO_SEGMENT_RX_FIFO);
+  transport_rx = fifo_segment_alloc_fifo_w_slice (fs, 0, sizeof (wire), FIFO_SEGMENT_RX_FIFO);
+  if (!HTTP_TEST_I (app_rx && transport_rx, "Message retry FIFOs allocated"))
+    goto free_fifos;
+  if (long_target)
+    {
+      transport_tx = fifo_segment_alloc_fifo_w_slice (fs, 0, chunk_len, FIFO_SEGMENT_TX_FIFO);
+      if (!HTTP_TEST_I (transport_tx != 0, "Transport FIFO allocated for a possible error reply"))
+	goto free_fifos;
+    }
+  svm_fifo_set_size (app_rx, 16 << 10);
+  clib_memset (wire, 'a', header_len);
+  clib_memcpy_fast (wire, prefix, strlen (prefix));
+  const char *suffix = long_target ? " HTTP/1.1\r\nHost: test\r\n\r\n" : "\r\n\r\n";
+  clib_memcpy_fast (wire + header_len - strlen (suffix), suffix, strlen (suffix));
+  for (u32 i = 0; i < body_len; i++)
+    wire[header_len + i] = i;
+
+  application_t *app = application_get (hm->app_index);
+  app_worker_t *app_wrk = application_get_default_worker (app);
+  session_worker_t *swrk = session_main_get_worker (ti);
+  svm_msg_q_t *saved_mq = swrk->vpp_event_queue, test_mq = {};
+  svm_msg_q_shared_t *mq_storage = http_test_init_session_event_queue (&test_mq, saved_mq);
+  if (!HTTP_TEST_I (mq_storage != 0, "Private session event queue allocated"))
+    goto free_fifos;
+
+  vlib_worker_thread_barrier_sync (vm);
+  /* Capture fixture events without consuming any pending worker messages. */
+  swrk->vpp_event_queue = &test_mq;
+  u32 listener_index = session_alloc (ti)->session_index;
+  u32 as_index = session_alloc (ti)->session_index;
+  session_t *ts = session_alloc (ti);
+  session_t *as = session_get (as_index, ti);
+  session_t *listener = session_get (listener_index, ti);
+  listener->session_state = SESSION_STATE_LISTENING;
+  as->app_wrk_index = ts->app_wrk_index = app_wrk->wrk_index;
+  as->session_type = session_type_from_proto_and_ip (TRANSPORT_PROTO_HTTP, 1);
+  as->session_state = is_reply || keepalive ? SESSION_STATE_READY : SESSION_STATE_ACCEPTING;
+  as->listener_handle = session_handle (listener);
+  as->rx_fifo = app_rx;
+  ts->session_type = session_type_from_proto_and_ip (TRANSPORT_PROTO_TCP, 1);
+  ts->session_state = SESSION_STATE_READY;
+  ts->rx_fifo = transport_rx;
+  ts->tx_fifo = transport_tx;
+  tcp_connection_t *tc = tcp_connection_alloc (ti);
+  ts->connection_index = tc->c_c_index;
+  tc->c_s_index = ts->session_index;
+  tc->c_proto = TRANSPORT_PROTO_TCP;
+
+  http_ctx_t *hc, *req;
+  pool_get_aligned_zero (wrk->ctx_pool, hc, CLIB_CACHE_LINE_BYTES);
+  http_conn_handle_t handle = { .version = HTTP_VERSION_1, .conn_index = hc - wrk->ctx_pool };
+  pool_get_aligned_zero (wrk->ctx_pool, req, CLIB_CACHE_LINE_BYTES);
+  http_req_handle_t req_handle = { .version = HTTP_VERSION_1, .req_index = req - wrk->ctx_pool };
+  hc = pool_elt_at_index (wrk->ctx_pool, handle.conn_index);
+  hc->hc_hc_index = handle.conn_index;
+  hc->hc_parent_req_index = req_handle.req_index;
+  hc->hc_tc_session_handle = session_handle (ts);
+  hc->hc_pa_session_handle = session_handle (as);
+  hc->hc_listener_metadata = &listener_metadata;
+  /* The long request fits in the actual FIFO even though it exceeds the configured size. */
+  hc->hc_app_rx_fifo_size = long_target ? chunk_len : svm_fifo_size (app_rx);
+  hc->hc_timeout = HTTP_CONN_TIMEOUT;
+  hc->c_thread_index = ti;
+  hc->version = HTTP_VERSION_1;
+  hc->state = HTTP_CONN_STATE_ESTABLISHED;
+  hc->flags = HTTP_CONN_F_HAS_REQUEST;
+  if (!is_reply)
+    hc->flags |= HTTP_CONN_F_IS_SERVER;
+  hc->timer_handle = HTTP_TIMER_HANDLE_INVALID;
+  ts->opaque = handle.as_u32;
+  as->connection_index = req->hr_req_handle = req_handle.as_u32;
+  req->hr_hc_index = hc->hc_hc_index;
+  req->c_s_index = as_index;
+  req->c_thread_index = ti;
+  req->req_state =
+    is_reply ? HTTP_REQ_STATE_WAIT_TRANSPORT_REPLY : HTTP_REQ_STATE_WAIT_TRANSPORT_METHOD;
+  req->method = is_head ? HTTP_REQ_HEAD : HTTP_REQ_GET;
+
+  session_event_t *saved_events = app_wrk->wrk_evts[ti], event;
+  u8 was_pending = clib_bitmap_get (swrk->app_wrks_pending_ntf, app_wrk->wrk_index);
+  app_wrk->wrk_evts[ti] = 0;
+  http_wrk_stats_t saved_stats = wrk->stats;
+  u64 *pressure = wrk->stats.backpressure[HTTP_VERSION_1];
+  u64 egrow = pressure[HTTP_BACKPRESSURE_STAT_AS_FIFO_EGROW];
+  u64 *responses = &wrk->stats.messages[HTTP_VERSION_1][HTTP_MESSAGE_STAT_RESPONSES_RECEIVED_2XX];
+  u64 *informational =
+    &wrk->stats.messages[HTTP_VERSION_1][HTTP_MESSAGE_STAT_RESPONSES_RECEIVED_1XX];
+  u64 replies_received = *responses;
+  u64 informational_received = *informational;
+  u32 n_time_fns = vec_len (swrk->update_time_fns);
+  u32 remaining = header_len + body_len - fragment_len - fragmented;
+
+  if (test == HTTP_TEST_H1_KEEPALIVE_HEADER_EOF)
+    {
+      MESSAGE_RX_TEST (svm_fifo_enqueue (transport_rx, 2, (const u8 *) "GE") == 2,
+		       "The next request starts with a partial method");
+      app->cb_fns.builtin_app_rx_callback (ts);
+      MESSAGE_RX_TEST (svm_fifo_max_dequeue_cons (transport_rx) == 2 &&
+			 !clib_fifo_elts (app_wrk->wrk_evts[ti]),
+		       "The partial method remains buffered before FIN");
+      ts->session_state = SESSION_STATE_TRANSPORT_CLOSING;
+      app->cb_fns.session_disconnect_callback (ts);
+      MESSAGE_RX_TEST (!svm_fifo_max_dequeue_cons (transport_rx) &&
+			 !svm_fifo_max_dequeue_cons (app_rx) &&
+			 clib_fifo_elts (app_wrk->wrk_evts[ti]) == 1,
+		       "FIN discards the truncated keep-alive request and queues one app event");
+      clib_fifo_sub1 (app_wrk->wrk_evts[ti], event);
+      MESSAGE_RX_TEST (event.event_type == SESSION_CTRL_EVT_DISCONNECTED &&
+			 event.session_index == as_index,
+		       "The accepted app session receives the disconnect");
+      result = 0;
+      goto done;
+    }
+
+  if (expect_continue)
+    {
+      /* Simulate a reused, empty FIFO with too little backing for a new record. */
+      u32 earlier_len = chunk_len - sizeof (msg) + 1;
+      svm_fifo_enqueue_nocopy (app_rx, earlier_len);
+      MESSAGE_RX_TEST (svm_fifo_dequeue_drop (app_rx, earlier_len) == earlier_len &&
+			 svm_fifo_enqueue (transport_rx, interim_len, interim) == interim_len,
+		       "100 buffered with room for its record only after app FIFO growth");
+      req->req_flags |= HTTP_REQ_F_TX_EXPECT_CONTINUE;
+    }
+  else
+    {
+      MESSAGE_RX_TEST (svm_fifo_enqueue (transport_rx, fragment_len, wire) == fragment_len,
+		       "First header fragment buffered");
+      /* Install the fixture's pending session instead of allocating one from the listener. */
+      app->cb_fns.builtin_app_rx_callback (ts);
+      if (!is_reply && !keepalive)
+	hc->flags |= HTTP_CONN_F_NO_APP_SESSION;
+      MESSAGE_RX_TEST (req->http1_rx_staged_len == fragment_len &&
+			 !svm_fifo_max_dequeue_cons (app_rx) &&
+			 !svm_fifo_max_dequeue_cons (transport_rx),
+		       "First fragment staged without publication");
+    }
+  MESSAGE_RX_TEST (svm_fifo_enqueue (transport_rx, remaining, wire + fragment_len) == remaining,
+		   "Remaining message data buffered");
+  held_fifos = http_test_hold_fifo_chunks (fs);
+  MESSAGE_RX_TEST (vec_len (held_fifos), "FIFO segment exhausted by held chunks");
+
+  app->cb_fns.builtin_app_rx_callback (ts);
+  MESSAGE_RX_TEST (pressure[HTTP_BACKPRESSURE_STAT_AS_FIFO_EGROW] == egrow + 1,
+		   "RX reports an app FIFO growth failure");
+  if (!has_body)
+    {
+      MESSAGE_RX_TEST (
+	hc->rx_headers_blocked && hc->timer_handle != HTTP_TIMER_HANDLE_INVALID &&
+	  req->http1_rx_staged_len == fragment_len &&
+	  svm_fifo_max_dequeue_cons (transport_rx) == interim_len + remaining &&
+	  !svm_fifo_max_dequeue_cons (app_rx) && !clib_fifo_elts (app_wrk->wrk_evts[ti]) &&
+	  *responses == replies_received && *informational == informational_received &&
+	  !(req->req_flags & HTTP_REQ_F_RX_CONTINUE_REPORTED),
+	"Header growth failure leaves the message unpublished with a deadline");
+      MESSAGE_RX_TEST (http_test_take_header_retry (&test_mq, ts, &event),
+		       "Header pressure queues one forced RPC on the transport worker");
+      if (test == HTTP_TEST_H1_HEADER_WORKER_DETACH)
+	{
+	  /* Detach leaves the shared listener running while the app close is queued. */
+	  as->session_state = SESSION_STATE_CLOSING;
+	  as->flags |= SESSION_F_APP_CLOSED;
+	  as->app_wrk_index = APP_INVALID_INDEX;
+	  fifo_segment_free_fifo (fs, vec_pop (held_fifos));
+	  ((void (*) (void *)) event.rpc_args.fp) (event.rpc_args.arg);
+	  MESSAGE_RX_TEST (
+	    hc->rx_headers_blocked && !req->http1_header_retry_pending &&
+	      svm_fifo_max_dequeue_cons (transport_rx) == remaining &&
+	      !svm_fifo_max_dequeue_cons (app_rx) && !clib_fifo_elts (app_wrk->wrk_evts[ti]),
+	    "The RPC skips a detached worker even after FIFO memory becomes available");
+	  ts->flags |= SESSION_F_APP_CLOSED; /* The fixture owns transport cleanup. */
+	  session_update_time_fn tick = swrk->update_time_fns[n_time_fns];
+	  if (!http_test_dispatch_http_timer (wrk, app_wrk, tick, HTTP_RX_HEADER_TIMEOUT + 1))
+	    goto done;
+	  MESSAGE_RX_TEST (hc->state == HTTP_CONN_STATE_CLOSED &&
+			     !clib_fifo_elts (app_wrk->wrk_evts[ti]) &&
+			     !svm_fifo_max_dequeue_cons (app_rx),
+			   "The deadline closes without delivering headers to the detached worker");
+	  result = 0;
+	  goto done;
+	}
+      if (test == HTTP_TEST_H1_HEADER_EOF)
+	{
+	  ts->flags |= SESSION_F_APP_CLOSED; /* The fixture owns transport cleanup. */
+	  ts->session_state = SESSION_STATE_TRANSPORT_CLOSING;
+	  app->cb_fns.session_disconnect_callback (ts);
+	  ((void (*) (void *)) event.rpc_args.fp) (event.rpc_args.arg);
+	  MESSAGE_RX_TEST (hc->state == HTTP_CONN_STATE_CLOSED && !hc->rx_headers_blocked &&
+			     pressure[HTTP_BACKPRESSURE_STAT_AS_FIFO_EGROW] == egrow + 1 &&
+			     !svm_fifo_max_dequeue_cons (transport_rx) &&
+			     clib_fifo_elts (app_wrk->wrk_evts[ti]) == (is_reply ? 2 : 0),
+			   "FIN closes a truncated message and cancels its pending retry");
+	  result = 0;
+	  goto done;
+	}
+      if (fragmented)
+	fifo_segment_free_fifo (fs, vec_pop (held_fifos));
+      ((void (*) (void *)) event.rpc_args.fp) (event.rpc_args.arg);
+      MESSAGE_RX_TEST (!svm_msg_q_size (&test_mq), "Forced RPC does not requeue itself");
+      if (fragmented)
+	{
+	  MESSAGE_RX_TEST (!hc->rx_headers_blocked && req->http1_rx_staged_len == header_len - 1 &&
+			     !svm_fifo_max_dequeue_cons (app_rx) &&
+			     svm_fifo_enqueue (transport_rx, 1, wire + header_len - 1) == 1,
+			   "RPC resumes fragmented staging and restores the idle timer");
+	  app->cb_fns.builtin_app_rx_callback (ts);
+	}
+      else
+	{
+	  MESSAGE_RX_TEST (pressure[HTTP_BACKPRESSURE_STAT_AS_FIFO_EGROW] == egrow + 2 &&
+			     hc->rx_headers_blocked &&
+			     vec_len (swrk->update_time_fns) == n_time_fns + 1,
+			   "Persistent pressure leaves the deadline armed after the RPC");
+	  if (test == HTTP_TEST_H1_HEADER_DEADLINE)
+	    fifo_segment_free_fifo (fs, vec_pop (held_fifos));
+	  else
+	    ts->flags |= SESSION_F_APP_CLOSED; /* The fixture owns transport cleanup. */
+
+	  session_update_time_fn tick = swrk->update_time_fns[n_time_fns];
+	  if (!http_test_dispatch_http_timer (wrk, app_wrk, tick, HTTP_RX_HEADER_TIMEOUT + 1))
+	    goto done;
+	  if (times_out)
+	    {
+	      u32 expected_events = is_reply || keepalive ? 2 : 0;
+	      MESSAGE_RX_TEST (hc->state == HTTP_CONN_STATE_CLOSED &&
+				 pressure[HTTP_BACKPRESSURE_STAT_AS_FIFO_EGROW] == egrow + 3 &&
+				 hc->timer_handle == HTTP_TIMER_HANDLE_INVALID &&
+				 !svm_fifo_max_dequeue_cons (app_rx) &&
+				 clib_fifo_elts (app_wrk->wrk_evts[ti]) == expected_events,
+			       "Final failed attempt closes without publishing the message");
+	      if (keepalive)
+		{
+		  clib_fifo_sub1 (app_wrk->wrk_evts[ti], event);
+		  MESSAGE_RX_TEST (event.event_type == SESSION_CTRL_EVT_DISCONNECTED &&
+				     as->session_state == SESSION_STATE_TRANSPORT_CLOSED,
+				   "Header timeout notifies the accepted keep-alive session");
+		}
+	      result = 0;
+	      goto done;
+	    }
+	  MESSAGE_RX_TEST (hc->state == HTTP_CONN_STATE_ESTABLISHED &&
+			     hc->timer_handle != HTTP_TIMER_HANDLE_INVALID,
+			   "Final attempt recovers the blocked message and rearms the timer");
+	  if (expect_continue)
+	    {
+	      MESSAGE_RX_TEST (
+		hc->rx_headers_blocked && req->status_code == HTTP_STATUS_OK &&
+		  (req->req_flags & HTTP_REQ_F_RX_CONTINUE_REPORTED) &&
+		  *informational == informational_received + 1 && *responses == replies_received &&
+		  svm_fifo_dequeue (app_rx, sizeof (msg), (u8 *) &msg) == sizeof (msg) &&
+		  msg.type == HTTP_MSG_REPLY && msg.code == HTTP_STATUS_CONTINUE && !msg.data.len &&
+		  !svm_fifo_max_dequeue_cons (app_rx) &&
+		  svm_fifo_max_dequeue_cons (transport_rx) == remaining,
+		"100 publishes once at its deadline and the buffered final reply awaits growth");
+	      MESSAGE_RX_TEST (http_test_take_header_retry (&test_mq, ts, &event),
+			       "Final reply gets its own forced RPC and deadline");
+	      fifo_segment_free_fifo (fs, vec_pop (held_fifos));
+	      ((void (*) (void *)) event.rpc_args.fp) (event.rpc_args.arg);
+	    }
+	}
+    }
+
+  /* The fixture's app worker also queues RX events for the transport session. */
+  u32 app_rx_events = 0;
+  session_event_t *evt;
+  clib_fifo_foreach (evt, app_wrk->wrk_evts[ti], ({
+		       if (evt->event_type == SESSION_IO_EVT_RX && evt->session_index == as_index)
+			 app_rx_events++;
+		     }));
+  MESSAGE_RX_TEST (
+    !(hc->flags & HTTP_CONN_F_NO_APP_SESSION) && !hc->rx_headers_blocked && app_rx_events == 1 &&
+      (is_reply || clib_fifo_elts (app_wrk->wrk_evts[ti]) == 2) &&
+      svm_fifo_dequeue (app_rx, sizeof (msg), (u8 *) &msg) == sizeof (msg) &&
+      msg.type == (is_reply ? HTTP_MSG_REPLY : HTTP_MSG_REQUEST) &&
+      (!is_reply || msg.code == HTTP_STATUS_OK) && msg.data.len == header_len &&
+      msg.data.body_len == (is_head ? 512 : body_len) &&
+      svm_fifo_dequeue (app_rx, header_len, received) == header_len &&
+      !memcmp (wire, received, header_len) && *responses == replies_received + is_reply &&
+      *informational == informational_received + expect_continue,
+    "Headers publish intact with one RX event and replies are counted once");
+  if (has_body)
+    {
+      MESSAGE_RX_TEST (
+	req->req_state == HTTP_REQ_STATE_TRANSPORT_IO_MORE_DATA && req->to_recv == body_len &&
+	  svm_fifo_needs_deq_ntf (app_rx, header_len) &&
+	  svm_fifo_max_dequeue_cons (transport_rx) == body_len,
+	"Initial body growth failure leaves payload for normal RX after app dequeue");
+      fifo_segment_free_fifo (fs, vec_pop (held_fifos));
+      svm_fifo_clear_deq_ntf (app_rx);
+      as->session_state = SESSION_STATE_READY;
+      transport_app_rx_evt (TRANSPORT_PROTO_HTTP, as->connection_index, ti);
+      MESSAGE_RX_TEST (!req->to_recv && svm_fifo_dequeue (app_rx, body_len, received) == body_len &&
+			 !memcmp (wire + header_len, received, body_len),
+		       "App dequeue resumes the initial body without losing payload");
+    }
+  MESSAGE_RX_TEST (
+    req->req_state == (is_reply ? HTTP_REQ_STATE_WAIT_APP_METHOD : HTTP_REQ_STATE_WAIT_APP_REPLY) &&
+      !svm_fifo_max_dequeue_cons (transport_rx) && !svm_fifo_max_dequeue_cons (app_rx),
+    "Message completes and advances to the next app state");
+  result = 0;
+
+done:
+  if (transport_tx)
+    {
+      session_evt_elt_t *elt, *head = clib_llist_elt (swrk->event_elts, swrk->ctrl_head);
+      clib_llist_foreach_safe (swrk->event_elts, evt_list, head, elt, ({
+				 if (elt->evt.event_type == SESSION_CTRL_EVT_HALF_CLOSE &&
+				     elt->evt.session_handle == session_handle (ts))
+				   {
+				     clib_llist_remove (swrk->event_elts, evt_list, elt);
+				     clib_llist_put (swrk->event_elts, elt);
+				   }
+			       }));
+    }
+  hc->flags &= ~HTTP_CONN_F_HAS_REQUEST;
+  app->cb_fns.session_cleanup_callback (ts, SESSION_CLEANUP_SESSION);
+  clib_fifo_free (app_wrk->wrk_evts[ti]);
+  app_wrk->wrk_evts[ti] = saved_events;
+  swrk->app_wrks_pending_ntf =
+    clib_bitmap_set (swrk->app_wrks_pending_ntf, app_wrk->wrk_index, was_pending);
+  wrk->stats = saved_stats;
+  vec_free (req->headers);
+  vec_free (req->target);
+  pool_put (wrk->ctx_pool, req);
+  tcp_connection_free (tc);
+  session_free (ts);
+  session_free (as);
+  session_free (listener);
+  swrk->vpp_event_queue = saved_mq;
+  vlib_worker_thread_barrier_release (vm);
+  svm_msg_q_cleanup (&test_mq);
+  clib_mem_free (mq_storage);
+
+free_fifos:
+  vec_foreach (fifo, held_fifos)
+    fifo_segment_free_fifo (fs, *fifo);
+  vec_free (held_fifos);
+  if (app_rx)
+    fifo_segment_free_fifo (fs, app_rx);
+  if (transport_rx)
+    fifo_segment_free_fifo (fs, transport_rx);
+  if (transport_tx)
+    fifo_segment_free_fifo (fs, transport_tx);
+  fifo_segment_delete (&fsm, fs);
+  vec_free (args.new_segment_indices);
+  pool_free (fsm.segments);
+  return result;
+#undef MESSAGE_RX_TEST
+}
+
+static int
+http_test_http1_message_rx_retries (vlib_main_t *vm, bool is_reply)
+{
+  return http_test_http1_message_rx_retry (vm, HTTP_TEST_H1_HEADER_RPC, is_reply, false) ||
+	 http_test_http1_message_rx_retry (vm, HTTP_TEST_H1_HEADER_DEADLINE, is_reply, false) ||
+	 http_test_http1_message_rx_retry (vm, HTTP_TEST_H1_HEADER_TIMEOUT, is_reply, false) ||
+	 (!is_reply &&
+	  (http_test_http1_message_rx_retry (vm, HTTP_TEST_H1_KEEPALIVE_HEADER_TIMEOUT, false,
+					     false) ||
+	   http_test_http1_message_rx_retry (vm, HTTP_TEST_H1_KEEPALIVE_HEADER_EOF, false, false) ||
+	   http_test_http1_message_rx_retry (vm, HTTP_TEST_H1_HEADER_WORKER_DETACH, false,
+					     false))) ||
+	 http_test_http1_message_rx_retry (vm, HTTP_TEST_H1_HEADER_EOF, is_reply, false) ||
+	 http_test_http1_message_rx_retry (vm, HTTP_TEST_H1_INITIAL_BODY, is_reply, false) ||
+	 (is_reply &&
+	  (http_test_http1_message_rx_retry (vm, HTTP_TEST_H1_HEADER_DEADLINE, true, true) ||
+	   http_test_http1_message_rx_retry (vm, HTTP_TEST_H1_HEADER_TIMEOUT, true, true)));
+}
+
+typedef enum
+{
+  HTTP_TEST_H1_RX_DEQUEUE,
+  HTTP_TEST_H1_RX_TIMER,
+  HTTP_TEST_H1_RX_TIMEOUT,
+} http_test_h1_rx_retry_t;
+
+static int
+http_test_http1_rx_retry_case (vlib_main_t *vm, http_req_state_t state,
+			       http_test_h1_rx_retry_t test)
+{
+  http_main_t *hm = vlib_get_plugin_symbol ("http_plugin.so", "http_main");
+  clib_thread_index_t ti = vm->thread_index;
+  const bool empty_app_fifo = test != HTTP_TEST_H1_RX_DEQUEUE;
+  const bool is_udp = http_req_state_is_udp_tunnel (state);
+  const bool is_draft03 = state == HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03;
+  const bool is_chunked = state == HTTP_REQ_STATE_TRANSPORT_IO_MORE_STREAMING_DATA;
+  static const u8 chunk_header[] = "101\r\n", chunk_end[] = "\r\n0\r\n\r\n";
+  fifo_segment_main_t fsm = {};
+  fifo_segment_create_args_t args = {
+    .segment_type = SSVM_SEGMENT_PRIVATE,
+    .segment_size = 1 << 20,
+    .segment_name = "http1-rx-retry",
+  };
+  svm_fifo_t *app_rx, *transport_rx, **held_fifos = 0, **fifo;
+  u8 data[257], received[sizeof (data)];
+  u8 capsule[HTTP_UDP_PROXY_DATAGRAM_CAPSULE_OVERHEAD + sizeof (data)];
+  u8 chunked[sizeof (chunk_header) + sizeof (data) + sizeof (chunk_end) - 2];
+  const u8 *wire = data;
+  u32 wire_len = sizeof (data);
+  u32 first_write = 0, wire_consumed = 0;
+  u32 app_len = sizeof (data);
+  u32 queued_len = (8 << 10) - sizeof (data);
+  http_listener_metadata_t listener_metadata = { .refcnt = 2 };
+  tcp_connection_t *tc = 0;
+  int result = 1;
+
+  if (is_udp)
+    app_len += sizeof (session_dgram_hdr_t);
+  else
+    queued_len++;
+  if (empty_app_fifo)
+    queued_len = 4096;
+
+  HTTP_TEST (hm && hm->app_index != APP_INVALID_INDEX, "HTTP transport is enabled");
+  http_worker_t *wrk = &hm->wrk[ti];
+  HTTP_TEST (!wrk->n_timers && !wrk->n_pending_timers && !wrk->timer_dispatch_queued,
+	     "Timer fixture can advance the worker clock in isolation");
+  fifo_segment_main_init (&fsm, 0);
+  HTTP_TEST (!fifo_segment_create (&fsm, &args), "RX retry segment allocated");
+  fifo_segment_t *fs = fifo_segment_get_segment (&fsm, args.new_segment_indices[0]);
+  app_rx = fifo_segment_alloc_fifo_w_slice (fs, 0, 4096, FIFO_SEGMENT_RX_FIFO);
+  transport_rx = fifo_segment_alloc_fifo_w_slice (fs, 0, 4096, FIFO_SEGMENT_RX_FIFO);
+  if (!HTTP_TEST_I (app_rx && transport_rx, "RX FIFOs allocated"))
+    goto free_fifos;
+
+  /* Put the tail near a chunk boundary so a write can need more backing storage. */
+  svm_fifo_set_size (app_rx, 16 << 10);
+  if (!HTTP_TEST_I (!svm_fifo_provision_chunks (app_rx, 0, 0, queued_len),
+		    "App FIFO storage provisioned for earlier data"))
+    goto free_fifos;
+  svm_fifo_enqueue_nocopy (app_rx, queued_len);
+  if (empty_app_fifo)
+    {
+      if (!HTTP_TEST_I (svm_fifo_dequeue_drop (app_rx, queued_len) == queued_len,
+			"App has already drained the FIFO up to the end of its backing chunk"))
+	goto free_fifos;
+      queued_len = 0;
+    }
+  held_fifos = http_test_hold_fifo_chunks (fs);
+  if (is_udp && !empty_app_fifo &&
+      !HTTP_TEST_I (!svm_fifo_provision_chunks (app_rx, 0, 0, sizeof (data)),
+		    "UDP payload alone fits in the allocated storage"))
+    goto free_fifos;
+  if (!HTTP_TEST_I (vec_len (held_fifos) &&
+		      svm_fifo_provision_chunks (app_rx, 0, 0, app_len) == SVM_FIFO_EGROW,
+		    "App FIFO has logical space but cannot grow"))
+    goto free_fifos;
+  for (u32 i = 0; i < sizeof (data); i++)
+    data[i] = (i * 17 + 3) & 0xff;
+  if (is_udp)
+    {
+      u8 *payload = http_encap_udp_payload_datagram (capsule, sizeof (data), is_draft03);
+      clib_memcpy_fast (payload, data, sizeof (data));
+      wire = capsule;
+      wire_len = payload - capsule + sizeof (data);
+    }
+  else if (is_chunked)
+    {
+      u32 header_len = sizeof (chunk_header) - 1;
+      clib_memcpy_fast (chunked, chunk_header, header_len);
+      clib_memcpy_fast (chunked + header_len, data, sizeof (data));
+      clib_memcpy_fast (chunked + header_len + sizeof (data), chunk_end, sizeof (chunk_end) - 1);
+      wire = chunked;
+      wire_len = sizeof (chunked);
+      first_write = empty_app_fifo ? 0 : (8 << 10) - queued_len;
+      wire_consumed = header_len + first_write;
+    }
+  if (!HTTP_TEST_I (svm_fifo_enqueue (transport_rx, wire_len, wire) == wire_len,
+		    "Data buffered in transport"))
+    goto free_fifos;
+
+  application_t *app = application_get (hm->app_index);
+  app_worker_t *app_wrk = application_get_default_worker (app);
+  session_worker_t *swrk = session_main_get_worker (ti);
+  svm_msg_q_t *saved_mq = swrk->vpp_event_queue, test_mq = {};
+  svm_msg_q_shared_t *mq_storage = http_test_init_session_event_queue (&test_mq, saved_mq);
+  if (!HTTP_TEST_I (mq_storage != 0, "Private session event queue allocated"))
+    goto free_fifos;
+
+  u32 n_time_fns = vec_len (swrk->update_time_fns);
+  bool eof = !is_udp && (!is_chunked || empty_app_fifo);
+  vlib_worker_thread_barrier_sync (vm);
+  swrk->vpp_event_queue = &test_mq;
+  u32 as_index = session_alloc (ti)->session_index;
+  session_t *ts = session_alloc (ti);
+  session_t *as = session_get (as_index, ti);
+  as->app_wrk_index = ts->app_wrk_index = app_wrk->wrk_index;
+  as->session_type = session_type_from_proto_and_ip (TRANSPORT_PROTO_HTTP, 1 /* is_ip4 */);
+  as->session_state = SESSION_STATE_READY;
+  as->rx_fifo = app_rx;
+  ts->session_state = eof ? SESSION_STATE_TRANSPORT_CLOSING : SESSION_STATE_READY;
+  ts->rx_fifo = transport_rx;
+  if (test == HTTP_TEST_H1_RX_TIMEOUT)
+    {
+      ts->session_type = session_type_from_proto_and_ip (TRANSPORT_PROTO_TCP, 1);
+      tc = tcp_connection_alloc (ti);
+      ts->connection_index = tc->c_c_index;
+      tc->c_s_index = ts->session_index;
+      tc->c_proto = TRANSPORT_PROTO_TCP;
+    }
+
+  http_ctx_t *hc, *req;
+  pool_get_aligned_zero (wrk->ctx_pool, hc, CLIB_CACHE_LINE_BYTES);
+  http_conn_handle_t handle = { .version = HTTP_VERSION_1, .conn_index = hc - wrk->ctx_pool };
+  pool_get_aligned_zero (wrk->ctx_pool, req, CLIB_CACHE_LINE_BYTES);
+  http_req_handle_t req_handle = { .version = HTTP_VERSION_1, .req_index = req - wrk->ctx_pool };
+  hc = pool_elt_at_index (wrk->ctx_pool, handle.conn_index);
+  hc->hc_hc_index = handle.conn_index;
+  hc->hc_parent_req_index = req_handle.req_index;
+  hc->hc_tc_session_handle = session_handle (ts);
+  hc->hc_listener_metadata = &listener_metadata;
+  hc->hc_timeout = HTTP_CONN_TIMEOUT;
+  hc->c_thread_index = ti;
+  hc->version = HTTP_VERSION_1;
+  hc->state = HTTP_CONN_STATE_ESTABLISHED;
+  hc->flags = HTTP_CONN_F_HAS_REQUEST | HTTP_CONN_F_IS_SERVER;
+  hc->timer_handle = HTTP_TIMER_HANDLE_INVALID;
+  ts->opaque = handle.as_u32;
+  as->connection_index = req->hr_req_handle = req_handle.as_u32;
+  req->hr_hc_index = hc->hc_hc_index;
+  req->c_s_index = as_index;
+  req->c_thread_index = ti;
+  req->req_state = state;
+  if (state == HTTP_REQ_STATE_TRANSPORT_IO_MORE_DATA)
+    {
+      req->req_flags = HTTP_REQ_F_RX_BODY_PENDING;
+      req->to_recv = sizeof (data);
+    }
+  else if (is_chunked)
+    {
+      req->method = HTTP_REQ_POST;
+      req->req_flags = HTTP_REQ_F_RX_STREAMING | HTTP_REQ_F_RX_BODY_PENDING;
+    }
+  else
+    {
+      req->method = is_draft03 ? HTTP_REQ_CONNECT_UDP : HTTP_REQ_CONNECT;
+      req->upgrade_proto =
+	is_udp && !is_draft03 ? HTTP_UPGRADE_PROTO_CONNECT_UDP : HTTP_UPGRADE_PROTO_NA;
+      req->req_flags = HTTP_REQ_F_IS_TUNNEL;
+    }
+  u32 to_recv = req->to_recv;
+
+  session_event_t *saved_events = app_wrk->wrk_evts[ti];
+  u8 was_pending = clib_bitmap_get (swrk->app_wrks_pending_ntf, app_wrk->wrk_index);
+  app_wrk->wrk_evts[ti] = 0;
+  http_wrk_stats_t saved_stats = wrk->stats;
+  u64 *pressure = wrk->stats.backpressure[HTTP_VERSION_1];
+  u64 egrow = pressure[HTTP_BACKPRESSURE_STAT_AS_FIFO_EGROW];
+  u64 efull = pressure[HTTP_BACKPRESSURE_STAT_AS_FIFO_EFULL];
+  u64 *stats = wrk->stats.bodies[HTTP_VERSION_1][HTTP_BODY_REQUEST_RECEIVED];
+  u64 bytes = stats[HTTP_BODY_STAT_BYTES], completed = stats[HTTP_BODY_STAT_COMPLETED];
+  u64 aborted = stats[HTTP_BODY_STAT_ABORTED];
+
+  http_conn_state_t conn_state =
+    eof ? HTTP_CONN_STATE_TRANSPORT_CLOSED : HTTP_CONN_STATE_ESTABLISHED;
+  bool test_fifo_full = is_udp && !empty_app_fifo;
+  if (test_fifo_full)
+    {
+      u32 capacity = svm_fifo_size (app_rx);
+      svm_fifo_set_size (app_rx, queued_len + app_len - 1);
+      app->cb_fns.builtin_app_rx_callback (ts);
+      svm_fifo_set_size (app_rx, capacity);
+      if (!HTTP_TEST_I (pressure[HTTP_BACKPRESSURE_STAT_AS_FIFO_EFULL] == efull + 1 &&
+			  pressure[HTTP_BACKPRESSURE_STAT_AS_FIFO_EGROW] == egrow &&
+			  (svm_fifo_get_want_deq_ntf (app_rx) & SVM_FIFO_WANT_DEQ_NOTIF) &&
+			  svm_fifo_max_dequeue_cons (transport_rx) == wire_len &&
+			  !svm_msg_q_size (&test_mq) && !clib_fifo_elts (app_wrk->wrk_evts[ti]),
+			"A datagram one byte over the available capacity waits for app dequeue"))
+	goto done;
+
+      svm_fifo_clear_deq_ntf (app_rx);
+    }
+  if (eof)
+    app->cb_fns.session_disconnect_callback (ts);
+  else
+    app->cb_fns.builtin_app_rx_callback (ts);
+  if (!HTTP_TEST_I (hc->state == conn_state &&
+		      (svm_fifo_get_want_deq_ntf (app_rx) & SVM_FIFO_WANT_DEQ_NOTIF) &&
+		      !svm_msg_q_size (&test_mq) &&
+		      pressure[HTTP_BACKPRESSURE_STAT_AS_FIFO_EGROW] == egrow + 1 &&
+		      pressure[HTTP_BACKPRESSURE_STAT_AS_FIFO_EFULL] == efull + test_fifo_full &&
+		      hc->http1_rx_fifo_retry_deadline && wrk->n_timers == 1,
+		    "Growth failure arms a timer and a dequeue notification"))
+    goto done;
+
+  if (!HTTP_TEST_I (svm_fifo_max_dequeue_cons (app_rx) == queued_len + first_write &&
+		      svm_fifo_max_dequeue_cons (transport_rx) == wire_len - wire_consumed &&
+		      as->session_state == SESSION_STATE_READY && req->to_recv == to_recv &&
+		      stats[HTTP_BODY_STAT_BYTES] == bytes + first_write &&
+		      clib_fifo_elts (app_wrk->wrk_evts[ti]) == !!first_write,
+		    "Growth failure preserves unwritten data and notifies the app only for writes"))
+    goto done;
+
+  if (is_chunked && !empty_app_fifo)
+    {
+      session_event_t event;
+      clib_fifo_sub1 (app_wrk->wrk_evts[ti], event);
+      if (!HTTP_TEST_I (event.event_type == SESSION_IO_EVT_RX,
+			"The first part of the chunk is available to the app"))
+	goto done;
+      as->flags &= ~SESSION_F_RX_EVT;
+
+      ts->session_state = SESSION_STATE_TRANSPORT_CLOSING;
+      app->cb_fns.session_disconnect_callback (ts);
+      if (!HTTP_TEST_I (pressure[HTTP_BACKPRESSURE_STAT_AS_FIFO_EGROW] == egrow + 2 &&
+			  hc->state == HTTP_CONN_STATE_TRANSPORT_CLOSED &&
+			  as->session_state == SESSION_STATE_READY &&
+			  (svm_fifo_get_want_deq_ntf (app_rx) & SVM_FIFO_WANT_DEQ_NOTIF) &&
+			  req->chunked_decoder.chunk_bytes_left == sizeof (data) - first_write &&
+			  svm_fifo_max_dequeue_cons (transport_rx) == wire_len - wire_consumed &&
+			  stats[HTTP_BODY_STAT_BYTES] == bytes + first_write &&
+			  !svm_msg_q_size (&test_mq) && !clib_fifo_elts (app_wrk->wrk_evts[ti]),
+			"Zero-byte enqueue at transport EOF keeps the rest of the chunk pending"))
+	goto done;
+    }
+
+  if (empty_app_fifo)
+    {
+      session_update_time_fn tick = swrk->update_time_fns[n_time_fns];
+      f64 deadline = hc->http1_rx_fifo_retry_deadline;
+      if (!http_test_dispatch_http_timer (wrk, app_wrk, tick, 2))
+	goto done;
+      if (!HTTP_TEST_I (
+	    hc->http1_rx_fifo_retry_deadline == deadline && hc->http1_rx_fifo_retry_delay == 4 &&
+	      pressure[HTTP_BACKPRESSURE_STAT_AS_FIFO_EGROW] == egrow + 2 &&
+	      svm_fifo_max_dequeue_cons (transport_rx) == wire_len - wire_consumed &&
+	      !svm_fifo_max_dequeue_cons (app_rx) && !clib_fifo_elts (app_wrk->wrk_evts[ti]),
+	    "Persistent pressure backs off with the original deadline and no data loss"))
+	goto done;
+      if (test == HTTP_TEST_H1_RX_TIMEOUT)
+	{
+	  /* Expire the deadline while the segment remains exhausted. */
+	  hc->http1_rx_fifo_retry_deadline = vlib_time_now (vm);
+	  ts->flags |= SESSION_F_APP_CLOSED; /* The fixture owns transport cleanup. */
+	}
+      else
+	fifo_segment_free_fifo (fs, vec_pop (held_fifos));
+      if (!http_test_dispatch_http_timer (wrk, app_wrk, tick, 3))
+	goto done;
+      if (test == HTTP_TEST_H1_RX_TIMEOUT)
+	{
+	  session_event_t event;
+	  if (!HTTP_TEST_I (hc->state == HTTP_CONN_STATE_CLOSED && !wrk->n_timers &&
+			      as->session_state == SESSION_STATE_TRANSPORT_CLOSED &&
+			      clib_fifo_elts (app_wrk->wrk_evts[ti]) == 2 &&
+			      pressure[HTTP_BACKPRESSURE_STAT_AS_FIFO_EGROW] == egrow + 3 &&
+			      stats[HTTP_BODY_STAT_ABORTED] == aborted + 1,
+			    "Persistent body pressure closes at the deadline and notifies the app"))
+	    goto done;
+	  clib_fifo_sub1 (app_wrk->wrk_evts[ti], event);
+	  if (!HTTP_TEST_I (event.event_type ==
+			      (is_chunked ? SESSION_CTRL_EVT_RESET : SESSION_CTRL_EVT_DISCONNECTED),
+			    "Body timeout sends an application %s",
+			    is_chunked ? "reset" : "disconnect"))
+	    goto done;
+	  clib_fifo_sub1 (app_wrk->wrk_evts[ti], event);
+	  result = !HTTP_TEST_I (event.event_type == SESSION_CTRL_EVT_TRANSPORT_CLOSED,
+				 "Transport closure follows the body timeout notification");
+	  goto done;
+	}
+    }
+  else
+    {
+      if (!HTTP_TEST_I (svm_fifo_dequeue_drop (app_rx, queued_len) == queued_len &&
+			  svm_fifo_needs_deq_ntf (app_rx, queued_len),
+			"App dequeue releases a chunk and triggers the RX wakeup"))
+	goto done;
+      svm_fifo_clear_deq_ntf (app_rx);
+      transport_app_rx_evt (TRANSPORT_PROTO_HTTP, as->connection_index, ti);
+    }
+
+  if (!HTTP_TEST_I (!svm_fifo_max_dequeue_cons (transport_rx) && !req->to_recv &&
+		      !hc->http1_rx_fifo_retry_deadline && wrk->n_timers == 1,
+		    "Retry drains the transport data and restores the idle timer"))
+    goto done;
+
+  if (is_udp)
+    {
+      session_dgram_hdr_t hdr;
+      if (!HTTP_TEST_I (req->req_state == state && as->session_state == SESSION_STATE_READY &&
+			  clib_fifo_elts (app_wrk->wrk_evts[ti]) == 1 &&
+			  svm_fifo_max_dequeue_cons (app_rx) == app_len,
+			"Retry publishes one complete UDP datagram"))
+	goto done;
+      if (!HTTP_TEST_I (svm_fifo_dequeue (app_rx, sizeof (hdr), (u8 *) &hdr) == sizeof (hdr) &&
+			  hdr.data_length == sizeof (data) && !hdr.data_offset && !hdr.gso_size,
+			"App receives the UDP datagram header"))
+	goto done;
+    }
+  else if (state == HTTP_REQ_STATE_TUNNEL)
+    {
+      session_event_t event;
+      if (!HTTP_TEST_I (req->req_state == HTTP_REQ_STATE_TUNNEL &&
+			  as->session_state == SESSION_STATE_TRANSPORT_CLOSING &&
+			  clib_fifo_elts (app_wrk->wrk_evts[ti]) == 2,
+			"Tunnel retry delivers the data and reports peer EOF"))
+	goto done;
+      clib_fifo_sub1 (app_wrk->wrk_evts[ti], event);
+      if (!HTTP_TEST_I (event.event_type == SESSION_IO_EVT_RX,
+			"Tunnel data notification comes first"))
+	goto done;
+      clib_fifo_sub1 (app_wrk->wrk_evts[ti], event);
+      if (!HTTP_TEST_I (event.event_type == SESSION_CTRL_EVT_DISCONNECTED,
+			"Tunnel close notification follows the data"))
+	goto done;
+    }
+  else if (!HTTP_TEST_I (req->req_state == HTTP_REQ_STATE_WAIT_APP_REPLY &&
+			   stats[HTTP_BODY_STAT_BYTES] == bytes + sizeof (data) &&
+			   stats[HTTP_BODY_STAT_COMPLETED] == completed + 1 &&
+			   (!is_chunked || (req->req_flags & HTTP_REQ_F_RX_EOF)) &&
+			   clib_fifo_elts (app_wrk->wrk_evts[ti]) == 1 + is_chunked,
+			 "Retry delivers the body and completes it exactly once"))
+    goto done;
+
+  result = !HTTP_TEST_I (svm_fifo_dequeue (app_rx, sizeof (received), received) == sizeof (data) &&
+			   !memcmp (data, received, sizeof (data)),
+			 "App receives an exact copy of the buffered data");
+
+done:
+  hc->flags &= ~HTTP_CONN_F_HAS_REQUEST;
+  app->cb_fns.session_cleanup_callback (ts, SESSION_CLEANUP_SESSION);
+  wrk->stats = saved_stats;
+  clib_fifo_free (app_wrk->wrk_evts[ti]);
+  app_wrk->wrk_evts[ti] = saved_events;
+  swrk->app_wrks_pending_ntf =
+    clib_bitmap_set (swrk->app_wrks_pending_ntf, app_wrk->wrk_index, was_pending);
+  pool_put (wrk->ctx_pool, req);
+  if (tc)
+    tcp_connection_free (tc);
+  session_free (ts);
+  session_free (as);
+  swrk->vpp_event_queue = saved_mq;
+  vlib_worker_thread_barrier_release (vm);
+  svm_msg_q_cleanup (&test_mq);
+  clib_mem_free (mq_storage);
+
+free_fifos:
+  vec_foreach (fifo, held_fifos)
+    fifo_segment_free_fifo (fs, *fifo);
+  vec_free (held_fifos);
+  if (app_rx)
+    fifo_segment_free_fifo (fs, app_rx);
+  if (transport_rx)
+    fifo_segment_free_fifo (fs, transport_rx);
+  fifo_segment_delete (&fsm, fs);
+  vec_free (args.new_segment_indices);
+  pool_free (fsm.segments);
+  return result;
+}
+
+static int
+http_test_http1_rx_retry (vlib_main_t *vm, http_req_state_t state)
+{
+  return http_test_http1_rx_retry_case (vm, state, HTTP_TEST_H1_RX_DEQUEUE) ||
+	 http_test_http1_rx_retry_case (vm, state, HTTP_TEST_H1_RX_TIMER) ||
+	 ((state == HTTP_REQ_STATE_TRANSPORT_IO_MORE_DATA ||
+	   state == HTTP_REQ_STATE_TRANSPORT_IO_MORE_STREAMING_DATA) &&
+	  http_test_http1_rx_retry_case (vm, state, HTTP_TEST_H1_RX_TIMEOUT));
+}
+
 static int
 http_test_encode_u64_decimal (vlib_main_t *vm)
 {
@@ -8506,40 +9436,6 @@ http_test_h3_count_rx (http_ctx_t *req, http_ctx_t *stream)
   return 0;
 }
 
-static u32
-http_test_h3_take_event (session_worker_t *wrk, session_evt_type_t type, u32 session_index,
-			 session_event_t *event)
-{
-  svm_msg_q_t *mq = wrk->vpp_event_queue;
-  svm_msg_q_msg_t msg, *saved = 0, *saved_msg;
-  session_event_t *evt;
-  u32 count = svm_msg_q_size (mq), found = 0;
-
-  /* Leave unrelated messages intact, including their ring storage. */
-  for (u32 i = 0; i < count; i++)
-    {
-      svm_msg_q_sub_raw (mq, &msg);
-      evt = svm_msg_q_msg_data (mq, &msg);
-      if (evt->event_type == type &&
-	  (type == SESSION_CTRL_EVT_RPC ?
-	     pointer_to_uword (evt->rpc_args.arg) ==
-	       session_make_handle (session_index, wrk->vm->thread_index) :
-	     evt->session_index == session_index))
-	{
-	  found++;
-	  if (event)
-	    *event = *evt;
-	  svm_msg_q_free_msg (mq, &msg);
-	}
-      else
-	vec_add1 (saved, msg);
-    }
-  vec_foreach (saved_msg, saved)
-    svm_msg_q_add (mq, saved_msg, 0 /* nowait */);
-  vec_free (saved);
-  return found;
-}
-
 static int
 http_test_h3_app_conn_reset (vlib_main_t *vm)
 {
@@ -8705,11 +9601,11 @@ http_test_h3_goaway (vlib_main_t *vm)
   result = !HTTP_TEST_I (
     svm_fifo_dequeue (fifo, sizeof (received), received) == sizeof (received) &&
       !memcmp (frame, received, sizeof (frame)) && *sent == before + 1 &&
-      http_test_h3_take_event (swrk, SESSION_IO_EVT_TX_FLUSH, ts->session_index, 0) == 1,
+      http_test_take_session_event (swrk, SESSION_IO_EVT_TX_FLUSH, ts->session_index, 0) == 1,
     "GOAWAY queues a complete frame, counts it once, and schedules a flush");
 
 done:
-  http_test_h3_take_event (swrk, SESSION_IO_EVT_TX_FLUSH, ts->session_index, 0);
+  http_test_take_session_event (swrk, SESSION_IO_EVT_TX_FLUSH, ts->session_index, 0);
   *sent = before;
   pool_put (wrk->ctx_pool, ctrl_stream);
   session_free (ts);
@@ -8762,7 +9658,7 @@ http_test_h3_tunnel_shutdown (vlib_main_t *vm, application_t *app, http_ctx_t *r
   HTTP_TEST (svm_fifo_enqueue (as->tx_fifo, sizeof (reply), (u8 *) &reply) == sizeof (reply),
 	     "queue the HTTP/3 CONNECT success reply");
   vft->custom_tx (as, &sp);
-  u32 rx_events = http_test_h3_take_event (swrk, SESSION_IO_EVT_RX, as->session_index, 0);
+  u32 rx_events = http_test_take_session_event (swrk, SESSION_IO_EVT_RX, as->session_index, 0);
   u32 headers_len = svm_fifo_max_dequeue (ts->tx_fifo);
   HTTP_TEST (req->req_state == HTTP_REQ_STATE_TUNNEL && headers_len &&
 	       svm_fifo_is_empty (as->rx_fifo) && rx_events == 1,
@@ -9379,7 +10275,7 @@ http_test_h3_streaming_lifecycle_case (vlib_main_t *vm, http_test_h3_tx_case_t t
   H3_TEST (!test.retired_contexts && !test.retired_sessions && req->stream_reuse_pending &&
 	     req->req_state == HTTP_REQ_STATE_IDLE && req->hr_hc_index == stream_index,
 	   "TX completion defers pool allocation and keeps the old stream attached");
-  H3_TEST (http_test_h3_take_event (swrk, SESSION_CTRL_EVT_RPC, as_index, &reuse_rpc) == 1,
+  H3_TEST (http_test_take_session_event (swrk, SESSION_CTRL_EVT_RPC, as_index, &reuse_rpc) == 1,
 	   "TX completion queues one forced RPC for deferred stream reuse");
   reuse_cb = reuse_rpc.rpc_args.fp;
   if (queue_data)
@@ -9515,7 +10411,7 @@ done:
     }
   if (swrk)
     {
-      http_test_h3_take_event (swrk, SESSION_CTRL_EVT_RPC, as_index, 0);
+      http_test_take_session_event (swrk, SESSION_CTRL_EVT_RPC, as_index, 0);
       elt = clib_llist_elt (swrk->event_elts, event_index);
       if (clib_llist_elt_is_linked (elt, evt_list))
 	clib_llist_remove (swrk->event_elts, evt_list, elt);
@@ -10620,6 +11516,19 @@ test_http_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	res = http_test_streaming_lifecycle (vm);
       else if (unformat (input, "http1-reply-close"))
 	res = http_test_http1_reply_close (vm);
+      else if (unformat (input, "http1-request-rx-retry"))
+	res = http_test_http1_message_rx_retries (vm, false);
+      else if (unformat (input, "http1-reply-rx-retry"))
+	res = http_test_http1_message_rx_retries (vm, true);
+      else if (unformat (input, "http1-body-rx-retry"))
+	res = http_test_http1_rx_retry (vm, HTTP_REQ_STATE_TRANSPORT_IO_MORE_DATA);
+      else if (unformat (input, "http1-chunked-rx-retry"))
+	res = http_test_http1_rx_retry (vm, HTTP_REQ_STATE_TRANSPORT_IO_MORE_STREAMING_DATA);
+      else if (unformat (input, "http1-tunnel-rx-retry"))
+	res = http_test_http1_rx_retry (vm, HTTP_REQ_STATE_TUNNEL);
+      else if (unformat (input, "http1-udp-tunnel-rx-retry"))
+	res = http_test_http1_rx_retry (vm, HTTP_REQ_STATE_UDP_TUNNEL) ||
+	      http_test_http1_rx_retry (vm, HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03);
       else if (unformat (input, "decode-varint"))
 	res = http_test_decode_varint (vm);
       else if (unformat (input, "listener-metadata"))
@@ -10639,6 +11548,21 @@ test_http_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	  if ((res = http_test_streaming_lifecycle (vm)))
 	    goto done;
 	  if ((res = http_test_http1_reply_close (vm)))
+	    goto done;
+	  if ((res = http_test_http1_message_rx_retries (vm, false)))
+	    goto done;
+	  if ((res = http_test_http1_message_rx_retries (vm, true)))
+	    goto done;
+	  if ((res = http_test_http1_rx_retry (vm, HTTP_REQ_STATE_TRANSPORT_IO_MORE_DATA)))
+	    goto done;
+	  if ((res =
+		 http_test_http1_rx_retry (vm, HTTP_REQ_STATE_TRANSPORT_IO_MORE_STREAMING_DATA)))
+	    goto done;
+	  if ((res = http_test_http1_rx_retry (vm, HTTP_REQ_STATE_TUNNEL)))
+	    goto done;
+	  if ((res = http_test_http1_rx_retry (vm, HTTP_REQ_STATE_UDP_TUNNEL)))
+	    goto done;
+	  if ((res = http_test_http1_rx_retry (vm, HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03)))
 	    goto done;
 	  if ((res = http_test_decode_varint (vm)))
 	    goto done;
