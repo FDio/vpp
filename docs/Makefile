@@ -24,6 +24,7 @@ PYTHON_VERSION_OK := $(shell $(PYTHON) -c "exec('import sys\nif sys.hexversion >
 ifneq ($(PYTHON_VERSION_OK),true)
 $(error "ERROR: docs build requires python version >= to 3.7")
 endif
+UV := $(shell command -v uv 2>/dev/null)
 
 PIP_VERSION ?= $(shell grep 'PIP_VERSION=' ${WS_ROOT}/test/Makefile | cut -d'=' -f2)
 PIP_TOOLS_VERSION ?= $(shell grep 'PIP_TOOLS_VERSION=' ${WS_ROOT}/test/Makefile | cut -d'=' -f2)
@@ -50,12 +51,17 @@ help:
 .PHONY: venv
 venv:
 	@( \
-	    if [ ! -d ${VENV_DIR} ]; then \
-	      ${PYTHON} -m venv ${VENV_DIR}; \
-	      . ${VENV_DIR}/bin/activate; \
-	      ${PYTHON} -m pip install pip==${PIP_VERSION}; \
-	      ${PYTHON} -m pip install pip-tools==${PIP_TOOLS_VERSION}; \
-	      ${PYTHON} -m pip install -r ${WS_ROOT}/test/requirements-3.txt; \
+	    if [ ! -d "$(VENV_DIR)" ]; then \
+	      if [ -n "$(UV)" ]; then \
+	        $(UV) venv --python $(PYTHON) "$(VENV_DIR)"; \
+	        $(UV) pip sync --python "$(VENV_DIR)/bin/python" "$(WS_ROOT)/test/requirements-3.txt"; \
+	      else \
+	        $(PYTHON) -m venv "$(VENV_DIR)"; \
+	        . "$(VENV_DIR)/bin/activate"; \
+	        $(PYTHON) -m pip install pip==$(PIP_VERSION); \
+	        $(PYTHON) -m pip install pip-tools==$(PIP_TOOLS_VERSION); \
+	        $(PYTHON) -m pip install -r "$(WS_ROOT)/test/requirements-3.txt"; \
+	      fi; \
 	    fi; \
 	)
 
