@@ -18,6 +18,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "66f1fff5_f893bd41",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 2
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 3314
+      },
+      "writtenOn": "2026-12-24T05:53:49Z",
+      "side": 1,
+      "message": "Done. Reverted the unnecessary reformatting;",
+      "parentUuid": "9fa0f847_9850256b",
+      "revId": "e8b3d2775a5126a11bdafc947fee44f68f2b4050",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "8afe7361_ddd3ec77",
@@ -54,6 +72,42 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "0d2d7587_d11fe503",
+        "filename": "src/plugins/ikev2/ikev2.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 437,
+      "author": {
+        "id": 3314
+      },
+      "writtenOn": "2026-12-24T05:53:49Z",
+      "side": 1,
+      "message": "Done. Added ikev2_calc_psk_mic() shared across initiator, responder, and peer auth verification, clearing intermediate keys with vec_free_s().",
+      "parentUuid": "8afe7361_ddd3ec77",
+      "revId": "e8b3d2775a5126a11bdafc947fee44f68f2b4050",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "d0005e54_549b3b12",
+        "filename": "src/plugins/ikev2/ikev2.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 437,
+      "author": {
+        "id": 3314
+      },
+      "writtenOn": "2026-12-24T05:53:49Z",
+      "side": 1,
+      "message": "Done. Added clib_mem_heap_free_s() / vec_free_s() in vppinfra using a volatile memset pointer and compiler barrier across the full chunk size.",
+      "parentUuid": "908c60c3_b7dbae07",
+      "revId": "e8b3d2775a5126a11bdafc947fee44f68f2b4050",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "ce651ac3_d9d2340f",
@@ -72,6 +126,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "215cb783_2ed35e48",
+        "filename": "src/plugins/ikev2/ikev2.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 1730,
+      "author": {
+        "id": 3314
+      },
+      "writtenOn": "2026-12-24T05:53:49Z",
+      "side": 1,
+      "message": "Done. Initiator now ignores notification data in PPK_IDENTITY per RFC 8784 §3; added unit test TestInitiatorPPKIgnoreNotifyData.",
+      "parentUuid": "ce651ac3_d9d2340f",
+      "revId": "e8b3d2775a5126a11bdafc947fee44f68f2b4050",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "e142d12f_4b39f481",
@@ -86,6 +158,24 @@
       "side": 1,
       "message": "With `ppk: { id: \u0027\u0027, secret: ..., mandatory: true }`, YAML accepts the required key and stores the empty ID as a null vector. This guard skips PPK setup, so VPP starts with a profile that permits ordinary IKEv2. Could we validate the ID during YAML decoding or track section presence so an empty mandatory PPK ID fails startup?",
       "tag": "prview:130daf63794489a21eb8b265c4722b49:e8b3d2775a5126a11bdafc947fee44f68f2b4050",
+      "revId": "e8b3d2775a5126a11bdafc947fee44f68f2b4050",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "4f2a6da6_6c9c0904",
+        "filename": "src/plugins/ikev2/ikev2_config.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 496,
+      "author": {
+        "id": 3314
+      },
+      "writtenOn": "2026-12-24T05:53:49Z",
+      "side": 1,
+      "message": "Done. Added ppk-id config parser type that rejects empty PPK IDs during YAML parsing; added unit test.",
+      "parentUuid": "e142d12f_4b39f481",
       "revId": "e8b3d2775a5126a11bdafc947fee44f68f2b4050",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }

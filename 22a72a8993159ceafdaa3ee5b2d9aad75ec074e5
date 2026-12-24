@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "92b88621_d0f73c4c",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 3
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 3314
+      },
+      "writtenOn": "2026-12-24T05:53:49Z",
+      "side": 1,
+      "message": "PS3 addresses all review feedback:\n- vppinfra: added vec_free_s() with compiler barrier and full-chunk zeroing\n- ikev2: unified PSK MIC calculation in ikev2_calc_psk_mic()\n- ikev2: ignore PPK_IDENTITY notification data per RFC 8784 §3\n- ikev2_config: validate and reject empty YAML PPK ID at parse time\n- ikev2.h: reverted extraneous reformatting",
+      "revId": "22a72a8993159ceafdaa3ee5b2d9aad75ec074e5",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
