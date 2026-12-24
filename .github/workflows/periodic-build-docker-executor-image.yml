@@ -27,7 +27,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  generate-timestamp:
+    name: Generate Image Timestamp
+    runs-on: ubuntu-latest
+    outputs:
+      docker_date: ${{ steps.timestamp.outputs.docker_date }}
+    steps:
+      - name: Generate UTC Timestamp
+        id: timestamp
+        run: |
+          set -euo pipefail
+          echo "docker_date=$(date -u +%Y_%m_%d_%H%M%S_UTC)" >> "$GITHUB_OUTPUT"
+
   build-executor-image:
+    needs: generate-timestamp
     # yamllint disable-line rule:line-length
     name: executor-${{ matrix.os }}-${{ matrix.executor_arch }}-${{ github.event.inputs.FDIO_NAMESPACE || 'prod' }}
     runs-on:
@@ -54,7 +67,6 @@ jobs:
       MATRIX_OS: ${{ matrix.os }}
       MATRIX_EXECUTOR_ARCH: ${{ matrix.executor_arch }}
       FDIO_NAMESPACE: ${{ github.event.inputs.FDIO_NAMESPACE || 'prod' }}
-      WORKFLOW_RUN_STARTED_AT: ${{ github.run_started_at }}
       LOG_NAME: ""
       LOG_DIR: ""
       PROD_DOCKER_BUILD: "/scratch/docker-build"
@@ -76,9 +88,10 @@ jobs:
         uses: fdio/.github/.github/actions/setup-executor-env@b728d1589228e2891a4241a1bba362d76895c225
 
       - name: Set Timestamp and Log Path
+        env:
+          DOCKER_DATE: ${{ needs.generate-timestamp.outputs.docker_date }}
         run: |
           set -euxo pipefail
-          DOCKER_DATE="$(date -u -d "$WORKFLOW_RUN_STARTED_AT" +%Y_%m_%d_%H%M%S_UTC)"
           echo "DOCKER_DATE=$DOCKER_DATE" >> "$GITHUB_ENV"
           LOG_NAME="gha-vpp-periodic/build-executor-image-${DOCKER_DATE}-${MATRIX_CLASS}-${MATRIX_OS}-${FDIO_NAMESPACE}-${MATRIX_EXECUTOR_ARCH}"
           echo "LOG_NAME=$LOG_NAME" >> "$GITHUB_ENV"
