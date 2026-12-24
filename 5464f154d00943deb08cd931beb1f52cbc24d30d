@@ -18,6 +18,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "0ed11f11_0ce55f9b",
+        "filename": "src/vnet/ip6-nd/ip6_nd_mirror_proxy.c",
+        "patchSetId": 9
+      },
+      "lineNbr": 171,
+      "author": {
+        "id": 3121
+      },
+      "writtenOn": "2026-12-24T07:47:27Z",
+      "side": 1,
+      "message": "Yes, I missed this. This feature runs before the usual ip6-local checksum and ICMPv6 validation, so checking only the TLLA size will be insufficient. I added the following validations before learning or relaying: hop limit 255, checksum, code, message length, source/target addresses, and bounded option parsing. Invalid packets cannot create or overwrite a mapping. Valid unknown options are ignored.",
+      "parentUuid": "cccfdb9a_ffb559c9",
+      "revId": "5464f154d00943deb08cd931beb1f52cbc24d30d",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "ce9f1580_8abc54de",
@@ -35,6 +53,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "3204a146_82045233",
+        "filename": "src/vnet/ip6-nd/ip6_nd_mirror_proxy.c",
+        "patchSetId": 9
+      },
+      "lineNbr": 183,
+      "author": {
+        "id": 3121
+      },
+      "writtenOn": "2026-12-24T07:47:27Z",
+      "side": 1,
+      "message": "Thanks. Moved the existing helper into the shared ND inline header and reused it before learning the advertised target. This should prevent learning our own addresses while preserving the existing lookup scope: the receiving interface’s table for link-local addresses and its IPv6 FIB for other addresses.",
+      "parentUuid": "ce9f1580_8abc54de",
+      "revId": "5464f154d00943deb08cd931beb1f52cbc24d30d",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "bd2ce962_b28230c8",
@@ -48,6 +84,24 @@
       "writtenOn": "2026-11-11T05:02:57Z",
       "side": 1,
       "message": "Trying to remember, do we want this?",
+      "revId": "5464f154d00943deb08cd931beb1f52cbc24d30d",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "a06e6a16_32e2dabb",
+        "filename": "src/vnet/ip6-nd/ip6_nd_mirror_proxy.c",
+        "patchSetId": 9
+      },
+      "lineNbr": 185,
+      "author": {
+        "id": 3121
+      },
+      "writtenOn": "2026-12-24T07:47:27Z",
+      "side": 1,
+      "message": "Yes. For local delivery, the NA must still reach ordinary ND processing, including DAD conflict handling. For relay, simply continuing through ordinary routing is insufficient because routing decrements Hop Limit to 254. We should preserve the hop limit of 255, substitute the outgoing interface MAC in TLLAs, update the checksum, and prevent reflection onto ingress.",
+      "parentUuid": "bd2ce962_b28230c8",
       "revId": "5464f154d00943deb08cd931beb1f52cbc24d30d",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
