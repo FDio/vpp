@@ -751,9 +751,13 @@ session_mq_worker_update_handler (session_worker_t *wrk, session_evt_elt_t *elt)
   if (s->session_state == SESSION_STATE_LISTENING)
     app_check_thread_and_barrier (wrk, elt);
 
+  /* Sessions that can't move keep their owner, so don't confirm the move */
   rv = app_worker_own_session (app_wrk, s);
   if (rv)
-    session_stat_error_inc (rv, 1);
+    {
+      session_stat_error_inc (rv, 1);
+      goto flush;
+    }
 
   /* Owning a listener allocates sessions on main, which can grow its session pool */
   s = session_get_from_handle (mp->handle);
@@ -771,6 +775,8 @@ session_mq_worker_update_handler (session_worker_t *wrk, session_evt_elt_t *elt)
 
   if (s->session_state >= SESSION_STATE_TRANSPORT_CLOSING)
     app_worker_close_notify (app_wrk, s);
+
+flush:
 
   /* Main does not run session input if there are workers, so flush the events queued while the
    * listener moved, e.g., the add for the segment of the new owner's fifos */
