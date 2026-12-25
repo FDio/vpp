@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "845e1633_83be469d",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 160
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 9
+      },
+      "writtenOn": "2026-12-25T10:03:12Z",
+      "side": 1,
+      "message": "Please use vnet crypto for MD5, instead of adding your own implementation.",
+      "revId": "f8a2cd0f4439dc22c0ba1b81ffbb304122361071",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
