@@ -34,6 +34,24 @@
       "parentUuid": "8c133f9b_66e2ca64",
       "revId": "04ecb040eec5af0a924e38fa9401912fb242c2eb",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "58c7532c_5e37cee8",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 3
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 3383
+      },
+      "writtenOn": "2026-12-25T21:42:47Z",
+      "side": 1,
+      "message": "The stale route is real with the default setting: on nexthop deletion the kernel honours net.ipv4.nexthop_compat_mode for IPv6 only. For IPv4, __remove_nexthop_fib() calls fib_flush(), and fib_table_flush() sends RTM_DELROUTE only if pfsrc_removed is set. However, FRR deletes a nexthop only after its last reference is gone, so it does not depend on this change. The remaining case is deleting a referenced object, e.g. with `ip nexthop del`.\n\nYou are right about scale: I tested 20k routes, not 1M, and the change duplicates paths per route and scans the pool on delete. It also tracks one object per prefix, so routes that differ only in metric are not handled, nor is a member leaving a group. This needs a proper nexthop object model rather than a shadow per-route table, so I am abandoning this change. 47816 is independent of it and I will rebase it onto master.",
+      "parentUuid": "1e4ffdc6_ea664c3e",
+      "revId": "04ecb040eec5af0a924e38fa9401912fb242c2eb",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
