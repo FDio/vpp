@@ -339,6 +339,7 @@ set(test_files
   test/poly1305.c
   test/styled_text.c
   test/array_mask.c
+  test/bitops.c
   test/compress.c
   test/count_equal.c
   test/cpu.c
