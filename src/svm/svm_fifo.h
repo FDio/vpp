@@ -353,10 +353,13 @@ void svm_fifo_init_pointers (svm_fifo_t * f, u32 head, u32 tail);
 /**
  * Clone fifo
  *
- * Clones single/default chunk fifo. It does not work for fifos with
- * multiple chunks.
+ * Clones fifo's data, including out-of-order data, size and positions into an empty fifo.
+ *
+ * @return 0 on success, SVM_FIFO_EFULL if the data doesn't fit the clone's size, which it can't
+ *         grow to the source's, or SVM_FIFO_EGROW if the clone can't get chunks for the data. In
+ *         both cases the clone is left empty
  */
-void svm_fifo_clone (svm_fifo_t * df, svm_fifo_t * sf);
+int svm_fifo_clone (svm_fifo_t *df, svm_fifo_t *sf);
 /**
  * Enqueue data to fifo
  *

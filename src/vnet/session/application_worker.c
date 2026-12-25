@@ -797,11 +797,13 @@ app_worker_own_session (app_worker_t * app_wrk, session_t * s)
   if ((rv = app_worker_alloc_session_fifos (sm, s)))
     goto failed;
 
-  if (!svm_fifo_is_empty_cons (rxf))
-    svm_fifo_clone (s->rx_fifo, rxf);
-
-  if (!svm_fifo_is_empty_cons (txf))
-    svm_fifo_clone (s->tx_fifo, txf);
+  /* Clones keep the data, out-of-order too, and sizes, but may not get chunks for them */
+  if (svm_fifo_clone (s->rx_fifo, rxf) || svm_fifo_clone (s->tx_fifo, txf))
+    {
+      segment_manager_dealloc_fifos (s->rx_fifo, s->tx_fifo);
+      rv = SESSION_E_SEG_NO_SPACE;
+      goto failed;
+    }
 
   s->app_wrk_index = app_wrk->wrk_index;
   segment_manager_dealloc_fifos (rxf, txf);
