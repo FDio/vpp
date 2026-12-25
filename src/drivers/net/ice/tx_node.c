@@ -316,6 +316,7 @@ VNET_DEV_NODE_FN (ice_tx_node)
   vnet_dev_tx_queue_t *txq = rt->tx_queue;
   vnet_dev_t *dev = txq->port->dev;
   ice_txq_t *iq = vnet_dev_get_tx_queue_data (txq);
+  vnet_hw_if_tx_frame_t *tf = vlib_frame_scalar_args (frame);
   u32 *from = vlib_frame_vector_args (frame);
   u32 *from0 = from;
   u32 n_left = frame->n_vectors;
@@ -330,6 +331,10 @@ VNET_DEV_NODE_FN (ice_tx_node)
   u32 drop_bi[VLIB_FRAME_SIZE];
   u32 n_drop = 0;
   u32 n_chain_too_long = 0;
+  vlib_frame_bitmap_t slow;
+
+  vlib_frame_bitmap_copy (slow, tf->chained_buffer);
+  vlib_frame_bitmap_or (slow, tf->offload_buffer);
 
   vlib_get_buffers (vm, from, bufs, n_left);
   vlib_buffers_prefetch_pad (bp, n_left, 4);
@@ -356,33 +361,45 @@ retry:
       u32 tail_indices[ICE_TX_MAX_TAIL_LEN];
       uword tail_data[ICE_TX_MAX_TAIL_LEN];
       u16 tail_cl[ICE_TX_MAX_TAIL_LEN];
-      u16 n_tail, n_desc, slot, max_tail;
+      u16 n_tail, n_desc, slot, max_tail, n_fast;
       u8 is_gso;
 
-      if (PREDICT_TRUE (n_left >= 4 && n_free >= 4))
+      n_fast = vlib_frame_bitmap_count_clear_bits_at_index (slow, from - from0, n_left);
+
+      if (PREDICT_TRUE (n_fast))
 	{
-	  u32 or_flags = bp[0]->flags | bp[1]->flags | bp[2]->flags | bp[3]->flags;
+	  n_fast = clib_min (n_fast, n_free);
+	  n_left -= n_fast;
+	  n_free -= n_fast;
 
-	  vlib_prefetch_buffer_header (bp[4], LOAD);
-	  vlib_prefetch_buffer_header (bp[5], LOAD);
-	  vlib_prefetch_buffer_header (bp[6], LOAD);
-	  vlib_prefetch_buffer_header (bp[7], LOAD);
-
-	  if (PREDICT_TRUE ((or_flags & (VLIB_BUFFER_NEXT_PRESENT | VNET_BUFFER_F_OFFLOAD |
-					 VNET_BUFFER_F_GSO)) == 0))
+	  for (; n_fast >= 4; n_fast -= 4)
 	    {
-	      u16 slot = tail & mask;
+	      vlib_prefetch_buffer_header (bp[4], LOAD);
+	      vlib_prefetch_buffer_header (bp[5], LOAD);
+	      vlib_prefetch_buffer_header (bp[6], LOAD);
+	      vlib_prefetch_buffer_header (bp[7], LOAD);
 
-	      ice_tx_wr_desc4 (iq, slot, mask, bp, dma, from);
+	      ice_tx_wr_desc4 (iq, tail & mask, mask, bp, dma, from);
 
 	      tail += 4;
 	      from += 4;
 	      bp += 4;
 	      dma += 4;
-	      n_left -= 4;
-	      n_free -= 4;
-	      continue;
 	    }
+
+	  for (; n_fast; n_fast--)
+	    {
+	      cmd = (ice_tx_cmd_t) { .reserved_command = 1, .end_of_packet = 1 };
+	      ice_tx_wr_desc (iq, tail & mask, dma[0] + bp[0]->current_data, cmd,
+			      bp[0]->current_length, from[0]);
+
+	      tail++;
+	      from++;
+	      bp++;
+	      dma++;
+	    }
+
+	  continue;
 	}
 
       /* slow path: chained buffers, checksum offload and/or gso, one packet at a time */
@@ -503,7 +520,7 @@ retry:
 		}
 	    }
 
-	  if (b->flags & VLIB_BUFFER_IS_TRACED)
+	  if (vlib_frame_bitmap_is_bit_set (tf->traced_buffer, i))
 	    {
 	      u16 trace_size = sizeof (ice_tx_trace_t) + n_desc * sizeof (ice_tx_desc_t);
 	      ice_tx_trace_t *tr = vlib_add_trace (vm, node, b, trace_size);
