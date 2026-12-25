@@ -1,0 +1,78 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "15237abb_7082d665",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 3
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-25T17:24:01Z",
+      "side": 1,
+      "message": "looks good, just some nits",
+      "revId": "97c2c6d1ca53732ec0345537c2adc5d5aaf7faeb",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "c5a59841_eacfbe63",
+        "filename": "src/plugins/http/http2/http2.c",
+        "patchSetId": 3
+      },
+      "lineNbr": 1848,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-25T17:24:01Z",
+      "side": 1,
+      "message": "in hpack_encode_authority we should reserve more bytes for overhead\nchange:\n  vec_add2 (dst, a, authority_len + 2);\nto:\n  vec_add2 (dst, a, authority_len + 1 + HPACK_ENCODED_INT_MAX_LEN);",
+      "revId": "97c2c6d1ca53732ec0345537c2adc5d5aaf7faeb",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "7248d2c9_cf7a33e7",
+        "filename": "src/plugins/http/http3/http3.c",
+        "patchSetId": 3
+      },
+      "lineNbr": 952,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-25T17:24:01Z",
+      "side": 1,
+      "message": "\\+ msg.data.target_authority_len",
+      "revId": "97c2c6d1ca53732ec0345537c2adc5d5aaf7faeb",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "c011ef5a_27767485",
+        "filename": "src/plugins/http/http_plugin.rst",
+        "patchSetId": 3
+      },
+      "lineNbr": 560,
+      "author": {
+        "id": 123
+      },
+      "writtenOn": "2026-12-25T17:24:01Z",
+      "side": 1,
+      "message": "http_msg_t msg \u003d {};",
+      "range": {
+        "startLine": 560,
+        "startChar": 2,
+        "endLine": 560,
+        "endChar": 17
+      },
+      "revId": "97c2c6d1ca53732ec0345537c2adc5d5aaf7faeb",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
