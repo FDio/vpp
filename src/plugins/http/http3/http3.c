@@ -2784,10 +2784,15 @@ format_http3_req_vars (u8 *s, va_list *args)
     s = format (s, " %U\n", format_http3_stream_type, req->stream_type);
   s = format (s, " req state: %U\n", format_http_req_state, req->req_state);
   s = format (s, " flags: %U\n", format_http_req_flags, req);
+  if (http_ctx_is_stream (stream))
+    s = format (s, " stream_flags: %U\n", format_http_conn_flags, stream);
   if (req->req_flags & HTTP_REQ_F_IS_PARENT)
     {
       hc = http_ctx_get_w_thread (stream->hc_http_conn_index, stream->c_thread_index);
-      s = format (s, " hc_flags: %U\n", format_http_conn_flags, stream);
+      s = format (s, " conn_state: %U\n", format_http_conn_state, hc);
+      s = format (s, " hc_flags: %U\n", format_http_conn_flags, hc);
+      if (hc->peer_goaway_id != HTTP_INVALID_VARINT)
+	s = format (s, " peer_goaway_id: %llu\n", (unsigned long long) hc->peer_goaway_id);
       if (hc->our_ctrl_stream_index != SESSION_INVALID_INDEX)
 	{
 	  c_stream = http_ctx_get_w_thread (hc->our_ctrl_stream_index, stream->c_thread_index);

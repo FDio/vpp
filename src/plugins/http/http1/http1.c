@@ -2976,9 +2976,13 @@ format_http1_req_vars (u8 *s, va_list *args)
   http_ctx_t *hc = va_arg (*args, http_ctx_t *);
 
   s = format (s, " conn_flags: %U\n", format_http_conn_flags, hc);
+  s = format (s, " req state: %U\n", format_http_req_state, req->req_state);
+  s = format (s, " flags: %U\n", format_http_req_flags, req);
   if (req->http1_parse_state >= HTTP1_PARSE_STATE_HEADER_CHECK &&
       req->http1_parse_state < HTTP1_PARSE_STATE_DONE)
     s = format (s, " incomplete headers: %u bytes staged\n", req->http1_rx_staged_len);
+  if (hc->rx_headers_blocked)
+    s = format (s, " rx headers blocked on app RX FIFO\n");
   return s;
 }
 

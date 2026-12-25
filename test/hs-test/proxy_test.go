@@ -2650,8 +2650,11 @@ func vppConnectProxyFullCloseTcp(ctx context.Context, s *MasqueSuite, protocol .
 			return 0, false, fmt.Errorf("unexpected server HTTP session count: %q", output)
 		}
 		count, err = strconv.Atoi(match[1])
-		// HTTP/3 can expose the unused lower-numbered request stream when the CONNECT arrives.
-		return count - strings.Count(output, " req state: wait transport method"), serverParentPattern.MatchString(output), err
+		if len(protocol) > 0 && protocol[0] == "http3" {
+			// HTTP/3 can expose the unused lower-numbered request stream when the CONNECT arrives.
+			count -= strings.Count(output, " req state: wait transport method")
+		}
+		return count, serverParentPattern.MatchString(output), err
 	}
 	serverSetupCtx, cancelServerSetup := context.WithTimeout(ctx, setupTimeout)
 	defer cancelServerSetup()

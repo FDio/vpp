@@ -1349,6 +1349,10 @@ func Http2RefusedHeadersTest(s *Http2Suite) {
 			_, err = p.control(frame)
 			AssertNil(err)
 		}
+		sessions := vpp.Vppctl("show session verbose 2")
+		AssertContains(sessions, "streams: 1 allocated, local limit 1")
+		AssertContains(sessions, "req state: transport io more streaming data")
+
 		// Finishing stream 1 frees a slot. Stream 5 references the HPACK entry
 		// inserted by stream 3, including when it was sent in CONTINUATION.
 		AssertNil(conn.SetDeadline(time.Now().Add(5 * time.Second)))

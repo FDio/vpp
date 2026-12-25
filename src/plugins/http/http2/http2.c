@@ -3790,17 +3790,30 @@ format_http2_req_vars (u8 *s, va_list *args)
 {
   http_ctx_t *req = va_arg (*args, http_ctx_t *);
   http_ctx_t *hc = va_arg (*args, http_ctx_t *);
+  bool is_server = (hc->flags & HTTP_CONN_F_IS_SERVER) != 0;
+  bool is_parent = (req->req_flags & HTTP_REQ_F_IS_PARENT) != 0;
 
-  if (!(hc->flags & HTTP_CONN_F_IS_SERVER && req->req_flags & HTTP_REQ_F_IS_PARENT))
-    s = format (s, " our_wnd %u peer_wnd %d scheduled %u\n", req->our_stream_window,
-		req->peer_stream_window, clib_llist_elt_is_linked (req, stream_sched_list));
-  s = format (s, " flags: %U\n", format_http_req_flags, req);
-  if (req->req_flags & HTTP_REQ_F_IS_PARENT)
+  if (!(is_server && is_parent))
     {
+      s = format (s, " our_wnd %u peer_wnd %d scheduled %u\n", req->our_stream_window,
+		  req->peer_stream_window, clib_llist_elt_is_linked (req, stream_sched_list));
+      s = format (s, " req state: %U\n", format_http_req_state, req->req_state);
+    }
+  s = format (s, " flags: %U\n", format_http_req_flags, req);
+  if (is_parent)
+    {
+      u32 stream_limit =
+	is_server ? hc->settings.max_concurrent_streams : hc->peer_settings.max_concurrent_streams;
       s = format (s, " conn_state: %U\n", format_http_conn_state, hc);
       s = format (s, " hc_flags: %U\n", format_http_conn_flags, hc);
       s = format (s, " conn_wnd_our %u conn_wnd_peer %u scheduled %u\n", hc->our_window,
 		  hc->peer_window, clib_llist_elt_is_linked (hc, sched_list));
+      s =
+	format (s, " streams: %u allocated, %s limit ", hc->req_num, is_server ? "local" : "peer");
+      if (stream_limit == CLIB_U32_MAX)
+	s = format (s, "unlimited\n");
+      else
+	s = format (s, "%u\n", stream_limit);
       if (hc->flags & HTTP_CONN_F_HAS_REQUEST)
 	s = format (s, " decoder table: %u entries %u bytes\n",
 		    clib_ring_n_enq (hc->decoder_dynamic_table.entries),

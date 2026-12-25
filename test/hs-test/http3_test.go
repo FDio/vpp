@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -4545,11 +4546,31 @@ func Http3GoawayExtraBytesTest(s *Http3Suite) {
 	http3SendCtrlExpectConnError(s, []byte{0x04, 0x00, 0x07, 0x02, 0x00, 0x00}, http3.ErrCodeFrameError)
 }
 
+func http3ServerParentSession(udpTuple string) func(string) string {
+	udpPattern := regexp.MustCompile(`(?m)^\[(\d+:\d+)\]\[U\] ` + regexp.QuoteMeta(udpTuple) + `[ \t]`)
+	return func(output string) string {
+		// Follow the transport session IDs from the peer's UDP tuple to the HTTP parent.
+		udp := udpPattern.FindStringSubmatch(output)
+		if udp == nil {
+			return ""
+		}
+		quicPattern := regexp.MustCompile(`(?m)^\[(\d+:\d+)\]\[Q\] conn \d+ app_wrk \d+ ts ` + udp[1] + `[ \t]`)
+		quicSession := quicPattern.FindStringSubmatch(output)
+		if quicSession == nil {
+			return ""
+		}
+		parentPattern := regexp.MustCompile(`(?m)^\[\d+:\d+\]\[H3\] app_wrk \d+ hc_index \d+ ts ` +
+			quicSession[1] + `[ \t][^\r\n]*(?:\r?\n [^\r\n]*)*`)
+		return parentPattern.FindString(output)
+	}
+}
+
 func Http3GoawayIdTest(s *Http3Suite) {
 	vpp := s.Containers.Vpp.VppInstance
 	address := s.VppAddr() + ":" + s.Ports.Port1
 	Log(vpp.Vppctl("http tps no-zc h3 uri https://" + address))
 	checkCleanup := http3ServerSessionCleanupCheck(vpp)
+	sessions := func() string { return vpp.Vppctl("show session verbose 2") }
 	for _, tc := range []struct {
 		name string
 		ids  []uint64
@@ -4562,6 +4583,7 @@ func Http3GoawayIdTest(s *Http3Suite) {
 		{"64-bit increase", []uint64{1 << 32, 1<<32 + 1}, true},
 		{"maximum then decrease", []uint64{1<<62 - 1, 1<<62 - 1, 0}, false},
 		{"new connection after zero", []uint64{16}, false},
+		{"64-bit decrease", []uint64{1<<62 - 1, 1 << 32}, false},
 	} {
 		for _, coalesced := range []bool{false, true} {
 			By(fmt.Sprintf("%s, coalesced=%t", tc.name, coalesced))
@@ -4599,6 +4621,10 @@ func Http3GoawayIdTest(s *Http3Suite) {
 			} else {
 				http3StreamTypeCheckRequest(conn)
 				AssertNil(context.Cause(conn.Context()), "non-increasing GOAWAY must keep the connection usable")
+				peer := net.JoinHostPort(s.HostAddr(), strconv.Itoa(conn.LocalAddr().(*net.UDPAddr).Port))
+				want := fmt.Sprintf(`(?m)^ peer_goaway_id: %d\r?$`, tc.ids[len(tc.ids)-1])
+				Eventually(sessions, defaultHttpTimeout, 100*time.Millisecond).
+					Should(WithTransform(http3ServerParentSession(address+"->"+peer), MatchRegexp(want)))
 			}
 			AssertNil(conn.CloseWithError(0, ""))
 		}
