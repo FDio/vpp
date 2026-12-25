@@ -391,6 +391,54 @@ class TestLinuxCP(VppTestCase):
                 received = self.send_and_expect(phy, garp_request, host)[0]
                 self.assertEqual(bytes(received), bytes(garp_request))
 
+    def test_poll_for_final_check(self):
+        """poll_for checks the condition again after the final sleep"""
+        sleeps = []
+
+        class _Poller:
+            assertEqual = self.assertEqual
+
+            def sleep(self, interval):
+                sleeps.append(interval)
+
+        poller = _Poller()
+        calls = 0
+
+        def ready_after_last_sleep():
+            nonlocal calls
+            calls += 1
+            return len(sleeps) == 2
+
+        TestLinuxCPNetNSBase.poll_for(
+            poller,
+            "condition ready after final sleep",
+            ready_after_last_sleep,
+            True,
+            timeout=2,
+            interval=1,
+        )
+        self.assertEqual(sleeps, [1, 1])
+        self.assertEqual(calls, 3)
+
+        sleeps.clear()
+        early_calls = 0
+
+        def ready_immediately():
+            nonlocal early_calls
+            early_calls += 1
+            return True
+
+        TestLinuxCPNetNSBase.poll_for(
+            poller,
+            "condition already satisfied",
+            ready_immediately,
+            True,
+            timeout=2,
+            interval=1,
+        )
+        self.assertEqual(sleeps, [])
+        self.assertEqual(early_calls, 1)
+
 
 @unittest.skipIf("linux-cp" in config.excluded_plugins, "Exclude linux-cp plugin tests")
 class TestLinuxCPIpsec(TemplateIpsec, TemplateIpsecItf4, IpsecTun4):
@@ -712,6 +760,7 @@ class TestLinuxCPNetNSBase(VppTestCase):
             if actual == expected:
                 return
             self.sleep(interval)
+        actual = fn()
         self.assertEqual(actual, expected, description)
 
     def route_lookup(self, prefix, exact=False):
