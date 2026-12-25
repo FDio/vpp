@@ -168,6 +168,20 @@ ft_fifo_segment_free (fifo_segment_main_t * sm, fifo_segment_t * fs)
   fifo_segment_delete (sm, fs);
 }
 
+/* Segment with fifo headers for 32 fifos and about n_left free bytes */
+static fifo_segment_t *
+fifo_segment_prepare_short (fifo_segment_main_t *sm, char *seg_name, uword n_left)
+{
+  fifo_segment_t *fs;
+  uword n_free;
+
+  fs = fifo_segment_prepare (sm, seg_name, 1 << 20);
+  fifo_segment_prealloc_fifo_hdrs (fs, 0, 32);
+  n_free = fifo_segment_free_bytes (fs);
+  fifo_segment_alloc (fs, (n_free - n_left) & ~(uword) 7);
+  return fs;
+}
+
 static svm_fifo_t *
 fifo_segment_alloc_fifo (fifo_segment_t * fs, u32 data_bytes,
 			 fifo_segment_ftype_t ftype)
@@ -2201,6 +2215,129 @@ sfifo_test_fifo_make_rcv_wnd_zero (vlib_main_t * vm, unformat_input_t * input)
   return 0;
 }
 
+/*
+ * Clones get the source's data, out-of-order too, at its positions, and its size
+ */
+static int
+sfifo_test_fifo_clone (vlib_main_t *vm, unformat_input_t *input)
+{
+  fifo_segment_main_t _fsm = { 0 }, *fsm = &_fsm, _fsmc = { 0 }, *fsmc = &_fsmc;
+  fifo_segment_main_t _fsms = { 0 }, *fsms = &_fsms;
+  uword n_left = FS_MIN_CHUNK_SZ + sizeof (svm_fifo_chunk_t) + 1024;
+  u8 *test_data = 0, *data_buf = 0;
+  fifo_segment_t *fs, *fsc;
+  svm_fifo_t *f, *df, *df2;
+  int rv;
+
+  fs = fifo_segment_prepare (fsm, "fifo-clone", 0);
+  validate_test_and_buf_vecs (&test_data, &data_buf, 512 << 10);
+
+  /* Source with one chunk, at 4kB and larger than a first chunk */
+  f = fifo_segment_alloc_fifo (fs, 8192, FIFO_SEGMENT_RX_FIFO);
+  svm_fifo_enqueue (f, 4096, test_data);
+  svm_fifo_dequeue_drop (f, 4096);
+  rv = svm_fifo_enqueue (f, 8192, test_data);
+  svm_fifo_dequeue_drop (f, 1);
+  SFIFO_TEST (rv == 8192 && svm_fifo_n_chunks (f) == 1 && f_start_cptr (f)->start_byte == 4096,
+	      "source chunk at %u", f_start_cptr (f)->start_byte);
+
+  /* Clone's first chunk moves to the source's head, and it grows for the rest */
+  df = fifo_segment_alloc_fifo (fs, 8192, FIFO_SEGMENT_RX_FIFO);
+  rv = svm_fifo_clone (df, f);
+  SFIFO_TEST (rv == 0, "clone %d", rv);
+  SFIFO_TEST (svm_fifo_is_sane (df), "clone should be sane");
+
+  /* Clones of clones, which have more chunks, as sessions that move again */
+  SFIFO_TEST (svm_fifo_n_chunks (df) == 2, "clone chunks %u", svm_fifo_n_chunks (df));
+  df2 = fifo_segment_alloc_fifo (fs, 8192, FIFO_SEGMENT_RX_FIFO);
+  rv = svm_fifo_clone (df2, df);
+  SFIFO_TEST (rv == 0 && svm_fifo_is_sane (df2), "clone of clone %d", rv);
+  rv = svm_fifo_dequeue (df2, 8191, data_buf);
+  SFIFO_TEST (rv == 8191 && !memcmp (data_buf, test_data + 1, 8191), "dequeued clone of clone %d",
+	      rv);
+  fifo_segment_free_fifo (fs, df2);
+
+  rv = svm_fifo_dequeue (df, 8191, data_buf);
+  SFIFO_TEST (rv == 8191 && !memcmp (data_buf, test_data + 1, 8191), "dequeued clone %d", rv);
+  rv = svm_fifo_enqueue (df, 5000, test_data);
+  SFIFO_TEST (rv == 5000 && svm_fifo_is_sane (df), "enqueued in clone %d", rv);
+  fifo_segment_free_fifo (fs, df);
+
+  /* Clones that can't grow are left empty at the source's head */
+  fsc = fifo_segment_prepare_short (fsmc, "fifo-clone-short", n_left);
+  df = fifo_segment_alloc_fifo (fsc, 8192, FIFO_SEGMENT_RX_FIFO);
+  rv = df ? svm_fifo_clone (df, f) : 0;
+  SFIFO_TEST (rv == SVM_FIFO_EGROW, "clone that can't grow %d", rv);
+  SFIFO_TEST (svm_fifo_is_empty (df) && df->shr->tail == 4097 &&
+		f_start_cptr (df)->start_byte == 4097,
+	      "clone empty at %u", df->shr->tail);
+  SFIFO_TEST (svm_fifo_is_sane (df), "clone should be sane");
+  rv = svm_fifo_enqueue (df, 100, test_data);
+  SFIFO_TEST (rv == 100, "enqueued in clone %d", rv);
+  rv = svm_fifo_dequeue (df, 100, data_buf);
+  SFIFO_TEST (rv == 100 && !memcmp (data_buf, test_data, 100), "dequeued clone %d", rv);
+  fifo_segment_free_fifo (fsc, df);
+  ft_fifo_segment_free (fsmc, fsc);
+  fifo_segment_free_fifo (fs, f);
+
+  /* Out-of-order data, after a gap, comes in order once the gap is filled */
+  f = fifo_segment_alloc_fifo (fs, 8192, FIFO_SEGMENT_RX_FIFO);
+  svm_fifo_enqueue (f, 1, test_data);
+  svm_fifo_enqueue_with_offset (f, 1, 1, test_data + 2);
+  df = fifo_segment_alloc_fifo (fs, 8192, FIFO_SEGMENT_RX_FIFO);
+  rv = svm_fifo_clone (df, f);
+  SFIFO_TEST (rv == 0 && svm_fifo_n_ooo_segments (df) == 1, "clone with ooo data %d", rv);
+  svm_fifo_enqueue (df, 1, test_data + 1);
+  rv = svm_fifo_dequeue (df, 3, data_buf);
+  SFIFO_TEST (rv == 3 && !memcmp (data_buf, test_data, 3), "dequeued clone with ooo data %d", rv);
+  fifo_segment_free_fifo (fs, df);
+  fifo_segment_free_fifo (fs, f);
+
+  /* Fifos with only out-of-order data are cloned too */
+  f = fifo_segment_alloc_fifo (fs, 8192, FIFO_SEGMENT_RX_FIFO);
+  svm_fifo_enqueue_with_offset (f, 1, 10, test_data + 1);
+  df = fifo_segment_alloc_fifo (fs, 8192, FIFO_SEGMENT_RX_FIFO);
+  rv = svm_fifo_clone (df, f);
+  SFIFO_TEST (rv == 0 && svm_fifo_n_ooo_segments (df) == 1, "clone with only ooo data %d", rv);
+  svm_fifo_enqueue (df, 1, test_data);
+  rv = svm_fifo_dequeue (df, 11, data_buf);
+  SFIFO_TEST (rv == 11 && !memcmp (data_buf, test_data, 11), "dequeued clone with only ooo data %d",
+	      rv);
+  fifo_segment_free_fifo (fs, df);
+  fifo_segment_free_fifo (fs, f);
+
+  /* Clones keep the size of sources that grew, and their data in more chunks */
+  f = fifo_segment_alloc_fifo (fs, 8192, FIFO_SEGMENT_RX_FIFO);
+  svm_fifo_set_size (f, 16384);
+  rv = svm_fifo_enqueue (f, 12000, test_data);
+  SFIFO_TEST (rv == 12000 && svm_fifo_n_chunks (f) > 1, "source chunks %u", svm_fifo_n_chunks (f));
+  df = fifo_segment_alloc_fifo (fs, 8192, FIFO_SEGMENT_RX_FIFO);
+  rv = svm_fifo_clone (df, f);
+  SFIFO_TEST (rv == 0 && svm_fifo_size (df) == 16384, "clone size %u", svm_fifo_size (df));
+  SFIFO_TEST (svm_fifo_max_enqueue (df) == 16384 - 12000, "clone free space %u",
+	      svm_fifo_max_enqueue (df));
+  rv = svm_fifo_dequeue (df, 12000, data_buf);
+  SFIFO_TEST (rv == 12000 && !memcmp (data_buf, test_data, 12000), "dequeued clone %d", rv);
+  fifo_segment_free_fifo (fs, df);
+  fifo_segment_free_fifo (fs, f);
+
+  /* Clones that can't grow to the source's size fail if the data doesn't fit them */
+  f = fifo_segment_alloc_fifo (fs, 512 << 10, FIFO_SEGMENT_RX_FIFO);
+  rv = svm_fifo_enqueue (f, 300 << 10, test_data);
+  fsc = fifo_segment_prepare (fsms, "fifo-clone-small", 1 << 20);
+  df = fifo_segment_alloc_fifo (fsc, 8192, FIFO_SEGMENT_RX_FIFO);
+  rv = svm_fifo_clone (df, f);
+  SFIFO_TEST (rv == SVM_FIFO_EFULL, "clone larger than its segment allows %d", rv);
+  SFIFO_TEST (svm_fifo_is_empty (df) && svm_fifo_is_sane (df), "clone should be empty and sane");
+  fifo_segment_free_fifo (fsc, df);
+  ft_fifo_segment_free (fsms, fsc);
+  fifo_segment_free_fifo (fs, f);
+
+  ft_fifo_segment_free (fsm, fs);
+  vec_free (test_data);
+  vec_free (data_buf);
+  return 0;
+}
 
 static fifo_segment_main_t segment_main;
 
@@ -3310,6 +3447,8 @@ svm_fifo_test (vlib_main_t * vm, unformat_input_t * input,
 	res = sfifo_test_fifo_ooo_list (vm, input);
       else if (unformat (input, "ooo-info"))
 	res = sfifo_test_fifo_ooo_info (vm, input);
+      else if (unformat (input, "clone"))
+	res = sfifo_test_fifo_clone (vm, input);
       else if (unformat (input, "segment"))
 	res = sfifo_test_fifo_segment (vm, input);
       else if (unformat (input, "all"))
@@ -3387,6 +3526,9 @@ svm_fifo_test (vlib_main_t * vm, unformat_input_t * input,
 	    goto done;
 
 	  if ((res = sfifo_test_fifo_ooo_info (vm, input)))
+	    goto done;
+
+	  if ((res = sfifo_test_fifo_clone (vm, input)))
 	    goto done;
 
 	  str = "all";

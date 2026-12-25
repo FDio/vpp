@@ -1511,22 +1511,66 @@ svm_fifo_segments (svm_fifo_t *f, u32 offset, svm_fifo_seg_t *fs, u32 *n_segs,
  *
  * Assumptions:
  * - no prod and cons are accessing either dest or src fifo
- * - fifo is not multi chunk
  */
-void
-svm_fifo_clone (svm_fifo_t * df, svm_fifo_t * sf)
+int
+svm_fifo_clone (svm_fifo_t *df, svm_fifo_t *sf)
 {
-  u32 head, tail;
+  svm_fifo_chunk_t *sc, *c, *prev = 0;
+  u32 head, tail, end, pos, n;
+  fs_sptr_t last = 0;
+  ooo_segment_t *s;
 
-  /* Support only single chunk clones for now */
-  ASSERT (svm_fifo_n_chunks (sf) == 1);
+  ASSERT (svm_fifo_is_empty (df));
 
-  clib_memcpy_fast (f_head_cptr (df)->data, f_head_cptr (sf)->data,
-		    f_head_cptr (sf)->length);
-
+  /* Data ends at the tail, or at the end of the last out-of-order segment */
   f_load_head_tail_all_acq (sf, &head, &tail);
+  end = svm_fifo_has_ooo_data (sf) ? ooo_segment_end_pos (ooo_segment_last (sf)) : tail;
+
+  /* Clone keeps the source's size, which may have been changed, if its segment allows it */
+  svm_fifo_set_size (df, svm_fifo_size (sf));
+  if (end - head > svm_fifo_size (df))
+    return SVM_FIFO_EFULL;
+
+  /* Clone is empty, so move its chunks and pointers to the source's head. Done before it gets
+   * chunks for the data, so it's empty but consistent if it can't */
+  for (c = f_start_cptr (df); c; c = f_cptr (df, c->next))
+    {
+      c->start_byte = prev ? f_chunk_end (prev) : head;
+      prev = c;
+    }
+  svm_fifo_init_pointers (df, head, head);
+
+  if (f_pos_gt (end, f_chunk_end (f_end_cptr (df))) &&
+      f_try_chunk_alloc (df, head, head, end - head))
+    return SVM_FIFO_EGROW;
+
+  /* Copy the data from all source chunks it spans */
+  sc = svm_fifo_find_chunk (sf, head);
+  for (pos = head; f_pos_lt (pos, end); pos += n, sc = f_cptr (sf, sc->next))
+    {
+      n = clib_min (f_chunk_end (sc) - pos, end - pos);
+      svm_fifo_copy_to_chunk (df, svm_fifo_find_chunk (df, pos), pos,
+			      sc->data + (pos - sc->start_byte), n, &last);
+    }
+
+  /* Out-of-order segments, at their offsets from the tail */
+  for (s = svm_fifo_first_ooo_segment (sf); s; s = ooo_segment_next (sf, s))
+    ooo_segment_add (df, s->start - tail, head, tail, s->length, 0);
+
+  /* Lookups for out-of-order accesses, if the source uses them */
+  if (rb_tree_is_init (&sf->ooo_enq_lookup) && !rb_tree_is_init (&df->ooo_enq_lookup))
+    rb_tree_init (&df->ooo_enq_lookup);
+  if (rb_tree_is_init (&sf->ooo_deq_lookup) && !rb_tree_is_init (&df->ooo_deq_lookup))
+    rb_tree_init (&df->ooo_deq_lookup);
+
+  df->shr->head_chunk = f_csptr (df, svm_fifo_find_chunk (df, head));
+  df->shr->tail_chunk = f_csptr (df, svm_fifo_find_chunk (df, tail));
+  /* Positions moved, so out of order accesses look up their chunks again */
+  df->ooo_deq = df->ooo_enq = 0;
   clib_atomic_store_rel_n (&df->shr->head, head);
   clib_atomic_store_rel_n (&df->shr->tail, tail);
+
+  return 0;
 }
 
 u32
