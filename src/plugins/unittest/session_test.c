@@ -4911,7 +4911,9 @@ session_test_worker_update (vlib_main_t *vm, unformat_input_t *input)
   session_cb_vft_t cbs = placeholder_session_cbs;
   session_worker_update_reply_msg_t reply;
   session_app_add_segment_msg_t add;
+  segment_manager_props_t *props;
   svm_fifo_t *rx = 0, *tx = 0;
+  u8 data[100] = {}, add_segment;
   app_worker_t *app_wrk;
   segment_manager_t *sm;
   fifo_segment_t *fs;
@@ -4979,6 +4981,25 @@ session_test_worker_update (vlib_main_t *vm, unformat_input_t *input)
 
   while (!svm_msg_q_sub (mq, &msg, SVM_Q_NOWAIT, 0))
     svm_msg_q_free_msg (mq, &msg);
+
+  /* Sessions whose fifos can't move keep them, with their data */
+  props = application_get_segment_manager_properties (app_index);
+  add_segment = props->add_segment;
+  props->add_segment = 0;
+  pool_foreach (fs, sm->segments)
+    fifo_segment_flags (fs) |= FIFO_SEGMENT_F_CUSTOM_USE;
+  rx = s->rx_fifo;
+  tx = s->tx_fifo;
+  svm_fifo_enqueue (rx, sizeof (data), data);
+  rv = app_worker_own_session (app_wrk, s);
+  pool_foreach (fs, sm->segments)
+    fifo_segment_flags (fs) &= ~FIFO_SEGMENT_F_CUSTOM_USE;
+  props->add_segment = add_segment;
+  s = session_get_from_handle (sh);
+  SESSION_TEST (
+    (rv != 0 && s->rx_fifo == rx && s->tx_fifo == tx && svm_fifo_max_dequeue (rx) == sizeof (data)),
+    "session keeps its fifos and data if they can't move: %U", format_session_error, rv);
+
   segment_manager_dealloc_fifos (s->rx_fifo, s->tx_fifo);
   session_free (s);
   app_wrk_flush_wrk_events (app_wrk, 0);

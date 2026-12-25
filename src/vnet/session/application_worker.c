@@ -781,20 +781,21 @@ app_worker_own_session (app_worker_t * app_wrk, session_t * s)
   if (s->session_state == SESSION_STATE_LISTENING)
     return application_change_listener_owner (s, app_wrk);
 
-  s->app_wrk_index = app_wrk->wrk_index;
-
   rxf = s->rx_fifo;
   txf = s->tx_fifo;
 
   if (!rxf || !txf)
-    return 0;
+    {
+      s->app_wrk_index = app_wrk->wrk_index;
+      return 0;
+    }
 
   s->rx_fifo = 0;
   s->tx_fifo = 0;
 
   sm = app_worker_get_connect_segment_manager (app_wrk);
   if ((rv = app_worker_alloc_session_fifos (sm, s)))
-    return rv;
+    goto failed;
 
   if (!svm_fifo_is_empty_cons (rxf))
     svm_fifo_clone (s->rx_fifo, rxf);
@@ -802,9 +803,18 @@ app_worker_own_session (app_worker_t * app_wrk, session_t * s)
   if (!svm_fifo_is_empty_cons (txf))
     svm_fifo_clone (s->tx_fifo, txf);
 
+  s->app_wrk_index = app_wrk->wrk_index;
   segment_manager_dealloc_fifos (rxf, txf);
 
   return 0;
+
+failed:
+
+  /* Session keeps its owner and the fifos with its data */
+  s->rx_fifo = rxf;
+  s->tx_fifo = txf;
+
+  return rv;
 }
 
 /**
