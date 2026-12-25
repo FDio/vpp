@@ -1,0 +1,22 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "56fadbe7_67920d20",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 4
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 3383
+      },
+      "writtenOn": "2026-12-25T21:57:51Z",
+      "side": 1,
+      "message": "Rebased onto current master (a1a76b03b) as PS4 (027125735), no conflicts. Verified debug build + full test_linux_cp (39 passed, 1 skipped), checkstyle, check_commit_msg, and black. 47866 has been abandoned, so 47816 is now standalone and ready for merge once CI completes.",
+      "parentUuid": "03657a7c_62929ce9",
+      "revId": "027125735bea4420b9af33a564f75e3633cd47e5",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
