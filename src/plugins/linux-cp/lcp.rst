@@ -91,3 +91,15 @@ Recommendations
 
 When using this plugin disable the ARP, ND, IGMP plugins; this is the
 task for Linux.  Disable ping plugin, since Linux will now respond.
+
+Keep the Linux sysctl ``net.ipv4.nexthop_compat_mode`` at its default
+value of ``1``. The ``linux_nl`` plugin does not subscribe to
+``RTM_NEWNEXTHOP`` or ``RTM_DELNEXTHOP`` messages and reads expanded
+next hops from route notifications instead. With mode ``1``, routes
+referencing nexthop objects include expanded next hops and can be
+installed in the VPP FIB; with mode ``0``, the kernel omits expanded
+next hops and those routes are not installed. When an IPv4 nexthop
+object is deleted while still referenced by routes, the kernel sends
+only ``RTM_DELNEXTHOP`` without ``RTM_DELROUTE`` on the usual delete
+path, which may leave stale IPv4 routes in the VPP FIB (for IPv6,
+``RTM_DELROUTE`` notifications depend on ``nexthop_compat_mode``).
