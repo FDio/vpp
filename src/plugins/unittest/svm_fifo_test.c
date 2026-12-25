@@ -2814,7 +2814,8 @@ sfifo_test_fifo_segment_over_max_chunk (int __clib_unused verbose)
   fifo_segment_main_t *sm = &segment_main;
   fifo_segment_create_args_t _a, *a = &_a;
   u8 *test_data = 0, *data_buf = 0;
-  uword n_free_chunk_bytes;
+  uword n_free_chunk_bytes, n_bytes;
+  svm_fifo_chunk_t *c;
   fifo_segment_t *fs;
   svm_fifo_t *f;
   int rv;
@@ -2860,6 +2861,24 @@ sfifo_test_fifo_segment_over_max_chunk (int __clib_unused verbose)
   rv = fifo_segment_fl_chunk_bytes (fs);
   SFIFO_TEST (rv == n_free_chunk_bytes, "free chunk bytes expected %lu is %u", n_free_chunk_bytes,
 	      rv);
+
+  fifo_segment_delete (sm, fs);
+  vec_free (a->new_segment_indices);
+
+  /* Fifos get all of their first alloc pct even when it overflows 32 bits, here 100% of 64MB */
+  a->segment_name = "fifo-test-large-first-alloc";
+  a->segment_size = 256 << 20;
+  rv = fifo_segment_create (sm, a);
+  SFIFO_TEST (!rv, "svm_fifo_segment_create returned %d", rv);
+  fs = fifo_segment_get_segment (sm, a->new_segment_indices[0]);
+  fs->h->pct_first_alloc = 100;
+
+  f = fifo_segment_alloc_fifo (fs, 64 << 20, FIFO_SEGMENT_RX_FIFO);
+  SFIFO_TEST (f != 0, "alloc 64MB fifo");
+  for (n_bytes = 0, c = f_start_cptr (f); c; c = f_cptr (f, c->next))
+    n_bytes += c->length;
+  SFIFO_TEST (n_bytes >= 64 << 20, "first alloc %lu", n_bytes);
+  fifo_segment_free_fifo (fs, f);
 
   vec_free (test_data);
   vec_free (data_buf);

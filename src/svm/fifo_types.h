@@ -36,6 +36,13 @@ typedef struct svm_fifo_chunk_
   u8 data[0];			/**< start of chunk data */
 } svm_fifo_chunk_t;
 
+/** First chunk size of fifos, pct first alloc percent of their size, at least the minimum */
+static inline u32
+fs_first_chunk_size (u8 pct_first_alloc, u32 fifo_size)
+{
+  return clib_max (((u64) pct_first_alloc * fifo_size) / 100, FS_MIN_CHUNK_SZ);
+}
+
 typedef struct
 {
   u32 next;	/**< Next linked-list element pool index */
