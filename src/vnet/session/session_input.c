@@ -88,7 +88,7 @@ again:
 }
 
 static void
-app_worker_send_worker_update_reply (app_worker_t *app_wrk, session_handle_t sh)
+app_worker_send_worker_update_reply (app_worker_t *app_wrk, session_handle_t sh, u8 failed)
 {
   session_worker_update_reply_msg_t m = { .handle = sh };
   session_t *s;
@@ -97,12 +97,21 @@ app_worker_send_worker_update_reply (app_worker_t *app_wrk, session_handle_t sh)
   if (!(s = session_get_from_handle_if_valid (sh)))
     return;
 
+  /* Sessions that couldn't move keep their owner's fifos, so point at none, in no segment, which
+   * apps can't attach */
+  if (failed)
+    {
+      m.segment_handle = SESSION_INVALID_HANDLE;
+      goto send;
+    }
+
   if (s->rx_fifo)
     m.rx_fifo = fifo_segment_fifo_offset (s->rx_fifo);
   if (s->tx_fifo)
     m.tx_fifo = fifo_segment_fifo_offset (s->tx_fifo);
   m.segment_handle = session_segment_handle (s);
 
+send:
   app_wrk_send_ctrl_evt (app_wrk, SESSION_CTRL_EVT_WORKER_UPDATE_REPLY, &m, sizeof (m));
 }
 
@@ -443,7 +452,7 @@ app_worker_flush_events_inline (app_worker_t *app_wrk,
 	case SESSION_CTRL_EVT_WORKER_UPDATE_REPLY:
 	  /* Only apps with an mq update workers */
 	  if (!is_builtin)
-	    app_worker_send_worker_update_reply (app_wrk, evt->session_handle);
+	    app_worker_send_worker_update_reply (app_wrk, evt->session_handle, evt->as_u64[1] != 0);
 	  break;
 	default:
 	  clib_warning ("unexpected event: %u", evt->event_type);

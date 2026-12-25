@@ -348,7 +348,8 @@ __clib_export app_worker_t *app_worker_get (u32 wrk_index);
 __clib_export app_worker_t *app_worker_get_if_valid (u32 wrk_index);
 __clib_export application_t *app_worker_get_app (u32 wrk_index);
 __clib_export int app_worker_own_session (app_worker_t *app_wrk, session_t *s);
-__clib_export void app_worker_worker_update_notify (app_worker_t *app_wrk, session_handle_t sh);
+__clib_export void app_worker_worker_update_notify (app_worker_t *app_wrk, session_handle_t sh,
+						    u8 failed);
 void app_worker_free (app_worker_t * app_wrk);
 int app_worker_connect_session (app_worker_t *app, session_endpoint_cfg_t *sep,
 				session_handle_t *rsh);

@@ -1026,6 +1026,38 @@ vcl_session_req_worker_update_handler (vcl_worker_t * wrk, void *data)
   vec_add1 (wrk->pending_session_wrk_updates, s->session_index);
 }
 
+/**
+ * Vpp couldn't move the session to this worker, so it stays with the worker that gave it up and
+ * nobody can use it. Close it, let go of its fifos, which vpp frees, and report it like a reset
+ */
+static void
+vcl_session_worker_update_failed (vcl_worker_t *wrk, vcl_session_t *s)
+{
+  session_event_t *e;
+
+  VDBG (0, "session %u [0x%llx]: vpp failed to move it to worker %u", s->session_index,
+	s->vpp_handle, wrk->wrk_index);
+
+  vcl_send_session_disconnect (wrk, s);
+  vcl_session_table_del_vpp_handle (wrk, s->vpp_handle);
+  vcl_session_detach_fifos (s);
+  s->vpp_handle = VCL_INVALID_SESSION_HANDLE;
+  s->session_state = VCL_STATE_DETACHED;
+  s->flags |= VCL_SESSION_F_RD_SHUTDOWN | VCL_SESSION_F_WR_SHUTDOWN;
+
+  /* Sessions that want close events, epolled or nonblocking, get it once the update is handled.
+   * Close frees them after that */
+  if (!vcl_session_wants_close_evts (s))
+    return;
+
+  s->flags |= VCL_SESSION_F_PENDING_DISCONNECT;
+  vec_add2 (wrk->unhandled_evts_vector, e, 1);
+  clib_memset (e, 0, sizeof (*e));
+  e->event_type = SESSION_CTRL_EVT_RESET;
+  e->postponed = 1;
+  e->session_index = s->session_index;
+}
+
 static void
 vcl_session_worker_update_reply_handler (vcl_worker_t * wrk, void *data)
 {
@@ -1042,6 +1074,13 @@ vcl_session_worker_update_reply_handler (vcl_worker_t * wrk, void *data)
 
   if (s->rx_fifo)
     {
+      /* Replies for sessions with fifos point at none if vpp couldn't move them */
+      if (!msg->rx_fifo)
+	{
+	  vcl_session_worker_update_failed (wrk, s);
+	  return;
+	}
+
       if (vcl_segment_attach_session (msg->segment_handle, msg->rx_fifo,
 				      msg->tx_fifo, (uword) ~0, ~0, 0, s))
 	{
@@ -1330,14 +1369,17 @@ vcl_handle_pending_wrk_updates (vcl_worker_t * wrk)
     return;
 
   vec_foreach (sip, wrk->pending_session_wrk_updates)
-  {
-    s = vcl_session_get (wrk, *sip);
-    vcl_send_session_worker_update (wrk, s, wrk->wrk_index);
-    state = s->session_state;
-    vppcom_wait_for_session_state_change (s->session_index, VCL_STATE_UPDATED,
-					  5);
-    s->session_state = state;
-  }
+    {
+      s = vcl_session_get (wrk, *sip);
+      vcl_send_session_worker_update (wrk, s, wrk->wrk_index);
+      state = s->session_state;
+      vppcom_wait_for_session_state_change (s->session_index, VCL_STATE_UPDATED, 5);
+
+      /* Sessions vpp couldn't move, or cleaned up meanwhile, stay detached */
+      s = vcl_session_get (wrk, *sip);
+      if (s && s->session_state != VCL_STATE_DETACHED)
+	s->session_state = state;
+    }
   vec_reset_length (wrk->pending_session_wrk_updates);
 }
 

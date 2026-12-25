@@ -707,6 +707,7 @@ session_mq_worker_update_handler (session_worker_t *wrk, session_evt_elt_t *elt)
   session_event_t *evt;
   session_t *s;
   application_t *app;
+  u8 is_listener;
   int rv;
 
   app = application_lookup (mp->client_index);
@@ -748,21 +749,25 @@ session_mq_worker_update_handler (session_worker_t *wrk, session_evt_elt_t *elt)
 
   /* Listener owner changes update app listeners, listen sessions and segment managers, all owned
    * by main, so handle them there with the barrier */
-  if (s->session_state == SESSION_STATE_LISTENING)
+  is_listener = s->session_state == SESSION_STATE_LISTENING;
+  if (is_listener)
     app_check_thread_and_barrier (wrk, elt);
 
-  /* Sessions that can't move keep their owner, so don't confirm the move */
+  /* Sessions that can't move keep their owner, so don't confirm the move. Tell the worker that
+   * asked, which can't use them, except for listeners, which keep accepting with their owner */
   rv = app_worker_own_session (app_wrk, s);
   if (rv)
     {
       session_stat_error_inc (rv, 1);
+      if (!is_listener)
+	app_worker_worker_update_notify (app_wrk, mp->handle, 1 /* failed */);
       goto flush;
     }
 
   /* Owning a listener allocates sessions on main, which can grow its session pool */
   s = session_get_from_handle (mp->handle);
 
-  app_worker_worker_update_notify (app_wrk, mp->handle);
+  app_worker_worker_update_notify (app_wrk, mp->handle, 0 /* failed */);
 
   /*
    * Retransmit messages that may have been lost
