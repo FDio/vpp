@@ -308,7 +308,8 @@ pow2_mask (uword x)
 #ifdef __BMI2__
   return _bzhi_u64 (-1ULL, x);
 #endif
-  return ((uword) 1 << x) - (uword) 1;
+  /* a shift by the type width is undefined, bzhi returns all ones there */
+  return x < uword_bits ? ((uword) 1 << x) - (uword) 1 : ~(uword) 0;
 }
 
 #include <vppinfra/bitops.h>
