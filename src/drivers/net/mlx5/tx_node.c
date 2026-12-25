@@ -122,11 +122,8 @@ mlx5_tx_dseg_store (mlx5_wqe_data_seg_t *ds, mlx5_wqe_data_seg_t t, u32 len, voi
     u8x16_shuffle (t.vec128.as_u8x16, 3, 2, 1, 0, 4, 5, 6, 7, 15, 14, 13, 12, 11, 10, 9, 8);
 }
 
-static const u32 mlx5_tx_empw_not_plain =
-  VLIB_BUFFER_NEXT_PRESENT | VNET_BUFFER_F_GSO | VNET_BUFFER_F_OFFLOAD;
-
 #if !defined(CLIB_HAVE_VEC256)
-static_always_inline u64x2
+static_always_inline void
 mlx5_tx_dseg_x2 (vlib_buffer_t **b, mlx5_wqe_data_seg_t *ds, mlx5_wqe_data_seg_t t)
 {
   u64x2 off = u64x2_splat (STRUCT_OFFSET_OF (vlib_buffer_t, data));
@@ -140,12 +137,11 @@ mlx5_tx_dseg_x2 (vlib_buffer_t **b, mlx5_wqe_data_seg_t *ds, mlx5_wqe_data_seg_t
 
   ds[0].vec128.as_u8x16 = (ds0 & dm) | t.vec128.as_u8x16;
   ds[1].vec128.as_u8x16 = (ds1 & dm) | t.vec128.as_u8x16;
-  return w;
 }
 #endif
 
 #if defined(CLIB_HAVE_VEC256)
-static_always_inline u64x4
+static_always_inline void
 mlx5_tx_dseg_x4 (vlib_buffer_t **b, mlx5_wqe_data_seg_t *ds, mlx5_wqe_data_seg_t t)
 {
   u64x4 off = u64x4_splat (STRUCT_OFFSET_OF (vlib_buffer_t, data));
@@ -165,26 +161,12 @@ mlx5_tx_dseg_x4 (vlib_buffer_t **b, mlx5_wqe_data_seg_t *ds, mlx5_wqe_data_seg_t
   ds[1].vec128.as_u8x16 = u8x32_extract_lo (hi);
   ds[2].vec128.as_u8x16 = u8x32_extract_hi (lo);
   ds[3].vec128.as_u8x16 = u8x32_extract_hi (hi);
-  return w;
 }
 #endif
 
 static_always_inline void
-mlx5_tx_prep (vlib_buffer_t **b, mlx5_wqe_data_seg_t *ds, uword *slow_bmp, u32 n_left,
-	      mlx5_wqe_data_seg_t t)
+mlx5_tx_prep (vlib_buffer_t **b, mlx5_wqe_data_seg_t *ds, u32 n_left, mlx5_wqe_data_seg_t t)
 {
-  u32x4 np = u32x4_splat (mlx5_tx_empw_not_plain), zero = {};
-#if defined(CLIB_HAVE_VEC256)
-  u32x8 np8 = u32x8_splat (mlx5_tx_empw_not_plain), zero8 = {};
-  u64x4 w0, w1;
-  u32x8 f;
-#else
-  u64x2 w0, w1, w2, w3;
-  u32x4 f0, f1;
-#endif
-  uword bits = 0;
-  u32 bit = 0;
-
   for (; n_left >= 8; n_left -= 8, b += 8, ds += 8)
     {
       clib_prefetch_load (b[8]);
@@ -193,10 +175,10 @@ mlx5_tx_prep (vlib_buffer_t **b, mlx5_wqe_data_seg_t *ds, uword *slow_bmp, u32 n
       clib_prefetch_load (b[11]);
 
 #if defined(CLIB_HAVE_VEC256)
-      w0 = mlx5_tx_dseg_x4 (b, ds, t);
+      mlx5_tx_dseg_x4 (b, ds, t);
 #else
-      w0 = mlx5_tx_dseg_x2 (b, ds, t);
-      w1 = mlx5_tx_dseg_x2 (b + 2, ds + 2, t);
+      mlx5_tx_dseg_x2 (b, ds, t);
+      mlx5_tx_dseg_x2 (b + 2, ds + 2, t);
 #endif
 
       clib_prefetch_load (b[12]);
@@ -205,59 +187,28 @@ mlx5_tx_prep (vlib_buffer_t **b, mlx5_wqe_data_seg_t *ds, uword *slow_bmp, u32 n
       clib_prefetch_load (b[15]);
 
 #if defined(CLIB_HAVE_VEC256)
-      w1 = mlx5_tx_dseg_x4 (b + 4, ds + 4, t);
+      mlx5_tx_dseg_x4 (b + 4, ds + 4, t);
 #else
-      w2 = mlx5_tx_dseg_x2 (b + 4, ds + 4, t);
-      w3 = mlx5_tx_dseg_x2 (b + 6, ds + 6, t);
+      mlx5_tx_dseg_x2 (b + 4, ds + 4, t);
+      mlx5_tx_dseg_x2 (b + 6, ds + 6, t);
 #endif
-
-#if defined(CLIB_HAVE_VEC256)
-      f = u32x8_shuffle2 (w0, w1, 1, 3, 5, 7, 9, 11, 13, 15);
-      bits |= (uword) u32x8_compare_mask ((f & np8) != zero8) << bit;
-#else
-      f0 = u32x4_shuffle2 (w0, w1, 1, 3, 5, 7);
-      f1 = u32x4_shuffle2 (w2, w3, 1, 3, 5, 7);
-      bits |= (uword) (u32x4_compare_mask ((f0 & np) != zero) |
-		       u32x4_compare_mask ((f1 & np) != zero) << 4)
-	      << bit;
-#endif
-      bit += 8;
-
-      if (bit == uword_bits)
-	{
-	  *slow_bmp++ = bits;
-	  bits = bit = 0;
-	}
     }
 
   if (n_left >= 4)
     {
-      u32x4 f4;
-
 #if defined(CLIB_HAVE_VEC256)
-      w0 = mlx5_tx_dseg_x4 (b, ds, t);
-      f4 = u32x4_shuffle2 (u64x4_extract_lo (w0), u64x4_extract_hi (w0), 1, 3, 5, 7);
+      mlx5_tx_dseg_x4 (b, ds, t);
 #else
-      w0 = mlx5_tx_dseg_x2 (b, ds, t);
-      w1 = mlx5_tx_dseg_x2 (b + 2, ds + 2, t);
-      f4 = u32x4_shuffle2 (w0, w1, 1, 3, 5, 7);
+      mlx5_tx_dseg_x2 (b, ds, t);
+      mlx5_tx_dseg_x2 (b + 2, ds + 2, t);
 #endif
-
-      bits |= (uword) u32x4_compare_mask ((f4 & np) != zero) << bit;
-      bit += 4;
       n_left -= 4;
       b += 4;
       ds += 4;
     }
 
   for (; n_left; n_left--, b++, ds++)
-    {
-      mlx5_tx_dseg_store (ds, t, b[0]->current_length, b[0]->data + b[0]->current_data);
-      bits |= (uword) ((b[0]->flags & mlx5_tx_empw_not_plain) != 0) << bit++;
-    }
-
-  if (bit)
-    *slow_bmp = bits;
+    mlx5_tx_dseg_store (ds, t, b[0]->current_length, b[0]->data + b[0]->current_data);
 }
 
 static_always_inline int
@@ -280,35 +231,19 @@ mlx5_tx_ctrl (mlx5_wqe_ctrl_seg_t *ctrl, mlx5_wqe_ctrl_seg_t t, u16 tail, u32 n_
   ctrl->vec128.as_u8x16 = u8x16_shuffle2 (v, t.vec128.as_u8x16, 16, 1, 0, 19, 20, 21, 22, 4, 24, 25,
 					  26, 27, 28, 29, 30, 31);
 }
+
+static_always_inline mlx5_wqe_data_seg_t *
+mlx5_txq_empw_dsegs (mlx5_txq_t *tq, u32 slot)
+{
+  return (mlx5_wqe_data_seg_t *) (tq->dv_sq_wqes + slot) + MLX5_TX_EMPW_TITLE_DS;
+}
+
 static_always_inline u16
-mlx5_txq_empw_wqe (mlx5_txq_t *tq, u32 slot, u16 tail, mlx5_wqe_data_seg_t *s, u32 n, u8 cs_flags)
+mlx5_txq_empw_hdr (mlx5_txq_t *tq, u32 slot, u16 tail, u32 n, u8 cs_flags)
 {
   mlx5_wqe_t *wqe = tq->dv_sq_wqes + slot;
-  mlx5_wqe_data_seg_t *d = (mlx5_wqe_data_seg_t *) wqe + MLX5_TX_EMPW_TITLE_DS;
-  u32 n_ds = MLX5_TX_EMPW_TITLE_DS + n, n_left = n;
+  u32 n_ds = MLX5_TX_EMPW_TITLE_DS + n;
   u8x16 eseg = {};
-
-#if defined(CLIB_HAVE_VEC512)
-  for (; n_left >= 4; n_left -= 4, s += 4, d += 4)
-    *(u8x64u *) d = *(u8x64u *) s;
-#elif defined(CLIB_HAVE_VEC256)
-  for (; n_left >= 4; n_left -= 4, s += 4, d += 4)
-    {
-      ((u8x32u *) d)[0] = ((u8x32u *) s)[0];
-      ((u8x32u *) d)[1] = ((u8x32u *) s)[1];
-    }
-#else
-  for (; n_left >= 4; n_left -= 4, s += 4, d += 4)
-    {
-      d[0] = s[0];
-      d[1] = s[1];
-      d[2] = s[2];
-      d[3] = s[3];
-    }
-#endif
-
-  for (; n_left; n_left--, s++, d++)
-    d[0] = s[0];
 
   /* write eMPW control and ethernet segments */
   eseg[STRUCT_OFFSET_OF (struct mlx5_wqe_eth_seg, cs_flags)] = cs_flags;
@@ -319,10 +254,11 @@ mlx5_txq_empw_wqe (mlx5_txq_t *tq, u32 slot, u16 tail, mlx5_wqe_data_seg_t *s, u
 
 static_always_inline u32
 mlx5_txq_enq_empw_offload (mlx5_txq_t *tq, u32 mask, u16 tail, u32 *from, vlib_buffer_t **b,
-			   mlx5_wqe_data_seg_t *dsegs, u32 max, u32 *buf_tail, u16 *n_bb_p)
+			   mlx5_wqe_data_seg_t t, u32 max, u32 *buf_tail, u16 *n_bb_p)
 {
   u8 cs_flags = mlx5_tx_cs_flags (b[0]);
   u32 n = 1, bt = *buf_tail;
+  mlx5_wqe_data_seg_t *d;
 
   while (n < max && mlx5_tx_empw_ok (b[n]->flags) && mlx5_tx_cs_flags (b[n]) == cs_flags)
     n++;
@@ -330,7 +266,11 @@ mlx5_txq_enq_empw_offload (mlx5_txq_t *tq, u32 mask, u16 tail, u32 *from, vlib_b
   if (n < 2)
     return 0;
 
-  *n_bb_p = mlx5_txq_empw_wqe (tq, tail & mask, tail, dsegs, n, cs_flags);
+  d = mlx5_txq_empw_dsegs (tq, tail & mask);
+  for (u32 j = 0; j < n; j++)
+    mlx5_tx_dseg_store (d + j, t, b[j]->current_length, b[j]->data + b[j]->current_data);
+
+  *n_bb_p = mlx5_txq_empw_hdr (tq, tail & mask, tail, n, cs_flags);
   vlib_buffer_copy_indices_to_ring (tq->buffers, from, bt & tq->buf_mask, tq->buf_mask + 1, n);
   *buf_tail = bt + n;
   return n;
@@ -416,8 +356,8 @@ mlx5_txq_wqe_tso (vlib_main_t *vm, mlx5_txq_t *tq, u32 mask, u16 tail, vlib_buff
 }
 
 static_always_inline u32
-mlx5_txq_enq (vlib_main_t *vm, vnet_dev_tx_queue_t *txq, u32 *from, u32 n_left, u32 *drops,
-	      u32 *n_drops)
+mlx5_txq_enq (vlib_main_t *vm, vnet_dev_tx_queue_t *txq, uword *slow_bmp, u32 *from, u32 first,
+	      u32 n_left, u32 *drops, u32 *n_drops)
 {
   mlx5_txq_t *tq = vnet_dev_get_tx_queue_data (txq);
   mlx5_wqe_t *wqe = 0;
@@ -428,8 +368,6 @@ mlx5_txq_enq (vlib_main_t *vm, vnet_dev_tx_queue_t *txq, u32 *from, u32 n_left, 
   u16 tail = tq->tail, n_free = txq->size - (u16) (tq->tail - tq->head);
   u32 buf_tail = tq->buf_tail;
   vlib_buffer_t *bufs[VLIB_FRAME_SIZE + 8];
-  mlx5_wqe_data_seg_t dsegs[VLIB_FRAME_SIZE];
-  vlib_frame_bitmap_t slow_bmp;
   const u32 empw_max = MLX5_TX_EMPW_MAX_PACKETS;
   const u32 empw_full_bb = mlx5_tx_n_bb (MLX5_TX_EMPW_TITLE_DS + MLX5_TX_EMPW_MAX_PACKETS);
   int empw = tq->empw;
@@ -437,18 +375,18 @@ mlx5_txq_enq (vlib_main_t *vm, vnet_dev_tx_queue_t *txq, u32 *from, u32 n_left, 
 
   vlib_get_buffers (vm, from, bufs, n_left);
   vlib_buffers_prefetch_pad (bufs, n_left, 8);
-  mlx5_tx_prep (bufs, dsegs, slow_bmp, n_left, t);
 
   while (i < n_left)
     {
       vlib_buffer_t *b = bufs[i];
-      u32 slot, n_fast = vlib_frame_bitmap_count_clear_bits_at_index (slow_bmp, i, n_left - i);
+      u32 n_fast = vlib_frame_bitmap_count_clear_bits_at_index (slow_bmp, first + i, n_left - i);
+      u32 slot;
       u16 n_bb;
 
       /* fastpath with eMPW */
       if (empw && n_fast >= 2)
 	{
-	  mlx5_wqe_data_seg_t *s = dsegs + i;
+	  vlib_buffer_t **bp = bufs + i;
 	  u32 room = clib_min (n_free, mask + 1 - (tail & mask)), room0 = room;
 	  u32 bt = buf_tail, slot = tail & mask, last = slot, n_rem = n_fast, n_done = n_fast, n;
 
@@ -465,7 +403,8 @@ mlx5_txq_enq (vlib_main_t *vm, vnet_dev_tx_queue_t *txq, u32 *from, u32 n_left, 
 	      if (room < empw_full_bb)
 		n = clib_min (n, (room << RDMA_MLX5_LOG2_WQE_DS) - MLX5_TX_EMPW_TITLE_DS);
 
-	      n_bb = mlx5_txq_empw_wqe (tq, slot, tail, s, n, 0);
+	      mlx5_tx_prep (bp, mlx5_txq_empw_dsegs (tq, slot), n, t);
+	      n_bb = mlx5_txq_empw_hdr (tq, slot, tail, n, 0);
 	      buf_tail += n;
 	      tq->wqe_n_bb[slot] = n_bb;
 	      tq->wqe_buf_tail[slot] = buf_tail;
@@ -474,7 +413,7 @@ mlx5_txq_enq (vlib_main_t *vm, vnet_dev_tx_queue_t *txq, u32 *from, u32 n_left, 
 	      tail += n_bb;
 	      room -= n_bb;
 	      n_rem -= n;
-	      s += n;
+	      bp += n;
 	    }
 
 	  n_free -= room0 - room;
@@ -514,8 +453,8 @@ mlx5_txq_enq (vlib_main_t *vm, vnet_dev_tx_queue_t *txq, u32 *from, u32 n_left, 
 	    break;
 
 	  max = clib_min (max, (n_bb_avail << RDMA_MLX5_LOG2_WQE_DS) - MLX5_TX_EMPW_TITLE_DS);
-	  n = mlx5_txq_enq_empw_offload (tq, mask, tail, from + i, bufs + i, dsegs + i, max,
-					 &buf_tail, &n_bb);
+	  n = mlx5_txq_enq_empw_offload (tq, mask, tail, from + i, bufs + i, t, max, &buf_tail,
+					 &n_bb);
 	  if (n)
 	    {
 	      i += n;
@@ -562,8 +501,8 @@ mlx5_txq_enq (vlib_main_t *vm, vnet_dev_tx_queue_t *txq, u32 *from, u32 n_left, 
 }
 
 static_always_inline void
-mlx5_txq_trace (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_tx_queue_t *txq, u32 *from,
-		u32 n, u16 tail, u32 buf_tail)
+mlx5_txq_trace (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_tx_queue_t *txq,
+		vnet_hw_if_tx_frame_t *tf, u32 *from, u32 n, u16 tail, u32 buf_tail)
 {
   mlx5_txq_t *tq = vnet_dev_get_tx_queue_data (txq);
   u32 hw_if_index = vnet_dev_get_tx_queue_if_hw_if_index (txq);
@@ -571,7 +510,6 @@ mlx5_txq_trace (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_tx_queue_t 
 
   for (u32 i = 0; i < n; i++)
     {
-      vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
       u32 slot = tail & mask;
       u8 sent = buf_tail != tq->buf_tail && tq->buffers[buf_tail & tq->buf_mask] == from[i];
       mlx5_wqe_t *wqe = tq->dv_sq_wqes + slot;
@@ -580,8 +518,10 @@ mlx5_txq_trace (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_tx_queue_t 
       u32 n_copy = sent ? (empw ? MLX5_TX_EMPW_TITLE_DS + 1 : n_ds) : 0;
       mlx5_tx_trace_t *tr;
 
-      if (b->flags & VLIB_BUFFER_IS_TRACED)
+      if (vlib_frame_bitmap_is_bit_set (tf->traced_buffer, i))
 	{
+	  vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
+
 	  tr = vlib_add_trace (vm, node, b, sizeof (*tr) + (n_copy << RDMA_MLX5_LOG2_DS_SZ));
 	  *tr = (mlx5_tx_trace_t) {
 	    .qid = txq->queue_id,
@@ -616,13 +556,18 @@ mlx5_tx_node_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
   vnet_dev_tx_node_runtime_t *rt = vnet_dev_get_tx_node_runtime (node);
   vnet_dev_tx_queue_t *txq = rt->tx_queue;
   mlx5_txq_t *tq = vnet_dev_get_tx_queue_data (txq);
+  vnet_hw_if_tx_frame_t *tf = vlib_frame_scalar_args (frame);
   u32 *from = vlib_frame_vector_args (frame);
   u32 n_left = frame->n_vectors;
+  vlib_frame_bitmap_t slow_bmp;
   u32 drops[VLIB_FRAME_SIZE];
   u32 n_drops = 0, n_enq = 0;
   int n_retries = 2;
   u32 buf_tail;
   u16 tail;
+
+  vlib_frame_bitmap_copy (slow_bmp, tf->chained_buffer);
+  vlib_frame_bitmap_or (slow_bmp, tf->offload_buffer);
 
   vnet_dev_tx_queue_lock_if_needed (txq);
 
@@ -632,14 +577,14 @@ mlx5_tx_node_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
     {
       u32 n;
       mlx5_txq_deq (vm, node, txq);
-      n = mlx5_txq_enq (vm, txq, from + n_enq, n_left - n_enq, drops, &n_drops);
+      n = mlx5_txq_enq (vm, txq, slow_bmp, from + n_enq, n_enq, n_left - n_enq, drops, &n_drops);
       n_enq += n;
       if (n == 0)
 	break;
     }
 
   if (PREDICT_FALSE (node->flags & VLIB_NODE_FLAG_TRACE))
-    mlx5_txq_trace (vm, node, txq, from, n_left, tail, buf_tail);
+    mlx5_txq_trace (vm, node, txq, tf, from, n_left, tail, buf_tail);
 
   vnet_dev_tx_queue_unlock_if_needed (txq);
 
