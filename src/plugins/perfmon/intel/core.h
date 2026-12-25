@@ -267,12 +267,16 @@ u8 intel_bundle_supported (perfmon_bundle_t *b);
      "Counts number of cache lines that are dropped and not written back to " \
      "L3 as they are deemed to be less likely to be reused shortly")
 
+#define foreach_perf_intel_core_cache_event                                                        \
+  _ (0x24, 0xE2, 0, 0, 0, 0x00, L2_RQSTS, ALL_RFO, "RFO requests to L2, demand and prefetch")      \
+  _ (0x24, 0x22, 0, 0, 0, 0x00, L2_RQSTS, RFO_MISS, "RFO requests that miss L2")
+
 typedef enum
 {
 #define _(event, umask, edge, any, inv, cmask, name, suffix, desc)            \
   INTEL_CORE_E_##name##_##suffix,
-  foreach_perf_intel_core_event foreach_perf_intel_peusdo_event
-    foreach_perf_intel_tremont_event
+  foreach_perf_intel_core_event foreach_perf_intel_peusdo_event foreach_perf_intel_tremont_event
+    foreach_perf_intel_core_cache_event
 #undef _
       INTEL_CORE_N_EVENTS,
 } perf_intel_core_event_t;

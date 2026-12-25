@@ -23,6 +23,7 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "amd64.*|x86_64.*|AMD64.*")
     intel/bundle/backend_bound_core.c
     intel/bundle/backend_bound_mem.c
     intel/bundle/branch_mispred.c
+    intel/bundle/cache_data.c
     intel/bundle/cache_hit_miss.c
     intel/bundle/frontend_bound_bw_src.c
     intel/bundle/frontend_bound_bw_uops.c
