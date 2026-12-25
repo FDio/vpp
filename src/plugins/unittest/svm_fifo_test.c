@@ -168,6 +168,20 @@ ft_fifo_segment_free (fifo_segment_main_t * sm, fifo_segment_t * fs)
   fifo_segment_delete (sm, fs);
 }
 
+/* Segment with fifo headers for 32 fifos and about n_left free bytes */
+static fifo_segment_t *
+fifo_segment_prepare_short (fifo_segment_main_t *sm, char *seg_name, uword n_left)
+{
+  fifo_segment_t *fs;
+  uword n_free;
+
+  fs = fifo_segment_prepare (sm, seg_name, 1 << 20);
+  fifo_segment_prealloc_fifo_hdrs (fs, 0, 32);
+  n_free = fifo_segment_free_bytes (fs);
+  fifo_segment_alloc (fs, (n_free - n_left) & ~(uword) 7);
+  return fs;
+}
+
 static svm_fifo_t *
 fifo_segment_alloc_fifo (fifo_segment_t * fs, u32 data_bytes,
 			 fifo_segment_ftype_t ftype)
@@ -2201,6 +2215,64 @@ sfifo_test_fifo_make_rcv_wnd_zero (vlib_main_t * vm, unformat_input_t * input)
   return 0;
 }
 
+/*
+ * Clones of single chunk fifos get the source chunk's data at its positions
+ */
+static int
+sfifo_test_fifo_clone (vlib_main_t *vm, unformat_input_t *input)
+{
+  fifo_segment_main_t _fsm = { 0 }, *fsm = &_fsm, _fsmc = { 0 }, *fsmc = &_fsmc;
+  uword n_left = FS_MIN_CHUNK_SZ + sizeof (svm_fifo_chunk_t) + 1024;
+  u8 *test_data = 0, *data_buf = 0;
+  fifo_segment_t *fs, *fsc;
+  svm_fifo_t *f, *df;
+  int rv;
+
+  fs = fifo_segment_prepare (fsm, "fifo-clone", 0);
+  validate_test_and_buf_vecs (&test_data, &data_buf, 16 << 10);
+
+  /* Source with one chunk, at 4kB and larger than a first chunk */
+  f = fifo_segment_alloc_fifo (fs, 8192, FIFO_SEGMENT_RX_FIFO);
+  svm_fifo_enqueue (f, 4096, test_data);
+  svm_fifo_dequeue_drop (f, 4096);
+  rv = svm_fifo_enqueue (f, 8192, test_data);
+  svm_fifo_dequeue_drop (f, 1);
+  SFIFO_TEST (rv == 8192 && svm_fifo_n_chunks (f) == 1 && f_start_cptr (f)->start_byte == 4096,
+	      "source chunk at %u", f_start_cptr (f)->start_byte);
+
+  /* Clone's first chunk moves to the source chunk's position, and it grows for the rest */
+  df = fifo_segment_alloc_fifo (fs, 8192, FIFO_SEGMENT_RX_FIFO);
+  rv = svm_fifo_clone (df, f);
+  SFIFO_TEST (rv == 0, "clone %d", rv);
+  SFIFO_TEST (svm_fifo_is_sane (df), "clone should be sane");
+  rv = svm_fifo_dequeue (df, 8191, data_buf);
+  SFIFO_TEST (rv == 8191 && !memcmp (data_buf, test_data + 1, 8191), "dequeued clone %d", rv);
+  rv = svm_fifo_enqueue (df, 5000, test_data);
+  SFIFO_TEST (rv == 5000 && svm_fifo_is_sane (df), "enqueued in clone %d", rv);
+  fifo_segment_free_fifo (fs, df);
+
+  /* Clones that can't grow are left empty at the source chunk's position */
+  fsc = fifo_segment_prepare_short (fsmc, "fifo-clone-short", n_left);
+  df = fifo_segment_alloc_fifo (fsc, 8192, FIFO_SEGMENT_RX_FIFO);
+  rv = df ? svm_fifo_clone (df, f) : 0;
+  SFIFO_TEST (rv == SVM_FIFO_EGROW, "clone that can't grow %d", rv);
+  SFIFO_TEST (svm_fifo_is_empty (df) && df->shr->tail == 4096 &&
+		f_start_cptr (df)->start_byte == 4096,
+	      "clone empty at %u", df->shr->tail);
+  SFIFO_TEST (svm_fifo_is_sane (df), "clone should be sane");
+  rv = svm_fifo_enqueue (df, 100, test_data);
+  SFIFO_TEST (rv == 100, "enqueued in clone %d", rv);
+  rv = svm_fifo_dequeue (df, 100, data_buf);
+  SFIFO_TEST (rv == 100 && !memcmp (data_buf, test_data, 100), "dequeued clone %d", rv);
+  fifo_segment_free_fifo (fsc, df);
+  ft_fifo_segment_free (fsmc, fsc);
+
+  fifo_segment_free_fifo (fs, f);
+  ft_fifo_segment_free (fsm, fs);
+  vec_free (test_data);
+  vec_free (data_buf);
+  return 0;
+}
 
 static fifo_segment_main_t segment_main;
 
@@ -3301,6 +3373,8 @@ svm_fifo_test (vlib_main_t * vm, unformat_input_t * input,
 	res = sfifo_test_fifo_ooo_list (vm, input);
       else if (unformat (input, "ooo-info"))
 	res = sfifo_test_fifo_ooo_info (vm, input);
+      else if (unformat (input, "clone"))
+	res = sfifo_test_fifo_clone (vm, input);
       else if (unformat (input, "segment"))
 	res = sfifo_test_fifo_segment (vm, input);
       else if (unformat (input, "all"))
@@ -3378,6 +3452,9 @@ svm_fifo_test (vlib_main_t * vm, unformat_input_t * input,
 	    goto done;
 
 	  if ((res = sfifo_test_fifo_ooo_info (vm, input)))
+	    goto done;
+
+	  if ((res = sfifo_test_fifo_clone (vm, input)))
 	    goto done;
 
 	  str = "all";

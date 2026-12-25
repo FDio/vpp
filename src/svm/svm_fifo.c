@@ -1513,20 +1513,42 @@ svm_fifo_segments (svm_fifo_t *f, u32 offset, svm_fifo_seg_t *fs, u32 *n_segs,
  * - no prod and cons are accessing either dest or src fifo
  * - fifo is not multi chunk
  */
-void
-svm_fifo_clone (svm_fifo_t * df, svm_fifo_t * sf)
+int
+svm_fifo_clone (svm_fifo_t *df, svm_fifo_t *sf)
 {
-  u32 head, tail;
+  svm_fifo_chunk_t *sc = f_start_cptr (sf), *c, *prev = 0;
+  fs_sptr_t last = 0;
+  u32 head, tail, start;
 
   /* Support only single chunk clones for now */
   ASSERT (svm_fifo_n_chunks (sf) == 1);
+  ASSERT (svm_fifo_is_empty (df));
 
-  clib_memcpy_fast (f_head_cptr (df)->data, f_head_cptr (sf)->data,
-		    f_head_cptr (sf)->length);
+  /* Clone is empty, so move its chunks and pointers to the source chunk's position. Done before
+   * it gets chunks for the data, so it's empty but consistent if it can't */
+  start = sc->start_byte;
+  for (c = f_start_cptr (df); c; c = f_cptr (df, c->next))
+    {
+      c->start_byte = prev ? f_chunk_end (prev) : start;
+      prev = c;
+    }
+  svm_fifo_init_pointers (df, start, start);
+
+  if (f_pos_gt (start + sc->length, f_chunk_end (f_end_cptr (df))) &&
+      f_try_chunk_alloc (df, start, start, sc->length))
+    return SVM_FIFO_EGROW;
+
+  svm_fifo_copy_to_chunk (df, f_start_cptr (df), start, sc->data, sc->length, &last);
 
   f_load_head_tail_all_acq (sf, &head, &tail);
+  df->shr->head_chunk = f_csptr (df, svm_fifo_find_chunk (df, head));
+  df->shr->tail_chunk = f_csptr (df, svm_fifo_find_chunk (df, tail));
+  /* Positions moved, so out of order accesses look up their chunks again */
+  df->ooo_deq = df->ooo_enq = 0;
   clib_atomic_store_rel_n (&df->shr->head, head);
   clib_atomic_store_rel_n (&df->shr->tail, tail);
+
+  return 0;
 }
 
 u32
