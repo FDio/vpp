@@ -16,6 +16,23 @@
       "message": "Fixes the interrupt mode stall from https://github.com/FDio/vpp/issues/3777. Seen on ConnectX-4 Lx and ConnectX-5. With the fix, 27.6M packets passed on one rx queue without a stall; before, it stopped after about 8.4M.",
       "revId": "17f2a6245aacfc4f72f4ea72cd5084eab2fe9f3c",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "d75e8293_1aae9e4d",
+        "filename": "src/drivers/net/mlx5/rx_node_common.h",
+        "patchSetId": 1
+      },
+      "lineNbr": 439,
+      "author": {
+        "id": 9
+      },
+      "writtenOn": "2026-12-26T09:34:57Z",
+      "side": 1,
+      "message": "\\__atomic_store_n ((u64 *) ((u8 *) mq-\u003edv_cq_uar + MLX5_CQ_DOORBELL),\n                    clib_host_to_net_u64 ((u64) v \u003c\u003c 32 | mq-\u003edv_cqn), __ATOMIC_RELEASE);\n\nshould be enough and cheaper instead of 2 barriers....",
+      "revId": "17f2a6245aacfc4f72f4ea72cd5084eab2fe9f3c",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
