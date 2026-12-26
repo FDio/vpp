@@ -75,6 +75,20 @@ vnet_dev_bus_pci_open (vlib_main_t *vm, vnet_dev_t *dev)
 
   if (vnet_dev_main.drivers[dev->driver_index].registration->passive == 1)
     {
+      vlib_pci_device_info_t *di = vlib_pci_get_device_info (vm, &pdd->addr, &err);
+
+      if (err)
+	{
+	  log_err (dev, "get_device_info: %U", format_clib_error, err);
+	  clib_error_free (err);
+	  return VNET_DEV_ERR_BUS;
+	}
+
+      /* Keep the default if the PCI NUMA node is unknown or unsupported. */
+      if ((u32) di->numa_node < VLIB_BUFFER_MAX_NUMA_NODES)
+	dev->numa_node = di->numa_node;
+
+      vlib_pci_free_device_info (di);
       pdd->is_passive = 1;
       return VNET_DEV_OK;
     }
