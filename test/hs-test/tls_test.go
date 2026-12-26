@@ -38,6 +38,7 @@ func init() {
 	RegisterTlsTapTests(TlsFinDrainTest, Tls12PeerCloseNotifyTest, Tls13PeerCloseNotifyTest, TlsHandshakeFailAlertTest,
 		TlsHandshakeFailAlertAtAcceptTest, Tls12ShutdownRxTest, Tls13ShutdownRxTest, TlsAsyncCertLateReplyTest, TlsDtlsIdleHandshakeTest)
 	RegisterVethStartupTests(TlsUseTestCertInCaTest, TlsHandshakeTxFifoFullTest)
+	RegisterTlsMWTests(TlsDtlsMigrateMWTest)
 }
 
 // The server's flight, with a certificate larger than tls's fifos, fills the tcp tx fifo. The
@@ -455,6 +456,37 @@ func TlsDtlsHostnameTest(s *TlsSuite) {
 	o = clientVpp.Vppctl(client + "other.example.test")
 	Log(o)
 	AssertContains(o, "connect error failed tls handshake")
+}
+
+// Dtls client handshakes complete when the server's replies land on a worker other than the
+// one the client connected on, and the client's udp session migrates to that worker
+func TlsDtlsMigrateMWTest(s *TlsSuite) {
+	s.CpusPerVppContainer = 3
+	s.SetupTest()
+	serverVpp := s.Containers.ServerVpp.VppInstance
+	clientVpp := s.Containers.ClientVpp.VppInstance
+	// Connects start on worker 0. Receive on worker 1 to force the migration
+	for queue := range 2 {
+		AssertEmpty(clientVpp.Vppctl("set interface rx-placement %s queue %d worker 1",
+			s.Interfaces.Client.VppName(), queue))
+	}
+	uri := "dtls://" + JoinHostPort(s.Interfaces.Server.Ip4AddressString(), s.Ports.Port1)
+
+	AssertContains(serverVpp.Vppctl("test tls server uri "+uri), "server started")
+	cmd := "test tls client get-peer-cert uri " + uri
+	// The first handshake also resolves neighbors, which can cost its ClientHello a retransmit
+	o := clientVpp.Vppctl(cmd)
+	Log(o)
+	AssertContains(o, "Peer certificate lookup succeeded")
+	// The server's first flight lands before the client accepts the migration. The client must
+	// read it then, not when the server retransmits it a second later
+	start := time.Now()
+	o = clientVpp.Vppctl(cmd)
+	elapsed := time.Since(start)
+	Log(o)
+	Log("handshake took %v", elapsed)
+	AssertContains(o, "Peer certificate lookup succeeded")
+	AssertLessThan(elapsed.Seconds(), 1.0, "client waited for the server's retransmit")
 }
 
 // The client waits until TLS dequeues its plaintext, then half-closes. The

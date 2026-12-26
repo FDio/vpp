@@ -1124,7 +1124,8 @@ session_migrate_accept (session_t *s)
   if (s->tx_fifo && svm_fifo_max_dequeue (s->tx_fifo))
     session_program_tx_io_evt (session_handle (s), SESSION_IO_EVT_TX);
 
-  if (s->flags & SESSION_F_RX_EVT)
+  /* Rx events before accept are dropped and the dgram that started the migration has none */
+  if ((s->flags & SESSION_F_RX_EVT) || (s->rx_fifo && svm_fifo_max_dequeue (s->rx_fifo)))
     session_program_rx_io_evt (session_handle (s));
 }
 
