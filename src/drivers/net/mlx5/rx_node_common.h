@@ -425,7 +425,8 @@ mlx5_rxq_irq_rearm (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_rx_queu
   if (PREDICT_TRUE (rxq->interrupt_mode == 0))
     return;
 
-  if (n_pkts)
+  /* an empty ring cannot produce a completion, so keep polling until refill succeeds */
+  if (n_pkts || mq->tail == mq->head)
     {
       vlib_node_set_interrupt_pending (vm, node->node_index);
       return;
