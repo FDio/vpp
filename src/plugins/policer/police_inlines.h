@@ -75,17 +75,35 @@ policer_police (vlib_main_t *vm, vlib_buffer_t *b, u32 policer_index, u64 time_i
 
   if (handoff)
     {
+      /*
+       * The policer may have been detached and deleted while the packet
+       * was waiting in a handoff queue.
+       */
+      if (PREDICT_FALSE (pool_is_free_index (pm->policers, policer_index)))
+	return QOS_ACTION_DROP;
+
       if (PREDICT_FALSE (pol->thread_index == CLIB_INVALID_THREAD_INDEX))
-	/*
-	 * This is the first packet to use this policer. Set the
-	 * thread index in the policer to this thread and any
-	 * packets seen by this node on other threads will
-	 * be handed off to this one.
-	 *
-	 * This could happen simultaneously on another thread.
-	 */
-	clib_atomic_cmp_and_swap (&pol->thread_index, ~0, vm->thread_index);
-      else if (PREDICT_FALSE (pol->thread_index != vm->thread_index))
+	{
+	  /*
+	   * This is the first packet to use this policer. Set the
+	   * thread index in the policer to this thread and any
+	   * packets seen by this node on other threads will
+	   * be handed off to this one.
+	   *
+	   * The main thread also originates packets (RA, ARP, ping), but
+	   * must not become the owner when there are workers: they would
+	   * hand all their traffic off to it.
+	   *
+	   * This could happen simultaneously on another thread.
+	   */
+	  clib_thread_index_t owner = vm->thread_index;
+
+	  if (owner == 0 && vlib_num_workers () > 0)
+	    owner = vlib_get_worker_thread_index (0);
+	  clib_atomic_cmp_and_swap (&pol->thread_index, ~0, owner);
+	}
+
+      if (PREDICT_FALSE (pol->thread_index != vm->thread_index))
 	return QOS_ACTION_HANDOFF;
     }
 

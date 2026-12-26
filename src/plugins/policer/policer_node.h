@@ -38,6 +38,24 @@ extern vlib_node_registration_t policer_output_node;
 extern vlib_node_registration_t policer_l2_input_node;
 extern vlib_node_registration_t policer_l2_output_node;
 
+/*
+ * A policer that is freed, or not owned yet, has no thread to hand off to.
+ * Any worker will do: its policer node looks the policer up again.
+ */
+static_always_inline u16
+policer_handoff_thread (policer_main_t *pm, u32 policer_index)
+{
+  clib_thread_index_t thread_index = CLIB_INVALID_THREAD_INDEX;
+
+  if (PREDICT_TRUE (!pool_is_free_index (pm->policers, policer_index)))
+    thread_index = pm->policers[policer_index].thread_index;
+
+  if (PREDICT_FALSE (thread_index == CLIB_INVALID_THREAD_INDEX))
+    thread_index = vlib_num_workers () > 0 ? vlib_get_worker_thread_index (0) : 0;
+
+  return thread_index;
+}
+
 /* Do worker handoff based on the policer's thread_index */
 always_inline uword
 policer_handoff (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame, u32 fq_index,
@@ -47,16 +65,12 @@ policer_handoff (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame
   u16 thread_indices[VLIB_FRAME_SIZE], *ti;
   u32 n_enq, n_left_from, *from;
   policer_main_t *pm;
-  policer_t *policer;
   u32 this_thread, policer_thread = 0;
   bool single_policer_node = (policer_index != ~0);
 
   pm = &policer_main;
   if (single_policer_node)
-    {
-      policer = &pm->policers[policer_index];
-      policer_thread = policer->thread_index;
-    }
+    policer_thread = policer_handoff_thread (pm, policer_index);
 
   this_thread = vm->thread_index;
   from = vlib_frame_vector_args (frame);
@@ -71,8 +85,7 @@ policer_handoff (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame
       if (!single_policer_node)
 	{
 	  policer_index = vnet_buffer (b[0])->policer.index;
-	  policer = &pm->policers[policer_index];
-	  ti[0] = policer->thread_index;
+	  ti[0] = policer_handoff_thread (pm, policer_index);
 	}
       else
 	{

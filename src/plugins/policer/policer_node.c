@@ -82,6 +82,26 @@ policer_l2_overhead (policer_main_t *pm, vlib_dir_t dir, u32 sw_if_index, u8 is_
   return (is_l2 || dir == VLIB_TX) ? 0 : overhead;
 }
 
+/* ~0 when the interface has no policer, e.g. detached during a handoff */
+static_always_inline u32
+policer_index_get (policer_main_t *pm, vlib_dir_t dir, u32 sw_if_index)
+{
+  u32 *policer_indices = pm->policer_index_by_sw_if_index[dir];
+
+  return PREDICT_TRUE (sw_if_index < vec_len (policer_indices)) ? policer_indices[sw_if_index] : ~0;
+}
+
+static_always_inline u8
+policer_police_interface (vlib_main_t *vm, vlib_buffer_t *b, u32 policer_index, u32 sw_if_index,
+			  u64 time_in_policer_periods, vlib_dir_t dir, u8 is_l2)
+{
+  if (PREDICT_FALSE (policer_index == ~0))
+    return QOS_ACTION_DROP;
+
+  return policer_police (vm, b, policer_index, time_in_policer_periods, POLICE_CONFORM, true,
+			 policer_l2_overhead (&policer_main, dir, sw_if_index, is_l2));
+}
+
 static inline uword
 policer_node_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame,
 		     vlib_dir_t dir, u8 is_l2)
@@ -138,17 +158,14 @@ policer_node_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 	  sw_if_index0 = vnet_buffer (b0)->sw_if_index[dir];
 	  sw_if_index1 = vnet_buffer (b1)->sw_if_index[dir];
 
-	  pi0 = pm->policer_index_by_sw_if_index[dir][sw_if_index0];
-	  pi1 = pm->policer_index_by_sw_if_index[dir][sw_if_index1];
+	  pi0 = policer_index_get (pm, dir, sw_if_index0);
+	  pi1 = policer_index_get (pm, dir, sw_if_index1);
 
-	  u16 l2_overhead0 = policer_l2_overhead (pm, dir, sw_if_index0, is_l2);
-	  u16 l2_overhead1 = policer_l2_overhead (pm, dir, sw_if_index1, is_l2);
+	  act0 = policer_police_interface (vm, b0, pi0, sw_if_index0, time_in_policer_periods, dir,
+					   is_l2);
 
-	  act0 = policer_police (vm, b0, pi0, time_in_policer_periods, POLICE_CONFORM, true,
-				 l2_overhead0);
-
-	  act1 = policer_police (vm, b1, pi1, time_in_policer_periods, POLICE_CONFORM, true,
-				 l2_overhead1);
+	  act1 = policer_police_interface (vm, b1, pi1, sw_if_index1, time_in_policer_periods, dir,
+					   is_l2);
 
 	  if (PREDICT_FALSE (act0 == QOS_ACTION_HANDOFF))
 	    {
@@ -254,12 +271,10 @@ policer_node_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *f
 	  b0 = vlib_get_buffer (vm, bi0);
 
 	  sw_if_index0 = vnet_buffer (b0)->sw_if_index[dir];
-	  pi0 = pm->policer_index_by_sw_if_index[dir][sw_if_index0];
+	  pi0 = policer_index_get (pm, dir, sw_if_index0);
 
-	  u16 l2_overhead0 = policer_l2_overhead (pm, dir, sw_if_index0, is_l2);
-
-	  act0 = policer_police (vm, b0, pi0, time_in_policer_periods, POLICE_CONFORM, true,
-				 l2_overhead0);
+	  act0 = policer_police_interface (vm, b0, pi0, sw_if_index0, time_in_policer_periods, dir,
+					   is_l2);
 
 	  if (PREDICT_FALSE (act0 == QOS_ACTION_HANDOFF))
 	    {
@@ -350,7 +365,7 @@ VLIB_REGISTER_NODE (policer_l2_input_node) = {
   .n_next_nodes = VNET_POLICER_N_NEXT,
   .next_nodes = {
 		 [VNET_POLICER_NEXT_DROP] = "error-drop",
-		 [VNET_POLICER_NEXT_HANDOFF] = "policer-input-handoff",
+		 [VNET_POLICER_NEXT_HANDOFF] = "l2-policer-input-handoff",
 		 },
 };
 
@@ -403,7 +418,7 @@ VLIB_REGISTER_NODE (policer_l2_output_node) = {
   .n_next_nodes = VNET_POLICER_N_NEXT,
   .next_nodes = {
 		 [VNET_POLICER_NEXT_DROP] = "error-drop",
-		 [VNET_POLICER_NEXT_HANDOFF] = "policer-output-handoff",
+		 [VNET_POLICER_NEXT_HANDOFF] = "l2-policer-output-handoff",
 		 },
 };
 
@@ -458,6 +473,47 @@ VLIB_REGISTER_NODE (policer_output_handoff_node) = {
     [0] = "error-drop",
   },
 };
+
+VLIB_NODE_FN (policer_l2_input_handoff_node)
+(vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame)
+{
+  return policer_handoff (vm, node, frame, policer_main.l2_fq_index[VLIB_RX], ~0);
+}
+
+VLIB_REGISTER_NODE (policer_l2_input_handoff_node) = {
+  .name = "l2-policer-input-handoff",
+  .vector_size = sizeof (u32),
+  .format_trace = format_policer_handoff_trace,
+  .type = VLIB_NODE_TYPE_INTERNAL,
+  .n_errors = ARRAY_LEN(policer_input_handoff_error_strings),
+  .error_strings = policer_input_handoff_error_strings,
+
+  .n_next_nodes = 1,
+  .next_nodes = {
+    [0] = "error-drop",
+  },
+};
+
+VLIB_NODE_FN (policer_l2_output_handoff_node)
+(vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame)
+{
+  return policer_handoff (vm, node, frame, policer_main.l2_fq_index[VLIB_TX], ~0);
+}
+
+VLIB_REGISTER_NODE (policer_l2_output_handoff_node) = {
+  .name = "l2-policer-output-handoff",
+  .vector_size = sizeof (u32),
+  .format_trace = format_policer_handoff_trace,
+  .type = VLIB_NODE_TYPE_INTERNAL,
+  .n_errors = ARRAY_LEN(policer_input_handoff_error_strings),
+  .error_strings = policer_input_handoff_error_strings,
+
+  .n_next_nodes = 1,
+  .next_nodes = {
+    [0] = "error-drop",
+  },
+};
+
 typedef struct
 {
   u32 sw_if_index;

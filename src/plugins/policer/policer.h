@@ -120,8 +120,9 @@ typedef struct
 
   vlib_log_class_t log_class;
 
-  /* frame queue for thread handoff */
+  /* frame queues for thread handoff of L3 and L2 packets */
   u32 fq_index[VLIB_N_RX_TX];
+  u32 l2_fq_index[VLIB_N_RX_TX];
 
   /* cached TSC value. No need to re-compute for each new policer */
   u64 tsc_hz;

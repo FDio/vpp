@@ -796,6 +796,12 @@ policer_init (vlib_main_t *vm)
   pm->fq_index[VLIB_TX] = vlib_handoff_alloc_queues (&(vlib_handoff_alloc_queues_args_t){
     .node_index = policer_output_node.index,
   });
+  pm->l2_fq_index[VLIB_RX] = vlib_handoff_alloc_queues (&(vlib_handoff_alloc_queues_args_t) {
+    .node_index = policer_l2_input_node.index,
+  });
+  pm->l2_fq_index[VLIB_TX] = vlib_handoff_alloc_queues (&(vlib_handoff_alloc_queues_args_t) {
+    .node_index = policer_l2_output_node.index,
+  });
 
   pm->policer_config_by_name = hash_create_string (0, sizeof (uword));
   pm->policer_index_by_name = hash_create_string (0, sizeof (uword));
