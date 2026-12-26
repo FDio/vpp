@@ -168,6 +168,25 @@ ige_enq_txd (vlib_main_t *vm, vlib_buffer_t *b, u32 bi, int first, int last, u32
 }
 
 static_always_inline void
+ige_enq_simple (ige_tx_desc_t *descs, u32 *buffer_indices, vlib_buffer_t *b, u32 bi, uword dma,
+		u16 slot)
+{
+  u32 len = b->current_length;
+
+  descs[slot] = (ige_tx_desc_t) {
+    .addr = dma + b->current_data,
+    .eop = 1,
+    .rs = 1,
+    .ifcs = 1,
+    .dext = 1,
+    .dtyp = 0b0011,
+    .dtalen = len,
+    .paylen = len,
+  };
+  buffer_indices[slot] = bi;
+}
+
+static_always_inline void
 ige_txq_complete (vlib_main_t *vm, vnet_dev_tx_queue_t *txq)
 {
   ige_txq_t *itq = vnet_dev_get_tx_queue_data (txq);
@@ -193,8 +212,8 @@ ige_txq_complete (vlib_main_t *vm, vnet_dev_tx_queue_t *txq)
 }
 
 static_always_inline u32
-ige_txq_enq (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_tx_queue_t *txq, u32 *from,
-	     u32 max_pkts, int va, u32 *drop_too_long, u32 *n_drop_too_long)
+ige_txq_enq (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_tx_queue_t *txq, uword *slow,
+	     u32 *from, u32 first, u32 max_pkts, int va, u32 *drop_too_long, u32 *n_drop_too_long)
 {
   ige_txq_t *const itq = vnet_dev_get_tx_queue_data (txq);
   ige_tx_desc_t *const d = itq->descs;
@@ -202,6 +221,13 @@ ige_txq_enq (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_tx_queue_t *tx
   const u16 size = txq->size;
   const u16 mask = size - 1;
   u16 n_pkts = 0;
+  vlib_buffer_t *bufs[VLIB_FRAME_SIZE + 4];
+  uword dma[VLIB_FRAME_SIZE];
+
+  vlib_get_buffers (vm, from, bufs, max_pkts);
+  vnet_dev_va_to_iova (txq->port->dev, (void **) dma, (void **) bufs, max_pkts,
+		       STRUCT_OFFSET_OF (vlib_buffer_t, data));
+  vlib_buffers_prefetch_pad (bufs, max_pkts, 4);
 
   ige_txq_complete (vm, txq);
 
@@ -212,11 +238,41 @@ ige_txq_enq (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_tx_queue_t *tx
   while (n_pkts < max_pkts && n_free)
     {
       u32 hbi = from[n_pkts];
-      vlib_buffer_t *b = vlib_get_buffer (vm, hbi);
+      vlib_buffer_t *b = bufs[n_pkts];
       ige_tx_ctx_desc_t ctx;
       u32 popts = 0;
       u32 n_ctx = 0;
       u32 tso_hdr_len = 0;
+      u32 n_fast;
+
+      n_fast =
+	vlib_frame_bitmap_count_clear_bits_at_index (slow, first + n_pkts, max_pkts - n_pkts);
+
+      if (PREDICT_TRUE (n_fast))
+	{
+	  vlib_buffer_t **fb = bufs + n_pkts;
+
+	  n_fast = clib_min (n_fast, n_free);
+	  n_free -= n_fast;
+
+	  for (; n_fast >= 4; n_fast -= 4, n_pkts += 4, fb += 4, tail += 4)
+	    {
+	      vlib_prefetch_buffer_header (fb[4], LOAD);
+	      vlib_prefetch_buffer_header (fb[5], LOAD);
+	      vlib_prefetch_buffer_header (fb[6], LOAD);
+	      vlib_prefetch_buffer_header (fb[7], LOAD);
+
+	      ige_enq_simple (d, bi, fb[0], from[n_pkts + 0], dma[n_pkts + 0], (tail + 0) & mask);
+	      ige_enq_simple (d, bi, fb[1], from[n_pkts + 1], dma[n_pkts + 1], (tail + 1) & mask);
+	      ige_enq_simple (d, bi, fb[2], from[n_pkts + 2], dma[n_pkts + 2], (tail + 2) & mask);
+	      ige_enq_simple (d, bi, fb[3], from[n_pkts + 3], dma[n_pkts + 3], (tail + 3) & mask);
+	    }
+
+	  for (; n_fast; n_fast--, n_pkts++, fb++, tail++)
+	    ige_enq_simple (d, bi, fb[0], from[n_pkts], dma[n_pkts], tail & mask);
+
+	  continue;
+	}
 
       if (PREDICT_FALSE (b->flags & (VNET_BUFFER_F_OFFLOAD | VNET_BUFFER_F_GSO)))
 	{
@@ -292,8 +348,8 @@ ige_txq_enq (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_tx_queue_t *tx
 }
 
 static void
-ige_tx_trace_frame (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_tx_queue_t *txq, u32 *from,
-		    u32 n_bufs, u32 n_processed, u16 first)
+ige_tx_trace_frame (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_tx_queue_t *txq,
+		    vnet_hw_if_tx_frame_t *tf, u32 *from, u32 n_bufs, u32 n_processed, u16 first)
 {
   ige_txq_t *itq = vnet_dev_get_tx_queue_data (txq);
   u16 mask = txq->size - 1;
@@ -301,7 +357,7 @@ ige_tx_trace_frame (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_tx_queu
 
   for (u32 i = 0; i < n_bufs; i++)
     {
-      vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
+      vlib_buffer_t *b;
       u16 start = first;
       u16 n_desc = 0;
       ige_tx_trace_t *t;
@@ -314,9 +370,10 @@ ige_tx_trace_frame (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_tx_queu
 	  first += n_desc;
 	}
 
-      if ((b->flags & VLIB_BUFFER_IS_TRACED) == 0)
+      if (!vlib_frame_bitmap_is_bit_set (tf->traced_buffer, i))
 	continue;
 
+      b = vlib_get_buffer (vm, from[i]);
       t = vlib_add_trace (vm, node, b, sizeof (*t) + n_desc * sizeof (t->desc[0]));
       t->hw_if_index = vnet_dev_get_tx_queue_if_hw_if_index (txq);
       t->queue_id = txq->queue_id;
@@ -340,12 +397,17 @@ VNET_DEV_NODE_FN (ige_tx_node)
   vnet_dev_tx_queue_t *txq = rt->tx_queue;
   vnet_dev_t *dev = txq->port->dev;
   ige_txq_t *itq = vnet_dev_get_tx_queue_data (txq);
+  vnet_hw_if_tx_frame_t *tf = vlib_frame_scalar_args (frame);
   u32 *from = vlib_frame_vector_args (frame);
   u32 *const frame_from = from;
   u32 drop_too_long[VLIB_FRAME_SIZE];
   u32 n_drop_too_long = 0;
   u16 n, n_left, first_tail;
   int n_reties = 2;
+  vlib_frame_bitmap_t slow;
+
+  vlib_frame_bitmap_copy (slow, tf->chained_buffer);
+  vlib_frame_bitmap_or (slow, tf->offload_buffer);
 
   n_left = frame->n_vectors;
 
@@ -355,9 +417,11 @@ VNET_DEV_NODE_FN (ige_tx_node)
   while (n_reties--)
     {
       if (dev->va_dma)
-	n = ige_txq_enq (vm, node, txq, from, n_left, 1, drop_too_long, &n_drop_too_long);
+	n = ige_txq_enq (vm, node, txq, slow, from, from - frame_from, n_left, 1, drop_too_long,
+			 &n_drop_too_long);
       else
-	n = ige_txq_enq (vm, node, txq, from, n_left, 0, drop_too_long, &n_drop_too_long);
+	n = ige_txq_enq (vm, node, txq, slow, from, from - frame_from, n_left, 0, drop_too_long,
+			 &n_drop_too_long);
 
       from += n;
       n_left -= n;
@@ -367,7 +431,7 @@ VNET_DEV_NODE_FN (ige_tx_node)
     }
 
   if (PREDICT_FALSE (node->flags & VLIB_NODE_FLAG_TRACE))
-    ige_tx_trace_frame (vm, node, txq, frame_from, frame->n_vectors, frame->n_vectors - n_left,
+    ige_tx_trace_frame (vm, node, txq, tf, frame_from, frame->n_vectors, frame->n_vectors - n_left,
 			first_tail);
 
   if (n_drop_too_long)
