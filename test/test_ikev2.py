@@ -3881,6 +3881,9 @@ class TestInitiatorDelSAFromResponder(TemplateInitiator, Ikev2Params):
     vpp_worker_count = 2
 
     def config_tc(self):
+        # The IKEv2 plugin deletes the tunnel protection with a NULL next hop.
+        # Only the debug log level formats it, which used to crash VPP.
+        self.vapi.cli("set logging class ipsec level debug")
         self.config_params(
             {
                 "del_sa_from_responder": True,
