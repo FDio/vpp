@@ -563,7 +563,7 @@ class TestApplicationNamespace(VppAsfTestCase):
 class TestSessionUnitTests(VppAsfTestCase):
     """Session Unit Tests Case"""
 
-    # "test session all" can take more than five seconds on CI runners.
+    # A case can take more than five seconds on loaded CI runners.
     vapi_response_timeout = 15
 
     @classmethod
@@ -580,11 +580,55 @@ class TestSessionUnitTests(VppAsfTestCase):
 
     def test_session(self):
         """Session Unit Tests"""
-        error = self.vapi.cli("test session all")
+        # The cases of "test session all", in its order. Run them one per CLI call
+        # so no single API request has to fit the whole suite in the response timeout.
+        test_cases = (
+            "basic",
+            "app-name",
+            "namespace",
+            "rules-table",
+            "rules",
+            "proxy",
+            "endpt-cfg",
+            "cl-listen-no-fifos",
+            "mq-speed",
+            "mq-basic",
+            "sdl",
+            "ext-cfg",
+            "app-crypto",
+            "rx-chain",
+            "pacer",
+            "zero-len-dgram",
+            "cl-close-drain",
+            "ct-accept-error",
+            "ct-deq-ntf",
+            "ct-stale-peer",
+            "ct-half-close",
+            "ct-self-connect",
+            "ct-refuse-closed",
+            "ct-connect-detach",
+            "ho-transport-cleanup",
+            "ct-accept-detach",
+            "ct-transport-listener",
+            "stopped-listener-accepts",
+            "stopped-listener-accept-reply",
+            "ho-delete-rpc",
+            "ho-migrating-cleanup",
+            "segment-handles",
+            "segment-adds-mq-full",
+            "flush-detach",
+            "force-detach-reuse",
+            "worker-update",
+            "evt-collector-cfg",
+            "enable-disable",
+        )
 
-        if error:
-            self.logger.critical(error)
-        self.assertNotIn("failed", error)
+        for test_case in test_cases:
+            with self.subTest(test_case=test_case):
+                error = self.vapi.cli(f"test session {test_case}")
+                if error:
+                    self.logger.critical(error)
+                self.assertNotIn("failed", error)
 
     def tearDown(self):
         super(TestSessionUnitTests, self).tearDown()
