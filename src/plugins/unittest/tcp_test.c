@@ -6968,6 +6968,194 @@ tcp_test_close_wait (vlib_main_t *vm, unformat_input_t *input)
   return rv;
 }
 
+static u32 tcp_test_reset_seq_n_resets;
+
+static void
+tcp_test_reset_seq_reset_callback (session_t *s)
+{
+  tcp_test_reset_seq_n_resets++;
+  tcp_test_half_close_reset_callback (s);
+}
+
+typedef struct
+{
+  session_handle_t sh;
+  u32 wnd;	  /**< window the peer shrank to */
+  u32 over;	  /**< what was sent past that window */
+  u8 wscale;	  /**< local window scale, if not 0 */
+  u8 peer_wscale; /**< window scale of the peer, if not 0 */
+} tcp_test_reset_seq_args_t;
+
+/* Runs on the server's thread, see tcp_e2e_call_on_thread */
+static int
+tcp_test_reset_seq_shrink (void *arg)
+{
+  tcp_test_reset_seq_args_t *a = arg;
+  tcp_connection_t *tc;
+  session_t *s;
+
+  if (!(s = session_get_from_handle_if_valid (a->sh)))
+    return -1;
+  tc = (tcp_connection_t *) session_get_transport (s);
+  tc->rcv_wnd = a->wnd;
+  return 0;
+}
+
+/* Runs on the client's thread, see tcp_e2e_call_on_thread */
+static int
+tcp_test_reset_seq_reset (void *arg)
+{
+  tcp_test_reset_seq_args_t *a = arg;
+  tcp_connection_t *tc;
+  session_t *s;
+
+  if (!(s = session_get_from_handle_if_valid (a->sh)))
+    return -1;
+  /* The peer dropped what was sent and advertised the shrunk window */
+  tc = (tcp_connection_t *) session_get_transport (s);
+  tc->snd_nxt = tc->snd_una + a->wnd + a->over;
+  tc->snd_wnd = a->wnd;
+  if (a->wscale)
+    tc->rcv_wscale = a->wscale;
+  if (a->peer_wscale)
+    tc->snd_wscale = a->peer_wscale;
+  session_reset (s);
+  return 0;
+}
+
+typedef enum
+{
+  TCP_TEST_RESET_SEQ_FAR,	  /**< sent far past the window */
+  TCP_TEST_RESET_SEQ_IN_ROUNDING, /**< sent past it by less than the peer's window scale */
+  TCP_TEST_RESET_SEQ_PEER_SCALE,  /**< by less than the local scale, not the peer's */
+} tcp_test_reset_seq_mode_t;
+
+/* Scales of the rounding cases, whatever was negotiated */
+#define TCP_TEST_RESET_SEQ_WSCALE      10
+#define TCP_TEST_RESET_SEQ_PEER_WSCALE 4
+
+/* A reset sent after the peer shrank its window must be in that window. If what was sent past it
+ * is within the rounding of the peer's scaled window, that window may still include snd_nxt */
+static int
+tcp_test_reset_seq_one (vlib_main_t *vm, u32 wnd, tcp_test_reset_seq_mode_t mode)
+{
+  tcp_e2e_params_t params = {
+    .name = "reset_seq",
+    .client_addr = 0x50505001,
+    .server_addr = 0x51515101,
+    .client_vrf = 0,
+    .server_vrf = 2,
+    .server_port = 2321,
+    .client_port = 0,
+    .secret = 2320,
+  };
+  tcp_e2e_ctx_t _ctx, *ctx = &_ctx;
+  tcp_test_reset_seq_args_t args;
+  tcp_tamper_rule_t *rst_rule;
+  u32 tries, over, server_wnd;
+  u8 in_rounding, wscale = 0, peer_wscale = 0;
+  tcp_connection_t *tc;
+  application_t *app;
+  session_t *s;
+  int rv = 0;
+
+  tcp_test_reset_seq_n_resets = 0;
+  tcp_tamper_reset ();
+  if (!TCP_TEST_I ((tcp_e2e_setup (vm, ctx, &params) == 0), "reset_seq wnd %u: e2e setup", wnd))
+    {
+      rv = 1;
+      goto done;
+    }
+
+  app = application_get (ctx->server_index);
+  app->cb_fns.session_disconnect_callback = tcp_test_half_close_disconnect_callback;
+  app->cb_fns.session_reset_callback = tcp_test_reset_seq_reset_callback;
+
+  /* Within the rounding, the peer's window really is that much larger */
+  tc = ctx->client_tc;
+  in_rounding = mode == TCP_TEST_RESET_SEQ_IN_ROUNDING;
+  over = 64 << 10;
+  if (mode != TCP_TEST_RESET_SEQ_FAR)
+    {
+      wscale = TCP_TEST_RESET_SEQ_WSCALE;
+      peer_wscale = in_rounding ? TCP_TEST_RESET_SEQ_WSCALE : TCP_TEST_RESET_SEQ_PEER_WSCALE;
+      over = (1 << TCP_TEST_RESET_SEQ_WSCALE) - 1;
+    }
+  server_wnd = in_rounding ? wnd + over : wnd;
+
+  /* Count the client's resets at the edge of the window, or at snd_nxt within the rounding */
+  rst_rule = tcp_tamper_add_rule ();
+  rst_rule->flags_mask = TCP_FLAG_RST;
+  rst_rule->flags_match = TCP_FLAG_RST;
+  rst_rule->seq = tc->snd_una + wnd + (in_rounding ? over : 0);
+  rst_rule->conn_index = tc->c_c_index;
+  rst_rule->thread_index = tc->c_thread_index;
+  tcp_tamper_enable (tc);
+
+  args = (tcp_test_reset_seq_args_t) {
+    .sh = session_make_handle (accepted_session_index, accepted_session_thread),
+    .wnd = server_wnd,
+  };
+  if (!TCP_TEST_I ((tcp_e2e_call_on_thread (vm, accepted_session_thread, tcp_test_reset_seq_shrink,
+					    &args) == 0),
+		   "reset_seq wnd %u: server shrinks its window", wnd))
+    {
+      rv = 1;
+      goto done;
+    }
+  args = (tcp_test_reset_seq_args_t) {
+    .sh = session_handle (ctx->client_s),
+    .wnd = wnd,
+    .over = over,
+    .wscale = wscale,
+    .peer_wscale = peer_wscale,
+  };
+  if (!TCP_TEST_I (
+	(tcp_e2e_call_on_thread (vm, tc->c_thread_index, tcp_test_reset_seq_reset, &args) == 0),
+	"reset_seq wnd %u: client resets", wnd))
+    {
+      rv = 1;
+      goto done;
+    }
+
+  for (tries = 0; tries < 1000 && !tcp_test_reset_seq_n_resets; tries++)
+    tcp_e2e_pump (vm, 1e-3);
+
+  if (!TCP_TEST_I ((rst_rule->n_matched == 1), "reset_seq wnd %u over %u: reset at %s (matched %u)",
+		   wnd, over, in_rounding ? "snd_nxt" : "window edge", rst_rule->n_matched))
+    rv = 1;
+  s = session_get_if_valid (accepted_session_index, accepted_session_thread);
+  tc = s ? (tcp_connection_t *) session_get_transport (s) : 0;
+  if (!TCP_TEST_I ((tcp_test_reset_seq_n_resets == 1),
+		   "reset_seq wnd %u over %u: server reset (server state %U)", wnd, over,
+		   format_tcp_state, tc ? tc->state : TCP_STATE_CLOSED))
+    rv = 1;
+
+done:
+  tcp_tamper_reset ();
+  if (!tcp_e2e_teardown (vm, ctx))
+    rv = 1;
+  return rv;
+}
+
+static int
+tcp_test_reset_seq (vlib_main_t *vm, unformat_input_t *input)
+{
+  int rv;
+
+  while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
+    {
+      vlib_cli_output (vm, "parse error: '%U'", format_unformat_error, input);
+      return -1;
+    }
+
+  rv = tcp_test_reset_seq_one (vm, 0, TCP_TEST_RESET_SEQ_FAR);
+  rv |= tcp_test_reset_seq_one (vm, 2 << 10, TCP_TEST_RESET_SEQ_FAR);
+  rv |= tcp_test_reset_seq_one (vm, 2 << 10, TCP_TEST_RESET_SEQ_IN_ROUNDING);
+  rv |= tcp_test_reset_seq_one (vm, 2 << 10, TCP_TEST_RESET_SEQ_PEER_SCALE);
+  return rv;
+}
+
 /* Two SYNs can be resolved to the same TIME_WAIT connection before the
  * listen node processes either one. The first SYN replaces the lookup entry
  * and postpones transport cleanup. The second must not free that transport
@@ -20029,6 +20217,8 @@ tcp_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd_arg)
 	res = tcp_test_half_close (vm, input);
       else if (unformat (input, "close-wait"))
 	res = tcp_test_close_wait (vm, input);
+      else if (unformat (input, "reset-seq"))
+	res = tcp_test_reset_seq (vm, input);
       else if (unformat (input, "syn-rxt"))
 	{
 	  res = tcp_test_syn_rxt (vm, input);
@@ -20098,6 +20288,8 @@ tcp_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd_arg)
 	  if ((res = tcp_test_half_close (vm, input)))
 	    goto done;
 	  if ((res = tcp_test_close_wait (vm, input)))
+	    goto done;
+	  if ((res = tcp_test_reset_seq (vm, input)))
 	    goto done;
 	  if ((res = tcp_test_syn_rxt (vm, input)))
 	    goto done;
