@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "d6906e80_2ccff90d",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 3423
+      },
+      "writtenOn": "2026-12-26T01:56:08Z",
+      "side": 1,
+      "message": "Fixes the interrupt mode stall from https://github.com/FDio/vpp/issues/3777. Seen on ConnectX-4 Lx and ConnectX-5. With the fix, 27.6M packets passed on one rx queue without a stall; before, it stopped after about 8.4M.",
+      "revId": "17f2a6245aacfc4f72f4ea72cd5084eab2fe9f3c",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
