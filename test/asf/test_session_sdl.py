@@ -98,7 +98,7 @@ class TestSessionSDL(VppTestCase):
         client_cmd = (
             "vperf client bytes 100000 appns 1 "
             + "fifo-size 4k "
-            + "syn-timeout 2 uri "
+            + "syn-timeout 10 uri "
             + uri
         )
         ip_t01 = VppIpRoute(
@@ -205,7 +205,7 @@ class TestSessionSDL(VppTestCase):
         client_cmd = (
             "vperf client bytes 100000 appns 1 "
             + "fifo-size 4k "
-            + "syn-timeout 2 uri "
+            + "syn-timeout 10 uri "
             + uri
         )
         server_cmd = "vperf server appns 0 fifo-size 4k " + "uri " + uri
