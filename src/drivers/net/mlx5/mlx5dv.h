@@ -18,6 +18,8 @@
 #define MLX5_CQE_FORMAT_NONE	      0
 #define MLX5_CQE_FORMAT_COMPRESSED    3
 #define MLX5_CQ_DB_CI_MASK	      0xffffff
+#define MLX5_CQ_DB_ARM		      1 /* arm word of the cq doorbell record */
+#define MLX5_CQ_DB_ARM_SN(sn)	      (((sn) & 3) << 28)
 
 typedef union
 {

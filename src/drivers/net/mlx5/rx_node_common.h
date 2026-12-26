@@ -412,3 +412,31 @@ mlx5_rxq_poll (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_rx_queue_t *
 
   return n_rx;
 }
+
+/* interrupt mode: arm the cq only after an empty poll, so a busy queue raises no events. A cqe that
+ * arrives before the arm still raises one, as the consumer index we arm with is then behind. */
+static_always_inline void
+mlx5_rxq_irq_rearm (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_rx_queue_t *rxq,
+		    u32 n_pkts)
+{
+  mlx5_rxq_t *mq = vnet_dev_get_rx_queue_data (rxq);
+  u32 v;
+
+  if (PREDICT_TRUE (rxq->interrupt_mode == 0))
+    return;
+
+  if (n_pkts)
+    {
+      vlib_node_set_interrupt_pending (vm, node->node_index);
+      return;
+    }
+
+  if (mq->irq.armed)
+    return;
+
+  v = MLX5_CQ_DB_ARM_SN (mq->irq.arm_sn) | (mq->dv_cq_idx & MLX5_CQ_DB_CI_MASK);
+  __atomic_store_n (&mq->dv_cq_dbrec[MLX5_CQ_DB_ARM], clib_host_to_net_u32 (v), __ATOMIC_RELEASE);
+  __atomic_store_n (mq->dv_cq_db, clib_host_to_net_u64 ((u64) v << 32 | mq->dv_cqn),
+		    __ATOMIC_RELEASE);
+  mq->irq.armed = 1;
+}

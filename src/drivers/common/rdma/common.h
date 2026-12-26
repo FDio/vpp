@@ -103,6 +103,10 @@ typedef struct
   struct ibv_comp_channel *ibv_comp_ch;
   u32 cq_clib_file_index;
   u8 cq_file_added;
+  /* set if the driver reads cqes itself and arms the cq with its own consumer index */
+  u8 driver_arms_cq;
+  u8 armed;
+  u32 arm_sn;
   u8 *driver_name;
 } rdma_rxq_irq_t;
 
