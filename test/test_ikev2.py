@@ -42,6 +42,7 @@ from framework import VppTestCase
 from asfframework import (
     VppTestRunner,
 )
+from virtual_time import VirtualTimeMixin
 from vpp_pg_interface import CaptureTimeoutError, is_ipv6_misc
 from vpp_ikev2 import Profile, IDType, AuthMethod
 from vpp_ipip_tun_interface import VppIpIpTunInterface
@@ -2624,6 +2625,23 @@ class TestInitiatorNATT(TemplateInitiator, Ikev2Params):
                 },
             }
         )
+
+
+class TestInitiatorNATTRetransmit(VirtualTimeMixin, TestInitiatorNATT):
+    """Retransmit IKE_AUTH on the NAT traversal port."""
+
+    def send_init_response(self):
+        self.pg_send(self.pg0, self.create_init_response())
+        packet = self.wait_for_captured_packet(
+            self.pg0, timeout=10, filter_out_fn=self.skip_in_capture
+        )
+        self.verify_sa_auth_req(packet)
+
+        # Leave IKE_AUTH unanswered and read the same capture without
+        # filtering out retransmitted requests.
+        again = self.wait_for_captured_packet(self.pg0, timeout=10)
+        self.verify_udp(again[UDP])
+        self.assertEqual(bytes(again[UDP].payload), bytes(packet[UDP].payload))
 
 
 @unittest.skipIf(
