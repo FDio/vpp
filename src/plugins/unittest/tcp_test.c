@@ -8218,6 +8218,38 @@ cleanup:
   return rv;
 }
 
+/* The server app closes its session at the peer's FIN, and on a slow host the session can go away
+ * before the test reads the data still in its rx fifo. So the queued FIN tests read that data
+ * before the app closes, look the session up for every read and count what they read here */
+static u32 tcp_test_queued_rx_bytes;
+
+static void
+tcp_test_queued_disconnect_callback (session_t *s)
+{
+  tcp_test_queued_rx_bytes += session_test_drain_rx_fifo (s);
+  placeholder_session_disconnect_callback (s);
+}
+
+static void
+tcp_test_queued_read_at_fin (tcp_e2e_ctx_t *ctx)
+{
+  application_t *app = application_get (ctx->server_index);
+
+  tcp_test_queued_rx_bytes = 0;
+  app->cb_fns.session_disconnect_callback = tcp_test_queued_disconnect_callback;
+}
+
+/* Read what the server session has, if it's still there, and return all read so far */
+static u32
+tcp_test_queued_read_server (void)
+{
+  session_t *s = session_get_if_valid (accepted_session_index, accepted_session_thread);
+
+  if (s)
+    tcp_test_queued_rx_bytes += session_test_drain_rx_fifo (s);
+  return tcp_test_queued_rx_bytes;
+}
+
 /* Drop a FIN deferred behind queued data and verify clean delivery and close. */
 static int
 tcp_test_tamper_queued_fin (vlib_main_t *vm)
@@ -8259,6 +8291,7 @@ tcp_test_tamper_queued_fin (vlib_main_t *vm)
       rv = 1;
       goto cleanup;
     }
+  tcp_test_queued_read_at_fin (ctx);
 
   /* Drop the client's first FIN, route egress through the tamper node. */
   to_before = tcp_e2e_teardown_timeouts ();
@@ -8290,7 +8323,7 @@ tcp_test_tamper_queued_fin (vlib_main_t *vm)
     {
       if (client_tc->flags & TCP_CONN_FINPNDG)
 	saw_finpndg = 1;
-      drained += session_test_drain_rx_fifo (server_s);
+      drained = tcp_test_queued_read_server ();
       if (drained >= total_bytes)
 	break;
       tcp_e2e_pump (vm, 10e-3);
@@ -8413,6 +8446,7 @@ tcp_test_tamper_queued_data_loss_mode (vlib_main_t *vm, u8 bt_mode)
       rv = 1;
       goto cleanup;
     }
+  tcp_test_queued_read_at_fin (ctx);
   mss = client_tc->snd_mss;
 
   if (bt_mode)
@@ -8468,7 +8502,7 @@ tcp_test_tamper_queued_data_loss_mode (vlib_main_t *vm, u8 bt_mode)
     {
       if (client_tc->flags & TCP_CONN_FINPNDG)
 	saw_finpndg = 1;
-      drained += session_test_drain_rx_fifo (server_s);
+      drained = tcp_test_queued_read_server ();
       if (drained >= total_bytes)
 	break;
       tcp_e2e_pump (vm, 10e-3);
