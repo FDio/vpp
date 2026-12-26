@@ -463,6 +463,11 @@ I:	ige
 M:	Damjan Marion <dmarion@0xa5.net>
 F:	src/drivers/net/ige/
 
+IXGE Device driver
+I:	ixge
+M:	Damjan Marion <dmarion@0xa5.net>
+F:	src/drivers/net/ixge/
+
 IBVERBS Device driver
 I:	ibverbs
 M:	Damjan Marion <dmarion@0xa5.net>
