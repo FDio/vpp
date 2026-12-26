@@ -642,7 +642,8 @@ ikev2_complete_sa_data (ikev2_sa_t * sa, ikev2_sa_t * sai)
   sa->childs = _(sai->childs);
   sa->udp_encap = sai->udp_encap;
   sa->ipsec_over_udp_port = sai->ipsec_over_udp_port;
-  sa->dst_port = sai->dst_port;
+  /* IKE_AUTH may use a different port from IKE_SA_INIT */
+  sa->dst_port = ikev2_get_port (sa);
   sa->sw_if_index = sai->sw_if_index;
 #undef _
 
