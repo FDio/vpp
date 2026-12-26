@@ -645,7 +645,6 @@ dtls_migrate_ctx (void *arg)
 
   us = session_get_from_handle (ctx->tls_session_handle);
   us->opaque = ctx_handle;
-  us->flags &= ~SESSION_F_IS_MIGRATING;
 
   /* Probably the app detached while the session was migrating. Cleanup */
   if (session_half_open_migrated_notify (&ctx->connection))
@@ -655,8 +654,7 @@ dtls_migrate_ctx (void *arg)
       return;
     }
 
-  if (svm_fifo_max_dequeue (us->tx_fifo))
-    session_program_tx_io_evt (us->handle, SESSION_IO_EVT_TX);
+  session_migrate_accept (us);
 }
 
 static void
