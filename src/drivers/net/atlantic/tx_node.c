@@ -62,10 +62,26 @@ atl_tx_prepare_offload (vlib_buffer_t *b, atl_tx_ctx_desc_t *ctx)
   return cso;
 }
 
+static_always_inline void
+atl_tx_desc_simple (atl_tx_desc_t *descs, u32 *bi_ring, vlib_buffer_t *b, u32 bi, uword dma,
+		    u16 slot)
+{
+  u32 len = b->current_length;
+
+  descs[slot] = (atl_tx_desc_t) {
+    .addr = dma + b->current_data,
+    .type_txd = 1,
+    .blen = len,
+    .eop = 1,
+    .len = len,
+  };
+  bi_ring[slot] = bi;
+}
+
 static_always_inline u32
 atl_tx_one_batch (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_t *dev,
-		  vnet_dev_tx_queue_t *txq, u32 *bi_ring, u16 mask, u32 *from, u32 n_pkts,
-		  u16 *tail_ptr, u32 *drop_indices, u32 *n_drop_ptr)
+		  vnet_dev_tx_queue_t *txq, u32 *bi_ring, u16 mask, uword *slow, u32 *from,
+		  u32 first, u32 n_pkts, u16 *tail_ptr, u32 *drop_indices, u32 *n_drop_ptr)
 {
   atl_txq_t *aq = vnet_dev_get_tx_queue_data (txq);
   atl_tx_desc_t desc;
@@ -77,18 +93,54 @@ atl_tx_one_batch (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_t *dev,
   u8 pkt_cso[32];
   atl_tx_ctx_desc_t pkt_ctx[32];
   u32 n_drop = *n_drop_ptr;
-  u32 n = 0;
   u16 tail = *tail_ptr;
   u16 n_free = txq->size - 1 - (tail - aq->head_index);
   u32 n_enq = 0;
   u32 n_seg = 0;
+  u32 p = 0;
+  vlib_buffer_t *bufs[VLIB_FRAME_SIZE + 4];
+  uword dma[VLIB_FRAME_SIZE];
 
-  for (u32 p = 0; p < n_pkts; p++)
+  vlib_get_buffers (vm, from, bufs, n_pkts);
+  vnet_dev_va_to_iova (dev, (void **) dma, (void **) bufs, n_pkts,
+		       STRUCT_OFFSET_OF (vlib_buffer_t, data));
+  vlib_buffers_prefetch_pad (bufs, n_pkts, 4);
+
+  while (p < n_pkts && n_free)
     {
       u32 buffer_index = from[p];
-      vlib_buffer_t *b0 = vlib_get_buffer (vm, buffer_index);
+      vlib_buffer_t *b0 = bufs[p];
       u32 total_len = 0;
       u32 n_desc = 0;
+      u32 n_fast = vlib_frame_bitmap_count_clear_bits_at_index (slow, first + p, n_pkts - p);
+
+      if (PREDICT_TRUE (n_fast))
+	{
+	  n_fast = clib_min (n_fast, n_free);
+	  n_free -= n_fast;
+
+	  for (; n_fast >= 4; n_fast -= 4, p += 4, tail += 4)
+	    {
+	      vlib_prefetch_buffer_header (bufs[p + 4], LOAD);
+	      vlib_prefetch_buffer_header (bufs[p + 5], LOAD);
+	      vlib_prefetch_buffer_header (bufs[p + 6], LOAD);
+	      vlib_prefetch_buffer_header (bufs[p + 7], LOAD);
+
+	      atl_tx_desc_simple (aq->descs, bi_ring, bufs[p + 0], from[p + 0], dma[p + 0],
+				  (tail + 0) & mask);
+	      atl_tx_desc_simple (aq->descs, bi_ring, bufs[p + 1], from[p + 1], dma[p + 1],
+				  (tail + 1) & mask);
+	      atl_tx_desc_simple (aq->descs, bi_ring, bufs[p + 2], from[p + 2], dma[p + 2],
+				  (tail + 2) & mask);
+	      atl_tx_desc_simple (aq->descs, bi_ring, bufs[p + 3], from[p + 3], dma[p + 3],
+				  (tail + 3) & mask);
+	    }
+
+	  for (; n_fast; n_fast--, p++, tail++)
+	    atl_tx_desc_simple (aq->descs, bi_ring, bufs[p], from[p], dma[p], tail & mask);
+
+	  continue;
+	}
 
       u32 max_segs = (b0->flags & VNET_BUFFER_F_GSO) ? ATL_TX_MAX_GSO_SEGS : ATL_TX_MAX_SEGS;
 
@@ -117,7 +169,6 @@ atl_tx_one_batch (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_t *dev,
 	  if (PREDICT_FALSE (n_desc == max_segs))
 	    {
 	      drop_indices[n_drop++] = from[p];
-	      n++;
 	      goto next_pkt;
 	    }
 
@@ -170,29 +221,27 @@ atl_tx_one_batch (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_t *dev,
 
       n_free -= n_desc;
       n_enq++;
-      n++;
 
-      if (n_free == 0)
-	break;
-
-    next_pkt:;
+    next_pkt:
+      p++;
     }
 
   *n_drop_ptr = n_drop;
   *tail_ptr = tail;
-  return n;
+  return p;
 }
 
 static void
-atl_tx_trace_frame (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_tx_queue_t *txq, u32 *from,
-		    u32 n_bufs, u32 n_processed, u16 first, u16 tail)
+atl_tx_trace_frame (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_tx_queue_t *txq,
+		    vnet_hw_if_tx_frame_t *tf, u32 *from, u32 n_bufs, u32 n_processed, u16 first,
+		    u16 tail)
 {
   atl_txq_t *aq = vnet_dev_get_tx_queue_data (txq);
   u16 mask = txq->size - 1;
 
   for (u32 i = 0; i < n_bufs; i++)
     {
-      vlib_buffer_t *b = vlib_get_buffer (vm, from[i]);
+      vlib_buffer_t *b;
       u16 n_desc = 0;
       atl_tx_trace_t *t;
 
@@ -204,12 +253,13 @@ atl_tx_trace_frame (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_tx_queu
 	  while (aq->descs[(first + n_desc - 1) & mask].eop == 0);
 	}
 
-      if ((b->flags & VLIB_BUFFER_IS_TRACED) == 0)
+      if (!vlib_frame_bitmap_is_bit_set (tf->traced_buffer, i))
 	{
 	  first += n_desc;
 	  continue;
 	}
 
+      b = vlib_get_buffer (vm, from[i]);
       t = vlib_add_trace (vm, node, b, sizeof (*t) + n_desc * sizeof (t->desc[0]));
       t->sw_if_index = vnet_buffer (b)->sw_if_index[VLIB_TX];
       t->buffer_index = from[i];
@@ -234,6 +284,7 @@ VNET_DEV_NODE_FN (atl_tx_node)
   vnet_dev_tx_queue_t *txq = rt->tx_queue;
   vnet_dev_t *dev = txq->port->dev;
   atl_txq_t *aq = vnet_dev_get_tx_queue_data (txq);
+  vnet_hw_if_tx_frame_t *tf = vlib_frame_scalar_args (frame);
   u32 *from = vlib_frame_vector_args (frame);
   u32 *const frame_from = from;
   u32 *bi_ring = aq->buffer_indices;
@@ -247,6 +298,10 @@ VNET_DEV_NODE_FN (atl_tx_node)
   u16 old_tail;
   u16 n_used;
   u16 n_free;
+  vlib_frame_bitmap_t slow;
+
+  vlib_frame_bitmap_copy (slow, tf->chained_buffer);
+  vlib_frame_bitmap_or (slow, tf->offload_buffer);
 
   vnet_dev_tx_queue_lock_if_needed (txq);
   head = atl_reg_rd_u32 (dev, ATL_REG_TX_DMA_DESC_HEAD_PTR (txq->queue_id));
@@ -268,8 +323,8 @@ VNET_DEV_NODE_FN (atl_tx_node)
 
   while (n_left >= 32)
     {
-      n = atl_tx_one_batch (vm, node, dev, txq, bi_ring, mask, from, 32, &tail, drop_indices,
-			    &n_drop);
+      n = atl_tx_one_batch (vm, node, dev, txq, bi_ring, mask, slow, from, from - frame_from, 32,
+			    &tail, drop_indices, &n_drop);
       from += n;
       n_left -= n;
       if (n < 32)
@@ -278,8 +333,8 @@ VNET_DEV_NODE_FN (atl_tx_node)
 
   if (n_left)
     {
-      n = atl_tx_one_batch (vm, node, dev, txq, bi_ring, mask, from, n_left, &tail, drop_indices,
-			    &n_drop);
+      n = atl_tx_one_batch (vm, node, dev, txq, bi_ring, mask, slow, from, from - frame_from,
+			    n_left, &tail, drop_indices, &n_drop);
       from += n;
       n_left -= n;
     }
@@ -290,7 +345,7 @@ VNET_DEV_NODE_FN (atl_tx_node)
 
 no_space:
   if (PREDICT_FALSE (node->flags & VLIB_NODE_FLAG_TRACE))
-    atl_tx_trace_frame (vm, node, txq, frame_from, frame->n_vectors, frame->n_vectors - n_left,
+    atl_tx_trace_frame (vm, node, txq, tf, frame_from, frame->n_vectors, frame->n_vectors - n_left,
 			old_tail, tail);
 
   if (n_drop)
