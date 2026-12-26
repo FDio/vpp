@@ -458,13 +458,14 @@ mlx5_rxq_alloc (vlib_main_t *vm, vnet_dev_rx_queue_t *rxq)
     .ibv_cq = mq->ibv_cq,
     .ibv_comp_ch = mq->irq.ibv_comp_ch,
     .driver_name = (u8 *) "mlx5",
+    .driver_arms_cq = 1,
   };
 
   obj.cq.in = mq->ibv_cq;
   rv_ibv = mlx5dv_init_obj (&obj, MLX5DV_OBJ_CQ);
   if (rv_ibv || !is_pow2 (dv_cq.cqe_cnt) || dv_cq.cqe_cnt < rxq->size ||
       dv_cq.cqe_size != sizeof (struct mlx5_cqe64) ||
-      (uword) dv_cq.buf % sizeof (struct mlx5_cqe64))
+      (uword) dv_cq.buf % sizeof (struct mlx5_cqe64) || dv_cq.cq_uar == 0)
     {
       log_err (dev, "unexpected cq layout: rv %d cqe_cnt %u cqe_size %u", rv_ibv, dv_cq.cqe_cnt,
 	       dv_cq.cqe_size);
@@ -473,6 +474,8 @@ mlx5_rxq_alloc (vlib_main_t *vm, vnet_dev_rx_queue_t *rxq)
 
   mq->dv_cq_cqes = dv_cq.buf;
   mq->dv_cq_dbrec = dv_cq.dbrec;
+  mq->dv_cq_uar = dv_cq.cq_uar;
+  mq->dv_cqn = dv_cq.cqn;
   mq->dv_cq_size = dv_cq.cqe_cnt;
   mq->dv_cq_log2 = min_log2 (dv_cq.cqe_cnt);
   for (u32 i = 0; i < mq->dv_cq_size; i++)

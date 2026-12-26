@@ -18,7 +18,12 @@ rdma_cq_fd_read_ready (clib_file_t *uf)
   while (ibv_get_cq_event (ri->ibv_comp_ch, &cq, &cq_ctx) == 0)
     {
       ibv_ack_cq_events (cq, 1);
-      if (ibv_req_notify_cq (cq, 0))
+      if (ri->driver_arms_cq)
+	{
+	  ri->arm_sn++;
+	  ri->armed = 0;
+	}
+      else if (ibv_req_notify_cq (cq, 0))
 	break;
       n_events++;
     }
@@ -51,7 +56,8 @@ rdma_rxq_irq_enable (vlib_main_t *vm __clib_unused, rdma_rxq_irq_t *ri)
   if (ri->ibv_comp_ch == 0)
     return VNET_DEV_OK;
 
-  rv_ibv = ibv_req_notify_cq (ri->ibv_cq, 0);
+  ri->armed = 0;
+  rv_ibv = ri->driver_arms_cq ? 0 : ibv_req_notify_cq (ri->ibv_cq, 0);
   if (rv_ibv)
     return VNET_DEV_ERR_INIT_FAILED;
 

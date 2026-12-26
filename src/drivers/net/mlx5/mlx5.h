@@ -192,6 +192,8 @@ typedef struct
   u8 single_buffer;
   u8 striding;
   rdma_rxq_irq_t irq;
+  void *dv_cq_uar;
+  u32 dv_cqn;
 } mlx5_rxq_t;
 
 typedef struct

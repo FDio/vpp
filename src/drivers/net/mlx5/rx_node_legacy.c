@@ -305,8 +305,11 @@ VNET_DEV_NODE_FN (mlx5_rx_node_legacy)
 
   foreach_vnet_dev_rx_queue_runtime (rxq, node)
     {
-      rv += mlx5_rx_one_queue_legacy (vm, node, rxq);
+      u32 n = mlx5_rx_one_queue_legacy (vm, node, rxq);
+
+      rv += n;
       mlx5_rxq_refill_legacy_mode (vm, node, rxq);
+      mlx5_rxq_irq_rearm (vm, node, rxq, n);
     }
 
   return rv;
