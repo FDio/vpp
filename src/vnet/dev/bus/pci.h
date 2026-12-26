@@ -81,13 +81,12 @@ __clib_export vnet_dev_rv_t vnet_dev_pci_msix_remove_handler (vlib_main_t *, vne
 							      u16);
 __clib_export vnet_dev_rv_t vnet_dev_pci_msix_enable (vlib_main_t *, vnet_dev_t *, u16, u16);
 __clib_export vnet_dev_rv_t vnet_dev_pci_msix_disable (vlib_main_t *, vnet_dev_t *, u16, u16);
-vnet_dev_rv_t vnet_dev_pci_msi_add_handler (vlib_main_t *, vnet_dev_t *,
-					    vnet_dev_pci_msix_handler_fn_t *,
-					    u16, u16);
-vnet_dev_rv_t vnet_dev_pci_msi_remove_handler (vlib_main_t *, vnet_dev_t *,
-					       u16, u16);
-vnet_dev_rv_t vnet_dev_pci_msi_enable (vlib_main_t *, vnet_dev_t *, u16, u16);
-vnet_dev_rv_t vnet_dev_pci_msi_disable (vlib_main_t *, vnet_dev_t *, u16, u16);
+__clib_export vnet_dev_rv_t vnet_dev_pci_msi_add_handler (vlib_main_t *, vnet_dev_t *,
+							  vnet_dev_pci_msix_handler_fn_t *, u16,
+							  u16);
+__clib_export vnet_dev_rv_t vnet_dev_pci_msi_remove_handler (vlib_main_t *, vnet_dev_t *, u16, u16);
+__clib_export vnet_dev_rv_t vnet_dev_pci_msi_enable (vlib_main_t *, vnet_dev_t *, u16, u16);
+__clib_export vnet_dev_rv_t vnet_dev_pci_msi_disable (vlib_main_t *, vnet_dev_t *, u16, u16);
 __clib_export void vnet_dev_pci_msix_set_polling_thread (vlib_main_t *, vnet_dev_t *, u16, u16);
 
 static_always_inline u16
