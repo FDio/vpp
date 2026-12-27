@@ -164,6 +164,7 @@ typedef enum
 typedef struct
 {
   ige_phy_type_t phy_type;
+  u8 n_queues;
   u8 supports_2_5g : 1;
 } ige_dev_config_t;
 

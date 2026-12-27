@@ -31,11 +31,9 @@ static const u8 ige_default_rss_key[IGE_RSS_KEY_SIZE] = {
 };
 
 static ige_dev_config_t config_by_type[] = {
-  [IGE_DEV_TYPE_I211] = { .phy_type = IGE_PHY_TYPE_I210_INTERNAL },
-  [IGE_DEV_TYPE_I225] = { .phy_type = IGE_PHY_TYPE_GPY211,
-			  .supports_2_5g = 1 },
-  [IGE_DEV_TYPE_I226] = { .phy_type = IGE_PHY_TYPE_GPY211,
-			  .supports_2_5g = 1 },
+  [IGE_DEV_TYPE_I211] = { .phy_type = IGE_PHY_TYPE_I210_INTERNAL, .n_queues = 2, },
+  [IGE_DEV_TYPE_I225] = { .phy_type = IGE_PHY_TYPE_GPY211, .n_queues = 4, .supports_2_5g = 1, },
+  [IGE_DEV_TYPE_I226] = { .phy_type = IGE_PHY_TYPE_GPY211, .n_queues = 4, .supports_2_5g = 1, },
 };
 
 static struct
@@ -168,8 +166,8 @@ ige_init (vlib_main_t *vm, vnet_dev_t *dev)
     .port = {
       .attr = {
         .type = VNET_DEV_PORT_TYPE_ETHERNET,
-        .max_rx_queues = 4,
-        .max_tx_queues = 4,
+        .max_rx_queues = id->config.n_queues,
+        .max_tx_queues = id->config.n_queues,
         .max_supported_rx_frame_size = 9728,
         .caps = {
           .change_max_rx_frame_size = 1,
@@ -253,8 +251,8 @@ ige_init (vlib_main_t *vm, vnet_dev_t *dev)
   log_info (dev, "MAC address is %U", format_ethernet_address,
 	    port.port.attr.hw_addr.eth_mac);
 
-  id->avail_rxq_bmp = pow2_mask (4);
-  id->avail_txq_bmp = pow2_mask (4);
+  id->avail_rxq_bmp = pow2_mask (id->config.n_queues);
+  id->avail_txq_bmp = pow2_mask (id->config.n_queues);
   return vnet_dev_port_add (vm, dev, 0, &port);
 }
 
