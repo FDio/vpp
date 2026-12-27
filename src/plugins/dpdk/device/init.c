@@ -304,6 +304,10 @@ dpdk_port_create (dpdk_main_t *dm, u16 port_id, const char *name, u32 *sw_if_ind
   int rv, q;
   struct rte_eth_dev_info di;
   struct rte_pci_device *pci_dev = 0;
+#ifdef __linux__
+  struct rte_vmbus_device *vmbus_dev;
+  int vmbus_num;
+#endif /* __linux__ */
   dpdk_device_config_t *devconf = 0;
   vnet_eth_interface_registration_t eir = {};
   dpdk_driver_t *dr;
@@ -412,6 +416,12 @@ dpdk_port_create (dpdk_main_t *dm, u16 port_id, const char *name, u32 *sw_if_ind
 	    xd->name = format (xd->name, if_num_fmt, pci_dev->addr.bus, pci_dev->addr.devid,
 			       pci_dev->addr.function);
 	}
+#ifdef __linux__
+      /* Keep stable vmbus names according to list from DPDK */
+      else if ((vmbus_dev = dpdk_get_vmbus_device (&di)) &&
+	       (vmbus_num = dpdk_get_vmbus_device_num (vmbus_dev)) >= 0)
+	xd->name = format (xd->name, "%u", vmbus_num);
+#endif /* __linux__ */
       else
 	xd->name = format (xd->name, "%u", port_id);
 

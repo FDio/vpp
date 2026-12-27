@@ -560,6 +560,27 @@ dpdk_get_vmbus_device (const struct rte_eth_dev_info *info)
   else
     return NULL;
 }
+
+int
+dpdk_get_vmbus_device_num (const struct rte_vmbus_device *vmbus_dev)
+{
+  const struct rte_bus *bus;
+  const struct rte_device *dev;
+  int n = 0;
+
+  bus = rte_bus_find_by_device (&vmbus_dev->device);
+  if (!bus)
+    return -1;
+
+  TAILQ_FOREACH (dev, &bus->device_list, next)
+  {
+    if (dev == &vmbus_dev->device)
+      return n;
+    n++;
+  }
+
+  return -1;
+}
 #endif /* __linux__ */
 
 clib_error_t *

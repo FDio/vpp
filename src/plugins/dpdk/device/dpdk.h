@@ -502,6 +502,7 @@ struct rte_pci_device *dpdk_get_pci_device (const struct rte_eth_dev_info
 					    *info);
 struct rte_vmbus_device *
 dpdk_get_vmbus_device (const struct rte_eth_dev_info *info);
+int dpdk_get_vmbus_device_num (const struct rte_vmbus_device *vmbus_dev);
 void dpdk_cli_reference (void);
 
 #if CLI_DEBUG
