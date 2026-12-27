@@ -1027,18 +1027,24 @@ vcl_session_req_worker_update_handler (vcl_worker_t * wrk, void *data)
 }
 
 /**
- * Vpp couldn't move the session to this worker, so it stays with the worker that gave it up and
- * nobody can use it. Close it, let go of its fifos, which vpp frees, and report it like a reset
+ * Vpp couldn't move the session to this worker, or this worker couldn't attach the fifos vpp moved
+ * it to, so nobody can use it. Let go of its fifos, which vpp frees, report it like a reset and, if
+ * vpp still has it, close it
  */
 static void
-vcl_session_worker_update_failed (vcl_worker_t *wrk, vcl_session_t *s)
+vcl_session_worker_update_failed (vcl_worker_t *wrk, vcl_session_t *s, u8 close_vpp)
 {
   session_event_t *e;
+
+  /* Apps that closed it meanwhile already let go of it, and listeners keep listening in vpp */
+  if (s->session_state == VCL_STATE_CLOSED || s->session_state == VCL_STATE_LISTEN)
+    return;
 
   VDBG (0, "session %u [0x%llx]: vpp failed to move it to worker %u", s->session_index,
 	s->vpp_handle, wrk->wrk_index);
 
-  vcl_send_session_disconnect (wrk, s);
+  if (close_vpp)
+    vcl_send_session_disconnect (wrk, s);
   vcl_session_table_del_vpp_handle (wrk, s->vpp_handle);
   vcl_session_detach_fifos (s);
   s->vpp_handle = VCL_INVALID_SESSION_HANDLE;
@@ -1072,23 +1078,26 @@ vcl_session_worker_update_reply_handler (vcl_worker_t * wrk, void *data)
       return;
     }
 
+  s->flags &= ~VCL_SESSION_F_WRK_UPDATE_PENDING;
+
   if (s->rx_fifo)
     {
       /* Replies for sessions with fifos point at none if vpp couldn't move them */
       if (!msg->rx_fifo)
 	{
-	  vcl_session_worker_update_failed (wrk, s);
+	  vcl_session_worker_update_failed (wrk, s, 1 /* close_vpp */);
 	  return;
 	}
 
+      /* Vpp freed the old fifos, so the session is unusable without the new ones */
       if (vcl_segment_attach_session (msg->segment_handle, msg->rx_fifo,
 				      msg->tx_fifo, (uword) ~0, ~0, 0, s))
 	{
 	  VDBG (0, "failed to attach fifos for %u", s->session_index);
+	  vcl_session_worker_update_failed (wrk, s, 1 /* close_vpp */);
 	  return;
 	}
     }
-  s->session_state = VCL_STATE_UPDATED;
 
   VDBG (0, "session %u[0x%llx] moved to worker %u", s->session_index,
 	s->vpp_handle, wrk->wrk_index);
@@ -1358,27 +1367,84 @@ vppcom_wait_for_session_state_change (u32 session_index,
   return VPPCOM_ETIMEDOUT;
 }
 
+/* Wait for vpp's reply to a worker update, handling other events meanwhile, which can also close
+ * the session. Without a reply, the session's fifos may have moved, so stop using them */
+static void
+vcl_session_wait_wrk_update (vcl_worker_t *wrk, u32 session_index, f64 wait_for_time)
+{
+  f64 timeout = clib_time_now (&wrk->clib_time) + wait_for_time;
+  svm_msg_q_msg_t msg;
+  session_event_t *e;
+  vcl_session_t *s;
+  u32 n_msgs;
+
+  do
+    {
+      s = vcl_session_get (wrk, session_index);
+      if (!s || !(s->flags & VCL_SESSION_F_WRK_UPDATE_PENDING))
+	return;
+      /* Cleaned up meanwhile, so no reply comes */
+      if (s->session_state == VCL_STATE_DETACHED)
+	{
+	  s->flags &= ~VCL_SESSION_F_WRK_UPDATE_PENDING;
+	  return;
+	}
+
+      if (svm_msg_q_sub (wrk->app_event_queue, &msg, SVM_Q_NOWAIT, 0))
+	{
+	  usleep (100);
+	  continue;
+	}
+      e = svm_msg_q_msg_data (wrk->app_event_queue, &msg);
+      vcl_handle_mq_event (wrk, e);
+      svm_msg_q_free_msg (wrk->app_event_queue, &msg);
+    }
+  while (clib_time_now (&wrk->clib_time) < timeout);
+
+  /* The reply may have come while this worker slept past the deadline, so handle what's queued */
+  n_msgs = svm_msg_q_size (wrk->app_event_queue);
+  while (n_msgs-- && !svm_msg_q_sub (wrk->app_event_queue, &msg, SVM_Q_NOWAIT, 0))
+    {
+      e = svm_msg_q_msg_data (wrk->app_event_queue, &msg);
+      vcl_handle_mq_event (wrk, e);
+      svm_msg_q_free_msg (wrk->app_event_queue, &msg);
+    }
+
+  s = vcl_session_get (wrk, session_index);
+  if (!s || !(s->flags & VCL_SESSION_F_WRK_UPDATE_PENDING))
+    return;
+  s->flags &= ~VCL_SESSION_F_WRK_UPDATE_PENDING;
+  if (s->session_state == VCL_STATE_DETACHED)
+    return;
+
+  /* Vpp replies for all sessions it still has, except listeners, so the session may be gone and
+   * its handle another session's. Only stop using it */
+  VDBG (0, "session %u [0x%llx]: timeout waiting for worker update", s->session_index,
+	s->vpp_handle);
+  vcl_session_worker_update_failed (wrk, s, 0 /* close_vpp */);
+}
+
 static void
 vcl_handle_pending_wrk_updates (vcl_worker_t * wrk)
 {
-  vcl_session_state_t state;
   vcl_session_t *s;
-  u32 *sip;
+  u32 i, si;
 
   if (PREDICT_TRUE (vec_len (wrk->pending_session_wrk_updates) == 0))
     return;
 
-  vec_foreach (sip, wrk->pending_session_wrk_updates)
+  /* Waits handle events, which can queue more updates and move the vector, so index it */
+  for (i = 0; i < vec_len (wrk->pending_session_wrk_updates); i++)
     {
-      s = vcl_session_get (wrk, *sip);
+      si = wrk->pending_session_wrk_updates[i];
+      /* Sessions freed or detached meanwhile have nothing to move */
+      s = vcl_session_get (wrk, si);
+      if (!s || s->vpp_handle == VCL_INVALID_SESSION_HANDLE ||
+	  s->session_state == VCL_STATE_DETACHED)
+	continue;
+      s->flags |= VCL_SESSION_F_WRK_UPDATE_PENDING;
       vcl_send_session_worker_update (wrk, s, wrk->wrk_index);
-      state = s->session_state;
-      vppcom_wait_for_session_state_change (s->session_index, VCL_STATE_UPDATED, 5);
-
-      /* Sessions vpp couldn't move, or cleaned up meanwhile, stay detached */
-      s = vcl_session_get (wrk, *sip);
-      if (s && s->session_state != VCL_STATE_DETACHED)
-	s->session_state = state;
+      vcl_session_wait_wrk_update (wrk, si, 5);
     }
   vec_reset_length (wrk->pending_session_wrk_updates);
 }
