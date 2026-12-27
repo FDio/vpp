@@ -109,9 +109,9 @@ Queue limits:
    * - Item
      - Value
    * - RX queues
-     - up to 4
+     - up to 4, up to 2 on I211
    * - TX queues
-     - up to 4
+     - up to 4, up to 2 on I211
    * - RX and TX queue size
      - 512 to 32768 descriptors, power of two, default 512
    * - Maximum frame size
