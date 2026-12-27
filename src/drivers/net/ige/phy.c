@@ -42,16 +42,17 @@ static vnet_dev_rv_t
 ige_phy_acquire (vlib_main_t *vm, vnet_dev_t *dev)
 {
   ige_reg_sw_fw_sync_t sw_fw_sync;
-  int n_tries = 5;
+  /* management firmware can hold the PHY for milliseconds */
+  f64 t_end = vlib_time_now (vm) + 1;
 
   log_debug (dev, "phy_acquire:");
 
-  while (n_tries-- > 0)
+  while (vlib_time_now (vm) < t_end)
     {
       if (ige_reg_sw_fw_sync_acquire (vm, dev))
 	{
 	  ige_reg_rd (dev, IGE_REG_SW_FW_SYNC, &sw_fw_sync.as_u32);
-	  log_debug (dev, "phy_acquire: sw_fw_sync 0x%04x", sw_fw_sync.as_u32);
+	  log_debug (dev, "phy_acquire: sw_fw_sync 0x%08x", sw_fw_sync.as_u32);
 
 	  if (sw_fw_sync.fw_phy_sm == 0)
 	    {
@@ -63,7 +64,7 @@ ige_phy_acquire (vlib_main_t *vm, vnet_dev_t *dev)
 
 	  ige_reg_sw_fw_sync_release (vm, dev);
 	}
-      vlib_process_suspend (vm, 1e-4);
+      vlib_process_suspend (vm, 1e-3);
     }
 
   log_err (dev, "failed to acquire PHY");
