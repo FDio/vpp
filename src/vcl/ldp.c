@@ -1608,10 +1608,12 @@ ldp_vls_recvfrom (vls_handle_t vlsh, void *__restrict buf, size_t n, int flags,
 
   if (addr)
     {
+      /* Vcl sets the endpoint only for data received, or empty datagrams */
       ep.ip = src_addr;
+      ep.is_ip4 = (u8) ~0;
       size = vls_recvfrom (vlsh, buf, n, flags, &ep);
 
-      if (size > 0)
+      if (size >= 0 && ep.is_ip4 != (u8) ~0)
 	{
 	  rv = ldp_copy_ep_to_sockaddr (addr, addr_len, &ep);
 	  if (rv < 0)

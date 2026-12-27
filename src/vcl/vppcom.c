@@ -2500,18 +2500,37 @@ vppcom_session_stream_connect (uint32_t session_handle,
   return rv;
 }
 
-static inline int
-vppcom_session_read_internal (uint32_t session_handle, void *buf, int n,
-			      u8 peek)
+static inline void
+vcl_session_rmt_to_ep (vcl_session_t *s, vppcom_endpt_t *ep)
+{
+  if (s->transport.is_ip4)
+    clib_memcpy_fast (ep->ip, &s->transport.rmt_ip.ip4, sizeof (ip4_address_t));
+  else
+    clib_memcpy_fast (ep->ip, &s->transport.rmt_ip.ip6, sizeof (ip6_address_t));
+  ep->is_ip4 = s->transport.is_ip4;
+  ep->port = s->transport.rmt_port;
+}
+
+/* Reads or peeks data. Zero length receives, unlike reads, take a datagram. If ep is set, reports
+ * the peer of data read, of empty datagrams too */
+always_inline int
+vppcom_session_read_internal (uint32_t session_handle, void *buf, int n, u8 peek, u8 is_recv,
+			      vppcom_endpt_t *ep)
 {
   vcl_worker_t *wrk = vcl_worker_get_current ();
   int rv, n_read = 0, is_nonblocking;
   vcl_session_t *s = 0;
   svm_fifo_t *rx_fifo;
   session_event_t *e;
+  u32 n_deq = 0;
 
+  /* Zero length reads, e.g., of empty datagrams, copy nothing, so they need no buffer */
   if (PREDICT_FALSE (!buf))
-    return VPPCOM_EFAULT;
+    {
+      if (n)
+	return VPPCOM_EFAULT;
+      buf = &n;
+    }
 
   s = vcl_session_get_w_handle (wrk, session_handle);
   if (PREDICT_FALSE (!s || (s->flags & VCL_SESSION_F_IS_VEP)))
@@ -2545,6 +2564,9 @@ vppcom_session_read_internal (uint32_t session_handle, void *buf, int n,
 
   if (svm_fifo_is_empty_cons (rx_fifo))
     {
+      /* Zero length reads take nothing, so need not wait for something */
+      if (PREDICT_FALSE (!n) && !is_recv)
+	return 0;
       svm_fifo_unset_event (rx_fifo);
       if (is_nonblocking)
 	{
@@ -2570,17 +2592,25 @@ read_again:
 
   if (s->is_dgram)
     {
-      rv = app_recv_dgram_raw (rx_fifo, buf, n, &s->transport, 0, peek);
+      if (PREDICT_FALSE (!n) && !is_recv)
+	return 0;
+      rv = app_recv_dgram_raw_inline (rx_fifo, buf, n, &s->transport, 0, peek, &n_deq);
       /* Incomplete dgram. Probably due to how transport handled the enq */
-      if (PREDICT_FALSE (!rv))
+      if (PREDICT_FALSE (rv < 0))
 	{
 	  if (is_nonblocking)
 	    return VPPCOM_EWOULDBLOCK;
 	  goto read_again;
 	}
+      if (ep)
+	vcl_session_rmt_to_ep (s, ep);
     }
   else
-    rv = app_recv_stream_raw (rx_fifo, buf, n, 0, peek);
+    {
+      rv = app_recv_stream_raw (rx_fifo, buf, n, 0, peek);
+      if (ep && rv)
+	vcl_session_rmt_to_ep (s, ep);
+    }
 
   ASSERT (rv >= 0);
 
@@ -2616,7 +2646,8 @@ read_again:
       goto read_again;
     }
 
-  if (PREDICT_FALSE (svm_fifo_needs_deq_ntf (rx_fifo, n_read)))
+  /* Dgrams also take their header, and payload that didn't fit, from the fifo */
+  if (PREDICT_FALSE (svm_fifo_needs_deq_ntf (rx_fifo, clib_max ((u32) n_read, n_deq))))
     {
       svm_fifo_clear_deq_ntf (rx_fifo);
       app_send_io_evt_to_vpp (s->vpp_evt_q, s->rx_fifo->vpp_session_index,
@@ -2632,13 +2663,8 @@ read_again:
 int
 vppcom_session_read (uint32_t session_handle, void *buf, size_t n)
 {
-  return (vppcom_session_read_internal (session_handle, buf, n, 0));
-}
-
-static int
-vppcom_session_peek (uint32_t session_handle, void *buf, int n)
-{
-  return (vppcom_session_read_internal (session_handle, buf, n, 1));
+  return (vppcom_session_read_internal (session_handle, buf, n, 0 /* peek */, 0 /* is_recv */,
+					0 /* ep */));
 }
 
 int
@@ -5023,34 +5049,15 @@ int
 vppcom_session_recvfrom (uint32_t session_handle, void *buffer,
 			 uint32_t buflen, int flags, vppcom_endpt_t * ep)
 {
-  vcl_worker_t *wrk = vcl_worker_get_current ();
-  vcl_session_t *session;
-  int rv = VPPCOM_OK;
-
-  if (flags == 0)
-    rv = vppcom_session_read (session_handle, buffer, buflen);
-  else if (flags & MSG_PEEK)
-    rv = vppcom_session_peek (session_handle, buffer, buflen);
-  else
+  if (flags && !(flags & MSG_PEEK))
     {
       VDBG (0, "Unsupport flags for recvfrom %d", flags);
       return VPPCOM_EAFNOSUPPORT;
     }
 
-  if (ep && rv > 0)
-    {
-      session = vcl_session_get_w_handle (wrk, session_handle);
-      if (session->transport.is_ip4)
-	clib_memcpy_fast (ep->ip, &session->transport.rmt_ip.ip4,
-			  sizeof (ip4_address_t));
-      else
-	clib_memcpy_fast (ep->ip, &session->transport.rmt_ip.ip6,
-			  sizeof (ip6_address_t));
-      ep->is_ip4 = session->transport.is_ip4;
-      ep->port = session->transport.rmt_port;
-    }
-
-  return rv;
+  /* Only reads that return data, or a datagram, set ep */
+  return vppcom_session_read_internal (session_handle, buffer, buflen, flags ? 1 : 0,
+				       1 /* is_recv */, ep);
 }
 
 static void

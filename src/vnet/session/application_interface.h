@@ -752,9 +752,11 @@ app_send (app_session_t * s, u8 * data, u32 len, u8 noblock)
   return app_send_stream (s, data, len, noblock);
 }
 
+/* Bytes copied from the next datagram, which can be 0, or -1 if there's no complete one. Unless
+ * peeking, sets n_deq, if provided, to the bytes the datagram took from the fifo */
 always_inline int
-app_recv_dgram_raw (svm_fifo_t * f, u8 * buf, u32 len,
-		    app_session_transport_t * at, u8 clear_evt, u8 peek)
+app_recv_dgram_raw_inline (svm_fifo_t *f, u8 *buf, u32 len, app_session_transport_t *at,
+			   u8 clear_evt, u8 peek, u32 *n_deq)
 {
   session_dgram_pre_hdr_t ph;
   u32 max_deq;
@@ -763,16 +765,17 @@ app_recv_dgram_raw (svm_fifo_t * f, u8 * buf, u32 len,
   if (clear_evt)
     svm_fifo_unset_event (f);
 
+  /* Empty datagrams are only a header */
   max_deq = svm_fifo_max_dequeue_cons (f);
-  if (max_deq <= sizeof (session_dgram_hdr_t))
-    return 0;
+  if (max_deq < sizeof (session_dgram_hdr_t))
+    return -1;
 
   svm_fifo_peek (f, 0, sizeof (ph), (u8 *) & ph);
   ASSERT (ph.data_length >= ph.data_offset);
 
   /* Check if we have the full dgram */
   if (max_deq < (ph.data_length + SESSION_CONN_HDR_LEN))
-    return 0;
+    return -1;
 
   svm_fifo_peek (f, sizeof (ph), sizeof (*at), (u8 *) at);
   len = clib_min (len, ph.data_length - ph.data_offset);
@@ -782,8 +785,18 @@ app_recv_dgram_raw (svm_fifo_t * f, u8 * buf, u32 len,
 
   /* Discards data that did not fit in buffer */
   svm_fifo_dequeue_drop (f, ph.data_length + SESSION_CONN_HDR_LEN);
+  if (n_deq)
+    *n_deq = ph.data_length + SESSION_CONN_HDR_LEN;
 
   return rv;
+}
+
+always_inline int
+app_recv_dgram_raw (svm_fifo_t *f, u8 *buf, u32 len, app_session_transport_t *at, u8 clear_evt,
+		    u8 peek)
+{
+  int rv = app_recv_dgram_raw_inline (f, buf, len, at, clear_evt, peek, 0 /* n_deq */);
+  return rv < 0 ? 0 : rv;
 }
 
 always_inline int
