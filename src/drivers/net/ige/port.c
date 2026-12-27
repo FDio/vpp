@@ -414,7 +414,7 @@ ige_port_start (vlib_main_t *vm, vnet_dev_port_t *port)
 	  goto error;
 	}
 
-      __atomic_store_n (iq->reg_rdt, (u32) iq->tail, __ATOMIC_RELEASE);
+      __atomic_store_n (iq->reg_rdt, iq->tail - 1, __ATOMIC_RELEASE);
     }
 
   foreach_vnet_dev_port_tx_queue (txq, port)
@@ -480,7 +480,7 @@ ige_port_start (vlib_main_t *vm, vnet_dev_port_t *port)
 
       ige_rxq_t *iq = vnet_dev_get_rx_queue_data (rxq);
       ige_reg_wr (dev, IGE_REG_RDH (q), 0);
-      ige_reg_wr (dev, IGE_REG_RDT (q), iq->tail);
+      ige_reg_wr (dev, IGE_REG_RDT (q), iq->tail - 1);
     }
 
   if (port->attr.caps.interrupt_mode)
