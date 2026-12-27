@@ -4155,11 +4155,22 @@ vcl_epoll_wait_handle_lt (vcl_worker_t *wrk, struct epoll_event *events,
 	  evt_flags |= rv > 0 ? EPOLLIN : EPOLLHUP | EPOLLRDHUP;
 	  evt_data = s->vep.ev.data.u64;
 	}
-      if ((s->vep.ev.events & EPOLLOUT) && (rv = vcl_session_write_ready (s)))
+      if (s->vep.ev.events & EPOLLOUT)
 	{
-	  add_event = 1;
-	  evt_flags |= rv > 0 ? EPOLLOUT : EPOLLHUP | EPOLLRDHUP;
-	  evt_data = s->vep.ev.data.u64;
+	  rv = vcl_session_write_ready (s);
+	  /* Dgrams can't write with a header or less free, which need not be a full fifo, so ask
+	   * for a notification before leaving the list, as epoll_ctl does */
+	  if (!rv && s->is_dgram && !add_event)
+	    {
+	      vcl_session_add_want_deq_ntf (s, SVM_FIFO_WANT_DEQ_NOTIF);
+	      rv = vcl_session_write_ready (s);
+	    }
+	  if (rv)
+	    {
+	      add_event = 1;
+	      evt_flags |= rv > 0 ? EPOLLOUT : EPOLLHUP | EPOLLRDHUP;
+	      evt_data = s->vep.ev.data.u64;
+	    }
 	}
       if (!add_event && s->session_state > VCL_STATE_READY)
 	{
