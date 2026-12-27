@@ -823,10 +823,21 @@ class VCLProgrammaticConfig(VCLTestCase):
             cpus=self.helper_affinity(),
         )
         worker_cfg_test.start()
-        self.sleep(0.5)
 
-        # Check with VPP CLI that the session is bound in VPP
-        session_output = self.vapi.cli("show session verbose")
+        # Check with VPP CLI that the session is bound in VPP. The app must attach
+        # and bind first, which can take longer than a fixed delay on a busy host.
+        expected = (self.loop0.local_ip4, "[U]", "LISTEN")
+        deadline = time.monotonic() + self.test_timeout
+        while True:
+            session_output = self.vapi.cli("show session verbose")
+            if all(s in session_output for s in expected):
+                break
+            process = worker_cfg_test.process
+            if process is not None and process.poll() is not None:
+                break
+            if time.monotonic() >= deadline:
+                break
+            self.sleep(0.05)
         self.logger.debug(session_output)
         self.assertIn(self.loop0.local_ip4, session_output)
         self.assertIn("[U]", session_output)
