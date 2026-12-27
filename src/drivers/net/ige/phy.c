@@ -84,6 +84,7 @@ ige_phy_release (vlib_main_t *vm, vnet_dev_t *dev)
       return VNET_DEV_ERR_TIMEOUT;
     }
 
+  ige_reg_rd (dev, IGE_REG_SW_FW_SYNC, &sw_fw_sync.as_u32);
   sw_fw_sync.sw_phy_sm = 0;
   ige_reg_wr (dev, IGE_REG_SW_FW_SYNC, sw_fw_sync.as_u32);
   ige_reg_sw_fw_sync_release (vm, dev);
