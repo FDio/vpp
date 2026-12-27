@@ -187,9 +187,9 @@ so the groups can run concurrently with ``PARALLEL=auto``.
   ``VppProxySuiteHttp1``, ``VppProxySuiteHttp2``, and ``VppProxySuiteHttp3``
   for the CONNECT tests of each HTTP version and ``VppProxySuiteBasic`` for
   the others, and ``VppProxySuiteCutThru`` in ``cut-thru_test.go``.
-* Use ``RegisterTlsSuite`` in ``tls_test.go`` with ``TlsSuiteAlpn``,
-  ``TlsSuiteDtls``, and ``TlsSuiteCert``, and ``TlsSuiteProfile`` in
-  ``tls_profile_test.go``.
+* Use ``RegisterTlsSuite`` in ``tls_test.go`` with ``TlsSuiteLifecycle``,
+  ``TlsSuiteAlpn``, ``TlsSuiteDtls``, and ``TlsSuiteCert``. Use
+  ``TlsSuiteProfile`` in ``tls_profile_test.go``.
 * Use ``RegisterQuicSuite`` in ``quic_test.go`` with ``QuicSuiteZeroCopy``
   and ``QuicSuiteVperf`` for the transfer tests and ``QuicSuiteMisc`` for the
   others, and ``QuicSuiteTlsProfile`` in ``tls_profile_test.go``.

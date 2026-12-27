@@ -10,18 +10,9 @@ import (
 
 var tlsSoloTests = map[string][]func(s *TlsSuite){}
 var tlsMWTests = map[string][]func(s *TlsSuite){}
-var tlsTapTests = map[string][]func(s *TlsTapSuite){}
 
 type TlsSuite struct {
-	VethsSuite
-}
-
-type TlsTapSuite struct {
 	TapSuite
-}
-
-func RegisterTlsTapTests(tests ...func(s *TlsTapSuite)) {
-	tlsTapTests[GetTestFilename()] = tests
 }
 
 func RegisterSoloTlsTests(tests ...func(s *TlsSuite)) {
@@ -33,7 +24,7 @@ func RegisterTlsMWTests(tests ...func(s *TlsSuite)) {
 
 func RegisterTlsSuite(name string, tests ...func(s *TlsSuite)) {
 	filename := GetTestFilename()
-	Describe(name, Ordered, ContinueOnFailure, Label("Veth", "Tls"), func() {
+	Describe(name, Ordered, ContinueOnFailure, Label("Tap", "Tls"), func() {
 		var s TlsSuite
 		BeforeAll(func() {
 			s.SetupSuite()
@@ -61,28 +52,7 @@ func RegisterTlsSuite(name string, tests ...func(s *TlsSuite)) {
 	})
 }
 
-var _ = Describe("TlsTapSuite", Ordered, ContinueOnFailure, Label("Tap", "Tls"), func() {
-	var s TlsTapSuite
-	BeforeAll(func() { s.SetupSuite() })
-	BeforeEach(func() { s.SetupTest() })
-	AfterAll(func() { s.TeardownSuite() })
-	AfterEach(func() { s.TeardownTest() })
-
-	for filename, tests := range tlsTapTests {
-		for _, test := range tests {
-			test := test
-			pc := reflect.ValueOf(test).Pointer()
-			funcValue := runtime.FuncForPC(pc)
-			testName := filename + "/" + strings.Split(funcValue.Name(), ".")[2]
-			It(testName, func(ctx SpecContext) {
-				Log("[* TEST BEGIN]: " + testName)
-				test(&s)
-			}, SpecTimeout(TestTimeout))
-		}
-	}
-})
-
-var _ = Describe("TlsSuiteSolo", Ordered, ContinueOnFailure, Serial, Label("Veth", "Tls"), func() {
+var _ = Describe("TlsSuiteSolo", Ordered, ContinueOnFailure, Serial, Label("Tap", "Tls"), func() {
 	var s TlsSuite
 	BeforeAll(func() {
 		s.SetupSuite()
@@ -112,7 +82,7 @@ var _ = Describe("TlsSuiteSolo", Ordered, ContinueOnFailure, Serial, Label("Veth
 	}
 })
 
-var _ = DescribeMWSuite("TlsSuiteMW", []string{"Veth", "Tls", "MW"}, func() {
+var _ = DescribeMWSuite("TlsSuiteMW", []string{"Tap", "Tls", "MW"}, func() {
 	var s TlsSuite
 	BeforeAll(func() {
 		s.SetupSuite()

@@ -35,8 +35,9 @@ func init() {
 		TlsDtlsLostFlightTest, TlsDtlsPeerCloseTest)
 	RegisterTlsSuite("TlsSuiteCert", TlsCrlRejectThenAllowTest, TlsPeerCertCloseTest, TlsIpSanTest,
 		TlsServerNameTest, TlsCertChainTest, TlsCertKeyMismatchTest, TlsAsyncCertTest)
-	RegisterTlsTapTests(TlsFinDrainTest, Tls12PeerCloseNotifyTest, Tls13PeerCloseNotifyTest, TlsHandshakeFailAlertTest,
-		TlsHandshakeFailAlertAtAcceptTest, Tls12ShutdownRxTest, Tls13ShutdownRxTest, TlsAsyncCertLateReplyTest, TlsDtlsIdleHandshakeTest)
+	RegisterTlsSuite("TlsSuiteLifecycle", TlsFinDrainTest, Tls12PeerCloseNotifyTest, Tls13PeerCloseNotifyTest,
+		TlsHandshakeFailAlertTest, TlsHandshakeFailAlertAtAcceptTest, Tls12ShutdownRxTest, Tls13ShutdownRxTest,
+		TlsAsyncCertLateReplyTest, TlsDtlsIdleHandshakeTest)
 	RegisterVethStartupTests(TlsUseTestCertInCaTest, TlsHandshakeTxFifoFullTest)
 	RegisterTlsMWTests(TlsDtlsMigrateMWTest)
 }
@@ -491,7 +492,7 @@ func TlsDtlsMigrateMWTest(s *TlsSuite) {
 
 // The client waits until TLS dequeues its plaintext, then half-closes. The
 // server must account for every byte when the TCP FIN reaches its TLS session.
-func TlsFinDrainTest(s *TlsTapSuite) {
+func TlsFinDrainTest(s *TlsSuite) {
 	serverVpp := s.Containers.ServerVpp.VppInstance
 	clientVpp := s.Containers.ClientVpp.VppInstance
 	uri := "tls://" + s.Interfaces.Server.Ip4AddressString() + ":" + s.Ports.Port1
@@ -512,13 +513,13 @@ func TlsFinDrainTest(s *TlsTapSuite) {
 
 // The client sends a ClientHello with an empty body and, in the same segment, another record. The
 // server must send its alert before it closes, although that record is still unread.
-func TlsHandshakeFailAlertTest(s *TlsTapSuite) {
+func TlsHandshakeFailAlertTest(s *TlsSuite) {
 	tlsHandshakeFailAlert(s, net.Dialer{})
 }
 
 // As TlsHandshakeFailAlertTest, but the records arrive before the server accepts the connection.
 // With TCP_QUICKACK off, the client's kernel holds the ack of the syn-ack and sends it with them.
-func TlsHandshakeFailAlertAtAcceptTest(s *TlsTapSuite) {
+func TlsHandshakeFailAlertAtAcceptTest(s *TlsSuite) {
 	tlsHandshakeFailAlert(s, net.Dialer{Control: func(_, _ string, raw syscall.RawConn) error {
 		var sockErr error
 		if err := raw.Control(func(fd uintptr) {
@@ -530,7 +531,7 @@ func TlsHandshakeFailAlertAtAcceptTest(s *TlsTapSuite) {
 	}})
 }
 
-func tlsHandshakeFailAlert(s *TlsTapSuite, dialer net.Dialer) {
+func tlsHandshakeFailAlert(s *TlsSuite, dialer net.Dialer) {
 	const timeout = 10 * time.Second
 	server := s.Containers.ServerVpp.VppInstance
 	address := JoinHostPort(s.Interfaces.Server.Ip4AddressString(), s.Ports.Port1)
@@ -558,7 +559,7 @@ func tlsHandshakeFailAlert(s *TlsTapSuite, dialer net.Dialer) {
 
 // The client gives up while the app looks up the cert, so the server frees the connection before
 // the app replies. The late reply must not reach the freed connection.
-func TlsAsyncCertLateReplyTest(s *TlsTapSuite) {
+func TlsAsyncCertLateReplyTest(s *TlsSuite) {
 	const timeout = 10 * time.Second
 	server := s.Containers.ServerVpp.VppInstance
 	address := JoinHostPort(s.Interfaces.Server.Ip4AddressString(), s.Ports.Port1)
@@ -587,7 +588,7 @@ func TlsAsyncCertLateReplyTest(s *TlsTapSuite) {
 
 // A datagram that is not a ClientHello opens a dtls session on which the server has nothing to
 // resend. The server must close it once the handshake has waited for the peer long enough.
-func TlsDtlsIdleHandshakeTest(s *TlsTapSuite) {
+func TlsDtlsIdleHandshakeTest(s *TlsSuite) {
 	server := s.Containers.ServerVpp.VppInstance
 	address := JoinHostPort(s.Interfaces.Server.Ip4AddressString(), s.Ports.Port1)
 	AssertContains(server.Vppctl("test tls server uri dtls://"+address), "server started")
@@ -627,15 +628,15 @@ func (c *rawTlsCloseNotifyConn) Write(p []byte) (int, error) {
 	return c.Conn.Write(p)
 }
 
-func Tls12PeerCloseNotifyTest(s *TlsTapSuite) {
+func Tls12PeerCloseNotifyTest(s *TlsSuite) {
 	tlsPeerCloseNotify(s, tls.VersionTLS12)
 }
 
-func Tls13PeerCloseNotifyTest(s *TlsTapSuite) {
+func Tls13PeerCloseNotifyTest(s *TlsSuite) {
 	tlsPeerCloseNotify(s, tls.VersionTLS13)
 }
 
-func tlsPeerCloseNotify(s *TlsTapSuite, version uint16) {
+func tlsPeerCloseNotify(s *TlsSuite, version uint16) {
 	const timeout = 10 * time.Second
 	server := s.Containers.ServerVpp.VppInstance
 	serverIf := s.Interfaces.Server
@@ -757,7 +758,7 @@ func waitForTlsCloseWithQueuedEcho(server *VppInstance, raw *net.TCPConn, timeou
 
 // The TAP bridge has no address for a Linux client by default. Returns the
 // function that removes it again.
-func tlsTapAddClientAddress(s *TlsTapSuite) func() {
+func tlsTapAddClientAddress(s *TlsSuite) func() {
 	serverIf := s.Interfaces.Server
 	clientPrefix, err := serverIf.Ip4AddrAllocator.NewIp4InterfaceAddress(serverIf.NetworkNumber)
 	AssertNil(err)
@@ -769,18 +770,18 @@ func tlsTapAddClientAddress(s *TlsTapSuite) func() {
 	}
 }
 
-func Tls12ShutdownRxTest(s *TlsTapSuite) {
+func Tls12ShutdownRxTest(s *TlsSuite) {
 	tlsShutdownRx(s, tls.VersionTLS12)
 }
 
-func Tls13ShutdownRxTest(s *TlsTapSuite) {
+func Tls13ShutdownRxTest(s *TlsSuite) {
 	tlsShutdownRx(s, tls.VersionTLS13)
 }
 
 // The server sends a greeting and shuts down its side on accept. It must
 // keep receiving after its close_notify and FIN, and get all data before the
 // client's close.
-func tlsShutdownRx(s *TlsTapSuite, version uint16) {
+func tlsShutdownRx(s *TlsSuite, version uint16) {
 	const timeout = 10 * time.Second
 	server := s.Containers.ServerVpp.VppInstance
 	address := JoinHostPort(s.Interfaces.Server.Ip4AddressString(), s.Ports.Port1)
