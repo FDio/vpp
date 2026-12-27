@@ -1026,8 +1026,9 @@ fifo_segment_detach_fifo (fifo_segment_t *fs, svm_fifo_t **f)
   fsh_slice_collect_chunks (fs->h, fss, svm_fifo_chunks_at_attach (of));
   svm_fifo_chunks_at_attach (of) = 0;
 
-  /* Collect hdr that was provided in return for the detached */
-  fss_fifo_free_list_push (fs->h, fss, svm_fifo_hdr_at_attach (of));
+  /* Collect hdr that was provided in return for the detached, if attach could allocate one */
+  if (svm_fifo_hdr_at_attach (of))
+    fss_fifo_free_list_push (fs->h, fss, svm_fifo_hdr_at_attach (of));
   svm_fifo_hdr_at_attach (of) = 0;
 
   clib_mem_bulk_free (pfss->fifos, *f);
@@ -1052,20 +1053,28 @@ fifo_segment_attach_fifo (fifo_segment_t *fs, svm_fifo_t **f, u32 slice_index)
   if (nf->flags & SVM_FIFO_F_LL_TRACKED)
     pfss_fifo_add_active_list (pfss, nf);
 
-  /* Allocate shared hdr and chunks to be collected at detach in return
-   * for those that are being attached now */
+  /* Allocate shared hdr and chunks to be collected at detach in return for those that are being
+   * attached now. If the slice runs out of memory, detach returns what could be allocated */
   of = *f;
   svm_fifo_hdr_at_attach (of) = fsh_try_alloc_fifo_hdr (fs->h, fss);
+  svm_fifo_chunks_at_attach (of) = 0;
 
   c = fs_chunk_ptr (fs->h, nf->shr->start_chunk);
-  svm_fifo_chunks_at_attach (of) = pc =
-    fsh_try_alloc_chunk (fs->h, fss, c->length);
-
-  while ((c = fs_chunk_ptr (fs->h, c->next)))
+  while (c)
     {
-      nc = fsh_try_alloc_chunk (fs->h, fss, c->length);
-      pc->next = fs_chunk_sptr (fs->h, nc);
+      if (!(nc = fsh_try_alloc_chunk (fs->h, fss, c->length)))
+	break;
+      if (pc)
+	pc->next = fs_chunk_sptr (fs->h, nc);
+      else
+	svm_fifo_chunks_at_attach (of) = nc;
+
+      /* Allocations can return chains of smaller chunks */
       pc = nc;
+      while (pc->next)
+	pc = fs_chunk_ptr (fs->h, pc->next);
+
+      c = fs_chunk_ptr (fs->h, c->next);
     }
 
   nf->shr->slice_index = slice_index;
