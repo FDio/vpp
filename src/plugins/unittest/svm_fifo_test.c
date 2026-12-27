@@ -189,6 +189,32 @@ fifo_segment_alloc_fifo (fifo_segment_t * fs, u32 data_bytes,
   return fifo_segment_alloc_fifo_w_slice (fs, 0, data_bytes, ftype);
 }
 
+/* Segment with a slice per thread, like segment managers create, for n_slices threads */
+static fifo_segment_t *
+fifo_segment_prepare_w_slices (fifo_segment_main_t *sm, char *seg_name, u32 seg_size, u8 n_slices)
+{
+  fifo_segment_t *fs;
+
+  pool_get_zero (sm->segments, fs);
+  fs->ssvm.ssvm_size = seg_size;
+  fs->ssvm.is_server = 1;
+  fs->ssvm.my_pid = getpid ();
+  fs->ssvm.name = format (0, "%s%c", seg_name, 0);
+  fs->ssvm.requested_va = sm->next_baseva;
+  fs->ssvm.no_heap = 1;
+
+  if (ssvm_server_init (&fs->ssvm, SSVM_SEGMENT_MEMFD))
+    {
+      vec_free (fs->ssvm.name);
+      pool_put (sm->segments, fs);
+      return 0;
+    }
+
+  fs->n_slices = n_slices;
+  fifo_segment_init (fs);
+  return fs;
+}
+
 static svm_fifo_t *
 fifo_prepare (fifo_segment_t * fs, u32 fifo_size)
 {
@@ -3336,6 +3362,105 @@ sfifo_test_fifo_segment_prealloc (int verbose)
   return 0;
 }
 
+/* Fifos attached to another slice get replacement header and chunks, returned to the old slice at
+ * detach. Replacements may be chains of smaller chunks, or missing if the slice has no memory */
+static int
+sfifo_test_fifo_segment_attach (int verbose)
+{
+  int enq = 0, deq = 0, n_chunks = 0, cmp = -1, failed = 0;
+  fifo_segment_main_t _fsm = { 0 }, *fsm = &_fsm;
+  uword cached = 0, cached_after = 0, trim;
+  u8 *test_data = 0, *data_buf = 0;
+  u8 no_hdr = 0, no_chunks = 0;
+  fifo_segment_t *fs;
+  svm_fifo_t *f, *of;
+  u32 i = 0;
+
+  validate_test_and_buf_vecs (&test_data, &data_buf, 16 << 10);
+
+  /* Fifo with two 8kB chunks moved to a slice that only has 4kB chunks cached, so replacements are
+   * chains of 4kB chunks */
+  fs = fifo_segment_prepare_w_slices (fsm, "fifo-attach-chains", 1 << 20, 2);
+  if (fs)
+    {
+      fs->h->pct_first_alloc = 50;
+      fifo_segment_prealloc_fifo_hdrs (fs, 0, 32);
+      fifo_segment_prealloc_fifo_hdrs (fs, 1, 32);
+      fifo_segment_prealloc_fifo_chunks (fs, 0, 8 << 10, 2);
+      fifo_segment_prealloc_fifo_chunks (fs, 1, 4 << 10, 4);
+      f = fifo_segment_alloc_fifo_w_slice (fs, 0, 16 << 10, FIFO_SEGMENT_TX_FIFO);
+      if (f)
+	{
+	  enq = svm_fifo_enqueue (f, 16 << 10, test_data);
+	  n_chunks = svm_fifo_n_chunks (f);
+
+	  /* Replacements can only come from the 4kB chunks cached by slice 1 */
+	  trim = (fifo_segment_free_bytes (fs) - 16) & ~(uword) 7;
+	  fifo_segment_alloc (fs, trim);
+	  cached = fifo_segment_cached_bytes (fs);
+
+	  of = f;
+	  fifo_segment_attach_fifo (fs, &f, 1);
+	  fifo_segment_detach_fifo (fs, &of);
+	  cached_after = fifo_segment_cached_bytes (fs);
+
+	  deq = svm_fifo_dequeue (f, 16 << 10, data_buf);
+	  cmp = compare_data (data_buf, test_data, 0, 16 << 10, &i);
+	  fifo_segment_free_fifo (fs, f);
+	}
+      ft_fifo_segment_free (fsm, fs);
+    }
+
+  failed |= !SFIFO_TEST_I (enq == 16 << 10, "enqueue should work %d", enq);
+  failed |= !SFIFO_TEST_I (n_chunks == 2, "fifo should have 2 chunks, has %d", n_chunks);
+  failed |= !SFIFO_TEST_I (cached && cached_after == cached, "cached bytes should be %lu are %lu",
+			   cached, cached_after);
+  failed |= !SFIFO_TEST_I (deq == 16 << 10, "dequeue should work %d", deq);
+  failed |= !SFIFO_TEST_I (!cmp, "data should match, byte %u", i);
+
+  /* Fifo moved to a slice without free headers or free bytes for replacements */
+  enq = deq = 0;
+  cmp = -1;
+  cached = cached_after = 0;
+  fs = fifo_segment_prepare_w_slices (fsm, "fifo-attach-no-mem", 1 << 20, 2);
+  if (fs)
+    {
+      f = fifo_segment_alloc_fifo_w_slice (fs, 0, 4 << 10, FIFO_SEGMENT_TX_FIFO);
+      if (f)
+	{
+	  enq = svm_fifo_enqueue (f, 4 << 10, test_data);
+	  trim = (fifo_segment_free_bytes (fs) - 16) & ~(uword) 7;
+	  fifo_segment_alloc (fs, trim);
+	  cached = fifo_segment_cached_bytes (fs);
+
+	  of = f;
+	  fifo_segment_attach_fifo (fs, &f, 1);
+	  no_hdr = svm_fifo_hdr_at_attach (of) == 0;
+	  no_chunks = svm_fifo_chunks_at_attach (of) == 0;
+	  fifo_segment_detach_fifo (fs, &of);
+	  cached_after = fifo_segment_cached_bytes (fs);
+
+	  deq = svm_fifo_dequeue (f, 4 << 10, data_buf);
+	  cmp = compare_data (data_buf, test_data, 0, 4 << 10, &i);
+	  fifo_segment_free_fifo (fs, f);
+	}
+      ft_fifo_segment_free (fsm, fs);
+    }
+
+  failed |= !SFIFO_TEST_I (enq == 4 << 10, "enqueue should work %d", enq);
+  failed |= !SFIFO_TEST_I (no_hdr && no_chunks, "no replacements expected, hdr %u chunks %u",
+			   !no_hdr, !no_chunks);
+  failed |= !SFIFO_TEST_I (cached_after == cached, "cached bytes should be %lu are %lu", cached,
+			   cached_after);
+  failed |= !SFIFO_TEST_I (deq == 4 << 10, "dequeue should work %d", deq);
+  failed |= !SFIFO_TEST_I (!cmp, "data should match, byte %u", i);
+
+  vec_free (test_data);
+  vec_free (data_buf);
+  pool_free (fsm->segments);
+  return failed;
+}
+
 static int
 sfifo_test_fifo_segment (vlib_main_t * vm, unformat_input_t * input)
 {
@@ -3375,6 +3500,11 @@ sfifo_test_fifo_segment (vlib_main_t * vm, unformat_input_t * input)
 	  if ((rv = sfifo_test_fifo_segment_prealloc (verbose)))
 	    return -1;
 	}
+      else if (unformat (input, "attach"))
+	{
+	  if ((rv = sfifo_test_fifo_segment_attach (verbose)))
+	    return -1;
+	}
       else if (unformat (input, "all"))
 	{
 	  if ((rv = sfifo_test_fifo_segment_hello_world (verbose)))
@@ -3386,6 +3516,8 @@ sfifo_test_fifo_segment (vlib_main_t * vm, unformat_input_t * input)
 	  if ((rv = sfifo_test_fifo_segment_over_max_chunk (verbose)))
 	    return -1;
 	  if ((rv = sfifo_test_fifo_segment_prealloc (verbose)))
+	    return -1;
+	  if ((rv = sfifo_test_fifo_segment_attach (verbose)))
 	    return -1;
 	  /* Pretty slow so avoid running it always
 	     if ((rv = sfifo_test_fifo_segment_master_slave (verbose)))
