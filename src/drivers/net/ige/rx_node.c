@@ -49,7 +49,9 @@ ige_rxq_refill (vlib_main_t *vm, vlib_node_runtime_t *node, vnet_dev_rx_queue_t 
 
   if (iq->tail != tail)
     {
-      __atomic_store_n (iq->reg_rdt, tail & mask, __ATOMIC_RELEASE);
+      /* the hardware sees RDT == RDH as an empty ring, so the descriptor at
+	 tail is handed over with the next refill */
+      __atomic_store_n (iq->reg_rdt, (tail - 1) & mask, __ATOMIC_RELEASE);
       iq->tail = tail;
     }
 }
