@@ -7,9 +7,9 @@ Intel Gigabit Ethernet (ige) native driver
 Overview
 ========
 
-The ``ige`` driver is a native VPP driver for the Intel I211, I225 and I226
-family of Gigabit and 2.5 Gigabit Ethernet controllers, which are found on
-many embedded boards, mini PCs and workstation motherboards. The driver
+The ``ige`` driver is a native VPP driver for the Intel I210, I211, I225, I226
+and I350 families of Gigabit and 2.5 Gigabit Ethernet controllers, which are
+found on many embedded boards, mini PCs, workstation and server motherboards. The driver
 programs the controller directly and manages the integrated PHY through the
 MDIO interface of the controller.
 
@@ -25,6 +25,10 @@ The driver attaches to PCI vendor ``8086`` and the following device ids:
 ======== ======================================== ===========
 PCI id   Description                              Max speed
 ======== ======================================== ===========
+``1533`` Intel Ethernet Controller I210           1 Gbit/s
+``1534`` Intel Ethernet Controller I210           1 Gbit/s
+``1535`` Intel Ethernet Controller I210-IT        1 Gbit/s
+``157b`` Intel Ethernet Controller I210 no flash  1 Gbit/s
 ``1539`` Intel Ethernet Controller I211           1 Gbit/s
 ``15f2`` Intel Ethernet Controller I225-LM        2.5 Gbit/s
 ``15f3`` Intel Ethernet Controller I225-V         2.5 Gbit/s
@@ -32,10 +36,19 @@ PCI id   Description                              Max speed
 ``125b`` Intel Ethernet Controller I226-LM        2.5 Gbit/s
 ``125c`` Intel Ethernet Controller I226-V         2.5 Gbit/s
 ``125d`` Intel Ethernet Controller I226-IT        2.5 Gbit/s
+``1521`` Intel Ethernet Controller I350           1 Gbit/s
+``1546`` Intel Ethernet Controller I350 DA4       1 Gbit/s
 ======== ======================================== ===========
 
-The I211 uses its internal PHY. The I225 and I226 use a GPY211 PHY. Devices
-with another PHY are refused at attach time (``Unsupported phy``).
+The I210, I211 and I350 use their internal copper PHY. The I225 and I226 use a
+GPY211 PHY. Devices with another PHY are refused at attach time (``Unsupported
+phy``), and an I350 port which is not configured for the internal PHY (fiber,
+SerDes or SGMII) is refused as well. Each port of a multi port I350 is a
+separate PCI function and a separate device.
+
+The I350 DA4 (``1546``) and the I210 ids have not been tested with this
+driver. Other drivers handle them the same way as the I350 copper (``1521``)
+and the I211.
 
 Prerequisites
 =============
@@ -109,9 +122,9 @@ Queue limits:
    * - Item
      - Value
    * - RX queues
-     - up to 4, up to 2 on I211
+     - up to 4, up to 2 on I211, up to 8 on I350
    * - TX queues
-     - up to 4, up to 2 on I211
+     - up to 4, up to 2 on I211, up to 8 on I350
    * - RX and TX queue size
      - 512 to 32768 descriptors, power of two, default 512
    * - Maximum frame size

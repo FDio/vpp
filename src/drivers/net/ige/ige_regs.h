@@ -33,55 +33,57 @@
   __ (1, vlan_mode_enable)                                                    \
   __ (1, phy_reset)
 
-#define ige_reg_status_t_fields                                               \
-  __ (1, full_duplex)                                                         \
-  __ (1, link_up)                                                             \
-  __ (2, _reserved2)                                                          \
-  __ (1, tx_off)                                                              \
-  __ (1, _reserved5)                                                          \
-  __ (2, speed)                                                               \
-  __ (2, asdv)                                                                \
-  __ (1, phy_reset_asserted)                                                  \
-  __ (8, _reserved11)                                                         \
-  __ (1, gio_master_en_sts)                                                   \
-  __ (1, dev_rst_set)                                                         \
-  __ (1, rst_done)                                                            \
-  __ (1, speed_2p5)                                                           \
-  __ (7, _reserved23)                                                         \
-  __ (1, lpi_ignore)                                                          \
+#define ige_reg_status_t_fields                                                                    \
+  __ (1, full_duplex)                                                                              \
+  __ (1, link_up)                                                                                  \
+  __ (2, func_id)                                                                                  \
+  __ (1, tx_off)                                                                                   \
+  __ (1, _reserved5)                                                                               \
+  __ (2, speed)                                                                                    \
+  __ (2, asdv)                                                                                     \
+  __ (1, phy_reset_asserted)                                                                       \
+  __ (8, _reserved11)                                                                              \
+  __ (1, gio_master_en_sts)                                                                        \
+  __ (1, dev_rst_set)                                                                              \
+  __ (1, rst_done)                                                                                 \
+  __ (1, speed_2p5)                                                                                \
+  __ (7, _reserved23)                                                                              \
+  __ (1, lpi_ignore)                                                                               \
   __ (1, _reserved31)
 
-#define ige_reg_ctrl_ext_t_fields                                             \
-  __ (2, _reserved0)                                                          \
-  __ (1, sdp2_gpien)                                                          \
-  __ (1, sdp3_gpien)                                                          \
-  __ (2, _reserved4)                                                          \
-  __ (1, sdp2_data)                                                           \
-  __ (1, sdp3_data)                                                           \
-  __ (2, _reserved8)                                                          \
-  __ (1, sdp2_iodir)                                                          \
-  __ (1, sdp3_iodir)                                                          \
-  __ (1, _reserved12)                                                         \
-  __ (1, eeprom_block_rst)                                                    \
-  __ (2, _reserved14)                                                         \
-  __ (1, no_snoop_dis)                                                        \
-  __ (1, relaxed_ordering_dis)                                                \
-  __ (2, _reserved18)                                                         \
-  __ (1, phy_power_down_ena)                                                  \
-  __ (5, _reserved121)                                                        \
-  __ (1, ext_vlan_ena)                                                        \
-  __ (1, _reserved127)                                                        \
-  __ (1, driver_loaded)                                                       \
+#define ige_reg_ctrl_ext_t_fields                                                                  \
+  __ (2, _reserved0)                                                                               \
+  __ (1, sdp2_gpien)                                                                               \
+  __ (1, sdp3_gpien)                                                                               \
+  __ (2, _reserved4)                                                                               \
+  __ (1, sdp2_data)                                                                                \
+  __ (1, sdp3_data)                                                                                \
+  __ (2, _reserved8)                                                                               \
+  __ (1, sdp2_iodir)                                                                               \
+  __ (1, sdp3_iodir)                                                                               \
+  __ (1, _reserved12)                                                                              \
+  __ (1, eeprom_block_rst)                                                                         \
+  __ (2, _reserved14)                                                                              \
+  __ (1, no_snoop_dis)                                                                             \
+  __ (1, relaxed_ordering_dis)                                                                     \
+  __ (2, _reserved18)                                                                              \
+  __ (1, phy_power_down_ena)                                                                       \
+  __ (1, _reserved21)                                                                              \
+  __ (2, link_mode)                                                                                \
+  __ (2, _reserved24)                                                                              \
+  __ (1, ext_vlan_ena)                                                                             \
+  __ (1, _reserved127)                                                                             \
+  __ (1, driver_loaded)                                                                            \
   __ (3, _reserved29)
 
-#define ige_reg_mdic_t_fields                                                 \
-  __ (16, data)                                                               \
-  __ (5, regadd)                                                              \
-  __ (5, _reserved21)                                                         \
-  __ (2, opcode)                                                              \
-  __ (1, ready)                                                               \
-  __ (1, mid_ie)                                                              \
-  __ (1, mid_err)                                                             \
+#define ige_reg_mdic_t_fields                                                                      \
+  __ (16, data)                                                                                    \
+  __ (5, regadd)                                                                                   \
+  __ (5, phyadd)                                                                                   \
+  __ (2, opcode)                                                                                   \
+  __ (1, ready)                                                                                    \
+  __ (1, mid_ie)                                                                                   \
+  __ (1, mid_err)                                                                                  \
   __ (1, _reserved31)
 
 #define ige_reg_rctl_t_fields                                                 \
@@ -194,23 +196,29 @@
   __ (5, _reserved26)                                                         \
   __ (1, factory_mac_addr_restored)
 
-#define ige_reg_sw_fw_sync_t_fields                                           \
-  __ (1, sw_flash_sm)                                                         \
-  __ (1, sw_phy_sm)                                                           \
-  __ (1, sw_i2c_sm)                                                           \
-  __ (1, sw_mac_csr_sm)                                                       \
-  __ (3, _reserved4)                                                          \
-  __ (1, sw_svr_sm)                                                           \
-  __ (1, sw_mb_sm)                                                            \
-  __ (1, _reserved9)                                                          \
-  __ (1, sw_mng_sm)                                                           \
-  __ (5, _reserved11)                                                         \
-  __ (1, fw_flash_sm)                                                         \
-  __ (1, fw_phy_sm)                                                           \
-  __ (1, fw_i2c_sm)                                                           \
-  __ (1, fw_mac_csr_sm)                                                       \
-  __ (3, _reserved20)                                                         \
-  __ (1, fw_svr_sm)                                                           \
+/* PHY1, PHY2 and PHY3 semaphores exist only on multi port controllers, on
+   the I210 bit 2 is the I2C semaphore */
+#define ige_reg_sw_fw_sync_t_fields                                                                \
+  __ (1, sw_flash_sm)                                                                              \
+  __ (1, sw_phy0_sm)                                                                               \
+  __ (1, sw_phy1_sm)                                                                               \
+  __ (1, sw_mac_csr_sm)                                                                            \
+  __ (1, _reserved4)                                                                               \
+  __ (1, sw_phy2_sm)                                                                               \
+  __ (1, sw_phy3_sm)                                                                               \
+  __ (1, sw_svr_sm)                                                                                \
+  __ (1, sw_mb_sm)                                                                                 \
+  __ (1, _reserved9)                                                                               \
+  __ (1, sw_mng_sm)                                                                                \
+  __ (5, _reserved11)                                                                              \
+  __ (1, fw_flash_sm)                                                                              \
+  __ (1, fw_phy0_sm)                                                                               \
+  __ (1, fw_phy1_sm)                                                                               \
+  __ (1, fw_mac_csr_sm)                                                                            \
+  __ (1, _reserved20)                                                                              \
+  __ (1, fw_phy2_sm)                                                                               \
+  __ (1, fw_phy3_sm)                                                                               \
+  __ (1, fw_svr_sm)                                                                                \
   __ (8, _reserved24)
 
 #define ige_reg_srrctl_t_fields                                               \
