@@ -400,7 +400,6 @@ void
 svm_fifo_init (svm_fifo_t * f, u32 size)
 {
   svm_fifo_chunk_t *c, *prev;
-  u32 min_alloc;
 
   f->shr->size = size;
   f->ooos_list_head = OOO_SEGMENT_INVALID_INDEX;
@@ -418,9 +417,7 @@ svm_fifo_init (svm_fifo_t * f, u32 size)
       svm_fifo_async_state_reset (f->async_state);
     }
 
-  min_alloc = size > 32 << 10 ? size >> 3 : 4096;
-  min_alloc = clib_min (min_alloc, 64 << 10);
-  f->shr->min_alloc = min_alloc;
+  f->shr->min_alloc = svm_fifo_min_alloc (size);
 
   /*
    * Initialize chunks
@@ -846,7 +843,7 @@ f_try_first_chunk_alloc (svm_fifo_t *f)
   u32 start_byte;
 
   c = fsh_alloc_chunk (f->fs_hdr, f->shr->slice_index,
-		       fs_first_chunk_size (f->fs_hdr->pct_first_alloc, f->shr->size));
+		       fs_first_chunk_size (f->fs_hdr->pct_first_alloc, svm_fifo_size (f)));
   if (PREDICT_FALSE (!c))
     return -1;
 
@@ -889,7 +886,8 @@ f_try_chunk_alloc (svm_fifo_t * f, u32 head, u32 tail, u32 len)
 
   free_alloced = f_chunk_end (prev) - tail;
 
-  alloc_size = clib_min (f->shr->min_alloc, f->shr->size - (tail - head));
+  alloc_size =
+    clib_min (clib_atomic_load_relax_n (&f->shr->min_alloc), svm_fifo_size (f) - (tail - head));
   alloc_size = clib_max (alloc_size, len - free_alloced);
 
   c = fsh_alloc_chunk (f->fs_hdr, f->shr->slice_index, alloc_size);

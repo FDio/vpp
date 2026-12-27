@@ -1353,6 +1353,14 @@ enqueue_ooo (svm_fifo_t * f, u8 * test_data, u32 len, u32 iterations)
   return 0;
 }
 
+/* Grow and shrink tests want 4kB chunks, whatever the fifo size */
+static void
+ft_fifo_set_size_4k_chunks (svm_fifo_t *f, u32 size)
+{
+  svm_fifo_set_size (f, size);
+  f->shr->min_alloc = 4096;
+}
+
 static int
 enqueue_ooo_packets (svm_fifo_t * f, u32 len, u32 enq_chunk, u8 * test_data)
 {
@@ -1371,9 +1379,9 @@ enqueue_ooo_packets (svm_fifo_t * f, u32 len, u32 enq_chunk, u8 * test_data)
 	return rv;
 
       if (svm_fifo_size (f) < len - 4096)
-	svm_fifo_set_size (f, svm_fifo_size (f) + enq_now);
+	ft_fifo_set_size_4k_chunks (f, svm_fifo_size (f) + enq_now);
       else
-	svm_fifo_set_size (f, len);
+	ft_fifo_set_size_4k_chunks (f, len);
     }
 
   return 0;
@@ -1393,9 +1401,9 @@ enqueue_packets_inc (svm_fifo_t * f, u32 len, u32 enq_chunk, u8 * test_data)
       if (rv != enq_now)
 	return -1;
       if (svm_fifo_size (f) < len - 4096)
-	svm_fifo_set_size (f, svm_fifo_size (f) + enq_now);
+	ft_fifo_set_size_4k_chunks (f, svm_fifo_size (f) + enq_now);
       else
-	svm_fifo_set_size (f, len);
+	ft_fifo_set_size_4k_chunks (f, len);
     }
   return 0;
 }
@@ -3000,6 +3008,43 @@ sfifo_test_fifo_first_chunk (vlib_main_t *vm, unformat_input_t *input)
     SFIFO_TEST (usage >= 35, "usage with reserved first chunks %u%%", usage);
   }
 
+  vec_free (test_data);
+  vec_free (data_buf);
+  return 0;
+}
+
+/* Fifos grow by chunks that follow their size */
+static int
+sfifo_test_fifo_min_alloc (vlib_main_t *vm, unformat_input_t *input)
+{
+  fifo_segment_main_t _fsm = { 0 }, *fsm = &_fsm;
+  u8 *test_data = 0, *data_buf = 0;
+  fifo_segment_t *fs;
+  svm_fifo_t *f;
+  int rv;
+
+  fs = fifo_segment_prepare (fsm, "fifo-min-alloc", 0);
+  f = fifo_prepare (fs, 4096);
+  validate_test_and_buf_vecs (&test_data, &data_buf, 256 << 10);
+
+  SFIFO_TEST (f->shr->min_alloc == 4096, "min alloc %u", f->shr->min_alloc);
+  svm_fifo_set_size (f, 1 << 20);
+  SFIFO_TEST (f->shr->min_alloc == 64 << 10, "min alloc at 1MB %u", f->shr->min_alloc);
+  svm_fifo_set_size (f, 16 << 10);
+  SFIFO_TEST (f->shr->min_alloc == 4096, "min alloc at 16kB %u", f->shr->min_alloc);
+  svm_fifo_set_size (f, 256 << 10);
+  SFIFO_TEST (f->shr->min_alloc == 32 << 10, "min alloc at 256kB %u", f->shr->min_alloc);
+
+  /* Fill the 4kB first chunk, then the fifo grows by the new min alloc */
+  rv = svm_fifo_enqueue (f, 4096 + 100, test_data);
+  SFIFO_TEST (rv == 4096 + 100, "enqueued %d", rv);
+  SFIFO_TEST (f_end_cptr (f)->length == 32 << 10, "new chunk len %u", f_end_cptr (f)->length);
+  SFIFO_TEST (svm_fifo_is_sane (f), "fifo should be sane");
+  rv = svm_fifo_dequeue (f, 4096 + 100, data_buf);
+  SFIFO_TEST (rv == 4096 + 100 && !memcmp (data_buf, test_data, rv), "dequeued %d", rv);
+
+  ft_fifo_free (fs, f);
+  ft_fifo_segment_free (fsm, fs);
   vec_free (test_data);
   vec_free (data_buf);
   return 0;
@@ -4883,6 +4928,8 @@ svm_fifo_test (vlib_main_t * vm, unformat_input_t * input,
 	res = sfifo_test_fifo_clone (vm, input);
       else if (unformat (input, "first-chunk"))
 	res = sfifo_test_fifo_first_chunk (vm, input);
+      else if (unformat (input, "min-alloc"))
+	res = sfifo_test_fifo_min_alloc (vm, input);
       else if (unformat (input, "segment"))
 	res = sfifo_test_fifo_segment (vm, input);
       else if (unformat (input, "all"))
@@ -4969,6 +5016,9 @@ svm_fifo_test (vlib_main_t * vm, unformat_input_t * input,
 	    goto done;
 
 	  if ((res = sfifo_test_fifo_first_chunk (vm, input)))
+	    goto done;
+
+	  if ((res = sfifo_test_fifo_min_alloc (vm, input)))
 	    goto done;
 
 	  str = "all";

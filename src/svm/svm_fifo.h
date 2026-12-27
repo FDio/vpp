@@ -905,7 +905,15 @@ ooo_segment_length (svm_fifo_t * f, ooo_segment_t * s)
 static inline u32
 svm_fifo_size (svm_fifo_t * f)
 {
-  return f->shr->size;
+  return clib_atomic_load_relax_n (&f->shr->size);
+}
+
+/** Size of chunks fifos grow by: an eighth of theirs, 4kB to 64kB */
+static inline u32
+svm_fifo_min_alloc (u32 size)
+{
+  u32 min_alloc = size > 32 << 10 ? size >> 3 : FS_MIN_CHUNK_SZ;
+  return clib_min (min_alloc, 64 << 10);
 }
 
 static inline void
@@ -913,8 +921,10 @@ svm_fifo_set_size (svm_fifo_t * f, u32 size)
 {
   if (size > (1ULL << f->fs_hdr->max_log2_fifo_size))
     return;
-  fsh_virtual_mem_update (f->fs_hdr, f->shr->slice_index, (i64) size - (i64) f->shr->size);
-  f->shr->size = size;
+  fsh_virtual_mem_update (f->fs_hdr, f->shr->slice_index, (i64) size - (i64) svm_fifo_size (f));
+  /* Growth chunks follow the size. Relaxed, producers may read both while enqueuing */
+  clib_atomic_store_relax_n (&f->shr->min_alloc, svm_fifo_min_alloc (size));
+  clib_atomic_store_relax_n (&f->shr->size, size);
 }
 
 /**

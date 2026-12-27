@@ -314,6 +314,8 @@ segment_manager_test_pressure_2 (vlib_main_t * vm, unformat_input_t * input)
 
   svm_fifo_set_size (rx_fifo, size_1MB);
   svm_fifo_set_size (tx_fifo, size_1MB);
+  /* Fill the segment with 4kB chunks, whatever the fifo size */
+  rx_fifo->shr->min_alloc = tx_fifo->shr->min_alloc = 4096;
 
   /* fill fifos (but not add chunks) */
   svm_fifo_enqueue (rx_fifo, fifo_size - 1, data);
