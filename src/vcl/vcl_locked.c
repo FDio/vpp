@@ -950,9 +950,9 @@ vls_unshare_session (vcl_locked_session_t * vls, vcl_worker_t * wrk)
     }
 
   /*
-   * Unsubscribe from share data and fifos
+   * Unsubscribe from share data and fifos, unless vpp may have freed the latter
    */
-  if (s->rx_fifo)
+  if (s->rx_fifo && vcl_session_is_open (s))
     {
       svm_fifo_del_subscriber (s->rx_fifo, wrk->vpp_wrk_index);
       svm_fifo_del_subscriber (s->tx_fifo, wrk->vpp_wrk_index);
@@ -1060,8 +1060,9 @@ vls_share_session (vls_worker_t * vls_wrk, vcl_locked_session_t * vls)
       s->flags |= VCL_SESSION_F_LISTEN_NO_MQ;
       s->rx_fifo = s->tx_fifo = 0;
     }
-  else if (s->rx_fifo)
+  else if (s->rx_fifo && vcl_session_is_open (s))
     {
+      /* Not once vpp may have freed the fifos, as for unshares */
       vcl_session_share_fifos (s, s->rx_fifo, s->tx_fifo);
     }
 }

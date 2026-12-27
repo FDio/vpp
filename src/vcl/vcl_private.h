@@ -736,7 +736,8 @@ vcl_session_dgram_tx_evt (vcl_session_t *s, session_evt_type_t et)
 static inline void
 vcl_session_add_want_deq_ntf (vcl_session_t *s, svm_fifo_deq_ntf_t evt)
 {
-  if (s->tx_fifo)
+  /* Not for sessions that are no longer open, as vpp may have freed their fifos */
+  if (s->tx_fifo && vcl_session_is_open (s))
     {
       svm_fifo_add_want_deq_ntf (s->tx_fifo, evt);
       /* Request tx notification only if 3% of fifo is empty */
@@ -747,7 +748,7 @@ vcl_session_add_want_deq_ntf (vcl_session_t *s, svm_fifo_deq_ntf_t evt)
 static inline void
 vcl_session_del_want_deq_ntf (vcl_session_t *s, svm_fifo_deq_ntf_t evt)
 {
-  if (s->tx_fifo)
+  if (s->tx_fifo && vcl_session_is_open (s))
     svm_fifo_del_want_deq_ntf (s->tx_fifo, evt);
 }
 

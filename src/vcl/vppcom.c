@@ -2590,8 +2590,13 @@ vppcom_session_read_internal (uint32_t session_handle, void *buf, int n, u8 peek
 
 	  svm_fifo_unset_event (rx_fifo);
 
-	  s = vcl_worker_wait_mq (wrk, session_handle, VCL_WRK_WAIT_IO_RX);
+	  vcl_worker_wait_mq (wrk, session_handle, VCL_WRK_WAIT_IO_RX);
 	  vcl_worker_flush_mq_events (wrk);
+	  /* Flushes may move the session and free or replace its fifos */
+	  s = vcl_session_get_w_handle (wrk, session_handle);
+	  if (PREDICT_FALSE (!s || !vcl_session_is_open (s)))
+	    return s ? vcl_session_closed_error (s) : VPPCOM_EBADFD;
+	  rx_fifo = s->rx_fifo;
 	}
     }
 
@@ -2713,8 +2718,13 @@ vppcom_session_read_segments (uint32_t session_handle,
 
 	  svm_fifo_unset_event (rx_fifo);
 
-	  s = vcl_worker_wait_mq (wrk, session_handle, VCL_WRK_WAIT_IO_RX);
+	  vcl_worker_wait_mq (wrk, session_handle, VCL_WRK_WAIT_IO_RX);
 	  vcl_worker_flush_mq_events (wrk);
+	  /* Flushes may move the session and free or replace its fifos */
+	  s = vcl_session_get_w_handle (wrk, session_handle);
+	  if (PREDICT_FALSE (!s || !vcl_session_is_open (s)))
+	    return s ? vcl_session_closed_error (s) : VPPCOM_EBADFD;
+	  rx_fifo = s->rx_fifo;
 	}
     }
 
@@ -2748,7 +2758,9 @@ vppcom_session_free_segments (uint32_t session_handle, uint32_t n_bytes)
   vcl_session_t *s;
 
   s = vcl_session_get_w_handle (wrk, session_handle);
-  if (PREDICT_FALSE (!s || (s->flags & VCL_SESSION_F_IS_VEP) || !s->rx_fifo))
+  /* Not once vpp may have freed the fifos, as for reads */
+  if (PREDICT_FALSE (!s || (s->flags & VCL_SESSION_F_IS_VEP) || !s->rx_fifo ||
+		     !vcl_session_is_open (s)))
     return;
 
   svm_fifo_dequeue_drop (s->rx_fifo, n_bytes);
@@ -2792,6 +2804,7 @@ vppcom_session_write_inline (vcl_worker_t *wrk, vcl_session_t *s, void *buf,
 			     size_t n, u8 is_flush, u8 is_dgram)
 {
   int n_write, is_nonblocking;
+  vcl_session_handle_t sh;
   session_evt_type_t et;
   svm_fifo_t *tx_fifo;
 
@@ -2837,6 +2850,7 @@ vppcom_session_write_inline (vcl_worker_t *wrk, vcl_session_t *s, void *buf,
 	  if (!vcl_fifo_is_writeable (tx_fifo, n, is_dgram))
 	    return VPPCOM_EWOULDBLOCK;
 	}
+      sh = vcl_session_handle (s);
       while (!vcl_fifo_is_writeable (tx_fifo, n, is_dgram))
 	{
 	  svm_fifo_add_want_deq_ntf (tx_fifo, SVM_FIFO_WANT_DEQ_NOTIF);
@@ -2845,9 +2859,13 @@ vppcom_session_write_inline (vcl_worker_t *wrk, vcl_session_t *s, void *buf,
 	  if (s->flags & VCL_SESSION_F_APP_CLOSING)
 	    return vcl_session_closed_error (s);
 
-	  s = vcl_worker_wait_mq (wrk, vcl_session_handle (s),
-				  VCL_WRK_WAIT_IO_TX);
+	  vcl_worker_wait_mq (wrk, sh, VCL_WRK_WAIT_IO_TX);
 	  vcl_worker_flush_mq_events (wrk);
+	  /* Flushes may move the session and free or replace its fifos */
+	  s = vcl_session_get_w_handle (wrk, sh);
+	  if (PREDICT_FALSE (!s || !vcl_session_is_open (s)))
+	    return s ? vcl_session_closed_error (s) : VPPCOM_EBADFD;
+	  tx_fifo = s->tx_fifo;
 	}
     }
 
@@ -2932,8 +2950,13 @@ vppcom_session_write_segments (uint32_t session_handle,
 	  if (s->flags & VCL_SESSION_F_APP_CLOSING)
 	    return vcl_session_closed_error (s);
 
-	  s = vcl_worker_wait_mq (wrk, session_handle, VCL_WRK_WAIT_IO_TX);
+	  vcl_worker_wait_mq (wrk, session_handle, VCL_WRK_WAIT_IO_TX);
 	  vcl_worker_flush_mq_events (wrk);
+	  /* Flushes may move the session and free or replace its fifos */
+	  s = vcl_session_get_w_handle (wrk, session_handle);
+	  if (PREDICT_FALSE (!s || !vcl_session_is_open (s)))
+	    return s ? vcl_session_closed_error (s) : VPPCOM_EBADFD;
+	  tx_fifo = s->tx_fifo;
 	}
     }
 
@@ -3735,8 +3758,7 @@ vppcom_epoll_ctl (uint32_t vep_handle, int op, uint32_t session_handle,
       s->vep.lt_next = VCL_INVALID_SESSION_INDEX;
       s->flags &= ~VCL_SESSION_F_IS_VEP_SESSION;
 
-      if (vcl_session_is_open (s))
-	vcl_session_del_want_deq_ntf (s, SVM_FIFO_WANT_DEQ_NOTIF_IF_FULL);
+      vcl_session_del_want_deq_ntf (s, SVM_FIFO_WANT_DEQ_NOTIF_IF_FULL);
 
       VDBG (1, "EPOLL_CTL_DEL: vep_idx %u, sh %u!", vep_handle,
 	    session_handle);
@@ -3778,7 +3800,7 @@ vcl_epoll_wait_handle_mq_event (vcl_worker_t * wrk, session_event_t * e,
     case SESSION_IO_EVT_RX:
       sid = e->session_index;
       s = vcl_session_get (wrk, sid);
-      if (vcl_session_is_closed (s))
+      if (!s || !vcl_session_is_open (s))
 	break;
       vcl_fifo_rx_evt_valid_or_break (s);
       if (!vcl_ep_session_needs_evt (s, EPOLLIN) ||
@@ -4281,7 +4303,7 @@ vppcom_session_attr (uint32_t session_handle, uint32_t op,
 	  rv = VPPCOM_EINVAL;
 	  break;
 	}
-      if (!session->tx_fifo || session->session_state == VCL_STATE_DETACHED)
+      if (!session->tx_fifo || !vcl_session_is_open (session))
 	{
 	  rv = VPPCOM_EINVAL;
 	  break;
@@ -4487,9 +4509,9 @@ vppcom_session_attr (uint32_t session_handle, uint32_t op,
 	{
 	  /* VPP-TBD */
 	  *(u32 *) buffer =
-	    (session->sndbuf_size ? session->sndbuf_size :
-	     session->tx_fifo	  ? svm_fifo_size (session->tx_fifo) :
-				    vcm->cfg.tx_fifo_size);
+	    (session->sndbuf_size			       ? session->sndbuf_size :
+	     session->tx_fifo && vcl_session_is_open (session) ? svm_fifo_size (session->tx_fifo) :
+								 vcm->cfg.tx_fifo_size);
 	  *buflen = sizeof (u32);
 
 	  VDBG (2,
@@ -4531,9 +4553,10 @@ vppcom_session_attr (uint32_t session_handle, uint32_t op,
 	{
 
 	  /* VPP-TBD */
-	  *(u32 *) buffer = (session->rcvbuf_size ? session->rcvbuf_size :
-			     session->rx_fifo	  ? svm_fifo_size (session->rx_fifo) :
-						    vcm->cfg.rx_fifo_size);
+	  *(u32 *) buffer =
+	    (session->rcvbuf_size			       ? session->rcvbuf_size :
+	     session->rx_fifo && vcl_session_is_open (session) ? svm_fifo_size (session->rx_fifo) :
+								 vcm->cfg.rx_fifo_size);
 	  *buflen = sizeof (u32);
 
 	  VDBG (2,
