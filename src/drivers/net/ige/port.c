@@ -125,13 +125,14 @@ static void
 ige_rx_irq_map (vnet_dev_port_t *port)
 {
   ige_port_t *ip = vnet_dev_get_port_data (port);
-  u32 ivar[2] = {};
+  ige_device_t *id = vnet_dev_get_data (port->dev);
+  u32 ivar[4] = {};
 
   foreach_vnet_dev_port_rx_queue (q, port)
     ivar[q->queue_id >> 1] |= (u32) (ige_rxq_vector (ip, q) | IGE_IVAR_VALID)
 			      << (16 * (q->queue_id & 1));
 
-  for (u32 i = 0; i < ARRAY_LEN (ivar); i++)
+  for (u32 i = 0; i < id->config.n_queues / 2; i++)
     ige_reg_wr (port->dev, IGE_REG_IVAR (i), ivar[i]);
 }
 

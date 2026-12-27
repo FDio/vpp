@@ -41,6 +41,7 @@ static char *phy_reg_names[] = {
 static vnet_dev_rv_t
 ige_phy_acquire (vlib_main_t *vm, vnet_dev_t *dev)
 {
+  ige_device_t *id = vnet_dev_get_data (dev);
   ige_reg_sw_fw_sync_t sw_fw_sync;
   /* management firmware can hold the PHY for milliseconds */
   f64 t_end = vlib_time_now (vm) + 1;
@@ -54,9 +55,9 @@ ige_phy_acquire (vlib_main_t *vm, vnet_dev_t *dev)
 	  ige_reg_rd (dev, IGE_REG_SW_FW_SYNC, &sw_fw_sync.as_u32);
 	  log_debug (dev, "phy_acquire: sw_fw_sync 0x%08x", sw_fw_sync.as_u32);
 
-	  if (sw_fw_sync.fw_phy_sm == 0)
+	  if ((sw_fw_sync.as_u32 & id->fw_phy_sm.as_u32) == 0)
 	    {
-	      sw_fw_sync.sw_phy_sm = 1;
+	      sw_fw_sync.as_u32 |= id->sw_phy_sm.as_u32;
 	      ige_reg_wr (dev, IGE_REG_SW_FW_SYNC, sw_fw_sync.as_u32);
 	      ige_reg_sw_fw_sync_release (vm, dev);
 	      return 0;
@@ -74,6 +75,7 @@ ige_phy_acquire (vlib_main_t *vm, vnet_dev_t *dev)
 static vnet_dev_rv_t
 ige_phy_release (vlib_main_t *vm, vnet_dev_t *dev)
 {
+  ige_device_t *id = vnet_dev_get_data (dev);
   ige_reg_sw_fw_sync_t sw_fw_sync;
 
   log_debug (dev, "phy_release:");
@@ -86,7 +88,7 @@ ige_phy_release (vlib_main_t *vm, vnet_dev_t *dev)
     }
 
   ige_reg_rd (dev, IGE_REG_SW_FW_SYNC, &sw_fw_sync.as_u32);
-  sw_fw_sync.sw_phy_sm = 0;
+  sw_fw_sync.as_u32 &= ~id->sw_phy_sm.as_u32;
   ige_reg_wr (dev, IGE_REG_SW_FW_SYNC, sw_fw_sync.as_u32);
   ige_reg_sw_fw_sync_release (vm, dev);
 
@@ -96,7 +98,8 @@ ige_phy_release (vlib_main_t *vm, vnet_dev_t *dev)
 static vnet_dev_rv_t
 ige_phy_read (vlib_main_t *vm, vnet_dev_t *dev, u16 addr, u16 *data)
 {
-  ige_reg_mdic_t mdic = { .regadd = addr, .opcode = 2 };
+  ige_device_t *id = vnet_dev_get_data (dev);
+  ige_reg_mdic_t mdic = { .regadd = addr, .phyadd = id->config.phy_addr, .opcode = 2 };
   int n_tries = 10;
   f64 t;
 
@@ -133,7 +136,13 @@ ige_phy_read (vlib_main_t *vm, vnet_dev_t *dev, u16 addr, u16 *data)
 static vnet_dev_rv_t
 ige_phy_write (vlib_main_t *vm, vnet_dev_t *dev, u16 addr, u16 data)
 {
-  ige_reg_mdic_t mdic = { .regadd = addr, .opcode = 1, .data = data };
+  ige_device_t *id = vnet_dev_get_data (dev);
+  ige_reg_mdic_t mdic = {
+    .regadd = addr,
+    .phyadd = id->config.phy_addr,
+    .opcode = 1,
+    .data = data,
+  };
   int n_tries = 10;
   f64 t;
 
