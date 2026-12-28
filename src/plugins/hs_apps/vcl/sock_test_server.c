@@ -440,7 +440,7 @@ sts_conn_expect_config (sock_server_conn_t * conn)
 int
 main (int argc, char **argv)
 {
-  int client_fd, rv, main_rv = 0, rx_bytes, c, v, i;
+  int client_fd, rv, main_rv = 0, rx_bytes, c, v, i, nread;
   sock_server_main_t *ssm = &sock_server_main;
   sock_server_conn_t *conn;
   vperf_cfg_t *rx_cfg;
@@ -613,7 +613,7 @@ main (int argc, char **argv)
 	      if ((conn->cfg.test == VPERF_TEST_TYPE_UNI) || (conn->cfg.test == VPERF_TEST_TYPE_BI))
 		{
 		  stream_test_server (conn, rx_bytes);
-		  if (ioctl (conn->fd, FIONREAD))
+		  if (!ioctl (conn->fd, FIONREAD, &nread) && nread)
 		    goto read_again;
 		  continue;
 		}
