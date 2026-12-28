@@ -35,6 +35,7 @@ list(APPEND VNET_SOURCES
   dev/dev.c
   dev/dev_api.c
   dev/error.c
+  dev/eth_link.c
   dev/format.c
   dev/handlers.c
   dev/port.c
@@ -86,6 +87,7 @@ list(APPEND VNET_HEADERS
   dev/dev_funcs.h
   dev/dev.h
   dev/errors.h
+  dev/eth_link.h
   dev/log.h
   dev/mgmt.h
   dev/process.h
