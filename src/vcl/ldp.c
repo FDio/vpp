@@ -1138,48 +1138,41 @@ done:
   return rv;
 }
 
+/* Build the address in the app's buffer, or in a local one if the app's is shorter, and report its
+ * full length */
 static inline int
 ldp_copy_ep_to_sockaddr (struct sockaddr *addr, socklen_t *__restrict len,
 			 vppcom_endpt_t *ep)
 {
-  int rv = 0, sa_len, copy_len;
+  struct sockaddr_in6 tmp, *sa6;
+  struct sockaddr_in *sa4;
+  socklen_t sa_len;
 
   ldp_init_check ();
 
-  if (addr && len && ep)
+  if (!addr || !len || !ep)
+    return 0;
+
+  if (ep->is_ip4 == VPPCOM_IS_IP4)
     {
-      addr->sa_family = (ep->is_ip4 == VPPCOM_IS_IP4) ? AF_INET : AF_INET6;
-      switch (addr->sa_family)
-	{
-	case AF_INET:
-	  ((struct sockaddr_in *) addr)->sin_port = ep->port;
-	  if (*len > sizeof (struct sockaddr_in))
-	    *len = sizeof (struct sockaddr_in);
-	  sa_len = sizeof (struct sockaddr_in) - sizeof (struct in_addr);
-	  copy_len = *len - sa_len;
-	  if (copy_len > 0)
-	    memcpy (&((struct sockaddr_in *) addr)->sin_addr, ep->ip,
-		    copy_len);
-	  break;
-
-	case AF_INET6:
-	  ((struct sockaddr_in6 *) addr)->sin6_port = ep->port;
-	  if (*len > sizeof (struct sockaddr_in6))
-	    *len = sizeof (struct sockaddr_in6);
-	  sa_len = sizeof (struct sockaddr_in6) - sizeof (struct in6_addr);
-	  copy_len = *len - sa_len;
-	  if (copy_len > 0)
-	    memcpy (((struct sockaddr_in6 *) addr)->sin6_addr.
-		    __in6_u.__u6_addr8, ep->ip, copy_len);
-	  break;
-
-	default:
-	  /* Not possible */
-	  rv = -EAFNOSUPPORT;
-	  break;
-	}
+      sa_len = sizeof (*sa4);
+      sa4 = *len >= sa_len ? (struct sockaddr_in *) addr : (struct sockaddr_in *) &tmp;
+      *sa4 = (struct sockaddr_in) { .sin_family = AF_INET, .sin_port = ep->port };
+      clib_memcpy_fast (&sa4->sin_addr, ep->ip, sizeof (sa4->sin_addr));
     }
-  return rv;
+  else
+    {
+      sa_len = sizeof (*sa6);
+      sa6 = *len >= sa_len ? (struct sockaddr_in6 *) addr : &tmp;
+      *sa6 = (struct sockaddr_in6) { .sin6_family = AF_INET6, .sin6_port = ep->port };
+      clib_memcpy_fast (&sa6->sin6_addr, ep->ip, sizeof (sa6->sin6_addr));
+    }
+
+  if (*len < sa_len)
+    clib_memcpy_fast (addr, &tmp, *len);
+  *len = sa_len;
+
+  return 0;
 }
 
 int
