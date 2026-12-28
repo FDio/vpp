@@ -4251,6 +4251,14 @@ vppcom_session_attr (uint32_t session_handle, uint32_t op,
     {
     case VPPCOM_ATTR_GET_NREAD:
       rv = vcl_session_read_ready (session);
+      /* Readiness counts empty datagrams as one byte, though they have none, and accepts for
+       * listeners */
+      if (PREDICT_FALSE (rv == 1 && session->is_dgram && vcl_session_is_open (session)))
+	{
+	  session_dgram_pre_hdr_t ph;
+	  if (svm_fifo_peek (session->rx_fifo, 0, sizeof (ph), (u8 *) &ph) == sizeof (ph))
+	    rv = ph.data_length;
+	}
       VDBG (2, "VPPCOM_ATTR_GET_NREAD: sh %u, nread = %d", session_handle,
 	    rv);
       break;
