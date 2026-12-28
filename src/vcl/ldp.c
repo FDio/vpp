@@ -583,13 +583,26 @@ ioctl (int fd, unsigned long int cmd, ...)
       switch (cmd)
 	{
 	case FIONREAD:
-	  rv = vls_attr (vlsh, VPPCOM_ATTR_GET_NREAD, 0, 0);
+	  {
+	    int *nread = va_arg (ap, int *);
+	    if (!nread)
+	      {
+		rv = -EFAULT;
+		break;
+	      }
+	    rv = vls_attr (vlsh, VPPCOM_ATTR_GET_NREAD, 0, 0);
+	    if (rv >= 0)
+	      {
+		*nread = rv;
+		rv = 0;
+	      }
+	  }
 	  break;
 	case TIOCOUTQ:
 	  {
-	    u32 *buf = va_arg (ap, void *);
-	    u32 *buflen = va_arg (ap, u32 *);
-	    rv = vls_attr (vlsh, VPPCOM_ATTR_GET_NWRITEQ, buf, buflen);
+	    int *outq = va_arg (ap, int *);
+	    u32 len = sizeof (*outq);
+	    rv = outq ? vls_attr (vlsh, VPPCOM_ATTR_GET_NWRITEQ, outq, &len) : -EFAULT;
 	  }
 	  break;
 	case FIONBIO:
