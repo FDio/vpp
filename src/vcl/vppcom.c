@@ -2511,11 +2511,11 @@ vcl_session_rmt_to_ep (vcl_session_t *s, vppcom_endpt_t *ep)
   ep->port = s->transport.rmt_port;
 }
 
-/* Reads or peeks data. Zero length receives, unlike reads, take a datagram. If ep is set, reports
- * the peer of data read, of empty datagrams too */
+/* Reads or peeks data, without waiting if dontwait is set. Zero length receives, unlike reads, take
+ * a datagram. If ep is set, reports the peer of data read, of empty datagrams too */
 always_inline int
 vppcom_session_read_internal (uint32_t session_handle, void *buf, int n, u8 peek, u8 is_recv,
-			      vppcom_endpt_t *ep)
+			      u8 dontwait, vppcom_endpt_t *ep)
 {
   vcl_worker_t *wrk = vcl_worker_get_current ();
   int rv, n_read = 0, is_nonblocking;
@@ -2558,7 +2558,7 @@ vppcom_session_read_internal (uint32_t session_handle, void *buf, int n, u8 peek
 	}
     }
 
-  is_nonblocking = vcl_session_has_attr (s, VCL_SESS_ATTR_NONBLOCK);
+  is_nonblocking = dontwait || vcl_session_has_attr (s, VCL_SESS_ATTR_NONBLOCK);
   rx_fifo = s->rx_fifo;
   s->flags &= ~VCL_SESSION_F_HAS_RX_EVT;
 
@@ -2664,7 +2664,7 @@ int
 vppcom_session_read (uint32_t session_handle, void *buf, size_t n)
 {
   return (vppcom_session_read_internal (session_handle, buf, n, 0 /* peek */, 0 /* is_recv */,
-					0 /* ep */));
+					0 /* dontwait */, 0 /* ep */));
 }
 
 int
@@ -5049,15 +5049,15 @@ int
 vppcom_session_recvfrom (uint32_t session_handle, void *buffer,
 			 uint32_t buflen, int flags, vppcom_endpt_t * ep)
 {
-  if (flags && !(flags & MSG_PEEK))
+  if (flags & ~(MSG_PEEK | MSG_DONTWAIT))
     {
       VDBG (0, "Unsupport flags for recvfrom %d", flags);
       return VPPCOM_EAFNOSUPPORT;
     }
 
   /* Only reads that return data, or a datagram, set ep */
-  return vppcom_session_read_internal (session_handle, buffer, buflen, flags ? 1 : 0,
-				       1 /* is_recv */, ep);
+  return vppcom_session_read_internal (session_handle, buffer, buflen, !!(flags & MSG_PEEK),
+				       1 /* is_recv */, !!(flags & MSG_DONTWAIT), ep);
 }
 
 static void
