@@ -400,6 +400,7 @@ ice_init (vlib_main_t *vm, vnet_dev_t *dev)
         .config_change = ice_port_cfg_change,
         .config_change_validate = ice_port_cfg_change_validate,
         .get_module_eeprom = ice_port_get_module_eeprom,
+        .get_eth_link_info = ice_port_get_eth_link_info,
       },
       .data_size = sizeof (ice_port_t),
       .initial_data = &port_data,

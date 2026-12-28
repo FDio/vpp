@@ -462,21 +462,9 @@ styled_format_ice_port_diagnostics (styled_text_t *st, va_list *args)
     {
       u8 faults = 0;
 
-      styled_text_add_marked (
-	st, ST_R_VALUE, "Link: %{%s%}, media %{%s%}, signal %{%s%}, max frame %{%u%}",
-	link->link_info.link_up ? "up" : "down",
-	link->link_info.media_available ? "present" : "absent",
-	link->link_info.signal_detect ? "detected" : "absent", link->max_frame_size);
-      styled_text_add_marked (
-	st, ST_R_VALUE,
-	"\nAutonegotiation: %{%s%}, partner ability %{%u%}, pause TX %{%u%} RX %{%u%}",
-	link->an_info.completed ? "complete" : "incomplete", link->an_info.link_partner_ability,
-	link->an_info.pause_tx, link->an_info.pause_rx);
-      styled_text_add_marked (
-	st, ST_R_VALUE, "\nActive FEC: enabled %{%u%}, BASE-R %{%u%}, RS-528 %{%u%}",
-	link->an_info.fec_enabled, link->cfg.kr_25g_fec, link->cfg.rs_528_fec);
-      styled_text_add_marked (st, ST_R_VALUE, ", RS-544 %{%u%}, RS-272 %{%u%}",
-			      link->cfg.rs_544_fec, link->ext_fec_status.rs_272_fec);
+      styled_text_add_marked (st, ST_R_VALUE, "Signal %{%s%}, max frame %{%u%}",
+			      link->link_info.signal_detect ? "detected" : "absent",
+			      link->max_frame_size);
       styled_text_add (st, "\nLink faults:");
 #define _(member, label)                                                                           \
   if (link->member)                                                                                \
@@ -485,9 +473,6 @@ styled_format_ice_port_diagnostics (styled_text_t *st, va_list *args)
       faults = 1;                                                                                  \
     }
       _ (link_info.link_fault, "link")
-      _ (link_info.tx_fault, "TX")
-      _ (link_info.rx_fault, "RX")
-      _ (link_info.remote_fault, "remote")
       _ (an_info.parallel_detection_fault, "parallel-detection")
       _ (ext_info.phy_temperature_alarm, "PHY-temperature")
       _ (ext_info.excessive_errors, "excessive-errors")
