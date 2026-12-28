@@ -4,6 +4,7 @@
 
 #include <vnet/vnet.h>
 #include <vnet/ethernet/ethernet.h>
+#include <vnet/ethernet/sfp.h>
 #include <vnet/dev/dev.h>
 #include <vnet/dev/counters.h>
 #include <vnet/dev/log.h>
@@ -373,14 +374,31 @@ vnet_dev_port_get_module_eeprom (vlib_main_t *vm, vnet_dev_port_t *p, vnet_inter
   switch (id)
     {
     case 0x03: /* SFF-8024 Table 4-1: SFP/SFP+/SFP28 */
-      e->eeprom_type = VNET_INTERFACE_EEPROM_TYPE_SFF8472;
-      e->eeprom_len = 256;
-      rv = vnet_dev_port_module_eeprom_read (vm, p, 0x50, 0, 0, 256, e->eeprom_raw);
-      /* A2h diagnostic page is optional - keep the A0h data even if this fails */
-      if (rv == VNET_DEV_OK && vnet_dev_port_module_eeprom_read (
-				 vm, p, 0x51, 0, 0, 256, e->eeprom_raw + 256) == VNET_DEV_OK)
-	e->eeprom_len = 512;
-      return rv;
+      {
+	sff8472_diag_monitoring_type_t dmt;
+
+	e->eeprom_len = 256;
+	rv = vnet_dev_port_module_eeprom_read (vm, p, 0x50, 0, 0, 256, e->eeprom_raw);
+	if (rv != VNET_DEV_OK)
+	  return rv;
+
+	/* without diagnostics (e.g. passive DACs) the A2h page is absent or
+	 * reads as all ones, modules which need an address change don't have
+	 * it at 0x51 either */
+	dmt.as_u8 = e->eeprom_raw[92];
+	if (dmt.ddm_supported == 0 || dmt.address_change_required)
+	  {
+	    e->eeprom_type = VNET_INTERFACE_EEPROM_TYPE_SFF8079;
+	    return rv;
+	  }
+
+	e->eeprom_type = VNET_INTERFACE_EEPROM_TYPE_SFF8472;
+	/* A2h diagnostic page is optional - keep the A0h data even if this fails */
+	if (vnet_dev_port_module_eeprom_read (vm, p, 0x51, 0, 0, 256, e->eeprom_raw + 256) ==
+	    VNET_DEV_OK)
+	  e->eeprom_len = 512;
+	return rv;
+      }
 
     case 0x0c: /* QSFP */
     case 0x0d: /* QSFP+ */
