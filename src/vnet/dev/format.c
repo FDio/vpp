@@ -602,6 +602,13 @@ format_vnet_dev_port_info (u8 *s, va_list *args)
 	styled_text_add (&st, "not assigned");
     }
 
+  if (a->status && vnet_dev_port_has_eth_link_info (port))
+    {
+      s = vnet_dev_styled_block (s, start, indent, &st, "Ethernet Link");
+      s = vnet_dev_styled_format_in_process (s, a, port->dev,
+					     styled_format_vnet_dev_port_eth_link_info, a, port);
+    }
+
   if (a->status && port->port_ops.styled_format_status)
     s = vnet_dev_styled_block_in_process (s, start, indent, &st, "Device Specific Port Status", a,
 					  port->dev, port->port_ops.styled_format_status, a, port);
@@ -632,6 +639,11 @@ format_vnet_dev_port_info (u8 *s, va_list *args)
 			      format_vnet_dev_port_tx_offloads, &port->attr.tx_offloads);
       vnet_dev_styled_add_rss_caps (&st, port);
     }
+
+  if (a->capabilities && vnet_dev_port_has_eth_link_info (port))
+    s = vnet_dev_styled_block_in_process (s, start, indent, &st, "Ethernet Link Capabilities", a,
+					  port->dev, styled_format_vnet_dev_port_eth_link_caps, a,
+					  port);
 
   if (a->module && port->port_ops.get_module_eeprom)
     {

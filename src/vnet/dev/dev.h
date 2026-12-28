@@ -11,6 +11,7 @@
 #include <vppinfra/styled_text.h>
 #include <vnet/vnet.h>
 #include <vnet/dev/types.h>
+#include <vnet/dev/eth_link.h>
 #include <vnet/crypto/crypto.h>
 #include <vppinfra/args.h>
 
@@ -262,6 +263,11 @@ typedef struct
   vnet_dev_port_tx_offloads_t tx_offloads;
   u32 speed_caps;
   vnet_dev_rss_caps_t rss_caps;
+  /* Ethernet PMDs and electrical interfaces of the port, used when the
+   * get_eth_link_info op does not report them */
+  u128 pmd_supported;
+  u128 pmd_supported_half_duplex;
+  u64 el_if_supported;
 } vnet_dev_port_attr_t;
 
 typedef enum
@@ -332,6 +338,7 @@ typedef struct
   vnet_dev_port_op_with_ptr_t *add_sec_if;
   vnet_dev_port_op_with_ptr_t *del_sec_if;
   vnet_dev_port_op_with_ptr_t *get_module_eeprom;
+  vnet_dev_port_op_with_ptr_t *get_eth_link_info; /* fills vnet_dev_eth_link_info_t */
   format_function_t *format_status;
   format_function_t *format_flow;
   styled_format_fn_t *styled_format_status; /* preferred over format_status */
@@ -894,6 +901,13 @@ void vnet_dev_clear_hw_interface_counters (u32);
 void vnet_dev_set_interface_next_node (vnet_main_t *, u32, u32);
 clib_error_t *vnet_dev_port_eeprom_read (vnet_main_t *, vnet_hw_interface_t *,
 					 vnet_interface_eeprom_t **);
+int vnet_dev_port_has_eth_link_info (vnet_dev_port_t *);
+vnet_dev_rv_t vnet_dev_port_get_eth_link_info (vlib_main_t *, vnet_dev_port_t *,
+					       vnet_dev_eth_link_info_t *);
+styled_format_fn_t styled_format_vnet_dev_port_eth_link_info
+  __clib_va_args ("vnet_dev_format_args_t *, vnet_dev_port_t *");
+styled_format_fn_t styled_format_vnet_dev_port_eth_link_caps
+  __clib_va_args ("vnet_dev_format_args_t *, vnet_dev_port_t *");
 vnet_dev_rv_t vnet_dev_port_get_module_eeprom (vlib_main_t *, vnet_dev_port_t *,
 					       vnet_interface_eeprom_t *);
 
