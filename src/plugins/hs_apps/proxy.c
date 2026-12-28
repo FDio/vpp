@@ -720,8 +720,15 @@ proxy_accept_callback (session_t * s)
   session_t *listener;
   u32 cfg_index;
 
-  /* Get config index from listener session opaque */
   listener = session_get_from_handle (s->listener_handle);
+  if (tp == TRANSPORT_PROTO_HTTP && (s->flags & SESSION_F_STREAM))
+    {
+      /* Stream accept validates the parent session. Its listener can disappear
+       * before the callback runs. */
+      listener = session_get_from_handle_if_valid (listener->listener_handle);
+      if (!listener || listener->session_state != SESSION_STATE_LISTENING)
+	return SESSION_E_NOLISTEN;
+    }
   cfg_index = listener->opaque;
 
   PROXY_DBG ("[%u] accept callback, cfg_index %u", vlib_get_thread_index (), cfg_index);
@@ -1775,8 +1782,11 @@ proxy_server_listen ()
 
       if (cfg->listener_sep.transport_proto == TRANSPORT_PROTO_HTTP)
 	{
-	  /* set http timeout for connect-proxy */
-	  transport_endpt_cfg_http_t http_cfg = { pm->idle_timeout, HTTP_UDP_TUNNEL_DGRAM };
+	  transport_endpt_cfg_http_t http_cfg = {
+	    .timeout = pm->idle_timeout,
+	    .udp_tunnel_mode = HTTP_UDP_TUNNEL_DGRAM,
+	    .flags = cfg->access_log ? HTTP_ENDPT_CFG_F_ACCESS_LOG : 0,
+	  };
 	  if (cfg->masque_draft03_enabled)
 	    http_cfg.flags |= HTTP_ENDPT_CFG_F_ENABLE_CONNECT_UDP_DRAFT03;
 	  transport_endpt_ext_cfg_t *ext_cfg = session_endpoint_add_ext_cfg (
@@ -1942,6 +1952,8 @@ proxy_server_create_command_fn (vlib_main_t * vm, unformat_input_t * input,
 	cfg->is_http3 = 1;
       else if (unformat (line_input, "enable-masque-draft-03"))
 	cfg->masque_draft03_enabled = 1;
+      else if (unformat (line_input, "access-log"))
+	cfg->access_log = 1;
       else
 	{
 	  error = clib_error_return (0, "unknown input `%U'",
@@ -1996,7 +2008,7 @@ VLIB_CLI_COMMAND (proxy_create_command, static) = {
 		"[max-fifo-size <nn>[k|m]][high-watermark <nn>]"
 		"[low-watermark <nn>][rcv-buf-size <nn>][prealloc-fifos <nn>]"
 		"[private-segment-size <mem>][private-segment-count <nn>]"
-		"[idle-timeout <nn>] [http3] [enable-masque-draft-03]",
+		"[idle-timeout <nn>] [http3] [enable-masque-draft-03] [access-log]",
   .function = proxy_server_create_command_fn,
 };
 
@@ -2045,6 +2057,8 @@ proxy_config_parse_server (unformat_input_t *input, proxy_server_config_t *cfg)
 	{
 	  /* HTTP path stored */
 	}
+      else if (unformat (input, "access-log"))
+	cfg->access_log = 1;
       else if (unformat (input, "action %s", &action_str))
 	{
 	  if (!strcmp ((char *) action_str, "connect"))

@@ -129,8 +129,10 @@ http2_req_wait_for_stream_window (http_worker_t *wrk, http_ctx_t *req, bool has_
 static_always_inline bool
 http2_req_tunnel_tx_closed (const http_ctx_t *req)
 {
-  return req->stream_state == HTTP2_STREAM_STATE_HALF_CLOSED &&
-	 (req->req_flags & (HTTP_REQ_F_IS_TUNNEL | HTTP_REQ_F_PEER_CLOSED)) == HTTP_REQ_F_IS_TUNNEL;
+  return (req->req_flags & HTTP_REQ_F_H2_TUNNEL_CLOSE_PENDING) ||
+	 (req->stream_state == HTTP2_STREAM_STATE_HALF_CLOSED &&
+	  (req->req_flags & (HTTP_REQ_F_IS_TUNNEL | HTTP_REQ_F_PEER_CLOSED)) ==
+	    HTTP_REQ_F_IS_TUNNEL);
 }
 
 /* Return nonzero if DATA work needs another scheduler pass. */

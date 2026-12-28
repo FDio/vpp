@@ -3,6 +3,7 @@
  */
 
 #include <http/http_private.h>
+#include <vnet/session/application_eventing.h>
 
 u8 *
 format_http_req_state (u8 *s, va_list *va)
@@ -604,7 +605,7 @@ show_http_stats_fn (vlib_main_t *vm, cli_ctx_t *ctx)
     vm, label, http_backpressure_stat_value (&total, HTTP_BACKPRESSURE_STAT_##name, version),      \
     thread != 0,                                                                                   \
     thread ? http_backpressure_stat_value (thread, HTTP_BACKPRESSURE_STAT_##name, version) : 0);
-  foreach_http_fifo_stat (HTTP_BACKPRESSURE_STAT);
+  foreach_http_common_backpressure_stat (HTTP_BACKPRESSURE_STAT);
   if (version == HTTP_VERSION_NA || version == HTTP_VERSION_2)
     {
       foreach_http2_window_stat (HTTP_BACKPRESSURE_STAT);
@@ -673,6 +674,7 @@ http_config_fn (vlib_main_t *vm, unformat_input_t *input)
 {
   http_main_t *hm = &http_main;
   uword mem_sz;
+  u32 access_log_limit;
 
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     {
@@ -693,6 +695,15 @@ http_config_fn (vlib_main_t *vm, unformat_input_t *input)
 	  hm->fifo_size = clib_clamp (mem_sz, 4 << 10, 2 << 30);
 	  if (hm->fifo_size != mem_sz)
 	    clib_warning ("invalid fifo size %wu", mem_sz);
+	}
+      else if (unformat (input, "access-log-backlog-limit %u", &access_log_limit))
+	{
+	  /* The collector tracks queued bytes in a u32. */
+	  const u32 max_chunks = CLIB_U32_MAX / STRUCT_SIZE_OF (app_evt_buffer_chunk_t, data);
+	  if (!access_log_limit || access_log_limit > max_chunks)
+	    return clib_error_return (0, "access-log-backlog-limit must be between 1 and %u",
+				      max_chunks);
+	  hm->access_log_backlog_limit = access_log_limit;
 	}
       else if (unformat (input, "%U", unformat_http_version_cfg))
 	;

@@ -12,6 +12,7 @@
 #include <vnet/session/session.h>
 #include <vnet/session/transport.h>
 #include <http/http.h>
+#include <http/http_access_log.h>
 #include <http/http_buffer.h>
 #include <http/http_stats.h>
 #include <http/http1/chunked.h>
@@ -88,6 +89,12 @@ http_req_state_is_udp_tunnel (http_req_state_t state)
   return state == HTTP_REQ_STATE_UDP_TUNNEL || state == HTTP_REQ_STATE_UDP_TUNNEL_DRAFT03;
 }
 
+static_always_inline bool
+http_req_state_is_tunnel (http_req_state_t state)
+{
+  return state == HTTP_REQ_STATE_TUNNEL || http_req_state_is_udp_tunnel (state);
+}
+
 #define foreach_http_req_flags                                                                     \
   _ (APP_CLOSED, "app-closed")                                                                     \
   _ (SHUTDOWN_TUNNEL, "shutdown-tunnel")                                                           \
@@ -119,7 +126,8 @@ http_req_state_is_udp_tunnel (http_req_state_t state)
   _ (AS_RX_FIFO_BLOCKED, "as-rx-fifo-blocked")                                                     \
   _ (TX_WINDOW_BLOCKED, "tx-window-blocked")                                                       \
   _ (RX_BODY_PENDING, "rx-body-pending")                                                           \
-  _ (TX_BODY_PENDING, "tx-body-pending")
+  _ (TX_BODY_PENDING, "tx-body-pending")                                                           \
+  _ (H2_TUNNEL_CLOSE_PENDING, "h2-tunnel-close-pending")
 
 typedef enum http_req_flags_bit_
 {
@@ -428,9 +436,18 @@ typedef struct
   u32 refcnt;
   u32 tcp_connect_rx_deq_threshold;
   http_endpt_cfg_flags_t endpt_flags;
+  session_handle_t app_listener_handle;
   u8 *app_name;
   u8 *h3_alt_svc_port;
 } http_listener_metadata_t;
+
+/* Pending datagram lengths stay local to the logged request. */
+typedef struct
+{
+  u32 udp_rx_staged_bytes;
+  u32 udp_tx_payload_len;
+  http_access_log_record_t record;
+} http_access_log_t;
 
 typedef enum : u8
 {
@@ -529,6 +546,9 @@ typedef struct http_ctx_
 #define hr_hc_index	     c_http_ctx_id.hc_index
 #define hr_req_handle	     connection.c_index
 
+  /* HTTP/3 connection list head or pending request link. */
+  clib_llist_anchor_t access_log_requests;
+
   union
   {
     struct
@@ -554,6 +574,8 @@ typedef struct http_ctx_
 #define hc_listener_metadata  listener_data.metadata
 #define hl_metadata_by_thread listener_data.metadata_by_thread
 #define hc_h3_alt_svc_port    listener_data.metadata->h3_alt_svc_port
+      u64 access_log_connection_id;
+      u64 access_log_request_id;
       http_conn_settings_t peer_settings;
       http_conn_settings_t settings;
       union
@@ -615,6 +637,8 @@ typedef struct http_ctx_
       u16 target_query_len;
       u8 *target;
       http_field_line_t *headers;
+      http_access_log_t *access_log;
+      f64 access_log_start_time;
       /* Receive state for ordinary HTTP messages and capsule tunnels. */
       union
       {
@@ -687,6 +711,13 @@ typedef struct http_ctx_
     };
   };
 } http_ctx_t;
+
+static_always_inline bool
+http_access_log_is_enabled (const http_ctx_t *hc)
+{
+  return (hc->flags & HTTP_CONN_F_IS_SERVER) &&
+	 (hc->hc_listener_metadata->endpt_flags & HTTP_ENDPT_CFG_F_ACCESS_LOG);
+}
 
 static_always_inline void
 http_conn_stat_inc_for_ctx (const http_ctx_t *hc, http_conn_stat_t stat)
@@ -837,6 +868,7 @@ typedef struct http_main_
   u64 first_seg_size;
   u64 add_seg_size;
   u32 fifo_size;
+  u32 access_log_backlog_limit; /* queued collector chunks per worker */
 
   /* http/1 */
   u32 h1_max_header_list_size;
@@ -1089,6 +1121,54 @@ http_body_stat_add (const http_ctx_t *hc, http_stat_direction_t direction, http_
     flow = is_server ? HTTP_BODY_REQUEST_RECEIVED : HTTP_BODY_RESPONSE_RECEIVED;
 
   http_worker_get_stats (hc->c_thread_index)->bodies[hc->version][flow][stat] += value;
+}
+
+static_always_inline void
+http_access_log_body_bytes_add (http_ctx_t *req, http_stat_direction_t direction, u32 bytes)
+{
+  if (PREDICT_FALSE (req->access_log != 0))
+    {
+      http_access_log_record_t *record = &req->access_log->record;
+      if (record->flags & HTTP_ACCESS_LOG_F_UDP_PAYLOAD_UNAVAILABLE)
+	return;
+      if (direction == HTTP_STAT_RECEIVED)
+	record->request_body_bytes += bytes;
+      else
+	record->response_body_bytes += bytes;
+    }
+}
+
+static_always_inline void
+http_access_log_set_udp_format (http_ctx_t *req, bool draft03)
+{
+  if (PREDICT_FALSE (req->access_log != 0))
+    req->access_log->record.flags |=
+      draft03 ? HTTP_ACCESS_LOG_F_UDP_CAPSULE_DRAFT03 : HTTP_ACCESS_LOG_F_UDP_CAPSULE_RFC9297;
+}
+
+static_always_inline void
+http_access_log_accept_tunnel (http_ctx_t *req, http_req_state_t state)
+{
+  if (PREDICT_FALSE (req->access_log != 0) && state == HTTP_REQ_STATE_TUNNEL &&
+      (req->access_log->record.flags & HTTP_ACCESS_LOG_F_UDP_CAPSULE_FORMAT))
+    req->access_log->record.flags |= HTTP_ACCESS_LOG_F_UDP_PAYLOAD_UNAVAILABLE;
+}
+
+static_always_inline void
+http_body_bytes_add (const http_ctx_t *hc, http_ctx_t *req, http_stat_direction_t direction,
+		     u32 bytes)
+{
+  http_body_stat_add (hc, direction, HTTP_BODY_STAT_BYTES, bytes);
+  http_access_log_body_bytes_add (req, direction, bytes);
+}
+
+static_always_inline void
+http_access_log_response_end (http_ctx_t *req, bool aborted)
+{
+  if (PREDICT_FALSE (req->access_log != 0))
+    http_access_log_finish (req, aborted || !req->access_log->record.status_code ?
+				   HTTP_ACCESS_LOG_OUTCOME_ABORTED :
+				   HTTP_ACCESS_LOG_OUTCOME_COMPLETED);
 }
 
 static_always_inline void

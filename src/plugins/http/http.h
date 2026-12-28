@@ -40,7 +40,8 @@ typedef enum http_udp_tunnel_mode_ : u8
 #define foreach_http_endpt_cfg_flags                                                               \
   _ (HTTP2_PRIOR_KNOWLEDGE)	 /**< HTTP/2 connections over cleartext TCP */                     \
   _ (ENABLE_CONNECT_UDP_DRAFT03) /**< enable masque-connect-udp-draft-03 */                        \
-  _ (TCP_CONNECT_RX_WATERMARK)	 /**< batch HTTP/2 TCP CONNECT credit for same-worker FIFO drains */
+  _ (TCP_CONNECT_RX_WATERMARK) /**< batch HTTP/2 TCP CONNECT credit for same-worker FIFO drains */ \
+  _ (ACCESS_LOG)	       /**< emit HTTP request access events */
 
 typedef enum http_endpt_cfg_flags_bit_
 {

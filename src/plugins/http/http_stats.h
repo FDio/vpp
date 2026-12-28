@@ -66,11 +66,12 @@ typedef enum
   STAT (DUPLICATE_CRITICAL_STREAM, "duplicate critical streams")                                   \
   STAT (CRITICAL_STREAM_CLOSED, "critical streams closed unexpectedly")
 
-#define foreach_http_fifo_stat(STAT)                                                               \
+#define foreach_http_common_backpressure_stat(STAT)                                                \
   STAT (TS_FIFO_EFULL, "ts tx fifo efull")                                                         \
   STAT (TS_FIFO_EGROW, "ts tx fifo egrow")                                                         \
   STAT (AS_FIFO_EFULL, "as rx fifo efull")                                                         \
-  STAT (AS_FIFO_EGROW, "as rx fifo egrow")
+  STAT (AS_FIFO_EGROW, "as rx fifo egrow")                                                         \
+  STAT (ACCESS_LOG_DROPPED, "access log records dropped")
 
 #define foreach_http2_window_stat(STAT)                                                            \
   STAT (CONNECTION_WINDOW_STALL, "connection tx window stalls")                                    \
@@ -79,8 +80,8 @@ typedef enum
 typedef enum
 {
 #define HTTP_BACKPRESSURE_STAT(name, label) HTTP_BACKPRESSURE_STAT_##name,
-  foreach_http_fifo_stat (HTTP_BACKPRESSURE_STAT) foreach_http2_window_stat (HTTP_BACKPRESSURE_STAT)
-    HTTP_N_BACKPRESSURE_STATS,
+  foreach_http_common_backpressure_stat (HTTP_BACKPRESSURE_STAT)
+    foreach_http2_window_stat (HTTP_BACKPRESSURE_STAT) HTTP_N_BACKPRESSURE_STATS,
 #undef HTTP_BACKPRESSURE_STAT
 } http_backpressure_stat_t;
 
