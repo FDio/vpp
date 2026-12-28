@@ -43,8 +43,7 @@ vnet_dev_rx_queue_alloc (vlib_main_t *vm, vnet_dev_port_t *port,
   if (pool_elts (port->rx_queues) == port->attr.max_rx_queues)
     return VNET_DEV_ERR_NO_AVAIL_QUEUES;
 
-  rxq = vnet_dev_alloc_with_data (sizeof (vnet_dev_port_t),
-				  port->rx_queue_config.data_size);
+  rxq = vnet_dev_alloc_with_data (sizeof (*rxq), port->rx_queue_config.data_size);
   pool_get (port->rx_queues, qp);
   qp[0] = rxq;
   rxq->enabled = 1;
@@ -127,8 +126,7 @@ vnet_dev_tx_queue_alloc (vlib_main_t *vm, vnet_dev_port_t *port,
   if (pool_elts (port->tx_queues) == port->attr.max_tx_queues)
     return VNET_DEV_ERR_NO_AVAIL_QUEUES;
 
-  txq = vnet_dev_alloc_with_data (sizeof (vnet_dev_port_t),
-				  port->tx_queue_config.data_size);
+  txq = vnet_dev_alloc_with_data (sizeof (*txq), port->tx_queue_config.data_size);
   pool_get (port->tx_queues, qp);
   qp[0] = txq;
   txq->enabled = 1;
