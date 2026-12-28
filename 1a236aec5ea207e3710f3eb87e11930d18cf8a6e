@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "584d14c4_a2bcec52",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 601
+      },
+      "writtenOn": "2026-12-28T16:13:18Z",
+      "side": 1,
+      "message": "I\u0027d remove the unit test covering `poll_for`. The logic in `poll_for` is straightforward and taxing every test run with this unit test doesn\u0027t buy anything real.",
+      "revId": "1a236aec5ea207e3710f3eb87e11930d18cf8a6e",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
