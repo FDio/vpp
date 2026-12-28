@@ -1043,6 +1043,7 @@ hss_listen (hss_listener_t *l, session_handle_t *lh)
   transport_endpt_cfg_http_t http_cfg = {
     .timeout = l->keepalive_timeout,
     .h3_alt_svc_port = l->h3_alt_svc_port,
+    .flags = (l->flags & HSS_LISTENER_F_ACCESS_LOG) ? HTTP_ENDPT_CFG_F_ACCESS_LOG : 0,
   };
 
   clib_memset (a, 0, sizeof (*a));
@@ -1314,6 +1315,8 @@ hss_create_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	l->flags |= HSS_LISTENER_F_HTTP1_ONLY;
       else if (unformat (line_input, "http3"))
 	l->flags |= HSS_LISTENER_F_HTTP3;
+      else if (unformat (line_input, "access-log"))
+	l->flags |= HSS_LISTENER_F_ACCESS_LOG;
       else if (unformat (line_input, "h3-alt-svc-port %u", &h3_alt_svc_port))
 	{
 	  if (h3_alt_svc_port == 0 || h3_alt_svc_port > 65535)
@@ -1394,15 +1397,16 @@ done:
  * [fifo-size <nbytes>] [prealloc-fifos <nn>] [debug <nn>] [uri <uri>]
  * [www-root <path>] [url-handlers] [cache-size <nn>] [max-age <nseconds>]
  * [max-req-body-size <nn>] [rx-buff-thresh <nn>] [keepalive-timeout <nn>]
- * [ptr-thresh <nn>] [http1-only] [http3] [h3-alt-svc-port <port>] [disable]}
+ * [ptr-thresh <nn>] [http1-only] [http3] [h3-alt-svc-port <port>] [access-log] [disable]}
 ?*/
 VLIB_CLI_COMMAND (hss_create_command, static) = {
   .path = "http static server",
-  .short_help = "http static server [private-segment-size <nnMG>] [fifo-size <nbytes>]\n"
-		"[prealloc-fifos <nn>] [debug <nn>] [uri <uri>] [www-root <path>]\n"
-		"[url-handlers] [cache-size <nn>] [max-age <nseconds>]\n"
-		"[max-req-body-size <nn>] [rx-buff-thresh <nn>] [keepalive-timeout <nn>]\n"
-		"[ptr-thresh <nn>] [http1-only] [http3] [h3-alt-svc-port <port>] [disable]\n",
+  .short_help =
+    "http static server [private-segment-size <nnMG>] [fifo-size <nbytes>]\n"
+    "[prealloc-fifos <nn>] [debug <nn>] [uri <uri>] [www-root <path>]\n"
+    "[url-handlers] [cache-size <nn>] [max-age <nseconds>]\n"
+    "[max-req-body-size <nn>] [rx-buff-thresh <nn>] [keepalive-timeout <nn>]\n"
+    "[ptr-thresh <nn>] [http1-only] [http3] [h3-alt-svc-port <port>] [access-log] [disable]\n",
   .function = hss_create_command_fn,
 };
 
@@ -1465,6 +1469,8 @@ hss_add_del_listener_command_fn (vlib_main_t *vm, unformat_input_t *input,
 	l->flags |= HSS_LISTENER_F_HTTP1_ONLY;
       else if (unformat (line_input, "http3"))
 	l->flags |= HSS_LISTENER_F_HTTP3;
+      else if (unformat (line_input, "access-log"))
+	l->flags |= HSS_LISTENER_F_ACCESS_LOG;
       else if (unformat (line_input, "h3-alt-svc-port %u", &h3_alt_svc_port))
 	{
 	  if (h3_alt_svc_port == 0 || h3_alt_svc_port > 65535)
@@ -1551,14 +1557,14 @@ done:
  * @cliexcmd{http static listener [uri <uri>] [www-root <path>] [url-handlers]
  * [cache-size <nn>] [max-age <nseconds>] [max-req-body-size <nn>]
  * [rx-buff-thresh <nn>] [keepalive-timeout <nn>] [ptr-thresh <nn>]
- * [http1-only] [http3] [h3-alt-svc-port <port>]}
+ * [http1-only] [http3] [h3-alt-svc-port <port>] [access-log]}
 ?*/
 VLIB_CLI_COMMAND (hss_add_del_listener_command, static) = {
   .path = "http static listener",
   .short_help = "http static listener [add|del] [uri <uri>] [www-root <path>]\n"
 		"[url-handlers] [cache-size <nn>] [max-age <nseconds>]\n"
 		"[max-req-body-size <nn>] [rx-buff-thresh <nn>] [keepalive-timeout <nn>]\n"
-		"[ptr-thresh <nn>] [http1-only] [http3] [h3-alt-svc-port <port>]\n",
+		"[ptr-thresh <nn>] [http1-only] [http3] [h3-alt-svc-port <port>] [access-log]\n",
   .function = hss_add_del_listener_command_fn,
 };
 

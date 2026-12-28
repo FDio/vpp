@@ -126,7 +126,8 @@ typedef void (*hss_session_send_fn) (hss_url_handler_args_t *args);
 #define foreach_hss_listener_flags                                                                 \
   _ (HTTP1_ONLY)                                                                                   \
   _ (NEED_CRYPTO)                                                                                  \
-  _ (HTTP3)
+  _ (HTTP3)                                                                                        \
+  _ (ACCESS_LOG)
 
 typedef enum hss_listener_flags_bit_
 {

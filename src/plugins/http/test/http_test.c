@@ -862,6 +862,7 @@ http_test_h2_pending_capsules (vlib_main_t *vm, http_ctx_t *hc, http_ctx_t *req,
       SHUTDOWN_DURING_HEADERS,
     } ending;
     bool reply_datagrams;
+    bool access_log;
   } cases[] = {
     { "RFC", rfc, sizeof (rfc), HTTP_REQ_STATE_UDP_TUNNEL, HTTP_STATUS_OK, OPEN },
     { "203 acceptance", rfc, sizeof (rfc), HTTP_REQ_STATE_UDP_TUNNEL,
@@ -873,6 +874,10 @@ http_test_h2_pending_capsules (vlib_main_t *vm, http_ctx_t *hc, http_ctx_t *req,
       CLEAN_FIN },
     { "reset after queuing END_STREAM", rfc, sizeof (rfc) - 4, HTTP_REQ_STATE_UDP_TUNNEL,
       HTTP_STATUS_OK, RESET_QUEUED_FIN },
+    { "logged END_STREAM blocked by a full FIFO", rfc, sizeof (rfc) - 4, HTTP_REQ_STATE_UDP_TUNNEL,
+      HTTP_STATUS_OK, CLEAN_FIN, .access_log = true },
+    { "logged END_STREAM canceled by reset", rfc, sizeof (rfc) - 4, HTTP_REQ_STATE_UDP_TUNNEL,
+      HTTP_STATUS_OK, RESET_QUEUED_FIN, .access_log = true },
     { "rejection", rfc, sizeof (rfc), HTTP_REQ_STATE_UDP_TUNNEL, HTTP_STATUS_FORBIDDEN, OPEN },
     { "truncated payload", rfc, sizeof (rfc), HTTP_REQ_STATE_UDP_TUNNEL, HTTP_STATUS_OK,
       TRUNCATED_FIN },
@@ -899,6 +904,7 @@ http_test_h2_pending_capsules (vlib_main_t *vm, http_ctx_t *hc, http_ctx_t *req,
   session_state_t saved_state = as->session_state;
   u32 max_frame_size = hc->peer_settings.max_frame_size;
   u32 peer_window = hc->peer_window;
+  u64 access_log_connection_id = hc->access_log_connection_id;
   int result = 1;
 
   hc->flags |= HTTP_CONN_F_IS_SERVER | HTTP_CONN_F_UDP_TUNNEL_DGRAM;
@@ -1201,13 +1207,24 @@ http_test_h2_pending_capsules (vlib_main_t *vm, http_ctx_t *hc, http_ctx_t *req,
 	  as->session_state = SESSION_STATE_TRANSPORT_DELETED;
 	  hc->req_num++;
 	  hc->peer_window = 0;
-	  if (reset_queued_fin)
+	  if (test->access_log)
+	    {
+	      req->access_log = clib_mem_alloc (sizeof (*req->access_log));
+	      *req->access_log = (http_access_log_t) { .record = { .status_code = 200 } };
+	      req->access_log_start_time = vlib_time_now (vm);
+	      hc->access_log_connection_id = 1;
+	    }
+	  bool block_fin = reset_queued_fin || test->access_log;
+	  if (block_fin)
 	    {
 	      u32 fill = svm_fifo_size (ts->tx_fifo);
 	      if (!HTTP_TEST_I (!svm_fifo_provision_chunks (ts->tx_fifo, 0, 0, fill),
 				"provision a full transport TX FIFO for the queued FIN"))
 		goto done;
 	      svm_fifo_enqueue_nocopy (ts->tx_fifo, fill);
+	    }
+	  if (reset_queued_fin)
+	    {
 	      if (!HTTP_TEST_I (svm_fifo_enqueue (ts->rx_fifo, sizeof (ping), ping) ==
 				  sizeof (ping),
 				"receive PING while the transport FIFO is full"))
@@ -1216,9 +1233,17 @@ http_test_h2_pending_capsules (vlib_main_t *vm, http_ctx_t *hc, http_ctx_t *req,
 	    }
 	  vft->half_close (req->hr_req_handle, vm->thread_index, 0);
 	  run_scheduler (vlib_time_now (vm), vm->thread_index);
+	  if (test->access_log &&
+	      !HTTP_TEST_I (
+		req->access_log && (req->req_flags & HTTP_REQ_F_H2_TUNNEL_CLOSE_PENDING) &&
+		  hash_get (hc->req_by_stream_id, req->stream_id) &&
+		  hash_elts (wrk->h2_pending_end_streams) == 1 && svm_fifo_is_full (ts->tx_fifo),
+		"%s: retain the access record until END_STREAM is written", test->name))
+	    goto done;
 	  if (reset_queued_fin)
 	    {
-	      if (!HTTP_TEST_I (req->stream_state == HTTP2_STREAM_STATE_CLOSED &&
+	      if (!test->access_log &&
+		  !HTTP_TEST_I (req->stream_state == HTTP2_STREAM_STATE_CLOSED &&
 				  !hash_get (hc->req_by_stream_id, req->stream_id) &&
 				  hash_elts (wrk->h2_pending_end_streams) == 1 &&
 				  svm_fifo_is_full (ts->tx_fifo),
@@ -1233,11 +1258,13 @@ http_test_h2_pending_capsules (vlib_main_t *vm, http_ctx_t *hc, http_ctx_t *req,
 	      int enqueued = svm_fifo_enqueue (ts->rx_fifo, vec_len (reset), reset);
 	      vec_free (reset);
 	      if (!HTTP_TEST_I (enqueued == HTTP2_RST_STREAM_FRAME_SIZE,
-				"receive RST_STREAM after the request retires"))
+				"receive RST_STREAM while the FIN is queued"))
 		goto done;
 	      http_app->cb_fns.builtin_app_rx_callback (ts);
-	      if (!HTTP_TEST_I (!hash_elts (wrk->h2_pending_end_streams),
-				"peer reset removes the FIN index entry"))
+	      if (!HTTP_TEST_I (
+		    !hash_elts (wrk->h2_pending_end_streams) && !req->access_log &&
+		      !hash_get (hc->req_by_stream_id, req->stream_id),
+		    "peer reset retires the stream and its pending FIN and access record"))
 		goto done;
 	      svm_fifo_dequeue_drop_all (ts->tx_fifo);
 	      http_app->cb_fns.builtin_app_tx_callback (ts);
@@ -1251,13 +1278,23 @@ http_test_h2_pending_capsules (vlib_main_t *vm, http_ctx_t *hc, http_ctx_t *req,
 		    "peer reset cancels the queued END_STREAM and preserves the PING ACK"))
 		goto done;
 	    }
-	  else if (!HTTP_TEST_I (
-		     svm_fifo_dequeue (ts->tx_fifo, sizeof (fin), frame) == sizeof (fin) &&
-		       !memcmp (frame, fin, sizeof (fin)) && svm_fifo_is_empty (ts->tx_fifo) &&
-		       !hash_elts (wrk->h2_pending_end_streams) && hc->peer_window == 0 &&
-		       req->stream_state == HTTP2_STREAM_STATE_CLOSED,
-		     "app shutdown in response to peer EOF sends END_STREAM without credit"))
-	    goto done;
+	  else
+	    {
+	      if (block_fin)
+		{
+		  svm_fifo_dequeue_drop_all (ts->tx_fifo);
+		  http_app->cb_fns.builtin_app_tx_callback (ts);
+		  run_scheduler (vlib_time_now (vm), vm->thread_index);
+		}
+	      if (!HTTP_TEST_I (
+		    svm_fifo_dequeue (ts->tx_fifo, sizeof (fin), frame) == sizeof (fin) &&
+		      !memcmp (frame, fin, sizeof (fin)) && svm_fifo_is_empty (ts->tx_fifo) &&
+		      !hash_elts (wrk->h2_pending_end_streams) && hc->peer_window == 0 &&
+		      req->stream_state == HTTP2_STREAM_STATE_CLOSED && !req->access_log &&
+		      !hash_get (hc->req_by_stream_id, req->stream_id),
+		    "%s: retire the tunnel and access record after writing END_STREAM", test->name))
+		goto done;
+	    }
 	  hc->peer_window = peer_window;
 	  hash_set (hc->req_by_stream_id, req->stream_id, req_handle.req_index);
 	}
@@ -1267,6 +1304,12 @@ http_test_h2_pending_capsules (vlib_main_t *vm, http_ctx_t *hc, http_ctx_t *req,
 done:
   hc->peer_settings.max_frame_size = max_frame_size;
   hc->peer_window = peer_window;
+  hc->access_log_connection_id = access_log_connection_id;
+  if (req->access_log)
+    {
+      clib_mem_free (req->access_log);
+      req->access_log = 0;
+    }
   vec_free (hc->unsent_headers);
   hc->tx_continuation_stream_id = 0;
   req->tunnel_rx_staged_len = 0;
@@ -9161,6 +9204,48 @@ done:
 }
 
 static int
+http_test_h2_response_after_fin (vlib_main_t *vm, http_worker_t *wrk, application_t *app,
+				 session_update_time_fn run_scheduler, http_ctx_t *hc,
+				 http_ctx_t *req, session_t *as, session_t *ts)
+{
+  static const u8 frame[] = { 0, 0, 1,	HTTP2_FRAME_TYPE_DATA, HTTP2_FRAME_FLAG_END_STREAM, 0, 0,
+			      0, 1, 'x' };
+  http_msg_t reply = { .type = HTTP_MSG_REPLY,
+		       .code = HTTP_STATUS_OK,
+		       .data = { .type = HTTP_MSG_DATA_INLINE, .body_len = 1 } };
+  transport_send_params_t sp = { .max_burst_size = 1 };
+  u64 *stats = wrk->stats.bodies[HTTP_VERSION_2][HTTP_BODY_RESPONSE_SENT];
+  u8 received[sizeof (frame)];
+
+  hc->flags = HTTP_CONN_F_IS_SERVER | HTTP_CONN_F_HAS_REQUEST;
+  hc->peer_settings.max_frame_size = 16384;
+  hc->peer_window = 65535;
+  req->req_state = HTTP_REQ_STATE_WAIT_APP_REPLY;
+  req->app_reply_next_state = HTTP_REQ_STATE_APP_IO_MORE_DATA;
+  req->method = HTTP_REQ_GET;
+  req->req_flags = HTTP_REQ_F_PEER_CLOSED | HTTP_REQ_F_RX_EOF;
+  HTTP_TEST (svm_fifo_enqueue (as->tx_fifo, sizeof (reply), (u8 *) &reply) == sizeof (reply) &&
+	       svm_fifo_enqueue (as->tx_fifo, 1, frame + sizeof (frame) - 1) == 1,
+	     "queue a response with a body");
+  tp_vfts[TRANSPORT_PROTO_HTTP].custom_tx (as, &sp);
+  run_scheduler (vlib_time_now (vm), vm->thread_index);
+  HTTP_TEST ((req->req_flags & HTTP_REQ_F_TX_BODY_PENDING) && !svm_fifo_is_empty (ts->tx_fifo) &&
+	       svm_fifo_max_dequeue (as->tx_fifo) == 1,
+	     "send response headers while the body waits for stream credit");
+  svm_fifo_dequeue_drop_all (ts->tx_fifo);
+  HTTP_TEST (!http2_req_update_peer_window (wrk, hc, req, 1), "grant credit before peer FIN");
+  ts->session_state = SESSION_STATE_TRANSPORT_CLOSING;
+  app->cb_fns.session_disconnect_callback (ts);
+  run_scheduler (vlib_time_now (vm), vm->thread_index);
+  HTTP_TEST (svm_fifo_dequeue (ts->tx_fifo, sizeof (received), received) == sizeof (received) &&
+	       !memcmp (received, frame, sizeof (frame)),
+	     "send the response body with END_STREAM after peer FIN");
+  HTTP_TEST (stats[HTTP_BODY_STAT_COMPLETED] == 1 && stats[HTTP_BODY_STAT_ABORTED] == 0,
+	     "count the response body as completed after peer FIN");
+  return 0;
+}
+
+static int
 http_test_h2_transport_cleanup (vlib_main_t *vm)
 {
   fifo_segment_main_t fsm = {};
@@ -9181,9 +9266,10 @@ http_test_h2_transport_cleanup (vlib_main_t *vm)
     goto free_segment_pool;
   fifo_segment_t *fs = fifo_segment_get_segment (&fsm, args.new_segment_indices[0]);
   svm_fifo_t *fifo =
-    fifo_segment_alloc_fifo_w_slice (fs, 0, HTTP_FIFO_THRESH, FIFO_SEGMENT_TX_FIFO);
+    fifo_segment_alloc_fifo_w_slice (fs, 0, 2 * HTTP_FIFO_THRESH, FIFO_SEGMENT_TX_FIFO);
   svm_fifo_t *rx_fifo = fifo_segment_alloc_fifo_w_slice (fs, 0, 4096, FIFO_SEGMENT_RX_FIFO);
-  if (!HTTP_TEST_I (fifo && rx_fifo, "cleanup test FIFOs allocated"))
+  svm_fifo_t *app_tx_fifo = fifo_segment_alloc_fifo_w_slice (fs, 0, 4096, FIFO_SEGMENT_TX_FIFO);
+  if (!HTTP_TEST_I (fifo && rx_fifo && app_tx_fifo, "cleanup test FIFOs allocated"))
     goto free_segment;
   svm_fifo_set_event (fifo);
 
@@ -9196,13 +9282,14 @@ http_test_h2_transport_cleanup (vlib_main_t *vm)
   as = session_get (as_index, thread_index);
   as->session_type = session_type_from_proto_and_ip (TRANSPORT_PROTO_HTTP, 1);
   as->app_wrk_index = APP_INVALID_INDEX;
-  as->tx_fifo = ts->tx_fifo = fifo;
+  as->tx_fifo = app_tx_fifo;
+  ts->tx_fifo = fifo;
   ts->rx_fifo = rx_fifo;
 
   vlib_worker_thread_barrier_sync (vm);
   http_worker_t *wrk = &hm->wrk[thread_index];
   http_worker_t saved_worker = *wrk;
-  *wrk = (http_worker_t) {};
+  *wrk = (http_worker_t) { .timebase = saved_worker.timebase };
   wrk->sched_head = clib_llist_make_head (wrk->ctx_pool, sched_list);
 
   enum
@@ -9212,11 +9299,13 @@ http_test_h2_transport_cleanup (vlib_main_t *vm)
     LATE_APP_CLOSE,
     APP_CLOSE_AFTER_DELETE,
     LIVE_DRAIN,
+    RESPONSE_AFTER_FIN,
   };
   result = 0;
-  for (u32 test = QUEUED_FIN; test <= LIVE_DRAIN; test++)
+  for (u32 test = QUEUED_FIN; test <= RESPONSE_AFTER_FIN; test++)
     {
       http_ctx_t *hc, *req;
+      http_listener_metadata_t metadata = { .refcnt = 2 };
       clib_llist_index_t new_head = clib_llist_make_head (wrk->ctx_pool, stream_sched_list);
       clib_llist_index_t old_head = clib_llist_make_head (wrk->ctx_pool, stream_sched_list);
       pool_get_aligned_zero (wrk->ctx_pool, hc, CLIB_CACHE_LINE_BYTES);
@@ -9264,16 +9353,25 @@ http_test_h2_transport_cleanup (vlib_main_t *vm)
 	}
       if (test == APP_CLOSE_AFTER_DELETE)
 	ts->session_state = SESSION_STATE_TRANSPORT_DELETED;
-      vft->close (handle.as_u32, thread_index);
-      result |= !HTTP_TEST_I (hc->req_num == 0, "app close retires the tunnel");
-      if (test == APP_CLOSE_AFTER_DELETE)
-	result |= !HTTP_TEST_I (!clib_llist_elt_is_linked (hc, sched_list) &&
-				  !hash_elts (wrk->h2_pending_end_streams),
-				"app close after transport deletion leaves no pending END_STREAM");
+      if (test == RESPONSE_AFTER_FIN)
+	{
+	  hc->hc_listener_metadata = &metadata;
+	  result |= http_test_h2_response_after_fin (vm, wrk, app, run_scheduler, hc, req, as, ts);
+	}
       else
-	result |= !HTTP_TEST_I (clib_llist_elt_is_linked (hc, sched_list) &&
-				  hash_elts (wrk->h2_pending_end_streams) == 1,
-				"app close queues END_STREAM while transport is live");
+	{
+	  vft->close (handle.as_u32, thread_index);
+	  result |= !HTTP_TEST_I (hc->req_num == 0, "app close retires the tunnel");
+	  if (test == APP_CLOSE_AFTER_DELETE)
+	    result |=
+	      !HTTP_TEST_I (!clib_llist_elt_is_linked (hc, sched_list) &&
+			      !hash_elts (wrk->h2_pending_end_streams),
+			    "app close after transport deletion leaves no pending END_STREAM");
+	  else
+	    result |= !HTTP_TEST_I (clib_llist_elt_is_linked (hc, sched_list) &&
+				      hash_elts (wrk->h2_pending_end_streams) == 1,
+				    "app close queues END_STREAM while transport is live");
+	}
 
       if (test == LIVE_DRAIN)
 	{
@@ -9331,6 +9429,8 @@ free_segment:
     fifo_segment_free_fifo (fs, fifo);
   if (rx_fifo)
     fifo_segment_free_fifo (fs, rx_fifo);
+  if (app_tx_fifo)
+    fifo_segment_free_fifo (fs, app_tx_fifo);
   fifo_segment_delete (&fsm, fs);
 free_segment_pool:
   vec_free (args.new_segment_indices);
@@ -9923,9 +10023,9 @@ http_test_h3_stream_closed (vlib_main_t *vm, http_test_h3_lifecycle_t *test, htt
 		   req->hr_hc_index == parent_index && parent->state == HTTP_CONN_STATE_CLOSED,
 		 "stream cleanup retires the stream and disconnects the terminal parent");
   app->cb_fns.session_cleanup_callback (parent_ts, SESSION_CLEANUP_SESSION);
-  CLOSED_TEST (pool_is_free_index (wrk->ctx_pool, req_index) &&
+  CLOSED_TEST (!pool_is_free_index (wrk->ctx_pool, req_index) &&
 		 pool_is_free_index (wrk->ctx_pool, parent_index),
-	       "connection cleanup releases the parent request and connection contexts");
+	       "connection cleanup releases the connection and retains the parent request");
   if (cleanup_order == H3_CLEANUP_CONNECTION_FIRST)
     {
       CLOSED_TEST (!pool_is_free_index (wrk->ctx_pool, stream_index) &&
@@ -9940,8 +10040,12 @@ http_test_h3_stream_closed (vlib_main_t *vm, http_test_h3_lifecycle_t *test, htt
 	       "parent deletion queues transport and session cleanup after application close");
   clib_fifo_sub1 (app_wrk->wrk_evts[vm->thread_index], event);
   CLOSED_TEST (event.event_type == SESSION_CTRL_EVT_CLEANUP &&
-		 event.as_u64[0] >> 32 == SESSION_CLEANUP_TRANSPORT,
-	       "application transport cleanup precedes session cleanup");
+		 event.as_u64[0] >> 32 == SESSION_CLEANUP_TRANSPORT && event.as_u64[1] &&
+		 session_get_transport (as) == &req->connection,
+	       "application transport cleanup can still inspect the parent request");
+  transport_cleanup_cb (uword_to_pointer (event.as_u64[1], void *), session_get_transport (as));
+  CLOSED_TEST (pool_is_free_index (wrk->ctx_pool, req_index),
+	       "the deferred transport cleanup releases the parent request");
   clib_fifo_sub1 (app_wrk->wrk_evts[vm->thread_index], event);
   CLOSED_TEST (event.event_type == SESSION_CTRL_EVT_CLEANUP &&
 		 event.as_u64[0] >> 32 == SESSION_CLEANUP_SESSION && event.as_u64[1],

@@ -22,6 +22,7 @@ add_vpp_plugin(http
   http3/qpack.c
   http3/http3.c
   http.c
+  http_access_log.c
   http_buffer.c
   http_cli.c
   http_timer.c

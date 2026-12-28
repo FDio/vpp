@@ -99,7 +99,7 @@ func init() {
 	tcpConfig.NewStanza("tcp").Append("closewait-time 60").Append("timewait-time 5").Close()
 	SetVppProxyTestStartupConfig(tcpConfig, VppConnectProxyHttp1FinDrainTcpTest, VppHttpsConnectProxyHttp1FinDrainTcpTest,
 		VppConnectProxyHttp1ClientFinDrainTcpTest, VppHttpsConnectProxyHttp1ClientEofDrainTest,
-		VppConnectProxyHttp1EarlyDataAndFinTest, VppHttpsConnectProxyHttp1EarlyDataAndEofTest,
+		VppHttpsConnectProxyHttp1EarlyDataAndEofTest,
 		VppConnectProxyHttp3CloseAfterShutdownTest)
 	var h2ResetConfig Stanza
 	h2ResetConfig.NewStanza("http").NewStanza("http2").Append("initial-window-size 327680").Close().Close()
@@ -109,8 +109,17 @@ func init() {
 	var h2EarlyConfig Stanza
 	h2EarlyConfig.NewStanza("http").NewStanza("http2").Append("initial-window-size 16384").Close().Close()
 	SetVppProxyTestStartupConfig(h2EarlyConfig, VppConnectProxyHttp2EarlyDataTest,
-		VppConnectProxyHttp2EarlyDataZeroBodyTest,
-		VppConnectProxyHttp2EarlyDataAndFinTest, VppConnectProxyHttp2EarlyFinTest, VppConnectProxyHttp2EarlyRejectTest)
+		VppConnectProxyHttp2EarlyDataZeroBodyTest, VppConnectProxyHttp2EarlyFinTest)
+	h2EarlyConfig.NewStanza("session").Append("enable").Append("use-app-socket-api").Close()
+	SetVppProxyTestStartupConfig(h2EarlyConfig, VppConnectProxyHttp2EarlyDataAndFinTest, VppConnectProxyHttp2EarlyRejectTest)
+	tcpConfig.NewStanza("session").Append("enable").Append("use-app-socket-api").Close()
+	SetVppProxyTestStartupConfig(tcpConfig, VppConnectProxyHttp1EarlyDataAndFinTest)
+	var accessLogConfig Stanza
+	accessLogConfig.NewStanza("session").Append("enable").Append("use-app-socket-api").Close()
+	SetVppProxyTestStartupConfig(accessLogConfig, VppConnectProxyHttp1EarlyRejectTest,
+		VppConnectProxyHttp3EarlyDataAndFinTest, VppConnectProxyHttp3StopSendingDrainTest)
+	SetVppUdpProxyTestStartupConfig(accessLogConfig, VppConnectUdpUnknownCapsuleTest,
+		VppConnectUdpHttp2LegacyHttpsTest, VppConnectUdpHttp3FragmentedCapsuleTest)
 }
 
 func VppProxyHttpGetTcpMWTest(s *VppProxySuite) {
@@ -313,6 +322,7 @@ type http2EarlyConnectInput struct {
 	endStream         bool
 	reject            bool
 	zeroContentLength bool
+	accessLog         bool
 }
 
 func VppConnectProxyHttp2EarlyDataTest(s *VppProxySuite) {
@@ -324,7 +334,7 @@ func VppConnectProxyHttp2EarlyDataZeroBodyTest(s *VppProxySuite) {
 }
 
 func VppConnectProxyHttp2EarlyDataAndFinTest(s *VppProxySuite) {
-	vppConnectProxyHttp2EarlyInput(s, http2EarlyConnectInput{data: true, endStream: true})
+	vppConnectProxyHttp2EarlyInput(s, http2EarlyConnectInput{data: true, endStream: true, accessLog: true})
 }
 
 func VppConnectProxyHttp2EarlyFinTest(s *VppProxySuite) {
@@ -332,14 +342,27 @@ func VppConnectProxyHttp2EarlyFinTest(s *VppProxySuite) {
 }
 
 func VppConnectProxyHttp2EarlyRejectTest(s *VppProxySuite) {
-	vppConnectProxyHttp2EarlyInput(s, http2EarlyConnectInput{data: true, reject: true})
+	vppConnectProxyHttp2EarlyInput(s, http2EarlyConnectInput{data: true, reject: true, accessLog: true})
 }
 
 func vppConnectProxyHttp2EarlyInput(s *VppProxySuite, input http2EarlyConnectInput) {
 	const timeout = 15 * time.Second
 	vpp := s.Containers.VppProxy.VppInstance
 	proxyAddr := net.JoinHostPort(s.VppProxyAddr(), fmt.Sprint(s.Ports.Proxy))
-	Log(vpp.Vppctl("test proxy server server-uri https://%s", proxyAddr))
+	var logPath, options string
+	if input.accessLog {
+		logPath = startHttpAccessLogSink(s.Containers.VppProxy, s.GeneratePort())
+		options = " access-log"
+	}
+	AssertEmpty(vpp.Vppctl("test proxy server server-uri https://%s%s", proxyAddr, options))
+	if input.accessLog && !input.reject {
+		// Keep another parent session open so the proxy context index and
+		// listener configuration index differ for the tunnel below.
+		raw, err := net.DialTimeout("tcp", proxyAddr, timeout)
+		AssertNil(err)
+		defer raw.Close()
+		http2RxHandshake(tls.Client(raw, &tls.Config{InsecureSkipVerify: true, NextProtos: []string{"h2"}}))
+	}
 
 	targetAddr, err := net.ResolveTCPAddr("tcp4", net.JoinHostPort(s.ServerAddr(), fmt.Sprint(s.Ports.Server)))
 	AssertNil(err)
@@ -405,6 +428,12 @@ func vppConnectProxyHttp2EarlyInput(s *VppProxySuite, input http2EarlyConnectInp
 		_, status, err = peer.response(5)
 		AssertNil(err, "rejecting CONNECT must leave the connection usable")
 		AssertEqual("400", status)
+		if input.accessLog {
+			record := awaitHttpAccessLogRecords(logPath, 3)[1]
+			checkHttpAccessLogRecord(record, raw.LocalAddr().(*net.TCPAddr).AddrPort(), 1,
+				"HTTP/2", http.MethodConnect, targetAddr.String(), http.StatusBadGateway, "completed")
+			checkHttpAccessLogBodyBytes(record, 0, 0)
+		}
 		return
 	}
 	for {
@@ -437,6 +466,17 @@ func vppConnectProxyHttp2EarlyInput(s *VppProxySuite, input http2EarlyConnectInp
 	got, err := io.ReadAll(io.LimitReader(backend, int64(len(payload)+1)))
 	AssertNil(err, "the backend must receive EOF after the payload")
 	AssertEqual(string(payload), string(got))
+	if input.accessLog {
+		sendConnectAccessLogReply(backend, timeout)
+		AssertNil(conn.SetReadDeadline(time.Now().Add(timeout)))
+		reply, _, err := http2TxReadBody(peer, 1, 65535, false)
+		AssertNil(err)
+		AssertEqual(connectAccessLogReply, string(reply))
+		record := awaitHttpAccessLogRecords(logPath, 2)[1]
+		checkHttpAccessLogRecord(record, raw.LocalAddr().(*net.TCPAddr).AddrPort(), 1,
+			"HTTP/2", http.MethodConnect, targetAddr.String(), http.StatusOK, "completed")
+		checkHttpAccessLogBodyBytes(record, len(payload), len(connectAccessLogReply))
+	}
 	if input.endStream && !input.data {
 		// The empty early FIN left stream credit available even after acceptance.
 		AssertNil(conn.SetDeadline(time.Now().Add(timeout)))
@@ -894,8 +934,9 @@ func VppConnectUdpHttp2LegacyHttpsTest(s *VppUdpProxySuite) {
 	proxy := net.JoinHostPort(s.VppProxyAddr(), strconv.Itoa(s.Ports.Proxy))
 	disabledProxy := net.JoinHostPort(s.VppProxyAddr(), s.GeneratePort())
 	vpp := s.Containers.VppProxy.VppInstance
-	Log(vpp.Vppctl("test proxy server enable-masque-draft-03 fifo-size 512k server-uri https://%s", proxy))
-	Log(vpp.Vppctl("test proxy server fifo-size 512k server-uri https://%s", disabledProxy))
+	logPath := startHttpAccessLogSink(s.Containers.VppProxy, s.GeneratePort())
+	AssertEmpty(vpp.Vppctl("test proxy server enable-masque-draft-03 fifo-size 512k server-uri https://%s access-log", proxy))
+	AssertEmpty(vpp.Vppctl("test proxy server fifo-size 512k server-uri https://%s access-log", disabledProxy))
 
 	connect := func(addr string) *http2RxPeer {
 		conn, err := tls.DialWithDialer(&net.Dialer{Timeout: defaultHttpTimeout}, "tcp", addr,
@@ -935,11 +976,12 @@ func VppConnectUdpHttp2LegacyHttpsTest(s *VppUdpProxySuite) {
 			{Name: ":path", Value: "/"},
 		}
 	}
+	masquePath := fmt.Sprintf("/.well-known/masque/udp/%s/%d/", s.ServerAddr(), s.Ports.Server)
 	extendedHeaders := []hpack.HeaderField{
 		{Name: ":method", Value: "CONNECT"},
 		{Name: ":scheme", Value: "https"},
 		{Name: ":authority", Value: proxy},
-		{Name: ":path", Value: fmt.Sprintf("/.well-known/masque/udp/%s/%d/", s.ServerAddr(), s.Ports.Server)},
+		{Name: ":path", Value: masquePath + "?key=value"},
 		{Name: ":protocol", Value: "connect-udp"},
 		{Name: "capsule-protocol", Value: "?1"},
 	}
@@ -948,10 +990,12 @@ func VppConnectUdpHttp2LegacyHttpsTest(s *VppUdpProxySuite) {
 		headers []hpack.HeaderField
 		prefix  []byte
 		query   []byte
+		format  string
+		target  string
 	}{
-		{"legacy HTTPS", legacyHeaders("https"), rfcPrefix, query},
-		{"draft-03", legacyHeaders("masque"), draftPrefix, draftQuery},
-		{"extended CONNECT", extendedHeaders, rfcPrefix, query},
+		{"legacy HTTPS", legacyHeaders("https"), rfcPrefix, query, "rfc9297", backend.LocalAddr().String()},
+		{"draft-03", legacyHeaders("masque"), draftPrefix, draftQuery, "draft03", backend.LocalAddr().String()},
+		{"extended CONNECT", extendedHeaders, rfcPrefix, query, "rfc9297", masquePath},
 	}
 
 	peer := connect(proxy)
@@ -959,7 +1003,22 @@ func VppConnectUdpHttp2LegacyHttpsTest(s *VppUdpProxySuite) {
 		By("establishing " + tc.name)
 		id := uint32(2*i + 1)
 		AssertNil(peer.conn.SetDeadline(time.Now().Add(defaultHttpTimeout)))
-		AssertNil(peer.headers(id, tc.headers, false, false))
+		if i == 0 {
+			// Deliver HEADERS and DATA together to exercise unpublished UDP staging.
+			var frames bytes.Buffer
+			framer := http2.NewFramer(&frames, nil)
+			AssertNil(framer.WriteHeaders(http2.HeadersFrameParam{
+				StreamID: id, BlockFragment: http2HeaderBlock(tc.headers...), EndHeaders: true,
+			}))
+			capsule := append(bytes.Clone(tc.prefix), tc.query...)
+			AssertNil(framer.WriteData(id, false, capsule))
+			peer.streams[id] = peer.initialWindow - int64(len(capsule))
+			peer.window -= int64(len(capsule))
+			_, err := peer.conn.Write(frames.Bytes())
+			AssertNil(err)
+		} else {
+			AssertNil(peer.headers(id, tc.headers, false, false))
+		}
 		frame := readFrame(peer)
 		Expect(frame).To(BeAssignableToTypeOf(&http2.MetaHeadersFrame{}))
 		headers := frame.(*http2.MetaHeadersFrame)
@@ -972,7 +1031,9 @@ func VppConnectUdpHttp2LegacyHttpsTest(s *VppUdpProxySuite) {
 		By("exchanging UDP bytes over " + tc.name)
 		id := uint32(2*i + 1)
 		AssertNil(peer.conn.SetDeadline(time.Now().Add(defaultHttpTimeout)))
-		AssertNil(peer.data(id, append(bytes.Clone(tc.prefix), tc.query...), false, 0))
+		if i != 0 {
+			AssertNil(peer.data(id, append(bytes.Clone(tc.prefix), tc.query...), false, 0))
+		}
 		AssertNil(backend.SetDeadline(time.Now().Add(defaultHttpTimeout)))
 		var buf [512]byte
 		n, from, err := backend.ReadFromUDP(buf[:])
@@ -994,6 +1055,16 @@ func VppConnectUdpHttp2LegacyHttpsTest(s *VppUdpProxySuite) {
 			got = append(got, data.Data()...)
 			AssertEqual(want[:min(len(got), len(want))], got)
 		}
+		AssertNil(peer.data(id, nil, true, 0))
+		frame := readFrame(peer)
+		Expect(frame).To(BeAssignableToTypeOf(&http2.DataFrame{}))
+		end := frame.(*http2.DataFrame)
+		AssertEqual(id, end.StreamID)
+		AssertEqual(true, end.StreamEnded())
+		record := checkHttpAccessLogCapsuleFormat(awaitHttpAccessLogRecords(logPath, i+1)[i], tc.format)
+		checkHttpAccessLogRecord(record, peer.conn.LocalAddr().(*net.TCPAddr).AddrPort(), uint64(id),
+			"HTTP/2", tc.headers[0].Value, tc.target, http.StatusOK, "completed")
+		checkHttpAccessLogBodyBytes(record, len(tc.query), len(reply))
 	}
 
 	By("rejecting the legacy method when the listener flag is disabled")
@@ -1005,6 +1076,10 @@ func VppConnectUdpHttp2LegacyHttpsTest(s *VppUdpProxySuite) {
 	AssertEqual(uint32(1), headers.StreamID)
 	AssertEqual("501", headers.PseudoValue("status"))
 	AssertEqual(true, headers.StreamEnded())
+	record := awaitHttpAccessLogRecords(logPath, 4)[3]
+	checkHttpAccessLogRecord(record, peer.conn.LocalAddr().(*net.TCPAddr).AddrPort(), 1,
+		"HTTP/2", "CONNECT-UDP", backend.LocalAddr().String(), http.StatusNotImplemented, "completed")
+	checkHttpAccessLogBodyBytes(record, 0, 0)
 }
 
 func VppConnectUdpServerCloseTest(s *VppUdpProxySuite) {
@@ -1216,11 +1291,13 @@ func VppConnectUdpUnknownCapsuleTest(s *VppUdpProxySuite) {
 	defer remoteServerConn.Close()
 
 	vppProxy := s.Containers.VppProxy.VppInstance
-	cmd := fmt.Sprintf("test proxy server fifo-size 512k server-uri http://%s/%d", s.VppProxyAddr(), s.Ports.Proxy)
-	Log(vppProxy.Vppctl(cmd))
+	logPath := startHttpAccessLogSink(s.Containers.VppProxy, s.GeneratePort())
+	AssertEmpty(vppProxy.Vppctl("test proxy server fifo-size 512k server-uri http://%s/%d access-log",
+		s.VppProxyAddr(), s.Ports.Proxy))
 
 	proxyAddress := fmt.Sprintf("%s:%d", s.VppProxyAddr(), s.Ports.Proxy)
-	targetUri := fmt.Sprintf("http://%s:%d/.well-known/masque/udp/%s/%d/", s.VppProxyAddr(), s.Ports.Proxy, s.ServerAddr(), s.Ports.Server)
+	targetPath := fmt.Sprintf("/.well-known/masque/udp/%s/%d/", s.ServerAddr(), s.Ports.Server)
+	targetUri := "http://" + proxyAddress + targetPath + "?key=value"
 	c := s.NewConnectUdpClient(s.MaxTimeout, true)
 	err := c.Dial(proxyAddress, targetUri)
 	AssertNil(err, fmt.Sprint(err))
@@ -1238,6 +1315,12 @@ func VppConnectUdpUnknownCapsuleTest(s *VppUdpProxySuite) {
 	payload, err := c.ReadDgramCapsule()
 	AssertNil(err, fmt.Sprint(err))
 	AssertEqual(data, payload)
+	peer := c.Conn.LocalAddr().(*net.TCPAddr).AddrPort()
+	AssertNil(c.Close())
+	record := checkHttpAccessLogCapsuleFormat(awaitHttpAccessLogRecords(logPath, 1)[0], "rfc9297")
+	checkHttpAccessLogRecord(record, peer, 1, "HTTP/1", http.MethodGet, targetPath,
+		http.StatusSwitchingProtocols, "completed")
+	checkHttpAccessLogBodyBytes(record, len(data), len(payload))
 }
 
 func VppConnectUdpHttp3FragmentedCapsuleTest(s *VppUdpProxySuite) {
@@ -1248,7 +1331,8 @@ func VppConnectUdpHttp3FragmentedCapsuleTest(s *VppUdpProxySuite) {
 
 	proxyAddr := net.JoinHostPort(s.VppProxyAddr(), strconv.Itoa(s.Ports.Proxy))
 	vpp := s.Containers.VppProxy.VppInstance
-	Log(vpp.Vppctl("test proxy server fifo-size %d max-fifo-size %d server-uri https://%s http3",
+	logPath := startHttpAccessLogSink(s.Containers.VppProxy, s.GeneratePort())
+	AssertEmpty(vpp.Vppctl("test proxy server fifo-size %d max-fifo-size %d server-uri https://%s http3 access-log",
 		fifoSize, fifoSize, proxyAddr))
 
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -1343,6 +1427,11 @@ func VppConnectUdpHttp3FragmentedCapsuleTest(s *VppUdpProxySuite) {
 		ErrorCode: quic.StreamErrorCode(http3.ErrCodeMessageError),
 		Remote:    true,
 	}, "expected stream reset after FIN")
+	record := checkHttpAccessLogCapsuleFormat(awaitHttpAccessLogRecords(logPath, 1)[0], "rfc9297")
+	checkHttpAccessLogRecord(record, http3AccessLogPeer(conn, s.ClientAddr()), uint64(stream.StreamID()),
+		"HTTP/3", http.MethodConnect, path, http.StatusOK, "aborted")
+	payloadBytes := len(firstPayload) + len(secondPayload)
+	checkHttpAccessLogBodyBytes(record, payloadBytes, payloadBytes)
 }
 
 func VppConnectUdpClientCloseTest(s *VppUdpProxySuite) {
@@ -2887,22 +2976,33 @@ func vppConnectProxyFullCloseTcp(ctx context.Context, s *MasqueSuite, protocol .
 }
 
 func VppConnectProxyHttp1EarlyDataTest(s *VppProxySuite) {
-	vppConnectProxyHttp1EarlyData(s, false, false)
+	vppConnectProxyHttp1EarlyData(s, false, false, "")
 }
 
 func VppConnectProxyHttp1EarlyDataAndFinTest(s *VppProxySuite) {
-	vppConnectProxyHttp1EarlyData(s, false, true)
+	logPath := startHttpAccessLogSink(s.Containers.VppProxy, s.GeneratePort())
+	vppConnectProxyHttp1EarlyData(s, false, true, logPath)
 }
 
 func VppHttpsConnectProxyHttp1EarlyDataTest(s *VppProxySuite) {
-	vppConnectProxyHttp1EarlyData(s, true, false)
+	vppConnectProxyHttp1EarlyData(s, true, false, "")
 }
 
 func VppHttpsConnectProxyHttp1EarlyDataAndEofTest(s *VppProxySuite) {
-	vppConnectProxyHttp1EarlyData(s, true, true)
+	vppConnectProxyHttp1EarlyData(s, true, true, "")
 }
 
-func vppConnectProxyHttp1EarlyData(s *VppProxySuite, useTLS, earlyEOF bool) {
+const connectAccessLogReply = "reply after client FIN"
+
+func sendConnectAccessLogReply(backend *net.TCPConn, timeout time.Duration) {
+	GinkgoHelper()
+	AssertNil(backend.SetWriteDeadline(time.Now().Add(timeout)))
+	_, err := io.WriteString(backend, connectAccessLogReply)
+	AssertNil(err)
+	AssertNil(backend.CloseWrite())
+}
+
+func vppConnectProxyHttp1EarlyData(s *VppProxySuite, useTLS, earlyEOF bool, logPath string) {
 	const timeout = 15 * time.Second
 	const first, second = "payload in the CONNECT write", " then in a later write"
 	vpp := s.Containers.VppProxy.VppInstance
@@ -2911,7 +3011,11 @@ func vppConnectProxyHttp1EarlyData(s *VppProxySuite, useTLS, earlyEOF bool) {
 	if useTLS {
 		scheme = "https"
 	}
-	Log(vpp.Vppctl("test proxy server server-uri %s://%s", scheme, proxyAddr))
+	options := ""
+	if logPath != "" {
+		options = " access-log"
+	}
+	AssertEmpty(vpp.Vppctl("test proxy server server-uri %s://%s%s", scheme, proxyAddr, options))
 
 	targetAddr, err := net.ResolveTCPAddr("tcp4", net.JoinHostPort(s.ServerAddr(), fmt.Sprint(s.Ports.Server)))
 	AssertNil(err)
@@ -2964,7 +3068,8 @@ func vppConnectProxyHttp1EarlyData(s *VppProxySuite, useTLS, earlyEOF bool) {
 	unblock()
 
 	AssertNil(conn.SetReadDeadline(time.Now().Add(timeout)))
-	response, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
+	reader := bufio.NewReader(conn)
+	response, err := http.ReadResponse(reader, &http.Request{Method: http.MethodConnect})
 	AssertNil(err)
 	AssertEqual(http.StatusOK, response.StatusCode)
 	AssertNil(listener.SetDeadline(time.Now().Add(timeout)))
@@ -2982,13 +3087,25 @@ func vppConnectProxyHttp1EarlyData(s *VppProxySuite, useTLS, earlyEOF bool) {
 	n, err := backend.Read(make([]byte, 1))
 	AssertEqual(0, n, "the backend must receive exactly the early payload")
 	AssertEqual(io.EOF, err, "the backend must receive EOF after the payload")
+	if logPath != "" {
+		sendConnectAccessLogReply(backend, timeout)
+		AssertNil(conn.SetReadDeadline(time.Now().Add(timeout)))
+		reply, err := io.ReadAll(reader)
+		AssertNil(err)
+		AssertEqual(connectAccessLogReply, string(reply))
+		record := awaitHttpAccessLogRecords(logPath, 1)[0]
+		checkHttpAccessLogRecord(record, tcp.LocalAddr().(*net.TCPAddr).AddrPort(), 1,
+			"HTTP/1", http.MethodConnect, targetAddr.String(), http.StatusOK, "completed")
+		checkHttpAccessLogBodyBytes(record, len(first)+len(second), len(connectAccessLogReply))
+	}
 }
 
 func VppConnectProxyHttp1EarlyRejectTest(s *VppProxySuite) {
 	const timeout = 15 * time.Second
 	vpp := s.Containers.VppProxy.VppInstance
 	proxyAddr := net.JoinHostPort(s.VppProxyAddr(), fmt.Sprint(s.Ports.Proxy))
-	Log(vpp.Vppctl("test proxy server server-uri http://%s", proxyAddr))
+	logPath := startHttpAccessLogSink(s.Containers.VppProxy, s.GeneratePort())
+	AssertEmpty(vpp.Vppctl("test proxy server server-uri http://%s access-log", proxyAddr))
 	conn, err := net.DialTimeout("tcp", proxyAddr, timeout)
 	AssertNil(err)
 	defer conn.Close()
@@ -3002,6 +3119,10 @@ func VppConnectProxyHttp1EarlyRejectTest(s *VppProxySuite) {
 	AssertEqual(true, response.Close, "the rejection must advertise connection closure")
 	_, err = reader.ReadByte()
 	AssertEqual(io.EOF, err, "the proxy must close after the rejection")
+	record := awaitHttpAccessLogRecords(logPath, 1)[0]
+	checkHttpAccessLogRecord(record, conn.LocalAddr().(*net.TCPAddr).AddrPort(), 1,
+		"HTTP/1", http.MethodConnect, "invalid.example:443", http.StatusBadRequest, "completed")
+	checkHttpAccessLogBodyBytes(record, 0, 0)
 }
 
 func VppConnectProxyHttp1ContentLengthTest(s *VppProxySuite) {
@@ -3344,15 +3465,16 @@ func vppConnectProxyHttp1FinDrain(s *VppProxySuite, useTLS bool) {
 }
 
 func VppConnectProxyHttp3EarlyDataTest(s *VppProxySuite) {
-	vppConnectProxyHttp3EarlyData(s, []byte("early tunnel data"), false)
+	vppConnectProxyHttp3EarlyData(s, []byte("early tunnel data"), false, "")
 }
 
 func VppConnectProxyHttp3EarlyDataAndFinTest(s *VppProxySuite) {
-	vppConnectProxyHttp3EarlyData(s, []byte("early tunnel data before FIN"), true)
+	logPath := startHttpAccessLogSink(s.Containers.VppProxy, s.GeneratePort())
+	vppConnectProxyHttp3EarlyData(s, []byte("early tunnel data before FIN"), true, logPath)
 }
 
 func VppConnectProxyHttp3EarlyFinTest(s *VppProxySuite) {
-	vppConnectProxyHttp3EarlyData(s, nil, true)
+	vppConnectProxyHttp3EarlyData(s, nil, true, "")
 }
 
 func VppConnectProxyHttp3EarlyRejectTest(s *VppProxySuite) {
@@ -3414,11 +3536,15 @@ func VppConnectProxyHttp3EarlyRejectTest(s *VppProxySuite) {
 	AssertEmpty(http3ReadEarlyResponse(sibling, "400"), "a sibling request must complete on the same QUIC connection")
 }
 
-func vppConnectProxyHttp3EarlyData(s *VppProxySuite, payload []byte, earlyFin bool) {
+func vppConnectProxyHttp3EarlyData(s *VppProxySuite, payload []byte, earlyFin bool, logPath string) {
 	const timeout = 15 * time.Second
 	vpp := s.Containers.VppProxy.VppInstance
 	proxyAddr := net.JoinHostPort(s.VppProxyAddr(), fmt.Sprint(s.Ports.Proxy))
-	Log(vpp.Vppctl("test proxy server server-uri https://%s http3", proxyAddr))
+	options := ""
+	if logPath != "" {
+		options = " access-log"
+	}
+	AssertEmpty(vpp.Vppctl("test proxy server server-uri https://%s http3%s", proxyAddr, options))
 
 	targetAddr, err := net.ResolveTCPAddr("tcp4", net.JoinHostPort(s.ServerAddr(), fmt.Sprint(s.Ports.Server)))
 	AssertNil(err)
@@ -3486,6 +3612,17 @@ func vppConnectProxyHttp3EarlyData(s *VppProxySuite, payload []byte, earlyFin bo
 	n, err := backend.Read(make([]byte, 1))
 	AssertEqual(0, n, "the backend must receive exactly the early payload")
 	AssertEqual(io.EOF, err, "the backend must receive FIN after the payload")
+	if logPath != "" {
+		sendConnectAccessLogReply(backend, timeout)
+		AssertNil(stream.SetReadDeadline(time.Now().Add(timeout)))
+		reply, err := io.ReadAll(stream)
+		AssertNil(err)
+		AssertEqual(connectAccessLogReply, string(reply))
+		record := awaitHttpAccessLogRecords(logPath, 1)[0]
+		checkHttpAccessLogRecord(record, http3AccessLogPeer(conn, s.ClientAddr()), uint64(stream.StreamID()),
+			"HTTP/3", http.MethodConnect, targetAddr.String(), http.StatusOK, "completed")
+		checkHttpAccessLogBodyBytes(record, len(payload), len(connectAccessLogReply))
+	}
 }
 
 func VppConnectProxyHttp3CancelDrainTest(s *VppProxySuite) {
@@ -3505,7 +3642,12 @@ func vppConnectProxyHttp3Reset(s *VppProxySuite, stopSending bool, action proxyR
 	vpp := s.Containers.VppProxy.VppInstance
 	proxyAddr := net.JoinHostPort(s.VppProxyAddr(), fmt.Sprint(s.Ports.Proxy))
 	targetAddr := net.JoinHostPort(s.ServerAddr(), fmt.Sprint(s.Ports.Server))
-	Log(vpp.Vppctl("test proxy server fifo-size 512k max-fifo-size 512k server-uri https://%s http3", proxyAddr))
+	var logPath, options string
+	if stopSending {
+		logPath = startHttpAccessLogSink(s.Containers.VppProxy, s.GeneratePort())
+		options = " access-log"
+	}
+	AssertEmpty(vpp.Vppctl("test proxy server fifo-size 512k max-fifo-size 512k server-uri https://%s http3%s", proxyAddr, options))
 	checkCleanup := quicCleanupCheck(timeout, vpp)
 	sessionBaseline, fifoBaseline := vpp.Vppctl("show session"), proxyActiveFifos(vpp)
 	payload := connectProxyResetPayload()
@@ -3568,6 +3710,10 @@ func vppConnectProxyHttp3Reset(s *VppProxySuite, stopSending bool, action proxyR
 			ErrorCode: quic.StreamErrorCode(http3.ErrCodeRequestCanceled),
 			Remote:    true,
 		}, "expected STOP_SENDING with H3_REQUEST_CANCELLED")
+		record := awaitHttpAccessLogRecords(logPath, 1)[0]
+		checkHttpAccessLogRecord(record, http3AccessLogPeer(conn, s.ClientAddr()), uint64(stream.StreamID()),
+			"HTTP/3", http.MethodConnect, targetAddr, http.StatusOK, "aborted")
+		checkHttpAccessLogBodyBytes(record, len(payload), 0)
 	} else {
 		AssertNil(stream.SetReadDeadline(time.Now().Add(timeout)))
 		_, err = stream.Read(make([]byte, 1))

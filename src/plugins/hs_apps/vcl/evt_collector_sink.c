@@ -6,14 +6,15 @@
  * VCL application: event collector sink.
  *
  * Listens on a TCP endpoint, accepts connections from VPP's app-evt-collector,
- * parses incoming app_evt_msg_t records, and prints per-protocol session stats
- * on exit.
+ * parses incoming app_evt_msg_t records, and prints session stats and HTTP
+ * access records as they arrive.
  *
  * Usage:
  *   VCL_CONFIG=/path/to/vcl.conf evt_collector_sink <listen-addr> <port>
  */
 
 #include <arpa/inet.h>
+#include <inttypes.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,6 +22,7 @@
 #include <sys/epoll.h>
 #include <unistd.h>
 
+#include <http/http_access_log.h>
 #include <vcl/vppcom.h>
 #include <vnet/session/application_eventing.h>
 
@@ -44,10 +46,86 @@ typedef struct
 static ecs_main_t ecs_main;
 
 static void
-ecs_process_msg (app_evt_msg_t *msg)
+ecs_print_http (const app_evt_msg_data_session_stats_t *ss)
 {
-  app_evt_msg_data_t *dm;
-  app_evt_msg_data_session_stats_t *ss;
+  static const char *const versions[] = {
+    [HTTP_VERSION_1] = "HTTP/1",
+    [HTTP_VERSION_2] = "HTTP/2",
+    [HTTP_VERSION_3] = "HTTP/3",
+  };
+  static const char *const methods[] = {
+#define _(name, str) [HTTP_REQ_##name] = str,
+    foreach_http_method
+#undef _
+  };
+  static const char *const outcomes[] = {
+    [HTTP_ACCESS_LOG_OUTCOME_COMPLETED] = "completed",
+    [HTTP_ACCESS_LOG_OUTCOME_ABORTED] = "aborted",
+  };
+  const http_access_log_record_t *record = (const http_access_log_record_t *) ss->data;
+  size_t len = ss->msg_len - sizeof (*ss);
+  char peer_buf[INET6_ADDRSTRLEN];
+  const char *peer, *version, *method, *outcome;
+
+  if (len < sizeof (*record))
+    {
+      fprintf (stderr, "truncated HTTP access record\n");
+      return;
+    }
+  if (record->version != HTTP_ACCESS_LOG_VERSION)
+    {
+      fprintf (stderr, "unsupported HTTP access record version %u\n", record->version);
+      return;
+    }
+  if (record->target_len > HTTP_ACCESS_LOG_MAX_TARGET_LEN ||
+      record->target_len != len - sizeof (*record))
+    {
+      fprintf (stderr, "invalid HTTP access record target length %u\n", record->target_len);
+      return;
+    }
+
+  peer = record->peer_is_ip4 ?
+	   inet_ntop (AF_INET, &record->peer_ip.ip4, peer_buf, sizeof (peer_buf)) :
+	   inet_ntop (AF_INET6, &record->peer_ip.ip6, peer_buf, sizeof (peer_buf));
+  version =
+    record->http_version < ARRAY_LEN (versions) ? versions[record->http_version] : "unknown";
+  method = record->method < ARRAY_LEN (methods) ? methods[record->method] : "UNKNOWN";
+  outcome = record->outcome < ARRAY_LEN (outcomes) ? outcomes[record->outcome] : "unknown";
+
+  printf ("[http] connection_id=%" PRIu64 " request_id=%" PRIu64
+	  " peer_ip=%s peer_port=%u version=%s method=%s target=\"",
+	  (uint64_t) record->connection_id, (uint64_t) record->request_id, peer ? peer : "-",
+	  record->peer_port, version, method);
+  for (u16 i = 0; i < record->target_len; i++)
+    {
+      u8 byte = record->target[i];
+      if (byte == '"' || byte == '\\')
+	printf ("\\%c", byte);
+      else if (byte >= ' ' && byte <= '~')
+	putchar (byte);
+      else
+	printf ("\\x%02x", byte);
+    }
+  printf ("\" status=%u duration_us=%" PRIu64 " outcome=%s target_truncated=%u"
+	  " request_body_bytes=%" PRIu64 " response_body_bytes=%" PRIu64,
+	  record->status_code, (uint64_t) record->duration_us, outcome,
+	  !!(record->flags & HTTP_ACCESS_LOG_F_TARGET_TRUNCATED),
+	  (uint64_t) record->request_body_bytes, (uint64_t) record->response_body_bytes);
+  if (record->flags & HTTP_ACCESS_LOG_F_UDP_CAPSULE_RFC9297)
+    fputs (" udp_capsule_format=rfc9297", stdout);
+  else if (record->flags & HTTP_ACCESS_LOG_F_UDP_CAPSULE_DRAFT03)
+    fputs (" udp_capsule_format=draft03", stdout);
+  if (record->flags & HTTP_ACCESS_LOG_F_UDP_PAYLOAD_UNAVAILABLE)
+    fputs (" udp_payload_bytes=unavailable", stdout);
+  putchar ('\n');
+  fflush (stdout);
+}
+
+static void
+ecs_process_msg (const app_evt_msg_t *msg)
+{
+  const app_evt_msg_data_t *dm;
+  const app_evt_msg_data_session_stats_t *ss;
 
   if (msg->msg_type != APP_EVT_MSG_DATA)
     {
@@ -55,14 +133,26 @@ ecs_process_msg (app_evt_msg_t *msg)
       return;
     }
 
-  dm = (app_evt_msg_data_t *) msg->data;
+  if (msg->msg_len < sizeof (*msg) + sizeof (*dm) + sizeof (*ss))
+    {
+      fprintf (stderr, "truncated session stats envelope\n");
+      return;
+    }
+
+  dm = (const app_evt_msg_data_t *) msg->data;
   if (dm->data_type != APP_EVT_MSG_DATA_SESSION_STATS)
     {
       fprintf (stderr, "unexpected data_type %u\n", dm->data_type);
       return;
     }
 
-  ss = (app_evt_msg_data_session_stats_t *) dm->data;
+  ss = (const app_evt_msg_data_session_stats_t *) dm->data;
+  if (dm->msg_len != msg->msg_len - sizeof (*msg) || ss->msg_len != dm->msg_len - sizeof (*dm))
+    {
+      fprintf (stderr, "invalid session stats envelope length\n");
+      return;
+    }
+
   switch (ss->transport_proto_type)
     {
     case TRANSPORT_PROTO_TCP:
@@ -102,6 +192,9 @@ ecs_process_msg (app_evt_msg_t *msg)
 	  }
       }
       break;
+    case TRANSPORT_PROTO_HTTP:
+      ecs_print_http (ss);
+      break;
     default:
       break;
     }
@@ -115,7 +208,13 @@ ecs_consume (ecs_conn_t *c)
   while (off + sizeof (app_evt_msg_t) <= c->buf_len)
     {
       app_evt_msg_t *msg = (app_evt_msg_t *) (c->buf + off);
-      if (off + msg->msg_len > c->buf_len)
+      if (msg->msg_len < sizeof (*msg))
+	{
+	  fprintf (stderr, "invalid event message length %u\n", msg->msg_len);
+	  c->buf_len = 0;
+	  return;
+	}
+      if (msg->msg_len > c->buf_len - off)
 	break;
       ecs_process_msg (msg);
       off += msg->msg_len;

@@ -531,6 +531,24 @@ hpack_validate_request_pseudo_headers (hpack_request_control_data_t *cd, u8 enab
   return HPACK_ERROR_NONE;
 }
 
+static_always_inline void
+http_access_log_start_multiplexed (http_ctx_t *hc, http_ctx_t *req, u64 request_id,
+				   const hpack_request_control_data_t *cd)
+{
+  bool extended = cd->parsed_bitmap & HPACK_PSEUDO_HEADER_PROTOCOL_PARSED;
+
+  if (cd->method == HTTP_REQ_CONNECT_UDP || (cd->method == HTTP_REQ_CONNECT && !extended))
+    {
+      /* A validated authority can contain userinfo when the scheme is unknown. */
+      const u8 *userinfo_end = memchr (cd->authority, '@', cd->authority_len);
+      const u8 *host = userinfo_end ? userinfo_end + 1 : cd->authority;
+      http_access_log_start (hc, req, request_id, host, cd->authority_len - (host - cd->authority),
+			     false);
+      return;
+    }
+  http_access_log_start (hc, req, request_id, cd->path, cd->query_offset, false);
+}
+
 always_inline hpack_error_t
 hpack_parse_status_code (u8 *value, u32 value_len, u16 *wire_status)
 {

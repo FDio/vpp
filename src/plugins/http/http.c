@@ -53,6 +53,7 @@ http_ctx_alloc_w_thread (clib_thread_index_t thread_index)
 
   pool_get_aligned_safe (wrk->ctx_pool, hc, CLIB_CACHE_LINE_BYTES);
   clib_memset (hc, 0, sizeof (*hc));
+  hc->c_proto = TRANSPORT_PROTO_HTTP;
   HTTP_DBG (1, "alloc ctx index [%u]%x", thread_index, (u32) (hc - wrk->ctx_pool));
   return (hc - wrk->ctx_pool);
 }
@@ -102,6 +103,8 @@ http_req_free (transport_connection_t *tc)
   vec_free (req->headers);
   vec_free (req->target);
   http_buffer_free (&req->tx_buf);
+  if (req->access_log)
+    clib_mem_free (req->access_log);
   http_ctx_free (req);
 }
 
@@ -186,6 +189,7 @@ http_listener_metadata_alloc (const http_listener_metadata_t *config)
     {
       metadata->tcp_connect_rx_deq_threshold = config->tcp_connect_rx_deq_threshold;
       metadata->endpt_flags = config->endpt_flags;
+      metadata->app_listener_handle = config->app_listener_handle;
       metadata->app_name = vec_dup (config->app_name);
       metadata->h3_alt_svc_port = vec_dup (config->h3_alt_svc_port);
     }
@@ -272,6 +276,7 @@ http_disconnect_transport (http_ctx_t *hc)
   };
 
   hc->state = HTTP_CONN_STATE_CLOSED;
+  http_access_log_abort_pending (hc);
   if (hc->is_draining)
     {
       http_conn_timer_stop (hc);
@@ -1050,6 +1055,7 @@ http_ts_cleanup_callback (session_t *ts, session_cleanup_ntf_t ntf)
 	  if (hc->closed_by_transport)
 	    http_conn_stat_inc_for_ctx (hc, HTTP_CONN_STAT_TRANSPORT_CLOSED);
 	}
+      http_access_log_abort_pending (hc);
       http_conn_timer_stop (hc);
       http_vfts[hc->version].conn_cleanup_callback (hc);
 
@@ -1216,7 +1222,6 @@ http_connect_connection (session_endpoint_cfg_t *sep)
   ho_hc->hc_pa_app_api_ctx = sep->opaque;
   ho_hc->state = HTTP_CONN_STATE_CONNECTING;
   ho_hc->version = HTTP_VERSION_1;
-  ho_hc->c_proto = TRANSPORT_PROTO_HTTP;
   cargs->api_context = ho_hc_index;
 
   ext_cfg = session_endpoint_get_ext_cfg (sep, TRANSPORT_ENDPT_EXT_CFG_HTTP);
@@ -1537,6 +1542,7 @@ http_start_listen (u32 app_listener_index, transport_endpoint_cfg_t *tep)
   app_listener = listen_session_get (app_listener_index);
   lhc->hc_pa_wrk_index = SESSION_INVALID_INDEX;
   lhc->hc_pa_session_handle = listen_session_get_handle (app_listener);
+  metadata->app_listener_handle = lhc->hc_pa_session_handle;
   lhc->c_s_index = app_listener_index;
   lhc->c_flags |= TRANSPORT_CONNECTION_F_NO_LOOKUP;
 
@@ -1904,6 +1910,7 @@ http_transport_init (vlib_main_t *vm)
   hm->add_seg_size = 256 << 20;
   hm->first_seg_size = 32 << 20;
   hm->fifo_size = 512 << 10;
+  hm->access_log_backlog_limit = 1024;
 
   /* Setup u16 to http_status_code_t map */
   /* Unrecognized status code is equivalent to the x00 status */
