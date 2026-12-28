@@ -215,6 +215,7 @@ out:
   CLIB_MEMORY_STORE_BARRIER ();
   txvq->used->idx = txvq->last_used_idx;
   vhost_user_log_dirty_ring (vui, txvq, idx);
+  vhost_user_forget_last_kick (txvq);
   return discarded_packets;
 }
 
@@ -380,21 +381,8 @@ vhost_user_input_do_interrupt (vlib_main_t * vm, vhost_user_intf_t * vui,
 {
   f64 now = vlib_time_now (vm);
 
-  if ((txvq->n_since_last_int) && (txvq->int_deadline < now))
-    {
-      vhost_user_reset_int (vm, txvq);
-      vhost_user_send_call (vm, vui, txvq);
-    }
-
-  clib_spinlock_lock_if_init (&rxvq->int_lock);
-  if ((rxvq->n_since_last_int) && (rxvq->int_deadline < now))
-    {
-      vhost_user_reset_int (vm, rxvq);
-      clib_spinlock_unlock_if_init (&rxvq->int_lock);
-      vhost_user_send_call (vm, vui, rxvq);
-    }
-  else
-    clib_spinlock_unlock_if_init (&rxvq->int_lock);
+  vhost_user_send_pending_call (vm, txvq, now);
+  vhost_user_send_pending_call (vm, rxvq, now);
 }
 
 static_always_inline void
@@ -480,10 +468,11 @@ vhost_user_if_input (vlib_main_t *vm, vhost_user_main_t *vum,
   u16 copy_len = 0;
   u32 current_config_index = ~(u32) 0;
   u16 mask = txvq->qsz_mask;
+  u8 want_notify = txvq->mode != VNET_HW_IF_RX_MODE_POLLING;
 
   /* The descriptor table is not ready yet */
   if (PREDICT_FALSE (txvq->avail == 0))
-    goto done;
+    return 0;
 
   {
     /* do we have pending interrupts ? */
@@ -507,12 +496,16 @@ vhost_user_if_input (vlib_main_t *vm, vhost_user_main_t *vum,
 	/* Tell driver we want notification */
 	txvq->used->flags = 0;
       else
-	/* Tell driver we don't want notification */
-	txvq->used->flags = VRING_USED_F_NO_NOTIFY;
+	{
+	  /* Tell driver we don't want notification */
+	  txvq->used->flags = VRING_USED_F_NO_NOTIFY;
+	  want_notify = 0;
+	}
     }
 
-  if (PREDICT_FALSE (txvq->avail->flags & 0xFFFE))
-    goto done;
+  /* with event idx, the flags of the driver have no meaning */
+  if (PREDICT_FALSE (!vhost_user_is_event_idx_supported (vui) && (txvq->avail->flags & 0xFFFE)))
+    return 0;
 
   n_left = (u16) (txvq->avail->idx - txvq->last_avail_idx);
 
@@ -861,17 +854,7 @@ stop:
   vhost_user_log_dirty_ring (vui, txvq, idx);
 
   /* interrupt (call) handling */
-  if ((txvq->callfd_idx != ~0) &&
-      !(txvq->avail->flags & VRING_AVAIL_F_NO_INTERRUPT))
-    {
-      txvq->n_since_last_int += n_rx_packets;
-
-      if (txvq->n_since_last_int > vum->coalesce_frames)
-	{
-	  vhost_user_reset_int (vm, txvq);
-	  vhost_user_send_call (vm, vui, txvq);
-	}
-    }
+  vhost_user_send_call (vm, vui, txvq, n_rx_packets);
 
   txvq->n_packets += n_rx_packets;
 
@@ -884,6 +867,10 @@ stop:
   vnet_device_increment_rx_packets (vm->thread_index, n_rx_packets);
 
 done:
+  if (PREDICT_FALSE (want_notify && vhost_user_is_event_idx_supported (vui)) &&
+      vhost_user_update_avail_event (vui, txvq))
+    vnet_hw_if_rx_queue_set_int_pending (vnet_get_main (), txvq->queue_index);
+
   return n_rx_packets;
 }
 
@@ -976,7 +963,10 @@ vhost_user_rx_discard_packet_packed (vlib_main_t * vm,
     }
 
   if (PREDICT_TRUE (discarded_packets))
-    vhost_user_mark_desc_consumed (vui, txvq, desc_head, discarded_packets);
+    {
+      vhost_user_mark_desc_consumed (vui, txvq, desc_head, discarded_packets);
+      vhost_user_forget_last_kick (txvq);
+    }
   return (discarded_packets);
 }
 
@@ -1541,16 +1531,7 @@ vhost_user_if_input_packed (vlib_main_t *vm, vhost_user_main_t *vum,
   vhost_user_mark_desc_consumed (vui, txvq, desc_head, n_descs_processed);
 
   /* interrupt (call) handling */
-  if ((txvq->callfd_idx != ~0) &&
-      (txvq->avail_event->flags != VRING_EVENT_F_DISABLE))
-    {
-      txvq->n_since_last_int += n_rx_packets;
-      if (txvq->n_since_last_int > vum->coalesce_frames)
-	{
-	  vhost_user_reset_int (vm, txvq);
-	  vhost_user_send_call (vm, vui, txvq);
-	}
-    }
+  vhost_user_send_call (vm, vui, txvq, n_rx_packets);
 
   txvq->n_packets += n_rx_packets;
 

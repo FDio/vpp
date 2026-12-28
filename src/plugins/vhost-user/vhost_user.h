@@ -243,7 +243,12 @@ typedef struct
 
   u16 used_wrap_counter;
   u16 avail_wrap_counter;
+  /*
+   * The used index of the last notification and the one of the packets which
+   * are waiting for the next. first_kick is 0 when last_kick is not known.
+   */
   u16 last_kick;
+  u16 int_idx;
   u8 first_kick;
   u32 queue_index;
   clib_thread_index_t thread_index;
@@ -399,6 +404,7 @@ int vhost_user_dump_ifs (vnet_main_t * vnm, vlib_main_t * vm,
 			 vhost_user_intf_details_t ** out_vuids);
 void vhost_user_set_operation_mode (vhost_user_intf_t *vui,
 				    vhost_user_vring_t *txvq);
+void vhost_user_schedule_input (vhost_user_intf_t *vui, vhost_user_vring_t *txvq);
 
 extern vlib_node_registration_t vhost_user_send_interrupt_node;
 extern vnet_device_class_t vhost_user_device_class;

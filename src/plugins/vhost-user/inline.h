@@ -316,34 +316,36 @@ vhost_user_need_event (u16 event_idx, u16 new_idx, u16 old_idx)
   return ((u16) (new_idx - event_idx - 1) < (u16) (new_idx - old_idx));
 }
 
-static_always_inline void
-vhost_user_send_call_event_idx (vlib_main_t * vm, vhost_user_vring_t * vq)
+/*
+ * Whether the driver wants to be notified of the buffers which have been given
+ * back to it since last_kick. As the used index moves without any lock, only
+ * the thread which moves it can call this, after a full barrier.
+ */
+static_always_inline u8
+vhost_user_need_call (vhost_user_intf_t *vui, vhost_user_vring_t *vq)
 {
-  u8 first_kick = vq->first_kick;
-  u16 event_idx = vhost_user_used_event_idx (vq);
-
-  vq->first_kick = 1;
-  if (vhost_user_need_event (event_idx, vq->last_used_idx, vq->last_kick) ||
-      PREDICT_FALSE (!first_kick))
-    {
-      vhost_user_kick (vm, vq);
-      vq->last_kick = event_idx;
-    }
-}
-
-static_always_inline void
-vhost_user_send_call_event_idx_packed (vlib_main_t * vm,
-				       vhost_user_vring_t * vq)
-{
-  u8 first_kick = vq->first_kick;
-  u16 off_wrap;
-  u16 event_idx;
+  u8 is_packed = vhost_user_is_packed_ring_supported (vui) != 0;
   u16 new_idx = vq->last_used_idx;
   u16 old_idx = vq->last_kick;
+  u16 event_idx;
 
-  if (PREDICT_TRUE (vq->avail_event->flags == VRING_EVENT_F_DESC))
+  if (!vhost_user_is_event_idx_supported (vui))
+    return is_packed ? vq->avail_event->flags != VRING_EVENT_F_DISABLE :
+		       !(vq->avail->flags & VRING_AVAIL_F_NO_INTERRUPT);
+
+  if (is_packed)
     {
-      CLIB_COMPILER_BARRIER ();
+      u16 flags = vq->avail_event->flags;
+      u16 off_wrap;
+
+      if (flags != VRING_EVENT_F_DESC)
+	return flags != VRING_EVENT_F_DISABLE;
+
+      /* last_kick can be more than a lap behind while packets are waiting */
+      if (vq->n_since_last_int)
+	return 1;
+
+      __atomic_thread_fence (__ATOMIC_ACQUIRE);
       off_wrap = vq->avail_event->off_wrap;
       event_idx = off_wrap & 0x7fff;
       if (vq->used_wrap_counter != (off_wrap >> 15))
@@ -351,30 +353,21 @@ vhost_user_send_call_event_idx_packed (vlib_main_t * vm,
 
       if (new_idx <= old_idx)
 	old_idx -= (vq->qsz_mask + 1);
-
-      vq->first_kick = 1;
-      vq->last_kick = event_idx;
-      if (vhost_user_need_event (event_idx, new_idx, old_idx) ||
-	  PREDICT_FALSE (!first_kick))
-	vhost_user_kick (vm, vq);
     }
   else
-    vhost_user_kick (vm, vq);
+    /* the driver does not maintain the flags of a split ring with event idx */
+    event_idx = vhost_user_used_event_idx (vq);
+
+  return !vq->first_kick || vhost_user_need_event (event_idx, new_idx, old_idx);
 }
 
+/* the driver was not notified of some buffers, it has to be next time */
 static_always_inline void
-vhost_user_send_call (vlib_main_t * vm, vhost_user_intf_t * vui,
-		      vhost_user_vring_t * vq)
+vhost_user_forget_last_kick (vhost_user_vring_t *vq)
 {
-  if (vhost_user_is_event_idx_supported (vui))
-    {
-      if (vhost_user_is_packed_ring_supported (vui))
-	vhost_user_send_call_event_idx_packed (vm, vq);
-      else
-	vhost_user_send_call_event_idx (vm, vq);
-    }
-  else
-    vhost_user_kick (vm, vq);
+  clib_spinlock_lock_if_init (&vq->int_lock);
+  vq->first_kick = 0;
+  clib_spinlock_unlock_if_init (&vq->int_lock);
 }
 
 static_always_inline void
@@ -382,8 +375,110 @@ vhost_user_reset_int (vlib_main_t *vm, vhost_user_vring_t *vq)
 {
   vhost_user_main_t *vum = &vhost_user_main;
 
+  vq->last_kick = vq->int_idx;
+  vq->first_kick = 1;
   vq->n_since_last_int = 0;
   vq->int_deadline = vlib_time_now (vm) + vum->coalesce_time;
+}
+
+/*
+ * Account for n_packets which have just been given back to the driver, and
+ * notify it when enough of them are waiting. The rest is up to
+ * vhost_user_send_pending_call ().
+ */
+static_always_inline void
+vhost_user_send_call (vlib_main_t *vm, vhost_user_intf_t *vui, vhost_user_vring_t *vq,
+		      u32 n_packets)
+{
+  vhost_user_main_t *vum = &vhost_user_main;
+  u8 kick = 0;
+
+  if (n_packets == 0)
+    return;
+
+  /*
+   * The driver enables the notifications, then looks for used buffers. We give
+   * used buffers back, then look whether the notifications are enabled. Without
+   * a full barrier on both sides, both can miss the update of the other.
+   */
+  __atomic_thread_fence (__ATOMIC_SEQ_CST);
+
+  clib_spinlock_lock_if_init (&vq->int_lock);
+  if (PREDICT_FALSE (vq->callfd_idx == ~0))
+    {
+      vq->n_since_last_int = 0;
+      vq->first_kick = 0;
+    }
+  else if (vhost_user_need_call (vui, vq))
+    {
+      vq->n_since_last_int += n_packets;
+      vq->int_idx = vq->last_used_idx;
+      if (vq->n_since_last_int > vum->coalesce_frames)
+	{
+	  vhost_user_reset_int (vm, vq);
+	  kick = 1;
+	}
+    }
+  else if (vhost_user_is_event_idx_supported (vui))
+    {
+      /* the driver has moved used_event past what was waiting, if anything */
+      vq->n_since_last_int = 0;
+      vq->last_kick = vq->last_used_idx;
+      vq->first_kick = 1;
+    }
+  clib_spinlock_unlock_if_init (&vq->int_lock);
+
+  if (kick)
+    vhost_user_kick (vm, vq);
+}
+
+/*
+ * Notify the driver of the packets which have been waiting for too long. Any
+ * thread can call it.
+ */
+static_always_inline void
+vhost_user_send_pending_call (vlib_main_t *vm, vhost_user_vring_t *vq, f64 now)
+{
+  u8 kick = 0;
+
+  if (vq->n_since_last_int == 0)
+    return;
+
+  clib_spinlock_lock_if_init (&vq->int_lock);
+  if (PREDICT_FALSE (vq->callfd_idx == ~0))
+    {
+      vq->n_since_last_int = 0;
+      vq->first_kick = 0;
+    }
+  else if (vq->n_since_last_int && now >= vq->int_deadline)
+    {
+      vhost_user_reset_int (vm, vq);
+      kick = 1;
+    }
+  clib_spinlock_unlock_if_init (&vq->int_lock);
+
+  if (kick)
+    vhost_user_kick (vm, vq);
+}
+
+/*
+ * Ask the driver to notify us of the next available buffer. With event idx, the
+ * driver of a split ring looks at avail_event and ignores the flags. Returns
+ * whether there are available buffers already, the driver does not notify us of
+ * those.
+ */
+static_always_inline u8
+vhost_user_update_avail_event (vhost_user_intf_t *vui, vhost_user_vring_t *vq)
+{
+  volatile u16 *avail_event = (u16 *) &vq->used->ring[vq->qsz_mask + 1];
+
+  *avail_event = vq->last_avail_idx;
+  /* it takes the place of a ring element, but is smaller */
+  if (PREDICT_FALSE (vq->log_used))
+    vhost_user_log_dirty_pages_2 (vui, vq->log_guest_addr + ((u8 *) avail_event - (u8 *) vq->used),
+				  sizeof (*avail_event));
+  __atomic_thread_fence (__ATOMIC_SEQ_CST);
+  return *(volatile u16 *) &vq->avail->idx != vq->last_avail_idx;
 }
 
 static_always_inline u8

@@ -319,22 +319,7 @@ vhost_user_mark_desc_available (vlib_main_t * vm, vhost_user_intf_t * vui,
     }
 
   /* interrupt (call) handling */
-  if ((rxvq->callfd_idx != ~0) &&
-      (rxvq->avail_event->flags != VRING_EVENT_F_DISABLE))
-    {
-      vhost_user_main_t *vum = &vhost_user_main;
-
-      clib_spinlock_lock_if_init (&rxvq->int_lock);
-      rxvq->n_since_last_int += frame->n_vectors - n_left;
-      if (rxvq->n_since_last_int > vum->coalesce_frames)
-	{
-	  vhost_user_reset_int (vm, rxvq);
-	  clib_spinlock_unlock_if_init (&rxvq->int_lock);
-	  vhost_user_send_call (vm, vui, rxvq);
-	}
-      else
-	clib_spinlock_unlock_if_init (&rxvq->int_lock);
-    }
+  vhost_user_send_call (vm, vui, rxvq, frame->n_vectors - n_left);
 }
 
 static_always_inline void
@@ -1045,20 +1030,7 @@ done:
     }
 
   /* interrupt (call) handling */
-  if ((rxvq->callfd_idx != ~0) &&
-      !(rxvq->avail->flags & VRING_AVAIL_F_NO_INTERRUPT))
-    {
-      clib_spinlock_lock_if_init (&rxvq->int_lock);
-      rxvq->n_since_last_int += frame->n_vectors - n_left;
-      if (rxvq->n_since_last_int > vum->coalesce_frames)
-	{
-	  vhost_user_reset_int (vm, rxvq);
-	  clib_spinlock_unlock_if_init (&rxvq->int_lock);
-	  vhost_user_send_call (vm, vui, rxvq);
-	}
-      else
-	clib_spinlock_unlock_if_init (&rxvq->int_lock);
-    }
+  vhost_user_send_call (vm, vui, rxvq, frame->n_vectors - n_left);
 
   rxvq->n_packets += frame->n_vectors - n_left;
   rxvq->n_drops += n_left;
@@ -1147,6 +1119,7 @@ vhost_user_interface_rx_mode_change (vnet_main_t * vnm, u32 hw_if_index,
 
   txvq->mode = mode;
   vhost_user_set_operation_mode (vui, txvq);
+  vhost_user_schedule_input (vui, txvq);
 
   return 0;
 }

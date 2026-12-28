@@ -197,6 +197,24 @@ vhost_user_rx_thread_placement (vhost_user_intf_t * vui, u32 qid)
   vnet_hw_if_update_runtime_data (vnm, vui->hw_if_index);
 }
 
+/*
+ * Have the input node look at a queue which is not polled. The driver does not
+ * notify us of the buffers it has made available before we have asked it to.
+ * This goes through the kick of the driver, as the mode of the queue may not be
+ * in effect yet.
+ */
+void
+vhost_user_schedule_input (vhost_user_intf_t *vui, vhost_user_vring_t *txvq)
+{
+  u64 x = 1;
+
+  if (txvq->mode == VNET_HW_IF_RX_MODE_POLLING || txvq->kickfd_idx == ~0)
+    return;
+
+  if (write (UNIX_GET_FD (txvq->kickfd_idx), &x, sizeof (x)) != sizeof (x))
+    vu_log_warn (vui, "unable to schedule queue %d (errno %d)", txvq->qid, errno);
+}
+
 /** @brief Returns whether at least one TX and one RX vring are enabled */
 static_always_inline int
 vhost_user_intf_ready (vhost_user_intf_t * vui)
@@ -224,6 +242,10 @@ vhost_user_update_iface_state (vhost_user_intf_t * vui)
 	  vnet_get_main (), vui->hw_if_index, is_ready ? VNET_HW_INTERFACE_FLAG_LINK_UP : 0));
       vui->is_ready = is_ready;
     }
+
+  if (is_ready)
+    for (int i = 1; i < vui->num_qid; i += 2)
+      vhost_user_schedule_input (vui, &vui->vrings[i]);
 }
 
 static clib_error_t *
@@ -439,6 +461,8 @@ vhost_user_vring_sizes (vhost_user_intf_t *vui, vhost_user_vring_t *vq, uword *d
 			uword *used_sz, uword *avail_sz)
 {
   uword n = vq->qsz_mask + 1;
+  /* avail_event and used_event come after the rings */
+  uword event_sz = vhost_user_is_event_idx_supported (vui) ? sizeof (u16) : 0;
 
   if (vhost_user_is_packed_ring_supported (vui))
     {
@@ -448,8 +472,9 @@ vhost_user_vring_sizes (vhost_user_intf_t *vui, vhost_user_vring_t *vq, uword *d
   else
     {
       *desc_sz = n * sizeof (vnet_virtio_vring_desc_t);
-      *used_sz = sizeof (vnet_virtio_vring_used_t) + n * sizeof (vnet_virtio_vring_used_elem_t);
-      *avail_sz = sizeof (vnet_virtio_vring_avail_t) + n * sizeof (u16);
+      *used_sz =
+	sizeof (vnet_virtio_vring_used_t) + n * sizeof (vnet_virtio_vring_used_elem_t) + event_sz;
+      *avail_sz = sizeof (vnet_virtio_vring_avail_t) + n * sizeof (u16) + event_sz;
     }
 }
 
@@ -929,6 +954,7 @@ vhost_user_socket_read (clib_file_t * uf)
 	  vui->vrings[msg.state.index].last_used_idx = vui->vrings[msg.state.index].last_avail_idx =
 	    vui->vrings[msg.state.index].used->idx;
 	  vui->vrings[msg.state.index].last_kick = vui->vrings[msg.state.index].last_used_idx;
+	  vui->vrings[msg.state.index].first_kick = 0;
 	}
 
       /* tell driver that we want interrupts or not */
@@ -1105,6 +1131,7 @@ vhost_user_socket_read (clib_file_t * uf)
 	    vui->vrings[msg.state.index].last_avail_idx;
 	  vui->vrings[msg.state.index].last_kick =
 	    vui->vrings[msg.state.index].last_used_idx;
+	  vui->vrings[msg.state.index].first_kick = 0;
 	  vui->vrings[msg.state.index].used_wrap_counter =
 	    vui->vrings[msg.state.index].avail_wrap_counter;
 
@@ -1467,25 +1494,13 @@ vhost_user_send_interrupt_process (vlib_main_t * vm,
 	      next_timeout = timeout;
 	      FOR_ALL_VHOST_RX_TXQ (qid, vui)
 	      {
-		u32 is_rxq = (qid & 1) == 0;
 		vhost_user_vring_t *vq = &vui->vrings[qid];
 
 		if (vq->started == 0)
 		  continue;
-		if (is_rxq)
-		  clib_spinlock_lock_if_init (&vq->int_lock);
+		vhost_user_send_pending_call (vm, vq, now);
 		if (vq->n_since_last_int)
-		  {
-		    if (now >= vq->int_deadline)
-		      {
-			vhost_user_reset_int (vm, vq);
-			clib_spinlock_unlock_if_init (&vq->int_lock);
-			vhost_user_send_call (vm, vui, vq);
-		      }
-		    else
-		      next_timeout = vq->int_deadline - now;
-		  }
-		clib_spinlock_unlock_if_init (&vq->int_lock);
+		  next_timeout = vq->int_deadline - now;
 
 		if ((next_timeout < timeout) && (next_timeout > 0.0))
 		  timeout = next_timeout;
