@@ -46,10 +46,26 @@ Prerequisites
 
 * A PF bound to the Linux QAT driver with VFs created
   (``echo <n> > /sys/bus/pci/devices/<pf address>/sriov_numvfs``).
-* The VFs bound to ``vfio-pci``.
-* At least one ring pair of the VF configured for the symmetric crypto service
-  (see "PF service configuration" below). Without it attach fails with ``no ring
-  pair is configured for symmetric crypto``.
+* The VFs bound to ``vfio-pci``. VPP binds them when the device has
+  ``bind: vfio-pci`` in the YAML configuration (see below).
+* On gen2 devices, ``vfio-pci`` loaded with ``disable_denylist=1``. By default
+  ``vfio-pci`` refuses the gen2 QAT devices, so binding them fails (``exists in
+  vfio-pci device denylist`` in the kernel log) and attach fails with ``device
+  not bound to 'vfio-pci'``. The parameter can't be changed while the module is
+  loaded:
+
+  .. code-block:: console
+
+     $ sudo modprobe -r vfio_pci
+     $ sudo modprobe vfio_pci disable_denylist=1
+
+  To make it persistent, add ``options vfio_pci disable_denylist=1`` to a file
+  in ``/etc/modprobe.d``.
+* On gen4 devices, at least one ring pair of the VF configured for the
+  symmetric crypto service (see "PF service configuration" below). Without it
+  attach fails with ``no ring pair is configured for symmetric crypto``. On gen2
+  devices the ring services are fixed and every VF has two ring pairs for
+  symmetric crypto.
 
 .. note::
 
@@ -66,25 +82,32 @@ Prerequisites
 Configuration
 =============
 
-Bind the VFs to ``vfio-pci`` and attach them to VPP, either with ``device
-attach pci/<vf address> driver qat`` or in the startup config:
+Sample YAML startup configuration:
+
+.. code-block:: yaml
+
+   devices:
+     pci/<vf address>:
+       bind: vfio-pci
+       driver: qat
+
+At runtime, with the VF already bound to ``vfio-pci``:
 
 .. code-block:: text
 
-   devices {
-     dev pci/<vf address> { driver qat }
-   }
+   vpp# device attach pci/<vf address> driver qat
 
-The queue options of the framework (``num-crypto-queues``,
-``crypto-queue-size``, ``crypto-queue <n> { size <n> threads <list> }``) are
-described in :ref:`dev_crypto`.
+The ``crypto`` section of a device sets its queues: ``num-queues``,
+``queue-size`` and ``queues``, the settings of each queue keyed by the queue id
+(``size`` and ``threads``). The queue options of the framework are described in
+:ref:`dev_crypto`.
 
 Thread to queue assignment
 --------------------------
 
 All VFs of the same QAT generation serve one crypto engine (``qat-gen2-sym`` or
 ``qat-gen4-sym``), and the queues of all of them are assigned to the VPP
-threads together. A device uses its first ``num-crypto-queues`` queues, by
+threads together. A device uses its first ``num-queues`` queues, by
 default as many as there are threads, up to the number of its symmetric
 crypto ring pairs.
 
@@ -99,26 +122,32 @@ The throughput limit is per PF, so a thread which should use more than one PF
 needs queues of VFs of different PFs. For example, with two VFs of different
 PFs and four threads:
 
-.. code-block:: text
+.. code-block:: yaml
 
-   devices {
-     dev pci/<vf of pf 0> {
-       driver qat
-       crypto-queue 0 { threads 0 }
-       crypto-queue 1 { threads 1 }
-     }
-     dev pci/<vf of pf 1> {
-       driver qat
-       crypto-queue 0 { threads 2 }
-       crypto-queue 1 { threads 3 }
-     }
-   }
+   devices:
+     pci/<vf of pf 0>:
+       bind: vfio-pci
+       driver: qat
+       crypto:
+         queues:
+           0: { threads: "0" }
+           1: { threads: "1" }
+     pci/<vf of pf 1>:
+       bind: vfio-pci
+       driver: qat
+       crypto:
+         queues:
+           0: { threads: "2" }
+           1: { threads: "3" }
 
-Without the ``crypto-queue`` settings the same queues are spread over the
+Without the ``queues`` settings the same queues are spread over the
 threads automatically. ``show device`` shows the threads of each queue.
 
 PF service configuration
 ------------------------
+
+This section applies to gen4 devices only. Gen2 PFs have no ``qat`` directory
+in sysfs, their ring services are fixed.
 
 The services of a PF are set by the kernel driver through
 ``/sys/bus/pci/devices/<pf address>/qat/cfg_services``. With the common
@@ -235,8 +264,8 @@ Debugging
   request ring of a queue, ``count`` limits the number of entries.
 * ``show device driver qat session <crypto-context-index>`` shows the hardware
   session built for a crypto context.
-* Raise the log level with ``logging { class qat { level debug } class dev {
-  level debug } }``.
+* Raise the log level in the YAML configuration with ``logging: { class: { qat:
+  { level: debug }, dev: { level: debug } } }``.
 * Typical errors: ``no response from PF`` and ``PF did not acknowledge``
   (mailbox problem, check that the PF driver is loaded and the VF is enabled),
   ``mailbox busy``, ``PF is restarting``, ``PF reported a fatal error``,
