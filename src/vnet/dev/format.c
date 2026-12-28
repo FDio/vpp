@@ -183,6 +183,30 @@ vnet_dev_styled_block (u8 *s, u32 start, u32 indent, styled_text_t *st, char *ti
   return format_newline (s, indent + 2);
 }
 
+/* as vnet_dev_styled_block () followed by vnet_dev_styled_format_in_process (),
+ * but the block is left out when the styled function adds no text */
+static u8 *
+vnet_dev_styled_block_in_process (u8 *s, u32 start, u32 indent, styled_text_t *st, char *title,
+				  vnet_dev_format_args_t *a, vnet_dev_t *dev,
+				  styled_format_fn_t *fn, ...)
+{
+  styled_text_t block = vnet_dev_styled_text (a);
+  va_list va;
+
+  va_start (va, fn);
+  vnet_dev_styled_add_in_process (&block, dev, fn, &va);
+  va_end (va);
+
+  if (vec_len (block.string))
+    {
+      s = vnet_dev_styled_block (s, start, indent, st, title);
+      s = format (s, "%U", format_styled_text, &block);
+    }
+
+  styled_text_free (&block);
+  return s;
+}
+
 /* %U with vnet_dev_format_args_t *, a format string and its arguments */
 u8 *
 format_vnet_dev_value (u8 *s, va_list *args)
@@ -578,15 +602,13 @@ format_vnet_dev_port_info (u8 *s, va_list *args)
 	styled_text_add (&st, "not assigned");
     }
 
-  if (a->status && (port->port_ops.styled_format_status || port->port_ops.format_status))
+  if (a->status && port->port_ops.styled_format_status)
+    s = vnet_dev_styled_block_in_process (s, start, indent, &st, "Device Specific Port Status", a,
+					  port->dev, port->port_ops.styled_format_status, a, port);
+  else if (a->status && port->port_ops.format_status)
     {
       s = vnet_dev_styled_block (s, start, indent, &st, "Device Specific Port Status");
-
-      if (port->port_ops.styled_format_status)
-	s = vnet_dev_styled_format_in_process (s, a, port->dev, port->port_ops.styled_format_status,
-					       a, port);
-      else
-	s = vnet_dev_format_in_process (s, port->dev, "%U", port->port_ops.format_status, a, port);
+      s = vnet_dev_format_in_process (s, port->dev, "%U", port->port_ops.format_status, a, port);
     }
 
   if (a->rss)
