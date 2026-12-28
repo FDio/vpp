@@ -1608,9 +1608,17 @@ fill_buffer_offload_flags (vlib_main_t *vm, u32 next_index, u32 *buffers,
 	}
       else if (l4_proto == IP_PROTOCOL_UDP)
 	{
-	  if (buffer_oflags & VNET_BUFFER_OFFLOAD_F_UDP_CKSUM ||
+	  if (buffer_oflags & VNET_BUFFER_OFFLOAD_F_UDP_CKSUM || gso_enabled ||
 	      csum_offload_enabled)
 	    oflags |= VNET_BUFFER_OFFLOAD_F_UDP_CKSUM;
+
+	  /* only set GSO flag for chained buffers */
+	  if (gso_enabled && (b0->flags & VLIB_BUFFER_NEXT_PRESENT))
+	    {
+	      b0->flags |= VNET_BUFFER_F_GSO;
+	      vnet_buffer2 (b0)->gso_l4_hdr_sz = sizeof (udp_header_t);
+	      vnet_buffer2 (b0)->gso_size = gso_size;
+	    }
 	}
 
       if (oflags)
