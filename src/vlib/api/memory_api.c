@@ -177,7 +177,7 @@ vl_api_memclnt_create_t_handler (vl_api_memclnt_create_t * mp)
   regp->vl_api_registration_pool_index = regpp - am->vl_clients;
   regp->vlib_rp = am->vlib_rp;
   regp->shmem_hdr = am->shmem_hdr;
-  regp->clib_file_index = am->shmem_hdr->clib_file_index;
+  regp->clib_file_index = am->shmem_hdr ? am->shmem_hdr->clib_file_index : VL_API_INVALID_FI;
 
   /* the client sends the pointer as it is */
   q = regp->vl_input_queue = (svm_queue_t *) (uword) clib_host_to_net_u64 (mp->input_queue);
@@ -256,7 +256,7 @@ vl_api_memclnt_create_v2_t_handler (vl_api_memclnt_create_v2_t *mp)
   regp->vl_api_registration_pool_index = regpp - am->vl_clients;
   regp->vlib_rp = am->vlib_rp;
   regp->shmem_hdr = am->shmem_hdr;
-  regp->clib_file_index = am->shmem_hdr->clib_file_index;
+  regp->clib_file_index = am->shmem_hdr ? am->shmem_hdr->clib_file_index : VL_API_INVALID_FI;
 
   /* the client sends the pointer as it is */
   q = regp->vl_input_queue = (svm_queue_t *) (uword) clib_host_to_net_u64 (mp->input_queue);
