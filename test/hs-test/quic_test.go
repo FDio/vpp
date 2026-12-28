@@ -9,12 +9,15 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	. "fd.io/hs-test/infra"
 	. "github.com/onsi/gomega"
 	"github.com/quic-go/quic-go"
+	"github.com/quic-go/quic-go/qlog"
+	"github.com/quic-go/quic-go/qlogwriter"
 )
 
 func init() {
@@ -28,7 +31,8 @@ func init() {
 		QuicPeerCertCloseTest, QuicServerNameTest)
 	RegisterQuicMWTests(QuicCpsMWTest, QuicEngineObjectCountMigrationMWTest)
 	RegisterNoTopoSuite("NoTopoSuiteQuic", QuicFailedHandshakeTest, QuicCryptoContextTest, QuicRxDatagramSizeTest,
-		QuicEngineObjectCountTest, QuicConnectFailureTest, QuicStreamCloseTest, QuicStreamResetCloseTest)
+		QuicEngineObjectCountTest, QuicConnectFailureTest, QuicStreamCloseTest, QuicStreamResetCloseTest,
+		QuicStatelessResetCleanupTest)
 	RegisterNoTopoMWTests(QuicEngineObjectCountMWTest, QuicAcceptTimeoutMWTest, QuicConnectFailureMWTest,
 		QuicHandshakeTimeoutMWTest, QuicIdleTimeoutMWTest, QuicMigratedHandshakeDetachMWTest)
 }
@@ -882,6 +886,127 @@ type quicTestUDPSocket interface {
 	net.PacketConn
 	SetReadBuffer(int) error
 	SetWriteBuffer(int) error
+}
+
+type quicReplayPacketConn struct {
+	quicTestUDPSocket
+	packet chan []byte
+}
+
+func (c *quicReplayPacketConn) WriteTo(p []byte, addr net.Addr) (int, error) {
+	n, err := c.quicTestUDPSocket.WriteTo(p, addr)
+	// Capture a short-header datagram large enough for a stateless reset reply.
+	if err == nil && len(p) >= 128 && p[0]&0x80 == 0 {
+		select {
+		case c.packet <- bytes.Clone(p):
+		default:
+		}
+	}
+	return n, err
+}
+
+func QuicStatelessResetCleanupTest(s *NoTopoSuite) {
+	vpp := s.Containers.Vpp.VppInstance
+	address := net.JoinHostPort(s.VppAddr(), s.Ports.Http)
+	AssertContains(vpp.Vppctl("test tls server echo alpn-proto1 3 uri quic://"+address), "server started")
+	checkCleanup := quicCleanupCheck(5*time.Second, vpp)
+	listenerSessions := vpp.Vppctl("show session")
+	sessions := func() string { return vpp.Vppctl("show session") }
+	resetsSent := func() uint64 {
+		return quicStatTotal(vpp.Vppctl("show quic stats"), "TX stateless resets enqueued")
+	}
+
+	remote, err := net.ResolveUDPAddr("udp4", address)
+	AssertNil(err)
+	socket, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(s.HostAddr())})
+	AssertNil(err)
+	defer socket.Close()
+	peer := &quicReplayPacketConn{quicTestUDPSocket: socket, packet: make(chan []byte, 1)}
+	transport := &quic.Transport{Conn: peer}
+	defer transport.Close()
+	var tokenMu sync.Mutex
+	tokens := make(map[quic.ConnectionID][16]byte)
+	handshakeConfirmed := make(chan struct{})
+	trace := http3TraceFunc(func(event qlogwriter.Event) {
+		tokenMu.Lock()
+		defer tokenMu.Unlock()
+		switch e := event.(type) {
+		case qlog.ConnectionStateUpdated:
+			if e.State == qlog.ConnectionStateHandshakeConfirmed {
+				close(handshakeConfirmed)
+			}
+		case qlog.ParametersSet:
+			if e.Initiator == qlog.InitiatorRemote && e.StatelessResetToken != nil {
+				tokens[e.InitialSourceConnectionID] = *e.StatelessResetToken
+			}
+		case qlog.PacketReceived:
+			for _, frame := range e.Frames {
+				if f, ok := frame.Frame.(*qlog.NewConnectionIDFrame); ok {
+					tokens[f.ConnectionID] = f.StatelessResetToken
+				}
+			}
+		}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), defaultHttpTimeout)
+	defer cancel()
+	conn, err := transport.Dial(ctx, remote,
+		&tls.Config{InsecureSkipVerify: true, NextProtos: []string{"h3"}},
+		&quic.Config{Versions: []quic.Version{quic.Version1}, DisablePathMTUDiscovery: true,
+			Tracer: func(context.Context, bool, quic.ConnectionID) qlogwriter.Trace { return trace }})
+	AssertNil(err)
+	defer conn.CloseWithError(0, "test complete")
+	// Confirmation discards the handshake keys, so the payload starts in a short-header datagram.
+	Eventually(handshakeConfirmed, defaultHttpTimeout).Should(BeClosed(), "QUIC handshake confirmation")
+	stream, err := conn.OpenStream()
+	AssertNil(err)
+	AssertNil(stream.SetDeadline(time.Now().Add(defaultHttpTimeout)))
+	payload := bytes.Repeat([]byte("stateless reset replay"), 16)
+	_, err = stream.Write(payload)
+	AssertNil(err)
+	AssertNil(stream.Close())
+	echo, err := io.ReadAll(stream)
+	AssertNil(err)
+	AssertEqual(payload, echo)
+	var packet []byte
+	Eventually(peer.packet, defaultHttpTimeout).Should(Receive(&packet))
+
+	AssertNil(conn.CloseWithError(0, "test complete"))
+	checkCleanup()
+	Eventually(sessions, 5*time.Second, 100*time.Millisecond).Should(Equal(listenerSessions))
+	AssertNil(transport.Close())
+
+	// A short header carries the destination CID immediately after its first byte.
+	// Use the token VPP advertised for that CID, which can change after the handshake.
+	var expectedToken [16]byte
+	cidLength := 0
+	tokenMu.Lock()
+	for id, token := range tokens {
+		if id.Len() > cidLength && bytes.HasPrefix(packet[1:], id.Bytes()) {
+			cidLength = id.Len()
+			expectedToken = token
+		}
+	}
+	tokenMu.Unlock()
+	Expect(cidLength).To(BeNumerically(">", 0), "stateless reset token for the replayed destination CID")
+
+	// Replay from the original UDP address after the old connection has retired.
+	before := resetsSent()
+	n, err := socket.WriteToUDP(packet, remote)
+	AssertNil(err)
+	AssertEqual(len(packet), n)
+	AssertNil(socket.SetReadDeadline(time.Now().Add(defaultHttpTimeout)))
+	reply := make([]byte, len(packet))
+	for {
+		n, from, err := socket.ReadFromUDP(reply)
+		AssertNil(err, "waiting for the stateless reset matching the replayed destination CID")
+		if from.String() == remote.String() && n >= 21 && n < len(packet) && reply[0]&0xc0 == 0x40 &&
+			bytes.HasSuffix(reply[:n], expectedToken[:]) {
+			break
+		}
+	}
+	AssertEqual(before+1, resetsSent())
+	checkCleanup()
+	Eventually(sessions, 5*time.Second, 100*time.Millisecond).Should(Equal(listenerSessions))
 }
 
 // A client half-open migrates with its connection to the worker that owns the

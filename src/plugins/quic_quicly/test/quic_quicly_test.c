@@ -6,6 +6,7 @@
 #include <quic_quicly/quic_quicly_crypto.h>
 #include <quic/quic_timer.h>
 #include <vnet/session/application.h>
+#include <vnet/session/session_lookup.h>
 #include <vnet/udp/udp.h>
 #include <vpp/app/version.h>
 
@@ -787,6 +788,87 @@ done:
 }
 
 static int
+quicly_test_reset_rx_lookup (vlib_main_t *vm, const quic_engine_vft_t *engine,
+			     session_t *udp_session, quic_ctx_t *ctx,
+			     const quicly_cid_t *retired_cid)
+{
+  transport_connection_t *tc = session_get_transport (udp_session);
+  transport_connection_t listener_tc;
+  session_t *listener = NULL, *replacement = NULL;
+  session_worker_t *sw = session_main_get_worker (udp_session->thread_index);
+  session_evt_elt_t *head, *evt;
+  u8 late_packet[64] = { QUICLY_QUIC_BIT };
+  session_dgram_hdr_t hdr = { .data_length = sizeof (late_packet) };
+  bool listener_lookup = false, connection_lookup = false;
+  int res = 0;
+
+  tc->lcl_ip.ip4.as_u32 = clib_host_to_net_u32 (0xc0000201);
+  tc->lcl_port = clib_host_to_net_u16 (4433);
+  tc->s_index = udp_session->session_index;
+  QUICLY_TEST (!session_lookup_safe4 (tc->fib_index, &tc->lcl_ip.ip4, &tc->rmt_ip.ip4, tc->lcl_port,
+				      tc->rmt_port, TRANSPORT_PROTO_UDP, NULL),
+	       "test UDP tuple is unused");
+
+  listener = listen_session_alloc (0, udp_session->session_type);
+  listener_tc = *tc;
+  ip46_address_reset (&listener_tc.rmt_ip);
+  listener_tc.rmt_port = 0;
+  QUICLY_TEST (!session_lookup_add_connection (&listener_tc, session_handle (listener)),
+	       "UDP listener is registered");
+  listener_lookup = true;
+  QUICLY_TEST (!session_lookup_add_connection (tc, session_handle (udp_session)),
+	       "temporary UDP session owns the tuple");
+  connection_lookup = true;
+
+  udp_session->session_state = SESSION_STATE_READY;
+  udp_session->flags &= ~SESSION_F_APP_CLOSED;
+  ctx->conn_state = QUIC_CONN_STATE_OPENED;
+  ctx->opaque = QUIC_QUICLY_RX_STATE_ACCEPT;
+  clib_memcpy_fast (late_packet + 1, retired_cid->cid, retired_cid->len);
+  QUICLY_TEST (svm_fifo_enqueue (udp_session->rx_fifo, sizeof (hdr), (u8 *) &hdr) == sizeof (hdr) &&
+		 svm_fifo_enqueue (udp_session->rx_fifo, sizeof (late_packet), late_packet) ==
+		   sizeof (late_packet),
+	       "late datagram for the retired connection is queued");
+  /* Keep the reset queued while checking where a fresh Initial is routed. */
+  svm_fifo_set_event (udp_session->tx_fifo);
+  QUICLY_TEST (engine->udp_session_rx_packets (udp_session) == -1 &&
+		 udp_session->session_state == SESSION_STATE_CLOSING &&
+		 svm_fifo_max_dequeue (udp_session->tx_fifo) > sizeof (hdr),
+	       "temporary UDP session closes with a reset still queued");
+  QUICLY_TEST (session_lookup_safe4 (tc->fib_index, &tc->lcl_ip.ip4, &tc->rmt_ip.ip4, tc->lcl_port,
+				     tc->rmt_port, TRANSPORT_PROTO_UDP, NULL) == listener,
+	       "same-tuple datagrams reach the listener while the reset drains");
+
+  replacement = session_alloc (udp_session->thread_index);
+  QUICLY_TEST (!session_lookup_add_connection (tc, session_handle (replacement)) &&
+		 !session_lookup_del_session (udp_session) &&
+		 session_lookup_safe4 (tc->fib_index, &tc->lcl_ip.ip4, &tc->rmt_ip.ip4,
+				       tc->lcl_port, tc->rmt_port, TRANSPORT_PROTO_UDP,
+				       NULL) == replacement,
+	       "old UDP cleanup preserves the replacement session lookup");
+
+done:
+  /* Discard this fixture's close event from the shared test worker queue. */
+  head = clib_llist_elt (sw->event_elts, sw->ctrl_head);
+  evt = clib_llist_prev (sw->event_elts, evt_list, head);
+  if (evt != head && evt->evt.event_type == SESSION_CTRL_EVT_CLOSE &&
+      evt->evt.session_handle == session_handle (udp_session))
+    {
+      clib_llist_remove (sw->event_elts, evt_list, evt);
+      clib_llist_put (sw->event_elts, evt);
+    }
+  if (connection_lookup)
+    session_lookup_del_connection (tc);
+  if (listener_lookup)
+    session_lookup_del_connection (&listener_tc);
+  if (replacement)
+    session_free (replacement);
+  if (listener)
+    listen_session_free (listener);
+  return res;
+}
+
+static int
 quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_engine_vft_t *engine)
 {
   fifo_segment_main_t fsm = {};
@@ -1096,6 +1178,7 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
   app_session->connection_index = ctx_index;
   const u64 app_error_code = 0x123;
   const size_t reset_lengths[] = { sizeof (reset), QUICLY_STATELESS_RESET_PACKET_MIN_LEN };
+  quicly_cid_t retired_cid = {};
   void *conn_data = (void *) (((u64) thread_index << 32) | ctx_index);
   for (u32 i = 0; i < ARRAY_LEN (reset_lengths); i++)
     {
@@ -1132,6 +1215,7 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
 	  const quicly_cid_t *local_cid = &ready_conn->local.cid_set.cids[0].cid;
 	  QUICLY_TEST (local_cid->len && local_cid->len < token_offset,
 		       "issued local CID fits before the reset token");
+	  retired_cid = *local_cid;
 	  clib_memcpy_fast (ready_reset + 1, local_cid->cid, local_cid->len);
 	  const quicly_cid_plaintext_t *master_id = quicly_get_master_id (ctx->conn);
 	  offset = 0;
@@ -1203,6 +1287,8 @@ quicly_test_retired_rx (vlib_main_t *vm, quic_quicly_main_t *qqm, const quic_eng
       QUICLY_TEST (wc->stats.counters[QUIC_STAT_RX_INITIAL_REJECTED] == initial_rejects,
 		   "only the supported-version Initial counts as an Initial reject");
     }
+
+  res = quicly_test_reset_rx_lookup (vm, engine, us, ctx, &retired_cid);
 
 done:
   vec_free (qqm->rx_packets[thread_index]);

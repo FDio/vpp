@@ -11,6 +11,7 @@
 #include <quic_quicly/quic_quicly_crypto.h>
 #include <vnet/session/application.h>
 #include <vnet/session/session.h>
+#include <vnet/session/session_lookup.h>
 
 quic_quicly_main_t quic_quicly_main;
 quic_plugin_methods_t quic_mvt;
@@ -1345,7 +1346,7 @@ quic_quicly_connection_migrate_rpc (quic_ctx_t *ctx)
   session_migrate_accept (udp_session);
 }
 
-static void
+static bool
 quic_quicly_stateless_reset (session_handle_t udp_session_handle, quic_quicly_rx_packet_ctx_t *pctx)
 {
   /* short header packet; potentially a dead connection. No need to check the
@@ -1364,14 +1365,12 @@ quic_quicly_stateless_reset (session_handle_t udp_session_handle, quic_quicly_rx
   u8 *payload = qqm->tx_bufs[udp_session->thread_index];
   size_t payload_len =
     quicly_send_stateless_reset (quicly_ctx, pctx->packet.cid.dest.encrypted.base, payload);
-  if (payload_len == 0)
-    return;
+  if (payload_len == 0 || quic_quicly_enqueue_dgram (udp_session, payload, payload_len))
+    return false;
 
-  if (!quic_quicly_enqueue_dgram (udp_session, payload, payload_len))
-    {
-      quic_stat_add (qqm->qm, QUIC_STAT_TX_STATELESS_RESET, 1);
-      quic_quicly_set_udp_tx_evt (udp_session);
-    }
+  quic_stat_add (qqm->qm, QUIC_STAT_TX_STATELESS_RESET, 1);
+  quic_quicly_set_udp_tx_evt (udp_session);
+  return true;
 }
 
 static_always_inline quic_ctx_t *
@@ -2349,6 +2348,7 @@ quic_quicly_udp_session_rx_packets (session_t *us)
   u32 opaque = us->opaque;
   quicly_context_t *quicly_ctx;
   session_dgram_pre_hdr_t ph; /* only pre-header dgram because the session is connected */
+  bool close_after_reset = false;
 
   ASSERT (thread_index == vlib_get_thread_index ());
 
@@ -2426,7 +2426,8 @@ rx_start:
 	    break;
 	  if (!ctx->conn || !quic_quicly_match_stateless_reset (ctx->conn, &packet_ctx->packet))
 	    {
-	      quic_quicly_stateless_reset (udp_session_handle, packet_ctx);
+	      if (quic_quicly_stateless_reset (udp_session_handle, packet_ctx) && !ctx->conn)
+		close_after_reset = true;
 	      break;
 	    }
 	  wc->stats.counters[QUIC_STAT_RX_PACKETS]++;
@@ -2462,6 +2463,20 @@ send:
     goto retired;
   if (left_deq >= SESSION_CONN_HDR_LEN)
     goto rx_start;
+
+  /* Give queued Initials a chance to connect, then let the listener receive
+   * new datagrams while the old UDP session drains its reset. */
+  if (PREDICT_FALSE (close_after_reset && !ctx->conn))
+    {
+      tc = session_get_transport (us);
+      if ((tc->flags & TRANSPORT_CONNECTION_F_NO_LOOKUP) || !session_lookup_del_connection (tc))
+	{
+	  /* Cleanup must leave any replacement session's lookup entry intact. */
+	  tc->flags |= TRANSPORT_CONNECTION_F_NO_LOOKUP;
+	  quic_quicly_connection_delete (ctx);
+	  goto retired;
+	}
+    }
 
   svm_fifo_dequeue_drop (rx_fifo, fifo_offset);
 
