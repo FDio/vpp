@@ -1677,3 +1677,120 @@ ice_aq_dis_txq (vlib_main_t *vm, vnet_dev_tx_queue_t *txq)
 
   return rv;
 }
+
+/* IEEE 802.3 requires RS-544 FEC on every PAM4 PMD, the firmware does not
+ * report it as a separate capability */
+static int
+ice_pmds_have_pam4 (u128 pmds)
+{
+  for (u32 i = 1; i < VNET_DEV_ETH_LINK_N_PMD; i++)
+    if ((pmds & ((u128) 1 << i)) &&
+	vnet_dev_eth_link_pmd_modulation (i) == VNET_DEV_ETH_LINK_MODULATION_PAM4)
+      return 1;
+  return 0;
+}
+
+vnet_dev_rv_t
+ice_port_get_eth_link_info (vlib_main_t *vm, vnet_dev_port_t *port, void *p)
+{
+  vnet_dev_eth_link_info_t *li = p;
+  vnet_dev_t *dev = port->dev;
+  ice_dev_t *id = vnet_dev_get_data (dev);
+  ice_port_t *ip = vnet_dev_get_port_data (port);
+  ice_aqc_get_phy_caps_data_t caps = {};
+  ice_aqc_link_status_t ls = {};
+  ice_aq_desc_t d = {
+    .opcode = ICE_AQC_OP_GET_LINK_STATUS,
+    .params.link_status.lport_num = ip->lport,
+  };
+  vnet_dev_rv_t rv;
+
+  rv = ice_aq_send (vm, dev, &d, &ls, id->config.aqc_link_status_size, 0.5);
+  if (rv)
+    return rv;
+
+  /* the PHY type is the configured one while the link is down */
+  if (ls.link_info.link_up)
+    ice_phy_types_to_eth_link (ls.phy_type_low, ls.phy_type_high, 0, 0, li);
+
+  /* only the larger link status reports the link partner PHY types and FEC */
+  if (id->config.aqc_link_status_size == ICE_AQC_LINK_STATUS_V2_SIZE)
+    {
+      ice_phy_types_to_eth_link (ls.lp_phy_type_low, ls.lp_phy_type_high, &li->pmd_partner, 0, 0);
+      li->pmd_partner_known = 1;
+      li->fec_partner = (vnet_dev_eth_link_fec_t) {
+	.base_r = ls.lp_fec_req.kr_10g | ls.lp_fec_req.kr_25g,
+	.rs_528 = ls.lp_fec_req.rs_528,
+	.rs_544 = ice_pmds_have_pam4 (li->pmd_partner),
+	.rs_272 = ls.lp_fec_req.kr_272,
+      };
+      li->fec_partner_known = 1;
+    }
+
+  li->fec_active = (vnet_dev_eth_link_fec_t) {
+    .base_r = ls.cfg.kr_25g_fec,
+    .rs_528 = ls.cfg.rs_528_fec,
+    .rs_544 = ls.cfg.rs_544_fec,
+    .rs_272 = ls.ext_fec_status.rs_272_fec,
+  };
+  li->fec_active_known = 1;
+  li->pause_rx = ls.an_info.pause_rx;
+  li->pause_tx = ls.an_info.pause_tx;
+  li->pause_resolved_known = 1;
+  li->autoneg_complete = ls.an_info.completed;
+  li->autoneg_partner_capable = ls.an_info.link_partner_ability;
+  li->module_present = ls.link_info.media_available;
+  li->module_qualified = ls.an_info.qualified_module;
+  li->module_known = 1;
+  li->fault_tx = ls.link_info.tx_fault;
+  li->fault_rx = ls.link_info.rx_fault;
+  li->fault_remote = ls.link_info.remote_fault;
+  li->faults_known = 1;
+
+  d = (ice_aq_desc_t) {
+    .opcode = ICE_AQC_OP_GET_PHY_CAPS,
+    .params.phy_caps = { .lport_num = ip->lport, .report_mode = ICE_AQC_REPORT_TOPO_CAP_MEDIA },
+  };
+  if (ice_aq_send (vm, dev, &d, &caps, sizeof (caps), 1.0) == VNET_DEV_OK)
+    {
+      ice_phy_types_to_eth_link (caps.phy_type_low, caps.phy_type_high, &li->pmd_supported,
+				 &li->el_if_supported, 0);
+      li->pmd_supported_known = 1;
+      li->el_if_supported_known = 1;
+      li->fec_supported = (vnet_dev_eth_link_fec_t) {
+	.base_r = caps.fec_flags.base_r_enabled | caps.fec_flags.base_r_25g_enabled,
+	.rs_528 = caps.fec_flags.rs_528_enabled,
+	.rs_544 = ice_pmds_have_pam4 (li->pmd_supported),
+      };
+      li->fec_supported_known = 1;
+      li->module_qualified_known = caps.caps_flags.module_qualification;
+    }
+
+  d = (ice_aq_desc_t) {
+    .opcode = ICE_AQC_OP_GET_PHY_CAPS,
+    .params.phy_caps = { .lport_num = ip->lport, .report_mode = ICE_AQC_REPORT_ACTIVE_CFG },
+  };
+  if (ice_aq_send (vm, dev, &d, &caps, sizeof (caps), 1.0) == VNET_DEV_OK)
+    {
+      ice_phy_types_to_eth_link (caps.phy_type_low, caps.phy_type_high, &li->pmd_advertised, 0, 0);
+      li->pmd_advertised_known = 1;
+      li->fec_advertised = (vnet_dev_eth_link_fec_t) {
+	.base_r = caps.fec_flags.base_r_requested | caps.fec_flags.base_r_25g_requested,
+	.rs_528 = caps.fec_flags.rs_528_requested,
+	.rs_544 = caps.fec_flags.rs_544_requested,
+      };
+      li->fec_advertised_known = 1;
+      li->autoneg_enabled = caps.caps_flags.autoneg || caps.an_flags.clause28 ||
+			    caps.an_flags.clause73 || caps.an_flags.clause37;
+      li->autoneg_known = 1;
+
+      /* the requested pause directions as IEEE pause and asymmetric bits */
+      li->pause_advertised = (vnet_dev_eth_link_pause_t) {
+	.symmetric = caps.caps_flags.pause_rx,
+	.asymmetric = caps.caps_flags.pause_rx != caps.caps_flags.pause_tx,
+      };
+      li->pause_advertised_known = 1;
+    }
+
+  return VNET_DEV_OK;
+}

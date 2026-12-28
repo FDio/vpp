@@ -130,3 +130,125 @@ ice_phy_type_for_speed (u32 link_speed_kbps, ice_phy_type_low_t *low, ice_phy_ty
     }
   return VNET_DEV_OK;
 }
+
+/* PHY type bit (high word bits from 64) to PMD and electrical interface,
+ * 100GBASE-CR-PAM4 and 100GBASE-KR-PAM4 (59, 60) match no IEEE PMD */
+#define foreach_ice_phy_type_eth_link                                                              \
+  _ (0, 100BASE_TX, UNKNOWN)                                                                       \
+  _ (1, UNKNOWN, SGMII)                                                                            \
+  _ (2, 1000BASE_T, UNKNOWN)                                                                       \
+  _ (3, 1000BASE_SX, UNKNOWN)                                                                      \
+  _ (4, 1000BASE_LX, UNKNOWN)                                                                      \
+  _ (5, 1000BASE_KX, UNKNOWN)                                                                      \
+  _ (6, UNKNOWN, SGMII)                                                                            \
+  _ (7, 2500BASE_T, UNKNOWN)                                                                       \
+  _ (8, UNKNOWN, 2500BASE_X)                                                                       \
+  _ (9, 2500BASE_KX, UNKNOWN)                                                                      \
+  _ (10, 5GBASE_T, UNKNOWN)                                                                        \
+  _ (11, 5GBASE_KR, UNKNOWN)                                                                       \
+  _ (12, 10GBASE_T, UNKNOWN)                                                                       \
+  _ (13, 10GBASE_CR, SFI)                                                                          \
+  _ (14, 10GBASE_SR, UNKNOWN)                                                                      \
+  _ (15, 10GBASE_LR, UNKNOWN)                                                                      \
+  _ (16, 10GBASE_KR, UNKNOWN)                                                                      \
+  _ (17, UNKNOWN, SFI)                                                                             \
+  _ (18, UNKNOWN, 10G_C2C)                                                                         \
+  _ (19, 25GBASE_T, UNKNOWN)                                                                       \
+  _ (20, 25GBASE_CR, UNKNOWN)                                                                      \
+  _ (21, 25GBASE_CR_S, UNKNOWN)                                                                    \
+  _ (22, 25GBASE_CR, UNKNOWN)                                                                      \
+  _ (23, 25GBASE_SR, UNKNOWN)                                                                      \
+  _ (24, 25GBASE_LR, UNKNOWN)                                                                      \
+  _ (25, 25GBASE_KR, UNKNOWN)                                                                      \
+  _ (26, 25GBASE_KR_S, UNKNOWN)                                                                    \
+  _ (27, 25GBASE_KR, UNKNOWN)                                                                      \
+  _ (28, UNKNOWN, 25GAUI_C2M)                                                                      \
+  _ (29, UNKNOWN, 25GAUI_C2C)                                                                      \
+  _ (30, 40GBASE_CR4, UNKNOWN)                                                                     \
+  _ (31, 40GBASE_SR4, UNKNOWN)                                                                     \
+  _ (32, 40GBASE_LR4, UNKNOWN)                                                                     \
+  _ (33, 40GBASE_KR4, UNKNOWN)                                                                     \
+  _ (34, UNKNOWN, XLPPI)                                                                           \
+  _ (35, UNKNOWN, XLAUI)                                                                           \
+  _ (36, 50GBASE_CR2, UNKNOWN)                                                                     \
+  _ (37, 50GBASE_SR2, UNKNOWN)                                                                     \
+  _ (38, 50GBASE_LR2, UNKNOWN)                                                                     \
+  _ (39, 50GBASE_KR2, UNKNOWN)                                                                     \
+  _ (40, UNKNOWN, LAUI_2_C2M)                                                                      \
+  _ (41, UNKNOWN, LAUI_2_C2C)                                                                      \
+  _ (42, UNKNOWN, 50GAUI_2_C2M)                                                                    \
+  _ (43, UNKNOWN, 50GAUI_2_C2C)                                                                    \
+  _ (44, 50GBASE_CR, UNKNOWN)                                                                      \
+  _ (45, 50GBASE_SR, UNKNOWN)                                                                      \
+  _ (46, 50GBASE_FR, UNKNOWN)                                                                      \
+  _ (47, 50GBASE_LR, UNKNOWN)                                                                      \
+  _ (48, 50GBASE_KR, UNKNOWN)                                                                      \
+  _ (49, UNKNOWN, 50GAUI_1_C2M)                                                                    \
+  _ (50, UNKNOWN, 50GAUI_1_C2C)                                                                    \
+  _ (51, 100GBASE_CR4, UNKNOWN)                                                                    \
+  _ (52, 100GBASE_SR4, UNKNOWN)                                                                    \
+  _ (53, 100GBASE_LR4, UNKNOWN)                                                                    \
+  _ (54, 100GBASE_KR4, UNKNOWN)                                                                    \
+  _ (55, UNKNOWN, CAUI_4_C2M)                                                                      \
+  _ (56, UNKNOWN, CAUI_4_C2C)                                                                      \
+  _ (57, UNKNOWN, 100GAUI_4_C2M)                                                                   \
+  _ (58, UNKNOWN, 100GAUI_4_C2C)                                                                   \
+  _ (61, 100GBASE_CR2, UNKNOWN)                                                                    \
+  _ (62, 100GBASE_SR2, UNKNOWN)                                                                    \
+  _ (63, 100GBASE_DR, UNKNOWN)                                                                     \
+  _ (64, 100GBASE_KR2, UNKNOWN)                                                                    \
+  _ (65, UNKNOWN, CAUI_2_C2M)                                                                      \
+  _ (66, UNKNOWN, CAUI_2_C2C)                                                                      \
+  _ (67, UNKNOWN, 100GAUI_2_C2M)                                                                   \
+  _ (68, UNKNOWN, 100GAUI_2_C2C)                                                                   \
+  _ (69, 200GBASE_CR4, UNKNOWN)                                                                    \
+  _ (70, 200GBASE_SR4, UNKNOWN)                                                                    \
+  _ (71, 200GBASE_FR4, UNKNOWN)                                                                    \
+  _ (72, 200GBASE_LR4, UNKNOWN)                                                                    \
+  _ (73, 200GBASE_DR4, UNKNOWN)                                                                    \
+  _ (74, 200GBASE_KR4, UNKNOWN)                                                                    \
+  _ (75, UNKNOWN, 200GAUI_4_C2M)                                                                   \
+  _ (76, UNKNOWN, 200GAUI_4_C2C)                                                                   \
+  _ (77, UNKNOWN, 200GAUI_8_C2M)                                                                   \
+  _ (78, UNKNOWN, 200GAUI_8_C2C)
+
+static const struct
+{
+  vnet_dev_eth_link_pmd_t pmd;
+  vnet_dev_eth_link_el_if_t ei;
+} ice_phy_type_eth_link[128] = {
+#define _(b, p, e)                                                                                 \
+  [b] = {                                                                                          \
+    .pmd = VNET_DEV_ETH_LINK_PMD_##p,                                                              \
+    .ei = VNET_DEV_ETH_LINK_EL_IF_##e,                                                             \
+  },
+  foreach_ice_phy_type_eth_link
+#undef _
+};
+
+/* adds the PMDs and electrical interfaces of a set of PHY types, pmds or
+ * eis may be 0; with active set the last one found is stored there */
+void
+ice_phy_types_to_eth_link (u64 low, u64 high, u128 *pmds, u64 *eis,
+			   vnet_dev_eth_link_info_t *active)
+{
+  u64 types[2] = { low, high };
+
+  for (u32 i = 0; i < ARRAY_LEN (ice_phy_type_eth_link); i++)
+    {
+      vnet_dev_eth_link_pmd_t pmd = ice_phy_type_eth_link[i].pmd;
+      vnet_dev_eth_link_el_if_t ei = ice_phy_type_eth_link[i].ei;
+
+      if ((types[i >> 6] & (1ULL << (i & 63))) == 0)
+	continue;
+
+      if (pmd && pmds)
+	*pmds |= (u128) 1 << pmd;
+      if (ei && eis)
+	*eis |= 1ULL << ei;
+      if (pmd && active)
+	active->pmd_active = pmd;
+      if (ei && active)
+	active->el_if_active = ei;
+    }
+}

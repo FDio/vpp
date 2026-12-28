@@ -2596,7 +2596,21 @@ typedef struct
   u16 eeer_value;
   u8 phy_id_oui[4];
   u8 phy_fw_ver[8];
-  u8 link_fec_options;
+  union
+  {
+    struct
+    {
+      u8 base_r_enabled : 1;
+      u8 base_r_requested : 1;
+      u8 rs_528_requested : 1;
+      u8 base_r_25g_requested : 1;
+      u8 rs_544_requested : 1;
+      u8 disabled : 1;
+      u8 rs_528_enabled : 1;
+      u8 base_r_25g_enabled : 1;
+    } fec_flags;
+    u8 link_fec_options;
+  };
   u8 module_compliance_enforcement;
   u8 extended_compliance_code;
   u8 module_type[3];

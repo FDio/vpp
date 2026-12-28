@@ -246,6 +246,7 @@ format_function_t
 
 /* phy.c */
 vnet_dev_rv_t ice_phy_type_for_speed (u32, ice_phy_type_low_t *, ice_phy_type_high_t *);
+void ice_phy_types_to_eth_link (u64, u64, u128 *, u64 *, vnet_dev_eth_link_info_t *);
 
 /* phy_format.c */
 format_function_t format_ice_phy_types __clib_va_args ("u64, u64");
@@ -262,6 +263,7 @@ vnet_dev_rv_t ice_port_cfg_change (vlib_main_t *, vnet_dev_port_t *,
 vnet_dev_rv_t ice_port_cfg_change_validate (vlib_main_t *, vnet_dev_port_t *,
 					    vnet_dev_port_cfg_change_req_t *);
 vnet_dev_port_op_with_ptr_t ice_port_get_module_eeprom;
+vnet_dev_port_op_with_ptr_t ice_port_get_eth_link_info;
 
 /* queue.c */
 vnet_dev_rv_t ice_rx_queue_alloc (vlib_main_t *, vnet_dev_rx_queue_t *);
