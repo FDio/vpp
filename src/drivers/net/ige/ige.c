@@ -30,16 +30,42 @@ static const u8 ige_default_rss_key[IGE_RSS_KEY_SIZE] = {
   0x80, 0x30, 0xf2, 0x0c, 0x6a, 0x42, 0xb7, 0x3b, 0xbe, 0xac, 0x01, 0xfa,
 };
 
+#define IGE_PMDS_1G 10BASE_T, 100BASE_TX, 1000BASE_T
+
 static ige_dev_config_t config_by_type[] = {
-  [IGE_DEV_TYPE_I210] = { .phy_type = IGE_PHY_TYPE_I210_INTERNAL, .n_queues = 4, },
-  [IGE_DEV_TYPE_I211] = { .phy_type = IGE_PHY_TYPE_I210_INTERNAL, .n_queues = 2, },
-  [IGE_DEV_TYPE_I225] = { .phy_type = IGE_PHY_TYPE_GPY211, .n_queues = 4, .supports_2_5g = 1, },
-  [IGE_DEV_TYPE_I226] = { .phy_type = IGE_PHY_TYPE_GPY211, .n_queues = 4, .supports_2_5g = 1, },
+  [IGE_DEV_TYPE_I210] = {
+    .phy_type = IGE_PHY_TYPE_I210_INTERNAL,
+    .n_queues = 4,
+    .pmd_supported = VNET_DEV_ETH_LINK_PMDS (IGE_PMDS_1G),
+    .pmd_supported_half_duplex = VNET_DEV_ETH_LINK_PMDS (10BASE_T, 100BASE_TX),
+  },
+  [IGE_DEV_TYPE_I211] = {
+    .phy_type = IGE_PHY_TYPE_I210_INTERNAL,
+    .n_queues = 2,
+    .pmd_supported = VNET_DEV_ETH_LINK_PMDS (IGE_PMDS_1G),
+    .pmd_supported_half_duplex = VNET_DEV_ETH_LINK_PMDS (10BASE_T, 100BASE_TX),
+  },
+  [IGE_DEV_TYPE_I225] = {
+    .phy_type = IGE_PHY_TYPE_GPY211,
+    .n_queues = 4,
+    .supports_2_5g = 1,
+    .pmd_supported = VNET_DEV_ETH_LINK_PMDS (IGE_PMDS_1G, 2500BASE_T),
+    .pmd_supported_half_duplex = VNET_DEV_ETH_LINK_PMDS (10BASE_T, 100BASE_TX),
+  },
+  [IGE_DEV_TYPE_I226] = {
+    .phy_type = IGE_PHY_TYPE_GPY211,
+    .n_queues = 4,
+    .supports_2_5g = 1,
+    .pmd_supported = VNET_DEV_ETH_LINK_PMDS (IGE_PMDS_1G, 2500BASE_T),
+    .pmd_supported_half_duplex = VNET_DEV_ETH_LINK_PMDS (10BASE_T, 100BASE_TX),
+  },
   [IGE_DEV_TYPE_I350] = {
     .phy_type = IGE_PHY_TYPE_I350_INTERNAL,
     .n_queues = 8,
     .phy_addr = 1,
     .check_link_mode = 1,
+    .pmd_supported = VNET_DEV_ETH_LINK_PMDS (IGE_PMDS_1G),
+    .pmd_supported_half_duplex = VNET_DEV_ETH_LINK_PMDS (10BASE_T, 100BASE_TX),
   },
 };
 
@@ -247,6 +273,8 @@ ige_init (vlib_main_t *vm, vnet_dev_t *dev)
           .tcp_gso = 1,
         },
         .speed_caps = speed_caps,
+        .pmd_supported = id->config.pmd_supported,
+        .pmd_supported_half_duplex = id->config.pmd_supported_half_duplex,
       },
       .ops = {
         .init = ige_port_init,
@@ -254,6 +282,7 @@ ige_init (vlib_main_t *vm, vnet_dev_t *dev)
         .start = ige_port_start,
         .stop = ige_port_stop,
         .styled_format_status = styled_format_ige_port_status,
+        .get_eth_link_info = ige_port_get_eth_link_info,
         .config_change = ige_port_cfg_change,
         .config_change_validate = ige_port_cfg_change_validate,
       },

@@ -13,16 +13,18 @@ VLIB_REGISTER_LOG_CLASS (ige_log, static) = {
   .subclass_name = "phy",
 };
 
-#define foreach_ige_phy_reg                                                   \
-  _ (0x00, CTRL)                                                              \
-  _ (0x01, STAT)                                                              \
-  _ (0x02, PHYID1)                                                            \
-  _ (0x03, PHYID2)                                                            \
-  _ (0x04, AN_ADV)                                                            \
-  _ (0x09, GCTRL)                                                             \
-  _ (0x0a, GSTAT)                                                             \
-  _ (0x0d, MMDCTRL)                                                           \
-  _ (0x0e, MMDDATA)                                                           \
+#define foreach_ige_phy_reg                                                                        \
+  _ (0x00, CTRL)                                                                                   \
+  _ (0x01, STAT)                                                                                   \
+  _ (0x02, PHYID1)                                                                                 \
+  _ (0x03, PHYID2)                                                                                 \
+  _ (0x04, AN_ADV)                                                                                 \
+  _ (0x05, AN_LP)                                                                                  \
+  _ (0x06, AN_EXP)                                                                                 \
+  _ (0x09, GCTRL)                                                                                  \
+  _ (0x0a, GSTAT)                                                                                  \
+  _ (0x0d, MMDCTRL)                                                                                \
+  _ (0x0e, MMDDATA)                                                                                \
   _ (0x0f, XSTAT)
 
 typedef enum
@@ -414,4 +416,278 @@ ige_phy_set_speed (vlib_main_t *vm, vnet_dev_t *dev, u32 speed_kbps)
 done:
   ige_phy_release (vm, dev);
   return rv;
+}
+
+/* IEEE 802.3 clause 22 registers, and clause 45 7.32/7.33 of the GPY211 */
+typedef union
+{
+  struct
+  {
+    u16 _reserved0 : 11;
+    u16 power_down : 1;
+    u16 an_enable : 1;
+    u16 _reserved13 : 3;
+  };
+  u16 as_u16;
+} ige_phy_ctrl_t;
+
+typedef union
+{
+  struct
+  {
+    u16 _reserved0 : 4;
+    u16 remote_fault : 1;
+    u16 an_complete : 1;
+    u16 _reserved6 : 10;
+  };
+  u16 as_u16;
+} ige_phy_stat_t;
+
+/* advertisement (register 4) and link partner ability (register 5) */
+typedef union
+{
+  struct
+  {
+    u16 selector : 5;
+    u16 adv_10_half : 1;
+    u16 adv_10_full : 1;
+    u16 adv_100_half : 1;
+    u16 adv_100_full : 1;
+    u16 adv_100_t4 : 1;
+    u16 pause : 1;
+    u16 asym_pause : 1;
+    u16 _reserved12 : 1;
+    u16 remote_fault : 1;
+    u16 ack : 1;
+    u16 next_page : 1;
+  };
+  u16 as_u16;
+} ige_phy_an_page_t;
+
+typedef union
+{
+  struct
+  {
+    u16 lp_an_able : 1;
+    u16 _reserved1 : 15;
+  };
+  u16 as_u16;
+} ige_phy_an_exp_t;
+
+typedef union
+{
+  struct
+  {
+    u16 _reserved0 : 8;
+    u16 adv_1000_half : 1;
+    u16 adv_1000_full : 1;
+    u16 _reserved10 : 6;
+  };
+  u16 as_u16;
+} ige_phy_gctrl_t;
+
+typedef union
+{
+  struct
+  {
+    u16 _reserved0 : 10;
+    u16 lp_1000_half : 1;
+    u16 lp_1000_full : 1;
+    u16 _reserved12 : 4;
+  };
+  u16 as_u16;
+} ige_phy_gstat_t;
+
+typedef union
+{
+  struct
+  {
+    u16 _reserved0 : 7;
+    u16 adv_2500 : 1;
+    u16 _reserved8 : 8;
+  };
+  u16 as_u16;
+} ige_phy_mgbt_ctrl_t;
+
+typedef union
+{
+  struct
+  {
+    u16 _reserved0 : 5;
+    u16 lp_2500 : 1;
+    u16 _reserved6 : 10;
+  };
+  u16 as_u16;
+} ige_phy_mgbt_stat_t;
+
+enum
+{
+  IGE_PHY_MMD_AN = 7,
+  IGE_PHY_MMD_AN_MGBT_CTRL = 0x20,
+  IGE_PHY_MMD_AN_MGBT_STAT = 0x21,
+};
+
+static vnet_dev_rv_t
+ige_phy_mmd_read (vlib_main_t *vm, vnet_dev_t *dev, u8 dad, u16 addr, u16 *data)
+{
+  vnet_dev_rv_t rv;
+
+  if ((rv = ige_phy_write (vm, dev, IGE_PHY_REG_MMDCTRL, dad)) ||
+      (rv = ige_phy_write (vm, dev, IGE_PHY_REG_MMDDATA, addr)) ||
+      (rv = ige_phy_write (vm, dev, IGE_PHY_REG_MMDCTRL, 0x4000 | dad)))
+    return rv;
+
+  rv = ige_phy_read (vm, dev, IGE_PHY_REG_MMDDATA, data);
+  ige_phy_write (vm, dev, IGE_PHY_REG_MMDCTRL, 0);
+  return rv;
+}
+
+typedef struct
+{
+  ige_phy_ctrl_t ctrl;
+  ige_phy_stat_t stat;
+  ige_phy_an_page_t adv;
+  ige_phy_an_page_t lp;
+  ige_phy_an_exp_t exp;
+  ige_phy_gctrl_t gctrl;
+  ige_phy_gstat_t gstat;
+  ige_phy_mgbt_ctrl_t mgbt_ctrl;
+  ige_phy_mgbt_stat_t mgbt_stat;
+} ige_phy_link_regs_t;
+
+static vnet_dev_rv_t
+ige_phy_read_link_regs (vlib_main_t *vm, vnet_dev_t *dev, ige_phy_link_regs_t *r)
+{
+  ige_device_t *id = vnet_dev_get_data (dev);
+  vnet_dev_rv_t rv;
+
+  if ((rv = ige_phy_acquire (vm, dev)) != VNET_DEV_OK)
+    return rv;
+
+  if ((rv = ige_phy_read (vm, dev, IGE_PHY_REG_CTRL, &r->ctrl.as_u16)) ||
+      (rv = ige_phy_read (vm, dev, IGE_PHY_REG_STAT, &r->stat.as_u16)) ||
+      (rv = ige_phy_read (vm, dev, IGE_PHY_REG_AN_ADV, &r->adv.as_u16)) ||
+      (rv = ige_phy_read (vm, dev, IGE_PHY_REG_AN_LP, &r->lp.as_u16)) ||
+      (rv = ige_phy_read (vm, dev, IGE_PHY_REG_AN_EXP, &r->exp.as_u16)) ||
+      (rv = ige_phy_read (vm, dev, IGE_PHY_REG_GCTRL, &r->gctrl.as_u16)) ||
+      (rv = ige_phy_read (vm, dev, IGE_PHY_REG_GSTAT, &r->gstat.as_u16)))
+    goto done;
+
+  if (id->config.phy_type == IGE_PHY_TYPE_GPY211 &&
+      (rv = ige_phy_mmd_read (vm, dev, IGE_PHY_MMD_AN, IGE_PHY_MMD_AN_MGBT_CTRL,
+			      &r->mgbt_ctrl.as_u16)) == VNET_DEV_OK)
+    rv = ige_phy_mmd_read (vm, dev, IGE_PHY_MMD_AN, IGE_PHY_MMD_AN_MGBT_STAT, &r->mgbt_stat.as_u16);
+
+done:
+  ige_phy_release (vm, dev);
+  return rv;
+}
+
+static void
+ige_phy_page_to_pmds (ige_phy_an_page_t p, u128 *full, u128 *half)
+{
+  if (p.adv_10_half)
+    *half |= VNET_DEV_ETH_LINK_PMDS (10BASE_T);
+  if (p.adv_10_full)
+    *full |= VNET_DEV_ETH_LINK_PMDS (10BASE_T);
+  if (p.adv_100_half)
+    *half |= VNET_DEV_ETH_LINK_PMDS (100BASE_TX);
+  if (p.adv_100_full)
+    *full |= VNET_DEV_ETH_LINK_PMDS (100BASE_TX);
+}
+
+vnet_dev_rv_t
+ige_port_get_eth_link_info (vlib_main_t *vm, vnet_dev_port_t *port, void *p)
+{
+  vnet_dev_eth_link_info_t *li = p;
+  vnet_dev_t *dev = port->dev;
+  ige_reg_status_t status;
+  ige_reg_ctrl_t ctrl;
+  ige_phy_link_regs_t r = {};
+  vnet_dev_rv_t rv;
+
+  rv = ige_phy_read_link_regs (vm, dev, &r);
+  if (rv != VNET_DEV_OK)
+    return rv;
+
+  ige_phy_page_to_pmds (r.adv, &li->pmd_advertised, &li->pmd_advertised_half_duplex);
+  if (r.gctrl.adv_1000_half)
+    li->pmd_advertised_half_duplex |= VNET_DEV_ETH_LINK_PMDS (1000BASE_T);
+  if (r.gctrl.adv_1000_full)
+    li->pmd_advertised |= VNET_DEV_ETH_LINK_PMDS (1000BASE_T);
+  if (r.mgbt_ctrl.adv_2500)
+    li->pmd_advertised |= VNET_DEV_ETH_LINK_PMDS (2500BASE_T);
+  li->pmd_advertised_known = 1;
+  li->pause_advertised.symmetric = r.adv.pause;
+  li->pause_advertised.asymmetric = r.adv.asym_pause;
+  li->pause_advertised_known = 1;
+
+  /* a powered down PHY keeps the last autonegotiation results */
+  if (r.ctrl.power_down)
+    goto mac;
+
+  li->autoneg_enabled = r.ctrl.an_enable;
+  li->autoneg_complete = r.stat.an_complete;
+  li->autoneg_partner_capable = r.exp.lp_an_able;
+  li->autoneg_known = 1;
+
+  if (r.stat.an_complete)
+    {
+      ige_phy_page_to_pmds (r.lp, &li->pmd_partner, &li->pmd_partner_half_duplex);
+      if (r.gstat.lp_1000_half)
+	li->pmd_partner_half_duplex |= VNET_DEV_ETH_LINK_PMDS (1000BASE_T);
+      if (r.gstat.lp_1000_full)
+	li->pmd_partner |= VNET_DEV_ETH_LINK_PMDS (1000BASE_T);
+      if (r.mgbt_stat.lp_2500)
+	li->pmd_partner |= VNET_DEV_ETH_LINK_PMDS (2500BASE_T);
+      li->pmd_partner_known = 1;
+      li->pause_partner.symmetric = r.lp.pause;
+      li->pause_partner.asymmetric = r.lp.asym_pause;
+      li->pause_partner_known = 1;
+      li->fault_remote = r.stat.remote_fault;
+      li->faults_known = 1;
+    }
+
+mac:
+  ige_reg_rd (dev, IGE_REG_STATUS, &status.as_u32);
+  ige_reg_rd (dev, IGE_REG_CTRL, &ctrl.as_u32);
+
+  if (status.link_up)
+    {
+      static const vnet_dev_eth_link_pmd_t pmds[] = {
+	VNET_DEV_ETH_LINK_PMD_10BASE_T,
+	VNET_DEV_ETH_LINK_PMD_100BASE_TX,
+	VNET_DEV_ETH_LINK_PMD_1000BASE_T,
+      };
+
+      if (status.speed_2p5)
+	li->pmd_active = VNET_DEV_ETH_LINK_PMD_2500BASE_T;
+      else if (status.speed < ARRAY_LEN (pmds))
+	li->pmd_active = pmds[status.speed];
+      li->half_duplex = status.full_duplex == 0;
+    }
+
+  li->pause_rx = ctrl.rx_flow_ctl_en;
+  li->pause_tx = ctrl.tx_flow_ctl_en;
+  li->pause_resolved_known = 1;
+  return VNET_DEV_OK;
+}
+
+void
+styled_format_ige_port_status (styled_text_t *st, va_list *args)
+{
+  vnet_dev_format_args_t __clib_unused *a = va_arg (*args, vnet_dev_format_args_t *);
+  vnet_dev_port_t *port = va_arg (*args, vnet_dev_port_t *);
+  vlib_main_t *vm = vlib_get_main ();
+  ige_phy_ctrl_t ctrl;
+  vnet_dev_rv_t rv;
+
+  if (ige_phy_acquire (vm, port->dev) != VNET_DEV_OK)
+    return;
+
+  rv = ige_phy_read (vm, port->dev, IGE_PHY_REG_CTRL, &ctrl.as_u16);
+  ige_phy_release (vm, port->dev);
+
+  if (rv == VNET_DEV_OK && ctrl.power_down)
+    styled_text_add_marked (st, ST_R_VALUE, "PHY %{powered down%}");
 }
