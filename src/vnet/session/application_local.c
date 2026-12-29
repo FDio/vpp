@@ -311,6 +311,7 @@ ct_accept_one (clib_thread_index_t thread_index, u32 ho_index)
   sct->c_flags |= TRANSPORT_CONNECTION_F_NO_LOOKUP;
   sct->client_opaque = cct->client_opaque;
   sct->actual_tp = cct->actual_tp;
+  sct->flags |= cct->flags & CT_CONN_F_DGRAM;
 
   sct->peer_index = cct->c_c_index;
   cct->peer_index = sct->c_c_index;
@@ -490,6 +491,8 @@ ct_connect (app_worker_t *client_wrk, session_t *ll,
   ho->flags |= CT_CONN_F_CLIENT;
   ho->c_s_index = ~0;
   ho->actual_tp = sep->original_tp;
+  if (transport_protocol_tx_fn_type (ho->actual_tp) == TRANSPORT_TX_DGRAM)
+    ho->flags |= CT_CONN_F_DGRAM;
 
   /*
    * Program connect on a worker, connected reply comes
@@ -857,6 +860,67 @@ ct_custom_tx (void *session, transport_send_params_t * sp)
   return 1;
 }
 
+/* Next free space level for datagram consumers to notify at, 0 if the fifo is empty: 1, for the
+ * next dequeue, if short of a typical datagram, as good as full, then 1/3, 2/3 and all of it */
+static inline u32
+ct_deq_ntf_level (u32 size, u32 free)
+{
+  if (free < clib_min (CT_DEQ_NTF_DGRAM_LVL, size))
+    return 1;
+  if (free < size / 3)
+    return size / 3;
+  if (free < (u64) size * 2 / 3)
+    return (u64) size * 2 / 3;
+  return free < size ? size : 0;
+}
+
+/* Datagram producers wait with space left, and requests made after their last enqueue reach no
+ * consumer. As tcp does when its window gets small, have the consumer notify at the next level so
+ * the producer is checked again. Consumers that stop early can leave large datagrams waiting */
+static void
+ct_deq_ntf_level_arm (svm_fifo_t *rxf, svm_fifo_t *df)
+{
+  u32 lvl, size = svm_fifo_size (df);
+
+  while ((lvl = ct_deq_ntf_level (size, svm_fifo_max_enqueue (df))))
+    {
+      /* Threshold first, then the request it applies to, and no atomic if already requested */
+      if (rxf->signals->deq_thresh != lvl ||
+	  !(svm_fifo_get_want_deq_ntf (rxf) & SVM_FIFO_WANT_DEQ_NOTIF))
+	{
+	  svm_fifo_set_deq_thresh (rxf, lvl);
+	  svm_fifo_add_want_deq_ntf (rxf, SVM_FIFO_WANT_DEQ_NOTIF);
+	}
+      /* Any dequeue meets level 1. Recheck the others, the consumer may have dequeued already */
+      if (lvl == 1 || svm_fifo_max_enqueue (df) < lvl)
+	return;
+    }
+}
+
+/* What the producer asked for. A datagram producer may ask right after this reads, so if it hasn't
+ * asked, arm the consumer's next level first and read again */
+static inline u32
+ct_deq_ntf_want (ct_connection_t *ct, svm_fifo_t *ptxf, svm_fifo_t *rxf, svm_fifo_t *df)
+{
+  u32 want_deq_ntf = svm_fifo_get_want_deq_ntf (ptxf);
+
+  if ((want_deq_ntf & SVM_FIFO_WANT_DEQ_NOTIF) || !(ct->flags & CT_CONN_F_DGRAM))
+    return want_deq_ntf;
+  ct_deq_ntf_level_arm (rxf, df);
+  return svm_fifo_get_want_deq_ntf (ptxf);
+}
+
+/* Notify the producer, which may ask again before it enqueues, so keep the consumer notifying */
+static inline int
+ct_deq_ntf_serve (ct_connection_t *ct, session_t *ps, svm_fifo_t *rxf, svm_fifo_t *df)
+{
+  int rv = session_dequeue_notify (ps);
+
+  if (ct->flags & CT_CONN_F_DGRAM)
+    ct_deq_ntf_level_arm (rxf, df);
+  return rv;
+}
+
 static int
 ct_app_rx_evt (transport_connection_t * tc)
 {
@@ -877,14 +941,14 @@ ct_app_rx_evt (transport_connection_t * tc)
     return -1;
   svm_fifo_reset_has_deq_ntf (s->rx_fifo);
 
-  /* Notify the producer only if it asked. Check its requests in its own fifo, as no tx event may
-   * have copied them here */
-  want_deq_ntf = svm_fifo_get_want_deq_ntf (ps->tx_fifo);
-  if (!want_deq_ntf)
-    return 0;
-
   /* Fifo with the data, the client reads the server's tx fifo */
   df = (ct->flags & CT_CONN_F_CLIENT) ? ps->tx_fifo : s->rx_fifo;
+
+  /* Notify the producer only if it asked. Check its requests in its own fifo, as no tx event may
+   * have copied them here */
+  want_deq_ntf = ct_deq_ntf_want (ct, ps->tx_fifo, s->rx_fifo, df);
+  if (!want_deq_ntf)
+    return 0;
 
   max_enq = svm_fifo_max_enqueue (df);
 
@@ -906,7 +970,7 @@ ct_app_rx_evt (transport_connection_t * tc)
 	  if (svm_fifo_max_enqueue (df) < thresh)
 	    return 0;
 	}
-      return session_dequeue_notify (ps);
+      return ct_deq_ntf_serve (ct, ps, s->rx_fifo, df);
     }
 
   if (want_deq_ntf & SVM_FIFO_WANT_DEQ_NOTIF_IF_FULL)
@@ -1096,7 +1160,7 @@ int
 ct_session_tx (session_t * s)
 {
   ct_connection_t *ct, *peer_ct;
-  u32 want_deq_ntf;
+  u32 want_deq_ntf, thresh = 0, served = 0;
   session_t *peer_s;
   svm_fifo_t *df;
 
@@ -1110,22 +1174,28 @@ ct_session_tx (session_t * s)
   if (peer_s->session_state >= SESSION_STATE_TRANSPORT_CLOSING)
     return 0;
   /* Propagate dequeue ntf requests along with enqueue notify. Consumers always notify if full */
-  want_deq_ntf = svm_fifo_get_want_deq_ntf (s->tx_fifo) & ~SVM_FIFO_WANT_DEQ_NOTIF_IF_FULL;
+  df = (ct->flags & CT_CONN_F_CLIENT) ? ct->client_tx_fifo : s->tx_fifo;
+  want_deq_ntf = ct_deq_ntf_want (ct, s->tx_fifo, peer_s->rx_fifo, df);
+  want_deq_ntf &= ~SVM_FIFO_WANT_DEQ_NOTIF_IF_FULL;
   if (want_deq_ntf)
     {
-      df = (ct->flags & CT_CONN_F_CLIENT) ? ct->client_tx_fifo : s->tx_fifo;
       /* Copy the threshold before the request it applies to */
       if (want_deq_ntf & SVM_FIFO_WANT_DEQ_NOTIF)
-	svm_fifo_set_deq_thresh (peer_s->rx_fifo,
-				 clib_min (s->tx_fifo->signals->deq_thresh, svm_fifo_size (df)));
-      svm_fifo_add_want_deq_ntf (peer_s->rx_fifo, want_deq_ntf);
-      /* All data drained while the tx event propagated. Notifying serves notify on dequeue and if
-       * empty, but notify if full is not one shot, so keep it for the next time the fifo fills */
-      if (svm_fifo_is_empty (df))
 	{
-	  svm_fifo_del_want_deq_ntf (peer_s->rx_fifo,
-				     SVM_FIFO_WANT_DEQ_NOTIF | SVM_FIFO_WANT_DEQ_NOTIF_IF_EMPTY);
-	  session_dequeue_notify (s);
+	  thresh = clib_min (s->tx_fifo->signals->deq_thresh, svm_fifo_size (df));
+	  svm_fifo_set_deq_thresh (peer_s->rx_fifo, thresh);
+	}
+      svm_fifo_add_want_deq_ntf (peer_s->rx_fifo, want_deq_ntf);
+      /* The consumer may have dequeued before the copy, so serve what is already free: a drained
+       * fifo or the space asked for. Requests without a threshold wait for a dequeue */
+      if (svm_fifo_is_empty (df))
+	served = SVM_FIFO_WANT_DEQ_NOTIF | SVM_FIFO_WANT_DEQ_NOTIF_IF_EMPTY;
+      else if (thresh && svm_fifo_max_enqueue (df) >= thresh)
+	served = SVM_FIFO_WANT_DEQ_NOTIF;
+      if (served)
+	{
+	  svm_fifo_del_want_deq_ntf (peer_s->rx_fifo, served);
+	  ct_deq_ntf_serve (ct, s, peer_s->rx_fifo, df);
 	}
     }
   peer_s->flags |= SESSION_F_RX_EVT;

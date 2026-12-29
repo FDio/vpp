@@ -14,6 +14,7 @@ func init() {
 	RegisterNoTopoSuite("NoTopoSuiteCutThru", BuiltinVperfVclClientCutThruTest, RedisCutThruTest,
 		LdpIperfTcpCutThruTest, LdpIperfUdpCutThruTest, VclCutThruSegmentsReaderTest,
 		VclCutThruEpolloutAfterEagainTest, VclCutThruServerEpolloutAfterEagainTest,
+		VclCutThruUdpWaitWritableTest,
 		LdpCutThruLateThreadTest, LdpCutThruCloseBlockedTest, VclCutThruEpollAddClosedSessionTest)
 	RegisterNoTopoMWTests(RedisCutThruMWTest, LdpIperfTcpCutThruMWTest, LdpIperfUdpCutThruMWTest,
 		BuiltinVperfVclClientCutThruMWTest)
@@ -123,6 +124,14 @@ func VclCutThruServerEpolloutAfterEagainTest(s *NoTopoSuite) {
 	AssertContains(o, "received 65536 bytes")
 }
 
+// Over connected udp, three 4 KB datagrams leave the 16 KB fifo short of a fourth, so the writer
+// waits for EPOLLOUT with space left and the fifo never fills. The reader's dequeues must still wake
+// it, although the writer asks for space only after its last write
+func VclCutThruUdpWaitWritableTest(s *NoTopoSuite) {
+	o := vclCutThruWaitWritable(s, "-U -D 500", "-U -W", "received 65536 bytes", false)
+	AssertContains(o, "received ack from server")
+}
+
 // As VclEpollAddClosedSessionTest, over cut-through, so vpp's cleanup of the closed session also
 // deletes the ct segment that holds its fifos before the server's next epoll wait. The server must
 // not free the fifos once the segment is gone.
@@ -153,13 +162,13 @@ func vclCutThruWaitWritable(s *NoTopoSuite, srvArgs, clnArgs, srvExpect string,
 	vpp.WaitForApp("vcl_test_app", 3)
 	var o string
 	for range 10 {
-		if o = vpp.Vppctl("show session verbose proto ct"); strings.Contains(o, "[CT:T]") {
+		if o = vpp.Vppctl("show session verbose proto ct"); strings.Contains(o, "[CT:") {
 			break
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
 	Log(o)
-	AssertContains(o, "[CT:T]")
+	AssertContains(o, "[CT:")
 
 	clnCmd := "vcl_test_app -c 127.0.0.1 -p tcp " + clnArgs
 	var snaps []string
