@@ -298,6 +298,14 @@ ibv_port_get_module_eeprom (vlib_main_t *vm, vnet_dev_port_t *port, void *p)
 }
 
 vnet_dev_rv_t
+ibv_port_get_eth_link_info (vlib_main_t *vm __clib_unused, vnet_dev_port_t *port, void *p)
+{
+  ibv_port_t *ip = vnet_dev_get_port_data (port);
+
+  return rdma_netdev_get_eth_link_info (ip->netdev_ifindex, p);
+}
+
+vnet_dev_rv_t
 ibv_port_start (vlib_main_t *vm, vnet_dev_port_t *port)
 {
   vnet_dev_t *dev = port->dev;

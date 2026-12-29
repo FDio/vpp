@@ -140,6 +140,7 @@ typedef struct
 /* port.c */
 vnet_dev_rv_t ibv_port_start (vlib_main_t *vm, vnet_dev_port_t *port);
 vnet_dev_rv_t ibv_port_get_module_eeprom (vlib_main_t *vm, vnet_dev_port_t *port, void *p);
+vnet_dev_port_op_with_ptr_t ibv_port_get_eth_link_info;
 void ibv_port_stop (vlib_main_t *vm, vnet_dev_port_t *port);
 vnet_dev_rv_t ibv_port_cfg_change_validate (vlib_main_t *vm, vnet_dev_port_t *port,
 					    vnet_dev_port_cfg_change_req_t *req);

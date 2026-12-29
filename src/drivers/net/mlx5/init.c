@@ -156,6 +156,7 @@ mlx5_add_port (vlib_main_t *vm, vnet_dev_t *dev, vnet_dev_port_id_t port_id)
 	.config_change_validate = mlx5_port_cfg_change_validate,
 	.config_change = mlx5_port_cfg_change,
 	.get_module_eeprom = mlx5_port_get_module_eeprom,
+	.get_eth_link_info = mlx5_port_get_eth_link_info,
       },
       .data_size = sizeof (mlx5_port_t),
       .initial_data = &port_data,
