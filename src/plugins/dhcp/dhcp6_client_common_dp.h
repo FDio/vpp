@@ -11,8 +11,11 @@
 
 /* Max DNS servers (RFC 3646) we learn from a DHCPv6 IA_NA reply. Two is
  * sufficient for typical operator deployments; extras are dropped with a
- * debug log. */
+ * debug log. Kept in sync with <dhcp/export.h> so export.h stays free of
+ * internal DHCP headers. */
+#ifndef DHCP6_MAX_LEARNED_DNS_SERVERS
 #define DHCP6_MAX_LEARNED_DNS_SERVERS 2
+#endif
 
 typedef struct
 {

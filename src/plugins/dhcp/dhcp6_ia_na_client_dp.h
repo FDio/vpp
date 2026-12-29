@@ -8,6 +8,9 @@
 
 #include <stdbool.h>
 
+#define DHCP_PLUGIN_INTERNAL 1
+#include <dhcp/export.h>
+#undef DHCP_PLUGIN_INTERNAL
 #include <dhcp/dhcp6_client_common_dp.h>
 
 typedef struct
@@ -81,40 +84,11 @@ typedef struct
   dhcp6_address_info_t *addresses;
 } address_report_t;
 
-typedef struct
-{
-  u8 enabled;
-  u8 rebinding;
-  u32 server_index;
-  u32 T1;
-  u32 T2;
-  u32 address_count;
-  u32 t1_remaining;
-  u32 t2_remaining;
-  u8 first_address_present;
-  ip6_address_t first_address;
-  u32 first_address_preferred_lt;
-  u32 first_address_valid_lt;
-  u8 dns_server_count;
-  ip6_address_t dns_servers[DHCP6_MAX_LEARNED_DNS_SERVERS];
-} dhcp6_ia_na_client_runtime_t;
-
 void dhcp6_send_client_message (vlib_main_t *vm, u32 sw_if_index, u8 stop,
 				dhcp6_send_client_message_params_t *params);
 void dhcp6_set_publisher_node (uword node_index, uword event_type);
 int dhcp6_publish_report (address_report_t *r);
 int dhcp6_client_enable_disable (u32 sw_if_index, u8 enable);
-
-/* Snapshot the DHCPv6 IA_NA client state.  Must be called from the main
- * thread: this reads pool state that the DHCPv6 client process node mutates
- * on main thread without locking.
- *
- * Returns 0 on success with rt->enabled == 1; the caller may rely on every
- * other field of *rt in that case.  Returns non-zero when the client is
- * disabled, sw_if_index is unknown, or rt is NULL.
- * On non-zero, *rt is zeroed when non-NULL and no field other than
- * rt->enabled (== 0) is meaningful. */
-__clib_export u8 dhcp6_ia_na_client_get_runtime (u32 sw_if_index, dhcp6_ia_na_client_runtime_t *rt);
 
 extern vlib_node_registration_t dhcp6_reply_process_node;
 
