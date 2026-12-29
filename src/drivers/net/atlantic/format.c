@@ -394,15 +394,6 @@ styled_format_atl_link_capa (styled_text_t *st, va_list *args)
   styled_text_add_marked (st, ST_R_VALUE, " DownshiftRetries %{%u%} IntLoop%{%c%} ExtLoop%{%c%}",
 			  caps->downshift_retry, ATL_PM (caps->internal_loopback),
 			  ATL_PM (caps->external_loopback));
-  styled_text_add_marked (st, ST_R_VALUE,
-			  "\nRates: 10M%{%c%} 10M/HD%{%c%} 100M%{%c%} 100M/HD%{%c%}",
-			  ATL_PM (caps->rate_10m), ATL_PM (caps->rate_10m_hd),
-			  ATL_PM (caps->rate_100m), ATL_PM (caps->rate_100m_hd));
-  styled_text_add_marked (st, ST_R_VALUE, " 1G%{%c%} 1G/HD%{%c%} 2.5G%{%c%} N2.5G%{%c%}",
-			  ATL_PM (caps->rate_1g), ATL_PM (caps->rate_1g_hd),
-			  ATL_PM (caps->rate_2p5g), ATL_PM (caps->rate_n2p5g));
-  styled_text_add_marked (st, ST_R_VALUE, " 5G%{%c%} N5G%{%c%} 10G%{%c%}", ATL_PM (caps->rate_5g),
-			  ATL_PM (caps->rate_n5g), ATL_PM (caps->rate_10g));
   styled_text_add_marked (st, ST_R_VALUE, "\nEEE: 100M%{%c%} 1G%{%c%} 2.5G%{%c%}",
 			  ATL_PM (caps->eee_100m), ATL_PM (caps->eee_1g), ATL_PM (caps->eee_2p5g));
   styled_text_add_marked (st, ST_R_VALUE, " 5G%{%c%} 10G%{%c%}", ATL_PM (caps->eee_5g),
@@ -420,21 +411,10 @@ styled_format_atl_partner_link_capa (styled_text_t *st, va_list *args)
 
 #define ATL_PM(b) ((b) ? '+' : '-')
 
-  styled_text_add_marked (st, ST_R_VALUE, "Rates: 10M%{%c%}", ATL_PM (caps->rate_10m));
-  styled_text_add_marked (st, ST_R_VALUE, " 10M/HD%{%c%} 100M%{%c%} 100M/HD%{%c%} 1G%{%c%}",
-			  ATL_PM (caps->rate_10m_hd), ATL_PM (caps->rate_100m),
-			  ATL_PM (caps->rate_100m_hd), ATL_PM (caps->rate_1g));
-  styled_text_add_marked (st, ST_R_VALUE, " 1G/HD%{%c%} 2.5G%{%c%} N2.5G%{%c%} 5G%{%c%}",
-			  ATL_PM (caps->rate_1g_hd), ATL_PM (caps->rate_2p5g),
-			  ATL_PM (caps->rate_n2p5g), ATL_PM (caps->rate_5g));
-  styled_text_add_marked (st, ST_R_VALUE, " N5G%{%c%} 10G%{%c%}", ATL_PM (caps->rate_n5g),
-			  ATL_PM (caps->rate_10g));
-  styled_text_add_marked (st, ST_R_VALUE, "\nEEE: 100M%{%c%} 1G%{%c%} 2.5G%{%c%}",
+  styled_text_add_marked (st, ST_R_VALUE, "EEE: 100M%{%c%} 1G%{%c%} 2.5G%{%c%}",
 			  ATL_PM (caps->eee_100m), ATL_PM (caps->eee_1g), ATL_PM (caps->eee_2p5g));
   styled_text_add_marked (st, ST_R_VALUE, " 5G%{%c%} 10G%{%c%}", ATL_PM (caps->eee_5g),
 			  ATL_PM (caps->eee_10g));
-  styled_text_add_marked (st, ST_R_VALUE, "\nPause: TX%{%c%} RX%{%c%}", ATL_PM (caps->pause_tx),
-			  ATL_PM (caps->pause_rx));
 
 #undef ATL_PM
 }
@@ -597,10 +577,6 @@ styled_format_atl_port_status (styled_text_t *st, va_list *args)
   atl_reg_aq2_fw_interface_out_lkp_link_caps_t lkp_caps;
   u32 dev_caps_raw;
   u32 lkp_caps_raw;
-  u32 link_speed;
-  static const u32 rate_lut[] = {
-    0, 10000, 100000, 1000000, 2500000, 5000000, 10000000,
-  };
 
   rv =
     atl_aq2_interface_buffer_read (dev, ATL_REG_AQ2_FW_INTERFACE_OUT_LINK_STATUS, &link.as_u32, 1);
@@ -610,12 +586,7 @@ styled_format_atl_port_status (styled_text_t *st, va_list *args)
       return;
     }
 
-  link_speed = (link.link_rate < ARRAY_LEN (rate_lut)) ? rate_lut[link.link_rate] : 0;
-
-  styled_text_add_marked (st, ST_R_VALUE, "link state %{%u%} link speed %{%u kbps%} duplex %{%s%}",
-			  link.link_state, link_speed, link.duplex ? "full" : "half");
-  styled_text_add_marked (st, ST_R_VALUE, " pause rx %{%u%} tx %{%u%} eee %{%u%}", link.pause_rx,
-			  link.pause_tx, link.eee);
+  styled_text_add_marked (st, ST_R_VALUE, "EEE %{%s%}", link.eee ? "active" : "inactive");
 
   rv = atl_aq2_interface_buffer_read (dev, ATL_REG_AQ2_FW_INTERFACE_OUT_DEVICE_LINK_CAPS,
 				      &dev_caps_raw, 1);
@@ -634,7 +605,7 @@ styled_format_atl_port_status (styled_text_t *st, va_list *args)
   if (rv == VNET_DEV_OK)
     {
       lkp_caps.as_u32 = lkp_caps_raw;
-      styled_text_add (st, "\nLink partner capabilities:\n  %T",
+      styled_text_add (st, "\nLink partner EEE capabilities:\n  %T",
 		       styled_format_atl_partner_link_capa, a, &lkp_caps);
     }
   else

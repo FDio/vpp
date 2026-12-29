@@ -1350,3 +1350,99 @@ atl_port_cfg_change (vlib_main_t *vm __clib_unused, vnet_dev_port_t *port,
 
   return rv;
 }
+
+/* rate bits in the order of the link options rate field: 10M, 100M, 1G,
+ * 2.5G, NBASE-T 2.5G, 5G, NBASE-T 5G, 10G, and 10M, 100M, 1G half duplex */
+#define atl_caps_rates(c)                                                                          \
+  ((c).rate_10m | (c).rate_100m << 1 | (c).rate_1g << 2 | (c).rate_2p5g << 3 |                     \
+   (c).rate_n2p5g << 4 | (c).rate_5g << 5 | (c).rate_n5g << 6 | (c).rate_10g << 7)
+#define atl_caps_rates_hd(c) ((c).rate_10m_hd | (c).rate_100m_hd << 1 | (c).rate_1g_hd << 2)
+
+static void
+atl_rates_to_pmds (u8 rates, u8 rates_hd, u128 *full, u128 *half)
+{
+  static const vnet_dev_eth_link_pmd_t pmds[8] = {
+    VNET_DEV_ETH_LINK_PMD_10BASE_T,   VNET_DEV_ETH_LINK_PMD_100BASE_TX,
+    VNET_DEV_ETH_LINK_PMD_1000BASE_T, VNET_DEV_ETH_LINK_PMD_2500BASE_T,
+    VNET_DEV_ETH_LINK_PMD_2500BASE_T, VNET_DEV_ETH_LINK_PMD_5GBASE_T,
+    VNET_DEV_ETH_LINK_PMD_5GBASE_T,   VNET_DEV_ETH_LINK_PMD_10GBASE_T,
+  };
+
+  for (u32 i = 0; i < ARRAY_LEN (pmds); i++)
+    if (rates & (1 << i))
+      *full |= (u128) 1 << pmds[i];
+
+  for (u32 i = 0; i < 3; i++)
+    if (rates_hd & (1 << i))
+      *half |= (u128) 1 << pmds[i];
+}
+
+vnet_dev_rv_t
+atl_port_get_eth_link_info (vlib_main_t *vm __clib_unused, vnet_dev_port_t *port, void *p)
+{
+  static const vnet_dev_eth_link_pmd_t active_pmds[] = {
+    [ATL_FW_LINK_RATE_10M] = VNET_DEV_ETH_LINK_PMD_10BASE_T,
+    [ATL_FW_LINK_RATE_100M] = VNET_DEV_ETH_LINK_PMD_100BASE_TX,
+    [ATL_FW_LINK_RATE_1G] = VNET_DEV_ETH_LINK_PMD_1000BASE_T,
+    [ATL_FW_LINK_RATE_2G5] = VNET_DEV_ETH_LINK_PMD_2500BASE_T,
+    [ATL_FW_LINK_RATE_5G] = VNET_DEV_ETH_LINK_PMD_5GBASE_T,
+    [ATL_FW_LINK_RATE_10G] = VNET_DEV_ETH_LINK_PMD_10GBASE_T,
+  };
+  vnet_dev_eth_link_info_t *li = p;
+  vnet_dev_t *dev = port->dev;
+  atl_reg_aq2_fw_interface_out_device_link_caps_t caps;
+  atl_reg_aq2_fw_interface_out_lkp_link_caps_t lkp;
+  atl_reg_aq2_fw_interface_out_link_status_t st;
+  atl_reg_t opt;
+  vnet_dev_rv_t rv;
+
+  rv = atl_aq2_interface_buffer_read (dev, ATL_REG_AQ2_FW_INTERFACE_OUT_LINK_STATUS, &st.as_u32, 1);
+  if (rv != VNET_DEV_OK)
+    return rv;
+
+  if (st.link_state && st.link_rate < ARRAY_LEN (active_pmds))
+    {
+      li->pmd_active = active_pmds[st.link_rate];
+      li->half_duplex = st.duplex == 0;
+    }
+  li->pause_rx = st.pause_rx;
+  li->pause_tx = st.pause_tx;
+  li->pause_resolved_known = 1;
+
+  rv = atl_aq2_interface_buffer_read (dev, ATL_REG_AQ2_FW_INTERFACE_OUT_DEVICE_LINK_CAPS,
+				      &caps.as_u32, 1);
+  if (rv == VNET_DEV_OK)
+    {
+      atl_rates_to_pmds (atl_caps_rates (caps), atl_caps_rates_hd (caps), &li->pmd_supported,
+			 &li->pmd_supported_half_duplex);
+      li->pmd_supported_known = 1;
+    }
+
+  /* the firmware negotiates only while the link is enabled */
+  opt = atl_reg_rd (dev, ATL_REG_AQ2_FW_INTERFACE_IN_LINK_OPTIONS);
+  if (opt.aq2_fw_interface_in_link_options.link_up)
+    {
+      atl_rates_to_pmds (opt.aq2_fw_interface_in_link_options.rate,
+			 opt.aq2_fw_interface_in_link_options.rate_hd, &li->pmd_advertised,
+			 &li->pmd_advertised_half_duplex);
+      li->pause_advertised.symmetric = opt.aq2_fw_interface_in_link_options.pause_rx;
+      li->pause_advertised.asymmetric = opt.aq2_fw_interface_in_link_options.pause_rx !=
+					opt.aq2_fw_interface_in_link_options.pause_tx;
+    }
+  li->pmd_advertised_known = 1;
+  li->pause_advertised_known = 1;
+
+  rv =
+    atl_aq2_interface_buffer_read (dev, ATL_REG_AQ2_FW_INTERFACE_OUT_LKP_LINK_CAPS, &lkp.as_u32, 1);
+  if (rv == VNET_DEV_OK && st.link_state)
+    {
+      atl_rates_to_pmds (atl_caps_rates (lkp), atl_caps_rates_hd (lkp), &li->pmd_partner,
+			 &li->pmd_partner_half_duplex);
+      li->pmd_partner_known = 1;
+      li->pause_partner.symmetric = lkp.pause_rx;
+      li->pause_partner.asymmetric = lkp.pause_rx != lkp.pause_tx;
+      li->pause_partner_known = 1;
+    }
+
+  return VNET_DEV_OK;
+}
