@@ -131,6 +131,7 @@ quicly_test_stream_close (vlib_main_t *vm, quic_quicly_main_t *qqm,
   svm_fifo_shared_t shared = { .size = 4096 };
   svm_fifo_t fifo = { .shr = &shared };
   quicly_stream_t stream = { .conn = (quicly_conn_t *) &conn, .stream_id = stream_id };
+  transport_endpt_attr_t attr = { .type = TRANSPORT_ENDPT_ATTR_STREAM_ID, .stream_id = UINT64_MAX };
   session_t *session = session_alloc (thread_index);
   u32 parent_index = quicly_test_parent_alloc (qm, thread_index, &conn);
   quic_stream_data_t *data;
@@ -145,6 +146,7 @@ quicly_test_stream_close (vlib_main_t *vm, quic_quicly_main_t *qqm,
   ctx->c_proto = TRANSPORT_PROTO_QUIC;
   ctx->flags = QUIC_F_IS_STREAM;
   ctx->stream = &stream;
+  ctx->stream_id = stream.stream_id;
   ctx->udp_session_handle = 42;
   session->connection_index = ctx_index;
   session->session_type = session_type_from_proto_and_ip (TRANSPORT_PROTO_QUIC, 1);
@@ -161,6 +163,15 @@ quicly_test_stream_close (vlib_main_t *vm, quic_quicly_main_t *qqm,
   worker->stats.n_streams = 1;
 
   vlib_cli_output (vm, "thread %u stream-id %lu close order %u", thread_index, stream_id, order);
+  QUICLY_TEST (transport_connection_attribute (TRANSPORT_PROTO_QUIC, parent_index, thread_index,
+					       1 /* is_get */, &attr) < 0,
+	       "connection does not have a stream ID");
+  QUICLY_TEST (transport_connection_attribute (TRANSPORT_PROTO_QUIC, ctx_index, thread_index,
+					       0 /* is_get */, &attr) < 0,
+	       "stream ID is read-only");
+  QUICLY_TEST (!session_transport_attribute (session, 1 /* is_get */, &attr) &&
+		 attr.stream_id == stream_id,
+	       "session attribute returns the wire stream ID");
   if (order == 0)
     {
       /* The synthetic send state is already shut down. App close records its
@@ -182,6 +193,10 @@ quicly_test_stream_close (vlib_main_t *vm, quic_quicly_main_t *qqm,
 		   "engine destruction waits for application close");
       ctx = pool_elt_at_index (worker->ctx_pool, ctx_index);
       QUICLY_TEST (ctx->stream == 0, "destroyed engine stream is detached");
+      attr.stream_id = UINT64_MAX;
+      QUICLY_TEST (!session_transport_attribute (session, 1 /* is_get */, &attr) &&
+		     attr.stream_id == stream_id,
+		   "detached stream retains its wire stream ID");
       QUICLY_TEST (ctx->udp_session_handle == SESSION_INVALID_HANDLE, "UDP handle is detached");
       QUICLY_TEST (ctx->flags & QUIC_F_STREAM_TX_CLOSED, "stream TX is marked closed");
       QUICLY_TEST (session->session_state == SESSION_STATE_TRANSPORT_CLOSING,
@@ -1739,7 +1754,7 @@ quicly_test (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
   quic_worker_ctx_t *workers = 0, *saved_workers;
   session_worker_t *sessions = 0, *saved_sessions;
   clib_error_t *cancel_error = 0;
-  const u64 stream_ids[] = { 0, 2, 3 }; /* bidi, sending uni, receiving uni */
+  const u64 stream_ids[] = { 0, 2, (1ULL << 32) | 3 }; /* bidi, sending uni, receiving uni */
   int res = 0;
   enum
   {

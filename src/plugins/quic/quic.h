@@ -272,6 +272,7 @@ typedef struct quic_ctx_
     struct
     {	      /** STREAM ctx case */
       void *stream;
+      quic_stream_id_t stream_id; /* retained after the engine stream is destroyed */
       u64 bytes_written;
       u32 quic_connection_ctx_id;
       u64 peer_stream_reset_code;
