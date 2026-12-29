@@ -830,6 +830,7 @@ quicly_test_reset_rx_lookup (vlib_main_t *vm, const quic_engine_vft_t *engine,
 		   sizeof (late_packet),
 	       "late datagram for the retired connection is queued");
   /* Keep the reset queued while checking where a fresh Initial is routed. */
+  /* coverity[check_return] - test only needs the event flag set */
   svm_fifo_set_event (udp_session->tx_fifo);
   QUICLY_TEST (engine->udp_session_rx_packets (udp_session) == -1 &&
 		 udp_session->session_state == SESSION_STATE_CLOSING &&
