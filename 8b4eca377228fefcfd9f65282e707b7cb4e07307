@@ -16,6 +16,23 @@
       "message": "PTAL",
       "revId": "8b4eca377228fefcfd9f65282e707b7cb4e07307",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "2c4da9fe_046884a2",
+        "filename": "src/plugins/linux-cp/lcp_cli.c",
+        "patchSetId": 2
+      },
+      "lineNbr": 194,
+      "author": {
+        "id": 366
+      },
+      "writtenOn": "2026-12-29T20:39:44Z",
+      "side": 1,
+      "message": "The namespace was previously optional. Not typing one resulted in the currently set value being cleared. It looks like it is being made mandatory. I see the new command `lcp default clear netns` is intended to replace the old behavior. Can this be listed as one of the changes in behavior in the commit log message?",
+      "revId": "8b4eca377228fefcfd9f65282e707b7cb4e07307",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
