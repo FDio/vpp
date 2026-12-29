@@ -25,6 +25,7 @@
  *              epoll again
  *   -F         With tcp, the client connects nonblocking to a port nothing listens on, closes the
  *              session once the connect failed, outside select, and then selects
+ *   -U         With tcp, use connected udp sessions instead, so writes are 4 KB datagrams
  *
  * With tcp, client workers send VTA_TCP_BYTES and wait for an ack. Server
  * workers use level-triggered epoll and read at most VTA_TCP_SRV_READ bytes
@@ -46,6 +47,7 @@
 
 #define VTA_TCP_BYTES	     (64 << 10)
 #define VTA_TCP_SRV_READ     64
+#define VTA_DGRAM_LEN	     4096
 #define VTA_MAX_EPOLL_EVENTS 8
 #define VTA_EPOLLOUT_WAIT_MS 3000
 
@@ -80,6 +82,7 @@ typedef struct vta_main_
   uint8_t zero_copy;
   uint8_t close_early;
   uint8_t select_failed_connect;
+  uint8_t udp_connected;
   uint32_t read_delay_ms;
   int num_workers;
   pthread_t *worker_threads;
@@ -88,6 +91,13 @@ typedef struct vta_main_
 } vta_main_t;
 
 static vta_main_t vta_main;
+
+/* Reads take a few bytes of a stream, but whole datagrams */
+static inline uint32_t
+vta_tcp_read_len (vta_main_t *vtam)
+{
+  return vtam->udp_connected ? VTA_DGRAM_LEN : VTA_TCP_SRV_READ;
+}
 static const uint32_t dscplen = 1;
 
 typedef struct vta_worker_args_
@@ -115,7 +125,7 @@ vta_parse_args (vta_main_t *vtam, int argc, char **argv)
   vtam->proto = VPPCOM_PROTO_UDP;
 
   opterr = 0;
-  while ((c = getopt (argc, argv, "s:c:w:d:p:D:ZWERCF")) != -1)
+  while ((c = getopt (argc, argv, "s:c:w:d:p:D:ZWERCFU")) != -1)
     switch (c)
       {
       case 'p':
@@ -168,6 +178,9 @@ vta_parse_args (vta_main_t *vtam, int argc, char **argv)
 	break;
       case 'C':
 	vtam->close_early = 1;
+	break;
+      case 'U':
+	vtam->udp_connected = 1;
 	break;
       case 'F':
 	vtam->select_failed_connect = 1;
@@ -437,8 +450,8 @@ static void
 vta_tcp_send (vta_main_t *vtam, int sh)
 {
   uint32_t sent = 0, len, flags, flen = sizeof (flags);
-  int rv, epfd = -1, n_waits = 0;
-  char buf[4096];
+  int rv, epfd = -1, n_waits = 0, n_short = 0;
+  char buf[VTA_DGRAM_LEN];
 
   flags = vtam->writer_wait != VTA_WAIT_BLOCKING ? O_NONBLOCK : 0;
   vppcom_session_attr (sh, VPPCOM_ATTR_SET_FLAGS, &flags, &flen);
@@ -460,6 +473,14 @@ vta_tcp_send (vta_main_t *vtam, int sh)
   while (sent < VTA_TCP_BYTES)
     {
       len = VTA_TCP_BYTES - sent < sizeof (buf) ? VTA_TCP_BYTES - sent : sizeof (buf);
+      /* Over udp, the first time a datagram won't fit, let vpp handle the tx event of the last one
+       * that did first, so that event doesn't carry the request of the write that blocks */
+      if (vtam->udp_connected && vtam->writer_wait != VTA_WAIT_BLOCKING && !n_short &&
+	  vppcom_session_attr (sh, VPPCOM_ATTR_GET_NWRITE, 0, 0) < (int) len)
+	{
+	  n_short++;
+	  usleep (100000);
+	}
       rv = vppcom_session_write (sh, buf, len);
       if (rv == VPPCOM_EWOULDBLOCK && vtam->writer_wait != VTA_WAIT_BLOCKING)
 	{
@@ -484,7 +505,7 @@ vta_tcp_send (vta_main_t *vtam, int sh)
 static void
 vta_tcp_recv (vta_main_t *vtam, int sh, int worker_id)
 {
-  char buf[VTA_TCP_SRV_READ];
+  char buf[VTA_DGRAM_LEN];
   uint32_t received = 0;
   int rv;
 
@@ -493,7 +514,7 @@ vta_tcp_recv (vta_main_t *vtam, int sh, int worker_id)
 
   while (received < VTA_TCP_BYTES)
     {
-      rv = vppcom_session_read (sh, buf, sizeof (buf));
+      rv = vppcom_session_read (sh, buf, vta_tcp_read_len (vtam));
       if (rv <= 0)
 	vperf_fail ("vppcom_session_read()", rv);
       received += rv;
@@ -579,7 +600,7 @@ vta_tcp_server_worker (void *arg)
   int worker_id = args->worker_id;
   struct epoll_event ev, events[VTA_MAX_EPOLL_EVENTS];
   int rv, listen_sh, epfd, n_evts, i;
-  char buf[VTA_TCP_SRV_READ];
+  char buf[VTA_DGRAM_LEN];
   vta_conn_t *conn;
 
   if (worker_id)
@@ -594,7 +615,8 @@ vta_tcp_server_worker (void *arg)
       return NULL;
     }
 
-  listen_sh = vppcom_session_create (VPPCOM_PROTO_TCP, vtam->close_early /* is_nonblocking */);
+  listen_sh = vppcom_session_create (vtam->udp_connected ? VPPCOM_PROTO_UDP : VPPCOM_PROTO_TCP,
+				     vtam->close_early /* is_nonblocking */);
   if (listen_sh < 0)
     {
       vperf_err ("vppcom_session_create()", listen_sh);
@@ -603,7 +625,10 @@ vta_tcp_server_worker (void *arg)
 
   if (vtam->dscp)
     vppcom_session_attr (listen_sh, VPPCOM_ATTR_SET_DSCP, &vtam->dscp, (uint32_t *) &dscplen);
+  if (vtam->udp_connected)
+    vppcom_session_attr (listen_sh, VPPCOM_ATTR_SET_CONNECTED, 0, 0);
 
+  /* Connected udp listens on bind */
   rv = vppcom_session_bind (listen_sh, &vtam->endpt);
   if (rv < 0)
     {
@@ -611,7 +636,7 @@ vta_tcp_server_worker (void *arg)
       return NULL;
     }
 
-  rv = vppcom_session_listen (listen_sh, 10);
+  rv = vtam->udp_connected ? 0 : vppcom_session_listen (listen_sh, 10);
   if (rv < 0)
     {
       vperf_err ("vppcom_session_listen()", rv);
@@ -686,12 +711,12 @@ vta_tcp_server_worker (void *arg)
 	  if (vtam->zero_copy)
 	    {
 	      vppcom_data_segments_t ds;
-	      rv = vppcom_session_read_segments (conn->sh, ds, 2, sizeof (buf));
+	      rv = vppcom_session_read_segments (conn->sh, ds, 2, vta_tcp_read_len (vtam));
 	      if (rv > 0)
 		vppcom_session_free_segments (conn->sh, rv);
 	    }
 	  else
-	    rv = vppcom_session_read (conn->sh, buf, sizeof (buf));
+	    rv = vppcom_session_read (conn->sh, buf, vta_tcp_read_len (vtam));
 	  if (rv == VPPCOM_EWOULDBLOCK)
 	    continue;
 	  if (rv <= 0)
@@ -778,7 +803,8 @@ vta_tcp_client_worker (void *arg)
       return NULL;
     }
 
-  sh = vppcom_session_create (VPPCOM_PROTO_TCP, 0 /* is_nonblocking */);
+  sh = vppcom_session_create (vtam->udp_connected ? VPPCOM_PROTO_UDP : VPPCOM_PROTO_TCP,
+			      0 /* is_nonblocking */);
   if (sh < 0)
     vperf_fail ("vppcom_session_create()", sh);
 

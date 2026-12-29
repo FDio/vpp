@@ -9,10 +9,14 @@
 #include <vnet/session/application.h>
 #include <vnet/session/transport.h>
 
-#define foreach_ct_flags                                                      \
-  _ (CLIENT, "client")                                                        \
-  _ (HALF_OPEN, "half-open")                                                  \
-  _ (RESET, "reset")
+/* Free space a typical datagram needs, header included */
+#define CT_DEQ_NTF_DGRAM_LVL (SESSION_CONN_HDR_LEN + 1500)
+
+#define foreach_ct_flags                                                                           \
+  _ (CLIENT, "client")                                                                             \
+  _ (HALF_OPEN, "half-open")                                                                       \
+  _ (RESET, "reset")                                                                               \
+  _ (DGRAM, "dgram")
 
 enum
 {
