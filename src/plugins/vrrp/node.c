@@ -67,28 +67,18 @@ extern vlib_node_registration_t vrrp6_input_node;
 extern vlib_node_registration_t vrrp4_arp_input_node;
 extern vlib_node_registration_t vrrp6_nd_input_node;
 
-#define foreach_vrrp_error					  \
-_(RECEIVED, "VRRP packets processed")				  \
-_(BAD_TTL, "VRRP advertisement TTL is not 255")			  \
-_(NOT_VERSION_3, "VRRP version is not 3")			  \
-_(INCOMPLETE_PKT, "VRRP packet has wrong size")			  \
-_(BAD_CHECKSUM, "VRRP checksum is invalid")			  \
-_(UNKNOWN_VR, "VRRP message does not match known VRs")		  \
-_(ADDR_MISMATCH, "VR addrs do not match configuration")
+#define vrrp_errors(_)                                                                             \
+  _ (I, PACKETS, RECEIVED, "VRRP packets processed")                                               \
+  _ (E, PACKETS, BAD_TTL, "VRRP advertisement TTL is not 255")                                     \
+  _ (E, PACKETS, NOT_VERSION_3, "VRRP version is not 3")                                           \
+  _ (E, PACKETS, INCOMPLETE_PKT, "VRRP packet has wrong size")                                     \
+  _ (E, PACKETS, BAD_CHECKSUM, "VRRP checksum is invalid")                                         \
+  _ (E, PACKETS, UNKNOWN_VR, "VRRP message does not match known VRs")                              \
+  _ (E, PACKETS, ADDR_MISMATCH, "VR addresses do not match configuration")
 
-typedef enum
-{
-#define _(sym,str) VRRP_ERROR_##sym,
-  foreach_vrrp_error
-#undef _
-    VRRP_N_ERROR,
-} vrrp_error_t;
+VLIB_NODE_COUNTERS_ENUM (VRRP_ERROR, vrrp_errors);
 
-static char *vrrp_error_strings[] = {
-#define _(sym,string) string,
-  foreach_vrrp_error
-#undef _
-};
+static vlib_node_counters_t vrrp_counters = VLIB_NODE_COUNTERS (vrrp_errors);
 
 typedef enum
 {
@@ -502,8 +492,7 @@ VLIB_REGISTER_NODE (vrrp4_arp_input_node) =
   .format_trace = format_vrrp_arp_nd_input_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = ARRAY_LEN(vrrp_error_strings),
-  .error_strings = vrrp_error_strings,
+  .counters = vrrp_counters,
 
   .n_next_nodes = VRRP_ARP_N_NEXT,
 
@@ -534,8 +523,7 @@ VLIB_REGISTER_NODE (vrrp6_nd_input_node) =
   .format_trace = format_vrrp_arp_nd_input_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = ARRAY_LEN(vrrp_error_strings),
-  .error_strings = vrrp_error_strings,
+  .counters = vrrp_counters,
 
   .n_next_nodes = VRRP_ND_N_NEXT,
 
@@ -722,8 +710,7 @@ VLIB_REGISTER_NODE (vrrp4_input_node) =
   .format_trace = format_vrrp_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = ARRAY_LEN(vrrp_error_strings),
-  .error_strings = vrrp_error_strings,
+  .counters = vrrp_counters,
 
   .n_next_nodes = VRRP_INPUT_N_NEXT,
 
@@ -745,8 +732,7 @@ VLIB_REGISTER_NODE (vrrp6_input_node) =
   .format_trace = format_vrrp_trace,
   .type = VLIB_NODE_TYPE_INTERNAL,
 
-  .n_errors = ARRAY_LEN(vrrp_error_strings),
-  .error_strings = vrrp_error_strings,
+  .counters = vrrp_counters,
 
   .n_next_nodes = VRRP_INPUT_N_NEXT,
 
