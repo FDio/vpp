@@ -87,29 +87,13 @@ static const mfib_prefix_t ip6_specials[] = {
    },
 };
 
-/* VIF to PHY DB of managed interfaces */
-static uword *lcp_routing_itf_db;
-
 static u32
 lcp_router_intf_h2p (u32 host)
 {
   lcp_itf_pair_t *lip;
   index_t lipi;
-  uword *p;
 
-  /*
-   * first check the linux side created interface (i.e. vlans, tunnels etc)
-   */
-  p = hash_get (lcp_routing_itf_db, host);
-
-  if (p)
-    return p[0];
-
-  /*
-   * then check the paired phys
-   */
   lipi = lcp_itf_pair_find_by_vif (host);
-
   if (INDEX_INVALID == lipi)
     return (~0);
 
