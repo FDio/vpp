@@ -736,13 +736,17 @@ vcl_session_dgram_tx_evt (vcl_session_t *s, session_evt_type_t et)
 static inline void
 vcl_session_add_want_deq_ntf (vcl_session_t *s, svm_fifo_deq_ntf_t evt)
 {
+  u32 thresh;
+
   /* Not for sessions that are no longer open, as vpp may have freed their fifos */
-  if (s->tx_fifo && vcl_session_is_open (s))
-    {
-      svm_fifo_add_want_deq_ntf (s->tx_fifo, evt);
-      /* Request tx notification only if 3% of fifo is empty */
-      svm_fifo_set_deq_thresh (s->tx_fifo, 0.03 * svm_fifo_size (s->tx_fifo));
-    }
+  if (!s->tx_fifo || !vcl_session_is_open (s))
+    return;
+
+  /* Notify once dgrams are writable, with more than a header free, or once 3% of the fifo is
+   * free. Threshold first, then the request it applies to */
+  thresh = s->is_dgram ? sizeof (session_dgram_hdr_t) + 1 : 0.03 * svm_fifo_size (s->tx_fifo);
+  svm_fifo_set_deq_thresh (s->tx_fifo, thresh);
+  svm_fifo_add_want_deq_ntf (s->tx_fifo, evt);
 }
 
 static inline void
