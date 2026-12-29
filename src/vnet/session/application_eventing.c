@@ -207,7 +207,8 @@ app_evt_collector_log_session (app_evt_collector_t *c, session_t *s)
       }
       break;
     default:
-      break;
+      app_evt_buffer_free_chunk (&cwrk->buf, chunk);
+      return;
     };
 
   data_msg->msg_len = sizeof (app_evt_msg_data_t) + sess_stats->msg_len;
