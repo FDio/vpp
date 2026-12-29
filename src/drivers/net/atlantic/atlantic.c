@@ -279,6 +279,7 @@ atl_init (vlib_main_t *vm, vnet_dev_t *dev)
 	.start = atl_port_start,
 	.stop = atl_port_stop,
 	.styled_format_status = styled_format_atl_port_status,
+	.get_eth_link_info = atl_port_get_eth_link_info,
 	.config_change = atl_port_cfg_change,
 	.config_change_validate = atl_port_cfg_change_validate,
       },

@@ -348,6 +348,7 @@ atl_rx_buf_units (u32 data_size)
 #define ATL_RSS_LUT_SIZE 64
 
 vnet_dev_rv_t atl_get_speed_caps (vnet_dev_t *dev, u32 *speed_caps);
+vnet_dev_port_op_with_ptr_t atl_port_get_eth_link_info;
 styled_format_fn_t styled_format_atl_link_capa;
 styled_format_fn_t styled_format_atl_partner_link_capa;
 format_function_t atl_rx_trace __clib_va_args ("vlib_main_t *, vlib_node_t *, atl_rx_trace_t *");
