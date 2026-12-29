@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "b497765d_3b975148",
+        "filename": "src/plugins/linux-cp/lcp_nl.c",
+        "patchSetId": 1
+      },
+      "lineNbr": 921,
+      "author": {
+        "id": 366
+      },
+      "writtenOn": "2026-12-29T19:37:56Z",
+      "side": 1,
+      "message": "The only two calls to `lcp_get_default_ns_fd()` are being replaced. That means that it does not need to exist anymore. Its prototype should be removed from lcp.h and it\u0027s declaration should be removed from lcp.c. Once it is removed, nothing will be reading `lcp_main.default_ns_fd` anymore, so it too can be removed and the logic in `lcp_set_default_ns()` can be modified so that it does not try to open an fd for the default netns or store it in the now-defunct field `lcp_main.default_ns_fd`. `lcp_set_default_ns()` should just populate `lcp_main.default_namespace` now.",
+      "revId": "ccb711b12a9c76caa3930006aedfe565e1bdd80f",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
