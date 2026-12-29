@@ -255,3 +255,158 @@ rge_phy_set_link (vlib_main_t *vm, vnet_dev_t *dev, u32 link_speed)
 
   return rv;
 }
+
+static u128
+rge_speed_caps_to_pmds (u32 caps)
+{
+  u128 pmds = 0;
+
+  if (caps & VNET_HW_IF_SPEED_10M)
+    pmds |= VNET_DEV_ETH_LINK_PMDS (10BASE_T);
+  if (caps & VNET_HW_IF_SPEED_100M)
+    pmds |= VNET_DEV_ETH_LINK_PMDS (100BASE_TX);
+  if (caps & VNET_HW_IF_SPEED_1G)
+    pmds |= VNET_DEV_ETH_LINK_PMDS (1000BASE_T);
+  if (caps & VNET_HW_IF_SPEED_2_5G)
+    pmds |= VNET_DEV_ETH_LINK_PMDS (2500BASE_T);
+  if (caps & VNET_HW_IF_SPEED_5G)
+    pmds |= VNET_DEV_ETH_LINK_PMDS (5GBASE_T);
+  if (caps & VNET_HW_IF_SPEED_10G)
+    pmds |= VNET_DEV_ETH_LINK_PMDS (10GBASE_T);
+
+  return pmds;
+}
+
+vnet_dev_rv_t
+rge_port_get_eth_link_info (vlib_main_t *vm __clib_unused, vnet_dev_port_t *port, void *p)
+{
+  vnet_dev_eth_link_info_t *li = p;
+  vnet_dev_t *dev = port->dev;
+  rge_reg_phy_status_t ps = { .as_u32 = rge_reg_rd16 (dev, RGE_REG_PHY_STATUS) };
+  rge_phy_bmcr_t bmcr;
+  rge_phy_bmsr_t bmsr;
+  rge_phy_advertise_t adv;
+  rge_phy_ctrl1000_t c1000;
+  rge_phy_adv_mgbase_t mg;
+  rge_phy_lpa_t lpa;
+  rge_phy_expansion_t exp;
+  rge_phy_stat1000_t s1000;
+  rge_phy_lpa_mgbase_t lpa_mg;
+  vnet_dev_rv_t rv;
+
+  /* 1000BASE-T half duplex is never advertised */
+  li->pmd_supported = rge_speed_caps_to_pmds (rge_get_chip_info (dev)->speed_caps);
+  li->pmd_supported_half_duplex = VNET_DEV_ETH_LINK_PMDS (10BASE_T, 100BASE_TX);
+  li->pmd_supported_known = 1;
+
+  if (ps.link_up)
+    {
+      if (ps.speed_10000)
+	li->pmd_active = VNET_DEV_ETH_LINK_PMD_10GBASE_T;
+      else if (ps.speed_5000)
+	li->pmd_active = VNET_DEV_ETH_LINK_PMD_5GBASE_T;
+      else if (ps.speed_2500)
+	li->pmd_active = VNET_DEV_ETH_LINK_PMD_2500BASE_T;
+      else if (ps.speed_1000)
+	li->pmd_active = VNET_DEV_ETH_LINK_PMD_1000BASE_T;
+      else if (ps.speed_100)
+	li->pmd_active = VNET_DEV_ETH_LINK_PMD_100BASE_TX;
+      else
+	li->pmd_active = VNET_DEV_ETH_LINK_PMD_10BASE_T;
+      li->half_duplex = ps.full_duplex == 0;
+    }
+
+  li->pause_rx = ps.rx_flow_ctrl;
+  li->pause_tx = ps.tx_flow_ctrl;
+  li->pause_resolved_known = 1;
+
+  rv = rge_phy_ocp_rd (dev, RGE_PHY_OCP_BMCR, &bmcr.as_u16);
+  if (rv == VNET_DEV_OK)
+    rv = rge_phy_ocp_rd (dev, RGE_PHY_OCP_BMSR, &bmsr.as_u16);
+  if (rv != VNET_DEV_OK)
+    return rv;
+
+  li->pmd_advertised_known = 1;
+  li->pause_advertised_known = 1;
+  li->autoneg_known = 1;
+
+  /* the PHY is powered down while the port is stopped */
+  if (bmcr.power_down)
+    return VNET_DEV_OK;
+
+  rv = rge_phy_ocp_rd (dev, RGE_PHY_OCP_ADVERTISE, &adv.as_u16);
+  if (rv == VNET_DEV_OK)
+    rv = rge_phy_ocp_rd (dev, RGE_PHY_OCP_CTRL1000, &c1000.as_u16);
+  if (rv == VNET_DEV_OK)
+    rv = rge_phy_ocp_rd (dev, RGE_PHY_OCP_ADV_MGBASE, &mg.as_u16);
+  if (rv != VNET_DEV_OK)
+    return rv;
+
+  if (adv.adv_10_full)
+    li->pmd_advertised |= VNET_DEV_ETH_LINK_PMDS (10BASE_T);
+  if (adv.adv_10_half)
+    li->pmd_advertised_half_duplex |= VNET_DEV_ETH_LINK_PMDS (10BASE_T);
+  if (adv.adv_100_full)
+    li->pmd_advertised |= VNET_DEV_ETH_LINK_PMDS (100BASE_TX);
+  if (adv.adv_100_half)
+    li->pmd_advertised_half_duplex |= VNET_DEV_ETH_LINK_PMDS (100BASE_TX);
+  if (c1000.adv_1000_full)
+    li->pmd_advertised |= VNET_DEV_ETH_LINK_PMDS (1000BASE_T);
+  if (c1000.adv_1000_half)
+    li->pmd_advertised_half_duplex |= VNET_DEV_ETH_LINK_PMDS (1000BASE_T);
+  if (mg.adv_2500_full)
+    li->pmd_advertised |= VNET_DEV_ETH_LINK_PMDS (2500BASE_T);
+  if (mg.adv_5000_full)
+    li->pmd_advertised |= VNET_DEV_ETH_LINK_PMDS (5GBASE_T);
+  if (mg.adv_10000_full)
+    li->pmd_advertised |= VNET_DEV_ETH_LINK_PMDS (10GBASE_T);
+  li->pause_advertised.symmetric = adv.pause_cap;
+  li->pause_advertised.asymmetric = adv.pause_asym;
+
+  li->autoneg_enabled = bmcr.an_enable;
+  li->autoneg_complete = bmsr.an_complete;
+  li->fault_remote = bmsr.remote_fault;
+  li->faults_known = 1;
+
+  rv = rge_phy_ocp_rd (dev, RGE_PHY_OCP_EXPANSION, &exp.as_u16);
+  if (rv != VNET_DEV_OK)
+    return rv;
+
+  li->autoneg_partner_capable = exp.lp_an_able;
+
+  if (bmsr.an_complete == 0)
+    return VNET_DEV_OK;
+
+  rv = rge_phy_ocp_rd (dev, RGE_PHY_OCP_LPA, &lpa.as_u16);
+  if (rv == VNET_DEV_OK)
+    rv = rge_phy_ocp_rd (dev, RGE_PHY_OCP_STAT1000, &s1000.as_u16);
+  if (rv == VNET_DEV_OK)
+    rv = rge_phy_ocp_rd (dev, RGE_PHY_OCP_LPA_MGBASE, &lpa_mg.as_u16);
+  if (rv != VNET_DEV_OK)
+    return rv;
+
+  if (lpa.lp_10_full)
+    li->pmd_partner |= VNET_DEV_ETH_LINK_PMDS (10BASE_T);
+  if (lpa.lp_10_half)
+    li->pmd_partner_half_duplex |= VNET_DEV_ETH_LINK_PMDS (10BASE_T);
+  if (lpa.lp_100_full)
+    li->pmd_partner |= VNET_DEV_ETH_LINK_PMDS (100BASE_TX);
+  if (lpa.lp_100_half)
+    li->pmd_partner_half_duplex |= VNET_DEV_ETH_LINK_PMDS (100BASE_TX);
+  if (s1000.lp_1000_full)
+    li->pmd_partner |= VNET_DEV_ETH_LINK_PMDS (1000BASE_T);
+  if (s1000.lp_1000_half)
+    li->pmd_partner_half_duplex |= VNET_DEV_ETH_LINK_PMDS (1000BASE_T);
+  if (lpa_mg.lp_2500_full)
+    li->pmd_partner |= VNET_DEV_ETH_LINK_PMDS (2500BASE_T);
+  if (lpa_mg.lp_5000_full)
+    li->pmd_partner |= VNET_DEV_ETH_LINK_PMDS (5GBASE_T);
+  if (lpa_mg.lp_10000_full)
+    li->pmd_partner |= VNET_DEV_ETH_LINK_PMDS (10GBASE_T);
+  li->pmd_partner_known = 1;
+  li->pause_partner.symmetric = lpa.pause_cap;
+  li->pause_partner.asymmetric = lpa.pause_asym;
+  li->pause_partner_known = 1;
+
+  return VNET_DEV_OK;
+}

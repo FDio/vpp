@@ -198,7 +198,7 @@ rge_init (vlib_main_t *vm, vnet_dev_t *dev)
         .deinit = rge_port_deinit,
         .start = rge_port_start,
         .stop = rge_port_stop,
-        .styled_format_status = styled_format_rge_port_status,
+        .get_eth_link_info = rge_port_get_eth_link_info,
         .config_change = rge_port_cfg_change,
         .config_change_validate = rge_port_cfg_change_validate,
       },
