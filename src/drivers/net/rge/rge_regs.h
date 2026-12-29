@@ -362,12 +362,16 @@ typedef enum
   _ (RGE_PHY_OCP_MII (0x00), BMCR)                                                                 \
   _ (RGE_PHY_OCP_MII (0x01), BMSR)                                                                 \
   _ (RGE_PHY_OCP_MII (0x04), ADVERTISE)                                                            \
+  _ (RGE_PHY_OCP_MII (0x05), LPA)                                                                  \
+  _ (RGE_PHY_OCP_MII (0x06), EXPANSION)                                                            \
   _ (RGE_PHY_OCP_MII (0x09), CTRL1000)                                                             \
+  _ (RGE_PHY_OCP_MII (0x0a), STAT1000)                                                             \
   _ (0xa420, PHY_STATE)                                                                            \
   _ (0xa428, GIGA_LITE)                                                                            \
   _ (0xa430, PHY_CTRL1)                                                                            \
   _ (0xa5b4, LEGACY_CTRL)                                                                          \
   _ (0xa5d4, ADV_MGBASE)                                                                           \
+  _ (0xa5d6, LPA_MGBASE)                                                                           \
   _ (0xa5ea, MGBASE_LITE)                                                                          \
   _ (0xb800, PATCH_STATUS)                                                                         \
   _ (0xb820, PATCH_CTRL)
@@ -402,6 +406,21 @@ typedef union
 {
   struct
   {
+    u16 extended_caps : 1;
+    u16 jabber : 1;
+    u16 link_status : 1;
+    u16 an_ability : 1;
+    u16 remote_fault : 1;
+    u16 an_complete : 1;
+    u16 _reserved6 : 10;
+  };
+  u16 as_u16;
+} rge_phy_bmsr_t;
+
+typedef union
+{
+  struct
+  {
     u16 selector : 5;
     u16 adv_10_half : 1;
     u16 adv_10_full : 1;
@@ -419,6 +438,36 @@ typedef union
 {
   struct
   {
+    u16 selector : 5;
+    u16 lp_10_half : 1;
+    u16 lp_10_full : 1;
+    u16 lp_100_half : 1;
+    u16 lp_100_full : 1;
+    u16 lp_100_base4 : 1;
+    u16 pause_cap : 1;
+    u16 pause_asym : 1;
+    u16 _reserved12 : 1;
+    u16 remote_fault : 1;
+    u16 ack : 1;
+    u16 next_page : 1;
+  };
+  u16 as_u16;
+} rge_phy_lpa_t;
+
+typedef union
+{
+  struct
+  {
+    u16 lp_an_able : 1;
+    u16 _reserved1 : 15;
+  };
+  u16 as_u16;
+} rge_phy_expansion_t;
+
+typedef union
+{
+  struct
+  {
     u16 _reserved0 : 8;
     u16 adv_1000_half : 1;
     u16 adv_1000_full : 1;
@@ -426,6 +475,18 @@ typedef union
   };
   u16 as_u16;
 } rge_phy_ctrl1000_t;
+
+typedef union
+{
+  struct
+  {
+    u16 _reserved0 : 10;
+    u16 lp_1000_half : 1;
+    u16 lp_1000_full : 1;
+    u16 _reserved12 : 4;
+  };
+  u16 as_u16;
+} rge_phy_stat1000_t;
 
 typedef union
 {
@@ -440,6 +501,20 @@ typedef union
   };
   u16 as_u16;
 } rge_phy_adv_mgbase_t;
+
+typedef union
+{
+  struct
+  {
+    u16 _reserved0 : 5;
+    u16 lp_2500_full : 1;
+    u16 lp_5000_full : 1;
+    u16 _reserved7 : 4;
+    u16 lp_10000_full : 1;
+    u16 _reserved12 : 4;
+  };
+  u16 as_u16;
+} rge_phy_lpa_mgbase_t;
 
 typedef union
 {

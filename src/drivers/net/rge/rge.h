@@ -344,7 +344,6 @@ void rge_port_counter_poll (vlib_main_t *, vnet_dev_port_t *);
 format_function_t format_rge_reg_read __clib_va_args ("u32, u32");
 format_function_t format_rge_reg_write __clib_va_args ("u32, u32");
 styled_format_fn_t styled_format_rge_dev_info;
-styled_format_fn_t styled_format_rge_port_status;
 format_function_t format_rge_rx_desc __clib_va_args ("const rge_rx_desc_t *, int");
 format_function_t
   format_rge_rx_trace __clib_va_args ("vlib_main_t *, vlib_node_t *, rge_rx_trace_t *");
@@ -376,6 +375,7 @@ vnet_dev_rv_t rge_phy_power_up (vlib_main_t *, vnet_dev_t *);
 vnet_dev_rv_t rge_phy_power_down (vlib_main_t *, vnet_dev_t *);
 vnet_dev_rv_t rge_phy_set_link (vlib_main_t *, vnet_dev_t *, u32);
 vnet_dev_rv_t rge_phy_config (vlib_main_t *, vnet_dev_t *);
+vnet_dev_port_op_with_ptr_t rge_port_get_eth_link_info;
 
 /* port.c */
 vnet_dev_rv_t rge_port_init (vlib_main_t *, vnet_dev_port_t *);

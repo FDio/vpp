@@ -87,24 +87,6 @@ styled_format_rge_dev_info (styled_text_t *st, va_list *args)
     styled_text_add_marked (st, ST_R_VALUE, ", PHY firmware %{not loaded%}");
 }
 
-void
-styled_format_rge_port_status (styled_text_t *st, va_list *args)
-{
-  vnet_dev_format_args_t __clib_unused *a = va_arg (*args, vnet_dev_format_args_t *);
-  vnet_dev_port_t *port = va_arg (*args, vnet_dev_port_t *);
-  rge_reg_phy_status_t ps = { .as_u32 = rge_reg_rd16 (port->dev, RGE_REG_PHY_STATUS) };
-
-  if (ps.link_up)
-    styled_text_add_marked (st, ST_R_VALUE,
-			    "Link %{up%}, speed %{%U%}, duplex %{%s%}, flow control rx %{%s%} "
-			    "tx %{%s%}",
-			    format_vnet_hw_interface_link_speed, port->speed,
-			    ps.full_duplex ? "full" : "half", ps.rx_flow_ctrl ? "on" : "off",
-			    ps.tx_flow_ctrl ? "on" : "off");
-  else
-    styled_text_add_marked (st, ST_R_VALUE, "Link %{down%}");
-}
-
 u8 *
 format_rge_rx_desc (u8 *s, va_list *args)
 {
