@@ -512,12 +512,12 @@ typedef enum
 #define VNET_SIMULATED_ETHERNET_TX_NEXT_ETHERNET_INPUT VNET_INTERFACE_TX_N_NEXT
 #define VNET_SIMULATED_ETHERNET_TX_NEXT_L2_INPUT (VNET_SIMULATED_ETHERNET_TX_NEXT_ETHERNET_INPUT + 1)
 
-typedef enum
-{
-  VNET_INTERFACE_OUTPUT_ERROR_INTERFACE_DOWN,
-  VNET_INTERFACE_OUTPUT_ERROR_INTERFACE_DELETED,
-  VNET_INTERFACE_OUTPUT_ERROR_NO_TX_QUEUE,
-} vnet_interface_output_error_t;
+#define vnet_interface_output_errors(_)                                                            \
+  _ (I, PACKETS, INTERFACE_DOWN, "interface is down")                                              \
+  _ (E, PACKETS, INTERFACE_DELETED, "interface is deleted")                                        \
+  _ (E, PACKETS, NO_TX_QUEUE, "no tx queue available")
+
+VLIB_NODE_COUNTERS_ENUM (VNET_INTERFACE_OUTPUT_ERROR, vnet_interface_output_errors);
 
 /* Format for interface output traces. */
 u8 *format_vnet_interface_output_trace (u8 *s, va_list *va)

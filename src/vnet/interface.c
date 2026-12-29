@@ -21,6 +21,9 @@ VLIB_REGISTER_LOG_CLASS (if_default_log, static) = {
 #define log_debug(fmt,...) vlib_log_debug(if_default_log.class, fmt, __VA_ARGS__)
 #define log_err(fmt,...) vlib_log_err(if_default_log.class, fmt, __VA_ARGS__)
 
+static vlib_node_counters_t interface_output_counters =
+  VLIB_NODE_COUNTERS (vnet_interface_output_errors);
+
 typedef enum vnet_interface_helper_flags_t_
 {
   VNET_INTERFACE_SET_FLAGS_HELPER_IS_CREATE = (1 << 0),
@@ -1073,16 +1076,8 @@ vnet_register_interface (vnet_main_t * vnm,
       else
 	r.function = if_out_node->function;
 
-      {
-	static char *e[] = {
-	  "interface is down",
-	  "interface is deleted",
-	  "no tx queue available",
-	};
+      r.counters = interface_output_counters;
 
-	r.n_errors = ARRAY_LEN (e);
-	r.error_strings = e;
-      }
       hw->output_node_index =
 	vlib_register_node (vm, &r, "%v-output", hw->name);
 

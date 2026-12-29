@@ -527,7 +527,7 @@ VLIB_NODE_FN (vnet_interface_output_node)
   u32 next_index = VNET_INTERFACE_OUTPUT_NEXT_TX;
   u32 ti = vm->thread_index;
   u8 arc = im->output_feature_arc_index;
-  vnet_interface_output_error_t error;
+  u32 error;
   u32 *from, bi;
 
   if (node->flags & VLIB_NODE_FLAG_TRACE)
