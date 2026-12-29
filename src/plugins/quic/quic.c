@@ -238,6 +238,7 @@ quic_connect_stream (transport_endpoint_cfg_t *tep, session_t *stream_session,
   quic_stat_add (qm, QUIC_STAT_OPENED_STREAM, 1);
 
   sctx->stream = stream;
+  sctx->stream_id = quic_eng_stream_get_stream_id (sctx);
   stream_data->ctx_id = sctx->c_c_index;
   stream_data->thread_index = sctx->c_thread_index;
   stream_data->app_rx_data_len = 0;
@@ -744,6 +745,11 @@ quic_session_attribute (u32 ctx_index, clib_thread_index_t thread_index,
       break;
     case TRANSPORT_ENDPT_ATTR_NEXT_TRANSPORT:
       attr->next_transport = ctx->udp_session_handle;
+      break;
+    case TRANSPORT_ENDPT_ATTR_STREAM_ID:
+      if (!quic_ctx_is_stream (ctx) || ctx->stream_id == QUIC_INVALID_STREAM_ID)
+	return -1;
+      attr->stream_id = ctx->stream_id;
       break;
     case TRANSPORT_ENDPT_ATTR_APP_PROTO_ERR_CODE:
       attr->app_proto_err_code = (u64) ctx->app_err_code;

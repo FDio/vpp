@@ -1083,6 +1083,7 @@ quic_quicly_on_stream_open (quicly_stream_open_t *self, quicly_stream_t *stream)
   sctx->c_c_index = sctx_id;
   sctx->c_s_index = stream_session->session_index;
   sctx->stream = stream;
+  sctx->stream_id = stream->stream_id;
   sctx->c_flags |= TRANSPORT_CONNECTION_F_NO_LOOKUP;
   /* Start TX-drained so RX consumption can schedule receive-window updates
    * before the first application write. */

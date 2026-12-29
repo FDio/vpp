@@ -551,6 +551,7 @@ transport_endpt_ext_cfgs_get (transport_endpt_ext_cfgs_t *ext_cfgs,
 
 /* TLS_SERVER_NAME is get-only and returns a caller-owned vector without a
  * trailing NUL. A missing SNI hostname is returned as a NULL vector. */
+/* STREAM_ID is get-only and returns the wire stream ID in host byte order. */
 #define foreach_transport_attr_fields                                                              \
   _ (u64, next_output_node, NEXT_OUTPUT_NODE)                                                      \
   _ (u16, mss, MSS)                                                                                \
@@ -568,7 +569,8 @@ transport_endpt_ext_cfgs_get (transport_endpt_ext_cfgs_t *ext_cfgs,
   _ (transport_ao_key_id_t, ao_key_del, AO_KEY_DEL)                                                \
   _ (transport_ao_info_t, ao_info, AO_INFO)                                                        \
   _ (u8, min_ttl, MIN_TTL)                                                                         \
-  _ (u64, peer_app_proto_err_code, PEER_APP_PROTO_ERR_CODE)
+  _ (u64, peer_app_proto_err_code, PEER_APP_PROTO_ERR_CODE)                                        \
+  _ (u64, stream_id, STREAM_ID)
 
 typedef enum transport_endpt_attr_type_
 {
