@@ -239,6 +239,7 @@ mlx5_txq_free_bufs (vlib_main_t *vm, mlx5_txq_t *tq, u32 tail)
 vnet_dev_rv_t mlx5_add_port (vlib_main_t *vm, vnet_dev_t *dev, vnet_dev_port_id_t port_id);
 vnet_dev_rv_t mlx5_port_start (vlib_main_t *vm, vnet_dev_port_t *port);
 vnet_dev_rv_t mlx5_port_get_module_eeprom (vlib_main_t *vm, vnet_dev_port_t *port, void *p);
+vnet_dev_port_op_with_ptr_t mlx5_port_get_eth_link_info;
 void mlx5_port_stop (vlib_main_t *vm, vnet_dev_port_t *port);
 vnet_dev_rv_t mlx5_port_init (vlib_main_t *vm, vnet_dev_port_t *port);
 vnet_dev_rv_t mlx5_port_init_counters (vlib_main_t *vm, vnet_dev_port_t *port);

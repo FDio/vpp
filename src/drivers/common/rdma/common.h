@@ -221,6 +221,7 @@ vnet_dev_rv_t rdma_netdev_set_mtu (u32 ifindex, u32 max_rx_frame_size, clib_erro
 u32 rdma_port_speed (struct ibv_port_attr *attr);
 u32 rdma_port_netdev_ifindex (struct ibv_context *ctx, u8 ibv_port);
 vnet_dev_rv_t rdma_netdev_module_eeprom_read (u32 ifindex, vnet_dev_port_module_eeprom_req_t *r);
+vnet_dev_rv_t rdma_netdev_get_eth_link_info (u32 ifindex, vnet_dev_eth_link_info_t *li);
 int rdma_port_mac (struct ibv_context *ctx, u8 ibv_port, int gid_tbl_len,
 		   vnet_dev_hw_addr_t *hw_addr);
 uword rdma_sysfs_path_to_pci_addr (char *path, vlib_pci_addr_t *addr);

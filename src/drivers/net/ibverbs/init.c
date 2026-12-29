@@ -187,6 +187,7 @@ ibv_init (vlib_main_t *vm, vnet_dev_t *dev)
 	    .config_change_validate = ibv_port_cfg_change_validate,
 	    .config_change = ibv_port_cfg_change,
 	    .get_module_eeprom = ibv_port_get_module_eeprom,
+	    .get_eth_link_info = ibv_port_get_eth_link_info,
 		  },
 		  .data_size = sizeof (ibv_port_t),
 		  .initial_data = &port_data,
