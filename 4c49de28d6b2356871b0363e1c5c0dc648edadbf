@@ -39,6 +39,30 @@
       },
       "revId": "4c49de28d6b2356871b0363e1c5c0dc648edadbf",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "763145f7_19cb16c4",
+        "filename": "docs/developer/corearchitecture/cli.rst",
+        "patchSetId": 1
+      },
+      "lineNbr": 113,
+      "author": {
+        "id": 9
+      },
+      "writtenOn": "2026-12-29T20:32:16Z",
+      "side": 1,
+      "message": "Done",
+      "parentUuid": "a3dd41bf_86d3b8d0",
+      "range": {
+        "startLine": 113,
+        "startChar": 36,
+        "endLine": 113,
+        "endChar": 75
+      },
+      "revId": "4c49de28d6b2356871b0363e1c5c0dc648edadbf",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
