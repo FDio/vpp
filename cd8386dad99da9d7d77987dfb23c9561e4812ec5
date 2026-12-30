@@ -1,0 +1,27 @@
+{
+  "comments": [
+    {
+      "unresolved": true,
+      "key": {
+        "uuid": "0a721263_e9458c2e",
+        "filename": "src/plugins/pppoe/FEATURE.yaml",
+        "patchSetId": 8
+      },
+      "lineNbr": 10,
+      "author": {
+        "id": 10
+      },
+      "writtenOn": "2026-12-30T19:13:55Z",
+      "side": 1,
+      "message": "Given there is a large body of code being added to the original plugin (whose state is production), I would recommend changing the state to \u0027experimental\u0027 for a period of time which is a more accurate status for the plugin as a whole.",
+      "range": {
+        "startLine": 10,
+        "startChar": 7,
+        "endLine": 10,
+        "endChar": 17
+      },
+      "revId": "cd8386dad99da9d7d77987dfb23c9561e4812ec5",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
