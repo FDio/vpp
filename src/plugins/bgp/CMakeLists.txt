@@ -13,6 +13,7 @@ add_vpp_plugin(bgp
   evpn_ip.c
   fib.c
   format.c
+  limits.c
   peer.c
   policy.c
   redist.c

@@ -1043,6 +1043,106 @@ class TestBGP(VppTestCase):
             self.virtual_sleep(10)
         self.assertNotIn("10.99.0.1", self.vapi.cli("show session verbose"))
 
+    def limits(self):
+        rows = json.loads(self.vapi.cli("show bgp limits | json"))
+        return {r["limit"]: r for r in rows}
+
+    def learned(self, vrf=0):
+        """the routes of the peers"""
+        return sorted(p for p, r in self.routes(vrf).items() if r["from"] != "local")
+
+    def test_limits(self):
+        """Limit of the routes of all peers"""
+        nets = [f"192.0.2.{i}/32" for i in range(5)]
+        self.cli("set bgp limits ipv4-unicast 3")
+        for n in nets:
+            self.cli(f"set bgp network {n} vrf 1")
+        self.add_ibgp_peers()
+        self.wait_established()
+        self.wait_for(
+            lambda: self.limits()["ipv4-unicast"]["refused"] == 2, remark="the limit"
+        )
+        limit = self.limits()["ipv4-unicast"]
+        self.assertEqual((limit["current"], limit["maximum"]), (3, 3))
+        self.assertEqual(limit["state"], "full")
+        self.assertEqual(self.neighbor(0)["refused"], 2)
+        kept = self.learned()
+        self.assertEqual(len(kept), 3)
+
+        # a route which is there can change
+        self.cli("set bgp policy to-a term 10 med 77")
+        self.add_ibgp_peers(b="export-policy to-a")
+        self.wait_for(
+            lambda: [self.routes(0)[p].get("med") for p in self.learned()] == [77] * 3,
+            remark="the MED",
+        )
+
+        # own routes are not limited, B refuses its copy
+        self.cli("set bgp network 198.51.100.0/24")
+        self.wait_for(lambda: self.neighbor(1)["refused"] == 1, remark="B")
+        self.assertIn("198.51.100.0/24", self.routes(0))
+        self.assertEqual(self.learned(1), [])
+        self.cli("delete bgp network 198.51.100.0/24")
+
+        # another route comes once there is room, without a new session
+        msgs_in = self.neighbor(0)["msgs_in"]
+        gone = kept[0]
+        self.cli(f"delete bgp network {gone} vrf 1")
+        self.wait_for(
+            lambda: gone not in self.learned() and len(self.learned()) == 3,
+            60,
+            "a refused route",
+        )
+        self.assertGreater(self.neighbor(0)["msgs_in"], msgs_in)
+
+        # all of them with a higher limit
+        self.cli("set bgp limits ipv4-unicast 100")
+        self.wait_for(lambda: len(self.learned()) == 4, remark="all routes")
+        self.assertEqual(self.limits()["ipv4-unicast"]["state"], "ok")
+
+        self.cli("delete bgp")
+        self.cli(f"set bgp asn {AS_A} router-id {ID_A}")
+        limit = self.limits()["ipv4-unicast"]
+        self.assertEqual((limit["current"], limit["maximum"]), (0, "none"))
+        self.assertEqual(limit["refused"], 0)
+
+    def test_limits_memory(self):
+        """Routes are refused while the memory is low"""
+        # all routes of an UPDATE, nothing else has their attributes
+        nets = [f"203.0.113.{i}/32" for i in range(5)]
+        self.cli("set bgp limits min-free-memory 1000000")
+        for n in nets:
+            self.cli(f"set bgp network {n} vrf 1")
+        self.add_ibgp_peers()
+        self.wait_established()
+        self.wait_for(
+            lambda: self.limits()["ipv4-unicast"]["refused"] == 5, remark="refused"
+        )
+        self.assertEqual(self.learned(), [])
+        self.cli("set bgp limits")
+        self.wait_for(lambda: self.learned() == nets, remark="the routes")
+        for n in nets:
+            self.cli(f"delete bgp network {n} vrf 1")
+        self.wait_for(lambda: self.learned() == [], remark="no routes")
+
+        self.cli("set bgp network 192.0.2.0/24 vrf 1")
+        self.wait_for(lambda: self.learned() == ["192.0.2.0/24"], remark="the route")
+        self.assertEqual(self.limits()["min-free-memory"]["state"], "ok")
+
+        # more than the heap has
+        self.cli("set bgp limits min-free-memory 1000000")
+        self.wait_for(
+            lambda: self.limits()["min-free-memory"]["state"] == "low", remark="low"
+        )
+        self.cli("set bgp network 198.51.100.0/24 vrf 1")
+        self.wait_for(
+            lambda: self.limits()["ipv4-unicast"]["refused"] == 6, remark="refused"
+        )
+        self.assertEqual(self.learned(), ["192.0.2.0/24"])
+
+        self.cli("set bgp limits")
+        self.wait_for(lambda: len(self.learned()) == 2, remark="the refused route")
+
     def test_redistribute(self):
         """Routes of the FIB originated by BGP"""
         self.add_ibgp_peers()
@@ -1297,6 +1397,13 @@ router:
         self.assertEqual(r0["172.16.2.0/24"]["origin"], "incomplete")
         self.assertIn("bgp-ebgp", self.vapi.cli("show ip fib table 1 192.0.2.0/24"))
 
+        # the defaults without the limits key
+        rows = json.loads(self.vapi.cli("show bgp limits | json"))
+        limits = {r["limit"]: r.get("maximum") for r in rows}
+        self.assertEqual(limits["ipv4-unicast"], "none")
+        self.assertEqual(limits["l2vpn-evpn"], 262144)
+        self.assertGreater(limits["min-free-memory"], 0)
+
 
 @unittest.skipIf(
     "bgp" in config.excluded_plugins or "vxlan" in config.excluded_plugins,
@@ -1506,6 +1613,50 @@ class TestBGPEvpn(VppTestCase):
         rx = self.send_and_expect(self.pg2, [p], self.pg0)[0]
         self.assertEqual(rx[Ether].src, src)
         self.assertNotIn(src, self.cli("show l2fib bd_id 10"))
+
+    def test_evpn_limits(self):
+        """EVPN limits of the routes of a VNI and of the tunnels"""
+
+        def limits():
+            rows = json.loads(self.vapi.cli("show bgp limits | json"))
+            return {(r["limit"], r.get("vrf")): r for r in rows}
+
+        def rows(limit):
+            return limits().get((limit, 0), {})
+
+        # the inclusive multicast route and one address
+        self.cli("set bgp limits routes-per-vni 2 tunnels 1")
+        self.add_peers()
+        self.add_vnis()
+        self.wait_established()
+
+        # one of the two VTEPs has its tunnel
+        def tunnels():
+            return [t for v in (0, 1) for t in self.show("tunnels", v)]
+
+        self.wait_for(lambda: len(tunnels()) == 2, remark="tunnels")
+        self.virtual_sleep(3)
+        self.assertEqual([t["interface"] for t in tunnels()].count("failed"), 1)
+        self.cli("set bgp limits routes-per-vni 2")
+        self.wait_tunnels()
+
+        self.learn(self.pg1, self.MAC_1)
+        self.wait_mac(0, self.MAC_1, "remote")
+        self.assertEqual(rows("routes-per-vni")["state"], "full")
+        self.learn(self.pg1, "02:00:00:00:00:b7")
+        self.wait_mac(1, "02:00:00:00:00:b7", "local")
+        self.wait_for(
+            lambda: rows("routes-per-vni")["refused"] == 1, remark="the limit"
+        )
+        self.assertNotIn("02:00:00:00:00:b7", self.macs(0))
+
+        # the VNI gets its other address with a higher limit
+        self.cli("set bgp limits")
+        self.wait_mac(0, "02:00:00:00:00:b7", "remote")
+        self.assertEqual(rows("routes-per-vni")["maximum"], 32768)
+
+        self.cli(f"delete bgp evpn vni {self.VNI} vrf 1")
+        self.wait_for(lambda: rows("routes-per-vni") == {}, remark="no routes")
 
     def test_evpn_mobility(self):
         """EVPN MAC mobility"""
@@ -2144,6 +2295,7 @@ router:
         l3: true
         redistribute: [connected, static]
         networks: [198.51.100.0/24, "2001:db8:5::/48"]
+    limits: {{ ipv4-unicast: 500000, routes-per-vni: 1000, min-free-memory: 32 }}
     evpn-segments:
       - esi: "00:11:22:33:44:55:66:77:88:99"
         interface: lo0
@@ -2171,6 +2323,14 @@ router:
         self.assertEqual(vnis[100]["rd"], f"{ID_A}:100")
         self.assertEqual(vnis[100]["import_rts"], f"rt:{AS_A}:100")
         self.assertEqual(vnis[200]["state"], "no bridge domain")
+
+        rows = json.loads(self.vapi.cli("show bgp limits | json"))
+        limits = {r["limit"]: r.get("maximum") for r in rows}
+        self.assertEqual(limits["ipv4-unicast"], 500000)
+        self.assertEqual(limits["ipv6-unicast"], "none")
+        self.assertEqual(limits["l2vpn-evpn"], 262144)
+        self.assertEqual(limits["tunnels"], 8192)
+        self.assertEqual(limits["min-free-memory"], 32)
 
 
 if __name__ == "__main__":

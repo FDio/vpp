@@ -189,10 +189,21 @@ void
 bgp_rib_path_add (bgp_prefix_t *pfx, u32 peer_index, u32 path_id, u32 attr_in)
 {
   bgp_main_t *bm = &bgp_main;
-  bgp_dest_t *d = bgp_dest_find_or_create (pfx);
-  bgp_path_t *path = bgp_dest_path (d, peer_index, path_id);
-  u32 di = d - bm->dests, nh_index = ~0, attr_index = attr_in;
+  bgp_dest_t *d = bgp_dest_find (pfx);
+  bgp_path_t *path = d ? bgp_dest_path (d, peer_index, path_id) : 0;
+  u32 di, nh_index = ~0, attr_index = attr_in;
   u8 rejected = 0;
+
+  if (path == 0 && peer_index != ~0 &&
+      bgp_limits_admit (pfx, peer_index, bgp_attr_get (attr_in)) == 0)
+    {
+      bgp_attr_unlock (attr_in);
+      return;
+    }
+
+  if (d == 0)
+    d = bgp_dest_find_or_create (pfx);
+  di = d - bm->dests;
 
   if (path && path->attr_in == attr_in)
     {
@@ -218,8 +229,13 @@ bgp_rib_path_add (bgp_prefix_t *pfx, u32 peer_index, u32 path_id, u32 attr_in)
 	nh_index = bgp_nh_lock (pfx->table_id, &nh.addr, ip46_address_is_ip4 (&nh.addr), di);
     }
 
+  if (peer_index != ~0)
+    bgp_limits_count (pfx, bgp_attr_get (attr_in), 1);
+
   if (path)
     {
+      if (peer_index != ~0)
+	bgp_limits_count (pfx, bgp_attr_get (path->attr_in), -1);
       bgp_path_count (d, path, -1);
       bgp_attr_unlock (path->attr_in);
       bgp_attr_unlock (path->attr_index);
@@ -287,6 +303,8 @@ bgp_rib_peer_reimport (u32 peer_index)
 static void
 bgp_dest_path_del (bgp_dest_t *d, bgp_path_t *path)
 {
+  if (path->peer_index != ~0)
+    bgp_limits_count (&d->pfx, bgp_attr_get (path->attr_in), -1);
   bgp_attr_unlock (path->attr_in);
   bgp_attr_unlock (path->attr_index);
   bgp_path_count (d, path, -1);

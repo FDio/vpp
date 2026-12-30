@@ -65,9 +65,15 @@ typedef struct
 
 typedef struct
 {
+  u32 ip4, ip6, evpn, per_vni, tunnels, min_free_memory;
+} bgp_config_limits_t;
+
+typedef struct
+{
   u32 asn, maximum_paths, restart_time, stale_time, confed_id;
   ip_address_t router_id, cluster_id;
   u32 *confed_peers;
+  bgp_config_limits_t limits;
   bgp_config_evpn_vni_t *evpn_vnis;
   bgp_config_evpn_segment_t *evpn_segments;
   bgp_config_vrf_t *vrfs;
@@ -305,6 +311,22 @@ static clib_config_field_t bgp_config_evpn_segment_fields[] = CLIB_CONFIG_FIELDS
 		     .def = CLIB_STRINGIFY (BGP_EVPN_DF_DEFAULT_PREF),
 		     .help = "of this PE, for the algorithms with a preference"));
 
+static clib_config_field_t bgp_config_limits_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("ipv4-unicast", bgp_config_limits_t, ip4, clib_config_type_uint, .def = "0"),
+  CLIB_CONFIG_VALUE ("ipv6-unicast", bgp_config_limits_t, ip6, clib_config_type_uint, .def = "0"),
+  CLIB_CONFIG_VALUE ("l2vpn-evpn", bgp_config_limits_t, evpn, clib_config_type_uint,
+		     .def = CLIB_STRINGIFY (BGP_DEFAULT_MAX_EVPN_ROUTES)),
+  CLIB_CONFIG_VALUE ("routes-per-vni", bgp_config_limits_t, per_vni, clib_config_type_uint,
+		     .def = CLIB_STRINGIFY (BGP_DEFAULT_MAX_VNI_ROUTES),
+		     .help = "EVPN routes with the same VNI"),
+  CLIB_CONFIG_VALUE ("tunnels", bgp_config_limits_t, tunnels, clib_config_type_uint,
+		     .def = CLIB_STRINGIFY (BGP_DEFAULT_MAX_TUNNELS),
+		     .help = "VXLAN tunnels of EVPN"),
+  CLIB_CONFIG_VALUE ("min-free-memory", bgp_config_limits_t, min_free_memory, clib_config_type_uint,
+		     .absent_is_ones = 1,
+		     .help = "MB of the main heap which stay free, 64 or an eighth of a small heap "
+			     "if absent"));
+
 static clib_config_field_t bgp_config_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("asn", bgp_config_t, asn, clib_config_type_uint, .required = 1, .min = 1,
 		     .help = "autonomous system number, 4 octets"),
@@ -318,6 +340,9 @@ static clib_config_field_t bgp_config_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_MAP ("vrfs", bgp_config_t, vrfs, bgp_config_vrf_t, name, clib_config_type_string,
 		   bgp_config_vrf_fields,
 		   .help = "VRFs of the router section with their own settings"),
+  CLIB_CONFIG_SECTION ("limits", bgp_config_t, limits, bgp_config_limits_fields,
+		       .help = "of the routes of all peers, new ones are refused above them, 0 "
+			       "for no limit"),
   CLIB_CONFIG_LIST_OF_SECTIONS ("evpn-vnis", bgp_config_t, evpn_vnis, bgp_config_evpn_vni_t,
 				bgp_config_evpn_vni_fields,
 				.help = "VXLAN VNIs whose MAC addresses are in EVPN, RFC 8365"),
@@ -578,6 +603,22 @@ bgp_config_policy_add (bgp_config_policy_t *p)
 }
 
 static clib_error_t *
+bgp_config_limits_set (bgp_config_limits_t *l)
+{
+  bgp_limits_t cfg = {
+    .max_routes[BGP_AF_IP4_UNICAST] = l->ip4,
+    .max_routes[BGP_AF_IP6_UNICAST] = l->ip6,
+    .max_routes[BGP_AF_L2VPN_EVPN] = l->evpn,
+    .max_routes_per_vni = l->per_vni,
+    .max_tunnels = l->tunnels,
+    .min_free_memory =
+      l->min_free_memory == ~0 ? bgp_limits_default_min_free () : (u64) l->min_free_memory << 20,
+  };
+
+  return bgp_limits_set (&cfg);
+}
+
+static clib_error_t *
 bgp_config_late (vlib_main_t *vm, void *data)
 {
   bgp_config_t *c = data;
@@ -629,6 +670,10 @@ bgp_config_late (vlib_main_t *vm, void *data)
       if (err)
 	return err;
     }
+
+  err = bgp_config_limits_set (&c->limits);
+  if (err)
+    return err;
 
   vec_foreach (ev, c->evpn_vnis)
     {
