@@ -67,6 +67,24 @@
       "message": "Please also consider adding YAML configuration, so the clients can be configured declaratively in the startup config next to the interfaces they run on, instead of only through the CLI and API. src/plugins/tap/config.c is an example of an interface type defined that way:\n\nhttps://s3-docs.fd.io/vpp/27.02/developer/corearchitecture/config.html",
       "revId": "27755705c95ffcf78a69778ce174f94f6f10671d",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "e199e029_5a7a8b01",
+        "filename": "src/plugins/pppoeclient/pppoeclient.c",
+        "patchSetId": 153
+      },
+      "lineNbr": 4889,
+      "author": {
+        "id": 3421
+      },
+      "writtenOn": "2026-12-30T15:41:39Z",
+      "side": 1,
+      "message": "Addressed in #49279 (\"pppoe: add YAML configuration for both roles\"): pppoe-client and pppoe-ac can now be configured declaratively (src/plugins/pppoe/config.c, example in src/examples/config/pppoe.yaml).",
+      "parentUuid": "ed4987c7_6d709f6a",
+      "revId": "27755705c95ffcf78a69778ce174f94f6f10671d",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
   ]
 }
