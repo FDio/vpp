@@ -1,0 +1,1308 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright (c) 2026 Russell McConnachie
+ */
+
+/* The binary API of the BGP plugin. A set message replaces all the settings of
+   its object, what is 0 or empty has its default, as with the set commands of
+   the CLI. The retval of what is refused is VNET_API_ERROR_FEATURE_DISABLED if
+   BGP is not enabled, VNET_API_ERROR_NO_SUCH_ENTRY if the object does not exist
+   and VNET_API_ERROR_INVALID_VALUE for anything else, bgp_get_last_error tells
+   why. */
+
+option version = "0.1.0";
+
+import "vnet/interface_types.api";
+import "vnet/ip/ip_types.api";
+import "vnet/ethernet/ethernet_types.api";
+
+enum bgp_neighbor_state : u8
+{
+  BGP_API_STATE_IDLE = 0,
+  BGP_API_STATE_CONNECT = 1,
+  BGP_API_STATE_ACTIVE = 2,
+  BGP_API_STATE_OPENSENT = 3,
+  BGP_API_STATE_OPENCONFIRM = 4,
+  BGP_API_STATE_ESTABLISHED = 5,
+};
+
+enum bgp_family : u8
+{
+  BGP_API_FAMILY_IP4_UNICAST = 0,
+  BGP_API_FAMILY_IP6_UNICAST = 1,
+  BGP_API_FAMILY_L2VPN_EVPN = 2,
+};
+
+/* families is a bitmap of them, 1 << bgp_family */
+
+enum bgp_redistribute_source : u8
+{
+  BGP_API_REDISTRIBUTE_CONNECTED = 0,
+  BGP_API_REDISTRIBUTE_STATIC = 1,
+  BGP_API_REDISTRIBUTE_OSPF = 2,
+  BGP_API_REDISTRIBUTE_ISIS = 3,
+};
+
+enum bgp_rpki_state : u8
+{
+  BGP_API_RPKI_NOT_FOUND = 0,
+  BGP_API_RPKI_VALID = 1,
+  BGP_API_RPKI_INVALID = 2,
+};
+
+enum bgp_add_path : u8
+{
+  BGP_API_ADD_PATH_NONE = 0,
+  BGP_API_ADD_PATH_RECEIVE = 1,
+  BGP_API_ADD_PATH_SEND = 2,
+  BGP_API_ADD_PATH_BOTH = 3,
+};
+
+enum bgp_remove_private_as : u8
+{
+  BGP_API_REMOVE_PRIVATE_AS_NONE = 0,
+  BGP_API_REMOVE_PRIVATE_AS_ONLY = 1,
+  BGP_API_REMOVE_PRIVATE_AS_ALL = 2,
+};
+
+enumflag bgp_neighbor_flags : u32
+{
+  BGP_API_NEIGHBOR_PASSIVE = 0x1,
+  BGP_API_NEIGHBOR_SHUTDOWN = 0x2,
+  BGP_API_NEIGHBOR_ROUTE_REFLECTOR_CLIENT = 0x4,
+  BGP_API_NEIGHBOR_NO_GRACEFUL_RESTART = 0x8,
+  BGP_API_NEIGHBOR_BFD = 0x10,
+  BGP_API_NEIGHBOR_NEXT_HOP_SELF = 0x20,
+  BGP_API_NEIGHBOR_LOCAL_AS_DUAL = 0x40,
+  BGP_API_NEIGHBOR_LOCAL_AS_PREPEND_INBOUND = 0x80,
+  BGP_API_NEIGHBOR_ALLOWAS_OUT = 0x100,
+  BGP_API_NEIGHBOR_NO_FIRST_AS_CHECK = 0x200,
+};
+
+enum bgp_key_algorithm : u8
+{
+  BGP_API_KEY_HMAC_SHA1_96 = 0,
+  BGP_API_KEY_AES_128_CMAC_96 = 1,
+  BGP_API_KEY_TCP_MD5 = 2,
+};
+
+/** \brief A TCP-AO key, or the TCP-MD5 one. No message returns the secret.
+*/
+typedef bgp_key
+{
+  vl_api_bgp_key_algorithm_t algorithm;
+  u8 send_id;
+  u8 recv_id;
+  bool exclude_options;
+  u8 secret_len;
+  u8 secret[80];
+};
+
+/** \brief The settings of a neighbor and of a peer group, 0 or empty for the
+    default or for the setting of the group. The times are in seconds, that of
+    BFD in milliseconds.
+*/
+typedef bgp_neighbor_options
+{
+  u32 remote_as;
+  vl_api_address_t local_address;
+  string description[64];
+  string shutdown_message[256];
+  string import_policy[64];
+  string export_policy[64];
+  vl_api_bgp_neighbor_flags_t flags;
+  u8 families;
+  vl_api_bgp_add_path_t add_path;
+  vl_api_bgp_remove_private_as_t remove_private_as;
+  u8 ttl_security;
+  u8 allowas_in;
+  u16 hold_time;
+  u16 keepalive;
+  u16 connect_retry;
+  u16 advertisement_interval;
+  u32 maximum_prefix;
+  u32 maximum_prefix_restart;
+  u32 local_as;
+  u32 bfd_interval;
+  u32 bfd_multiplier;
+};
+
+enum bgp_item_type : u8
+{
+  /* value[0] is the community */
+  BGP_API_ITEM_COMMUNITY = 0,
+  /* value[0] and value[1] are the high and the low half */
+  BGP_API_ITEM_EXT_COMMUNITY = 1,
+  BGP_API_ITEM_LARGE_COMMUNITY = 2,
+  /* extended communities, 0xff02 in the high 16 bits is any AS */
+  BGP_API_ITEM_IMPORT_RT = 3,
+  BGP_API_ITEM_EXPORT_RT = 4,
+  /* name */
+  BGP_API_ITEM_RT_SET = 5,
+  /* prefix */
+  BGP_API_ITEM_PREFIX = 6,
+  /* what a term of a policy adds and deletes */
+  BGP_API_ITEM_ADD_COMMUNITY = 7,
+  BGP_API_ITEM_ADD_EXT_COMMUNITY = 8,
+  BGP_API_ITEM_ADD_LARGE_COMMUNITY = 9,
+  BGP_API_ITEM_DELETE_COMMUNITY = 10,
+  BGP_API_ITEM_DELETE_EXT_COMMUNITY = 11,
+  BGP_API_ITEM_DELETE_LARGE_COMMUNITY = 12,
+  /* value[0] is the ASN, value[1] the type of its segment and value[2] the
+     number of the segment in the AS path */
+  BGP_API_ITEM_AS = 13,
+};
+
+/** \brief One of the values of a setting or of a route which has several
+*/
+typedef bgp_item
+{
+  vl_api_bgp_item_type_t type;
+  u32 value[3];
+  vl_api_prefix_t prefix;
+  string name[64];
+};
+
+/** \brief One of the attributes of a route
+*/
+typedef bgp_route_item
+{
+  vl_api_bgp_item_type_t type;
+  u32 value[3];
+};
+
+/** \brief Why the last message was refused
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+*/
+autoendian define bgp_get_last_error
+{
+  u32 client_index;
+  u32 context;
+};
+
+/** \brief The reply
+    @param context - sender context, to match reply w/ request
+*/
+define bgp_get_last_error_reply
+{
+  u32 context;
+  i32 retval;
+  string error[256];
+};
+
+/** \brief Set the speaker, or that of a VRF
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param table_id - 0 for the default VRF, which enables BGP
+    @param asn - the autonomous system
+    @param router_id - the BGP identifier
+    @param maximum_paths - paths of a route in the FIB
+    @param multipath_any_as - they may come from different ASes
+    @param cluster_id - of route reflection, the router ID if 0
+    @param restart_time - of graceful restart, seconds
+    @param stale_time - seconds the stale routes stay after it
+    @param confederation_id - the AS which the others see, 0 for none
+    @param n_confederation_peers - number of the other member ASes
+    @param confederation_peers - the ASes
+*/
+autoendian autoreply define bgp_speaker_set
+{
+  u32 client_index;
+  u32 context;
+  u32 table_id;
+  u32 asn;
+  vl_api_ip4_address_t router_id;
+  u8 maximum_paths;
+  bool multipath_any_as;
+  vl_api_ip4_address_t cluster_id;
+  u16 restart_time;
+  u16 stale_time;
+  u32 confederation_id;
+  u8 n_confederation_peers;
+  u32 confederation_peers[n_confederation_peers];
+};
+
+/** \brief Delete the speaker of a VRF, or BGP
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param table_id - 0 disables BGP, with all of its configuration
+*/
+autoendian autoreply define bgp_speaker_del
+{
+  u32 client_index;
+  u32 context;
+  u32 table_id;
+};
+
+/** \brief Set the limits above which routes are refused
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param max_routes - by bgp_family, 0 for no limit
+    @param max_routes_per_vni - EVPN routes of a VNI
+    @param max_tunnels - VXLAN tunnels
+    @param min_free_memory - MB of the main heap, ~0 for the default
+*/
+autoendian autoreply define bgp_limits_set
+{
+  u32 client_index;
+  u32 context;
+  u32 max_routes[3];
+  u32 max_routes_per_vni;
+  u32 max_tunnels;
+  u32 min_free_memory;
+};
+
+/** \brief Get the limits and what is used
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+*/
+autoendian define bgp_limits_get
+{
+  u32 client_index;
+  u32 context;
+};
+
+/** \brief The limits
+    @param context - sender context, to match reply w/ request
+    @param max_routes - by bgp_family
+    @param n_routes - by bgp_family
+    @param n_refused - by bgp_family
+    @param max_routes_per_vni - EVPN routes of a VNI
+    @param max_tunnels - VXLAN tunnels
+    @param n_tunnels - VXLAN tunnels which are there
+    @param min_free_memory - octets
+    @param free_memory - octets
+    @param low_memory - new routes are refused because of it
+*/
+define bgp_limits_get_reply
+{
+  u32 context;
+  i32 retval;
+  u32 max_routes[3];
+  u32 n_routes[3];
+  u64 n_refused[3];
+  u32 max_routes_per_vni;
+  u32 max_tunnels;
+  u32 n_tunnels;
+  u64 min_free_memory;
+  u64 free_memory;
+  bool low_memory;
+};
+
+/** \brief Dump the configuration as commands of the CLI
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+*/
+autoendian define bgp_config_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+/** \brief A command of the configuration
+    @param context - sender context, to match reply w/ request
+    @param is_comment - it has a secret, which is not in it
+    @param command - the command
+*/
+define bgp_config_details
+{
+  u32 context;
+  bool is_comment;
+  string command[];
+};
+
+/** \brief Add a neighbor or change it
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param address - of the neighbor
+    @param table_id - the VRF
+    @param peer_group - the group whose settings it has
+    @param options - its own settings
+    @param n_keys - number of keys
+    @param keys - TCP-AO or TCP-MD5 keys
+*/
+autoendian autoreply define bgp_neighbor_set
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t address;
+  u32 table_id;
+  vl_api_interface_index_t sw_if_index [default=0xffffffff];
+  string peer_group[64];
+  vl_api_bgp_neighbor_options_t options;
+  u8 n_keys;
+  vl_api_bgp_key_t keys[n_keys];
+};
+
+/** \brief Delete a neighbor
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param address - of the neighbor
+    @param table_id - the VRF
+*/
+autoendian autoreply define bgp_neighbor_del
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t address;
+  u32 table_id;
+  vl_api_interface_index_t sw_if_index [default=0xffffffff];
+};
+
+/** \brief Restart the session with a neighbor
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param address - of the neighbor
+    @param table_id - the VRF
+    @param message - text to the neighbor, RFC 9003
+*/
+autoendian autoreply define bgp_neighbor_clear
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t address;
+  u32 table_id;
+  vl_api_interface_index_t sw_if_index [default=0xffffffff];
+  string message[256];
+};
+
+/** \brief Dump the neighbors
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+*/
+autoendian define bgp_neighbor_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+/** \brief A neighbor
+    @param context - sender context, to match reply w/ request
+    @param address - of the neighbor
+    @param table_id - the VRF
+    @param peer_group - the group whose settings it has
+    @param options - with the settings of the group
+    @param is_dynamic - it is of a listen range
+    @param state - of the session
+    @param uptime - seconds since the session is established, 0 if it is not
+    @param n_established - how often it was
+    @param session_families - bitmap of the negotiated families
+    @param router_id - of the neighbor
+    @param updates_received - number of UPDATE messages
+    @param updates_sent - number of UPDATE messages
+    @param messages_received - number of all messages
+    @param messages_sent - number of all messages
+    @param routes_received - by bgp_family
+    @param routes_accepted - by bgp_family, by the import policy
+    @param routes_refused - by the limits
+    @param last_error_code - of the last NOTIFICATION, 0 if there was none
+    @param last_error_subcode - of the last NOTIFICATION
+    @param last_error_sent - VPP sent it
+    @param last_error - its name
+    @param last_message - the text of a shutdown, RFC 9003
+*/
+define bgp_neighbor_details
+{
+  u32 context;
+  vl_api_address_t address;
+  u32 table_id;
+  vl_api_interface_index_t sw_if_index [default=0xffffffff];
+  string peer_group[64];
+  vl_api_bgp_neighbor_options_t options;
+  bool is_dynamic;
+  vl_api_bgp_neighbor_state_t state;
+  u32 uptime;
+  u32 n_established;
+  u8 session_families;
+  vl_api_ip4_address_t router_id;
+  u32 updates_received;
+  u32 updates_sent;
+  u32 messages_received;
+  u32 messages_sent;
+  u32 routes_received[3];
+  u32 routes_accepted[3];
+  u64 routes_refused;
+  u8 last_error_code;
+  u8 last_error_subcode;
+  bool last_error_sent;
+  string last_error[64];
+  string last_message[256];
+};
+
+/** \brief Add a peer group or change it
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param name - of the group
+    @param options - the settings of its members
+    @param n_keys - number of keys
+    @param keys - TCP-AO or TCP-MD5 keys
+*/
+autoendian autoreply define bgp_peer_group_set
+{
+  u32 client_index;
+  u32 context;
+  string name[64];
+  vl_api_bgp_neighbor_options_t options;
+  u8 n_keys;
+  vl_api_bgp_key_t keys[n_keys];
+};
+
+/** \brief Delete a peer group without members
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param name - of the group
+*/
+autoendian autoreply define bgp_peer_group_del
+{
+  u32 client_index;
+  u32 context;
+  string name[64];
+};
+
+/** \brief Add or delete a range of dynamic neighbors
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param is_add - 0 deletes it and its neighbors
+    @param table_id - the VRF
+    @param prefix - from which connections are accepted
+    @param peer_group - the group of the neighbors
+    @param limit - of the neighbors, 0 for the default
+*/
+autoendian autoreply define bgp_listen_range_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  u32 table_id;
+  vl_api_prefix_t prefix;
+  string peer_group[64];
+  u32 limit;
+};
+
+/** \brief Add or delete a prefix which is originated
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param is_add - 0 deletes it
+    @param table_id - the VRF
+    @param prefix - which is originated
+*/
+autoendian autoreply define bgp_network_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  u32 table_id;
+  vl_api_prefix_t prefix;
+};
+
+/** \brief Add or delete an aggregate
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param is_add - 0 deletes it
+    @param table_id - the VRF
+    @param prefix - originated while there is a route in it
+    @param summary_only - the routes in it are not advertised
+*/
+autoendian autoreply define bgp_aggregate_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  u32 table_id;
+  vl_api_prefix_t prefix;
+  bool summary_only;
+};
+
+/** \brief Start or stop to originate routes of the FIB
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param is_add - 0 deletes it
+    @param table_id - the VRF
+    @param family - IPv4 or IPv6 unicast
+    @param source - of the routes
+    @param has_med - med is used
+    @param med - of the routes
+*/
+autoendian autoreply define bgp_redistribute_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  u32 table_id;
+  vl_api_bgp_family_t family;
+  vl_api_bgp_redistribute_source_t source;
+  bool has_med;
+  u32 med;
+};
+
+/** \brief Set with which route targets a VRF has routes of other VRFs
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param table_id - the VRF
+    @param n_items - number of items, 0 deletes the route targets
+    @param items - IMPORT_RT and EXPORT_RT
+*/
+autoendian autoreply define bgp_route_targets_set
+{
+  u32 client_index;
+  u32 context;
+  u32 table_id;
+  u32 n_items;
+  vl_api_bgp_item_t items[n_items];
+};
+
+/** \brief Set the dampening of routes which flap
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param enable - 0 for no dampening
+    @param half_life - seconds, 0 for the default
+    @param reuse - the penalty below which a route is used again
+    @param suppress - the penalty above which it is not used
+    @param max_suppress - seconds
+*/
+autoendian autoreply define bgp_dampening_set
+{
+  u32 client_index;
+  u32 context;
+  bool enable;
+  u32 half_life;
+  u32 reuse;
+  u32 suppress;
+  u32 max_suppress;
+};
+
+/** \brief Use all damped routes again
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+*/
+autoendian autoreply define bgp_dampening_clear
+{
+  u32 client_index;
+  u32 context;
+};
+
+/** \brief Set a term of a policy
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param name - of the policy
+    @param term - its number, the first term which matches applies
+    @param reject - the routes
+    @param ge - the lowest length of a more specific prefix, 0 if not given
+    @param le - the highest length, 0 if not given
+    @param as_path_contains - an ASN, 0 for any
+    @param as_path_regex - empty for any
+    @param has_rpki - rpki is matched
+    @param rpki - the state of origin validation
+    @param has_local_pref - local_pref is set
+    @param local_pref - the new one
+    @param has_med - med is set
+    @param med - the new one
+    @param prepend - times the local AS is prepended
+    @param delete_all_communities - before those of the items are added
+    @param next_hop - an address, self, unchanged or peer-address, empty to keep it
+    @param n_items - number of items
+    @param items - PREFIX, any of them, one COMMUNITY, EXT_COMMUNITY and LARGE_COMMUNITY match, ADD_ and DELETE_ change the route
+*/
+autoendian autoreply define bgp_policy_term_set
+{
+  u32 client_index;
+  u32 context;
+  string name[64];
+  u32 term;
+  bool reject;
+  u8 ge;
+  u8 le;
+  u32 as_path_contains;
+  string as_path_regex[128];
+  bool has_rpki;
+  vl_api_bgp_rpki_state_t rpki;
+  bool has_local_pref;
+  u32 local_pref;
+  bool has_med;
+  u32 med;
+  u8 prepend;
+  bool delete_all_communities;
+  string next_hop[64];
+  u32 n_items;
+  vl_api_bgp_item_t items[n_items];
+};
+
+/** \brief Delete a term of a policy or the policy
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param name - of the policy
+    @param term - ~0 for all of them
+*/
+autoendian autoreply define bgp_policy_del
+{
+  u32 client_index;
+  u32 context;
+  string name[64];
+  u32 term;
+};
+
+/** \brief Add, change or delete an RTR cache of RPKI, RFC 8210
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param is_add - 0 deletes it
+    @param table_id - the VRF
+    @param address - of the server
+    @param port - TCP port of the server
+    @param local_address - source of the connection, 0 for any
+    @param refresh - seconds between queries, 0 for the default
+    @param retry - seconds, 0 for the default
+    @param expire - seconds, 0 for the default
+*/
+autoendian autoreply define bgp_rpki_cache_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  u32 table_id;
+  vl_api_address_t address;
+  u16 port;
+  vl_api_address_t local_address;
+  u32 refresh;
+  u32 retry;
+  u32 expire;
+};
+
+/** \brief Add or delete a ROA besides those of the caches
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param is_add - 0 deletes it
+    @param prefix - of the ROA
+    @param max_length - 0 for the length of the prefix
+    @param origin_as - which may originate it
+*/
+autoendian autoreply define bgp_rpki_roa_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  vl_api_prefix_t prefix;
+  u8 max_length;
+  u32 origin_as;
+};
+
+/** \brief Set what happens to invalid routes
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param enable - do not use invalid routes
+*/
+autoendian autoreply define bgp_rpki_reject_invalid_set
+{
+  u32 client_index;
+  u32 context;
+  bool enable;
+};
+
+/** \brief Dump the RTR caches
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+*/
+autoendian define bgp_rpki_cache_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+/** \brief An RTR cache
+    @param context - sender context, to match reply w/ request
+    @param table_id - the VRF
+    @param address - of the server
+    @param port - TCP port of the server
+    @param is_up - it is connected
+    @param version - of the protocol
+    @param has_data - serial and vrps are valid
+    @param serial - of the data
+    @param n_vrps - number of the prefixes it sent
+    @param last_error - why the connection went down
+*/
+define bgp_rpki_cache_details
+{
+  u32 context;
+  u32 table_id;
+  vl_api_address_t address;
+  u16 port;
+  bool is_up;
+  u8 version;
+  bool has_data;
+  u32 serial;
+  u32 n_vrps;
+  string last_error[128];
+};
+
+/** \brief Validate the origin of a route, RFC 6811
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param prefix - of the route
+    @param origin_as - of the route
+*/
+autoendian define bgp_rpki_validate
+{
+  u32 client_index;
+  u32 context;
+  vl_api_prefix_t prefix;
+  u32 origin_as;
+};
+
+/** \brief The state
+    @param context - sender context, to match reply w/ request
+    @param state - of the route
+*/
+define bgp_rpki_validate_reply
+{
+  u32 context;
+  i32 retval;
+  vl_api_bgp_rpki_state_t state;
+};
+
+/** \brief Add, change or delete a BMP station, RFC 7854
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param is_add - 0 deletes it
+    @param table_id - the VRF
+    @param address - of the server
+    @param port - TCP port of the server
+    @param local_address - source of the connection, 0 for any
+    @param retry - seconds until it connects again, 0 for the default
+*/
+autoendian autoreply define bgp_bmp_station_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  u32 table_id;
+  vl_api_address_t address;
+  u16 port;
+  vl_api_address_t local_address;
+  u32 retry;
+};
+
+/** \brief Dump the BMP stations
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+*/
+autoendian define bgp_bmp_station_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+/** \brief A BMP station
+    @param context - sender context, to match reply w/ request
+    @param table_id - the VRF
+    @param address - of the server
+    @param port - TCP port of the server
+    @param is_up - it is connected
+    @param n_msgs - messages which were sent to it
+    @param last_error - why the connection went down
+*/
+define bgp_bmp_station_details
+{
+  u32 context;
+  u32 table_id;
+  vl_api_address_t address;
+  u16 port;
+  bool is_up;
+  u64 n_msgs;
+  string last_error[128];
+};
+
+enum bgp_route_view : u8
+{
+  /* all paths, with what the import policy made of them */
+  BGP_API_ROUTE_VIEW_ALL = 0,
+  /* the best path of each destination */
+  BGP_API_ROUTE_VIEW_BEST = 1,
+  /* those of a neighbor, before the import policy */
+  BGP_API_ROUTE_VIEW_RECEIVED = 2,
+  /* what a neighbor has from VPP */
+  BGP_API_ROUTE_VIEW_ADVERTISED = 3,
+};
+
+enumflag bgp_route_flags : u32
+{
+  BGP_API_ROUTE_BEST = 0x1,
+  BGP_API_ROUTE_REJECTED = 0x2,
+  BGP_API_ROUTE_DAMPED = 0x4,
+  BGP_API_ROUTE_UNREACHABLE = 0x8,
+  BGP_API_ROUTE_STALE = 0x10,
+  /* it has no neighbor */
+  BGP_API_ROUTE_LOCAL = 0x20,
+  BGP_API_ROUTE_HAS_LOCAL_PREF = 0x40,
+  BGP_API_ROUTE_HAS_MED = 0x80,
+};
+
+/** \brief Get routes
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param cursor - 0 at first, then what the last reply had
+    @param view - which routes
+    @param all_families - family does not matter
+    @param family - of the routes
+    @param all_tables - table_id does not matter
+    @param table_id - the VRF, of the neighbor too
+    @param neighbor - of RECEIVED and ADVERTISED
+*/
+autoendian define bgp_route_get
+{
+  u32 client_index;
+  u32 context;
+  u32 cursor;
+  vl_api_bgp_route_view_t view;
+  bool all_families;
+  vl_api_bgp_family_t family;
+  bool all_tables;
+  u32 table_id;
+  vl_api_address_t neighbor;
+  vl_api_interface_index_t sw_if_index [default=0xffffffff];
+};
+
+/** \brief The end of the routes
+    @param context - sender context, to match reply w/ request
+    @param retval - VNET_API_ERROR_EAGAIN if there are more
+    @param cursor - where they go on
+*/
+define bgp_route_get_reply
+{
+  u32 context;
+  i32 retval;
+  u32 cursor;
+};
+
+/** \brief A path of a route
+    @param context - sender context, to match reply w/ request
+    @param table_id - the VRF
+    @param family - of the route
+    @param prefix - of an IPv4 or IPv6 route
+    @param nlri - the route as in the CLI, of all families
+    @param flags - of the path
+    @param neighbor - it is from
+    @param path_id - RFC 7911
+    @param next_hop - the global one
+    @param vni - of an EVPN route, 0 for none
+    @param local_pref - if it has one
+    @param med - if it has one
+    @param origin - 0 IGP, 1 EGP, 2 incomplete
+    @param rpki - of an IPv4 or IPv6 route
+    @param n_items - number of items
+    @param items - AS, COMMUNITY, EXT_COMMUNITY and LARGE_COMMUNITY
+*/
+define bgp_route_details
+{
+  u32 context;
+  u32 table_id;
+  vl_api_bgp_family_t family;
+  vl_api_prefix_t prefix;
+  string nlri[160];
+  vl_api_bgp_route_flags_t flags;
+  vl_api_address_t neighbor;
+  u32 path_id;
+  vl_api_address_t next_hop;
+  u32 vni;
+  u32 local_pref;
+  u32 med;
+  u8 origin;
+  vl_api_bgp_rpki_state_t rpki;
+  u32 n_items;
+  vl_api_bgp_route_item_t items[n_items];
+};
+
+/** \brief Add a VNI of EVPN or change it
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param table_id - the VRF of the neighbors and of the tunnels
+    @param vni - of VXLAN
+    @param bd_id - the bridge domain
+    @param local_address - of the tunnels, 0 for the router ID
+    @param has_rd - rd is used
+    @param rd - the route distinguisher
+    @param is_l3 - it has the IP prefixes of the VRF of the BVI
+    @param arp_suppress - answer for the hosts of the other VTEPs
+    @param redistribute - bitmap of 1 << bgp_redistribute_source, of a layer 3 VNI
+    @param n_items - number of items
+    @param items - IMPORT_RT, EXPORT_RT, RT_SET, and PREFIX of a layer 3 VNI
+*/
+autoendian autoreply define bgp_evpn_vni_set
+{
+  u32 client_index;
+  u32 context;
+  u32 table_id;
+  u32 vni;
+  u32 bd_id;
+  vl_api_address_t local_address;
+  bool has_rd;
+  u8 rd[8];
+  bool is_l3;
+  bool arp_suppress;
+  u8 redistribute;
+  u32 n_items;
+  vl_api_bgp_item_t items[n_items];
+};
+
+/** \brief Delete a VNI of EVPN
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param table_id - the VRF of the neighbors and of the tunnels
+    @param vni - of VXLAN
+*/
+autoendian autoreply define bgp_evpn_vni_del
+{
+  u32 client_index;
+  u32 context;
+  u32 table_id;
+  u32 vni;
+};
+
+/** \brief Dump the VNIs of EVPN
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+*/
+autoendian define bgp_evpn_vni_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+/** \brief A VNI of EVPN
+    @param context - sender context, to match reply w/ request
+    @param table_id - the VRF of the neighbors and of the tunnels
+    @param vni - of VXLAN
+    @param bd_id - the bridge domain
+    @param is_l3 - it has IP prefixes
+    @param is_up - the bridge domain is there, and the BVI of a layer 3 VNI
+    @param local_address - of the tunnels
+    @param rd - the route distinguisher
+    @param n_local_macs - number of MAC addresses of the ports
+    @param n_remote_macs - number of those behind the tunnels
+    @param n_tunnels - number of tunnels
+    @param n_items - number of items
+    @param items - the route targets which are used, IMPORT_RT and EXPORT_RT
+*/
+define bgp_evpn_vni_details
+{
+  u32 context;
+  u32 table_id;
+  u32 vni;
+  u32 bd_id;
+  bool is_l3;
+  bool is_up;
+  vl_api_address_t local_address;
+  u8 rd[8];
+  u32 n_local_macs;
+  u32 n_remote_macs;
+  u32 n_tunnels;
+  u32 n_items;
+  vl_api_bgp_route_item_t items[n_items];
+};
+
+/** \brief Dump the tunnels of EVPN
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+*/
+autoendian define bgp_evpn_tunnel_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+/** \brief A tunnel of EVPN
+    @param context - sender context, to match reply w/ request
+    @param table_id - the VRF of the neighbors and of the tunnels
+    @param vni - of VXLAN
+    @param vtep - the remote end
+    @param sw_if_index - ~0 if it could not be created
+    @param n_macs - MAC addresses behind it
+    @param n_prefixes - IP prefixes behind it
+    @param flood - it has the flooded packets
+*/
+define bgp_evpn_tunnel_details
+{
+  u32 context;
+  u32 table_id;
+  u32 vni;
+  vl_api_address_t vtep;
+  vl_api_interface_index_t sw_if_index;
+  u32 n_macs;
+  u32 n_prefixes;
+  bool flood;
+};
+
+/** \brief Dump the MAC addresses of EVPN
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param all_vnis - table_id and vni do not matter
+    @param table_id - the VRF of the neighbors and of the tunnels
+    @param vni - of VXLAN
+*/
+autoendian define bgp_evpn_mac_dump
+{
+  u32 client_index;
+  u32 context;
+  bool all_vnis;
+  u32 table_id;
+  u32 vni;
+};
+
+/** \brief A MAC address of EVPN
+    @param context - sender context, to match reply w/ request
+    @param table_id - the VRF of the neighbors and of the tunnels
+    @param vni - of VXLAN
+    @param mac - the address
+    @param is_local - it is behind a port
+    @param is_static - it does not move
+    @param is_duplicate - it is neither used nor originated
+    @param sequence - of MAC mobility
+    @param n_moves - which count for a duplicate
+    @param sw_if_index - the port or the tunnel
+    @param vtep - of a remote one
+*/
+define bgp_evpn_mac_details
+{
+  u32 context;
+  u32 table_id;
+  u32 vni;
+  vl_api_mac_address_t mac;
+  bool is_local;
+  bool is_static;
+  bool is_duplicate;
+  u32 sequence;
+  u32 n_moves;
+  vl_api_interface_index_t sw_if_index;
+  vl_api_address_t vtep;
+};
+
+/** \brief Set route targets which several VNIs have
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param name - of the set
+    @param n_items - number of items, 0 deletes the set
+    @param items - IMPORT_RT and EXPORT_RT
+*/
+autoendian autoreply define bgp_evpn_rt_set_set
+{
+  u32 client_index;
+  u32 context;
+  string name[64];
+  u32 n_items;
+  vl_api_bgp_item_t items[n_items];
+};
+
+enum bgp_evpn_df_algorithm : u8
+{
+  BGP_API_EVPN_DF_MODULO = 0,
+  BGP_API_EVPN_DF_HRW = 1,
+  BGP_API_EVPN_DF_HIGHEST_PREFERENCE = 2,
+  BGP_API_EVPN_DF_LOWEST_PREFERENCE = 3,
+};
+
+/** \brief Set the Ethernet segment of a port
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param sw_if_index - the port
+    @param esi - the Ethernet segment identifier
+    @param single_active - only the designated forwarder is used
+    @param df_algorithm - of its election
+*/
+autoendian autoreply define bgp_evpn_segment_set
+{
+  u32 client_index;
+  u32 context;
+  vl_api_interface_index_t sw_if_index;
+  u8 esi[10];
+  bool single_active;
+  vl_api_bgp_evpn_df_algorithm_t df_algorithm;
+  u16 df_preference [default=32767];
+};
+
+/** \brief Delete the Ethernet segment of a port
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param sw_if_index - the port
+*/
+autoendian autoreply define bgp_evpn_segment_del
+{
+  u32 client_index;
+  u32 context;
+  vl_api_interface_index_t sw_if_index;
+};
+
+/** \brief Dump the Ethernet segments of the ports
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+*/
+autoendian define bgp_evpn_segment_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+/** \brief An Ethernet segment
+    @param context - sender context, to match reply w/ request
+    @param sw_if_index - the port
+    @param esi - the Ethernet segment identifier
+    @param single_active - only the designated forwarder is used
+    @param is_used - the port is up and in the bridge domain of a VNI
+    @param is_waiting - for the election
+    @param is_df - it is the designated forwarder
+    @param df_algorithm - which all of them use
+    @param n_pes - number of the PEs of the segment
+    @param pes - with this one
+*/
+define bgp_evpn_segment_details
+{
+  u32 context;
+  vl_api_interface_index_t sw_if_index;
+  u8 esi[10];
+  bool single_active;
+  bool is_used;
+  bool is_waiting;
+  bool is_df;
+  vl_api_bgp_evpn_df_algorithm_t df_algorithm;
+  u32 n_pes;
+  vl_api_address_t pes[n_pes];
+};
+
+/** \brief Add or delete a MAC/IP route which does not have to be learned
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param is_add - 0 deletes it
+    @param table_id - the VRF of the neighbors and of the tunnels
+    @param vni - of VXLAN
+    @param mac - the address
+    @param has_ip - ip is used
+    @param ip - of the host
+    @param is_static - it does not move
+*/
+autoendian autoreply define bgp_evpn_route_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  u32 table_id;
+  u32 vni;
+  vl_api_mac_address_t mac;
+  bool has_ip;
+  vl_api_address_t ip;
+  bool is_static;
+};
+
+/** \brief Set when a MAC address is a duplicate, RFC 7432 section 15.1
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param enable - 0 for no detection
+    @param max_moves - of a duplicate, 0 for the default
+    @param time - seconds in which they are, 0 for the default
+*/
+autoendian autoreply define bgp_evpn_duplicate_macs_set
+{
+  u32 client_index;
+  u32 context;
+  bool enable;
+  u32 max_moves;
+  u32 time;
+};
+
+/** \brief Use duplicate MAC addresses again
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param all_vnis - table_id and vni do not matter
+    @param table_id - the VRF of the neighbors and of the tunnels
+    @param vni - of VXLAN
+    @param all_macs - mac does not matter
+    @param mac - the address
+*/
+autoendian define bgp_evpn_duplicate_macs_clear
+{
+  u32 client_index;
+  u32 context;
+  bool all_vnis;
+  u32 table_id;
+  u32 vni;
+  bool all_macs;
+  vl_api_mac_address_t mac;
+};
+
+/** \brief The reply
+    @param context - sender context, to match reply w/ request
+    @param n_macs - number of them
+*/
+define bgp_evpn_duplicate_macs_clear_reply
+{
+  u32 context;
+  i32 retval;
+  u32 n_macs;
+};
+
+/** \brief Register for the events of BGP
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param enable_disable - 0 for no more events
+    @param pid - of the client
+*/
+autoendian autoreply define want_bgp_events
+{
+  u32 client_index;
+  u32 context;
+  bool enable_disable;
+  u32 pid;
+};
+
+/** \brief A session came up or went down
+    @param client_index - opaque cookie to identify the sender
+    @param pid - of the client
+    @param address - of the neighbor
+    @param table_id - the VRF
+    @param sw_if_index - of a link-local address, ~0 for any other
+    @param is_up - the session is established, or not any more
+    @param remote_as - of the neighbor
+    @param error_code - of the NOTIFICATION which closed it, 0 if there was none
+    @param error_subcode - of the NOTIFICATION
+    @param error_sent - VPP sent it
+    @param message - the text of a shutdown of the neighbor, RFC 9003
+*/
+define bgp_neighbor_event
+{
+  u32 client_index;
+  u32 pid;
+  vl_api_address_t address;
+  u32 table_id;
+  vl_api_interface_index_t sw_if_index;
+  bool is_up;
+  u32 remote_as;
+  u8 error_code;
+  u8 error_subcode;
+  bool error_sent;
+  string message[256];
+};
+
+/** \brief The limits refused a route, at most one event in a while is sent
+    @param client_index - opaque cookie to identify the sender
+    @param pid - of the client
+    @param address - of the neighbor
+    @param table_id - the VRF
+    @param sw_if_index - of a link-local address, ~0 for any other
+    @param family - of the route
+    @param nlri - the route as in the CLI
+    @param reason - which limit it is
+    @param n_refused - routes of the family so far
+*/
+define bgp_route_refused_event
+{
+  u32 client_index;
+  u32 pid;
+  vl_api_address_t address;
+  u32 table_id;
+  vl_api_interface_index_t sw_if_index;
+  vl_api_bgp_family_t family;
+  string nlri[160];
+  string reason[64];
+  u64 n_refused;
+};
+
+service {
+  rpc bgp_route_get returns bgp_route_get_reply stream bgp_route_details;
+  rpc want_bgp_events returns want_bgp_events_reply events bgp_neighbor_event, bgp_route_refused_event;
+};

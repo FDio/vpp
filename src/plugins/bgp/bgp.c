@@ -54,6 +54,7 @@ bgp_process (vlib_main_t *vm, vlib_node_runtime_t *rt, vlib_frame_t *f)
       t = bgp_timer_min (t, bgp_rib_held_run (now));
       t = bgp_timer_min (t, bgp_damp_run (now));
       t = bgp_timer_min (t, bgp_clients_run (now));
+      t = bgp_timer_min (t, bgp_stats_run (now));
       bgp_peers_dynamic_run ();
       rib_more = bgp_rib_run ();
       /* the flush may have held some back */
@@ -165,9 +166,11 @@ bgp_disable (void)
   if (bm->is_enabled == 0)
     return;
 
+  bgp_stats_disable ();
+  /* their connections are in the pool of those of the peers */
+  bgp_clients_del_all ();
   bgp_peers_del_all ();
   bgp_peer_groups_del_all ();
-  bgp_clients_del_all ();
   bgp_rpki_del_all ();
   bgp_bfd_disable ();
   bgp_policies_del_all ();

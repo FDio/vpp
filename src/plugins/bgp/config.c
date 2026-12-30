@@ -18,7 +18,7 @@ typedef struct
 {
   u8 *name, *peer_group;
   ip_address_t address, local_address;
-  u8 *interface, *vrf, *description, *import_policy, *export_policy;
+  u8 *interface, *vrf, *description, *import_policy, *export_policy, *shutdown_message;
   u32 remote_as, *afs;
   u16 hold_time, keepalive, connect_retry;
   u32 maximum_prefix, maximum_prefix_restart, add_path, bfd_interval, bfd_multiplier;
@@ -133,6 +133,13 @@ typedef struct
 
 typedef struct
 {
+  ip_address_t address, local_address;
+  u8 *vrf;
+  u32 port, retry;
+} bgp_config_bmp_station_t;
+
+typedef struct
+{
   bgp_config_rpki_cache_t *caches;
   bgp_config_rpki_roa_t *roas;
   u8 reject_invalid;
@@ -148,6 +155,7 @@ typedef struct
   bgp_config_route_targets_t *route_targets;
   bgp_config_dampening_t dampening;
   bgp_config_rpki_t rpki;
+  bgp_config_bmp_station_t *bmp_stations;
   bgp_config_evpn_vni_t *evpn_vnis;
   bgp_config_evpn_segment_t *evpn_segments;
   bgp_config_evpn_rt_set_t *evpn_rt_sets;
@@ -226,6 +234,10 @@ static clib_config_field_t bgp_config_key_fields[] = CLIB_CONFIG_FIELDS (
 		       .help = "wait for the peer to connect"),                                    \
     CLIB_CONFIG_VALUE ("shutdown", bgp_config_neighbor_t, shutdown, clib_config_type_bool,         \
 		       .help = "no session with the peer"),                                        \
+    CLIB_CONFIG_VALUE ("shutdown-message", bgp_config_neighbor_t, shutdown_message,                \
+		       clib_config_type_string,                                                    \
+		       .help = "text to the peer when it is shut down, 255 octets at most, "       \
+			       "RFC 9003"),                                                        \
     CLIB_CONFIG_VALUE (                                                                            \
       "maximum-prefix", bgp_config_neighbor_t, maximum_prefix, clib_config_type_uint,              \
       .help = "accepted routes of a family, the session closes when the peer sends "               \
@@ -593,6 +605,20 @@ static clib_config_field_t bgp_config_rpki_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("reject-invalid", bgp_config_rpki_t, reject_invalid, clib_config_type_bool,
 		     .help = "do not use invalid routes, whatever the policies are"));
 
+static clib_config_field_t bgp_config_bmp_station_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("address", bgp_config_bmp_station_t, address, vnet_config_type_ip_address,
+		     .required = 1),
+  CLIB_CONFIG_VALUE ("port", bgp_config_bmp_station_t, port, clib_config_type_uint, .required = 1,
+		     .min = 1, .max = 65535),
+  CLIB_CONFIG_VALUE ("vrf", bgp_config_bmp_station_t, vrf, clib_config_type_string,
+		     .help = "name of the VRF of the router section, the default VRF if absent"),
+  CLIB_CONFIG_VALUE ("local-address", bgp_config_bmp_station_t, local_address,
+		     vnet_config_type_ip_address,
+		     .help = "source of the connection, chosen by the route if absent"),
+  CLIB_CONFIG_VALUE ("retry", bgp_config_bmp_station_t, retry, clib_config_type_uint, .min = 1,
+		     .max = 3600, .def = CLIB_STRINGIFY (BGP_BMP_RETRY),
+		     .help = "seconds until it connects again"));
+
 static clib_config_field_t bgp_config_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("asn", bgp_config_t, asn, clib_config_type_uint, .required = 1, .min = 1,
 		     .help = "autonomous system number, 4 octets"),
@@ -618,6 +644,9 @@ static clib_config_field_t bgp_config_fields[] = CLIB_CONFIG_FIELDS (
 		       .help = "of the routes of eBGP peers which flap, RFC 2439"),
   CLIB_CONFIG_SECTION ("rpki", bgp_config_t, rpki, bgp_config_rpki_fields,
 		       .help = "origin validation, RFC 6811"),
+  CLIB_CONFIG_LIST_OF_SECTIONS ("bmp-stations", bgp_config_t, bmp_stations,
+				bgp_config_bmp_station_t, bgp_config_bmp_station_fields,
+				.help = "which get the sessions and the received routes, RFC 7854"),
   CLIB_CONFIG_LIST_OF_SECTIONS ("evpn-vnis", bgp_config_t, evpn_vnis, bgp_config_evpn_vni_t,
 				bgp_config_evpn_vni_fields,
 				.help = "VXLAN VNIs whose MAC addresses are in EVPN, RFC 8365"),
@@ -711,6 +740,7 @@ bgp_config_neighbor_add (bgp_config_neighbor_t *n, int is_group)
     .bfd_interval = n->bfd_interval,
     .bfd_multiplier = n->bfd_multiplier,
     .description = n->description,
+    .shutdown_message = n->shutdown_message,
     .next_hop_self = n->next_hop_self,
     .local_as = n->local_as,
     .local_as_dual = n->dual_as,
@@ -1020,6 +1050,25 @@ bgp_config_route_targets_set (bgp_config_route_targets_t *t)
 }
 
 static clib_error_t *
+bgp_config_bmp_set (bgp_config_bmp_station_t *stations)
+{
+  bgp_config_bmp_station_t *s;
+  clib_error_t *err;
+  u32 table_id;
+
+  vec_foreach (s, stations)
+    {
+      table_id = bgp_config_table_id (s->vrf);
+      if (table_id == ~0)
+	return clib_error_return (0, "VRF %v is not in the router section", s->vrf);
+      err = bgp_bmp_station_set (table_id, &s->address, s->port, &s->local_address, s->retry);
+      if (err)
+	return err;
+    }
+  return 0;
+}
+
+static clib_error_t *
 bgp_config_rpki_set (bgp_config_rpki_t *r)
 {
   bgp_config_rpki_cache_t *c;
@@ -1115,6 +1164,8 @@ bgp_config_late (vlib_main_t *vm, void *data)
   });
   if (err == 0)
     err = bgp_config_rpki_set (&c->rpki);
+  if (err == 0)
+    err = bgp_config_bmp_set (c->bmp_stations);
   vec_foreach (rt, c->route_targets)
     if (err == 0)
       err = bgp_config_route_targets_set (rt);
