@@ -32,10 +32,18 @@ The plugin supports:
 * originating networks and the connected and static routes of the FIB
 * communities (RFC 1997), and the meaning of the well-known ones
 * extended (RFC 4360) and large (RFC 8092) communities
-* EVPN (RFC 7432) over VXLAN (RFC 8365), with multihoming, and IP prefixes in
-  it (RFC 9136)
+* EVPN (RFC 7432) over VXLAN (RFC 8365), with multihoming, ARP suppression and
+  the detection of duplicate MAC addresses, and IP prefixes in it (RFC 9136)
+* peer groups, and peers which are accepted from a prefix
+* RPKI origin validation (RFC 6811) with RTR caches (RFC 8210)
+* route flap dampening (RFC 2439), aggregates, and the exchange of routes
+  between VRFs by their route targets
+* extended messages (RFC 8654) and enhanced route refresh (RFC 7313)
+* texts with the shutdown and the reset of a session (RFC 9003)
+* monitoring by BMP stations (RFC 7854), counters in the stats segment, and a
+  binary API with events
 
-IP VPNs are not supported.
+IP VPNs and EVPN over MPLS are not supported.
 
 Getting started
 ---------------
@@ -123,8 +131,38 @@ are:
    for ECMP like the paths of different peers. With ``send`` VPP sends all
    the usable paths of a network to the peer, not only the best one.
 
-``shutdown``
-   No session with the peer, an established one is closed.
+``shutdown``, ``shutdown-message <text>``
+   No session with the peer, an established one is closed. The peer gets the
+   text with it, RFC 9003, up to 255 octets.
+
+``next-hop-self``
+   VPP is the next hop of all the IPv4 and IPv6 routes to the peer, also of
+   those an iBGP peer gets from an eBGP one.
+
+``local-as <asn>``
+   The AS which the peer sees in place of the one of the VRF. With ``dual-as``
+   the paths to the peer have the one of the VRF after it, with
+   ``prepend-inbound`` it is in front of the received paths.
+
+``allowas-in <n>``, ``allowas-out``
+   A received path may have the AS of VPP n times, by default it is a loop.
+   With ``allowas-out`` the peer also gets the routes whose path has its own
+   AS.
+
+``first-as-check disable``
+   The paths of the eBGP peer do not have to begin with its AS, as those of a
+   route server.
+
+``remove-private-as only-private|all``
+   The eBGP peer gets no private ASNs, of the paths which have no others, or of
+   all paths.
+
+``advertisement-interval <seconds>``
+   Time between the advertisements of the same network. Withdrawals do not wait
+   for it. 0 by default.
+
+``peer-group <name>``
+   The peer has the settings of the group, see below.
 
 ``address-family ipv4-unicast|ipv6-unicast|l2vpn-evpn``
    The families of the session, repeated for several. The unicast family of the
@@ -168,7 +206,29 @@ shows. The other parameters stay as they are:
    vpp# set bgp neighbor 192.0.2.2 remote-as 65001 import-policy all export-policy all key algorithm aes-128-cmac-96 secret new send-id 2 recv-id 2
 
 ``delete bgp neighbor <address>`` removes a peer, ``clear bgp neighbor
-<address>`` restarts its session.
+<address> [message <text>]`` restarts its session. The last text of a peer is
+in ``show bgp neighbors``, octets which can not be printed are dots there.
+
+Peer groups
+~~~~~~~~~~~
+
+``set bgp peer-group <name>`` has the parameters of ``set bgp neighbor``, also
+``remote-as``, for the peers with ``peer-group <name>``. What the peer has
+itself wins over the group. A flag of the group, such as ``passive``, can not be
+turned off for a member. A change of the group changes its members, whose
+sessions restart if a change of the peer would do so.
+
+.. code-block:: console
+
+   vpp# set bgp peer-group leafs remote-as 65001 import-policy all export-policy all
+   vpp# set bgp neighbor 192.0.2.2 peer-group leafs
+   vpp# set bgp listen-range 198.51.100.0/24 peer-group leafs limit 50
+
+``set bgp listen-range <prefix> peer-group <name>`` accepts the connections of
+all addresses in the prefix. VPP does not connect to them. Such a peer has the
+settings of the group and exists while its session does, at most ``limit`` of
+them, 100 by default. The group needs ``remote-as``. The key of a group is also
+the one of the range. A neighbor with an address in the range is not part of it.
 
 Routes
 ------
@@ -193,7 +253,8 @@ shorter CLUSTER_LIST and the lowest address of the peer.
 the FIB, ECMP: the best path and the paths which are equal to it up to the
 router ID, those of eBGP peers only from the same neighbor AS. Paths with the
 same next hop count once, the traffic is shared equally between the next
-hops. Only the best path is advertised to the peers. It is 1 by default.
+hops. Only the best path is advertised to the peers. It is 1 by default. With
+``multipath-any-as`` the paths of eBGP peers may come from different ASes.
 
 The best paths of the peers are installed in the FIB with the ``bgp-ebgp``
 source, which wins over OSPF and loses to the routes of the API and the CLI,
@@ -205,6 +266,43 @@ The routes of eBGP peers go to iBGP peers with their next hop, the routes
 of iBGP peers only to eBGP peers, unless VPP reflects them. VPP is the next hop of the routes it
 originates and of all routes to eBGP peers, which get its AS prepended. A route with the NO_ADVERTISE community goes to no peer, one with
 NO_EXPORT to no eBGP peer.
+
+Aggregates
+~~~~~~~~~~
+
+``set bgp aggregate <prefix>`` originates a route of the network while there is
+a best path of a network in it. Packets to it which no longer prefix takes are
+dropped. With ``summary-only`` the networks in it are not advertised.
+
+Dampening
+~~~~~~~~~
+
+``set bgp dampening`` does not use the IPv4 and IPv6 routes of eBGP peers while
+they flap, RFC 2439. A withdrawal adds 1000 to the penalty of a route, a change
+of its attributes 500. A route is suppressed above ``suppress <n>``, 2000 by
+default, until its penalty is below ``reuse <n>``, 750. The penalty halves every
+``half-life <seconds>``, 900, and a route is not suppressed for longer than
+``max-suppress <seconds>``, four half-lives if not given. ``show bgp dampening`` shows the penalties,
+``clear bgp dampening`` forgets them.
+
+Routes between VRFs
+~~~~~~~~~~~~~~~~~~~
+
+With route targets the best paths of a VRF are used in others, without a
+session between them:
+
+.. code-block:: console
+
+   vpp# set bgp route-targets vrf 1 import rt:65000:1 export rt:65000:2
+   vpp# set bgp route-targets vrf 2 import rt:65000:2 export rt:65000:1
+
+A VRF gets the IPv4 and IPv6 routes with one of its import route targets, where
+``rt:*:<n>`` is the number of any AS. Their next hops are still resolved in the
+VRF they come from. An imported route is not imported again from there. The
+routes of a VRF have its export route targets in the others, those which a peer
+of the VRF sent do not count, so that it can not choose where its routes go. The
+default VRF is different, it has no export route targets, those of its routes
+count.
 
 Route reflection
 ----------------
@@ -296,6 +394,17 @@ which is used while the bridge domain exists. ``delete bgp evpn vni <vni>``
 removes it. A bridge domain can not be deleted while it has tunnels of a VNI.
 The VNI needs the vxlan plugin. Its other parameters are:
 
+``rt-set <name>``
+   The route targets of ``set bgp evpn rt-set <name> import-rt ... export-rt
+   ...`` in addition, repeated for several. A change of a set withdraws and
+   originates the routes of the VNIs which have it, and of no others.
+
+``arp-suppress``
+   VPP answers the ARP requests and neighbor solicitations of the hosts for the
+   IP addresses which the MAC/IP routes of the peers have, they are not flooded
+   to the tunnels. VPP does not originate the IP addresses of its own hosts for
+   the other VTEPs, except those of ``set bgp evpn route``.
+
 ``vrf <table-id>``
    The VRF of the peers, which is also the one of the VXLAN packets.
 
@@ -328,9 +437,21 @@ The next hop of an EVPN route is not changed, also not to an eBGP peer. The
 terms of a policy with a prefix do not match EVPN routes, those with
 communities do.
 
-MPLS, ARP suppression and the detection of duplicate addresses are not
-supported. The IP address of a received MAC/IP route is only used by a VNI of
-IP routing, and is passed on to the peers.
+An import route target ``rt:*:<n>`` is the number of any AS, which is enough for
+the VTEPs of an eBGP fabric with different ASNs.
+
+``set bgp evpn route vni <vni> mac <address> [ip <address>] [static]``
+originates a MAC/IP route of an address which VPP does not learn, for example
+of a host which never sends. A static address does not move.
+
+An address which moves 5 times in 180 seconds is a duplicate, RFC 7432 section
+15.1: there are two hosts with it, or a loop. VPP logs it and neither uses nor
+originates it any more, until ``clear bgp evpn duplicate-macs [vni <vni>] [mac
+<address>]``. ``set bgp evpn duplicate-macs max-moves <n> time <seconds>``
+changes the numbers, ``disable`` turns it off.
+
+MPLS is not supported. The IP address of a received MAC/IP route is used by a
+VNI of IP routing and by ARP suppression, and is passed on to the peers.
 
 IP prefixes
 ~~~~~~~~~~~
@@ -491,6 +612,14 @@ if it matches all of its conditions:
 ``as-path-contains <asn>``
    The AS path of the route has the ASN.
 
+``as-path-regex <expression>``
+   The AS path matches the POSIX extended regular expression. The path is as in
+   ``show bgp routes``, ``_`` is the begin or the end of an ASN: ``_65001$`` for
+   the routes which AS 65001 originates, ``^$`` for those of the own AS.
+
+``rpki valid|invalid|not-found``
+   The state of the route, see below.
+
 A term which accepts a route can change it:
 
 ``local-pref <n>``, ``med <n>``
@@ -503,10 +632,92 @@ A term which accepts a route can change it:
    Add a community, repeated for several. The extended communities whose
    type is not transitive do not go to eBGP peers.
 
+``delete-communities``
+   Delete all communities of the route before others are added, but not the
+   extended and the large ones.
+
+``delete-community <community>``, ``delete-ext-community <community>``, ``delete-large-community <community>``
+   Delete a community, repeated for several.
+
+``next-hop <address>|peer-address|self|unchanged``
+   The next hop of an IPv4 or IPv6 route. ``peer-address`` is for an import
+   policy, the address of the peer which sent it, ``self`` and ``unchanged`` are
+   for an export policy. A route to a peer should not get the address of that
+   peer.
+
 ``reject`` rejects the routes which match. ``delete bgp policy <name> [term
 <n>]`` deletes a term or the policy. A change of a policy applies to the
 routes at once, without a route refresh, VPP keeps the received routes for
 it.
+
+RPKI
+----
+
+VPP knows from validated ROA payloads, VRPs, which AS may originate a network,
+RFC 6811. It gets them from caches, which are servers such as Routinator or
+StayRTR, with RTR of RFC 8210 or RFC 6810, or from the configuration:
+
+.. code-block:: console
+
+   vpp# set bgp rpki cache 192.0.2.10 port 3323
+   vpp# set bgp rpki roa 198.51.100.0/24 origin-as 65001 max-length 25
+   vpp# set bgp rpki reject-invalid
+
+A route is ``valid`` if a VRP has its network and origin AS, ``invalid`` if VRPs
+only have its network with another AS or a shorter length, and else
+``not-found``. That alone changes nothing, the terms of a policy with ``rpki``
+decide about it, or ``reject-invalid``, which does not use the invalid routes
+of any peer. The routes are looked at again when the VRPs change.
+
+The port of a cache is 323 by default. ``refresh``, ``retry`` and ``expire`` are
+the seconds between the queries, 3600, between the attempts after a failure,
+600, and until the VRPs of a cache which is gone are not used any more, 7200. A
+cache with version 1 of the protocol sends its own ones. The connection has no
+encryption, the cache should be on a network which is trusted.
+
+``show bgp rpki caches`` and ``show bgp rpki roas`` show the caches and the VRPs,
+``show bgp rpki validate <prefix> origin-as <asn>`` the state of a route.
+
+Monitoring
+----------
+
+``set bgp bmp <address> port <port>`` connects to a BMP station, RFC 7854. It
+gets the sessions of all peers with their OPENs and NOTIFICATIONs, their routes
+as the peers sent them, before the import policy, and the number of the routes
+every 60 seconds. A station which connects later gets the routes which are there
+first, no faster than it reads them. VPP disconnects one when more than 64 MB
+wait for it, and connects to one which is gone after ``retry <seconds>``, 30 by
+default. ``show bgp bmp`` shows the stations.
+
+The stats segment has counters, which are set every 5 seconds:
+
+``/bgp/<name>``
+   ``neighbors-configured``, ``neighbors-established``, ``destinations``,
+   ``attributes``, ``damped-routes``, ``rpki-vrps``, ``free-memory`` in octets,
+   ``low-memory``, which is 1 while routes are refused for it, and ``routes``
+   and ``refused`` of each family in ``ipv4-unicast``, ``ipv6-unicast`` and
+   ``l2vpn-evpn``, where the last one also has ``tunnels`` and ``macs``.
+
+``/bgp/neighbors/<table-id>/<address>/<name>``
+   ``established``, ``established-count``, ``messages-received``,
+   ``messages-sent``, ``updates-received``, ``updates-sent``,
+   ``routes-received``, ``routes-accepted`` and ``routes-refused`` of a peer.
+   The address of a peer on a link-local one has ``%`` and the index of its
+   interface.
+
+Binary API
+----------
+
+``bgp.api`` has messages for all of the configuration, and dumps of the state.
+Those which set something replace it, as the commands do, ``bgp.api`` says which
+default 0 stands for. ``bgp_get_last_error`` has the text of the last error, which the
+return value does not have. ``bgp_route_get`` returns the routes in parts: all
+paths, the best ones, or those received from or advertised to a peer.
+
+A client of ``want_bgp_events`` gets ``bgp_neighbor_event`` when a session comes
+up or goes down, with the reason, and ``bgp_route_refused_event`` when routes are
+refused by a limit, at most as often as the log has it. A client which does not
+read its queue misses events.
 
 YAML configuration
 ------------------
@@ -602,6 +813,40 @@ and redistributed sources:
      bgp:
        limits: { ipv4-unicast: 1000000, routes-per-vni: 10000, min-free-memory: 128 }
 
+The other keys are those of the commands above:
+
+.. code-block:: yaml
+
+   router:
+     ip4:
+       bgp:
+         aggregates:
+           - { prefix: 10.10.0.0/16, summary-only: true }
+     bgp:
+       peer-groups:
+         leafs: { remote-as: 65001, import-policy: all, export-policy: all }
+       listen-ranges:
+         - { prefix: 198.51.100.0/24, peer-group: leafs, limit: 50 }
+       route-targets:
+         - { vrf: blue, import: ["rt:65000:1"], export: ["rt:65000:2"] }
+       dampening: { enable: true, half-life: 600 }
+       rpki:
+         reject-invalid: true
+         caches:
+           - { address: 192.0.2.10, port: 3323 }
+         roas:
+           - { prefix: 198.51.100.0/24, origin-as: 65001, max-length: 25 }
+       bmp-stations:
+         - { address: 192.0.2.11, port: 5000 }
+       evpn-duplicate-macs: { max-moves: 10, time: 60 }
+       evpn-rt-sets:
+         fabric: { import-rts: ["rt:*:300"], export-rts: ["rt:65000:300"] }
+       evpn-vnis:
+         - { vni: 300, bridge-domain: 30, arp-suppress: true, rt-sets: [fabric] }
+       evpn-routes:
+         - { vni: 300, mac: "02:00:00:00:00:c1", ip: 10.3.0.6, static: true }
+
+``delete-communities`` of a command is ``delete-all-communities`` here.
 The keys of the neighbors and of the terms are the parameters of the
 commands, with the same defaults, ``vrf`` of a neighbor is the name of a VRF
 of the ``router`` section. The terms of a policy are numbered in their order.
@@ -627,6 +872,29 @@ Showing the state
    The paths of each network with their attributes. The best one is marked
    with ``*``, a path is ``rejected`` by the import policy or ``unreachable``
    if its next hop is.
+
+``show bgp received-routes <address>``, ``show bgp advertised-routes <address>``
+   The routes of a peer as it sent them, before the import policy, and those it
+   has from VPP, with the attributes it got.
+
+``show bgp config``
+   The configuration as the commands which make it. Keys are not shown, the
+   command of a peer with one is a comment with ``secret <hidden>``.
+
+``show bgp peer-groups``, ``show bgp listen-ranges``
+   The peer groups and the number of their members, the prefixes whose
+   connections are accepted, with the peers and the refused connections.
+
+``show bgp aggregates``, ``show bgp route-targets``
+   The aggregates with the number of the routes in them, the route targets of
+   the VRFs with the number of imported paths.
+
+``show bgp evpn routes``
+   The EVPN routes and why each one is used or not, of a ``vni``, ``type``,
+   ``mac``, ``ip``, ``prefix``, ``rd``, ``rt`` or ``neighbor`` if given.
+
+``show bgp evpn rt-sets``
+   The sets of route targets.
 
 ``show bgp evpn vnis``
    The VNIs, with their route distinguisher and route targets. The state of one
@@ -659,7 +927,7 @@ Showing the state
    The update groups with their peers and the number of routes they were
    sent.
 
-All of them take ``| json``.
+All of them but ``show bgp config`` take ``| json``.
 
 Update groups
 -------------
