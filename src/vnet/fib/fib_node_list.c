@@ -59,6 +59,26 @@ typedef struct fib_node_list_head_t_
 static fib_node_list_elt_t *fib_node_list_elt_pool;
 static fib_node_list_head_t *fib_node_list_head_pool;
 
+/**
+ * The walks in progress, innermost first. A walk's callback can remove any
+ * element, not only the one it is given, so a removal moves the walks that
+ * would visit the element next on to the one after it. Main thread only.
+ */
+typedef struct fib_node_list_walk_t_
+{
+    /**
+     * The next element to visit
+     */
+    u32 sibling;
+
+    /**
+     * The walk this one is nested in
+     */
+    struct fib_node_list_walk_t_ *outer;
+} fib_node_list_walk_t;
+
+static fib_node_list_walk_t *fib_node_list_walks;
+
 static index_t
 fib_node_list_elt_get_index (fib_node_list_elt_t *elt)
 {
@@ -227,9 +247,16 @@ fib_node_list_remove (fib_node_list_t list,
 {
     fib_node_list_head_t *head;
     fib_node_list_elt_t *elt;
+    fib_node_list_walk_t *walk;
 
     head = fib_node_list_head_get(list);
     elt  = fib_node_list_elt_get(sibling);
+
+    for (walk = fib_node_list_walks; NULL != walk; walk = walk->outer)
+    {
+        if (walk->sibling == sibling)
+            walk->sibling = elt->fnle_next;
+    }
 
     fib_node_list_extract(head, elt);
 
@@ -348,7 +375,7 @@ fib_node_list_walk (fib_node_list_t list,
 {
     fib_node_list_elt_t *elt;
     fib_node_list_head_t *head;
-    u32 sibling;
+    fib_node_list_walk_t walk;
 
     if (FIB_NODE_INDEX_INVALID == list)
     {
@@ -356,16 +383,20 @@ fib_node_list_walk (fib_node_list_t list,
     }
 
     head = fib_node_list_head_get(list);
-    sibling = head->fnlh_head;
+    walk.sibling = head->fnlh_head;
+    walk.outer = fib_node_list_walks;
+    fib_node_list_walks = &walk;
 
-    while (FIB_NODE_INDEX_INVALID != sibling)
+    while (FIB_NODE_INDEX_INVALID != walk.sibling)
     {
-        elt = fib_node_list_elt_get(sibling);
-        sibling = elt->fnle_next;
+        elt = fib_node_list_elt_get(walk.sibling);
+        walk.sibling = elt->fnle_next;
 
         if (WALK_STOP == fn(&elt->fnle_owner, args))
             break;
     }
+
+    fib_node_list_walks = walk.outer;
 }
 
 void

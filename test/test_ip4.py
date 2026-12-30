@@ -841,6 +841,21 @@ class TestIPv4FibCrud(VppTestCase):
         self.verify_not_in_route_dump(self.deleted_routes)
 
 
+class TestIPv4FibCoverWalk(VppTestCase):
+    """IPv4 routes with the next hops inside each other"""
+
+    def test_cover_walk(self):
+        """The walk of a cover survives the removal of its next element"""
+        routes = ["10.1.0.0/16 via 10.1.1.129", "10.0.0.0/8 via 10.1.2.2"]
+        for first, second in (routes, routes[::-1]):
+            for r in routes:
+                self.vapi.cli(f"ip route add {r}")
+            self.vapi.cli(f"ip route del {first}")
+            self.assertIn(second.split()[0], self.vapi.cli("show ip fib"))
+            self.vapi.cli(f"ip route del {second}")
+        self.assertNotIn("10.1.", self.vapi.cli("show ip fib"))
+
+
 class TestIPNull(VppTestCase):
     """IPv4 routes via NULL"""
 
