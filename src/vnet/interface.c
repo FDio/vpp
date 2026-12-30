@@ -648,6 +648,7 @@ vnet_hw_if_update_output_node_flags (vnet_main_t *vnm, u32 hw_if_index)
   if (dc->tx_function == 0 && dc->tx_fn_registrations == 0)
     return;
 
+  vlib_worker_thread_barrier_sync (vlib_get_main ());
   foreach_vlib_main ()
     {
       vnet_interface_output_runtime_t *rt;
@@ -659,6 +660,7 @@ vnet_hw_if_update_output_node_flags (vnet_main_t *vnm, u32 hw_if_index)
       rt->has_subifs = has_subifs;
       rt->needs_sw_cksum = needs_sw_cksum;
     }
+  vlib_worker_thread_barrier_release (vlib_get_main ());
 }
 
 u32
