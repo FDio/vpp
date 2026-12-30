@@ -21,7 +21,9 @@ from scapy.layers.vxlan import VXLAN
 from scapy.packet import Raw
 from scapy.utils6 import in6_getnsma, in6_getnsmac
 
+import bgp_speaker
 from asfframework import VppTestRunner
+from bgp_speaker import BgpSpeaker
 from config import config
 from framework import VppTestCase
 from vpp_papi_provider import CliFailedCommandError
@@ -32,6 +34,7 @@ from vpp_yaml_testcase import VppYamlTestCase
 AS_A = 65001
 AS_B = 4200000001
 AS_C = 65003
+AS_TRANS = 23456
 ID_A = "10.0.0.1"
 ID_B = "10.0.0.2"
 ID_C = "10.0.0.3"
@@ -660,6 +663,327 @@ class TestBGP(VppTestCase):
         self.assertEqual(list(self.routes(0)), [x])
         self.wait_for(lambda: not self.routes(0), remark="the routes gone")
         self.assertFalse(find_route(self, "192.0.2.0", 24))
+
+    def add_chain(self, a="", b0="", b2="", c=""):
+        """A - B - C, each in its own AS, with the extra arguments"""
+        la, lb, lc = (i.local_ip4 for i in self.lo_interfaces)
+        pol = "import-policy all export-policy all"
+        self.cli("set bgp policy all term 10")
+        self.cli(f"set bgp asn {AS_C} router-id {ID_C} vrf 2")
+        self.add_peers(f"{pol} {a}", f"{pol} {b0}")
+        self.cli(
+            f"set bgp neighbor {lc} remote-as {AS_C} vrf 1 local-address {lb} {pol} {b2}"
+        )
+        self.cli(
+            f"set bgp neighbor {lb} remote-as {AS_B} vrf 2 local-address {lc} {pol} {c}"
+        )
+
+    def wait_path(self, vrf, prefix, as_path):
+        self.wait_for(
+            lambda: self.routes(vrf).get(prefix, {}).get("as_path") == as_path,
+            remark=f"{prefix} in VRF {vrf} with the AS path '{as_path}'",
+        )
+
+    def test_capabilities(self):
+        """Capabilities of both speakers"""
+        self.add_peers()
+        self.wait_established()
+        for n in self.neighbors():
+            for cap in (
+                "extended-message",
+                "enhanced-route-refresh",
+                "long-lived-graceful-restart",
+            ):
+                self.assertIn(cap, n["capabilities"])
+
+    def test_next_hop_self(self):
+        """next-hop-self to an iBGP peer"""
+        a, b, c = (i.local_ip4 for i in self.lo_interfaces)
+        self.cli("set bgp policy all term 10")
+        # B and C are in one AS, A in another one
+        self.cli(f"set bgp asn {AS_B} router-id {ID_C} vrf 2")
+        pol = "import-policy all export-policy all"
+        self.add_peers(pol, pol)
+        self.cli(f"set bgp neighbor {b} remote-as {AS_B} vrf 2 local-address {c}")
+        self.cli(f"set bgp neighbor {c} remote-as {AS_B} vrf 1 local-address {b}")
+        self.cli("set bgp network 192.0.2.0/24")
+        self.wait_established()
+
+        def next_hop(nh):
+            self.wait_for(
+                lambda: self.routes(2).get("192.0.2.0/24", {}).get("next_hop") == nh,
+                remark=f"the next hop {nh}",
+            )
+
+        next_hop(a)
+        up = self.neighbor(2)["uptime"]
+        self.cli(
+            f"set bgp neighbor {c} remote-as {AS_B} vrf 1 local-address {b} next-hop-self"
+        )
+        next_hop(b)
+        self.assertGreaterEqual(self.neighbor(2)["uptime"], up)
+        self.cli(f"set bgp neighbor {c} remote-as {AS_B} vrf 1 local-address {b}")
+        next_hop(a)
+
+    def test_local_as(self):
+        """The AS of the speaker for one peer"""
+        a, b, c = (i.local_ip4 for i in self.lo_interfaces)
+        x, y = "192.0.2.0/24", "198.51.100.0/24"
+        self.cli(f"set bgp network {x}")
+        self.cli(f"set bgp network {y} vrf 2")
+        self.add_chain(b0="local-as 65100")
+        # A sees B as AS 65100
+        pol = "import-policy all export-policy all"
+        self.cli(f"set bgp neighbor {b} remote-as 65100 local-address {a} {pol}")
+        self.wait_established()
+        self.wait_path(0, y, f"65100 {AS_C}")
+        self.wait_path(2, x, f"{AS_B} {AS_A}")
+        self.assertEqual(
+            [
+                n["local_as"]
+                for n in self.neighbors()
+                if n["vrf"] == 1 and a in n["address"]
+            ],
+            [65100],
+        )
+
+        # with its other AS in both directions
+        self.cli(
+            f"set bgp neighbor {a} remote-as {AS_A} vrf 1 local-address {b} {pol} "
+            "local-as 65100 dual-as prepend-inbound"
+        )
+        self.wait_path(0, y, f"65100 {AS_B} {AS_C}")
+        self.wait_path(2, x, f"{AS_B} 65100 {AS_A}")
+
+        for args in ("dual-as", f"local-as {AS_TRANS}"):
+            with self.assertRaises(CliFailedCommandError):
+                self.vapi.cli(f"set bgp neighbor {a} remote-as {AS_A} vrf 1 {args}")
+
+    def test_allowas_in(self):
+        """The own AS in received paths"""
+        a, b, c = (i.local_ip4 for i in self.lo_interfaces)
+        x = "192.0.2.0/24"
+        pol = "import-policy all export-policy all"
+        self.cli(f"set bgp network {x}")
+        self.add_chain()
+        # C is another site of the AS of A
+        self.cli(f"set bgp asn {AS_A} router-id {ID_C} vrf 2")
+        self.cli(
+            f"set bgp neighbor {c} remote-as {AS_A} vrf 1 local-address {b} {pol} allowas-out"
+        )
+        self.wait_established()
+        self.virtual_sleep(2)
+        self.assertNotIn(x, self.routes(2))
+
+        # the route is asked for again without a restart
+        up = self.neighbor(2)["uptime"]
+        site = f"set bgp neighbor {b} remote-as {AS_B} vrf 2 local-address {c} {pol}"
+        self.cli(f"{site} allowas-in 1")
+        self.wait_path(2, x, f"{AS_B} {AS_A}")
+        self.cli(site)
+        self.wait_for(lambda: x not in self.routes(2), remark="the route refused")
+        self.assertGreaterEqual(self.neighbor(2)["uptime"], up)
+
+    def test_remove_private_as(self):
+        """Private ASNs are not sent to a peer"""
+        a, b, c = (i.local_ip4 for i in self.lo_interfaces)
+        x, y = "192.0.2.0/24", "198.51.100.0/24"
+        pol = "import-policy all"
+        self.cli(f"set bgp network {x}")
+        self.cli(f"set bgp network {y}")
+        self.cli("set bgp policy all term 10")
+        # x has only private ASNs, y a public one as well
+        self.cli("set bgp policy pub term 10 prefix 198.51.100.0/24 prepend 1")
+        self.cli("set bgp policy pub term 20")
+        self.cli(f"set bgp asn 64500 router-id {ID_B} vrf 1")
+        self.cli(f"set bgp asn {AS_C} router-id {ID_C} vrf 2")
+        self.cli(
+            f"set bgp neighbor {b} remote-as 64500 local-address {a} {pol} export-policy all"
+        )
+        self.cli(
+            f"set bgp neighbor {a} remote-as {AS_A} vrf 1 local-address {b} "
+            f"import-policy pub export-policy all"
+        )
+        self.cli(
+            f"set bgp neighbor {b} remote-as 64500 vrf 2 local-address {c} {pol} "
+            "export-policy all"
+        )
+        to_c = (
+            f"set bgp neighbor {c} remote-as {AS_C} vrf 1 local-address {b} {pol} "
+            "export-policy all"
+        )
+        self.cli(to_c)
+        self.wait_established()
+        self.wait_path(2, x, f"64500 {AS_A}")
+        self.wait_path(2, y, f"64500 64500 {AS_A}")
+        self.cli(f"{to_c} remove-private-as only-private")
+        self.wait_path(2, x, "64500")
+        self.assertEqual(self.routes(2)[y]["as_path"], f"64500 64500 {AS_A}")
+        self.cli(f"{to_c} remove-private-as all")
+        self.wait_path(2, y, "64500 64500")
+        self.assertEqual(self.routes(2)[x]["as_path"], "64500")
+
+    def test_advertisement_interval(self):
+        """The changes of a network wait, its withdrawal does not"""
+        x = "192.0.2.0/24"
+        self.cli("set bgp policy all term 10")
+        self.cli("set bgp policy med1 term 10 med 1")
+        pol = "import-policy all export-policy"
+        self.cli(f"set bgp network {x} vrf 1")
+        self.add_peers(f"{pol} all", f"{pol} med1 advertisement-interval 30")
+        self.wait_established()
+        self.wait_for(lambda: self.routes(0).get(x, {}).get("med") == 1, remark="MED 1")
+
+        self.cli("set bgp policy med1 term 10 med 2")
+        self.virtual_sleep(10)
+        self.assertEqual(self.routes(0)[x]["med"], 1)
+        # only the last change is sent
+        self.cli("set bgp policy med1 term 10 med 3")
+        self.virtual_sleep(10)
+        self.assertEqual(self.routes(0)[x]["med"], 1)
+        self.wait_for(lambda: self.routes(0)[x]["med"] == 3, remark="MED 3")
+
+        self.cli("set bgp policy med1 term 10 med 4")
+        self.virtual_sleep(1)
+        self.assertEqual(self.routes(0)[x]["med"], 3)
+        self.cli(f"delete bgp network {x} vrf 1")
+        self.wait_for(lambda: x not in self.routes(0), 3, remark="the withdrawal")
+        self.cli(f"set bgp network {x} vrf 1")
+        self.wait_for(lambda: self.routes(0).get(x, {}).get("med") == 4, 40, "MED 4")
+
+    def test_peer_group(self):
+        """Members of a peer group"""
+        a, b = self.loop0.local_ip4, self.loop1.local_ip4
+        x = "192.0.2.0/24"
+        self.cli("set bgp policy all term 10")
+        self.cli("set bgp policy med5 term 10 med 5")
+        self.cli(f"set bgp network {x} vrf 1")
+        group = f"set bgp peer-group up remote-as {AS_B} import-policy all export-policy all"
+        self.cli(group)
+        self.cli(f"set bgp neighbor {b} peer-group up local-address {a} hold-time 30")
+        self.cli(
+            f"set bgp neighbor {a} remote-as {AS_A} vrf 1 local-address {b} "
+            "import-policy all export-policy all"
+        )
+        self.wait_established()
+        self.wait_for(lambda: x in self.routes(0), remark="the route of B")
+        n = self.neighbor(0)
+        self.assertEqual((n["remote_as"], n["peer_group"]), (AS_B, "up"))
+        up = n["uptime"]
+
+        def rows(what):
+            return json.loads(self.vapi.cli(f"show bgp {what} | json"))
+
+        self.assertEqual(rows("peer-groups")[0]["members"], 1)
+
+        # a change of the group changes the member, without a restart here
+        self.cli(group.replace("import-policy all", "import-policy med5"))
+        self.wait_for(lambda: self.routes(0)[x]["med"] == 5, remark="the new policy")
+        self.assertGreaterEqual(self.neighbor(0)["uptime"], up)
+
+        # what the member has itself goes first
+        self.cli(
+            f"set bgp neighbor {b} peer-group up local-address {a} hold-time 30 "
+            "import-policy all"
+        )
+        self.wait_for(
+            lambda: self.routes(0)[x].get("med") != 5, remark="its own policy"
+        )
+
+        # a member needs a remote AS, and a used group stays
+        for cmd in (
+            "set bgp peer-group up import-policy all",
+            "delete bgp peer-group up",
+            f"set bgp neighbor {b} peer-group other",
+        ):
+            with self.assertRaises(CliFailedCommandError):
+                self.vapi.cli(cmd)
+        self.assertTrue(self.established())
+
+        self.cli(f"{group} shutdown")
+        self.wait_for(
+            lambda: self.neighbor(0)["state"] == "idle", remark="the shutdown"
+        )
+        self.cli(f"delete bgp neighbor {b}")
+        self.cli("delete bgp peer-group up")
+        self.assertEqual(rows("peer-groups"), [])
+
+    def test_dynamic_neighbors(self):
+        """Neighbors of a listen range"""
+        a, b, c = (i.local_ip4 for i in self.lo_interfaces)
+        x = "192.0.2.0/24"
+        pol = "import-policy all export-policy all"
+        self.cli("set bgp policy all term 10")
+        self.cli(f"set bgp asn {AS_C} router-id {ID_C} vrf 2")
+        self.cli(f"set bgp network {x} vrf 1")
+        self.cli(f"set bgp peer-group spokes {pol} remote-as {AS_A} hold-time 30")
+        net = ip_network(f"{a}/8", strict=False)
+        self.cli(f"set bgp listen-range {net} peer-group spokes vrf 1 limit 1")
+
+        def spoke(vrf):
+            local = self.lo_interfaces[vrf].local_ip4
+            self.cli(
+                f"set bgp neighbor {b} remote-as {AS_B} vrf {vrf} local-address {local} "
+                f"{pol} connect-retry 3 graceful-restart disable"
+            )
+
+        def of_b():
+            return [n for n in self.neighbors() if n["vrf"] == 1]
+
+        def listen_range():
+            return json.loads(self.vapi.cli("show bgp listen-ranges | json"))[0]
+
+        spoke(0)
+        self.wait_for(lambda: x in self.routes(0), remark="the route of B")
+        n = of_b()[0]
+        self.assertEqual(
+            (n["address"], n["peer_group"], n["dynamic"], n["state"]),
+            (a, "spokes", "yes", "established"),
+        )
+        self.assertEqual(listen_range()["peers"], 1)
+
+        # there is room for one of them
+        spoke(2)
+        self.wait_for(lambda: listen_range()["refused"], remark="a refused connection")
+        self.assertEqual(len(of_b()), 1)
+
+        # it goes with its session, and then C gets in with the wrong AS
+        self.cli(f"delete bgp neighbor {b}")
+        self.wait_for(
+            lambda: "bad peer AS"
+            in [n for n in self.neighbors() if n["vrf"] == 2][0]["last_error"],
+            remark="the AS of C refused",
+        )
+        self.wait_for(lambda: not of_b(), remark="no neighbor of B")
+        self.cli(
+            f"set bgp peer-group spokes {pol} remote-as {AS_C} hold-time 30",
+        )
+        self.wait_for(lambda: x in self.routes(2), remark="the route of B")
+
+        # with the range
+        self.cli(f"delete bgp listen-range {net} vrf 1")
+        self.assertEqual(of_b(), [])
+        self.wait_for(lambda: x not in self.routes(2), remark="the route gone")
+        self.cli("delete bgp peer-group spokes")
+
+    def test_dynamic_neighbors_keys(self):
+        """TCP-MD5 keys of a listen range"""
+        a, b = self.loop0.local_ip4, self.loop1.local_ip4
+        if self.vapi.cli("test tcp md5-available").strip() != "MD5 available":
+            self.skipTest("MD5 unavailable in VPP crypto engine")
+        key = "key algorithm tcp-md5 secret"
+        net = ip_network(f"{a}/16", strict=False)
+        self.cli(f"set bgp peer-group spokes remote-as {AS_A} {key} right")
+        self.cli(f"set bgp listen-range {net} peer-group spokes vrf 1")
+        peer = f"set bgp neighbor {b} remote-as {AS_B} local-address {a}"
+        self.cli(f"{peer} {key} wrong")
+        self.virtual_sleep(5)
+        self.assertEqual(len(self.neighbors()), 1)
+        self.cli(f"{peer} {key} right")
+        self.wait_for(
+            lambda: len(self.neighbors()) == 2 and self.established(),
+            remark="the session with the right key",
+        )
 
     def test_large_and_ext_communities(self):
         """Large and extended communities, in policies and to eBGP peers"""
@@ -1325,6 +1649,218 @@ class TestBGP(VppTestCase):
 
 
 @unittest.skipIf("bgp" in config.excluded_plugins, "Exclude BGP plugin tests")
+class TestBGPSpeaker(VppTestCase):
+    """BGP with scripted speakers Test Case
+
+    VPP is A, its peers are hosts behind pg0 which send what VPP itself does
+    not.
+    """
+
+    X, Y, Z = "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24"
+
+    cli = TestBGP.cli
+    neighbors = TestBGP.neighbors
+    wait_for = TestBGP.wait_for
+
+    @classmethod
+    def setUpClass(cls):
+        super(TestBGPSpeaker, cls).setUpClass()
+        cls.create_pg_interfaces(range(1))
+        cls.pg0.generate_remote_hosts(4)
+        cls.pg0.admin_up()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.pg0.admin_down()
+        super(TestBGPSpeaker, cls).tearDownClass()
+
+    def setUp(self):
+        super(TestBGPSpeaker, self).setUp()
+        self.pg0.config_ip4()
+        self.pg0.configure_ipv4_neighbors()
+        self.cli(f"set bgp asn {AS_A} router-id {ID_A}")
+        self.cli("set bgp policy all term 10")
+
+    def tearDown(self):
+        self.cli("delete bgp")
+        self.pg0.unconfig_ip4()
+        super(TestBGPSpeaker, self).tearDown()
+
+    def add_speaker(self, i, asn, args="", caps=(), router_id=None):
+        """the host i of pg0 as an established peer"""
+        s = BgpSpeaker(self, self.pg0, asn, self.pg0.remote_hosts[i], router_id)
+        self.cli(
+            f"set bgp neighbor {s.host.ip4} remote-as {asn} passive "
+            f"import-policy all export-policy all {args}"
+        )
+        self.assertTrue(s.start(caps))
+        self.assertEqual(self.state(s), "established")
+        return s
+
+    def state(self, s):
+        return [n for n in self.neighbors() if n["address"] == s.host.ip4][0]["state"]
+
+    def routes(self):
+        rows = json.loads(self.vapi.cli("show bgp routes | json"))
+        return {(r["prefix"], r["from"]): r for r in rows}
+
+    def from_peer(self, s):
+        """{prefix: route} of the peer"""
+        return {p: r for (p, f), r in self.routes().items() if f == s.host.ip4}
+
+    def test_first_as_check(self):
+        """The first AS of the paths of a route server"""
+        s = self.add_speaker(0, 65010)
+        s.advertise([self.X], as_path=[65020])
+        s.advertise([self.Y], as_path=[65010, 65020])
+        self.assertEqual(list(self.from_peer(s)), [self.Y])
+
+        # VPP asks for the routes again, and then takes them
+        s.read()
+        s.events.clear()
+        self.cli(
+            f"set bgp neighbor {s.host.ip4} remote-as 65010 passive import-policy all "
+            "export-policy all first-as-check disable"
+        )
+        s.read()
+        self.assertEqual(s.events, ["refresh"])
+        s.advertise([self.X], as_path=[65020])
+        self.assertEqual(sorted(self.from_peer(s)), [self.X, self.Y])
+
+    def test_route_refresh(self):
+        """Enhanced route refresh, RFC 7313"""
+        self.cli(f"set bgp network {self.X}")
+        s = self.add_speaker(0, 65010, caps=[(bgp_speaker.CAP_ENHANCED_RR, b"")])
+        old = self.add_speaker(1, 65011)
+        s.read()
+        old.read()
+        self.assertIn(self.X, s.routes)
+
+        # the routes are between BoRR and EoRR only for a peer which knows them
+        s.events.clear()
+        old.events.clear()
+        s.refresh()
+        s.read()
+        self.assertEqual(s.events, ["borr", f"+{self.X}", "eorr"])
+        old.refresh()
+        old.read()
+        self.assertEqual(old.events, [f"+{self.X}"])
+
+        # the routes which the peer does not send again go away at its EoRR
+        s.advertise([self.Y, self.Z])
+        self.assertEqual(sorted(self.from_peer(s)), [self.Y, self.Z])
+        s.refresh(bgp_speaker.BORR)
+        self.assertEqual(self.from_peer(s)[self.Y]["stale"], "stale")
+        s.advertise([self.Y])
+        self.assertEqual(sorted(self.from_peer(s)), [self.Y, self.Z])
+        s.refresh(bgp_speaker.EORR)
+        self.assertEqual(list(self.from_peer(s)), [self.Y])
+        self.assertNotIn("stale", self.from_peer(s)[self.Y])
+
+        # an EoRR without a BoRR does nothing, a long message closes the session
+        s.refresh(bgp_speaker.EORR)
+        self.assertEqual(list(self.from_peer(s)), [self.Y])
+        s.send(s.message(bgp_speaker.ROUTE_REFRESH, b"\0\1\1\1\0"))
+        s.read()
+        self.assertEqual(s.notification[:2], (7, 1))
+
+    def test_extended_messages(self):
+        """Messages of more than 4096 octets, RFC 8654"""
+        ext = [(bgp_speaker.CAP_EXT_MSG, b"")]
+        s = self.add_speaker(0, 65010, caps=ext)
+        new = self.add_speaker(1, 65011, caps=ext)
+        old = self.add_speaker(2, 65012)
+
+        # a route with 3000 communities goes only to the peer which takes it
+        many = [65010 << 16 | i for i in range(3000)]
+        s.advertise([self.X], communities=many)
+        s.advertise([self.Y], communities=many[:10])
+        for p in (new, old):
+            p.read()
+            p.read()
+        self.assertEqual(sorted(new.routes), [self.X, self.Y])
+        self.assertEqual(len(new.routes[self.X][8]), 12000)
+        self.assertEqual(sorted(old.routes), [self.Y])
+
+        # it is withdrawn when it gets too long
+        s.advertise([self.Y], communities=many)
+        old.read()
+        self.assertEqual(old.routes, {})
+
+        # the length of the messages of the other peer is still limited
+        old.advertise([self.Z], communities=many)
+        old.read()
+        self.assertEqual(old.notification[:2], (1, 2))
+
+    def llgr_caps(self, restart_time, stale_time):
+        return [
+            (bgp_speaker.CAP_GR, bytes([0, restart_time, 0, 1, 1, 0x80])),
+            (bgp_speaker.CAP_LLGR, bytes([0, 1, 1, 0x80, 0, 0, stale_time])),
+        ]
+
+    def test_long_lived_graceful_restart(self):
+        """Routes of a peer after its restart time, RFC 9494"""
+        no_llgr = 0xFFFF0007
+        caps = self.llgr_caps(10, 60)
+        s = self.add_speaker(0, 65010, caps=caps)
+        self.assertEqual(s.capabilities()[bgp_speaker.CAP_LLGR], b"")
+        other = self.add_speaker(1, 65011)
+        knows = self.add_speaker(2, 65012, caps=caps)
+        s.advertise([self.X, self.Y])
+        s.advertise([self.Z], communities=[no_llgr])
+        other.advertise([self.Y], as_path=[65011, 65030, 65031])
+        for p in (other, knows):
+            p.read()
+            self.assertIn(self.X, p.routes)
+
+        def best(prefix):
+            return [
+                f
+                for (p, f), r in self.routes().items()
+                if p == prefix and r.get("best") == "*"
+            ]
+
+        self.assertEqual(best(self.Y), [s.host.ip4])
+
+        # its routes stay as before in its restart time
+        s.reset()
+        self.virtual_sleep(3)
+        self.assertEqual(sorted(self.from_peer(s)), [self.X, self.Y, self.Z])
+        self.assertEqual(best(self.Y), [s.host.ip4])
+
+        # then they are the last choice, only for peers which know what they are
+        self.virtual_sleep(9)
+        r = self.from_peer(s)
+        self.assertEqual(sorted(r), [self.X, self.Y])
+        self.assertIn("llgr-stale", r[self.X]["communities"])
+        self.assertEqual(best(self.Y), [other.host.ip4])
+        self.assertTrue(find_route(self, "192.0.2.0", 24))
+        for p in (other, knows):
+            p.read()
+        self.assertNotIn(self.X, other.routes)
+        self.assertIn(self.X, knows.routes)
+        self.assertEqual(knows.routes[self.X][8][-4:], b"\xff\xff\x00\x06")
+
+        # the peer comes back, what it sends again is fresh
+        s = BgpSpeaker(self, self.pg0, 65010, s.host, sport=40001)
+        self.assertTrue(s.start(caps))
+        self.assertEqual(sorted(self.from_peer(s)), [self.X, self.Y])
+        s.advertise([self.Y])
+        s.end_of_rib()
+        r = self.from_peer(s)
+        self.assertEqual(list(r), [self.Y])
+        self.assertNotIn("stale", r[self.Y])
+        self.assertEqual(best(self.Y), [s.host.ip4])
+
+        # and it does not, its routes go after the long-lived stale time
+        s.reset()
+        self.virtual_sleep(60)
+        self.assertEqual(list(self.from_peer(s)), [self.Y])
+        self.virtual_sleep(12)
+        self.assertEqual(self.from_peer(s), {})
+
+
+@unittest.skipIf("bgp" in config.excluded_plugins, "Exclude BGP plugin tests")
 class TestBGPYamlConfig(VppYamlTestCase):
     """the bgp keys of the router section of a YAML config"""
 
@@ -1366,12 +1902,19 @@ router:
         terms:
           - {{ prefixes: [198.51.100.0/24], action: reject }}
           - {{ add-communities: ["65001:7"], med: 5 }}
-    neighbors:
-      - address: 172.16.2.1
+    peer-groups:
+      out:
         remote-as: {AS_B}
-        local-address: 172.16.1.1
         import-policy: all
         export-policy: out
+        hold-time: 60
+      spokes: {{ remote-as: 65009, passive: true, next-hop-self: true }}
+    listen-ranges:
+      - {{ prefix: 10.9.0.0/16, peer-group: spokes, limit: 5 }}
+    neighbors:
+      - address: 172.16.2.1
+        peer-group: out
+        local-address: 172.16.1.1
       - address: 172.16.1.1
         vrf: blue
         remote-as: {AS_A}
@@ -1404,6 +1947,15 @@ router:
         self.assertEqual(r0["172.16.2.0/24"]["med"], 9)
         self.assertEqual(r0["172.16.2.0/24"]["origin"], "incomplete")
         self.assertIn("bgp-ebgp", self.vapi.cli("show ip fib table 1 192.0.2.0/24"))
+
+        # the neighbor has the settings of its group
+        rows = json.loads(self.vapi.cli("show bgp neighbors | json"))
+        self.assertEqual([r["peer_group"] for r in rows], ["out", ""])
+        rows = json.loads(self.vapi.cli("show bgp listen-ranges | json"))
+        self.assertEqual(
+            [(r["prefix"], r["peer_group"], r["limit"]) for r in rows],
+            [("10.9.0.0/16", "spokes", 5)],
+        )
 
         # the defaults without the limits key
         rows = json.loads(self.vapi.cli("show bgp limits | json"))

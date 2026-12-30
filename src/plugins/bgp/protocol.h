@@ -12,6 +12,8 @@
 #define BGP_VERSION	   4
 #define BGP_HDR_LEN	   19
 #define BGP_MAX_MSG_LEN	   4096
+/* with a peer which takes extended messages, RFC 8654 */
+#define BGP_MAX_EXT_MSG_LEN 65535
 #define BGP_OPEN_MIN_LEN   29
 #define BGP_NOTIF_MIN_LEN  21
 #define BGP_RR_LEN	   23
@@ -67,9 +69,12 @@ STATIC_ASSERT_SIZEOF (bgp_open_t, BGP_OPEN_MIN_LEN);
   _ (1, MP, "multiprotocol")                                                                       \
   _ (2, ROUTE_REFRESH, "route-refresh")                                                            \
   _ (5, EXTENDED_NEXTHOP, "extended-nexthop")                                                      \
+  _ (6, EXTENDED_MESSAGE, "extended-message")                                                      \
   _ (64, GRACEFUL_RESTART, "graceful-restart")                                                     \
   _ (65, AS4, "4-octet-as")                                                                        \
-  _ (69, ADD_PATH, "add-path")
+  _ (69, ADD_PATH, "add-path")                                                                     \
+  _ (70, ENHANCED_ROUTE_REFRESH, "enhanced-route-refresh")                                         \
+  _ (71, LLGR, "long-lived-graceful-restart")
 
 typedef enum
 {
@@ -87,6 +92,13 @@ typedef enum
 #define BGP_GR_AF_F_FORWARDING 0x80
 /* the largest restart time of the capability, 12 bits */
 #define BGP_GR_MAX_RESTART_TIME 4095
+/* of a family of the long-lived graceful restart capability, RFC 9494 */
+#define BGP_LLGR_AF_F_FORWARDING 0x80
+
+/* the subtypes of ROUTE-REFRESH, RFC 7313 section 3.2 */
+#define BGP_RR_REQUEST 0
+#define BGP_RR_BORR    1
+#define BGP_RR_EORR    2
 
 /* the high octet of the type of an extended community, RFC 4360 section
    2: the types of RFC 4360 and RFC 5668, and the bit of the ones which do
@@ -172,7 +184,9 @@ STATIC_ASSERT_SIZEOF (bgp_notification_t, BGP_NOTIF_MIN_LEN);
   _ (6, 6, CEASE_CONFIG_CHANGE, "other configuration change")                                      \
   _ (6, 7, CEASE_COLLISION, "connection collision resolution")                                     \
   _ (6, 8, CEASE_RESOURCES, "out of resources")                                                    \
-  _ (6, 10, CEASE_BFD_DOWN, "BFD down")
+  _ (6, 10, CEASE_BFD_DOWN, "BFD down")                                                            \
+  _ (7, 0, ROUTE_REFRESH, "route refresh message error")                                           \
+  _ (7, 1, ROUTE_REFRESH_LEN, "invalid route refresh message length")
 
 typedef enum
 {
@@ -224,7 +238,10 @@ typedef enum
 #define BGP_AS_CONFED_SEQUENCE 3
 #define BGP_AS_CONFED_SET      4
 
-/* well-known communities, RFC 1997 */
+/* well-known communities, RFC 1997, and of long-lived graceful restart, RFC
+   9494 */
+#define BGP_COMMUNITY_LLGR_STALE	  0xffff0006
+#define BGP_COMMUNITY_NO_LLGR		  0xffff0007
 #define BGP_COMMUNITY_NO_EXPORT		  0xffffff01
 #define BGP_COMMUNITY_NO_ADVERTISE	  0xffffff02
 #define BGP_COMMUNITY_NO_EXPORT_SUBCONFED 0xffffff03
