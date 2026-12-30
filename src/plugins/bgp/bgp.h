@@ -221,6 +221,10 @@ typedef struct
   /* the session of the peer restarts, RFC 4724, the path goes away unless
      the peer sends it again */
   u8 stale;
+  /* it is not used because it flapped, RFC 2439 */
+  u8 damped;
+  /* the VRF whose path it is, which this one imported, ~0 if it is its own */
+  u32 from_table;
   /* the identifier which the peer sent with the path, RFC 7911, 0 without
      one, and the one which VPP sends, unique among the paths of the
      destination */
@@ -233,7 +237,9 @@ typedef struct
 {
   ip46_address_t addr;
   u32 sw_if_index;
-  u32 pad;
+  /* the VRF it is in, ~0 for the one of the route. The address is 0 if the
+     packets are looked up there. */
+  u32 table_id;
 } bgp_fib_nh_t;
 
 STATIC_ASSERT_SIZEOF (bgp_fib_nh_t, 24);
@@ -285,6 +291,8 @@ typedef struct
   /* the best path is in the FIB, from an eBGP peer if fib_ebgp */
   u8 in_fib : 1;
   u8 fib_ebgp : 1;
+  /* it is counted in the aggregates of its prefix */
+  u8 in_aggregates : 1;
   /* sorted next hops of the paths in the FIB, the best one and those
      which are equal to it, 0 if only the best one is used */
   bgp_fib_nh_t *multipath;
@@ -343,6 +351,66 @@ typedef struct
   bgp_prefix_t pfx;
 } bgp_network_t;
 
+/* the path_id of the paths of the speaker for IPv4 and IPv6 */
+#define BGP_LOCAL_PATH_NETWORK	 0
+#define BGP_LOCAL_PATH_AGGREGATE 1
+
+/* a network which the speaker originates while it has a route in it */
+typedef struct
+{
+  bgp_prefix_t pfx;
+  /* the routes in it are not advertised */
+  u8 summary_only;
+  u8 is_originated;
+  /* destinations in it with a best path */
+  u32 n_routes;
+} bgp_aggregate_t;
+
+/* The route targets of a VRF, RFC 4364 section 4.3. A route of the default VRF
+   goes into the VRFs which import one of its route targets, a route of another
+   VRF gets the export ones of its VRF in place of its own. */
+typedef struct
+{
+  u32 table_id;
+  u64 *import_rts, *export_rts;
+} bgp_vrf_rts_t;
+
+/* of route flap damping, RFC 2439, the times in seconds */
+#define BGP_DAMP_HALF_LIFE 900
+#define BGP_DAMP_REUSE	   750
+#define BGP_DAMP_SUPPRESS  2000
+
+typedef struct
+{
+  u8 is_enabled;
+  u32 half_life, reuse, suppress, max_suppress;
+} bgp_damp_config_t;
+
+typedef struct
+{
+  bgp_prefix_t pfx;
+  u32 peer_index, path_id;
+} bgp_damp_key_t;
+
+/* the route of a peer which flapped */
+typedef struct
+{
+  bgp_damp_key_t key;
+  /* at updated */
+  f64 penalty, updated;
+  u32 n_flaps;
+  u8 is_suppressed;
+} bgp_damp_t;
+
+typedef struct
+{
+  bgp_damp_config_t cfg;
+  bgp_damp_t *routes;
+  uword *by_key;
+  u32 n_suppressed;
+  f64 run_at;
+} bgp_damp_main_t;
+
 /* A TCP connection with a peer. Two exist while the connections of both
    sides collide, RFC 4271 section 6.8. */
 typedef struct
@@ -357,6 +425,8 @@ typedef struct
   /* the api_context of the connect while TCP connects, 0 otherwise */
   u32 connect_id;
   u32 peer_index;
+  /* of a connection to a server of RPKI, not to a peer, ~0 otherwise */
+  u32 client_index;
   /* CONNECT while TCP connects, then OPENSENT, OPENCONFIRM and ESTABLISHED */
   bgp_state_t state;
   u8 is_outgoing;
@@ -502,6 +572,8 @@ typedef struct
   ip4_address_t router_id;
   /* paths of a destination in the FIB, ECMP, 0 for 1 */
   u8 maximum_paths;
+  /* ECMP over eBGP paths from different neighbor ASes */
+  u8 multipath_any_as;
   /* of route reflection, the router ID if 0 */
   ip4_address_t cluster_id;
   /* of graceful restart, seconds, the defaults if 0 */
@@ -637,6 +709,31 @@ typedef struct
   u64 n_refused;
 } bgp_listen_range_t;
 
+typedef enum
+{
+  /* as without a policy */
+  BGP_POLICY_NEXT_HOP_NONE = 0,
+  BGP_POLICY_NEXT_HOP_ADDRESS,
+  /* of advertised routes: the speaker, or the one of the route */
+  BGP_POLICY_NEXT_HOP_SELF,
+  BGP_POLICY_NEXT_HOP_UNCHANGED,
+  /* of received routes: the peer */
+  BGP_POLICY_NEXT_HOP_PEER,
+} __clib_packed bgp_policy_next_hop_t;
+
+/* of RPKI origin validation, RFC 6811 */
+#define foreach_bgp_rpki_state                                                                     \
+  _ (NOT_FOUND, "not-found")                                                                       \
+  _ (VALID, "valid")                                                                               \
+  _ (INVALID, "invalid")
+
+typedef enum
+{
+#define _(f, s) BGP_RPKI_##f,
+  foreach_bgp_rpki_state
+#undef _
+} __clib_packed bgp_rpki_state_t;
+
 /* A term of a policy, a route matches it if it matches all of its
    conditions. The first term which matches decides, a route which matches
    none is rejected. */
@@ -658,12 +755,26 @@ typedef struct
   bgp_large_community_t large_community;
   /* 0 if it is not matched */
   u32 as_path_contains;
+  /* a regular expression and what regcomp made of it, 0 if there is none */
+  u8 *as_path_regex;
+  void *as_path_re;
+  u8 has_rpki;
+  bgp_rpki_state_t rpki;
   u32 local_pref, med;
   /* times the local AS is prepended */
   u8 prepend;
   u32 *add_communities;
   u64 *add_ext_communities;
   bgp_large_community_t *add_large_communities;
+  /* all the communities of the route go away, or these, before the others are
+     added */
+  u8 delete_all_communities;
+  u32 *delete_communities;
+  u64 *delete_ext_communities;
+  bgp_large_community_t *delete_large_communities;
+  /* of an IPv4 or IPv6 route */
+  bgp_policy_next_hop_t next_hop_type;
+  ip46_address_t next_hop;
 } bgp_policy_term_t;
 
 typedef struct
@@ -744,6 +855,112 @@ typedef struct
   transport_ao_key_t *keys;
 } bgp_listener_t;
 
+/* where a connection goes to */
+typedef struct
+{
+  ip_address_t addr, local_addr;
+  u32 sw_if_index;
+  u32 fib_index;
+  u16 port;
+  u8 ttl_security;
+  transport_ao_key_t *keys;
+} bgp_endpoint_t;
+
+/* a validated ROA payload, RFC 6811, the fields up to pad are the key of the
+   prefix */
+typedef struct
+{
+  ip46_address_t addr;
+  u8 is_ip6;
+  u8 len;
+  u8 pad[2];
+  u32 asn;
+  u8 max_len;
+  u8 pad2[3];
+} bgp_vrp_t;
+
+STATIC_ASSERT_SIZEOF (bgp_vrp_t, 28);
+#define BGP_VRP_KEY_LEN STRUCT_OFFSET_OF (bgp_vrp_t, asn)
+
+#define BGP_RPKI_PORT	 323
+#define BGP_RPKI_REFRESH 3600
+#define BGP_RPKI_RETRY	 600
+#define BGP_RPKI_EXPIRE	 7200
+
+/* the sorted VRPs of a cache, and what its response in progress changes */
+typedef struct
+{
+  bgp_vrp_t vrp;
+  u32 seq;
+  u8 is_add;
+} bgp_vrp_change_t;
+
+typedef struct
+{
+  /* of the configuration, a cache with version 1 sends its own */
+  u32 refresh, retry, expire;
+  u8 version, version_seen;
+  u8 has_data;
+  /* the next query asks for all, not for the changes */
+  u8 need_all;
+  /* a query waits for its response, a response is not complete */
+  u8 is_waiting, in_response;
+  /* the response has all the VRPs */
+  u8 is_all;
+  u16 session_id;
+  u32 serial;
+  f64 query_at, next_query_at, data_at;
+  bgp_vrp_t *vrps;
+  bgp_vrp_change_t *changes;
+  u32 n_queries, n_updates;
+} bgp_rpki_cache_t;
+
+typedef enum
+{
+  BGP_CLIENT_RPKI,
+  BGP_N_CLIENT_TYPES,
+} __clib_packed bgp_client_type_t;
+
+/* a TCP server which VPP connects to again whenever the connection is gone */
+typedef struct
+{
+  bgp_client_type_t type;
+  ip_address_t addr, local_addr;
+  u32 table_id;
+  u16 port;
+  u32 retry;
+  /* ~0 if there is none, TCP is connected if is_up */
+  u32 conn_index;
+  u8 is_up;
+  f64 connect_at, up_at;
+  u32 n_up;
+  u8 *last_error;
+  bgp_rpki_cache_t rpki;
+} bgp_client_t;
+
+typedef struct
+{
+  void (*up) (bgp_client_t *cl);
+  void (*down) (bgp_client_t *cl);
+  /* takes what it needs of c->rx, it may drop the connection */
+  void (*input) (bgp_client_t *cl, bgp_conn_t *c);
+  /* returns when it runs next, 0 for not at all */
+  f64 (*timer) (bgp_client_t *cl, f64 now);
+  void (*free) (bgp_client_t *cl);
+} bgp_client_vft_t;
+
+typedef struct
+{
+  /* sorted, of all caches and the static ones */
+  bgp_vrp_t *vrps;
+  bgp_vrp_t *static_vrps;
+  /* the first one of a prefix in vrps, by the key of the prefix */
+  uword *by_prefix;
+  /* bitmaps of the lengths of the prefixes, by is_ip6 */
+  u64 lens[2][3];
+  u8 reject_invalid;
+} bgp_rpki_main_t;
+
 /* what the callbacks of the sessions, which run on the workers, pass to the
    main thread */
 typedef enum
@@ -804,6 +1021,8 @@ typedef struct
      many it is looked at again */
   u64 mem_free;
   u8 mem_low;
+  /* a VRF did not import a route because of it */
+  u8 import_refused;
   u32 n_new, sample_routes;
   /* bitmaps of bgp_af_t with refused routes, and of those for which the peers
      are asked at refresh_at */
@@ -853,6 +1072,13 @@ typedef struct
   u32 *out_queue;
   u32 out_queue_next;
   bgp_network_t *networks;
+  bgp_aggregate_t *aggregates;
+  /* bgp_aggregates_run has something to do */
+  u8 aggregates_changed;
+  bgp_vrf_rts_t *vrf_rts;
+  bgp_damp_main_t damp;
+  bgp_client_t *clients;
+  bgp_rpki_main_t rpki;
 
   bgp_nh_t *nhs;
   uword *nh_by_key;
@@ -993,7 +1219,7 @@ void bgp_peer_groups_del_all (void);
 clib_error_t *bgp_session_attach (void);
 void bgp_session_detach (void);
 void bgp_listeners_update (void);
-void bgp_session_connect (bgp_peer_t *p, bgp_conn_t *c);
+void bgp_session_connect (bgp_conn_t *c, bgp_endpoint_t *ep);
 void bgp_session_connect_abort (bgp_conn_t *c);
 void bgp_session_close (bgp_conn_t *c);
 void bgp_session_set_min_ttl (bgp_conn_t *c, u8 min_ttl);
@@ -1010,6 +1236,7 @@ void bgp_attr_free (bgp_attr_t *a);
 u32 bgp_as_path_len (u8 *as_path);
 u32 bgp_as_path_first (u8 *as_path);
 u32 bgp_as_path_first_confed (u8 *as_path);
+u32 bgp_as_path_origin (u8 *as_path);
 int bgp_as_path_contains (u8 *as_path, u32 asn);
 u32 bgp_as_path_count (u8 *as_path, u32 asn);
 int bgp_as_path_is_private (u8 *as_path);
@@ -1060,6 +1287,70 @@ void bgp_rib_queue_all (void);
 int bgp_path_cmp_multipath (bgp_path_t *pa, bgp_path_t *pb);
 char *bgp_path_why (bgp_dest_t *d, bgp_path_t *path);
 bgp_network_t *bgp_network_find (bgp_prefix_t *pfx);
+
+void bgp_rib_readvertise (bgp_prefix_t *in);
+void bgp_rib_reimport_all (void);
+void bgp_rib_reexport_all (void);
+bgp_dest_t *bgp_dest_find (bgp_prefix_t *pfx);
+bgp_path_t *bgp_dest_path (bgp_dest_t *d, u32 peer_index, u32 path_id, u32 from_table);
+void bgp_dest_path_del (bgp_dest_t *d, bgp_path_t *path);
+int bgp_path_is_usable (bgp_path_t *path);
+void bgp_rib_path_import (bgp_prefix_t *pfx, bgp_path_t *src, u32 from_table, u32 attr_index);
+void bgp_network_prefix (u32 table_id, ip_prefix_t *ip, bgp_prefix_t *pfx);
+
+/* aggregate.c */
+clib_error_t *bgp_aggregate_set (u32 table_id, ip_prefix_t *ip, u8 summary_only);
+clib_error_t *bgp_aggregate_del (u32 table_id, ip_prefix_t *ip);
+void bgp_aggregates_dest_update (bgp_dest_t *d);
+int bgp_aggregates_suppress (bgp_prefix_t *pfx);
+void bgp_aggregates_update (void);
+void bgp_aggregates_run (void);
+void bgp_aggregates_del_all (void);
+int bgp_prefix_covers (bgp_prefix_t *a, bgp_prefix_t *b);
+
+/* vrf_import.c */
+clib_error_t *bgp_vrf_rts_set (u32 table_id, u64 *import_rts, u64 *export_rts);
+clib_error_t *bgp_vrf_rts_del (u32 table_id);
+void bgp_vrf_rts_del_all (void);
+void bgp_vrf_import_run (u32 dest_index);
+void bgp_vrf_import_path_del (bgp_prefix_t *pfx, u32 peer_index, u32 path_id);
+
+/* client.c */
+bgp_client_t *bgp_client_find (bgp_client_type_t type, u32 table_id, ip_address_t *addr, u16 port);
+bgp_client_t *bgp_client_add (bgp_client_type_t type, u32 table_id, ip_address_t *addr, u16 port,
+			      ip_address_t *local_addr, u32 retry);
+void bgp_client_del (bgp_client_t *cl);
+void bgp_client_conn_free (bgp_client_t *cl);
+void bgp_client_drop (bgp_client_t *cl, char *reason);
+void bgp_client_send (bgp_client_t *cl, u8 *data, u32 len);
+void bgp_client_connected (bgp_conn_t *c);
+void bgp_client_closed (bgp_conn_t *c, char *reason);
+int bgp_client_input (bgp_conn_t *c);
+f64 bgp_clients_run (f64 now);
+void bgp_clients_del_all (void);
+
+/* rpki.c */
+extern const bgp_client_vft_t bgp_rpki_client_vft;
+clib_error_t *bgp_rpki_cache_set (u32 table_id, ip_address_t *addr, u16 port,
+				  ip_address_t *local_addr, u32 refresh, u32 retry, u32 expire);
+clib_error_t *bgp_rpki_cache_del (u32 table_id, ip_address_t *addr, u16 port);
+clib_error_t *bgp_rpki_roa_set (ip_prefix_t *pfx, u32 max_len, u32 asn, int is_add);
+clib_error_t *bgp_rpki_reject_invalid_set (u8 reject_invalid);
+bgp_rpki_state_t bgp_rpki_validate (ip46_address_t *addr, u8 is_ip6, u8 len, u32 asn);
+bgp_rpki_state_t bgp_rpki_route_state (bgp_prefix_t *pfx, bgp_attr_t *a);
+void bgp_rpki_del_all (void);
+format_function_t format_bgp_rpki_state __clib_va_args ("int");
+
+/* damp.c */
+clib_error_t *bgp_damp_set (bgp_damp_config_t *cfg);
+void bgp_damp_clear (void);
+int bgp_damp_applies (bgp_prefix_t *pfx, u32 peer_index);
+int bgp_damp_is_suppressed (bgp_prefix_t *pfx, u32 peer_index, u32 path_id);
+void bgp_damp_withdrawn (bgp_prefix_t *pfx, u32 peer_index, u32 path_id);
+int bgp_damp_changed (bgp_prefix_t *pfx, u32 peer_index, u32 path_id);
+f64 bgp_damp_penalty (bgp_damp_t *r, f64 now);
+void bgp_damp_peer_del (u32 peer_index);
+f64 bgp_damp_run (f64 now);
 
 /* redist.c */
 clib_error_t *bgp_redistribute_set (u32 table_id, bgp_af_t af, bgp_redistribute_t source,
@@ -1120,6 +1411,7 @@ clib_error_t *bgp_policy_del (u8 *name, u32 seq);
 void bgp_policies_del_all (void);
 bgp_policy_term_t *bgp_policy_eval (u8 *name, bgp_prefix_t *pfx, bgp_attr_t *a);
 int bgp_policy_term_modifies (bgp_policy_term_t *t);
+clib_error_t *bgp_policy_next_hop_parse (u8 *s, bgp_policy_term_t *t);
 void bgp_policy_term_apply (bgp_policy_term_t *t, bgp_attr_t *a, u32 local_as, u8 confed);
 
 /* update.c */

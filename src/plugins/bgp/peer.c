@@ -607,6 +607,15 @@ bgp_peer_connect (bgp_peer_t *p)
 {
   bgp_main_t *bm = &bgp_main;
   bgp_conn_t *in = bgp_peer_conn (p, 0), *c;
+  bgp_endpoint_t ep = {
+    .addr = p->cfg.addr,
+    .local_addr = p->cfg.local_addr,
+    .sw_if_index = p->cfg.sw_if_index,
+    .fib_index = p->fib_index,
+    .port = BGP_PORT,
+    .ttl_security = p->cfg.ttl_security,
+    .keys = p->cfg.keys,
+  };
 
   p->connect_retry_at = bgp_now () + bgp_peer_connect_retry (p);
 
@@ -615,6 +624,7 @@ bgp_peer_connect (bgp_peer_t *p)
 
   pool_get_zero (bm->conns, c);
   c->peer_index = p - bm->peers;
+  c->client_index = ~0;
   c->sh = c->ho_sh = SESSION_INVALID_HANDLE;
   c->group_index = ~0;
   c->is_outgoing = 1;
@@ -622,7 +632,7 @@ bgp_peer_connect (bgp_peer_t *p)
   p->conn_by_dir[1] = c - bm->conns;
   if (in == 0)
     p->state = BGP_STATE_CONNECT;
-  bgp_session_connect (p, c);
+  bgp_session_connect (c, &ep);
 }
 
 /* the connection with the lower BGP identifier is closed, RFC 4271 section
@@ -1053,7 +1063,7 @@ bgp_timers_run (f64 now)
 
   pool_foreach (c, bm->conns)
     {
-      if (c->tx_overflow)
+      if (c->tx_overflow && c->client_index == ~0)
 	vec_add1 (full, c - bm->conns);
       else if (c->hold_expires && now >= c->hold_expires)
 	vec_add1 (expired, c - bm->conns);
@@ -1589,6 +1599,7 @@ void
 bgp_peer_free (bgp_peer_t *p)
 {
   bgp_peer_stop (p, BGP_ERR_CEASE_DECONFIGURED);
+  bgp_damp_peer_del (p - bgp_main.peers);
   bgp_log_info ("peer %U deleted", format_bgp_peer, p);
   bgp_peer_config_free (&p->cfg);
   bgp_peer_config_free (&p->own);
