@@ -117,7 +117,11 @@ bfd_fib_notify (bfd_listen_event_e event, const bfd_session_t *session)
 
       if (NULL != fed)
 	{
-	  fed->fd_index = bfd_state_to_fib (session->local_state);
+	  /* AdminDown, here or at the peer, is not a failure: RFC 5882 3.2 */
+	  fed->fd_index = session->local_state == BFD_STATE_admin_down ||
+			      session->remote_state == BFD_STATE_admin_down ?
+			    FIB_BFD_STATE_UP :
+			    bfd_state_to_fib (session->local_state);
 	  fib_entry_delegate_changed (fei);
 	}
       /*

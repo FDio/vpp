@@ -172,7 +172,11 @@ bfd_adj_notify (bfd_listen_event_e event, const bfd_session_t *session)
 
       if (NULL != abd)
 	{
-	  abd->abd_state = bfd_state_to_adj (session->local_state);
+	  /* AdminDown, here or at the peer, is not a failure: RFC 5882 3.2 */
+	  abd->abd_state = session->local_state == BFD_STATE_admin_down ||
+			       session->remote_state == BFD_STATE_admin_down ?
+			     ADJ_BFD_STATE_UP :
+			     bfd_state_to_adj (session->local_state);
 	  adj_delegate_changed (ai);
 	}
       /*

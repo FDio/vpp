@@ -2822,6 +2822,73 @@ class BFDFIBTestCase(VppTestCase):
             self.assertEqual(captured[IPv6].dst, packet[IPv6].dst)
 
 
+@parameterized_class(
+    [
+        {"multihop": False},
+        {"multihop": True},
+    ]
+)
+class BFDFIBAdminDownTestCase(BFDFIBTestCase):
+    """BFD-FIB interactions (IPv6) of a session which is turned off"""
+
+    def test_admin_down_with_fib(self):
+        """Turning BFD off does not stop the traffic, RFC 5882 section 3.2"""
+        p = (
+            Ether(dst=self.pg0.local_mac, src=self.pg0.remote_mac)
+            / IPv6(src="3001::1", dst="2001::1")
+            / UDP(sport=1234, dport=1234)
+            / Raw(b"\xa5" * 100)
+        )
+
+        def traffic_passes():
+            self.pg0.add_stream([p])
+            self.pg_enable_capture(self.pg_interfaces)
+            self.pg_start()
+            rx = self.pg0.wait_for_packet(1, filter_out_fn=self.pkt_is_not_data_traffic)
+            self.assertEqual(rx[IPv6].dst, "2001::1")
+
+        VppIpRoute(
+            self,
+            "2001::",
+            64,
+            [
+                VppRoutePath(
+                    self.dst_ip6_net,
+                    0xFFFFFFFF if self.multihop else self.pg0.sw_if_index,
+                )
+            ],
+        ).add_vpp_config()
+        self.vpp_session = VppBFDUDPSession(
+            self,
+            self.pg0,
+            self.dst_ip6_net,
+            local_addr=self.src_ip6_net,
+            af=AF_INET6,
+            multihop=self.multihop,
+        )
+        self.vpp_session.add_vpp_config()
+        self.vpp_session.admin_up()
+        self.test_session = BFDTestSession(
+            self,
+            self.pg0,
+            AF_INET6,
+            local_addr=self.src_ip6_net,
+            peer_addr=self.dst_ip6_net,
+            multihop=self.multihop,
+        )
+        bfd_session_up(self)
+        traffic_passes()
+
+        # the peer turns it off, then VPP
+        self.test_session.update(state=BFDState.admin_down)
+        self.test_session.send_packet()
+        e = self.vapi.wait_for_event(1, "bfd_udp_session_event")
+        verify_event(self, e, expected_state=BFDState.down)
+        traffic_passes()
+        self.vpp_session.admin_down()
+        traffic_passes()
+
+
 @tag_extended
 class BFDTunTestCase(VppTestCase):
     """BFD over GRE tunnel"""
