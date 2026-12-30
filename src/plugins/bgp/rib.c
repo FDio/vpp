@@ -172,17 +172,7 @@ bgp_import (bgp_peer_t *p, bgp_prefix_t *pfx, u32 attr_in, u8 *rejected)
       return attr_in;
     }
 
-  a = *in;
-  a.refcount = 0;
-  a.key = 0;
-  a.as_path = vec_dup (in->as_path);
-  a.communities = vec_dup (in->communities);
-  a.ext_communities = vec_dup (in->ext_communities);
-  a.large_communities = vec_dup (in->large_communities);
-  a.cluster_list = vec_dup (in->cluster_list);
-  a.pmsi = vec_dup (in->pmsi);
-  a.evpn = vec_dup (in->evpn);
-  a.unknown = vec_dup (in->unknown);
+  a = bgp_attr_dup (in);
   bgp_policy_term_apply (t, &a, p->local_as, 0);
   return bgp_attr_intern (&a);
 }
@@ -342,6 +332,12 @@ bgp_path_cmp_multipath_why (bgp_path_t *pa, bgp_path_t *pb, char **why)
   bgp_attr_t *a = bgp_attr_get (pa->attr_index), *b = bgp_attr_get (pb->attr_index);
   bgp_peer_t *peer_a, *peer_b;
   u32 x, y;
+
+  /* a route of a peer which did not come back in its restart time is the last
+     choice, RFC 9494 section 4.3 */
+  *why = "long-lived stale";
+  if (a->llgr_stale != b->llgr_stale)
+    return a->llgr_stale ? 1 : -1;
 
   /* a MAC address is where it moved to last, or where it is static, before
      all else, RFC 7432 section 15 */
@@ -638,6 +634,20 @@ bgp_ip6_global (u32 sw_if_index)
   return global;
 }
 
+/* the index of the attributes, with a reference, ~0 if the route does not fit
+   into an UPDATE for the peers of the group, RFC 8654 section 4 */
+static u32
+bgp_export_intern (bgp_group_t *g, bgp_dest_t *d, bgp_attr_t *a)
+{
+  if (bgp_update_fits (g, &d->pfx, a))
+    return bgp_attr_intern (a);
+
+  bgp_log_warn ("%U is not advertised to update group %u, its attributes are longer than a message",
+		format_bgp_prefix, &d->pfx, (u32) (g - bgp_main.groups));
+  bgp_attr_free (a);
+  return ~0;
+}
+
 /* the attributes of the path for the peer of the connection, with a
    reference, ~0 if the path is not advertised to it */
 static u32
@@ -668,7 +678,12 @@ bgp_export (bgp_group_t *g, bgp_dest_t *d, bgp_path_t *path)
 
   /* an eBGP peer drops the routes whose AS path has its AS, the ones it
      sent among them */
-  if (!g->is_ibgp && bgp_as_path_contains (a->as_path, g->peer_as))
+  if (!g->is_ibgp && !g->allowas_out && bgp_as_path_contains (a->as_path, g->peer_as))
+    return ~0;
+
+  /* a long-lived stale route stays among the speakers which know what it is,
+     RFC 9494 section 4.3 */
+  if (a->llgr_stale && !g->llgr)
     return ~0;
 
   /* RFC 8212, nothing goes to an eBGP peer without an export policy */
@@ -733,6 +748,16 @@ bgp_export (bgp_group_t *g, bgp_dest_t *d, bgp_path_t *path)
 	  bgp_attr_free (&out);
 	  return ~0;
 	}
+
+      /* before the policy prepends the AS of the speaker, which may be a
+	 private one */
+      if (g->remove_private_as && !internal)
+	{
+	  bgp_as_path_strip_confed (&out.as_path);
+	  if (g->remove_private_as == BGP_REMOVE_PRIVATE_AS_ALL ||
+	      bgp_as_path_is_private (out.as_path))
+	    bgp_as_path_remove_private (&out.as_path);
+	}
       bgp_policy_term_apply (t, &out, g->local_as, g->is_confed);
     }
 
@@ -746,6 +771,8 @@ bgp_export (bgp_group_t *g, bgp_dest_t *d, bgp_path_t *path)
       out.has_local_pref = 0;
       out.local_pref = 0;
       bgp_as_path_strip_confed (&out.as_path);
+      if (g->dual_as)
+	bgp_as_path_prepend (&out.as_path, g->dual_as);
       bgp_as_path_prepend (&out.as_path, g->local_as);
     }
 
@@ -758,12 +785,12 @@ bgp_export (bgp_group_t *g, bgp_dest_t *d, bgp_path_t *path)
   if (d->pfx.af == BGP_AF_L2VPN_EVPN)
     {
       out.next_hop = a->next_hop;
-      return bgp_attr_intern (&out);
+      return bgp_export_intern (g, d, &out);
     }
 
   nh_is_ip4 = ip46_address_is_ip4 (&a->next_hop);
   lcl_is_ip4 = ip46_address_is_ip4 (&g->lcl_ip);
-  if (from && internal && (nh_is_ip4 ? nh4_ok : nh6_ok) &&
+  if (from && internal && !g->next_hop_self && (nh_is_ip4 ? nh4_ok : nh6_ok) &&
       (nh_is_ip4 || !ip6_address_is_link_local_unicast (&a->next_hop.ip6)))
     out.next_hop = a->next_hop;
   else if (!(lcl_is_ip4 ? nh4_ok : nh6_ok))
@@ -779,7 +806,7 @@ bgp_export (bgp_group_t *g, bgp_dest_t *d, bgp_path_t *path)
   else
     out.next_hop = g->lcl_ip;
 
-  return bgp_attr_intern (&out);
+  return bgp_export_intern (g, d, &out);
 }
 
 static void
@@ -882,6 +909,54 @@ bgp_group_route_set (bgp_group_t *g, bgp_af_t af, bgp_dest_t *d, u64 key, u32 at
   bgp_group_adj_out_set (g, af, d, key, attr_index);
 }
 
+static void
+bgp_group_unhold (bgp_group_t *g, bgp_af_t af, bgp_dest_t *d)
+{
+  u32 di = d - bgp_main.dests;
+
+  if (hash_get (g->held[af], di) == 0)
+    return;
+  hash_unset (g->held[af], di);
+  d->n_pending--;
+}
+
+/* A network is advertised once per advertisement interval, RFC 4271 section
+   9.2.1.1, the first time at once, a withdrawal always. Returns 1 if the
+   attributes, whose reference it takes then, have to wait. */
+static int
+bgp_group_hold (bgp_group_t *g, bgp_af_t af, bgp_dest_t *d, u32 attr_index, f64 now)
+{
+  u32 di = d - bgp_main.dests;
+  uword *old = hash_get (g->adj_out[af], bgp_adj_out_key (di, 0));
+  uword *sent = hash_get (g->sent_at[af], di);
+  f64 due = sent ? sent[0] * 1e-3 + g->advertisement_interval : 0;
+
+  if (attr_index == ~0 || (old && old[0] == attr_index))
+    {
+      bgp_group_unhold (g, af, d);
+      return 0;
+    }
+
+  if (now >= due)
+    {
+      bgp_group_unhold (g, af, d);
+      hash_set (g->sent_at[af], di, (uword) (now * 1e3));
+      /* sent_at is cleaned up then */
+      if (g->held_at == 0)
+	g->held_at = now + g->advertisement_interval;
+      return 0;
+    }
+
+  bgp_attr_unlock (attr_index);
+  if (hash_get (g->held[af], di) == 0)
+    {
+      hash_set (g->held[af], di, 1);
+      d->n_pending++;
+    }
+  g->held_at = bgp_timer_min (g->held_at, due);
+  return 1;
+}
+
 /* the connections which got the Adj-RIB-Out of the family */
 static u32 *
 bgp_group_synced_conns (bgp_group_t *g, bgp_af_t af)
@@ -899,6 +974,7 @@ static u32
 bgp_group_flush_af (bgp_group_t *g, bgp_af_t af, u32 budget)
 {
   bgp_flush_t f = { .groups = hash_create (0, sizeof (uword)) };
+  f64 now = vlib_time_now (vlib_get_main ());
   u32 *conns, first, n;
   hash_pair_t *hp;
 
@@ -924,6 +1000,8 @@ bgp_group_flush_af (bgp_group_t *g, bgp_af_t af, u32 budget)
 
 	  if (d->best != ~0)
 	    attr_index = bgp_export (g, d, vec_elt_at_index (d->paths, d->best));
+	  if (g->advertisement_interval && bgp_group_hold (g, af, d, attr_index, now))
+	    continue;
 	  bgp_group_route_set (g, af, d, bgp_adj_out_key (di, 0), attr_index, &f);
 	  continue;
 	}
@@ -1029,13 +1107,19 @@ bgp_group_flush (bgp_group_t *g, u32 budget)
 	    continue;
 	  if (c->replay_afs & 1 << af)
 	    {
+	      /* a refresh with its begin and end, RFC 7313 */
+	      if (c->refresh_tx_afs & 1 << af)
+		bgp_route_refresh_send (c, af, BGP_RR_BORR);
 	      n += hash_elts (g->adj_out[af]);
 	      bgp_group_replay_af (g, c, af);
+	      if (c->refresh_tx_afs & 1 << af)
+		bgp_route_refresh_send (c, af, BGP_RR_EORR);
 	    }
 	  if (c->eor_pending & 1 << af)
 	    bgp_eor_send (c, af);
 	  c->replay_afs &= ~(1 << af);
 	  c->eor_pending &= ~(1 << af);
+	  c->refresh_tx_afs &= ~(1 << af);
 	}
     }
 
@@ -1090,6 +1174,13 @@ bgp_group_key (bgp_conn_t *c, bgp_group_t *k)
     .afs = c->afs,
     .add_path_tx = c->add_path_tx,
     .ext_nh = c->ext_nh,
+    .ext_msg = (c->caps & BGP_PEER_CAP_EXTENDED_MESSAGE) != 0,
+    .llgr = (c->caps & BGP_PEER_CAP_LLGR) != 0,
+    .next_hop_self = p->cfg.next_hop_self,
+    .remove_private_as = p->cfg.remove_private_as,
+    .allowas_out = p->cfg.allowas_out,
+    .dual_as = p->cfg.local_as_dual && p->speaker_as != p->local_as ? p->speaker_as : 0,
+    .advertisement_interval = p->cfg.advertisement_interval,
     .export_policy = p->cfg.export_policy,
   };
 }
@@ -1103,6 +1194,9 @@ bgp_group_key_equal (bgp_group_t *a, bgp_group_t *b)
 	 a->is_ibgp == b->is_ibgp && a->is_confed == b->is_confed &&
 	 a->route_reflector_client == b->route_reflector_client && a->as4 == b->as4 &&
 	 a->afs == b->afs && a->add_path_tx == b->add_path_tx && a->ext_nh == b->ext_nh &&
+	 a->ext_msg == b->ext_msg && a->llgr == b->llgr && a->next_hop_self == b->next_hop_self &&
+	 a->remove_private_as == b->remove_private_as && a->allowas_out == b->allowas_out &&
+	 a->dual_as == b->dual_as && a->advertisement_interval == b->advertisement_interval &&
 	 vec_is_equal (a->export_policy, b->export_policy);
 }
 
@@ -1163,6 +1257,10 @@ bgp_group_leave (bgp_conn_t *c)
 			   bgp_dest_get (hp->key)->n_pending--;
 			   vec_add1 (dests, hp->key);
 			 }));
+      hash_foreach_pair (hp, g->held[af], ({
+			   bgp_dest_get (hp->key)->n_pending--;
+			   vec_add1 (dests, hp->key);
+			 }));
       for (u32 i = g->flush_next[af]; i < vec_len (g->flushing[af]); i++)
 	{
 	  bgp_dest_get (g->flushing[af][i])->n_pending--;
@@ -1170,6 +1268,8 @@ bgp_group_leave (bgp_conn_t *c)
 	}
       hash_free (g->adj_out[af]);
       hash_free (g->pending[af]);
+      hash_free (g->held[af]);
+      hash_free (g->sent_at[af]);
       vec_free (g->flushing[af]);
     }
 
@@ -1237,6 +1337,9 @@ void
 bgp_rib_refresh (bgp_conn_t *c, bgp_af_t af)
 {
   c->replay_afs |= 1 << af;
+  /* not before the End-of-RIB of the initial routes, RFC 7313 section 4 */
+  if (c->caps & BGP_PEER_CAP_ENHANCED_ROUTE_REFRESH && (c->eor_pending & 1 << af) == 0)
+    c->refresh_tx_afs |= 1 << af;
   bgp_group_queue (pool_elt_at_index (bgp_main.groups, c->group_index));
 }
 
@@ -1265,7 +1368,117 @@ bgp_rib_conn_down (bgp_conn_t *c)
   for (int af = 0; af < BGP_N_AFS; af++)
     bgp_conn_old_keys_free (c, af);
   bgp_group_leave (c);
-  c->replay_afs = c->eor_pending = 0;
+  c->replay_afs = c->eor_pending = c->refresh_tx_afs = 0;
+}
+
+/* the paths of the peer in the families are stale until it sends them again */
+void
+bgp_rib_peer_mark_stale (u32 peer_index, u8 afs)
+{
+  bgp_dest_t *d;
+  bgp_path_t *path;
+
+  pool_foreach (d, bgp_main.dests)
+    if (afs & 1 << d->pfx.af)
+      vec_foreach (path, d->paths)
+	if (path->peer_index == peer_index)
+	  path->stale = 1;
+}
+
+/* The stale paths of the peer in the families get the community LLGR_STALE,
+   those with NO_LLGR go away, RFC 9494 section 4.2 */
+void
+bgp_rib_peer_llgr (u32 peer_index, u8 afs)
+{
+  bgp_dest_t *d;
+
+  pool_foreach (d, bgp_main.dests)
+    {
+      if ((afs & 1 << d->pfx.af) == 0)
+	continue;
+      /* coverity[overflow_const] - an empty vector ends the loop at once */
+      for (int i = vec_len (d->paths) - 1; i >= 0; i--)
+	{
+	  bgp_path_t *path = vec_elt_at_index (d->paths, i);
+	  bgp_attr_t *in = bgp_attr_get (path->attr_in), a;
+
+	  if (path->peer_index != peer_index || !path->stale)
+	    continue;
+	  if (bgp_attr_has_community (in, BGP_COMMUNITY_NO_LLGR))
+	    {
+	      bgp_dest_path_del (d, path);
+	      continue;
+	    }
+	  if (in->llgr_stale)
+	    continue;
+
+	  a = bgp_attr_dup (in);
+	  vec_add1 (a.communities, BGP_COMMUNITY_LLGR_STALE);
+	  /* the path is there, it stays where it is */
+	  bgp_rib_path_add (&d->pfx, peer_index, path->path_id, bgp_attr_intern (&a));
+	  path->stale = 1;
+	}
+    }
+  bgp_kick ();
+}
+
+/* the destinations which waited for the advertisement interval of their group
+   are flushed, returns when the next one is due, 0 if there is none */
+f64
+bgp_rib_held_run (f64 now)
+{
+  bgp_group_t *g;
+  hash_pair_t *hp;
+  f64 next = 0;
+  u32 *dis = 0, *di;
+
+  pool_foreach (g, bgp_main.groups)
+    {
+      if (g->held_at == 0)
+	continue;
+      if (now < g->held_at)
+	{
+	  next = bgp_timer_min (next, g->held_at);
+	  continue;
+	}
+
+      g->held_at = 0;
+      for (int af = 0; af < BGP_N_AFS; af++)
+	{
+	  f64 at;
+
+	  vec_reset_length (dis);
+	  hash_foreach_pair (hp, g->sent_at[af], ({
+			       at = hp->value[0] * 1e-3 + g->advertisement_interval;
+			       if (now >= at)
+				 vec_add1 (dis, hp->key);
+			       else
+				 g->held_at = bgp_timer_min (g->held_at, at);
+			     }));
+	  vec_foreach (di, dis)
+	    {
+	      hash_unset (g->sent_at[af], *di);
+	      if (hash_get (g->held[af], *di) == 0)
+		continue;
+
+	      /* its count of the held ones goes to the pending ones */
+	      hash_unset (g->held[af], *di);
+	      if (hash_get (g->pending[af], *di))
+		bgp_dest_get (*di)->n_pending--;
+	      else
+		hash_set (g->pending[af], *di, 1);
+	      bgp_group_queue (g);
+	    }
+	}
+
+      /* those which are due soon go together */
+      if (g->held_at)
+	g->held_at = clib_max (g->held_at, now + 0.1);
+      next = bgp_timer_min (next, g->held_at);
+    }
+
+  vec_free (dis);
+  return next;
 }
 
 /* the stale paths of the peer in the families go away */

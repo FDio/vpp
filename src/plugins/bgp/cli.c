@@ -173,6 +173,18 @@ static const cli_choice_t bgp_cli_add_path[] = {
   {},
 };
 
+static const cli_choice_t bgp_cli_first_as_check[] = {
+  { "enable", "the path has to begin with the AS of the peer", 0 },
+  { "disable", "it does not have to, e.g. of a route server", 1 },
+  {},
+};
+
+static const cli_choice_t bgp_cli_remove_private_as[] = {
+  { "only-private", "those of a path which has no others", BGP_REMOVE_PRIVATE_AS_ONLY },
+  { "all", "those of every path", BGP_REMOVE_PRIVATE_AS_ALL },
+  {},
+};
+
 static const cli_choice_t bgp_cli_key_algs[] = {
   { "hmac-sha-1-96", "TCP-AO HMAC-SHA-1-96, RFC 5926", TRANSPORT_AO_ALG_HMAC_SHA1_96 },
   { "aes-128-cmac-96", "TCP-AO AES-128-CMAC-96, RFC 5926", TRANSPORT_AO_ALG_AES_128_CMAC_96 },
@@ -214,20 +226,107 @@ bgp_cli_key (cli_ctx_t *ctx, cli_value_t *key, transport_ao_key_t **keys)
 		       bgp_cli_key_get (ctx, key, "exclude-options") != 0);
 }
 
+/* the settings of a peer and of a peer group */
+#define BGP_CLI_PEER_OPTIONS                                                                       \
+  CLI_OPT_KEYWORD ("local-address", cli_type_ip_address,                                           \
+		   .help = "source of the connections, chosen by the route to the peer if not "    \
+			   "given"),                                                               \
+    CLI_OPT_KEYWORD ("description", cli_type_string),                                              \
+    CLI_OPT_KEYWORD ("hold-time", cli_type_u32, .min = 3, .max = 65535,                            \
+		     .def = CLIB_STRINGIFY (BGP_DEFAULT_HOLD_TIME), .help = "seconds"),            \
+    CLI_OPT_KEYWORD ("keepalive", cli_type_u32, .min = 1, .max = 65535,                            \
+		     .help = "seconds, a third of the hold time if not given"),                    \
+    CLI_OPT_KEYWORD ("connect-retry", cli_type_u32, .min = 1, .max = 65535,                        \
+		     .def = CLIB_STRINGIFY (BGP_DEFAULT_CONNECT_RETRY), .help = "seconds"),        \
+    CLI_OPT_KEYWORD ("ttl-security", cli_type_u32, .min = 1, .max = 254,                           \
+		     .help = "hops to the peer, segments with a lower TTL are dropped, RFC 5082"), \
+    CLI_OPT_KEYWORD ("maximum-prefix", cli_type_u32, .min = 1,                                     \
+		     .help = "accepted routes of a family, the session closes when the peer "      \
+			     "sends more, RFC 4486"),                                              \
+    CLI_OPT_KEYWORD ("maximum-prefix-restart", cli_type_u32, .min = 1,                             \
+		     .requires = "maximum-prefix",                                                 \
+		     .help = "seconds after which the session starts again, only a clear or a "    \
+			     "change of the peer start it if not given"),                          \
+    CLI_FLAG ("passive", .help = "wait for the peer to connect"),                                  \
+    CLI_FLAG ("shutdown", .help = "no session with the peer"),                                     \
+    CLI_FLAG ("route-reflector-client",                                                            \
+	      .help = "the iBGP peer is a client of the speaker as a route reflector"),            \
+    CLI_OPT_KEYWORD ("graceful-restart", cli_type_enum, .choices = bgp_cli_graceful_restart,       \
+		     .help = "graceful restart of RFC 4724, enabled if not given"),                \
+    CLI_OPT_KEYWORD ("add-path", cli_type_enum, .choices = bgp_cli_add_path,                       \
+		     .help = "more paths of a network with their identifiers, RFC 7911"),          \
+    CLI_FLAG ("bfd", .help = "the session closes when BFD finds the peer down, RFC 9384"),         \
+    CLI_OPT_KEYWORD ("bfd-interval", cli_type_u32, .min = 1, .max = 65535, .requires = "bfd",      \
+		     .help = "milliseconds between the BFD packets, 300 if not given"),            \
+    CLI_OPT_KEYWORD ("bfd-multiplier", cli_type_u32, .min = 1, .max = 255, .requires = "bfd",      \
+		     .help = "BFD packets which may be lost, 3 if not given"),                     \
+    CLI_OPT_KEYWORD_F ("address-family", cli_type_enum, CLI_F_REPEAT, .choices = bgp_cli_afs,      \
+		       .help = "the unicast family of the address if not given"),                  \
+    CLI_FLAG ("next-hop-self",                                                                     \
+	      .help = "the speaker is the next hop of all the IPv4 and IPv6 routes to the peer"),  \
+    CLI_OPT_KEYWORD ("local-as", cli_type_u32, .min = 1,                                           \
+		     .help =                                                                       \
+		       "the AS of the speaker which the peer sees, in place of the one of the "    \
+		       "VRF"),                                                                     \
+    CLI_FLAG ("dual-as", .requires = "local-as",                                                   \
+	      .help = "the AS of the VRF comes after it in the paths to the peer"),                \
+    CLI_FLAG ("prepend-inbound", .requires = "local-as",                                           \
+	      .help = "it is put in front of the received paths"),                                 \
+    CLI_OPT_KEYWORD ("allowas-in", cli_type_u32, .min = 1, .max = BGP_MAX_ALLOWAS_IN,              \
+		     .help = "times the AS of the speaker may be in a received path, 0 if not "    \
+			     "given"),                                                             \
+    CLI_FLAG ("allowas-out", .help = "send the peer the routes whose path has its AS as well"),    \
+    CLI_OPT_KEYWORD ("first-as-check", cli_type_enum, .choices = bgp_cli_first_as_check,           \
+		     .help = "of the paths of an eBGP peer, enabled if not given"),                \
+    CLI_OPT_KEYWORD ("remove-private-as", cli_type_enum, .choices = bgp_cli_remove_private_as,     \
+		     .help = "private ASNs are not sent to an eBGP peer"),                         \
+    CLI_OPT_KEYWORD ("advertisement-interval", cli_type_u32, .max = 600,                           \
+		     .help =                                                                       \
+		       "seconds between the advertisements of a network, withdrawals do not "      \
+		       "wait, 0 if not given"),                                                    \
+    CLI_OPT_KEYWORD ("import-policy", cli_type_string,                                             \
+		     .help = "policy of the received routes, an eBGP peer needs one"),             \
+    CLI_OPT_KEYWORD ("export-policy", cli_type_string,                                             \
+		     .help = "policy of the advertised routes, an eBGP peer needs one"),           \
+    CLI_GROUP_REPEAT (                                                                             \
+      "key", "TCP-AO key of RFC 5925, the first one is the preferred one, or one TCP-MD5 key",     \
+      CLI_KEYWORD ("algorithm", cli_type_enum, .choices = bgp_cli_key_algs),                       \
+      CLI_OPT_KEYWORD ("send-id", cli_type_u32, .max = 255,                                        \
+		       .help = "TCP-AO KeyID of the segments which are sent"),                     \
+      CLI_OPT_KEYWORD ("recv-id", cli_type_u32, .max = 255,                                        \
+		       .help = "TCP-AO KeyID of the segments which are received"),                 \
+      CLI_OPT_KEYWORD ("secret", cli_type_string, .excludes = "secret-hex"),                       \
+      CLI_OPT_KEYWORD ("secret-hex", cli_type_hex, .help = "the secret as hex digits"),            \
+      CLI_FLAG ("exclude-options",                                                                 \
+		.help = "the TCP-AO MAC does not cover the TCP options other than TCP-AO"))
+
+/* the value of the keyword, 0 if it is not given, which leaves it to the peer
+   group and to the default */
+static u64
+bgp_cli_u64_given (cli_ctx_t *ctx, const char *name)
+{
+  cli_value_t *v = cli_get (ctx, name);
+
+  return v && !v->is_default ? v->u64 : 0;
+}
+
+/* the settings of BGP_CLI_PEER_OPTIONS, cfg has keys to free, also after an
+   error, the strings are those of ctx */
 static clib_error_t *
-set_bgp_neighbor_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+bgp_cli_peer_config (cli_ctx_t *ctx, bgp_peer_config_t *cfg)
 {
   cli_value_t *description = cli_get (ctx, "description"), *v;
   cli_value_t *local = cli_get (ctx, "local-address");
   cli_value_t *import = cli_get (ctx, "import-policy"), *export = cli_get (ctx, "export-policy");
+  clib_error_t *err = 0;
+
   /* coverity[integer_overflow] - the value is one of the choices */
-  bgp_peer_config_t cfg = {
-    .table_id = cli_u64 (ctx, "vrf", 0),
-    .sw_if_index = cli_index (ctx, "interface"),
+  *cfg = (bgp_peer_config_t) {
+    .sw_if_index = ~0,
     .remote_as = cli_u64 (ctx, "remote-as", 0),
-    .hold_time = cli_u64 (ctx, "hold-time", 0),
+    .hold_time = bgp_cli_u64_given (ctx, "hold-time"),
     .keepalive = cli_u64 (ctx, "keepalive", 0),
-    .connect_retry = cli_u64 (ctx, "connect-retry", 0),
+    .connect_retry = bgp_cli_u64_given (ctx, "connect-retry"),
     .ttl_security = cli_u64 (ctx, "ttl-security", 0),
     .maximum_prefix = cli_u64 (ctx, "maximum-prefix", 0),
     .maximum_prefix_restart = cli_u64 (ctx, "maximum-prefix-restart", 0),
@@ -239,21 +338,43 @@ set_bgp_neighbor_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
     .bfd = cli_flag (ctx, "bfd"),
     .bfd_interval = cli_u64 (ctx, "bfd-interval", 0),
     .bfd_multiplier = cli_u64 (ctx, "bfd-multiplier", 0),
+    .next_hop_self = cli_flag (ctx, "next-hop-self"),
+    .local_as = cli_u64 (ctx, "local-as", 0),
+    .local_as_dual = cli_flag (ctx, "dual-as"),
+    .local_as_prepend_in = cli_flag (ctx, "prepend-inbound"),
+    .allowas_in = cli_u64 (ctx, "allowas-in", 0),
+    .allowas_out = cli_flag (ctx, "allowas-out"),
+    .no_first_as_check = cli_index (ctx, "first-as-check") == 1,
+    .remove_private_as =
+      cli_get (ctx, "remove-private-as") ? cli_index (ctx, "remove-private-as") : 0,
+    .advertisement_interval = cli_u64 (ctx, "advertisement-interval", 0),
     .description = description ? description->str : 0,
     .import_policy = import ? import->str : 0,
     .export_policy = export ? export->str : 0,
   };
-  clib_error_t *err = 0;
 
-  bgp_cli_address (cli_get (ctx, "address"), &cfg.addr);
   if (local)
-    bgp_cli_address (local, &cfg.local_addr);
+    bgp_cli_address (local, &cfg->local_addr);
 
-  cli_foreach (v, ctx, "address-family") cfg.afs |= 1 << v->index;
+  cli_foreach (v, ctx, "address-family") cfg->afs |= 1 << v->index;
 
   for (v = cli_get (ctx, "key"); v && err == 0; v = cli_get_next (ctx, v))
-    err = bgp_cli_key (ctx, v, &cfg.keys);
+    err = bgp_cli_key (ctx, v, &cfg->keys);
+  return err;
+}
 
+static clib_error_t *
+set_bgp_neighbor_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  cli_value_t *group = cli_get (ctx, "peer-group");
+  bgp_peer_config_t cfg;
+  clib_error_t *err;
+
+  err = bgp_cli_peer_config (ctx, &cfg);
+  bgp_cli_address (cli_get (ctx, "address"), &cfg.addr);
+  cfg.table_id = cli_u64 (ctx, "vrf", 0);
+  cfg.sw_if_index = cli_index (ctx, "interface");
+  cfg.peer_group = group ? group->str : 0;
   if (err == 0)
     err = bgp_peer_add (&cfg);
 
@@ -265,61 +386,102 @@ set_bgp_neighbor_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 VLIB_CLI_COMMAND (set_bgp_neighbor_command, static) = {
   .path = "set bgp neighbor",
   .short_help = "Add a peer, or change it, which restarts its session unless only its "
-		"description, policies or TCP-AO keys change",
+		"description, policies, TCP-AO keys or what is advertised to it change",
   .args = CLI_ARGS (
-    CLI_VALUE ("address", cli_type_ip_address), CLI_KEYWORD ("remote-as", cli_type_u32, .min = 1),
+    CLI_VALUE ("address", cli_type_ip_address),
+    CLI_OPT_KEYWORD ("remote-as", cli_type_u32, .min = 1,
+		     .help = "it is needed unless the peer group has it"),
+    CLI_OPT_KEYWORD ("peer-group", cli_type_string,
+		     .help = "the peer has the settings of the group which are not given here"),
     CLI_OPT_KEYWORD ("vrf", cli_type_u32, .help = "table id, 0 if not given"),
     CLI_OPT_KEYWORD ("interface", cli_type_sw_interface,
 		     .help = "the link of a peer on an IPv6 link-local address"),
-    CLI_OPT_KEYWORD ("local-address", cli_type_ip_address,
-		     .help = "source of the connections, chosen by the route to the peer if not "
-			     "given"),
-    CLI_OPT_KEYWORD ("description", cli_type_string),
-    CLI_OPT_KEYWORD ("hold-time", cli_type_u32, .min = 3, .max = 65535,
-		     .def = CLIB_STRINGIFY (BGP_DEFAULT_HOLD_TIME), .help = "seconds"),
-    CLI_OPT_KEYWORD ("keepalive", cli_type_u32, .min = 1, .max = 65535,
-		     .help = "seconds, a third of the hold time if not given"),
-    CLI_OPT_KEYWORD ("connect-retry", cli_type_u32, .min = 1, .max = 65535,
-		     .def = CLIB_STRINGIFY (BGP_DEFAULT_CONNECT_RETRY), .help = "seconds"),
-    CLI_OPT_KEYWORD ("ttl-security", cli_type_u32, .min = 1, .max = 254,
-		     .help = "hops to the peer, segments with a lower TTL are dropped, RFC 5082"),
-    CLI_OPT_KEYWORD ("maximum-prefix", cli_type_u32, .min = 1,
-		     .help = "accepted routes of a family, the session closes when the peer "
-			     "sends more, RFC 4486"),
-    CLI_OPT_KEYWORD ("maximum-prefix-restart", cli_type_u32, .min = 1, .requires = "maximum-prefix",
-		     .help = "seconds after which the session starts again, only a clear or a "
-			     "change of the peer start it if not given"),
-    CLI_FLAG ("passive", .help = "wait for the peer to connect"),
-    CLI_FLAG ("shutdown", .help = "no session with the peer"),
-    CLI_FLAG ("route-reflector-client",
-	      .help = "the iBGP peer is a client of the speaker as a route reflector"),
-    CLI_OPT_KEYWORD ("graceful-restart", cli_type_enum, .choices = bgp_cli_graceful_restart,
-		     .help = "graceful restart of RFC 4724, enabled if not given"),
-    CLI_OPT_KEYWORD ("add-path", cli_type_enum, .choices = bgp_cli_add_path,
-		     .help = "more paths of a network with their identifiers, RFC 7911"),
-    CLI_FLAG ("bfd", .help = "the session closes when BFD finds the peer down, RFC 9384"),
-    CLI_OPT_KEYWORD ("bfd-interval", cli_type_u32, .min = 1, .max = 65535, .requires = "bfd",
-		     .help = "milliseconds between the BFD packets, 300 if not given"),
-    CLI_OPT_KEYWORD ("bfd-multiplier", cli_type_u32, .min = 1, .max = 255, .requires = "bfd",
-		     .help = "BFD packets which may be lost, 3 if not given"),
-    CLI_OPT_KEYWORD_F ("address-family", cli_type_enum, CLI_F_REPEAT, .choices = bgp_cli_afs,
-		       .help = "the unicast family of the address if not given"),
-    CLI_OPT_KEYWORD ("import-policy", cli_type_string,
-		     .help = "policy of the received routes, an eBGP peer needs one"),
-    CLI_OPT_KEYWORD ("export-policy", cli_type_string,
-		     .help = "policy of the advertised routes, an eBGP peer needs one"),
-    CLI_GROUP_REPEAT (
-      "key", "TCP-AO key of RFC 5925, the first one is the preferred one, or one TCP-MD5 key",
-      CLI_KEYWORD ("algorithm", cli_type_enum, .choices = bgp_cli_key_algs),
-      CLI_OPT_KEYWORD ("send-id", cli_type_u32, .max = 255,
-		       .help = "TCP-AO KeyID of the segments which are sent"),
-      CLI_OPT_KEYWORD ("recv-id", cli_type_u32, .max = 255,
-		       .help = "TCP-AO KeyID of the segments which are received"),
-      CLI_OPT_KEYWORD ("secret", cli_type_string, .excludes = "secret-hex"),
-      CLI_OPT_KEYWORD ("secret-hex", cli_type_hex, .help = "the secret as hex digits"),
-      CLI_FLAG ("exclude-options",
-		.help = "the TCP-AO MAC does not cover the TCP options other than TCP-AO"))),
+    BGP_CLI_PEER_OPTIONS),
   .handler = set_bgp_neighbor_command_fn,
+};
+
+static clib_error_t *
+set_bgp_peer_group_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  bgp_peer_config_t cfg;
+  clib_error_t *err;
+
+  err = bgp_cli_peer_config (ctx, &cfg);
+  if (err == 0)
+    err = bgp_peer_group_set (cli_get (ctx, "name")->str, &cfg);
+
+  vec_zero (cfg.keys);
+  vec_free (cfg.keys);
+  return err;
+}
+
+VLIB_CLI_COMMAND (set_bgp_peer_group_command, static) = {
+  .path = "set bgp peer-group",
+  .short_help = "Add a peer group, or replace its settings, its members change with it",
+  .args = CLI_ARGS (CLI_VALUE ("name", cli_type_string),
+		    CLI_OPT_KEYWORD ("remote-as", cli_type_u32, .min = 1), BGP_CLI_PEER_OPTIONS),
+  .handler = set_bgp_peer_group_command_fn,
+};
+
+static clib_error_t *
+delete_bgp_peer_group_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  return bgp_peer_group_del (cli_get (ctx, "name")->str);
+}
+
+VLIB_CLI_COMMAND (delete_bgp_peer_group_command, static) = {
+  .path = "delete bgp peer-group",
+  .short_help = "Delete a peer group without members and listen ranges",
+  .args = CLI_ARGS (CLI_VALUE ("name", cli_type_string)),
+  .handler = delete_bgp_peer_group_command_fn,
+};
+
+static void
+bgp_cli_prefix (cli_value_t *v, ip_prefix_t *pfx)
+{
+  clib_memset (pfx, 0, sizeof (*pfx));
+  pfx->len = v->prefix.len;
+  ip_address_set (&pfx->addr, v->prefix.addr, v->prefix.is_ip6 ? AF_IP6 : AF_IP4);
+}
+
+static clib_error_t *
+set_bgp_listen_range_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  ip_prefix_t pfx;
+
+  bgp_cli_prefix (cli_get (ctx, "prefix"), &pfx);
+  return bgp_listen_range_set (cli_u64 (ctx, "vrf", 0), &pfx, cli_get (ctx, "peer-group")->str,
+			       cli_u64 (ctx, "limit", 0));
+}
+
+VLIB_CLI_COMMAND (set_bgp_listen_range_command, static) = {
+  .path = "set bgp listen-range",
+  .short_help = "Accept connections from a prefix, a peer of the group exists while it has a "
+		"session",
+  .args = CLI_ARGS (CLI_VALUE ("prefix", cli_type_ip_prefix),
+		    CLI_KEYWORD ("peer-group", cli_type_string),
+		    CLI_OPT_KEYWORD ("vrf", cli_type_u32, .help = "table id, 0 if not given"),
+		    CLI_OPT_KEYWORD ("limit", cli_type_u32, .min = 1,
+				     .def = CLIB_STRINGIFY (BGP_DEFAULT_LISTEN_LIMIT),
+				     .help = "maximum of peers")),
+  .handler = set_bgp_listen_range_command_fn,
+};
+
+static clib_error_t *
+delete_bgp_listen_range_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  ip_prefix_t pfx;
+
+  bgp_cli_prefix (cli_get (ctx, "prefix"), &pfx);
+  return bgp_listen_range_del (cli_u64 (ctx, "vrf", 0), &pfx);
+}
+
+VLIB_CLI_COMMAND (delete_bgp_listen_range_command, static) = {
+  .path = "delete bgp listen-range",
+  .short_help = "Delete a listen range and its peers",
+  .args = CLI_ARGS (CLI_VALUE ("prefix", cli_type_ip_prefix),
+		    CLI_OPT_KEYWORD ("vrf", cli_type_u32, .help = "table id, 0 if not given")),
+  .handler = delete_bgp_listen_range_command_fn,
 };
 
 static clib_error_t *
@@ -1017,6 +1179,10 @@ static const cli_column_t bgp_neighbor_columns[] = {
   { "bfd", "BFD" },
   { "afs", "Families" },
   { "ext_nh", "Ext NH" },
+  { "peer_group", "Peer Group" },
+  { "dynamic", "Dynamic" },
+  { "local_as", "Local AS" },
+  { "capabilities", "Capabilities" },
   { "last_error", "Last Error" },
   { "description", "Description" },
   {},
@@ -1032,6 +1198,25 @@ format_bgp_duration (u8 *s, va_list *args)
   return format (s, "%02lu:%02lu:%02lu", secs / 3600 % 24, secs / 60 % 60, secs % 60);
 }
 
+static u8 *
+format_bgp_peer_caps (u8 *s, va_list *args)
+{
+  u32 caps = va_arg (*args, u32);
+  char *sep = "";
+
+  if (caps == 0)
+    return format (s, "-");
+#define _(f, n)                                                                                    \
+  if (caps & BGP_PEER_CAP_##f)                                                                     \
+    {                                                                                              \
+      s = format (s, "%s%s", sep, n);                                                              \
+      sep = " ";                                                                                   \
+    }
+  foreach_bgp_peer_cap
+#undef _
+    return s;
+}
+
 static clib_error_t *
 show_bgp_neighbors_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
@@ -1045,7 +1230,7 @@ show_bgp_neighbors_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   pool_foreach (p, bm->peers)
     {
       bgp_state_t state = bgp_peer_state (p);
-      u32 n_in = 0, n_out = 0, afs = 0, n_accepted = 0, ext_nh = 0;
+      u32 n_in = 0, n_out = 0, afs = 0, n_accepted = 0, ext_nh = 0, caps = 0;
 
       for (int i = 0; i < BGP_N_MSG_TYPES; i++)
 	{
@@ -1060,6 +1245,7 @@ show_bgp_neighbors_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 	  {
 	    afs = bgp_conn_get (p->conn_by_dir[i])->afs;
 	    ext_nh = bgp_conn_get (p->conn_by_dir[i])->ext_nh;
+	    caps = bgp_conn_get (p->conn_by_dir[i])->caps;
 	  }
 
       bgp_show_row (&show);
@@ -1092,6 +1278,11 @@ show_bgp_neighbors_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
       /* IPv4 unicast with IPv6 next hops, RFC 8950 */
       bgp_show_str (&show, "ext_nh", state == BGP_STATE_ESTABLISHED && ext_nh ? "yes" : "no");
 
+      bgp_show_str (&show, "peer_group", "%v", p->own.peer_group);
+      bgp_show_str (&show, "dynamic", p->is_dynamic ? "yes" : "no");
+      bgp_show_num (&show, "local_as", bgp_peer_open_as (p));
+      bgp_show_str (&show, "capabilities", "%U", format_bgp_peer_caps, caps);
+
       if (p->last_error)
 	bgp_show_str (&show, "last_error", "%s %U", p->last_error_sent ? "sent" : "received",
 		      format_bgp_error, p->last_error);
@@ -1109,6 +1300,88 @@ VLIB_CLI_COMMAND (show_bgp_neighbors_command, static) = {
   .path = "show bgp neighbors",
   .short_help = "Show the peers and the state of their sessions",
   .handler = show_bgp_neighbors_command_fn,
+  .is_structured = 1,
+};
+
+static const cli_column_t bgp_peer_group_columns[] = {
+  { "peer_group", "Peer Group" },
+  { "remote_as", "AS" },
+  { "members", "Members" },
+  { "dynamic", "Dynamic" },
+  { "import_policy", "Import Policy" },
+  { "export_policy", "Export Policy" },
+  { "description", "Description" },
+  {},
+};
+
+static clib_error_t *
+show_bgp_peer_groups_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  bgp_peer_group_t *g;
+  bgp_show_t show;
+
+  bgp_show_init (&show, ctx, bgp_peer_group_columns);
+  vec_foreach (g, bgp_main.peer_groups)
+    {
+      bgp_show_row (&show);
+      bgp_show_str (&show, "peer_group", "%v", g->name);
+      if (g->cfg.remote_as)
+	bgp_show_num (&show, "remote_as", g->cfg.remote_as);
+      else
+	bgp_show_str (&show, "remote_as", "-");
+      bgp_show_num (&show, "members", bgp_peer_group_members (g->name, 0));
+      bgp_show_num (&show, "dynamic", bgp_peer_group_members (g->name, 1));
+      bgp_show_str (&show, "import_policy", "%v", g->cfg.import_policy);
+      bgp_show_str (&show, "export_policy", "%v", g->cfg.export_policy);
+      bgp_show_str (&show, "description", "%v", g->cfg.description);
+      bgp_show_row_end (&show);
+    }
+  return bgp_show_emit (vm, &show);
+}
+
+VLIB_CLI_COMMAND (show_bgp_peer_groups_command, static) = {
+  .path = "show bgp peer-groups",
+  .short_help = "Show the peer groups and the number of their members",
+  .handler = show_bgp_peer_groups_command_fn,
+  .is_structured = 1,
+};
+
+static const cli_column_t bgp_listen_range_columns[] = {
+  { "vrf", "VRF" },
+  { "prefix", "Prefix" },
+  { "peer_group", "Peer Group" },
+  { "peers", "Peers" },
+  { "limit", "Limit" },
+  { "refused", "Refused" },
+  {},
+};
+
+static clib_error_t *
+show_bgp_listen_ranges_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  bgp_listen_range_t *r;
+  bgp_show_t show;
+
+  bgp_show_init (&show, ctx, bgp_listen_range_columns);
+  vec_foreach (r, bgp_main.listen_ranges)
+    {
+      bgp_show_row (&show);
+      bgp_show_num (&show, "vrf", r->table_id);
+      bgp_show_str (&show, "prefix", "%U", format_ip_prefix, &r->pfx);
+      bgp_show_str (&show, "peer_group", "%v", r->peer_group);
+      bgp_show_num (&show, "peers", bgp_listen_range_peers (r));
+      bgp_show_num (&show, "limit", r->limit);
+      bgp_show_num (&show, "refused", r->n_refused);
+      bgp_show_row_end (&show);
+    }
+  return bgp_show_emit (vm, &show);
+}
+
+VLIB_CLI_COMMAND (show_bgp_listen_ranges_command, static) = {
+  .path = "show bgp listen-ranges",
+  .short_help = "Show the prefixes whose connections are accepted, with their peers and the "
+		"connections which were refused",
+  .handler = show_bgp_listen_ranges_command_fn,
   .is_structured = 1,
 };
 

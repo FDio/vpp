@@ -16,6 +16,7 @@ add_vpp_plugin(bgp
   format.c
   limits.c
   peer.c
+  peer_group.c
   policy.c
   redist.c
   rib.c

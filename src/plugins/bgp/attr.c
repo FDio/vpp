@@ -21,6 +21,25 @@ bgp_attr_free (bgp_attr_t *a)
   vec_free (a->key);
 }
 
+/* the same attributes with their own vectors, which are not in the RIB */
+bgp_attr_t
+bgp_attr_dup (bgp_attr_t *a)
+{
+  bgp_attr_t n = *a;
+
+  n.refcount = 0;
+  n.key = 0;
+  n.as_path = vec_dup (a->as_path);
+  n.communities = vec_dup (a->communities);
+  n.ext_communities = vec_dup (a->ext_communities);
+  n.large_communities = vec_dup (a->large_communities);
+  n.cluster_list = vec_dup (a->cluster_list);
+  n.pmsi = vec_dup (a->pmsi);
+  n.evpn = vec_dup (a->evpn);
+  n.unknown = vec_dup (a->unknown);
+  return n;
+}
+
 static void
 bgp_attr_key (bgp_attr_t *a)
 {
@@ -69,6 +88,7 @@ bgp_attr_intern (bgp_attr_t *a)
   if (bm->attr_by_key == 0)
     bm->attr_by_key = hash_create_vec (0, sizeof (u8), sizeof (uword));
 
+  a->llgr_stale = bgp_attr_has_community (a, BGP_COMMUNITY_LLGR_STALE);
   bgp_attr_key (a);
   p = hash_get_mem (bm->attr_by_key, a->key);
   if (p)
@@ -170,21 +190,25 @@ bgp_as_path_first_confed (u8 *as_path)
   return clib_net_to_host_u32 (*(u32u *) (as_path + 2));
 }
 
+/* times the AS is in the path */
+u32
+bgp_as_path_count (u8 *as_path, u32 asn)
+{
+  return bgp_as_path_count_in (as_path, asn, 0) + bgp_as_path_count_in (as_path, asn, 1);
+}
+
 int
 bgp_as_path_contains (u8 *as_path, u32 asn)
 {
-  asn = clib_host_to_net_u32 (asn);
-
-  foreach_bgp_as_path_segment (seg, as_path) for (int i = 0; i < seg[1];
-						  i++) if (((u32u *) (seg + 2))[i] == asn) return 1;
-
-  return 0;
+  return bgp_as_path_count (as_path, asn) != 0;
 }
 
 /* in the segments of the confederation if confed, else in the others */
-int
-bgp_as_path_contains_in (u8 *as_path, u32 asn, int confed)
+u32
+bgp_as_path_count_in (u8 *as_path, u32 asn, int confed)
 {
+  u32 n = 0;
+
   asn = clib_host_to_net_u32 (asn);
 
   foreach_bgp_as_path_segment (seg, as_path)
@@ -192,11 +216,53 @@ bgp_as_path_contains_in (u8 *as_path, u32 asn, int confed)
     if (bgp_as_path_seg_is_confed (seg) != confed)
       continue;
     for (int i = 0; i < seg[1]; i++)
-      if (((u32u *) (seg + 2))[i] == asn)
-	return 1;
+      n += ((u32u *) (seg + 2))[i] == asn;
   }
 
-  return 0;
+  return n;
+}
+
+/* the ASNs of RFC 6996 */
+static int
+bgp_as_is_private (u32 asn)
+{
+  return (asn >= 64512 && asn <= 65534) || (asn >= 4200000000 && asn <= 4294967294);
+}
+
+/* 1 if all the ASNs of the path are private */
+int
+bgp_as_path_is_private (u8 *as_path)
+{
+  foreach_bgp_as_path_segment (seg, as_path)
+  {
+    for (int i = 0; i < seg[1]; i++)
+      if (!bgp_as_is_private (clib_net_to_host_u32 (((u32u *) (seg + 2))[i])))
+	return 0;
+  }
+
+  return 1;
+}
+
+void
+bgp_as_path_remove_private (u8 **as_path)
+{
+  u8 *p = 0;
+
+  foreach_bgp_as_path_segment (seg, *as_path)
+  {
+    u32 off = vec_len (p);
+
+    vec_add (p, seg, 2);
+    for (int i = 0; i < seg[1]; i++)
+      if (!bgp_as_is_private (clib_net_to_host_u32 (((u32u *) (seg + 2))[i])))
+	vec_add (p, seg + 2 + 4 * i, 4);
+    p[off + 1] = (vec_len (p) - off - 2) / 4;
+    if (p[off + 1] == 0)
+      vec_set_len (p, off);
+  }
+
+  vec_free (*as_path);
+  *as_path = p;
 }
 
 int
@@ -336,6 +402,8 @@ static const struct
   { "no-export", BGP_COMMUNITY_NO_EXPORT },
   { "no-advertise", BGP_COMMUNITY_NO_ADVERTISE },
   { "no-export-subconfed", BGP_COMMUNITY_NO_EXPORT_SUBCONFED },
+  { "llgr-stale", BGP_COMMUNITY_LLGR_STALE },
+  { "no-llgr", BGP_COMMUNITY_NO_LLGR },
 };
 
 /* ASN:value or the name of a well-known community, RFC 1997 */
