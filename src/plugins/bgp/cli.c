@@ -5,7 +5,7 @@
 #include <vnet/ip/cli_types.h>
 #include <vnet/interface/cli_types.h>
 #include <vppinfra/format_table.h>
-#include <bgp/bgp.h>
+#include <bgp/evpn.h>
 
 static void
 bgp_cli_address (cli_value_t *v, ip_address_t *a)
@@ -538,6 +538,149 @@ VLIB_CLI_COMMAND (delete_bgp_policy_command, static) = {
   .handler = delete_bgp_policy_command_fn,
 };
 
+static const cli_choice_t bgp_cli_evpn_df_algs[] = {
+#define _(f, s) { s, 0, BGP_EVPN_DF_##f },
+  foreach_bgp_evpn_df_alg
+#undef _
+  {},
+};
+
+static clib_error_t *
+set_bgp_evpn_vni_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  cli_value_t *local = cli_get (ctx, "local-address"), *rd = cli_get (ctx, "rd"), *v;
+  bgp_evpn_vni_config_t cfg = {
+    .vni = cli_u64 (ctx, "vni", 0),
+    .bd_id = cli_u64 (ctx, "bridge-domain", 0),
+    .table_id = cli_u64 (ctx, "vrf", 0),
+    .is_l3 = cli_flag (ctx, "l3"),
+  };
+  clib_error_t *err = 0;
+
+  if (local)
+    bgp_cli_address (local, &cfg.local_addr);
+  if (rd)
+    {
+      cfg.has_rd = 1;
+      err = bgp_evpn_rd_parse (rd->str, cfg.rd);
+    }
+
+  cli_foreach (v, ctx, "import-rt")
+  {
+    if (err == 0)
+      err = bgp_evpn_rt_parse (v->str, &cfg.import_rts);
+  }
+  cli_foreach (v, ctx, "export-rt")
+  {
+    if (err == 0)
+      err = bgp_evpn_rt_parse (v->str, &cfg.export_rts);
+  }
+  cli_foreach (v, ctx, "redistribute") cfg.redistribute |= 1 << v->index;
+  cli_foreach (v, ctx, "network")
+  {
+    ip_prefix_t *pfx;
+
+    vec_add2 (cfg.networks, pfx, 1);
+    pfx->len = v->prefix.len;
+    ip_address_set (&pfx->addr, v->prefix.addr, v->prefix.is_ip6 ? AF_IP6 : AF_IP4);
+  }
+
+  if (err == 0)
+    err = bgp_evpn_vni_set (&cfg);
+  vec_free (cfg.import_rts);
+  vec_free (cfg.export_rts);
+  vec_free (cfg.networks);
+  return err;
+}
+
+VLIB_CLI_COMMAND (set_bgp_evpn_vni_command, static) = {
+  .path = "set bgp evpn vni",
+  .short_help = "Add a VXLAN VNI whose MAC addresses are in EVPN, or change it, RFC 8365",
+  .args = CLI_ARGS (
+    CLI_VALUE ("vni", cli_type_u32, .min = 1, .max = BGP_EVPN_MAX_VNI),
+    CLI_KEYWORD ("bridge-domain", cli_type_u32, .min = 1,
+		 .help = "id of the bridge domain, the VNI is used when it exists"),
+    CLI_OPT_KEYWORD ("vrf", cli_type_u32,
+		     .help = "table id of the peers and of the VXLAN packets, 0 if not given"),
+    CLI_OPT_KEYWORD ("local-address", cli_type_ip_address,
+		     .help = "local end of the VXLAN tunnels, the router ID if not given"),
+    CLI_OPT_KEYWORD ("rd", cli_type_string,
+		     .help = "route distinguisher, <asn|ipv4>:<n>, of the router ID and the VNI if "
+			     "not given"),
+    CLI_OPT_KEYWORD_F ("import-rt", cli_type_string, CLI_F_REPEAT,
+		       .help = "route target of the imported routes, rt:<asn|ipv4>:<n>, "
+			       "rt:<asn>:<vni> if not given"),
+    CLI_OPT_KEYWORD_F ("export-rt", cli_type_string, CLI_F_REPEAT,
+		       .help = "route target of the originated routes, rt:<asn>:<vni> if not "
+			       "given"),
+    CLI_FLAG ("l3", .help = "of IP routing between the VTEPs, the BVI of the bridge domain is in "
+			    "the VRF whose routes are exchanged, RFC 9136"),
+    CLI_OPT_KEYWORD_F ("redistribute", cli_type_enum, CLI_F_REPEAT, .choices = bgp_cli_redistribute,
+		       .help = "source of routes in the FIB of that VRF which are originated"),
+    CLI_OPT_KEYWORD_F ("network", cli_type_ip_prefix, CLI_F_REPEAT,
+		       .help = "network of that VRF which is originated")),
+  .handler = set_bgp_evpn_vni_command_fn,
+};
+
+static clib_error_t *
+delete_bgp_evpn_vni_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  return bgp_evpn_vni_del (cli_u64 (ctx, "vrf", 0), cli_u64 (ctx, "vni", 0));
+}
+
+VLIB_CLI_COMMAND (delete_bgp_evpn_vni_command, static) = {
+  .path = "delete bgp evpn vni",
+  .short_help = "Withdraw the EVPN routes of a VNI and delete its tunnels",
+  .args = CLI_ARGS (CLI_VALUE ("vni", cli_type_u32, .min = 1, .max = BGP_EVPN_MAX_VNI),
+		    CLI_OPT_KEYWORD ("vrf", cli_type_u32, .help = "table id, 0 if not given")),
+  .handler = delete_bgp_evpn_vni_command_fn,
+};
+
+static clib_error_t *
+set_bgp_evpn_segment_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  clib_error_t *err;
+  u8 esi[10];
+
+  err = bgp_evpn_esi_parse (cli_get (ctx, "esi")->str, esi);
+  if (err)
+    return err;
+  return bgp_evpn_es_set (esi, cli_index (ctx, "interface"), cli_flag (ctx, "single-active"),
+			  cli_index (ctx, "df-algorithm"), cli_u64 (ctx, "df-preference", 0));
+}
+
+VLIB_CLI_COMMAND (set_bgp_evpn_segment_command, static) = {
+  .path = "set bgp evpn segment",
+  .short_help = "The interface is on an Ethernet segment, which other PEs are connected to as "
+		"well, RFC 7432 section 5. The other settings are those of all interfaces of the "
+		"segment",
+  .args = CLI_ARGS (
+    CLI_VALUE ("esi", cli_type_string, .help = "identifier, 10 octets, 00:11:..:99"),
+    CLI_KEYWORD ("interface", cli_type_sw_interface, .help = "in the bridge domain of a VNI"),
+    CLI_FLAG ("single-active", .help = "the host uses one of the PEs at a time"),
+    CLI_OPT_KEYWORD ("df-algorithm", cli_type_enum, .choices = bgp_cli_evpn_df_algs,
+		     .def = "modulo",
+		     .help = "of the election of the designated forwarder, modulo is used "
+			     "if the PEs do not have the same one"),
+    CLI_OPT_KEYWORD ("df-preference", cli_type_u32, .max = 65535,
+		     .def = CLIB_STRINGIFY (BGP_EVPN_DF_DEFAULT_PREF),
+		     .help = "of this PE, for the algorithms with a preference")),
+  .handler = set_bgp_evpn_segment_command_fn,
+};
+
+static clib_error_t *
+delete_bgp_evpn_segment_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  return bgp_evpn_es_del (cli_index (ctx, "interface"));
+}
+
+VLIB_CLI_COMMAND (delete_bgp_evpn_segment_command, static) = {
+  .path = "delete bgp evpn segment",
+  .short_help = "The interface is not on an Ethernet segment any more",
+  .args = CLI_ARGS (CLI_KEYWORD ("interface", cli_type_sw_interface)),
+  .handler = delete_bgp_evpn_segment_command_fn,
+};
+
 /* the output of the show commands, JSON if structured output is asked for, a
  * table otherwise, cells are given by the key of their column */
 typedef struct
@@ -915,6 +1058,7 @@ static const cli_column_t bgp_route_columns[] = {
   { "from", "From" },
   { "path_id", "PathId" },
   { "next_hop", "Next Hop" },
+  { "vni", "VNI" },
   { "local_pref", "LocPrf" },
   { "med", "MED" },
   { "as_path", "AS Path" },
@@ -1025,6 +1169,13 @@ show_bgp_routes_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 			      IP46_TYPE_IP6, format_ip6_address, &a->next_hop_ll);
 	    }
 
+	  /* the label of a MAC/IP route, of an inclusive multicast route it is
+	     in the PMSI tunnel attribute */
+	  if (a->evpn && a->evpn->n_labels)
+	    bgp_show_num (&show, "vni", a->evpn->labels[0]);
+	  else if (vec_len (a->pmsi) >= 5)
+	    bgp_show_num (&show, "vni", a->pmsi[2] << 16 | a->pmsi[3] << 8 | a->pmsi[4]);
+
 	  bgp_show_num (&show, "local_pref",
 			a->has_local_pref ? a->local_pref : BGP_DEFAULT_LOCAL_PREF);
 	  if (a->has_med)
@@ -1053,5 +1204,349 @@ VLIB_CLI_COMMAND (show_bgp_routes_command, static) = {
   .path = "show bgp routes",
   .short_help = "Show the paths of the destinations, * marks the best one",
   .handler = show_bgp_routes_command_fn,
+  .is_structured = 1,
+};
+
+static const cli_column_t bgp_evpn_vni_columns[] = {
+  { "vrf", "VRF" },
+  { "vni", "VNI" },
+  { "bridge_domain", "BD" },
+  { "type", "Type" },
+  { "state", "State" },
+  { "local_address", "Local Address" },
+  { "rd", "RD" },
+  { "import_rts", "Import RTs" },
+  { "export_rts", "Export RTs" },
+  { "local_macs", "Local MACs" },
+  { "remote_macs", "Remote MACs" },
+  { "tunnels", "Tunnels" },
+  {},
+};
+
+static clib_error_t *
+show_bgp_evpn_vnis_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  bgp_evpn_vni_t *v;
+  bgp_evpn_mac_t *m;
+  bgp_show_t show;
+
+  bgp_show_init (&show, ctx, bgp_evpn_vni_columns);
+
+  pool_foreach (v, bgp_evpn_main.vnis)
+    {
+      u32 n_local = 0, n_remote = 0;
+
+      pool_foreach (m, v->macs)
+	{
+	  n_local += m->local_sw_if_index != ~0;
+	  n_remote += m->tunnel != ~0 || m->es_sw_if_index != ~0;
+	}
+
+      bgp_show_row (&show);
+      bgp_show_num (&show, "vrf", v->cfg.table_id);
+      bgp_show_num (&show, "vni", v->cfg.vni);
+      bgp_show_num (&show, "bridge_domain", v->cfg.bd_id);
+      bgp_show_str (&show, "type", v->cfg.is_l3 ? "l3" : "l2");
+      if (v->bd_index == ~0)
+	bgp_show_str (&show, "state", "no bridge domain");
+      else
+	{
+	  bgp_show_str (&show, "state", v->cfg.is_l3 && v->bvi_sw_if_index == ~0 ? "no BVI" : "up");
+	  bgp_show_str (&show, "local_address", "%U", format_ip46_address, &v->local,
+			IP46_TYPE_ANY);
+	  bgp_show_str (&show, "rd", "%U", format_bgp_evpn_rd, v->rd);
+	  bgp_show_str (&show, "import_rts", "%U", format_bgp_ext_communities, v->import_rts);
+	  bgp_show_str (&show, "export_rts", "%U", format_bgp_ext_communities, v->export_rts);
+	}
+      bgp_show_num (&show, "local_macs", n_local);
+      bgp_show_num (&show, "remote_macs", n_remote);
+      bgp_show_num (&show, "tunnels", pool_elts (v->tunnels));
+      bgp_show_row_end (&show);
+    }
+
+  return bgp_show_emit (vm, &show);
+}
+
+VLIB_CLI_COMMAND (show_bgp_evpn_vnis_command, static) = {
+  .path = "show bgp evpn vnis",
+  .short_help = "Show the VNIs of EVPN",
+  .handler = show_bgp_evpn_vnis_command_fn,
+  .is_structured = 1,
+};
+
+static const cli_column_t bgp_evpn_mac_columns[] = {
+  { "vrf", "VRF" },
+  { "vni", "VNI" },
+  { "mac", "MAC Address" },
+  { "type", "Type" },
+  { "static", "Static" },
+  { "sequence", "Seq" },
+  { "interface", "Interface" },
+  { "vtep", "VTEP" },
+  { "segment", "Segment" },
+  {},
+};
+
+static clib_error_t *
+show_bgp_evpn_macs_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  bgp_evpn_vni_t *v;
+  bgp_evpn_mac_t *m;
+  bgp_show_t show;
+
+  bgp_show_init (&show, ctx, bgp_evpn_mac_columns);
+
+  pool_foreach (v, bgp_evpn_main.vnis)
+    pool_foreach (m, v->macs)
+      {
+	int is_local = m->local_sw_if_index != ~0;
+	u32 sw_if_index = m->local_sw_if_index, seq = m->local_seq;
+	bgp_evpn_tunnel_t *t = 0;
+	u8 is_static = m->local_static, *esi = m->local_esi;
+
+	if (!is_local)
+	  {
+	    bgp_attr_t *best = bgp_evpn_mac_best (m);
+
+	    if (best == 0 || (m->tunnel == ~0 && m->es_sw_if_index == ~0))
+	      continue;
+	    sw_if_index = m->es_sw_if_index;
+	    if (m->tunnel != ~0)
+	      {
+		t = pool_elt_at_index (v->tunnels, m->tunnel);
+		sw_if_index = t->sw_if_index;
+	      }
+	    seq = bgp_evpn_mac_mobility (best, &is_static);
+	    esi = best->evpn->esi;
+	  }
+
+	bgp_show_row (&show);
+	bgp_show_num (&show, "vrf", v->cfg.table_id);
+	bgp_show_num (&show, "vni", v->cfg.vni);
+	bgp_show_str (&show, "mac", "%U", format_ethernet_address, m->mac);
+	bgp_show_str (&show, "type", is_local ? "local" : "remote");
+	bgp_show_str (&show, "static", is_static ? "yes" : "no");
+	bgp_show_num (&show, "sequence", seq);
+	if (sw_if_index == ~0)
+	  bgp_show_str (&show, "interface", "-");
+	else
+	  bgp_show_str (&show, "interface", "%U", format_vnet_sw_if_index_name, vnet_get_main (),
+			sw_if_index);
+	if (t)
+	  bgp_show_str (&show, "vtep", "%U", format_ip46_address, &t->addr, IP46_TYPE_ANY);
+	else
+	  bgp_show_str (&show, "vtep", "-");
+	if (bgp_evpn_esi_is_zero (esi))
+	  bgp_show_str (&show, "segment", "-");
+	else
+	  bgp_show_str (&show, "segment", "%U", format_bgp_esi, esi);
+	bgp_show_row_end (&show);
+      }
+
+  return bgp_show_emit (vm, &show);
+}
+
+VLIB_CLI_COMMAND (show_bgp_evpn_macs_command, static) = {
+  .path = "show bgp evpn macs",
+  .short_help = "Show the MAC addresses of the VNIs of EVPN, local ones and those of the peers",
+  .handler = show_bgp_evpn_macs_command_fn,
+  .is_structured = 1,
+};
+
+static const cli_column_t bgp_evpn_tunnel_columns[] = {
+  { "vrf", "VRF" },
+  { "vni", "VNI" },
+  { "vtep", "VTEP" },
+  { "interface", "Interface" },
+  { "macs", "MACs" },
+  { "prefixes", "Prefixes" },
+  { "router_mac", "Router MAC" },
+  { "flood", "Flood" },
+  {},
+};
+
+static clib_error_t *
+show_bgp_evpn_tunnels_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  bgp_evpn_tunnel_t *t;
+  bgp_evpn_vni_t *v;
+  bgp_show_t show;
+
+  bgp_show_init (&show, ctx, bgp_evpn_tunnel_columns);
+
+  pool_foreach (v, bgp_evpn_main.vnis)
+    pool_foreach (t, v->tunnels)
+      {
+	bgp_show_row (&show);
+	bgp_show_num (&show, "vrf", v->cfg.table_id);
+	bgp_show_num (&show, "vni", v->cfg.vni);
+	bgp_show_str (&show, "vtep", "%U", format_ip46_address, &t->addr, IP46_TYPE_ANY);
+	if (t->sw_if_index == ~0)
+	  bgp_show_str (&show, "interface", "failed");
+	else
+	  bgp_show_str (&show, "interface", "%U", format_vnet_sw_if_index_name, vnet_get_main (),
+			t->sw_if_index);
+	bgp_show_num (&show, "macs", t->n_macs);
+	bgp_show_num (&show, "prefixes", t->n_prefixes);
+	if (t->n_prefixes)
+	  bgp_show_str (&show, "router_mac", "%U", format_ethernet_address, t->rmac);
+	else
+	  bgp_show_str (&show, "router_mac", "-");
+	bgp_show_str (&show, "flood", t->n_floods ? "yes" : "no");
+	bgp_show_row_end (&show);
+      }
+
+  return bgp_show_emit (vm, &show);
+}
+
+VLIB_CLI_COMMAND (show_bgp_evpn_tunnels_command, static) = {
+  .path = "show bgp evpn tunnels",
+  .short_help = "Show the VXLAN tunnels to the peers of EVPN",
+  .handler = show_bgp_evpn_tunnels_command_fn,
+  .is_structured = 1,
+};
+
+static const cli_column_t bgp_evpn_prefix_columns[] = {
+  { "vrf", "VRF" },
+  { "vni", "VNI" },
+  { "prefix", "Prefix" },
+  { "table", "Table" },
+  { "next_hops", "Next Hops" },
+  {},
+};
+
+static clib_error_t *
+show_bgp_evpn_prefixes_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  bgp_evpn_ip_nh_t *nh;
+  bgp_evpn_vni_t *v;
+  bgp_evpn_ip_t *p;
+  bgp_show_t show;
+
+  bgp_show_init (&show, ctx, bgp_evpn_prefix_columns);
+
+  pool_foreach (v, bgp_evpn_main.vnis)
+    pool_foreach (p, v->ips)
+      {
+	u8 *s = 0;
+
+	vec_foreach (nh, p->nhs)
+	  s = format (s, "%s%U", nh > p->nhs ? " " : "", format_ip46_address, &nh->addr,
+		      IP46_TYPE_ANY);
+
+	bgp_show_row (&show);
+	bgp_show_num (&show, "vrf", v->cfg.table_id);
+	bgp_show_num (&show, "vni", v->cfg.vni);
+	bgp_show_str (&show, "prefix", "%U/%u", format_ip46_address, &p->key.addr,
+		      p->key.is_ip6 ? IP46_TYPE_IP6 : IP46_TYPE_IP4, p->key.len);
+	if (v->bvi_sw_if_index == ~0)
+	  bgp_show_str (&show, "table", "-");
+	else
+	  bgp_show_num (&show, "table",
+			fib_table_get_table_id (v->fib_index[p->key.is_ip6], p->key.is_ip6));
+	bgp_show_str (&show, "next_hops", "%v", s);
+	bgp_show_row_end (&show);
+	vec_free (s);
+      }
+
+  return bgp_show_emit (vm, &show);
+}
+
+VLIB_CLI_COMMAND (show_bgp_evpn_prefixes_command, static) = {
+  .path = "show bgp evpn prefixes",
+  .short_help = "Show the IP prefixes of the peers of EVPN",
+  .handler = show_bgp_evpn_prefixes_command_fn,
+  .is_structured = 1,
+};
+
+static const cli_column_t bgp_evpn_segment_columns[] = {
+  { "vrf", "VRF" },
+  { "segment", "Segment" },
+  { "interface", "Interface" },
+  { "vni", "VNI" },
+  { "mode", "Mode" },
+  { "forwarder", "Designated Forwarder" },
+  { "algorithm", "Algorithm" },
+  { "pes", "PEs" },
+  {},
+};
+
+static u8 *
+format_bgp_addresses (u8 *s, va_list *args)
+{
+  ip46_address_t *addrs = va_arg (*args, ip46_address_t *), *a;
+
+  vec_foreach (a, addrs)
+    s = format (s, "%s%U", a > addrs ? " " : "", format_ip46_address, a, IP46_TYPE_ANY);
+  return s;
+}
+
+/* the ports first, then the segments of the peers which have none here */
+static clib_error_t *
+show_bgp_evpn_segments_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  bgp_evpn_main_t *em = &bgp_evpn_main;
+  bgp_evpn_segment_t *s;
+  bgp_evpn_es_t *es;
+  bgp_show_t show;
+
+  bgp_show_init (&show, ctx, bgp_evpn_segment_columns);
+
+  pool_foreach (es, em->es)
+    {
+      bgp_show_row (&show);
+      if (es->vni_index != ~0)
+	{
+	  bgp_evpn_vni_t *v = pool_elt_at_index (em->vnis, es->vni_index);
+
+	  bgp_show_num (&show, "vrf", v->cfg.table_id);
+	  bgp_show_num (&show, "vni", v->cfg.vni);
+	}
+      bgp_show_str (&show, "segment", "%U", format_bgp_esi, es->esi);
+      bgp_show_str (&show, "interface", "%U", format_vnet_sw_if_index_name, vnet_get_main (),
+		    es->sw_if_index);
+      bgp_show_str (&show, "mode", es->single_active ? "single-active" : "all-active");
+      bgp_show_str (&show, "forwarder",
+		    es->vni_index == ~0 ? "-" :
+		    es->df_at		? "waiting" :
+		    es->is_df		? "yes" :
+					  "no");
+      bgp_show_str (&show, "algorithm", "%U", format_bgp_evpn_df_alg, (u32) es->df_alg);
+      bgp_show_str (&show, "pes", "%U", format_bgp_addresses, es->members);
+      bgp_show_row_end (&show);
+    }
+
+  pool_foreach (s, em->segments)
+    {
+      ip46_address_t *pes;
+      u8 single_active;
+
+      pool_foreach (es, em->es)
+	if (es->vni_index != ~0 && em->vnis[es->vni_index].cfg.table_id == s->key.table_id &&
+	    memcmp (es->esi, s->key.esi, sizeof (es->esi)) == 0)
+	  goto next;
+
+      pes = bgp_evpn_es_pes (0, s->key.table_id, s->key.esi, &single_active);
+      if (vec_len (pes))
+	{
+	  bgp_show_row (&show);
+	  bgp_show_num (&show, "vrf", s->key.table_id);
+	  bgp_show_str (&show, "segment", "%U", format_bgp_esi, s->key.esi);
+	  bgp_show_str (&show, "interface", "-");
+	  bgp_show_str (&show, "mode", single_active ? "single-active" : "all-active");
+	  bgp_show_str (&show, "pes", "%U", format_bgp_addresses, pes);
+	  bgp_show_row_end (&show);
+	}
+      vec_free (pes);
+    next:;
+    }
+
+  return bgp_show_emit (vm, &show);
+}
+
+VLIB_CLI_COMMAND (show_bgp_evpn_segments_command, static) = {
+  .path = "show bgp evpn segments",
+  .short_help = "Show the Ethernet segments of EVPN, those of the interfaces and of the peers",
+  .handler = show_bgp_evpn_segments_command_fn,
   .is_structured = 1,
 };

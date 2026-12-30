@@ -212,8 +212,8 @@ typedef struct
   u16 dst_port;
 } vnet_vxlan_add_del_tunnel_args_t;
 
-int vnet_vxlan_add_del_tunnel
-  (vnet_vxlan_add_del_tunnel_args_t * a, u32 * sw_if_indexp);
+__clib_export int vnet_vxlan_add_del_tunnel (vnet_vxlan_add_del_tunnel_args_t *a,
+					     u32 *sw_if_indexp);
 
 void vnet_int_vxlan_bypass_mode (u32 sw_if_index, u8 is_ip6, u8 is_enable);
 

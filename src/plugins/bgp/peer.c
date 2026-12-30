@@ -1114,7 +1114,7 @@ bgp_peer_config_check (bgp_peer_config_t *cfg)
     return clib_error_return (0, "the keepalive time has to be lower than the hold time");
   if (cfg->ttl_security > 254)
     return clib_error_return (0, "ttl-security has 1 to 254 hops");
-  if ((cfg->afs & (1 << BGP_AF_IP4_UNICAST | 1 << BGP_AF_IP6_UNICAST)) != cfg->afs)
+  if (cfg->afs >> BGP_N_AFS)
     return clib_error_return (0, "unknown address family");
   if (cfg->route_reflector_client && cfg->remote_as != bgp_speaker_config (cfg->table_id)->asn)
     return clib_error_return (0, "a route reflector client is an iBGP peer");

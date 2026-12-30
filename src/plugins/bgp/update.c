@@ -39,6 +39,7 @@ static const u8 bgp_attr_flags[256] = {
   [BGP_ATTR_CLUSTER_LIST] = BGP_ATTR_F_OPTIONAL,
   [BGP_ATTR_MP_REACH_NLRI] = BGP_ATTR_F_OPTIONAL,
   [BGP_ATTR_MP_UNREACH_NLRI] = BGP_ATTR_F_OPTIONAL,
+  [BGP_ATTR_PMSI_TUNNEL] = BGP_ATTR_F_OPTIONAL | BGP_ATTR_F_TRANSITIVE,
   [BGP_ATTR_AS4_PATH] = BGP_ATTR_F_OPTIONAL | BGP_ATTR_F_TRANSITIVE,
   [BGP_ATTR_AS4_AGGREGATOR] = BGP_ATTR_F_OPTIONAL | BGP_ATTR_F_TRANSITIVE,
 };
@@ -276,6 +277,14 @@ bgp_attrs_parse (bgp_conn_t *c, u8 *p, u32 len, bgp_update_parse_t *u)
 	    vec_add (u->a.cluster_list, (u32u *) v, alen / 4);
 	  break;
 
+	/* flags, tunnel type, label and the tunnel, RFC 6514 section 5 */
+	case BGP_ATTR_PMSI_TUNNEL:
+	  if (alen < 5)
+	    u->withdraw = 1;
+	  else
+	    vec_add (u->a.pmsi, v, alen);
+	  break;
+
 	case BGP_ATTR_MP_REACH_NLRI:
 	  if (alen < 5)
 	    goto bad_list;
@@ -325,12 +334,16 @@ bad_list:
 }
 
 /* the prefixes of NLRI with their path identifiers, which precede them if
-   add_path, RFC 7911, 0 if they are malformed */
+   add_path, RFC 7911, and of EVPN what the routes have besides their keys, 0
+   if they are malformed */
 static int
 bgp_nlri_parse (u8 *p, u32 len, u32 table_id, bgp_af_t af, int add_path, bgp_prefix_t **prefixes,
-		u32 **path_ids)
+		u32 **path_ids, bgp_evpn_attr_t **evpn)
 {
   u32 max_len = af == BGP_AF_IP4_UNICAST ? 32 : 128;
+
+  if (af == BGP_AF_L2VPN_EVPN)
+    return bgp_evpn_nlri_parse (p, len, table_id, add_path, prefixes, path_ids, evpn);
 
   while (len)
     {
@@ -393,6 +406,7 @@ bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len)
   bgp_peer_t *p = bgp_peer_get (c->peer_index);
   bgp_prefix_t *withdrawn = 0, *reach = 0, *pfx;
   u32 *withdrawn_ids = 0, *reach_ids = 0, *cl;
+  bgp_evpn_attr_t *evpn = 0;
   u8 *v = msg + BGP_HDR_LEN, *end = msg + len, ibgp = bgp_peer_is_ibgp (p);
   bgp_update_parse_t u = {};
   ip46_address_t mp_next_hop = {};
@@ -405,7 +419,7 @@ bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len)
   if (v + 2 + n + 2 > end)
     goto bad_list;
   if (bgp_nlri_parse (v + 2, n, table_id, BGP_AF_IP4_UNICAST, v4_add_path, &withdrawn,
-		      &withdrawn_ids) == 0)
+		      &withdrawn_ids, 0) == 0)
     goto bad_network;
   v += 2 + n;
 
@@ -417,8 +431,8 @@ bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len)
     goto error;
   v += 2 + n;
 
-  if (bgp_nlri_parse (v, end - v, table_id, BGP_AF_IP4_UNICAST, v4_add_path, &reach, &reach_ids) ==
-      0)
+  if (bgp_nlri_parse (v, end - v, table_id, BGP_AF_IP4_UNICAST, v4_add_path, &reach, &reach_ids,
+		      0) == 0)
     goto bad_network;
   n_v4_reach = vec_len (reach);
 
@@ -439,7 +453,7 @@ bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len)
 
       if (af < BGP_N_AFS && (c->afs & 1 << af) &&
 	  bgp_nlri_parse (u.mp_unreach + 3, u.mp_unreach_len - 3, table_id, af,
-			  (c->add_path_rx & 1 << af) != 0, &withdrawn, &withdrawn_ids) == 0)
+			  (c->add_path_rx & 1 << af) != 0, &withdrawn, &withdrawn_ids, 0) == 0)
 	goto bad_list;
     }
 
@@ -454,7 +468,7 @@ bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len)
       if (af < BGP_N_AFS && (c->afs & 1 << af))
 	{
 	  /* an IPv6 next hop of IPv4 unicast, RFC 8950 section 3 */
-	  if (af == BGP_AF_IP4_UNICAST && nh_len == 4)
+	  if ((af == BGP_AF_IP4_UNICAST || af == BGP_AF_L2VPN_EVPN) && nh_len == 4)
 	    ip46_address_set_ip4 (&mp_next_hop, (ip4_address_t *) (r + 4));
 	  else if ((af == BGP_AF_IP6_UNICAST || (af == BGP_AF_IP4_UNICAST && c->ext_nh)) &&
 		   (nh_len == 16 || nh_len == 32))
@@ -463,11 +477,13 @@ bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len)
 	      if (nh_len == 32)
 		clib_memcpy (&mp_next_hop_ll, r + 20, 16);
 	    }
+	  else if (af == BGP_AF_L2VPN_EVPN && nh_len == 16)
+	    clib_memcpy (&mp_next_hop.ip6, r + 4, 16);
 	  else
 	    goto bad_list;
 
 	  if (bgp_nlri_parse (r + 5 + nh_len, u.mp_reach_len - 5 - nh_len, table_id, af,
-			      (c->add_path_rx & 1 << af) != 0, &reach, &reach_ids) == 0)
+			      (c->add_path_rx & 1 << af) != 0, &reach, &reach_ids, &evpn) == 0)
 	    goto bad_list;
 	}
     }
@@ -541,10 +557,20 @@ bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len)
     {
       /* of the NLRI with NEXT_HOP and of the ones of MP_REACH_NLRI */
       u32 attr_index[2] = { ~0, ~0 };
+      bgp_evpn_attr_t *e = 0, *last_e = 0;
 
       vec_foreach (pfx, reach)
 	{
 	  int mp = pfx - reach >= n_v4_reach;
+
+	  /* the labels of EVPN routes are attributes of each one */
+	  if (mp && vec_len (evpn))
+	    {
+	      e = vec_elt_at_index (evpn, pfx - reach - n_v4_reach);
+	      if (last_e && memcmp (e, last_e, sizeof (*e)))
+		attr_index[mp] = ~0;
+	      last_e = e;
+	    }
 
 	  if (attr_index[mp] == ~0)
 	    {
@@ -555,9 +581,12 @@ bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len)
 	      a.ext_communities = vec_dup (u.a.ext_communities);
 	      a.large_communities = vec_dup (u.a.large_communities);
 	      a.cluster_list = vec_dup (u.a.cluster_list);
+	      a.pmsi = vec_dup (u.a.pmsi);
 	      a.unknown = vec_dup (u.a.unknown);
 	      if (mp)
 		{
+		  if (e && e->n_labels)
+		    vec_add1 (a.evpn, *e);
 		  a.next_hop = mp_next_hop;
 		  a.next_hop_ll = mp_next_hop_ll;
 		}
@@ -590,6 +619,7 @@ bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len)
   vec_free (withdrawn_ids);
   vec_free (reach);
   vec_free (reach_ids);
+  vec_free (evpn);
   bgp_peer_prefix_check (p);
   return;
 
@@ -603,6 +633,7 @@ error:
   vec_free (withdrawn_ids);
   vec_free (reach);
   vec_free (reach_ids);
+  vec_free (evpn);
   bgp_update_error (c, &u, u.err);
 }
 
@@ -779,6 +810,10 @@ bgp_attrs_encode (u8 as4, bgp_attr_t *a, bgp_af_t af, u8 **buf)
       vec_free (comm);
     }
 
+  if (vec_len (a->pmsi))
+    bgp_attr_put (buf, BGP_ATTR_F_OPTIONAL | BGP_ATTR_F_TRANSITIVE, BGP_ATTR_PMSI_TUNNEL, a->pmsi,
+		  vec_len (a->pmsi));
+
   if (a->originator_id.as_u32)
     bgp_attr_put (buf, BGP_ATTR_F_OPTIONAL, BGP_ATTR_ORIGINATOR_ID, &a->originator_id, 4);
   if (vec_len (a->cluster_list))
@@ -788,23 +823,31 @@ bgp_attrs_encode (u8 as4, bgp_attr_t *a, bgp_af_t af, u8 **buf)
   vec_append (*buf, a->unknown);
 }
 
-/* of the prefix and of its path identifier, RFC 7911, if add_path */
+/* of the prefix and of its path identifier, RFC 7911, if add_path. a are the
+   attributes of the route, 0 of a withdrawn one. */
 static u32
-bgp_prefix_len (bgp_prefix_t *pfx, int add_path)
+bgp_prefix_len (bgp_prefix_t *pfx, bgp_attr_t *a, int add_path)
 {
-  return (add_path ? 4 : 0) + 1 + (pfx->len + 7) / 8;
+  u32 len = pfx->af == BGP_AF_L2VPN_EVPN ? bgp_evpn_nlri_len (pfx, a) : 1 + (pfx->len + 7) / 8;
+
+  return (add_path ? 4 : 0) + len;
 }
 
 static void
-bgp_prefix_put (bgp_prefix_t *pfx, int add_path, u32 path_id)
+bgp_prefix_put (bgp_prefix_t *pfx, bgp_attr_t *a, int add_path, u32 path_id)
 {
-  u8 *p = bgp_msg_put (bgp_prefix_len (pfx, add_path));
+  u8 *p = bgp_msg_put (bgp_prefix_len (pfx, a, add_path));
   u8 *addr = pfx->af == BGP_AF_IP4_UNICAST ? pfx->addr.ip4.as_u8 : pfx->addr.ip6.as_u8;
 
   if (add_path)
     {
       *(u32u *) p = clib_host_to_net_u32 (path_id);
       p += 4;
+    }
+  if (pfx->af == BGP_AF_L2VPN_EVPN)
+    {
+      bgp_evpn_nlri_put (pfx, a, p);
+      return;
     }
   p[0] = pfx->len;
   clib_memcpy (p + 1, addr, (pfx->len + 7) / 8);
@@ -833,7 +876,12 @@ bgp_update_start (bgp_af_t af, u8 *attrs, u8 mp_type, bgp_attr_t *a)
       u8 nh_len = 0;
 
       if (mp_type == BGP_ATTR_MP_REACH_NLRI)
-	nh_len = ip6_address_is_zero (&a->next_hop_ll) ? 16 : 32;
+	{
+	  if (af == BGP_AF_L2VPN_EVPN && ip46_address_is_ip4 (&a->next_hop))
+	    nh_len = 4;
+	  else
+	    nh_len = ip6_address_is_zero (&a->next_hop_ll) ? 16 : 32;
+	}
 
       /* the extended length leaves room for the NLRI */
       p = bgp_msg_put (4 + 3 + (nh_len ? 2 + nh_len : 0));
@@ -844,7 +892,10 @@ bgp_update_start (bgp_af_t af, u8 *attrs, u8 mp_type, bgp_attr_t *a)
       if (nh_len)
 	{
 	  p[7] = nh_len;
-	  clib_memcpy (p + 8, &a->next_hop.ip6, 16);
+	  if (nh_len == 4)
+	    clib_memcpy (p + 8, &a->next_hop.ip4, 4);
+	  else
+	    clib_memcpy (p + 8, &a->next_hop.ip6, 16);
 	  if (nh_len == 32)
 	    clib_memcpy (p + 24, &a->next_hop_ll, 16);
 	  p[8 + nh_len] = 0;
@@ -890,7 +941,7 @@ bgp_update_send (bgp_group_t *g, u32 *conns, bgp_af_t af, u32 attr_index, u64 *k
     {
       bgp_prefix_t *pfx = &bgp_dest_get (bgp_adj_out_key_dest (*k))->pfx;
 
-      if (attrs_off && vec_len (bm->msg) + bgp_prefix_len (pfx, add_path) > BGP_MAX_MSG_LEN)
+      if (attrs_off && vec_len (bm->msg) + bgp_prefix_len (pfx, a, add_path) > BGP_MAX_MSG_LEN)
 	{
 	  bgp_update_finish (conns, n_conns, attrs_off, mp_off);
 	  attrs_off = 0;
@@ -902,7 +953,7 @@ bgp_update_send (bgp_group_t *g, u32 *conns, bgp_af_t af, u32 attr_index, u64 *k
 	  mp_off = mp ? attrs_off + 2 + vec_len (attrs) : 0;
 	}
 
-      bgp_prefix_put (pfx, add_path, bgp_adj_out_key_id (*k));
+      bgp_prefix_put (pfx, a, add_path, bgp_adj_out_key_id (*k));
     }
 
   if (attrs_off)
@@ -945,7 +996,7 @@ bgp_withdraw_send (bgp_group_t *g, u32 *conns, bgp_af_t af, u64 *keys)
       bgp_prefix_t *pfx = &bgp_dest_get (bgp_adj_out_key_dest (*k))->pfx;
 
       /* IPv4 needs the length of the attributes after the prefixes */
-      if (off && vec_len (bm->msg) + bgp_prefix_len (pfx, add_path) + 2 > BGP_MAX_MSG_LEN)
+      if (off && vec_len (bm->msg) + bgp_prefix_len (pfx, 0, add_path) + 2 > BGP_MAX_MSG_LEN)
 	{
 	  bgp_withdraw_finish (conns, n_conns, mp, off);
 	  off = 0;
@@ -960,7 +1011,7 @@ bgp_withdraw_send (bgp_group_t *g, u32 *conns, bgp_af_t af, u64 *keys)
 	  off = BGP_HDR_LEN;
 	}
 
-      bgp_prefix_put (pfx, add_path, bgp_adj_out_key_id (*k));
+      bgp_prefix_put (pfx, 0, add_path, bgp_adj_out_key_id (*k));
     }
 
   if (off)
