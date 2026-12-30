@@ -860,8 +860,9 @@ ct_custom_tx (void *session, transport_send_params_t * sp)
   return 1;
 }
 
-/* Next free space level for datagram consumers to notify at, 0 if the fifo is empty: 1, for the
- * next dequeue, if short of a typical datagram, as good as full, then 1/3, 2/3 and all of it */
+/* Next free space level for datagram consumers to notify at, 0 above two thirds: 1, for the next
+ * dequeue, if short of a typical datagram, as good as full, then 1/3 and 2/3. Not all of it, as
+ * fast consumers drain the fifo after almost every write */
 static inline u32
 ct_deq_ntf_level (u32 size, u32 free)
 {
@@ -869,14 +870,13 @@ ct_deq_ntf_level (u32 size, u32 free)
     return 1;
   if (free < size / 3)
     return size / 3;
-  if (free < (u64) size * 2 / 3)
-    return (u64) size * 2 / 3;
-  return free < size ? size : 0;
+  return free < (u64) size * 2 / 3 ? (u64) size * 2 / 3 : 0;
 }
 
 /* Datagram producers wait with space left, and requests made after their last enqueue reach no
  * consumer. As tcp does when its window gets small, have the consumer notify at the next level so
- * the producer is checked again. Consumers that stop early can leave large datagrams waiting */
+ * the producer is checked again. Consumers that stop early can leave large datagrams waiting, as
+ * can datagrams larger than two thirds of the fifo written after its last enqueue left as much */
 static void
 ct_deq_ntf_level_arm (svm_fifo_t *rxf, svm_fifo_t *df)
 {
