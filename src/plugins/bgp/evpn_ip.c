@@ -282,16 +282,17 @@ bgp_evpn_ip_update_all (bgp_evpn_vni_t *v)
 /* the import of the routes of the peers */
 
 /* The index of the VNI of IP routing which imports the best path, ~0 if none
-   does: of an IP prefix route, or of a MAC/IP route with a second label, whose
+   does, with the reason: of an IP prefix route, or of a MAC/IP route with a second label, whose
    address is routed to the VTEP, RFC 9135 section 5 */
-static u32
-bgp_evpn_ip_import (bgp_dest_t *d)
+u32
+bgp_evpn_ip_import (bgp_dest_t *d, char **why)
 {
   bgp_evpn_vni_t *v;
   bgp_attr_t *a;
   u8 mac[6];
   u32 vni;
 
+  *why = "";
   if (d->best_attr == ~0 || d->best_peer == ~0)
     return ~0;
   a = bgp_attr_get (d->best_attr);
@@ -301,6 +302,7 @@ bgp_evpn_ip_import (bgp_dest_t *d)
   if (d->pfx.route_type == BGP_EVPN_ROUTE_IP_PREFIX)
     {
       /* a segment as the next hop is not supported */
+      *why = "it has a segment as its next hop, or neither a gateway nor a router MAC address";
       if (!bgp_evpn_esi_is_zero (a->evpn->esi) ||
 	  (ip46_address_is_zero (&a->evpn->gw) && !bgp_evpn_router_mac (a, mac)))
 	return ~0;
@@ -313,10 +315,19 @@ bgp_evpn_ip_import (bgp_dest_t *d)
     return ~0;
 
   v = bgp_evpn_vni_find (d->pfx.table_id, vni);
-  if (v == 0 || v->bd_index == ~0 || !v->cfg.is_l3 || !bgp_evpn_has_import_rt (v, a) ||
-      !bgp_evpn_vtep_is_usable (v, &a->next_hop))
-    return ~0;
-  return v - bgp_evpn_main.vnis;
+  if (v == 0)
+    *why = "its VNI is not configured";
+  else if (v->bd_index == ~0)
+    *why = "the bridge domain of its VNI does not exist";
+  else if (!v->cfg.is_l3)
+    *why = "its VNI is not one of IP routing";
+  else if (!bgp_evpn_has_import_rt (v, a))
+    *why = "none of its route targets is imported";
+  else if (!bgp_evpn_vtep_is_usable (v, &a->next_hop))
+    *why = "its VTEP is this one, or of the other version of IP";
+  else
+    return v - bgp_evpn_main.vnis;
+  return ~0;
 }
 
 /* the best path of the destination changed */
@@ -324,7 +335,8 @@ void
 bgp_evpn_ip_dest_update (bgp_dest_t *d)
 {
   bgp_evpn_main_t *em = &bgp_evpn_main;
-  u32 old = d->evpn_l3vni, new = bgp_evpn_ip_import (d), di = d - bgp_main.dests, i;
+  char *why;
+  u32 old = d->evpn_l3vni, new = bgp_evpn_ip_import (d, &why), di = d - bgp_main.dests, i;
   bgp_evpn_ip_key_t key = {
     .addr = d->pfx.addr,
     .len = d->pfx.len,

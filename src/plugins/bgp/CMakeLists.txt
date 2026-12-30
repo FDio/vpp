@@ -11,6 +11,7 @@ add_vpp_plugin(bgp
   evpn.c
   evpn_es.c
   evpn_ip.c
+  evpn_route.c
   fib.c
   format.c
   limits.c

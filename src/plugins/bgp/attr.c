@@ -446,6 +446,10 @@ format_bgp_ext_community (u8 *s, va_list *args)
   char *name = 0;
   ip4_address_t ip;
 
+  /* BGP_EVPN_RT_ANY_AS, which is not in a route */
+  if (type == 0xff && subtype == BGP_EXT_COMMUNITY_ROUTE_TARGET)
+    return format (s, "rt:*:%u", (u32) c);
+
   if (subtype == BGP_EXT_COMMUNITY_ROUTE_TARGET)
     name = "rt";
   else if (subtype == BGP_EXT_COMMUNITY_ROUTE_ORIGIN)

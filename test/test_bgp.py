@@ -4,14 +4,22 @@
 
 import json
 import re
+import socket
 import unittest
 from ipaddress import ip_address, ip_network
 
 from scapy.layers.inet import IP, UDP
-from scapy.layers.inet6 import IPv6
-from scapy.layers.l2 import Ether
+from scapy.layers.inet6 import (
+    ICMPv6ND_NA,
+    ICMPv6ND_NS,
+    ICMPv6NDOptDstLLAddr,
+    ICMPv6NDOptSrcLLAddr,
+    IPv6,
+)
+from scapy.layers.l2 import ARP, Ether
 from scapy.layers.vxlan import VXLAN
 from scapy.packet import Raw
+from scapy.utils6 import in6_getnsma, in6_getnsmac
 
 from asfframework import VppTestRunner
 from config import config
@@ -1723,6 +1731,210 @@ class TestBGPEvpn(VppTestCase):
         self.assertEqual(r["next_hop"], self.vtep_b)
         self.assertEqual(r["as_path"], str(AS_C))
 
+    def explain(self, vrf=0, args=""):
+        rows = json.loads(
+            self.vapi.cli(f"show bgp evpn routes vrf {vrf} {args} | json")
+        )
+        return {(r["prefix"], r["from"]): r for r in rows}
+
+    def test_evpn_arp_suppression(self):
+        """EVPN ARP and neighbor discovery suppression"""
+        ip4, ip6 = "10.5.5.5", "2001:db8:5::5"
+        self.start(a="arp-suppress")
+        self.learn(self.pg1, self.MAC_1)
+        for ip in (ip4, ip6):
+            self.cli(f"set bgp evpn route vni 100 vrf 1 mac {self.MAC_1} ip {ip}")
+        self.wait_for(
+            lambda: self.macs(0).get(self.MAC_1, {}).get("ips", "").split()
+            in ([ip4, ip6], [ip6, ip4]),
+            remark="the addresses",
+        )
+
+        bcast = "ff:ff:ff:ff:ff:ff"
+        arp = Ether(src=self.MAC_0, dst=bcast) / ARP(
+            op="who-has", hwsrc=self.MAC_0, psrc="10.5.5.1", pdst=ip4
+        )
+        rx = self.send_and_expect(self.pg0, [arp], self.pg0)[0]
+        self.assertEqual(rx[ARP].op, 2)
+        self.assertEqual(rx[ARP].hwsrc, self.MAC_1)
+        self.assertEqual(rx[ARP].psrc, ip4)
+        self.pg2.assert_nothing_captured(remark="the request is not flooded")
+
+        # one for an address which is not known is flooded
+        arp[ARP].pdst = "10.5.5.9"
+        self.send_and_expect(self.pg0, [arp], self.pg2)
+
+        nsma = in6_getnsma(socket.inet_pton(socket.AF_INET6, ip6))
+        ns = (
+            Ether(src=self.MAC_0, dst=in6_getnsmac(nsma))
+            / IPv6(
+                src="2001:db8:5::1",
+                dst=socket.inet_ntop(socket.AF_INET6, nsma),
+                hlim=255,
+            )
+            / ICMPv6ND_NS(tgt=ip6)
+            / ICMPv6NDOptSrcLLAddr(lladdr=self.MAC_0)
+        )
+        rx = self.send_and_expect(self.pg0, [ns], self.pg0)[0]
+        self.assertEqual(rx[ICMPv6ND_NA].tgt, ip6)
+        self.assertEqual(rx[ICMPv6NDOptDstLLAddr].lladdr, self.MAC_1)
+
+        # a withdrawn address is flooded again
+        self.cli(f"delete bgp evpn route vni 100 vrf 1 mac {self.MAC_1} ip {ip4}")
+        self.wait_for(
+            lambda: self.macs(0)[self.MAC_1]["ips"] == ip6, remark="the withdrawal"
+        )
+        arp[ARP].pdst = ip4
+        self.send_and_expect(self.pg0, [arp], self.pg2)
+
+        # and all of them once it is off, as is ARP termination
+        self.add_vnis()
+        self.wait_tunnels()
+        self.wait_mac(0, self.MAC_1, "remote")
+        self.assertEqual(self.macs(0)[self.MAC_1]["ips"], "")
+        self.assertNotIn(ip6, self.cli("show bridge-domain 10 detail"))
+        self.send_and_expect(self.pg0, [ns], self.pg2)
+
+    def test_evpn_duplicate_mac(self):
+        """EVPN duplicate MAC addresses"""
+        self.cli("set bgp evpn duplicate-macs max-moves 3 time 60")
+        self.start()
+        self.learn(self.pg0, self.MAC_0)
+        self.wait_mac(1, self.MAC_0, "remote")
+        for pg, vrf in [(self.pg1, 1), (self.pg0, 0), (self.pg1, 1)]:
+            self.learn(pg, self.MAC_0)
+            self.wait_mac(vrf, self.MAC_0, "local")
+            self.wait_mac(1 - vrf, self.MAC_0, "remote")
+        self.assertEqual(self.macs(0)[self.MAC_0]["moves"], 3)
+
+        # one move too many, its route is withdrawn
+        self.learn(self.pg0, self.MAC_0)
+        m = self.wait_mac(0, self.MAC_0, "duplicate")
+        self.assertEqual(m["moves"], 4)
+        pfx = f"[2]:[{ID_A}:{self.VNI}]:[0]:[{self.MAC_0}]"
+        self.wait_for(lambda: pfx not in self.routes(1), remark="withdrawal")
+        self.virtual_sleep(5)
+        self.assertEqual(self.macs(0)[self.MAC_0]["type"], "duplicate")
+        self.assertNotIn(pfx, self.routes(0))
+        reasons = [r["reason"] for r in self.explain(0, f"mac {self.MAC_0}").values()]
+        self.assertTrue(all("duplicate" in r for r in reasons), reasons)
+
+        # the operator clears it on both, and another address is left alone
+        self.assertIn(
+            "0 dup", self.cli(f"clear bgp evpn duplicate-macs mac {self.MAC_1}")
+        )
+        self.assertIn("1 dup", self.cli("clear bgp evpn duplicate-macs vni 100 vrf 0"))
+        self.cli("clear bgp evpn duplicate-macs")
+        self.learn(self.pg0, self.MAC_0)
+        self.wait_mac(0, self.MAC_0, "local")
+        self.wait_mac(1, self.MAC_0, "remote")
+
+        # the moves are forgotten after the time
+        self.learn(self.pg1, self.MAC_0)
+        self.wait_mac(1, self.MAC_0, "local")
+        self.assertEqual(self.wait_mac(0, self.MAC_0, "remote")["moves"], 1)
+        self.virtual_sleep(62)
+        self.assertEqual(self.macs(0)[self.MAC_0]["moves"], 0)
+
+        # without the detection it moves as often as it wants
+        self.cli("set bgp evpn duplicate-macs disable")
+        for _ in range(3):
+            for pg, vrf in [(self.pg0, 0), (self.pg1, 1)]:
+                self.learn(pg, self.MAC_0)
+                self.wait_mac(vrf, self.MAC_0, "local")
+                self.wait_mac(1 - vrf, self.MAC_0, "remote")
+
+    def test_evpn_rt_any_as(self):
+        """EVPN route targets of any AS and sets of them"""
+        self.add_peers()
+        self.cli(
+            "set bgp evpn rt-set fabric import-rt rt:*:100 export-rt rt:4200000001:100"
+        )
+        self.add_vnis(a="rt-set fabric", b="import-rt rt:*:100 export-rt rt:65009:100")
+        self.wait_established()
+        self.wait_tunnels()
+        v = self.show("vnis", 0)[0]
+        self.assertEqual(v["import_rts"], "rt:*:100")
+        self.assertEqual(v["export_rts"], "rt:4200000001:100")
+
+        # another number is not imported
+        self.cli("set bgp evpn rt-set fabric import-rt rt:*:101 export-rt rt:65000:100")
+        self.wait_for(lambda: self.show("tunnels", 0) == [], remark="tunnel gone")
+        self.assertEqual(self.show("vnis", 0)[0]["export_rts"], "rt:65000:100")
+        r = self.explain(0, "type 3 neighbor " + self.loop1.local_ip4)
+        self.assertEqual(
+            [x["reason"] for x in r.values()], ["none of its route targets is imported"]
+        )
+        self.cli("set bgp evpn rt-set second import-rt rt:65009:100")
+        self.add_vnis(
+            a="rt-set fabric rt-set second",
+            b="import-rt rt:*:100 export-rt rt:65009:100",
+        )
+        self.wait_tunnels()
+
+        for cmd in (
+            "delete bgp evpn rt-set second",
+            "delete bgp evpn rt-set none",
+            "set bgp evpn rt-set second",
+            "set bgp evpn rt-set second export-rt rt:*:1",
+            "set bgp evpn vni 100 bridge-domain 10 rt-set none",
+        ):
+            with self.assertRaises(CliFailedCommandError, msg=cmd):
+                self.vapi.cli(cmd)
+        self.add_vnis()
+        self.wait_tunnels()
+        self.cli("delete bgp evpn rt-set second")
+        rows = json.loads(self.vapi.cli("show bgp evpn rt-sets | json"))
+        self.assertEqual([r["name"] for r in rows], ["fabric"])
+
+    def test_evpn_manual_route(self):
+        """EVPN routes of the configuration and why routes are used"""
+        mac = "02:00:00:00:00:c1"
+        # before its VNI
+        self.cli(f"set bgp evpn route vni 100 vrf 1 mac {mac} ip 10.5.5.6 static")
+        self.start()
+        m = self.wait_mac(0, mac, "remote")
+        self.assertEqual(m["static"], "yes")
+        self.assertEqual(m["vtep"], self.vtep_b)
+
+        peer = self.loop1.local_ip4
+        r = self.explain(0, f"mac {mac}")
+        self.assertEqual(len(r), 1)
+        r = list(r.values())[0]
+        self.assertEqual((r["used"], r["from"], r["vni"]), ("yes", peer, 100))
+        self.assertIn("tunnel", r["reason"])
+        r = list(self.explain(1, "ip 10.5.5.6").values())[0]
+        self.assertEqual(r["reason"], "originated by this VPP")
+
+        # the filters
+        for args, n in [
+            ("bridge-domain 10", 3),
+            (f"rd {ID_B}:100", 2),
+            ("type 3", 2),
+            ("vni 101", 0),
+            ("rt rt:*:100", 3),
+            ("rt rt:1:1", 0),
+            (f"neighbor {peer}", 2),
+            ("prefix 10.0.0.0/8", 0),
+        ]:
+            self.assertEqual(len(self.explain(0, args)), n, args)
+
+        # a learned address with the same prefix is another path of it
+        mac2 = "02:00:00:00:00:c2"
+        self.learn(self.pg1, mac2)
+        self.wait_mac(0, mac2, "remote")
+        self.cli(f"set bgp evpn route vni 100 vrf 1 mac {mac2}")
+        self.cli(f"delete bgp evpn route vni 100 vrf 1 mac {mac2}")
+        self.virtual_sleep(2)
+        self.assertEqual(self.macs(0)[mac2]["type"], "remote")
+
+        # without the VNI here
+        self.cli("delete bgp evpn vni 100")
+        r = list(self.explain(0, f"mac {mac}").values())[0]
+        self.assertEqual((r["used"], r["reason"]), ("no", "its VNI is not configured"))
+        self.cli(f"delete bgp evpn route vni 100 vrf 1 mac {mac} ip 10.5.5.6")
+        self.wait_for(lambda: not self.explain(0, f"mac {mac}"), remark="withdrawal")
+
     def test_evpn_bridge_domain(self):
         """EVPN VNI whose bridge domain comes later"""
         self.cli(f"set bgp evpn vni 200 bridge-domain 30 local-address {self.vtep_a}")
@@ -2295,6 +2507,15 @@ router:
         l3: true
         redistribute: [connected, static]
         networks: [198.51.100.0/24, "2001:db8:5::/48"]
+      - vni: 300
+        bridge-domain: 10300
+        arp-suppress: true
+        rt-sets: [fabric]
+    evpn-rt-sets:
+      fabric: {{ import-rts: ["rt:*:300"], export-rts: ["rt:65001:300"] }}
+    evpn-routes:
+      - {{ vni: 100, mac: "02:00:00:00:00:c1", ip: 10.5.5.6, static: true }}
+    evpn-duplicate-macs: {{ max-moves: 7, time: 90 }}
     limits: {{ ipv4-unicast: 500000, routes-per-vni: 1000, min-free-memory: 32 }}
     evpn-segments:
       - esi: "00:11:22:33:44:55:66:77:88:99"
@@ -2313,7 +2534,7 @@ router:
                 break
             self.virtual_sleep(0.2)
 
-        self.assertEqual(sorted(vnis), [100, 200, 9000])
+        self.assertEqual(sorted(vnis), [100, 200, 300, 9000])
         self.assertEqual(vnis[9000]["type"], "l3")
         s = json.loads(self.vapi.cli("show bgp evpn segments | json"))[0]
         self.assertEqual(s["segment"], "00:11:22:33:44:55:66:77:88:99")
@@ -2323,6 +2544,23 @@ router:
         self.assertEqual(vnis[100]["rd"], f"{ID_A}:100")
         self.assertEqual(vnis[100]["import_rts"], f"rt:{AS_A}:100")
         self.assertEqual(vnis[200]["state"], "no bridge domain")
+        sets = json.loads(self.vapi.cli("show bgp evpn rt-sets | json"))
+        self.assertEqual(
+            sets,
+            [
+                {
+                    "name": "fabric",
+                    "import_rts": "rt:*:300",
+                    "export_rts": "rt:65001:300",
+                    "vnis": "300",
+                }
+            ],
+        )
+        r = json.loads(self.vapi.cli("show bgp evpn routes type 2 | json"))
+        self.assertEqual(
+            [x["prefix"] for x in r],
+            [f"[2]:[{ID_A}:100]:[0]:[02:00:00:00:00:c1]:[10.5.5.6]"],
+        )
 
         rows = json.loads(self.vapi.cli("show bgp limits | json"))
         limits = {r["limit"]: r.get("maximum") for r in rows}
