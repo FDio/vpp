@@ -76,7 +76,10 @@ urpf_perform_check_x1 (ip_address_family_t af, vlib_dir_t dir,
       ip = (ip6_header_t *) h;
 
       lb_index = ip6_fib_table_fwding_lookup (fib_index, &ip->src_address);
-      lpass = ip6_address_is_multicast (&ip->dst_address);
+      /* Pass multicast destinations and link-local unicast sources (e.g. ND,
+       * OSPFv3, IS-IS, BGP link-local peers). */
+      lpass = (ip6_address_is_multicast (&ip->dst_address) ||
+	       ip6_address_is_link_local_unicast (&ip->src_address));
     }
 
   llb = load_balance_get (lb_index);
@@ -139,8 +142,11 @@ urpf_perform_check_x2 (ip_address_family_t af, vlib_dir_t dir,
 
       lb_index0 = ip6_fib_table_fwding_lookup (fib_index0, &ip0->src_address);
       lb_index1 = ip6_fib_table_fwding_lookup (fib_index1, &ip1->src_address);
-      lpass0 = ip6_address_is_multicast (&ip0->dst_address);
-      lpass1 = ip6_address_is_multicast (&ip1->dst_address);
+      /* Pass multicast destinations and link-local unicast sources. */
+      lpass0 = (ip6_address_is_multicast (&ip0->dst_address) ||
+		ip6_address_is_link_local_unicast (&ip0->src_address));
+      lpass1 = (ip6_address_is_multicast (&ip1->dst_address) ||
+		ip6_address_is_link_local_unicast (&ip1->src_address));
     }
 
   llb0 = load_balance_get (lb_index0);

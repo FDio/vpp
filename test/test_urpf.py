@@ -320,6 +320,49 @@ class TestURPF(VppTestCase):
             sw_if_index=self.pg1.sw_if_index,
         )
 
+    def test_urpf6_link_local_src(self):
+        """uRPF IP6 allows link-local unicast sources"""
+
+        e = VppEnum
+        p_ll_good = (
+            Ether(dst=self.pg0.local_mac, src=self.pg0.remote_mac)
+            / IPv6(src="fe80::1", dst=self.pg1.remote_ip6)
+            / UDP(sport=1234, dport=1234)
+            / Raw(b"\xa5" * 100)
+        ) * N_PKTS
+        p_spoof_loose = (
+            Ether(dst=self.pg0.local_mac, src=self.pg0.remote_mac)
+            / IPv6(src="3000::1", dst=self.pg1.remote_ip6)
+            / UDP(sport=1234, dport=1234)
+            / Raw(b"\xa5" * 100)
+        ) * N_PKTS
+
+        for mode, err_node in (
+            (e.vl_api_urpf_mode_t.URPF_API_MODE_LOOSE, "/err/ip6-rx-urpf-loose/uRPF Drop"),
+            (e.vl_api_urpf_mode_t.URPF_API_MODE_STRICT, "/err/ip6-rx-urpf-strict/uRPF Drop"),
+        ):
+            self.vapi.urpf_update(
+                is_input=True,
+                mode=mode,
+                af=e.vl_api_address_family_t.ADDRESS_IP6,
+                sw_if_index=self.pg0.sw_if_index,
+            )
+            drops_before = self.statistics.get_err_counter(err_node)
+            self.send_and_expect(self.pg0, p_ll_good, self.pg1)
+            self.send_and_assert_no_replies(self.pg0, p_spoof_loose)
+            self.assert_equal(
+                self.statistics.get_err_counter(err_node) - drops_before,
+                N_PKTS,
+                "error counter `%s' delta" % err_node,
+            )
+
+        self.vapi.urpf_update(
+            is_input=True,
+            mode=e.vl_api_urpf_mode_t.URPF_API_MODE_OFF,
+            af=e.vl_api_address_family_t.ADDRESS_IP6,
+            sw_if_index=self.pg0.sw_if_index,
+        )
+
     def test_interface_dump(self):
         """uRPF Interface Dump"""
 
