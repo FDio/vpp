@@ -67,6 +67,11 @@ typedef clib_error_t *(vnet_interface_rss_queues_set_t)
   (struct vnet_main_t * vnm, struct vnet_hw_interface_t * hi,
    clib_bitmap_t * bitmap);
 
+/* Balance the threads over the tx queues of the interface, evenly or with the
+ * default placement of the driver. */
+typedef clib_error_t *(vnet_interface_tx_queue_balance_t) (struct vnet_main_t *vnm,
+							   struct vnet_hw_interface_t *hi, u8 even);
+
 /* Interface EEPROM types */
 #define foreach_vnet_interface_eeprom_type                                    \
   _ (UNKNOWN, 0x00, "unknown")                                                \
@@ -372,6 +377,9 @@ typedef struct _vnet_device_class
 
   /* Interface to set rss queues of the interface */
   vnet_interface_rss_queues_set_t *set_rss_queues_function;
+
+  /* Function to balance the threads over the tx queues of the interface */
+  vnet_interface_tx_queue_balance_t *tx_queue_balance_function;
 
   /* Function to read EEPROM data from physical network device */
   vnet_interface_eeprom_read_t *eeprom_read_function;

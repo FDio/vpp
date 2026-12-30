@@ -1182,5 +1182,6 @@ VNET_DEVICE_CLASS (vhost_user_device_class) = {
   .name_renumber = vhost_user_name_renumber,
   .admin_up_down_function = vhost_user_interface_admin_up_down,
   .rx_mode_change_function = vhost_user_interface_rx_mode_change,
+  .tx_queue_balance_function = vhost_user_interface_tx_queue_balance,
   .format_tx_trace = format_vhost_trace,
 };

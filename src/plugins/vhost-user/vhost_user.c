@@ -115,45 +115,126 @@ unmap_all_mem_regions (vhost_user_intf_t * vui)
   }
 }
 
+/**
+ * @brief Whether one queue per worker (worker i on queue i % n_queues) already
+ * loads the guest queues evenly: the busiest queue gets at most 25% more than
+ * its fair share of the worker traffic.
+ */
+static_always_inline int
+vhost_user_tx_default_is_even (u32 n_workers, u32 n_queues)
+{
+  u32 busiest = (n_workers + n_queues - 1) / n_queues;
+
+  return 4 * busiest * n_queues <= 5 * n_workers;
+}
+
+/**
+ * @brief Spread the workers evenly over the queues.
+ *
+ * Split the workers into groups whose sizes are powers of 2 (7 workers are
+ * 4 + 2 + 1). Each group covers every queue, in equal consecutive blocks, so
+ * all queues get the same load and a worker owns a power of 2 number of queues
+ * when the guest has a power of 2 number of them. The main thread stays on the
+ * first queue.
+ */
 static_always_inline void
-vhost_user_tx_thread_placement (vhost_user_intf_t *vui, u32 qid)
+vhost_user_tx_even_placement (vnet_main_t *vnm, u32 *queues, u32 n_workers)
+{
+  u32 n_queues = vec_len (queues);
+  u32 last = n_workers; /* highest worker thread index not yet placed */
+
+  vnet_hw_if_tx_queue_assign_thread (vnm, queues[0], 0);
+
+  for (u32 size = 1; last > 0; size <<= 1)
+    {
+      if (!(n_workers & size))
+	continue;
+
+      for (u32 i = 0; i < size; i++)
+	{
+	  if (size > n_queues)
+	    {
+	      vnet_hw_if_tx_queue_assign_thread (vnm, queues[i % n_queues], last - i);
+	      continue;
+	    }
+	  for (u32 q = i * n_queues / size; q < (i + 1) * n_queues / size; q++)
+	    vnet_hw_if_tx_queue_assign_thread (vnm, queues[q], last - i);
+	}
+      last -= size;
+    }
+}
+
+/**
+ * @brief Place all threads on the guest rx queues that are active now, with
+ * the placement configured for the interface. Does nothing if no queue is
+ * active.
+ */
+static_always_inline void
+vhost_user_tx_place_threads (vhost_user_intf_t *vui)
 {
   vnet_main_t *vnm = vnet_get_main ();
-  vhost_user_vring_t *rxvq = &vui->vrings[qid];
-  u32 q = qid >> 1, rxvq_count;
+  u32 n_workers = vlib_get_n_threads () - 1;
+  u32 *queues = 0;
+  u32 q;
 
-  ASSERT ((qid & 1) == 0);
-  if (!rxvq->started || !rxvq->enabled)
+  FOR_ALL_VHOST_RXQ (q, vui)
+  {
+    vhost_user_vring_t *rxvq = &vui->vrings[q];
+
+    if (rxvq->queue_index != ~0 && rxvq->started && rxvq->enabled)
+      vec_add1 (queues, rxvq->queue_index);
+  }
+
+  if (vec_len (queues) == 0)
     return;
 
-  rxvq_count = (qid >> 1) + 1;
-  if (rxvq->queue_index == ~0)
-    {
-      rxvq->queue_index =
-	vnet_hw_if_register_tx_queue (vnm, vui->hw_if_index, q);
-      rxvq->qid = q;
-    }
-
+  /* also the queues above num_qid, a previous connection may have used them */
   for (q = 0; q < vec_len (vui->vrings); q += 2)
     {
       u32 qi = vui->vrings[q].queue_index;
 
       if (qi == ~0)
 	continue;
-      for (u32 i = 0; i < vlib_get_n_threads (); i++)
+      for (u32 i = 0; i <= n_workers; i++)
 	vnet_hw_if_tx_queue_unassign_thread (vnm, qi, i);
     }
 
-  for (u32 i = 0; i < vlib_get_n_threads (); i++)
+  if (vui->even_tx_placement && !vhost_user_tx_default_is_even (n_workers, vec_len (queues)))
+    vhost_user_tx_even_placement (vnm, queues, n_workers);
+  else
     {
-      vhost_user_vring_t *rxvq =
-	&vui->vrings[VHOST_VRING_IDX_RX (i % rxvq_count)];
-      u32 qi = rxvq->queue_index;
-
-      vnet_hw_if_tx_queue_assign_thread (vnm, qi, i);
+      for (u32 i = 0; i <= n_workers; i++)
+	vnet_hw_if_tx_queue_assign_thread (vnm, queues[i % vec_len (queues)], i);
     }
 
+  vec_free (queues);
   vnet_hw_if_update_runtime_data (vnm, vui->hw_if_index);
+}
+
+/**
+ * @brief Place the threads again after guest rx queue qid was started, enabled
+ * or disabled. The queues can change in any order.
+ */
+static_always_inline void
+vhost_user_tx_thread_placement (vhost_user_intf_t *vui, u32 qid)
+{
+  vnet_main_t *vnm = vnet_get_main ();
+  vhost_user_vring_t *rxvq = &vui->vrings[qid];
+  u32 q = qid >> 1;
+
+  ASSERT ((qid & 1) == 0);
+  if (rxvq->enabled && !rxvq->started)
+    return;
+
+  if (rxvq->queue_index == ~0)
+    {
+      if (!rxvq->enabled)
+	return;
+      rxvq->queue_index = vnet_hw_if_register_tx_queue (vnm, vui->hw_if_index, q);
+      rxvq->qid = q;
+    }
+
+  vhost_user_tx_place_threads (vui);
 }
 
 /**
@@ -1156,6 +1237,8 @@ vhost_user_socket_read (clib_file_t * uf)
        * VHOST_USER_GET_VRING_BASE
        */
       vhost_user_vring_close (vui, msg.state.index);
+      if (!(msg.state.index & 1))
+	vhost_user_tx_place_threads (vui);
       vlib_worker_thread_barrier_release (vm);
       vu_log_debug (vui,
 		    "if %d msg VHOST_USER_GET_VRING_BASE idx %d num 0x%x",
@@ -1934,6 +2017,7 @@ vhost_user_create_if (vnet_main_t * vnm, vlib_main_t * vm,
   pool_get (vhost_user_main.vhost_user_interfaces, vui);
   vui->name = vec_dup (args->name);
   vhost_user_create_ethernet (vnm, vm, vui, args);
+  vui->even_tx_placement = args->even_tx_placement;
   vlib_worker_thread_barrier_release (vm);
 
   vhost_user_vui_init (vnm, vui, server_sock_fd, args, &sw_if_idx);
@@ -2080,4 +2164,38 @@ vhost_user_unmap_all (void)
       pool_foreach (vui, vum->vhost_user_interfaces)
 	unmap_all_mem_regions (vui);
     }
+}
+
+/**
+ * @brief Place the worker threads on the guest rx queues again, evenly or with
+ * the default placement. The choice is kept for the life of the interface: it
+ * is used whenever the guest negotiates its queues, reconnects or resets.
+ * Replaces placements set with sw_interface_set_tx_placement.
+ */
+int
+vhost_user_rebalance_tx_queues (vnet_main_t *vnm, u32 sw_if_index, u8 even_tx_placement)
+{
+  vhost_user_main_t *vum = &vhost_user_main;
+  vhost_user_intf_t *vui;
+  vnet_hw_interface_t *hwif;
+
+  if (!(hwif = vnet_get_sup_hw_interface_api_visible_or_null (vnm, sw_if_index)) ||
+      hwif->dev_class_index != vhost_user_device_class.index)
+    return VNET_API_ERROR_INVALID_SW_IF_INDEX;
+
+  vui = pool_elt_at_index (vum->vhost_user_interfaces, hwif->dev_instance);
+  vui->even_tx_placement = even_tx_placement != 0;
+  vhost_user_tx_place_threads (vui);
+
+  return 0;
+}
+
+/* set interface tx-queue <interface> balance even|default */
+clib_error_t *
+vhost_user_interface_tx_queue_balance (vnet_main_t *vnm, vnet_hw_interface_t *hi, u8 even)
+{
+  if (vhost_user_rebalance_tx_queues (vnm, hi->sw_if_index, even))
+    return clib_error_return (0, "unable to balance the tx queues of %v", hi->name);
+
+  return 0;
 }

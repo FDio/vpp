@@ -412,6 +412,8 @@ show_vhost_user_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 	styled_text_add (&st, "  Event index enable\n");
       if (vui->enable_in_order)
 	styled_text_add (&st, "  In order enable\n");
+      if (vui->even_tx_placement)
+	styled_text_add (&st, "  Even TX placement enable\n");
 
       styled_text_add_marked (&st, ST_R_VALUE,
 			      "  virtio_net_hdr_sz %{%d%}\n  features mask (%{0x%llx%})\n"
@@ -596,6 +598,7 @@ vhost_user_connect_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
     .enable_packed = cli_flag (ctx, "packed"),
     .enable_event_idx = cli_flag (ctx, "event-idx"),
     .enable_in_order = cli_flag (ctx, "in-order"),
+    .even_tx_placement = cli_flag (ctx, "even-tx-placement"),
     .custom_dev_instance = cli_index (ctx, "renumber"),
     .renumber = cli_flag (ctx, "renumber"),
     .feature_mask = ~0ULL,
@@ -696,6 +699,9 @@ vhost_user_delete_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
  * - <b>hwaddr <mac-addr></b> - Optional ethernet address, can be in either
  * X:X:X:X:X:X unix or X.X.X cisco format.
  *
+ * - <b>even-tx-placement</b> - Optional flag to spread the workers evenly over
+ * the guest rx queues when the default placement would load them unevenly.
+ *
  * - <b>name <name></b> - Optional name of the interface, instead of
  * '<em>vhost-user<n></em>'. It cannot be used together with <b>renumber</b>.
  *
@@ -722,15 +728,16 @@ vhost_user_delete_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 VLIB_CLI_COMMAND (vhost_user_connect_command, static) = {
   .path = "create vhost-user",
   .short_help = "Create a vhost-user interface",
-  .args = CLI_ARGS (CLI_KEYWORD ("socket", cli_type_string, .help = "socket filename"),
-		    CLI_FLAG ("server", .help = "VPP is the server of the socket"),
-		    CLI_OPT_KEYWORD ("feature-mask", cli_type_u64,
-				     .help = "features to offer, 0x..."),
-		    CLI_OPT_KEYWORD ("hwaddr", cli_type_mac_address, .help = "MAC address"),
-		    CLI_OPT_KEYWORD ("renumber", cli_type_u32, .help = "device instance"),
-		    CLI_OPT_KEYWORD ("name", cli_type_string, .help = "name of the interface"),
-		    CLI_FLAG ("gso"), CLI_FLAG ("packed"), CLI_FLAG ("event-idx"),
-		    CLI_FLAG ("in-order", .help = "offer in order use of the buffers")),
+  .args = CLI_ARGS (
+    CLI_KEYWORD ("socket", cli_type_string, .help = "socket filename"),
+    CLI_FLAG ("server", .help = "VPP is the server of the socket"),
+    CLI_OPT_KEYWORD ("feature-mask", cli_type_u64, .help = "features to offer, 0x..."),
+    CLI_OPT_KEYWORD ("hwaddr", cli_type_mac_address, .help = "MAC address"),
+    CLI_OPT_KEYWORD ("renumber", cli_type_u32, .help = "device instance"),
+    CLI_OPT_KEYWORD ("name", cli_type_string, .help = "name of the interface"), CLI_FLAG ("gso"),
+    CLI_FLAG ("packed"), CLI_FLAG ("event-idx"),
+    CLI_FLAG ("in-order", .help = "offer in order use of the buffers"),
+    CLI_FLAG ("even-tx-placement", .help = "spread the workers evenly over the guest rx queues")),
   .handler = vhost_user_connect_command_fn,
   .is_mp_safe = 1,
 };
