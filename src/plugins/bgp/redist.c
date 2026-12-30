@@ -110,6 +110,40 @@ bgp_redist_route_originate (bgp_redist_route_t *rt)
   bgp_rib_path_add (&rt->pfx, ~0, 0, bgp_attr_intern (&a));
 }
 
+/* adds the routes of the source of w->r to w->want */
+static void
+bgp_redist_collect (bgp_redist_walk_t *w)
+{
+  fib_protocol_t proto = w->r->af == BGP_AF_IP4_UNICAST ? FIB_PROTOCOL_IP4 : FIB_PROTOCOL_IP6;
+  u32 fib_index = fib_table_find (proto, w->r->table_id);
+
+  /* a routing protocol whose plugin is not loaded has no routes */
+  w->source = FIB_SOURCE_INVALID;
+  if (w->r->source != BGP_REDISTRIBUTE_CONNECTED && w->r->source != BGP_REDISTRIBUTE_STATIC)
+    {
+      fib_source_walk (bgp_redist_source_fn, w);
+      if (w->source == FIB_SOURCE_INVALID)
+	return;
+    }
+
+  if (fib_index != ~0)
+    fib_table_walk (fib_index, proto, bgp_redist_walk_fn, w);
+}
+
+/* adds the prefixes of the source in the FIB */
+void
+bgp_redist_prefixes (u32 table_id, bgp_af_t af, bgp_redistribute_t source, bgp_prefix_t **prefixes)
+{
+  bgp_redist_t r = { .table_id = table_id, .af = af, .source = source };
+  bgp_redist_walk_t w = { .r = &r };
+  bgp_redist_route_t *rt;
+
+  bgp_redist_collect (&w);
+  vec_foreach (rt, w.want)
+    vec_add1 (*prefixes, rt->pfx);
+  vec_free (w.want);
+}
+
 /* the routes which are wanted now are originated, the other ones which
    were are withdrawn */
 static void
@@ -122,22 +156,7 @@ bgp_redist_update (void)
   u32 n = 0;
 
   vec_foreach (w.r, bm->redists)
-    {
-      fib_protocol_t proto = w.r->af == BGP_AF_IP4_UNICAST ? FIB_PROTOCOL_IP4 : FIB_PROTOCOL_IP6;
-      u32 fib_index = fib_table_find (proto, w.r->table_id);
-
-      /* a routing protocol whose plugin is not loaded has no routes */
-      w.source = FIB_SOURCE_INVALID;
-      if (w.r->source != BGP_REDISTRIBUTE_CONNECTED && w.r->source != BGP_REDISTRIBUTE_STATIC)
-	{
-	  fib_source_walk (bgp_redist_source_fn, &w);
-	  if (w.source == FIB_SOURCE_INVALID)
-	    continue;
-	}
-
-      if (fib_index != ~0)
-	fib_table_walk (fib_index, proto, bgp_redist_walk_fn, &w);
-    }
+    bgp_redist_collect (&w);
 
   /* a prefix of two sources is originated once, a network of the speaker
      wins */
@@ -205,6 +224,9 @@ bgp_redistribute_set (u32 table_id, bgp_af_t af, bgp_redistribute_t source, int 
 {
   bgp_main_t *bm = &bgp_main;
   bgp_redist_t *r;
+
+  if (af == BGP_AF_L2VPN_EVPN)
+    return clib_error_return (0, "the FIB has no routes of the family");
 
   vec_foreach (r, bm->redists)
     if (r->table_id == table_id && r->af == af && r->source == source)

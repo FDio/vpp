@@ -94,13 +94,39 @@ typedef enum
 #define BGP_EXT_COMMUNITY_AS2		 0x00
 #define BGP_EXT_COMMUNITY_IP4		 0x01
 #define BGP_EXT_COMMUNITY_AS4		 0x02
+#define BGP_EXT_COMMUNITY_OPAQUE	 0x03
+#define BGP_EXT_COMMUNITY_EVPN		 0x06
 #define BGP_EXT_COMMUNITY_NON_TRANSITIVE 0x40
 #define BGP_EXT_COMMUNITY_ROUTE_TARGET	 0x02
 #define BGP_EXT_COMMUNITY_ROUTE_ORIGIN	 0x03
+/* of the opaque type, RFC 9012 section 4.1, with the tunnel type VXLAN */
+#define BGP_EXT_COMMUNITY_ENCAP	      0x0c
+#define BGP_EXT_COMMUNITY_ENCAP_VXLAN 8
+/* of the EVPN type, RFC 7432 section 7.7 */
+#define BGP_EXT_COMMUNITY_MAC_MOBILITY 0x00
+#define BGP_EXT_COMMUNITY_ESI_LABEL    0x01
+#define BGP_EXT_COMMUNITY_ES_IMPORT    0x02
+/* RFC 9135 section 8.1 and RFC 8584 section 2.2 */
+#define BGP_EXT_COMMUNITY_ROUTER_MAC  0x03
+#define BGP_EXT_COMMUNITY_DF_ELECTION 0x06
 
 #define BGP_AFI_IP4	 1
 #define BGP_AFI_IP6	 2
+#define BGP_AFI_L2VPN	 25
 #define BGP_SAFI_UNICAST 1
+#define BGP_SAFI_EVPN	 70
+
+/* the route types of EVPN, RFC 7432 section 7 and RFC 9136 */
+#define BGP_EVPN_ROUTE_AD	 1
+#define BGP_EVPN_ROUTE_MAC_IP	 2
+#define BGP_EVPN_ROUTE_IMET	 3
+#define BGP_EVPN_ROUTE_ES	 4
+#define BGP_EVPN_ROUTE_IP_PREFIX 5
+/* the Ethernet tag of an Ethernet A-D route per segment */
+#define BGP_EVPN_MAX_ET 0xffffffff
+
+/* the tunnel type of PMSI_TUNNEL, RFC 6514 section 5 */
+#define BGP_PMSI_INGRESS_REPLICATION 6
 
 typedef struct
 {
@@ -155,7 +181,7 @@ typedef enum
 } bgp_error_t;
 
 /* the path attributes of UPDATE, RFC 4271, RFC 1997, RFC 4360, RFC 4456,
-   RFC 4760, RFC 6793 and RFC 8092 */
+   RFC 4760, RFC 6514, RFC 6793 and RFC 8092 */
 #define foreach_bgp_attr                                                                           \
   _ (1, ORIGIN, "origin")                                                                          \
   _ (2, AS_PATH, "as-path")                                                                        \
@@ -172,6 +198,7 @@ typedef enum
   _ (16, EXTENDED_COMMUNITIES, "extended-communities")                                             \
   _ (17, AS4_PATH, "as4-path")                                                                     \
   _ (18, AS4_AGGREGATOR, "as4-aggregator")                                                         \
+  _ (22, PMSI_TUNNEL, "pmsi-tunnel")                                                               \
   _ (32, LARGE_COMMUNITY, "large-community")
 
 typedef enum

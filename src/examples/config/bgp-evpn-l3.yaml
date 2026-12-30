@@ -1,0 +1,98 @@
+# IP routing over EVPN, RFC 9136, started with 'vpp -c bgp-evpn-l3.yaml'. VPP
+# routes the network of host1 in the VRF tenant over VXLAN to the networks of
+# another VTEP, which is FRR in the network namespace vtep2:
+#
+#   host1 -- tap0 -- VPP ------- tap1 -- vtep2 (FRR)
+#   10.1.0.2   VRF tenant  172.16.1.1    172.16.1.2, network 10.2.0.0/24
+#
+# Create the namespaces first:
+#
+#   ip netns add host1
+#   ip netns add vtep2
+#
+# After VPP has started, set the route of host1 and create the interfaces of
+# vtep2, whose default VRF is that of the tenant here:
+#
+#   ip -n host1 route add default via 10.1.0.1
+#   ip netns exec vtep2 sysctl -w net.ipv4.ip_forward=1
+#   ip -n vtep2 link add br9000 type bridge
+#   ip -n vtep2 link add vxlan9000 type vxlan id 9000 local 172.16.1.2 dstport 4789 nolearning
+#   ip -n vtep2 link set vxlan9000 master br9000 up
+#   ip -n vtep2 link set br9000 up
+#   ip -n vtep2 link add dummy0 type dummy
+#   ip -n vtep2 addr add 10.2.0.1/24 dev dummy0
+#   ip -n vtep2 link set dummy0 up
+#
+# and run zebra of FRR in it with:
+#
+#   vni 9000
+#
+# and bgpd with:
+#
+#   router bgp 65000
+#    bgp router-id 172.16.1.2
+#    neighbor 172.16.1.1 remote-as 65000
+#    address-family ipv4 unicast
+#     network 10.2.0.0/24
+#    address-family l2vpn evpn
+#     neighbor 172.16.1.1 activate
+#     advertise-all-vni
+#     advertise ipv4 unicast
+#
+# 'show bgp evpn prefixes' has 10.2.0.0/24 with the next hop 172.16.1.2, and
+# 'ip netns exec host1 ping 10.2.0.1' is answered.
+
+bridges:
+  l3vni:
+    id: 500
+
+interfaces:
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        namespace: host1
+        ip4: 10.1.0.2/24
+    vrf: tenant
+    state: up
+    ip4:
+      address: 10.1.0.1/24
+
+  tap1:
+    type: tap
+    tap:
+      host:
+        name: vpp1
+        namespace: vtep2
+        ip4: 172.16.1.2/24
+    state: up
+    ip4:
+      address: 172.16.1.1/24
+
+  # it needs an address for IP to be enabled on it
+  bvi1:
+    type: bvi
+    bvi:
+      bridge: l3vni
+    vrf: tenant
+    state: up
+    ip4:
+      address: 10.255.0.1/32
+
+router:
+  vrfs:
+    tenant:
+      table-id: 10
+  bgp:
+    asn: 65000
+    router-id: 172.16.1.1
+    evpn-vnis:
+      - vni: 9000
+        bridge-domain: 500
+        l3: true
+        redistribute: [connected]
+    neighbors:
+      - address: 172.16.1.2
+        remote-as: 65000
+        address-families: [l2vpn-evpn]

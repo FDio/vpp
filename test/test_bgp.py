@@ -5,6 +5,13 @@
 import json
 import re
 import unittest
+from ipaddress import ip_address, ip_network
+
+from scapy.layers.inet import IP, UDP
+from scapy.layers.inet6 import IPv6
+from scapy.layers.l2 import Ether
+from scapy.layers.vxlan import VXLAN
+from scapy.packet import Raw
 
 from asfframework import VppTestRunner
 from config import config
@@ -1289,6 +1296,881 @@ router:
         self.assertEqual(r0["172.16.2.0/24"]["med"], 9)
         self.assertEqual(r0["172.16.2.0/24"]["origin"], "incomplete")
         self.assertIn("bgp-ebgp", self.vapi.cli("show ip fib table 1 192.0.2.0/24"))
+
+
+@unittest.skipIf(
+    "bgp" in config.excluded_plugins or "vxlan" in config.excluded_plugins,
+    "Exclude BGP and VXLAN plugin tests",
+)
+class TestBGPEvpn(VppTestCase):
+    """BGP EVPN over VXLAN Test Case
+
+    A in VRF 0 has bridge domain 10 with pg0, B in VRF 1 bridge domain 20 with
+    pg1, both for VNI 100. The VTEP of B is the host behind pg2, so the test
+    sees what A sends to B, and sends to A what B would.
+    """
+
+    VNI = 100
+    MAC_0 = "02:00:00:00:00:a0"
+    MAC_1 = "02:00:00:00:00:b1"
+
+    cli = TestBGP.cli
+    routes = TestBGP.routes
+    neighbors = TestBGP.neighbors
+    established = TestBGP.established
+    wait_for = TestBGP.wait_for
+    wait_established = TestBGP.wait_established
+
+    @classmethod
+    def setUpClass(cls):
+        super(TestBGPEvpn, cls).setUpClass()
+        cls.create_loopback_interfaces(2)
+        cls.create_pg_interfaces(range(3))
+        for i in cls.lo_interfaces + cls.pg_interfaces:
+            i.admin_up()
+
+    @classmethod
+    def tearDownClass(cls):
+        for i in cls.lo_interfaces + cls.pg_interfaces:
+            i.admin_down()
+        super(TestBGPEvpn, cls).tearDownClass()
+
+    def setUp(self):
+        super(TestBGPEvpn, self).setUp()
+        VppIpTable(self, 1).add_vpp_config()
+        for table_id, i in enumerate(self.lo_interfaces):
+            i.set_table_ip4(table_id)
+            i.config_ip4()
+        self.pg2.config_ip4()
+        self.pg2.resolve_arp()
+        for i, table_id, nh_table_id in [(self.loop1, 0, 1), (self.loop0, 1, 0)]:
+            VppIpRoute(
+                self,
+                i.local_ip4,
+                32,
+                [VppRoutePath("0.0.0.0", 0xFFFFFFFF, nh_table_id=nh_table_id)],
+                table_id=table_id,
+            ).add_vpp_config()
+        for bd_id, i in [(10, self.pg0), (20, self.pg1)]:
+            self.cli(f"create bridge-domain {bd_id}")
+            self.vapi.sw_interface_set_l2_bridge(
+                rx_sw_if_index=i.sw_if_index, bd_id=bd_id
+            )
+
+        self.vtep_a = self.loop0.local_ip4
+        self.vtep_b = self.pg2.remote_ip4
+        self.cli(f"set bgp asn {AS_A} router-id {ID_A}")
+        self.cli(f"set bgp asn {AS_A} router-id {ID_B} vrf 1")
+
+    def tearDown(self):
+        self.cli("delete bgp")
+        for bd_id, i in [(10, self.pg0), (20, self.pg1)]:
+            self.vapi.sw_interface_set_l2_bridge(
+                rx_sw_if_index=i.sw_if_index, bd_id=bd_id, enable=0
+            )
+            # refused while a tunnel is left in it
+            self.cli(f"create bridge-domain {bd_id} del")
+        self.pg2.unconfig_ip4()
+        for i in self.lo_interfaces:
+            i.unconfig_ip4()
+            i.set_table_ip4(0)
+        super(TestBGPEvpn, self).tearDown()
+
+    def add_peers(self, as_b=AS_A, extra=""):
+        a, b = self.loop0.local_ip4, self.loop1.local_ip4
+        extra = f"address-family l2vpn-evpn {extra}"
+        self.cli(f"set bgp neighbor {b} remote-as {as_b} local-address {a} {extra}")
+        self.cli(
+            f"set bgp neighbor {a} remote-as {AS_A} vrf 1 local-address {b} {extra}"
+        )
+
+    def add_vnis(self, a="", b=""):
+        self.cli(
+            f"set bgp evpn vni {self.VNI} bridge-domain 10 local-address {self.vtep_a} {a}"
+        )
+        self.cli(
+            f"set bgp evpn vni {self.VNI} bridge-domain 20 vrf 1 "
+            f"local-address {self.vtep_b} {b}"
+        )
+
+    def show(self, what, vrf):
+        # a port which is not used has no VRF
+        rows = json.loads(self.vapi.cli(f"show bgp evpn {what} | json"))
+        return [r for r in rows if r.get("vrf") == vrf]
+
+    def macs(self, vrf):
+        return {r["mac"]: r for r in self.show("macs", vrf)}
+
+    def wait_mac(self, vrf, mac, type):
+        return self.wait_for(
+            lambda: self.macs(vrf).get(mac, {}).get("type") == type
+            and self.macs(vrf)[mac],
+            remark=f"{type} {mac} in VRF {vrf}",
+        )
+
+    def wait_tunnels(self):
+        self.wait_for(
+            lambda: all(
+                [t["flood"] for t in self.show("tunnels", v)] == ["yes"] for v in (0, 1)
+            ),
+            remark="tunnels",
+        )
+
+    def learn(self, pg, mac):
+        """a host with the address sends a frame into the bridge domain"""
+        p = Ether(src=mac, dst="ff:ff:ff:ff:ff:ff") / Raw(b"\xa5" * 64)
+        pg.add_stream(p)
+        self.pg_enable_capture(self.pg_interfaces)
+        self.pg_start()
+
+    def start(self, **kwargs):
+        self.add_peers()
+        self.add_vnis(**kwargs)
+        self.wait_established()
+        self.wait_tunnels()
+
+    def test_evpn_imet(self):
+        """EVPN inclusive multicast routes and tunnels"""
+        self.start()
+
+        pfx_a = f"[3]:[{ID_A}:{self.VNI}]:[0]:[{self.vtep_a}]"
+        pfx_b = f"[3]:[{ID_B}:{self.VNI}]:[0]:[{self.vtep_b}]"
+        self.assertEqual(sorted(self.routes(0)), sorted([pfx_a, pfx_b]))
+        r = self.routes(0)[pfx_b]
+        self.assertEqual(r["best"], "*")
+        self.assertEqual(r["next_hop"], self.vtep_b)
+        self.assertEqual(r["vni"], self.VNI)
+        self.assertIn(f"rt:{AS_A}:{self.VNI}", r["ext_communities"])
+
+        self.assertEqual(self.show("tunnels", 0)[0]["vtep"], self.vtep_b)
+        self.assertEqual(self.show("tunnels", 1)[0]["vtep"], self.vtep_a)
+
+        # the tunnel goes with the VNI of the peer
+        self.cli(f"delete bgp evpn vni {self.VNI} vrf 1")
+        self.wait_for(lambda: not self.show("tunnels", 0), remark="tunnel gone")
+        self.assertEqual(list(self.routes(0)), [pfx_a])
+
+        # and with the session
+        self.add_vnis()
+        self.wait_tunnels()
+        self.cli(f"delete bgp neighbor {self.loop1.local_ip4}")
+        self.wait_for(lambda: not self.show("tunnels", 0), remark="tunnel gone")
+
+    def test_evpn_mac(self):
+        """EVPN MAC routes of learned addresses"""
+        self.start()
+        self.learn(self.pg1, self.MAC_1)
+        self.wait_mac(1, self.MAC_1, "local")
+        m = self.wait_mac(0, self.MAC_1, "remote")
+        self.assertEqual(m["vtep"], self.vtep_b)
+        self.assertEqual(m["sequence"], 0)
+
+        r = self.routes(0)[f"[2]:[{ID_B}:{self.VNI}]:[0]:[{self.MAC_1}]"]
+        self.assertEqual(r["vni"], self.VNI)
+        self.assertEqual(r["next_hop"], self.vtep_b)
+        self.assertIn(self.MAC_1, self.cli("show l2fib bd_id 10"))
+
+        # the address is flushed at B
+        self.cli("l2fib flush-mac bridge-domain 20")
+        self.wait_for(lambda: self.MAC_1 not in self.macs(0), remark="withdrawal")
+        self.assertNotIn(self.MAC_1, self.cli("show l2fib bd_id 10"))
+
+    def test_evpn_forwarding(self):
+        """EVPN forwarding over the tunnels"""
+        self.start()
+        self.learn(self.pg1, self.MAC_1)
+        self.wait_mac(0, self.MAC_1, "remote")
+
+        # flooded and known unicast frames of pg0 go to B
+        for dst in ("ff:ff:ff:ff:ff:ff", self.MAC_1):
+            p = Ether(src=self.MAC_0, dst=dst) / Raw(b"\xa5" * 64)
+            rx = self.send_and_expect(self.pg0, [p], self.pg2)[0]
+            self.assertEqual(rx[IP].src, self.vtep_a)
+            self.assertEqual(rx[IP].dst, self.vtep_b)
+            self.assertEqual(rx[UDP].dport, 4789)
+            inner = VXLAN(bytes(rx[UDP].payload))
+            self.assertEqual(inner.vni, self.VNI)
+            self.assertEqual(inner[Ether].src, self.MAC_0)
+            self.assertEqual(inner[Ether].dst, dst)
+
+        # a frame of B goes to pg0 and its source is not learned
+        src = "02:00:00:00:00:b2"
+        p = (
+            Ether(src=self.pg2.remote_mac, dst=self.pg2.local_mac)
+            / IP(src=self.vtep_b, dst=self.vtep_a)
+            / UDP(sport=12345, dport=4789, chksum=0)
+            / VXLAN(vni=self.VNI, flags=0x08)
+            / Ether(src=src, dst=self.MAC_0)
+            / Raw(b"\xa5" * 64)
+        )
+        rx = self.send_and_expect(self.pg2, [p], self.pg0)[0]
+        self.assertEqual(rx[Ether].src, src)
+        self.assertNotIn(src, self.cli("show l2fib bd_id 10"))
+
+    def test_evpn_mobility(self):
+        """EVPN MAC mobility"""
+        self.start()
+        self.learn(self.pg0, self.MAC_0)
+        self.wait_mac(1, self.MAC_0, "remote")
+
+        # to B and back, each move has the next sequence number
+        for seq, pg, new, old in [(1, self.pg1, 1, 0), (2, self.pg0, 0, 1)]:
+            self.learn(pg, self.MAC_0)
+            self.assertEqual(self.wait_mac(new, self.MAC_0, "local")["sequence"], seq)
+            self.assertEqual(self.wait_mac(old, self.MAC_0, "remote")["sequence"], seq)
+
+        # it stays there
+        self.virtual_sleep(3)
+        self.assertEqual(self.macs(0)[self.MAC_0]["type"], "local")
+        self.assertEqual(self.macs(1)[self.MAC_0]["type"], "remote")
+        self.assertEqual(self.macs(0)[self.MAC_0]["sequence"], 2)
+
+    def test_evpn_static_mac(self):
+        """EVPN static addresses do not move"""
+        self.start()
+        self.cli(f"l2fib add {self.MAC_0} 10 {self.pg0.name} static")
+        m = self.wait_mac(1, self.MAC_0, "remote")
+        self.assertEqual(m["static"], "yes")
+
+        self.learn(self.pg1, self.MAC_0)
+        self.virtual_sleep(3)
+        self.assertEqual(self.macs(1)[self.MAC_0]["type"], "remote")
+        self.assertEqual(self.macs(0)[self.MAC_0]["type"], "local")
+
+    def test_evpn_route_targets(self):
+        """EVPN route targets and route distinguishers"""
+        self.add_peers()
+        self.add_vnis(
+            a="rd 65001:7 import-rt rt:65001:2 export-rt rt:65001:1",
+            b="import-rt rt:65001:3 export-rt rt:65001:2",
+        )
+        self.wait_established()
+        self.wait_for(lambda: self.show("tunnels", 0), remark="tunnel of A")
+
+        # B does not import the route of A
+        self.assertIn(f"[3]:[65001:7]:[0]:[{self.vtep_a}]", self.routes(1))
+        self.assertEqual(self.show("tunnels", 1), [])
+
+        self.add_vnis(
+            a="rd 65001:7 import-rt rt:65001:2 export-rt rt:65001:1",
+            b="import-rt rt:65001:3 import-rt rt:65001:1 export-rt rt:65001:2",
+        )
+        self.wait_tunnels()
+
+    def test_evpn_ebgp(self):
+        """EVPN over an eBGP session"""
+        self.cli(f"set bgp asn {AS_C} router-id {ID_B} vrf 1")
+        self.cli("set bgp policy all term 10")
+        self.add_peers(as_b=AS_C, extra="import-policy all export-policy all")
+        rt = "import-rt rt:1:1 export-rt rt:1:1"
+        self.add_vnis(a=rt, b=rt)
+        self.wait_established()
+        self.wait_tunnels()
+
+        # the next hop is the VTEP, not the address of the session
+        r = self.routes(0)[f"[3]:[{ID_B}:{self.VNI}]:[0]:[{self.vtep_b}]"]
+        self.assertEqual(r["next_hop"], self.vtep_b)
+        self.assertEqual(r["as_path"], str(AS_C))
+
+    def test_evpn_bridge_domain(self):
+        """EVPN VNI whose bridge domain comes later"""
+        self.cli(f"set bgp evpn vni 200 bridge-domain 30 local-address {self.vtep_a}")
+        v = self.show("vnis", 0)[0]
+        self.assertEqual(v["state"], "no bridge domain")
+        self.assertEqual(self.routes(0), {})
+
+        self.cli("create bridge-domain 30")
+        self.wait_for(lambda: self.show("vnis", 0)[0]["state"] == "up", remark="VNI up")
+        self.assertEqual(len(self.routes(0)), 1)
+        self.cli("create bridge-domain 30 del")
+        self.wait_for(lambda: self.routes(0) == {}, remark="routes gone")
+
+    def test_evpn_bad_vni(self):
+        """EVPN VNIs which are refused"""
+        self.add_vnis()
+        for args in (
+            "200 bridge-domain 10",
+            "200 bridge-domain 30 rd 1",
+            "200 bridge-domain 30 import-rt soo:1:1",
+        ):
+            try:
+                self.vapi.cli(f"set bgp evpn vni {args}")
+            except CliFailedCommandError:
+                pass
+            self.assertEqual([v["vni"] for v in self.show("vnis", 0)], [self.VNI], args)
+
+
+@unittest.skipIf(
+    "bgp" in config.excluded_plugins or "vxlan" in config.excluded_plugins,
+    "Exclude BGP and VXLAN plugin tests",
+)
+class TestBGPEvpnMultihoming(VppTestCase):
+    """BGP EVPN IP prefixes and Ethernet segments Test Case
+
+    A, B and C are speakers in the VRFs 0, 1 and 2 with sessions to each other.
+    VNI 100 is in their bridge domains 10, 20 and 30 with the ports pg0, pg1 and
+    none, the VNI of IP routing 9000 in 11, 21 and 31 with BVIs in the VRFs 101,
+    102 and 103. pg3 is in VRF 101. The VTEPs of B and C are hosts behind pg2.
+    """
+
+    VNI = 100
+    L3VNI = 9000
+    ESI = "00:11:22:33:44:55:66:77:88:99"
+    MAC_0 = "02:00:00:00:00:a0"
+
+    cli = TestBGP.cli
+    routes = TestBGP.routes
+    wait_for = TestBGP.wait_for
+    show = TestBGPEvpn.show
+    macs = TestBGPEvpn.macs
+    wait_mac = TestBGPEvpn.wait_mac
+    learn = TestBGPEvpn.learn
+
+    @classmethod
+    def setUpClass(cls):
+        super(TestBGPEvpnMultihoming, cls).setUpClass()
+        cls.create_loopback_interfaces(6)
+        cls.create_pg_interfaces(range(4))
+        for i in cls.lo_interfaces + cls.pg_interfaces:
+            i.admin_up()
+
+    @classmethod
+    def tearDownClass(cls):
+        for i in cls.lo_interfaces + cls.pg_interfaces:
+            i.admin_down()
+        super(TestBGPEvpnMultihoming, cls).tearDownClass()
+
+    def setUp(self):
+        super(TestBGPEvpnMultihoming, self).setUp()
+        self.speakers = self.lo_interfaces[:3]
+        self.bvis = self.lo_interfaces[3:]
+        for table_id in (1, 2, 101, 102, 103):
+            VppIpTable(self, table_id).add_vpp_config()
+            VppIpTable(self, table_id, is_ip6=1).add_vpp_config()
+        for vrf, i in enumerate(self.speakers):
+            i.set_table_ip4(vrf)
+            i.config_ip4()
+        for vrf, i in enumerate(self.speakers):
+            for other in range(3):
+                if other != vrf:
+                    VppIpRoute(
+                        self,
+                        i.local_ip4,
+                        32,
+                        [VppRoutePath("0.0.0.0", 0xFFFFFFFF, nh_table_id=vrf)],
+                        table_id=other,
+                    ).add_vpp_config()
+        self.pg2.generate_remote_hosts(2)
+        self.pg2.config_ip4()
+        self.pg2.configure_ipv4_neighbors()
+        for vrf in 1, 2:
+            for h in self.pg2.remote_hosts:
+                VppIpRoute(
+                    self,
+                    h.ip4,
+                    32,
+                    [VppRoutePath("0.0.0.0", 0xFFFFFFFF, nh_table_id=0)],
+                    table_id=vrf,
+                ).add_vpp_config()
+
+        self.pg3.set_table_ip4(101)
+        self.pg3.set_table_ip6(101)
+        self.pg3.config_ip4()
+        self.pg3.config_ip6()
+        self.pg3.resolve_arp()
+        self.pg3.resolve_ndp()
+
+        for vrf, i in enumerate(self.bvis):
+            i.set_table_ip4(101 + vrf)
+            i.set_table_ip6(101 + vrf)
+            self.cli(f"create bridge-domain {10 * vrf + 10}")
+            self.cli(f"create bridge-domain {10 * vrf + 11}")
+            i.config_ip4()
+            i.config_ip6()
+            self.cli(f"set interface l2 bridge {i.name} {10 * vrf + 11} bvi")
+        for vrf, i in enumerate([self.pg0, self.pg1]):
+            self.cli(f"set interface l2 bridge {i.name} {10 * vrf + 10}")
+
+        self.vteps = [self.speakers[0].local_ip4]
+        self.vteps += [h.ip4 for h in self.pg2.remote_hosts]
+        for vrf in range(3):
+            self.cli(
+                f"set bgp asn {AS_A} router-id 10.255.0.{vrf + 1} maximum-paths 4"
+                + (f" vrf {vrf}" if vrf else "")
+            )
+        for vrf in range(3):
+            for other in range(3):
+                if other != vrf:
+                    self.cli(
+                        f"set bgp neighbor {self.speakers[other].local_ip4} "
+                        f"remote-as {AS_A} vrf {vrf} "
+                        f"local-address {self.speakers[vrf].local_ip4} "
+                        f"address-family l2vpn-evpn"
+                    )
+
+    def tearDown(self):
+        self.cli("delete bgp")
+        for i in self.pg0, self.pg1, *self.bvis:
+            self.cli(f"set interface l3 {i.name}")
+        for vrf, i in enumerate(self.bvis):
+            i.unconfig_ip4()
+            i.unconfig_ip6()
+            i.set_table_ip4(0)
+            i.set_table_ip6(0)
+            # refused while a tunnel is left in it
+            self.cli(f"create bridge-domain {10 * vrf + 10} del")
+            self.cli(f"create bridge-domain {10 * vrf + 11} del")
+        self.pg3.unconfig_ip4()
+        self.pg3.unconfig_ip6()
+        self.pg3.set_table_ip4(0)
+        self.pg3.set_table_ip6(0)
+        self.pg2.unconfig_ip4()
+        for i in self.speakers:
+            i.unconfig_ip4()
+            i.set_table_ip4(0)
+        super(TestBGPEvpnMultihoming, self).tearDown()
+
+    def add_l3(self, vrf, args=""):
+        self.cli(
+            f"set bgp evpn vni {self.L3VNI} bridge-domain {10 * vrf + 11} vrf {vrf} "
+            f"local-address {self.vteps[vrf]} l3 {args}"
+        )
+
+    def add_l2(self):
+        for vrf in range(3):
+            self.cli(
+                f"set bgp evpn vni {self.VNI} bridge-domain {10 * vrf + 10} vrf {vrf} "
+                f"local-address {self.vteps[vrf]}"
+            )
+        self.wait_for(
+            lambda: all(len(self.show("tunnels", vrf)) == 2 for vrf in range(3)),
+            remark="tunnels",
+        )
+
+    def next_hops(self, prefix, vrf=0):
+        for r in self.show("prefixes", vrf):
+            if r["prefix"] == prefix:
+                return r["next_hops"].split()
+        return []
+
+    def wait_next_hops(self, prefix, next_hops, vrf=0):
+        self.wait_for(
+            lambda: self.next_hops(prefix, vrf) == sorted(next_hops, key=ip_address),
+            remark=f"{prefix} by {next_hops}",
+        )
+
+    def set_segment(self, vrf, args=""):
+        self.cli(
+            f"set bgp evpn segment {self.ESI} "
+            f"interface {self.pg_interfaces[vrf].name} {args}"
+        )
+
+    def segment(self, vrf):
+        for r in self.show("segments", vrf):
+            if r["segment"] == self.ESI:
+                return r
+        return {}
+
+    def wait_forwarder(self, vrf, algorithm="modulo"):
+        """it is the one of A and B"""
+
+        def ok():
+            return all(
+                self.segment(v).get("forwarder") == ("yes" if v == vrf else "no")
+                and self.segment(v)["algorithm"] == algorithm
+                for v in (0, 1)
+            )
+
+        self.wait_for(ok, remark=f"forwarder {vrf} by {algorithm}")
+
+    def vxlan(self, vrf, vni, inner):
+        """a packet from the VTEP of the speaker to that of A"""
+        return (
+            Ether(src=self.pg2.remote_mac, dst=self.pg2.local_mac)
+            / IP(src=self.vteps[vrf], dst=self.vteps[0])
+            / UDP(sport=12345, dport=4789, chksum=0)
+            / VXLAN(vni=vni, flags=0x08)
+            / inner
+        )
+
+    def frame(self, dst, src="02:00:00:00:00:c1"):
+        return Ether(src=src, dst=dst) / Raw(b"\xa5" * 64)
+
+    def test_evpn_prefix(self):
+        """EVPN IP prefix routes"""
+        self.add_l3(0, "redistribute connected")
+        self.add_l3(1, "network 198.51.100.0/24 network 2001:db8:5::/48")
+        self.wait_next_hops("198.51.100.0/24", [self.vteps[1]])
+        self.wait_next_hops("2001:db8:5::/48", [self.vteps[1]])
+
+        r = self.routes(0)[f"[5]:[10.255.0.2:{self.L3VNI}]:[0]:[198.51.100.0/24]"]
+        self.assertEqual(r["vni"], self.L3VNI)
+        self.assertEqual(r["next_hop"], self.vteps[1])
+        self.assertNotIn(f"[3]:[10.255.0.2:{self.L3VNI}]", str(self.routes(0)))
+
+        # to B, with the MAC addresses of the routers
+        for ip, dst in [(IP, "198.51.100.7"), (IPv6, "2001:db8:5::7")]:
+            src = self.pg3.remote_ip4 if ip == IP else self.pg3.remote_ip6
+            p = (
+                Ether(src=self.pg3.remote_mac, dst=self.pg3.local_mac)
+                / ip(src=src, dst=dst)
+                / UDP(sport=1, dport=2)
+                / Raw(b"\xa5" * 64)
+            )
+            rx = self.send_and_expect(self.pg3, [p], self.pg2)[0]
+            self.assertEqual(rx[IP].src, self.vteps[0])
+            self.assertEqual(rx[IP].dst, self.vteps[1])
+            inner = VXLAN(bytes(rx[UDP].payload))
+            self.assertEqual(inner.vni, self.L3VNI)
+            self.assertEqual(inner[Ether].src, str(self.bvis[0].local_mac))
+            self.assertEqual(inner[Ether].dst, str(self.bvis[1].local_mac))
+            self.assertEqual(inner[ip].dst, dst)
+
+        # and from B to the connected network of A
+        net = str(ip_network(f"{self.pg3.local_ip4}/24", strict=False))
+        self.wait_next_hops(net, [self.vteps[0]], vrf=1)
+        inner = (
+            Ether(src=self.bvis[1].local_mac, dst=self.bvis[0].local_mac)
+            / IP(src="198.51.100.7", dst=self.pg3.remote_ip4)
+            / UDP(sport=1, dport=2)
+            / Raw(b"\xa5" * 64)
+        )
+        rx = self.send_and_expect(
+            self.pg2, [self.vxlan(1, self.L3VNI, inner)], self.pg3
+        )[0]
+        self.assertEqual(rx[IP].dst, self.pg3.remote_ip4)
+        self.assertEqual(rx[IP].ttl, 63)
+
+        # the MAC address of the BVI of B changes
+        mac = "02:00:00:00:99:01"
+        old = str(self.bvis[1].local_mac)
+        self.cli(f"set interface mac address {self.bvis[1].name} {mac}")
+        self.wait_for(
+            lambda: [t["router_mac"] for t in self.show("tunnels", 0)] == [mac],
+            remark="router MAC",
+        )
+
+        # it has that of A, which can not be used
+        self.cli(
+            f"set interface mac address {self.bvis[1].name} {self.bvis[0].local_mac}"
+        )
+        self.wait_next_hops("198.51.100.0/24", [])
+        self.cli(f"set interface mac address {self.bvis[1].name} {old}")
+        self.wait_next_hops("198.51.100.0/24", [self.vteps[1]])
+
+        self.add_l3(1)
+        self.wait_next_hops("198.51.100.0/24", [])
+        self.assertNotIn("198.51.100.0/24", self.cli("show ip fib table 101"))
+        self.wait_for(lambda: not self.show("tunnels", 0), remark="tunnel gone")
+
+    def test_evpn_prefix_ecmp(self):
+        """EVPN IP prefix of two VTEPs"""
+        prefix = "198.51.100.0/24"
+        self.add_l3(0)
+        self.add_l3(1, f"network {prefix}")
+        self.add_l3(2, f"network {prefix}")
+        self.wait_next_hops(prefix, self.vteps[1:])
+
+        tx = [
+            Ether(src=self.pg3.remote_mac, dst=self.pg3.local_mac)
+            / IP(src=self.pg3.remote_ip4, dst="198.51.100.7")
+            / UDP(sport=1000 + i, dport=2)
+            / Raw(b"\xa5" * 64)
+            for i in range(64)
+        ]
+        rx = self.send_and_expect(self.pg3, tx, self.pg2)
+        self.assertEqual({p[IP].dst for p in rx}, set(self.vteps[1:]))
+
+        # without ECMP the lowest address is used
+        speaker = f"set bgp asn {AS_A} router-id 10.255.0.1 maximum-paths"
+        self.cli(f"{speaker} 1")
+        self.wait_next_hops(prefix, self.vteps[1:2])
+        self.cli(f"{speaker} 4")
+        self.wait_next_hops(prefix, self.vteps[1:])
+
+        self.cli(f"delete bgp evpn vni {self.L3VNI} vrf 1")
+        self.wait_next_hops(prefix, self.vteps[2:])
+        rx = self.send_and_expect(self.pg3, tx, self.pg2)
+        self.assertEqual({p[IP].dst for p in rx}, set(self.vteps[2:]))
+
+    def test_evpn_prefix_bvi(self):
+        """EVPN VNI of IP routing whose BVI comes later"""
+        prefix = "198.51.100.0/24"
+        bvi = self.bvis[0].name
+        self.cli(f"set interface l3 {bvi}")
+        self.add_l3(0, "network 192.0.2.0/24")
+        self.add_l3(1, f"network {prefix}")
+        self.wait_for(lambda: self.show("prefixes", 0), remark="route")
+        self.assertEqual(self.next_hops(prefix), [])
+        self.assertEqual(self.show("vnis", 0)[0]["state"], "no BVI")
+        self.assertEqual(self.next_hops("192.0.2.0/24", 1), [])
+
+        self.cli(f"set interface l2 bridge {bvi} 11 bvi")
+        self.wait_next_hops(prefix, self.vteps[1:2])
+        self.wait_next_hops("192.0.2.0/24", self.vteps[:1], vrf=1)
+
+        self.cli(f"set interface l3 {bvi}")
+        self.wait_next_hops(prefix, [])
+        self.wait_next_hops("192.0.2.0/24", [], vrf=1)
+
+    def test_evpn_segment_forwarder(self):
+        """EVPN election of the designated forwarder"""
+        self.add_l2()
+        self.set_segment(0)
+        self.set_segment(1)
+        self.assertEqual(self.segment(0).get("forwarder", "waiting"), "waiting")
+        pes = sorted(self.vteps[:2], key=ip_address)
+        modulo = self.vteps.index(pes[self.VNI % 2])
+        self.wait_forwarder(modulo)
+        self.assertEqual(self.segment(0)["pes"].split(), pes)
+        # C has no port on the segment
+        self.assertEqual(self.segment(2)["interface"], "-")
+        self.assertEqual(self.segment(2)["pes"].split(), pes)
+
+        for vrf in 0, 1:
+            for alg, prefs in [
+                ("highest-preference", (100, 200)),
+                ("lowest-preference", (200, 100)),
+            ]:
+                for v in 0, 1:
+                    pref = prefs[v == vrf]
+                    self.set_segment(v, f"df-algorithm {alg} df-preference {pref}")
+                self.wait_forwarder(vrf, alg)
+
+        # they do not agree
+        self.set_segment(0, "df-algorithm hrw")
+        self.wait_forwarder(modulo)
+        self.set_segment(1, "df-algorithm hrw")
+        self.wait_for(
+            lambda: sorted(self.segment(v)["forwarder"] for v in (0, 1))
+            == ["no", "yes"]
+            and self.segment(0)["algorithm"] == "hrw",
+            remark="forwarder by hrw",
+        )
+
+    def test_evpn_segment_flood(self):
+        """EVPN flooded packets to an Ethernet segment"""
+        self.add_l2()
+        bcast = "ff:ff:ff:ff:ff:ff"
+        self.send_and_expect(
+            self.pg2, [self.vxlan(2, self.VNI, self.frame(bcast))], self.pg0
+        )
+
+        self.set_segment(0)
+        self.set_segment(1)
+        pes = sorted(self.vteps[:2], key=ip_address)
+        self.wait_forwarder(self.vteps.index(pes[self.VNI % 2]))
+        # the other tests of A need it to be the forwarder
+        self.assertEqual(pes[self.VNI % 2], self.vteps[0])
+        self.learn(self.pg0, self.MAC_0)
+        self.wait_mac(0, self.MAC_0, "local")
+
+        # A is it: from C, but not from B, which sent it to the segment itself
+        self.send_and_expect(
+            self.pg2, [self.vxlan(2, self.VNI, self.frame(bcast))], self.pg0
+        )
+        self.send_and_assert_no_replies(
+            self.pg2, [self.vxlan(1, self.VNI, self.frame(bcast))]
+        )
+        # a known address is not flooded
+        for vrf in 1, 2:
+            self.send_and_expect(
+                self.pg2, [self.vxlan(vrf, self.VNI, self.frame(self.MAC_0))], self.pg0
+            )
+
+        # B is it with an odd VNI
+        for vrf in range(3):
+            self.cli(f"delete bgp evpn vni {self.VNI} vrf {vrf}")
+        self.VNI = 101
+        self.add_l2()
+        self.wait_forwarder(1)
+        self.learn(self.pg0, self.MAC_0)
+        self.wait_mac(0, self.MAC_0, "local")
+        for vrf in 1, 2:
+            self.send_and_assert_no_replies(
+                self.pg2, [self.vxlan(vrf, self.VNI, self.frame(bcast))]
+            )
+            self.send_and_expect(
+                self.pg2, [self.vxlan(vrf, self.VNI, self.frame(self.MAC_0))], self.pg0
+            )
+
+        # not on a segment any more
+        self.cli(f"delete bgp evpn segment interface {self.pg0.name}")
+        self.send_and_expect(
+            self.pg2, [self.vxlan(2, self.VNI, self.frame(bcast))], self.pg0
+        )
+
+    def test_evpn_segment_macs(self):
+        """EVPN MAC addresses of an Ethernet segment"""
+        self.add_l2()
+        self.set_segment(0)
+        self.set_segment(1)
+        self.wait_for(
+            lambda: len(self.segment(2).get("pes", "").split()) == 2, remark="segment"
+        )
+
+        # those of A are on the port of B, and C uses both for them
+        macs = [f"02:00:00:00:01:{i:02x}" for i in range(16)]
+        for mac in macs:
+            self.learn(self.pg0, mac)
+        for mac in macs:
+            m = self.wait_mac(1, mac, "remote")
+            self.assertEqual(m["interface"], self.pg1.name)
+            self.assertEqual(m["segment"], self.ESI)
+            self.wait_mac(2, mac, "remote")
+        c = self.macs(2)
+        self.assertEqual({c[mac]["vtep"] for mac in macs}, set(self.vteps[:2]))
+        self.assertIn(macs[0], self.cli("show l2fib bd_id 20"))
+
+        # B learns one too, which is no move
+        self.learn(self.pg1, macs[0])
+        self.virtual_sleep(3)
+        for vrf in 0, 1, 2:
+            self.assertEqual(self.macs(vrf)[macs[0]]["sequence"], 0)
+        self.assertEqual(self.macs(0)[macs[0]]["type"], "local")
+
+        # A loses the segment, C uses B at once for all which B has
+        self.cli("l2fib flush-mac bridge-domain 20")
+        for mac in macs:
+            self.learn(self.pg1, mac)
+        self.pg0.admin_down()
+        self.wait_for(
+            lambda: self.segment(2)["pes"] == self.vteps[1], remark="withdrawal"
+        )
+        self.assertEqual(
+            {m["vtep"] for m in self.macs(2).values()} - {self.vteps[1]}, set()
+        )
+        self.pg0.admin_up()
+
+    def test_evpn_segment_single_active(self):
+        """EVPN single-active Ethernet segment"""
+        self.add_l2()
+        self.set_segment(0, "single-active")
+        self.set_segment(1, "single-active")
+        self.wait_for(
+            lambda: len(self.segment(2).get("pes", "").split()) == 2, remark="segment"
+        )
+        self.assertEqual(self.segment(2)["mode"], "single-active")
+
+        # C uses the one which has the address
+        macs = [f"02:00:00:00:01:{i:02x}" for i in range(16)]
+        for mac in macs:
+            self.learn(self.pg0, mac)
+        for mac in macs:
+            self.assertEqual(self.wait_mac(2, mac, "remote")["vtep"], self.vteps[0])
+
+        # the segment goes away on both, the addresses stay
+        self.cli(f"delete bgp evpn segment interface {self.pg0.name}")
+        self.cli(f"delete bgp evpn segment interface {self.pg1.name}")
+        self.wait_for(lambda: self.segment(2) == {}, remark="segment gone")
+        m = self.wait_mac(2, macs[0], "remote")
+        self.assertEqual((m["vtep"], m["segment"]), (self.vteps[0], "-"))
+
+    def test_evpn_interface_delete(self):
+        """EVPN deletion of the BVI and of a port on a segment"""
+        prefix = "198.51.100.0/24"
+        self.add_l2()
+        self.add_l3(0)
+        self.add_l3(1, f"network {prefix}")
+        self.wait_next_hops(prefix, self.vteps[1:2])
+        self.cli(f"set interface l3 {self.bvis[0].name}")
+        self.wait_next_hops(prefix, [])
+
+        bvi = self.cli("create loopback interface").strip()
+        port = self.cli("create loopback interface").strip()
+        self.cli(f"set interface ip table {bvi} 101")
+        self.cli(f"set interface l2 bridge {bvi} 11 bvi")
+        self.cli(f"set interface l2 bridge {port} 10")
+        self.cli(f"set interface state {port} up")
+        self.cli(f"set bgp evpn segment {self.ESI} interface {port}")
+        self.wait_next_hops(prefix, self.vteps[1:2])
+        self.wait_for(lambda: self.segment(1), remark="segment")
+
+        self.cli(f"delete loopback interface intfc {bvi}")
+        self.cli(f"delete loopback interface intfc {port}")
+        self.assertEqual(self.segment(0), {})
+        self.wait_for(lambda: self.segment(1) == {}, remark="segment gone")
+        self.wait_next_hops(prefix, [])
+        self.assertNotIn(prefix, self.cli("show ip fib table 101"))
+
+    def test_evpn_bad_segment(self):
+        """EVPN settings which are refused"""
+        for args in (
+            f"segment 00:00:00:00:00:00:00:00:00:00 interface {self.pg0.name}",
+            f"segment 00:11:22 interface {self.pg0.name}",
+            f"segment 00:11:22:33:44:55:66:77:88:100 interface {self.pg0.name}",
+            "vni 5 bridge-domain 50 network 10.0.0.0/8",
+        ):
+            try:
+                self.vapi.cli(f"set bgp evpn {args}")
+            except CliFailedCommandError:
+                pass
+            self.assertNotIn(self.pg0.name, self.vapi.cli("show bgp evpn segments"))
+            self.assertEqual(self.show("vnis", 0), [], args)
+
+
+@unittest.skipIf(
+    "bgp" in config.excluded_plugins or "vxlan" in config.excluded_plugins,
+    "Exclude BGP and VXLAN plugin tests",
+)
+class TestBGPEvpnYamlConfig(VppYamlTestCase):
+    """the EVPN VNIs of the bgp key of a YAML config"""
+
+    @classmethod
+    def yaml_sections(cls):
+        return f"""
+bridges:
+  bd1:
+    id: 10
+    members:
+      - interface: lo0
+interfaces:
+  lo0: {{ type: loopback, state: up, mode: l2 }}
+router:
+  bgp:
+    asn: {AS_A}
+    router-id: {ID_A}
+    evpn-vnis:
+      - vni: 100
+        bridge-domain: 10
+      - vni: 200
+        bridge-domain: 20
+        local-address: 172.16.1.1
+        rd: "65001:7"
+        import-rts: ["rt:65001:1", "rt:65001:2"]
+        export-rts: ["rt:65001:1"]
+      - vni: 9000
+        bridge-domain: 30
+        l3: true
+        redistribute: [connected, static]
+        networks: [198.51.100.0/24, "2001:db8:5::/48"]
+    evpn-segments:
+      - esi: "00:11:22:33:44:55:66:77:88:99"
+        interface: lo0
+        single-active: true
+        df-algorithm: lowest-preference
+        df-preference: 100
+"""
+
+    def test_yaml_evpn(self):
+        """EVPN VNIs"""
+        for i in range(50):
+            rows = json.loads(self.vapi.cli("show bgp evpn vnis | json"))
+            vnis = {r["vni"]: r for r in rows}
+            if vnis[100]["state"] == "up":
+                break
+            self.virtual_sleep(0.2)
+
+        self.assertEqual(sorted(vnis), [100, 200, 9000])
+        self.assertEqual(vnis[9000]["type"], "l3")
+        s = json.loads(self.vapi.cli("show bgp evpn segments | json"))[0]
+        self.assertEqual(s["segment"], "00:11:22:33:44:55:66:77:88:99")
+        self.assertEqual(s["mode"], "single-active")
+        self.assertEqual(vnis[100]["state"], "up")
+        self.assertEqual(vnis[100]["local_address"], ID_A)
+        self.assertEqual(vnis[100]["rd"], f"{ID_A}:100")
+        self.assertEqual(vnis[100]["import_rts"], f"rt:{AS_A}:100")
+        self.assertEqual(vnis[200]["state"], "no bridge domain")
 
 
 if __name__ == "__main__":

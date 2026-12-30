@@ -8,6 +8,9 @@ add_vpp_plugin(bgp
   bgp.c
   cli.c
   config.c
+  evpn.c
+  evpn_es.c
+  evpn_ip.c
   fib.c
   format.c
   peer.c
