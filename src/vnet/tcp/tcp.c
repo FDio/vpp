@@ -1780,4 +1780,25 @@ tcp_init (vlib_main_t * vm)
   return 0;
 }
 
+/* An interface is about to be deleted. Its connections put its index on the
+ * packets they send, and error-drop counts drops on it: use local0 instead.
+ * Workers are stopped. */
+static clib_error_t *
+tcp_sw_interface_add_del (vnet_main_t *vnm, u32 sw_if_index, u32 is_add)
+{
+  tcp_main_t *tm = vnet_get_tcp_main ();
+  tcp_worker_ctx_t *wrk;
+  tcp_connection_t *tc;
+
+  if (is_add)
+    return 0;
+  vec_foreach (wrk, tm->wrk)
+    pool_foreach (tc, wrk->connections)
+      if (tc->sw_if_index == sw_if_index)
+	tc->sw_if_index = 0;
+  return 0;
+}
+
+VNET_SW_INTERFACE_ADD_DEL_FUNCTION (tcp_sw_interface_add_del);
+
 VLIB_INIT_FUNCTION (tcp_init);

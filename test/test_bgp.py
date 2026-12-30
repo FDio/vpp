@@ -999,6 +999,43 @@ class TestBGP(VppTestCase):
         self.wait_established()
         self.assertEqual(self.neighbor(1)["bfd"], "down")
 
+    def test_interface_delete(self):
+        """The interface of a session is deleted"""
+        lo = self.cli("create loopback interface").strip()
+        self.cli(f"set interface state {lo} up")
+        self.cli(f"set interface ip table {lo} 1")
+        self.cli(f"set interface ip address {lo} 10.99.0.1/32")
+        VppIpRoute(
+            self,
+            "10.99.0.1",
+            32,
+            [VppRoutePath("0.0.0.0", 0xFFFFFFFF, nh_table_id=1)],
+        ).add_vpp_config()
+        a = self.loop0.local_ip4
+        self.cli(f"set bgp asn {AS_A} router-id {ID_B} vrf 1")
+        # the connection which it accepts has the index of the interface
+        self.cli(
+            f"set bgp neighbor {a} remote-as {AS_A} vrf 1 "
+            "local-address 10.99.0.1 passive"
+        )
+        self.cli(f"set bgp neighbor 10.99.0.1 remote-as {AS_A} local-address {a}")
+        self.wait_established()
+
+        # what the sessions send has no route now
+        self.route_to_a.remove_vpp_config()
+        self.cli(f"delete loopback interface intfc {lo}")
+        self.cli("set bgp network 192.0.2.0/24 vrf 1")
+        self.cli("set bgp network 198.51.100.0/24")
+        self.virtual_sleep(100)
+        self.assertNotIn("established", [n["state"] for n in self.neighbors()])
+
+        # TCP still closes the connections without a route, VPP does not keep
+        # the table of the VRF for them
+        self.cli("delete bgp")
+        for _ in range(70):
+            self.virtual_sleep(10)
+        self.assertNotIn("10.99.0.1", self.vapi.cli("show session verbose"))
+
     def test_redistribute(self):
         """Routes of the FIB originated by BGP"""
         self.add_ibgp_peers()
