@@ -816,7 +816,7 @@ vcl_vpp_worker_segment_handle (u32 wrk_index)
   return (VCL_INVALID_SEGMENT_HANDLE - wrk_index - 1);
 }
 
-void vcl_send_session_worker_update (vcl_worker_t * wrk, vcl_session_t * s,
+void vcl_send_session_worker_update (vcl_worker_t *wrk, svm_msg_q_t *mq, u64 vpp_handle,
 				     u32 wrk_index);
 int vcl_send_worker_rpc (u32 dst_wrk_index, void *data, u32 data_len);
 

@@ -270,20 +270,18 @@ vcl_send_session_reset_reply (vcl_worker_t * wrk, vcl_session_t * s,
 }
 
 void
-vcl_send_session_worker_update (vcl_worker_t * wrk, vcl_session_t * s,
-				u32 wrk_index)
+vcl_send_session_worker_update (vcl_worker_t *wrk, svm_msg_q_t *mq, u64 vpp_handle, u32 wrk_index)
 {
   app_session_evt_t _app_evt, *app_evt = &_app_evt;
   session_worker_update_msg_t *mp;
 
-  app_alloc_ctrl_evt_to_vpp (s->vpp_evt_q, app_evt,
-			     SESSION_CTRL_EVT_WORKER_UPDATE);
+  app_alloc_ctrl_evt_to_vpp (mq, app_evt, SESSION_CTRL_EVT_WORKER_UPDATE);
   mp = (session_worker_update_msg_t *) app_evt->evt->data;
   mp->client_index = wrk->api_client_handle;
-  mp->handle = s->vpp_handle;
+  mp->handle = vpp_handle;
   mp->req_wrk_index = wrk->vpp_wrk_index;
   mp->wrk_index = wrk_index;
-  app_send_ctrl_evt_to_vpp (s->vpp_evt_q, app_evt);
+  app_send_ctrl_evt_to_vpp (mq, app_evt);
 }
 
 int
@@ -1443,7 +1441,7 @@ vcl_handle_pending_wrk_updates (vcl_worker_t * wrk)
 	  s->session_state == VCL_STATE_DETACHED)
 	continue;
       s->flags |= VCL_SESSION_F_WRK_UPDATE_PENDING;
-      vcl_send_session_worker_update (wrk, s, wrk->wrk_index);
+      vcl_send_session_worker_update (wrk, s->vpp_evt_q, s->vpp_handle, wrk->wrk_index);
       vcl_session_wait_wrk_update (wrk, si, 5);
     }
   vec_reset_length (wrk->pending_session_wrk_updates);
