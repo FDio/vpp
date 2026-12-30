@@ -1246,6 +1246,35 @@ class TestGRE(VppTestCase):
         route_via_tun_2.remove_vpp_config()
         gre_if.remove_vpp_config()
 
+    def test_gre_l2_loop(self):
+        """GRE tunnel in the bridge domain which its packets go to"""
+        bvi = self.create_loopback_interfaces(1)[0]
+        bvi.admin_up()
+        bvi.config_ip4()
+        self.vapi.cli(f"set interface l2 bridge {bvi.name} 99 bvi")
+        self.vapi.cli(f"set ip neighbor {bvi.name} {bvi.remote_ip4} 02:00:00:00:00:99")
+        gre = VppGreInterface(
+            self,
+            bvi.local_ip4,
+            bvi.remote_ip4,
+            type=(VppEnum.vl_api_gre_tunnel_type_t.GRE_API_TUNNEL_TYPE_TEB),
+        )
+        gre.add_vpp_config()
+        gre.admin_up()
+        for i in (gre, self.pg0):
+            self.vapi.cli(f"set interface l2 bridge {i.name} 99")
+
+        # each round takes more of the headroom of the buffer
+        p = Ether(src="02:00:00:00:00:01", dst="ff:ff:ff:ff:ff:ff") / Raw(b"\xa5" * 64)
+        self.pg_send(self.pg0, [p] * 5)
+        self.assertIn("rewrite exceeds buffer headroom", self.vapi.cli("show errors"))
+
+        for i in (gre, self.pg0, bvi):
+            self.vapi.cli(f"set interface l3 {i.name}")
+        gre.remove_vpp_config()
+        bvi.unconfig_ip4()
+        bvi.remove_vpp_config()
+
     def test_mgre(self):
         """mGRE IPv4 tunnel Tests"""
 

@@ -34,6 +34,36 @@ typedef enum adj_l2_rewrite_next_t_
     ADJ_L2_REWRITE_NEXT_DROP,
 } adj_l2_rewrite_next_t;
 
+/* keep the string short enough for the `show errors' reason column */
+#define foreach_adj_l2_error                                                  \
+  _ (NO_HEADROOM, "rewrite exceeds buffer headroom")
+
+typedef enum adj_l2_error_t_
+{
+#define _(sym, str) ADJ_L2_ERROR_##sym,
+    foreach_adj_l2_error
+#undef _
+    ADJ_L2_N_ERROR,
+} adj_l2_error_t;
+
+static char *adj_l2_error_strings[] = {
+#define _(sym, str) str,
+    foreach_adj_l2_error
+#undef _
+};
+
+/**
+ * @brief Return non-zero if prepending rw_len bytes to the buffer would run
+ * past the start of its headroom (pre_data) and into the vlib_buffer_t
+ * metadata that precedes it.
+ */
+always_inline int
+adj_l2_rewrite_fits (const vlib_buffer_t * b, u32 rw_len)
+{
+    return ((i32) b->current_data - (i32) rw_len >=
+	    -(i32) VLIB_BUFFER_PRE_DATA_SIZE);
+}
+
 always_inline uword
 adj_l2_rewrite_inline (vlib_main_t * vm,
 		       vlib_node_runtime_t * node,
@@ -73,14 +103,28 @@ adj_l2_rewrite_inline (vlib_main_t * vm,
 	    adj_index0 = vnet_buffer (p0)->ip.adj_index[VLIB_TX];
 
 	    adj0 = adj_get (adj_index0);
+	    rw_len0 = adj0[0].rewrite_header.data_bytes;
 
-	    /* Guess we are writing on ip4 header. */
-	    vnet_rewrite_one_header (adj0[0], h0,
-                                     //sizeof (gre_header_t) +
-                                     sizeof (ip4_header_t));
+	    /*
+	     * The rewrite is written in front of the current data, so it must
+	     * fit in the headroom left on this buffer.  Each pass through a
+	     * midchain (tunnel encap) consumes headroom; a forwarding loop that
+	     * keeps re-encapsulating the same frame - e.g. a tunnel that is a
+	     * member of the bridge its own encapsulated output is routed into -
+	     * runs out after a few passes and the rewrite would then overwrite
+	     * the vlib_buffer_t metadata (a debug build asserts in the fixup,
+	     * a release build faults later on the garbage it left behind).
+	     * Drop such packets instead of corrupting the buffer.
+	     */
+	    if (PREDICT_TRUE (adj_l2_rewrite_fits (p0, rw_len0)))
+	    {
+		/* Guess we are writing on ip4 header. */
+		vnet_rewrite_one_header (adj0[0], h0,
+					 //sizeof (gre_header_t) +
+					 sizeof (ip4_header_t));
+	    }
 
 	    /* Update packet buffer attributes/set output interface. */
-	    rw_len0 = adj0[0].rewrite_header.data_bytes;
 	    vnet_buffer(p0)->ip.save_rewrite_length = rw_len0;
             vnet_buffer(p0)->sw_if_index[VLIB_TX] = adj0->rewrite_header.sw_if_index;
             len0 = vlib_buffer_length_in_chain (vm, p0);
@@ -96,8 +140,14 @@ adj_l2_rewrite_inline (vlib_main_t * vm,
                                                 adj_index0,
                                                 0, len0);
 
+	    if (PREDICT_FALSE (!adj_l2_rewrite_fits (p0, rw_len0)))
+	    {
+		/* no headroom left for the encapsulation: see above */
+		p0->error = node->errors[ADJ_L2_ERROR_NO_HEADROOM];
+		next0 = ADJ_L2_REWRITE_NEXT_DROP;
+	    }
 	    /* Check MTU of outgoing interface. */
-	    if (PREDICT_TRUE(len0 <= adj0[0].rewrite_header.max_l3_packet_bytes))
+	    else if (PREDICT_TRUE(len0 <= adj0[0].rewrite_header.max_l3_packet_bytes))
 	    {
 		/* Don't adjust the buffer for ttl issue; icmp-error node wants
 		 * to see the IP header */
@@ -180,6 +230,9 @@ VLIB_REGISTER_NODE (adj_l2_rewrite_node) = {
 
     .format_trace = format_adj_l2_trace,
 
+    .n_errors = ADJ_L2_N_ERROR,
+    .error_strings = adj_l2_error_strings,
+
     .n_next_nodes = 1,
     .next_nodes = {
 	[ADJ_L2_REWRITE_NEXT_DROP] = "error-drop",
@@ -191,6 +244,9 @@ VLIB_REGISTER_NODE (adj_l2_midchain_node) = {
     .vector_size = sizeof (u32),
 
     .format_trace = format_adj_l2_trace,
+
+    .n_errors = ADJ_L2_N_ERROR,
+    .error_strings = adj_l2_error_strings,
 
     .n_next_nodes = 1,
     .next_nodes = {
