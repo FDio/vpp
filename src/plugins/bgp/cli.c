@@ -5,6 +5,7 @@
 #include <vnet/ip/cli_types.h>
 #include <vnet/interface/cli_types.h>
 #include <vppinfra/format_table.h>
+#include <math.h>
 #include <bgp/evpn.h>
 #include <bgp/show.h>
 
@@ -34,6 +35,7 @@ set_bgp_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   bgp_speaker_config_t cfg = {
     .asn = cli_u64 (ctx, "asn", 0),
     .maximum_paths = cli_u64 (ctx, "maximum-paths", 1),
+    .multipath_any_as = cli_flag (ctx, "multipath-any-as"),
     .restart_time = cli_u64 (ctx, "restart-time", BGP_DEFAULT_RESTART_TIME),
     .stale_time = cli_u64 (ctx, "stale-time", BGP_DEFAULT_STALE_TIME),
     .confed_id = cli_u64 (ctx, "confederation-id", 0),
@@ -72,6 +74,8 @@ VLIB_CLI_COMMAND (set_bgp_command, static) = {
     CLI_KEYWORD ("router-id", cli_type_ip_address, .help = "IPv4 address"),
     CLI_OPT_KEYWORD ("maximum-paths", cli_type_u32, .min = 1, .max = 64,
 		     .help = "paths of a route in the FIB, ECMP, 1 if not given"),
+    CLI_FLAG ("multipath-any-as",
+	      .help = "the eBGP paths which are used together may come from different ASes"),
     CLI_OPT_KEYWORD ("cluster-id", cli_type_ip_address,
 		     .help = "IPv4 address, of route reflection, the router ID if "
 			     "not given"),
@@ -615,6 +619,13 @@ VLIB_CLI_COMMAND (delete_bgp_redistribute_command, static) = {
   .handler = delete_bgp_redistribute_command_fn,
 };
 
+static const cli_choice_t bgp_cli_rpki_states[] = {
+#define _(f, s) { s, 0, BGP_RPKI_##f },
+  foreach_bgp_rpki_state
+#undef _
+  {},
+};
+
 static clib_error_t *
 set_bgp_policy_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
@@ -692,6 +703,41 @@ set_bgp_policy_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
       vec_add1 (t.add_large_communities, c);
   }
 
+  t.delete_all_communities = cli_flag (ctx, "delete-communities");
+  cli_foreach (v, ctx, "delete-community")
+  {
+    u32 c;
+
+    if (err == 0 && (err = bgp_community_parse (v->str, &c)) == 0)
+      vec_add1 (t.delete_communities, c);
+  }
+
+  cli_foreach (v, ctx, "delete-ext-community")
+  {
+    u64 c;
+
+    if (err == 0 && (err = bgp_ext_community_parse (v->str, &c)) == 0)
+      vec_add1 (t.delete_ext_communities, c);
+  }
+
+  cli_foreach (v, ctx, "delete-large-community")
+  {
+    bgp_large_community_t c;
+
+    if (err == 0 && (err = bgp_large_community_parse (v->str, &c)) == 0)
+      vec_add1 (t.delete_large_communities, c);
+  }
+
+  if (err == 0 && (v = cli_get (ctx, "next-hop")))
+    err = bgp_policy_next_hop_parse (v->str, &t);
+  if ((v = cli_get (ctx, "as-path-regex")))
+    t.as_path_regex = vec_dup (v->str);
+  if ((v = cli_get (ctx, "rpki")))
+    {
+      t.has_rpki = 1;
+      t.rpki = v->index;
+    }
+
   if (err)
     {
       bgp_policy_term_free (&t);
@@ -722,13 +768,25 @@ VLIB_CLI_COMMAND (set_bgp_policy_command, static) = {
 		     .help = "the route has the large community, <asn>:<n>:<n>"),
     CLI_OPT_KEYWORD ("as-path-contains", cli_type_u32, .min = 1,
 		     .help = "the AS path of the route has the ASN"),
+    CLI_OPT_KEYWORD ("as-path-regex", cli_type_string,
+		     .help = "POSIX extended regular expression which the AS path matches, as "
+			     "\"65001 65002\", _ is the begin or the end of an ASN"),
+    CLI_OPT_KEYWORD ("rpki", cli_type_enum, .choices = bgp_cli_rpki_states,
+		     .help = "RPKI state of the route, RFC 6811"),
     CLI_FLAG ("reject", .help = "the route is rejected, accepted if not given"),
     CLI_OPT_KEYWORD ("local-pref", cli_type_u32), CLI_OPT_KEYWORD ("med", cli_type_u32),
     CLI_OPT_KEYWORD ("prepend", cli_type_u32, .max = 16,
 		     .help = "times the local AS is prepended to the AS path"),
     CLI_OPT_KEYWORD_F ("add-community", cli_type_string, CLI_F_REPEAT),
     CLI_OPT_KEYWORD_F ("add-ext-community", cli_type_string, CLI_F_REPEAT),
-    CLI_OPT_KEYWORD_F ("add-large-community", cli_type_string, CLI_F_REPEAT)),
+    CLI_OPT_KEYWORD_F ("add-large-community", cli_type_string, CLI_F_REPEAT),
+    CLI_FLAG ("delete-communities", .help = "all of the route, before others are added"),
+    CLI_OPT_KEYWORD_F ("delete-community", cli_type_string, CLI_F_REPEAT),
+    CLI_OPT_KEYWORD_F ("delete-ext-community", cli_type_string, CLI_F_REPEAT),
+    CLI_OPT_KEYWORD_F ("delete-large-community", cli_type_string, CLI_F_REPEAT),
+    CLI_OPT_KEYWORD ("next-hop", cli_type_string,
+		     .help = "of an IPv4 or IPv6 route: an address, peer-address of a received "
+			     "route, self or unchanged of an advertised one")),
   .handler = set_bgp_policy_command_fn,
 };
 
@@ -743,6 +801,267 @@ VLIB_CLI_COMMAND (delete_bgp_policy_command, static) = {
   .short_help = "Delete a term of a policy, or the policy, which then rejects all routes",
   .args = CLI_ARGS (CLI_VALUE ("name", cli_type_string), CLI_OPT_KEYWORD ("term", cli_type_u32)),
   .handler = delete_bgp_policy_command_fn,
+};
+
+static clib_error_t *
+set_bgp_aggregate_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  ip_prefix_t pfx;
+
+  bgp_cli_prefix (cli_get (ctx, "prefix"), &pfx);
+  return bgp_aggregate_set (cli_u64 (ctx, "vrf", 0), &pfx, cli_flag (ctx, "summary-only"));
+}
+
+VLIB_CLI_COMMAND (set_bgp_aggregate_command, static) = {
+  .path = "set bgp aggregate",
+  .short_help = "Originate a route of the network while there is a route in it",
+  .args = CLI_ARGS (CLI_VALUE ("prefix", cli_type_ip_prefix),
+		    CLI_OPT_KEYWORD ("vrf", cli_type_u32, .help = "table id, 0 if not given"),
+		    CLI_FLAG ("summary-only", .help = "the routes in it are not advertised")),
+  .handler = set_bgp_aggregate_command_fn,
+};
+
+static clib_error_t *
+delete_bgp_aggregate_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  ip_prefix_t pfx;
+
+  bgp_cli_prefix (cli_get (ctx, "prefix"), &pfx);
+  return bgp_aggregate_del (cli_u64 (ctx, "vrf", 0), &pfx);
+}
+
+VLIB_CLI_COMMAND (delete_bgp_aggregate_command, static) = {
+  .path = "delete bgp aggregate",
+  .short_help = "Stop originating the aggregate",
+  .args = CLI_ARGS (CLI_VALUE ("prefix", cli_type_ip_prefix),
+		    CLI_OPT_KEYWORD ("vrf", cli_type_u32, .help = "table id, 0 if not given")),
+  .handler = delete_bgp_aggregate_command_fn,
+};
+
+static clib_error_t *
+set_bgp_route_targets_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  u64 *import_rts = 0, *export_rts = 0;
+  clib_error_t *err = 0;
+  cli_value_t *v;
+
+  cli_foreach (v, ctx, "import")
+  {
+    if (err == 0)
+      err = bgp_evpn_rt_parse (v->str, &import_rts, 1);
+  }
+  cli_foreach (v, ctx, "export")
+  {
+    if (err == 0)
+      err = bgp_evpn_rt_parse (v->str, &export_rts, 0);
+  }
+  if (err == 0)
+    err = bgp_vrf_rts_set (cli_u64 (ctx, "vrf", 0), import_rts, export_rts);
+  vec_free (import_rts);
+  vec_free (export_rts);
+  return err;
+}
+
+VLIB_CLI_COMMAND (set_bgp_route_targets_command, static) = {
+  .path = "set bgp route-targets",
+  .short_help = "The VRF has the IPv4 and IPv6 routes of the other VRFs with one of its import "
+		"route targets, its own ones have the export ones there",
+  .args = CLI_ARGS (CLI_KEYWORD ("vrf", cli_type_u32, .help = "table id"),
+		    CLI_OPT_KEYWORD_F ("import", cli_type_string, CLI_F_REPEAT,
+				       .help = "rt:<asn|ipv4>:<n>, or rt:*:<n> of any AS"),
+		    CLI_OPT_KEYWORD_F ("export", cli_type_string, CLI_F_REPEAT,
+				       .help = "rt:<asn|ipv4>:<n>, not of the default VRF, whose "
+					       "routes have the ones they were received with")),
+  .handler = set_bgp_route_targets_command_fn,
+};
+
+static clib_error_t *
+delete_bgp_route_targets_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  return bgp_vrf_rts_del (cli_u64 (ctx, "vrf", 0));
+}
+
+VLIB_CLI_COMMAND (delete_bgp_route_targets_command, static) = {
+  .path = "delete bgp route-targets",
+  .short_help = "The VRF has no routes of the other VRFs any more, nor they of it",
+  .args = CLI_ARGS (CLI_KEYWORD ("vrf", cli_type_u32, .help = "table id")),
+  .handler = delete_bgp_route_targets_command_fn,
+};
+
+static clib_error_t *
+set_bgp_dampening_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  bgp_damp_config_t cfg = {
+    .is_enabled = 1,
+    .half_life = cli_u64 (ctx, "half-life", 0),
+    .reuse = cli_u64 (ctx, "reuse", 0),
+    .suppress = cli_u64 (ctx, "suppress", 0),
+    .max_suppress = cli_u64 (ctx, "max-suppress", 0),
+  };
+
+  return bgp_damp_set (&cfg);
+}
+
+VLIB_CLI_COMMAND (set_bgp_dampening_command, static) = {
+  .path = "set bgp dampening",
+  .short_help = "Do not use the IPv4 and IPv6 routes of eBGP peers while they flap, RFC 2439. A "
+		"withdrawal adds 1000 to the penalty of a route, a change of its attributes 500",
+  .args = CLI_ARGS (
+    CLI_OPT_KEYWORD ("half-life", cli_type_u32, .min = 1, .max = 86400,
+		     .def = CLIB_STRINGIFY (BGP_DAMP_HALF_LIFE), .help = "of the penalty, seconds"),
+    CLI_OPT_KEYWORD ("reuse", cli_type_u32, .min = 1, .max = 1000000,
+		     .def = CLIB_STRINGIFY (BGP_DAMP_REUSE),
+		     .help = "penalty below which a route is used again"),
+    CLI_OPT_KEYWORD ("suppress", cli_type_u32, .min = 1, .max = 1000000,
+		     .def = CLIB_STRINGIFY (BGP_DAMP_SUPPRESS),
+		     .help = "penalty from which on a route is not used"),
+    CLI_OPT_KEYWORD ("max-suppress", cli_type_u32, .min = 1, .max = 864000,
+		     .help = "seconds a route is not used at most, four half-lives if not given")),
+  .handler = set_bgp_dampening_command_fn,
+};
+
+static clib_error_t *
+delete_bgp_dampening_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  return bgp_damp_set (&(bgp_damp_config_t) {});
+}
+
+VLIB_CLI_COMMAND (delete_bgp_dampening_command, static) = {
+  .path = "delete bgp dampening",
+  .short_help = "Use the routes which flap",
+  .handler = delete_bgp_dampening_command_fn,
+};
+
+static clib_error_t *
+clear_bgp_dampening_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  bgp_damp_clear ();
+  return 0;
+}
+
+VLIB_CLI_COMMAND (clear_bgp_dampening_command, static) = {
+  .path = "clear bgp dampening",
+  .short_help = "Forget the penalties, the suppressed routes are used again",
+  .handler = clear_bgp_dampening_command_fn,
+};
+
+static clib_error_t *
+set_bgp_rpki_cache_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  cli_value_t *local = cli_get (ctx, "local-address");
+  ip_address_t addr, local_addr = {};
+
+  bgp_cli_address (cli_get (ctx, "address"), &addr);
+  if (local)
+    bgp_cli_address (local, &local_addr);
+  return bgp_rpki_cache_set (cli_u64 (ctx, "vrf", 0), &addr, cli_u64 (ctx, "port", 0), &local_addr,
+			     cli_u64 (ctx, "refresh", 0), cli_u64 (ctx, "retry", 0),
+			     cli_u64 (ctx, "expire", 0));
+}
+
+VLIB_CLI_COMMAND (set_bgp_rpki_cache_command, static) = {
+  .path = "set bgp rpki cache",
+  .short_help = "Add an RTR cache with the VRPs of RPKI, RFC 8210. The times are used until the "
+		"cache sends its own",
+  .args = CLI_ARGS (
+    CLI_VALUE ("address", cli_type_ip_address),
+    CLI_OPT_KEYWORD ("port", cli_type_u32, .min = 1, .max = 65535,
+		     .def = CLIB_STRINGIFY (BGP_RPKI_PORT)),
+    CLI_OPT_KEYWORD ("vrf", cli_type_u32, .help = "table id, 0 if not given"),
+    CLI_OPT_KEYWORD ("local-address", cli_type_ip_address,
+		     .help = "source of the connection, chosen by the route if not given"),
+    CLI_OPT_KEYWORD ("refresh", cli_type_u32, .min = 1, .max = 86400,
+		     .def = CLIB_STRINGIFY (BGP_RPKI_REFRESH), .help = "seconds between queries"),
+    CLI_OPT_KEYWORD ("retry", cli_type_u32, .min = 1, .max = 7200,
+		     .def = CLIB_STRINGIFY (BGP_RPKI_RETRY), .help = "seconds after a failed one"),
+    CLI_OPT_KEYWORD ("expire", cli_type_u32, .min = 600, .max = 172800,
+		     .def = CLIB_STRINGIFY (BGP_RPKI_EXPIRE),
+		     .help = "seconds the VRPs are used without an answer")),
+  .handler = set_bgp_rpki_cache_command_fn,
+};
+
+static clib_error_t *
+delete_bgp_rpki_cache_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  ip_address_t addr;
+
+  bgp_cli_address (cli_get (ctx, "address"), &addr);
+  return bgp_rpki_cache_del (cli_u64 (ctx, "vrf", 0), &addr, cli_u64 (ctx, "port", 0));
+}
+
+VLIB_CLI_COMMAND (delete_bgp_rpki_cache_command, static) = {
+  .path = "delete bgp rpki cache",
+  .short_help = "Delete an RTR cache and its VRPs",
+  .args = CLI_ARGS (CLI_VALUE ("address", cli_type_ip_address),
+		    CLI_OPT_KEYWORD ("port", cli_type_u32, .min = 1, .max = 65535,
+				     .def = CLIB_STRINGIFY (BGP_RPKI_PORT)),
+		    CLI_OPT_KEYWORD ("vrf", cli_type_u32, .help = "table id, 0 if not given")),
+  .handler = delete_bgp_rpki_cache_command_fn,
+};
+
+static clib_error_t *
+bgp_rpki_roa_command (cli_ctx_t *ctx, int is_add)
+{
+  ip_prefix_t pfx;
+
+  bgp_cli_prefix (cli_get (ctx, "prefix"), &pfx);
+  return bgp_rpki_roa_set (&pfx, cli_u64 (ctx, "max-length", 0), cli_u64 (ctx, "origin-as", 0),
+			   is_add);
+}
+
+static clib_error_t *
+set_bgp_rpki_roa_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  return bgp_rpki_roa_command (ctx, 1);
+}
+
+VLIB_CLI_COMMAND (set_bgp_rpki_roa_command, static) = {
+  .path = "set bgp rpki roa",
+  .short_help = "Add a VRP to those of the caches",
+  .args = CLI_ARGS (CLI_VALUE ("prefix", cli_type_ip_prefix),
+		    CLI_KEYWORD ("origin-as", cli_type_u32, .help = "0 for no AS"),
+		    CLI_OPT_KEYWORD ("max-length", cli_type_u32, .max = 128,
+				     .help = "the length of the prefix if not given")),
+  .handler = set_bgp_rpki_roa_command_fn,
+};
+
+static clib_error_t *
+delete_bgp_rpki_roa_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  return bgp_rpki_roa_command (ctx, 0);
+}
+
+VLIB_CLI_COMMAND (delete_bgp_rpki_roa_command, static) = {
+  .path = "delete bgp rpki roa",
+  .short_help = "Delete a VRP which is not of a cache",
+  .args = CLI_ARGS (CLI_VALUE ("prefix", cli_type_ip_prefix),
+		    CLI_KEYWORD ("origin-as", cli_type_u32),
+		    CLI_OPT_KEYWORD ("max-length", cli_type_u32, .max = 128)),
+  .handler = delete_bgp_rpki_roa_command_fn,
+};
+
+static clib_error_t *
+set_bgp_rpki_reject_invalid_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  return bgp_rpki_reject_invalid_set (1);
+}
+
+VLIB_CLI_COMMAND (set_bgp_rpki_reject_invalid_command, static) = {
+  .path = "set bgp rpki reject-invalid",
+  .short_help = "Do not use the routes of the peers which are invalid, whatever their policies are",
+  .handler = set_bgp_rpki_reject_invalid_command_fn,
+};
+
+static clib_error_t *
+delete_bgp_rpki_reject_invalid_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  return bgp_rpki_reject_invalid_set (0);
+}
+
+VLIB_CLI_COMMAND (delete_bgp_rpki_reject_invalid_command, static) = {
+  .path = "delete bgp rpki reject-invalid",
+  .short_help = "Only the policies decide about invalid routes",
+  .handler = delete_bgp_rpki_reject_invalid_command_fn,
 };
 
 static const cli_choice_t bgp_cli_evpn_df_algs[] = {
@@ -1455,6 +1774,8 @@ static const cli_column_t bgp_route_columns[] = {
   { "communities", "Communities" },
   { "ext_communities", "Ext Communities" },
   { "large_communities", "Large Communities" },
+  { "rpki", "RPKI" },
+  { "from_vrf", "From VRF" },
   { "originator_id", "Originator" },
   { "cluster_list", "Cluster List" },
   {},
@@ -1520,6 +1841,8 @@ show_bgp_routes_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 
 	  if (path->rejected)
 	    best = "rejected";
+	  else if (path->damped)
+	    best = "damped";
 	  else if (!bgp_nh_is_reachable (path->nh_index))
 	    best = "unreachable";
 
@@ -1578,6 +1901,11 @@ show_bgp_routes_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 			a->ext_communities);
 	  bgp_show_str (&show, "large_communities", "%U", format_bgp_large_communities,
 			a->large_communities);
+	  if (d->pfx.af != BGP_AF_L2VPN_EVPN && vec_len (bm->rpki.vrps))
+	    bgp_show_str (&show, "rpki", "%U", format_bgp_rpki_state,
+			  bgp_rpki_route_state (&d->pfx, bgp_attr_get (path->attr_in)));
+	  if (path->from_table != ~0)
+	    bgp_show_num (&show, "from_vrf", path->from_table);
 	  if (a->originator_id.as_u32)
 	    bgp_show_str (&show, "originator_id", "%U", format_ip4_address, &a->originator_id);
 	  if (vec_len (a->cluster_list))
@@ -1964,4 +2292,249 @@ VLIB_CLI_COMMAND (show_bgp_evpn_segments_command, static) = {
   .short_help = "Show the Ethernet segments of EVPN, those of the interfaces and of the peers",
   .handler = show_bgp_evpn_segments_command_fn,
   .is_structured = 1,
+};
+
+static const cli_column_t bgp_aggregate_columns[] = {
+  { "vrf", "VRF" },
+  { "prefix", "Aggregate" },
+  { "routes", "Routes" },
+  { "summary_only", "Summary Only" },
+  { "originated", "Originated" },
+  {},
+};
+
+static clib_error_t *
+show_bgp_aggregates_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  bgp_aggregate_t *g;
+  bgp_show_t show;
+
+  bgp_show_init (&show, ctx, bgp_aggregate_columns);
+  vec_foreach (g, bgp_main.aggregates)
+    {
+      bgp_show_row (&show);
+      bgp_show_num (&show, "vrf", g->pfx.table_id);
+      bgp_show_str (&show, "prefix", "%U", format_bgp_prefix, &g->pfx);
+      bgp_show_num (&show, "routes", g->n_routes);
+      bgp_show_str (&show, "summary_only", g->summary_only ? "yes" : "no");
+      bgp_show_str (&show, "originated", g->is_originated ? "yes" : "no");
+      bgp_show_row_end (&show);
+    }
+  return bgp_show_emit (vm, &show);
+}
+
+VLIB_CLI_COMMAND (show_bgp_aggregates_command, static) = {
+  .path = "show bgp aggregates",
+  .short_help = "Show the aggregates and the number of the routes in them",
+  .handler = show_bgp_aggregates_command_fn,
+  .is_structured = 1,
+};
+
+static const cli_column_t bgp_route_target_columns[] = {
+  { "vrf", "VRF" },
+  { "import_rts", "Import RTs" },
+  { "export_rts", "Export RTs" },
+  { "imported", "Imported" },
+  {},
+};
+
+static clib_error_t *
+show_bgp_route_targets_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  bgp_vrf_rts_t *r;
+  bgp_path_t *path;
+  bgp_show_t show;
+  bgp_dest_t *d;
+
+  bgp_show_init (&show, ctx, bgp_route_target_columns);
+  vec_foreach (r, bgp_main.vrf_rts)
+    {
+      u32 n = 0;
+
+      pool_foreach (d, bgp_main.dests)
+	if (d->pfx.table_id == r->table_id)
+	  vec_foreach (path, d->paths)
+	    n += path->from_table != ~0;
+      bgp_show_row (&show);
+      bgp_show_num (&show, "vrf", r->table_id);
+      bgp_show_str (&show, "import_rts", "%U", format_bgp_ext_communities, r->import_rts);
+      bgp_show_str (&show, "export_rts", "%U", format_bgp_ext_communities, r->export_rts);
+      bgp_show_num (&show, "imported", n);
+      bgp_show_row_end (&show);
+    }
+  return bgp_show_emit (vm, &show);
+}
+
+VLIB_CLI_COMMAND (show_bgp_route_targets_command, static) = {
+  .path = "show bgp route-targets",
+  .short_help = "Show the route targets of the VRFs and the number of the imported paths",
+  .handler = show_bgp_route_targets_command_fn,
+  .is_structured = 1,
+};
+
+static const cli_column_t bgp_damp_columns[] = {
+  { "vrf", "VRF" },	{ "prefix", "Network" }, { "from", "From" },	  { "penalty", "Penalty" },
+  { "flaps", "Flaps" }, { "state", "State" },	 { "reuse", "Reuse In" }, {},
+};
+
+static clib_error_t *
+show_bgp_dampening_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  bgp_damp_main_t *dm = &bgp_main.damp;
+  f64 now = vlib_time_now (vm);
+  bgp_show_t show;
+  bgp_damp_t *r;
+
+  bgp_show_init (&show, ctx, bgp_damp_columns);
+  pool_foreach (r, dm->routes)
+    {
+      f64 penalty = bgp_damp_penalty (r, now);
+
+      bgp_show_row (&show);
+      bgp_show_num (&show, "vrf", r->key.pfx.table_id);
+      bgp_show_str (&show, "prefix", "%U", format_bgp_prefix, &r->key.pfx);
+      bgp_show_str (&show, "from", "%U", format_ip_address,
+		    &bgp_peer_get (r->key.peer_index)->cfg.addr);
+      bgp_show_num (&show, "penalty", penalty);
+      bgp_show_num (&show, "flaps", r->n_flaps);
+      bgp_show_str (&show, "state", r->is_suppressed ? "suppressed" : "used");
+      if (r->is_suppressed && penalty > dm->cfg.reuse)
+	bgp_show_str (&show, "reuse", "%U", format_bgp_duration,
+		      dm->cfg.half_life * log2 (penalty / dm->cfg.reuse));
+      else
+	bgp_show_str (&show, "reuse", "-");
+      bgp_show_row_end (&show);
+    }
+  return bgp_show_emit (vm, &show);
+}
+
+VLIB_CLI_COMMAND (show_bgp_dampening_command, static) = {
+  .path = "show bgp dampening",
+  .short_help = "Show the routes which flapped and their penalties",
+  .handler = show_bgp_dampening_command_fn,
+  .is_structured = 1,
+};
+
+static const cli_column_t bgp_rpki_cache_columns[] = {
+  { "vrf", "VRF" },
+  { "address", "Cache" },
+  { "port", "Port" },
+  { "state", "State" },
+  { "uptime", "Up" },
+  { "version", "Version" },
+  { "serial", "Serial" },
+  { "vrps", "VRPs" },
+  { "updated", "Updated" },
+  { "refresh", "Refresh" },
+  { "retry", "Retry" },
+  { "expire", "Expire" },
+  { "last_error", "Last Error" },
+  {},
+};
+
+static clib_error_t *
+show_bgp_rpki_caches_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  f64 now = vlib_time_now (vm);
+  bgp_client_t *cl;
+  bgp_show_t show;
+
+  bgp_show_init (&show, ctx, bgp_rpki_cache_columns);
+  pool_foreach (cl, bgp_main.clients)
+    {
+      bgp_rpki_cache_t *r = &cl->rpki;
+
+      if (cl->type != BGP_CLIENT_RPKI)
+	continue;
+      bgp_show_row (&show);
+      bgp_show_num (&show, "vrf", cl->table_id);
+      bgp_show_str (&show, "address", "%U", format_ip_address, &cl->addr);
+      bgp_show_num (&show, "port", cl->port);
+      bgp_show_str (&show, "state", cl->is_up ? "up" : "down");
+      if (cl->is_up)
+	bgp_show_str (&show, "uptime", "%U", format_bgp_duration, now - cl->up_at);
+      else
+	bgp_show_str (&show, "uptime", "-");
+      bgp_show_num (&show, "version", r->version);
+      if (r->has_data)
+	{
+	  bgp_show_num (&show, "serial", r->serial);
+	  bgp_show_str (&show, "updated", "%U", format_bgp_duration, now - r->data_at);
+	}
+      else
+	{
+	  bgp_show_str (&show, "serial", "-");
+	  bgp_show_str (&show, "updated", "-");
+	}
+      bgp_show_num (&show, "vrps", vec_len (r->vrps));
+      bgp_show_num (&show, "refresh", r->refresh);
+      bgp_show_num (&show, "retry", r->retry);
+      bgp_show_num (&show, "expire", r->expire);
+      bgp_show_str (&show, "last_error", "%v", cl->last_error);
+      bgp_show_row_end (&show);
+    }
+  return bgp_show_emit (vm, &show);
+}
+
+VLIB_CLI_COMMAND (show_bgp_rpki_caches_command, static) = {
+  .path = "show bgp rpki caches",
+  .short_help = "Show the RTR caches",
+  .handler = show_bgp_rpki_caches_command_fn,
+  .is_structured = 1,
+};
+
+static const cli_column_t bgp_rpki_roa_columns[] = {
+  { "prefix", "Prefix" },
+  { "max_length", "Max Length" },
+  { "origin_as", "Origin AS" },
+  {},
+};
+
+static clib_error_t *
+show_bgp_rpki_roas_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  bgp_show_t show;
+  bgp_vrp_t *v;
+
+  bgp_show_init (&show, ctx, bgp_rpki_roa_columns);
+  vec_foreach (v, bgp_main.rpki.vrps)
+    {
+      bgp_show_row (&show);
+      bgp_show_str (&show, "prefix", "%U/%u", format_ip46_address, &v->addr,
+		    v->is_ip6 ? IP46_TYPE_IP6 : IP46_TYPE_IP4, v->len);
+      bgp_show_num (&show, "max_length", v->max_len);
+      bgp_show_num (&show, "origin_as", v->asn);
+      bgp_show_row_end (&show);
+    }
+  return bgp_show_emit (vm, &show);
+}
+
+VLIB_CLI_COMMAND (show_bgp_rpki_roas_command, static) = {
+  .path = "show bgp rpki roas",
+  .short_help = "Show the VRPs of the caches and the static ones",
+  .handler = show_bgp_rpki_roas_command_fn,
+  .is_structured = 1,
+};
+
+static clib_error_t *
+show_bgp_rpki_validate_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  ip46_address_t addr;
+  ip_prefix_t pfx;
+
+  bgp_cli_prefix (cli_get (ctx, "prefix"), &pfx);
+  ip_prefix_normalize (&pfx);
+  ip_address_to_46 (&pfx.addr, &addr);
+  vlib_cli_output (vm, "%U", format_bgp_rpki_state,
+		   bgp_rpki_validate (&addr, ip_prefix_version (&pfx) == AF_IP6, pfx.len,
+				      cli_u64 (ctx, "origin-as", 0)));
+  return 0;
+}
+
+VLIB_CLI_COMMAND (show_bgp_rpki_validate_command, static) = {
+  .path = "show bgp rpki validate",
+  .short_help = "Show the state of a route: valid, invalid or not-found",
+  .args = CLI_ARGS (CLI_VALUE ("prefix", cli_type_ip_prefix),
+		    CLI_KEYWORD ("origin-as", cli_type_u32)),
+  .handler = show_bgp_rpki_validate_command_fn,
 };

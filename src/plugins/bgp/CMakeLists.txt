@@ -3,11 +3,14 @@
 
 add_vpp_plugin(bgp
   SOURCES
+  aggregate.c
   attr.c
   bfd.c
   bgp.c
   cli.c
+  client.c
   config.c
+  damp.c
   evpn.c
   evpn_es.c
   evpn_ip.c
@@ -20,6 +23,8 @@ add_vpp_plugin(bgp
   policy.c
   redist.c
   rib.c
+  rpki.c
   session.c
   update.c
+  vrf_import.c
 )

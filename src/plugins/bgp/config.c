@@ -39,6 +39,7 @@ typedef struct
 {
   u8 *name;
   u32 asn, maximum_paths, restart_time, stale_time, confed_id;
+  u8 multipath_any_as;
   ip_address_t router_id, cluster_id;
   u32 *confed_peers;
 } bgp_config_vrf_t;
@@ -50,6 +51,10 @@ typedef struct
   u8 *community, **add_communities;
   u8 *ext_community, **add_ext_communities;
   u8 *large_community, **add_large_communities;
+  u8 **delete_communities, **delete_ext_communities, **delete_large_communities;
+  u8 delete_all_communities;
+  u8 *as_path_regex, *next_hop;
+  u32 rpki;
 } bgp_config_term_t;
 
 typedef struct
@@ -103,10 +108,46 @@ typedef struct
 
 typedef struct
 {
+  u8 *vrf;
+  u8 **import_rts, **export_rts;
+} bgp_config_route_targets_t;
+
+typedef struct
+{
+  u8 enable;
+  u32 half_life, reuse, suppress, max_suppress;
+} bgp_config_dampening_t;
+
+typedef struct
+{
+  ip_address_t address, local_address;
+  u8 *vrf;
+  u32 port, refresh, retry, expire;
+} bgp_config_rpki_cache_t;
+
+typedef struct
+{
+  ip_prefix_t prefix;
+  u32 origin_as, max_length;
+} bgp_config_rpki_roa_t;
+
+typedef struct
+{
+  bgp_config_rpki_cache_t *caches;
+  bgp_config_rpki_roa_t *roas;
+  u8 reject_invalid;
+} bgp_config_rpki_t;
+
+typedef struct
+{
   u32 asn, maximum_paths, restart_time, stale_time, confed_id;
+  u8 multipath_any_as;
   ip_address_t router_id, cluster_id;
   u32 *confed_peers;
   bgp_config_limits_t limits;
+  bgp_config_route_targets_t *route_targets;
+  bgp_config_dampening_t dampening;
+  bgp_config_rpki_t rpki;
   bgp_config_evpn_vni_t *evpn_vnis;
   bgp_config_evpn_segment_t *evpn_segments;
   bgp_config_evpn_rt_set_t *evpn_rt_sets;
@@ -284,6 +325,13 @@ static clib_config_field_t bgp_config_listen_range_fields[] = CLIB_CONFIG_FIELDS
   CLIB_CONFIG_VALUE ("limit", bgp_config_listen_range_t, limit, clib_config_type_uint, .min = 1,
 		     .def = CLIB_STRINGIFY (BGP_DEFAULT_LISTEN_LIMIT), .help = "maximum of peers"));
 
+static clib_config_choice_t bgp_config_rpki_states[] = {
+#define _(f, s) { s, BGP_RPKI_##f },
+  foreach_bgp_rpki_state
+#undef _
+  {},
+};
+
 static clib_config_choice_t bgp_config_actions[] = {
   { "accept", 0 },
   { "reject", 1 },
@@ -302,6 +350,12 @@ static clib_config_field_t bgp_config_term_fields[] = CLIB_CONFIG_FIELDS (
 		     .help = "the route has the community, ASN:value or a well-known one"),
   CLIB_CONFIG_VALUE ("as-path-contains", bgp_config_term_t, as_path_contains, clib_config_type_uint,
 		     .min = 1, .help = "the AS path of the route has the ASN"),
+  CLIB_CONFIG_VALUE ("as-path-regex", bgp_config_term_t, as_path_regex, clib_config_type_string,
+		     .help = "POSIX extended regular expression which the AS path matches, as "
+			     "\"65001 65002\", _ is the begin or the end of an ASN"),
+  CLIB_CONFIG_VALUE ("rpki", bgp_config_term_t, rpki, clib_config_type_enum,
+		     .choices = bgp_config_rpki_states, .absent_is_ones = 1,
+		     .help = "RPKI state of the route, RFC 6811"),
   CLIB_CONFIG_VALUE ("action", bgp_config_term_t, action, clib_config_type_enum,
 		     .choices = bgp_config_actions, .def = "accept"),
   CLIB_CONFIG_VALUE ("local-pref", bgp_config_term_t, local_pref, clib_config_type_uint,
@@ -319,7 +373,18 @@ static clib_config_field_t bgp_config_term_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("large-community", bgp_config_term_t, large_community, clib_config_type_string,
 		     .help = "the route has the large community, <asn>:<n>:<n>"),
   CLIB_CONFIG_LIST ("add-large-communities", bgp_config_term_t, add_large_communities, u8 *,
-		    clib_config_type_string));
+		    clib_config_type_string),
+  CLIB_CONFIG_VALUE ("delete-all-communities", bgp_config_term_t, delete_all_communities,
+		     clib_config_type_bool, .help = "before others are added"),
+  CLIB_CONFIG_LIST ("delete-communities", bgp_config_term_t, delete_communities, u8 *,
+		    clib_config_type_string),
+  CLIB_CONFIG_LIST ("delete-ext-communities", bgp_config_term_t, delete_ext_communities, u8 *,
+		    clib_config_type_string),
+  CLIB_CONFIG_LIST ("delete-large-communities", bgp_config_term_t, delete_large_communities, u8 *,
+		    clib_config_type_string),
+  CLIB_CONFIG_VALUE ("next-hop", bgp_config_term_t, next_hop, clib_config_type_string,
+		     .help = "of an IPv4 or IPv6 route: an address, peer-address of a received "
+			     "route, self or unchanged of an advertised one"));
 
 static clib_config_field_t bgp_config_policy_fields[] =
   CLIB_CONFIG_FIELDS (CLIB_CONFIG_LIST_OF_SECTIONS (
@@ -351,6 +416,8 @@ static clib_config_field_t bgp_config_vrf_fields[] = CLIB_CONFIG_FIELDS (
 		     .required = 1, .help = "IPv4 address"),
   CLIB_CONFIG_VALUE ("maximum-paths", bgp_config_vrf_t, maximum_paths, clib_config_type_uint,
 		     .min = 1, .max = 64, .def = "1", .help = "paths of a route in the FIB, ECMP"),
+  CLIB_CONFIG_VALUE ("multipath-any-as", bgp_config_vrf_t, multipath_any_as, clib_config_type_bool,
+		     .help = "the eBGP paths which are used together may come from different ASes"),
   CLIB_CONFIG_VALUE ("cluster-id", bgp_config_vrf_t, cluster_id, vnet_config_type_ip_address,
 		     .help = "IPv4 address, of route reflection, the router ID if absent"),
   BGP_CONFIG_GR_TIMES (bgp_config_vrf_t), BGP_CONFIG_CONFED (bgp_config_vrf_t));
@@ -465,6 +532,67 @@ static clib_config_field_t bgp_config_limits_fields[] = CLIB_CONFIG_FIELDS (
 		     .help = "MB of the main heap which stay free, 64 or an eighth of a small heap "
 			     "if absent"));
 
+static clib_config_field_t bgp_config_route_targets_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("vrf", bgp_config_route_targets_t, vrf, clib_config_type_string,
+		     .help = "name of the VRF of the router section, the default VRF if absent"),
+  CLIB_CONFIG_LIST ("import", bgp_config_route_targets_t, import_rts, u8 *, clib_config_type_string,
+		    .help = "of the routes of the other VRFs which the VRF has as well, "
+			    "rt:<asn|ipv4>:<n>, or rt:*:<n> of any AS"),
+  CLIB_CONFIG_LIST ("export", bgp_config_route_targets_t, export_rts, u8 *, clib_config_type_string,
+		    .help = "of the routes of the VRF for the others, not of the default VRF, "
+			    "whose routes have the ones they were received with"));
+
+static clib_config_field_t bgp_config_dampening_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("enable", bgp_config_dampening_t, enable, clib_config_type_bool),
+  CLIB_CONFIG_VALUE ("half-life", bgp_config_dampening_t, half_life, clib_config_type_uint,
+		     .min = 1, .max = 86400, .def = CLIB_STRINGIFY (BGP_DAMP_HALF_LIFE),
+		     .help = "of the penalty, seconds"),
+  CLIB_CONFIG_VALUE ("reuse", bgp_config_dampening_t, reuse, clib_config_type_uint, .min = 1,
+		     .max = 1000000, .def = CLIB_STRINGIFY (BGP_DAMP_REUSE),
+		     .help = "penalty below which a route is used again"),
+  CLIB_CONFIG_VALUE ("suppress", bgp_config_dampening_t, suppress, clib_config_type_uint, .min = 1,
+		     .max = 1000000, .def = CLIB_STRINGIFY (BGP_DAMP_SUPPRESS),
+		     .help = "penalty from which on a route is not used"),
+  CLIB_CONFIG_VALUE ("max-suppress", bgp_config_dampening_t, max_suppress, clib_config_type_uint,
+		     .min = 1, .max = 864000,
+		     .help = "seconds a route is not used at most, four half-lives if absent"));
+
+static clib_config_field_t bgp_config_rpki_cache_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("address", bgp_config_rpki_cache_t, address, vnet_config_type_ip_address,
+		     .required = 1),
+  CLIB_CONFIG_VALUE ("port", bgp_config_rpki_cache_t, port, clib_config_type_uint, .min = 1,
+		     .max = 65535, .def = CLIB_STRINGIFY (BGP_RPKI_PORT)),
+  CLIB_CONFIG_VALUE ("vrf", bgp_config_rpki_cache_t, vrf, clib_config_type_string,
+		     .help = "name of the VRF of the router section, the default VRF if absent"),
+  CLIB_CONFIG_VALUE ("local-address", bgp_config_rpki_cache_t, local_address,
+		     vnet_config_type_ip_address,
+		     .help = "source of the connection, chosen by the route if absent"),
+  CLIB_CONFIG_VALUE ("refresh", bgp_config_rpki_cache_t, refresh, clib_config_type_uint, .min = 1,
+		     .max = 86400, .def = CLIB_STRINGIFY (BGP_RPKI_REFRESH),
+		     .help = "seconds between queries, until the cache sends its own"),
+  CLIB_CONFIG_VALUE ("retry", bgp_config_rpki_cache_t, retry, clib_config_type_uint, .min = 1,
+		     .max = 7200, .def = CLIB_STRINGIFY (BGP_RPKI_RETRY)),
+  CLIB_CONFIG_VALUE ("expire", bgp_config_rpki_cache_t, expire, clib_config_type_uint, .min = 600,
+		     .max = 172800, .def = CLIB_STRINGIFY (BGP_RPKI_EXPIRE),
+		     .help = "seconds the VRPs are used without an answer"));
+
+static clib_config_field_t bgp_config_rpki_roa_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("prefix", bgp_config_rpki_roa_t, prefix, vnet_config_type_ip_prefix,
+		     .required = 1),
+  CLIB_CONFIG_VALUE ("origin-as", bgp_config_rpki_roa_t, origin_as, clib_config_type_uint,
+		     .required = 1),
+  CLIB_CONFIG_VALUE ("max-length", bgp_config_rpki_roa_t, max_length, clib_config_type_uint,
+		     .max = 128, .help = "the length of the prefix if absent"));
+
+static clib_config_field_t bgp_config_rpki_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_LIST_OF_SECTIONS ("caches", bgp_config_rpki_t, caches, bgp_config_rpki_cache_t,
+				bgp_config_rpki_cache_fields, .help = "RTR caches, RFC 8210"),
+  CLIB_CONFIG_LIST_OF_SECTIONS ("roas", bgp_config_rpki_t, roas, bgp_config_rpki_roa_t,
+				bgp_config_rpki_roa_fields,
+				.help = "VRPs besides those of the caches"),
+  CLIB_CONFIG_VALUE ("reject-invalid", bgp_config_rpki_t, reject_invalid, clib_config_type_bool,
+		     .help = "do not use invalid routes, whatever the policies are"));
+
 static clib_config_field_t bgp_config_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("asn", bgp_config_t, asn, clib_config_type_uint, .required = 1, .min = 1,
 		     .help = "autonomous system number, 4 octets"),
@@ -472,6 +600,8 @@ static clib_config_field_t bgp_config_fields[] = CLIB_CONFIG_FIELDS (
 		     .required = 1, .help = "BGP identifier, an IPv4 address"),
   CLIB_CONFIG_VALUE ("maximum-paths", bgp_config_t, maximum_paths, clib_config_type_uint, .min = 1,
 		     .max = 64, .def = "1", .help = "paths of a route in the FIB, ECMP"),
+  CLIB_CONFIG_VALUE ("multipath-any-as", bgp_config_t, multipath_any_as, clib_config_type_bool,
+		     .help = "the eBGP paths which are used together may come from different ASes"),
   CLIB_CONFIG_VALUE ("cluster-id", bgp_config_t, cluster_id, vnet_config_type_ip_address,
 		     .help = "IPv4 address, of route reflection, the router ID if absent"),
   BGP_CONFIG_GR_TIMES (bgp_config_t), BGP_CONFIG_CONFED (bgp_config_t),
@@ -481,6 +611,13 @@ static clib_config_field_t bgp_config_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_SECTION ("limits", bgp_config_t, limits, bgp_config_limits_fields,
 		       .help = "of the routes of all peers, new ones are refused above them, 0 "
 			       "for no limit"),
+  CLIB_CONFIG_LIST_OF_SECTIONS ("route-targets", bgp_config_t, route_targets,
+				bgp_config_route_targets_t, bgp_config_route_targets_fields,
+				.help = "VRFs which have IPv4 and IPv6 routes of others"),
+  CLIB_CONFIG_SECTION ("dampening", bgp_config_t, dampening, bgp_config_dampening_fields,
+		       .help = "of the routes of eBGP peers which flap, RFC 2439"),
+  CLIB_CONFIG_SECTION ("rpki", bgp_config_t, rpki, bgp_config_rpki_fields,
+		       .help = "origin validation, RFC 6811"),
   CLIB_CONFIG_LIST_OF_SECTIONS ("evpn-vnis", bgp_config_t, evpn_vnis, bgp_config_evpn_vni_t,
 				bgp_config_evpn_vni_fields,
 				.help = "VXLAN VNIs whose MAC addresses are in EVPN, RFC 8365"),
@@ -791,6 +928,40 @@ bgp_config_policy_add (bgp_config_policy_t *p)
 	    vec_add1 (t.add_large_communities, c);
 	}
 
+      t.delete_all_communities = ct->delete_all_communities;
+      vec_foreach (s, ct->delete_communities)
+	{
+	  u32 c;
+
+	  if (err == 0 && (err = bgp_community_parse (*s, &c)) == 0)
+	    vec_add1 (t.delete_communities, c);
+	}
+
+      vec_foreach (s, ct->delete_ext_communities)
+	{
+	  u64 c;
+
+	  if (err == 0 && (err = bgp_ext_community_parse (*s, &c)) == 0)
+	    vec_add1 (t.delete_ext_communities, c);
+	}
+
+      vec_foreach (s, ct->delete_large_communities)
+	{
+	  bgp_large_community_t c;
+
+	  if (err == 0 && (err = bgp_large_community_parse (*s, &c)) == 0)
+	    vec_add1 (t.delete_large_communities, c);
+	}
+
+      if (err == 0 && ct->next_hop)
+	err = bgp_policy_next_hop_parse (ct->next_hop, &t);
+      t.as_path_regex = vec_dup (ct->as_path_regex);
+      if (ct->rpki != ~0)
+	{
+	  t.has_rpki = 1;
+	  t.rpki = ct->rpki;
+	}
+
       if (err)
 	bgp_policy_term_free (&t);
       else
@@ -826,12 +997,60 @@ bgp_config_limits_set (bgp_config_limits_t *l)
 }
 
 static clib_error_t *
+bgp_config_route_targets_set (bgp_config_route_targets_t *t)
+{
+  u32 table_id = bgp_config_table_id (t->vrf);
+  u64 *import_rts = 0, *export_rts = 0;
+  clib_error_t *err = 0;
+  u8 **s;
+
+  if (table_id == ~0)
+    return clib_error_return (0, "VRF %v is not in the router section", t->vrf);
+  vec_foreach (s, t->import_rts)
+    if (err == 0)
+      err = bgp_evpn_rt_parse (*s, &import_rts, 1);
+  vec_foreach (s, t->export_rts)
+    if (err == 0)
+      err = bgp_evpn_rt_parse (*s, &export_rts, 0);
+  if (err == 0)
+    err = bgp_vrf_rts_set (table_id, import_rts, export_rts);
+  vec_free (import_rts);
+  vec_free (export_rts);
+  return err;
+}
+
+static clib_error_t *
+bgp_config_rpki_set (bgp_config_rpki_t *r)
+{
+  bgp_config_rpki_cache_t *c;
+  bgp_config_rpki_roa_t *roa;
+  clib_error_t *err;
+
+  vec_foreach (c, r->caches)
+    {
+      u32 table_id = bgp_config_table_id (c->vrf);
+
+      if (table_id == ~0)
+	return clib_error_return (0, "VRF %v is not in the router section", c->vrf);
+      err = bgp_rpki_cache_set (table_id, &c->address, c->port, &c->local_address, c->refresh,
+				c->retry, c->expire);
+      if (err)
+	return err;
+    }
+  vec_foreach (roa, r->roas)
+    if ((err = bgp_rpki_roa_set (&roa->prefix, roa->max_length, roa->origin_as, 1)))
+      return err;
+  return bgp_rpki_reject_invalid_set (r->reject_invalid);
+}
+
+static clib_error_t *
 bgp_config_late (vlib_main_t *vm, void *data)
 {
   bgp_config_t *c = data;
   bgp_config_policy_t *p;
   bgp_config_neighbor_t *n;
   bgp_config_listen_range_t *lr;
+  bgp_config_route_targets_t *rt;
   bgp_config_evpn_vni_t *ev;
   bgp_config_evpn_segment_t *es;
   bgp_config_evpn_rt_set_t *rs;
@@ -840,6 +1059,7 @@ bgp_config_late (vlib_main_t *vm, void *data)
   bgp_speaker_config_t sc = {
     .asn = c->asn,
     .maximum_paths = c->maximum_paths,
+    .multipath_any_as = c->multipath_any_as,
     .restart_time = c->restart_time,
     .stale_time = c->stale_time,
   };
@@ -867,6 +1087,7 @@ bgp_config_late (vlib_main_t *vm, void *data)
       sc = (bgp_speaker_config_t) {
 	.asn = v->asn,
 	.maximum_paths = v->maximum_paths,
+	.multipath_any_as = v->multipath_any_as,
 	.restart_time = v->restart_time,
 	.stale_time = v->stale_time,
       };
@@ -882,6 +1103,21 @@ bgp_config_late (vlib_main_t *vm, void *data)
     }
 
   err = bgp_config_limits_set (&c->limits);
+  if (err)
+    return err;
+
+  err = bgp_damp_set (&(bgp_damp_config_t) {
+    .is_enabled = c->dampening.enable,
+    .half_life = c->dampening.half_life,
+    .reuse = c->dampening.reuse,
+    .suppress = c->dampening.suppress,
+    .max_suppress = c->dampening.max_suppress,
+  });
+  if (err == 0)
+    err = bgp_config_rpki_set (&c->rpki);
+  vec_foreach (rt, c->route_targets)
+    if (err == 0)
+      err = bgp_config_route_targets_set (rt);
   if (err)
     return err;
 
@@ -1002,9 +1238,22 @@ typedef struct
 
 typedef struct
 {
+  ip_prefix_t prefix;
+  u8 summary_only;
+} bgp_config_aggregate_t;
+
+typedef struct
+{
   ip_prefix_t *networks;
+  bgp_config_aggregate_t *aggregates;
   bgp_config_redistribute_t *redistribute;
 } bgp_config_af_t;
+
+static clib_config_field_t bgp_config_aggregate_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("prefix", bgp_config_aggregate_t, prefix, vnet_config_type_ip_prefix,
+		     .required = 1),
+  CLIB_CONFIG_VALUE ("summary-only", bgp_config_aggregate_t, summary_only, clib_config_type_bool,
+		     .help = "the routes in it are not advertised"));
 
 static clib_config_field_t bgp_config_redistribute_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("med", bgp_config_redistribute_t, med, clib_config_type_uint,
@@ -1013,6 +1262,10 @@ static clib_config_field_t bgp_config_redistribute_fields[] = CLIB_CONFIG_FIELDS
 static clib_config_field_t bgp_config_af_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_LIST ("networks", bgp_config_af_t, networks, ip_prefix_t, vnet_config_type_ip_prefix,
 		    .help = "networks whose routes are originated"),
+  CLIB_CONFIG_LIST_OF_SECTIONS ("aggregates", bgp_config_af_t, aggregates, bgp_config_aggregate_t,
+				bgp_config_aggregate_fields,
+				.help = "networks which are originated while there is a route in "
+					"them"),
   CLIB_CONFIG_MAP ("redistribute", bgp_config_af_t, redistribute, bgp_config_redistribute_t, source,
 		   clib_config_type_enum, bgp_config_redistribute_fields,
 		   .choices = bgp_config_redistribute_sources,
@@ -1024,6 +1277,7 @@ bgp_config_af_apply (vlib_main_t *vm, u32 table_id, void *data, ip_address_famil
 {
   bgp_config_af_t *c = data;
   bgp_config_redistribute_t *r;
+  bgp_config_aggregate_t *g;
   clib_error_t *err;
   ip_prefix_t *p;
 
@@ -1033,6 +1287,15 @@ bgp_config_af_apply (vlib_main_t *vm, u32 table_id, void *data, ip_address_famil
 
   vec_foreach (p, c->networks)
     bgp_network_add (table_id, p);
+
+  vec_foreach (g, c->aggregates)
+    {
+      if (ip_prefix_version (&g->prefix) != af)
+	return clib_error_return (0, "aggregate %U is not of the family", format_ip_prefix,
+				  &g->prefix);
+      if ((err = bgp_aggregate_set (table_id, &g->prefix, g->summary_only)))
+	return err;
+    }
 
   vec_foreach (r, c->redistribute)
     {

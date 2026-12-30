@@ -495,7 +495,7 @@ bgp_session_connect_rpc (void *arg)
 
 /* connects run on the thread of the connects of the session layer */
 void
-bgp_session_connect (bgp_peer_t *p, bgp_conn_t *c)
+bgp_session_connect (bgp_conn_t *c, bgp_endpoint_t *ep)
 {
   bgp_main_t *bm = &bgp_main;
   bgp_session_connect_args_t *ca;
@@ -508,7 +508,7 @@ bgp_session_connect (bgp_peer_t *p, bgp_conn_t *c)
   c->connect_id = bm->last_connect_id;
   hash_set (bm->conn_by_connect_id, c->connect_id, c - bm->conns);
 
-  if (bgp_session_keys_add (p->cfg.keys, &indices))
+  if (bgp_session_keys_add (ep->keys, &indices))
     {
       bgp_session_evt_t e = {
 	.type = BGP_SESSION_EVT_CONNECT_FAILED,
@@ -528,25 +528,24 @@ bgp_session_connect (bgp_peer_t *p, bgp_conn_t *c)
     .api_context = c->connect_id,
   };
 
-  a->sep_ext.is_ip4 = ip_addr_version (&p->cfg.addr) == AF_IP4;
-  ip_address_to_46 (&p->cfg.addr, &a->sep_ext.ip);
-  if (!ip_address_is_zero (&p->cfg.local_addr))
+  a->sep_ext.is_ip4 = ip_addr_version (&ep->addr) == AF_IP4;
+  ip_address_to_46 (&ep->addr, &a->sep_ext.ip);
+  if (!ip_address_is_zero (&ep->local_addr))
     {
       a->sep_ext.peer.is_ip4 = a->sep_ext.is_ip4;
-      ip_address_to_46 (&p->cfg.local_addr, &a->sep_ext.peer.ip);
+      ip_address_to_46 (&ep->local_addr, &a->sep_ext.peer.ip);
     }
   /* to a link-local peer from the link-local address of its interface */
-  else if (p->cfg.sw_if_index != ~0 && ip6_get_link_local_address (p->cfg.sw_if_index))
-    a->sep_ext.peer.ip.ip6 = *ip6_get_link_local_address (p->cfg.sw_if_index);
-  if (p->cfg.sw_if_index != ~0)
-    a->sep_ext.peer.sw_if_index = p->cfg.sw_if_index;
-  a->sep_ext.fib_index = p->fib_index;
+  else if (ep->sw_if_index != ~0 && ip6_get_link_local_address (ep->sw_if_index))
+    a->sep_ext.peer.ip.ip6 = *ip6_get_link_local_address (ep->sw_if_index);
+  if (ep->sw_if_index != ~0)
+    a->sep_ext.peer.sw_if_index = ep->sw_if_index;
+  a->sep_ext.fib_index = ep->fib_index;
   a->sep_ext.transport_proto = TRANSPORT_PROTO_TCP;
-  a->sep_ext.port = clib_host_to_net_u16 (BGP_PORT);
+  a->sep_ext.port = clib_host_to_net_u16 (ep->port);
   /* network control, as the other implementations send BGP */
   a->sep_ext.dscp = IP_DSCP_CS6;
-  bgp_session_add_tcp_ao_cfg (&a->sep_ext, p->cfg.ttl_security ? 256 - p->cfg.ttl_security : 0,
-			      indices);
+  bgp_session_add_tcp_ao_cfg (&a->sep_ext, ep->ttl_security ? 256 - ep->ttl_security : 0, indices);
 
   session_send_rpc_evt_to_thread (transport_cl_thread (), bgp_session_connect_rpc, ca);
 }
@@ -890,6 +889,7 @@ bgp_session_evt_run (bgp_session_evt_t *e)
 
       pool_get_zero (bm->conns, c);
       c->peer_index = p - bm->peers;
+      c->client_index = ~0;
       c->sh = SESSION_INVALID_HANDLE;
       c->group_index = ~0;
       bgp_session_conn_add (e, c);
@@ -915,7 +915,10 @@ bgp_session_evt_run (bgp_session_evt_t *e)
 	}
       bgp_session_connect_done (c);
       bgp_session_conn_add (e, c);
-      bgp_conn_connected (c);
+      if (c->client_index != ~0)
+	bgp_client_connected (c);
+      else
+	bgp_conn_connected (c);
       break;
 
     case BGP_SESSION_EVT_CONNECT_FAILED:
@@ -923,14 +926,20 @@ bgp_session_evt_run (bgp_session_evt_t *e)
       if (c)
 	{
 	  bgp_session_connect_done (c);
-	  bgp_conn_connect_failed (c);
+	  if (c->client_index != ~0)
+	    bgp_client_closed (c, "it does not take the connection");
+	  else
+	    bgp_conn_connect_failed (c);
 	}
       break;
 
     case BGP_SESSION_EVT_CLOSED:
       h = hash_get (bm->conn_by_handle, e->sh);
-      if (h)
-	bgp_conn_closed (bgp_conn_get (h[0]));
+      c = h ? bgp_conn_get (h[0]) : 0;
+      if (c && c->client_index != ~0)
+	bgp_client_closed (c, "it closed the connection");
+      else if (c)
+	bgp_conn_closed (c);
       break;
     }
 }
@@ -976,7 +985,10 @@ bgp_session_events_run (void)
       if (c->in_rx_queue == 0)
 	continue;
       c->in_rx_queue = 0;
-      bgp_conn_input (c);
+      if (c->client_index != ~0)
+	bgp_client_input (c);
+      else
+	bgp_conn_input (c);
     }
   vec_free (q);
 }

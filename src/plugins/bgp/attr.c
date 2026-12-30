@@ -180,6 +180,24 @@ bgp_as_path_first (u8 *as_path)
   return 0;
 }
 
+/* the AS which originated the route, 0 if it is in an AS_SET, ~0 if the path
+   has no AS outside the confederation, RFC 6811 section 2 */
+u32
+bgp_as_path_origin (u8 *as_path)
+{
+  u32 origin = ~0;
+
+  foreach_bgp_as_path_segment (seg, as_path)
+  {
+    if (bgp_as_path_seg_is_confed (seg) || seg[1] == 0)
+      continue;
+    origin =
+      seg[0] == BGP_AS_SEQUENCE ? clib_net_to_host_u32 (*(u32u *) (seg + 2 + 4 * (seg[1] - 1))) : 0;
+  }
+
+  return origin;
+}
+
 /* the member AS of the confederation which sent the route, 0 if the path
    does not begin with one */
 u32
