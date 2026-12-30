@@ -8,18 +8,17 @@
 #include <wireguard/wireguard_timer.h>
 
 static u32
-get_random_u32_max (u32 max)
+get_random_u32_max_opt (u32 max, f64 time)
 {
-  vlib_main_t *vm = vlib_get_main ();
-  u32 seed = (u32) (vlib_time_now (vm) * 1e6);
+  /* via u64 to keep the low bits, f64 to u32 saturates on Arm */
+  u32 seed = (u32) (u64) (time * 1e6);
   return random_u32 (&seed) % max;
 }
 
 static u32
-get_random_u32_max_opt (u32 max, f64 time)
+get_random_u32_max (u32 max)
 {
-  u32 seed = (u32) (time * 1e6);
-  return random_u32 (&seed) % max;
+  return get_random_u32_max_opt (max, vlib_time_now (vlib_get_main ()));
 }
 
 static void
