@@ -465,6 +465,17 @@ bgp_evpn_mac_install (bgp_evpn_vni_t *v, bgp_evpn_mac_t *m)
   l2fib_add_entry (m->mac, v->bd_index, sw_if_index, flags);
 }
 
+/* the VNI in the route, 0 if it has none */
+u32
+bgp_evpn_route_vni (bgp_prefix_t *pfx, bgp_attr_t *a)
+{
+  if (pfx->af != BGP_AF_L2VPN_EVPN)
+    return 0;
+  if (pfx->route_type == BGP_EVPN_ROUTE_IMET)
+    return vec_len (a->pmsi) >= 5 ? bgp_evpn_get_label (a->pmsi + 2) : 0;
+  return a->evpn && a->evpn->n_labels ? a->evpn->labels[0] : 0;
+}
+
 /* the tunnels */
 
 static void
@@ -502,6 +513,16 @@ bgp_evpn_tunnel_create (bgp_evpn_vni_t *v, bgp_evpn_tunnel_t *t)
   vnet_vxlan_add_del_tunnel_args_t a;
   bgp_evpn_mac_t *m;
   int rv = VNET_API_ERROR_NO_SUCH_FIB;
+  char *reason;
+
+  if (!bgp_limits_tunnel_admit (clib_bitmap_count_set_bits (em->tunnel_sw_if_indices), &reason))
+    {
+      if (!t->warned)
+	bgp_log_warn ("VNI %u: no tunnel to %U, %s", v->cfg.vni, format_ip46_address, &t->addr,
+		      IP46_TYPE_ANY, reason);
+      t->warned = 1;
+      return;
+    }
 
   if (fib_index != ~0)
     {
