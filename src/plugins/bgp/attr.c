@@ -15,6 +15,8 @@ bgp_attr_free (bgp_attr_t *a)
   vec_free (a->ext_communities);
   vec_free (a->large_communities);
   vec_free (a->cluster_list);
+  vec_free (a->pmsi);
+  vec_free (a->evpn);
   vec_free (a->unknown);
   vec_free (a->key);
 }
@@ -24,7 +26,8 @@ bgp_attr_key (bgp_attr_t *a)
 {
   u32 n_as_path = vec_len (a->as_path), n_communities = vec_len (a->communities);
   u32 n_cluster_list = vec_len (a->cluster_list), n_ext = vec_len (a->ext_communities);
-  u32 n_large = vec_len (a->large_communities);
+  u32 n_large = vec_len (a->large_communities), n_pmsi = vec_len (a->pmsi);
+  u32 n_evpn = vec_len (a->evpn);
   u8 flags = a->has_med | a->has_local_pref << 1 | a->atomic_aggregate << 2, *k = 0;
 
   vec_add1 (k, a->origin);
@@ -46,6 +49,10 @@ bgp_attr_key (bgp_attr_t *a)
   vec_add (k, (u8 *) &a->originator_id, sizeof (a->originator_id));
   vec_add (k, (u8 *) &n_cluster_list, sizeof (n_cluster_list));
   vec_add (k, (u8 *) a->cluster_list, n_cluster_list * sizeof (a->cluster_list[0]));
+  vec_add (k, (u8 *) &n_pmsi, sizeof (n_pmsi));
+  vec_append (k, a->pmsi);
+  vec_add (k, (u8 *) &n_evpn, sizeof (n_evpn));
+  vec_add (k, (u8 *) a->evpn, n_evpn * sizeof (a->evpn[0]));
   vec_append (k, a->unknown);
   a->key = k;
 }
@@ -315,6 +322,8 @@ format_bgp_prefix (u8 *s, va_list *args)
 {
   bgp_prefix_t *pfx = va_arg (*args, bgp_prefix_t *);
 
+  if (pfx->af == BGP_AF_L2VPN_EVPN)
+    return format (s, "%U", format_bgp_evpn_prefix, pfx);
   return format (s, "%U/%u", format_ip46_address, &pfx->addr,
 		 pfx->af == BGP_AF_IP4_UNICAST ? IP46_TYPE_IP4 : IP46_TYPE_IP6, pfx->len);
 }

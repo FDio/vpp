@@ -14,6 +14,7 @@
 
 #define BGP_FIB_SOURCE_PRIORITY_EBGP 0x88
 #define BGP_FIB_SOURCE_PRIORITY_IBGP 0x8c
+#define BGP_FIB_SOURCE_PRIORITY_EVPN 0x8d
 
 typedef struct
 {
@@ -241,11 +242,18 @@ bgp_fib_update (bgp_dest_t *d)
     .fp_len = d->pfx.len,
     .fp_addr = d->pfx.addr,
   };
-  u32 fib_index = bgp_fib_table (is_ip4, d->pfx.table_id);
   bgp_path_t *path = 0;
+  u32 fib_index;
   fib_source_t src;
   u8 ebgp = 0;
 
+  if (d->pfx.af == BGP_AF_L2VPN_EVPN)
+    {
+      bgp_evpn_dest_update (d);
+      return;
+    }
+
+  fib_index = bgp_fib_table (is_ip4, d->pfx.table_id);
   if (fib_index == ~0)
     return;
 
@@ -304,4 +312,6 @@ bgp_fib_init (void)
     fib_source_allocate ("bgp-ebgp", BGP_FIB_SOURCE_PRIORITY_EBGP, FIB_SOURCE_BH_API);
   bm->fib_source_ibgp =
     fib_source_allocate ("bgp-ibgp", BGP_FIB_SOURCE_PRIORITY_IBGP, FIB_SOURCE_BH_API);
+  bm->fib_source_evpn =
+    fib_source_allocate ("bgp-evpn", BGP_FIB_SOURCE_PRIORITY_EVPN, FIB_SOURCE_BH_API);
 }

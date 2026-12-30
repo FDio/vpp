@@ -72,7 +72,7 @@ typedef struct
   vnet_main_t *vnet_main;
 } l2fib_main_t;
 
-extern l2fib_main_t l2fib_main;
+__clib_export extern l2fib_main_t l2fib_main;
 
 /*
  * The L2fib key is the mac address and bridge domain ID
@@ -427,10 +427,8 @@ void l2fib_clear_table (void);
 
 void l2fib_table_init (void);
 
-void
-l2fib_add_entry (const u8 * mac,
-		 u32 bd_index,
-		 u32 sw_if_index, l2fib_entry_result_flags_t flags);
+__clib_export void l2fib_add_entry (const u8 *mac, u32 bd_index, u32 sw_if_index,
+				    l2fib_entry_result_flags_t flags);
 
 static inline void
 l2fib_add_filter_entry (const u8 * mac, u32 bd_index)
@@ -440,7 +438,7 @@ l2fib_add_filter_entry (const u8 * mac, u32 bd_index)
 		    L2FIB_ENTRY_RESULT_FLAG_STATIC));
 }
 
-u32 l2fib_del_entry (const u8 * mac, u32 bd_index, u32 sw_if_index);
+__clib_export u32 l2fib_del_entry (const u8 *mac, u32 bd_index, u32 sw_if_index);
 
 void l2fib_start_ager_scan (vlib_main_t * vm);
 

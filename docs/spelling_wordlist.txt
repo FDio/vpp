@@ -295,6 +295,7 @@ dir
 dirN
 disp
 distclean
+distinguisher
 distro
 Distro
 distros
@@ -383,6 +384,7 @@ ethernet
 ethertype
 ethip
 eventfd
+evpn
 evt
 executables
 expander
@@ -789,6 +791,7 @@ multicast
 Multicast
 Multicore
 Multihoming
+multihoming
 multihop
 multipass
 multipath
@@ -1437,6 +1440,8 @@ vmxnet
 Vmxnet
 vnet
 Vnet
+vni
+vnis
 vom
 vpe
 vperf
