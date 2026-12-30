@@ -8,7 +8,7 @@
 #include <vnet/ip/ip.h>
 #include <vnet/session/session.h>
 #include <vnet/session/application.h>
-#include <vppinfra/bihash_24_8.h>
+#include <vppinfra/bihash_48_8.h>
 #include <vnet/fib/fib_node.h>
 #include <vnet/fib/fib_source.h>
 #include <bfd/export.h>
@@ -70,7 +70,8 @@ typedef enum
 /* address families, with their AFI and SAFI */
 #define foreach_bgp_af                                                                             \
   _ (IP4_UNICAST, "ipv4-unicast", BGP_AFI_IP4, BGP_SAFI_UNICAST)                                   \
-  _ (IP6_UNICAST, "ipv6-unicast", BGP_AFI_IP6, BGP_SAFI_UNICAST)
+  _ (IP6_UNICAST, "ipv6-unicast", BGP_AFI_IP6, BGP_SAFI_UNICAST)                                   \
+  _ (L2VPN_EVPN, "l2vpn-evpn", BGP_AFI_L2VPN, BGP_SAFI_EVPN)
 
 typedef enum
 {
@@ -129,6 +130,20 @@ typedef struct
   u32 global, local1, local2;
 } bgp_large_community_t;
 
+/* what a route of EVPN with labels has besides its key, RFC 7432 section 7.2:
+   the Ethernet segment, the labels, which are VNIs with VXLAN, RFC 8365, and
+   the gateway of an IP prefix route, RFC 9136, 0 if none */
+typedef struct
+{
+  u8 esi[10];
+  u8 n_labels;
+  u8 pad;
+  u32 labels[2];
+  ip46_address_t gw;
+} bgp_evpn_attr_t;
+
+STATIC_ASSERT_SIZEOF (bgp_evpn_attr_t, 36);
+
 /* A set of path attributes, the paths which have the same share it */
 typedef struct
 {
@@ -154,6 +169,10 @@ typedef struct
      none, the cluster IDs are in network order */
   ip4_address_t originator_id;
   u32 *cluster_list;
+  /* the value of PMSI_TUNNEL, RFC 6514 */
+  u8 *pmsi;
+  /* one of a route of EVPN with labels, none of the other routes */
+  bgp_evpn_attr_t *evpn;
   /* the optional transitive attributes which are not known, they are passed
      on with the partial flag */
   u8 *unknown;
@@ -195,14 +214,30 @@ STATIC_ASSERT_SIZEOF (bgp_fib_nh_t, 24);
 /* the key of a destination in the RIB */
 typedef struct
 {
+  /* of EVPN the IP address of a MAC/IP route, 0 with the length 0 if it has
+     none, the originating router of an inclusive multicast route or of an
+     Ethernet segment route, or the prefix of an IP prefix route */
   ip46_address_t addr;
   u32 table_id;
   u8 len;
   u8 af;
-  u16 pad;
+  /* of EVPN only, 0 in the other families: the route type, the family of an
+     IP prefix route, the route distinguisher in network order, the Ethernet
+     tag and the MAC address or the Ethernet segment */
+  u8 route_type;
+  u8 is_ip6;
+  u8 rd[8];
+  u32 eth_tag;
+  union
+  {
+    /* the first one, so that an initializer clears all of it */
+    u8 pad[12];
+    u8 mac[6];
+    u8 esi[10];
+  };
 } bgp_prefix_t;
 
-STATIC_ASSERT_SIZEOF (bgp_prefix_t, 24);
+STATIC_ASSERT_SIZEOF (bgp_prefix_t, 48);
 
 /* A prefix of a VRF with the paths which the peers and the speaker have for
    it */
@@ -226,6 +261,9 @@ typedef struct
   /* sorted next hops of the paths in the FIB, the best one and those
      which are equal to it, 0 if only the best one is used */
   bgp_fib_nh_t *multipath;
+  /* of an EVPN route, ~0 if none: the VNI and the VNI of IP routing which
+     imported the best path, and the Ethernet segment it is about */
+  u32 evpn_vni, evpn_l3vni, evpn_segment;
 } bgp_dest_t;
 
 /* A next hop of the paths of a VRF, which the FIB tracks. The paths with
@@ -607,7 +645,7 @@ typedef struct
   bgp_attr_t *attrs;
   uword *attr_by_key;
   bgp_dest_t *dests;
-  clib_bihash_24_8_t dest_by_prefix;
+  clib_bihash_48_8_t dest_by_prefix;
   /* destinations whose best path is chosen again, from dest_queue_next */
   u32 *dest_queue;
   u32 dest_queue_next;
@@ -625,7 +663,7 @@ typedef struct
   /* next hops whose reachability is checked again */
   u32 *nh_queue;
   fib_node_type_t fib_node_type;
-  fib_source_t fib_source_ebgp, fib_source_ibgp;
+  fib_source_t fib_source_ebgp, fib_source_ibgp, fib_source_evpn;
   /* tables with routes of BGP, by fib_proto << 32 | table_id */
   uword *fib_tables;
 
@@ -784,6 +822,7 @@ void bgp_rib_disable (void);
 void bgp_dest_queue (bgp_dest_t *d);
 void bgp_path_fib_nh (bgp_path_t *path, bgp_fib_nh_t *nh);
 void bgp_rib_queue_all (void);
+int bgp_path_cmp_multipath (bgp_path_t *pa, bgp_path_t *pb);
 bgp_network_t *bgp_network_find (bgp_prefix_t *pfx);
 
 /* redist.c */
@@ -792,6 +831,8 @@ clib_error_t *bgp_redistribute_set (u32 table_id, bgp_af_t af, bgp_redistribute_
 void bgp_redist_schedule (void);
 f64 bgp_redist_run (f64 now);
 void bgp_redist_disable (void);
+void bgp_redist_prefixes (u32 table_id, bgp_af_t af, bgp_redistribute_t source,
+			  bgp_prefix_t **prefixes);
 void bgp_network_add (u32 table_id, ip_prefix_t *pfx);
 clib_error_t *bgp_network_del (u32 table_id, ip_prefix_t *pfx);
 
@@ -808,6 +849,22 @@ bgp_nh_is_reachable (u32 nh_index)
 {
   return nh_index == ~0 || pool_elt_at_index (bgp_main.nhs, nh_index)->reachable;
 }
+
+/* evpn.c */
+struct bgp_evpn_vni_config_t_;
+clib_error_t *bgp_evpn_vni_set (struct bgp_evpn_vni_config_t_ *cfg);
+clib_error_t *bgp_evpn_vni_del (u32 table_id, u32 vni);
+void bgp_evpn_restart (void);
+void bgp_evpn_disable (void);
+f64 bgp_evpn_run (f64 now);
+void bgp_evpn_dest_update (bgp_dest_t *d);
+u32 bgp_evpn_mac_mobility (bgp_attr_t *a, u8 *is_static);
+int bgp_evpn_nlri_parse (u8 *p, u32 len, u32 table_id, int add_path, bgp_prefix_t **prefixes,
+			 u32 **path_ids, bgp_evpn_attr_t **attrs);
+u32 bgp_evpn_nlri_len (bgp_prefix_t *pfx, bgp_attr_t *a);
+void bgp_evpn_nlri_put (bgp_prefix_t *pfx, bgp_attr_t *a, u8 *p);
+format_function_t format_bgp_evpn_rd __clib_va_args ("u8 *");
+format_function_t format_bgp_evpn_prefix __clib_va_args ("bgp_prefix_t *");
 
 /* policy.c */
 void bgp_policy_term_free (bgp_policy_term_t *t);

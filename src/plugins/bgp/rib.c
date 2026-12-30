@@ -14,10 +14,10 @@ static bgp_dest_t *
 bgp_dest_find (bgp_prefix_t *pfx)
 {
   bgp_main_t *bm = &bgp_main;
-  clib_bihash_kv_24_8_t kv;
+  clib_bihash_kv_48_8_t kv;
 
   clib_memcpy (kv.key, pfx, sizeof (*pfx));
-  if (clib_bihash_search_inline_24_8 (&bm->dest_by_prefix, &kv))
+  if (clib_bihash_search_inline_48_8 (&bm->dest_by_prefix, &kv))
     return 0;
   return bgp_dest_get (kv.value);
 }
@@ -26,7 +26,7 @@ static bgp_dest_t *
 bgp_dest_find_or_create (bgp_prefix_t *pfx)
 {
   bgp_main_t *bm = &bgp_main;
-  clib_bihash_kv_24_8_t kv;
+  clib_bihash_kv_48_8_t kv;
   bgp_dest_t *d = bgp_dest_find (pfx);
 
   if (d)
@@ -35,10 +35,11 @@ bgp_dest_find_or_create (bgp_prefix_t *pfx)
   pool_get_zero (bm->dests, d);
   d->pfx = *pfx;
   d->best = d->best_peer = d->best_attr = ~0;
+  d->evpn_vni = d->evpn_l3vni = d->evpn_segment = ~0;
 
   clib_memcpy (kv.key, pfx, sizeof (*pfx));
   kv.value = d - bm->dests;
-  clib_bihash_add_del_24_8 (&bm->dest_by_prefix, &kv, 1 /* is_add */);
+  clib_bihash_add_del_48_8 (&bm->dest_by_prefix, &kv, 1 /* is_add */);
   return d;
 }
 
@@ -48,14 +49,14 @@ static void
 bgp_dest_maybe_free (bgp_dest_t *d)
 {
   bgp_main_t *bm = &bgp_main;
-  clib_bihash_kv_24_8_t kv;
+  clib_bihash_kv_48_8_t kv;
 
   if (vec_len (d->paths) || d->n_adj_out || d->n_pending || d->in_queue || d->best_peer != ~0 ||
       d->best_attr != ~0)
     return;
 
   clib_memcpy (kv.key, &d->pfx, sizeof (d->pfx));
-  clib_bihash_add_del_24_8 (&bm->dest_by_prefix, &kv, 0 /* is_add */);
+  clib_bihash_add_del_48_8 (&bm->dest_by_prefix, &kv, 0 /* is_add */);
   vec_free (d->paths);
   pool_put (bm->dests, d);
 }
@@ -176,6 +177,8 @@ bgp_import (bgp_peer_t *p, bgp_prefix_t *pfx, u32 attr_in, u8 *rejected)
   a.ext_communities = vec_dup (in->ext_communities);
   a.large_communities = vec_dup (in->large_communities);
   a.cluster_list = vec_dup (in->cluster_list);
+  a.pmsi = vec_dup (in->pmsi);
+  a.evpn = vec_dup (in->evpn);
   a.unknown = vec_dup (in->unknown);
   bgp_policy_term_apply (t, &a, p->local_as, 0);
   return bgp_attr_intern (&a);
@@ -312,12 +315,26 @@ bgp_path_local_pref (bgp_attr_t *a)
 /* < 0 if path a is better than b, RFC 4271 section 9.1.2.2, up to the
    steps which decide between the paths which are used together, ECMP. A
    network of the speaker comes first after the local preference. */
-static int
+int
 bgp_path_cmp_multipath (bgp_path_t *pa, bgp_path_t *pb)
 {
   bgp_attr_t *a = bgp_attr_get (pa->attr_index), *b = bgp_attr_get (pb->attr_index);
   bgp_peer_t *peer_a, *peer_b;
   u32 x, y;
+
+  /* a MAC address is where it moved to last, or where it is static, before
+     all else, RFC 7432 section 15 */
+  if (a->evpn && b->evpn)
+    {
+      u8 static_a, static_b;
+
+      x = bgp_evpn_mac_mobility (a, &static_a);
+      y = bgp_evpn_mac_mobility (b, &static_b);
+      if (static_a != static_b)
+	return static_a ? -1 : 1;
+      if (x != y)
+	return x > y ? -1 : 1;
+    }
 
   if (bgp_path_local_pref (a) != bgp_path_local_pref (b))
     return bgp_path_local_pref (a) > bgp_path_local_pref (b) ? -1 : 1;
@@ -505,7 +522,7 @@ bgp_dest_best (bgp_dest_t *d)
     {
       best_peer = best->peer_index;
       best_attr = best->attr_index;
-      if (max > 1 && best_peer != ~0)
+      if (max > 1 && best_peer != ~0 && d->pfx.af != BGP_AF_L2VPN_EVPN)
 	multipath = bgp_dest_multipath (d, best, max);
     }
 
@@ -612,6 +629,8 @@ bgp_export (bgp_group_t *g, bgp_dest_t *d, bgp_path_t *path)
   vec_foreach (ec, a->ext_communities)
     if (internal || (*ec >> 56 & BGP_EXT_COMMUNITY_NON_TRANSITIVE) == 0)
       vec_add1 (out.ext_communities, *ec);
+  out.pmsi = vec_dup (a->pmsi);
+  out.evpn = vec_dup (a->evpn);
   out.unknown = vec_dup (a->unknown);
 
   if (internal)
@@ -668,6 +687,13 @@ bgp_export (bgp_group_t *g, bgp_dest_t *d, bgp_path_t *path)
      others, which needs a local address of a family the group takes. Over
      a link-local session it is a global address of the interface with the
      link-local one, RFC 2545 section 3. */
+  /* of an EVPN route it is the end of the tunnel, which stays the same */
+  if (d->pfx.af == BGP_AF_L2VPN_EVPN)
+    {
+      out.next_hop = a->next_hop;
+      return bgp_attr_intern (&out);
+    }
+
   nh_is_ip4 = ip46_address_is_ip4 (&a->next_hop);
   lcl_is_ip4 = ip46_address_is_ip4 (&g->lcl_ip);
   if (from && internal && (nh_is_ip4 ? nh4_ok : nh6_ok) &&
@@ -1333,7 +1359,7 @@ bgp_rib_enable (void)
   bgp_network_t *n;
 
   if (bm->dest_by_prefix.buckets == 0)
-    clib_bihash_init_24_8 (&bm->dest_by_prefix, "bgp rib", 1 << 10, 0);
+    clib_bihash_init_48_8 (&bm->dest_by_prefix, "bgp rib", 1 << 10, 0);
 
   vec_foreach (n, bm->networks)
     bgp_network_originate (n);

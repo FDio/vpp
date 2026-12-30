@@ -171,6 +171,10 @@ bgp_policy_prefix_match (bgp_policy_term_t *t, ip_prefix_t *pp, bgp_prefix_t *pf
   u8 is_ip4 = pfx->af == BGP_AF_IP4_UNICAST, ge = t->ge, le = t->le;
   ip46_address_t addr;
 
+  /* an EVPN route is in no prefix */
+  if (pfx->af == BGP_AF_L2VPN_EVPN)
+    return 0;
+
   if ((ip_prefix_version (pp) == AF_IP4) != is_ip4)
     return 0;
 

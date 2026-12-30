@@ -3,7 +3,7 @@
  */
 
 #include <vnet/fib/fib_config.h>
-#include <bgp/bgp.h>
+#include <bgp/evpn.h>
 
 typedef struct
 {
@@ -48,9 +48,28 @@ typedef struct
 
 typedef struct
 {
+  u32 vni, bridge_domain;
+  u8 *vrf, *rd, **import_rts, **export_rts;
+  ip_address_t local_address;
+  u8 l3;
+  u32 *redistribute;
+  ip_prefix_t *networks;
+} bgp_config_evpn_vni_t;
+
+typedef struct
+{
+  u8 *esi, *interface;
+  u8 single_active;
+  u32 df_algorithm, df_preference;
+} bgp_config_evpn_segment_t;
+
+typedef struct
+{
   u32 asn, maximum_paths, restart_time, stale_time, confed_id;
   ip_address_t router_id, cluster_id;
   u32 *confed_peers;
+  bgp_config_evpn_vni_t *evpn_vnis;
+  bgp_config_evpn_segment_t *evpn_segments;
   bgp_config_vrf_t *vrfs;
   bgp_config_policy_t *policies;
   bgp_config_neighbor_t *neighbors;
@@ -226,6 +245,66 @@ static clib_config_field_t bgp_config_vrf_fields[] = CLIB_CONFIG_FIELDS (
 		     .help = "IPv4 address, of route reflection, the router ID if absent"),
   BGP_CONFIG_GR_TIMES (bgp_config_vrf_t), BGP_CONFIG_CONFED (bgp_config_vrf_t));
 
+static clib_config_choice_t bgp_config_redistribute_sources[] = {
+#define _(f, s) { s, BGP_REDISTRIBUTE_##f },
+  foreach_bgp_redistribute
+#undef _
+  {},
+};
+
+static clib_config_choice_t bgp_config_evpn_df_algs[] = {
+#define _(f, s) { s, BGP_EVPN_DF_##f },
+  foreach_bgp_evpn_df_alg
+#undef _
+  {},
+};
+
+static clib_config_field_t bgp_config_evpn_vni_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("vni", bgp_config_evpn_vni_t, vni, clib_config_type_uint, .required = 1,
+		     .min = 1, .max = BGP_EVPN_MAX_VNI),
+  CLIB_CONFIG_VALUE ("bridge-domain", bgp_config_evpn_vni_t, bridge_domain, clib_config_type_uint,
+		     .required = 1, .min = 1,
+		     .help = "id of the bridge domain, the VNI is used when it exists"),
+  CLIB_CONFIG_VALUE ("vrf", bgp_config_evpn_vni_t, vrf, clib_config_type_string,
+		     .help = "name of the VRF of the peers and of the VXLAN packets, the default "
+			     "VRF if absent"),
+  CLIB_CONFIG_VALUE ("local-address", bgp_config_evpn_vni_t, local_address,
+		     vnet_config_type_ip_address,
+		     .help = "local end of the VXLAN tunnels, the router ID if absent"),
+  CLIB_CONFIG_VALUE ("rd", bgp_config_evpn_vni_t, rd, clib_config_type_string,
+		     .help = "route distinguisher, <asn|ipv4>:<n>, of the router ID and the VNI if "
+			     "absent"),
+  CLIB_CONFIG_LIST ("import-rts", bgp_config_evpn_vni_t, import_rts, u8 *, clib_config_type_string,
+		    .help = "route targets of the imported routes, rt:<asn|ipv4>:<n>, "
+			    "rt:<asn>:<vni> if absent"),
+  CLIB_CONFIG_LIST ("export-rts", bgp_config_evpn_vni_t, export_rts, u8 *, clib_config_type_string,
+		    .help = "route targets of the originated routes, rt:<asn>:<vni> if absent"),
+  CLIB_CONFIG_VALUE ("l3", bgp_config_evpn_vni_t, l3, clib_config_type_bool,
+		     .help = "of IP routing between the VTEPs, the BVI of the bridge domain is in "
+			     "the VRF whose routes are exchanged, RFC 9136"),
+  CLIB_CONFIG_LIST ("redistribute", bgp_config_evpn_vni_t, redistribute, u32, clib_config_type_enum,
+		    .choices = bgp_config_redistribute_sources,
+		    .help = "sources of routes in the FIB of that VRF which are originated"),
+  CLIB_CONFIG_LIST ("networks", bgp_config_evpn_vni_t, networks, ip_prefix_t,
+		    vnet_config_type_ip_prefix,
+		    .help = "networks of that VRF which are originated"));
+
+static clib_config_field_t bgp_config_evpn_segment_fields[] = CLIB_CONFIG_FIELDS (
+  CLIB_CONFIG_VALUE ("esi", bgp_config_evpn_segment_t, esi, clib_config_type_string, .required = 1,
+		     .help = "identifier of the segment, 10 octets, 00:11:..:99"),
+  CLIB_CONFIG_VALUE ("interface", bgp_config_evpn_segment_t, interface, clib_config_type_string,
+		     .required = 1, .help = "in the bridge domain of a VNI"),
+  CLIB_CONFIG_VALUE ("single-active", bgp_config_evpn_segment_t, single_active,
+		     clib_config_type_bool, .help = "the host uses one of the PEs at a time"),
+  CLIB_CONFIG_VALUE ("df-algorithm", bgp_config_evpn_segment_t, df_algorithm, clib_config_type_enum,
+		     .choices = bgp_config_evpn_df_algs, .def = "modulo",
+		     .help = "of the election of the designated forwarder, modulo is used if the "
+			     "PEs do not have the same one"),
+  CLIB_CONFIG_VALUE ("df-preference", bgp_config_evpn_segment_t, df_preference,
+		     clib_config_type_uint, .max = 65535,
+		     .def = CLIB_STRINGIFY (BGP_EVPN_DF_DEFAULT_PREF),
+		     .help = "of this PE, for the algorithms with a preference"));
+
 static clib_config_field_t bgp_config_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("asn", bgp_config_t, asn, clib_config_type_uint, .required = 1, .min = 1,
 		     .help = "autonomous system number, 4 octets"),
@@ -239,6 +318,13 @@ static clib_config_field_t bgp_config_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_MAP ("vrfs", bgp_config_t, vrfs, bgp_config_vrf_t, name, clib_config_type_string,
 		   bgp_config_vrf_fields,
 		   .help = "VRFs of the router section with their own settings"),
+  CLIB_CONFIG_LIST_OF_SECTIONS ("evpn-vnis", bgp_config_t, evpn_vnis, bgp_config_evpn_vni_t,
+				bgp_config_evpn_vni_fields,
+				.help = "VXLAN VNIs whose MAC addresses are in EVPN, RFC 8365"),
+  CLIB_CONFIG_LIST_OF_SECTIONS ("evpn-segments", bgp_config_t, evpn_segments,
+				bgp_config_evpn_segment_t, bgp_config_evpn_segment_fields,
+				.help = "interfaces on Ethernet segments, which other PEs are "
+					"connected to as well, RFC 7432 section 5"),
   CLIB_CONFIG_MAP ("policies", bgp_config_t, policies, bgp_config_policy_t, name,
 		   clib_config_type_string, bgp_config_policy_fields,
 		   .help = "policies of the routes of the neighbors, by name"),
@@ -353,6 +439,61 @@ done:
 }
 
 static clib_error_t *
+bgp_config_evpn_vni_add (bgp_config_evpn_vni_t *v)
+{
+  bgp_evpn_vni_config_t cfg = {
+    .vni = v->vni,
+    .bd_id = v->bridge_domain,
+    .table_id = bgp_config_table_id (v->vrf),
+    .local_addr = v->local_address,
+    .is_l3 = v->l3,
+    .networks = v->networks,
+  };
+  clib_error_t *err = 0;
+  u32 *r;
+  u8 **s;
+
+  if (cfg.table_id == ~0)
+    return clib_error_return (0, "VRF %v is not in the router section", v->vrf);
+
+  if (v->rd)
+    {
+      cfg.has_rd = 1;
+      err = bgp_evpn_rd_parse (v->rd, cfg.rd);
+    }
+  vec_foreach (s, v->import_rts)
+    if (err == 0)
+      err = bgp_evpn_rt_parse (*s, &cfg.import_rts);
+  vec_foreach (s, v->export_rts)
+    if (err == 0)
+      err = bgp_evpn_rt_parse (*s, &cfg.export_rts);
+  vec_foreach (r, v->redistribute)
+    cfg.redistribute |= 1 << *r;
+
+  if (err == 0)
+    err = bgp_evpn_vni_set (&cfg);
+  vec_free (cfg.import_rts);
+  vec_free (cfg.export_rts);
+  return err;
+}
+
+static clib_error_t *
+bgp_config_evpn_segment_add (bgp_config_evpn_segment_t *s)
+{
+  clib_error_t *err;
+  u32 sw_if_index;
+  u8 esi[10];
+
+  if (!clib_config_unformat (s->interface, vec_len (s->interface), "%U", unformat_vnet_sw_interface,
+			     vnet_get_main (), &sw_if_index))
+    return clib_error_return (0, "interface %v does not exist", s->interface);
+  err = bgp_evpn_esi_parse (s->esi, esi);
+  if (err)
+    return err;
+  return bgp_evpn_es_set (esi, sw_if_index, s->single_active, s->df_algorithm, s->df_preference);
+}
+
+static clib_error_t *
 bgp_config_policy_add (bgp_config_policy_t *p)
 {
   bgp_config_term_t *ct;
@@ -442,6 +583,8 @@ bgp_config_late (vlib_main_t *vm, void *data)
   bgp_config_t *c = data;
   bgp_config_policy_t *p;
   bgp_config_neighbor_t *n;
+  bgp_config_evpn_vni_t *ev;
+  bgp_config_evpn_segment_t *es;
   bgp_config_vrf_t *v;
   bgp_speaker_config_t sc = {
     .asn = c->asn,
@@ -487,6 +630,30 @@ bgp_config_late (vlib_main_t *vm, void *data)
 	return err;
     }
 
+  vec_foreach (ev, c->evpn_vnis)
+    {
+      err = bgp_config_evpn_vni_add (ev);
+      if (err)
+	{
+	  clib_error_t *e = clib_error_return (0, "EVPN VNI %u: %v", ev->vni, err->what);
+
+	  clib_error_free (err);
+	  return e;
+	}
+    }
+
+  vec_foreach (es, c->evpn_segments)
+    {
+      err = bgp_config_evpn_segment_add (es);
+      if (err)
+	{
+	  clib_error_t *e = clib_error_return (0, "EVPN segment %v: %v", es->esi, err->what);
+
+	  clib_error_free (err);
+	  return e;
+	}
+    }
+
   vec_foreach (p, c->policies)
     {
       err = bgp_config_policy_add (p);
@@ -521,13 +688,6 @@ typedef struct
   ip_prefix_t *networks;
   bgp_config_redistribute_t *redistribute;
 } bgp_config_af_t;
-
-static clib_config_choice_t bgp_config_redistribute_sources[] = {
-#define _(f, s) { s, BGP_REDISTRIBUTE_##f },
-  foreach_bgp_redistribute
-#undef _
-  {},
-};
 
 static clib_config_field_t bgp_config_redistribute_fields[] = CLIB_CONFIG_FIELDS (
   CLIB_CONFIG_VALUE ("med", bgp_config_redistribute_t, med, clib_config_type_uint,

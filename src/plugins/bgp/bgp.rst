@@ -32,8 +32,10 @@ The plugin supports:
 * originating networks and the connected and static routes of the FIB
 * communities (RFC 1997), and the meaning of the well-known ones
 * extended (RFC 4360) and large (RFC 8092) communities
+* EVPN (RFC 7432) over VXLAN (RFC 8365), with multihoming, and IP prefixes in
+  it (RFC 9136)
 
-Confederations and VPNs are not supported.
+IP VPNs are not supported.
 
 Getting started
 ---------------
@@ -124,8 +126,8 @@ are:
 ``shutdown``
    No session with the peer, an established one is closed.
 
-``address-family ipv4-unicast|ipv6-unicast``
-   The families of the session, repeated for both. The unicast family of the
+``address-family ipv4-unicast|ipv6-unicast|l2vpn-evpn``
+   The families of the session, repeated for several. The unicast family of the
    address of the peer by default. IPv6 routes go only over a session over
    IPv6, their next hop is the address of the session. IPv4 routes go over a
    session over IPv6 if the peer agrees to the extended next hop encoding of
@@ -275,6 +277,143 @@ time its stale routes stay after it did. The routes go at once when VPP
 closes a session itself, by a NOTIFICATION, ``clear bgp neighbor``, a change
 of the peer or the expiry of the hold timer.
 
+EVPN
+----
+
+A VNI connects a bridge domain to those of the other VTEPs over VXLAN. The
+peers which exchange its routes need the family ``l2vpn-evpn``:
+
+.. code-block:: console
+
+   vpp# create bridge-domain 10
+   vpp# set bgp asn 65000 router-id 10.0.0.1
+   vpp# set bgp neighbor 10.0.0.2 remote-as 65000 local-address 10.0.0.1 address-family l2vpn-evpn
+   vpp# set bgp evpn vni 100 bridge-domain 10
+
+``set bgp evpn vni <vni> bridge-domain <id>`` adds a VNI, or changes it, which
+withdraws its routes and originates them again. A bridge domain has one VNI,
+which is used while the bridge domain exists. ``delete bgp evpn vni <vni>``
+removes it. A bridge domain can not be deleted while it has tunnels of a VNI.
+The VNI needs the vxlan plugin. Its other parameters are:
+
+``vrf <table-id>``
+   The VRF of the peers, which is also the one of the VXLAN packets.
+
+``local-address <address>``
+   The local end of the tunnels, and the next hop of the routes. The router ID
+   if not given. It has to be an address of VPP which the other VTEPs reach.
+
+``rd <asn|ipv4>:<n>``
+   The route distinguisher, ``<router ID>:<vni>`` if not given. Its number has
+   16 bits, for a larger VNI it is the low bits of the VNI, or the next number
+   which is free.
+
+``import-rt rt:<asn|ipv4>:<n>``, ``export-rt rt:<asn|ipv4>:<n>``
+   Route targets, repeated for several. ``rt:<asn>:<vni>`` if not given, with
+   the low 16 bits of a 4-octet ASN. The VTEPs of an eBGP fabric have different
+   ASNs, so they need the same route targets on all of them.
+
+VPP originates an inclusive multicast route for the VNI, and a MAC/IP route
+without an IP address for each MAC address on the other ports of the bridge
+domain. The L2 FIB is walked every second for them. From the routes of the
+peers with an import route target it makes a VXLAN tunnel to each VTEP, to
+which it floods, and entries of the L2 FIB, which do not age. Nothing is
+learned from the tunnels, and what comes from one does not go to another.
+
+An address which moves from one VTEP to another is originated with a higher
+sequence number, RFC 7432 section 15. An address of a static entry of the L2
+FIB is originated as static, it does not move.
+
+The next hop of an EVPN route is not changed, also not to an eBGP peer. The
+terms of a policy with a prefix do not match EVPN routes, those with
+communities do.
+
+MPLS, ARP suppression and the detection of duplicate addresses are not
+supported. The IP address of a received MAC/IP route is only used by a VNI of
+IP routing, and is passed on to the peers.
+
+IP prefixes
+~~~~~~~~~~~
+
+A VNI with ``l3`` connects a VRF to those of the other VTEPs, RFC 9135 and RFC
+9136. Its bridge domain has a BVI in that VRF and no other ports. Packets are
+routed on both sides, in between they have the MAC addresses of the BVIs:
+
+.. code-block:: console
+
+   vpp# create bridge-domain 500
+   vpp# create loopback interface mac 02:00:0a:00:00:01
+   vpp# set interface ip table loop0 10
+   vpp# set interface l2 bridge loop0 500 bvi
+   vpp# set interface ip address loop0 10.255.0.1/32
+   vpp# set interface state loop0 up
+   vpp# set bgp evpn vni 9000 bridge-domain 500 l3 redistribute connected
+
+``redistribute connected|static|ospf|isis``
+   Originates the routes of the source in the FIB of the VRF, IPv4 and IPv6
+   ones, repeated for several. The FIB is walked every 5 seconds for them.
+
+``network <prefix>``
+   Originates the prefix, repeated for several.
+
+``vrf`` is still the VRF of the peers and of the VXLAN packets, that of the
+prefixes is the one of the BVI. The BVI needs an address of the families which
+are routed. Two VNIs can not have the same VRF of prefixes. The other
+parameters are the same as above.
+
+**The BVI needs a MAC address which no other VTEP has.** The default one of a
+loopback or a BVI comes from its number, so it is the same on another VPP. The
+routes of a VTEP with the MAC address of the BVI here are not used, which is
+logged.
+
+The routes of the peers go into the FIB with the source ``bgp-evpn``, which has
+a lower priority than iBGP routes. Those of several VTEPs for a prefix are used
+together with ``maximum-paths`` of ``set bgp``. A route with a gateway address
+is resolved in the VRF, RFC 9136 section 4.1. A MAC/IP route with an IP address
+and a second label gives a host route, VPP does not originate such ones. A route
+with an Ethernet segment as its next hop is not used.
+
+Multihoming
+~~~~~~~~~~~
+
+A host which is connected to several PEs is on an Ethernet segment, which has
+an identifier of 10 octets, the same on all of them. The segments of other PEs
+need no configuration. The MAC addresses of an all-active one are spread over
+its PEs, each address uses one of them. They move at once when a PE withdraws
+the segment. The addresses of a single-active one use the PE which originated
+them, and another one after it is gone.
+
+A port of VPP is on a segment with:
+
+.. code-block:: console
+
+   vpp# set bgp evpn segment 00:11:22:33:44:55:66:77:88:99 interface tap0
+
+It has to be in the bridge domain of a VNI, a VLAN of a trunk is a
+sub-interface with its own command. The segment is originated while the port is
+up. ``delete bgp evpn segment interface <interface>`` takes it off the segment.
+The other parameters are those of VPP in the segment, the last command gives
+them for all of its ports:
+
+``single-active``
+   The host uses one of the PEs at a time.
+
+``df-algorithm modulo|hrw|highest-preference|lowest-preference``
+   The election of the designated forwarder of each VNI, RFC 8584 and RFC 9785.
+   ``modulo`` if not given, and if the PEs do not have the same one. FRR has
+   ``highest-preference``.
+
+``df-preference <n>``
+   The preference of VPP, 32767 if not given.
+
+The designated forwarder is the only PE which sends the flooded packets of the
+tunnels to the host. It is elected 3 seconds after the port is up, before that
+VPP does not send them. What another PE of the segment flooded is never sent to
+the host, as that PE did it itself. ``show errors`` counts the packets which are
+dropped by ``bgp-evpn-es-filter``. An address which another PE has on the
+segment is on the port here too. The VNIs of a segment need the same local
+address.
+
 Policies
 --------
 
@@ -382,10 +521,43 @@ and redistributed sources:
            remote-as: 65200
            passive: true
 
+``evpn-vnis`` is the list of the VNIs of EVPN:
+
+.. code-block:: yaml
+
+   router:
+     bgp:
+       asn: 65000
+       router-id: 10.0.0.1
+       evpn-vnis:
+         - vni: 100
+           bridge-domain: 10
+           local-address: 10.0.0.1
+           import-rts: ["rt:65000:100"]
+           export-rts: ["rt:65000:100"]
+         - vni: 9000
+           bridge-domain: 500
+           l3: true
+           redistribute: [connected]
+           networks: [198.51.100.0/24]
+
+``evpn-segments`` is the list of the ports on Ethernet segments:
+
+.. code-block:: yaml
+
+   router:
+     bgp:
+       evpn-segments:
+         - esi: "00:11:22:33:44:55:66:77:88:99"
+           interface: tap0
+           df-algorithm: highest-preference
+           df-preference: 40000
+
 The keys of the neighbors and of the terms are the parameters of the
 commands, with the same defaults, ``vrf`` of a neighbor is the name of a VRF
 of the ``router`` section. The terms of a policy are numbered in their order.
-``src/examples/config/bgp.yaml`` is a complete example.
+``src/examples/config/bgp.yaml`` is a complete example, ``bgp-evpn.yaml``
+one of EVPN and ``bgp-evpn-l3.yaml`` one of IP prefixes in it.
 
 Showing the state
 -----------------
@@ -396,16 +568,37 @@ Showing the state
 
 ``show bgp neighbors``
    The peers with their type, ``ibgp``, ``ebgp`` or ``confed`` of another
-   member AS of the confederation, the state of their session, the time
-   since it came up or
-   went down, the messages received and sent, the negotiated families, if
-   IPv4 routes have IPv6 next hops (RFC 8950), and the last NOTIFICATION,
-   received or sent.
+   member AS of the confederation, the state of their session, the time since
+   it came up or went down, the messages received and sent, the negotiated
+   families, if IPv4 routes have IPv6 next hops (RFC 8950), and the last
+   NOTIFICATION, received or sent.
 
 ``show bgp routes``
    The paths of each network with their attributes. The best one is marked
    with ``*``, a path is ``rejected`` by the import policy or ``unreachable``
    if its next hop is.
+
+``show bgp evpn vnis``
+   The VNIs, with their route distinguisher and route targets. The state of one
+   of IP routing is ``no BVI`` if its bridge domain has none, or one in the VRF
+   of another VNI.
+
+``show bgp evpn macs``
+   The MAC addresses of the VNIs, ``local`` ones with their port, ``remote``
+   ones with their VTEP and tunnel, or with the port which is on the same
+   Ethernet segment here.
+
+``show bgp evpn tunnels``
+   The VXLAN tunnels, with the number of addresses behind them and if frames
+   are flooded to them. The interface is ``failed`` if it could not be
+   created, which is tried again every second.
+
+``show bgp evpn prefixes``
+   The IP prefixes of the peers with their next hops in the FIB.
+
+``show bgp evpn segments``
+   The ports on Ethernet segments, if VPP is the designated forwarder there and
+   the PEs of the segment. After them the segments which only other PEs have.
 
 ``show bgp update-groups``
    The update groups with their peers and the number of routes they were

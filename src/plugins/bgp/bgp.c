@@ -27,7 +27,7 @@ bgp_process (vlib_main_t *vm, vlib_node_runtime_t *rt, vlib_frame_t *f)
 {
   bgp_main_t *bm = &bgp_main;
   uword *event_data = 0;
-  f64 next = 0, now, t;
+  f64 next = 0, now, t, t_evpn;
   int rib_more = 0;
 
   while (1)
@@ -47,6 +47,9 @@ bgp_process (vlib_main_t *vm, vlib_node_runtime_t *rt, vlib_frame_t *f)
       now = vlib_time_now (vm);
       bgp_session_events_run ();
       t = bgp_redist_run (now);
+      t_evpn = bgp_evpn_run (now);
+      if (t_evpn > 0 && (t == 0 || t_evpn < t))
+	t = t_evpn;
       rib_more = bgp_rib_run ();
       next = bgp_timers_run (now);
       if (t > 0 && (next == 0 || t < next))
@@ -110,7 +113,10 @@ bgp_config_changed (bgp_speaker_config_t *old, bgp_speaker_config_t *new)
       bgp_cluster_id (old).as_u32 != bgp_cluster_id (new).as_u32 ||
       old->confed_id != new->confed_id || old->n_confed_peers != new->n_confed_peers ||
       memcmp (old->confed_peers, new->confed_peers, sizeof (old->confed_peers)))
-    bgp_peers_update_local ();
+    {
+      bgp_peers_update_local ();
+      bgp_evpn_restart ();
+    }
   if (old->maximum_paths != new->maximum_paths)
     bgp_rib_queue_all ();
 }
@@ -156,6 +162,7 @@ bgp_disable (void)
   bgp_bfd_disable ();
   bgp_policies_del_all ();
   bgp_redist_disable ();
+  bgp_evpn_disable ();
   bgp_rib_disable ();
   bgp_session_detach ();
   vec_free (bm->vrfs);

@@ -1,0 +1,72 @@
+# EVPN over VXLAN, RFC 7432 and RFC 8365, started with
+# 'vpp -c bgp-evpn.yaml'. VPP connects the bridge domain of host1 over VXLAN
+# to that of another VTEP, which is FRR in the network namespace vtep2:
+#
+#   host1 -- tap0 -- VPP -- tap1 -- vtep2 (FRR and a Linux bridge)
+#   10.1.0.2     bd1  172.16.1.1    172.16.1.2    10.1.0.3 on the bridge
+#
+# Create the namespaces first:
+#
+#   ip netns add host1
+#   ip netns add vtep2
+#
+# After VPP has started, create the VXLAN interface of vtep2:
+#
+#   ip -n vtep2 link add br0 type bridge
+#   ip -n vtep2 link add vxlan100 type vxlan id 100 local 172.16.1.2 dstport 4789 nolearning
+#   ip -n vtep2 link set vxlan100 master br0 up
+#   ip -n vtep2 link set br0 up
+#   ip -n vtep2 addr add 10.1.0.3/24 dev br0
+#
+# and run bgpd and zebra of FRR in it with:
+#
+#   router bgp 65000
+#    bgp router-id 172.16.1.2
+#    neighbor 172.16.1.1 remote-as 65000
+#    address-family l2vpn evpn
+#     neighbor 172.16.1.1 activate
+#     advertise-all-vni
+#
+# 'show bgp evpn tunnels' has the tunnel to 172.16.1.2, and after
+# 'ip netns exec host1 ping 10.1.0.3' 'show bgp evpn macs' has the address of
+# host1 as a local one and that of br0 as a remote one.
+
+bridges:
+  bd1:
+    id: 10
+    members:
+      - interface: tap0
+
+interfaces:
+  tap0:
+    type: tap
+    tap:
+      host:
+        name: vpp0
+        namespace: host1
+        ip4: 10.1.0.2/24
+    mode: l2
+    state: up
+
+  tap1:
+    type: tap
+    tap:
+      host:
+        name: vpp1
+        namespace: vtep2
+        ip4: 172.16.1.2/24
+    state: up
+    ip4:
+      address: 172.16.1.1/24
+
+router:
+  bgp:
+    asn: 65000
+    router-id: 172.16.1.1
+    evpn-vnis:
+      - vni: 100
+        bridge-domain: 10
+    neighbors:
+      - address: 172.16.1.2
+        remote-as: 65000
+        address-families: [l2vpn-evpn]
