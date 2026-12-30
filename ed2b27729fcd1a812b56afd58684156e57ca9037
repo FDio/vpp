@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "ea801fac_23e44ae3",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 11
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 193
+      },
+      "writtenOn": "2026-12-30T12:50:10Z",
+      "side": 1,
+      "message": "Just ran a CPS test with builtin vperf client/server and \"cold\" connection setup seems to be 2% slower and 5.3% slower once warmed up. With 4 workers, \"cold\" connection setup -5.6%, while warm runs were around 1% better. \n\nPotential explanation from my agent:\n\n```\nAllocation per batch: each vperf client run makes a fixed per-worker session pool, pool_init_fixed (wrk-\u003esessions, 1.1 * n). That\u0027s about 55k × ~192 B, roughly 10 MB with one worker. The client frees it with pool_free when the test ends (vperf_client.c around line 555 at base).\ndlmalloc: the freed chunk stays resident, so the next batch reuses mapped pages without faulting.\nPS11 frees: freed segments beyond the keep budget (clib_mem_segs_free / clib_mem_seg_keep_max, mem_heap.c around lines 278-360) are queued and returned with MADV_DONTNEED (line 226).\nPS11, next batch: the worker faults about 2,600 pages back in while it\u0027s connecting. Each return sends a TLB-flush IPI to every polling core, and segments the worker takes may be rebound with mbind(MPOL_MF_MOVE) (line 190).\n```\n\nTo repro:\n\nclient/server startup:\n\n```\nunix { nodaemon cli-listen /run/vpp/cli.sock poll-sleep-usec 0 }\nmemory { main-heap-size 4G }\ncpu { main-core 33 corelist-workers 34 }\nbuffers { buffers-per-numa 65536 }\ndpdk { dev 0000:99:00.0 { num-rx-queues 1 num-rx-desc 512 num-tx-desc 256 } enable-tcp-udp-checksum uio-driver vfio-pci }\nsession { enable event-queue-length 100000 }\ntcp { max-rx-fifo 128m }\nplugins { plugin default { disable } plugin dpdk_plugin.so { enable } plugin vperf_plugin.so { enable } }\n```\n\nserver cli:\n```\nset int ip address \u003cif\u003e 10.77.0.2/24\nset int state \u003cif\u003e up\nvperf server fifo-size 64k private-segment-size 4g uri tcp://10.77.0.2/1234\n```\n\nclient cli:\n```\nset int ip address \u003cif\u003e 10.77.0.1/24\nset int state \u003cif\u003e up\n```",
+      "revId": "ed2b27729fcd1a812b56afd58684156e57ca9037",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    }
+  ]
+}
