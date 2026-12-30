@@ -1053,16 +1053,7 @@ memif_create_if (vlib_main_t *vm, memif_create_if_args_t *args)
     {
 
       if (!args->hw_addr_set)
-	{
-	  f64 now = vlib_time_now (vm);
-	  u32 rnd;
-	  rnd = (u32) (now * 1e6);
-	  rnd = random_u32 (&rnd);
-
-	  memcpy (args->hw_addr + 2, &rnd, sizeof (rnd));
-	  args->hw_addr[0] = 2;
-	  args->hw_addr[1] = 0xfe;
-	}
+	ethernet_mac_address_generate (args->hw_addr);
 
       eir.dev_class_index = memif_device_class.index;
       eir.dev_instance = mif->dev_instance;

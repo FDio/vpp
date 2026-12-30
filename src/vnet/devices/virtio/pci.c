@@ -1701,15 +1701,9 @@ virtio_pci_create_if (vlib_main_t * vm, virtio_pci_create_if_args_t * args)
 
   if (virtio_pci_get_mac (vm, vif))
     {
-      f64 now = vlib_time_now (vm);
-      u32 rnd;
       u8 mac_addr[6];
-      rnd = (u32) (now * 1e6);
-      rnd = random_u32 (&rnd);
 
-      memcpy (mac_addr + 2, &rnd, sizeof (rnd));
-      mac_addr[0] = 2;
-      mac_addr[1] = 0xfe;
+      ethernet_mac_address_generate (mac_addr);
       if ((error = virtio_pci_set_mac_addr (vm, vif, mac_addr)))
 	{
 	  virtio_log_error (vif, "error encountered while setting the mac address");

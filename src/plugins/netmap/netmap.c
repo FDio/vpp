@@ -211,16 +211,7 @@ netmap_create_if (vlib_main_t * vm, u8 * if_name, u8 * hw_addr_set,
   if (hw_addr_set)
     memcpy (hw_addr, hw_addr_set, 6);
   else
-    {
-      f64 now = vlib_time_now (vm);
-      u32 rnd;
-      rnd = (u32) (now * 1e6);
-      rnd = random_u32 (&rnd);
-
-      memcpy (hw_addr + 2, &rnd, sizeof (rnd));
-      hw_addr[0] = 2;
-      hw_addr[1] = 0xfe;
-    }
+    ethernet_mac_address_generate (hw_addr);
 
   vnet_eth_interface_registration_t eir = {};
 

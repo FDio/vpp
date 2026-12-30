@@ -741,16 +741,7 @@ af_packet_create_if (af_packet_create_if_arg_t *arg)
       if (arg->hw_addr)
 	clib_memcpy (hw_addr, arg->hw_addr, 6);
       else
-	{
-	  f64 now = vlib_time_now (vm);
-	  u32 rnd;
-	  rnd = (u32) (now * 1e6);
-	  rnd = random_u32 (&rnd);
-
-	  clib_memcpy (hw_addr + 2, &rnd, sizeof (rnd));
-	  hw_addr[0] = 2;
-	  hw_addr[1] = 0xfe;
-	}
+	ethernet_mac_address_generate (hw_addr);
 
       eir.dev_class_index = af_packet_device_class.index;
       eir.dev_instance = apif->dev_instance;

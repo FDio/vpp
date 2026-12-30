@@ -363,7 +363,6 @@ int vnet_vxlan_add_del_tunnel
   vxlan4_tunnel_key_t key4;
   vxlan6_tunnel_key_t key6;
   u32 is_ip6 = a->is_ip6;
-  vlib_main_t *vm = vlib_get_main ();
   u8 hw_addr[6];
 
   /* Set udp-ports */
@@ -455,13 +454,7 @@ int vnet_vxlan_add_del_tunnel
       else
 	{
 	  vnet_eth_interface_registration_t eir = {};
-	  f64 now = vlib_time_now (vm);
-	  u32 rnd;
-	  rnd = (u32) (now * 1e6);
-	  rnd = random_u32 (&rnd);
-	  memcpy (hw_addr + 2, &rnd, sizeof (rnd));
-	  hw_addr[0] = 2;
-	  hw_addr[1] = 0xfe;
+	  ethernet_mac_address_generate (hw_addr);
 
 	  eir.dev_class_index = vxlan_device_class.index;
 	  eir.dev_instance = dev_instance;

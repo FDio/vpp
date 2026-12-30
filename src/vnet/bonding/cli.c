@@ -534,16 +534,7 @@ bond_create_if (vlib_main_t * vm, bond_create_if_args_t * args)
 
   bif->use_custom_mac = args->hw_addr_set;
   if (!args->hw_addr_set)
-    {
-      f64 now = vlib_time_now (vm);
-      u32 rnd;
-      rnd = (u32) (now * 1e6);
-      rnd = random_u32 (&rnd);
-
-      memcpy (args->hw_addr + 2, &rnd, sizeof (rnd));
-      args->hw_addr[0] = 2;
-      args->hw_addr[1] = 0xfe;
-    }
+    ethernet_mac_address_generate (args->hw_addr);
   memcpy (bif->hw_address, args->hw_addr, 6);
 
   eir.dev_class_index = bond_dev_class.index;
