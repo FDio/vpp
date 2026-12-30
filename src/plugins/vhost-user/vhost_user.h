@@ -116,6 +116,7 @@ typedef struct
   u8 enable_event_idx;
   u8 enable_in_order;
   u8 use_custom_mac;
+  vnet_tx_queue_balance_t tx_placement;
 
   /* return */
   u32 sw_if_index;
@@ -127,6 +128,9 @@ int vhost_user_modify_if (vnet_main_t * vnm, vlib_main_t * vm,
 			  vhost_user_create_if_args_t * args);
 int vhost_user_delete_if (vnet_main_t * vnm, vlib_main_t * vm,
 			  u32 sw_if_index);
+int vhost_user_rebalance_tx_queues (vnet_main_t *vnm, u32 sw_if_index,
+				    vnet_tx_queue_balance_t tx_placement);
+vnet_interface_tx_queue_balance_t vhost_user_interface_tx_queue_balance;
 
 typedef struct vhost_user_memory_region
 {
@@ -310,6 +314,9 @@ typedef struct
 
   u8 enable_event_idx;
   u8 enable_in_order;
+
+  /* how the workers are distributed over the guest rx queues */
+  vnet_tx_queue_balance_t tx_placement;
 
   /* name given at creation, 0 for the default one */
   u8 *name;

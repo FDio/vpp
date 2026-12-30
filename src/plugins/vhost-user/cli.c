@@ -16,6 +16,12 @@
 #include <vhost-user/vhost_user.h>
 #include <vhost-user/inline.h>
 
+static const char *vhost_user_tx_placement_names[] = {
+#define _(n, v, s, h) [v] = s,
+  foreach_vnet_tx_queue_balance
+#undef _
+};
+
 static void
 vhost_user_add_table (styled_text_t *st, table_t *t)
 {
@@ -412,6 +418,9 @@ show_vhost_user_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 	styled_text_add (&st, "  Event index enable\n");
       if (vui->enable_in_order)
 	styled_text_add (&st, "  In order enable\n");
+      if (vui->tx_placement)
+	styled_text_add (&st, "  TX placement %s\n",
+			 vhost_user_tx_placement_names[vui->tx_placement]);
 
       styled_text_add_marked (&st, ST_R_VALUE,
 			      "  virtio_net_hdr_sz %{%d%}\n  features mask (%{0x%llx%})\n"
@@ -604,6 +613,11 @@ vhost_user_connect_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   clib_error_t *error = 0;
   int rv;
 
+  if (cli_flag (ctx, "distribute-tx-placement"))
+    args.tx_placement = VNET_TX_QUEUE_BALANCE_DISTRIBUTED;
+  else if (cli_flag (ctx, "full-tx-placement"))
+    args.tx_placement = VNET_TX_QUEUE_BALANCE_FULL;
+
   /* GSO, packed-ring and event_idx features are disabled by default */
   args.feature_mask &= ~FEATURE_VIRTIO_NET_F_HOST_GUEST_TSO_FEATURE_BITS;
   args.feature_mask &= ~VIRTIO_FEATURE (VIRTIO_F_RING_PACKED);
@@ -696,6 +710,13 @@ vhost_user_delete_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
  * - <b>hwaddr <mac-addr></b> - Optional ethernet address, can be in either
  * X:X:X:X:X:X unix or X.X.X cisco format.
  *
+ * - <b>distribute-tx-placement</b> - Optional flag to distribute the workers
+ * evenly over the guest rx queues when the default placement would load them
+ * unevenly. It cannot be used together with <b>full-tx-placement</b>.
+ *
+ * - <b>full-tx-placement</b> - Optional flag to place all workers on all guest
+ * rx queues.
+ *
  * - <b>name <name></b> - Optional name of the interface, instead of
  * '<em>vhost-user<n></em>'. It cannot be used together with <b>renumber</b>.
  *
@@ -730,7 +751,10 @@ VLIB_CLI_COMMAND (vhost_user_connect_command, static) = {
 		    CLI_OPT_KEYWORD ("renumber", cli_type_u32, .help = "device instance"),
 		    CLI_OPT_KEYWORD ("name", cli_type_string, .help = "name of the interface"),
 		    CLI_FLAG ("gso"), CLI_FLAG ("packed"), CLI_FLAG ("event-idx"),
-		    CLI_FLAG ("in-order", .help = "offer in order use of the buffers")),
+		    CLI_FLAG ("in-order", .help = "offer in order use of the buffers"),
+		    CLI_FLAG ("distribute-tx-placement", .excludes = "full-tx-placement",
+			      .help = "distribute the workers evenly over the guest rx queues"),
+		    CLI_FLAG ("full-tx-placement", .help = "all workers use all guest rx queues")),
   .handler = vhost_user_connect_command_fn,
   .is_mp_safe = 1,
 };
