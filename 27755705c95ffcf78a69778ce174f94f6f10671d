@@ -18,6 +18,24 @@
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
     {
+      "unresolved": false,
+      "key": {
+        "uuid": "46c36eb6_2b6477e8",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 153
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 3421
+      },
+      "writtenOn": "2026-12-30T15:42:05Z",
+      "side": 1,
+      "message": "Status of the items from this comment on the current series:\n\n- Consolidation: done. The client is now part of src/plugins/pppoe;\n  MAINTAINERS lists Jiajun Liang and Nicolas Fournil, and FEATURE.yaml\n  keeps state: production.\n- Licensing: the RaydoNetworks origin and Apache-2.0 licence are documented\n  in src/plugins/pppoe/PROVENANCE.md, with the original copyright notices\n  and Apache-2.0 section 4(b) \"Modified 2026\" notices retained. Zhang Dongya,\n  the original author, confirmed on 2026-12-30 that the code can be used\n  under Apache-2.0 (comment on PS163). We also sent the question to\n  tsc@lists.fd.io and will relay their guidance.\n- YAML configuration: done in #49279 (pppoe-client and pppoe-ac).\n- Declarative CLI: done in pppoe_client_cli.c, pppox/cli.c and the AC CLI.\n- DHCPv6 export.h: Jiajun\u0027s standalone change #49530 (\"dhcp: add export.h\n  for DHCPv6 runtime getters\") is up with Verified+1; the small PPPoE change\n  to switch to \u003cdhcp/export.h\u003e will follow once #49530 merges.\n- User documentation: pppoe.rst plus the docs/plugins/pppoe.rst symlink\n  remain as agreed post-merge follow-ups.",
+      "parentUuid": "3e337da2_b416fb05",
+      "revId": "27755705c95ffcf78a69778ce174f94f6f10671d",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
       "unresolved": true,
       "key": {
         "uuid": "4d444500_1fcd0874",
@@ -31,6 +49,24 @@
       "writtenOn": "2026-12-14T18:20:05Z",
       "side": 1,
       "message": "This file, like 10 others, still carries the RaydoNetworks copyright, see my patchset level comment about the origin and licence of that code.",
+      "revId": "27755705c95ffcf78a69778ce174f94f6f10671d",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "85ee887e_15f7b970",
+        "filename": "src/plugins/pppoeclient/pppoeclient.c",
+        "patchSetId": 153
+      },
+      "lineNbr": 4,
+      "author": {
+        "id": 3421
+      },
+      "writtenOn": "2026-12-30T15:42:05Z",
+      "side": 1,
+      "message": "Addressed: the files now live under src/plugins/pppoe and retain the\nRaydoNetworks copyright line alongside the 2026 copyright, with Apache-2.0\nSPDX headers and the \"Modified 2026\" notices required by section 4(b).\nThe origin and licence are documented in src/plugins/pppoe/PROVENANCE.md,\nand the original author confirmed the Apache-2.0 use on 2026-12-30 (see the\nPS163 comment). The TSC was also contacted for guidance.",
+      "parentUuid": "4d444500_1fcd0874",
       "revId": "27755705c95ffcf78a69778ce174f94f6f10671d",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     },
@@ -83,6 +119,24 @@
       "side": 1,
       "message": "Addressed in #49279 (\"pppoe: add YAML configuration for both roles\"): pppoe-client and pppoe-ac can now be configured declaratively (src/plugins/pppoe/config.c, example in src/examples/config/pppoe.yaml).",
       "parentUuid": "ed4987c7_6d709f6a",
+      "revId": "27755705c95ffcf78a69778ce174f94f6f10671d",
+      "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "41f661d4_4075a2c5",
+        "filename": "src/plugins/pppoeclient/pppoeclient.c",
+        "patchSetId": 153
+      },
+      "lineNbr": 4889,
+      "author": {
+        "id": 3421
+      },
+      "writtenOn": "2026-12-30T15:42:05Z",
+      "side": 1,
+      "message": "Addressed: all PPPoE commands now use .args \u003d CLI_ARGS (...) with cli_ctx_t\nhandlers in src/plugins/pppoe/pppoe_client_cli.c, pppox/cli.c and the AC CLI.\nThe remaining unformat calls are only in CLI type parser helpers for\ninterface/index tokens, not in command input parsing.",
+      "parentUuid": "623db852_04f0664d",
       "revId": "27755705c95ffcf78a69778ce174f94f6f10671d",
       "serverId": "6d2eb258-4fe2-443e-8a38-ca81da23d4c2"
     }
