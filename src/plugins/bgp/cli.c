@@ -6,10 +6,13 @@
 #include <vnet/interface/cli_types.h>
 #include <vppinfra/format_table.h>
 #include <bgp/evpn.h>
+#include <bgp/show.h>
 
-static void
+void
 bgp_cli_address (cli_value_t *v, ip_address_t *a)
 {
+  /* the rest of an IPv4 address is copied and compared as well */
+  *a = (ip_address_t) {};
   ip_address_set (a, v->prefix.addr, v->prefix.is_ip6 ? AF_IP6 : AF_IP4);
 }
 
@@ -596,6 +599,7 @@ set_bgp_evpn_vni_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
     .bd_id = cli_u64 (ctx, "bridge-domain", 0),
     .table_id = cli_u64 (ctx, "vrf", 0),
     .is_l3 = cli_flag (ctx, "l3"),
+    .arp_suppress = cli_flag (ctx, "arp-suppress"),
   };
   clib_error_t *err = 0;
 
@@ -610,12 +614,18 @@ set_bgp_evpn_vni_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
   cli_foreach (v, ctx, "import-rt")
   {
     if (err == 0)
-      err = bgp_evpn_rt_parse (v->str, &cfg.import_rts);
+      err = bgp_evpn_rt_parse (v->str, &cfg.import_rts, 1);
   }
   cli_foreach (v, ctx, "export-rt")
   {
     if (err == 0)
-      err = bgp_evpn_rt_parse (v->str, &cfg.export_rts);
+      err = bgp_evpn_rt_parse (v->str, &cfg.export_rts, 0);
+  }
+  cli_foreach (v, ctx, "rt-set")
+  {
+    u8 *name = vec_dup (v->str);
+
+    vec_add1 (cfg.rt_sets, name);
   }
   cli_foreach (v, ctx, "redistribute") cfg.redistribute |= 1 << v->index;
   cli_foreach (v, ctx, "network")
@@ -629,9 +639,7 @@ set_bgp_evpn_vni_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 
   if (err == 0)
     err = bgp_evpn_vni_set (&cfg);
-  vec_free (cfg.import_rts);
-  vec_free (cfg.export_rts);
-  vec_free (cfg.networks);
+  bgp_evpn_vni_config_free (&cfg);
   return err;
 }
 
@@ -650,11 +658,16 @@ VLIB_CLI_COMMAND (set_bgp_evpn_vni_command, static) = {
 		     .help = "route distinguisher, <asn|ipv4>:<n>, of the router ID and the VNI if "
 			     "not given"),
     CLI_OPT_KEYWORD_F ("import-rt", cli_type_string, CLI_F_REPEAT,
-		       .help = "route target of the imported routes, rt:<asn|ipv4>:<n>, "
-			       "rt:<asn>:<vni> if not given"),
+		       .help =
+			 "route target of the imported routes, rt:<asn|ipv4>:<n>, or rt:*:<n> "
+			 "of any AS, rt:<asn>:<vni> if not given"),
     CLI_OPT_KEYWORD_F ("export-rt", cli_type_string, CLI_F_REPEAT,
 		       .help = "route target of the originated routes, rt:<asn>:<vni> if not "
 			       "given"),
+    CLI_OPT_KEYWORD_F ("rt-set", cli_type_string, CLI_F_REPEAT,
+		       .help = "name of a set of route targets which it has as well"),
+    CLI_FLAG ("arp-suppress", .help = "answer the ARP requests and neighbor solicitations of the "
+				      "hosts for the addresses in the routes of the peers"),
     CLI_FLAG ("l3", .help = "of IP routing between the VTEPs, the BVI of the bridge domain is in "
 			    "the VRF whose routes are exchanged, RFC 9136"),
     CLI_OPT_KEYWORD_F ("redistribute", cli_type_enum, CLI_F_REPEAT, .choices = bgp_cli_redistribute,
@@ -723,19 +736,7 @@ VLIB_CLI_COMMAND (delete_bgp_evpn_segment_command, static) = {
   .handler = delete_bgp_evpn_segment_command_fn,
 };
 
-/* the output of the show commands, JSON if structured output is asked for, a
- * table otherwise, cells are given by the key of their column */
-typedef struct
-{
-  cli_ctx_t *ctx;
-  const cli_column_t *cols;
-  int structured;
-  clib_json_text_t j;
-  table_t t;
-  int row;
-} bgp_show_t;
-
-static void
+void
 bgp_show_init (bgp_show_t *s, cli_ctx_t *ctx, const cli_column_t *cols)
 {
   *s = (bgp_show_t) {
@@ -761,7 +762,7 @@ bgp_show_init (bgp_show_t *s, cli_ctx_t *ctx, const cli_column_t *cols)
     }
 }
 
-static void
+void
 bgp_show_row (bgp_show_t *s)
 {
   s->row++;
@@ -769,7 +770,7 @@ bgp_show_row (bgp_show_t *s)
     clib_json_add_object (&s->j, 0);
 }
 
-static void
+void
 bgp_show_row_end (bgp_show_t *s)
 {
   if (s->structured)
@@ -786,7 +787,7 @@ bgp_show_col (bgp_show_t *s, char *key)
   return c;
 }
 
-static void
+void
 bgp_show_str (bgp_show_t *s, char *key, char *fmt, ...)
 {
   va_list va;
@@ -810,7 +811,7 @@ bgp_show_str (bgp_show_t *s, char *key, char *fmt, ...)
 }
 
 /* numbers are aligned to the right, so is the heading of their column */
-static void
+void
 bgp_show_num (bgp_show_t *s, char *key, u64 n)
 {
   int c;
@@ -827,7 +828,7 @@ bgp_show_num (bgp_show_t *s, char *key, u64 n)
   table_set_cell_align (&s->t, -1, c, TTAA_RIGHT);
 }
 
-static clib_error_t *
+clib_error_t *
 bgp_show_emit (vlib_main_t *vm, bgp_show_t *s)
 {
   styled_text_t st = { .output = s->ctx->plain_text_only ? ST_O_PLAIN : ST_O_UNKNOWN };
@@ -1021,7 +1022,7 @@ static const cli_column_t bgp_neighbor_columns[] = {
   {},
 };
 
-static u8 *
+u8 *
 format_bgp_duration (u8 *s, va_list *args)
 {
   u64 secs = va_arg (*args, f64);
@@ -1196,7 +1197,7 @@ format_bgp_communities (u8 *s, va_list *args)
   return s;
 }
 
-static u8 *
+u8 *
 format_bgp_ext_communities (u8 *s, va_list *args)
 {
   u64 *communities = va_arg (*args, u64 *), *c;
@@ -1399,8 +1400,22 @@ static const cli_column_t bgp_evpn_mac_columns[] = {
   { "interface", "Interface" },
   { "vtep", "VTEP" },
   { "segment", "Segment" },
+  { "moves", "Moves" },
+  { "duplicate", "Duplicate" },
+  { "ips", "Answered" },
   {},
 };
+
+static u8 *
+format_bgp_evpn_ip_keys (u8 *s, va_list *args)
+{
+  bgp_evpn_ip_key_t *ips = va_arg (*args, bgp_evpn_ip_key_t *), *k;
+
+  vec_foreach (k, ips)
+    s = format (s, "%s%U", k > ips ? " " : "", format_ip46_address, &k->addr,
+		k->is_ip6 ? IP46_TYPE_IP6 : IP46_TYPE_IP4);
+  return s;
+}
 
 static clib_error_t *
 show_bgp_evpn_macs_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
@@ -1419,7 +1434,12 @@ show_bgp_evpn_macs_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 	bgp_evpn_tunnel_t *t = 0;
 	u8 is_static = m->local_static, *esi = m->local_esi;
 
-	if (!is_local)
+	if (m->frozen_at)
+	  {
+	    seq = m->last_seq;
+	    esi = 0;
+	  }
+	else if (!is_local)
 	  {
 	    bgp_attr_t *best = bgp_evpn_mac_best (m);
 
@@ -1439,7 +1459,7 @@ show_bgp_evpn_macs_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 	bgp_show_num (&show, "vrf", v->cfg.table_id);
 	bgp_show_num (&show, "vni", v->cfg.vni);
 	bgp_show_str (&show, "mac", "%U", format_ethernet_address, m->mac);
-	bgp_show_str (&show, "type", is_local ? "local" : "remote");
+	bgp_show_str (&show, "type", m->frozen_at ? "duplicate" : is_local ? "local" : "remote");
 	bgp_show_str (&show, "static", is_static ? "yes" : "no");
 	bgp_show_num (&show, "sequence", seq);
 	if (sw_if_index == ~0)
@@ -1451,10 +1471,17 @@ show_bgp_evpn_macs_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 	  bgp_show_str (&show, "vtep", "%U", format_ip46_address, &t->addr, IP46_TYPE_ANY);
 	else
 	  bgp_show_str (&show, "vtep", "-");
-	if (bgp_evpn_esi_is_zero (esi))
+	if (esi == 0 || bgp_evpn_esi_is_zero (esi))
 	  bgp_show_str (&show, "segment", "-");
 	else
 	  bgp_show_str (&show, "segment", "%U", format_bgp_esi, esi);
+	bgp_show_num (&show, "moves", m->n_moves);
+	if (m->frozen_at)
+	  bgp_show_str (&show, "duplicate", "%U", format_bgp_duration,
+			vlib_time_now (vm) - m->frozen_at);
+	else
+	  bgp_show_str (&show, "duplicate", "-");
+	bgp_show_str (&show, "ips", "%U", format_bgp_evpn_ip_keys, m->ips);
 	bgp_show_row_end (&show);
       }
 
