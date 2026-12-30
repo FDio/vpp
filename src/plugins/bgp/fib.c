@@ -214,24 +214,29 @@ bgp_fib_table (u8 is_ip4, u32 table_id)
   return fib_index;
 }
 
-/* an IPv6 next hop of an IPv4 route resolves in the IPv6 table, RFC 8950 */
+/* an IPv6 next hop of an IPv4 route resolves in the IPv6 table, RFC 8950, that
+   of a route of another VRF in the table of that one */
 static void
-bgp_fib_path_add (fib_route_path_t **paths, bgp_fib_nh_t *nh, u32 table_id)
+bgp_fib_path_add (fib_route_path_t **paths, bgp_fib_nh_t *nh, bgp_prefix_t *pfx)
 {
-  u8 is_ip4 = ip46_address_is_ip4 (&nh->addr);
+  u32 table_id = nh->table_id == ~0 ? pfx->table_id : nh->table_id;
+  u8 is_lookup = ip46_address_is_zero (&nh->addr);
+  u8 is_ip4 = is_lookup ? pfx->af == BGP_AF_IP4_UNICAST : ip46_address_is_ip4 (&nh->addr);
   fib_route_path_t rpath = {
     .frp_proto = is_ip4 ? DPO_PROTO_IP4 : DPO_PROTO_IP6,
     .frp_addr = nh->addr,
     .frp_sw_if_index = nh->sw_if_index,
     .frp_fib_index = bgp_fib_table (is_ip4, table_id),
     .frp_weight = 1,
+    .frp_flags = is_lookup ? FIB_ROUTE_PATH_DEAG : FIB_ROUTE_PATH_FLAG_NONE,
   };
 
   vec_add1 (*paths, rpath);
 }
 
 /* the best path of a peer goes into the FIB, a network of the speaker does
-   not, the FIB has its routes already */
+   not, the FIB has its routes already. One of another VRF looks the packets up
+   there, an aggregate drops those which no other route takes. */
 void
 bgp_fib_update (bgp_dest_t *d)
 {
@@ -245,7 +250,7 @@ bgp_fib_update (bgp_dest_t *d)
   bgp_path_t *path = 0;
   u32 fib_index;
   fib_source_t src;
-  u8 ebgp = 0;
+  u8 ebgp = 0, is_aggregate = 0;
 
   if (d->pfx.af == BGP_AF_L2VPN_EVPN)
     {
@@ -257,9 +262,17 @@ bgp_fib_update (bgp_dest_t *d)
   if (fib_index == ~0)
     return;
 
-  if (d->best != ~0 && (path = vec_elt_at_index (d->paths, d->best))->peer_index == ~0)
-    path = 0;
-  if (path)
+  if (d->best != ~0)
+    {
+      path = vec_elt_at_index (d->paths, d->best);
+      if (path->peer_index == ~0 && path->from_table == ~0)
+	{
+	  is_aggregate = path->path_id == BGP_LOCAL_PATH_AGGREGATE;
+	  if (!is_aggregate)
+	    path = 0;
+	}
+    }
+  if (path && path->peer_index != ~0)
     ebgp = !bgp_peer_is_internal (bgp_peer_get (path->peer_index));
 
   if (d->in_fib && (path == 0 || d->fib_ebgp != ebgp))
@@ -274,13 +287,24 @@ bgp_fib_update (bgp_dest_t *d)
       fib_route_path_t *paths = 0;
       bgp_fib_nh_t best, *nh;
 
-      if (d->multipath == 0)
+      if (is_aggregate)
+	{
+	  fib_route_path_t drop = {
+	    .frp_proto = is_ip4 ? DPO_PROTO_IP4 : DPO_PROTO_IP6,
+	    .frp_sw_if_index = ~0,
+	    .frp_weight = 1,
+	    .frp_flags = FIB_ROUTE_PATH_DROP,
+	  };
+
+	  vec_add1 (paths, drop);
+	}
+      else if (d->multipath == 0)
 	{
 	  bgp_path_fib_nh (path, &best);
-	  bgp_fib_path_add (&paths, &best, d->pfx.table_id);
+	  bgp_fib_path_add (&paths, &best, &d->pfx);
 	}
       vec_foreach (nh, d->multipath)
-	bgp_fib_path_add (&paths, nh, d->pfx.table_id);
+	bgp_fib_path_add (&paths, nh, &d->pfx);
       src = ebgp ? bm->fib_source_ebgp : bm->fib_source_ibgp;
       fib_table_entry_update (fib_index, &pfx, src, FIB_ENTRY_FLAG_NONE, paths);
       vec_free (paths);
