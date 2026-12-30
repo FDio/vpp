@@ -37,6 +37,15 @@
 /* size of the rx and tx fifo of a session */
 #define BGP_FIFO_SIZE (256 << 10)
 
+/* What waits for a peer which reads too slowly, its session closes when it is
+   more. A full table and its changes fit well. */
+#define BGP_TX_MAX (64 << 20)
+
+/* the limits which are not 0 by default */
+#define BGP_DEFAULT_MAX_EVPN_ROUTES 262144
+#define BGP_DEFAULT_MAX_VNI_ROUTES  32768
+#define BGP_DEFAULT_MAX_TUNNELS	    8192
+
 /* bytes read from a session before the others get their turn */
 #define BGP_RX_BUDGET (64 << 10)
 
@@ -338,6 +347,8 @@ typedef struct
   /* the bytes of an incomplete message, and the ones which did not fit into
      the tx fifo */
   u8 *rx, *tx;
+  /* more waited than BGP_TX_MAX, nothing is written any more */
+  u8 tx_overflow;
 
   /* from the OPEN of the peer */
   u32 remote_as;
@@ -567,6 +578,8 @@ typedef struct
   f64 restart_expires, stale_expires;
   /* the paths of each family which the import policy accepted */
   u32 n_accepted[BGP_N_AFS];
+  /* the routes which bgp_limits_t refused */
+  u64 n_refused;
   /* bitmap of bgp_af_t whose number of paths is near the limit */
   u8 prefix_warned;
   /* the peer sent more routes than it may, it stays down until
@@ -616,6 +629,47 @@ typedef struct
   u32 sw_if_index;
   u8 is_ip4;
 } bgp_session_evt_t;
+
+/* of the routes of all peers, 0 for no limit */
+typedef struct
+{
+  u32 max_routes[BGP_N_AFS];
+  /* of the EVPN routes with a VNI */
+  u32 max_routes_per_vni;
+  u32 max_tunnels;
+  /* bytes of the main heap */
+  u64 min_free_memory;
+} bgp_limits_t;
+
+/* the EVPN routes of the peers of a VRF with a VNI, while there are any */
+typedef struct
+{
+  u32 table_id, vni;
+  u32 n_routes;
+  u64 n_refused;
+  /* some were refused since the peers were asked for them */
+  u8 is_refused;
+} bgp_vni_count_t;
+
+typedef struct
+{
+  bgp_limits_t cfg;
+  /* the paths of the peers, and the ones which were refused */
+  u32 n_routes[BGP_N_AFS];
+  u64 n_refused[BGP_N_AFS];
+  bgp_vni_count_t *vnis;
+  /* by table_id << 32 | vni */
+  uword *vni_by_key;
+  /* the heap when it was looked at last, the new paths since, and after how
+     many it is looked at again */
+  u64 mem_free;
+  u8 mem_low;
+  u32 n_new, sample_routes;
+  /* bitmaps of bgp_af_t with refused routes, and of those for which the peers
+     are asked at refresh_at */
+  u8 refused_afs, refresh_afs;
+  f64 sample_at, refresh_at, refresh_interval, log_at;
+} bgp_limits_main_t;
 
 typedef struct
 {
@@ -669,6 +723,8 @@ typedef struct
 
   bgp_policy_t *policies;
   uword *policy_by_name;
+
+  bgp_limits_main_t limits;
 
   bgp_redist_t *redists;
   /* the redistributed routes which are originated, sorted */
@@ -858,6 +914,7 @@ void bgp_evpn_restart (void);
 void bgp_evpn_disable (void);
 f64 bgp_evpn_run (f64 now);
 void bgp_evpn_dest_update (bgp_dest_t *d);
+u32 bgp_evpn_route_vni (bgp_prefix_t *pfx, bgp_attr_t *a);
 u32 bgp_evpn_mac_mobility (bgp_attr_t *a, u8 *is_static);
 int bgp_evpn_nlri_parse (u8 *p, u32 len, u32 table_id, int add_path, bgp_prefix_t **prefixes,
 			 u32 **path_ids, bgp_evpn_attr_t **attrs);
@@ -865,6 +922,16 @@ u32 bgp_evpn_nlri_len (bgp_prefix_t *pfx, bgp_attr_t *a);
 void bgp_evpn_nlri_put (bgp_prefix_t *pfx, bgp_attr_t *a, u8 *p);
 format_function_t format_bgp_evpn_rd __clib_va_args ("u8 *");
 format_function_t format_bgp_evpn_prefix __clib_va_args ("bgp_prefix_t *");
+
+/* limits.c */
+u64 bgp_limits_default_min_free (void);
+int bgp_limits_admit (bgp_prefix_t *pfx, u32 peer_index, bgp_attr_t *a);
+void bgp_limits_count (bgp_prefix_t *pfx, bgp_attr_t *a, int n);
+int bgp_limits_tunnel_admit (u32 n_tunnels, char **reason);
+f64 bgp_limits_run (f64 now);
+clib_error_t *bgp_limits_set (bgp_limits_t *cfg);
+void bgp_limits_enable (void);
+void bgp_limits_disable (void);
 
 /* policy.c */
 void bgp_policy_term_free (bgp_policy_term_t *t);
@@ -878,6 +945,7 @@ void bgp_policy_term_apply (bgp_policy_term_t *t, bgp_attr_t *a, u32 local_as, u
 /* update.c */
 void bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len);
 void bgp_route_refresh_input (bgp_conn_t *c, u8 *msg);
+void bgp_route_refresh_send (bgp_conn_t *c, bgp_af_t af);
 void bgp_update_send (bgp_group_t *g, u32 *conns, bgp_af_t af, u32 attr_index, u64 *keys);
 void bgp_withdraw_send (bgp_group_t *g, u32 *conns, bgp_af_t af, u64 *keys);
 void bgp_eor_send (bgp_conn_t *c, bgp_af_t af);

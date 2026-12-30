@@ -568,7 +568,10 @@ bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len)
 	    {
 	      e = vec_elt_at_index (evpn, pfx - reach - n_v4_reach);
 	      if (last_e && memcmp (e, last_e, sizeof (*e)))
-		attr_index[mp] = ~0;
+		{
+		  bgp_attr_unlock (attr_index[mp]);
+		  attr_index[mp] = ~0;
+		}
 	      last_e = e;
 	    }
 
@@ -594,11 +597,15 @@ bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len)
 		ip46_address_set_ip4 (&a.next_hop, &u.next_hop);
 	      attr_index[mp] = bgp_attr_intern (&a);
 	    }
-	  else
-	    bgp_attr_lock (attr_index[mp]);
 
+	  /* the path gets its own reference, which is gone if it is refused */
+	  bgp_attr_lock (attr_index[mp]);
 	  bgp_rib_path_add (pfx, c->peer_index, reach_ids[pfx - reach], attr_index[mp]);
 	}
+
+      for (int mp = 0; mp < ARRAY_LEN (attr_index); mp++)
+	if (attr_index[mp] != ~0)
+	  bgp_attr_unlock (attr_index[mp]);
     }
 
   /* End-of-RIB, RFC 4724 section 2 */
@@ -650,6 +657,19 @@ bgp_route_refresh_input (bgp_conn_t *c, u8 *msg)
 		     format_bgp_afs, 1 << af);
       bgp_rib_refresh (c, af);
     }
+}
+
+void
+bgp_route_refresh_send (bgp_conn_t *c, bgp_af_t af)
+{
+  u8 *p;
+
+  bgp_msg_start (BGP_MSG_ROUTE_REFRESH);
+  p = bgp_msg_put (4);
+  *(u16u *) p = clib_host_to_net_u16 (bgp_af_afi (af));
+  p[2] = 0;
+  p[3] = bgp_af_safi (af);
+  bgp_msg_send (c);
 }
 
 static void

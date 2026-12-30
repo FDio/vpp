@@ -91,6 +91,48 @@ VLIB_CLI_COMMAND (set_bgp_command, static) = {
 };
 
 static clib_error_t *
+set_bgp_limits_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  bgp_limits_t cfg = {
+    .max_routes = {
+#define _(f, s, a, sa) [BGP_AF_##f] = cli_u64 (ctx, s, 0),
+      foreach_bgp_af
+#undef _
+    },
+    .max_routes_per_vni = cli_u64 (ctx, "routes-per-vni", 0),
+    .max_tunnels = cli_u64 (ctx, "tunnels", 0),
+    .min_free_memory = cli_u64 (ctx, "min-free-memory", ~0ULL),
+  };
+
+  if (cfg.min_free_memory == ~0ULL)
+    cfg.min_free_memory = bgp_limits_default_min_free ();
+  else
+    cfg.min_free_memory <<= 20;
+  return bgp_limits_set (&cfg);
+}
+
+VLIB_CLI_COMMAND (set_bgp_limits_command, static) = {
+  .path = "set bgp limits",
+  .short_help = "Limit the routes of all peers, new ones are refused above it. A limit which is "
+		"not given has its default, 0 is no limit",
+  .args = CLI_ARGS (
+    CLI_OPT_KEYWORD ("ipv4-unicast", cli_type_u32, .def = "0", .help = "maximum of IPv4 routes"),
+    CLI_OPT_KEYWORD ("ipv6-unicast", cli_type_u32, .def = "0", .help = "maximum of IPv6 routes"),
+    CLI_OPT_KEYWORD ("l2vpn-evpn", cli_type_u32,
+		     .def = CLIB_STRINGIFY (BGP_DEFAULT_MAX_EVPN_ROUTES),
+		     .help = "maximum of EVPN routes"),
+    CLI_OPT_KEYWORD ("routes-per-vni", cli_type_u32,
+		     .def = CLIB_STRINGIFY (BGP_DEFAULT_MAX_VNI_ROUTES),
+		     .help = "maximum of EVPN routes with the same VNI"),
+    CLI_OPT_KEYWORD ("tunnels", cli_type_u32, .def = CLIB_STRINGIFY (BGP_DEFAULT_MAX_TUNNELS),
+		     .help = "maximum of VXLAN tunnels of EVPN"),
+    CLI_OPT_KEYWORD ("min-free-memory", cli_type_u32,
+		     .help = "MB of the main heap which stay free, 64 or an eighth of a small "
+			     "heap if not given")),
+  .handler = set_bgp_limits_command_fn,
+};
+
+static clib_error_t *
 delete_bgp_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
 {
   cli_value_t *vrf = cli_get (ctx, "vrf");
@@ -889,6 +931,77 @@ VLIB_CLI_COMMAND (show_bgp_command, static) = {
   .is_structured = 1,
 };
 
+static const cli_column_t bgp_limit_columns[] = {
+  { "limit", "Limit" },	    { "vrf", "VRF" },
+  { "vni", "VNI" },	    { "current", "Current" },
+  { "maximum", "Maximum" }, { "refused", "Refused" },
+  { "state", "State" },	    {},
+};
+
+static void
+bgp_show_limit (bgp_show_t *show, u32 n, u32 max)
+{
+  bgp_show_num (show, "current", n);
+  if (max)
+    bgp_show_num (show, "maximum", max);
+  else
+    bgp_show_str (show, "maximum", "none");
+  bgp_show_str (show, "state", max && n >= max ? "full" : "ok");
+}
+
+static clib_error_t *
+show_bgp_limits_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
+{
+  bgp_limits_main_t *lm = &bgp_main.limits;
+  bgp_vni_count_t *c;
+  bgp_show_t show;
+
+  bgp_show_init (&show, ctx, bgp_limit_columns);
+
+  for (int af = 0; af < BGP_N_AFS; af++)
+    {
+      bgp_show_row (&show);
+      bgp_show_str (&show, "limit", "%U", format_bgp_afs, 1 << af);
+      bgp_show_limit (&show, lm->n_routes[af], lm->cfg.max_routes[af]);
+      bgp_show_num (&show, "refused", lm->n_refused[af]);
+      bgp_show_row_end (&show);
+    }
+
+  pool_foreach (c, lm->vnis)
+    {
+      bgp_show_row (&show);
+      bgp_show_str (&show, "limit", "routes-per-vni");
+      bgp_show_num (&show, "vrf", c->table_id);
+      bgp_show_num (&show, "vni", c->vni);
+      bgp_show_limit (&show, c->n_routes, lm->cfg.max_routes_per_vni);
+      bgp_show_num (&show, "refused", c->n_refused);
+      bgp_show_row_end (&show);
+    }
+
+  bgp_show_row (&show);
+  bgp_show_str (&show, "limit", "tunnels");
+  bgp_show_limit (&show, clib_bitmap_count_set_bits (bgp_evpn_main.tunnel_sw_if_indices),
+		  lm->cfg.max_tunnels);
+  bgp_show_row_end (&show);
+
+  /* MB */
+  bgp_show_row (&show);
+  bgp_show_str (&show, "limit", "min-free-memory");
+  bgp_show_num (&show, "current", lm->mem_free >> 20);
+  bgp_show_num (&show, "maximum", lm->cfg.min_free_memory >> 20);
+  bgp_show_str (&show, "state", lm->mem_low ? "low" : "ok");
+  bgp_show_row_end (&show);
+
+  return bgp_show_emit (vm, &show);
+}
+
+VLIB_CLI_COMMAND (show_bgp_limits_command, static) = {
+  .path = "show bgp limits",
+  .short_help = "Show the limits of the routes and tunnels, and the free memory in MB",
+  .handler = show_bgp_limits_command_fn,
+  .is_structured = 1,
+};
+
 static const cli_column_t bgp_neighbor_columns[] = {
   { "vrf", "VRF" },
   { "address", "Neighbor" },
@@ -899,6 +1012,7 @@ static const cli_column_t bgp_neighbor_columns[] = {
   { "msgs_in", "MsgRcvd" },
   { "msgs_out", "MsgSent" },
   { "prefixes", "PfxAcc" },
+  { "refused", "PfxRef" },
   { "bfd", "BFD" },
   { "afs", "Families" },
   { "ext_nh", "Ext NH" },
@@ -968,6 +1082,7 @@ show_bgp_neighbors_command_fn (vlib_main_t *vm, cli_ctx_t *ctx)
       bgp_show_num (&show, "msgs_in", n_in);
       bgp_show_num (&show, "msgs_out", n_out);
       bgp_show_num (&show, "prefixes", n_accepted);
+      bgp_show_num (&show, "refused", p->n_refused);
       if (!p->bfd_active)
 	bgp_show_str (&show, "bfd", "-");
       else
