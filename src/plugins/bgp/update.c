@@ -414,6 +414,8 @@ bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len)
   u32 n, table_id = p->cfg.table_id, n_v4_reach;
   int v4_add_path = (c->add_path_rx & 1 << BGP_AF_IP4_UNICAST) != 0;
 
+  bgp_bmp_update (c, msg, len);
+
   /* withdrawn routes, path attributes and NLRI */
   n = clib_net_to_host_u16 (*(u16u *) v);
   if (v + 2 + n + 2 > end)
@@ -980,6 +982,21 @@ bgp_update_start (bgp_af_t af, u8 *attrs, u8 mp_type, bgp_attr_t *a)
   return off;
 }
 
+static void
+bgp_update_output (u32 *conns, u32 n_conns)
+{
+  bgp_main_t *bm = &bgp_main;
+
+  if (bm->msg_tap)
+    {
+      ((bgp_header_t *) bm->msg)->length = clib_host_to_net_u16 (vec_len (bm->msg));
+      bm->msg_tap ();
+      return;
+    }
+  for (u32 i = 0; i < n_conns; i++)
+    bgp_msg_send (bgp_conn_get (conns[i]));
+}
+
 /* the NLRI of MP_REACH_NLRI or MP_UNREACH_NLRI, the last attribute, are
    in the lengths of it and of the attributes */
 static void
@@ -993,8 +1010,7 @@ bgp_update_finish (u32 *conns, u32 n_conns, u32 attrs_off, u32 mp_off)
       *(u16u *) (bm->msg + attrs_off) = clib_host_to_net_u16 (end - attrs_off - 2);
       *(u16u *) (bm->msg + mp_off + 2) = clib_host_to_net_u16 (end - mp_off - 4);
     }
-  for (u32 i = 0; i < n_conns; i++)
-    bgp_msg_send (bgp_conn_get (conns[i]));
+  bgp_update_output (conns, n_conns);
 }
 
 /* the routes of the Adj-RIB-Out keys with the attributes, to the
@@ -1051,8 +1067,7 @@ bgp_withdraw_finish (u32 *conns, u32 n_conns, u8 mp, u32 off)
   *(u16u *) (bm->msg + off) = clib_host_to_net_u16 (vec_len (bm->msg) - off - 2);
   p = bgp_msg_put (2);
   p[0] = p[1] = 0;
-  for (u32 i = 0; i < n_conns; i++)
-    bgp_msg_send (bgp_conn_get (conns[i]));
+  bgp_update_output (conns, n_conns);
 }
 
 /* the withdrawals of the Adj-RIB-Out keys, to the connections of the group,
@@ -1108,5 +1123,5 @@ bgp_eor_send (bgp_conn_t *c, bgp_af_t af)
 
   bgp_msg_start (BGP_MSG_UPDATE);
   clib_memset (bgp_msg_put (4), 0, 4);
-  bgp_msg_send (c);
+  bgp_update_output (&ci, 1);
 }

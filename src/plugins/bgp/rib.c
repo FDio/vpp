@@ -130,8 +130,14 @@ bgp_path_is_from (bgp_path_t *path, u32 peer_index)
 static void
 bgp_path_count (bgp_dest_t *d, bgp_path_t *path, int n)
 {
-  if (path->peer_index != ~0 && path->from_table == ~0 && !path->rejected)
-    bgp_peer_get (path->peer_index)->n_accepted[d->pfx.af] += n;
+  bgp_peer_t *p;
+
+  if (path->peer_index == ~0 || path->from_table != ~0)
+    return;
+  p = bgp_peer_get (path->peer_index);
+  p->n_received[d->pfx.af] += n;
+  if (!path->rejected)
+    p->n_accepted[d->pfx.af] += n;
 }
 
 /* The next hop of the path in the FIB: of a peer on a link-local address,

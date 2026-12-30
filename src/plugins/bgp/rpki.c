@@ -533,9 +533,9 @@ bgp_rpki_cache_set (u32 table_id, ip_address_t *addr, u16 port, ip_address_t *lo
       cl->rpki.version = 1;
     }
   cl->retry = clib_min (retry, 30);
-  cl->rpki.refresh = refresh ? refresh : BGP_RPKI_REFRESH;
-  cl->rpki.retry = retry;
-  cl->rpki.expire = expire ? expire : BGP_RPKI_EXPIRE;
+  cl->rpki.refresh = cl->rpki.cfg_refresh = refresh ? refresh : BGP_RPKI_REFRESH;
+  cl->rpki.retry = cl->rpki.cfg_retry = retry;
+  cl->rpki.expire = cl->rpki.cfg_expire = expire ? expire : BGP_RPKI_EXPIRE;
   bgp_kick ();
   return 0;
 }
