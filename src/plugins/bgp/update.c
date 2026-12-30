@@ -504,16 +504,25 @@ bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len)
 	  if (bgp_as_path_first_confed (u.a.as_path) != p->cfg.remote_as)
 	    u.withdraw = 1;
 	}
-      else if (!ibgp && (bgp_as_path_first (u.a.as_path) != p->cfg.remote_as ||
+      else if (!ibgp && ((bgp_as_path_first (u.a.as_path) != p->cfg.remote_as &&
+			  !p->cfg.no_first_as_check) ||
 			 bgp_as_path_has_confed (u.a.as_path)))
 	u.withdraw = 1;
 
       /* a route whose path has the local AS is a loop, in a confederation
-	 the member AS in its segments or the confederation in the others */
-      if (p->confed_id ? (bgp_as_path_contains_in (u.a.as_path, p->local_as, 1) ||
-			  bgp_as_path_contains_in (u.a.as_path, p->confed_id, 0)) :
-			 bgp_as_path_contains (u.a.as_path, p->local_as))
+	 the member AS in its segments or the confederation in the others, and
+	 so is the AS of the speaker if the peer has its own local AS */
+      if (p->confed_id)
+	n = bgp_as_path_count_in (u.a.as_path, p->local_as, 1) +
+	    bgp_as_path_count_in (u.a.as_path, p->confed_id, 0);
+      else
+	n = bgp_as_path_count (u.a.as_path, p->local_as);
+      if (p->speaker_as && p->speaker_as != p->local_as)
+	n += bgp_as_path_count (u.a.as_path, p->speaker_as);
+      if (n > p->cfg.allowas_in)
 	u.withdraw = 1;
+      if (p->cfg.local_as_prepend_in && !ibgp)
+	bgp_as_path_prepend (&u.a.as_path, p->local_as);
 
       /* LOCAL_PREF of an eBGP peer is ignored, RFC 4271 section 5.1.5, so
 	 are the attributes of route reflection, RFC 7606 section 7.9, which
@@ -645,13 +654,33 @@ error:
 }
 
 void
-bgp_route_refresh_input (bgp_conn_t *c, u8 *msg)
+bgp_route_refresh_input (bgp_conn_t *c, u8 *msg, u32 len)
 {
   u8 *v = msg + BGP_HDR_LEN;
+  u8 subtype = c->caps & BGP_PEER_CAP_ENHANCED_ROUTE_REFRESH ? v[2] : BGP_RR_REQUEST;
   bgp_af_t af = bgp_af_from_afi_safi (clib_net_to_host_u16 (*(u16u *) v), v[3]);
 
+  /* RFC 7313 section 5 */
+  if (len != BGP_RR_LEN)
+    {
+      u16 n = clib_host_to_net_u16 (len);
+
+      if (subtype == BGP_RR_BORR || subtype == BGP_RR_EORR)
+	bgp_conn_error (c, BGP_ERR_ROUTE_REFRESH_LEN, msg, clib_min (len, 128));
+      else
+	bgp_conn_error (c, BGP_ERR_HDR_LENGTH, (u8 *) &n, sizeof (n));
+      return;
+    }
+
   /* a family which was not negotiated is ignored, RFC 2918 */
-  if (af < BGP_N_AFS && (c->afs & 1 << af))
+  if (af >= BGP_N_AFS || (c->afs & 1 << af) == 0)
+    return;
+
+  if (subtype == BGP_RR_BORR)
+    bgp_peer_borr_input (c, af);
+  else if (subtype == BGP_RR_EORR)
+    bgp_peer_eorr_input (c, af);
+  else if (subtype == BGP_RR_REQUEST)
     {
       bgp_log_debug ("peer %U: route refresh of %U", format_bgp_peer, bgp_peer_get (c->peer_index),
 		     format_bgp_afs, 1 << af);
@@ -660,14 +689,14 @@ bgp_route_refresh_input (bgp_conn_t *c, u8 *msg)
 }
 
 void
-bgp_route_refresh_send (bgp_conn_t *c, bgp_af_t af)
+bgp_route_refresh_send (bgp_conn_t *c, bgp_af_t af, u8 subtype)
 {
   u8 *p;
 
   bgp_msg_start (BGP_MSG_ROUTE_REFRESH);
   p = bgp_msg_put (4);
   *(u16u *) p = clib_host_to_net_u16 (bgp_af_afi (af));
-  p[2] = 0;
+  p[2] = subtype;
   p[3] = bgp_af_safi (af);
   bgp_msg_send (c);
 }
@@ -853,6 +882,29 @@ bgp_prefix_len (bgp_prefix_t *pfx, bgp_attr_t *a, int add_path)
   return (add_path ? 4 : 0) + len;
 }
 
+/* 1 if an UPDATE with the route is not too long for the peers of the group */
+int
+bgp_update_fits (bgp_group_t *g, bgp_prefix_t *pfx, bgp_attr_t *a)
+{
+  /* the header, the lengths and MP_REACH_NLRI with its next hops */
+  u32 fixed = BGP_UPDATE_MIN_LEN + 48 + bgp_prefix_len (pfx, a, 1);
+  u32 max = bgp_group_max_msg_len (g), len;
+  u8 *attrs = 0;
+
+  /* most routes are far from it, which is found without encoding them. The
+     AS path may be there twice, with AS4_PATH. */
+  len = fixed + 128 + 2 * vec_len (a->as_path) + 4 * vec_len (a->communities) +
+	8 * vec_len (a->ext_communities) + 12 * vec_len (a->large_communities) +
+	4 * vec_len (a->cluster_list) + vec_len (a->pmsi) + vec_len (a->unknown);
+  if (len <= max)
+    return 1;
+
+  bgp_attrs_encode (g->as4, a, pfx->af, &attrs);
+  len = fixed + vec_len (attrs);
+  vec_free (attrs);
+  return len <= max;
+}
+
 static void
 bgp_prefix_put (bgp_prefix_t *pfx, bgp_attr_t *a, int add_path, u32 path_id)
 {
@@ -952,7 +1004,7 @@ bgp_update_send (bgp_group_t *g, u32 *conns, bgp_af_t af, u32 attr_index, u64 *k
   /* IPv4 unicast with an IPv6 next hop, RFC 8950 section 4 */
   u8 mp = af != BGP_AF_IP4_UNICAST || !ip46_address_is_ip4 (&a->next_hop), *attrs = 0;
   int add_path = (g->add_path_tx & 1 << af) != 0;
-  u32 attrs_off = 0, mp_off = 0, n_conns = vec_len (conns);
+  u32 attrs_off = 0, mp_off = 0, n_conns = vec_len (conns), max_len = bgp_group_max_msg_len (g);
   u64 *k;
 
   bgp_attrs_encode (g->as4, a, af, &attrs);
@@ -961,7 +1013,7 @@ bgp_update_send (bgp_group_t *g, u32 *conns, bgp_af_t af, u32 attr_index, u64 *k
     {
       bgp_prefix_t *pfx = &bgp_dest_get (bgp_adj_out_key_dest (*k))->pfx;
 
-      if (attrs_off && vec_len (bm->msg) + bgp_prefix_len (pfx, a, add_path) > BGP_MAX_MSG_LEN)
+      if (attrs_off && vec_len (bm->msg) + bgp_prefix_len (pfx, a, add_path) > max_len)
 	{
 	  bgp_update_finish (conns, n_conns, attrs_off, mp_off);
 	  attrs_off = 0;
@@ -1008,7 +1060,7 @@ bgp_withdraw_send (bgp_group_t *g, u32 *conns, bgp_af_t af, u64 *keys)
   bgp_main_t *bm = &bgp_main;
   u8 mp = af != BGP_AF_IP4_UNICAST;
   int add_path = (g->add_path_tx & 1 << af) != 0;
-  u32 off = 0, n_conns = vec_len (conns);
+  u32 off = 0, n_conns = vec_len (conns), max_len = bgp_group_max_msg_len (g);
   u64 *k;
 
   vec_foreach (k, keys)
@@ -1016,7 +1068,7 @@ bgp_withdraw_send (bgp_group_t *g, u32 *conns, bgp_af_t af, u64 *keys)
       bgp_prefix_t *pfx = &bgp_dest_get (bgp_adj_out_key_dest (*k))->pfx;
 
       /* IPv4 needs the length of the attributes after the prefixes */
-      if (off && vec_len (bm->msg) + bgp_prefix_len (pfx, 0, add_path) + 2 > BGP_MAX_MSG_LEN)
+      if (off && vec_len (bm->msg) + bgp_prefix_len (pfx, 0, add_path) + 2 > max_len)
 	{
 	  bgp_withdraw_finish (conns, n_conns, mp, off);
 	  off = 0;

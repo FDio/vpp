@@ -26,6 +26,10 @@
 /* of BFD, in ms */
 #define BGP_DEFAULT_BFD_INTERVAL   300
 #define BGP_DEFAULT_BFD_MULTIPLIER 3
+/* times the local AS may be in the AS path of a route of a peer */
+#define BGP_MAX_ALLOWAS_IN 10
+/* dynamic neighbors of a listen range */
+#define BGP_DEFAULT_LISTEN_LIMIT 100
 
 /* hold time while a connection waits for the OPEN, RFC 4271 section 8 */
 #define BGP_OPEN_HOLD_TIME 240
@@ -131,7 +135,19 @@ typedef enum
   BGP_PEER_CAP_AS4 = 1 << 1,
   BGP_PEER_CAP_MP = 1 << 2,
   BGP_PEER_CAP_GRACEFUL_RESTART = 1 << 3,
+  BGP_PEER_CAP_EXTENDED_MESSAGE = 1 << 4,
+  BGP_PEER_CAP_ENHANCED_ROUTE_REFRESH = 1 << 5,
+  BGP_PEER_CAP_LLGR = 1 << 6,
 } __clib_packed bgp_peer_caps_t;
+
+#define foreach_bgp_peer_cap                                                                       \
+  _ (ROUTE_REFRESH, "route-refresh")                                                               \
+  _ (AS4, "as4")                                                                                   \
+  _ (MP, "multiprotocol")                                                                          \
+  _ (GRACEFUL_RESTART, "graceful-restart")                                                         \
+  _ (EXTENDED_MESSAGE, "extended-message")                                                         \
+  _ (ENHANCED_ROUTE_REFRESH, "enhanced-route-refresh")                                             \
+  _ (LLGR, "long-lived-graceful-restart")
 
 /* a large community, RFC 8092 */
 typedef struct
@@ -161,6 +177,8 @@ typedef struct
   u8 has_med : 1;
   u8 has_local_pref : 1;
   u8 atomic_aggregate : 1;
+  /* it has the community LLGR_STALE, RFC 9494, set by bgp_attr_intern */
+  u8 llgr_stale : 1;
   u32 med, local_pref;
   ip46_address_t next_hop;
   /* the link-local next hop of IPv6, RFC 2545, 0 if none */
@@ -381,12 +399,21 @@ typedef struct
      state the peer preserved */
   u16 gr_restart_time;
   u8 gr_afs, gr_forwarding_afs;
+  /* of its long-lived graceful restart capability, RFC 9494, with the seconds
+     its paths stay after the restart time */
+  u8 llgr_afs, llgr_forwarding_afs;
+  u32 llgr_time[BGP_N_AFS];
   /* bitmap of bgp_af_t whose paths stay as stale ones when the connection
      goes away, the peer restarts gracefully */
   u8 stale_afs;
   /* bitmap of bgp_af_t whose End-of-RIB is sent after the pending
      destinations, RFC 4724 */
   u8 eor_pending;
+  /* bitmaps of bgp_af_t of enhanced route refresh, RFC 7313: those whose
+     replay is between BoRR and EoRR, and those which the peer sends again,
+     its paths which are stale at the EoRR, or at refresh_expires, go away */
+  u8 refresh_tx_afs, refresh_rx_afs;
+  f64 refresh_expires;
 } bgp_conn_t;
 
 /* Established connections whose routes are the same, they share the
@@ -411,6 +438,16 @@ typedef struct
   u8 afs;
   u8 add_path_tx;
   u8 ext_nh;
+  /* the peers take extended messages, RFC 8654, and routes with LLGR_STALE */
+  u8 ext_msg;
+  u8 llgr;
+  /* of bgp_peer_config_t */
+  u8 next_hop_self;
+  u8 remove_private_as;
+  u8 allowas_out;
+  /* the AS of the speaker after the one for the peer, 0 if there is none */
+  u32 dual_as;
+  u16 advertisement_interval;
   u8 *export_policy;
 
   u32 *conns;
@@ -423,6 +460,12 @@ typedef struct
   u32 *flushing[BGP_N_AFS];
   u32 flush_next[BGP_N_AFS];
   u8 in_out_queue;
+  /* with an advertisement interval: when the destinations were advertised
+     last, in ms, those whose change waits for the interval, and when the next
+     one of them is due, 0 if there is none */
+  uword *sent_at[BGP_N_AFS];
+  uword *held[BGP_N_AFS];
+  f64 held_at;
 } bgp_group_t;
 
 /* the key of a route in the Adj-RIB-Out of a group, the index of the
@@ -443,6 +486,13 @@ static_always_inline u32
 bgp_adj_out_key_id (u64 key)
 {
   return key >> 32;
+}
+
+/* the longest message for the peers of the group */
+static_always_inline u32
+bgp_group_max_msg_len (bgp_group_t *g)
+{
+  return g->ext_msg ? BGP_MAX_EXT_MSG_LEN : BGP_MAX_MSG_LEN;
 }
 
 /* the settings of the speaker, the global ones or those of a VRF */
@@ -469,6 +519,47 @@ typedef struct
   u32 table_id;
   bgp_speaker_config_t cfg;
 } bgp_vrf_t;
+
+/* the settings which a peer has from its group unless it has its own, all of
+   them are 0 if they are not set, first the numbers and then the vectors */
+#define foreach_bgp_peer_option                                                                    \
+  _ (remote_as)                                                                                    \
+  _ (hold_time)                                                                                    \
+  _ (keepalive)                                                                                    \
+  _ (connect_retry)                                                                                \
+  _ (ttl_security)                                                                                 \
+  _ (maximum_prefix)                                                                               \
+  _ (maximum_prefix_restart)                                                                       \
+  _ (afs)                                                                                          \
+  _ (passive)                                                                                      \
+  _ (shutdown)                                                                                     \
+  _ (route_reflector_client)                                                                       \
+  _ (no_graceful_restart)                                                                          \
+  _ (add_path)                                                                                     \
+  _ (bfd)                                                                                          \
+  _ (bfd_multiplier)                                                                               \
+  _ (bfd_interval)                                                                                 \
+  _ (next_hop_self)                                                                                \
+  _ (allowas_in)                                                                                   \
+  _ (allowas_out)                                                                                  \
+  _ (no_first_as_check)                                                                            \
+  _ (remove_private_as)                                                                            \
+  _ (advertisement_interval)
+
+#define foreach_bgp_peer_vec_option                                                                \
+  _ (description)                                                                                  \
+  _ (keys)                                                                                         \
+  _ (import_policy)                                                                                \
+  _ (export_policy)
+
+typedef enum
+{
+  BGP_REMOVE_PRIVATE_AS_NONE = 0,
+  /* the private ASNs of a path which has no others */
+  BGP_REMOVE_PRIVATE_AS_ONLY,
+  /* those of every path */
+  BGP_REMOVE_PRIVATE_AS_ALL,
+} __clib_packed bgp_remove_private_as_t;
 
 typedef struct
 {
@@ -502,6 +593,24 @@ typedef struct
   u8 bfd;
   u8 bfd_multiplier;
   u16 bfd_interval;
+  /* the speaker is the next hop of all the IPv4 and IPv6 routes to the peer */
+  u8 next_hop_self;
+  /* the AS of the speaker for this peer, 0 for the one of the VRF. The one of
+     the VRF comes after it in the paths to the peer if local_as_dual, it is
+     put in front of the received paths if local_as_prepend_in. */
+  u32 local_as;
+  u8 local_as_dual, local_as_prepend_in;
+  /* times the AS of the speaker may be in a received path */
+  u8 allowas_in;
+  /* routes whose path has the AS of the peer are sent to it */
+  u8 allowas_out;
+  /* the first AS of the paths does not have to be the AS of the peer */
+  u8 no_first_as_check;
+  bgp_remove_private_as_t remove_private_as;
+  /* seconds between the advertisements of a network, 0 for no limit */
+  u16 advertisement_interval;
+  /* name of the group which has the settings the peer does not have */
+  u8 *peer_group;
   u8 *description;
   /* TCP-MD5 or TCP-AO keys, for the address of the peer */
   transport_ao_key_t *keys;
@@ -509,6 +618,24 @@ typedef struct
      exchanged, RFC 8212 */
   u8 *import_policy, *export_policy;
 } bgp_peer_config_t;
+
+/* the settings of its members, there is no address in them */
+typedef struct
+{
+  u8 *name;
+  bgp_peer_config_t cfg;
+} bgp_peer_group_t;
+
+/* the peers whose connections are accepted from a prefix without their own
+   settings, they have those of the group while their session exists */
+typedef struct
+{
+  ip_prefix_t pfx;
+  u32 table_id;
+  u32 limit;
+  u8 *peer_group;
+  u64 n_refused;
+} bgp_listen_range_t;
 
 /* A term of a policy, a route matches it if it matches all of its
    conditions. The first term which matches decides, a route which matches
@@ -548,7 +675,11 @@ typedef struct
 
 typedef struct
 {
-  bgp_peer_config_t cfg;
+  /* what is used, with the settings of the group, and the own settings */
+  bgp_peer_config_t cfg, own;
+  /* it was added when it connected, by the listen range range_pfx */
+  u8 is_dynamic;
+  ip_prefix_t range_pfx;
   u32 fib_index;
   /* of the VRF when the peer started, with the confederation and if the
      peer is in another member AS of it */
@@ -556,6 +687,9 @@ typedef struct
   ip4_address_t local_id, cluster_id;
   u32 confed_id;
   u8 is_confed;
+  /* the AS of the speaker which others see, if the peer has its own local AS,
+     0 if it has none */
+  u32 speaker_as;
   /* IDLE, CONNECT or ACTIVE, a connection has the states after these */
   bgp_state_t state;
   /* the connection it accepted [0] and the one it initiated [1], ~0 if none */
@@ -576,6 +710,12 @@ typedef struct
      or stale_expires without its End-of-RIB, 0 if they do not run */
   u8 stale_afs;
   f64 restart_expires, stale_expires;
+  /* long-lived graceful restart, RFC 9494: the families whose paths stay
+     longer than the restart time, those of them which do now until
+     llgr_expires, and those which begin to when the session is gone */
+  u8 llgr_afs, llgr_active_afs, llgr_start_afs;
+  u32 llgr_time[BGP_N_AFS];
+  f64 llgr_expires[BGP_N_AFS];
   /* the paths of each family which the import policy accepted */
   u32 n_accepted[BGP_N_AFS];
   /* the routes which bgp_limits_t refused */
@@ -678,6 +818,8 @@ typedef struct
   bgp_vrf_t *vrfs;
 
   bgp_peer_t *peers;
+  bgp_peer_group_t *peer_groups;
+  bgp_listen_range_t *listen_ranges;
   bgp_conn_t *conns;
   bgp_listener_t *listeners;
   /* connections with a session, by its handle */
@@ -794,8 +936,25 @@ clib_error_t *bgp_vrf_del (u32 table_id);
 bgp_speaker_config_t *bgp_speaker_config (u32 table_id);
 ip4_address_t bgp_cluster_id (bgp_speaker_config_t *cfg);
 
+/* the time of the first of two timers, 0 if it does not run */
+static_always_inline f64
+bgp_timer_min (f64 a, f64 b)
+{
+  if (a <= 0 || b <= 0)
+    return a > 0 ? a : clib_max (b, 0);
+  return clib_min (a, b);
+}
+
 /* peer.c */
 clib_error_t *bgp_peer_add (bgp_peer_config_t *cfg);
+clib_error_t *bgp_peer_set (bgp_peer_config_t *own, bgp_listen_range_t *range);
+clib_error_t *bgp_peer_config_check (bgp_peer_config_t *cfg, int is_group);
+void bgp_peer_config_free (bgp_peer_config_t *cfg);
+void bgp_peer_config_copy (bgp_peer_config_t *dst, bgp_peer_config_t *src);
+void bgp_peer_free (bgp_peer_t *p);
+u8 bgp_peer_afs (bgp_peer_t *p);
+void bgp_peer_borr_input (bgp_conn_t *c, bgp_af_t af);
+void bgp_peer_eorr_input (bgp_conn_t *c, bgp_af_t af);
 clib_error_t *bgp_peer_del (ip_address_t *addr, u32 table_id, u32 sw_if_index);
 clib_error_t *bgp_peer_clear (ip_address_t *addr, u32 table_id, u32 sw_if_index);
 bgp_peer_t *bgp_peer_find (ip46_address_t *addr, u8 is_ip4, u32 fib_index, u32 sw_if_index);
@@ -816,6 +975,19 @@ void bgp_msg_start (bgp_msg_type_t type);
 u8 *bgp_msg_put (u32 n);
 void bgp_msg_send (bgp_conn_t *c);
 void bgp_conn_error (bgp_conn_t *c, bgp_error_t err, u8 *data, u32 data_len);
+
+/* peer_group.c */
+bgp_peer_group_t *bgp_peer_group_find (u8 *name);
+clib_error_t *bgp_peer_group_set (u8 *name, bgp_peer_config_t *cfg);
+clib_error_t *bgp_peer_group_del (u8 *name);
+clib_error_t *bgp_peer_group_merge (bgp_peer_config_t *cfg, bgp_peer_config_t *own);
+u32 bgp_peer_group_members (u8 *name, int dynamic_only);
+clib_error_t *bgp_listen_range_set (u32 table_id, ip_prefix_t *pfx, u8 *group, u32 limit);
+clib_error_t *bgp_listen_range_del (u32 table_id, ip_prefix_t *pfx);
+u32 bgp_listen_range_peers (bgp_listen_range_t *r);
+bgp_peer_t *bgp_peer_dynamic_add (ip46_address_t *addr, u8 is_ip4, u32 fib_index, u32 sw_if_index);
+void bgp_peers_dynamic_run (void);
+void bgp_peer_groups_del_all (void);
 
 /* session.c */
 clib_error_t *bgp_session_attach (void);
@@ -839,7 +1011,11 @@ u32 bgp_as_path_len (u8 *as_path);
 u32 bgp_as_path_first (u8 *as_path);
 u32 bgp_as_path_first_confed (u8 *as_path);
 int bgp_as_path_contains (u8 *as_path, u32 asn);
-int bgp_as_path_contains_in (u8 *as_path, u32 asn, int confed);
+u32 bgp_as_path_count (u8 *as_path, u32 asn);
+int bgp_as_path_is_private (u8 *as_path);
+void bgp_as_path_remove_private (u8 **as_path);
+bgp_attr_t bgp_attr_dup (bgp_attr_t *a);
+u32 bgp_as_path_count_in (u8 *as_path, u32 asn, int confed);
 int bgp_as_path_has_confed (u8 *as_path);
 void bgp_as_path_strip_confed (u8 **as_path);
 void bgp_as_path_prepend (u8 **as_path, u32 asn);
@@ -871,6 +1047,9 @@ void bgp_rib_path_del (bgp_prefix_t *pfx, u32 peer_index, u32 path_id);
 void bgp_rib_conn_up (bgp_conn_t *c);
 void bgp_rib_conn_down (bgp_conn_t *c);
 void bgp_rib_peer_flush_stale (u32 peer_index, u8 afs);
+void bgp_rib_peer_mark_stale (u32 peer_index, u8 afs);
+void bgp_rib_peer_llgr (u32 peer_index, u8 afs);
+f64 bgp_rib_held_run (f64 now);
 void bgp_rib_refresh (bgp_conn_t *c, bgp_af_t af);
 int bgp_rib_run (void);
 void bgp_rib_enable (void);
@@ -945,8 +1124,9 @@ void bgp_policy_term_apply (bgp_policy_term_t *t, bgp_attr_t *a, u32 local_as, u
 
 /* update.c */
 void bgp_update_input (bgp_conn_t *c, u8 *msg, u32 len);
-void bgp_route_refresh_input (bgp_conn_t *c, u8 *msg);
-void bgp_route_refresh_send (bgp_conn_t *c, bgp_af_t af);
+void bgp_route_refresh_input (bgp_conn_t *c, u8 *msg, u32 len);
+void bgp_route_refresh_send (bgp_conn_t *c, bgp_af_t af, u8 subtype);
+int bgp_update_fits (bgp_group_t *g, bgp_prefix_t *pfx, bgp_attr_t *a);
 void bgp_update_send (bgp_group_t *g, u32 *conns, bgp_af_t af, u32 attr_index, u64 *keys);
 void bgp_withdraw_send (bgp_group_t *g, u32 *conns, bgp_af_t af, u64 *keys);
 void bgp_eor_send (bgp_conn_t *c, bgp_af_t af);

@@ -7,6 +7,7 @@
  * reads and writes the fifos until it asks the thread of a session to close
  * it. */
 
+#include <vnet/fib/fib_table.h>
 #include <vnet/ip/ip6_link.h>
 #include <vnet/tcp/tcp_types.h>
 #include <bgp/bgp.h>
@@ -363,6 +364,24 @@ bgp_listen (bgp_listener_t *l)
   return 0;
 }
 
+/* the listener of listeners, which is added if there is none */
+static bgp_listener_t *
+bgp_listener_find (bgp_listener_t **listeners, u32 fib_index, u8 is_ip4)
+{
+  bgp_listener_t *l;
+
+  vec_foreach (l, *listeners)
+    if (l->fib_index == fib_index && l->is_ip4 == is_ip4)
+      return l;
+
+  vec_add2 (*listeners, l, 1);
+  l->fib_index = fib_index;
+  l->is_ip4 = is_ip4;
+  l->handle = SESSION_INVALID_HANDLE;
+  l->min_ttl = 255;
+  return l;
+}
+
 /* a listener for each VRF and IP version with peers, it has their keys and,
    if all of them use GTSM, the lowest of their minimum TTLs. An accepted
    connection gets the minimum TTL of its peer. */
@@ -371,27 +390,40 @@ bgp_listeners_update (void)
 {
   bgp_main_t *bm = &bgp_main;
   bgp_listener_t *new = 0, *old, *l;
+  bgp_listen_range_t *r;
+  transport_ao_key_t *k;
+  bgp_peer_group_t *g;
   clib_error_t *err;
   bgp_peer_t *p;
 
+  /* a dynamic neighbor has the keys of its range */
   pool_foreach (p, bm->peers)
+    if (!p->is_dynamic)
+      {
+	l = bgp_listener_find (&new, p->fib_index, ip_addr_version (&p->cfg.addr) == AF_IP4);
+	l->min_ttl = clib_min (l->min_ttl, p->cfg.ttl_security ? 256 - p->cfg.ttl_security : 0);
+	vec_append (l->keys, p->cfg.keys);
+      }
+
+  vec_foreach (r, bm->listen_ranges)
     {
-      u8 is_ip4 = ip_addr_version (&p->cfg.addr) == AF_IP4;
+      ip_address_family_t af = ip_prefix_version (&r->pfx);
+      u32 fib_index = fib_table_find (ip_address_family_to_fib_proto (af), r->table_id);
 
-      vec_foreach (l, new)
-	if (l->fib_index == p->fib_index && l->is_ip4 == is_ip4)
-	  break;
-
-      if (l == vec_end (new))
+      g = bgp_peer_group_find (r->peer_group);
+      if (g == 0 || fib_index == ~0)
+	continue;
+      l = bgp_listener_find (&new, fib_index, af == AF_IP4);
+      l->min_ttl = clib_min (l->min_ttl, g->cfg.ttl_security ? 256 - g->cfg.ttl_security : 0);
+      vec_foreach (k, g->cfg.keys)
 	{
-	  vec_add2 (new, l, 1);
-	  l->fib_index = p->fib_index;
-	  l->is_ip4 = is_ip4;
-	  l->handle = SESSION_INVALID_HANDLE;
-	  l->min_ttl = 255;
+	  transport_ao_key_t key = *k;
+
+	  key.is_ip4 = af == AF_IP4;
+	  key.peer_len = r->pfx.len;
+	  ip_address_to_46 (&r->pfx.addr, &key.peer);
+	  vec_add1 (l->keys, key);
 	}
-      l->min_ttl = clib_min (l->min_ttl, p->cfg.ttl_security ? 256 - p->cfg.ttl_security : 0);
-      vec_append (l->keys, p->cfg.keys);
     }
 
   /* keep the listeners which do not change */
@@ -846,6 +878,8 @@ bgp_session_evt_run (bgp_session_evt_t *e)
     {
     case BGP_SESSION_EVT_ACCEPTED:
       p = bgp_peer_find (&e->rmt_ip, e->is_ip4, e->fib_index, e->sw_if_index);
+      if (bm->is_enabled && p == 0)
+	p = bgp_peer_dynamic_add (&e->rmt_ip, e->is_ip4, e->fib_index, e->sw_if_index);
       if (bm->is_enabled == 0 || p == 0)
 	{
 	  bgp_log_debug ("connection from %U refused, it is not a peer", format_ip46_address,
