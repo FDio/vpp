@@ -336,8 +336,8 @@ bgp_path_local_pref (bgp_attr_t *a)
 /* < 0 if path a is better than b, RFC 4271 section 9.1.2.2, up to the
    steps which decide between the paths which are used together, ECMP. A
    network of the speaker comes first after the local preference. */
-int
-bgp_path_cmp_multipath (bgp_path_t *pa, bgp_path_t *pb)
+static int
+bgp_path_cmp_multipath_why (bgp_path_t *pa, bgp_path_t *pb, char **why)
 {
   bgp_attr_t *a = bgp_attr_get (pa->attr_index), *b = bgp_attr_get (pb->attr_index);
   bgp_peer_t *peer_a, *peer_b;
@@ -349,30 +349,37 @@ bgp_path_cmp_multipath (bgp_path_t *pa, bgp_path_t *pb)
     {
       u8 static_a, static_b;
 
+      *why = "static address";
       x = bgp_evpn_mac_mobility (a, &static_a);
       y = bgp_evpn_mac_mobility (b, &static_b);
       if (static_a != static_b)
 	return static_a ? -1 : 1;
+      *why = "sequence number";
       if (x != y)
 	return x > y ? -1 : 1;
     }
 
+  *why = "local preference";
   if (bgp_path_local_pref (a) != bgp_path_local_pref (b))
     return bgp_path_local_pref (a) > bgp_path_local_pref (b) ? -1 : 1;
 
+  *why = "route of the speaker";
   if ((pa->peer_index == ~0) != (pb->peer_index == ~0))
     return pa->peer_index == ~0 ? -1 : 1;
   if (pa->peer_index == ~0)
     return 0;
 
+  *why = "AS path length";
   x = bgp_as_path_len (a->as_path);
   y = bgp_as_path_len (b->as_path);
   if (x != y)
     return x < y ? -1 : 1;
 
+  *why = "origin";
   if (a->origin != b->origin)
     return a->origin < b->origin ? -1 : 1;
 
+  *why = "MED";
   /* MEDs are compared between the routes of the same neighbor AS */
   if (bgp_as_path_first (a->as_path) == bgp_as_path_first (b->as_path))
     {
@@ -384,12 +391,21 @@ bgp_path_cmp_multipath (bgp_path_t *pa, bgp_path_t *pb)
 
   peer_a = bgp_peer_get (pa->peer_index);
   peer_b = bgp_peer_get (pb->peer_index);
+  *why = "eBGP over iBGP";
   /* a peer in another member AS of the confederation is not an eBGP
      peer there, RFC 5065 section 5.3 */
   if (bgp_peer_is_internal (peer_a) != bgp_peer_is_internal (peer_b))
     return bgp_peer_is_internal (peer_a) ? 1 : -1;
 
   return 0;
+}
+
+int
+bgp_path_cmp_multipath (bgp_path_t *pa, bgp_path_t *pb)
+{
+  char *why;
+
+  return bgp_path_cmp_multipath_why (pa, pb, &why);
 }
 
 /* the BGP identifier of the speaker which advertised the route, the
@@ -403,36 +419,66 @@ bgp_path_router_id (bgp_peer_t *p, bgp_attr_t *a)
 
 /* < 0 if path a is better than b, RFC 4271 section 9.1.2.2 */
 static int
-bgp_path_cmp (bgp_path_t *pa, bgp_path_t *pb)
+bgp_path_cmp_why (bgp_path_t *pa, bgp_path_t *pb, char **why)
 {
   bgp_attr_t *a = bgp_attr_get (pa->attr_index), *b = bgp_attr_get (pb->attr_index);
   bgp_peer_t *peer_a, *peer_b;
   u32 x, y;
   int r;
 
-  r = bgp_path_cmp_multipath (pa, pb);
+  r = bgp_path_cmp_multipath_why (pa, pb, why);
   if (r || pa->peer_index == ~0)
     return r;
 
   peer_a = bgp_peer_get (pa->peer_index);
   peer_b = bgp_peer_get (pb->peer_index);
+  *why = "router ID";
   x = bgp_path_router_id (peer_a, a);
   y = bgp_path_router_id (peer_b, b);
   if (x != y)
     return x < y ? -1 : 1;
 
   /* the shorter CLUSTER_LIST, RFC 4456 section 9 */
+  *why = "cluster list length";
   x = vec_len (a->cluster_list);
   y = vec_len (b->cluster_list);
   if (x != y)
     return x < y ? -1 : 1;
 
+  *why = "address of the peer";
   r = ip_address_cmp (&peer_a->cfg.addr, &peer_b->cfg.addr);
   if (r || pa->path_id == pb->path_id)
     return r;
 
+  *why = "path identifier";
   /* the paths of a peer with add-path, RFC 7911 */
   return pa->path_id < pb->path_id ? -1 : 1;
+}
+
+static int
+bgp_path_cmp (bgp_path_t *pa, bgp_path_t *pb)
+{
+  char *why;
+
+  return bgp_path_cmp_why (pa, pb, &why);
+}
+
+/* why the path is not the best one, 0 if it is */
+char *
+bgp_path_why (bgp_dest_t *d, bgp_path_t *path)
+{
+  char *why = 0;
+
+  if (path->rejected)
+    return "rejected by the import policy";
+  if (!bgp_nh_is_reachable (path->nh_index))
+    return "its next hop is not reachable";
+  if (d->in_queue || d->best == ~0)
+    return "the best path is not chosen yet";
+  if (path - d->paths == d->best)
+    return 0;
+  bgp_path_cmp_why (path, vec_elt_at_index (d->paths, d->best), &why);
+  return why;
 }
 
 /* the established connections of the VRF and the family of the destination

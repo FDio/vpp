@@ -53,6 +53,19 @@ bgp_evpn_vni_find (u32 table_id, u32 vni)
   return p ? pool_elt_at_index (em->vnis, p[0]) : 0;
 }
 
+void
+bgp_evpn_vni_config_free (bgp_evpn_vni_config_t *cfg)
+{
+  u8 **s;
+
+  vec_free (cfg->import_rts);
+  vec_free (cfg->export_rts);
+  vec_free (cfg->networks);
+  vec_foreach (s, cfg->rt_sets)
+    vec_free (*s);
+  vec_free (cfg->rt_sets);
+}
+
 static u64
 bgp_evpn_mac_key (u8 *mac)
 {
@@ -362,12 +375,27 @@ bgp_evpn_rd_parse (u8 *s, u8 *rd)
   return 0;
 }
 
-/* adds the route target to rts */
+/* adds the route target to rts, rt:*:<n> of any AS only if it is imported */
 clib_error_t *
-bgp_evpn_rt_parse (u8 *s, u64 **rts)
+bgp_evpn_rt_parse (u8 *s, u64 **rts, int is_import)
 {
+  unformat_input_t in;
   clib_error_t *err;
+  u32 n;
   u64 rt;
+  int ok;
+
+  unformat_init_string (&in, (char *) s, vec_len (s));
+  ok = unformat (&in, "rt:*:%u", &n) && unformat_check_input (&in) == UNFORMAT_END_OF_INPUT;
+  unformat_free (&in);
+  if (ok)
+    {
+      if (!is_import)
+	return clib_error_return (0, "%v is only a route target of imported routes", s);
+      vec_add1 (*rts,
+		(u64) BGP_EVPN_RT_ANY_AS << 56 | (u64) BGP_EXT_COMMUNITY_ROUTE_TARGET << 48 | n);
+      return 0;
+    }
 
   err = bgp_ext_community_parse (s, &rt);
   if (err)
@@ -375,6 +403,29 @@ bgp_evpn_rt_parse (u8 *s, u64 **rts)
   if ((rt >> 48 & 0xff) != BGP_EXT_COMMUNITY_ROUTE_TARGET || rt >> 56 > BGP_EXT_COMMUNITY_AS4)
     return clib_error_return (0, "%v is not a route target, rt:<asn>:<n> or rt:<ipv4>:<n>", s);
   vec_add1 (*rts, rt);
+  return 0;
+}
+
+/* one of any AS has the number, which has 32 bits after an AS of 2 octets and
+   16 after another one */
+int
+bgp_evpn_rt_match (u64 rt, bgp_attr_t *a)
+{
+  u32 n = rt;
+  u64 *c;
+
+  if (rt >> 56 != BGP_EVPN_RT_ANY_AS)
+    return bgp_attr_has_ext_community (a, rt);
+
+  vec_foreach (c, a->ext_communities)
+    {
+      if ((*c >> 48 & 0xff) != BGP_EXT_COMMUNITY_ROUTE_TARGET)
+	continue;
+      if ((*c >> 56 == BGP_EXT_COMMUNITY_AS2 && (u32) *c == n) ||
+	  ((*c >> 56 == BGP_EXT_COMMUNITY_AS4 || *c >> 56 == BGP_EXT_COMMUNITY_IP4) &&
+	   (*c & 0xffff) == n))
+	return 1;
+    }
   return 0;
 }
 
@@ -744,7 +795,7 @@ bgp_evpn_imet_originate (bgp_evpn_vni_t *v)
 
 /* the MAC addresses */
 
-static bgp_evpn_mac_t *
+bgp_evpn_mac_t *
 bgp_evpn_mac_find (bgp_evpn_vni_t *v, u8 *mac)
 {
   uword *p = hash_get (v->mac_by_addr, bgp_evpn_mac_key (mac));
@@ -820,6 +871,123 @@ bgp_evpn_mac_is_remote (bgp_evpn_vni_t *v, bgp_evpn_mac_t *m, bgp_attr_t *a)
   return ip46_address_cmp (&a->next_hop, &v->local) < 0;
 }
 
+/* 0 if the bridge domain was deleted, its tables are gone then */
+static int
+bgp_evpn_bd_exists (bgp_evpn_vni_t *v)
+{
+  return v->bd_index != ~0 && bd_find_index (&bd_main, v->cfg.bd_id) == v->bd_index;
+}
+
+/* The bridge domain answers for the IP addresses in the MAC/IP routes of the
+   VTEP, or of the segment, which the address is behind, RFC 7432 section 10.
+   best is 0 if it is not behind a tunnel. The workers read its table. */
+static void
+bgp_evpn_mac_ips_update (bgp_evpn_vni_t *v, bgp_evpn_mac_t *m, bgp_attr_t *best)
+{
+  vlib_main_t *vm = vlib_get_main ();
+  bgp_evpn_ip_key_t *want = 0, *k, *o;
+  mac_address_t mac;
+  u32 *di;
+
+  if (v->cfg.arp_suppress && best)
+    vec_foreach (di, m->dests)
+      {
+	bgp_dest_t *d = bgp_dest_get (*di);
+	bgp_attr_t *a = bgp_attr_get (d->best_attr);
+	bgp_evpn_ip_key_t key = {
+	  .addr = d->pfx.addr,
+	  .len = d->pfx.len,
+	  .is_ip6 = d->pfx.len == 128,
+	};
+
+	if (d->pfx.len == 0 || (!ip46_address_is_equal (&a->next_hop, &best->next_hop) &&
+				(bgp_evpn_esi_is_zero (best->evpn->esi) ||
+				 memcmp (a->evpn->esi, best->evpn->esi, sizeof (best->evpn->esi)))))
+	  continue;
+	vec_foreach (k, want)
+	  if (memcmp (k, &key, sizeof (key)) == 0)
+	    break;
+	if (k == vec_end (want))
+	  vec_add1 (want, key);
+      }
+
+  if (want == 0 && m->ips == 0)
+    return;
+
+  mac_address_from_bytes (&mac, m->mac);
+#define _(from, other, is_add)                                                                     \
+  vec_foreach (k, from)                                                                            \
+    {                                                                                              \
+      vec_foreach (o, other)                                                                       \
+	if (memcmp (k, o, sizeof (*k)) == 0)                                                       \
+	  break;                                                                                   \
+      if (o == vec_end (other))                                                                    \
+	bd_add_del_ip_mac (v->bd_index, k->is_ip6 ? IP46_TYPE_IP6 : IP46_TYPE_IP4, &k->addr, &mac, \
+			   is_add);                                                                \
+    }
+  if (bgp_evpn_bd_exists (v))
+    {
+      vlib_worker_thread_barrier_sync (vm);
+      _ (m->ips, want, 0);
+      _ (want, m->ips, 1);
+      vlib_worker_thread_barrier_release (vm);
+    }
+#undef _
+  vec_free (m->ips);
+  m->ips = want;
+}
+
+/* ARP termination of the bridge domain, if the operator did not turn it on */
+static void
+bgp_evpn_arp_term_set (bgp_evpn_vni_t *v, int enable)
+{
+  if (bgp_evpn_bd_exists (v))
+    bd_set_flags (vlib_get_main (), v->bd_index, L2_ARP_TERM, enable);
+  v->arp_term_set = enable;
+}
+
+/* The sequence number of an address goes up when it moves, here or at a peer.
+   One which moves too often is on two hosts, or the network has a loop: its
+   route is withdrawn and those of the peers are not followed any more, until
+   the operator clears it, RFC 7432 section 15.1. Returns 1 for such an address. */
+static int
+bgp_evpn_mac_is_duplicate (bgp_evpn_vni_t *v, bgp_evpn_mac_t *m, bgp_attr_t *best)
+{
+  bgp_evpn_dup_config_t *cfg = &bgp_evpn_main.dup;
+  u32 max_moves = cfg->max_moves ? cfg->max_moves : BGP_EVPN_DUP_MOVES;
+  u32 time = cfg->time ? cfg->time : BGP_EVPN_DUP_TIME, seq;
+  f64 now = vlib_time_now (vlib_get_main ());
+  u8 is_static;
+
+  if (m->frozen_at)
+    return 1;
+
+  seq = best ? bgp_evpn_mac_mobility (best, &is_static) : 0;
+  if (m->local_sw_if_index != ~0)
+    seq = clib_max (seq, m->local_seq);
+  if (seq <= m->last_seq)
+    return 0;
+  m->last_seq = seq;
+  if (cfg->is_disabled)
+    return 0;
+
+  if (m->n_moves == 0 || now - m->moves_at > time)
+    {
+      m->n_moves = 0;
+      m->moves_at = now;
+    }
+  if (++m->n_moves <= max_moves)
+    return 0;
+
+  m->frozen_at = now;
+  bgp_log_warn ("VNI %u: %U moved %u times in %u seconds, it is a duplicate, its routes are not "
+		"used and not originated until it is cleared",
+		v->cfg.vni, format_ethernet_address, m->mac, m->n_moves, (u32) (now - m->moves_at));
+  if (m->local_sw_if_index != ~0)
+    bgp_evpn_mac_withdraw (v, m);
+  return 1;
+}
+
 /* The routes or the local port of the address changed. It is freed if there
    is nothing left of it. */
 void
@@ -829,6 +997,9 @@ bgp_evpn_mac_update (bgp_evpn_vni_t *v, bgp_evpn_mac_t *m)
   u32 tunnel = ~0, es_port = ~0, old = m->tunnel, old_port = m->es_sw_if_index;
   u32 mi = m - v->macs;
   u8 is_static = 0;
+
+  if (bgp_evpn_mac_is_duplicate (v, m, best))
+    return;
 
   if (best && bgp_evpn_mac_is_remote (v, m, best))
     {
@@ -874,7 +1045,10 @@ bgp_evpn_mac_update (bgp_evpn_vni_t *v, bgp_evpn_mac_t *m)
 	}
     }
 
-  if (tunnel == ~0 && es_port == ~0 && m->local_sw_if_index == ~0 && vec_len (m->dests) == 0)
+  bgp_evpn_mac_ips_update (v, m, tunnel == ~0 ? 0 : best);
+
+  if (tunnel == ~0 && es_port == ~0 && m->local_sw_if_index == ~0 && vec_len (m->dests) == 0 &&
+      m->n_moves == 0)
     {
       hash_unset (v->mac_by_addr, bgp_evpn_mac_key (m->mac));
       vec_free (m->dests);
@@ -890,7 +1064,7 @@ bgp_evpn_has_import_rt (bgp_evpn_vni_t *v, bgp_attr_t *a)
   u64 *rt;
 
   vec_foreach (rt, v->import_rts)
-    if (bgp_attr_has_ext_community (a, *rt))
+    if (bgp_evpn_rt_match (*rt, a))
       return 1;
   return 0;
 }
@@ -917,9 +1091,10 @@ bgp_evpn_imet_vtep (bgp_attr_t *a, ip46_address_t *addr)
 	 bgp_evpn_get_ip (a->pmsi + 5, clib_min (8 * (n - 5), 255), addr);
 }
 
-/* the index of the VNI which imports the best path, ~0 if none does */
-static u32
-bgp_evpn_import (bgp_dest_t *d)
+/* the index of the VNI which imports the best path, ~0 and the reason if none
+   does */
+u32
+bgp_evpn_import (bgp_dest_t *d, char **why)
 {
   bgp_evpn_main_t *em = &bgp_evpn_main;
   ip46_address_t vtep;
@@ -927,6 +1102,7 @@ bgp_evpn_import (bgp_dest_t *d)
   bgp_attr_t *a;
   u32 vni;
 
+  *why = "";
   if (d->best_attr == ~0 || d->best_peer == ~0 ||
       (d->pfx.route_type != BGP_EVPN_ROUTE_MAC_IP && d->pfx.route_type != BGP_EVPN_ROUTE_IMET))
     return ~0;
@@ -934,6 +1110,7 @@ bgp_evpn_import (bgp_dest_t *d)
   a = bgp_attr_get (d->best_attr);
   if (d->pfx.route_type == BGP_EVPN_ROUTE_MAC_IP)
     {
+      *why = "it has no VNI";
       if (a->evpn == 0)
 	return ~0;
       vni = a->evpn->labels[0];
@@ -941,17 +1118,26 @@ bgp_evpn_import (bgp_dest_t *d)
     }
   else
     {
+      *why = "it does not use ingress replication";
       if (!bgp_evpn_imet_vtep (a, &vtep))
 	return ~0;
       vni = bgp_evpn_get_label (a->pmsi + 2);
     }
 
   v = bgp_evpn_vni_find (d->pfx.table_id, vni);
-  if (v == 0 || v->bd_index == ~0 || v->cfg.is_l3 || !bgp_evpn_has_import_rt (v, a) ||
-      !bgp_evpn_vtep_is_usable (v, &vtep))
-    return ~0;
-
-  return v - em->vnis;
+  if (v == 0)
+    *why = "its VNI is not configured";
+  else if (v->bd_index == ~0)
+    *why = "the bridge domain of its VNI does not exist";
+  else if (v->cfg.is_l3)
+    *why = "its VNI is one of IP routing";
+  else if (!bgp_evpn_has_import_rt (v, a))
+    *why = "none of its route targets is imported";
+  else if (!bgp_evpn_vtep_is_usable (v, &vtep))
+    *why = "its VTEP is this one, or of the other version of IP";
+  else
+    return v - em->vnis;
+  return ~0;
 }
 
 /* the tunnel of the flooded packets, ~0 removes the route */
@@ -994,7 +1180,8 @@ void
 bgp_evpn_dest_update (bgp_dest_t *d)
 {
   bgp_evpn_main_t *em = &bgp_evpn_main;
-  u32 old = d->evpn_vni, new = bgp_evpn_import (d), di = d - bgp_main.dests, i;
+  char *why;
+  u32 old = d->evpn_vni, new = bgp_evpn_import (d, &why), di = d - bgp_main.dests, i;
   ip46_address_t vtep;
   bgp_evpn_mac_t *m;
   bgp_evpn_vni_t *v;
@@ -1069,7 +1256,9 @@ bgp_evpn_vni_start (bgp_evpn_vni_t *v, u32 bd_index)
   bgp_speaker_config_t *sc = bgp_speaker_config (v->cfg.table_id);
   /* an ASN of 4 octets with its low 2, the VNI needs the other 4 */
   u64 rt = (u64) BGP_EXT_COMMUNITY_ROUTE_TARGET << 48 | (u64) (sc->asn & 0xffff) << 32 | v->cfg.vni;
+  bgp_evpn_rt_set_t *set;
   bgp_dest_t *d;
+  u8 **name;
 
   v->bd_index = bd_index;
   if (v->cfg.is_l3)
@@ -1094,6 +1283,12 @@ bgp_evpn_vni_start (bgp_evpn_vni_t *v, u32 bd_index)
 
   v->import_rts = vec_dup (v->cfg.import_rts);
   v->export_rts = vec_dup (v->cfg.export_rts);
+  vec_foreach (name, v->cfg.rt_sets)
+    if ((set = bgp_evpn_rt_set_find (*name)))
+      {
+	vec_append (v->import_rts, set->import_rts);
+	vec_append (v->export_rts, set->export_rts);
+      }
   if (vec_len (v->import_rts) == 0)
     vec_add1 (v->import_rts, rt);
   if (vec_len (v->export_rts) == 0)
@@ -1101,6 +1296,10 @@ bgp_evpn_vni_start (bgp_evpn_vni_t *v, u32 bd_index)
 
   if (!v->cfg.is_l3)
     bgp_evpn_imet_originate (v);
+  bgp_evpn_routes_update (v, 1);
+  if (v->cfg.arp_suppress &&
+      (l2input_main.bd_configs[bd_index].feature_bitmap & L2INPUT_FEAT_ARP_TERM) == 0)
+    bgp_evpn_arp_term_set (v, 1);
   pool_foreach (d, bgp_main.dests)
     if (d->pfx.af == BGP_AF_L2VPN_EVPN && (d->evpn_vni == ~0 || d->evpn_l3vni == ~0))
       bgp_evpn_dest_update (d);
@@ -1131,6 +1330,9 @@ bgp_evpn_vni_stop (bgp_evpn_vni_t *v)
       bgp_evpn_imet_prefix (v, &pfx);
       bgp_rib_path_del (&pfx, ~0, 0);
     }
+  bgp_evpn_routes_update (v, 0);
+  if (v->arp_term_set)
+    bgp_evpn_arp_term_set (v, 0);
 
   pool_foreach (d, bgp_main.dests)
     if (d->evpn_vni == vi)
@@ -1144,6 +1346,7 @@ bgp_evpn_vni_stop (bgp_evpn_vni_t *v)
 	l2fib_del_entry (m->mac, v->bd_index, t->sw_if_index);
       if (m->es_sw_if_index != ~0)
 	l2fib_del_entry (m->mac, v->bd_index, m->es_sw_if_index);
+      bgp_evpn_mac_ips_update (v, m, 0);
       vec_free (m->dests);
     }
   pool_free (v->macs);
@@ -1165,6 +1368,18 @@ bgp_evpn_vni_stop (bgp_evpn_vni_t *v)
   bgp_kick ();
 }
 
+/* with other route targets */
+void
+bgp_evpn_vni_restart (bgp_evpn_vni_t *v)
+{
+  u32 bd_index = v->bd_index;
+
+  if (bd_index == ~0)
+    return;
+  bgp_evpn_vni_stop (v);
+  bgp_evpn_vni_start (v, bd_index);
+}
+
 static void
 bgp_evpn_vni_free (bgp_evpn_vni_t *v)
 {
@@ -1172,9 +1387,7 @@ bgp_evpn_vni_free (bgp_evpn_vni_t *v)
 
   bgp_evpn_vni_stop (v);
   hash_unset (em->vni_by_key, bgp_evpn_vni_key (v->cfg.table_id, v->cfg.vni));
-  vec_free (v->cfg.import_rts);
-  vec_free (v->cfg.export_rts);
-  vec_free (v->cfg.networks);
+  bgp_evpn_vni_config_free (&v->cfg);
   pool_put (em->vnis, v);
 }
 
@@ -1184,6 +1397,7 @@ bgp_evpn_vni_set (bgp_evpn_vni_config_t *cfg)
 {
   bgp_evpn_main_t *em = &bgp_evpn_main;
   bgp_evpn_vni_t *v, *o;
+  u8 **s, *name;
   u32 bd_index;
 
   if (!bgp_main.is_enabled)
@@ -1194,6 +1408,11 @@ bgp_evpn_vni_set (bgp_evpn_vni_config_t *cfg)
     return clib_error_return (0, "bridge domain 0 can not be used");
   if (!cfg->is_l3 && (cfg->redistribute || vec_len (cfg->networks)))
     return clib_error_return (0, "only a VNI of IP routing originates IP prefixes");
+  if (cfg->is_l3 && cfg->arp_suppress)
+    return clib_error_return (0, "a VNI of IP routing has no hosts to answer");
+  vec_foreach (s, cfg->rt_sets)
+    if (bgp_evpn_rt_set_find (*s) == 0)
+      return clib_error_return (0, "route target set %v not found", *s);
 
   if (em->vxlan_add_del == 0)
     em->vxlan_add_del = vlib_get_plugin_symbol ("vxlan_plugin.so", "vnet_vxlan_add_del_tunnel");
@@ -1208,9 +1427,7 @@ bgp_evpn_vni_set (bgp_evpn_vni_config_t *cfg)
   if (v)
     {
       bgp_evpn_vni_stop (v);
-      vec_free (v->cfg.import_rts);
-      vec_free (v->cfg.export_rts);
-      vec_free (v->cfg.networks);
+      bgp_evpn_vni_config_free (&v->cfg);
     }
   else
     {
@@ -1224,6 +1441,12 @@ bgp_evpn_vni_set (bgp_evpn_vni_config_t *cfg)
   v->cfg.import_rts = vec_dup (cfg->import_rts);
   v->cfg.export_rts = vec_dup (cfg->export_rts);
   v->cfg.networks = vec_dup (cfg->networks);
+  v->cfg.rt_sets = 0;
+  vec_foreach (s, cfg->rt_sets)
+    {
+      name = vec_dup (*s);
+      vec_add1 (v->cfg.rt_sets, name);
+    }
 
   bd_index = bd_find_index (&bd_main, cfg->bd_id);
   if (bd_index != ~0)
@@ -1251,14 +1474,7 @@ bgp_evpn_restart (void)
   bgp_evpn_vni_t *v;
 
   pool_foreach (v, em->vnis)
-    {
-      u32 bd_index = v->bd_index;
-
-      if (bd_index == ~0)
-	continue;
-      bgp_evpn_vni_stop (v);
-      bgp_evpn_vni_start (v, bd_index);
-    }
+    bgp_evpn_vni_restart (v);
 }
 
 /* before the RIB is disabled */
@@ -1279,6 +1495,8 @@ bgp_evpn_disable (void)
   vec_free (em->vni_by_bd_index);
   clib_bitmap_free (em->tunnel_sw_if_indices);
   bgp_evpn_es_disable ();
+  bgp_evpn_routes_disable ();
+  em->dup = (bgp_evpn_dup_config_t) {};
   em->scan_at = 0;
 }
 
@@ -1326,6 +1544,9 @@ bgp_evpn_local_update (bgp_evpn_local_t *l)
   u32 seq = best ? bgp_evpn_mac_mobility (best, &is_static) : 0;
   u8 *port_esi = bgp_evpn_es_port_esi (l->sw_if_index), esi[10] = {};
 
+  if (m->frozen_at)
+    return;
+
   /* the entry of a route of a peer with the same segment */
   if (m->es_sw_if_index == l->sw_if_index && l->is_age_not && l->is_static == m->remote_static)
     return;
@@ -1355,10 +1576,63 @@ bgp_evpn_local_update (bgp_evpn_local_t *l)
   bgp_evpn_mac_update (v, m);
 }
 
+/* the settings of the detection of duplicate addresses, the ones there are
+   stay until they are cleared, but not without the detection */
+clib_error_t *
+bgp_evpn_dup_set (bgp_evpn_dup_config_t *cfg)
+{
+  if (!bgp_main.is_enabled)
+    return clib_error_return (0, "BGP is not enabled");
+  bgp_evpn_main.dup = *cfg;
+  if (cfg->is_disabled)
+    bgp_evpn_dup_clear (~0, 0, 0);
+  return 0;
+}
+
+/* The duplicate addresses are used and originated again, those of all VNIs if
+   vni is 0, all of the VNI if mac is 0. Returns how many there were. */
+u32
+bgp_evpn_dup_clear (u32 table_id, u32 vni, u8 *mac)
+{
+  u32 *indices = 0, *mi, n = 0;
+  u8 was_frozen;
+  bgp_evpn_vni_t *v;
+  bgp_evpn_mac_t *m;
+
+  pool_foreach (v, bgp_evpn_main.vnis)
+    {
+      if ((table_id != ~0 && v->cfg.table_id != table_id) || (vni && v->cfg.vni != vni))
+	continue;
+      vec_reset_length (indices);
+      pool_foreach (m, v->macs)
+	if ((m->n_moves || m->frozen_at) && (mac == 0 || memcmp (m->mac, mac, 6) == 0))
+	  vec_add1 (indices, m - v->macs);
+      vec_foreach (mi, indices)
+	{
+	  m = pool_elt_at_index (v->macs, *mi);
+	  was_frozen = m->frozen_at != 0;
+	  n += was_frozen;
+	  m->n_moves = 0;
+	  m->frozen_at = 0;
+	  /* the L2 FIB may have learned it on a port in the meantime */
+	  if (was_frozen && (m->tunnel != ~0 || m->es_sw_if_index != ~0))
+	    bgp_evpn_mac_install (v, m);
+	  bgp_evpn_mac_update (v, m);
+	}
+    }
+  vec_free (indices);
+
+  /* the local ones are found by the next walk */
+  bgp_evpn_main.scan_at = 0;
+  bgp_kick ();
+  return n;
+}
+
 static void
-bgp_evpn_scan (void)
+bgp_evpn_scan (f64 now)
 {
   bgp_evpn_main_t *em = &bgp_evpn_main;
+  u32 time = em->dup.time ? em->dup.time : BGP_EVPN_DUP_TIME;
   bgp_evpn_local_t *locals = 0, *l;
   u32 *gone = 0, *mi;
   bgp_evpn_vni_t *v;
@@ -1375,12 +1649,16 @@ bgp_evpn_scan (void)
     {
       vec_reset_length (gone);
       pool_foreach (m, v->macs)
-	if (m->local_sw_if_index != ~0 && m->epoch != em->epoch)
+	if ((m->local_sw_if_index != ~0 && m->epoch != em->epoch) ||
+	    (m->n_moves && m->frozen_at == 0 && now - m->moves_at > time))
 	  vec_add1 (gone, m - v->macs);
       vec_foreach (mi, gone)
 	{
 	  m = pool_elt_at_index (v->macs, *mi);
-	  bgp_evpn_mac_withdraw (v, m);
+	  if (m->local_sw_if_index != ~0 && m->epoch != em->epoch)
+	    bgp_evpn_mac_withdraw (v, m);
+	  if (m->frozen_at == 0 && now - m->moves_at > time)
+	    m->n_moves = 0;
 	  bgp_evpn_mac_update (v, m);
 	}
     }
@@ -1431,7 +1709,7 @@ bgp_evpn_run (f64 now)
     }
 
   bgp_evpn_es_run (now);
-  bgp_evpn_scan ();
+  bgp_evpn_scan (now);
   em->scan_at = now + BGP_EVPN_SCAN_INTERVAL;
   return em->scan_at;
 }

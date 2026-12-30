@@ -151,8 +151,7 @@ typedef enum bd_flags_t_
   L2_ARP_UFWD = (1 << 5),
 } bd_flags_t;
 
-u32 bd_set_flags (vlib_main_t * vm, u32 bd_index, bd_flags_t flags,
-		  u32 enable);
+__clib_export u32 bd_set_flags (vlib_main_t *vm, u32 bd_index, bd_flags_t flags, u32 enable);
 void bd_set_mac_age (vlib_main_t * vm, u32 bd_index, u8 age);
 void bd_set_learn_limit (vlib_main_t *vm, u32 bd_index, u32 learn_limit);
 int bd_add_del (l2_bridge_domain_add_del_args_t * args);
@@ -207,10 +206,8 @@ u32 bd_input_walk (u32 bd_index, bd_input_walk_fn_t fn, void *data);
 l2_bridge_domain_t *bd_get (u32 bd_index);
 l2_bridge_domain_t *bd_get_by_table_id (u32 table_id);
 
-u32 bd_add_del_ip_mac (u32 bd_index,
-		       ip46_type_t type,
-		       const ip46_address_t * ip_addr,
-		       const mac_address_t * mac, u8 is_add);
+__clib_export u32 bd_add_del_ip_mac (u32 bd_index, ip46_type_t type, const ip46_address_t *ip_addr,
+				     const mac_address_t *mac, u8 is_add);
 
 void bd_flush_ip_mac (u32 bd_index);
 
