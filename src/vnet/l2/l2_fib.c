@@ -1211,7 +1211,10 @@ l2fib_scan (vlib_main_t * vm, f64 start_time, u8 event_only)
 	      if (bd_config->mac_age == 0)
 		continue;	/* skip aging */
 
-	      i16 delta = l2fib_time_to_timestamp (start_time) - result.fields.timestamp;
+	      /* The age is against the current minute, the one of start_time
+	       * may be over: l2-learn has the new one in the entries of the
+	       * MACs which sent since, they would be 255 minutes old. */
+	      i16 delta = l2fib_time_to_timestamp (vlib_time_now (vm)) - result.fields.timestamp;
 	      delta += delta < 0 ? 256 : 0;
 
 	      if (delta < bd_config->mac_age)
